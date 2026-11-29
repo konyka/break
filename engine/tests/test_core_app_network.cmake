@@ -83,9 +83,10 @@
 # sends the three world_prediction inputs and waits for the server's snapshot
 # of the last one, then ACKs that full and each of the next 59 packets as soon
 # as it is whole: no target tick may be skipped and each delta builds on the
-# previous target. It rebuilds all 60 in order into its World afterwards; the
-# slot entity must equal position 9, velocity 3 (a slot left at position 0
-# fails) with exactly one slot occupied.
+# previous target. It rebuilds all 60 in order into its World afterwards; all
+# eight slot entities must carry components 7..9 after every packet, and its
+# slot must equal position 9, velocity 3 (a slot left at position 0 fails)
+# with exactly one slot occupied.
 #
 # MODE=offline: the same scenario twice without --network must give
 # byte-identical traces with no network line. In a build without the
@@ -714,8 +715,8 @@ if(MODE STREQUAL "world_reliable_prediction")
             message(FATAL_ERROR "expected ${pair}: ${prediction_stats}")
         endif()
     endforeach()
-    if(NOT report MATCHES "world_reliable_prediction packets=(60) full=1 delta=([0-9]+) gaps=0 broken_chain=0 occupied=1 position=(-?[0-9]+) velocity=(-?[0-9]+) expected_position=(-?[0-9]+) expected_velocity=(-?[0-9]+)\n")
-        message(FATAL_ERROR "reliable World prediction peer saw a gap, a broken chain or no converged slot:\n${report}")
+    if(NOT report MATCHES "world_reliable_prediction packets=(60) full=1 delta=([0-9]+) gaps=0 broken_chain=0 slots_missing=0 occupied=1 position=(-?[0-9]+) velocity=(-?[0-9]+) expected_position=(-?[0-9]+) expected_velocity=(-?[0-9]+)\n")
+        message(FATAL_ERROR "reliable World prediction peer saw a gap, a broken chain, a packet without slot components or no converged slot:\n${report}")
     endif()
     set(reliable_packets "${CMAKE_MATCH_1}")
     if(CMAKE_MATCH_2 LESS 1 OR NOT CMAKE_MATCH_3 EQUAL CMAKE_MATCH_5 OR

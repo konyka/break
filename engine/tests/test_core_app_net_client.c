@@ -2194,7 +2194,8 @@ static void scenario_world_reliable(void) {
  * World takes far longer than reading it, and a reader the log leaves behind
  * by more than CORE_APP_NET_WORLD_LOG_CAPACITY epochs is evicted, so the
  * packets are kept and rebuilt in order only after the last ACK, once the
- * connection is closed. The slot entity must then show the state
+ * connection is closed. All eight slot entities must carry components 7..9
+ * after every rebuilt packet, and the peer's own slot must end at the state
  * core_app_prediction_step computes locally. */
 static WorldAttempt g_reliable_prediction_attempts[NET_CLIENT_RELIABLE_PACKETS];
 
@@ -2219,6 +2220,7 @@ static void scenario_world_reliable_prediction(void) {
     u32 converged_at = 0u;
     u32 gaps = 0u;
     u32 broken_chain = 0u;
+    u32 slots_missing = 0u;
     bool converged = false;
     bool ok;
     memset(&a, 0, sizeof(a));
@@ -2269,7 +2271,10 @@ static void scenario_world_reliable_prediction(void) {
             break;
         }
         if (packets == 0u) {
-            ok = attempt->kind == BREAK_WORLD_DELTA_WIRE_FULL && prediction_send_batch(&a, p) &&
+            ok = attempt->kind == BREAK_WORLD_DELTA_WIRE_FULL;
+            check(ok, "world_reliable_prediction_first_packet_is_full");
+            if (!ok) break;
+            ok = prediction_send_batch(&a, p) &&
                  prediction_wait_tick(&a, p,
                                       (const u8(*)[CORE_APP_PREDICTION_STATE_BYTES])history,
                                       NET_CLIENT_WORLD_PREDICTION_INPUTS, &snapshots, &matched,
@@ -2298,6 +2303,7 @@ static void scenario_world_reliable_prediction(void) {
         if (!ok) break;
         applied++;
         world_prediction_read_slots(&peer, &slots);
+        if (!slots.complete) slots_missing++;
         if (!converged && slots.complete && slots.occupied == 1u &&
             slots.position == expected_position && slots.velocity == expected_velocity) {
             converged = true;
@@ -2308,6 +2314,8 @@ static void scenario_world_reliable_prediction(void) {
     check(gaps == 0u, "world_reliable_prediction_no_tick_skipped");
     check(broken_chain == 0u, "world_reliable_prediction_deltas_chain_on_previous_target");
     check(peer.delta_attempts > 0u, "world_reliable_prediction_delta_applied");
+    check(applied == packets && slots_missing == 0u,
+          "world_reliable_prediction_slot_components_after_every_packet");
     check(slots.complete && slots.occupied == 1u,
           "world_reliable_prediction_exactly_one_occupied_slot");
     check(converged && slots.position == expected_position &&
@@ -2315,9 +2323,11 @@ static void scenario_world_reliable_prediction(void) {
           "world_reliable_prediction_slot_matches_local_prediction_step");
     fprintf(g_report,
             "world_reliable_prediction packets=%u full=%llu delta=%llu gaps=%u broken_chain=%u"
-            " occupied=%u position=%d velocity=%d expected_position=%d expected_velocity=%d\n",
+            " slots_missing=%u occupied=%u position=%d velocity=%d expected_position=%d"
+            " expected_velocity=%d\n",
             packets, (unsigned long long)peer.full_attempts,
-            (unsigned long long)peer.delta_attempts, gaps, broken_chain, slots.occupied,
+            (unsigned long long)peer.delta_attempts, gaps, broken_chain, slots_missing,
+            slots.occupied,
             slots.position, slots.velocity, expected_position, expected_velocity);
     fprintf(g_report, "world_reliable_prediction converged_at=%u first_tick=%llu last_tick=%llu\n",
             converged_at, (unsigned long long)g_reliable_prediction_attempts[0].target_tick,
