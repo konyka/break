@@ -60,6 +60,8 @@ BreakDeltaApplyResult break_world_delta_apply(World *world,
 #ifdef BREAK_WORLD_DELTA_TESTING
 void break_world_delta_test_fail_after_mutation(usize mutation_count);
 void break_world_delta_test_fail_final_validation(bool enabled);
+bool break_world_delta_test_append_entity_record(BreakWorldDelta *delta,
+                                                 BreakWorldDeltaRecordKind kind, Entity entity);
 #endif
 
 #ifdef __cplusplus

@@ -7,8 +7,6 @@
 #ifdef BREAK_WORLD_DELTA_TESTING
 bool break_world_delta_test_mutation_fault(void);
 bool break_world_delta_test_final_validation_fault(void);
-bool break_world_delta_test_append_entity_record(BreakWorldDelta *delta,
-                                                 BreakWorldDeltaRecordKind kind, Entity entity);
 #endif
 
 typedef struct {
@@ -259,7 +257,7 @@ static bool world_matches_snapshot(const World *world, const BreakWorldSnapshot 
     return true;
 }
 
-static bool delta_creates_preflight(const World *world, const BreakWorldDelta *delta) {
+static bool delta_entity_preflight(const World *world, const BreakWorldDelta *delta) {
     u64 *destroyed = (u64 *)calloc(2u * ECS_ENTITY_BITMAP_WORDS, sizeof(*destroyed));
     u64 *created = destroyed + ECS_ENTITY_BITMAP_WORDS;
     bool ok = destroyed != NULL;
@@ -270,7 +268,10 @@ static bool delta_creates_preflight(const World *world, const BreakWorldDelta *d
             ok = false;
             break;
         }
-        destroyed[record->entity.index / 64u] |= (u64)1 << (record->entity.index % 64u);
+        u32 word = record->entity.index / 64u;
+        u64 bit = (u64)1 << (record->entity.index % 64u);
+        if (destroyed[word] & bit) ok = false;
+        destroyed[word] |= bit;
     }
     for (usize i = 0u; ok && i < delta->record_count; ++i) {
         const BreakWorldDeltaRecordInternal *record = &delta->records[i];
@@ -283,6 +284,8 @@ static bool delta_creates_preflight(const World *world, const BreakWorldDelta *d
         u32 word = index / 64u;
         u64 bit = (u64)1 << (index % 64u);
         if (world->entity_bitmap[word] & ~destroyed[word] & bit) ok = false;
+        else if ((destroyed[word] & bit) &&
+                 world->entities[index].generation == record->entity.generation) ok = false;
         else if (created[word] & bit) ok = false;
         else created[word] |= bit;
     }
@@ -369,15 +372,16 @@ static BreakDeltaApplyResult apply_in_place(World *world, const BreakWorldDelta 
         world_matches_snapshot(world, delta->target)) return BREAK_DELTA_ALREADY_APPLIED;
     if (!world_matches_snapshot(world, delta->base)) return BREAK_DELTA_BASE_MISMATCH;
 
-    usize create_count = 0u;
+    usize entity_record_count = 0u;
     for (usize i = 0u; i < delta->record_count; ++i) {
         const BreakWorldDeltaRecordInternal *record = &delta->records[i];
         if (!delta_record_preflight(world, delta, record)) return BREAK_DELTA_APPLY_FAILED;
-        if (record->kind == BREAK_DELTA_ENTITY_CREATE) ++create_count;
+        if (record->kind == BREAK_DELTA_ENTITY_CREATE ||
+            record->kind == BREAK_DELTA_ENTITY_DESTROY) ++entity_record_count;
         if (record->kind == BREAK_DELTA_ENTITY_DESTROY &&
             !world_entity_exists(world, record->entity)) return BREAK_DELTA_APPLY_FAILED;
     }
-    if (create_count != 0u && !delta_creates_preflight(world, delta)) {
+    if (entity_record_count != 0u && !delta_entity_preflight(world, delta)) {
         return BREAK_DELTA_APPLY_FAILED;
     }
     return apply_records(world, delta);

@@ -1353,7 +1353,7 @@ TEST(world_delta_wire_filtered_view_leave_and_reenter_rebuilds_as_deltas) {
     fixture_destroy(&fixture);
 }
 
-TEST(world_delta_wire_rejects_create_of_index_live_after_destroys) {
+TEST(world_delta_wire_rejects_create_of_live_or_generation_zero_index) {
     Fixture fixture;
     BreakWorldDeltaWire message;
     BreakWorldDeltaRecord records[6];
@@ -1372,7 +1372,63 @@ TEST(world_delta_wire_rejects_create_of_index_live_after_destroys) {
     ASSERT_TRUE(replaced);
     check_delta_rebuild_rejection(&fixture, &message, fixture.schemas, TEST_LEVEL,
                                   BREAK_WORLD_DELTA_WIRE_APPLY_FAILED);
+    for (u32 i = 0u; i < message.record_count; ++i) {
+        if (records[i].kind == BREAK_DELTA_ENTITY_CREATE) records[i].entity = (Entity){3u, 0u};
+    }
+    check_delta_rebuild_rejection(&fixture, &message, fixture.schemas, TEST_LEVEL,
+                                  BREAK_WORLD_DELTA_WIRE_APPLY_FAILED);
     fixture_destroy(&fixture);
+}
+
+TEST(world_delta_wire_rejects_create_of_handle_destroyed_in_same_packet) {
+    BreakComponentSchemaRegistry *schemas = break_schema_registry_create();
+    World *world = world_create();
+    BreakWorldSnapshot *base;
+    BreakWorldSnapshot *target;
+    BreakWorldSnapshot *before;
+    BreakWorldSnapshot *after;
+    BreakWorldSnapshot *rebuilt = NULL;
+    BreakWorldDeltaWire message;
+    BreakWorldDeltaRecord records[2];
+    Entity bare;
+    ASSERT_NOT_NULL(schemas);
+    ASSERT_NOT_NULL(world);
+    ASSERT_TRUE(register_component(schemas, COMP_VALUE, sizeof(Value), _Alignof(Value), 1u));
+    world_register_component(world, COMP_VALUE, sizeof(Value));
+    bare = world_create_entity(world);
+    ASSERT_TRUE(add_value(world, world_create_entity(world), 7u));
+    base = break_world_snapshot_build(world, schemas, 10u);
+    target = break_world_snapshot_build(world, schemas, 20u);
+    ASSERT_NOT_NULL(base);
+    ASSERT_NOT_NULL(target);
+    memset(&message, 0, sizeof(message));
+    memset(records, 0, sizeof(records));
+    records[0].kind = BREAK_DELTA_ENTITY_DESTROY;
+    records[0].entity = bare;
+    records[1].kind = BREAK_DELTA_ENTITY_CREATE;
+    records[1].entity = bare;
+    message.kind = BREAK_WORLD_DELTA_WIRE_DELTA;
+    message.schema_hash = break_world_snapshot_schema_hash(base);
+    message.level_generation = TEST_LEVEL;
+    message.base_snapshot_id = break_world_snapshot_id(base);
+    message.target_snapshot_id = break_world_snapshot_id(target);
+    message.base_tick = 10u;
+    message.target_tick = 20u;
+    message.record_count = 2u;
+    message.records = records;
+    ASSERT_EQ(break_world_delta_wire_rebuild(&message, world, base, schemas, TEST_LEVEL,
+                                             &rebuilt),
+              BREAK_WORLD_DELTA_WIRE_APPLY_FAILED);
+    ASSERT_TRUE(rebuilt == NULL);
+    before = base;
+    after = break_world_snapshot_build(world, schemas, 10u);
+    ASSERT_NOT_NULL(after);
+    ASSERT_EQ(break_world_snapshot_id(after), break_world_snapshot_id(before));
+    break_world_snapshot_release(after);
+    break_world_snapshot_release(target);
+    break_world_snapshot_release(base);
+    world_destroy(world);
+    break_schema_registry_destroy(schemas);
 }
 
 TEST(world_delta_wire_rejects_duplicate_create_in_one_packet) {
@@ -1454,6 +1510,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(world_delta_wire_empty_record_full_message_rebuilds_empty_snapshot);
     RUN_TEST(world_delta_wire_maximum_size_record_round_trips_exactly);
     RUN_TEST(world_delta_wire_filtered_view_leave_and_reenter_rebuilds_as_deltas);
-    RUN_TEST(world_delta_wire_rejects_create_of_index_live_after_destroys);
+    RUN_TEST(world_delta_wire_rejects_create_of_live_or_generation_zero_index);
+    RUN_TEST(world_delta_wire_rejects_create_of_handle_destroyed_in_same_packet);
     RUN_TEST(world_delta_wire_rejects_duplicate_create_in_one_packet);
 TEST_MAIN_END()

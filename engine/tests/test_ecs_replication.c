@@ -635,9 +635,6 @@ TEST(snapshot_delta_rejects_wrong_base_before_world_mutation) {
     break_schema_registry_destroy(schemas);
 }
 
-bool break_world_delta_test_append_entity_record(BreakWorldDelta *delta,
-                                                 BreakWorldDeltaRecordKind kind, Entity entity);
-
 static World *make_world_with_positions(u32 count) {
     World *world = world_create();
     if (!world) return NULL;
@@ -654,8 +651,10 @@ static World *make_world_with_positions(u32 count) {
     return world;
 }
 
-static void check_create_rejected_before_mutation(u32 base_count, u32 target_count,
-                                                  Entity destroyed, Entity extra_create) {
+static void check_record_rejected_before_mutation(u32 base_count, u32 target_count,
+                                                  Entity destroyed,
+                                                  BreakWorldDeltaRecordKind extra_kind,
+                                                  Entity extra_entity) {
     BreakComponentSchemaRegistry *schemas = make_schemas();
     register_position(schemas);
     World *base_world = make_world_with_positions(base_count);
@@ -669,8 +668,7 @@ static void check_create_rejected_before_mutation(u32 base_count, u32 target_cou
     BreakWorldDelta *good = break_world_delta_diff(base, target);
     ASSERT_NOT_NULL(bad);
     ASSERT_NOT_NULL(good);
-    ASSERT_TRUE(break_world_delta_test_append_entity_record(bad, BREAK_DELTA_ENTITY_CREATE,
-                                                            extra_create));
+    ASSERT_TRUE(break_world_delta_test_append_entity_record(bad, extra_kind, extra_entity));
 
     break_world_delta_test_fail_after_mutation(1u);
     ASSERT_EQ(break_world_delta_apply(base_world, bad), BREAK_DELTA_APPLY_FAILED);
@@ -689,17 +687,31 @@ static void check_create_rejected_before_mutation(u32 base_count, u32 target_cou
 }
 
 TEST(snapshot_delta_rejects_create_of_index_live_after_destroys_before_mutation) {
-    check_create_rejected_before_mutation(2u, 2u, (Entity){1u, 1u}, (Entity){2u, 5u});
+    check_record_rejected_before_mutation(2u, 2u, (Entity){1u, 1u}, BREAK_DELTA_ENTITY_CREATE,
+                                          (Entity){2u, 5u});
+}
+
+TEST(snapshot_delta_rejects_duplicate_destroy_before_mutation) {
+    check_record_rejected_before_mutation(2u, 2u, (Entity){1u, 1u}, BREAK_DELTA_ENTITY_DESTROY,
+                                          (Entity){1u, 1u});
+}
+
+TEST(snapshot_delta_rejects_create_of_handle_destroyed_in_same_packet_before_mutation) {
+    check_record_rejected_before_mutation(2u, 2u, (Entity){1u, 1u}, BREAK_DELTA_ENTITY_CREATE,
+                                          (Entity){1u, 1u});
 }
 
 TEST(snapshot_delta_rejects_duplicate_create_before_mutation) {
-    check_create_rejected_before_mutation(1u, 2u, ENTITY_NULL, (Entity){2u, 2u});
+    check_record_rejected_before_mutation(1u, 2u, ENTITY_NULL, BREAK_DELTA_ENTITY_CREATE,
+                                          (Entity){2u, 2u});
 }
 
 TEST(snapshot_delta_rejects_out_of_range_create_before_mutation) {
-    check_create_rejected_before_mutation(1u, 2u, ENTITY_NULL, (Entity){0u, 1u});
-    check_create_rejected_before_mutation(1u, 2u, ENTITY_NULL, (Entity){3u, 0u});
-    check_create_rejected_before_mutation(1u, 2u, ENTITY_NULL,
+    check_record_rejected_before_mutation(1u, 2u, ENTITY_NULL, BREAK_DELTA_ENTITY_CREATE,
+                                          (Entity){0u, 1u});
+    check_record_rejected_before_mutation(1u, 2u, ENTITY_NULL, BREAK_DELTA_ENTITY_CREATE,
+                                          (Entity){3u, 0u});
+    check_record_rejected_before_mutation(1u, 2u, ENTITY_NULL, BREAK_DELTA_ENTITY_CREATE,
                                           (Entity){(u32)ECS_MAX_ENTITIES, 1u});
 }
 
@@ -914,6 +926,97 @@ TEST(filtered_view_two_entities_reenter_in_one_delta) {
     ASSERT_TRUE(world_entity_exists(client, second));
 
     break_world_snapshot_release(view3);
+    break_world_snapshot_release(view2);
+    break_world_snapshot_release(view1);
+    break_world_snapshot_release(empty);
+    world_destroy(client);
+    world_destroy(server);
+    break_schema_registry_destroy(schemas);
+}
+
+static BreakWorldDeltaWireResult rebuild_delta_message(World *client,
+                                                       const BreakComponentSchemaRegistry *schemas,
+                                                       const BreakWorldSnapshot *base,
+                                                       const BreakWorldDelta *delta,
+                                                       u64 *out_target_id) {
+    usize count = break_world_delta_record_count(delta);
+    BreakWorldDeltaWire message;
+    BreakWorldSnapshot *rebuilt = NULL;
+    BreakWorldDeltaWireResult result;
+    memset(&message, 0, sizeof(message));
+    message.kind = BREAK_WORLD_DELTA_WIRE_DELTA;
+    message.schema_hash = break_world_delta_target_schema_hash(delta);
+    message.level_generation = 1u;
+    message.base_snapshot_id = break_world_delta_base_id(delta);
+    message.target_snapshot_id = break_world_delta_target_id(delta);
+    message.base_tick = break_world_delta_base_tick(delta);
+    message.target_tick = break_world_delta_target_tick(delta);
+    message.record_count = (u32)count;
+    message.records = calloc(count ? count : 1u, sizeof(*message.records));
+    if (!message.records) return BREAK_WORLD_DELTA_WIRE_INVALID;
+    for (usize i = 0u; i < count; ++i) {
+        if (!break_world_delta_record_at(delta, i, &message.records[i])) {
+            free(message.records);
+            return BREAK_WORLD_DELTA_WIRE_INVALID;
+        }
+    }
+    result = break_world_delta_wire_rebuild(&message, client, base, schemas, 1u, &rebuilt);
+    *out_target_id = rebuilt ? break_world_snapshot_id(rebuilt) : 0u;
+    break_world_snapshot_release(rebuilt);
+    free(message.records);
+    return result;
+}
+
+TEST(filtered_view_first_enter_beyond_client_entity_count_applies_as_delta) {
+    BreakComponentSchemaRegistry *schemas = make_schemas();
+    register_position(schemas);
+    World *server = world_create();
+    World *client = world_create();
+    ASSERT_NOT_NULL(server);
+    ASSERT_NOT_NULL(client);
+    world_register_component(server, COMP_POSITION, sizeof(Position));
+    world_register_component(client, COMP_POSITION, sizeof(Position));
+    BreakWorldSnapshot *empty = break_world_snapshot_build(client, schemas, 0u);
+    ASSERT_NOT_NULL(empty);
+    Entity visible = spawn_position(server, 1.0f);
+    Entity far = ENTITY_NULL;
+    for (u32 i = 0u; i < 4u; ++i) far = spawn_position(server, 50.0f);
+    ASSERT_EQ(visible.index, 1u);
+    ASSERT_EQ(far.index, 5u);
+    ASSERT_EQ(far.generation, 1u);
+
+    BreakWorldSnapshot *view1 = filtered_view(server, schemas, 1u, 10.0f);
+    ASSERT_NOT_NULL(view1);
+    ASSERT_EQ(break_world_snapshot_entity_count(view1), 1u);
+    ASSERT_EQ(apply_view_delta(client, empty, view1), BREAK_DELTA_OK);
+    ASSERT_EQ(client->entity_count, 2u);
+
+    ASSERT_TRUE(set_position_x(server, far, 2.0f));
+    BreakWorldSnapshot *view2 = filtered_view(server, schemas, 2u, 10.0f);
+    ASSERT_NOT_NULL(view2);
+    ASSERT_EQ(break_world_snapshot_entity_count(view2), 2u);
+    BreakWorldDelta *delta = break_world_delta_diff(view1, view2);
+    ASSERT_NOT_NULL(delta);
+    u64 rebuilt_id = 0u;
+    ASSERT_EQ(rebuild_delta_message(client, schemas, view1, delta, &rebuilt_id),
+              BREAK_WORLD_DELTA_WIRE_OK);
+    ASSERT_EQ(rebuilt_id, break_world_snapshot_id(view2));
+    ASSERT_EQ(client->entity_count, 2u);
+    ASSERT_EQ(break_world_delta_apply(client, delta), BREAK_DELTA_OK);
+    break_world_delta_release(delta);
+    ASSERT_TRUE(client_matches_view(client, schemas, view2));
+    ASSERT_TRUE(world_entity_exists(client, far));
+
+    usize live_before = break_world_entity_count(client);
+    Entity local = world_create_entity(client);
+    ASSERT_NEQ(local.index, 0u);
+    ASSERT_NEQ(local.index, visible.index);
+    ASSERT_NEQ(local.index, far.index);
+    ASSERT_TRUE(world_entity_exists(client, local));
+    ASSERT_TRUE(world_entity_exists(client, visible));
+    ASSERT_TRUE(world_entity_exists(client, far));
+    ASSERT_EQ(break_world_entity_count(client), live_before + 1u);
+
     break_world_snapshot_release(view2);
     break_world_snapshot_release(view1);
     break_world_snapshot_release(empty);
@@ -1191,7 +1294,10 @@ TEST_MAIN_BEGIN()
     RUN_TEST(filtered_view_entity_leaves_and_reenters_as_deltas);
     RUN_TEST(filtered_view_first_enter_at_full_gap_index_applies_as_delta);
     RUN_TEST(filtered_view_two_entities_reenter_in_one_delta);
+    RUN_TEST(filtered_view_first_enter_beyond_client_entity_count_applies_as_delta);
     RUN_TEST(snapshot_delta_rejects_create_of_index_live_after_destroys_before_mutation);
+    RUN_TEST(snapshot_delta_rejects_duplicate_destroy_before_mutation);
+    RUN_TEST(snapshot_delta_rejects_create_of_handle_destroyed_in_same_packet_before_mutation);
     RUN_TEST(snapshot_delta_rejects_duplicate_create_before_mutation);
     RUN_TEST(snapshot_delta_rejects_out_of_range_create_before_mutation);
     RUN_TEST(aoi_returns_deterministic_enter_stay_leave_sets);

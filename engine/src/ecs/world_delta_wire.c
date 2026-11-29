@@ -319,7 +319,8 @@ static int compare_create_indices(const void *left, const void *right) {
     return 0;
 }
 
-static bool create_entities(World *world, const BreakWorldDeltaWire *message, bool full) {
+static bool create_entities(World *world, const BreakWorldDeltaWire *message, bool full,
+                            const u64 *destroyed) {
     Entity *placeholders = NULL;
     Entity *creates = NULL;
     u32 create_count = 0u;
@@ -359,6 +360,12 @@ static bool create_entities(World *world, const BreakWorldDeltaWire *message, bo
             break;
         }
         expected = full ? creates[create_pos++] : record->entity;
+        if (destroyed && expected.index < ECS_MAX_ENTITIES &&
+            (destroyed[expected.index / 64u] & ((u64)1 << (expected.index % 64u))) &&
+            (u32)(world->entities[expected.index].generation - 1u) == expected.generation) {
+            ok = false;
+            break;
+        }
         created = full ? create_full_entity(world, expected, &placeholders,
                                             &count, &capacity)
                        : world_create_entity_at(world, expected);
@@ -376,16 +383,28 @@ static bool create_entities(World *world, const BreakWorldDeltaWire *message, bo
 }
 
 static bool apply_records(World *world, const BreakWorldDeltaWire *message, bool full) {
+    u64 *destroyed = NULL;
+    bool created;
+    if (!full) {
+        destroyed = (u64 *)calloc(ECS_ENTITY_BITMAP_WORDS, sizeof(*destroyed));
+        if (!destroyed) return false;
+    }
     for (u32 i = 0u; i < message->record_count; ++i) {
         const BreakWorldDeltaRecord *record = &message->records[i];
         if (record->kind != BREAK_DELTA_ENTITY_DESTROY) continue;
         if (record->entity.index == 0u || record->entity.generation == 0u ||
             !world_entity_exists(world, record->entity)) {
+            free(destroyed);
             return false;
         }
         world_destroy_entity(world, record->entity);
+        if (destroyed) {
+            destroyed[record->entity.index / 64u] |= (u64)1 << (record->entity.index % 64u);
+        }
     }
-    if (!create_entities(world, message, full)) return false;
+    created = create_entities(world, message, full, destroyed);
+    free(destroyed);
+    if (!created) return false;
 #ifdef BREAK_WORLD_DELTA_TESTING
     if (wire_test_mutation_fault()) return false;
 #endif

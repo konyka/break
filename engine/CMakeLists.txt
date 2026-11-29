@@ -6349,6 +6349,16 @@ endif()
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_replication_target_contract.cmake)
     set_tests_properties(test_replication_target_contract PROPERTIES
         LABELS "headless;replication;platform_contract")
+    if(CMAKE_NM AND (NOT WIN32 OR MINGW))
+        add_test(NAME test_replication_hook_symbol_contract
+            COMMAND ${CMAKE_COMMAND}
+                -DENGINE_CMAKE=${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt
+                -DNM=${CMAKE_NM}
+                -DECS_ARCHIVE=$<TARGET_FILE:break_ecs_replication>
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_replication_target_contract.cmake)
+        set_tests_properties(test_replication_hook_symbol_contract PROPERTIES
+            LABELS "headless;replication;platform_contract")
+    endif()
 
     # Runtime Core lifecycle coordinator focused tests link the formal
     # top-level runtime_core target (defined independent of
