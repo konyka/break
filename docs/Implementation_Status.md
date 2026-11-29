@@ -15214,3 +15214,10 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **远端**：区间内 `211769e7` 的 CI run `46136575887` 失败于 `macOS Cocoa + MoltenVK (Clang)` 的 `upload-artifact` 步骤（`ENOTFOUND`，runner 网络问题），测试步骤本身通过，后续提交恢复，与代码无关。其余提交的 CI 与 windows-d3d12 均为 success。
 - **验证**：`build-macos-current`（Metal）全量 ctest 467/467，`build-macos`（MoltenVK）470/470，各 10 项既有条件 skip；改注释后 myui 相关 60/60。Snowflake 构建 `/tmp/break-snow` 中 enroll、keyring、keygen、core_app 网络、editor_shell、break_session 共 22 项通过。
 - 本提交自身的远端工作流结果不在此预写。
+
+## core_app：经 TLS 在线注册设备并持久化签发密钥（2026-11-29）
+
+- **交付**：`--enroll-codes-file` 与 `--keyring-file` 搭配启用一次性 ENROLL；真实 TLS 客户端取得 key_id/PSK 后关闭，再用新连接完成 AUTH v2。成功回复入队前按 `break_keygen` 语义单次 append、校验当前文件并 `fsync`；失败会记录、拒绝且不消费 code，未送达回复先回滚追加才恢复 code。codes 与 keyring 共用 60-tick 重载，进程内 redeemed 状态跨 reload 保留。注册启用时强制 per-IP 限速，默认 60 次/IP/分钟，`--enroll-per-ip-per-minute` 可调；未启用注册不改变既有限速默认。
+- **D1/D2**：同 key CLOSING entry 仅在新 live nonce 证明旧 identity 已 retire 时 reclaim，core_app 不再把旧关闭误发给新连接；`issued_valid` 防止 reload 后 all-zero cancel 误删 key。spec §5 已纠正：哈希-only 存储与随机 key_id 冲突重试均由审查覆盖，不伪称有公开断言或随机 seam 测试。
+- **TDD 与变异**：先取得 CLI、真实 ENROLL、D1、D2 与持久化接口 RED，再转 GREEN。`test_break_enroll` 20 例、`test_break_session` 67 例、`test_core_app_net_transport` 70 例；真实 `test_core_app_network_enrollment` 覆盖注册、追加、重用拒绝、CLI 依赖和重启认证。去掉 append、per-IP、reload 的 redeemed 保留、CLI 依赖检查、D1 reclaim、D2 `issued_valid` 六项 mutation 均实测判红，恢复后定向 4/4 CTest 通过。
+- **验证**：定向 normal 4/4、ASan+UBSan 4/4、TSan 3/3。实现提交后 `build-aoi-net` 全量 0/516 失败（4 个条件 skip），两个 archive contract 通过；`build-aoi-asan` 全量 15/516 失败，均在本任务未修改的图形、fault/preload 或 instrumented-nm 路径，本任务四项与 archive contract 全通过；`build-aoi-tsan` 全量 74/516 失败，三个无 Lua 定向测试通过，真实 core_app 进程用例停在既有 Lua `longjmp` 中止，未写成通过。D7 的 `test_core_app_network_world_reliable` 本次在 ASan 通过，未出现其间歇 UAF，未做任何修复。完整命令、失败清单与 HEAD archive 输出见 `.superpowers/sdd/2026-11-29-device-enrollment/task-3-report.md`。本提交自身的远端工作流结果不在此预写。

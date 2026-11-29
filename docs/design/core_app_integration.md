@@ -2012,3 +2012,29 @@ Adapter 在连接 OPEN 时（`apply` 阶段）自动加读者，CLOSE/destroy �
 仍未完成：图建好后还没有接到热重载协调器；core_app 不监视资产文件，也没有使用 `runtime_reload_deps`。
 
 本提交自身的远端工作流结果不在此预写。
+
+
+## 补充（2026-11-29）：一次性注册码在线签发设备密钥
+
+在既有认证传输上新增可选参数：
+
+```text
+core_app --network --bind HOST:PORT --tls-cert PATH --tls-key PATH
+         --keyring-file PATH --port-file PATH
+         [--enroll-codes-file CODES]
+         [--enroll-per-ip-per-minute N]
+```
+
+`--enroll-codes-file` 必须搭配 `--keyring-file`，否则在参数解析阶段退出 2，不创建 transport 或 port file。codes 文件每行是 `<32 hex code> <expires unix ms>`，允许空行和 `#` 注释。设备在 NEW 会话的 TLS 连接上发送 16 字节 ENROLL，收到 41 字节 ENROLL_RESULT 后连接关闭；成功时后 40 字节是新 key_id/PSK，设备用一条新 TLS 连接完成 CHALLENGE/AUTH v2。拒绝统一为 status 1 和 40 个零字节，不泄露未知、已用、过期或签发失败原因。
+
+**持久化顺序。** 新 key 在成功回复入队前追加到 keyring，格式与 `break_keygen` 相同。POSIX 路径持有 `flock`，检查 no-follow、普通文件和 path/inode 身份，在当前文件验证及 id 冲突检查后执行一次 append write；缺失的行尾 LF 与新行包含在同一次写入，随后 `fsync`。短写或同步失败截断回原长度。外部进程用同一协议追加的行不会被覆盖。redeem 与 append 都在 transport 线程同步完成，60-tick 重载不会插入两者之间，之后重载能看到新行。
+
+追加失败时，内存中的新 key 被移除、code 保持未用，客户端收到统一拒绝；`event=enroll_persist result=failed` 和 `network_enroll_stats.persist_failed` 记录故障。回复未入队时，只有追加回滚成功才恢复 code；回滚失败保留 key 和 redeemed 状态并增加 `rollback_failed`，不把未完成的回滚伪装成成功。测试把 keyring 路径替换成目录后确认拒绝与计数，再恢复文件并用同一 code 成功注册。
+
+**重载与限速。** codes 与 keyring 共用 60-tick cadence；解析失败全有或全无，进程内已 redeemed 的哈希在 reload 和重新 add 后仍不可再用。已用状态不写盘，因此重启前运维必须删除 codes 文件中的已用码；已追加的设备 key 在重启后仍可认证。启用注册时，reactor 在 CREATED 状态安装 per-IP 滑窗，默认 60 次/IP/分钟；`--enroll-per-ip-per-minute N` 接受正 u32。global 字段和未启用注册时的行为都保持既有默认。真实 loopback 以 1 次/分钟验证第二连接被拒绝、admission denied 计数为 1，而非只检查 setter。
+
+**连接复用。** 同 key 的 CLOSING session 只有在 OPENED 时当前 live identity nonce 与旧 nonce 不同、能够证明旧 identity 已 retire 时才原地 reclaim；core_app 随后释放旧槽资源且不向新连接发送旧关闭。nonce 相同或无法核对仍按 stale 处理。ENROLL slot 另以 `issued_valid` 防止 reload 后 all-zero cancel 误删 key。
+
+**验证。** `test_core_app_network_enrollment` 驱动真实 core_app：ENROLL→关闭→新 key AUTH→keyring 恰好追加一行→同 code 拒绝→缺 keyring CLI error→进程重启后 AUTH。normal 与 ASan+UBSan 通过；TSan 的该进程场景停在既有 Lua `longjmp` 中止，未写成通过。`test_core_app_net_transport` 70/70、`test_break_session` 67/67、`test_break_enroll` 20/20 在三棵树通过。六项指定 mutation 均实测变红，完整命令和全量/archive 结果见 `.superpowers/sdd/2026-11-29-device-enrollment/task-3-report.md`。
+
+本提交自身的远端工作流结果不在此预写。

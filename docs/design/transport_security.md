@@ -107,6 +107,13 @@ NOT delivered (as of 2026-10-24): key generation tooling, per-device provisionin
 
 Still NOT delivered: a device enrolment protocol (copying the device PSK file to the device stays a manual step); key escrow, HSM storage, and credentials other than PSKs; cross-process or distributed revocation (each process reads its own keyring file, and revocation takes effect only when that process reloads); file-permission guarantees on Windows (`break_keygen`'s owner-only mode, symlink and `flock` checks are POSIX-only, and `break_keyring_load_file` itself does not check the file's mode on any platform).
 
+**Update (2026-11-29): device enrollment is now delivered.** The preceding historical NOT-delivered sentence is superseded only for the online enrollment protocol and core_app persistence, not for escrow, HSM, other credential kinds, distributed revocation, or Windows permission guarantees.
+
+- `core_app --network --keyring-file PATH --enroll-codes-file CODES` accepts `ENROLL` only over its mandatory TLS transport. A codes line is `<32 hex code> <expires unix ms>`; blank lines and `#` comments are allowed. `--enroll-codes-file` without `--keyring-file` is a CLI error. The server reloads codes on the same 60-tick cadence as the keyring, all-or-nothing. A hash redeemed in this process stays redeemed across reloads and re-adds; that state is not persisted, so an operator must remove used codes before restarting with the same codes file.
+- Every successful issue appends its `<16 hex key id> <64 hex psk>\n` line before the success reply is queued. The append uses the `break_keygen` model: POSIX `flock` and no-follow/regular-file/path-identity checks, current-file validation and collision check, one append write (including the missing final LF when needed), `fsync`, and truncation back on a failed append. External lines already appended under the same lock are preserved. Redeem and append run synchronously on the transport thread, so a periodic reload cannot remove a new key between those two steps; the next reload sees the appended line.
+- `break_enroll_set_persistence` installs the app callbacks without adding file I/O to the library. If append fails, the new key is removed, the code remains unused, the client gets the same opaque rejection as other failures, and `event=enroll_persist result=failed` plus `network_enroll_stats.persist_failed` make the failure visible. If the reply cannot be queued, cancel rolls back the append before restoring the code; if rollback itself fails, the key and redeemed state are kept and `rollback_failed` is counted rather than pretending the operation was undone.
+- Enrollment always calls `break_net_reactor_set_rate_limits` while the reactor is CREATED. The conservative default is **60 accepts per source IP per minute**, configurable with `--enroll-per-ip-per-minute N` (positive u32); global accept limits stay at their existing zero/unlimited defaults. With enrollment disabled, no limiter is installed and legacy behavior is unchanged. The real-loopback test sets 1/min and proves that the second connection is refused and `break_net_reactor_admission_denied` becomes 1.
+
 ## 5. Rate-limit model and capacity
 
 Interface (`break_net_adapter.h:52-62`): `BreakNetRateLimitConfig{global_accept_per_sec, global_burst, per_ip_per_minute}` + `break_net_reactor_set_rate_limits` (CREATED only, once) + `break_net_reactor_admission_denied` (observable counter).
@@ -178,6 +185,8 @@ What this library gives you is TLS transport with `verify_peer` support — **no
 - Remote debug channel, Lua remote session (still gated on a fuller security/transport contract).
 - Replay protection beyond the handshake + per-connection sequence scope (§3). By the 2026-10-30 decision this is a deliberate boundary on the stream transport, not a gap; `break_replay_window` is kept for a future datagram or per-message AEAD channel.
 - WAN/production validation of any kind (§7).
+
+**Status correction (2026-11-29):** the historical statement above that no device enrolment protocol or core_app consumer exists is no longer current. TLS ENROLL, one-time codes, core_app keyring persistence and per-IP admission are delivered as described in §4. The remaining NOT-delivered boundaries are hardware attestation, pin/TOFU policy, out-of-band code distribution, cross-process redeemed state, escrow/HSM, distributed revocation, Windows permission guarantees, and production/WAN validation.
 
 ## 10. Evidence index
 

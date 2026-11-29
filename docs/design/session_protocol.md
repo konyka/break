@@ -198,7 +198,7 @@ NEW -> AUTHENTICATING -> AUTHENTICATED -> CLOSING -> CLOSED
 
 `break_session_manager_apply_adapter_event` 在 LogicThread 上处理生命周期和消息：
 
-- `CONNECTION_OPENED`：调用 `bind`；active entry 的重复 open 分类为 duplicate，CLOSING entry 的迟到 open 分类为 stale，容量拒绝分类为 invalid。CLOSED entry 上的 open 视为 transport key 复用（snow connection uid = list magic | slot，slot 回收后新连接会携带旧 key）：因为 `CLOSED` 只在 reactor event queue 排空后才 finalize，此时的 open 必然属于新连接，entry 原地重置为 `NEW` 并分配新的 session ID（ID 耗尽时仍为 stale）。显式 `bind` API 仍拒绝已关闭的 key；
+- `CONNECTION_OPENED`：调用 `bind`；active entry 的重复 open 分类为 duplicate，容量拒绝分类为 invalid。CLOSED entry 上的 open 视为 transport key 复用（snow connection uid = list magic | slot，slot 回收后新连接会携带旧 key）：因为 `CLOSED` 只在 reactor event queue 排空后才 finalize，此时的 open 必然属于新连接，entry 原地重置为 `NEW` 并分配新的 session ID（ID 耗尽时仍为 stale）。CLOSING entry 的 open 通常仍分类为 stale；2026-11-29 起，如果 entry 保存的 AUTH server nonce 与该 key 当前 live identity 的 nonce 不同，就证明旧 identity 已 retire、此 open 属于复用槽位的新连接，同样安全 reclaim 并分配新 ID。nonce 相同或无法核对时保持 stale，不能仅按 key reclaim。显式 `bind` API 仍拒绝已关闭的 key；
 - `CONNECTION_CLOSED` 或 `TRANSPORT_ERROR`：调用 `close`，进入 `CLOSING`；关闭后的事件保留为 stale；
 - `MESSAGE_RECEIVED`：先校验 manager 所附 registry（未配置时为 default registry）的版本、长度和 phase，再按 definition 的 duplicate policy dispatch；`REJECT` 表示每个 session 至多一次（同一 id 的第二条消息无论 sequence 都返回 duplicate，AUTH/CHALLENGE 语义），`IDEMPOTENT` 对相同 sequence 返回成功但不再次调用 handler；AUTH 的状态迁移仍在 handler 成功后完成，失败进入 `CLOSING`。因此 AUTH/PING 的策略来自 registry definition，而不是 message ID 特判；未来注册项也遵循同一规则。
 - `SEND_DRAINED` 和未知事件：分类为 invalid。
@@ -209,7 +209,7 @@ NEW -> AUTHENTICATING -> AUTHENTICATED -> CLOSING -> CLOSED
 
 ### stale event
 
-关闭会形成不可逆的 close watermark：entry 转为 `CLOSING`/`CLOSED` 后，后续同 connection 的消息和重复生命周期事件不会改变状态，并由 apply-result API 分类为 stale（未知 connection 则为 unknown）。closed entry 不会被其他 key 复用；同一 key 的新 `CONNECTION_OPENED` 会在原 entry 上重新开始（见上）。因此 `max_sessions` 是 manager 生命周期内可绑定的不同 connection key 数，而不是同时在线容量。adapter event queue 仍由 LogicThread 逐条 poll，事件 payload 在 apply 返回后由 caller 释放。
+关闭会形成不可逆的 close watermark：entry 转为 `CLOSING`/`CLOSED` 后，后续同 connection 的消息和重复生命周期事件不会改变状态，并由 apply-result API 分类为 stale（未知 connection 则为 unknown）。唯一例外是能证明属于新 identity 的 OPENED：CLOSED entry 按既有规则重开；CLOSING entry 仅在 live nonce 与旧 nonce 不同、证明旧 identity 已 retire 时重开（见上）。closed entry 不会被其他 key 复用；同一 key 的新 `CONNECTION_OPENED` 会在原 entry 上重新开始。因此 `max_sessions` 是 manager 生命周期内可绑定的不同 connection key 数，而不是同时在线容量。adapter event queue 仍由 LogicThread 逐条 poll，事件 payload 在 apply 返回后由 caller 释放。
 
 ## TLS 模式
 
@@ -477,6 +477,8 @@ crypto 开启/关闭时定义总数由 34/33 变为 **36/33**。`ENROLL` 载荷�
 
 测试（`test_break_session`，真实 loopback 与确定性直接事件）：`break_session_registry_enroll_messages_match_crypto_mode` 锁定两项定义及 OFF 时不存在；`break_session_enroll_without_table_closes_without_reply`；`break_session_enroll_issues_a_key_that_authenticates_once`（有效码得到 status 0 和环中可解析的 key，连接被服务端关闭；新连接用该 key 走 AUTH v2 认证成功；同一码第二次得到 status 1 且后 40 字节为 0，连接关闭）；`break_session_enroll_reply_never_reaches_a_connection_that_reused_the_key`（STEP）与 `..._a_key_reused_in_thread_mode`（THREAD）：A 发出 ENROLL 后断开，B 在 session 层处理前拿到同一 key（先断言 `key_b == key_a`），B 只收到自己的 34 字节 CHALLENGE、未被关闭，密钥环为空，码未消耗；`break_session_enroll_on_a_successor_identity_is_stale`（新 nonce、连接已不在、会话无 nonce）；`break_session_enroll_reply_echoes_the_correlation_id`；`break_session_enroll_unsent_reply_returns_the_code_and_key`（强制 OVERLOAD 与 CLOSED）；`break_session_enroll_refuses_a_plaintext_reactor_by_default`；`break_session_enroll_while_authenticating_is_phase_rejected`；`break_session_enroll_on_authenticated_session_is_rejected`；`break_session_enroll_rejects_malformed_messages_and_late_setter`；`break_session_enroll_client_send_queues_the_code`。`test_break_net_adapter`：`break_net_adapter_send_and_close_requires_the_live_nonce`、`..._overload_leaves_the_connection_open`、`break_net_adapter_retired_key_drops_its_queued_commands`、`break_net_message_release_wipes_the_payload_before_free`。`test_break_enroll`：`enroll_cancel_returns_the_code_and_removes_the_key`、`enroll_cancel_survives_a_reload_that_keeps_the_code`。
 
-变异（各自使对应用例变红）：去掉 NEW 检查；NEW 检查改成只拒 AUTHENTICATED；回复后不关闭会话；先发回复再 redeem；status 不随 redeem 结果；去掉无码表检查；去掉无 reactor 检查；去掉 nonce 比较并改回按 key 发送与关闭（B 收到 93 字节）；nonce 不一致时仍关闭传输（B 被关闭）；只去掉会话层 nonce 比较（码被消耗）；接受没有 nonce 的会话；回复未入队时不回滚；不强制 TLS；不回显 correlation id；原语不比较 nonce；原语在 OVERLOAD 时仍请求关闭；淘汰旧 identity 时不清出站命令；release 不清零 payload。
+2026-11-29 Task 3 追加：`break_session_reopen_reclaims_closing_entry_for_retired_identity` 证明只有新 nonce 的同 key OPENED 会把 CLOSING entry 重置为 NEW 和新 session id；`keyring_successor_open_reclaims_a_closing_slot` 把拒绝报文与 successor OPENED 放在同一事件批次，证明 core_app 不让旧关闭落到新连接。`enroll_cancel_after_reload_rejects_zero_issued_id` 在环中实际放入 all-zero key，证明 reload 清除了本次签发有效性，cancel 不会误删它或恢复 code。`enroll_append_failure_leaves_the_code_and_ring_unchanged` 与 `enroll_cancel_rolls_back_append_and_a_failed_rollback_keeps_the_issue` 固定持久化回调的失败/回滚边界。core_app 的持久化、重载和限速实测见 `core_app_integration.md` 同日补充。
+
+变异（各自使对应用例变红）：去掉 NEW 检查；NEW 检查改成只拒 AUTHENTICATED；回复后不关闭会话；先发回复再 redeem；status 不随 redeem 结果；去掉无码表检查；去掉无 reactor 检查；去掉 nonce 比较并改回按 key 发送与关闭（B 收到 93 字节）；nonce 不一致时仍关闭传输（B 被关闭）；只去掉会话层 nonce 比较（码被消耗）；接受没有 nonce 的会话；回复未入队时不回滚；不强制 TLS；不回显 correlation id；原语不比较 nonce；原语在 OVERLOAD 时仍请求关闭；淘汰旧 identity 时不清出站命令；release 不清零 payload。Task 3 另验证：去掉 append、per-IP 限速、reload 的 redeemed 保留、CLI 依赖检查、D1 nonce reclaim、D2 `issued_valid` 均判红。
 
 已知限制：“不回复”的断言用固定 200 ms 观察窗口，在很慢的主机上可能空过（不会误报失败）。
