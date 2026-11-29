@@ -15206,3 +15206,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **交付**：`my_widget_set_font_resolver`：绘制每个控件前向上找最近的解析函数，返回字体则设为画布字体（字号取控件 `font_size` 样式），返回 NULL 保留已有字体；画布状态按控件保存恢复。新增适配函数 `my_css_font_registry_widget_resolver` 可直接作为解析函数，主题 `font-family` 由此作用于 label、button、menu、chart 等没有 `set_font` 的控件。至此 `@font-face` → 控件绘制的链路完整。
 - **TDD 与变异**：`test_myui_window_manager` 新增 2 例（263 例），实现前编译失败；5 项变异全部判红。
 - **验证**：普通与 ASan+UBSan 下 263/263，泄漏总量与改动前相同；`build-myui-tests` 全量 484/484；`build-current-vk` 构建通过。详见 `docs/myui_remaining_work.md` 同日补充。本提交自身的远端工作流结果不在此预写。
+
+## 审查：设备注册码、core_app keyring 与控件字体解析（2026-11-29）
+
+- **范围**：同步 `cc48fe10`…`77c6afb0` 共 11 个提交。通读了 `break_enroll`（一次性注册码）、core_app `--keyring-file`（启动加载、每 60 tick 重读、吊销时关闭会话、失败时保留旧密钥），以及 `my_widget_set_font_resolver` 和 `my_css_font_registry_widget_resolver`。未发现行为缺陷。
+- **修正（仅注释）**：`my_widget.h` 中 `my_widget_set_font_resolver` 的注释说字号「保持画布原有字号」，并把 `my_css_font_registry_get_for_widget` 举为典型解析函数。实际行为是取控件的 `font_size` 样式（默认 16），而且那个函数的签名与解析函数类型不同，能直接安装的是 `my_css_font_registry_widget_resolver`。注释已按实现改正，`my_widget.c` 中的内部注释同步改正。另外，新 typedef 被插在 `my_widget_child_removed_hook_t` 和它自己的文档注释之间，使两段注释粘连；已移回原位。`docs/myui_remaining_work.md` 的描述本来就正确，未改。
+- **远端**：区间内 `211769e7` 的 CI run `46136575887` 失败于 `macOS Cocoa + MoltenVK (Clang)` 的 `upload-artifact` 步骤（`ENOTFOUND`，runner 网络问题），测试步骤本身通过，后续提交恢复，与代码无关。其余提交的 CI 与 windows-d3d12 均为 success。
+- **验证**：`build-macos-current`（Metal）全量 ctest 467/467，`build-macos`（MoltenVK）470/470，各 10 项既有条件 skip；改注释后 myui 相关 60/60。Snowflake 构建 `/tmp/break-snow` 中 enroll、keyring、keygen、core_app 网络、editor_shell、break_session 共 22 项通过。
+- 本提交自身的远端工作流结果不在此预写。

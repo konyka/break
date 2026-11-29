@@ -78,14 +78,14 @@ struct my_layouter_t;
 typedef void (*my_widget_removed_hook_t)(my_widget_t* root,
                                          my_widget_t* removed);
 
-/** @brief Parent-local hook invoked by explicit removal notification;
- * remove_child invokes it before detaching. */
 /** @brief Font a widget paints with for `state`, or NULL to keep the font
  * the canvas already has. See my_widget_set_font_resolver. */
 typedef my_font_t* (*my_widget_font_resolver_fn_t)(void* user,
                                                     my_widget_t* widget,
                                                     my_widget_state_t state);
 
+/** @brief Parent-local hook invoked by explicit removal notification;
+ * remove_child invokes it before detaching. */
 typedef void (*my_widget_child_removed_hook_t)(my_widget_t* parent,
                                                my_widget_t* child);
 
@@ -398,13 +398,14 @@ int32_t my_widget_style_get_length_auto(my_widget_t* widget,
 
 /** @brief Install a font resolver at this widget (NULL clears it). While
  * painting, each widget looks up the nearest resolver on itself or an
- * ancestor and, if it returns a font, sets it on the canvas (keeping the
- * canvas font size) before the widget's on_paint, so widgets that call
- * my_vgcanvas_set_font(vg, NULL, size) draw with it. The canvas state is
- * saved around each widget, so the font does not leak to siblings. NULL
- * from the resolver keeps the inherited canvas font. `user` is borrowed and
- * must outlive the install. A typical resolver is
- * my_css_font_registry_get_for_widget. INVALID_PARAMS for a NULL widget. */
+ * ancestor and, if it returns a font, sets it on the canvas at the widget's
+ * font_size style (default 16) before the widget's on_paint, so widgets
+ * that call my_vgcanvas_set_font(vg, NULL, size) draw with it. The canvas
+ * state is saved around each widget, so the font does not leak to siblings.
+ * NULL from the resolver keeps the inherited canvas font. `user` is borrowed
+ * and must outlive the install. A typical resolver is
+ * my_css_font_registry_widget_resolver with the registry as `user`.
+ * INVALID_PARAMS for a NULL widget. */
 my_ret_t my_widget_set_font_resolver(my_widget_t* widget,
                                      my_widget_font_resolver_fn_t resolver,
                                      void* user);

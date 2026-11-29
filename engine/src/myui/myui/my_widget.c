@@ -578,7 +578,8 @@ my_widget_t* my_widget_hit_test(my_widget_t* widget, int32_t x, int32_t y) {
 #define MY_WIDGET_PAINT_INLINE_CHILDREN 32
 
 /* The nearest font resolver on the widget or an ancestor sets the canvas
- * font for this widget (size unchanged); NULL keeps the inherited font. */
+ * font for this widget at its font_size style (default 16); NULL keeps the
+ * inherited font. */
 static void widget_apply_font_resolver(my_widget_t* widget, my_vgcanvas_t* vg) {
   my_widget_t* w;
   for (w = widget; w != NULL; w = w->parent) {
