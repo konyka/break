@@ -4,6 +4,7 @@
 
 #include <crypto/break_crypto.h>
 #include <ecs/world_session.h>
+#include <network/break_keyring.h>
 #include <network/break_net_adapter.h>
 #include <network/break_net_envelope.h>
 #include <network/break_net_message.h>
@@ -3367,6 +3368,7 @@ typedef struct RingFixture {
     char key[512];
     char port_file[256];
     char ring[256];
+    char codes[256];
     u16 port;
     u32 tick;
     bool started;
@@ -3402,6 +3404,8 @@ static void ring_fixture_paths(RingFixture *f, const char *name) {
     test_tmp(f->port_file, sizeof(f->port_file), file);
     snprintf(file, sizeof(file), "%s.keyring", name);
     test_tmp(f->ring, sizeof(f->ring), file);
+    snprintf(file, sizeof(file), "%s.codes", name);
+    test_tmp(f->codes, sizeof(f->codes), file);
     (void)remove(f->port_file);
     f->config.bind = "127.0.0.1:0";
     f->config.tls_cert = f->cert;
@@ -3448,6 +3452,7 @@ static void ring_fixture_dispose(RingFixture *f) {
     f->trace = NULL;
     (void)remove(f->port_file);
     (void)remove(f->ring);
+    (void)remove(f->codes);
 }
 
 /* Copies the whole trace into text (NUL-terminated). */
@@ -3689,6 +3694,116 @@ static int ring_connect(RingClient *c, RingFixture *server, const u8 key_id[8], 
     return ring_client_wait_welcome(c, 5000u);
 }
 
+static void enroll_test_code(u8 out[16], u8 seed) {
+    for (u32 i = 0u; i < 16u; ++i) out[i] = (u8)(seed + i * 7u);
+}
+
+static bool ring_codes_write(const char *path, unsigned mask) {
+    static const char hex[] = "0123456789abcdef";
+    FILE *f = fopen(path, "wb");
+    bool ok = f != NULL;
+    for (u32 k = 0u; ok && k < 3u; ++k) {
+        u8 code[16];
+        if ((mask & (1u << k)) == 0u) continue;
+        enroll_test_code(code, (u8)(0x20u + k * 0x30u));
+        for (u32 i = 0u; i < 16u; ++i) {
+            ok = fputc(hex[code[i] >> 4], f) != EOF && fputc(hex[code[i] & 0x0fu], f) != EOF;
+        }
+        ok = ok && fprintf(f, " 4102444800000\n") == 15;
+    }
+    if (f && fclose(f) != 0) ok = false;
+    return ok;
+}
+
+static bool ring_client_enroll(RingClient *c, const u8 code[16], u8 result[41]) {
+    BreakNetEnvelope env;
+    SnowNetworkBuffer *out = NULL;
+    u8 wire[BREAK_NET_ENVELOPE_HEADER_SIZE + 16u];
+    usize wire_size = 0u;
+    u64 deadline;
+    memset(&env, 0, sizeof(env));
+    env.protocol_version = 1u;
+    env.message_id = BREAK_NET_MESSAGE_ID_ENROLL;
+    env.sequence = c->next_seq++;
+    env.payload = code;
+    env.payload_size = 16u;
+    if (break_net_envelope_encode(&env, wire, sizeof(wire), &wire_size) != BREAK_NET_ENVELOPE_OK ||
+        SnowNetworkBufferCreate(&out) != SNOW_OK) {
+        return false;
+    }
+    bool sent = SnowSslWrite(c->ssl, (const char *)wire, wire_size, out) == 0 &&
+                ring_client_flush(c, out);
+    SnowNetworkBufferDestroy(out);
+    if (!sent) return false;
+    deadline = ring_now_ms() + 5000u;
+    while (ring_now_ms() < deadline) {
+        int got = ring_client_recv(c, &env, (u32)(deadline - ring_now_ms()) + 1u);
+        if (got != 1) return false;
+        if (env.message_id != BREAK_NET_MESSAGE_ID_ENROLL_RESULT) continue;
+        if (env.protocol_version != 1u || env.payload_size != 41u) return false;
+        memcpy(result, env.payload, 41u);
+        return true;
+    }
+    return false;
+}
+
+static bool ring_enroll_once(RingClient *c, RingFixture *server, const u8 code[16],
+                             u8 result[41]) {
+    bool ok = ring_client_open(c, server) && ring_client_enroll(c, code, result);
+    bool closed = ok && ring_client_wait_closed(c, 3000u);
+    ring_client_close(c);
+    return ok && closed;
+}
+
+static int ring_connect_issued(RingClient *c, RingFixture *server, const u8 key_id[8],
+                               const u8 psk[32]) {
+    if (!ring_client_open(c, server) || !ring_client_auth(c, key_id, psk)) return 0;
+    return ring_client_wait_welcome(c, 5000u);
+}
+
+static bool ring_file_contains(const char *path, const char *needle) {
+    char text[BREAK_KEYRING_MAX_FILE_BYTES + 1u];
+    FILE *f = fopen(path, "rb");
+    usize n = 0u;
+    if (!f) return false;
+    n = fread(text, 1u, BREAK_KEYRING_MAX_FILE_BYTES, f);
+    fclose(f);
+    text[n] = '\0';
+    return strstr(text, needle) != NULL;
+}
+
+static bool ring_file_has_key(const char *path, const u8 key_id[8], const u8 psk[32]) {
+    char line[83];
+    char *at = line;
+    for (u32 i = 0u; i < 8u; ++i) at += snprintf(at, 3u, "%02x", key_id[i]);
+    *at++ = ' ';
+    for (u32 i = 0u; i < 32u; ++i) at += snprintf(at, 3u, "%02x", psk[i]);
+    *at++ = '\n';
+    *at = '\0';
+    return ring_file_contains(path, line);
+}
+
+static bool ring_append_key(const char *path, const u8 key_id[8], u8 psk_base) {
+    FILE *f = fopen(path, "ab");
+    u8 psk[32];
+    bool ok = f != NULL;
+    ring_psk(psk, psk_base);
+    for (u32 i = 0u; ok && i < 8u; ++i) ok = fprintf(f, "%02x", key_id[i]) == 2;
+    ok = ok && fputc(' ', f) != EOF;
+    for (u32 i = 0u; ok && i < 32u; ++i) ok = fprintf(f, "%02x", psk[i]) == 2;
+    ok = ok && fputc('\n', f) != EOF;
+    if (f && fclose(f) != 0) ok = false;
+    return ok;
+}
+
+static bool enroll_reply_rejected(const u8 result[41]) {
+    if (result[0] != 1u) return false;
+    for (u32 i = 1u; i < 41u; ++i) {
+        if (result[i] != 0u) return false;
+    }
+    return true;
+}
+
 TEST(keyring_file_authenticates_listed_devices) {
     RingFixture f;
     RingClient a, b;
@@ -3854,6 +3969,260 @@ TEST(keyring_tick_reloads_the_file_on_its_cadence) {
     ASSERT_TRUE(rewritten);
     ASSERT_EQ(early, 2u);
     ASSERT_EQ(due, 1u);
+    ASSERT_TRUE(stopped);
+}
+
+TEST(enrollment_appends_and_reloads_issued_key_without_losing_external_lines) {
+    RingFixture f;
+    RingClient enrollee, device, again, external;
+    u8 code[16], issued[41] = {0}, reused[41] = {0};
+    bool written, codes_written, started = false, external_added = false;
+    bool enrolled = false, persisted = false, reused_ok = false, stopped;
+    int device_auth = 0, external_auth = 0;
+    u32 keys = 0u;
+    enroll_test_code(code, 0x20u);
+    ring_fixture_paths(&f, "core_app_enroll_persist");
+    f.config.enroll_codes_file = f.codes;
+    written = ring_write(f.ring, true, false);
+    codes_written = ring_codes_write(f.codes, 1u);
+    if (written && codes_written) started = ring_fixture_start(&f);
+    if (started) {
+        external_added = ring_append_key(f.ring, k_ring_id_b, 0x50u);
+        enrolled = ring_enroll_once(&enrollee, &f, code, issued);
+        persisted = enrolled && issued[0] == 0u &&
+                    ring_file_has_key(f.ring, issued + 1u, issued + 9u);
+        core_app_net_transport_keyring_reload_for_test(f.transport);
+        keys = core_app_net_transport_keyring_count_for_test(f.transport);
+        if (persisted) device_auth = ring_connect_issued(&device, &f, issued + 1u, issued + 9u);
+        external_auth = ring_connect(&external, &f, k_ring_id_b, 0x50u);
+        reused_ok = ring_enroll_once(&again, &f, code, reused);
+    }
+    ring_client_close(&device);
+    ring_client_close(&external);
+    stopped = ring_fixture_stop(&f);
+    ring_fixture_dispose(&f);
+    ASSERT_TRUE(written);
+    ASSERT_TRUE(codes_written);
+    ASSERT_TRUE(started);
+    ASSERT_TRUE(external_added);
+    ASSERT_TRUE(enrolled);
+    ASSERT_TRUE(persisted);
+    ASSERT_EQ(keys, 3u);
+    ASSERT_EQ(device_auth, 1);
+    ASSERT_EQ(external_auth, 1);
+    ASSERT_TRUE(reused_ok);
+    ASSERT_TRUE(enroll_reply_rejected(reused));
+    ASSERT_TRUE(stopped);
+}
+
+TEST(enrollment_append_failure_is_visible_and_does_not_consume_the_code) {
+    RingFixture f;
+    RingClient failed, retry;
+    u8 code[16], rejected[41] = {0}, issued[41] = {0};
+    bool written, codes_written, started = false, removed = false, made_dir = false;
+    bool failed_reply = false, restored = false, retried = false, stopped;
+    u32 trace_failures = 0u;
+    u64 counted_failures = 0u;
+    enroll_test_code(code, 0x20u);
+    ring_fixture_paths(&f, "core_app_enroll_append_failure");
+    f.config.enroll_codes_file = f.codes;
+    written = ring_write(f.ring, true, false);
+    codes_written = ring_codes_write(f.codes, 1u);
+    if (written && codes_written) started = ring_fixture_start(&f);
+    if (started) {
+        removed = remove(f.ring) == 0;
+        made_dir = removed && mkdir(f.ring, 0700) == 0;
+        if (made_dir) failed_reply = ring_enroll_once(&failed, &f, code, rejected);
+        trace_failures = ring_trace_count(f.trace, "event=enroll_persist result=failed\n");
+        if (made_dir) restored = rmdir(f.ring) == 0 && ring_write(f.ring, true, false);
+        if (restored) {
+            core_app_net_transport_keyring_reload_for_test(f.transport);
+            retried = ring_enroll_once(&retry, &f, code, issued);
+        }
+    }
+    stopped = ring_fixture_stop(&f);
+    counted_failures = ring_trace_count(f.trace, " persist_failed=1 ");
+    ring_fixture_dispose(&f);
+    ASSERT_TRUE(written);
+    ASSERT_TRUE(codes_written);
+    ASSERT_TRUE(started);
+    ASSERT_TRUE(removed);
+    ASSERT_TRUE(made_dir);
+    ASSERT_TRUE(failed_reply);
+    ASSERT_TRUE(enroll_reply_rejected(rejected));
+    ASSERT_EQ(trace_failures, 1u);
+    ASSERT_TRUE(restored);
+    ASSERT_TRUE(retried);
+    ASSERT_EQ(issued[0], 0u);
+    ASSERT_EQ(counted_failures, 1u);
+    ASSERT_TRUE(stopped);
+}
+
+TEST(enrollment_codes_reload_is_atomic_and_keeps_redeemed_state) {
+    RingFixture f;
+    RingClient a, b, c_rejected, b_rejected, a_rejected, c;
+    u8 code_a[16], code_b[16], code_c[16];
+    u8 issued_a[41] = {0}, issued_b[41] = {0}, rejected_c[41] = {0};
+    u8 rejected_b[41] = {0}, rejected_a[41] = {0}, issued_c[41] = {0};
+    bool written, codes_written, started = false, rewritten = false, broken = false;
+    bool restored = false, a_ok = false, b_ok = false, c_rejected_ok = false;
+    bool b_rejected_ok = false, a_rejected_ok = false, c_ok = false, stopped;
+    enroll_test_code(code_a, 0x20u);
+    enroll_test_code(code_b, 0x50u);
+    enroll_test_code(code_c, 0x80u);
+    ring_fixture_paths(&f, "core_app_enroll_reload");
+    f.config.enroll_codes_file = f.codes;
+    written = ring_write(f.ring, true, false);
+    codes_written = ring_codes_write(f.codes, 3u);
+    if (written && codes_written) started = ring_fixture_start(&f);
+    if (started) {
+        a_ok = ring_enroll_once(&a, &f, code_a, issued_a);
+        rewritten = ring_codes_write(f.codes, 2u);
+        core_app_net_transport_keyring_reload_for_test(f.transport);
+        b_ok = ring_enroll_once(&b, &f, code_b, issued_b);
+        broken = ring_write_text(f.codes, "not a codes line\n");
+        core_app_net_transport_keyring_reload_for_test(f.transport);
+        c_rejected_ok = ring_enroll_once(&c_rejected, &f, code_c, rejected_c);
+        b_rejected_ok = ring_enroll_once(&b_rejected, &f, code_b, rejected_b);
+        restored = ring_codes_write(f.codes, 7u);
+        core_app_net_transport_keyring_reload_for_test(f.transport);
+        a_rejected_ok = ring_enroll_once(&a_rejected, &f, code_a, rejected_a);
+        c_ok = ring_enroll_once(&c, &f, code_c, issued_c);
+    }
+    stopped = ring_fixture_stop(&f);
+    ring_fixture_dispose(&f);
+    ASSERT_TRUE(written);
+    ASSERT_TRUE(codes_written);
+    ASSERT_TRUE(started);
+    ASSERT_TRUE(a_ok);
+    ASSERT_EQ(issued_a[0], 0u);
+    ASSERT_TRUE(rewritten);
+    ASSERT_TRUE(b_ok);
+    ASSERT_EQ(issued_b[0], 0u);
+    ASSERT_TRUE(broken);
+    ASSERT_TRUE(c_rejected_ok);
+    ASSERT_TRUE(enroll_reply_rejected(rejected_c));
+    ASSERT_TRUE(b_rejected_ok);
+    ASSERT_TRUE(enroll_reply_rejected(rejected_b));
+    ASSERT_TRUE(restored);
+    ASSERT_TRUE(a_rejected_ok);
+    ASSERT_TRUE(enroll_reply_rejected(rejected_a));
+    ASSERT_TRUE(c_ok);
+    ASSERT_EQ(issued_c[0], 0u);
+    ASSERT_TRUE(stopped);
+}
+
+TEST(enrollment_codes_use_the_keyring_reload_cadence) {
+    RingFixture f;
+    RingClient b;
+    u8 code_b[16], issued[41] = {0};
+    bool written, codes_written, started = false, rewritten = false;
+    bool enrolled = false, stopped;
+    u32 early = 0u, due = 0u;
+    enroll_test_code(code_b, 0x50u);
+    ring_fixture_paths(&f, "core_app_enroll_cadence");
+    f.config.enroll_codes_file = f.codes;
+    written = ring_write(f.ring, true, false);
+    codes_written = ring_codes_write(f.codes, 3u);
+    if (written && codes_written) started = ring_fixture_start(&f);
+    if (started) {
+        core_app_net_transport_keyring_reload_for_test(f.transport);
+        rewritten = ring_codes_write(f.codes, 2u);
+        for (u32 i = 0u; i + 1u < CORE_APP_NET_KEYRING_RELOAD_TICKS; ++i) ring_tick(&f);
+        early = core_app_net_transport_enroll_code_count_for_test(f.transport);
+        ring_tick(&f);
+        due = core_app_net_transport_enroll_code_count_for_test(f.transport);
+        enrolled = ring_enroll_once(&b, &f, code_b, issued);
+    }
+    stopped = ring_fixture_stop(&f);
+    ring_fixture_dispose(&f);
+    ASSERT_TRUE(written);
+    ASSERT_TRUE(codes_written);
+    ASSERT_TRUE(started);
+    ASSERT_TRUE(rewritten);
+    ASSERT_EQ(early, 2u);
+    ASSERT_EQ(due, 1u);
+    ASSERT_TRUE(enrolled);
+    ASSERT_EQ(issued[0], 0u);
+    ASSERT_TRUE(stopped);
+}
+
+TEST(enrollment_per_ip_limit_rejects_real_connections) {
+    RingFixture f;
+    RingClient first, limited;
+    bool written, codes_written, started = false, first_open = false, limited_open = true;
+    bool stopped;
+    u64 denied = 0u;
+    ring_fixture_paths(&f, "core_app_enroll_rate");
+    f.config.enroll_codes_file = f.codes;
+    f.config.enroll_per_ip_per_minute = 1u;
+    written = ring_write(f.ring, true, false);
+    codes_written = ring_codes_write(f.codes, 1u);
+    if (written && codes_written) started = ring_fixture_start(&f);
+    if (started) {
+        first_open = ring_client_open(&first, &f);
+        ring_client_close(&first);
+        limited_open = ring_client_open(&limited, &f);
+        denied = break_net_reactor_admission_denied(
+            core_app_net_transport_reactor_for_test(f.transport));
+        ring_client_close(&limited);
+    }
+    stopped = ring_fixture_stop(&f);
+    ring_fixture_dispose(&f);
+    ASSERT_TRUE(written);
+    ASSERT_TRUE(codes_written);
+    ASSERT_TRUE(started);
+    ASSERT_TRUE(first_open);
+    ASSERT_FALSE(limited_open);
+    ASSERT_EQ(denied, 1u);
+    ASSERT_TRUE(stopped);
+}
+
+TEST(keyring_successor_open_reclaims_a_closing_slot) {
+    static const u8 old_nonce[16] = {0x31u, 0x32u, 0x33u};
+    static const u8 new_nonce[16] = {0xa1u, 0xa2u, 0xa3u};
+    const BreakConnectionKey key = 0xa01u;
+    RingFixture f;
+    CoreAppNetConnectionTestView before;
+    CoreAppNetConnectionTestView after;
+    BreakNetReactor *reactor;
+    u8 code[BREAK_NET_ENROLL_PAYLOAD] = {0};
+    bool written, started = false, opened = false, rejected = false;
+    bool successor = false, enqueued = false, close_requested = true, stopped;
+    memset(&before, 0, sizeof(before));
+    memset(&after, 0, sizeof(after));
+    ring_fixture_paths(&f, "core_app_keyring_successor");
+    written = ring_write(f.ring, true, false);
+    if (written) started = ring_fixture_start(&f);
+    reactor = started ? core_app_net_transport_reactor_for_test(f.transport) : NULL;
+    if (reactor != NULL &&
+        break_net_reactor_add_identity_for_test(reactor, key, old_nonce) &&
+        break_net_reactor_enqueue_opened_for_test(reactor, key)) {
+        ring_tick(&f);
+        opened = core_app_net_transport_connection_for_test(f.transport, 0u, &before) &&
+                 before.key == key && before.session_state == BREAK_SESSION_NEW;
+        rejected = break_net_reactor_enqueue_message_for_test(
+            reactor, key, BREAK_NET_MESSAGE_ID_ENROLL, 1u, code, sizeof(code));
+        break_net_reactor_retire_key_for_test(reactor, key);
+        successor = break_net_reactor_add_identity_for_test(reactor, key, new_nonce);
+        enqueued = break_net_reactor_enqueue_opened_for_test(reactor, key);
+        if (rejected && enqueued) ring_tick(&f);
+        (void)core_app_net_transport_connection_for_test(f.transport, 0u, &after);
+        close_requested = break_net_reactor_close_requested_for_test(reactor, key);
+        break_net_reactor_retire_key_for_test(reactor, key);
+    }
+    stopped = ring_fixture_stop(&f);
+    ring_fixture_dispose(&f);
+    ASSERT_TRUE(written);
+    ASSERT_TRUE(started);
+    ASSERT_TRUE(opened);
+    ASSERT_TRUE(rejected);
+    ASSERT_EQ(before.session_state, BREAK_SESSION_NEW);
+    ASSERT_TRUE(successor);
+    ASSERT_TRUE(enqueued);
+    ASSERT_EQ(after.key, key);
+    ASSERT_EQ(after.session_state, BREAK_SESSION_NEW);
+    ASSERT_FALSE(close_requested);
     ASSERT_TRUE(stopped);
 }
 
@@ -4058,6 +4427,12 @@ TEST_MAIN_BEGIN()
     RUN_TEST(keyring_reload_revokes_removed_device);
     RUN_TEST(keyring_reload_rejects_a_bad_file_and_keeps_the_ring);
     RUN_TEST(keyring_tick_reloads_the_file_on_its_cadence);
+    RUN_TEST(enrollment_appends_and_reloads_issued_key_without_losing_external_lines);
+    RUN_TEST(enrollment_append_failure_is_visible_and_does_not_consume_the_code);
+    RUN_TEST(enrollment_codes_reload_is_atomic_and_keeps_redeemed_state);
+    RUN_TEST(enrollment_codes_use_the_keyring_reload_cadence);
+    RUN_TEST(enrollment_per_ip_limit_rejects_real_connections);
+    RUN_TEST(keyring_successor_open_reclaims_a_closing_slot);
     RUN_TEST(keyring_start_fails_on_a_bad_file);
     RUN_TEST(keyring_destroy_keeps_the_ring_while_auth_cannot_be_cleared);
     RUN_TEST(keyring_config_needs_exactly_one_key_source);

@@ -260,6 +260,92 @@ if(MODE STREQUAL "start_failure")
     return()
 endif()
 
+if(MODE STREQUAL "enrollment")
+    foreach(var NET_CLIENT TLS_CERT TLS_KEY)
+        if(NOT DEFINED ${var} OR "${${var}}" STREQUAL "")
+            message(FATAL_ERROR "${var} is required for MODE=enrollment")
+        endif()
+    endforeach()
+    set(ENV{CORE_APP_TEST_PSK}
+        "0f1e2d3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeeff0")
+    set(enroll_code "00112233445566778899aabbccddeeff")
+    set(ENV{CORE_APP_TEST_ENROLL_CODE} "${enroll_code}")
+    set(ENV{CORE_APP_TEST_ENROLL_STATE} "${WORK_DIR}/issued.key")
+    file(WRITE "${WORK_DIR}/server.keyring"
+        "636f726561707031 $ENV{CORE_APP_TEST_PSK}\n")
+    file(WRITE "${WORK_DIR}/server.codes" "${enroll_code} 4102444800000\n")
+    execute_process(
+        COMMAND ${CORE_APP_RUNNER} "${CORE_APP}" ${common_args}
+            --network --bind 127.0.0.1:0 --tls-cert "${TLS_CERT}" --tls-key "${TLS_KEY}"
+            --psk-env CORE_APP_TEST_PSK --enroll-codes-file "${WORK_DIR}/server.codes"
+            --port-file "${WORK_DIR}/dependency.port"
+        RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 60)
+    if(NOT rc EQUAL 2 OR NOT err MATCHES "--enroll-codes-file requires --keyring-file")
+        message(FATAL_ERROR "enrollment without keyring: rc=${rc}, want CLI error\n${out}${err}")
+    endif()
+    if(EXISTS "${WORK_DIR}/dependency.port")
+        message(FATAL_ERROR "enrollment CLI rejection left a port file")
+    endif()
+    execute_process(
+        COMMAND ${CORE_APP_RUNNER} "${CORE_APP}" ${common_args}
+            --trace "${WORK_DIR}/enroll.trace"
+            --network --bind 127.0.0.1:0 --tls-cert "${TLS_CERT}" --tls-key "${TLS_KEY}"
+            --keyring-file "${WORK_DIR}/server.keyring"
+            --enroll-codes-file "${WORK_DIR}/server.codes"
+            --enroll-per-ip-per-minute 60 --port-file "${WORK_DIR}/server.port" --net-poll-ms 1
+        COMMAND "${NET_CLIENT}" "${WORK_DIR}/server.port" "${WORK_DIR}/enroll.report" enroll
+        RESULTS_VARIABLE results OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 120)
+    list(GET results 0 server_rc)
+    list(GET results 1 client_rc)
+    set(report "")
+    if(EXISTS "${WORK_DIR}/enroll.report")
+        file(READ "${WORK_DIR}/enroll.report" report)
+    endif()
+    if(NOT server_rc EQUAL 0 OR NOT client_rc EQUAL 0)
+        message(FATAL_ERROR "enrollment failed: server=${server_rc} client=${client_rc}\n${report}\n${err}")
+    endif()
+    file(READ "${WORK_DIR}/server.keyring" persisted)
+    file(READ "${WORK_DIR}/issued.key" issued_line)
+    set(initial_line "636f726561707031 $ENV{CORE_APP_TEST_PSK}\n")
+    string(LENGTH "${initial_line}" initial_length)
+    string(SUBSTRING "${persisted}" 0 ${initial_length} initial_prefix)
+    string(SUBSTRING "${persisted}" ${initial_length} -1 appended_line)
+    if(NOT initial_prefix STREQUAL initial_line OR NOT appended_line STREQUAL issued_line)
+        message(FATAL_ERROR "issued key was not appended as one keyring line\n${persisted}")
+    endif()
+    if(EXISTS "${WORK_DIR}/server.port")
+        message(FATAL_ERROR "enrollment server left its port file")
+    endif()
+    execute_process(
+        COMMAND ${CORE_APP_RUNNER} "${CORE_APP}" ${common_args}
+            --trace "${WORK_DIR}/restart.trace"
+            --network --bind 127.0.0.1:0 --tls-cert "${TLS_CERT}" --tls-key "${TLS_KEY}"
+            --keyring-file "${WORK_DIR}/server.keyring"
+            --enroll-codes-file "${WORK_DIR}/server.codes"
+            --port-file "${WORK_DIR}/restart.port" --net-poll-ms 1
+        COMMAND "${NET_CLIENT}" "${WORK_DIR}/restart.port" "${WORK_DIR}/restart.report" issued-auth
+        RESULTS_VARIABLE restart_results OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 120)
+    list(GET restart_results 0 restart_server_rc)
+    list(GET restart_results 1 restart_client_rc)
+    set(restart_report "")
+    if(EXISTS "${WORK_DIR}/restart.report")
+        file(READ "${WORK_DIR}/restart.report" restart_report)
+    endif()
+    unset(ENV{CORE_APP_TEST_PSK})
+    unset(ENV{CORE_APP_TEST_ENROLL_CODE})
+    unset(ENV{CORE_APP_TEST_ENROLL_STATE})
+    if(NOT restart_server_rc EQUAL 0 OR NOT restart_client_rc EQUAL 0)
+        message(FATAL_ERROR
+            "enrollment restart authentication failed: server=${restart_server_rc} client=${restart_client_rc}\n${restart_report}\n${err}")
+    endif()
+    file(READ "${WORK_DIR}/restart.trace" restart_trace)
+    if(NOT restart_trace MATCHES "event=network_session result=authenticated")
+        message(FATAL_ERROR "restarted server did not authenticate the persisted key\n${restart_trace}")
+    endif()
+    message(STATUS "core_app TLS enrollment, append and restart contract passed")
+    return()
+endif()
+
 if(NOT MODE STREQUAL "loopback" AND NOT MODE STREQUAL "late_auth" AND NOT MODE STREQUAL "voice"
    AND NOT MODE STREQUAL "voice_relay" AND NOT MODE STREQUAL "voice_relay_off"
    AND NOT MODE STREQUAL "voice_mute" AND NOT MODE STREQUAL "voice_flood"

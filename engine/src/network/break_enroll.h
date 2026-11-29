@@ -60,8 +60,9 @@ typedef enum BreakEnrollResult {
     BREAK_ENROLL_OK = 0,
     BREAK_ENROLL_REJECTED, /* unknown, already redeemed or expired code */
     BREAK_ENROLL_FULL      /* the key could not be issued: the ring is full,
-                            * 8 random key ids all collided, or the CSPRNG
-                            * or an allocation failed; the code stays unused */
+                            * 8 random key ids all collided, or the CSPRNG,
+                            * allocation or persistence append failed;
+                            * the code stays unused */
 } BreakEnrollResult;
 
 /* Redeems code: on BREAK_ENROLL_OK a new random key id and PSK are in the
@@ -70,12 +71,25 @@ typedef enum BreakEnrollResult {
 BreakEnrollResult break_enroll_redeem(BreakEnroll *enroll, const u8 code[16],
                                       u8 out_key_id[8], u8 out_psk[32]);
 
+typedef bool (*BreakEnrollAppendFn)(void *user, const u8 key_id[8], const u8 psk[32]);
+typedef bool (*BreakEnrollRollbackFn)(void *user, const u8 key_id[8]);
+
+/* Optional synchronous persistence, normally installed by the embedding app
+ * before any code is redeemed. append runs after the key enters the ring but
+ * before the code is consumed: false removes the key, leaves the code unused
+ * and returns BREAK_ENROLL_FULL. rollback runs before cancel removes the key;
+ * false keeps both the key and the redeemed state. Callbacks must not mutate
+ * the table or ring. Both functions are NULL to clear; otherwise both are
+ * required. False when a redeem has already happened. */
+bool break_enroll_set_persistence(BreakEnroll *enroll, BreakEnrollAppendFn append,
+                                  BreakEnrollRollbackFn rollback, void *user);
+
 /* Undoes a redeem whose result could not be delivered: when code was
  * redeemed through this table and key_id is the key that redeem issued
  * (still in the ring), removes that key from the ring and makes the code
- * redeemable again, also after later reloads. Call it right after the
- * redeem: a reload in between forgets the issued key, and cancel then
- * fails. stats.redeemed is not lowered. False, changing nothing, for NULL
+ * redeemable again. Call it right after the redeem: reloading or re-adding
+ * the code clears the issued id, and cancel then fails without changing the
+ * redeemed state. stats.redeemed is not lowered. False, changing nothing, for NULL
  * arguments, a code not redeemed here, or a key_id that is not its issued
  * key. */
 bool break_enroll_cancel(BreakEnroll *enroll, const u8 code[16], const u8 key_id[8]);

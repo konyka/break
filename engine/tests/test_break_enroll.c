@@ -841,6 +841,149 @@ TEST(enroll_cancel_survives_a_reload_that_keeps_the_code)
     ASSERT_EQ(after, BREAK_ENROLL_OK);
 }
 
+typedef struct TestPersistence {
+    bool append_ok;
+    bool rollback_ok;
+    u32 appends;
+    u32 rollbacks;
+    u8 key_id[8];
+    u8 psk[32];
+} TestPersistence;
+
+static bool test_enroll_append(void *user, const u8 key_id[8], const u8 psk[32])
+{
+    TestPersistence *p = (TestPersistence *)user;
+    p->appends++;
+    memcpy(p->key_id, key_id, 8u);
+    memcpy(p->psk, psk, 32u);
+    return p->append_ok;
+}
+
+static bool test_enroll_rollback(void *user, const u8 key_id[8])
+{
+    TestPersistence *p = (TestPersistence *)user;
+    p->rollbacks++;
+    return p->rollback_ok && memcmp(p->key_id, key_id, 8u) == 0;
+}
+
+TEST(enroll_append_failure_leaves_the_code_and_ring_unchanged)
+{
+    TestClock clock = {10u, 0u};
+    TestCode a = test_code(1u);
+    TestPersistence persistence = {false, true, 0u, 0u, {0}, {0}};
+    BreakKeyring *ring = break_keyring_create(4u);
+    BreakEnroll *enroll = break_enroll_create(ring, 4u, test_clock_ms, &clock);
+    BreakEnrollResult result = BREAK_ENROLL_OK;
+    u8 key_id[8] = {0xaau};
+    u8 psk[32] = {0xbbu};
+    u32 ring_after = 1u, codes_after = 0u;
+    bool hooks_set = false;
+    if (enroll != NULL) {
+        hooks_set = break_enroll_set_persistence(enroll, test_enroll_append,
+                                                 test_enroll_rollback, &persistence);
+        if (hooks_set && break_enroll_add_code(enroll, a.bytes, 1000u)) {
+            result = break_enroll_redeem(enroll, a.bytes, key_id, psk);
+            ring_after = break_keyring_count(ring);
+            codes_after = break_enroll_code_count(enroll);
+        }
+    }
+    break_enroll_destroy(enroll);
+    break_keyring_destroy(ring);
+    ASSERT_TRUE(hooks_set);
+    ASSERT_EQ(result, BREAK_ENROLL_FULL);
+    ASSERT_EQ(persistence.appends, 1u);
+    ASSERT_EQ(persistence.rollbacks, 0u);
+    ASSERT_EQ(ring_after, 0u);
+    ASSERT_EQ(codes_after, 1u);
+    ASSERT_TRUE(all_zero(key_id, sizeof(key_id)));
+    ASSERT_TRUE(all_zero(psk, sizeof(psk)));
+}
+
+TEST(enroll_cancel_rolls_back_append_and_a_failed_rollback_keeps_the_issue)
+{
+    TestClock clock = {10u, 0u};
+    TestCode a = test_code(1u);
+    TestPersistence persistence = {true, false, 0u, 0u, {0}, {0}};
+    BreakKeyring *ring = break_keyring_create(4u);
+    BreakEnroll *enroll = break_enroll_create(ring, 4u, test_clock_ms, &clock);
+    BreakEnrollResult first = BREAK_ENROLL_REJECTED, reused = BREAK_ENROLL_OK;
+    BreakEnrollResult final = BREAK_ENROLL_REJECTED;
+    u8 key_id[8] = {0};
+    u8 psk[32] = {0};
+    bool held_after_failed = false, held_after_cancel = true;
+    bool hooks_set = false, failed_cancel = true, cancelled = false;
+    if (enroll != NULL) {
+        hooks_set = break_enroll_set_persistence(enroll, test_enroll_append,
+                                                 test_enroll_rollback, &persistence);
+        if (hooks_set && break_enroll_add_code(enroll, a.bytes, 1000u)) {
+            first = break_enroll_redeem(enroll, a.bytes, key_id, psk);
+            failed_cancel = break_enroll_cancel(enroll, a.bytes, key_id);
+            held_after_failed = ring_holds(ring, key_id, psk);
+            reused = redeem(enroll, &a);
+            persistence.rollback_ok = true;
+            cancelled = break_enroll_cancel(enroll, a.bytes, key_id);
+            held_after_cancel = ring_holds(ring, key_id, psk);
+            final = redeem(enroll, &a);
+        }
+    }
+    break_enroll_destroy(enroll);
+    break_keyring_destroy(ring);
+    ASSERT_TRUE(hooks_set);
+    ASSERT_EQ(first, BREAK_ENROLL_OK);
+    ASSERT_FALSE(failed_cancel);
+    ASSERT_TRUE(held_after_failed);
+    ASSERT_EQ(reused, BREAK_ENROLL_REJECTED);
+    ASSERT_EQ(persistence.rollbacks, 2u);
+    ASSERT_TRUE(cancelled);
+    ASSERT_FALSE(held_after_cancel);
+    ASSERT_EQ(final, BREAK_ENROLL_OK);
+}
+
+TEST(enroll_cancel_after_reload_rejects_zero_issued_id)
+{
+    TestClock clock = {10u, 0u};
+    TestCode a = test_code(1u);
+    char text[64];
+    char hex[33];
+    BreakKeyring *ring = break_keyring_create(4u);
+    BreakEnroll *enroll = break_enroll_create(ring, 4u, test_clock_ms, &clock);
+    u8 key_id[8] = {0};
+    u8 psk[32] = {0};
+    u8 zero_id[8] = {0};
+    u8 zero_psk[32] = {0x5au};
+    BreakEnrollResult first = BREAK_ENROLL_REJECTED;
+    BreakEnrollResult reused = BREAK_ENROLL_OK;
+    bool zero_added = false, written = false, loaded = false, cancelled = true;
+    bool zero_held = false, issued_held = false;
+    u32 codes_after = 1u, ring_after = 0u;
+    test_code_hex(&a, hex, false);
+    hex[32] = '\0';
+    snprintf(text, sizeof(text), "%s 1000\n", hex);
+    if (ring != NULL && enroll != NULL && break_enroll_add_code(enroll, a.bytes, 1000u)) {
+        first = break_enroll_redeem(enroll, a.bytes, key_id, psk);
+        zero_added = break_keyring_add(ring, zero_id, zero_psk);
+        loaded = load_via_file(enroll, "cancel_zero_reload", text, &written);
+        cancelled = break_enroll_cancel(enroll, a.bytes, zero_id);
+        zero_held = ring_holds(ring, zero_id, zero_psk);
+        issued_held = ring_holds(ring, key_id, psk);
+        codes_after = break_enroll_code_count(enroll);
+        ring_after = break_keyring_count(ring);
+        reused = redeem(enroll, &a);
+    }
+    break_enroll_destroy(enroll);
+    break_keyring_destroy(ring);
+    ASSERT_EQ(first, BREAK_ENROLL_OK);
+    ASSERT_TRUE(zero_added);
+    ASSERT_TRUE(written);
+    ASSERT_TRUE(loaded);
+    ASSERT_FALSE(cancelled);
+    ASSERT_TRUE(zero_held);
+    ASSERT_TRUE(issued_held);
+    ASSERT_EQ(codes_after, 0u);
+    ASSERT_EQ(ring_after, 2u);
+    ASSERT_EQ(reused, BREAK_ENROLL_REJECTED);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(enroll_create_checks_arguments);
     RUN_TEST(enroll_add_refuses_null_duplicate_and_full);
@@ -859,4 +1002,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(enroll_reload_replaces_the_table_and_keeps_redeemed_codes_redeemed);
     RUN_TEST(enroll_cancel_returns_the_code_and_removes_the_key);
     RUN_TEST(enroll_cancel_survives_a_reload_that_keeps_the_code);
+    RUN_TEST(enroll_append_failure_leaves_the_code_and_ring_unchanged);
+    RUN_TEST(enroll_cancel_rolls_back_append_and_a_failed_rollback_keeps_the_issue);
+    RUN_TEST(enroll_cancel_after_reload_rejects_zero_issued_id);
 TEST_MAIN_END()

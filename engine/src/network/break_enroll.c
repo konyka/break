@@ -14,8 +14,9 @@ typedef struct BreakEnrollSlot {
     u8 redeemed;
     u8 hash[32];
     u64 expires_ms;
-    /* key issued by the redeem of this slot (valid while redeemed) */
+    /* key issued by the redeem of this slot (valid while issued_valid) */
     u8 issued_key_id[8];
+    u8 issued_valid;
 } BreakEnrollSlot;
 
 /* Occupied slots are kept contiguous: slots[0..count). redeemed_hashes
@@ -31,6 +32,9 @@ struct BreakEnroll {
     u8 (*redeemed_hashes)[32];
     usize redeemed_count;
     usize redeemed_capacity;
+    BreakEnrollAppendFn append;
+    BreakEnrollRollbackFn rollback;
+    void *persistence_user;
     BreakEnrollStats stats;
 };
 
@@ -145,6 +149,7 @@ bool break_enroll_add_code(BreakEnroll *enroll, const u8 code[16], u64 expires_m
         slot = &enroll->slots[enroll->count];
         slot->occupied = 1u;
         slot->redeemed = enroll_was_redeemed(enroll, hash) ? 1u : 0u;
+        slot->issued_valid = 0u;
         memcpy(slot->hash, hash, 32u);
         slot->expires_ms = expires_ms;
         enroll->count++;
@@ -311,6 +316,19 @@ static void enroll_zero_outputs(u8 out_key_id[8], u8 out_psk[32])
     if (out_psk != NULL) enroll_wipe(out_psk, 32u);
 }
 
+bool break_enroll_set_persistence(BreakEnroll *enroll, BreakEnrollAppendFn append,
+                                  BreakEnrollRollbackFn rollback, void *user)
+{
+    if (enroll == NULL || enroll->redeemed_count != 0u ||
+        (append == NULL) != (rollback == NULL)) {
+        return false;
+    }
+    enroll->append = append;
+    enroll->rollback = rollback;
+    enroll->persistence_user = user;
+    return true;
+}
+
 BreakEnrollResult break_enroll_redeem(BreakEnroll *enroll, const u8 code[16],
                                       u8 out_key_id[8], u8 out_psk[32])
 {
@@ -346,13 +364,21 @@ BreakEnrollResult break_enroll_redeem(BreakEnroll *enroll, const u8 code[16],
         result = BREAK_ENROLL_FULL;
     } else {
         slot = &enroll->slots[index];
-        slot->redeemed = 1u;
-        memcpy(slot->issued_key_id, key_id, 8u);
-        memcpy(enroll->redeemed_hashes[enroll->redeemed_count++], hash, 32u);
-        memcpy(out_key_id, key_id, 8u);
-        memcpy(out_psk, psk, 32u);
-        enroll->stats.redeemed++;
-        result = BREAK_ENROLL_OK;
+        if (enroll->append != NULL &&
+            !enroll->append(enroll->persistence_user, key_id, psk)) {
+            (void)break_keyring_remove(enroll->ring, key_id);
+            enroll->stats.ring_full++;
+            result = BREAK_ENROLL_FULL;
+        } else {
+            slot->redeemed = 1u;
+            slot->issued_valid = 1u;
+            memcpy(slot->issued_key_id, key_id, 8u);
+            memcpy(enroll->redeemed_hashes[enroll->redeemed_count++], hash, 32u);
+            memcpy(out_key_id, key_id, 8u);
+            memcpy(out_psk, psk, 32u);
+            enroll->stats.redeemed++;
+            result = BREAK_ENROLL_OK;
+        }
     }
     enroll_wipe(hash, sizeof(hash));
     enroll_wipe(key_id, sizeof(key_id));
@@ -374,10 +400,14 @@ bool break_enroll_cancel(BreakEnroll *enroll, const u8 code[16], const u8 key_id
         enroll_wipe(hash, sizeof(hash));
         return false;
     }
-    if (enroll_match(enroll, hash, &index) && enroll->slots[index].redeemed != 0u) {
+    if (enroll_match(enroll, hash, &index) && enroll->slots[index].redeemed != 0u &&
+        enroll->slots[index].issued_valid != 0u) {
         slot = &enroll->slots[index];
         for (i = 0u; i < 8u; i++) diff |= (u8)(slot->issued_key_id[i] ^ key_id[i]);
-        if (diff == 0u && break_keyring_remove(enroll->ring, key_id)) {
+        if (diff == 0u &&
+            (enroll->rollback == NULL ||
+             enroll->rollback(enroll->persistence_user, key_id)) &&
+            break_keyring_remove(enroll->ring, key_id)) {
             for (i = 0u; i < enroll->redeemed_count; i++) {
                 if (memcmp(enroll->redeemed_hashes[i], hash, 32u) == 0) {
                     enroll->redeemed_count--;
@@ -388,6 +418,7 @@ bool break_enroll_cancel(BreakEnroll *enroll, const u8 code[16], const u8 key_id
                 }
             }
             slot->redeemed = 0u;
+            slot->issued_valid = 0u;
             enroll_wipe(slot->issued_key_id, sizeof(slot->issued_key_id));
             cancelled = true;
         }

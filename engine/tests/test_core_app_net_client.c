@@ -13,11 +13,13 @@
  * BRFG/BRA1 packets with the optional aspect transport; "world" exchanges
  * BRWD/BRWC packets with the optional World transport; "prediction" sends
  * prediction input batches and checks the server's snapshots; "world-reliable"
- * checks that a --world-reliable server sends every tick in order.
+ * checks that a --world-reliable server sends every tick in order; "enroll"
+ * redeems a code and authenticates the issued key; "issued-auth" repeats that
+ * authentication against a restarted server.
  *
  * Usage: test_core_app_net_client PORT_FILE REPORT_FILE
- *        [late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|world|prediction|
- *         world-reliable]
+ *        [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|
+ *         world|prediction|world-reliable]
  *        [--trace PATH]
  * The PSK is read from CORE_APP_TEST_PSK (64 hex digits). With --trace the
  * peer writes its own core_app-format trace: one
@@ -99,16 +101,19 @@ static int hex_digit(char c) {
     return -1;
 }
 
-static bool read_psk(void) {
-    const char *text = getenv("CORE_APP_TEST_PSK");
-    if (!text || strlen(text) != 64u) return false;
-    for (u32 i = 0u; i < 32u; ++i) {
+static bool decode_hex(const char *text, u8 *out, usize bytes) {
+    if (!text || strlen(text) != bytes * 2u) return false;
+    for (usize i = 0u; i < bytes; ++i) {
         int hi = hex_digit(text[2u * i]);
         int lo = hex_digit(text[2u * i + 1u]);
         if (hi < 0 || lo < 0) return false;
-        g_psk[i] = (u8)((hi << 4) | lo);
+        out[i] = (u8)((hi << 4) | lo);
     }
     return true;
+}
+
+static bool read_psk(void) {
+    return decode_hex(getenv("CORE_APP_TEST_PSK"), g_psk, sizeof(g_psk));
 }
 
 static bool wait_port(const char *path) {
@@ -369,10 +374,10 @@ done:
     return ok;
 }
 
-static bool client_auth(NetClient *c, const u8 psk[32]) {
+static bool client_auth_with_key(NetClient *c, const u8 key_id[8], const u8 psk[32]) {
     u8 payload[56];
     u8 context[40];
-    memcpy(payload, k_key_id, 8u);
+    memcpy(payload, key_id, 8u);
     for (u32 i = 0u; i < 16u; ++i) payload[8u + i] = (u8)(0x3cu + i);
     memcpy(context, "BRKAUTH2", 8u);
     memcpy(context + 8u, c->server_nonce, 16u);
@@ -382,6 +387,10 @@ static bool client_auth(NetClient *c, const u8 psk[32]) {
     }
     c->auth_sent = true;
     return client_send(c, BREAK_NET_MESSAGE_ID_AUTH, 2u, payload, sizeof(payload));
+}
+
+static bool client_auth(NetClient *c, const u8 psk[32]) {
+    return client_auth_with_key(c, k_key_id, psk);
 }
 
 /* Exactly one well-formed welcome, before any other message after AUTH. */
@@ -2583,7 +2592,136 @@ static void scenario_voice(void) {
     if (receiver) break_voice_receiver_destroy(receiver);
 }
 
+static bool client_redeem(NetClient *c, const u8 code[16], u8 result[41]) {
+    BreakNetEnvelope env;
+    u64 deadline;
+    if (!client_send(c, BREAK_NET_MESSAGE_ID_ENROLL, 1u, code, 16u)) return false;
+    deadline = now_ms() + 10000u;
+    while (now_ms() < deadline) {
+        int got = client_recv(c, &env, (u32)(deadline - now_ms()) + 1u);
+        if (got != 1) return false;
+        if (env.message_id != BREAK_NET_MESSAGE_ID_ENROLL_RESULT) continue;
+        if (env.protocol_version != 1u || env.payload_size != 41u) return false;
+        memcpy(result, env.payload, 41u);
+        return true;
+    }
+    return false;
+}
+
+static bool enroll_state_write(const char *path, const u8 key_id[8], const u8 psk[32]) {
+    static const char hex[] = "0123456789abcdef";
+    FILE *file;
+    bool ok = true;
+    if (!path) return false;
+    file = fopen(path, "wb");
+    if (!file) return false;
+    for (u32 i = 0u; i < 8u; ++i) {
+        ok = ok && fputc(hex[key_id[i] >> 4], file) != EOF &&
+             fputc(hex[key_id[i] & 0x0fu], file) != EOF;
+    }
+    ok = ok && fputc(' ', file) != EOF;
+    for (u32 i = 0u; i < 32u; ++i) {
+        ok = ok && fputc(hex[psk[i] >> 4], file) != EOF &&
+             fputc(hex[psk[i] & 0x0fu], file) != EOF;
+    }
+    ok = ok && fputc('\n', file) != EOF;
+    return fclose(file) == 0 && ok;
+}
+
+static bool enroll_state_read(const char *path, u8 key_id[8], u8 psk[32]) {
+    char line[83];
+    FILE *file = path ? fopen(path, "rb") : NULL;
+    bool ok;
+    if (!file) return false;
+    ok = fread(line, 1u, 82u, file) == 82u && line[16] == ' ' && line[81] == '\n' &&
+         fgetc(file) == EOF;
+    fclose(file);
+    if (!ok) return false;
+    line[16] = '\0';
+    line[81] = '\0';
+    return decode_hex(line, key_id, 8u) && decode_hex(line + 17, psk, 32u);
+}
+
+static void scenario_enroll(void) {
+    NetClient enrollee, device, again;
+    CoreAppSnapshot snapshot;
+    u8 code[16] = {0};
+    u8 issued[41] = {0};
+    u8 reused[41] = {0};
+    const char *state_path = getenv("CORE_APP_TEST_ENROLL_STATE");
+    bool ok, issued_valid = false;
+    memset(&enrollee, 0, sizeof(enrollee));
+    memset(&device, 0, sizeof(device));
+    memset(&again, 0, sizeof(again));
+    enrollee.fd = -1;
+    device.fd = -1;
+    again.fd = -1;
+    ok = decode_hex(getenv("CORE_APP_TEST_ENROLL_CODE"), code, sizeof(code));
+    check(ok, "enroll_code_from_environment");
+    if (ok) ok = client_open(&enrollee);
+    check(ok, "enroll_tls_challenge");
+    if (ok) ok = client_redeem(&enrollee, code, issued);
+    check(ok, "enroll_result_received");
+    if (ok) {
+        check(issued[0] == 0u, "enroll_result_success");
+        ok = issued[0] == 0u;
+        issued_valid = ok;
+    }
+    if (ok) {
+        check(client_closed_without_snapshot(&enrollee, 5000u), "enroll_connection_closed");
+        ok = enroll_state_write(state_path, issued + 1u, issued + 9u);
+        check(ok, "enroll_test_credential_saved");
+    }
+    client_close(&enrollee);
+    if (ok) ok = client_open(&device);
+    check(ok, "issued_key_tls_challenge");
+    if (ok) ok = client_auth_with_key(&device, issued + 1u, issued + 9u);
+    check(ok, "issued_key_auth_sent");
+    if (ok) ok = client_next_snapshot(&device, &snapshot, 15000u) == 1;
+    check(ok, "issued_key_authenticated");
+    if (ok) check_welcome(&device, "enrolled");
+    client_close(&device);
+    if (ok) ok = client_open(&again);
+    check(ok, "enroll_reuse_tls_challenge");
+    if (ok) ok = client_redeem(&again, code, reused);
+    check(ok, "enroll_reuse_result_received");
+    if (ok) {
+        bool rejected = reused[0] == 1u;
+        for (u32 i = 1u; i < sizeof(reused); ++i) rejected = rejected && reused[i] == 0u;
+        check(rejected, "enroll_code_cannot_be_reused");
+        check(client_closed_without_snapshot(&again, 5000u), "enroll_reuse_connection_closed");
+    }
+    client_close(&again);
+    if (issued_valid) {
+        fprintf(g_report, "enroll key_id=");
+        for (u32 i = 0u; i < 8u; ++i) fprintf(g_report, "%02x", issued[1u + i]);
+        fprintf(g_report, "\n");
+    }
+}
+
+static void scenario_issued_auth(void) {
+    NetClient device;
+    CoreAppSnapshot snapshot;
+    u8 key_id[8] = {0};
+    u8 psk[32] = {0};
+    bool ok;
+    memset(&device, 0, sizeof(device));
+    device.fd = -1;
+    ok = enroll_state_read(getenv("CORE_APP_TEST_ENROLL_STATE"), key_id, psk);
+    check(ok, "issued_test_credential_loaded");
+    if (ok) ok = client_open(&device);
+    check(ok, "restart_issued_key_tls_challenge");
+    if (ok) ok = client_auth_with_key(&device, key_id, psk);
+    check(ok, "restart_issued_key_auth_sent");
+    if (ok) ok = client_next_snapshot(&device, &snapshot, 15000u) == 1;
+    check(ok, "restart_issued_key_authenticated");
+    if (ok) check_welcome(&device, "restart");
+    client_close(&device);
+}
+
 int main(int argc, char **argv) {
+    bool enroll = argc == 4 && strcmp(argv[3], "enroll") == 0;
+    bool issued_auth = argc == 4 && strcmp(argv[3], "issued-auth") == 0;
     bool late_auth = argc == 4 && strcmp(argv[3], "late-auth") == 0;
     bool voice = argc == 4 && strcmp(argv[3], "voice") == 0;
     bool voice_relay = argc == 4 && strcmp(argv[3], "voice-relay") == 0;
@@ -2604,6 +2742,8 @@ int main(int argc, char **argv) {
     }
     if (trace_path != NULL) {
         /* the scenario name, when given, is still argv[3] */
+        enroll = argc > 4 && strcmp(argv[3], "enroll") == 0;
+        issued_auth = argc > 4 && strcmp(argv[3], "issued-auth") == 0;
         late_auth = argc > 4 && strcmp(argv[3], "late-auth") == 0;
         voice = argc > 4 && strcmp(argv[3], "voice") == 0;
         voice_relay = argc > 4 && strcmp(argv[3], "voice-relay") == 0;
@@ -2614,10 +2754,11 @@ int main(int argc, char **argv) {
         world = argc > 4 && strcmp(argv[3], "world") == 0;
         prediction = argc > 4 && strcmp(argv[3], "prediction") == 0;
         world_reliable = argc > 4 && strcmp(argv[3], "world-reliable") == 0;
-    } else if (argc != 3 && !late_auth && !voice && !voice_relay && !voice_mute &&
-               !voice_flood && !single && !aspect && !world && !prediction && !world_reliable) {
+    } else if (argc != 3 && !enroll && !issued_auth && !late_auth && !voice && !voice_relay &&
+               !voice_mute && !voice_flood && !single && !aspect && !world && !prediction &&
+               !world_reliable) {
         fprintf(stderr, "usage: test_core_app_net_client PORT_FILE REPORT_FILE"
-                        " [late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|world|prediction|world-reliable]"
+                        " [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|world|prediction|world-reliable]"
                         " [--trace PATH]\n");
         return 2;
     }
@@ -2632,7 +2773,11 @@ int main(int argc, char **argv) {
     }
     check(read_psk(), "psk_from_environment");
     check(wait_port(argv[1]), "port_file_published");
-    if (g_failures == 0 && late_auth) {
+    if (g_failures == 0 && enroll) {
+        scenario_enroll();
+    } else if (g_failures == 0 && issued_auth) {
+        scenario_issued_auth();
+    } else if (g_failures == 0 && late_auth) {
         scenario_late_auth();
     } else if (g_failures == 0 && voice) {
         scenario_voice();

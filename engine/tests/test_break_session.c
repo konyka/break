@@ -2807,6 +2807,44 @@ TEST(break_session_enroll_on_a_successor_identity_is_stale)
     ASSERT_EQ(ring_count, 0u);
 }
 
+TEST(break_session_reopen_reclaims_closing_entry_for_retired_identity)
+{
+    BreakSessionEnrollDirect d;
+    BreakSessionId first_id = 0u, successor_id = 0u;
+    BreakSessionApplyResult opened_result = BREAK_SESSION_APPLY_UNKNOWN;
+    BreakSessionState state = BREAK_SESSION_UNKNOWN;
+    bool connected = false, closed = false, successor = false, enqueued = false;
+    bool close_requested = true, cleared;
+    break_session_enroll_direct_open(&d, true);
+    if (d.ready) {
+        connected = break_session_enroll_direct_connect(&d, 0x989u,
+                                                        break_session_enroll_nonce);
+        first_id = break_session_manager_session_id(d.manager, 0x989u);
+        closed = break_session_manager_close(d.manager, 0x989u, 0u);
+        break_net_reactor_retire_key_for_test(d.reactor, 0x989u);
+        successor = break_net_reactor_add_identity_for_test(
+            d.reactor, 0x989u, break_session_enroll_other_nonce);
+        enqueued = break_net_reactor_enqueue_opened_for_test(d.reactor, 0x989u);
+        if (enqueued) (void)break_session_manager_poll_adapter(d.manager, 1u);
+        opened_result = break_session_manager_last_result(d.manager);
+        state = break_session_manager_state(d.manager, 0x989u);
+        successor_id = break_session_manager_session_id(d.manager, 0x989u);
+        close_requested = break_net_reactor_close_requested_for_test(d.reactor, 0x989u);
+        break_net_reactor_retire_key_for_test(d.reactor, 0x989u);
+    }
+    cleared = break_session_enroll_direct_close(&d);
+    ASSERT_TRUE(cleared);
+    ASSERT_TRUE(connected);
+    ASSERT_TRUE(closed);
+    ASSERT_TRUE(successor);
+    ASSERT_TRUE(enqueued);
+    ASSERT_EQ(opened_result, BREAK_SESSION_APPLY_OK);
+    ASSERT_EQ(state, BREAK_SESSION_NEW);
+    ASSERT_TRUE(first_id != 0u);
+    ASSERT_TRUE(successor_id != first_id);
+    ASSERT_FALSE(close_requested);
+}
+
 TEST(break_session_enroll_reply_echoes_the_correlation_id)
 {
     BreakSessionEnrollDirect d;
@@ -3804,6 +3842,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(break_session_enroll_on_authenticated_session_is_rejected);
     RUN_TEST(break_session_enroll_rejects_malformed_messages_and_late_setter);
     RUN_TEST(break_session_enroll_on_a_successor_identity_is_stale);
+    RUN_TEST(break_session_reopen_reclaims_closing_entry_for_retired_identity);
     RUN_TEST(break_session_enroll_reply_echoes_the_correlation_id);
     RUN_TEST(break_session_enroll_unsent_reply_returns_the_code_and_key);
     RUN_TEST(break_session_enroll_refuses_a_plaintext_reactor_by_default);

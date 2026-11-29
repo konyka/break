@@ -52,6 +52,8 @@ static void print_help(void) {
          "  --tls-key PATH\n"
          "  --psk-env NAME\n"
          "  --keyring-file PATH\n"
+         "  --enroll-codes-file PATH\n"
+         "  --enroll-per-ip-per-minute N (default 60)\n"
          "  --port-file PATH\n"
          "  --net-poll-ms 0..100\n"
          "  --voice-relay\n"
@@ -320,6 +322,17 @@ static int core_app_main(int argc, char **argv) {
             if (matched < 0) return cli_error("--keyring-file requires a nonempty path");
             net_config.keyring_file = value;
             net_option_seen = true;
+        } else if ((matched = take_value(argc, argv, &i, "--enroll-codes-file", &value)) != 0) {
+            if (matched < 0) return cli_error("--enroll-codes-file requires a nonempty path");
+            net_config.enroll_codes_file = value;
+            net_option_seen = true;
+        } else if ((matched = take_value(argc, argv, &i, "--enroll-per-ip-per-minute", &value)) !=
+                   0) {
+            u32 per_minute = 0u;
+            if (matched < 0 || !parse_frames(value, &per_minute))
+                return cli_error("--enroll-per-ip-per-minute requires a positive 32-bit integer");
+            net_config.enroll_per_ip_per_minute = per_minute;
+            net_option_seen = true;
         } else if ((matched = take_value(argc, argv, &i, "--port-file", &value)) != 0) {
             if (matched < 0) return cli_error("--port-file requires a nonempty path");
             net_config.port_file = value;
@@ -390,6 +403,10 @@ static int core_app_main(int argc, char **argv) {
         return cli_error("network options require --network");
     if (net_config.world_reliable_publish && !net_config.world_replication)
         return cli_error("--world-reliable requires --world-replication");
+    if (net_config.enroll_codes_file && !net_config.keyring_file)
+        return cli_error("--enroll-codes-file requires --keyring-file");
+    if (net_config.enroll_per_ip_per_minute != 0u && !net_config.enroll_codes_file)
+        return cli_error("--enroll-per-ip-per-minute requires --enroll-codes-file");
     if (config.network) {
         char host[64];
         u16 port = 0u;

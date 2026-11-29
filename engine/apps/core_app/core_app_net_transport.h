@@ -24,8 +24,10 @@ typedef struct CoreAppNetTransport CoreAppNetTransport;
 #define CORE_APP_NET_WORLD_RELIABLE_IN_FLIGHT 4u
 /* Device keys a keyring_file may list (break_keyring capacity). */
 #define CORE_APP_NET_KEYRING_CAPACITY 1024u
-/* A running server re-reads keyring_file every this many ticks. */
+/* A running server re-reads keyring_file and enroll_codes_file every this many ticks. */
 #define CORE_APP_NET_KEYRING_RELOAD_TICKS 60u
+/* Enrollment accepts per source IP in a one-minute sliding window. */
+#define CORE_APP_NET_ENROLL_DEFAULT_PER_IP_PER_MINUTE 60u
 
 typedef struct CoreAppNetTransportConfig {
     const char *bind;      /* "HOST:PORT"; PORT 0 picks an ephemeral port */
@@ -39,6 +41,11 @@ typedef struct CoreAppNetTransportConfig {
      * (or listed with a new psk) closes its sessions, and a file that does
      * not load keeps the current keys. */
     const char *keyring_file;
+    /* Optional one-time enrollment codes. Requires keyring_file. Each issued
+     * key is appended to that file before the success reply is queued. */
+    const char *enroll_codes_file;
+    /* Zero selects CORE_APP_NET_ENROLL_DEFAULT_PER_IP_PER_MINUTE. */
+    u32 enroll_per_ip_per_minute;
     const char *port_file; /* receives the bound port after start; removed on exit */
     u32 poll_ms;           /* per-tick socket wait, 0..100; 0 never blocks the tick */
     bool voice_relay;      /* forward accepted peer voice to every other peer */
@@ -239,6 +246,8 @@ bool core_app_net_transport_reclaim_for_test(CoreAppNetTransport *transport);
 void core_app_net_transport_keyring_reload_for_test(CoreAppNetTransport *transport);
 /* Test-only: keys in the transport's ring; 0 when it holds none. */
 u32 core_app_net_transport_keyring_count_for_test(const CoreAppNetTransport *transport);
+/* Test-only: unused codes in the optional enrollment table; 0 when disabled. */
+u32 core_app_net_transport_enroll_code_count_for_test(const CoreAppNetTransport *transport);
 #endif
 
 /* Parses "HOST:PORT" with a dotted IPv4 host. Exposed for the CLI so a
