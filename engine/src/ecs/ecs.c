@@ -542,6 +542,12 @@ void world_register_component(World *w, ComponentType id, u32 size) {
 /* R352: undo a partially committed create when empty-archetype chunk_alloc
  * fails. Without this, entity_bitmap marks the slot live with entity_index=0
  * → world_get_component aliases empty-archetype global slot 0. */
+static bool entity_is_live(const World *w, Entity e) {
+    if (e.index == 0 || e.generation == 0 || e.index >= w->entity_count) return false;
+    if (!(w->entity_bitmap[e.index / 64] & ((u64)1 << (e.index % 64)))) return false;
+    return w->entities[e.index].generation == e.generation;
+}
+
 static void create_entity_rollback(World *w, u32 idx, bool from_free_stack) {
     w->entity_bitmap[idx / 64] &= ~((u64)1 << (idx % 64));
     w->entity_archetype[idx] = 0;
@@ -623,8 +629,12 @@ Entity world_create_entity_at(World *w, Entity wanted) {
     if (w->entity_bitmap[idx / 64] & ((u64)1 << (idx % 64))) return ENTITY_NULL;
 
     u32 old_count = w->entity_count;
+    if (idx >= old_count &&
+        (usize)w->free_stack_top + (idx - old_count) > ECS_MAX_ENTITIES) return ENTITY_NULL;
     u32 old_cache_version = w->cache_version;
     Entity old_slot = w->entities[idx];
+    u32 old_archetype = w->entity_archetype[idx];
+    u32 old_index = w->entity_index[idx];
     u32 free_pos = 0;
     bool removed_from_free_stack = false;
     if (idx < old_count) {
@@ -648,8 +658,8 @@ Entity world_create_entity_at(World *w, Entity wanted) {
 
     if (!place_in_empty_archetype(w, idx)) {
         w->entity_bitmap[idx / 64] &= ~((u64)1 << (idx % 64));
-        w->entity_archetype[idx] = 0;
-        w->entity_index[idx] = 0;
+        w->entity_archetype[idx] = old_archetype;
+        w->entity_index[idx] = old_index;
         w->entities[idx] = old_slot;
         if (removed_from_free_stack) {
             memmove(&w->free_stack[free_pos + 1], &w->free_stack[free_pos],
@@ -721,9 +731,10 @@ static void archetype_swap_remove(World *w, Archetype *a, u32 global_slot) {
 
 void world_destroy_entity(World *w, Entity e) {
     /* R345: index 0 is ENTITY_NULL sentinel (world_create reserves it). Same
-     * aliasing hole as R260/R344 — generation 0 matches calloc'd entities[0]. */
-    if (e.index == 0 || e.index >= w->entity_count) return;
-    if (w->entities[e.index].generation != e.generation) return;
+     * aliasing hole as R260/R344 — generation 0 matches calloc'd entities[0]
+     * and free gap slots, and a destroyed slot keeps a matching generation
+     * until reuse, so only live handles are accepted. */
+    if (!entity_is_live(w, e)) return;
 
     u32 arch_idx = w->entity_archetype[e.index];
     Archetype *a = &w->archetypes[arch_idx];
@@ -765,9 +776,8 @@ static void *archetype_alloc_slot(World *w, Archetype *a, u32 *out_global_index)
 }
 
 void *world_add_component(World *w, Entity e, ComponentType id) {
-    /* R345: reject ENTITY_NULL / reserved index 0 (see world_destroy_entity). */
-    if (id >= ECS_MAX_COMPONENTS || e.index == 0 || e.index >= w->entity_count) return NULL;
-    if (w->entities[e.index].generation != e.generation) return NULL;
+    /* R345: reject ENTITY_NULL and non-live handles (see world_destroy_entity). */
+    if (id >= ECS_MAX_COMPONENTS || !entity_is_live(w, e)) return NULL;
 
     u32 arch_idx = w->entity_archetype[e.index];
     Archetype *old = &w->archetypes[arch_idx];
@@ -899,9 +909,8 @@ void *world_add_component(World *w, Entity e, ComponentType id) {
 }
 
 void *world_get_component(World *w, Entity e, ComponentType id) {
-    /* R345: reject ENTITY_NULL / reserved index 0 (see world_destroy_entity). */
-    if (id >= ECS_MAX_COMPONENTS || e.index == 0 || e.index >= w->entity_count) return NULL;
-    if (w->entities[e.index].generation != e.generation) return NULL;
+    /* R345: reject ENTITY_NULL and non-live handles (see world_destroy_entity). */
+    if (id >= ECS_MAX_COMPONENTS || !entity_is_live(w, e)) return NULL;
 
     u32 arch_idx = w->entity_archetype[e.index];
     Archetype *a = &w->archetypes[arch_idx];
@@ -921,9 +930,8 @@ void *world_get_component(World *w, Entity e, ComponentType id) {
 }
 
 void world_remove_component(World *w, Entity e, ComponentType id) {
-    /* R345: reject ENTITY_NULL / reserved index 0 (see world_destroy_entity). */
-    if (id >= ECS_MAX_COMPONENTS || e.index == 0 || e.index >= w->entity_count) return;
-    if (w->entities[e.index].generation != e.generation) return;
+    /* R345: reject ENTITY_NULL and non-live handles (see world_destroy_entity). */
+    if (id >= ECS_MAX_COMPONENTS || !entity_is_live(w, e)) return;
 
     u32 arch_idx = w->entity_archetype[e.index];
     Archetype *old = &w->archetypes[arch_idx];
@@ -1242,11 +1250,7 @@ Query *world_query_cached(World *w, const ComponentType *types, u32 count) {
 }
 
 bool world_entity_exists(World *w, Entity e) {
-    if (!w || e.index == 0 || e.index >= w->entity_count) return false;
-    /* Fast bitmap check */
-    if (!(w->entity_bitmap[e.index / 64] & ((u64)1 << (e.index % 64)))) return false;
-    /* Verify generation */
-    return w->entities[e.index].generation == e.generation;
+    return w && entity_is_live(w, e);
 }
 
 void world_query_invalidate(World *w) {

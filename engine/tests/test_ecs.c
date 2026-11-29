@@ -1503,6 +1503,9 @@ TEST(ecs_create_entity_at_refuses_invalid_requests) {
     u32 count = w->entity_count;
     u32 top = w->free_stack_top;
     u32 live_count = live_entity_count(w);
+    u32 cache_version = w->cache_version;
+    Entity dead_slot = w->entities[dead.index];
+    u32 free_top_entry = w->free_stack[0];
 
     Entity refused[] = {
         {live.index, live.generation},
@@ -1522,6 +1525,10 @@ TEST(ecs_create_entity_at_refuses_invalid_requests) {
         ASSERT_EQ(live_entity_count(w), live_count);
         ASSERT_TRUE(world_entity_exists(w, live));
         ASSERT_FALSE(index_is_live(w, dead.index));
+        ASSERT_EQ(w->cache_version, cache_version);
+        ASSERT_EQ(w->entities[dead.index].index, dead_slot.index);
+        ASSERT_EQ(w->entities[dead.index].generation, dead_slot.generation);
+        ASSERT_EQ(w->free_stack[0], free_top_entry);
     }
     {
         Entity wanted = {3u, 1u};
@@ -1529,6 +1536,150 @@ TEST(ecs_create_entity_at_refuses_invalid_requests) {
         ASSERT_EQ(got.index, 0u);
         ASSERT_EQ(got.generation, 0u);
     }
+    world_destroy(w);
+}
+
+typedef struct {
+    u32 free_stack_top;
+    u32 free_stack[16];
+    u32 entity_count;
+    u32 archetype_count;
+    u32 total_counts[8];
+    u32 cache_version;
+    u64 bitmap0;
+} EntityStateProbe;
+
+static EntityStateProbe probe_entity_state(const World *w) {
+    EntityStateProbe p;
+    memset(&p, 0, sizeof(p));
+    p.free_stack_top = w->free_stack_top;
+    for (u32 i = 0u; i < w->free_stack_top && i < 16u; ++i) p.free_stack[i] = w->free_stack[i];
+    p.entity_count = w->entity_count;
+    p.archetype_count = w->archetype_count;
+    for (u32 i = 0u; i < w->archetype_count && i < 8u; ++i) {
+        p.total_counts[i] = w->archetypes[i].total_count;
+    }
+    p.cache_version = w->cache_version;
+    p.bitmap0 = w->entity_bitmap[0];
+    return p;
+}
+
+static bool entity_state_equal(const EntityStateProbe *a, const EntityStateProbe *b) {
+    return memcmp(a, b, sizeof(*a)) == 0;
+}
+
+static void poke_non_live_handle(World *w, Entity handle) {
+    world_destroy_entity(w, handle);
+    ASSERT_TRUE(world_add_component(w, handle, COMP_POSITION) == NULL);
+    ASSERT_TRUE(world_add_component(w, handle, COMP_VELOCITY) == NULL);
+    ASSERT_TRUE(world_get_component(w, handle, COMP_POSITION) == NULL);
+    world_remove_component(w, handle, COMP_POSITION);
+    ASSERT_FALSE(world_entity_exists(w, handle));
+}
+
+static void assert_next_creates_distinct(World *w, u32 n) {
+    Entity made[8];
+    for (u32 i = 0u; i < n; ++i) {
+        made[i] = world_create_entity(w);
+        ASSERT_TRUE(entity_valid(made[i]));
+        ASSERT_TRUE(world_entity_exists(w, made[i]));
+        for (u32 j = 0u; j < i; ++j) ASSERT_NEQ(made[j].index, made[i].index);
+    }
+}
+
+TEST(ecs_entry_points_reject_gap_slot_handles) {
+    World *w = world_create();
+    ASSERT_NOT_NULL(w);
+    world_register_component(w, COMP_POSITION, sizeof(Position));
+    world_register_component(w, COMP_VELOCITY, sizeof(Velocity));
+    Entity moved = world_create_entity(w);
+    Position *p = (Position *)world_add_component(w, moved, COMP_POSITION);
+    ASSERT_NOT_NULL(p);
+    p->x = 7.0f;
+    Entity plain = world_create_entity(w);
+    Entity end = {6u, 1u};
+    ASSERT_EQ(world_create_entity_at(w, end).index, 6u);
+    EntityStateProbe before = probe_entity_state(w);
+
+    for (u32 i = 3u; i < 6u; ++i) {
+        Entity gap = {i, 0u};
+        poke_non_live_handle(w, gap);
+        EntityStateProbe after = probe_entity_state(w);
+        ASSERT_TRUE(entity_state_equal(&before, &after));
+        ASSERT_EQ(w->entities[i].generation, 0u);
+    }
+    p = (Position *)world_get_component(w, moved, COMP_POSITION);
+    ASSERT_NOT_NULL(p);
+    ASSERT_FLOAT_EQ(p->x, 7.0f, 0.0f);
+    ASSERT_TRUE(world_entity_exists(w, plain));
+    ASSERT_TRUE(world_entity_exists(w, end));
+
+    assert_next_creates_distinct(w, 4u);
+    ASSERT_EQ(live_entity_count(w), 7u);
+    world_destroy(w);
+}
+
+TEST(ecs_entry_points_reject_destroyed_slot_current_generation) {
+    World *w = world_create();
+    ASSERT_NOT_NULL(w);
+    world_register_component(w, COMP_POSITION, sizeof(Position));
+    world_register_component(w, COMP_VELOCITY, sizeof(Velocity));
+    Entity keep = world_create_entity(w);
+    Position *p = (Position *)world_add_component(w, keep, COMP_POSITION);
+    ASSERT_NOT_NULL(p);
+    p->x = 3.0f;
+    Entity keep_plain = world_create_entity(w);
+    Entity gone = world_create_entity(w);
+    ASSERT_NOT_NULL(world_add_component(w, gone, COMP_POSITION));
+    Entity gone_plain = world_create_entity(w);
+    Entity tail = world_create_entity(w);
+    Position *tp = (Position *)world_add_component(w, tail, COMP_POSITION);
+    ASSERT_NOT_NULL(tp);
+    tp->x = 9.0f;
+    world_destroy_entity(w, gone);
+    world_destroy_entity(w, gone_plain);
+    EntityStateProbe before = probe_entity_state(w);
+
+    Entity stale[] = {
+        {gone.index, w->entities[gone.index].generation},
+        {gone_plain.index, w->entities[gone_plain.index].generation},
+        {gone.index, 0u},
+        {gone_plain.index, 0u},
+    };
+    ASSERT_NEQ(stale[0].generation, gone.generation);
+    for (u32 i = 0u; i < sizeof(stale) / sizeof(stale[0]); ++i) {
+        poke_non_live_handle(w, stale[i]);
+        EntityStateProbe after = probe_entity_state(w);
+        ASSERT_TRUE(entity_state_equal(&before, &after));
+    }
+    ASSERT_EQ(w->entities[gone.index].generation, gone.generation + 1u);
+    p = (Position *)world_get_component(w, keep, COMP_POSITION);
+    ASSERT_NOT_NULL(p);
+    ASSERT_FLOAT_EQ(p->x, 3.0f, 0.0f);
+    ASSERT_TRUE(world_entity_exists(w, keep_plain));
+    tp = (Position *)world_get_component(w, tail, COMP_POSITION);
+    ASSERT_NOT_NULL(tp);
+    ASSERT_FLOAT_EQ(tp->x, 9.0f, 0.0f);
+
+    assert_next_creates_distinct(w, 3u);
+    ASSERT_EQ(live_entity_count(w), 6u);
+    world_destroy(w);
+}
+
+TEST(ecs_create_entity_at_refuses_gap_fill_past_free_stack_capacity) {
+    World *w = world_create();
+    ASSERT_NOT_NULL(w);
+    Entity live = world_create_entity(w);
+    u32 saved_top = w->free_stack_top;
+    w->free_stack_top = ECS_MAX_ENTITIES - 2u;
+    Entity wanted = {w->entity_count + 4u, 1u};
+    Entity got = world_create_entity_at(w, wanted);
+    ASSERT_EQ(got.index, 0u);
+    ASSERT_EQ(got.generation, 0u);
+    ASSERT_EQ(w->free_stack_top, ECS_MAX_ENTITIES - 2u);
+    ASSERT_EQ(w->entity_count, 2u);
+    w->free_stack_top = saved_top;
+    ASSERT_TRUE(world_entity_exists(w, live));
     world_destroy(w);
 }
 
@@ -1623,4 +1774,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(ecs_create_entity_at_fills_gap_index_keeping_free_order);
     RUN_TEST(ecs_create_entity_at_refuses_invalid_requests);
     RUN_TEST(ecs_create_entity_at_takes_components_and_destroys);
+    RUN_TEST(ecs_entry_points_reject_gap_slot_handles);
+    RUN_TEST(ecs_entry_points_reject_destroyed_slot_current_generation);
+    RUN_TEST(ecs_create_entity_at_refuses_gap_fill_past_free_stack_capacity);
 TEST_MAIN_END()
