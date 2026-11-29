@@ -3445,12 +3445,13 @@ CSS 常见写法是把一个字体按文字拆成多个文件，每条 `@font-fa
 
 `@font-face` 链路的最后一步此前留给宿主：拿到字体后要逐个控件调用各自的 `set_font`，而 label、button、menu、chart 等控件根本没有 `set_font`，绘制时只调用 `my_vgcanvas_set_font(vg, NULL, size)`，沿用画布上已有的字体。
 
-新增 `my_widget_set_font_resolver(widget, resolver, user)`（`engine/src/myui/myui/my_widget.{h,c}`）：在某个控件（通常是根）上装一个解析函数 `my_font_t* resolver(user, widget, state)`。`my_widget_paint` 在每个控件的 `on_paint` 之前，从该控件向上找最近的解析函数；返回字体时把它设为画布字体（字号取该控件的 `font_size` 样式，默认 16），返回 NULL 时保留画布已有字体。画布状态在每个控件前后保存与恢复，所以字体不会泄漏到兄弟控件。`my_css_font_registry_get_for_widget` 的签名与解析函数一致（user 为注册表），因此一行即可把主题的 `font-family` 接到整棵控件树：
+新增 `my_widget_set_font_resolver(widget, resolver, user)`（`engine/src/myui/myui/my_widget.{h,c}`）：在某个控件（通常是根）上装一个解析函数 `my_font_t* resolver(user, widget, state)`。`my_widget_paint` 在每个控件的 `on_paint` 之前，从该控件向上找最近的解析函数；返回字体时把它设为画布字体（字号取该控件的 `font_size` 样式，默认 16），返回 NULL 时保留画布已有字体。画布状态在每个控件前后保存与恢复，所以字体不会泄漏到兄弟控件。`my_css_font_registry_widget_resolver`（user 为注册表）的签名与解析函数一致，一行即可把主题的 `font-family` 接到整棵控件树：
 
 ```c
-my_widget_set_font_resolver(root,
-    (my_widget_font_resolver_fn_t)my_css_font_registry_get_for_widget, registry);
+my_widget_set_font_resolver(root, my_css_font_registry_widget_resolver, registry);
 ```
+
+（`my_css_font_registry_widget_resolver` 是签名与解析函数一致的适配函数；直接把 `my_css_font_registry_get_for_widget` 强转为函数指针类型调用，在 C 中属于未定义行为，因为第一个参数类型不同。）
 
 `my_widget` 不依赖 CSS 或字体链实现，解析函数由宿主提供。text area、edit 这类自己保存字体的控件仍以自己的字体为准。
 

@@ -9264,3 +9264,9 @@ my_font_t* my_css_font_registry_get_for_widget(
   return my_css_font_registry_get(registry, my_value_get_str(family), weight,
                                   italic);
 }
+
+my_font_t* my_css_font_registry_widget_resolver(void* user, my_widget_t* widget,
+                                                my_widget_state_t state) {
+  return my_css_font_registry_get_for_widget((my_css_font_registry_t*)user,
+                                             widget, state);
+}

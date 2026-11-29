@@ -12779,6 +12779,45 @@ TEST(css_font_face_chain_tries_the_newest_rule_of_a_family_first)
   my_css_sheet_destroy(sheet);
 }
 
+TEST(css_font_registry_widget_resolver_adapts_the_registry)
+{
+  /* my_css_font_registry_widget_resolver has the my_widget_font_resolver_fn_t
+   * shape (void *user) and returns exactly what get_for_widget returns. */
+  const char* faces =
+      "@font-face{font-family:Ui;"
+      "src:url(abattis-cantarell-fonts/Cantarell-Regular.otf);}";
+  const char* css = "#w { font-family: Ui; }";
+  my_css_sheet_t* sheet = my_css_parse(NULL, faces, strlen(faces), NULL);
+  my_theme_t* theme = my_theme_create(NULL);
+  my_widget_t* w = my_widget_create(NULL, "w");
+  my_widget_font_resolver_fn_t fn = my_css_font_registry_widget_resolver;
+  my_css_font_registry_t* reg;
+  my_font_t* direct = NULL;
+  my_font_t* via = NULL;
+  FILE* probe = fopen(
+      "/usr/share/fonts/abattis-cantarell-fonts/Cantarell-Regular.otf", "rb");
+
+  ASSERT_NOT_NULL(sheet);
+  ASSERT_EQ(my_theme_load_css(theme, css), MY_RET_OK);
+  ASSERT_EQ(my_widget_apply_theme(w, theme), MY_RET_OK);
+  ASSERT_TRUE(fn(NULL, w, MY_STATE_NORMAL) == NULL);
+  if (probe != NULL) {
+    fclose(probe);
+    reg = my_css_font_registry_create(NULL, sheet, "/usr/share/fonts", 16u);
+    ASSERT_NOT_NULL(reg);
+    direct = my_css_font_registry_get_for_widget(reg, w, MY_STATE_NORMAL);
+    via = fn(reg, w, MY_STATE_NORMAL);
+    my_css_font_registry_destroy(reg);
+    ASSERT_NOT_NULL(direct);
+    ASSERT_TRUE(direct == via);
+  } else {
+    printf("  SKIP: no Cantarell test font\n");
+  }
+  my_widget_unref(w);
+  my_theme_destroy(theme);
+  my_css_sheet_destroy(sheet);
+}
+
 TEST(css_keyframes_capability_is_registered)
 {
   ASSERT_TRUE((my_css_capabilities()->supported_features &
@@ -13378,6 +13417,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(css_font_face_chain_honours_unicode_range);
     RUN_TEST(css_font_face_chain_loads_every_range_of_a_family);
     RUN_TEST(css_font_face_chain_tries_the_newest_rule_of_a_family_first);
+    RUN_TEST(css_font_registry_widget_resolver_adapts_the_registry);
     RUN_TEST(css_keyframes_capability_is_registered);
     RUN_TEST(css_font_family_list_splits_quoted_and_unquoted_names);
     RUN_TEST(css_font_family_list_rejects_malformed_values);

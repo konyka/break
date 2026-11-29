@@ -15203,6 +15203,6 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 
 ## myui：控件绘制时按主题取字体（2026-11-29）
 
-- **交付**：`my_widget_set_font_resolver`：绘制每个控件前向上找最近的解析函数，返回字体则设为画布字体（字号取控件 `font_size` 样式），返回 NULL 保留已有字体；画布状态按控件保存恢复。`my_css_font_registry_get_for_widget` 可直接作为解析函数，主题 `font-family` 由此作用于 label、button、menu、chart 等没有 `set_font` 的控件。至此 `@font-face` → 控件绘制的链路完整。
+- **交付**：`my_widget_set_font_resolver`：绘制每个控件前向上找最近的解析函数，返回字体则设为画布字体（字号取控件 `font_size` 样式），返回 NULL 保留已有字体；画布状态按控件保存恢复。新增适配函数 `my_css_font_registry_widget_resolver` 可直接作为解析函数，主题 `font-family` 由此作用于 label、button、menu、chart 等没有 `set_font` 的控件。至此 `@font-face` → 控件绘制的链路完整。
 - **TDD 与变异**：`test_myui_window_manager` 新增 2 例（263 例），实现前编译失败；5 项变异全部判红。
 - **验证**：普通与 ASan+UBSan 下 263/263，泄漏总量与改动前相同；`build-myui-tests` 全量 484/484；`build-current-vk` 构建通过。详见 `docs/myui_remaining_work.md` 同日补充。本提交自身的远端工作流结果不在此预写。

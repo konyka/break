@@ -565,6 +565,14 @@ struct my_font_t* my_css_font_registry_get_for_widget(
     my_css_font_registry_t* registry, struct my_widget_t* widget,
     my_widget_state_t state);
 
+/** @brief my_widget_font_resolver_fn_t adapter over
+ * my_css_font_registry_get_for_widget (user is the registry), for
+ * my_widget_set_font_resolver(root, my_css_font_registry_widget_resolver,
+ * registry). NULL when user is NULL. */
+struct my_font_t* my_css_font_registry_widget_resolver(void* user,
+                                                       struct my_widget_t* widget,
+                                                       my_widget_state_t state);
+
 /** @brief Number of keys held, including remembered misses. */
 size_t my_css_font_registry_count(const my_css_font_registry_t* registry);
 
