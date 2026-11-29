@@ -13,8 +13,8 @@ Spec: `docs/superpowers/specs/2026-11-29-core-app-world-prediction-bodies-design
 ## Global Constraints
 
 - Slot entities: exactly `CORE_APP_NET_MAX_CONNECTIONS` (8), created once in `net_world_create` in slot order directly after the 2 fixed objects; never created or destroyed at runtime.
-- Components (combined mode only): 7 `prediction_position` i32 = state bytes 0..3 little-endian; 8 `prediction_velocity` i32 = state bytes 4..7 little-endian; 9 `prediction_slot_flags` u32, bit0 = slot has an open prediction connection, other bits 0. The 2 fixed objects never carry 7..9; slot entities carry only 7..9.
-- Write order inside `net_tick`: `net_world_update` → `net_pump` → `net_world_update_prediction` → world publication. A slot whose `prediction_open` is false is written 0/0/0.
+- Components (combined mode only): 7 `prediction_position` i32 = state bytes 0..3 little-endian; 8 `prediction_velocity` i32 = state bytes 4..7 little-endian; 9 `prediction_slot_flags` u32, bit0 = slot has an open and authenticated prediction connection, other bits 0. The 2 fixed objects never carry 7..9; slot entities carry only 7..9.
+- Write order inside `net_tick`: `net_world_update` → `net_pump` → `net_world_update_prediction` → world publication. A slot that is not both prediction-open and authenticated is written 0/0/0.
 - With only one of the two options enabled: entity count stays 2, components 7..9 are not registered, schema hash and epoch are byte-identical to before.
 - No new CLI option, no new public production API; test-only seams go behind `CORE_APP_NET_TRANSPORT_TESTING`.
 - Naming follows the repository's existing Google-style conventions and passes both `test_repo_naming_contract` and `test_core_app_naming_contract`.
