@@ -29,7 +29,7 @@ Spec: `docs/superpowers/specs/2026-11-30-core-app-prediction-slot-interest-desig
 - Modify: `engine/apps/core_app/core_app_network.h` and `engine/apps/core_app/core_app_network.c` (the decision function, next to `core_app_prediction_step`)
 - Modify: `engine/apps/core_app/core_app_net_transport.h` (`CoreAppNetTransportConfig.prediction_interest_radius`) and `engine/apps/core_app/core_app_net_transport.c` (validation in create, filter + user hook, `net_world_adapter_register`)
 - Modify: `engine/apps/core_app/main.c` (option, usage line, CLI errors)
-- Test: `engine/tests/test_core_app_network.c` (decision function), `engine/tests/test_core_app_net_transport.c` (view contents and enter/leave/re-enter through a receiving world session), CLI error checks in the existing core_app CLI test location
+- Test: `engine/tests/test_core_app_network.c` (decision function, next to the `prediction_step_*` tests), `engine/tests/test_core_app_net_transport.c` (view contents and enter/leave/re-enter through a receiving world session), CLI error checks in `engine/tests/test_core_app_target_contract.cmake` (where the `--world-reliable requires --world-replication` error is already asserted)
 
 **Interfaces:**
 - Produces: the decision function exactly as above; the `u32 prediction_interest_radius` config field.
