@@ -539,15 +539,15 @@ void world_register_component(World *w, ComponentType id, u32 size) {
     w->component_sizes[id] = size;
 }
 
-/* R352: undo a partially committed create when empty-archetype chunk_alloc
- * fails. Without this, entity_bitmap marks the slot live with entity_index=0
- * → world_get_component aliases empty-archetype global slot 0. */
 static bool entity_is_live(const World *w, Entity e) {
     if (e.index == 0 || e.generation == 0 || e.index >= w->entity_count) return false;
     if (!(w->entity_bitmap[e.index / 64] & ((u64)1 << (e.index % 64)))) return false;
     return w->entities[e.index].generation == e.generation;
 }
 
+/* R352: undo a partially committed create when empty-archetype chunk_alloc
+ * fails. Without this, entity_bitmap marks the slot live with entity_index=0
+ * → world_get_component aliases empty-archetype global slot 0. */
 static void create_entity_rollback(World *w, u32 idx, bool from_free_stack) {
     w->entity_bitmap[idx / 64] &= ~((u64)1 << (idx % 64));
     w->entity_archetype[idx] = 0;
