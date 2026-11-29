@@ -175,6 +175,28 @@ bool break_session_manager_set_client_key_id(BreakSessionManager *manager,
  * session (as core_app's net_sync_sessions does). */
 size_t break_session_manager_close_key_id(BreakSessionManager *manager,
                                           const u8 key_id[8]);
+/* Borrowed enrollment table (network/break_enroll.h) that answers ENROLL;
+ * it must outlive the manager and is used on the Logic thread only. With a
+ * table, an ENROLL of exactly BREAK_NET_ENROLL_PAYLOAD bytes on a NEW
+ * session is redeemed, answered with ENROLL_RESULT (status 0 with the new
+ * key id and PSK, or status 1 and zeros for any rejection), and the session
+ * enters CLOSING while the reactor connection is closed once the reply is
+ * written. ENROLL on a session that is not NEW is PHASE_REJECTED and the
+ * session stays open; a payload of the wrong size closes the session as
+ * INVALID. A manager without a reactor cannot answer: HANDLER_FAILED and
+ * CLOSING, and the code is not redeemed. Without a table (the default)
+ * ENROLL is handled like an unregistered message: INVALID and CLOSING, no
+ * reply. The session layer does not
+ * check the transport: enable this only on a TLS reactor, since the reply
+ * carries the PSK. Only while no session is bound; NULL clears. */
+struct BreakEnroll;
+bool break_session_manager_set_enroll(BreakSessionManager *manager,
+                                      struct BreakEnroll *enroll);
+/* Client side: queues one ENROLL carrying code on connection. False for a
+ * NULL argument or when the reactor refuses the send. */
+bool break_session_enroll_client_send(BreakNetReactor *reactor,
+                                      BreakConnectionKey connection,
+                                      const u8 code[16]);
 #endif
 /* Polls the borrowed reactor on the logic thread and applies up to max_events. */
 size_t break_session_manager_poll_adapter(BreakSessionManager *manager,

@@ -67,6 +67,16 @@ extern "C" {
 #define BREAK_NET_MESSAGE_ID_PREDICTION_SNAPSHOT 0x400du
 #define BREAK_NET_PREDICTION_INPUT_MAX_PAYLOAD (64u * 1024u)
 #define BREAK_NET_PREDICTION_SNAPSHOT_MAX_PAYLOAD (20u + 16u * 1024u)
+/* Device enrollment (network/break_session.h, break_session_manager_set_enroll),
+ * registered only with BREAK_ENABLE_CRYPTO. ENROLL (peer to server) carries
+ * a 16-byte one-time code and is accepted only while the session is NEW;
+ * ENROLL_RESULT (server to peer) is status u8 (0 issued, 1 rejected) ||
+ * key_id[8] || psk[32], all zeros after the status on a rejection. The
+ * server closes the session after answering. */
+#define BREAK_NET_MESSAGE_ID_ENROLL 0x400eu
+#define BREAK_NET_MESSAGE_ID_ENROLL_RESULT 0x400fu
+#define BREAK_NET_ENROLL_PAYLOAD 16u
+#define BREAK_NET_ENROLL_RESULT_PAYLOAD 41u
 #define BREAK_NET_MESSAGE_ID_MAX 65535u
 #define BREAK_NET_REGISTRY_MAX_MESSAGES 64u
 #define BREAK_NET_MAX_PAYLOAD_SIZE (64u * 1024u)

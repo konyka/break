@@ -449,3 +449,25 @@ Runtime adapter 出站控制使用非零 envelope correlation extension；该扩
 active attempt 的 id/tick 由 Session 维护，adapter 逐分支判账：OVERLOAD 记 `publish_overloads` 并按 `after`/`same_saved` 保存或保留 attempt epoch（E1 续发时保持原 attempt epoch）；OK 仅在 `!had_active||same_current` 或 `same_saved` 时标 completed，未知旧 attempt 下 current 保持 dirty；INVALID/CLOSED/terminal 记 `publish_terminal` 并清 attempt 标量。close/reopen/rebaseline 重置每连接发布标量与 Session 的 attempt/history；EMPTY/CLOSED/level 不符分别走 clear/terminal/STALE。
 
 真实 socket 证据（已在本地实际运行）：双认证连接经真实 AUTH + adapter OPEN（非零 connection epoch）建立；budget=1 round-robin、独立 full/delta 与独立 ACK、E1/E2 续发与 publication replace、真线程 barrier 下的严格递增 target 均在真实 loopback 上通过。这些是本切片的边界证据；远端 CI/平台结果不在此预写。
+
+## 补充（2026-11-29）：设备注册 ENROLL / ENROLL_RESULT
+
+默认 registry 在 `BREAK_ENABLE_CRYPTO=ON` 时新增两项（OFF 时不注册，表与之前相同）：
+
+| ID | Version | Payload limit | Phase | Duplicate policy |
+|---:|---:|---:|---|---|
+| `BREAK_NET_MESSAGE_ID_ENROLL == 0x400e` | 1..1（仅 CRYPTO=ON） | 16 B（`BREAK_NET_ENROLL_PAYLOAD`） | `ANY` | `REJECT` |
+| `BREAK_NET_MESSAGE_ID_ENROLL_RESULT == 0x400f` | 1..1（仅 CRYPTO=ON） | 41 B（`BREAK_NET_ENROLL_RESULT_PAYLOAD`） | `ANY` | `REJECT` |
+
+crypto 开启/关闭时定义总数由 34/33 变为 **36/33**。`ENROLL` 载荷是 16 字节一次性注册码；`ENROLL_RESULT` 为 `status u8`（0 成功、1 拒绝）‖ `key_id[8]` ‖ `psk[32]`，拒绝时后 40 字节全为 0，拒绝原因（未知码、已用、过期、密钥环满）在线上不区分，只记在 `break_enroll_stats`。
+
+`break_session_manager_set_enroll(manager, enroll)`（`break_session.h`，仅 CRYPTO=ON；借用 `network/break_enroll.h` 的码表，只能在没有绑定会话时设置，NULL 清除）开启处理。会话层的行为：
+
+- 没有码表时，`ENROLL` 按未注册消息处理：记 `INVALID`，会话进入 CLOSING，不回复。
+- 有码表且会话为 NEW、载荷恰好 16 字节：调用 `break_enroll_redeem`，按其结果填写 `ENROLL_RESULT`，经 reactor 发送（回显 correlation id），然后会话进入 CLOSING，并调用 `break_net_reactor_close`，回复写完后传输关闭。成功或拒绝都关闭连接；设备随后用新 key 重新连接，走 CHALLENGE/AUTH v2。发送被 reactor 拒绝时记 `HANDLER_FAILED`，会话同样关闭。
+- 会话不是 NEW（AUTHENTICATING、AUTHENTICATED）：记 `PHASE_REJECTED`，会话保持，不回复，码不被消耗。
+- 载荷不足 16 字节或版本不是 1：记 `INVALID` 并关闭；超过 16 字节由 registry 上限拒绝，同样 `INVALID` 并关闭。manager 没有 reactor 时记 `HANDLER_FAILED` 并关闭，不调用 redeem。
+
+客户端助手 `break_session_enroll_client_send(reactor, connection, code)` 以 v1 发送 16 字节 `ENROLL`。会话层不检查传输是否为 TLS，回复携带 PSK，因此只应在 TLS reactor 上开启（core_app 接入见 `docs/superpowers/specs/2026-11-29-device-enrollment-design.md` §4.3）。服务端对端发来的 `ENROLL_RESULT` 没有处理函数，按既有规则记 `HANDLER_FAILED`，连接保持。
+
+测试（`test_break_session`，真实 loopback）：`break_session_registry_enroll_messages_match_crypto_mode` 锁定两项定义及 OFF 时不存在；`break_session_enroll_without_table_closes_without_reply`；`break_session_enroll_issues_a_key_that_authenticates_once`（有效码得到 status 0 和环中可解析的 key，连接被服务端关闭；新连接用该 key 走 AUTH v2 认证成功；同一码第二次得到 status 1 且后 40 字节为 0，连接关闭）；`break_session_enroll_on_authenticated_session_is_rejected`；`break_session_enroll_rejects_malformed_messages_and_late_setter`；`break_session_enroll_client_send_queues_the_code`。变异（去掉 NEW 检查、回复后不关闭会话、回复后不关闭传输、先发回复再 redeem、status 不随 redeem 结果、去掉无码表检查、去掉无 reactor 检查）各自使对应用例变红。

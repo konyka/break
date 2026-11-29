@@ -22,6 +22,7 @@
 #ifdef BREAK_ENABLE_CRYPTO
 #include <crypto/break_crypto.h>
 #include <network/break_keyring.h>
+#include <network/break_enroll.h>
 #endif
 
 #include <stdint.h>
@@ -1014,6 +1015,37 @@ TEST(break_session_registry_auth_versions_match_crypto_mode)
 #endif
 }
 
+TEST(break_session_registry_enroll_messages_match_crypto_mode)
+{
+    const BreakNetMessageRegistry *registry = break_net_message_registry_default();
+    const BreakNetMessageDefinition *enroll = break_net_message_registry_lookup(
+        registry, BREAK_NET_MESSAGE_ID_ENROLL);
+    const BreakNetMessageDefinition *result = break_net_message_registry_lookup(
+        registry, BREAK_NET_MESSAGE_ID_ENROLL_RESULT);
+
+    ASSERT_EQ(BREAK_NET_MESSAGE_ID_ENROLL, 0x400eu);
+    ASSERT_EQ(BREAK_NET_MESSAGE_ID_ENROLL_RESULT, 0x400fu);
+    ASSERT_EQ(BREAK_NET_ENROLL_PAYLOAD, 16u);
+    ASSERT_EQ(BREAK_NET_ENROLL_RESULT_PAYLOAD, 41u);
+#ifdef BREAK_ENABLE_CRYPTO
+    ASSERT_NOT_NULL(enroll);
+    ASSERT_NOT_NULL(result);
+    ASSERT_EQ(enroll->minimum_version, 1u);
+    ASSERT_EQ(enroll->maximum_version, 1u);
+    ASSERT_EQ(enroll->payload_limit, (size_t)BREAK_NET_ENROLL_PAYLOAD);
+    ASSERT_EQ(enroll->phase, BREAK_NET_MESSAGE_PHASE_ANY);
+    ASSERT_EQ(enroll->duplicate_policy, BREAK_NET_DUPLICATE_REJECT);
+    ASSERT_EQ(result->minimum_version, 1u);
+    ASSERT_EQ(result->maximum_version, 1u);
+    ASSERT_EQ(result->payload_limit, (size_t)BREAK_NET_ENROLL_RESULT_PAYLOAD);
+    ASSERT_EQ(result->phase, BREAK_NET_MESSAGE_PHASE_ANY);
+    ASSERT_EQ(result->duplicate_policy, BREAK_NET_DUPLICATE_REJECT);
+#else
+    ASSERT_TRUE(enroll == NULL);
+    ASSERT_TRUE(result == NULL);
+#endif
+}
+
 TEST(break_session_registry_has_physics_sync_messages)
 {
     const BreakNetMessageRegistry *registry = break_net_message_registry_default();
@@ -1043,7 +1075,7 @@ TEST(break_session_registry_has_physics_sync_messages)
     ASSERT_EQ(correction->phase, BREAK_NET_MESSAGE_PHASE_AUTHENTICATED);
     ASSERT_EQ(correction->duplicate_policy, BREAK_NET_DUPLICATE_IDEMPOTENT);
 #ifdef BREAK_ENABLE_CRYPTO
-    ASSERT_EQ(registry->count, 34u);
+    ASSERT_EQ(registry->count, 36u);
 #else
     ASSERT_EQ(registry->count, 33u);
 #endif
@@ -1510,6 +1542,7 @@ static void break_session_auth_fixture_close(BreakSessionAuthFixture *fixture)
 /* Applied to the manager before the connection opens (session settings are
  * frozen once a session is bound). NULL for none. */
 static const BreakSessionIdentityRateConfig *g_fixture_identity_rate;
+static BreakEnroll *g_fixture_enroll;
 
 static bool break_session_auth_fixture_open(BreakSessionAuthFixture *fixture)
 {
@@ -1533,6 +1566,10 @@ static bool break_session_auth_fixture_open(BreakSessionAuthFixture *fixture)
     if (g_fixture_identity_rate != NULL &&
         !break_session_manager_set_identity_rate(fixture->manager,
                                                  g_fixture_identity_rate)) {
+        goto cleanup;
+    }
+    if (g_fixture_enroll != NULL &&
+        !break_session_manager_set_enroll(fixture->manager, g_fixture_enroll)) {
         goto cleanup;
     }
     if (!break_session_manager_attach_reactor(fixture->manager, fixture->reactor) ||
@@ -1559,10 +1596,11 @@ cleanup:
     return ok;
 }
 
-static bool break_session_auth_make_v2(const BreakSessionAuthFixture *fixture,
-                                       const uint8_t key_id[8],
-                                       const uint8_t client_nonce[16],
-                                       uint8_t *wire, size_t *wire_size)
+static bool break_session_auth_make_v2_with(const BreakSessionAuthFixture *fixture,
+                                            const uint8_t key_id[8],
+                                            const uint8_t psk[32],
+                                            const uint8_t client_nonce[16],
+                                            uint8_t *wire, size_t *wire_size)
 {
     uint8_t payload[56];
     uint8_t context[40];
@@ -1572,8 +1610,7 @@ static bool break_session_auth_make_v2(const BreakSessionAuthFixture *fixture,
     memcpy(context, "BRKAUTH2", 8u);
     memcpy(context + 8u, fixture->server_nonce, 16u);
     memcpy(context + 24u, client_nonce, 16u);
-    if (!break_crypto_hmac_sha256(break_session_auth_psk, 32u,
-                                  context, sizeof(context), payload + 24u)) {
+    if (!break_crypto_hmac_sha256(psk, 32u, context, sizeof(context), payload + 24u)) {
         return false;
     }
     auth = break_test_envelope(2u, BREAK_NET_MESSAGE_ID_AUTH, 0u, 1u,
@@ -1581,6 +1618,15 @@ static bool break_session_auth_make_v2(const BreakSessionAuthFixture *fixture,
     return break_net_envelope_encode(&auth, wire,
                                      BREAK_NET_ENVELOPE_HEADER_SIZE + sizeof(payload),
                                      wire_size) == BREAK_NET_ENVELOPE_OK;
+}
+
+static bool break_session_auth_make_v2(const BreakSessionAuthFixture *fixture,
+                                       const uint8_t key_id[8],
+                                       const uint8_t client_nonce[16],
+                                       uint8_t *wire, size_t *wire_size)
+{
+    return break_session_auth_make_v2_with(fixture, key_id, break_session_auth_psk,
+                                           client_nonce, wire, wire_size);
 }
 
 /* Connects a second socket to first's acceptor; second shares first's
@@ -1982,6 +2028,488 @@ TEST(break_session_keyring_reload_revokes_live_sessions)
     ASSERT_EQ(first_after, BREAK_SESSION_CLOSING);
     ASSERT_TRUE(second_ok);
     ASSERT_EQ(second_auth, BREAK_SESSION_CLOSING);
+}
+
+static const uint8_t break_session_enroll_code[16] = {
+    0xc0u, 0xd1u, 0xe2u, 0xf3u, 0x04u, 0x15u, 0x26u, 0x37u,
+    0x48u, 0x59u, 0x6au, 0x7bu, 0x8cu, 0x9du, 0xaeu, 0xbfu
+};
+
+static u64 break_session_enroll_clock(void *user)
+{
+    (void)user;
+    return 1000u;
+}
+
+/* Writes one ENROLL envelope (sequence seq) on fixture's socket and pumps
+ * until the manager has applied it; returns the manager's result for it
+ * (UNKNOWN if it never arrived). */
+static BreakSessionApplyResult break_session_enroll_write(BreakSessionAuthFixture *fixture,
+                                                          const uint8_t code[16],
+                                                          uint32_t seq)
+{
+    uint8_t wire[BREAK_NET_ENVELOPE_HEADER_SIZE + BREAK_NET_ENROLL_PAYLOAD];
+    size_t wire_size = 0u;
+    BreakNetEnvelope enroll = break_test_envelope(1u, BREAK_NET_MESSAGE_ID_ENROLL, 0u,
+                                                  seq, code, BREAK_NET_ENROLL_PAYLOAD);
+    BreakSessionApplyResult result = BREAK_SESSION_APPLY_UNKNOWN;
+    bool applied = false;
+    uint64_t deadline;
+    if (break_net_envelope_encode(&enroll, wire, sizeof(wire), &wire_size) !=
+            BREAK_NET_ENVELOPE_OK ||
+        break_session_wire_write_all(fixture->fd, wire, wire_size) !=
+            (ssize_t)wire_size) {
+        return result;
+    }
+    deadline = break_session_monotonic_us() + UINT64_C(5000000);
+    while (!applied && break_session_monotonic_us() < deadline) {
+        BreakNetEvent event = {0};
+        (void)break_net_reactor_step(fixture->reactor, 1);
+        while (break_net_reactor_poll_event(fixture->reactor, &event) ==
+               BREAK_NET_EVENT_OK) {
+            bool is_enroll = event.type == BREAK_NET_EVENT_MESSAGE_RECEIVED &&
+                             event.connection_key == fixture->key &&
+                             event.message.message_id == BREAK_NET_MESSAGE_ID_ENROLL;
+            (void)break_session_manager_apply_adapter_event(fixture->manager, &event);
+            if (is_enroll && !applied) {
+                result = break_session_manager_last_result(fixture->manager);
+                applied = true;
+            }
+            break_net_event_release(&event);
+        }
+    }
+    return result;
+}
+
+/* Pumps until the server closes fixture's socket (EOF); false on timeout
+ * or if bytes arrive first. */
+static bool break_session_enroll_wait_eof(BreakSessionAuthFixture *fixture)
+{
+    uint8_t scratch[16];
+    uint64_t deadline = break_session_monotonic_us() + UINT64_C(5000000);
+    while (break_session_monotonic_us() < deadline) {
+        struct pollfd descriptor = {fixture->fd, POLLIN, 0};
+        break_session_auth_pump(fixture);
+        if (poll(&descriptor, 1u, 0) > 0 &&
+            (descriptor.revents & (POLLIN | POLLERR | POLLHUP)) != 0) {
+            return read(fixture->fd, scratch, sizeof(scratch)) == 0;
+        }
+    }
+    return false;
+}
+
+typedef struct BreakSessionEnrollReply {
+    bool received;
+    uint16_t message_id;
+    uint16_t protocol_version;
+    size_t size;
+    uint8_t payload[BREAK_NET_ENROLL_RESULT_PAYLOAD];
+} BreakSessionEnrollReply;
+
+static void break_session_enroll_read_reply(BreakSessionAuthFixture *fixture,
+                                            BreakSessionEnrollReply *reply)
+{
+    uint8_t wire[BREAK_NET_ENVELOPE_HEADER_SIZE + BREAK_NET_ENROLL_RESULT_PAYLOAD];
+    BreakNetEnvelope envelope = {0};
+    memset(reply, 0, sizeof(*reply));
+    if (!break_session_auth_read(fixture, wire, sizeof(wire),
+                                 break_session_monotonic_us() + UINT64_C(5000000)) ||
+        break_net_envelope_decode(wire, sizeof(wire), &envelope) !=
+            BREAK_NET_ENVELOPE_OK) {
+        return;
+    }
+    reply->received = true;
+    reply->message_id = envelope.message_id;
+    reply->protocol_version = envelope.protocol_version;
+    reply->size = envelope.payload_size;
+    if (envelope.payload_size == sizeof(reply->payload)) {
+        memcpy(reply->payload, envelope.payload, sizeof(reply->payload));
+    }
+}
+
+/* Bytes the server sends on fixture's socket within window_us. */
+static size_t break_session_enroll_unsolicited_bytes(BreakSessionAuthFixture *fixture,
+                                                     uint64_t window_us)
+{
+    uint8_t scratch[128];
+    size_t received = 0u;
+    uint64_t deadline = break_session_monotonic_us() + window_us;
+    while (break_session_monotonic_us() < deadline) {
+        struct pollfd descriptor = {fixture->fd, POLLIN, 0};
+        break_session_auth_pump(fixture);
+        if (poll(&descriptor, 1u, 0) > 0 && (descriptor.revents & POLLIN) != 0) {
+            ssize_t chunk = read(fixture->fd, scratch, sizeof(scratch));
+            if (chunk <= 0) break;
+            received += (size_t)chunk;
+        }
+    }
+    return received;
+}
+
+static bool break_session_bytes_zero(const uint8_t *bytes, size_t size)
+{
+    uint8_t any = 0u;
+    size_t i;
+    for (i = 0u; i < size; ++i) any |= bytes[i];
+    return any == 0u;
+}
+
+TEST(break_session_enroll_without_table_closes_without_reply)
+{
+    BreakSessionAuthKeys keys = {0};
+    BreakSessionAuthFixture fixture;
+    BreakSessionApplyResult result = BREAK_SESSION_APPLY_UNKNOWN;
+    BreakSessionState state = BREAK_SESSION_UNKNOWN;
+    size_t unsolicited = 99u;
+    bool auth_set;
+    bool opened = false;
+
+    memset(&fixture, 0, sizeof(fixture));
+    fixture.fd = -1;
+    auth_set = break_session_set_auth(break_session_auth_key, &keys);
+    if (auth_set) {
+        opened = break_session_auth_fixture_open(&fixture);
+        if (opened) {
+            result = break_session_enroll_write(&fixture, break_session_enroll_code, 1u);
+            state = break_session_manager_state(fixture.manager, fixture.key);
+            unsolicited = break_session_enroll_unsolicited_bytes(&fixture,
+                                                                 UINT64_C(200000));
+        }
+        break_session_auth_fixture_close(&fixture);
+        (void)break_session_set_auth(NULL, NULL);
+    }
+    ASSERT_TRUE(auth_set);
+    ASSERT_TRUE(opened);
+    ASSERT_EQ(result, BREAK_SESSION_APPLY_INVALID);
+    ASSERT_EQ(state, BREAK_SESSION_CLOSING);
+    ASSERT_EQ(unsolicited, 0u);
+}
+
+TEST(break_session_enroll_issues_a_key_that_authenticates_once)
+{
+    /* anchor stays NEW for the whole test so the connections opened after
+     * it can be told apart from it even when the reactor reuses the slot
+     * of a connection the server already closed. */
+    BreakKeyring *ring = break_keyring_create(4u);
+    BreakEnroll *enroll = ring != NULL
+        ? break_enroll_create(ring, 4u, break_session_enroll_clock, NULL) : NULL;
+    BreakSessionAuthFixture anchor;
+    BreakSessionAuthFixture enrollee;
+    BreakSessionAuthFixture device;
+    BreakSessionAuthFixture again;
+    BreakSessionEnrollReply issued;
+    BreakSessionEnrollReply reused;
+    BreakEnrollStats enroll_stats = {0};
+    BreakSessionApplyResult issued_result = BREAK_SESSION_APPLY_UNKNOWN;
+    BreakSessionApplyResult reused_result = BREAK_SESSION_APPLY_UNKNOWN;
+    BreakSessionState enrollee_after = BREAK_SESSION_UNKNOWN;
+    BreakSessionState device_auth = BREAK_SESSION_UNKNOWN;
+    BreakSessionState again_after = BREAK_SESSION_UNKNOWN;
+    BreakSessionState anchor_after = BREAK_SESSION_UNKNOWN;
+    uint8_t ring_psk[32] = {0u};
+    uint8_t client_nonce[16];
+    uint8_t auth_wire[BREAK_NET_ENVELOPE_HEADER_SIZE + 56u];
+    size_t auth_size = 0u;
+    u32 ring_count = 0u;
+    bool code_added = false;
+    bool auth_set = false;
+    bool auth_cleared = false;
+    bool anchor_ok = false;
+    bool enrollee_ok = false;
+    bool device_ok = false;
+    bool again_ok = false;
+    bool enrollee_eof = false;
+    bool again_eof = false;
+    bool resolved = false;
+    size_t i;
+
+    memset(&anchor, 0, sizeof(anchor));
+    memset(&enrollee, 0, sizeof(enrollee));
+    memset(&device, 0, sizeof(device));
+    memset(&again, 0, sizeof(again));
+    anchor.fd = -1;
+    enrollee.fd = -1;
+    device.fd = -1;
+    again.fd = -1;
+    memset(&issued, 0, sizeof(issued));
+    memset(&reused, 0, sizeof(reused));
+    for (i = 0u; i < sizeof(client_nonce); ++i) client_nonce[i] = (uint8_t)(0x70u + i);
+    if (enroll != NULL) {
+        code_added = break_enroll_add_code(enroll, break_session_enroll_code, 5000u);
+    }
+    if (code_added) auth_set = break_session_set_auth(break_keyring_resolve, ring);
+    if (auth_set) {
+        g_fixture_enroll = enroll;
+        anchor_ok = break_session_auth_fixture_open(&anchor);
+        g_fixture_enroll = NULL;
+        if (anchor_ok) enrollee_ok = break_session_auth_fixture_open_second(&anchor, &enrollee);
+        if (enrollee_ok) {
+            issued_result = break_session_enroll_write(&enrollee,
+                                                       break_session_enroll_code, 1u);
+            enrollee_after = break_session_manager_state(enrollee.manager, enrollee.key);
+            break_session_enroll_read_reply(&enrollee, &issued);
+            enrollee_eof = break_session_enroll_wait_eof(&enrollee);
+            (void)break_session_manager_poll(anchor.manager, 64u);
+            resolved = break_keyring_resolve(ring, issued.payload + 1u, ring_psk);
+            device_ok = break_session_auth_fixture_open_second(&anchor, &device);
+        }
+        if (device_ok &&
+            break_session_auth_make_v2_with(&device, issued.payload + 1u,
+                                            issued.payload + 9u, client_nonce,
+                                            auth_wire, &auth_size) &&
+            break_session_wire_write_all(device.fd, auth_wire, auth_size) ==
+                (ssize_t)auth_size &&
+            break_session_auth_wait_terminal(&device)) {
+            device_auth = break_session_manager_state(device.manager, device.key);
+        }
+        if (device_ok) again_ok = break_session_auth_fixture_open_second(&anchor, &again);
+        if (again_ok) {
+            reused_result = break_session_enroll_write(&again, break_session_enroll_code, 1u);
+            again_after = break_session_manager_state(again.manager, again.key);
+            break_session_enroll_read_reply(&again, &reused);
+            again_eof = break_session_enroll_wait_eof(&again);
+        }
+        if (anchor_ok) anchor_after = break_session_manager_state(anchor.manager, anchor.key);
+        break_session_auth_fixture_close(&again);
+        break_session_auth_fixture_close(&device);
+        break_session_auth_fixture_close(&enrollee);
+        break_session_auth_fixture_close(&anchor);
+        auth_cleared = break_session_set_auth(NULL, NULL);
+    }
+    ring_count = break_keyring_count(ring);
+    break_enroll_stats(enroll, &enroll_stats);
+    break_enroll_destroy(enroll);
+    if (!auth_set || auth_cleared) break_keyring_destroy(ring);
+    ASSERT_NOT_NULL(ring);
+    ASSERT_NOT_NULL(enroll);
+    ASSERT_TRUE(code_added);
+    ASSERT_TRUE(auth_set);
+    ASSERT_TRUE(auth_cleared);
+    ASSERT_TRUE(anchor_ok);
+    ASSERT_TRUE(enrollee_ok);
+    ASSERT_EQ(issued_result, BREAK_SESSION_APPLY_OK);
+    ASSERT_EQ(enrollee_after, BREAK_SESSION_CLOSING);
+    ASSERT_TRUE(issued.received);
+    ASSERT_EQ(issued.message_id, BREAK_NET_MESSAGE_ID_ENROLL_RESULT);
+    ASSERT_EQ(issued.protocol_version, 1u);
+    ASSERT_EQ(issued.size, (size_t)BREAK_NET_ENROLL_RESULT_PAYLOAD);
+    ASSERT_EQ(issued.payload[0], 0u);
+    ASSERT_FALSE(break_session_bytes_zero(issued.payload + 1u, 8u));
+    ASSERT_FALSE(break_session_bytes_zero(issued.payload + 9u, 32u));
+    ASSERT_TRUE(enrollee_eof);
+    ASSERT_TRUE(resolved);
+    ASSERT_TRUE(memcmp(ring_psk, issued.payload + 9u, 32u) == 0);
+    ASSERT_TRUE(device_ok);
+    ASSERT_EQ(device_auth, BREAK_SESSION_AUTHENTICATED);
+    ASSERT_TRUE(again_ok);
+    ASSERT_EQ(reused_result, BREAK_SESSION_APPLY_OK);
+    ASSERT_EQ(again_after, BREAK_SESSION_CLOSING);
+    ASSERT_TRUE(reused.received);
+    ASSERT_EQ(reused.message_id, BREAK_NET_MESSAGE_ID_ENROLL_RESULT);
+    ASSERT_EQ(reused.size, (size_t)BREAK_NET_ENROLL_RESULT_PAYLOAD);
+    ASSERT_EQ(reused.payload[0], 1u);
+    ASSERT_TRUE(break_session_bytes_zero(reused.payload + 1u, 40u));
+    ASSERT_TRUE(again_eof);
+    ASSERT_EQ(anchor_after, BREAK_SESSION_NEW);
+    ASSERT_EQ(ring_count, 1u);
+    ASSERT_EQ(enroll_stats.redeemed, 1u);
+    ASSERT_EQ(enroll_stats.reused, 1u);
+}
+
+TEST(break_session_enroll_on_authenticated_session_is_rejected)
+{
+    BreakKeyring *ring = break_keyring_create(4u);
+    BreakEnroll *enroll = ring != NULL
+        ? break_enroll_create(ring, 4u, break_session_enroll_clock, NULL) : NULL;
+    BreakSessionAuthFixture fixture;
+    BreakSessionApplyResult result = BREAK_SESSION_APPLY_UNKNOWN;
+    BreakSessionState authed = BREAK_SESSION_UNKNOWN;
+    BreakSessionState after = BREAK_SESSION_UNKNOWN;
+    size_t unsolicited = 99u;
+    u32 codes_left = 0u;
+    u32 ring_count = 0u;
+    bool ready = false;
+    bool auth_set = false;
+    bool auth_cleared = false;
+    bool opened = false;
+
+    memset(&fixture, 0, sizeof(fixture));
+    fixture.fd = -1;
+    ready = enroll != NULL &&
+            break_keyring_add(ring, break_session_auth_key_id, break_session_auth_psk) &&
+            break_enroll_add_code(enroll, break_session_enroll_code, 5000u);
+    if (ready) auth_set = break_session_set_auth(break_keyring_resolve, ring);
+    if (auth_set) {
+        g_fixture_enroll = enroll;
+        opened = break_session_auth_fixture_open(&fixture);
+        g_fixture_enroll = NULL;
+        if (opened) {
+            authed = break_session_auth_send_v2(&fixture, break_session_auth_key_id,
+                                                0x30u);
+            result = break_session_enroll_write(&fixture, break_session_enroll_code, 2u);
+            after = break_session_manager_state(fixture.manager, fixture.key);
+            unsolicited = break_session_enroll_unsolicited_bytes(&fixture,
+                                                                 UINT64_C(200000));
+        }
+        break_session_auth_fixture_close(&fixture);
+        auth_cleared = break_session_set_auth(NULL, NULL);
+    }
+    codes_left = break_enroll_code_count(enroll);
+    ring_count = break_keyring_count(ring);
+    break_enroll_destroy(enroll);
+    if (!auth_set || auth_cleared) break_keyring_destroy(ring);
+    ASSERT_TRUE(ready);
+    ASSERT_TRUE(auth_set);
+    ASSERT_TRUE(auth_cleared);
+    ASSERT_TRUE(opened);
+    ASSERT_EQ(authed, BREAK_SESSION_AUTHENTICATED);
+    ASSERT_EQ(result, BREAK_SESSION_APPLY_PHASE_REJECTED);
+    ASSERT_EQ(after, BREAK_SESSION_AUTHENTICATED);
+    ASSERT_EQ(unsolicited, 0u);
+    ASSERT_EQ(codes_left, 1u);
+    ASSERT_EQ(ring_count, 1u);
+}
+
+static BreakSessionState break_session_enroll_apply_raw(BreakSessionManager *manager,
+                                                        BreakConnectionKey connection,
+                                                        uint16_t version,
+                                                        uint8_t *payload,
+                                                        size_t size,
+                                                        BreakSessionApplyResult *result)
+{
+    BreakNetEvent message = {0};
+    if (!break_session_manager_bind(manager, connection)) return BREAK_SESSION_UNKNOWN;
+    message.type = BREAK_NET_EVENT_MESSAGE_RECEIVED;
+    message.connection_key = connection;
+    message.message.message_id = BREAK_NET_MESSAGE_ID_ENROLL;
+    message.message.protocol_version = version;
+    message.message.sequence = 1u;
+    message.message.data = payload;
+    message.message.size = size;
+    (void)break_session_manager_apply_adapter_event(manager, &message);
+    *result = break_session_manager_last_result(manager);
+    return break_session_manager_state(manager, connection);
+}
+
+TEST(break_session_enroll_rejects_malformed_messages_and_late_setter)
+{
+    /* The manager has no reactor, so even a well-formed ENROLL cannot be
+     * answered and must leave the code unused. */
+    BreakKeyring *ring = break_keyring_create(4u);
+    BreakEnroll *enroll = ring != NULL
+        ? break_enroll_create(ring, 4u, break_session_enroll_clock, NULL) : NULL;
+    BreakSessionConfig config = {0};
+    BreakSessionManager *manager = break_session_manager_create(&config);
+    uint8_t payload[BREAK_NET_ENROLL_PAYLOAD + 1u];
+    BreakSessionApplyResult over_result = BREAK_SESSION_APPLY_OK;
+    BreakSessionApplyResult short_result = BREAK_SESSION_APPLY_OK;
+    BreakSessionApplyResult version_result = BREAK_SESSION_APPLY_OK;
+    BreakSessionApplyResult detached_result = BREAK_SESSION_APPLY_OK;
+    BreakSessionState over_state = BREAK_SESSION_UNKNOWN;
+    BreakSessionState short_state = BREAK_SESSION_UNKNOWN;
+    BreakSessionState version_state = BREAK_SESSION_UNKNOWN;
+    BreakSessionState detached_state = BREAK_SESSION_UNKNOWN;
+    BreakEnrollStats enroll_stats = {0};
+    bool null_manager = true;
+    bool cleared = false;
+    bool configured = false;
+    bool late = true;
+    u32 codes_left = 0u;
+
+    memcpy(payload, break_session_enroll_code, sizeof(break_session_enroll_code));
+    payload[BREAK_NET_ENROLL_PAYLOAD] = 0x5au;
+    if (enroll != NULL && manager != NULL &&
+        break_enroll_add_code(enroll, break_session_enroll_code, 5000u)) {
+        null_manager = break_session_manager_set_enroll(NULL, enroll);
+        cleared = break_session_manager_set_enroll(manager, NULL);
+        configured = break_session_manager_set_enroll(manager, enroll);
+        over_state = break_session_enroll_apply_raw(manager, 0x960u, 1u, payload,
+                                                    BREAK_NET_ENROLL_PAYLOAD + 1u,
+                                                    &over_result);
+        late = break_session_manager_set_enroll(manager, enroll);
+        short_state = break_session_enroll_apply_raw(manager, 0x961u, 1u, payload,
+                                                     BREAK_NET_ENROLL_PAYLOAD - 1u,
+                                                     &short_result);
+        version_state = break_session_enroll_apply_raw(manager, 0x962u, 2u, payload,
+                                                       BREAK_NET_ENROLL_PAYLOAD,
+                                                       &version_result);
+        detached_state = break_session_enroll_apply_raw(manager, 0x963u, 1u, payload,
+                                                        BREAK_NET_ENROLL_PAYLOAD,
+                                                        &detached_result);
+    }
+    codes_left = break_enroll_code_count(enroll);
+    break_enroll_stats(enroll, &enroll_stats);
+    break_session_manager_destroy(manager);
+    break_enroll_destroy(enroll);
+    break_keyring_destroy(ring);
+    ASSERT_NOT_NULL(enroll);
+    ASSERT_NOT_NULL(manager);
+    ASSERT_FALSE(null_manager);
+    ASSERT_TRUE(cleared);
+    ASSERT_TRUE(configured);
+    ASSERT_FALSE(late);
+    ASSERT_EQ(over_state, BREAK_SESSION_CLOSING);
+    ASSERT_EQ(over_result, BREAK_SESSION_APPLY_INVALID);
+    ASSERT_EQ(short_state, BREAK_SESSION_CLOSING);
+    ASSERT_EQ(short_result, BREAK_SESSION_APPLY_INVALID);
+    ASSERT_EQ(version_state, BREAK_SESSION_CLOSING);
+    ASSERT_EQ(version_result, BREAK_SESSION_APPLY_INVALID);
+    ASSERT_EQ(detached_state, BREAK_SESSION_CLOSING);
+    ASSERT_EQ(detached_result, BREAK_SESSION_APPLY_HANDLER_FAILED);
+    ASSERT_EQ(codes_left, 1u);
+    ASSERT_EQ(enroll_stats.redeemed + enroll_stats.unknown + enroll_stats.reused +
+                  enroll_stats.expired + enroll_stats.ring_full,
+              0u);
+}
+
+TEST(break_session_enroll_client_send_queues_the_code)
+{
+    BreakNetReactorConfig reactor_config = {BREAK_NET_DRIVE_STEP, 0, 4u,
+                                             1000, 1000u, 1u, false};
+    BreakNetReactor *reactor = break_net_reactor_create(&reactor_config);
+    SnowAcceptor *acceptor = break_session_auth_acceptor();
+    BreakNetOwnedMessage sent = {0};
+    uint64_t outbound_connection = 0u;
+    uint8_t got_code[16] = {0u};
+    uint16_t got_id = 0u;
+    uint16_t got_version = 0u;
+    size_t got_size = 0u;
+    bool before_start = true;
+    bool null_code = true;
+    bool queued = false;
+    bool polled = false;
+
+    if (reactor != NULL && acceptor != NULL) {
+        before_start = break_session_enroll_client_send(reactor, 0x970u,
+                                                        break_session_enroll_code);
+        if (break_net_reactor_set_acceptor(reactor, acceptor) &&
+            break_net_reactor_start(reactor)) {
+            null_code = break_session_enroll_client_send(reactor, 0x970u, NULL);
+            queued = break_session_enroll_client_send(reactor, 0x970u,
+                                                      break_session_enroll_code);
+            polled = break_net_reactor_poll_outbound_for_test(
+                         reactor, &outbound_connection, &sent) == BREAK_NET_EVENT_OK;
+            if (polled) {
+                got_id = sent.message_id;
+                got_version = sent.protocol_version;
+                got_size = sent.size;
+                if (sent.size == sizeof(got_code)) memcpy(got_code, sent.data, sent.size);
+                break_net_message_release(&sent);
+            }
+            (void)break_net_reactor_stop(reactor, 1000u);
+        }
+    }
+    break_net_reactor_destroy(reactor);
+    if (acceptor != NULL) SnowAcceptorDestroy(acceptor);
+    ASSERT_FALSE(before_start);
+    ASSERT_FALSE(null_code);
+    ASSERT_TRUE(queued);
+    ASSERT_TRUE(polled);
+    ASSERT_EQ(outbound_connection, 0x970u);
+    ASSERT_EQ(got_id, BREAK_NET_MESSAGE_ID_ENROLL);
+    ASSERT_EQ(got_version, 1u);
+    ASSERT_EQ(got_size, (size_t)BREAK_NET_ENROLL_PAYLOAD);
+    ASSERT_TRUE(memcmp(got_code, break_session_enroll_code, 16u) == 0);
 }
 
 /* Sends one PING (sequence seq) on an authenticated fixture and waits until
@@ -2718,6 +3246,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(break_session_poll_is_low_level_close_finalization);
     RUN_TEST(break_session_wire_auth_reaches_handler_and_sends_response);
     RUN_TEST(break_session_registry_auth_versions_match_crypto_mode);
+    RUN_TEST(break_session_registry_enroll_messages_match_crypto_mode);
     RUN_TEST(break_session_registry_has_physics_sync_messages);
 #ifdef BREAK_ENABLE_CRYPTO
     RUN_TEST(break_session_max_age_expires_at_poll);
@@ -2732,6 +3261,11 @@ TEST_MAIN_BEGIN()
     RUN_TEST(break_session_close_key_id_closes_only_that_identity);
     RUN_TEST(break_session_close_key_id_skips_sessions_without_a_key_id);
     RUN_TEST(break_session_keyring_reload_revokes_live_sessions);
+    RUN_TEST(break_session_enroll_without_table_closes_without_reply);
+    RUN_TEST(break_session_enroll_issues_a_key_that_authenticates_once);
+    RUN_TEST(break_session_enroll_on_authenticated_session_is_rejected);
+    RUN_TEST(break_session_enroll_rejects_malformed_messages_and_late_setter);
+    RUN_TEST(break_session_enroll_client_send_queues_the_code);
     RUN_TEST(break_session_identity_rate_is_shared_across_reconnects);
     RUN_TEST(break_session_identity_rate_keys_by_the_authenticated_key_id);
     RUN_TEST(break_session_identity_rate_ignores_unauthenticated_traffic);

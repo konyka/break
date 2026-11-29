@@ -19,6 +19,7 @@
 
 #ifdef BREAK_ENABLE_CRYPTO
 #include "crypto/break_crypto.h"
+#include "network/break_enroll.h"
 #include <stdatomic.h>
 #if defined(ENGINE_PLATFORM_WINDOWS) || defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -79,6 +80,7 @@ struct BreakSessionManager {
     u32 max_age_seconds;
     bool auth_operation_active;
     u8 client_key_id[8];
+    BreakEnroll *enroll;
 #endif
 };
 
@@ -549,6 +551,38 @@ static bool break_session_challenge_received(
     entry->message_sequences[definition_index] = event->message.sequence;
     return break_session_record(manager, BREAK_SESSION_APPLY_OK);
 }
+
+static bool break_session_enroll_received(BreakSessionManager *manager,
+                                          BreakSessionEntry *entry,
+                                          const BreakNetEvent *event,
+                                          size_t definition_index)
+{
+    u8 reply[BREAK_NET_ENROLL_RESULT_PAYLOAD];
+    BreakNetSendResult sent;
+    if (event->message.size != BREAK_NET_ENROLL_PAYLOAD || event->message.data == NULL) {
+        return break_session_auth_fail(manager, event->connection_key,
+                                       BREAK_SESSION_APPLY_INVALID);
+    }
+    if (manager->reactor == NULL) {
+        return break_session_auth_fail(manager, event->connection_key,
+                                       BREAK_SESSION_APPLY_HANDLER_FAILED);
+    }
+    memset(reply, 0, sizeof(reply));
+    reply[0] = break_enroll_redeem(manager->enroll, (const u8 *)event->message.data,
+                                   reply + 1u, reply + 9u) == BREAK_ENROLL_OK
+                   ? 0u : 1u;
+    sent = break_net_reactor_send_correlated(
+        manager->reactor, event->connection_key, BREAK_NET_MESSAGE_ID_ENROLL_RESULT,
+        1u, event->message.correlation_id, reply, sizeof(reply));
+    break_session_wipe(reply, sizeof(reply));
+    entry->message_seen[definition_index] = true;
+    entry->message_sequences[definition_index] = event->message.sequence;
+    (void)break_session_manager_close(manager, event->connection_key, 0u);
+    (void)break_net_reactor_close(manager->reactor, event->connection_key);
+    return break_session_record(manager, sent == BREAK_NET_SEND_OK
+                                             ? BREAK_SESSION_APPLY_OK
+                                             : BREAK_SESSION_APPLY_HANDLER_FAILED);
+}
 #endif
 
 bool break_session_manager_apply_adapter_event(BreakSessionManager *manager,
@@ -640,14 +674,24 @@ bool break_session_manager_apply_adapter_event(BreakSessionManager *manager,
             manager->registry, event->message.message_id);
         if (definition == NULL || !break_net_message_definition_supports_version(
                 definition, event->message.protocol_version) ||
-            event->message.size > definition->payload_limit) {
+            event->message.size > definition->payload_limit
+#ifdef BREAK_ENABLE_CRYPTO
+            || (definition->message_id == BREAK_NET_MESSAGE_ID_ENROLL &&
+                manager->enroll == NULL)
+#endif
+            ) {
             (void)break_session_manager_close(manager, event->connection_key, 0u);
             return break_session_record(manager, BREAK_SESSION_APPLY_INVALID);
         }
         if ((definition->phase == BREAK_NET_MESSAGE_PHASE_AUTHENTICATING &&
              entry->state != BREAK_SESSION_AUTHENTICATING) ||
             (definition->phase == BREAK_NET_MESSAGE_PHASE_AUTHENTICATED &&
-             entry->state != BREAK_SESSION_AUTHENTICATED)) {
+             entry->state != BREAK_SESSION_AUTHENTICATED)
+#ifdef BREAK_ENABLE_CRYPTO
+            || (definition->message_id == BREAK_NET_MESSAGE_ID_ENROLL &&
+                entry->state != BREAK_SESSION_NEW)
+#endif
+            ) {
             return break_session_record(manager, BREAK_SESSION_APPLY_PHASE_REJECTED);
         }
         {
@@ -668,6 +712,10 @@ bool break_session_manager_apply_adapter_event(BreakSessionManager *manager,
                 BreakNetAuthKeyFn auth_fn;
                 void *auth_user;
                 bool auth_configured = false;
+                if (event->message.message_id == BREAK_NET_MESSAGE_ID_ENROLL) {
+                    return break_session_enroll_received(manager, entry, event,
+                                                         definition_index);
+                }
                 if (event->message.message_id == BREAK_NET_MESSAGE_ID_AUTH ||
                     event->message.message_id == BREAK_NET_MESSAGE_ID_CHALLENGE) {
                     auth_configured = break_session_auth_operation_begin(
@@ -769,6 +817,27 @@ bool break_session_manager_set_client_key_id(BreakSessionManager *manager,
     }
     memcpy(manager->client_key_id, key_id, sizeof(manager->client_key_id));
     return true;
+}
+
+bool break_session_manager_set_enroll(BreakSessionManager *manager,
+                                      struct BreakEnroll *enroll)
+{
+    if (manager == NULL || manager->count != 0u) {
+        return false;
+    }
+    manager->enroll = enroll;
+    return true;
+}
+
+bool break_session_enroll_client_send(BreakNetReactor *reactor,
+                                      BreakConnectionKey connection,
+                                      const u8 code[16])
+{
+    if (reactor == NULL || code == NULL) {
+        return false;
+    }
+    return break_net_reactor_send(reactor, connection, BREAK_NET_MESSAGE_ID_ENROLL, 1u,
+                                  code, BREAK_NET_ENROLL_PAYLOAD) == BREAK_NET_SEND_OK;
 }
 
 size_t break_session_manager_close_key_id(BreakSessionManager *manager,
