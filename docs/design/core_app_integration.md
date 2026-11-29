@@ -2071,3 +2071,21 @@ core_app --network --bind HOST:PORT --tls-cert PATH --tls-key PATH
 仍未完成：与上一条补充相同（关卡多用户 simulation、物理角色、AOI 裁剪、槽实体身份绑定；客户端预测校正仍只用 0x400d 快照）。
 
 本提交自身的远端工作流结果不在此预写。
+
+## 补充（2026-11-30）：预测槽带上设备 key_id（组件 10）
+
+同时启用 `--world-replication` 与 `--prediction` 时，8 个槽实体除组件 7..9 外还带组件 10 `prediction_slot_identity`（u64）：该槽已认证连接的 AUTH v2 `key_id`，8 字节 `k[0]..k[7]` 按小端组成 u64（`k[0]` 为最低字节，服务端用显式移位组装）。其他连接因此能从重建的 World 中按设备识别每个占用槽；同一设备重连后 `key_id` 相同，槽号可能不同。设计见 `docs/superpowers/specs/2026-11-30-world-prediction-slot-identity-design.md`。
+
+- **来源与写入**：`net_sync_sessions` 在槽首次进入 AUTHENTICATED 时经 `break_session_manager_key_id`（2026-11-30 新增，见 `docs/design/session_protocol.md`）读一次 `key_id`，存入 `slot_key_ids[slot]`。`net_world_write_prediction_slot` 与组件 7..9 使用同一条件（`prediction_open && authenticated`）写组件 10，否则写 0。`net_close_slot`、`net_release_slot`、`net_slot_add` 与连接打开失败的回滚都把 `slot_key_ids[slot]` 清零；`net_prediction_close` 经 `net_world_write_prediction_slot` 把组件 10 与 7..9 一起写为 0。
+- **schema**：组件 10 只在组合模式下与 7..9 一起注册，只在槽实体上。只启用其中一个选项时不注册 7..10，schema hash 与 epoch 不变（`world_prediction_slots_exist_only_in_combined_mode` 断言 world-only 的 hash 等于 6 个基础组件的 hash）。组合模式的 schema hash 因组件 10 改变，客户端 world peer 必须同样注册 10（`test_core_app_net_client.c` 的 `world_peer_init(..., true)`）。
+- **`--psk-env` 模式**：所有设备用同一个固定 `key_id` `coreapp1` 认证，组件 10 照实写这个值（`0x3170706165726f63`），此时它不区分设备。只有 `--keyring-file`（逐设备密钥，可配合注册码签发）下组件 10 才是逐设备身份。
+- **非 crypto 构建**：`core_app_net_transport.c` 在没有 `BREAK_ENABLE_CRYPTO` 时以 `#error` 拒绝编译，CMake 也要求联网的 core_app 开启 crypto，因此不存在不带 AUTH v2 的组合模式构建，访问器调用没有另加 `#ifdef`。
+- **安全**：组合模式下已认证对端可见彼此的设备 `key_id`，见 `docs/design/security_threat_model.md` §5 同日条目。
+- **测试**：
+  - `test_core_app_net_transport`（88 例）：`world_prediction_slots_exist_only_in_combined_mode` 增加组件 10 已注册（大小 8）、固定物体不带 10、world-only 未注册 10；`world_prediction_slot_is_zero` 同时要求组件 10 存在且为 0，因此镜像、关闭、未认证三例也检查组件 10。新增 `world_prediction_slot_identity_is_the_device_key_id`：用 `--keyring-file` 夹具和进程内真实 TLS + AUTH v2 客户端，两个设备分别以 `device0a`、`device0b` 认证，第三个连接只完成 TLS 不发 AUTH；两个已认证槽的组件 10 分别等于各自 `key_id`、flag 为 1，未认证槽与其余槽为 0；A 断开后其槽回到 0、全部槽句柄不变，B 的槽仍为 B；A 重连后有且只有一个槽显示 A 的 `key_id`，且不是 B 的槽。
+  - 真实 TLS `test_core_app_network_world_prediction` 与 `test_core_app_network_world_reliable_prediction`：客户端 schema 只在这两个场景加组件 10，断言占用槽的组件 10 等于客户端自己的 `k_key_id` 按小端组成的值；报告行新增 `identity=… expected_identity=…`，驱动脚本要求两者相等且不为 0。实测两场景均为 `identity=3170706165726f63 expected_identity=3170706165726f63`。`world`、`world_reliable` 场景的 schema 与断言不变。
+  - RED：单元测试先于实现运行，5 例失败（schema 缺 10、槽缺组件 10、按 `key_id` 找不到槽）。TLS 场景的 RED 为临时让服务端对组件 10 写 0（确认 `core_app` 重新链接），两个场景只在 `slot_identity_is_own_key_id` 处失败，报告 `identity=0000000000000000`；恢复后通过。
+
+仍未完成：关卡多用户 simulation、物理角色、AOI 裁剪、跨进程身份目录、匿名模式；槽号仍按连接顺序分配，不按 `key_id` 固定。
+
+本提交自身的远端工作流结果不在此预写。

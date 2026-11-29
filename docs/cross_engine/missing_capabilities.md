@@ -1226,3 +1226,11 @@ authority handoff 和默认全局公平调度仍未交付。正常断连顺序�
 上一条补充的真实 TLS 证据只覆盖非可靠发布路径（`test_core_app_network_world_prediction`）；`--world-reliable` 与 `--prediction` 同时启用时没有端到端测试。现由 `test_core_app_network_world_reliable_prediction` 覆盖：客户端在 TLS 上收到 60 个连续 tick 的可靠 World 包（1 个 full、59 个 delta，无跳过、delta 链不断），全部 ACK 后按序重建，自己的槽与本地 `core_app_prediction_step` 推算一致（位置 9、速度 3），恰好一个槽被占用。跳过 `net_world_update_prediction` 时该测试只在槽断言处失败。没有修改生产代码；详细记录见 `docs/design/core_app_integration.md` 同日补充。
 
 上一条补充中列出的「仍未交付」各项不变。既有 Lua/TSan 进程限制不变：TSan 下真实 core_app 进程场景仍停在 Lua longjmp，不计为通过。本提交自身的远端工作流结果不在此预写。
+
+## 补充（2026-11-30）：World 预测槽可按设备身份识别
+
+上文 2026-11-29 补充列为未交付的「槽实体与持久身份的绑定」中，按设备身份识别槽这一部分已交付：`core_app --world-replication --prediction` 下每个槽实体新增组件 10（u64），值为占用该槽的已认证连接的 AUTH v2 `key_id`（8 字节小端），未占用为 0。其他连接因此能从重建的 World 中分辨每个槽属于哪台设备，同一设备重连后 `key_id` 相同而槽号可能不同。`--psk-env` 模式下所有设备共享 `key_id` `coreapp1`，组件 10 不区分设备；逐设备身份需要 `--keyring-file`。单元测试 `world_prediction_slot_identity_is_the_device_key_id` 用两个不同 `key_id` 的真实 AUTH v2 连接验证，真实 TLS 场景 `test_core_app_network_world_prediction` 与 `_world_reliable_prediction` 验证客户端自己的槽带自己的 `key_id`。详细记录见 `docs/design/core_app_integration.md` 同日补充。
+
+对上文 2026-11-29「AOI 绑定」一条的说明（2026-11-30）：「也没有绑定 `net_entity_map` 或持久身份，槽号只表示连接槽」中，持久身份一项现由组件 10 的设备 `key_id` 部分覆盖；`net_entity_map` 绑定与 AOI 裁剪仍未交付。旧条目保留原文。
+
+仍未交付：关卡多用户 simulation、物理角色、AOI 裁剪、跨进程身份目录、匿名模式（不向其他连接公开 `key_id` 的选项）；槽号不按 `key_id` 固定。本提交自身的远端工作流结果不在此预写。

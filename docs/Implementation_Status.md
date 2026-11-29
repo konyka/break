@@ -15279,3 +15279,13 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **验证**：Linux `build-aoi-net` 与 `build-aoi-tsan` 中 `test_keyring_lock` 2/2。Windows 编译结果以本提交的远端 CI 为准，本机无法编译 Win32 分支。
 
 本提交自身的远端工作流结果不在此预写。
+
+## core_app：World 预测槽带上设备 key_id（2026-11-30）
+
+- **行为**：`--world-replication --prediction` 同时启用时，8 个槽实体新增组件 10 `prediction_slot_identity`（u64），值为占用该槽的已认证连接的 AUTH v2 `key_id`（8 字节小端，`k[0]` 为最低字节），与组件 7..9 同一条件（预测已打开且已认证）写入，否则为 0。`key_id` 在 `net_sync_sessions` 认证时经新的会话层接口 `break_session_manager_key_id`（`07fb4d1d`）读一次，存入 `slot_key_ids[]`，在 `net_close_slot`、`net_release_slot`、`net_slot_add` 与打开失败回滚中清零。只启用一个选项时 schema hash 与 epoch 不变。`--psk-env` 模式下所有设备共享 `coreapp1`，组件 10 不区分设备；逐设备身份需要 `--keyring-file`。安全说明写入 `docs/design/security_threat_model.md` §5：组合模式下已认证对端可见彼此的设备 `key_id`。设计 `docs/superpowers/specs/2026-11-30-world-prediction-slot-identity-design.md`，详细记录见 `docs/design/core_app_integration.md` 同日补充。
+- **测试**：`test_core_app_net_transport` 新增 `world_prediction_slot_identity_is_the_device_key_id`（keyring 夹具、进程内真实 TLS + AUTH v2：`device0a`、`device0b` 两个已认证槽各带自己的 `key_id`，一个只完成 TLS 的连接与其余槽为 0，A 断开后其槽归 0 且句柄不变，A 重连后恰有一个槽显示 A）；`world_prediction_slots_exist_only_in_combined_mode` 等四例扩展到组件 10。真实 TLS `test_core_app_network_world_prediction` 与 `_world_reliable_prediction` 的客户端 schema 加组件 10，断言自己的槽为 `coreapp1`，实测 `identity=3170706165726f63`。
+- **RED 与变异**：实现前单元测试 5 例失败。不读 `key_id`、按大端组装、不按 open 条件写且不在关闭时清零、组件 10 写成 0、写到其他组件号、不注册组件 10，均使单元测试失败。TLS RED：服务端组件 10 临时写 0（确认 `core_app` 重新链接），两个场景只在 `slot_identity_is_own_key_id` 失败，报告 `identity=0000000000000000`；恢复后通过。
+- **验证**：`build-aoi-net` 中 `test_core_app_network_world`、`_world_reliable`、`_world_prediction`、`_world_reliable_prediction`、`_prediction`、`test_core_app_net_transport`、`test_repo_naming_contract`、`test_core_app_naming_contract` 8/8；`build-aoi-asan` 中前六项 6/6；`build-aoi-tsan` 中 `test_core_app_net_transport` 88/88。TSan 下真实 core_app 进程场景受既有 Lua longjmp 限制，未计为通过。提交后的 `build-aoi-net` 全量结果见 `.superpowers/sdd/2026-11-30-world-prediction-slot-identity/task-2-report.md`。
+- **仍未完成**：关卡多用户 simulation、物理角色、AOI 裁剪、跨进程身份目录、匿名模式；槽号不按 `key_id` 固定。
+
+本提交自身的远端工作流结果不在此预写。

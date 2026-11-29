@@ -1,6 +1,6 @@
 # 权威 World 预测槽绑定设备身份（设计）
 
-状态：设计，待实现。先设计后实现，实现采用 TDD。
+状态：已实现（2026-11-30）。先设计后实现，实现采用 TDD。会话层接口见提交 `07fb4d1d`，测试为 `test_break_session` 的 `break_session_key_id_reports_the_authenticated_key`、`break_session_key_id_is_false_before_auth_and_for_unknown_connections`、`break_session_key_id_is_false_after_revocation`；组件 10 的测试为 `test_core_app_net_transport` 的 `world_prediction_slot_identity_is_the_device_key_id`（两个真实 AUTH v2 keyring 连接、一个未认证连接、断开与重连）及扩展后的 `world_prediction_slots_exist_only_in_combined_mode` 等四例，真实 TLS 场景 `test_core_app_network_world_prediction` 与 `test_core_app_network_world_reliable_prediction` 断言客户端自己槽的组件 10 等于 `coreapp1`。实现记录见 `docs/design/core_app_integration.md` 2026-11-30 补充。
 
 ## 1. 背景
 
