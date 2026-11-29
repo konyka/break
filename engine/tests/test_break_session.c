@@ -1442,6 +1442,9 @@ typedef struct BreakSessionAuthFixture {
     uint8_t server_nonce[16];
     /* reactor, manager and acceptor belong to another fixture */
     bool borrowed;
+    /* this fixture turned on the plaintext ENROLL override (its reactor has
+     * no TLS); closing it turns the override off again */
+    bool plaintext_enroll;
 } BreakSessionAuthFixture;
 
 static SnowAcceptor *break_session_auth_acceptor(void)
@@ -1535,6 +1538,7 @@ static void break_session_auth_fixture_close(BreakSessionAuthFixture *fixture)
     break_session_manager_destroy(fixture->manager);
     break_net_reactor_destroy(fixture->reactor);
     if (fixture->acceptor != NULL) SnowAcceptorDestroy(fixture->acceptor);
+    if (fixture->plaintext_enroll) break_session_enroll_allow_plaintext_for_test(false);
     memset(fixture, 0, sizeof(*fixture));
     fixture->fd = -1;
 }
@@ -1543,10 +1547,11 @@ static void break_session_auth_fixture_close(BreakSessionAuthFixture *fixture)
  * frozen once a session is bound). NULL for none. */
 static const BreakSessionIdentityRateConfig *g_fixture_identity_rate;
 static BreakEnroll *g_fixture_enroll;
+static BreakNetDriveMode g_fixture_drive_mode = BREAK_NET_DRIVE_STEP;
 
 static bool break_session_auth_fixture_open(BreakSessionAuthFixture *fixture)
 {
-    BreakNetReactorConfig reactor_config = {BREAK_NET_DRIVE_STEP, 0, 4u,
+    BreakNetReactorConfig reactor_config = {g_fixture_drive_mode, 0, 4u,
                                              1000, 1000u, 1u, false};
     BreakSessionConfig session_config = {0};
     uint8_t challenge_wire[BREAK_NET_ENVELOPE_HEADER_SIZE + 16u];
@@ -1571,6 +1576,10 @@ static bool break_session_auth_fixture_open(BreakSessionAuthFixture *fixture)
     if (g_fixture_enroll != NULL &&
         !break_session_manager_set_enroll(fixture->manager, g_fixture_enroll)) {
         goto cleanup;
+    }
+    if (g_fixture_enroll != NULL) {
+        break_session_enroll_allow_plaintext_for_test(true);
+        fixture->plaintext_enroll = true;
     }
     if (!break_session_manager_attach_reactor(fixture->manager, fixture->reactor) ||
         !break_net_reactor_set_acceptor(fixture->reactor, fixture->acceptor) ||
@@ -2187,9 +2196,9 @@ TEST(break_session_enroll_without_table_closes_without_reply)
 
 TEST(break_session_enroll_issues_a_key_that_authenticates_once)
 {
-    /* anchor stays NEW for the whole test so the connections opened after
-     * it can be told apart from it even when the reactor reuses the slot
-     * of a connection the server already closed. */
+    /* anchor stays NEW for the whole test so each later connection gets a
+     * fresh key; a reused key is covered by
+     * break_session_enroll_reply_never_reaches_a_connection_that_reused_the_key. */
     BreakKeyring *ring = break_keyring_create(4u);
     BreakEnroll *enroll = ring != NULL
         ? break_enroll_create(ring, 4u, break_session_enroll_clock, NULL) : NULL;
@@ -2314,6 +2323,176 @@ TEST(break_session_enroll_issues_a_key_that_authenticates_once)
     ASSERT_EQ(ring_count, 1u);
     ASSERT_EQ(enroll_stats.redeemed, 1u);
     ASSERT_EQ(enroll_stats.reused, 1u);
+}
+
+typedef struct BreakSessionReuseOutcome {
+    bool code_added, auth_set, auth_cleared, anchor_ok, a_ok, a_sent, b_connected;
+    uint64_t key_a, key_b;
+    size_t b_received;
+    bool b_eof;
+    u32 ring_count, codes_left;
+    u64 redeemed;
+} BreakSessionReuseOutcome;
+
+/* A sends a valid ENROLL and drops off; before the session layer applies
+ * that ENROLL the reactor has accepted B on A's recycled slot, so both
+ * carry the same connection key. STEP: the reactor is stepped without
+ * polling events. THREAD: the driver thread runs freely and B's CHALLENGE
+ * is read before any event is applied, which proves B was accepted
+ * first. */
+static void break_session_enroll_reuse_run(BreakNetDriveMode mode,
+                                           BreakSessionReuseOutcome *out)
+{
+    BreakKeyring *ring = break_keyring_create(4u);
+    BreakEnroll *enroll = ring != NULL
+        ? break_enroll_create(ring, 4u, break_session_enroll_clock, NULL) : NULL;
+    BreakSessionAuthFixture anchor;
+    BreakSessionAuthFixture a;
+    BreakEnrollStats enroll_stats = {0};
+    uint8_t challenge_b[BREAK_NET_ENVELOPE_HEADER_SIZE + 16u];
+    uint8_t enroll_wire[BREAK_NET_ENVELOPE_HEADER_SIZE + BREAK_NET_ENROLL_PAYLOAD];
+    uint8_t b_bytes[256];
+    size_t enroll_size = 0u;
+    size_t b_received = 0u;
+    uint64_t key_a = 0u;
+    uint64_t key_b = 0u;
+    u32 ring_count = 99u;
+    u32 codes_left = 0u;
+    int fd_b = -1;
+    int i;
+    bool code_added = false;
+    bool auth_set = false;
+    bool auth_cleared = false;
+    bool anchor_ok = false;
+    bool a_ok = false;
+    bool a_sent = false;
+    bool b_eof = false;
+    bool b_connected = mode == BREAK_NET_DRIVE_STEP;
+    BreakNetEnvelope envelope = break_test_envelope(1u, BREAK_NET_MESSAGE_ID_ENROLL, 0u,
+                                                    1u, break_session_enroll_code,
+                                                    BREAK_NET_ENROLL_PAYLOAD);
+
+    memset(&anchor, 0, sizeof(anchor));
+    memset(&a, 0, sizeof(a));
+    anchor.fd = -1;
+    a.fd = -1;
+    if (enroll != NULL) {
+        code_added = break_enroll_add_code(enroll, break_session_enroll_code, 5000u);
+    }
+    if (code_added) auth_set = break_session_set_auth(break_keyring_resolve, ring);
+    if (auth_set) {
+        g_fixture_enroll = enroll;
+        g_fixture_drive_mode = mode;
+        anchor_ok = break_session_auth_fixture_open(&anchor);
+        g_fixture_drive_mode = BREAK_NET_DRIVE_STEP;
+        g_fixture_enroll = NULL;
+        if (anchor_ok) a_ok = break_session_auth_fixture_open_second(&anchor, &a);
+        if (a_ok) {
+            key_a = a.key;
+            a_sent = break_net_envelope_encode(&envelope, enroll_wire, sizeof(enroll_wire),
+                                               &enroll_size) == BREAK_NET_ENVELOPE_OK &&
+                     break_session_wire_write_all(a.fd, enroll_wire, enroll_size) ==
+                         (ssize_t)enroll_size;
+            close(a.fd);
+            a.fd = -1;
+            if (mode == BREAK_NET_DRIVE_STEP) {
+                for (i = 0; i < 50; ++i) (void)break_net_reactor_step(anchor.reactor, 2);
+                fd_b = break_session_auth_connect(anchor.acceptor);
+                for (i = 0; i < 50; ++i) (void)break_net_reactor_step(anchor.reactor, 2);
+            } else {
+                struct timespec pause = {0, 50000000L};
+                nanosleep(&pause, NULL);
+                fd_b = break_session_auth_connect(anchor.acceptor);
+                b_connected = fd_b >= 0 &&
+                              break_session_wire_read_all(fd_b, challenge_b,
+                                                          sizeof(challenge_b)) ==
+                                  (ssize_t)sizeof(challenge_b);
+                if (b_connected) b_received = sizeof(challenge_b);
+            }
+            {
+                BreakNetEvent event = {0};
+                while (break_net_reactor_poll_event(anchor.reactor, &event) ==
+                       BREAK_NET_EVENT_OK) {
+                    if (event.type == BREAK_NET_EVENT_CONNECTION_OPENED) {
+                        key_b = event.connection_key;
+                    }
+                    (void)break_session_manager_apply_adapter_event(anchor.manager, &event);
+                    break_net_event_release(&event);
+                }
+            }
+            if (fd_b >= 0) {
+                uint64_t deadline = break_session_monotonic_us() + UINT64_C(1000000);
+                while (break_session_monotonic_us() < deadline && !b_eof) {
+                    struct pollfd descriptor = {fd_b, POLLIN, 0};
+                    break_session_auth_pump(&anchor);
+                    if (poll(&descriptor, 1u, 0) > 0 &&
+                        (descriptor.revents & (POLLIN | POLLERR | POLLHUP)) != 0) {
+                        ssize_t chunk = read(fd_b, b_bytes + b_received,
+                                             sizeof(b_bytes) - b_received);
+                        if (chunk <= 0) {
+                            b_eof = true;
+                        } else {
+                            b_received += (size_t)chunk;
+                        }
+                    }
+                }
+                close(fd_b);
+            }
+        }
+        break_session_auth_fixture_close(&a);
+        break_session_auth_fixture_close(&anchor);
+        auth_cleared = break_session_set_auth(NULL, NULL);
+    }
+    ring_count = break_keyring_count(ring);
+    codes_left = break_enroll_code_count(enroll);
+    break_enroll_stats(enroll, &enroll_stats);
+    break_enroll_destroy(enroll);
+    if (!auth_set || auth_cleared) break_keyring_destroy(ring);
+    out->code_added = code_added;
+    out->auth_set = auth_set;
+    out->auth_cleared = auth_cleared;
+    out->anchor_ok = anchor_ok;
+    out->a_ok = a_ok;
+    out->a_sent = a_sent;
+    out->b_connected = b_connected && fd_b >= 0;
+    out->key_a = key_a;
+    out->key_b = key_b;
+    out->b_received = b_received;
+    out->b_eof = b_eof;
+    out->ring_count = ring_count;
+    out->codes_left = codes_left;
+    out->redeemed = enroll_stats.redeemed;
+}
+
+static void break_session_enroll_reuse_check(BreakNetDriveMode mode)
+{
+    BreakSessionReuseOutcome out;
+    memset(&out, 0, sizeof(out));
+    break_session_enroll_reuse_run(mode, &out);
+    ASSERT_TRUE(out.code_added);
+    ASSERT_TRUE(out.auth_set);
+    ASSERT_TRUE(out.auth_cleared);
+    ASSERT_TRUE(out.anchor_ok);
+    ASSERT_TRUE(out.a_ok);
+    ASSERT_TRUE(out.a_sent);
+    ASSERT_TRUE(out.b_connected);
+    ASSERT_TRUE(out.key_a != 0u);
+    ASSERT_EQ(out.key_b, out.key_a);
+    ASSERT_EQ(out.b_received, (size_t)(BREAK_NET_ENVELOPE_HEADER_SIZE + 16u));
+    ASSERT_FALSE(out.b_eof);
+    ASSERT_EQ(out.ring_count, 0u);
+    ASSERT_EQ(out.codes_left, 1u);
+    ASSERT_EQ(out.redeemed, 0u);
+}
+
+TEST(break_session_enroll_reply_never_reaches_a_connection_that_reused_the_key)
+{
+    break_session_enroll_reuse_check(BREAK_NET_DRIVE_STEP);
+}
+
+TEST(break_session_enroll_reply_never_reaches_a_key_reused_in_thread_mode)
+{
+    break_session_enroll_reuse_check(BREAK_NET_DRIVE_THREAD);
 }
 
 TEST(break_session_enroll_on_authenticated_session_is_rejected)
@@ -2460,6 +2639,363 @@ TEST(break_session_enroll_rejects_malformed_messages_and_late_setter)
     ASSERT_EQ(enroll_stats.redeemed + enroll_stats.unknown + enroll_stats.reused +
                   enroll_stats.expired + enroll_stats.ring_full,
               0u);
+}
+
+/* A started STEP reactor that is never stepped: identities added with
+ * break_net_reactor_add_identity_for_test stay as set up, and every reply
+ * stays in the outbound queue for inspection. Auth is configured, so an
+ * injected OPENED records the live identity's nonce in the session, as a
+ * real accept does. The reactor is plaintext, so these tests turn on the
+ * plaintext override unless they test the production refusal. */
+typedef struct BreakSessionEnrollDirect {
+    BreakKeyring *ring;
+    BreakEnroll *enroll;
+    BreakNetReactor *reactor;
+    SnowAcceptor *acceptor;
+    BreakSessionManager *manager;
+    bool auth_set;
+    bool ready;
+} BreakSessionEnrollDirect;
+
+static const uint8_t break_session_enroll_nonce[16] = {
+    0x11u, 0x22u, 0x33u, 0x44u, 0x55u, 0x66u, 0x77u, 0x88u,
+    0x99u, 0xaau, 0xbbu, 0xccu, 0xddu, 0xeeu, 0xffu, 0x01u
+};
+static const uint8_t break_session_enroll_other_nonce[16] = {
+    0xf1u, 0xe2u, 0xd3u, 0xc4u, 0xb5u, 0xa6u, 0x97u, 0x88u,
+    0x79u, 0x6au, 0x5bu, 0x4cu, 0x3du, 0x2eu, 0x1fu, 0x00u
+};
+
+static void break_session_enroll_direct_open(BreakSessionEnrollDirect *d,
+                                             bool allow_plaintext)
+{
+    BreakNetReactorConfig reactor_config = {BREAK_NET_DRIVE_STEP, 0, 4u,
+                                             1000, 1000u, 1u, false};
+    BreakSessionConfig session_config = {0};
+    memset(d, 0, sizeof(*d));
+    d->ring = break_keyring_create(4u);
+    d->enroll = d->ring != NULL
+        ? break_enroll_create(d->ring, 4u, break_session_enroll_clock, NULL) : NULL;
+    d->reactor = break_net_reactor_create(&reactor_config);
+    d->acceptor = break_session_auth_acceptor();
+    d->manager = break_session_manager_create(&session_config);
+    break_session_enroll_allow_plaintext_for_test(allow_plaintext);
+    if (d->ring != NULL) d->auth_set = break_session_set_auth(break_keyring_resolve, d->ring);
+    d->ready = d->auth_set && d->enroll != NULL && d->reactor != NULL &&
+               d->acceptor != NULL && d->manager != NULL &&
+               break_enroll_add_code(d->enroll, break_session_enroll_code, 5000u) &&
+               break_session_manager_set_enroll(d->manager, d->enroll) &&
+               break_session_manager_attach_reactor(d->manager, d->reactor) &&
+               break_net_reactor_set_acceptor(d->reactor, d->acceptor) &&
+               break_net_reactor_start(d->reactor);
+}
+
+/* Returns false when the process-wide auth could not be cleared; the ring
+ * is then leaked on purpose (later tests would resolve through it). */
+static bool break_session_enroll_direct_close(BreakSessionEnrollDirect *d)
+{
+    BreakNetOwnedMessage left = {0};
+    uint64_t key = 0u;
+    bool cleared = true;
+    break_session_enroll_allow_plaintext_for_test(false);
+    if (d->reactor != NULL) {
+        while (break_net_reactor_poll_outbound_for_test(d->reactor, &key, &left) ==
+               BREAK_NET_EVENT_OK) {
+            break_net_message_release(&left);
+        }
+        (void)break_net_reactor_stop(d->reactor, 1000u);
+    }
+    break_session_manager_destroy(d->manager);
+    break_net_reactor_destroy(d->reactor);
+    if (d->acceptor != NULL) SnowAcceptorDestroy(d->acceptor);
+    break_enroll_destroy(d->enroll);
+    if (d->auth_set) cleared = break_session_set_auth(NULL, NULL);
+    if (cleared) break_keyring_destroy(d->ring);
+    memset(d, 0, sizeof(*d));
+    return cleared;
+}
+
+/* Opens connection on the reactor with session_nonce and lets the manager
+ * apply its OPENED, so the session records that nonce. */
+static bool break_session_enroll_direct_connect(BreakSessionEnrollDirect *d,
+                                                BreakConnectionKey connection,
+                                                const uint8_t session_nonce[16])
+{
+    return break_net_reactor_add_identity_for_test(d->reactor, connection, session_nonce) &&
+           break_net_reactor_enqueue_opened_for_test(d->reactor, connection) &&
+           break_session_manager_poll_adapter(d->manager, 8u) == 1u &&
+           break_session_manager_state(d->manager, connection) == BREAK_SESSION_NEW;
+}
+
+static BreakSessionApplyResult break_session_enroll_direct_send(
+    BreakSessionEnrollDirect *d, BreakConnectionKey connection, uint64_t correlation_id,
+    BreakSessionState *state)
+{
+    BreakNetEvent event = {0};
+    uint8_t code[BREAK_NET_ENROLL_PAYLOAD];
+    memcpy(code, break_session_enroll_code, sizeof(code));
+    event.type = BREAK_NET_EVENT_MESSAGE_RECEIVED;
+    event.connection_key = connection;
+    event.message.message_id = BREAK_NET_MESSAGE_ID_ENROLL;
+    event.message.protocol_version = 1u;
+    event.message.sequence = 1u;
+    event.message.correlation_id = correlation_id;
+    event.message.data = code;
+    event.message.size = sizeof(code);
+    (void)break_session_manager_apply_adapter_event(d->manager, &event);
+    *state = break_session_manager_state(d->manager, connection);
+    return break_session_manager_last_result(d->manager);
+}
+
+TEST(break_session_enroll_on_a_successor_identity_is_stale)
+{
+    /* The key now names a different connection (a new live nonce), or no
+     * live connection at all: no redeem, no reply, no close request, and
+     * the session ends as STALE. A session bound without an OPENED has no
+     * nonce to compare and fails closed as HANDLER_FAILED. */
+    BreakSessionEnrollDirect d;
+    BreakSessionApplyResult reused_result = BREAK_SESSION_APPLY_OK;
+    BreakSessionApplyResult gone_result = BREAK_SESSION_APPLY_OK;
+    BreakSessionState reused_state = BREAK_SESSION_UNKNOWN;
+    BreakSessionState gone_state = BREAK_SESSION_UNKNOWN;
+    BreakSessionApplyResult unbound_result = BREAK_SESSION_APPLY_OK;
+    BreakSessionState unbound_state = BREAK_SESSION_UNKNOWN;
+    size_t outbound = 99u;
+    u32 codes_left = 0u;
+    u32 ring_count = 99u;
+    bool successor_closed = true;
+    bool connected = false;
+    bool successor = false;
+    bool cleared;
+
+    break_session_enroll_direct_open(&d, true);
+    if (d.ready) {
+        connected = break_session_enroll_direct_connect(&d, 0x980u, break_session_enroll_nonce) &&
+                    break_session_enroll_direct_connect(&d, 0x981u, break_session_enroll_nonce);
+        break_net_reactor_retire_key_for_test(d.reactor, 0x980u);
+        successor = break_net_reactor_add_identity_for_test(
+            d.reactor, 0x980u, break_session_enroll_other_nonce);
+        break_net_reactor_retire_key_for_test(d.reactor, 0x981u);
+        reused_result = break_session_enroll_direct_send(&d, 0x980u, 0u, &reused_state);
+        gone_result = break_session_enroll_direct_send(&d, 0x981u, 0u, &gone_state);
+        if (break_net_reactor_add_identity_for_test(d.reactor, 0x988u,
+                                                    break_session_enroll_nonce) &&
+            break_session_manager_bind(d.manager, 0x988u)) {
+            unbound_result = break_session_enroll_direct_send(&d, 0x988u, 0u,
+                                                              &unbound_state);
+        }
+        break_net_reactor_retire_key_for_test(d.reactor, 0x988u);
+        outbound = break_net_reactor_outbound_count(d.reactor);
+        successor_closed = break_net_reactor_close_requested_for_test(d.reactor, 0x980u);
+        codes_left = break_enroll_code_count(d.enroll);
+        ring_count = break_keyring_count(d.ring);
+        break_net_reactor_retire_key_for_test(d.reactor, 0x980u);
+    }
+    cleared = break_session_enroll_direct_close(&d);
+    ASSERT_TRUE(cleared);
+    ASSERT_TRUE(connected);
+    ASSERT_TRUE(successor);
+    ASSERT_EQ(reused_result, BREAK_SESSION_APPLY_STALE);
+    ASSERT_EQ(reused_state, BREAK_SESSION_CLOSING);
+    ASSERT_EQ(gone_result, BREAK_SESSION_APPLY_STALE);
+    ASSERT_EQ(gone_state, BREAK_SESSION_CLOSING);
+    ASSERT_EQ(unbound_result, BREAK_SESSION_APPLY_HANDLER_FAILED);
+    ASSERT_EQ(unbound_state, BREAK_SESSION_CLOSING);
+    ASSERT_EQ(outbound, 0u);
+    ASSERT_FALSE(successor_closed);
+    ASSERT_EQ(codes_left, 1u);
+    ASSERT_EQ(ring_count, 0u);
+}
+
+TEST(break_session_enroll_reply_echoes_the_correlation_id)
+{
+    BreakSessionEnrollDirect d;
+    BreakNetOwnedMessage reply = {0};
+    BreakSessionApplyResult result = BREAK_SESSION_APPLY_UNKNOWN;
+    BreakSessionState state = BREAK_SESSION_UNKNOWN;
+    uint64_t reply_key = 0u;
+    uint64_t reply_correlation = 0u;
+    uint16_t reply_id = 0u;
+    size_t reply_size = 0u;
+    uint8_t status = 0xffu;
+    bool polled = false;
+    bool connected = false;
+    bool close_requested = false;
+    bool cleared;
+
+    break_session_enroll_direct_open(&d, true);
+    if (d.ready) {
+        connected = break_session_enroll_direct_connect(&d, 0x982u, break_session_enroll_nonce);
+        result = break_session_enroll_direct_send(&d, 0x982u, UINT64_C(0x8000000000005151),
+                                                  &state);
+        close_requested = break_net_reactor_close_requested_for_test(d.reactor, 0x982u);
+        polled = break_net_reactor_poll_outbound_for_test(d.reactor, &reply_key, &reply) ==
+                 BREAK_NET_EVENT_OK;
+        if (polled) {
+            reply_id = reply.message_id;
+            reply_correlation = reply.correlation_id;
+            reply_size = reply.size;
+            if (reply.size != 0u) status = ((const uint8_t *)reply.data)[0];
+            break_net_message_release(&reply);
+        }
+        break_net_reactor_retire_key_for_test(d.reactor, 0x982u);
+    }
+    cleared = break_session_enroll_direct_close(&d);
+    ASSERT_TRUE(cleared);
+    ASSERT_TRUE(connected);
+    ASSERT_EQ(result, BREAK_SESSION_APPLY_OK);
+    ASSERT_EQ(state, BREAK_SESSION_CLOSING);
+    ASSERT_TRUE(close_requested);
+    ASSERT_TRUE(polled);
+    ASSERT_EQ(reply_key, 0x982u);
+    ASSERT_EQ(reply_id, BREAK_NET_MESSAGE_ID_ENROLL_RESULT);
+    ASSERT_EQ(reply_size, (size_t)BREAK_NET_ENROLL_RESULT_PAYLOAD);
+    ASSERT_EQ(status, 0u);
+    ASSERT_TRUE(reply_correlation == UINT64_C(0x8000000000005151));
+}
+
+TEST(break_session_enroll_unsent_reply_returns_the_code_and_key)
+{
+    /* OVERLOAD (a full outbound queue, HANDLER_FAILED) and CLOSED (a close
+     * already requested, STALE) both leave the reply unqueued: the issued
+     * key is removed from the ring and the code is redeemable again. */
+    BreakSessionEnrollDirect d;
+    BreakSessionApplyResult overload_result = BREAK_SESSION_APPLY_OK;
+    BreakSessionApplyResult closed_result = BREAK_SESSION_APPLY_OK;
+    BreakSessionApplyResult after_result = BREAK_SESSION_APPLY_UNKNOWN;
+    BreakSessionState overload_state = BREAK_SESSION_UNKNOWN;
+    BreakSessionState closed_state = BREAK_SESSION_UNKNOWN;
+    BreakSessionState after_state = BREAK_SESSION_UNKNOWN;
+    BreakEnrollStats stats = {0};
+    unsigned char filler = 0x5au;
+    u32 ring_after_overload = 99u;
+    u32 codes_after_overload = 0u;
+    u32 ring_after_closed = 99u;
+    u32 codes_after_closed = 0u;
+    u32 ring_final = 0u;
+    bool connected = false;
+    bool filled = true;
+    bool drained = true;
+    bool cleared;
+    size_t i;
+
+    break_session_enroll_direct_open(&d, true);
+    if (d.ready) {
+        connected = break_session_enroll_direct_connect(&d, 0x983u, break_session_enroll_nonce) &&
+                    break_session_enroll_direct_connect(&d, 0x984u, break_session_enroll_nonce) &&
+                    break_session_enroll_direct_connect(&d, 0x985u, break_session_enroll_nonce);
+        for (i = 0u; i < BREAK_NET_OUTBOUND_QUEUE_CAPACITY; ++i) {
+            filled = filled && break_net_reactor_send(d.reactor, 0x9ffu,
+                                                      BREAK_NET_MESSAGE_ID_PING, 1u,
+                                                      &filler, 1u) == BREAK_NET_SEND_OK;
+        }
+        overload_result = break_session_enroll_direct_send(&d, 0x983u, 0u, &overload_state);
+        ring_after_overload = break_keyring_count(d.ring);
+        codes_after_overload = break_enroll_code_count(d.enroll);
+        {
+            BreakNetOwnedMessage left = {0};
+            uint64_t key = 0u;
+            for (i = 0u; i < BREAK_NET_OUTBOUND_QUEUE_CAPACITY; ++i) {
+                drained = drained && break_net_reactor_poll_outbound_for_test(
+                                         d.reactor, &key, &left) == BREAK_NET_EVENT_OK;
+                break_net_message_release(&left);
+            }
+        }
+        (void)break_net_reactor_close(d.reactor, 0x984u);
+        closed_result = break_session_enroll_direct_send(&d, 0x984u, 0u, &closed_state);
+        ring_after_closed = break_keyring_count(d.ring);
+        codes_after_closed = break_enroll_code_count(d.enroll);
+        after_result = break_session_enroll_direct_send(&d, 0x985u, 0u, &after_state);
+        ring_final = break_keyring_count(d.ring);
+        break_enroll_stats(d.enroll, &stats);
+        break_net_reactor_retire_key_for_test(d.reactor, 0x983u);
+        break_net_reactor_retire_key_for_test(d.reactor, 0x984u);
+        break_net_reactor_retire_key_for_test(d.reactor, 0x985u);
+    }
+    cleared = break_session_enroll_direct_close(&d);
+    ASSERT_TRUE(cleared);
+    ASSERT_TRUE(connected);
+    ASSERT_TRUE(filled);
+    ASSERT_TRUE(drained);
+    ASSERT_EQ(overload_result, BREAK_SESSION_APPLY_HANDLER_FAILED);
+    ASSERT_EQ(overload_state, BREAK_SESSION_CLOSING);
+    ASSERT_EQ(ring_after_overload, 0u);
+    ASSERT_EQ(codes_after_overload, 1u);
+    ASSERT_EQ(closed_result, BREAK_SESSION_APPLY_STALE);
+    ASSERT_EQ(closed_state, BREAK_SESSION_CLOSING);
+    ASSERT_EQ(ring_after_closed, 0u);
+    ASSERT_EQ(codes_after_closed, 1u);
+    ASSERT_EQ(after_result, BREAK_SESSION_APPLY_OK);
+    ASSERT_EQ(after_state, BREAK_SESSION_CLOSING);
+    ASSERT_EQ(ring_final, 1u);
+    ASSERT_EQ(stats.redeemed, 3u);
+}
+
+TEST(break_session_enroll_refuses_a_plaintext_reactor_by_default)
+{
+    BreakSessionEnrollDirect d;
+    BreakSessionApplyResult result = BREAK_SESSION_APPLY_OK;
+    BreakSessionState state = BREAK_SESSION_UNKNOWN;
+    BreakEnrollStats stats = {0};
+    size_t outbound = 99u;
+    u32 codes_left = 0u;
+    bool connected = false;
+    bool close_requested = true;
+    bool cleared;
+
+    break_session_enroll_direct_open(&d, false);
+    if (d.ready) {
+        connected = break_session_enroll_direct_connect(&d, 0x986u, break_session_enroll_nonce);
+        result = break_session_enroll_direct_send(&d, 0x986u, 0u, &state);
+        outbound = break_net_reactor_outbound_count(d.reactor);
+        close_requested = break_net_reactor_close_requested_for_test(d.reactor, 0x986u);
+        codes_left = break_enroll_code_count(d.enroll);
+        break_enroll_stats(d.enroll, &stats);
+        break_net_reactor_retire_key_for_test(d.reactor, 0x986u);
+    }
+    cleared = break_session_enroll_direct_close(&d);
+    ASSERT_TRUE(cleared);
+    ASSERT_TRUE(connected);
+    ASSERT_EQ(result, BREAK_SESSION_APPLY_HANDLER_FAILED);
+    ASSERT_EQ(state, BREAK_SESSION_CLOSING);
+    ASSERT_EQ(outbound, 0u);
+    ASSERT_FALSE(close_requested);
+    ASSERT_EQ(codes_left, 1u);
+    ASSERT_EQ(stats.redeemed + stats.unknown + stats.reused + stats.expired +
+                  stats.ring_full,
+              0u);
+}
+
+TEST(break_session_enroll_while_authenticating_is_phase_rejected)
+{
+    BreakSessionEnrollDirect d;
+    BreakSessionApplyResult result = BREAK_SESSION_APPLY_OK;
+    BreakSessionState state = BREAK_SESSION_UNKNOWN;
+    size_t outbound = 99u;
+    u32 codes_left = 0u;
+    bool connected = false;
+    bool began = false;
+    bool cleared;
+
+    break_session_enroll_direct_open(&d, true);
+    if (d.ready) {
+        connected = break_session_enroll_direct_connect(&d, 0x987u, break_session_enroll_nonce);
+        began = break_session_manager_begin_auth(d.manager, 0x987u);
+        result = break_session_enroll_direct_send(&d, 0x987u, 0u, &state);
+        outbound = break_net_reactor_outbound_count(d.reactor);
+        codes_left = break_enroll_code_count(d.enroll);
+        (void)break_session_manager_close(d.manager, 0x987u, 0u);
+        (void)break_session_manager_poll(d.manager, 8u);
+        break_net_reactor_retire_key_for_test(d.reactor, 0x987u);
+    }
+    cleared = break_session_enroll_direct_close(&d);
+    ASSERT_TRUE(cleared);
+    ASSERT_TRUE(connected);
+    ASSERT_TRUE(began);
+    ASSERT_EQ(result, BREAK_SESSION_APPLY_PHASE_REJECTED);
+    ASSERT_EQ(state, BREAK_SESSION_AUTHENTICATING);
+    ASSERT_EQ(outbound, 0u);
+    ASSERT_EQ(codes_left, 1u);
 }
 
 TEST(break_session_enroll_client_send_queues_the_code)
@@ -3263,8 +3799,15 @@ TEST_MAIN_BEGIN()
     RUN_TEST(break_session_keyring_reload_revokes_live_sessions);
     RUN_TEST(break_session_enroll_without_table_closes_without_reply);
     RUN_TEST(break_session_enroll_issues_a_key_that_authenticates_once);
+    RUN_TEST(break_session_enroll_reply_never_reaches_a_connection_that_reused_the_key);
+    RUN_TEST(break_session_enroll_reply_never_reaches_a_key_reused_in_thread_mode);
     RUN_TEST(break_session_enroll_on_authenticated_session_is_rejected);
     RUN_TEST(break_session_enroll_rejects_malformed_messages_and_late_setter);
+    RUN_TEST(break_session_enroll_on_a_successor_identity_is_stale);
+    RUN_TEST(break_session_enroll_reply_echoes_the_correlation_id);
+    RUN_TEST(break_session_enroll_unsent_reply_returns_the_code_and_key);
+    RUN_TEST(break_session_enroll_refuses_a_plaintext_reactor_by_default);
+    RUN_TEST(break_session_enroll_while_authenticating_is_phase_rejected);
     RUN_TEST(break_session_enroll_client_send_queues_the_code);
     RUN_TEST(break_session_identity_rate_is_shared_across_reconnects);
     RUN_TEST(break_session_identity_rate_keys_by_the_authenticated_key_id);

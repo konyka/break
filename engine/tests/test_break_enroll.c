@@ -751,6 +751,96 @@ TEST(enroll_reload_replaces_the_table_and_keeps_redeemed_codes_redeemed)
     ASSERT_EQ(stats.unknown, 1u);
 }
 
+TEST(enroll_cancel_returns_the_code_and_removes_the_key)
+{
+    TestClock clock = {10u, 0u};
+    TestCode a = test_code(1u);
+    TestCode b = test_code(2u);
+    BreakKeyring *ring = break_keyring_create(4u);
+    BreakEnroll *enroll = break_enroll_create(ring, 4u, test_clock_ms, &clock);
+    BreakEnrollStats stats;
+    u8 key_id[8] = {0};
+    u8 psk[32] = {0};
+    u8 other_id[8] = {0};
+    u8 other_psk[32] = {0};
+    u8 wrong_id[8];
+    BreakEnrollResult first = BREAK_ENROLL_REJECTED;
+    BreakEnrollResult again = BREAK_ENROLL_REJECTED;
+    bool cancel_null = true, cancel_unredeemed = true, cancel_wrong_key = true;
+    bool cancelled = false, cancel_twice = true;
+    bool held_after_wrong = false, held_after_cancel = true, other_held = false;
+    u32 ring_after = 99u, codes_after = 0u;
+    memset(&stats, 0xff, sizeof(stats));
+    if (ring != NULL && enroll != NULL && break_enroll_add_code(enroll, a.bytes, 1000u) &&
+        break_enroll_add_code(enroll, b.bytes, 1000u)) {
+        cancel_unredeemed = break_enroll_cancel(enroll, a.bytes, key_id);
+        first = break_enroll_redeem(enroll, a.bytes, key_id, psk);
+        (void)break_enroll_redeem(enroll, b.bytes, other_id, other_psk);
+        memcpy(wrong_id, key_id, 8u);
+        wrong_id[0] ^= 0x01u;
+        cancel_null = break_enroll_cancel(NULL, a.bytes, key_id) ||
+                      break_enroll_cancel(enroll, NULL, key_id) ||
+                      break_enroll_cancel(enroll, a.bytes, NULL);
+        cancel_wrong_key = break_enroll_cancel(enroll, a.bytes, wrong_id) ||
+                           break_enroll_cancel(enroll, a.bytes, other_id);
+        held_after_wrong = ring_holds(ring, key_id, psk);
+        cancelled = break_enroll_cancel(enroll, a.bytes, key_id);
+        held_after_cancel = ring_holds(ring, key_id, psk);
+        other_held = ring_holds(ring, other_id, other_psk);
+        ring_after = break_keyring_count(ring);
+        codes_after = break_enroll_code_count(enroll);
+        cancel_twice = break_enroll_cancel(enroll, a.bytes, key_id);
+        break_enroll_stats(enroll, &stats);
+        again = redeem(enroll, &a);
+    }
+    break_enroll_destroy(enroll);
+    break_keyring_destroy(ring);
+    ASSERT_FALSE(cancel_unredeemed);
+    ASSERT_EQ(first, BREAK_ENROLL_OK);
+    ASSERT_FALSE(cancel_null);
+    ASSERT_FALSE(cancel_wrong_key);
+    ASSERT_TRUE(held_after_wrong);
+    ASSERT_TRUE(cancelled);
+    ASSERT_FALSE(held_after_cancel);
+    ASSERT_TRUE(other_held);
+    ASSERT_EQ(ring_after, 1u);
+    ASSERT_EQ(codes_after, 1u);
+    ASSERT_FALSE(cancel_twice);
+    ASSERT_EQ(stats.redeemed, 2u);
+    ASSERT_EQ(again, BREAK_ENROLL_OK);
+}
+
+TEST(enroll_cancel_survives_a_reload_that_keeps_the_code)
+{
+    TestClock clock = {10u, 0u};
+    TestCode a = test_code(1u);
+    char text[64];
+    char hex[33];
+    BreakKeyring *ring = break_keyring_create(4u);
+    BreakEnroll *enroll = break_enroll_create(ring, 4u, test_clock_ms, &clock);
+    u8 key_id[8] = {0};
+    u8 psk[32] = {0};
+    BreakEnrollResult first = BREAK_ENROLL_REJECTED;
+    BreakEnrollResult after = BREAK_ENROLL_REJECTED;
+    bool written = false, loaded = false, cancelled = false;
+    test_code_hex(&a, hex, false);
+    hex[32] = '\0';
+    snprintf(text, sizeof(text), "%s 1000\n", hex);
+    if (ring != NULL && enroll != NULL && break_enroll_add_code(enroll, a.bytes, 1000u)) {
+        first = break_enroll_redeem(enroll, a.bytes, key_id, psk);
+        cancelled = break_enroll_cancel(enroll, a.bytes, key_id);
+        loaded = load_via_file(enroll, "cancel_reload", text, &written);
+        after = redeem(enroll, &a);
+    }
+    break_enroll_destroy(enroll);
+    break_keyring_destroy(ring);
+    ASSERT_EQ(first, BREAK_ENROLL_OK);
+    ASSERT_TRUE(cancelled);
+    ASSERT_TRUE(written);
+    ASSERT_TRUE(loaded);
+    ASSERT_EQ(after, BREAK_ENROLL_OK);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(enroll_create_checks_arguments);
     RUN_TEST(enroll_add_refuses_null_duplicate_and_full);
@@ -767,4 +857,6 @@ TEST_MAIN_BEGIN()
     RUN_TEST(enroll_codes_file_rejects_an_oversized_file);
     RUN_TEST(enroll_redeemed_state_survives_reload_past_list_growth);
     RUN_TEST(enroll_reload_replaces_the_table_and_keeps_redeemed_codes_redeemed);
+    RUN_TEST(enroll_cancel_returns_the_code_and_removes_the_key);
+    RUN_TEST(enroll_cancel_survives_a_reload_that_keeps_the_code);
 TEST_MAIN_END()

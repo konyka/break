@@ -114,6 +114,23 @@ BreakNetSendResult break_net_reactor_send_correlated(BreakNetReactor *reactor,
                                                      const void *data, size_t size);
 size_t break_net_reactor_outbound_count(BreakNetReactor *reactor);
 
+#ifdef BREAK_ENABLE_CRYPTO
+/* send_correlated() then close(), done only while connection_key still
+ * names the connection whose AUTH server nonce (the CHALLENGE it was sent)
+ * equals expected_nonce. The identity lookup, the constant-time nonce
+ * comparison, the enqueue and the close request happen under one lock, so
+ * a connection that reused the key after a snow slot was recycled can
+ * never receive the message or be closed by it, in STEP or THREAD mode.
+ * OK: queued and the close is pending. CLOSED: nothing was queued and no
+ * close was requested (reactor not started; key unknown, retired, closing
+ * or already closing; no nonce; nonce mismatch). OVERLOAD / INVALID: not
+ * queued and no close requested, as for send(). */
+BreakNetSendResult break_net_reactor_send_and_close_if_nonce(
+    BreakNetReactor *reactor, uint64_t connection_key, const uint8_t expected_nonce[16],
+    uint16_t message_id, uint16_t protocol_version, uint64_t correlation_id,
+    const void *data, size_t size);
+#endif
+
 /* Server-side close of one connection. Safe from any thread; never blocks.
  * Every send queued for the key BEFORE this call is still written, then the
  * transport closes after its send buffer drains (snow close-after-flush) and
@@ -210,6 +227,16 @@ bool break_net_reactor_enqueue_correlated_message_for_test(
     BreakNetReactor *reactor, uint64_t connection_key, uint16_t message_id,
     uint16_t protocol_version, uint64_t correlation_id, const void *data,
     size_t size);
+/* Test-only: adds a live identity for key with no transport (sends to it
+ * are queued but never written; do not step the reactor afterwards). With
+ * BREAK_ENABLE_CRYPTO and a non-NULL nonce it carries that AUTH server
+ * nonce. False when the key is already live or the table is full. */
+bool break_net_reactor_add_identity_for_test(BreakNetReactor *reactor, uint64_t key,
+                                             const uint8_t nonce[16]);
+/* Test-only: runs the retirement a reused snow slot triggers for key. */
+void break_net_reactor_retire_key_for_test(BreakNetReactor *reactor, uint64_t key);
+/* Test-only: true when the live identity of key has a server close pending. */
+bool break_net_reactor_close_requested_for_test(BreakNetReactor *reactor, uint64_t key);
 /* Exercises the callback's malformed-frame cleanup path. */
 bool break_net_reactor_malformed_packet_cleanup_for_test(BreakNetReactor *reactor);
 /* Verifies close defers identity cleanup until the pending send is drained. */

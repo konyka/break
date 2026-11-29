@@ -2,6 +2,22 @@
 
 #include <stdlib.h>
 #include <string.h>
+#ifdef BREAK_NET_TESTING
+#include <stdatomic.h>
+#endif
+
+/* Called through a volatile pointer so the store cannot be removed as dead
+ * before free. */
+static void *(*volatile break_net_message_memset)(void *, int, size_t) = memset;
+
+#ifdef BREAK_NET_TESTING
+static _Atomic(BreakNetMessageFreeHook) break_net_message_free_hook;
+
+void break_net_message_set_free_hook_for_test(BreakNetMessageFreeHook hook)
+{
+    atomic_store(&break_net_message_free_hook, hook);
+}
+#endif
 
 BreakNetMessageResult break_net_message_view_init(
     BreakNetMessageView *view,
@@ -71,6 +87,15 @@ void break_net_message_release(BreakNetOwnedMessage *owned)
     if (owned == NULL) {
         return;
     }
+    if (owned->data != NULL && owned->size != 0u) {
+        (void)break_net_message_memset(owned->data, 0, owned->size);
+    }
+#ifdef BREAK_NET_TESTING
+    {
+        BreakNetMessageFreeHook hook = atomic_load(&break_net_message_free_hook);
+        if (hook != NULL && owned->data != NULL) hook(owned->data, owned->size);
+    }
+#endif
     free(owned->data);
     owned->message_id = 0u;
     owned->protocol_version = 0u;

@@ -522,6 +522,167 @@ TEST(break_net_adapter_outbound_drain_drops_stale_uid)
     SnowAcceptorDestroy(acceptor);
 }
 
+#ifdef BREAK_ENABLE_CRYPTO
+TEST(break_net_adapter_send_and_close_requires_the_live_nonce)
+{
+    /* The primitive checks the identity's AUTH server nonce, queues the
+     * message and requests the close under one lock, and does nothing at
+     * all when the key no longer names the connection that nonce belongs
+     * to. Results are collected and asserted after cleanup. */
+    static const uint8_t nonce_a[16] = {0xa1u, 0xa2u, 0xa3u, 0xa4u};
+    static const uint8_t nonce_b[16] = {0xb1u, 0xb2u, 0xb3u, 0xb4u};
+    BreakNetReactorConfig config = break_net_test_config(BREAK_NET_DRIVE_STEP);
+    BreakNetReactor *reactor = break_net_reactor_create(&config);
+    SnowAcceptor *acceptor = break_net_test_acceptor();
+    BreakNetOwnedMessage sent = {0};
+    unsigned char payload[4] = {1u, 2u, 3u, 4u};
+    uint64_t sent_key = 0u;
+    uint64_t sent_correlation = 0u;
+    uint16_t sent_id = 0u;
+    size_t outbound_after_mismatch = 99u;
+    size_t outbound_after_unknown = 99u;
+    size_t outbound_after_match = 0u;
+    BreakNetSendResult mismatch = BREAK_NET_SEND_OK;
+    BreakNetSendResult unknown = BREAK_NET_SEND_OK;
+    BreakNetSendResult null_nonce = BREAK_NET_SEND_OK;
+    BreakNetSendResult match = BREAK_NET_SEND_INVALID;
+    BreakNetSendResult again = BREAK_NET_SEND_OK;
+    bool closed_after_mismatch = true;
+    bool closed_after_match = false;
+    bool started = false;
+
+    if (reactor != NULL && acceptor != NULL &&
+        break_net_reactor_set_acceptor(reactor, acceptor) &&
+        break_net_reactor_start(reactor) &&
+        break_net_reactor_add_identity_for_test(reactor, 0x51u, nonce_b)) {
+        started = true;
+        mismatch = break_net_reactor_send_and_close_if_nonce(
+            reactor, 0x51u, nonce_a, BREAK_NET_MESSAGE_ID_PING, 1u, 0u, payload,
+            sizeof(payload));
+        outbound_after_mismatch = break_net_reactor_outbound_count(reactor);
+        closed_after_mismatch = break_net_reactor_close_requested_for_test(reactor, 0x51u);
+        unknown = break_net_reactor_send_and_close_if_nonce(
+            reactor, 0x52u, nonce_b, BREAK_NET_MESSAGE_ID_PING, 1u, 0u, payload,
+            sizeof(payload));
+        outbound_after_unknown = break_net_reactor_outbound_count(reactor);
+        null_nonce = break_net_reactor_send_and_close_if_nonce(
+            reactor, 0x51u, NULL, BREAK_NET_MESSAGE_ID_PING, 1u, 0u, payload,
+            sizeof(payload));
+        match = break_net_reactor_send_and_close_if_nonce(
+            reactor, 0x51u, nonce_b, BREAK_NET_MESSAGE_ID_PING, 1u, 0x77u, payload,
+            sizeof(payload));
+        outbound_after_match = break_net_reactor_outbound_count(reactor);
+        closed_after_match = break_net_reactor_close_requested_for_test(reactor, 0x51u);
+        again = break_net_reactor_send_and_close_if_nonce(
+            reactor, 0x51u, nonce_b, BREAK_NET_MESSAGE_ID_PING, 1u, 0u, payload,
+            sizeof(payload));
+        if (break_net_reactor_poll_outbound_for_test(reactor, &sent_key, &sent) ==
+            BREAK_NET_EVENT_OK) {
+            sent_id = sent.message_id;
+            sent_correlation = sent.correlation_id;
+            break_net_message_release(&sent);
+        }
+        break_net_reactor_retire_key_for_test(reactor, 0x51u);
+        (void)break_net_reactor_stop(reactor, 1000u);
+    }
+    break_net_reactor_destroy(reactor);
+    if (acceptor != NULL) SnowAcceptorDestroy(acceptor);
+    ASSERT_TRUE(started);
+    ASSERT_EQ(mismatch, BREAK_NET_SEND_CLOSED);
+    ASSERT_EQ(outbound_after_mismatch, 0u);
+    ASSERT_FALSE(closed_after_mismatch);
+    ASSERT_EQ(unknown, BREAK_NET_SEND_CLOSED);
+    ASSERT_EQ(outbound_after_unknown, 0u);
+    ASSERT_EQ(null_nonce, BREAK_NET_SEND_INVALID);
+    ASSERT_EQ(match, BREAK_NET_SEND_OK);
+    ASSERT_EQ(outbound_after_match, 1u);
+    ASSERT_TRUE(closed_after_match);
+    ASSERT_EQ(again, BREAK_NET_SEND_CLOSED);
+    ASSERT_EQ(sent_key, 0x51u);
+    ASSERT_EQ(sent_id, BREAK_NET_MESSAGE_ID_PING);
+    ASSERT_TRUE(sent_correlation == 0x77u);
+}
+
+TEST(break_net_adapter_send_and_close_overload_leaves_the_connection_open)
+{
+    static const uint8_t nonce[16] = {0xc1u};
+    BreakNetReactorConfig config = break_net_test_config(BREAK_NET_DRIVE_STEP);
+    BreakNetReactor *reactor = break_net_reactor_create(&config);
+    SnowAcceptor *acceptor = break_net_test_acceptor();
+    unsigned char payload = 0x5au;
+    BreakNetSendResult overload = BREAK_NET_SEND_OK;
+    bool filled = false;
+    bool closed = true;
+    size_t i;
+
+    if (reactor != NULL && acceptor != NULL &&
+        break_net_reactor_set_acceptor(reactor, acceptor) &&
+        break_net_reactor_start(reactor) &&
+        break_net_reactor_add_identity_for_test(reactor, 0x61u, nonce)) {
+        filled = true;
+        for (i = 0u; i < BREAK_NET_OUTBOUND_QUEUE_CAPACITY; ++i) {
+            filled = filled && break_net_reactor_send(reactor, 0x62u,
+                                                      BREAK_NET_MESSAGE_ID_PING, 1u,
+                                                      &payload, 1u) == BREAK_NET_SEND_OK;
+        }
+        overload = break_net_reactor_send_and_close_if_nonce(
+            reactor, 0x61u, nonce, BREAK_NET_MESSAGE_ID_PING, 1u, 0u, &payload, 1u);
+        closed = break_net_reactor_close_requested_for_test(reactor, 0x61u);
+        break_net_reactor_retire_key_for_test(reactor, 0x61u);
+        (void)break_net_reactor_stop(reactor, 1000u);
+    }
+    break_net_reactor_destroy(reactor);
+    if (acceptor != NULL) SnowAcceptorDestroy(acceptor);
+    ASSERT_TRUE(filled);
+    ASSERT_EQ(overload, BREAK_NET_SEND_OVERLOAD);
+    ASSERT_FALSE(closed);
+}
+#endif
+
+TEST(break_net_adapter_retired_key_drops_its_queued_commands)
+{
+    /* Commands queued for a connection whose snow slot is then reused must
+     * not be drained onto the successor; other keys keep theirs. */
+    BreakNetReactorConfig config = break_net_test_config(BREAK_NET_DRIVE_STEP);
+    BreakNetReactor *reactor = break_net_reactor_create(&config);
+    SnowAcceptor *acceptor = break_net_test_acceptor();
+    BreakNetOwnedMessage left = {0};
+    unsigned char payload = 0x33u;
+    uint64_t left_key = 0u;
+    size_t before = 0u;
+    size_t after = 99u;
+    bool queued = false;
+    bool polled = false;
+
+    if (reactor != NULL && acceptor != NULL &&
+        break_net_reactor_set_acceptor(reactor, acceptor) &&
+        break_net_reactor_start(reactor) &&
+        break_net_reactor_add_identity_for_test(reactor, 0x71u, NULL) &&
+        break_net_reactor_add_identity_for_test(reactor, 0x72u, NULL)) {
+        queued = break_net_reactor_send(reactor, 0x71u, BREAK_NET_MESSAGE_ID_PING, 1u,
+                                        &payload, 1u) == BREAK_NET_SEND_OK &&
+                 break_net_reactor_send(reactor, 0x72u, BREAK_NET_MESSAGE_ID_PING, 1u,
+                                        &payload, 1u) == BREAK_NET_SEND_OK &&
+                 break_net_reactor_send(reactor, 0x71u, BREAK_NET_MESSAGE_ID_PING, 1u,
+                                        &payload, 1u) == BREAK_NET_SEND_OK;
+        before = break_net_reactor_outbound_count(reactor);
+        break_net_reactor_retire_key_for_test(reactor, 0x71u);
+        after = break_net_reactor_outbound_count(reactor);
+        polled = break_net_reactor_poll_outbound_for_test(reactor, &left_key, &left) ==
+                 BREAK_NET_EVENT_OK;
+        break_net_message_release(&left);
+        break_net_reactor_retire_key_for_test(reactor, 0x72u);
+        (void)break_net_reactor_stop(reactor, 1000u);
+    }
+    break_net_reactor_destroy(reactor);
+    if (acceptor != NULL) SnowAcceptorDestroy(acceptor);
+    ASSERT_TRUE(queued);
+    ASSERT_EQ(before, 3u);
+    ASSERT_EQ(after, 1u);
+    ASSERT_TRUE(polled);
+    ASSERT_EQ(left_key, 0x72u);
+}
+
 TEST(break_net_adapter_outbound_copies_and_bounds_queue)
 {
     BreakNetReactorConfig config = break_net_test_config(BREAK_NET_DRIVE_STEP);
@@ -627,6 +788,42 @@ TEST(break_net_message_rejects_invalid_input)
     view.data = NULL;
     ASSERT_EQ(break_net_message_copy(&owned, &view), BREAK_NET_MESSAGE_INVALID);
     break_net_message_release(&owned);
+}
+
+static size_t g_freed_bytes;
+static size_t g_freed_nonzero;
+
+static void break_net_test_free_hook(const void *data, size_t size)
+{
+    const unsigned char *bytes = (const unsigned char *)data;
+    size_t i;
+    g_freed_bytes += size;
+    for (i = 0u; i < size; ++i) {
+        if (bytes[i] != 0u) ++g_freed_nonzero;
+    }
+}
+
+TEST(break_net_message_release_wipes_the_payload_before_free)
+{
+    unsigned char payload[41];
+    BreakNetMessageView view;
+    BreakNetOwnedMessage owned = {0};
+    BreakNetEvent event = {0};
+    bool copied;
+    memset(payload, 0xa5, sizeof(payload));
+    g_freed_bytes = 0u;
+    g_freed_nonzero = 0u;
+    copied = break_net_message_view_init(&view, BREAK_NET_MESSAGE_ID_PING, 1u, 0u,
+                                         payload, sizeof(payload)) == BREAK_NET_MESSAGE_OK &&
+             break_net_message_copy(&owned, &view) == BREAK_NET_MESSAGE_OK &&
+             break_net_message_copy(&event.message, &view) == BREAK_NET_MESSAGE_OK;
+    break_net_message_set_free_hook_for_test(break_net_test_free_hook);
+    break_net_message_release(&owned);
+    break_net_event_release(&event);
+    break_net_message_set_free_hook_for_test(NULL);
+    ASSERT_TRUE(copied);
+    ASSERT_EQ(g_freed_bytes, 2u * sizeof(payload));
+    ASSERT_EQ(g_freed_nonzero, 0u);
 }
 
 TEST(break_net_message_release_is_idempotent)
@@ -2293,6 +2490,11 @@ TEST_MAIN_BEGIN()
     RUN_TEST(break_net_adapter_event_queue_full_releases_owned_packet);
     RUN_TEST(break_net_adapter_event_hook_reports_queued_and_dropped_events);
     RUN_TEST(break_net_adapter_outbound_drain_drops_stale_uid);
+#ifdef BREAK_ENABLE_CRYPTO
+    RUN_TEST(break_net_adapter_send_and_close_requires_the_live_nonce);
+    RUN_TEST(break_net_adapter_send_and_close_overload_leaves_the_connection_open);
+#endif
+    RUN_TEST(break_net_adapter_retired_key_drops_its_queued_commands);
     RUN_TEST(break_net_adapter_outbound_copies_and_bounds_queue);
     RUN_TEST(break_net_message_copies_payload_lifetime);
     RUN_TEST(break_net_message_copy_keeps_correlation_id);
@@ -2300,6 +2502,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(break_net_message_accepts_max_payload);
     RUN_TEST(break_net_message_rejects_invalid_input);
     RUN_TEST(break_net_message_release_is_idempotent);
+    RUN_TEST(break_net_message_release_wipes_the_payload_before_free);
     RUN_TEST(break_net_protocol_table_driven_validation);
     RUN_TEST(break_net_protocol_rejects_bad_sequences_without_queue_view);
     RUN_TEST(break_net_adapter_loopback_close_emits_event_and_releases_identity);

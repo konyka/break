@@ -53,7 +53,17 @@ BreakNetMessageResult break_net_message_copy(
     BreakNetOwnedMessage *owned,
     const BreakNetMessageView *view);
 
+/* Zeroes the payload copy, then frees it. Every payload is wiped, not only
+ * secret ones: the copy layer does not know which messages carry keys
+ * (ENROLL codes, ENROLL_RESULT PSKs), and inbound payloads are released by
+ * hosts through break_net_event_release. */
 void break_net_message_release(BreakNetOwnedMessage *owned);
+#ifdef BREAK_NET_TESTING
+/* Test-only: called by release with each payload just before it is freed,
+ * on the releasing thread. NULL removes it. Process-wide. */
+typedef void (*BreakNetMessageFreeHook)(const void *data, size_t size);
+void break_net_message_set_free_hook_for_test(BreakNetMessageFreeHook hook);
+#endif
 
 #ifdef __cplusplus
 }

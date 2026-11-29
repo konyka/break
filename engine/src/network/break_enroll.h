@@ -70,6 +70,16 @@ typedef enum BreakEnrollResult {
 BreakEnrollResult break_enroll_redeem(BreakEnroll *enroll, const u8 code[16],
                                       u8 out_key_id[8], u8 out_psk[32]);
 
+/* Undoes a redeem whose result could not be delivered: when code was
+ * redeemed through this table and key_id is the key that redeem issued
+ * (still in the ring), removes that key from the ring and makes the code
+ * redeemable again, also after later reloads. Call it right after the
+ * redeem: a reload in between forgets the issued key, and cancel then
+ * fails. stats.redeemed is not lowered. False, changing nothing, for NULL
+ * arguments, a code not redeemed here, or a key_id that is not its issued
+ * key. */
+bool break_enroll_cancel(BreakEnroll *enroll, const u8 code[16], const u8 key_id[8]);
+
 /* Redeem outcomes since create; ring_full counts every BREAK_ENROLL_FULL. */
 typedef struct BreakEnrollStats {
     u64 redeemed, unknown, reused, expired, ring_full;

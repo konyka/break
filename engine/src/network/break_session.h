@@ -176,19 +176,30 @@ bool break_session_manager_set_client_key_id(BreakSessionManager *manager,
 size_t break_session_manager_close_key_id(BreakSessionManager *manager,
                                           const u8 key_id[8]);
 /* Borrowed enrollment table (network/break_enroll.h) that answers ENROLL;
- * it must outlive the manager and is used on the Logic thread only. With a
- * table, an ENROLL of exactly BREAK_NET_ENROLL_PAYLOAD bytes on a NEW
- * session is redeemed, answered with ENROLL_RESULT (status 0 with the new
- * key id and PSK, or status 1 and zeros for any rejection), and the session
- * enters CLOSING while the reactor connection is closed once the reply is
- * written. ENROLL on a session that is not NEW is PHASE_REJECTED and the
- * session stays open; a payload of the wrong size closes the session as
- * INVALID. A manager without a reactor cannot answer: HANDLER_FAILED and
- * CLOSING, and the code is not redeemed. Without a table (the default)
+ * it must outlive the manager and is used on the Logic thread only. Only
+ * while no session is bound; NULL clears. Without a table (the default)
  * ENROLL is handled like an unregistered message: INVALID and CLOSING, no
- * reply. The session layer does not
- * check the transport: enable this only on a TLS reactor, since the reply
- * carries the PSK. Only while no session is bound; NULL clears. */
+ * reply. With a table, an ENROLL on a session that is not NEW is
+ * PHASE_REJECTED and the session stays open; a payload of the wrong size
+ * is INVALID and CLOSING. An ENROLL of BREAK_NET_ENROLL_PAYLOAD bytes on a
+ * NEW session always ends the session (CLOSING), with one of:
+ * - HANDLER_FAILED, nothing redeemed or sent: no reactor; the reactor is
+ *   not TLS (the reply carries a PSK, so ENROLL is refused in plaintext);
+ *   or the session has no AUTH server nonce (auth not configured when it
+ *   opened), since the nonce is what binds the reply to the connection.
+ * - STALE, nothing redeemed or sent and the transport not closed: the key
+ *   no longer names the connection that sent the ENROLL (snow reused its
+ *   slot for a new connection, or it is gone or already closing). The live
+ *   identity's nonce is compared with the session's before the redeem.
+ * - OK: the code was redeemed (or rejected) and ENROLL_RESULT (status 0
+ *   with the new key id and PSK, or status 1 and zeros for any rejection)
+ *   was queued with the request's correlation id; the reactor closes the
+ *   transport once the reply is written
+ *   (break_net_reactor_send_and_close_if_nonce).
+ * - STALE or HANDLER_FAILED after the redeem: the reactor did not queue
+ *   the reply (the connection went away in between, or OVERLOAD); an
+ *   issued key is taken out of the ring again and the code is redeemable
+ *   again (break_enroll_cancel). */
 struct BreakEnroll;
 bool break_session_manager_set_enroll(BreakSessionManager *manager,
                                       struct BreakEnroll *enroll);
@@ -197,6 +208,12 @@ bool break_session_manager_set_enroll(BreakSessionManager *manager,
 bool break_session_enroll_client_send(BreakNetReactor *reactor,
                                       BreakConnectionKey connection,
                                       const u8 code[16]);
+#ifdef BREAK_NET_TESTING
+/* Test-only (break_net_test): lets ENROLL be answered on a plaintext
+ * reactor so loopback tests need no TLS client. Off by default; the
+ * shipped break_net has no override. Process-wide. */
+void break_session_enroll_allow_plaintext_for_test(bool allow);
+#endif
 #endif
 /* Polls the borrowed reactor on the logic thread and applies up to max_events. */
 size_t break_session_manager_poll_adapter(BreakSessionManager *manager,

@@ -552,35 +552,84 @@ static bool break_session_challenge_received(
     return break_session_record(manager, BREAK_SESSION_APPLY_OK);
 }
 
+#ifdef BREAK_NET_TESTING
+static atomic_bool break_session_enroll_plaintext_allowed;
+
+void break_session_enroll_allow_plaintext_for_test(bool allow)
+{
+    atomic_store(&break_session_enroll_plaintext_allowed, allow);
+}
+#endif
+
+static bool break_session_enroll_transport_allowed(BreakNetReactor *reactor)
+{
+#ifdef BREAK_NET_TESTING
+    if (atomic_load(&break_session_enroll_plaintext_allowed)) return true;
+#endif
+    return break_net_reactor_is_tls(reactor);
+}
+
+static bool break_session_nonce_equal(const u8 left[16], const u8 right[16])
+{
+    u8 difference = 0u;
+    size_t i;
+    for (i = 0u; i < 16u; ++i) difference |= (u8)(left[i] ^ right[i]);
+    return difference == 0u;
+}
+
+/* The session layer applies a MESSAGE_RECEIVED long after the reactor
+ * produced it; by then snow may have recycled the sender's slot for a new
+ * connection with the same key. The AUTH server nonce recorded at OPENED
+ * names the connection, so the code is redeemed only while the key's live
+ * identity still carries it, and the reply is queued (and the close
+ * requested) only under the same check, atomically in the reactor. */
 static bool break_session_enroll_received(BreakSessionManager *manager,
                                           BreakSessionEntry *entry,
                                           const BreakNetEvent *event,
                                           size_t definition_index)
 {
+    const u8 *code = (const u8 *)event->message.data;
     u8 reply[BREAK_NET_ENROLL_RESULT_PAYLOAD];
+    u8 live_nonce[16];
+    bool redeemed;
+    bool live;
     BreakNetSendResult sent;
-    if (event->message.size != BREAK_NET_ENROLL_PAYLOAD || event->message.data == NULL) {
+    if (event->message.size != BREAK_NET_ENROLL_PAYLOAD || code == NULL) {
         return break_session_auth_fail(manager, event->connection_key,
                                        BREAK_SESSION_APPLY_INVALID);
     }
-    if (manager->reactor == NULL) {
+    if (manager->reactor == NULL || !entry->server_nonce_valid ||
+        !break_session_enroll_transport_allowed(manager->reactor)) {
         return break_session_auth_fail(manager, event->connection_key,
                                        BREAK_SESSION_APPLY_HANDLER_FAILED);
     }
-    memset(reply, 0, sizeof(reply));
-    reply[0] = break_enroll_redeem(manager->enroll, (const u8 *)event->message.data,
-                                   reply + 1u, reply + 9u) == BREAK_ENROLL_OK
-                   ? 0u : 1u;
-    sent = break_net_reactor_send_correlated(
-        manager->reactor, event->connection_key, BREAK_NET_MESSAGE_ID_ENROLL_RESULT,
-        1u, event->message.correlation_id, reply, sizeof(reply));
-    break_session_wipe(reply, sizeof(reply));
+    live = break_net_reactor_auth_server_nonce_for_session(
+               manager->reactor, event->connection_key, live_nonce) &&
+           break_session_nonce_equal(live_nonce, entry->server_nonce);
+    break_session_wipe(live_nonce, sizeof(live_nonce));
     entry->message_seen[definition_index] = true;
     entry->message_sequences[definition_index] = event->message.sequence;
+    if (!live) {
+        return break_session_auth_fail(manager, event->connection_key,
+                                       BREAK_SESSION_APPLY_STALE);
+    }
+    memset(reply, 0, sizeof(reply));
+    redeemed = break_enroll_redeem(manager->enroll, code, reply + 1u, reply + 9u) ==
+               BREAK_ENROLL_OK;
+    reply[0] = redeemed ? 0u : 1u;
+    sent = break_net_reactor_send_and_close_if_nonce(
+        manager->reactor, event->connection_key, entry->server_nonce,
+        BREAK_NET_MESSAGE_ID_ENROLL_RESULT, 1u, event->message.correlation_id, reply,
+        sizeof(reply));
+    if (sent != BREAK_NET_SEND_OK && redeemed) {
+        (void)break_enroll_cancel(manager->enroll, code, reply + 1u);
+    }
+    break_session_wipe(reply, sizeof(reply));
     (void)break_session_manager_close(manager, event->connection_key, 0u);
-    (void)break_net_reactor_close(manager->reactor, event->connection_key);
     return break_session_record(manager, sent == BREAK_NET_SEND_OK
                                              ? BREAK_SESSION_APPLY_OK
+                                         : sent == BREAK_NET_SEND_CLOSED
+                                             ? BREAK_SESSION_APPLY_STALE
                                              : BREAK_SESSION_APPLY_HANDLER_FAILED);
 }
 #endif
