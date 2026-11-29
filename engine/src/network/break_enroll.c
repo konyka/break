@@ -319,7 +319,7 @@ static void enroll_zero_outputs(u8 out_key_id[8], u8 out_psk[32])
 bool break_enroll_set_persistence(BreakEnroll *enroll, BreakEnrollAppendFn append,
                                   BreakEnrollRollbackFn rollback, void *user)
 {
-    if (enroll == NULL || enroll->redeemed_count != 0u ||
+    if (enroll == NULL || enroll->stats.redeemed != 0u ||
         (append == NULL) != (rollback == NULL)) {
         return false;
     }
@@ -363,9 +363,12 @@ BreakEnrollResult break_enroll_redeem(BreakEnroll *enroll, const u8 code[16],
         enroll->stats.ring_full++;
         result = BREAK_ENROLL_FULL;
     } else {
+        BreakEnrollPersistResult persisted = BREAK_ENROLL_PERSIST_OK;
         slot = &enroll->slots[index];
-        if (enroll->append != NULL &&
-            !enroll->append(enroll->persistence_user, key_id, psk)) {
+        if (enroll->append != NULL) {
+            persisted = enroll->append(enroll->persistence_user, key_id, psk);
+        }
+        if (persisted == BREAK_ENROLL_PERSIST_FAILED_ROLLED_BACK) {
             (void)break_keyring_remove(enroll->ring, key_id);
             enroll->stats.ring_full++;
             result = BREAK_ENROLL_FULL;
@@ -374,10 +377,15 @@ BreakEnrollResult break_enroll_redeem(BreakEnroll *enroll, const u8 code[16],
             slot->issued_valid = 1u;
             memcpy(slot->issued_key_id, key_id, 8u);
             memcpy(enroll->redeemed_hashes[enroll->redeemed_count++], hash, 32u);
-            memcpy(out_key_id, key_id, 8u);
-            memcpy(out_psk, psk, 32u);
             enroll->stats.redeemed++;
-            result = BREAK_ENROLL_OK;
+            if (persisted == BREAK_ENROLL_PERSIST_FAILED_UNKNOWN) {
+                enroll->stats.persistence_unknown++;
+                result = BREAK_ENROLL_PERSISTENCE_UNKNOWN;
+            } else {
+                memcpy(out_key_id, key_id, 8u);
+                memcpy(out_psk, psk, 32u);
+                result = BREAK_ENROLL_OK;
+            }
         }
     }
     enroll_wipe(hash, sizeof(hash));
@@ -391,9 +399,11 @@ bool break_enroll_cancel(BreakEnroll *enroll, const u8 code[16], const u8 key_id
 {
     BreakEnrollSlot *slot;
     u8 hash[32];
+    u8 issued_psk[32];
     u8 diff = 0u;
     u32 index = 0u;
     usize i;
+    bool issued_present = false;
     bool cancelled = false;
     if (enroll == NULL || code == NULL || key_id == NULL) return false;
     if (!break_crypto_sha256(code, 16u, hash)) {
@@ -404,9 +414,11 @@ bool break_enroll_cancel(BreakEnroll *enroll, const u8 code[16], const u8 key_id
         enroll->slots[index].issued_valid != 0u) {
         slot = &enroll->slots[index];
         for (i = 0u; i < 8u; i++) diff |= (u8)(slot->issued_key_id[i] ^ key_id[i]);
-        if (diff == 0u &&
+        if (diff == 0u) issued_present = break_keyring_resolve(enroll->ring, key_id, issued_psk);
+        enroll_wipe(issued_psk, sizeof(issued_psk));
+        if (diff == 0u && issued_present &&
             (enroll->rollback == NULL ||
-             enroll->rollback(enroll->persistence_user, key_id)) &&
+             enroll->rollback(enroll->persistence_user, key_id) == BREAK_ENROLL_PERSIST_OK) &&
             break_keyring_remove(enroll->ring, key_id)) {
             for (i = 0u; i < enroll->redeemed_count; i++) {
                 if (memcmp(enroll->redeemed_hashes[i], hash, 32u) == 0) {

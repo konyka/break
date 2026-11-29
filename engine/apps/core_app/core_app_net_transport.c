@@ -204,6 +204,8 @@ typedef struct CoreAppNetStats {
     u64 enroll_persisted;
     u64 enroll_persist_failed;
     u64 enroll_rollback_failed;
+    u64 enroll_persist_unknown;
+    u64 enroll_disabled;
 } CoreAppNetStats;
 
 typedef struct CoreAppNetAspectStats {
@@ -266,6 +268,14 @@ struct CoreAppNetTransport {
     bool keyring_rejected;
     bool enroll_codes_rejected;
     bool enroll_append_valid;
+    bool enroll_persistence_unknown;
+#ifdef CORE_APP_NET_TRANSPORT_TESTING
+    u32 enroll_io_fault;
+    u32 enroll_io_sync_index;
+    u64 enroll_io_writes;
+    u64 enroll_io_syncs;
+    u64 enroll_io_truncates;
+#endif
     u8 enroll_append_key_id[8];
     long enroll_append_start;
     long enroll_append_end;
@@ -445,9 +455,9 @@ static u64 net_enroll_unix_ms(void *user) {
 
 static int net_open_keyring(const char *path) {
 #if defined(_WIN32)
-    return NET_OPEN(path, _O_RDWR | _O_BINARY);
+    return NET_OPEN(path, _O_RDWR | _O_APPEND | _O_BINARY);
 #else
-    int fd = NET_OPEN(path, O_RDWR | O_NOFOLLOW);
+    int fd = NET_OPEN(path, O_RDWR | O_APPEND | O_NOFOLLOW);
     if (fd >= 0 && flock(fd, LOCK_EX) != 0) {
         (void)NET_CLOSE(fd);
         return -1;
@@ -464,34 +474,89 @@ static bool net_keyring_path_matches(int fd, const char *path, struct stat *out)
 }
 #endif
 
-static bool net_write_all(int fd, const char *data, usize size) {
-    usize at = 0u;
-    while (at < size) {
-        int n = (int)NET_WRITE(fd, data + at, (unsigned)(size - at));
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) return false;
-        at += (usize)n;
+static int net_write_once(CoreAppNetTransport *t, int fd, const char *data, unsigned size) {
+#ifdef CORE_APP_NET_TRANSPORT_TESTING
+    t->enroll_io_writes++;
+    if ((t->enroll_io_fault & CORE_APP_NET_ENROLL_IO_FAULT_SHORT_WRITE) != 0u) {
+        t->enroll_io_fault &= ~CORE_APP_NET_ENROLL_IO_FAULT_SHORT_WRITE;
+        return (int)NET_WRITE(fd, data, size - 1u);
     }
-    return true;
+    if ((t->enroll_io_fault & CORE_APP_NET_ENROLL_IO_FAULT_EINTR_ONCE) != 0u) {
+        t->enroll_io_fault &= ~CORE_APP_NET_ENROLL_IO_FAULT_EINTR_ONCE;
+        errno = EINTR;
+        return -1;
+    }
+#else
+    (void)t;
+#endif
+    return (int)NET_WRITE(fd, data, size);
 }
 
-static bool net_keyring_append_record(CoreAppNetTransport *t, const u8 key_id[8],
-                                      const u8 psk[32]) {
+static int net_sync_fd(CoreAppNetTransport *t, int fd) {
+#ifdef CORE_APP_NET_TRANSPORT_TESTING
+    t->enroll_io_syncs++;
+    t->enroll_io_sync_index++;
+    if (((t->enroll_io_fault & CORE_APP_NET_ENROLL_IO_FAULT_FSYNC_FIRST) != 0u &&
+         t->enroll_io_sync_index == 1u) ||
+        ((t->enroll_io_fault & CORE_APP_NET_ENROLL_IO_FAULT_FSYNC_SECOND) != 0u &&
+         t->enroll_io_sync_index == 2u)) {
+        t->enroll_io_fault &= ~(t->enroll_io_sync_index == 1u
+                                    ? CORE_APP_NET_ENROLL_IO_FAULT_FSYNC_FIRST
+                                    : CORE_APP_NET_ENROLL_IO_FAULT_FSYNC_SECOND);
+        errno = EIO;
+        return -1;
+    }
+#else
+    (void)t;
+#endif
+#if defined(_WIN32)
+    return _commit(fd);
+#else
+    return fsync(fd);
+#endif
+}
+
+static int net_truncate_fd(CoreAppNetTransport *t, int fd, long size) {
+#ifdef CORE_APP_NET_TRANSPORT_TESTING
+    t->enroll_io_truncates++;
+    if ((t->enroll_io_fault & CORE_APP_NET_ENROLL_IO_FAULT_TRUNCATE) != 0u) {
+        t->enroll_io_fault &= ~CORE_APP_NET_ENROLL_IO_FAULT_TRUNCATE;
+        errno = EIO;
+        return -1;
+    }
+#else
+    (void)t;
+#endif
+    return NET_TRUNCATE(fd, size);
+}
+
+static bool net_restore_keyring_size(CoreAppNetTransport *t, int fd, long size) {
+    bool ok = net_truncate_fd(t, fd, size) == 0;
+    if (net_sync_fd(t, fd) != 0) ok = false;
+    return ok;
+}
+
+static BreakEnrollPersistResult net_keyring_append_record(CoreAppNetTransport *t,
+                                                           const u8 key_id[8],
+                                                           const u8 psk[32]) {
     static const char hex[] = "0123456789abcdef";
     BreakKeyring *disk = NULL;
+    BreakEnrollPersistResult result = BREAK_ENROLL_PERSIST_FAILED_ROLLED_BACK;
     char line[84];
     char last = '\n';
     u8 existing_psk[32];
     usize add = 0u;
     long size = -1;
     int fd = -1;
-    bool ok = false;
-    bool appended = false;
+    int written;
 #if !defined(_WIN32)
     struct stat identity;
 #endif
     t->enroll_append_valid = false;
     net_wipe(t->enroll_append_key_id, sizeof(t->enroll_append_key_id));
+#ifdef CORE_APP_NET_TRANSPORT_TESTING
+    t->enroll_io_sync_index = 0u;
+#endif
     fd = net_open_keyring(t->keyring_file);
     if (fd < 0) goto done;
 #if !defined(_WIN32)
@@ -500,6 +565,7 @@ static bool net_keyring_append_record(CoreAppNetTransport *t, const u8 key_id[8]
     disk = break_keyring_create(CORE_APP_NET_KEYRING_CAPACITY);
     if (!disk || break_keyring_load_file(disk, t->keyring_file, NULL, NULL) !=
                       BREAK_KEYRING_LOAD_OK ||
+        break_keyring_count(disk) >= CORE_APP_NET_KEYRING_CAPACITY ||
         break_keyring_resolve(disk, key_id, existing_psk)) {
         goto done;
     }
@@ -526,86 +592,112 @@ static bool net_keyring_append_record(CoreAppNetTransport *t, const u8 key_id[8]
         line[add + 18u + 2u * i] = hex[psk[i] & 0x0fu];
     }
     line[add + 81u] = '\n';
-    if (NET_LSEEK(fd, size, SEEK_SET) != size) goto done;
-    appended = net_write_all(fd, line, add + 82u);
-    ok = appended;
+    do {
+        written = net_write_once(t, fd, line, (unsigned)(add + 82u));
+    } while (written < 0 && errno == EINTR);
+    if (written != (int)(add + 82u)) {
+        if (!net_restore_keyring_size(t, fd, size)) result = BREAK_ENROLL_PERSIST_FAILED_UNKNOWN;
+        goto done;
+    }
+    if (net_sync_fd(t, fd) != 0) {
+        if (!net_restore_keyring_size(t, fd, size)) result = BREAK_ENROLL_PERSIST_FAILED_UNKNOWN;
+        goto done;
+    }
+    memcpy(t->enroll_append_key_id, key_id, 8u);
+    t->enroll_append_start = size;
+    t->enroll_append_end = size + (long)add + 82;
+    t->enroll_append_valid = true;
 #if !defined(_WIN32)
-    if (ok && fsync(fd) != 0) ok = false;
-    if (!ok && appended) {
-        (void)NET_TRUNCATE(fd, size);
-        (void)fsync(fd);
-    }
-    if (ok) {
-        t->enroll_append_dev = identity.st_dev;
-        t->enroll_append_ino = identity.st_ino;
-    }
-#else
-    if (!ok && appended) (void)NET_TRUNCATE(fd, size);
+    t->enroll_append_dev = identity.st_dev;
+    t->enroll_append_ino = identity.st_ino;
 #endif
-    if (ok) {
-        memcpy(t->enroll_append_key_id, key_id, 8u);
-        t->enroll_append_start = size;
-        t->enroll_append_end = size + (long)add + 82;
-        t->enroll_append_valid = true;
-    } else if (!appended) {
-        (void)NET_TRUNCATE(fd, size);
-    }
+    result = BREAK_ENROLL_PERSIST_OK;
 done:
     if (fd >= 0) (void)NET_CLOSE(fd);
     break_keyring_destroy(disk);
     net_wipe(existing_psk, sizeof(existing_psk));
     net_wipe(line, sizeof(line));
-    return ok;
+    return result;
 }
 
-static bool net_keyring_rollback_record(CoreAppNetTransport *t, const u8 key_id[8]) {
+static BreakEnrollPersistResult net_keyring_rollback_record(CoreAppNetTransport *t,
+                                                             const u8 key_id[8]) {
     int fd;
-    bool ok = true;
+    bool ok = false;
     if (!t->enroll_append_valid ||
         memcmp(t->enroll_append_key_id, key_id, 8u) != 0) {
-        return false;
+        return BREAK_ENROLL_PERSIST_FAILED_UNKNOWN;
     }
     fd = net_open_keyring(t->keyring_file);
-    if (fd < 0) return false;
+    if (fd < 0) return BREAK_ENROLL_PERSIST_FAILED_UNKNOWN;
+#ifdef CORE_APP_NET_TRANSPORT_TESTING
+    t->enroll_io_sync_index = 0u;
+#endif
 #if !defined(_WIN32)
     struct stat identity;
     ok = net_keyring_path_matches(fd, t->keyring_file, &identity) &&
          identity.st_dev == t->enroll_append_dev && identity.st_ino == t->enroll_append_ino;
+#else
+    ok = true;
 #endif
-    ok = ok && NET_LSEEK(fd, 0, SEEK_END) == t->enroll_append_end &&
-         NET_TRUNCATE(fd, t->enroll_append_start) == 0;
-#if !defined(_WIN32)
-    ok = ok && fsync(fd) == 0;
-#endif
+    if (ok && NET_LSEEK(fd, 0, SEEK_END) == t->enroll_append_end) {
+        bool truncated = net_truncate_fd(t, fd, t->enroll_append_start) == 0;
+        bool synced = net_sync_fd(t, fd) == 0;
+        ok = truncated && synced;
+    } else {
+        ok = false;
+    }
     (void)NET_CLOSE(fd);
     if (ok) {
         t->enroll_append_valid = false;
         net_wipe(t->enroll_append_key_id, sizeof(t->enroll_append_key_id));
+        return BREAK_ENROLL_PERSIST_OK;
     }
-    return ok;
+    return BREAK_ENROLL_PERSIST_FAILED_UNKNOWN;
 }
 
-static bool net_enroll_append(void *user, const u8 key_id[8], const u8 psk[32]) {
+static BreakEnrollPersistResult net_enroll_append(void *user, const u8 key_id[8],
+                                                   const u8 psk[32]) {
     CoreAppNetTransport *t = (CoreAppNetTransport *)user;
-    if (net_keyring_append_record(t, key_id, psk)) {
+    BreakEnrollPersistResult result;
+    if (t->enroll_persistence_unknown) {
+        t->stats.enroll_disabled++;
+        net_trace(t, "COREAPPTRACE version=1 event=enroll_persist result=disabled\n");
+        return BREAK_ENROLL_PERSIST_FAILED_ROLLED_BACK;
+    }
+    result = net_keyring_append_record(t, key_id, psk);
+    if (result == BREAK_ENROLL_PERSIST_OK) {
         t->stats.enroll_persisted++;
         net_trace(t, "COREAPPTRACE version=1 event=enroll_persist result=appended\n");
-        return true;
+    } else if (result == BREAK_ENROLL_PERSIST_FAILED_UNKNOWN) {
+        t->enroll_persistence_unknown = true;
+        t->stats.enroll_persist_unknown++;
+        net_trace(t, "COREAPPTRACE version=1 event=enroll_persist result=unknown\n");
+    } else {
+        t->stats.enroll_persist_failed++;
+        net_trace(t, "COREAPPTRACE version=1 event=enroll_persist result=failed\n");
     }
-    t->stats.enroll_persist_failed++;
-    net_trace(t, "COREAPPTRACE version=1 event=enroll_persist result=failed\n");
-    return false;
+    return result;
 }
 
-static bool net_enroll_rollback(void *user, const u8 key_id[8]) {
+static BreakEnrollPersistResult net_enroll_rollback(void *user, const u8 key_id[8]) {
     CoreAppNetTransport *t = (CoreAppNetTransport *)user;
-    if (net_keyring_rollback_record(t, key_id)) {
-        net_trace(t, "COREAPPTRACE version=1 event=enroll_persist result=rolled_back\n");
-        return true;
+    BreakEnrollPersistResult result;
+    if (t->enroll_persistence_unknown) {
+        t->stats.enroll_disabled++;
+        net_trace(t, "COREAPPTRACE version=1 event=enroll_persist result=disabled\n");
+        return BREAK_ENROLL_PERSIST_FAILED_UNKNOWN;
     }
-    t->stats.enroll_rollback_failed++;
-    net_trace(t, "COREAPPTRACE version=1 event=enroll_persist result=rollback_failed\n");
-    return false;
+    result = net_keyring_rollback_record(t, key_id);
+    if (result == BREAK_ENROLL_PERSIST_OK) {
+        net_trace(t, "COREAPPTRACE version=1 event=enroll_persist result=rolled_back\n");
+    } else {
+        t->enroll_persistence_unknown = true;
+        t->stats.enroll_rollback_failed++;
+        t->stats.enroll_persist_unknown++;
+        net_trace(t, "COREAPPTRACE version=1 event=enroll_persist result=rollback_unknown\n");
+    }
+    return result;
 }
 
 static void net_enroll_codes_reload(CoreAppNetTransport *t) {
@@ -2712,10 +2804,12 @@ static void net_trace_enroll_stats(CoreAppNetTransport *t) {
              "COREAPPTRACE version=1 event=network_enroll_stats codes=%u redeemed=%" PRIu64
              " unknown=%" PRIu64 " reused=%" PRIu64 " expired=%" PRIu64
              " issue_failed=%" PRIu64 " persisted=%" PRIu64 " persist_failed=%" PRIu64
-             " rollback_failed=%" PRIu64 " admission_denied=%" PRIu64 "\n",
+             " rollback_failed=%" PRIu64 " persist_unknown=%" PRIu64
+             " disabled=%" PRIu64 " admission_denied=%" PRIu64 "\n",
              break_enroll_code_count(t->enroll), enroll.redeemed, enroll.unknown, enroll.reused,
              enroll.expired, enroll.ring_full, t->stats.enroll_persisted,
              t->stats.enroll_persist_failed, t->stats.enroll_rollback_failed,
+             t->stats.enroll_persist_unknown, t->stats.enroll_disabled,
              t->reactor ? break_net_reactor_admission_denied(t->reactor) : 0u);
     net_trace(t, line);
 }
@@ -3034,6 +3128,29 @@ u32 core_app_net_transport_keyring_count_for_test(const CoreAppNetTransport *tra
 
 u32 core_app_net_transport_enroll_code_count_for_test(const CoreAppNetTransport *transport) {
     return transport ? break_enroll_code_count(transport->enroll) : 0u;
+}
+
+void core_app_net_transport_enroll_io_fault_for_test(CoreAppNetTransport *transport,
+                                                      u32 fault_mask) {
+    if (transport) transport->enroll_io_fault = fault_mask;
+}
+
+void core_app_net_transport_enroll_io_view_for_test(const CoreAppNetTransport *transport,
+                                                     CoreAppNetEnrollIoTestView *out) {
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    if (!transport) return;
+    out->writes = transport->enroll_io_writes;
+    out->syncs = transport->enroll_io_syncs;
+    out->truncates = transport->enroll_io_truncates;
+    out->unknown = transport->enroll_persistence_unknown;
+}
+
+bool core_app_net_transport_enroll_cancel_for_test(CoreAppNetTransport *transport,
+                                                    const u8 code[16],
+                                                    const u8 key_id[8]) {
+    if (!transport || !transport->enroll) return false;
+    return break_enroll_cancel(transport->enroll, code, key_id);
 }
 
 void core_app_net_transport_pump_for_test(CoreAppNetTransport *transport) {

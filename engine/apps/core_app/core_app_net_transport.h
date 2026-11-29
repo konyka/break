@@ -248,6 +248,30 @@ void core_app_net_transport_keyring_reload_for_test(CoreAppNetTransport *transpo
 u32 core_app_net_transport_keyring_count_for_test(const CoreAppNetTransport *transport);
 /* Test-only: unused codes in the optional enrollment table; 0 when disabled. */
 u32 core_app_net_transport_enroll_code_count_for_test(const CoreAppNetTransport *transport);
+
+typedef enum CoreAppNetEnrollIoFault {
+    CORE_APP_NET_ENROLL_IO_FAULT_NONE = 0,
+    CORE_APP_NET_ENROLL_IO_FAULT_SHORT_WRITE = 1u << 0,
+    CORE_APP_NET_ENROLL_IO_FAULT_EINTR_ONCE = 1u << 1,
+    CORE_APP_NET_ENROLL_IO_FAULT_FSYNC_FIRST = 1u << 2,
+    CORE_APP_NET_ENROLL_IO_FAULT_FSYNC_SECOND = 1u << 3,
+    CORE_APP_NET_ENROLL_IO_FAULT_TRUNCATE = 1u << 4
+} CoreAppNetEnrollIoFault;
+
+typedef struct CoreAppNetEnrollIoTestView {
+    u64 writes;
+    u64 syncs;
+    u64 truncates;
+    bool unknown;
+} CoreAppNetEnrollIoTestView;
+
+void core_app_net_transport_enroll_io_fault_for_test(CoreAppNetTransport *transport,
+                                                      u32 fault_mask);
+void core_app_net_transport_enroll_io_view_for_test(const CoreAppNetTransport *transport,
+                                                     CoreAppNetEnrollIoTestView *out);
+bool core_app_net_transport_enroll_cancel_for_test(CoreAppNetTransport *transport,
+                                                    const u8 code[16],
+                                                    const u8 key_id[8]);
 #endif
 
 /* Parses "HOST:PORT" with a dotted IPv4 host. Exposed for the CLI so a

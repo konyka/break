@@ -2845,6 +2845,85 @@ TEST(break_session_reopen_reclaims_closing_entry_for_retired_identity)
     ASSERT_FALSE(close_requested);
 }
 
+static void break_session_enroll_direct_reopen(BreakSessionEnrollDirect *d,
+                                                BreakConnectionKey connection)
+{
+    BreakNetEvent event = {0};
+    event.type = BREAK_NET_EVENT_CONNECTION_OPENED;
+    event.connection_key = connection;
+    (void)break_session_manager_apply_adapter_event(d->manager, &event);
+}
+
+TEST(break_session_reopen_closing_requires_a_different_live_nonce)
+{
+    const BreakConnectionKey keys[] = {0x990u, 0x991u, 0x992u, 0x993u};
+    BreakSessionEnrollDirect d;
+    BreakSessionApplyResult results[4];
+    BreakSessionState states[4];
+    BreakSessionId original_ids[4] = {0}, after_ids[4] = {0};
+    bool connected = false, bound = false, successor = false, cleared;
+    break_session_enroll_direct_open(&d, true);
+    for (size_t i = 0u; i < 4u; ++i) {
+        results[i] = BREAK_SESSION_APPLY_UNKNOWN;
+        states[i] = BREAK_SESSION_UNKNOWN;
+    }
+    if (d.ready) {
+        connected = break_session_enroll_direct_connect(&d, keys[0], break_session_enroll_nonce) &&
+                    break_session_enroll_direct_connect(&d, keys[1], break_session_enroll_nonce) &&
+                    break_session_enroll_direct_connect(&d, keys[3], break_session_enroll_nonce);
+        original_ids[0] = break_session_manager_session_id(d.manager, keys[0]);
+        original_ids[1] = break_session_manager_session_id(d.manager, keys[1]);
+        original_ids[3] = break_session_manager_session_id(d.manager, keys[3]);
+        (void)break_session_manager_close(d.manager, keys[0], 0u);
+        (void)break_session_manager_close(d.manager, keys[1], 0u);
+        (void)break_session_manager_close(d.manager, keys[3], 0u);
+        break_session_enroll_direct_reopen(&d, keys[0]);
+        results[0] = break_session_manager_last_result(d.manager);
+        states[0] = break_session_manager_state(d.manager, keys[0]);
+        after_ids[0] = break_session_manager_session_id(d.manager, keys[0]);
+
+        break_net_reactor_retire_key_for_test(d.reactor, keys[1]);
+        break_session_enroll_direct_reopen(&d, keys[1]);
+        results[1] = break_session_manager_last_result(d.manager);
+        states[1] = break_session_manager_state(d.manager, keys[1]);
+        after_ids[1] = break_session_manager_session_id(d.manager, keys[1]);
+
+        if (break_net_reactor_add_identity_for_test(d.reactor, keys[2],
+                                                    break_session_enroll_nonce)) {
+            bound = break_session_manager_bind(d.manager, keys[2]);
+            original_ids[2] = break_session_manager_session_id(d.manager, keys[2]);
+            (void)break_session_manager_close(d.manager, keys[2], 0u);
+            break_session_enroll_direct_reopen(&d, keys[2]);
+            results[2] = break_session_manager_last_result(d.manager);
+            states[2] = break_session_manager_state(d.manager, keys[2]);
+            after_ids[2] = break_session_manager_session_id(d.manager, keys[2]);
+        }
+
+        break_net_reactor_retire_key_for_test(d.reactor, keys[3]);
+        successor = break_net_reactor_add_identity_for_test(
+            d.reactor, keys[3], break_session_enroll_other_nonce);
+        break_session_enroll_direct_reopen(&d, keys[3]);
+        results[3] = break_session_manager_last_result(d.manager);
+        states[3] = break_session_manager_state(d.manager, keys[3]);
+        after_ids[3] = break_session_manager_session_id(d.manager, keys[3]);
+        for (size_t i = 0u; i < 4u; ++i) break_net_reactor_retire_key_for_test(d.reactor, keys[i]);
+    }
+    cleared = break_session_enroll_direct_close(&d);
+    ASSERT_TRUE(cleared);
+    ASSERT_TRUE(connected);
+    ASSERT_TRUE(bound);
+    ASSERT_TRUE(successor);
+    for (size_t i = 0u; i < 3u; ++i) {
+        ASSERT_EQ(results[i], BREAK_SESSION_APPLY_STALE);
+        ASSERT_EQ(states[i], BREAK_SESSION_CLOSING);
+        ASSERT_TRUE(original_ids[i] != 0u);
+        ASSERT_EQ(after_ids[i], original_ids[i]);
+    }
+    ASSERT_EQ(results[3], BREAK_SESSION_APPLY_OK);
+    ASSERT_EQ(states[3], BREAK_SESSION_NEW);
+    ASSERT_TRUE(after_ids[3] != original_ids[3]);
+}
+
 TEST(break_session_enroll_reply_echoes_the_correlation_id)
 {
     BreakSessionEnrollDirect d;
@@ -3843,6 +3922,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(break_session_enroll_rejects_malformed_messages_and_late_setter);
     RUN_TEST(break_session_enroll_on_a_successor_identity_is_stale);
     RUN_TEST(break_session_reopen_reclaims_closing_entry_for_retired_identity);
+    RUN_TEST(break_session_reopen_closing_requires_a_different_live_nonce);
     RUN_TEST(break_session_enroll_reply_echoes_the_correlation_id);
     RUN_TEST(break_session_enroll_unsent_reply_returns_the_code_and_key);
     RUN_TEST(break_session_enroll_refuses_a_plaintext_reactor_by_default);
