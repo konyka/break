@@ -7,6 +7,8 @@
 #ifdef BREAK_WORLD_DELTA_TESTING
 bool break_world_delta_test_mutation_fault(void);
 bool break_world_delta_test_final_validation_fault(void);
+bool break_world_delta_test_append_entity_record(BreakWorldDelta *delta,
+                                                 BreakWorldDeltaRecordKind kind, Entity entity);
 #endif
 
 typedef struct {
@@ -71,6 +73,13 @@ static bool add_record(BreakWorldDelta *delta, BreakWorldDeltaRecordKind kind,
         kind, entity, component, byte_offset, size};
     return true;
 }
+
+#ifdef BREAK_WORLD_DELTA_TESTING
+bool break_world_delta_test_append_entity_record(BreakWorldDelta *delta,
+                                                 BreakWorldDeltaRecordKind kind, Entity entity) {
+    return delta && add_record(delta, kind, entity, 0u, NULL, 0u);
+}
+#endif
 
 static bool has_component(const BreakWorldSnapshot *snapshot, Entity entity,
                           ComponentType component, const void **bytes, usize *size) {
@@ -250,46 +259,38 @@ static bool world_matches_snapshot(const World *world, const BreakWorldSnapshot 
     return true;
 }
 
-static BreakDeltaApplyResult apply_records(World *world, const BreakWorldDelta *delta,
-                                           u32 *predicted_generations,
-                                           u32 *predicted_free_stack) {
-    u32 predicted_free_top = world->free_stack_top;
-    u32 predicted_entity_count = world->entity_count;
-    if (predicted_free_top != 0u) {
-        memcpy(predicted_free_stack, world->free_stack,
-               predicted_free_top * sizeof(*predicted_free_stack));
-    }
-    for (u32 i = 0u; i < predicted_entity_count; ++i) {
-        predicted_generations[i] = world->entities[i].generation;
-    }
-    for (usize i = 0u; i < delta->record_count; ++i) {
+static bool delta_creates_preflight(const World *world, const BreakWorldDelta *delta) {
+    u64 *destroyed = (u64 *)calloc(2u * ECS_ENTITY_BITMAP_WORDS, sizeof(*destroyed));
+    u64 *created = destroyed + ECS_ENTITY_BITMAP_WORDS;
+    bool ok = destroyed != NULL;
+    for (usize i = 0u; ok && i < delta->record_count; ++i) {
         const BreakWorldDeltaRecordInternal *record = &delta->records[i];
         if (record->kind != BREAK_DELTA_ENTITY_DESTROY) continue;
-        if (predicted_free_top >= ECS_MAX_ENTITIES || record->entity.index >= predicted_entity_count ||
-            predicted_generations[record->entity.index] != record->entity.generation) {
-            return BREAK_DELTA_APPLY_FAILED;
+        if (record->entity.index >= ECS_MAX_ENTITIES) {
+            ok = false;
+            break;
         }
-        predicted_generations[record->entity.index]++;
-        predicted_free_stack[predicted_free_top++] = record->entity.index;
+        destroyed[record->entity.index / 64u] |= (u64)1 << (record->entity.index % 64u);
     }
-    for (usize i = 0u; i < delta->record_count; ++i) {
+    for (usize i = 0u; ok && i < delta->record_count; ++i) {
         const BreakWorldDeltaRecordInternal *record = &delta->records[i];
         if (record->kind != BREAK_DELTA_ENTITY_CREATE) continue;
-        Entity predicted;
-        if (predicted_free_top != 0u) {
-            u32 index = predicted_free_stack[predicted_free_top - 1u];
-            predicted = world->entities[index];
-            predicted.generation = predicted_generations[index] + 1u;
-            if (predicted.generation == 0u) predicted.generation = 1u;
-            --predicted_free_top;
-            predicted_generations[index] = predicted.generation;
-        } else {
-            if (predicted_entity_count >= ECS_MAX_ENTITIES) return BREAK_DELTA_APPLY_FAILED;
-            predicted = (Entity){predicted_entity_count++, 1u};
+        u32 index = record->entity.index;
+        if (index == 0u || record->entity.generation == 0u || index >= ECS_MAX_ENTITIES) {
+            ok = false;
+            break;
         }
-        if (predicted.index != record->entity.index ||
-            predicted.generation != record->entity.generation) return BREAK_DELTA_APPLY_FAILED;
+        u32 word = index / 64u;
+        u64 bit = (u64)1 << (index % 64u);
+        if (world->entity_bitmap[word] & ~destroyed[word] & bit) ok = false;
+        else if (created[word] & bit) ok = false;
+        else created[word] |= bit;
     }
+    free(destroyed);
+    return ok;
+}
+
+static BreakDeltaApplyResult apply_records(World *world, const BreakWorldDelta *delta) {
     for (usize i = 0u; i < delta->record_count; ++i) {
         const BreakWorldDeltaRecordInternal *record = &delta->records[i];
         if (record->kind == BREAK_DELTA_ENTITY_DESTROY) {
@@ -304,7 +305,7 @@ static BreakDeltaApplyResult apply_records(World *world, const BreakWorldDelta *
     for (usize i = 0u; i < delta->record_count; ++i) {
         const BreakWorldDeltaRecordInternal *record = &delta->records[i];
         if (record->kind == BREAK_DELTA_ENTITY_CREATE) {
-            Entity created = world_create_entity(world);
+            Entity created = world_create_entity_at(world, record->entity);
             if (created.index != record->entity.index || created.generation != record->entity.generation) {
                 return BREAK_DELTA_APPLY_FAILED;
             }
@@ -368,42 +369,18 @@ static BreakDeltaApplyResult apply_in_place(World *world, const BreakWorldDelta 
         world_matches_snapshot(world, delta->target)) return BREAK_DELTA_ALREADY_APPLIED;
     if (!world_matches_snapshot(world, delta->base)) return BREAK_DELTA_BASE_MISMATCH;
 
-    usize destroy_count = 0u;
+    usize create_count = 0u;
     for (usize i = 0u; i < delta->record_count; ++i) {
         const BreakWorldDeltaRecordInternal *record = &delta->records[i];
         if (!delta_record_preflight(world, delta, record)) return BREAK_DELTA_APPLY_FAILED;
-        if (record->kind == BREAK_DELTA_ENTITY_CREATE && record->entity.generation == 0u) {
-            return BREAK_DELTA_APPLY_FAILED;
-        }
-        if (record->kind == BREAK_DELTA_ENTITY_DESTROY) {
-            if (!world_entity_exists(world, record->entity)) return BREAK_DELTA_APPLY_FAILED;
-            ++destroy_count;
-        }
+        if (record->kind == BREAK_DELTA_ENTITY_CREATE) ++create_count;
+        if (record->kind == BREAK_DELTA_ENTITY_DESTROY &&
+            !world_entity_exists(world, record->entity)) return BREAK_DELTA_APPLY_FAILED;
     }
-
-    /* Prediction scratch is heap-allocated and sized by the actual world/delta
-     * counts: generations are only ever indexed below world->entity_count, and
-     * the free stack grows by exactly one entry per DESTROY record (the
-     * ECS_MAX_ENTITIES check in apply_records still bounds the logical top).
-     * Failure here precedes any mutation; the caller destroys staging. */
-    usize generation_count = world->entity_count != 0u ? world->entity_count : 1u;
-    usize free_stack_capacity = (usize)world->free_stack_top + destroy_count;
-    if (free_stack_capacity > ECS_MAX_ENTITIES) free_stack_capacity = ECS_MAX_ENTITIES;
-    if (free_stack_capacity == 0u) free_stack_capacity = 1u;
-    u32 *predicted_generations =
-        (u32 *)malloc(generation_count * sizeof(*predicted_generations));
-    u32 *predicted_free_stack =
-        (u32 *)malloc(free_stack_capacity * sizeof(*predicted_free_stack));
-    if (!predicted_generations || !predicted_free_stack) {
-        free(predicted_generations);
-        free(predicted_free_stack);
+    if (create_count != 0u && !delta_creates_preflight(world, delta)) {
         return BREAK_DELTA_APPLY_FAILED;
     }
-    BreakDeltaApplyResult result =
-        apply_records(world, delta, predicted_generations, predicted_free_stack);
-    free(predicted_generations);
-    free(predicted_free_stack);
-    return result;
+    return apply_records(world, delta);
 }
 
 BreakDeltaApplyResult break_world_delta_apply(World *world, const BreakWorldDelta *delta) {

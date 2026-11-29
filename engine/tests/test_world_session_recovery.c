@@ -2344,6 +2344,79 @@ TEST(world_session_publish_filtered_delta_chain_follows_scope_changes)
     fixture_dispose(&fixture);
 }
 
+static bool publish_filtered_and_receive(Fixture *fixture, u64 tick, u32 *limit,
+                                         BreakWorldDeltaWireKind expected_kind)
+{
+    AttemptWire attempt;
+    bool ok;
+    if (break_world_session_publish_filtered(fixture->session, 11u, fixture->authoritative,
+                                             tick, keep_value_below, limit) !=
+            BREAK_NET_SEND_OK ||
+        !collect_attempt_for_connection(fixture, 11u, &attempt)) {
+        return false;
+    }
+    ok = attempt.kind == expected_kind &&
+         push_bytes(fixture, attempt.delta_id, attempt.payload, attempt.payload_size) &&
+         break_world_session_drain(fixture->session, 11u, fixture->remote, 1u) == 1u &&
+         ack_attempt(fixture, &attempt);
+    clear_attempt(&attempt);
+    return ok;
+}
+
+static bool remote_matches_filtered_view(Fixture *fixture, u64 tick, u32 limit)
+{
+    BreakWorldSnapshot *full = break_world_snapshot_build(fixture->authoritative,
+                                                          fixture->schemas, tick);
+    BreakWorldSnapshot *view = full ? break_world_snapshot_filter(full, keep_value_below, &limit)
+                                    : NULL;
+    BreakWorldSnapshot *remote = break_world_snapshot_build(fixture->remote, fixture->schemas,
+                                                            tick);
+    bool same = view && remote &&
+                break_world_snapshot_id(remote) == break_world_snapshot_id(view);
+    break_world_snapshot_release(remote);
+    break_world_snapshot_release(view);
+    break_world_snapshot_release(full);
+    return same;
+}
+
+TEST(world_session_publish_filtered_entity_reenters_scope_without_need_full)
+{
+    Fixture fixture;
+    BreakWorldSessionStats stats;
+    Value *roamer_value;
+    Entity roamer;
+    u32 limit = 100u;
+
+    ASSERT_TRUE(fixture_init(&fixture));
+    (void)spawn_value(fixture.authoritative, 10u);
+    roamer = spawn_value(fixture.authoritative, 20u);
+    ASSERT_EQ(roamer.index, 2u);
+
+    ASSERT_TRUE(publish_filtered_and_receive(&fixture, 10u, &limit,
+                                             BREAK_WORLD_DELTA_WIRE_FULL));
+    ASSERT_TRUE(remote_matches_filtered_view(&fixture, 10u, limit));
+
+    roamer_value = (Value *)world_get_component(fixture.authoritative, roamer, TEST_COMPONENT);
+    ASSERT_NOT_NULL(roamer_value);
+    roamer_value->value = 200u;
+    ASSERT_TRUE(publish_filtered_and_receive(&fixture, 20u, &limit,
+                                             BREAK_WORLD_DELTA_WIRE_DELTA));
+    ASSERT_TRUE(remote_matches_filtered_view(&fixture, 20u, limit));
+    ASSERT_FALSE(world_entity_exists(fixture.remote, roamer));
+
+    roamer_value->value = 30u;
+    ASSERT_TRUE(publish_filtered_and_receive(&fixture, 30u, &limit,
+                                             BREAK_WORLD_DELTA_WIRE_DELTA));
+    ASSERT_TRUE(remote_matches_filtered_view(&fixture, 30u, limit));
+    ASSERT_TRUE(world_entity_exists(fixture.remote, roamer));
+
+    break_world_session_stats(fixture.session, &stats);
+    ASSERT_EQ(stats.need_full_packets, 0u);
+    ASSERT_EQ(stats.rejected_packets, 0u);
+    ASSERT_EQ(stats.applied_packets, 3u);
+    fixture_dispose(&fixture);
+}
+
 static BreakWorldSnapshotLog *make_log(Fixture *fixture, u32 capacity, bool evict)
 {
     BreakWorldSnapshotLogConfig config;
@@ -2704,6 +2777,7 @@ TEST(world_session_publish_from_log_validates_arguments)
 
 TEST_MAIN_BEGIN()
     RUN_TEST(world_session_publish_filtered_delta_chain_follows_scope_changes);
+    RUN_TEST(world_session_publish_filtered_entity_reenters_scope_without_need_full);
     RUN_TEST(world_session_publish_snapshot_filtered_fans_shared_target_per_scope);
     RUN_TEST(world_session_publish_snapshot_filtered_null_keep_matches_unfiltered);
     RUN_TEST(world_session_publish_snapshot_filtered_id_reports_view_identity);

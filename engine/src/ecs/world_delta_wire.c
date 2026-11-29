@@ -361,7 +361,7 @@ static bool create_entities(World *world, const BreakWorldDeltaWire *message, bo
         expected = full ? creates[create_pos++] : record->entity;
         created = full ? create_full_entity(world, expected, &placeholders,
                                             &count, &capacity)
-                       : world_create_entity(world);
+                       : world_create_entity_at(world, expected);
         if (created.index != expected.index ||
             created.generation != expected.generation) {
             ok = false;

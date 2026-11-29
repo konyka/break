@@ -1243,6 +1243,168 @@ TEST(world_delta_wire_full_rebuilds_shuffled_create_order) {
 }
 
 
+static bool keep_value_below(void *user, const BreakWorldSnapshot *snapshot, Entity entity) {
+    const void *bytes = NULL;
+    usize size = 0u;
+    if (!break_world_snapshot_component_bytes(snapshot, entity, COMP_VALUE, &bytes, &size)) {
+        return false;
+    }
+    return ((const Value *)bytes)->value < *(const u32 *)user;
+}
+
+static BreakWorldSnapshot *value_view(World *world, const BreakComponentSchemaRegistry *schemas,
+                                      u64 tick, u32 limit) {
+    BreakWorldSnapshot *full = break_world_snapshot_build(world, schemas, tick);
+    BreakWorldSnapshot *view = full ? break_world_snapshot_filter(full, keep_value_below, &limit)
+                                    : NULL;
+    break_world_snapshot_release(full);
+    return view;
+}
+
+static BreakWorldDeltaWireResult rebuild_view_delta(World *client,
+                                                    const BreakComponentSchemaRegistry *schemas,
+                                                    const BreakWorldSnapshot *base,
+                                                    const BreakWorldSnapshot *target) {
+    BreakWorldDelta *delta = break_world_delta_diff(base, target);
+    BreakWorldDeltaWire message;
+    BreakWorldDeltaWire decoded;
+    BreakWorldSnapshot *rebuilt = NULL;
+    BreakWorldDeltaWireResult result = BREAK_WORLD_DELTA_WIRE_INVALID;
+    u8 *wire = NULL;
+    usize size = 0u;
+    memset(&message, 0, sizeof(message));
+    memset(&decoded, 0, sizeof(decoded));
+    if (!delta || !message_from_delta(delta, TEST_LEVEL, &message) ||
+        !encode_alloc(&message, &wire, &size) ||
+        break_world_delta_wire_decode(wire, size, &decoded) != BREAK_WORLD_DELTA_WIRE_OK) {
+        goto done;
+    }
+    result = break_world_delta_wire_rebuild(&decoded, client, base, schemas, TEST_LEVEL,
+                                            &rebuilt);
+    if (result == BREAK_WORLD_DELTA_WIRE_OK &&
+        break_world_snapshot_id(rebuilt) != break_world_snapshot_id(target)) {
+        result = BREAK_WORLD_DELTA_WIRE_TARGET_MISMATCH;
+    }
+    if (result == BREAK_WORLD_DELTA_WIRE_OK &&
+        break_world_delta_apply(client, delta) != BREAK_DELTA_OK) {
+        result = BREAK_WORLD_DELTA_WIRE_APPLY_FAILED;
+    }
+done:
+    break_world_snapshot_release(rebuilt);
+    break_world_delta_wire_clear(&decoded);
+    free(wire);
+    free(message.records);
+    break_world_delta_release(delta);
+    return result;
+}
+
+TEST(world_delta_wire_filtered_view_leave_and_reenter_rebuilds_as_deltas) {
+    Fixture fixture;
+    World *server;
+    World *client;
+    Entity roamer;
+    BreakWorldDeltaWire full;
+    BreakWorldSnapshot *rebuilt = NULL;
+    BreakWorldSnapshot *view1;
+    BreakWorldSnapshot *view2;
+    BreakWorldSnapshot *view3;
+    ASSERT_TRUE(fixture_init(&fixture));
+    server = world_create();
+    client = world_create();
+    ASSERT_NOT_NULL(server);
+    ASSERT_NOT_NULL(client);
+    world_register_component(server, COMP_VALUE, sizeof(Value));
+    world_register_component(client, COMP_VALUE, sizeof(Value));
+    world_register_component(client, COMP_EXTRA, sizeof(Extra));
+    ASSERT_TRUE(add_value(server, world_create_entity(server), 1u));
+    roamer = world_create_entity(server);
+    ASSERT_TRUE(add_value(server, roamer, 2u));
+
+    view1 = value_view(server, fixture.schemas, 10u, 10u);
+    ASSERT_NOT_NULL(view1);
+    ASSERT_EQ(break_world_snapshot_entity_count(view1), 2u);
+    ASSERT_TRUE(message_from_snapshot(view1, TEST_LEVEL, &full));
+    ASSERT_EQ(break_world_delta_wire_apply_full(&full, fixture.schemas, TEST_LEVEL, client,
+                                                &rebuilt),
+              BREAK_WORLD_DELTA_WIRE_OK);
+    break_world_snapshot_release(rebuilt);
+    free(full.records);
+
+    ((Value *)world_get_component(server, roamer, COMP_VALUE))->value = 50u;
+    view2 = value_view(server, fixture.schemas, 20u, 10u);
+    ASSERT_NOT_NULL(view2);
+    ASSERT_EQ(break_world_snapshot_entity_count(view2), 1u);
+    ASSERT_EQ(rebuild_view_delta(client, fixture.schemas, view1, view2),
+              BREAK_WORLD_DELTA_WIRE_OK);
+
+    ((Value *)world_get_component(server, roamer, COMP_VALUE))->value = 3u;
+    view3 = value_view(server, fixture.schemas, 30u, 10u);
+    ASSERT_NOT_NULL(view3);
+    ASSERT_EQ(break_world_snapshot_entity_count(view3), 2u);
+    ASSERT_EQ(rebuild_view_delta(client, fixture.schemas, view2, view3),
+              BREAK_WORLD_DELTA_WIRE_OK);
+    ASSERT_TRUE(world_entity_exists(client, roamer));
+
+    break_world_snapshot_release(view3);
+    break_world_snapshot_release(view2);
+    break_world_snapshot_release(view1);
+    world_destroy(client);
+    world_destroy(server);
+    fixture_destroy(&fixture);
+}
+
+TEST(world_delta_wire_rejects_create_of_index_live_after_destroys) {
+    Fixture fixture;
+    BreakWorldDeltaWire message;
+    BreakWorldDeltaRecord records[6];
+    bool replaced = false;
+    ASSERT_TRUE(fixture_init(&fixture));
+    ASSERT_EQ(fixture.delta_message.record_count, 6u);
+    message = fixture.delta_message;
+    memcpy(records, fixture.delta_message.records, sizeof(records));
+    message.records = records;
+    for (u32 i = 0u; i < message.record_count; ++i) {
+        if (records[i].kind == BREAK_DELTA_ENTITY_CREATE) {
+            records[i].entity = (Entity){2u, 4u};
+            replaced = true;
+        }
+    }
+    ASSERT_TRUE(replaced);
+    check_delta_rebuild_rejection(&fixture, &message, fixture.schemas, TEST_LEVEL,
+                                  BREAK_WORLD_DELTA_WIRE_APPLY_FAILED);
+    fixture_destroy(&fixture);
+}
+
+TEST(world_delta_wire_rejects_duplicate_create_in_one_packet) {
+    Fixture fixture;
+    BreakWorldDeltaWire message;
+    BreakWorldDeltaRecord records[8];
+    Entity reused = ENTITY_NULL;
+    ASSERT_TRUE(fixture_init(&fixture));
+    ASSERT_EQ(fixture.delta_message.record_count, 6u);
+    message = fixture.delta_message;
+    memcpy(records, fixture.delta_message.records, 6u * sizeof(records[0]));
+    for (u32 i = 0u; i < 6u; ++i) {
+        if (records[i].kind == BREAK_DELTA_ENTITY_CREATE) reused = records[i].entity;
+    }
+    ASSERT_EQ(reused.index, 3u);
+    memset(&records[6], 0, 2u * sizeof(records[0]));
+    records[6].kind = BREAK_DELTA_ENTITY_CREATE;
+    records[6].entity = reused;
+    message.records = records;
+    message.record_count = 7u;
+    check_delta_rebuild_rejection(&fixture, &message, fixture.schemas, TEST_LEVEL,
+                                  BREAK_WORLD_DELTA_WIRE_APPLY_FAILED);
+
+    records[6].entity = (Entity){6u, 1u};
+    records[7].kind = BREAK_DELTA_ENTITY_CREATE;
+    records[7].entity = (Entity){6u, 2u};
+    message.record_count = 8u;
+    check_delta_rebuild_rejection(&fixture, &message, fixture.schemas, TEST_LEVEL,
+                                  BREAK_WORLD_DELTA_WIRE_APPLY_FAILED);
+    fixture_destroy(&fixture);
+}
+
 TEST(world_delta_wire_full_rejects_over_capacity_creates_before_sorting) {
     Fixture fixture;
     BreakWorldDeltaWire message = golden_message();
@@ -1291,4 +1453,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(world_delta_wire_wide_u64_fields_survive_repeated_round_trips);
     RUN_TEST(world_delta_wire_empty_record_full_message_rebuilds_empty_snapshot);
     RUN_TEST(world_delta_wire_maximum_size_record_round_trips_exactly);
+    RUN_TEST(world_delta_wire_filtered_view_leave_and_reenter_rebuilds_as_deltas);
+    RUN_TEST(world_delta_wire_rejects_create_of_index_live_after_destroys);
+    RUN_TEST(world_delta_wire_rejects_duplicate_create_in_one_packet);
 TEST_MAIN_END()
