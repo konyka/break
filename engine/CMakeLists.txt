@@ -992,7 +992,6 @@ if(BREAK_ENABLE_SNOWFLAKE)
         src/network/break_msg_rate.c
         src/network/break_identity_rate.c
         src/network/break_keyring.c
-        src/network/break_enroll.c
         src/network/break_prediction.c
         src/network/break_prediction_wire.c
         src/network/break_prediction_session.c)
@@ -1007,6 +1006,7 @@ if(BREAK_ENABLE_SNOWFLAKE)
     # never the !BREAK_ENABLE_SNOWFLAKE stub surface.
     target_compile_definitions(break_net PUBLIC BREAK_ENABLE_SNOWFLAKE=1)
     if(BREAK_ENABLE_CRYPTO)
+        target_sources(break_net PRIVATE src/network/break_enroll.c)
         target_compile_definitions(break_net PUBLIC BREAK_ENABLE_CRYPTO=1)
         target_link_libraries(break_net PUBLIC break_crypto)
     endif()

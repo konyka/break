@@ -393,13 +393,27 @@ TEST(enroll_outputs_are_zeroed_on_reject)
                       r_expired = BREAK_ENROLL_OK, r_null = BREAK_ENROLL_OK,
                       r_first = BREAK_ENROLL_REJECTED;
     bool z_unknown = false, z_reused = false, z_expired = false, z_null = false;
+    BreakEnrollStats before, after;
+    u8 key_id[8];
+    u8 psk[32];
+    BreakEnrollResult r_null_id = BREAK_ENROLL_OK, r_null_psk = BREAK_ENROLL_OK,
+                      r_null_enroll = BREAK_ENROLL_OK;
+    u32 codes_after = 0u;
+    memset(&before, 0xff, sizeof(before));
+    memset(&after, 0, sizeof(after));
     if (ring != NULL && enroll != NULL && break_enroll_add_code(enroll, a.bytes, 1000u) &&
         break_enroll_add_code(enroll, b.bytes, 5u)) {
         z_unknown = rejected_with_zero_outputs(enroll, unknown.bytes, &r_unknown);
         r_first = redeem(enroll, &a);
         z_reused = rejected_with_zero_outputs(enroll, a.bytes, &r_reused);
         z_expired = rejected_with_zero_outputs(enroll, b.bytes, &r_expired);
+        break_enroll_stats(enroll, &before);
         z_null = rejected_with_zero_outputs(enroll, NULL, &r_null);
+        r_null_id = break_enroll_redeem(enroll, b.bytes, NULL, psk);
+        r_null_psk = break_enroll_redeem(enroll, b.bytes, key_id, NULL);
+        r_null_enroll = break_enroll_redeem(NULL, b.bytes, key_id, psk);
+        break_enroll_stats(enroll, &after);
+        codes_after = break_enroll_code_count(enroll);
     }
     break_enroll_destroy(enroll);
     break_keyring_destroy(ring);
@@ -412,6 +426,16 @@ TEST(enroll_outputs_are_zeroed_on_reject)
     ASSERT_TRUE(z_expired);
     ASSERT_EQ(r_null, BREAK_ENROLL_REJECTED);
     ASSERT_TRUE(z_null);
+    ASSERT_EQ(r_null_id, BREAK_ENROLL_REJECTED);
+    ASSERT_EQ(r_null_psk, BREAK_ENROLL_REJECTED);
+    ASSERT_EQ(r_null_enroll, BREAK_ENROLL_REJECTED);
+    ASSERT_TRUE(memcmp(&before, &after, sizeof(before)) == 0);
+    ASSERT_EQ(after.unknown, 1u);
+    ASSERT_EQ(after.reused, 1u);
+    ASSERT_EQ(after.expired, 1u);
+    ASSERT_EQ(after.redeemed, 1u);
+    ASSERT_EQ(after.ring_full, 0u);
+    ASSERT_EQ(codes_after, 1u);
 }
 
 TEST(enroll_codes_file_accepts_comments_blank_lines_and_crlf)
@@ -617,6 +641,47 @@ TEST(enroll_codes_file_rejects_an_oversized_file)
     ASSERT_EQ(codes_over, 1u);
 }
 
+TEST(enroll_redeemed_state_survives_reload_past_list_growth)
+{
+    TestClock clock = {10u, 0u};
+    const u32 n = 40u;
+    const u32 probes[] = {1u, 16u, 17u, 40u};
+    BreakKeyring *ring = break_keyring_create(64u);
+    BreakEnroll *enroll = break_enroll_create(ring, 64u, test_clock_ms, &clock);
+    BreakEnrollStats stats;
+    char *text = codes_text(n);
+    bool w1 = false, w2 = false, l1 = false, l2 = false;
+    u32 ok = 0u, rejected = 0u, codes_before = 0u, codes_after = 99u, i;
+    memset(&stats, 0, sizeof(stats));
+    if (ring != NULL && enroll != NULL && text != NULL) {
+        l1 = load_via_file(enroll, "growth1", text, &w1);
+        codes_before = break_enroll_code_count(enroll);
+        for (i = 1u; i <= n; i++) {
+            TestCode c = test_code(i);
+            if (redeem(enroll, &c) == BREAK_ENROLL_OK) ok++;
+        }
+        l2 = load_via_file(enroll, "growth2", text, &w2);
+        codes_after = break_enroll_code_count(enroll);
+        for (i = 0u; i < sizeof(probes) / sizeof(probes[0]); i++) {
+            TestCode c = test_code(probes[i]);
+            if (redeem(enroll, &c) == BREAK_ENROLL_REJECTED) rejected++;
+        }
+        break_enroll_stats(enroll, &stats);
+    }
+    free(text);
+    break_enroll_destroy(enroll);
+    break_keyring_destroy(ring);
+    ASSERT_TRUE(w1 && w2);
+    ASSERT_TRUE(l1 && l2);
+    ASSERT_EQ(codes_before, n);
+    ASSERT_EQ(ok, n);
+    ASSERT_EQ(codes_after, 0u);
+    ASSERT_EQ(rejected, 4u);
+    ASSERT_EQ(stats.redeemed, (u64)n);
+    ASSERT_EQ(stats.reused, 4u);
+    ASSERT_EQ(stats.unknown, 0u);
+}
+
 TEST(enroll_reload_replaces_the_table_and_keeps_redeemed_codes_redeemed)
 {
     TestClock clock = {10u, 0u};
@@ -700,5 +765,6 @@ TEST_MAIN_BEGIN()
     RUN_TEST(enroll_codes_file_rejects_each_malformed_shape_and_keeps_the_table);
     RUN_TEST(enroll_codes_file_rejects_more_codes_than_the_table_holds);
     RUN_TEST(enroll_codes_file_rejects_an_oversized_file);
+    RUN_TEST(enroll_redeemed_state_survives_reload_past_list_growth);
     RUN_TEST(enroll_reload_replaces_the_table_and_keeps_redeemed_codes_redeemed);
 TEST_MAIN_END()
