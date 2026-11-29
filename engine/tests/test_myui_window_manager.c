@@ -2703,6 +2703,125 @@ TEST(text_area_visual_line_index_cache_oom_falls_back)
   my_widget_unref(area);
 }
 
+typedef struct font_resolver_probe_t {
+  my_font_t* give;
+  my_widget_t* asked[8];
+  size_t count;
+} font_resolver_probe_t;
+
+static my_font_t* probe_font_resolver(void* user, my_widget_t* widget,
+                                      my_widget_state_t state) {
+  font_resolver_probe_t* p = (font_resolver_probe_t*)user;
+  (void)state;
+  if (p->count < 8u) p->asked[p->count] = widget;
+  p->count++;
+  return p->give;
+}
+
+TEST(widget_font_resolver_sets_the_canvas_font_before_paint)
+{
+  /* A resolver installed on the root is found by climbing ancestors, asked
+   * once per painted widget, and its font becomes the canvas font for that
+   * widget's paint (labels call set_font(vg, NULL, size) and so keep it).
+   * NULL from the resolver leaves the inherited canvas font. */
+  text_area_variable_font_t font = {{&text_area_variable_font_vtable}, 0, 0};
+  font_resolver_probe_t probe = {NULL, {NULL}, 0u};
+  my_widget_t* root = my_widget_create(NULL, "root");
+  my_widget_t* label = my_label_create(NULL, "AB");
+  my_lcd_t* lcd = my_lcd_mem_create(NULL, 160, 80, MY_PIXEL_FORMAT_BGRA8888);
+  my_vgcanvas_t* canvas = my_vgcanvas_soft_create(NULL, lcd);
+  size_t glyphs_without;
+
+  ASSERT_NOT_NULL(root);
+  ASSERT_NOT_NULL(label);
+  ASSERT_NOT_NULL(canvas);
+  ASSERT_EQ(my_widget_set_rect(root, &(my_rect_t){0, 0, 160, 80}), MY_RET_OK);
+  ASSERT_EQ(my_widget_set_rect(label, &(my_rect_t){0, 0, 120, 40}), MY_RET_OK);
+  ASSERT_EQ(my_widget_add_child(root, label), MY_RET_OK);
+  my_widget_unref(label); /* root holds it */
+  /* no resolver, no canvas font: the label draws nothing through our font */
+  ASSERT_EQ(my_vgcanvas_begin_frame(canvas, NULL), MY_RET_OK);
+  my_widget_paint(root, canvas);
+  ASSERT_EQ(my_vgcanvas_end_frame(canvas), MY_RET_OK);
+  glyphs_without = font.glyph_calls;
+  ASSERT_EQ(glyphs_without, 0u);
+  /* resolver on the root: asked for root and label, label draws with it */
+  probe.give = (my_font_t*)&font;
+  ASSERT_EQ(my_widget_set_font_resolver(root, probe_font_resolver, &probe),
+            MY_RET_OK);
+  my_widget_invalidate(root, NULL);
+  ASSERT_EQ(my_vgcanvas_begin_frame(canvas, NULL), MY_RET_OK);
+  my_widget_paint(root, canvas);
+  ASSERT_EQ(my_vgcanvas_end_frame(canvas), MY_RET_OK);
+  ASSERT_EQ(probe.count, 2u);
+  ASSERT_TRUE(probe.asked[0] == root);
+  ASSERT_TRUE(probe.asked[1] == label);
+  ASSERT_TRUE(font.glyph_calls > 0u);
+  /* clearing it stops the calls */
+  ASSERT_EQ(my_widget_set_font_resolver(root, NULL, NULL), MY_RET_OK);
+  probe.count = 0u;
+  my_widget_invalidate(root, NULL);
+  ASSERT_EQ(my_vgcanvas_begin_frame(canvas, NULL), MY_RET_OK);
+  my_widget_paint(root, canvas);
+  ASSERT_EQ(my_vgcanvas_end_frame(canvas), MY_RET_OK);
+  ASSERT_EQ(probe.count, 0u);
+  ASSERT_EQ(my_widget_set_font_resolver(NULL, probe_font_resolver, &probe),
+            MY_RET_INVALID_PARAMS);
+  {
+    /* the nearest resolver wins: one on the label shadows the root's, and
+     * the root's is never asked for the label */
+    font_resolver_probe_t near_probe = {(my_font_t*)&font, {NULL}, 0u};
+    probe.count = 0u;
+    ASSERT_EQ(my_widget_set_font_resolver(root, probe_font_resolver, &probe),
+              MY_RET_OK);
+    ASSERT_EQ(my_widget_set_font_resolver(label, probe_font_resolver,
+                                          &near_probe),
+              MY_RET_OK);
+    my_widget_invalidate(root, NULL);
+    ASSERT_EQ(my_vgcanvas_begin_frame(canvas, NULL), MY_RET_OK);
+    my_widget_paint(root, canvas);
+    ASSERT_EQ(my_vgcanvas_end_frame(canvas), MY_RET_OK);
+    ASSERT_EQ(probe.count, 1u);
+    ASSERT_TRUE(probe.asked[0] == root);
+    ASSERT_EQ(near_probe.count, 1u);
+    ASSERT_TRUE(near_probe.asked[0] == label);
+    ASSERT_EQ(my_widget_set_font_resolver(label, NULL, NULL), MY_RET_OK);
+    ASSERT_EQ(my_widget_set_font_resolver(root, NULL, NULL), MY_RET_OK);
+  }
+  my_widget_unref(root);
+  my_vgcanvas_destroy(canvas);
+  my_lcd_destroy(lcd);
+}
+
+TEST(widget_font_resolver_null_keeps_the_inherited_font)
+{
+  /* the resolver answers NULL for the label: it keeps the font the canvas
+   * already has (set by the host before painting) */
+  text_area_variable_font_t font = {{&text_area_variable_font_vtable}, 0, 0};
+  font_resolver_probe_t probe = {NULL, {NULL}, 0u};
+  my_widget_t* root = my_widget_create(NULL, "root");
+  my_widget_t* label = my_label_create(NULL, "AB");
+  my_lcd_t* lcd = my_lcd_mem_create(NULL, 160, 80, MY_PIXEL_FORMAT_BGRA8888);
+  my_vgcanvas_t* canvas = my_vgcanvas_soft_create(NULL, lcd);
+
+  ASSERT_NOT_NULL(canvas);
+  ASSERT_EQ(my_widget_set_rect(root, &(my_rect_t){0, 0, 160, 80}), MY_RET_OK);
+  ASSERT_EQ(my_widget_set_rect(label, &(my_rect_t){0, 0, 120, 40}), MY_RET_OK);
+  ASSERT_EQ(my_widget_add_child(root, label), MY_RET_OK);
+  my_widget_unref(label); /* root holds it */
+  ASSERT_EQ(my_widget_set_font_resolver(root, probe_font_resolver, &probe),
+            MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_begin_frame(canvas, NULL), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_set_font(canvas, (my_font_t*)&font, 16), MY_RET_OK);
+  my_widget_paint(root, canvas);
+  ASSERT_EQ(my_vgcanvas_end_frame(canvas), MY_RET_OK);
+  ASSERT_EQ(probe.count, 2u);
+  ASSERT_TRUE(font.glyph_calls > 0u);
+  my_widget_unref(root);
+  my_vgcanvas_destroy(canvas);
+  my_lcd_destroy(lcd);
+}
+
 TEST(text_area_geometry_cache_reuses_glyph_advances)
 {
   text_area_variable_font_t font = {{&text_area_variable_font_vtable}, 0, 0};
@@ -10147,6 +10266,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(text_area_visual_lines_cache_byte_ranges);
     RUN_TEST(text_area_visual_line_index_cache_tracks_folds_and_edits);
     RUN_TEST(text_area_visual_line_index_cache_oom_falls_back);
+    RUN_TEST(widget_font_resolver_sets_the_canvas_font_before_paint);
+    RUN_TEST(widget_font_resolver_null_keeps_the_inherited_font);
     RUN_TEST(text_area_geometry_cache_reuses_glyph_advances);
     RUN_TEST(text_area_geometry_saturates_huge_glyph_advances);
     RUN_TEST(edit_insert_oom_is_transactional);

@@ -3364,7 +3364,7 @@ LTR JUSTIFY 行逐词绘制，`ta_draw_syntax_span` 又在 token 边界把词截
 5. `my_css_font_registry_t` 按（family 列表、weight、italic）共享字体。
 6. `my_css_font_registry_get_for_widget` 从控件的主题 cascade 取字体。
 
-仍需宿主完成：在主题加载、状态变化时调用第 6 步并把字体设到控件。按码点在多个 face 之间的 `unicode-range` 回退已于同日由字体链完成（见下一节）。
+仍需宿主完成：在主题加载、状态变化时调用第 6 步并把字体设到控件。按码点在多个 face 之间的 `unicode-range` 回退已于同日由字体链完成（见下一节）。（2026-11-29：「把字体设到控件」已由 `my_widget_set_font_resolver` 交付，见文末同日一节。）
 
 ## 本轮补充：字体链按 `unicode-range` 路由（2026-11-28）
 
@@ -3440,3 +3440,22 @@ CSS 常见写法是把一个字体按文字拆成多个文件，每条 `@font-fa
 不在本轮实现的原因：分帧重排期间，visual line 总数、滚动范围、行号栏、光标与选区的 visual 映射、分页和 `my_text_area_visual_line_count` 都要在「部分段落仍是旧宽度」的状态下给出确定的结果。这需要先定义中间状态的语义（例如未重排段落按旧行数估算、滚动条在补完前是否跳动、光标所在段落是否优先），属于设计决定，不是一个有界的实现切片。在没有产品场景（超长文档实时拖动改宽度）驱动前，不改变当前「一次重排完」的确定行为。
 
 该项保留在表中，需要时先出设计。
+
+## 本轮补充：控件绘制时按主题取字体（2026-11-29）
+
+`@font-face` 链路的最后一步此前留给宿主：拿到字体后要逐个控件调用各自的 `set_font`，而 label、button、menu、chart 等控件根本没有 `set_font`，绘制时只调用 `my_vgcanvas_set_font(vg, NULL, size)`，沿用画布上已有的字体。
+
+新增 `my_widget_set_font_resolver(widget, resolver, user)`（`engine/src/myui/myui/my_widget.{h,c}`）：在某个控件（通常是根）上装一个解析函数 `my_font_t* resolver(user, widget, state)`。`my_widget_paint` 在每个控件的 `on_paint` 之前，从该控件向上找最近的解析函数；返回字体时把它设为画布字体（字号取该控件的 `font_size` 样式，默认 16），返回 NULL 时保留画布已有字体。画布状态在每个控件前后保存与恢复，所以字体不会泄漏到兄弟控件。`my_css_font_registry_get_for_widget` 的签名与解析函数一致（user 为注册表），因此一行即可把主题的 `font-family` 接到整棵控件树：
+
+```c
+my_widget_set_font_resolver(root,
+    (my_widget_font_resolver_fn_t)my_css_font_registry_get_for_widget, registry);
+```
+
+`my_widget` 不依赖 CSS 或字体链实现，解析函数由宿主提供。text area、edit 这类自己保存字体的控件仍以自己的字体为准。
+
+**TDD**：`test_myui_window_manager` 新增 2 例（263 例），实现前编译失败（RED）：没有解析函数时 label 不经测试字体绘制；根上装了解析函数后，根与 label 各被询问一次，label 用返回的字体绘制；清除后不再询问；label 上的解析函数遮蔽根上的（根不会被问到 label）；返回 NULL 时 label 沿用宿主事先设在画布上的字体。
+
+**变异**（5 项，全部判红）：从不应用、只看自身不向上找、设置时传 NULL 字体、找到后不停止继续向上、清除时不清空（悬空的 probe 指针导致进程崩溃）。
+
+**验证**：`test_myui_window_manager` 263/263，ASan+UBSan 263/263；LeakSanitizer 报告的 22092 字节与改动前完全相同（来自驱动模块），新用例首版漏释放 label 的创建引用已修正。`build-myui-tests` 全量 ctest 484/484；`build-current-vk` 构建通过。

@@ -577,6 +577,35 @@ my_widget_t* my_widget_hit_test(my_widget_t* widget, int32_t x, int32_t y) {
 
 #define MY_WIDGET_PAINT_INLINE_CHILDREN 32
 
+/* The nearest font resolver on the widget or an ancestor sets the canvas
+ * font for this widget (size unchanged); NULL keeps the inherited font. */
+static void widget_apply_font_resolver(my_widget_t* widget, my_vgcanvas_t* vg) {
+  my_widget_t* w;
+  for (w = widget; w != NULL; w = w->parent) {
+    if (w->font_resolver != NULL) {
+      my_font_t* font = w->font_resolver(
+          w->font_resolver_user, widget,
+          my_widget_current_state(widget, my_widget_pressed(widget)));
+      if (font != NULL) {
+        int32_t size = my_widget_style_get_int(widget, MY_STATE_NORMAL,
+                                               MY_STYLE_FONT_SIZE, 16);
+        (void)my_vgcanvas_set_font(vg, font, size > 0 ? size : 16);
+      }
+      return;
+    }
+  }
+}
+
+my_ret_t my_widget_set_font_resolver(my_widget_t* widget,
+                                     my_widget_font_resolver_fn_t resolver,
+                                     void* user) {
+  if (widget == NULL) return MY_RET_INVALID_PARAMS;
+  widget->font_resolver = resolver;
+  widget->font_resolver_user = resolver != NULL ? user : NULL;
+  my_widget_invalidate(widget, NULL);
+  return MY_RET_OK;
+}
+
 void my_widget_paint(my_widget_t* widget, my_vgcanvas_t* vg) {
   size_t i, n;
   my_widget_t* inline_children[MY_WIDGET_PAINT_INLINE_CHILDREN];
@@ -608,6 +637,7 @@ void my_widget_paint(my_widget_t* widget, my_vgcanvas_t* vg) {
   my_vgcanvas_translate(vg, (float)widget->rect.x, (float)widget->rect.y);
   my_vgcanvas_clip_rect(vg, &(my_rectf_t){0, 0, (float)widget->rect.w,
                                          (float)widget->rect.h});
+  widget_apply_font_resolver(widget, vg);
   if (widget->vtable != NULL && widget->vtable->on_paint != NULL) {
     widget->vtable->on_paint(widget, vg);
   } else if (widget->vtable == NULL) {
