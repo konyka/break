@@ -3,6 +3,7 @@
 #endif
 #include "test_framework.h"
 
+#include <core/platform_thread.h>
 #include <platform/keyring_lock.h>
 
 #include <fcntl.h>
@@ -27,7 +28,6 @@ static void test_sleep_ms(unsigned milliseconds) {
     Sleep((DWORD)milliseconds);
 }
 #else
-#include <pthread.h>
 #include <stdatomic.h>
 #include <time.h>
 #include <unistd.h>
@@ -55,11 +55,7 @@ typedef struct KeyringLockThreadArgs {
     int result;
 } KeyringLockThreadArgs;
 
-#if defined(_WIN32)
-static unsigned __stdcall keyring_lock_thread_main(void *user) {
-#else
-static void *keyring_lock_thread_main(void *user) {
-#endif
+static PLATFORM_THREAD_RET keyring_lock_thread_main(PLATFORM_THREAD_ARG user) {
     KeyringLockThreadArgs *args = (KeyringLockThreadArgs *)user;
     BreakKeyringLock lock;
     int fd;
@@ -73,11 +69,7 @@ static void *keyring_lock_thread_main(void *user) {
         if (args->result) args->result = break_keyring_lock_release(&lock) ? 1 : 0;
     }
     if (fd >= 0) TEST_CLOSE(fd);
-#if defined(_WIN32)
-    return 0u;
-#else
-    return NULL;
-#endif
+    return PLATFORM_THREAD_RETURN;
 }
 
 TEST(keyring_lock_rejects_invalid_calls) {
@@ -101,23 +93,13 @@ TEST(keyring_lock_is_exclusive_until_release) {
     memset(&args, 0, sizeof(args));
     args.path = path;
     ASSERT_TRUE(break_keyring_lock_acquire(&first, fd));
-#if defined(_WIN32)
-    HANDLE thread = CreateThread(NULL, 0, keyring_lock_thread_main, &args, 0, NULL);
-    ASSERT_NOT_NULL(thread);
-#else
-    pthread_t thread;
-    ASSERT_EQ(pthread_create(&thread, NULL, keyring_lock_thread_main, &args), 0);
-#endif
+    PlatformThread thread;
+    ASSERT_TRUE(platform_thread_create(&thread, keyring_lock_thread_main, &args));
     while (!test_atomic_load(&args.started)) test_sleep_ms(1u);
     test_sleep_ms(20u);
     ASSERT_EQ(test_atomic_load(&args.acquired), 0);
     ASSERT_TRUE(break_keyring_lock_release(&first));
-#if defined(_WIN32)
-    ASSERT_EQ(WaitForSingleObject(thread, INFINITE), WAIT_OBJECT_0);
-    ASSERT_EQ(CloseHandle(thread), TRUE);
-#else
-    ASSERT_EQ(pthread_join(thread, NULL), 0);
-#endif
+    platform_thread_join(thread);
     ASSERT_EQ(args.result, 1);
     ASSERT_EQ(test_atomic_load(&args.acquired), 1);
     ASSERT_EQ(TEST_CLOSE(fd), 0);

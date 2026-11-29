@@ -15270,3 +15270,12 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **验证**：`build-aoi-net` 中新测试、`_world_reliable`、`_world_prediction`、`_world`、`_prediction`、`test_repo_naming_contract`、`test_core_app_naming_contract` 7/7；`build-aoi-asan` 中前五项 5/5。TSan 下真实 core_app 进程场景受既有 Lua longjmp 限制，未计为通过。提交后的 `build-aoi-net` 全量结果见 `.superpowers/sdd/2026-11-29-core-app-world-reliable-prediction/task-1-report.md`。
 
 本提交自身的远端工作流结果不在此预写。
+
+## 修复：`test_keyring_lock` 在 Windows CI 编译失败（2026-11-29）
+
+- **现象**：从 `b37051a9` 起，远端 CI 的 4 个 Windows headless 任务（MinGW GCC、MSVC、Clang、Clang ASan）和 windows-d3d12 工作流的 D3D12 任务，都在同一处编译失败：`engine/tests/test_keyring_lock.c:105`。macOS、Linux 及其它任务通过。
+- **原因**：测试的线程入口写成 `unsigned __stdcall fn(void *)`，传给 `CreateThread`；后者要求 `DWORD WINAPI fn(LPVOID)`（`LPTHREAD_START_ROUTINE`）。在 Windows 上 `unsigned int` 与 `DWORD`（`unsigned long`）是不同类型，GCC 报 `-Wincompatible-pointer-types`，Clang 报 `-Wincompatible-function-pointer-types`，MSVC 报 C4057，均因警告即错误而失败。本机没有 Windows 头文件，这条路径此前从未编译过。
+- **修复**：改用仓库现有的 `core/platform_thread.h`：入口写成 `PLATFORM_THREAD_RET fn(PLATFORM_THREAD_ARG)`，用 `platform_thread_create` 与 `platform_thread_join` 创建和回收线程，删除测试里自己写的 Win32/POSIX 分支。生产代码 `keyring_lock.c` 未改。
+- **验证**：Linux `build-aoi-net` 与 `build-aoi-tsan` 中 `test_keyring_lock` 2/2。Windows 编译结果以本提交的远端 CI 为准，本机无法编译 Win32 分支。
+
+本提交自身的远端工作流结果不在此预写。

@@ -374,7 +374,7 @@ ctest --test-dir build-enroll-win --output-on-failure `
   -R '^(test_keyring_lock|test_keyring_lock_windows_contract|test_break_enroll|test_break_session|test_break_keygen)$'
 ```
 
-`test_keyring_lock` 在 Windows 使用 `CreateThread` 与 CRT I/O，预期 2/2：第二线程在首个锁释放前不得 acquire，释放后成功。`test_keyring_lock_windows_contract` 只是源码级 API/范围合同，不是运行证据。MinGW 交叉配置可在具备 GCC 与 SDK 的主机改用 `engine/toolchain-mingw.cmake`，但本次没有执行该路径。
+`test_keyring_lock` 在 Windows 使用 `CreateThread` 与 CRT I/O，预期 2/2：第二线程在首个锁释放前不得 acquire，释放后成功。（2026-11-29 补充：远端 Windows CI 编译该测试失败，线程入口原为 `unsigned __stdcall`，与 `CreateThread` 要求的 `DWORD WINAPI` 不符，MinGW、Clang、MSVC 在 -Werror 或 /WX 下都报错；现改用 `core/platform_thread.h` 的 `PLATFORM_THREAD_RET` 与 `platform_thread_create`。）`test_keyring_lock_windows_contract` 只是源码级 API/范围合同，不是运行证据。MinGW 交叉配置可在具备 GCC 与 SDK 的主机改用 `engine/toolchain-mingw.cmake`，但本次没有执行该路径。
 
 **需要在 Windows 主机继续执行的 ENROLL 场景。** 当前 `test_core_app_net_transport` 及其 TLS client 是 POSIX-only，以下验收序列不能直接写成现有 Windows CTest 命令。需要在该主机以同一生产 `core_app_net_transport.c` 和 testing-only seam 运行等价格式，不能用 Linux 结果替代：
 
