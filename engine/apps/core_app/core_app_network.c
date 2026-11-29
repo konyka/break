@@ -358,6 +358,18 @@ bool core_app_prediction_step(void *user, const void *state, const void *input,
     return true;
 }
 
+bool core_app_prediction_slot_in_interest(u32 viewer_slot, i32 viewer_position,
+                                          bool viewer_occupied, u32 other_slot,
+                                          i32 other_position, bool other_occupied,
+                                          u32 radius) {
+    i64 difference;
+    if (other_slot == viewer_slot) return true;
+    if (!viewer_occupied || !other_occupied) return false;
+    difference = (i64)other_position - (i64)viewer_position;
+    if (difference < 0) difference = -difference;
+    return difference <= (i64)radius;
+}
+
 void core_app_snapshot_outbox_init(CoreAppSnapshotOutbox *outbox) {
     if (!outbox) return;
     memset(outbox, 0, sizeof(*outbox));

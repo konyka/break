@@ -31,6 +31,8 @@ typedef struct CoreAppNetTransport CoreAppNetTransport;
 #define CORE_APP_NET_KEYRING_RELOAD_TICKS 60u
 /* Enrollment accepts per source IP in a one-minute sliding window. */
 #define CORE_APP_NET_ENROLL_DEFAULT_PER_IP_PER_MINUTE 60u
+/* Largest --prediction-interest-radius. */
+#define CORE_APP_NET_PREDICTION_INTEREST_RADIUS_MAX 1000000u
 
 typedef struct CoreAppNetTransportConfig {
     const char *bind;      /* "HOST:PORT"; PORT 0 picks an ephemeral port */
@@ -68,10 +70,20 @@ typedef struct CoreAppNetTransportConfig {
      * batches and receives prediction snapshots (core_app_network.h
      * "Prediction channel"). The body is not a level entity. */
     bool prediction;
+    /* 0 (default) publishes every prediction slot to every connection.
+     * 1..CORE_APP_NET_PREDICTION_INTEREST_RADIUS_MAX culls each connection's
+     * World view on the Runtime publication path to the fixed objects, its
+     * own slot and the other occupied slots whose position is within this
+     * distance of its own (core_app_prediction_slot_in_interest), read from
+     * the published snapshot. Requires world_replication and prediction and
+     * is refused with world_use_legacy_publish; the reliable path
+     * (world_reliable_publish) publishes unfiltered. */
+    u32 prediction_interest_radius;
 } CoreAppNetTransportConfig;
 
 /* Validates the configuration shape (every field present, exactly one of
- * psk_env and keyring_file, bind parses). Reads no secret and opens no
+ * psk_env and keyring_file, bind parses, prediction_interest_radius within
+ * range and with its prerequisites). Reads no secret and opens no
  * socket; start does both. */
 CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConfig *config);
 /* Destroys and frees the transport. When the destroy fails (the reactor did

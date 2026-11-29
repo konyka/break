@@ -706,6 +706,44 @@ TEST(prediction_step_clamps_a_hostile_stored_velocity) {
     ASSERT_EQ(get_le32(out), -CORE_APP_PREDICTION_MAX_SPEED);
 }
 
+TEST(prediction_slot_in_interest_includes_the_radius_boundary) {
+    ASSERT_TRUE(core_app_prediction_slot_in_interest(0u, 0, true, 1u, 10, true, 10u));
+    ASSERT_TRUE(core_app_prediction_slot_in_interest(0u, 0, true, 1u, -10, true, 10u));
+    ASSERT_TRUE(core_app_prediction_slot_in_interest(2u, 100, true, 5u, 93, true, 7u));
+    ASSERT_FALSE(core_app_prediction_slot_in_interest(0u, 0, true, 1u, 11, true, 10u));
+    ASSERT_FALSE(core_app_prediction_slot_in_interest(0u, 0, true, 1u, -11, true, 10u));
+    ASSERT_FALSE(core_app_prediction_slot_in_interest(2u, 100, true, 5u, 92, true, 7u));
+    ASSERT_TRUE(core_app_prediction_slot_in_interest(3u, 7, true, 4u, 7, true, 1u));
+}
+
+TEST(prediction_slot_in_interest_always_keeps_the_viewer_slot) {
+    ASSERT_TRUE(core_app_prediction_slot_in_interest(4u, 0, false, 4u, 0, false, 1u));
+    ASSERT_TRUE(core_app_prediction_slot_in_interest(4u, 0, true, 4u, 0, true, 1u));
+    ASSERT_TRUE(core_app_prediction_slot_in_interest(4u, INT32_MIN, false, 4u, INT32_MAX, true,
+                                                     1u));
+}
+
+TEST(prediction_slot_in_interest_drops_unoccupied_slots) {
+    ASSERT_FALSE(core_app_prediction_slot_in_interest(0u, 0, true, 1u, 0, false, 10u));
+    ASSERT_FALSE(core_app_prediction_slot_in_interest(0u, 0, false, 1u, 0, true, 10u));
+    ASSERT_FALSE(core_app_prediction_slot_in_interest(0u, 0, false, 1u, 0, false, 10u));
+}
+
+TEST(prediction_slot_in_interest_compares_i32_extremes_without_overflow) {
+    ASSERT_FALSE(core_app_prediction_slot_in_interest(0u, INT32_MIN, true, 1u, INT32_MAX, true,
+                                                      1000000u));
+    ASSERT_TRUE(core_app_prediction_slot_in_interest(0u, INT32_MAX, true, 1u, INT32_MIN, true,
+                                                     UINT32_MAX));
+    ASSERT_FALSE(core_app_prediction_slot_in_interest(0u, INT32_MAX, true, 1u, INT32_MIN, true,
+                                                      UINT32_MAX - 1u));
+    ASSERT_TRUE(core_app_prediction_slot_in_interest(0u, INT32_MAX, true, 1u, INT32_MAX - 3, true,
+                                                     3u));
+    ASSERT_TRUE(core_app_prediction_slot_in_interest(0u, INT32_MIN, true, 1u, INT32_MIN + 3, true,
+                                                     3u));
+    ASSERT_FALSE(core_app_prediction_slot_in_interest(0u, INT32_MIN, true, 1u, INT32_MIN + 4, true,
+                                                      3u));
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(snapshot_build_rejects_entity_count_over_capacity);
     RUN_TEST(snapshot_roundtrip_preserves_fields);
@@ -736,4 +774,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(prediction_step_refuses_out_of_range_input_without_writing);
     RUN_TEST(prediction_step_clamps_velocity_and_wraps_position);
     RUN_TEST(prediction_step_clamps_a_hostile_stored_velocity);
+    RUN_TEST(prediction_slot_in_interest_includes_the_radius_boundary);
+    RUN_TEST(prediction_slot_in_interest_always_keeps_the_viewer_slot);
+    RUN_TEST(prediction_slot_in_interest_drops_unoccupied_slots);
+    RUN_TEST(prediction_slot_in_interest_compares_i32_extremes_without_overflow);
 TEST_MAIN_END()

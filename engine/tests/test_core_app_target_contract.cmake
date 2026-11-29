@@ -253,6 +253,46 @@ if(NETWORK_ENABLED AND NETWORK_TRANSPORT)
     if(NOT help_out MATCHES "--prediction")
         record_error("help does not list --prediction: ${help_out}")
     endif()
+    if(NOT help_out MATCHES "--prediction-interest-radius N")
+        record_error("help does not list --prediction-interest-radius N: ${help_out}")
+    endif()
+    set(interest_network --network --bind 127.0.0.1:0 --tls-cert c.pem --tls-key k.pem
+        --psk-env CORE_APP_CONTRACT_PSK --port-file port.txt)
+    expect_exit(interest_radius_without_network 2 --prediction-interest-radius 5)
+    expect_last_error(interest_radius_without_network "network options require --network")
+    expect_exit(interest_radius_without_options 2 ${interest_network}
+        --prediction-interest-radius 5)
+    expect_last_error(interest_radius_without_options
+        "--prediction-interest-radius requires --world-replication and --prediction")
+    expect_exit(interest_radius_without_prediction 2 ${interest_network} --world-replication
+        --prediction-interest-radius 5)
+    expect_last_error(interest_radius_without_prediction
+        "--prediction-interest-radius requires --world-replication and --prediction")
+    expect_exit(interest_radius_without_world_replication 2 ${interest_network} --prediction
+        --prediction-interest-radius 5)
+    expect_last_error(interest_radius_without_world_replication
+        "--prediction-interest-radius requires --world-replication and --prediction")
+    expect_exit(interest_radius_with_world_reliable 2 ${interest_network} --world-replication
+        --prediction --world-reliable --prediction-interest-radius 5)
+    expect_last_error(interest_radius_with_world_reliable
+        "--prediction-interest-radius conflicts with --world-reliable")
+    foreach(bad_radius IN ITEMS 0 1000001 4294967296 -1 +1 " 1" 1x nope)
+        string(MAKE_C_IDENTIFIER "${bad_radius}" bad_radius_name)
+        expect_exit(interest_radius_bad_${bad_radius_name} 2 ${interest_network}
+            --world-replication --prediction --prediction-interest-radius "${bad_radius}")
+        expect_last_error(interest_radius_bad_${bad_radius_name}
+            "--prediction-interest-radius requires 1..1000000")
+    endforeach()
+    expect_exit(interest_radius_empty 2 ${interest_network} --world-replication --prediction
+        --prediction-interest-radius=)
+    expect_last_error(interest_radius_empty "--prediction-interest-radius requires 1..1000000")
+    expect_exit(interest_radius_missing 2 ${interest_network} --world-replication --prediction
+        --prediction-interest-radius)
+    expect_last_error(interest_radius_missing "--prediction-interest-radius requires 1..1000000")
+    expect_runtime_failed(interest_radius_min_reaches_runtime ${interest_network}
+        --world-replication --prediction --prediction-interest-radius 1)
+    expect_runtime_failed(interest_radius_max_reaches_runtime ${interest_network}
+        --world-replication --prediction --prediction-interest-radius=1000000)
     expect_runtime_failed(world_replication_reaches_runtime
         --network --world-replication --bind 127.0.0.1:0 --tls-cert c.pem
         --tls-key k.pem --psk-env CORE_APP_CONTRACT_PSK --port-file port.txt)

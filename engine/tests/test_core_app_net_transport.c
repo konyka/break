@@ -653,6 +653,11 @@ typedef struct WorldAttempt {
      * packet carries; bit (component - 7) of prediction_seen marks each. */
     u32 prediction_seen[CORE_APP_NET_MAX_CONNECTIONS];
     u32 prediction_values[CORE_APP_NET_MAX_CONNECTIONS][3];
+    /* ENTITY_CREATE records of any entity, and bit `slot` for each slot
+     * entity the packet creates or destroys. */
+    u32 entities_created;
+    u32 slots_created;
+    u32 slots_destroyed;
 } WorldAttempt;
 
 static void world_attempt_read_prediction(WorldAttempt *out, const BreakWorldDeltaWire *decoded) {
@@ -660,6 +665,18 @@ static void world_attempt_read_prediction(WorldAttempt *out, const BreakWorldDel
         const BreakWorldDeltaRecord *record = &decoded->records[i];
         u32 slot;
         u32 field;
+        if (record->kind == BREAK_DELTA_ENTITY_CREATE || record->kind == BREAK_DELTA_ENTITY_DESTROY) {
+            const bool slot_entity = record->entity.index >= 3u &&
+                                     record->entity.index < 3u + CORE_APP_NET_MAX_CONNECTIONS;
+            const u32 bit = slot_entity ? 1u << (record->entity.index - 3u) : 0u;
+            if (record->kind == BREAK_DELTA_ENTITY_CREATE) {
+                out->entities_created++;
+                out->slots_created |= bit;
+            } else {
+                out->slots_destroyed |= bit;
+            }
+            continue;
+        }
         if ((record->kind != BREAK_DELTA_COMPONENT_ADD &&
              record->kind != BREAK_DELTA_COMPONENT_UPDATE) ||
             record->component < 7u || record->component > 9u || record->size != sizeof(u32) ||
@@ -680,10 +697,12 @@ static bool world_fixture_start_with(AspectTransportFixture *fixture, const char
     const bool legacy = fixture->config.world_use_legacy_publish;
     const bool reliable = fixture->config.world_reliable_publish;
     const bool prediction = fixture->config.prediction;
+    const u32 interest_radius = fixture->config.prediction_interest_radius;
     memset(fixture, 0, sizeof(*fixture));
     fixture->config.world_use_legacy_publish = legacy;
     fixture->config.world_reliable_publish = reliable;
     fixture->config.prediction = prediction;
+    fixture->config.prediction_interest_radius = interest_radius;
     snprintf(fixture->cert, sizeof(fixture->cert), "%s/snow_test_cert.pem", fixtures);
     snprintf(fixture->key, sizeof(fixture->key), "%s/snow_test_key.pem", fixtures);
     test_tmp(fixture->port_file, sizeof(fixture->port_file), name);
@@ -3465,6 +3484,342 @@ TEST(world_prediction_rejected_pending_open_publishes_a_cleared_slot) {
     ASSERT_TRUE(destroyed);
 }
 
+/* Moves the body of `key` from rest at `from` to rest at `to` through the
+ * prediction apply seam: every acceleration a is followed by -a. */
+static bool world_interest_move(CoreAppNetTransport *transport, BreakConnectionKey key, i32 from,
+                                i32 to) {
+    i32 at = from;
+    while (at != to) {
+        i32 step = to - at;
+        if (step > CORE_APP_PREDICTION_MAX_ACCEL) step = CORE_APP_PREDICTION_MAX_ACCEL;
+        if (step < -CORE_APP_PREDICTION_MAX_ACCEL) step = -CORE_APP_PREDICTION_MAX_ACCEL;
+        if (!core_app_net_transport_prediction_apply_for_test(transport, key, step) ||
+            !core_app_net_transport_prediction_apply_for_test(transport, key, -step)) {
+            return false;
+        }
+        at += step;
+    }
+    return true;
+}
+
+static bool world_interest_expect_keep(void *user, const BreakWorldSnapshot *snapshot,
+                                       Entity entity) {
+    const u32 slots = *(const u32 *)user;
+    (void)snapshot;
+    if (entity.index < 3u || entity.index >= 3u + CORE_APP_NET_MAX_CONNECTIONS) return true;
+    return ((slots >> (entity.index - 3u)) & 1u) != 0u;
+}
+
+/* Id of `snapshot` reduced to the fixed objects and the slot entities in the
+ * `slots` mask; 0 when the view cannot be built. */
+static u64 world_interest_expected_id(const BreakWorldSnapshot *snapshot, u32 slots) {
+    BreakWorldSnapshot *view = break_world_snapshot_filter(snapshot, world_interest_expect_keep,
+                                                           &slots);
+    u64 id = view ? break_world_snapshot_id(view) : 0u;
+    break_world_snapshot_release(view);
+    return id;
+}
+
+/* Collects the last complete World attempt queued for each of `keys`; every
+ * other outbound message is dropped. complete[i] tells whether keys[i] got one. */
+static void world_interest_collect(AspectTransportFixture *fixture, const BreakConnectionKey *keys,
+                                   usize count, WorldAttempt *out, bool *complete) {
+    CoreAppNetWorldTestView view;
+    BreakReplicationReassembler *reassemblers[CORE_APP_NET_MAX_CONNECTIONS] = {NULL};
+    u64 current[CORE_APP_NET_MAX_CONNECTIONS] = {0u};
+    u64 stream_epoch;
+    for (usize i = 0u; i < count; ++i) complete[i] = false;
+    if (count > CORE_APP_NET_MAX_CONNECTIONS ||
+        !core_app_net_transport_world_for_test(fixture->transport, &view) || !view.created) {
+        return;
+    }
+    stream_epoch = break_world_session_stream_epoch(1u, break_schema_hash(view.schemas),
+                                                    view.level_generation);
+    for (;;) {
+        BreakConnectionKey outbound_key = 0u;
+        BreakNetOwnedMessage outbound;
+        BreakReplicationFragment fragment;
+        u8 *payload = NULL;
+        usize payload_size = 0u;
+        usize k = count;
+        if (break_net_reactor_poll_outbound_for_test(fixture->reactor, &outbound_key,
+                                                     &outbound) != BREAK_NET_EVENT_OK) {
+            break;
+        }
+        for (usize i = 0u; i < count; ++i) {
+            if (keys[i] == outbound_key) k = i;
+        }
+        if (k == count || outbound.message_id != BREAK_NET_MESSAGE_ID_WORLD_DELTA ||
+            break_replication_wire_decode(outbound.data, outbound.size, &fragment) !=
+                BREAK_REPLICATION_FRAGMENT_OK) {
+            break_net_message_release(&outbound);
+            continue;
+        }
+        if (!reassemblers[k] || fragment.delta_id != current[k]) {
+            break_replication_reassembler_destroy(reassemblers[k]);
+            reassemblers[k] = break_replication_reassembler_create(stream_epoch);
+            current[k] = fragment.delta_id;
+        }
+        if (reassemblers[k] &&
+            break_replication_reassembler_push(reassemblers[k], &fragment, &payload,
+                                               &payload_size) ==
+                BREAK_REPLICATION_REASSEMBLY_COMPLETE) {
+            BreakWorldDeltaWire decoded;
+            if (break_world_delta_wire_decode(payload, payload_size, &decoded) ==
+                BREAK_WORLD_DELTA_WIRE_OK) {
+                memset(&out[k], 0, sizeof(out[k]));
+                out[k].delta_id = fragment.delta_id;
+                out[k].kind = decoded.kind;
+                out[k].base_snapshot_id = decoded.base_snapshot_id;
+                out[k].target_snapshot_id = decoded.target_snapshot_id;
+                out[k].target_tick = decoded.target_tick;
+                world_attempt_read_prediction(&out[k], &decoded);
+                complete[k] = true;
+                break_world_delta_wire_clear(&decoded);
+            }
+            break_replication_reassembly_free(payload);
+        }
+        break_net_message_release(&outbound);
+    }
+    for (usize i = 0u; i < count; ++i) break_replication_reassembler_destroy(reassemblers[i]);
+}
+
+/* Starts a combined World + prediction transport with `radius`, opens three
+ * connections, authenticates them, moves their bodies to positions[0..2]
+ * and clears the outbound queue. The next tick publishes a full to each. */
+static bool world_interest_three_bodies(AspectTransportFixture *fixture, const char *name,
+                                        bool reliable, u32 radius,
+                                        const BreakConnectionKey keys[3], const i32 positions[3],
+                                        int slots[3]) {
+    memset(fixture, 0, sizeof(*fixture));
+    fixture->config.prediction = true;
+    fixture->config.world_reliable_publish = reliable;
+    fixture->config.prediction_interest_radius = radius;
+    if (!world_fixture_start_with(fixture, name, true, false)) return false;
+    for (u32 i = 0u; i < 3u; ++i) {
+        if (!break_net_reactor_enqueue_opened_for_test(fixture->reactor, keys[i])) return false;
+    }
+    world_fixture_tick(fixture);
+    for (u32 i = 0u; i < 3u; ++i) {
+        slots[i] = core_app_net_transport_world_slot_for_test(fixture->transport, keys[i]);
+        if (slots[i] < 0 ||
+            !core_app_net_transport_authenticate_for_test(fixture->transport, keys[i]) ||
+            !core_app_net_transport_prediction_open_for_test(fixture->transport, keys[i])) {
+            return false;
+        }
+    }
+    world_fixture_tick(fixture);
+    for (u32 i = 0u; i < 3u; ++i) {
+        CoreAppNetConnectionTestView connection;
+        if (!core_app_net_transport_connection_for_test(fixture->transport, (u32)slots[i],
+                                                        &connection) ||
+            !connection.authenticated ||
+            !world_interest_move(fixture->transport, keys[i], 0, positions[i])) {
+            return false;
+        }
+    }
+    world_clear_outbound(fixture);
+    return true;
+}
+
+/* With radius 10 and bodies at 0, 5 and 100, each connection's full holds
+ * the 2 fixed objects, its own slot and the occupied slots within 10 of it. */
+TEST(world_prediction_interest_full_keeps_fixed_objects_own_and_near_slots) {
+    AspectTransportFixture fixture;
+    WorldAttempt fulls[3];
+    bool complete[3] = {false, false, false};
+    const BreakConnectionKey keys[3] = {0x7a01u, 0x7a02u, 0x7a03u};
+    const i32 positions[3] = {0, 5, 100};
+    int slots[3] = {-1, -1, -1};
+    u32 bits[3] = {0u, 0u, 0u};
+    bool ready, destroyed;
+    memset(fulls, 0, sizeof(fulls));
+
+    ready = world_interest_three_bodies(&fixture, "core_app_world_interest_full.port", false,
+                                        10u, keys, positions, slots);
+    if (ready) {
+        world_fixture_tick(&fixture);
+        world_interest_collect(&fixture, keys, 3u, fulls, complete);
+        for (u32 i = 0u; i < 3u; ++i) bits[i] = 1u << (u32)slots[i];
+    }
+    destroyed = transport_fixture_destroy(&fixture);
+    aspect_fixture_dispose(&fixture);
+
+    ASSERT_TRUE(ready);
+    for (u32 i = 0u; i < 3u; ++i) {
+        ASSERT_TRUE(complete[i]);
+        ASSERT_EQ(fulls[i].kind, BREAK_WORLD_DELTA_WIRE_FULL);
+    }
+    ASSERT_EQ(fulls[0].entities_created, 4u);
+    ASSERT_EQ(fulls[0].slots_created, bits[0] | bits[1]);
+    ASSERT_EQ(fulls[1].entities_created, 4u);
+    ASSERT_EQ(fulls[1].slots_created, bits[0] | bits[1]);
+    ASSERT_EQ(fulls[2].entities_created, 3u);
+    ASSERT_EQ(fulls[2].slots_created, bits[2]);
+    ASSERT_EQ((i32)fulls[0].prediction_values[slots[1]][0], 5);
+    ASSERT_EQ(fulls[0].prediction_values[slots[1]][2], 1u);
+    ASSERT_TRUE(destroyed);
+}
+
+/* Without a radius (the default 0) every connection still receives all 2 + 8
+ * entities, however far apart the bodies are. */
+TEST(world_prediction_interest_unset_publishes_every_slot) {
+    AspectTransportFixture fixture;
+    WorldAttempt fulls[3];
+    bool complete[3] = {false, false, false};
+    const BreakConnectionKey keys[3] = {0x7b01u, 0x7b02u, 0x7b03u};
+    const i32 positions[3] = {0, 5, 100};
+    int slots[3] = {-1, -1, -1};
+    bool ready, destroyed;
+    memset(fulls, 0, sizeof(fulls));
+
+    ready = world_interest_three_bodies(&fixture, "core_app_world_interest_unset.port", false, 0u,
+                                        keys, positions, slots);
+    if (ready) {
+        world_fixture_tick(&fixture);
+        world_interest_collect(&fixture, keys, 3u, fulls, complete);
+    }
+    destroyed = transport_fixture_destroy(&fixture);
+    aspect_fixture_dispose(&fixture);
+
+    ASSERT_TRUE(ready);
+    for (u32 i = 0u; i < 3u; ++i) {
+        ASSERT_TRUE(complete[i]);
+        ASSERT_EQ(fulls[i].kind, BREAK_WORLD_DELTA_WIRE_FULL);
+        ASSERT_EQ(fulls[i].entities_created, 10u);
+        ASSERT_EQ(fulls[i].slots_created, 0xffu);
+    }
+    ASSERT_TRUE(destroyed);
+}
+
+/* The reliable log path has no per-connection cull: a radius there is
+ * ignored and every connection receives all 2 + 8 entities. */
+TEST(world_prediction_interest_leaves_the_reliable_path_unfiltered) {
+    AspectTransportFixture fixture;
+    WorldAttempt fulls[3];
+    bool complete[3] = {false, false, false};
+    const BreakConnectionKey keys[3] = {0x7c01u, 0x7c02u, 0x7c03u};
+    const i32 positions[3] = {0, 5, 100};
+    int slots[3] = {-1, -1, -1};
+    bool ready, reliable = false, destroyed;
+    memset(fulls, 0, sizeof(fulls));
+
+    ready = world_interest_three_bodies(&fixture, "core_app_world_interest_reliable.port", true,
+                                        10u, keys, positions, slots);
+    if (ready) {
+        CoreAppNetWorldTestView view;
+        reliable = core_app_net_transport_world_for_test(fixture.transport, &view) &&
+                   view.reliable;
+        world_fixture_tick(&fixture);
+        world_interest_collect(&fixture, keys, 3u, fulls, complete);
+    }
+    destroyed = transport_fixture_destroy(&fixture);
+    aspect_fixture_dispose(&fixture);
+
+    ASSERT_TRUE(ready);
+    ASSERT_TRUE(reliable);
+    for (u32 i = 0u; i < 3u; ++i) {
+        ASSERT_TRUE(complete[i]);
+        ASSERT_EQ(fulls[i].kind, BREAK_WORLD_DELTA_WIRE_FULL);
+        ASSERT_EQ(fulls[i].entities_created, 10u);
+    }
+    ASSERT_TRUE(destroyed);
+}
+
+/* The legacy per-slot publish has no cull either; create refuses a radius
+ * together with it. */
+TEST(world_prediction_interest_refuses_the_legacy_publish) {
+    CoreAppNetTransportConfig config;
+    CoreAppNetTransport *legacy_radius, *legacy_only, *radius_only;
+    memset(&config, 0, sizeof(config));
+    config.bind = "127.0.0.1:0";
+    config.tls_cert = "c";
+    config.tls_key = "k";
+    config.psk_env = k_psk_env;
+    config.port_file = "p";
+    config.world_replication = true;
+    config.prediction = true;
+    config.world_use_legacy_publish = true;
+    config.prediction_interest_radius = 10u;
+    legacy_radius = core_app_net_transport_create(&config);
+    config.prediction_interest_radius = 0u;
+    legacy_only = core_app_net_transport_create(&config);
+    config.world_use_legacy_publish = false;
+    config.prediction_interest_radius = 10u;
+    radius_only = core_app_net_transport_create(&config);
+    core_app_net_transport_free(legacy_radius);
+    core_app_net_transport_free(legacy_only);
+    core_app_net_transport_free(radius_only);
+    ASSERT_TRUE(legacy_radius == NULL);
+    ASSERT_NOT_NULL(legacy_only);
+    ASSERT_NOT_NULL(radius_only);
+}
+
+/* The cull reads the viewer's position from the snapshot it filters. Here
+ * the published snapshot has the viewer at 0 and the other body at 5, and
+ * the viewer's live body moves to 100 before the adapter fans the snapshot
+ * out: the view still keeps the other slot. */
+TEST(world_prediction_interest_reads_the_viewer_from_the_snapshot) {
+    AspectTransportFixture fixture;
+    CoreAppNetWorldTestView view;
+    WorldAttempt fulls[3];
+    WorldAttempt delta;
+    bool complete[3] = {false, false, false};
+    const BreakConnectionKey keys[3] = {0x7d01u, 0x7d02u, 0x7d03u};
+    const i32 positions[3] = {0, 5, 100};
+    int slots[3] = {-1, -1, -1};
+    u64 expected_id = 0u;
+    bool ready, acked = false, published = false, collected = false, destroyed;
+    memset(fulls, 0, sizeof(fulls));
+    memset(&delta, 0, sizeof(delta));
+
+    ready = world_interest_three_bodies(&fixture, "core_app_world_interest_snapshot.port", false,
+                                        10u, keys, positions, slots);
+    if (ready) {
+        world_fixture_tick(&fixture);
+        world_interest_collect(&fixture, keys, 3u, fulls, complete);
+        acked = complete[0] &&
+                world_send_control(&fixture, keys[0], BREAK_WORLD_SESSION_CONTROL_ACK, &fulls[0]);
+    }
+    if (acked && core_app_net_transport_world_for_test(fixture.transport, &view)) {
+        BreakRuntimeWorldSession *adapter = core_app_net_transport_world_adapter(fixture.transport);
+        BreakRuntimeWorldPublishCurrentNotice notice;
+        BreakWorldSnapshot *snapshot =
+            break_world_snapshot_build(view.authoritative, view.schemas, fixture.tick + 1u);
+        expected_id = snapshot ? world_interest_expected_id(
+                                     snapshot, (1u << (u32)slots[0]) | (1u << (u32)slots[1]))
+                               : 0u;
+        memset(&notice, 0, sizeof(notice));
+        notice.level_generation = view.level_generation;
+        published = snapshot != NULL &&
+                    break_world_snapshot_publication_publish(
+                        core_app_net_transport_world_publication(fixture.transport), snapshot,
+                        view.level_generation) &&
+                    world_interest_move(fixture.transport, keys[0], 0, 100);
+        if (published) core_app_net_transport_world_prediction_sync_for_test(fixture.transport);
+        published = published &&
+                    break_runtime_world_session_submit_publish_current(adapter, &notice, 0u) ==
+                        BREAK_RUNTIME_OK &&
+                    break_runtime_world_session_drain(adapter, 256u, NULL) == BREAK_RUNTIME_OK;
+        break_world_snapshot_release(snapshot);
+        collected = published && world_collect_attempt(&fixture, keys[0], NULL, 0u, &delta);
+    }
+    destroyed = transport_fixture_destroy(&fixture);
+    aspect_fixture_dispose(&fixture);
+
+    ASSERT_TRUE(ready);
+    ASSERT_TRUE(acked);
+    ASSERT_TRUE(published);
+    ASSERT_TRUE(collected);
+    ASSERT_EQ(delta.kind, BREAK_WORLD_DELTA_WIRE_DELTA);
+    ASSERT_EQ(delta.base_snapshot_id, fulls[0].target_snapshot_id);
+    ASSERT_NEQ(expected_id, 0u);
+    ASSERT_EQ(delta.target_snapshot_id, expected_id);
+    ASSERT_EQ(delta.slots_created, 0u);
+    ASSERT_EQ(delta.slots_destroyed, 0u);
+    ASSERT_TRUE(destroyed);
+}
+
 static void world_fill_queue(AspectTransportFixture *fixture, BreakConnectionKey key) {
     for (usize i = 0u; i < BREAK_NET_OUTBOUND_QUEUE_CAPACITY; ++i) {
         if (break_net_reactor_send(fixture->reactor, key, BREAK_NET_MESSAGE_ID_PING, 1u, "x", 1u) !=
@@ -4737,6 +5092,361 @@ TEST(world_prediction_slot_identity_is_the_device_key_id) {
     ASSERT_TRUE(stopped);
 }
 
+static const u8 k_ring_id_c[8] = {'d', 'e', 'v', 'i', 'c', 'e', '0', 'c'};
+
+static bool ring_client_send(RingClient *c, u16 message_id, u16 version, const void *payload,
+                             usize size) {
+    u8 wire[BREAK_NET_ENVELOPE_HEADER_SIZE + 64u];
+    BreakNetEnvelope env;
+    SnowNetworkBuffer *out = NULL;
+    usize wire_size = 0u;
+    bool ok;
+    memset(&env, 0, sizeof(env));
+    env.protocol_version = version;
+    env.message_id = message_id;
+    env.sequence = c->next_seq++;
+    env.payload = payload;
+    env.payload_size = size;
+    if (size > 64u ||
+        break_net_envelope_encode(&env, wire, sizeof(wire), &wire_size) != BREAK_NET_ENVELOPE_OK ||
+        SnowNetworkBufferCreate(&out) != SNOW_OK) {
+        return false;
+    }
+    ok = SnowSslWrite(c->ssl, (const char *)wire, wire_size, out) == 0 && ring_client_flush(c, out);
+    SnowNetworkBufferDestroy(out);
+    return ok;
+}
+
+/* A's side of the World stream: every World fragment from the server goes
+ * into a receiving BreakWorldSession and, in parallel, into an inspector that
+ * decodes the packet header and slot records. Each completed packet is
+ * drained into `world` at once and the queued ACK is sent back over TLS. */
+typedef struct InterestPeer {
+    const BreakComponentSchemaRegistry *schemas;
+    BreakWorldSession *session;
+    World *world;
+    BreakReplicationReassembler *inspector;
+    u64 inspected_id;
+    u64 stream_epoch;
+    u32 own_slot;
+    u32 watch_bit;
+    WorldAttempt last;
+    u32 applied;
+    u32 fulls;
+    u32 watch_leaves_as_delta;
+    u32 watch_enters_as_delta;
+    u32 mismatches;
+    u32 missing_fixed_or_own;
+    u32 need_full_controls;
+    u32 send_failures;
+} InterestPeer;
+
+static u64 interest_peer_clock(void *user) {
+    (void)user;
+    return ring_now_ms();
+}
+
+static bool interest_peer_create(InterestPeer *p, const CoreAppNetWorldTestView *server,
+                                 int own_slot, int watch_slot) {
+    BreakWorldSessionConfig config;
+    memset(p, 0, sizeof(*p));
+    p->schemas = server->schemas;
+    p->own_slot = (u32)own_slot;
+    p->watch_bit = 1u << (u32)watch_slot;
+    p->world = world_create();
+    if (!p->world) return false;
+    for (ComponentType component = 1u; component <= 10u; ++component) {
+        const BreakComponentSchema *schema = break_schema_lookup(server->schemas, component);
+        if (!schema) return false;
+        world_register_component(p->world, component, (u32)schema->size);
+    }
+    memset(&config, 0, sizeof(config));
+    config.schemas = server->schemas;
+    config.protocol_version = 1u;
+    config.level_generation = server->level_generation;
+    config.bridge.max_connections = 1u;
+    config.bridge.stream_capacity = 16u;
+    config.bridge.max_pending_bytes_per_connection = 16384u;
+    config.bridge.max_total_pending_bytes = 16384u;
+    config.bridge.max_metadata_bytes_per_connection = 16384u;
+    config.bridge.max_total_metadata_bytes = 16384u;
+    config.bridge.max_fragment_bytes = 64u;
+    config.bridge.max_fragment_count = 64u;
+    config.bridge.completion_capacity = 64u;
+    config.bridge.max_completion_packet_bytes = 16384u;
+    config.bridge.max_completion_queue_bytes = 64u * 16384u;
+    config.bridge.clock = interest_peer_clock;
+    config.packet_byte_limit = 16384u;
+    p->session = break_world_session_create(&config);
+    p->stream_epoch = break_world_session_stream_epoch(1u, break_schema_hash(server->schemas),
+                                                       server->level_generation);
+    return p->session && break_world_session_open(p->session, 1u);
+}
+
+static void interest_peer_dispose(InterestPeer *p) {
+    break_replication_reassembler_destroy(p->inspector);
+    break_world_session_destroy(p->session);
+    world_destroy(p->world);
+    memset(p, 0, sizeof(*p));
+}
+
+static bool interest_peer_has_slot(const InterestPeer *p, u32 slot) {
+    return world_entity_exists(p->world, (Entity){3u + slot, 1u});
+}
+
+static void interest_peer_send_controls(InterestPeer *p, RingClient *c) {
+    BreakWorldSessionControl control;
+    while (break_world_session_poll_control(p->session, 1u, &control)) {
+        u8 payload[BREAK_WORLD_SESSION_CONTROL_WIRE_SIZE_V2];
+        memset(payload, 0, sizeof(payload));
+        memcpy(payload, "BRWC", 4u);
+        world_put16(payload + 4u, 2u);
+        world_put16(payload + 6u, (u16)control.kind);
+        world_put64(payload + 8u, control.delta_id);
+        world_put64(payload + 16u, control.target_snapshot_id);
+        world_put64(payload + 24u, control.target_tick);
+        world_put64(payload + 32u, control.level_generation);
+        if (control.kind == BREAK_WORLD_SESSION_CONTROL_NEED_FULL) p->need_full_controls++;
+        if (!ring_client_send(c, BREAK_NET_MESSAGE_ID_WORLD_CONTROL, 2u, payload,
+                              sizeof(payload))) {
+            p->send_failures++;
+        }
+    }
+}
+
+static void interest_peer_apply(InterestPeer *p, const WorldAttempt *attempt) {
+    BreakWorldSnapshot *rebuilt;
+    u64 baseline_id = 0u;
+    if (break_world_session_drain(p->session, 1u, p->world, 1u) != 1u) {
+        p->mismatches++;
+        return;
+    }
+    rebuilt = break_world_snapshot_build(p->world, p->schemas, attempt->target_tick);
+    if (!rebuilt || break_world_snapshot_id(rebuilt) != attempt->target_snapshot_id ||
+        !break_world_session_baseline(p->session, 1u, &baseline_id, NULL) ||
+        baseline_id != attempt->target_snapshot_id) {
+        p->mismatches++;
+    }
+    break_world_snapshot_release(rebuilt);
+    if (!world_entity_exists(p->world, (Entity){1u, 1u}) ||
+        !world_entity_exists(p->world, (Entity){2u, 1u}) ||
+        !interest_peer_has_slot(p, p->own_slot)) {
+        p->missing_fixed_or_own++;
+    }
+    if (attempt->kind == BREAK_WORLD_DELTA_WIRE_FULL) {
+        p->fulls++;
+    } else {
+        if (attempt->slots_destroyed & p->watch_bit) p->watch_leaves_as_delta++;
+        if (attempt->slots_created & p->watch_bit) p->watch_enters_as_delta++;
+    }
+    p->last = *attempt;
+    p->applied++;
+}
+
+/* Feeds one World fragment to the session and the inspector; applies and
+ * ACKs the packet it completes. */
+static void interest_peer_accept(InterestPeer *p, RingClient *c, const BreakNetEnvelope *env) {
+    BreakNetOwnedMessage message;
+    BreakReplicationFragment fragment;
+    u8 *payload = NULL;
+    usize payload_size = 0u;
+    memset(&message, 0, sizeof(message));
+    message.message_id = env->message_id;
+    message.protocol_version = env->protocol_version;
+    message.sequence = env->sequence;
+    message.data = (void *)env->payload;
+    message.size = env->payload_size;
+    if (!break_replication_session_handle_message(1u, &message,
+                                                  break_world_session_bridge(p->session)) ||
+        break_replication_wire_decode(env->payload, env->payload_size, &fragment) !=
+            BREAK_REPLICATION_FRAGMENT_OK) {
+        p->mismatches++;
+        return;
+    }
+    if (!p->inspector || fragment.delta_id != p->inspected_id) {
+        break_replication_reassembler_destroy(p->inspector);
+        p->inspector = break_replication_reassembler_create(p->stream_epoch);
+        p->inspected_id = fragment.delta_id;
+    }
+    if (p->inspector &&
+        break_replication_reassembler_push(p->inspector, &fragment, &payload, &payload_size) ==
+            BREAK_REPLICATION_REASSEMBLY_COMPLETE) {
+        BreakWorldDeltaWire decoded;
+        WorldAttempt attempt;
+        memset(&attempt, 0, sizeof(attempt));
+        if (break_world_delta_wire_decode(payload, payload_size, &decoded) ==
+            BREAK_WORLD_DELTA_WIRE_OK) {
+            attempt.delta_id = fragment.delta_id;
+            attempt.kind = decoded.kind;
+            attempt.base_snapshot_id = decoded.base_snapshot_id;
+            attempt.target_snapshot_id = decoded.target_snapshot_id;
+            attempt.target_tick = decoded.target_tick;
+            world_attempt_read_prediction(&attempt, &decoded);
+            break_world_delta_wire_clear(&decoded);
+            interest_peer_apply(p, &attempt);
+            interest_peer_send_controls(p, c);
+        } else {
+            p->mismatches++;
+        }
+        break_replication_reassembly_free(payload);
+    }
+}
+
+/* Receives A's World packets until the last one applied equals the server's
+ * authoritative snapshot at that tick reduced to the fixed objects and the
+ * `slots` mask. */
+static bool interest_peer_wait_view(InterestPeer *p, RingClient *c, RingFixture *f, u32 slots,
+                                    u32 timeout_ms) {
+    u64 deadline = ring_now_ms() + timeout_ms;
+    while (ring_now_ms() < deadline) {
+        BreakNetEnvelope env;
+        u32 applied = p->applied;
+        int got = ring_client_recv(c, &env, 50u);
+        if (got < 0) return false;
+        if (got == 0 || env.message_id != BREAK_NET_MESSAGE_ID_WORLD_DELTA) continue;
+        interest_peer_accept(p, c, &env);
+        if (p->applied != applied) {
+            CoreAppNetWorldTestView view;
+            BreakWorldSnapshot *server;
+            u64 expected = 0u;
+            if (!core_app_net_transport_world_for_test(f->transport, &view)) return false;
+            server = break_world_snapshot_build(view.authoritative, view.schemas,
+                                                p->last.target_tick);
+            if (server) expected = world_interest_expected_id(server, slots);
+            break_world_snapshot_release(server);
+            if (expected != 0u && expected == p->last.target_snapshot_id) return true;
+        }
+    }
+    return false;
+}
+
+/* Three devices authenticate over TLS against a keyring and the server runs
+ * with radius 10. A stays at 0 and B at 5; C starts at 100, moves to 8,
+ * back to 100 and to 8 again. A applies every World packet it receives in a
+ * receiving World session: after each move its World equals its view (fixed
+ * objects, A, B, and C only when within 10), C leaves and re-enters as
+ * deltas, and A never needs a full. */
+TEST(world_prediction_interest_enter_leave_reenter_travel_as_deltas) {
+    RingFixture f;
+    RingClient a, b, c;
+    InterestPeer peer;
+    InterestPeer counts;
+    CoreAppNetWorldTestView view;
+    BreakWorldSessionStats stats;
+    u64 server_key[3] = {0u, 0u, 0u};
+    int slot[3] = {-1, -1, -1};
+    int auth[3] = {0, 0, 0};
+    bool written, started = false, viewed = false, peer_ready = false, stopped;
+    bool moved_out = false, moved_in = false, moved_out_again = false, moved_in_again = false;
+    bool far_view = false, near_view = false, far_again_view = false, near_again_view = false;
+    bool far_absent = false, near_present = false, far_again_absent = false;
+    bool near_again_present = false;
+    i32 near_position = 0, near_again_position = 0;
+    u32 ab = 0u, abc = 0u;
+    memset(&peer, 0, sizeof(peer));
+    memset(&stats, 0, sizeof(stats));
+    ring_fixture_paths(&f, "core_app_world_prediction_interest");
+    f.config.prediction_interest_radius = 10u;
+    ring_client_init(&a);
+    ring_client_init(&b);
+    ring_client_init(&c);
+    written = ring_write(f.ring, true, true) && ring_append_key(f.ring, k_ring_id_c, 0x90u);
+    if (written) started = ring_world_prediction_start(&f);
+    if (started) {
+        const u8 *ids[3] = {k_ring_id_a, k_ring_id_b, k_ring_id_c};
+        auth[0] = ring_connect(&a, &f, k_ring_id_a, 0x10u);
+        auth[1] = ring_connect(&b, &f, k_ring_id_b, 0x50u);
+        auth[2] = ring_connect(&c, &f, k_ring_id_c, 0x90u);
+        ring_tick(&f);
+        viewed = core_app_net_transport_world_for_test(f.transport, &view);
+        for (u32 i = 0u; viewed && i < 3u; ++i) {
+            CoreAppNetConnectionTestView connection;
+            slot[i] = ring_world_slot_with_identity(&view, ring_key_id_u64(ids[i]));
+            viewed = slot[i] >= 0 &&
+                     core_app_net_transport_connection_for_test(f.transport, (u32)slot[i],
+                                                                &connection) &&
+                     connection.authenticated;
+            server_key[i] = viewed ? connection.key : 0u;
+        }
+    }
+    if (viewed) {
+        ab = (1u << (u32)slot[0]) | (1u << (u32)slot[1]);
+        abc = ab | (1u << (u32)slot[2]);
+        peer_ready = interest_peer_create(&peer, &view, slot[0], slot[2]);
+    }
+    if (peer_ready) {
+        moved_out = world_interest_move(f.transport, server_key[1], 0, 5) &&
+                    world_interest_move(f.transport, server_key[2], 0, 100);
+        far_view = moved_out && interest_peer_wait_view(&peer, &a, &f, ab, 5000u);
+        far_absent = far_view && interest_peer_has_slot(&peer, (u32)slot[1]) &&
+                     !interest_peer_has_slot(&peer, (u32)slot[2]);
+    }
+    if (far_view) {
+        moved_in = world_interest_move(f.transport, server_key[2], 100, 8);
+        near_view = moved_in && interest_peer_wait_view(&peer, &a, &f, abc, 5000u);
+        near_present = near_view && interest_peer_has_slot(&peer, (u32)slot[2]);
+        if (near_present) {
+            near_position = *(const i32 *)world_get_component(
+                peer.world, (Entity){3u + (u32)slot[2], 1u}, 7u);
+        }
+    }
+    if (near_view) {
+        moved_out_again = world_interest_move(f.transport, server_key[2], 8, 100);
+        far_again_view = moved_out_again && interest_peer_wait_view(&peer, &a, &f, ab, 5000u);
+        far_again_absent = far_again_view && !interest_peer_has_slot(&peer, (u32)slot[2]);
+    }
+    if (far_again_view) {
+        moved_in_again = world_interest_move(f.transport, server_key[2], 100, 8);
+        near_again_view = moved_in_again && interest_peer_wait_view(&peer, &a, &f, abc, 5000u);
+        near_again_present = near_again_view && interest_peer_has_slot(&peer, (u32)slot[2]);
+        if (near_again_present) {
+            near_again_position = *(const i32 *)world_get_component(
+                peer.world, (Entity){3u + (u32)slot[2], 1u}, 7u);
+        }
+    }
+    if (peer.session) break_world_session_stats(peer.session, &stats);
+    counts = peer;
+    interest_peer_dispose(&peer);
+    ring_client_close(&a);
+    ring_client_close(&b);
+    ring_client_close(&c);
+    stopped = ring_world_prediction_stop(&f);
+    ring_fixture_dispose(&f);
+
+    ASSERT_TRUE(written);
+    ASSERT_TRUE(started);
+    ASSERT_EQ(auth[0], 1);
+    ASSERT_EQ(auth[1], 1);
+    ASSERT_EQ(auth[2], 1);
+    ASSERT_TRUE(viewed);
+    ASSERT_TRUE(peer_ready);
+    ASSERT_TRUE(moved_out);
+    ASSERT_TRUE(far_view);
+    ASSERT_TRUE(far_absent);
+    ASSERT_TRUE(moved_in);
+    ASSERT_TRUE(near_view);
+    ASSERT_TRUE(near_present);
+    ASSERT_EQ(near_position, 8);
+    ASSERT_TRUE(moved_out_again);
+    ASSERT_TRUE(far_again_view);
+    ASSERT_TRUE(far_again_absent);
+    ASSERT_TRUE(moved_in_again);
+    ASSERT_TRUE(near_again_view);
+    ASSERT_TRUE(near_again_present);
+    ASSERT_EQ(near_again_position, 8);
+    ASSERT_EQ(counts.fulls, 1u);
+    ASSERT_TRUE(counts.watch_leaves_as_delta >= 1u);
+    ASSERT_TRUE(counts.watch_enters_as_delta >= 2u);
+    ASSERT_EQ(counts.mismatches, 0u);
+    ASSERT_EQ(counts.missing_fixed_or_own, 0u);
+    ASSERT_EQ(counts.need_full_controls, 0u);
+    ASSERT_EQ(counts.send_failures, 0u);
+    ASSERT_EQ(stats.need_full_packets, 0u);
+    ASSERT_EQ(stats.rejected_packets, 0u);
+    ASSERT_TRUE(stats.applied_packets >= 4u);
+    ASSERT_TRUE(stopped);
+}
+
 /* Removing A from the file and reloading closes A's live session; A can no
  * longer authenticate, and B (live and new) is unaffected. */
 TEST(keyring_reload_revokes_removed_device) {
@@ -5876,6 +6586,11 @@ TEST_MAIN_BEGIN()
     RUN_TEST(world_prediction_tick_publishes_inputs_applied_before_it);
     RUN_TEST(world_prediction_unauthenticated_slot_syncs_as_empty);
     RUN_TEST(world_prediction_rejected_pending_open_publishes_a_cleared_slot);
+    RUN_TEST(world_prediction_interest_full_keeps_fixed_objects_own_and_near_slots);
+    RUN_TEST(world_prediction_interest_unset_publishes_every_slot);
+    RUN_TEST(world_prediction_interest_leaves_the_reliable_path_unfiltered);
+    RUN_TEST(world_prediction_interest_refuses_the_legacy_publish);
+    RUN_TEST(world_prediction_interest_reads_the_viewer_from_the_snapshot);
     RUN_TEST(world_reliable_publish_sends_every_tick_in_order);
     RUN_TEST(world_reliable_publish_catches_up_after_overload_without_skipping);
     RUN_TEST(world_reliable_publish_evicts_a_stalled_connection_and_resends_full);
@@ -5889,6 +6604,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(keyring_file_authenticates_listed_devices);
     RUN_TEST(keyring_reload_revokes_removed_device);
     RUN_TEST(world_prediction_slot_identity_is_the_device_key_id);
+    RUN_TEST(world_prediction_interest_enter_leave_reenter_travel_as_deltas);
     RUN_TEST(keyring_reload_rejects_a_bad_file_and_keeps_the_ring);
     RUN_TEST(keyring_tick_reloads_the_file_on_its_cadence);
     RUN_TEST(enrollment_appends_and_reloads_issued_key_without_losing_external_lines);

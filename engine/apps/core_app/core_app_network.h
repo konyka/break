@@ -208,6 +208,16 @@ CoreAppSnapshotOutcome core_app_voice_mute_decode(const u8 *payload, size_t size
 bool core_app_prediction_step(void *user, const void *state, const void *input,
                               void *out_state);
 
+/* --prediction-interest-radius: true when the slot entity of other_slot
+ * belongs in the World view of viewer_slot. That is always so for the
+ * viewer's own slot; any other slot needs both slots occupied (flags bit0)
+ * and positions at most radius apart, the difference taken in i64 so the
+ * i32 extremes do not overflow. */
+bool core_app_prediction_slot_in_interest(u32 viewer_slot, i32 viewer_position,
+                                          bool viewer_occupied, u32 other_slot,
+                                          i32 other_position, bool other_occupied,
+                                          u32 radius);
+
 /* Inbound authority firewall.
  *
  * A decoded peer snapshot is diagnostic data. Feeding it to this function is

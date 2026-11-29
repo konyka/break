@@ -220,6 +220,19 @@ typedef struct CoreAppNetPredictionStats {
     u64 closed;
 } CoreAppNetPredictionStats;
 
+/* publish_keep user of one connection (net_world_prediction_keep). slot and
+ * has_slot are set by net_world_prediction_keep_user; position and occupied
+ * are captured from the snapshot being filtered, once per snapshot id. */
+typedef struct CoreAppNetPredictionInterest {
+    u32 radius;
+    bool has_slot;
+    u32 slot;
+    bool captured;
+    u64 snapshot_id;
+    i32 position;
+    bool occupied;
+} CoreAppNetPredictionInterest;
+
 typedef struct CoreAppNetWorldStats {
     u64 opened;
     u64 closed;
@@ -381,6 +394,9 @@ struct CoreAppNetTransport {
     u64 world_level_generation;
     CoreAppNetWorldStats world_stats;
     bool prediction;
+    u32 prediction_interest_radius;
+    CoreAppNetPredictionInterest prediction_interest[CORE_APP_NET_MAX_CONNECTIONS];
+    CoreAppNetPredictionInterest prediction_interest_unslotted;
     BreakPredictionSession *prediction_session;
     bool prediction_open[CORE_APP_NET_MAX_CONNECTIONS];
     u8 prediction_bodies[CORE_APP_NET_MAX_CONNECTIONS][CORE_APP_PREDICTION_STATE_BYTES];
@@ -1190,6 +1206,76 @@ static bool net_world_create(CoreAppNetTransport *t) {
     return t->world_publication != NULL;
 }
 
+static int net_slot_find(const CoreAppNetTransport *t, BreakConnectionKey key);
+
+/* Slot entities are CORE_APP_WORLD_OBJECT_COUNT + 1 + slot (generation 1). */
+static bool net_world_prediction_slot_of(Entity entity, u32 *out_slot) {
+    if (entity.index <= CORE_APP_WORLD_OBJECT_COUNT ||
+        entity.index > CORE_APP_WORLD_OBJECT_COUNT + CORE_APP_NET_MAX_CONNECTIONS) {
+        return false;
+    }
+    *out_slot = entity.index - CORE_APP_WORLD_OBJECT_COUNT - 1u;
+    return true;
+}
+
+/* Components 7 (position) and 9 (flags bit0 = occupied) of `entity` in
+ * `snapshot`; an entity without them reads as unoccupied at 0. */
+static void net_world_prediction_read(const BreakWorldSnapshot *snapshot, Entity entity,
+                                      i32 *out_position, bool *out_occupied) {
+    const void *bytes = NULL;
+    usize size = 0u;
+    u32 flags = 0u;
+    *out_position = 0;
+    *out_occupied = false;
+    if (break_world_snapshot_component_bytes(snapshot, entity, 7u, &bytes, &size) &&
+        size == sizeof(*out_position)) {
+        memcpy(out_position, bytes, sizeof(*out_position));
+    }
+    if (break_world_snapshot_component_bytes(snapshot, entity, 9u, &bytes, &size) &&
+        size == sizeof(flags)) {
+        memcpy(&flags, bytes, sizeof(flags));
+    }
+    *out_occupied = (flags & 1u) != 0u;
+}
+
+/* publish_keep of the Runtime publication path with
+ * --prediction-interest-radius. It reads only `snapshot`: the viewer's own
+ * position and occupancy are captured from it on the first slot entity of
+ * each snapshot id, so the view never depends on live transport state. */
+static bool net_world_prediction_keep(void *user, const BreakWorldSnapshot *snapshot,
+                                      Entity entity) {
+    CoreAppNetPredictionInterest *interest = (CoreAppNetPredictionInterest *)user;
+    u32 other_slot = 0u;
+    i32 other_position = 0;
+    bool other_occupied = false;
+    if (!net_world_prediction_slot_of(entity, &other_slot)) return true;
+    if (!interest || !interest->has_slot) return false;
+    if (!interest->captured || interest->snapshot_id != break_world_snapshot_id(snapshot)) {
+        const Entity viewer = {CORE_APP_WORLD_OBJECT_COUNT + 1u + interest->slot, 1u};
+        net_world_prediction_read(snapshot, viewer, &interest->position, &interest->occupied);
+        interest->snapshot_id = break_world_snapshot_id(snapshot);
+        interest->captured = true;
+    }
+    net_world_prediction_read(snapshot, entity, &other_position, &other_occupied);
+    return core_app_prediction_slot_in_interest(interest->slot, interest->position,
+                                                interest->occupied, other_slot, other_position,
+                                                other_occupied, interest->radius);
+}
+
+/* publish_keep_user_for: the fixed per-slot context of `connection_key`, or
+ * one that keeps only the fixed objects when the key holds no slot. */
+static void *net_world_prediction_keep_user(void *ctx, u64 connection_key) {
+    CoreAppNetTransport *t = (CoreAppNetTransport *)ctx;
+    int slot = net_slot_find(t, connection_key);
+    CoreAppNetPredictionInterest *interest =
+        slot >= 0 ? &t->prediction_interest[slot] : &t->prediction_interest_unslotted;
+    memset(interest, 0, sizeof(*interest));
+    interest->radius = t->prediction_interest_radius;
+    interest->has_slot = slot >= 0;
+    interest->slot = slot >= 0 ? (u32)slot : 0u;
+    return interest;
+}
+
 static void net_world_adapter_on_destroy(void *user_data) {
     CoreAppNetTransport *t = (CoreAppNetTransport *)user_data;
     if (t) {
@@ -1226,6 +1312,11 @@ BreakRuntimeError core_app_net_transport_world_adapter_register(
     } else {
         config.publication = transport->world_publication;
         config.publish_waits_for_ack = true;
+        if (transport->prediction_interest_radius != 0u) {
+            config.publish_keep = net_world_prediction_keep;
+            config.publish_keep_user_for = net_world_prediction_keep_user;
+            config.publish_keep_ctx = transport;
+        }
     }
     adapter = break_runtime_world_session_create(&config);
     if (!adapter) return BREAK_RUNTIME_OOM;
@@ -3134,7 +3225,11 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
                    config->enroll_codes_file)) ||
         (config->enroll_per_ip_per_minute != 0u && !config->enroll_codes_file) ||
         !net_copy(t->port_file, sizeof(t->port_file), config->port_file) ||
-        config->poll_ms > CORE_APP_NET_MAX_POLL_MS) {
+        config->poll_ms > CORE_APP_NET_MAX_POLL_MS ||
+        config->prediction_interest_radius > CORE_APP_NET_PREDICTION_INTEREST_RADIUS_MAX ||
+        (config->prediction_interest_radius != 0u &&
+         (!config->world_replication || !config->prediction ||
+          config->world_use_legacy_publish))) {
         free(t);
         return NULL;
     }
@@ -3152,6 +3247,7 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
     t->world_use_legacy_publish = config->world_use_legacy_publish;
     t->world_reliable = config->world_replication && config->world_reliable_publish;
     t->prediction = config->prediction;
+    t->prediction_interest_radius = config->prediction_interest_radius;
     return t;
 }
 

@@ -61,6 +61,7 @@ static void print_help(void) {
          "  --world-replication\n"
          "  --world-reliable\n"
          "  --prediction\n"
+         "  --prediction-interest-radius N (1..1000000)\n"
 #endif
          "  --help");
 }
@@ -358,6 +359,14 @@ static int core_app_main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--prediction") == 0) {
             net_config.prediction = true;
             net_option_seen = true;
+        } else if ((matched = take_value(argc, argv, &i, "--prediction-interest-radius",
+                                         &value)) != 0) {
+            u32 radius = 0u;
+            if (matched < 0 || !parse_frames(value, &radius) ||
+                radius > CORE_APP_NET_PREDICTION_INTEREST_RADIUS_MAX)
+                return cli_error("--prediction-interest-radius requires 1..1000000");
+            net_config.prediction_interest_radius = radius;
+            net_option_seen = true;
 #endif
         } else if (strcmp(argv[i], "--trace-timestamps") == 0) {
             trace_timestamps = true;
@@ -403,6 +412,11 @@ static int core_app_main(int argc, char **argv) {
         return cli_error("network options require --network");
     if (net_config.world_reliable_publish && !net_config.world_replication)
         return cli_error("--world-reliable requires --world-replication");
+    if (net_config.prediction_interest_radius != 0u &&
+        (!net_config.world_replication || !net_config.prediction))
+        return cli_error("--prediction-interest-radius requires --world-replication and --prediction");
+    if (net_config.prediction_interest_radius != 0u && net_config.world_reliable_publish)
+        return cli_error("--prediction-interest-radius conflicts with --world-reliable");
     if (net_config.enroll_codes_file && !net_config.keyring_file)
         return cli_error("--enroll-codes-file requires --keyring-file");
     if (net_config.enroll_per_ip_per_minute != 0u && !net_config.enroll_codes_file)
