@@ -1220,3 +1220,9 @@ authority handoff 和默认全局公平调度仍未交付。正常断连顺序�
 - 客户端预测校正仍只用 `0x400d` 快照，不使用 World 中的槽。
 
 既有 Lua/TSan 进程限制不变：TSan 下真实 core_app 进程场景仍停在 Lua longjmp，不计为通过。本提交自身的远端工作流结果不在此预写。
+
+## 补充（2026-11-29）：可靠 World 路径上的预测槽有了真实 TLS 覆盖
+
+上一条补充的真实 TLS 证据只覆盖非可靠发布路径（`test_core_app_network_world_prediction`）；`--world-reliable` 与 `--prediction` 同时启用时没有端到端测试。现由 `test_core_app_network_world_reliable_prediction` 覆盖：客户端在 TLS 上收到 60 个连续 tick 的可靠 World 包（1 个 full、59 个 delta，无跳过、delta 链不断），全部 ACK 后按序重建，自己的槽与本地 `core_app_prediction_step` 推算一致（位置 9、速度 3），恰好一个槽被占用。跳过 `net_world_update_prediction` 时该测试只在槽断言处失败。没有修改生产代码；详细记录见 `docs/design/core_app_integration.md` 同日补充。
+
+上一条补充中列出的「仍未交付」各项不变。既有 Lua/TSan 进程限制不变：TSan 下真实 core_app 进程场景仍停在 Lua longjmp，不计为通过。本提交自身的远端工作流结果不在此预写。

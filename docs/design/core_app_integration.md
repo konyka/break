@@ -2057,3 +2057,17 @@ core_app --network --bind HOST:PORT --tls-cert PATH --tls-key PATH
 仍未完成：关卡中的多用户 simulation（每个连接一个由其输入驱动的关卡用户实体）、物理角色、AOI 裁剪、槽实体与 `net_entity_map` 或持久身份的绑定；客户端预测校正仍只用 0x400d 快照。
 
 本提交自身的远端工作流结果不在此预写。
+
+## 补充（2026-11-29）：可靠 World 路径上的预测槽经真实 TLS 验证
+
+同时启用 `--world-replication --world-reliable --prediction` 时，`net_world_update_prediction` 在 `net_pump` 之后、`net_world_publish_reliable` 之前运行，可靠路径每个 tick 的快照从同一个权威 World 构建，因此槽实体（组件 7..9）也进入日志中的每个 epoch。此前只有非可靠路径（`test_core_app_network_world_prediction`）有真实 TLS 覆盖；本次没有修改生产代码。
+
+- **场景**：新增 `test_core_app_network_world_reliable_prediction`（MODE=world_reliable_prediction，客户端模式 `world-reliable-prediction`，标签与超时同 `test_core_app_network_world_reliable`）。客户端读到第一个 full 后暂不 ACK（可靠发送在 full 等待 ACK 时暂停），发送加速度 2、2、-1 的一个批次，等服务端确认第 3 个输入的 `0x400d` 快照，再 ACK 该 full；之后每个 World 包完整到达即 ACK，共 60 个，逐个检查目标 tick 连续、delta 的 base 等于上一个包的 target。关闭连接后再把 60 个包按序经 `break_world_session` 重建进客户端 World，读取槽实体。
+- **为何先 ACK 后重建**：最初的版本在读循环里逐包重建（每包约 0.5 ms），服务端 tick 比客户端快，日志读者落后超过 `CORE_APP_NET_WORLD_LOG_CAPACITY`（32）个 epoch 被驱逐，下一包为 full、tick 跳跃（实测 `reliable_evictions=1`、`reliable_backlog_max=32`、`gaps=1`、`full=2`）。这是已记录的慢读者驱逐行为，不是槽同步的问题；`world_reliable` 场景只解码包头，所以不受影响。为此把客户端 `world_receive_attempt` 拆成 `world_read_attempt`（读取并解码包头）与 `world_apply_attempt`（交给 World session、drain、校验目标快照），原有调用方行为不变。
+- **实测**：`world_reliable_prediction packets=60 full=1 delta=59 gaps=0 broken_chain=0 occupied=1 position=9 velocity=3 expected_position=9 expected_velocity=3`，槽在第 8 个包收敛（`converged_at=8`，tick 1..60）；服务端 `reliable=1 reliable_published=1499 reliable_evictions=0 reliable_backlog_max=9`，prediction 统计 `applied=3 rejected=0 apply_failed=0`；联网与离线 trace 相同。驱动脚本还要求恰好 60 个包、恰好 1 个 full、至少 1 个 delta、槽位置不为 0，以及 `reliable_published` 不少于包数。
+- **RED**：临时把 `net_tick` 中的调用改为 `if (0) net_world_update_prediction(t);`（直接删除会让静态函数未使用、`-Werror` 编译失败而沿用旧二进制；已确认 `core_app` 重新链接），新场景只在槽断言处失败（`exactly_one_occupied_slot`、`slot_matches_local_prediction_step`，报告 `occupied=0 position=0`），可靠顺序检查 `gaps=0 broken_chain=0` 仍通过；恢复后 GREEN。
+- **验证**：`build-aoi-net` 中新场景、`_world_reliable`、`_world_prediction`、`_world`、`_prediction` 与 `test_repo_naming_contract`、`test_core_app_naming_contract` 7/7；`build-aoi-asan` 中前五项 5/5。TSan 下真实 core_app 进程场景受既有 Lua longjmp 限制，未计为通过。
+
+仍未完成：与上一条补充相同（关卡多用户 simulation、物理角色、AOI 裁剪、槽实体身份绑定；客户端预测校正仍只用 0x400d 快照）。
+
+本提交自身的远端工作流结果不在此预写。

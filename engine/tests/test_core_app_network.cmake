@@ -78,6 +78,15 @@
 # position 0 fails). Exactly one slot is occupied, at least one delta is
 # applied, and the full fits the 64-fragment packet limit.
 #
+# MODE=world_reliable_prediction: --world-replication --world-reliable
+# --prediction server. The peer holds the ACK of the first World full while it
+# sends the three world_prediction inputs and waits for the server's snapshot
+# of the last one, then ACKs that full and each of the next 59 packets as soon
+# as it is whole: no target tick may be skipped and each delta builds on the
+# previous target. It rebuilds all 60 in order into its World afterwards; the
+# slot entity must equal position 9, velocity 3 (a slot left at position 0
+# fails) with exactly one slot occupied.
+#
 # MODE=offline: the same scenario twice without --network must give
 # byte-identical traces with no network line. In a build without the
 # transport, nm must find no break_net_/break_session_/snow_/Snow symbol.
@@ -359,7 +368,8 @@ if(NOT MODE STREQUAL "loopback" AND NOT MODE STREQUAL "late_auth" AND NOT MODE S
    AND NOT MODE STREQUAL "voice_mute" AND NOT MODE STREQUAL "voice_flood"
    AND NOT MODE STREQUAL "single" AND NOT MODE STREQUAL "aspect" AND NOT MODE STREQUAL "world"
    AND NOT MODE STREQUAL "prediction" AND NOT MODE STREQUAL "world_reliable"
-   AND NOT MODE STREQUAL "world_prediction" AND NOT MODE STREQUAL "keyring")
+   AND NOT MODE STREQUAL "world_prediction" AND NOT MODE STREQUAL "world_reliable_prediction"
+   AND NOT MODE STREQUAL "keyring")
     message(FATAL_ERROR "unknown MODE=${MODE}")
 endif()
 foreach(var NET_CLIENT TLS_CERT TLS_KEY)
@@ -396,6 +406,8 @@ elseif(MODE STREQUAL "world_reliable")
     set(client_mode world-reliable)
 elseif(MODE STREQUAL "world_prediction")
     set(client_mode world-prediction)
+elseif(MODE STREQUAL "world_reliable_prediction")
+    set(client_mode world-reliable-prediction)
 endif()
 set(relay_args "")
 if(MODE STREQUAL "voice_relay" OR MODE STREQUAL "voice_mute" OR MODE STREQUAL "voice_flood")
@@ -408,11 +420,12 @@ endif()
 set(world_args "")
 if(MODE STREQUAL "world" OR MODE STREQUAL "world_prediction")
     set(world_args --world-replication)
-elseif(MODE STREQUAL "world_reliable")
+elseif(MODE STREQUAL "world_reliable" OR MODE STREQUAL "world_reliable_prediction")
     set(world_args --world-replication --world-reliable)
 endif()
 set(prediction_args "")
-if(MODE STREQUAL "prediction" OR MODE STREQUAL "world_prediction")
+if(MODE STREQUAL "prediction" OR MODE STREQUAL "world_prediction" OR
+   MODE STREQUAL "world_reliable_prediction")
     set(prediction_args --prediction)
 endif()
 set(key_args --psk-env CORE_APP_TEST_PSK)
@@ -676,11 +689,59 @@ if(MODE STREQUAL "world_prediction")
     message(STATUS "core_app World prediction slot loopback contract passed")
     return()
 endif()
+if(MODE STREQUAL "world_reliable_prediction")
+    stat_value("${stats}" authenticated authenticated)
+    if(NOT authenticated EQUAL 1)
+        message(FATAL_ERROR "only the reliable World prediction peer connects: ${stats}")
+    endif()
+    if(NOT trace MATCHES "COREAPPTRACE version=1 event=network_world_stats[^\n]*")
+        message(FATAL_ERROR "the enabled server did not report network_world_stats")
+    endif()
+    set(world_stats "${CMAKE_MATCH_0}")
+    message(STATUS "${world_stats}")
+    foreach(pair opened=1 closed=1 reliable=1)
+        if(NOT world_stats MATCHES " ${pair}( |$)")
+            message(FATAL_ERROR "expected ${pair}: ${world_stats}")
+        endif()
+    endforeach()
+    if(NOT trace MATCHES "COREAPPTRACE version=1 event=network_prediction_stats[^\n]*")
+        message(FATAL_ERROR "the enabled server did not report network_prediction_stats")
+    endif()
+    set(prediction_stats "${CMAKE_MATCH_0}")
+    message(STATUS "${prediction_stats}")
+    foreach(pair opened=1 closed=1 applied=3 rejected=0 apply_failed=0)
+        if(NOT prediction_stats MATCHES " ${pair}( |$)")
+            message(FATAL_ERROR "expected ${pair}: ${prediction_stats}")
+        endif()
+    endforeach()
+    if(NOT report MATCHES "world_reliable_prediction packets=(60) full=1 delta=([0-9]+) gaps=0 broken_chain=0 occupied=1 position=(-?[0-9]+) velocity=(-?[0-9]+) expected_position=(-?[0-9]+) expected_velocity=(-?[0-9]+)\n")
+        message(FATAL_ERROR "reliable World prediction peer saw a gap, a broken chain or no converged slot:\n${report}")
+    endif()
+    set(reliable_packets "${CMAKE_MATCH_1}")
+    if(CMAKE_MATCH_2 LESS 1 OR NOT CMAKE_MATCH_3 EQUAL CMAKE_MATCH_5 OR
+       NOT CMAKE_MATCH_4 EQUAL CMAKE_MATCH_6)
+        message(FATAL_ERROR "the reliable World slot must equal the local prediction after a delta: ${report}")
+    endif()
+    if(CMAKE_MATCH_3 EQUAL 0)
+        message(FATAL_ERROR "the occupied reliable World slot never left position 0: ${report}")
+    endif()
+    expect_at_least("${world_stats}" reliable_published ${reliable_packets})
+    message(STATUS "reliable World prediction: ${reliable_packets} packets")
+    run_offline(offline)
+    read_core_lines("${WORK_DIR}/network.trace" networked)
+    read_core_lines("${WORK_DIR}/offline.trace" offline)
+    if(NOT networked STREQUAL offline)
+        message(FATAL_ERROR "reliable World prediction changed the non-network trace")
+    endif()
+    message(STATUS "core_app reliable World prediction slot loopback contract passed")
+    return()
+endif()
 if(NOT MODE STREQUAL "world" AND NOT MODE STREQUAL "world_reliable" AND
-   trace MATCHES "event=network_world_stats")
+   NOT MODE STREQUAL "world_reliable_prediction" AND trace MATCHES "event=network_world_stats")
     message(FATAL_ERROR "default-off run emitted World statistics")
 endif()
-if(NOT MODE STREQUAL "prediction" AND trace MATCHES "event=network_prediction_stats")
+if(NOT MODE STREQUAL "prediction" AND NOT MODE STREQUAL "world_reliable_prediction" AND
+   trace MATCHES "event=network_prediction_stats")
     message(FATAL_ERROR "default-off run emitted prediction statistics")
 endif()
 if(MODE STREQUAL "prediction")

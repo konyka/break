@@ -15261,3 +15261,12 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **仍未完成**：关卡多用户 simulation、物理角色、AOI 裁剪与槽实体的身份绑定；客户端预测校正仍只用 `0x400d`。
 
 本提交自身的远端工作流结果不在此预写。
+
+## core_app：可靠 World 路径上的预测槽经真实 TLS 验证（2026-11-29）
+
+- **范围**：只增加测试与文档，没有修改生产代码。`--world-replication --world-reliable --prediction` 下，`net_world_update_prediction` 在可靠发布之前运行，可靠日志中每个 epoch 都包含槽实体。
+- **测试**：新增 `test_core_app_network_world_reliable_prediction`（MODE=world_reliable_prediction，客户端模式 `world-reliable-prediction`）。客户端持有第一个 full 的 ACK，发送加速度 2、2、-1 并等服务端确认第 3 个输入，然后逐包 ACK 60 个可靠 World 包并检查 tick 连续、delta 链连续，关闭连接后按序重建进本地 World。实测 `packets=60 full=1 delta=59 gaps=0 broken_chain=0 occupied=1 position=9 velocity=3`，服务端 `reliable_published=1499 reliable_evictions=0 reliable_backlog_max=9`，prediction `applied=3 rejected=0 apply_failed=0`，联网与离线 trace 相同。客户端 `world_receive_attempt` 拆为 `world_read_attempt` 与 `world_apply_attempt`：在读循环里逐包重建会让日志读者落后 32 个 epoch 被驱逐（实测 `gaps=1 full=2`），属于既有慢读者驱逐行为。
+- **RED**：`if (0) net_world_update_prediction(t);` 后（确认 `core_app` 重新链接），新测试只在两个槽断言处失败，报告 `occupied=0 position=0`；恢复后通过。
+- **验证**：`build-aoi-net` 中新测试、`_world_reliable`、`_world_prediction`、`_world`、`_prediction`、`test_repo_naming_contract`、`test_core_app_naming_contract` 7/7；`build-aoi-asan` 中前五项 5/5。TSan 下真实 core_app 进程场景受既有 Lua longjmp 限制，未计为通过。提交后的 `build-aoi-net` 全量结果见 `.superpowers/sdd/2026-11-29-core-app-world-reliable-prediction/task-1-report.md`。
+
+本提交自身的远端工作流结果不在此预写。
