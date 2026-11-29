@@ -1096,11 +1096,12 @@ static World *net_world_diagnostic_create(const CoreAppNetTransport *t) {
 
 /* With --world-replication and --prediction together, each connection slot's
  * prediction body is also a World entity: 7 position (i32), 8 velocity (i32),
- * 9 flags (u32, bit0 = the slot has an open prediction connection). The slot
- * entities follow the fixed objects in slot order and live as long as the
- * World, so a connection opening or closing only changes component values and
- * a delta never has to create or destroy an entity. Only this mode registers
- * 7..9, so the schema hash of either option alone stays as it was. */
+ * 9 flags (u32, bit0 = the slot's prediction connection is open and
+ * authenticated). The slot entities follow the fixed objects in slot order and
+ * live as long as the World, so a connection opening or closing only changes
+ * component values and a delta never has to create or destroy an entity. Only
+ * this mode registers 7..9, so the schema hash of either option alone stays as
+ * it was. */
 static bool net_world_create_prediction_slots(CoreAppNetTransport *t) {
     static const BreakComponentSchema schemas[] = {
         {7u, 1u, sizeof(i32), _Alignof(i32),
@@ -1571,7 +1572,9 @@ static u32 net_world_prediction_get_u32(const u8 *bytes) {
            ((u32)bytes[3] << 24u);
 }
 
-/* A slot without an open prediction connection is written 0/0/0. */
+/* A slot is reported only while its prediction connection is open and
+ * authenticated; any other slot is written 0/0/0. Prediction opens with the
+ * TLS connection, before AUTH, and inputs are accepted only after it. */
 static bool net_world_write_prediction_slot(CoreAppNetTransport *t, u32 slot) {
     bool open;
     u32 position;
@@ -1579,7 +1582,7 @@ static bool net_world_write_prediction_slot(CoreAppNetTransport *t, u32 slot) {
     u32 flags;
     Entity handle;
     if (!t->world_authoritative || !t->world_prediction_slots_created) return true;
-    open = t->prediction_open[slot];
+    open = t->prediction_open[slot] && t->authenticated[slot];
     position = open ? net_world_prediction_get_u32(t->prediction_bodies[slot]) : 0u;
     velocity = open ? net_world_prediction_get_u32(t->prediction_bodies[slot] + 4) : 0u;
     flags = open ? 1u : 0u;
@@ -1592,7 +1595,7 @@ static bool net_world_write_prediction_slot(CoreAppNetTransport *t, u32 slot) {
 /* Runs after the pump has applied this tick's prediction inputs and before
  * the World is published, so the published snapshot carries them. A slot
  * closed later in the tick (a World open rejected by the drain) is cleared by
- * net_prediction_close itself, so the publish never shows it as open. */
+ * net_prediction_close itself, so the publish never shows it as occupied. */
 static void net_world_update_prediction(CoreAppNetTransport *t) {
     if (!t->world_authoritative || !t->world_prediction_slots_created) return;
     for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {

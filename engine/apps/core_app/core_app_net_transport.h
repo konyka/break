@@ -17,6 +17,7 @@
 
 typedef struct CoreAppNetTransport CoreAppNetTransport;
 
+/* Connection slots per server; also the number of prediction slot entities. */
 #define CORE_APP_NET_MAX_CONNECTIONS 8u
 
 /* Epochs the reliable World log (world_reliable_publish) keeps. */
@@ -243,8 +244,9 @@ void core_app_net_transport_world_fail_next_build_for_test(CoreAppNetTransport *
 /* Prediction seams: open the body of the slot holding `key` and apply one
  * acceleration input to it through the transport's prediction apply path.
  * Opening returns true, without resetting the body, when it is already open.
- * Both return false when prediction is off or the key has no slot; applying
- * also returns false when the body is not open or the step refuses. */
+ * Both return false when prediction is off or the key has no slot; opening
+ * also returns false when the prediction session refuses the key, and
+ * applying when the body is not open or the step refuses. */
 bool core_app_net_transport_prediction_open_for_test(CoreAppNetTransport *transport, u64 key);
 bool core_app_net_transport_prediction_apply_for_test(CoreAppNetTransport *transport, u64 key,
                                                       i32 accel);

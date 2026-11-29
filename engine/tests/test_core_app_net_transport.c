@@ -3327,6 +3327,61 @@ TEST(world_prediction_tick_publishes_inputs_applied_before_it) {
     ASSERT_TRUE(destroyed);
 }
 
+/* Prediction opens with the TLS connection, before AUTH. Until the slot's
+ * connection authenticates it syncs as 0/0/0, even if its body moved, and
+ * reports its body with flag 1 only afterwards. */
+TEST(world_prediction_unauthenticated_slot_syncs_as_empty) {
+    AspectTransportFixture fixture;
+    CoreAppNetWorldTestView view;
+    CoreAppNetConnectionTestView connection;
+    static const i32 accels[] = {3};
+    const BreakConnectionKey key = 0x2f0au;
+    int slot = -1;
+    i32 expect_position = 0, expect_velocity = 0;
+    i32 position = 1, velocity = 1;
+    u32 flags = 1u;
+    bool ready, unauthenticated = false, before_zero = false;
+    bool welcomed = false, read_after = false;
+    bool destroyed;
+    const bool expected = world_prediction_expect(accels, 1u, &expect_position, &expect_velocity);
+
+    ready = world_prediction_start(&fixture, "core_app_world_prediction_unauth.port", true,
+                                   true) &&
+            world_fixture_open(&fixture, key);
+    if (ready) {
+        slot = core_app_net_transport_world_slot_for_test(fixture.transport, key);
+        ready = slot >= 0 &&
+                core_app_net_transport_prediction_apply_for_test(fixture.transport, key, 3);
+    }
+    if (ready) {
+        unauthenticated = core_app_net_transport_connection_for_test(
+                              fixture.transport, (u32)slot, &connection) &&
+                          !connection.authenticated;
+        core_app_net_transport_world_prediction_sync_for_test(fixture.transport);
+        before_zero = core_app_net_transport_world_for_test(fixture.transport, &view) &&
+                      world_prediction_slot_is_zero(view.authoritative,
+                                                    view.prediction_slots[slot]);
+        welcomed = world_fixture_welcome(&fixture, key);
+        core_app_net_transport_world_prediction_sync_for_test(fixture.transport);
+        read_after = core_app_net_transport_world_for_test(fixture.transport, &view) &&
+                     world_prediction_read(view.authoritative, view.prediction_slots[slot],
+                                           &position, &velocity, &flags);
+    }
+    destroyed = transport_fixture_destroy(&fixture);
+    aspect_fixture_dispose(&fixture);
+
+    ASSERT_TRUE(expected);
+    ASSERT_TRUE(ready);
+    ASSERT_TRUE(unauthenticated);
+    ASSERT_TRUE(before_zero);
+    ASSERT_TRUE(welcomed);
+    ASSERT_TRUE(read_after);
+    ASSERT_EQ(position, expect_position);
+    ASSERT_EQ(velocity, expect_velocity);
+    ASSERT_EQ(flags, 1u);
+    ASSERT_TRUE(destroyed);
+}
+
 /* A pending World open that the adapter rejects inside the tick's drain runs
  * after that tick's sync. The observer asked for a full, so the same tick
  * publishes one, and it must already show the released slot as 0/0/0. */
@@ -5617,6 +5672,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(world_prediction_slots_mirror_each_connection_state);
     RUN_TEST(world_prediction_slot_resets_on_close_and_keeps_its_handle);
     RUN_TEST(world_prediction_tick_publishes_inputs_applied_before_it);
+    RUN_TEST(world_prediction_unauthenticated_slot_syncs_as_empty);
     RUN_TEST(world_prediction_rejected_pending_open_publishes_a_cleared_slot);
     RUN_TEST(world_reliable_publish_sends_every_tick_in_order);
     RUN_TEST(world_reliable_publish_catches_up_after_overload_without_skipping);

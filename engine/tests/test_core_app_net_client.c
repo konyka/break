@@ -1894,6 +1894,10 @@ static void scenario_prediction(void) {
 #define NET_CLIENT_WORLD_PREDICTION_PACKETS 8u
 #define NET_CLIENT_WORLD_PREDICTION_SLOTS 8u
 
+/* The state those inputs reach from rest: velocity 2, 4, 3; position 2, 6, 9. */
+#define NET_CLIENT_WORLD_PREDICTION_POSITION 9
+#define NET_CLIENT_WORLD_PREDICTION_VELOCITY 3
+
 static const i32 k_world_prediction_accels[NET_CLIENT_WORLD_PREDICTION_INPUTS] = {2, 2, -1};
 
 typedef struct WorldPredictionSlots {
@@ -1966,7 +1970,7 @@ static void scenario_world_prediction(void) {
     cfg.step = core_app_prediction_step;
     cfg.initial_tick = 0u;
     cfg.initial_state = zero;
-    memcpy(history[0], zero, sizeof(zero));
+    memset(history, 0, sizeof(history));
     ok = break_prediction_create(&cfg, &p) == BREAK_PREDICTION_OK;
     for (u32 i = 0u; ok && i < NET_CLIENT_WORLD_PREDICTION_INPUTS; ++i) {
         u8 in[CORE_APP_PREDICTION_INPUT_BYTES];
@@ -1977,6 +1981,9 @@ static void scenario_world_prediction(void) {
     expected_position = (i32)le32(expected_state);
     expected_velocity = (i32)le32(expected_state + 4u);
     check(ok, "world_prediction_local_reference");
+    ok = ok && expected_position == NET_CLIENT_WORLD_PREDICTION_POSITION &&
+         expected_velocity == NET_CLIENT_WORLD_PREDICTION_VELOCITY;
+    check(ok, "world_prediction_reference_is_away_from_rest");
     if (ok) ok = client_open(&a);
     check(ok, "world_prediction_tls_challenge");
     if (ok) ok = client_auth(&a, g_psk);

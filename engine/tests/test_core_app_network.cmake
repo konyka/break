@@ -74,8 +74,9 @@
 # holds the ACK of the first World full, sends three prediction inputs, waits
 # for the server's snapshot of the last one, then ACKs and rebuilds World
 # packets until its slot entity (components 7..9) equals the state it computed
-# with core_app_prediction_step. Exactly one slot is occupied, at least one
-# delta is applied, and the full fits the 64-fragment packet limit.
+# with core_app_prediction_step (position 9, velocity 3; a slot left at
+# position 0 fails). Exactly one slot is occupied, at least one delta is
+# applied, and the full fits the 64-fragment packet limit.
 #
 # MODE=offline: the same scenario twice without --network must give
 # byte-identical traces with no network line. In a build without the
@@ -661,6 +662,10 @@ if(MODE STREQUAL "world_prediction")
     if(CMAKE_MATCH_1 LESS 1 OR NOT CMAKE_MATCH_2 EQUAL CMAKE_MATCH_4 OR
        NOT CMAKE_MATCH_3 EQUAL CMAKE_MATCH_5)
         message(FATAL_ERROR "the World slot must equal the local prediction after a delta: ${report}")
+    endif()
+    # a slot still at rest would match a step that never moves the body
+    if(CMAKE_MATCH_2 EQUAL 0)
+        message(FATAL_ERROR "the occupied World slot never left position 0: ${report}")
     endif()
     run_offline(offline)
     read_core_lines("${WORK_DIR}/network.trace" networked)
