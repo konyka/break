@@ -383,5 +383,6 @@ ctest --test-dir build-enroll-win --output-on-failure `
 3. 短写：只写部分记录后，truncate+`_commit` 成功时才允许 `FAILED_ROLLED_BACK` 和 code 重试；若恢复失败则 UNKNOWN，code/issued key 保留且后续注册禁用。
 4. 首次 `_commit` 失败：恢复成功才可重试。第二次 `_commit` 失败：即使截断已执行，也为 UNKNOWN，不得按普通失败恢复 code。truncate 失败：部分或完整记录可能保留，必须为 UNKNOWN 并保留签发记录；运维检查/修复并重启后才允许后续注册。
 5. 两个 fault 与 writer 交错时分别检查 code count、ring count、实际文件每行、`persist_unknown`、`disabled`、`rollback_failed` 和 `lock_held`，不能只检查日志或退出码。
+6. 用驱动级 fault injection 分别让真实 `LockFileEx` acquire 与 `UnlockFileEx` release 返回失败。acquire 失败必须在任何 validate/write 之前拒绝事务，code/ring/file 不变且不能误清 UNKNOWN latch；release 失败必须使结果 UNKNOWN，不得按 OK 恢复 code。检查 fd 仍按预期关闭、OVERLAPPED 生命周期有效且 unlock 在 close 前执行，不能把 `lock_held=false` 的观测 mutation 当成这项 OS fault 覆盖。
 
-若要在 Windows CTest 中自动化第 1–5 项，应先为现有 POSIX TLS/fault 夹具提供原生 socket/线程移植，再把对应 target 纳入该主机的构建；在此之前，本文件不声称这些 ENROLL 场景已在 Windows 执行。POSIX 的 `flock` 行为与现有测试保持通过，Windows 的独占锁正确性目前只有共享实现、源码合同和 Linux 状态机证据。
+若要在 Windows CTest 中自动化第 1–6 项，应先为现有 POSIX TLS/fault 夹具提供原生 socket/线程移植，再把对应 target 纳入该主机的构建；在此之前，本文件不声称这些 ENROLL 场景已在 Windows 执行。POSIX 的 `flock` 行为与现有测试保持通过，Windows 的独占锁正确性目前只有共享实现、源码合同和 Linux 状态机证据。

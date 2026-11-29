@@ -546,7 +546,7 @@ static int net_truncate_fd(CoreAppNetTransport *t, int fd, long size, long expec
     (void)t;
 #endif
     if (NET_LSEEK(fd, 0, SEEK_END) != expected_end) {
-        errno = ESTALE;
+        errno = EIO;
         return -1;
     }
     return NET_TRUNCATE(fd, size);
