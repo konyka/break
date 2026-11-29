@@ -557,6 +557,40 @@ static void create_entity_rollback(World *w, u32 idx, bool from_free_stack) {
     w->cache_version++;
 }
 
+static bool place_in_empty_archetype(World *w, u32 idx) {
+    w->entity_archetype[idx] = 0;
+    w->entity_index[idx] = 0;
+
+    /* Update entity bitmap */
+    w->entity_bitmap[idx / 64] |= (u64)1 << (idx % 64);
+    /* Invalidate query cache on structural change */
+    w->cache_version++;
+
+    Archetype *empty = &w->archetypes[0];
+    if (!empty->chunks) {
+        empty->chunks = chunk_alloc(empty->chunk_bytes);
+        if (!empty->chunks) return false;
+        empty->chunks->capacity = empty->chunk_capacity;
+        empty->chunk_tail = empty->chunks;
+    }
+    Chunk *c = empty->chunk_tail;
+    if (c->count >= c->capacity) {
+        Chunk *nc = chunk_alloc(empty->chunk_bytes);
+        if (!nc) return false;
+        nc->capacity = empty->chunk_capacity;
+        c->next = nc;
+        empty->chunk_tail = nc;
+        c = nc;
+    }
+
+    u32 ei = c->count++;
+    u32 *entities = (u32 *)((u8 *)c + empty->entity_offset);
+    entities[ei] = idx;
+    w->entity_index[idx] = empty->total_count;
+    empty->total_count++;
+    return true;
+}
+
 Entity world_create_entity(World *w) {
     u32 idx;
     bool from_free_stack = false;
@@ -575,43 +609,64 @@ Entity world_create_entity(World *w) {
         w->entities[idx].generation = 1;
     }
 
-    w->entity_archetype[idx] = 0;
-    w->entity_index[idx] = 0;
-
-    /* Update entity bitmap */
-    w->entity_bitmap[idx / 64] |= (u64)1 << (idx % 64);
-    /* Invalidate query cache on structural change */
-    w->cache_version++;
-
-    Archetype *empty = &w->archetypes[0];
-    if (!empty->chunks) {
-        empty->chunks = chunk_alloc(empty->chunk_bytes);
-        if (!empty->chunks) {
-            create_entity_rollback(w, idx, from_free_stack);
-            return ENTITY_NULL;
-        }
-        empty->chunks->capacity = empty->chunk_capacity;
-        empty->chunk_tail = empty->chunks;
+    if (!place_in_empty_archetype(w, idx)) {
+        create_entity_rollback(w, idx, from_free_stack);
+        return ENTITY_NULL;
     }
-    Chunk *c = empty->chunk_tail;
-    if (c->count >= c->capacity) {
-        Chunk *nc = chunk_alloc(empty->chunk_bytes);
-        if (!nc) {
-            create_entity_rollback(w, idx, from_free_stack);
-            return ENTITY_NULL;
+    return w->entities[idx];
+}
+
+Entity world_create_entity_at(World *w, Entity wanted) {
+    if (!w || wanted.index == 0 || wanted.generation == 0 ||
+        wanted.index >= ECS_MAX_ENTITIES) return ENTITY_NULL;
+    u32 idx = wanted.index;
+    if (w->entity_bitmap[idx / 64] & ((u64)1 << (idx % 64))) return ENTITY_NULL;
+
+    u32 old_count = w->entity_count;
+    u32 old_cache_version = w->cache_version;
+    Entity old_slot = w->entities[idx];
+    u32 free_pos = 0;
+    bool removed_from_free_stack = false;
+    if (idx < old_count) {
+        while (free_pos < w->free_stack_top && w->free_stack[free_pos] != idx) free_pos++;
+        if (free_pos < w->free_stack_top) {
+            memmove(&w->free_stack[free_pos], &w->free_stack[free_pos + 1],
+                    (usize)(w->free_stack_top - free_pos - 1) * sizeof(*w->free_stack));
+            w->free_stack_top--;
+            removed_from_free_stack = true;
         }
-        nc->capacity = empty->chunk_capacity;
-        c->next = nc;
-        empty->chunk_tail = nc;
-        c = nc;
+    } else {
+        for (u32 i = old_count; i < idx; i++) {
+            w->entities[i].index = i;
+            w->entities[i].generation = 0;
+            w->free_stack[w->free_stack_top++] = i;
+        }
+        w->entity_count = idx + 1;
     }
+    w->entities[idx].index = idx;
+    w->entities[idx].generation = wanted.generation;
 
-    u32 ei = c->count++;
-    u32 *entities = (u32 *)((u8 *)c + empty->entity_offset);
-    entities[ei] = idx;
-    w->entity_index[idx] = empty->total_count;
-    empty->total_count++;
-
+    if (!place_in_empty_archetype(w, idx)) {
+        w->entity_bitmap[idx / 64] &= ~((u64)1 << (idx % 64));
+        w->entity_archetype[idx] = 0;
+        w->entity_index[idx] = 0;
+        w->entities[idx] = old_slot;
+        if (removed_from_free_stack) {
+            memmove(&w->free_stack[free_pos + 1], &w->free_stack[free_pos],
+                    (usize)(w->free_stack_top - free_pos) * sizeof(*w->free_stack));
+            w->free_stack[free_pos] = idx;
+            w->free_stack_top++;
+        } else if (idx >= old_count) {
+            for (u32 i = old_count; i < idx; i++) {
+                w->entities[i].index = 0;
+                w->entities[i].generation = 0;
+            }
+            w->free_stack_top -= idx - old_count;
+            w->entity_count = old_count;
+        }
+        w->cache_version = old_cache_version;
+        return ENTITY_NULL;
+    }
     return w->entities[idx];
 }
 

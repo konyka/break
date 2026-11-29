@@ -1375,6 +1375,200 @@ TEST(ecs_added_component_is_zeroed_on_reused_slot) {
     world_destroy(w);
 }
 
+static u32 live_entity_count(World *w) {
+    u32 count = 0u;
+    for (u32 i = 1u; i < w->entity_count; ++i) {
+        if (world_entity_exists(w, w->entities[i])) ++count;
+    }
+    return count;
+}
+
+static bool index_is_live(const World *w, u32 index) {
+    return (w->entity_bitmap[index / 64u] & ((u64)1 << (index % 64u))) != 0u;
+}
+
+TEST(ecs_create_entity_at_recreates_destroyed_index) {
+    World *w = world_create();
+    ASSERT_NOT_NULL(w);
+    Entity a = world_create_entity(w);
+    Entity b = world_create_entity(w);
+    Entity c = world_create_entity(w);
+    world_destroy_entity(w, a);
+    world_destroy_entity(w, b);
+    world_destroy_entity(w, c);
+    ASSERT_EQ(w->free_stack_top, 3u);
+
+    Entity wanted = {b.index, 7u};
+    Entity got = world_create_entity_at(w, wanted);
+    ASSERT_EQ(got.index, b.index);
+    ASSERT_EQ(got.generation, 7u);
+    ASSERT_TRUE(world_entity_exists(w, got));
+    ASSERT_FALSE(world_entity_exists(w, b));
+    ASSERT_EQ(w->entity_count, 4u);
+    ASSERT_EQ(w->free_stack_top, 2u);
+    ASSERT_EQ(live_entity_count(w), 1u);
+
+    Entity next_c = world_create_entity(w);
+    Entity next_a = world_create_entity(w);
+    Entity fresh = world_create_entity(w);
+    ASSERT_EQ(next_c.index, c.index);
+    ASSERT_EQ(next_c.generation, 3u);
+    ASSERT_EQ(next_a.index, a.index);
+    ASSERT_EQ(next_a.generation, 3u);
+    ASSERT_EQ(fresh.index, 4u);
+    ASSERT_EQ(fresh.generation, 1u);
+    ASSERT_TRUE(world_entity_exists(w, got));
+    ASSERT_EQ(live_entity_count(w), 4u);
+    world_destroy(w);
+}
+
+TEST(ecs_create_entity_at_past_end_frees_gap) {
+    World *w = world_create();
+    ASSERT_NOT_NULL(w);
+    Entity first = world_create_entity(w);
+    ASSERT_EQ(first.index, 1u);
+
+    Entity wanted = {5u, 3u};
+    Entity got = world_create_entity_at(w, wanted);
+    ASSERT_EQ(got.index, 5u);
+    ASSERT_EQ(got.generation, 3u);
+    ASSERT_TRUE(world_entity_exists(w, got));
+    ASSERT_EQ(w->entity_count, 6u);
+    ASSERT_EQ(w->free_stack_top, 3u);
+    ASSERT_EQ(live_entity_count(w), 2u);
+    for (u32 i = 2u; i < 5u; ++i) {
+        Entity gap0 = {i, 0u};
+        Entity gap1 = {i, 1u};
+        ASSERT_FALSE(index_is_live(w, i));
+        ASSERT_FALSE(world_entity_exists(w, gap0));
+        ASSERT_FALSE(world_entity_exists(w, gap1));
+    }
+
+    Entity made[3];
+    bool seen[5] = {false, false, false, false, false};
+    for (u32 i = 0u; i < 3u; ++i) {
+        made[i] = world_create_entity(w);
+        ASSERT_TRUE(entity_valid(made[i]));
+        ASSERT_TRUE(made[i].index >= 2u && made[i].index < 5u);
+        ASSERT_NEQ(made[i].index, got.index);
+        ASSERT_EQ(made[i].generation, 1u);
+        ASSERT_FALSE(seen[made[i].index]);
+        seen[made[i].index] = true;
+    }
+    for (u32 i = 0u; i < 3u; ++i) ASSERT_TRUE(world_entity_exists(w, made[i]));
+    ASSERT_TRUE(world_entity_exists(w, first));
+    ASSERT_TRUE(world_entity_exists(w, got));
+    ASSERT_EQ(live_entity_count(w), 5u);
+
+    Entity fresh = world_create_entity(w);
+    ASSERT_EQ(fresh.index, 6u);
+    ASSERT_EQ(fresh.generation, 1u);
+    world_destroy(w);
+}
+
+TEST(ecs_create_entity_at_fills_gap_index_keeping_free_order) {
+    World *w = world_create();
+    ASSERT_NOT_NULL(w);
+    Entity end = {5u, 1u};
+    ASSERT_EQ(world_create_entity_at(w, end).index, 5u);
+    ASSERT_EQ(w->free_stack_top, 4u);
+
+    Entity wanted = {3u, 9u};
+    Entity got = world_create_entity_at(w, wanted);
+    ASSERT_EQ(got.index, 3u);
+    ASSERT_EQ(got.generation, 9u);
+    ASSERT_TRUE(world_entity_exists(w, got));
+    ASSERT_EQ(w->entity_count, 6u);
+    ASSERT_EQ(w->free_stack_top, 3u);
+
+    Entity n4 = world_create_entity(w);
+    Entity n2 = world_create_entity(w);
+    Entity n1 = world_create_entity(w);
+    ASSERT_EQ(n4.index, 4u);
+    ASSERT_EQ(n2.index, 2u);
+    ASSERT_EQ(n1.index, 1u);
+    ASSERT_EQ(n4.generation, 1u);
+    ASSERT_EQ(n2.generation, 1u);
+    ASSERT_EQ(n1.generation, 1u);
+    ASSERT_EQ(live_entity_count(w), 5u);
+    world_destroy(w);
+}
+
+TEST(ecs_create_entity_at_refuses_invalid_requests) {
+    World *w = world_create();
+    ASSERT_NOT_NULL(w);
+    Entity live = world_create_entity(w);
+    Entity dead = world_create_entity(w);
+    world_destroy_entity(w, dead);
+    u32 count = w->entity_count;
+    u32 top = w->free_stack_top;
+    u32 live_count = live_entity_count(w);
+
+    Entity refused[] = {
+        {live.index, live.generation},
+        {live.index, live.generation + 5u},
+        {0u, 1u},
+        {dead.index, 0u},
+        {10u, 0u},
+        {ECS_MAX_ENTITIES, 1u},
+        {ECS_MAX_ENTITIES + 7u, 1u},
+    };
+    for (u32 i = 0u; i < sizeof(refused) / sizeof(refused[0]); ++i) {
+        Entity got = world_create_entity_at(w, refused[i]);
+        ASSERT_EQ(got.index, 0u);
+        ASSERT_EQ(got.generation, 0u);
+        ASSERT_EQ(w->entity_count, count);
+        ASSERT_EQ(w->free_stack_top, top);
+        ASSERT_EQ(live_entity_count(w), live_count);
+        ASSERT_TRUE(world_entity_exists(w, live));
+        ASSERT_FALSE(index_is_live(w, dead.index));
+    }
+    {
+        Entity wanted = {3u, 1u};
+        Entity got = world_create_entity_at(NULL, wanted);
+        ASSERT_EQ(got.index, 0u);
+        ASSERT_EQ(got.generation, 0u);
+    }
+    world_destroy(w);
+}
+
+TEST(ecs_create_entity_at_takes_components_and_destroys) {
+    World *w = world_create();
+    ASSERT_NOT_NULL(w);
+    world_register_component(w, COMP_POSITION, sizeof(Position));
+    world_register_component(w, COMP_VELOCITY, sizeof(Velocity));
+    Entity other = world_create_entity(w);
+
+    Entity wanted = {4u, 2u};
+    Entity got = world_create_entity_at(w, wanted);
+    ASSERT_TRUE(world_entity_exists(w, got));
+    Position *p = (Position *)world_add_component(w, got, COMP_POSITION);
+    ASSERT_NOT_NULL(p);
+    p->x = 12.5f;
+    ASSERT_NOT_NULL(world_add_component(w, got, COMP_VELOCITY));
+    p = (Position *)world_get_component(w, got, COMP_POSITION);
+    ASSERT_NOT_NULL(p);
+    ASSERT_FLOAT_EQ(p->x, 12.5f, 0.0f);
+
+    ComponentType types[] = {COMP_POSITION};
+    Query *q = world_query(w, types, 1);
+    ASSERT_NOT_NULL(q);
+    u32 rows = 0u;
+    QueryIter it = query_begin(q);
+    while (query_next(&it)) ++rows;
+    query_done(q);
+    ASSERT_EQ(rows, 1u);
+
+    world_destroy_entity(w, got);
+    ASSERT_FALSE(world_entity_exists(w, got));
+    ASSERT_TRUE(world_entity_exists(w, other));
+    ASSERT_TRUE(world_get_component(w, got, COMP_POSITION) == NULL);
+    Entity reused = world_create_entity(w);
+    ASSERT_EQ(reused.index, 4u);
+    ASSERT_EQ(reused.generation, 4u);
+    world_destroy(w);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(ecs_world_replace_rejects_malformed_query_without_consuming_replacement);
     RUN_TEST(ecs_world_replace_rejects_inline_query_pointer_mismatch);
@@ -1424,4 +1618,9 @@ TEST_MAIN_BEGIN()
     RUN_TEST(ecs_query_optional);
     RUN_TEST(ecs_query_exclude_optional_combined);
     RUN_TEST(ecs_added_component_is_zeroed_on_reused_slot);
+    RUN_TEST(ecs_create_entity_at_recreates_destroyed_index);
+    RUN_TEST(ecs_create_entity_at_past_end_frees_gap);
+    RUN_TEST(ecs_create_entity_at_fills_gap_index_keeping_free_order);
+    RUN_TEST(ecs_create_entity_at_refuses_invalid_requests);
+    RUN_TEST(ecs_create_entity_at_takes_components_and_destroys);
 TEST_MAIN_END()
