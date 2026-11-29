@@ -1861,7 +1861,7 @@ if(CORE_APP_ENABLE_NETWORK AND BREAK_ENABLE_SNOWFLAKE)
             "BREAK_ENABLE_CRYPTO=ON: the core_app transport only speaks AUTH-v2")
     endif()
     target_sources(core_app PRIVATE apps/core_app/core_app_net_transport.c
-        src/core/clock_offset.c)
+        src/core/clock_offset.c src/platform/keyring_lock.c)
     target_link_libraries(core_app PRIVATE break_net break_online break_ecs_replication)
     target_compile_definitions(core_app PRIVATE CORE_APP_NET_TRANSPORT=1)
     target_compile_definitions(core_app_runtime PRIVATE CORE_APP_NET_TRANSPORT=1)
@@ -2960,7 +2960,7 @@ endif()
 # editor remote key provisioning: generates a per-device AUTH-v2 key into a
 # --remote-keyring-file plus the device's raw PSK file (needs the CSPRNG).
 if(BREAK_ENABLE_CRYPTO AND TARGET break_crypto)
-    add_executable(break_keygen tools/break_keygen.c)
+    add_executable(break_keygen tools/break_keygen.c src/platform/keyring_lock.c)
     target_link_libraries(break_keygen PRIVATE break_crypto)
     if(ENGINE_BUILD_TESTS)
         add_test(NAME test_break_keygen
@@ -5887,6 +5887,7 @@ endif()
         # a step held on another thread forces the reactor stop to time out.
         add_executable(test_core_app_net_transport tests/test_core_app_net_transport.c
             apps/core_app/core_app_net_transport.c src/network/network.c src/platform/platform_fs.c
+            src/platform/keyring_lock.c
             src/core/trace_core_app.c src/core/clock_offset.c
             src/platform/time.c src/physics/physics_sync.c src/physics/physics.c
             src/physics/bvh.c src/math/math.c src/core/log.c src/core/profiler.c)
@@ -9374,6 +9375,21 @@ endif()
     target_include_directories(test_break_keyring PRIVATE ${TEST_INCLUDE_DIRS})
     add_test(NAME test_break_keyring COMMAND test_break_keyring)
     set_tests_properties(test_break_keyring PROPERTIES LABELS "headless;security")
+
+    add_executable(test_keyring_lock tests/test_keyring_lock.c
+        src/platform/keyring_lock.c)
+    target_include_directories(test_keyring_lock PRIVATE ${TEST_INCLUDE_DIRS})
+    target_link_libraries(test_keyring_lock PRIVATE Threads::Threads)
+    add_test(NAME test_keyring_lock COMMAND test_keyring_lock)
+    set_tests_properties(test_keyring_lock PROPERTIES LABELS "headless;security;platform")
+    add_test(NAME test_keyring_lock_windows_contract
+        COMMAND ${CMAKE_COMMAND}
+            -DLOCK_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/src/platform/keyring_lock.c
+            -DCORE_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app/core_app_net_transport.c
+            -DKEYGEN_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tools/break_keygen.c
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_keyring_lock_windows.cmake)
+    set_tests_properties(test_keyring_lock_windows_contract PROPERTIES
+        LABELS "headless;security;platform_contract")
 
     if(BREAK_ENABLE_CRYPTO AND TARGET break_crypto)
         add_executable(test_break_enroll tests/test_break_enroll.c

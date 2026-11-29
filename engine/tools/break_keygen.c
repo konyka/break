@@ -33,11 +33,12 @@
  * file, or a keyring line that is not "<16 hex> <64 hex>". On any failure
  * neither file is changed (the device file is removed again if the keyring
  * append fails, the ring is truncated back, a ring this run created is
- * removed). Key bytes are wiped before exit. Windows: file modes are not
- * owner-only there and no lock or symlink guard exists; the 0600 claim is
- * POSIX only. */
+ * removed). Key bytes are wiped before exit. Windows: file modes and symlink
+ * guards are not owner-only there; the 0600 claim is POSIX only. The shared
+ * exclusive LockFileEx protocol is held through the whole transaction. */
 #include <crypto/break_crypto.h>
 #include <network/break_keyring.h> /* limits only; break_net is not linked */
+#include <platform/keyring_lock.h>
 
 #include <errno.h>
 #include <fcntl.h>
@@ -102,16 +103,30 @@ static int kg_lower_eq(const char *a, const char *b, size_t n) {
     return 1;
 }
 
+static int kg_close_ring(BreakKeyringLock *lock, int fd) {
+    bool unlocked = break_keyring_lock_release(lock);
+    int closed = KG_CLOSE(fd);
+    return unlocked && closed == 0 ? 0 : -1;
+}
+
 /* Opens the ring read/write and locks it. *created reports whether this run
  * created it. POSIX: no symlink follow, regular file only, and (unless this
  * run created it) not accessible by group/other. The lock is re-verified
  * against the path so a ring unlinked by a failing creator is retried. */
-static int kg_open_ring(const char *path, int *created) {
+static int kg_open_ring(const char *path, int *created, BreakKeyringLock *lock) {
     int attempt = 0;
     *created = 0;
+    memset(lock, 0, sizeof(*lock));
 #if defined(_WIN32)
-    (void)attempt;
-    return _open(path, _O_RDWR | _O_CREAT | _O_BINARY, KG_MODE); /* no lock or mode guard here */
+    {
+        int fd = _open(path, _O_RDWR | _O_CREAT | _O_BINARY, KG_MODE);
+        (void)attempt;
+        if (fd >= 0 && !break_keyring_lock_acquire(lock, fd)) {
+            _close(fd);
+            return -1;
+        }
+        return fd;
+    }
 #else
     for (attempt = 0; attempt < 8; attempt++) {
         struct stat fst, pst;
@@ -126,21 +141,22 @@ static int kg_open_ring(const char *path, int *created) {
                     path);
             return -1;
         }
-        if (flock(fd, LOCK_EX) != 0 || fstat(fd, &fst) != 0 || !S_ISREG(fst.st_mode)) {
+        if (!break_keyring_lock_acquire(lock, fd) || fstat(fd, &fst) != 0 ||
+            !S_ISREG(fst.st_mode)) {
             fprintf(stderr, "break_keygen: keyring '%s' is not a lockable regular file\n", path);
-            close(fd);
+            (void)kg_close_ring(lock, fd);
             return -1;
         }
         if (!*created && (fst.st_mode & 077) != 0) {
             fprintf(stderr, "break_keygen: keyring '%s' is accessible by group/other "
                             "(chmod 600 first)\n", path);
-            close(fd);
+            (void)kg_close_ring(lock, fd);
             return -1;
         }
         if (lstat(path, &pst) == 0 && pst.st_ino == fst.st_ino && pst.st_dev == fst.st_dev) {
             return fd;
         }
-        close(fd); /* unlinked or replaced while we waited for the lock: retry */
+        (void)kg_close_ring(lock, fd); /* unlinked or replaced while we waited for the lock: retry */
         *created = 0;
     }
     return -1;
@@ -248,11 +264,13 @@ static int kg_write_all(int fd, const void *p, size_t n) {
 int main(int argc, char **argv) {
     static const char hex[] = "0123456789abcdef";
     unsigned char psk[32];
+    BreakKeyringLock ring_lock;
     char line[16u + 1u + 64u + 1u + 1u];
     unsigned count = 0u, max_keys = KG_EDITOR_KEYS;
     int needs_lf = 0, created = 0;
     int ring_fd, fd, ok;
     size_t i, ring_size = 0u, add, max_ring;
+    memset(&ring_lock, 0, sizeof(ring_lock));
     if (argc >= 2 && strcmp(argv[1], "--max-keys") == 0) {
         if (argc != 6 || !kg_parse_max_keys(argv[2], &max_keys)) {
             fprintf(stderr, "break_keygen: --max-keys takes a decimal number 1..%u\n",
@@ -275,7 +293,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "break_keygen: key id must be 16 hex digits\n");
         return 2;
     }
-    ring_fd = kg_open_ring(argv[1], &created);
+    ring_fd = kg_open_ring(argv[1], &created, &ring_lock);
     if (ring_fd < 0) {
         return 1;
     }
@@ -317,7 +335,9 @@ int main(int argc, char **argv) {
     line[add + 81u] = '\n';
     kg_wipe(psk, sizeof(psk));
     ok = KG_LSEEK(ring_fd, 0, SEEK_END) >= 0 && kg_write_all(ring_fd, line, add + KG_LINE);
-#if !defined(_WIN32)
+#if defined(_WIN32)
+    if (ok && _commit(ring_fd) != 0) ok = 0;
+#else
     if (ok && fsync(ring_fd) != 0) ok = 0;
 #endif
     kg_wipe(line, sizeof(line));
@@ -326,7 +346,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "break_keygen: appending to the keyring failed\n");
         goto fail_ring;
     }
-    if (KG_CLOSE(ring_fd) != 0) {
+    if (kg_close_ring(&ring_lock, ring_fd) != 0) {
         fprintf(stderr, "break_keygen: closing the keyring failed\n");
         return 1;
     }
@@ -341,6 +361,8 @@ fail_ring:
     if (created && ring_size == 0u) {
         (void)remove(argv[1]);
     }
-    (void)KG_CLOSE(ring_fd);
+    if (kg_close_ring(&ring_lock, ring_fd) != 0) {
+        fprintf(stderr, "break_keygen: closing the keyring after a failure failed\n");
+    }
     return 1;
 }

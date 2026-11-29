@@ -255,7 +255,8 @@ typedef enum CoreAppNetEnrollIoFault {
     CORE_APP_NET_ENROLL_IO_FAULT_EINTR_ONCE = 1u << 1,
     CORE_APP_NET_ENROLL_IO_FAULT_FSYNC_FIRST = 1u << 2,
     CORE_APP_NET_ENROLL_IO_FAULT_FSYNC_SECOND = 1u << 3,
-    CORE_APP_NET_ENROLL_IO_FAULT_TRUNCATE = 1u << 4
+    CORE_APP_NET_ENROLL_IO_FAULT_TRUNCATE = 1u << 4,
+    CORE_APP_NET_ENROLL_IO_FAULT_EXTERNAL_APPEND_BEFORE_TRUNCATE = 1u << 5
 } CoreAppNetEnrollIoFault;
 
 typedef struct CoreAppNetEnrollIoTestView {
@@ -263,8 +264,13 @@ typedef struct CoreAppNetEnrollIoTestView {
     u64 syncs;
     u64 truncates;
     bool unknown;
+    bool lock_held;
 } CoreAppNetEnrollIoTestView;
 
+typedef void (*CoreAppNetEnrollIoHookFn)(void *user);
+void core_app_net_transport_enroll_io_hook_for_test(CoreAppNetTransport *transport,
+                                                     CoreAppNetEnrollIoHookFn hook,
+                                                     void *user);
 void core_app_net_transport_enroll_io_fault_for_test(CoreAppNetTransport *transport,
                                                       u32 fault_mask);
 void core_app_net_transport_enroll_io_view_for_test(const CoreAppNetTransport *transport,

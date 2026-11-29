@@ -3871,6 +3871,48 @@ static int ring_file_key_line_index(const char *path, const u8 key_id[8]) {
     return -1;
 }
 
+typedef struct RingExternalAppendHook {
+    const char *path;
+    const u8 *key_id;
+    u8 psk_base;
+    u32 calls;
+    bool ok;
+} RingExternalAppendHook;
+
+static bool ring_append_unlocked_key(const char *path, const u8 key_id[8], u8 psk_base) {
+    static const char hex[] = "0123456789abcdef";
+    char line[82];
+    u8 psk[32];
+    int fd = open(path, O_RDWR | O_APPEND);
+    bool ok = fd >= 0;
+    ring_psk(psk, psk_base);
+    for (u32 i = 0u; i < 8u; ++i) {
+        line[2u * i] = hex[key_id[i] >> 4];
+        line[2u * i + 1u] = hex[key_id[i] & 0x0fu];
+    }
+    line[16] = ' ';
+    for (u32 i = 0u; i < 32u; ++i) {
+        line[17u + 2u * i] = hex[psk[i] >> 4];
+        line[18u + 2u * i] = hex[psk[i] & 0x0fu];
+    }
+    line[81] = '\n';
+    if (ok) {
+        ssize_t written;
+        do {
+            written = write(fd, line, sizeof(line));
+        } while (written < 0 && errno == EINTR);
+        ok = written == (ssize_t)sizeof(line) && fsync(fd) == 0;
+    }
+    if (fd >= 0 && close(fd) != 0) ok = false;
+    return ok;
+}
+
+static void ring_external_append_hook(void *user) {
+    RingExternalAppendHook *hook = (RingExternalAppendHook *)user;
+    hook->calls++;
+    hook->ok = ring_append_unlocked_key(hook->path, hook->key_id, hook->psk_base);
+}
+
 typedef struct RingExternalWriter {
     const char *path;
     u32 first_id;
@@ -4473,6 +4515,57 @@ TEST(enrollment_truncate_failure_keeps_partial_record_until_repair_and_restart) 
     ASSERT_TRUE(stopped_last);
 }
 
+TEST(enrollment_external_append_before_truncate_is_unknown_and_preserves_the_line) {
+    RingFixture f;
+    RingClient enrollee, later;
+    RingExternalAppendHook hook;
+    CoreAppNetEnrollIoTestView io;
+    u8 code_a[16], code_b[16], external_id[8], external_psk[32];
+    u8 issued[41] = {0}, later_reply[41] = {0};
+    bool started, enrolled = false, cancelled = true, later_ok = false, stopped;
+    bool external_preserved = false;
+    u32 codes_after = 0u, file_keys = 0u;
+    enroll_test_code(code_a, 0x20u);
+    enroll_test_code(code_b, 0x50u);
+    ring_writer_id(external_id, 0x7654u);
+    ring_psk(external_psk, 0x65u);
+    memset(&hook, 0, sizeof(hook));
+    memset(&io, 0, sizeof(io));
+    started = ring_enrollment_start(&f, "core_app_enroll_truncate_interleave", 3u);
+    if (started) {
+        enrolled = ring_enroll_once(&enrollee, &f, code_a, issued);
+        hook.path = f.ring;
+        hook.key_id = external_id;
+        hook.psk_base = 0x65u;
+        core_app_net_transport_enroll_io_hook_for_test(f.transport,
+                                                        ring_external_append_hook, &hook);
+        core_app_net_transport_enroll_io_fault_for_test(
+            f.transport, CORE_APP_NET_ENROLL_IO_FAULT_EXTERNAL_APPEND_BEFORE_TRUNCATE);
+        cancelled = core_app_net_transport_enroll_cancel_for_test(f.transport, code_a, issued + 1u);
+        core_app_net_transport_enroll_io_view_for_test(f.transport, &io);
+        codes_after = core_app_net_transport_enroll_code_count_for_test(f.transport);
+        file_keys = ring_file_key_count(f.ring);
+        external_preserved = ring_file_has_key(f.ring, external_id, external_psk);
+        later_ok = ring_enroll_once(&later, &f, code_b, later_reply);
+    }
+    stopped = ring_fixture_stop(&f);
+    ring_fixture_dispose(&f);
+    ASSERT_TRUE(started);
+    ASSERT_TRUE(enrolled);
+    ASSERT_EQ(issued[0], 0u);
+    ASSERT_FALSE(cancelled);
+    ASSERT_EQ(hook.calls, 1u);
+    ASSERT_TRUE(hook.ok);
+    ASSERT_TRUE(external_preserved);
+    ASSERT_EQ(file_keys, 3u);
+    ASSERT_TRUE(io.unknown);
+    ASSERT_TRUE(io.lock_held);
+    ASSERT_EQ(codes_after, 1u);
+    ASSERT_TRUE(later_ok);
+    ASSERT_TRUE(enroll_reply_rejected(later_reply));
+    ASSERT_TRUE(stopped);
+}
+
 TEST(enrollment_rollback_failure_is_visible_and_disables_later_enrollment) {
     RingFixture f;
     RingClient enrollee, later;
@@ -4983,6 +5076,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(enrollment_first_sync_failure_rolls_back_and_allows_retry);
     RUN_TEST(enrollment_second_sync_failure_keeps_issue_and_disables_later_enrollment);
     RUN_TEST(enrollment_truncate_failure_keeps_partial_record_until_repair_and_restart);
+    RUN_TEST(enrollment_external_append_before_truncate_is_unknown_and_preserves_the_line);
     RUN_TEST(enrollment_rollback_failure_is_visible_and_disables_later_enrollment);
     RUN_TEST(enrollment_append_failure_is_visible_and_does_not_consume_the_code);
     RUN_TEST(enrollment_codes_reload_is_atomic_and_keeps_redeemed_state);

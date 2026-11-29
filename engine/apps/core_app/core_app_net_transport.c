@@ -22,6 +22,7 @@
 #include <network/break_prediction_session.h>
 #include <network/break_session.h>
 #include <physics/physics_sync.h>
+#include <platform/keyring_lock.h>
 #include <platform/platform_fs.h>
 #include <core/clock_offset.h>
 #include <core/trace_core_app.h>
@@ -269,7 +270,11 @@ struct CoreAppNetTransport {
     bool enroll_codes_rejected;
     bool enroll_append_valid;
     bool enroll_persistence_unknown;
+    BreakKeyringLock keyring_lock;
 #ifdef CORE_APP_NET_TRANSPORT_TESTING
+    CoreAppNetEnrollIoHookFn enroll_io_hook;
+    void *enroll_io_hook_user;
+    bool enroll_io_lock_held;
     u32 enroll_io_fault;
     u32 enroll_io_sync_index;
     u64 enroll_io_writes;
@@ -453,17 +458,25 @@ static u64 net_enroll_unix_ms(void *user) {
     return (u64)now.tv_sec * 1000u + (u64)now.tv_nsec / 1000000u;
 }
 
-static int net_open_keyring(const char *path) {
+static int net_open_keyring(CoreAppNetTransport *t, const char *path) {
+    int fd;
 #if defined(_WIN32)
-    return NET_OPEN(path, _O_RDWR | _O_APPEND | _O_BINARY);
+    fd = NET_OPEN(path, _O_RDWR | _O_APPEND | _O_BINARY);
 #else
-    int fd = NET_OPEN(path, O_RDWR | O_APPEND | O_NOFOLLOW);
-    if (fd >= 0 && flock(fd, LOCK_EX) != 0) {
+    fd = NET_OPEN(path, O_RDWR | O_APPEND | O_NOFOLLOW);
+#endif
+    memset(&t->keyring_lock, 0, sizeof(t->keyring_lock));
+    if (fd >= 0 && !break_keyring_lock_acquire(&t->keyring_lock, fd)) {
         (void)NET_CLOSE(fd);
         return -1;
     }
     return fd;
-#endif
+}
+
+static bool net_close_keyring(CoreAppNetTransport *t, int fd) {
+    bool unlocked = break_keyring_lock_release(&t->keyring_lock);
+    int closed = NET_CLOSE(fd);
+    return unlocked && closed == 0;
 }
 
 #if !defined(_WIN32)
@@ -516,9 +529,14 @@ static int net_sync_fd(CoreAppNetTransport *t, int fd) {
 #endif
 }
 
-static int net_truncate_fd(CoreAppNetTransport *t, int fd, long size) {
+static int net_truncate_fd(CoreAppNetTransport *t, int fd, long size, long expected_end) {
 #ifdef CORE_APP_NET_TRANSPORT_TESTING
+    t->enroll_io_lock_held = t->keyring_lock.locked;
     t->enroll_io_truncates++;
+    if ((t->enroll_io_fault & CORE_APP_NET_ENROLL_IO_FAULT_EXTERNAL_APPEND_BEFORE_TRUNCATE) != 0u) {
+        t->enroll_io_fault &= ~CORE_APP_NET_ENROLL_IO_FAULT_EXTERNAL_APPEND_BEFORE_TRUNCATE;
+        if (t->enroll_io_hook) t->enroll_io_hook(t->enroll_io_hook_user);
+    }
     if ((t->enroll_io_fault & CORE_APP_NET_ENROLL_IO_FAULT_TRUNCATE) != 0u) {
         t->enroll_io_fault &= ~CORE_APP_NET_ENROLL_IO_FAULT_TRUNCATE;
         errno = EIO;
@@ -527,11 +545,16 @@ static int net_truncate_fd(CoreAppNetTransport *t, int fd, long size) {
 #else
     (void)t;
 #endif
+    if (NET_LSEEK(fd, 0, SEEK_END) != expected_end) {
+        errno = ESTALE;
+        return -1;
+    }
     return NET_TRUNCATE(fd, size);
 }
 
 static bool net_restore_keyring_size(CoreAppNetTransport *t, int fd, long size) {
-    bool ok = net_truncate_fd(t, fd, size) == 0;
+    long expected_end = NET_LSEEK(fd, 0, SEEK_END);
+    bool ok = expected_end >= 0 && net_truncate_fd(t, fd, size, expected_end) == 0;
     if (net_sync_fd(t, fd) != 0) ok = false;
     return ok;
 }
@@ -557,7 +580,7 @@ static BreakEnrollPersistResult net_keyring_append_record(CoreAppNetTransport *t
 #ifdef CORE_APP_NET_TRANSPORT_TESTING
     t->enroll_io_sync_index = 0u;
 #endif
-    fd = net_open_keyring(t->keyring_file);
+    fd = net_open_keyring(t, t->keyring_file);
     if (fd < 0) goto done;
 #if !defined(_WIN32)
     if (!net_keyring_path_matches(fd, t->keyring_file, &identity)) goto done;
@@ -613,7 +636,9 @@ static BreakEnrollPersistResult net_keyring_append_record(CoreAppNetTransport *t
 #endif
     result = BREAK_ENROLL_PERSIST_OK;
 done:
-    if (fd >= 0) (void)NET_CLOSE(fd);
+    if (fd >= 0 && !net_close_keyring(t, fd) && result != BREAK_ENROLL_PERSIST_FAILED_UNKNOWN) {
+        result = BREAK_ENROLL_PERSIST_FAILED_UNKNOWN;
+    }
     break_keyring_destroy(disk);
     net_wipe(existing_psk, sizeof(existing_psk));
     net_wipe(line, sizeof(line));
@@ -628,7 +653,7 @@ static BreakEnrollPersistResult net_keyring_rollback_record(CoreAppNetTransport 
         memcmp(t->enroll_append_key_id, key_id, 8u) != 0) {
         return BREAK_ENROLL_PERSIST_FAILED_UNKNOWN;
     }
-    fd = net_open_keyring(t->keyring_file);
+    fd = net_open_keyring(t, t->keyring_file);
     if (fd < 0) return BREAK_ENROLL_PERSIST_FAILED_UNKNOWN;
 #ifdef CORE_APP_NET_TRANSPORT_TESTING
     t->enroll_io_sync_index = 0u;
@@ -641,13 +666,14 @@ static BreakEnrollPersistResult net_keyring_rollback_record(CoreAppNetTransport 
     ok = true;
 #endif
     if (ok && NET_LSEEK(fd, 0, SEEK_END) == t->enroll_append_end) {
-        bool truncated = net_truncate_fd(t, fd, t->enroll_append_start) == 0;
+        bool truncated = net_truncate_fd(t, fd, t->enroll_append_start,
+                                         t->enroll_append_end) == 0;
         bool synced = net_sync_fd(t, fd) == 0;
         ok = truncated && synced;
     } else {
         ok = false;
     }
-    (void)NET_CLOSE(fd);
+    if (!net_close_keyring(t, fd)) ok = false;
     if (ok) {
         t->enroll_append_valid = false;
         net_wipe(t->enroll_append_key_id, sizeof(t->enroll_append_key_id));
@@ -3130,6 +3156,14 @@ u32 core_app_net_transport_enroll_code_count_for_test(const CoreAppNetTransport 
     return transport ? break_enroll_code_count(transport->enroll) : 0u;
 }
 
+void core_app_net_transport_enroll_io_hook_for_test(CoreAppNetTransport *transport,
+                                                     CoreAppNetEnrollIoHookFn hook,
+                                                     void *user) {
+    if (!transport) return;
+    transport->enroll_io_hook = hook;
+    transport->enroll_io_hook_user = user;
+}
+
 void core_app_net_transport_enroll_io_fault_for_test(CoreAppNetTransport *transport,
                                                       u32 fault_mask) {
     if (transport) transport->enroll_io_fault = fault_mask;
@@ -3144,6 +3178,7 @@ void core_app_net_transport_enroll_io_view_for_test(const CoreAppNetTransport *t
     out->syncs = transport->enroll_io_syncs;
     out->truncates = transport->enroll_io_truncates;
     out->unknown = transport->enroll_persistence_unknown;
+    out->lock_held = transport->enroll_io_lock_held;
 }
 
 bool core_app_net_transport_enroll_cancel_for_test(CoreAppNetTransport *transport,
