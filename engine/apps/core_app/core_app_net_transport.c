@@ -97,7 +97,6 @@ _Static_assert(CORE_APP_VOICE_RELAY_MAX_FRAME_BYTES == BREAK_NET_CORE_VOICE_MAX_
 _Static_assert(CORE_APP_VOICE_MUTE_BYTES == BREAK_NET_CORE_VOICE_MUTE_PAYLOAD,
                "core_app voice mute size must match the registry payload limit");
 
-#define CORE_APP_NET_MAX_CONNECTIONS 8u
 #define CORE_APP_NET_EVENTS_PER_TICK 64u
 #define CORE_APP_NET_DRAIN_STEP_MS 1
 #define CORE_APP_NET_MAX_POLL_MS 100u
@@ -362,6 +361,8 @@ struct CoreAppNetTransport {
     BreakRuntimeCoordinator *world_coordinator;
     bool world_adapter_abandoned;
     Entity world_objects[CORE_APP_WORLD_OBJECT_COUNT];
+    bool world_prediction_slots_created;
+    Entity world_prediction_slots[CORE_APP_NET_MAX_CONNECTIONS];
     bool world_open[CORE_APP_NET_MAX_CONNECTIONS];
     bool world_desired_open[CORE_APP_NET_MAX_CONNECTIONS];
     bool world_admission_pending[CORE_APP_NET_MAX_CONNECTIONS];
@@ -1093,6 +1094,44 @@ static World *net_world_diagnostic_create(const CoreAppNetTransport *t) {
     return diagnostic;
 }
 
+/* With --world-replication and --prediction together, each connection slot's
+ * prediction body is also a World entity: 7 position (i32), 8 velocity (i32),
+ * 9 flags (u32, bit0 = the slot has an open prediction connection). The slot
+ * entities follow the fixed objects in slot order and live as long as the
+ * World, so a connection opening or closing only changes component values and
+ * a delta never has to create or destroy an entity. Only this mode registers
+ * 7..9, so the schema hash of either option alone stays as it was. */
+static bool net_world_create_prediction_slots(CoreAppNetTransport *t) {
+    static const BreakComponentSchema schemas[] = {
+        {7u, 1u, sizeof(i32), _Alignof(i32),
+         BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
+        {8u, 1u, sizeof(i32), _Alignof(i32),
+         BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
+        {9u, 1u, sizeof(u32), _Alignof(u32),
+         BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
+    };
+    for (u32 i = 0u; i < sizeof(schemas) / sizeof(schemas[0]); ++i) {
+        if (break_schema_register(t->world_schemas, &schemas[i]) != BREAK_SCHEMA_OK) return false;
+        world_register_component(t->world_authoritative, schemas[i].component_id,
+                                 (u32)schemas[i].size);
+    }
+    for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
+        Entity slot = world_create_entity(t->world_authoritative);
+        if (slot.index != CORE_APP_WORLD_OBJECT_COUNT + 1u + i || slot.generation != 1u) {
+            return false;
+        }
+        for (u32 component = 0u; component < sizeof(schemas) / sizeof(schemas[0]); ++component) {
+            if (!world_add_component(t->world_authoritative, slot,
+                                     schemas[component].component_id)) {
+                return false;
+            }
+        }
+        t->world_prediction_slots[i] = slot;
+    }
+    t->world_prediction_slots_created = true;
+    return true;
+}
+
 static bool net_world_create(CoreAppNetTransport *t) {
     static const BreakComponentSchema schemas[] = {
         {1u, 1u, sizeof(u32), _Alignof(u32),
@@ -1121,6 +1160,9 @@ static bool net_world_create(CoreAppNetTransport *t) {
         if (t->world_objects[i].index != i + 1u || t->world_objects[i].generation != 1u) {
             return false;
         }
+    }
+    if (t->prediction && t->world_replication && !net_world_create_prediction_slots(t)) {
+        return false;
     }
     t->world_session = net_world_session_create(t, 0u);
     if (!t->world_session) return false;
@@ -1493,6 +1535,8 @@ static void net_world_destroy(CoreAppNetTransport *t) {
     t->world_level_initialized = false;
     t->world_level_generation = 0u;
     memset(t->world_objects, 0, sizeof(t->world_objects));
+    t->world_prediction_slots_created = false;
+    memset(t->world_prediction_slots, 0, sizeof(t->world_prediction_slots));
 }
 
 static bool net_world_set_component(World *world, Entity entity, ComponentType component,
@@ -1517,6 +1561,31 @@ static void net_world_update(CoreAppNetTransport *t, const CoreAppSnapshotEntity
             !net_world_set_component(t->world_authoritative, handle, 4u, &entity->y) ||
             !net_world_set_component(t->world_authoritative, handle, 5u, &entity->z) ||
             !net_world_set_component(t->world_authoritative, handle, 6u, &entity->flags)) {
+            return;
+        }
+    }
+}
+
+static u32 net_world_prediction_get_u32(const u8 *bytes) {
+    return (u32)bytes[0] | ((u32)bytes[1] << 8u) | ((u32)bytes[2] << 16u) |
+           ((u32)bytes[3] << 24u);
+}
+
+/* Runs after the pump has applied this tick's prediction inputs and before
+ * the World is published, so the published snapshot carries them. A slot
+ * without an open prediction connection is written 0/0/0. */
+static void net_world_update_prediction(CoreAppNetTransport *t) {
+    if (!t->world_authoritative || !t->world_prediction_slots_created) return;
+    for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
+        const bool open = t->prediction_open[i];
+        const u8 *body = t->prediction_bodies[i];
+        const u32 position = open ? net_world_prediction_get_u32(body) : 0u;
+        const u32 velocity = open ? net_world_prediction_get_u32(body + 4) : 0u;
+        const u32 flags = open ? 1u : 0u;
+        Entity handle = t->world_prediction_slots[i];
+        if (!net_world_set_component(t->world_authoritative, handle, 7u, &position) ||
+            !net_world_set_component(t->world_authoritative, handle, 8u, &velocity) ||
+            !net_world_set_component(t->world_authoritative, handle, 9u, &flags)) {
             return;
         }
     }
@@ -2710,6 +2779,7 @@ static void net_tick(void *user, u32 tick, u64 level_generation,
     }
     u32 budget = CORE_APP_NET_EVENTS_PER_TICK;
     net_pump(t, (int)t->poll_ms, &budget, tick);
+    net_world_update_prediction(t);
     const u64 now_ms = time_microseconds() / 1000u;
     net_aspect_tick_drain(t, now_ms);
     net_world_tick_drain(t, now_ms);
@@ -3218,6 +3288,11 @@ bool core_app_net_transport_world_for_test(CoreAppNetTransport *transport,
     out->session = transport->world_session;
     out->created = out->schemas && out->authoritative && out->session;
     memcpy(out->objects, transport->world_objects, sizeof(out->objects));
+    if (transport->world_prediction_slots_created) {
+        memcpy(out->prediction_slots, transport->world_prediction_slots,
+               sizeof(out->prediction_slots));
+        out->prediction_slot_count = CORE_APP_NET_MAX_CONNECTIONS;
+    }
     out->level_generation = transport->world_level_generation;
     out->opened = transport->world_stats.opened;
     out->closed = transport->world_stats.closed;
@@ -3313,6 +3388,27 @@ void core_app_net_transport_world_reliable_tick_for_test(CoreAppNetTransport *tr
 
 void core_app_net_transport_world_fail_next_build_for_test(CoreAppNetTransport *transport) {
     if (transport) transport->world_fail_next_build = true;
+}
+
+bool core_app_net_transport_prediction_open_for_test(CoreAppNetTransport *transport, u64 key) {
+    int slot = transport ? net_slot_find(transport, key) : -1;
+    if (slot < 0 || !transport->prediction || !transport->prediction_session) return false;
+    if (transport->prediction_open[slot]) return true;
+    return net_prediction_open(transport, (u32)slot, key);
+}
+
+bool core_app_net_transport_prediction_apply_for_test(CoreAppNetTransport *transport, u64 key,
+                                                      i32 accel) {
+    const u32 bits = (u32)accel;
+    const u8 input[CORE_APP_PREDICTION_INPUT_BYTES] = {(u8)bits, (u8)(bits >> 8u),
+                                                       (u8)(bits >> 16u), (u8)(bits >> 24u)};
+    int slot = transport ? net_slot_find(transport, key) : -1;
+    if (slot < 0 || !transport->prediction || !transport->prediction_open[slot]) return false;
+    return net_prediction_apply(transport, key, transport->current_tick, input);
+}
+
+void core_app_net_transport_world_prediction_sync_for_test(CoreAppNetTransport *transport) {
+    if (transport) net_world_update_prediction(transport);
 }
 
 BreakNetReactor *core_app_net_transport_reactor_for_test(CoreAppNetTransport *transport) {

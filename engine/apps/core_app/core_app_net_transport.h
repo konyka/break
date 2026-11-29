@@ -17,6 +17,8 @@
 
 typedef struct CoreAppNetTransport CoreAppNetTransport;
 
+#define CORE_APP_NET_MAX_CONNECTIONS 8u
+
 /* Epochs the reliable World log (world_reliable_publish) keeps. */
 #define CORE_APP_NET_WORLD_LOG_CAPACITY 32u
 /* Unacknowledged reliable World packets per connection, kept below the World
@@ -170,6 +172,9 @@ typedef struct CoreAppNetWorldTestView {
     World *diagnostic;
     BreakWorldSession *session;
     Entity objects[2];
+    /* Combined --world-replication --prediction only; zero otherwise. */
+    Entity prediction_slots[CORE_APP_NET_MAX_CONNECTIONS];
+    u32 prediction_slot_count;
     u64 level_generation;
     u32 open_count;
     u64 opened;
@@ -235,6 +240,15 @@ void core_app_net_transport_world_drain_for_test(CoreAppNetTransport *transport,
 void core_app_net_transport_world_reliable_tick_for_test(CoreAppNetTransport *transport, u32 tick);
 /* Makes the next Runtime-path snapshot build fail once. */
 void core_app_net_transport_world_fail_next_build_for_test(CoreAppNetTransport *transport);
+/* Prediction seams: open the body of the slot holding `key` and apply one
+ * acceleration input to it through the transport's prediction apply path.
+ * False when prediction is off, the key has no slot, or the step refuses. */
+bool core_app_net_transport_prediction_open_for_test(CoreAppNetTransport *transport, u64 key);
+bool core_app_net_transport_prediction_apply_for_test(CoreAppNetTransport *transport, u64 key,
+                                                      i32 accel);
+/* Copies every slot's prediction body into the authoritative World once, as
+ * the tick does after the pump. */
+void core_app_net_transport_world_prediction_sync_for_test(CoreAppNetTransport *transport);
 /* Test-only (test_core_app_net_transport): the live reactor, or NULL. */
 BreakNetReactor *core_app_net_transport_reactor_for_test(CoreAppNetTransport *transport);
 /* Test-only: after the step that blocked the stop has returned, stops and

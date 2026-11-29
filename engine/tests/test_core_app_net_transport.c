@@ -656,9 +656,11 @@ static bool world_fixture_start_with(AspectTransportFixture *fixture, const char
     const char *fixtures = CORE_APP_TEST_STR(CORE_APP_TEST_SSL_FIXTURE_DIR);
     const bool legacy = fixture->config.world_use_legacy_publish;
     const bool reliable = fixture->config.world_reliable_publish;
+    const bool prediction = fixture->config.prediction;
     memset(fixture, 0, sizeof(*fixture));
     fixture->config.world_use_legacy_publish = legacy;
     fixture->config.world_reliable_publish = reliable;
+    fixture->config.prediction = prediction;
     snprintf(fixture->cert, sizeof(fixture->cert), "%s/snow_test_cert.pem", fixtures);
     snprintf(fixture->key, sizeof(fixture->key), "%s/snow_test_key.pem", fixtures);
     test_tmp(fixture->port_file, sizeof(fixture->port_file), name);
@@ -2913,6 +2915,340 @@ static usize world_collect_attempts(AspectTransportFixture *fixture, BreakConnec
     return count;
 }
 
+static bool world_prediction_start(AspectTransportFixture *fixture, const char *name,
+                                   bool world_enabled, bool prediction_enabled) {
+    memset(fixture, 0, sizeof(*fixture));
+    fixture->config.prediction = prediction_enabled;
+    return world_fixture_start_with(fixture, name, world_enabled, false);
+}
+
+static bool world_prediction_read(World *world, Entity slot, i32 *out_position,
+                                  i32 *out_velocity, u32 *out_flags) {
+    const i32 *position = (const i32 *)world_get_component(world, slot, 7u);
+    const i32 *velocity = (const i32 *)world_get_component(world, slot, 8u);
+    const u32 *flags = (const u32 *)world_get_component(world, slot, 9u);
+    if (!position || !velocity || !flags) return false;
+    *out_position = *position;
+    *out_velocity = *velocity;
+    *out_flags = *flags;
+    return true;
+}
+
+static bool world_prediction_slot_is_zero(World *world, Entity slot) {
+    i32 position = 1;
+    i32 velocity = 1;
+    u32 flags = 1u;
+    return world_prediction_read(world, slot, &position, &velocity, &flags) && position == 0 &&
+           velocity == 0 && flags == 0u;
+}
+
+static bool world_prediction_expect(const i32 *accels, u32 count, i32 *out_position,
+                                    i32 *out_velocity) {
+    u8 state[CORE_APP_PREDICTION_STATE_BYTES] = {0};
+    for (u32 i = 0u; i < count; ++i) {
+        const u32 bits = (u32)accels[i];
+        const u8 input[CORE_APP_PREDICTION_INPUT_BYTES] = {
+            (u8)bits, (u8)(bits >> 8u), (u8)(bits >> 16u), (u8)(bits >> 24u)};
+        if (!core_app_prediction_step(NULL, state, input, state)) return false;
+    }
+    *out_position = (i32)((u32)state[0] | ((u32)state[1] << 8u) | ((u32)state[2] << 16u) |
+                          ((u32)state[3] << 24u));
+    *out_velocity = (i32)((u32)state[4] | ((u32)state[5] << 8u) | ((u32)state[6] << 16u) |
+                          ((u32)state[7] << 24u));
+    return true;
+}
+
+static u64 world_prediction_base_schema_hash(void) {
+    const u32 flags = BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES;
+    const BreakComponentSchema schemas[] = {
+        {1u, 1u, sizeof(u32), _Alignof(u32), flags, NULL, NULL},
+        {2u, 1u, sizeof(u32), _Alignof(u32), flags, NULL, NULL},
+        {3u, 1u, sizeof(f32), _Alignof(f32), flags, NULL, NULL},
+        {4u, 1u, sizeof(f32), _Alignof(f32), flags, NULL, NULL},
+        {5u, 1u, sizeof(f32), _Alignof(f32), flags, NULL, NULL},
+        {6u, 1u, sizeof(u32), _Alignof(u32), flags, NULL, NULL},
+    };
+    BreakComponentSchemaRegistry *registry = break_schema_registry_create();
+    u64 hash = 0u;
+    bool ok = registry != NULL;
+    for (u32 i = 0u; ok && i < sizeof(schemas) / sizeof(schemas[0]); ++i) {
+        ok = break_schema_register(registry, &schemas[i]) == BREAK_SCHEMA_OK;
+    }
+    if (ok) hash = break_schema_hash(registry);
+    break_schema_registry_destroy(registry);
+    return hash;
+}
+
+TEST(world_prediction_slots_exist_only_in_combined_mode) {
+    AspectTransportFixture fixture;
+    CoreAppNetWorldTestView view;
+    bool started, viewed, layout = true, components = true, objects_clean = true;
+    usize entity_count = 0u;
+    u32 slot_count = 0u;
+    bool schemas_present = false;
+    bool destroyed;
+    bool world_started, world_viewed, world_schema_absent = false, world_destroyed;
+    usize world_entity_count = 0u;
+    u32 world_slot_count = 1u;
+    u64 world_hash = 0u;
+    bool prediction_started, prediction_viewed, prediction_destroyed;
+    bool prediction_no_world = false, prediction_schema_absent = false;
+    u32 prediction_slot_count = 1u;
+    const u64 base_hash = world_prediction_base_schema_hash();
+
+    started = world_prediction_start(&fixture, "core_app_world_prediction_combined.port", true,
+                                     true);
+    viewed = started && core_app_net_transport_world_for_test(fixture.transport, &view) &&
+             view.created;
+    if (viewed) {
+        slot_count = view.prediction_slot_count;
+        entity_count = break_world_entity_count(view.authoritative);
+        schemas_present = break_schema_lookup(view.schemas, 7u) &&
+                          break_schema_lookup(view.schemas, 8u) &&
+                          break_schema_lookup(view.schemas, 9u) &&
+                          break_schema_lookup(view.schemas, 7u)->size == sizeof(i32) &&
+                          break_schema_lookup(view.schemas, 8u)->size == sizeof(i32) &&
+                          break_schema_lookup(view.schemas, 9u)->size == sizeof(u32);
+        for (u32 i = 0u; i < 8u; ++i) {
+            Entity slot = view.prediction_slots[i];
+            layout = layout && slot.index == 3u + i && slot.generation == 1u;
+            components = components && world_prediction_slot_is_zero(view.authoritative, slot);
+            for (ComponentType component = 1u; component <= 6u; ++component) {
+                components = components &&
+                             world_get_component(view.authoritative, slot, component) == NULL;
+            }
+        }
+        for (u32 i = 0u; i < 2u; ++i) {
+            for (ComponentType component = 7u; component <= 9u; ++component) {
+                objects_clean = objects_clean && world_get_component(view.authoritative,
+                                                                     view.objects[i],
+                                                                     component) == NULL;
+            }
+        }
+    }
+    destroyed = started && transport_fixture_destroy(&fixture);
+    aspect_fixture_dispose(&fixture);
+
+    world_started = world_prediction_start(&fixture, "core_app_world_prediction_world_only.port",
+                                           true, false);
+    world_viewed = world_started &&
+                   core_app_net_transport_world_for_test(fixture.transport, &view) &&
+                   view.created;
+    if (world_viewed) {
+        world_slot_count = view.prediction_slot_count;
+        world_entity_count = break_world_entity_count(view.authoritative);
+        world_schema_absent = break_schema_lookup(view.schemas, 7u) == NULL &&
+                              break_schema_lookup(view.schemas, 8u) == NULL &&
+                              break_schema_lookup(view.schemas, 9u) == NULL &&
+                              view.authoritative->component_sizes[7] == 0u;
+        world_hash = break_schema_hash(view.schemas);
+    }
+    world_destroyed = world_started && transport_fixture_destroy(&fixture);
+    aspect_fixture_dispose(&fixture);
+
+    prediction_started = world_prediction_start(
+        &fixture, "core_app_world_prediction_prediction_only.port", false, true);
+    prediction_viewed = prediction_started &&
+                        core_app_net_transport_world_for_test(fixture.transport, &view);
+    if (prediction_viewed) {
+        prediction_slot_count = view.prediction_slot_count;
+        prediction_no_world = view.authoritative == NULL && view.schemas == NULL;
+        prediction_schema_absent = break_schema_lookup(view.schemas, 7u) == NULL;
+    }
+    prediction_destroyed = prediction_started && transport_fixture_destroy(&fixture);
+    aspect_fixture_dispose(&fixture);
+
+    ASSERT_TRUE(started);
+    ASSERT_TRUE(viewed);
+    ASSERT_EQ(slot_count, 8u);
+    ASSERT_EQ(entity_count, 10u);
+    ASSERT_TRUE(schemas_present);
+    ASSERT_TRUE(layout);
+    ASSERT_TRUE(components);
+    ASSERT_TRUE(objects_clean);
+    ASSERT_TRUE(destroyed);
+    ASSERT_TRUE(world_started);
+    ASSERT_TRUE(world_viewed);
+    ASSERT_EQ(world_slot_count, 0u);
+    ASSERT_EQ(world_entity_count, 2u);
+    ASSERT_TRUE(world_schema_absent);
+    ASSERT_NEQ(base_hash, 0u);
+    ASSERT_EQ(world_hash, base_hash);
+    ASSERT_TRUE(world_destroyed);
+    ASSERT_TRUE(prediction_started);
+    ASSERT_TRUE(prediction_viewed);
+    ASSERT_EQ(prediction_slot_count, 0u);
+    ASSERT_TRUE(prediction_no_world);
+    ASSERT_TRUE(prediction_schema_absent);
+    ASSERT_TRUE(prediction_destroyed);
+}
+
+/* Opens two authenticated connections with prediction open on both, applies
+ * accel 3, 3 on the first and -2 on the second, and syncs the World. */
+static bool world_prediction_two_bodies(AspectTransportFixture *fixture, const char *name,
+                                        BreakConnectionKey key_a, BreakConnectionKey key_b,
+                                        int *out_slot_a, int *out_slot_b) {
+    if (!world_prediction_start(fixture, name, true, true) || !world_fixture_open(fixture, key_a) ||
+        !break_net_reactor_enqueue_opened_for_test(fixture->reactor, key_b)) {
+        return false;
+    }
+    world_fixture_tick(fixture);
+    if (!world_fixture_welcome(fixture, key_a) || !world_fixture_welcome(fixture, key_b)) {
+        return false;
+    }
+    *out_slot_a = core_app_net_transport_world_slot_for_test(fixture->transport, key_a);
+    *out_slot_b = core_app_net_transport_world_slot_for_test(fixture->transport, key_b);
+    if (*out_slot_a < 0 || *out_slot_b < 0 || *out_slot_a == *out_slot_b ||
+        !core_app_net_transport_prediction_open_for_test(fixture->transport, key_a) ||
+        !core_app_net_transport_prediction_open_for_test(fixture->transport, key_b) ||
+        !core_app_net_transport_prediction_apply_for_test(fixture->transport, key_a, 3) ||
+        !core_app_net_transport_prediction_apply_for_test(fixture->transport, key_a, 3) ||
+        !core_app_net_transport_prediction_apply_for_test(fixture->transport, key_b, -2)) {
+        return false;
+    }
+    core_app_net_transport_world_prediction_sync_for_test(fixture->transport);
+    return true;
+}
+
+TEST(world_prediction_slots_mirror_each_connection_state) {
+    AspectTransportFixture fixture;
+    CoreAppNetWorldTestView view;
+    static const i32 accels_a[] = {3, 3};
+    static const i32 accels_b[] = {-2};
+    const BreakConnectionKey key_a = 0x2b0au;
+    const BreakConnectionKey key_b = 0x3b0au;
+    int slot_a = -1;
+    int slot_b = -1;
+    i32 expect_position_a = 0, expect_velocity_a = 0;
+    i32 expect_position_b = 0, expect_velocity_b = 0;
+    i32 position_a = 0, velocity_a = 0, position_b = 0, velocity_b = 0;
+    u32 flags_a = 0u, flags_b = 0u;
+    bool ready, read_a = false, read_b = false, others_zero = true;
+    bool out_of_range_refused = false, unknown_refused = false;
+    usize full_size = 0u;
+    bool encoded = false;
+    bool destroyed;
+    const bool expected =
+        world_prediction_expect(accels_a, 2u, &expect_position_a, &expect_velocity_a) &&
+        world_prediction_expect(accels_b, 1u, &expect_position_b, &expect_velocity_b);
+
+    ready = world_prediction_two_bodies(&fixture, "core_app_world_prediction_mirror.port", key_a,
+                                        key_b, &slot_a, &slot_b) &&
+            core_app_net_transport_world_for_test(fixture.transport, &view) && view.created &&
+            view.prediction_slot_count == 8u;
+    if (ready) {
+        BreakWorldSnapshot *snapshot;
+        u8 *wire = NULL;
+        read_a = world_prediction_read(view.authoritative, view.prediction_slots[slot_a],
+                                       &position_a, &velocity_a, &flags_a);
+        read_b = world_prediction_read(view.authoritative, view.prediction_slots[slot_b],
+                                       &position_b, &velocity_b, &flags_b);
+        for (int i = 0; i < 8; ++i) {
+            if (i == slot_a || i == slot_b) continue;
+            others_zero = others_zero &&
+                          world_prediction_slot_is_zero(view.authoritative,
+                                                        view.prediction_slots[i]);
+        }
+        unknown_refused =
+            !core_app_net_transport_prediction_apply_for_test(fixture.transport, 0x4b0au, 1) &&
+            !core_app_net_transport_prediction_open_for_test(fixture.transport, 0x4b0au);
+        out_of_range_refused =
+            !core_app_net_transport_prediction_apply_for_test(fixture.transport, key_a, 9);
+        snapshot = break_world_snapshot_build(view.authoritative, view.schemas, 1u);
+        encoded = snapshot != NULL && world_encode_full(snapshot, view.level_generation, &wire,
+                                                        &full_size);
+        break_world_snapshot_release(snapshot);
+        free(wire);
+    }
+    destroyed = transport_fixture_destroy(&fixture);
+    aspect_fixture_dispose(&fixture);
+
+    ASSERT_TRUE(expected);
+    ASSERT_EQ(expect_position_a, 9);
+    ASSERT_EQ(expect_velocity_a, 6);
+    ASSERT_EQ(expect_position_b, -2);
+    ASSERT_EQ(expect_velocity_b, -2);
+    ASSERT_TRUE(ready);
+    ASSERT_TRUE(read_a);
+    ASSERT_TRUE(read_b);
+    ASSERT_EQ(position_a, expect_position_a);
+    ASSERT_EQ(velocity_a, expect_velocity_a);
+    ASSERT_EQ(flags_a, 1u);
+    ASSERT_EQ(position_b, expect_position_b);
+    ASSERT_EQ(velocity_b, expect_velocity_b);
+    ASSERT_EQ(flags_b, 1u);
+    ASSERT_TRUE(others_zero);
+    ASSERT_TRUE(unknown_refused);
+    ASSERT_TRUE(out_of_range_refused);
+    ASSERT_TRUE(encoded);
+    ASSERT_TRUE(full_size <= 64u * 64u);
+    ASSERT_TRUE(destroyed);
+}
+
+TEST(world_prediction_slot_resets_on_close_and_keeps_its_handle) {
+    AspectTransportFixture fixture;
+    CoreAppNetWorldTestView before;
+    CoreAppNetWorldTestView after;
+    static const i32 accels_b[] = {-2};
+    static const u8 unknown[1] = {0u};
+    const BreakConnectionKey key_a = 0x2c0au;
+    const BreakConnectionKey key_b = 0x3c0au;
+    int slot_a = -1;
+    int slot_b = -1;
+    i32 expect_position_b = 0, expect_velocity_b = 0;
+    i32 position_b = 0, velocity_b = 0;
+    u32 flags_b = 0u;
+    bool ready, closed = false, viewed = false, a_zero = false, read_b = false;
+    bool same_handles = false, same_count = false;
+    bool destroyed;
+    const bool expected =
+        world_prediction_expect(accels_b, 1u, &expect_position_b, &expect_velocity_b);
+    memset(&before, 0, sizeof(before));
+    memset(&after, 0, sizeof(after));
+
+    ready = world_prediction_two_bodies(&fixture, "core_app_world_prediction_close.port", key_a,
+                                        key_b, &slot_a, &slot_b) &&
+            core_app_net_transport_world_for_test(fixture.transport, &before) && before.created;
+    if (ready) {
+        CoreAppNetConnectionTestView connection;
+        closed = break_net_reactor_enqueue_message_for_test(fixture.reactor, key_a, 0x7f00u, 1u,
+                                                            unknown, sizeof(unknown));
+        if (closed) world_fixture_tick(&fixture);
+        closed = closed &&
+                 core_app_net_transport_connection_for_test(fixture.transport, (u32)slot_a,
+                                                            &connection) &&
+                 !connection.authenticated;
+        viewed = core_app_net_transport_world_for_test(fixture.transport, &after);
+        if (viewed) {
+            a_zero = world_prediction_slot_is_zero(after.authoritative,
+                                                   after.prediction_slots[slot_a]);
+            read_b = world_prediction_read(after.authoritative, after.prediction_slots[slot_b],
+                                           &position_b, &velocity_b, &flags_b);
+            same_handles = memcmp(before.prediction_slots, after.prediction_slots,
+                                  sizeof(before.prediction_slots)) == 0;
+            same_count = break_world_entity_count(after.authoritative) == 10u;
+        }
+    }
+    destroyed = transport_fixture_destroy(&fixture);
+    aspect_fixture_dispose(&fixture);
+
+    ASSERT_TRUE(expected);
+    ASSERT_TRUE(ready);
+    ASSERT_TRUE(closed);
+    ASSERT_TRUE(viewed);
+    ASSERT_TRUE(a_zero);
+    ASSERT_TRUE(read_b);
+    ASSERT_EQ(position_b, expect_position_b);
+    ASSERT_EQ(velocity_b, expect_velocity_b);
+    ASSERT_EQ(flags_b, 1u);
+    ASSERT_TRUE(same_handles);
+    ASSERT_EQ(after.prediction_slots[slot_a].index, before.prediction_slots[slot_a].index);
+    ASSERT_EQ(after.prediction_slots[slot_a].generation,
+              before.prediction_slots[slot_a].generation);
+    ASSERT_TRUE(same_count);
+    ASSERT_TRUE(destroyed);
+}
+
 static void world_fill_queue(AspectTransportFixture *fixture, BreakConnectionKey key) {
     for (usize i = 0u; i < BREAK_NET_OUTBOUND_QUEUE_CAPACITY; ++i) {
         if (break_net_reactor_send(fixture->reactor, key, BREAK_NET_MESSAGE_ID_PING, 1u, "x", 1u) !=
@@ -5130,6 +5466,9 @@ TEST_MAIN_BEGIN()
     RUN_TEST(world_publication_level_advance_rebaselines_and_republishes_full);
     RUN_TEST(world_publication_level_advance_resumes_after_submit_overload);
     RUN_TEST(world_publication_level_resyncs_from_session_after_foreign_rebaseline);
+    RUN_TEST(world_prediction_slots_exist_only_in_combined_mode);
+    RUN_TEST(world_prediction_slots_mirror_each_connection_state);
+    RUN_TEST(world_prediction_slot_resets_on_close_and_keeps_its_handle);
     RUN_TEST(world_reliable_publish_sends_every_tick_in_order);
     RUN_TEST(world_reliable_publish_catches_up_after_overload_without_skipping);
     RUN_TEST(world_reliable_publish_evicts_a_stalled_connection_and_resends_full);
