@@ -482,3 +482,12 @@ crypto 开启/关闭时定义总数由 34/33 变为 **36/33**。`ENROLL` 载荷�
 变异（各自使对应用例变红）：去掉 NEW 检查；NEW 检查改成只拒 AUTHENTICATED；回复后不关闭会话；先发回复再 redeem；status 不随 redeem 结果；去掉无码表检查；去掉无 reactor 检查；去掉 nonce 比较并改回按 key 发送与关闭（B 收到 93 字节）；nonce 不一致时仍关闭传输（B 被关闭）；只去掉会话层 nonce 比较（码被消耗）；接受没有 nonce 的会话；回复未入队时不回滚；不强制 TLS；不回显 correlation id；原语不比较 nonce；原语在 OVERLOAD 时仍请求关闭；淘汰旧 identity 时不清出站命令；release 不清零 payload；测试助手移出 `BREAK_NET_TESTING` 守卫（`test_release_config_contract` 判红）。Task 3 另验证：去掉 append、per-IP 限速、reload 的 redeemed 保留、CLI 依赖检查、D1 nonce reclaim、D2 `issued_valid` 均判红。
 
 已知限制：“不回复”的断言用固定 200 ms 观察窗口，在很慢的主机上可能空过（不会误报失败）。
+
+
+## 修订（2026-11-29）：关闭连接的 Snow 对象在 driver step 后释放
+
+`break_net_on_closed` 与 `break_net_on_send_drained` 现在只记录 identity 状态，不在 Snowflake callback 内释放接收上下文。`SnowNetThreadStep` 返回后，STEP 与 THREAD 驱动共用的 post-step pass 先释放所有 `closing` identity（包括 retired identity），再处理新的 server close 请求。`pending_send_count` 仍记录发送状态，但不再作为释放条件；它在 callback 中的值不能证明同一 driver step 后续 send context 不再引用 `send_recv`。
+
+plaintext 与 TLS 的 `send_recv` 都遵守这一边界，TLS identity 的 `ssl` 与 `tls_scratch` 也延续到同一个 post-step 释放点；connection context 的 `tls_plain` 仍按原路径在 `on_closed` 销毁。主动 server close 的 close-after-flush 顺序不变；若 `on_closed` 在 post-step pass 尾部同步发生，该 identity 在下一次 post-step pass 释放。新连接建立失败的立即 abort 与 reactor destroy 的最终 identity sweep 保持原样，未新增公共 API，也未修改 Snowflake 源码。
+
+本节取代上文早期“直到 pending 为零才释放 recv context”以及“closing 未 retired 仍计入 fair active”的历史描述。关闭 identity 经 post-step pass 释放后不再占据 fair outbound 的 active 份额；队列中已接受消息的 FIFO 与 server close-after-flush 合同不变。本节不预写推送或远端工作流结果。

@@ -15239,3 +15239,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **I3**：core_app 注册时钟在 `timespec_get` 失败时返回 `UINT64_MAX`（原为 0），所有码包括 expires 为 `UINT64_MAX` 的码都按过期拒绝。新增仅 `CORE_APP_NET_TRANSPORT_TESTING` 的时钟故障接缝。
 - **M1**：`break_session.h` 的未入队分支改为“尝试 cancel；只有 persistence rollback 返回 OK 才移除 key 并恢复 code，其他结果保留签发并触发 core_app UNKNOWN latch”。
 - **TDD 与变异**：release contract 先 RED（正式库含该助手）后 GREEN；把助手移回非 testing 守卫后再次判红。时钟用例在旧返回值 0 下 RED（已过期码被签发），改为 `UINT64_MAX` 后 GREEN；把故障返回值改回 0 后判红。本提交自身的远端工作流结果不在此预写。
+
+
+## 网络：关闭连接的接收上下文延迟到 driver step 后释放（2026-11-29）
+
+- **根因**：close/send-drained callback 把 `pending_send_count == 0` 误当成当前 driver step 后续 send context 不再引用 `send_recv` 的证明，提前释放后在 `SnowRecvContextUid` / `NtDrainSendQueue` 形成 heap-use-after-free。
+- **修复**：callback 只记录状态；STEP 与 THREAD 共用的 post-step pass 释放所有 closing identity（包括 retired identity），不再由 pending 计数门控。plaintext/TLS 的接收上下文及 TLS `ssl`/`tls_scratch` 使用同一边界；分配失败 abort、close-after-flush 和 reactor destroy sweep 不变。未新增公共 API，未修改 Snowflake 外部源码。
+- **TDD 与变异**：现有测试 seam 改为在两次 callback 后先证明存活，再证明 post-step 释放；实现前确定性 RED 为 54/55，修复后 55/55。临时恢复 send-drained 中立即 abort 再次得到同一项 54/55 RED，还原后三树定向恢复 GREEN；新用例在断言前完成 reactor 清理。
+- **验证**：normal、ASan+UBSan、TSan 的 adapter/session/net-transport 定向各 3/3（最终调整后再次各 3/3）；真实 world-reliable normal 1/1，重建 ASan `core_app` 后严格连续 20/20，无 UAF 或 leak。真实 TSan core_app 进程仍有既有 Lua longjmp 限制，不记为通过。实现提交后完整 normal 构建与 CTest 为 0/518 失败（514 通过、4 个既有条件 skip）；最终文档 HEAD 复验记录见任务报告。 本提交自身的远端工作流结果不在此预写。
