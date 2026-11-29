@@ -1931,6 +1931,155 @@ TEST(break_session_close_key_id_skips_sessions_without_a_key_id)
     ASSERT_EQ(state, BREAK_SESSION_AUTHENTICATED);
 }
 
+static bool break_session_bytes_are(const uint8_t *bytes, uint8_t value, size_t n)
+{
+    size_t i;
+    for (i = 0u; i < n; ++i) {
+        if (bytes[i] != value) return false;
+    }
+    return true;
+}
+
+TEST(break_session_key_id_reports_the_authenticated_key)
+{
+    BreakSessionAuthKeys keys = {0};
+    BreakSessionAuthFixture fixture;
+    BreakSessionState auth_state = BREAK_SESSION_UNKNOWN;
+    uint8_t out[8];
+    uint8_t closed_out[8];
+    bool auth_set;
+    bool opened = false;
+    bool reported = false;
+    bool closed = false;
+    bool reported_after_close = true;
+
+    memset(&fixture, 0, sizeof(fixture));
+    fixture.fd = -1;
+    memset(out, 0xAA, sizeof(out));
+    memset(closed_out, 0xAA, sizeof(closed_out));
+    auth_set = break_session_set_auth(break_session_auth_key, &keys);
+    if (auth_set) {
+        opened = break_session_auth_fixture_open(&fixture);
+        if (opened) {
+            auth_state = break_session_auth_send_v2(&fixture, break_session_auth_key_id,
+                                                    0x20u);
+            reported = break_session_manager_key_id(fixture.manager, fixture.key, out);
+            closed = break_session_manager_close(fixture.manager, fixture.key, 0u);
+            reported_after_close = break_session_manager_key_id(fixture.manager,
+                                                                fixture.key, closed_out);
+        }
+        break_session_auth_fixture_close(&fixture);
+        (void)break_session_set_auth(NULL, NULL);
+    }
+    ASSERT_TRUE(auth_set);
+    ASSERT_TRUE(opened);
+    ASSERT_EQ(auth_state, BREAK_SESSION_AUTHENTICATED);
+    ASSERT_TRUE(reported);
+    ASSERT_TRUE(memcmp(out, break_session_auth_key_id, sizeof(out)) == 0);
+    ASSERT_TRUE(closed);
+    ASSERT_FALSE(reported_after_close);
+    ASSERT_TRUE(break_session_bytes_are(closed_out, 0u, sizeof(closed_out)));
+}
+
+TEST(break_session_key_id_is_false_before_auth_and_for_unknown_connections)
+{
+    BreakSessionConfig config = {0};
+    BreakSessionManager *manager = break_session_manager_create(&config);
+    BreakNetEvent opened = {0};
+    uint8_t new_out[8];
+    uint8_t unknown_out[8];
+    uint8_t null_manager_out[8];
+    uint8_t v1_out[8];
+    bool opened_ok = false;
+    bool v1_authed = false;
+    bool new_reported = true;
+    bool unknown_reported = true;
+    bool null_manager_reported = true;
+    bool null_out_reported = true;
+    bool v1_reported = true;
+    BreakSessionState new_state = BREAK_SESSION_UNKNOWN;
+    BreakSessionState v1_state = BREAK_SESSION_UNKNOWN;
+
+    memset(new_out, 0xAA, sizeof(new_out));
+    memset(unknown_out, 0xAA, sizeof(unknown_out));
+    memset(null_manager_out, 0xAA, sizeof(null_manager_out));
+    memset(v1_out, 0xAA, sizeof(v1_out));
+    if (manager != NULL) {
+        opened.type = BREAK_NET_EVENT_CONNECTION_OPENED;
+        opened.connection_key = 0x750u;
+        opened_ok = break_session_manager_apply_adapter_event(manager, &opened);
+        new_state = break_session_manager_state(manager, 0x750u);
+        new_reported = break_session_manager_key_id(manager, 0x750u, new_out);
+        unknown_reported = break_session_manager_key_id(manager, 0x7ffu, unknown_out);
+        null_out_reported = break_session_manager_key_id(manager, 0x750u, NULL);
+        v1_authed = break_test_authenticate_v1(manager, 0x751u);
+        v1_state = break_session_manager_state(manager, 0x751u);
+        v1_reported = break_session_manager_key_id(manager, 0x751u, v1_out);
+        break_session_manager_destroy(manager);
+    }
+    null_manager_reported = break_session_manager_key_id(NULL, 0x750u, null_manager_out);
+    ASSERT_NOT_NULL(manager);
+    ASSERT_TRUE(opened_ok);
+    ASSERT_EQ(new_state, BREAK_SESSION_NEW);
+    ASSERT_FALSE(new_reported);
+    ASSERT_TRUE(break_session_bytes_are(new_out, 0u, sizeof(new_out)));
+    ASSERT_FALSE(unknown_reported);
+    ASSERT_TRUE(break_session_bytes_are(unknown_out, 0u, sizeof(unknown_out)));
+    ASSERT_FALSE(null_out_reported);
+    ASSERT_FALSE(null_manager_reported);
+    ASSERT_TRUE(break_session_bytes_are(null_manager_out, 0u, sizeof(null_manager_out)));
+    ASSERT_TRUE(v1_authed);
+    ASSERT_EQ(v1_state, BREAK_SESSION_AUTHENTICATED);
+    ASSERT_FALSE(v1_reported);
+    ASSERT_TRUE(break_session_bytes_are(v1_out, 0u, sizeof(v1_out)));
+}
+
+TEST(break_session_key_id_is_false_after_revocation)
+{
+    BreakSessionAuthKeys keys = {0};
+    BreakSessionAuthFixture fixture;
+    BreakSessionState auth_state = BREAK_SESSION_UNKNOWN;
+    BreakSessionState revoked_state = BREAK_SESSION_UNKNOWN;
+    uint8_t before[8];
+    uint8_t after[8];
+    size_t revoked = 0u;
+    bool auth_set;
+    bool opened = false;
+    bool reported_before = false;
+    bool reported_after = true;
+
+    memset(&fixture, 0, sizeof(fixture));
+    fixture.fd = -1;
+    memset(before, 0xAA, sizeof(before));
+    memset(after, 0xAA, sizeof(after));
+    auth_set = break_session_set_auth(break_session_auth_key, &keys);
+    if (auth_set) {
+        opened = break_session_auth_fixture_open(&fixture);
+        if (opened) {
+            auth_state = break_session_auth_send_v2(&fixture, break_session_auth_key_id,
+                                                    0x30u);
+            reported_before = break_session_manager_key_id(fixture.manager, fixture.key,
+                                                           before);
+            revoked = break_session_manager_close_key_id(fixture.manager,
+                                                         break_session_auth_key_id);
+            revoked_state = break_session_manager_state(fixture.manager, fixture.key);
+            reported_after = break_session_manager_key_id(fixture.manager, fixture.key,
+                                                          after);
+        }
+        break_session_auth_fixture_close(&fixture);
+        (void)break_session_set_auth(NULL, NULL);
+    }
+    ASSERT_TRUE(auth_set);
+    ASSERT_TRUE(opened);
+    ASSERT_EQ(auth_state, BREAK_SESSION_AUTHENTICATED);
+    ASSERT_TRUE(reported_before);
+    ASSERT_TRUE(memcmp(before, break_session_auth_key_id, sizeof(before)) == 0);
+    ASSERT_EQ(revoked, 1u);
+    ASSERT_EQ(revoked_state, BREAK_SESSION_CLOSING);
+    ASSERT_FALSE(reported_after);
+    ASSERT_TRUE(break_session_bytes_are(after, 0u, sizeof(after)));
+}
+
 typedef struct BreakSessionRevokeLog {
     BreakSessionManager *manager;
     size_t calls;
@@ -3915,6 +4064,9 @@ TEST_MAIN_BEGIN()
     RUN_TEST(break_session_auth_v2_replay_on_new_connection_closes);
     RUN_TEST(break_session_close_key_id_closes_only_that_identity);
     RUN_TEST(break_session_close_key_id_skips_sessions_without_a_key_id);
+    RUN_TEST(break_session_key_id_reports_the_authenticated_key);
+    RUN_TEST(break_session_key_id_is_false_before_auth_and_for_unknown_connections);
+    RUN_TEST(break_session_key_id_is_false_after_revocation);
     RUN_TEST(break_session_keyring_reload_revokes_live_sessions);
     RUN_TEST(break_session_enroll_without_table_closes_without_reply);
     RUN_TEST(break_session_enroll_issues_a_key_that_authenticates_once);

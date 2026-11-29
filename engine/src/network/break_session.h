@@ -175,6 +175,13 @@ bool break_session_manager_set_client_key_id(BreakSessionManager *manager,
  * session (as core_app's net_sync_sessions does). */
 size_t break_session_manager_close_key_id(BreakSessionManager *manager,
                                           const u8 key_id[8]);
+/* Copies the AUTH v2 key_id of the authenticated session on connection into
+ * out_key_id and returns true. False, with out_key_id zeroed when it is not
+ * NULL, when the manager or out_key_id is NULL, the connection has no
+ * session, the session is not AUTHENTICATED, or it has no AUTH v2 key_id
+ * (it authenticated another way, or close_key_id revoked it). */
+bool break_session_manager_key_id(const BreakSessionManager *manager,
+                                  BreakConnectionKey connection, u8 out_key_id[8]);
 /* Borrowed enrollment table (network/break_enroll.h) that answers ENROLL;
  * it must outlive the manager and is used on the Logic thread only. Only
  * while no session is bound; NULL clears. Without a table (the default)

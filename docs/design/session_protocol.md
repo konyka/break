@@ -491,3 +491,9 @@ crypto 开启/关闭时定义总数由 34/33 变为 **36/33**。`ENROLL` 载荷�
 plaintext 与 TLS 的 `send_recv` 都遵守这一边界，TLS identity 的 `ssl` 与 `tls_scratch` 也延续到同一个 post-step 释放点；connection context 的 `tls_plain` 仍按原路径在 `on_closed` 销毁。主动 server close 的 close-after-flush 顺序不变；若 `on_closed` 在 post-step pass 尾部同步发生，该 identity 在下一次 post-step pass 释放。新连接建立失败的立即 abort 与 reactor destroy 的最终 identity sweep 保持原样，未新增公共 API，也未修改 Snowflake 源码。
 
 本节取代上文早期“直到 pending 为零才释放 recv context”以及“closing 未 retired 仍计入 fair active”的历史描述。关闭 identity 经 post-step pass 释放后不再占据 fair outbound 的 active 份额；队列中已接受消息的 FIFO 与 server close-after-flush 合同不变。本节不预写推送或远端工作流结果。
+
+## 补充（2026-11-30）：读取会话的 AUTH v2 key_id
+
+`break_session_manager_key_id(manager, connection, out_key_id)`（`break_session.h`，仅 `BREAK_ENABLE_CRYPTO=ON`，与 `break_session_manager_close_key_id` 相邻）把 connection 上已认证会话的 AUTH v2 `key_id` 复制到 `out_key_id[8]` 并返回 true。以下情况返回 false，且 `out_key_id` 非 NULL 时被清零：manager 或 `out_key_id` 为 NULL；该 connection 没有会话；会话不是 AUTHENTICATED（NEW、AUTHENTICATING、CLOSING、CLOSED）；会话没有 AUTH v2 `key_id`（例如经 AUTH v1 处理函数认证，或 `close_key_id` 吊销后清掉了 `key_id_valid`）。只有 `out_key_id` 为 NULL 时不写出参。查找复用 `find_const_entry`，不改变会话状态；调用方在 Logic 线程上使用。`--psk-env` 等单密钥部署里所有设备共用同一 `key_id`，此时返回值不区分设备。
+
+测试（`test_break_session`）：`break_session_key_id_reports_the_authenticated_key`（真实 loopback AUTH v2 后返回相同 8 字节；`break_session_manager_close` 后为 false 且清零）；`break_session_key_id_is_false_before_auth_and_for_unknown_connections`（NEW 会话、未知 connection、NULL manager、NULL out、AUTH v1 认证的会话都为 false，预填 0xAA 的出参被清零）；`break_session_key_id_is_false_after_revocation`（`close_key_id` 后为 false 且清零）。变异：去掉 AUTHENTICATED 检查、false 时不清零、忽略 `key_id_valid`，各自使上述用例变红。

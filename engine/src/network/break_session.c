@@ -920,6 +920,26 @@ size_t break_session_manager_close_key_id(BreakSessionManager *manager,
     }
     return closed;
 }
+
+bool break_session_manager_key_id(const BreakSessionManager *manager,
+                                  BreakConnectionKey connection, u8 out_key_id[8])
+{
+    const BreakSessionEntry *entry;
+    if (out_key_id == NULL) {
+        return false;
+    }
+    memset(out_key_id, 0, 8u);
+    if (manager == NULL) {
+        return false;
+    }
+    entry = find_const_entry(manager, connection);
+    if (entry == NULL || entry->state != BREAK_SESSION_AUTHENTICATED ||
+        !entry->key_id_valid) {
+        return false;
+    }
+    memcpy(out_key_id, entry->key_id, sizeof(entry->key_id));
+    return true;
+}
 #endif
 
 bool break_session_manager_set_identity_rate(
