@@ -239,7 +239,8 @@ void break_net_reactor_retire_key_for_test(BreakNetReactor *reactor, uint64_t ke
 bool break_net_reactor_close_requested_for_test(BreakNetReactor *reactor, uint64_t key);
 /* Exercises the callback's malformed-frame cleanup path. */
 bool break_net_reactor_malformed_packet_cleanup_for_test(BreakNetReactor *reactor);
-/* Verifies close defers identity cleanup until the pending send is drained. */
+/* Verifies close-only, close+drained, and retired identities remain alive
+ * until the post-step pass releases them; pending_send_count never gates release. */
 bool break_net_reactor_pending_send_close_contract_for_test(BreakNetReactor *reactor);
 #endif /* BREAK_NET_TESTING */
 

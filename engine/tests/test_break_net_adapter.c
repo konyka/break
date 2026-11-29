@@ -1127,11 +1127,9 @@ static uint64_t break_net_test_wait_opened(BreakNetReactor *reactor)
     return key;
 }
 
-/* Review finding: a peer that resets while a send is in flight leaves the
- * old identity `closing` with a pending send snow never reports drained. The
- * next connection reuses the snow slot, hence the same key; the stale entry
- * must neither shadow the new connection (sends, server close) nor leak its
- * identity slot. */
+/* A peer that resets while a send is in flight leaves the old identity closing.
+ * A successful post-step releases it before reconnect; the next connection may
+ * reuse the snow slot and key, but must not inherit the old identity state. */
 TEST(break_net_adapter_reset_with_pending_send_then_reconnect_same_key)
 {
     BreakNetReactorConfig config = break_net_test_config(BREAK_NET_DRIVE_STEP);
@@ -1192,7 +1190,7 @@ TEST(break_net_adapter_reset_with_pending_send_then_reconnect_same_key)
         int i;
         for (i = 0; i < 5; i++) (void)break_net_reactor_step(reactor, 2);
     }
-    /* exactly one identity: the stale one was retired */
+    /* exactly one identity: the old closing identity was released before reconnect */
     ASSERT_EQ(break_net_reactor_connection_identity_count_for_test(reactor), 1u);
 
     /* the new connection is fully usable: a send arrives, then a server

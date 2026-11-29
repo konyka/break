@@ -1829,7 +1829,11 @@ bool break_net_reactor_enqueue_opened_for_test(BreakNetReactor *reactor,
 #endif
 
 #ifdef BREAK_NET_TESTING
-bool break_net_reactor_pending_send_close_contract_for_test(BreakNetReactor *reactor)
+static BreakNetSendResult break_net_outbound_enqueue_locked(
+    BreakNetReactor *reactor, uint64_t connection_key, const BreakNetMessageView *view);
+
+static bool break_net_close_contract_case_for_test(BreakNetReactor *reactor,
+                                                   bool drain_send)
 {
     BreakNetConnectionIdentity *identity;
     SnowSocketAddr *addr = NULL;
@@ -1845,19 +1849,87 @@ bool break_net_reactor_pending_send_close_contract_for_test(BreakNetReactor *rea
     if (identity != NULL &&
         SnowRecvContextCreate(&identity->send_recv, 0u, UINT32_C(0xffff), addr, 1,
                                  NULL, false, kSnowCloseClient, 0) == SNOW_OK) {
-        identity->pending_send_count = 1u;
+        identity->pending_send_count = drain_send ? 1u : 0u;
         break_net_identity_mark_closed(identity);
-        break_net_identity_mark_send_drained(identity);
+        if (drain_send) break_net_identity_mark_send_drained(identity);
         deferred = identity->valid && identity->send_recv != NULL;
     } else {
         deferred = false;
-        if (identity != NULL) memset(identity, 0, sizeof(*identity));
+        break_net_identity_abort(identity);
     }
     platform_mutex_unlock(&reactor->queue_mutex);
     break_net_process_server_closes(reactor, NULL);
     released = identity != NULL && !identity->valid && identity->send_recv == NULL;
     SnowSocketAddrFree(addr);
     return deferred && released;
+}
+
+static bool break_net_retired_contract_case_for_test(BreakNetReactor *reactor)
+{
+    const uint64_t key = UINT64_C(0xeeee);
+    BreakNetConnectionIdentity *old = NULL;
+    BreakNetConnectionIdentity *successor = NULL;
+    SnowRecvContext *successor_recv = NULL;
+    SnowSocketAddr *addr = NULL;
+    BreakNetMessageView view;
+    unsigned char payload = 0x5au;
+    bool prepared = false;
+    bool released = false;
+    if (reactor == NULL || SnowSocketAddrAlloc(&addr) != SNOW_OK ||
+        SnowSocketAddrFromInet(addr, "127.0.0.1", 1u) != SNOW_OK ||
+        break_net_message_view_init(&view, BREAK_NET_MESSAGE_ID_PING,
+                                    BREAK_NET_PROTOCOL_VERSION, 0u,
+                                    &payload, sizeof(payload)) != BREAK_NET_MESSAGE_OK) {
+        SnowSocketAddrFree(addr);
+        return false;
+    }
+    platform_mutex_lock(&reactor->queue_mutex);
+    old = break_net_identity_alloc(reactor, key);
+    if (old == NULL ||
+        SnowRecvContextCreate(&old->send_recv, 0u, (uint32_t)key, addr, 1,
+                              NULL, false, kSnowCloseClient, 0) != SNOW_OK ||
+        break_net_outbound_enqueue_locked(reactor, key, &view) != BREAK_NET_SEND_OK ||
+        reactor->outbound_count != 1u) {
+        goto done;
+    }
+    break_net_identity_retire_key(reactor, key);
+    if (!old->valid || !old->retired || !old->closing || old->key != 0u ||
+        old->send_recv == NULL || reactor->outbound_count != 0u) {
+        goto done;
+    }
+    successor = break_net_identity_alloc(reactor, key);
+    if (successor == NULL ||
+        SnowRecvContextCreate(&successor->send_recv, 0u, (uint32_t)key, addr, 1,
+                              NULL, false, kSnowCloseClient, 0) != SNOW_OK ||
+        break_net_outbound_enqueue_locked(reactor, key, &view) != BREAK_NET_SEND_OK ||
+        reactor->outbound_count != 1u) {
+        goto done;
+    }
+    successor->uid = (uint32_t)key;
+    successor_recv = successor->send_recv;
+    prepared = true;
+
+done:
+    platform_mutex_unlock(&reactor->queue_mutex);
+    if (prepared) {
+        break_net_process_server_closes(reactor, NULL);
+        released = !old->valid && old->send_recv == NULL &&
+                   successor->valid && successor->key == key &&
+                   successor->uid == (uint32_t)key && !successor->closing &&
+                   !successor->retired && successor->send_recv == successor_recv &&
+                   reactor->outbound_count == 1u &&
+                   reactor->outbound[reactor->outbound_head].connection_key == key;
+    }
+    SnowSocketAddrFree(addr);
+    return released;
+}
+
+bool break_net_reactor_pending_send_close_contract_for_test(BreakNetReactor *reactor)
+{
+    bool close_only = break_net_close_contract_case_for_test(reactor, false);
+    bool close_and_drained = break_net_close_contract_case_for_test(reactor, true);
+    bool retired = break_net_retired_contract_case_for_test(reactor);
+    return close_only && close_and_drained && retired;
 }
 #endif
 
