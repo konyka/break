@@ -644,3 +644,17 @@ core_app 的接线见 `docs/design/core_app_integration.md` 2026-11-27「可靠�
 **仍未完成**：core_app 的 `--world-reliable` 路径直接驱动日志（非通过 Runtime adapter），adapter 仍传入 `publication`；把 adapter 改用日志模式、并启用 `publish_log_max_unacked` 是后续切片。
 
 本提交自身的远端工作流结果不在此预写。
+
+## 补充（2026-11-29）：core_app 预测槽为什么用固定实体
+
+`core_app --world-replication --prediction` 把每个连接的预测体放进权威 World（布局与测试见 `docs/design/core_app_integration.md` 同日补充）。槽实体共 8 个，在创建权威 World 时一次建好，索引 3..10、generation 1，连接开闭只改组件 7..9 的值，运行中从不创建或销毁实体。
+
+不按连接动态创建/销毁，原因在 `world_delta_wire.c` 的重建规则：
+- full 重建（`create_full_entity`）会按 wire 上的编号逐个占位，必要时调整 generation，因此 full 总能还原服务端的 index/generation。
+- delta 的 `BREAK_DELTA_ENTITY_CREATE` 只调用接收方 World 的 `world_create_entity`，再要求结果与 wire 上的 index、generation 相同，否则整包失败并回退到 NEED_FULL。接收方的空闲编号栈来自它自己的 full 重建过程（占位实体创建后再销毁），与服务端分配器的空闲栈顺序不保证一致。服务端销毁一个槽后再为新连接创建，复用的编号在客户端上很可能对不上，每次连接变化都会多一轮 NEED_FULL + full。
+
+固定槽让 delta 只含 `COMPONENT_UPDATE`，完全不经过这条编号校验路径。代价是 World 中总有 8 个实体（含空槽的 0/0/0），实测 full 为 986 B / 16 片，低于 core_app 单包 64 片的上限。真实 TLS 场景 `test_core_app_network_world_prediction` 中，客户端在第一个 delta 后即看到自己的槽与本地 `core_app_prediction_step` 推算一致（位置 9、速度 3），期间无 NEED_FULL。
+
+本节不改变 `break_world_session` 或 `world_delta_wire` 的行为。运行中创建/销毁实体时 delta CREATE 的编号一致性仍是调用方需要处理的约束。
+
+本提交自身的远端工作流结果不在此预写。

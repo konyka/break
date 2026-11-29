@@ -1,6 +1,12 @@
 # core_app 每连接预测体进入权威 World（设计）
 
-状态：设计，待实现。先设计后实现，实现采用 TDD。
+状态：已实现（2026-11-29）。先设计后实现，实现采用 TDD。
+
+实现记录（2026-11-29）：
+- 测试：`test_core_app_net_transport` 的 `world_prediction_slots_exist_only_in_combined_mode`、`world_prediction_slots_mirror_each_connection_state`、`world_prediction_slot_resets_on_close_and_keeps_its_handle`、`world_prediction_tick_publishes_inputs_applied_before_it`（不调用 sync seam，只靠 tick 发布的 full 读出槽值，固定写入顺序）、`world_prediction_rejected_pending_open_publishes_a_cleared_slot`（drain 中被拒绝的待定 open，同一 tick 发布的 full 中该槽为 0/0/0）；真实 TLS loopback `test_core_app_network_world_prediction`。
+- 实测大小：真实场景中第一个 full 为 16 个分片、986 B 有效载荷，低于 64 片 × 64 B 的上限；客户端在 1 个 delta 后读到自己的槽为位置 9、速度 3、flag 1，与本地 `core_app_prediction_step` 推算一致。
+- 与 3.3 的差异：除每 tick 的同步外，`net_prediction_close` 在槽实体存在时也立即把该槽写为 0/0/0，因为 pump 之后的 drain 仍可能关闭一个槽。
+- 第 4 节其余条目按原文实现；第 6 节的交付边界不变。
 
 ## 1. 背景
 

@@ -2038,3 +2038,22 @@ core_app --network --bind HOST:PORT --tls-cert PATH --tls-key PATH
 **验证。** `test_core_app_network_enrollment` 驱动真实 core_app：ENROLL→关闭→新 key AUTH→keyring 恰好追加一行→同 code 拒绝→缺 keyring CLI error→进程重启后 AUTH。normal 与 ASan+UBSan 通过；TSan 的该进程场景停在既有 Lua `longjmp` 中止，未写成通过。`test_core_app_net_transport` 80/80、`test_break_session` 68/68、`test_break_enroll` 23/23、`test_keyring_lock` 2/2 在三棵树通过。首轮六项、fix round 1 的四项及 fix round 2 的锁获取/lock_held mutation 均实测变红；Win32 锁另有源码级调用点合同，但没有本机 Windows 实机或交叉编译证据。完整命令和全量/archive 结果见 `.superpowers/sdd/2026-11-29-device-enrollment/task-3-report.md`。
 
 本提交自身的远端工作流结果不在此预写。
+
+
+## 补充（2026-11-29）：组合模式下每连接预测体进入权威 World
+
+同时启用 `--world-replication` 与 `--prediction` 时，权威 World 除 2 个固定物体外，还包含 `CORE_APP_NET_MAX_CONNECTIONS`（8）个预测槽实体，与连接槽一一对应。设计见 `docs/superpowers/specs/2026-11-29-core-app-world-prediction-bodies-design.md`。
+
+- **槽布局**：槽实体在 `net_world_create` 中、2 个固定物体之后按槽号一次性创建（索引 3..10，generation 1），运行中不创建、不销毁。组件只在组合模式注册：7 `prediction_position`（i32，预测状态字节 0..3 小端）、8 `prediction_velocity`（i32，字节 4..7）、9 `prediction_slot_flags`（u32，bit0 = 该槽有已打开的预测连接）。固定物体不带 7..9，槽实体只带 7..9。只启用其中一个选项时实体数仍为 2，不注册 7..9，schema hash 与 epoch 不变。
+- **写入顺序**：`net_tick` 中为 `net_world_update` → `net_pump`（预测输入在其中应用）→ `net_world_update_prediction` → world 发布，因此本 tick 已应用的输入进入本 tick 发布的快照。未打开预测的槽写 0/0/0。`net_prediction_close` 在槽实体存在时也立即把该槽写为 0/0/0：pump 之后的 drain 仍可能拒绝一个待定的 World open 并释放该槽，若只靠下一 tick 的同步，同一 tick 发布的快照会把已释放的槽显示为 flag 1（Task 1 评审 M1）。关停时的 `net_drain` 不发布 World，也不同步。
+- **大小（实测）**：真实 TLS 场景中，服务端发出的第一个 full 为 16 个分片、986 B 有效载荷（每片 64 B，上限 64 片 ≈ 4 KB）；客户端报告行 `world_prediction full fragments=16 bytes=986 occupied=1 slot=0`。随后的 delta 只含组件变化，服务端统计 `sent_fragments=20`（含 full；该计数是 reactor 出站增量，不是精确分片数）。
+- **测试**：
+  - `test_core_app_net_transport`（86 例）：Task 1 的三例（只在组合模式存在、两个连接分别镜像、关闭后清零且句柄不变），以及本次新增的两例：`world_prediction_tick_publishes_inputs_applied_before_it` 经 apply seam 应用 2、2、-1 后只调用真实 tick、不调用 sync seam，从发布的 full 中读出该槽为位置 9、速度 3、flag 1，其余槽为 0/0/0（M2）；`world_prediction_rejected_pending_open_publishes_a_cleared_slot` 让一个已认证、已打开预测并前进过的待定 World open 在 tick 的 drain 中被拒绝，同一 tick 发给观察连接的 full 中该槽为 0/0/0（M1，修复前 RED：位置非 0）。
+  - 真实 TLS loopback `test_core_app_network_world_prediction`（MODE=world_prediction，客户端模式 `world-prediction`）：客户端收到第一个 full 后暂不 ACK，发送加速度 2、2、-1 的一个批次，等服务端确认第 3 个输入的 0x400d 快照，再 ACK 并继续重建 World 包，直到自己的槽显示本地 `core_app_prediction_step` 推算的状态。实测 `packets=1 full=1 delta=1 occupied=1 position=9 velocity=3`；驱动脚本还检查 world 统计 opened/closed=1/1、rejected=0、full_publishes=1、delta_publishes≥1，prediction 统计 applied=3、rejected=0、apply_failed=0，full 不超过 64 片 / 4096 B，联网与离线 trace 相同。客户端的 world peer 只在该场景注册组件 7..9（`world_peer_init` 新参数），`world`、`world_reliable`、`prediction` 三个模式的断言不变。
+  - RED：临时让 `net_tick` 跳过 `net_world_update_prediction` 后，该场景只在槽断言处失败（`world_prediction_full_shows_one_open_slot_at_rest`、`exactly_one_occupied_slot`、`slot_matches_local_prediction_step`，报告 `occupied=0`），重组、schema 与 delta 应用均通过；恢复后 GREEN。
+
+关于旧条目的说明（2026-11-29）：本文件 2026-11-24「可选 World replication 的真实 loopback」写的「两个固定 POD 实体」进入权威 World、2026-11-27「可选的客户端预测通道」写的每个连接的物体经 `0x400d` 快照发回该连接，在只启用其中一个选项时仍准确；两者同时启用时，权威 World 为 2 + 8 个实体，每个连接的预测体也经 world 快照与 delta 发给所有连接。旧条目保留原文。
+
+仍未完成：关卡中的多用户 simulation（每个连接一个由其输入驱动的关卡用户实体）、物理角色、AOI 裁剪、槽实体与 `net_entity_map` 或持久身份的绑定；客户端预测校正仍只用 0x400d 快照。
+
+本提交自身的远端工作流结果不在此预写。

@@ -13,13 +13,15 @@
  * BRFG/BRA1 packets with the optional aspect transport; "world" exchanges
  * BRWD/BRWC packets with the optional World transport; "prediction" sends
  * prediction input batches and checks the server's snapshots; "world-reliable"
- * checks that a --world-reliable server sends every tick in order; "enroll"
+ * checks that a --world-reliable server sends every tick in order;
+ * "world-prediction" checks that a --world-replication --prediction server
+ * puts the peer's prediction body into its World slot entity; "enroll"
  * redeems a code and authenticates the issued key; "issued-auth" repeats that
  * authentication against a restarted server.
  *
  * Usage: test_core_app_net_client PORT_FILE REPORT_FILE
  *        [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|
- *         world|prediction|world-reliable]
+ *         world|prediction|world-reliable|world-prediction]
  *        [--trace PATH]
  * The PSK is read from CORE_APP_TEST_PSK (64 hex digits). With --trace the
  * peer writes its own core_app-format trace: one
@@ -1079,7 +1081,18 @@ static void world_peer_dispose(WorldPeer *peer) {
     peer->schemas = NULL;
 }
 
-static bool world_peer_init(WorldPeer *peer, u64 level_generation) {
+/* With prediction_slots the peer also registers components 7..9, as a
+ * --world-replication --prediction server does; otherwise the schema hash
+ * would not match that server's stream. */
+static bool world_peer_init(WorldPeer *peer, u64 level_generation, bool prediction_slots) {
+    static const BreakComponentSchema prediction_schemas[] = {
+        {7u, 1u, sizeof(i32), _Alignof(i32),
+         BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
+        {8u, 1u, sizeof(i32), _Alignof(i32),
+         BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
+        {9u, 1u, sizeof(u32), _Alignof(u32),
+         BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
+    };
     static const BreakComponentSchema schemas[] = {
         {1u, 1u, sizeof(u32), _Alignof(u32),
          BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
@@ -1109,6 +1122,16 @@ static bool world_peer_init(WorldPeer *peer, u64 level_generation) {
             return false;
         }
         world_register_component(peer->world, schemas[i].component_id, (u32)schemas[i].size);
+    }
+    for (u32 i = 0u;
+         prediction_slots && i < sizeof(prediction_schemas) / sizeof(prediction_schemas[0]);
+         ++i) {
+        if (break_schema_register(peer->schemas, &prediction_schemas[i]) != BREAK_SCHEMA_OK) {
+            world_peer_dispose(peer);
+            return false;
+        }
+        world_register_component(peer->world, prediction_schemas[i].component_id,
+                                 (u32)prediction_schemas[i].size);
     }
     memset(&config, 0, sizeof(config));
     config.schemas = peer->schemas;
@@ -1594,7 +1617,7 @@ static void scenario_world(void) {
     if (got == 1) {
         check(snapshot_shape_ok(&snapshot), "world_snapshot_fields");
         check_welcome(&a, "world");
-        initialized = world_peer_init(&peer, snapshot.level_generation);
+        initialized = world_peer_init(&peer, snapshot.level_generation, false);
     }
     check(initialized, "world_local_session_and_diagnostic_world");
     if (initialized && g_failures == 0) {
@@ -1860,6 +1883,172 @@ static void scenario_prediction(void) {
     break_prediction_destroy(p);
 }
 
+/* World prediction peer (MODE=world_prediction, server --world-replication
+ * --prediction). The peer receives the first World full and holds its ACK, so
+ * the server sends no further World packet; it then sends the inputs below in
+ * one batch and waits for the server's prediction snapshot of the last tick.
+ * Only then does it ACK the full, and it keeps ACKing and rebuilding World
+ * packets until its own slot entity (components 7..9) shows the state that
+ * core_app_prediction_step computes locally from those inputs. */
+#define NET_CLIENT_WORLD_PREDICTION_INPUTS 3u
+#define NET_CLIENT_WORLD_PREDICTION_PACKETS 8u
+#define NET_CLIENT_WORLD_PREDICTION_SLOTS 8u
+
+static const i32 k_world_prediction_accels[NET_CLIENT_WORLD_PREDICTION_INPUTS] = {2, 2, -1};
+
+typedef struct WorldPredictionSlots {
+    u32 occupied;
+    u32 occupied_slot;
+    i32 position;
+    i32 velocity;
+    bool complete;
+} WorldPredictionSlots;
+
+static void world_prediction_read_slots(const WorldPeer *peer, WorldPredictionSlots *out) {
+    memset(out, 0, sizeof(*out));
+    out->complete = true;
+    for (u32 i = 0u; i < NET_CLIENT_WORLD_PREDICTION_SLOTS; ++i) {
+        const Entity slot = {3u + i, 1u};
+        const i32 *position = (const i32 *)world_get_component(peer->world, slot, 7u);
+        const i32 *velocity = (const i32 *)world_get_component(peer->world, slot, 8u);
+        const u32 *flags = (const u32 *)world_get_component(peer->world, slot, 9u);
+        if (!position || !velocity || !flags) {
+            out->complete = false;
+            continue;
+        }
+        if ((*flags & 1u) != 0u) {
+            out->occupied++;
+            out->occupied_slot = i;
+            out->position = *position;
+            out->velocity = *velocity;
+        }
+    }
+}
+
+static usize world_attempt_payload_bytes(const WorldAttempt *attempt) {
+    usize bytes = 0u;
+    for (usize i = 0u; i < attempt->fragment_count; ++i) {
+        bytes += attempt->wire_sizes[i] - BREAK_REPLICATION_WIRE_HEADER_SIZE;
+    }
+    return bytes;
+}
+
+static void scenario_world_prediction(void) {
+    NetClient a;
+    WorldPeer peer;
+    CoreAppSnapshot snapshot;
+    WorldAttempt full;
+    WorldAttempt last;
+    WorldPredictionSlots slots;
+    BreakPrediction *p = NULL;
+    BreakPredictionConfig cfg;
+    static const u8 zero[CORE_APP_PREDICTION_STATE_BYTES] = {0};
+    u8 history[NET_CLIENT_PREDICTION_TICKS + 1u][CORE_APP_PREDICTION_STATE_BYTES];
+    u8 expected_state[CORE_APP_PREDICTION_STATE_BYTES] = {0};
+    i32 expected_position = 0;
+    i32 expected_velocity = 0;
+    u32 snapshots = 0u;
+    u32 matched = 0u;
+    u32 mispredicted = 0u;
+    u64 last_tick = 0u;
+    u32 packets = 0u;
+    bool converged = false;
+    bool ok;
+    memset(&a, 0, sizeof(a));
+    memset(&peer, 0, sizeof(peer));
+    memset(&full, 0, sizeof(full));
+    memset(&slots, 0, sizeof(slots));
+    a.fd = -1;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.state_size = CORE_APP_PREDICTION_STATE_BYTES;
+    cfg.input_size = CORE_APP_PREDICTION_INPUT_BYTES;
+    cfg.capacity = 64u;
+    cfg.step = core_app_prediction_step;
+    cfg.initial_tick = 0u;
+    cfg.initial_state = zero;
+    memcpy(history[0], zero, sizeof(zero));
+    ok = break_prediction_create(&cfg, &p) == BREAK_PREDICTION_OK;
+    for (u32 i = 0u; ok && i < NET_CLIENT_WORLD_PREDICTION_INPUTS; ++i) {
+        u8 in[CORE_APP_PREDICTION_INPUT_BYTES];
+        const u32 accel = (u32)k_world_prediction_accels[i];
+        for (u32 b = 0u; b < 4u; ++b) in[b] = (u8)(accel >> (8u * b));
+        ok = core_app_prediction_step(NULL, expected_state, in, expected_state);
+    }
+    expected_position = (i32)le32(expected_state);
+    expected_velocity = (i32)le32(expected_state + 4u);
+    check(ok, "world_prediction_local_reference");
+    if (ok) ok = client_open(&a);
+    check(ok, "world_prediction_tls_challenge");
+    if (ok) ok = client_auth(&a, g_psk);
+    check(ok, "world_prediction_auth_sent");
+    if (ok) ok = client_next_snapshot(&a, &snapshot, 15000u) == 1;
+    check(ok, "world_prediction_received_snapshot");
+    if (ok) ok = world_peer_init(&peer, snapshot.level_generation, true);
+    check(ok, "world_prediction_local_session_with_slot_schema");
+    if (ok) {
+        ok = world_receive_attempt(&a, &peer, &full) && full.kind == BREAK_WORLD_DELTA_WIRE_FULL;
+        check(ok, "world_prediction_received_server_full");
+    }
+    if (ok) {
+        world_prediction_read_slots(&peer, &slots);
+        check(slots.complete && slots.occupied == 1u && slots.position == 0 &&
+                  slots.velocity == 0,
+              "world_prediction_full_shows_one_open_slot_at_rest");
+        fprintf(g_report,
+                "world_prediction full fragments=%zu bytes=%zu occupied=%u slot=%u\n",
+                full.fragment_count, world_attempt_payload_bytes(&full), slots.occupied,
+                slots.occupied_slot);
+    }
+    for (u32 tick = 1u; ok && tick <= NET_CLIENT_WORLD_PREDICTION_INPUTS; ++tick) {
+        u8 in[CORE_APP_PREDICTION_INPUT_BYTES];
+        const u32 accel = (u32)k_world_prediction_accels[tick - 1u];
+        for (u32 b = 0u; b < 4u; ++b) in[b] = (u8)(accel >> (8u * b));
+        ok = break_prediction_apply_input(p, tick, in) == BREAK_PREDICTION_OK;
+        if (ok) {
+            memcpy(history[tick], break_prediction_predicted_state(p),
+                   CORE_APP_PREDICTION_STATE_BYTES);
+        }
+    }
+    if (ok) {
+        ok = memcmp(history[NET_CLIENT_WORLD_PREDICTION_INPUTS], expected_state,
+                    CORE_APP_PREDICTION_STATE_BYTES) == 0 &&
+             prediction_send_batch(&a, p) &&
+             prediction_wait_tick(&a, p,
+                                  (const u8(*)[CORE_APP_PREDICTION_STATE_BYTES])history,
+                                  NET_CLIENT_WORLD_PREDICTION_INPUTS, &snapshots, &matched,
+                                  &mispredicted, &last_tick, 10000u);
+        check(ok && break_prediction_pending_count(p) == 0u && snapshots == matched &&
+                  mispredicted == 0u,
+              "world_prediction_server_confirmed_last_input");
+    }
+    last = full;
+    while (ok && !converged && packets < NET_CLIENT_WORLD_PREDICTION_PACKETS) {
+        WorldAttempt attempt;
+        ok = world_send_control(&a, &peer, BREAK_WORLD_SESSION_CONTROL_ACK, &last) &&
+             world_receive_attempt(&a, &peer, &attempt);
+        if (!ok) break;
+        packets++;
+        last = attempt;
+        world_prediction_read_slots(&peer, &slots);
+        converged = slots.complete && slots.occupied == 1u &&
+                    slots.position == expected_position && slots.velocity == expected_velocity;
+    }
+    check(ok, "world_prediction_acked_and_rebuilt_world_packets");
+    check(slots.complete && slots.occupied == 1u, "world_prediction_exactly_one_occupied_slot");
+    check(converged, "world_prediction_slot_matches_local_prediction_step");
+    check(peer.delta_attempts > 0u, "world_prediction_delta_applied");
+    check_welcome(&a, "worldprediction");
+    fprintf(g_report,
+            "world_prediction packets=%u full=%llu delta=%llu occupied=%u position=%d"
+            " velocity=%d expected_position=%d expected_velocity=%d\n",
+            packets, (unsigned long long)peer.full_attempts,
+            (unsigned long long)peer.delta_attempts, slots.occupied, slots.position,
+            slots.velocity, expected_position, expected_velocity);
+    client_close(&a);
+    world_peer_dispose(&peer);
+    break_prediction_destroy(p);
+}
+
 /* Reliable World peer (MODE=world_reliable, server --world-reliable). Every
  * World packet is reassembled by delta_id and ACKed at once, then the next
  * one is read. Its decoded target tick must be exactly one more than the
@@ -1933,7 +2122,7 @@ static void scenario_world_reliable(void) {
     ok = g_failures == 0 && client_next_snapshot(&a, &snapshot, 15000u) == 1;
     check(ok, "world_reliable_received_snapshot");
     if (ok) {
-        ok = world_peer_init(&peer, snapshot.level_generation);
+        ok = world_peer_init(&peer, snapshot.level_generation, false);
         check(ok, "world_reliable_local_session");
     }
     while (ok && packets < NET_CLIENT_RELIABLE_PACKETS) {
@@ -2732,6 +2921,7 @@ int main(int argc, char **argv) {
     bool world = argc == 4 && strcmp(argv[3], "world") == 0;
     bool prediction = argc == 4 && strcmp(argv[3], "prediction") == 0;
     bool world_reliable = argc == 4 && strcmp(argv[3], "world-reliable") == 0;
+    bool world_prediction = argc == 4 && strcmp(argv[3], "world-prediction") == 0;
     const char *trace_path = NULL;
     /* --trace PATH may follow the arguments above */
     for (int i = 3; i + 1 < argc; ++i) {
@@ -2754,11 +2944,12 @@ int main(int argc, char **argv) {
         world = argc > 4 && strcmp(argv[3], "world") == 0;
         prediction = argc > 4 && strcmp(argv[3], "prediction") == 0;
         world_reliable = argc > 4 && strcmp(argv[3], "world-reliable") == 0;
+        world_prediction = argc > 4 && strcmp(argv[3], "world-prediction") == 0;
     } else if (argc != 3 && !enroll && !issued_auth && !late_auth && !voice && !voice_relay &&
                !voice_mute && !voice_flood && !single && !aspect && !world && !prediction &&
-               !world_reliable) {
+               !world_reliable && !world_prediction) {
         fprintf(stderr, "usage: test_core_app_net_client PORT_FILE REPORT_FILE"
-                        " [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|world|prediction|world-reliable]"
+                        " [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|world|prediction|world-reliable|world-prediction]"
                         " [--trace PATH]\n");
         return 2;
     }
@@ -2797,6 +2988,8 @@ int main(int argc, char **argv) {
         scenario_prediction();
     } else if (g_failures == 0 && world_reliable) {
         scenario_world_reliable();
+    } else if (g_failures == 0 && world_prediction) {
+        scenario_world_prediction();
     } else if (g_failures == 0) {
         scenario_authenticated();
         scenario_unauthenticated();

@@ -15247,3 +15247,15 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **修复**：callback 只记录状态；STEP 与 THREAD 共用的 post-step pass 释放所有 closing identity（包括 retired identity），不再由 pending 计数门控。plaintext/TLS 的接收上下文及 TLS `ssl`/`tls_scratch` 使用同一边界；分配失败 abort、close-after-flush 和 reactor destroy sweep 不变。未新增公共 API，未修改 Snowflake 外部源码。
 - **TDD 与变异**：现有测试 seam 改为在两次 callback 后先证明存活，再证明 post-step 释放；实现前确定性 RED 为 54/55，修复后 55/55。临时恢复 send-drained 中立即 abort 再次得到同一项 54/55 RED，还原后三树定向恢复 GREEN；新用例在断言前完成 reactor 清理。终审在同一 seam 增加 pending=0 close-only 与真实 recv 的 retired/successor 场景；三组当前实现 normal/ASan 均为 55/55，close-only、drained-only、post-step 排除 retired 三项 mutation 均分别得到唯一目标失败的 54/55 RED，并逐项还原。
 - **验证**：normal、ASan+UBSan、TSan 的 adapter/session/net-transport 定向各 3/3（最终调整后再次各 3/3）；真实 world-reliable normal 1/1，重建 ASan `core_app` 后严格连续 20/20，无 UAF 或 leak。真实 TSan core_app 进程仍有既有 Lua longjmp 限制，不记为通过。实现提交后完整 normal 构建与 CTest 为 0/518 失败（514 通过、4 个既有条件 skip）。final fix wave 三树定向再次各 3/3；因仅测试与文档变化，重建 ASan `core_app` 后执行 5 次 world-reliable smoke，5/5 通过（逐轮 24.30/24.62/24.89/24.74/24.50 秒），无 UAF 或 leak；最终 HEAD 全量复验记录见任务报告。本提交自身的远端工作流结果不在此预写。
+
+
+## core_app：每连接预测体进入权威 World，经真实 TLS 验证（2026-11-29）
+
+- **行为**：`--world-replication --prediction` 同时启用时，权威 World 在 2 个固定物体后有 8 个固定槽实体（组件 7 位置 i32、8 速度 i32、9 flags u32），`net_tick` 在 pump 之后、发布之前把每个连接的预测体写入对应槽，未打开的槽为 0/0/0，所以每个连接的权威状态经 world full/delta 发给所有连接。只启用一个选项时实体数、schema hash 与 epoch 不变。设计 `docs/superpowers/specs/2026-11-29-core-app-world-prediction-bodies-design.md`，详细记录见 `docs/design/core_app_integration.md` 同日补充。
+- **评审修复**：`net_prediction_close` 在槽实体存在时立即把该槽写为 0/0/0（新 helper `net_world_write_prediction_slot`，tick 同步也用它），修复 drain 中被拒绝的待定 World open 在同一 tick 以 flag 1 发布的问题（M1）。新增 `world_prediction_rejected_pending_open_publishes_a_cleared_slot`，修复前 RED（发布的位置非 0）；新增 `world_prediction_tick_publishes_inputs_applied_before_it`，不调用 sync seam，从 tick 发布的 full 中读出位置 9、速度 3、flag 1（M2）。删除 prediction-only 模式下对 NULL schema registry 的空断言（M5）；open seam 的头注释写明已打开时返回 true（M6）。
+- **真实 TLS**：新增 `test_core_app_network_world_prediction`（MODE=world_prediction，客户端模式 `world-prediction`，标签与 `test_core_app_network_world` 相同）。客户端持有第一个 full 的 ACK，发送加速度 2、2、-1，等服务端快照确认第 3 个输入，再 ACK 并重建 World 包，直到自己的槽与本地 `core_app_prediction_step` 一致。实测 full 16 片 / 986 B，`packets=1 full=1 delta=1 occupied=1 position=9 velocity=3`；服务端 world 统计 rejected=0、full_publishes=1、delta_publishes=1，prediction 统计 applied=3；联网与离线 trace 相同。客户端只在该场景为 world peer 注册组件 7..9，`world`、`world_reliable`、`prediction` 的断言不变。
+- **TDD 与变异**：临时让 `net_tick` 跳过同步后，TLS 场景只在三个槽断言处失败（`occupied=0`），恢复后通过；同一变异以及把同步移到发布之后都使 M2 单元测试失败。
+- **验证**：`build-aoi-net` 与 `build-aoi-asan` 中 `test_core_app_network_world_prediction`、`_world`、`_world_reliable`、`_prediction`、`test_core_app_net_transport` 各 5/5；`test_core_app_net_transport` 在 `build-aoi-tsan` 86/86。TSan 下真实 core_app 进程场景受既有 Lua longjmp 限制，未计为通过。提交后的 `build-aoi-net` 全量结果见 `.superpowers/sdd/2026-11-29-core-app-world-prediction-bodies/task-2-report.md`。
+- **仍未完成**：关卡多用户 simulation、物理角色、AOI 裁剪与槽实体的身份绑定；客户端预测校正仍只用 `0x400d`。
+
+本提交自身的远端工作流结果不在此预写。
