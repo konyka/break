@@ -887,6 +887,7 @@ bool break_session_manager_set_enroll(BreakSessionManager *manager,
     return true;
 }
 
+#ifdef BREAK_NET_TESTING
 bool break_session_enroll_client_send(BreakNetReactor *reactor,
                                       BreakConnectionKey connection,
                                       const u8 code[16])
@@ -897,6 +898,7 @@ bool break_session_enroll_client_send(BreakNetReactor *reactor,
     return break_net_reactor_send(reactor, connection, BREAK_NET_MESSAGE_ID_ENROLL, 1u,
                                   code, BREAK_NET_ENROLL_PAYLOAD) == BREAK_NET_SEND_OK;
 }
+#endif
 
 size_t break_session_manager_close_key_id(BreakSessionManager *manager,
                                           const u8 key_id[8])

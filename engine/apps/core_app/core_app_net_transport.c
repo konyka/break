@@ -34,6 +34,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -280,6 +281,7 @@ struct CoreAppNetTransport {
     u64 enroll_io_writes;
     u64 enroll_io_syncs;
     u64 enroll_io_truncates;
+    bool enroll_clock_fault;
 #endif
     u8 enroll_append_key_id[8];
     long enroll_append_start;
@@ -451,10 +453,17 @@ static void net_trace(CoreAppNetTransport *t, const char *text) {
     }
 }
 
+/* A failed UTC read returns UINT64_MAX: every code then reads as expired
+ * (now >= expires_ms holds even for expires_ms == UINT64_MAX), so a broken
+ * clock rejects enrollment instead of issuing expired codes. */
 static u64 net_enroll_unix_ms(void *user) {
     struct timespec now;
+#ifdef CORE_APP_NET_TRANSPORT_TESTING
+    if (((const CoreAppNetTransport *)user)->enroll_clock_fault) return UINT64_MAX;
+#else
     (void)user;
-    if (timespec_get(&now, TIME_UTC) != TIME_UTC) return 0u;
+#endif
+    if (timespec_get(&now, TIME_UTC) != TIME_UTC) return UINT64_MAX;
     return (u64)now.tv_sec * 1000u + (u64)now.tv_nsec / 1000000u;
 }
 
@@ -2562,7 +2571,7 @@ static BreakRuntimeError net_start(void *user, FILE *trace) {
     if (t->enroll_codes_file[0] != '\0') {
         stage = "enroll_codes";
         t->enroll = break_enroll_create(t->keyring, BREAK_ENROLL_MAX_CODES,
-                                        net_enroll_unix_ms, NULL);
+                                        net_enroll_unix_ms, t);
         if (!t->enroll ||
             !break_enroll_set_persistence(t->enroll, net_enroll_append,
                                           net_enroll_rollback, t) ||
@@ -3167,6 +3176,11 @@ void core_app_net_transport_enroll_io_hook_for_test(CoreAppNetTransport *transpo
 void core_app_net_transport_enroll_io_fault_for_test(CoreAppNetTransport *transport,
                                                       u32 fault_mask) {
     if (transport) transport->enroll_io_fault = fault_mask;
+}
+
+void core_app_net_transport_enroll_clock_fault_for_test(CoreAppNetTransport *transport,
+                                                         bool fail) {
+    if (transport) transport->enroll_clock_fault = fail;
 }
 
 void core_app_net_transport_enroll_io_view_for_test(const CoreAppNetTransport *transport,

@@ -15231,3 +15231,12 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **fix round 2（Windows）**：core_app 与 `break_keygen` 共用 `_get_osfhandle` + `LockFileEx` 独占锁，offset 0 覆盖 `MAXDWORD`，事务结束在 close 前检查 `UnlockFileEx`；POSIX 仍用 `flock`。rollback/restore 在真正 truncate 前再次核对 EOF，外部 append 必须保留或返回 UNKNOWN。共享锁测试同时支持 Win32 `CreateThread` 和 POSIX；Windows 实机与交叉编译均未执行，交叉探测因 `windows.h` 缺失停止。具体主机验收步骤见 `docs/testing/cross_platform_matrix.md`。
 - **fix round 3（可移植 errno）**：EOF mismatch 改用现有 `EIO`，不引入 ESTALE 兼容宏；Windows 源码合同新增禁止该 token 的回归检查，先 RED 后 GREEN。合同仍只验证源码，不是 MSVC/MinGW 编译证据。`FAILED_ROLLED_BACK` 的完整定义同步为安全 pre-write failures 与写入后已验证恢复；Windows 主机步骤另补真实 LockFileEx/UnlockFileEx acquire/release fault injection。
 - **TDD 与变异**：I1 行为、I3/M2 行为、三态/I/O seam 均先 RED 后 GREEN。容量 guard、UNKNOWN 保留/禁用、I3 预检查、rollback 故障可见性四项 mutation 分别得到 78/79、77/79、22/23、78/79 的失败并恢复。fix round 2 的锁获取与 lock_held mutation 也实测判红并恢复。最终 `test_break_enroll` 23/23、`test_break_session` 68/68、`test_core_app_net_transport` 80/80、`test_keyring_lock` 2/2；normal/ASan 定向 7/7、TSan 6/6。提交后 `build-aoi-net` 全量 0/518 失败（4 个既有条件 skip），两个 HEAD archive contract 通过。`test_core_app_network_world_reliable` 本次 normal 通过；本轮未重跑 ASan/TSan 全量，未新增 D7 复现证据，也未修改该既有问题。完整命令与边界见 `.superpowers/sdd/2026-11-29-device-enrollment/task-3-report.md`。本提交自身的远端工作流结果不在此预写。
+
+
+## 网络 / core_app：注册测试助手限定在测试库，UTC 失败时注册 fail closed（终审 fix wave，2026-11-29）
+
+- **I1/I2**：`break_session_enroll_client_send` 只有 `test_break_session` 调用，生产工具与应用均无调用方。它的声明与实现限定在 `BREAK_ENABLE_CRYPTO && BREAK_NET_TESTING`，只存在于 `break_net_test`；正式 `break_net` 不再含按通用 connection key 发送注册码的接口，明文发送与发给复用 key 的新连接这两类生产风险随之消除。`test_release_config_contract` 新增对正式 `libbreak_net.a` 的 nm 检查（该助手与任何 `*_for_test` 均不得出现）。
+- **I3**：core_app 注册时钟在 `timespec_get` 失败时返回 `UINT64_MAX`（原为 0），所有码包括 expires 为 `UINT64_MAX` 的码都按过期拒绝。新增仅 `CORE_APP_NET_TRANSPORT_TESTING` 的时钟故障接缝。
+- **M1**：`break_session.h` 的未入队分支改为“尝试 cancel；只有 persistence rollback 返回 OK 才移除 key 并恢复 code，其他结果保留签发并触发 core_app UNKNOWN latch”。
+- **TDD 与变异**：release contract 先 RED（正式库含该助手）后 GREEN；把助手移回非 testing 守卫后再次判红。时钟用例在旧返回值 0 下 RED（已过期码被签发），改为 `UINT64_MAX` 后 GREEN；把故障返回值改回 0 后判红。本提交自身的远端工作流结果不在此预写。
+

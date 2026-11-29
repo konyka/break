@@ -4649,6 +4649,82 @@ TEST(enrollment_append_failure_is_visible_and_does_not_consume_the_code) {
     ASSERT_TRUE(stopped);
 }
 
+TEST(enrollment_clock_failure_rejects_every_code) {
+    /* A failed UTC read must count as "every code has expired", including a
+     * code whose expiry is the largest value the file can hold; reading it
+     * as time 0 would issue already expired codes. */
+    static const char hex[] = "0123456789abcdef";
+    RingFixture f;
+    RingClient past, never, after;
+    CoreAppNetEnrollIoTestView io;
+    u8 code_past[16], code_never[16];
+    u8 past_reply[41] = {0}, never_reply[41] = {0}, after_reply[41] = {0};
+    char text[160];
+    usize at = 0u;
+    bool written, codes_written = false, started = false, stopped;
+    bool past_ok = false, never_ok = false, after_ok = false;
+    long initial_size = -1, size_after = -2;
+    u32 keys_in_ring = 99u, codes_left = 0u;
+    u32 expired_trace = 0u, persisted_trace = 0u;
+    enroll_test_code(code_past, 0x20u);
+    enroll_test_code(code_never, 0x50u);
+    for (u32 i = 0u; i < 16u; ++i) {
+        text[at++] = hex[code_past[i] >> 4];
+        text[at++] = hex[code_past[i] & 0x0fu];
+    }
+    at += (usize)snprintf(text + at, sizeof(text) - at, " 1000\n");
+    for (u32 i = 0u; i < 16u; ++i) {
+        text[at++] = hex[code_never[i] >> 4];
+        text[at++] = hex[code_never[i] & 0x0fu];
+    }
+    at += (usize)snprintf(text + at, sizeof(text) - at, " 18446744073709551615\n");
+    ring_fixture_paths(&f, "core_app_enroll_clock_failure");
+    f.config.enroll_codes_file = f.codes;
+    written = ring_write(f.ring, true, false);
+    if (written) {
+        FILE *codes = fopen(f.codes, "wb");
+        codes_written = codes != NULL && fwrite(text, 1u, at, codes) == at;
+        if (codes && fclose(codes) != 0) codes_written = false;
+    }
+    if (written && codes_written) started = ring_fixture_start(&f);
+    memset(&io, 0, sizeof(io));
+    if (started) {
+        initial_size = ring_file_size(f.ring);
+        core_app_net_transport_enroll_clock_fault_for_test(f.transport, true);
+        past_ok = ring_enroll_once(&past, &f, code_past, past_reply);
+        never_ok = ring_enroll_once(&never, &f, code_never, never_reply);
+        core_app_net_transport_enroll_io_view_for_test(f.transport, &io);
+        keys_in_ring = core_app_net_transport_keyring_count_for_test(f.transport);
+        codes_left = core_app_net_transport_enroll_code_count_for_test(f.transport);
+        size_after = ring_file_size(f.ring);
+        core_app_net_transport_enroll_clock_fault_for_test(f.transport, false);
+        after_ok = ring_enroll_once(&after, &f, code_never, after_reply);
+    }
+    stopped = ring_fixture_stop(&f);
+    expired_trace = ring_trace_count(f.trace, " expired=2 ");
+    persisted_trace = ring_trace_count(f.trace, " persisted=1 ");
+    ring_fixture_dispose(&f);
+    ASSERT_TRUE(written);
+    ASSERT_TRUE(codes_written);
+    ASSERT_TRUE(started);
+    ASSERT_TRUE(past_ok);
+    ASSERT_TRUE(enroll_reply_rejected(past_reply));
+    ASSERT_TRUE(never_ok);
+    ASSERT_TRUE(enroll_reply_rejected(never_reply));
+    ASSERT_EQ(io.writes, 0u);
+    ASSERT_EQ(io.syncs, 0u);
+    ASSERT_EQ(io.truncates, 0u);
+    ASSERT_FALSE(io.unknown);
+    ASSERT_EQ(keys_in_ring, 1u);
+    ASSERT_EQ(codes_left, 2u);
+    ASSERT_EQ(size_after, initial_size);
+    ASSERT_TRUE(after_ok);
+    ASSERT_EQ(after_reply[0], 0u);
+    ASSERT_EQ(expired_trace, 1u);
+    ASSERT_EQ(persisted_trace, 1u);
+    ASSERT_TRUE(stopped);
+}
+
 TEST(enrollment_codes_reload_is_atomic_and_keeps_redeemed_state) {
     RingFixture f;
     RingClient a, b, c_rejected, b_rejected, a_rejected, c;
@@ -5079,6 +5155,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(enrollment_external_append_before_truncate_is_unknown_and_preserves_the_line);
     RUN_TEST(enrollment_rollback_failure_is_visible_and_disables_later_enrollment);
     RUN_TEST(enrollment_append_failure_is_visible_and_does_not_consume_the_code);
+    RUN_TEST(enrollment_clock_failure_rejects_every_code);
     RUN_TEST(enrollment_codes_reload_is_atomic_and_keeps_redeemed_state);
     RUN_TEST(enrollment_codes_use_the_keyring_reload_cadence);
     RUN_TEST(enrollment_per_ip_limit_rejects_real_connections);

@@ -197,18 +197,27 @@ size_t break_session_manager_close_key_id(BreakSessionManager *manager,
  *   transport once the reply is written
  *   (break_net_reactor_send_and_close_if_nonce).
  * - STALE or HANDLER_FAILED after the redeem: the reactor did not queue
- *   the reply (the connection went away in between, or OVERLOAD); an
- *   issued key is taken out of the ring again and the code is redeemable
- *   again (break_enroll_cancel). */
+ *   the reply (the connection went away in between, or OVERLOAD). The
+ *   session tries break_enroll_cancel on an issued key. Only when the
+ *   table's persistence rollback returns OK (or no persistence is set) is
+ *   the key taken out of the ring and the code redeemable again; any other
+ *   rollback result keeps the issue (key in the ring, code used up), and
+ *   core_app then latches its persistence UNKNOWN state, which disables
+ *   later enrollment. */
 struct BreakEnroll;
 bool break_session_manager_set_enroll(BreakSessionManager *manager,
                                       struct BreakEnroll *enroll);
-/* Client side: queues one ENROLL carrying code on connection. False for a
- * NULL argument or when the reactor refuses the send. */
+#ifdef BREAK_NET_TESTING
+/* Test-only (break_net_test): queues one ENROLL carrying code on connection
+ * through the plain reactor send, so registry and reactor tests can inject
+ * the message. It checks neither TLS nor that the key still names the
+ * intended connection, so it is not a client API: a real client sends the
+ * code on its own TLS connection. The shipped break_net does not contain it
+ * (test_release_config_contract). False for a NULL argument or when the
+ * reactor refuses the send. */
 bool break_session_enroll_client_send(BreakNetReactor *reactor,
                                       BreakConnectionKey connection,
                                       const u8 code[16]);
-#ifdef BREAK_NET_TESTING
 /* Test-only (break_net_test): lets ENROLL be answered on a plaintext
  * reactor so loopback tests need no TLS client. Off by default; the
  * shipped break_net has no override. Process-wide. */

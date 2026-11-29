@@ -2025,7 +2025,7 @@ core_app --network --bind HOST:PORT --tls-cert PATH --tls-key PATH
          [--enroll-per-ip-per-minute N]
 ```
 
-`--enroll-codes-file` 必须搭配 `--keyring-file`，否则在参数解析阶段退出 2，不创建 transport 或 port file。codes 文件每行是 `<32 hex code> <expires unix ms>`，允许空行和 `#` 注释。设备在 NEW 会话的 TLS 连接上发送 16 字节 ENROLL，收到 41 字节 ENROLL_RESULT 后连接关闭；成功时后 40 字节是新 key_id/PSK，设备用一条新 TLS 连接完成 CHALLENGE/AUTH v2。拒绝统一为 status 1 和 40 个零字节，不泄露未知、已用、过期或签发失败原因。
+`--enroll-codes-file` 必须搭配 `--keyring-file`，否则在参数解析阶段退出 2，不创建 transport 或 port file。codes 文件每行是 `<32 hex code> <expires unix ms>`，允许空行和 `#` 注释。设备在 NEW 会话的 TLS 连接上发送 16 字节 ENROLL，收到 41 字节 ENROLL_RESULT 后连接关闭；成功时后 40 字节是新 key_id/PSK，设备用一条新 TLS 连接完成 CHALLENGE/AUTH v2。拒绝统一为 status 1 和 40 个零字节，不泄露未知、已用、过期或签发失败原因。过期判断用 UTC 毫秒；读取 UTC 失败时时钟返回 `UINT64_MAX`，所有码都按过期拒绝，不签发、不写 keyring（2026-11-29 终审 I3）。
 
 **持久化顺序。** 新 key 在成功回复入队前追加到 keyring，格式与 `break_keygen` 相同。写入前同时检查内存与当前磁盘环容量；外部已追加第 1024 个 key 时拒绝下次注册，不写出第 1025 行。POSIX 使用 `O_APPEND`、`flock`、no-follow/普通文件/path-inode 检查与 `fsync`，Windows 使用 `_O_APPEND`、`_commit`，以及 core_app 与 `break_keygen` 共用的 `_get_osfhandle` + `LockFileEx(LOCKFILE_EXCLUSIVE_LOCK)`：从 offset 0 覆盖 `MAXDWORD`，在 validate/read/EOF/write-or-restore/commit/close 全程持有，close 前检查 `UnlockFileEx`。因此两个平台按该协议的 writer 都被串行化；本 Linux 主机没有 Windows 实机或交叉编译证据。可选前导 LF 与 82 字节记录共用一个缓冲区，只有一次 write，且仅 `write == -1 && errno == EINTR` 时重试。redeem 与 append 都在 transport 线程同步完成，60-tick 重载不会插入两者之间。
 

@@ -275,6 +275,10 @@ void core_app_net_transport_enroll_io_fault_for_test(CoreAppNetTransport *transp
                                                       u32 fault_mask);
 void core_app_net_transport_enroll_io_view_for_test(const CoreAppNetTransport *transport,
                                                      CoreAppNetEnrollIoTestView *out);
+/* Test-only: while fail is true the enrollment UTC clock reports a read
+ * failure, as a failing timespec_get would. */
+void core_app_net_transport_enroll_clock_fault_for_test(CoreAppNetTransport *transport,
+                                                         bool fail);
 bool core_app_net_transport_enroll_cancel_for_test(CoreAppNetTransport *transport,
                                                     const u8 code[16],
                                                     const u8 key_id[8]);

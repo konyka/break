@@ -3115,8 +3115,10 @@ TEST(break_session_enroll_while_authenticating_is_phase_rejected)
     ASSERT_EQ(codes_left, 1u);
 }
 
-TEST(break_session_enroll_client_send_queues_the_code)
+TEST(break_session_enroll_test_helper_injects_the_code)
 {
+    /* The test-only helper is a plain key-addressed send with no TLS or
+     * connection check; this pins only its message shape. */
     BreakNetReactorConfig reactor_config = {BREAK_NET_DRIVE_STEP, 0, 4u,
                                              1000, 1000u, 1u, false};
     BreakNetReactor *reactor = break_net_reactor_create(&reactor_config);
@@ -3927,7 +3929,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(break_session_enroll_unsent_reply_returns_the_code_and_key);
     RUN_TEST(break_session_enroll_refuses_a_plaintext_reactor_by_default);
     RUN_TEST(break_session_enroll_while_authenticating_is_phase_rejected);
-    RUN_TEST(break_session_enroll_client_send_queues_the_code);
+    RUN_TEST(break_session_enroll_test_helper_injects_the_code);
     RUN_TEST(break_session_identity_rate_is_shared_across_reconnects);
     RUN_TEST(break_session_identity_rate_keys_by_the_authenticated_key_id);
     RUN_TEST(break_session_identity_rate_ignores_unauthenticated_traffic);

@@ -14,6 +14,10 @@
 # 3. editor: --remote fails closed (exit 2, before any window or listener)
 #    without TLS material, and any --remote-* option without --remote is
 #    rejected. Runs headless (no DISPLAY needed: the parser exits first).
+# 4. [-DBREAK_NET=<libbreak_net.a>] the shipped network library carries no
+#    test-only client that sends secrets by bare connection key
+#    (break_session_enroll_client_send lives only in break_net_test) and no
+#    *_for_test seam.
 if(POLICY CMP0054)
     cmake_policy(SET CMP0054 NEW)
 endif()
@@ -114,6 +118,20 @@ if(DEFINED EDITOR AND NOT "${EDITOR}" STREQUAL "" AND EXISTS "${EDITOR}")
         string(FIND "${err}" "${want}" found)
         if(found EQUAL -1)
             string(APPEND errors "editor ${argstr}: stderr lacks '${want}': ${err}\n")
+        endif()
+    endforeach()
+endif()
+
+# --- 4. shipped break_net archive -----------------------------------------
+if(DEFINED BREAK_NET AND NOT "${BREAK_NET}" STREQUAL "")
+    if(NOT EXISTS "${BREAK_NET}")
+        message(FATAL_ERROR "missing shipped library ${BREAK_NET}")
+    endif()
+    release_defined_symbols("${BREAK_NET}" syms)
+    foreach(sym IN LISTS syms)
+        if(sym MATCHES "^break_session_enroll_client_send$|_for_test$|test_hook")
+            string(APPEND errors "${BREAK_NET}: shipped break_net carries ${sym} "
+                "(test-only; compile it only into break_net_test)\n")
         endif()
     endforeach()
 endif()

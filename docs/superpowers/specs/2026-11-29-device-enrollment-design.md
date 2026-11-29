@@ -65,7 +65,7 @@ void break_enroll_stats(const BreakEnroll *enroll, BreakEnrollStats *out);
 
 ### 4.2 break_session 接线
 
-`break_session_manager_set_enroll(manager, enroll)`：设置后，NEW 状态收到 `ENROLL` 时，确认 key 仍指向发起连接且 reactor 为 TLS，再调用 `break_enroll_redeem`，经 `break_net_reactor_send_and_close_if_nonce` 发 `ENROLL_RESULT` 并请求关闭传输，会话进入 CLOSING（各分支见 §3 与 `docs/design/session_protocol.md` 2026-11-29 补充）。未设置时 `ENROLL` 被当作未注册消息拒绝。只在 `BREAK_ENABLE_CRYPTO` 下可用。客户端助手 `break_session_enroll_client_send(reactor, connection, code)` 便于测试与工具。
+`break_session_manager_set_enroll(manager, enroll)`：设置后，NEW 状态收到 `ENROLL` 时，确认 key 仍指向发起连接且 reactor 为 TLS，再调用 `break_enroll_redeem`，经 `break_net_reactor_send_and_close_if_nonce` 发 `ENROLL_RESULT` 并请求关闭传输，会话进入 CLOSING（各分支见 §3 与 `docs/design/session_protocol.md` 2026-11-29 补充）。未设置时 `ENROLL` 被当作未注册消息拒绝。只在 `BREAK_ENABLE_CRYPTO` 下可用。`break_session_enroll_client_send(reactor, connection, code)` 只是测试助手：声明与实现都在 `BREAK_ENABLE_CRYPTO && BREAK_NET_TESTING` 下，只存在于 `break_net_test`，正式 `break_net` 不含它（`test_release_config_contract` 用 nm 检查）。它按通用连接 key 直接入队，不检查 TLS，也不确认 key 仍指向原连接（slot 复用后可能落到新连接），因此不是客户端 API；真实客户端必须在自己的 TLS 连接上发送注册码（参考 `test_core_app_net_client` 与 `test_core_app_net_transport` 的 TLS 客户端），生产代码不得用可复用的 connection key 发送 code（2026-11-29 终审 I1/I2）。
 
 ### 4.3 core_app
 
@@ -73,13 +73,14 @@ void break_enroll_stats(const BreakEnroll *enroll, BreakEnrollStats *out);
 
 追加在成功回复入队前完成。`FAILED_ROLLED_BACK` 包括 open/load/capacity/collision 等尚未写入的安全失败，以及写入后 truncate 与第二次 sync 均成功的已验证恢复：此时删除内存 key、保持 code unused 并允许重试。任一恢复步骤失败均为 UNKNOWN，保留 code/issued key、输出统一拒绝、记录高可见计数并禁止后续 enrollment，直到运维检查/修复 keyring 后重启。回复未入队时，cancel 先确认 key 仍在 ring，再要求 rollback 成功才恢复 code；rollback 失败同样进入 UNKNOWN。单次 append+fsync 只缩小崩溃窗口，不是完整崩溃原子事务。外部 writer 按同一锁协议追加的行保留，redeem 与 append 同在 transport 线程，周期重载不能插入二者之间。
 
-必须同时在 reactor CREATED 状态启用 `break_net_reactor_set_rate_limits`（见 §3 “猜码与限速”）。per-IP 默认是保守的 60 次/分钟，可用 `--enroll-per-ip-per-minute N`（正 u32）配置；global 保持既有的 0/不限速默认，未启用注册时不安装限速器。码文件每 60 tick 与密钥环一起重读，malformed 文件全有或全无，已用码状态在进程内跨 reload/re-add 保留；该状态不持久化，重启后由运维从码文件删除已用码。
+必须同时在 reactor CREATED 状态启用 `break_net_reactor_set_rate_limits`（见 §3 “猜码与限速”）。per-IP 默认是保守的 60 次/分钟，可用 `--enroll-per-ip-per-minute N`（正 u32）配置；global 保持既有的 0/不限速默认，未启用注册时不安装限速器。core_app 的注册时钟读 UTC 毫秒；`timespec_get` 失败时返回 `UINT64_MAX`，使所有码（包括 expires 为 `UINT64_MAX` 的码）都按过期拒绝，时钟故障不会签发过期码（终审 I3）。码文件每 60 tick 与密钥环一起重读，malformed 文件全有或全无，已用码状态在进程内跨 reload/re-add 保留；该状态不持久化，重启后由运维从码文件删除已用码。
 
 ## 5. 测试
 
 实际已执行：
 
 - `test_break_enroll` **23/23**（normal、ASan+UBSan、TSan）：加码、一次性、过期边界、未知码、满环、码文件解析与全有或全无、reload 保留 redeemed、三态 append/cancel、UNKNOWN 保留、cancel 前 key 存在性预检查、历史 redeem 后 setter 拒绝、all-zero cancel 防护、统计。**纠正两项原测试声明**：库只存 SHA-256 由实现审查保证，公开接口不提供“明文不落内存表”的可测试断言；`key_id` 冲突重试没有随机 seam，只有代码审查覆盖，不能写成已测。
+- 终审 fix wave（2026-11-29）：`test_break_session` 的 `break_session_enroll_test_helper_injects_the_code` 只验证测试助手的报文形状；`test_release_config_contract` 检查正式 `libbreak_net.a` 不含该助手和任何 `*_for_test`；`test_core_app_net_transport` 新增 `enrollment_clock_failure_rejects_every_code`（UTC 失败时已过期码与 expires=`UINT64_MAX` 的码均统一拒绝、零次 write/sync/truncate、ring 与 keyring 文件不变、`expired=2`，时钟恢复后同码签发）。
 - `test_break_session` **68/68**（normal、ASan+UBSan、TSan）：真实 loopback ENROLL、新 key AUTH v2、code 重用、连接身份/nonce、防误关闭；同 nonce、nonce 不可读、无旧 nonce 的 CLOSING+OPENED 均 STALE/id 不变，不同 nonce 才 reclaim。
 - `test_core_app_net_transport` **80/80**（normal、ASan+UBSan、TSan）：真实 TLS 注册与 AUTH、1023→外部 1024 容量拒绝及 code 重试、codes reload/cadence、per-IP 实际拒绝、D1 正反向、两个锁协议 writer 与 ENROLL 的真实交错（34 行完整且签发行位于外部行之间）、testing-only 短写/EINTR/首次与第二次 sync/truncate fault 下的 code/ring/disk/后续注册状态、rollback 故障与修复后重启，以及 EOF 检查后/truncate 前外部 append 的 UNKNOWN 与外部行保留。`test_keyring_lock` 2/2 验证共享互斥；`test_keyring_lock_windows_contract` 只验证 Win32 调用点/范围，不是 Windows 实机或交叉编译证据。fix round 1 的四项及 fix round 2 的锁获取/lock_held mutation 均实测变红并恢复。
 - `test_core_app_network_enrollment`（真实 `core_app` 进程）：keyring + codes 启动，ENROLL 得到 key 后关闭，新 TLS 连接 AUTH v2，文件追加恰好一行，同 code 重用拒绝，缺 keyring 的 CLI error，以及重启后再次 AUTH。normal 与 ASan+UBSan 均通过；TSan 的该进程用例在既有 Lua `longjmp` 处理处中止，非本注册路径的 sanitizer 报告，未将其写成通过。

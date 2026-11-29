@@ -4418,12 +4418,18 @@ endif()
     # closed. Runs in every configuration; the Release tree is the one that
     # matters for shipping.
     if(CMAKE_NM)
+        if(TARGET break_net)
+            set(_release_break_net $<TARGET_FILE:break_net>)
+        else()
+            set(_release_break_net "")
+        endif()
         add_test(NAME test_release_config_contract
             COMMAND ${CMAKE_COMMAND}
                 -DNM=${CMAKE_NM}
                 -DENGINE_DEMO=$<TARGET_FILE:engine_demo>
                 -DDXX_BREAK=$<TARGET_FILE:dxx_break>
                 -DEDITOR=$<TARGET_FILE:editor>
+                -DBREAK_NET=${_release_break_net}
                 -DBUILD_TYPE=${CMAKE_BUILD_TYPE}
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_release_config_contract.cmake)
         set_tests_properties(test_release_config_contract PROPERTIES
