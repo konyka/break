@@ -667,4 +667,6 @@ core_app 的接线见 `docs/design/core_app_integration.md` 2026-11-27「可靠�
 
 对上文 2026-11-29 补充的说明（2026-11-30）：该节末尾「运行中创建/销毁实体时 delta CREATE 的编号一致性仍是调用方需要处理的约束」一句，由本补充取代：delta CREATE 现在按 wire 上的编号放置实体，接收方分配器的历史不再影响结果。旧条目保留原文。core_app 预测槽仍使用 8 个固定实体，本补充不改动它；在 core_app 中启用 AOI 裁剪是单独的后续切片。
 
+修正（2026-11-30）：上述预检起初漏掉两类原先由分配器预测隐式拒绝的输入：同一包内两次 DESTROY 同一编号，以及 DESTROY 后又以相同 index 与 generation CREATE 同一句柄。现在两者都在任何变更前被拒绝（wire delta 路径对后者同样拒绝），由 `snapshot_delta_rejects_duplicate_destroy_before_mutation`、`snapshot_delta_rejects_create_of_handle_destroyed_in_same_packet_before_mutation`、`world_delta_wire_rejects_create_of_handle_destroyed_in_same_packet` 覆盖；上段测试名 `world_delta_wire_rejects_create_of_index_live_after_destroys` 已更名为 `world_delta_wire_rejects_create_of_live_or_generation_zero_index` 并加入 generation 0 情形。超出客户端 entity_count 的首次进入由 `filtered_view_first_enter_beyond_client_entity_count_applies_as_delta` 覆盖。generation 有意不要求单调：再进入时 generation 低于客户端死槽，正确性由最终目标快照校验与目标 hash 约束。测试钩子 `break_world_delta_test_append_entity_record` 声明在 `world_delta.h` 的 `BREAK_WORLD_DELTA_TESTING` 块中，`test_replication_hook_symbol_contract` 用 `nm` 确认正式 `libbreak_ecs_replication.a` 不定义任何测试钩子符号。
+
 本提交自身的远端工作流结果不在此预写。

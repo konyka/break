@@ -1,6 +1,6 @@
 # World delta 按 wire 上的编号创建实体（设计）
 
-状态：已实现（2026-11-30）。先设计后实现，实现采用 TDD。原语与测试见 `test_ecs`；delta 路径的回归为 `test_ecs_replication` 的 `filtered_view_entity_leaves_and_reenters_as_deltas`、`filtered_view_first_enter_at_full_gap_index_applies_as_delta`、`filtered_view_two_entities_reenter_in_one_delta`、`snapshot_delta_rejects_create_of_index_live_after_destroys_before_mutation`、`snapshot_delta_rejects_duplicate_create_before_mutation`、`snapshot_delta_rejects_out_of_range_create_before_mutation`，`test_world_delta_wire` 的 `world_delta_wire_filtered_view_leave_and_reenter_rebuilds_as_deltas`、`world_delta_wire_rejects_create_of_index_live_after_destroys`、`world_delta_wire_rejects_duplicate_create_in_one_packet`，以及 `test_world_session_recovery` 的 `world_session_publish_filtered_entity_reenters_scope_without_need_full`。
+状态：已实现（2026-11-30）。先设计后实现，实现采用 TDD。原语与测试见 `test_ecs`；delta 路径的回归为 `test_ecs_replication` 的 `filtered_view_entity_leaves_and_reenters_as_deltas`、`filtered_view_first_enter_at_full_gap_index_applies_as_delta`、`filtered_view_two_entities_reenter_in_one_delta`、`snapshot_delta_rejects_create_of_index_live_after_destroys_before_mutation`、`snapshot_delta_rejects_duplicate_create_before_mutation`、`snapshot_delta_rejects_out_of_range_create_before_mutation`，`test_world_delta_wire` 的 `world_delta_wire_filtered_view_leave_and_reenter_rebuilds_as_deltas`、`world_delta_wire_rejects_create_of_index_live_after_destroys`、`world_delta_wire_rejects_duplicate_create_in_one_packet`，以及 `test_world_session_recovery` 的 `world_session_publish_filtered_entity_reenters_scope_without_need_full`。修正轮（2026-11-30）补充 `snapshot_delta_rejects_duplicate_destroy_before_mutation`、`snapshot_delta_rejects_create_of_handle_destroyed_in_same_packet_before_mutation`、`filtered_view_first_enter_beyond_client_entity_count_applies_as_delta`、`world_delta_wire_rejects_create_of_live_or_generation_zero_index`（原 `world_delta_wire_rejects_create_of_index_live_after_destroys`，加入 generation 0 的情形）、`world_delta_wire_rejects_create_of_handle_destroyed_in_same_packet`，以及 nm 合同 `test_replication_hook_symbol_contract`。
 
 ## 1. 背景与缺陷
 
@@ -74,6 +74,8 @@ Entity world_create_entity_at(World *world, Entity wanted);
 
 1. 新原语只放在 `ecs_internal.h`，不扩大公开 ECS API。
 2. 去掉分配器预测不会降低安全性：预测原本只是让「接收方分配器碰巧一致」成为前提；新的预检（编号空闲、不重复、上限）加上原有的最终目标快照校验，覆盖了原先能拒绝的非法输入。
+
+   更正（2026-11-30）：上一句最初不成立。分配器预测还隐式拒绝了两类输入，新预检起初没有覆盖：同一包内两次 DESTROY 同一编号（第二次的 generation 与预测不符），以及 DESTROY 后又以完全相同的 index 与 generation CREATE 同一句柄。两者现在都由预检显式拒绝（wire delta 路径对后者同样拒绝），并有 `snapshot_delta_rejects_duplicate_destroy_before_mutation`、`snapshot_delta_rejects_create_of_handle_destroyed_in_same_packet_before_mutation`、`world_delta_wire_rejects_create_of_handle_destroyed_in_same_packet` 覆盖。generation 有意不要求单调递增：实体再进入时服务端发来的是它的原始 generation（例如 {i,1}），低于客户端死槽在 DESTROY 后的 generation，单调性规则会拒绝本设计要修复的情形。任意 generation 的正确性由最终目标快照校验（`world_matches_snapshot` 要求每个目标实体的 index 与 generation 精确存活）与 wire 路径的目标 hash（覆盖每个实体的 index 与 generation）约束。
 3. 中间空洞编号以 generation 0 入空闲栈，与 `world_create_entity` 在末尾追加时 generation 从 1 开始一致。
 
 ## 6. 交付边界
