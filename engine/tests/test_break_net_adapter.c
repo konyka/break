@@ -362,13 +362,16 @@ TEST(break_net_adapter_malformed_packet_callback_releases_recv_context)
     break_net_reactor_destroy(reactor);
 }
 
-TEST(break_net_adapter_close_with_pending_send_defers_recv_context_cleanup)
+TEST(break_net_adapter_close_releases_recv_context_only_after_the_driver_step)
 {
     BreakNetReactorConfig config = break_net_test_config(BREAK_NET_DRIVE_STEP);
     BreakNetReactor *reactor = break_net_reactor_create(&config);
-    ASSERT_NOT_NULL(reactor);
-    ASSERT_TRUE(break_net_reactor_pending_send_close_contract_for_test(reactor));
-    break_net_reactor_destroy(reactor);
+    bool contract_satisfied = false;
+    if (reactor != NULL) {
+        contract_satisfied = break_net_reactor_pending_send_close_contract_for_test(reactor);
+        break_net_reactor_destroy(reactor);
+    }
+    ASSERT_TRUE(contract_satisfied);
 }
 
 TEST(break_net_adapter_new_connection_failure_releases_identity_slot)
@@ -994,6 +997,11 @@ TEST(break_net_adapter_loopback_close_emits_event_and_releases_identity)
         }
     }
     ASSERT_TRUE(saw_close);
+    deadline = break_net_monotonic_us() + UINT64_C(2000000);
+    while (break_net_monotonic_us() < deadline &&
+           break_net_reactor_connection_identity_count_for_test(reactor) != 0u) {
+        usleep(1000u);
+    }
     ASSERT_EQ(break_net_reactor_connection_identity_count_for_test(reactor), 0u);
 
     ASSERT_TRUE(break_net_reactor_stop(reactor, 1000u));
@@ -1059,7 +1067,9 @@ TEST(break_net_adapter_server_close_flushes_then_closes_peer)
               BREAK_NET_SEND_CLOSED);
 
     deadline = break_net_monotonic_us() + UINT64_C(3000000);
-    while (break_net_monotonic_us() < deadline && (!saw_eof || !saw_close)) {
+    while (break_net_monotonic_us() < deadline &&
+           (!saw_eof || !saw_close ||
+            break_net_reactor_connection_identity_count_for_test(reactor) != 0u)) {
         struct pollfd pfd = {fd, POLLIN, 0};
         (void)break_net_reactor_step(reactor, 2);
         while (break_net_reactor_poll_event(reactor, &event) == BREAK_NET_EVENT_OK) {
@@ -1337,7 +1347,8 @@ TEST(break_net_adapter_server_close_is_per_connection)
               BREAK_NET_SEND_OK);
     deadline = break_net_monotonic_us() + UINT64_C(3000000);
     while (break_net_monotonic_us() < deadline &&
-           (!closed_a || !eof_a || have_b < 18u + sizeof(payload))) {
+           (!closed_a || !eof_a || have_b < 18u + sizeof(payload) ||
+            break_net_reactor_connection_identity_count_for_test(reactor) != 1u)) {
         struct pollfd pfd[2] = {{fds[0], POLLIN, 0}, {fds[1], POLLIN, 0}};
         (void)break_net_reactor_step(reactor, 2);
         while (break_net_reactor_poll_event(reactor, &event) == BREAK_NET_EVENT_OK) {
@@ -1787,7 +1798,7 @@ TEST(break_net_adapter_fair_outbound_late_join_preserves_old_messages)
     SnowAcceptorDestroy(acceptor);
 }
 
-TEST(break_net_adapter_fair_outbound_closing_counts_until_retired)
+TEST(break_net_adapter_fair_outbound_close_releases_after_step)
 {
     BreakNetReactorConfig config = break_net_test_config(BREAK_NET_DRIVE_STEP);
     BreakNetReactor *reactor;
@@ -1801,7 +1812,7 @@ TEST(break_net_adapter_fair_outbound_closing_counts_until_retired)
     uint64_t key_b;
     uint64_t key_replacement;
     uint64_t deadline;
-    unsigned char wire_first[128u * 22u];
+    unsigned char wire_first[129u * 22u];
     unsigned char wire_restored[BREAK_NET_OUTBOUND_QUEUE_CAPACITY * 22u];
     bool closed_a = false;
     size_t i;
@@ -1838,12 +1849,12 @@ TEST(break_net_adapter_fair_outbound_closing_counts_until_retired)
         }
     }
     ASSERT_TRUE(closed_a);
-    ASSERT_EQ(break_net_reactor_connection_identity_count_for_test(reactor), 2u);
+    ASSERT_EQ(break_net_reactor_connection_identity_count_for_test(reactor), 1u);
     for (i = 0u; i < 128u; ++i) {
         ASSERT_EQ(break_net_test_send_ordinal(reactor, key_b, i), BREAK_NET_SEND_OK);
     }
     ASSERT_EQ(break_net_test_send_ordinal(reactor, key_b, 128u),
-              BREAK_NET_SEND_OVERLOAD);
+              BREAK_NET_SEND_OK);
 
     for (i = 0u; i < 20u; ++i) ASSERT_TRUE(break_net_reactor_step(reactor, 2));
     fd_replacement = break_net_test_connect(acceptor);
@@ -1859,7 +1870,7 @@ TEST(break_net_adapter_fair_outbound_closing_counts_until_retired)
     }
     ASSERT_EQ(break_net_reactor_connection_identity_count_for_test(reactor), 1u);
     ASSERT_TRUE(break_net_test_receive_ping_frames(reactor, fd_b, wire_first,
-                                                   sizeof(wire_first), 128u, deadline));
+                                                   sizeof(wire_first), 129u, deadline));
     ASSERT_EQ(break_net_reactor_outbound_count(reactor), 0u);
 
     for (i = 0u; i < BREAK_NET_OUTBOUND_QUEUE_CAPACITY; ++i) {
@@ -2484,7 +2495,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(break_net_adapter_step_stop_timeout_waits_for_active_step);
     RUN_TEST(break_net_adapter_thread_mode_drains_queued_command_before_step);
     RUN_TEST(break_net_adapter_malformed_packet_callback_releases_recv_context);
-    RUN_TEST(break_net_adapter_close_with_pending_send_defers_recv_context_cleanup);
+    RUN_TEST(break_net_adapter_close_releases_recv_context_only_after_the_driver_step);
     RUN_TEST(break_net_adapter_new_connection_failure_releases_identity_slot);
     RUN_TEST(break_net_adapter_event_queue_fifo_and_payload_ownership);
     RUN_TEST(break_net_adapter_event_queue_full_releases_owned_packet);
@@ -2514,7 +2525,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(break_net_adapter_reset_with_pending_send_then_reconnect_same_key);
     RUN_TEST(break_net_adapter_default_outbound_admission_keeps_global_contract);
     RUN_TEST(break_net_adapter_fair_outbound_late_join_preserves_old_messages);
-    RUN_TEST(break_net_adapter_fair_outbound_closing_counts_until_retired);
+    RUN_TEST(break_net_adapter_fair_outbound_close_releases_after_step);
     RUN_TEST(break_net_adapter_fair_outbound_unknown_keys_and_global_full);
     RUN_TEST(break_net_adapter_outbound_full_ring_remove_preserves_tail);
     RUN_TEST(break_net_adapter_outbound_wrap_and_tail_boundaries);

@@ -88,9 +88,9 @@ typedef struct BreakNetConnectionIdentity {
     /* A stale `closing` identity whose snow slot (hence key) was reused by a
      * new connection: its key is cleared at once so it can never shadow the
      * new connection, and it is freed after the current driver step, once
-     * snow has consumed every send context still referencing its send_recv
-     * (snow drops a send to a dead connection without on_send_drained, so
-     * pending_send_count alone would keep it forever). */
+     * snow has consumed every send context still referencing its send_recv.
+     * Snow drops a send to a dead connection without on_send_drained, so release
+     * is gated by the step boundary rather than pending_send_count. */
     bool retired;
 #ifdef BREAK_ENABLE_CRYPTO
     u8 auth_server_nonce[16];
@@ -98,10 +98,10 @@ typedef struct BreakNetConnectionIdentity {
 #endif
     /* TLS mode only (both NULL in plaintext mode).  `ssl` is the per-connection
      * server-role session; `tls_scratch` is the drain-side ciphertext buffer.
-     * Both are released ONLY through the identity lifecycle (release_if_drained
-     * / abort / reactor-destroy sweep), so an ssl handle outlives a close for
-     * exactly as long as the identity's deferred release demands — SSL free
-     * waits for pending_send_count to clear, same as send_recv.
+     * Both are released ONLY through the identity lifecycle (post-step abort,
+     * allocation-failure abort, or reactor-destroy sweep). A closing identity's
+     * Snow objects live until the current driver step has returned;
+     * pending_send_count does not gate their release.
      *
      * Threading contract: every SnowSsl touch — do_handshake/read inside
      * break_net_parser, write inside break_net_drain_outbound, free in the
@@ -130,7 +130,6 @@ static BreakNetConnectionIdentity *break_net_identity_alloc(BreakNetReactor *rea
 
 static void break_net_drain_outbound(BreakNetReactor *reactor);
 static void break_net_outbound_remove_at(BreakNetReactor *reactor, size_t index);
-static void break_net_identity_release_if_drained(BreakNetConnectionIdentity *identity);
 static void break_net_identity_abort(BreakNetConnectionIdentity *identity);
 static void break_net_identity_mark_closed(BreakNetConnectionIdentity *identity);
 static void break_net_identity_mark_send_drained(BreakNetConnectionIdentity *identity);
@@ -756,16 +755,6 @@ bool break_net_reactor_auth_server_nonce_for_session(
 }
 #endif
 
-static void break_net_identity_release_if_drained(BreakNetConnectionIdentity *identity)
-{
-    if (identity != NULL && identity->closing && identity->pending_send_count == 0u) {
-        SnowRecvContextFree(identity->send_recv);
-        SnowSslFree(identity->ssl);
-        SnowNetworkBufferDestroy(identity->tls_scratch);
-        memset(identity, 0, sizeof(*identity));
-    }
-}
-
 static void break_net_identity_abort(BreakNetConnectionIdentity *identity)
 {
     if (identity != NULL) {
@@ -778,18 +767,12 @@ static void break_net_identity_abort(BreakNetConnectionIdentity *identity)
 
 static void break_net_identity_mark_closed(BreakNetConnectionIdentity *identity)
 {
-    if (identity != NULL) {
-        identity->closing = true;
-        break_net_identity_release_if_drained(identity);
-    }
+    if (identity != NULL) identity->closing = true;
 }
 
 static void break_net_identity_mark_send_drained(BreakNetConnectionIdentity *identity)
 {
-    if (identity != NULL) {
-        identity->pending_send_count = 0u;
-        break_net_identity_release_if_drained(identity);
-    }
+    if (identity != NULL) identity->pending_send_count = 0u;
 }
 
 static void break_net_identity_on_closed(BreakNetReactor *reactor, uint64_t key)
@@ -1052,14 +1035,16 @@ static void break_net_reactor_publish_ready(BreakNetReactor *reactor)
     platform_mutex_unlock(&reactor->lifecycle_mutex);
 }
 
-/* Driver thread, right after a snow step: frees retired identities (see
- * BreakNetConnectionIdentity.retired) and starts every armed server close.
+/* Driver thread, right after a snow step: frees every closing identity,
+ * including retired identities (see BreakNetConnectionIdentity.retired), then
+ * starts every armed server close. A closing identity's Snow objects live until
+ * the current driver step has returned; pending_send_count does not gate release.
  * Commands still queued for the key at this point could not be handed to
  * the transport (TLS handshake unfinished, or a send failure); they are
  * dropped, since the connection is going away. The close itself is
  * snow's close-after-flush: whatever the transport already accepted is
  * written first, then the socket closes and the normal on_closed path runs
- * (CONNECTION_CLOSED event, identity release, reap). */
+ * (CONNECTION_CLOSED event, identity release on the next post-step pass, reap). */
 static void break_net_process_server_closes(BreakNetReactor *reactor,
                                             SnowNetThread *SnowThread)
 {
@@ -1073,9 +1058,7 @@ static void break_net_process_server_closes(BreakNetReactor *reactor,
         BreakNetConnectionIdentity *identity = &reactor->identities[i];
         size_t scanned = 0u;
         size_t index;
-        if (identity->valid && identity->retired) {
-            /* the step that retired it has finished: snow's send pipe was
-             * drained at its end, so nothing references send_recv anymore */
+        if (identity->valid && identity->closing) {
             break_net_identity_abort(identity);
             continue;
         }
@@ -1864,15 +1847,15 @@ bool break_net_reactor_pending_send_close_contract_for_test(BreakNetReactor *rea
                                  NULL, false, kSnowCloseClient, 0) == SNOW_OK) {
         identity->pending_send_count = 1u;
         break_net_identity_mark_closed(identity);
-        deferred = identity->valid && identity->send_recv != NULL;
         break_net_identity_mark_send_drained(identity);
-        released = !identity->valid && identity->send_recv == NULL;
+        deferred = identity->valid && identity->send_recv != NULL;
     } else {
         deferred = false;
-        released = false;
         if (identity != NULL) memset(identity, 0, sizeof(*identity));
     }
     platform_mutex_unlock(&reactor->queue_mutex);
+    break_net_process_server_closes(reactor, NULL);
+    released = identity != NULL && !identity->valid && identity->send_recv == NULL;
     SnowSocketAddrFree(addr);
     return deferred && released;
 }
@@ -2024,8 +2007,7 @@ static BreakNetSendResult break_net_outbound_enqueue_locked(BreakNetReactor *rea
     size_t key_queued = 0u;
     size_t share;
     if (reactor->config.fair_outbound_admission) {
-        /* Closing identities still count until retired; unknown keys use the
-         * single-key share. */
+        /* Only live identities count; unknown keys use the single-key share. */
         for (index = 0u; index < BREAK_NET_CONNECTION_IDENTITY_CAPACITY; ++index) {
             const BreakNetConnectionIdentity *identity = &reactor->identities[index];
             if (identity->valid && identity->key != 0u && !identity->retired) active_count++;
