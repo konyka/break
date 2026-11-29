@@ -3,9 +3,10 @@
 状态：已实现（2026-11-29）。先设计后实现，实现采用 TDD。
 
 实现记录（2026-11-29）：
-- 测试：`test_core_app_net_transport` 的 `world_prediction_slots_exist_only_in_combined_mode`、`world_prediction_slots_mirror_each_connection_state`、`world_prediction_slot_resets_on_close_and_keeps_its_handle`、`world_prediction_tick_publishes_inputs_applied_before_it`（不调用 sync seam，只靠 tick 发布的 full 读出槽值，固定写入顺序）、`world_prediction_rejected_pending_open_publishes_a_cleared_slot`（drain 中被拒绝的待定 open，同一 tick 发布的 full 中该槽为 0/0/0）；真实 TLS loopback `test_core_app_network_world_prediction`。
+- 测试：`test_core_app_net_transport` 的 `world_prediction_slots_exist_only_in_combined_mode`、`world_prediction_slots_mirror_each_connection_state`、`world_prediction_slot_resets_on_close_and_keeps_its_handle`、`world_prediction_tick_publishes_inputs_applied_before_it`（不调用 sync seam，只靠 tick 发布的 full 读出槽值，固定写入顺序）、`world_prediction_rejected_pending_open_publishes_a_cleared_slot`（drain 中被拒绝的待定 open，同一 tick 发布的 full 中该槽为 0/0/0）、`world_prediction_unauthenticated_slot_syncs_as_empty`（未认证的槽同步为 0/0/0、flag 0，认证后为物体状态、flag 1）；真实 TLS loopback `test_core_app_network_world_prediction`。
 - 实测大小：真实场景中第一个 full 为 16 个分片、986 B 有效载荷，低于 64 片 × 64 B 的上限；客户端在 1 个 delta 后读到自己的槽为位置 9、速度 3、flag 1，与本地 `core_app_prediction_step` 推算一致。
 - 与 3.3 的差异：除每 tick 的同步外，`net_prediction_close` 在槽实体存在时也立即把该槽写为 0/0/0，因为 pump 之后的 drain 仍可能关闭一个槽。
+- 终审修订（2026-11-29）：bit0 只在预测已打开且连接已认证（transport 的每槽 `authenticated[]`）时置位，已打开但未认证的槽写 0/0/0；测试 `world_prediction_unauthenticated_slot_syncs_as_empty`。
 - 第 4 节其余条目按原文实现；第 6 节的交付边界不变。
 
 ## 1. 背景
@@ -45,13 +46,13 @@
 |----|------|------|------|
 | 7 | `prediction_position` | i32 | 预测体位置（状态字节 0..3，小端） |
 | 8 | `prediction_velocity` | i32 | 预测体速度（状态字节 4..7，小端） |
-| 9 | `prediction_slot_flags` | u32 | bit0 = 该槽有已打开的预测连接；其余位为 0 |
+| 9 | `prediction_slot_flags` | u32 | bit0 = 该槽的预测连接已打开且已认证；其余位为 0 |
 
 2 个固定物体不带组件 7..9；槽实体只带组件 7..9。新组件改变 schema hash，因此只影响组合模式，单选项模式的 epoch 与 schema 不变。
 
 ### 3.3 写入时机
 
-`net_tick` 的现有顺序是 `net_world_update` → `net_pump`（预测输入在其中应用）→ 发布。新增 `net_world_update_prediction` 放在 `net_pump` 之后、world 发布之前，使发布的快照包含本 tick 已应用的输入。`prediction_open[slot]` 为假时写 0/0/0。
+`net_tick` 的现有顺序是 `net_world_update` → `net_pump`（预测输入在其中应用）→ 发布。新增 `net_world_update_prediction` 放在 `net_pump` 之后、world 发布之前，使发布的快照包含本 tick 已应用的输入。`prediction_open[slot]` 为假、或该槽连接尚未认证时写 0/0/0（2026-11-29 终审修订：预测在 TLS 连接打开、AUTH 之前就已打开，未认证连接不能发送输入，其物体也不会前进；只对已认证连接置 bit0，已认证的对端就看不到认证前的连接）。
 
 ### 3.4 换关
 

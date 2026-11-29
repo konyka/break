@@ -647,7 +647,7 @@ core_app 的接线见 `docs/design/core_app_integration.md` 2026-11-27「可靠�
 
 ## 补充（2026-11-29）：core_app 预测槽为什么用固定实体
 
-`core_app --world-replication --prediction` 把每个连接的预测体放进权威 World（布局与测试见 `docs/design/core_app_integration.md` 同日补充）。槽实体共 8 个，在创建权威 World 时一次建好，索引 3..10、generation 1，连接开闭只改组件 7..9 的值，运行中从不创建或销毁实体。
+`core_app --world-replication --prediction` 把每个连接的预测体放进权威 World（布局与测试见 `docs/design/core_app_integration.md` 同日补充）。槽实体共 8 个，在创建权威 World 时一次建好，索引 3..10、generation 1，连接开闭与认证只改组件 7..9 的值（bit0 = 预测已打开且连接已认证），运行中从不创建或销毁实体。
 
 不按连接动态创建/销毁，原因在 `world_delta_wire.c` 的重建规则：
 - full 重建（`create_full_entity`）会按 wire 上的编号逐个占位，必要时调整 generation，因此 full 总能还原服务端的 index/generation。

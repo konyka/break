@@ -1209,7 +1209,7 @@ authority handoff 和默认全局公平调度仍未交付。正常断连顺序�
 
 ## 补充（2026-11-29）：每连接权威状态对所有连接可见
 
-`core_app --world-replication --prediction` 同时启用时，服务端为每个连接权威推进的预测体（位置、速度）每 tick 写入权威 World 的 8 个固定槽实体（组件 7..9），经现有 world full/delta 发给所有连接。此前一个连接看不到其他连接的权威状态；现在每个连接都能从重建的 World 中读到所有已占用槽。真实 TLS loopback `test_core_app_network_world_prediction` 验证客户端重建出的槽与本地 `core_app_prediction_step` 推算一致，并且至少应用了一个 delta；实测 full 为 16 片、986 B。只启用其中一个选项时行为与 schema 不变。设计见 `docs/superpowers/specs/2026-11-29-core-app-world-prediction-bodies-design.md`。
+`core_app --world-replication --prediction` 同时启用时，服务端为每个连接权威推进的预测体（位置、速度）每 tick 写入权威 World 的 8 个固定槽实体（组件 7..9），经现有 world full/delta 发给所有连接。槽只在预测已打开且连接已认证时标记为占用（bit0），认证前的连接为 0/0/0。此前一个连接看不到其他连接的权威状态；现在所有已认证连接收到同一个发布的 World 快照，其中包含全部 8 个槽，跨连接可见性来自这份共享发布。真实 TLS loopback `test_core_app_network_world_prediction` 只有一个连接，验证的是该连接自己的槽：重建出的槽与本地 `core_app_prediction_step` 推算一致（位置 9、速度 3），并且至少应用了一个 delta；两个连接分别写入各自槽由单元测试 `world_prediction_slots_mirror_each_connection_state` 覆盖；实测 full 为 16 片、986 B。只启用其中一个选项时行为与 schema 不变。设计见 `docs/superpowers/specs/2026-11-29-core-app-world-prediction-bodies-design.md`。
 
 对上文 2026-11-27 核对的说明（2026-11-29）：「权威 simulation 合并 / inbound apply 到权威 World」一条写的「core_app 的权威 World 每个 tick 都由 simulation 输出整体重写」，现在只对 2 个固定物体成立；组合模式下另有 8 个槽实体由 `net_world_update_prediction` 用预测体写入。「预测与回滚」一条的结论不变：预测体仍不是关卡实体。旧条目保留原文。
 
