@@ -1083,7 +1083,7 @@ static void world_peer_dispose(WorldPeer *peer) {
     peer->schemas = NULL;
 }
 
-/* With prediction_slots the peer also registers components 7..9, as a
+/* With prediction_slots the peer also registers components 7..10, as a
  * --world-replication --prediction server does; otherwise the schema hash
  * would not match that server's stream. */
 static bool world_peer_init(WorldPeer *peer, u64 level_generation, bool prediction_slots) {
@@ -1093,6 +1093,8 @@ static bool world_peer_init(WorldPeer *peer, u64 level_generation, bool predicti
         {8u, 1u, sizeof(i32), _Alignof(i32),
          BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
         {9u, 1u, sizeof(u32), _Alignof(u32),
+         BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
+        {10u, 1u, sizeof(u64), _Alignof(u64),
          BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
     };
     static const BreakComponentSchema schemas[] = {
@@ -1904,7 +1906,8 @@ static void scenario_prediction(void) {
  * one batch and waits for the server's prediction snapshot of the last tick.
  * Only then does it ACK the full, and it keeps ACKing and rebuilding World
  * packets until its own slot entity (components 7..9) shows the state that
- * core_app_prediction_step computes locally from those inputs. */
+ * core_app_prediction_step computes locally from those inputs. Component 10 of
+ * that slot must be the peer's own key_id, its 8 bytes little-endian. */
 #define NET_CLIENT_WORLD_PREDICTION_INPUTS 3u
 #define NET_CLIENT_WORLD_PREDICTION_PACKETS 8u
 #define NET_CLIENT_WORLD_PREDICTION_SLOTS 8u
@@ -1920,6 +1923,7 @@ typedef struct WorldPredictionSlots {
     u32 occupied_slot;
     i32 position;
     i32 velocity;
+    u64 identity;
     bool complete;
 } WorldPredictionSlots;
 
@@ -1931,7 +1935,8 @@ static void world_prediction_read_slots(const WorldPeer *peer, WorldPredictionSl
         const i32 *position = (const i32 *)world_get_component(peer->world, slot, 7u);
         const i32 *velocity = (const i32 *)world_get_component(peer->world, slot, 8u);
         const u32 *flags = (const u32 *)world_get_component(peer->world, slot, 9u);
-        if (!position || !velocity || !flags) {
+        const void *identity = world_get_component(peer->world, slot, 10u);
+        if (!position || !velocity || !flags || !identity) {
             out->complete = false;
             continue;
         }
@@ -1940,6 +1945,7 @@ static void world_prediction_read_slots(const WorldPeer *peer, WorldPredictionSl
             out->occupied_slot = i;
             out->position = *position;
             out->velocity = *velocity;
+            memcpy(&out->identity, identity, sizeof(out->identity));
         }
     }
 }
@@ -2058,14 +2064,18 @@ static void scenario_world_prediction(void) {
     check(ok, "world_prediction_acked_and_rebuilt_world_packets");
     check(slots.complete && slots.occupied == 1u, "world_prediction_exactly_one_occupied_slot");
     check(converged, "world_prediction_slot_matches_local_prediction_step");
+    check(slots.occupied == 1u && slots.identity == le64(k_key_id),
+          "world_prediction_slot_identity_is_own_key_id");
     check(peer.delta_attempts > 0u, "world_prediction_delta_applied");
     check_welcome(&a, "worldprediction");
     fprintf(g_report,
             "world_prediction packets=%u full=%llu delta=%llu occupied=%u position=%d"
-            " velocity=%d expected_position=%d expected_velocity=%d\n",
+            " velocity=%d expected_position=%d expected_velocity=%d identity=%016llx"
+            " expected_identity=%016llx\n",
             packets, (unsigned long long)peer.full_attempts,
             (unsigned long long)peer.delta_attempts, slots.occupied, slots.position,
-            slots.velocity, expected_position, expected_velocity);
+            slots.velocity, expected_position, expected_velocity,
+            (unsigned long long)slots.identity, (unsigned long long)le64(k_key_id));
     client_close(&a);
     world_peer_dispose(&peer);
     break_prediction_destroy(p);
@@ -2194,9 +2204,10 @@ static void scenario_world_reliable(void) {
  * World takes far longer than reading it, and a reader the log leaves behind
  * by more than CORE_APP_NET_WORLD_LOG_CAPACITY epochs is evicted, so the
  * packets are kept and rebuilt in order only after the last ACK, once the
- * connection is closed. All eight slot entities must carry components 7..9
+ * connection is closed. All eight slot entities must carry components 7..10
  * after every rebuilt packet, and the peer's own slot must end at the state
- * core_app_prediction_step computes locally. */
+ * core_app_prediction_step computes locally, with its own key_id in
+ * component 10. */
 static WorldAttempt g_reliable_prediction_attempts[NET_CLIENT_RELIABLE_PACKETS];
 
 static void scenario_world_reliable_prediction(void) {
@@ -2321,14 +2332,17 @@ static void scenario_world_reliable_prediction(void) {
     check(converged && slots.position == expected_position &&
               slots.velocity == expected_velocity,
           "world_reliable_prediction_slot_matches_local_prediction_step");
+    check(slots.occupied == 1u && slots.identity == le64(k_key_id),
+          "world_reliable_prediction_slot_identity_is_own_key_id");
     fprintf(g_report,
             "world_reliable_prediction packets=%u full=%llu delta=%llu gaps=%u broken_chain=%u"
             " slots_missing=%u occupied=%u position=%d velocity=%d expected_position=%d"
-            " expected_velocity=%d\n",
+            " expected_velocity=%d identity=%016llx expected_identity=%016llx\n",
             packets, (unsigned long long)peer.full_attempts,
             (unsigned long long)peer.delta_attempts, gaps, broken_chain, slots_missing,
             slots.occupied,
-            slots.position, slots.velocity, expected_position, expected_velocity);
+            slots.position, slots.velocity, expected_position, expected_velocity,
+            (unsigned long long)slots.identity, (unsigned long long)le64(k_key_id));
     fprintf(g_report, "world_reliable_prediction converged_at=%u first_tick=%llu last_tick=%llu\n",
             converged_at, (unsigned long long)g_reliable_prediction_attempts[0].target_tick,
             (unsigned long long)(packets != 0u

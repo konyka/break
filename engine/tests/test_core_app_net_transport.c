@@ -2960,12 +2960,22 @@ static bool world_prediction_read(World *world, Entity slot, i32 *out_position,
     return true;
 }
 
+/* Component 10 of a slot entity; false when the entity does not carry it. */
+static bool world_prediction_read_identity(World *world, Entity slot, u64 *out_identity) {
+    const void *identity = world_get_component(world, slot, 10u);
+    if (!identity) return false;
+    memcpy(out_identity, identity, sizeof(*out_identity));
+    return true;
+}
+
 static bool world_prediction_slot_is_zero(World *world, Entity slot) {
     i32 position = 1;
     i32 velocity = 1;
     u32 flags = 1u;
+    u64 identity = 1u;
     return world_prediction_read(world, slot, &position, &velocity, &flags) && position == 0 &&
-           velocity == 0 && flags == 0u;
+           velocity == 0 && flags == 0u && world_prediction_read_identity(world, slot, &identity) &&
+           identity == 0u;
 }
 
 static bool world_prediction_expect(const i32 *accels, u32 count, i32 *out_position,
@@ -3034,7 +3044,9 @@ TEST(world_prediction_slots_exist_only_in_combined_mode) {
                           break_schema_lookup(view.schemas, 9u) &&
                           break_schema_lookup(view.schemas, 7u)->size == sizeof(i32) &&
                           break_schema_lookup(view.schemas, 8u)->size == sizeof(i32) &&
-                          break_schema_lookup(view.schemas, 9u)->size == sizeof(u32);
+                          break_schema_lookup(view.schemas, 9u)->size == sizeof(u32) &&
+                          break_schema_lookup(view.schemas, 10u) &&
+                          break_schema_lookup(view.schemas, 10u)->size == sizeof(u64);
         for (u32 i = 0u; i < 8u; ++i) {
             Entity slot = view.prediction_slots[i];
             layout = layout && slot.index == 3u + i && slot.generation == 1u;
@@ -3045,7 +3057,7 @@ TEST(world_prediction_slots_exist_only_in_combined_mode) {
             }
         }
         for (u32 i = 0u; i < 2u; ++i) {
-            for (ComponentType component = 7u; component <= 9u; ++component) {
+            for (ComponentType component = 7u; component <= 10u; ++component) {
                 objects_clean = objects_clean && world_get_component(view.authoritative,
                                                                      view.objects[i],
                                                                      component) == NULL;
@@ -3066,7 +3078,9 @@ TEST(world_prediction_slots_exist_only_in_combined_mode) {
         world_schema_absent = break_schema_lookup(view.schemas, 7u) == NULL &&
                               break_schema_lookup(view.schemas, 8u) == NULL &&
                               break_schema_lookup(view.schemas, 9u) == NULL &&
-                              view.authoritative->component_sizes[7] == 0u;
+                              break_schema_lookup(view.schemas, 10u) == NULL &&
+                              view.authoritative->component_sizes[7] == 0u &&
+                              view.authoritative->component_sizes[10] == 0u;
         world_hash = break_schema_hash(view.schemas);
     }
     world_destroyed = world_started && transport_fixture_destroy(&fixture);
@@ -3914,6 +3928,8 @@ typedef struct RingFixture {
     u16 port;
     u32 tick;
     bool started;
+    BreakRuntimeBus *world_bus;
+    BreakRuntimeCoordinator *world_coordinator;
 } RingFixture;
 
 typedef struct RingClient {
@@ -3985,6 +4001,77 @@ static bool ring_fixture_stop(RingFixture *f) {
     }
     f->started = false;
     return ok;
+}
+
+/* Starts the transport on f->ring with World replication and prediction on,
+ * the World adapter registered on a coordinator that is never started. */
+static bool ring_world_prediction_start(RingFixture *f) {
+    const BreakRuntimeCoordinatorConfig coordinator_config = {2u};
+    FILE *port = NULL;
+    unsigned value = 0u;
+    f->config.world_replication = true;
+    f->config.prediction = true;
+    f->trace = tmpfile();
+    f->transport = f->trace ? core_app_net_transport_create(&f->config) : NULL;
+    if (!f->transport || break_runtime_bus_create(&f->world_bus) != BREAK_RUNTIME_OK ||
+        core_app_net_transport_attach_bus(f->transport, f->world_bus) != BREAK_RUNTIME_OK ||
+        break_runtime_coordinator_create(&coordinator_config, &f->world_coordinator) !=
+            BREAK_RUNTIME_OK) {
+        return false;
+    }
+    core_app_net_transport_hooks(f->transport, &f->hooks);
+    if (f->hooks.start(f->hooks.user, f->trace) != BREAK_RUNTIME_OK) return false;
+    f->started = true;
+    if (!f->hooks.world_adapter_register ||
+        f->hooks.world_adapter_register(f->hooks.user, f->world_bus, f->world_coordinator) !=
+            BREAK_RUNTIME_OK) {
+        return false;
+    }
+    port = fopen(f->port_file, "rb");
+    if (!port) return false;
+    if (fscanf(port, "%u", &value) != 1) value = 0u;
+    fclose(port);
+    f->port = (u16)value;
+    return value > 0u && value <= 65535u;
+}
+
+/* Runs the coordinator through start and stop, which destroys the World
+ * adapter, then stops the transport as ring_fixture_stop does. */
+static bool ring_world_prediction_stop(RingFixture *f) {
+    bool ok = true;
+    if (f->world_coordinator) {
+        ok = break_runtime_coordinator_start(f->world_coordinator) == BREAK_RUNTIME_OK &&
+             break_runtime_coordinator_stop(f->world_coordinator) == BREAK_RUNTIME_OK &&
+             core_app_net_transport_world_adapter(f->transport) == NULL;
+    }
+    ok = ring_fixture_stop(f) && ok;
+    break_runtime_coordinator_destroy(f->world_coordinator);
+    f->world_coordinator = NULL;
+    break_runtime_bus_destroy(f->world_bus);
+    f->world_bus = NULL;
+    return ok;
+}
+
+static u64 ring_key_id_u64(const u8 key_id[8]) {
+    u64 value = 0u;
+    for (u32 i = 0u; i < 8u; ++i) value |= (u64)key_id[i] << (8u * i);
+    return value;
+}
+
+/* Slot whose component 10 equals identity; -1 when none or more than one. */
+static int ring_world_slot_with_identity(const CoreAppNetWorldTestView *view, u64 identity) {
+    int found = -1;
+    for (u32 i = 0u; i < view->prediction_slot_count; ++i) {
+        u64 value = 0u;
+        if (!world_prediction_read_identity(view->authoritative, view->prediction_slots[i],
+                                            &value) ||
+            value != identity) {
+            continue;
+        }
+        if (found >= 0) return -1;
+        found = (int)i;
+    }
+    return found;
 }
 
 static bool ring_fixture_restart(RingFixture *f) {
@@ -4533,6 +4620,121 @@ TEST(keyring_file_authenticates_listed_devices) {
     ASSERT_EQ(listening, 1u);
     ASSERT_EQ(authenticated, 1u);
     ASSERT_EQ(secrets, 0u);
+}
+
+/* Two devices authenticate with their own keyring key_id and a third
+ * connection never sends AUTH. Each authenticated slot carries its device's
+ * key_id in component 10 and flag 1; the unauthenticated slot reads 0. When A
+ * disconnects its slot goes back to 0 with the same handle, and A
+ * reconnecting shows id A again on whichever slot it gets. */
+TEST(world_prediction_slot_identity_is_the_device_key_id) {
+    RingFixture f;
+    RingClient a, b, c, a2;
+    CoreAppNetWorldTestView before;
+    CoreAppNetWorldTestView after;
+    CoreAppNetWorldTestView again;
+    const u64 id_a = ring_key_id_u64(k_ring_id_a);
+    const u64 id_b = ring_key_id_u64(k_ring_id_b);
+    bool written, started = false, stopped;
+    bool c_open = false, viewed = false, viewed_after = false, viewed_again = false;
+    bool flags_set = false, c_zero = false, a_zero_after = false, same_handles = false;
+    bool b_kept = false, others_zero = true;
+    int a_auth = 0, b_auth = 0, a2_auth = 0;
+    int slot_a = -1, slot_b = -1, slot_c = -1, slot_a2 = -1;
+    u64 c_identity = 1u;
+    memset(&before, 0, sizeof(before));
+    memset(&after, 0, sizeof(after));
+    memset(&again, 0, sizeof(again));
+    ring_fixture_paths(&f, "core_app_world_prediction_identity");
+    ring_client_init(&a);
+    ring_client_init(&b);
+    ring_client_init(&c);
+    ring_client_init(&a2);
+    written = ring_write(f.ring, true, true);
+    if (written) started = ring_world_prediction_start(&f);
+    if (started) {
+        a_auth = ring_connect(&a, &f, k_ring_id_a, 0x10u);
+        b_auth = ring_connect(&b, &f, k_ring_id_b, 0x50u);
+        c_open = ring_client_open(&c, &f);
+        ring_tick(&f);
+        viewed = core_app_net_transport_world_for_test(f.transport, &before) &&
+                 before.prediction_slot_count == 8u;
+    }
+    if (viewed) {
+        CoreAppNetConnectionTestView connection;
+        i32 position = 0, velocity = 0;
+        u32 flags_a = 0u, flags_b = 0u;
+        slot_a = ring_world_slot_with_identity(&before, id_a);
+        slot_b = ring_world_slot_with_identity(&before, id_b);
+        flags_set = slot_a >= 0 && slot_b >= 0 && slot_a != slot_b &&
+                    world_prediction_read(before.authoritative, before.prediction_slots[slot_a],
+                                          &position, &velocity, &flags_a) &&
+                    world_prediction_read(before.authoritative, before.prediction_slots[slot_b],
+                                          &position, &velocity, &flags_b) &&
+                    flags_a == 1u && flags_b == 1u;
+        for (u32 i = 0u; i < 8u; ++i) {
+            if (core_app_net_transport_connection_for_test(f.transport, i, &connection) &&
+                connection.key != 0u && !connection.authenticated) {
+                slot_c = (int)i;
+            }
+        }
+        c_zero = slot_c >= 0 && slot_c != slot_a && slot_c != slot_b &&
+                 world_prediction_read_identity(before.authoritative,
+                                                before.prediction_slots[slot_c], &c_identity) &&
+                 world_prediction_slot_is_zero(before.authoritative,
+                                               before.prediction_slots[slot_c]);
+        for (int i = 0; i < 8; ++i) {
+            if (i == slot_a || i == slot_b || i == slot_c) continue;
+            others_zero = others_zero && world_prediction_slot_is_zero(
+                                             before.authoritative, before.prediction_slots[i]);
+        }
+        ring_client_close(&a);
+        for (u32 i = 0u; i < 200u && ring_open_slots(&f) != 2u; ++i) ring_tick(&f);
+        ring_tick(&f);
+        viewed_after = core_app_net_transport_world_for_test(f.transport, &after);
+    }
+    if (viewed_after && slot_a >= 0 && slot_b >= 0) {
+        u64 b_identity = 0u;
+        a_zero_after = world_prediction_slot_is_zero(after.authoritative,
+                                                     after.prediction_slots[slot_a]);
+        same_handles = memcmp(before.prediction_slots, after.prediction_slots,
+                              sizeof(before.prediction_slots)) == 0;
+        b_kept = world_prediction_read_identity(after.authoritative,
+                                                after.prediction_slots[slot_b], &b_identity) &&
+                 b_identity == id_b;
+        a2_auth = ring_connect(&a2, &f, k_ring_id_a, 0x10u);
+        ring_tick(&f);
+        viewed_again = core_app_net_transport_world_for_test(f.transport, &again);
+        if (viewed_again) slot_a2 = ring_world_slot_with_identity(&again, id_a);
+    }
+    ring_client_close(&a);
+    ring_client_close(&b);
+    ring_client_close(&c);
+    ring_client_close(&a2);
+    stopped = ring_world_prediction_stop(&f);
+    ring_fixture_dispose(&f);
+    ASSERT_TRUE(written);
+    ASSERT_TRUE(started);
+    ASSERT_EQ(a_auth, 1);
+    ASSERT_EQ(b_auth, 1);
+    ASSERT_TRUE(c_open);
+    ASSERT_TRUE(viewed);
+    ASSERT_NEQ(id_a, id_b);
+    ASSERT_TRUE(slot_a >= 0);
+    ASSERT_TRUE(slot_b >= 0);
+    ASSERT_TRUE(flags_set);
+    ASSERT_TRUE(c_zero);
+    ASSERT_EQ(c_identity, 0u);
+    ASSERT_TRUE(others_zero);
+    ASSERT_TRUE(viewed_after);
+    ASSERT_TRUE(a_zero_after);
+    ASSERT_TRUE(same_handles);
+    ASSERT_TRUE(b_kept);
+    ASSERT_EQ(a2_auth, 1);
+    ASSERT_TRUE(viewed_again);
+    ASSERT_TRUE(slot_a2 >= 0);
+    ASSERT_NEQ(slot_a2, slot_b);
+    ASSERT_TRUE(stopped);
 }
 
 /* Removing A from the file and reloading closes A's live session; A can no
@@ -5686,6 +5888,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(world_reliable_publish_is_off_by_default);
     RUN_TEST(keyring_file_authenticates_listed_devices);
     RUN_TEST(keyring_reload_revokes_removed_device);
+    RUN_TEST(world_prediction_slot_identity_is_the_device_key_id);
     RUN_TEST(keyring_reload_rejects_a_bad_file_and_keeps_the_ring);
     RUN_TEST(keyring_tick_reloads_the_file_on_its_cadence);
     RUN_TEST(enrollment_appends_and_reloads_issued_key_without_losing_external_lines);

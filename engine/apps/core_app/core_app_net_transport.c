@@ -316,6 +316,7 @@ struct CoreAppNetTransport {
     CoreAppClockProbe clock_probes[CORE_APP_NET_MAX_CONNECTIONS];
     CoreAppNetClockState clock[CORE_APP_NET_MAX_CONNECTIONS];
     BreakSessionId session_ids[CORE_APP_NET_MAX_CONNECTIONS];
+    u8 slot_key_ids[CORE_APP_NET_MAX_CONNECTIONS][8];
     u64 opened_us[CORE_APP_NET_MAX_CONNECTIONS];
     BreakVoiceReceiver *voice_receivers[CORE_APP_NET_MAX_CONNECTIONS];
     BreakMsgRate voice_rates[CORE_APP_NET_MAX_CONNECTIONS];
@@ -1097,11 +1098,12 @@ static World *net_world_diagnostic_create(const CoreAppNetTransport *t) {
 /* With --world-replication and --prediction together, each connection slot's
  * prediction body is also a World entity: 7 position (i32), 8 velocity (i32),
  * 9 flags (u32, bit0 = the slot's prediction connection is open and
- * authenticated). The slot entities follow the fixed objects in slot order and
- * live as long as the World, so a connection opening or closing only changes
- * component values and a delta never has to create or destroy an entity. Only
- * this mode registers 7..9, so the schema hash of either option alone stays as
- * it was. */
+ * authenticated), 10 identity (u64, the AUTH v2 key_id of that connection, its
+ * 8 bytes little-endian). The slot entities follow the fixed objects in slot
+ * order and live as long as the World, so a connection opening or closing only
+ * changes component values and a delta never has to create or destroy an
+ * entity. Only this mode registers 7..10, so the schema hash of either option
+ * alone stays as it was. */
 static bool net_world_create_prediction_slots(CoreAppNetTransport *t) {
     static const BreakComponentSchema schemas[] = {
         {7u, 1u, sizeof(i32), _Alignof(i32),
@@ -1109,6 +1111,8 @@ static bool net_world_create_prediction_slots(CoreAppNetTransport *t) {
         {8u, 1u, sizeof(i32), _Alignof(i32),
          BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
         {9u, 1u, sizeof(u32), _Alignof(u32),
+         BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
+        {10u, 1u, sizeof(u64), _Alignof(u64),
          BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
     };
     for (u32 i = 0u; i < sizeof(schemas) / sizeof(schemas[0]); ++i) {
@@ -1507,6 +1511,7 @@ static void net_release_slot(CoreAppNetTransport *t, u32 slot, bool close_connec
     t->welcomed[slot] = false;
     t->closing[slot] = false;
     t->session_ids[slot] = 0u;
+    memset(t->slot_key_ids[slot], 0, sizeof(t->slot_key_ids[slot]));
     t->voice_mute_count[slot] = 0u;
     t->correction_pending[slot] = false;
     physics_sync_baseline_release(&t->physics_baselines[slot]);
@@ -1540,12 +1545,17 @@ static void net_world_destroy(CoreAppNetTransport *t) {
     memset(t->world_prediction_slots, 0, sizeof(t->world_prediction_slots));
 }
 
-static bool net_world_set_component(World *world, Entity entity, ComponentType component,
-                                    const void *bytes) {
+static bool net_world_set_component_bytes(World *world, Entity entity, ComponentType component,
+                                          const void *bytes, usize size) {
     void *value = world_add_component(world, entity, component);
     if (!value) return false;
-    memcpy(value, bytes, sizeof(u32));
+    memcpy(value, bytes, size);
     return true;
+}
+
+static bool net_world_set_component(World *world, Entity entity, ComponentType component,
+                                    const void *bytes) {
+    return net_world_set_component_bytes(world, entity, component, bytes, sizeof(u32));
 }
 
 static void net_world_update(CoreAppNetTransport *t, const CoreAppSnapshotEntity *entities,
@@ -1572,24 +1582,34 @@ static u32 net_world_prediction_get_u32(const u8 *bytes) {
            ((u32)bytes[3] << 24u);
 }
 
+static u64 net_world_prediction_identity(const u8 key_id[8]) {
+    u64 identity = 0u;
+    for (u32 i = 0u; i < 8u; ++i) identity |= (u64)key_id[i] << (8u * i);
+    return identity;
+}
+
 /* A slot is reported only while its prediction connection is open and
- * authenticated; any other slot is written 0/0/0. Prediction opens with the
+ * authenticated; any other slot is written 0/0/0/0. Prediction opens with the
  * TLS connection, before AUTH, and inputs are accepted only after it. */
 static bool net_world_write_prediction_slot(CoreAppNetTransport *t, u32 slot) {
     bool open;
     u32 position;
     u32 velocity;
     u32 flags;
+    u64 identity;
     Entity handle;
     if (!t->world_authoritative || !t->world_prediction_slots_created) return true;
     open = t->prediction_open[slot] && t->authenticated[slot];
     position = open ? net_world_prediction_get_u32(t->prediction_bodies[slot]) : 0u;
     velocity = open ? net_world_prediction_get_u32(t->prediction_bodies[slot] + 4) : 0u;
     flags = open ? 1u : 0u;
+    identity = open ? net_world_prediction_identity(t->slot_key_ids[slot]) : 0u;
     handle = t->world_prediction_slots[slot];
     return net_world_set_component(t->world_authoritative, handle, 7u, &position) &&
            net_world_set_component(t->world_authoritative, handle, 8u, &velocity) &&
-           net_world_set_component(t->world_authoritative, handle, 9u, &flags);
+           net_world_set_component(t->world_authoritative, handle, 9u, &flags) &&
+           net_world_set_component_bytes(t->world_authoritative, handle, 10u, &identity,
+                                         sizeof(identity));
 }
 
 /* Runs after the pump has applied this tick's prediction inputs and before
@@ -1904,6 +1924,7 @@ static int net_slot_add(CoreAppNetTransport *t, BreakConnectionKey key) {
             memset(&t->clock[i], 0, sizeof(t->clock[i]));
             clock_offset_init(&t->clock[i].estimator);
             t->session_ids[i] = 0u;
+            memset(t->slot_key_ids[i], 0, sizeof(t->slot_key_ids[i]));
             t->voice_mute_count[i] = 0u;
             t->opened_us[i] = time_microseconds();
             return (int)i;
@@ -2022,6 +2043,7 @@ static bool net_on_clock_probe(BreakConnectionKey connection,
 
 static void net_close_slot(CoreAppNetTransport *t, u32 i) {
     t->authenticated[i] = false;
+    memset(t->slot_key_ids[i], 0, sizeof(t->slot_key_ids[i]));
     if (t->closing[i]) return;
     net_aspect_close(t, i);
     net_prediction_close(t, i);
@@ -2040,6 +2062,7 @@ static void net_sync_sessions(CoreAppNetTransport *t, u32 tick) {
             char line[160];
             t->authenticated[i] = true;
             t->session_ids[i] = break_session_manager_session_id(t->manager, key);
+            (void)break_session_manager_key_id(t->manager, key, t->slot_key_ids[i]);
             t->stats.authenticated++;
             snprintf(line, sizeof(line),
                      "COREAPPTRACE version=1 event=network_session result=authenticated"
@@ -2177,6 +2200,7 @@ static void net_pump(CoreAppNetTransport *t, int timeout_ms, u32 *budget, u32 ti
                 net_aspect_close(t, (u32)slot);
                 t->keys[slot] = 0u;
                 t->closing[slot] = false;
+                memset(t->slot_key_ids[slot], 0, sizeof(t->slot_key_ids[slot]));
                 physics_sync_baseline_release(&t->physics_baselines[slot]);
                 t->stats.refused++;
                 (void)break_net_reactor_close(t->reactor, event.connection_key);
