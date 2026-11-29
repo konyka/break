@@ -311,7 +311,7 @@ Stage 2 网络边界只有在以下条件同时满足后才能标记“formal ru
 1. **target promotion 风险**：把 focused sources 直接加入 `engine` 可能引入 Snowflake、测试 fault-injection 宏或重复符号；必须先拆 transport-independent library，再决定是否并入 `engine`。
 2. **snapshot publication 风险**：当前没有 mutex-protected current-snapshot service，也没有 epoch reclamation；在 publisher contract 交付前禁止跨线程保存裸 snapshot 指针。
 3. **queue 语义风险**：当前 adapter 256 项容量是事实，但 Runtime Core 可能需要按 workload 配置；扩容不能隐式改变 overload/retry 语义或允许无界 payload。
-4. **Snowflake 生命周期风险**：per-context completion/drop 通知较粗粒度，pending send identity 仍依靠 send-drained/close 顺序；正式 bridge 需继续保留 failure-atomic cleanup。
+4. **Snowflake 生命周期风险**：per-context completion/drop 通知较粗粒度，close/send-drained callback 只记录 identity 状态；closing identity 的 recv/TLS 对象在成功 driver step 后由统一 post-step pass 回收，pending send 计数不门控释放。停止驱动或 driver 失败时由 stop/destroy 兜底，正式 bridge 需继续保留 failure-atomic cleanup。
 5. **protocol/security 风险**：当前 envelope default registry、sequence 和 FNV-1a 只提供边界/完整性；不能推断为 authentication、replay protection 或可信 client identity。
 6. **跨平台风险**：adapter bounded stop 的非 Linux lane 尚未在本机验证；PAL/IO 的 Windows/macOS/移动平台必须分别完成 compile、headless/native-surface 和 sanitizer 证据。
 7. **Task/VFS 共享资源风险**：TaskSystem 是进程内单实例；VFS PAK FILE seek 已需锁；Runtime Core 设计不可创建第二套隐式 worker pool 或绕过现有锁模型。
@@ -583,3 +583,12 @@ adapter 侧新增两个默认关闭的门控，供需要精确复刻 legacy 停�
 这与传输层的 AUTH 边界互补：Runtime 不判断认证，认证仍由 transport 以就绪状态表达，所以未认证对端不会收到 World 包。
 
 未改变：wire 格式、消息 id、`network_world_stats` 字段与默认关闭时的行为。指标协议与远程采集、告警，以及共享 live World、权威 simulation 合并、AOI、自动换级仍未交付。
+
+
+## 修订（2026-11-29）：post-step 回收与 fair active 边界
+
+close/send-drained callback 只记录 identity 状态，所有 closing identity（包括 retired identity）的 `send_recv` 以及 TLS `ssl`/`tls_scratch` 都在成功 driver step 后的统一 pass 释放；`pending_send_count` 不门控释放。若调用方停止 STEP 驱动或 driver 已失败，剩余对象由 stop/destroy 的最终清理兜底，不把 pending 计数或下一次 send-drained 当作所有权边界。
+
+fair outbound 的 `active_count` 仍按 `valid && key!=0 && !retired` 计算，但 closing identity 只在尚未被 post-step pass 释放时占份额；释放后即退出 active_count，剩余 key 可以恢复更大份额，无需等待另一次 retire。直接 adapter 契约现在覆盖关闭 identity 释放后第 129 条消息可以入队、后续 replacement 保留，以及 retired 旧 identity/recv 释放时同 key successor 与其 outbound 完整保留、旧 outbound 已删除。
+
+本节取代 2026-11-25「closing 未 retired 仍占份额」「退休后恢复」及对应旧测试模型的历史描述，不改写当时记录。全局 256 容量、late join 不驱逐旧消息、每 key FIFO、payload ownership 和默认 `fair_outbound_admission=false` 的兼容边界不变。本节不预写远端工作流结果。
