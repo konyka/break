@@ -1,6 +1,6 @@
 # World delta 按 wire 上的编号创建实体（设计）
 
-状态：设计，待实现。先设计后实现，实现采用 TDD。
+状态：已实现（2026-11-30）。先设计后实现，实现采用 TDD。原语与测试见 `test_ecs`；delta 路径的回归为 `test_ecs_replication` 的 `filtered_view_entity_leaves_and_reenters_as_deltas`、`filtered_view_first_enter_at_full_gap_index_applies_as_delta`、`filtered_view_two_entities_reenter_in_one_delta`、`snapshot_delta_rejects_create_of_index_live_after_destroys_before_mutation`、`snapshot_delta_rejects_duplicate_create_before_mutation`、`snapshot_delta_rejects_out_of_range_create_before_mutation`，`test_world_delta_wire` 的 `world_delta_wire_filtered_view_leave_and_reenter_rebuilds_as_deltas`、`world_delta_wire_rejects_create_of_index_live_after_destroys`、`world_delta_wire_rejects_duplicate_create_in_one_packet`，以及 `test_world_session_recovery` 的 `world_session_publish_filtered_entity_reenters_scope_without_need_full`。
 
 ## 1. 背景与缺陷
 

@@ -1234,3 +1234,9 @@ authority handoff 和默认全局公平调度仍未交付。正常断连顺序�
 对上文 2026-11-29「AOI 绑定」一条的说明（2026-11-30）：「也没有绑定 `net_entity_map` 或持久身份，槽号只表示连接槽」中，持久身份一项现由组件 10 的设备 `key_id` 部分覆盖；`net_entity_map` 绑定与 AOI 裁剪仍未交付。旧条目保留原文。
 
 仍未交付：关卡多用户 simulation、物理角色、AOI 裁剪、跨进程身份目录、匿名模式（不向其他连接公开 `key_id` 的选项）；槽号不按 `key_id` 固定。本提交自身的远端工作流结果不在此预写。
+
+## 补充（2026-11-30）：按连接裁剪的视图可让实体离开后再进入
+
+此前按连接 AOI 裁剪的 World 视图中，实体离开范围后再进入，或在 full 留下的空洞编号上首次进入时，delta 应用失败并触发 NEED_FULL 与一次 full：delta 的 `ENTITY_CREATE` 依赖接收方分配器碰巧给出与服务端相同的编号。现在 `break_world_delta_apply` 与 `break_world_delta_wire_rebuild` 的 delta 分支用 `world_create_entity_at` 按 wire 上的 index 与 generation 直接放置实体，这几种情况都以 delta 应用；真实 world session 回归 `world_session_publish_filtered_entity_reenters_scope_without_need_full` 中 NEED_FULL 计数为 0。非法 CREATE（编号在本包 DESTROY 后仍存活、同包重复、index 0、generation 0、越界）仍整包失败且 World 不变。详细记录见 `docs/design/ecs_snapshot_replication_aoi.md` 同日补充。
+
+上文 2026-11-29、2026-11-30 补充中「AOI 裁剪」仍列为 core_app 未交付，这一点不变：core_app 预测槽仍是 8 个固定实体，在 core_app 中启用 AOI 裁剪是单独的后续切片。本补充只关闭引擎层 delta 链路上的编号缺口。本提交自身的远端工作流结果不在此预写。

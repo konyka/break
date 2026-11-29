@@ -15289,3 +15289,14 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **仍未完成**：关卡多用户 simulation、物理角色、AOI 裁剪、跨进程身份目录、匿名模式；槽号不按 `key_id` 固定。
 
 本提交自身的远端工作流结果不在此预写。
+
+## ecs：delta CREATE 按 wire 上的编号创建实体（2026-11-30）
+
+- **缺陷**：`break_world_delta_apply` 与 `break_world_delta_wire_rebuild` 的 delta 分支用接收方 `world_create_entity` 创建实体后比对编号。按连接 AOI 裁剪的视图中实体离开再进入时，服务端仍发 CREATE {i,1}，客户端只能给出 {i,3}；修复前实测三个 tick 依次为 OK、OK、APPLY_FAILED，并触发 NEED_FULL 与 full。在 full 留下的空洞编号上首次进入同样失败。
+- **实现**：两条 delta 路径改用 `world_create_entity_at`（`572de061`）按记录的 index 与 generation 放置实体。`world_delta.c` 删除接收方分配器预测（`predicted_generations`/`predicted_free_stack`），改为预检：本包 DESTROY 生效后 CREATE 编号不得存活、同包不得重复、index 0/generation 0/越界拒绝。staging 加原子替换、最终目标快照校验、wire 格式、快照 hash 与 full 重建不变。设计 `docs/superpowers/specs/2026-11-30-world-delta-explicit-create-design.md`，记录见 `docs/design/ecs_snapshot_replication_aoi.md` 同日补充，该补充取代 2026-11-29「delta CREATE 编号一致性是调用方约束」一句。
+- **测试**：`test_ecs_replication` 新增 6 例（离开再进入、full 空洞编号首次进入、同一 delta 两个实体进入，三类非法 CREATE 在任何变更前被拒绝）；`test_world_delta_wire` 新增 3 例（BRWD 编码后离开再进入、DESTROY 后仍存活编号的 CREATE、同包重复 CREATE）；`test_world_session_recovery` 新增 `world_session_publish_filtered_entity_reenters_scope_without_need_full`（真实 world session，NEED_FULL 为 0）。RED：四个进入类回归在修复前失败于再进入那一步。故障注入用例的变更序号不变：预测只在变更循环之前读数据，不调用变更钩子。
+- **变异**：去掉 DESTROY 后的存活检查、去掉同包重复检查、wire delta 分支改回 `world_create_entity`，三项均判红。
+- **验证**：`build-aoi-net`、`build-aoi-asan` 中 12 项 ECS/session/runtime 测试与四个 core_app World TLS 场景 16/16；`build-aoi-tsan` 中 12 项 12/12。提交后的 `build-aoi-net` 全量结果见 `.superpowers/sdd/2026-11-30-world-delta-explicit-create/task-2-report.md`。
+- **仍未完成**：core_app 预测槽仍是 8 个固定实体；在 core_app 中启用 AOI 裁剪是单独的后续切片。
+
+本提交自身的远端工作流结果不在此预写。

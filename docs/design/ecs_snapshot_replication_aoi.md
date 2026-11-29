@@ -658,3 +658,13 @@ core_app 的接线见 `docs/design/core_app_integration.md` 2026-11-27「可靠�
 本节不改变 `break_world_session` 或 `world_delta_wire` 的行为。运行中创建/销毁实体时 delta CREATE 的编号一致性仍是调用方需要处理的约束。
 
 本提交自身的远端工作流结果不在此预写。
+
+## 补充（2026-11-30）：delta CREATE 按 wire 上的编号创建实体
+
+`break_world_delta_apply`（`world_delta.c`）与 `break_world_delta_wire_rebuild` 的 delta 分支（`world_delta_wire.c` 的 `create_entities`）处理 `BREAK_DELTA_ENTITY_CREATE` 时，改用内部原语 `world_create_entity_at`（`ecs_internal.h`）在接收方 World 上创建**恰好**为记录所给 index 与 generation 的实体，不再调用 `world_create_entity` 后比对结果。`world_delta.c` 中对接收方分配器的预测（`predicted_generations`、`predicted_free_stack`）已删除，改为预检：本包所有 DESTROY 生效后 CREATE 的编号不得存活；同一包内不得有两条 CREATE 指向同一编号；CREATE 的 index 不为 0、generation 不为 0、index 小于 `ECS_MAX_ENTITIES`。任一条不满足时整包失败，World 不变。staging 上应用后原子替换，以及最终 `world_matches_snapshot` 目标校验均保持不变；wire 格式、快照 hash 与 full 重建（`create_full_entity`）不变。
+
+效果：按连接裁剪的视图中，实体进入、离开、再进入范围，以及在 full 留下的空洞编号上首次进入、同一 tick 多个实体进入，都以 delta 应用，不再触发 NEED_FULL 与 full。修复前的实测（`build-aoi-net`）：实体 b 在范围内 → 离开 → 再进入，三次 `break_world_delta_apply` 依次为 OK、OK、APPLY_FAILED。回归测试：`test_ecs_replication` 的 `filtered_view_entity_leaves_and_reenters_as_deltas`、`filtered_view_first_enter_at_full_gap_index_applies_as_delta`、`filtered_view_two_entities_reenter_in_one_delta`；`test_world_delta_wire` 的 `world_delta_wire_filtered_view_leave_and_reenter_rebuilds_as_deltas`；`test_world_session_recovery` 的 `world_session_publish_filtered_entity_reenters_scope_without_need_full`（真实 world session，NEED_FULL 计数为 0）。拒绝路径由 `snapshot_delta_rejects_create_of_index_live_after_destroys_before_mutation`、`snapshot_delta_rejects_duplicate_create_before_mutation`、`snapshot_delta_rejects_out_of_range_create_before_mutation` 与 `world_delta_wire_rejects_create_of_index_live_after_destroys`、`world_delta_wire_rejects_duplicate_create_in_one_packet` 覆盖。设计见 `docs/superpowers/specs/2026-11-30-world-delta-explicit-create-design.md`。
+
+对上文 2026-11-29 补充的说明（2026-11-30）：该节末尾「运行中创建/销毁实体时 delta CREATE 的编号一致性仍是调用方需要处理的约束」一句，由本补充取代：delta CREATE 现在按 wire 上的编号放置实体，接收方分配器的历史不再影响结果。旧条目保留原文。core_app 预测槽仍使用 8 个固定实体，本补充不改动它；在 core_app 中启用 AOI 裁剪是单独的后续切片。
+
+本提交自身的远端工作流结果不在此预写。
