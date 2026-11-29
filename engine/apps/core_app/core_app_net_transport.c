@@ -2062,6 +2062,8 @@ static void net_sync_sessions(CoreAppNetTransport *t, u32 tick) {
             char line[160];
             t->authenticated[i] = true;
             t->session_ids[i] = break_session_manager_session_id(t->manager, key);
+            /* auth is always installed, so AUTHENTICATED implies AUTH v2 and a
+             * key_id; a false return would leave the zeroed id. */
             (void)break_session_manager_key_id(t->manager, key, t->slot_key_ids[i]);
             t->stats.authenticated++;
             snprintf(line, sizeof(line),

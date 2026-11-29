@@ -73,10 +73,11 @@
 # MODE=world_prediction: --world-replication --prediction server. The peer
 # holds the ACK of the first World full, sends three prediction inputs, waits
 # for the server's snapshot of the last one, then ACKs and rebuilds World
-# packets until its slot entity (components 7..9) equals the state it computed
+# packets until its slot entity (components 7..10) equals the state it computed
 # with core_app_prediction_step (position 9, velocity 3; a slot left at
-# position 0 fails). Exactly one slot is occupied, at least one delta is
-# applied, and the full fits the 64-fragment packet limit.
+# position 0 fails) and component 10 equals its own AUTH v2 key_id. Exactly
+# one slot is occupied, at least one delta is applied, and the full fits the
+# 64-fragment packet limit.
 #
 # MODE=world_reliable_prediction: --world-replication --world-reliable
 # --prediction server. The peer holds the ACK of the first World full while it
@@ -84,9 +85,9 @@
 # of the last one, then ACKs that full and each of the next 59 packets as soon
 # as it is whole: no target tick may be skipped and each delta builds on the
 # previous target. It rebuilds all 60 in order into its World afterwards; all
-# eight slot entities must carry components 7..9 after every packet, and its
+# eight slot entities must carry components 7..10 after every packet, and its
 # slot must equal position 9, velocity 3 (a slot left at position 0 fails)
-# with exactly one slot occupied.
+# with its own AUTH v2 key_id in component 10 and exactly one slot occupied.
 #
 # MODE=offline: the same scenario twice without --network must give
 # byte-identical traces with no network line. In a build without the
