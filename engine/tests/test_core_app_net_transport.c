@@ -649,7 +649,30 @@ typedef struct WorldAttempt {
     u64 base_snapshot_id;
     u64 target_snapshot_id;
     u64 target_tick;
+    /* Components 7..9 of the prediction slot entities (indices 3..10) that the
+     * packet carries; bit (component - 7) of prediction_seen marks each. */
+    u32 prediction_seen[CORE_APP_NET_MAX_CONNECTIONS];
+    u32 prediction_values[CORE_APP_NET_MAX_CONNECTIONS][3];
 } WorldAttempt;
+
+static void world_attempt_read_prediction(WorldAttempt *out, const BreakWorldDeltaWire *decoded) {
+    for (u32 i = 0u; i < decoded->record_count; ++i) {
+        const BreakWorldDeltaRecord *record = &decoded->records[i];
+        u32 slot;
+        u32 field;
+        if ((record->kind != BREAK_DELTA_COMPONENT_ADD &&
+             record->kind != BREAK_DELTA_COMPONENT_UPDATE) ||
+            record->component < 7u || record->component > 9u || record->size != sizeof(u32) ||
+            record->entity.index < 3u ||
+            record->entity.index >= 3u + CORE_APP_NET_MAX_CONNECTIONS) {
+            continue;
+        }
+        slot = record->entity.index - 3u;
+        field = record->component - 7u;
+        memcpy(&out->prediction_values[slot][field], record->bytes, sizeof(u32));
+        out->prediction_seen[slot] |= 1u << field;
+    }
+}
 
 static bool world_fixture_start_with(AspectTransportFixture *fixture, const char *name,
                                      bool world_enabled, bool aspect_enabled) {
@@ -918,6 +941,7 @@ static bool world_collect_attempt(AspectTransportFixture *fixture, BreakConnecti
             out->base_snapshot_id = decoded.base_snapshot_id;
             out->target_snapshot_id = decoded.target_snapshot_id;
             out->target_tick = decoded.target_tick;
+            world_attempt_read_prediction(out, &decoded);
             break_world_delta_wire_clear(&decoded);
         }
     } else {
@@ -2899,11 +2923,13 @@ static usize world_collect_attempts(AspectTransportFixture *fixture, BreakConnec
             if (count < capacity &&
                 break_world_delta_wire_decode(payload, payload_size, &decoded) ==
                     BREAK_WORLD_DELTA_WIRE_OK) {
+                memset(&out[count], 0, sizeof(out[count]));
                 out[count].delta_id = fragment.delta_id;
                 out[count].kind = decoded.kind;
                 out[count].base_snapshot_id = decoded.base_snapshot_id;
                 out[count].target_snapshot_id = decoded.target_snapshot_id;
                 out[count].target_tick = decoded.target_tick;
+                world_attempt_read_prediction(&out[count], &decoded);
                 count++;
                 break_world_delta_wire_clear(&decoded);
             }
@@ -2992,7 +3018,7 @@ TEST(world_prediction_slots_exist_only_in_combined_mode) {
     u32 world_slot_count = 1u;
     u64 world_hash = 0u;
     bool prediction_started, prediction_viewed, prediction_destroyed;
-    bool prediction_no_world = false, prediction_schema_absent = false;
+    bool prediction_no_world = false;
     u32 prediction_slot_count = 1u;
     const u64 base_hash = world_prediction_base_schema_hash();
 
@@ -3053,7 +3079,6 @@ TEST(world_prediction_slots_exist_only_in_combined_mode) {
     if (prediction_viewed) {
         prediction_slot_count = view.prediction_slot_count;
         prediction_no_world = view.authoritative == NULL && view.schemas == NULL;
-        prediction_schema_absent = break_schema_lookup(view.schemas, 7u) == NULL;
     }
     prediction_destroyed = prediction_started && transport_fixture_destroy(&fixture);
     aspect_fixture_dispose(&fixture);
@@ -3079,7 +3104,6 @@ TEST(world_prediction_slots_exist_only_in_combined_mode) {
     ASSERT_TRUE(prediction_viewed);
     ASSERT_EQ(prediction_slot_count, 0u);
     ASSERT_TRUE(prediction_no_world);
-    ASSERT_TRUE(prediction_schema_absent);
     ASSERT_TRUE(prediction_destroyed);
 }
 
@@ -3246,6 +3270,129 @@ TEST(world_prediction_slot_resets_on_close_and_keeps_its_handle) {
     ASSERT_EQ(after.prediction_slots[slot_a].generation,
               before.prediction_slots[slot_a].generation);
     ASSERT_TRUE(same_count);
+    ASSERT_TRUE(destroyed);
+}
+
+/* Inputs applied before a tick reach the full published in that tick without
+ * the sync seam: the tick itself copies the bodies in before publishing. */
+TEST(world_prediction_tick_publishes_inputs_applied_before_it) {
+    AspectTransportFixture fixture;
+    WorldAttempt full;
+    static const i32 accels[] = {2, 2, -1};
+    const BreakConnectionKey key = 0x2d0au;
+    int slot = -1;
+    i32 expect_position = 0, expect_velocity = 0;
+    bool ready, collected = false, others_zero = true;
+    bool destroyed;
+    const bool expected = world_prediction_expect(accels, 3u, &expect_position, &expect_velocity);
+    memset(&full, 0, sizeof(full));
+
+    ready = world_prediction_start(&fixture, "core_app_world_prediction_order.port", true, true) &&
+            world_fixture_open(&fixture, key) && world_fixture_welcome(&fixture, key);
+    if (ready) {
+        slot = core_app_net_transport_world_slot_for_test(fixture.transport, key);
+        ready = slot >= 0 &&
+                core_app_net_transport_prediction_open_for_test(fixture.transport, key);
+        for (u32 i = 0u; ready && i < 3u; ++i) {
+            ready = core_app_net_transport_prediction_apply_for_test(fixture.transport, key,
+                                                                     accels[i]);
+        }
+    }
+    if (ready) {
+        world_clear_outbound(&fixture);
+        world_fixture_tick(&fixture);
+        collected = world_collect_attempt(&fixture, key, NULL, 0u, &full);
+        for (int i = 0; i < 8; ++i) {
+            if (i == slot) continue;
+            others_zero = others_zero && full.prediction_seen[i] == 7u &&
+                          full.prediction_values[i][0] == 0u &&
+                          full.prediction_values[i][1] == 0u &&
+                          full.prediction_values[i][2] == 0u;
+        }
+    }
+    destroyed = transport_fixture_destroy(&fixture);
+    aspect_fixture_dispose(&fixture);
+
+    ASSERT_TRUE(expected);
+    ASSERT_EQ(expect_position, 9);
+    ASSERT_EQ(expect_velocity, 3);
+    ASSERT_TRUE(ready);
+    ASSERT_TRUE(collected);
+    ASSERT_EQ(full.kind, BREAK_WORLD_DELTA_WIRE_FULL);
+    ASSERT_EQ(full.prediction_seen[slot], 7u);
+    ASSERT_EQ((i32)full.prediction_values[slot][0], expect_position);
+    ASSERT_EQ((i32)full.prediction_values[slot][1], expect_velocity);
+    ASSERT_EQ(full.prediction_values[slot][2], 1u);
+    ASSERT_TRUE(others_zero);
+    ASSERT_TRUE(destroyed);
+}
+
+/* A pending World open that the adapter rejects inside the tick's drain runs
+ * after that tick's sync. The observer asked for a full, so the same tick
+ * publishes one, and it must already show the released slot as 0/0/0. */
+TEST(world_prediction_rejected_pending_open_publishes_a_cleared_slot) {
+    AspectTransportFixture fixture;
+    CoreAppNetConnectionTestView connection;
+    WorldAttempt full;
+    const BreakConnectionKey observer_key = UINT64_C(0x50000002e);
+    const BreakConnectionKey rejected_key = UINT64_C(0x60000002e);
+    int rejected_slot = -1;
+    bool ready, pending = false, released = false, collected = false;
+    bool destroyed;
+    memset(&full, 0, sizeof(full));
+
+    ready = world_prediction_start(&fixture, "core_app_world_prediction_reject.port", true,
+                                   true) &&
+            world_fixture_open(&fixture, observer_key) &&
+            world_fixture_welcome(&fixture, observer_key);
+    if (ready) {
+        WorldAttempt first;
+        world_clear_outbound(&fixture);
+        world_fixture_tick(&fixture);
+        ready = world_collect_attempt(&fixture, observer_key, NULL, 0u, &first) &&
+                first.kind == BREAK_WORLD_DELTA_WIRE_FULL &&
+                world_send_control(&fixture, observer_key, BREAK_WORLD_SESSION_CONTROL_NEED_FULL,
+                                   NULL);
+        world_clear_outbound(&fixture);
+        ready = ready && world_make_control_pending(&fixture, observer_key, 90u);
+    }
+    if (ready) {
+        (void)core_app_net_transport_world_open_for_test(fixture.transport, rejected_key);
+        rejected_slot = core_app_net_transport_world_slot_for_test(fixture.transport,
+                                                                   rejected_key);
+        ready = rejected_slot >= 0 &&
+                core_app_net_transport_authenticate_for_test(fixture.transport, rejected_key) &&
+                core_app_net_transport_prediction_open_for_test(fixture.transport,
+                                                                rejected_key) &&
+                core_app_net_transport_prediction_apply_for_test(fixture.transport,
+                                                                 rejected_key, 3);
+        pending = ready &&
+                  core_app_net_transport_connection_for_test(fixture.transport,
+                                                             (u32)rejected_slot, &connection) &&
+                  connection.world_admission_pending;
+    }
+    if (pending) {
+        break_runtime_world_session_set_next_connection_epoch_for_test(
+            core_app_net_transport_world_adapter(fixture.transport), 0u);
+        world_clear_outbound(&fixture);
+        world_fixture_tick(&fixture);
+        released = core_app_net_transport_connection_for_test(fixture.transport,
+                                                              (u32)rejected_slot, &connection) &&
+                   connection.key == 0u && !connection.world_admission_pending;
+        collected = world_collect_attempt(&fixture, observer_key, NULL, 0u, &full);
+    }
+    destroyed = transport_fixture_destroy(&fixture);
+    aspect_fixture_dispose(&fixture);
+
+    ASSERT_TRUE(ready);
+    ASSERT_TRUE(pending);
+    ASSERT_TRUE(released);
+    ASSERT_TRUE(collected);
+    ASSERT_EQ(full.kind, BREAK_WORLD_DELTA_WIRE_FULL);
+    ASSERT_EQ(full.prediction_seen[rejected_slot], 7u);
+    ASSERT_EQ(full.prediction_values[rejected_slot][0], 0u);
+    ASSERT_EQ(full.prediction_values[rejected_slot][1], 0u);
+    ASSERT_EQ(full.prediction_values[rejected_slot][2], 0u);
     ASSERT_TRUE(destroyed);
 }
 
@@ -5469,6 +5616,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(world_prediction_slots_exist_only_in_combined_mode);
     RUN_TEST(world_prediction_slots_mirror_each_connection_state);
     RUN_TEST(world_prediction_slot_resets_on_close_and_keeps_its_handle);
+    RUN_TEST(world_prediction_tick_publishes_inputs_applied_before_it);
+    RUN_TEST(world_prediction_rejected_pending_open_publishes_a_cleared_slot);
     RUN_TEST(world_reliable_publish_sends_every_tick_in_order);
     RUN_TEST(world_reliable_publish_catches_up_after_overload_without_skipping);
     RUN_TEST(world_reliable_publish_evicts_a_stalled_connection_and_resends_full);

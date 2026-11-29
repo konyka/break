@@ -1571,23 +1571,32 @@ static u32 net_world_prediction_get_u32(const u8 *bytes) {
            ((u32)bytes[3] << 24u);
 }
 
+/* A slot without an open prediction connection is written 0/0/0. */
+static bool net_world_write_prediction_slot(CoreAppNetTransport *t, u32 slot) {
+    bool open;
+    u32 position;
+    u32 velocity;
+    u32 flags;
+    Entity handle;
+    if (!t->world_authoritative || !t->world_prediction_slots_created) return true;
+    open = t->prediction_open[slot];
+    position = open ? net_world_prediction_get_u32(t->prediction_bodies[slot]) : 0u;
+    velocity = open ? net_world_prediction_get_u32(t->prediction_bodies[slot] + 4) : 0u;
+    flags = open ? 1u : 0u;
+    handle = t->world_prediction_slots[slot];
+    return net_world_set_component(t->world_authoritative, handle, 7u, &position) &&
+           net_world_set_component(t->world_authoritative, handle, 8u, &velocity) &&
+           net_world_set_component(t->world_authoritative, handle, 9u, &flags);
+}
+
 /* Runs after the pump has applied this tick's prediction inputs and before
  * the World is published, so the published snapshot carries them. A slot
- * without an open prediction connection is written 0/0/0. */
+ * closed later in the tick (a World open rejected by the drain) is cleared by
+ * net_prediction_close itself, so the publish never shows it as open. */
 static void net_world_update_prediction(CoreAppNetTransport *t) {
     if (!t->world_authoritative || !t->world_prediction_slots_created) return;
     for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
-        const bool open = t->prediction_open[i];
-        const u8 *body = t->prediction_bodies[i];
-        const u32 position = open ? net_world_prediction_get_u32(body) : 0u;
-        const u32 velocity = open ? net_world_prediction_get_u32(body + 4) : 0u;
-        const u32 flags = open ? 1u : 0u;
-        Entity handle = t->world_prediction_slots[i];
-        if (!net_world_set_component(t->world_authoritative, handle, 7u, &position) ||
-            !net_world_set_component(t->world_authoritative, handle, 8u, &velocity) ||
-            !net_world_set_component(t->world_authoritative, handle, 9u, &flags)) {
-            return;
-        }
+        if (!net_world_write_prediction_slot(t, i)) return;
     }
 }
 
@@ -2090,6 +2099,7 @@ static void net_prediction_close(CoreAppNetTransport *t, u32 slot) {
     (void)break_prediction_session_close(t->prediction_session, t->keys[slot]);
     t->prediction_open[slot] = false;
     t->prediction_stats.closed++;
+    (void)net_world_write_prediction_slot(t, slot);
 }
 
 static void net_prediction_close_all(CoreAppNetTransport *t) {
