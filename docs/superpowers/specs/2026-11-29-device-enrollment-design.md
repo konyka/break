@@ -59,7 +59,9 @@ typedef struct { u64 redeemed, unknown, reused, expired, ring_full; } BreakEnrol
 void break_enroll_stats(const BreakEnroll *enroll, BreakEnrollStats *out);
 ```
 
-比较码时对存储的全部哈希做常量时间比较（与 `break_keyring_resolve` 相同的无早退扫描）。`break_enroll_cancel(enroll, code, key_id)`（2026-11-29）撤销一次结果未送达的 redeem：移除该次签发的 key 并让码恢复可用。slot 以 `issued_valid` 证明本次签发 id 仍有效；reload/add/cancel 都清除该状态，all-zero id 不会因零初始化而被误 cancel。`break_enroll_set_persistence` 让 core_app 在 code 被消费前同步 append，并在 cancel 时先回滚；库本身不直接做文件 I/O。生成的 `key_id` 若与环中已有 key 冲突则重新生成（最多 8 次，否则 `FULL`）。
+比较码时对存储的全部哈希做常量时间比较（与 `break_keyring_resolve` 相同的无早退扫描）。`break_enroll_cancel(enroll, code, key_id)`（2026-11-29）撤销一次结果未送达的 redeem：先 resolve 本次 issued key 并立即擦除临时 PSK，已不存在则 false 且 rollback 次数为 0；只有 persistence rollback 返回 OK 后才移除 key 并让码恢复可用。slot 以 `issued_valid` 证明本次签发 id 仍有效；reload/add/cancel 都清除该状态，all-zero id 不会因零初始化而被误 cancel。`break_enroll_set_persistence` 让 core_app 在 code 被消费前同步 append，库本身不直接做文件 I/O；任何历史 redeem（包括后来 cancel）后都拒绝 set/clear。
+
+持久化回调返回三态：`OK`、`FAILED_ROLLED_BACK`、`FAILED_UNKNOWN`。只有已验证回滚时才删除内存 key、保持 code unused 并返回 `FULL`。UNKNOWN 时输出全零、客户端仍得到统一拒绝，但 code 与 issued key 保持 redeemed，返回 `BREAK_ENROLL_PERSISTENCE_UNKNOWN`，不得谎称 ring/code/disk 三方不变。生成的 `key_id` 若与环中已有 key 冲突则重新生成（最多 8 次，否则 `FULL`）。
 
 ### 4.2 break_session 接线
 
@@ -67,7 +69,9 @@ void break_enroll_stats(const BreakEnroll *enroll, BreakEnrollStats *out);
 
 ### 4.3 core_app
 
-`--enroll-codes-file PATH`（需 `--keyring-file`）：启动时加载码文件；注册成功后把新 key 以一行追加到密钥环文件（与 `break_keygen` 相同的单次 append、POSIX 文件锁、当前文件校验、`fsync` 与失败截断回滚），使重启后仍有效。追加在成功回复入队前完成；写失败删除内存中的新 key、保留 code、返回统一拒绝并记录 `enroll_persist`/`network_enroll_stats`，不能静默丢失。回复未入队时先回滚追加再恢复 code；回滚失败保留签发状态并计数。外部追加经同一把锁保留，redeem 与 append 同在 transport 线程，周期重载不能插入二者之间。
+`--enroll-codes-file PATH`（需 `--keyring-file`）：启动时加载码文件；注册成功后把新 key 以一行追加到密钥环文件，使重启后仍有效。写入前同时检查内存环与当前磁盘环容量，磁盘已有 1024 个 key 时拒绝，避免外部 append 后尚未 reload 时写出第 1025 行。POSIX 使用 `O_APPEND`、`flock`、no-follow/普通文件/path-inode 检查，Windows 使用 `_O_APPEND` 与 `_commit`；可选前导 LF 和 82 字节记录放在一个缓冲区，仅调用一次 write，只有 `write == -1 && errno == EINTR` 才重试，其他短写/error 都进入恢复。
+
+追加在成功回复入队前完成。短写或 sync 失败后分别检查 truncate 与第二次 sync：两步都成功才以 `FAILED_ROLLED_BACK` 删除内存 key、保持 code unused 并允许重试；任一步失败均为 UNKNOWN，保留 code/issued key、输出统一拒绝、记录高可见计数并禁止后续 enrollment，直到运维检查/修复 keyring 后重启。回复未入队时，cancel 先确认 key 仍在 ring，再要求 rollback 成功才恢复 code；rollback 失败同样进入 UNKNOWN。单次 append+fsync 只缩小崩溃窗口，不是完整崩溃原子事务。外部 writer 按同一锁协议追加的行保留，redeem 与 append 同在 transport 线程，周期重载不能插入二者之间。
 
 必须同时在 reactor CREATED 状态启用 `break_net_reactor_set_rate_limits`（见 §3 “猜码与限速”）。per-IP 默认是保守的 60 次/分钟，可用 `--enroll-per-ip-per-minute N`（正 u32）配置；global 保持既有的 0/不限速默认，未启用注册时不安装限速器。码文件每 60 tick 与密钥环一起重读，malformed 文件全有或全无，已用码状态在进程内跨 reload/re-add 保留；该状态不持久化，重启后由运维从码文件删除已用码。
 
@@ -75,9 +79,9 @@ void break_enroll_stats(const BreakEnroll *enroll, BreakEnrollStats *out);
 
 实际已执行：
 
-- `test_break_enroll` **20/20**（normal、ASan+UBSan、TSan）：加码、一次性、过期边界、未知码、满环、码文件解析与全有或全无、reload 保留 redeemed、cancel/append 回滚、append 失败原子性、all-zero cancel 防护、统计。**纠正两项原测试声明**：库只存 SHA-256 由实现审查保证，公开接口不提供“明文不落内存表”的可测试断言；`key_id` 冲突重试没有随机 seam，只有代码审查覆盖，不能写成已测。
-- `test_break_session` **67/67**（normal、ASan+UBSan、TSan）：真实 loopback ENROLL、新 key AUTH v2、code 重用、连接身份/nonce、防误关闭，以及 retired identity 的 CLOSING entry 按新 nonce reclaim。
-- `test_core_app_net_transport` **70/70**（normal、ASan+UBSan、TSan）：真实 TLS 注册与 AUTH、keyring 单行追加与外部行保留、写失败可见且 code 可重试、codes reload 成功/malformed 全有或全无/redeemed 保留、60-tick cadence、per-IP=1 时第二连接实际被拒且 denied=1、core_app CLOSING 槽位 reclaim。
+- `test_break_enroll` **23/23**（normal、ASan+UBSan、TSan）：加码、一次性、过期边界、未知码、满环、码文件解析与全有或全无、reload 保留 redeemed、三态 append/cancel、UNKNOWN 保留、cancel 前 key 存在性预检查、历史 redeem 后 setter 拒绝、all-zero cancel 防护、统计。**纠正两项原测试声明**：库只存 SHA-256 由实现审查保证，公开接口不提供“明文不落内存表”的可测试断言；`key_id` 冲突重试没有随机 seam，只有代码审查覆盖，不能写成已测。
+- `test_break_session` **68/68**（normal、ASan+UBSan、TSan）：真实 loopback ENROLL、新 key AUTH v2、code 重用、连接身份/nonce、防误关闭；同 nonce、nonce 不可读、无旧 nonce 的 CLOSING+OPENED 均 STALE/id 不变，不同 nonce 才 reclaim。
+- `test_core_app_net_transport` **79/79**（normal、ASan+UBSan、TSan）：真实 TLS 注册与 AUTH、1023→外部 1024 容量拒绝及 code 重试、codes reload/cadence、per-IP 实际拒绝、D1 正反向、两个锁协议 writer 与 ENROLL 的真实交错（34 行完整且签发行位于外部行之间）、testing-only 短写/EINTR/首次与第二次 sync/truncate fault 下的 code/ring/disk/后续注册状态、rollback 故障与修复后重启。fix round 1 的容量 guard、UNKNOWN 保留/禁用、I3 预检查、rollback 故障可见性 mutation 均实测变红并恢复。
 - `test_core_app_network_enrollment`（真实 `core_app` 进程）：keyring + codes 启动，ENROLL 得到 key 后关闭，新 TLS 连接 AUTH v2，文件追加恰好一行，同 code 重用拒绝，缺 keyring 的 CLI error，以及重启后再次 AUTH。normal 与 ASan+UBSan 均通过；TSan 的该进程用例在既有 Lua `longjmp` 处理处中止，非本注册路径的 sanitizer 报告，未将其写成通过。
 - 相关 normal 回归 `test_core_app_network_(loopback|keyring|start_failure|enrollment)`、`test_core_app_net_transport`、`test_break_(net_adapter|session|enroll)` 共 **8/8 CTest** 通过。六项指定 mutation（去 append、去 per-IP、reload 忘 redeemed、去 CLI 检查、去 D1 reclaim、去 D2 issued_valid）均实测变红；恢复后 normal 定向 **4/4 CTest** 通过。全量与 HEAD archive 结果见 `task-3-report.md`，不在本节预写。
 

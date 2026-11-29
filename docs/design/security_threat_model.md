@@ -80,7 +80,7 @@ content-addressed chunk store（文件名 = 内容 SHA-256 hex；写入经 tmp+f
 - **密钥生命周期（仅接缝当前已有）**：`BreakNetAuthKeyFn` 回调按 8B key_id 解析 PSK——provisioning/存储/轮换/吊销全部留在 app 侧回调内；引擎不持有密钥材料。**每设备 provisioning tooling、轮换/吊销编排未交付**（§10），在其落地前认证接缝不是可部署的凭证体系。2026-11-28 起已有逐设备密钥环 `break_keyring` 与按 key_id 关闭会话的入口，剩余边界见 §10 第 3 条。
 - **会话生命周期（当前已有）**：认证会话绑定 connection 生命周期（不可跨重连恢复）+ 可选 `max_age` 过期（单调时钟、有界扫描）+ 出站单调序号。
 - **声明不变**：fragment/envelope 完整性检查仍不是安全边界（§2）；认证握手只证明 PSK 持有，不证明客户端未被篡改（§2 成本模型）；**不存在"安全部署"声明**——无服务端产品、自签 fixture 仅供测试、生产 PKI 要求见 transport_security.md §7。
-- **一次性设备在线注册（2026-11-29，当前已有）**：core_app 可在强制 TLS 上接受 16 字节随机注册码并返回新 key_id/PSK。每次猜中一个有效码的概率约为 `codes / 2^128`；库不设置可被单个来源耗尽的全局尝试上限，而在 core_app 启用注册时强制使用 reactor per-IP 滑窗，默认 60 次/IP/分钟（可用 `--enroll-per-ip-per-minute` 调整），拒绝发生在连接对象分配之前。每个成功 key 在成功回复入队前经单次 append 与 `fsync` 持久化；写失败会删除内存中的新 key、保留 code、记录拒绝与失败计数，不能静默发出一个重启后消失的 key。回复未入队时先回滚追加才恢复 code，回滚失败则保留签发状态并记录。已用码只在进程内保留，重启不会记住它们，运维必须在重启前从 codes 文件删除已用码；keyring 文件中的已签发 key 在重启后仍可认证。该机制不证明硬件、不建立新的证书信任根，也不提供跨进程共享的已用码状态。
+- **一次性设备在线注册（2026-11-29，当前已有）**：core_app 可在强制 TLS 上接受 16 字节随机注册码并返回新 key_id/PSK。每次猜中一个有效码的概率约为 `codes / 2^128`；库不设置可被单个来源耗尽的全局尝试上限，而在 core_app 启用注册时强制使用 reactor per-IP 滑窗，默认 60 次/IP/分钟（可用 `--enroll-per-ip-per-minute` 调整），拒绝发生在连接对象分配之前。成功 key 在成功回复入队前经 O_APPEND 单次 write 与 fsync/_commit 持久化，写入前同时检查内存和当前磁盘容量。只有 truncate 与第二次 sync 都成功才删除内存 key、保持 code 未用；恢复结果不确定时客户端仍被拒绝，但 code 与 issued key 保持 redeemed，后续注册被禁用，必须运维检查/修复后重启，不能谎称三方不变或允许同 code 再发。cancel 先确认 issued key 存在，rollback 失败同样进入不确定状态。单次 append+fsync 只缩小崩溃窗口，不是完整崩溃原子事务。已用码只在进程内保留，重启不会记住它们，运维必须在重启前从 codes 文件删除已用码；keyring 文件中的已签发 key 在重启后仍可认证。该机制不证明硬件、不建立新的证书信任根，也不提供跨进程共享的已用码状态。
 
 ## 6. 崩溃数据隐私与脱敏契约（Phase C 起具客户端执行点）
 
@@ -117,7 +117,7 @@ content-addressed chunk store（文件名 = 内容 SHA-256 hex；写入经 tmp+f
 | 更新客户端离线机制（分块下载/字节级续传/A-B activation/rollback/channel 策略） | **当前已有**（Phase B Tasks 1-4；真实传输/灰度客户端逻辑/服务端未实现） |
 | 版本/构建身份 `break_version` 0.1.0+buildid | **当前已有**（`engine/src/core/break_version.h/.c`，测试 `engine/tests/test_break_version.c`） |
 | 传输认证 / 密钥与会话生命周期 | **当前已有（库接缝，Phase D）**：TLS 模式 + CHALLENGE/AUTH-v2 + key_id 解析回调 + max_age；provisioning tooling/轮换编排未实现。**2026-11-28 更新**：逐设备密钥环库 `break_keyring`（文件加载、全有或全无的差异重载、吊销回调）、`break_session_manager_close_key_id`（吊销时关闭该 key_id 的已认证会话）、`break_keygen --max-keys N`（1..4096）已交付，单进程内可按文件重载轮换与吊销；设备注册协议、密钥托管/HSM、跨进程/分布式吊销、Windows 文件权限保证仍未实现 |
-| 一次性设备在线注册 | **当前已有（2026-11-29）**：TLS ENROLL + 128-bit 随机码 + core_app 单次 append 持久化 + 默认 60 次/IP/分钟接入限速；写失败可见且不消费 code。已用码不跨重启持久化，运维须清理 codes 文件；硬件证明、跨进程已用码状态仍未实现 |
+| 一次性设备在线注册 | **当前已有（2026-11-29）**：TLS ENROLL + 128-bit 随机码 + core_app 单次 append 持久化 + 默认 60 次/IP/分钟接入限速；已验证回滚的失败不消费 code，状态未知则保留签发并禁用后续注册。已用码不跨重启持久化，运维须清理 codes 文件；硬件证明、跨进程已用码状态仍未实现 |
 | 崩溃数据脱敏契约 | 本文交付（契约）；**crash 通路客户端执行点当前已有**（Phase C `break_crash`：捕获侧 privacy-by-omission + 上传前 redact pass + 有界 spool/恢复语义）；服务端符号化与真实上传传输未实现 |
 | 重放/限速 | **握手级重放论证 + admission 限速执行点当前已有**（Phase D）；消息/字节级限速已在 break_session 接入（2026-10-30，默认关闭，`break_session_manager_set_message_rate`，见 transport_security.md）；应用消息级 replay window 已有库（`break_replay_window`），按决策不接入当前流式传输（触发条件：引入乱序或可丢包传输） |
 

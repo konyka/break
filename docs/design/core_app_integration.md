@@ -2027,14 +2027,14 @@ core_app --network --bind HOST:PORT --tls-cert PATH --tls-key PATH
 
 `--enroll-codes-file` 必须搭配 `--keyring-file`，否则在参数解析阶段退出 2，不创建 transport 或 port file。codes 文件每行是 `<32 hex code> <expires unix ms>`，允许空行和 `#` 注释。设备在 NEW 会话的 TLS 连接上发送 16 字节 ENROLL，收到 41 字节 ENROLL_RESULT 后连接关闭；成功时后 40 字节是新 key_id/PSK，设备用一条新 TLS 连接完成 CHALLENGE/AUTH v2。拒绝统一为 status 1 和 40 个零字节，不泄露未知、已用、过期或签发失败原因。
 
-**持久化顺序。** 新 key 在成功回复入队前追加到 keyring，格式与 `break_keygen` 相同。POSIX 路径持有 `flock`，检查 no-follow、普通文件和 path/inode 身份，在当前文件验证及 id 冲突检查后执行一次 append write；缺失的行尾 LF 与新行包含在同一次写入，随后 `fsync`。短写或同步失败截断回原长度。外部进程用同一协议追加的行不会被覆盖。redeem 与 append 都在 transport 线程同步完成，60-tick 重载不会插入两者之间，之后重载能看到新行。
+**持久化顺序。** 新 key 在成功回复入队前追加到 keyring，格式与 `break_keygen` 相同。写入前同时检查内存与当前磁盘环容量；外部已追加第 1024 个 key 时拒绝下次注册，不写出第 1025 行。POSIX 使用 `O_APPEND`、`flock`、no-follow/普通文件/path-inode 检查与 `fsync`，Windows 使用 `_O_APPEND` 与 `_commit`。可选前导 LF 与 82 字节记录共用一个缓冲区，只有一次 write，且仅 `write == -1 && errno == EINTR` 时重试。外部 writer 按同一协议串行追加，redeem 与 append 都在 transport 线程同步完成，60-tick 重载不会插入两者之间。
 
-追加失败时，内存中的新 key 被移除、code 保持未用，客户端收到统一拒绝；`event=enroll_persist result=failed` 和 `network_enroll_stats.persist_failed` 记录故障。回复未入队时，只有追加回滚成功才恢复 code；回滚失败保留 key 和 redeemed 状态并增加 `rollback_failed`，不把未完成的回滚伪装成成功。测试把 keyring 路径替换成目录后确认拒绝与计数，再恢复文件并用同一 code 成功注册。
+失败分三态，不再一概宣称三方不变。只有 truncate 与第二次 sync 都成功才是 `FAILED_ROLLED_BACK`：删除内存 key、code 保持未用并允许重试。任一恢复步骤失败为 `FAILED_UNKNOWN`：客户端仍得到统一拒绝与全零输出，但 code 和 issued key 保持 redeemed，后续 enrollment 被禁用，`persist_unknown`/`disabled`/`rollback_failed` 高可见；必须运维检查或修复 keyring 后重启。回复未入队时，cancel 先 resolve issued key 并擦除临时 PSK，不存在则 rollback 次数为 0；存在时也仅在 rollback 成功后恢复 code。单次 append+fsync 只缩小崩溃窗口，不构成完整崩溃原子事务。I/O fault seams 覆盖短写、EINTR、首次/第二次 sync、truncate 与 rollback；两个遵守锁协议的 writer 与一次 ENROLL 真实交错，最终 34 个 key 行完整且签发行位于外部行之间。
 
 **重载与限速。** codes 与 keyring 共用 60-tick cadence；解析失败全有或全无，进程内已 redeemed 的哈希在 reload 和重新 add 后仍不可再用。已用状态不写盘，因此重启前运维必须删除 codes 文件中的已用码；已追加的设备 key 在重启后仍可认证。启用注册时，reactor 在 CREATED 状态安装 per-IP 滑窗，默认 60 次/IP/分钟；`--enroll-per-ip-per-minute N` 接受正 u32。global 字段和未启用注册时的行为都保持既有默认。真实 loopback 以 1 次/分钟验证第二连接被拒绝、admission denied 计数为 1，而非只检查 setter。
 
 **连接复用。** 同 key 的 CLOSING session 只有在 OPENED 时当前 live identity nonce 与旧 nonce 不同、能够证明旧 identity 已 retire 时才原地 reclaim；core_app 随后释放旧槽资源且不向新连接发送旧关闭。nonce 相同或无法核对仍按 stale 处理。ENROLL slot 另以 `issued_valid` 防止 reload 后 all-zero cancel 误删 key。
 
-**验证。** `test_core_app_network_enrollment` 驱动真实 core_app：ENROLL→关闭→新 key AUTH→keyring 恰好追加一行→同 code 拒绝→缺 keyring CLI error→进程重启后 AUTH。normal 与 ASan+UBSan 通过；TSan 的该进程场景停在既有 Lua `longjmp` 中止，未写成通过。`test_core_app_net_transport` 70/70、`test_break_session` 67/67、`test_break_enroll` 20/20 在三棵树通过。六项指定 mutation 均实测变红，完整命令和全量/archive 结果见 `.superpowers/sdd/2026-11-29-device-enrollment/task-3-report.md`。
+**验证。** `test_core_app_network_enrollment` 驱动真实 core_app：ENROLL→关闭→新 key AUTH→keyring 恰好追加一行→同 code 拒绝→缺 keyring CLI error→进程重启后 AUTH。normal 与 ASan+UBSan 通过；TSan 的该进程场景停在既有 Lua `longjmp` 中止，未写成通过。`test_core_app_net_transport` 79/79、`test_break_session` 68/68、`test_break_enroll` 23/23 在三棵树通过。首轮六项及 fix round 1 的容量 guard、UNKNOWN 保留/禁用、I3 预检查、rollback 故障可见性 mutation 均实测变红，完整命令和全量/archive 结果见 `.superpowers/sdd/2026-11-29-device-enrollment/task-3-report.md`。
 
 本提交自身的远端工作流结果不在此预写。
