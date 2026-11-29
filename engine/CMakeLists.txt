@@ -992,6 +992,7 @@ if(BREAK_ENABLE_SNOWFLAKE)
         src/network/break_msg_rate.c
         src/network/break_identity_rate.c
         src/network/break_keyring.c
+        src/network/break_enroll.c
         src/network/break_prediction.c
         src/network/break_prediction_wire.c
         src/network/break_prediction_session.c)
@@ -9360,6 +9361,15 @@ endif()
     target_include_directories(test_break_keyring PRIVATE ${TEST_INCLUDE_DIRS})
     add_test(NAME test_break_keyring COMMAND test_break_keyring)
     set_tests_properties(test_break_keyring PROPERTIES LABELS "headless;security")
+
+    if(BREAK_ENABLE_CRYPTO AND TARGET break_crypto)
+        add_executable(test_break_enroll tests/test_break_enroll.c
+            src/network/break_enroll.c src/network/break_keyring.c)
+        target_include_directories(test_break_enroll PRIVATE ${TEST_INCLUDE_DIRS})
+        target_link_libraries(test_break_enroll PRIVATE break_crypto)
+        add_test(NAME test_break_enroll COMMAND test_break_enroll)
+        set_tests_properties(test_break_enroll PROPERTIES LABELS "headless;security")
+    endif()
 
     # test_break_prediction: client-side prediction with server reconciliation
     # (pure C, no transport; docs/design/client_prediction.md).
