@@ -353,3 +353,35 @@ MoltenVK 初轮 staging 因 Homebrew 顶层 include 符号链接失败，改用�
 - **中途发现并修复**：第一轮实机全量中 `test_break_http_target_contract` 判红，导出表多出 `IN6_IS_ADDR_LOOPBACK`、`IN6_IS_ADDR_V4MAPPED`（Windows SDK 把它们定义成 extern inline 函数）。回环判断改为逐字节比较后，第二轮通过。
 - **变异（实机）**：去掉 `ioctlsocket(FIONBIO)` 后 `a_silent_collector_is_cut_off_at_the_io_timeout` 判红；让 `http_net_init` 不启动 Winsock 后 `the_transport_starts_winsock_by_itself` 判红；恢复原代码后 13/13。
 - **未覆盖**：MinGW（W4）与 Clang（W2/W3）这次没有在实机上重跑，留给 CI 的 MinGW 作业和后续实机轮次。本提交自身的远端工作流结果不在此预写。
+
+
+### 2026-11-29 keyring Windows 独占锁与注册持久化验收步骤
+
+本节只给出后续 Windows 主机的执行计划与当前证据边界，不声称已运行。实现者在 Fedora Linux 上运行了共享锁、core_app、keygen 和 POSIX fault/interleaving 测试；本机没有 MinGW GCC、Windows SDK headers 或可用 Windows CI runner。`clang --target=x86_64-w64-windows-gnu` 的探测在 `windows.h` 缺失处停止，未安装工具链，未执行 Windows 实机或交叉编译。
+
+**Windows 主机上的共享锁构建与测试。** 在已有 Snowflake、OpenSSL 和构建依赖的 checkout 中执行（MSVC 可换 `toolchain-clang-win.cmake`）：
+
+```powershell
+cmake -S engine -B build-enroll-win -G Ninja `
+  -DCMAKE_BUILD_TYPE=Debug `
+  -DCMAKE_TOOLCHAIN_FILE=engine/toolchain-msvc.cmake `
+  -DBREAK_ENABLE_SNOWFLAKE=ON `
+  -DBREAK_ENABLE_CRYPTO=ON `
+  -DCORE_APP_ENABLE_NETWORK=ON `
+  -DSNOWFLAKE_SOURCE_DIR=<已钉版 Snowflake 路径>
+cmake --build build-enroll-win --target test_keyring_lock break_keygen test_break_enroll test_break_session
+ctest --test-dir build-enroll-win --output-on-failure `
+  -R '^(test_keyring_lock|test_keyring_lock_windows_contract|test_break_enroll|test_break_session|test_break_keygen)$'
+```
+
+`test_keyring_lock` 在 Windows 使用 `CreateThread` 与 CRT I/O，预期 2/2：第二线程在首个锁释放前不得 acquire，释放后成功。`test_keyring_lock_windows_contract` 只是源码级 API/范围合同，不是运行证据。MinGW 交叉配置可在具备 GCC 与 SDK 的主机改用 `engine/toolchain-mingw.cmake`，但本次没有执行该路径。
+
+**需要在 Windows 主机继续执行的 ENROLL 场景。** 当前 `test_core_app_net_transport` 及其 TLS client 是 POSIX-only，以下验收序列不能直接写成现有 Windows CTest 命令。需要在该主机以同一生产 `core_app_net_transport.c` 和 testing-only seam 运行等价格式，不能用 Linux 结果替代：
+
+1. 两个 writer 同时启动，writer A/B 各按共享 `LockFileEx` 协议追加 16 行，主线程穿插一次真实 ENROLL。预期文件含初始 key、32 个外部 key 和签发 key 共 34 行，签发行位于外部行之间，无截断、重复或丢失。若模拟 Win32 lock acquisition 被移除，`lock_held` 断言必须失败。
+2. 成功 ENROLL 后，在 cancel 已核对 EOF、尚未 truncate 时由另一 writer 追加一行。预期外部行保留，cancel/rollback 不得返回 OK 恢复 code；应为 UNKNOWN 并 latch 禁止后续注册。第二次 EOF 复核检测到长度变化时同样为 UNKNOWN，绝不能误删新外部行。
+3. 短写：只写部分记录后，truncate+`_commit` 成功时才允许 `FAILED_ROLLED_BACK` 和 code 重试；若恢复失败则 UNKNOWN，code/issued key 保留且后续注册禁用。
+4. 首次 `_commit` 失败：恢复成功才可重试。第二次 `_commit` 失败：即使截断已执行，也为 UNKNOWN，不得按普通失败恢复 code。truncate 失败：部分或完整记录可能保留，必须为 UNKNOWN 并保留签发记录；运维检查/修复并重启后才允许后续注册。
+5. 两个 fault 与 writer 交错时分别检查 code count、ring count、实际文件每行、`persist_unknown`、`disabled`、`rollback_failed` 和 `lock_held`，不能只检查日志或退出码。
+
+若要在 Windows CTest 中自动化第 1–5 项，应先为现有 POSIX TLS/fault 夹具提供原生 socket/线程移植，再把对应 target 纳入该主机的构建；在此之前，本文件不声称这些 ENROLL 场景已在 Windows 执行。POSIX 的 `flock` 行为与现有测试保持通过，Windows 的独占锁正确性目前只有共享实现、源码合同和 Linux 状态机证据。

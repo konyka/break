@@ -470,7 +470,7 @@ crypto 开启/关闭时定义总数由 34/33 变为 **36/33**。`ENROLL` 载荷�
   - manager 没有 reactor、reactor 不是 TLS、或会话没有 AUTH server nonce（打开时未配置 `break_session_set_auth`）：记 `HANDLER_FAILED`，不 redeem、不回复。TLS 由会话层强制（回复携带 PSK）；`break_net_test` 库的 `break_session_enroll_allow_plaintext_for_test(true)` 只供明文 loopback 测试使用，正式 `break_net` 没有该开关。
   - key 已不指向发出该 ENROLL 的连接：会话在 OPENED 时记录了该连接 CHALLENGE 的 server nonce，处理前与该 key 当前 live identity 的 nonce 常量时间比较；不一致（snow 回收槽位后新连接拿到同一 key）、连接已不在或已在关闭中时，记 `STALE`，不 redeem、不回复，也**不**关闭传输（关闭会落到新连接上）。
   - 否则调用 `break_enroll_redeem`，按结果填写 `ENROLL_RESULT`（回显 correlation id），经 `break_net_reactor_send_and_close_if_nonce` 发送：reactor 在同一个 `queue_mutex` 临界区内再次核对 nonce、入队并请求关闭，回复写完后传输关闭（STEP 与 THREAD 驱动都成立）。成功入队记 `OK`；成功或拒绝都关闭连接，设备随后用新 key 重新连接走 CHALLENGE/AUTH v2。
-  - 回复未入队：reactor 返回 `CLOSED`（连接在 redeem 与入队之间离开或开始关闭）记 `STALE`，返回 `OVERLOAD`/`INVALID` 记 `HANDLER_FAILED`；两种情况都不请求关闭，若已签发 key 则经 `break_enroll_cancel` 移出密钥环并让码恢复可用，不消耗码、不留下无人持有的 key。
+  - 回复未入队：reactor 返回 `CLOSED`（连接在 redeem 与入队之间离开或开始关闭）记 `STALE`，返回 `OVERLOAD`/`INVALID` 记 `HANDLER_FAILED`；两种情况都不请求关闭。只有 persistence rollback 返回 OK 时，`break_enroll_cancel` 才移出签发 key 并让 code 恢复可用；rollback 为 UNKNOWN 时保留 code/issued key 的签发记录，core_app latch 禁止后续注册，不能无条件宣称 cancel 必恢复 code。
 - reactor 在 snow 复用槽位、淘汰旧 identity 时，丢弃该 key 尚未写出的出站命令，因此在淘汰前入队的消息不会写到新连接上（对所有消息成立，不只 ENROLL_RESULT）。
 
 客户端助手 `break_session_enroll_client_send(reactor, connection, code)` 以 v1 发送 16 字节 `ENROLL`。服务端对端发来的 `ENROLL_RESULT` 没有处理函数，按既有规则记 `HANDLER_FAILED`，连接保持。秘密副本：`break_net_message_release` 在 free 前清零每个 payload 副本（出站队列的回复、入站事件里的码），drain 路径在建好 send context 后清零编码后的 envelope 栈缓冲；Snowflake 发送上下文与 OpenSSL 内部缓冲中的副本不在清零范围内（见 `transport_security.md` §8）。
