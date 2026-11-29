@@ -34,9 +34,9 @@
  * the same mechanism and restores the entity id, display name and every
  * registered component (byte snapshot taken when the command is built).
  * DEPENDENCY: this mechanism
- * relies on ecs.c free-stack internals (LIFO index reuse,
- * ecs.c:563-566/681, and the generation bump on destroy/create,
- * ecs.c:565/682). If ecs.c changes, re-verify the redo pins in
+ * relies on ecs.c free-stack internals (LIFO index reuse in
+ * world_create_entity and world_destroy_entity, and the generation bump
+ * both perform). If ecs.c changes, re-verify the redo pins in
  * test_editor_cmd.c: redo_add_restores_same_id,
  * redo_restores_exact_ids_with_two_free_indices (>=2 free indices at pop
  * time), and rename_remove_undo_chain_keeps_ids_exact.

@@ -15298,6 +15298,7 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **变异**：去掉 DESTROY 后的存活检查、去掉同包重复 CREATE 检查、去掉同包重复 DESTROY 检查、去掉两条路径上的同句柄重建检查、wire delta 分支改回 `world_create_entity`，均判红。
 - **测试钩子不进正式库**：新增 `test_replication_hook_symbol_contract`，用 `nm` 检查正式 `libbreak_ecs_replication.a` 不定义任何 `break_world_delta_test_`、`break_world_delta_wire_test_` 或 `break_world_snapshot_test_` 符号；把钩子定义移出 `#ifdef BREAK_WORLD_DELTA_TESTING` 时该合同判红，对测试库运行时也判红。钩子声明在 `world_delta.h` 的 `BREAK_WORLD_DELTA_TESTING` 块中。
 - **验证**：`build-aoi-net`、`build-aoi-asan` 中 12 项 ECS/session/runtime 测试与四个 core_app World TLS 场景 16/16；`build-aoi-tsan` 中 12 项 12/12。修正轮：`test_ecs`、`test_ecs_replication`、`test_world_delta_wire`、`test_world_snapshot_filter`、`test_world_session`、`test_world_session_recovery` 与两个复制目标合同在三棵树中全部通过。提交后的 `build-aoi-net` 全量结果见 `.superpowers/sdd/2026-11-30-world-delta-explicit-create/task-2-report.md`。
+- **ECS 拒绝失效句柄（`cfc1043c`）**：`world_destroy_entity`、`world_add_component`、`world_get_component`、`world_remove_component` 与 `world_entity_exists` 共用 `entity_is_live`：generation 为 0、位图未置位或 generation 不符的句柄一律拒绝。这同时修复一个早于本计划的缺陷：对已销毁、尚未复用的槽，用其当前 generation 构成的句柄（例如销毁后读 `w->entities[i]` 得到的值）原先会被接受，再次销毁会把同一编号两次压入空闲栈、swap-remove 掉另一个存活实体在空 archetype 中的行，之后两次分配拿到同一编号；`world_get_component` 则会返回另一个实体的行。回归测试为 `test_ecs` 的 `ecs_entry_points_reject_*` 两例。终审用 /tmp 计时探针测得每次 `world_get_component` 多约 0.65 ns；仓库中 `ecs.c` 以外没有代码写 `entity_bitmap`、`free_stack` 或 `entity_count`。
 - **仍未完成**：core_app 预测槽仍是 8 个固定实体；在 core_app 中启用 AOI 裁剪是单独的后续切片。
 
 本提交自身的远端工作流结果不在此预写。
