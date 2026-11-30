@@ -3228,7 +3228,7 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
         config->prediction_interest_radius > CORE_APP_NET_PREDICTION_INTEREST_RADIUS_MAX ||
         (config->prediction_interest_radius != 0u &&
          (!config->world_replication || !config->prediction ||
-          config->world_use_legacy_publish))) {
+          config->world_use_legacy_publish || config->world_reliable_publish))) {
         free(t);
         return NULL;
     }
@@ -3543,6 +3543,13 @@ bool core_app_net_transport_prediction_apply_for_test(CoreAppNetTransport *trans
 
 void core_app_net_transport_world_prediction_sync_for_test(CoreAppNetTransport *transport) {
     if (transport) net_world_update_prediction(transport);
+}
+
+BreakWorldSnapshot *core_app_net_transport_world_prediction_view_for_test(
+    CoreAppNetTransport *transport, u64 key, const BreakWorldSnapshot *snapshot) {
+    if (!transport || transport->prediction_interest_radius == 0u || !snapshot) return NULL;
+    return break_world_snapshot_filter(snapshot, net_world_prediction_keep,
+                                       net_world_prediction_keep_user(transport, key));
 }
 
 BreakNetReactor *core_app_net_transport_reactor_for_test(CoreAppNetTransport *transport) {

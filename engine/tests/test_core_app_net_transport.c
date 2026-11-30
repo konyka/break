@@ -3692,9 +3692,9 @@ TEST(world_prediction_interest_unset_publishes_every_slot) {
     ASSERT_TRUE(destroyed);
 }
 
-/* The reliable log path has no per-connection cull: a radius there is
- * ignored and every connection receives all 2 + 8 entities. */
-TEST(world_prediction_interest_leaves_the_reliable_path_unfiltered) {
+/* The reliable log path has no per-connection cull, so it runs without a
+ * radius: every connection receives all 2 + 8 entities. */
+TEST(world_prediction_interest_unset_leaves_the_reliable_path_unfiltered) {
     AspectTransportFixture fixture;
     WorldAttempt fulls[3];
     bool complete[3] = {false, false, false};
@@ -3705,7 +3705,7 @@ TEST(world_prediction_interest_leaves_the_reliable_path_unfiltered) {
     memset(fulls, 0, sizeof(fulls));
 
     ready = world_interest_three_bodies(&fixture, "core_app_world_interest_reliable.port", true,
-                                        10u, keys, positions, slots);
+                                        0u, keys, positions, slots);
     if (ready) {
         CoreAppNetWorldTestView view;
         reliable = core_app_net_transport_world_for_test(fixture.transport, &view) &&
@@ -3722,8 +3722,20 @@ TEST(world_prediction_interest_leaves_the_reliable_path_unfiltered) {
         ASSERT_TRUE(complete[i]);
         ASSERT_EQ(fulls[i].kind, BREAK_WORLD_DELTA_WIRE_FULL);
         ASSERT_EQ(fulls[i].entities_created, 10u);
+        ASSERT_EQ(fulls[i].slots_created, 0xffu);
     }
     ASSERT_TRUE(destroyed);
+}
+
+static void world_interest_refusal_config(CoreAppNetTransportConfig *config) {
+    memset(config, 0, sizeof(*config));
+    config->bind = "127.0.0.1:0";
+    config->tls_cert = "c";
+    config->tls_key = "k";
+    config->psk_env = k_psk_env;
+    config->port_file = "p";
+    config->world_replication = true;
+    config->prediction = true;
 }
 
 /* The legacy per-slot publish has no cull either; create refuses a radius
@@ -3731,14 +3743,7 @@ TEST(world_prediction_interest_leaves_the_reliable_path_unfiltered) {
 TEST(world_prediction_interest_refuses_the_legacy_publish) {
     CoreAppNetTransportConfig config;
     CoreAppNetTransport *legacy_radius, *legacy_only, *radius_only;
-    memset(&config, 0, sizeof(config));
-    config.bind = "127.0.0.1:0";
-    config.tls_cert = "c";
-    config.tls_key = "k";
-    config.psk_env = k_psk_env;
-    config.port_file = "p";
-    config.world_replication = true;
-    config.prediction = true;
+    world_interest_refusal_config(&config);
     config.world_use_legacy_publish = true;
     config.prediction_interest_radius = 10u;
     legacy_radius = core_app_net_transport_create(&config);
@@ -3753,6 +3758,88 @@ TEST(world_prediction_interest_refuses_the_legacy_publish) {
     ASSERT_TRUE(legacy_radius == NULL);
     ASSERT_NOT_NULL(legacy_only);
     ASSERT_NOT_NULL(radius_only);
+}
+
+/* Create refuses a radius together with the reliable publish, whose log path
+ * would publish unfiltered, and still accepts reliable without a radius. */
+TEST(world_prediction_interest_refuses_the_reliable_publish) {
+    CoreAppNetTransportConfig config;
+    CoreAppNetTransport *reliable_radius, *reliable_max_radius, *reliable_only;
+    world_interest_refusal_config(&config);
+    config.world_reliable_publish = true;
+    config.prediction_interest_radius = 10u;
+    reliable_radius = core_app_net_transport_create(&config);
+    config.prediction_interest_radius = CORE_APP_NET_PREDICTION_INTEREST_RADIUS_MAX;
+    reliable_max_radius = core_app_net_transport_create(&config);
+    config.prediction_interest_radius = 0u;
+    reliable_only = core_app_net_transport_create(&config);
+    core_app_net_transport_free(reliable_radius);
+    core_app_net_transport_free(reliable_max_radius);
+    core_app_net_transport_free(reliable_only);
+    ASSERT_TRUE(reliable_radius == NULL);
+    ASSERT_TRUE(reliable_max_radius == NULL);
+    ASSERT_NOT_NULL(reliable_only);
+}
+
+static bool world_interest_fixed_objects_only(const BreakWorldSnapshot *view_snapshot,
+                                              const CoreAppNetWorldTestView *view) {
+    if (!view_snapshot || break_world_snapshot_entity_count(view_snapshot) != 2u) return false;
+    return break_world_snapshot_has_entity(view_snapshot, view->objects[0]) &&
+           break_world_snapshot_has_entity(view_snapshot, view->objects[1]);
+}
+
+/* A connection key that holds no transport slot gets the fallback context
+ * of publish_keep_user_for: its view of the published snapshot is exactly
+ * the 2 fixed objects. A key with a slot, filtered the same way, keeps its
+ * own and its near slot. */
+TEST(world_prediction_interest_unslotted_key_sees_only_the_fixed_objects) {
+    AspectTransportFixture fixture;
+    CoreAppNetWorldTestView view;
+    const BreakConnectionKey keys[3] = {0x7e01u, 0x7e02u, 0x7e03u};
+    const BreakConnectionKey unslotted = 0x7e99u;
+    const i32 positions[3] = {0, 5, 100};
+    int slots[3] = {-1, -1, -1};
+    int unslotted_slot = 0;
+    usize slotted_count = 0u;
+    bool ready, viewed = false, fixed_only = false, slotted_own = false, destroyed;
+
+    ready = world_interest_three_bodies(&fixture, "core_app_world_interest_unslotted.port",
+                                        false, 10u, keys, positions, slots);
+    if (ready) core_app_net_transport_world_prediction_sync_for_test(fixture.transport);
+    if (ready && core_app_net_transport_world_for_test(fixture.transport, &view)) {
+        BreakWorldSnapshot *snapshot =
+            break_world_snapshot_build(view.authoritative, view.schemas, fixture.tick + 1u);
+        BreakWorldSnapshot *unslotted_view =
+            snapshot ? core_app_net_transport_world_prediction_view_for_test(fixture.transport,
+                                                                             unslotted, snapshot)
+                     : NULL;
+        BreakWorldSnapshot *slotted_view =
+            snapshot ? core_app_net_transport_world_prediction_view_for_test(fixture.transport,
+                                                                             keys[0], snapshot)
+                     : NULL;
+        unslotted_slot = core_app_net_transport_world_slot_for_test(fixture.transport, unslotted);
+        viewed = unslotted_view != NULL && slotted_view != NULL;
+        fixed_only = world_interest_fixed_objects_only(unslotted_view, &view);
+        slotted_count = slotted_view ? break_world_snapshot_entity_count(slotted_view) : 0u;
+        slotted_own = slotted_view != NULL &&
+                      break_world_snapshot_has_entity(slotted_view,
+                                                      view.prediction_slots[slots[0]]) &&
+                      break_world_snapshot_has_entity(slotted_view,
+                                                      view.prediction_slots[slots[1]]);
+        break_world_snapshot_release(unslotted_view);
+        break_world_snapshot_release(slotted_view);
+        break_world_snapshot_release(snapshot);
+    }
+    destroyed = transport_fixture_destroy(&fixture);
+    aspect_fixture_dispose(&fixture);
+
+    ASSERT_TRUE(ready);
+    ASSERT_EQ(unslotted_slot, -1);
+    ASSERT_TRUE(viewed);
+    ASSERT_TRUE(fixed_only);
+    ASSERT_EQ(slotted_count, 4u);
+    ASSERT_TRUE(slotted_own);
+    ASSERT_TRUE(destroyed);
 }
 
 /* The cull reads the viewer's position from the snapshot it filters. Here
@@ -6588,8 +6675,10 @@ TEST_MAIN_BEGIN()
     RUN_TEST(world_prediction_rejected_pending_open_publishes_a_cleared_slot);
     RUN_TEST(world_prediction_interest_full_keeps_fixed_objects_own_and_near_slots);
     RUN_TEST(world_prediction_interest_unset_publishes_every_slot);
-    RUN_TEST(world_prediction_interest_leaves_the_reliable_path_unfiltered);
+    RUN_TEST(world_prediction_interest_unset_leaves_the_reliable_path_unfiltered);
     RUN_TEST(world_prediction_interest_refuses_the_legacy_publish);
+    RUN_TEST(world_prediction_interest_refuses_the_reliable_publish);
+    RUN_TEST(world_prediction_interest_unslotted_key_sees_only_the_fixed_objects);
     RUN_TEST(world_prediction_interest_reads_the_viewer_from_the_snapshot);
     RUN_TEST(world_reliable_publish_sends_every_tick_in_order);
     RUN_TEST(world_reliable_publish_catches_up_after_overload_without_skipping);

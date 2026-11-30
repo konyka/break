@@ -15315,3 +15315,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **仍未完成**：可靠日志路径的裁剪、多维空间索引、按身份的裁剪范围、关卡多用户 simulation、物理角色。
 
 本提交自身的远端工作流结果不在此预写。
+
+## core_app：预测槽裁剪拒绝可靠发布，距离按位置环测量（2026-11-30）
+
+- **行为**：`core_app_net_transport_create` 拒绝 `prediction_interest_radius` 非 0 与 `world_reliable_publish` 同用，与 CLI 一致；半径 0 加可靠发布仍被接受。`core_app_prediction_slot_in_interest` 在 u32 位置环上测量距离（`min(d, 2^32 - d)`，u64），回绕点两侧相距不超过半径的槽互相可见，比较仍为 `<=`。关闭 `docs/cross_engine/missing_capabilities.md` 同日「已知边界」前三项，详细记录见 `docs/design/core_app_integration.md` 同日补充。
+- **测试**：`prediction_slot_in_interest_measures_distance_around_the_position_ring`（新增）、`prediction_slot_in_interest_compares_i32_extremes_without_overflow`（INT32_MIN 与 INT32_MAX 在半径 1000000 下改为在内）、`world_prediction_interest_refuses_the_reliable_publish`、`world_prediction_interest_unslotted_key_sees_only_the_fixed_objects`（经测试接口 `core_app_net_transport_world_prediction_view_for_test` 走真实钩子与过滤器）；`world_prediction_interest_leaves_the_reliable_path_unfiltered` 改为半径 0 的 `world_prediction_interest_unset_leaves_the_reliable_path_unfiltered`。
+- **验证**：`test_core_app_network` 34/34 与 `test_core_app_net_transport` 96/96 在 `build-aoi-net`、`build-aoi-asan`、`build-aoi-tsan` 中通过；`test_core_app_target_contract`、`test_core_app_network_world_prediction_interest`、`_world_prediction`、`_world_reliable_prediction`、`_world` 与两个命名合同在 `build-aoi-net` 与 `build-aoi-asan` 中通过。四项变异各自判红后恢复。提交后的 `build-aoi-net` 全量结果见 `.superpowers/sdd/2026-11-30-prediction-interest-hardening/task-1-report.md`。
+
+本提交自身的远端工作流结果不在此预写。

@@ -730,18 +730,41 @@ TEST(prediction_slot_in_interest_drops_unoccupied_slots) {
 }
 
 TEST(prediction_slot_in_interest_compares_i32_extremes_without_overflow) {
-    ASSERT_FALSE(core_app_prediction_slot_in_interest(0u, INT32_MIN, true, 1u, INT32_MAX, true,
-                                                      1000000u));
+    ASSERT_TRUE(core_app_prediction_slot_in_interest(0u, INT32_MIN, true, 1u, INT32_MAX, true,
+                                                     1000000u));
     ASSERT_TRUE(core_app_prediction_slot_in_interest(0u, INT32_MAX, true, 1u, INT32_MIN, true,
                                                      UINT32_MAX));
-    ASSERT_FALSE(core_app_prediction_slot_in_interest(0u, INT32_MAX, true, 1u, INT32_MIN, true,
-                                                      UINT32_MAX - 1u));
+    ASSERT_TRUE(core_app_prediction_slot_in_interest(0u, INT32_MAX, true, 1u, INT32_MIN, true,
+                                                     1u));
     ASSERT_TRUE(core_app_prediction_slot_in_interest(0u, INT32_MAX, true, 1u, INT32_MAX - 3, true,
                                                      3u));
     ASSERT_TRUE(core_app_prediction_slot_in_interest(0u, INT32_MIN, true, 1u, INT32_MIN + 3, true,
                                                      3u));
     ASSERT_FALSE(core_app_prediction_slot_in_interest(0u, INT32_MIN, true, 1u, INT32_MIN + 4, true,
                                                       3u));
+}
+
+TEST(prediction_slot_in_interest_measures_distance_around_the_position_ring) {
+    ASSERT_TRUE(core_app_prediction_slot_in_interest(0u, INT32_MAX - 4, true, 1u, INT32_MIN + 5,
+                                                     true, 10u));
+    ASSERT_TRUE(core_app_prediction_slot_in_interest(1u, INT32_MIN + 5, true, 0u, INT32_MAX - 4,
+                                                     true, 10u));
+    ASSERT_FALSE(core_app_prediction_slot_in_interest(0u, INT32_MAX - 4, true, 1u, INT32_MIN + 6,
+                                                      true, 10u));
+    ASSERT_FALSE(core_app_prediction_slot_in_interest(1u, INT32_MIN + 6, true, 0u, INT32_MAX - 4,
+                                                      true, 10u));
+    ASSERT_TRUE(core_app_prediction_slot_in_interest(0u, INT32_MAX - 499999, true, 1u,
+                                                     INT32_MIN + 500000, true, 1000000u));
+    ASSERT_FALSE(core_app_prediction_slot_in_interest(0u, INT32_MAX - 499999, true, 1u,
+                                                      INT32_MIN + 500001, true, 1000000u));
+    ASSERT_TRUE(core_app_prediction_slot_in_interest(0u, -1, true, 1u, 0, true, 1u));
+    ASSERT_FALSE(core_app_prediction_slot_in_interest(0u, 0, true, 1u, INT32_MIN, true, 1000000u));
+    ASSERT_FALSE(core_app_prediction_slot_in_interest(0u, INT32_MIN, true, 1u, 0, true, 1000000u));
+    ASSERT_FALSE(core_app_prediction_slot_in_interest(0u, 7, true, 1u, INT32_MIN + 7, true, 1u));
+    ASSERT_FALSE(core_app_prediction_slot_in_interest(0u, 0, true, 1u, INT32_MIN, true,
+                                                      0x7fffffffu));
+    ASSERT_TRUE(core_app_prediction_slot_in_interest(0u, 0, true, 1u, INT32_MIN, true,
+                                                     0x80000000u));
 }
 
 TEST_MAIN_BEGIN()
@@ -778,4 +801,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(prediction_slot_in_interest_always_keeps_the_viewer_slot);
     RUN_TEST(prediction_slot_in_interest_drops_unoccupied_slots);
     RUN_TEST(prediction_slot_in_interest_compares_i32_extremes_without_overflow);
+    RUN_TEST(prediction_slot_in_interest_measures_distance_around_the_position_ring);
 TEST_MAIN_END()

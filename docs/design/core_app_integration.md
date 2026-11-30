@@ -2106,3 +2106,14 @@ core_app --network --bind HOST:PORT --tls-cert PATH --tls-key PATH
 仍未完成：可靠日志路径的裁剪、多维空间索引、按身份的裁剪范围、关卡多用户 simulation、物理角色。TSan 下真实 core_app 进程场景受既有 Lua longjmp 限制，未计为通过。
 
 本提交自身的远端工作流结果不在此预写。
+
+## 补充（2026-11-30）：预测槽裁剪拒绝可靠发布，距离按位置环测量
+
+上文同日补充「预测槽按连接可见半径发布」中，半径与 `--world-reliable` 同用只在 CLI 层报错，`core_app_net_transport_create` 会接受该组合并按未裁剪发布。现在 create 对 `prediction_interest_radius != 0` 且 `world_reliable_publish` 返回 NULL，与 `world_use_legacy_publish` 的拒绝并列；半径 0 加可靠发布不变。
+
+- **距离**：`core_app_prediction_step` 让位置按 u32 回绕，所以位置在 2^32 个值的环上。`core_app_prediction_slot_in_interest` 不再按 i64 线性差计算，而是取 `d = (u32)other_position - (u32)viewer_position`，距离为 `min(d, 2^32 - d)`（u64），比较仍为 `<= radius`；自己的槽始终保留、两槽都须占用的规则不变。INT32_MAX 与 INT32_MIN 相距 1；对径点相距 2^31，半径不超过 1000000 时总在范围外。上文「差值按 i64 计算」一句由本补充取代，旧文保留。
+- **无槽回退**：新测试接口 `core_app_net_transport_world_prediction_view_for_test`（仅 `CORE_APP_NET_TRANSPORT_TESTING`）用 `net_world_prediction_keep_user` 取上下文，再用 `net_world_prediction_keep` 调 `break_world_snapshot_filter`，与运行时发布路径同一钩子与过滤器。已发布的连接总有槽，所以测试经这一接口传入一个 `net_slot_find` 找不到的 key。
+- **测试**：`test_core_app_network` 新增 `prediction_slot_in_interest_measures_distance_around_the_position_ring`（跨回绕点恰为半径在内、半径 + 1 在外、对径点在外），`..._compares_i32_extremes_without_overflow` 中 INT32_MIN 与 INT32_MAX 在半径 1000000 下改为在内。`test_core_app_net_transport` 新增 `world_prediction_interest_refuses_the_reliable_publish` 与 `world_prediction_interest_unslotted_key_sees_only_the_fixed_objects`；原 `world_prediction_interest_leaves_the_reliable_path_unfiltered` 改名为 `world_prediction_interest_unset_leaves_the_reliable_path_unfiltered`，用半径 0 验证可靠路径仍发布全部 10 个实体。
+- **变异**：恢复线性距离、`<=` 改 `<`、去掉可靠拒绝、无槽上下文保留全部实体，各自使至少一个测试判红，恢复后通过。
+
+仍未完成：可靠日志路径的裁剪、多维空间索引、按身份的裁剪范围。本提交自身的远端工作流结果不在此预写。

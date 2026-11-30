@@ -211,8 +211,10 @@ bool core_app_prediction_step(void *user, const void *state, const void *input,
 /* --prediction-interest-radius: true when the slot entity of other_slot
  * belongs in the World view of viewer_slot. That is always so for the
  * viewer's own slot; any other slot needs both slots occupied (flags bit0)
- * and positions at most radius apart, the difference taken in i64 so the
- * i32 extremes do not overflow. */
+ * and positions at most radius apart. Positions wrap around in u32
+ * (core_app_prediction_step), so the distance is measured around that ring
+ * of 2^32 values: d = (u32)other - (u32)viewer, then min(d, 2^32 - d) in
+ * u64. INT32_MAX and INT32_MIN are 1 apart; the antipode is 2^31 away. */
 bool core_app_prediction_slot_in_interest(u32 viewer_slot, i32 viewer_position,
                                           bool viewer_occupied, u32 other_slot,
                                           i32 other_position, bool other_occupied,

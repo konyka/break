@@ -362,12 +362,13 @@ bool core_app_prediction_slot_in_interest(u32 viewer_slot, i32 viewer_position,
                                           bool viewer_occupied, u32 other_slot,
                                           i32 other_position, bool other_occupied,
                                           u32 radius) {
-    i64 difference;
+    u64 forward;
+    u64 distance;
     if (other_slot == viewer_slot) return true;
     if (!viewer_occupied || !other_occupied) return false;
-    difference = (i64)other_position - (i64)viewer_position;
-    if (difference < 0) difference = -difference;
-    return difference <= (i64)radius;
+    forward = (u64)((u32)other_position - (u32)viewer_position);
+    distance = forward <= 0x80000000ull ? forward : 0x100000000ull - forward;
+    return distance <= (u64)radius;
 }
 
 void core_app_snapshot_outbox_init(CoreAppSnapshotOutbox *outbox) {
