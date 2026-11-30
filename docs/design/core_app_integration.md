@@ -2203,3 +2203,7 @@ core_app --network --bind HOST:PORT --tls-cert PATH --tls-key PATH
 ## 补充（2026-11-30）：固定诊断对象也可按物理半径裁剪
 
 `--interest-cull-fixed-objects`（需 `--level-user-interest-radius`）让 2 个固定诊断对象也按观察者的物理位置（组件 13、15）与同一半径裁剪：距离超过 M 的固定对象不再出现在该连接的视图中，未开启时它们仍始终发布。观察者位置在每次过滤时从快照锁存，因此不依赖 transport 实时状态。`interest_cull_fixed_objects_drops_distant_diagnostic_objects` 用半径 5 验证 (1.5, 3.25)（约 3.58）保留而 (-4, 6)（约 7.21）被裁掉。
+
+## 补充（2026-11-30）：按身份组裁剪（--prediction-interest-same-group）
+
+`--prediction-interest-same-group` 在现有半径规则之外再加一条身份规则：其他槽实体只有在其 `key_id` 的前 4 字节（部署约定的组号）与观察者一致时才发布；没有身份（未认证、`key_id` 全零）的其他槽不共享，自己的槽始终可见。与 `--prediction-anonymous` 互斥（匿名时没有 `key_id` 可比较）。进程内 `prediction_interest_same_group_hides_slots_without_identity` 验证无身份时不共享；RingClient 三设备 `prediction_interest_same_group_shares_only_within_the_group` 验证同组（`key_id` 前 4 字节相同）互相可见、不同组不可见。注意组号取 `key_id` 的前 4 字节（小端组装的低 32 位），不是后 4 字节。

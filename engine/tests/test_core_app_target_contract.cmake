@@ -341,6 +341,18 @@ if(NETWORK_ENABLED AND NETWORK_TRANSPORT)
     if(NOT help_out MATCHES "--interest-cull-fixed-objects")
         record_error("help does not list --interest-cull-fixed-objects: ${help_out}")
     endif()
+    expect_exit(prediction_interest_group_without_options 2 ${interest_network}
+        --prediction-interest-same-group)
+    expect_last_error(prediction_interest_group_without_options
+        "--prediction-interest-same-group requires --world-replication and --prediction")
+    expect_exit(prediction_interest_group_with_anonymous 2 ${interest_network}
+        --world-replication --prediction --prediction-anonymous
+        --prediction-interest-same-group)
+    expect_last_error(prediction_interest_group_with_anonymous
+        "--prediction-interest-same-group conflicts with --prediction-anonymous")
+    if(NOT help_out MATCHES "--prediction-interest-same-group")
+        record_error("help does not list --prediction-interest-same-group: ${help_out}")
+    endif()
     expect_exit(level_users_replay_with_network 2 --network --level-users-replay users.log)
     expect_last_error(level_users_replay_with_network
         "--level-users-replay conflicts with --network")

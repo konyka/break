@@ -66,6 +66,7 @@ static void print_help(void) {
          "  --prediction-anonymous\n"
          "  --level-user-interest-radius N (1..1000000)\n"
          "  --interest-cull-fixed-objects\n"
+         "  --prediction-interest-same-group\n"
          "  --prediction-interest-radius N (1..1000000)\n"
          "  --level-users-record PATH (requires the level user hooks)\n"
 #endif
@@ -379,6 +380,9 @@ static int core_app_main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--level-users") == 0) {
             net_config.level_users = true;
             net_option_seen = true;
+        } else if (strcmp(argv[i], "--prediction-interest-same-group") == 0) {
+            net_config.prediction_interest_same_group = true;
+            net_option_seen = true;
         } else if (strcmp(argv[i], "--interest-cull-fixed-objects") == 0) {
             net_config.interest_cull_fixed_objects = true;
             net_option_seen = true;
@@ -448,6 +452,11 @@ static int core_app_main(int argc, char **argv) {
         return cli_error("network options require --network");
     if (net_config.world_reliable_publish && !net_config.world_replication)
         return cli_error("--world-reliable requires --world-replication");
+    if (net_config.prediction_interest_same_group &&
+        (!net_config.world_replication || !net_config.prediction))
+        return cli_error("--prediction-interest-same-group requires --world-replication and --prediction");
+    if (net_config.prediction_interest_same_group && net_config.prediction_anonymous)
+        return cli_error("--prediction-interest-same-group conflicts with --prediction-anonymous");
     if (net_config.interest_cull_fixed_objects && net_config.level_user_interest_radius == 0u)
         return cli_error("--interest-cull-fixed-objects requires --level-user-interest-radius");
     if (net_config.level_user_interest_radius != 0u && !net_config.level_users)

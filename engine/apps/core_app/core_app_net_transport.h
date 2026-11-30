@@ -77,6 +77,12 @@ typedef struct CoreAppNetTransportConfig {
      * and 15). Combined with prediction_interest_radius both rules must pass.
      * Requires level_users. */
     u32 level_user_interest_radius;
+    /* Group culling (--prediction-interest-same-group): another slot is
+     * published only when the first four bytes of its key_id match the viewer's
+     * (the deployment's group id), in addition to the other interest rules.
+     * Slots without an identity are never shared. Requires world_replication
+     * and prediction, and is incompatible with prediction_anonymous. */
+    bool prediction_interest_same_group;
     /* Also cull the fixed diagnostic objects by the physical radius
      * (--interest-cull-fixed-objects): without it they are always published.
      * Requires level_user_interest_radius. */

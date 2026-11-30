@@ -247,3 +247,7 @@ witness，用 `break_aoi_compute` 得到 scope，经 `break_net_entity_map` 绑�
 ## 补充（2026-11-30）：固定诊断对象的裁剪已交付（可选）
 
 `--interest-cull-fixed-objects` 让固定诊断对象与 level users 共用物理半径裁剪，默认不裁剪。见 `docs/design/core_app_integration.md` 同日补充。仍未交付：按身份或按组的裁剪范围、目录的磁盘持久化与跨实例共享。
+
+## 补充（2026-11-30）：按身份组的裁剪范围已交付
+
+`--prediction-interest-same-group` 按 `key_id` 前 4 字节划组，只与同组共享槽实体，与其他裁剪规则为逻辑与。见 `docs/design/core_app_integration.md` 同日补充。仍未交付：目录的磁盘持久化与跨实例共享、三维预测体。

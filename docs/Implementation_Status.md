@@ -15463,3 +15463,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **验证**：`test_core_app_net_transport` 116/116，target contract 与命名合同通过。
 
 本提交自身的远端工作流结果不在此预写。
+
+## core_app：按身份组裁剪预测槽（2026-11-30）
+
+- **行为**：新增 `--prediction-interest-same-group`（需 `--world-replication --prediction`，与 `--prediction-anonymous` 互斥）。其他槽实体仅在其 `key_id` 前 4 字节（组号）与观察者一致时发布，无身份的其他槽不共享，自己的槽始终可见；与整数半径、物理半径、固定对象裁剪为逻辑与。
+- **测试**：`prediction_interest_same_group_hides_slots_without_identity`（无身份不共享）、`prediction_interest_same_group_shares_only_within_the_group`（同组可见、不同组不可见）、`prediction_interest_same_group_requires_identity_and_no_anonymous_mode`；CLI 前提、互斥与 help 合同。去掉组比较的变异使前两者判红。实现初期误用 `key_id` 后 4 字节作组号，导致同组设备被排除，已改为前 4 字节并被该用例覆盖。
+- **验证**：`test_core_app_net_transport` 119/119，target contract 与命名合同通过。
+
+本提交自身的远端工作流结果不在此预写。

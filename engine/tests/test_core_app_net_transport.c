@@ -706,6 +706,7 @@ static bool world_fixture_start_with(AspectTransportFixture *fixture, const char
     const bool prediction_anonymous = fixture->config.prediction_anonymous;
     const u32 level_user_interest_radius = fixture->config.level_user_interest_radius;
     const bool interest_cull_fixed_objects = fixture->config.interest_cull_fixed_objects;
+    const bool prediction_interest_same_group = fixture->config.prediction_interest_same_group;
     memset(fixture, 0, sizeof(*fixture));
     fixture->config.world_use_legacy_publish = legacy;
     fixture->config.world_reliable_publish = reliable;
@@ -715,6 +716,7 @@ static bool world_fixture_start_with(AspectTransportFixture *fixture, const char
     fixture->config.prediction_anonymous = prediction_anonymous;
     fixture->config.level_user_interest_radius = level_user_interest_radius;
     fixture->config.interest_cull_fixed_objects = interest_cull_fixed_objects;
+    fixture->config.prediction_interest_same_group = prediction_interest_same_group;
     snprintf(fixture->cert, sizeof(fixture->cert), "%s/snow_test_cert.pem", fixtures);
     snprintf(fixture->key, sizeof(fixture->key), "%s/snow_test_key.pem", fixtures);
     test_tmp(fixture->port_file, sizeof(fixture->port_file), name);
@@ -8034,6 +8036,137 @@ TEST(interest_cull_fixed_objects_requires_a_physical_radius) {
     ASSERT_TRUE(core_app_net_transport_create(&config) == NULL);
 }
 
+
+TEST(prediction_interest_same_group_hides_slots_without_identity) {
+    AspectTransportFixture fixture;
+    CoreAppNetWorldTestView view;
+    const BreakConnectionKey key_a = 0x9c01u;
+    const BreakConnectionKey key_b = 0x9c02u;
+    int slot_a = -1;
+    int slot_b = -1;
+    bool ready;
+    memset(&fixture, 0, sizeof(fixture));
+    fixture.config.prediction = true;
+    fixture.config.prediction_interest_same_group = true;
+    ready = world_fixture_start_with(&fixture, "core_app_interest_group.port", true, false) &&
+            world_fixture_open(&fixture, key_a) &&
+            break_net_reactor_enqueue_opened_for_test(fixture.reactor, key_b);
+    if (ready) {
+        world_fixture_tick(&fixture);
+        ready = world_fixture_welcome(&fixture, key_a) &&
+                world_fixture_welcome(&fixture, key_b) &&
+                core_app_net_transport_prediction_open_for_test(fixture.transport, key_a) &&
+                core_app_net_transport_prediction_open_for_test(fixture.transport, key_b);
+    }
+    ASSERT_TRUE(ready);
+    slot_a = core_app_net_transport_world_slot_for_test(fixture.transport, key_a);
+    slot_b = core_app_net_transport_world_slot_for_test(fixture.transport, key_b);
+    ASSERT_TRUE(slot_a >= 0 && slot_b >= 0);
+    core_app_net_transport_world_prediction_sync_for_test(fixture.transport);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view) && view.created);
+    {
+        BreakWorldSnapshot *snapshot =
+            break_world_snapshot_build(view.authoritative, view.schemas, fixture.tick + 1u);
+        BreakWorldSnapshot *view_a =
+            snapshot ? core_app_net_transport_world_prediction_view_for_test(fixture.transport,
+                                                                            key_a, snapshot)
+                     : NULL;
+        ASSERT_NOT_NULL(view_a);
+        /* the PSK fixture has no per-device identity, so nothing is shared */
+        ASSERT_TRUE(break_world_snapshot_has_entity(view_a, view.prediction_slots[slot_a]));
+        ASSERT_FALSE(break_world_snapshot_has_entity(view_a, view.prediction_slots[slot_b]));
+        break_world_snapshot_release(view_a);
+        break_world_snapshot_release(snapshot);
+    }
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    aspect_fixture_dispose(&fixture);
+}
+
+TEST(prediction_interest_same_group_requires_identity_and_no_anonymous_mode) {
+    CoreAppNetTransportConfig config;
+    memset(&config, 0, sizeof(config));
+    config.prediction_interest_same_group = true;
+    ASSERT_TRUE(core_app_net_transport_create(&config) == NULL);
+    config.world_replication = true;
+    config.prediction = true;
+    config.prediction_anonymous = true;
+    ASSERT_TRUE(core_app_net_transport_create(&config) == NULL);
+}
+
+
+/* A and B share the high 32 bits of their key_id, C does not. */
+TEST(prediction_interest_same_group_shares_only_within_the_group) {
+    static const u8 other_group_id[8] = {'a', 'a', 'a', 'a', '0', '0', '0', 'c'};
+    RingFixture f;
+    RingClient a;
+    RingClient b;
+    RingClient c;
+    CoreAppNetWorldTestView view;
+    const u64 id_a = ring_key_id_u64(k_ring_id_a);
+    const u64 id_b = ring_key_id_u64(k_ring_id_b);
+    const u64 id_c = ring_key_id_u64(other_group_id);
+    u64 key_a = 0u;
+    u64 key_c = 0u;
+    int slot_a = -1;
+    int slot_b = -1;
+    int slot_c = -1;
+    bool started;
+    bool stopped;
+    ring_fixture_paths(&f, "core_app_interest_same_group");
+    ring_client_init(&a);
+    ring_client_init(&b);
+    ring_client_init(&c);
+    ASSERT_TRUE(ring_write(f.ring, true, true) &&
+                ring_append_key(f.ring, other_group_id, 0x90u));
+    f.config.prediction_interest_same_group = true;
+    started = ring_world_prediction_start(&f);
+    ASSERT_TRUE(started);
+    ASSERT_EQ(ring_connect(&a, &f, k_ring_id_a, 0x10u), 1);
+    ASSERT_EQ(ring_connect(&b, &f, k_ring_id_b, 0x50u), 1);
+    ASSERT_EQ(ring_connect(&c, &f, other_group_id, 0x90u), 1);
+    ring_tick(&f);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(f.transport, &view) && view.created);
+    slot_a = ring_world_slot_with_identity(&view, id_a);
+    slot_b = ring_world_slot_with_identity(&view, id_b);
+    slot_c = ring_world_slot_with_identity(&view, id_c);
+    ASSERT_TRUE(slot_a >= 0 && slot_b >= 0 && slot_c >= 0);
+    for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
+        CoreAppNetConnectionTestView connection;
+        if (!core_app_net_transport_connection_for_test(f.transport, i, &connection)) continue;
+        if ((int)i == slot_a) key_a = connection.key;
+        if ((int)i == slot_c) key_c = connection.key;
+    }
+    {
+        BreakWorldSnapshot *snapshot =
+            break_world_snapshot_build(view.authoritative, view.schemas, f.tick + 1u);
+        BreakWorldSnapshot *view_a =
+            snapshot ? core_app_net_transport_world_prediction_view_for_test(f.transport, key_a,
+                                                                            snapshot)
+                     : NULL;
+        BreakWorldSnapshot *view_c =
+            snapshot ? core_app_net_transport_world_prediction_view_for_test(f.transport, key_c,
+                                                                            snapshot)
+                     : NULL;
+        ASSERT_NOT_NULL(view_a);
+        ASSERT_NOT_NULL(view_c);
+        ASSERT_TRUE(break_world_snapshot_has_entity(view_a, view.prediction_slots[slot_a]));
+        ASSERT_TRUE(break_world_snapshot_has_entity(view_a, view.prediction_slots[slot_b]));
+        ASSERT_FALSE(break_world_snapshot_has_entity(view_a, view.prediction_slots[slot_c]));
+        ASSERT_TRUE(break_world_snapshot_has_entity(view_c, view.prediction_slots[slot_c]));
+        ASSERT_FALSE(break_world_snapshot_has_entity(view_c, view.prediction_slots[slot_a]));
+        ASSERT_FALSE(break_world_snapshot_has_entity(view_c, view.prediction_slots[slot_b]));
+        break_world_snapshot_release(view_a);
+        break_world_snapshot_release(view_c);
+        break_world_snapshot_release(snapshot);
+    }
+    ring_client_close(&a);
+    ring_client_close(&b);
+    ring_client_close(&c);
+    stopped = ring_world_prediction_stop(&f);
+    ring_fixture_dispose(&f);
+    ASSERT_TRUE(stopped);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(destroy_reports_stop_timeout_and_keeps_the_reactor);
     RUN_TEST(voice_frame_counts_invalid_and_skipped_frames);
@@ -8149,6 +8282,9 @@ TEST_MAIN_BEGIN()
     RUN_TEST(level_user_interest_requires_level_users);
     RUN_TEST(interest_cull_fixed_objects_drops_distant_diagnostic_objects);
     RUN_TEST(interest_cull_fixed_objects_requires_a_physical_radius);
+    RUN_TEST(prediction_interest_same_group_hides_slots_without_identity);
+    RUN_TEST(prediction_interest_same_group_requires_identity_and_no_anonymous_mode);
+    RUN_TEST(prediction_interest_same_group_shares_only_within_the_group);
     RUN_TEST(identity_directory_returns_a_reconnecting_device_to_its_slot);
     RUN_TEST(identity_directory_survives_another_device_passing_through);
 TEST_MAIN_END()

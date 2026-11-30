@@ -238,6 +238,8 @@ typedef struct CoreAppNetPredictionInterest {
     f32 level_z;
     bool level_live;
     bool cull_fixed;
+    bool same_group;
+    u64 identity;
 } CoreAppNetPredictionInterest;
 
 typedef struct CoreAppNetWorldStats {
@@ -418,6 +420,7 @@ struct CoreAppNetTransport {
     bool prediction_anonymous;
     u32 level_user_interest_radius;
     bool interest_cull_fixed_objects;
+    bool prediction_interest_same_group;
     u8 level_user_inputs[CORE_APP_NET_MAX_CONNECTIONS][CORE_APP_LEVEL_USERS_MAX]
                         [CORE_APP_PREDICTION_INPUT_BYTES];
     u32 level_user_head[CORE_APP_NET_MAX_CONNECTIONS];
@@ -1358,6 +1361,14 @@ static bool net_world_prediction_keep(void *user, const BreakWorldSnapshot *snap
         net_world_prediction_read(snapshot, viewer, interest->position, &interest->occupied);
         net_world_prediction_read_level(snapshot, viewer, &interest->level_x, &interest->level_z,
                                         &interest->level_live);
+        {
+            const void *bytes = NULL;
+            usize size = 0u;
+            if (break_world_snapshot_component_bytes(snapshot, viewer, 10u, &bytes, &size) &&
+                size == sizeof(interest->identity)) {
+                memcpy(&interest->identity, bytes, sizeof(interest->identity));
+            }
+        }
         interest->captured = true;
     }
     if (!net_world_prediction_slot_of(entity, &other_slot)) {
@@ -1397,6 +1408,19 @@ static bool net_world_prediction_keep(void *user, const BreakWorldSnapshot *snap
                                               other_occupied, interest->radius)) {
         return false;
     }
+    if (interest->same_group && other_slot != interest->slot) {
+        const void *bytes = NULL;
+        usize size = 0u;
+        u64 other_identity = 0u;
+        if (!break_world_snapshot_component_bytes(snapshot, entity, 10u, &bytes, &size) ||
+            size != sizeof(other_identity)) {
+            return false;
+        }
+        memcpy(&other_identity, bytes, sizeof(other_identity));
+        if (other_identity == 0u || interest->identity == 0u) return false;
+        /* group id: the first four bytes of the key_id (low u32, LE) */
+        if ((other_identity & 0xffffffffu) != (interest->identity & 0xffffffffu)) return false;
+    }
     if (interest->level_radius != 0u && other_slot != interest->slot) {
         f32 other_x = 0.0f;
         f32 other_z = 0.0f;
@@ -1423,6 +1447,7 @@ static void *net_world_prediction_keep_user(void *ctx, u64 connection_key) {
     interest->radius = t->prediction_interest_radius;
     interest->level_radius = t->level_user_interest_radius;
     interest->cull_fixed = t->interest_cull_fixed_objects;
+    interest->same_group = t->prediction_interest_same_group;
     interest->has_slot = slot >= 0;
     interest->slot = slot >= 0 ? (u32)slot : 0u;
     return interest;
@@ -1466,7 +1491,8 @@ BreakRuntimeError core_app_net_transport_world_adapter_register(
         config.publish_waits_for_ack = true;
     }
     if (transport->prediction_interest_radius != 0u ||
-        transport->level_user_interest_radius != 0u) {
+        transport->level_user_interest_radius != 0u ||
+        transport->prediction_interest_same_group) {
         config.publish_keep = net_world_prediction_keep;
         config.publish_keep_user_for = net_world_prediction_keep_user;
         config.publish_keep_ctx = transport;
@@ -3535,6 +3561,8 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
         (config->prediction_anonymous && (!config->world_replication || !config->prediction)) ||
         (config->level_user_interest_radius != 0u && !config->level_users) ||
         (config->interest_cull_fixed_objects && config->level_user_interest_radius == 0u) ||
+        (config->prediction_interest_same_group &&
+         (!config->world_replication || !config->prediction || config->prediction_anonymous)) ||
         config->prediction_interest_radius > CORE_APP_NET_PREDICTION_INTEREST_RADIUS_MAX ||
         (config->prediction_interest_radius != 0u &&
          (!config->world_replication || !config->prediction ||
@@ -3560,6 +3588,7 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
     t->prediction_anonymous = config->prediction_anonymous;
     t->level_user_interest_radius = config->level_user_interest_radius;
     t->interest_cull_fixed_objects = config->interest_cull_fixed_objects;
+    t->prediction_interest_same_group = config->prediction_interest_same_group;
     t->prediction_interest_radius = config->prediction_interest_radius;
     return t;
 }
@@ -3870,7 +3899,8 @@ BreakWorldSnapshot *core_app_net_transport_world_prediction_view_for_test(
     CoreAppNetTransport *transport, u64 key, const BreakWorldSnapshot *snapshot) {
     if (!transport || !snapshot ||
         (transport->prediction_interest_radius == 0u &&
-         transport->level_user_interest_radius == 0u)) {
+         transport->level_user_interest_radius == 0u &&
+         !transport->prediction_interest_same_group)) {
         return NULL;
     }
     return break_world_snapshot_filter(snapshot, net_world_prediction_keep,
