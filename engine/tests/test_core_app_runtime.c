@@ -2445,6 +2445,17 @@ static u32 level_user_probe_intents(void *user, u32 tick, CoreAppLevelUserIntent
     probe->intent_calls++;
     if (probe->mode == 0) return 0u;
     memset(out, 0, sizeof(*out) * 2u);
+    if (probe->mode == 3) {
+        for (u32 i = 0u; i < CORE_APP_LEVEL_USERS_MAX; ++i) {
+            memset(&out[i], 0, sizeof(out[i]));
+            out[i].slot = i;
+            out[i].flags = CORE_APP_LEVEL_USER_PRESENT | CORE_APP_LEVEL_USER_HAS_INPUT;
+            out[i].session = i + 1u;
+            out[i].ax = (i32)i;
+            out[i].ay = 1;
+        }
+        return CORE_APP_LEVEL_USERS_MAX;
+    }
     if (probe->mode == 2) {
         out[0].slot = 8u;
         out[0].flags = CORE_APP_LEVEL_USER_PRESENT;
@@ -2730,6 +2741,106 @@ TEST(level_users_record_requires_the_hook_pair) {
     (void)remove(record_path);
 }
 
+
+TEST(level_users_replay_rejects_stale_entries) {
+    static const char scenario_text[] =
+        "core-app-scenario 1\n"
+        "seed 12648430\n"
+        "fixed-dt-ns 16666667\n"
+        "3 level\n"
+        "6 quit\n";
+    char record_path[512];
+    FILE *record;
+    LevelUserProbe probe;
+    LevelUserRunConfig run;
+    BreakRuntimeError result;
+    int exit_code = 0;
+    memset(&probe, 0, sizeof(probe));
+    memset(&run, 0, sizeof(run));
+    test_tmp(record_path, sizeof(record_path), "core_app_level_users_record");
+    record = fopen(record_path, "wb");
+    ASSERT_NOT_NULL(record);
+    ASSERT_TRUE(fputs("core-app-level-users 1\n1 1 0 5 1 3 8\n", record) >= 0);
+    ASSERT_EQ(fclose(record), 0);
+    run.replay_path = record_path;
+    level_user_run(&run, &probe, &result, &exit_code, scenario_text);
+    ASSERT_EQ(result, BREAK_RUNTIME_FAILED);
+    ASSERT_EQ(exit_code, 2);
+    (void)remove(record_path);
+}
+
+TEST(level_users_replay_rejects_unconsumed_entries) {
+    char record_path[512];
+    FILE *record;
+    LevelUserProbe probe;
+    LevelUserRunConfig run;
+    BreakRuntimeError result;
+    int exit_code = 0;
+    memset(&probe, 0, sizeof(probe));
+    memset(&run, 0, sizeof(run));
+    test_tmp(record_path, sizeof(record_path), "core_app_level_users_record");
+    record = fopen(record_path, "wb");
+    ASSERT_NOT_NULL(record);
+    ASSERT_TRUE(fputs("core-app-level-users 1\n1 1 0 5 1 3 8\n1 100 0 5 1 3 8\n", record) >= 0);
+    ASSERT_EQ(fclose(record), 0);
+    run.replay_path = record_path;
+    level_user_run(&run, &probe, &result, &exit_code, k_level_user_scenario);
+    ASSERT_EQ(result, BREAK_RUNTIME_FAILED);
+    ASSERT_EQ(exit_code, 2);
+    (void)remove(record_path);
+}
+
+TEST(level_users_replay_streams_beyond_the_whole_file_cap) {
+    static const char scenario_text[] =
+        "core-app-scenario 1\n"
+        "seed 12648430\n"
+        "fixed-dt-ns 16666667\n"
+        "1 level\n"
+        "520 quit\n";
+    char networked[65536];
+    char replayed[65536];
+    char record_path[512];
+    LevelUserProbe probe;
+    LevelUserRunConfig run;
+    BreakRuntimeError result;
+    int exit_code = 0;
+    u32 record_lines = 0u;
+    FILE *record;
+    char line[256];
+    memset(networked, 0, sizeof(networked));
+    memset(replayed, 0, sizeof(replayed));
+    memset(&probe, 0, sizeof(probe));
+    memset(&run, 0, sizeof(run));
+    test_tmp(record_path, sizeof(record_path), "core_app_level_users_record");
+    (void)remove(record_path);
+    run.network = true;
+    run.with_intents = true;
+    run.with_states = true;
+    run.record_path = record_path;
+    probe.mode = 3;
+    level_user_run(&run, &probe, &result, &exit_code, scenario_text);
+    ASSERT_EQ(result, BREAK_RUNTIME_OK);
+    ASSERT_EQ(exit_code, 0);
+    ASSERT_EQ(level_user_core_trace(networked, sizeof(networked)), strlen(networked));
+    record = fopen(record_path, "rb");
+    ASSERT_NOT_NULL(record);
+    while (fgets(line, (int)sizeof(line), record)) record_lines++;
+    fclose(record);
+    /* 8 slots x 519 ticks = 4152 applied entries plus the header: more than
+     * the whole-file parser's 4096-entry and 64 KiB caps. */
+    ASSERT_TRUE(record_lines > 4097u);
+    ASSERT_TRUE(strstr(networked, "event=level_user_join tick=1") != NULL);
+    memset(&probe, 0, sizeof(probe));
+    memset(&run, 0, sizeof(run));
+    run.replay_path = record_path;
+    level_user_run(&run, &probe, &result, &exit_code, scenario_text);
+    ASSERT_EQ(result, BREAK_RUNTIME_OK);
+    ASSERT_EQ(exit_code, 0);
+    ASSERT_EQ(level_user_core_trace(replayed, sizeof(replayed)), strlen(networked));
+    ASSERT_STR_EQ(replayed, networked);
+    (void)remove(record_path);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(scenario_rejects_tick_regression_without_partial_events);
     RUN_TEST(scenario_parses_audio_device_switches);
@@ -2816,4 +2927,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(level_users_invalid_entries_are_dropped_and_not_recorded);
     RUN_TEST(level_users_replay_requires_network_off);
     RUN_TEST(level_users_record_requires_the_hook_pair);
+    RUN_TEST(level_users_replay_rejects_stale_entries);
+    RUN_TEST(level_users_replay_rejects_unconsumed_entries);
+    RUN_TEST(level_users_replay_streams_beyond_the_whole_file_cap);
 TEST_MAIN_END()

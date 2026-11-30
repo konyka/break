@@ -3652,6 +3652,11 @@ bool core_app_net_transport_prediction_open_for_test(CoreAppNetTransport *transp
     return net_prediction_open(transport, (u32)slot, key);
 }
 
+void core_app_net_transport_prediction_close_for_test(CoreAppNetTransport *transport, u64 key) {
+    int slot = transport ? net_slot_find(transport, key) : -1;
+    if (slot >= 0) net_prediction_close(transport, (u32)slot);
+}
+
 bool core_app_net_transport_prediction_apply_for_test(CoreAppNetTransport *transport, u64 key,
                                                       i32 accel_x, i32 accel_y) {
     const u32 bits_x = (u32)accel_x;

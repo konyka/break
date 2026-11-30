@@ -2,6 +2,7 @@
 
 #include "core_app_network.h"
 
+#include <stdio.h>
 #include <core/types.h>
 
 #define CORE_APP_SCENARIO_MAX_BYTES (64u * 1024u)
@@ -106,3 +107,32 @@ CoreAppScenarioStatus core_app_level_user_log_parse(const char *text, usize size
 CoreAppScenarioStatus core_app_level_user_log_load(const char *path,
                                                    CoreAppLevelUserLog *out);
 void core_app_level_user_log_clear(CoreAppLevelUserLog *log);
+
+/* Streaming reader for the same format, for --level-users-replay. Unlike
+ * the whole-file parser it has no byte or entry cap: a long run records more
+ * than 4096 entries and must still replay. Every line is validated exactly
+ * as core_app_level_user_log_parse does, including the ordering rules. */
+typedef struct CoreAppLevelUserLogStream {
+    FILE *file;
+    bool saw_header;
+    bool eof;
+    u64 last_generation;
+    u32 last_tick;
+    u32 last_slot;
+    u64 entry_count;
+} CoreAppLevelUserLogStream;
+
+/* Opens the file and validates the header line. NULL path or a missing file
+ * is INVALID. close is idempotent and also closes a stream whose open
+ * failed; it must not be used before open. */
+CoreAppScenarioStatus core_app_level_user_log_stream_open(const char *path,
+                                                          CoreAppLevelUserLogStream *stream);
+void core_app_level_user_log_stream_close(CoreAppLevelUserLogStream *stream);
+/* The next entry, in file order. On OK, *has_entry tells whether one was
+ * produced; at end of file it is false and later calls keep returning it.
+ * A malformed line, a line over CORE_APP_SCENARIO_MAX_LINE, a missing
+ * header or a read error is INVALID, and the stream then only yields
+ * INVALID. */
+CoreAppScenarioStatus core_app_level_user_log_stream_next(CoreAppLevelUserLogStream *stream,
+                                                          CoreAppLevelUserLogEntry *out,
+                                                          bool *has_entry);

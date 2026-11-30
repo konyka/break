@@ -2177,3 +2177,9 @@ core_app --network --bind HOST:PORT --tls-cert PATH --tls-key PATH
 - **trace**：`event=level_user_join`、`event=level_user_leave`、每 live 槽每 tick 一行 `event=level_user`（在 `event=user` 之后）；停止时 `event=network_level_user_stats accepted= queue_dropped=`。
 - **边界**：远端角色只有 `CharacterController`，不是关卡 World 实体、不注册 kernel actor、没有刚体，不触发区域、物品、flow、chaser、载具，不渲染、不存档；客户端不预测物理角色（浮点与关卡几何无法跨平台逐位复现），整数预测体与 `0x400d` 校正不变。
 - **测试**：`test_core_app_runtime` 的表与解析、钩子对接、记录与重放、非法输入；`test_core_app_net_transport` 的意图顺序与 FIFO、未认证缺席、组件写入与会话匹配、schema 不变、队列溢出统计；真实 TLS 场景 `test_core_app_network_world_level_users`（8 个 ax=8 输入，角色 x 由 0.9 增至 1.58，`accepted=8 queue_dropped=0`，记录重放逐行一致，普通离线 trace 不同）。
+
+## 补充（2026-11-30）：level-users 独立评审修复
+
+- **重放改为流式**：`core_app_level_user_log_stream_open/next/close`（`scenario.{h,c}`）逐行读取并校验，规则与整块解析器相同，但没有 4096 条 / 64 KiB 上限。此前 8 槽约 8.6 秒后记录就超过整块解析上限、再也无法重放；现在 `level_users_replay_streams_beyond_the_whole_file_cap` 以 4152 条记录验证重放逐行一致。
+- **重放严格消费**：早于当前 (generation, tick) 的条目使运行失败（不再静默跳过）；成功退出前要求记录全部消费，否则 `stage=replay_incomplete` 且退出码 2。用例 `level_users_replay_rejects_stale_entries`、`level_users_replay_rejects_unconsumed_entries`。
+- **关闭与多槽**：`core_app_net_transport_prediction_close_for_test` 模拟断开；`level_users_two_slots_publish_and_close_clears_state` 验证两槽各自状态、关闭后清零并缺席。

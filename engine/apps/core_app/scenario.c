@@ -339,6 +339,102 @@ void core_app_level_user_log_clear(CoreAppLevelUserLog *log) {
     memset(log, 0, sizeof(*log));
 }
 
+static bool level_user_accel(const char *token, i32 *out);
+
+CoreAppScenarioStatus core_app_level_user_log_stream_open(const char *path,
+                                                          CoreAppLevelUserLogStream *stream) {
+    if (!stream) return CORE_APP_SCENARIO_INVALID;
+    memset(stream, 0, sizeof(*stream));
+    if (!path) return CORE_APP_SCENARIO_INVALID;
+    stream->file = fopen(path, "rb");
+    if (!stream->file) return CORE_APP_SCENARIO_INVALID;
+    return CORE_APP_SCENARIO_OK;
+}
+
+void core_app_level_user_log_stream_close(CoreAppLevelUserLogStream *stream) {
+    if (!stream) return;
+    if (stream->file) fclose(stream->file);
+    memset(stream, 0, sizeof(*stream));
+}
+
+CoreAppScenarioStatus core_app_level_user_log_stream_next(CoreAppLevelUserLogStream *stream,
+                                                          CoreAppLevelUserLogEntry *out,
+                                                          bool *has_entry) {
+    if (!stream || !out || !has_entry || !stream->file) return CORE_APP_SCENARIO_INVALID;
+    *has_entry = false;
+    if (stream->eof) return CORE_APP_SCENARIO_OK;
+    for (;;) {
+        char buffer[CORE_APP_SCENARIO_MAX_LINE + 2u];
+        char *tokens[7];
+        char *token;
+        u32 token_count = 0u;
+        u64 generation = 0u;
+        u64 tick = 0u;
+        u64 slot = 0u;
+        u64 has_input = 0u;
+        usize length;
+        CoreAppLevelUserLogEntry entry;
+        if (!fgets(buffer, (int)sizeof(buffer), stream->file)) {
+            if (ferror(stream->file)) return CORE_APP_SCENARIO_INVALID;
+            stream->eof = true;
+            return stream->saw_header ? CORE_APP_SCENARIO_OK : CORE_APP_SCENARIO_INVALID;
+        }
+        length = strlen(buffer);
+        if (length > 0u && buffer[length - 1u] == '\n') {
+            buffer[--length] = '\0';
+        } else if (!feof(stream->file)) {
+            return CORE_APP_SCENARIO_INVALID; /* line longer than the buffer */
+        }
+        if (length > 0u && buffer[length - 1u] == '\r') buffer[--length] = '\0';
+        if (length == 0u || length > CORE_APP_SCENARIO_MAX_LINE) {
+            return CORE_APP_SCENARIO_INVALID;
+        }
+        if (!stream->saw_header) {
+            if (strcmp(buffer, "core-app-level-users 1") != 0) return CORE_APP_SCENARIO_INVALID;
+            stream->saw_header = true;
+            continue;
+        }
+        token = buffer;
+        for (;;) {
+            char *space = strchr(token, ' ');
+            if (token_count == 7u) return CORE_APP_SCENARIO_INVALID;
+            tokens[token_count++] = token;
+            if (!space) break;
+            *space = '\0';
+            token = space + 1;
+        }
+        memset(&entry, 0, sizeof(entry));
+        if (token_count != 7u || !decimal_u64(tokens[0], UINT64_MAX, &generation) ||
+            generation == 0u || !decimal_u64(tokens[1], UINT32_MAX, &tick) || tick == 0u ||
+            !decimal_u64(tokens[2], CORE_APP_LEVEL_USERS_MAX - 1u, &slot) ||
+            !decimal_u64(tokens[3], UINT64_MAX, &entry.intent.session) ||
+            entry.intent.session == 0u || !decimal_u64(tokens[4], 1u, &has_input) ||
+            !level_user_accel(tokens[5], &entry.intent.ax) ||
+            !level_user_accel(tokens[6], &entry.intent.ay)) {
+            return CORE_APP_SCENARIO_INVALID;
+        }
+        if (stream->entry_count > 0u &&
+            (generation < stream->last_generation ||
+             (generation == stream->last_generation && (u32)tick < stream->last_tick) ||
+             (generation == stream->last_generation && (u32)tick == stream->last_tick &&
+              (u32)slot <= stream->last_slot))) {
+            return CORE_APP_SCENARIO_INVALID;
+        }
+        entry.generation = generation;
+        entry.tick = (u32)tick;
+        entry.intent.slot = (u32)slot;
+        entry.intent.flags = CORE_APP_LEVEL_USER_PRESENT |
+                             (has_input != 0u ? CORE_APP_LEVEL_USER_HAS_INPUT : 0u);
+        stream->last_generation = generation;
+        stream->last_tick = entry.tick;
+        stream->last_slot = entry.intent.slot;
+        stream->entry_count++;
+        *out = entry;
+        *has_entry = true;
+        return CORE_APP_SCENARIO_OK;
+    }
+}
+
 static bool level_user_log_append(CoreAppLevelUserLog *log, u32 *capacity,
                                   const CoreAppLevelUserLogEntry *entry) {
     if (log->entry_count == *capacity) {

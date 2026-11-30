@@ -15393,3 +15393,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **仍未交付**：客户端物理角色预测与校正、远端用户与关卡玩法对象的交互、用户间碰撞、远端用户渲染与存档、按物理位置的 AOI 裁剪、三维预测体、跨进程身份目录、匿名模式。
 
 本提交自身的远端工作流结果不在此预写。
+
+## core_app：level-users 独立评审修复（2026-11-30）
+
+- **问题**：独立评审发现两处 Important（记录可产生 replay 无法读取的文件：整块解析限 4096 条 / 64 KiB，而记录无上限；replay 静默跳过陈旧条目且未消费完也能成功退出）与两处 Minor（关闭与多槽覆盖不足、设计 §4 与实现的输入轴不同）。
+- **修复**：replay 改用流式读取器 `core_app_level_user_log_stream_*`，逐行校验不变、取消总量上限；早于当前 (generation, tick) 的条目改为失败，成功退出前要求记录全部消费（`stage=replay_incomplete`，退出码 2）；新增 `core_app_net_transport_prediction_close_for_test` 与两槽状态/关闭测试；spec 追加 §8 说明输入轴差异。
+- **测试**：`test_core_app_runtime` 88/88（新增 `level_users_replay_rejects_stale_entries`、`level_users_replay_rejects_unconsumed_entries`、`level_users_replay_streams_beyond_the_whole_file_cap`，后者 8 槽 × 519 tick = 4152 条记录，超过旧 4096 条与 64 KiB 上限）；`test_core_app_net_transport` 107/107（新增 `level_users_two_slots_publish_and_close_clears_state`）。
+
+本提交自身的远端工作流结果不在此预写。

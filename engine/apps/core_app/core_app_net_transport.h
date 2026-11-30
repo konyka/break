@@ -273,6 +273,10 @@ void core_app_net_transport_world_fail_next_build_for_test(CoreAppNetTransport *
  * also returns false when the prediction session refuses the key, and
  * applying when the body is not open or the step refuses. */
 bool core_app_net_transport_prediction_open_for_test(CoreAppNetTransport *transport, u64 key);
+/* Closes the prediction body of the slot holding `key`, as a disconnect
+ * would: queued level user inputs and the published level user state are
+ * dropped and the slot's World components read as empty afterwards. */
+void core_app_net_transport_prediction_close_for_test(CoreAppNetTransport *transport, u64 key);
 bool core_app_net_transport_prediction_apply_for_test(CoreAppNetTransport *transport, u64 key,
                                                       i32 accel_x, i32 accel_y);
 /* Copies every slot's prediction body into the authoritative World once, as

@@ -7565,6 +7565,79 @@ TEST(level_users_queue_drops_the_newest_input) {
     aspect_fixture_dispose(&fixture);
 }
 
+
+TEST(level_users_two_slots_publish_and_close_clears_state) {
+    AspectTransportFixture fixture;
+    CoreAppNetWorldTestView view;
+    const BreakConnectionKey key_a = 0x7a01u;
+    const BreakConnectionKey key_b = 0x7b01u;
+    CoreAppLevelUserIntent intents[CORE_APP_LEVEL_USERS_MAX];
+    CoreAppLevelUserState states[2];
+    int slot_a = -1;
+    int slot_b = -1;
+    u32 count = 0u;
+    bool ready = level_users_start(&fixture, "core_app_level_users_two.port") &&
+                 world_fixture_open(&fixture, key_a) &&
+                 break_net_reactor_enqueue_opened_for_test(fixture.reactor, key_b);
+    if (ready) {
+        world_fixture_tick(&fixture);
+        ready = world_fixture_welcome(&fixture, key_a) &&
+                world_fixture_welcome(&fixture, key_b) &&
+                core_app_net_transport_prediction_open_for_test(fixture.transport, key_a) &&
+                core_app_net_transport_prediction_open_for_test(fixture.transport, key_b);
+    }
+    ASSERT_TRUE(ready);
+    slot_a = core_app_net_transport_world_slot_for_test(fixture.transport, key_a);
+    slot_b = core_app_net_transport_world_slot_for_test(fixture.transport, key_b);
+    ASSERT_TRUE(slot_a >= 0 && slot_b >= 0);
+    count = fixture.hooks.level_user_intents(fixture.hooks.user, 1u, intents,
+                                             CORE_APP_LEVEL_USERS_MAX);
+    ASSERT_EQ(count, 2u);
+    memset(states, 0, sizeof(states));
+    for (u32 i = 0u; i < 2u; ++i) {
+        states[i].slot = intents[i].slot;
+        states[i].session = intents[i].session;
+        states[i].x = 1.0f + (f32)i;
+        states[i].z = -1.0f;
+        states[i].flags = CORE_APP_LEVEL_USER_LIVE | CORE_APP_LEVEL_USER_GROUNDED;
+    }
+    fixture.hooks.level_user_states(fixture.hooks.user, 1u, 1u, states, 2u);
+    core_app_net_transport_world_prediction_sync_for_test(fixture.transport);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view) && view.created);
+    /* both slots carry their own state, not the other slot's. */
+    for (u32 i = 0u; i < 2u; ++i) {
+        int slot = i == 0u ? slot_a : slot_b;
+        const f32 *x = (const f32 *)world_get_component(view.authoritative,
+                                                        view.prediction_slots[slot], 13u);
+        const u32 *flags = (const u32 *)world_get_component(view.authoritative,
+                                                            view.prediction_slots[slot], 16u);
+        u32 index = intents[0].slot == (u32)slot ? 0u : 1u;
+        ASSERT_NOT_NULL(x);
+        ASSERT_NOT_NULL(flags);
+        ASSERT_TRUE(*x == states[index].x);
+        ASSERT_EQ(*flags, states[index].flags);
+    }
+    /* closing one slot clears only that slot and drops it from the intents. */
+    core_app_net_transport_prediction_close_for_test(fixture.transport, key_a);
+    core_app_net_transport_world_prediction_sync_for_test(fixture.transport);
+    {
+        const f32 *x = (const f32 *)world_get_component(view.authoritative,
+                                                        view.prediction_slots[slot_a], 13u);
+        const u32 *flags = (const u32 *)world_get_component(view.authoritative,
+                                                            view.prediction_slots[slot_a], 16u);
+        ASSERT_NOT_NULL(x);
+        ASSERT_NOT_NULL(flags);
+        ASSERT_TRUE(*x == 0.0f);
+        ASSERT_EQ(*flags, 0u);
+    }
+    count = fixture.hooks.level_user_intents(fixture.hooks.user, 2u, intents,
+                                             CORE_APP_LEVEL_USERS_MAX);
+    ASSERT_EQ(count, 1u);
+    ASSERT_EQ(intents[0].slot, (u32)slot_b);
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    aspect_fixture_dispose(&fixture);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(destroy_reports_stop_timeout_and_keeps_the_reactor);
     RUN_TEST(voice_frame_counts_invalid_and_skipped_frames);
@@ -7672,4 +7745,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(level_users_states_fill_the_slot_components);
     RUN_TEST(level_users_disabled_keeps_the_slot_schema);
     RUN_TEST(level_users_queue_drops_the_newest_input);
+    RUN_TEST(level_users_two_slots_publish_and_close_clears_state);
 TEST_MAIN_END()

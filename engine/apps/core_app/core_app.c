@@ -299,8 +299,9 @@ struct CoreApp {
     bool level_users_from_network;
     bool level_users_replaying;
     FILE *level_users_record;
-    CoreAppLevelUserLog level_users_replay;
-    u32 level_users_replay_next;
+    CoreAppLevelUserLogStream level_users_replay;
+    CoreAppLevelUserLogEntry level_users_replay_pending;
+    bool level_users_replay_pending_valid;
 };
 
 static void app_diagnostics_publish(CoreApp *app) {
@@ -2924,19 +2925,32 @@ static BreakRuntimeError app_tick_level_users(CoreApp *app, u32 tick) {
         count = hooks->level_user_intents(hooks->user, tick, intents, CORE_APP_LEVEL_USERS_MAX);
         if (count > CORE_APP_LEVEL_USERS_MAX) count = CORE_APP_LEVEL_USERS_MAX;
     } else if (app->level_users_replaying) {
-        const CoreAppLevelUserLog *log = &app->level_users_replay;
-        while (app->level_users_replay_next < log->entry_count) {
-            const CoreAppLevelUserLogEntry *entry =
-                &log->entries[app->level_users_replay_next];
+        /* Entries are consumed in log order. An entry behind the current
+         * (generation, tick) means the run does not match the log: fail
+         * instead of silently dropping inputs the record contains. */
+        for (;;) {
+            const CoreAppLevelUserLogEntry *entry;
+            bool has_entry = false;
+            if (!app->level_users_replay_pending_valid) {
+                if (core_app_level_user_log_stream_next(&app->level_users_replay,
+                                                        &app->level_users_replay_pending,
+                                                        &has_entry) != CORE_APP_SCENARIO_OK) {
+                    return BREAK_RUNTIME_FAILED;
+                }
+                if (!has_entry) break;
+                app->level_users_replay_pending_valid = true;
+            }
+            entry = &app->level_users_replay_pending;
             if (entry->generation > level->generation ||
                 (entry->generation == level->generation && entry->tick > tick)) {
                 break;
             }
-            app->level_users_replay_next++;
-            if (entry->generation == level->generation && entry->tick == tick &&
-                count < CORE_APP_LEVEL_USERS_MAX) {
-                intents[count++] = entry->intent;
+            if (entry->generation < level->generation ||
+                (entry->generation == level->generation && entry->tick < tick)) {
+                return BREAK_RUNTIME_FAILED;
             }
+            if (count < CORE_APP_LEVEL_USERS_MAX) intents[count++] = entry->intent;
+            app->level_users_replay_pending_valid = false;
         }
     } else {
         return BREAK_RUNTIME_OK;
@@ -3306,8 +3320,8 @@ BreakRuntimeError core_app_run(const CoreAppConfig *config, int *out_exit_code) 
     }
     if (config->level_users_replay_path) {
         stage = "level_users_replay";
-        if (core_app_level_user_log_load(config->level_users_replay_path,
-                                         &app->level_users_replay) != CORE_APP_SCENARIO_OK) {
+        if (core_app_level_user_log_stream_open(config->level_users_replay_path,
+                                                &app->level_users_replay) != CORE_APP_SCENARIO_OK) {
             (void)app_trace(app,
                 "COREAPPTRACE version=1 event=level_users result=rejected stage=replay\n");
             result = BREAK_RUNTIME_FAILED;
@@ -3633,6 +3647,25 @@ finished:
     /* A live IO facade (a shutdown that timed out) may still publish: its
      * bus is then kept, like the facade itself. */
     if (!app->io_running) app_io_close_notices(app);
+    /* A replay that never reached part of the log is not a successful
+     * replay, even when every tick it ran matched. */
+    if (result == BREAK_RUNTIME_OK && app->level_users_replaying) {
+        CoreAppLevelUserLogEntry extra;
+        bool has_entry = false;
+        bool exhausted = !app->level_users_replay_pending_valid;
+        if (exhausted &&
+            (core_app_level_user_log_stream_next(&app->level_users_replay, &extra,
+                                                 &has_entry) != CORE_APP_SCENARIO_OK ||
+             has_entry)) {
+            exhausted = false;
+        }
+        if (!exhausted) {
+            (void)app_trace(app,
+                "COREAPPTRACE version=1 event=level_users result=rejected stage=replay_incomplete\n");
+            *out_exit_code = 2;
+            result = BREAK_RUNTIME_FAILED;
+        }
+    }
     if (app->trace) fclose(app->trace);
     if (app->level_users_record && fclose(app->level_users_record) != 0 &&
         result == BREAK_RUNTIME_OK) {
@@ -3640,7 +3673,7 @@ finished:
         *out_exit_code = 2;
         result = BREAK_RUNTIME_FAILED;
     }
-    core_app_level_user_log_clear(&app->level_users_replay);
+    core_app_level_user_log_stream_close(&app->level_users_replay);
     core_app_input_destroy(app->input);
     free(app->scenario.events);
     free(app);

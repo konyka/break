@@ -104,3 +104,10 @@ session 不进 trace。
 - `0bfec3f0`：transport 的 FIFO、两个钩子、组件 13..16 与 CLI。`level_user_states` 每 tick 以本次 live 集合替换旧集合，离开的槽自动写 0。
 - 真实 TLS 场景 `test_core_app_network_world_level_users`：单连接 8 个 ax=8 输入，join 时 x=0.9，随后 x=1.58；`accepted=8 queue_dropped=0`；`--level-users-replay` 重放记录得到逐行相同的核心 trace，普通离线 trace 不同。
 - 与 §4 的差异：真实 TLS 场景只用一个连接，两连接互相可见由 `test_core_app_net_transport` 的进程内用例覆盖；「apply 移到本机用户之前」这一变异在 trace 上不可观察，改用八个可观察变异，全部判红后恢复。
+
+## 8. 独立评审修复（2026-11-30）
+
+- **记录可超出整块解析上限**：原实现中记录不设上限，而 replay 用的整块解析器限 4096 条 / 64 KiB，8 槽约 8.6 秒后记录便无法重放。replay 改用流式读取器 `core_app_level_user_log_stream_open/next/close`，逐行校验规则不变（头部、字段范围、(generation, tick) 单调、同 tick 槽号升序），不再设总量上限。整块解析器保留给单元测试与小文件。端到端测试 `level_users_replay_streams_beyond_the_whole_file_cap` 用 8 槽 × 519 tick = 4152 条记录验证重放逐行一致。
+- **replay 不再静默丢弃**：早于当前 (generation, tick) 的条目现在使运行失败，而不是跳过；运行成功结束前要求记录全部消费完（`stage=replay_incomplete`），否则以退出码 2 失败。用例：`level_users_replay_rejects_stale_entries`（level 晚于首条记录加载）、`level_users_replay_rejects_unconsumed_entries`（quit 之后仍有记录）。
+- **关闭与多槽覆盖**：新增测试口 `core_app_net_transport_prediction_close_for_test`，用例 `level_users_two_slots_publish_and_close_clears_state` 验证两个槽各自的状态、关闭后该槽组件清零且从意图中消失。上文「两连接互相可见」指的是这条进程内路径加上既有 full/delta 发布；真实 TLS 场景仍是单连接。
+- **与 §4 的输入轴差异**：§4 写 ay=8，实现的真实 TLS 场景用 ax=8、ay=0（strafe，x 方向），因为 x 的变化比 forward 更直观；§4 原文保留，在此说明。
