@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core_app_network.h"
+
 #include <core/types.h>
 
 #define CORE_APP_SCENARIO_MAX_BYTES (64u * 1024u)
@@ -73,3 +75,34 @@ CoreAppScenarioStatus core_app_scenario_parse(const char *text, usize size,
                                               CoreAppScenario *out);
 CoreAppScenarioStatus core_app_scenario_load(const char *path,
                                              CoreAppScenario *out);
+
+/* Level user input log (--level-users-record / --level-users-replay). Text:
+ * the first line is exactly "core-app-level-users 1", then one line per
+ * present slot per tick, "<generation> <tick> <slot> <session> <has_input>
+ * <ax> <ay>", single spaces, optional CR before LF, no blank or comment
+ * lines. generation and session are non-zero u64, tick is a non-zero u32,
+ * slot is below CORE_APP_LEVEL_USERS_MAX, has_input is 0 or 1 and ax, ay are
+ * within +-CORE_APP_PREDICTION_MAX_ACCEL. (generation, tick) never decreases
+ * and slots strictly ascend within one (generation, tick). */
+#define CORE_APP_LEVEL_USER_LOG_MAX_BYTES (64u * 1024u)
+#define CORE_APP_LEVEL_USER_LOG_MAX_ENTRIES 4096u
+
+typedef struct CoreAppLevelUserLogEntry {
+    u64 generation;
+    u32 tick;
+    CoreAppLevelUserIntent intent; /* flags has PRESENT, plus HAS_INPUT */
+} CoreAppLevelUserLogEntry;
+
+typedef struct CoreAppLevelUserLog {
+    CoreAppLevelUserLogEntry *entries;
+    u32 entry_count;
+} CoreAppLevelUserLog;
+
+/* Both clear *out first (freeing what it held, so it must be zeroed or a
+ * previous result) and fill it only on OK; on failure it holds no entries.
+ * More than the byte or entry cap is INVALID. */
+CoreAppScenarioStatus core_app_level_user_log_parse(const char *text, usize size,
+                                                    CoreAppLevelUserLog *out);
+CoreAppScenarioStatus core_app_level_user_log_load(const char *path,
+                                                   CoreAppLevelUserLog *out);
+void core_app_level_user_log_clear(CoreAppLevelUserLog *log);

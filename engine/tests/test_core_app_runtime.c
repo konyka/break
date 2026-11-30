@@ -1114,6 +1114,315 @@ TEST(accumulator_caps_substeps_and_records_dropped_time) {
     ASSERT_EQ(accumulator.remainder_ns, 1000000000ull - 59ull * CORE_APP_FIXED_DT_NS);
 }
 
+static CoreAppLevelUserIntent level_intent(u32 slot, u64 session, i32 ax, i32 ay) {
+    CoreAppLevelUserIntent intent;
+    memset(&intent, 0, sizeof(intent));
+    intent.slot = slot;
+    intent.flags = CORE_APP_LEVEL_USER_PRESENT | CORE_APP_LEVEL_USER_HAS_INPUT;
+    intent.session = session;
+    intent.ax = ax;
+    intent.ay = ay;
+    return intent;
+}
+
+static bool level_users_fixture(SimFixture *fixture, CoreAppLevelUsers *users) {
+    if (!sim_fixture_init(fixture)) return false;
+    return core_app_level_users_reset(users, vec3(0.0f, 0.5f, 0.0f)) == BREAK_RUNTIME_OK;
+}
+
+TEST(level_users_join_at_the_slot_spawn_offset) {
+    SimFixture fixture;
+    CoreAppLevelUsers users;
+    CoreAppLevelUserEvents events;
+    CoreAppLevelUserIntent intents[2];
+    ASSERT_TRUE(level_users_fixture(&fixture, &users));
+    intents[0] = level_intent(0u, 11u, 0, 0);
+    intents[1] = level_intent(5u, 66u, 0, 0);
+    ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, intents, 2u, &events),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(events.rejected, 0u);
+    ASSERT_EQ(events.leave_count, 0u);
+    ASSERT_EQ(events.join_count, 2u);
+    ASSERT_EQ(events.joins[0].slot, 0u);
+    ASSERT_EQ(events.joins[0].session, 11u);
+    ASSERT_FLOAT_EQ(events.joins[0].x, 0.9f, 1e-6);
+    ASSERT_FLOAT_EQ(events.joins[0].y, 0.5f, 1e-6);
+    ASSERT_FLOAT_EQ(events.joins[0].z, 0.0f, 1e-6);
+    ASSERT_EQ(events.joins[1].slot, 5u);
+    ASSERT_EQ(events.joins[1].session, 66u);
+    ASSERT_FLOAT_EQ(events.joins[1].x, 0.9f * 6.0f, 1e-5);
+    ASSERT_EQ(events.joins[1].flags & CORE_APP_LEVEL_USER_LIVE, CORE_APP_LEVEL_USER_LIVE);
+    ASSERT_EQ(events.state_count, 2u);
+    ASSERT_EQ(events.states[0].slot, 0u);
+    ASSERT_EQ(events.states[1].slot, 5u);
+    ASSERT_EQ(events.states[1].session, 66u);
+    ASSERT_TRUE(users.slots[5].live);
+    ASSERT_FALSE(users.slots[1].live);
+    sim_fixture_dispose(&fixture);
+}
+
+TEST(level_users_forward_input_moves_on_the_floor) {
+    SimFixture fixture;
+    CoreAppLevelUsers users;
+    CoreAppLevelUserEvents events;
+    CoreAppLevelUserIntent intent = level_intent(2u, 7u, 0, CORE_APP_PREDICTION_MAX_ACCEL);
+    u32 tick;
+    ASSERT_TRUE(level_users_fixture(&fixture, &users));
+    for (tick = 0u; tick < 30u; ++tick) {
+        ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, &intent, 1u, &events),
+                  BREAK_RUNTIME_OK);
+        ASSERT_EQ(events.state_count, 1u);
+        ASSERT_EQ(events.join_count, tick == 0u ? 1u : 0u);
+    }
+    ASSERT_EQ(events.states[0].slot, 2u);
+    ASSERT_EQ(events.states[0].session, 7u);
+    ASSERT_EQ(events.states[0].flags,
+              CORE_APP_LEVEL_USER_LIVE | CORE_APP_LEVEL_USER_GROUNDED);
+    ASSERT_FLOAT_EQ(events.states[0].x, 0.9f * 3.0f, 1e-5);
+    ASSERT_FLOAT_EQ(events.states[0].y, 0.5f, 1e-3);
+    ASSERT_TRUE(events.states[0].z > 2.0f);
+    ASSERT_TRUE(users.slots[2].character.grounded);
+    sim_fixture_dispose(&fixture);
+}
+
+TEST(level_users_leave_clears_the_slot) {
+    SimFixture fixture;
+    CoreAppLevelUsers users;
+    CoreAppLevelUserEvents events;
+    CoreAppLevelUserIntent intents[2];
+    ASSERT_TRUE(level_users_fixture(&fixture, &users));
+    intents[0] = level_intent(1u, 21u, 0, 0);
+    intents[1] = level_intent(3u, 41u, 0, 0);
+    ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, intents, 2u, &events),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, &intents[1], 1u, &events),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(events.leave_count, 1u);
+    ASSERT_EQ(events.leaves[0].slot, 1u);
+    ASSERT_EQ(events.leaves[0].session, 21u);
+    ASSERT_EQ(events.leaves[0].flags & CORE_APP_LEVEL_USER_LIVE, 0u);
+    ASSERT_EQ(events.join_count, 0u);
+    ASSERT_EQ(events.state_count, 1u);
+    ASSERT_EQ(events.states[0].slot, 3u);
+    ASSERT_FALSE(users.slots[1].live);
+    ASSERT_EQ(users.slots[1].session, 0u);
+    intents[0].flags = 0u;
+    ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, intents, 1u, &events),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(events.leave_count, 1u);
+    ASSERT_EQ(events.leaves[0].slot, 3u);
+    ASSERT_EQ(events.state_count, 0u);
+    ASSERT_EQ(events.rejected, 0u);
+    sim_fixture_dispose(&fixture);
+}
+
+TEST(level_users_session_change_is_a_leave_then_a_join) {
+    SimFixture fixture;
+    CoreAppLevelUsers users;
+    CoreAppLevelUserEvents events;
+    CoreAppLevelUserIntent intent = level_intent(4u, 100u, 0, CORE_APP_PREDICTION_MAX_ACCEL);
+    u32 tick;
+    ASSERT_TRUE(level_users_fixture(&fixture, &users));
+    for (tick = 0u; tick < 10u; ++tick) {
+        ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, &intent, 1u, &events),
+                  BREAK_RUNTIME_OK);
+    }
+    ASSERT_TRUE(events.states[0].z > 0.5f);
+    intent.session = 101u;
+    intent.ay = 0;
+    ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, &intent, 1u, &events),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(events.leave_count, 1u);
+    ASSERT_EQ(events.leaves[0].slot, 4u);
+    ASSERT_EQ(events.leaves[0].session, 100u);
+    ASSERT_EQ(events.join_count, 1u);
+    ASSERT_EQ(events.joins[0].slot, 4u);
+    ASSERT_EQ(events.joins[0].session, 101u);
+    ASSERT_FLOAT_EQ(events.joins[0].x, 0.9f * 5.0f, 1e-5);
+    ASSERT_FLOAT_EQ(events.joins[0].z, 0.0f, 1e-6);
+    ASSERT_EQ(events.state_count, 1u);
+    ASSERT_EQ(events.states[0].session, 101u);
+    ASSERT_FLOAT_EQ(events.states[0].z, 0.0f, 1e-6);
+    sim_fixture_dispose(&fixture);
+}
+
+TEST(level_users_reject_invalid_intents) {
+    SimFixture fixture;
+    CoreAppLevelUsers users;
+    CoreAppLevelUserEvents events;
+    CoreAppLevelUserIntent intents[8];
+    ASSERT_TRUE(level_users_fixture(&fixture, &users));
+    intents[0] = level_intent(CORE_APP_LEVEL_USERS_MAX, 1u, 0, 0);
+    intents[1] = level_intent(2u, 3u, 0, 0);
+    intents[2] = level_intent(2u, 4u, 0, 0);
+    intents[3] = level_intent(1u, 5u, 0, 0);
+    intents[4] = level_intent(3u, 0u, 0, 0);
+    intents[5] = level_intent(4u, 6u, CORE_APP_PREDICTION_MAX_ACCEL + 1, 0);
+    intents[6] = level_intent(5u, 7u, 0, -CORE_APP_PREDICTION_MAX_ACCEL - 1);
+    intents[7] = level_intent(6u, 8u, -CORE_APP_PREDICTION_MAX_ACCEL,
+                              CORE_APP_PREDICTION_MAX_ACCEL);
+    ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, intents, 8u, &events),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(events.rejected, 6u);
+    ASSERT_EQ(events.join_count, 2u);
+    ASSERT_EQ(events.joins[0].slot, 2u);
+    ASSERT_EQ(events.joins[0].session, 3u);
+    ASSERT_EQ(events.joins[1].slot, 6u);
+    ASSERT_FALSE(users.slots[3].live);
+    ASSERT_FALSE(users.slots[4].live);
+    ASSERT_FALSE(users.slots[5].live);
+    ASSERT_EQ(core_app_level_users_apply(&users, NULL, intents, 1u, &events),
+              BREAK_RUNTIME_INVALID);
+    ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, NULL, 1u, &events),
+              BREAK_RUNTIME_INVALID);
+    ASSERT_EQ(core_app_level_users_reset(&users, vec3(NAN, 0.0f, 0.0f)),
+              BREAK_RUNTIME_INVALID);
+    sim_fixture_dispose(&fixture);
+}
+
+TEST(level_users_step_in_ascending_slot_order) {
+    SimFixture fixture;
+    CoreAppLevelUsers users;
+    CoreAppLevelUserEvents events;
+    CoreAppLevelUserIntent intents[3];
+    ASSERT_TRUE(level_users_fixture(&fixture, &users));
+    intents[0] = level_intent(0u, 1u, 0, 0);
+    intents[1] = level_intent(3u, 2u, 0, 0);
+    intents[2] = level_intent(7u, 3u, 0, 0);
+    ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, intents, 3u, &events),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(events.state_count, 3u);
+    ASSERT_EQ(events.states[0].slot, 0u);
+    ASSERT_EQ(events.states[1].slot, 3u);
+    ASSERT_EQ(events.states[2].slot, 7u);
+    ASSERT_EQ(events.states[2].session, 3u);
+    sim_fixture_dispose(&fixture);
+}
+
+static CoreAppScenarioStatus parse_level_log(const char *text, CoreAppLevelUserLog *out) {
+    return core_app_level_user_log_parse(text, strlen(text), out);
+}
+
+TEST(level_user_log_parses_header_and_entries) {
+    CoreAppLevelUserLog log;
+    memset(&log, 0, sizeof(log));
+    ASSERT_EQ(parse_level_log("core-app-level-users 1\n", &log), CORE_APP_SCENARIO_OK);
+    ASSERT_EQ(log.entry_count, 0u);
+    ASSERT_EQ(parse_level_log("core-app-level-users 1\n"
+                              "1 5 0 77 1 -8 8\n"
+                              "1 5 3 78 0 0 0\n"
+                              "1 6 0 77 1 2 -3\n"
+                              "2 9 0 79 1 0 1\n", &log),
+              CORE_APP_SCENARIO_OK);
+    ASSERT_EQ(log.entry_count, 4u);
+    ASSERT_EQ(log.entries[0].generation, 1u);
+    ASSERT_EQ(log.entries[0].tick, 5u);
+    ASSERT_EQ(log.entries[0].intent.slot, 0u);
+    ASSERT_EQ(log.entries[0].intent.session, 77u);
+    ASSERT_EQ(log.entries[0].intent.flags,
+              CORE_APP_LEVEL_USER_PRESENT | CORE_APP_LEVEL_USER_HAS_INPUT);
+    ASSERT_EQ(log.entries[0].intent.ax, -8);
+    ASSERT_EQ(log.entries[0].intent.ay, 8);
+    ASSERT_EQ(log.entries[1].intent.slot, 3u);
+    ASSERT_EQ(log.entries[1].intent.flags, CORE_APP_LEVEL_USER_PRESENT);
+    ASSERT_EQ(log.entries[2].tick, 6u);
+    ASSERT_EQ(log.entries[2].intent.ay, -3);
+    ASSERT_EQ(log.entries[3].generation, 2u);
+    ASSERT_EQ(log.entries[3].tick, 9u);
+    core_app_level_user_log_clear(&log);
+    ASSERT_EQ(log.entry_count, 0u);
+    ASSERT_TRUE(log.entries == NULL);
+}
+
+TEST(level_user_log_rejects_invalid_files_without_partial_entries) {
+    static const char *const rejected[] = {
+        "",
+        "core-app-level-users 2\n1 1 0 1 1 0 0\n",
+        "core-app-scenario 1\n",
+        "core-app-level-users 1\n1 1 0 1 1 9 0\n",
+        "core-app-level-users 1\n1 1 0 1 1 0 -9\n",
+        "core-app-level-users 1\n1 1 8 1 1 0 0\n",
+        "core-app-level-users 1\n1 1 2 1 1 0 0\n1 1 2 2 1 0 0\n",
+        "core-app-level-users 1\n1 1 3 1 1 0 0\n1 1 2 2 1 0 0\n",
+        "core-app-level-users 1\n1 5 0 1 1 0 0\n1 4 0 1 1 0 0\n",
+        "core-app-level-users 1\n2 5 0 1 1 0 0\n1 6 0 1 1 0 0\n",
+        "core-app-level-users 1\n2 5 1 1 1 0 0\n1 5 2 1 1 0 0\n",
+        "core-app-level-users 1\n1 1 0 0 1 0 0\n",
+        "core-app-level-users 1\n0 1 0 1 1 0 0\n",
+        "core-app-level-users 1\n1 0 0 1 1 0 0\n",
+        "core-app-level-users 1\n1 1 0 1 2 0 0\n",
+        "core-app-level-users 1\n1 1 0 1 1 0\n",
+        "core-app-level-users 1\n1 1 0 1 1 0 0 0\n",
+        "core-app-level-users 1\n1  1 0 1 1 0 0\n",
+        "core-app-level-users 1\n1 1 0 1 1 0 x\n"
+    };
+    CoreAppLevelUserLog log;
+    u32 i;
+    memset(&log, 0, sizeof(log));
+    for (i = 0u; i < sizeof(rejected) / sizeof(rejected[0]); ++i) {
+        CoreAppScenarioStatus status = parse_level_log(rejected[i], &log);
+        if (status != CORE_APP_SCENARIO_INVALID) {
+            printf("  level user log accepted case %u\n", i);
+            ASSERT_TRUE(false);
+        }
+        ASSERT_EQ(log.entry_count, 0u);
+        ASSERT_TRUE(log.entries == NULL);
+    }
+}
+
+TEST(level_user_log_caps_size_and_entries) {
+    CoreAppLevelUserLog log;
+    char *text = (char *)malloc(CORE_APP_LEVEL_USER_LOG_MAX_BYTES + 64u);
+    usize used;
+    u32 i;
+    memset(&log, 0, sizeof(log));
+    ASSERT_NOT_NULL(text);
+    used = (usize)snprintf(text, 64u, "core-app-level-users 1\n");
+    for (i = 0u; i < CORE_APP_LEVEL_USER_LOG_MAX_ENTRIES; ++i) {
+        used += (usize)snprintf(text + used, 64u, "1 %u %u 1 0 0 0\n",
+                                i / CORE_APP_LEVEL_USERS_MAX + 1u,
+                                i % CORE_APP_LEVEL_USERS_MAX);
+        ASSERT_TRUE(used <= CORE_APP_LEVEL_USER_LOG_MAX_BYTES);
+    }
+    ASSERT_EQ(core_app_level_user_log_parse(text, used, &log), CORE_APP_SCENARIO_OK);
+    ASSERT_EQ(log.entry_count, CORE_APP_LEVEL_USER_LOG_MAX_ENTRIES);
+    ASSERT_EQ(log.entries[CORE_APP_LEVEL_USER_LOG_MAX_ENTRIES - 1u].tick,
+              CORE_APP_LEVEL_USER_LOG_MAX_ENTRIES / CORE_APP_LEVEL_USERS_MAX);
+    core_app_level_user_log_clear(&log);
+    used += (usize)snprintf(text + used, 64u, "1 %u 0 1 0 0 0\n",
+                            CORE_APP_LEVEL_USER_LOG_MAX_ENTRIES / CORE_APP_LEVEL_USERS_MAX + 1u);
+    ASSERT_TRUE(used <= CORE_APP_LEVEL_USER_LOG_MAX_BYTES);
+    ASSERT_EQ(core_app_level_user_log_parse(text, used, &log), CORE_APP_SCENARIO_INVALID);
+    ASSERT_EQ(log.entry_count, 0u);
+    memset(text, ' ', CORE_APP_LEVEL_USER_LOG_MAX_BYTES + 1u);
+    memcpy(text, "core-app-level-users 1\n", 23u);
+    ASSERT_EQ(core_app_level_user_log_parse(text, CORE_APP_LEVEL_USER_LOG_MAX_BYTES + 1u,
+                                            &log),
+              CORE_APP_SCENARIO_INVALID);
+    ASSERT_EQ(log.entry_count, 0u);
+    free(text);
+}
+
+TEST(level_user_log_loads_a_file) {
+    char path[512];
+    CoreAppLevelUserLog log;
+    FILE *file;
+    memset(&log, 0, sizeof(log));
+    test_tmp(path, sizeof(path), "core_app_level_user_log");
+    file = fopen(path, "wb");
+    ASSERT_NOT_NULL(file);
+    fputs("core-app-level-users 1\n3 12 1 9 1 4 -4\n", file);
+    fclose(file);
+    ASSERT_EQ(core_app_level_user_log_load(path, &log), CORE_APP_SCENARIO_OK);
+    ASSERT_EQ(log.entry_count, 1u);
+    ASSERT_EQ(log.entries[0].generation, 3u);
+    ASSERT_EQ(log.entries[0].intent.ax, 4);
+    core_app_level_user_log_clear(&log);
+    remove(path);
+    ASSERT_EQ(core_app_level_user_log_load(path, &log), CORE_APP_SCENARIO_IO);
+    ASSERT_EQ(log.entry_count, 0u);
+}
+
 static CoreAppResourceTable *resource_table_new(void) {
     CoreAppResourceTable *table = (CoreAppResourceTable *)calloc(1u, sizeof(*table));
     if (table) core_app_resource_table_init(table);
@@ -2136,6 +2445,16 @@ TEST_MAIN_BEGIN()
     RUN_TEST(simulation_repeated_runs_are_bitwise_identical);
     RUN_TEST(simulation_ignores_wall_clock_pacing);
     RUN_TEST(accumulator_caps_substeps_and_records_dropped_time);
+    RUN_TEST(level_users_join_at_the_slot_spawn_offset);
+    RUN_TEST(level_users_forward_input_moves_on_the_floor);
+    RUN_TEST(level_users_leave_clears_the_slot);
+    RUN_TEST(level_users_session_change_is_a_leave_then_a_join);
+    RUN_TEST(level_users_reject_invalid_intents);
+    RUN_TEST(level_users_step_in_ascending_slot_order);
+    RUN_TEST(level_user_log_parses_header_and_entries);
+    RUN_TEST(level_user_log_rejects_invalid_files_without_partial_entries);
+    RUN_TEST(level_user_log_caps_size_and_entries);
+    RUN_TEST(level_user_log_loads_a_file);
     RUN_TEST(resource_late_completion_after_reload_is_stale);
     RUN_TEST(resource_failed_staging_keeps_live_bytes);
     RUN_TEST(resource_table_overload_does_not_touch_live_slots);

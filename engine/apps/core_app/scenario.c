@@ -332,3 +332,156 @@ CoreAppScenarioStatus core_app_scenario_load(const char *path,
     free(bytes);
     return status;
 }
+
+void core_app_level_user_log_clear(CoreAppLevelUserLog *log) {
+    if (!log) return;
+    free(log->entries);
+    memset(log, 0, sizeof(*log));
+}
+
+static bool level_user_log_append(CoreAppLevelUserLog *log, u32 *capacity,
+                                  const CoreAppLevelUserLogEntry *entry) {
+    if (log->entry_count == *capacity) {
+        u32 next = *capacity == 0u ? 16u : *capacity * 2u;
+        CoreAppLevelUserLogEntry *entries;
+        if (next > CORE_APP_LEVEL_USER_LOG_MAX_ENTRIES) next = CORE_APP_LEVEL_USER_LOG_MAX_ENTRIES;
+        if (log->entry_count == next) return false;
+        entries = (CoreAppLevelUserLogEntry *)realloc(log->entries, next * sizeof(*entries));
+        if (!entries) return false;
+        log->entries = entries;
+        *capacity = next;
+    }
+    log->entries[log->entry_count++] = *entry;
+    return true;
+}
+
+static bool level_user_accel(const char *token, i32 *out) {
+    i64 value = 0;
+    if (!decimal_i64(token, &value) || value < -CORE_APP_PREDICTION_MAX_ACCEL ||
+        value > CORE_APP_PREDICTION_MAX_ACCEL) {
+        return false;
+    }
+    *out = (i32)value;
+    return true;
+}
+
+CoreAppScenarioStatus core_app_level_user_log_parse(const char *text, usize size,
+                                                    CoreAppLevelUserLog *out) {
+    CoreAppLevelUserLog parsed;
+    u32 capacity = 0u;
+    const char *cursor;
+    const char *end;
+    bool saw_header = false;
+    u64 last_generation = 0u;
+    u32 last_tick = 0u;
+    u32 last_slot = 0u;
+    if (!out) return CORE_APP_SCENARIO_INVALID;
+    core_app_level_user_log_clear(out);
+    if (!text || size > CORE_APP_LEVEL_USER_LOG_MAX_BYTES ||
+        memchr(text, '\0', size) != NULL) {
+        return CORE_APP_SCENARIO_INVALID;
+    }
+    memset(&parsed, 0, sizeof(parsed));
+    cursor = text;
+    end = text + size;
+    while (cursor < end) {
+        const char *line = cursor;
+        const char *newline = memchr(cursor, '\n', (usize)(end - cursor));
+        usize length;
+        char buffer[CORE_APP_SCENARIO_MAX_LINE + 1u];
+        char *tokens[7];
+        char *token;
+        u32 token_count = 0u;
+        u64 generation = 0u;
+        u64 tick = 0u;
+        u64 slot = 0u;
+        u64 has_input = 0u;
+        CoreAppLevelUserLogEntry entry;
+        if (newline) {
+            length = (usize)(newline - cursor);
+            cursor = newline + 1;
+        } else {
+            length = (usize)(end - cursor);
+            cursor = end;
+        }
+        if (length > 0u && line[length - 1u] == '\r') length--;
+        if (length == 0u || length > CORE_APP_SCENARIO_MAX_LINE) goto invalid;
+        memcpy(buffer, line, length);
+        buffer[length] = '\0';
+        if (!saw_header) {
+            if (strcmp(buffer, "core-app-level-users 1") != 0) goto invalid;
+            saw_header = true;
+            continue;
+        }
+        token = buffer;
+        for (;;) {
+            char *space = strchr(token, ' ');
+            if (token_count == 7u) goto invalid;
+            tokens[token_count++] = token;
+            if (!space) break;
+            *space = '\0';
+            token = space + 1;
+        }
+        memset(&entry, 0, sizeof(entry));
+        if (token_count != 7u || !decimal_u64(tokens[0], UINT64_MAX, &generation) ||
+            generation == 0u || !decimal_u64(tokens[1], UINT32_MAX, &tick) || tick == 0u ||
+            !decimal_u64(tokens[2], CORE_APP_LEVEL_USERS_MAX - 1u, &slot) ||
+            !decimal_u64(tokens[3], UINT64_MAX, &entry.intent.session) ||
+            entry.intent.session == 0u || !decimal_u64(tokens[4], 1u, &has_input) ||
+            !level_user_accel(tokens[5], &entry.intent.ax) ||
+            !level_user_accel(tokens[6], &entry.intent.ay)) {
+            goto invalid;
+        }
+        if (parsed.entry_count > 0u &&
+            (generation < last_generation ||
+             (generation == last_generation && (u32)tick < last_tick) ||
+             (generation == last_generation && (u32)tick == last_tick &&
+              (u32)slot <= last_slot))) {
+            goto invalid;
+        }
+        entry.generation = generation;
+        entry.tick = (u32)tick;
+        entry.intent.slot = (u32)slot;
+        entry.intent.flags = CORE_APP_LEVEL_USER_PRESENT |
+                             (has_input != 0u ? CORE_APP_LEVEL_USER_HAS_INPUT : 0u);
+        if (!level_user_log_append(&parsed, &capacity, &entry)) goto invalid;
+        last_generation = generation;
+        last_tick = entry.tick;
+        last_slot = entry.intent.slot;
+    }
+    if (!saw_header) goto invalid;
+    *out = parsed;
+    return CORE_APP_SCENARIO_OK;
+
+invalid:
+    core_app_level_user_log_clear(&parsed);
+    return CORE_APP_SCENARIO_INVALID;
+}
+
+CoreAppScenarioStatus core_app_level_user_log_load(const char *path,
+                                                   CoreAppLevelUserLog *out) {
+    FILE *file;
+    char *bytes;
+    usize size;
+    CoreAppScenarioStatus status;
+    if (!out) return CORE_APP_SCENARIO_INVALID;
+    core_app_level_user_log_clear(out);
+    if (!path) return CORE_APP_SCENARIO_INVALID;
+    file = fopen(path, "rb");
+    if (!file) return CORE_APP_SCENARIO_IO;
+    bytes = (char *)malloc(CORE_APP_LEVEL_USER_LOG_MAX_BYTES + 1u);
+    if (!bytes) {
+        fclose(file);
+        return CORE_APP_SCENARIO_IO;
+    }
+    size = fread(bytes, 1u, CORE_APP_LEVEL_USER_LOG_MAX_BYTES + 1u, file);
+    if (ferror(file)) {
+        free(bytes);
+        fclose(file);
+        return CORE_APP_SCENARIO_IO;
+    }
+    fclose(file);
+    status = core_app_level_user_log_parse(bytes, size, out);
+    free(bytes);
+    return status;
+}

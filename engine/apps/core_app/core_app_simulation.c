@@ -232,3 +232,94 @@ u32 core_app_accumulator_advance(CoreAppAccumulator *accumulator, u64 elapsed_ns
     }
     return (u32)steps;
 }
+
+BreakRuntimeError core_app_level_users_reset(CoreAppLevelUsers *users, Vec3 spawn) {
+    if (!users || !isfinite(spawn.e[0]) || !isfinite(spawn.e[1]) || !isfinite(spawn.e[2])) {
+        return BREAK_RUNTIME_INVALID;
+    }
+    memset(users, 0, sizeof(*users));
+    users->spawn = spawn;
+    return BREAK_RUNTIME_OK;
+}
+
+static CoreAppLevelUserState level_user_state(const CoreAppLevelUserSlot *slot, u32 index,
+                                              u32 flags) {
+    CoreAppLevelUserState state;
+    memset(&state, 0, sizeof(state));
+    state.slot = index;
+    state.session = slot->session;
+    state.x = slot->character.position.e[0];
+    state.y = slot->character.position.e[1];
+    state.z = slot->character.position.e[2];
+    state.flags = flags;
+    return state;
+}
+
+static bool level_user_accel_valid(i32 value) {
+    return value >= -CORE_APP_PREDICTION_MAX_ACCEL && value <= CORE_APP_PREDICTION_MAX_ACCEL;
+}
+
+BreakRuntimeError core_app_level_users_apply(CoreAppLevelUsers *users, PhysicsWorld *physics,
+                                             const CoreAppLevelUserIntent *intents, u32 count,
+                                             CoreAppLevelUserEvents *events) {
+    const CoreAppLevelUserIntent *wanted[CORE_APP_LEVEL_USERS_MAX];
+    u32 i;
+    bool have_slot = false;
+    u32 last_slot = 0u;
+    if (!users || !physics || !events || (count > 0u && !intents)) {
+        return BREAK_RUNTIME_INVALID;
+    }
+    memset(events, 0, sizeof(*events));
+    memset(wanted, 0, sizeof(wanted));
+    for (i = 0u; i < count; ++i) {
+        const CoreAppLevelUserIntent *intent = &intents[i];
+        bool present = (intent->flags & CORE_APP_LEVEL_USER_PRESENT) != 0u;
+        if (intent->slot >= CORE_APP_LEVEL_USERS_MAX || (have_slot && intent->slot <= last_slot) ||
+            (present && intent->session == 0u) || !level_user_accel_valid(intent->ax) ||
+            !level_user_accel_valid(intent->ay)) {
+            events->rejected++;
+            continue;
+        }
+        have_slot = true;
+        last_slot = intent->slot;
+        if (present) wanted[intent->slot] = intent;
+    }
+    for (i = 0u; i < CORE_APP_LEVEL_USERS_MAX; ++i) {
+        CoreAppLevelUserSlot *slot = &users->slots[i];
+        if (!slot->live || (wanted[i] && wanted[i]->session == slot->session)) continue;
+        events->leaves[events->leave_count++] = level_user_state(slot, i, 0u);
+        memset(slot, 0, sizeof(*slot));
+    }
+    for (i = 0u; i < CORE_APP_LEVEL_USERS_MAX; ++i) {
+        CoreAppLevelUserSlot *slot = &users->slots[i];
+        Vec3 spawn;
+        if (slot->live || !wanted[i]) continue;
+        spawn = users->spawn;
+        spawn.e[0] += 0.9f * (f32)(i + 1u);
+        slot->session = wanted[i]->session;
+        slot->character = character_create(spawn, CORE_APP_USER_RADIUS, CORE_APP_USER_HEIGHT);
+        slot->live = true;
+        events->joins[events->join_count++] =
+            level_user_state(slot, i, CORE_APP_LEVEL_USER_LIVE);
+    }
+    for (i = 0u; i < CORE_APP_LEVEL_USERS_MAX; ++i) {
+        CoreAppLevelUserSlot *slot = &users->slots[i];
+        BreakKernelMoveInput move_input;
+        BreakKernelMoveOutput move_output;
+        u32 flags = CORE_APP_LEVEL_USER_LIVE;
+        if (!slot->live) continue;
+        memset(&move_input, 0, sizeof(move_input));
+        move_input.strafe = (f32)wanted[i]->ax / 8.0f;
+        move_input.forward = (f32)wanted[i]->ay / 8.0f;
+        move_input.camera_yaw = 0.0f;
+        move_input.jump = false;
+        if (break_kernel_move_wish(&move_input, &move_output) != BREAK_KERNEL_OK) {
+            return BREAK_RUNTIME_FAILED;
+        }
+        character_update(&slot->character, physics, CORE_APP_FIXED_DT, move_output.wish,
+                         move_output.jump);
+        if (slot->character.grounded) flags |= CORE_APP_LEVEL_USER_GROUNDED;
+        events->states[events->state_count++] = level_user_state(slot, i, flags);
+    }
+    return BREAK_RUNTIME_OK;
+}

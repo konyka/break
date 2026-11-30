@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core_app_input.h"
+#include "core_app_network.h"
 
 #include <ecs/ecs.h>
 #include <kernel/break_kernel.h>
@@ -68,3 +69,51 @@ BreakRuntimeError core_app_simulation_place_user(CoreAppSimulation *simulation,
 u64 core_app_simulation_tick_count(const CoreAppSimulation *simulation);
 
 u32 core_app_accumulator_advance(CoreAppAccumulator *accumulator, u64 elapsed_ns);
+
+/* Remote users in the level: a fixed table of CORE_APP_LEVEL_USERS_MAX
+ * slots, each a CharacterController with the local user's radius and
+ * height. Pure: it touches only the physics world it is handed, so the same
+ * intents in the same order give bitwise identical states. */
+typedef struct CoreAppLevelUserSlot {
+    u64 session;
+    CharacterController character;
+    bool live;
+} CoreAppLevelUserSlot;
+
+typedef struct CoreAppLevelUsers {
+    CoreAppLevelUserSlot slots[CORE_APP_LEVEL_USERS_MAX];
+    Vec3 spawn;
+} CoreAppLevelUsers;
+
+/* What one apply did, each list in ascending slot order. joins hold the
+ * spawn position with flags LIVE; leaves hold the last position and old
+ * session with flags 0; states hold every live slot after its step, in step
+ * order. rejected counts the intents that were dropped. */
+typedef struct CoreAppLevelUserEvents {
+    CoreAppLevelUserState joins[CORE_APP_LEVEL_USERS_MAX];
+    u32 join_count;
+    CoreAppLevelUserState leaves[CORE_APP_LEVEL_USERS_MAX];
+    u32 leave_count;
+    CoreAppLevelUserState states[CORE_APP_LEVEL_USERS_MAX];
+    u32 state_count;
+    u32 rejected;
+} CoreAppLevelUserEvents;
+
+/* Clears every slot and sets the spawn point; a non-finite spawn is INVALID
+ * and leaves the table untouched. */
+BreakRuntimeError core_app_level_users_reset(CoreAppLevelUsers *users, Vec3 spawn);
+
+/* One level tick. An intent is dropped (counted in rejected, otherwise as if
+ * absent) when its slot is >= CORE_APP_LEVEL_USERS_MAX or not above the last
+ * kept slot, when it is present with session 0, or when |ax| or |ay| exceeds
+ * CORE_APP_PREDICTION_MAX_ACCEL. A live slot leaves when no present intent
+ * names it or its session changed; then every present slot that is not live
+ * joins at spawn + (0.9 * (slot + 1), 0, 0). Finally each live slot, in
+ * ascending order, steps once by CORE_APP_FIXED_DT through
+ * break_kernel_move_wish (strafe = ax / 8, forward = ay / 8, camera_yaw 0,
+ * no jump) and character_update; has_input does not change the step.
+ * intents may be NULL only when count is 0. NULL users, physics or events
+ * are INVALID and change nothing. */
+BreakRuntimeError core_app_level_users_apply(CoreAppLevelUsers *users, PhysicsWorld *physics,
+                                             const CoreAppLevelUserIntent *intents, u32 count,
+                                             CoreAppLevelUserEvents *events);

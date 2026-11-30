@@ -199,6 +199,27 @@ CoreAppSnapshotOutcome core_app_voice_mute_decode(const u8 *payload, size_t size
 #define CORE_APP_PREDICTION_MAX_ACCEL 8
 #define CORE_APP_PREDICTION_MAX_SPEED 1000
 
+/* Level users (--level-users): one physics character per prediction
+ * connection inside the level simulation, driven by that connection's
+ * inputs (core_app_level_users_apply in core_app_simulation.h). */
+#define CORE_APP_LEVEL_USERS_MAX 8u
+#define CORE_APP_LEVEL_USER_PRESENT 1u
+#define CORE_APP_LEVEL_USER_HAS_INPUT 2u
+#define CORE_APP_LEVEL_USER_LIVE 1u
+#define CORE_APP_LEVEL_USER_GROUNDED 2u
+typedef struct CoreAppLevelUserIntent {
+    u32 slot;      /* 0..MAX-1, strictly ascending within one call */
+    u32 flags;     /* bit0 present, bit1 has_input */
+    u64 session;   /* non-zero when present; a change is a leave then a join */
+    i32 ax, ay;    /* +-CORE_APP_PREDICTION_MAX_ACCEL */
+} CoreAppLevelUserIntent;
+typedef struct CoreAppLevelUserState {
+    u32 slot;
+    u64 session;
+    f32 x, y, z;
+    u32 flags;     /* bit0 live, bit1 grounded */
+} CoreAppLevelUserState;
+
 /* One tick, a BreakPredictionStepFn (`user` is unused). Each axis advances
  * on its own: the stored velocity is clamped to
  * +-CORE_APP_PREDICTION_MAX_SPEED, velocity += accel, clamped again, then
