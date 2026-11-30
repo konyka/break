@@ -292,6 +292,21 @@ if(NETWORK_ENABLED AND NETWORK_TRANSPORT)
         --world-replication --prediction --prediction-interest-radius 1)
     expect_runtime_failed(interest_radius_max_reaches_runtime ${interest_network}
         --world-replication --prediction --prediction-interest-radius=1000000)
+    expect_exit(level_users_replay_with_network 2 --network --level-users-replay users.log)
+    expect_last_error(level_users_replay_with_network
+        "--level-users-replay conflicts with --network")
+    expect_exit(level_users_record_without_network 2 --level-users-record users.log)
+    expect_last_error(level_users_record_without_network "network options require --network")
+    expect_exit(level_users_replay_empty 2 --level-users-replay=)
+    expect_last_error(level_users_replay_empty "--level-users-replay requires a nonempty path")
+    expect_exit(level_users_record_empty 2 --level-users-record=)
+    expect_last_error(level_users_record_empty "--level-users-record requires a nonempty path")
+    if(NOT help_out MATCHES "--level-users-replay PATH")
+        record_error("help does not list --level-users-replay PATH: ${help_out}")
+    endif()
+    if(NOT help_out MATCHES "--level-users-record PATH")
+        record_error("help does not list --level-users-record PATH: ${help_out}")
+    endif()
     expect_runtime_failed(world_replication_reaches_runtime
         --network --world-replication --bind 127.0.0.1:0 --tls-cert c.pem
         --tls-key k.pem --psk-env CORE_APP_CONTRACT_PSK --port-file port.txt)

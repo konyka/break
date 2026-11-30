@@ -95,6 +95,11 @@ typedef struct CoreLevel {
     BreakRuntimeIoRequest *request;
     PhysicsBodyHandle ground_body;
     CoreAppSimulation *simulation;
+    /* Remote users, reset at the user's feet when the level is staged; a
+     * new level starts empty, so its users join again with its generation.
+     * level_user_events holds what this tick's apply did. */
+    CoreAppLevelUsers level_users;
+    CoreAppLevelUserEvents level_user_events;
     Entity user;
     Entity chaser;
     u32 user_items;
@@ -289,6 +294,13 @@ struct CoreApp {
     u32 net_subscriber;
     u64 net_events_seen;
     u64 net_events_reactor_dropped;
+    /* Level users: driven by the network hook pair or by the replay log,
+     * never both. */
+    bool level_users_from_network;
+    bool level_users_replaying;
+    FILE *level_users_record;
+    CoreAppLevelUserLog level_users_replay;
+    u32 level_users_replay_next;
 };
 
 static void app_diagnostics_publish(CoreApp *app) {
@@ -1017,6 +1029,8 @@ static BreakRuntimeError stage_simulation(CoreLevel *candidate) {
     desc.spawn = feet;
     candidate->simulation = core_app_simulation_create(&desc);
     if (!candidate->simulation) return BREAK_RUNTIME_FAILED;
+    BreakRuntimeError reset = core_app_level_users_reset(&candidate->level_users, feet);
+    if (reset != BREAK_RUNTIME_OK) return reset;
     candidate->user = user;
     if (candidate->world->entity_count <= CORE_APP_CHASER_ENTITY_INDEX) {
         return BREAK_RUNTIME_FAILED;
@@ -2690,12 +2704,20 @@ static void app_network_close_events(CoreApp *app) {
     app->net_subscriber = 0u;
 }
 
-/* Publishes read-only copies of the two simulated units. The hook cannot
- * return a value the tick applies, so the network never feeds back. */
+/* Publishes read-only copies of the two simulated units and, with the level
+ * user pair, this tick's level user states. None of these hooks returns a
+ * value the tick applies. The network feeds back only through
+ * level_user_intents (app_tick_level_users), which is bounded, validated
+ * again here and recorded so an offline replay reproduces the run. */
 static void app_network_publish(CoreApp *app, u32 tick, Vec3 user_position) {
     const CoreAppNetworkHooks *hooks = app_network(app);
     if (!hooks || !app->level) return;
     const CoreLevel *level = app->level;
+    if (app->level_users_from_network) {
+        hooks->level_user_states(hooks->user, tick, level->generation,
+                                 level->level_user_events.states,
+                                 level->level_user_events.state_count);
+    }
     CoreAppSnapshotEntity entities[2];
     entities[0].index = level->user.index;
     entities[0].generation = level->user.generation;
@@ -2781,6 +2803,10 @@ static BreakRuntimeError app_register_subsystems(CoreApp *app) {
         bool has_query = network_hooks->world_adapter != NULL;
         if (has_register != has_query) return BREAK_RUNTIME_INVALID;
         world_adapter_paired = has_register && has_query;
+        bool has_intents = network_hooks->level_user_intents != NULL;
+        bool has_states = network_hooks->level_user_states != NULL;
+        if (has_intents != has_states) return BREAK_RUNTIME_INVALID;
+        app->level_users_from_network = has_intents && has_states;
     }
 #if defined(CORE_APP_NET_TRANSPORT) && CORE_APP_NET_TRANSPORT
     if (world_adapter_paired) config.max_subsystems = 6u;
@@ -2887,6 +2913,85 @@ static const char *app_input_status_name(InputExtResult result) {
     }
 }
 
+/* Gathers this tick's intents from the network hook or the replay log,
+ * applies them and records exactly the ones the table kept. */
+static BreakRuntimeError app_tick_level_users(CoreApp *app, u32 tick) {
+    CoreLevel *level = app->level;
+    CoreAppLevelUserIntent intents[CORE_APP_LEVEL_USERS_MAX];
+    u32 count = 0u;
+    if (app->level_users_from_network) {
+        const CoreAppNetworkHooks *hooks = app->config.network_hooks;
+        count = hooks->level_user_intents(hooks->user, tick, intents, CORE_APP_LEVEL_USERS_MAX);
+        if (count > CORE_APP_LEVEL_USERS_MAX) count = CORE_APP_LEVEL_USERS_MAX;
+    } else if (app->level_users_replaying) {
+        const CoreAppLevelUserLog *log = &app->level_users_replay;
+        while (app->level_users_replay_next < log->entry_count) {
+            const CoreAppLevelUserLogEntry *entry =
+                &log->entries[app->level_users_replay_next];
+            if (entry->generation > level->generation ||
+                (entry->generation == level->generation && entry->tick > tick)) {
+                break;
+            }
+            app->level_users_replay_next++;
+            if (entry->generation == level->generation && entry->tick == tick &&
+                count < CORE_APP_LEVEL_USERS_MAX) {
+                intents[count++] = entry->intent;
+            }
+        }
+    } else {
+        return BREAK_RUNTIME_OK;
+    }
+    CoreAppLevelUserEvents *events = &level->level_user_events;
+    BreakRuntimeError result = core_app_level_users_apply(&level->level_users, level->physics,
+                                                          intents, count, events);
+    if (result != BREAK_RUNTIME_OK) return result;
+    if (app->level_users_record) {
+        bool written = true;
+        for (u32 i = 0u; i < events->applied_count; ++i) {
+            const CoreAppLevelUserIntent *intent = &events->applied[i];
+            if (fprintf(app->level_users_record, "%" PRIu64 " %u %u %" PRIu64 " %u %d %d\n",
+                        level->generation, tick, intent->slot, intent->session,
+                        (intent->flags & CORE_APP_LEVEL_USER_HAS_INPUT) != 0u ? 1u : 0u,
+                        (int)intent->ax, (int)intent->ay) < 0) {
+                written = false;
+            }
+        }
+        if (!written || fflush(app->level_users_record) != 0) return BREAK_RUNTIME_FAILED;
+    }
+    for (u32 i = 0u; i < events->leave_count; ++i) {
+        result = app_trace(app,
+            "COREAPPTRACE version=1 event=level_user_leave tick=%u generation=%" PRIu64
+            " slot=%u\n", tick, level->generation, events->leaves[i].slot);
+        if (result != BREAK_RUNTIME_OK) return result;
+    }
+    for (u32 i = 0u; i < events->join_count; ++i) {
+        const CoreAppLevelUserState *join = &events->joins[i];
+            result = app_trace(app,
+            "COREAPPTRACE version=1 event=level_user_join tick=%u generation=%" PRIu64
+            " slot=%u x=%.9g y=%.9g z=%.9g\n", tick, level->generation, join->slot,
+            (double)join->x, (double)join->y, (double)join->z);
+        if (result != BREAK_RUNTIME_OK) return result;
+    }
+    return BREAK_RUNTIME_OK;
+}
+
+static BreakRuntimeError app_trace_level_users(CoreApp *app, u32 tick) {
+    const CoreLevel *level = app->level;
+    const CoreAppLevelUserEvents *events = &level->level_user_events;
+    if (!app->level_users_from_network && !app->level_users_replaying) return BREAK_RUNTIME_OK;
+    for (u32 i = 0u; i < events->state_count; ++i) {
+        const CoreAppLevelUserState *state = &events->states[i];
+        BreakRuntimeError result = app_trace(app,
+            "COREAPPTRACE version=1 event=level_user tick=%u generation=%" PRIu64
+            " slot=%u ax=%d ay=%d x=%.9g y=%.9g z=%.9g grounded=%u\n", tick,
+            level->generation, state->slot, (int)events->applied[i].ax,
+            (int)events->applied[i].ay, (double)state->x, (double)state->y, (double)state->z,
+            (state->flags & CORE_APP_LEVEL_USER_GROUNDED) != 0u ? 1u : 0u);
+        if (result != BREAK_RUNTIME_OK) return result;
+    }
+    return BREAK_RUNTIME_OK;
+}
+
 static BreakRuntimeError app_tick_level(CoreApp *app, u32 tick,
                                         const CoreAppInputFrame *frame) {
     CoreLevel *level = app->level;
@@ -2930,6 +3035,8 @@ static BreakRuntimeError app_tick_level(CoreApp *app, u32 tick,
         result = core_app_simulation_tick(level->simulation, frame);
         if (result != BREAK_RUNTIME_OK) return result;
     }
+    result = app_tick_level_users(app, tick);
+    if (result != BREAK_RUNTIME_OK) return result;
     result = app_tick_chaser(app, tick);
     if (result != BREAK_RUNTIME_OK) return result;
     physics_step(level->physics, CORE_APP_FIXED_DT);
@@ -2963,6 +3070,8 @@ static BreakRuntimeError app_tick_level(CoreApp *app, u32 tick,
         "COREAPPTRACE version=1 event=user tick=%u generation=%" PRIu64
         " x=%.9g y=%.9g z=%.9g\n", tick, level->generation,
         (double)position.e[0], (double)position.e[1], (double)position.e[2]);
+    if (result != BREAK_RUNTIME_OK) return result;
+    result = app_trace_level_users(app, tick);
     if (result != BREAK_RUNTIME_OK) return result;
     f32 speed = 0.0f;
     if (level->previous_user_position_valid) {
@@ -3166,7 +3275,12 @@ BreakRuntimeError core_app_run(const CoreAppConfig *config, int *out_exit_code) 
         !config->asset_root ||
         !config->scenario_path || !config->trace_path ||
         (config->screenshot_path && !gpu_lane) ||
-        (config->checkpoint_dir && config->checkpoint_dir[0] == '\0')) {
+        (config->checkpoint_dir && config->checkpoint_dir[0] == '\0') ||
+        (config->level_users_record_path &&
+         (!config->network || !config->network_hooks ||
+          !config->network_hooks->level_user_intents ||
+          !config->network_hooks->level_user_states)) ||
+        (config->level_users_replay_path && config->network)) {
         fprintf(stderr, "core_app: stage=config unsupported lifecycle configuration\n");
         return BREAK_RUNTIME_FAILED;
     }
@@ -3189,6 +3303,29 @@ BreakRuntimeError core_app_run(const CoreAppConfig *config, int *out_exit_code) 
     if (!app->input) {
         result = BREAK_RUNTIME_OOM;
         goto finished;
+    }
+    if (config->level_users_replay_path) {
+        stage = "level_users_replay";
+        if (core_app_level_user_log_load(config->level_users_replay_path,
+                                         &app->level_users_replay) != CORE_APP_SCENARIO_OK) {
+            (void)app_trace(app,
+                "COREAPPTRACE version=1 event=level_users result=rejected stage=replay\n");
+            result = BREAK_RUNTIME_FAILED;
+            goto finished;
+        }
+        app->level_users_replaying = true;
+    }
+    if (config->level_users_record_path) {
+        stage = "level_users_record";
+        app->level_users_record = fopen(config->level_users_record_path, "wb");
+        if (!app->level_users_record ||
+            fputs("core-app-level-users 1\n", app->level_users_record) < 0 ||
+            fflush(app->level_users_record) != 0) {
+            (void)app_trace(app,
+                "COREAPPTRACE version=1 event=level_users result=rejected stage=record\n");
+            result = BREAK_RUNTIME_FAILED;
+            goto finished;
+        }
     }
 
     stage = "io";
@@ -3497,6 +3634,13 @@ finished:
      * bus is then kept, like the facade itself. */
     if (!app->io_running) app_io_close_notices(app);
     if (app->trace) fclose(app->trace);
+    if (app->level_users_record && fclose(app->level_users_record) != 0 &&
+        result == BREAK_RUNTIME_OK) {
+        fprintf(stderr, "core_app: stage=level_users_record could not close the record\n");
+        *out_exit_code = 2;
+        result = BREAK_RUNTIME_FAILED;
+    }
+    core_app_level_user_log_clear(&app->level_users_replay);
     core_app_input_destroy(app->input);
     free(app->scenario.events);
     free(app);

@@ -282,7 +282,9 @@ BreakRuntimeError core_app_level_users_apply(CoreAppLevelUsers *users, PhysicsWo
         }
         have_slot = true;
         last_slot = intent->slot;
-        if (present) wanted[intent->slot] = intent;
+        if (!present) continue;
+        wanted[intent->slot] = intent;
+        events->applied[events->applied_count++] = *intent;
     }
     for (i = 0u; i < CORE_APP_LEVEL_USERS_MAX; ++i) {
         CoreAppLevelUserSlot *slot = &users->slots[i];

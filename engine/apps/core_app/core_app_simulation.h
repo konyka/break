@@ -85,11 +85,14 @@ typedef struct CoreAppLevelUsers {
     Vec3 spawn;
 } CoreAppLevelUsers;
 
-/* What one apply did, each list in ascending slot order. joins hold the
- * spawn position with flags LIVE; leaves hold the last position and old
- * session with flags 0; states hold every live slot after its step, in step
- * order. rejected counts the intents that were dropped. */
+/* What one apply did, each list in ascending slot order. applied holds the
+ * kept present intents as given, so states[i] steps by applied[i]; joins
+ * hold the spawn position with flags LIVE; leaves hold the last position and
+ * old session with flags 0; states hold every live slot after its step, in
+ * step order. rejected counts the intents that were dropped. */
 typedef struct CoreAppLevelUserEvents {
+    CoreAppLevelUserIntent applied[CORE_APP_LEVEL_USERS_MAX];
+    u32 applied_count;
     CoreAppLevelUserState joins[CORE_APP_LEVEL_USERS_MAX];
     u32 join_count;
     CoreAppLevelUserState leaves[CORE_APP_LEVEL_USERS_MAX];

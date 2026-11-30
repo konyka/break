@@ -43,7 +43,8 @@ typedef enum CoreAppVoiceMode {
  * CoreAppThread. tick
  * receives read-only POD copies plus the physics_state_hash of the live
  * world after the step, and returns nothing, so a network failure
- * can only change network diagnostics, never the simulation. The four stop
+ * can only change network diagnostics, never the simulation. The single
+ * exception is the optional level_user_intents hook below. The four stop
  * callbacks follow the runtime coordinator phases and must be idempotent
  * because rollback may call them after a partial start. */
 typedef struct CoreAppNetworkHooks {
@@ -78,6 +79,19 @@ typedef struct CoreAppNetworkHooks {
     BreakRuntimeError (*world_adapter_register)(void *user, struct BreakRuntimeBus *bus,
                                                 struct BreakRuntimeCoordinator *coordinator);
     struct BreakRuntimeWorldSession *(*world_adapter)(void *user);
+    /* Optional level users pair; a half pair is INVALID. level_user_intents
+     * runs once per level tick, right after the local user moves, and
+     * returns how many intents it wrote to out (at most capacity). This is
+     * the only path by which the network changes the simulation. It is
+     * bounded to CORE_APP_LEVEL_USERS_MAX intents per tick. The runtime
+     * validates them again (core_app_level_users_apply), applies only what
+     * passes and records exactly that to level_users_record_path, so the
+     * run replays offline line for line. level_user_states receives that
+     * tick's live slots, borrowed for the call only, before tick. */
+    u32 (*level_user_intents)(void *user, u32 tick, CoreAppLevelUserIntent *out,
+                              u32 capacity);
+    void (*level_user_states)(void *user, u32 tick, u64 generation,
+                              const CoreAppLevelUserState *states, u32 count);
 } CoreAppNetworkHooks;
 
 /* The network event notice kind (core_app_net_transport.h has the layout). */
@@ -140,6 +154,12 @@ struct CoreAppConfig {
     bool require_device;
     bool network;
     const CoreAppNetworkHooks *network_hooks;
+    /* Level user input log (core_app_level_user_log_parse has the format).
+     * The record path needs network with the level user hook pair; the
+     * replay path drives the level users from such a log and needs network
+     * off. Both NULL leave the run without level users. */
+    const char *level_users_record_path;
+    const char *level_users_replay_path;
     u32 max_frames;
     const CoreAppDiagnosticsHooks *diagnostics;
 };

@@ -41,6 +41,7 @@ static void print_help(void) {
          "  --trace PATH\n"
          "  --trace-json PATH\n"
          "  --trace-timestamps\n"
+         "  --level-users-replay PATH (offline only)\n"
          "  --screenshot PATH\n"
          "  --fixed-step\n"
          "  --frames N\n"
@@ -62,6 +63,7 @@ static void print_help(void) {
          "  --world-reliable\n"
          "  --prediction\n"
          "  --prediction-interest-radius N (1..1000000)\n"
+         "  --level-users-record PATH (requires the level user hooks)\n"
 #endif
          "  --help");
 }
@@ -290,6 +292,17 @@ static int core_app_main(int argc, char **argv) {
 #else
             return cli_error("--crash-context is unavailable in this build");
 #endif
+        } else if ((matched = take_value(argc, argv, &i, "--level-users-replay", &value)) != 0) {
+            if (matched < 0) return cli_error("--level-users-replay requires a nonempty path");
+            config.level_users_replay_path = value;
+        } else if ((matched = take_value(argc, argv, &i, "--level-users-record", &value)) != 0) {
+            if (matched < 0) return cli_error("--level-users-record requires a nonempty path");
+#if CORE_APP_NET_TRANSPORT
+            config.level_users_record_path = value;
+            net_option_seen = true;
+#else
+            return cli_error("--level-users-record is unavailable in this build");
+#endif
         } else if ((matched = take_value(argc, argv, &i, "--trace", &value)) != 0) {
             if (matched < 0) return cli_error("--trace requires a nonempty path");
             config.trace_path = value;
@@ -398,6 +411,8 @@ static int core_app_main(int argc, char **argv) {
         return cli_error("--voice-capture-device requires --voice=device");
     if (config.voice_capture_device_name && config.voice_null_capture)
         return cli_error("--voice-capture-device conflicts with --voice-null-capture");
+    if (config.level_users_replay_path && config.network)
+        return cli_error("--level-users-replay conflicts with --network");
     if (trace_json_path && !config.trace_path)
         return cli_error("--trace-json requires --trace");
     if (trace_timestamps && !config.trace_path)
