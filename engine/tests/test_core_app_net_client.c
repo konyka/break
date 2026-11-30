@@ -1847,7 +1847,7 @@ static void scenario_prediction(void) {
         check(ok, "prediction_authenticated_snapshot");
     }
     if (ok) {
-        /* hostile batches first: neither may advance the server's body */
+        /* hostile batches first: none may advance the server's body */
         static const u8 garbage[8] = {'B', 'R', 'P', 'I', 9u, 1u, 4u, 0u};
         u8 bad[BREAK_PREDICTION_WIRE_INPUT_SIZE(1u, CORE_APP_PREDICTION_INPUT_BYTES)];
         u8 bad_y[sizeof(bad)];

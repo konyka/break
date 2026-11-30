@@ -205,7 +205,8 @@ CoreAppSnapshotOutcome core_app_voice_mute_decode(const u8 *payload, size_t size
  * position += velocity with u32 wrap-around. If either acceleration is
  * outside +-CORE_APP_PREDICTION_MAX_ACCEL, or an argument is NULL, the whole
  * step returns false and writes nothing; this is where the server refuses an
- * input a peer cannot legitimately send. `out_state` may alias `state`. */
+ * input a peer cannot legitimately send. Every input is read before any
+ * write, so `out_state` may overlap `state` in any way. */
 bool core_app_prediction_step(void *user, const void *state, const void *input,
                               void *out_state);
 

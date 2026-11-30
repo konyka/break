@@ -5982,8 +5982,10 @@ TEST(world_prediction_interest_reliable_path_culls_by_the_2d_distance) {
         break_world_snapshot_release(server);
         if (interest_peer_has_slot(&peers[0], (u32)slots[3])) {
             const Entity entity = {3u + (u32)slots[3], 1u};
-            d_x = *(const i32 *)world_get_component(peers[0].world, entity, 7u);
-            d_y = *(const i32 *)world_get_component(peers[0].world, entity, 11u);
+            const i32 *x = (const i32 *)world_get_component(peers[0].world, entity, 7u);
+            const i32 *y = (const i32 *)world_get_component(peers[0].world, entity, 11u);
+            d_x = x ? *x : -1;
+            d_y = y ? *y : -1;
         }
     }
     for (u32 i = 0u; i < 4u; ++i) {
