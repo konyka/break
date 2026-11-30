@@ -15471,3 +15471,12 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **验证**：`test_core_app_net_transport` 119/119，target contract 与命名合同通过。
 
 本提交自身的远端工作流结果不在此预写。
+
+## core_app：按身份组裁剪与目录持久化（2026-11-30）
+
+- **按组裁剪**：`--prediction-interest-same-group` 按 `key_id` 前 4 字节划组，只与同组共享槽实体，与 `--prediction-anonymous` 互斥。`prediction_interest_same_group_hides_slots_without_identity` 与 RingClient 三设备 `..._shares_only_within_the_group` 验证；去掉组比较的变异判红。
+- **目录持久化**：`--identity-directory-file PATH` 启动时读回目录，每 60 tick 原子写入，保存内容为「当前身份（在用）否则最后记录身份」。`identity_directory_persists_across_a_restart` 验证文件内容与重启后两设备均回到原槽；测试初版未关闭第一次连接的客户端且未释放旧 transport，ASan 报泄漏，已修正清理后 120/120 无泄漏。
+- **验证**：`test_core_app_net_transport` 120/120（net、ASan、TSan），target contract 与命名合同通过。
+- **未交付**：多服务端实例共享目录（需目录服务或共享存储协议）、三维预测体。
+
+本提交自身的远端工作流结果不在此预写。

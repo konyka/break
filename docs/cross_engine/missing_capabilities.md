@@ -1294,3 +1294,7 @@ authority handoff 和默认全局公平调度仍未交付。正常断连顺序�
 ## 补充（2026-11-30）：按身份组的裁剪已交付
 
 「按身份或按组的裁剪范围」由 `--prediction-interest-same-group` 交付：按 `key_id` 前 4 字节划组，不同组的槽实体互不发布，与半径规则叠加。详见 `docs/design/core_app_integration.md` 同日补充。旧条目保留原文。
+
+## 补充（2026-11-30）：身份目录可持久化
+
+`--identity-directory-file PATH` 把身份目录原子写入磁盘并在启动时读回，跨服务端重启保持「同一设备同一槽」。多服务端实例共享同一目录仍未交付（需要目录服务或共享存储协议）。详见 `docs/design/core_app_integration.md` 同日补充。

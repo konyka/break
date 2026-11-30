@@ -2207,3 +2207,7 @@ core_app --network --bind HOST:PORT --tls-cert PATH --tls-key PATH
 ## 补充（2026-11-30）：按身份组裁剪（--prediction-interest-same-group）
 
 `--prediction-interest-same-group` 在现有半径规则之外再加一条身份规则：其他槽实体只有在其 `key_id` 的前 4 字节（部署约定的组号）与观察者一致时才发布；没有身份（未认证、`key_id` 全零）的其他槽不共享，自己的槽始终可见。与 `--prediction-anonymous` 互斥（匿名时没有 `key_id` 可比较）。进程内 `prediction_interest_same_group_hides_slots_without_identity` 验证无身份时不共享；RingClient 三设备 `prediction_interest_same_group_shares_only_within_the_group` 验证同组（`key_id` 前 4 字节相同）互相可见、不同组不可见。注意组号取 `key_id` 的前 4 字节（小端组装的低 32 位），不是后 4 字节。
+
+## 补充（2026-11-30）：身份目录的磁盘持久化
+
+`--identity-directory-file PATH` 让身份目录跨服务端重启保留：启动时读取该文件（缺失视为首次运行，格式错误拒绝启动），运行中每 60 tick 用 `platform_atomic_writer` 原子写入一次。文件按槽记录 `slot key_id_hex`，保存时取「槽当前身份（若在用）否则释放时记录的最后身份」，因此活跃连接与已断开连接都能恢复。重启后同一 `key_id` 的设备仍回到原槽。`identity_directory_persists_across_a_restart` 验证文件包含两台设备的 `key_id`，并在完整停止→启动后两台设备都回到原槽。

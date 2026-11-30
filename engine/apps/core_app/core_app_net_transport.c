@@ -344,6 +344,8 @@ struct CoreAppNetTransport {
      * that merely passes through a slot therefore does not erase the
      * previous device's claim to it. */
     u8 identity_directory[CORE_APP_NET_MAX_CONNECTIONS][8];
+    char identity_directory_file[512];
+    u32 identity_directory_ticks;
     u64 opened_us[CORE_APP_NET_MAX_CONNECTIONS];
     BreakVoiceReceiver *voice_receivers[CORE_APP_NET_MAX_CONNECTIONS];
     BreakMsgRate voice_rates[CORE_APP_NET_MAX_CONNECTIONS];
@@ -3069,6 +3071,76 @@ BreakRuntimeError core_app_net_transport_event_stats(CoreAppNetTransport *transp
 
 static BreakRuntimeError net_destroy(void *user);
 
+/* Loads the directory file written by net_identity_directory_save. A missing
+ * file just means the first run. Any malformed content fails the start. */
+static bool net_identity_directory_load(CoreAppNetTransport *t) {
+    FILE *file;
+    char line[128];
+    bool header = false;
+    if (t->identity_directory_file[0] == '\0') return true;
+    file = fopen(t->identity_directory_file, "rb");
+    if (!file) return true;
+    while (fgets(line, (int)sizeof(line), file)) {
+        if (!header) {
+            header = strncmp(line, "# core_app identity directory 1", 31u) == 0;
+            if (!header) break;
+            continue;
+        }
+        {
+            u32 slot = 0u;
+            char hex[17];
+            if (sscanf(line, "%u %16s", &slot, hex) != 2 ||
+                slot >= CORE_APP_NET_MAX_CONNECTIONS || strlen(hex) != 16u) {
+                break;
+            }
+            for (u32 i = 0u; i < 8u; ++i) {
+                u32 byte = 0u;
+                if (sscanf(hex + 2u * i, "%2x", &byte) != 1) {
+                    fclose(file);
+                    return false;
+                }
+                t->identity_directory[slot][i] = (u8)byte;
+            }
+        }
+    }
+    fclose(file);
+    return header;
+}
+
+/* Saves every non-empty directory entry, atomically: a restart must never
+ * read a half-written directory. */
+static void net_identity_directory_save(CoreAppNetTransport *t) {
+    char text[1024];
+    usize at = 0u;
+    PlatformAtomicWriter *writer;
+    if (t->identity_directory_file[0] == '\0') return;
+    at += (usize)snprintf(text + at, sizeof(text) - at, "# core_app identity directory 1\n");
+    for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
+        /* live identity while the slot is in use, otherwise the last
+         * authenticated identity recorded on release */
+        const u8 *identity = t->slot_key_ids[i];
+        bool nonzero = false;
+        for (u32 b = 0u; b < 8u; ++b) nonzero = nonzero || identity[b] != 0u;
+        if (!nonzero) {
+            identity = t->identity_directory[i];
+            for (u32 b = 0u; b < 8u; ++b) nonzero = nonzero || identity[b] != 0u;
+        }
+        if (!nonzero) continue;
+        at += (usize)snprintf(text + at, sizeof(text) - at, "%u ", i);
+        for (u32 b = 0u; b < 8u; ++b) {
+            at += (usize)snprintf(text + at, sizeof(text) - at, "%02x", identity[b]);
+        }
+        at += (usize)snprintf(text + at, sizeof(text) - at, "\n");
+    }
+    writer = platform_atomic_writer_open(t->identity_directory_file);
+    if (!writer) return;
+    if (!platform_atomic_writer_write(writer, text, at)) {
+        platform_atomic_writer_abort(writer);
+        return;
+    }
+    (void)platform_atomic_writer_commit_status(writer);
+}
+
 static BreakRuntimeError net_start(void *user, FILE *trace) {
     CoreAppNetTransport *t = (CoreAppNetTransport *)user;
     if (!t || t->started || t->reactor || t->keyring || t->enroll) return BREAK_RUNTIME_INVALID;
@@ -3079,6 +3151,9 @@ static BreakRuntimeError net_start(void *user, FILE *trace) {
     SnowStatus status = SNOW_OK;
     const char *stage = t->keyring_file[0] != '\0' ? "keyring" : "psk";
     t->trace = trace;
+    stage = "identity_directory";
+    if (!net_identity_directory_load(t)) goto fail;
+    stage = t->keyring_file[0] != '\0' ? "keyring" : "psk";
     if (t->keyring_file[0] != '\0') {
         t->keyring = break_keyring_create(CORE_APP_NET_KEYRING_CAPACITY);
         if (!t->keyring) goto fail;
@@ -3201,6 +3276,10 @@ static void net_tick(void *user, u32 tick, u64 level_generation,
     if (!t || !t->started) return;
     t->live_generation = level_generation;
     t->current_tick = tick;
+    if (t->identity_directory_file[0] != '\0' && ++t->identity_directory_ticks >= 60u) {
+        t->identity_directory_ticks = 0u;
+        net_identity_directory_save(t);
+    }
     /* Counted here, not from tick: a level reload restarts the tick. */
     if (t->keyring && ++t->keyring_ticks >= CORE_APP_NET_KEYRING_RELOAD_TICKS) {
         net_keyring_reload(t);
@@ -3556,6 +3635,9 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
                    config->enroll_codes_file)) ||
         (config->enroll_per_ip_per_minute != 0u && !config->enroll_codes_file) ||
         !net_copy(t->port_file, sizeof(t->port_file), config->port_file) ||
+        (config->identity_directory_file &&
+         !net_copy(t->identity_directory_file, sizeof(t->identity_directory_file),
+                   config->identity_directory_file)) ||
         config->poll_ms > CORE_APP_NET_MAX_POLL_MS ||
         (config->level_users && (!config->world_replication || !config->prediction)) ||
         (config->prediction_anonymous && (!config->world_replication || !config->prediction)) ||

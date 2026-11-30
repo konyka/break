@@ -67,6 +67,7 @@ static void print_help(void) {
          "  --level-user-interest-radius N (1..1000000)\n"
          "  --interest-cull-fixed-objects\n"
          "  --prediction-interest-same-group\n"
+         "  --identity-directory-file PATH\n"
          "  --prediction-interest-radius N (1..1000000)\n"
          "  --level-users-record PATH (requires the level user hooks)\n"
 #endif
@@ -379,6 +380,11 @@ static int core_app_main(int argc, char **argv) {
             net_option_seen = true;
         } else if (strcmp(argv[i], "--level-users") == 0) {
             net_config.level_users = true;
+            net_option_seen = true;
+        } else if ((matched = take_value(argc, argv, &i, "--identity-directory-file",
+                                         &value)) != 0) {
+            if (matched < 0) return cli_error("--identity-directory-file requires a nonempty path");
+            net_config.identity_directory_file = value;
             net_option_seen = true;
         } else if (strcmp(argv[i], "--prediction-interest-same-group") == 0) {
             net_config.prediction_interest_same_group = true;

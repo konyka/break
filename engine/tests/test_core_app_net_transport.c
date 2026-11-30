@@ -8167,6 +8167,88 @@ TEST(prediction_interest_same_group_shares_only_within_the_group) {
     ASSERT_TRUE(stopped);
 }
 
+
+TEST(identity_directory_persists_across_a_restart) {
+    RingFixture f;
+    RingClient a;
+    RingClient b;
+    RingClient a2;
+    RingClient b2;
+    CoreAppNetWorldTestView view;
+    const u64 id_a = ring_key_id_u64(k_ring_id_a);
+    const u64 id_b = ring_key_id_u64(k_ring_id_b);
+    char directory[256];
+    int slot_a1 = -1;
+    int slot_b1 = -1;
+    int slot_a2 = -1;
+    int slot_b2 = -1;
+    bool started;
+    bool stopped;
+    bool has_a = false;
+    bool has_b = false;
+    test_tmp(directory, sizeof(directory), "core_app_identity_directory_file");
+    (void)remove(directory);
+    ring_fixture_paths(&f, "core_app_identity_persist");
+    ring_client_init(&a);
+    ring_client_init(&b);
+    ring_client_init(&a2);
+    ring_client_init(&b2);
+    f.config.identity_directory_file = directory;
+    ASSERT_TRUE(ring_write(f.ring, true, true));
+    started = ring_world_prediction_start(&f);
+    ASSERT_TRUE(started);
+    ASSERT_EQ(ring_connect(&a, &f, k_ring_id_a, 0x10u), 1);
+    ASSERT_EQ(ring_connect(&b, &f, k_ring_id_b, 0x50u), 1);
+    ring_tick(&f);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(f.transport, &view) && view.created);
+    slot_a1 = ring_world_slot_with_identity(&view, id_a);
+    slot_b1 = ring_world_slot_with_identity(&view, id_b);
+    ASSERT_TRUE(slot_a1 >= 0 && slot_b1 >= 0 && slot_a1 != slot_b1);
+    for (u32 i = 0u; i < 60u; ++i) ring_tick(&f);
+    {
+        FILE *file = fopen(directory, "rb");
+        char line[128];
+        char want_a[64];
+        char want_b[64];
+        snprintf(want_a, sizeof(want_a), "%d ", slot_a1);
+        snprintf(want_b, sizeof(want_b), "%d ", slot_b1);
+        ASSERT_NOT_NULL(file);
+        while (fgets(line, (int)sizeof(line), file)) {
+            char hex[17];
+            u32 slot = 0u;
+            if (sscanf(line, "%u %16s", &slot, hex) != 2) continue;
+            if (strcmp(hex, "6465766963653061") == 0 && slot == (u32)slot_a1) has_a = true;
+            if (strcmp(hex, "6465766963653062") == 0 && slot == (u32)slot_b1) has_b = true;
+        }
+        fclose(file);
+    }
+    ASSERT_TRUE(has_a);
+    ASSERT_TRUE(has_b);
+    /* a full restart: the directory is read back from disk */
+    ring_client_close(&a);
+    ring_client_close(&b);
+    stopped = ring_world_prediction_stop(&f);
+    ASSERT_TRUE(stopped);
+    core_app_net_transport_free(f.transport);
+    f.transport = NULL;
+    started = ring_world_prediction_start(&f);
+    ASSERT_TRUE(started);
+    ASSERT_EQ(ring_connect(&a2, &f, k_ring_id_a, 0x10u), 1);
+    ASSERT_EQ(ring_connect(&b2, &f, k_ring_id_b, 0x50u), 1);
+    ring_tick(&f);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(f.transport, &view) && view.created);
+    slot_a2 = ring_world_slot_with_identity(&view, id_a);
+    slot_b2 = ring_world_slot_with_identity(&view, id_b);
+    ASSERT_EQ(slot_a2, slot_a1);
+    ASSERT_EQ(slot_b2, slot_b1);
+    ring_client_close(&a2);
+    ring_client_close(&b2);
+    stopped = ring_world_prediction_stop(&f);
+    ring_fixture_dispose(&f);
+    ASSERT_TRUE(stopped);
+    (void)remove(directory);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(destroy_reports_stop_timeout_and_keeps_the_reactor);
     RUN_TEST(voice_frame_counts_invalid_and_skipped_frames);
@@ -8287,4 +8369,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(prediction_interest_same_group_shares_only_within_the_group);
     RUN_TEST(identity_directory_returns_a_reconnecting_device_to_its_slot);
     RUN_TEST(identity_directory_survives_another_device_passing_through);
+    RUN_TEST(identity_directory_persists_across_a_restart);
 TEST_MAIN_END()

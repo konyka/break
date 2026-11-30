@@ -77,6 +77,11 @@ typedef struct CoreAppNetTransportConfig {
      * and 15). Combined with prediction_interest_radius both rules must pass.
      * Requires level_users. */
     u32 level_user_interest_radius;
+    /* Optional identity directory file (--identity-directory-file): the
+     * per-slot key_id directory is loaded at start and saved atomically
+     * every 60 ticks, so a device keeps its slot across a server restart.
+     * Without it the directory lives only in memory. */
+    const char *identity_directory_file;
     /* Group culling (--prediction-interest-same-group): another slot is
      * published only when the first four bytes of its key_id match the viewer's
      * (the deployment's group id), in addition to the other interest rules.
