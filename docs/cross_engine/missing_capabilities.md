@@ -1246,3 +1246,9 @@ authority handoff 和默认全局公平调度仍未交付。正常断连顺序�
 上文 2026-11-29 与 2026-11-30 补充中列为 core_app 未交付的「AOI 裁剪」，对预测槽已按一维半径交付。`core_app --world-replication --prediction --prediction-interest-radius N` 下，每个连接只收到 2 个固定物体、自己的槽和位置差不超过 N 的其他已占用槽。槽进入、离开、再进入都以 delta 发布，不触发 NEED_FULL。真实 TLS 场景 `test_core_app_network_world_prediction_interest` 用两个 keyring 设备验证。详细记录见 `docs/design/core_app_integration.md` 与 `docs/design/runtime_world_aoi_integration.md` 同日补充。旧条目保留原文。
 
 仍未交付：`--world-reliable` 路径的裁剪、多维空间索引与 `break_aoi` 网格接线、按身份的裁剪范围、关卡多用户 simulation、物理角色、跨进程身份目录、匿名模式。本提交自身的远端工作流结果不在此预写。
+
+终审记录的已知边界（2026-11-30，均未修改代码）：
+- 命令行拒绝半径与 `--world-reliable` 同用，但直接调用 `core_app_net_transport_create` 时这一组合会被接受并按未裁剪发布；只有命令行入口受保护。
+- 连接没有对应槽时的回退（只保留 2 个固定物体）没有单独测试。
+- 距离按 i32 线性差计算，而 `core_app_prediction_step` 让位置在 i32 两端回绕；回绕点两侧的两个物体互相看不见。
+- `delta_publishes` 等计数在快照构建失败后的那一 tick 只反映所发布的那份快照，不是回归，记录备查。
