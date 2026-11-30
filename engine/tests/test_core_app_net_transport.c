@@ -705,6 +705,7 @@ static bool world_fixture_start_with(AspectTransportFixture *fixture, const char
     const bool level_users = fixture->config.level_users;
     const bool prediction_anonymous = fixture->config.prediction_anonymous;
     const u32 level_user_interest_radius = fixture->config.level_user_interest_radius;
+    const bool interest_cull_fixed_objects = fixture->config.interest_cull_fixed_objects;
     memset(fixture, 0, sizeof(*fixture));
     fixture->config.world_use_legacy_publish = legacy;
     fixture->config.world_reliable_publish = reliable;
@@ -713,6 +714,7 @@ static bool world_fixture_start_with(AspectTransportFixture *fixture, const char
     fixture->config.level_users = level_users;
     fixture->config.prediction_anonymous = prediction_anonymous;
     fixture->config.level_user_interest_radius = level_user_interest_radius;
+    fixture->config.interest_cull_fixed_objects = interest_cull_fixed_objects;
     snprintf(fixture->cert, sizeof(fixture->cert), "%s/snow_test_cert.pem", fixtures);
     snprintf(fixture->key, sizeof(fixture->key), "%s/snow_test_key.pem", fixtures);
     test_tmp(fixture->port_file, sizeof(fixture->port_file), name);
@@ -7971,6 +7973,67 @@ TEST(identity_directory_survives_another_device_passing_through) {
     ASSERT_TRUE(stopped);
 }
 
+
+TEST(interest_cull_fixed_objects_drops_distant_diagnostic_objects) {
+    AspectTransportFixture fixture;
+    CoreAppNetWorldTestView view;
+    const BreakConnectionKey key_a = 0x9b01u;
+    CoreAppLevelUserIntent intents[CORE_APP_LEVEL_USERS_MAX];
+    CoreAppLevelUserState state;
+    int slot_a = -1;
+    bool ready;
+    memset(&fixture, 0, sizeof(fixture));
+    fixture.config.prediction = true;
+    fixture.config.level_users = true;
+    fixture.config.level_user_interest_radius = 5u;
+    fixture.config.interest_cull_fixed_objects = true;
+    ready = world_fixture_start_with(&fixture, "core_app_interest_fixed.port", true, false) &&
+            world_fixture_open(&fixture, key_a) && world_fixture_welcome(&fixture, key_a) &&
+            core_app_net_transport_prediction_open_for_test(fixture.transport, key_a);
+    ASSERT_TRUE(ready);
+    slot_a = core_app_net_transport_world_slot_for_test(fixture.transport, key_a);
+    ASSERT_TRUE(slot_a >= 0);
+    ASSERT_EQ(fixture.hooks.level_user_intents(fixture.hooks.user, 1u, intents,
+                                               CORE_APP_LEVEL_USERS_MAX), 1u);
+    memset(&state, 0, sizeof(state));
+    state.slot = (u32)slot_a;
+    state.session = intents[0].session;
+    state.x = 0.0f;
+    state.z = 0.0f;
+    state.flags = CORE_APP_LEVEL_USER_LIVE | CORE_APP_LEVEL_USER_GROUNDED;
+    fixture.hooks.level_user_states(fixture.hooks.user, 1u, 1u, &state, 1u);
+    core_app_net_transport_world_prediction_sync_for_test(fixture.transport);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view) && view.created);
+    {
+        BreakWorldSnapshot *snapshot =
+            break_world_snapshot_build(view.authoritative, view.schemas, fixture.tick + 1u);
+        BreakWorldSnapshot *view_a =
+            snapshot ? core_app_net_transport_world_prediction_view_for_test(fixture.transport,
+                                                                            key_a, snapshot)
+                     : NULL;
+        const Entity near_object = {1u, 1u};
+        const Entity far_object = {2u, 1u};
+        ASSERT_NOT_NULL(view_a);
+        /* (1.5, 3.25) is about 3.58 away, (-4, 6) about 7.21: radius 5 */
+        ASSERT_TRUE(break_world_snapshot_has_entity(view_a, near_object));
+        ASSERT_FALSE(break_world_snapshot_has_entity(view_a, far_object));
+        break_world_snapshot_release(view_a);
+        break_world_snapshot_release(snapshot);
+    }
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    aspect_fixture_dispose(&fixture);
+}
+
+TEST(interest_cull_fixed_objects_requires_a_physical_radius) {
+    CoreAppNetTransportConfig config;
+    memset(&config, 0, sizeof(config));
+    config.interest_cull_fixed_objects = true;
+    config.level_users = true;
+    config.prediction = true;
+    config.world_replication = true;
+    ASSERT_TRUE(core_app_net_transport_create(&config) == NULL);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(destroy_reports_stop_timeout_and_keeps_the_reactor);
     RUN_TEST(voice_frame_counts_invalid_and_skipped_frames);
@@ -8084,6 +8147,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(prediction_anonymous_requires_world_replication_and_prediction);
     RUN_TEST(level_user_interest_culls_by_physics_distance);
     RUN_TEST(level_user_interest_requires_level_users);
+    RUN_TEST(interest_cull_fixed_objects_drops_distant_diagnostic_objects);
+    RUN_TEST(interest_cull_fixed_objects_requires_a_physical_radius);
     RUN_TEST(identity_directory_returns_a_reconnecting_device_to_its_slot);
     RUN_TEST(identity_directory_survives_another_device_passing_through);
 TEST_MAIN_END()

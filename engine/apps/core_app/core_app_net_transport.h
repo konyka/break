@@ -77,6 +77,10 @@ typedef struct CoreAppNetTransportConfig {
      * and 15). Combined with prediction_interest_radius both rules must pass.
      * Requires level_users. */
     u32 level_user_interest_radius;
+    /* Also cull the fixed diagnostic objects by the physical radius
+     * (--interest-cull-fixed-objects): without it they are always published.
+     * Requires level_user_interest_radius. */
+    bool interest_cull_fixed_objects;
     /* Anonymous prediction slots (--prediction-anonymous): slot entities do
      * not carry component 10, so no connection can read any device's key_id
      * from the World. Authentication is unchanged; only publication changes.

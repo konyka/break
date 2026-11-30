@@ -237,6 +237,7 @@ typedef struct CoreAppNetPredictionInterest {
     f32 level_x;
     f32 level_z;
     bool level_live;
+    bool cull_fixed;
 } CoreAppNetPredictionInterest;
 
 typedef struct CoreAppNetWorldStats {
@@ -416,6 +417,7 @@ struct CoreAppNetTransport {
     bool level_users;
     bool prediction_anonymous;
     u32 level_user_interest_radius;
+    bool interest_cull_fixed_objects;
     u8 level_user_inputs[CORE_APP_NET_MAX_CONNECTIONS][CORE_APP_LEVEL_USERS_MAX]
                         [CORE_APP_PREDICTION_INPUT_BYTES];
     u32 level_user_head[CORE_APP_NET_MAX_CONNECTIONS];
@@ -1351,15 +1353,41 @@ static bool net_world_prediction_keep(void *user, const BreakWorldSnapshot *snap
     u32 other_slot = 0u;
     i32 other_position[2] = {0, 0};
     bool other_occupied = false;
-    if (!net_world_prediction_slot_of(entity, &other_slot)) return true;
-    if (!interest || !interest->has_slot) return false;
-    if (!interest->captured) {
+    if (interest && !interest->captured) {
         const Entity viewer = {CORE_APP_WORLD_OBJECT_COUNT + 1u + interest->slot, 1u};
         net_world_prediction_read(snapshot, viewer, interest->position, &interest->occupied);
         net_world_prediction_read_level(snapshot, viewer, &interest->level_x, &interest->level_z,
                                         &interest->level_live);
         interest->captured = true;
     }
+    if (!net_world_prediction_slot_of(entity, &other_slot)) {
+        /* the fixed diagnostic objects are always published unless
+         * --interest-cull-fixed-objects applies the same physical radius */
+        if (interest && interest->cull_fixed && interest->has_slot &&
+            entity.index <= CORE_APP_WORLD_OBJECT_COUNT) {
+            const void *bytes = NULL;
+            usize size = 0u;
+            f32 x = 0.0f;
+            f32 z = 0.0f;
+            f64 dx;
+            f64 dz;
+            if (break_world_snapshot_component_bytes(snapshot, entity, 3u, &bytes, &size) &&
+                size == sizeof(x)) {
+                memcpy(&x, bytes, sizeof(x));
+            }
+            if (break_world_snapshot_component_bytes(snapshot, entity, 5u, &bytes, &size) &&
+                size == sizeof(z)) {
+                memcpy(&z, bytes, sizeof(z));
+            }
+            if (!interest->level_live) return false;
+            dx = (f64)x - (f64)interest->level_x;
+            dz = (f64)z - (f64)interest->level_z;
+            return dx * dx + dz * dz <=
+                   (f64)interest->level_radius * (f64)interest->level_radius;
+        }
+        return true;
+    }
+    if (!interest || !interest->has_slot) return false;
     net_world_prediction_read(snapshot, entity, other_position, &other_occupied);
     /* a zero integer radius disables that rule, so a physical-only
      * configuration does not collapse to distance zero */
@@ -1394,6 +1422,7 @@ static void *net_world_prediction_keep_user(void *ctx, u64 connection_key) {
     memset(interest, 0, sizeof(*interest));
     interest->radius = t->prediction_interest_radius;
     interest->level_radius = t->level_user_interest_radius;
+    interest->cull_fixed = t->interest_cull_fixed_objects;
     interest->has_slot = slot >= 0;
     interest->slot = slot >= 0 ? (u32)slot : 0u;
     return interest;
@@ -3505,6 +3534,7 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
         (config->level_users && (!config->world_replication || !config->prediction)) ||
         (config->prediction_anonymous && (!config->world_replication || !config->prediction)) ||
         (config->level_user_interest_radius != 0u && !config->level_users) ||
+        (config->interest_cull_fixed_objects && config->level_user_interest_radius == 0u) ||
         config->prediction_interest_radius > CORE_APP_NET_PREDICTION_INTEREST_RADIUS_MAX ||
         (config->prediction_interest_radius != 0u &&
          (!config->world_replication || !config->prediction ||
@@ -3529,6 +3559,7 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
     t->level_users = config->level_users;
     t->prediction_anonymous = config->prediction_anonymous;
     t->level_user_interest_radius = config->level_user_interest_radius;
+    t->interest_cull_fixed_objects = config->interest_cull_fixed_objects;
     t->prediction_interest_radius = config->prediction_interest_radius;
     return t;
 }

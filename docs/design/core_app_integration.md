@@ -2199,3 +2199,7 @@ core_app --network --bind HOST:PORT --tls-cert PATH --tls-key PATH
 ### 身份目录修正（2026-11-30）：目录与当前身份分离
 
 初版用 `slot_key_ids` 兼任「当前连接身份」与「目录」，迁移时清零源槽会顺带擦除其他设备的历史。现改为独立数组 `identity_directory`：认证只写 `slot_key_ids`（组件 10 的当前身份），释放/关闭/打开失败回滚时由 `net_slot_record_identity` 把非零的当前身份记入目录后再清零；未认证槽的释放不更新目录。`net_reclaim_identity_slots` 比较当前身份与空闲槽目录，`net_slot_move` 不搬运目录，因此一个设备只是「路过」别人的旧槽（随后迁走）不会擦除原主的记录；而正常断开该槽时目录更新为最后身份，这是预期语义。用例 `identity_directory_survives_another_device_passing_through`：B 的旧槽先被 A 路过，再被一个未认证连接占用，B 暂居第三槽，未认证连接离开后 B 迁回原槽；若迁移时清空源槽目录，该用例判红。
+
+## 补充（2026-11-30）：固定诊断对象也可按物理半径裁剪
+
+`--interest-cull-fixed-objects`（需 `--level-user-interest-radius`）让 2 个固定诊断对象也按观察者的物理位置（组件 13、15）与同一半径裁剪：距离超过 M 的固定对象不再出现在该连接的视图中，未开启时它们仍始终发布。观察者位置在每次过滤时从快照锁存，因此不依赖 transport 实时状态。`interest_cull_fixed_objects_drops_distant_diagnostic_objects` 用半径 5 验证 (1.5, 3.25)（约 3.58）保留而 (-4, 6)（约 7.21）被裁掉。

@@ -334,6 +334,13 @@ if(NETWORK_ENABLED AND NETWORK_TRANSPORT)
     if(NOT help_out MATCHES "--level-user-interest-radius N")
         record_error("help does not list --level-user-interest-radius N: ${help_out}")
     endif()
+    expect_exit(interest_cull_fixed_without_radius 2 ${interest_network} --world-replication
+        --prediction --level-users --interest-cull-fixed-objects)
+    expect_last_error(interest_cull_fixed_without_radius
+        "--interest-cull-fixed-objects requires --level-user-interest-radius")
+    if(NOT help_out MATCHES "--interest-cull-fixed-objects")
+        record_error("help does not list --interest-cull-fixed-objects: ${help_out}")
+    endif()
     expect_exit(level_users_replay_with_network 2 --network --level-users-replay users.log)
     expect_last_error(level_users_replay_with_network
         "--level-users-replay conflicts with --network")

@@ -243,3 +243,7 @@ witness，用 `break_aoi_compute` 得到 scope，经 `break_net_entity_map` 绑�
 ## 补充（2026-11-30）：按物理位置的裁剪已交付
 
 上文列为未交付的「按物理位置（组件 13..15）的裁剪」现由 `--level-user-interest-radius` 交付：按组件 13（x）、15（z）的 f32 距离与 live 标志过滤槽实体，与整数半径为逻辑与。见 `docs/design/core_app_integration.md` 同日补充。仍未交付：按身份或按组的裁剪范围、固定诊断对象的裁剪、跨进程身份目录。
+
+## 补充（2026-11-30）：固定诊断对象的裁剪已交付（可选）
+
+`--interest-cull-fixed-objects` 让固定诊断对象与 level users 共用物理半径裁剪，默认不裁剪。见 `docs/design/core_app_integration.md` 同日补充。仍未交付：按身份或按组的裁剪范围、目录的磁盘持久化与跨实例共享。

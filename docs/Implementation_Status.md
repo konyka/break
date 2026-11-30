@@ -15455,3 +15455,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **验证**：`test_core_app_net_transport` 114/114（net、ASan、TSan），target contract 与命名合同通过。
 
 本提交自身的远端工作流结果不在此预写。
+
+## core_app：固定诊断对象按物理半径裁剪（2026-11-30）
+
+- **行为**：新增 `--interest-cull-fixed-objects`（需 `--level-user-interest-radius`）。固定诊断对象按观察者的物理位置（组件 13、15）与同一半径裁剪，默认仍始终发布。
+- **测试**：`interest_cull_fixed_objects_drops_distant_diagnostic_objects`（半径 5，近对象保留、远对象被裁）；`interest_cull_fixed_objects_requires_a_physical_radius`；CLI 前提与 help 合同。不裁剪固定对象的变异使前者判红。
+- **验证**：`test_core_app_net_transport` 116/116，target contract 与命名合同通过。
+
+本提交自身的远端工作流结果不在此预写。
