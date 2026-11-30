@@ -2,7 +2,7 @@
 
 状态：已实现（2026-11-30，`491ffa02`、`01737156` 与其后的 TLS 场景提交），实际测试见 §7。先设计后实现，实现采用 TDD。
 
-状态更新（2026-11-30）：§2 目标 1「不启用 `--world-reliable` 时允许」、非目标「不支持 `--world-reliable`」与 §4 测试中 CLI「同时启用 `--world-reliable` … 时报错」三处已被取代：可靠日志路径现在也按连接裁剪，半径可与 `--world-reliable` 同用，legacy 下仍拒绝。见 `docs/superpowers/specs/2026-11-30-reliable-log-filtering-design.md`（提交 `243f72f0`）。原文保留。
+状态更新（2026-11-30）：§2 目标 1「不启用 `--world-reliable` 时允许」、非目标「不支持 `--world-reliable`」与 §4 测试中 CLI「同时启用 `--world-reliable` … 时报错」三处已被取代：可靠日志路径现在也按连接裁剪，半径可与 `--world-reliable` 同用，legacy 下仍拒绝。见 `docs/superpowers/specs/2026-11-30-reliable-log-filtering-design.md`（提交 `61381f6e`）。原文保留。
 
 ## 1. 背景
 
