@@ -321,6 +321,19 @@ if(NETWORK_ENABLED AND NETWORK_TRANSPORT)
     if(NOT help_out MATCHES "--prediction-anonymous")
         record_error("help does not list --prediction-anonymous: ${help_out}")
     endif()
+    expect_exit(level_user_interest_without_network 2 --level-user-interest-radius 5)
+    expect_last_error(level_user_interest_without_network "network options require --network")
+    expect_exit(level_user_interest_without_level_users 2 ${interest_network}
+        --world-replication --prediction --level-user-interest-radius 5)
+    expect_last_error(level_user_interest_without_level_users
+        "--level-user-interest-radius requires --level-users")
+    expect_exit(level_user_interest_bad_radius 2 ${interest_network} --world-replication
+        --prediction --level-users --level-user-interest-radius 0)
+    expect_last_error(level_user_interest_bad_radius
+        "--level-user-interest-radius requires 1..1000000")
+    if(NOT help_out MATCHES "--level-user-interest-radius N")
+        record_error("help does not list --level-user-interest-radius N: ${help_out}")
+    endif()
     expect_exit(level_users_replay_with_network 2 --network --level-users-replay users.log)
     expect_last_error(level_users_replay_with_network
         "--level-users-replay conflicts with --network")

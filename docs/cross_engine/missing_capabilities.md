@@ -1282,3 +1282,7 @@ authority handoff 和默认全局公平调度仍未交付。正常断连顺序�
 ## 补充（2026-11-30）：匿名模式已交付
 
 「匿名模式（不向其他连接公开 `key_id` 的选项）」由 `--prediction-anonymous` 交付：预测槽实体不再携带组件 10，任何连接都读不到设备 `key_id`；认证与 `session_ids` 不变。实现与验证见 `docs/design/core_app_integration.md` 同日补充。按连接选择性公开 `key_id`（只对自己的槽可见）未交付，需要视图层的组件级重写。旧条目保留原文。
+
+## 补充（2026-11-30）：按物理位置的 AOI 裁剪已交付
+
+`--level-user-interest-radius M` 按 level users 的物理位置（组件 13、15，xz 平面）与 live 状态裁剪每个连接可见的槽实体，与 `--prediction-interest-radius` 可叠加（逻辑与）。详见 `docs/design/core_app_integration.md` 同日补充。另：大记录重放测试的 tick 数由 520 降为 514，仍为 8 槽 × 513 tick = 4104 条，刚好超过旧 4096 条上限，减轻 QEMU 套件时间压力。

@@ -64,6 +64,7 @@ static void print_help(void) {
          "  --prediction\n"
          "  --level-users\n"
          "  --prediction-anonymous\n"
+         "  --level-user-interest-radius N (1..1000000)\n"
          "  --prediction-interest-radius N (1..1000000)\n"
          "  --level-users-record PATH (requires the level user hooks)\n"
 #endif
@@ -380,6 +381,14 @@ static int core_app_main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--prediction-anonymous") == 0) {
             net_config.prediction_anonymous = true;
             net_option_seen = true;
+        } else if ((matched = take_value(argc, argv, &i, "--level-user-interest-radius",
+                                         &value)) != 0) {
+            u32 radius = 0u;
+            if (matched < 0 || !parse_frames(value, &radius) ||
+                radius > CORE_APP_NET_PREDICTION_INTEREST_RADIUS_MAX)
+                return cli_error("--level-user-interest-radius requires 1..1000000");
+            net_config.level_user_interest_radius = radius;
+            net_option_seen = true;
         } else if ((matched = take_value(argc, argv, &i, "--prediction-interest-radius",
                                          &value)) != 0) {
             u32 radius = 0u;
@@ -435,6 +444,8 @@ static int core_app_main(int argc, char **argv) {
         return cli_error("network options require --network");
     if (net_config.world_reliable_publish && !net_config.world_replication)
         return cli_error("--world-reliable requires --world-replication");
+    if (net_config.level_user_interest_radius != 0u && !net_config.level_users)
+        return cli_error("--level-user-interest-radius requires --level-users");
     if (net_config.prediction_anonymous &&
         (!net_config.world_replication || !net_config.prediction))
         return cli_error("--prediction-anonymous requires --world-replication and --prediction");

@@ -2187,3 +2187,7 @@ core_app --network --bind HOST:PORT --tls-cert PATH --tls-key PATH
 ## 补充（2026-11-30）：预测槽匿名模式（--prediction-anonymous）
 
 `core_app --world-replication --prediction --prediction-anonymous` 下，预测槽实体不注册、不携带组件 10（AUTH v2 的 `key_id`），因此任何连接都无法从 World 中读到任何设备的 `key_id`。认证、keyring、`session_ids` 的使用不变；组件 7..12 与 `--level-users` 的 13..16 行为不变，schema 哈希因缺少组件 10 而不同。选择「全局不公开」而不是「只对自己的槽可见」，是因为后者需要视图层的组件级重写，而客户端自己的 `key_id` 本来就由自己持有，无需从 World 读回。进程内 `prediction_anonymous_omits_the_key_id_component` 验证组件 10 不存在且运动组件正常；真实 TLS 场景 `test_core_app_network_world_prediction_anonymous` 复用 world_prediction 流程，断言组件 10 缺失、其余状态与本地推进一致。设计见 `docs/superpowers/specs/2026-11-30-prediction-anonymous-design.md`。
+
+## 补充（2026-11-30）：按物理位置裁剪（--level-user-interest-radius）
+
+`--level-user-interest-radius M`（1..1000000，需 `--level-users`）在 `--prediction-interest-radius` 之外再加一条物理规则：其他槽实体只有在其物理角色 live（组件 16 bit0）且与观察者自己的物理角色在 xz 平面上距离不超过 M 时才保留，自己的槽始终保留。两条规则是逻辑与，任一不满足即不可见；整数半径为 0 表示该规则不参与，因此只用物理半径也可以。谓词仍只读快照（组件 13、15、16），可靠日志路径与 publication 路径都生效，未设置时行为不变。进程内 `level_user_interest_culls_by_physics_distance` 用 A(0,0)、B(3,4)、C(10,0)、半径 5 验证 A 见 B 不见 C、C 不见 A/B、B 不 live 后从 A 的视图消失。设计见 `docs/superpowers/specs/2026-11-30-level-user-interest-design.md`。

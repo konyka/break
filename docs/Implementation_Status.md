@@ -15428,3 +15428,12 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **未交付**：按连接选择性公开 `key_id`（只对自己的槽可见），需要视图层组件级重写。
 
 本提交自身的远端工作流结果不在此预写。
+
+## core_app：按物理位置裁剪 level users（2026-11-30）
+
+- **行为**：新增 `--level-user-interest-radius M`（需 `--level-users`）。其他槽实体仅在物理角色 live（组件 16 bit0）且与观察者自己的物理角色 xz 距离不超过 M 时发布；与 `--prediction-interest-radius` 为逻辑与，整数半径为 0 表示该规则不参与。谓词只读快照组件 13、15、16，publication 与可靠日志路径均生效，未设置时行为不变。设计 `docs/superpowers/specs/2026-11-30-level-user-interest-design.md`。
+- **测试**：`level_user_interest_culls_by_physics_distance`（A(0,0)、B(3,4)、C(10,0)、半径 5，A 见 B 不见 C，B 不 live 后从 A 的视图消失，自己的槽始终可见）；`level_user_interest_requires_level_users`；CLI 前提、范围与 help 合同。`core_app_net_transport_world_prediction_view_for_test` 改为任一半径非 0 即提供过滤视图。
+- **变异**：去掉对方 live 检查、把欧氏距离换成曼哈顿距离，均使该用例判红，恢复后通过。
+- **验证**：`test_core_app_net_transport` 112/112（net 与 ASan），`test_core_app_runtime` 89/89，target contract 与命名合同通过。大记录重放测试 tick 数降为 514（4104 条），QEMU 时间压力减小。
+
+本提交自身的远端工作流结果不在此预写。

@@ -70,6 +70,13 @@ typedef struct CoreAppNetTransportConfig {
      * batches and receives prediction snapshots (core_app_network.h
      * "Prediction channel"). The body is not a level entity. */
     bool prediction;
+    /* Physical interest radius (--level-user-interest-radius): 0 (default)
+     * culls nothing by physics position. Otherwise another slot is published
+     * only while its level user is live (component 16 bit0) and within this
+     * distance of the viewer's own level user in the xz plane (components 13
+     * and 15). Combined with prediction_interest_radius both rules must pass.
+     * Requires level_users. */
+    u32 level_user_interest_radius;
     /* Anonymous prediction slots (--prediction-anonymous): slot entities do
      * not carry component 10, so no connection can read any device's key_id
      * from the World. Authentication is unchanged; only publication changes.

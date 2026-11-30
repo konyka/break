@@ -231,6 +231,12 @@ typedef struct CoreAppNetPredictionInterest {
     bool captured;
     i32 position[2];
     bool occupied;
+    /* physical rule: the viewer's level user position, latched from the same
+     * snapshot as the integer position above */
+    u32 level_radius;
+    f32 level_x;
+    f32 level_z;
+    bool level_live;
 } CoreAppNetPredictionInterest;
 
 typedef struct CoreAppNetWorldStats {
@@ -404,6 +410,7 @@ struct CoreAppNetTransport {
      * level_user_head), and the last state the runtime handed back. */
     bool level_users;
     bool prediction_anonymous;
+    u32 level_user_interest_radius;
     u8 level_user_inputs[CORE_APP_NET_MAX_CONNECTIONS][CORE_APP_LEVEL_USERS_MAX]
                         [CORE_APP_PREDICTION_INPUT_BYTES];
     u32 level_user_head[CORE_APP_NET_MAX_CONNECTIONS];
@@ -1308,6 +1315,31 @@ static void net_world_prediction_read(const BreakWorldSnapshot *snapshot, Entity
  * the pass, so the view never depends on live transport state. The adapter
  * resolves the context through publish_keep_user_for before every pass, so
  * each epoch latches the viewer afresh. */
+/* Components 13 (x), 15 (z) and 16 (flags) of `entity`: the level user
+ * position and whether it is live. Missing components read as not live. */
+static void net_world_prediction_read_level(const BreakWorldSnapshot *snapshot, Entity entity,
+                                            f32 *out_x, f32 *out_z, bool *out_live) {
+    const void *bytes = NULL;
+    usize size = 0u;
+    u32 flags = 0u;
+    *out_x = 0.0f;
+    *out_z = 0.0f;
+    *out_live = false;
+    if (break_world_snapshot_component_bytes(snapshot, entity, 13u, &bytes, &size) &&
+        size == sizeof(*out_x)) {
+        memcpy(out_x, bytes, sizeof(*out_x));
+    }
+    if (break_world_snapshot_component_bytes(snapshot, entity, 15u, &bytes, &size) &&
+        size == sizeof(*out_z)) {
+        memcpy(out_z, bytes, sizeof(*out_z));
+    }
+    if (break_world_snapshot_component_bytes(snapshot, entity, 16u, &bytes, &size) &&
+        size == sizeof(flags)) {
+        memcpy(&flags, bytes, sizeof(flags));
+    }
+    *out_live = (flags & 1u) != 0u;
+}
+
 static bool net_world_prediction_keep(void *user, const BreakWorldSnapshot *snapshot,
                                       Entity entity) {
     CoreAppNetPredictionInterest *interest = (CoreAppNetPredictionInterest *)user;
@@ -1319,12 +1351,32 @@ static bool net_world_prediction_keep(void *user, const BreakWorldSnapshot *snap
     if (!interest->captured) {
         const Entity viewer = {CORE_APP_WORLD_OBJECT_COUNT + 1u + interest->slot, 1u};
         net_world_prediction_read(snapshot, viewer, interest->position, &interest->occupied);
+        net_world_prediction_read_level(snapshot, viewer, &interest->level_x, &interest->level_z,
+                                        &interest->level_live);
         interest->captured = true;
     }
     net_world_prediction_read(snapshot, entity, other_position, &other_occupied);
-    return core_app_prediction_slot_in_interest(interest->slot, interest->position,
-                                                interest->occupied, other_slot, other_position,
-                                                other_occupied, interest->radius);
+    /* a zero integer radius disables that rule, so a physical-only
+     * configuration does not collapse to distance zero */
+    if (interest->radius != 0u &&
+        !core_app_prediction_slot_in_interest(interest->slot, interest->position,
+                                              interest->occupied, other_slot, other_position,
+                                              other_occupied, interest->radius)) {
+        return false;
+    }
+    if (interest->level_radius != 0u && other_slot != interest->slot) {
+        f32 other_x = 0.0f;
+        f32 other_z = 0.0f;
+        bool other_live = false;
+        f64 dx;
+        f64 dz;
+        net_world_prediction_read_level(snapshot, entity, &other_x, &other_z, &other_live);
+        if (!interest->level_live || !other_live) return false;
+        dx = (f64)other_x - (f64)interest->level_x;
+        dz = (f64)other_z - (f64)interest->level_z;
+        return dx * dx + dz * dz <= (f64)interest->level_radius * (f64)interest->level_radius;
+    }
+    return true;
 }
 
 /* publish_keep_user_for: the fixed per-slot context of `connection_key`, or
@@ -1336,6 +1388,7 @@ static void *net_world_prediction_keep_user(void *ctx, u64 connection_key) {
         slot >= 0 ? &t->prediction_interest[slot] : &t->prediction_interest_unslotted;
     memset(interest, 0, sizeof(*interest));
     interest->radius = t->prediction_interest_radius;
+    interest->level_radius = t->level_user_interest_radius;
     interest->has_slot = slot >= 0;
     interest->slot = slot >= 0 ? (u32)slot : 0u;
     return interest;
@@ -1378,7 +1431,8 @@ BreakRuntimeError core_app_net_transport_world_adapter_register(
         config.publication = transport->world_publication;
         config.publish_waits_for_ack = true;
     }
-    if (transport->prediction_interest_radius != 0u) {
+    if (transport->prediction_interest_radius != 0u ||
+        transport->level_user_interest_radius != 0u) {
         config.publish_keep = net_world_prediction_keep;
         config.publish_keep_user_for = net_world_prediction_keep_user;
         config.publish_keep_ctx = transport;
@@ -3351,6 +3405,7 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
         config->poll_ms > CORE_APP_NET_MAX_POLL_MS ||
         (config->level_users && (!config->world_replication || !config->prediction)) ||
         (config->prediction_anonymous && (!config->world_replication || !config->prediction)) ||
+        (config->level_user_interest_radius != 0u && !config->level_users) ||
         config->prediction_interest_radius > CORE_APP_NET_PREDICTION_INTEREST_RADIUS_MAX ||
         (config->prediction_interest_radius != 0u &&
          (!config->world_replication || !config->prediction ||
@@ -3374,6 +3429,7 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
     t->prediction = config->prediction;
     t->level_users = config->level_users;
     t->prediction_anonymous = config->prediction_anonymous;
+    t->level_user_interest_radius = config->level_user_interest_radius;
     t->prediction_interest_radius = config->prediction_interest_radius;
     return t;
 }
@@ -3682,7 +3738,11 @@ void core_app_net_transport_world_prediction_sync_for_test(CoreAppNetTransport *
 
 BreakWorldSnapshot *core_app_net_transport_world_prediction_view_for_test(
     CoreAppNetTransport *transport, u64 key, const BreakWorldSnapshot *snapshot) {
-    if (!transport || transport->prediction_interest_radius == 0u || !snapshot) return NULL;
+    if (!transport || !snapshot ||
+        (transport->prediction_interest_radius == 0u &&
+         transport->level_user_interest_radius == 0u)) {
+        return NULL;
+    }
     return break_world_snapshot_filter(snapshot, net_world_prediction_keep,
                                        net_world_prediction_keep_user(transport, key));
 }

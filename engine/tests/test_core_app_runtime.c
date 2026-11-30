@@ -2800,7 +2800,7 @@ TEST(level_users_replay_streams_beyond_the_whole_file_cap) {
         "seed 12648430\n"
         "fixed-dt-ns 16666667\n"
         "1 level\n"
-        "520 quit\n";
+        "514 quit\n";
     static char networked[4u * 1024u * 1024u];
     static char replayed[4u * 1024u * 1024u];
     char record_path[512];
@@ -2830,7 +2830,7 @@ TEST(level_users_replay_streams_beyond_the_whole_file_cap) {
     ASSERT_NOT_NULL(record);
     while (fgets(line, (int)sizeof(line), record)) record_lines++;
     fclose(record);
-    /* 8 slots x 519 ticks = 4152 applied entries plus the header: more than
+    /* 8 slots x 513 ticks = 4104 applied entries plus the header: more than
      * the whole-file parser's 4096-entry and 64 KiB caps. */
     ASSERT_TRUE(record_lines > 4097u);
     ASSERT_TRUE(strstr(networked, "event=level_user_join tick=1") != NULL);
