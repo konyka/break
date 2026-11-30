@@ -400,6 +400,16 @@ struct CoreAppNetTransport {
     BreakPredictionSession *prediction_session;
     bool prediction_open[CORE_APP_NET_MAX_CONNECTIONS];
     u8 prediction_bodies[CORE_APP_NET_MAX_CONNECTIONS][CORE_APP_PREDICTION_STATE_BYTES];
+    /* Level users: per-slot FIFO of accepted prediction inputs (oldest at
+     * level_user_head), and the last state the runtime handed back. */
+    bool level_users;
+    u8 level_user_inputs[CORE_APP_NET_MAX_CONNECTIONS][CORE_APP_LEVEL_USERS_MAX]
+                        [CORE_APP_PREDICTION_INPUT_BYTES];
+    u32 level_user_head[CORE_APP_NET_MAX_CONNECTIONS];
+    u32 level_user_count[CORE_APP_NET_MAX_CONNECTIONS];
+    CoreAppLevelUserState level_user_states[CORE_APP_NET_MAX_CONNECTIONS];
+    u64 level_user_accepted;
+    u64 level_user_queue_dropped;
     u64 prediction_sent_tick[CORE_APP_NET_MAX_CONNECTIONS];
     CoreAppNetPredictionStats prediction_stats;
     CoreAppNetStats stats;
@@ -1164,8 +1174,20 @@ static bool net_world_create_prediction_slots(CoreAppNetTransport *t) {
          BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
         {12u, 1u, sizeof(i32), _Alignof(i32),
          BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
+        {13u, 1u, sizeof(f32), _Alignof(f32),
+         BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
+        {14u, 1u, sizeof(f32), _Alignof(f32),
+         BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
+        {15u, 1u, sizeof(f32), _Alignof(f32),
+         BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
+        {16u, 1u, sizeof(u32), _Alignof(u32),
+         BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
     };
-    for (u32 i = 0u; i < sizeof(schemas) / sizeof(schemas[0]); ++i) {
+    /* 13..16 belong to --level-users only: without it the schema hash and
+     * the slot components stay exactly as they were. */
+    const usize base_schema_count = t->level_users ? sizeof(schemas) / sizeof(schemas[0])
+                                                  : sizeof(schemas) / sizeof(schemas[0]) - 4u;
+    for (u32 i = 0u; i < base_schema_count; ++i) {
         if (break_schema_register(t->world_schemas, &schemas[i]) != BREAK_SCHEMA_OK) return false;
         world_register_component(t->world_authoritative, schemas[i].component_id,
                                  (u32)schemas[i].size);
@@ -1175,7 +1197,7 @@ static bool net_world_create_prediction_slots(CoreAppNetTransport *t) {
         if (slot.index != CORE_APP_WORLD_OBJECT_COUNT + 1u + i || slot.generation != 1u) {
             return false;
         }
-        for (u32 component = 0u; component < sizeof(schemas) / sizeof(schemas[0]); ++component) {
+        for (u32 component = 0u; component < base_schema_count; ++component) {
             if (!world_add_component(t->world_authoritative, slot,
                                      schemas[component].component_id)) {
                 return false;
@@ -1641,6 +1663,9 @@ static void net_release_slot(CoreAppNetTransport *t, u32 slot, bool close_connec
     t->welcomed[slot] = false;
     t->closing[slot] = false;
     t->session_ids[slot] = 0u;
+    t->level_user_head[slot] = 0u;
+    t->level_user_count[slot] = 0u;
+    memset(&t->level_user_states[slot], 0, sizeof(t->level_user_states[slot]));
     memset(t->slot_key_ids[slot], 0, sizeof(t->slot_key_ids[slot]));
     t->voice_mute_count[slot] = 0u;
     t->correction_pending[slot] = false;
@@ -1718,6 +1743,8 @@ static u64 net_world_prediction_identity(const u8 key_id[8]) {
     return identity;
 }
 
+static bool net_world_write_level_user(CoreAppNetTransport *t, u32 slot, Entity handle);
+
 /* A slot is reported only while its prediction connection is open and
  * authenticated; any other slot is written 0 in components 7..12. Prediction
  * opens with the TLS connection, before AUTH, and inputs are accepted only
@@ -1746,7 +1773,27 @@ static bool net_world_write_prediction_slot(CoreAppNetTransport *t, u32 slot) {
            net_world_set_component_bytes(t->world_authoritative, handle, 10u, &identity,
                                          sizeof(identity)) &&
            net_world_set_component(t->world_authoritative, handle, 11u, &position_y) &&
-           net_world_set_component(t->world_authoritative, handle, 12u, &velocity_y);
+           net_world_set_component(t->world_authoritative, handle, 12u, &velocity_y) &&
+           net_world_write_level_user(t, slot, handle);
+}
+
+/* Level user state (components 13..16) of one slot: the last state the
+ * runtime reported, but only while the slot is open, authenticated and the
+ * state still belongs to the slot's current session. Anything else is zero,
+ * so a reconnect never shows the previous session's character. */
+static bool net_world_write_level_user(CoreAppNetTransport *t, u32 slot, Entity handle) {
+    CoreAppLevelUserState state;
+    if (!t->level_users) return true;
+    state = t->level_user_states[slot];
+    if (!t->prediction_open[slot] || !t->authenticated[slot] ||
+        state.session != t->session_ids[slot] || state.session == 0u ||
+        (state.flags & CORE_APP_LEVEL_USER_LIVE) == 0u) {
+        memset(&state, 0, sizeof(state));
+    }
+    return net_world_set_component(t->world_authoritative, handle, 13u, &state.x) &&
+           net_world_set_component(t->world_authoritative, handle, 14u, &state.y) &&
+           net_world_set_component(t->world_authoritative, handle, 15u, &state.z) &&
+           net_world_set_component(t->world_authoritative, handle, 16u, &state.flags);
 }
 
 /* Runs after the pump has applied this tick's prediction inputs and before
@@ -2231,8 +2278,23 @@ static bool net_prediction_apply(void *user, BreakConnectionKey connection, u64 
     /* the session only applies inputs for connections net_prediction_open
      * opened, so a known key always has prediction_open set */
     if (slot < 0) return false;
-    return core_app_prediction_step(NULL, t->prediction_bodies[slot], input,
-                                    t->prediction_bodies[slot]);
+    if (!core_app_prediction_step(NULL, t->prediction_bodies[slot], input,
+                                  t->prediction_bodies[slot])) {
+        return false;
+    }
+    if (t->level_users) {
+        u32 *count = &t->level_user_count[slot];
+        if (*count == CORE_APP_LEVEL_USERS_MAX) {
+            t->level_user_queue_dropped++;
+        } else {
+            memcpy(t->level_user_inputs[slot][(t->level_user_head[slot] + *count) %
+                                             CORE_APP_LEVEL_USERS_MAX],
+                   input, CORE_APP_PREDICTION_INPUT_BYTES);
+            (*count)++;
+        }
+        t->level_user_accepted++;
+    }
+    return true;
 }
 
 static bool net_prediction_create(CoreAppNetTransport *t) {
@@ -2264,6 +2326,9 @@ static void net_prediction_close(CoreAppNetTransport *t, u32 slot) {
     (void)break_prediction_session_close(t->prediction_session, t->keys[slot]);
     t->prediction_open[slot] = false;
     t->prediction_stats.closed++;
+    t->level_user_head[slot] = 0u;
+    t->level_user_count[slot] = 0u;
+    memset(&t->level_user_states[slot], 0, sizeof(t->level_user_states[slot]));
     (void)net_world_write_prediction_slot(t, slot);
 }
 
@@ -3149,6 +3214,13 @@ static void net_trace_stats(CoreAppNetTransport *t) {
     net_trace_aspect_stats(t);
     net_trace_world_stats(t);
     net_trace_prediction_stats(t);
+    if (t->level_users) {
+        snprintf(line, sizeof(line),
+                 "COREAPPTRACE version=1 event=network_level_user_stats accepted=%" PRIu64
+                 " queue_dropped=%" PRIu64 "\n",
+                 t->level_user_accepted, t->level_user_queue_dropped);
+        net_trace(t, line);
+    }
     net_trace_enroll_stats(t);
     if (t->bus) {
         snprintf(line, sizeof(line),
@@ -3272,6 +3344,7 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
         (config->enroll_per_ip_per_minute != 0u && !config->enroll_codes_file) ||
         !net_copy(t->port_file, sizeof(t->port_file), config->port_file) ||
         config->poll_ms > CORE_APP_NET_MAX_POLL_MS ||
+        (config->level_users && (!config->world_replication || !config->prediction)) ||
         config->prediction_interest_radius > CORE_APP_NET_PREDICTION_INTEREST_RADIUS_MAX ||
         (config->prediction_interest_radius != 0u &&
          (!config->world_replication || !config->prediction ||
@@ -3293,6 +3366,7 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
     t->world_use_legacy_publish = config->world_use_legacy_publish;
     t->world_reliable = config->world_replication && config->world_reliable_publish;
     t->prediction = config->prediction;
+    t->level_users = config->level_users;
     t->prediction_interest_radius = config->prediction_interest_radius;
     return t;
 }
@@ -3701,6 +3775,53 @@ static void net_voice_frame(void *user, const BreakVoiceFrame *frame) {
     }
 }
 
+
+/* CoreAppNetworkHooks.level_user_intents: one entry per occupied slot
+ * (prediction open and authenticated), in ascending slot order, popping at
+ * most one queued input per slot. A slot without queued input reports zero
+ * accelerations, so the character keeps its velocity for that tick. */
+static u32 net_level_user_intents(void *user, u32 tick, CoreAppLevelUserIntent *out,
+                                  u32 capacity) {
+    CoreAppNetTransport *t = (CoreAppNetTransport *)user;
+    u32 count = 0u;
+    (void)tick;
+    if (!t || !out || !t->level_users) return 0u;
+    for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS && count < capacity; ++i) {
+        CoreAppLevelUserIntent *intent;
+        if (!t->prediction_open[i] || !t->authenticated[i] || t->session_ids[i] == 0u) continue;
+        intent = &out[count++];
+        memset(intent, 0, sizeof(*intent));
+        intent->slot = i;
+        intent->flags = CORE_APP_LEVEL_USER_PRESENT;
+        intent->session = t->session_ids[i];
+        if (t->level_user_count[i] != 0u) {
+            const u8 *input = t->level_user_inputs[i][t->level_user_head[i]];
+            intent->flags |= CORE_APP_LEVEL_USER_HAS_INPUT;
+            intent->ax = (i32)net_world_prediction_get_u32(input);
+            intent->ay = (i32)net_world_prediction_get_u32(input + 4);
+            t->level_user_head[i] = (t->level_user_head[i] + 1u) % CORE_APP_LEVEL_USERS_MAX;
+            t->level_user_count[i]--;
+        }
+    }
+    return count;
+}
+
+/* CoreAppNetworkHooks.level_user_states: the runtime's live slots for this
+ * tick replace the previous set, so a slot that left publishes zeros. */
+static void net_level_user_states(void *user, u32 tick, u64 generation,
+                                  const CoreAppLevelUserState *states, u32 count) {
+    CoreAppNetTransport *t = (CoreAppNetTransport *)user;
+    (void)tick;
+    (void)generation;
+    if (!t || !t->level_users || (count != 0u && !states)) return;
+    memset(t->level_user_states, 0, sizeof(t->level_user_states));
+    for (u32 i = 0u; i < count; ++i) {
+        if (states[i].slot < CORE_APP_NET_MAX_CONNECTIONS) {
+            t->level_user_states[states[i].slot] = states[i];
+        }
+    }
+}
+
 static BreakRuntimeError net_attach_bus(void *user, BreakRuntimeBus *bus) {
     return core_app_net_transport_attach_bus((CoreAppNetTransport *)user, bus);
 }
@@ -3732,4 +3853,8 @@ void core_app_net_transport_hooks(CoreAppNetTransport *transport, CoreAppNetwork
     out->attach_bus = net_attach_bus;
     out->world_adapter_register = net_world_adapter_register_hook;
     out->world_adapter = net_world_adapter_hook;
+    if (transport->level_users) {
+        out->level_user_intents = net_level_user_intents;
+        out->level_user_states = net_level_user_states;
+    }
 }

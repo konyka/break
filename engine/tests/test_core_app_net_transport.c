@@ -702,11 +702,13 @@ static bool world_fixture_start_with(AspectTransportFixture *fixture, const char
     const bool reliable = fixture->config.world_reliable_publish;
     const bool prediction = fixture->config.prediction;
     const u32 interest_radius = fixture->config.prediction_interest_radius;
+    const bool level_users = fixture->config.level_users;
     memset(fixture, 0, sizeof(*fixture));
     fixture->config.world_use_legacy_publish = legacy;
     fixture->config.world_reliable_publish = reliable;
     fixture->config.prediction = prediction;
     fixture->config.prediction_interest_radius = interest_radius;
+    fixture->config.level_users = level_users;
     snprintf(fixture->cert, sizeof(fixture->cert), "%s/snow_test_cert.pem", fixtures);
     snprintf(fixture->key, sizeof(fixture->key), "%s/snow_test_key.pem", fixtures);
     test_tmp(fixture->port_file, sizeof(fixture->port_file), name);
@@ -7322,6 +7324,247 @@ TEST(keyring_config_needs_exactly_one_key_source) {
     ASSERT_NOT_NULL(psk_only);
 }
 
+
+/* ---- Level users on the transport (Task 3) ---- */
+
+static bool level_users_start(AspectTransportFixture *fixture, const char *name) {
+    memset(fixture, 0, sizeof(*fixture));
+    fixture->config.prediction = true;
+    fixture->config.level_users = true;
+    return world_fixture_start_with(fixture, name, true, false);
+}
+
+TEST(level_users_intents_follow_prediction_inputs) {
+    AspectTransportFixture fixture;
+    const BreakConnectionKey key_a = 0x6a01u;
+    const BreakConnectionKey key_b = 0x6b01u;
+    CoreAppLevelUserIntent intents[CORE_APP_LEVEL_USERS_MAX];
+    u32 count = 0u;
+    int slot_a = -1;
+    int slot_b = -1;
+    bool ready = level_users_start(&fixture, "core_app_level_users_intents.port") &&
+                 world_fixture_open(&fixture, key_a) &&
+                 break_net_reactor_enqueue_opened_for_test(fixture.reactor, key_b);
+    if (ready) {
+        world_fixture_tick(&fixture);
+        ready = world_fixture_welcome(&fixture, key_a) &&
+                world_fixture_welcome(&fixture, key_b) &&
+                core_app_net_transport_prediction_open_for_test(fixture.transport, key_a) &&
+                core_app_net_transport_prediction_open_for_test(fixture.transport, key_b);
+        slot_a = core_app_net_transport_world_slot_for_test(fixture.transport, key_a);
+        slot_b = core_app_net_transport_world_slot_for_test(fixture.transport, key_b);
+    }
+    ASSERT_TRUE(ready);
+    ASSERT_TRUE(slot_a >= 0 && slot_b >= 0);
+    ASSERT_NOT_NULL(fixture.hooks.level_user_intents);
+    ASSERT_NOT_NULL(fixture.hooks.level_user_states);
+    /* two applied inputs on A, one on B: ascending slots, FIFO per slot. */
+    ASSERT_TRUE(core_app_net_transport_prediction_apply_for_test(fixture.transport, key_a, 3, -2));
+    ASSERT_TRUE(core_app_net_transport_prediction_apply_for_test(fixture.transport, key_a, 4, 6));
+    ASSERT_TRUE(core_app_net_transport_prediction_apply_for_test(fixture.transport, key_b, -1, 5));
+    memset(intents, 0, sizeof(intents));
+    count = fixture.hooks.level_user_intents(fixture.hooks.user, 1u, intents,
+                                             CORE_APP_LEVEL_USERS_MAX);
+    ASSERT_EQ(count, 2u);
+    ASSERT_EQ(intents[0].slot, (u32)(slot_a < slot_b ? slot_a : slot_b));
+    ASSERT_EQ(intents[1].slot, (u32)(slot_a < slot_b ? slot_b : slot_a));
+    ASSERT_TRUE(intents[0].session != 0u);
+    ASSERT_TRUE(intents[1].session != 0u);
+    ASSERT_TRUE(intents[0].session != intents[1].session);
+    {
+        u32 first = slot_a < slot_b ? 0u : 1u;
+        u32 second = 1u - first;
+        ASSERT_EQ(intents[first].ax, 3);
+        ASSERT_EQ(intents[first].ay, -2);
+        ASSERT_EQ(intents[second].ax, -1);
+        ASSERT_EQ(intents[second].ay, 5);
+        ASSERT_EQ(intents[first].flags,
+                  CORE_APP_LEVEL_USER_PRESENT | CORE_APP_LEVEL_USER_HAS_INPUT);
+    }
+    /* second call: A's remaining input only, B has none. */
+    memset(intents, 0, sizeof(intents));
+    count = fixture.hooks.level_user_intents(fixture.hooks.user, 2u, intents,
+                                             CORE_APP_LEVEL_USERS_MAX);
+    ASSERT_EQ(count, 2u);
+    {
+        u32 a_index = slot_a < slot_b ? 0u : 1u;
+        u32 b_index = 1u - a_index;
+        ASSERT_EQ(intents[a_index].ax, 4);
+        ASSERT_EQ(intents[a_index].ay, 6);
+        ASSERT_EQ(intents[b_index].flags, CORE_APP_LEVEL_USER_PRESENT);
+        ASSERT_EQ(intents[b_index].ax, 0);
+        ASSERT_EQ(intents[b_index].ay, 0);
+    }
+    /* third call: nobody has input left. */
+    memset(intents, 0, sizeof(intents));
+    count = fixture.hooks.level_user_intents(fixture.hooks.user, 3u, intents,
+                                             CORE_APP_LEVEL_USERS_MAX);
+    ASSERT_EQ(count, 2u);
+    ASSERT_EQ(intents[0].flags, CORE_APP_LEVEL_USER_PRESENT);
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    aspect_fixture_dispose(&fixture);
+}
+
+TEST(level_users_intents_absent_before_authentication) {
+    AspectTransportFixture fixture;
+    const BreakConnectionKey key_a = 0x6c01u;
+    CoreAppLevelUserIntent intents[CORE_APP_LEVEL_USERS_MAX];
+    u32 count = 0u;
+    bool ready = level_users_start(&fixture, "core_app_level_users_unauth.port") &&
+                 world_fixture_open(&fixture, key_a);
+    ASSERT_TRUE(ready);
+    memset(intents, 0, sizeof(intents));
+    count = fixture.hooks.level_user_intents(fixture.hooks.user, 1u, intents,
+                                             CORE_APP_LEVEL_USERS_MAX);
+    ASSERT_EQ(count, 0u);
+    ASSERT_TRUE(world_fixture_welcome(&fixture, key_a) &&
+                core_app_net_transport_prediction_open_for_test(fixture.transport, key_a));
+    memset(intents, 0, sizeof(intents));
+    count = fixture.hooks.level_user_intents(fixture.hooks.user, 2u, intents,
+                                             CORE_APP_LEVEL_USERS_MAX);
+    ASSERT_EQ(count, 1u);
+    ASSERT_TRUE(intents[0].session != 0u);
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    aspect_fixture_dispose(&fixture);
+}
+
+TEST(level_users_states_fill_the_slot_components) {
+    AspectTransportFixture fixture;
+    CoreAppNetWorldTestView view;
+    const BreakConnectionKey key_a = 0x6d01u;
+    CoreAppLevelUserIntent intents[CORE_APP_LEVEL_USERS_MAX];
+    CoreAppLevelUserState state;
+    Entity slot_entity;
+    int slot_a = -1;
+    u32 count = 0u;
+    bool ready = level_users_start(&fixture, "core_app_level_users_states.port") &&
+                 world_fixture_open(&fixture, key_a) &&
+                 world_fixture_welcome(&fixture, key_a) &&
+                 core_app_net_transport_prediction_open_for_test(fixture.transport, key_a);
+    ASSERT_TRUE(ready);
+    slot_a = core_app_net_transport_world_slot_for_test(fixture.transport, key_a);
+    ASSERT_TRUE(slot_a >= 0);
+    count = fixture.hooks.level_user_intents(fixture.hooks.user, 1u, intents,
+                                             CORE_APP_LEVEL_USERS_MAX);
+    ASSERT_EQ(count, 1u);
+    memset(&state, 0, sizeof(state));
+    state.slot = (u32)slot_a;
+    state.session = intents[0].session;
+    state.x = 1.5f;
+    state.y = 0.25f;
+    state.z = -2.5f;
+    state.flags = CORE_APP_LEVEL_USER_LIVE | CORE_APP_LEVEL_USER_GROUNDED;
+    fixture.hooks.level_user_states(fixture.hooks.user, 1u, 1u, &state, 1u);
+    core_app_net_transport_world_prediction_sync_for_test(fixture.transport);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view) && view.created);
+    slot_entity = view.prediction_slots[slot_a];
+    {
+        const f32 *x = (const f32 *)world_get_component(view.authoritative, slot_entity, 13u);
+        const f32 *y = (const f32 *)world_get_component(view.authoritative, slot_entity, 14u);
+        const f32 *z = (const f32 *)world_get_component(view.authoritative, slot_entity, 15u);
+        const u32 *flags = (const u32 *)world_get_component(view.authoritative, slot_entity, 16u);
+        ASSERT_NOT_NULL(x);
+        ASSERT_NOT_NULL(y);
+        ASSERT_NOT_NULL(z);
+        ASSERT_NOT_NULL(flags);
+        ASSERT_TRUE(*x == 1.5f);
+        ASSERT_TRUE(*y == 0.25f);
+        ASSERT_TRUE(*z == -2.5f);
+        ASSERT_EQ(*flags, CORE_APP_LEVEL_USER_LIVE | CORE_APP_LEVEL_USER_GROUNDED);
+    }
+    /* a state from another session clears the components. */
+    state.session = intents[0].session + 1u;
+    fixture.hooks.level_user_states(fixture.hooks.user, 2u, 1u, &state, 1u);
+    core_app_net_transport_world_prediction_sync_for_test(fixture.transport);
+    {
+        const f32 *x = (const f32 *)world_get_component(view.authoritative, slot_entity, 13u);
+        const u32 *flags = (const u32 *)world_get_component(view.authoritative, slot_entity, 16u);
+        ASSERT_NOT_NULL(x);
+        ASSERT_NOT_NULL(flags);
+        ASSERT_TRUE(*x == 0.0f);
+        ASSERT_EQ(*flags, 0u);
+    }
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    aspect_fixture_dispose(&fixture);
+}
+
+TEST(level_users_disabled_keeps_the_slot_schema) {
+    AspectTransportFixture fixture;
+    CoreAppNetWorldTestView view;
+    CoreAppNetTransportConfig config;
+    const BreakConnectionKey key_a = 0x6e01u;
+    bool ready = world_prediction_start(&fixture, "core_app_level_users_off.port", true, true) &&
+                 world_fixture_open(&fixture, key_a) &&
+                 world_fixture_welcome(&fixture, key_a) &&
+                 core_app_net_transport_world_for_test(fixture.transport, &view) && view.created;
+    ASSERT_TRUE(ready);
+    ASSERT_TRUE(world_get_component(view.authoritative, view.prediction_slots[0], 13u) == NULL);
+    ASSERT_TRUE(world_get_component(view.authoritative, view.prediction_slots[0], 16u) == NULL);
+    ASSERT_TRUE(fixture.hooks.level_user_intents == NULL);
+    ASSERT_TRUE(fixture.hooks.level_user_states == NULL);
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    aspect_fixture_dispose(&fixture);
+    memset(&config, 0, sizeof(config));
+    config.level_users = true;
+    ASSERT_TRUE(core_app_net_transport_create(&config) == NULL);
+    config.prediction = true;
+    ASSERT_TRUE(core_app_net_transport_create(&config) == NULL);
+    /* with both prerequisites the shape is accepted: create reads no secret
+     * and opens no socket, so the missing certificate is not consulted. */
+    config.world_replication = true;
+    config.bind = "127.0.0.1:0";
+    config.tls_cert = "unused-cert.pem";
+    config.tls_key = "unused-key.pem";
+    config.psk_env = k_psk_env;
+    config.port_file = "unused-port.txt";
+    {
+        CoreAppNetTransport *transport = core_app_net_transport_create(&config);
+        ASSERT_NOT_NULL(transport);
+        ASSERT_TRUE(core_app_net_transport_reclaim_for_test(transport));
+    }
+}
+
+
+TEST(level_users_queue_drops_the_newest_input) {
+    AspectTransportFixture fixture;
+    const BreakConnectionKey key_a = 0x6f01u;
+    CoreAppLevelUserIntent intents[CORE_APP_LEVEL_USERS_MAX];
+    bool ready = level_users_start(&fixture, "core_app_level_users_queue.port") &&
+                 world_fixture_open(&fixture, key_a) &&
+                 world_fixture_welcome(&fixture, key_a) &&
+                 core_app_net_transport_prediction_open_for_test(fixture.transport, key_a);
+    ASSERT_TRUE(ready);
+    for (u32 i = 0u; i < 10u; ++i) {
+        ASSERT_TRUE(core_app_net_transport_prediction_apply_for_test(fixture.transport, key_a,
+                                                                     1, 0));
+    }
+    for (u32 i = 0u; i < 8u; ++i) {
+        memset(intents, 0, sizeof(intents));
+        ASSERT_EQ(fixture.hooks.level_user_intents(fixture.hooks.user, i + 1u, intents,
+                                                   CORE_APP_LEVEL_USERS_MAX), 1u);
+        ASSERT_EQ(intents[0].flags,
+                  CORE_APP_LEVEL_USER_PRESENT | CORE_APP_LEVEL_USER_HAS_INPUT);
+        ASSERT_EQ(intents[0].ax, 1);
+    }
+    memset(intents, 0, sizeof(intents));
+    ASSERT_EQ(fixture.hooks.level_user_intents(fixture.hooks.user, 9u, intents,
+                                               CORE_APP_LEVEL_USERS_MAX), 1u);
+    ASSERT_EQ(intents[0].flags, CORE_APP_LEVEL_USER_PRESENT);
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    {
+        char line[512];
+        bool found = false;
+        rewind(fixture.trace);
+        while (fgets(line, (int)sizeof(line), fixture.trace)) {
+            if (strstr(line, "event=network_level_user_stats accepted=10 queue_dropped=2")) {
+                found = true;
+            }
+        }
+        ASSERT_TRUE(found);
+    }
+    aspect_fixture_dispose(&fixture);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(destroy_reports_stop_timeout_and_keeps_the_reactor);
     RUN_TEST(voice_frame_counts_invalid_and_skipped_frames);
@@ -7424,4 +7667,9 @@ TEST_MAIN_BEGIN()
     RUN_TEST(keyring_start_fails_on_a_bad_file);
     RUN_TEST(keyring_destroy_keeps_the_ring_while_auth_cannot_be_cleared);
     RUN_TEST(keyring_config_needs_exactly_one_key_source);
+    RUN_TEST(level_users_intents_follow_prediction_inputs);
+    RUN_TEST(level_users_intents_absent_before_authentication);
+    RUN_TEST(level_users_states_fill_the_slot_components);
+    RUN_TEST(level_users_disabled_keeps_the_slot_schema);
+    RUN_TEST(level_users_queue_drops_the_newest_input);
 TEST_MAIN_END()

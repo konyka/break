@@ -70,6 +70,13 @@ typedef struct CoreAppNetTransportConfig {
      * batches and receives prediction snapshots (core_app_network.h
      * "Prediction channel"). The body is not a level entity. */
     bool prediction;
+    /* Level users (--level-users): each authenticated prediction connection
+     * also drives a physics character in the level simulation. The transport
+     * offers the intents through CoreAppNetworkHooks.level_user_intents and
+     * accepts the resulting states through level_user_states, published on
+     * the slot's World components 13..16. Requires world_replication and
+     * prediction. */
+    bool level_users;
     /* 0 (default) publishes every prediction slot to every connection.
      * 1..CORE_APP_NET_PREDICTION_INTEREST_RADIUS_MAX culls each connection's
      * World view to the fixed objects, its own slot and the other occupied

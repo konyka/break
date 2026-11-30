@@ -62,6 +62,7 @@ static void print_help(void) {
          "  --world-replication\n"
          "  --world-reliable\n"
          "  --prediction\n"
+         "  --level-users\n"
          "  --prediction-interest-radius N (1..1000000)\n"
          "  --level-users-record PATH (requires the level user hooks)\n"
 #endif
@@ -372,6 +373,9 @@ static int core_app_main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--prediction") == 0) {
             net_config.prediction = true;
             net_option_seen = true;
+        } else if (strcmp(argv[i], "--level-users") == 0) {
+            net_config.level_users = true;
+            net_option_seen = true;
         } else if ((matched = take_value(argc, argv, &i, "--prediction-interest-radius",
                                          &value)) != 0) {
             u32 radius = 0u;
@@ -427,6 +431,8 @@ static int core_app_main(int argc, char **argv) {
         return cli_error("network options require --network");
     if (net_config.world_reliable_publish && !net_config.world_replication)
         return cli_error("--world-reliable requires --world-replication");
+    if (net_config.level_users && (!net_config.world_replication || !net_config.prediction))
+        return cli_error("--level-users requires --world-replication and --prediction");
     if (net_config.prediction_interest_radius != 0u &&
         (!net_config.world_replication || !net_config.prediction))
         return cli_error("--prediction-interest-radius requires --world-replication and --prediction");

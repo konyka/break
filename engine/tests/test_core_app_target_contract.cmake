@@ -292,6 +292,22 @@ if(NETWORK_ENABLED AND NETWORK_TRANSPORT)
         --world-replication --prediction --prediction-interest-radius 1)
     expect_runtime_failed(interest_radius_max_reaches_runtime ${interest_network}
         --world-replication --prediction --prediction-interest-radius=1000000)
+    expect_exit(level_users_without_network 2 --level-users)
+    expect_last_error(level_users_without_network "network options require --network")
+    expect_exit(level_users_without_options 2 ${interest_network} --level-users)
+    expect_last_error(level_users_without_options
+        "--level-users requires --world-replication and --prediction")
+    expect_exit(level_users_without_prediction 2 ${interest_network} --world-replication
+        --level-users)
+    expect_last_error(level_users_without_prediction
+        "--level-users requires --world-replication and --prediction")
+    expect_exit(level_users_without_world_replication 2 ${interest_network} --prediction
+        --level-users)
+    expect_last_error(level_users_without_world_replication
+        "--level-users requires --world-replication and --prediction")
+    if(NOT help_out MATCHES "--level-users")
+        record_error("help does not list --level-users: ${help_out}")
+    endif()
     expect_exit(level_users_replay_with_network 2 --network --level-users-replay users.log)
     expect_last_error(level_users_replay_with_network
         "--level-users-replay conflicts with --network")
