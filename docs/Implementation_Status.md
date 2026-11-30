@@ -15447,3 +15447,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **未交付**：目录的磁盘持久化与跨服务端实例共享；本切片目录只在进程内存中，进程重启即失效。
 
 本提交自身的远端工作流结果不在此预写。
+
+## core_app：身份目录与当前身份分离（2026-11-30）
+
+- **修正**：初版 `slot_key_ids` 兼任当前身份与目录，迁移时清零源槽会擦除其他设备的历史。改为独立 `identity_directory`：认证只写当前身份，释放/关闭时先 `net_slot_record_identity`（未认证槽不更新目录），`net_slot_move` 不搬运目录。设备「路过」别人的旧槽不再擦除原主记录；正常断开时目录记为最后身份。
+- **测试**：新增 `identity_directory_survives_another_device_passing_through`（B 的旧槽被 A 路过、再被未认证连接占用，B 暂居第三槽，该连接离开后 B 迁回原槽）；迁移时清空源槽目录的变异使其判红。
+- **验证**：`test_core_app_net_transport` 114/114（net、ASan、TSan），target contract 与命名合同通过。
+
+本提交自身的远端工作流结果不在此预写。

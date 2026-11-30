@@ -7878,6 +7878,99 @@ TEST(identity_directory_returns_a_reconnecting_device_to_its_slot) {
     ASSERT_TRUE(stopped);
 }
 
+
+/* A, B and C on one keyring, psk bases 0x10, 0x50 and 0x90. */
+static bool ring_write_three(const char *path) {
+    char text[768];
+    usize at = 0u;
+    const u8 *ids[3] = {k_ring_id_a, k_ring_id_b, k_ring_id_c};
+    const u8 bases[3] = {0x10u, 0x50u, 0x90u};
+    text[0] = '\0';
+    at += (usize)snprintf(text + at, sizeof(text) - at, "# core_app test keyring\n");
+    for (u32 k = 0u; k < 3u; ++k) {
+        u8 psk[32];
+        ring_psk(psk, bases[k]);
+        for (u32 i = 0u; i < 8u; ++i)
+            at += (usize)snprintf(text + at, sizeof(text) - at, "%02x", ids[k][i]);
+        text[at++] = ' ';
+        for (u32 i = 0u; i < 32u; ++i)
+            at += (usize)snprintf(text + at, sizeof(text) - at, "%02x", psk[i]);
+        text[at++] = '\n';
+        text[at] = '\0';
+    }
+    return ring_write_text(path, text);
+}
+
+/* A passes through B's old slot on the way back to its own: B's directory
+ * entry must survive that, so B can still migrate home once it is free. */
+TEST(identity_directory_survives_another_device_passing_through) {
+    RingFixture f;
+    RingClient a;
+    RingClient b;
+    RingClient c;
+    RingClient a2;
+    RingClient b2;
+    CoreAppNetWorldTestView view;
+    const u64 id_a = ring_key_id_u64(k_ring_id_a);
+    const u64 id_b = ring_key_id_u64(k_ring_id_b);
+    int slot_a1 = -1;
+    int slot_b1 = -1;
+    int slot_b2 = -1;
+    int slot_b3 = -1;
+    bool started;
+    bool stopped;
+    ring_fixture_paths(&f, "core_app_identity_passing");
+    ring_client_init(&a);
+    ring_client_init(&b);
+    ring_client_init(&c);
+    ring_client_init(&a2);
+    ring_client_init(&b2);
+    ASSERT_TRUE(ring_write_three(f.ring));
+    started = ring_world_prediction_start(&f);
+    ASSERT_TRUE(started);
+    ASSERT_EQ(ring_connect(&b, &f, k_ring_id_b, 0x50u), 1);
+    ASSERT_EQ(ring_connect(&a, &f, k_ring_id_a, 0x10u), 1);
+    ring_tick(&f);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(f.transport, &view) && view.created);
+    slot_b1 = ring_world_slot_with_identity(&view, id_b);
+    slot_a1 = ring_world_slot_with_identity(&view, id_a);
+    ASSERT_TRUE(slot_a1 >= 0 && slot_b1 >= 0 && slot_a1 != slot_b1);
+    ring_client_close(&a);
+    ring_client_close(&b);
+    for (u32 i = 0u; i < 400u && ring_open_slots(&f) != 0u; ++i) ring_tick(&f);
+    ASSERT_EQ(ring_open_slots(&f), 0u);
+    /* A is assigned B's old slot, then moved to its own. */
+    ASSERT_EQ(ring_connect(&a2, &f, k_ring_id_a, 0x10u), 1);
+    ring_tick(&f);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(f.transport, &view) && view.created);
+    ASSERT_EQ(ring_world_slot_with_identity(&view, id_a), slot_a1);
+    /* An unauthenticated connection occupies B's old slot, so B has to take
+     * a third slot for now. Since it never authenticates, releasing it does
+     * not overwrite the directory either. */
+    ASSERT_TRUE(ring_client_open(&c, &f));
+    ring_tick(&f);
+    ASSERT_EQ(ring_connect(&b2, &f, k_ring_id_b, 0x50u), 1);
+    ring_tick(&f);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(f.transport, &view) && view.created);
+    slot_b2 = ring_world_slot_with_identity(&view, id_b);
+    ASSERT_TRUE(slot_b2 >= 0);
+    ASSERT_TRUE(slot_b2 != slot_b1);
+    /* once the unauthenticated connection leaves, B migrates back home */
+    ring_client_close(&c);
+    for (u32 i = 0u; i < 400u && slot_b3 != slot_b1; ++i) {
+        ring_tick(&f);
+        if (core_app_net_transport_world_for_test(f.transport, &view) && view.created) {
+            slot_b3 = ring_world_slot_with_identity(&view, id_b);
+        }
+    }
+    ASSERT_EQ(slot_b3, slot_b1);
+    ring_client_close(&a2);
+    ring_client_close(&b2);
+    stopped = ring_world_prediction_stop(&f);
+    ring_fixture_dispose(&f);
+    ASSERT_TRUE(stopped);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(destroy_reports_stop_timeout_and_keeps_the_reactor);
     RUN_TEST(voice_frame_counts_invalid_and_skipped_frames);
@@ -7992,4 +8085,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(level_user_interest_culls_by_physics_distance);
     RUN_TEST(level_user_interest_requires_level_users);
     RUN_TEST(identity_directory_returns_a_reconnecting_device_to_its_slot);
+    RUN_TEST(identity_directory_survives_another_device_passing_through);
 TEST_MAIN_END()

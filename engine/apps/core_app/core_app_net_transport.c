@@ -336,6 +336,11 @@ struct CoreAppNetTransport {
     CoreAppNetClockState clock[CORE_APP_NET_MAX_CONNECTIONS];
     BreakSessionId session_ids[CORE_APP_NET_MAX_CONNECTIONS];
     u8 slot_key_ids[CORE_APP_NET_MAX_CONNECTIONS][8];
+    /* Identity directory: the last authenticated key_id of each slot, kept
+     * independently of whoever is using the slot right now. A connection
+     * that merely passes through a slot therefore does not erase the
+     * previous device's claim to it. */
+    u8 identity_directory[CORE_APP_NET_MAX_CONNECTIONS][8];
     u64 opened_us[CORE_APP_NET_MAX_CONNECTIONS];
     BreakVoiceReceiver *voice_receivers[CORE_APP_NET_MAX_CONNECTIONS];
     BreakMsgRate voice_rates[CORE_APP_NET_MAX_CONNECTIONS];
@@ -1707,6 +1712,18 @@ static void net_world_close(CoreAppNetTransport *t, u32 slot) {
     net_world_clear_control_state(t, slot);
 }
 
+/* Records a slot's authenticated identity in the directory before the live
+ * key_id is cleared. Slots that never authenticated keep their old entry. */
+static void net_slot_record_identity(CoreAppNetTransport *t, u32 slot) {
+    bool nonzero = false;
+    for (u32 b = 0u; b < 8u; ++b) nonzero = nonzero || t->slot_key_ids[slot][b] != 0u;
+    if (nonzero) {
+        memcpy(t->identity_directory[slot], t->slot_key_ids[slot],
+               sizeof(t->identity_directory[slot]));
+    }
+    memset(t->slot_key_ids[slot], 0, sizeof(t->slot_key_ids[slot]));
+}
+
 static void net_release_slot(CoreAppNetTransport *t, u32 slot, bool close_connection) {
     net_voice_release(t, slot);
     net_aspect_close(t, slot);
@@ -1724,6 +1741,7 @@ static void net_release_slot(CoreAppNetTransport *t, u32 slot, bool close_connec
     t->level_user_head[slot] = 0u;
     t->level_user_count[slot] = 0u;
     memset(&t->level_user_states[slot], 0, sizeof(t->level_user_states[slot]));
+    net_slot_record_identity(t, slot);
     t->voice_mute_count[slot] = 0u;
     t->correction_pending[slot] = false;
     physics_sync_baseline_release(&t->physics_baselines[slot]);
@@ -2166,6 +2184,7 @@ static int net_slot_add(CoreAppNetTransport *t, BreakConnectionKey key) {
             memset(&t->clock[i], 0, sizeof(t->clock[i]));
             clock_offset_init(&t->clock[i].estimator);
             t->session_ids[i] = 0u;
+            net_slot_record_identity(t, i);
             t->voice_mute_count[i] = 0u;
             t->opened_us[i] = time_microseconds();
             return (int)i;
@@ -2285,6 +2304,7 @@ static void net_slot_move(CoreAppNetTransport *t, u32 from, u32 to) {
     NET_SLOT_MOVE(level_user_head);
     NET_SLOT_MOVE(level_user_count);
     NET_SLOT_MOVE(level_user_states);
+    /* the directory is not moved: the source slot keeps its own history */
     memset(&t->prediction_interest[from], 0, sizeof(t->prediction_interest[from]));
 #undef NET_SLOT_MOVE
 }
@@ -2301,7 +2321,8 @@ static void net_reclaim_identity_slots(CoreAppNetTransport *t) {
         if (!nonzero) continue;
         for (u32 j = 0u; j < CORE_APP_NET_MAX_CONNECTIONS; ++j) {
             if (j == i || t->keys[j] != 0u) continue;
-            if (memcmp(t->slot_key_ids[j], t->slot_key_ids[i], sizeof(t->slot_key_ids[j])) == 0) {
+            if (memcmp(t->identity_directory[j], t->slot_key_ids[i],
+                       sizeof(t->identity_directory[j])) == 0) {
                 target = j;
                 break;
             }
@@ -2361,6 +2382,7 @@ static bool net_on_clock_probe(BreakConnectionKey connection,
 }
 
 static void net_close_slot(CoreAppNetTransport *t, u32 i) {
+    net_slot_record_identity(t, i);
     t->authenticated[i] = false;
     memset(t->slot_key_ids[i], 0, sizeof(t->slot_key_ids[i]));
     if (t->closing[i]) return;
@@ -2540,7 +2562,8 @@ static void net_pump(CoreAppNetTransport *t, int timeout_ms, u32 *budget, u32 ti
                 net_aspect_close(t, (u32)slot);
                 t->keys[slot] = 0u;
                 t->closing[slot] = false;
-                            physics_sync_baseline_release(&t->physics_baselines[slot]);
+                net_slot_record_identity(t, slot);
+                physics_sync_baseline_release(&t->physics_baselines[slot]);
                 t->stats.refused++;
                 (void)break_net_reactor_close(t->reactor, event.connection_key);
                 break_net_event_release(&event);

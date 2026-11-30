@@ -2195,3 +2195,7 @@ core_app --network --bind HOST:PORT --tls-cert PATH --tls-key PATH
 ## 补充（2026-11-30）：身份目录——重连回到原槽
 
 `slot_key_ids` 现在兼任身份目录：`net_release_slot`、`net_close_slot` 与打开失败的回滚不再清零它，因此一个槽记得自己最后服务的设备 `key_id`（组件 10 仍只在槽已打开且已认证时发布，空闲槽不泄露旧身份）。`net_sync_sessions` 末尾的 `net_reclaim_identity_slots` 扫描已认证连接：若其 `key_id` 与某个空闲槽的目录一致，则用 `net_slot_move` 把这条连接的全部每槽状态迁到该槽。于是同一设备重连时回到原槽，预测槽实体、level users 角色与调试输出都保持连续；目录槽被占用时不迁移，全零 `key_id`（例如 PSK 下无法区分设备）不参与。迁移覆盖连接 key、认证状态、session、voice、physics baseline、clock、aspect、world、预测体、level user FIFO 与状态；含堆指针的字段按所有权转移（赋值后源槽清零），`world_prediction_slots`（槽→实体映射）不迁移。目录只在进程内存中，进程重启即失效；跨实例共享与磁盘持久化仍未交付。设计见 `docs/superpowers/specs/2026-11-30-slot-identity-directory-design.md`，验证 `identity_directory_returns_a_reconnecting_device_to_its_slot`（B 先占槽 0、A 占槽 1，双双断开后 A 重连仍回槽 1，而不是默认的最低空闲槽 0）。
+
+### 身份目录修正（2026-11-30）：目录与当前身份分离
+
+初版用 `slot_key_ids` 兼任「当前连接身份」与「目录」，迁移时清零源槽会顺带擦除其他设备的历史。现改为独立数组 `identity_directory`：认证只写 `slot_key_ids`（组件 10 的当前身份），释放/关闭/打开失败回滚时由 `net_slot_record_identity` 把非零的当前身份记入目录后再清零；未认证槽的释放不更新目录。`net_reclaim_identity_slots` 比较当前身份与空闲槽目录，`net_slot_move` 不搬运目录，因此一个设备只是「路过」别人的旧槽（随后迁走）不会擦除原主的记录；而正常断开该槽时目录更新为最后身份，这是预期语义。用例 `identity_directory_survives_another_device_passing_through`：B 的旧槽先被 A 路过，再被一个未认证连接占用，B 暂居第三槽，未认证连接离开后 B 迁回原槽；若迁移时清空源槽目录，该用例判红。
