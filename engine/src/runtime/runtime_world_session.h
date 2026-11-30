@@ -66,8 +66,8 @@ typedef struct {
      * filtered by publish_keep; publish_keep_user_for (if set) returns the
      * BreakWorldSnapshotEntityFilter user for a connection key (e.g. its AOI
      * scope), else publish_keep_ctx is used for every connection. Requires a
-     * publication. The adapter tracks each connection's filtered-view identity,
-     * so delta/epoch accounting stays correct per connection. */
+     * publication or a log. The adapter tracks each connection's filtered-view
+     * identity, so delta/epoch accounting stays correct per connection. */
     BreakWorldSnapshotEntityFilter publish_keep;
     void *(*publish_keep_user_for)(void *ctx, u64 connection_key);
     void *publish_keep_ctx;
@@ -77,12 +77,15 @@ typedef struct {
      * CLOSE and a successful destroy remove it, and REBASELINE replaces it so
      * epochs of the old level that were not read yet are dropped. A
      * publish-current notice sends every connection all of its unread epochs
-     * in order through break_world_session_publish_from_log, instead of only
-     * the latest one. publish_connection_budget caps the epochs sent per drain
-     * (the rest continues on the next drain without a new notice) and
-     * publish_requires_ready works as with a publication. publish_waits_for_ack
-     * and publish_keep are rejected with a log. A connection whose next epoch
-     * fails terminally (INVALID/CLOSED) is not retried until the next notice.
+     * in order through break_world_session_publish_from_log_filtered, instead
+     * of only the latest one. publish_connection_budget caps the epochs sent per
+     * drain (the rest continues on the next drain without a new notice) and
+     * publish_requires_ready works as with a publication. publish_keep works
+     * with a log too: each epoch is culled to the connection's view, with the
+     * same per-connection user as with a publication, and a resumed OVERLOAD
+     * attempt keeps the view it was built with. publish_waits_for_ack is
+     * rejected with a log. A connection whose next epoch fails terminally
+     * (INVALID/CLOSED) is not retried until the next notice.
      * The publication-epoch fields of the connection snapshots stay 0. */
     BreakWorldSnapshotLog *log;
     /* Optional log-mode ACK gate (0 = off, the default; 1..1024). With a log,

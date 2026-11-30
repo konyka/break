@@ -555,11 +555,18 @@ static BreakRuntimeError runtime_world_publish_log(BreakRuntimeWorldSession *ada
     while (scanned < adapter->max_connections && calls < budget) {
         usize slot = adapter->publish_cursor;
         RuntimeWorldConnection *connection = &adapter->connections[slot];
+        void *keep_user = NULL;
+        if (adapter->publish_keep && runtime_world_log_eligible(connection)) {
+            keep_user = adapter->publish_keep_user_for
+                            ? adapter->publish_keep_user_for(adapter->publish_keep_ctx,
+                                                             connection->key)
+                            : adapter->publish_keep_ctx;
+        }
         while (runtime_world_log_eligible(connection) && calls < budget &&
                !runtime_world_log_held(adapter, connection)) {
-            BreakWorldSessionLogResult sent = break_world_session_publish_from_log(
+            BreakWorldSessionLogResult sent = break_world_session_publish_from_log_filtered(
                 adapter->session, connection->key, adapter->log, connection->reader, level,
-                NULL);
+                adapter->publish_keep, keep_user, NULL);
             if (sent == BREAK_WORLD_SESSION_LOG_IDLE) break;
             calls++;
             if (sent == BREAK_WORLD_SESSION_LOG_SENT) {
@@ -673,10 +680,7 @@ BreakRuntimeWorldSession *break_runtime_world_session_create(
     u32 capacity;
     u32 max_connections;
     if (!config || !config->session || !config->bus) return NULL;
-    if (config->log && (config->publication || config->publish_waits_for_ack ||
-                        config->publish_keep)) {
-        return NULL;
-    }
+    if (config->log && (config->publication || config->publish_waits_for_ack)) return NULL;
     if (config->publish_log_max_unacked != 0u &&
         (!config->log || config->publish_log_max_unacked > RUNTIME_WORLD_MAX_LOG_UNACKED)) {
         return NULL;
