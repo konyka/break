@@ -1,6 +1,6 @@
 # core_app 关卡多用户 simulation 与物理角色（设计）
 
-状态：设计（2026-11-30）。先设计后实现，实现采用 TDD。
+状态：已实现（2026-11-30，`caa6598d`、`613f054f`、`0bfec3f0` 与真实 TLS 场景提交）。先设计后实现，实现采用 TDD。
 
 ## 1. 背景
 
@@ -96,3 +96,11 @@ session 不进 trace。
 ## 6. 交付边界
 
 完成后：关卡 simulation 驱动多个用户的物理角色，状态经 World 对所有连接可见，联网运行可离线逐行重放。仍不包括：客户端物理预测、远端用户与关卡玩法对象的交互、用户间碰撞、渲染、存档、按物理位置裁剪、三维预测体。
+
+## 7. 实现记录（2026-11-30）
+
+- `caa6598d`：`CoreAppLevelUsers` 表与 `core-app-level-users 1` 记录文件解析器；意图类型放在 `core_app_network.h`（`core_app.h` 已包含，避免循环）。出生偏移 `0.9 × (slot + 1)` 在测试夹具与真实关卡中都落在可行走地面。
+- `613f054f`：app 对接、三条 trace、`--level-users-record` 与 `--level-users-replay`。`CoreAppLevelUserEvents.applied` 只含被接受且 present 的意图，与 `states` 同序，记录文件因此只写实际应用的意图；重放时离开的槽自然缺席。
+- `0bfec3f0`：transport 的 FIFO、两个钩子、组件 13..16 与 CLI。`level_user_states` 每 tick 以本次 live 集合替换旧集合，离开的槽自动写 0。
+- 真实 TLS 场景 `test_core_app_network_world_level_users`：单连接 8 个 ax=8 输入，join 时 x=0.9，随后 x=1.58；`accepted=8 queue_dropped=0`；`--level-users-replay` 重放记录得到逐行相同的核心 trace，普通离线 trace 不同。
+- 与 §4 的差异：真实 TLS 场景只用一个连接，两连接互相可见由 `test_core_app_net_transport` 的进程内用例覆盖；「apply 移到本机用户之前」这一变异在 trace 上不可观察，改用八个可观察变异，全部判红后恢复。

@@ -1090,7 +1090,24 @@ static void world_peer_dispose(WorldPeer *peer) {
 /* With prediction_slots the peer also registers components 7..12, as a
  * --world-replication --prediction server does; otherwise the schema hash
  * would not match that server's stream. */
+static bool world_peer_init_ex(WorldPeer *peer, u64 level_generation, bool prediction_slots,
+                               bool level_users);
 static bool world_peer_init(WorldPeer *peer, u64 level_generation, bool prediction_slots) {
+    return world_peer_init_ex(peer, level_generation, prediction_slots, false);
+}
+
+static bool world_peer_init_ex(WorldPeer *peer, u64 level_generation, bool prediction_slots,
+                               bool level_users) {
+    static const BreakComponentSchema level_user_schemas[] = {
+        {13u, 1u, sizeof(f32), _Alignof(f32),
+         BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
+        {14u, 1u, sizeof(f32), _Alignof(f32),
+         BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
+        {15u, 1u, sizeof(f32), _Alignof(f32),
+         BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
+        {16u, 1u, sizeof(u32), _Alignof(u32),
+         BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
+    };
     static const BreakComponentSchema prediction_schemas[] = {
         {7u, 1u, sizeof(i32), _Alignof(i32),
          BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
@@ -1144,6 +1161,15 @@ static bool world_peer_init(WorldPeer *peer, u64 level_generation, bool predicti
         }
         world_register_component(peer->world, prediction_schemas[i].component_id,
                                  (u32)prediction_schemas[i].size);
+    }
+    for (u32 i = 0u; level_users && i < sizeof(level_user_schemas) / sizeof(level_user_schemas[0]);
+         ++i) {
+        if (break_schema_register(peer->schemas, &level_user_schemas[i]) != BREAK_SCHEMA_OK) {
+            world_peer_dispose(peer);
+            return false;
+        }
+        world_register_component(peer->world, level_user_schemas[i].component_id,
+                                 (u32)level_user_schemas[i].size);
     }
     memset(&config, 0, sizeof(config));
     config.schemas = peer->schemas;
@@ -3613,6 +3639,133 @@ static void scenario_issued_auth(void) {
     client_close(&device);
 }
 
+
+#define NET_CLIENT_LEVEL_USER_INPUTS 8u
+#define NET_CLIENT_LEVEL_USER_PACKETS 60u
+
+/* Components 13 (x) and 16 (flags) of one prediction slot, the level user
+ * state the server publishes with --level-users. */
+static bool level_user_read_slot(const WorldPeer *peer, u32 slot, f32 *out_x, u32 *out_flags) {
+    const Entity entity = {3u + slot, 1u};
+    const f32 *x = (const f32 *)world_get_component(peer->world, entity, 13u);
+    const u32 *flags = (const u32 *)world_get_component(peer->world, entity, 16u);
+    if (!x || !flags) return false;
+    *out_x = *x;
+    *out_flags = *flags;
+    return true;
+}
+
+static void scenario_world_level_users(void) {
+    NetClient a;
+    WorldPeer peer;
+    CoreAppSnapshot snapshot;
+    WorldAttempt full;
+    WorldAttempt last;
+    WorldPredictionSlots slots;
+    BreakPrediction *p = NULL;
+    BreakPredictionConfig cfg;
+    static const u8 zero[CORE_APP_PREDICTION_STATE_BYTES] = {0};
+    u8 history[NET_CLIENT_PREDICTION_TICKS + 1u][CORE_APP_PREDICTION_STATE_BYTES];
+    u32 snapshots = 0u;
+    u32 matched = 0u;
+    u32 mispredicted = 0u;
+    u64 last_tick = 0u;
+    u32 packets = 0u;
+    f32 join_x = 0.0f;
+    f32 last_x = 0.0f;
+    u32 last_flags = 0u;
+    bool live_seen = false;
+    bool moved = false;
+    bool ok;
+    memset(&a, 0, sizeof(a));
+    memset(&peer, 0, sizeof(peer));
+    memset(&full, 0, sizeof(full));
+    memset(&slots, 0, sizeof(slots));
+    a.fd = -1;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.state_size = CORE_APP_PREDICTION_STATE_BYTES;
+    cfg.input_size = CORE_APP_PREDICTION_INPUT_BYTES;
+    cfg.capacity = 64u;
+    cfg.step = core_app_prediction_step;
+    cfg.initial_tick = 0u;
+    cfg.initial_state = zero;
+    memset(history, 0, sizeof(history));
+    ok = break_prediction_create(&cfg, &p) == BREAK_PREDICTION_OK;
+    if (ok) ok = client_open(&a);
+    check(ok, "level_users_tls_challenge");
+    if (ok) ok = client_auth(&a, g_psk);
+    check(ok, "level_users_auth_sent");
+    if (ok) ok = client_next_snapshot(&a, &snapshot, 15000u) == 1;
+    check(ok, "level_users_received_snapshot");
+    if (ok) ok = world_peer_init_ex(&peer, snapshot.level_generation, true, true);
+    check(ok, "level_users_local_session_with_level_user_schema");
+    if (ok) {
+        ok = world_receive_attempt(&a, &peer, &full) && full.kind == BREAK_WORLD_DELTA_WIRE_FULL;
+        check(ok, "level_users_received_server_full");
+    }
+    if (ok) {
+        world_prediction_read_slots(&peer, &slots);
+        check(slots.complete && slots.occupied == 1u, "level_users_full_has_one_open_slot");
+    }
+    for (u32 tick = 1u; ok && tick <= NET_CLIENT_LEVEL_USER_INPUTS; ++tick) {
+        u8 in[CORE_APP_PREDICTION_INPUT_BYTES];
+        world_prediction_input(in, 8, 0);
+        ok = break_prediction_apply_input(p, tick, in) == BREAK_PREDICTION_OK;
+        if (ok) {
+            memcpy(history[tick], break_prediction_predicted_state(p),
+                   CORE_APP_PREDICTION_STATE_BYTES);
+        }
+    }
+    if (ok) {
+        ok = prediction_send_batch(&a, p) &&
+             prediction_wait_tick(&a, p,
+                                  (const u8(*)[CORE_APP_PREDICTION_STATE_BYTES])history,
+                                  NET_CLIENT_LEVEL_USER_INPUTS, &snapshots, &matched,
+                                  &mispredicted, &last_tick, 10000u);
+        check(ok && break_prediction_pending_count(p) == 0u && snapshots == matched &&
+                  mispredicted == 0u,
+              "level_users_server_confirmed_all_inputs");
+    }
+    last = full;
+    while (ok && !moved && packets < NET_CLIENT_LEVEL_USER_PACKETS) {
+        WorldAttempt attempt;
+        f32 x = 0.0f;
+        u32 flags = 0u;
+        ok = world_send_control(&a, &peer, BREAK_WORLD_SESSION_CONTROL_ACK, &last) &&
+             world_receive_attempt(&a, &peer, &attempt);
+        if (!ok) break;
+        packets++;
+        last = attempt;
+        world_prediction_read_slots(&peer, &slots);
+        if (!slots.complete || slots.occupied != 1u) continue;
+        if (!level_user_read_slot(&peer, slots.occupied_slot, &x, &flags)) continue;
+        last_x = x;
+        last_flags = flags;
+        if ((flags & CORE_APP_LEVEL_USER_LIVE) == 0u) continue;
+        if (!live_seen) {
+            live_seen = true;
+            join_x = x;
+        } else if (x != join_x) {
+            moved = true;
+        }
+    }
+    check(ok, "level_users_acked_and_rebuilt_world_packets");
+    check(live_seen, "level_user_state_is_published_live");
+    check(moved, "level_user_character_moved_with_the_inputs");
+    check((last_flags & CORE_APP_LEVEL_USER_GROUNDED) != 0u, "level_user_character_is_grounded");
+    check_welcome(&a, "levelusers");
+    fprintf(g_report,
+            "world_level_users packets=%u full=%llu delta=%llu live=%u grounded=%u moved=%u"
+            " join_x=%.6f x=%.6f inputs=%u\n",
+            packets, (unsigned long long)peer.full_attempts,
+            (unsigned long long)peer.delta_attempts, live_seen ? 1u : 0u,
+            (last_flags & CORE_APP_LEVEL_USER_GROUNDED) != 0u ? 1u : 0u, moved ? 1u : 0u,
+            (double)join_x, (double)last_x, NET_CLIENT_LEVEL_USER_INPUTS);
+    client_close(&a);
+    world_peer_dispose(&peer);
+    break_prediction_destroy(p);
+}
+
 int main(int argc, char **argv) {
     bool enroll = argc == 4 && strcmp(argv[3], "enroll") == 0;
     bool issued_auth = argc == 4 && strcmp(argv[3], "issued-auth") == 0;
@@ -3633,6 +3786,7 @@ int main(int argc, char **argv) {
         argc == 4 && strcmp(argv[3], "world-prediction-interest") == 0;
     bool world_reliable_prediction_interest =
         argc == 4 && strcmp(argv[3], "world-reliable-prediction-interest") == 0;
+    bool world_level_users = argc == 4 && strcmp(argv[3], "world-level-users") == 0;
     const char *trace_path = NULL;
     /* --trace PATH may follow the arguments above */
     for (int i = 3; i + 1 < argc; ++i) {
@@ -3662,12 +3816,14 @@ int main(int argc, char **argv) {
             argc > 4 && strcmp(argv[3], "world-prediction-interest") == 0;
         world_reliable_prediction_interest =
             argc > 4 && strcmp(argv[3], "world-reliable-prediction-interest") == 0;
+        world_level_users = argc > 4 && strcmp(argv[3], "world-level-users") == 0;
     } else if (argc != 3 && !enroll && !issued_auth && !late_auth && !voice && !voice_relay &&
                !voice_mute && !voice_flood && !single && !aspect && !world && !prediction &&
                !world_reliable && !world_prediction && !world_reliable_prediction &&
-               !world_prediction_interest && !world_reliable_prediction_interest) {
+               !world_prediction_interest && !world_reliable_prediction_interest &&
+               !world_level_users) {
         fprintf(stderr, "usage: test_core_app_net_client PORT_FILE REPORT_FILE"
-                        " [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|world|prediction|world-reliable|world-prediction|world-reliable-prediction|world-prediction-interest|world-reliable-prediction-interest]"
+                        " [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|world|prediction|world-reliable|world-prediction|world-reliable-prediction|world-prediction-interest|world-reliable-prediction-interest|world-level-users]"
                         " [--trace PATH]\n");
         return 2;
     }
@@ -3714,6 +3870,8 @@ int main(int argc, char **argv) {
         scenario_world_prediction_interest();
     } else if (g_failures == 0 && world_reliable_prediction_interest) {
         scenario_world_reliable_prediction_interest();
+    } else if (g_failures == 0 && world_level_users) {
+        scenario_world_level_users();
     } else if (g_failures == 0) {
         scenario_authenticated();
         scenario_unauthenticated();

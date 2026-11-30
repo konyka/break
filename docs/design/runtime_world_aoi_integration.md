@@ -235,3 +235,7 @@ witness，用 `break_aoi_compute` 得到 scope，经 `break_net_entity_map` 绑�
 - **验证**：进程内 `world_prediction_interest_full_culls_by_the_2d_distance` 与三设备真实 TLS `world_prediction_interest_diagonal_enter_travels_as_a_delta`（半径 5，A (0,0)、B (3,4)、C (4,4)；C 移到 (3,4) 后以 delta 进入，NEED_FULL 为 0）；真实进程场景 `test_core_app_network_world_prediction` 断言组件 11、12 等于本地推进结果。详细记录见 `docs/design/core_app_integration.md` 同日补充。
 
 仍未交付：三维、按身份或按组的裁剪范围、固定诊断对象的裁剪、关卡多用户 simulation、物理角色。
+
+## 补充（2026-11-30）：关卡多用户 simulation 与物理角色已交付
+
+上节「仍未交付」中的「关卡多用户 simulation、物理角色」两项已由 `--level-users` 交付，见 `docs/design/core_app_integration.md` 同日补充。角色状态经 World 槽实体组件 13..16 发布，随槽实体受 `--prediction-interest-radius` 的二维整数距离裁剪；按物理位置（组件 13..15）的裁剪仍未交付。旧条目保留原文。

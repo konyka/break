@@ -2165,3 +2165,15 @@ core_app --network --bind HOST:PORT --tls-cert PATH --tls-key PATH
 - **full 大小**：组件 11、12 加入后 World prediction full 实测 1522 B / 24 片，记录见 `docs/design/ecs_snapshot_replication_aoi.md` 同日补充。
 
 本提交自身的远端工作流结果不在此预写。
+
+## 补充（2026-11-30）：关卡多用户 simulation 与物理角色（--level-users）
+
+`core_app --world-replication --prediction --level-users` 下，每个已认证且预测已打开的连接在权威关卡 simulation 中驱动一个物理角色。
+
+- **输入链**：`net_prediction_apply` 在推进整数预测体的同时，把通过的输入压入该槽 8 项 FIFO（满则丢最新并计入 `queue_dropped`）。`CoreAppNetworkHooks.level_user_intents` 每个关卡 tick 按槽号升序返回每个已占用槽一条意图，每槽最多弹出一个输入，无输入时加速度为 0；`session` 取该连接的 `session_ids`。
+- **应用**：`app_tick_level_users` 在本机用户 tick 之后、chaser 与 `physics_step` 之前调用 `core_app_level_users_apply`（`core_app_simulation.c`）。`strafe = ax/8`、`forward = ay/8`、`jump = false`，经 `break_kernel_move_wish` 与 `character_update`，与本机用户同一路径、同一固定步长。加入时在本地出生点沿 x 偏移 `0.9 × (slot+1)` 生成角色，离开或会话变化时移除；关卡重载时按新 generation 重新加入。
+- **可重放**：app 在信任边界再次校验意图（槽越界、非升序、present 但 session 为 0、加速度越界均丢弃），只把实际应用的意图写入 `--level-users-record` 指定的文件（`core-app-level-users 1` 头 + `<generation> <tick> <slot> <session> <has_input> <ax> <ay>`）。离线 `--level-users-replay` 用同一路径重放，核心 trace 与联网运行逐行相同。这把「网络永不回灌」的合同改成仅此一条有界、已校验、可重放的通道，且只在 `--level-users` 下生效。
+- **发布**：`level_user_states` 把每 tick 的 live 槽状态交给 transport；槽实体新增组件 13（x）、14（y）、15（z，均 f32）与 16（u32 标志：bit0 live、bit1 grounded），只在 `--level-users` 下注册，因此其他模式的 schema 哈希不变。仅在槽已打开、已认证且状态会话与当前会话一致时写值，否则写 0，重连不会看到上一会话的角色。组件随槽实体一起受 `--prediction-interest-radius` 裁剪。
+- **trace**：`event=level_user_join`、`event=level_user_leave`、每 live 槽每 tick 一行 `event=level_user`（在 `event=user` 之后）；停止时 `event=network_level_user_stats accepted= queue_dropped=`。
+- **边界**：远端角色只有 `CharacterController`，不是关卡 World 实体、不注册 kernel actor、没有刚体，不触发区域、物品、flow、chaser、载具，不渲染、不存档；客户端不预测物理角色（浮点与关卡几何无法跨平台逐位复现），整数预测体与 `0x400d` 校正不变。
+- **测试**：`test_core_app_runtime` 的表与解析、钩子对接、记录与重放、非法输入；`test_core_app_net_transport` 的意图顺序与 FIFO、未认证缺席、组件写入与会话匹配、schema 不变、队列溢出统计；真实 TLS 场景 `test_core_app_network_world_level_users`（8 个 ax=8 输入，角色 x 由 0.9 增至 1.58，`accepted=8 queue_dropped=0`，记录重放逐行一致，普通离线 trace 不同）。

@@ -402,7 +402,8 @@ if(NOT MODE STREQUAL "loopback" AND NOT MODE STREQUAL "late_auth" AND NOT MODE S
    AND NOT MODE STREQUAL "prediction" AND NOT MODE STREQUAL "world_reliable"
    AND NOT MODE STREQUAL "world_prediction" AND NOT MODE STREQUAL "world_reliable_prediction"
    AND NOT MODE STREQUAL "world_prediction_interest"
-   AND NOT MODE STREQUAL "world_reliable_prediction_interest" AND NOT MODE STREQUAL "keyring")
+   AND NOT MODE STREQUAL "world_reliable_prediction_interest" AND NOT MODE STREQUAL "keyring"
+   AND NOT MODE STREQUAL "world_level_users")
     message(FATAL_ERROR "unknown MODE=${MODE}")
 endif()
 foreach(var NET_CLIENT TLS_CERT TLS_KEY)
@@ -445,6 +446,8 @@ elseif(MODE STREQUAL "world_prediction_interest")
     set(client_mode world-prediction-interest)
 elseif(MODE STREQUAL "world_reliable_prediction_interest")
     set(client_mode world-reliable-prediction-interest)
+elseif(MODE STREQUAL "world_level_users")
+    set(client_mode world-level-users)
 endif()
 set(relay_args "")
 if(MODE STREQUAL "voice_relay" OR MODE STREQUAL "voice_mute" OR MODE STREQUAL "voice_flood")
@@ -455,7 +458,8 @@ if(MODE STREQUAL "aspect")
     set(aspect_args --aspect-replication)
 endif()
 set(world_args "")
-if(MODE STREQUAL "world" OR MODE STREQUAL "world_prediction")
+if(MODE STREQUAL "world" OR MODE STREQUAL "world_prediction" OR
+   MODE STREQUAL "world_level_users")
     set(world_args --world-replication)
 elseif(MODE STREQUAL "world_prediction_interest")
     set(world_args --world-replication --prediction-interest-radius 5)
@@ -469,6 +473,11 @@ if(MODE STREQUAL "prediction" OR MODE STREQUAL "world_prediction" OR
    MODE STREQUAL "world_reliable_prediction" OR MODE STREQUAL "world_prediction_interest" OR
    MODE STREQUAL "world_reliable_prediction_interest")
     set(prediction_args --prediction)
+endif()
+set(level_users_args "")
+if(MODE STREQUAL "world_level_users")
+    set(prediction_args --prediction --level-users)
+    set(level_users_args --level-users-record "${WORK_DIR}/users.log")
 endif()
 set(key_args --psk-env CORE_APP_TEST_PSK)
 if(MODE STREQUAL "keyring" OR MODE STREQUAL "world_prediction_interest" OR
@@ -486,6 +495,7 @@ execute_process(
         --network --bind 127.0.0.1:0 --tls-cert "${TLS_CERT}" --tls-key "${TLS_KEY}"
         ${key_args} --port-file "${WORK_DIR}/server.port"
         --net-poll-ms ${poll_ms} ${relay_args} ${aspect_args} ${world_args} ${prediction_args}
+        ${level_users_args}
     COMMAND "${NET_CLIENT}" "${WORK_DIR}/server.port" "${WORK_DIR}/client.report"
         ${client_mode} --trace "${WORK_DIR}/peer.trace"
     RESULTS_VARIABLE results
@@ -743,6 +753,52 @@ if(MODE STREQUAL "world_prediction")
         message(FATAL_ERROR "World prediction input changed the non-network trace")
     endif()
     message(STATUS "core_app World prediction slot loopback contract passed")
+    return()
+endif()
+if(MODE STREQUAL "world_level_users")
+    stat_value("${stats}" authenticated authenticated)
+    if(NOT authenticated EQUAL 1)
+        message(FATAL_ERROR "only the level user peer connects: ${stats}")
+    endif()
+    if(NOT trace MATCHES "event=network_level_user_stats accepted=([0-9]+) queue_dropped=([0-9]+)")
+        message(FATAL_ERROR "the server did not report level user stats")
+    endif()
+    if(CMAKE_MATCH_1 LESS 8 OR NOT CMAKE_MATCH_2 EQUAL 0)
+        message(FATAL_ERROR "level user inputs were dropped or missing: ${CMAKE_MATCH_0}")
+    endif()
+    string(REGEX MATCHALL "event=level_user_join" level_joins "${trace}")
+    list(LENGTH level_joins level_join_count)
+    if(level_join_count LESS 1)
+        message(FATAL_ERROR "no level user joined the level simulation")
+    endif()
+    string(REGEX MATCHALL "event=level_user " level_user_ticks "${trace}")
+    list(LENGTH level_user_ticks level_user_tick_count)
+    if(level_user_tick_count LESS 8)
+        message(FATAL_ERROR "the level user was not simulated every tick: ${level_user_tick_count}")
+    endif()
+    if(NOT report MATCHES "world_level_users packets=([0-9]+) full=1 delta=([0-9]+) live=1 grounded=1 moved=1 join_x=(-?[0-9.]+) x=(-?[0-9.]+) inputs=8\n")
+        message(FATAL_ERROR "the peer did not see its level user move:\n${report}")
+    endif()
+    # the recorded intents replay to the same core trace, line for line
+    execute_process(
+        COMMAND ${CORE_APP_RUNNER} "${CORE_APP}" ${common_args}
+            --level-users-replay "${WORK_DIR}/users.log" --trace "${WORK_DIR}/replay.trace"
+        RESULT_VARIABLE replay_rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 120)
+    if(NOT replay_rc EQUAL 0)
+        message(FATAL_ERROR "level user replay failed: rc=${replay_rc}\n${out}${err}")
+    endif()
+    read_core_lines("${WORK_DIR}/network.trace" networked)
+    read_core_lines("${WORK_DIR}/replay.trace" replayed)
+    if(NOT networked STREQUAL replayed)
+        message(FATAL_ERROR "the level user replay did not reproduce the networked trace")
+    endif()
+    # guard against a vacuous pass: without level users the trace must differ
+    run_offline(offline)
+    read_core_lines("${WORK_DIR}/offline.trace" offline)
+    if(networked STREQUAL offline)
+        message(FATAL_ERROR "a run without level users produced the same trace")
+    endif()
+    message(STATUS "core_app level users loopback and replay contract passed")
     return()
 endif()
 if(MODE STREQUAL "world_reliable_prediction")

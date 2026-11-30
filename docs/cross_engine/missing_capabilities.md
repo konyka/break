@@ -1272,3 +1272,9 @@ authority handoff 和默认全局公平调度仍未交付。正常断连顺序�
 上文同日补充「仍未交付」中的「多维空间索引与 `break_aoi` 网格接线」对 core_app 预测槽部分交付：预测体与槽实体改为二维（组件 7 x、8 vx、11 y、12 vy），`--prediction-interest-radius N` 按每轴 u32 环距离的平方和 `dx² + dy² <= N²` 裁剪（u64 整数），publication 与可靠日志路径都生效，进入与离开以 delta 应用。core_app 有意不接 `break_aoi` 网格：8 个槽逐对比较即可，`break_aoi` 的 f32 坐标在 u32 环上超过 2^24 后失去精度且无法表达回绕；网格仍是实体多、有空间语义的宿主的接入路径。详细记录见 `docs/design/core_app_integration.md` 与 `docs/design/runtime_world_aoi_integration.md` 同日补充。旧条目保留原文。
 
 仍未交付：三维、按身份的裁剪范围、固定诊断对象的裁剪、关卡多用户 simulation、物理角色、跨进程身份目录、匿名模式。本提交自身的远端工作流结果不在此预写。
+
+## 补充（2026-11-30）：关卡多用户 simulation 与物理角色已交付（--level-users）
+
+上文多次列为未交付的「关卡多用户 simulation」与「物理角色」现由 `core_app --world-replication --prediction --level-users` 交付：每个已认证连接在权威关卡 simulation 中拥有一个 `CharacterController` 物理角色，由该连接的预测输入驱动（`strafe = ax/8`、`forward = ay/8`），位置经 World 槽实体组件 13..16 对所有连接发布。联网输入经有界、校验、可记录的意图通道进入 simulation，`--level-users-record` / `--level-users-replay` 使联网运行可离线逐行重放。设计见 `docs/superpowers/specs/2026-11-30-core-app-level-users-design.md`，实现记录见 `docs/design/core_app_integration.md` 同日补充。
+
+仍未交付：客户端对物理角色的预测与校正、远端用户与关卡玩法对象（区域、物品、载具、chaser）的交互、用户间碰撞、远端用户的渲染与存档、按物理位置的 AOI 裁剪、三维预测体、跨进程身份目录、匿名模式。旧条目保留原文。
