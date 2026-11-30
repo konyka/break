@@ -555,16 +555,17 @@ static BreakRuntimeError runtime_world_publish_log(BreakRuntimeWorldSession *ada
     while (scanned < adapter->max_connections && calls < budget) {
         usize slot = adapter->publish_cursor;
         RuntimeWorldConnection *connection = &adapter->connections[slot];
-        void *keep_user = NULL;
-        if (adapter->publish_keep && runtime_world_log_eligible(connection)) {
-            keep_user = adapter->publish_keep_user_for
-                            ? adapter->publish_keep_user_for(adapter->publish_keep_ctx,
-                                                             connection->key)
-                            : adapter->publish_keep_ctx;
-        }
         while (runtime_world_log_eligible(connection) && calls < budget &&
                !runtime_world_log_held(adapter, connection)) {
-            BreakWorldSessionLogResult sent = break_world_session_publish_from_log_filtered(
+            void *keep_user = NULL;
+            BreakWorldSessionLogResult sent;
+            if (adapter->publish_keep) {
+                keep_user = adapter->publish_keep_user_for
+                                ? adapter->publish_keep_user_for(adapter->publish_keep_ctx,
+                                                                 connection->key)
+                                : adapter->publish_keep_ctx;
+            }
+            sent = break_world_session_publish_from_log_filtered(
                 adapter->session, connection->key, adapter->log, connection->reader, level,
                 adapter->publish_keep, keep_user, NULL);
             if (sent == BREAK_WORLD_SESSION_LOG_IDLE) break;

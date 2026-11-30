@@ -65,9 +65,11 @@ typedef struct {
      * exactly as before. When set, each fanned-out connection publishes a view
      * filtered by publish_keep; publish_keep_user_for (if set) returns the
      * BreakWorldSnapshotEntityFilter user for a connection key (e.g. its AOI
-     * scope), else publish_keep_ctx is used for every connection. Requires a
-     * publication or a log. The adapter tracks each connection's filtered-view
-     * identity, so delta/epoch accounting stays correct per connection. */
+     * scope), else publish_keep_ctx is used for every connection. The resolver
+     * is called once per publish call, right before the view is built, so it may
+     * reset per-pass state. Requires a publication or a log. With a publication
+     * the adapter tracks each connection's filtered-view identity; with a log
+     * the session's per-connection history already holds the sent view. */
     BreakWorldSnapshotEntityFilter publish_keep;
     void *(*publish_keep_user_for)(void *ctx, u64 connection_key);
     void *publish_keep_ctx;

@@ -5885,6 +5885,7 @@ TEST(publish_log_keep_sends_each_connection_its_own_view_every_epoch)
         for (u32 i = 0u; i < 2u; ++i) {
             ASSERT_EQ(snapshots[i].log_backlog, 0u);
             ASSERT_EQ(snapshots[i].attempt_target_snapshot_id, 0u);
+            ASSERT_EQ(snapshots[i].attempt_target_tick, 0u);
             ASSERT_EQ(snapshots[i].attempt_publication_epoch, 0u);
             ASSERT_TRUE(!snapshots[i].publish_dirty);
         }
@@ -6062,6 +6063,7 @@ TEST(publish_log_keep_overload_resume_sends_the_original_view)
     for (u32 i = 0u; i < 2u; ++i) {
         ASSERT_TRUE(snapshots[i].retry_publish);
         ASSERT_EQ(snapshots[i].attempt_target_snapshot_id, 0u);
+        ASSERT_EQ(snapshots[i].attempt_target_tick, 0u);
         ASSERT_EQ(snapshots[i].attempt_publication_epoch, 0u);
     }
 
@@ -6076,6 +6078,154 @@ TEST(publish_log_keep_overload_resume_sends_the_original_view)
     ASSERT_TRUE(log_ack_view(&fixture, KEY_A, a_epoch, 7u, a_view));
     ASSERT_TRUE(log_ack_view(&fixture, KEY_B, b_epoch, 7u, b_view));
     log_pair_release(target, a_view, b_view);
+    fixture_dispose(&fixture);
+}
+
+/* A stateful keep user shaped like core_app's prediction interest: the
+ * resolver resets the connection's context, and the filter latches the
+ * viewer's position from the first snapshot it filters after that. */
+typedef struct {
+    Entity viewer;
+    u32 radius;
+    bool captured;
+    u32 position;
+    u32 resolves;
+} LatchedInterest;
+
+static LatchedInterest g_latched[2];
+
+static bool latched_keep(void *user, const BreakWorldSnapshot *snapshot, Entity entity)
+{
+    LatchedInterest *interest = (LatchedInterest *)user;
+    const void *bytes = NULL;
+    usize size = 0u;
+    u32 value;
+    if (!interest) return false;
+    if (entity.index == interest->viewer.index &&
+        entity.generation == interest->viewer.generation) {
+        return true;
+    }
+    if (!interest->captured) {
+        if (!break_world_snapshot_component_bytes(snapshot, interest->viewer, TEST_COMPONENT,
+                                                  &bytes, &size)) {
+            return false;
+        }
+        interest->position = ((const Value *)bytes)->value;
+        interest->captured = true;
+    }
+    if (!break_world_snapshot_component_bytes(snapshot, entity, TEST_COMPONENT, &bytes, &size)) {
+        return false;
+    }
+    value = ((const Value *)bytes)->value;
+    return value >= interest->position ? value - interest->position <= interest->radius
+                                       : interest->position - value <= interest->radius;
+}
+
+static void *latched_user_for_key(void *ctx, u64 connection_key)
+{
+    LatchedInterest *interest = &g_latched[connection_key == KEY_A ? 0u : 1u];
+    Entity viewer = interest->viewer;
+    u32 radius = interest->radius;
+    u32 resolves = interest->resolves;
+    (void)ctx;
+    memset(interest, 0, sizeof(*interest));
+    interest->viewer = viewer;
+    interest->radius = radius;
+    interest->resolves = resolves + 1u;
+    return interest;
+}
+
+static BreakWorldSnapshot *latched_view(const BreakWorldSnapshot *target, Entity viewer,
+                                        u32 radius)
+{
+    LatchedInterest fresh;
+    memset(&fresh, 0, sizeof(fresh));
+    fresh.viewer = viewer;
+    fresh.radius = radius;
+    return break_world_snapshot_filter(target, latched_keep, &fresh);
+}
+
+TEST(publish_log_keep_resolves_the_user_for_every_epoch_of_one_drain)
+{
+    static const u32 viewer_positions[3] = {50u, 95u, 20u};
+    Fixture fixture;
+    Entity viewer;
+    Entity other;
+    Value *component;
+    BreakWorldSnapshot *targets[4];
+    BreakWorldSnapshot *views[4];
+    BreakWorldSessionSenderState state;
+    BreakWorldSessionStats world;
+    u64 a_epoch = 0u;
+    u64 b_epoch = 0u;
+    u32 resolves_before;
+
+    ASSERT_TRUE(fixture_init_log_keep(&fixture, 7u, 2u, 8u, 8u, false, 0u, latched_keep,
+                                      latched_user_for_key, NULL));
+    viewer = world_create_entity(fixture.world);
+    other = world_create_entity(fixture.world);
+    ASSERT_NOT_NULL(world_add_component(fixture.world, viewer, TEST_COMPONENT));
+    component = (Value *)world_add_component(fixture.world, other, TEST_COMPONENT);
+    ASSERT_NOT_NULL(component);
+    component->value = 100u;
+    memset(g_latched, 0, sizeof(g_latched));
+    g_latched[0].viewer = viewer;
+    g_latched[0].radius = 10u;
+    g_latched[1].viewer = viewer;
+    g_latched[1].radius = 1000u;
+    ASSERT_TRUE(open_connection(&fixture, KEY_A, 7u, &a_epoch));
+    ASSERT_TRUE(open_connection(&fixture, KEY_B, 7u, &b_epoch));
+
+    /* baseline epoch, ACKed, so the next epochs stay in A's history as deltas */
+    component = (Value *)world_get_component(fixture.world, viewer, TEST_COMPONENT);
+    ASSERT_NOT_NULL(component);
+    component->value = 0u;
+    targets[0] = break_world_snapshot_build(fixture.world, fixture.schemas, 10u);
+    ASSERT_NOT_NULL(targets[0]);
+    views[0] = latched_view(targets[0], viewer, 10u);
+    ASSERT_NOT_NULL(views[0]);
+    ASSERT_EQ(break_world_snapshot_log_publish(fixture.log, targets[0], NULL),
+              BREAK_WORLD_SNAPSHOT_LOG_OK);
+    ASSERT_TRUE(log_notice_drain(&fixture));
+    ASSERT_TRUE(log_ack_view(&fixture, KEY_A, a_epoch, 7u, views[0]));
+    ASSERT_TRUE(log_ack_view(&fixture, KEY_B, b_epoch, 7u, targets[0]));
+
+    for (u32 i = 1u; i <= 3u; ++i) {
+        component = (Value *)world_get_component(fixture.world, viewer, TEST_COMPONENT);
+        ASSERT_NOT_NULL(component);
+        component->value = viewer_positions[i - 1u];
+        targets[i] = break_world_snapshot_build(fixture.world, fixture.schemas, 10u + i);
+        ASSERT_NOT_NULL(targets[i]);
+        views[i] = latched_view(targets[i], viewer, 10u);
+        ASSERT_NOT_NULL(views[i]);
+        ASSERT_EQ(break_world_snapshot_log_publish(fixture.log, targets[i], NULL),
+                  BREAK_WORLD_SNAPSHOT_LOG_OK);
+    }
+    /* only the viewer moves: epoch 2 keeps `other`, epochs 1 and 3 drop it */
+    ASSERT_EQ(break_world_snapshot_entity_count(views[1]), 1u);
+    ASSERT_EQ(break_world_snapshot_entity_count(views[2]), 2u);
+    ASSERT_EQ(break_world_snapshot_entity_count(views[3]), 1u);
+
+    resolves_before = g_latched[0].resolves;
+    ASSERT_TRUE(log_notice_drain(&fixture));
+    ASSERT_TRUE(g_latched[0].resolves - resolves_before >= 3u);
+    ASSERT_TRUE(break_world_session_sender_state(fixture.session, KEY_A, &state));
+    ASSERT_EQ(state.next_delta_id, 5u);
+    ASSERT_EQ(state.history_count, 3u);
+    break_world_session_stats(fixture.session, &world);
+    ASSERT_EQ(world.published_full_packets, 2u);
+    ASSERT_EQ(world.published_delta_packets, 6u);
+    for (u32 i = 1u; i <= 3u; ++i) {
+        ASSERT_TRUE(control_via_adapter(&fixture, BREAK_RUNTIME_WORLD_COMMAND_ACK, KEY_A,
+                                        a_epoch, 7u, 1u + i, views[i], 0u));
+        ASSERT_TRUE(break_world_session_sender_state(fixture.session, KEY_A, &state));
+        ASSERT_EQ(state.confirmed_snapshot_id, break_world_snapshot_id(views[i]));
+        ASSERT_EQ(state.confirmed_tick, break_world_snapshot_tick(views[i]));
+    }
+    for (u32 i = 0u; i <= 3u; ++i) {
+        break_world_snapshot_release(views[i]);
+        break_world_snapshot_release(targets[i]);
+    }
     fixture_dispose(&fixture);
 }
 
@@ -6161,4 +6311,5 @@ RUN_TEST(coordinator_abandon_failed_join_allows_manual_destroy);
     RUN_TEST(publish_log_keep_rebaseline_drops_old_epochs_and_sends_a_culled_full);
     RUN_TEST(publish_log_keep_max_unacked_holds_each_view_until_its_ack);
     RUN_TEST(publish_log_keep_overload_resume_sends_the_original_view);
+    RUN_TEST(publish_log_keep_resolves_the_user_for_every_epoch_of_one_drain);
 TEST_MAIN_END()

@@ -597,6 +597,8 @@ core_app 的接线见 `docs/design/core_app_integration.md` 2026-11-27「可靠�
 - **终止结果**：INVALID/CLOSED 计入 `publish_terminal`，该连接标记为阻塞，直到下一个通知才再次尝试同一个 epoch，避免每次 drain 空转重试。
 - **配置约束**：`log` 与 `publication`、`publish_waits_for_ack`、`publish_keep` 同时出现时 create 返回 NULL；`publish_requires_ready` 与预算可用。日志模式下连接快照中的 publication epoch 字段保持 0。
 
+更新（2026-11-30）：上一条中「`log` 与 `publish_keep` 同时出现时 create 返回 NULL」已不再成立。`log` 现在只与 `publication`、`publish_waits_for_ack` 互斥；设置 `publish_keep` 时，日志路径通过 `break_world_session_publish_from_log_filtered` 把每个 epoch 按连接裁剪成该连接的视图，keep user 的取法与 publication 路径相同（有 `publish_keep_user_for` 时取其返回值，否则用 `publish_keep_ctx`），并且每次发送前都重新解析一次。OVERLOAD 续发沿用最初构建的视图。`publish_keep_user_for` 没有 `publish_keep` 时仍被拒绝。旧条目保留原文。
+
 **测试**：`test_runtime_world_session` 新增 8 例，共 68 例，先以编译失败（配置无 `log` 字段）为 RED：
 - 配置互斥与不支持的门控被拒绝。
 - 一次 drain 把 3 个已发布 epoch 全部发出（日志 `delivered` 为 3），coalesce 的 publication 只会发最新一个。
