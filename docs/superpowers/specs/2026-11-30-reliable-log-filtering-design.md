@@ -2,6 +2,15 @@
 
 状态：设计，待实现。先设计后实现，实现采用 TDD。
 
+状态更新（2026-11-30）：已实现。session 层 `9bfd994b`、`75084c8d`；Runtime adapter `628fdb17`、`b185b018`；core_app 与真实 TLS 场景见提交「core_app: cull prediction slots on the reliable World path and verify it over TLS」。实际测试：
+- `test_world_session_recovery`：`world_session_publish_from_log_*` 旁的裁剪用例（逐 epoch 视图、离开再进入、LAGGED 后的 full、`keep == NULL` 与改动前路径逐字节相同、OVERLOAD 续发沿用原视图）。
+- `test_runtime_world_session`：`publish_log_keep_*` 各例与更新后的 `publish_log_config_is_exclusive_with_publication_and_unsupported_gates`。
+- `test_core_app_net_transport`：`world_prediction_interest_accepts_the_reliable_publish`（取代 `world_prediction_interest_refuses_the_reliable_publish`）与 `world_prediction_interest_reliable_culls_every_epoch_per_connection`。
+- 真实 TLS：`test_core_app_network_world_reliable_prediction_interest`（MODE=world_reliable_prediction_interest）。
+- 命令行合同：`test_core_app_target_contract` 的 `interest_radius_with_world_reliable_reaches_runtime`。
+
+与第 4 节的差异：真实 TLS 场景中 A 必须逐包立即 ACK、待连接关闭后再按序重建（同 `world_reliable_prediction`），否则读者被日志驱逐；B 从不读取自己的 World 包，场景允许 B 的读者被驱逐一次。
+
 ## 1. 背景
 
 按连接裁剪（AOI）只在 publication 发布路径上可用：`BreakRuntimeWorldSessionConfig.log`（可靠的逐 epoch 发布）与 `publish_keep` 同时设置时，`break_runtime_world_session_create` 返回 NULL（`runtime_world_session.c` 约 676 行）。core_app 因此拒绝 `--prediction-interest-radius` 与 `--world-reliable` 同用，可靠路径上的每个连接都会收到全部槽实体，包括范围外设备的位置与 `key_id`。

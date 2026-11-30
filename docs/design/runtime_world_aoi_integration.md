@@ -210,7 +210,18 @@ witness，用 `break_aoi_compute` 得到 scope，经 `break_net_entity_map` 绑�
 
 仍未交付：
 - `--world-reliable` 日志路径的按连接裁剪。`runtime_world_session.c` 拒绝 log 与 `publish_keep` 同时配置，core_app 对该组合报 CLI 错误。
+  - 更新（2026-11-30）：上一句已不再成立，见文末「补充（2026-11-30）：可靠日志路径同样按半径裁剪预测槽」。旧文保留。
 - 多维位置与空间索引。实体多时需要的 `break_aoi` 网格接线也未交付。
 - 按身份或按组的裁剪范围。当前只按连接槽的位置判定，不按设备 `key_id`、队伍或其他身份定义可见集合。
 - 固定诊断对象仍不裁剪。
 - 关卡多用户 simulation 与物理角色也未交付。
+
+## 补充（2026-11-30）：可靠日志路径同样按半径裁剪预测槽
+
+上节「仍未交付」第一项中「`runtime_world_session.c` 拒绝 log 与 `publish_keep` 同时配置，core_app 对该组合报 CLI 错误」已不再成立。
+
+- **adapter**：`BreakRuntimeWorldSessionConfig.log` 现在可与 `publish_keep`、`publish_keep_user_for`、`publish_keep_ctx` 同用（`628fdb17`、`b185b018`），只与 `publication`、`publish_waits_for_ack` 互斥。日志路径每发一个 epoch 前都按连接重新取 keep user，再调用 session 层的 `break_world_session_publish_from_log_filtered`（`9bfd994b`、`75084c8d`），把该 epoch 裁剪成该连接的视图。OVERLOAD 续发沿用最初构建的视图。
+- **core_app**：`core_app_net_transport_world_adapter_register` 在可靠分支也设置三个裁剪字段，谓词与钩子和 publication 分支相同。core_app 的钩子每次调用都重置该槽的上下文，过滤器从本次快照锁存观察者位置，所以每个 epoch 都按该 epoch 的位置判定。`core_app_net_transport_create` 与命令行都接受 `--prediction-interest-radius` 加 `--world-reliable`；legacy 发布下仍拒绝半径。
+- **验证**：进程内 `world_prediction_interest_reliable_culls_every_epoch_per_connection`（三个连接逐 epoch 与该连接视图一致、无跳号、无 NEED_FULL、离开与再进入均为 delta，最后视图与 publication 路径相同）；真实进程场景 `test_core_app_network_world_reliable_prediction_interest`（两设备 keyring，半径 5）。详细记录见 `docs/design/core_app_integration.md` 同日补充。
+
+仍未交付：多维位置与空间索引、按身份或按组的裁剪范围、固定诊断对象的裁剪、关卡多用户 simulation、物理角色。

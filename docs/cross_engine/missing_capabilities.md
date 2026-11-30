@@ -1258,3 +1258,11 @@ authority handoff 和默认全局公平调度仍未交付。正常断连顺序�
 - 没有槽的连接 key 只看到 2 个固定物体，现由 `world_prediction_interest_unslotted_key_sees_only_the_fixed_objects` 经测试接口直接调用注册为 `publish_keep_user_for` 的钩子与过滤器验证（不经运行时适配器分发）。
 - 距离改为在 u32 位置环上测量：`d = (u32)other - (u32)viewer`，取 `min(d, 2^32 - d)`（u64 计算），比较仍为 `<= radius`。回绕点两侧相距不超过半径的物体互相可见；相距 2^31 的对径点在任何允许的半径下都不可见。
 第四项（`delta_publishes` 等计数）不是回归，保持原记录。可靠日志路径仍不裁剪，只是不再接受半径。旧条目保留原文。本提交自身的远端工作流结果不在此预写。
+
+## 补充（2026-11-30）：可靠 World 路径的预测槽裁剪已交付
+
+上文同日补充「仍未交付」中的「`--world-reliable` 路径的裁剪」已交付：`--world-reliable` 加 `--prediction-interest-radius N` 下，可靠日志路径的每个 epoch 都按连接裁剪，逐 tick 发送，离开与再进入以 delta 应用，不触发 NEED_FULL。session 层 `break_world_session_publish_from_log_filtered` 与 Runtime adapter 的 `log` + `publish_keep` 组合是这一能力的引擎部件。真实 TLS 场景 `test_core_app_network_world_reliable_prediction_interest` 用两个 keyring 设备验证。
+
+同日加固中「可靠日志路径仍不裁剪，只是不再接受半径」所述的拒绝规则（命令行报错与 `core_app_net_transport_create` 返回 NULL）现已撤销，半径与可靠发布可以同用；legacy 发布下仍拒绝半径。详细记录见 `docs/design/core_app_integration.md` 与 `docs/design/runtime_world_aoi_integration.md` 同日补充。旧条目保留原文。
+
+仍未交付：多维空间索引与 `break_aoi` 网格接线、按身份的裁剪范围、关卡多用户 simulation、物理角色、跨进程身份目录、匿名模式。本提交自身的远端工作流结果不在此预写。

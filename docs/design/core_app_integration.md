@@ -2117,3 +2117,23 @@ core_app --network --bind HOST:PORT --tls-cert PATH --tls-key PATH
 - **变异**：恢复线性距离、`<=` 改 `<`、去掉可靠拒绝、无槽上下文保留全部实体，各自使至少一个测试判红，恢复后通过。
 
 仍未完成：可靠日志路径的裁剪、多维空间索引、按身份的裁剪范围。本提交自身的远端工作流结果不在此预写。
+
+## 补充（2026-11-30）：可靠 World 路径同样裁剪预测槽
+
+上文同日两节补充中「它与 `--world-reliable` 同用是 CLI 错误」与「create 对 `prediction_interest_radius != 0` 且 `world_reliable_publish` 返回 NULL」两条规则现已撤销；它们当时只是因为日志路径不能按连接裁剪。旧文保留。设计 `docs/superpowers/specs/2026-11-30-reliable-log-filtering-design.md`。
+
+- **行为**：`--world-replication --world-reliable --prediction --prediction-interest-radius N` 下，可靠日志路径的每个 epoch 都按连接裁剪成 2 个固定物体、自己的槽与距离不超过 N 的其他已占用槽，逐 tick 发送、不合并。未设半径时可靠路径仍发布全部 10 个实体；legacy 发布下半径仍被拒绝，半径的前提（`--world-replication` 与 `--prediction`）不变。
+- **实现**：`core_app_net_transport_world_adapter_register` 把 `publish_keep = net_world_prediction_keep`、`publish_keep_user_for = net_world_prediction_keep_user`、`publish_keep_ctx = transport` 移出 publication 分支，半径非 0 时两条路径都设置。Runtime adapter 每发一个 epoch 前都调用 `net_world_prediction_keep_user`，该钩子重置该槽的上下文，过滤器再从这个 epoch 的快照锁存观察者位置（依赖 `b185b018`）。`core_app_net_transport_create` 去掉 `world_reliable_publish` 的拒绝；`main.c` 去掉「--prediction-interest-radius conflicts with --world-reliable」。
+- **测试**：
+  - `world_prediction_interest_refuses_the_reliable_publish` 改为 `world_prediction_interest_accepts_the_reliable_publish`：可靠发布加半径 10 与上限都被接受，上限 + 1、缺 `--prediction`、可靠加 legacy 仍被拒绝。
+  - 新增 `world_prediction_interest_reliable_culls_every_epoch_per_connection`：三个连接（0、5、100，半径 10），C 在 100 与 10 之间往返。每个连接 16 个 tick 各收一包，从记录起点起每包的目标 id 都等于服务端该 tick 快照按该连接视图裁剪后的 id；每个 tick 的当前包中各槽出现与否与半径判定一致；1 个 full、无跳号、NEED_FULL 为 0、无驱逐。A 看 C 离开 2 次、进入 3 次（tick 2 时所有物体都在 0），全部为 delta。同一日程在 publication 路径上运行，最后视图相同。
+  - 命令行合同：`interest_radius_with_world_reliable` 拒绝断言改为 `interest_radius_with_world_reliable_reaches_runtime`（走到运行时，不是 CLI 错误）。
+- **真实进程场景**：`test_core_app_network_world_reliable_prediction_interest`（MODE=world_reliable_prediction_interest，客户端模式 `world-reliable-prediction-interest`，服务端 `--world-replication --world-reliable --prediction --prediction-interest-radius 5`，两设备 keyring）。
+  - 流程：可靠服务端的 tick 远快于对端重建，日志读者落后超过 `CORE_APP_NET_WORLD_LOG_CAPACITY` 会被驱逐，所以 A 与 `world_reliable_prediction` 一样逐包读完即 ACK，连接关闭后再按序重建并逐包检查槽的出现。A 读完第 3 包后 B 认证；B 依次移动到 8、5、13、5，每次确认后 A 再读 40 包。
+  - 实测（build-aoi-net）：171 包，1 full、170 delta，无跳号、无断链。日志从 tick 1 开始，A 的槽尚未占用的前 4 包只有固定物体与 A 未占用的槽实体；之后每包都有 A 自己的槽（位置 0）。折叠重复后视图依次为 unopened、absent、b0、absent、b5、absent、b5：B 出现 1 次、离开 2 次、再进入 2 次，全部为 delta，A 端 `need_full_packets=0`。
+  - 服务端 `network_world_stats` 为 `opened=2 closed=2 need_full=0 rejected=0 full_publishes=2 reliable=1 reliable_evictions=1`，prediction `applied=8`，联网与离线 trace 相同。被驱逐的是 B 的读者：B 从不读自己的 World 包；A 只有 1 个 full、无跳号，说明 A 的读者没有被驱逐。场景允许至多 1 次驱逐。
+  - RED：过滤器临时改为保留全部实体（确认 `core_app` 重新链接）时，场景在 `b_present_exactly_within_radius`、`leave_and_reenter_as_deltas` 等处判红，视图为 `other8,other7`；进程内新测试与原有 4 个裁剪测试同时判红。只在可靠分支不设裁剪字段时，场景同样判红，进程内只有新测试判红。恢复后通过。
+
+仍未完成：多维空间索引、按身份的裁剪范围、关卡多用户 simulation、物理角色。TSan 下真实 core_app 进程场景受既有 Lua longjmp 限制，未计为通过。
+
+本提交自身的远端工作流结果不在此预写。
