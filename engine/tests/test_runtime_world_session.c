@@ -6208,7 +6208,8 @@ TEST(publish_log_keep_resolves_the_user_for_every_epoch_of_one_drain)
 
     resolves_before = g_latched[0].resolves;
     ASSERT_TRUE(log_notice_drain(&fixture));
-    ASSERT_TRUE(g_latched[0].resolves - resolves_before >= 3u);
+    /* one resolve per epoch sent, plus the final call that finds the log idle */
+    ASSERT_EQ(g_latched[0].resolves - resolves_before, 4u);
     ASSERT_TRUE(break_world_session_sender_state(fixture.session, KEY_A, &state));
     ASSERT_EQ(state.next_delta_id, 5u);
     ASSERT_EQ(state.history_count, 3u);

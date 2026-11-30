@@ -111,8 +111,10 @@
 # B is within 5 of A, so the collapsed views run unopened, absent, b0, absent,
 # b5, absent, b5. Each change of
 # B's presence is a delta and A never needs a full. A's first packet is the
-# full of tick 1. B never ACKs its first full, so exactly one log reader, B's,
-# is evicted.
+# full of whichever tick the server published when A's connection opened
+# (the client's connect races core_app's first ticks), and A's packets then
+# cover the following ticks without a gap. B never ACKs its first full, so
+# exactly one log reader, B's, is evicted.
 #
 # MODE=offline: the same scenario twice without --network must give
 # byte-identical traces with no network line. In a build without the
@@ -854,8 +856,8 @@ if(MODE STREQUAL "world_reliable_prediction_interest")
     endforeach()
     # B never ACKs its first full, so the publish_log_max_unacked gate holds
     # B's reader while ~170 ticks pass a 32-entry log: it is evicted exactly
-    # once and never peeked again. A's single full, first_tick=1 and no gap
-    # show A's reader never was.
+    # once and never peeked again. Any eviction of A would make this 2 (and
+    # force a second full for A).
     foreach(pair reliable_evictions=1 reliable_backlog_max=32)
         if(NOT world_stats MATCHES " ${pair}( |$)")
             message(FATAL_ERROR "expected ${pair} (only B's reader is evicted): ${world_stats}")
@@ -881,12 +883,17 @@ if(MODE STREQUAL "world_reliable_prediction_interest")
        CMAKE_MATCH_3 LESS 1)
         message(FATAL_ERROR "every packet after the full must be a delta, with A's own slot once it is occupied: ${report}")
     endif()
-    if(NOT report MATCHES "world_reliable_prediction_interest b_present=[0-9]+ b_absent=[0-9]+ first_tick=1 last_tick=([0-9]+)\n")
-        message(FATAL_ERROR "A's first packet must be the full of tick 1:\n${report}")
+    # the first tick depends on when A's connection opened; only contiguity
+    # is fixed
+    if(NOT report MATCHES "world_reliable_prediction_interest b_present=[0-9]+ b_absent=[0-9]+ first_tick=([0-9]+) last_tick=([0-9]+)\n")
+        message(FATAL_ERROR "the report lacks A's first and last tick:\n${report}")
     endif()
-    if(NOT CMAKE_MATCH_1 EQUAL reliable_packets)
-        message(FATAL_ERROR "A's packets must cover ticks 1..${reliable_packets}: ${report}")
+    set(reliable_first_tick "${CMAKE_MATCH_1}")
+    math(EXPR reliable_covered "${CMAKE_MATCH_2} - ${CMAKE_MATCH_1} + 1")
+    if(reliable_first_tick LESS 1 OR NOT reliable_covered EQUAL reliable_packets)
+        message(FATAL_ERROR "A's ${reliable_packets} packets must cover consecutive ticks from first_tick: ${report}")
     endif()
+    message(STATUS "reliable World prediction interest: first_tick=${reliable_first_tick}")
     if(NOT report MATCHES "session_welcome peer=reliableinteresta " OR
        NOT report MATCHES "session_welcome peer=reliableinterestb ")
         message(FATAL_ERROR "both reliable interest peers must be welcomed:\n${report}")

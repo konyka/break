@@ -2584,8 +2584,10 @@ static void scenario_world_reliable_prediction(void) {
  * of scenario_world_prediction_interest (8, 5, 13, 5), each one tick long, so
  * every epoch shows B at one of those settled positions; A keeps reading
  * NET_CLIENT_RELIABLE_INTEREST_SETTLE packets after each confirmed move. Once
- * both are closed, A rebuilds every packet in order. The log starts at tick 1,
- * before A's slot is occupied, so the first packets show only the fixed
+ * both are closed, A rebuilds every packet in order. A's log reader starts at
+ * the epoch the server publishes in the tick that opens A's connection, at
+ * whatever tick that is. A's slot is occupied only after the TLS handshake
+ * and AUTH, which take later ticks, so the first packets show only the fixed
  * objects and A's unoccupied slot entity (the slot index A's occupied slot
  * later has); A's slot must be occupied, at 0,
  * before B connects and from then on after every packet, with B's slot there
@@ -2617,8 +2619,8 @@ static bool world_reliable_interest_send_step(NetClient *b, BreakPrediction *p,
 
 static void world_reliable_interest_label(const WorldInterestView *view, char *out, usize size) {
     if (!view->own_present) {
-        /* the log starts at tick 1, before A's slot is occupied: its entity
-         * is then the only slot in A's view */
+        /* A's first epochs come from ticks before A authenticated: its
+         * unoccupied entity is then the only slot in A's view */
         snprintf(out, size, view->fixed_present && view->others == 1u && !view->b_present
                                 ? "unopened"
                                 : "other%u",
