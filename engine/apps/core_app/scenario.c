@@ -341,13 +341,52 @@ void core_app_level_user_log_clear(CoreAppLevelUserLog *log) {
 
 static bool level_user_accel(const char *token, i32 *out);
 
+/* One line without its newline, bytes counted rather than strlen'd so an
+ * embedded NUL is a hard error. False means malformed input (overlong line,
+ * NUL) or a read error; *out_eof is set only when the file ended before any
+ * byte of the line. */
+static bool level_user_stream_read_line(FILE *file, char *buffer, usize capacity,
+                                        usize *out_length, bool *out_eof) {
+    usize length = 0u;
+    *out_eof = false;
+    for (;;) {
+        int c = fgetc(file);
+        if (c == EOF) {
+            if (ferror(file)) return false;
+            *out_eof = length == 0u;
+            break;
+        }
+        if (c == 0 || length + 1u >= capacity) return false;
+        if (c == '\n') break;
+        buffer[length++] = (char)c;
+    }
+    buffer[length] = '\0';
+    *out_length = length;
+    return true;
+}
+
 CoreAppScenarioStatus core_app_level_user_log_stream_open(const char *path,
                                                           CoreAppLevelUserLogStream *stream) {
+    char header[64];
+    usize length = 0u;
+    bool eof = false;
     if (!stream) return CORE_APP_SCENARIO_INVALID;
     memset(stream, 0, sizeof(*stream));
     if (!path) return CORE_APP_SCENARIO_INVALID;
     stream->file = fopen(path, "rb");
     if (!stream->file) return CORE_APP_SCENARIO_INVALID;
+    /* the header is validated here, so a bad file fails at startup */
+    if (!level_user_stream_read_line(stream->file, header, sizeof(header), &length, &eof) ||
+        eof) {
+        core_app_level_user_log_stream_close(stream);
+        return CORE_APP_SCENARIO_INVALID;
+    }
+    if (length > 0u && header[length - 1u] == '\r') header[length - 1u] = '\0';
+    if (strcmp(header, "core-app-level-users 1") != 0) {
+        core_app_level_user_log_stream_close(stream);
+        return CORE_APP_SCENARIO_INVALID;
+    }
+    stream->saw_header = true;
     return CORE_APP_SCENARIO_OK;
 }
 
@@ -357,7 +396,7 @@ void core_app_level_user_log_stream_close(CoreAppLevelUserLogStream *stream) {
     memset(stream, 0, sizeof(*stream));
 }
 
-CoreAppScenarioStatus core_app_level_user_log_stream_next(CoreAppLevelUserLogStream *stream,
+static CoreAppScenarioStatus level_user_stream_next_inner(CoreAppLevelUserLogStream *stream,
                                                           CoreAppLevelUserLogEntry *out,
                                                           bool *has_entry) {
     if (!stream || !out || !has_entry || !stream->file) return CORE_APP_SCENARIO_INVALID;
@@ -374,16 +413,16 @@ CoreAppScenarioStatus core_app_level_user_log_stream_next(CoreAppLevelUserLogStr
         u64 has_input = 0u;
         usize length;
         CoreAppLevelUserLogEntry entry;
-        if (!fgets(buffer, (int)sizeof(buffer), stream->file)) {
-            if (ferror(stream->file)) return CORE_APP_SCENARIO_INVALID;
-            stream->eof = true;
-            return stream->saw_header ? CORE_APP_SCENARIO_OK : CORE_APP_SCENARIO_INVALID;
-        }
-        length = strlen(buffer);
-        if (length > 0u && buffer[length - 1u] == '\n') {
-            buffer[--length] = '\0';
-        } else if (!feof(stream->file)) {
-            return CORE_APP_SCENARIO_INVALID; /* line longer than the buffer */
+        {
+            bool eof = false;
+            if (!level_user_stream_read_line(stream->file, buffer, sizeof(buffer), &length,
+                                             &eof)) {
+                return CORE_APP_SCENARIO_INVALID;
+            }
+            if (eof) {
+                stream->eof = true;
+                return stream->saw_header ? CORE_APP_SCENARIO_OK : CORE_APP_SCENARIO_INVALID;
+            }
         }
         if (length > 0u && buffer[length - 1u] == '\r') buffer[--length] = '\0';
         if (length == 0u || length > CORE_APP_SCENARIO_MAX_LINE) {
@@ -433,6 +472,17 @@ CoreAppScenarioStatus core_app_level_user_log_stream_next(CoreAppLevelUserLogStr
         *has_entry = true;
         return CORE_APP_SCENARIO_OK;
     }
+}
+
+CoreAppScenarioStatus core_app_level_user_log_stream_next(CoreAppLevelUserLogStream *stream,
+                                                          CoreAppLevelUserLogEntry *out,
+                                                          bool *has_entry) {
+    CoreAppScenarioStatus status;
+    if (!stream || !out || !has_entry) return CORE_APP_SCENARIO_INVALID;
+    if (stream->failed) return CORE_APP_SCENARIO_INVALID;
+    status = level_user_stream_next_inner(stream, out, has_entry);
+    if (status != CORE_APP_SCENARIO_OK) stream->failed = true;
+    return status;
 }
 
 static bool level_user_log_append(CoreAppLevelUserLog *log, u32 *capacity,

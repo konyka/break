@@ -2550,11 +2550,14 @@ static size_t level_user_core_trace(char *out, size_t cap) {
                       strncmp(event, "event=keyring", 13u) == 0)) {
             continue;
         }
-        if (used + strlen(line) + 1u < cap) {
-            memcpy(out + used, line, strlen(line));
-            used += strlen(line);
-            out[used] = '\0';
+        if (used + strlen(line) + 1u >= cap) {
+            /* never let a truncated prefix pass as a whole-trace comparison */
+            fclose(trace);
+            return (size_t)-1;
         }
+        memcpy(out + used, line, strlen(line));
+        used += strlen(line);
+        out[used] = '\0';
     }
     fclose(trace);
     return used;
@@ -2791,14 +2794,15 @@ TEST(level_users_replay_rejects_unconsumed_entries) {
 }
 
 TEST(level_users_replay_streams_beyond_the_whole_file_cap) {
+    /* the whole filtered trace is compared, several hundred KB per run */
     static const char scenario_text[] =
         "core-app-scenario 1\n"
         "seed 12648430\n"
         "fixed-dt-ns 16666667\n"
         "1 level\n"
         "520 quit\n";
-    char networked[65536];
-    char replayed[65536];
+    static char networked[4u * 1024u * 1024u];
+    static char replayed[4u * 1024u * 1024u];
     char record_path[512];
     LevelUserProbe probe;
     LevelUserRunConfig run;
@@ -2839,6 +2843,93 @@ TEST(level_users_replay_streams_beyond_the_whole_file_cap) {
     ASSERT_EQ(level_user_core_trace(replayed, sizeof(replayed)), strlen(networked));
     ASSERT_STR_EQ(replayed, networked);
     (void)remove(record_path);
+}
+
+
+static const char *level_stream_file(const char *name, const void *bytes, usize size,
+                                     char *path, usize capacity) {
+    FILE *file;
+    test_tmp(path, (int)capacity, name);
+    file = fopen(path, "wb");
+    if (!file) return NULL;
+    if (size != 0u && fwrite(bytes, 1u, size, file) != size) {
+        fclose(file);
+        return NULL;
+    }
+    if (fclose(file) != 0) return NULL;
+    return path;
+}
+
+TEST(level_user_log_stream_validates_lines_and_latches_failures) {
+    char path[512];
+    CoreAppLevelUserLogStream stream;
+    CoreAppLevelUserLogEntry entry;
+    bool has = false;
+    /* CRLF, then a final line without a trailing newline, then EOF twice. */
+    const char *text = "core-app-level-users 1\r\n1 5 0 77 1 -8 8\r\n1 6 0 77 0 0 0";
+    ASSERT_NOT_NULL(level_stream_file("core_app_level_stream", text, strlen(text), path,
+                                      sizeof(path)));
+    ASSERT_EQ(core_app_level_user_log_stream_open(path, &stream), CORE_APP_SCENARIO_OK);
+    ASSERT_EQ(core_app_level_user_log_stream_next(&stream, &entry, &has), CORE_APP_SCENARIO_OK);
+    ASSERT_TRUE(has);
+    ASSERT_EQ(entry.generation, 1u);
+    ASSERT_EQ(entry.tick, 5u);
+    ASSERT_EQ(entry.intent.ax, -8);
+    ASSERT_EQ(core_app_level_user_log_stream_next(&stream, &entry, &has), CORE_APP_SCENARIO_OK);
+    ASSERT_TRUE(has);
+    ASSERT_EQ(entry.tick, 6u);
+    ASSERT_EQ(core_app_level_user_log_stream_next(&stream, &entry, &has), CORE_APP_SCENARIO_OK);
+    ASSERT_FALSE(has);
+    ASSERT_EQ(core_app_level_user_log_stream_next(&stream, &entry, &has), CORE_APP_SCENARIO_OK);
+    ASSERT_FALSE(has);
+    core_app_level_user_log_stream_close(&stream);
+    (void)remove(path);
+
+    /* a bad header fails at open */
+    ASSERT_NOT_NULL(level_stream_file("core_app_level_stream", "nope\n1 5 0 77 1 -8 8\n", 22u,
+                                      path, sizeof(path)));
+    ASSERT_EQ(core_app_level_user_log_stream_open(path, &stream), CORE_APP_SCENARIO_INVALID);
+    ASSERT_EQ(core_app_level_user_log_stream_next(&stream, &entry, &has),
+              CORE_APP_SCENARIO_INVALID);
+    core_app_level_user_log_stream_close(&stream);
+    (void)remove(path);
+
+    /* an embedded NUL is invalid, and the failure is latched */
+    {
+        static const char with_nul[] = "core-app-level-users 1\n1 5 0 77 1 -8 8\n\0junk";
+        ASSERT_NOT_NULL(level_stream_file("core_app_level_stream", with_nul,
+                                          sizeof(with_nul) - 1u, path, sizeof(path)));
+        ASSERT_EQ(core_app_level_user_log_stream_open(path, &stream), CORE_APP_SCENARIO_OK);
+        ASSERT_EQ(core_app_level_user_log_stream_next(&stream, &entry, &has),
+                  CORE_APP_SCENARIO_OK);
+        ASSERT_TRUE(has);
+        ASSERT_EQ(core_app_level_user_log_stream_next(&stream, &entry, &has),
+                  CORE_APP_SCENARIO_INVALID);
+        ASSERT_EQ(core_app_level_user_log_stream_next(&stream, &entry, &has),
+                  CORE_APP_SCENARIO_INVALID);
+        core_app_level_user_log_stream_close(&stream);
+        (void)remove(path);
+    }
+
+    /* an overlong line is invalid */
+    {
+        char big[700];
+        FILE *file;
+        memset(big, '1', sizeof(big));
+        test_tmp(path, sizeof(path), "core_app_level_stream");
+        file = fopen(path, "wb");
+        ASSERT_NOT_NULL(file);
+        ASSERT_TRUE(fputs("core-app-level-users 1\n", file) >= 0);
+        ASSERT_EQ(fwrite(big, 1u, sizeof(big), file), sizeof(big));
+        ASSERT_EQ(fclose(file), 0);
+        ASSERT_EQ(core_app_level_user_log_stream_open(path, &stream), CORE_APP_SCENARIO_OK);
+        ASSERT_EQ(core_app_level_user_log_stream_next(&stream, &entry, &has),
+                  CORE_APP_SCENARIO_INVALID);
+        ASSERT_EQ(core_app_level_user_log_stream_next(&stream, &entry, &has),
+                  CORE_APP_SCENARIO_INVALID);
+        core_app_level_user_log_stream_close(&stream);
+        (void)remove(path);
+    }
 }
 
 TEST_MAIN_BEGIN()
@@ -2930,4 +3021,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(level_users_replay_rejects_stale_entries);
     RUN_TEST(level_users_replay_rejects_unconsumed_entries);
     RUN_TEST(level_users_replay_streams_beyond_the_whole_file_cap);
+    RUN_TEST(level_user_log_stream_validates_lines_and_latches_failures);
 TEST_MAIN_END()

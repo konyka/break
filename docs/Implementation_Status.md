@@ -15401,3 +15401,12 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **测试**：`test_core_app_runtime` 88/88（新增 `level_users_replay_rejects_stale_entries`、`level_users_replay_rejects_unconsumed_entries`、`level_users_replay_streams_beyond_the_whole_file_cap`，后者 8 槽 × 519 tick = 4152 条记录，超过旧 4096 条与 64 KiB 上限）；`test_core_app_net_transport` 107/107（新增 `level_users_two_slots_publish_and_close_clears_state`）。
 
 本提交自身的远端工作流结果不在此预写。
+
+## core_app：level-users 复审修正（2026-11-30）
+
+- 流式读取器按字节读行（内嵌 NUL 与超长行判 INVALID），失败后保持失败，header 在 open 时校验；`level_user_log_stream_validates_lines_and_latches_failures` 覆盖 CRLF、无尾换行、EOF、坏 header、NUL、超长行与失败 latch。
+- `level_user_core_trace` 缓冲不足时返回 `(size_t)-1`，大记录用例改用 4 MiB 静态缓冲，完整 trace 比较不再可能退化为前缀比较。
+- 关闭用例补上另一槽不变与该槽 13..16 全零。
+- **验证**：`test_core_app_runtime` 89/89、`test_core_app_net_transport` 107/107（net 与 ASan），新 TLS 场景、target contract 与命名合同通过。
+
+本提交自身的远端工作流结果不在此预写。

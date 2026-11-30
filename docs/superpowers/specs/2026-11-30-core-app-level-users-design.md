@@ -111,3 +111,9 @@ session 不进 trace。
 - **replay 不再静默丢弃**：早于当前 (generation, tick) 的条目现在使运行失败，而不是跳过；运行成功结束前要求记录全部消费完（`stage=replay_incomplete`），否则以退出码 2 失败。用例：`level_users_replay_rejects_stale_entries`（level 晚于首条记录加载）、`level_users_replay_rejects_unconsumed_entries`（quit 之后仍有记录）。
 - **关闭与多槽覆盖**：新增测试口 `core_app_net_transport_prediction_close_for_test`，用例 `level_users_two_slots_publish_and_close_clears_state` 验证两个槽各自的状态、关闭后该槽组件清零且从意图中消失。上文「两连接互相可见」指的是这条进程内路径加上既有 full/delta 发布；真实 TLS 场景仍是单连接。
 - **与 §4 的输入轴差异**：§4 写 ay=8，实现的真实 TLS 场景用 ax=8、ay=0（strafe，x 方向），因为 x 的变化比 forward 更直观；§4 原文保留，在此说明。
+
+## 9. 复审修正（2026-11-30）
+
+- 流式读取器按字节读行，内嵌 NUL、超长行、读错误都判 INVALID 且失败后保持失败（`failed`  latch），header 在 `open` 时校验（含 CR 剥离）；新增 `level_user_log_stream_validates_lines_and_latches_failures` 覆盖 CRLF、无尾换行、EOF、坏 header、NUL、超长行与失败 latch。
+- 测试辅助 `level_user_core_trace` 在缓冲不足时返回 `(size_t)-1`，不再让截断的前缀冒充完整比较；大记录用例改用 4 MiB 静态缓冲。
+- 关闭用例补上另一槽不受影响与该槽 13..16 全部为零的检查。

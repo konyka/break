@@ -116,6 +116,7 @@ typedef struct CoreAppLevelUserLogStream {
     FILE *file;
     bool saw_header;
     bool eof;
+    bool failed;
     u64 last_generation;
     u32 last_tick;
     u32 last_slot;
