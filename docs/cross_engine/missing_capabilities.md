@@ -1278,3 +1278,7 @@ authority handoff 和默认全局公平调度仍未交付。正常断连顺序�
 上文多次列为未交付的「关卡多用户 simulation」与「物理角色」现由 `core_app --world-replication --prediction --level-users` 交付：每个已认证连接在权威关卡 simulation 中拥有一个 `CharacterController` 物理角色，由该连接的预测输入驱动（`strafe = ax/8`、`forward = ay/8`），位置经 World 槽实体组件 13..16 对所有连接发布。联网输入经有界、校验、可记录的意图通道进入 simulation，`--level-users-record` / `--level-users-replay` 使联网运行可离线逐行重放。设计见 `docs/superpowers/specs/2026-11-30-core-app-level-users-design.md`，实现记录见 `docs/design/core_app_integration.md` 同日补充。
 
 仍未交付：客户端对物理角色的预测与校正、远端用户与关卡玩法对象（区域、物品、载具、chaser）的交互、用户间碰撞、远端用户的渲染与存档、按物理位置的 AOI 裁剪、三维预测体、跨进程身份目录、匿名模式。旧条目保留原文。
+
+## 补充（2026-11-30）：匿名模式已交付
+
+「匿名模式（不向其他连接公开 `key_id` 的选项）」由 `--prediction-anonymous` 交付：预测槽实体不再携带组件 10，任何连接都读不到设备 `key_id`；认证与 `session_ids` 不变。实现与验证见 `docs/design/core_app_integration.md` 同日补充。按连接选择性公开 `key_id`（只对自己的槽可见）未交付，需要视图层的组件级重写。旧条目保留原文。

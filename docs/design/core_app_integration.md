@@ -2183,3 +2183,7 @@ core_app --network --bind HOST:PORT --tls-cert PATH --tls-key PATH
 - **重放改为流式**：`core_app_level_user_log_stream_open/next/close`（`scenario.{h,c}`）逐行读取并校验，规则与整块解析器相同，但没有 4096 条 / 64 KiB 上限。此前 8 槽约 8.6 秒后记录就超过整块解析上限、再也无法重放；现在 `level_users_replay_streams_beyond_the_whole_file_cap` 以 4152 条记录验证重放逐行一致。
 - **重放严格消费**：早于当前 (generation, tick) 的条目使运行失败（不再静默跳过）；成功退出前要求记录全部消费，否则 `stage=replay_incomplete` 且退出码 2。用例 `level_users_replay_rejects_stale_entries`、`level_users_replay_rejects_unconsumed_entries`。
 - **关闭与多槽**：`core_app_net_transport_prediction_close_for_test` 模拟断开；`level_users_two_slots_publish_and_close_clears_state` 验证两槽各自状态、关闭后清零并缺席。
+
+## 补充（2026-11-30）：预测槽匿名模式（--prediction-anonymous）
+
+`core_app --world-replication --prediction --prediction-anonymous` 下，预测槽实体不注册、不携带组件 10（AUTH v2 的 `key_id`），因此任何连接都无法从 World 中读到任何设备的 `key_id`。认证、keyring、`session_ids` 的使用不变；组件 7..12 与 `--level-users` 的 13..16 行为不变，schema 哈希因缺少组件 10 而不同。选择「全局不公开」而不是「只对自己的槽可见」，是因为后者需要视图层的组件级重写，而客户端自己的 `key_id` 本来就由自己持有，无需从 World 读回。进程内 `prediction_anonymous_omits_the_key_id_component` 验证组件 10 不存在且运动组件正常；真实 TLS 场景 `test_core_app_network_world_prediction_anonymous` 复用 world_prediction 流程，断言组件 10 缺失、其余状态与本地推进一致。设计见 `docs/superpowers/specs/2026-11-30-prediction-anonymous-design.md`。

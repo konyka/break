@@ -15418,3 +15418,13 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **边界**：Windows 上未验证 TLS 场景（需要 Snowflake 与 OpenSSL）；`test_break_session` 等 Snowflake 用例的 Windows 结果以远端 CI 为准。
 
 本提交自身的远端工作流结果不在此预写。
+
+## core_app：预测槽匿名模式（2026-11-30）
+
+- **行为**：新增 `--prediction-anonymous`（需 `--world-replication --prediction`）。预测槽实体不注册、不写入组件 10（设备 `key_id`），任何连接都无法从 World 读到 `key_id`；认证、`session_ids` 与其余组件不变，schema 哈希仅在该模式下不同。设计 `docs/superpowers/specs/2026-11-30-prediction-anonymous-design.md`，记录见 `docs/design/core_app_integration.md` 同日补充。
+- **测试**：`prediction_anonymous_omits_the_key_id_component`（组件 10 不存在，位置/速度/y 正常）、`prediction_anonymous_off_keeps_the_key_id_component`（默认组件 10 存在）、`prediction_anonymous_requires_world_replication_and_prediction`；CLI 前提与 help 合同；真实 TLS `test_core_app_network_world_prediction_anonymous`（客户端同样不注册组件 10，状态与本地推进一致，组件 10 缺失），`test_core_app_network_world_prediction` 回归通过。
+- **变异**：匿名时仍写组件 10 使 3 个进程内用例判红；匿名时仍注册组件 10 使 TLS 场景判红（客户端 schema 不含组件 10）。恢复后通过。
+- **验证**：`test_core_app_net_transport` 110/110（net 与 ASan），相关 TLS 场景、target contract 与命名合同通过。
+- **未交付**：按连接选择性公开 `key_id`（只对自己的槽可见），需要视图层组件级重写。
+
+本提交自身的远端工作流结果不在此预写。

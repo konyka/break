@@ -308,6 +308,19 @@ if(NETWORK_ENABLED AND NETWORK_TRANSPORT)
     if(NOT help_out MATCHES "--level-users")
         record_error("help does not list --level-users: ${help_out}")
     endif()
+    expect_exit(prediction_anonymous_without_network 2 --prediction-anonymous)
+    expect_last_error(prediction_anonymous_without_network "network options require --network")
+    expect_exit(prediction_anonymous_without_options 2 ${interest_network}
+        --prediction-anonymous)
+    expect_last_error(prediction_anonymous_without_options
+        "--prediction-anonymous requires --world-replication and --prediction")
+    expect_exit(prediction_anonymous_without_prediction 2 ${interest_network}
+        --world-replication --prediction-anonymous)
+    expect_last_error(prediction_anonymous_without_prediction
+        "--prediction-anonymous requires --world-replication and --prediction")
+    if(NOT help_out MATCHES "--prediction-anonymous")
+        record_error("help does not list --prediction-anonymous: ${help_out}")
+    endif()
     expect_exit(level_users_replay_with_network 2 --network --level-users-replay users.log)
     expect_last_error(level_users_replay_with_network
         "--level-users-replay conflicts with --network")

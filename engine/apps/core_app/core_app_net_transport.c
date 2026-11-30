@@ -403,6 +403,7 @@ struct CoreAppNetTransport {
     /* Level users: per-slot FIFO of accepted prediction inputs (oldest at
      * level_user_head), and the last state the runtime handed back. */
     bool level_users;
+    bool prediction_anonymous;
     u8 level_user_inputs[CORE_APP_NET_MAX_CONNECTIONS][CORE_APP_LEVEL_USERS_MAX]
                         [CORE_APP_PREDICTION_INPUT_BYTES];
     u32 level_user_head[CORE_APP_NET_MAX_CONNECTIONS];
@@ -1188,6 +1189,8 @@ static bool net_world_create_prediction_slots(CoreAppNetTransport *t) {
     const usize base_schema_count = t->level_users ? sizeof(schemas) / sizeof(schemas[0])
                                                   : sizeof(schemas) / sizeof(schemas[0]) - 4u;
     for (u32 i = 0u; i < base_schema_count; ++i) {
+        /* anonymous slots never carry the device key_id (component 10) */
+        if (t->prediction_anonymous && schemas[i].component_id == 10u) continue;
         if (break_schema_register(t->world_schemas, &schemas[i]) != BREAK_SCHEMA_OK) return false;
         world_register_component(t->world_authoritative, schemas[i].component_id,
                                  (u32)schemas[i].size);
@@ -1198,6 +1201,7 @@ static bool net_world_create_prediction_slots(CoreAppNetTransport *t) {
             return false;
         }
         for (u32 component = 0u; component < base_schema_count; ++component) {
+            if (t->prediction_anonymous && schemas[component].component_id == 10u) continue;
             if (!world_add_component(t->world_authoritative, slot,
                                      schemas[component].component_id)) {
                 return false;
@@ -1770,8 +1774,9 @@ static bool net_world_write_prediction_slot(CoreAppNetTransport *t, u32 slot) {
     return net_world_set_component(t->world_authoritative, handle, 7u, &position) &&
            net_world_set_component(t->world_authoritative, handle, 8u, &velocity) &&
            net_world_set_component(t->world_authoritative, handle, 9u, &flags) &&
-           net_world_set_component_bytes(t->world_authoritative, handle, 10u, &identity,
-                                         sizeof(identity)) &&
+           (t->prediction_anonymous ||
+            net_world_set_component_bytes(t->world_authoritative, handle, 10u, &identity,
+                                          sizeof(identity))) &&
            net_world_set_component(t->world_authoritative, handle, 11u, &position_y) &&
            net_world_set_component(t->world_authoritative, handle, 12u, &velocity_y) &&
            net_world_write_level_user(t, slot, handle);
@@ -3345,6 +3350,7 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
         !net_copy(t->port_file, sizeof(t->port_file), config->port_file) ||
         config->poll_ms > CORE_APP_NET_MAX_POLL_MS ||
         (config->level_users && (!config->world_replication || !config->prediction)) ||
+        (config->prediction_anonymous && (!config->world_replication || !config->prediction)) ||
         config->prediction_interest_radius > CORE_APP_NET_PREDICTION_INTEREST_RADIUS_MAX ||
         (config->prediction_interest_radius != 0u &&
          (!config->world_replication || !config->prediction ||
@@ -3367,6 +3373,7 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
     t->world_reliable = config->world_replication && config->world_reliable_publish;
     t->prediction = config->prediction;
     t->level_users = config->level_users;
+    t->prediction_anonymous = config->prediction_anonymous;
     t->prediction_interest_radius = config->prediction_interest_radius;
     return t;
 }

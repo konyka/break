@@ -70,6 +70,11 @@ typedef struct CoreAppNetTransportConfig {
      * batches and receives prediction snapshots (core_app_network.h
      * "Prediction channel"). The body is not a level entity. */
     bool prediction;
+    /* Anonymous prediction slots (--prediction-anonymous): slot entities do
+     * not carry component 10, so no connection can read any device's key_id
+     * from the World. Authentication is unchanged; only publication changes.
+     * Requires world_replication and prediction. */
+    bool prediction_anonymous;
     /* Level users (--level-users): each authenticated prediction connection
      * also drives a physics character in the level simulation. The transport
      * offers the intents through CoreAppNetworkHooks.level_user_intents and

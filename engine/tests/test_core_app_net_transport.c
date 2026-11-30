@@ -703,12 +703,14 @@ static bool world_fixture_start_with(AspectTransportFixture *fixture, const char
     const bool prediction = fixture->config.prediction;
     const u32 interest_radius = fixture->config.prediction_interest_radius;
     const bool level_users = fixture->config.level_users;
+    const bool prediction_anonymous = fixture->config.prediction_anonymous;
     memset(fixture, 0, sizeof(*fixture));
     fixture->config.world_use_legacy_publish = legacy;
     fixture->config.world_reliable_publish = reliable;
     fixture->config.prediction = prediction;
     fixture->config.prediction_interest_radius = interest_radius;
     fixture->config.level_users = level_users;
+    fixture->config.prediction_anonymous = prediction_anonymous;
     snprintf(fixture->cert, sizeof(fixture->cert), "%s/snow_test_cert.pem", fixtures);
     snprintf(fixture->key, sizeof(fixture->key), "%s/snow_test_key.pem", fixtures);
     test_tmp(fixture->port_file, sizeof(fixture->port_file), name);
@@ -7638,6 +7640,82 @@ TEST(level_users_two_slots_publish_and_close_clears_state) {
     aspect_fixture_dispose(&fixture);
 }
 
+
+TEST(prediction_anonymous_omits_the_key_id_component) {
+    AspectTransportFixture fixture;
+    CoreAppNetWorldTestView view;
+    const BreakConnectionKey key_a = 0x8a01u;
+    int slot_a = -1;
+    bool ready;
+    memset(&fixture, 0, sizeof(fixture));
+    fixture.config.prediction = true;
+    fixture.config.prediction_anonymous = true;
+    ready = world_fixture_start_with(&fixture, "core_app_prediction_anonymous.port", true, false) &&
+            world_fixture_open(&fixture, key_a) && world_fixture_welcome(&fixture, key_a) &&
+            core_app_net_transport_prediction_open_for_test(fixture.transport, key_a) &&
+            core_app_net_transport_prediction_apply_for_test(fixture.transport, key_a, 3, -2) &&
+            core_app_net_transport_prediction_apply_for_test(fixture.transport, key_a, 3, -2);
+    ASSERT_TRUE(ready);
+    slot_a = core_app_net_transport_world_slot_for_test(fixture.transport, key_a);
+    ASSERT_TRUE(slot_a >= 0);
+    core_app_net_transport_world_prediction_sync_for_test(fixture.transport);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view) && view.created);
+    /* no device key_id anywhere, while the motion components still work */
+    ASSERT_TRUE(world_get_component(view.authoritative, view.prediction_slots[slot_a], 10u) == NULL);
+    for (int i = 0; i < 8; ++i) {
+        ASSERT_TRUE(world_get_component(view.authoritative, view.prediction_slots[i], 10u) == NULL);
+    }
+    {
+        i32 position = 0;
+        i32 velocity = 0;
+        u32 flags = 0u;
+        ASSERT_TRUE(world_prediction_read(view.authoritative, view.prediction_slots[slot_a],
+                                          &position, &velocity, &flags));
+        ASSERT_EQ(position, 9);
+        ASSERT_EQ(velocity, 6);
+        ASSERT_EQ(flags, 1u);
+        i32 y = 0;
+        i32 vy = 0;
+        ASSERT_TRUE(world_prediction_read_y(view.authoritative, view.prediction_slots[slot_a], &y,
+                                            &vy));
+        ASSERT_EQ(y, -6);
+        ASSERT_EQ(vy, -4);
+    }
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    aspect_fixture_dispose(&fixture);
+}
+
+TEST(prediction_anonymous_off_keeps_the_key_id_component) {
+    AspectTransportFixture fixture;
+    CoreAppNetWorldTestView view;
+    const BreakConnectionKey key_a = 0x8b01u;
+    int slot_a = -1;
+    bool ready = world_prediction_start(&fixture, "core_app_prediction_named.port", true, true) &&
+                 world_fixture_open(&fixture, key_a) && world_fixture_welcome(&fixture, key_a) &&
+                 core_app_net_transport_prediction_open_for_test(fixture.transport, key_a);
+    ASSERT_TRUE(ready);
+    slot_a = core_app_net_transport_world_slot_for_test(fixture.transport, key_a);
+    ASSERT_TRUE(slot_a >= 0);
+    core_app_net_transport_world_prediction_sync_for_test(fixture.transport);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view) && view.created);
+    {
+        const u64 *identity = (const u64 *)world_get_component(view.authoritative,
+                                                              view.prediction_slots[slot_a], 10u);
+        ASSERT_NOT_NULL(identity);
+    }
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    aspect_fixture_dispose(&fixture);
+}
+
+TEST(prediction_anonymous_requires_world_replication_and_prediction) {
+    CoreAppNetTransportConfig config;
+    memset(&config, 0, sizeof(config));
+    config.prediction_anonymous = true;
+    ASSERT_TRUE(core_app_net_transport_create(&config) == NULL);
+    config.prediction = true;
+    ASSERT_TRUE(core_app_net_transport_create(&config) == NULL);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(destroy_reports_stop_timeout_and_keeps_the_reactor);
     RUN_TEST(voice_frame_counts_invalid_and_skipped_frames);
@@ -7746,4 +7824,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(level_users_disabled_keeps_the_slot_schema);
     RUN_TEST(level_users_queue_drops_the_newest_input);
     RUN_TEST(level_users_two_slots_publish_and_close_clears_state);
+    RUN_TEST(prediction_anonymous_omits_the_key_id_component);
+    RUN_TEST(prediction_anonymous_off_keeps_the_key_id_component);
+    RUN_TEST(prediction_anonymous_requires_world_replication_and_prediction);
 TEST_MAIN_END()
