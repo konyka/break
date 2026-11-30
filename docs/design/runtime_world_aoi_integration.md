@@ -226,3 +226,12 @@ witness，用 `break_aoi_compute` 得到 scope，经 `break_net_entity_map` 绑�
 - **验证**：进程内 `world_prediction_interest_reliable_culls_every_epoch_per_connection`（三个连接逐 epoch 与该连接视图一致、无跳号、无 NEED_FULL、离开与再进入均为 delta，最后视图与 publication 路径相同）；真实进程场景 `test_core_app_network_world_reliable_prediction_interest`（两设备 keyring，半径 5）。详细记录见 `docs/design/core_app_integration.md` 同日补充。
 
 仍未交付：多维位置与空间索引、按身份或按组的裁剪范围、固定诊断对象的裁剪、关卡多用户 simulation、物理角色。
+
+## 补充（2026-11-30）：core_app 预测槽的多维位置以二维交付
+
+上文各节「仍未交付」中的「多维位置与空间索引」对 core_app 预测槽已部分交付：预测体改为二维（状态 `[0] x`、`[4] vx`、`[8] y`、`[12] vy`，输入 `[0] ax`、`[4] ay`），槽实体新增组件 11（y）与 12（vy），`--prediction-interest-radius N` 改为按二维环距离裁剪：每轴取 u32 环距离 `min(d, 2^32 - d)`，`dx² + dy² <= N²`，全部 u64 整数运算。publication 与可靠日志两条路径共用同一谓词，y 恒为 0 时结果与一维规则相同。旧文保留。
+
+- **不接 `break_aoi` 网格**：这是有意的取舍，不是遗漏。core_app 最多 8 个槽，逐对比较是 28 次整数运算；`break_aoi` 用 f32 坐标，u32 环上的位置超过 2^24 后失去精度，环回绕也无法表达。`break_aoi` 网格仍是实体多、有空间语义的宿主的接入路径（见上文 2026-11-26 结论与设计 `docs/superpowers/specs/2026-11-30-prediction-body-2d-design.md` §2）。
+- **验证**：进程内 `world_prediction_interest_full_culls_by_the_2d_distance` 与三设备真实 TLS `world_prediction_interest_diagonal_enter_travels_as_a_delta`（半径 5，A (0,0)、B (3,4)、C (4,4)；C 移到 (3,4) 后以 delta 进入，NEED_FULL 为 0）；真实进程场景 `test_core_app_network_world_prediction` 断言组件 11、12 等于本地推进结果。详细记录见 `docs/design/core_app_integration.md` 同日补充。
+
+仍未交付：三维、按身份或按组的裁剪范围、固定诊断对象的裁剪、关卡多用户 simulation、物理角色。

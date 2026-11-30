@@ -1914,27 +1914,43 @@ static void scenario_prediction(void) {
  * the server sends no further World packet; it then sends the inputs below in
  * one batch and waits for the server's prediction snapshot of the last tick.
  * Only then does it ACK the full, and it keeps ACKing and rebuilding World
- * packets until its own slot entity (components 7..9) shows the state that
- * core_app_prediction_step computes locally from those inputs. Component 10 of
- * that slot must be the peer's own key_id, its 8 bytes little-endian. */
+ * packets until its own slot entity (components 7, 8, 9, 11 and 12) shows the
+ * state that core_app_prediction_step computes locally from those inputs, on
+ * both axes. Component 10 of that slot must be the peer's own key_id, its 8
+ * bytes little-endian. */
 #define NET_CLIENT_WORLD_PREDICTION_INPUTS 3u
 #define NET_CLIENT_WORLD_PREDICTION_PACKETS 8u
 #define NET_CLIENT_WORLD_PREDICTION_SLOTS 8u
 
-/* The state those inputs reach from rest: velocity 2, 4, 3; position 2, 6, 9. */
+/* The state those inputs reach from rest: velocity 2, 4, 3; position 2, 6, 9.
+ * On y (world_prediction only): velocity -3, -2, -6; position -3, -5, -11. */
 #define NET_CLIENT_WORLD_PREDICTION_POSITION 9
 #define NET_CLIENT_WORLD_PREDICTION_VELOCITY 3
+#define NET_CLIENT_WORLD_PREDICTION_Y (-11)
+#define NET_CLIENT_WORLD_PREDICTION_VY (-6)
 
 static const i32 k_world_prediction_accels[NET_CLIENT_WORLD_PREDICTION_INPUTS] = {2, 2, -1};
+static const i32 k_world_prediction_accels_y[NET_CLIENT_WORLD_PREDICTION_INPUTS] = {-3, 1, -4};
 
 typedef struct WorldPredictionSlots {
     u32 occupied;
     u32 occupied_slot;
     i32 position;
     i32 velocity;
+    i32 y;
+    i32 vy;
     u64 identity;
     bool complete;
 } WorldPredictionSlots;
+
+/* One input: [0] ax, [4] ay, little-endian. */
+static void world_prediction_input(u8 in[CORE_APP_PREDICTION_INPUT_BYTES], i32 accel_x,
+                                   i32 accel_y) {
+    for (u32 b = 0u; b < 4u; ++b) {
+        in[b] = (u8)((u32)accel_x >> (8u * b));
+        in[4u + b] = (u8)((u32)accel_y >> (8u * b));
+    }
+}
 
 static void world_prediction_read_slots(const WorldPeer *peer, WorldPredictionSlots *out) {
     memset(out, 0, sizeof(*out));
@@ -1945,7 +1961,9 @@ static void world_prediction_read_slots(const WorldPeer *peer, WorldPredictionSl
         const i32 *velocity = (const i32 *)world_get_component(peer->world, slot, 8u);
         const u32 *flags = (const u32 *)world_get_component(peer->world, slot, 9u);
         const void *identity = world_get_component(peer->world, slot, 10u);
-        if (!position || !velocity || !flags || !identity) {
+        const i32 *y = (const i32 *)world_get_component(peer->world, slot, 11u);
+        const i32 *vy = (const i32 *)world_get_component(peer->world, slot, 12u);
+        if (!position || !velocity || !flags || !identity || !y || !vy) {
             out->complete = false;
             continue;
         }
@@ -1954,6 +1972,8 @@ static void world_prediction_read_slots(const WorldPeer *peer, WorldPredictionSl
             out->occupied_slot = i;
             out->position = *position;
             out->velocity = *velocity;
+            out->y = *y;
+            out->vy = *vy;
             memcpy(&out->identity, identity, sizeof(out->identity));
         }
     }
@@ -1981,6 +2001,8 @@ static void scenario_world_prediction(void) {
     u8 expected_state[CORE_APP_PREDICTION_STATE_BYTES] = {0};
     i32 expected_position = 0;
     i32 expected_velocity = 0;
+    i32 expected_y = 0;
+    i32 expected_vy = 0;
     u32 snapshots = 0u;
     u32 matched = 0u;
     u32 mispredicted = 0u;
@@ -2003,16 +2025,19 @@ static void scenario_world_prediction(void) {
     memset(history, 0, sizeof(history));
     ok = break_prediction_create(&cfg, &p) == BREAK_PREDICTION_OK;
     for (u32 i = 0u; ok && i < NET_CLIENT_WORLD_PREDICTION_INPUTS; ++i) {
-        u8 in[CORE_APP_PREDICTION_INPUT_BYTES] = {0};
-        const u32 accel = (u32)k_world_prediction_accels[i];
-        for (u32 b = 0u; b < 4u; ++b) in[b] = (u8)(accel >> (8u * b));
+        u8 in[CORE_APP_PREDICTION_INPUT_BYTES];
+        world_prediction_input(in, k_world_prediction_accels[i], k_world_prediction_accels_y[i]);
         ok = core_app_prediction_step(NULL, expected_state, in, expected_state);
     }
     expected_position = (i32)le32(expected_state);
     expected_velocity = (i32)le32(expected_state + 4u);
+    expected_y = (i32)le32(expected_state + 8u);
+    expected_vy = (i32)le32(expected_state + 12u);
     check(ok, "world_prediction_local_reference");
     ok = ok && expected_position == NET_CLIENT_WORLD_PREDICTION_POSITION &&
-         expected_velocity == NET_CLIENT_WORLD_PREDICTION_VELOCITY;
+         expected_velocity == NET_CLIENT_WORLD_PREDICTION_VELOCITY &&
+         expected_y == NET_CLIENT_WORLD_PREDICTION_Y &&
+         expected_vy == NET_CLIENT_WORLD_PREDICTION_VY;
     check(ok, "world_prediction_reference_is_away_from_rest");
     if (ok) ok = client_open(&a);
     check(ok, "world_prediction_tls_challenge");
@@ -2029,7 +2054,7 @@ static void scenario_world_prediction(void) {
     if (ok) {
         world_prediction_read_slots(&peer, &slots);
         check(slots.complete && slots.occupied == 1u && slots.position == 0 &&
-                  slots.velocity == 0,
+                  slots.velocity == 0 && slots.y == 0 && slots.vy == 0,
               "world_prediction_full_shows_one_open_slot_at_rest");
         fprintf(g_report,
                 "world_prediction full fragments=%zu bytes=%zu occupied=%u slot=%u\n",
@@ -2037,9 +2062,9 @@ static void scenario_world_prediction(void) {
                 slots.occupied_slot);
     }
     for (u32 tick = 1u; ok && tick <= NET_CLIENT_WORLD_PREDICTION_INPUTS; ++tick) {
-        u8 in[CORE_APP_PREDICTION_INPUT_BYTES] = {0};
-        const u32 accel = (u32)k_world_prediction_accels[tick - 1u];
-        for (u32 b = 0u; b < 4u; ++b) in[b] = (u8)(accel >> (8u * b));
+        u8 in[CORE_APP_PREDICTION_INPUT_BYTES];
+        world_prediction_input(in, k_world_prediction_accels[tick - 1u],
+                               k_world_prediction_accels_y[tick - 1u]);
         ok = break_prediction_apply_input(p, tick, in) == BREAK_PREDICTION_OK;
         if (ok) {
             memcpy(history[tick], break_prediction_predicted_state(p),
@@ -2068,7 +2093,8 @@ static void scenario_world_prediction(void) {
         last = attempt;
         world_prediction_read_slots(&peer, &slots);
         converged = slots.complete && slots.occupied == 1u &&
-                    slots.position == expected_position && slots.velocity == expected_velocity;
+                    slots.position == expected_position && slots.velocity == expected_velocity &&
+                    slots.y == expected_y && slots.vy == expected_vy;
     }
     check(ok, "world_prediction_acked_and_rebuilt_world_packets");
     check(slots.complete && slots.occupied == 1u, "world_prediction_exactly_one_occupied_slot");
@@ -2080,11 +2106,12 @@ static void scenario_world_prediction(void) {
     fprintf(g_report,
             "world_prediction packets=%u full=%llu delta=%llu occupied=%u position=%d"
             " velocity=%d expected_position=%d expected_velocity=%d identity=%016llx"
-            " expected_identity=%016llx\n",
+            " expected_identity=%016llx y=%d vy=%d expected_y=%d expected_vy=%d\n",
             packets, (unsigned long long)peer.full_attempts,
             (unsigned long long)peer.delta_attempts, slots.occupied, slots.position,
             slots.velocity, expected_position, expected_velocity,
-            (unsigned long long)slots.identity, (unsigned long long)le64(k_key_id));
+            (unsigned long long)slots.identity, (unsigned long long)le64(k_key_id), slots.y,
+            slots.vy, expected_y, expected_vy);
     client_close(&a);
     world_peer_dispose(&peer);
     break_prediction_destroy(p);
@@ -2431,10 +2458,10 @@ static void scenario_world_reliable(void) {
  * World takes far longer than reading it, and a reader the log leaves behind
  * by more than CORE_APP_NET_WORLD_LOG_CAPACITY epochs is evicted, so the
  * packets are kept and rebuilt in order only after the last ACK, once the
- * connection is closed. All eight slot entities must carry components 7..10
+ * connection is closed. All eight slot entities must carry components 7..12
  * after every rebuilt packet, and the peer's own slot must end at the state
- * core_app_prediction_step computes locally, with its own key_id in
- * component 10. */
+ * core_app_prediction_step computes locally (its inputs have ay 0, so y and vy
+ * stay 0), with its own key_id in component 10. */
 static WorldAttempt g_reliable_prediction_attempts[NET_CLIENT_RELIABLE_PACKETS];
 
 static void scenario_world_reliable_prediction(void) {
@@ -2557,7 +2584,7 @@ static void scenario_world_reliable_prediction(void) {
     check(slots.complete && slots.occupied == 1u,
           "world_reliable_prediction_exactly_one_occupied_slot");
     check(converged && slots.position == expected_position &&
-              slots.velocity == expected_velocity,
+              slots.velocity == expected_velocity && slots.y == 0 && slots.vy == 0,
           "world_reliable_prediction_slot_matches_local_prediction_step");
     check(slots.occupied == 1u && slots.identity == le64(k_key_id),
           "world_reliable_prediction_slot_identity_is_own_key_id");

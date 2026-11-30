@@ -76,8 +76,9 @@ typedef struct CoreAppNetTransportConfig {
      * slots whose 2D position is within this distance of its own, each axis
      * measured around the u32 position ring
      * (core_app_prediction_slot_in_interest). x is read from component 7 and
-     * y from component 11 of the published snapshot. It applies on the Runtime publication path and,
-     * with world_reliable_publish, to every epoch of the reliable log path.
+     * y from component 11 of the published snapshot. It applies on the
+     * Runtime publication path and, with world_reliable_publish, to every
+     * epoch of the reliable log path.
      * Requires world_replication and prediction; create refuses it together
      * with world_use_legacy_publish, whose path has no per-connection cull. */
     u32 prediction_interest_radius;

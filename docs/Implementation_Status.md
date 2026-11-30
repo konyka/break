@@ -15352,3 +15352,13 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **pin 移动**：按 `docs/design/snowflake_c11_adapter.md` 的更新流程修改 `BREAK_SNOWFLAKE_PIN`、`locked_dependencies.json`、该文档的 pin 小节，并同步两个工作流的 `ref` 与 `transport_security.md` 中的当前 pin。break 侧无代码改动，`test_break_session` 两例不改。
 - **macOS 归档合同**：`test_core_app_nested_contract` 把 Vulkan/shaderc 头文件复制进临时 SDK 时用 `file(COPY)`，Homebrew 的 `include/shaderc`、`include/vk_video` 以及 `include/vulkan/layer` 等都是指向 Cellar 的相对符号链接，复制后悬空，合同报「staging did not preserve the real Vulkan/shaderc headers」；`test_core_app_contract_compat` 与 `test_core_app_ctest_config_contract` 的 archive_nested 子项因此一起失败。改为解析真实路径后用 `cmake -E copy_directory`（跟随链接）复制目录，单文件用 `configure_file COPYONLY`。macOS 与 Linux 上该合同均通过。
 - **验证**：Linux `build-aoi-net` 全量 523/523，`build-aoi-asan` 中 `test_break_session`、`test_break_net_adapter` 2/2。macOS（Snowflake `c72c6285`，Metal）定向网络 41/41，`test_break_session` 71/71 连续 5 次；macOS 全量 504 项中仅上述 3 项归档合同失败，修复后 `test_core_app_nested_contract` 通过，另两项读 HEAD，在提交后重跑。
+
+## core_app：预测体二维化，预测槽按二维环距离裁剪（2026-11-30）
+
+- **行为**：`core_app_prediction_step` 推进二维机体：状态 16 字节 `[0] x`、`[4] vx`、`[8] y`、`[12] vy`，输入 8 字节 `[0] ax`、`[4] ay`，每轴按原一维规则推进，任一轴加速度越界整次拒绝且不写输出（`f2030fbc`）。`--world-replication --prediction` 下预测槽实体新增组件 11（y）与 12（vy），写入规则与 7、8 相同；`--prediction-interest-radius N` 按每轴 u32 环距离 `dx² + dy² <= N²`（u64）裁剪，publication 与可靠日志路径都生效（`e06d2431`）。真实 TLS 场景 `world_prediction` 覆盖 y 轴（本提交）。设计 `docs/superpowers/specs/2026-11-30-prediction-body-2d-design.md`，详细记录见 `docs/design/core_app_integration.md` 同日补充。
+- **测试**：`test_core_app_network` 的二维推进与判定用例（黄金字节、只有 ay 越界拒绝、恶意存储 vy 钳制、半径 5 下 (3,4) 在内 (4,4) 在外 (0,5) 在内 (0,6) 在外、两轴同时跨回绕点、两轴 i32 两端）；`test_core_app_net_transport` 的 `world_prediction_full_carries_the_y_axis_of_each_slot`、`world_prediction_interest_full_culls_by_the_2d_distance`、`world_prediction_interest_diagonal_enter_travels_as_a_delta`；`test_core_app_network_world_prediction` 断言组件 11、12 等于本地推进的 y -11、vy -6。
+- **变异**：只校验 ax、`dx+dy`、y 轴去掉环距离、组件 11 写 0、y 改从组件 7 读、服务端组件 11 写 0、服务端忽略 ay，各自使至少一个测试判红；每次确认重新链接，恢复后通过。
+- **验证**：`build-aoi-net` 与 `build-aoi-asan` 中 `test_core_app_network`、`test_core_app_net_transport` 与 `test_core_app_network_world`、`_world_prediction`、`_world_prediction_interest`、`_world_reliable_prediction`、`_world_reliable_prediction_interest`、`test_core_app_network_prediction` 通过；`build-aoi-tsan` 中 `test_core_app_net_transport` 100/100。命名合同通过。TSan 下真实 core_app 进程场景受既有 Lua longjmp 限制，未计为通过。
+- **仍未交付**：三维、core_app 中的 `break_aoi` 网格接线（有意不接，见设计 §2）、按身份的裁剪范围、固定诊断对象的裁剪、关卡多用户 simulation、物理角色。
+
+本提交自身的远端工作流结果不在此预写。

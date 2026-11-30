@@ -1144,11 +1144,12 @@ static World *net_world_diagnostic_create(const CoreAppNetTransport *t) {
  * 10 identity (u64, the AUTH v2 key_id of that connection, its 8 bytes
  * little-endian), 11 y (i32), 12 vy (i32). The slot entities follow the
  * fixed objects in slot order and live as long as the World, so a connection
- * opening or closing only changes component values. In an unfiltered view a delta therefore never
- * creates or destroys a slot entity; with --prediction-interest-radius a
- * connection's filtered view destroys a slot entity when it leaves the radius
- * and creates it again at the same id when it comes back. Only this mode
- * registers 7..12, so the schema hash of either option alone stays as it was. */
+ * opening or closing only changes component values. In an unfiltered view a
+ * delta therefore never creates or destroys a slot entity; with
+ * --prediction-interest-radius a connection's filtered view destroys a slot
+ * entity when it leaves the radius and creates it again at the same id when
+ * it comes back. Only this mode registers 7..12, so the schema hash of either
+ * option alone stays as it was. */
 static bool net_world_create_prediction_slots(CoreAppNetTransport *t) {
     static const BreakComponentSchema schemas[] = {
         {7u, 1u, sizeof(i32), _Alignof(i32),

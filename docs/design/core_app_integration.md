@@ -2137,3 +2137,21 @@ core_app --network --bind HOST:PORT --tls-cert PATH --tls-key PATH
 仍未完成：多维空间索引、按身份的裁剪范围、关卡多用户 simulation、物理角色。TSan 下真实 core_app 进程场景受既有 Lua longjmp 限制，未计为通过。
 
 本提交自身的远端工作流结果不在此预写。
+
+## 补充（2026-11-30）：预测体二维化，预测槽按二维环距离裁剪
+
+设计 `docs/superpowers/specs/2026-11-30-prediction-body-2d-design.md`。上文各节中预测状态「`[0] i32 位置`、`[4] i32 速度`」、输入「`[0] i32 加速度`」与「按 u32 位置环上的一维距离裁剪」的描述由本补充取代，旧文保留。
+
+- **状态与输入**：`CORE_APP_PREDICTION_STATE_BYTES` 为 16：`[0] i32 x`、`[4] i32 vx`、`[8] i32 y`、`[12] i32 vy`（小端）。`CORE_APP_PREDICTION_INPUT_BYTES` 为 8：`[0] i32 ax`、`[4] i32 ay`。前 8 字节的含义与旧布局相同。
+- **推进**：`core_app_prediction_step` 每轴独立按旧规则推进：先把存储的速度钳制到 ±`CORE_APP_PREDICTION_MAX_SPEED`，`v += a` 后再钳制，`p += v`（u32 回绕）。任一轴加速度超出 ±`CORE_APP_PREDICTION_MAX_ACCEL` 时整次拒绝，不写输出；两轴都先校验再写，所以 `out_state` 可与 `state` 重叠。
+- **槽组件**：`--world-replication --prediction` 下预测槽实体新增组件 11（y，i32）与 12（vy，i32），schema 标志与组件 7、8 相同（`DETERMINISTIC_POD | RAW_BYTES`），只在创建预测槽时注册，所以单独启用任一选项时 schema 哈希不变。写入规则与 7、8 相同：槽的预测连接已打开且已认证时写机体的 y、vy，否则写 0。测试客户端 `world_peer_init` 同步注册 11、12。
+- **裁剪**：`core_app_prediction_slot_in_interest` 改为接收 `const i32 viewer_position[2]` 与 `const i32 other_position[2]`。自己的槽恒为 true，任一方未占用为 false；否则每轴取 u32 环距离 `min(d, 2^32 - d)`（u64），`dx*dx + dy*dy <= radius*radius` 时保留，全部 u64 整数运算（每轴不超过 2^31，平方和不超过 2^63）。两侧 y 相同时结果与一维规则相同。`net_world_prediction_read` 从组件 7 读 x、组件 11 读 y（缺失为 0），publication 与可靠日志路径都经 `net_world_prediction_keep` 使用。半径取值范围、CLI 规则与固定诊断对象不变。
+- **测试**：
+  - `test_core_app_network`：两轴黄金字节与原地推进、单轴推进与旧规则一致、只有 ay 越界（含 INT32_MIN）整次拒绝且不写输出、两轴反向钳制与回绕、两轴的恶意存储速度钳制；判定在半径 5 下 (3,4) 在内、(4,4) 在外、(0,5) 在内、(0,6) 在外，两轴同时跨回绕点，两轴 i32 两端（双对径点平方和 2^63，半径 3037000499 在外、3037000500 在内）。原一维用例改为分别放在 x、y 与另一轴同值非 0 三种布局下运行。
+  - `test_core_app_net_transport`：`WorldAttempt` 读组件 7..12；`world_prediction_full_carries_the_y_axis_of_each_slot`（ay 为 -3、1、-4，full 中 y -11、vy -6，未打开的槽 11、12 为 0）；`world_prediction_interest_full_culls_by_the_2d_distance`（半径 5，A (0,0)、B (3,4)、C (4,4)：A 看到 B 不看到 C，C 看到 B 不看到 A）；`world_prediction_interest_diagonal_enter_travels_as_a_delta`（三设备真实 TLS，同一布局，C 移到 (3,4) 后以 delta 进入 A 的视图，x 3、y 4，A 只有 1 个 full，NEED_FULL 为 0）。组合模式 schema 测试要求 11、12 存在，仅 World 模式要求不存在。
+  - 真实进程场景 `test_core_app_network_world_prediction`：输入改为 ax 2、2、-1 与 ay -3、1、-4，槽检查同时要求组件 11、12 等于本地 `core_app_prediction_step` 的 y -11、vy -6，报告行新增 `y`、`vy`、`expected_y`、`expected_vy`，cmake 断言 y 等于本地结果且不为 0。`world_reliable_prediction` 的输入 ay 为 0，要求所有槽在每包后都带 7..12，最终 y、vy 为 0。既有 interest 场景 y 恒为 0，断言不变，作为一维回归。
+- **变异**：只校验 ax、比较改为 `dx+dy`、y 轴去掉环距离（i64 差），各自使 `test_core_app_network` 判红；组件 11 写 0 使上述三个 transport 新测试判红，y 改从组件 7 读使两个既有 interest 测试判红；服务端组件 11 写 0、服务端忽略 ay，各自使 `test_core_app_network_world_prediction` 在 `world_prediction_slot_matches_local_prediction_step` 判红。每次都确认重新链接，恢复后通过。
+
+仍未完成：三维、`break_aoi` 网格在 core_app 中的接线（8 个槽逐对比较即可，`break_aoi` 的 f32 坐标在 u32 环上超过 2^24 后失去精度且无法表达回绕，见设计 §2）、按身份的裁剪范围、固定诊断对象的裁剪、关卡多用户 simulation、物理角色。TSan 下真实 core_app 进程场景受既有 Lua longjmp 限制，未计为通过。
+
+本提交自身的远端工作流结果不在此预写。

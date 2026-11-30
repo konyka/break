@@ -1266,3 +1266,9 @@ authority handoff 和默认全局公平调度仍未交付。正常断连顺序�
 同日加固中「可靠日志路径仍不裁剪，只是不再接受半径」所述的拒绝规则（命令行报错与 `core_app_net_transport_create` 返回 NULL）现已撤销，半径与可靠发布可以同用；legacy 发布下仍拒绝半径。详细记录见 `docs/design/core_app_integration.md` 与 `docs/design/runtime_world_aoi_integration.md` 同日补充。旧条目保留原文。
 
 仍未交付：多维空间索引与 `break_aoi` 网格接线、按身份的裁剪范围、关卡多用户 simulation、物理角色、跨进程身份目录、匿名模式。本提交自身的远端工作流结果不在此预写。
+
+## 补充（2026-11-30）：core_app 预测槽的多维位置以二维交付
+
+上文同日补充「仍未交付」中的「多维空间索引与 `break_aoi` 网格接线」对 core_app 预测槽部分交付：预测体与槽实体改为二维（组件 7 x、8 vx、11 y、12 vy），`--prediction-interest-radius N` 按每轴 u32 环距离的平方和 `dx² + dy² <= N²` 裁剪（u64 整数），publication 与可靠日志路径都生效，进入与离开以 delta 应用。core_app 有意不接 `break_aoi` 网格：8 个槽逐对比较即可，`break_aoi` 的 f32 坐标在 u32 环上超过 2^24 后失去精度且无法表达回绕；网格仍是实体多、有空间语义的宿主的接入路径。详细记录见 `docs/design/core_app_integration.md` 与 `docs/design/runtime_world_aoi_integration.md` 同日补充。旧条目保留原文。
+
+仍未交付：三维、按身份的裁剪范围、固定诊断对象的裁剪、关卡多用户 simulation、物理角色、跨进程身份目录、匿名模式。本提交自身的远端工作流结果不在此预写。

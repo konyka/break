@@ -71,13 +71,14 @@
 # be skipped and each delta builds on the previous target.
 #
 # MODE=world_prediction: --world-replication --prediction server. The peer
-# holds the ACK of the first World full, sends three prediction inputs, waits
-# for the server's snapshot of the last one, then ACKs and rebuilds World
-# packets until its slot entity (components 7..10) equals the state it computed
-# with core_app_prediction_step (position 9, velocity 3; a slot left at
-# position 0 fails) and component 10 equals its own AUTH v2 key_id. Exactly
-# one slot is occupied, at least one delta is applied, and the full fits the
-# 64-fragment packet limit.
+# holds the ACK of the first World full, sends three prediction inputs that
+# accelerate on both axes, waits for the server's snapshot of the last one,
+# then ACKs and rebuilds World packets until its slot entity (components
+# 7..12) equals the state it computed with core_app_prediction_step (x 9,
+# vx 3 in 7 and 8; y -11, vy -6 in 11 and 12; a slot left at x 0 or y 0
+# fails) and component 10 equals its own AUTH v2 key_id. Exactly one slot is
+# occupied, at least one delta is applied, and the full fits the 64-fragment
+# packet limit.
 #
 # MODE=world_reliable_prediction: --world-replication --world-reliable
 # --prediction server. The peer holds the ACK of the first World full while it
@@ -85,9 +86,10 @@
 # of the last one, then ACKs that full and each of the next 59 packets as soon
 # as it is whole: no target tick may be skipped and each delta builds on the
 # previous target. It rebuilds all 60 in order into its World afterwards; all
-# eight slot entities must carry components 7..10 after every packet, and its
-# slot must equal position 9, velocity 3 (a slot left at position 0 fails)
-# with its own AUTH v2 key_id in component 10 and exactly one slot occupied.
+# eight slot entities must carry components 7..12 after every packet, and its
+# slot must equal x 9, vx 3 (a slot left at x 0 fails) with y and vy 0 (its
+# inputs have ay 0), its own AUTH v2 key_id in component 10 and exactly one
+# slot occupied.
 #
 # MODE=world_prediction_interest: --world-replication --prediction
 # --prediction-interest-radius 5 server reading a two-device keyring. Peer A
@@ -709,7 +711,7 @@ if(MODE STREQUAL "world_prediction")
         message(FATAL_ERROR "the World full must fit 64 fragments of 64 B: ${report}")
     endif()
     message(STATUS "World prediction full: ${full_fragments} fragments, ${full_bytes} B")
-    if(NOT report MATCHES "world_prediction packets=[1-8] full=1 delta=([0-9]+) occupied=1 position=(-?[0-9]+) velocity=(-?[0-9]+) expected_position=(-?[0-9]+) expected_velocity=(-?[0-9]+) identity=([0-9a-f]+) expected_identity=([0-9a-f]+)\n")
+    if(NOT report MATCHES "world_prediction packets=[1-8] full=1 delta=([0-9]+) occupied=1 position=(-?[0-9]+) velocity=(-?[0-9]+) expected_position=(-?[0-9]+) expected_velocity=(-?[0-9]+) identity=([0-9a-f]+) expected_identity=([0-9a-f]+) y=-?[0-9]+ vy=-?[0-9]+ expected_y=-?[0-9]+ expected_vy=-?[0-9]+\n")
         message(FATAL_ERROR "World prediction peer did not see its slot converge:\n${report}")
     endif()
     if(CMAKE_MATCH_1 LESS 1 OR NOT CMAKE_MATCH_2 EQUAL CMAKE_MATCH_4 OR
@@ -722,6 +724,16 @@ if(MODE STREQUAL "world_prediction")
     # a slot still at rest would match a step that never moves the body
     if(CMAKE_MATCH_2 EQUAL 0)
         message(FATAL_ERROR "the occupied World slot never left position 0: ${report}")
+    endif()
+    if(NOT report MATCHES "world_prediction packets=[^\n]* y=(-?[0-9]+) vy=(-?[0-9]+) expected_y=(-?[0-9]+) expected_vy=(-?[0-9]+)\n")
+        message(FATAL_ERROR "World prediction peer did not report its slot y axis:\n${report}")
+    endif()
+    if(NOT CMAKE_MATCH_1 EQUAL CMAKE_MATCH_3 OR NOT CMAKE_MATCH_2 EQUAL CMAKE_MATCH_4)
+        message(FATAL_ERROR "the World slot y axis must equal the local prediction: ${report}")
+    endif()
+    # y left at 0 would match a server that ignores ay
+    if(NOT CMAKE_MATCH_3 EQUAL -11 OR NOT CMAKE_MATCH_4 EQUAL -6 OR CMAKE_MATCH_1 EQUAL 0)
+        message(FATAL_ERROR "the occupied World slot did not move on y: ${report}")
     endif()
     run_offline(offline)
     read_core_lines("${WORK_DIR}/network.trace" networked)

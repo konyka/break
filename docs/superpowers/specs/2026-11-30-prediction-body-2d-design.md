@@ -1,6 +1,6 @@
 # core_app 预测体二维化与二维可见范围（设计）
 
-状态：设计（2026-11-30）。先设计后实现，实现采用 TDD。
+状态：已实现（2026-11-30，`f2030fbc`、`e06d2431` 与其后的 TLS 覆盖与文档提交）。先设计后实现，实现采用 TDD。
 
 ## 1. 背景
 
@@ -62,3 +62,11 @@ bool core_app_prediction_slot_in_interest(u32 viewer_slot, const i32 viewer_posi
 ## 6. 交付边界
 
 完成后：core_app 预测体二维，可见范围按二维环距离裁剪。仍不包括：三维、`break_aoi` 网格在 core_app 中的接线（不适用，见 §2）、按身份的裁剪范围、关卡多用户 simulation、物理角色。
+
+## 7. 实现记录（2026-11-30）
+
+- `f2030fbc`：`core_app_prediction_step` 与 `core_app_prediction_slot_in_interest` 二维化（§3.1、§3.2），调用方暂传 y = 0、ay = 0，行为不变。
+- `e06d2431`：槽组件 11、12 的注册与写入，`net_world_prediction_read` 读组件 7 与 11（§3.3）；进程内 y 轴 full 测试与对角布局裁剪测试（进程内与三设备真实 TLS）。
+- 其后的提交：真实进程场景 `world_prediction` 的输入带非 0 的 ay，断言组件 11、12 等于本地推进结果；文档补充。
+- 与 §4 的差异：对角布局 C 移到 (3,4) 的检查由 `test_core_app_net_transport` 中的三设备真实 TLS 测试承担（A 端 World session 以 delta 应用、NEED_FULL 为 0），另加一个进程内 full 测试同时检查 B、C 的视图。
+- 变异与验证结果见 `docs/design/core_app_integration.md` 与 `docs/Implementation_Status.md` 同日条目。
