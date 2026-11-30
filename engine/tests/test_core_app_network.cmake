@@ -99,6 +99,20 @@
 # delta; A's World session never needs a full and the server sends exactly
 # one full per peer.
 #
+# MODE=world_reliable_prediction_interest: --world-replication --world-reliable
+# --prediction --prediction-interest-radius 5 server with the two-device
+# keyring of world_prediction_interest. A ACKs every World packet as soon as it
+# is whole; B authenticates after A's third packet and makes the same moves
+# (8, 5, 13, 5), A reading 40 packets after each confirmed move. A rebuilds
+# every packet in order once both are closed: no target tick may be skipped,
+# each delta builds on the previous target, the first packets (logged before
+# A's slot is occupied) hold only the fixed objects and A's unoccupied slot,
+# after that A's own slot is always there, and B's slot is there exactly when
+# B is within 5 of A, so the collapsed views run unopened, absent, b0, absent,
+# b5, absent, b5. Each change of
+# B's presence is a delta and A never needs a full. B never reads its own
+# World packets, so at most B's log reader is evicted.
+#
 # MODE=offline: the same scenario twice without --network must give
 # byte-identical traces with no network line. In a build without the
 # transport, nm must find no break_net_/break_session_/snow_/Snow symbol.
@@ -381,7 +395,8 @@ if(NOT MODE STREQUAL "loopback" AND NOT MODE STREQUAL "late_auth" AND NOT MODE S
    AND NOT MODE STREQUAL "single" AND NOT MODE STREQUAL "aspect" AND NOT MODE STREQUAL "world"
    AND NOT MODE STREQUAL "prediction" AND NOT MODE STREQUAL "world_reliable"
    AND NOT MODE STREQUAL "world_prediction" AND NOT MODE STREQUAL "world_reliable_prediction"
-   AND NOT MODE STREQUAL "world_prediction_interest" AND NOT MODE STREQUAL "keyring")
+   AND NOT MODE STREQUAL "world_prediction_interest"
+   AND NOT MODE STREQUAL "world_reliable_prediction_interest" AND NOT MODE STREQUAL "keyring")
     message(FATAL_ERROR "unknown MODE=${MODE}")
 endif()
 foreach(var NET_CLIENT TLS_CERT TLS_KEY)
@@ -422,6 +437,8 @@ elseif(MODE STREQUAL "world_reliable_prediction")
     set(client_mode world-reliable-prediction)
 elseif(MODE STREQUAL "world_prediction_interest")
     set(client_mode world-prediction-interest)
+elseif(MODE STREQUAL "world_reliable_prediction_interest")
+    set(client_mode world-reliable-prediction-interest)
 endif()
 set(relay_args "")
 if(MODE STREQUAL "voice_relay" OR MODE STREQUAL "voice_mute" OR MODE STREQUAL "voice_flood")
@@ -438,16 +455,20 @@ elseif(MODE STREQUAL "world_prediction_interest")
     set(world_args --world-replication --prediction-interest-radius 5)
 elseif(MODE STREQUAL "world_reliable" OR MODE STREQUAL "world_reliable_prediction")
     set(world_args --world-replication --world-reliable)
+elseif(MODE STREQUAL "world_reliable_prediction_interest")
+    set(world_args --world-replication --world-reliable --prediction-interest-radius 5)
 endif()
 set(prediction_args "")
 if(MODE STREQUAL "prediction" OR MODE STREQUAL "world_prediction" OR
-   MODE STREQUAL "world_reliable_prediction" OR MODE STREQUAL "world_prediction_interest")
+   MODE STREQUAL "world_reliable_prediction" OR MODE STREQUAL "world_prediction_interest" OR
+   MODE STREQUAL "world_reliable_prediction_interest")
     set(prediction_args --prediction)
 endif()
 set(key_args --psk-env CORE_APP_TEST_PSK)
-if(MODE STREQUAL "keyring" OR MODE STREQUAL "world_prediction_interest")
+if(MODE STREQUAL "keyring" OR MODE STREQUAL "world_prediction_interest" OR
+   MODE STREQUAL "world_reliable_prediction_interest")
     # the peer's fixed key id "coreapp1" with the test PSK, plus a second
-    # device "device02" that only the world_prediction_interest peer B uses
+    # device "device02" that only the interest peers B use
     file(WRITE "${WORK_DIR}/server.keyring"
         "# core_app loopback keyring\n"
         "636f726561707031 $ENV{CORE_APP_TEST_PSK}\n"
@@ -813,6 +834,62 @@ if(MODE STREQUAL "world_prediction_interest")
         message(FATAL_ERROR "World prediction interest changed the non-network trace")
     endif()
     message(STATUS "core_app World prediction interest loopback contract passed")
+    return()
+endif()
+if(MODE STREQUAL "world_reliable_prediction_interest")
+    stat_value("${stats}" authenticated authenticated)
+    if(NOT authenticated EQUAL 2)
+        message(FATAL_ERROR "peers A and B authenticate from the keyring: ${stats}")
+    endif()
+    if(NOT trace MATCHES "COREAPPTRACE version=1 event=network_world_stats[^\n]*")
+        message(FATAL_ERROR "the enabled server did not report network_world_stats")
+    endif()
+    set(world_stats "${CMAKE_MATCH_0}")
+    message(STATUS "${world_stats}")
+    foreach(pair opened=2 closed=2 need_full=0 rejected=0 full_publishes=2 dropped=0 reliable=1)
+        if(NOT world_stats MATCHES " ${pair}( |$)")
+            message(FATAL_ERROR "expected ${pair}: ${world_stats}")
+        endif()
+    endforeach()
+    # B never reads its World packets, so its reader may fall out of the log;
+    # A's single full, no gap and no NEED_FULL show A's reader never did
+    stat_value("${world_stats}" reliable_evictions reliable_evictions)
+    if(reliable_evictions GREATER 1)
+        message(FATAL_ERROR "only B's reader may be evicted: ${world_stats}")
+    endif()
+    if(NOT trace MATCHES "COREAPPTRACE version=1 event=network_prediction_stats[^\n]*")
+        message(FATAL_ERROR "the enabled server did not report network_prediction_stats")
+    endif()
+    set(prediction_stats "${CMAKE_MATCH_0}")
+    message(STATUS "${prediction_stats}")
+    foreach(pair opened=2 closed=2 applied=8 rejected=0 apply_failed=0)
+        if(NOT prediction_stats MATCHES " ${pair}( |$)")
+            message(FATAL_ERROR "expected ${pair}: ${prediction_stats}")
+        endif()
+    endforeach()
+    if(NOT report MATCHES "world_reliable_prediction_interest packets=([0-9]+) full=1 delta=([0-9]+) gaps=0 broken_chain=0 unopened=([0-9]+) own_present=([0-9]+) others=0 enters=1 leaves=2 reenters=2 transitions_as_delta=5 moves=4 client_need_full=0 client_rejected=0 pattern=unopened,absent,b0,absent,b5,absent,b5\n")
+        message(FATAL_ERROR "A did not see every tick, or B leave and re-enter as deltas within the radius:\n${report}")
+    endif()
+    set(reliable_packets "${CMAKE_MATCH_1}")
+    math(EXPR reliable_deltas "${reliable_packets} - 1")
+    math(EXPR reliable_views "${CMAKE_MATCH_3} + ${CMAKE_MATCH_4}")
+    if(NOT reliable_views EQUAL reliable_packets OR NOT CMAKE_MATCH_2 EQUAL reliable_deltas OR
+       CMAKE_MATCH_3 LESS 1)
+        message(FATAL_ERROR "every packet after the full must be a delta, with A's own slot once it is occupied: ${report}")
+    endif()
+    if(NOT report MATCHES "session_welcome peer=reliableinteresta " OR
+       NOT report MATCHES "session_welcome peer=reliableinterestb ")
+        message(FATAL_ERROR "both reliable interest peers must be welcomed:\n${report}")
+    endif()
+    expect_at_least("${world_stats}" reliable_published ${reliable_packets})
+    message(STATUS "reliable World prediction interest: ${reliable_packets} packets")
+    run_offline(offline)
+    read_core_lines("${WORK_DIR}/network.trace" networked)
+    read_core_lines("${WORK_DIR}/offline.trace" offline)
+    if(NOT networked STREQUAL offline)
+        message(FATAL_ERROR "reliable World prediction interest changed the non-network trace")
+    endif()
+    message(STATUS "core_app reliable World prediction interest loopback contract passed")
     return()
 endif()
 if(NOT MODE STREQUAL "world" AND NOT MODE STREQUAL "world_reliable" AND

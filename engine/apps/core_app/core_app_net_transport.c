@@ -1267,10 +1267,12 @@ static void net_world_prediction_read(const BreakWorldSnapshot *snapshot, Entity
     *out_occupied = (flags & 1u) != 0u;
 }
 
-/* publish_keep of the Runtime publication path with
+/* publish_keep of the Runtime publication and reliable log paths with
  * --prediction-interest-radius. It reads only `snapshot`: the viewer's own
  * position and occupancy are captured from it on the first slot entity of
- * the pass, so the view never depends on live transport state. */
+ * the pass, so the view never depends on live transport state. The adapter
+ * resolves the context through publish_keep_user_for before every pass, so
+ * each epoch latches the viewer afresh. */
 static bool net_world_prediction_keep(void *user, const BreakWorldSnapshot *snapshot,
                                       Entity entity) {
     CoreAppNetPredictionInterest *interest = (CoreAppNetPredictionInterest *)user;
@@ -1340,11 +1342,11 @@ BreakRuntimeError core_app_net_transport_world_adapter_register(
     } else {
         config.publication = transport->world_publication;
         config.publish_waits_for_ack = true;
-        if (transport->prediction_interest_radius != 0u) {
-            config.publish_keep = net_world_prediction_keep;
-            config.publish_keep_user_for = net_world_prediction_keep_user;
-            config.publish_keep_ctx = transport;
-        }
+    }
+    if (transport->prediction_interest_radius != 0u) {
+        config.publish_keep = net_world_prediction_keep;
+        config.publish_keep_user_for = net_world_prediction_keep_user;
+        config.publish_keep_ctx = transport;
     }
     adapter = break_runtime_world_session_create(&config);
     if (!adapter) return BREAK_RUNTIME_OOM;
@@ -3257,7 +3259,7 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
         config->prediction_interest_radius > CORE_APP_NET_PREDICTION_INTEREST_RADIUS_MAX ||
         (config->prediction_interest_radius != 0u &&
          (!config->world_replication || !config->prediction ||
-          config->world_use_legacy_publish || config->world_reliable_publish))) {
+          config->world_use_legacy_publish))) {
         free(t);
         return NULL;
     }

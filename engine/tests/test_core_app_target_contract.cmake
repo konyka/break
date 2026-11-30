@@ -272,10 +272,9 @@ if(NETWORK_ENABLED AND NETWORK_TRANSPORT)
         --prediction-interest-radius 5)
     expect_last_error(interest_radius_without_world_replication
         "--prediction-interest-radius requires --world-replication and --prediction")
-    expect_exit(interest_radius_with_world_reliable 2 ${interest_network} --world-replication
-        --prediction --world-reliable --prediction-interest-radius 5)
-    expect_last_error(interest_radius_with_world_reliable
-        "--prediction-interest-radius conflicts with --world-reliable")
+    expect_runtime_failed(interest_radius_with_world_reliable_reaches_runtime
+        ${interest_network} --world-replication --prediction --world-reliable
+        --prediction-interest-radius 5)
     foreach(bad_radius IN ITEMS 0 1000001 4294967296 -1 +1 " 1" 1x nope)
         string(MAKE_C_IDENTIFIER "${bad_radius}" bad_radius_name)
         expect_exit(interest_radius_bad_${bad_radius_name} 2 ${interest_network}

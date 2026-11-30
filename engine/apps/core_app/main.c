@@ -415,8 +415,6 @@ static int core_app_main(int argc, char **argv) {
     if (net_config.prediction_interest_radius != 0u &&
         (!net_config.world_replication || !net_config.prediction))
         return cli_error("--prediction-interest-radius requires --world-replication and --prediction");
-    if (net_config.prediction_interest_radius != 0u && net_config.world_reliable_publish)
-        return cli_error("--prediction-interest-radius conflicts with --world-reliable");
     if (net_config.enroll_codes_file && !net_config.keyring_file)
         return cli_error("--enroll-codes-file requires --keyring-file");
     if (net_config.enroll_per_ip_per_minute != 0u && !net_config.enroll_codes_file)

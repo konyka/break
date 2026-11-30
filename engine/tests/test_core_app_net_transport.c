@@ -3692,8 +3692,8 @@ TEST(world_prediction_interest_unset_publishes_every_slot) {
     ASSERT_TRUE(destroyed);
 }
 
-/* The reliable log path has no per-connection cull, so it runs without a
- * radius: every connection receives all 2 + 8 entities. */
+/* Without a radius the reliable log path does not cull: every connection
+ * receives all 2 + 8 entities. */
 TEST(world_prediction_interest_unset_leaves_the_reliable_path_unfiltered) {
     AspectTransportFixture fixture;
     WorldAttempt fulls[3];
@@ -3760,25 +3760,42 @@ TEST(world_prediction_interest_refuses_the_legacy_publish) {
     ASSERT_NOT_NULL(radius_only);
 }
 
-/* Create refuses a radius together with the reliable publish, whose log path
- * would publish unfiltered, and still accepts reliable without a radius. */
-TEST(world_prediction_interest_refuses_the_reliable_publish) {
+/* The reliable log path culls each connection's epochs, so create accepts a
+ * radius together with the reliable publish, up to the maximum, and still
+ * accepts reliable without a radius. The radius keeps its prerequisites and
+ * the legacy refusal on the reliable path too. */
+TEST(world_prediction_interest_accepts_the_reliable_publish) {
     CoreAppNetTransportConfig config;
     CoreAppNetTransport *reliable_radius, *reliable_max_radius, *reliable_only;
+    CoreAppNetTransport *reliable_over_max, *reliable_without_prediction, *reliable_legacy;
     world_interest_refusal_config(&config);
     config.world_reliable_publish = true;
     config.prediction_interest_radius = 10u;
     reliable_radius = core_app_net_transport_create(&config);
     config.prediction_interest_radius = CORE_APP_NET_PREDICTION_INTEREST_RADIUS_MAX;
     reliable_max_radius = core_app_net_transport_create(&config);
+    config.prediction_interest_radius = CORE_APP_NET_PREDICTION_INTEREST_RADIUS_MAX + 1u;
+    reliable_over_max = core_app_net_transport_create(&config);
     config.prediction_interest_radius = 0u;
     reliable_only = core_app_net_transport_create(&config);
+    config.prediction_interest_radius = 10u;
+    config.prediction = false;
+    reliable_without_prediction = core_app_net_transport_create(&config);
+    config.prediction = true;
+    config.world_use_legacy_publish = true;
+    reliable_legacy = core_app_net_transport_create(&config);
     core_app_net_transport_free(reliable_radius);
     core_app_net_transport_free(reliable_max_radius);
+    core_app_net_transport_free(reliable_over_max);
     core_app_net_transport_free(reliable_only);
-    ASSERT_TRUE(reliable_radius == NULL);
-    ASSERT_TRUE(reliable_max_radius == NULL);
+    core_app_net_transport_free(reliable_without_prediction);
+    core_app_net_transport_free(reliable_legacy);
+    ASSERT_NOT_NULL(reliable_radius);
+    ASSERT_NOT_NULL(reliable_max_radius);
+    ASSERT_TRUE(reliable_over_max == NULL);
     ASSERT_NOT_NULL(reliable_only);
+    ASSERT_TRUE(reliable_without_prediction == NULL);
+    ASSERT_TRUE(reliable_legacy == NULL);
 }
 
 static bool world_interest_fixed_objects_only(const BreakWorldSnapshot *view_snapshot,
@@ -5281,19 +5298,27 @@ static bool interest_peer_has_slot(const InterestPeer *p, u32 slot) {
     return world_entity_exists(p->world, (Entity){3u + slot, 1u});
 }
 
-static void interest_peer_send_controls(InterestPeer *p, RingClient *c) {
+/* Polls the next control the receiving session queued and encodes it as a
+ * v2 BRWC payload; counts NEED_FULL. False when none is queued. */
+static bool interest_peer_next_control(InterestPeer *p,
+                                       u8 payload[BREAK_WORLD_SESSION_CONTROL_WIRE_SIZE_V2]) {
     BreakWorldSessionControl control;
-    while (break_world_session_poll_control(p->session, 1u, &control)) {
-        u8 payload[BREAK_WORLD_SESSION_CONTROL_WIRE_SIZE_V2];
-        memset(payload, 0, sizeof(payload));
-        memcpy(payload, "BRWC", 4u);
-        world_put16(payload + 4u, 2u);
-        world_put16(payload + 6u, (u16)control.kind);
-        world_put64(payload + 8u, control.delta_id);
-        world_put64(payload + 16u, control.target_snapshot_id);
-        world_put64(payload + 24u, control.target_tick);
-        world_put64(payload + 32u, control.level_generation);
-        if (control.kind == BREAK_WORLD_SESSION_CONTROL_NEED_FULL) p->need_full_controls++;
+    if (!break_world_session_poll_control(p->session, 1u, &control)) return false;
+    memset(payload, 0, BREAK_WORLD_SESSION_CONTROL_WIRE_SIZE_V2);
+    memcpy(payload, "BRWC", 4u);
+    world_put16(payload + 4u, 2u);
+    world_put16(payload + 6u, (u16)control.kind);
+    world_put64(payload + 8u, control.delta_id);
+    world_put64(payload + 16u, control.target_snapshot_id);
+    world_put64(payload + 24u, control.target_tick);
+    world_put64(payload + 32u, control.level_generation);
+    if (control.kind == BREAK_WORLD_SESSION_CONTROL_NEED_FULL) p->need_full_controls++;
+    return true;
+}
+
+static void interest_peer_send_controls(InterestPeer *p, RingClient *c) {
+    u8 payload[BREAK_WORLD_SESSION_CONTROL_WIRE_SIZE_V2];
+    while (interest_peer_next_control(p, payload)) {
         if (!ring_client_send(c, BREAK_NET_MESSAGE_ID_WORLD_CONTROL, 2u, payload,
                               sizeof(payload))) {
             p->send_failures++;
@@ -5330,25 +5355,19 @@ static void interest_peer_apply(InterestPeer *p, const WorldAttempt *attempt) {
     p->applied++;
 }
 
-/* Feeds one World fragment to the session and the inspector; applies and
- * ACKs the packet it completes. */
-static void interest_peer_accept(InterestPeer *p, RingClient *c, const BreakNetEnvelope *env) {
-    BreakNetOwnedMessage message;
+/* Feeds one World fragment to the session and the inspector; true when it
+ * completed a packet, which is then applied. */
+static bool interest_peer_feed(InterestPeer *p, const BreakNetOwnedMessage *message) {
     BreakReplicationFragment fragment;
     u8 *payload = NULL;
     usize payload_size = 0u;
-    memset(&message, 0, sizeof(message));
-    message.message_id = env->message_id;
-    message.protocol_version = env->protocol_version;
-    message.sequence = env->sequence;
-    message.data = (void *)env->payload;
-    message.size = env->payload_size;
-    if (!break_replication_session_handle_message(1u, &message,
+    bool applied = false;
+    if (!break_replication_session_handle_message(1u, message,
                                                   break_world_session_bridge(p->session)) ||
-        break_replication_wire_decode(env->payload, env->payload_size, &fragment) !=
+        break_replication_wire_decode(message->data, message->size, &fragment) !=
             BREAK_REPLICATION_FRAGMENT_OK) {
         p->mismatches++;
-        return;
+        return false;
     }
     if (!p->inspector || fragment.delta_id != p->inspected_id) {
         break_replication_reassembler_destroy(p->inspector);
@@ -5371,12 +5390,25 @@ static void interest_peer_accept(InterestPeer *p, RingClient *c, const BreakNetE
             world_attempt_read_prediction(&attempt, &decoded);
             break_world_delta_wire_clear(&decoded);
             interest_peer_apply(p, &attempt);
-            interest_peer_send_controls(p, c);
+            applied = true;
         } else {
             p->mismatches++;
         }
         break_replication_reassembly_free(payload);
     }
+    return applied;
+}
+
+/* Feeds one World fragment received over TLS; ACKs the packet it completes. */
+static void interest_peer_accept(InterestPeer *p, RingClient *c, const BreakNetEnvelope *env) {
+    BreakNetOwnedMessage message;
+    memset(&message, 0, sizeof(message));
+    message.message_id = env->message_id;
+    message.protocol_version = env->protocol_version;
+    message.sequence = env->sequence;
+    message.data = (void *)env->payload;
+    message.size = env->payload_size;
+    if (interest_peer_feed(p, &message)) interest_peer_send_controls(p, c);
 }
 
 /* Receives A's World packets until the last one applied equals the server's
@@ -5532,6 +5564,226 @@ TEST(world_prediction_interest_enter_leave_reenter_travel_as_deltas) {
     ASSERT_EQ(stats.rejected_packets, 0u);
     ASSERT_TRUE(stats.applied_packets >= 4u);
     ASSERT_TRUE(stopped);
+}
+
+#define WORLD_INTEREST_RUN_TICKS 16u
+
+/* One run of world_interest_run: three receiving sessions, the view each
+ * connection should hold at every recorded tick, and what arrived. */
+typedef struct WorldInterestRun {
+    bool ready;
+    bool peers_ready;
+    bool moved;
+    bool destroyed;
+    InterestPeer peers[3];
+    BreakWorldSessionStats stats[3];
+    u64 expected[WORLD_INTEREST_RUN_TICKS + 1u][3];
+    u32 first_recorded_tick;
+    u32 last_tick;
+    u32 checked[3];
+    u32 view_mismatches[3];
+    u32 gaps[3];
+    u32 control_failures;
+    u32 slot_presence_mismatches[3];
+    CoreAppNetWorldTestView end;
+} WorldInterestRun;
+
+/* Which slots `viewer` may see when the bodies sit at positions[0..2]. */
+static u32 world_interest_mask(const int slots[3], const i32 positions[3], u32 viewer,
+                               u32 radius) {
+    u32 mask = 0u;
+    for (u32 other = 0u; other < 3u; ++other) {
+        if (core_app_prediction_slot_in_interest((u32)slots[viewer], positions[viewer], true,
+                                                 (u32)slots[other], positions[other], true,
+                                                 radius)) {
+            mask |= 1u << (u32)slots[other];
+        }
+    }
+    return mask;
+}
+
+/* Hands every queued World fragment to the peer of its connection; each
+ * packet a peer completes is checked against the view recorded for its
+ * target tick and against the previous packet's tick, then ACKed back. */
+static void world_interest_pump(AspectTransportFixture *fixture, const BreakConnectionKey keys[3],
+                                const int slots[3], const u32 masks[3], WorldInterestRun *run) {
+    for (;;) {
+        BreakConnectionKey key = 0u;
+        BreakNetOwnedMessage outbound;
+        u32 k = 3u;
+        if (break_net_reactor_poll_outbound_for_test(fixture->reactor, &key, &outbound) !=
+            BREAK_NET_EVENT_OK) {
+            break;
+        }
+        for (u32 i = 0u; i < 3u; ++i) {
+            if (keys[i] == key) k = i;
+        }
+        if (k < 3u && outbound.message_id == BREAK_NET_MESSAGE_ID_WORLD_DELTA) {
+            InterestPeer *p = &run->peers[k];
+            const u64 previous_tick = p->applied != 0u ? p->last.target_tick : 0u;
+            if (interest_peer_feed(p, &outbound)) {
+                const u64 tick = p->last.target_tick;
+                u8 payload[BREAK_WORLD_SESSION_CONTROL_WIRE_SIZE_V2];
+                if (p->applied > 1u && tick != previous_tick + 1u) run->gaps[k]++;
+                if (tick >= run->first_recorded_tick && tick <= WORLD_INTEREST_RUN_TICKS &&
+                    run->expected[tick][k] != 0u) {
+                    run->checked[k]++;
+                    if (p->last.target_snapshot_id != run->expected[tick][k]) {
+                        run->view_mismatches[k]++;
+                    }
+                    if (tick == (u64)fixture->tick) {
+                        for (u32 other = 0u; other < 3u; ++other) {
+                            const u32 bit = 1u << (u32)slots[other];
+                            if (interest_peer_has_slot(p, (u32)slots[other]) !=
+                                ((masks[k] & bit) != 0u)) {
+                                run->slot_presence_mismatches[k]++;
+                            }
+                        }
+                    }
+                }
+                while (interest_peer_next_control(p, payload)) {
+                    BreakNetOwnedMessage control;
+                    memset(&control, 0, sizeof(control));
+                    control.message_id = BREAK_NET_MESSAGE_ID_WORLD_CONTROL;
+                    control.protocol_version = 2u;
+                    control.sequence = 1u;
+                    control.data = payload;
+                    control.size = sizeof(payload);
+                    if (!core_app_net_transport_world_control_for_test(fixture->transport, key,
+                                                                       &control)) {
+                        run->control_failures++;
+                    }
+                }
+            }
+        }
+        break_net_message_release(&outbound);
+    }
+}
+
+/* Three devices at 0, 5 and 100 with radius 10. Two ticks bring every
+ * connection to the current tick; from then on C moves to 10 (exactly the
+ * radius from A), back to 100 and to 10 again, three ticks each, while every
+ * connection's packets are applied and ACKed at once. expected[tick][i] is
+ * the server's snapshot of that tick reduced to connection i's view. */
+static void world_interest_run(WorldInterestRun *run, const char *name, bool reliable) {
+    AspectTransportFixture fixture;
+    const BreakConnectionKey keys[3] = {0x7f01u, 0x7f02u, 0x7f03u};
+    i32 positions[3] = {0, 5, 100};
+    static const i32 c_positions[4] = {100, 10, 100, 10};
+    int slots[3] = {-1, -1, -1};
+    u32 masks[3] = {0u, 0u, 0u};
+    memset(run, 0, sizeof(*run));
+    run->ready = world_interest_three_bodies(&fixture, name, reliable, 10u, keys, positions, slots);
+    if (run->ready && core_app_net_transport_world_for_test(fixture.transport, &run->end)) {
+        run->peers_ready = true;
+        for (u32 i = 0u; i < 3u; ++i) {
+            run->peers_ready = run->peers_ready &&
+                               interest_peer_create(&run->peers[i], &run->end, slots[i],
+                                                    slots[(i + 2u) % 3u]);
+        }
+    }
+    run->moved = run->peers_ready;
+    run->first_recorded_tick = fixture.tick + 1u;
+    for (u32 phase = 0u; run->moved && phase < 4u; ++phase) {
+        if (positions[2] != c_positions[phase]) {
+            run->moved = world_interest_move(fixture.transport, keys[2], positions[2],
+                                             c_positions[phase]);
+            positions[2] = c_positions[phase];
+        }
+        for (u32 i = 0u; i < 3u; ++i) masks[i] = world_interest_mask(slots, positions, i, 10u);
+        for (u32 round = 0u; run->moved && round < (phase == 0u ? 5u : 3u); ++round) {
+            BreakWorldSnapshot *server;
+            world_fixture_tick(&fixture);
+            if (fixture.tick > WORLD_INTEREST_RUN_TICKS ||
+                !core_app_net_transport_world_for_test(fixture.transport, &run->end)) {
+                run->moved = false;
+                break;
+            }
+            server = break_world_snapshot_build(run->end.authoritative, run->end.schemas,
+                                                fixture.tick);
+            for (u32 i = 0u; server && i < 3u; ++i) {
+                run->expected[fixture.tick][i] = world_interest_expected_id(server, masks[i]);
+            }
+            break_world_snapshot_release(server);
+            world_interest_pump(&fixture, keys, slots, masks, run);
+        }
+    }
+    run->last_tick = fixture.tick;
+    (void)core_app_net_transport_world_for_test(fixture.transport, &run->end);
+    for (u32 i = 0u; i < 3u; ++i) {
+        if (run->peers[i].session) break_world_session_stats(run->peers[i].session, &run->stats[i]);
+    }
+    run->destroyed = fixture.transport && transport_fixture_destroy(&fixture);
+    aspect_fixture_dispose(&fixture);
+}
+
+static void world_interest_run_dispose(WorldInterestRun *run) {
+    for (u32 i = 0u; i < 3u; ++i) interest_peer_dispose(&run->peers[i]);
+}
+
+/* With --world-reliable and radius 10, every epoch reaches each of three
+ * connections culled to that connection's view, which is the view the
+ * publication path sends for the same tick: one full, then deltas for every
+ * tick in order with no gap, C leaving and re-entering A's view as deltas,
+ * and no NEED_FULL. The publication path, run on the same schedule, ends on
+ * the same views. */
+TEST(world_prediction_interest_reliable_culls_every_epoch_per_connection) {
+    WorldInterestRun reliable;
+    WorldInterestRun publication;
+    InterestPeer counts[3];
+    u64 reliable_last[3], publication_last[3];
+    world_interest_run(&reliable, "core_app_world_interest_reliable_epochs.port", true);
+    world_interest_run(&publication, "core_app_world_interest_publication_epochs.port", false);
+    for (u32 i = 0u; i < 3u; ++i) {
+        counts[i] = reliable.peers[i];
+        reliable_last[i] = reliable.peers[i].last.target_snapshot_id;
+        publication_last[i] = publication.peers[i].last.target_snapshot_id;
+    }
+    world_interest_run_dispose(&reliable);
+    world_interest_run_dispose(&publication);
+
+    ASSERT_TRUE(reliable.ready);
+    ASSERT_TRUE(reliable.peers_ready);
+    ASSERT_TRUE(reliable.moved);
+    ASSERT_TRUE(reliable.destroyed);
+    ASSERT_TRUE(reliable.end.reliable);
+    ASSERT_EQ(reliable.last_tick, WORLD_INTEREST_RUN_TICKS);
+    ASSERT_EQ(reliable.control_failures, 0u);
+    ASSERT_EQ(reliable.end.reliable_evictions, 0u);
+    ASSERT_EQ(reliable.end.terminal_errors, 0u);
+    for (u32 i = 0u; i < 3u; ++i) {
+        ASSERT_EQ(counts[i].last.target_tick, (u64)WORLD_INTEREST_RUN_TICKS);
+        /* one packet per tick since the level started: none skipped or coalesced */
+        ASSERT_EQ(counts[i].applied, WORLD_INTEREST_RUN_TICKS);
+        /* every tick from the first recorded one on, each its own view */
+        ASSERT_EQ(reliable.checked[i],
+                  WORLD_INTEREST_RUN_TICKS - reliable.first_recorded_tick + 1u);
+        ASSERT_EQ(reliable.view_mismatches[i], 0u);
+        ASSERT_EQ(reliable.slot_presence_mismatches[i], 0u);
+        ASSERT_EQ(reliable.gaps[i], 0u);
+        ASSERT_EQ(counts[i].fulls, 1u);
+        ASSERT_EQ(counts[i].mismatches, 0u);
+        ASSERT_EQ(counts[i].missing_fixed_or_own, 0u);
+        ASSERT_EQ(counts[i].need_full_controls, 0u);
+        ASSERT_EQ(reliable.stats[i].need_full_packets, 0u);
+        ASSERT_EQ(reliable.stats[i].rejected_packets, 0u);
+    }
+    /* A watches C. The log also carries the setup epochs, and at tick 2 every
+     * body still sits at 0, so C enters there, then leaves (100), enters (10),
+     * leaves (100) and enters (10) again, each time as a delta. */
+    ASSERT_EQ(counts[0].watch_leaves_as_delta, 2u);
+    ASSERT_EQ(counts[0].watch_enters_as_delta, 3u);
+    ASSERT_TRUE(publication.ready);
+    ASSERT_TRUE(publication.moved);
+    ASSERT_TRUE(publication.destroyed);
+    ASSERT_TRUE(!publication.end.reliable);
+    for (u32 i = 0u; i < 3u; ++i) {
+        ASSERT_EQ(publication.view_mismatches[i], 0u);
+        ASSERT_TRUE(publication.checked[i] >= 1u);
+        ASSERT_EQ(publication.stats[i].need_full_packets, 0u);
+        ASSERT_NEQ(reliable_last[i], 0u);
+        ASSERT_EQ(reliable_last[i], publication_last[i]);
+    }
 }
 
 /* Removing A from the file and reloading closes A's live session; A can no
@@ -6677,7 +6929,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(world_prediction_interest_unset_publishes_every_slot);
     RUN_TEST(world_prediction_interest_unset_leaves_the_reliable_path_unfiltered);
     RUN_TEST(world_prediction_interest_refuses_the_legacy_publish);
-    RUN_TEST(world_prediction_interest_refuses_the_reliable_publish);
+    RUN_TEST(world_prediction_interest_accepts_the_reliable_publish);
     RUN_TEST(world_prediction_interest_unslotted_key_sees_only_the_fixed_objects);
     RUN_TEST(world_prediction_interest_reads_the_viewer_from_the_snapshot);
     RUN_TEST(world_reliable_publish_sends_every_tick_in_order);
@@ -6694,6 +6946,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(keyring_reload_revokes_removed_device);
     RUN_TEST(world_prediction_slot_identity_is_the_device_key_id);
     RUN_TEST(world_prediction_interest_enter_leave_reenter_travel_as_deltas);
+    RUN_TEST(world_prediction_interest_reliable_culls_every_epoch_per_connection);
     RUN_TEST(keyring_reload_rejects_a_bad_file_and_keeps_the_ring);
     RUN_TEST(keyring_tick_reloads_the_file_on_its_cadence);
     RUN_TEST(enrollment_appends_and_reloads_issued_key_without_losing_external_lines);

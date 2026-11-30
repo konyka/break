@@ -72,20 +72,20 @@ typedef struct CoreAppNetTransportConfig {
     bool prediction;
     /* 0 (default) publishes every prediction slot to every connection.
      * 1..CORE_APP_NET_PREDICTION_INTEREST_RADIUS_MAX culls each connection's
-     * World view on the Runtime publication path to the fixed objects, its
-     * own slot and the other occupied slots whose position is within this
-     * distance of its own around the u32 position ring
-     * (core_app_prediction_slot_in_interest), read from the published
-     * snapshot. Requires world_replication and prediction; create refuses it
-     * together with world_use_legacy_publish or world_reliable_publish,
-     * whose paths have no per-connection cull. */
+     * World view to the fixed objects, its own slot and the other occupied
+     * slots whose position is within this distance of its own around the u32
+     * position ring (core_app_prediction_slot_in_interest), read from the
+     * published snapshot. It applies on the Runtime publication path and,
+     * with world_reliable_publish, to every epoch of the reliable log path.
+     * Requires world_replication and prediction; create refuses it together
+     * with world_use_legacy_publish, whose path has no per-connection cull. */
     u32 prediction_interest_radius;
 } CoreAppNetTransportConfig;
 
 /* Validates the configuration shape (every field present, exactly one of
  * psk_env and keyring_file, bind parses, prediction_interest_radius within
- * range, with its prerequisites and without the legacy or reliable World
- * publish). Reads no secret and opens no socket; start does both. */
+ * range, with its prerequisites and without the legacy World publish).
+ * Reads no secret and opens no socket; start does both. */
 CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConfig *config);
 /* Destroys and frees the transport. When the destroy fails (the reactor did
  * not stop, or the global auth hook could not be cleared) the memory is
@@ -266,8 +266,8 @@ bool core_app_net_transport_prediction_apply_for_test(CoreAppNetTransport *trans
 /* Copies every slot's prediction body into the authoritative World once, as
  * the tick does after the pump. */
 void core_app_net_transport_world_prediction_sync_for_test(CoreAppNetTransport *transport);
-/* Filters `snapshot` the way the Runtime publication path fans it out to
- * `key` with --prediction-interest-radius: the context comes from the
+/* Filters `snapshot` the way the Runtime publication and reliable log paths
+ * fan it out to `key` with --prediction-interest-radius: the context comes from the
  * transport's publish_keep_user_for hook, so a key without a slot gets the
  * fallback. NULL without a radius or when the view cannot be built; the
  * caller releases the view. */
