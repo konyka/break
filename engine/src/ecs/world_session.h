@@ -158,10 +158,9 @@ BreakNetSendResult break_world_session_publish_snapshot_filtered_id(
  *
  * - An active attempt (a previous OVERLOAD) is resumed first; no epoch is
  *   read until it finished, so an epoch is never skipped behind it.
- * - The next epoch goes through break_world_session_publish_snapshot: full
- *   until an ACK establishes a baseline, then deltas.
- *   break_world_session_publish_from_log_filtered first culls it with `keep`
- *   (break_world_session_publish_snapshot_filtered_id).
+ * - The next epoch goes through break_world_session_publish_snapshot_filtered_id
+ *   (culled by `keep`, or unfiltered when it is NULL): full until an ACK
+ *   establishes a baseline, then deltas.
  * - LAGGED (the reader was evicted from the log) forces the next packet to
  *   be full, because the epochs in between are gone. The full carries the
  *   newest epoch; the older retained ones are skipped, since resuming from
