@@ -80,7 +80,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           repository: konyka/snowflake
-          ref: 4ab761fc58a9d15970f295e231003c99a7d44df8
+          ref: c72c6285fac34bd0e0f5c5086a1eb0468156d53d
           path: snowflake
           token: ${{ secrets.SNOWFLAKE_READ_TOKEN }}
           persist-credentials: false

@@ -74,18 +74,32 @@ if(all_sdk_paths)
         endif()
         set(expected_${cache_var} "${staged_library}")
     endforeach()
-    foreach(include_component vulkan vk_video)
-        if(EXISTS "${Vulkan_INCLUDE_DIR}/${include_component}")
-            file(COPY "${Vulkan_INCLUDE_DIR}/${include_component}"
-                DESTINATION "${sdk_root}/include")
+    # Homebrew publishes these headers as relative symlinks into the
+    # Cellar, also below include/vulkan; file(COPY) keeps symlinks as-is,
+    # so they dangle once staged. copy_directory follows them.
+    foreach(include_source
+            "${Vulkan_INCLUDE_DIR}/vulkan"
+            "${Vulkan_INCLUDE_DIR}/vk_video"
+            "${Vulkan_INCLUDE_DIR}/vulkan.hpp"
+            "${SHADERC_INCLUDE_DIR}/shaderc")
+        if(EXISTS "${include_source}")
+            get_filename_component(include_name "${include_source}" NAME)
+            get_filename_component(include_real "${include_source}" REALPATH)
+            file(REMOVE_RECURSE "${sdk_root}/include/${include_name}")
+            if(IS_DIRECTORY "${include_real}")
+                execute_process(
+                    COMMAND "${CMAKE_COMMAND}" -E copy_directory
+                        "${include_real}" "${sdk_root}/include/${include_name}"
+                    RESULT_VARIABLE copy_result)
+                if(NOT copy_result EQUAL 0)
+                    message(FATAL_ERROR "failed to stage ${include_source}")
+                endif()
+            else()
+                configure_file("${include_real}" "${sdk_root}/include/${include_name}"
+                    COPYONLY)
+            endif()
         endif()
     endforeach()
-    if(EXISTS "${Vulkan_INCLUDE_DIR}/vulkan.hpp")
-        file(COPY "${Vulkan_INCLUDE_DIR}/vulkan.hpp"
-            DESTINATION "${sdk_root}/include")
-    endif()
-    file(COPY "${SHADERC_INCLUDE_DIR}/shaderc"
-        DESTINATION "${sdk_root}/include")
     set(staged_include_dir "${sdk_root}/include")
     if(NOT EXISTS "${staged_include_dir}/vulkan/vulkan.h"
             OR NOT EXISTS "${staged_include_dir}/shaderc/shaderc.h")

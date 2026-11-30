@@ -446,7 +446,7 @@ if(BREAK_ENABLE_SNOWFLAKE)
     # configure time. The pin below is mirrored by the snowflake entry in
     # engine/external/locked_dependencies.json and the pin policy in
     # docs/design/snowflake_c11_adapter.md; all three move in one commit.
-    set(BREAK_SNOWFLAKE_PIN "4ab761fc58a9d15970f295e231003c99a7d44df8")  # snowflake main HEAD 2026-11-19
+    set(BREAK_SNOWFLAKE_PIN "c72c6285fac34bd0e0f5c5086a1eb0468156d53d")  # snowflake main HEAD 2026-11-30
     execute_process(
         COMMAND git -C "${SNOWFLAKE_SOURCE_DIR}" rev-parse HEAD
         RESULT_VARIABLE _break_snowflake_rev_result

@@ -23,17 +23,21 @@ match the commit pin described below.
 Snowflake is consumed as a path-referenced external checkout, pinned by commit
 hash and verified fail-closed at configure time.
 
-- **Pinned commit:** `4ab761fc58a9d15970f295e231003c99a7d44df8`
-  (snowflake main HEAD 2026-11-19), held in `engine/CMakeLists.txt` as
+- **Pinned commit:** `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`
+  (snowflake main HEAD 2026-11-30), held in `engine/CMakeLists.txt` as
   `BREAK_SNOWFLAKE_PIN`. The pin tracks snowflake main HEAD: integrating a
   newer Snowflake is the same three-place commit below, and is expected to
   happen whenever snow lands relevant updates (the 2026-11-08 move to
   `696a1ec5` adopted the Google-style API rename — `snow_connection_uid()` →
   `SnowConnectionUid()`, `snow_ssl_t` → `SnowSsl`, enum constants →
   `kSnow*`, struct fields unchanged snake_case — plus the ALPN fail-closed
-  fix (`5fab267e`), the 256 KiB flow-control window fix (`696a1ec5`), and
+  fix (`5fab267e`), the 256 KiB flow-control window fix (`696a1ec5`),
   the SIGPIPE suppression on created/accepted sockets (`a90215bf`, required
-  for snow-on macOS suites under parallel load).
+  for snow-on macOS suites under parallel load), and the tx HUP fix
+  (`c72c6285`, R-1452): kqueue reports a frame followed by FIN as one
+  READ+EV_EOF event, and before the fix the handle was disarmed after the
+  short read without seeing EOF, so a closed connection was never reaped
+  and its slot never reused on macOS).
 - **Verification mechanism:** inside `if(BREAK_ENABLE_SNOWFLAKE)`, immediately
   after `SNOWFLAKE_SOURCE_DIR` resolution, configure runs
   `git -C <dir> rev-parse HEAD` and compares it to `BREAK_SNOWFLAKE_PIN`.
