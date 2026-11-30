@@ -220,15 +220,15 @@ typedef struct CoreAppNetPredictionStats {
     u64 closed;
 } CoreAppNetPredictionStats;
 
-/* publish_keep user of one connection (net_world_prediction_keep). slot and
- * has_slot are set by net_world_prediction_keep_user; position and occupied
- * are captured from the snapshot being filtered, once per snapshot id. */
+/* publish_keep user of one connection (net_world_prediction_keep).
+ * net_world_prediction_keep_user resets it before each filter pass and sets
+ * slot and has_slot; position and occupied are captured from the snapshot
+ * being filtered on its first slot entity. */
 typedef struct CoreAppNetPredictionInterest {
     u32 radius;
     bool has_slot;
     u32 slot;
     bool captured;
-    u64 snapshot_id;
     i32 position;
     bool occupied;
 } CoreAppNetPredictionInterest;
@@ -1241,7 +1241,7 @@ static void net_world_prediction_read(const BreakWorldSnapshot *snapshot, Entity
 /* publish_keep of the Runtime publication path with
  * --prediction-interest-radius. It reads only `snapshot`: the viewer's own
  * position and occupancy are captured from it on the first slot entity of
- * each snapshot id, so the view never depends on live transport state. */
+ * the pass, so the view never depends on live transport state. */
 static bool net_world_prediction_keep(void *user, const BreakWorldSnapshot *snapshot,
                                       Entity entity) {
     CoreAppNetPredictionInterest *interest = (CoreAppNetPredictionInterest *)user;
@@ -1250,10 +1250,9 @@ static bool net_world_prediction_keep(void *user, const BreakWorldSnapshot *snap
     bool other_occupied = false;
     if (!net_world_prediction_slot_of(entity, &other_slot)) return true;
     if (!interest || !interest->has_slot) return false;
-    if (!interest->captured || interest->snapshot_id != break_world_snapshot_id(snapshot)) {
+    if (!interest->captured) {
         const Entity viewer = {CORE_APP_WORLD_OBJECT_COUNT + 1u + interest->slot, 1u};
         net_world_prediction_read(snapshot, viewer, &interest->position, &interest->occupied);
-        interest->snapshot_id = break_world_snapshot_id(snapshot);
         interest->captured = true;
     }
     net_world_prediction_read(snapshot, entity, &other_position, &other_occupied);

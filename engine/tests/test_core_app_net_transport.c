@@ -5321,11 +5321,11 @@ static bool interest_peer_wait_view(InterestPeer *p, RingClient *c, RingFixture 
 }
 
 /* Three devices authenticate over TLS against a keyring and the server runs
- * with radius 10. A stays at 0 and B at 5; C starts at 100, moves to 8,
- * back to 100 and to 8 again. A applies every World packet it receives in a
- * receiving World session: after each move its World equals its view (fixed
- * objects, A, B, and C only when within 10), C leaves and re-enters as
- * deltas, and A never needs a full. */
+ * with radius 10. A stays at 0 and B at 5; C starts at 100, moves to 10
+ * (exactly the radius), back to 100 and to 10 again. A applies every World
+ * packet it receives in a receiving World session: after each move its World
+ * equals its view (fixed objects, A, B, and C only when within 10), C leaves
+ * and re-enters as deltas, and A never needs a full. */
 TEST(world_prediction_interest_enter_leave_reenter_travel_as_deltas) {
     RingFixture f;
     RingClient a, b, c;
@@ -5382,7 +5382,7 @@ TEST(world_prediction_interest_enter_leave_reenter_travel_as_deltas) {
                      !interest_peer_has_slot(&peer, (u32)slot[2]);
     }
     if (far_view) {
-        moved_in = world_interest_move(f.transport, server_key[2], 100, 8);
+        moved_in = world_interest_move(f.transport, server_key[2], 100, 10);
         near_view = moved_in && interest_peer_wait_view(&peer, &a, &f, abc, 5000u);
         near_present = near_view && interest_peer_has_slot(&peer, (u32)slot[2]);
         if (near_present) {
@@ -5391,12 +5391,12 @@ TEST(world_prediction_interest_enter_leave_reenter_travel_as_deltas) {
         }
     }
     if (near_view) {
-        moved_out_again = world_interest_move(f.transport, server_key[2], 8, 100);
+        moved_out_again = world_interest_move(f.transport, server_key[2], 10, 100);
         far_again_view = moved_out_again && interest_peer_wait_view(&peer, &a, &f, ab, 5000u);
         far_again_absent = far_again_view && !interest_peer_has_slot(&peer, (u32)slot[2]);
     }
     if (far_again_view) {
-        moved_in_again = world_interest_move(f.transport, server_key[2], 100, 8);
+        moved_in_again = world_interest_move(f.transport, server_key[2], 100, 10);
         near_again_view = moved_in_again && interest_peer_wait_view(&peer, &a, &f, abc, 5000u);
         near_again_present = near_again_view && interest_peer_has_slot(&peer, (u32)slot[2]);
         if (near_again_present) {
@@ -5426,14 +5426,14 @@ TEST(world_prediction_interest_enter_leave_reenter_travel_as_deltas) {
     ASSERT_TRUE(moved_in);
     ASSERT_TRUE(near_view);
     ASSERT_TRUE(near_present);
-    ASSERT_EQ(near_position, 8);
+    ASSERT_EQ(near_position, 10);
     ASSERT_TRUE(moved_out_again);
     ASSERT_TRUE(far_again_view);
     ASSERT_TRUE(far_again_absent);
     ASSERT_TRUE(moved_in_again);
     ASSERT_TRUE(near_again_view);
     ASSERT_TRUE(near_again_present);
-    ASSERT_EQ(near_again_position, 8);
+    ASSERT_EQ(near_again_position, 10);
     ASSERT_EQ(counts.fulls, 1u);
     ASSERT_TRUE(counts.watch_leaves_as_delta >= 1u);
     ASSERT_TRUE(counts.watch_enters_as_delta >= 2u);
