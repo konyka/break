@@ -270,7 +270,8 @@ BreakRuntimeError core_app_level_users_apply(CoreAppLevelUsers *users, PhysicsWo
         return BREAK_RUNTIME_INVALID;
     }
     memset(events, 0, sizeof(*events));
-    memset(wanted, 0, sizeof(wanted));
+    /* MSVC C4090: the array holds pointers to const, not const pointers */
+    memset((void *)wanted, 0, sizeof(wanted));
     for (i = 0u; i < count; ++i) {
         const CoreAppLevelUserIntent *intent = &intents[i];
         bool present = (intent->flags & CORE_APP_LEVEL_USER_PRESENT) != 0u;
