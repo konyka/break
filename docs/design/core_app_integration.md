@@ -2089,3 +2089,20 @@ core_app --network --bind HOST:PORT --tls-cert PATH --tls-key PATH
 仍未完成：关卡多用户 simulation、物理角色、AOI 裁剪、跨进程身份目录、匿名模式；槽号仍按连接顺序分配，不按 `key_id` 固定。
 
 本提交自身的远端工作流结果不在此预写。
+
+## 补充（2026-11-30）：预测槽按连接可见半径发布
+
+`--prediction-interest-radius N`（N 为 1..1000000）只在同时启用 `--world-replication` 与 `--prediction` 时允许。它与 `--world-reliable` 同用是 CLI 错误；`world_use_legacy_publish` 下 `core_app_net_transport_create` 拒绝。设置后，每个连接的 World 视图只含 2 个固定物体、自己的槽，以及与自己槽位置差的绝对值不超过 N 的其他已占用槽（含边界）。设计见 `docs/superpowers/specs/2026-11-30-core-app-prediction-slot-interest-design.md`。
+
+- **实现**：判定函数 `core_app_prediction_slot_in_interest`（`core_app_network.c`，差值按 i64 计算）。过滤器 `net_world_prediction_keep` 与钩子 `net_world_prediction_keep_user`（`core_app_net_transport.c`）只挂在运行时发布路径上（`491ffa02`）。钩子每次发布按连接 key 重置固定上下文；没有槽的 key 得到只保留固定物体的上下文。过滤器在本次过滤遇到第一个槽实体时从快照读出自己槽的位置与占用，不读实时状态。`01737156` 删除了上下文中从不生效的 `snapshot_id` 比较。
+- **单元与进程内测试**：`test_core_app_network` 的判定边界用例；`test_core_app_net_transport` 的视图内容、未设半径、可靠路径不裁剪、legacy 拒绝、只读快照各例，以及三设备真实 TLS 的 `world_prediction_interest_enter_leave_reenter_travel_as_deltas`。该例中 C 在 100 与 10（恰为半径 10）之间往返，判定改成 `<` 时在 `near_view` 处判红。
+- **真实进程场景**：`test_core_app_network_world_prediction_interest`（MODE=world_prediction_interest，客户端模式 `world-prediction-interest`）。服务端读两设备 keyring（`coreapp1` 与 `device02`），半径 5。
+  - 流程：A 收到第一个 full 后 B 才认证。B 每步发两个输入（先移动后停下），等服务端预测快照确认后 A 才 ACK 上一包。服务端在 A 未 ACK 时不发新包，所以每个包反映 B 已确认的位置。
+  - 实测 A 的 6 个包：full（B 未连接）；B 在 0 出现；B 到 8 消失；B 到 5 出现，位置 5；B 到 13 消失；B 到 5 出现。1 full、5 delta，离开 2 次、再进入 2 次，全部为 delta，A 端 `need_full_packets=0`。
+  - 服务端 `network_world_stats` 为 `opened=2 closed=2 need_full=0 rejected=0 full_publishes=2 delta_publishes=5`，prediction `applied=8`，联网与离线 trace 相同。
+  - RED：过滤器临时改为保留全部实体（确认 `core_app` 重新链接）时，场景在 `b_present_exactly_within_radius` 与 `leave_and_reenter_as_deltas` 判红，报告 `b_present=5 leaves=0 mismatches=6`；判定改为 `<` 时同样两处判红，报告 `b_present=1 mismatches=2`。恢复后通过。
+- **`network_world_stats` 的 `need_full`**：它是服务端自己 World session 拒绝入站 BRWD 包的计数，不是客户端发来的 NEED_FULL 控制数。场景同时断言 `full_publishes=2`（每个连接只有初始 full），客户端发出 NEED_FULL 会让服务端多发 full。
+
+仍未完成：可靠日志路径的裁剪、多维空间索引、按身份的裁剪范围、关卡多用户 simulation、物理角色。TSan 下真实 core_app 进程场景受既有 Lua longjmp 限制，未计为通过。
+
+本提交自身的远端工作流结果不在此预写。

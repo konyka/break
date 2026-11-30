@@ -1,6 +1,6 @@
 # core_app 预测槽按连接可见范围裁剪（设计）
 
-状态：设计，待实现。先设计后实现，实现采用 TDD。
+状态：已实现（2026-11-30，`491ffa02`、`01737156` 与其后的 TLS 场景提交），实际测试见 §7。先设计后实现，实现采用 TDD。
 
 ## 1. 背景
 
@@ -50,7 +50,7 @@ bool core_app_prediction_slot_in_interest(u32 viewer_slot, i32 viewer_position,
 `net_world_adapter_register` 在非 reliable 路径上，当半径非 0 时设置：
 
 - `config.publish_keep = net_world_prediction_keep`，按实体判断：2 个固定物体一律保留；槽实体从快照读组件 7 与 9，用 §3.1 判定。
-- `config.publish_keep_user_for = net_world_prediction_keep_user`，按连接 key 找到对应槽号与它在本快照中的位置，返回每连接的上下文（存于 transport 的固定数组，不分配）。
+- `config.publish_keep_user_for = net_world_prediction_keep_user`，按连接 key 找到对应槽号，在每次发布调用时重置并返回该连接的上下文（存于 transport 的固定数组，不分配）。这个钩子在过滤之前运行，拿不到自己槽的位置；位置与占用由过滤器在本次过滤遇到第一个槽实体时从快照读出。
 - `config.publish_keep_ctx = transport`。
 
 判定只读快照字节，不读 transport 的实时状态，保证同一快照对同一连接得到确定的视图。
@@ -76,3 +76,12 @@ bool core_app_prediction_slot_in_interest(u32 viewer_slot, i32 viewer_position,
 ## 6. 交付边界
 
 完成后：core_app 预测槽按连接可见范围发布，进入、离开、再进入都走 delta。仍不包括：可靠日志路径的裁剪、多维空间索引、关卡多用户 simulation、物理角色。
+
+## 7. 实现记录（2026-11-30）
+
+- 判定函数、CLI 与接线：`491ffa02`。`01737156` 删除过滤上下文中从不生效的 `snapshot_id` 比较：钩子每次发布都重置上下文，`captured` 足以保证每次过滤只读一次自己槽的位置。
+- 单元：`test_core_app_network` 中 `core_app_prediction_slot_in_interest` 的边界用例（差值等于半径、超出一、自己的槽未占用、其他槽未占用、i32 两端）。
+- `test_core_app_net_transport`：`world_prediction_interest_enter_leave_reenter_travel_as_deltas` 按 §4 执行，但 C 移到 10（恰为半径）而不是 8，`<=` 改成 `<` 时该例在 `near_view` 处判红。同文件另有视图内容、未设半径、可靠路径忽略半径、legacy 拒绝、只读快照不读实时状态各例。
+- CLI：`test_core_app_target_contract.cmake` 断言 §4 所列报错。
+- 真实 TLS：`test_core_app_network_world_prediction_interest`（MODE=world_prediction_interest，服务端 `--world-replication --prediction --prediction-interest-radius 5`，两设备 keyring）。A 停在 0，B 依次到 8、5、13、5；A 逐包应用 6 个 World 包（1 full、5 delta），B 的槽恰在距离不超过 5 时出现且位置正确，离开 2 次、再进入 2 次，全部为 delta，A 与服务端 NEED_FULL 均为 0，联网与离线 trace 相同。过滤器改为保留全部实体或 `<=` 改为 `<` 时该场景判红。
+- 未设置半径时 `world`、`world_prediction`、`world_reliable_prediction`、`prediction` 场景断言未改且通过。

@@ -17,13 +17,16 @@
  * "world-prediction" checks that a --world-replication --prediction server
  * puts the peer's prediction body into its World slot entity;
  * "world-reliable-prediction" checks the same slot on the reliable path of a
- * --world-reliable --prediction server; "enroll"
+ * --world-reliable --prediction server; "world-prediction-interest" checks
+ * that a --prediction-interest-radius server shows one device's slot to
+ * another only within the radius; "enroll"
  * redeems a code and authenticates the issued key; "issued-auth" repeats that
  * authentication against a restarted server.
  *
  * Usage: test_core_app_net_client PORT_FILE REPORT_FILE
  *        [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|
- *         world|prediction|world-reliable|world-prediction|world-reliable-prediction]
+ *         world|prediction|world-reliable|world-prediction|world-reliable-prediction|
+ *         world-prediction-interest]
  *        [--trace PATH]
  * The PSK is read from CORE_APP_TEST_PSK (64 hex digits). With --trace the
  * peer writes its own core_app-format trace: one
@@ -2081,6 +2084,218 @@ static void scenario_world_prediction(void) {
     break_prediction_destroy(p);
 }
 
+/* World prediction interest peers (MODE=world_prediction_interest, server
+ * --world-replication --prediction --prediction-interest-radius 5 with a
+ * two-device keyring). Peer A authenticates as coreapp1, stays at 0 and
+ * applies every World packet it receives; peer B authenticates as device02
+ * after A's first full. A ACKs a packet only once B's latest move is
+ * confirmed by the server's prediction snapshot, and the server publishes
+ * one packet per ACK, so each packet shows B's settled position. B moves to
+ * 8 (out of range), 5 (exactly the radius), 13 (out) and 5 (in). B's slot
+ * must be in A's World exactly when B is within the radius, at B's position;
+ * the fixed objects and A's own slot must always be there, every change of
+ * B's presence must arrive as a delta, and A's World session must never
+ * need a full. */
+#define NET_CLIENT_INTEREST_RADIUS 5
+#define NET_CLIENT_INTEREST_STEPS 4u
+#define NET_CLIENT_INTEREST_PACKETS (2u + NET_CLIENT_INTEREST_STEPS)
+
+static const u8 k_interest_key_id_b[8] = {'d', 'e', 'v', 'i', 'c', 'e', '0', '2'};
+static const char k_interest_psk_b_hex[] =
+    "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+/* Each pair of inputs moves B by its first input and leaves it at rest. */
+static const i32 k_interest_accels[2u * NET_CLIENT_INTEREST_STEPS] = {8, -8, -3, 3,
+                                                                       8, -8, -8, 8};
+static const i32 k_interest_positions[NET_CLIENT_INTEREST_STEPS] = {8, 5, 13, 5};
+
+typedef struct WorldInterestView {
+    bool fixed_present;
+    bool own_present;
+    i32 own_position;
+    u32 others;
+    bool b_present;
+    i32 b_position;
+} WorldInterestView;
+
+static void world_interest_read(const WorldPeer *peer, WorldInterestView *out) {
+    memset(out, 0, sizeof(*out));
+    out->fixed_present = world_entity_exists(peer->world, (Entity){1u, 1u}) &&
+                         world_entity_exists(peer->world, (Entity){2u, 1u});
+    for (u32 i = 0u; i < NET_CLIENT_WORLD_PREDICTION_SLOTS; ++i) {
+        const Entity slot = {3u + i, 1u};
+        const i32 *position;
+        const u32 *flags;
+        const void *identity;
+        u64 key = 0u;
+        if (!world_entity_exists(peer->world, slot)) continue;
+        position = (const i32 *)world_get_component(peer->world, slot, 7u);
+        flags = (const u32 *)world_get_component(peer->world, slot, 9u);
+        identity = world_get_component(peer->world, slot, 10u);
+        if (identity) memcpy(&key, identity, sizeof(key));
+        if (position && flags && (*flags & 1u) != 0u && key == le64(k_key_id)) {
+            out->own_present = true;
+            out->own_position = *position;
+            continue;
+        }
+        out->others++;
+        if (position && flags && (*flags & 1u) != 0u && key == le64(k_interest_key_id_b)) {
+            out->b_present = true;
+            out->b_position = *position;
+        }
+    }
+}
+
+/* B applies the two inputs of `step` and waits until the server confirms
+ * them; returns B's confirmed position in *out_position. */
+static bool world_interest_step(NetClient *b, BreakPrediction *p,
+                                u8 history[][CORE_APP_PREDICTION_STATE_BYTES], u32 step,
+                                i32 *out_position) {
+    u32 snapshots = 0u;
+    u32 matched = 0u;
+    u32 mispredicted = 0u;
+    u64 last_tick = 0u;
+    const u32 last = 2u * step + 2u;
+    for (u32 tick = 2u * step + 1u; tick <= last; ++tick) {
+        u8 in[CORE_APP_PREDICTION_INPUT_BYTES];
+        const u32 accel = (u32)k_interest_accels[tick - 1u];
+        for (u32 i = 0u; i < 4u; ++i) in[i] = (u8)(accel >> (8u * i));
+        if (break_prediction_apply_input(p, tick, in) != BREAK_PREDICTION_OK) return false;
+        memcpy(history[tick], break_prediction_predicted_state(p),
+               CORE_APP_PREDICTION_STATE_BYTES);
+    }
+    if (!prediction_send_batch(b, p) ||
+        !prediction_wait_tick(b, p, (const u8(*)[CORE_APP_PREDICTION_STATE_BYTES])history, last,
+                              &snapshots, &matched, &mispredicted, &last_tick, 10000u)) {
+        return false;
+    }
+    *out_position = (i32)le32(history[last]);
+    return break_prediction_pending_count(p) == 0u && snapshots == matched &&
+           mispredicted == 0u && *out_position == k_interest_positions[step];
+}
+
+static void scenario_world_prediction_interest(void) {
+    NetClient a;
+    NetClient b;
+    WorldPeer peer;
+    CoreAppSnapshot snapshot;
+    WorldAttempt last;
+    BreakWorldSessionStats stats;
+    BreakPrediction *p = NULL;
+    BreakPredictionConfig cfg;
+    static const u8 zero[CORE_APP_PREDICTION_STATE_BYTES] = {0};
+    u8 history[NET_CLIENT_PREDICTION_TICKS + 1u][CORE_APP_PREDICTION_STATE_BYTES];
+    u8 psk_b[32];
+    u32 packets = 0u, full = 0u, delta = 0u, own_present = 0u;
+    u32 b_present = 0u, b_absent = 0u, enters = 0u, leaves = 0u, reenters = 0u;
+    u32 transitions_as_delta = 0u, view_mismatches = 0u;
+    bool was_present = false, left = false, b_connected = false;
+    i32 b_position = 0;
+    bool ok;
+    memset(&a, 0, sizeof(a));
+    memset(&b, 0, sizeof(b));
+    memset(&peer, 0, sizeof(peer));
+    memset(&last, 0, sizeof(last));
+    memset(&stats, 0, sizeof(stats));
+    memset(history, 0, sizeof(history));
+    a.fd = -1;
+    b.fd = -1;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.state_size = CORE_APP_PREDICTION_STATE_BYTES;
+    cfg.input_size = CORE_APP_PREDICTION_INPUT_BYTES;
+    cfg.capacity = 64u;
+    cfg.step = core_app_prediction_step;
+    cfg.initial_tick = 0u;
+    cfg.initial_state = zero;
+    ok = decode_hex(k_interest_psk_b_hex, psk_b, sizeof(psk_b)) &&
+         break_prediction_create(&cfg, &p) == BREAK_PREDICTION_OK;
+    check(ok, "world_interest_local_setup");
+    if (ok) {
+        ok = client_open(&a) && client_auth(&a, g_psk) &&
+             client_next_snapshot(&a, &snapshot, 15000u) == 1;
+        check(ok, "world_interest_a_authenticated");
+    }
+    if (ok) {
+        ok = world_peer_init(&peer, snapshot.level_generation, true);
+        check(ok, "world_interest_a_slot_schema");
+    }
+    for (u32 packet = 0u; ok && packet < NET_CLIENT_INTEREST_PACKETS; ++packet) {
+        WorldAttempt attempt;
+        WorldInterestView view;
+        bool expect_present;
+        if (packet == 1u) {
+            ok = client_open(&b) && client_auth_with_key(&b, k_interest_key_id_b, psk_b) &&
+                 client_next_snapshot(&b, &snapshot, 15000u) == 1;
+            b_connected = ok;
+            check(ok, "world_interest_b_authenticated");
+        } else if (packet >= 2u) {
+            ok = world_interest_step(&b, p, history, packet - 2u, &b_position);
+            check(ok, "world_interest_b_move_confirmed");
+        }
+        if (ok && packet > 0u) {
+            ok = world_send_control(&a, &peer, BREAK_WORLD_SESSION_CONTROL_ACK, &last);
+        }
+        if (ok) ok = world_receive_attempt(&a, &peer, &attempt);
+        if (!ok) break;
+        last = attempt;
+        packets++;
+        if (attempt.kind == BREAK_WORLD_DELTA_WIRE_FULL) full++;
+        if (attempt.kind == BREAK_WORLD_DELTA_WIRE_DELTA) delta++;
+        world_interest_read(&peer, &view);
+        expect_present = b_connected && b_position >= -NET_CLIENT_INTEREST_RADIUS &&
+                         b_position <= NET_CLIENT_INTEREST_RADIUS;
+        if (view.fixed_present && view.own_present && view.own_position == 0) own_present++;
+        if (view.b_present) {
+            b_present++;
+        } else {
+            b_absent++;
+        }
+        if (view.b_present != expect_present || view.others != (expect_present ? 1u : 0u) ||
+            (view.b_present && view.b_position != b_position)) {
+            view_mismatches++;
+        }
+        if (view.b_present != was_present) {
+            if (attempt.kind == BREAK_WORLD_DELTA_WIRE_DELTA) transitions_as_delta++;
+            if (!view.b_present) {
+                leaves++;
+                left = true;
+            } else if (left) {
+                reenters++;
+            } else {
+                enters++;
+            }
+        }
+        was_present = view.b_present;
+        fprintf(g_report,
+                "world_prediction_interest packet=%u kind=%s own=%s own_position=%d b=%s"
+                " b_position=%d b_server_position=%d\n",
+                packet, attempt.kind == BREAK_WORLD_DELTA_WIRE_FULL ? "full" : "delta",
+                view.own_present ? "present" : "absent", view.own_position,
+                view.b_present ? "present" : "absent", view.b_position, b_position);
+    }
+    if (peer.session) break_world_session_stats(peer.session, &stats);
+    check(ok && packets == NET_CLIENT_INTEREST_PACKETS, "world_interest_received_every_packet");
+    check(own_present == packets, "world_interest_fixed_objects_and_own_slot_always_present");
+    check(view_mismatches == 0u, "world_interest_b_present_exactly_within_radius");
+    check(leaves >= 1u && reenters >= 1u &&
+              transitions_as_delta == enters + leaves + reenters,
+          "world_interest_leave_and_reenter_as_deltas");
+    check(stats.need_full_packets == 0u && stats.rejected_packets == 0u,
+          "world_interest_a_never_needs_a_full");
+    check_welcome(&a, "interesta");
+    if (b_connected) check_welcome(&b, "interestb");
+    fprintf(g_report,
+            "world_prediction_interest packets=%u full=%u delta=%u own_present=%u b_present=%u"
+            " b_absent=%u enters=%u leaves=%u reenters=%u transitions_as_delta=%u"
+            " mismatches=%u client_need_full=%zu client_rejected=%zu\n",
+            packets, full, delta, own_present, b_present, b_absent, enters, leaves, reenters,
+            transitions_as_delta, view_mismatches, stats.need_full_packets,
+            stats.rejected_packets);
+    client_close(&a);
+    client_close(&b);
+    world_peer_dispose(&peer);
+    break_prediction_destroy(p);
+}
+
 /* Reliable World peer (MODE=world_reliable, server --world-reliable). Every
  * World packet is reassembled by delta_id and ACKed at once, then the next
  * one is read. Its decoded target tick must be exactly one more than the
@@ -3114,6 +3329,8 @@ int main(int argc, char **argv) {
     bool world_prediction = argc == 4 && strcmp(argv[3], "world-prediction") == 0;
     bool world_reliable_prediction =
         argc == 4 && strcmp(argv[3], "world-reliable-prediction") == 0;
+    bool world_prediction_interest =
+        argc == 4 && strcmp(argv[3], "world-prediction-interest") == 0;
     const char *trace_path = NULL;
     /* --trace PATH may follow the arguments above */
     for (int i = 3; i + 1 < argc; ++i) {
@@ -3139,11 +3356,14 @@ int main(int argc, char **argv) {
         world_prediction = argc > 4 && strcmp(argv[3], "world-prediction") == 0;
         world_reliable_prediction =
             argc > 4 && strcmp(argv[3], "world-reliable-prediction") == 0;
+        world_prediction_interest =
+            argc > 4 && strcmp(argv[3], "world-prediction-interest") == 0;
     } else if (argc != 3 && !enroll && !issued_auth && !late_auth && !voice && !voice_relay &&
                !voice_mute && !voice_flood && !single && !aspect && !world && !prediction &&
-               !world_reliable && !world_prediction && !world_reliable_prediction) {
+               !world_reliable && !world_prediction && !world_reliable_prediction &&
+               !world_prediction_interest) {
         fprintf(stderr, "usage: test_core_app_net_client PORT_FILE REPORT_FILE"
-                        " [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|world|prediction|world-reliable|world-prediction|world-reliable-prediction]"
+                        " [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|world|prediction|world-reliable|world-prediction|world-reliable-prediction|world-prediction-interest]"
                         " [--trace PATH]\n");
         return 2;
     }
@@ -3186,6 +3406,8 @@ int main(int argc, char **argv) {
         scenario_world_prediction();
     } else if (g_failures == 0 && world_reliable_prediction) {
         scenario_world_reliable_prediction();
+    } else if (g_failures == 0 && world_prediction_interest) {
+        scenario_world_prediction_interest();
     } else if (g_failures == 0) {
         scenario_authenticated();
         scenario_unauthenticated();

@@ -1,6 +1,6 @@
 # Runtime World Session 的按连接 AOI 过滤接入（设计）
 
-状态：adapter 接入已交付（`BreakRuntimeWorldSessionConfig.publish_keep`，提交 `8aacfc87`、`c091604c`）；core_app 未接线，原因见文末「core_app 接线的实际结论」。以下为原设计。
+状态：adapter 接入已交付（`BreakRuntimeWorldSessionConfig.publish_keep`，提交 `8aacfc87`、`c091604c`）；core_app 未接线，原因见文末「core_app 接线的实际结论」。2026-11-30 起 core_app 预测槽已在运行时发布路径上按一维半径裁剪，见文末同日补充。以下为原设计。
 
 本文规划把已交付的按连接 AOI 裁剪原语接入 `BreakRuntimeWorldSession`
 共享发布 fan-out 路径，供 core_app `--world-replication` 实际按连接裁剪。先设计后实现，
@@ -199,3 +199,18 @@ witness，用 `break_aoi_compute` 得到 scope，经 `break_net_entity_map` 绑�
 填 `BreakNetEntityScope`，再把 `break_net_entity_scope_keep` 作为 `publish_keep`、
 以 `publish_keep_user_for` 按连接返回该 scope 交给 adapter。本仓库已交付这条链路的全部库级
 与 adapter 级部件并有回归保护；缺的只是一个具备空间语义的宿主应用，不是缺实现。
+
+## 补充（2026-11-30）：core_app 预测槽按一维半径裁剪
+
+本节取代上文 2026-11-26「core_app 接线的实际结论」对预测槽的结论；该节原文保留，对 World 的 2 个固定诊断对象仍然成立。当时的前提是 core_app 的 World 没有位置数据。`--prediction` 与 `--world-replication` 同时启用后，8 个预测槽实体带一维整数位置（组件 7）与占用标志（组件 9 bit0），这个前提对预测槽不再成立。
+
+- **接线**：`--prediction-interest-radius N`（1..1000000）只在运行时发布路径（`config.publication`）上生效。`core_app_net_transport_world_adapter_register` 设置 `publish_keep = net_world_prediction_keep`、`publish_keep_user_for = net_world_prediction_keep_user`、`publish_keep_ctx = transport`。钩子在每次发布调用时按连接 key 重置 transport 固定数组中该槽的上下文；过滤器从本次快照读自己槽与其他槽的组件 7、9，用 `core_app_prediction_slot_in_interest` 判定，不读 transport 实时状态。每个连接看到 2 个固定物体、自己的槽、以及位置差不超过 N 的其他已占用槽。未设置半径时行为不变。
+- **没有使用的部件**：没有使用 `break_aoi` 空间网格、witness、`break_net_entity_map` 或 `BreakNetEntityScope`。8 个槽的一维位置逐对比较即可。
+- **验证**：`test_core_app_net_transport` 的 `world_prediction_interest_enter_leave_reenter_travel_as_deltas`（进程内三设备真实 TLS，半径 10，C 在 100 与恰为半径的 10 之间往返）；真实进程场景 `test_core_app_network_world_prediction_interest`（两设备 keyring，半径 5，B 依次到 8、5、13、5）。两者中进入、离开、再进入都以 delta 应用，接收端 NEED_FULL 为 0。依赖 2026-11-30 delta CREATE 按 wire 编号放置实体的修复（`docs/design/ecs_snapshot_replication_aoi.md` 同日补充）。
+
+仍未交付：
+- `--world-reliable` 日志路径的按连接裁剪。`runtime_world_session.c` 拒绝 log 与 `publish_keep` 同时配置，core_app 对该组合报 CLI 错误。
+- 多维位置与空间索引。实体多时需要的 `break_aoi` 网格接线也未交付。
+- 按身份或按组的裁剪范围。当前只按连接槽的位置判定，不按设备 `key_id`、队伍或其他身份定义可见集合。
+- 固定诊断对象仍不裁剪。
+- 关卡多用户 simulation 与物理角色也未交付。

@@ -1240,3 +1240,9 @@ authority handoff 和默认全局公平调度仍未交付。正常断连顺序�
 此前按连接 AOI 裁剪的 World 视图中，实体离开范围后再进入，或在 full 留下的空洞编号上首次进入时，delta 应用失败并触发 NEED_FULL 与一次 full：delta 的 `ENTITY_CREATE` 依赖接收方分配器碰巧给出与服务端相同的编号。现在 `break_world_delta_apply` 与 `break_world_delta_wire_rebuild` 的 delta 分支用 `world_create_entity_at` 按 wire 上的 index 与 generation 直接放置实体，这几种情况都以 delta 应用；真实 world session 回归 `world_session_publish_filtered_entity_reenters_scope_without_need_full` 中 NEED_FULL 计数为 0。非法 CREATE（编号在本包 DESTROY 后仍存活、同包重复、index 0、generation 0、越界）仍整包失败且 World 不变。详细记录见 `docs/design/ecs_snapshot_replication_aoi.md` 同日补充。
 
 上文 2026-11-29、2026-11-30 补充中「AOI 裁剪」仍列为 core_app 未交付，这一点不变：core_app 预测槽仍是 8 个固定实体，在 core_app 中启用 AOI 裁剪是单独的后续切片。本补充只关闭引擎层 delta 链路上的编号缺口。本提交自身的远端工作流结果不在此预写。
+
+## 补充（2026-11-30）：core_app 预测槽按连接可见半径裁剪
+
+上文 2026-11-29 与 2026-11-30 补充中列为 core_app 未交付的「AOI 裁剪」，对预测槽已按一维半径交付。`core_app --world-replication --prediction --prediction-interest-radius N` 下，每个连接只收到 2 个固定物体、自己的槽和位置差不超过 N 的其他已占用槽。槽进入、离开、再进入都以 delta 发布，不触发 NEED_FULL。真实 TLS 场景 `test_core_app_network_world_prediction_interest` 用两个 keyring 设备验证。详细记录见 `docs/design/core_app_integration.md` 与 `docs/design/runtime_world_aoi_integration.md` 同日补充。旧条目保留原文。
+
+仍未交付：`--world-reliable` 路径的裁剪、多维空间索引与 `break_aoi` 网格接线、按身份的裁剪范围、关卡多用户 simulation、物理角色、跨进程身份目录、匿名模式。本提交自身的远端工作流结果不在此预写。
