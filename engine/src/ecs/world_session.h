@@ -160,6 +160,8 @@ BreakNetSendResult break_world_session_publish_snapshot_filtered_id(
  *   read until it finished, so an epoch is never skipped behind it.
  * - The next epoch goes through break_world_session_publish_snapshot: full
  *   until an ACK establishes a baseline, then deltas.
+ *   break_world_session_publish_from_log_filtered first culls it with `keep`
+ *   (break_world_session_publish_snapshot_filtered_id).
  * - LAGGED (the reader was evicted from the log) forces the next packet to
  *   be full, because the epochs in between are gone. The full carries the
  *   newest epoch; the older retained ones are skipped, since resuming from
@@ -182,6 +184,15 @@ typedef enum {
 BreakWorldSessionLogResult break_world_session_publish_from_log(
     BreakWorldSession *session, BreakConnectionKey connection, BreakWorldSnapshotLog *log,
     BreakWorldSnapshotReaderId reader, u64 level_generation, u64 *out_epoch);
+/* As break_world_session_publish_from_log, but each epoch is culled by `keep`
+ * (with `keep_user`) to this connection's view before it is sent; a NULL
+ * `keep` sends the full epoch, exactly as break_world_session_publish_from_log.
+ * A resumed attempt keeps the view it was built with. A view that cannot be
+ * built or sent is INVALID and its epoch is offered again. */
+BreakWorldSessionLogResult break_world_session_publish_from_log_filtered(
+    BreakWorldSession *session, BreakConnectionKey connection, BreakWorldSnapshotLog *log,
+    BreakWorldSnapshotReaderId reader, u64 level_generation,
+    BreakWorldSnapshotEntityFilter keep, void *keep_user, u64 *out_epoch);
 
 bool break_world_session_sender_state(const BreakWorldSession *session,
                                       BreakConnectionKey connection,

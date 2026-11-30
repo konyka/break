@@ -2775,6 +2775,456 @@ TEST(world_session_publish_from_log_validates_arguments)
     fixture_dispose(&fixture);
 }
 
+static bool log_publish_world(Fixture *fixture, BreakWorldSnapshotLog *log, u64 tick)
+{
+    BreakWorldSnapshot *snapshot = break_world_snapshot_build(fixture->authoritative,
+                                                              fixture->schemas, tick);
+    BreakWorldSnapshotLogResult result;
+    if (!snapshot) return false;
+    result = break_world_snapshot_log_publish(log, snapshot, NULL);
+    break_world_snapshot_release(snapshot);
+    return result == BREAK_WORLD_SNAPSHOT_LOG_OK;
+}
+
+static u64 filtered_view_id(Fixture *fixture, u64 tick, BreakWorldSnapshotEntityFilter keep,
+                            u32 limit)
+{
+    BreakWorldSnapshot *full = break_world_snapshot_build(fixture->authoritative,
+                                                          fixture->schemas, tick);
+    BreakWorldSnapshot *view = full ? break_world_snapshot_filter(full, keep, &limit) : NULL;
+    u64 id = view ? break_world_snapshot_id(view) : 0u;
+    break_world_snapshot_release(view);
+    break_world_snapshot_release(full);
+    return id;
+}
+
+static void fill_outbound(Fixture *fixture, BreakConnectionKey connection)
+{
+    for (usize i = 0u; i < BREAK_NET_OUTBOUND_QUEUE_CAPACITY; ++i) {
+        if (break_net_reactor_send(fixture->reactor, connection, BREAK_NET_MESSAGE_ID_PING, 1u,
+                                   "x", 1u) != BREAK_NET_SEND_OK) {
+            break;
+        }
+    }
+}
+
+static usize drain_pings(Fixture *fixture)
+{
+    BreakNetOwnedMessage message;
+    u64 outbound_connection = 0u;
+    usize others = 0u;
+    while (break_net_reactor_poll_outbound_for_test(fixture->reactor, &outbound_connection,
+                                                    &message) == BREAK_NET_EVENT_OK) {
+        if (message.message_id != BREAK_NET_MESSAGE_ID_PING) ++others;
+        break_net_message_release(&message);
+    }
+    return others;
+}
+
+TEST(world_session_publish_from_log_filtered_sends_each_connection_its_view)
+{
+    Fixture fixture;
+    BreakWorldSnapshotLog *log;
+    BreakWorldSnapshotReaderId ra;
+    BreakWorldSnapshotReaderId rb;
+    AttemptWire attempt;
+    Entity near;
+    Entity far;
+    Value *near_value;
+    Value *far_value;
+    u64 low_ids[3];
+    u64 high_ids[3];
+    u64 epoch = 0u;
+    u32 limit = 100u;
+
+    ASSERT_TRUE(fixture_init(&fixture));
+    ASSERT_TRUE(break_world_session_open(fixture.session, 22u));
+    log = make_log(&fixture, 4u, false);
+    ASSERT_NOT_NULL(log);
+    ASSERT_TRUE(break_world_snapshot_log_add_reader(log, &ra));
+    ASSERT_TRUE(break_world_snapshot_log_add_reader(log, &rb));
+    near = spawn_value(fixture.authoritative, 10u);
+    far = spawn_value(fixture.authoritative, 200u);
+    near_value = (Value *)world_get_component(fixture.authoritative, near, TEST_COMPONENT);
+    far_value = (Value *)world_get_component(fixture.authoritative, far, TEST_COMPONENT);
+    ASSERT_NOT_NULL(near_value);
+    ASSERT_NOT_NULL(far_value);
+    for (u32 i = 0u; i < 3u; ++i) {
+        near_value->value = 10u + i;
+        far_value->value = 200u + i;
+        low_ids[i] = filtered_view_id(&fixture, 10u + i, keep_value_below, limit);
+        high_ids[i] = filtered_view_id(&fixture, 10u + i, keep_value_above, limit);
+        ASSERT_NEQ(low_ids[i], 0u);
+        ASSERT_NEQ(high_ids[i], 0u);
+        ASSERT_NEQ(low_ids[i], high_ids[i]);
+        ASSERT_TRUE(log_publish_world(&fixture, log, 10u + i));
+    }
+
+    for (u32 i = 0u; i < 3u; ++i) {
+        ASSERT_EQ(break_world_session_publish_from_log_filtered(fixture.session, 11u, log, ra,
+                                                                TEST_LEVEL, keep_value_below,
+                                                                &limit, &epoch),
+                  BREAK_WORLD_SESSION_LOG_SENT);
+        ASSERT_EQ(epoch, (u64)i + 1u);
+        ASSERT_TRUE(collect_attempt_for_connection(&fixture, 11u, &attempt));
+        ASSERT_EQ(attempt.kind, i == 0u ? BREAK_WORLD_DELTA_WIRE_FULL : BREAK_WORLD_DELTA_WIRE_DELTA);
+        ASSERT_EQ(attempt.target_snapshot_id, low_ids[i]);
+        ASSERT_EQ(attempt.target_tick, 10u + i);
+        if (i != 0u) ASSERT_EQ(attempt.base_snapshot_id, low_ids[i - 1u]);
+        ASSERT_TRUE(ack_attempt(&fixture, &attempt));
+        clear_attempt(&attempt);
+
+        ASSERT_EQ(break_world_session_publish_from_log_filtered(fixture.session, 22u, log, rb,
+                                                                TEST_LEVEL, keep_value_above,
+                                                                &limit, &epoch),
+                  BREAK_WORLD_SESSION_LOG_SENT);
+        ASSERT_EQ(epoch, (u64)i + 1u);
+        ASSERT_TRUE(collect_attempt_for_connection(&fixture, 22u, &attempt));
+        ASSERT_EQ(attempt.kind, i == 0u ? BREAK_WORLD_DELTA_WIRE_FULL : BREAK_WORLD_DELTA_WIRE_DELTA);
+        ASSERT_EQ(attempt.target_snapshot_id, high_ids[i]);
+        if (i != 0u) ASSERT_EQ(attempt.base_snapshot_id, high_ids[i - 1u]);
+        ASSERT_TRUE(ack_attempt_for_connection(&fixture, 22u, &attempt, 1u, 0u));
+        clear_attempt(&attempt);
+    }
+    ASSERT_EQ(break_world_session_publish_from_log_filtered(fixture.session, 11u, log, ra,
+                                                            TEST_LEVEL, keep_value_below, &limit,
+                                                            NULL),
+              BREAK_WORLD_SESSION_LOG_IDLE);
+    ASSERT_EQ(break_world_session_publish_from_log_filtered(fixture.session, 22u, log, rb,
+                                                            TEST_LEVEL, keep_value_above, &limit,
+                                                            NULL),
+              BREAK_WORLD_SESSION_LOG_IDLE);
+    break_world_snapshot_log_destroy(log);
+    fixture_dispose(&fixture);
+}
+
+static bool log_filtered_send_and_receive(Fixture *fixture, BreakWorldSnapshotLog *log,
+                                          BreakWorldSnapshotReaderId reader, u32 *limit,
+                                          u64 expected_epoch,
+                                          BreakWorldDeltaWireKind expected_kind)
+{
+    AttemptWire attempt;
+    u64 epoch = 0u;
+    bool ok;
+    if (break_world_session_publish_from_log_filtered(fixture->session, 11u, log, reader,
+                                                      TEST_LEVEL, keep_value_below, limit,
+                                                      &epoch) != BREAK_WORLD_SESSION_LOG_SENT ||
+        epoch != expected_epoch || !collect_attempt_for_connection(fixture, 11u, &attempt)) {
+        return false;
+    }
+    ok = attempt.kind == expected_kind &&
+         push_bytes(fixture, attempt.delta_id, attempt.payload, attempt.payload_size) &&
+         break_world_session_drain(fixture->session, 11u, fixture->remote, 1u) == 1u &&
+         ack_attempt(fixture, &attempt);
+    clear_attempt(&attempt);
+    return ok;
+}
+TEST(world_session_publish_from_log_filtered_entity_reenters_view_as_delta)
+{
+    Fixture fixture;
+    BreakWorldSnapshotLog *log;
+    BreakWorldSnapshotReaderId reader;
+    BreakWorldSessionStats stats;
+    Value *roamer_value;
+    Entity roamer;
+    u32 limit = 100u;
+
+    ASSERT_TRUE(fixture_init(&fixture));
+    log = make_log(&fixture, 4u, false);
+    ASSERT_NOT_NULL(log);
+    ASSERT_TRUE(break_world_snapshot_log_add_reader(log, &reader));
+    (void)spawn_value(fixture.authoritative, 10u);
+    roamer = spawn_value(fixture.authoritative, 20u);
+    ASSERT_EQ(roamer.index, 2u);
+    roamer_value = (Value *)world_get_component(fixture.authoritative, roamer, TEST_COMPONENT);
+    ASSERT_NOT_NULL(roamer_value);
+
+    ASSERT_TRUE(log_publish_world(&fixture, log, 10u));
+    ASSERT_TRUE(log_filtered_send_and_receive(&fixture, log, reader, &limit, 1u,
+                                              BREAK_WORLD_DELTA_WIRE_FULL));
+    ASSERT_TRUE(remote_matches_filtered_view(&fixture, 10u, limit));
+    ASSERT_TRUE(world_entity_exists(fixture.remote, roamer));
+
+    roamer_value->value = 200u;
+    ASSERT_TRUE(log_publish_world(&fixture, log, 20u));
+    ASSERT_TRUE(log_filtered_send_and_receive(&fixture, log, reader, &limit, 2u,
+                                              BREAK_WORLD_DELTA_WIRE_DELTA));
+    ASSERT_TRUE(remote_matches_filtered_view(&fixture, 20u, limit));
+    ASSERT_FALSE(world_entity_exists(fixture.remote, roamer));
+
+    roamer_value->value = 30u;
+    ASSERT_TRUE(log_publish_world(&fixture, log, 30u));
+    ASSERT_TRUE(log_filtered_send_and_receive(&fixture, log, reader, &limit, 3u,
+                                              BREAK_WORLD_DELTA_WIRE_DELTA));
+    ASSERT_TRUE(remote_matches_filtered_view(&fixture, 30u, limit));
+    ASSERT_TRUE(world_entity_exists(fixture.remote, roamer));
+
+    roamer_value->value = 300u;
+    ASSERT_TRUE(log_publish_world(&fixture, log, 40u));
+    ASSERT_TRUE(log_filtered_send_and_receive(&fixture, log, reader, &limit, 4u,
+                                              BREAK_WORLD_DELTA_WIRE_DELTA));
+    ASSERT_TRUE(remote_matches_filtered_view(&fixture, 40u, limit));
+    ASSERT_FALSE(world_entity_exists(fixture.remote, roamer));
+
+    break_world_session_stats(fixture.session, &stats);
+    ASSERT_EQ(stats.need_full_packets, 0u);
+    ASSERT_EQ(stats.rejected_packets, 0u);
+    ASSERT_EQ(stats.applied_packets, 4u);
+    ASSERT_EQ(break_world_snapshot_log_backlog(log, reader), 0u);
+    break_world_snapshot_log_destroy(log);
+    fixture_dispose(&fixture);
+}
+
+TEST(world_session_publish_from_log_filtered_full_after_lagged_is_the_view)
+{
+    Fixture fixture;
+    BreakWorldSnapshotLog *log;
+    BreakWorldSnapshotReaderId ra;
+    BreakWorldSnapshotReaderId rb;
+    AttemptWire attempt;
+    Value *far_value;
+    Entity far;
+    u64 view_id;
+    u64 epoch = 0u;
+    u32 limit = 100u;
+
+    ASSERT_TRUE(fixture_init(&fixture));
+    log = make_log(&fixture, 2u, true);
+    ASSERT_NOT_NULL(log);
+    ASSERT_TRUE(break_world_snapshot_log_add_reader(log, &ra));
+    ASSERT_TRUE(break_world_snapshot_log_add_reader(log, &rb));
+    (void)spawn_value(fixture.authoritative, 10u);
+    far = spawn_value(fixture.authoritative, 200u);
+    far_value = (Value *)world_get_component(fixture.authoritative, far, TEST_COMPONENT);
+    ASSERT_NOT_NULL(far_value);
+    ASSERT_TRUE(log_publish_world(&fixture, log, 10u));
+    ASSERT_EQ(break_world_session_publish_from_log_filtered(fixture.session, 11u, log, ra,
+                                                            TEST_LEVEL, keep_value_below, &limit,
+                                                            &epoch),
+              BREAK_WORLD_SESSION_LOG_SENT);
+    ASSERT_TRUE(collect_attempt_for_connection(&fixture, 11u, &attempt));
+    ASSERT_EQ(attempt.kind, BREAK_WORLD_DELTA_WIRE_FULL);
+    ASSERT_EQ(attempt.target_snapshot_id,
+              filtered_view_id(&fixture, 10u, keep_value_below, limit));
+    ASSERT_TRUE(ack_attempt(&fixture, &attempt));
+    clear_attempt(&attempt);
+    for (u32 i = 0u; i < 4u; ++i) {
+        far_value->value = 300u + i;
+        ASSERT_TRUE(log_publish_world(&fixture, log, 11u + i));
+    }
+    view_id = filtered_view_id(&fixture, 14u, keep_value_below, limit);
+    ASSERT_NEQ(view_id, 0u);
+    ASSERT_EQ(break_world_session_publish_from_log_filtered(fixture.session, 11u, log, ra,
+                                                            TEST_LEVEL, keep_value_below, &limit,
+                                                            &epoch),
+              BREAK_WORLD_SESSION_LOG_SENT);
+    ASSERT_EQ(epoch, 5u);
+    ASSERT_TRUE(collect_attempt_for_connection(&fixture, 11u, &attempt));
+    ASSERT_EQ(attempt.kind, BREAK_WORLD_DELTA_WIRE_FULL);
+    ASSERT_EQ(attempt.target_tick, 14u);
+    ASSERT_EQ(attempt.target_snapshot_id, view_id);
+    ASSERT_TRUE(push_bytes(&fixture, attempt.delta_id, attempt.payload, attempt.payload_size));
+    ASSERT_EQ(break_world_session_drain(fixture.session, 11u, fixture.remote, 1u), 1u);
+    ASSERT_TRUE(remote_matches_filtered_view(&fixture, 14u, limit));
+    ASSERT_FALSE(world_entity_exists(fixture.remote, far));
+    ASSERT_TRUE(ack_attempt(&fixture, &attempt));
+    clear_attempt(&attempt);
+    ASSERT_EQ(break_world_snapshot_log_backlog(log, ra), 0u);
+    break_world_snapshot_log_destroy(log);
+    fixture_dispose(&fixture);
+}
+
+static bool log_attempts_match(Fixture *fixture, BreakWorldSnapshotLog *log,
+                               BreakWorldSnapshotReaderId plain_reader,
+                               BreakWorldSnapshotReaderId null_reader, bool overload)
+{
+    AttemptWire plain;
+    AttemptWire nulled;
+    u64 plain_epoch = 0u;
+    u64 null_epoch = 0u;
+    bool ok;
+    if (overload) {
+        fill_outbound(fixture, 11u);
+        if (break_world_session_publish_from_log(fixture->session, 11u, log, plain_reader,
+                                                 TEST_LEVEL, &plain_epoch) !=
+                BREAK_WORLD_SESSION_LOG_OVERLOAD ||
+            drain_pings(fixture) != 0u) {
+            return false;
+        }
+        fill_outbound(fixture, 22u);
+        if (break_world_session_publish_from_log_filtered(fixture->session, 22u, log, null_reader,
+                                                          TEST_LEVEL, NULL, NULL, &null_epoch) !=
+                BREAK_WORLD_SESSION_LOG_OVERLOAD ||
+            drain_pings(fixture) != 0u) {
+            return false;
+        }
+    }
+    if (break_world_session_publish_from_log(fixture->session, 11u, log, plain_reader, TEST_LEVEL,
+                                             &plain_epoch) != BREAK_WORLD_SESSION_LOG_SENT ||
+        !collect_attempt_for_connection(fixture, 11u, &plain)) {
+        return false;
+    }
+    if (break_world_session_publish_from_log_filtered(fixture->session, 22u, log, null_reader,
+                                                      TEST_LEVEL, NULL, NULL, &null_epoch) !=
+            BREAK_WORLD_SESSION_LOG_SENT ||
+        !collect_attempt_for_connection(fixture, 22u, &nulled)) {
+        clear_attempt(&plain);
+        return false;
+    }
+    ok = plain_epoch == null_epoch && plain.delta_id == nulled.delta_id &&
+         plain.payload_size == nulled.payload_size &&
+         memcmp(plain.payload, nulled.payload, plain.payload_size) == 0 &&
+         ack_attempt_for_connection(fixture, 11u, &plain, 1u, 0u) &&
+         ack_attempt_for_connection(fixture, 22u, &nulled, 1u, 0u);
+    clear_attempt(&nulled);
+    clear_attempt(&plain);
+    return ok;
+}
+
+TEST(world_session_publish_from_log_filtered_null_keep_matches_unfiltered_bytes)
+{
+    Fixture fixture;
+    BreakWorldSnapshotLog *log;
+    BreakWorldSnapshotReaderId plain_reader;
+    BreakWorldSnapshotReaderId null_reader;
+    u64 epoch = 0u;
+
+    ASSERT_TRUE(fixture_init(&fixture));
+    ASSERT_TRUE(break_world_session_open(fixture.session, 22u));
+    log = make_log(&fixture, 4u, false);
+    ASSERT_NOT_NULL(log);
+    ASSERT_TRUE(break_world_snapshot_log_add_reader(log, &plain_reader));
+    ASSERT_TRUE(break_world_snapshot_log_add_reader(log, &null_reader));
+    (void)spawn_value(fixture.authoritative, 10u);
+    (void)spawn_value(fixture.authoritative, 200u);
+    for (u32 i = 0u; i < 3u; ++i) ASSERT_TRUE(log_publish_value(&fixture, log, 100u + i, 10u + i));
+    for (u32 i = 0u; i < 3u; ++i) ASSERT_TRUE(log_attempts_match(&fixture, log, plain_reader,
+                                                                 null_reader, false));
+    ASSERT_TRUE(log_publish_value(&fixture, log, 500u, 20u));
+    ASSERT_TRUE(log_attempts_match(&fixture, log, plain_reader, null_reader, true));
+    ASSERT_EQ(break_world_session_publish_from_log_filtered(fixture.session, 22u, log, null_reader,
+                                                            TEST_LEVEL, NULL, NULL, &epoch),
+              BREAK_WORLD_SESSION_LOG_IDLE);
+    ASSERT_EQ(break_world_session_publish_from_log(fixture.session, 11u, log, plain_reader,
+                                                   TEST_LEVEL, &epoch),
+              BREAK_WORLD_SESSION_LOG_IDLE);
+    break_world_snapshot_log_destroy(log);
+    fixture_dispose(&fixture);
+}
+
+TEST(world_session_publish_from_log_filtered_overload_resume_keeps_original_view)
+{
+    Fixture fixture;
+    BreakWorldSnapshotLog *log;
+    BreakWorldSnapshotReaderId reader;
+    BreakWorldSessionSenderState state;
+    AttemptWire attempt;
+    u64 low_id;
+    u64 wide_id;
+    u64 epoch = 0u;
+    u32 limit = 100u;
+
+    ASSERT_TRUE(fixture_init(&fixture));
+    log = make_log(&fixture, 4u, false);
+    ASSERT_NOT_NULL(log);
+    ASSERT_TRUE(break_world_snapshot_log_add_reader(log, &reader));
+    (void)spawn_value(fixture.authoritative, 10u);
+    (void)spawn_value(fixture.authoritative, 200u);
+    ASSERT_TRUE(log_publish_world(&fixture, log, 10u));
+    ASSERT_TRUE(log_publish_world(&fixture, log, 11u));
+    low_id = filtered_view_id(&fixture, 10u, keep_value_below, 100u);
+    wide_id = filtered_view_id(&fixture, 10u, keep_value_below, 1000u);
+    ASSERT_NEQ(low_id, wide_id);
+
+    fill_outbound(&fixture, 11u);
+    ASSERT_EQ(break_world_session_publish_from_log_filtered(fixture.session, 11u, log, reader,
+                                                            TEST_LEVEL, keep_value_below, &limit,
+                                                            &epoch),
+              BREAK_WORLD_SESSION_LOG_OVERLOAD);
+    ASSERT_EQ(epoch, 1u);
+    ASSERT_EQ(break_world_snapshot_log_backlog(log, reader), 1u);
+    limit = 1000u;
+    epoch = 0u;
+    ASSERT_EQ(break_world_session_publish_from_log_filtered(fixture.session, 11u, log, reader,
+                                                            TEST_LEVEL, keep_value_below, &limit,
+                                                            &epoch),
+              BREAK_WORLD_SESSION_LOG_OVERLOAD);
+    ASSERT_EQ(epoch, 1u);
+    ASSERT_TRUE(break_world_session_sender_state(fixture.session, 11u, &state));
+    ASSERT_TRUE(state.attempt_pending);
+    ASSERT_EQ(state.attempt_target_snapshot_id, low_id);
+    ASSERT_EQ(break_world_snapshot_log_backlog(log, reader), 1u);
+    ASSERT_EQ(drain_pings(&fixture), 0u);
+
+    epoch = 0u;
+    ASSERT_EQ(break_world_session_publish_from_log_filtered(fixture.session, 11u, log, reader,
+                                                            TEST_LEVEL, keep_value_below, &limit,
+                                                            &epoch),
+              BREAK_WORLD_SESSION_LOG_SENT);
+    ASSERT_EQ(epoch, 1u);
+    ASSERT_TRUE(collect_attempt_for_connection(&fixture, 11u, &attempt));
+    ASSERT_EQ(attempt.kind, BREAK_WORLD_DELTA_WIRE_FULL);
+    ASSERT_EQ(attempt.target_snapshot_id, low_id);
+    ASSERT_TRUE(ack_attempt(&fixture, &attempt));
+    clear_attempt(&attempt);
+    ASSERT_EQ(break_world_snapshot_log_backlog(log, reader), 1u);
+
+    ASSERT_EQ(break_world_session_publish_from_log_filtered(fixture.session, 11u, log, reader,
+                                                            TEST_LEVEL, keep_value_below, &limit,
+                                                            &epoch),
+              BREAK_WORLD_SESSION_LOG_SENT);
+    ASSERT_EQ(epoch, 2u);
+    ASSERT_TRUE(collect_attempt_for_connection(&fixture, 11u, &attempt));
+    ASSERT_EQ(attempt.kind, BREAK_WORLD_DELTA_WIRE_DELTA);
+    ASSERT_EQ(attempt.base_snapshot_id, low_id);
+    ASSERT_EQ(attempt.target_snapshot_id,
+              filtered_view_id(&fixture, 11u, keep_value_below, 1000u));
+    clear_attempt(&attempt);
+    break_world_snapshot_log_destroy(log);
+    fixture_dispose(&fixture);
+}
+
+TEST(world_session_publish_from_log_filtered_keeps_an_epoch_that_failed_to_build)
+{
+    Fixture fixture;
+    BreakWorldSnapshotLog *log;
+    BreakWorldSnapshotReaderId reader;
+    BreakWorldSessionSenderState state;
+    AttemptWire attempt;
+    u64 epoch = 55u;
+    u32 limit = 1000u;
+
+    ASSERT_TRUE(fixture_init_scaled(&fixture, 4u, 16384u, 80u, 4096u, 8u, 64u));
+    log = make_log(&fixture, 2u, false);
+    ASSERT_NOT_NULL(log);
+    ASSERT_TRUE(break_world_snapshot_log_add_reader(log, &reader));
+    (void)spawn_value(fixture.authoritative, 10u);
+    (void)spawn_value(fixture.authoritative, 200u);
+    ASSERT_TRUE(log_publish_world(&fixture, log, 10u));
+    ASSERT_EQ(break_world_session_publish_from_log_filtered(fixture.session, 11u, log, reader,
+                                                            TEST_LEVEL, keep_value_below, &limit,
+                                                            &epoch),
+              BREAK_WORLD_SESSION_LOG_INVALID);
+    ASSERT_EQ(epoch, 55u);
+    ASSERT_EQ(break_world_snapshot_log_backlog(log, reader), 1u);
+    ASSERT_TRUE(break_world_session_sender_state(fixture.session, 11u, &state));
+    ASSERT_FALSE(state.attempt_pending);
+
+    limit = 0u;
+    ASSERT_EQ(break_world_session_publish_from_log_filtered(fixture.session, 11u, log, reader,
+                                                            TEST_LEVEL, keep_value_below, &limit,
+                                                            &epoch),
+              BREAK_WORLD_SESSION_LOG_SENT);
+    ASSERT_EQ(epoch, 1u);
+    ASSERT_EQ(break_world_snapshot_log_backlog(log, reader), 0u);
+    ASSERT_TRUE(collect_attempt_for_connection(&fixture, 11u, &attempt));
+    ASSERT_EQ(attempt.kind, BREAK_WORLD_DELTA_WIRE_FULL);
+    ASSERT_EQ(attempt.target_snapshot_id, filtered_view_id(&fixture, 10u, keep_value_below, 0u));
+    clear_attempt(&attempt);
+    break_world_snapshot_log_destroy(log);
+    fixture_dispose(&fixture);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(world_session_publish_filtered_delta_chain_follows_scope_changes);
     RUN_TEST(world_session_publish_filtered_entity_reenters_scope_without_need_full);
@@ -2814,4 +3264,10 @@ TEST_MAIN_BEGIN()
     RUN_TEST(world_session_publish_from_log_resume_reports_epoch_invalid_and_closed);
     RUN_TEST(world_session_publish_from_log_resumes_a_foreign_attempt_as_epoch_zero);
     RUN_TEST(world_session_publish_from_log_validates_arguments);
+    RUN_TEST(world_session_publish_from_log_filtered_sends_each_connection_its_view);
+    RUN_TEST(world_session_publish_from_log_filtered_entity_reenters_view_as_delta);
+    RUN_TEST(world_session_publish_from_log_filtered_full_after_lagged_is_the_view);
+    RUN_TEST(world_session_publish_from_log_filtered_null_keep_matches_unfiltered_bytes);
+    RUN_TEST(world_session_publish_from_log_filtered_overload_resume_keeps_original_view);
+    RUN_TEST(world_session_publish_from_log_filtered_keeps_an_epoch_that_failed_to_build);
 TEST_MAIN_END()

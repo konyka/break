@@ -976,6 +976,15 @@ BreakWorldSessionLogResult break_world_session_publish_from_log(
     BreakWorldSession *session, BreakConnectionKey connection, BreakWorldSnapshotLog *log,
     BreakWorldSnapshotReaderId reader, u64 level_generation, u64 *out_epoch)
 {
+    return break_world_session_publish_from_log_filtered(session, connection, log, reader,
+                                                         level_generation, NULL, NULL, out_epoch);
+}
+
+BreakWorldSessionLogResult break_world_session_publish_from_log_filtered(
+    BreakWorldSession *session, BreakConnectionKey connection, BreakWorldSnapshotLog *log,
+    BreakWorldSnapshotReaderId reader, u64 level_generation,
+    BreakWorldSnapshotEntityFilter keep, void *keep_user, u64 *out_epoch)
+{
     size_t slot;
     BreakWorldSessionConnection *state;
     BreakWorldSnapshotLogLease lease;
@@ -1016,8 +1025,8 @@ BreakWorldSessionLogResult break_world_session_publish_from_log(
     }
     if (read == BREAK_WORLD_SNAPSHOT_LOG_EMPTY) return BREAK_WORLD_SESSION_LOG_IDLE;
     if (read != BREAK_WORLD_SNAPSHOT_LOG_OK) return BREAK_WORLD_SESSION_LOG_INVALID;
-    result = break_world_session_publish_snapshot(session, connection, lease.snapshot,
-                                                  level_generation);
+    result = break_world_session_publish_snapshot_filtered_id(
+        session, connection, lease.snapshot, level_generation, keep, keep_user, NULL, NULL);
     /* consumed only once an attempt exists (sent, or pending after OVERLOAD);
      * a failed build leaves the epoch to be offered again */
     if (result == BREAK_NET_SEND_OK || result == BREAK_NET_SEND_OVERLOAD)
