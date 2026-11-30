@@ -62,9 +62,10 @@
 #
 # MODE=prediction: --prediction server. The peer predicts its own body with
 # core_app_prediction_step and sends input batches (0x400c) that overlap and
-# repeat ticks; one batch carries an out-of-range input and one does not
-# decode. Every server snapshot (0x400d) must equal the peer's own state
-# for that tick, and the networked trace must equal the offline one.
+# repeat ticks; one batch carries an input out of range on x, one an input
+# with ax 0 and ay out of range, and one does not decode. Every server
+# snapshot (0x400d) must equal the peer's own state for that tick, and the
+# networked trace must equal the offline one.
 #
 # MODE=world_reliable: --world-replication --world-reliable server. The peer
 # ACKs each World packet and checks 60 consecutive target ticks: no tick may
@@ -939,9 +940,9 @@ if(MODE STREQUAL "prediction")
     endif()
     set(prediction_stats "${CMAKE_MATCH_0}")
     message(STATUS "${prediction_stats}")
-    # 40 inputs applied once each; the out-of-range input stops its batch
-    # (apply_failed), the undecodable batch is rejected
-    foreach(pair opened=1 closed=1 applied=40 rejected=1 apply_failed=1)
+    # 40 inputs applied once each; each of the two out-of-range inputs (x, then
+    # y alone) stops its batch (apply_failed), the undecodable batch is rejected
+    foreach(pair opened=1 closed=1 applied=40 rejected=1 apply_failed=2)
         if(NOT prediction_stats MATCHES " ${pair}( |$)")
             message(FATAL_ERROR "expected ${pair}: ${prediction_stats}")
         endif()

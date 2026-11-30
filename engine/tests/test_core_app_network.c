@@ -687,6 +687,31 @@ TEST(prediction_step_moves_a_one_axis_body_like_the_x_rule) {
     ASSERT_EQ(get_le32(out + 12), 3);
 }
 
+/* `out_state` may overlap `state` in any way: here it starts at state + 8, so
+ * writing x and vx first would overwrite y and vy before they are read. */
+TEST(prediction_step_reads_every_input_before_writing_an_overlapping_output) {
+    u8 buffer[CORE_APP_PREDICTION_STATE_BYTES + 8u];
+    u8 state[CORE_APP_PREDICTION_STATE_BYTES];
+    u8 input[CORE_APP_PREDICTION_INPUT_BYTES];
+    u8 reference[CORE_APP_PREDICTION_STATE_BYTES];
+    put_le32x2(state, 100, 7);
+    put_le32x2(state + 8, -40, -9);
+    put_le32x2(input, -3, 5);
+    ASSERT_TRUE(core_app_prediction_step(NULL, state, input, reference));
+    memset(buffer, 0xa5, sizeof buffer);
+    memcpy(buffer, state, sizeof state);
+    ASSERT_TRUE(core_app_prediction_step(NULL, buffer, input, buffer + 8));
+    ASSERT_EQ(memcmp(buffer + 8, reference, sizeof reference), 0);
+    memset(buffer, 0xa5, sizeof buffer);
+    memcpy(buffer + 8, state, sizeof state);
+    ASSERT_TRUE(core_app_prediction_step(NULL, buffer + 8, input, buffer));
+    ASSERT_EQ(memcmp(buffer, reference, sizeof reference), 0);
+    memcpy(buffer, state, sizeof state);
+    memcpy(buffer + 4, input, sizeof input);
+    ASSERT_TRUE(core_app_prediction_step(NULL, state, buffer + 4, buffer));
+    ASSERT_EQ(memcmp(buffer, reference, sizeof reference), 0);
+}
+
 TEST(prediction_step_refuses_out_of_range_input_without_writing) {
     static const i32 k_bad[3] = {CORE_APP_PREDICTION_MAX_ACCEL + 1,
                                  -CORE_APP_PREDICTION_MAX_ACCEL - 1, INT32_MIN};
@@ -925,6 +950,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(voice_mute_encode_refuses_invalid_values_without_writing);
     RUN_TEST(prediction_step_moves_the_body_with_golden_bytes);
     RUN_TEST(prediction_step_moves_a_one_axis_body_like_the_x_rule);
+    RUN_TEST(prediction_step_reads_every_input_before_writing_an_overlapping_output);
     RUN_TEST(prediction_step_refuses_out_of_range_input_without_writing);
     RUN_TEST(prediction_step_clamps_velocity_and_wraps_position);
     RUN_TEST(prediction_step_clamps_a_hostile_stored_velocity);

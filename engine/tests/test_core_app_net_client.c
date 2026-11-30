@@ -1758,8 +1758,9 @@ report:
 /* Prediction peer (MODE=prediction). Ticks 1..40 carry accelerations from
  * a fixed pattern; the peer predicts with core_app_prediction_step and sends
  * every pending input in each batch, so batches overlap. Before the real
- * batches it sends one that does not decode and one whose only input is out
- * of range; afterwards it resends an old batch whole. Each server snapshot
+ * batches it sends one that does not decode and two whose only input is out
+ * of range, the first on x and the second on y alone; afterwards it resends
+ * an old batch whole. Each server snapshot
  * (0x400d) must equal the peer's own predicted state for its tick. */
 #define NET_CLIENT_PREDICTION_TICKS 40u
 
@@ -1849,6 +1850,7 @@ static void scenario_prediction(void) {
         /* hostile batches first: neither may advance the server's body */
         static const u8 garbage[8] = {'B', 'R', 'P', 'I', 9u, 1u, 4u, 0u};
         u8 bad[BREAK_PREDICTION_WIRE_INPUT_SIZE(1u, CORE_APP_PREDICTION_INPUT_BYTES)];
+        u8 bad_y[sizeof(bad)];
         u32 hostile = (u32)(CORE_APP_PREDICTION_MAX_ACCEL + 1);
         memcpy(bad, "BRPI", 4u);
         bad[4] = BREAK_PREDICTION_WIRE_VERSION;
@@ -1857,11 +1859,16 @@ static void scenario_prediction(void) {
         bad[7] = 0u;
         for (u32 i = 0u; i < 8u; ++i) bad[8u + i] = (u8)(i == 0u ? 1u : 0u);
         memset(bad + 16u, 0, CORE_APP_PREDICTION_INPUT_BYTES);
+        memcpy(bad_y, bad, 16u);
         for (u32 i = 0u; i < 4u; ++i) bad[16u + i] = (u8)(hostile >> (8u * i));
+        memset(bad_y + 16u, 0, CORE_APP_PREDICTION_INPUT_BYTES);
+        for (u32 i = 0u; i < 4u; ++i) bad_y[20u + i] = (u8)(hostile >> (8u * i));
         ok = client_send(&a, BREAK_NET_MESSAGE_ID_PREDICTION_INPUT, BREAK_PREDICTION_WIRE_VERSION,
                          garbage, sizeof(garbage)) &&
              client_send(&a, BREAK_NET_MESSAGE_ID_PREDICTION_INPUT, BREAK_PREDICTION_WIRE_VERSION,
-                         bad, sizeof(bad));
+                         bad, sizeof(bad)) &&
+             client_send(&a, BREAK_NET_MESSAGE_ID_PREDICTION_INPUT, BREAK_PREDICTION_WIRE_VERSION,
+                         bad_y, sizeof(bad_y));
         check(ok, "prediction_sent_hostile_batches");
     }
     for (u32 tick = 1u; ok && tick <= NET_CLIENT_PREDICTION_TICKS; ++tick) {

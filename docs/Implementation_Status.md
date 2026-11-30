@@ -15362,3 +15362,14 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **仍未交付**：三维、core_app 中的 `break_aoi` 网格接线（有意不接，见设计 §2）、按身份的裁剪范围、固定诊断对象的裁剪、关卡多用户 simulation、物理角色。
 
 本提交自身的远端工作流结果不在此预写。
+
+## core_app：二维预测体终审修正（2026-11-30）
+
+- **重叠**：`core_app_prediction_step` 先读出全部输入再写输出，`out_state` 与 `state` 任意重叠都安全；新单元测试以 `out_state == state + 8` 等布局对照独立缓冲，旧实现判红。设计 §3.1 与 `docs/design/core_app_integration.md` 的说明同步改写。
+- **槽清零**：关闭、未认证与被拒绝的槽的机体带非 0 的 y（输入 (3,-2)），断言组件 11、12 为 0；已认证的槽断言 y、vy 等于本地结果。去掉 11、12 写入的 `open ?` 条件时三个测试判红。
+- **TLS**：`scenario_prediction` 增发只有 ay 越界的批次，cmake 要求 `apply_failed=2`；服务端只校验 ax 时判红。
+- **二维裁剪**：进程内 full 测试增加 D (5,0)，y 改从组件 7 读时判红；新测试 `world_prediction_interest_reliable_path_culls_by_the_2d_distance` 在可靠日志路径上逐包应用到当前 tick 并核对二维视图。
+- **注释与文档**：`test_core_app_net_transport.c` 中两处「0/0/0」改为「组件 7..12 为 0」；`docs/design/ecs_snapshot_replication_aoi.md` 追加 full 新大小 1522 B / 24 片。
+- **验证**：见本提交说明与 `docs/design/core_app_integration.md` 同日「二维预测体终审修正」。
+
+本提交自身的远端工作流结果不在此预写。

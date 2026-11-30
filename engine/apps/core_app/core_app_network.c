@@ -344,28 +344,32 @@ static i32 prediction_clamp_speed(i32 velocity) {
     return velocity;
 }
 
-/* One axis at `axis` ([0] position, [4] velocity) of the state. */
-static void prediction_step_axis(const u8 *axis, i32 accel, u8 *out_axis) {
-    /* the stored state may come from a peer: clamp before adding */
-    i32 velocity = prediction_clamp_speed((i32)get_u32(axis + 4));
-    u32 position;
-    velocity = prediction_clamp_speed(velocity + accel);
-    position = get_u32(axis) + (u32)velocity;
-    put_u32(out_axis, position);
-    put_u32(out_axis + 4, (u32)velocity);
-}
-
 bool core_app_prediction_step(void *user, const void *state, const void *input,
                               void *out_state) {
+    const u8 *s = (const u8 *)state;
     i32 accel_x;
     i32 accel_y;
+    u32 position_x;
+    u32 position_y;
+    i32 velocity_x;
+    i32 velocity_y;
     (void)user;
     if (!state || !input || !out_state) return false;
     accel_x = (i32)get_u32((const u8 *)input);
     accel_y = (i32)get_u32((const u8 *)input + 4);
     if (!prediction_accel_in_range(accel_x) || !prediction_accel_in_range(accel_y)) return false;
-    prediction_step_axis((const u8 *)state, accel_x, (u8 *)out_state);
-    prediction_step_axis((const u8 *)state + 8, accel_y, (u8 *)out_state + 8);
+    /* every input is read before any write, so out_state may overlap state;
+     * the stored state may come from a peer: clamp before adding */
+    position_x = get_u32(s);
+    velocity_x = prediction_clamp_speed((i32)get_u32(s + 4));
+    position_y = get_u32(s + 8);
+    velocity_y = prediction_clamp_speed((i32)get_u32(s + 12));
+    velocity_x = prediction_clamp_speed(velocity_x + accel_x);
+    velocity_y = prediction_clamp_speed(velocity_y + accel_y);
+    put_u32((u8 *)out_state, position_x + (u32)velocity_x);
+    put_u32((u8 *)out_state + 4, (u32)velocity_x);
+    put_u32((u8 *)out_state + 8, position_y + (u32)velocity_y);
+    put_u32((u8 *)out_state + 12, (u32)velocity_y);
     return true;
 }
 

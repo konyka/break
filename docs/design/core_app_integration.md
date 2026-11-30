@@ -2143,7 +2143,7 @@ core_app --network --bind HOST:PORT --tls-cert PATH --tls-key PATH
 设计 `docs/superpowers/specs/2026-11-30-prediction-body-2d-design.md`。上文各节中预测状态「`[0] i32 位置`、`[4] i32 速度`」、输入「`[0] i32 加速度`」与「按 u32 位置环上的一维距离裁剪」的描述由本补充取代，旧文保留。
 
 - **状态与输入**：`CORE_APP_PREDICTION_STATE_BYTES` 为 16：`[0] i32 x`、`[4] i32 vx`、`[8] i32 y`、`[12] i32 vy`（小端）。`CORE_APP_PREDICTION_INPUT_BYTES` 为 8：`[0] i32 ax`、`[4] i32 ay`。前 8 字节的含义与旧布局相同。
-- **推进**：`core_app_prediction_step` 每轴独立按旧规则推进：先把存储的速度钳制到 ±`CORE_APP_PREDICTION_MAX_SPEED`，`v += a` 后再钳制，`p += v`（u32 回绕）。任一轴加速度超出 ±`CORE_APP_PREDICTION_MAX_ACCEL` 时整次拒绝，不写输出；两轴都先校验再写，所以 `out_state` 可与 `state` 重叠。
+- **推进**：`core_app_prediction_step` 每轴独立按旧规则推进：先把存储的速度钳制到 ±`CORE_APP_PREDICTION_MAX_SPEED`，`v += a` 后再钳制，`p += v`（u32 回绕）。任一轴加速度超出 ±`CORE_APP_PREDICTION_MAX_ACCEL` 时整次拒绝，不写输出；两个加速度与四个状态值都在第一次写之前读完，所以 `out_state` 与 `state` 以任意方式重叠都安全（终审修正，见文末同日条目）。
 - **槽组件**：`--world-replication --prediction` 下预测槽实体新增组件 11（y，i32）与 12（vy，i32），schema 标志与组件 7、8 相同（`DETERMINISTIC_POD | RAW_BYTES`），只在创建预测槽时注册，所以单独启用任一选项时 schema 哈希不变。写入规则与 7、8 相同：槽的预测连接已打开且已认证时写机体的 y、vy，否则写 0。测试客户端 `world_peer_init` 同步注册 11、12。
 - **裁剪**：`core_app_prediction_slot_in_interest` 改为接收 `const i32 viewer_position[2]` 与 `const i32 other_position[2]`。自己的槽恒为 true，任一方未占用为 false；否则每轴取 u32 环距离 `min(d, 2^32 - d)`（u64），`dx*dx + dy*dy <= radius*radius` 时保留，全部 u64 整数运算（每轴不超过 2^31，平方和不超过 2^63）。两侧 y 相同时结果与一维规则相同。`net_world_prediction_read` 从组件 7 读 x、组件 11 读 y（缺失为 0），publication 与可靠日志路径都经 `net_world_prediction_keep` 使用。半径取值范围、CLI 规则与固定诊断对象不变。
 - **测试**：
@@ -2153,5 +2153,15 @@ core_app --network --bind HOST:PORT --tls-cert PATH --tls-key PATH
 - **变异**：只校验 ax、比较改为 `dx+dy`、y 轴去掉环距离（i64 差），各自使 `test_core_app_network` 判红；组件 11 写 0 使上述三个 transport 新测试判红，y 改从组件 7 读使两个既有 interest 测试判红；服务端组件 11 写 0、服务端忽略 ay，各自使 `test_core_app_network_world_prediction` 在 `world_prediction_slot_matches_local_prediction_step` 判红。每次都确认重新链接，恢复后通过。
 
 仍未完成：三维、`break_aoi` 网格在 core_app 中的接线（8 个槽逐对比较即可，`break_aoi` 的 f32 坐标在 u32 环上超过 2^24 后失去精度且无法表达回绕，见设计 §2）、按身份的裁剪范围、固定诊断对象的裁剪、关卡多用户 simulation、物理角色。TSan 下真实 core_app 进程场景受既有 Lua longjmp 限制，未计为通过。
+
+本提交自身的远端工作流结果不在此预写。
+
+## 补充（2026-11-30）：二维预测体终审修正
+
+- **重叠**：`core_app_prediction_step` 现在先读出两个加速度与四个状态值，再写任何输出，所以 `out_state` 与 `state` 以任意方式重叠都安全（上一节「两轴都先校验再写」的原因已改写为此）。新单元测试 `prediction_step_reads_every_input_before_writing_an_overlapping_output` 在 24 字节缓冲中以 `out_state == state + 8`、`state == out_state + 8` 以及输入与输出重叠推进，结果与独立缓冲的参照一致；按轴读写的旧实现在第一种情况下判红。
+- **关闭与未认证的槽的 y 轴**：`world_prediction_two_bodies` 的输入改为 (3,-2)、(3,-2) 与 (-2,5)，`world_prediction_unauthenticated_slot_syncs_as_empty` 与 `world_prediction_rejected_pending_open_publishes_a_cleared_slot` 的输入改为 (3,-2)。已认证的槽断言 y、vy 等于本地推进结果；关闭、未认证与被拒绝的槽断言组件 11、12 为 0。去掉组件 11、12 写入的 `open ?` 条件时这三个测试判红（`net_prediction_close` 不清空机体）。
+- **TLS 只有 ay 越界**：`scenario_prediction` 在 x 越界批次之后再发一个只有 ay 越界（ax 0、ay 9）的批次，cmake 要求 `apply_failed=2`。服务端只校验 ax 时该场景判红（`apply_failed=1`）。
+- **二维裁剪覆盖**：`world_prediction_interest_full_culls_by_the_2d_distance` 增加 D (5,0)，四个连接的视图分别核对；y 改从组件 7 读时 D 变为 (5,5)，离开 A 的视图，测试判红。新测试 `world_prediction_interest_reliable_path_culls_by_the_2d_distance` 在可靠日志路径上用同一布局：各连接的首个 full 是连接打开那一 tick 的 epoch（机体尚未移动），所以各连接在接收端 World session 中逐包应用并 ACK，追到当前 tick 后视图等于服务端该 tick 快照按二维视图裁剪的结果，NEED_FULL 为 0，A 的 World 中 D 在 x 5、y 0。
+- **full 大小**：组件 11、12 加入后 World prediction full 实测 1522 B / 24 片，记录见 `docs/design/ecs_snapshot_replication_aoi.md` 同日补充。
 
 本提交自身的远端工作流结果不在此预写。

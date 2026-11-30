@@ -28,7 +28,7 @@
 
 ### 3.1 推进函数
 
-`core_app_prediction_step` 签名不变（`BreakPredictionStepFn`），按 §2 目标 2 推进两轴。先校验两个加速度，全部合法再写输出；`out_state` 可与 `state` 重叠。
+`core_app_prediction_step` 签名不变（`BreakPredictionStepFn`），按 §2 目标 2 推进两轴。先校验两个加速度，全部合法后先读出两轴的位置与速度，再写任何输出；所有输入都在第一次写之前读完，所以 `out_state` 与 `state` 以任意方式重叠都安全。
 
 ### 3.2 判定函数
 
