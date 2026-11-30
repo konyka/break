@@ -15410,3 +15410,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **验证**：`test_core_app_runtime` 89/89、`test_core_app_net_transport` 107/107（net 与 ASan），新 TLS 场景、target contract 与命名合同通过。
 
 本提交自身的远端工作流结果不在此预写。
+
+## core_app：level-users 的 Windows 与 macOS 实机验证（2026-11-30）
+
+- **macOS**（`b5dc5780`，Snowflake `c72c6285`，Metal）：`test_core_app_runtime` 89/89、`test_core_app_net_transport` 107/107，真实 TLS 场景 `test_core_app_network_world_level_users` 与 `test_core_app_network_world_prediction` 2/2 通过。
+- **Windows**（MSVC `cl` /W4 /WX，Ninja，无 Snowflake）：初建时 `core_app_simulation.c:273` 的 `memset(wanted, ...)` 触发 C4090（数组元素是指向 const 的指针，MSVC 视为丢弃 const），改为 `memset((void *)wanted, ...)` 后全量构建通过；`test_core_app_runtime`（含全部 level-users 用例）与 `test_repo_naming_contract` 通过，`test_core_app_naming_contract`、`test_core_app_target_contract` 按平台条件 skip（该构建无网络 transport，因此没有 `test_core_app_net_transport` 与 TLS 场景）。修复提交 `242e7770`。
+- **边界**：Windows 上未验证 TLS 场景（需要 Snowflake 与 OpenSSL）；`test_break_session` 等 Snowflake 用例的 Windows 结果以远端 CI 为准。
+
+本提交自身的远端工作流结果不在此预写。
