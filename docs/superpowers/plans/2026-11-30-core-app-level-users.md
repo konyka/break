@@ -19,7 +19,7 @@ Spec: `docs/superpowers/specs/2026-11-30-core-app-level-users-design.md` (types,
 - **Default stays byte-identical.** Without `--level-users`, hooks are NULL, and trace, schema hash and behavior are unchanged. All existing tests pass unmodified, except where a test asserts the full hook list or a pinned source list; update those deliberately.
 - **No new `.c` files in `core_app_runtime`.** It has a pinned SOURCES contract (`engine/CMakeLists.txt` ~:9567), so put code in the existing files named above.
 - **Validation at the trust boundary.** The app re-validates every intent (spec §3.1), and the transport validates CLI and config.
-- **Naming:** Google style. No cry/game/player/enemy or 玩家/敌人 anywhere. Must pass `test_repo_naming_contract` and `test_core_app_naming_contract`.
+- **Naming:** Google style, follow the repository word list. Must pass `test_repo_naming_contract` and `test_core_app_naming_contract`.
 - **Builds:**
   - `build-aoi-net` (-Werror, network) runs the full ctest after the final commit.
   - `build-aoi-asan` runs the touched tests.
