@@ -2,6 +2,8 @@
 
 状态：已实现（2026-11-30，`491ffa02`、`01737156` 与其后的 TLS 场景提交），实际测试见 §7。先设计后实现，实现采用 TDD。
 
+状态更新（2026-11-30）：§2 目标 1「不启用 `--world-reliable` 时允许」、非目标「不支持 `--world-reliable`」与 §4 测试中 CLI「同时启用 `--world-reliable` … 时报错」三处已被取代：可靠日志路径现在也按连接裁剪，半径可与 `--world-reliable` 同用，legacy 下仍拒绝。见 `docs/superpowers/specs/2026-11-30-reliable-log-filtering-design.md`（提交 `243f72f0`）。原文保留。
+
 ## 1. 背景
 
 `core_app --world-replication --prediction` 中，权威 World 有 2 个固定物体和 8 个预测槽实体（组件 7 位置 i32、8 速度 i32、9 标志 bit0 = 已打开且已认证、10 设备 `key_id`）。目前每个连接都收到全部 8 个槽。2026-11-26 的结论（`docs/design/runtime_world_aoi_integration.md`「core_app 接线的实际结论」）认为 core_app 没有可用于裁剪的位置数据；预测槽现在带一维整数位置，这个前提已经变了。

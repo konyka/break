@@ -110,8 +110,9 @@
 # after that A's own slot is always there, and B's slot is there exactly when
 # B is within 5 of A, so the collapsed views run unopened, absent, b0, absent,
 # b5, absent, b5. Each change of
-# B's presence is a delta and A never needs a full. B never reads its own
-# World packets, so at most B's log reader is evicted.
+# B's presence is a delta and A never needs a full. A's first packet is the
+# full of tick 1. B never ACKs its first full, so exactly one log reader, B's,
+# is evicted.
 #
 # MODE=offline: the same scenario twice without --network must give
 # byte-identical traces with no network line. In a build without the
@@ -851,12 +852,15 @@ if(MODE STREQUAL "world_reliable_prediction_interest")
             message(FATAL_ERROR "expected ${pair}: ${world_stats}")
         endif()
     endforeach()
-    # B never reads its World packets, so its reader may fall out of the log;
-    # A's single full, no gap and no NEED_FULL show A's reader never did
-    stat_value("${world_stats}" reliable_evictions reliable_evictions)
-    if(reliable_evictions GREATER 1)
-        message(FATAL_ERROR "only B's reader may be evicted: ${world_stats}")
-    endif()
+    # B never ACKs its first full, so the publish_log_max_unacked gate holds
+    # B's reader while ~170 ticks pass a 32-entry log: it is evicted exactly
+    # once and never peeked again. A's single full, first_tick=1 and no gap
+    # show A's reader never was.
+    foreach(pair reliable_evictions=1 reliable_backlog_max=32)
+        if(NOT world_stats MATCHES " ${pair}( |$)")
+            message(FATAL_ERROR "expected ${pair} (only B's reader is evicted): ${world_stats}")
+        endif()
+    endforeach()
     if(NOT trace MATCHES "COREAPPTRACE version=1 event=network_prediction_stats[^\n]*")
         message(FATAL_ERROR "the enabled server did not report network_prediction_stats")
     endif()
@@ -876,6 +880,12 @@ if(MODE STREQUAL "world_reliable_prediction_interest")
     if(NOT reliable_views EQUAL reliable_packets OR NOT CMAKE_MATCH_2 EQUAL reliable_deltas OR
        CMAKE_MATCH_3 LESS 1)
         message(FATAL_ERROR "every packet after the full must be a delta, with A's own slot once it is occupied: ${report}")
+    endif()
+    if(NOT report MATCHES "world_reliable_prediction_interest b_present=[0-9]+ b_absent=[0-9]+ first_tick=1 last_tick=([0-9]+)\n")
+        message(FATAL_ERROR "A's first packet must be the full of tick 1:\n${report}")
+    endif()
+    if(NOT CMAKE_MATCH_1 EQUAL reliable_packets)
+        message(FATAL_ERROR "A's packets must cover ticks 1..${reliable_packets}: ${report}")
     endif()
     if(NOT report MATCHES "session_welcome peer=reliableinteresta " OR
        NOT report MATCHES "session_welcome peer=reliableinterestb ")

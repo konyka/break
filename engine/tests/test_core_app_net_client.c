@@ -2116,6 +2116,10 @@ typedef struct WorldInterestView {
     u32 others;
     bool b_present;
     i32 b_position;
+    /* slot index of A's own slot when own_present, and of the last other
+     * slot entity present */
+    u32 own_slot;
+    u32 other_slot;
 } WorldInterestView;
 
 static void world_interest_read(const WorldPeer *peer, WorldInterestView *out) {
@@ -2136,9 +2140,11 @@ static void world_interest_read(const WorldPeer *peer, WorldInterestView *out) {
         if (position && flags && (*flags & 1u) != 0u && key == le64(k_key_id)) {
             out->own_present = true;
             out->own_position = *position;
+            out->own_slot = i;
             continue;
         }
         out->others++;
+        out->other_slot = i;
         if (position && flags && (*flags & 1u) != 0u && key == le64(k_interest_key_id_b)) {
             out->b_present = true;
             out->b_position = *position;
@@ -2580,7 +2586,8 @@ static void scenario_world_reliable_prediction(void) {
  * NET_CLIENT_RELIABLE_INTEREST_SETTLE packets after each confirmed move. Once
  * both are closed, A rebuilds every packet in order. The log starts at tick 1,
  * before A's slot is occupied, so the first packets show only the fixed
- * objects and A's unoccupied slot entity; A's slot must be occupied, at 0,
+ * objects and A's unoccupied slot entity (the slot index A's occupied slot
+ * later has); A's slot must be occupied, at 0,
  * before B connects and from then on after every packet, with B's slot there
  * exactly when B is within the radius. Collapsing repeats, A's views must run
  * unopened, absent, B at 0, absent, B at 5, absent, B at 5. Every tick arrives in order as one packet,
@@ -2641,6 +2648,8 @@ static void scenario_world_reliable_prediction_interest(void) {
     char previous_label[16];
     u32 packets = 0u, applied = 0u, gaps = 0u, broken_chain = 0u;
     u32 own_present = 0u, unopened = 0u, b_present = 0u, b_absent = 0u, others = 0u;
+    u32 unopened_slots = 0u;
+    u32 own_slot = NET_CLIENT_WORLD_PREDICTION_SLOTS;
     u32 enters = 0u, leaves = 0u, reenters = 0u, transitions_as_delta = 0u;
     u32 confirmed_moves = 0u, step = 0u, settle = 0u, mispredicted_moves = 0u;
     u32 snapshots = 0u, matched = 0u, mispredicted = 0u;
@@ -2741,10 +2750,12 @@ static void scenario_world_reliable_prediction_interest(void) {
         applied++;
         world_interest_read(&peer, &view);
         if (view.fixed_present && view.own_present && view.own_position == 0) {
+            if (own_present == 0u) own_slot = view.own_slot;
             own_present++;
         } else if (own_present == 0u && view.fixed_present && !view.own_present &&
                    view.others == 1u && !view.b_present) {
             unopened++;
+            unopened_slots |= 1u << view.other_slot;
         }
         if (view.b_present) {
             b_present++;
@@ -2783,6 +2794,9 @@ static void scenario_world_reliable_prediction_interest(void) {
     check(peer.full_attempts == 1u, "reliable_interest_a_received_one_full");
     check(unopened + own_present == packets,
           "reliable_interest_fixed_objects_and_own_slot_present_once_occupied");
+    check(unopened != 0u && own_slot < NET_CLIENT_WORLD_PREDICTION_SLOTS &&
+              unopened_slots == 1u << own_slot,
+          "reliable_interest_unopened_packets_hold_only_a_own_slot_entity");
     check(others == 0u, "reliable_interest_no_slot_but_b_and_own");
     check(strcmp(pattern, "unopened,absent,b0,absent,b5,absent,b5") == 0,
           "reliable_interest_b_present_exactly_within_radius");

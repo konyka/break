@@ -5725,8 +5725,9 @@ static void world_interest_run_dispose(WorldInterestRun *run) {
  * connections culled to that connection's view, which is the view the
  * publication path sends for the same tick: one full, then deltas for every
  * tick in order with no gap, C leaving and re-entering A's view as deltas,
- * and no NEED_FULL. The publication path, run on the same schedule, ends on
- * the same views. */
+ * and no NEED_FULL. The publication path, run on the same schedule, matches
+ * the same culled views and slot presence on the ticks it sends, without a
+ * gap, and ends on the same views. */
 TEST(world_prediction_interest_reliable_culls_every_epoch_per_connection) {
     WorldInterestRun reliable;
     WorldInterestRun publication;
@@ -5779,6 +5780,8 @@ TEST(world_prediction_interest_reliable_culls_every_epoch_per_connection) {
     ASSERT_TRUE(!publication.end.reliable);
     for (u32 i = 0u; i < 3u; ++i) {
         ASSERT_EQ(publication.view_mismatches[i], 0u);
+        ASSERT_EQ(publication.slot_presence_mismatches[i], 0u);
+        ASSERT_EQ(publication.gaps[i], 0u);
         ASSERT_TRUE(publication.checked[i] >= 1u);
         ASSERT_EQ(publication.stats[i].need_full_packets, 0u);
         ASSERT_NEQ(reliable_last[i], 0u);
