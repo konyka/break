@@ -1724,7 +1724,6 @@ static void net_release_slot(CoreAppNetTransport *t, u32 slot, bool close_connec
     t->level_user_head[slot] = 0u;
     t->level_user_count[slot] = 0u;
     memset(&t->level_user_states[slot], 0, sizeof(t->level_user_states[slot]));
-    memset(t->slot_key_ids[slot], 0, sizeof(t->slot_key_ids[slot]));
     t->voice_mute_count[slot] = 0u;
     t->correction_pending[slot] = false;
     physics_sync_baseline_release(&t->physics_baselines[slot]);
@@ -2167,7 +2166,6 @@ static int net_slot_add(CoreAppNetTransport *t, BreakConnectionKey key) {
             memset(&t->clock[i], 0, sizeof(t->clock[i]));
             clock_offset_init(&t->clock[i].estimator);
             t->session_ids[i] = 0u;
-            memset(t->slot_key_ids[i], 0, sizeof(t->slot_key_ids[i]));
             t->voice_mute_count[i] = 0u;
             t->opened_us[i] = time_microseconds();
             return (int)i;
@@ -2234,6 +2232,84 @@ static bool net_on_physics_report(BreakConnectionKey connection,
 
 /* A reply that echoes the outstanding t0 becomes one estimator sample;
  * the offset is traced once, when the window first holds enough samples. */
+
+/* Moves every per-slot piece of connection state from `from` to the free
+ * slot `to`. Pointer-owning fields are transferred, not shared: the source
+ * slot is zeroed so nothing is released twice. world_prediction_slots is
+ * not state of the connection (the entity belongs to the slot), and
+ * prediction_interest is rebuilt on every publish, so neither is moved. */
+static void net_slot_move(CoreAppNetTransport *t, u32 from, u32 to) {
+#define NET_SLOT_MOVE(field)                          \
+    do {                                              \
+        memcpy(&t->field[to], &t->field[from], sizeof(t->field[from])); \
+        memset(&t->field[from], 0, sizeof(t->field[from])); \
+    } while (0)
+    NET_SLOT_MOVE(keys);
+    NET_SLOT_MOVE(authenticated);
+    NET_SLOT_MOVE(welcomed);
+    NET_SLOT_MOVE(closing);
+    NET_SLOT_MOVE(correction_pending);
+    NET_SLOT_MOVE(physics_baselines);
+    NET_SLOT_MOVE(clock_probe_pending);
+    NET_SLOT_MOVE(clock_probes);
+    NET_SLOT_MOVE(clock);
+    NET_SLOT_MOVE(session_ids);
+    NET_SLOT_MOVE(slot_key_ids);
+    NET_SLOT_MOVE(opened_us);
+    NET_SLOT_MOVE(voice_receivers);
+    NET_SLOT_MOVE(voice_rates);
+    NET_SLOT_MOVE(voice_rate_ready);
+    NET_SLOT_MOVE(voice_mutes);
+    NET_SLOT_MOVE(voice_mute_count);
+    NET_SLOT_MOVE(aspect_open);
+    NET_SLOT_MOVE(aspect_scopes);
+    NET_SLOT_MOVE(aspect_aoi);
+    NET_SLOT_MOVE(world_diagnostics);
+    NET_SLOT_MOVE(world_open);
+    NET_SLOT_MOVE(world_desired_open);
+    NET_SLOT_MOVE(world_admission_pending);
+    NET_SLOT_MOVE(world_transition_kind);
+    NET_SLOT_MOVE(world_transition_keys);
+    NET_SLOT_MOVE(world_open_previous_epochs);
+    NET_SLOT_MOVE(world_connection_epochs);
+    NET_SLOT_MOVE(world_pending_diagnostics);
+    NET_SLOT_MOVE(world_control_pending);
+    NET_SLOT_MOVE(world_control_submitted);
+    NET_SLOT_MOVE(world_control_correlations);
+    NET_SLOT_MOVE(world_controls);
+    NET_SLOT_MOVE(world_force_full);
+    NET_SLOT_MOVE(prediction_open);
+    NET_SLOT_MOVE(prediction_bodies);
+    NET_SLOT_MOVE(prediction_sent_tick);
+    NET_SLOT_MOVE(level_user_inputs);
+    NET_SLOT_MOVE(level_user_head);
+    NET_SLOT_MOVE(level_user_count);
+    NET_SLOT_MOVE(level_user_states);
+    memset(&t->prediction_interest[from], 0, sizeof(t->prediction_interest[from]));
+#undef NET_SLOT_MOVE
+}
+
+/* A device that reconnects returns to the slot its key_id used before, as
+ * long as that slot is free. slot_key_ids doubles as the directory: it is
+ * kept after a slot is released, and only this move clears the source. */
+static void net_reclaim_identity_slots(CoreAppNetTransport *t) {
+    for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
+        u32 target = CORE_APP_NET_MAX_CONNECTIONS;
+        bool nonzero = false;
+        if (!t->authenticated[i] || t->closing[i] || t->keys[i] == 0u) continue;
+        for (u32 b = 0u; b < 8u; ++b) nonzero = nonzero || t->slot_key_ids[i][b] != 0u;
+        if (!nonzero) continue;
+        for (u32 j = 0u; j < CORE_APP_NET_MAX_CONNECTIONS; ++j) {
+            if (j == i || t->keys[j] != 0u) continue;
+            if (memcmp(t->slot_key_ids[j], t->slot_key_ids[i], sizeof(t->slot_key_ids[j])) == 0) {
+                target = j;
+                break;
+            }
+        }
+        if (target != CORE_APP_NET_MAX_CONNECTIONS) net_slot_move(t, i, target);
+    }
+}
+
 static bool net_on_clock_reply(CoreAppNetTransport *t, int slot, const CoreAppClockProbe *reply,
                                u64 t3) {
     CoreAppNetClockState *clock = &t->clock[slot];
@@ -2324,6 +2400,7 @@ static void net_sync_sessions(CoreAppNetTransport *t, u32 tick) {
             net_close_slot(t, i);
         }
     }
+    net_reclaim_identity_slots(t);
 }
 
 /* Prediction channel: one body per connection, advanced only by inputs the
@@ -2463,8 +2540,7 @@ static void net_pump(CoreAppNetTransport *t, int timeout_ms, u32 *budget, u32 ti
                 net_aspect_close(t, (u32)slot);
                 t->keys[slot] = 0u;
                 t->closing[slot] = false;
-                memset(t->slot_key_ids[slot], 0, sizeof(t->slot_key_ids[slot]));
-                physics_sync_baseline_release(&t->physics_baselines[slot]);
+                            physics_sync_baseline_release(&t->physics_baselines[slot]);
                 t->stats.refused++;
                 (void)break_net_reactor_close(t->reactor, event.connection_key);
                 break_net_event_release(&event);

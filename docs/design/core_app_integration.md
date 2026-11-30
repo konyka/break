@@ -2191,3 +2191,7 @@ core_app --network --bind HOST:PORT --tls-cert PATH --tls-key PATH
 ## 补充（2026-11-30）：按物理位置裁剪（--level-user-interest-radius）
 
 `--level-user-interest-radius M`（1..1000000，需 `--level-users`）在 `--prediction-interest-radius` 之外再加一条物理规则：其他槽实体只有在其物理角色 live（组件 16 bit0）且与观察者自己的物理角色在 xz 平面上距离不超过 M 时才保留，自己的槽始终保留。两条规则是逻辑与，任一不满足即不可见；整数半径为 0 表示该规则不参与，因此只用物理半径也可以。谓词仍只读快照（组件 13、15、16），可靠日志路径与 publication 路径都生效，未设置时行为不变。进程内 `level_user_interest_culls_by_physics_distance` 用 A(0,0)、B(3,4)、C(10,0)、半径 5 验证 A 见 B 不见 C、C 不见 A/B、B 不 live 后从 A 的视图消失。设计见 `docs/superpowers/specs/2026-11-30-level-user-interest-design.md`。
+
+## 补充（2026-11-30）：身份目录——重连回到原槽
+
+`slot_key_ids` 现在兼任身份目录：`net_release_slot`、`net_close_slot` 与打开失败的回滚不再清零它，因此一个槽记得自己最后服务的设备 `key_id`（组件 10 仍只在槽已打开且已认证时发布，空闲槽不泄露旧身份）。`net_sync_sessions` 末尾的 `net_reclaim_identity_slots` 扫描已认证连接：若其 `key_id` 与某个空闲槽的目录一致，则用 `net_slot_move` 把这条连接的全部每槽状态迁到该槽。于是同一设备重连时回到原槽，预测槽实体、level users 角色与调试输出都保持连续；目录槽被占用时不迁移，全零 `key_id`（例如 PSK 下无法区分设备）不参与。迁移覆盖连接 key、认证状态、session、voice、physics baseline、clock、aspect、world、预测体、level user FIFO 与状态；含堆指针的字段按所有权转移（赋值后源槽清零），`world_prediction_slots`（槽→实体映射）不迁移。目录只在进程内存中，进程重启即失效；跨实例共享与磁盘持久化仍未交付。设计见 `docs/superpowers/specs/2026-11-30-slot-identity-directory-design.md`，验证 `identity_directory_returns_a_reconnecting_device_to_its_slot`（B 先占槽 0、A 占槽 1，双双断开后 A 重连仍回槽 1，而不是默认的最低空闲槽 0）。

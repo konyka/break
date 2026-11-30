@@ -7818,6 +7818,66 @@ TEST(level_user_interest_requires_level_users) {
     ASSERT_TRUE(core_app_net_transport_create(&config) == NULL);
 }
 
+
+TEST(identity_directory_returns_a_reconnecting_device_to_its_slot) {
+    RingFixture f;
+    RingClient a;
+    RingClient b;
+    RingClient a2;
+    RingClient b2;
+    CoreAppNetWorldTestView view;
+    const u64 id_a = ring_key_id_u64(k_ring_id_a);
+    const u64 id_b = ring_key_id_u64(k_ring_id_b);
+    int slot_a1 = -1;
+    int slot_b1 = -1;
+    int slot_a2 = -1;
+    int slot_b2 = -1;
+    bool written;
+    bool started;
+    bool stopped;
+    ring_fixture_paths(&f, "core_app_identity_directory");
+    ring_client_init(&a);
+    ring_client_init(&b);
+    ring_client_init(&a2);
+    ring_client_init(&b2);
+    written = ring_write(f.ring, true, true);
+    started = written && ring_world_prediction_start(&f);
+    ASSERT_TRUE(started);
+    /* B takes slot 0 first, so A's own slot is not the lowest free one:
+     * without the directory a reconnect would move A to slot 0. */
+    ASSERT_EQ(ring_connect(&b, &f, k_ring_id_b, 0x50u), 1);
+    ASSERT_EQ(ring_connect(&a, &f, k_ring_id_a, 0x10u), 1);
+    ring_tick(&f);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(f.transport, &view) && view.created);
+    slot_a1 = ring_world_slot_with_identity(&view, id_a);
+    slot_b1 = ring_world_slot_with_identity(&view, id_b);
+    ASSERT_TRUE(slot_a1 >= 0);
+    ASSERT_TRUE(slot_b1 >= 0);
+    ASSERT_TRUE(slot_a1 != slot_b1);
+    /* both disconnect: the free-slot order now favours B's old slot, so a
+     * plain reconnect would not put A back on its own slot */
+    ring_client_close(&a);
+    ring_client_close(&b);
+    for (u32 i = 0u; i < 400u && ring_open_slots(&f) != 0u; ++i) ring_tick(&f);
+    ASSERT_EQ(ring_open_slots(&f), 0u);
+    ASSERT_EQ(ring_connect(&a2, &f, k_ring_id_a, 0x10u), 1);
+    ring_tick(&f);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(f.transport, &view) && view.created);
+    slot_a2 = ring_world_slot_with_identity(&view, id_a);
+    ASSERT_EQ(slot_a2, slot_a1);
+    ASSERT_EQ(ring_connect(&b2, &f, k_ring_id_b, 0x50u), 1);
+    ring_tick(&f);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(f.transport, &view) && view.created);
+    slot_b2 = ring_world_slot_with_identity(&view, id_b);
+    ASSERT_EQ(slot_b2, slot_b1);
+    ASSERT_EQ(ring_world_slot_with_identity(&view, id_a), slot_a1);
+    ring_client_close(&a2);
+    ring_client_close(&b2);
+    stopped = ring_world_prediction_stop(&f);
+    ring_fixture_dispose(&f);
+    ASSERT_TRUE(stopped);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(destroy_reports_stop_timeout_and_keeps_the_reactor);
     RUN_TEST(voice_frame_counts_invalid_and_skipped_frames);
@@ -7931,4 +7991,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(prediction_anonymous_requires_world_replication_and_prediction);
     RUN_TEST(level_user_interest_culls_by_physics_distance);
     RUN_TEST(level_user_interest_requires_level_users);
+    RUN_TEST(identity_directory_returns_a_reconnecting_device_to_its_slot);
 TEST_MAIN_END()

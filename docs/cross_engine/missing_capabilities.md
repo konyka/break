@@ -1286,3 +1286,7 @@ authority handoff 和默认全局公平调度仍未交付。正常断连顺序�
 ## 补充（2026-11-30）：按物理位置的 AOI 裁剪已交付
 
 `--level-user-interest-radius M` 按 level users 的物理位置（组件 13、15，xz 平面）与 live 状态裁剪每个连接可见的槽实体，与 `--prediction-interest-radius` 可叠加（逻辑与）。详见 `docs/design/core_app_integration.md` 同日补充。另：大记录重放测试的 tick 数由 520 降为 514，仍为 8 槽 × 513 tick = 4104 条，刚好超过旧 4096 条上限，减轻 QEMU 套件时间压力。
+
+## 补充（2026-11-30）：跨进程身份目录已交付（进程内）
+
+「跨进程身份目录」与「槽号不按 `key_id` 固定」现由身份目录与槽迁移交付：同一设备重连时回到原槽（目录槽空闲时），预测体、level users 角色与 World 组件随之连续。目录保存在进程内存中，进程重启后失效；跨服务端实例的目录共享与磁盘持久化仍未交付。详见 `docs/design/core_app_integration.md` 同日补充。旧条目保留原文。

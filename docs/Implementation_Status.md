@@ -15437,3 +15437,13 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **验证**：`test_core_app_net_transport` 112/112（net 与 ASan），`test_core_app_runtime` 89/89，target contract 与命名合同通过。大记录重放测试 tick 数降为 514（4104 条），QEMU 时间压力减小。
 
 本提交自身的远端工作流结果不在此预写。
+
+## core_app：跨进程身份目录，重连回到原槽（2026-11-30）
+
+- **行为**：`slot_key_ids` 兼任身份目录，槽释放、关闭与打开失败回滚不再清零它；`net_reclaim_identity_slots` 在认证同步后把连接迁移到其 `key_id` 记录的空闲槽（`net_slot_move` 转移全部每槽状态，含堆指针字段按所有权转移，源槽清零）。同一设备重连回到原槽，预测槽实体、level users 角色与 World 组件连续；目录槽被占用或 `key_id` 全零时不迁移。设计 `docs/superpowers/specs/2026-11-30-slot-identity-directory-design.md`，记录见 `docs/design/core_app_integration.md` 同日补充。
+- **测试**：`identity_directory_returns_a_reconnecting_device_to_its_slot`（RingClient 两设备 keyring）：B 先占槽 0、A 占槽 1，双双断开后 A 重连仍回槽 1，而不是默认的最低空闲槽 0，B 重连也回自己的槽。该场景下默认分配会把 A 放到槽 0，因此能区分目录是否生效。
+- **变异**：禁止迁移（`net_slot_move` 永不被调用）使该用例判红；每次同步清空目录使该用例与 `world_prediction_slot_identity_is_the_device_key_id`、两个 interest 用例判红。恢复后通过。
+- **验证**：`test_core_app_net_transport` 113/113（net、ASan、TSan），`test_core_app_runtime` 89/89，target contract 与命名合同通过。
+- **未交付**：目录的磁盘持久化与跨服务端实例共享；本切片目录只在进程内存中，进程重启即失效。
+
+本提交自身的远端工作流结果不在此预写。
