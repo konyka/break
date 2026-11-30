@@ -651,10 +651,10 @@ TEST(prediction_step_moves_the_body_with_golden_bytes) {
     static const u8 k_out[CORE_APP_PREDICTION_STATE_BYTES] = {
         0x0d, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00,
         0xfa, 0xff, 0xff, 0xff, 0x01, 0x00, 0x00, 0x00};
-    u8 input[CORE_APP_PREDICTION_INPUT_BYTES];
+    u8 input[CORE_APP_PREDICTION_INPUT_BYTES] = {0};
     u8 out[CORE_APP_PREDICTION_STATE_BYTES];
-    ASSERT_EQ(CORE_APP_PREDICTION_STATE_BYTES, 16u);
-    ASSERT_EQ(CORE_APP_PREDICTION_INPUT_BYTES, 8u);
+    ASSERT_EQ(CORE_APP_PREDICTION_STATE_BYTES, 24u);
+    ASSERT_EQ(CORE_APP_PREDICTION_INPUT_BYTES, 12u);
     memset(out, 0xa5, sizeof out);
     ASSERT_TRUE(core_app_prediction_step(NULL, k_state, k_input, out));
     ASSERT_EQ(memcmp(out, k_out, sizeof out), 0);
@@ -668,7 +668,7 @@ TEST(prediction_step_moves_the_body_with_golden_bytes) {
 
 TEST(prediction_step_moves_a_one_axis_body_like_the_x_rule) {
     u8 state[CORE_APP_PREDICTION_STATE_BYTES] = {0};
-    u8 input[CORE_APP_PREDICTION_INPUT_BYTES];
+    u8 input[CORE_APP_PREDICTION_INPUT_BYTES] = {0};
     u8 out[CORE_APP_PREDICTION_STATE_BYTES];
     put_le32x2(state, 10, -2);
     put_le32x2(input, 5, 0);
@@ -691,8 +691,8 @@ TEST(prediction_step_moves_a_one_axis_body_like_the_x_rule) {
  * writing x and vx first would overwrite y and vy before they are read. */
 TEST(prediction_step_reads_every_input_before_writing_an_overlapping_output) {
     u8 buffer[CORE_APP_PREDICTION_STATE_BYTES + 8u];
-    u8 state[CORE_APP_PREDICTION_STATE_BYTES];
-    u8 input[CORE_APP_PREDICTION_INPUT_BYTES];
+    u8 state[CORE_APP_PREDICTION_STATE_BYTES] = {0};
+    u8 input[CORE_APP_PREDICTION_INPUT_BYTES] = {0};
     u8 reference[CORE_APP_PREDICTION_STATE_BYTES];
     put_le32x2(state, 100, 7);
     put_le32x2(state + 8, -40, -9);
@@ -716,7 +716,7 @@ TEST(prediction_step_refuses_out_of_range_input_without_writing) {
     static const i32 k_bad[3] = {CORE_APP_PREDICTION_MAX_ACCEL + 1,
                                  -CORE_APP_PREDICTION_MAX_ACCEL - 1, INT32_MIN};
     u8 state[CORE_APP_PREDICTION_STATE_BYTES] = {0};
-    u8 input[CORE_APP_PREDICTION_INPUT_BYTES];
+    u8 input[CORE_APP_PREDICTION_INPUT_BYTES] = {0};
     u8 out[CORE_APP_PREDICTION_STATE_BYTES];
     memset(out, 0x5a, sizeof out);
     for (u32 i = 0u; i < 3u; ++i) {
@@ -744,8 +744,8 @@ TEST(prediction_step_refuses_out_of_range_input_without_writing) {
 }
 
 TEST(prediction_step_clamps_velocity_and_wraps_position) {
-    u8 state[CORE_APP_PREDICTION_STATE_BYTES];
-    u8 input[CORE_APP_PREDICTION_INPUT_BYTES];
+    u8 state[CORE_APP_PREDICTION_STATE_BYTES] = {0};
+    u8 input[CORE_APP_PREDICTION_INPUT_BYTES] = {0};
     u8 out[CORE_APP_PREDICTION_STATE_BYTES];
     put_le32x2(state, 0x7ffffff0, CORE_APP_PREDICTION_MAX_SPEED - 1);
     put_le32x2(state + 8, INT32_MIN + 5, -CORE_APP_PREDICTION_MAX_SPEED + 1);
@@ -769,8 +769,8 @@ TEST(prediction_step_clamps_velocity_and_wraps_position) {
 /* On the peer, the state comes from a server snapshot (untrusted): a stored
  * velocity at the i32 limits must clamp instead of overflowing. */
 TEST(prediction_step_clamps_a_hostile_stored_velocity) {
-    u8 state[CORE_APP_PREDICTION_STATE_BYTES];
-    u8 input[CORE_APP_PREDICTION_INPUT_BYTES];
+    u8 state[CORE_APP_PREDICTION_STATE_BYTES] = {0};
+    u8 input[CORE_APP_PREDICTION_INPUT_BYTES] = {0};
     u8 out[CORE_APP_PREDICTION_STATE_BYTES];
     put_le32x2(state, 0, 0x7fffffff);
     put_le32x2(state + 8, 0, INT32_MIN);
@@ -798,8 +798,8 @@ TEST(prediction_step_clamps_a_hostile_stored_velocity) {
 static bool slot_in_interest(u32 viewer_slot, i32 viewer_x, i32 viewer_y, bool viewer_occupied,
                              u32 other_slot, i32 other_x, i32 other_y, bool other_occupied,
                              u32 radius) {
-    const i32 viewer[2] = {viewer_x, viewer_y};
-    const i32 other[2] = {other_x, other_y};
+    const i32 viewer[3] = {viewer_x, viewer_y, 0};
+    const i32 other[3] = {other_x, other_y, 0};
     return core_app_prediction_slot_in_interest(viewer_slot, viewer, viewer_occupied, other_slot,
                                                 other, other_occupied, radius);
 }
@@ -922,6 +922,58 @@ TEST(prediction_slot_in_interest_wraps_both_axes_at_once) {
     ASSERT_FALSE(slot_in_interest(0u, -3, 3, true, 1u, 1, -1, true, 5u));
 }
 
+
+TEST(prediction_step_moves_the_z_axis_with_golden_bytes) {
+    u8 state[CORE_APP_PREDICTION_STATE_BYTES] = {0};
+    u8 input[CORE_APP_PREDICTION_INPUT_BYTES] = {0};
+    u8 out[CORE_APP_PREDICTION_STATE_BYTES];
+    put_le32(input + 8, 5u);
+    ASSERT_TRUE(core_app_prediction_step(NULL, state, input, out));
+    ASSERT_EQ(get_le32(out + 16), 5u);
+    ASSERT_EQ(get_le32(out + 20), 5u);
+    ASSERT_EQ(get_le32(out), 0u);
+    ASSERT_EQ(get_le32(out + 8), 0u);
+    put_le32(input + 8, (u32)-2);
+    ASSERT_TRUE(core_app_prediction_step(NULL, out, input, out));
+    ASSERT_EQ(get_le32(out + 16), 8u);
+    ASSERT_EQ(get_le32(out + 20), 3u);
+}
+
+TEST(prediction_step_refuses_out_of_range_az_without_writing) {
+    u8 state[CORE_APP_PREDICTION_STATE_BYTES] = {0};
+    u8 input[CORE_APP_PREDICTION_INPUT_BYTES] = {0};
+    u8 out[CORE_APP_PREDICTION_STATE_BYTES];
+    memset(out, 0xa5, sizeof(out));
+    put_le32(input + 8, (u32)(CORE_APP_PREDICTION_MAX_ACCEL + 1));
+    ASSERT_FALSE(core_app_prediction_step(NULL, state, input, out));
+    for (u32 i = 0u; i < sizeof(out); ++i) ASSERT_EQ(out[i], 0xa5u);
+    put_le32(input + 8, (u32)-CORE_APP_PREDICTION_MAX_ACCEL - 1u);
+    ASSERT_FALSE(core_app_prediction_step(NULL, state, input, out));
+    for (u32 i = 0u; i < sizeof(out); ++i) ASSERT_EQ(out[i], 0xa5u);
+    put_le32(input + 8, (u32)CORE_APP_PREDICTION_MAX_ACCEL);
+    ASSERT_TRUE(core_app_prediction_step(NULL, state, input, out));
+    ASSERT_EQ(get_le32(out + 16), (u32)CORE_APP_PREDICTION_MAX_ACCEL);
+}
+
+TEST(prediction_slot_in_interest_uses_the_z_axis) {
+    const i32 origin[3] = {0, 0, 0};
+    const i32 near[3] = {1, 2, 2};
+    const i32 far[3] = {2, 2, 2};
+    const i32 edge[3] = {0, 0, 3};
+    const i32 outside[3] = {0, 0, 4};
+    ASSERT_TRUE(core_app_prediction_slot_in_interest(0u, origin, true, 1u, near, true, 3u));
+    ASSERT_FALSE(core_app_prediction_slot_in_interest(0u, origin, true, 1u, far, true, 3u));
+    ASSERT_TRUE(core_app_prediction_slot_in_interest(0u, origin, true, 1u, edge, true, 3u));
+    ASSERT_FALSE(core_app_prediction_slot_in_interest(0u, origin, true, 1u, outside, true, 3u));
+    /* with z equal on both sides this is exactly the 2D rule */
+    ASSERT_TRUE(core_app_prediction_slot_in_interest(0u, origin, true, 1u,
+                                                     (const i32[]){3, 4, 0}, true, 5u));
+    ASSERT_FALSE(core_app_prediction_slot_in_interest(0u, origin, true, 1u,
+                                                      (const i32[]){4, 4, 0}, true, 5u));
+    ASSERT_TRUE(core_app_prediction_slot_in_interest(0u, origin, true, 1u,
+                                                     (const i32[]){3, 4, 0}, true, 4u) == false);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(snapshot_build_rejects_entity_count_over_capacity);
     RUN_TEST(snapshot_roundtrip_preserves_fields);
@@ -955,6 +1007,9 @@ TEST_MAIN_BEGIN()
     RUN_TEST(prediction_step_clamps_velocity_and_wraps_position);
     RUN_TEST(prediction_step_clamps_a_hostile_stored_velocity);
     RUN_TEST(prediction_slot_in_interest_includes_the_radius_boundary);
+    RUN_TEST(prediction_step_moves_the_z_axis_with_golden_bytes);
+    RUN_TEST(prediction_step_refuses_out_of_range_az_without_writing);
+    RUN_TEST(prediction_slot_in_interest_uses_the_z_axis);
     RUN_TEST(prediction_slot_in_interest_uses_the_euclidean_distance);
     RUN_TEST(prediction_slot_in_interest_always_keeps_the_viewer_slot);
     RUN_TEST(prediction_slot_in_interest_drops_unoccupied_slots);

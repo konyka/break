@@ -1121,6 +1121,10 @@ static bool world_peer_init_ex(WorldPeer *peer, u64 level_generation, bool predi
          BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
         {12u, 1u, sizeof(i32), _Alignof(i32),
          BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
+        {17u, 1u, sizeof(i32), _Alignof(i32),
+         BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
+        {18u, 1u, sizeof(i32), _Alignof(i32),
+         BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
     };
     static const BreakComponentSchema schemas[] = {
         {1u, 1u, sizeof(u32), _Alignof(u32),
@@ -1966,6 +1970,7 @@ static void scenario_prediction(void) {
 
 static const i32 k_world_prediction_accels[NET_CLIENT_WORLD_PREDICTION_INPUTS] = {2, 2, -1};
 static const i32 k_world_prediction_accels_y[NET_CLIENT_WORLD_PREDICTION_INPUTS] = {-3, 1, -4};
+static const i32 k_world_prediction_accels_z[NET_CLIENT_WORLD_PREDICTION_INPUTS] = {1, -2, 3};
 
 typedef struct WorldPredictionSlots {
     u32 occupied;
@@ -1974,17 +1979,26 @@ typedef struct WorldPredictionSlots {
     i32 velocity;
     i32 y;
     i32 vy;
+    i32 z;
+    i32 vz;
     u64 identity;
     bool complete;
 } WorldPredictionSlots;
 
-/* One input: [0] ax, [4] ay, little-endian. */
+/* One input: [0] ax, [4] ay, [8] az, little-endian. */
+static void world_prediction_input_z(u8 in[CORE_APP_PREDICTION_INPUT_BYTES], i32 accel_x,
+                                     i32 accel_y, i32 accel_z) {
+    const u32 bits_x = (u32)accel_x;
+    const u32 bits_y = (u32)accel_y;
+    const u32 bits_z = (u32)accel_z;
+    for (u32 i = 0u; i < 4u; ++i) in[i] = (u8)(bits_x >> (8u * i));
+    for (u32 i = 0u; i < 4u; ++i) in[4u + i] = (u8)(bits_y >> (8u * i));
+    for (u32 i = 0u; i < 4u; ++i) in[8u + i] = (u8)(bits_z >> (8u * i));
+}
+
 static void world_prediction_input(u8 in[CORE_APP_PREDICTION_INPUT_BYTES], i32 accel_x,
                                    i32 accel_y) {
-    for (u32 b = 0u; b < 4u; ++b) {
-        in[b] = (u8)((u32)accel_x >> (8u * b));
-        in[4u + b] = (u8)((u32)accel_y >> (8u * b));
-    }
+    world_prediction_input_z(in, accel_x, accel_y, 0);
 }
 
 static void world_prediction_read_slots_ex(const WorldPeer *peer, WorldPredictionSlots *out,
@@ -1999,7 +2013,10 @@ static void world_prediction_read_slots_ex(const WorldPeer *peer, WorldPredictio
         const void *identity = world_get_component(peer->world, slot, 10u);
         const i32 *y = (const i32 *)world_get_component(peer->world, slot, 11u);
         const i32 *vy = (const i32 *)world_get_component(peer->world, slot, 12u);
-        if (!position || !velocity || !flags || (!identity && !anonymous) || !y || !vy) {
+        const i32 *z = (const i32 *)world_get_component(peer->world, slot, 17u);
+        const i32 *vz = (const i32 *)world_get_component(peer->world, slot, 18u);
+        if (!position || !velocity || !flags || (!identity && !anonymous) || !y || !vy || !z ||
+            !vz) {
             out->complete = false;
             continue;
         }
@@ -2010,6 +2027,8 @@ static void world_prediction_read_slots_ex(const WorldPeer *peer, WorldPredictio
             out->velocity = *velocity;
             out->y = *y;
             out->vy = *vy;
+            out->z = *z;
+            out->vz = *vz;
             if (identity) memcpy(&out->identity, identity, sizeof(out->identity));
         }
     }
@@ -2043,6 +2062,8 @@ static void scenario_world_prediction_impl(bool anonymous) {
     i32 expected_velocity = 0;
     i32 expected_y = 0;
     i32 expected_vy = 0;
+    i32 expected_z = 0;
+    i32 expected_vz = 0;
     u32 snapshots = 0u;
     u32 matched = 0u;
     u32 mispredicted = 0u;
@@ -2066,13 +2087,16 @@ static void scenario_world_prediction_impl(bool anonymous) {
     ok = break_prediction_create(&cfg, &p) == BREAK_PREDICTION_OK;
     for (u32 i = 0u; ok && i < NET_CLIENT_WORLD_PREDICTION_INPUTS; ++i) {
         u8 in[CORE_APP_PREDICTION_INPUT_BYTES];
-        world_prediction_input(in, k_world_prediction_accels[i], k_world_prediction_accels_y[i]);
+        world_prediction_input_z(in, k_world_prediction_accels[i], k_world_prediction_accels_y[i],
+                                 k_world_prediction_accels_z[i]);
         ok = core_app_prediction_step(NULL, expected_state, in, expected_state);
     }
     expected_position = (i32)le32(expected_state);
     expected_velocity = (i32)le32(expected_state + 4u);
     expected_y = (i32)le32(expected_state + 8u);
     expected_vy = (i32)le32(expected_state + 12u);
+    expected_z = (i32)le32(expected_state + 16u);
+    expected_vz = (i32)le32(expected_state + 20u);
     check(ok, "world_prediction_local_reference");
     ok = ok && expected_position == NET_CLIENT_WORLD_PREDICTION_POSITION &&
          expected_velocity == NET_CLIENT_WORLD_PREDICTION_VELOCITY &&
@@ -2103,8 +2127,9 @@ static void scenario_world_prediction_impl(bool anonymous) {
     }
     for (u32 tick = 1u; ok && tick <= NET_CLIENT_WORLD_PREDICTION_INPUTS; ++tick) {
         u8 in[CORE_APP_PREDICTION_INPUT_BYTES];
-        world_prediction_input(in, k_world_prediction_accels[tick - 1u],
-                               k_world_prediction_accels_y[tick - 1u]);
+        world_prediction_input_z(in, k_world_prediction_accels[tick - 1u],
+                                 k_world_prediction_accels_y[tick - 1u],
+                                 k_world_prediction_accels_z[tick - 1u]);
         ok = break_prediction_apply_input(p, tick, in) == BREAK_PREDICTION_OK;
         if (ok) {
             memcpy(history[tick], break_prediction_predicted_state(p),
@@ -2134,7 +2159,8 @@ static void scenario_world_prediction_impl(bool anonymous) {
         world_prediction_read_slots_ex(&peer, &slots, anonymous);
         converged = slots.complete && slots.occupied == 1u &&
                     slots.position == expected_position && slots.velocity == expected_velocity &&
-                    slots.y == expected_y && slots.vy == expected_vy;
+                    slots.y == expected_y && slots.vy == expected_vy && slots.z == expected_z &&
+                    slots.vz == expected_vz;
     }
     check(ok, "world_prediction_acked_and_rebuilt_world_packets");
     check(slots.complete && slots.occupied == 1u, "world_prediction_exactly_one_occupied_slot");
@@ -2152,12 +2178,13 @@ static void scenario_world_prediction_impl(bool anonymous) {
     fprintf(g_report,
             "world_prediction anonymous=%u packets=%u full=%llu delta=%llu occupied=%u position=%d"
             " velocity=%d expected_position=%d expected_velocity=%d identity=%016llx"
-            " expected_identity=%016llx y=%d vy=%d expected_y=%d expected_vy=%d\n",
+            " expected_identity=%016llx y=%d vy=%d expected_y=%d expected_vy=%d"
+            " z=%d vz=%d expected_z=%d expected_vz=%d\n",
             anonymous ? 1u : 0u, packets, (unsigned long long)peer.full_attempts,
             (unsigned long long)peer.delta_attempts, slots.occupied, slots.position,
             slots.velocity, expected_position, expected_velocity,
             (unsigned long long)slots.identity, (unsigned long long)le64(k_key_id), slots.y,
-            slots.vy, expected_y, expected_vy);
+            slots.vy, expected_y, expected_vy, slots.z, slots.vz, expected_z, expected_vz);
     client_close(&a);
     world_peer_dispose(&peer);
     break_prediction_destroy(p);

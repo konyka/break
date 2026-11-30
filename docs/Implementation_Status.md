@@ -15480,3 +15480,13 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **未交付**：多服务端实例共享目录（需目录服务或共享存储协议）、三维预测体。
 
 本提交自身的远端工作流结果不在此预写。
+
+## core_app：预测体三维化（2026-11-30）
+
+- **行为**：预测状态 24 字节（x/vx/y/vy/z/vz）、输入 12 字节（ax/ay/az），三轴独立推进、任一轴越界整次拒绝、先读后写；组件 17/18 始终随组合模式注册；`--prediction-interest-radius` 按三维环距离（u64 平方和，最大 3 × 2^62）裁剪，z 为 0 时与二维一致。设计 `docs/superpowers/specs/2026-11-30-prediction-body-3d-design.md`。
+- **测试**：`test_core_app_network` 41/41（z 黄金字节、az 拒绝不写、三维距离与二维回归）；`test_core_app_net_transport` 120/120；真实 TLS `world_prediction`（az = {1,-2,3}，z = vz = 2）与匿名场景通过，21 个既有 network 场景回归。
+- **变异**：只校验 ax/ay、距离忽略 z、把 y 当 z 发布，均判红后恢复。
+- **验证**：net 与 ASan 的上述测试通过，target contract 与命名合同通过。
+- **未交付**：多服务端实例共享身份目录（需目录服务或共享存储协议）；客户端物理角色预测、远端用户与关卡玩法对象交互、渲染与存档按设计不在范围内。
+
+本提交自身的远端工作流结果不在此预写。

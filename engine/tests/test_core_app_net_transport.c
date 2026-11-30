@@ -3209,9 +3209,9 @@ static bool world_prediction_two_bodies(AspectTransportFixture *fixture, const c
     if (*out_slot_a < 0 || *out_slot_b < 0 || *out_slot_a == *out_slot_b ||
         !core_app_net_transport_prediction_open_for_test(fixture->transport, key_a) ||
         !core_app_net_transport_prediction_open_for_test(fixture->transport, key_b) ||
-        !core_app_net_transport_prediction_apply_for_test(fixture->transport, key_a, 3, -2) ||
-        !core_app_net_transport_prediction_apply_for_test(fixture->transport, key_a, 3, -2) ||
-        !core_app_net_transport_prediction_apply_for_test(fixture->transport, key_b, -2, 5)) {
+        !core_app_net_transport_prediction_apply_for_test(fixture->transport, key_a, 3, -2, 0) ||
+        !core_app_net_transport_prediction_apply_for_test(fixture->transport, key_a, 3, -2, 0) ||
+        !core_app_net_transport_prediction_apply_for_test(fixture->transport, key_b, -2, 5, 0)) {
         return false;
     }
     core_app_net_transport_world_prediction_sync_for_test(fixture->transport);
@@ -3264,10 +3264,10 @@ TEST(world_prediction_slots_mirror_each_connection_state) {
                                                         view.prediction_slots[i]);
         }
         unknown_refused =
-            !core_app_net_transport_prediction_apply_for_test(fixture.transport, 0x4b0au, 1, 0) &&
+            !core_app_net_transport_prediction_apply_for_test(fixture.transport, 0x4b0au, 1, 0, 0) &&
             !core_app_net_transport_prediction_open_for_test(fixture.transport, 0x4b0au);
         out_of_range_refused =
-            !core_app_net_transport_prediction_apply_for_test(fixture.transport, key_a, 9, 0);
+            !core_app_net_transport_prediction_apply_for_test(fixture.transport, key_a, 9, 0, 0);
         snapshot = break_world_snapshot_build(view.authoritative, view.schemas, 1u);
         encoded = snapshot != NULL && world_encode_full(snapshot, view.level_generation, &wire,
                                                         &full_size);
@@ -3397,7 +3397,7 @@ TEST(world_prediction_tick_publishes_inputs_applied_before_it) {
                 core_app_net_transport_prediction_open_for_test(fixture.transport, key);
         for (u32 i = 0u; ready && i < 3u; ++i) {
             ready = core_app_net_transport_prediction_apply_for_test(fixture.transport, key,
-                                                                     accels[i], 0);
+                                                                     accels[i], 0, 0);
         }
     }
     if (ready) {
@@ -3456,7 +3456,7 @@ TEST(world_prediction_full_carries_the_y_axis_of_each_slot) {
                 core_app_net_transport_prediction_open_for_test(fixture.transport, key);
         for (u32 i = 0u; ready && i < 3u; ++i) {
             ready = core_app_net_transport_prediction_apply_for_test(fixture.transport, key,
-                                                                     accels_x[i], accels_y[i]);
+                                                                     accels_x[i], accels_y[i], 0);
         }
     }
     if (ready) {
@@ -3517,7 +3517,7 @@ TEST(world_prediction_unauthenticated_slot_syncs_as_empty) {
     if (ready) {
         slot = core_app_net_transport_world_slot_for_test(fixture.transport, key);
         ready = slot >= 0 &&
-                core_app_net_transport_prediction_apply_for_test(fixture.transport, key, 3, -2);
+                core_app_net_transport_prediction_apply_for_test(fixture.transport, key, 3, -2, 0);
     }
     if (ready) {
         unauthenticated = core_app_net_transport_connection_for_test(
@@ -3592,7 +3592,7 @@ TEST(world_prediction_rejected_pending_open_publishes_a_cleared_slot) {
                 core_app_net_transport_prediction_open_for_test(fixture.transport,
                                                                 rejected_key) &&
                 core_app_net_transport_prediction_apply_for_test(fixture.transport,
-                                                                 rejected_key, 3, -2);
+                                                                 rejected_key, 3, -2, 0);
         pending = ready &&
                   core_app_net_transport_connection_for_test(fixture.transport,
                                                              (u32)rejected_slot, &connection) &&
@@ -3642,9 +3642,9 @@ static bool world_interest_move_xy(CoreAppNetTransport *transport, BreakConnecti
     while (at_x != to_x || at_y != to_y) {
         const i32 step_x = world_interest_step_toward(at_x, to_x);
         const i32 step_y = world_interest_step_toward(at_y, to_y);
-        if (!core_app_net_transport_prediction_apply_for_test(transport, key, step_x, step_y) ||
+        if (!core_app_net_transport_prediction_apply_for_test(transport, key, step_x, step_y, 0) ||
             !core_app_net_transport_prediction_apply_for_test(transport, key, -step_x,
-                                                              -step_y)) {
+                                                              -step_y, 0)) {
             return false;
         }
         at_x += step_x;
@@ -6049,8 +6049,8 @@ static u32 world_interest_mask(const int slots[3], const i32 positions[3], u32 v
                                u32 radius) {
     u32 mask = 0u;
     for (u32 other = 0u; other < 3u; ++other) {
-        const i32 viewer_position[2] = {positions[viewer], 0};
-        const i32 other_position[2] = {positions[other], 0};
+        const i32 viewer_position[3] = {positions[viewer], 0, 0};
+        const i32 other_position[3] = {positions[other], 0, 0};
         if (core_app_prediction_slot_in_interest((u32)slots[viewer], viewer_position, true,
                                                  (u32)slots[other], other_position, true,
                                                  radius)) {
@@ -7367,9 +7367,9 @@ TEST(level_users_intents_follow_prediction_inputs) {
     ASSERT_NOT_NULL(fixture.hooks.level_user_intents);
     ASSERT_NOT_NULL(fixture.hooks.level_user_states);
     /* two applied inputs on A, one on B: ascending slots, FIFO per slot. */
-    ASSERT_TRUE(core_app_net_transport_prediction_apply_for_test(fixture.transport, key_a, 3, -2));
-    ASSERT_TRUE(core_app_net_transport_prediction_apply_for_test(fixture.transport, key_a, 4, 6));
-    ASSERT_TRUE(core_app_net_transport_prediction_apply_for_test(fixture.transport, key_b, -1, 5));
+    ASSERT_TRUE(core_app_net_transport_prediction_apply_for_test(fixture.transport, key_a, 3, -2, 0));
+    ASSERT_TRUE(core_app_net_transport_prediction_apply_for_test(fixture.transport, key_a, 4, 6, 0));
+    ASSERT_TRUE(core_app_net_transport_prediction_apply_for_test(fixture.transport, key_b, -1, 5, 0));
     memset(intents, 0, sizeof(intents));
     count = fixture.hooks.level_user_intents(fixture.hooks.user, 1u, intents,
                                              CORE_APP_LEVEL_USERS_MAX);
@@ -7544,7 +7544,7 @@ TEST(level_users_queue_drops_the_newest_input) {
     ASSERT_TRUE(ready);
     for (u32 i = 0u; i < 10u; ++i) {
         ASSERT_TRUE(core_app_net_transport_prediction_apply_for_test(fixture.transport, key_a,
-                                                                     1, 0));
+                                                                     1, 0, 0));
     }
     for (u32 i = 0u; i < 8u; ++i) {
         memset(intents, 0, sizeof(intents));
@@ -7659,8 +7659,8 @@ TEST(prediction_anonymous_omits_the_key_id_component) {
     ready = world_fixture_start_with(&fixture, "core_app_prediction_anonymous.port", true, false) &&
             world_fixture_open(&fixture, key_a) && world_fixture_welcome(&fixture, key_a) &&
             core_app_net_transport_prediction_open_for_test(fixture.transport, key_a) &&
-            core_app_net_transport_prediction_apply_for_test(fixture.transport, key_a, 3, -2) &&
-            core_app_net_transport_prediction_apply_for_test(fixture.transport, key_a, 3, -2);
+            core_app_net_transport_prediction_apply_for_test(fixture.transport, key_a, 3, -2, 0) &&
+            core_app_net_transport_prediction_apply_for_test(fixture.transport, key_a, 3, -2, 0);
     ASSERT_TRUE(ready);
     slot_a = core_app_net_transport_world_slot_for_test(fixture.transport, key_a);
     ASSERT_TRUE(slot_a >= 0);

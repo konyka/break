@@ -2211,3 +2211,9 @@ core_app --network --bind HOST:PORT --tls-cert PATH --tls-key PATH
 ## 补充（2026-11-30）：身份目录的磁盘持久化
 
 `--identity-directory-file PATH` 让身份目录跨服务端重启保留：启动时读取该文件（缺失视为首次运行，格式错误拒绝启动），运行中每 60 tick 用 `platform_atomic_writer` 原子写入一次。文件按槽记录 `slot key_id_hex`，保存时取「槽当前身份（若在用）否则释放时记录的最后身份」，因此活跃连接与已断开连接都能恢复。重启后同一 `key_id` 的设备仍回到原槽。`identity_directory_persists_across_a_restart` 验证文件包含两台设备的 `key_id`，并在完整停止→启动后两台设备都回到原槽。
+
+## 补充（2026-11-30）：预测体三维化
+
+预测状态扩为 24 字节（x、vx、y、vy、z、vz），输入扩为 12 字节（ax、ay、az），前 16/8 字节与二维布局相同。三轴各自按原规则推进，任一轴加速度越界整次拒绝，先读完全部输入再写输出，输出与输入可任意重叠。预测槽实体新增组件 17（z）与 18（vz），始终随组合模式注册（不属于 `--level-users` 的可选组件 13..16）。`--prediction-interest-radius` 改为三维环距离 `dx² + dy² + dz² <= N²`（每轴 u32 环距离，u64 累加，最大 3 × 2^62，不溢出）；z 为 0 时与二维一致。设计见 `docs/superpowers/specs/2026-11-30-prediction-body-3d-design.md`。
+- **测试**：`test_core_app_network` 41/41（z 黄金字节、az 单独越界不写、三维距离边界 (1,2,2)/(2,2,2)/(0,0,3)/(0,0,4)、二维回归）；`test_core_app_net_transport` 120/120；真实 TLS `world_prediction` 场景 az = {1,-2,3}，组件 17/18 与本地推进一致（z = vz = 2），匿名场景共用同一实现。
+- **变异**：只校验 ax/ay、距离忽略 z、把 y 当 z 发布，分别使 az 用例、三维距离用例、TLS 场景判红。

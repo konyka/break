@@ -732,7 +732,7 @@ if(MODE STREQUAL "world_prediction" OR MODE STREQUAL "world_prediction_anonymous
         message(FATAL_ERROR "the World full must fit 64 fragments of 64 B: ${report}")
     endif()
     message(STATUS "World prediction full: ${full_fragments} fragments, ${full_bytes} B")
-    if(NOT report MATCHES "world_prediction anonymous=${prediction_anonymous_value} packets=[1-8] full=1 delta=([0-9]+) occupied=1 position=(-?[0-9]+) velocity=(-?[0-9]+) expected_position=(-?[0-9]+) expected_velocity=(-?[0-9]+) identity=([0-9a-f]+) expected_identity=([0-9a-f]+) y=-?[0-9]+ vy=-?[0-9]+ expected_y=-?[0-9]+ expected_vy=-?[0-9]+\n")
+    if(NOT report MATCHES "world_prediction anonymous=${prediction_anonymous_value} packets=[1-8] full=1 delta=([0-9]+) occupied=1 position=(-?[0-9]+) velocity=(-?[0-9]+) expected_position=(-?[0-9]+) expected_velocity=(-?[0-9]+) identity=([0-9a-f]+) expected_identity=([0-9a-f]+) y=-?[0-9]+ vy=-?[0-9]+ expected_y=-?[0-9]+ expected_vy=-?[0-9]+ z=-?[0-9]+ vz=-?[0-9]+ expected_z=-?[0-9]+ expected_vz=-?[0-9]+\n")
         message(FATAL_ERROR "World prediction peer did not see its slot converge:\n${report}")
     endif()
     if(CMAKE_MATCH_1 LESS 1 OR NOT CMAKE_MATCH_2 EQUAL CMAKE_MATCH_4 OR
@@ -747,7 +747,7 @@ if(MODE STREQUAL "world_prediction" OR MODE STREQUAL "world_prediction_anonymous
     if(CMAKE_MATCH_2 EQUAL 0)
         message(FATAL_ERROR "the occupied World slot never left position 0: ${report}")
     endif()
-    if(NOT report MATCHES "world_prediction anonymous=${prediction_anonymous_value} packets=[^\n]* y=(-?[0-9]+) vy=(-?[0-9]+) expected_y=(-?[0-9]+) expected_vy=(-?[0-9]+)\n")
+    if(NOT report MATCHES "world_prediction anonymous=${prediction_anonymous_value} packets=[^\n]* y=(-?[0-9]+) vy=(-?[0-9]+) expected_y=(-?[0-9]+) expected_vy=(-?[0-9]+) z=(-?[0-9]+) vz=(-?[0-9]+) expected_z=(-?[0-9]+) expected_vz=(-?[0-9]+)\n")
         message(FATAL_ERROR "World prediction peer did not report its slot y axis:\n${report}")
     endif()
     if(NOT CMAKE_MATCH_1 EQUAL CMAKE_MATCH_3 OR NOT CMAKE_MATCH_2 EQUAL CMAKE_MATCH_4)
@@ -756,6 +756,13 @@ if(MODE STREQUAL "world_prediction" OR MODE STREQUAL "world_prediction_anonymous
     # y left at 0 would match a server that ignores ay
     if(NOT CMAKE_MATCH_3 EQUAL -11 OR NOT CMAKE_MATCH_4 EQUAL -6 OR CMAKE_MATCH_1 EQUAL 0)
         message(FATAL_ERROR "the occupied World slot did not move on y: ${report}")
+    endif()
+    if(NOT CMAKE_MATCH_5 EQUAL CMAKE_MATCH_7 OR NOT CMAKE_MATCH_6 EQUAL CMAKE_MATCH_8)
+        message(FATAL_ERROR "the World slot z axis must equal the local prediction: ${report}")
+    endif()
+    # z left at 0 would match a server that ignores az
+    if(NOT CMAKE_MATCH_7 EQUAL 2 OR NOT CMAKE_MATCH_8 EQUAL 2 OR CMAKE_MATCH_5 EQUAL 0)
+        message(FATAL_ERROR "the occupied World slot did not move on z: ${report}")
     endif()
     run_offline(offline)
     read_core_lines("${WORK_DIR}/network.trace" networked)

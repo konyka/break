@@ -347,48 +347,44 @@ static i32 prediction_clamp_speed(i32 velocity) {
 bool core_app_prediction_step(void *user, const void *state, const void *input,
                               void *out_state) {
     const u8 *s = (const u8 *)state;
-    i32 accel_x;
-    i32 accel_y;
-    u32 position_x;
-    u32 position_y;
-    i32 velocity_x;
-    i32 velocity_y;
+    i32 accel[3];
+    u32 position[3];
+    i32 velocity[3];
     (void)user;
     if (!state || !input || !out_state) return false;
-    accel_x = (i32)get_u32((const u8 *)input);
-    accel_y = (i32)get_u32((const u8 *)input + 4);
-    if (!prediction_accel_in_range(accel_x) || !prediction_accel_in_range(accel_y)) return false;
     /* every input is read before any write, so out_state may overlap state;
      * the stored state may come from a peer: clamp before adding */
-    position_x = get_u32(s);
-    velocity_x = prediction_clamp_speed((i32)get_u32(s + 4));
-    position_y = get_u32(s + 8);
-    velocity_y = prediction_clamp_speed((i32)get_u32(s + 12));
-    velocity_x = prediction_clamp_speed(velocity_x + accel_x);
-    velocity_y = prediction_clamp_speed(velocity_y + accel_y);
-    put_u32((u8 *)out_state, position_x + (u32)velocity_x);
-    put_u32((u8 *)out_state + 4, (u32)velocity_x);
-    put_u32((u8 *)out_state + 8, position_y + (u32)velocity_y);
-    put_u32((u8 *)out_state + 12, (u32)velocity_y);
+    for (u32 axis = 0u; axis < 3u; ++axis) {
+        accel[axis] = (i32)get_u32((const u8 *)input + 4u * axis);
+        if (!prediction_accel_in_range(accel[axis])) return false;
+        position[axis] = get_u32(s + 8u * axis);
+        velocity[axis] = prediction_clamp_speed((i32)get_u32(s + 8u * axis + 4u));
+    }
+    for (u32 axis = 0u; axis < 3u; ++axis) {
+        velocity[axis] = prediction_clamp_speed(velocity[axis] + accel[axis]);
+        put_u32((u8 *)out_state + 8u * axis, position[axis] + (u32)velocity[axis]);
+        put_u32((u8 *)out_state + 8u * axis + 4u, (u32)velocity[axis]);
+    }
     return true;
 }
-
 static u64 prediction_ring_distance(i32 from, i32 to) {
     const u64 forward = (u64)((u32)to - (u32)from);
     return forward <= 0x80000000ull ? forward : 0x100000000ull - forward;
 }
 
-bool core_app_prediction_slot_in_interest(u32 viewer_slot, const i32 viewer_position[2],
+bool core_app_prediction_slot_in_interest(u32 viewer_slot, const i32 viewer_position[3],
                                           bool viewer_occupied, u32 other_slot,
-                                          const i32 other_position[2], bool other_occupied,
+                                          const i32 other_position[3], bool other_occupied,
                                           u32 radius) {
-    u64 dx;
-    u64 dy;
+    u64 sum = 0u;
     if (other_slot == viewer_slot) return true;
     if (!viewer_occupied || !other_occupied) return false;
-    dx = prediction_ring_distance(viewer_position[0], other_position[0]);
-    dy = prediction_ring_distance(viewer_position[1], other_position[1]);
-    return dx * dx + dy * dy <= (u64)radius * (u64)radius;
+    for (u32 axis = 0u; axis < 3u; ++axis) {
+        const u64 distance = prediction_ring_distance(viewer_position[axis],
+                                                      other_position[axis]);
+        sum += distance * distance;
+    }
+    return sum <= (u64)radius * (u64)radius;
 }
 
 void core_app_snapshot_outbox_init(CoreAppSnapshotOutbox *outbox) {

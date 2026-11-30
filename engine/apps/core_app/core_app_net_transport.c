@@ -229,7 +229,7 @@ typedef struct CoreAppNetPredictionInterest {
     bool has_slot;
     u32 slot;
     bool captured;
-    i32 position[2];
+    i32 position[3];
     bool occupied;
     /* physical rule: the viewer's level user position, latched from the same
      * snapshot as the integer position above */
@@ -1202,12 +1202,19 @@ static bool net_world_create_prediction_slots(CoreAppNetTransport *t) {
          BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
         {16u, 1u, sizeof(u32), _Alignof(u32),
          BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
+        {17u, 1u, sizeof(i32), _Alignof(i32),
+         BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
+        {18u, 1u, sizeof(i32), _Alignof(i32),
+         BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
     };
-    /* 13..16 belong to --level-users only: without it the schema hash and
-     * the slot components stay exactly as they were. */
-    const usize base_schema_count = t->level_users ? sizeof(schemas) / sizeof(schemas[0])
-                                                  : sizeof(schemas) / sizeof(schemas[0]) - 4u;
-    for (u32 i = 0u; i < base_schema_count; ++i) {
+    const usize schema_count = sizeof(schemas) / sizeof(schemas[0]);
+    for (u32 i = 0u; i < schema_count; ++i) {
+        /* 13..16 belong to --level-users only; 17 and 18 are the prediction
+         * body's z axis and are always present in the combined mode */
+        if (!t->level_users && schemas[i].component_id >= 13u &&
+            schemas[i].component_id <= 16u) {
+            continue;
+        }
         /* anonymous slots never carry the device key_id (component 10) */
         if (t->prediction_anonymous && schemas[i].component_id == 10u) continue;
         if (break_schema_register(t->world_schemas, &schemas[i]) != BREAK_SCHEMA_OK) return false;
@@ -1219,7 +1226,11 @@ static bool net_world_create_prediction_slots(CoreAppNetTransport *t) {
         if (slot.index != CORE_APP_WORLD_OBJECT_COUNT + 1u + i || slot.generation != 1u) {
             return false;
         }
-        for (u32 component = 0u; component < base_schema_count; ++component) {
+        for (u32 component = 0u; component < schema_count; ++component) {
+            if (!t->level_users && schemas[component].component_id >= 13u &&
+                schemas[component].component_id <= 16u) {
+                continue;
+            }
             if (t->prediction_anonymous && schemas[component].component_id == 10u) continue;
             if (!world_add_component(t->world_authoritative, slot,
                                      schemas[component].component_id)) {
@@ -1302,12 +1313,12 @@ static bool net_world_prediction_slot_of(Entity entity, u32 *out_slot) {
  * unoccupied. */
 static void net_world_prediction_read(const BreakWorldSnapshot *snapshot, Entity entity,
                                       i32 out_position[2], bool *out_occupied) {
-    static const ComponentType axes[2] = {7u, 11u};
+    static const ComponentType axes[3] = {7u, 11u, 17u};
     const void *bytes = NULL;
     usize size = 0u;
     u32 flags = 0u;
     *out_occupied = false;
-    for (u32 axis = 0u; axis < 2u; ++axis) {
+    for (u32 axis = 0u; axis < 3u; ++axis) {
         out_position[axis] = 0;
         if (break_world_snapshot_component_bytes(snapshot, entity, axes[axis], &bytes, &size) &&
             size == sizeof(out_position[axis])) {
@@ -1356,7 +1367,7 @@ static bool net_world_prediction_keep(void *user, const BreakWorldSnapshot *snap
                                       Entity entity) {
     CoreAppNetPredictionInterest *interest = (CoreAppNetPredictionInterest *)user;
     u32 other_slot = 0u;
-    i32 other_position[2] = {0, 0};
+    i32 other_position[3] = {0, 0, 0};
     bool other_occupied = false;
     if (interest && !interest->captured) {
         const Entity viewer = {CORE_APP_WORLD_OBJECT_COUNT + 1u + interest->slot, 1u};
@@ -1887,6 +1898,8 @@ static bool net_world_write_prediction_slot(CoreAppNetTransport *t, u32 slot) {
     u32 velocity;
     u32 position_y;
     u32 velocity_y;
+    u32 position_z;
+    u32 velocity_z;
     u32 flags;
     u64 identity;
     Entity handle;
@@ -1896,6 +1909,8 @@ static bool net_world_write_prediction_slot(CoreAppNetTransport *t, u32 slot) {
     velocity = open ? net_world_prediction_get_u32(t->prediction_bodies[slot] + 4) : 0u;
     position_y = open ? net_world_prediction_get_u32(t->prediction_bodies[slot] + 8) : 0u;
     velocity_y = open ? net_world_prediction_get_u32(t->prediction_bodies[slot] + 12) : 0u;
+    position_z = open ? net_world_prediction_get_u32(t->prediction_bodies[slot] + 16) : 0u;
+    velocity_z = open ? net_world_prediction_get_u32(t->prediction_bodies[slot] + 20) : 0u;
     flags = open ? 1u : 0u;
     identity = open ? net_world_prediction_identity(t->slot_key_ids[slot]) : 0u;
     handle = t->world_prediction_slots[slot];
@@ -1907,6 +1922,8 @@ static bool net_world_write_prediction_slot(CoreAppNetTransport *t, u32 slot) {
                                           sizeof(identity))) &&
            net_world_set_component(t->world_authoritative, handle, 11u, &position_y) &&
            net_world_set_component(t->world_authoritative, handle, 12u, &velocity_y) &&
+           net_world_set_component(t->world_authoritative, handle, 17u, &position_z) &&
+           net_world_set_component(t->world_authoritative, handle, 18u, &velocity_z) &&
            net_world_write_level_user(t, slot, handle);
 }
 
@@ -3962,12 +3979,14 @@ void core_app_net_transport_prediction_close_for_test(CoreAppNetTransport *trans
 }
 
 bool core_app_net_transport_prediction_apply_for_test(CoreAppNetTransport *transport, u64 key,
-                                                      i32 accel_x, i32 accel_y) {
+                                                      i32 accel_x, i32 accel_y, i32 accel_z) {
     const u32 bits_x = (u32)accel_x;
     const u32 bits_y = (u32)accel_y;
+    const u32 bits_z = (u32)accel_z;
     const u8 input[CORE_APP_PREDICTION_INPUT_BYTES] = {
         (u8)bits_x, (u8)(bits_x >> 8u), (u8)(bits_x >> 16u), (u8)(bits_x >> 24u),
-        (u8)bits_y, (u8)(bits_y >> 8u), (u8)(bits_y >> 16u), (u8)(bits_y >> 24u)};
+        (u8)bits_y, (u8)(bits_y >> 8u), (u8)(bits_y >> 16u), (u8)(bits_y >> 24u),
+        (u8)bits_z, (u8)(bits_z >> 8u), (u8)(bits_z >> 16u), (u8)(bits_z >> 24u)};
     int slot = transport ? net_slot_find(transport, key) : -1;
     if (slot < 0 || !transport->prediction || !transport->prediction_open[slot]) return false;
     return net_prediction_apply(transport, key, transport->current_tick, input);

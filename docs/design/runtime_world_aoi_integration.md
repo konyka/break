@@ -251,3 +251,7 @@ witness，用 `break_aoi_compute` 得到 scope，经 `break_net_entity_map` 绑�
 ## 补充（2026-11-30）：按身份组的裁剪范围已交付
 
 `--prediction-interest-same-group` 按 `key_id` 前 4 字节划组，只与同组共享槽实体，与其他裁剪规则为逻辑与。见 `docs/design/core_app_integration.md` 同日补充。仍未交付：目录的磁盘持久化与跨实例共享、三维预测体。
+
+## 补充（2026-11-30）：三维位置已交付
+
+预测体与可见范围现为三维：`--prediction-interest-radius` 按三轴 u32 环距离的平方和裁剪，组件 17、18 携带 z 与 vz。见 `docs/design/core_app_integration.md` 同日补充。`break_aoi` 网格仍不接 core_app（8 个槽逐对比较，f32 无法表达 u32 环）。
