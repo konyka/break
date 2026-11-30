@@ -1,6 +1,6 @@
 # Runtime World Session 的按连接 AOI 过滤接入（设计）
 
-状态：adapter 接入已交付（`BreakRuntimeWorldSessionConfig.publish_keep`，提交 `8aacfc87`、`c091604c`）。core_app 在 2026-11-26 时未接线，原因见文末「core_app 接线的实际结论」；2026-11-30 起 core_app 预测槽已在运行时发布路径上按一维半径裁剪（`--prediction-interest-radius`），见文末同日补充。以下为原设计。
+状态：adapter 接入已交付（`BreakRuntimeWorldSessionConfig.publish_keep`，提交 `8aacfc87`、`c091604c`）。core_app 在 2026-11-26 时未接线，原因见文末「core_app 接线的实际结论」；2026-11-30 起 core_app 预测槽已在运行时发布路径上按半径裁剪（`--prediction-interest-radius`），同日起改为二维环距离（每轴 u32 环距离，`dx²+dy² <= N²`），并覆盖可靠日志路径，见文末同日补充。以下为原设计。
 
 本文规划把已交付的按连接 AOI 裁剪原语接入 `BreakRuntimeWorldSession`
 共享发布 fan-out 路径，供 core_app `--world-replication` 实际按连接裁剪。先设计后实现，

@@ -9,7 +9,7 @@
 - 真实 TLS：`test_core_app_network_world_reliable_prediction_interest`（MODE=world_reliable_prediction_interest）。
 - 命令行合同：`test_core_app_target_contract` 的 `interest_radius_with_world_reliable_reaches_runtime`。
 
-与第 4 节的差异：真实 TLS 场景中 A 必须逐包立即 ACK、待连接关闭后再按序重建（同 `world_reliable_prediction`），否则读者被日志驱逐；B 从不读取自己的 World 包，场景允许 B 的读者被驱逐一次。
+与第 4 节的差异：真实 TLS 场景中 A 必须逐包立即 ACK、待连接关闭后再按序重建（同 `world_reliable_prediction`），否则读者被日志驱逐；B 从不读取自己的 World 包，场景要求 B 的读者恰好被驱逐一次（`3e65d831` 起，`reliable_evictions=1`）。
 
 ## 1. 背景
 

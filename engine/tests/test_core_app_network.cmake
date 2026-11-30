@@ -870,7 +870,9 @@ if(MODE STREQUAL "world_reliable_prediction_interest")
     # B never ACKs its first full, so the publish_log_max_unacked gate holds
     # B's reader while ~170 ticks pass a 32-entry log: it is evicted exactly
     # once and never peeked again. Any eviction of A would make this 2 (and
-    # force a second full for A).
+    # force a second full for A). This assumes each peer's TLS handshake and
+    # AUTH finish within the 32-tick log capacity; a slower welcome evicts
+    # that reader before its first full and also makes this 2.
     foreach(pair reliable_evictions=1 reliable_backlog_max=32)
         if(NOT world_stats MATCHES " ${pair}( |$)")
             message(FATAL_ERROR "expected ${pair} (only B's reader is evicted): ${world_stats}")

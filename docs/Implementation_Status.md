@@ -15347,7 +15347,7 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 
 ## net：Snowflake pin 移到 c72c6285，修复 macOS 上已关闭连接不回收（2026-11-30）
 
-- **根因**：同日「未解决：`test_break_session` 两例在 macOS 上失败」已定位并修复。Snowflake `NtAttachTransceiver` 给 tx 句柄只注册了读、写回调，没有错误回调。kqueue 把「数据 + 对端 FIN」报告为一个 `EVFILT_READ` 带 `EV_EOF` 的事件（READ|HUP）。读回调读到数据后因短读（`got < wcap`）停止，尚未读到 `recv == 0`；随后 epoller 的 HUP 分支因无错误回调直接解除句柄，之后不再有事件，`on_closed` 永不触发，槽不回收，B 因此拿到下一个槽。用例中 A 写入 ENROLL 后立即 `close`，正好命中。在 macOS 上加诊断日志确认：A 的 fd 收到 `events=0x9`、`recv got=34`，随后句柄被 HUP 分支解除，再无 recv。
+- **根因**：同日「未解决：`test_break_session` 两例在 macOS 上失败」已定位并修复。Snowflake `NtOnAcceptedFd`（`src/snow_net_thread.c`；上游 R-1452 报告误写为 `NtAttachTransceiver`）给 tx 句柄只注册了读、写回调，没有错误回调。kqueue 把「数据 + 对端 FIN」报告为一个 `EVFILT_READ` 带 `EV_EOF` 的事件（READ|HUP）。读回调读到数据后因短读（`got < wcap`）停止，尚未读到 `recv == 0`；随后 epoller 的 HUP 分支因无错误回调直接解除句柄，之后不再有事件，`on_closed` 永不触发，槽不回收，B 因此拿到下一个槽。用例中 A 写入 ENROLL 后立即 `close`，正好命中。在 macOS 上加诊断日志确认：A 的 fd 收到 `events=0x9`、`recv got=34`，随后句柄被 HUP 分支解除，再无 recv。
 - **修复（上游 Snowflake）**：`c72c6285`（R-1452，报告 `docs/reports/R-1452_macos_tx_hup_after_short_read.md`）新增 `NtOnTxError` 并注册为 tx 句柄错误回调：走正常输入路径读到 EOF、关闭并调度 reap；recv 暂停的句柄只武装了 WRITE，直接调度 reap。上游新增 `TestWiredE2eFrameThenCloseInOneBatchReaps`（发一帧后立即关闭），旧代码在 macOS 上每次都失败（`on_closed` 为 0），修复后 5/5 次通过；Linux 修复前后都通过。上游全量 Linux 360/360、macOS 297/297。
 - **pin 移动**：按 `docs/design/snowflake_c11_adapter.md` 的更新流程修改 `BREAK_SNOWFLAKE_PIN`、`locked_dependencies.json`、该文档的 pin 小节，并同步两个工作流的 `ref` 与 `transport_security.md` 中的当前 pin。break 侧无代码改动，`test_break_session` 两例不改。
 - **macOS 归档合同**：`test_core_app_nested_contract` 把 Vulkan/shaderc 头文件复制进临时 SDK 时用 `file(COPY)`，Homebrew 的 `include/shaderc`、`include/vk_video` 以及 `include/vulkan/layer` 等都是指向 Cellar 的相对符号链接，复制后悬空，合同报「staging did not preserve the real Vulkan/shaderc headers」；`test_core_app_contract_compat` 与 `test_core_app_ctest_config_contract` 的 archive_nested 子项因此一起失败。改为解析真实路径后用 `cmake -E copy_directory`（跟随链接）复制目录，单文件用 `configure_file COPYONLY`。macOS 与 Linux 上该合同均通过。
@@ -15371,5 +15371,17 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **二维裁剪**：进程内 full 测试增加 D (5,0)，y 改从组件 7 读时判红；新测试 `world_prediction_interest_reliable_path_culls_by_the_2d_distance` 在可靠日志路径上逐包应用到当前 tick 并核对二维视图。
 - **注释与文档**：`test_core_app_net_transport.c` 中两处「0/0/0」改为「组件 7..12 为 0」；`docs/design/ecs_snapshot_replication_aoi.md` 追加 full 新大小 1522 B / 24 片。
 - **验证**：见本提交说明与 `docs/design/core_app_integration.md` 同日「二维预测体终审修正」。
+
+本提交自身的远端工作流结果不在此预写。
+
+## 审查：可靠路径裁剪、二维预测与 Snowflake c72c6285 的注释和文档修正（2026-11-30）
+
+- **同步**：ff 合并 `d6b3c93c..37f8d137` 共 17 个提交（可靠日志按连接裁剪、core_app 可靠路径预测槽裁剪、二维预测体与二维槽裁剪、Snowflake pin 移到 `c72c6285`）。这些提交在远端的 CI、windows-d3d12、proton-d3d12 均为 success，`42683ed9` 的 QUIC Weak Network 也为 success。
+- **审查结论**：未发现功能缺陷。二维距离按每轴 u32 环距离转 u64 计算，`dx²+dy²` 不超过 2^63，`radius²` 用 u64，没有溢出；可靠日志路径的 epoch 只在 OK/OVERLOAD 时推进，失败时不丢；pin 在 CMakeLists、locked_dependencies、两个 workflow 和两份设计文档中一致。
+- **本机确认上游修复**：同日上一节记录的 `test_break_session` 两例在 `c72c6285` 下修复，Snowflake 构建中连跑 5 次均为 71/71，定向 51 项全部通过。
+- **注释修正**：`runtime_world_session.h` 的 `publish_keep_user_for` 说明解析器在每次发布调用前都会被调用，包括 OVERLOAD 续发和无内容可发的调用（原文写“构建视图前调用一次”）；`core_app_net_transport.h` 的 `world_reliable_publish` 改为引用实际调用的 `break_world_session_publish_from_log_filtered`，`prediction_interest_radius` 说明只要设置 `world_use_legacy_publish` 就拒绝，即使同时启用可靠发布；`test_core_app_network.cmake` 在 `reliable_evictions=1` 处写明前提：每个对端的 TLS 握手与 AUTH 须在 32 个 tick 的日志容量内完成。
+- **文档修正**：`runtime_world_aoi_integration.md` 头部状态行从“一维半径”更新为二维环距离并覆盖可靠路径；`2026-11-30-reliable-log-filtering-design.md` 的“允许 B 被驱逐一次”改为“要求恰好一次”，与 `3e65d831` 后的测试一致；本文件上一节的 Snowflake 函数名 `NtAttachTransceiver` 不存在，更正为 `NtOnAcceptedFd`；`security_threat_model.md` 两处仍以现在时写 pin `d5d4a928`，改为指向 `snowflake_c11_adapter.md` 的当前 pin。
+- **未改动**：`publish_log_keep_overload_resume_sends_the_original_view` 的 scope 在续发前后不变，单看该用例测不出“续发时重建视图”；会话层用例已覆盖这一变异。TLS 场景的 32 tick 前提只写入注释，未改断言。
+- **验证**：Metal `build-macos-current` 470/470、MoltenVK `build-macos` 473/473（各 10 项条件 skip）；Snowflake 构建（`c72c6285`）定向 51/51，`test_break_session` 5 次 71/71；修改注释后 Metal 与 Snowflake 构建中 runtime_world_session、core_app 网络相关测试 2/2、9/9。
 
 本提交自身的远端工作流结果不在此预写。

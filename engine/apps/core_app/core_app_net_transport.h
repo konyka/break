@@ -61,7 +61,7 @@ typedef struct CoreAppNetTransportConfig {
     bool world_use_legacy_publish;
     /* Reliable per-epoch World publishing: every tick's snapshot goes into a
      * BreakWorldSnapshotLog and each connection receives all of them in
-     * order (break_world_session_publish_from_log) instead of only the
+     * order (break_world_session_publish_from_log_filtered) instead of only the
      * latest. A connection more than CORE_APP_NET_WORLD_LOG_CAPACITY epochs
      * behind is evicted and gets a full packet next. Requires
      * world_replication; takes precedence over world_use_legacy_publish. */
@@ -79,8 +79,10 @@ typedef struct CoreAppNetTransportConfig {
      * y from component 11 of the published snapshot. It applies on the
      * Runtime publication path and, with world_reliable_publish, to every
      * epoch of the reliable log path.
-     * Requires world_replication and prediction; create refuses it together
-     * with world_use_legacy_publish, whose path has no per-connection cull. */
+     * Requires world_replication and prediction; create refuses it whenever
+     * world_use_legacy_publish is set (even together with
+     * world_reliable_publish), because the legacy path has no per-connection
+     * cull. */
     u32 prediction_interest_radius;
 } CoreAppNetTransportConfig;
 

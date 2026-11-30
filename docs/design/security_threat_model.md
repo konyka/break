@@ -103,7 +103,7 @@ content-addressed chunk store（文件名 = 内容 SHA-256 hex；写入经 tmp+f
 
 ## 8. 依赖与供应链风险记录
 
-- **Snowflake 已钉版（Phase D Task 1 关闭本项风险）**：`break_net` 依赖的 Snowflake 源码树经 `SNOWFLAKE_SOURCE_DIR` 路径引用接入，自 2026-10-24 起由 configure 期 fail-closed pin 门钉在 `d5d4a9287d81468506a3f1962dead16f72a3b5c1`（`engine/CMakeLists.txt:295-383`：`git rev-parse HEAD` 不等即 `FATAL_ERROR` 并给出 pinned/found/update-procedure；非 git 树同样 FATAL）——且 Snowflake **已入** `engine/external/locked_dependencies.json`（snowflake 条目，verify 字段描述同一 pin 门，含 CRYPTO=ON 时对 OpenSSL wrapper 的双重断言）。移动 pin 要求同提交更新三处（CMakeLists/locked_dependencies/`docs/design/snowflake_c11_adapter.md`）；pin 移动曾两次按该程序执行（`7d40d19c→4f1d99b3→d5d4a928`，台账在案）。钉的是 commit 身份而非 worktree 洁净度（记录在案的固有限制）；
+- **Snowflake 已钉版（Phase D Task 1 关闭本项风险）**：`break_net` 依赖的 Snowflake 源码树经 `SNOWFLAKE_SOURCE_DIR` 路径引用接入，自 2026-10-24 起由 configure 期 fail-closed pin 门钉在 `d5d4a9287d81468506a3f1962dead16f72a3b5c1`（`engine/CMakeLists.txt:295-383`：`git rev-parse HEAD` 不等即 `FATAL_ERROR` 并给出 pinned/found/update-procedure；非 git 树同样 FATAL）——且 Snowflake **已入** `engine/external/locked_dependencies.json`（snowflake 条目，verify 字段描述同一 pin 门，含 CRYPTO=ON 时对 OpenSSL wrapper 的双重断言）。移动 pin 要求同提交更新三处（CMakeLists/locked_dependencies/`docs/design/snowflake_c11_adapter.md`）；pin 移动曾两次按该程序执行（`7d40d19c→4f1d99b3→d5d4a928`，台账在案）；此后又多次移动，当前 pin 以 `docs/design/snowflake_c11_adapter.md` 为准（2026-11-30 为 `c72c6285`）。钉的是 commit 身份而非 worktree 洁净度（记录在案的固有限制）；
 - **OpenSSL（新增唯一外部依赖）**：系统 OpenSSL 3 libcrypto（EVP），维护中的原语来源；已落地为 `BREAK_ENABLE_CRYPTO` 选项（默认 ON）+ `find_package(OpenSSL REQUIRED)` fail-closed 查找——ON 且缺失即 `FATAL_ERROR`，OFF 则 `break_crypto`/`break_update` 两 target 缺席（`engine/CMakeLists.txt:44,313-339`，镜像 `BREAK_ENABLE_SNOWFLAKE` 惯例）；本 lane 实测系统库 3.5.9（`pkg-config --modversion openssl`）；系统库版本漂移风险由 locked_dependencies 流程后续登记；
 - **构建身份**：`BREAK_BUILD_ID` 注入 `git rev-parse --short=12 HEAD`，非 git 检出（如 clean-room 导出）回退 `"unknown"`（`engine/CMakeLists.txt:409-423`）——回退路径下产物不可追溯 commit，发布流程须以 git 检出构建为准。注意：该值在 CMake **configure 时刻**捕获，之后新提交上的增量重建**不刷新**它——stale until reconfigure（`engine/src/core/break_version.h` 头注释同述）；
 
@@ -163,7 +163,7 @@ content-addressed chunk store（文件名 = 内容 SHA-256 hex；写入经 tmp+f
 - `engine/src/update/break_update.h/.c`、`engine/tests/test_break_update.c`、`engine/tests/test_break_update_target_contract.cmake`：签名 manifest + CAS store、19/19 测试与契约（**当前已有**（Phase A）；该部分恰 15 个导出——Phase B 起归档合计 28 = 15 manifest/store + 13 client；unsigned-path 钉用真实测试公钥——OpenSSL 零公钥接受的消息相关性见库头注释块）。
 - `engine/src/platform/platform_fs.h/.c`（`PlatformAtomicWriter`/`platform_mkdir`/`platform_file_size`，编入 `engine` target `engine/CMakeLists.txt:446`）、`engine/tests/test_platform_fs_write.c`：原子写 PAL，10/10 测试（**当前已有（本 Phase）**；fsync file → rename → fsync dir；Win32 分支 compile-only）。
 - `engine/CMakeLists.txt:293-311,388-407`：Snowflake 路径引用 fail-closed 与 `break_net` 正式可选 target 证据（后者独立于 `ENGINE_BUILD_TESTS`，仅门控 `BREAK_ENABLE_SNOWFLAKE`）。
-- `engine/external/locked_dependencies.json`：锁定依赖清单；Snowflake 自 Phase D Task 1 起在其中（pin `d5d4a928`）。
+- `engine/external/locked_dependencies.json`：锁定依赖清单；Snowflake 自 Phase D Task 1 起在其中（当时 pin `d5d4a928`，当前 pin 见 `docs/design/snowflake_c11_adapter.md`）。
 - `engine/src/network/break_replication_fragment.h:20-26`：FNV-1a checksum 字段（完整性检查，非认证）。
 - `engine/src/asset/vfs.h:5-12`：VFS 资源上限（16 mounts / 4096 entries / 128 MiB）。
 - `docs/design/session_protocol.md:21-37`：Session LogicThread ownership 与队列语义。
