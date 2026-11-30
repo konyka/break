@@ -15323,3 +15323,17 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **验证**：`test_core_app_network` 34/34 与 `test_core_app_net_transport` 96/96 在 `build-aoi-net`、`build-aoi-asan`、`build-aoi-tsan` 中通过；`test_core_app_target_contract`、`test_core_app_network_world_prediction_interest`、`_world_prediction`、`_world_reliable_prediction`、`_world` 与两个命名合同在 `build-aoi-net` 与 `build-aoi-asan` 中通过。四项变异各自判红后恢复。提交后的 `build-aoi-net` 全量结果见 `.superpowers/sdd/2026-11-30-prediction-interest-hardening/task-1-report.md`。
 
 本提交自身的远端工作流结果不在此预写。
+
+## 审查：Windows 注册持锁读取、delta 活索引用例与若干注释（2026-11-30）
+
+- **同步**：ff 合并 `030d7f38..4cd285c0` 共 50 个提交。区间内 b37051a9、173707d8、8dd8aea5、229fa2e0、a69763ad 的 CI 与 windows-d3d12 失败在 Windows Build 步骤（Clang、Clang ASan、MSVC、MinGW），`89650931` 修复后各提交的工作流均为 success，`4cd285c0` 的 CI 与 windows-d3d12 为 success。
+- **缺陷：Windows 注册必回滚**：`net_keyring_append_record`（`engine/apps/core_app/core_app_net_transport.c`）在 `LockFileEx` 持锁后用 `break_keyring_load_file` 另开 `fopen` 句柄读取磁盘环。Win32 字节范围锁是强制锁，同进程的第二个句柄读取被拒，因此 Windows 上每次 ENROLL 都返回 FAILED_ROLLED_BACK。修复：新增 `net_keyring_load_locked(fd, ring)`，`lseek` 到 0 后经持锁 fd 读取（上限 `BREAK_KEYRING_MAX_FILE_BYTES+1`，EINTR 重试），交给 `break_keyring_load_text` 解析，读后清零释放缓冲。POSIX `flock` 为建议锁，行为不变。
+- **契约测试**：`test_keyring_lock_windows.cmake` 截取 append 到 rollback 之间的函数体，出现 `break_keyring_load_file` 或缺少 `net_keyring_load_locked(fd` 即 FATAL。把调用改回 `break_keyring_load_file` 时该测试判红，恢复后通过。本机为 macOS，没有 Windows 运行证据；Windows 运行结果以远端 CI 为准。
+- **其他修正**：`keyring_lock.h` 在 `<windows.h>` 前定义 `WIN32_LEAN_AND_MEAN`；`test_keyring_lock` 的工作线程在加锁失败时也置 `started`，主线程不再无限等待。
+- **空转用例**：`test_world_delta_wire` 的 `world_delta_wire_rejects_create_of_live_or_generation_zero_index` 原版在去掉 `ecs.c` 中 `world_create_entity_at` 的存活检查后仍通过。改为只含一条 CREATE 记录的最小消息，依次用活索引 {2,4} 与 generation 0 的 {3,0}；同一变异下新版判红，恢复后 27/27。
+- **注释**：`core_app_net_transport.c` 说明开启 `--prediction-interest-radius` 后过滤视图中的槽实体会被销毁、回到半径内按原编号重建；`break_net_adapter.c` 约 2082 行改为“尚未 retired 的 identity（含 closing）计数，为 0 时整条队列都是份额”。
+- **决定不修**：`world_create_entity_at` 线性扫描空闲栈再 memmove，单个 delta 包最坏 O(n²)，输入来自已认证服务端，判为低风险；Windows 上 `break_keygen` 持锁期间 core_app 的定期 reload 会被拒一次，下个周期重试（已写入 `core_app_integration.md` 与 `transport_security.md`）；`test_core_app_network_world_reliable_prediction` 并发全量时失败过一次，单独重跑通过，判为偶发。
+- **未解决：`test_break_session` 两例在 macOS 上失败**：Snowflake 构建（固定 `4ab761fc`）中 `break_session_enroll_reply_never_reaches_a_connection_that_reused_the_key` 与 `..._a_key_reused_in_thread_mode` 失败于 `out.key_b != out.key_a`。在引入它们的 `86b10ba4` 与 `d1d9cff0` 上同样失败，与本提交无关；CI 的 Snowflake job 因缺少 secret 一直为 UNAVAILABLE，从未运行这两例。诊断：用例假设 A 断开后 B 复用 A 的 snow 槽（uid = `magic<<16 | (slot+1)`，空闲槽 LIFO）。实测 A 的 fd 关闭后，服务端的 A identity 在多数运行中 8000 次 step（约 20 秒）都不消失，B 得到下一个槽 `…0003`；少数运行在第 1 次 step 就消失，此时两例通过。即 macOS kqueue 下服务端有时收不到 A 的 EOF/关闭，或关闭后 reap 不发生。这可能是 Snowflake kqueue 路径或适配器 close 路径的真实缺陷，需要在 Linux 上对照后定位，本提交未改动测试。
+- **验证**：Metal `build-macos-current` 470/470、MoltenVK `build-macos` 473/473（各 10 项条件 skip）；`ctest -R keyring_lock` 2/2；Snowflake 构建定向 50 项中 49 项通过，唯一失败为上述 `test_break_session`。
+
+本提交自身的远端工作流结果不在此预写。

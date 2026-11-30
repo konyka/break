@@ -1354,30 +1354,55 @@ TEST(world_delta_wire_filtered_view_leave_and_reenter_rebuilds_as_deltas) {
 }
 
 TEST(world_delta_wire_rejects_create_of_live_or_generation_zero_index) {
-    Fixture fixture;
-    BreakWorldDeltaWire message;
-    BreakWorldDeltaRecord records[6];
-    bool replaced = false;
-    ASSERT_TRUE(fixture_init(&fixture));
-    ASSERT_EQ(fixture.delta_message.record_count, 6u);
-    message = fixture.delta_message;
-    memcpy(records, fixture.delta_message.records, sizeof(records));
-    message.records = records;
-    for (u32 i = 0u; i < message.record_count; ++i) {
-        if (records[i].kind == BREAK_DELTA_ENTITY_CREATE) {
-            records[i].entity = (Entity){2u, 4u};
-            replaced = true;
-        }
+    /* A delta whose only record is the CREATE: no other record can fail, so
+     * APPLY_FAILED comes from the CREATE itself (a live index, then
+     * generation 0), and the world stays unchanged. */
+    static const Entity rejected[2] = {{2u, 4u}, {3u, 0u}};
+    BreakComponentSchemaRegistry *schemas = break_schema_registry_create();
+    World *world = world_create();
+    BreakWorldSnapshot *base;
+    BreakWorldSnapshot *target;
+    ASSERT_NOT_NULL(schemas);
+    ASSERT_NOT_NULL(world);
+    ASSERT_TRUE(register_component(schemas, COMP_VALUE, sizeof(Value), _Alignof(Value), 1u));
+    world_register_component(world, COMP_VALUE, sizeof(Value));
+    ASSERT_TRUE(add_value(world, world_create_entity(world), 1u));
+    ASSERT_TRUE(add_value(world, world_create_entity(world), 2u));
+    base = break_world_snapshot_build(world, schemas, 10u);
+    target = break_world_snapshot_build(world, schemas, 20u);
+    ASSERT_NOT_NULL(base);
+    ASSERT_NOT_NULL(target);
+    for (u32 k = 0u; k < 2u; ++k) {
+        BreakWorldDeltaWire message;
+        BreakWorldDeltaRecord record;
+        BreakWorldSnapshot *rebuilt = NULL;
+        BreakWorldSnapshot *after;
+        memset(&message, 0, sizeof(message));
+        memset(&record, 0, sizeof(record));
+        record.kind = BREAK_DELTA_ENTITY_CREATE;
+        record.entity = rejected[k];
+        message.kind = BREAK_WORLD_DELTA_WIRE_DELTA;
+        message.schema_hash = break_world_snapshot_schema_hash(base);
+        message.level_generation = TEST_LEVEL;
+        message.base_snapshot_id = break_world_snapshot_id(base);
+        message.target_snapshot_id = break_world_snapshot_id(target);
+        message.base_tick = 10u;
+        message.target_tick = 20u;
+        message.record_count = 1u;
+        message.records = &record;
+        ASSERT_EQ(break_world_delta_wire_rebuild(&message, world, base, schemas, TEST_LEVEL,
+                                                 &rebuilt),
+                  BREAK_WORLD_DELTA_WIRE_APPLY_FAILED);
+        ASSERT_TRUE(rebuilt == NULL);
+        after = break_world_snapshot_build(world, schemas, 10u);
+        ASSERT_NOT_NULL(after);
+        ASSERT_EQ(break_world_snapshot_id(after), break_world_snapshot_id(base));
+        break_world_snapshot_release(after);
     }
-    ASSERT_TRUE(replaced);
-    check_delta_rebuild_rejection(&fixture, &message, fixture.schemas, TEST_LEVEL,
-                                  BREAK_WORLD_DELTA_WIRE_APPLY_FAILED);
-    for (u32 i = 0u; i < message.record_count; ++i) {
-        if (records[i].kind == BREAK_DELTA_ENTITY_CREATE) records[i].entity = (Entity){3u, 0u};
-    }
-    check_delta_rebuild_rejection(&fixture, &message, fixture.schemas, TEST_LEVEL,
-                                  BREAK_WORLD_DELTA_WIRE_APPLY_FAILED);
-    fixture_destroy(&fixture);
+    break_world_snapshot_release(target);
+    break_world_snapshot_release(base);
+    world_destroy(world);
+    break_schema_registry_destroy(schemas);
 }
 
 TEST(world_delta_wire_rejects_create_of_handle_destroyed_in_same_packet) {

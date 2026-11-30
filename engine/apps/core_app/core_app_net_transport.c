@@ -586,6 +586,34 @@ static bool net_restore_keyring_size(CoreAppNetTransport *t, int fd, long size) 
     return ok;
 }
 
+/* Loads the keyring through the locked fd. Win32 byte-range locks are
+ * mandatory, so a second handle (fopen in break_keyring_load_file) could not
+ * read the range this process holds locked. The buffer is wiped. */
+static bool net_keyring_load_locked(int fd, BreakKeyring *ring) {
+    char *text = (char *)malloc(BREAK_KEYRING_MAX_FILE_BYTES + 1u);
+    usize n = 0u;
+    bool ok = false;
+    if (!text) return false;
+    if (NET_LSEEK(fd, 0, SEEK_SET) == 0) {
+        ok = true;
+        while (n < BREAK_KEYRING_MAX_FILE_BYTES + 1u) {
+            int r = NET_READ(fd, text + n, (unsigned)(BREAK_KEYRING_MAX_FILE_BYTES + 1u - n));
+            if (r < 0 && errno == EINTR) continue;
+            if (r < 0) {
+                ok = false;
+                break;
+            }
+            if (r == 0) break;
+            n += (usize)r;
+        }
+    }
+    ok = ok && n <= BREAK_KEYRING_MAX_FILE_BYTES &&
+         break_keyring_load_text(ring, text, n, NULL, NULL) == BREAK_KEYRING_LOAD_OK;
+    net_wipe(text, n);
+    free(text);
+    return ok;
+}
+
 static BreakEnrollPersistResult net_keyring_append_record(CoreAppNetTransport *t,
                                                            const u8 key_id[8],
                                                            const u8 psk[32]) {
@@ -613,8 +641,7 @@ static BreakEnrollPersistResult net_keyring_append_record(CoreAppNetTransport *t
     if (!net_keyring_path_matches(fd, t->keyring_file, &identity)) goto done;
 #endif
     disk = break_keyring_create(CORE_APP_NET_KEYRING_CAPACITY);
-    if (!disk || break_keyring_load_file(disk, t->keyring_file, NULL, NULL) !=
-                      BREAK_KEYRING_LOAD_OK ||
+    if (!disk || !net_keyring_load_locked(fd, disk) ||
         break_keyring_count(disk) >= CORE_APP_NET_KEYRING_CAPACITY ||
         break_keyring_resolve(disk, key_id, existing_psk)) {
         goto done;
@@ -1117,8 +1144,10 @@ static World *net_world_diagnostic_create(const CoreAppNetTransport *t) {
  * authenticated), 10 identity (u64, the AUTH v2 key_id of that connection, its
  * 8 bytes little-endian). The slot entities follow the fixed objects in slot
  * order and live as long as the World, so a connection opening or closing only
- * changes component values and a delta never has to create or destroy an
- * entity. Only this mode registers 7..10, so the schema hash of either option
+ * changes component values. In an unfiltered view a delta therefore never
+ * creates or destroys a slot entity; with --prediction-interest-radius a
+ * connection's filtered view destroys a slot entity when it leaves the radius
+ * and creates it again at the same id when it comes back. Only this mode registers 7..10, so the schema hash of either option
  * alone stays as it was. */
 static bool net_world_create_prediction_slots(CoreAppNetTransport *t) {
     static const BreakComponentSchema schemas[] = {

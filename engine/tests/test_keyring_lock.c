@@ -62,8 +62,10 @@ static PLATFORM_THREAD_RET keyring_lock_thread_main(PLATFORM_THREAD_ARG user) {
     memset(&lock, 0, sizeof(lock));
     fd = TEST_OPEN(args->path, TEST_OPEN_FLAGS & ~O_CREAT, TEST_OPEN_MODE);
     args->result = fd >= 0;
+    /* set on every path so the main thread never waits on a failed open;
+     * result is checked after the join */
+    test_atomic_store(&args->started, 1);
     if (args->result) {
-        test_atomic_store(&args->started, 1);
         args->result = break_keyring_lock_acquire(&lock, fd) ? 1 : 0;
         test_atomic_store(&args->acquired, args->result);
         if (args->result) args->result = break_keyring_lock_release(&lock) ? 1 : 0;

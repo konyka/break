@@ -2079,7 +2079,8 @@ static BreakNetSendResult break_net_outbound_enqueue_locked(BreakNetReactor *rea
     size_t key_queued = 0u;
     size_t share;
     if (reactor->config.fair_outbound_admission) {
-        /* Only live identities count; unknown keys use the single-key share. */
+        /* Identities not yet retired count, closing ones included; with none
+         * the whole queue is the share. */
         for (index = 0u; index < BREAK_NET_CONNECTION_IDENTITY_CAPACITY; ++index) {
             const BreakNetConnectionIdentity *identity = &reactor->identities[index];
             if (identity->valid && identity->key != 0u && !identity->retired) active_count++;
