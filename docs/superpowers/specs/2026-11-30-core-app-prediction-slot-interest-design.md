@@ -85,3 +85,7 @@ bool core_app_prediction_slot_in_interest(u32 viewer_slot, i32 viewer_position,
 - CLI：`test_core_app_target_contract.cmake` 断言命令行组合与取值的报错；legacy 发布下的拒绝由 `core_app_net_transport_create` 检查，在 `test_core_app_net_transport` 中测试。
 - 真实 TLS：`test_core_app_network_world_prediction_interest`（MODE=world_prediction_interest，服务端 `--world-replication --prediction --prediction-interest-radius 5`，两设备 keyring）。A 停在 0，B 依次到 8、5、13、5；A 逐包应用 6 个 World 包（1 full、5 delta），B 的槽恰在距离不超过 5 时出现且位置正确，离开 2 次、再进入 2 次，全部为 delta，A 的 `need_full_packets` 与 `rejected_packets` 均为 0，服务端 `full_publishes=2`（A、B 各一次初始 full，A 若被强制重发 full 会变为 3），联网与离线 trace 相同。服务端 `need_full` 统计的是服务端会话自己拒绝的入站包，在本场景中恒为 0，不作为证据。过滤器改为保留全部实体或 `<=` 改为 `<` 时该场景判红。
 - 未设置半径时 `world`、`world_prediction`、`world_reliable_prediction`、`prediction` 场景断言未改且通过。
+
+## 8. 补充（2026-11-30）：加固
+
+§3.1「差值按 i64 计算」与 §2 中「`--world-reliable` 在配置上直接报错」已由同日加固取代：距离改为在 u32 位置环上测量（`d = (u32)other - (u32)viewer`，取 `min(d, 2^32 - d)`，u64 计算），因为 `core_app_prediction_step` 让位置按 u32 回绕；`core_app_net_transport_create` 也拒绝半径与可靠发布同用，不只命令行。计划见 `docs/superpowers/plans/2026-11-30-prediction-interest-hardening.md`，记录见 `docs/design/core_app_integration.md` 同日补充。

@@ -732,7 +732,7 @@ TEST(prediction_slot_in_interest_drops_unoccupied_slots) {
 TEST(prediction_slot_in_interest_compares_i32_extremes_without_overflow) {
     ASSERT_TRUE(core_app_prediction_slot_in_interest(0u, INT32_MIN, true, 1u, INT32_MAX, true,
                                                      1000000u));
-    ASSERT_TRUE(core_app_prediction_slot_in_interest(0u, INT32_MAX, true, 1u, INT32_MIN, true,
+    ASSERT_TRUE(core_app_prediction_slot_in_interest(0u, 0, true, 1u, INT32_MIN + 1, true,
                                                      UINT32_MAX));
     ASSERT_TRUE(core_app_prediction_slot_in_interest(0u, INT32_MAX, true, 1u, INT32_MIN, true,
                                                      1u));

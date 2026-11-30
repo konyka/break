@@ -1255,6 +1255,6 @@ authority handoff 和默认全局公平调度仍未交付。正常断连顺序�
 
 上文「终审记录的已知边界（2026-11-30）」前三项的关闭说明（2026-11-30）：
 - `core_app_net_transport_create` 现在拒绝 `prediction_interest_radius` 非 0 与 `world_reliable_publish` 同用（返回 NULL），与命令行一致；半径 0 加可靠发布仍被接受。
-- 没有槽的连接 key 只看到 2 个固定物体，现由 `world_prediction_interest_unslotted_key_sees_only_the_fixed_objects` 经真实的 `publish_keep_user_for` 钩子与过滤器验证。
+- 没有槽的连接 key 只看到 2 个固定物体，现由 `world_prediction_interest_unslotted_key_sees_only_the_fixed_objects` 经测试接口直接调用注册为 `publish_keep_user_for` 的钩子与过滤器验证（不经运行时适配器分发）。
 - 距离改为在 u32 位置环上测量：`d = (u32)other - (u32)viewer`，取 `min(d, 2^32 - d)`（u64 计算），比较仍为 `<= radius`。回绕点两侧相距不超过半径的物体互相可见；相距 2^31 的对径点在任何允许的半径下都不可见。
 第四项（`delta_publishes` 等计数）不是回归，保持原记录。可靠日志路径仍不裁剪，只是不再接受半径。旧条目保留原文。本提交自身的远端工作流结果不在此预写。
