@@ -82,6 +82,6 @@ bool core_app_prediction_slot_in_interest(u32 viewer_slot, i32 viewer_position,
 - 判定函数、CLI 与接线：`491ffa02`。`01737156` 删除过滤上下文中从不生效的 `snapshot_id` 比较：钩子每次发布都重置上下文，`captured` 足以保证每次过滤只读一次自己槽的位置。
 - 单元：`test_core_app_network` 中 `core_app_prediction_slot_in_interest` 的边界用例（差值等于半径、超出一、自己的槽未占用、其他槽未占用、i32 两端）。
 - `test_core_app_net_transport`：`world_prediction_interest_enter_leave_reenter_travel_as_deltas` 按 §4 执行，但 C 移到 10（恰为半径）而不是 8，`<=` 改成 `<` 时该例在 `near_view` 处判红。同文件另有视图内容、未设半径、可靠路径忽略半径、legacy 拒绝、只读快照不读实时状态各例。
-- CLI：`test_core_app_target_contract.cmake` 断言 §4 所列报错。
-- 真实 TLS：`test_core_app_network_world_prediction_interest`（MODE=world_prediction_interest，服务端 `--world-replication --prediction --prediction-interest-radius 5`，两设备 keyring）。A 停在 0，B 依次到 8、5、13、5；A 逐包应用 6 个 World 包（1 full、5 delta），B 的槽恰在距离不超过 5 时出现且位置正确，离开 2 次、再进入 2 次，全部为 delta，A 与服务端 NEED_FULL 均为 0，联网与离线 trace 相同。过滤器改为保留全部实体或 `<=` 改为 `<` 时该场景判红。
+- CLI：`test_core_app_target_contract.cmake` 断言命令行组合与取值的报错；legacy 发布下的拒绝由 `core_app_net_transport_create` 检查，在 `test_core_app_net_transport` 中测试。
+- 真实 TLS：`test_core_app_network_world_prediction_interest`（MODE=world_prediction_interest，服务端 `--world-replication --prediction --prediction-interest-radius 5`，两设备 keyring）。A 停在 0，B 依次到 8、5、13、5；A 逐包应用 6 个 World 包（1 full、5 delta），B 的槽恰在距离不超过 5 时出现且位置正确，离开 2 次、再进入 2 次，全部为 delta，A 的 `need_full_packets` 与 `rejected_packets` 均为 0，服务端 `full_publishes=2`（A、B 各一次初始 full，A 若被强制重发 full 会变为 3），联网与离线 trace 相同。服务端 `need_full` 统计的是服务端会话自己拒绝的入站包，在本场景中恒为 0，不作为证据。过滤器改为保留全部实体或 `<=` 改为 `<` 时该场景判红。
 - 未设置半径时 `world`、`world_prediction`、`world_reliable_prediction`、`prediction` 场景断言未改且通过。
