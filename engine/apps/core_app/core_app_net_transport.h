@@ -73,9 +73,10 @@ typedef struct CoreAppNetTransportConfig {
     /* 0 (default) publishes every prediction slot to every connection.
      * 1..CORE_APP_NET_PREDICTION_INTEREST_RADIUS_MAX culls each connection's
      * World view to the fixed objects, its own slot and the other occupied
-     * slots whose position is within this distance of its own around the u32
-     * position ring (core_app_prediction_slot_in_interest), read from the
-     * published snapshot. It applies on the Runtime publication path and,
+     * slots whose 2D position is within this distance of its own, each axis
+     * measured around the u32 position ring
+     * (core_app_prediction_slot_in_interest). x is read from component 7 and
+     * y from component 11 of the published snapshot. It applies on the Runtime publication path and,
      * with world_reliable_publish, to every epoch of the reliable log path.
      * Requires world_replication and prediction; create refuses it together
      * with world_use_legacy_publish, whose path has no per-connection cull. */

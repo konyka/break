@@ -222,8 +222,8 @@ typedef struct CoreAppNetPredictionStats {
 
 /* publish_keep user of one connection (net_world_prediction_keep).
  * net_world_prediction_keep_user resets it before each filter pass and sets
- * slot and has_slot; position and occupied are captured from the snapshot
- * being filtered on its first slot entity. */
+ * slot and has_slot; position (x, y) and occupied are captured from the
+ * snapshot being filtered on its first slot entity. */
 typedef struct CoreAppNetPredictionInterest {
     u32 radius;
     bool has_slot;
@@ -1139,16 +1139,16 @@ static World *net_world_diagnostic_create(const CoreAppNetTransport *t) {
 }
 
 /* With --world-replication and --prediction together, each connection slot's
- * prediction body is also a World entity: 7 position (i32), 8 velocity (i32),
- * 9 flags (u32, bit0 = the slot's prediction connection is open and
- * authenticated), 10 identity (u64, the AUTH v2 key_id of that connection, its
- * 8 bytes little-endian). The slot entities follow the fixed objects in slot
- * order and live as long as the World, so a connection opening or closing only
- * changes component values. In an unfiltered view a delta therefore never
+ * prediction body is also a World entity: 7 x (i32), 8 vx (i32), 9 flags
+ * (u32, bit0 = the slot's prediction connection is open and authenticated),
+ * 10 identity (u64, the AUTH v2 key_id of that connection, its 8 bytes
+ * little-endian), 11 y (i32), 12 vy (i32). The slot entities follow the
+ * fixed objects in slot order and live as long as the World, so a connection
+ * opening or closing only changes component values. In an unfiltered view a delta therefore never
  * creates or destroys a slot entity; with --prediction-interest-radius a
  * connection's filtered view destroys a slot entity when it leaves the radius
- * and creates it again at the same id when it comes back. Only this mode registers 7..10, so the schema hash of either option
- * alone stays as it was. */
+ * and creates it again at the same id when it comes back. Only this mode
+ * registers 7..12, so the schema hash of either option alone stays as it was. */
 static bool net_world_create_prediction_slots(CoreAppNetTransport *t) {
     static const BreakComponentSchema schemas[] = {
         {7u, 1u, sizeof(i32), _Alignof(i32),
@@ -1158,6 +1158,10 @@ static bool net_world_create_prediction_slots(CoreAppNetTransport *t) {
         {9u, 1u, sizeof(u32), _Alignof(u32),
          BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
         {10u, 1u, sizeof(u64), _Alignof(u64),
+         BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
+        {11u, 1u, sizeof(i32), _Alignof(i32),
+         BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
+        {12u, 1u, sizeof(i32), _Alignof(i32),
          BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
     };
     for (u32 i = 0u; i < sizeof(schemas) / sizeof(schemas[0]); ++i) {
@@ -1247,18 +1251,22 @@ static bool net_world_prediction_slot_of(Entity entity, u32 *out_slot) {
     return true;
 }
 
-/* Components 7 (position) and 9 (flags bit0 = occupied) of `entity` in
- * `snapshot`; an entity without them reads as unoccupied at 0. */
+/* Components 7 (x), 11 (y) and 9 (flags bit0 = occupied) of `entity` in
+ * `snapshot`; a missing position component reads as 0 and missing flags as
+ * unoccupied. */
 static void net_world_prediction_read(const BreakWorldSnapshot *snapshot, Entity entity,
-                                      i32 *out_position, bool *out_occupied) {
+                                      i32 out_position[2], bool *out_occupied) {
+    static const ComponentType axes[2] = {7u, 11u};
     const void *bytes = NULL;
     usize size = 0u;
     u32 flags = 0u;
-    *out_position = 0;
     *out_occupied = false;
-    if (break_world_snapshot_component_bytes(snapshot, entity, 7u, &bytes, &size) &&
-        size == sizeof(*out_position)) {
-        memcpy(out_position, bytes, sizeof(*out_position));
+    for (u32 axis = 0u; axis < 2u; ++axis) {
+        out_position[axis] = 0;
+        if (break_world_snapshot_component_bytes(snapshot, entity, axes[axis], &bytes, &size) &&
+            size == sizeof(out_position[axis])) {
+            memcpy(&out_position[axis], bytes, sizeof(out_position[axis]));
+        }
     }
     if (break_world_snapshot_component_bytes(snapshot, entity, 9u, &bytes, &size) &&
         size == sizeof(flags)) {
@@ -1283,10 +1291,10 @@ static bool net_world_prediction_keep(void *user, const BreakWorldSnapshot *snap
     if (!interest || !interest->has_slot) return false;
     if (!interest->captured) {
         const Entity viewer = {CORE_APP_WORLD_OBJECT_COUNT + 1u + interest->slot, 1u};
-        net_world_prediction_read(snapshot, viewer, &interest->position[0], &interest->occupied);
+        net_world_prediction_read(snapshot, viewer, interest->position, &interest->occupied);
         interest->captured = true;
     }
-    net_world_prediction_read(snapshot, entity, &other_position[0], &other_occupied);
+    net_world_prediction_read(snapshot, entity, other_position, &other_occupied);
     return core_app_prediction_slot_in_interest(interest->slot, interest->position,
                                                 interest->occupied, other_slot, other_position,
                                                 other_occupied, interest->radius);
@@ -1710,12 +1718,15 @@ static u64 net_world_prediction_identity(const u8 key_id[8]) {
 }
 
 /* A slot is reported only while its prediction connection is open and
- * authenticated; any other slot is written 0/0/0/0. Prediction opens with the
- * TLS connection, before AUTH, and inputs are accepted only after it. */
+ * authenticated; any other slot is written 0 in components 7..12. Prediction
+ * opens with the TLS connection, before AUTH, and inputs are accepted only
+ * after it. */
 static bool net_world_write_prediction_slot(CoreAppNetTransport *t, u32 slot) {
     bool open;
     u32 position;
     u32 velocity;
+    u32 position_y;
+    u32 velocity_y;
     u32 flags;
     u64 identity;
     Entity handle;
@@ -1723,6 +1734,8 @@ static bool net_world_write_prediction_slot(CoreAppNetTransport *t, u32 slot) {
     open = t->prediction_open[slot] && t->authenticated[slot];
     position = open ? net_world_prediction_get_u32(t->prediction_bodies[slot]) : 0u;
     velocity = open ? net_world_prediction_get_u32(t->prediction_bodies[slot] + 4) : 0u;
+    position_y = open ? net_world_prediction_get_u32(t->prediction_bodies[slot] + 8) : 0u;
+    velocity_y = open ? net_world_prediction_get_u32(t->prediction_bodies[slot] + 12) : 0u;
     flags = open ? 1u : 0u;
     identity = open ? net_world_prediction_identity(t->slot_key_ids[slot]) : 0u;
     handle = t->world_prediction_slots[slot];
@@ -1730,7 +1743,9 @@ static bool net_world_write_prediction_slot(CoreAppNetTransport *t, u32 slot) {
            net_world_set_component(t->world_authoritative, handle, 8u, &velocity) &&
            net_world_set_component(t->world_authoritative, handle, 9u, &flags) &&
            net_world_set_component_bytes(t->world_authoritative, handle, 10u, &identity,
-                                         sizeof(identity));
+                                         sizeof(identity)) &&
+           net_world_set_component(t->world_authoritative, handle, 11u, &position_y) &&
+           net_world_set_component(t->world_authoritative, handle, 12u, &velocity_y);
 }
 
 /* Runs after the pump has applied this tick's prediction inputs and before

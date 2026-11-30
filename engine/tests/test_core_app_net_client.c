@@ -1087,7 +1087,7 @@ static void world_peer_dispose(WorldPeer *peer) {
     peer->schemas = NULL;
 }
 
-/* With prediction_slots the peer also registers components 7..10, as a
+/* With prediction_slots the peer also registers components 7..12, as a
  * --world-replication --prediction server does; otherwise the schema hash
  * would not match that server's stream. */
 static bool world_peer_init(WorldPeer *peer, u64 level_generation, bool prediction_slots) {
@@ -1099,6 +1099,10 @@ static bool world_peer_init(WorldPeer *peer, u64 level_generation, bool predicti
         {9u, 1u, sizeof(u32), _Alignof(u32),
          BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
         {10u, 1u, sizeof(u64), _Alignof(u64),
+         BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
+        {11u, 1u, sizeof(i32), _Alignof(i32),
+         BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
+        {12u, 1u, sizeof(i32), _Alignof(i32),
          BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
     };
     static const BreakComponentSchema schemas[] = {
