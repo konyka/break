@@ -255,14 +255,15 @@ void core_app_net_transport_world_reliable_tick_for_test(CoreAppNetTransport *tr
 /* Makes the next Runtime-path snapshot build fail once. */
 void core_app_net_transport_world_fail_next_build_for_test(CoreAppNetTransport *transport);
 /* Prediction seams: open the body of the slot holding `key` and apply one
- * acceleration input to it through the transport's prediction apply path.
+ * input (accelerations on x and y) to it through the transport's prediction
+ * apply path.
  * Opening returns true, without resetting the body, when it is already open.
  * Both return false when prediction is off or the key has no slot; opening
  * also returns false when the prediction session refuses the key, and
  * applying when the body is not open or the step refuses. */
 bool core_app_net_transport_prediction_open_for_test(CoreAppNetTransport *transport, u64 key);
 bool core_app_net_transport_prediction_apply_for_test(CoreAppNetTransport *transport, u64 key,
-                                                      i32 accel);
+                                                      i32 accel_x, i32 accel_y);
 /* Copies every slot's prediction body into the authoritative World once, as
  * the tick does after the pump. */
 void core_app_net_transport_world_prediction_sync_for_test(CoreAppNetTransport *transport);

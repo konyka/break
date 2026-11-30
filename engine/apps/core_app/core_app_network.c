@@ -334,41 +334,57 @@ CoreAppSnapshotOutcome core_app_voice_mute_decode(const u8 *payload, size_t size
     return CORE_APP_SNAPSHOT_OK;
 }
 
+static bool prediction_accel_in_range(i32 accel) {
+    return accel <= CORE_APP_PREDICTION_MAX_ACCEL && accel >= -CORE_APP_PREDICTION_MAX_ACCEL;
+}
+
+static i32 prediction_clamp_speed(i32 velocity) {
+    if (velocity > CORE_APP_PREDICTION_MAX_SPEED) return CORE_APP_PREDICTION_MAX_SPEED;
+    if (velocity < -CORE_APP_PREDICTION_MAX_SPEED) return -CORE_APP_PREDICTION_MAX_SPEED;
+    return velocity;
+}
+
+/* One axis at `axis` ([0] position, [4] velocity) of the state. */
+static void prediction_step_axis(const u8 *axis, i32 accel, u8 *out_axis) {
+    /* the stored state may come from a peer: clamp before adding */
+    i32 velocity = prediction_clamp_speed((i32)get_u32(axis + 4));
+    u32 position;
+    velocity = prediction_clamp_speed(velocity + accel);
+    position = get_u32(axis) + (u32)velocity;
+    put_u32(out_axis, position);
+    put_u32(out_axis + 4, (u32)velocity);
+}
+
 bool core_app_prediction_step(void *user, const void *state, const void *input,
                               void *out_state) {
-    const u8 *s = (const u8 *)state;
-    i32 accel;
-    i32 velocity;
-    u32 position;
+    i32 accel_x;
+    i32 accel_y;
     (void)user;
     if (!state || !input || !out_state) return false;
-    accel = (i32)get_u32((const u8 *)input);
-    if (accel > CORE_APP_PREDICTION_MAX_ACCEL || accel < -CORE_APP_PREDICTION_MAX_ACCEL)
-        return false;
-    velocity = (i32)get_u32(s + 4);
-    /* the stored state may come from a peer: clamp before adding */
-    if (velocity > CORE_APP_PREDICTION_MAX_SPEED) velocity = CORE_APP_PREDICTION_MAX_SPEED;
-    if (velocity < -CORE_APP_PREDICTION_MAX_SPEED) velocity = -CORE_APP_PREDICTION_MAX_SPEED;
-    velocity += accel;
-    if (velocity > CORE_APP_PREDICTION_MAX_SPEED) velocity = CORE_APP_PREDICTION_MAX_SPEED;
-    if (velocity < -CORE_APP_PREDICTION_MAX_SPEED) velocity = -CORE_APP_PREDICTION_MAX_SPEED;
-    position = get_u32(s) + (u32)velocity;
-    put_u32((u8 *)out_state, position);
-    put_u32((u8 *)out_state + 4, (u32)velocity);
+    accel_x = (i32)get_u32((const u8 *)input);
+    accel_y = (i32)get_u32((const u8 *)input + 4);
+    if (!prediction_accel_in_range(accel_x) || !prediction_accel_in_range(accel_y)) return false;
+    prediction_step_axis((const u8 *)state, accel_x, (u8 *)out_state);
+    prediction_step_axis((const u8 *)state + 8, accel_y, (u8 *)out_state + 8);
     return true;
 }
 
-bool core_app_prediction_slot_in_interest(u32 viewer_slot, i32 viewer_position,
+static u64 prediction_ring_distance(i32 from, i32 to) {
+    const u64 forward = (u64)((u32)to - (u32)from);
+    return forward <= 0x80000000ull ? forward : 0x100000000ull - forward;
+}
+
+bool core_app_prediction_slot_in_interest(u32 viewer_slot, const i32 viewer_position[2],
                                           bool viewer_occupied, u32 other_slot,
-                                          i32 other_position, bool other_occupied,
+                                          const i32 other_position[2], bool other_occupied,
                                           u32 radius) {
-    u64 forward;
-    u64 distance;
+    u64 dx;
+    u64 dy;
     if (other_slot == viewer_slot) return true;
     if (!viewer_occupied || !other_occupied) return false;
-    forward = (u64)((u32)other_position - (u32)viewer_position);
-    distance = forward <= 0x80000000ull ? forward : 0x100000000ull - forward;
-    return distance <= (u64)radius;
+    dx = prediction_ring_distance(viewer_position[0], other_position[0]);
+    dy = prediction_ring_distance(viewer_position[1], other_position[1]);
+    return dx * dx + dy * dy <= (u64)radius * (u64)radius;
 }
 
 void core_app_snapshot_outbox_init(CoreAppSnapshotOutbox *outbox) {

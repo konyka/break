@@ -634,37 +634,84 @@ static i32 get_le32(const u8 *in) {
     return (i32)v;
 }
 
+static void put_le32x2(u8 *out, i32 a, i32 b) {
+    put_le32(out, (u32)a);
+    put_le32(out + 4, (u32)b);
+}
+
 TEST(prediction_step_moves_the_body_with_golden_bytes) {
+    /* x 10, vx -2, y -7, vy 4 */
     static const u8 k_state[CORE_APP_PREDICTION_STATE_BYTES] = {
-        0x0a, 0x00, 0x00, 0x00, 0xfe, 0xff, 0xff, 0xff}; /* position 10, velocity -2 */
+        0x0a, 0x00, 0x00, 0x00, 0xfe, 0xff, 0xff, 0xff,
+        0xf9, 0xff, 0xff, 0xff, 0x04, 0x00, 0x00, 0x00};
+    /* ax 5, ay -3 */
+    static const u8 k_input[CORE_APP_PREDICTION_INPUT_BYTES] = {
+        0x05, 0x00, 0x00, 0x00, 0xfd, 0xff, 0xff, 0xff};
+    /* x 13, vx 3, y -6, vy 1 */
+    static const u8 k_out[CORE_APP_PREDICTION_STATE_BYTES] = {
+        0x0d, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00,
+        0xfa, 0xff, 0xff, 0xff, 0x01, 0x00, 0x00, 0x00};
     u8 input[CORE_APP_PREDICTION_INPUT_BYTES];
     u8 out[CORE_APP_PREDICTION_STATE_BYTES];
-    ASSERT_EQ(CORE_APP_PREDICTION_STATE_BYTES, 8u);
-    ASSERT_EQ(CORE_APP_PREDICTION_INPUT_BYTES, 4u);
-    put_le32(input, 5u);
+    ASSERT_EQ(CORE_APP_PREDICTION_STATE_BYTES, 16u);
+    ASSERT_EQ(CORE_APP_PREDICTION_INPUT_BYTES, 8u);
     memset(out, 0xa5, sizeof out);
-    ASSERT_TRUE(core_app_prediction_step(NULL, k_state, input, out));
-    ASSERT_EQ(get_le32(out), 13);     /* 10 + (-2 + 5) */
-    ASSERT_EQ(get_le32(out + 4), 3);
-    put_le32(input, (u32)-CORE_APP_PREDICTION_MAX_ACCEL);
+    ASSERT_TRUE(core_app_prediction_step(NULL, k_state, k_input, out));
+    ASSERT_EQ(memcmp(out, k_out, sizeof out), 0);
+    put_le32x2(input, -CORE_APP_PREDICTION_MAX_ACCEL, CORE_APP_PREDICTION_MAX_ACCEL);
     ASSERT_TRUE(core_app_prediction_step(NULL, out, input, out)); /* in place */
     ASSERT_EQ(get_le32(out + 4), 3 - CORE_APP_PREDICTION_MAX_ACCEL);
     ASSERT_EQ(get_le32(out), 13 + 3 - CORE_APP_PREDICTION_MAX_ACCEL);
+    ASSERT_EQ(get_le32(out + 12), 1 + CORE_APP_PREDICTION_MAX_ACCEL);
+    ASSERT_EQ(get_le32(out + 8), -6 + 1 + CORE_APP_PREDICTION_MAX_ACCEL);
+}
+
+TEST(prediction_step_moves_a_one_axis_body_like_the_x_rule) {
+    u8 state[CORE_APP_PREDICTION_STATE_BYTES] = {0};
+    u8 input[CORE_APP_PREDICTION_INPUT_BYTES];
+    u8 out[CORE_APP_PREDICTION_STATE_BYTES];
+    put_le32x2(state, 10, -2);
+    put_le32x2(input, 5, 0);
+    ASSERT_TRUE(core_app_prediction_step(NULL, state, input, out));
+    ASSERT_EQ(get_le32(out), 13);
+    ASSERT_EQ(get_le32(out + 4), 3);
+    ASSERT_EQ(get_le32(out + 8), 0);
+    ASSERT_EQ(get_le32(out + 12), 0);
+    put_le32x2(state, 0, 0);
+    put_le32x2(state + 8, 10, -2);
+    put_le32x2(input, 0, 5);
+    ASSERT_TRUE(core_app_prediction_step(NULL, state, input, out));
+    ASSERT_EQ(get_le32(out), 0);
+    ASSERT_EQ(get_le32(out + 4), 0);
+    ASSERT_EQ(get_le32(out + 8), 13);
+    ASSERT_EQ(get_le32(out + 12), 3);
 }
 
 TEST(prediction_step_refuses_out_of_range_input_without_writing) {
+    static const i32 k_bad[3] = {CORE_APP_PREDICTION_MAX_ACCEL + 1,
+                                 -CORE_APP_PREDICTION_MAX_ACCEL - 1, INT32_MIN};
     u8 state[CORE_APP_PREDICTION_STATE_BYTES] = {0};
     u8 input[CORE_APP_PREDICTION_INPUT_BYTES];
     u8 out[CORE_APP_PREDICTION_STATE_BYTES];
     memset(out, 0x5a, sizeof out);
-    put_le32(input, (u32)(CORE_APP_PREDICTION_MAX_ACCEL + 1));
-    ASSERT_FALSE(core_app_prediction_step(NULL, state, input, out));
-    put_le32(input, (u32)(-CORE_APP_PREDICTION_MAX_ACCEL - 1));
-    ASSERT_FALSE(core_app_prediction_step(NULL, state, input, out));
-    put_le32(input, 0x80000000u); /* INT32_MIN: negating it would overflow */
-    ASSERT_FALSE(core_app_prediction_step(NULL, state, input, out));
+    for (u32 i = 0u; i < 3u; ++i) {
+        put_le32x2(input, k_bad[i], 0);
+        ASSERT_FALSE(core_app_prediction_step(NULL, state, input, out));
+        put_le32x2(input, 0, k_bad[i]);
+        ASSERT_FALSE(core_app_prediction_step(NULL, state, input, out));
+        put_le32x2(input, CORE_APP_PREDICTION_MAX_ACCEL, k_bad[i]);
+        ASSERT_FALSE(core_app_prediction_step(NULL, state, input, out));
+        put_le32x2(input, k_bad[i], k_bad[i]);
+        ASSERT_FALSE(core_app_prediction_step(NULL, state, input, out));
+    }
     for (usize i = 0; i < sizeof out; ++i) ASSERT_EQ(out[i], 0x5au);
-    put_le32(input, (u32)CORE_APP_PREDICTION_MAX_ACCEL);
+    put_le32x2(state, 3, 4);
+    put_le32x2(state + 8, 5, 6);
+    memcpy(out, state, sizeof out);
+    put_le32x2(input, 1, CORE_APP_PREDICTION_MAX_ACCEL + 1);
+    ASSERT_FALSE(core_app_prediction_step(NULL, out, input, out)); /* in place */
+    ASSERT_EQ(memcmp(out, state, sizeof out), 0);
+    put_le32x2(input, CORE_APP_PREDICTION_MAX_ACCEL, -CORE_APP_PREDICTION_MAX_ACCEL);
     ASSERT_TRUE(core_app_prediction_step(NULL, state, input, out));
     ASSERT_FALSE(core_app_prediction_step(NULL, NULL, input, out));
     ASSERT_FALSE(core_app_prediction_step(NULL, state, NULL, out));
@@ -675,17 +722,23 @@ TEST(prediction_step_clamps_velocity_and_wraps_position) {
     u8 state[CORE_APP_PREDICTION_STATE_BYTES];
     u8 input[CORE_APP_PREDICTION_INPUT_BYTES];
     u8 out[CORE_APP_PREDICTION_STATE_BYTES];
-    put_le32(state, 0x7ffffff0u);
-    put_le32(state + 4, (u32)(CORE_APP_PREDICTION_MAX_SPEED - 1));
-    put_le32(input, (u32)CORE_APP_PREDICTION_MAX_ACCEL);
+    put_le32x2(state, 0x7ffffff0, CORE_APP_PREDICTION_MAX_SPEED - 1);
+    put_le32x2(state + 8, INT32_MIN + 5, -CORE_APP_PREDICTION_MAX_SPEED + 1);
+    put_le32x2(input, CORE_APP_PREDICTION_MAX_ACCEL, -CORE_APP_PREDICTION_MAX_ACCEL);
     ASSERT_TRUE(core_app_prediction_step(NULL, state, input, out));
     ASSERT_EQ(get_le32(out + 4), CORE_APP_PREDICTION_MAX_SPEED);
+    ASSERT_EQ(get_le32(out + 12), -CORE_APP_PREDICTION_MAX_SPEED);
     /* positions wrap like u32 instead of overflowing a signed int */
     ASSERT_EQ((u32)get_le32(out), 0x7ffffff0u + (u32)CORE_APP_PREDICTION_MAX_SPEED);
-    put_le32(state + 4, (u32)(-CORE_APP_PREDICTION_MAX_SPEED + 1));
-    put_le32(input, (u32)-CORE_APP_PREDICTION_MAX_ACCEL);
+    ASSERT_EQ((u32)get_le32(out + 8), 0x80000005u - (u32)CORE_APP_PREDICTION_MAX_SPEED);
+    put_le32x2(state, 0x7ffffff0, -CORE_APP_PREDICTION_MAX_SPEED + 1);
+    put_le32x2(state + 8, INT32_MAX - 5, CORE_APP_PREDICTION_MAX_SPEED - 1);
+    put_le32x2(input, -CORE_APP_PREDICTION_MAX_ACCEL, CORE_APP_PREDICTION_MAX_ACCEL);
     ASSERT_TRUE(core_app_prediction_step(NULL, state, input, out));
     ASSERT_EQ(get_le32(out + 4), -CORE_APP_PREDICTION_MAX_SPEED);
+    ASSERT_EQ(get_le32(out + 12), CORE_APP_PREDICTION_MAX_SPEED);
+    ASSERT_EQ((u32)get_le32(out), 0x7ffffff0u - (u32)CORE_APP_PREDICTION_MAX_SPEED);
+    ASSERT_EQ((u32)get_le32(out + 8), 0x7ffffffau + (u32)CORE_APP_PREDICTION_MAX_SPEED);
 }
 
 /* On the peer, the state comes from a server snapshot (untrusted): a stored
@@ -694,77 +747,154 @@ TEST(prediction_step_clamps_a_hostile_stored_velocity) {
     u8 state[CORE_APP_PREDICTION_STATE_BYTES];
     u8 input[CORE_APP_PREDICTION_INPUT_BYTES];
     u8 out[CORE_APP_PREDICTION_STATE_BYTES];
-    put_le32(state, 0u);
-    put_le32(state + 4, 0x7fffffffu);
-    put_le32(input, (u32)CORE_APP_PREDICTION_MAX_ACCEL);
+    put_le32x2(state, 0, 0x7fffffff);
+    put_le32x2(state + 8, 0, INT32_MIN);
+    put_le32x2(input, CORE_APP_PREDICTION_MAX_ACCEL, -CORE_APP_PREDICTION_MAX_ACCEL);
     ASSERT_TRUE(core_app_prediction_step(NULL, state, input, out));
     ASSERT_EQ(get_le32(out + 4), CORE_APP_PREDICTION_MAX_SPEED);
-    put_le32(state + 4, 0x80000000u);
-    put_le32(input, (u32)-CORE_APP_PREDICTION_MAX_ACCEL);
+    ASSERT_EQ(get_le32(out + 12), -CORE_APP_PREDICTION_MAX_SPEED);
+    ASSERT_EQ(get_le32(out + 8), -CORE_APP_PREDICTION_MAX_SPEED);
+    put_le32x2(state, 0, INT32_MIN);
+    put_le32x2(state + 8, 0, 0x7fffffff);
+    put_le32x2(input, -CORE_APP_PREDICTION_MAX_ACCEL, CORE_APP_PREDICTION_MAX_ACCEL);
     ASSERT_TRUE(core_app_prediction_step(NULL, state, input, out));
     ASSERT_EQ(get_le32(out + 4), -CORE_APP_PREDICTION_MAX_SPEED);
     ASSERT_EQ(get_le32(out), -CORE_APP_PREDICTION_MAX_SPEED);
+    ASSERT_EQ(get_le32(out + 12), CORE_APP_PREDICTION_MAX_SPEED);
+    ASSERT_EQ(get_le32(out + 8), CORE_APP_PREDICTION_MAX_SPEED);
+    put_le32x2(state, 0, 0);
+    put_le32x2(state + 8, 0, 0x7fffffff);
+    put_le32x2(input, 0, 0);
+    ASSERT_TRUE(core_app_prediction_step(NULL, state, input, out));
+    ASSERT_EQ(get_le32(out + 12), CORE_APP_PREDICTION_MAX_SPEED);
+    ASSERT_EQ(get_le32(out + 4), 0);
+}
+
+static bool slot_in_interest(u32 viewer_slot, i32 viewer_x, i32 viewer_y, bool viewer_occupied,
+                             u32 other_slot, i32 other_x, i32 other_y, bool other_occupied,
+                             u32 radius) {
+    const i32 viewer[2] = {viewer_x, viewer_y};
+    const i32 other[2] = {other_x, other_y};
+    return core_app_prediction_slot_in_interest(viewer_slot, viewer, viewer_occupied, other_slot,
+                                                other, other_occupied, radius);
+}
+
+/* One axis: the other axis at the same value on both sides. */
+static bool slot_in_interest_x(u32 viewer_slot, i32 viewer_x, bool viewer_occupied,
+                               u32 other_slot, i32 other_x, bool other_occupied, u32 radius) {
+    return slot_in_interest(viewer_slot, viewer_x, 0, viewer_occupied, other_slot, other_x, 0,
+                            other_occupied, radius) &&
+           slot_in_interest(viewer_slot, 0, viewer_x, viewer_occupied, other_slot, 0, other_x,
+                            other_occupied, radius) &&
+           slot_in_interest(viewer_slot, 77, viewer_x, viewer_occupied, other_slot, 77, other_x,
+                            other_occupied, radius);
+}
+
+/* False on every axis placement (the same rule as slot_in_interest_x). */
+static bool slot_out_of_interest_x(u32 viewer_slot, i32 viewer_x, bool viewer_occupied,
+                                   u32 other_slot, i32 other_x, bool other_occupied,
+                                   u32 radius) {
+    return !slot_in_interest(viewer_slot, viewer_x, 0, viewer_occupied, other_slot, other_x, 0,
+                             other_occupied, radius) &&
+           !slot_in_interest(viewer_slot, 0, viewer_x, viewer_occupied, other_slot, 0, other_x,
+                             other_occupied, radius) &&
+           !slot_in_interest(viewer_slot, 77, viewer_x, viewer_occupied, other_slot, 77, other_x,
+                             other_occupied, radius);
 }
 
 TEST(prediction_slot_in_interest_includes_the_radius_boundary) {
-    ASSERT_TRUE(core_app_prediction_slot_in_interest(0u, 0, true, 1u, 10, true, 10u));
-    ASSERT_TRUE(core_app_prediction_slot_in_interest(0u, 0, true, 1u, -10, true, 10u));
-    ASSERT_TRUE(core_app_prediction_slot_in_interest(2u, 100, true, 5u, 93, true, 7u));
-    ASSERT_FALSE(core_app_prediction_slot_in_interest(0u, 0, true, 1u, 11, true, 10u));
-    ASSERT_FALSE(core_app_prediction_slot_in_interest(0u, 0, true, 1u, -11, true, 10u));
-    ASSERT_FALSE(core_app_prediction_slot_in_interest(2u, 100, true, 5u, 92, true, 7u));
-    ASSERT_TRUE(core_app_prediction_slot_in_interest(3u, 7, true, 4u, 7, true, 1u));
+    ASSERT_TRUE(slot_in_interest_x(0u, 0, true, 1u, 10, true, 10u));
+    ASSERT_TRUE(slot_in_interest_x(0u, 0, true, 1u, -10, true, 10u));
+    ASSERT_TRUE(slot_in_interest_x(2u, 100, true, 5u, 93, true, 7u));
+    ASSERT_TRUE(slot_out_of_interest_x(0u, 0, true, 1u, 11, true, 10u));
+    ASSERT_TRUE(slot_out_of_interest_x(0u, 0, true, 1u, -11, true, 10u));
+    ASSERT_TRUE(slot_out_of_interest_x(2u, 100, true, 5u, 92, true, 7u));
+    ASSERT_TRUE(slot_in_interest_x(3u, 7, true, 4u, 7, true, 1u));
+}
+
+TEST(prediction_slot_in_interest_uses_the_euclidean_distance) {
+    ASSERT_TRUE(slot_in_interest(0u, 0, 0, true, 1u, 3, 4, true, 5u));
+    ASSERT_TRUE(slot_in_interest(0u, 0, 0, true, 1u, -3, -4, true, 5u));
+    ASSERT_TRUE(slot_in_interest(0u, 0, 0, true, 1u, 4, -3, true, 5u));
+    ASSERT_FALSE(slot_in_interest(0u, 0, 0, true, 1u, 4, 4, true, 5u));
+    ASSERT_FALSE(slot_in_interest(0u, 0, 0, true, 1u, -4, 4, true, 5u));
+    ASSERT_TRUE(slot_in_interest(0u, 0, 0, true, 1u, 0, 5, true, 5u));
+    ASSERT_TRUE(slot_in_interest(0u, 0, 0, true, 1u, 0, -5, true, 5u));
+    ASSERT_FALSE(slot_in_interest(0u, 0, 0, true, 1u, 0, 6, true, 5u));
+    ASSERT_FALSE(slot_in_interest(0u, 0, 0, true, 1u, 0, -6, true, 5u));
+    ASSERT_TRUE(slot_in_interest(2u, 100, -50, true, 3u, 103, -46, true, 5u));
+    ASSERT_FALSE(slot_in_interest(2u, 100, -50, true, 3u, 104, -46, true, 5u));
+    ASSERT_FALSE(slot_in_interest(0u, 0, 0, true, 1u, 3, 4, true, 4u));
+    ASSERT_FALSE(slot_in_interest(0u, 0, 0, true, 1u, 1, 1, true, 1u));
+    ASSERT_TRUE(slot_in_interest(0u, 0, 0, true, 1u, 1, 1, true, 2u));
 }
 
 TEST(prediction_slot_in_interest_always_keeps_the_viewer_slot) {
-    ASSERT_TRUE(core_app_prediction_slot_in_interest(4u, 0, false, 4u, 0, false, 1u));
-    ASSERT_TRUE(core_app_prediction_slot_in_interest(4u, 0, true, 4u, 0, true, 1u));
-    ASSERT_TRUE(core_app_prediction_slot_in_interest(4u, INT32_MIN, false, 4u, INT32_MAX, true,
-                                                     1u));
+    ASSERT_TRUE(slot_in_interest(4u, 0, 0, false, 4u, 0, 0, false, 1u));
+    ASSERT_TRUE(slot_in_interest(4u, 0, 0, true, 4u, 0, 0, true, 1u));
+    ASSERT_TRUE(slot_in_interest(4u, INT32_MIN, INT32_MIN, false, 4u, INT32_MAX, 0, true, 1u));
+    ASSERT_TRUE(slot_in_interest(4u, 0, 0, true, 4u, 0, INT32_MIN, true, 0u));
 }
 
 TEST(prediction_slot_in_interest_drops_unoccupied_slots) {
-    ASSERT_FALSE(core_app_prediction_slot_in_interest(0u, 0, true, 1u, 0, false, 10u));
-    ASSERT_FALSE(core_app_prediction_slot_in_interest(0u, 0, false, 1u, 0, true, 10u));
-    ASSERT_FALSE(core_app_prediction_slot_in_interest(0u, 0, false, 1u, 0, false, 10u));
+    ASSERT_FALSE(slot_in_interest(0u, 0, 0, true, 1u, 0, 0, false, 10u));
+    ASSERT_FALSE(slot_in_interest(0u, 0, 0, false, 1u, 0, 0, true, 10u));
+    ASSERT_FALSE(slot_in_interest(0u, 0, 0, false, 1u, 0, 0, false, 10u));
 }
 
 TEST(prediction_slot_in_interest_compares_i32_extremes_without_overflow) {
-    ASSERT_TRUE(core_app_prediction_slot_in_interest(0u, INT32_MIN, true, 1u, INT32_MAX, true,
-                                                     1000000u));
-    ASSERT_TRUE(core_app_prediction_slot_in_interest(0u, 0, true, 1u, INT32_MIN + 1, true,
-                                                     UINT32_MAX));
-    ASSERT_TRUE(core_app_prediction_slot_in_interest(0u, INT32_MAX, true, 1u, INT32_MIN, true,
-                                                     1u));
-    ASSERT_TRUE(core_app_prediction_slot_in_interest(0u, INT32_MAX, true, 1u, INT32_MAX - 3, true,
-                                                     3u));
-    ASSERT_TRUE(core_app_prediction_slot_in_interest(0u, INT32_MIN, true, 1u, INT32_MIN + 3, true,
-                                                     3u));
-    ASSERT_FALSE(core_app_prediction_slot_in_interest(0u, INT32_MIN, true, 1u, INT32_MIN + 4, true,
-                                                      3u));
+    ASSERT_TRUE(slot_in_interest_x(0u, INT32_MIN, true, 1u, INT32_MAX, true, 1000000u));
+    ASSERT_TRUE(slot_in_interest_x(0u, 0, true, 1u, INT32_MIN + 1, true, UINT32_MAX));
+    ASSERT_TRUE(slot_in_interest_x(0u, INT32_MAX, true, 1u, INT32_MIN, true, 1u));
+    ASSERT_TRUE(slot_in_interest_x(0u, INT32_MAX, true, 1u, INT32_MAX - 3, true, 3u));
+    ASSERT_TRUE(slot_in_interest_x(0u, INT32_MIN, true, 1u, INT32_MIN + 3, true, 3u));
+    ASSERT_TRUE(slot_out_of_interest_x(0u, INT32_MIN, true, 1u, INT32_MIN + 4, true, 3u));
+    /* both axes 1 apart across INT32_MAX/INT32_MIN: distance squared 2 */
+    ASSERT_FALSE(slot_in_interest(0u, INT32_MIN, INT32_MIN, true, 1u, INT32_MAX, INT32_MAX, true,
+                                  1u));
+    ASSERT_TRUE(slot_in_interest(0u, INT32_MIN, INT32_MIN, true, 1u, INT32_MAX, INT32_MAX, true,
+                                 2u));
+    /* both axes at the antipode: distance squared 2^63, sqrt 3037000499.98 */
+    ASSERT_TRUE(slot_in_interest(0u, 0, 0, true, 1u, INT32_MIN, INT32_MIN, true, UINT32_MAX));
+    ASSERT_TRUE(slot_in_interest(0u, INT32_MAX, INT32_MIN, true, 1u, -1, 0, true,
+                                 3037000500u));
+    ASSERT_FALSE(slot_in_interest(0u, 0, 0, true, 1u, INT32_MIN, INT32_MIN, true, 3037000499u));
+    ASSERT_FALSE(slot_in_interest(0u, INT32_MAX, INT32_MIN, true, 1u, -1, 0, true,
+                                  3037000499u));
 }
 
 TEST(prediction_slot_in_interest_measures_distance_around_the_position_ring) {
-    ASSERT_TRUE(core_app_prediction_slot_in_interest(0u, INT32_MAX - 4, true, 1u, INT32_MIN + 5,
-                                                     true, 10u));
-    ASSERT_TRUE(core_app_prediction_slot_in_interest(1u, INT32_MIN + 5, true, 0u, INT32_MAX - 4,
-                                                     true, 10u));
-    ASSERT_FALSE(core_app_prediction_slot_in_interest(0u, INT32_MAX - 4, true, 1u, INT32_MIN + 6,
-                                                      true, 10u));
-    ASSERT_FALSE(core_app_prediction_slot_in_interest(1u, INT32_MIN + 6, true, 0u, INT32_MAX - 4,
-                                                      true, 10u));
-    ASSERT_TRUE(core_app_prediction_slot_in_interest(0u, INT32_MAX - 499999, true, 1u,
-                                                     INT32_MIN + 500000, true, 1000000u));
-    ASSERT_FALSE(core_app_prediction_slot_in_interest(0u, INT32_MAX - 499999, true, 1u,
-                                                      INT32_MIN + 500001, true, 1000000u));
-    ASSERT_TRUE(core_app_prediction_slot_in_interest(0u, -1, true, 1u, 0, true, 1u));
-    ASSERT_FALSE(core_app_prediction_slot_in_interest(0u, 0, true, 1u, INT32_MIN, true, 1000000u));
-    ASSERT_FALSE(core_app_prediction_slot_in_interest(0u, INT32_MIN, true, 1u, 0, true, 1000000u));
-    ASSERT_FALSE(core_app_prediction_slot_in_interest(0u, 7, true, 1u, INT32_MIN + 7, true, 1u));
-    ASSERT_FALSE(core_app_prediction_slot_in_interest(0u, 0, true, 1u, INT32_MIN, true,
-                                                      0x7fffffffu));
-    ASSERT_TRUE(core_app_prediction_slot_in_interest(0u, 0, true, 1u, INT32_MIN, true,
-                                                     0x80000000u));
+    ASSERT_TRUE(slot_in_interest_x(0u, INT32_MAX - 4, true, 1u, INT32_MIN + 5, true, 10u));
+    ASSERT_TRUE(slot_in_interest_x(1u, INT32_MIN + 5, true, 0u, INT32_MAX - 4, true, 10u));
+    ASSERT_TRUE(slot_out_of_interest_x(0u, INT32_MAX - 4, true, 1u, INT32_MIN + 6, true, 10u));
+    ASSERT_TRUE(slot_out_of_interest_x(1u, INT32_MIN + 6, true, 0u, INT32_MAX - 4, true, 10u));
+    ASSERT_TRUE(slot_in_interest_x(0u, INT32_MAX - 499999, true, 1u, INT32_MIN + 500000, true,
+                                   1000000u));
+    ASSERT_TRUE(slot_out_of_interest_x(0u, INT32_MAX - 499999, true, 1u, INT32_MIN + 500001,
+                                       true, 1000000u));
+    ASSERT_TRUE(slot_in_interest_x(0u, -1, true, 1u, 0, true, 1u));
+    ASSERT_TRUE(slot_out_of_interest_x(0u, 0, true, 1u, INT32_MIN, true, 1000000u));
+    ASSERT_TRUE(slot_out_of_interest_x(0u, INT32_MIN, true, 1u, 0, true, 1000000u));
+    ASSERT_TRUE(slot_out_of_interest_x(0u, 7, true, 1u, INT32_MIN + 7, true, 1u));
+    ASSERT_TRUE(slot_out_of_interest_x(0u, 0, true, 1u, INT32_MIN, true, 0x7fffffffu));
+    ASSERT_TRUE(slot_in_interest_x(0u, 0, true, 1u, INT32_MIN, true, 0x80000000u));
+}
+
+TEST(prediction_slot_in_interest_wraps_both_axes_at_once) {
+    /* dx 3 forward over INT32_MAX, dy 4 backward over INT32_MIN */
+    ASSERT_TRUE(slot_in_interest(0u, INT32_MAX - 1, INT32_MIN + 2, true, 1u, INT32_MIN + 1,
+                                 INT32_MAX - 1, true, 5u));
+    ASSERT_TRUE(slot_in_interest(1u, INT32_MIN + 1, INT32_MAX - 1, true, 0u, INT32_MAX - 1,
+                                 INT32_MIN + 2, true, 5u));
+    ASSERT_FALSE(slot_in_interest(0u, INT32_MAX - 1, INT32_MIN + 2, true, 1u, INT32_MIN + 1,
+                                  INT32_MAX - 1, true, 4u));
+    /* dx 4, dy 4 across the same points */
+    ASSERT_FALSE(slot_in_interest(0u, INT32_MAX - 2, INT32_MIN + 2, true, 1u, INT32_MIN + 1,
+                                  INT32_MAX - 1, true, 5u));
+    ASSERT_TRUE(slot_in_interest(0u, INT32_MAX - 2, INT32_MIN + 2, true, 1u, INT32_MIN + 1,
+                                 INT32_MAX - 1, true, 6u));
+    ASSERT_TRUE(slot_in_interest(0u, -2, 3, true, 1u, 1, -1, true, 5u));
+    ASSERT_FALSE(slot_in_interest(0u, -3, 3, true, 1u, 1, -1, true, 5u));
 }
 
 TEST_MAIN_BEGIN()
@@ -794,12 +924,15 @@ TEST_MAIN_BEGIN()
     RUN_TEST(voice_mute_decode_rejects_every_malformed_payload);
     RUN_TEST(voice_mute_encode_refuses_invalid_values_without_writing);
     RUN_TEST(prediction_step_moves_the_body_with_golden_bytes);
+    RUN_TEST(prediction_step_moves_a_one_axis_body_like_the_x_rule);
     RUN_TEST(prediction_step_refuses_out_of_range_input_without_writing);
     RUN_TEST(prediction_step_clamps_velocity_and_wraps_position);
     RUN_TEST(prediction_step_clamps_a_hostile_stored_velocity);
     RUN_TEST(prediction_slot_in_interest_includes_the_radius_boundary);
+    RUN_TEST(prediction_slot_in_interest_uses_the_euclidean_distance);
     RUN_TEST(prediction_slot_in_interest_always_keeps_the_viewer_slot);
     RUN_TEST(prediction_slot_in_interest_drops_unoccupied_slots);
     RUN_TEST(prediction_slot_in_interest_compares_i32_extremes_without_overflow);
     RUN_TEST(prediction_slot_in_interest_measures_distance_around_the_position_ring);
+    RUN_TEST(prediction_slot_in_interest_wraps_both_axes_at_once);
 TEST_MAIN_END()

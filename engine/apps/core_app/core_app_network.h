@@ -192,32 +192,36 @@ CoreAppSnapshotOutcome core_app_voice_mute_decode(const u8 *payload, size_t size
  * server owns; the peer predicts it with the same step and is corrected by
  * the server's snapshots (break_prediction, break_prediction_session). The
  * body is not a level entity, so it never changes the simulation trace.
- * State, little-endian: [0] i32 position, [4] i32 velocity. Input: [0] i32
- * acceleration. */
-#define CORE_APP_PREDICTION_STATE_BYTES 8u
-#define CORE_APP_PREDICTION_INPUT_BYTES 4u
+ * The body moves in two dimensions. State, little-endian: [0] i32 x,
+ * [4] i32 vx, [8] i32 y, [12] i32 vy. Input: [0] i32 ax, [4] i32 ay. */
+#define CORE_APP_PREDICTION_STATE_BYTES 16u
+#define CORE_APP_PREDICTION_INPUT_BYTES 8u
 #define CORE_APP_PREDICTION_MAX_ACCEL 8
 #define CORE_APP_PREDICTION_MAX_SPEED 1000
 
-/* One tick, a BreakPredictionStepFn (`user` is unused): velocity += accel,
- * clamped to +-CORE_APP_PREDICTION_MAX_SPEED, then position += velocity
- * with u32 wrap-around. An acceleration outside +-CORE_APP_PREDICTION_MAX_ACCEL
- * or a NULL argument returns false and writes nothing; this is where the
- * server refuses an input a peer cannot legitimately send. `out_state` may
- * alias `state`. */
+/* One tick, a BreakPredictionStepFn (`user` is unused). Each axis advances
+ * on its own: the stored velocity is clamped to
+ * +-CORE_APP_PREDICTION_MAX_SPEED, velocity += accel, clamped again, then
+ * position += velocity with u32 wrap-around. If either acceleration is
+ * outside +-CORE_APP_PREDICTION_MAX_ACCEL, or an argument is NULL, the whole
+ * step returns false and writes nothing; this is where the server refuses an
+ * input a peer cannot legitimately send. `out_state` may alias `state`. */
 bool core_app_prediction_step(void *user, const void *state, const void *input,
                               void *out_state);
 
 /* --prediction-interest-radius: true when the slot entity of other_slot
  * belongs in the World view of viewer_slot. That is always so for the
  * viewer's own slot; any other slot needs both slots occupied (flags bit0)
- * and positions at most radius apart. Positions wrap around in u32
- * (core_app_prediction_step), so the distance is measured around that ring
- * of 2^32 values: d = (u32)other - (u32)viewer, then min(d, 2^32 - d) in
- * u64. INT32_MAX and INT32_MIN are 1 apart; the antipode is 2^31 away. */
-bool core_app_prediction_slot_in_interest(u32 viewer_slot, i32 viewer_position,
+ * and positions ([0] x, [1] y) at most radius apart. Positions wrap around
+ * in u32 (core_app_prediction_step), so each axis is measured around that
+ * ring of 2^32 values: d = (u32)other - (u32)viewer, then min(d, 2^32 - d)
+ * in u64. INT32_MAX and INT32_MIN are 1 apart; the antipode is 2^31 away.
+ * The slot is kept when dx*dx + dy*dy <= radius*radius, all in u64 (the sum
+ * is at most 2^63). With y equal on both sides this is the 1D rule
+ * dx <= radius. */
+bool core_app_prediction_slot_in_interest(u32 viewer_slot, const i32 viewer_position[2],
                                           bool viewer_occupied, u32 other_slot,
-                                          i32 other_position, bool other_occupied,
+                                          const i32 other_position[2], bool other_occupied,
                                           u32 radius);
 
 /* Inbound authority firewall.

@@ -1852,6 +1852,7 @@ static void scenario_prediction(void) {
         bad[6] = (u8)CORE_APP_PREDICTION_INPUT_BYTES;
         bad[7] = 0u;
         for (u32 i = 0u; i < 8u; ++i) bad[8u + i] = (u8)(i == 0u ? 1u : 0u);
+        memset(bad + 16u, 0, CORE_APP_PREDICTION_INPUT_BYTES);
         for (u32 i = 0u; i < 4u; ++i) bad[16u + i] = (u8)(hostile >> (8u * i));
         ok = client_send(&a, BREAK_NET_MESSAGE_ID_PREDICTION_INPUT, BREAK_PREDICTION_WIRE_VERSION,
                          garbage, sizeof(garbage)) &&
@@ -1860,7 +1861,7 @@ static void scenario_prediction(void) {
         check(ok, "prediction_sent_hostile_batches");
     }
     for (u32 tick = 1u; ok && tick <= NET_CLIENT_PREDICTION_TICKS; ++tick) {
-        u8 in[CORE_APP_PREDICTION_INPUT_BYTES];
+        u8 in[CORE_APP_PREDICTION_INPUT_BYTES] = {0};
         u32 accel = (u32)prediction_accel(tick);
         for (u32 i = 0u; i < 4u; ++i) in[i] = (u8)(accel >> (8u * i));
         ok = break_prediction_apply_input(p, tick, in) == BREAK_PREDICTION_OK;
@@ -1998,7 +1999,7 @@ static void scenario_world_prediction(void) {
     memset(history, 0, sizeof(history));
     ok = break_prediction_create(&cfg, &p) == BREAK_PREDICTION_OK;
     for (u32 i = 0u; ok && i < NET_CLIENT_WORLD_PREDICTION_INPUTS; ++i) {
-        u8 in[CORE_APP_PREDICTION_INPUT_BYTES];
+        u8 in[CORE_APP_PREDICTION_INPUT_BYTES] = {0};
         const u32 accel = (u32)k_world_prediction_accels[i];
         for (u32 b = 0u; b < 4u; ++b) in[b] = (u8)(accel >> (8u * b));
         ok = core_app_prediction_step(NULL, expected_state, in, expected_state);
@@ -2032,7 +2033,7 @@ static void scenario_world_prediction(void) {
                 slots.occupied_slot);
     }
     for (u32 tick = 1u; ok && tick <= NET_CLIENT_WORLD_PREDICTION_INPUTS; ++tick) {
-        u8 in[CORE_APP_PREDICTION_INPUT_BYTES];
+        u8 in[CORE_APP_PREDICTION_INPUT_BYTES] = {0};
         const u32 accel = (u32)k_world_prediction_accels[tick - 1u];
         for (u32 b = 0u; b < 4u; ++b) in[b] = (u8)(accel >> (8u * b));
         ok = break_prediction_apply_input(p, tick, in) == BREAK_PREDICTION_OK;
@@ -2163,7 +2164,7 @@ static bool world_interest_step(NetClient *b, BreakPrediction *p,
     u64 last_tick = 0u;
     const u32 last = 2u * step + 2u;
     for (u32 tick = 2u * step + 1u; tick <= last; ++tick) {
-        u8 in[CORE_APP_PREDICTION_INPUT_BYTES];
+        u8 in[CORE_APP_PREDICTION_INPUT_BYTES] = {0};
         const u32 accel = (u32)k_interest_accels[tick - 1u];
         for (u32 i = 0u; i < 4u; ++i) in[i] = (u8)(accel >> (8u * i));
         if (break_prediction_apply_input(p, tick, in) != BREAK_PREDICTION_OK) return false;
@@ -2470,7 +2471,7 @@ static void scenario_world_reliable_prediction(void) {
     memset(history, 0, sizeof(history));
     ok = break_prediction_create(&cfg, &p) == BREAK_PREDICTION_OK;
     for (u32 tick = 1u; ok && tick <= NET_CLIENT_WORLD_PREDICTION_INPUTS; ++tick) {
-        u8 in[CORE_APP_PREDICTION_INPUT_BYTES];
+        u8 in[CORE_APP_PREDICTION_INPUT_BYTES] = {0};
         const u32 accel = (u32)k_world_prediction_accels[tick - 1u];
         for (u32 b = 0u; b < 4u; ++b) in[b] = (u8)(accel >> (8u * b));
         ok = core_app_prediction_step(NULL, expected_state, in, expected_state) &&
@@ -2607,7 +2608,7 @@ static bool world_reliable_interest_send_step(NetClient *b, BreakPrediction *p,
                                               u8 history[][CORE_APP_PREDICTION_STATE_BYTES],
                                               u32 step) {
     for (u32 tick = 2u * step + 1u; tick <= 2u * step + 2u; ++tick) {
-        u8 in[CORE_APP_PREDICTION_INPUT_BYTES];
+        u8 in[CORE_APP_PREDICTION_INPUT_BYTES] = {0};
         const u32 accel = (u32)k_interest_accels[tick - 1u];
         for (u32 i = 0u; i < 4u; ++i) in[i] = (u8)(accel >> (8u * i));
         if (break_prediction_apply_input(p, tick, in) != BREAK_PREDICTION_OK) return false;

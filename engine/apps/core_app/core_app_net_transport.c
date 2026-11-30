@@ -229,7 +229,7 @@ typedef struct CoreAppNetPredictionInterest {
     bool has_slot;
     u32 slot;
     bool captured;
-    i32 position;
+    i32 position[2];
     bool occupied;
 } CoreAppNetPredictionInterest;
 
@@ -1277,16 +1277,16 @@ static bool net_world_prediction_keep(void *user, const BreakWorldSnapshot *snap
                                       Entity entity) {
     CoreAppNetPredictionInterest *interest = (CoreAppNetPredictionInterest *)user;
     u32 other_slot = 0u;
-    i32 other_position = 0;
+    i32 other_position[2] = {0, 0};
     bool other_occupied = false;
     if (!net_world_prediction_slot_of(entity, &other_slot)) return true;
     if (!interest || !interest->has_slot) return false;
     if (!interest->captured) {
         const Entity viewer = {CORE_APP_WORLD_OBJECT_COUNT + 1u + interest->slot, 1u};
-        net_world_prediction_read(snapshot, viewer, &interest->position, &interest->occupied);
+        net_world_prediction_read(snapshot, viewer, &interest->position[0], &interest->occupied);
         interest->captured = true;
     }
-    net_world_prediction_read(snapshot, entity, &other_position, &other_occupied);
+    net_world_prediction_read(snapshot, entity, &other_position[0], &other_occupied);
     return core_app_prediction_slot_in_interest(interest->slot, interest->position,
                                                 interest->occupied, other_slot, other_position,
                                                 other_occupied, interest->radius);
@@ -3563,10 +3563,12 @@ bool core_app_net_transport_prediction_open_for_test(CoreAppNetTransport *transp
 }
 
 bool core_app_net_transport_prediction_apply_for_test(CoreAppNetTransport *transport, u64 key,
-                                                      i32 accel) {
-    const u32 bits = (u32)accel;
-    const u8 input[CORE_APP_PREDICTION_INPUT_BYTES] = {(u8)bits, (u8)(bits >> 8u),
-                                                       (u8)(bits >> 16u), (u8)(bits >> 24u)};
+                                                      i32 accel_x, i32 accel_y) {
+    const u32 bits_x = (u32)accel_x;
+    const u32 bits_y = (u32)accel_y;
+    const u8 input[CORE_APP_PREDICTION_INPUT_BYTES] = {
+        (u8)bits_x, (u8)(bits_x >> 8u), (u8)(bits_x >> 16u), (u8)(bits_x >> 24u),
+        (u8)bits_y, (u8)(bits_y >> 8u), (u8)(bits_y >> 16u), (u8)(bits_y >> 24u)};
     int slot = transport ? net_slot_find(transport, key) : -1;
     if (slot < 0 || !transport->prediction || !transport->prediction_open[slot]) return false;
     return net_prediction_apply(transport, key, transport->current_tick, input);
