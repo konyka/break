@@ -9,6 +9,8 @@
 #endif
 #include "core_app_net_transport.h"
 
+#include "core_app_identity_shared.h"
+
 #include <ecs/world_session.h>
 #include <network/break_enroll.h>
 #include <network/break_keyring.h>
@@ -346,6 +348,12 @@ struct CoreAppNetTransport {
     u8 identity_directory[CORE_APP_NET_MAX_CONNECTIONS][8];
     char identity_directory_file[512];
     u32 identity_directory_ticks;
+    CoreAppIdentityShared *identity_directory_shared;
+    char identity_directory_shared_file[CORE_APP_NET_PATH_CAPACITY];
+    u32 identity_shared_ticks;
+    bool identity_shared_sync;
+    bool identity_shared_pending[CORE_APP_NET_MAX_CONNECTIONS];
+    u32 identity_shared_candidate[CORE_APP_NET_MAX_CONNECTIONS];
     u64 opened_us[CORE_APP_NET_MAX_CONNECTIONS];
     BreakVoiceReceiver *voice_receivers[CORE_APP_NET_MAX_CONNECTIONS];
     BreakMsgRate voice_rates[CORE_APP_NET_MAX_CONNECTIONS];
@@ -1806,6 +1814,8 @@ static void net_release_slot(CoreAppNetTransport *t, u32 slot, bool close_connec
     t->welcomed[slot] = false;
     t->closing[slot] = false;
     t->session_ids[slot] = 0u;
+    t->identity_shared_pending[slot] = false;
+    t->identity_shared_candidate[slot] = 0u;
     t->level_user_head[slot] = 0u;
     t->level_user_count[slot] = 0u;
     memset(&t->level_user_states[slot], 0, sizeof(t->level_user_states[slot]));
@@ -2262,6 +2272,8 @@ static int net_slot_add(CoreAppNetTransport *t, BreakConnectionKey key) {
             memset(&t->clock[i], 0, sizeof(t->clock[i]));
             clock_offset_init(&t->clock[i].estimator);
             t->session_ids[i] = 0u;
+            t->identity_shared_pending[i] = false;
+            t->identity_shared_candidate[i] = 0u;
             net_slot_record_identity(t, i);
             t->voice_mute_count[i] = 0u;
             t->opened_us[i] = time_microseconds();
@@ -2352,6 +2364,8 @@ static void net_slot_move(CoreAppNetTransport *t, u32 from, u32 to) {
     NET_SLOT_MOVE(clock);
     NET_SLOT_MOVE(session_ids);
     NET_SLOT_MOVE(slot_key_ids);
+    NET_SLOT_MOVE(identity_shared_pending);
+    NET_SLOT_MOVE(identity_shared_candidate);
     NET_SLOT_MOVE(opened_us);
     NET_SLOT_MOVE(voice_receivers);
     NET_SLOT_MOVE(voice_rates);
@@ -2387,6 +2401,40 @@ static void net_slot_move(CoreAppNetTransport *t, u32 from, u32 to) {
 #undef NET_SLOT_MOVE
 }
 
+static void net_identity_shared_resolve_slot(CoreAppNetTransport *t, u32 slot) {
+    CoreAppIdentitySharedOutcome outcome;
+    u32 preferred_slot = 0u;
+    if (!t->identity_directory_shared || !t->identity_shared_pending[slot]) return;
+    outcome = core_app_identity_shared_resolve(t->identity_directory_shared, t->slot_key_ids[slot],
+                                               t->identity_shared_candidate[slot], &preferred_slot);
+    if (outcome.result == CORE_APP_IDENTITY_SHARED_OK ||
+        outcome.result == CORE_APP_IDENTITY_SHARED_DURABILITY_UNKNOWN) {
+        t->identity_shared_pending[slot] = false;
+    }
+}
+
+static bool net_identity_preferred_slot(const CoreAppNetTransport *t, u32 current,
+                                        const u8 key_id[8], u32 *preferred_slot) {
+    if (t->identity_directory_shared) {
+        u32 target = 0u;
+        if (!core_app_identity_shared_lookup(t->identity_directory_shared, key_id, &target) ||
+            target == current || target >= CORE_APP_NET_MAX_CONNECTIONS ||
+            !net_slot_reusable(t, target)) {
+            return false;
+        }
+        *preferred_slot = target;
+        return true;
+    }
+    for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
+        if (i == current || !net_slot_reusable(t, i)) continue;
+        if (memcmp(t->identity_directory[i], key_id, sizeof(t->identity_directory[i])) == 0) {
+            *preferred_slot = i;
+            return true;
+        }
+    }
+    return false;
+}
+
 /* A device that reconnects returns to the slot its key_id used before once
  * that slot has no live connection or asynchronous World work. The directory
  * stays with the slot; only the live connection state moves. */
@@ -2397,15 +2445,9 @@ static void net_reclaim_identity_slots(CoreAppNetTransport *t) {
         if (!t->authenticated[i] || t->closing[i] || t->keys[i] == 0u) continue;
         for (u32 b = 0u; b < 8u; ++b) nonzero = nonzero || t->slot_key_ids[i][b] != 0u;
         if (!nonzero) continue;
-        for (u32 j = 0u; j < CORE_APP_NET_MAX_CONNECTIONS; ++j) {
-            if (j == i || !net_slot_reusable(t, j)) continue;
-            if (memcmp(t->identity_directory[j], t->slot_key_ids[i],
-                       sizeof(t->identity_directory[j])) == 0) {
-                target = j;
-                break;
-            }
+        if (net_identity_preferred_slot(t, i, t->slot_key_ids[i], &target)) {
+            net_slot_move(t, i, target);
         }
-        if (target != CORE_APP_NET_MAX_CONNECTIONS) net_slot_move(t, i, target);
     }
 }
 
@@ -2461,6 +2503,8 @@ static bool net_on_clock_probe(BreakConnectionKey connection,
 
 static void net_close_slot(CoreAppNetTransport *t, u32 i) {
     net_slot_record_identity(t, i);
+    t->identity_shared_pending[i] = false;
+    t->identity_shared_candidate[i] = 0u;
     t->authenticated[i] = false;
     memset(t->slot_key_ids[i], 0, sizeof(t->slot_key_ids[i]));
     if (t->closing[i]) return;
@@ -2479,11 +2523,18 @@ static void net_sync_sessions(CoreAppNetTransport *t, u32 tick) {
         BreakSessionState state = break_session_manager_state(t->manager, key);
         if (state == BREAK_SESSION_AUTHENTICATED && !t->authenticated[i]) {
             char line[160];
+            bool nonzero = false;
             t->authenticated[i] = true;
             t->session_ids[i] = break_session_manager_session_id(t->manager, key);
             /* auth is always installed, so AUTHENTICATED implies AUTH v2 and a
              * key_id; a false return would leave the zeroed id. */
             (void)break_session_manager_key_id(t->manager, key, t->slot_key_ids[i]);
+            for (u32 b = 0u; b < 8u; ++b) nonzero = nonzero || t->slot_key_ids[i][b] != 0u;
+            if (t->identity_directory_shared && nonzero) {
+                t->identity_shared_pending[i] = true;
+                t->identity_shared_candidate[i] = i;
+                net_identity_shared_resolve_slot(t, i);
+            }
             t->stats.authenticated++;
             snprintf(line, sizeof(line),
                      "COREAPPTRACE version=1 event=network_session result=authenticated"
@@ -2499,6 +2550,12 @@ static void net_sync_sessions(CoreAppNetTransport *t, u32 tick) {
             t->stats.auth_timeouts++;
             net_close_slot(t, i);
         }
+    }
+    if (t->identity_shared_sync) {
+        for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
+            net_identity_shared_resolve_slot(t, i);
+        }
+        t->identity_shared_sync = false;
     }
     net_reclaim_identity_slots(t);
 }
@@ -3217,16 +3274,31 @@ static void net_identity_directory_save(CoreAppNetTransport *t) {
 
 static BreakRuntimeError net_start(void *user, FILE *trace) {
     CoreAppNetTransport *t = (CoreAppNetTransport *)user;
-    if (!t || t->started || t->reactor || t->keyring || t->enroll) return BREAK_RUNTIME_INVALID;
+    if (!t || t->started || t->reactor || t->keyring || t->enroll ||
+        t->identity_directory_shared) {
+        return BREAK_RUNTIME_INVALID;
+    }
     BreakNetReactorConfig reactor_config;
     BreakSessionConfig session_config;
     BreakNetTlsConfig tls;
+    CoreAppIdentitySharedConfig identity_config;
     SnowEndpoint *endpoint = NULL;
     SnowStatus status = SNOW_OK;
     const char *stage = t->keyring_file[0] != '\0' ? "keyring" : "psk";
     t->trace = trace;
-    stage = "identity_directory";
-    if (!net_identity_directory_load(t)) goto fail;
+    if (t->identity_directory_shared_file[0] != '\0') {
+        stage = "identity_directory_shared";
+        memset(&identity_config, 0, sizeof(identity_config));
+        identity_config.path = t->identity_directory_shared_file;
+        identity_config.slot_capacity = CORE_APP_NET_MAX_CONNECTIONS;
+        t->identity_directory_shared = core_app_identity_shared_create(&identity_config, NULL);
+        if (!t->identity_directory_shared) goto fail;
+        t->identity_shared_ticks = 0u;
+        t->identity_shared_sync = false;
+    } else {
+        stage = "identity_directory";
+        if (!net_identity_directory_load(t)) goto fail;
+    }
     stage = t->keyring_file[0] != '\0' ? "keyring" : "psk";
     if (t->keyring_file[0] != '\0') {
         t->keyring = break_keyring_create(CORE_APP_NET_KEYRING_CAPACITY);
@@ -3350,6 +3422,10 @@ static void net_tick(void *user, u32 tick, u64 level_generation,
     if (!t || !t->started) return;
     t->live_generation = level_generation;
     t->current_tick = tick;
+    if (t->identity_directory_shared && ++t->identity_shared_ticks >= 60u) {
+        t->identity_shared_ticks = 0u;
+        t->identity_shared_sync = true;
+    }
     if (t->identity_directory_file[0] != '\0' && ++t->identity_directory_ticks >= 60u) {
         t->identity_directory_ticks = 0u;
         net_identity_directory_save(t);
@@ -3688,6 +3764,14 @@ static BreakRuntimeError net_destroy(void *user) {
         break_keyring_destroy(t->keyring);
         t->keyring = NULL;
     }
+    if (reactor_stopped && !t->auth_installed && t->identity_directory_shared) {
+        core_app_identity_shared_destroy(t->identity_directory_shared);
+        t->identity_directory_shared = NULL;
+        t->identity_shared_ticks = 0u;
+        t->identity_shared_sync = false;
+        memset(t->identity_shared_pending, 0, sizeof(t->identity_shared_pending));
+        memset(t->identity_shared_candidate, 0, sizeof(t->identity_shared_candidate));
+    }
     t->trace = NULL;
     return result;
 }
@@ -3709,9 +3793,14 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
                    config->enroll_codes_file)) ||
         (config->enroll_per_ip_per_minute != 0u && !config->enroll_codes_file) ||
         !net_copy(t->port_file, sizeof(t->port_file), config->port_file) ||
+        (config->identity_directory_shared_file && !config->keyring_file) ||
+        (config->identity_directory_shared_file && config->identity_directory_file) ||
         (config->identity_directory_file &&
          !net_copy(t->identity_directory_file, sizeof(t->identity_directory_file),
                    config->identity_directory_file)) ||
+        (config->identity_directory_shared_file &&
+         !net_copy(t->identity_directory_shared_file, sizeof(t->identity_directory_shared_file),
+                   config->identity_directory_shared_file)) ||
         config->poll_ms > CORE_APP_NET_MAX_POLL_MS ||
         (config->level_users && (!config->world_replication || !config->prediction)) ||
         (config->prediction_anonymous && (!config->world_replication || !config->prediction)) ||
@@ -4071,13 +4160,15 @@ BreakNetReactor *core_app_net_transport_reactor_for_test(CoreAppNetTransport *tr
 }
 
 bool core_app_net_transport_reclaim_for_test(CoreAppNetTransport *transport) {
-    if (!transport) return false;
+    if (!transport || transport->auth_installed) return false;
     if (transport->reactor && !break_net_reactor_stop(transport->reactor, 1000u)) return false;
     if (transport->reactor) break_net_reactor_destroy(transport->reactor);
     if (transport->acceptor) SnowAcceptorDestroy(transport->acceptor);
     net_aspect_destroy(transport);
     net_world_destroy(transport);
     net_release_baselines(transport);
+    core_app_identity_shared_destroy(transport->identity_directory_shared);
+    transport->identity_directory_shared = NULL;
     free(transport);
     return true;
 }

@@ -361,6 +361,24 @@ if(NETWORK_ENABLED AND NETWORK_TRANSPORT)
     if(NOT help_out MATCHES "--identity-directory-file PATH")
         record_error("help does not list --identity-directory-file PATH: ${help_out}")
     endif()
+    expect_exit(shared_identity_empty 2 --identity-directory-shared-file=)
+    expect_last_error(shared_identity_empty
+        "--identity-directory-shared-file requires a nonempty path")
+    expect_exit(shared_identity_requires_keyring 2 ${interest_network}
+        --identity-directory-shared-file shared.dir)
+    expect_last_error(shared_identity_requires_keyring
+        "--identity-directory-shared-file requires --keyring-file")
+    expect_exit(shared_identity_conflicts_local 2 ${interest_network}
+        --identity-directory-file local.dir --identity-directory-shared-file shared.dir)
+    expect_last_error(shared_identity_conflicts_local
+        "--identity-directory-shared-file conflicts with --identity-directory-file")
+    set(shared_keyring_network --network --bind 127.0.0.1:0 --tls-cert c.pem --tls-key k.pem
+        --keyring-file shared.keyring --port-file port.txt)
+    expect_runtime_failed(shared_identity_reaches_runtime ${shared_keyring_network}
+        --identity-directory-shared-file shared.dir)
+    if(NOT help_out MATCHES "--identity-directory-shared-file PATH")
+        record_error("help does not list --identity-directory-shared-file PATH: ${help_out}")
+    endif()
     expect_exit(level_users_replay_with_network 2 --network --level-users-replay users.log)
     expect_last_error(level_users_replay_with_network
         "--level-users-replay conflicts with --network")

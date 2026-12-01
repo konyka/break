@@ -82,6 +82,11 @@ typedef struct CoreAppNetTransportConfig {
      * every 60 ticks, so a device keeps its slot across a server restart.
      * Without it the directory lives only in memory. */
     const char *identity_directory_file;
+    /* Optional shared identity directory (--identity-directory-shared-file):
+     * registers a device's first slot immediately and looks up its preferred
+     * slot on reconnect. Requires keyring_file and is mutually exclusive with
+     * identity_directory_file. */
+    const char *identity_directory_shared_file;
     /* Group culling (--prediction-interest-same-group): another slot is
      * published only when the first four bytes of its key_id match the viewer's
      * (the deployment's group id), in addition to the other interest rules.

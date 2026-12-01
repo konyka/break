@@ -68,6 +68,7 @@ static void print_help(void) {
          "  --interest-cull-fixed-objects\n"
          "  --prediction-interest-same-group\n"
          "  --identity-directory-file PATH\n"
+         "  --identity-directory-shared-file PATH\n"
          "  --prediction-interest-radius N (1..1000000)\n"
          "  --level-users-record PATH (requires the level user hooks)\n"
 #endif
@@ -386,6 +387,13 @@ static int core_app_main(int argc, char **argv) {
             if (matched < 0) return cli_error("--identity-directory-file requires a nonempty path");
             net_config.identity_directory_file = value;
             net_option_seen = true;
+        } else if ((matched = take_value(argc, argv, &i, "--identity-directory-shared-file",
+                                         &value)) != 0) {
+            if (matched < 0) {
+                return cli_error("--identity-directory-shared-file requires a nonempty path");
+            }
+            net_config.identity_directory_shared_file = value;
+            net_option_seen = true;
         } else if (strcmp(argv[i], "--prediction-interest-same-group") == 0) {
             net_config.prediction_interest_same_group = true;
             net_option_seen = true;
@@ -456,6 +464,11 @@ static int core_app_main(int argc, char **argv) {
 #if CORE_APP_NET_TRANSPORT
     if (net_option_seen && !config.network)
         return cli_error("network options require --network");
+    if (net_config.identity_directory_shared_file && net_config.identity_directory_file) {
+        return cli_error("--identity-directory-shared-file conflicts with --identity-directory-file");
+    }
+    if (net_config.identity_directory_shared_file && !net_config.keyring_file)
+        return cli_error("--identity-directory-shared-file requires --keyring-file");
     if (net_config.world_reliable_publish && !net_config.world_replication)
         return cli_error("--world-reliable requires --world-replication");
     if (net_config.prediction_interest_same_group &&

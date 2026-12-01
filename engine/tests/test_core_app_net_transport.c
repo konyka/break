@@ -8522,6 +8522,288 @@ TEST(identity_directory_persists_across_a_restart) {
     (void)remove(directory);
 }
 
+TEST(shared_identity_requires_keyring_and_rejects_local_directory) {
+    CoreAppNetTransportConfig config;
+    CoreAppNetTransport *transport;
+    memset(&config, 0, sizeof(config));
+    config.bind = "127.0.0.1:0";
+    config.tls_cert = "c.pem";
+    config.tls_key = "k.pem";
+    config.port_file = "port.txt";
+    config.psk_env = k_psk_env;
+    config.identity_directory_shared_file = "shared.dir";
+    ASSERT_TRUE(core_app_net_transport_create(&config) == NULL);
+    config.psk_env = NULL;
+    config.keyring_file = "ring.txt";
+    config.identity_directory_file = "local.dir";
+    ASSERT_TRUE(core_app_net_transport_create(&config) == NULL);
+    config.identity_directory_file = NULL;
+    transport = core_app_net_transport_create(&config);
+    ASSERT_NOT_NULL(transport);
+    core_app_net_transport_free(transport);
+}
+
+TEST(shared_identity_reconnect_uses_recorded_slot_after_restart) {
+    RingFixture f;
+    RingClient a;
+    RingClient b;
+    RingClient a2;
+    CoreAppNetConnectionTestView view;
+    char shared[256];
+    char lock[320];
+    u8 psk[32];
+    u64 key_a2;
+    bool stopped;
+    test_tmp(shared, sizeof(shared), "core_app_shared_identity_restart");
+    snprintf(lock, sizeof(lock), "%s.lock", shared);
+    (void)remove(shared);
+    (void)remove(lock);
+    ring_fixture_paths(&f, "core_app_shared_identity_restart");
+    f.config.identity_directory_shared_file = shared;
+    ring_client_init(&a);
+    ring_client_init(&b);
+    ring_client_init(&a2);
+    ASSERT_TRUE(ring_write(f.ring, true, true));
+    ASSERT_TRUE(ring_fixture_start(&f));
+    ASSERT_EQ(ring_connect(&b, &f, k_ring_id_b, 0x50u), 1);
+    ASSERT_EQ(ring_connect(&a, &f, k_ring_id_a, 0x10u), 1);
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(f.transport, 0u, &view));
+    ASSERT_TRUE(view.key != 0u && view.authenticated);
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(f.transport, 1u, &view));
+    ASSERT_TRUE(view.key != 0u && view.authenticated);
+    ASSERT_TRUE(file_exists(shared));
+    ring_client_close(&a);
+    ring_client_close(&b);
+    for (u32 i = 0u; i < 400u && ring_open_slots(&f) != 0u; ++i) ring_tick(&f);
+    ASSERT_EQ(ring_open_slots(&f), 0u);
+    stopped = ring_fixture_stop(&f);
+    ASSERT_TRUE(stopped);
+    ASSERT_TRUE(ring_fixture_restart(&f));
+
+    ASSERT_TRUE(ring_client_open(&a2, &f));
+    ring_tick(&f);
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(f.transport, 0u, &view));
+    key_a2 = view.key;
+    ASSERT_TRUE(key_a2 != 0u);
+    ASSERT_FALSE(view.authenticated);
+    ASSERT_EQ(core_app_net_transport_world_slot_for_test(f.transport, key_a2), 0);
+    ring_psk(psk, 0x10u);
+    ASSERT_TRUE(ring_client_auth(&a2, k_ring_id_a, psk));
+    ASSERT_EQ(ring_client_wait_welcome(&a2, 5000u), 1);
+    ASSERT_EQ(core_app_net_transport_world_slot_for_test(f.transport, key_a2), 1);
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(f.transport, 1u, &view));
+    ASSERT_TRUE(view.key == key_a2 && view.authenticated);
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(f.transport, 0u, &view));
+    ASSERT_EQ(view.key, 0u);
+    ring_client_close(&a2);
+    stopped = ring_fixture_stop(&f);
+    ring_fixture_dispose(&f);
+    (void)remove(shared);
+    (void)remove(lock);
+    ASSERT_TRUE(stopped);
+}
+
+TEST(shared_identity_reclaim_waits_for_pending_close) {
+    RingFixture f;
+    RingClient a;
+    RingClient a2;
+    AspectTransportFixture world_seam;
+    CoreAppNetWorldTestView world;
+    CoreAppNetConnectionTestView old_before;
+    CoreAppNetConnectionTestView old_pending;
+    CoreAppNetConnectionTestView old_after;
+    CoreAppNetConnectionTestView new_after;
+    World *pending_diagnostic = NULL;
+    const u64 pending_key = UINT64_C(0x70000010a);
+    const u64 control_key = UINT64_C(0x70000010b);
+    char shared[256];
+    char lock[320];
+    u64 key_a = 0u;
+    u64 key_a2 = 0u;
+    int slot_a = -1;
+    int slot_a2 = -1;
+    int reclaimed_slot = -1;
+    bool started;
+    bool control_pending;
+    bool close_pending = false;
+    bool authenticated = false;
+    bool reclaim_deferred = false;
+    bool stopped;
+    test_tmp(shared, sizeof(shared), "core_app_shared_identity_pending_close");
+    snprintf(lock, sizeof(lock), "%s.lock", shared);
+    (void)remove(shared);
+    (void)remove(lock);
+    ring_fixture_paths(&f, "core_app_shared_identity_pending_close");
+    f.config.identity_directory_shared_file = shared;
+    ring_client_init(&a);
+    ring_client_init(&a2);
+    ASSERT_TRUE(ring_write(f.ring, true, false));
+    started = ring_world_prediction_start(&f);
+    ASSERT_TRUE(started);
+    ASSERT_EQ(ring_connect(&a, &f, k_ring_id_a, 0x10u), 1);
+    ring_tick(&f);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(f.transport, &world) && world.created);
+    slot_a = ring_world_slot_with_identity(&world, ring_key_id_u64(k_ring_id_a));
+    ASSERT_TRUE(slot_a >= 0);
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(f.transport, (u32)slot_a, &old_before));
+    key_a = old_before.key;
+
+    ASSERT_TRUE(ring_client_open(&a2, &f));
+    for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
+        CoreAppNetConnectionTestView candidate;
+        ASSERT_TRUE(core_app_net_transport_connection_for_test(f.transport, i, &candidate));
+        if (candidate.key != 0u && candidate.key != key_a) {
+            slot_a2 = (int)i;
+            key_a2 = candidate.key;
+            break;
+        }
+    }
+    ASSERT_TRUE(slot_a2 >= 0 && key_a2 != 0u);
+
+    ring_client_close(&a);
+    for (u32 i = 0u; i < 100u; ++i) {
+        ring_tick(&f);
+        ASSERT_TRUE(core_app_net_transport_connection_for_test(f.transport, (u32)slot_a,
+                                                               &old_pending));
+        if (old_pending.key == 0u && !old_pending.world_open &&
+            old_pending.world_transition_kind == 0u &&
+            old_pending.world_diagnostic == NULL) {
+            break;
+        }
+    }
+    ASSERT_TRUE(old_pending.key == 0u && !old_pending.world_open &&
+                old_pending.world_transition_kind == 0u &&
+                old_pending.world_diagnostic == NULL);
+    ASSERT_TRUE(core_app_net_transport_world_open_for_test(f.transport, pending_key));
+    ASSERT_EQ(core_app_net_transport_world_slot_for_test(f.transport, pending_key), slot_a);
+    ASSERT_TRUE(core_app_net_transport_world_open_for_test(f.transport, control_key));
+    memset(&world_seam, 0, sizeof(world_seam));
+    world_seam.transport = f.transport;
+    world_seam.reactor = core_app_net_transport_reactor_for_test(f.transport);
+    world_clear_outbound(&world_seam);
+    control_pending = world_make_control_pending(&world_seam, control_key, 92u);
+    ASSERT_TRUE(control_pending);
+    core_app_net_transport_world_disconnect_for_test(f.transport, pending_key);
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(f.transport, (u32)slot_a,
+                                                           &old_pending));
+    pending_diagnostic = old_pending.world_diagnostic;
+    close_pending = old_pending.key == 0u &&
+                    (old_pending.world_open || old_pending.world_transition_kind != 0u) &&
+                    pending_diagnostic != NULL;
+    ASSERT_TRUE(close_pending);
+
+    {
+        u8 psk[32];
+        ring_psk(psk, 0x10u);
+        ASSERT_TRUE(ring_client_auth(&a2, k_ring_id_a, psk));
+    }
+    core_app_net_transport_pump_for_test(f.transport);
+    reclaimed_slot = core_app_net_transport_world_slot_for_test(f.transport, key_a2);
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(f.transport, (u32)slot_a, &old_after));
+    ASSERT_TRUE(reclaimed_slot >= 0);
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(f.transport, (u32)reclaimed_slot,
+                                                           &new_after));
+    authenticated = new_after.authenticated;
+    reclaim_deferred = reclaimed_slot == slot_a2 && old_after.key == 0u &&
+                       old_after.world_diagnostic == pending_diagnostic &&
+                       (old_after.world_open || old_after.world_transition_kind != 0u);
+
+    world_clear_outbound(&world_seam);
+    core_app_net_transport_world_drain_for_test(f.transport, 21u);
+    core_app_net_transport_world_drain_for_test(f.transport, 22u);
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(f.transport, (u32)slot_a, &old_after));
+    const bool close_finished = old_after.key == 0u && !old_after.world_open &&
+                                old_after.world_transition_kind == 0u &&
+                                old_after.world_transition_key == 0u &&
+                                !old_after.world_admission_pending &&
+                                old_after.world_diagnostic == NULL &&
+                                old_after.world_pending_diagnostic == NULL;
+    core_app_net_transport_pump_for_test(f.transport);
+    reclaimed_slot = core_app_net_transport_world_slot_for_test(f.transport, key_a2);
+    ASSERT_EQ(reclaimed_slot, slot_a);
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(f.transport, (u32)slot_a, &new_after));
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(f.transport, (u32)slot_a2,
+                                                           &old_pending));
+    const bool reclaim_finished = new_after.key == key_a2 && new_after.authenticated &&
+                                  new_after.world_open && new_after.world_diagnostic != NULL &&
+                                  new_after.world_diagnostic != pending_diagnostic &&
+                                  old_pending.key == 0u && old_pending.world_diagnostic == NULL &&
+                                  old_pending.world_pending_diagnostic == NULL;
+    ring_client_close(&a2);
+    stopped = ring_world_prediction_stop(&f);
+    ring_fixture_dispose(&f);
+    (void)remove(shared);
+    (void)remove(lock);
+    ASSERT_TRUE(authenticated);
+    ASSERT_TRUE(reclaim_deferred);
+    ASSERT_TRUE(close_finished);
+    ASSERT_TRUE(reclaim_finished);
+    ASSERT_TRUE(stopped);
+}
+
+TEST(shared_identity_default_off_preserves_local_directory_behavior) {
+    RingFixture f;
+    RingClient a;
+    RingClient b;
+    RingClient a2;
+    CoreAppNetConnectionTestView view;
+    char directory[256];
+    char lock[320];
+    char text[1024];
+    usize size;
+    FILE *file;
+    u8 psk[32];
+    u64 key_a2;
+    bool stopped;
+    test_tmp(directory, sizeof(directory), "core_app_shared_identity_default_off");
+    snprintf(lock, sizeof(lock), "%s.lock", directory);
+    (void)remove(directory);
+    (void)remove(lock);
+    ring_fixture_paths(&f, "core_app_shared_identity_default_off");
+    f.config.identity_directory_file = directory;
+    ring_client_init(&a);
+    ring_client_init(&b);
+    ring_client_init(&a2);
+    ASSERT_TRUE(ring_write(f.ring, true, true));
+    ASSERT_TRUE(ring_fixture_start(&f));
+    ASSERT_EQ(ring_connect(&b, &f, k_ring_id_b, 0x50u), 1);
+    ASSERT_EQ(ring_connect(&a, &f, k_ring_id_a, 0x10u), 1);
+    for (u32 i = 0u; i < 60u; ++i) ring_tick(&f);
+    file = fopen(directory, "rb");
+    ASSERT_NOT_NULL(file);
+    size = fread(text, 1u, sizeof(text) - 1u, file);
+    ASSERT_EQ(fclose(file), 0);
+    text[size] = '\0';
+    ASSERT_STR_EQ(text, "# core_app identity directory 1\n"
+                        "0 6465766963653062\n"
+                        "1 6465766963653061\n");
+    ASSERT_EQ(ring_trace_count(f.trace,
+                               "event=identity_directory_save result=saved stage=commit\n"), 1u);
+    ASSERT_EQ(ring_trace_count(f.trace, "identity_directory_shared"), 0u);
+    ASSERT_FALSE(file_exists(lock));
+    ring_client_close(&a);
+    ring_client_close(&b);
+    for (u32 i = 0u; i < 400u && ring_open_slots(&f) != 0u; ++i) ring_tick(&f);
+    ASSERT_EQ(ring_open_slots(&f), 0u);
+
+    ASSERT_TRUE(ring_client_open(&a2, &f));
+    ring_tick(&f);
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(f.transport, 0u, &view));
+    key_a2 = view.key;
+    ASSERT_TRUE(key_a2 != 0u);
+    ASSERT_EQ(core_app_net_transport_world_slot_for_test(f.transport, key_a2), 0);
+    ring_psk(psk, 0x10u);
+    ASSERT_TRUE(ring_client_auth(&a2, k_ring_id_a, psk));
+    ASSERT_EQ(ring_client_wait_welcome(&a2, 5000u), 1);
+    ASSERT_EQ(core_app_net_transport_world_slot_for_test(f.transport, key_a2), 1);
+    ring_client_close(&a2);
+    stopped = ring_fixture_stop(&f);
+    ring_fixture_dispose(&f);
+    (void)remove(directory);
+    (void)remove(lock);
+    ASSERT_TRUE(stopped);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(destroy_reports_stop_timeout_and_keeps_the_reactor);
     RUN_TEST(voice_frame_counts_invalid_and_skipped_frames);
@@ -8648,4 +8930,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(identity_directory_open_error_is_not_first_run);
     RUN_TEST(identity_directory_rejects_malformed_files_and_recovers);
     RUN_TEST(identity_directory_persists_across_a_restart);
+    RUN_TEST(shared_identity_requires_keyring_and_rejects_local_directory);
+    RUN_TEST(shared_identity_reconnect_uses_recorded_slot_after_restart);
+    RUN_TEST(shared_identity_reclaim_waits_for_pending_close);
+    RUN_TEST(shared_identity_default_off_preserves_local_directory_behavior);
 TEST_MAIN_END()

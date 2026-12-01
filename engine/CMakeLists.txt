@@ -5994,7 +5994,8 @@ endif()
         # Transport unit test: drives the real hooks against break_net_test so
         # a step held on another thread forces the reactor stop to time out.
         add_executable(test_core_app_net_transport tests/test_core_app_net_transport.c
-            apps/core_app/core_app_net_transport.c src/network/network.c src/platform/platform_fs.c
+            apps/core_app/core_app_net_transport.c apps/core_app/core_app_identity_shared.c
+            src/network/network.c src/platform/platform_fs.c
             src/platform/keyring_lock.c
             src/core/trace_core_app.c src/core/clock_offset.c
             src/platform/time.c src/physics/physics_sync.c src/physics/physics.c
@@ -6004,6 +6005,7 @@ endif()
             ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app ${TEST_INCLUDE_DIRS})
         target_compile_definitions(test_core_app_net_transport PRIVATE
             CORE_APP_NET_TRANSPORT=1 CORE_APP_NET_TRANSPORT_TESTING=1
+            CORE_APP_IDENTITY_SHARED_TESTING=1
             ENGINE_PLATFORM_LINUX=1 _POSIX_C_SOURCE=200809L
             CORE_APP_TEST_SSL_FIXTURE_DIR=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl)
         # runtime_core: the transport publishes reactor events on the bus,
