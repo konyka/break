@@ -47,10 +47,12 @@ static const char k_valid_two[] =
     "# core_app shared identity directory 1\n"
     "6465766963653061 1\n"
     "6465766963653062 1\n";
+#if !defined(_WIN32)
 static const char k_valid_union[] =
     "# core_app shared identity directory 1\n"
     "6465766963653061 0\n"
     "6465766963653062 1\n";
+#endif
 static const char k_valid_three[] =
     "# core_app shared identity directory 1\n"
     "6465766963653061 1\n"

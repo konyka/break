@@ -93,7 +93,7 @@ if(DEFINED ZIG_EXECUTABLE AND NOT "${ZIG_EXECUTABLE}" STREQUAL "")
     execute_process(
         COMMAND "${ZIG_EXECUTABLE}" cc --target=x86_64-windows-gnu -std=c11
             -D_WIN32=1 -DCORE_APP_IDENTITY_SHARED_TESTING=1
-            -Wall -Wextra -Wpedantic -Werror
+            -Wall -Wextra -Wpedantic -Wconversion -Werror
             "-I${ENGINE_SOURCE_DIR}/src" "-I${ENGINE_SOURCE_DIR}/external"
             "-I${ENGINE_SOURCE_DIR}/apps/core_app"
             -c "${SHARED_SOURCE}" -o "${WORK}/core_app_identity_shared_windows.obj"
@@ -108,8 +108,27 @@ if(DEFINED ZIG_EXECUTABLE AND NOT "${ZIG_EXECUTABLE}" STREQUAL "")
     if(NOT EXISTS "${WORK}/core_app_identity_shared_windows.obj")
         message(FATAL_ERROR "Zig reported success without producing the Win32 object")
     endif()
+    execute_process(
+        COMMAND "${ZIG_EXECUTABLE}" cc --target=x86_64-windows-gnu -std=c11
+            -D_WIN32=1 -DCORE_APP_IDENTITY_SHARED_TESTING=1
+            -Wall -Wextra -Wpedantic -Wconversion -Werror
+            "-I${ENGINE_SOURCE_DIR}/src" "-I${ENGINE_SOURCE_DIR}/external"
+            "-I${ENGINE_SOURCE_DIR}/apps/core_app"
+            -c "${ENGINE_SOURCE_DIR}/tests/test_core_app_identity_shared.c"
+            -o "${WORK}/test_core_app_identity_shared_windows.obj"
+        RESULT_VARIABLE zig_test_result
+        OUTPUT_VARIABLE zig_test_output
+        ERROR_VARIABLE zig_test_error
+        TIMEOUT 120)
+    if(NOT zig_test_result EQUAL 0)
+        message(FATAL_ERROR
+            "Win32 shared identity test Zig compile failed (${zig_test_result}):\n${zig_test_output}${zig_test_error}")
+    endif()
+    if(NOT EXISTS "${WORK}/test_core_app_identity_shared_windows.obj")
+        message(FATAL_ERROR "Zig reported success without producing the Win32 test object")
+    endif()
     message(STATUS
-        "Win32 shared identity sidecar compiled with Zig; no Windows runtime was executed")
+        "Win32 shared identity sources and test compiled with Zig; no Windows runtime was executed")
 else()
     message(STATUS "Win32 shared identity sidecar Zig compile not configured; source contract only")
 endif()

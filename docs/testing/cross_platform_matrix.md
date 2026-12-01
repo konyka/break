@@ -460,3 +460,25 @@ ctest --test-dir build-enroll-win --output-on-failure `
 实现改为严格 UTF-8 转换、`CreateFileW` + `FILE_FLAG_OPEN_REPARSE_POINT`、同一 HANDLE 属性验证及 `_open_osfhandle` 所有权转移，关闭 CRT `_open` 跟随 regular target 后仅靠 post-open 属性判断的缺口；POSIX 行为不变。
 
 Windows 原生验收仍必须执行上一节目录、锁、rename、独立写进程及真实 TLS 计划，并用原生 reparse point/symlink 指向已知 regular target，逐项验证 create/refresh/resolve 在锁和数据 I/O 前 FAILED/OPEN、target 与数据字节不变。当前 Zig object 未在 Windows 执行；Windows CI 等独立 focused review 和获授权 push 后再核验，此处不预写结果。
+
+
+### 2026-12-01 共享身份目录：Windows CI 编译失败修复（未做 Windows runtime）
+
+本节记录 `bf148cc4` 的实际远端失败和本地交叉编译修复，不改变前述 Windows 原生补验计划，也不预写修复提交 push 后的 CI 结果。
+
+| 远端通道 | 实际 ID 与失败原因 |
+|---|---|
+| 主 CI，Windows + MSVC (headless) | run [46670155844](https://github.com/konyka/break/actions/runs/46670155844)，job [142722848765](https://github.com/konyka/break/actions/runs/46670155844/job/142722848765)：Build 在 `core_app_identity_shared.c:250` 失败，`C2220` / `C4267`，即 `/WX` 下 `size_t` 到 Win32 `_read` 的 `unsigned int` 长度参数可能丢失数据。 |
+| 主 CI，Windows + Clang / Clang ASan / MinGW GCC | 同一 run 的 jobs [142722848945](https://github.com/konyka/break/actions/runs/46670155844/job/142722848945)、[142722848841](https://github.com/konyka/break/actions/runs/46670155844/job/142722848841)、[142722849070](https://github.com/konyka/break/actions/runs/46670155844/job/142722849070)：`test_core_app_identity_shared.c:50` 的 `k_valid_union` 在排除 POSIX fork 用例后未使用，`-Werror` 将 unused-const-variable 提升为错误。 |
+| windows-d3d12，Windows + D3D12 | run [46670154714](https://github.com/konyka/break/actions/runs/46670154714)，job [142722845368](https://github.com/konyka/break/actions/runs/46670154714/job/142722845368)：Clang 在同一行因 `-Werror,-Wunused-const-variable` 失败。 |
+
+本地 Zig 0.16.0 在修改前用 `--target=x86_64-windows-gnu -std=c11 -D_WIN32=1 -DCORE_APP_IDENTITY_SHARED_TESTING=1 -Wall -Wextra -Wpedantic -Wconversion -Werror` 直接编译真实 production/test 源，分别稳定复现 `-Wshorten-64-to-32` 和 `-Wunused-const-variable`。最小修复是只对 `k_valid_union` 声明加非 Windows guard，以及把读取字节数显式转为 `unsigned int`；19,496 字节缓冲区上界保证转换不截断。`test_core_app_identity_shared_windows.cmake` 现用同一参数集直接编译两个源并要求两个 object 均生成，加入 `-Wconversion` 作为持续回归门。修改后两个独立 Zig 命令均退出 0、无诊断。
+
+| 本地实际验证 | 结果 |
+|---|---|
+| 普通 / ASan+UBSan+leak / TSan 库级直接测试 | 三种树均为共享目录 26/26、transport 141/141、锁 5/5；无 sanitizer 报告。真实 core_app/Lua 未在 TSan 下运行。 |
+| 两个真实共享身份 TLS 场景 | 普通 2/2（12.11 秒）；ASan+UBSan+leak 2/2（23.33 秒）。 |
+| Windows 源码与命名/target 合同 | 共享目录 Windows 合同、Win32 锁合同、core_app/repo 命名合同、core_app target 合同共 5/5。 |
+| 普通全量 | 完整构建成功；530 项注册，526 项执行通过、0 失败、4 项条件 skip，423.52 秒。实际 skip：`test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`。 |
+
+这些结果不是 Windows runtime 证据。原生 Windows 的目录/锁行为、reparse point、多写者、rename、真实 OS lock fault 和 TLS 场景仍为 NOT RUN，须按前述计划验收；新的 Windows CI 也只能在获授权 push 后核验。完整命令与 RED/GREEN 原文见 `.superpowers/sdd/2026-12-01-shared-identity-directory/windows-ci-fix-report.md`。

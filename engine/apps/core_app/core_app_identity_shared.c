@@ -247,7 +247,7 @@ static CoreAppIdentitySharedOutcome shared_read_data(CoreAppIdentityShared *shar
     shared->initial_creation_permitted = false;
     while (*size < sizeof(shared->read_buffer)) {
         int got = (int)SHARED_READ(fd, shared->read_buffer + *size,
-                                   sizeof(shared->read_buffer) - *size);
+                                   (unsigned int)(sizeof(shared->read_buffer) - *size));
         if (got > 0) {
             *size += (usize)got;
             continue;
