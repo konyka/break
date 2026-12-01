@@ -356,8 +356,8 @@ static bool level_user_stream_read_line(FILE *file, char *buffer, usize capacity
             *out_eof = length == 0u;
             break;
         }
-        if (c == 0 || length + 1u >= capacity) return false;
         if (c == '\n') break;
+        if (c == 0 || length + 1u >= capacity) return false;
         buffer[length++] = (char)c;
     }
     buffer[length] = '\0';
