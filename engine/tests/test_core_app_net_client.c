@@ -17,7 +17,9 @@
  * "world-prediction" checks that a --world-replication --prediction server
  * puts the peer's prediction body into its World slot entity;
  * "world-reliable-prediction" checks the same slot on the reliable path of a
- * --world-reliable --prediction server; "world-prediction-interest" checks
+ * --world-reliable --prediction server; "world-slot" holds one key's connection
+ * until its rebuilt World slot reaches a requested index and a hold file appears;
+ * "world-prediction-interest" checks
  * that a --prediction-interest-radius server shows one device's slot to
  * another only within the radius; "world-reliable-prediction-interest" checks
  * the same on the reliable path of a --world-reliable server; "enroll"
@@ -29,7 +31,10 @@
  *         world|prediction|world-reliable|world-prediction|world-reliable-prediction|
  *         world-prediction-interest|world-reliable-prediction-interest]
  *        [--trace PATH]
- * The PSK is read from CORE_APP_TEST_PSK (64 hex digits). With --trace the
+ *        test_core_app_net_client PORT_FILE REPORT_FILE world-slot EXPECTED_SLOT HOLD_FILE
+ * The PSK is read from CORE_APP_TEST_PSK (64 hex digits). world-slot also reads
+ * CORE_APP_TEST_KEY_ID (16 hex digits); all other modes authenticate as coreapp1.
+ * With --trace the
  * peer writes its own core_app-format trace: one
  * event=network_session_welcome line per accepted welcome, so trace_merge
  * can read the session from the peer's own document instead of being told
@@ -3806,6 +3811,117 @@ static void scenario_world_level_users(void) {
     break_prediction_destroy(p);
 }
 
+static bool world_slot_find_own(const WorldPeer *peer, const u8 key_id[8], u32 *out_slot) {
+    const u64 wanted = le64(key_id);
+    bool found = false;
+    *out_slot = 0u;
+    for (u32 i = 0u; i < NET_CLIENT_WORLD_PREDICTION_SLOTS; ++i) {
+        const Entity entity = {3u + i, 1u};
+        const u32 *flags = (const u32 *)world_get_component(peer->world, entity, 9u);
+        const u64 *identity = (const u64 *)world_get_component(peer->world, entity, 10u);
+        if (!flags || !identity || (*flags & 1u) == 0u || *identity != wanted) continue;
+        if (found) return false;
+        found = true;
+        *out_slot = i;
+    }
+    return found;
+}
+
+static bool world_slot_publish_report(const char *report_path, const char *suffix, u32 slot,
+                                      const u8 key_id[8], u32 packets) {
+    char path[512];
+    char temporary[520];
+    FILE *file;
+    bool ok;
+    int path_size = snprintf(path, sizeof(path), "%s%s", report_path, suffix);
+    int temporary_size = snprintf(temporary, sizeof(temporary), "%s.tmp", path);
+    if (path_size <= 0 || (usize)path_size >= sizeof(path) || temporary_size <= 0 ||
+        (usize)temporary_size >= sizeof(temporary)) {
+        return false;
+    }
+    file = fopen(temporary, "wb");
+    if (!file) return false;
+    ok = fprintf(file, "slot=%u identity=", slot) > 0;
+    for (u32 i = 0u; i < 8u; ++i) ok = ok && fprintf(file, "%02x", key_id[i]) > 0;
+    ok = ok && fprintf(file, " packets=%u\n", packets) > 0;
+    if (fclose(file) != 0) ok = false;
+    if (ok && rename(temporary, path) != 0) ok = false;
+    if (!ok) (void)remove(temporary);
+    return ok;
+}
+
+static void scenario_world_slot(u32 expected_slot, const char *hold_file, const char *report_path,
+                                const u8 key_id[8]) {
+    NetClient a;
+    WorldPeer peer;
+    CoreAppSnapshot snapshot;
+    WorldAttempt last;
+    u32 actual_slot = 0u;
+    u32 initial_slot = NET_CLIENT_WORLD_PREDICTION_SLOTS;
+    u32 packets = 0u;
+    bool ok;
+    bool done = false;
+    bool released = false;
+    u64 hold_deadline;
+    memset(&a, 0, sizeof(a));
+    memset(&peer, 0, sizeof(peer));
+    memset(&last, 0, sizeof(last));
+    a.fd = -1;
+    ok = client_open(&a);
+    check(ok, "world_slot_tls_challenge");
+    if (ok) ok = client_auth_with_key(&a, key_id, g_psk);
+    check(ok, "world_slot_auth_sent");
+    if (ok) ok = client_next_snapshot(&a, &snapshot, 15000u) == 1;
+    check(ok, "world_slot_received_snapshot");
+    if (ok) check_welcome(&a, "worldslot");
+    if (ok) ok = world_peer_init(&peer, snapshot.level_generation, true);
+    check(ok, "world_slot_local_session_with_slot_schema");
+    if (ok) {
+        ok = world_receive_attempt(&a, &peer, &last) && last.kind == BREAK_WORLD_DELTA_WIRE_FULL;
+        check(ok, "world_slot_received_server_full");
+    }
+    if (ok) {
+        packets = 1u;
+        ok = world_slot_find_own(&peer, key_id, &actual_slot);
+        check(ok, "world_slot_initial_identity_unique_and_occupied");
+    }
+    if (ok) {
+        initial_slot = actual_slot;
+        ok = world_slot_publish_report(report_path, ".initial", initial_slot, key_id, packets);
+        check(ok, "world_slot_initial_report_published");
+    }
+    done = ok && actual_slot == expected_slot;
+    while (ok && !done && packets < 64u) {
+        WorldAttempt attempt;
+        ok = world_send_control(&a, &peer, BREAK_WORLD_SESSION_CONTROL_ACK, &last) &&
+             world_receive_attempt(&a, &peer, &attempt);
+        if (!ok) break;
+        packets++;
+        last = attempt;
+        done = world_slot_find_own(&peer, key_id, &actual_slot) && actual_slot == expected_slot;
+    }
+    check(ok, "world_slot_packet_progress");
+    check(done, "world_slot_reached_expected_identity_slot");
+    if (done) {
+        ok = world_slot_publish_report(report_path, ".ready", actual_slot, key_id, packets);
+        check(ok, "world_slot_ready_report_published");
+    }
+    if (ok) ok = world_send_control(&a, &peer, BREAK_WORLD_SESSION_CONTROL_ACK, &last);
+    check(ok, "world_slot_acknowledged_every_received_packet");
+    hold_deadline = now_ms() + 15000u;
+    while (ok && !released && now_ms() < hold_deadline) {
+        struct timespec pause = {0, 20000000L};
+        released = access(hold_file, F_OK) == 0;
+        if (!released) nanosleep(&pause, NULL);
+    }
+    if (access(hold_file, F_OK) == 0) released = true;
+    check(released, "world_slot_hold_file_released");
+    fprintf(g_report, "world_slot initial=%u final=%u expected=%u packets=%u released=%u\n",
+            initial_slot, actual_slot, expected_slot, packets, released ? 1u : 0u);
+    client_close(&a);
+    world_peer_dispose(&peer);
+}
+
 static void scenario_world_prediction(void) {
     scenario_world_prediction_impl(false);
 }
@@ -3837,7 +3953,19 @@ int main(int argc, char **argv) {
     bool world_level_users = argc == 4 && strcmp(argv[3], "world-level-users") == 0;
     bool world_prediction_anonymous =
         argc == 4 && strcmp(argv[3], "world-prediction-anonymous") == 0;
+    bool world_slot = argc == 6 && strcmp(argv[3], "world-slot") == 0;
+    u8 world_slot_key_id[8];
+    u32 world_slot_expected_slot = 0u;
     const char *trace_path = NULL;
+    if (world_slot) {
+        if (argv[4][0] < '0' || argv[4][0] > '7' || argv[4][1] != '\0' ||
+            !decode_hex(getenv("CORE_APP_TEST_KEY_ID"), world_slot_key_id,
+                        sizeof(world_slot_key_id))) {
+            fprintf(stderr, "world-slot requires EXPECTED_SLOT 0..7 and CORE_APP_TEST_KEY_ID\n");
+            return 2;
+        }
+        world_slot_expected_slot = (u32)(argv[4][0] - '0');
+    }
     /* --trace PATH may follow the arguments above */
     for (int i = 3; i + 1 < argc; ++i) {
         if (strcmp(argv[i], "--trace") == 0) {
@@ -3873,10 +4001,12 @@ int main(int argc, char **argv) {
                !voice_mute && !voice_flood && !single && !aspect && !world && !prediction &&
                !world_reliable && !world_prediction && !world_reliable_prediction &&
                !world_prediction_interest && !world_reliable_prediction_interest &&
-               !world_level_users && !world_prediction_anonymous) {
+               !world_level_users && !world_prediction_anonymous && !world_slot) {
         fprintf(stderr, "usage: test_core_app_net_client PORT_FILE REPORT_FILE"
                         " [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|world|prediction|world-reliable|world-prediction|world-reliable-prediction|world-prediction-interest|world-reliable-prediction-interest|world-level-users|world-prediction-anonymous]"
-                        " [--trace PATH]\n");
+                        " [--trace PATH]\n"
+                        "       test_core_app_net_client PORT_FILE REPORT_FILE world-slot"
+                        " EXPECTED_SLOT HOLD_FILE\n");
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);
@@ -3916,6 +4046,8 @@ int main(int argc, char **argv) {
         scenario_world_reliable();
     } else if (g_failures == 0 && world_prediction) {
         scenario_world_prediction();
+    } else if (g_failures == 0 && world_slot) {
+        scenario_world_slot(world_slot_expected_slot, argv[5], argv[2], world_slot_key_id);
     } else if (g_failures == 0 && world_reliable_prediction) {
         scenario_world_reliable_prediction();
     } else if (g_failures == 0 && world_prediction_interest) {
