@@ -519,3 +519,14 @@ Windows 原生验收仍必须执行上一节目录、锁、rename、独立写进
 - 后续计划：用本次文档提交触发的全新主 CI 重新取得 macOS 结论；若再次取消，先读取作业级事件和 runner 状态，不将其计为代码失败或通过。proton-d3d12 按 windows-d3d12 成功事件另行核对。
 
 本节不声明 macOS、Windows 原生多写者、网络文件系统或真实 TLS 的新增验证结果。
+
+## 2026-12-02：macOS 原生执行与 Windows/proton 收据
+
+- Metal：在独立临时 worktree 以 `c69b709a` 配置 `metal + cocoa`，非图形 **462/462**、Metal 设备 **6/6**，均 0 失败；metallib 及 `xcrun metal-nm` 检查通过。
+- Cocoa/MoltenVK：Cocoa 原生三项 **3/3**，完整非图形 **465/465**，均 0 失败。
+- Snowflake：以 git bundle 保留 pin `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`，真实网络/复制 **14/14**，0 失败。
+- Windows：`windows-d3d12` run `46704449352` success；`proton-d3d12` run `46707188542` success，另有兼容 run `46703397913` success。
+- 主 CI 的 macOS queued/cancelled 发生在步骤日志产生前，没有代码失败证据；上述 SSH 原生运行是实际执行证据，不把其改写成 CI success。Rerun/dispatch 因令牌 403 不可用时，以真实主机结果为准，不反复制造验证提交。
+- 未扩展声明：Windows 原生多写者/reparse 故障、网络文件系统、真实 TLS 和真实 core_app/Lua TSan 仍按各自计划执行，未在本节标记完成。
+
+后续矩阵若再次出现 macOS 无步骤日志取消，保留本节原生证据并单独记录 runner 状态，不把取消原因归为测试失败或通过。

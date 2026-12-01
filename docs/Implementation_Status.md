@@ -15595,3 +15595,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **后续验证**：本文档提交只记录上述实际结果和限制，并触发新的主 CI。新的主 CI、macOS 与 proton-d3d12 结果须另行读取，不把取消原因臆测为 runner 故障，也不预写成功。
 
 本提交自身的远端工作流结果不在此预写。
+
+## core_app：macOS 原生 Metal、Cocoa、Snowflake 与 Windows/proton 实际验证（2026-12-02）
+
+- **macOS 原生证据**：通过用户提供的 SSH 通道，在独立临时 worktree 中以提交 `c69b709a` 构建并执行。Metal 后端 `metal + cocoa` 的非图形套件为 **462/462 通过、0 失败**，Metal 设备合同为 **6/6 通过、0 失败**，`engine.metallib` 存在且 `xcrun metal-nm` 可读取。MoltenVK/Cocoa 的 `test_platform_config`、`test_platform_null_safety`、`test_platform_cocoa_runtime` 为 **3/3 通过**，完整非图形套件为 **465/465 通过、0 失败**。使用独立 `git bundle` 克隆的 Snowflake `c72c6285fac34bd0e0f5c5086a1eb0468156d53d` 运行真实网络与复制测试，**14/14 通过、0 失败**。以上包含共享身份目录、非阻塞锁、transport 和实际 World 场景；不是跨编译或源码合同替代。
+- **Windows 与兼容证据**：最新 `windows-d3d12` run `46704449352` completed/success，包含共享目录与锁测试；其后 `proton-d3d12` run `46707188542` completed/success。前一个同代码兼容运行 `46703397913` 也为 success。主 CI 中重复出现的 macOS queued/cancelled 无步骤日志状态，已由上述原生执行补足证据，不把 runner 取消写成代码失败或通过。
+- **验证边界**：Windows 原生多写者、reparse point 故障、网络文件系统与真实 TLS 的系统组合仍按矩阵另行验证；真实 core_app/Lua 进程没有以 TSan 运行。macOS runner 取消原因仍无作业日志，不能臆测具体根因。新提交触发的工作流只按实际结果记录。
+
+本提交自身的远端工作流结果不在此预写。
