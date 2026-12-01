@@ -74,11 +74,26 @@ static PLATFORM_THREAD_RET keyring_lock_thread_main(PLATFORM_THREAD_ARG user) {
     return PLATFORM_THREAD_RETURN;
 }
 
+static PLATFORM_THREAD_RET keyring_lock_try_thread_main(PLATFORM_THREAD_ARG user) {
+    KeyringLockThreadArgs *args = (KeyringLockThreadArgs *)user;
+    BreakKeyringLock lock;
+    int fd;
+    memset(&lock, 0, sizeof(lock));
+    fd = TEST_OPEN(args->path, TEST_OPEN_FLAGS & ~O_CREAT, TEST_OPEN_MODE);
+    test_atomic_store(&args->started, 1);
+    args->result = fd >= 0 ? (int)break_keyring_lock_try_acquire(&lock, fd)
+                           : (int)BREAK_KEYRING_LOCK_TRY_FAILED;
+    if (fd >= 0) TEST_CLOSE(fd);
+    return PLATFORM_THREAD_RETURN;
+}
+
 TEST(keyring_lock_rejects_invalid_calls) {
     BreakKeyringLock lock;
     memset(&lock, 0, sizeof(lock));
     ASSERT_FALSE(break_keyring_lock_acquire(NULL, 0));
     ASSERT_FALSE(break_keyring_lock_acquire(&lock, -1));
+    ASSERT_EQ(break_keyring_lock_try_acquire(NULL, 0), BREAK_KEYRING_LOCK_TRY_FAILED);
+    ASSERT_EQ(break_keyring_lock_try_acquire(&lock, -1), BREAK_KEYRING_LOCK_TRY_FAILED);
     ASSERT_FALSE(break_keyring_lock_release(NULL));
     ASSERT_FALSE(break_keyring_lock_release(&lock));
 }
@@ -108,7 +123,44 @@ TEST(keyring_lock_is_exclusive_until_release) {
     ASSERT_EQ(remove(path), 0);
 }
 
+TEST(keyring_lock_try_acquire_reports_busy_when_another_fd_holds_the_lock) {
+    char path[256];
+    BreakKeyringLock first;
+    KeyringLockThreadArgs args;
+    PlatformThread thread;
+    int fd;
+    test_tmp(path, sizeof(path), "keyring_try_lock");
+    fd = TEST_OPEN(path, TEST_OPEN_FLAGS, TEST_OPEN_MODE);
+    ASSERT_TRUE(fd >= 0);
+    memset(&first, 0, sizeof(first));
+    memset(&args, 0, sizeof(args));
+    args.path = path;
+    ASSERT_TRUE(break_keyring_lock_acquire(&first, fd));
+    ASSERT_TRUE(platform_thread_create(&thread, keyring_lock_try_thread_main, &args));
+    while (!test_atomic_load(&args.started)) test_sleep_ms(1u);
+    platform_thread_join(thread);
+    ASSERT_EQ(args.result, BREAK_KEYRING_LOCK_TRY_BUSY);
+    ASSERT_TRUE(break_keyring_lock_release(&first));
+    ASSERT_EQ(TEST_CLOSE(fd), 0);
+    ASSERT_EQ(remove(path), 0);
+}
+
+TEST(keyring_lock_try_acquire_succeeds_without_contention) {
+    char path[256];
+    BreakKeyringLock second = {0};
+    int fd;
+    test_tmp(path, sizeof(path), "keyring_try_unlocked");
+    fd = TEST_OPEN(path, TEST_OPEN_FLAGS, TEST_OPEN_MODE);
+    ASSERT_TRUE(fd >= 0);
+    ASSERT_EQ(break_keyring_lock_try_acquire(&second, fd), BREAK_KEYRING_LOCK_TRY_OK);
+    ASSERT_TRUE(break_keyring_lock_release(&second));
+    ASSERT_EQ(TEST_CLOSE(fd), 0);
+    ASSERT_EQ(remove(path), 0);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(keyring_lock_rejects_invalid_calls);
     RUN_TEST(keyring_lock_is_exclusive_until_release);
+    RUN_TEST(keyring_lock_try_acquire_reports_busy_when_another_fd_holds_the_lock);
+    RUN_TEST(keyring_lock_try_acquire_succeeds_without_contention);
 TEST_MAIN_END()

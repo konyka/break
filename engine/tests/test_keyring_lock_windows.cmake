@@ -11,10 +11,18 @@ foreach(token
         "_get_osfhandle"
         "LockFileEx(handle, LOCKFILE_EXCLUSIVE_LOCK, 0u, MAXDWORD, MAXDWORD"
         "UnlockFileEx(handle, 0u, MAXDWORD, MAXDWORD"
+        "LOCKFILE_FAIL_IMMEDIATELY"
+        "ERROR_LOCK_VIOLATION"
         "overlapped")
     string(FIND "${lock_source}" "${token}" found)
     if(found EQUAL -1)
         message(FATAL_ERROR "shared Win32 lock lacks required protocol token: ${token}")
+    endif()
+endforeach()
+foreach(token LOCK_NB EWOULDBLOCK)
+    string(FIND "${lock_source}" "${token}" found)
+    if(found EQUAL -1)
+        message(FATAL_ERROR "shared POSIX lock lacks required protocol token: ${token}")
     endif()
 endforeach()
 foreach(token break_keyring_lock_acquire break_keyring_lock_release)
