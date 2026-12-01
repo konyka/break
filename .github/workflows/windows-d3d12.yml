@@ -60,6 +60,9 @@ jobs:
           rc=$?
           set -e
           if [ $rc -ne 0 ]; then
+            echo "::group::Headless + contract test log"
+            cat "$RUNNER_TEMP/ctest-headless.log"
+            echo "::endgroup::"
             grep -E 'FAIL|Failed|FAILED|Not Run|Timeout|Segmentation|CMake Error|lld-link|undefined symbol|undefined reference|could not find library|could not open' "$RUNNER_TEMP/ctest-headless.log" | head -40 | while IFS= read -r line; do
               echo "::error::$line"
             done
