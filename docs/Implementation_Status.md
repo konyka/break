@@ -15587,3 +15587,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **远端 BUSY 实据**：`84b3a465` 的 [Windows D3D12 run 46693744047](https://github.com/konyka/break/actions/runs/46693744047)、job `142807915921` 已不再发生 `0xc0000409` abort，但 `test_keyring_lock` 实测 4 passed、1 failed。`keyring_lock_try_acquire_invalid_handle_fails_without_locked_state` 在 `test_keyring_lock.c:166` 失败：对有效 `NUL` 描述符调用 try-acquire 实际返回 `BREAK_KEYRING_LOCK_TRY_BUSY`，而非断言要求的 `FAILED`。该非磁盘句柄上的 `LockFileEx` 报告 `ERROR_LOCK_VIOLATION`，旧代码把所有此错误都映射为 BUSY；因此改用设备只能避开 CRT closed-fd abort，不能建立 generic-error 合同。
 - **最小修复与合同**：仅在 `break_keyring_lock_try_acquire` 的 `_get_osfhandle` 成功之后、`LockFileEx` 之前要求 `GetFileType(handle) == FILE_TYPE_DISK`；invalid handle、unknown、character device、pipe 及其他非磁盘类型均返回 `FAILED`，且 `lock.locked == false`。磁盘文件的 contention 仍由 `ERROR_LOCK_VIOLATION` 映射为 BUSY，blocking acquire 不变。Windows `NUL` 与 POSIX closed-fd 的可移植用例及断言原样保留；Win32 源码合同新增 try-acquire 函数体内的 API 与顺序检查，既有锁 token 检查不变。
 - **验证边界**：源码合同先在旧实现上按预期 RED，再在单行 disk-type guard 后 GREEN；Zig 严格 Windows 交叉编译通过不等于原生运行通过。本次不得预写新实现的 Windows PASS，仍须由包含本提交的 Windows CI 验证 `NUL -> FAILED`。
+
+## core_app：Windows D3D12 实际通过，macOS 作业取消与重跑限制（2026-12-02）
+
+- **Windows 实际结果**：`windows-d3d12` run `46700059961` completed/success。该运行包含 `GetFileType(handle) == FILE_TYPE_DISK` 的非阻塞锁校验，`keyring_lock` 的全部 5 个用例通过；此前 `NUL` 返回 BUSY 的平台差异已按真实作业日志修正为 FAILED。Windows 的 MSVC、Clang、MinGW 与 ASan 编译失败、共享目录 fuzz 注册失败和 CRT 关闭 fd 异常均已在此前提交中分别修复，本运行不再出现这些失败。
+- **主 CI 状态边界**：run `46700060268` 的其他 Windows 任务已通过，但 `macOS native Metal (Clang)` 与 `macOS Cocoa + MoltenVK (Clang)` 在任何步骤日志产生前被同时标记 cancelled，不能据此声称代码测试失败，也不能声称 macOS 通过。尝试 `gh run rerun 46700060268 --failed` 返回 `Resource not accessible by personal access token`，尝试 `gh workflow run ci.yml --ref master` 返回 HTTP 403，当前令牌不能重跑或手动派发。
+- **后续验证**：本文档提交只记录上述实际结果和限制，并触发新的主 CI。新的主 CI、macOS 与 proton-d3d12 结果须另行读取，不把取消原因臆测为 runner 故障，也不预写成功。
+
+本提交自身的远端工作流结果不在此预写。

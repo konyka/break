@@ -511,3 +511,11 @@ Windows 原生验收仍必须执行上一节目录、锁、rename、独立写进
 现仅在 try-acquire 内、`_get_osfhandle` 成功后和 `LockFileEx` 前要求 `GetFileType(handle) == FILE_TYPE_DISK`。非磁盘或未知类型直接返回 `FAILED` 且不设置 `locked`；普通磁盘锁、BUSY contention 与 blocking acquire 保持原行为。`test_keyring_lock_windows.cmake` 对该函数体增加 API/顺序要求且不削弱既有 token 检查。Windows `NUL` 和 POSIX closed-fd 两个可移植分支、FAILED 与 `lock.locked == false` 断言均保留，未跳过或删除覆盖。
 
 旧 run 的 BUSY 是实际 Windows RED，不是本次修复后的 PASS。本地交叉编译、源码合同和 Linux sanitizer 结果均不替代原生验收；新实现的 `NUL -> FAILED` 仍须由后续包含本提交的 Windows CI 确认。
+
+## 2026-12-02：Windows CI 锁测试通过与 macOS 取消作业记录
+
+- `windows-d3d12` run `46700059961`：success。CTest 中 `test_keyring_lock` 及其 `NUL` 用例通过，证明 Win32 `FILE_TYPE_DISK` 校验使非磁盘句柄按 FAILED 返回；普通磁盘文件的锁冲突仍按 BUSY 返回。此前的 fuzz smoke 未注册、MSVC C4267、Clang/MinGW unused const variable、CRT closed-fd abort 均未再现。
+- 主 CI run `46700060268`：`macOS native Metal (Clang)` 与 `macOS Cocoa + MoltenVK (Clang)` 在无步骤日志时被 cancelled。该状态没有构建或测试结论，不能替代 macOS 验收。重跑与手动派发均因当前令牌权限返回 403，未伪称可重试。
+- 后续计划：用本次文档提交触发的全新主 CI 重新取得 macOS 结论；若再次取消，先读取作业级事件和 runner 状态，不将其计为代码失败或通过。proton-d3d12 按 windows-d3d12 成功事件另行核对。
+
+本节不声明 macOS、Windows 原生多写者、网络文件系统或真实 TLS 的新增验证结果。
