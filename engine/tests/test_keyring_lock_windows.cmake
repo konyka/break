@@ -19,6 +19,23 @@ foreach(token
         message(FATAL_ERROR "shared Win32 lock lacks required protocol token: ${token}")
     endif()
 endforeach()
+string(FIND "${lock_source}" "BreakKeyringLockTryResult break_keyring_lock_try_acquire" try_acquire_at)
+string(FIND "${lock_source}" "bool break_keyring_lock_release" release_at)
+if(try_acquire_at EQUAL -1 OR release_at LESS_EQUAL try_acquire_at)
+    message(FATAL_ERROR "break_keyring_lock_try_acquire body not found before break_keyring_lock_release")
+endif()
+math(EXPR try_acquire_len "${release_at} - ${try_acquire_at}")
+string(SUBSTRING "${lock_source}" ${try_acquire_at} ${try_acquire_len} try_acquire_body)
+string(FIND "${try_acquire_body}" "_get_osfhandle(fd)" try_osfhandle_at)
+string(FIND "${try_acquire_body}" "GetFileType(handle)" try_file_type_at)
+string(FIND "${try_acquire_body}" "FILE_TYPE_DISK" try_disk_type_at)
+string(FIND "${try_acquire_body}" "LockFileEx(handle" try_lock_file_ex_at)
+if(try_osfhandle_at EQUAL -1 OR
+        try_file_type_at LESS_EQUAL try_osfhandle_at OR
+        try_disk_type_at LESS try_file_type_at OR
+        try_lock_file_ex_at LESS_EQUAL try_disk_type_at)
+    message(FATAL_ERROR "try-acquire must require GetFileType(handle) == FILE_TYPE_DISK after _get_osfhandle and before LockFileEx")
+endif()
 foreach(token LOCK_NB EWOULDBLOCK)
     string(FIND "${lock_source}" "${token}" found)
     if(found EQUAL -1)

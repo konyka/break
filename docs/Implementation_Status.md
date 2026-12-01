@@ -15580,3 +15580,10 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **已核实根因**：`3c4d9e84` 的 [Windows D3D12 run 46687495225](https://github.com/konyka/break/actions/runs/46687495225)、job `142785391018` 完整 CTest 日志显示，`test_keyring_lock` 在 `keyring_lock_try_acquire_closed_fd_fails_without_locked_state` 中以 **`0xc0000409`** 退出。测试先关闭 fd，再由 Win32 `break_keyring_lock_try_acquire` 调用 CRT `_get_osfhandle`；CRT 对已关闭 fd 触发 invalid-parameter abort，因此尚未得到可断言的普通锁获取失败。这不是可移植的 generic-failure 夹具，也没有修改 `keyring_lock.c` 生产代码、抑制 abort 或跳过测试。
 - **可移植修复**：用例改名为 `keyring_lock_try_acquire_invalid_handle_fails_without_locked_state`，注册恰为一处。Windows 以 `_O_RDWR | _O_BINARY` 打开标准 `NUL` 设备：fd/OS handle 有效，`_get_osfhandle` 不触发 CRT abort，但它不是有效的 regular-file 锁目标，`LockFileEx` 失败后仍断言 `BREAK_KEYRING_LOCK_TRY_FAILED` 与 `lock.locked == false`，随后关闭 fd。POSIX 保留先打开有效临时文件、再关闭 fd 以产生 `EBADF` 的路径，并删除临时文件；两项原有断言不变。
 - **验证边界**：Linux 普通/ASan+UBSan/TSan 与 Zig Windows 交叉编译不冒充 Windows runtime；`NUL` 分支的原生 Windows 行为仍须由包含本修复的 Windows CI 或实机验收确认。
+
+
+## core_app：Win32 try lock 非磁盘目标修正（2026-12-02）
+
+- **远端 BUSY 实据**：`84b3a465` 的 [Windows D3D12 run 46693744047](https://github.com/konyka/break/actions/runs/46693744047)、job `142807915921` 已不再发生 `0xc0000409` abort，但 `test_keyring_lock` 实测 4 passed、1 failed。`keyring_lock_try_acquire_invalid_handle_fails_without_locked_state` 在 `test_keyring_lock.c:166` 失败：对有效 `NUL` 描述符调用 try-acquire 实际返回 `BREAK_KEYRING_LOCK_TRY_BUSY`，而非断言要求的 `FAILED`。该非磁盘句柄上的 `LockFileEx` 报告 `ERROR_LOCK_VIOLATION`，旧代码把所有此错误都映射为 BUSY；因此改用设备只能避开 CRT closed-fd abort，不能建立 generic-error 合同。
+- **最小修复与合同**：仅在 `break_keyring_lock_try_acquire` 的 `_get_osfhandle` 成功之后、`LockFileEx` 之前要求 `GetFileType(handle) == FILE_TYPE_DISK`；invalid handle、unknown、character device、pipe 及其他非磁盘类型均返回 `FAILED`，且 `lock.locked == false`。磁盘文件的 contention 仍由 `ERROR_LOCK_VIOLATION` 映射为 BUSY，blocking acquire 不变。Windows `NUL` 与 POSIX closed-fd 的可移植用例及断言原样保留；Win32 源码合同新增 try-acquire 函数体内的 API 与顺序检查，既有锁 token 检查不变。
+- **验证边界**：源码合同先在旧实现上按预期 RED，再在单行 disk-type guard 后 GREEN；Zig 严格 Windows 交叉编译通过不等于原生运行通过。本次不得预写新实现的 Windows PASS，仍须由包含本提交的 Windows CI 验证 `NUL -> FAILED`。

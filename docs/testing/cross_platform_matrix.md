@@ -502,3 +502,12 @@ Windows 原生验收仍必须执行上一节目录、锁、rename、独立写进
 测试现改名为 `keyring_lock_try_acquire_invalid_handle_fails_without_locked_state`，且 `RUN_TEST` 注册仍恰有一次。Windows 分支用 `_O_RDWR | _O_BINARY` 打开标准 `NUL` 设备：描述符和 OS handle 保持有效，但该设备不是有效的 regular-file 锁目标，try-acquire 应返回 `FAILED` 而非 abort；保留 `BREAK_KEYRING_LOCK_TRY_FAILED` 和 `lock.locked == false` 断言后关闭描述符。POSIX 分支保留有效文件打开后关闭 fd 的 `EBADF` 场景及临时路径删除。未修改生产锁代码，未抑制 CRT abort，未跳过该测试。
 
 本地 Zig `--target=x86_64-windows-gnu` 编译和 Linux 测试均不构成 Windows runtime 证据；原生 `NUL`/`LockFileEx` 行为仍待包含本修复的 Windows CI 或 Windows 主机实际执行确认。
+
+
+### 2026-12-02 `NUL -> BUSY` 实据与非磁盘目标显式拒绝
+
+[Windows D3D12 run 46693744047](https://github.com/konyka/break/actions/runs/46693744047)（源码 `84b3a465`，job `142807915921`）确认上一夹具已避免 CRT abort：`test_keyring_lock` 不再以 `0xc0000409` 中止，而是完整执行到 4 passed、1 failed。剩余失败仍位于 `test_keyring_lock.c:166`：有效 Windows `NUL` 描述符经 `break_keyring_lock_try_acquire` 实际得到 `BREAK_KEYRING_LOCK_TRY_BUSY`，不是 `FAILED`。根因是非磁盘目标的 `LockFileEx` 也报告 `ERROR_LOCK_VIOLATION`，旧映射无法把它与磁盘文件 contention 区分；只把 closed fd 换成设备并没有建立通用失败语义。
+
+现仅在 try-acquire 内、`_get_osfhandle` 成功后和 `LockFileEx` 前要求 `GetFileType(handle) == FILE_TYPE_DISK`。非磁盘或未知类型直接返回 `FAILED` 且不设置 `locked`；普通磁盘锁、BUSY contention 与 blocking acquire 保持原行为。`test_keyring_lock_windows.cmake` 对该函数体增加 API/顺序要求且不削弱既有 token 检查。Windows `NUL` 和 POSIX closed-fd 两个可移植分支、FAILED 与 `lock.locked == false` 断言均保留，未跳过或删除覆盖。
+
+旧 run 的 BUSY 是实际 Windows RED，不是本次修复后的 PASS。本地交叉编译、源码合同和 Linux sanitizer 结果均不替代原生验收；新实现的 `NUL -> FAILED` 仍须由后续包含本提交的 Windows CI 确认。

@@ -34,6 +34,7 @@ BreakKeyringLockTryResult break_keyring_lock_try_acquire(BreakKeyringLock *lock,
 #if defined(_WIN32)
     HANDLE handle = (HANDLE)_get_osfhandle(fd);
     if (handle == INVALID_HANDLE_VALUE) return BREAK_KEYRING_LOCK_TRY_FAILED;
+    if (GetFileType(handle) != FILE_TYPE_DISK) return BREAK_KEYRING_LOCK_TRY_FAILED;
     if (!LockFileEx(handle, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
                     0u, MAXDWORD, MAXDWORD, &lock->overlapped)) {
         return GetLastError() == ERROR_LOCK_VIOLATION ? BREAK_KEYRING_LOCK_TRY_BUSY
