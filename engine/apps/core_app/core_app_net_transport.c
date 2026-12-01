@@ -363,6 +363,9 @@ struct CoreAppNetTransport {
      * that merely passes through a slot therefore does not erase the
      * previous device's claim to it. */
     u8 identity_directory[CORE_APP_NET_MAX_CONNECTIONS][8];
+    /* set on authentication, cleared once net_reclaim_identity_slots has
+     * moved the connection or found it needs no move */
+    bool reclaim_pending[CORE_APP_NET_MAX_CONNECTIONS];
     char identity_directory_file[512];
     u32 identity_directory_ticks;
     CoreAppIdentityShared *identity_directory_shared;
@@ -376,6 +379,10 @@ struct CoreAppNetTransport {
     bool identity_shared_trace_valid;
     bool identity_shared_pending[CORE_APP_NET_MAX_CONNECTIONS];
     u32 identity_shared_candidate[CORE_APP_NET_MAX_CONNECTIONS];
+    /* last content committed to identity_directory_file; a save with the
+     * same content is skipped */
+    char identity_directory_saved[1024];
+    usize identity_directory_saved_size;
     u64 opened_us[CORE_APP_NET_MAX_CONNECTIONS];
     BreakVoiceReceiver *voice_receivers[CORE_APP_NET_MAX_CONNECTIONS];
     BreakMsgRate voice_rates[CORE_APP_NET_MAX_CONNECTIONS];
@@ -1338,7 +1345,7 @@ static bool net_world_prediction_slot_of(Entity entity, u32 *out_slot) {
     return true;
 }
 
-/* Components 7 (x), 11 (y) and 9 (flags bit0 = occupied) of `entity` in
+/* Components 7 (x), 11 (y), 17 (z) and 9 (flags bit0 = occupied) of `entity` in
  * `snapshot`; a missing position component reads as 0 and missing flags as
  * unoccupied. */
 static void net_world_prediction_read(const BreakWorldSnapshot *snapshot, Entity entity,
@@ -1838,6 +1845,7 @@ static void net_release_slot(CoreAppNetTransport *t, u32 slot, bool close_connec
     t->session_ids[slot] = 0u;
     t->identity_shared_pending[slot] = false;
     t->identity_shared_candidate[slot] = 0u;
+    t->reclaim_pending[slot] = false;
     t->level_user_head[slot] = 0u;
     t->level_user_count[slot] = 0u;
     memset(&t->level_user_states[slot], 0, sizeof(t->level_user_states[slot]));
@@ -2296,6 +2304,7 @@ static int net_slot_add(CoreAppNetTransport *t, BreakConnectionKey key) {
             t->session_ids[i] = 0u;
             t->identity_shared_pending[i] = false;
             t->identity_shared_candidate[i] = 0u;
+            t->reclaim_pending[i] = false;
             net_slot_record_identity(t, i);
             t->voice_mute_count[i] = 0u;
             t->opened_us[i] = time_microseconds();
@@ -2386,6 +2395,7 @@ static void net_slot_move(CoreAppNetTransport *t, u32 from, u32 to) {
     NET_SLOT_MOVE(clock);
     NET_SLOT_MOVE(session_ids);
     NET_SLOT_MOVE(slot_key_ids);
+    NET_SLOT_MOVE(reclaim_pending);
     NET_SLOT_MOVE(identity_shared_pending);
     NET_SLOT_MOVE(identity_shared_candidate);
     NET_SLOT_MOVE(opened_us);
@@ -2546,40 +2556,60 @@ static void net_identity_shared_resolve_slot(CoreAppNetTransport *t, u32 slot) {
     }
 }
 
-static bool net_identity_preferred_slot(const CoreAppNetTransport *t, u32 current,
-                                        const u8 key_id[8], u32 *preferred_slot) {
-    if (t->identity_directory_shared) {
-        u32 target = 0u;
-        if (!core_app_identity_shared_lookup(t->identity_directory_shared, key_id, &target) ||
-            target == current || target >= CORE_APP_NET_MAX_CONNECTIONS ||
-            !net_slot_reusable(t, target)) {
-            return false;
-        }
-        *preferred_slot = target;
-        return true;
-    }
-    for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
-        if (i == current || !net_slot_reusable(t, i)) continue;
-        if (memcmp(t->identity_directory[i], key_id, sizeof(t->identity_directory[i])) == 0) {
-            *preferred_slot = i;
-            return true;
-        }
-    }
-    return false;
-}
-
-/* A device that reconnects returns to the slot its key_id used before once
- * that slot has no live connection or asynchronous World work. The directory
- * stays with the slot; only the live connection state moves. */
+/* Only newly authenticated connections reclaim a preferred slot. A busy
+ * preference leaves the connection pending until the target is fully
+ * reusable; a connection already at its preference never moves. */
 static void net_reclaim_identity_slots(CoreAppNetTransport *t) {
     for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
         u32 target = CORE_APP_NET_MAX_CONNECTIONS;
+        bool preference = false;
         bool nonzero = false;
-        if (!t->authenticated[i] || t->closing[i] || t->keys[i] == 0u) continue;
+        if (!t->reclaim_pending[i]) continue;
+        if (!t->authenticated[i] || t->closing[i] || t->keys[i] == 0u) {
+            t->reclaim_pending[i] = false;
+            continue;
+        }
         for (u32 b = 0u; b < 8u; ++b) nonzero = nonzero || t->slot_key_ids[i][b] != 0u;
-        if (!nonzero) continue;
-        if (net_identity_preferred_slot(t, i, t->slot_key_ids[i], &target)) {
+        if (!nonzero) {
+            t->reclaim_pending[i] = false;
+            continue;
+        }
+        if (t->identity_directory_shared) {
+            preference = core_app_identity_shared_lookup(t->identity_directory_shared,
+                                                         t->slot_key_ids[i], &target) &&
+                         target < CORE_APP_NET_MAX_CONNECTIONS;
+        } else {
+            if (memcmp(t->identity_directory[i], t->slot_key_ids[i],
+                       sizeof(t->identity_directory[i])) == 0) {
+                t->reclaim_pending[i] = false;
+                continue;
+            }
+            for (u32 j = 0u; j < CORE_APP_NET_MAX_CONNECTIONS; ++j) {
+                if (j == i || memcmp(t->identity_directory[j], t->slot_key_ids[i],
+                                     sizeof(t->identity_directory[j])) != 0) {
+                    continue;
+                }
+                preference = true;
+                if (net_slot_reusable(t, j)) {
+                    target = j;
+                    break;
+                }
+            }
+        }
+        if (!preference) {
+            if (!t->identity_directory_shared || !t->identity_shared_pending[i]) {
+                t->reclaim_pending[i] = false;
+            }
+            continue;
+        }
+        if (target == i) {
+            t->reclaim_pending[i] = false;
+            continue;
+        }
+        if (target != CORE_APP_NET_MAX_CONNECTIONS && net_slot_reusable(t, target)) {
             net_slot_move(t, i, target);
+            t->reclaim_pending[i] = false;
+            t->reclaim_pending[target] = false;
         }
     }
 }
@@ -2676,6 +2706,7 @@ static void net_sync_sessions(CoreAppNetTransport *t, u32 tick) {
                     net_identity_shared_observe(t, outcome, NET_IDENTITY_SHARED_REGISTER);
                 }
             }
+            t->reclaim_pending[i] = true;
             t->stats.authenticated++;
             snprintf(line, sizeof(line),
                      "COREAPPTRACE version=1 event=network_session result=authenticated"
@@ -3367,7 +3398,10 @@ static bool net_identity_directory_load(CoreAppNetTransport *t) {
 }
 
 /* Saves every non-empty directory entry, atomically: a restart must never
- * read a half-written directory. */
+ * read a half-written directory. Content equal to the last committed save
+ * is not written again. Every attempt is traced with its result; a failed
+ * one leaves the last committed content in place and is retried by the
+ * next call. A rename whose durability is unknown counts as committed. */
 static void net_identity_directory_save(CoreAppNetTransport *t) {
     char text[1024];
     usize at = 0u;
@@ -3391,6 +3425,10 @@ static void net_identity_directory_save(CoreAppNetTransport *t) {
         }
         at += (usize)snprintf(text + at, sizeof(text) - at, "\n");
     }
+    if (at == t->identity_directory_saved_size &&
+        memcmp(text, t->identity_directory_saved, at) == 0) {
+        return;
+    }
     writer = platform_atomic_writer_open(t->identity_directory_file);
     if (!writer) {
         net_trace(t, "COREAPPTRACE version=1 event=identity_directory_save"
@@ -3409,9 +3447,13 @@ static void net_identity_directory_save(CoreAppNetTransport *t) {
             net_trace(t, "COREAPPTRACE version=1 event=identity_directory_save"
                          " result=failed stage=commit\n");
         } else if (committed == PLATFORM_ATOMIC_RENAMED_DURABILITY_UNKNOWN) {
+            memcpy(t->identity_directory_saved, text, at);
+            t->identity_directory_saved_size = at;
             net_trace(t, "COREAPPTRACE version=1 event=identity_directory_save"
                          " result=durability_unknown stage=commit\n");
         } else {
+            memcpy(t->identity_directory_saved, text, at);
+            t->identity_directory_saved_size = at;
             net_trace(t, "COREAPPTRACE version=1 event=identity_directory_save"
                          " result=saved stage=commit\n");
         }
@@ -3875,6 +3917,7 @@ static BreakRuntimeError net_destroy(void *user) {
     BreakRuntimeError result = BREAK_RUNTIME_OK;
     if (!t) return BREAK_RUNTIME_INVALID;
     if (t->leaked) return BREAK_RUNTIME_TIMEOUT;
+    if (t->started) net_identity_directory_save(t);
     result = net_world_adapter_destroy_for_rollback(t);
     if (result != BREAK_RUNTIME_OK) return result;
     net_voice_release_all(t);
@@ -3980,8 +4023,10 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
           config->world_use_legacy_publish)) ||
         config->prediction_interest_radius > CORE_APP_NET_PREDICTION_INTEREST_RADIUS_MAX ||
         (config->prediction_interest_radius != 0u &&
-         (!config->world_replication || !config->prediction ||
-          config->world_use_legacy_publish))) {
+         (!config->world_replication || !config->prediction)) ||
+        ((config->prediction_interest_radius != 0u || config->level_user_interest_radius != 0u ||
+          config->prediction_interest_same_group) &&
+         config->world_use_legacy_publish)) {
         free(t);
         return NULL;
     }

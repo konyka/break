@@ -2831,7 +2831,7 @@ TEST(level_users_replay_streams_beyond_the_whole_file_cap) {
     while (fgets(line, (int)sizeof(line), record)) record_lines++;
     fclose(record);
     /* 8 slots x 513 ticks = 4104 applied entries plus the header: more than
-     * the whole-file parser's 4096-entry and 64 KiB caps. */
+     * the whole-file parser's 4096-entry cap (the file stays under 64 KiB). */
     ASSERT_TRUE(record_lines > 4097u);
     ASSERT_TRUE(strstr(networked, "event=level_user_join tick=1") != NULL);
     memset(&probe, 0, sizeof(probe));
@@ -2907,6 +2907,37 @@ TEST(level_user_log_stream_validates_lines_and_latches_failures) {
                   CORE_APP_SCENARIO_INVALID);
         ASSERT_EQ(core_app_level_user_log_stream_next(&stream, &entry, &has),
                   CORE_APP_SCENARIO_INVALID);
+        core_app_level_user_log_stream_close(&stream);
+        (void)remove(path);
+    }
+
+    /* a line of exactly CORE_APP_SCENARIO_MAX_LINE bytes followed by CRLF is
+     * accepted by the stream and the whole-file parser alike */
+    {
+        static const char header[] = "core-app-level-users 1\r\n";
+        static const char rest[] = " 5 0 77 1 -8 8\r\n";
+        char crlf_text[sizeof(header) + CORE_APP_SCENARIO_MAX_LINE + 4u];
+        const usize pad = CORE_APP_SCENARIO_MAX_LINE - (sizeof(rest) - 3u);
+        usize at = sizeof(header) - 1u;
+        CoreAppLevelUserLog log;
+        memcpy(crlf_text, header, at);
+        memset(crlf_text + at, '0', pad - 1u);
+        at += pad - 1u;
+        crlf_text[at++] = '1';
+        memcpy(crlf_text + at, rest, sizeof(rest) - 1u);
+        at += sizeof(rest) - 1u;
+        ASSERT_EQ(at - (sizeof(header) - 1u) - 2u, (usize)CORE_APP_SCENARIO_MAX_LINE);
+        memset(&log, 0, sizeof(log));
+        ASSERT_EQ(core_app_level_user_log_parse(crlf_text, at, &log), CORE_APP_SCENARIO_OK);
+        ASSERT_EQ(log.entry_count, 1u);
+        core_app_level_user_log_clear(&log);
+        ASSERT_NOT_NULL(level_stream_file("core_app_level_stream", crlf_text, at, path, sizeof(path)));
+        ASSERT_EQ(core_app_level_user_log_stream_open(path, &stream), CORE_APP_SCENARIO_OK);
+        ASSERT_EQ(core_app_level_user_log_stream_next(&stream, &entry, &has),
+                  CORE_APP_SCENARIO_OK);
+        ASSERT_TRUE(has);
+        ASSERT_EQ(entry.generation, 1u);
+        ASSERT_EQ(entry.intent.ax, -8);
         core_app_level_user_log_stream_close(&stream);
         (void)remove(path);
     }

@@ -78,9 +78,11 @@ typedef struct CoreAppNetTransportConfig {
      * Requires level_users. */
     u32 level_user_interest_radius;
     /* Optional identity directory file (--identity-directory-file): the
-     * per-slot key_id directory is loaded at start and saved atomically
-     * every 60 ticks, so a device keeps its slot across a server restart.
-     * Without it the directory lives only in memory. */
+     * per-slot key_id directory is loaded at start (a malformed file fails
+     * the start), checked every 60 ticks and saved atomically when its
+     * content changed, and saved once more on destroy, so a device keeps its
+     * slot across a server restart. A failed save is retried at the next
+     * check. Without it the directory lives only in memory. */
     const char *identity_directory_file;
     /* Optional shared identity directory (--identity-directory-shared-file):
      * registers a device's first slot immediately and looks up its preferred
@@ -101,7 +103,11 @@ typedef struct CoreAppNetTransportConfig {
     /* Anonymous prediction slots (--prediction-anonymous): slot entities do
      * not carry component 10, so no connection can read any device's key_id
      * from the World. Authentication is unchanged; only publication changes.
-     * Requires world_replication and prediction. */
+     * Requires world_replication and prediction. The identity directory
+     * still returns a device to its slot, so the slot entity id stays the
+     * same across that device's sessions (and restarts, with
+     * identity_directory_file): peers can link its sessions without
+     * learning the key_id. */
     bool prediction_anonymous;
     /* Level users (--level-users): each authenticated prediction connection
      * also drives a physics character in the level simulation. The transport
@@ -119,8 +125,9 @@ typedef struct CoreAppNetTransportConfig {
      * components 7, 11 and 17 of the published snapshot. It applies on the
      * Runtime publication path and, with world_reliable_publish, to every
      * epoch of the reliable log path.
-     * Requires world_replication and prediction; create refuses it whenever
-     * world_use_legacy_publish is set (even together with
+     * Requires world_replication and prediction. create refuses it, as well
+     * as level_user_interest_radius and prediction_interest_same_group,
+     * whenever world_use_legacy_publish is set (even together with
      * world_reliable_publish), because the legacy path has no per-connection
      * cull. */
     u32 prediction_interest_radius;
@@ -128,7 +135,8 @@ typedef struct CoreAppNetTransportConfig {
 
 /* Validates the configuration shape (every field present, exactly one of
  * psk_env and keyring_file, bind parses, prediction_interest_radius within
- * range, with its prerequisites and without the legacy World publish).
+ * range, with its prerequisites, and no culling option with the legacy
+ * World publish).
  * Reads no secret and opens no socket; start does both. */
 CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConfig *config);
 /* Destroys and frees the transport. When the destroy fails (the reactor did

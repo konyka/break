@@ -3636,22 +3636,33 @@ static i32 world_interest_step_toward(i32 at, i32 to) {
 /* Moves the body of `key` from rest at (from_x, from_y) to rest at
  * (to_x, to_y) through the prediction apply seam: every input (ax, ay) is
  * followed by (-ax, -ay), and both axes move in the same inputs. */
-static bool world_interest_move_xy(CoreAppNetTransport *transport, BreakConnectionKey key,
-                                   i32 from_x, i32 from_y, i32 to_x, i32 to_y) {
+static bool world_interest_move_xyz(CoreAppNetTransport *transport, BreakConnectionKey key,
+                                    i32 from_x, i32 from_y, i32 from_z, i32 to_x, i32 to_y,
+                                    i32 to_z) {
     i32 at_x = from_x;
     i32 at_y = from_y;
-    while (at_x != to_x || at_y != to_y) {
+    i32 at_z = from_z;
+    while (at_x != to_x || at_y != to_y || at_z != to_z) {
         const i32 step_x = world_interest_step_toward(at_x, to_x);
         const i32 step_y = world_interest_step_toward(at_y, to_y);
-        if (!core_app_net_transport_prediction_apply_for_test(transport, key, step_x, step_y, 0) ||
+        const i32 step_z = world_interest_step_toward(at_z, to_z);
+        if (!core_app_net_transport_prediction_apply_for_test(transport, key, step_x, step_y,
+                                                              step_z) ||
             !core_app_net_transport_prediction_apply_for_test(transport, key, -step_x,
-                                                              -step_y, 0)) {
+                                                              -step_y, -step_z)) {
             return false;
         }
         at_x += step_x;
         at_y += step_y;
+        at_z += step_z;
     }
     return true;
+}
+
+/* world_interest_move_xyz with z at 0. */
+static bool world_interest_move_xy(CoreAppNetTransport *transport, BreakConnectionKey key,
+                                   i32 from_x, i32 from_y, i32 to_x, i32 to_y) {
+    return world_interest_move_xyz(transport, key, from_x, from_y, 0, to_x, to_y, 0);
 }
 
 /* world_interest_move_xy along x with y at 0. */
@@ -3744,12 +3755,12 @@ static void world_interest_collect(AspectTransportFixture *fixture, const BreakC
 
 /* Starts a combined World + prediction transport with `radius`, opens
  * `count` connections, authenticates them, moves their bodies to
- * (xs[i], ys[i]) and clears the outbound queue. The next tick publishes a
- * full to each. */
-static bool world_interest_bodies_xy(AspectTransportFixture *fixture, const char *name,
-                                     bool reliable, u32 radius, u32 count,
-                                     const BreakConnectionKey *keys, const i32 *xs,
-                                     const i32 *ys, int *slots) {
+ * (xs[i], ys[i], zs[i]) (z 0 when zs is NULL) and clears the outbound
+ * queue. The next tick publishes a full to each. */
+static bool world_interest_bodies_xyz(AspectTransportFixture *fixture, const char *name,
+                                      bool reliable, u32 radius, u32 count,
+                                      const BreakConnectionKey *keys, const i32 *xs,
+                                      const i32 *ys, const i32 *zs, int *slots) {
     memset(fixture, 0, sizeof(*fixture));
     fixture->config.prediction = true;
     fixture->config.world_reliable_publish = reliable;
@@ -3776,12 +3787,21 @@ static bool world_interest_bodies_xy(AspectTransportFixture *fixture, const char
         if (!core_app_net_transport_connection_for_test(fixture->transport, (u32)slots[i],
                                                         &connection) ||
             !connection.authenticated ||
-            !world_interest_move_xy(fixture->transport, keys[i], 0, 0, xs[i], ys[i])) {
+            !world_interest_move_xyz(fixture->transport, keys[i], 0, 0, 0, xs[i], ys[i],
+                                     zs ? zs[i] : 0)) {
             return false;
         }
     }
     world_clear_outbound(fixture);
     return true;
+}
+
+static bool world_interest_bodies_xy(AspectTransportFixture *fixture, const char *name,
+                                     bool reliable, u32 radius, u32 count,
+                                     const BreakConnectionKey *keys, const i32 *xs,
+                                     const i32 *ys, int *slots) {
+    return world_interest_bodies_xyz(fixture, name, reliable, radius, count, keys, xs, ys, NULL,
+                                     slots);
 }
 
 /* world_interest_bodies_xy with three bodies, every one at y 0. */
@@ -3885,6 +3905,46 @@ TEST(world_prediction_interest_full_culls_by_the_2d_distance) {
     ASSERT_TRUE(destroyed);
 }
 
+/* Radius 3 with A at (0,0,0), B at (1,2,2) and C at (2,2,2). B is exactly 3
+ * from A and C is sqrt(12) away, so A sees B and not C; B sees both and C
+ * sees only B. A two-axis distance would put C sqrt(8) from A, inside. */
+TEST(world_prediction_interest_full_culls_by_the_3d_distance) {
+    static const i32 xs[3] = {0, 1, 2};
+    static const i32 ys[3] = {0, 2, 2};
+    static const i32 zs[3] = {0, 2, 2};
+    static const u32 visible[3] = {0x3u, 0x7u, 0x6u};
+    AspectTransportFixture fixture;
+    WorldAttempt fulls[3];
+    bool complete[3] = {false, false, false};
+    const BreakConnectionKey keys[3] = {0x7d01u, 0x7d02u, 0x7d03u};
+    int slots[3] = {-1, -1, -1};
+    u32 masks[3] = {0u, 0u, 0u};
+    bool ready, destroyed;
+    memset(fulls, 0, sizeof(fulls));
+
+    ready = world_interest_bodies_xyz(&fixture, "core_app_world_interest_3d.port", false, 3u, 3u,
+                                      keys, xs, ys, zs, slots);
+    if (ready) {
+        world_fixture_tick(&fixture);
+        world_interest_collect(&fixture, keys, 3u, fulls, complete);
+        for (u32 i = 0u; i < 3u; ++i) {
+            for (u32 other = 0u; other < 3u; ++other) {
+                if ((visible[i] >> other) & 1u) masks[i] |= 1u << (u32)slots[other];
+            }
+        }
+    }
+    destroyed = transport_fixture_destroy(&fixture);
+    aspect_fixture_dispose(&fixture);
+
+    ASSERT_TRUE(ready);
+    for (u32 i = 0u; i < 3u; ++i) {
+        ASSERT_TRUE(complete[i]);
+        ASSERT_EQ(fulls[i].kind, BREAK_WORLD_DELTA_WIRE_FULL);
+        ASSERT_EQ(fulls[i].slots_created, masks[i]);
+    }
+    ASSERT_TRUE(destroyed);
+}
+
 /* Without a radius (the default 0) every connection still receives all 2 + 8
  * entities, however far apart the bodies are. */
 TEST(world_prediction_interest_unset_publishes_every_slot) {
@@ -3982,6 +4042,34 @@ TEST(world_prediction_interest_refuses_the_legacy_publish) {
     ASSERT_TRUE(legacy_radius == NULL);
     ASSERT_NOT_NULL(legacy_only);
     ASSERT_NOT_NULL(radius_only);
+}
+
+/* The physical radius and the same-group filter cull in the same place as
+ * prediction_interest_radius, so the legacy publish refuses them as well. */
+TEST(interest_culls_refuse_the_legacy_publish) {
+    CoreAppNetTransportConfig config;
+    CoreAppNetTransport *level_radius, *same_group, *level_reliable, *group_reliable;
+    world_interest_refusal_config(&config);
+    config.world_use_legacy_publish = true;
+    config.level_users = true;
+    config.level_user_interest_radius = 5u;
+    level_radius = core_app_net_transport_create(&config);
+    config.world_use_legacy_publish = false;
+    level_reliable = core_app_net_transport_create(&config);
+    world_interest_refusal_config(&config);
+    config.world_use_legacy_publish = true;
+    config.prediction_interest_same_group = true;
+    same_group = core_app_net_transport_create(&config);
+    config.world_use_legacy_publish = false;
+    group_reliable = core_app_net_transport_create(&config);
+    core_app_net_transport_free(level_radius);
+    core_app_net_transport_free(same_group);
+    core_app_net_transport_free(level_reliable);
+    core_app_net_transport_free(group_reliable);
+    ASSERT_TRUE(level_radius == NULL);
+    ASSERT_TRUE(same_group == NULL);
+    ASSERT_NOT_NULL(level_reliable);
+    ASSERT_NOT_NULL(group_reliable);
 }
 
 /* The reliable log path culls each connection's epochs, so create accepts a
@@ -8233,7 +8321,9 @@ TEST(prediction_interest_same_group_hides_slots_without_identity) {
                                                                             key_a, snapshot)
                      : NULL;
         ASSERT_NOT_NULL(view_a);
-        /* the PSK fixture has no per-device identity, so nothing is shared */
+        /* authenticate_for_test sets no key_id, so neither slot has an identity
+         * and nothing is shared. Under a real psk-env every device authenticates
+         * with the same key_id and so lands in one group. */
         ASSERT_TRUE(break_world_snapshot_has_entity(view_a, view.prediction_slots[slot_a]));
         ASSERT_FALSE(break_world_snapshot_has_entity(view_a, view.prediction_slots[slot_b]));
         break_world_snapshot_release(view_a);
@@ -8277,7 +8367,8 @@ TEST(prediction_interest_same_group_refuses_the_legacy_publish) {
 }
 
 
-/* A and B share the low 32 bits of their key_id, C does not. */
+/* A and B share the first four bytes (the low u32) of their key_id, C does
+ * not. */
 TEST(prediction_interest_same_group_shares_only_within_the_group) {
     static const u8 other_group_id[8] = {'a', 'a', 'a', 'a', '0', '0', '0', 'c'};
     RingFixture f;
@@ -8535,8 +8626,13 @@ TEST(identity_directory_persists_across_a_restart) {
     f.transport = NULL;
     started = ring_world_prediction_start(&f);
     ASSERT_TRUE(started);
-    ASSERT_EQ(ring_connect(&a2, &f, k_ring_id_a, 0x10u), 1);
+    /* B connects first this time, so lowest-free assignment alone would give
+     * B A's old slot: only the loaded directory puts both back. */
     ASSERT_EQ(ring_connect(&b2, &f, k_ring_id_b, 0x50u), 1);
+    ring_tick(&f);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(f.transport, &view) && view.created);
+    ASSERT_EQ(ring_world_slot_with_identity(&view, id_b), slot_b1);
+    ASSERT_EQ(ring_connect(&a2, &f, k_ring_id_a, 0x10u), 1);
     ring_tick(&f);
     ASSERT_TRUE(core_app_net_transport_world_for_test(f.transport, &view) && view.created);
     slot_a2 = ring_world_slot_with_identity(&view, id_a);
@@ -9377,6 +9473,195 @@ TEST(shared_identity_pending_outcomes_are_retried_or_cleared) {
     }
 }
 
+/* Writes `text` as the identity directory and reports whether the transport
+ * starts on it. */
+static bool identity_directory_starts_on(const char *name, const char *text) {
+    RingFixture f;
+    char directory[256];
+    char file[128];
+    bool started;
+    snprintf(file, sizeof(file), "%s.directory", name);
+    test_tmp(directory, sizeof(directory), file);
+    ring_fixture_paths(&f, name);
+    f.config.identity_directory_file = directory;
+    started = ring_write(f.ring, true, true) && ring_write_text(directory, text) &&
+              ring_world_prediction_start(&f);
+    if (started) {
+        started = ring_world_prediction_stop(&f);
+    } else {
+        (void)ring_fixture_stop(&f);
+        break_runtime_coordinator_destroy(f.world_coordinator);
+        break_runtime_bus_destroy(f.world_bus);
+    }
+    ring_fixture_dispose(&f);
+    (void)remove(directory);
+    return started;
+}
+
+TEST(identity_directory_refuses_bad_slots_prefixes_and_hex) {
+    static const char header[] = "# core_app identity directory 1\n";
+    char text[256];
+    ASSERT_TRUE(identity_directory_starts_on("core_app_identity_good", header));
+    snprintf(text, sizeof(text), "%s3 6465766963653061\n", header);
+    ASSERT_TRUE(identity_directory_starts_on("core_app_identity_good_entry", text));
+    ASSERT_FALSE(identity_directory_starts_on("core_app_identity_no_header",
+                                              "3 6465766963653061\n"));
+    snprintf(text, sizeof(text), "%s9 6465766963653061\n", header);
+    ASSERT_FALSE(identity_directory_starts_on("core_app_identity_slot_range", text));
+    snprintf(text, sizeof(text), "%s\n", header);
+    ASSERT_FALSE(identity_directory_starts_on("core_app_identity_blank", text));
+    snprintf(text, sizeof(text), "%s-1 6465766963653061\n", header);
+    ASSERT_FALSE(identity_directory_starts_on("core_app_identity_negative", text));
+    snprintf(text, sizeof(text), "%s 3 6465766963653061\n", header);
+    ASSERT_FALSE(identity_directory_starts_on("core_app_identity_leading_space", text));
+    snprintf(text, sizeof(text), "%s+3 6465766963653061\n", header);
+    ASSERT_FALSE(identity_directory_starts_on("core_app_identity_plus", text));
+    snprintf(text, sizeof(text), "%s3 64657669636530\n", header);
+    ASSERT_FALSE(identity_directory_starts_on("core_app_identity_short_hex", text));
+    snprintf(text, sizeof(text), "%s3 64657669636530zz\n", header);
+    ASSERT_FALSE(identity_directory_starts_on("core_app_identity_bad_hex", text));
+}
+
+/* A session shorter than the 60-tick save period is still recorded: the
+ * destroy saves the directory once more. */
+TEST(identity_directory_is_saved_on_destroy) {
+    RingFixture f;
+    RingClient a;
+    CoreAppNetWorldTestView view;
+    char directory[256];
+    char line[128];
+    int slot_a = -1;
+    bool started;
+    bool stopped;
+    bool has_a = false;
+    FILE *file;
+    test_tmp(directory, sizeof(directory), "core_app_identity_destroy_file");
+    (void)remove(directory);
+    ring_fixture_paths(&f, "core_app_identity_destroy");
+    ring_client_init(&a);
+    f.config.identity_directory_file = directory;
+    ASSERT_TRUE(ring_write(f.ring, true, true));
+    started = ring_world_prediction_start(&f);
+    ASSERT_TRUE(started);
+    ASSERT_EQ(ring_connect(&a, &f, k_ring_id_a, 0x10u), 1);
+    ring_tick(&f);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(f.transport, &view) && view.created);
+    slot_a = ring_world_slot_with_identity(&view, ring_key_id_u64(k_ring_id_a));
+    ASSERT_TRUE(slot_a >= 0);
+    ring_client_close(&a);
+    stopped = ring_world_prediction_stop(&f);
+    ring_fixture_dispose(&f);
+    ASSERT_TRUE(stopped);
+    file = fopen(directory, "rb");
+    ASSERT_NOT_NULL(file);
+    while (fgets(line, (int)sizeof(line), file)) {
+        char hex[17];
+        u32 slot = 0u;
+        if (sscanf(line, "%u %16s", &slot, hex) != 2) continue;
+        if (strcmp(hex, "6465766963653061") == 0 && slot == (u32)slot_a) has_a = true;
+    }
+    fclose(file);
+    (void)remove(directory);
+    ASSERT_TRUE(has_a);
+}
+
+/* An unchanged directory is not written again: two 60-tick periods with the
+ * same connected device commit once. */
+TEST(identity_directory_skips_an_unchanged_save) {
+    RingFixture f;
+    RingClient a;
+    char directory[256];
+    u32 saved;
+    bool started;
+    bool stopped;
+    test_tmp(directory, sizeof(directory), "core_app_identity_unchanged_file");
+    (void)remove(directory);
+    ring_fixture_paths(&f, "core_app_identity_unchanged");
+    ring_client_init(&a);
+    f.config.identity_directory_file = directory;
+    ASSERT_TRUE(ring_write(f.ring, true, true));
+    started = ring_world_prediction_start(&f);
+    ASSERT_TRUE(started);
+    ASSERT_EQ(ring_connect(&a, &f, k_ring_id_a, 0x10u), 1);
+    for (u32 i = 0u; i < 125u; ++i) ring_tick(&f);
+    saved = ring_trace_count(f.trace, "event=identity_directory_save result=saved");
+    ring_client_close(&a);
+    stopped = ring_world_prediction_stop(&f);
+    ring_fixture_dispose(&f);
+    (void)remove(directory);
+    ASSERT_EQ(saved, 1u);
+    ASSERT_TRUE(stopped);
+}
+
+/* Two connections authenticate with the same key_id, as every device does
+ * under a shared psk-env. When one leaves, the other stays where it is: a
+ * connection only moves right after its own authentication. Later the key
+ * is recorded in both slots, and a reconnect that lands on one of them
+ * stays there instead of moving to the other. */
+TEST(identity_directory_moves_only_after_authentication) {
+    RingFixture f;
+    RingClient a;
+    RingClient twin;
+    RingClient a3;
+    CoreAppNetConnectionTestView connection;
+    const u64 id_a = ring_key_id_u64(k_ring_id_a);
+    u64 key_twin = 0u;
+    int slot_a = -1;
+    int slot_twin = -1;
+    int slot_twin_after = -1;
+    int slot_a3 = -1;
+    bool started;
+    bool stopped;
+    ring_fixture_paths(&f, "core_app_identity_twin");
+    ring_client_init(&a);
+    ring_client_init(&twin);
+    ring_client_init(&a3);
+    ASSERT_TRUE(ring_write(f.ring, true, true));
+    started = ring_world_prediction_start(&f);
+    ASSERT_TRUE(started);
+    ASSERT_EQ(ring_connect(&a, &f, k_ring_id_a, 0x10u), 1);
+    ring_tick(&f);
+    ASSERT_EQ(ring_open_slots(&f), 1u);
+    for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
+        if (core_app_net_transport_connection_for_test(f.transport, i, &connection) &&
+            connection.key != 0u) {
+            slot_a = (int)i;
+        }
+    }
+    ASSERT_EQ(ring_connect(&twin, &f, k_ring_id_a, 0x10u), 1);
+    ring_tick(&f);
+    ASSERT_EQ(ring_open_slots(&f), 2u);
+    for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
+        if ((int)i != slot_a &&
+            core_app_net_transport_connection_for_test(f.transport, i, &connection) &&
+            connection.key != 0u) {
+            slot_twin = (int)i;
+            key_twin = connection.key;
+        }
+    }
+    ASSERT_TRUE(slot_a >= 0 && slot_twin >= 0 && slot_a < slot_twin);
+    ring_client_close(&a);
+    for (u32 i = 0u; i < 400u && ring_open_slots(&f) != 1u; ++i) ring_tick(&f);
+    for (u32 i = 0u; i < 20u; ++i) ring_tick(&f);
+    slot_twin_after = core_app_net_transport_world_slot_for_test(f.transport, key_twin);
+    ring_client_close(&twin);
+    for (u32 i = 0u; i < 400u && ring_open_slots(&f) != 0u; ++i) ring_tick(&f);
+    ASSERT_EQ(ring_open_slots(&f), 0u);
+    ASSERT_EQ(ring_connect(&a3, &f, k_ring_id_a, 0x10u), 1);
+    for (u32 i = 0u; i < 5u; ++i) ring_tick(&f);
+    {
+        CoreAppNetWorldTestView view;
+        ASSERT_TRUE(core_app_net_transport_world_for_test(f.transport, &view) && view.created);
+        slot_a3 = ring_world_slot_with_identity(&view, id_a);
+    }
+    ring_client_close(&a3);
+    stopped = ring_world_prediction_stop(&f);
+    ring_fixture_dispose(&f);
+    ASSERT_EQ(slot_twin_after, slot_twin);
+    ASSERT_EQ(slot_a3, slot_a);
+    ASSERT_TRUE(stopped);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(destroy_reports_stop_timeout_and_keeps_the_reactor);
     RUN_TEST(voice_frame_counts_invalid_and_skipped_frames);
@@ -9434,9 +9719,11 @@ TEST_MAIN_BEGIN()
     RUN_TEST(world_prediction_rejected_pending_open_publishes_a_cleared_slot);
     RUN_TEST(world_prediction_interest_full_keeps_fixed_objects_own_and_near_slots);
     RUN_TEST(world_prediction_interest_full_culls_by_the_2d_distance);
+    RUN_TEST(world_prediction_interest_full_culls_by_the_3d_distance);
     RUN_TEST(world_prediction_interest_unset_publishes_every_slot);
     RUN_TEST(world_prediction_interest_unset_leaves_the_reliable_path_unfiltered);
     RUN_TEST(world_prediction_interest_refuses_the_legacy_publish);
+    RUN_TEST(interest_culls_refuse_the_legacy_publish);
     RUN_TEST(world_prediction_interest_accepts_the_reliable_publish);
     RUN_TEST(world_prediction_interest_unslotted_key_sees_only_the_fixed_objects);
     RUN_TEST(world_prediction_interest_reads_the_viewer_from_the_snapshot);
@@ -9513,4 +9800,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(shared_identity_conflict_does_not_replace_last_good);
     RUN_TEST(shared_identity_trace_is_rate_limited_and_records_recovery);
     RUN_TEST(shared_identity_pending_outcomes_are_retried_or_cleared);
+    RUN_TEST(identity_directory_refuses_bad_slots_prefixes_and_hex);
+    RUN_TEST(identity_directory_is_saved_on_destroy);
+    RUN_TEST(identity_directory_skips_an_unchanged_save);
+    RUN_TEST(identity_directory_moves_only_after_authentication);
 TEST_MAIN_END()

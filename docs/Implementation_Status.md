@@ -15503,6 +15503,26 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 本提交自身的远端工作流结果不在此预写。
 
 
+## 审查：身份目录迁移时机、重复保存、裁剪选项与 legacy 发布、若干文档（2026-12-01）
+
+- **同步**：ff 合并 `a0a38158..5a737773`（level users、匿名槽、身份目录与持久化、物理/组/固定对象裁剪、三维预测体），审查期间上游又推送 `d6689e72`（可复用槽判断、严格目录解析、保存结果 trace、组裁剪拒绝 legacy）。本地修改与 `d6689e72` 有冲突，按「上游实现为基础、补上本轮修复」合并：保留 `net_slot_reusable`、严格解析与 `event=identity_directory_save`，删掉本轮功能重复的 `net_slot_free`、宽松解析和测试钩子。
+- **迁移在会话中途发生**（`core_app_net_transport.c` `net_reclaim_identity_slots`）：每次同步都扫描所有已认证连接。共享 psk-env 时所有设备的 `key_id` 相同，一条连接断开后另一条会被挪到断开者的槽；目录在两个槽记了同一 key 时，重连也会被挪走。改为认证时置 `reclaim_pending`，只迁移 pending 的连接；当前槽目录已是自己时不迁；目录槽都忙时保留 pending 等待。新增 `identity_directory_moves_only_after_authentication`，去掉 pending 门控或本槽目录检查都会使它判红。
+- **目录每 60 tick 都重写**：内容不变也原子写一次并输出一行 trace。现在与上次提交成功（含持久性未知）的内容相同时跳过；失败不记录，下次重试。新增 `identity_directory_skips_an_unchanged_save`（125 tick 只保存 1 次）。
+- **短会话不留目录**：destroy 时（start 成功过）再保存一次。新增 `identity_directory_is_saved_on_destroy`。
+- **legacy 发布与物理半径同用未拒绝**：`d6689e72` 只补了组裁剪；`level_user_interest_radius` 与 `world_use_legacy_publish` 同用仍能创建，而 legacy 路径不逐连接过滤。create 现在拒绝任何裁剪选项与 legacy 同用。新增 `interest_culls_refuse_the_legacy_publish`。
+- **重启测试不能判红**：`identity_directory_persists_across_a_restart` 重启后按原顺序连接，最低空闲分配本身就会得到同样的槽。改为 B 先连并断言 B 回到原槽，不加载目录时判红。
+- **补充坏目录用例**：`identity_directory_refuses_bad_slots_prefixes_and_hex`（槽号 9、空行、负号、前导空格、加号、短 hex、非 hex、无头部）。
+- **CRLF 行长度**（`scenario.c` `level_user_stream_read_line`）：容量检查在换行判断之前，511 字节内容加 CRLF 的行被流读取拒绝，整块解析器却接受。先判换行；`test_core_app_runtime` 新增该边界用例，恢复旧顺序判红。
+- **三维裁剪缺进程内测试**：设计 §4 列出的测试不存在，新增 `world_prediction_interest_full_culls_by_the_3d_distance`（半径 3，A(0,0,0)、B(1,2,2)、C(2,2,2)）；z 读不到时判红。测试辅助函数加了 z 轴。
+- **文档**：level users 设计与 `core_app_integration.md` 的「8 槽 × 519 tick = 4152 条、超过 64 KiB」更正为 513 tick、4104 条（文件约 64,823 字节，未超 64 KiB），测试注释同步；三维设计补 §6（线格式在所有 prediction 模式都变了、补测试）；身份目录设计补 §8；头文件补匿名模式下槽编号可关联会话的说明、目录保存策略、legacy 互斥范围；`core_app_network.h` 的 “either acceleration” 改为 “any”；组裁剪测试注释改为说明 `authenticate_for_test` 不设 key_id。
+- **未修**：level 物理半径 guard（`level_radius` 为 0 时不应裁剪）无专门测试；整块解析器的 byte-cap、NUL 与超长行用例对实现变化不敏感；三维 golden 只覆盖部分组件。
+- **验证**：Snowflake 构建（Metal、网络开）`test_core_app_net_transport` 131/131、`test_core_app_runtime` 89/89；上述每个新用例都做了变异验证（共 12 项变异，全部判红后恢复）；Snowflake 网络相关 CTest 子集 90/90；本机全量 Metal 470/470、MoltenVK 473/473（各 10 项条件跳过）。
+
+本提交自身的远端工作流结果不在此预写。
+
+- **补记（同日）**：`0058175d` 的 Windows + MSVC (headless) 构建失败。原因是 `test_core_app_runtime.c` 新增的 CRLF 用例在内层块里声明了 `char text[...]`，遮蔽了外层的 `const char *text`；MSVC `/W4 /WX` 把 C4456 当错误，Clang 默认不开 `-Wshadow`，本机没报。改名为 `crlf_text`，本机 `-Wshadow` 下 0 警告，`test_core_app_runtime` 89/89。同一 CI 的其他 job、windows-d3d12 与 proton-d3d12 都通过。
+
+
 ## core_app：本地共享文件系统多实例身份偏好目录（2026-12-01）
 
 - **交付与提交**：`d3b35272` 增加非阻塞三态锁，`a4b53a40` 增加严格快照与 fuzz，`08d5c7c0` 完成锁内重读和原子登记，`72c63755` 接入 transport/CLI，`add42b57` 与 `6d26abd2` 交付双实例场景及期限修正，`70e82fb89f04e1fa4283fb3bfe995fdfda7b8fb9` 完成周期恢复与诊断。`--identity-directory-shared-file PATH` 要求逐设备 keyring，并与本地 `--identity-directory-file` 和共享 PSK 互斥；默认关闭时原目录文件、trace 与槽行为不变。

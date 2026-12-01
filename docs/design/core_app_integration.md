@@ -2180,7 +2180,7 @@ core_app --network --bind HOST:PORT --tls-cert PATH --tls-key PATH
 
 ## 补充（2026-11-30）：level-users 独立评审修复
 
-- **重放改为流式**：`core_app_level_user_log_stream_open/next/close`（`scenario.{h,c}`）逐行读取并校验，规则与整块解析器相同，但没有 4096 条 / 64 KiB 上限。此前 8 槽约 8.6 秒后记录就超过整块解析上限、再也无法重放；现在 `level_users_replay_streams_beyond_the_whole_file_cap` 以 4152 条记录验证重放逐行一致。
+- **重放改为流式**：`core_app_level_user_log_stream_open/next/close`（`scenario.{h,c}`）逐行读取并校验，规则与整块解析器相同，但没有 4096 条 / 64 KiB 上限。此前 8 槽约 8.6 秒后记录就超过整块解析上限、再也无法重放；现在 `level_users_replay_streams_beyond_the_whole_file_cap` 以 4104 条记录（8 槽 × 513 tick，超过 4096 条上限，文件不到 64 KiB）验证重放逐行一致。
 - **重放严格消费**：早于当前 (generation, tick) 的条目使运行失败（不再静默跳过）；成功退出前要求记录全部消费，否则 `stage=replay_incomplete` 且退出码 2。用例 `level_users_replay_rejects_stale_entries`、`level_users_replay_rejects_unconsumed_entries`。
 - **关闭与多槽**：`core_app_net_transport_prediction_close_for_test` 模拟断开；`level_users_two_slots_publish_and_close_clears_state` 验证两槽各自状态、关闭后清零并缺席。
 
@@ -2226,6 +2226,14 @@ core_app --network --bind HOST:PORT --tls-cert PATH --tls-key PATH
 - **保存结果可观测**：每 60 tick 的保存现在检查 atomic writer 的 open、write 与 commit。失败分别记录 `event=identity_directory_save result=failed stage=open|write|commit`；已 rename 但目录持久性未知记录 `result=durability_unknown`，完整成功记录 `result=saved`。`identity_directory_save_commit_failure_is_visible` 用目录作为 rename 目标，验证第 59 tick 尚无保存事件、第 60 tick 记录 commit 失败且原目标不变。
 - **组裁剪不再绕过**：`prediction_interest_same_group` 与 `world_use_legacy_publish` 在配置创建层互斥，包括同时启用 reliable publish 的组合，因为 legacy 发布没有逐连接过滤。公开头文件同步三维组件 7/11/17、位置数组长度与所有兴趣规则的说明。
 - **验证**：普通构建与 ASan 的 `test_core_app_net_transport` 均 125/125，`test_core_app_network` 41/41。新增格式、打开错误、commit 失败、legacy 拒绝与 pending-close 用例均先 RED 后 GREEN；最终 pending-close 用例经再次变异验证。
+
+
+## 补充（2026-12-01）：迁移时机、重复保存与 legacy 互斥
+
+- **只在认证后迁移**：身份回收只处理刚认证、带 `reclaim_pending` 的连接；当前槽目录已是自己的 `key_id` 时不迁；目录里该 key 的槽都忙时保持 pending，空闲后再迁。共享 psk-env 下同一 `key_id` 的连接不会在会话中途被挪到别人刚释放的槽。
+- **保存**：内容与上次提交成功的内容相同时跳过；destroy 时再保存一次。
+- **legacy 互斥**：`prediction_interest_radius`、`level_user_interest_radius`、`prediction_interest_same_group` 任一与 `world_use_legacy_publish` 同用都被 create 拒绝。
+- **匿名模式**：目录让同一设备回到同一个槽实体编号，其他连接可以据此关联它的各次会话，但读不到 `key_id`。
 
 
 ## 补充（2026-12-01）：本地共享文件系统的多实例身份偏好目录

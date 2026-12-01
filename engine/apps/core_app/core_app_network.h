@@ -225,7 +225,7 @@ typedef struct CoreAppLevelUserState {
  * axes advances
  * on its own: the stored velocity is clamped to
  * +-CORE_APP_PREDICTION_MAX_SPEED, velocity += accel, clamped again, then
- * position += velocity with u32 wrap-around. If either acceleration is
+ * position += velocity with u32 wrap-around. If any acceleration is
  * outside +-CORE_APP_PREDICTION_MAX_ACCEL, or an argument is NULL, the whole
  * step returns false and writes nothing; this is where the server refuses an
  * input a peer cannot legitimately send. Every input is read before any

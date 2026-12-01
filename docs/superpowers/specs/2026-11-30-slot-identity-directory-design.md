@@ -60,3 +60,14 @@
 「空闲槽」不再只表示 `keys[slot] == 0`。正常分配与身份回收共用 `net_slot_reusable`：连接键为零之外，还要求 World 已关闭、transition kind/key 均为零且 admission 不 pending。目录匹配成功但旧槽仍在异步关闭时，新连接留在当前槽，后续同步再尝试迁移；`net_slot_move` 的堆所有权转移因此不会覆盖尚未释放的 diagnostics 或 transition。
 
 磁盘格式按完整文件验证：精确头部、每行唯一槽号与恰好 16 个 hex 字符，重复槽、额外字段、非法 hex、超长或截断行、读取和关闭错误都拒绝。加载先写临时数组，全部合法后一次性替换；只有 `ENOENT` 按首次运行处理。保存检查 open/write/commit，并通过 `event=identity_directory_save` 区分失败、完整成功和 rename 后持久性未知。普通构建与 ASan 的 125 项 transport 测试专项覆盖六类坏文件、`ENOENT`/`ENOTDIR`、commit 失败及槽生命周期；pending-close 用例还验证了撤销共用条件后会重新判红。读取/`fclose`、atomic open/write 与 durability-unknown 分支经独立代码复审确认，尚未逐阶段故障注入；文档不把代码审查等同于这些分支的实测覆盖。
+
+
+## 8. 审查修正（2026-12-01）：迁移时机、重复保存与 destroy 保存
+
+§2 目标 3、非目标中的「不做磁盘持久化」、§3.2 与 §5.1 已被 §7 与本节取代。
+
+- **迁移只发生在认证之后**：认证时置 `reclaim_pending`，只有 pending 的连接参与迁移。迁移完成、目录里没有这个 `key_id`、或当前槽的目录已经是自己时清掉 pending；目录里记录的槽都忙时保留 pending，等空闲后再迁。此前每次同步都扫描所有已认证连接，同一 `key_id` 的两条连接（共享 psk-env 时所有设备都是同一个 `key_id`）中一条断开后，另一条会在会话中途被挪到断开者的槽；目录在两个槽都记了同一 key 时，重连还会被挪到另一个槽。`identity_directory_moves_only_after_authentication` 覆盖这两种情况。
+- **内容未变不重写**：保存前与上次提交成功（含持久性未知）的内容比较，相同就跳过，不再每 60 tick 写一次磁盘、输出一行 trace。`identity_directory_skips_an_unchanged_save` 验证 125 tick 内只保存一次。
+- **destroy 时再保存一次**：start 成功过的 transport 在 destroy 开头保存目录，不足 60 tick 的会话也能留下记录（`identity_directory_is_saved_on_destroy`）。
+- **匿名模式的可关联性**：`--prediction-anonymous` 不发布组件 10，但目录让同一设备在各次会话中（启用目录文件时跨重启）回到同一个槽实体编号，其他连接可以据此把这些会话关联起来。
+- **补充坏文件用例**：`identity_directory_refuses_bad_slots_prefixes_and_hex` 覆盖槽号 9、空行、负号、前导空格、加号、短 hex、非 hex 字符和缺少头部。
