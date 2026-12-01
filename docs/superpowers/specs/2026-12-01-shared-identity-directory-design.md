@@ -306,3 +306,16 @@ POSIX 使用 `fork`/独立可执行进程和超时辅助执行竞争测试。Win
 - **零身份不再进入 pending。** 全零 `key_id` 在认证接入点只产生一次显式 `FAILED/WRITE` 诊断，不设置 pending，也不会在后续 60 tick 周期重试 resolve。
 
 新增回归先在 `a68d4bf8c02d7d77d9290a3eedd4e809f340d865` 的生产实现上观察到预期失败：首次空目录 refresh 不许可后续创建、header-only 删除后被重建、非空删除返回冲突、符号链接 sidecar 被接受、真实 RingClient 的首次 BUSY/write 故障无法恢复，以及零身份 120 tick 后失败计数大于 1。修复后普通 focused 结果为共享目录 26/26、transport 135/135、锁 5/5；完整 RED/GREEN 命令和后续矩阵记录于最终修复报告。
+
+
+## 15. 终审修正：Win32 sidecar 必须在打开时拒绝 reparse point（2026-12-01）
+
+本节是最终 review 剩余 finding 的独立修正，不改写前述设计历史。§14 的 Win32 CRT `_open`/`_get_osfhandle` 描述由本节取代。
+
+- **根因**：CRT `_open` 可以跟随指向普通文件的符号链接。对跟随后的 target 再做 `FILE_TYPE_DISK` 与 reparse/device 属性检查，不能证明 sidecar 路径本身未经过 reparse point。
+- **打开协议**：`shared_open_sidecar` 的 Win32 分支先以 `MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS)` 转换既有有界 UTF-8 路径，失败在任何数据 I/O 前映射为 `FAILED/OPEN`。再以 `CreateFileW` 使用 `OPEN_ALWAYS`、`GENERIC_READ|GENERIC_WRITE`、`FILE_SHARE_READ|FILE_SHARE_WRITE` 和 `FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OPEN_REPARSE_POINT` 打开 reparse point 本身。
+- **验证与所有权**：同一 HANDLE 必须满足 `GetFileType == FILE_TYPE_DISK` 和 `GetFileInformationByHandleEx(FileAttributeTagInfo)` 成功，且 DIRECTORY、REPARSE_POINT、DEVICE 属性均不存在。验证后 `_open_osfhandle` 使用 `_O_RDWR|_O_BINARY|_O_NOINHERIT` 转为 fd；转换失败用 `CloseHandle`，成功后 fd 拥有 HANDLE，既有 `_close` 是唯一关闭入口。`BreakKeyringLock` API 与非阻塞语义不变。
+- **共同入口与 POSIX**：create/refresh 经 `shared_read_snapshot`、resolve 直接调用，仍只有这一个 sidecar helper。POSIX 的 `O_NOFOLLOW`、`O_CLOEXEC`、0600、`fstat` 普通文件检查和行为保持不变。
+- **TDD 与编译证据**：新 `test_core_app_identity_shared_windows.cmake` 只抽取该 helper 的 Win32 分支，避免把数据文件 `_open` 误判为 sidecar；旧 HEAD 上得到预期 RED，修复后 GREEN。Zig 0.16.0 以 x86_64-windows-gnu、C11、`_WIN32`、testing macro 和全部警告视为错误编译真实 C 源成功，无 stub。合同注册为 `platform_contract`，CMake 找到 Zig 时同时执行实际编译。
+- **实际回归**：普通 focused 7/7（20.79 秒）；ASan+UBSan/leak 6/6（52.25 秒，含两个真实场景），显式 fuzz 20,000 次 accepted=815；TSan 库级 3/3（6.05 秒，不运行真实 core_app/Lua）；普通命名/目标/兼容/网络/Win32 合同 10/10（235.30 秒）。完整普通构建通过，CTest 530 项中 526 项执行通过、0 失败、4 项既有条件 skip，421.78 秒。
+- **剩余边界**：这些结果是源码、交叉编译和 Linux 运行证据，不是 Windows 原生运行验收。Windows reparse/symlink、多写者、真实 OS lock fault 和 TLS 场景仍须按跨平台矩阵执行；Windows CI 在独立 focused review 与获授权 push 后检查，不预写结果。

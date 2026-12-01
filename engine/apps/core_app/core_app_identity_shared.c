@@ -93,27 +93,43 @@ static bool shared_fault(const CoreAppIdentityShared *shared, u32 bit) {
 }
 
 static int shared_open_sidecar(const CoreAppIdentityShared *shared) {
-    int fd = SHARED_OPEN(shared->lock_path, SHARED_LOCK_OPEN_FLAGS, SHARED_OPEN_MODE);
-    if (fd < 0) return -1;
 #if defined(_WIN32)
-    HANDLE handle = (HANDLE)_get_osfhandle(fd);
+    wchar_t wide_path[PLATFORM_FS_PATH_CAPACITY];
+    HANDLE handle;
     FILE_ATTRIBUTE_TAG_INFO info;
+    int fd;
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, shared->lock_path, -1, wide_path,
+                            (int)(sizeof(wide_path) / sizeof(wide_path[0]))) <= 0) {
+        return -1;
+    }
+    handle = CreateFileW(wide_path, GENERIC_READ | GENERIC_WRITE,
+                         FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS,
+                         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (handle == INVALID_HANDLE_VALUE) return -1;
     memset(&info, 0, sizeof(info));
-    if (handle == INVALID_HANDLE_VALUE || GetFileType(handle) != FILE_TYPE_DISK ||
+    if (GetFileType(handle) != FILE_TYPE_DISK ||
         !GetFileInformationByHandleEx(handle, FileAttributeTagInfo, &info, sizeof(info)) ||
         (info.FileAttributes &
          (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE)) != 0u) {
-        (void)SHARED_CLOSE(fd);
+        (void)CloseHandle(handle);
         return -1;
     }
+    fd = _open_osfhandle((intptr_t)handle, _O_RDWR | _O_BINARY | _O_NOINHERIT);
+    if (fd < 0) {
+        (void)CloseHandle(handle);
+        return -1;
+    }
+    return fd;
 #else
+    int fd = SHARED_OPEN(shared->lock_path, SHARED_LOCK_OPEN_FLAGS, SHARED_OPEN_MODE);
+    if (fd < 0) return -1;
     struct stat status;
     if (fstat(fd, &status) != 0 || !S_ISREG(status.st_mode)) {
         (void)SHARED_CLOSE(fd);
         return -1;
     }
-#endif
     return fd;
+#endif
 }
 
 static int shared_hex_value(u8 ch) {

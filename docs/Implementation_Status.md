@@ -15527,3 +15527,14 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **合同与全量**：命名、目标、兼容、CTest 配置、三项既有网络回归及 Win32 锁源码合同共 9/9，247.51 秒。完整 `cmake --build build-aoi-net -j2` 通过；完整 `ctest --test-dir build-aoi-net --output-on-failure -j2` 无 300 秒人工超时，注册 529 项，525 项执行通过、0 失败、4 项条件 skip，总耗时 424.40 秒。skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计为执行通过。设计 spec、实施计划、集成、安全边界和跨平台矩阵均只追加本次终审修正。
 
 本提交自身的远端工作流结果不在此预写。
+
+
+## core_app：Win32 共享身份 sidecar no-follow 修正（2026-12-01）
+
+- **根因与 TDD**：终审确认 CRT `_open` 可以跟随指向普通文件的符号链接，因此打开后的 `FILE_TYPE_DISK`/reparse 检查不能证明没有跟随。先新增 `test_core_app_identity_shared_windows.cmake`，只抽取 `shared_open_sidecar` 的 Win32 分支，在原 HEAD 上因 `SHARED_OPEN`/CRT `_open`、缺少 `CreateFileW`、`FILE_FLAG_OPEN_REPARSE_POINT` 与 `_open_osfhandle` 等得到预期 RED；实现后同一合同 GREEN。数据文件的既有 `_open` 和 POSIX sidecar 分支不参与该 Win32 判定。
+- **实现**：Win32 先把既有有界 UTF-8 lock path 用 `MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS)` 转换，再以 `CreateFileW(OPEN_ALWAYS, GENERIC_READ|GENERIC_WRITE, FILE_SHARE_READ|FILE_SHARE_WRITE, FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OPEN_REPARSE_POINT)` 打开 reparse point 本身。随后在同一 HANDLE 上要求 disk 类型和 `FileAttributeTagInfo` 查询成功，拒绝 DIRECTORY、REPARSE_POINT、DEVICE；验证后用 `_open_osfhandle` 转为 CRT fd。转换失败 `CloseHandle`，成功后仅由既有 `_close` 拥有并关闭 HANDLE。create/refresh/resolve 仍共用一个 helper，`BreakKeyringLock` 不变；POSIX 的 O_NOFOLLOW、O_CLOEXEC、0600、fstat 普通文件检查与行为逐行保留。
+- **编译与 focused**：Zig 0.16.0 以 `--target=x86_64-windows-gnu`、C11、`_WIN32`、testing macro、`-Wall -Wextra -Wpedantic -Werror` 编译真实 C 源成功，无诊断、无手写 stub。普通 focused 7/7（20.79 秒，含两个真实场景、fuzz smoke 和新合同）；ASan+UBSan/leak focused 6/6（52.25 秒，含两个真实场景），显式 fuzz 20,000 次、seed 97、accepted=815，均无 sanitizer 报告；TSan 目录/transport/锁 3/3（6.05 秒），未运行真实 core_app/Lua。
+- **合同与全量**：命名、目标、兼容、CTest 配置、三项网络回归、Win32 锁合同和新 sidecar 合同共 10/10（235.30 秒）。完整 `build-aoi-net` 构建通过；完整 CTest 注册 530 项，526 项执行通过、0 失败、4 项既有条件 skip，421.78 秒。skip 仍为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计为执行通过。
+- **边界**：本次新增的是 Win32 源码与 Zig 交叉编译证据，不是 Windows 运行证据；原生 reparse/symlink、多写者、真实 OS lock fault 和 TLS 场景仍未运行。Windows CI 在独立 focused review 与获授权 push 后检查，不在此预写。
+
+本提交自身的远端工作流结果不在此预写。

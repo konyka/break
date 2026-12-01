@@ -2291,3 +2291,12 @@ core_app --network --keyring-file PATH \
 - create、refresh、resolve 的 sidecar 打开统一经过 `shared_open_sidecar`。POSIX 使用 `O_NOFOLLOW|O_CLOEXEC`、0600 和锁前 `fstat` 普通文件检查；Win32 使用 `_O_NOINHERIT`，并在同一 OS handle 上要求 disk 文件、通过 `FileAttributeTagInfo` 拒绝目录/reparse point/device。异常 sidecar 在数据读写前返回 `FAILED/OPEN`。Windows 运行仍未验证。
 - 全零 `key_id` 只在认证时记录一次 `FAILED/WRITE`，不再设置 pending；延长 120 tick 的回归以 stop stats 要求失败总数保持 1。BUSY/FAILED 锁状态和有效后关闭 fd 的通用失败也已补测；有效记录前缀后的 malformed tail 刷新保留两条旧记录。
 - 普通 focused 复验：共享目录 26/26、transport 135/135、锁 5/5。完整验证与 RED/GREEN 证据见 `docs/Implementation_Status.md` 同日终审条目及最终修复报告。
+
+
+### Win32 sidecar no-follow 终审修正（2026-12-01）
+
+上文终审修正中 Win32 以 CRT `_open`/`_get_osfhandle` 再检查 target attributes 的描述由本补充取代。CRT `_open` 可以跟随指向普通文件的符号链接，post-open `FILE_TYPE_DISK` 和 reparse 检查因此不足以建立 no-follow 边界。
+
+create、refresh、resolve 仍只经 `shared_open_sidecar`。Win32 现在先用 `MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS)` 转换既有有界 UTF-8 路径，失败在数据 I/O 前返回 `FAILED/OPEN`；再以 `CreateFileW` 配合 `OPEN_ALWAYS`、读写访问、读写共享和 `FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OPEN_REPARSE_POINT` 打开 reparse point 本身。只有该 HANDLE 通过 `FILE_TYPE_DISK`、成功的 `FileAttributeTagInfo` 查询以及 DIRECTORY/REPARSE_POINT/DEVICE 排除后，才用 `_open_osfhandle` 转为 fd 并复用原非阻塞 `BreakKeyringLock`。验证或 fd 转换失败关闭 HANDLE；成功转换后由 fd 拥有 HANDLE，既有 `_close` 是唯一关闭入口。
+
+POSIX 的 `O_NOFOLLOW|O_CLOEXEC`、0600、`fstat` 普通文件检查与既有清理行为不变。新源码合同只检查上述 helper 的 Win32 分支，并先在旧实现得到预期 RED；Zig 0.16.0 的 x86_64-windows-gnu C11 实际源编译在全部警告视为错误时通过。普通、ASan+UBSan、TSan、两个真实场景、10 项合同及 530 项普通全量的实际计数见 `docs/Implementation_Status.md` 同日条目。Windows 原生运行仍未执行，不能把该编译与 Linux 场景结果写成 Windows 安全验收。

@@ -441,3 +441,22 @@ ctest --test-dir build-enroll-win --output-on-failure `
 2. 启动一个需要继承句柄的子进程，确认 sidecar CRT/OS handle 未继承；用同一共享目录的两个独立写进程验证实际锁到同一 regular disk sidecar，而不是不同 reparse target。记录 OS/API 错误、退出码和文件字节。
 3. 在无数据文件时分别注入首次 BUSY 和 rename 前 write 失败，修复条件后要求下一合格 60 tick 周期保存；对 header-only 与非空确认文件分别删除，要求 refresh/resolve FAILED/READ、旧快照保留且不重建。零 key_id 在 120 tick 后仍只能有一次失败诊断。
 4. 保存源码 SHA、Windows 版本、编译器、OpenSSL 架构、命令和逐项结果。未实际完成前，以上项目保持 NOT RUN；Linux 普通/ASan/TSan 结果不得转写为 Windows PASS。
+
+
+### 2026-12-01 共享身份目录：Win32 sidecar 编译修正与未运行边界
+
+上一节“Win32 分支没有 Windows 编译或运行收据”由本节更新为：**已有 Linux 主机上的真实 Win32 源交叉编译收据，仍没有 Windows 原生运行收据**。原 Windows 补验计划继续保持 NOT RUN。
+
+| 通道 | 实际结果 |
+|---|---|
+| 新 Win32 源码合同 TDD | 旧 HEAD 因 CRT `_open`/`_get_osfhandle` 与缺少 `CreateFileW`、open-time reparse flag、`_open_osfhandle` 等预期 RED；实现后 GREEN。合同只抽取 `shared_open_sidecar` 的 Win32 分支，不扫描无关数据文件 open。 |
+| Zig 0.16.0 编译 | `/usr/bin/zig cc --target=x86_64-windows-gnu -std=c11 -D_WIN32=1 -DCORE_APP_IDENTITY_SHARED_TESTING=1 -Wall -Wextra -Wpedantic -Werror` 加仓库 include paths 编译真实 `core_app_identity_shared.c` 成功，无诊断；CTest 注册合同也实际调用 Zig 并通过。 |
+| 普通 focused | 7/7，20.79 秒；目录、transport、锁、两个真实共享身份场景、fuzz smoke、新 Win32 源码+编译合同。 |
+| ASan+UBSan | 6/6，52.25 秒，detect_leaks=1，含两个真实场景；显式 fuzz 20,000 次、accepted=815；无 sanitizer 报告。 |
+| TSan | 库级目录/transport/锁 3/3，6.05 秒；真实 core_app/Lua 未运行。 |
+| 普通合同 | 命名、目标、兼容、CTest 配置、网络回归及两个 Win32 源码合同共 10/10，235.30 秒。 |
+| 普通全量 | 完整构建成功；530 项注册，526 项执行通过、0 失败、4 项既有条件 skip，421.78 秒。skip 不计为执行通过。 |
+
+实现改为严格 UTF-8 转换、`CreateFileW` + `FILE_FLAG_OPEN_REPARSE_POINT`、同一 HANDLE 属性验证及 `_open_osfhandle` 所有权转移，关闭 CRT `_open` 跟随 regular target 后仅靠 post-open 属性判断的缺口；POSIX 行为不变。
+
+Windows 原生验收仍必须执行上一节目录、锁、rename、独立写进程及真实 TLS 计划，并用原生 reparse point/symlink 指向已知 regular target，逐项验证 create/refresh/resolve 在锁和数据 I/O 前 FAILED/OPEN、target 与数据字节不变。当前 Zig object 未在 Windows 执行；Windows CI 等独立 focused review 和获授权 push 后再核验，此处不预写结果。

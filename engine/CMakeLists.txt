@@ -5639,6 +5639,21 @@ endif()
     add_test(NAME test_core_app_identity_shared COMMAND test_core_app_identity_shared)
     set_tests_properties(test_core_app_identity_shared PROPERTIES
         LABELS "headless;core_app" TIMEOUT 60)
+    find_program(CORE_APP_IDENTITY_SHARED_ZIG_EXECUTABLE NAMES zig)
+    set(core_app_identity_shared_zig_arg)
+    if(CORE_APP_IDENTITY_SHARED_ZIG_EXECUTABLE)
+        set(core_app_identity_shared_zig_arg
+            "-DZIG_EXECUTABLE=${CORE_APP_IDENTITY_SHARED_ZIG_EXECUTABLE}")
+    endif()
+    add_test(NAME test_core_app_identity_shared_windows_contract
+        COMMAND ${CMAKE_COMMAND}
+            -DSHARED_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app/core_app_identity_shared.c
+            -DENGINE_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/core_app_identity_shared_windows_contract
+            ${core_app_identity_shared_zig_arg}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_identity_shared_windows.cmake)
+    set_tests_properties(test_core_app_identity_shared_windows_contract PROPERTIES
+        LABELS "headless;core_app;platform_contract" TIMEOUT 180)
     if(UNIX)
         add_executable(test_core_app_identity_shared_process
             tests/test_core_app_identity_shared_process.c

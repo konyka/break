@@ -185,3 +185,12 @@ content-addressed chunk store（文件名 = 内容 SHA-256 hex；写入经 tmp+f
 ### 13.1 终审 sidecar 实现补正（2026-12-01）
 
 §13 的 no-follow/普通文件声明确认为以下实际检查，而不是仅凭 sidecar 路径推断：create、refresh、resolve 都经同一 `shared_open_sidecar`，且在任何数据读取或写入及锁获取之前完成验证。POSIX 以 `O_NOFOLLOW|O_CLOEXEC` 和 0600 创建，随后 `fstat` 要求普通文件；Win32 以 `_O_NOINHERIT` 打开，在 `_get_osfhandle` 的同一 handle 上要求 `FILE_TYPE_DISK`，并以 `GetFileInformationByHandleEx(FileAttributeTagInfo)` 拒绝目录、reparse point 和 device。POSIX 符号链接和目录 sidecar 的 create/refresh/resolve 均实测 `FAILED/OPEN`，数据文件和符号链接目标字节不变。Win32 分支没有 Windows 运行验证，本节不把 Linux 证据扩展为 Windows 安全验收。
+
+
+### 13.2 Win32 sidecar open-time no-follow 补正（2026-12-01）
+
+§13.1 所述 Win32 CRT `_open` 后经 `_get_osfhandle` 检查属性的实现由本节取代。已确认 CRT `_open` 可跟随指向普通 target 的符号链接，因此即使 post-open 得到 `FILE_TYPE_DISK` 且 target 没有 reparse/device 属性，也不能证明 sidecar 本身不是 reparse point。
+
+现实现把 no-follow 决策前移到打开时：严格 UTF-8→UTF-16 转换后，`CreateFileW` 使用 `FILE_FLAG_OPEN_REPARSE_POINT`，随后才在同一 HANDLE 上检查 disk 类型与 `FileAttributeTagInfo`，拒绝目录、reparse point 和 device。验证后的 HANDLE 经 `_open_osfhandle` 转交 CRT fd 所有权，再使用同一非阻塞锁协议；失败路径不进入数据读写。POSIX no-follow/普通文件语义不变。
+
+这只加强本地协作写者信任域内的 sidecar 完整性检查，不把文件锁、严格解析或原子 rename 变成认证机制，也不改变 §13 的本地写权限、拒绝服务和无跨机器保证边界。新源码合同及 Zig/MinGW 实际源编译已通过；Windows 原生 reparse/symlink、多写者、驱动级锁故障与真实 TLS 仍未运行，不能宣称这些 Windows 攻击路径已获运行时验收。
