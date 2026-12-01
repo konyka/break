@@ -3862,6 +3862,7 @@ static void scenario_world_slot(u32 expected_slot, const char *hold_file, const 
     bool ok;
     bool done = false;
     bool released = false;
+    u64 migration_deadline;
     u64 hold_deadline;
     memset(&a, 0, sizeof(a));
     memset(&peer, 0, sizeof(peer));
@@ -3890,15 +3891,27 @@ static void scenario_world_slot(u32 expected_slot, const char *hold_file, const 
         ok = world_slot_publish_report(report_path, ".initial", initial_slot, key_id, packets);
         check(ok, "world_slot_initial_report_published");
     }
+    if (ok) {
+        ok = world_slot_publish_report(report_path, ".progress", actual_slot, key_id, packets);
+        check(ok, "world_slot_progress_report_published");
+    }
     done = ok && actual_slot == expected_slot;
-    while (ok && !done && packets < 64u) {
+    migration_deadline = now_ms() + 15000u;
+    while (ok && !done && now_ms() < migration_deadline) {
         WorldAttempt attempt;
+        bool found;
+        u32 observed_slot;
         ok = world_send_control(&a, &peer, BREAK_WORLD_SESSION_CONTROL_ACK, &last) &&
              world_receive_attempt(&a, &peer, &attempt);
         if (!ok) break;
         packets++;
         last = attempt;
-        done = world_slot_find_own(&peer, key_id, &actual_slot) && actual_slot == expected_slot;
+        found = world_slot_find_own(&peer, key_id, &actual_slot);
+        observed_slot = found ? actual_slot : NET_CLIENT_WORLD_PREDICTION_SLOTS;
+        ok = world_slot_publish_report(report_path, ".progress", observed_slot, key_id, packets);
+        check(ok, "world_slot_progress_report_published");
+        if (!ok) break;
+        done = found && actual_slot == expected_slot;
     }
     check(ok, "world_slot_packet_progress");
     check(done, "world_slot_reached_expected_identity_slot");
@@ -3908,14 +3921,16 @@ static void scenario_world_slot(u32 expected_slot, const char *hold_file, const 
     }
     if (ok) ok = world_send_control(&a, &peer, BREAK_WORLD_SESSION_CONTROL_ACK, &last);
     check(ok, "world_slot_acknowledged_every_received_packet");
-    hold_deadline = now_ms() + 15000u;
-    while (ok && !released && now_ms() < hold_deadline) {
-        struct timespec pause = {0, 20000000L};
-        released = access(hold_file, F_OK) == 0;
-        if (!released) nanosleep(&pause, NULL);
+    if (done && ok) {
+        hold_deadline = now_ms() + 15000u;
+        while (!released && now_ms() < hold_deadline) {
+            struct timespec pause = {0, 20000000L};
+            released = access(hold_file, F_OK) == 0;
+            if (!released) nanosleep(&pause, NULL);
+        }
+        if (access(hold_file, F_OK) == 0) released = true;
+        check(released, "world_slot_hold_file_released");
     }
-    if (access(hold_file, F_OK) == 0) released = true;
-    check(released, "world_slot_hold_file_released");
     fprintf(g_report, "world_slot initial=%u final=%u expected=%u packets=%u released=%u\n",
             initial_slot, actual_slot, expected_slot, packets, released ? 1u : 0u);
     client_close(&a);
