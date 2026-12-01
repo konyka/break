@@ -211,6 +211,23 @@ typedef struct CoreAppNetStats {
     u64 enroll_disabled;
 } CoreAppNetStats;
 
+typedef struct CoreAppNetIdentitySharedStats {
+    u64 busy;
+    u64 conflict;
+    u64 overload;
+    u64 failed;
+    u64 durability_unknown;
+    u64 saved;
+    u64 loaded;
+    u64 recovered;
+} CoreAppNetIdentitySharedStats;
+
+typedef enum CoreAppNetIdentitySharedOperation {
+    NET_IDENTITY_SHARED_LOAD = 0,
+    NET_IDENTITY_SHARED_REFRESH,
+    NET_IDENTITY_SHARED_REGISTER
+} CoreAppNetIdentitySharedOperation;
+
 typedef struct CoreAppNetAspectStats {
     u64 opened;
     u64 closed;
@@ -351,7 +368,12 @@ struct CoreAppNetTransport {
     CoreAppIdentityShared *identity_directory_shared;
     char identity_directory_shared_file[CORE_APP_NET_PATH_CAPACITY];
     u32 identity_shared_ticks;
-    bool identity_shared_sync;
+    bool identity_shared_sync_pending;
+    CoreAppNetIdentitySharedStats identity_shared_stats;
+    CoreAppIdentitySharedResult identity_shared_last_result;
+    CoreAppIdentitySharedStage identity_shared_last_stage;
+    CoreAppNetIdentitySharedOperation identity_shared_last_operation;
+    bool identity_shared_trace_valid;
     bool identity_shared_pending[CORE_APP_NET_MAX_CONNECTIONS];
     u32 identity_shared_candidate[CORE_APP_NET_MAX_CONNECTIONS];
     u64 opened_us[CORE_APP_NET_MAX_CONNECTIONS];
@@ -2401,12 +2423,123 @@ static void net_slot_move(CoreAppNetTransport *t, u32 from, u32 to) {
 #undef NET_SLOT_MOVE
 }
 
+static const char *net_identity_shared_result_name(CoreAppIdentitySharedResult result) {
+    switch (result) {
+        case CORE_APP_IDENTITY_SHARED_OK: return "unchanged";
+        case CORE_APP_IDENTITY_SHARED_BUSY: return "busy";
+        case CORE_APP_IDENTITY_SHARED_FAILED: return "failed";
+        case CORE_APP_IDENTITY_SHARED_CONFLICT: return "conflict";
+        case CORE_APP_IDENTITY_SHARED_OVERLOAD: return "overload";
+        case CORE_APP_IDENTITY_SHARED_DURABILITY_UNKNOWN: return "durability_unknown";
+    }
+    return "failed";
+}
+
+static const char *net_identity_shared_stage_name(CoreAppIdentitySharedStage stage) {
+    switch (stage) {
+        case CORE_APP_IDENTITY_SHARED_STAGE_NONE: return "none";
+        case CORE_APP_IDENTITY_SHARED_STAGE_OPEN: return "open";
+        case CORE_APP_IDENTITY_SHARED_STAGE_LOCK: return "lock";
+        case CORE_APP_IDENTITY_SHARED_STAGE_READ: return "read";
+        case CORE_APP_IDENTITY_SHARED_STAGE_PARSE: return "parse";
+        case CORE_APP_IDENTITY_SHARED_STAGE_WRITE: return "write";
+        case CORE_APP_IDENTITY_SHARED_STAGE_COMMIT: return "commit";
+        case CORE_APP_IDENTITY_SHARED_STAGE_UNLOCK: return "unlock";
+        case CORE_APP_IDENTITY_SHARED_STAGE_CLOSE: return "close";
+    }
+    return "unknown";
+}
+
+static const char *net_identity_shared_operation_name(CoreAppNetIdentitySharedOperation operation) {
+    switch (operation) {
+        case NET_IDENTITY_SHARED_LOAD: return "load";
+        case NET_IDENTITY_SHARED_REFRESH: return "refresh";
+        case NET_IDENTITY_SHARED_REGISTER: return "register";
+    }
+    return "unknown";
+}
+
+static void net_identity_shared_observe(CoreAppNetTransport *t,
+                                        CoreAppIdentitySharedOutcome outcome,
+                                        CoreAppNetIdentitySharedOperation operation) {
+    const char *actual_result = net_identity_shared_result_name(outcome.result);
+    const char *result = actual_result;
+    char line[256];
+    bool changed = outcome.changed || operation == NET_IDENTITY_SHARED_LOAD;
+    bool recovering;
+    bool operation_change;
+    bool emit = false;
+    switch (outcome.result) {
+        case CORE_APP_IDENTITY_SHARED_OK:
+            if (operation == NET_IDENTITY_SHARED_LOAD ||
+                (operation == NET_IDENTITY_SHARED_REFRESH && outcome.changed)) {
+                t->identity_shared_stats.loaded++;
+            } else if (operation == NET_IDENTITY_SHARED_REGISTER && outcome.changed) {
+                t->identity_shared_stats.saved++;
+            }
+            break;
+        case CORE_APP_IDENTITY_SHARED_BUSY: t->identity_shared_stats.busy++; break;
+        case CORE_APP_IDENTITY_SHARED_FAILED: t->identity_shared_stats.failed++; break;
+        case CORE_APP_IDENTITY_SHARED_CONFLICT: t->identity_shared_stats.conflict++; break;
+        case CORE_APP_IDENTITY_SHARED_OVERLOAD: t->identity_shared_stats.overload++; break;
+        case CORE_APP_IDENTITY_SHARED_DURABILITY_UNKNOWN:
+            t->identity_shared_stats.durability_unknown++;
+            break;
+    }
+    if (outcome.result == CORE_APP_IDENTITY_SHARED_OK) {
+        actual_result = changed ? (operation == NET_IDENTITY_SHARED_REGISTER ? "saved" : "loaded")
+                                : "unchanged";
+    }
+    result = actual_result;
+    recovering = outcome.result == CORE_APP_IDENTITY_SHARED_OK && t->identity_shared_trace_valid &&
+                 t->identity_shared_last_result != CORE_APP_IDENTITY_SHARED_OK &&
+                 t->identity_shared_last_operation == operation;
+    operation_change = outcome.result == CORE_APP_IDENTITY_SHARED_OK && !changed &&
+                       t->identity_shared_trace_valid &&
+                       t->identity_shared_last_result == CORE_APP_IDENTITY_SHARED_OK &&
+                       t->identity_shared_last_operation != operation;
+    if (outcome.result == CORE_APP_IDENTITY_SHARED_DURABILITY_UNKNOWN) {
+        emit = true;
+    } else if (outcome.result != CORE_APP_IDENTITY_SHARED_OK) {
+        emit = !t->identity_shared_trace_valid ||
+               t->identity_shared_last_result != outcome.result ||
+               t->identity_shared_last_stage != outcome.stage ||
+               t->identity_shared_last_operation != operation;
+    } else {
+        emit = recovering || changed || operation_change;
+    }
+    if (!emit) return;
+    if (recovering) {
+        t->identity_shared_stats.recovered++;
+        result = "recovered";
+    }
+    if (recovering) {
+        snprintf(line, sizeof(line),
+                 "COREAPPTRACE version=1 event=identity_directory_shared result=%s stage=%s"
+                 " operation=%s outcome=%s\n",
+                 result, net_identity_shared_stage_name(outcome.stage),
+                 net_identity_shared_operation_name(operation), actual_result);
+    } else {
+        snprintf(line, sizeof(line),
+                 "COREAPPTRACE version=1 event=identity_directory_shared result=%s stage=%s"
+                 " operation=%s\n",
+                 result, net_identity_shared_stage_name(outcome.stage),
+                 net_identity_shared_operation_name(operation));
+    }
+    net_trace(t, line);
+    t->identity_shared_last_result = outcome.result;
+    t->identity_shared_last_stage = outcome.stage;
+    t->identity_shared_last_operation = operation;
+    t->identity_shared_trace_valid = true;
+}
+
 static void net_identity_shared_resolve_slot(CoreAppNetTransport *t, u32 slot) {
     CoreAppIdentitySharedOutcome outcome;
     u32 preferred_slot = 0u;
     if (!t->identity_directory_shared || !t->identity_shared_pending[slot]) return;
     outcome = core_app_identity_shared_resolve(t->identity_directory_shared, t->slot_key_ids[slot],
                                                t->identity_shared_candidate[slot], &preferred_slot);
+    net_identity_shared_observe(t, outcome, NET_IDENTITY_SHARED_REGISTER);
     if (outcome.result == CORE_APP_IDENTITY_SHARED_OK ||
         outcome.result == CORE_APP_IDENTITY_SHARED_DURABILITY_UNKNOWN) {
         t->identity_shared_pending[slot] = false;
@@ -2523,14 +2656,12 @@ static void net_sync_sessions(CoreAppNetTransport *t, u32 tick) {
         BreakSessionState state = break_session_manager_state(t->manager, key);
         if (state == BREAK_SESSION_AUTHENTICATED && !t->authenticated[i]) {
             char line[160];
-            bool nonzero = false;
             t->authenticated[i] = true;
             t->session_ids[i] = break_session_manager_session_id(t->manager, key);
             /* auth is always installed, so AUTHENTICATED implies AUTH v2 and a
              * key_id; a false return would leave the zeroed id. */
             (void)break_session_manager_key_id(t->manager, key, t->slot_key_ids[i]);
-            for (u32 b = 0u; b < 8u; ++b) nonzero = nonzero || t->slot_key_ids[i][b] != 0u;
-            if (t->identity_directory_shared && nonzero) {
+            if (t->identity_directory_shared) {
                 t->identity_shared_pending[i] = true;
                 t->identity_shared_candidate[i] = i;
                 net_identity_shared_resolve_slot(t, i);
@@ -2551,11 +2682,16 @@ static void net_sync_sessions(CoreAppNetTransport *t, u32 tick) {
             net_close_slot(t, i);
         }
     }
-    if (t->identity_shared_sync) {
-        for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
-            net_identity_shared_resolve_slot(t, i);
+    if (t->identity_shared_sync_pending) {
+        CoreAppIdentitySharedOutcome refreshed =
+            core_app_identity_shared_refresh(t->identity_directory_shared);
+        net_identity_shared_observe(t, refreshed, NET_IDENTITY_SHARED_REFRESH);
+        if (refreshed.result == CORE_APP_IDENTITY_SHARED_OK) {
+            for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
+                net_identity_shared_resolve_slot(t, i);
+            }
         }
-        t->identity_shared_sync = false;
+        t->identity_shared_sync_pending = false;
     }
     net_reclaim_identity_slots(t);
 }
@@ -3282,6 +3418,7 @@ static BreakRuntimeError net_start(void *user, FILE *trace) {
     BreakSessionConfig session_config;
     BreakNetTlsConfig tls;
     CoreAppIdentitySharedConfig identity_config;
+    CoreAppIdentitySharedOutcome identity_outcome;
     SnowEndpoint *endpoint = NULL;
     SnowStatus status = SNOW_OK;
     const char *stage = t->keyring_file[0] != '\0' ? "keyring" : "psk";
@@ -3291,10 +3428,14 @@ static BreakRuntimeError net_start(void *user, FILE *trace) {
         memset(&identity_config, 0, sizeof(identity_config));
         identity_config.path = t->identity_directory_shared_file;
         identity_config.slot_capacity = CORE_APP_NET_MAX_CONNECTIONS;
-        t->identity_directory_shared = core_app_identity_shared_create(&identity_config, NULL);
-        if (!t->identity_directory_shared) goto fail;
         t->identity_shared_ticks = 0u;
-        t->identity_shared_sync = false;
+        t->identity_shared_sync_pending = false;
+        memset(&t->identity_shared_stats, 0, sizeof(t->identity_shared_stats));
+        t->identity_shared_trace_valid = false;
+        t->identity_directory_shared =
+            core_app_identity_shared_create(&identity_config, &identity_outcome);
+        net_identity_shared_observe(t, identity_outcome, NET_IDENTITY_SHARED_LOAD);
+        if (!t->identity_directory_shared) goto fail;
     } else {
         stage = "identity_directory";
         if (!net_identity_directory_load(t)) goto fail;
@@ -3424,7 +3565,7 @@ static void net_tick(void *user, u32 tick, u64 level_generation,
     t->current_tick = tick;
     if (t->identity_directory_shared && ++t->identity_shared_ticks >= 60u) {
         t->identity_shared_ticks = 0u;
-        t->identity_shared_sync = true;
+        t->identity_shared_sync_pending = true;
     }
     if (t->identity_directory_file[0] != '\0' && ++t->identity_directory_ticks >= 60u) {
         t->identity_directory_ticks = 0u;
@@ -3602,6 +3743,21 @@ static void net_trace_enroll_stats(CoreAppNetTransport *t) {
     net_trace(t, line);
 }
 
+static void net_trace_identity_shared_stats(CoreAppNetTransport *t) {
+    char line[512];
+    if (!t->identity_directory_shared) return;
+    snprintf(line, sizeof(line),
+             "COREAPPTRACE version=1 event=network_identity_shared_stats busy=%" PRIu64
+             " conflict=%" PRIu64 " overload=%" PRIu64 " failed=%" PRIu64
+             " durability_unknown=%" PRIu64 " saved=%" PRIu64 " loaded=%" PRIu64
+             " recovered=%" PRIu64 "\n",
+             t->identity_shared_stats.busy, t->identity_shared_stats.conflict,
+             t->identity_shared_stats.overload, t->identity_shared_stats.failed,
+             t->identity_shared_stats.durability_unknown, t->identity_shared_stats.saved,
+             t->identity_shared_stats.loaded, t->identity_shared_stats.recovered);
+    net_trace(t, line);
+}
+
 static void net_trace_stats(CoreAppNetTransport *t) {
     BreakSessionApplyStats session;
     memset(&session, 0, sizeof(session));
@@ -3653,6 +3809,7 @@ static void net_trace_stats(CoreAppNetTransport *t) {
              t->stats.voice_mute_rejected, t->stats.voice_frames_muted,
              t->stats.voice_frames_rate_limited);
     net_trace(t, line);
+    net_trace_identity_shared_stats(t);
     net_trace_aspect_stats(t);
     net_trace_world_stats(t);
     net_trace_prediction_stats(t);
@@ -3768,7 +3925,9 @@ static BreakRuntimeError net_destroy(void *user) {
         core_app_identity_shared_destroy(t->identity_directory_shared);
         t->identity_directory_shared = NULL;
         t->identity_shared_ticks = 0u;
-        t->identity_shared_sync = false;
+        t->identity_shared_sync_pending = false;
+        memset(&t->identity_shared_stats, 0, sizeof(t->identity_shared_stats));
+        t->identity_shared_trace_valid = false;
         memset(t->identity_shared_pending, 0, sizeof(t->identity_shared_pending));
         memset(t->identity_shared_candidate, 0, sizeof(t->identity_shared_candidate));
     }
@@ -3849,6 +4008,13 @@ void core_app_net_transport_free(CoreAppNetTransport *transport) {
 }
 
 #ifdef CORE_APP_NET_TRANSPORT_TESTING
+void core_app_net_transport_identity_shared_fault_for_test(CoreAppNetTransport *transport,
+                                                            u32 fault_mask) {
+    if (transport) {
+        core_app_identity_shared_fault_for_test(transport->identity_directory_shared, fault_mask);
+    }
+}
+
 bool core_app_net_transport_aspect_for_test(CoreAppNetTransport *transport,
                                             CoreAppNetAspectTestView *out) {
     if (!out) return false;

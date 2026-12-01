@@ -5792,6 +5792,20 @@ endif()
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_network_shared_identity.cmake)
         set_tests_properties(test_core_app_network_shared_identity PROPERTIES
             LABELS "network;snowflake;core_app;world" TIMEOUT 180)
+        add_test(NAME test_core_app_network_shared_identity_faults
+            COMMAND ${CMAKE_COMMAND}
+                -DCORE_APP=$<TARGET_FILE:core_app>
+                -DNET_CLIENT=$<TARGET_FILE:test_core_app_net_client>
+                -DIDENTITY_PROCESS=$<TARGET_FILE:test_core_app_identity_shared_process>
+                "-DCORE_APP_RUNNER=${CMAKE_CROSSCOMPILING_EMULATOR}"
+                -DKEYRING=${CMAKE_CURRENT_BINARY_DIR}/core_app_network_shared_identity_faults/server.keyring
+                -DASSET_DIR=${CMAKE_CURRENT_SOURCE_DIR}/assets/core_app
+                -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/core_app_network_shared_identity_faults
+                -DTLS_CERT=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_cert.pem
+                -DTLS_KEY=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_key.pem
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_network_shared_identity_faults.cmake)
+        set_tests_properties(test_core_app_network_shared_identity_faults PROPERTIES
+            LABELS "network;snowflake;core_app;world" TIMEOUT 180)
         add_test(NAME test_core_app_network_world_prediction_anonymous
             COMMAND ${CMAKE_COMMAND}
                 -DMODE=world_prediction_anonymous
