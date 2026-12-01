@@ -86,7 +86,8 @@ typedef struct CoreAppNetTransportConfig {
      * published only when the first four bytes of its key_id match the viewer's
      * (the deployment's group id), in addition to the other interest rules.
      * Slots without an identity are never shared. Requires world_replication
-     * and prediction, and is incompatible with prediction_anonymous. */
+     * and prediction, and is incompatible with prediction_anonymous and
+     * world_use_legacy_publish. */
     bool prediction_interest_same_group;
     /* Also cull the fixed diagnostic objects by the physical radius
      * (--interest-cull-fixed-objects): without it they are always published.
@@ -107,10 +108,10 @@ typedef struct CoreAppNetTransportConfig {
     /* 0 (default) publishes every prediction slot to every connection.
      * 1..CORE_APP_NET_PREDICTION_INTEREST_RADIUS_MAX culls each connection's
      * World view to the fixed objects, its own slot and the other occupied
-     * slots whose 2D position is within this distance of its own, each axis
+     * slots whose 3D position is within this distance of its own, each axis
      * measured around the u32 position ring
-     * (core_app_prediction_slot_in_interest). x is read from component 7 and
-     * y from component 11 of the published snapshot. It applies on the
+     * (core_app_prediction_slot_in_interest). x, y and z are read from
+     * components 7, 11 and 17 of the published snapshot. It applies on the
      * Runtime publication path and, with world_reliable_publish, to every
      * epoch of the reliable log path.
      * Requires world_replication and prediction; create refuses it whenever
@@ -311,10 +312,10 @@ bool core_app_net_transport_prediction_apply_for_test(CoreAppNetTransport *trans
  * the tick does after the pump. */
 void core_app_net_transport_world_prediction_sync_for_test(CoreAppNetTransport *transport);
 /* Filters `snapshot` the way the Runtime publication and reliable log paths
- * fan it out to `key` with --prediction-interest-radius: the context comes from the
- * transport's publish_keep_user_for hook, so a key without a slot gets the
- * fallback. NULL without a radius or when the view cannot be built; the
- * caller releases the view. */
+ * fan it out to `key` with the configured integer, physical or same-group
+ * interest rule: the context comes from the transport's publish_keep_user_for
+ * hook, so a key without a slot gets the fallback. NULL when no interest rule
+ * is configured or the view cannot be built; the caller releases the view. */
 BreakWorldSnapshot *core_app_net_transport_world_prediction_view_for_test(
     CoreAppNetTransport *transport, u64 key, const BreakWorldSnapshot *snapshot);
 /* Test-only (test_core_app_net_transport): the live reactor, or NULL. */

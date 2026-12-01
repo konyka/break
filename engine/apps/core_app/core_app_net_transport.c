@@ -222,7 +222,7 @@ typedef struct CoreAppNetPredictionStats {
 
 /* publish_keep user of one connection (net_world_prediction_keep).
  * net_world_prediction_keep_user resets it before each filter pass and sets
- * slot and has_slot; position (x, y) and occupied are captured from the
+ * slot and has_slot; position (x, y, z) and occupied are captured from the
  * snapshot being filtered on its first slot entity. */
 typedef struct CoreAppNetPredictionInterest {
     u32 radius;
@@ -1172,14 +1172,14 @@ static World *net_world_diagnostic_create(const CoreAppNetTransport *t) {
  * prediction body is also a World entity: 7 x (i32), 8 vx (i32), 9 flags
  * (u32, bit0 = the slot's prediction connection is open and authenticated),
  * 10 identity (u64, the AUTH v2 key_id of that connection, its 8 bytes
- * little-endian), 11 y (i32), 12 vy (i32). The slot entities follow the
- * fixed objects in slot order and live as long as the World, so a connection
- * opening or closing only changes component values. In an unfiltered view a
- * delta therefore never creates or destroys a slot entity; with
- * --prediction-interest-radius a connection's filtered view destroys a slot
- * entity when it leaves the radius and creates it again at the same id when
- * it comes back. Only this mode registers 7..12, so the schema hash of either
- * option alone stays as it was. */
+ * little-endian), 11 y (i32), 12 vy (i32), 17 z (i32), 18 vz (i32). The slot
+ * entities follow the fixed objects in slot order and live as long as the
+ * World, so a connection opening or closing only changes component values. In
+ * an unfiltered view a delta therefore never creates or destroys a slot
+ * entity; with --prediction-interest-radius a connection's filtered view
+ * destroys a slot entity when it leaves the radius and creates it again at the
+ * same id when it comes back. Only this mode registers 7..12 and 17..18, so
+ * the schema hash of either option alone stays as it was. */
 static bool net_world_create_prediction_slots(CoreAppNetTransport *t) {
     static const BreakComponentSchema schemas[] = {
         {7u, 1u, sizeof(i32), _Alignof(i32),
@@ -1312,7 +1312,7 @@ static bool net_world_prediction_slot_of(Entity entity, u32 *out_slot) {
  * `snapshot`; a missing position component reads as 0 and missing flags as
  * unoccupied. */
 static void net_world_prediction_read(const BreakWorldSnapshot *snapshot, Entity entity,
-                                      i32 out_position[2], bool *out_occupied) {
+                                      i32 out_position[3], bool *out_occupied) {
     static const ComponentType axes[3] = {7u, 11u, 17u};
     const void *bytes = NULL;
     usize size = 0u;
@@ -1889,9 +1889,9 @@ static u64 net_world_prediction_identity(const u8 key_id[8]) {
 static bool net_world_write_level_user(CoreAppNetTransport *t, u32 slot, Entity handle);
 
 /* A slot is reported only while its prediction connection is open and
- * authenticated; any other slot is written 0 in components 7..12. Prediction
- * opens with the TLS connection, before AUTH, and inputs are accepted only
- * after it. */
+ * authenticated; any other slot is written 0 in components 7..12 and 17..18.
+ * Prediction opens with the TLS connection, before AUTH, and inputs are
+ * accepted only after it. */
 static bool net_world_write_prediction_slot(CoreAppNetTransport *t, u32 slot) {
     bool open;
     u32 position;
@@ -2243,11 +2243,15 @@ static bool net_world_on_control(BreakConnectionKey connection,
     return true;
 }
 
+static bool net_slot_reusable(const CoreAppNetTransport *t, u32 slot) {
+    return t->keys[slot] == 0u && !t->world_open[slot] &&
+           t->world_transition_kind[slot] == 0u && t->world_transition_keys[slot] == 0u &&
+           !t->world_admission_pending[slot];
+}
+
 static int net_slot_add(CoreAppNetTransport *t, BreakConnectionKey key) {
     for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
-        if (t->keys[i] == 0u && !t->world_open[i] &&
-            t->world_transition_kind[i] == 0u && t->world_transition_keys[i] == 0u &&
-            !t->world_admission_pending[i]) {
+        if (net_slot_reusable(t, i)) {
             t->keys[i] = key;
             t->authenticated[i] = false;
             t->welcomed[i] = false;
@@ -2383,9 +2387,9 @@ static void net_slot_move(CoreAppNetTransport *t, u32 from, u32 to) {
 #undef NET_SLOT_MOVE
 }
 
-/* A device that reconnects returns to the slot its key_id used before, as
- * long as that slot is free. slot_key_ids doubles as the directory: it is
- * kept after a slot is released, and only this move clears the source. */
+/* A device that reconnects returns to the slot its key_id used before once
+ * that slot has no live connection or asynchronous World work. The directory
+ * stays with the slot; only the live connection state moves. */
 static void net_reclaim_identity_slots(CoreAppNetTransport *t) {
     for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
         u32 target = CORE_APP_NET_MAX_CONNECTIONS;
@@ -2394,7 +2398,7 @@ static void net_reclaim_identity_slots(CoreAppNetTransport *t) {
         for (u32 b = 0u; b < 8u; ++b) nonzero = nonzero || t->slot_key_ids[i][b] != 0u;
         if (!nonzero) continue;
         for (u32 j = 0u; j < CORE_APP_NET_MAX_CONNECTIONS; ++j) {
-            if (j == i || t->keys[j] != 0u) continue;
+            if (j == i || !net_slot_reusable(t, j)) continue;
             if (memcmp(t->identity_directory[j], t->slot_key_ids[i],
                        sizeof(t->identity_directory[j])) == 0) {
                 target = j;
@@ -3088,40 +3092,75 @@ BreakRuntimeError core_app_net_transport_event_stats(CoreAppNetTransport *transp
 
 static BreakRuntimeError net_destroy(void *user);
 
+static int net_identity_hex_digit(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static bool net_identity_directory_record(
+    const char *line, u8 loaded[CORE_APP_NET_MAX_CONNECTIONS][8],
+    bool seen[CORE_APP_NET_MAX_CONNECTIONS]) {
+    char record[128];
+    char *end;
+    unsigned long slot;
+    const char *hex;
+    usize length = strlen(line);
+    if (length == 0u || line[length - 1u] != '\n' || length >= sizeof(record)) return false;
+    memcpy(record, line, length + 1u);
+    record[length - 1u] = '\0';
+    if (record[0] < '0' || record[0] > '9') return false;
+    errno = 0;
+    slot = strtoul(record, &end, 10);
+    if (errno != 0 || end == record || *end != ' ' || slot >= CORE_APP_NET_MAX_CONNECTIONS) {
+        return false;
+    }
+    hex = end + 1;
+    if (strlen(hex) != 16u || seen[slot]) return false;
+    for (u32 i = 0u; i < 8u; ++i) {
+        int high = net_identity_hex_digit(hex[2u * i]);
+        int low = net_identity_hex_digit(hex[2u * i + 1u]);
+        if (high < 0 || low < 0) return false;
+        loaded[slot][i] = (u8)((high << 4) | low);
+    }
+    seen[slot] = true;
+    return true;
+}
+
 /* Loads the directory file written by net_identity_directory_save. A missing
- * file just means the first run. Any malformed content fails the start. */
+ * file just means the first run. Any malformed content fails the start without
+ * changing the live directory. */
 static bool net_identity_directory_load(CoreAppNetTransport *t) {
     FILE *file;
     char line[128];
+    u8 loaded[CORE_APP_NET_MAX_CONNECTIONS][8];
+    bool seen[CORE_APP_NET_MAX_CONNECTIONS];
     bool header = false;
+    bool ok = true;
     if (t->identity_directory_file[0] == '\0') return true;
     file = fopen(t->identity_directory_file, "rb");
-    if (!file) return true;
+    if (!file) return errno == ENOENT;
+    memset(loaded, 0, sizeof(loaded));
+    memset(seen, 0, sizeof(seen));
     while (fgets(line, (int)sizeof(line), file)) {
         if (!header) {
-            header = strncmp(line, "# core_app identity directory 1", 31u) == 0;
-            if (!header) break;
-            continue;
-        }
-        {
-            u32 slot = 0u;
-            char hex[17];
-            if (sscanf(line, "%u %16s", &slot, hex) != 2 ||
-                slot >= CORE_APP_NET_MAX_CONNECTIONS || strlen(hex) != 16u) {
+            if (strcmp(line, "# core_app identity directory 1\n") != 0) {
+                ok = false;
                 break;
             }
-            for (u32 i = 0u; i < 8u; ++i) {
-                u32 byte = 0u;
-                if (sscanf(hex + 2u * i, "%2x", &byte) != 1) {
-                    fclose(file);
-                    return false;
-                }
-                t->identity_directory[slot][i] = (u8)byte;
-            }
+            header = true;
+            continue;
+        }
+        if (!net_identity_directory_record(line, loaded, seen)) {
+            ok = false;
+            break;
         }
     }
-    fclose(file);
-    return header;
+    if (!header || ferror(file)) ok = false;
+    if (fclose(file) != 0) ok = false;
+    if (ok) memcpy(t->identity_directory, loaded, sizeof(t->identity_directory));
+    return ok;
 }
 
 /* Saves every non-empty directory entry, atomically: a restart must never
@@ -3150,12 +3189,30 @@ static void net_identity_directory_save(CoreAppNetTransport *t) {
         at += (usize)snprintf(text + at, sizeof(text) - at, "\n");
     }
     writer = platform_atomic_writer_open(t->identity_directory_file);
-    if (!writer) return;
-    if (!platform_atomic_writer_write(writer, text, at)) {
-        platform_atomic_writer_abort(writer);
+    if (!writer) {
+        net_trace(t, "COREAPPTRACE version=1 event=identity_directory_save"
+                     " result=failed stage=open\n");
         return;
     }
-    (void)platform_atomic_writer_commit_status(writer);
+    if (!platform_atomic_writer_write(writer, text, at)) {
+        platform_atomic_writer_abort(writer);
+        net_trace(t, "COREAPPTRACE version=1 event=identity_directory_save"
+                     " result=failed stage=write\n");
+        return;
+    }
+    {
+        PlatformAtomicCommitResult committed = platform_atomic_writer_commit_status(writer);
+        if (committed == PLATFORM_ATOMIC_NOT_COMMITTED_TARGET_UNCHANGED) {
+            net_trace(t, "COREAPPTRACE version=1 event=identity_directory_save"
+                         " result=failed stage=commit\n");
+        } else if (committed == PLATFORM_ATOMIC_RENAMED_DURABILITY_UNKNOWN) {
+            net_trace(t, "COREAPPTRACE version=1 event=identity_directory_save"
+                         " result=durability_unknown stage=commit\n");
+        } else {
+            net_trace(t, "COREAPPTRACE version=1 event=identity_directory_save"
+                         " result=saved stage=commit\n");
+        }
+    }
 }
 
 static BreakRuntimeError net_start(void *user, FILE *trace) {
@@ -3661,7 +3718,8 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
         (config->level_user_interest_radius != 0u && !config->level_users) ||
         (config->interest_cull_fixed_objects && config->level_user_interest_radius == 0u) ||
         (config->prediction_interest_same_group &&
-         (!config->world_replication || !config->prediction || config->prediction_anonymous)) ||
+         (!config->world_replication || !config->prediction || config->prediction_anonymous ||
+          config->world_use_legacy_publish)) ||
         config->prediction_interest_radius > CORE_APP_NET_PREDICTION_INTEREST_RADIUS_MAX ||
         (config->prediction_interest_radius != 0u &&
          (!config->world_replication || !config->prediction ||

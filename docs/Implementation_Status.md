@@ -15490,3 +15490,14 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **未交付**：多服务端实例共享身份目录（需目录服务或共享存储协议）；客户端物理角色预测、远端用户与关卡玩法对象交互、渲染与存档按设计不在范围内。
 
 本提交自身的远端工作流结果不在此预写。
+
+
+## core_app：组裁剪与身份目录独立评审修复（2026-12-01）
+
+- **评审结论落实**：独立评审指出 1 个 Critical（身份回收可覆盖异步关闭槽）、3 个 Important（坏目录被部分接受、目录 I/O 静默失败、legacy 绕过组裁剪）及二维合同残留，均已处理。
+- **槽生命周期**：`net_slot_reusable` 统一正常分配与回收条件，必须同时满足连接键清零、World 关闭、transition 清空和无 admission pending；pending-close 的真实 AUTH 回归及逆向变异均通过。
+- **持久化**：目录按完整头部和记录严格解析，重复槽拒绝，临时目录全部合法后才替换；仅 `ENOENT` 是首次运行。atomic writer 的 open/write/commit 均有结果 trace，rename 后持久性未知单独报告。新增坏格式、非目录父路径、commit 失败及第 59/60 tick 边界测试。
+- **组裁剪**：`prediction_interest_same_group` 现在拒绝一切 `world_use_legacy_publish` 组合，含 reliable 同时开启；公开注释与位置读取参数同步三维组件 17。
+- **验证**：普通构建、ASan 与 TSan 的 `test_core_app_net_transport` 均 125/125，`test_core_app_network` 41/41；`build-aoi-net` 全量构建及 CTest 525/525（另有 4 项按平台条件跳过）通过。新增用例均先 RED 后 GREEN，pending-close 最终版本另经变异验证。文档同步 `core_app_integration.md` 与身份目录设计 §7。
+
+本提交自身的远端工作流结果不在此预写。

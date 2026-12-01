@@ -7823,6 +7823,138 @@ TEST(level_user_interest_requires_level_users) {
 }
 
 
+TEST(identity_directory_defers_reclaim_until_pending_close_finishes) {
+    RingFixture f;
+    RingClient a;
+    RingClient a2;
+    AspectTransportFixture world_seam;
+    CoreAppNetWorldTestView world;
+    CoreAppNetConnectionTestView old_before;
+    CoreAppNetConnectionTestView old_pending;
+    CoreAppNetConnectionTestView old_after;
+    CoreAppNetConnectionTestView new_after;
+    World *pending_diagnostic = NULL;
+    const u64 pending_key = UINT64_C(0x70000000a);
+    const u64 control_key = UINT64_C(0x70000000b);
+    u64 key_a = 0u;
+    u64 key_a2 = 0u;
+    int slot_a = -1;
+    int slot_a2 = -1;
+    int reclaimed_slot = -1;
+    bool started;
+    bool control_pending;
+    bool close_pending = false;
+    bool authenticated = false;
+    bool reclaim_deferred = false;
+    bool stopped;
+    ring_fixture_paths(&f, "core_app_identity_pending_close");
+    ring_client_init(&a);
+    ring_client_init(&a2);
+    ASSERT_TRUE(ring_write(f.ring, true, false));
+    started = ring_world_prediction_start(&f);
+    ASSERT_TRUE(started);
+    ASSERT_EQ(ring_connect(&a, &f, k_ring_id_a, 0x10u), 1);
+    ring_tick(&f);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(f.transport, &world) && world.created);
+    slot_a = ring_world_slot_with_identity(&world, ring_key_id_u64(k_ring_id_a));
+    ASSERT_TRUE(slot_a >= 0);
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(f.transport, (u32)slot_a, &old_before));
+    key_a = old_before.key;
+
+    ASSERT_TRUE(ring_client_open(&a2, &f));
+    for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
+        CoreAppNetConnectionTestView candidate;
+        ASSERT_TRUE(core_app_net_transport_connection_for_test(f.transport, i, &candidate));
+        if (candidate.key != 0u && candidate.key != key_a) {
+            slot_a2 = (int)i;
+            key_a2 = candidate.key;
+            break;
+        }
+    }
+    ASSERT_TRUE(slot_a2 >= 0 && key_a2 != 0u);
+
+    /* Establish A's directory entry through a real disconnect, then use the
+     * existing World seam to hold a later close in the same slot. */
+    ring_client_close(&a);
+    for (u32 i = 0u; i < 100u; ++i) {
+        ring_tick(&f);
+        ASSERT_TRUE(core_app_net_transport_connection_for_test(f.transport, (u32)slot_a,
+                                                               &old_pending));
+        if (old_pending.key == 0u && !old_pending.world_open &&
+            old_pending.world_transition_kind == 0u &&
+            old_pending.world_diagnostic == NULL) {
+            break;
+        }
+    }
+    ASSERT_TRUE(old_pending.key == 0u && !old_pending.world_open &&
+                old_pending.world_transition_kind == 0u &&
+                old_pending.world_diagnostic == NULL);
+    ASSERT_TRUE(core_app_net_transport_world_open_for_test(f.transport, pending_key));
+    ASSERT_EQ(core_app_net_transport_world_slot_for_test(f.transport, pending_key), slot_a);
+    ASSERT_TRUE(core_app_net_transport_world_open_for_test(f.transport, control_key));
+    memset(&world_seam, 0, sizeof(world_seam));
+    world_seam.transport = f.transport;
+    world_seam.reactor = core_app_net_transport_reactor_for_test(f.transport);
+    world_clear_outbound(&world_seam);
+    control_pending = world_make_control_pending(&world_seam, control_key, 91u);
+    ASSERT_TRUE(control_pending);
+    core_app_net_transport_world_disconnect_for_test(f.transport, pending_key);
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(f.transport, (u32)slot_a,
+                                                           &old_pending));
+    pending_diagnostic = old_pending.world_diagnostic;
+    close_pending = old_pending.key == 0u &&
+                    (old_pending.world_open || old_pending.world_transition_kind != 0u) &&
+                    pending_diagnostic != NULL;
+    ASSERT_TRUE(close_pending);
+
+    {
+        u8 psk[32];
+        ring_psk(psk, 0x10u);
+        ASSERT_TRUE(ring_client_auth(&a2, k_ring_id_a, psk));
+    }
+    core_app_net_transport_pump_for_test(f.transport);
+    reclaimed_slot = core_app_net_transport_world_slot_for_test(f.transport, key_a2);
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(f.transport, (u32)slot_a, &old_after));
+    ASSERT_TRUE(reclaimed_slot >= 0);
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(f.transport, (u32)reclaimed_slot,
+                                                           &new_after));
+    authenticated = new_after.authenticated;
+    reclaim_deferred = reclaimed_slot == slot_a2 && old_after.key == 0u &&
+                       old_after.world_diagnostic == pending_diagnostic &&
+                       (old_after.world_open || old_after.world_transition_kind != 0u);
+
+    world_clear_outbound(&world_seam);
+    core_app_net_transport_world_drain_for_test(f.transport, 21u);
+    core_app_net_transport_world_drain_for_test(f.transport, 22u);
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(f.transport, (u32)slot_a, &old_after));
+    const bool close_finished = old_after.key == 0u && !old_after.world_open &&
+                                old_after.world_transition_kind == 0u &&
+                                old_after.world_transition_key == 0u &&
+                                !old_after.world_admission_pending &&
+                                old_after.world_diagnostic == NULL &&
+                                old_after.world_pending_diagnostic == NULL;
+    core_app_net_transport_pump_for_test(f.transport);
+    reclaimed_slot = core_app_net_transport_world_slot_for_test(f.transport, key_a2);
+    ASSERT_EQ(reclaimed_slot, slot_a);
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(f.transport, (u32)slot_a, &new_after));
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(f.transport, (u32)slot_a2,
+                                                           &old_pending));
+    const bool reclaim_finished = new_after.key == key_a2 && new_after.authenticated &&
+                                  new_after.world_open && new_after.world_diagnostic != NULL &&
+                                  new_after.world_diagnostic != pending_diagnostic &&
+                                  old_pending.key == 0u && old_pending.world_diagnostic == NULL &&
+                                  old_pending.world_pending_diagnostic == NULL;
+    ring_client_close(&a2);
+    stopped = ring_world_prediction_stop(&f);
+    ring_fixture_dispose(&f);
+    ASSERT_TRUE(authenticated);
+    ASSERT_TRUE(reclaim_deferred);
+    ASSERT_TRUE(close_finished);
+    ASSERT_TRUE(reclaim_finished);
+    ASSERT_TRUE(stopped);
+}
+
+
 TEST(identity_directory_returns_a_reconnecting_device_to_its_slot) {
     RingFixture f;
     RingClient a;
@@ -8094,7 +8226,29 @@ TEST(prediction_interest_same_group_requires_identity_and_no_anonymous_mode) {
 }
 
 
-/* A and B share the high 32 bits of their key_id, C does not. */
+TEST(prediction_interest_same_group_refuses_the_legacy_publish) {
+    CoreAppNetTransportConfig config;
+    CoreAppNetTransport *legacy;
+    CoreAppNetTransport *reliable_legacy;
+    CoreAppNetTransport *runtime;
+    world_interest_refusal_config(&config);
+    config.prediction_interest_same_group = true;
+    config.world_use_legacy_publish = true;
+    legacy = core_app_net_transport_create(&config);
+    config.world_reliable_publish = true;
+    reliable_legacy = core_app_net_transport_create(&config);
+    config.world_use_legacy_publish = false;
+    runtime = core_app_net_transport_create(&config);
+    core_app_net_transport_free(legacy);
+    core_app_net_transport_free(reliable_legacy);
+    core_app_net_transport_free(runtime);
+    ASSERT_TRUE(legacy == NULL);
+    ASSERT_TRUE(reliable_legacy == NULL);
+    ASSERT_NOT_NULL(runtime);
+}
+
+
+/* A and B share the low 32 bits of their key_id, C does not. */
 TEST(prediction_interest_same_group_shares_only_within_the_group) {
     static const u8 other_group_id[8] = {'a', 'a', 'a', 'a', '0', '0', '0', 'c'};
     RingFixture f;
@@ -8164,6 +8318,125 @@ TEST(prediction_interest_same_group_shares_only_within_the_group) {
     ring_client_close(&c);
     stopped = ring_world_prediction_stop(&f);
     ring_fixture_dispose(&f);
+    ASSERT_TRUE(stopped);
+}
+
+
+TEST(identity_directory_save_commit_failure_is_visible) {
+    RingFixture f;
+    char directory[256];
+    struct stat status;
+    u32 early;
+    u32 failed;
+    bool started;
+    bool stopped;
+    bool target_unchanged;
+    test_tmp(directory, sizeof(directory), "core_app_identity_commit_target");
+    (void)remove(directory);
+    (void)rmdir(directory);
+    ring_fixture_paths(&f, "core_app_identity_commit_failure");
+    f.config.identity_directory_file = directory;
+    ASSERT_TRUE(ring_write(f.ring, true, false));
+    started = ring_fixture_start(&f);
+    ASSERT_TRUE(started);
+    ASSERT_EQ(mkdir(directory, 0700), 0);
+    for (u32 i = 0u; i < 59u; ++i) ring_tick(&f);
+    early = ring_trace_count(f.trace, "event=identity_directory_save");
+    ring_tick(&f);
+    failed = ring_trace_count(
+        f.trace, "event=identity_directory_save result=failed stage=commit\n");
+    target_unchanged = stat(directory, &status) == 0 && S_ISDIR(status.st_mode);
+    stopped = ring_fixture_stop(&f);
+    ring_fixture_dispose(&f);
+    ASSERT_EQ(rmdir(directory), 0);
+    ASSERT_EQ(early, 0u);
+    ASSERT_EQ(failed, 1u);
+    ASSERT_TRUE(target_unchanged);
+    ASSERT_TRUE(stopped);
+}
+
+
+TEST(identity_directory_open_error_is_not_first_run) {
+    RingFixture f;
+    char blocker[256];
+    char directory[320];
+    BreakRuntimeError started;
+    u32 rejected;
+    bool stopped;
+    test_tmp(blocker, sizeof(blocker), "core_app_identity_not_a_directory");
+    snprintf(directory, sizeof(directory), "%s/entries", blocker);
+    ASSERT_TRUE(ring_write_text(blocker, "regular file\n"));
+    ring_fixture_paths(&f, "core_app_identity_open_error");
+    f.config.identity_directory_file = directory;
+    ASSERT_TRUE(ring_write(f.ring, true, false));
+    f.trace = tmpfile();
+    f.transport = f.trace ? core_app_net_transport_create(&f.config) : NULL;
+    ASSERT_NOT_NULL(f.transport);
+    core_app_net_transport_hooks(f.transport, &f.hooks);
+    started = f.hooks.start(f.hooks.user, f.trace);
+    f.started = started == BREAK_RUNTIME_OK;
+    rejected = ring_trace_count(f.trace,
+                                "event=network result=rejected stage=identity_directory\n");
+    stopped = ring_fixture_stop(&f);
+    ring_fixture_dispose(&f);
+    (void)remove(blocker);
+    ASSERT_EQ(started, BREAK_RUNTIME_FAILED);
+    ASSERT_EQ(rejected, 1u);
+    ASSERT_TRUE(stopped);
+}
+
+
+TEST(identity_directory_rejects_malformed_files_and_recovers) {
+    static const char *const bad_files[] = {
+        "# core_app identity directory 1\n"
+        "0 6465766963653061\ngarbage\n",
+        "# core_app identity directory 1\n"
+        "0 646576696365306g\n",
+        "# core_app identity directory 1\n"
+        "0 6465766963653061 extra\n",
+        "# core_app identity directory 1\n"
+        "0 6465766963653061\n0 6465766963653062\n",
+        "# core_app identity directory 1 trailing\n",
+        "# core_app identity directory 1\n"
+        "0 6465766963653061xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    };
+    RingFixture f;
+    char directory[256];
+    bool written;
+    bool all_rejected = true;
+    bool stopped;
+    BreakRuntimeError missing = BREAK_RUNTIME_INVALID;
+    test_tmp(directory, sizeof(directory), "core_app_identity_bad_file");
+    (void)remove(directory);
+    ring_fixture_paths(&f, "core_app_identity_bad");
+    f.config.identity_directory_file = directory;
+    written = ring_write(f.ring, true, false);
+    f.trace = tmpfile();
+    f.transport = f.trace ? core_app_net_transport_create(&f.config) : NULL;
+    ASSERT_TRUE(written);
+    ASSERT_NOT_NULL(f.transport);
+    core_app_net_transport_hooks(f.transport, &f.hooks);
+    for (usize i = 0u; i < sizeof(bad_files) / sizeof(bad_files[0]); ++i) {
+        BreakRuntimeError result;
+        ASSERT_TRUE(ring_write_text(directory, bad_files[i]));
+        result = f.hooks.start(f.hooks.user, f.trace);
+        if (result != BREAK_RUNTIME_FAILED) all_rejected = false;
+        if (result == BREAK_RUNTIME_OK) {
+            f.started = true;
+            break;
+        }
+    }
+    if (!f.started && all_rejected) {
+        (void)remove(directory);
+        missing = f.hooks.start(f.hooks.user, f.trace);
+        if (missing == BREAK_RUNTIME_OK) f.started = true;
+    }
+    stopped = ring_fixture_stop(&f);
+    ring_fixture_dispose(&f);
+    (void)remove(directory);
+    ASSERT_TRUE(all_rejected);
+    ASSERT_EQ(missing, BREAK_RUNTIME_OK);
     ASSERT_TRUE(stopped);
 }
 
@@ -8366,8 +8639,13 @@ TEST_MAIN_BEGIN()
     RUN_TEST(interest_cull_fixed_objects_requires_a_physical_radius);
     RUN_TEST(prediction_interest_same_group_hides_slots_without_identity);
     RUN_TEST(prediction_interest_same_group_requires_identity_and_no_anonymous_mode);
+    RUN_TEST(prediction_interest_same_group_refuses_the_legacy_publish);
     RUN_TEST(prediction_interest_same_group_shares_only_within_the_group);
+    RUN_TEST(identity_directory_defers_reclaim_until_pending_close_finishes);
     RUN_TEST(identity_directory_returns_a_reconnecting_device_to_its_slot);
     RUN_TEST(identity_directory_survives_another_device_passing_through);
+    RUN_TEST(identity_directory_save_commit_failure_is_visible);
+    RUN_TEST(identity_directory_open_error_is_not_first_run);
+    RUN_TEST(identity_directory_rejects_malformed_files_and_recovers);
     RUN_TEST(identity_directory_persists_across_a_restart);
 TEST_MAIN_END()

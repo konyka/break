@@ -53,3 +53,10 @@
 ## 6. 实现修正（2026-11-30）：目录与当前身份分离
 
 实现时发现 §3.1 用 `slot_key_ids` 兼任目录会被暂用者覆盖。最终方案：独立 `identity_directory` 数组记录每个槽最后认证的身份（未认证槽的释放不更新），`slot_key_ids` 只表示当前连接身份，释放时先记录再清零。`net_slot_move` 不搬运目录，所以设备路过别人的旧槽不会擦除原主记录；正常断开时目录记为该槽最后的身份。
+
+
+## 7. 独立评审修正（2026-12-01）：可复用槽与严格持久化
+
+「空闲槽」不再只表示 `keys[slot] == 0`。正常分配与身份回收共用 `net_slot_reusable`：连接键为零之外，还要求 World 已关闭、transition kind/key 均为零且 admission 不 pending。目录匹配成功但旧槽仍在异步关闭时，新连接留在当前槽，后续同步再尝试迁移；`net_slot_move` 的堆所有权转移因此不会覆盖尚未释放的 diagnostics 或 transition。
+
+磁盘格式按完整文件验证：精确头部、每行唯一槽号与恰好 16 个 hex 字符，重复槽、额外字段、非法 hex、超长或截断行、读取和关闭错误都拒绝。加载先写临时数组，全部合法后一次性替换；只有 `ENOENT` 按首次运行处理。保存检查 open/write/commit，并通过 `event=identity_directory_save` 区分失败、完整成功和 rename 后持久性未知。普通构建与 ASan 的 125 项 transport 测试专项覆盖六类坏文件、`ENOENT`/`ENOTDIR`、commit 失败及槽生命周期；pending-close 用例还验证了撤销共用条件后会重新判红。读取/`fclose`、atomic open/write 与 durability-unknown 分支经独立代码复审确认，尚未逐阶段故障注入；文档不把代码审查等同于这些分支的实测覆盖。

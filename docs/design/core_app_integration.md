@@ -2217,3 +2217,12 @@ core_app --network --bind HOST:PORT --tls-cert PATH --tls-key PATH
 预测状态扩为 24 字节（x、vx、y、vy、z、vz），输入扩为 12 字节（ax、ay、az），前 16/8 字节与二维布局相同。三轴各自按原规则推进，任一轴加速度越界整次拒绝，先读完全部输入再写输出，输出与输入可任意重叠。预测槽实体新增组件 17（z）与 18（vz），始终随组合模式注册（不属于 `--level-users` 的可选组件 13..16）。`--prediction-interest-radius` 改为三维环距离 `dx² + dy² + dz² <= N²`（每轴 u32 环距离，u64 累加，最大 3 × 2^62，不溢出）；z 为 0 时与二维一致。设计见 `docs/superpowers/specs/2026-11-30-prediction-body-3d-design.md`。
 - **测试**：`test_core_app_network` 41/41（z 黄金字节、az 单独越界不写、三维距离边界 (1,2,2)/(2,2,2)/(0,0,3)/(0,0,4)、二维回归）；`test_core_app_net_transport` 120/120；真实 TLS `world_prediction` 场景 az = {1,-2,3}，组件 17/18 与本地推进一致（z = vz = 2），匿名场景共用同一实现。
 - **变异**：只校验 ax/ay、距离忽略 z、把 y 当 z 发布，分别使 az 用例、三维距离用例、TLS 场景判红。
+
+
+## 补充（2026-12-01）：组裁剪与身份目录独立评审修复
+
+- **异步关闭槽不参与回收**：新增 `net_slot_reusable`，正常分配与 `net_reclaim_identity_slots` 共用同一判断。除 `keys == 0` 外，还要求 World 未打开、transition kind/key 均为零且没有 admission pending；旧槽的 World diagnostics、transition 与堆所有权在完成关闭前不会被新连接覆盖。`identity_directory_defers_reclaim_until_pending_close_finishes` 先以真实 TLS 断开建立目录，再用既有 World 接缝保持 pending close，最后只泵送真实 AUTH 事件并在 drain 前检查迁移被推迟。把回收条件改回只查 `keys` 的变异使该用例单独判红。
+- **目录加载完整且原子**：文件必须是精确头部 `# core_app identity directory 1` 加换行，记录必须包含唯一槽号、一个空格和恰好 16 个 hex 字符及行尾；有效前缀后的垃圾、非法 hex、额外字段、重复槽、超长/截断行、伪装头部、读取或关闭错误均拒绝启动。解析先写临时目录，全部成功后才替换运行目录。只有 `ENOENT` 表示首次运行，`ENOTDIR` 等其他打开错误以 `stage=identity_directory` 拒绝。
+- **保存结果可观测**：每 60 tick 的保存现在检查 atomic writer 的 open、write 与 commit。失败分别记录 `event=identity_directory_save result=failed stage=open|write|commit`；已 rename 但目录持久性未知记录 `result=durability_unknown`，完整成功记录 `result=saved`。`identity_directory_save_commit_failure_is_visible` 用目录作为 rename 目标，验证第 59 tick 尚无保存事件、第 60 tick 记录 commit 失败且原目标不变。
+- **组裁剪不再绕过**：`prediction_interest_same_group` 与 `world_use_legacy_publish` 在配置创建层互斥，包括同时启用 reliable publish 的组合，因为 legacy 发布没有逐连接过滤。公开头文件同步三维组件 7/11/17、位置数组长度与所有兴趣规则的说明。
+- **验证**：普通构建与 ASan 的 `test_core_app_net_transport` 均 125/125，`test_core_app_network` 41/41。新增格式、打开错误、commit 失败、legacy 拒绝与 pending-close 用例均先 RED 后 GREEN；最终 pending-close 用例经再次变异验证。
