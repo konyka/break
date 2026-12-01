@@ -148,18 +148,28 @@ TEST(keyring_lock_try_acquire_reports_busy_when_another_fd_holds_the_lock) {
     ASSERT_FALSE(args.locked);
 }
 
-TEST(keyring_lock_try_acquire_closed_fd_fails_without_locked_state) {
-    char path[256];
+TEST(keyring_lock_try_acquire_invalid_handle_fails_without_locked_state) {
     BreakKeyringLock lock;
     int fd;
+#if defined(_WIN32)
+    fd = TEST_OPEN("NUL", _O_RDWR | _O_BINARY, TEST_OPEN_MODE);
+#else
+    char path[256];
     test_tmp(path, sizeof(path), "keyring_try_closed_fd");
     fd = TEST_OPEN(path, TEST_OPEN_FLAGS, TEST_OPEN_MODE);
+#endif
     ASSERT_TRUE(fd >= 0);
+#if !defined(_WIN32)
     ASSERT_EQ(TEST_CLOSE(fd), 0);
+#endif
     memset(&lock, 0, sizeof(lock));
     ASSERT_EQ(break_keyring_lock_try_acquire(&lock, fd), BREAK_KEYRING_LOCK_TRY_FAILED);
     ASSERT_FALSE(lock.locked);
+#if defined(_WIN32)
+    ASSERT_EQ(TEST_CLOSE(fd), 0);
+#else
     ASSERT_EQ(remove(path), 0);
+#endif
 }
 
 TEST(keyring_lock_try_acquire_succeeds_without_contention) {
@@ -179,6 +189,6 @@ TEST_MAIN_BEGIN()
     RUN_TEST(keyring_lock_rejects_invalid_calls);
     RUN_TEST(keyring_lock_is_exclusive_until_release);
     RUN_TEST(keyring_lock_try_acquire_reports_busy_when_another_fd_holds_the_lock);
-    RUN_TEST(keyring_lock_try_acquire_closed_fd_fails_without_locked_state);
+    RUN_TEST(keyring_lock_try_acquire_invalid_handle_fails_without_locked_state);
     RUN_TEST(keyring_lock_try_acquire_succeeds_without_contention);
 TEST_MAIN_END()

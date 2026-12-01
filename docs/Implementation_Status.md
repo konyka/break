@@ -15573,3 +15573,10 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **已核实远端 RED**：Linux + GCC（ASan + UBSan）CI job `142745066531` 明确报告 `436 - fuzz_core_app_identity_shared_smoke (Not Run)`。`fuzz_core_app_identity_shared` 是 `EXCLUDE_FROM_ALL` 目标，普通构建不会生成它；当时 smoke 却在普通测试区注册，三个显式 fuzz 构建列表又都遗漏该目标。
 - **修复与 TDD**：smoke 的 `add_test` 与 `set_tests_properties` 移入既有 `ENGINE_BUILD_FUZZ_SMOKE` 块，目标保持 `EXCLUDE_FROM_ALL` 并可显式构建；Linux GCC ASan+UBSan、Windows MSVC 与 Windows MinGW 三个列表均追加该目标。执行语义合同先在原 HEAD 得到两项注册位置及三项列表缺失的预期 RED，修复后 GREEN；独立 `ENGINE_BUILD_FUZZ_SMOKE=ON` 树显式构建目标后，smoke 1/1 通过。
 - **Windows 证据边界**：Windows D3D12 的 Headless + contract tests 也失败，但公开日志未给出失败测试名，不能据此断言与 Linux 是同一根因，更不能预写 Windows 已修复。该边界仍待包含本修复的新 CI 验证；本次未执行 Windows runtime。
+
+
+## core_app：Windows keyring 无效句柄测试修复（2026-12-02）
+
+- **已核实根因**：`3c4d9e84` 的 [Windows D3D12 run 46687495225](https://github.com/konyka/break/actions/runs/46687495225)、job `142785391018` 完整 CTest 日志显示，`test_keyring_lock` 在 `keyring_lock_try_acquire_closed_fd_fails_without_locked_state` 中以 **`0xc0000409`** 退出。测试先关闭 fd，再由 Win32 `break_keyring_lock_try_acquire` 调用 CRT `_get_osfhandle`；CRT 对已关闭 fd 触发 invalid-parameter abort，因此尚未得到可断言的普通锁获取失败。这不是可移植的 generic-failure 夹具，也没有修改 `keyring_lock.c` 生产代码、抑制 abort 或跳过测试。
+- **可移植修复**：用例改名为 `keyring_lock_try_acquire_invalid_handle_fails_without_locked_state`，注册恰为一处。Windows 以 `_O_RDWR | _O_BINARY` 打开标准 `NUL` 设备：fd/OS handle 有效，`_get_osfhandle` 不触发 CRT abort，但它不是有效的 regular-file 锁目标，`LockFileEx` 失败后仍断言 `BREAK_KEYRING_LOCK_TRY_FAILED` 与 `lock.locked == false`，随后关闭 fd。POSIX 保留先打开有效临时文件、再关闭 fd 以产生 `EBADF` 的路径，并删除临时文件；两项原有断言不变。
+- **验证边界**：Linux 普通/ASan+UBSan/TSan 与 Zig Windows 交叉编译不冒充 Windows runtime；`NUL` 分支的原生 Windows 行为仍须由包含本修复的 Windows CI 或实机验收确认。

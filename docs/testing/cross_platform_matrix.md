@@ -493,3 +493,12 @@ Windows 原生验收仍必须执行上一节目录、锁、rename、独立写进
 | Windows D3D12 | Headless + contract tests 失败，但公开日志未指出失败测试名，确切原因尚未证实。不能把它写成已由本次 Linux 注册修复解决，也不能预写 Windows PASS；必须等待包含本修复的新 CI。 |
 
 上述 Windows 结论仅是证据边界，不是 Windows runtime 验收；原生 Windows 目录、锁、reparse point、多写者、rename、真实 OS lock fault 与 TLS 场景仍按既有补验计划执行。
+
+
+### 2026-12-02 keyring 无效句柄测试：`0xc0000409` 根因与可移植夹具
+
+[Windows D3D12 run 46687495225](https://github.com/konyka/break/actions/runs/46687495225)（源码 `3c4d9e84`，job `142785391018`）的完整日志记录：`test_keyring_lock` 前三例通过，在第四例 `keyring_lock_try_acquire_closed_fd_fails_without_locked_state` 以 **exit code `0xc0000409`** 中止。根因是测试把已经关闭的 fd 传给 Win32 锁实现，CRT `_get_osfhandle` 对该 fd 触发 invalid-parameter abort；因此这不是返回 `BREAK_KEYRING_LOCK_TRY_FAILED` 的可移植 generic-failure 测试方法，也不能据此判定生产锁逻辑失败。
+
+测试现改名为 `keyring_lock_try_acquire_invalid_handle_fails_without_locked_state`，且 `RUN_TEST` 注册仍恰有一次。Windows 分支用 `_O_RDWR | _O_BINARY` 打开标准 `NUL` 设备：描述符和 OS handle 保持有效，但该设备不是有效的 regular-file 锁目标，try-acquire 应返回 `FAILED` 而非 abort；保留 `BREAK_KEYRING_LOCK_TRY_FAILED` 和 `lock.locked == false` 断言后关闭描述符。POSIX 分支保留有效文件打开后关闭 fd 的 `EBADF` 场景及临时路径删除。未修改生产锁代码，未抑制 CRT abort，未跳过该测试。
+
+本地 Zig `--target=x86_64-windows-gnu` 编译和 Linux 测试均不构成 Windows runtime 证据；原生 `NUL`/`LockFileEx` 行为仍待包含本修复的 Windows CI 或 Windows 主机实际执行确认。
