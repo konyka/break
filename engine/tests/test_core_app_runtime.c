@@ -2916,22 +2916,22 @@ TEST(level_user_log_stream_validates_lines_and_latches_failures) {
     {
         static const char header[] = "core-app-level-users 1\r\n";
         static const char rest[] = " 5 0 77 1 -8 8\r\n";
-        char text[sizeof(header) + CORE_APP_SCENARIO_MAX_LINE + 4u];
+        char crlf_text[sizeof(header) + CORE_APP_SCENARIO_MAX_LINE + 4u];
         const usize pad = CORE_APP_SCENARIO_MAX_LINE - (sizeof(rest) - 3u);
         usize at = sizeof(header) - 1u;
         CoreAppLevelUserLog log;
-        memcpy(text, header, at);
-        memset(text + at, '0', pad - 1u);
+        memcpy(crlf_text, header, at);
+        memset(crlf_text + at, '0', pad - 1u);
         at += pad - 1u;
-        text[at++] = '1';
-        memcpy(text + at, rest, sizeof(rest) - 1u);
+        crlf_text[at++] = '1';
+        memcpy(crlf_text + at, rest, sizeof(rest) - 1u);
         at += sizeof(rest) - 1u;
         ASSERT_EQ(at - (sizeof(header) - 1u) - 2u, (usize)CORE_APP_SCENARIO_MAX_LINE);
         memset(&log, 0, sizeof(log));
-        ASSERT_EQ(core_app_level_user_log_parse(text, at, &log), CORE_APP_SCENARIO_OK);
+        ASSERT_EQ(core_app_level_user_log_parse(crlf_text, at, &log), CORE_APP_SCENARIO_OK);
         ASSERT_EQ(log.entry_count, 1u);
         core_app_level_user_log_clear(&log);
-        ASSERT_NOT_NULL(level_stream_file("core_app_level_stream", text, at, path, sizeof(path)));
+        ASSERT_NOT_NULL(level_stream_file("core_app_level_stream", crlf_text, at, path, sizeof(path)));
         ASSERT_EQ(core_app_level_user_log_stream_open(path, &stream), CORE_APP_SCENARIO_OK);
         ASSERT_EQ(core_app_level_user_log_stream_next(&stream, &entry, &has),
                   CORE_APP_SCENARIO_OK);

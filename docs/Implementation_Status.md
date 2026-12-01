@@ -15519,3 +15519,5 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **验证**：Snowflake 构建（Metal、网络开）`test_core_app_net_transport` 131/131、`test_core_app_runtime` 89/89；上述每个新用例都做了变异验证（共 12 项变异，全部判红后恢复）；Snowflake 网络相关 CTest 子集 90/90；本机全量 Metal 470/470、MoltenVK 473/473（各 10 项条件跳过）。
 
 本提交自身的远端工作流结果不在此预写。
+
+- **补记（同日）**：`0058175d` 的 Windows + MSVC (headless) 构建失败。原因是 `test_core_app_runtime.c` 新增的 CRLF 用例在内层块里声明了 `char text[...]`，遮蔽了外层的 `const char *text`；MSVC `/W4 /WX` 把 C4456 当错误，Clang 默认不开 `-Wshadow`，本机没报。改名为 `crlf_text`，本机 `-Wshadow` 下 0 警告，`test_core_app_runtime` 89/89。同一 CI 的其他 job、windows-d3d12 与 proton-d3d12 都通过。
