@@ -2662,9 +2662,19 @@ static void net_sync_sessions(CoreAppNetTransport *t, u32 tick) {
              * key_id; a false return would leave the zeroed id. */
             (void)break_session_manager_key_id(t->manager, key, t->slot_key_ids[i]);
             if (t->identity_directory_shared) {
-                t->identity_shared_pending[i] = true;
-                t->identity_shared_candidate[i] = i;
-                net_identity_shared_resolve_slot(t, i);
+                bool nonzero = false;
+                for (u32 b = 0u; b < 8u; ++b) nonzero = nonzero || t->slot_key_ids[i][b] != 0u;
+                if (nonzero) {
+                    t->identity_shared_pending[i] = true;
+                    t->identity_shared_candidate[i] = i;
+                    net_identity_shared_resolve_slot(t, i);
+                } else {
+                    CoreAppIdentitySharedOutcome outcome;
+                    outcome.result = CORE_APP_IDENTITY_SHARED_FAILED;
+                    outcome.stage = CORE_APP_IDENTITY_SHARED_STAGE_WRITE;
+                    outcome.changed = false;
+                    net_identity_shared_observe(t, outcome, NET_IDENTITY_SHARED_REGISTER);
+                }
             }
             t->stats.authenticated++;
             snprintf(line, sizeof(line),

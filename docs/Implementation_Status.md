@@ -15515,3 +15515,15 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **三树 sanitizer 与边界**：ASan+UBSan 指定目标构建成功，`ASAN_OPTIONS=detect_leaks=1` 下 focused 6/6 通过，耗时 48.90 秒，无 ASan/LeakSanitizer/UBSan 报告；TSan 库级 focused 3/3 通过，耗时 6.03 秒，无竞态报告。真实 core_app/Lua 未在 TSan 下运行，不作进程级结论。Windows 多写者+rename、真实 OS lock fault 与真实 TLS 仍未执行；跨机器 TLS 目录服务、连接租约、跨实例状态交接及历史身份回收仍未交付。
 
 本提交自身的远端工作流结果不在此预写。
+
+
+## core_app：共享身份目录全分支终审修复（2026-12-01）
+
+- **首次创建与确认后删除**：`a68d4bf8c02d7d77d9290a3eedd4e809f340d865` 上先复现了首次 BUSY/write 故障后无法恢复、header-only 删除被 resolve 重建、非空删除返回 CONFLICT。现以独立 `initial_creation_permitted` 区分从未读到/提交数据的首次创建与既有确认状态；初次 ENOENT 后的 BUSY 和 rename 前失败保留许可，60 tick refresh 可为 OK 空快照并继续 pending resolve，其他 refresh 失败仍跳过本周期写入。数据文件成功打开或 rename 后消耗许可；header-only 与非空文件随后删除均使 refresh/resolve 返回 FAILED/READ，不重建并保留旧快照。两项恢复均经真实 RingClient/transport 状态机验证。
+- **sidecar 安全边界**：基线实测符号链接 `.lock` 被 create 接受；目录 sidecar 的拒绝作为新增覆盖保留。create/refresh/resolve 现共用 `shared_open_sidecar`，POSIX 使用 O_NOFOLLOW、O_CLOEXEC、0600 和锁前 fstat 普通文件检查；Win32 使用 _O_NOINHERIT，并在同一 OS handle 上要求 FILE_TYPE_DISK、经 FileAttributeTagInfo 拒绝目录/reparse point/device。符号链接与目录用例均验证三种操作 FAILED/OPEN、数据及链接目标字节不变。Windows 仅有源码实现，未做 Windows 运行验证。
+- **零身份与非阻断覆盖**：全零 key_id 只在认证时产生一次 FAILED/WRITE，不再设置 pending；旧用例延长 120 tick 后 stop stats 的 failed 保持 1，基线则大于 1。另补 BUSY/FAILED 后 `locked == false`、有效后关闭 fd 的通用获取错误，以及有效双记录后 malformed tail 保留旧双记录；这些补覆盖未伪称为新缺陷 RED。
+- **RED/GREEN**：最终有效基线运行为共享目录 22 passed/5 failed（其中四项属于首次创建/删除，一项为 symlink）、transport 132 passed/3 failed（两项首次恢复、一项零身份）；目录 sidecar 初次 `rmdir`-after-`remove` 是夹具清理错误，修正后重跑且未计为缺陷 RED。修复后普通直接测试共享目录 26/26、transport 135/135、锁 5/5。写恢复初次 GREEN 的文件断言已通过，trace 断言改为既有的 `recovered ... outcome=saved` 语义后全绿。逐条命令与原始失败行见 `.superpowers/sdd/2026-12-01-shared-identity-directory/final-fix-report.md`。
+- **普通、sanitizer 与 fuzz**：普通 focused（目录、transport、锁、两个真实共享身份场景、fuzz smoke）6/6，21.50 秒。ASan+UBSan 目标构建成功，`ASAN_OPTIONS=detect_leaks=1` 下同六项 6/6，52.01 秒，含两个真实场景且无 sanitizer/leak 报告；显式 fuzz 20,000 次、seed 97、accepted=815，退出 0。TSan 目录/transport/锁 3/3，6.32 秒，无竞态报告；真实 core_app/Lua 未在 TSan 下运行，不作进程级结论。
+- **合同与全量**：命名、目标、兼容、CTest 配置、三项既有网络回归及 Win32 锁源码合同共 9/9，247.51 秒。完整 `cmake --build build-aoi-net -j2` 通过；完整 `ctest --test-dir build-aoi-net --output-on-failure -j2` 无 300 秒人工超时，注册 529 项，525 项执行通过、0 失败、4 项条件 skip，总耗时 424.40 秒。skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计为执行通过。设计 spec、实施计划、集成、安全边界和跨平台矩阵均只追加本次终审修正。
+
+本提交自身的远端工作流结果不在此预写。

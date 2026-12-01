@@ -939,3 +939,18 @@ done
 确认主 CI、Windows D3D12 和适用的 proton/兼容工作流全部 success；若列表尚未出现预期工作流，等其注册后重跑 list，不把缺失当作跳过。失败时读取真实日志、修复并重跑，不能把旧提交成功记录套用到新提交。
 
 最终追加远端结果与本地 `HEAD == origin/master`、干净工作区证据，提交并推送该收据，再检查收据提交触发的适用工作流。只有当前目标切片完成后才从最新文档选择下一个独立开发项。
+
+
+---
+
+## 终审修正记录（2026-12-01）
+
+最终全分支评审发现首次 ENOENT 恢复、确认后删除、sidecar 稳定普通文件检查和零身份 pending 生命周期问题。实际修正如下；本节是追加记录，不改变 Tasks 1–7 的原始计划。
+
+1. 将“仍允许首次创建”作为独立对象状态。仅初始数据文件 `ENOENT` 建立该许可；成功打开数据文件或 rename 后消耗。许可仍存在时，缺失文件 refresh 返回 OK 空快照，使 60 tick 的 refresh→pending resolve 能恢复首次 BUSY 或 rename 前写失败；其他 refresh 失败仍跳过本周期 pending 写入。
+2. 许可消耗后，header-only 和非空确认文件删除都使 refresh/resolve 返回 `FAILED/READ`，不重建文件并保留确认快照。两项真实 RingClient 恢复用例与两种删除用例均先 RED 后 GREEN。
+3. create/refresh/resolve 统一经 `shared_open_sidecar`。POSIX 在锁前执行 no-follow、close-on-exec 和 `fstat` 普通文件检查；Win32 在同一 OS handle 上执行 disk/reparse 检查并使用 `_O_NOINHERIT`。符号链接和目录 sidecar 均验证 `FAILED/OPEN`、数据与符号链接目标字节不变；Windows 运行仍未验证。
+4. 零 `key_id` 只在认证时写一次显式失败诊断，不再成为 pending；原零 key 用例延长 120 tick，并以 stop stats 证明没有后续 resolve。
+5. 非阻断补覆盖同时落地：BUSY/FAILED 后 `locked == false`、有效后关闭 fd 的通用获取错误，以及两条有效记录后带 malformed tail 的 refresh 保留完整旧快照。
+
+最终提交只包含本评审涉及的源码、测试和文档，不推送。实际 RED/GREEN、sanitizer、真实场景、fuzz、合同和全量结果见 `.superpowers/sdd/2026-12-01-shared-identity-directory/final-fix-report.md`。

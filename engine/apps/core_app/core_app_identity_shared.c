@@ -1,3 +1,12 @@
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+#if defined(__linux__) && !defined(_DEFAULT_SOURCE)
+#define _DEFAULT_SOURCE 1
+#endif
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+#define _DARWIN_C_SOURCE 1
+#endif
 #include "core_app_identity_shared.h"
 
 #include <platform/keyring_lock.h>
@@ -16,7 +25,7 @@
 #define SHARED_CLOSE _close
 #define SHARED_READ _read
 #define SHARED_DATA_OPEN_FLAGS (_O_RDONLY | _O_BINARY)
-#define SHARED_LOCK_OPEN_FLAGS (_O_RDWR | _O_CREAT | _O_BINARY)
+#define SHARED_LOCK_OPEN_FLAGS (_O_RDWR | _O_CREAT | _O_BINARY | _O_NOINHERIT)
 #define SHARED_OPEN_MODE (_S_IREAD | _S_IWRITE)
 #else
 #include <unistd.h>
@@ -24,7 +33,7 @@
 #define SHARED_CLOSE close
 #define SHARED_READ read
 #define SHARED_DATA_OPEN_FLAGS O_RDONLY
-#define SHARED_LOCK_OPEN_FLAGS (O_RDWR | O_CREAT)
+#define SHARED_LOCK_OPEN_FLAGS (O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW)
 #define SHARED_OPEN_MODE 0600
 #endif
 
@@ -52,6 +61,7 @@ struct CoreAppIdentityShared {
     u8 read_buffer[SHARED_MAX_FILE_SIZE + 1u];
     u32 count;
     u32 slot_capacity;
+    bool initial_creation_permitted;
 #ifdef CORE_APP_IDENTITY_SHARED_TESTING
     u32 fault_mask;
 #endif
@@ -80,6 +90,30 @@ static bool shared_fault(const CoreAppIdentityShared *shared, u32 bit) {
     (void)bit;
     return false;
 #endif
+}
+
+static int shared_open_sidecar(const CoreAppIdentityShared *shared) {
+    int fd = SHARED_OPEN(shared->lock_path, SHARED_LOCK_OPEN_FLAGS, SHARED_OPEN_MODE);
+    if (fd < 0) return -1;
+#if defined(_WIN32)
+    HANDLE handle = (HANDLE)_get_osfhandle(fd);
+    FILE_ATTRIBUTE_TAG_INFO info;
+    memset(&info, 0, sizeof(info));
+    if (handle == INVALID_HANDLE_VALUE || GetFileType(handle) != FILE_TYPE_DISK ||
+        !GetFileInformationByHandleEx(handle, FileAttributeTagInfo, &info, sizeof(info)) ||
+        (info.FileAttributes &
+         (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE)) != 0u) {
+        (void)SHARED_CLOSE(fd);
+        return -1;
+    }
+#else
+    struct stat status;
+    if (fstat(fd, &status) != 0 || !S_ISREG(status.st_mode)) {
+        (void)SHARED_CLOSE(fd);
+        return -1;
+    }
+#endif
+    return fd;
 }
 
 static int shared_hex_value(u8 ch) {
@@ -177,7 +211,7 @@ static bool shared_encode(const CoreAppIdentitySharedRecord *records, u32 count,
 }
 
 static CoreAppIdentitySharedOutcome shared_read_data(CoreAppIdentityShared *shared,
-                                                     bool initial, bool *exists, usize *size) {
+                                                     bool *exists, usize *size) {
     CoreAppIdentitySharedOutcome outcome =
         shared_outcome(CORE_APP_IDENTITY_SHARED_OK, CORE_APP_IDENTITY_SHARED_STAGE_NONE, false);
     int fd;
@@ -189,11 +223,12 @@ static CoreAppIdentitySharedOutcome shared_read_data(CoreAppIdentityShared *shar
     }
     fd = SHARED_OPEN(shared->path, SHARED_DATA_OPEN_FLAGS);
     if (fd < 0) {
-        if (initial && errno == ENOENT) return outcome;
+        if (shared->initial_creation_permitted && errno == ENOENT) return outcome;
         return shared_outcome(CORE_APP_IDENTITY_SHARED_FAILED, CORE_APP_IDENTITY_SHARED_STAGE_READ,
                               false);
     }
     *exists = true;
+    shared->initial_creation_permitted = false;
     while (*size < sizeof(shared->read_buffer)) {
         int got = (int)SHARED_READ(fd, shared->read_buffer + *size,
                                    sizeof(shared->read_buffer) - *size);
@@ -239,7 +274,6 @@ static CoreAppIdentitySharedOutcome shared_close_sidecar(CoreAppIdentityShared *
 }
 
 static CoreAppIdentitySharedOutcome shared_read_snapshot(CoreAppIdentityShared *shared,
-                                                         bool initial,
                                                          CoreAppIdentitySharedRecord *records,
                                                          u32 *count) {
     CoreAppIdentitySharedOutcome outcome =
@@ -257,7 +291,7 @@ static CoreAppIdentitySharedOutcome shared_read_snapshot(CoreAppIdentityShared *
         return shared_outcome(CORE_APP_IDENTITY_SHARED_FAILED, CORE_APP_IDENTITY_SHARED_STAGE_OPEN,
                               false);
     }
-    fd = SHARED_OPEN(shared->lock_path, SHARED_LOCK_OPEN_FLAGS, SHARED_OPEN_MODE);
+    fd = shared_open_sidecar(shared);
     if (fd < 0) {
         return shared_outcome(CORE_APP_IDENTITY_SHARED_FAILED, CORE_APP_IDENTITY_SHARED_STAGE_OPEN,
                               false);
@@ -277,7 +311,7 @@ static CoreAppIdentitySharedOutcome shared_read_snapshot(CoreAppIdentityShared *
                                  CORE_APP_IDENTITY_SHARED_STAGE_LOCK, false);
         return shared_close_sidecar(shared, &lock, fd, outcome);
     }
-    outcome = shared_read_data(shared, initial, &exists, &size);
+    outcome = shared_read_data(shared, &exists, &size);
     if (outcome.result == CORE_APP_IDENTITY_SHARED_OK && exists) {
         parsed = shared_parse(shared->read_buffer, size, shared->slot_capacity, records,
                               &parsed_count);
@@ -354,7 +388,8 @@ CoreAppIdentityShared *core_app_identity_shared_create(
         return NULL;
     }
     shared->slot_capacity = config->slot_capacity;
-    loaded = shared_read_snapshot(shared, true, shared->scratch, &count);
+    shared->initial_creation_permitted = true;
+    loaded = shared_read_snapshot(shared, shared->scratch, &count);
     if (loaded.result != CORE_APP_IDENTITY_SHARED_OK) {
         free(shared);
         if (outcome) *outcome = loaded;
@@ -377,7 +412,7 @@ CoreAppIdentitySharedOutcome core_app_identity_shared_refresh(CoreAppIdentitySha
         return shared_outcome(CORE_APP_IDENTITY_SHARED_FAILED, CORE_APP_IDENTITY_SHARED_STAGE_READ,
                               false);
     }
-    loaded = shared_read_snapshot(shared, false, shared->scratch, &new_count);
+    loaded = shared_read_snapshot(shared, shared->scratch, &new_count);
     if (loaded.result != CORE_APP_IDENTITY_SHARED_OK) return loaded;
     if (!shared_new_records_preserve_old(shared, new_count)) {
         return shared_outcome(CORE_APP_IDENTITY_SHARED_CONFLICT,
@@ -424,7 +459,7 @@ CoreAppIdentitySharedOutcome core_app_identity_shared_resolve(
         return shared_outcome(CORE_APP_IDENTITY_SHARED_FAILED, CORE_APP_IDENTITY_SHARED_STAGE_OPEN,
                               false);
     }
-    fd = SHARED_OPEN(shared->lock_path, SHARED_LOCK_OPEN_FLAGS, SHARED_OPEN_MODE);
+    fd = shared_open_sidecar(shared);
     if (fd < 0) {
         return shared_outcome(CORE_APP_IDENTITY_SHARED_FAILED, CORE_APP_IDENTITY_SHARED_STAGE_OPEN,
                               false);
@@ -444,7 +479,7 @@ CoreAppIdentitySharedOutcome core_app_identity_shared_resolve(
                                  CORE_APP_IDENTITY_SHARED_STAGE_LOCK, false);
         return shared_close_sidecar(shared, &lock, fd, outcome);
     }
-    outcome = shared_read_data(shared, true, &exists, &size);
+    outcome = shared_read_data(shared, &exists, &size);
     if (outcome.result == CORE_APP_IDENTITY_SHARED_OK && exists) {
         parsed = shared_parse(shared->read_buffer, size, shared->slot_capacity, shared->scratch,
                               &latest_count);
@@ -526,6 +561,7 @@ CoreAppIdentitySharedOutcome core_app_identity_shared_resolve(
         goto cleanup;
     }
     shared_replace_confirmed(shared, merged, merged_count);
+    shared->initial_creation_permitted = false;
     if (committed == PLATFORM_ATOMIC_RENAMED_DURABILITY_UNKNOWN ||
         shared_fault(shared, SHARED_FAULT_COMMIT_DURABILITY_UNKNOWN)) {
         outcome = shared_outcome(CORE_APP_IDENTITY_SHARED_DURABILITY_UNKNOWN,

@@ -2282,3 +2282,12 @@ core_app --network --keyring-file PATH \
 `event=identity_directory_shared` 记录 result、stage 和 operation；恢复事件使用 `result=recovered` 并保留实际 `outcome`。相同持续失败不重复刷 trace，首次失败、失败元组变化、恢复及 durability unknown 会记录。停止时 `event=network_identity_shared_stats` 输出 busy/conflict/overload/failed/durability_unknown/saved/loaded/recovered 八项实际 API 计数。两类诊断均不包含 key_id、PSK、keyring 内容或环境变量值。
 
 2026-12-01 最终普通全量、ASan+UBSan focused、TSan 库级和命名/兼容结果见 `docs/Implementation_Status.md` 同日条目。Windows 原生多写者与真实 TLS、跨机器目录服务、跨实例状态交接和历史身份回收仍未交付。
+
+
+### 共享目录终审修正（2026-12-01）
+
+- 初始 `ENOENT` 产生的空快照携带独立的首次创建许可。首次 BUSY 或 rename 前 open/write/commit 失败不会消耗许可，因此后续 60 tick 周期在文件仍缺失时 refresh 为 OK，并继续执行 pending resolve；其他 refresh 失败依旧跳过本周期的 pending 写入。成功打开数据文件或成功 rename 会消耗许可。
+- 许可消耗后，无论已确认的是 header-only 还是非空文件，后来删除都使 refresh 和 resolve 返回 `FAILED/READ`，不创建文件、不改变最后确认快照。真实 RingClient 用例覆盖无文件首次 BUSY 和原子 write 故障后的下一合格周期恢复；模块用例分别覆盖两种删除。
+- create、refresh、resolve 的 sidecar 打开统一经过 `shared_open_sidecar`。POSIX 使用 `O_NOFOLLOW|O_CLOEXEC`、0600 和锁前 `fstat` 普通文件检查；Win32 使用 `_O_NOINHERIT`，并在同一 OS handle 上要求 disk 文件、通过 `FileAttributeTagInfo` 拒绝目录/reparse point/device。异常 sidecar 在数据读写前返回 `FAILED/OPEN`。Windows 运行仍未验证。
+- 全零 `key_id` 只在认证时记录一次 `FAILED/WRITE`，不再设置 pending；延长 120 tick 的回归以 stop stats 要求失败总数保持 1。BUSY/FAILED 锁状态和有效后关闭 fd 的通用失败也已补测；有效记录前缀后的 malformed tail 刷新保留两条旧记录。
+- 普通 focused 复验：共享目录 26/26、transport 135/135、锁 5/5。完整验证与 RED/GREEN 证据见 `docs/Implementation_Status.md` 同日终审条目及最终修复报告。

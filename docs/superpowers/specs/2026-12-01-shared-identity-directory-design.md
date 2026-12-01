@@ -294,3 +294,15 @@ POSIX 使用 `fork`/独立可执行进程和超时辅助执行竞争测试。Win
 本实现只关闭本地共享文件系统上的多实例“身份到偏好槽”协调。记录不是连接租约或全局占用证明，不提供跨机器目录服务、跨实例 World/物理/会话状态交接、历史身份回收或全局槽独占。网络文件系统语义未验收。Windows 多写者、rename 后失败、真实 OS lock fault 与真实 TLS 场景仍只有后续执行计划，没有 Windows 运行证据。
 
 后续可为 60 tick 调度增加 wall-clock cadence 断言，以区分 tick 数正确与实际时间调度异常；这只是测试改进建议，本次未实现，也不构成新功能声明。独立全分支评审、远端工作流及其收据不在本实现记录中预写。
+
+
+## 14. 终审修正：首次创建、确认后删除与 sidecar 检查（2026-12-01）
+
+本节只追加最终全分支评审后的行为修正，不改写前述设计历史。
+
+- **首次创建许可与既有确认状态分离。** 只有启动读取得到数据文件 `ENOENT` 时，对象才持有 `initial_creation_permitted`。该许可在数据文件成功打开并进入读取、或原子写已经 rename 时消耗；单纯首次空快照、BUSY 或 rename 前 open/write/commit 失败不会消耗它。因此首次使用尚无任何数据文件时，后续 60 tick refresh 仍得到 OK 的空快照，transport 能在 refresh 后重试 pending resolve；其他 refresh 失败仍在该周期跳过 pending 写入。
+- **确认后的文件消失不是首次使用。** 一旦上述许可已消耗，header-only 与含记录文件后来得到 `ENOENT` 时，refresh 和 resolve 都返回 `FAILED/READ`，保留最后确认快照且不创建文件。特别是空确认快照不再允许借 resolve 静默重建 header-only 文件，非空确认快照也不再退化为 `CONFLICT`。
+- **所有 sidecar 入口共用同一检查。** create、refresh 和 resolve 在任何数据读取或写入之前打开 `<path>.lock` 并返回 `FAILED/OPEN` 拒绝异常 sidecar。POSIX 使用 `O_NOFOLLOW|O_CLOEXEC`、0600 创建模式和锁前 `fstat` 普通文件检查；Win32 使用 `_O_NOINHERIT` 和普通 CRT 创建模式，在 `_get_osfhandle` 得到的同一 OS handle 上要求 `FILE_TYPE_DISK`，并经 `GetFileInformationByHandleEx(FileAttributeTagInfo)` 拒绝目录、reparse point 和 device。Windows 分支目前只有源码级实现，没有 Windows 运行证据。
+- **零身份不再进入 pending。** 全零 `key_id` 在认证接入点只产生一次显式 `FAILED/WRITE` 诊断，不设置 pending，也不会在后续 60 tick 周期重试 resolve。
+
+新增回归先在 `a68d4bf8c02d7d77d9290a3eedd4e809f340d865` 的生产实现上观察到预期失败：首次空目录 refresh 不许可后续创建、header-only 删除后被重建、非空删除返回冲突、符号链接 sidecar 被接受、真实 RingClient 的首次 BUSY/write 故障无法恢复，以及零身份 120 tick 后失败计数大于 1。修复后普通 focused 结果为共享目录 26/26、transport 135/135、锁 5/5；完整 RED/GREEN 命令和后续矩阵记录于最终修复报告。

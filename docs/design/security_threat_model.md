@@ -180,3 +180,8 @@ content-addressed chunk store（文件名 = 内容 SHA-256 hex；写入经 tmp+f
 - **没有跨机器保证。** 当前证据只覆盖本地共享文件系统上的协作实例。网络文件系统的锁、rename、缓存一致性和故障语义未验收；跨机器 TLS 目录服务、服务发现、租约、重连防护和跨实例 World/物理/会话状态交接仍是独立项目。历史身份只新增不回收，达到 1024 条会 OVERLOAD，这不是吊销或连接清理机制。
 - **诊断不携带凭据。** `identity_directory_shared` 与 stop-time stats 只写结果、阶段、操作和计数，不写 key_id、PSK、keyring 内容或环境变量值。持续错误限流不改变实际 API 计数。
 - **Windows 证据限制。** 当前 Windows 分支证据是共享实现与源码级合同；Linux 上通过的真实进程、fault 和状态机测试不能替代 Windows 运行。Windows 多写者+rename、驱动级 `LockFileEx`/`UnlockFileEx` 故障及两个真实 TLS 服务端实例均未执行，不得写成通过；具体补验方法见 `docs/testing/cross_platform_matrix.md` 2026-12-01 计划。
+
+
+### 13.1 终审 sidecar 实现补正（2026-12-01）
+
+§13 的 no-follow/普通文件声明确认为以下实际检查，而不是仅凭 sidecar 路径推断：create、refresh、resolve 都经同一 `shared_open_sidecar`，且在任何数据读取或写入及锁获取之前完成验证。POSIX 以 `O_NOFOLLOW|O_CLOEXEC` 和 0600 创建，随后 `fstat` 要求普通文件；Win32 以 `_O_NOINHERIT` 打开，在 `_get_osfhandle` 的同一 handle 上要求 `FILE_TYPE_DISK`，并以 `GetFileInformationByHandleEx(FileAttributeTagInfo)` 拒绝目录、reparse point 和 device。POSIX 符号链接和目录 sidecar 的 create/refresh/resolve 均实测 `FAILED/OPEN`，数据文件和符号链接目标字节不变。Win32 分支没有 Windows 运行验证，本节不把 Linux 证据扩展为 Windows 安全验收。

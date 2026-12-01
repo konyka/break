@@ -126,15 +126,21 @@ static bool fixture_write_bytes(const SharedIdentityFixture *fixture, const void
     return ok;
 }
 
-static bool fixture_write(const SharedIdentityFixture *fixture, const char *text) {
-    return fixture_write_bytes(fixture, text, strlen(text));
+static bool shared_path_write(const char *path, const char *text) {
+    FILE *file = fopen(path, "wb");
+    usize size = strlen(text);
+    bool ok;
+    if (!file) return false;
+    ok = fwrite(text, 1u, size, file) == size;
+    if (fclose(file) != 0) ok = false;
+    return ok;
 }
 
-static bool fixture_file_equals(const SharedIdentityFixture *fixture, const char *expected) {
+static bool shared_path_equals(const char *path, const char *expected) {
     char data[512];
     usize size;
     usize expected_size = strlen(expected);
-    FILE *file = fopen(fixture->path, "rb");
+    FILE *file = fopen(path, "rb");
     bool ok;
     if (!file || expected_size > sizeof(data)) {
         if (file) (void)fclose(file);
@@ -145,6 +151,23 @@ static bool fixture_file_equals(const SharedIdentityFixture *fixture, const char
          memcmp(data, expected, expected_size) == 0;
     if (fclose(file) != 0) ok = false;
     return ok;
+}
+
+static bool fixture_write(const SharedIdentityFixture *fixture, const char *text) {
+    return shared_path_write(fixture->path, text);
+}
+
+static bool fixture_file_equals(const SharedIdentityFixture *fixture, const char *expected) {
+    return shared_path_equals(fixture->path, expected);
+}
+
+static bool fixture_file_missing(const SharedIdentityFixture *fixture) {
+    FILE *file = fopen(fixture->path, "rb");
+    if (file) {
+        (void)fclose(file);
+        return false;
+    }
+    return errno == ENOENT;
 }
 
 static CoreAppIdentityShared *fixture_create(const SharedIdentityFixture *fixture,
@@ -339,10 +362,11 @@ cleanup:
 }
 #endif
 
-TEST(shared_identity_first_open_is_empty_but_refresh_missing_fails) {
+TEST(shared_identity_first_open_remains_creatable_until_first_commit) {
     SharedIdentityFixture fixture;
     CoreAppIdentitySharedOutcome outcome;
     CoreAppIdentityShared *shared;
+    u32 preferred = 99u;
     fixture_init(&fixture, "identity_shared_first_missing");
     shared = fixture_create(&fixture, &outcome);
     ASSERT_NOT_NULL(shared);
@@ -350,10 +374,15 @@ TEST(shared_identity_first_open_is_empty_but_refresh_missing_fails) {
                    false);
     ASSERT_EQ(core_app_identity_shared_count(shared), 0u);
     outcome = core_app_identity_shared_refresh(shared);
-    assert_outcome(outcome, CORE_APP_IDENTITY_SHARED_FAILED, CORE_APP_IDENTITY_SHARED_STAGE_READ,
+    assert_outcome(outcome, CORE_APP_IDENTITY_SHARED_OK, CORE_APP_IDENTITY_SHARED_STAGE_NONE,
                    false);
     ASSERT_EQ(core_app_identity_shared_count(shared), 0u);
     ASSERT_FALSE(core_app_identity_shared_lookup(shared, k_key_a, NULL));
+    outcome = core_app_identity_shared_resolve(shared, k_key_a, 1u, &preferred);
+    assert_outcome(outcome, CORE_APP_IDENTITY_SHARED_OK, CORE_APP_IDENTITY_SHARED_STAGE_NONE, true);
+    ASSERT_EQ(preferred, 1u);
+    assert_lookup(shared, k_key_a, 1u);
+    ASSERT_TRUE(fixture_file_equals(&fixture, k_valid_one));
     fixture_cleanup(&fixture, shared);
 }
 
@@ -480,6 +509,64 @@ TEST(shared_identity_refresh_rejects_changed_or_removed_records) {
                    CORE_APP_IDENTITY_SHARED_STAGE_PARSE, false);
     assert_two_records(shared);
     fixture_cleanup(&fixture, shared);
+}
+
+TEST(shared_identity_refresh_valid_prefix_malformed_tail_preserves_snapshot) {
+    static const char malformed[] =
+        "# core_app shared identity directory 1\n"
+        "6465766963653061 1\n"
+        "6465766963653062 1\n"
+        "malformed trailing text\n";
+    SharedIdentityFixture fixture;
+    CoreAppIdentitySharedOutcome outcome;
+    CoreAppIdentityShared *shared;
+    fixture_init(&fixture, "identity_shared_valid_prefix_bad_tail");
+    ASSERT_TRUE(fixture_write(&fixture, k_valid_two));
+    shared = fixture_create(&fixture, &outcome);
+    ASSERT_NOT_NULL(shared);
+    assert_two_records(shared);
+    ASSERT_TRUE(fixture_write(&fixture, malformed));
+    outcome = core_app_identity_shared_refresh(shared);
+    assert_outcome(outcome, CORE_APP_IDENTITY_SHARED_FAILED, CORE_APP_IDENTITY_SHARED_STAGE_PARSE,
+                   false);
+    assert_two_records(shared);
+    ASSERT_TRUE(fixture_file_equals(&fixture, malformed));
+    fixture_cleanup(&fixture, shared);
+}
+
+static void shared_confirmed_file_deletion_scenario(bool nonempty) {
+    SharedIdentityFixture fixture;
+    CoreAppIdentitySharedOutcome outcome;
+    CoreAppIdentityShared *shared;
+    u32 preferred = 99u;
+    fixture_init(&fixture, nonempty ? "identity_shared_deleted_nonempty"
+                                   : "identity_shared_deleted_empty");
+    ASSERT_TRUE(fixture_write(&fixture, nonempty ? k_valid_two : k_header));
+    shared = fixture_create(&fixture, &outcome);
+    ASSERT_NOT_NULL(shared);
+    ASSERT_EQ(core_app_identity_shared_count(shared), nonempty ? 2u : 0u);
+    ASSERT_EQ(remove(fixture.path), 0);
+    outcome = core_app_identity_shared_refresh(shared);
+    assert_outcome(outcome, CORE_APP_IDENTITY_SHARED_FAILED,
+                   CORE_APP_IDENTITY_SHARED_STAGE_READ, false);
+    ASSERT_EQ(core_app_identity_shared_count(shared), nonempty ? 2u : 0u);
+    if (nonempty) assert_two_records(shared);
+    outcome = core_app_identity_shared_resolve(shared, k_key_c, 2u, &preferred);
+    assert_outcome(outcome, CORE_APP_IDENTITY_SHARED_FAILED,
+                   CORE_APP_IDENTITY_SHARED_STAGE_READ, false);
+    ASSERT_EQ(preferred, 99u);
+    ASSERT_EQ(core_app_identity_shared_count(shared), nonempty ? 2u : 0u);
+    if (nonempty) assert_two_records(shared);
+    ASSERT_TRUE(fixture_file_missing(&fixture));
+    fixture_cleanup(&fixture, shared);
+}
+
+TEST(shared_identity_header_only_deletion_fails_without_recreation) {
+    shared_confirmed_file_deletion_scenario(false);
+}
+
+TEST(shared_identity_nonempty_deletion_fails_without_recreation) {
+    shared_confirmed_file_deletion_scenario(true);
 }
 
 TEST(shared_identity_busy_open_returns_busy_without_snapshot) {
@@ -852,6 +939,92 @@ TEST(shared_identity_resolve_close_failure_requires_refresh) {
 }
 
 #if !defined(_WIN32)
+static void shared_nonregular_sidecar_rejection_scenario(bool use_symlink) {
+    static const char target_text[] = "stable sidecar target\n";
+    SharedIdentityFixture fixture;
+    CoreAppIdentitySharedOutcome create_outcome;
+    CoreAppIdentitySharedOutcome refresh_outcome;
+    CoreAppIdentitySharedOutcome resolve_outcome;
+    CoreAppIdentitySharedOutcome outcome;
+    CoreAppIdentityShared *shared;
+    char target[320];
+    u32 preferred = 99u;
+    u32 actual_a = 99u;
+    u32 actual_b = 99u;
+    bool create_accepted;
+    bool create_data_unchanged;
+    bool create_target_unchanged;
+    bool operation_data_unchanged;
+    bool operation_target_unchanged;
+    bool state_preserved;
+
+    fixture_init(&fixture, use_symlink ? "identity_shared_symlink_lock_create"
+                                      : "identity_shared_directory_lock_create");
+    ASSERT_TRUE(fixture_write(&fixture, k_valid_two));
+    (void)snprintf(target, sizeof(target), "%s.target", fixture.path);
+    (void)remove(target);
+    if (use_symlink) {
+        ASSERT_TRUE(shared_path_write(target, target_text));
+        ASSERT_EQ(symlink(target, fixture.lock_path), 0);
+    } else {
+        ASSERT_EQ(mkdir(fixture.lock_path, 0700), 0);
+    }
+    shared = fixture_create(&fixture, &outcome);
+    create_outcome = outcome;
+    create_accepted = shared != NULL;
+    create_data_unchanged = fixture_file_equals(&fixture, k_valid_two);
+    create_target_unchanged = !use_symlink || shared_path_equals(target, target_text);
+    fixture_cleanup(&fixture, shared);
+    if (use_symlink) ASSERT_EQ(remove(target), 0);
+
+    fixture_init(&fixture, use_symlink ? "identity_shared_symlink_lock_operations"
+                                      : "identity_shared_directory_lock_operations");
+    ASSERT_TRUE(fixture_write(&fixture, k_valid_two));
+    shared = fixture_create(&fixture, &outcome);
+    ASSERT_NOT_NULL(shared);
+    ASSERT_EQ(remove(fixture.lock_path), 0);
+    (void)snprintf(target, sizeof(target), "%s.target", fixture.path);
+    (void)remove(target);
+    if (use_symlink) {
+        ASSERT_TRUE(shared_path_write(target, target_text));
+        ASSERT_EQ(symlink(target, fixture.lock_path), 0);
+    } else {
+        ASSERT_EQ(mkdir(fixture.lock_path, 0700), 0);
+    }
+    refresh_outcome = core_app_identity_shared_refresh(shared);
+    resolve_outcome = core_app_identity_shared_resolve(shared, k_key_c, 2u, &preferred);
+    operation_data_unchanged = fixture_file_equals(&fixture, k_valid_two);
+    operation_target_unchanged = !use_symlink || shared_path_equals(target, target_text);
+    state_preserved = core_app_identity_shared_count(shared) == 2u &&
+                      core_app_identity_shared_lookup(shared, k_key_a, &actual_a) &&
+                      core_app_identity_shared_lookup(shared, k_key_b, &actual_b) &&
+                      actual_a == 1u && actual_b == 1u;
+    fixture_cleanup(&fixture, shared);
+    if (use_symlink) ASSERT_EQ(remove(target), 0);
+
+    ASSERT_FALSE(create_accepted);
+    assert_outcome(create_outcome, CORE_APP_IDENTITY_SHARED_FAILED,
+                   CORE_APP_IDENTITY_SHARED_STAGE_OPEN, false);
+    ASSERT_TRUE(create_data_unchanged);
+    ASSERT_TRUE(create_target_unchanged);
+    assert_outcome(refresh_outcome, CORE_APP_IDENTITY_SHARED_FAILED,
+                   CORE_APP_IDENTITY_SHARED_STAGE_OPEN, false);
+    assert_outcome(resolve_outcome, CORE_APP_IDENTITY_SHARED_FAILED,
+                   CORE_APP_IDENTITY_SHARED_STAGE_OPEN, false);
+    ASSERT_EQ(preferred, 99u);
+    ASSERT_TRUE(operation_data_unchanged);
+    ASSERT_TRUE(operation_target_unchanged);
+    ASSERT_TRUE(state_preserved);
+}
+
+TEST(shared_identity_symlink_sidecar_fails_open_before_data_access) {
+    shared_nonregular_sidecar_rejection_scenario(true);
+}
+
+TEST(shared_identity_directory_sidecar_fails_open_before_data_access) {
+    shared_nonregular_sidecar_rejection_scenario(false);
+}
+
 TEST(shared_identity_resolve_fork_merges_stale_snapshots) {
     ASSERT_TRUE(shared_fork_resolve_scenario(false));
 }
@@ -862,12 +1035,15 @@ TEST(shared_identity_resolve_fork_adopts_first_commit) {
 #endif
 
 TEST_MAIN_BEGIN()
-    RUN_TEST(shared_identity_first_open_is_empty_but_refresh_missing_fails);
+    RUN_TEST(shared_identity_first_open_remains_creatable_until_first_commit);
     RUN_TEST(shared_identity_loads_sorted_records_and_allows_duplicate_slots);
     RUN_TEST(shared_identity_rejects_duplicate_identity_and_noncanonical_order);
     RUN_TEST(shared_identity_rejects_zero_identity_bad_slot_and_bad_lines);
     RUN_TEST(shared_identity_refresh_adds_only_new_records);
     RUN_TEST(shared_identity_refresh_rejects_changed_or_removed_records);
+    RUN_TEST(shared_identity_refresh_valid_prefix_malformed_tail_preserves_snapshot);
+    RUN_TEST(shared_identity_header_only_deletion_fails_without_recreation);
+    RUN_TEST(shared_identity_nonempty_deletion_fails_without_recreation);
     RUN_TEST(shared_identity_busy_open_returns_busy_without_snapshot);
     RUN_TEST(shared_identity_read_fault_preserves_last_good_snapshot);
     RUN_TEST(shared_identity_unlock_and_close_faults_preserve_last_good_snapshot);
@@ -882,6 +1058,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(shared_identity_resolve_unlock_failure_requires_refresh);
     RUN_TEST(shared_identity_resolve_close_failure_requires_refresh);
 #if !defined(_WIN32)
+    RUN_TEST(shared_identity_symlink_sidecar_fails_open_before_data_access);
+    RUN_TEST(shared_identity_directory_sidecar_fails_open_before_data_access);
     RUN_TEST(shared_identity_resolve_fork_merges_stale_snapshots);
     RUN_TEST(shared_identity_resolve_fork_adopts_first_commit);
 #endif

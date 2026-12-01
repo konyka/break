@@ -420,3 +420,24 @@ ctest --test-dir build-enroll-win --output-on-failure `
 3. 场景 B 保持 D=0、B=1、C=2；A 的首个完整 World 必须显示初始槽 3。驱动只有在 A 的 progress 仍为槽 3、身份匹配且 `packets>=72` 后才释放 C，再要求 A 在 **15 秒 migration deadline** 内迁到槽 2；不得恢复旧 64 包上限。偏好被占用期间不得抢占，最终仍恰有一条 A→2。
 4. 另起故障序列覆盖 sidecar 持锁后释放、父目录 rename 离线后恢复、`garbage\n` 损坏刷新后原子恢复，以及独立写者新增身份。检查认证/World 在目录故障期间继续、最后确认偏好不被损坏文件替换、恢复事件与 stop stats 一致，且 port 文件和全部进程清理完成。
 5. 普通构建与 ASan 可用时分别执行；真实 core_app/Lua 的 TSan 若仍受既有 longjmp 限制，应记录实际失败/未执行原因，不记 skip 或 PASS。最终记录须附源码 SHA、Windows 版本、编译器、OpenSSL 架构、命令、逐项结果及证据文件路径；在此之前本节全部保持 NOT RUN。
+
+
+### 2026-12-01 共享身份目录终审修正：POSIX 实测与 Windows 未运行边界
+
+本节追加最终评审修复的实际证据，不改变上一节的 Windows 补验计划，也不把源码实现写成 Windows 运行结果。
+
+#### Linux 已执行
+
+- 共享目录普通直接测试 26/26：首次缺失文件在 BUSY/原子 write 故障后可恢复；header-only 和非空确认文件删除均为 FAILED/READ 且不重建；符号链接与目录 `.lock` 的 create/refresh/resolve 都在数据访问前返回 FAILED/OPEN，数据与符号链接目标字节不变；有效双记录后的 malformed tail 保留旧快照。相同测试在 ASan+UBSan（detect_leaks=1）与 TSan focused CTest 中通过。
+- transport 普通直接测试 135/135：两项首次使用恢复走真实 RingClient；零 key_id 延长 120 tick 后 failed 总数为 1。锁普通直接测试 5/5，含 BUSY/FAILED 后 `locked == false` 和有效后关闭 fd。三项在 ASan+UBSan 与 TSan focused 中也通过。
+- 两个真实共享身份进程场景在普通与 ASan+UBSan/detect_leaks=1 下均通过；对应普通 focused 为 6/6（21.50 秒），ASan focused 为 6/6（52.01 秒），TSan 库级为 3/3（6.32 秒）。ASan 显式 fuzz 为 20,000 次、accepted=815、退出 0。
+- 完整 `build-aoi-net` 构建通过；529 项 CTest 中 525 项执行通过、0 失败、4 项既有条件 skip，424.40 秒。Windows 源码合同通过只是源码级证据。
+
+#### Windows 原生 sidecar 与 ENOENT 补验（PLANNED / NOT RUN）
+
+当前 Win32 代码使用 `_O_NOINHERIT`，在 `_get_osfhandle` 的同一 handle 上要求 `FILE_TYPE_DISK`，并以 `GetFileInformationByHandleEx(FileAttributeTagInfo)` 拒绝目录、reparse point 和 device；这些分支**没有 Windows 编译或运行收据**。后续 Windows 主机除上一节 A–C 外，必须执行：
+
+1. 构建并运行共享目录与锁测试，另以原生驱动分别把 `.lock` 制成目录和指向已知 regular target 的 reparse point/symlink。对 create、refresh、resolve 逐项要求 FAILED/OPEN，断言在锁获取与数据读写前失败、数据文件和 target 字节不变；不能只运行 POSIX 测试或匹配源码 token。
+2. 启动一个需要继承句柄的子进程，确认 sidecar CRT/OS handle 未继承；用同一共享目录的两个独立写进程验证实际锁到同一 regular disk sidecar，而不是不同 reparse target。记录 OS/API 错误、退出码和文件字节。
+3. 在无数据文件时分别注入首次 BUSY 和 rename 前 write 失败，修复条件后要求下一合格 60 tick 周期保存；对 header-only 与非空确认文件分别删除，要求 refresh/resolve FAILED/READ、旧快照保留且不重建。零 key_id 在 120 tick 后仍只能有一次失败诊断。
+4. 保存源码 SHA、Windows 版本、编译器、OpenSSL 架构、命令和逐项结果。未实际完成前，以上项目保持 NOT RUN；Linux 普通/ASan/TSan 结果不得转写为 Windows PASS。

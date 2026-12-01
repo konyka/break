@@ -8914,6 +8914,138 @@ TEST(shared_identity_busy_retry_is_cadenced_and_recovers) {
     ASSERT_TRUE(stopped);
 }
 
+void core_app_net_transport_identity_shared_fault_for_test(CoreAppNetTransport *transport,
+                                                            u32 fault_mask);
+
+TEST(shared_identity_first_use_busy_recovers_after_lock_release) {
+    RingFixture f;
+    RingClient a;
+    char shared[256];
+    char lock_path[320];
+    int lock_fd = -1;
+    int authenticated = 0;
+    u32 busy_trace = 0u;
+    u32 saved_trace = 0u;
+    bool lock_held = false;
+    bool aligned = false;
+    bool missing_after_busy = false;
+    bool retried_early = false;
+    bool saved = false;
+    bool stopped;
+    test_tmp(shared, sizeof(shared), "core_app_shared_identity_first_busy");
+    snprintf(lock_path, sizeof(lock_path), "%s.lock", shared);
+    (void)remove(shared);
+    (void)remove(lock_path);
+    ring_fixture_paths(&f, "core_app_shared_identity_first_busy");
+    f.config.identity_directory_shared_file = shared;
+    ring_client_init(&a);
+    if (ring_write(f.ring, true, false) && ring_fixture_start(&f)) {
+        lock_fd = open(lock_path, O_RDWR | O_CREAT, 0600);
+        lock_held = lock_fd >= 0 && flock(lock_fd, LOCK_EX) == 0;
+    }
+    if (lock_held) authenticated = ring_connect(&a, &f, k_ring_id_a, 0x10u);
+    if (authenticated == 1) {
+        busy_trace = ring_trace_count(
+            f.trace, "event=identity_directory_shared result=busy stage=lock operation=register");
+        missing_after_busy = !file_exists(shared);
+        for (u32 i = 0u; i < 120u; ++i) {
+            if (ring_trace_count(
+                    f.trace,
+                    "event=identity_directory_shared result=busy stage=lock operation=refresh") != 0u) {
+                aligned = true;
+                break;
+            }
+            ring_tick(&f);
+        }
+    }
+    if (lock_fd >= 0) {
+        if (lock_held && flock(lock_fd, LOCK_UN) != 0) lock_held = false;
+        if (close(lock_fd) == 0) lock_held = false;
+        lock_fd = -1;
+    }
+    if (aligned) {
+        for (u32 i = 0u; i < 59u; ++i) {
+            ring_tick(&f);
+            if (file_exists(shared)) retried_early = true;
+        }
+        ring_tick(&f);
+        saved = ring_file_contains(shared, "6465766963653061 0\n");
+        saved_trace = ring_trace_count(
+            f.trace, "event=identity_directory_shared result=saved stage=none operation=register");
+    }
+    ring_client_close(&a);
+    stopped = ring_fixture_stop(&f);
+    ring_fixture_dispose(&f);
+    (void)remove(shared);
+    (void)remove(lock_path);
+    ASSERT_EQ(authenticated, 1);
+    ASSERT_EQ(busy_trace, 1u);
+    ASSERT_TRUE(missing_after_busy);
+    ASSERT_TRUE(aligned);
+    ASSERT_FALSE(retried_early);
+    ASSERT_TRUE(saved);
+    ASSERT_EQ(saved_trace, 1u);
+    ASSERT_TRUE(stopped);
+}
+
+TEST(shared_identity_first_use_write_fault_recovers) {
+    RingFixture f;
+    RingClient a;
+    char shared[256];
+    char lock_path[320];
+    int authenticated = 0;
+    u32 failed_write = 0u;
+    u32 saved_trace = 0u;
+    u32 until_due = 0u;
+    bool missing_after_failure = false;
+    bool retried_early = false;
+    bool saved = false;
+    bool stopped;
+    test_tmp(shared, sizeof(shared), "core_app_shared_identity_first_write");
+    snprintf(lock_path, sizeof(lock_path), "%s.lock", shared);
+    (void)remove(shared);
+    (void)remove(lock_path);
+    ring_fixture_paths(&f, "core_app_shared_identity_first_write");
+    f.config.identity_directory_shared_file = shared;
+    ring_client_init(&a);
+    if (ring_write(f.ring, true, false) && ring_fixture_start(&f)) {
+        core_app_net_transport_identity_shared_fault_for_test(f.transport, 1u << 4);
+        authenticated = ring_connect(&a, &f, k_ring_id_a, 0x10u);
+    }
+    if (authenticated == 1) {
+        failed_write = ring_trace_count(
+            f.trace, "event=identity_directory_shared result=failed stage=write operation=register");
+        missing_after_failure = !file_exists(shared);
+        until_due = 60u - f.tick % 60u;
+    }
+    core_app_net_transport_identity_shared_fault_for_test(f.transport, 0u);
+    if (until_due != 0u) {
+        for (u32 i = 0u; i + 1u < until_due; ++i) {
+            ring_tick(&f);
+            if (file_exists(shared)) retried_early = true;
+        }
+        ring_tick(&f);
+        saved = ring_file_contains(shared, "6465766963653061 0\n");
+        saved_trace = ring_trace_count(
+            f.trace, "event=identity_directory_shared result=saved stage=none operation=register");
+        saved_trace += ring_trace_count(
+            f.trace, "event=identity_directory_shared result=recovered stage=none"
+                     " operation=register outcome=saved");
+    }
+    ring_client_close(&a);
+    stopped = ring_fixture_stop(&f);
+    ring_fixture_dispose(&f);
+    (void)remove(shared);
+    (void)remove(lock_path);
+    ASSERT_EQ(authenticated, 1);
+    ASSERT_EQ(failed_write, 1u);
+    ASSERT_TRUE(missing_after_failure);
+    ASSERT_FALSE(retried_early);
+    ASSERT_TRUE(saved);
+    ASSERT_EQ(saved_trace, 1u);
+    ASSERT_TRUE(stopped);
+}
+
 TEST(shared_identity_conflict_does_not_replace_last_good) {
     RingFixture f;
     RingClient a;
@@ -9097,9 +9229,6 @@ static bool ring_shared_write_full(const char *path) {
     return ok;
 }
 
-void core_app_net_transport_identity_shared_fault_for_test(CoreAppNetTransport *transport,
-                                                            u32 fault_mask);
-
 TEST(shared_identity_pending_outcomes_are_retried_or_cleared) {
     {
         RingFixture f;
@@ -9231,6 +9360,7 @@ TEST(shared_identity_pending_outcomes_are_retried_or_cleared) {
             failed_trace = ring_trace_count(
                 f.trace,
                 "event=identity_directory_shared result=failed stage=write operation=register");
+            for (u32 i = 0u; i < 120u; ++i) ring_tick(&f);
         }
         stopped = ring_fixture_stop(&f);
         {
@@ -9378,6 +9508,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(shared_identity_reclaim_waits_for_pending_close);
     RUN_TEST(shared_identity_default_off_preserves_local_directory_behavior);
     RUN_TEST(shared_identity_busy_retry_is_cadenced_and_recovers);
+    RUN_TEST(shared_identity_first_use_busy_recovers_after_lock_release);
+    RUN_TEST(shared_identity_first_use_write_fault_recovers);
     RUN_TEST(shared_identity_conflict_does_not_replace_last_good);
     RUN_TEST(shared_identity_trace_is_rate_limited_and_records_recovery);
     RUN_TEST(shared_identity_pending_outcomes_are_retried_or_cleared);

@@ -53,6 +53,7 @@ typedef struct KeyringLockThreadArgs {
     TestAtomicInt started;
     TestAtomicInt acquired;
     int result;
+    bool locked;
 } KeyringLockThreadArgs;
 
 static PLATFORM_THREAD_RET keyring_lock_thread_main(PLATFORM_THREAD_ARG user) {
@@ -83,6 +84,7 @@ static PLATFORM_THREAD_RET keyring_lock_try_thread_main(PLATFORM_THREAD_ARG user
     test_atomic_store(&args->started, 1);
     args->result = fd >= 0 ? (int)break_keyring_lock_try_acquire(&lock, fd)
                            : (int)BREAK_KEYRING_LOCK_TRY_FAILED;
+    args->locked = lock.locked;
     if (fd >= 0) TEST_CLOSE(fd);
     return PLATFORM_THREAD_RETURN;
 }
@@ -143,6 +145,21 @@ TEST(keyring_lock_try_acquire_reports_busy_when_another_fd_holds_the_lock) {
     ASSERT_TRUE(break_keyring_lock_release(&first));
     ASSERT_EQ(TEST_CLOSE(fd), 0);
     ASSERT_EQ(remove(path), 0);
+    ASSERT_FALSE(args.locked);
+}
+
+TEST(keyring_lock_try_acquire_closed_fd_fails_without_locked_state) {
+    char path[256];
+    BreakKeyringLock lock;
+    int fd;
+    test_tmp(path, sizeof(path), "keyring_try_closed_fd");
+    fd = TEST_OPEN(path, TEST_OPEN_FLAGS, TEST_OPEN_MODE);
+    ASSERT_TRUE(fd >= 0);
+    ASSERT_EQ(TEST_CLOSE(fd), 0);
+    memset(&lock, 0, sizeof(lock));
+    ASSERT_EQ(break_keyring_lock_try_acquire(&lock, fd), BREAK_KEYRING_LOCK_TRY_FAILED);
+    ASSERT_FALSE(lock.locked);
+    ASSERT_EQ(remove(path), 0);
 }
 
 TEST(keyring_lock_try_acquire_succeeds_without_contention) {
@@ -162,5 +179,6 @@ TEST_MAIN_BEGIN()
     RUN_TEST(keyring_lock_rejects_invalid_calls);
     RUN_TEST(keyring_lock_is_exclusive_until_release);
     RUN_TEST(keyring_lock_try_acquire_reports_busy_when_another_fd_holds_the_lock);
+    RUN_TEST(keyring_lock_try_acquire_closed_fd_fails_without_locked_state);
     RUN_TEST(keyring_lock_try_acquire_succeeds_without_contention);
 TEST_MAIN_END()
