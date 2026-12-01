@@ -8786,9 +8786,6 @@ endif()
     target_include_directories(fuzz_core_app_identity_shared PRIVATE ${TEST_INCLUDE_DIRS})
     target_compile_definitions(fuzz_core_app_identity_shared PRIVATE
         CORE_APP_IDENTITY_SHARED_TESTING=1)
-    add_test(NAME fuzz_core_app_identity_shared_smoke
-             COMMAND fuzz_core_app_identity_shared 2000 97)
-    set_tests_properties(fuzz_core_app_identity_shared_smoke PROPERTIES LABELS "fuzz")
 
     add_executable(fuzz_world_delta_wire EXCLUDE_FROM_ALL
         tests/fuzz_world_delta_wire.c)
@@ -8964,6 +8961,9 @@ endif()
         add_test(NAME fuzz_core_app_checkpoint_smoke COMMAND fuzz_core_app_checkpoint 200 31)
         add_test(NAME fuzz_core_app_scenario_smoke COMMAND fuzz_core_app_scenario 500 37)
         add_test(NAME fuzz_core_app_network_smoke COMMAND fuzz_core_app_network 2000 41)
+        add_test(NAME fuzz_core_app_identity_shared_smoke
+                 COMMAND fuzz_core_app_identity_shared 2000 97)
+        set_tests_properties(fuzz_core_app_identity_shared_smoke PROPERTIES LABELS "fuzz")
         add_test(NAME fuzz_world_delta_wire_smoke COMMAND fuzz_world_delta_wire 2000 47)
         add_test(NAME fuzz_runtime_metrics_decode_smoke COMMAND fuzz_runtime_metrics_decode 2000 53)
         add_test(NAME fuzz_runtime_metrics_retry_load_smoke

@@ -15566,3 +15566,10 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **本地 RED/GREEN**：Zig 0.16.0 以 `--target=x86_64-windows-gnu`、`-Wall -Wextra -Wpedantic -Wconversion -Werror` 直接编译两个真实 C 源，修复前分别复现 `-Wshorten-64-to-32` 和 `-Wunused-const-variable`。现仅将 `k_valid_union` 的声明置于 `#if !defined(_WIN32)`，保留 POSIX fork 用例及全部断言；读取长度显式转为 `unsigned int`。缓冲区最大为 `39 + 1024 * 19 + 1 = 19,496` 字节，转换安全，读取语义不变。修复后两个独立 Zig 命令均退出 0、无诊断；Windows 合同也以同一参数集直接编译 production/test 两个对象，持续检查该精度缺陷。
 - **回归结果**：普通、ASan+UBSan（`detect_leaks=1`）及 TSan 的共享目录、transport、锁直接测试分别为 26/26、141/141、5/5，无 sanitizer 报告；两个真实共享身份 TLS 场景在普通与 ASan+UBSan 下均 2/2。Windows 共享目录源码合同、Win32 锁合同、两个命名合同及 target 合同共 5/5。完整 `cmake --build build-aoi-net -j2` 成功；无人工 300 秒超时的完整 CTest 共 530 项，526 项执行通过、0 失败、4 项既有条件 skip，423.52 秒。skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计为执行通过。逐项 RED/GREEN 和命令见 `.superpowers/sdd/2026-12-01-shared-identity-directory/windows-ci-fix-report.md`。
 - **边界**：本次只有 Win32 交叉编译和源码合同证据，没有执行 Windows runtime。原生 reparse point、多写者、rename、真实 OS lock fault 与 TLS 场景仍按既有 Windows 补验计划执行；获授权 push 后仍须检查新的 Windows CI，不预写其结果。
+
+
+## core_app：共享身份 fuzz smoke CI 注册修复（2026-12-01）
+
+- **已核实远端 RED**：Linux + GCC（ASan + UBSan）CI job `142745066531` 明确报告 `436 - fuzz_core_app_identity_shared_smoke (Not Run)`。`fuzz_core_app_identity_shared` 是 `EXCLUDE_FROM_ALL` 目标，普通构建不会生成它；当时 smoke 却在普通测试区注册，三个显式 fuzz 构建列表又都遗漏该目标。
+- **修复与 TDD**：smoke 的 `add_test` 与 `set_tests_properties` 移入既有 `ENGINE_BUILD_FUZZ_SMOKE` 块，目标保持 `EXCLUDE_FROM_ALL` 并可显式构建；Linux GCC ASan+UBSan、Windows MSVC 与 Windows MinGW 三个列表均追加该目标。执行语义合同先在原 HEAD 得到两项注册位置及三项列表缺失的预期 RED，修复后 GREEN；独立 `ENGINE_BUILD_FUZZ_SMOKE=ON` 树显式构建目标后，smoke 1/1 通过。
+- **Windows 证据边界**：Windows D3D12 的 Headless + contract tests 也失败，但公开日志未给出失败测试名，不能据此断言与 Linux 是同一根因，更不能预写 Windows 已修复。该边界仍待包含本修复的新 CI 验证；本次未执行 Windows runtime。

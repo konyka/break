@@ -482,3 +482,14 @@ Windows 原生验收仍必须执行上一节目录、锁、rename、独立写进
 | 普通全量 | 完整构建成功；530 项注册，526 项执行通过、0 失败、4 项条件 skip，423.52 秒。实际 skip：`test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`。 |
 
 这些结果不是 Windows runtime 证据。原生 Windows 的目录/锁行为、reparse point、多写者、rename、真实 OS lock fault 和 TLS 场景仍为 NOT RUN，须按前述计划验收；新的 Windows CI 也只能在获授权 push 后核验。完整命令与 RED/GREEN 原文见 `.superpowers/sdd/2026-12-01-shared-identity-directory/windows-ci-fix-report.md`。
+
+
+### 2026-12-01 共享身份 fuzz smoke 注册：Linux 实测与 Windows 待验
+
+| 通道 | 实际证据与边界 |
+|---|---|
+| Linux + GCC（ASan + UBSan）远端 RED | CI job `142745066531` 明确报告 `436 - fuzz_core_app_identity_shared_smoke (Not Run)`。目标是 `EXCLUDE_FROM_ALL`，但 smoke 原在普通测试区注册，且三个显式 fuzz 构建列表均未构建该目标。 |
+| 本地注册与执行验证 | 执行语义合同在原 HEAD 因两项注册位置和三项构建列表缺失得到预期 RED；修复后 GREEN。普通树不再注册该 smoke；独立 `ENGINE_BUILD_FUZZ_SMOKE=ON` 树显式构建 `fuzz_core_app_identity_shared` 后，目标 smoke 1/1 通过，未禁用或跳过。 |
+| Windows D3D12 | Headless + contract tests 失败，但公开日志未指出失败测试名，确切原因尚未证实。不能把它写成已由本次 Linux 注册修复解决，也不能预写 Windows PASS；必须等待包含本修复的新 CI。 |
+
+上述 Windows 结论仅是证据边界，不是 Windows runtime 验收；原生 Windows 目录、锁、reparse point、多写者、rename、真实 OS lock fault 与 TLS 场景仍按既有补验计划执行。
