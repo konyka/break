@@ -32,6 +32,10 @@
 #define SHARED_FAULT_SIDECAR_OPEN 0u
 #define SHARED_FAULT_LOCK 1u
 #define SHARED_FAULT_READ 2u
+#define SHARED_FAULT_ATOMIC_OPEN 3u
+#define SHARED_FAULT_ATOMIC_WRITE 4u
+#define SHARED_FAULT_COMMIT_NOT_COMMITTED 5u
+#define SHARED_FAULT_COMMIT_DURABILITY_UNKNOWN 6u
 #define SHARED_FAULT_UNLOCK 7u
 #define SHARED_FAULT_CLOSE 8u
 
@@ -136,6 +140,42 @@ static CoreAppIdentitySharedResult shared_parse(const void *data, usize size, u3
     return CORE_APP_IDENTITY_SHARED_OK;
 }
 
+static bool shared_encode(const CoreAppIdentitySharedRecord *records, u32 count, char *text,
+                          usize capacity, usize *size) {
+    static const char hex[] = "0123456789abcdef";
+    usize required = SHARED_HEADER_SIZE + (usize)count * SHARED_RECORD_TEXT_SIZE;
+    usize offset = SHARED_HEADER_SIZE;
+    if (!size) return false;
+    *size = 0u;
+    if (count > CORE_APP_IDENTITY_SHARED_MAX_IDENTITIES || !text || capacity < required ||
+        (count != 0u && !records)) {
+        return false;
+    }
+    for (u32 i = 0u; i < count; ++i) {
+        bool nonzero = false;
+        for (u32 j = 0u; j < 8u; ++j) {
+            if (records[i].key_id[j] != 0u) nonzero = true;
+        }
+        if (!nonzero || records[i].preferred_slot >= CORE_APP_IDENTITY_SHARED_MAX_SLOTS ||
+            (i != 0u && memcmp(records[i - 1u].key_id, records[i].key_id, 8u) >= 0)) {
+            return false;
+        }
+    }
+    memcpy(text, k_shared_header, SHARED_HEADER_SIZE);
+    for (u32 i = 0u; i < count; ++i) {
+        for (u32 j = 0u; j < 8u; ++j) {
+            text[offset + j * 2u] = hex[records[i].key_id[j] >> 4];
+            text[offset + j * 2u + 1u] = hex[records[i].key_id[j] & 0x0fu];
+        }
+        text[offset + 16u] = ' ';
+        text[offset + 17u] = (char)('0' + records[i].preferred_slot);
+        text[offset + 18u] = '\n';
+        offset += SHARED_RECORD_TEXT_SIZE;
+    }
+    *size = required;
+    return true;
+}
+
 static CoreAppIdentitySharedOutcome shared_read_data(CoreAppIdentityShared *shared,
                                                      bool initial, bool *exists, usize *size) {
     CoreAppIdentitySharedOutcome outcome =
@@ -182,16 +222,18 @@ static CoreAppIdentitySharedOutcome shared_close_sidecar(CoreAppIdentityShared *
     if (lock->locked) {
         release_ok = break_keyring_lock_release(lock);
         if (shared_fault(shared, SHARED_FAULT_UNLOCK)) release_ok = false;
-        if (!release_ok && outcome.result == CORE_APP_IDENTITY_SHARED_OK) {
+        if (!release_ok && (outcome.result == CORE_APP_IDENTITY_SHARED_OK ||
+                            outcome.result == CORE_APP_IDENTITY_SHARED_DURABILITY_UNKNOWN)) {
             outcome = shared_outcome(CORE_APP_IDENTITY_SHARED_FAILED,
-                                     CORE_APP_IDENTITY_SHARED_STAGE_UNLOCK, false);
+                                     CORE_APP_IDENTITY_SHARED_STAGE_UNLOCK, outcome.changed);
         }
     }
     close_result = SHARED_CLOSE(fd);
     if ((close_result != 0 || shared_fault(shared, SHARED_FAULT_CLOSE)) &&
-        outcome.result == CORE_APP_IDENTITY_SHARED_OK) {
+        (outcome.result == CORE_APP_IDENTITY_SHARED_OK ||
+         outcome.result == CORE_APP_IDENTITY_SHARED_DURABILITY_UNKNOWN)) {
         outcome = shared_outcome(CORE_APP_IDENTITY_SHARED_FAILED,
-                                 CORE_APP_IDENTITY_SHARED_STAGE_CLOSE, false);
+                                 CORE_APP_IDENTITY_SHARED_STAGE_CLOSE, outcome.changed);
     }
     return outcome;
 }
@@ -347,6 +389,167 @@ CoreAppIdentitySharedOutcome core_app_identity_shared_refresh(CoreAppIdentitySha
                           changed);
 }
 
+CoreAppIdentitySharedOutcome core_app_identity_shared_resolve(
+    CoreAppIdentityShared *shared, const u8 key_id[8], u32 candidate_slot, u32 *preferred_slot) {
+    CoreAppIdentitySharedRecord merged[CORE_APP_IDENTITY_SHARED_MAX_IDENTITIES];
+    char text[SHARED_MAX_FILE_SIZE];
+    CoreAppIdentitySharedOutcome outcome;
+    BreakKeyringLockTryResult lock_result;
+    BreakKeyringLock lock;
+    PlatformAtomicWriter *writer = NULL;
+    PlatformAtomicCommitResult committed;
+    CoreAppIdentitySharedResult parsed;
+    usize size = 0u;
+    usize text_size = 0u;
+    u32 latest_count = 0u;
+    u32 merged_count = 0u;
+    u32 first = 0u;
+    u32 selected_slot = candidate_slot;
+    bool exists = false;
+    bool existing = false;
+    int fd;
+    if (!shared || !key_id || !preferred_slot || candidate_slot >= shared->slot_capacity) {
+        return shared_outcome(CORE_APP_IDENTITY_SHARED_FAILED, CORE_APP_IDENTITY_SHARED_STAGE_WRITE,
+                              false);
+    }
+    for (u32 i = 0u; i < 8u; ++i) {
+        if (key_id[i] != 0u) break;
+        if (i == 7u) {
+            return shared_outcome(CORE_APP_IDENTITY_SHARED_FAILED,
+                                  CORE_APP_IDENTITY_SHARED_STAGE_WRITE, false);
+        }
+    }
+    memset(&lock, 0, sizeof(lock));
+    if (shared_fault(shared, SHARED_FAULT_SIDECAR_OPEN)) {
+        return shared_outcome(CORE_APP_IDENTITY_SHARED_FAILED, CORE_APP_IDENTITY_SHARED_STAGE_OPEN,
+                              false);
+    }
+    fd = SHARED_OPEN(shared->lock_path, SHARED_LOCK_OPEN_FLAGS, SHARED_OPEN_MODE);
+    if (fd < 0) {
+        return shared_outcome(CORE_APP_IDENTITY_SHARED_FAILED, CORE_APP_IDENTITY_SHARED_STAGE_OPEN,
+                              false);
+    }
+    if (shared_fault(shared, SHARED_FAULT_LOCK)) {
+        lock_result = BREAK_KEYRING_LOCK_TRY_FAILED;
+    } else {
+        lock_result = break_keyring_lock_try_acquire(&lock, fd);
+    }
+    if (lock_result == BREAK_KEYRING_LOCK_TRY_BUSY) {
+        outcome = shared_outcome(CORE_APP_IDENTITY_SHARED_BUSY, CORE_APP_IDENTITY_SHARED_STAGE_LOCK,
+                                 false);
+        return shared_close_sidecar(shared, &lock, fd, outcome);
+    }
+    if (lock_result != BREAK_KEYRING_LOCK_TRY_OK) {
+        outcome = shared_outcome(CORE_APP_IDENTITY_SHARED_FAILED,
+                                 CORE_APP_IDENTITY_SHARED_STAGE_LOCK, false);
+        return shared_close_sidecar(shared, &lock, fd, outcome);
+    }
+    outcome = shared_read_data(shared, true, &exists, &size);
+    if (outcome.result == CORE_APP_IDENTITY_SHARED_OK && exists) {
+        parsed = shared_parse(shared->read_buffer, size, shared->slot_capacity, shared->scratch,
+                              &latest_count);
+        if (parsed != CORE_APP_IDENTITY_SHARED_OK) {
+            outcome = shared_outcome(parsed, CORE_APP_IDENTITY_SHARED_STAGE_PARSE, false);
+        }
+    }
+    if (outcome.result == CORE_APP_IDENTITY_SHARED_OK &&
+        !shared_new_records_preserve_old(shared, latest_count)) {
+        outcome = shared_outcome(CORE_APP_IDENTITY_SHARED_CONFLICT,
+                                 CORE_APP_IDENTITY_SHARED_STAGE_PARSE, false);
+    }
+    if (outcome.result != CORE_APP_IDENTITY_SHARED_OK) goto cleanup;
+    {
+        u32 count = latest_count;
+        while (first < count) {
+            u32 middle = first + (count - first) / 2u;
+            int comparison = memcmp(shared->scratch[middle].key_id, key_id, 8u);
+            if (comparison < 0) {
+                first = middle + 1u;
+            } else {
+                count = middle;
+            }
+        }
+    }
+    if (first < latest_count && memcmp(shared->scratch[first].key_id, key_id, 8u) == 0) {
+        existing = true;
+        selected_slot = shared->scratch[first].preferred_slot;
+        outcome = shared_outcome(CORE_APP_IDENTITY_SHARED_OK, CORE_APP_IDENTITY_SHARED_STAGE_NONE,
+                                 false);
+        goto cleanup;
+    }
+    if (latest_count >= CORE_APP_IDENTITY_SHARED_MAX_IDENTITIES) {
+        outcome = shared_outcome(CORE_APP_IDENTITY_SHARED_OVERLOAD,
+                                 CORE_APP_IDENTITY_SHARED_STAGE_WRITE, false);
+        goto cleanup;
+    }
+    merged_count = latest_count + 1u;
+    if (first != 0u) {
+        memcpy(merged, shared->scratch, first * sizeof(merged[0]));
+    }
+    memcpy(merged[first].key_id, key_id, 8u);
+    merged[first].preferred_slot = candidate_slot;
+    if (first < latest_count) {
+        memcpy(merged + first + 1u, shared->scratch + first,
+               (latest_count - first) * sizeof(merged[0]));
+    }
+    if (!shared_encode(merged, merged_count, text, sizeof(text), &text_size)) {
+        outcome = shared_outcome(CORE_APP_IDENTITY_SHARED_FAILED,
+                                 CORE_APP_IDENTITY_SHARED_STAGE_WRITE, false);
+        goto cleanup;
+    }
+    if (!shared_fault(shared, SHARED_FAULT_ATOMIC_OPEN)) {
+        writer = platform_atomic_writer_open(shared->path);
+    }
+    if (!writer) {
+        outcome = shared_outcome(CORE_APP_IDENTITY_SHARED_FAILED, CORE_APP_IDENTITY_SHARED_STAGE_OPEN,
+                                 false);
+        goto cleanup;
+    }
+    if (shared_fault(shared, SHARED_FAULT_ATOMIC_WRITE) ||
+        !platform_atomic_writer_write(writer, text, text_size)) {
+        platform_atomic_writer_abort(writer);
+        writer = NULL;
+        outcome = shared_outcome(CORE_APP_IDENTITY_SHARED_FAILED,
+                                 CORE_APP_IDENTITY_SHARED_STAGE_WRITE, false);
+        goto cleanup;
+    }
+    if (shared_fault(shared, SHARED_FAULT_COMMIT_NOT_COMMITTED)) {
+        platform_atomic_writer_abort(writer);
+        committed = PLATFORM_ATOMIC_NOT_COMMITTED_TARGET_UNCHANGED;
+    } else {
+        committed = platform_atomic_writer_commit_status(writer);
+    }
+    writer = NULL;
+    if (committed == PLATFORM_ATOMIC_NOT_COMMITTED_TARGET_UNCHANGED) {
+        outcome = shared_outcome(CORE_APP_IDENTITY_SHARED_FAILED,
+                                 CORE_APP_IDENTITY_SHARED_STAGE_COMMIT, false);
+        goto cleanup;
+    }
+    shared_replace_confirmed(shared, merged, merged_count);
+    if (committed == PLATFORM_ATOMIC_RENAMED_DURABILITY_UNKNOWN ||
+        shared_fault(shared, SHARED_FAULT_COMMIT_DURABILITY_UNKNOWN)) {
+        outcome = shared_outcome(CORE_APP_IDENTITY_SHARED_DURABILITY_UNKNOWN,
+                                 CORE_APP_IDENTITY_SHARED_STAGE_COMMIT, true);
+    } else {
+        outcome = shared_outcome(CORE_APP_IDENTITY_SHARED_OK, CORE_APP_IDENTITY_SHARED_STAGE_NONE,
+                                 true);
+    }
+cleanup:
+    if (writer) {
+        platform_atomic_writer_abort(writer);
+        writer = NULL;
+    }
+    outcome = shared_close_sidecar(shared, &lock, fd, outcome);
+    if (existing && outcome.result == CORE_APP_IDENTITY_SHARED_OK) {
+        shared_replace_confirmed(shared, shared->scratch, latest_count);
+    }
+    if (outcome.result == CORE_APP_IDENTITY_SHARED_OK ||
+        outcome.result == CORE_APP_IDENTITY_SHARED_DURABILITY_UNKNOWN) {
+        *preferred_slot = selected_slot;
+    }
+    return outcome;
+}
+
 bool core_app_identity_shared_lookup(const CoreAppIdentityShared *shared, const u8 key_id[8],
                                      u32 *preferred_slot) {
     u32 first = 0u;
@@ -396,38 +599,7 @@ CoreAppIdentitySharedResult core_app_identity_shared_parse_for_test(
 
 bool core_app_identity_shared_encode_for_test(const CoreAppIdentitySharedRecord *records, u32 count,
                                               char *text, usize capacity, usize *size) {
-    static const char hex[] = "0123456789abcdef";
-    usize required = SHARED_HEADER_SIZE + (usize)count * SHARED_RECORD_TEXT_SIZE;
-    usize offset = SHARED_HEADER_SIZE;
-    if (!size) return false;
-    *size = 0u;
-    if (count > CORE_APP_IDENTITY_SHARED_MAX_IDENTITIES || !text || capacity < required ||
-        (count != 0u && !records)) {
-        return false;
-    }
-    for (u32 i = 0u; i < count; ++i) {
-        bool nonzero = false;
-        for (u32 j = 0u; j < 8u; ++j) {
-            if (records[i].key_id[j] != 0u) nonzero = true;
-        }
-        if (!nonzero || records[i].preferred_slot >= CORE_APP_IDENTITY_SHARED_MAX_SLOTS ||
-            (i != 0u && memcmp(records[i - 1u].key_id, records[i].key_id, 8u) >= 0)) {
-            return false;
-        }
-    }
-    memcpy(text, k_shared_header, SHARED_HEADER_SIZE);
-    for (u32 i = 0u; i < count; ++i) {
-        for (u32 j = 0u; j < 8u; ++j) {
-            text[offset + j * 2u] = hex[records[i].key_id[j] >> 4];
-            text[offset + j * 2u + 1u] = hex[records[i].key_id[j] & 0x0fu];
-        }
-        text[offset + 16u] = ' ';
-        text[offset + 17u] = (char)('0' + records[i].preferred_slot);
-        text[offset + 18u] = '\n';
-        offset += SHARED_RECORD_TEXT_SIZE;
-    }
-    *size = required;
-    return true;
+    return shared_encode(records, count, text, capacity, size);
 }
 
 void core_app_identity_shared_fault_for_test(CoreAppIdentityShared *shared, u32 fault_mask) {

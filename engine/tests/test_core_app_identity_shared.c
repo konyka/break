@@ -6,11 +6,24 @@
 #include "../apps/core_app/core_app_identity_shared.h"
 
 #include <platform/keyring_lock.h>
+#if defined(SHARED_TEST_HAVE_CRYPTO)
+#include <crypto/break_crypto.h>
+#endif
 
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+
+#if !defined(_WIN32)
+#include <glob.h>
+#include <poll.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <time.h>
+#include "test_fork.h"
+#endif
 
 #if defined(_WIN32)
 #include <io.h>
@@ -27,9 +40,16 @@
 #endif
 
 static const char k_header[] = "# core_app shared identity directory 1\n";
+static const char k_valid_one[] =
+    "# core_app shared identity directory 1\n"
+    "6465766963653061 1\n";
 static const char k_valid_two[] =
     "# core_app shared identity directory 1\n"
     "6465766963653061 1\n"
+    "6465766963653062 1\n";
+static const char k_valid_union[] =
+    "# core_app shared identity directory 1\n"
+    "6465766963653061 0\n"
     "6465766963653062 1\n";
 static const char k_valid_three[] =
     "# core_app shared identity directory 1\n"
@@ -66,6 +86,34 @@ static void fixture_cleanup(SharedIdentityFixture *fixture, CoreAppIdentityShare
     core_app_identity_shared_destroy(shared);
     (void)remove(fixture->path);
     (void)remove(fixture->lock_path);
+#if !defined(_WIN32)
+    {
+        char pattern[300];
+        glob_t matches;
+        int glob_result;
+        memset(&matches, 0, sizeof(matches));
+        (void)snprintf(pattern, sizeof(pattern), "%s.tmp*", fixture->path);
+        glob_result = glob(pattern, 0, NULL, &matches);
+        if (glob_result == 0) {
+            for (usize i = 0u; i < matches.gl_pathc; ++i) (void)remove(matches.gl_pathv[i]);
+            globfree(&matches);
+        }
+    }
+#endif
+}
+
+static bool fixture_read_bytes(const SharedIdentityFixture *fixture, void *data, usize capacity,
+                               usize *size) {
+    FILE *file = fopen(fixture->path, "rb");
+    bool ok;
+    if (!file || !size || (!data && capacity != 0u)) {
+        if (file) (void)fclose(file);
+        return false;
+    }
+    *size = fread(data, 1u, capacity, file);
+    ok = !ferror(file) && (*size < capacity || fgetc(file) == EOF) && !ferror(file);
+    if (fclose(file) != 0) ok = false;
+    return ok;
 }
 
 static bool fixture_write_bytes(const SharedIdentityFixture *fixture, const void *data,
@@ -144,6 +192,152 @@ static void assert_create_parse_failure(const SharedIdentityFixture *fixture,
     ASSERT_TRUE(shared == NULL);
     assert_outcome(outcome, result, CORE_APP_IDENTITY_SHARED_STAGE_PARSE, false);
 }
+
+#if !defined(_WIN32)
+static long long shared_monotonic_ms(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (long long)now.tv_sec * 1000LL + now.tv_nsec / 1000000LL;
+}
+
+static bool shared_write_deadline(int fd, const void *data, usize size, unsigned timeout_ms) {
+    const u8 *bytes = (const u8 *)data;
+    usize offset = 0u;
+    long long deadline = shared_monotonic_ms() + timeout_ms;
+    while (offset < size) {
+        struct pollfd pfd;
+        long long remaining = deadline - shared_monotonic_ms();
+        int ready;
+        ssize_t written;
+        if (remaining <= 0) return false;
+        pfd.fd = fd;
+        pfd.events = POLLOUT;
+        pfd.revents = 0;
+        ready = poll(&pfd, 1, (int)remaining);
+        if (ready < 0 && errno == EINTR) continue;
+        if (ready <= 0) return false;
+        written = write(fd, bytes + offset, size - offset);
+        if (written < 0 && errno == EINTR) continue;
+        if (written <= 0) return false;
+        offset += (usize)written;
+    }
+    return true;
+}
+
+#define SHARED_FORK_CHECK(condition)                 \
+    do {                                             \
+        if (!(condition)) {                          \
+            printf("  FORK FAIL: %s:%d: %s\n",       \
+                   __FILE__, __LINE__, #condition);  \
+            goto cleanup;                            \
+        }                                            \
+    } while (0)
+
+static bool shared_fork_resolve_scenario(bool same_identity) {
+    SharedIdentityFixture fixture;
+    CoreAppIdentitySharedOutcome outcome;
+    CoreAppIdentityShared *parent = NULL;
+    CoreAppIdentityShared *child = NULL;
+    int child_to_parent[2] = {-1, -1};
+    int parent_to_child[2] = {-1, -1};
+    pid_t pid = -1;
+    int status = 0;
+    bool waited = false;
+    bool ok = false;
+    const u8 *child_key = same_identity ? k_key_a : k_key_b;
+    fixture_init(&fixture, same_identity ? "identity_shared_fork_first" : "identity_shared_fork_union");
+    parent = fixture_create(&fixture, &outcome);
+    SHARED_FORK_CHECK(parent != NULL);
+    SHARED_FORK_CHECK(outcome.result == CORE_APP_IDENTITY_SHARED_OK);
+    child = fixture_create(&fixture, &outcome);
+    SHARED_FORK_CHECK(child != NULL);
+    SHARED_FORK_CHECK(outcome.result == CORE_APP_IDENTITY_SHARED_OK);
+    SHARED_FORK_CHECK(pipe(child_to_parent) == 0);
+    SHARED_FORK_CHECK(pipe(parent_to_child) == 0);
+    pid = fork();
+    if (pid == 0) {
+        u32 preferred = 99u;
+        int ready;
+        int proceed = 0;
+        int child_ok;
+        (void)close(child_to_parent[0]);
+        (void)close(parent_to_child[1]);
+        outcome = core_app_identity_shared_resolve(child, child_key, 1u, &preferred);
+        ready = outcome.result == CORE_APP_IDENTITY_SHARED_OK && outcome.changed && preferred == 1u;
+        if (!shared_write_deadline(child_to_parent[1], &ready, sizeof(ready), 5000u)) _exit(2);
+        if (test_read_deadline(parent_to_child[0], &proceed, sizeof(proceed), 5000u) !=
+            (ssize_t)sizeof(proceed)) {
+            _exit(3);
+        }
+        if (!proceed) _exit(4);
+        outcome = core_app_identity_shared_refresh(child);
+        child_ok = outcome.result == CORE_APP_IDENTITY_SHARED_OK &&
+                   outcome.changed == (same_identity ? false : true);
+        if (same_identity) {
+            u32 actual = 99u;
+            child_ok = child_ok && core_app_identity_shared_count(child) == 1u &&
+                       core_app_identity_shared_lookup(child, k_key_a, &actual) && actual == 1u;
+        } else {
+            u32 actual_a = 99u;
+            u32 actual_b = 99u;
+            child_ok = child_ok && core_app_identity_shared_count(child) == 2u &&
+                       core_app_identity_shared_lookup(child, k_key_a, &actual_a) && actual_a == 0u &&
+                       core_app_identity_shared_lookup(child, k_key_b, &actual_b) && actual_b == 1u;
+        }
+        _exit(child_ok ? 0 : 5);
+    }
+    SHARED_FORK_CHECK(pid > 0);
+    (void)close(child_to_parent[1]);
+    child_to_parent[1] = -1;
+    (void)close(parent_to_child[0]);
+    parent_to_child[0] = -1;
+    {
+        int child_ready = 0;
+        int parent_ok;
+        u32 preferred = 99u;
+        pid_t wait_result;
+        SHARED_FORK_CHECK(test_read_deadline(child_to_parent[0], &child_ready,
+                                             sizeof(child_ready), 5000u) ==
+                          (ssize_t)sizeof(child_ready));
+        SHARED_FORK_CHECK(child_ready == 1);
+        outcome = core_app_identity_shared_resolve(parent, k_key_a, 0u, &preferred);
+        parent_ok = outcome.result == CORE_APP_IDENTITY_SHARED_OK &&
+                    outcome.changed == (same_identity ? false : true) &&
+                    preferred == (same_identity ? 1u : 0u);
+        SHARED_FORK_CHECK(shared_write_deadline(parent_to_child[1], &parent_ok,
+                                                sizeof(parent_ok), 5000u));
+        wait_result = test_waitpid_deadline(pid, &status, 5000u);
+        waited = true;
+        SHARED_FORK_CHECK(wait_result == pid);
+        SHARED_FORK_CHECK(WIFEXITED(status));
+        SHARED_FORK_CHECK(WEXITSTATUS(status) == 0);
+        SHARED_FORK_CHECK(parent_ok);
+        if (same_identity) {
+            SHARED_FORK_CHECK(core_app_identity_shared_count(parent) == 1u);
+            SHARED_FORK_CHECK(fixture_file_equals(&fixture, k_valid_one));
+        } else {
+            u32 actual_a = 99u;
+            u32 actual_b = 99u;
+            SHARED_FORK_CHECK(core_app_identity_shared_count(parent) == 2u);
+            SHARED_FORK_CHECK(core_app_identity_shared_lookup(parent, k_key_a, &actual_a));
+            SHARED_FORK_CHECK(actual_a == 0u);
+            SHARED_FORK_CHECK(core_app_identity_shared_lookup(parent, k_key_b, &actual_b));
+            SHARED_FORK_CHECK(actual_b == 1u);
+            SHARED_FORK_CHECK(fixture_file_equals(&fixture, k_valid_union));
+        }
+    }
+    ok = true;
+cleanup:
+    for (usize i = 0u; i < 2u; ++i) {
+        if (child_to_parent[i] >= 0) (void)close(child_to_parent[i]);
+        if (parent_to_child[i] >= 0) (void)close(parent_to_child[i]);
+    }
+    if (pid > 0 && !waited) (void)test_waitpid_deadline(pid, &status, 0u);
+    core_app_identity_shared_destroy(child);
+    fixture_cleanup(&fixture, parent);
+    return ok;
+}
+#endif
 
 TEST(shared_identity_first_open_is_empty_but_refresh_missing_fails) {
     SharedIdentityFixture fixture;
@@ -407,6 +601,266 @@ TEST(shared_identity_enforces_the_fixed_identity_capacity) {
     fixture_cleanup(&fixture, NULL);
 }
 
+TEST(shared_identity_resolve_persists_new_identity) {
+    SharedIdentityFixture fixture;
+    CoreAppIdentitySharedOutcome outcome;
+    CoreAppIdentityShared *shared;
+    u32 preferred = 99u;
+    fixture_init(&fixture, "identity_shared_resolve_persist");
+    shared = fixture_create(&fixture, &outcome);
+    ASSERT_NOT_NULL(shared);
+    outcome = core_app_identity_shared_resolve(shared, k_key_a, 1u, &preferred);
+    assert_outcome(outcome, CORE_APP_IDENTITY_SHARED_OK, CORE_APP_IDENTITY_SHARED_STAGE_NONE, true);
+    ASSERT_EQ(preferred, 1u);
+    ASSERT_EQ(core_app_identity_shared_count(shared), 1u);
+    assert_lookup(shared, k_key_a, 1u);
+    ASSERT_TRUE(fixture_file_equals(&fixture, k_valid_one));
+    core_app_identity_shared_destroy(shared);
+    shared = fixture_create(&fixture, &outcome);
+    ASSERT_NOT_NULL(shared);
+    ASSERT_EQ(core_app_identity_shared_count(shared), 1u);
+    assert_lookup(shared, k_key_a, 1u);
+    ASSERT_TRUE(fixture_file_equals(&fixture, k_valid_one));
+    fixture_cleanup(&fixture, shared);
+}
+
+TEST(shared_identity_resolve_adopts_first_committed_preference) {
+    SharedIdentityFixture fixture;
+    CoreAppIdentitySharedOutcome outcome;
+    CoreAppIdentityShared *first;
+    CoreAppIdentityShared *second;
+    u32 preferred = 99u;
+    fixture_init(&fixture, "identity_shared_resolve_first_preference");
+    first = fixture_create(&fixture, &outcome);
+    ASSERT_NOT_NULL(first);
+    second = fixture_create(&fixture, &outcome);
+    ASSERT_NOT_NULL(second);
+    outcome = core_app_identity_shared_resolve(first, k_key_a, 1u, &preferred);
+    assert_outcome(outcome, CORE_APP_IDENTITY_SHARED_OK, CORE_APP_IDENTITY_SHARED_STAGE_NONE, true);
+    ASSERT_EQ(preferred, 1u);
+    preferred = 99u;
+    outcome = core_app_identity_shared_resolve(second, k_key_a, 0u, &preferred);
+    assert_outcome(outcome, CORE_APP_IDENTITY_SHARED_OK, CORE_APP_IDENTITY_SHARED_STAGE_NONE, false);
+    ASSERT_EQ(preferred, 1u);
+    ASSERT_EQ(core_app_identity_shared_count(second), 1u);
+    assert_lookup(second, k_key_a, 1u);
+    ASSERT_TRUE(fixture_file_equals(&fixture, k_valid_one));
+    core_app_identity_shared_destroy(first);
+    fixture_cleanup(&fixture, second);
+}
+
+TEST(shared_identity_resolve_allows_same_slot_for_different_identities) {
+    SharedIdentityFixture fixture;
+    CoreAppIdentitySharedOutcome outcome;
+    CoreAppIdentityShared *shared;
+    u32 preferred = 99u;
+    fixture_init(&fixture, "identity_shared_resolve_shared_slot");
+    shared = fixture_create(&fixture, &outcome);
+    ASSERT_NOT_NULL(shared);
+    outcome = core_app_identity_shared_resolve(shared, k_key_a, 1u, &preferred);
+    assert_outcome(outcome, CORE_APP_IDENTITY_SHARED_OK, CORE_APP_IDENTITY_SHARED_STAGE_NONE, true);
+    ASSERT_EQ(preferred, 1u);
+    preferred = 99u;
+    outcome = core_app_identity_shared_resolve(shared, k_key_b, 1u, &preferred);
+    assert_outcome(outcome, CORE_APP_IDENTITY_SHARED_OK, CORE_APP_IDENTITY_SHARED_STAGE_NONE, true);
+    ASSERT_EQ(preferred, 1u);
+    assert_two_records(shared);
+    ASSERT_TRUE(fixture_file_equals(&fixture, k_valid_two));
+    fixture_cleanup(&fixture, shared);
+}
+
+TEST(shared_identity_resolve_rejects_zero_identity_and_bad_candidate) {
+    SharedIdentityFixture fixture;
+    CoreAppIdentitySharedOutcome outcome;
+    CoreAppIdentityShared *shared;
+    u32 preferred = 99u;
+    fixture_init(&fixture, "identity_shared_resolve_invalid");
+    ASSERT_TRUE(fixture_write(&fixture, k_valid_one));
+    shared = fixture_create(&fixture, &outcome);
+    ASSERT_NOT_NULL(shared);
+    outcome = core_app_identity_shared_resolve(shared, k_zero_key, 0u, &preferred);
+    assert_outcome(outcome, CORE_APP_IDENTITY_SHARED_FAILED, CORE_APP_IDENTITY_SHARED_STAGE_WRITE,
+                   false);
+    ASSERT_EQ(preferred, 99u);
+    outcome = core_app_identity_shared_resolve(shared, k_key_b, 8u, &preferred);
+    assert_outcome(outcome, CORE_APP_IDENTITY_SHARED_FAILED, CORE_APP_IDENTITY_SHARED_STAGE_WRITE,
+                   false);
+    ASSERT_EQ(preferred, 99u);
+    ASSERT_EQ(core_app_identity_shared_count(shared), 1u);
+    assert_lookup(shared, k_key_a, 1u);
+    ASSERT_TRUE(fixture_file_equals(&fixture, k_valid_one));
+    fixture_cleanup(&fixture, shared);
+}
+
+TEST(shared_identity_resolve_full_returns_overload_without_writing) {
+    enum { k_full_document_size = 39u + 1024u * 19u, k_full_document_capacity = k_full_document_size + 1u };
+    char document[k_full_document_capacity];
+    char actual[k_full_document_capacity];
+    SharedIdentityFixture fixture;
+    CoreAppIdentitySharedOutcome outcome;
+    CoreAppIdentityShared *shared;
+    usize size = 0u;
+    usize actual_size = 0u;
+    u32 preferred = 99u;
+    int written = snprintf(document, sizeof(document), "%s", k_header);
+    ASSERT_EQ(written, 39);
+    size = (usize)written;
+    for (u32 i = 1u; i <= 1024u; ++i) {
+        written = snprintf(document + size, sizeof(document) - size, "%016llx 1\n",
+                           (unsigned long long)i);
+        ASSERT_EQ(written, 19);
+        size += (usize)written;
+    }
+    ASSERT_EQ(size, (usize)k_full_document_size);
+    fixture_init(&fixture, "identity_shared_resolve_full");
+    ASSERT_TRUE(fixture_write_bytes(&fixture, document, size));
+    shared = fixture_create(&fixture, &outcome);
+    ASSERT_NOT_NULL(shared);
+    ASSERT_EQ(core_app_identity_shared_count(shared), 1024u);
+#if defined(SHARED_TEST_HAVE_CRYPTO)
+    u8 before_hash[BREAK_CRYPTO_SHA256_SIZE];
+    u8 after_hash[BREAK_CRYPTO_SHA256_SIZE];
+    ASSERT_TRUE(break_crypto_sha256(document, size, before_hash));
+#endif
+    outcome = core_app_identity_shared_resolve(shared, k_key_c, 2u, &preferred);
+    assert_outcome(outcome, CORE_APP_IDENTITY_SHARED_OVERLOAD, CORE_APP_IDENTITY_SHARED_STAGE_WRITE,
+                   false);
+    ASSERT_EQ(preferred, 99u);
+    ASSERT_EQ(core_app_identity_shared_count(shared), 1024u);
+    ASSERT_TRUE(fixture_read_bytes(&fixture, actual, sizeof(actual), &actual_size));
+    ASSERT_EQ(actual_size, size);
+    ASSERT_TRUE(memcmp(actual, document, size) == 0);
+#if defined(SHARED_TEST_HAVE_CRYPTO)
+    ASSERT_TRUE(break_crypto_sha256(actual, actual_size, after_hash));
+    ASSERT_TRUE(memcmp(before_hash, after_hash, sizeof(before_hash)) == 0);
+#endif
+    fixture_cleanup(&fixture, shared);
+}
+
+TEST(shared_identity_resolve_precommit_faults_keep_target_and_snapshot) {
+    static const u32 faults[] = {1u << 3, 1u << 4, 1u << 5};
+    static const CoreAppIdentitySharedStage stages[] = {
+        CORE_APP_IDENTITY_SHARED_STAGE_OPEN,
+        CORE_APP_IDENTITY_SHARED_STAGE_WRITE,
+        CORE_APP_IDENTITY_SHARED_STAGE_COMMIT
+    };
+    SharedIdentityFixture fixture;
+    CoreAppIdentitySharedOutcome outcome;
+    CoreAppIdentityShared *shared;
+    fixture_init(&fixture, "identity_shared_resolve_precommit_faults");
+    ASSERT_TRUE(fixture_write(&fixture, k_valid_two));
+    shared = fixture_create(&fixture, &outcome);
+    ASSERT_NOT_NULL(shared);
+    for (usize i = 0u; i < sizeof(faults) / sizeof(faults[0]); ++i) {
+        u32 preferred = 99u;
+        u32 missing = 77u;
+        core_app_identity_shared_fault_for_test(shared, faults[i]);
+        outcome = core_app_identity_shared_resolve(shared, k_key_c, 2u, &preferred);
+        assert_outcome(outcome, CORE_APP_IDENTITY_SHARED_FAILED, stages[i], false);
+        ASSERT_EQ(preferred, 99u);
+        assert_two_records(shared);
+        ASSERT_FALSE(core_app_identity_shared_lookup(shared, k_key_c, &missing));
+        ASSERT_EQ(missing, 77u);
+        ASSERT_TRUE(fixture_file_equals(&fixture, k_valid_two));
+        core_app_identity_shared_fault_for_test(shared, 0u);
+    }
+    {
+        u32 preferred = 99u;
+        outcome = core_app_identity_shared_resolve(shared, k_key_c, 2u, &preferred);
+        assert_outcome(outcome, CORE_APP_IDENTITY_SHARED_OK, CORE_APP_IDENTITY_SHARED_STAGE_NONE,
+                       true);
+        ASSERT_EQ(preferred, 2u);
+        ASSERT_EQ(core_app_identity_shared_count(shared), 3u);
+        ASSERT_TRUE(fixture_file_equals(&fixture, k_valid_three));
+    }
+    fixture_cleanup(&fixture, shared);
+}
+
+TEST(shared_identity_resolve_durability_unknown_exposes_value_and_changed) {
+    SharedIdentityFixture fixture;
+    CoreAppIdentitySharedOutcome outcome;
+    CoreAppIdentityShared *shared;
+    u32 preferred = 99u;
+    fixture_init(&fixture, "identity_shared_resolve_durability_unknown");
+    shared = fixture_create(&fixture, &outcome);
+    ASSERT_NOT_NULL(shared);
+    core_app_identity_shared_fault_for_test(shared, 1u << 6);
+    outcome = core_app_identity_shared_resolve(shared, k_key_a, 1u, &preferred);
+    assert_outcome(outcome, CORE_APP_IDENTITY_SHARED_DURABILITY_UNKNOWN,
+                   CORE_APP_IDENTITY_SHARED_STAGE_COMMIT, true);
+    ASSERT_EQ(preferred, 1u);
+    ASSERT_EQ(core_app_identity_shared_count(shared), 1u);
+    assert_lookup(shared, k_key_a, 1u);
+    ASSERT_TRUE(fixture_file_equals(&fixture, k_valid_one));
+    core_app_identity_shared_fault_for_test(shared, 0u);
+    fixture_cleanup(&fixture, shared);
+}
+
+TEST(shared_identity_resolve_unlock_failure_requires_refresh) {
+    SharedIdentityFixture fixture;
+    CoreAppIdentitySharedOutcome outcome;
+    CoreAppIdentityShared *shared;
+    u32 preferred = 99u;
+    fixture_init(&fixture, "identity_shared_resolve_unlock_fault");
+    shared = fixture_create(&fixture, &outcome);
+    ASSERT_NOT_NULL(shared);
+    core_app_identity_shared_fault_for_test(shared, 1u << 7);
+    outcome = core_app_identity_shared_resolve(shared, k_key_a, 1u, &preferred);
+    assert_outcome(outcome, CORE_APP_IDENTITY_SHARED_FAILED,
+                   CORE_APP_IDENTITY_SHARED_STAGE_UNLOCK, true);
+    ASSERT_EQ(preferred, 99u);
+    ASSERT_EQ(core_app_identity_shared_count(shared), 1u);
+    assert_lookup(shared, k_key_a, 1u);
+    ASSERT_TRUE(fixture_file_equals(&fixture, k_valid_one));
+    core_app_identity_shared_fault_for_test(shared, 0u);
+    ASSERT_TRUE(fixture_write(&fixture, k_valid_two));
+    preferred = 99u;
+    outcome = core_app_identity_shared_resolve(shared, k_key_c, 2u, &preferred);
+    assert_outcome(outcome, CORE_APP_IDENTITY_SHARED_OK, CORE_APP_IDENTITY_SHARED_STAGE_NONE, true);
+    ASSERT_EQ(preferred, 2u);
+    ASSERT_EQ(core_app_identity_shared_count(shared), 3u);
+    assert_lookup(shared, k_key_a, 1u);
+    assert_lookup(shared, k_key_b, 1u);
+    assert_lookup(shared, k_key_c, 2u);
+    ASSERT_TRUE(fixture_file_equals(&fixture, k_valid_three));
+    fixture_cleanup(&fixture, shared);
+}
+
+TEST(shared_identity_resolve_close_failure_requires_refresh) {
+    SharedIdentityFixture fixture;
+    CoreAppIdentitySharedOutcome outcome;
+    CoreAppIdentityShared *shared;
+    u32 preferred = 99u;
+    fixture_init(&fixture, "identity_shared_resolve_close_fault");
+    shared = fixture_create(&fixture, &outcome);
+    ASSERT_NOT_NULL(shared);
+    core_app_identity_shared_fault_for_test(shared, 1u << 8);
+    outcome = core_app_identity_shared_resolve(shared, k_key_a, 1u, &preferred);
+    assert_outcome(outcome, CORE_APP_IDENTITY_SHARED_FAILED, CORE_APP_IDENTITY_SHARED_STAGE_CLOSE,
+                   true);
+    ASSERT_EQ(preferred, 99u);
+    ASSERT_EQ(core_app_identity_shared_count(shared), 1u);
+    assert_lookup(shared, k_key_a, 1u);
+    ASSERT_TRUE(fixture_file_equals(&fixture, k_valid_one));
+    core_app_identity_shared_fault_for_test(shared, 0u);
+    preferred = 99u;
+    outcome = core_app_identity_shared_resolve(shared, k_key_a, 0u, &preferred);
+    assert_outcome(outcome, CORE_APP_IDENTITY_SHARED_OK, CORE_APP_IDENTITY_SHARED_STAGE_NONE, false);
+    ASSERT_EQ(preferred, 1u);
+    ASSERT_TRUE(fixture_file_equals(&fixture, k_valid_one));
+    fixture_cleanup(&fixture, shared);
+}
+
+#if !defined(_WIN32)
+TEST(shared_identity_resolve_fork_merges_stale_snapshots) {
+    ASSERT_TRUE(shared_fork_resolve_scenario(false));
+}
+
+TEST(shared_identity_resolve_fork_adopts_first_commit) {
+    ASSERT_TRUE(shared_fork_resolve_scenario(true));
+}
+#endif
+
 TEST_MAIN_BEGIN()
     RUN_TEST(shared_identity_first_open_is_empty_but_refresh_missing_fails);
     RUN_TEST(shared_identity_loads_sorted_records_and_allows_duplicate_slots);
@@ -418,4 +872,17 @@ TEST_MAIN_BEGIN()
     RUN_TEST(shared_identity_read_fault_preserves_last_good_snapshot);
     RUN_TEST(shared_identity_unlock_and_close_faults_preserve_last_good_snapshot);
     RUN_TEST(shared_identity_enforces_the_fixed_identity_capacity);
+    RUN_TEST(shared_identity_resolve_persists_new_identity);
+    RUN_TEST(shared_identity_resolve_adopts_first_committed_preference);
+    RUN_TEST(shared_identity_resolve_allows_same_slot_for_different_identities);
+    RUN_TEST(shared_identity_resolve_rejects_zero_identity_and_bad_candidate);
+    RUN_TEST(shared_identity_resolve_full_returns_overload_without_writing);
+    RUN_TEST(shared_identity_resolve_precommit_faults_keep_target_and_snapshot);
+    RUN_TEST(shared_identity_resolve_durability_unknown_exposes_value_and_changed);
+    RUN_TEST(shared_identity_resolve_unlock_failure_requires_refresh);
+    RUN_TEST(shared_identity_resolve_close_failure_requires_refresh);
+#if !defined(_WIN32)
+    RUN_TEST(shared_identity_resolve_fork_merges_stale_snapshots);
+    RUN_TEST(shared_identity_resolve_fork_adopts_first_commit);
+#endif
 TEST_MAIN_END()

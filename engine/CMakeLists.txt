@@ -5626,14 +5626,27 @@ endif()
         LABELS "headless;core_app;lifecycle" TIMEOUT 120)
 
     add_executable(test_core_app_identity_shared tests/test_core_app_identity_shared.c
-        apps/core_app/core_app_identity_shared.c src/platform/keyring_lock.c)
+        apps/core_app/core_app_identity_shared.c src/platform/keyring_lock.c
+        src/platform/platform_fs.c)
     set_property(TARGET test_core_app_identity_shared PROPERTY C_STANDARD 11)
     target_include_directories(test_core_app_identity_shared PRIVATE ${TEST_INCLUDE_DIRS})
     target_compile_definitions(test_core_app_identity_shared PRIVATE
         CORE_APP_IDENTITY_SHARED_TESTING=1)
+    if(TARGET break_crypto)
+        target_compile_definitions(test_core_app_identity_shared PRIVATE SHARED_TEST_HAVE_CRYPTO=1)
+        target_link_libraries(test_core_app_identity_shared PRIVATE break_crypto)
+    endif()
     add_test(NAME test_core_app_identity_shared COMMAND test_core_app_identity_shared)
     set_tests_properties(test_core_app_identity_shared PROPERTIES
         LABELS "headless;core_app" TIMEOUT 60)
+    if(UNIX)
+        add_executable(test_core_app_identity_shared_process
+            tests/test_core_app_identity_shared_process.c
+            apps/core_app/core_app_identity_shared.c src/platform/keyring_lock.c
+            src/platform/platform_fs.c)
+        set_property(TARGET test_core_app_identity_shared_process PROPERTY C_STANDARD 11)
+        target_include_directories(test_core_app_identity_shared_process PRIVATE ${TEST_INCLUDE_DIRS})
+    endif()
 
     add_executable(test_core_app_runtime tests/test_core_app_runtime.c
         apps/core_app/core_app_gpu.c
@@ -8724,7 +8737,7 @@ endif()
 
     add_executable(fuzz_core_app_identity_shared EXCLUDE_FROM_ALL
         tests/fuzz_core_app_identity_shared.c apps/core_app/core_app_identity_shared.c
-        src/platform/keyring_lock.c)
+        src/platform/keyring_lock.c src/platform/platform_fs.c)
     set_property(TARGET fuzz_core_app_identity_shared PROPERTY C_STANDARD 11)
     target_include_directories(fuzz_core_app_identity_shared PRIVATE ${TEST_INCLUDE_DIRS})
     target_compile_definitions(fuzz_core_app_identity_shared PRIVATE
