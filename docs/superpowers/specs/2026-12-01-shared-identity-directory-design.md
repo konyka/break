@@ -253,3 +253,44 @@ POSIX 使用 `fork`/独立可执行进程和超时辅助执行竞争测试。Win
 本子项目完成的准确含义是：多个本地服务端实例能通过共享文件原子协调不可变的“身份 → 偏好槽”，并在真实多进程认证场景中保持重连槽连续性，且默认路径无回归。
 
 以下内容仍是独立后续项目：跨机器目录服务、连接所有权和租约、跨实例 World/物理状态交接、历史身份回收策略，以及 Windows 多写者实机证据补齐。它们不能从本文件的共享文件实现中自动推导为完成。
+
+
+## 13. 实现记录（2026-12-01）
+
+本节只追加交付事实，不改写以上已确认的设计历史。实现 BASE 为 `70e82fb89f04e1fa4283fb3bfe995fdfda7b8fb9`；文档与最终验证直接在该提交上进行。
+
+### 13.1 实际提交
+
+| 提交 | 内容 |
+| --- | --- |
+| `d3b35272e72cd22ebce3721d124545a08095f77c` | 非阻塞三态 keyring 锁获取 |
+| `a4b53a402869354cbc95be8131636de2d6e13216` | 严格共享快照、刷新及解析 fuzz |
+| `08d5c7c0321f7da9edcc4d9089c2ba452abb4982` | 锁内重读、原子登记、容量与真实写进程竞争 |
+| `72c6375548b6dbf6a55ce607350868797e455238` | transport、CLI、pending 与本地槽迁移接线 |
+| `add42b5704a1430458f8f27dd0750488f6aed566` | 真实双实例 TLS + AUTH v2 + World 槽场景 |
+| `6d26abd27b1982c624c74ca45b426cce9e59958c` | 将测试迁移预算改为 15 秒期限及确定性 72 包回归门 |
+| `70e82fb89f04e1fa4283fb3bfe995fdfda7b8fb9` | 60 tick 周期刷新、失败恢复、诊断与统计 |
+
+### 13.2 实际接口与行为
+
+- 平台层新增 `BreakKeyringLockTryResult` 与 `break_keyring_lock_try_acquire`，结果严格区分 `OK`、`BUSY`、`FAILED`；原阻塞 acquire/release 接口保持不变。
+- 共享模块公开 `CORE_APP_IDENTITY_SHARED_MAX_IDENTITIES=1024`、`CORE_APP_IDENTITY_SHARED_MAX_SLOTS=8`，以及 `CoreAppIdentitySharedResult`、`Stage`、`Outcome`、`Config`、`Record`。正式 API 为 `create`、`destroy`、`refresh`、`resolve`、`lookup`、`count`；parse/encode/fault 入口只存在于 `CORE_APP_IDENTITY_SHARED_TESTING` 测试编译域。
+- `CoreAppNetTransportConfig` 在既有本地目录字段之后追加 `identity_directory_shared_file`，CLI 对应 `--identity-directory-shared-file PATH`。共享模式要求 keyring、排斥本地 identity directory 和共享 PSK；未配置时不创建共享对象，原单实例目录路径不变。
+- 数据文件采用精确头部、严格递增且唯一的 16 位小写 hex `key_id`、单个空格、0..7 偏好槽与 LF；最多 1024 条。不同身份可以共享偏好槽。锁内协议为 sidecar 非阻塞加锁、完整重读与严格解析、不可变子集检查、有序并集、`PlatformAtomicWriter` 提交及清理。
+- 新认证连接可立即登记；每 60 tick 的共享同步严格按 refresh、pending resolve、reclaim 执行。refresh 非 OK 时本周期不写 pending。只有 `OK` 与 `DURABILITY_UNKNOWN` 清除 pending；`BUSY`、`FAILED`、`CONFLICT`、`OVERLOAD` 留待后续周期。迁移仍使用完整 `net_slot_reusable`，不会占用仍在异步关闭的槽。
+- `event=identity_directory_shared` 记录实际 result/stage/operation，恢复以 `result=recovered` 加 `outcome` 表示；停止时 `event=network_identity_shared_stats` 输出八项 API 计数。持续相同错误限流，但计数不因未写 trace 而遗漏，且不记录 key_id、PSK、keyring 或环境变量值。
+- Task 5 的最终测试合同不是旧稿的 64 包上限：客户端迁移循环采用 15 秒 deadline，驱动在 A 仍处初始槽 3 且 progress 至少 72 包后才释放 C，再要求 A 迁到偏好槽 2。该期限与 72 包门是测试同步和回归机制，不是新的产品协议或生产功能。
+
+### 13.3 最终验证事实
+
+- `git diff --check` 与完整 `cmake --build build-aoi-net -j2` 通过。完整 `ctest --test-dir build-aoi-net --output-on-failure -j2` 共注册 529 项：525 项执行通过、0 失败、4 项条件 skip，耗时 423.05 秒。skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，均不计为执行通过。
+- ASan+UBSan 指定目标构建通过；`ASAN_OPTIONS=detect_leaks=1` 下六项 focused CTest 6/6 通过，包含共享目录、transport、锁、两个真实进程场景和 fuzz smoke，无 ASan、LeakSanitizer 或 UBSan 报告。显式两路径回退实际执行根构建树 fuzz 二进制：seed 97、20,000 次、accepted=815，退出 0。
+- TSan 的共享目录、transport、锁三项库级测试 3/3 通过，无竞态报告。真实 `core_app`/Lua 进程未在 TSan 下运行，不能据此作进程级 TSan 结论。
+- 命名、目标、兼容、CTest 配置及三个既有网络回归共 8/8 通过。目标合同实际用 `nm` 拒绝正式 `core_app` 中任何 `_for_test` 或 `test_hook`。直接运行 transport 为 133/133，包含本地目录重启持久化和共享默认关闭保持本地行为两项。
+- 各任务的 RED/GREEN、有效变异与恢复证据见 `.superpowers/sdd/2026-12-01-shared-identity-directory/task-1-report.md` 至同目录 `task-6-report.md`；本次最终复验没有把历史 mutation 结果伪装成重新执行。
+
+### 13.4 仍未覆盖的边界
+
+本实现只关闭本地共享文件系统上的多实例“身份到偏好槽”协调。记录不是连接租约或全局占用证明，不提供跨机器目录服务、跨实例 World/物理/会话状态交接、历史身份回收或全局槽独占。网络文件系统语义未验收。Windows 多写者、rename 后失败、真实 OS lock fault 与真实 TLS 场景仍只有后续执行计划，没有 Windows 运行证据。
+
+后续可为 60 tick 调度增加 wall-clock cadence 断言，以区分 tick 数正确与实际时间调度异常；这只是测试改进建议，本次未实现，也不构成新功能声明。独立全分支评审、远端工作流及其收据不在本实现记录中预写。

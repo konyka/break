@@ -386,3 +386,37 @@ ctest --test-dir build-enroll-win --output-on-failure `
 6. 用驱动级 fault injection 分别让真实 `LockFileEx` acquire 与 `UnlockFileEx` release 返回失败。acquire 失败必须在任何 validate/write 之前拒绝事务，code/ring/file 不变且不能误清 UNKNOWN latch；release 失败必须使结果 UNKNOWN，不得按 OK 恢复 code。检查 fd 仍按预期关闭、OVERLAPPED 生命周期有效且 unlock 在 close 前执行，不能把 `lock_held=false` 的观测 mutation 当成这项 OS fault 覆盖。
 
 若要在 Windows CTest 中自动化第 1–6 项，应先为现有 POSIX TLS/fault 夹具提供原生 socket/线程移植，再把对应 target 纳入该主机的构建；在此之前，本文件不声称这些 ENROLL 场景已在 Windows 执行。POSIX 的 `flock` 行为与现有测试保持通过，Windows 的独占锁正确性目前只有共享实现、源码合同和 Linux 状态机证据。
+
+
+### 2026-12-01 共享身份目录：Windows 补验计划（PLANNED / NOT RUN）
+
+本节是后续 Windows 主机的执行计划、测试内容和取证方法，**不是执行记录**。当前只有 Linux 普通/ASan+UBSan/TSan 库级结果、POSIX 独立进程与真实 TLS 场景，以及 Win32 源码级锁合同；没有 Windows 多写者、rename 后失败、真实 OS lock fault 或真实 TLS 运行证据，以下任何项目都不得预先标记 PASS。
+
+#### 前置移植与构建步骤
+
+1. 在 Windows 11 主机准备已钉版 Snowflake、匹配架构的 OpenSSL、MSVC 或 Clang 环境和测试证书；按 §4 的 Windows core_app/network 配置构建 `core_app`、`test_keyring_lock`、`test_core_app_identity_shared` 及所需测试驱动。先运行已有锁行为与源码合同，确认实际进入 Win32 分支。
+2. 当前 `test_core_app_identity_shared_process` 与真实网络客户端/驱动含 UNIX 专用进程、socket 或线程路径，不能直接当成 Windows 测试。先提供使用同一生产 `core_app_identity_shared.c`、`core_app_net_transport.c` 和 `PlatformAtomicWriter` 的原生 Windows helper/driver，并保留独立进程、原子 READY/RELEASE、真实退出码、超时终止和子进程回收语义。源码合同或单进程两个对象不能替代独立进程证据。
+3. 每组用例使用独立临时目录、独立端口和逐设备 keyring；保存数据/lock/temp 文件、客户端报告、服务端 trace、真实进程退出码和清理结果。失败也必须终止并回收 server/client/helper，不能只记录驱动自身退出。
+
+#### A. 多写者与 rename 计划
+
+1. 两个独立写进程同时从空目录登记不同身份，受控交错到一方持锁、另一方得到 BUSY；释放后重试。逐步检查 BUSY 路径未读未写、每次写在锁内重读、最终规范文件保留双方身份且没有重复或截断。
+2. 两个写进程对同一身份使用不同候选槽，要求 first-commit-wins；后提交者采用文件中的偏好，最终只有一条该身份记录。不同身份使用同一候选槽时必须都保留，防止把偏好误当独占槽。
+3. 在已有快照后引入第三写者并叠加原子 rename，核对新写者合并的是最新磁盘并集而非旧内存快照；每个写者随后 refresh，得到相同的严格排序视图。检查临时文件不残留、数据文件始终为完整 header+records。
+4. 分别注入 atomic open、write、NOT_COMMITTED、rename 后 durability unknown、unlock 和 close 故障。提交前三类必须保持目标与最后确认快照不变、`changed=false`；rename 后状态必须保留 `changed=true` 并区分 durability unknown 与 unlock/close FAILED，后续写入先重读，不得回滚成“rename 未发生”或盲目重复写。
+5. 第 1025 个身份必须 OVERLOAD 且原文件逐字节不变；有效前缀后的垃圾、删除或修改已知记录必须拒绝刷新并保留最后确认快照。取证以文件字节、规范重读和公开 outcome 为准，不只看日志。
+
+#### B. 真实 OS lock fault 计划
+
+1. 在 Windows 原生驱动层让真实 `LockFileEx` 获取分别返回锁竞争和其他 OS 错误，验证只有竞争映射 BUSY，其余为 FAILED/LOCK；失败发生在任何数据读取或写入之前，sidecar 描述符和 OVERLAPPED 生命周期仍正确清理。
+2. 让真实 `UnlockFileEx` 在 rename 前和 rename 后分别失败。前者按既有结果传播，后者必须体现已 rename 的三态与 `changed=true`；close 仍须执行，后续周期只能经重读恢复，不得把 `locked=false` 的内存观测当作 OS unlock 成功证据。
+3. 让 close 在 rename 后失败，并叠加另一写者新增记录；下一次写入必须在锁内吸收该新增记录。每项同时断言目标字节、最后确认快照、pending/preferred 输出、故障阶段和后续恢复。
+4. 若只能修改测试布尔值或匹配源码 token，而没有驱动级 OS 故障注入，就在结果中明确写“未覆盖真实 OS fault”，不能用 `test_keyring_lock_windows_contract` 的 PASS 替代。
+
+#### C. 两个真实 TLS 服务端实例计划
+
+1. 启动两个独立 `core_app` 进程，使用不同端口、同一共享目录和同一逐设备 keyring，启用真实 TLS、AUTH v2、World replication 与 prediction；客户端只能经原生 TLS 接入。trace 可作为故障/统计证据，槽结论必须来自客户端重建 World 的组件 9 占用位与组件 10 身份。
+2. 场景 A 保持 B=0、C=1、A=2，要求所有客户端自然释放、服务端自然退出、共享文件恰有一条 A→2，且所有真实退出码为 0。
+3. 场景 B 保持 D=0、B=1、C=2；A 的首个完整 World 必须显示初始槽 3。驱动只有在 A 的 progress 仍为槽 3、身份匹配且 `packets>=72` 后才释放 C，再要求 A 在 **15 秒 migration deadline** 内迁到槽 2；不得恢复旧 64 包上限。偏好被占用期间不得抢占，最终仍恰有一条 A→2。
+4. 另起故障序列覆盖 sidecar 持锁后释放、父目录 rename 离线后恢复、`garbage\n` 损坏刷新后原子恢复，以及独立写者新增身份。检查认证/World 在目录故障期间继续、最后确认偏好不被损坏文件替换、恢复事件与 stop stats 一致，且 port 文件和全部进程清理完成。
+5. 普通构建与 ASan 可用时分别执行；真实 core_app/Lua 的 TSan 若仍受既有 longjmp 限制，应记录实际失败/未执行原因，不记 skip 或 PASS。最终记录须附源码 SHA、Windows 版本、编译器、OpenSSL 架构、命令、逐项结果及证据文件路径；在此之前本节全部保持 NOT RUN。

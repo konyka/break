@@ -168,3 +168,15 @@ content-addressed chunk store（文件名 = 内容 SHA-256 hex；写入经 tmp+f
 - `engine/src/asset/vfs.h:5-12`：VFS 资源上限（16 mounts / 4096 entries / 128 MiB）。
 - `docs/design/session_protocol.md:21-37`：Session LogicThread ownership 与队列语义。
 - `docs/Implementation_Status.md:200,220,222,230`：房屋口径锚点——fuzz 未构建写 `Not Run`（`:200`/`:220`）、focused/test-only 不等于正式集成（`:222` "因果边界"/`:230` "正式集成边界"；`:230` 另含已修正的 `break_net` 门控表述）。
+
+
+## 13. 共享身份目录的本地信任边界（2026-12-01）
+
+本节记录 `--identity-directory-shared-file` 的实际安全边界，不把文件锁、严格解析或原子 rename 解释为认证机制。
+
+- **`key_id` 不是 PSK。** 共享文件中的 16 位 hex 只是 AUTH v2 用于选择设备密钥的 8 字节标识；对应 PSK 仍只由 keyring/认证路径持有。读取、公开或伪造一条 `key_id → preferred_slot` 记录不会给出 PSK，也不能绕过 TLS、CHALLENGE/AUTH v2 或 HMAC 校验。共享目录必须配逐设备 keyring，不允许用共享 PSK 冒充不同设备。
+- **sidecar 与数据文件只处于本地协作写者信任域。** `.lock` 在支持的平台使用 owner-only 打开和 no-follow/普通文件检查，并以非阻塞 OS 锁和原子写协调遵守协议的本地进程；数据文件没有 MAC 或签名，文件锁本身也不是身份认证。能修改这些本地文件或目录的主体可以注入偏好、损坏内容、删除记录或长期持锁，造成错误槽偏好、冲突、拒绝同步或拒绝服务；这些影响不被描述成不可信网络输入，也不能直接推导出 AUTH 绕过。部署必须用本地账户和目录权限限制该信任域。
+- **记录不是连接租约或占用证明。** 文件只保存长期偏好，不证明设备仍在线，不表示某实例拥有该槽，也不提供 fencing token、实例世代、跨实例连接所有权或全局槽独占。不同身份可以共享偏好，不同实例的总连接数可以超过 8；目标槽是否可迁移仍由各实例本地 `net_slot_reusable` 决定。
+- **没有跨机器保证。** 当前证据只覆盖本地共享文件系统上的协作实例。网络文件系统的锁、rename、缓存一致性和故障语义未验收；跨机器 TLS 目录服务、服务发现、租约、重连防护和跨实例 World/物理/会话状态交接仍是独立项目。历史身份只新增不回收，达到 1024 条会 OVERLOAD，这不是吊销或连接清理机制。
+- **诊断不携带凭据。** `identity_directory_shared` 与 stop-time stats 只写结果、阶段、操作和计数，不写 key_id、PSK、keyring 内容或环境变量值。持续错误限流不改变实际 API 计数。
+- **Windows 证据限制。** 当前 Windows 分支证据是共享实现与源码级合同；Linux 上通过的真实进程、fault 和状态机测试不能替代 Windows 运行。Windows 多写者+rename、驱动级 `LockFileEx`/`UnlockFileEx` 故障及两个真实 TLS 服务端实例均未执行，不得写成通过；具体补验方法见 `docs/testing/cross_platform_matrix.md` 2026-12-01 计划。

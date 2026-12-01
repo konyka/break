@@ -15501,3 +15501,17 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **验证**：普通构建、ASan 与 TSan 的 `test_core_app_net_transport` 均 125/125，`test_core_app_network` 41/41；`build-aoi-net` 全量构建及 CTest 525/525（另有 4 项按平台条件跳过）通过。新增用例均先 RED 后 GREEN，pending-close 最终版本另经变异验证。文档同步 `core_app_integration.md` 与身份目录设计 §7。
 
 本提交自身的远端工作流结果不在此预写。
+
+
+## core_app：本地共享文件系统多实例身份偏好目录（2026-12-01）
+
+- **交付与提交**：`d3b35272` 增加非阻塞三态锁，`a4b53a40` 增加严格快照与 fuzz，`08d5c7c0` 完成锁内重读和原子登记，`72c63755` 接入 transport/CLI，`add42b57` 与 `6d26abd2` 交付双实例场景及期限修正，`70e82fb89f04e1fa4283fb3bfe995fdfda7b8fb9` 完成周期恢复与诊断。`--identity-directory-shared-file PATH` 要求逐设备 keyring，并与本地 `--identity-directory-file` 和共享 PSK 互斥；默认关闭时原目录文件、trace 与槽行为不变。
+- **RED/GREEN 与变异**：六个实现报告均记录了先于生产实现的预期 RED 和恢复后的 GREEN，包括缺少锁 API、公共头、resolve 定义、配置字段、`world-slot` 模式及恢复诊断。有效变异实际覆盖错误锁映射、重复/乱序身份、拒绝同槽偏好、失败刷新覆盖快照、锁内不重读、第二写者覆盖首选、提交前伪发布、绕过完整槽复用、允许共享 PSK、双实例查找失效/抢占、64 包期限不足、pending 不重试、refresh 跳过、逐 tick 重试、冲突覆盖最后良好快照、错误日志刷屏及恢复无 trace；均按报告恢复并重跑受影响测试。未把无效或被掩盖的变异计为证据。
+- **严格格式与 fuzz**：文件只接受精确头部、严格递增唯一身份、16 位小写 hex、一个空格、0..7 槽和 LF，最多 1024 条；同偏好槽可由不同身份共享。最终实现使用显式两路径回退执行 ASan+UBSan fuzz：seed 97、20,000 次、accepted=815，退出 0，且无 sanitizer 报告；接受输入必须规范重编码逐字节一致，拒绝输入不得留下部分快照。
+- **双实例证据**：真实 `core_app` 进程经 TLS + AUTH v2 + World replication/prediction 验证，槽证据来自客户端重建 World 的组件 9 占用位和组件 10 身份，而不是服务端分配日志。场景 A 验证 B=0、C=1、A=2；场景 B 验证 D=0、B=1、C=2 时 A 初始为 3，偏好 2 被 C 占用期间不抢占，C 完全关闭后 A 才迁到 2，最终文件仍只有一条 A→2。最终测试合同是 15 秒 deadline 加“初始槽 3 至少 72 包后释放 C”的确定性回归门，不是旧 64 包草稿。普通全量及 ASan+UBSan focused 均重新通过该场景。
+- **故障与恢复证据**：真实场景分别覆盖 sidecar 持锁导致 busy/lock 后释放并保存、父目录 rename 离线导致 failed/open 后恢复、损坏文件导致 failed/parse 且继续使用最后确认偏好、独立写进程新增记录经 refresh 吸收并在目标槽释放后迁移。认证和 World 生命周期不因目录故障改变；refresh 失败不写 pending，相同持续错误限流但 stop stats 记录每次 API 结果。冲突、容量、durability unknown、零 key_id、提交前后失败及 unlock/close 由 transport/共享模块用例补充。
+- **周期与迁移**：新认证可立即 resolve；周期同步每 60 tick 执行 refresh→pending resolve→reclaim，只有 OK 与 durability unknown 清除 pending。`net_slot_reusable` 仍要求连接键、World、transition 和 admission pending 全部可复用。增加 wall-clock cadence 断言仍是后续测试改进建议，本次没有实现该断言，更没有借此声明新功能。
+- **最终普通与全量**：`git diff --check`、完整 `cmake --build build-aoi-net -j2` 通过。完整 `ctest --test-dir build-aoi-net --output-on-failure -j2` 共 529 项，525 项通过、0 失败、4 项条件 skip（D3D12 dependency gate 及三个 NM missing/unsupported 合同），总耗时 423.05 秒；skip 未计为执行通过。命名、目标、兼容、CTest 配置和既有网络表达式 8/8 通过；transport 直接运行 133/133，正式 `core_app` 的 target contract 拒绝 `_for_test`/`test_hook` 泄漏。
+- **三树 sanitizer 与边界**：ASan+UBSan 指定目标构建成功，`ASAN_OPTIONS=detect_leaks=1` 下 focused 6/6 通过，耗时 48.90 秒，无 ASan/LeakSanitizer/UBSan 报告；TSan 库级 focused 3/3 通过，耗时 6.03 秒，无竞态报告。真实 core_app/Lua 未在 TSan 下运行，不作进程级结论。Windows 多写者+rename、真实 OS lock fault 与真实 TLS 仍未执行；跨机器 TLS 目录服务、连接租约、跨实例状态交接及历史身份回收仍未交付。
+
+本提交自身的远端工作流结果不在此预写。

@@ -2226,3 +2226,59 @@ core_app --network --bind HOST:PORT --tls-cert PATH --tls-key PATH
 - **保存结果可观测**：每 60 tick 的保存现在检查 atomic writer 的 open、write 与 commit。失败分别记录 `event=identity_directory_save result=failed stage=open|write|commit`；已 rename 但目录持久性未知记录 `result=durability_unknown`，完整成功记录 `result=saved`。`identity_directory_save_commit_failure_is_visible` 用目录作为 rename 目标，验证第 59 tick 尚无保存事件、第 60 tick 记录 commit 失败且原目标不变。
 - **组裁剪不再绕过**：`prediction_interest_same_group` 与 `world_use_legacy_publish` 在配置创建层互斥，包括同时启用 reliable publish 的组合，因为 legacy 发布没有逐连接过滤。公开头文件同步三维组件 7/11/17、位置数组长度与所有兴趣规则的说明。
 - **验证**：普通构建与 ASan 的 `test_core_app_net_transport` 均 125/125，`test_core_app_network` 41/41。新增格式、打开错误、commit 失败、legacy 拒绝与 pending-close 用例均先 RED 后 GREEN；最终 pending-close 用例经再次变异验证。
+
+
+## 补充（2026-12-01）：本地共享文件系统的多实例身份偏好目录
+
+### 配置与兼容边界
+
+`CoreAppNetTransportConfig` 在 `identity_directory_file` 后新增字段 `identity_directory_shared_file`，命令行对应：
+
+```text
+core_app --network --keyring-file PATH \
+  --identity-directory-shared-file PATH [其他既有选项]
+```
+
+共享路径必须非空且能容纳 `.lock` 后缀；库层和 CLI 都要求其不能与 `identity_directory_file` 同时启用，并要求逐设备 `keyring_file`。共享 PSK 不能区分设备，因此不能替代 keyring。该模式不要求 prediction 或 World replication。未设置共享路径时不分配 `CoreAppIdentityShared`，原 `--identity-directory-file` 的启动读取、60 tick 保存、重连偏好与 trace 完全走原路径。
+
+### 文件模型
+
+共享文件与原单实例“槽到身份”文件是不同格式，二者不会互相读取或改写：
+
+```text
+# core_app shared identity directory 1
+6465766963653061 1
+6465766963653062 1
+```
+
+每条记录固定为 16 个小写 hex 字符的非零 `key_id`、一个空格、一个 0..7 的十进制偏好槽和 LF。头部必须精确匹配；空文件、截断行、额外字段、非法 hex、越界槽、重复身份、乱序及超过 1024 条均拒绝。身份按 8 字节无符号字典序严格递增，规范写出保持稳定排序；不同身份允许相同偏好槽。记录只新增，不因断开或本地槽迁移删除或改写。
+
+创建时只有数据文件 `ENOENT` 表示首次使用并产生空快照，其他打开、读取、解析或锁错误拒绝启动。创建成功后文件消失属于 `failed/read`，不能重新解释为空目录。刷新先在 scratch 中完整读取和解析，只有全部成功且最后确认记录仍原样存在时才替换快照；新增身份被接受，删除或修改已知身份返回 `CONFLICT/PARSE`，损坏和失败不会产生部分更新。
+
+### sidecar 锁与原子登记
+
+锁文件是 `<identity-directory-shared-file>.lock`，始终锁定这个稳定 sidecar，而不是会被 rename 替换的数据文件。`break_keyring_lock_try_acquire` 将竞争区分为 `BUSY`、其他获取错误 `FAILED` 和成功 `OK`；BUSY 时不读取数据文件。
+
+新身份登记的锁内顺序为：
+
+1. 打开 sidecar 并非阻塞获取独占锁。
+2. 完整重读最新数据文件、严格解析，并确认最后确认快照是新文件的不可变子集。
+3. 若身份已经存在，采用磁盘上首次提交的偏好，不写文件；否则把新身份按排序并入最新记录，而不是用旧内存快照覆盖。
+4. 合并超过 1024 条返回 `OVERLOAD/WRITE`。容量允许时，经 `PlatformAtomicWriter` 执行 open、write、commit，再检查 unlock 和 close；所有路径都尝试实际清理。
+5. 只有最终 `OK` 或 `DURABILITY_UNKNOWN` 写出 `preferred_slot`。提交前失败保持 `changed=false`、目标文件和最后确认快照不变。rename 后 `DURABILITY_UNKNOWN` 表示新内容可见但目录持久性未知；rename 后 unlock/close 失败返回对应 `FAILED` 阶段且保留 `changed=true`，不能把已发生的 rename 伪装成未发生，后续同步必须重读对账。
+
+### 偏好、占用与迁移
+
+文件记录长期偏好，不是连接租约，也不是任何实例的当前占用证明。未知非零 `key_id` 首次认证时以当前本地槽作为候选；并发首次登记由锁内重读保证 first-commit-wins。已知身份暂居其他槽不会改写其记录。
+
+每个服务端仍独立执行本地 8 槽限制。`net_reclaim_identity_slots` 查询偏好后，只有目标通过完整 `net_slot_reusable`——连接键清零、World 已关闭、transition 清空且无 admission pending——才调用 `net_slot_move`。目标被占用或仍在异步关闭时留在当前槽，不抢占；同一偏好槽也不构成跨实例互斥。`net_slot_move` 只迁移本进程的连接和 World 状态，不迁移其他实例状态，也不修改共享记录。
+
+### 周期同步、故障恢复与诊断
+
+新认证槽可立即执行一次 resolve，并把 candidate/pending 挂到该槽。`net_tick` 只在每 60 tick 设置一次同步请求，`net_sync_sessions` 消费时严格按 refresh、pending resolve、reclaim 排列。refresh 非 OK 时本周期跳过 pending 写入；BUSY、FAILED、CONFLICT、OVERLOAD 保留 pending，OK 与 DURABILITY_UNKNOWN 清除。关闭、释放和槽移动分别清理或转移每槽 pending/candidate，避免旧连接状态泄漏到新连接。
+
+共享目录失败不改变 TLS/AUTH 结果，也不强制断开已认证连接。锁释放或父目录恢复后，后续周期从最新磁盘状态重读并继续；损坏或冲突刷新继续使用最后确认快照，不用未确认内容替换。共享对象只在 reactor 已停止且全局 AUTH 已清除后销毁，停止超时或 AUTH 清理失败时保留其生命周期。
+
+`event=identity_directory_shared` 记录 result、stage 和 operation；恢复事件使用 `result=recovered` 并保留实际 `outcome`。相同持续失败不重复刷 trace，首次失败、失败元组变化、恢复及 durability unknown 会记录。停止时 `event=network_identity_shared_stats` 输出 busy/conflict/overload/failed/durability_unknown/saved/loaded/recovered 八项实际 API 计数。两类诊断均不包含 key_id、PSK、keyring 内容或环境变量值。
+
+2026-12-01 最终普通全量、ASan+UBSan focused、TSan 库级和命名/兼容结果见 `docs/Implementation_Status.md` 同日条目。Windows 原生多写者与真实 TLS、跨机器目录服务、跨实例状态交接和历史身份回收仍未交付。
