@@ -271,6 +271,9 @@ bool break_net_reactor_malformed_packet_cleanup_for_test(BreakNetReactor *reacto
 /* Verifies close-only, close+drained, and retired identities remain alive
  * until the post-step pass releases them; pending_send_count never gates release. */
 bool break_net_reactor_pending_send_close_contract_for_test(BreakNetReactor *reactor);
+/* Test-only: A's source callback arrives after B reused its key. */
+bool break_net_reactor_late_source_callback_contract_for_test(
+    BreakNetReactor *reactor, bool close_callback);
 #endif /* BREAK_NET_TESTING */
 
 #ifdef __cplusplus

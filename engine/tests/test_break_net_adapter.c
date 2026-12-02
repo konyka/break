@@ -406,6 +406,36 @@ TEST(break_net_adapter_close_releases_recv_context_only_after_the_driver_step)
     ASSERT_TRUE(contract_satisfied);
 }
 
+static bool break_net_test_late_source_callback_contract(bool close_callback)
+{
+    BreakNetReactorConfig config = break_net_test_config(BREAK_NET_DRIVE_STEP);
+    BreakNetReactor *reactor = break_net_reactor_create(&config);
+    SnowAcceptor *acceptor = break_net_test_acceptor();
+    bool started = false;
+    bool preserved = false;
+    if (reactor != NULL && acceptor != NULL &&
+        break_net_reactor_set_acceptor(reactor, acceptor) &&
+        break_net_reactor_start(reactor)) {
+        started = true;
+        preserved = break_net_reactor_late_source_callback_contract_for_test(
+            reactor, close_callback);
+    }
+    if (started) (void)break_net_reactor_stop(reactor, 1000u);
+    break_net_reactor_destroy(reactor);
+    if (acceptor != NULL) SnowAcceptorDestroy(acceptor);
+    return preserved;
+}
+
+TEST(break_net_adapter_late_close_preserves_successor_identity)
+{
+    ASSERT_TRUE(break_net_test_late_source_callback_contract(true));
+}
+
+TEST(break_net_adapter_late_drained_preserves_successor_pending_send)
+{
+    ASSERT_TRUE(break_net_test_late_source_callback_contract(false));
+}
+
 TEST(break_net_adapter_new_connection_failure_releases_identity_slot)
 {
     BreakNetReactorConfig config = break_net_test_config(BREAK_NET_DRIVE_STEP);
@@ -2643,6 +2673,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(break_net_adapter_thread_mode_drains_queued_command_before_step);
     RUN_TEST(break_net_adapter_malformed_packet_callback_releases_recv_context);
     RUN_TEST(break_net_adapter_close_releases_recv_context_only_after_the_driver_step);
+    RUN_TEST(break_net_adapter_late_close_preserves_successor_identity);
+    RUN_TEST(break_net_adapter_late_drained_preserves_successor_pending_send);
     RUN_TEST(break_net_adapter_new_connection_failure_releases_identity_slot);
     RUN_TEST(break_net_adapter_event_queue_fifo_and_payload_ownership);
     RUN_TEST(break_net_adapter_event_queue_full_releases_owned_packet);

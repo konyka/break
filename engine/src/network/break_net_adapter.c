@@ -137,8 +137,10 @@ static void break_net_outbound_remove_at(BreakNetReactor *reactor, size_t index)
 static void break_net_identity_abort(BreakNetConnectionIdentity *identity);
 static void break_net_identity_mark_closed(BreakNetConnectionIdentity *identity);
 static void break_net_identity_mark_send_drained(BreakNetConnectionIdentity *identity);
-static void break_net_identity_on_closed(BreakNetReactor *reactor, uint64_t key);
-static void break_net_identity_on_send_drained(BreakNetReactor *reactor, uint64_t key);
+static uint64_t break_net_identity_on_closed(
+    BreakNetReactor *reactor, SnowConnection *connection);
+static uint64_t break_net_identity_on_send_drained(
+    BreakNetReactor *reactor, SnowConnection *connection);
 static void break_net_admission_destroy(BreakNetAdmissionState *admission);
 static bool break_net_admission_admit(void *admit_ud, const char *ip, uint16_t port);
 #ifdef BREAK_NET_TESTING
@@ -664,9 +666,8 @@ static void break_net_on_send_drained(SnowConnection *connection, void *ud)
     BreakNetEvent event = {0};
     event.type = BREAK_NET_EVENT_SEND_DRAINED;
     event.connection_key = (uint64_t)SnowConnectionUid(connection);
-    event.connection_epoch = break_net_identity_epoch(reactor, connection);
+    event.connection_epoch = break_net_identity_on_send_drained(reactor, connection);
     (void)break_net_event_push(reactor, &event);
-    break_net_identity_on_send_drained(reactor, (uint64_t)SnowConnectionUid(connection));
 }
 
 static void break_net_on_closed(SnowConnection *connection, SnowClose reason,
@@ -676,10 +677,9 @@ static void break_net_on_closed(SnowConnection *connection, SnowClose reason,
     BreakNetEvent event = {0};
     event.type = error != NULL ? BREAK_NET_EVENT_TRANSPORT_ERROR : BREAK_NET_EVENT_CONNECTION_CLOSED;
     event.connection_key = (uint64_t)SnowConnectionUid(connection);
-    event.connection_epoch = break_net_identity_epoch(reactor, connection);
+    event.connection_epoch = break_net_identity_on_closed(reactor, connection);
     event.reason = (uint32_t)reason;
     (void)break_net_event_push(reactor, &event);
-    break_net_identity_on_closed(reactor, (uint64_t)SnowConnectionUid(connection));
     {
         BreakNetConnectionContext *context =
             (BreakNetConnectionContext *)SnowConnectionUser(connection);
@@ -768,20 +768,26 @@ static BreakNetConnectionIdentity *break_net_identity_find(BreakNetReactor *reac
     return NULL;
 }
 
+static BreakNetConnectionIdentity *break_net_identity_find_source(
+    BreakNetReactor *reactor, SnowConnection *connection)
+{
+    size_t i;
+    for (i = 0u; i < BREAK_NET_CONNECTION_IDENTITY_CAPACITY; ++i) {
+        BreakNetConnectionIdentity *identity = &reactor->identities[i];
+        if (identity->valid && identity->connection == connection) return identity;
+    }
+    return NULL;
+}
+
 static uint64_t break_net_identity_epoch(BreakNetReactor *reactor,
                                          SnowConnection *connection)
 {
+    BreakNetConnectionIdentity *identity;
     uint64_t epoch = 0u;
-    size_t i;
     if (reactor == NULL || connection == NULL) return 0u;
     platform_mutex_lock(&reactor->queue_mutex);
-    for (i = 0u; i < BREAK_NET_CONNECTION_IDENTITY_CAPACITY; ++i) {
-        const BreakNetConnectionIdentity *identity = &reactor->identities[i];
-        if (identity->valid && identity->connection == connection) {
-            epoch = identity->connection_epoch;
-            break;
-        }
-    }
+    identity = break_net_identity_find_source(reactor, connection);
+    if (identity != NULL) epoch = identity->connection_epoch;
     platform_mutex_unlock(&reactor->queue_mutex);
     return epoch;
 }
@@ -824,18 +830,34 @@ static void break_net_identity_mark_send_drained(BreakNetConnectionIdentity *ide
     if (identity != NULL) identity->pending_send_count = 0u;
 }
 
-static void break_net_identity_on_closed(BreakNetReactor *reactor, uint64_t key)
+static uint64_t break_net_identity_on_closed(
+    BreakNetReactor *reactor, SnowConnection *connection)
 {
+    BreakNetConnectionIdentity *identity;
+    uint64_t epoch = 0u;
     platform_mutex_lock(&reactor->queue_mutex);
-    break_net_identity_mark_closed(break_net_identity_find(reactor, key));
+    identity = break_net_identity_find_source(reactor, connection);
+    if (identity != NULL) {
+        epoch = identity->connection_epoch;
+        break_net_identity_mark_closed(identity);
+    }
     platform_mutex_unlock(&reactor->queue_mutex);
+    return epoch;
 }
 
-static void break_net_identity_on_send_drained(BreakNetReactor *reactor, uint64_t key)
+static uint64_t break_net_identity_on_send_drained(
+    BreakNetReactor *reactor, SnowConnection *connection)
 {
+    BreakNetConnectionIdentity *identity;
+    uint64_t epoch = 0u;
     platform_mutex_lock(&reactor->queue_mutex);
-    break_net_identity_mark_send_drained(break_net_identity_find(reactor, key));
+    identity = break_net_identity_find_source(reactor, connection);
+    if (identity != NULL) {
+        epoch = identity->connection_epoch;
+        break_net_identity_mark_send_drained(identity);
+    }
     platform_mutex_unlock(&reactor->queue_mutex);
+    return epoch;
 }
 
 /* TLS-mode outbound: encrypt the freshly encoded envelope via the
@@ -1996,6 +2018,87 @@ bool break_net_reactor_pending_send_close_contract_for_test(BreakNetReactor *rea
     bool close_and_drained = break_net_close_contract_case_for_test(reactor, true);
     bool retired = break_net_retired_contract_case_for_test(reactor);
     return close_only && close_and_drained && retired;
+}
+
+bool break_net_reactor_late_source_callback_contract_for_test(
+    BreakNetReactor *reactor, bool close_callback)
+{
+    const uint64_t key = 0xabcdu;
+    SnowConnection *connections[2] = {NULL, NULL};
+    BreakNetConnectionIdentity *old = NULL;
+    BreakNetConnectionIdentity *successor = NULL;
+    SnowRecvContext *successor_recv = NULL;
+    unsigned char payload = 0x5au;
+    BreakNetSendResult sent = BREAK_NET_SEND_INVALID;
+    size_t pending = 0u;
+    size_t i;
+    bool prepared = false;
+    bool matches = false;
+    bool retained = false;
+    if (reactor == NULL ||
+        SnowConnectionCreateTcp(&connections[0], 0, "127.0.0.1", 1u) != SNOW_OK ||
+        SnowConnectionCreateTcp(&connections[1], 0, "127.0.0.1", 1u) != SNOW_OK) {
+        goto cleanup;
+    }
+    SnowConnectionSetUid(connections[0], (uint32_t)key);
+    SnowConnectionSetUid(connections[1], (uint32_t)key);
+    break_net_on_new_connection(connections[0], reactor);
+    break_net_on_new_connection(connections[1], reactor);
+    platform_mutex_lock(&reactor->queue_mutex);
+    for (i = 0u; i < BREAK_NET_CONNECTION_IDENTITY_CAPACITY; ++i) {
+        BreakNetConnectionIdentity *identity = &reactor->identities[i];
+        if (!identity->valid) continue;
+        if (identity->connection == connections[0]) old = identity;
+        if (identity->connection == connections[1]) successor = identity;
+    }
+    if (old != NULL && successor != NULL && old->retired && old->closing &&
+        old->connection_epoch == 1u && successor->connection_epoch == 2u &&
+        !successor->closing && successor->send_recv != NULL) {
+        successor_recv = successor->send_recv;
+        successor->pending_send_count = 4u;
+        prepared = true;
+    }
+    platform_mutex_unlock(&reactor->queue_mutex);
+    if (!prepared) goto cleanup;
+
+    if (close_callback) {
+        break_net_on_closed(connections[0], kSnowCloseClient, NULL, reactor);
+    } else {
+        break_net_on_send_drained(connections[0], reactor);
+    }
+    break_net_process_server_closes(reactor, NULL);
+    matches = break_net_reactor_connection_matches_epoch(reactor, key, 2u);
+    platform_mutex_lock(&reactor->queue_mutex);
+    retained = successor->valid && !successor->retired && !successor->closing &&
+               successor->key == key && successor->connection == connections[1] &&
+               successor->connection_epoch == 2u && successor->send_recv == successor_recv;
+    pending = successor->pending_send_count;
+    platform_mutex_unlock(&reactor->queue_mutex);
+    sent = break_net_reactor_send_if_epoch(
+        reactor, key, 2u, BREAK_NET_MESSAGE_ID_PING, 1u, 9u, &payload, sizeof(payload));
+
+cleanup:
+    if (reactor != NULL) {
+        platform_mutex_lock(&reactor->queue_mutex);
+        for (i = 0u; i < BREAK_NET_CONNECTION_IDENTITY_CAPACITY; ++i) {
+            break_net_identity_abort(&reactor->identities[i]);
+        }
+        platform_mutex_unlock(&reactor->queue_mutex);
+    }
+    for (i = 0u; i < 2u; ++i) {
+        if (connections[i] != NULL) {
+            BreakNetConnectionContext *context =
+                (BreakNetConnectionContext *)SnowConnectionUser(connections[i]);
+            if (context != NULL) {
+                SnowNetworkBufferDestroy(context->tls_plain);
+                free(context);
+            }
+            SnowConnectionSetUser(connections[i], NULL);
+            SnowConnectionFree(connections[i]);
+        }
+    }
+    return prepared && matches && retained && pending == 4u &&
+           sent == BREAK_NET_SEND_OK;
 }
 #endif
 
