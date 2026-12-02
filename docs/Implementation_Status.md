@@ -15603,3 +15603,14 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **验证边界**：Windows 原生多写者、reparse point 故障、网络文件系统与真实 TLS 的系统组合仍按矩阵另行验证；真实 core_app/Lua 进程没有以 TSan 运行。macOS runner 取消原因仍无作业日志，不能臆测具体根因。新提交触发的工作流只按实际结果记录。
 
 本提交自身的远端工作流结果不在此预写。
+
+## core_app：共享身份目录数据文件非阻塞打开与 fuzz smoke 判红（2026-12-02）
+
+- **问题一（已复现）**：`shared_read_data` 在持有 `<path>.lock` 的 OS 锁时以阻塞 `O_RDONLY` 打开数据文件。数据路径若被替换为 FIFO（`mkfifo <path>`），`refresh`/`resolve` 会在 `open()` 内无限阻塞 transport owner 线程，同时一直持锁，使其他实例全部得到 `BUSY`，违背设计“运行期不等待、不引入无限等待”。sidecar 已有的 no-follow/普通文件检查没有覆盖数据文件。
+- **修复**：POSIX 数据文件改为 `O_RDONLY | O_NONBLOCK | O_CLOEXEC` 打开，并在读取前 `fstat` 要求普通文件，否则关闭描述符并返回 `FAILED/READ`，快照不变（`engine/apps/core_app/core_app_identity_shared.c` 的 `SHARED_DATA_OPEN_FLAGS` 与 `shared_read_data`）。Win32 分支不变。
+- **回归测试**：`test_core_app_identity_shared` 新增 `shared_identity_fifo_data_path_fails_without_blocking`（POSIX，fork 隔离，3 秒期限）：数据路径换成 FIFO 后，`refresh` 与 `resolve` 都必须返回 `FAILED/READ`、`changed=false`，不写出偏好，原有 2 条记录保留。旧实现上子进程超时被杀（RED）；只保留 `O_NONBLOCK` 而去掉 `fstat` 检查时也判红（退出码 5）。修复后 27/27。
+- **问题二**：`fuzz_core_app_identity_shared` 只打印 `accepted`，拒绝的输入一律算通过，所以“解析器拒绝一切”的回归不会被 `fuzz_core_app_identity_shared_smoke` 发现。现在先要求未变异种子被接受、恰为 2 条且规范重编码一致，结束时 `accepted == 0` 判失败。变异验证：把 parse 改成恒返回 `FAILED` 后 smoke 退出 1；恢复后 seed 97、2000 次 `accepted=76`，退出 0。
+- **文档修正**：`docs/design/security_threat_model.md` 不再笼统写“支持的平台 owner-only”，改为 POSIX 0600、Win32 ACL 继承父目录；`docs/cross_engine/missing_capabilities.md` 注明真实场景中两个 core_app 实例是先后运行，并发写者来自独立 helper 进程，两个 core_app 进程没有同时争锁。
+- **本机验证（macOS）**：Metal 全量 472/472、MoltenVK 全量 475/475（各含既有条件 skip），Snowflake 网络树定向 94/94；新增测试与 fuzz 源在 `-Wall -Wextra -Wshadow -Wpedantic` 下无诊断。
+
+本提交自身的远端工作流结果不在此预写。

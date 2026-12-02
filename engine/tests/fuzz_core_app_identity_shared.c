@@ -94,6 +94,16 @@ int main(int argc, char **argv) {
     unsigned accepted = 0u;
     if (argc > 2) rng_state = (unsigned long long)strtoull(argv[2], NULL, 10) + 1u;
     if (iterations <= 0L) iterations = 2000L;
+    {
+        CoreAppIdentitySharedRecord records[CORE_APP_IDENTITY_SHARED_MAX_IDENTITIES];
+        u32 count = 0u;
+        if (core_app_identity_shared_parse_for_test(k_seed, sizeof(k_seed) - 1u, 8u, records,
+                                                    &count) != CORE_APP_IDENTITY_SHARED_OK ||
+            count != 2u || check_document(k_seed, sizeof(k_seed) - 1u) != 0) {
+            fprintf(stderr, "fuzz_core_app_identity_shared: seed document was not accepted\n");
+            return 1;
+        }
+    }
     for (long it = 0; it < iterations; ++it) {
         size_t mutated_size;
         memcpy(mutated, k_seed, sizeof(k_seed) - 1u);
@@ -113,6 +123,10 @@ int main(int argc, char **argv) {
         }
     }
     printf("fuzz_core_app_identity_shared: iterations=%ld accepted=%u\n", iterations, accepted);
+    if (accepted == 0u) {
+        fprintf(stderr, "fuzz_core_app_identity_shared: no mutated document was accepted\n");
+        return 1;
+    }
     return 0;
 }
 #endif
