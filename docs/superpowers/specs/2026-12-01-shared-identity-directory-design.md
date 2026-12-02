@@ -319,3 +319,9 @@ POSIX 使用 `fork`/独立可执行进程和超时辅助执行竞争测试。Win
 - **TDD 与编译证据**：新 `test_core_app_identity_shared_windows.cmake` 只抽取该 helper 的 Win32 分支，避免把数据文件 `_open` 误判为 sidecar；旧 HEAD 上得到预期 RED，修复后 GREEN。Zig 0.16.0 以 x86_64-windows-gnu、C11、`_WIN32`、testing macro 和全部警告视为错误编译真实 C 源成功，无 stub。合同注册为 `platform_contract`，CMake 找到 Zig 时同时执行实际编译。
 - **实际回归**：普通 focused 7/7（20.79 秒）；ASan+UBSan/leak 6/6（52.25 秒，含两个真实场景），显式 fuzz 20,000 次 accepted=815；TSan 库级 3/3（6.05 秒，不运行真实 core_app/Lua）；普通命名/目标/兼容/网络/Win32 合同 10/10（235.30 秒）。完整普通构建通过，CTest 530 项中 526 项执行通过、0 失败、4 项既有条件 skip，421.78 秒。
 - **剩余边界**：这些结果是源码、交叉编译和 Linux 运行证据，不是 Windows 原生运行验收。Windows reparse/symlink、多写者、真实 OS lock fault 和 TLS 场景仍须按跨平台矩阵执行；Windows CI 在独立 focused review 与获授权 push 后检查，不预写结果。
+
+## 实现修正（2026-12-02）：数据文件打开不得阻塞
+
+§7 要求运行期不等待锁、不引入无限等待，但数据文件原以阻塞 `O_RDONLY` 打开，并且是在持锁期间打开的。若数据路径被换成 FIFO，`open()` 会一直阻塞，其他实例长期得到 `BUSY`。POSIX 数据文件现以 `O_RDONLY | O_NONBLOCK | O_CLOEXEC` 打开，读取前 `fstat` 要求普通文件，否则返回 `FAILED/READ` 并保留上次快照。目录、FIFO、设备文件因此都在读取前被拒绝。Win32 分支未改。回归用例为 `shared_identity_fifo_data_path_fails_without_blocking`。
+
+另外，§11.2 的真实场景中两个 core_app 实例是先后启动的；与运行中 server 并发的写者只有 `test_core_app_identity_shared_process` 这个 helper 进程。两个 core_app 进程同时运行并争锁的情况目前没有进程级测试，只有库级 fork 用例覆盖。

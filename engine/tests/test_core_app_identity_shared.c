@@ -1027,6 +1027,55 @@ TEST(shared_identity_directory_sidecar_fails_open_before_data_access) {
     shared_nonregular_sidecar_rejection_scenario(false);
 }
 
+static bool shared_fifo_data_scenario(void) {
+    SharedIdentityFixture fixture;
+    CoreAppIdentitySharedOutcome outcome;
+    CoreAppIdentityShared *shared = NULL;
+    pid_t pid = -1;
+    pid_t wait_result;
+    int status = 0;
+    bool waited = false;
+    bool ok = false;
+    fixture_init(&fixture, "identity_shared_fifo_data");
+    SHARED_FORK_CHECK(fixture_write(&fixture, k_valid_two));
+    shared = fixture_create(&fixture, &outcome);
+    SHARED_FORK_CHECK(shared != NULL);
+    SHARED_FORK_CHECK(remove(fixture.path) == 0);
+    SHARED_FORK_CHECK(mkfifo(fixture.path, 0600) == 0);
+    pid = fork();
+    if (pid == 0) {
+        u32 preferred = 99u;
+        u32 actual = 99u;
+        CoreAppIdentitySharedOutcome refresh_outcome = core_app_identity_shared_refresh(shared);
+        CoreAppIdentitySharedOutcome resolve_outcome =
+            core_app_identity_shared_resolve(shared, k_key_c, 2u, &preferred);
+        bool child_ok = refresh_outcome.result == CORE_APP_IDENTITY_SHARED_FAILED &&
+                        refresh_outcome.stage == CORE_APP_IDENTITY_SHARED_STAGE_READ &&
+                        !refresh_outcome.changed &&
+                        resolve_outcome.result == CORE_APP_IDENTITY_SHARED_FAILED &&
+                        resolve_outcome.stage == CORE_APP_IDENTITY_SHARED_STAGE_READ &&
+                        !resolve_outcome.changed && preferred == 99u &&
+                        core_app_identity_shared_count(shared) == 2u &&
+                        core_app_identity_shared_lookup(shared, k_key_a, &actual) && actual == 1u;
+        _exit(child_ok ? 0 : 5);
+    }
+    SHARED_FORK_CHECK(pid > 0);
+    wait_result = test_waitpid_deadline(pid, &status, 3000u);
+    waited = true;
+    SHARED_FORK_CHECK(wait_result == pid);
+    SHARED_FORK_CHECK(WIFEXITED(status));
+    SHARED_FORK_CHECK(WEXITSTATUS(status) == 0);
+    ok = true;
+cleanup:
+    if (pid > 0 && !waited) (void)test_waitpid_deadline(pid, &status, 0u);
+    fixture_cleanup(&fixture, shared);
+    return ok;
+}
+
+TEST(shared_identity_fifo_data_path_fails_without_blocking) {
+    ASSERT_TRUE(shared_fifo_data_scenario());
+}
+
 TEST(shared_identity_resolve_fork_merges_stale_snapshots) {
     ASSERT_TRUE(shared_fork_resolve_scenario(false));
 }
@@ -1064,5 +1113,6 @@ TEST_MAIN_BEGIN()
     RUN_TEST(shared_identity_directory_sidecar_fails_open_before_data_access);
     RUN_TEST(shared_identity_resolve_fork_merges_stale_snapshots);
     RUN_TEST(shared_identity_resolve_fork_adopts_first_commit);
+    RUN_TEST(shared_identity_fifo_data_path_fails_without_blocking);
 #endif
 TEST_MAIN_END()

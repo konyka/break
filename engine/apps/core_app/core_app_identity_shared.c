@@ -32,7 +32,7 @@
 #define SHARED_OPEN open
 #define SHARED_CLOSE close
 #define SHARED_READ read
-#define SHARED_DATA_OPEN_FLAGS O_RDONLY
+#define SHARED_DATA_OPEN_FLAGS (O_RDONLY | O_NONBLOCK | O_CLOEXEC)
 #define SHARED_LOCK_OPEN_FLAGS (O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW)
 #define SHARED_OPEN_MODE 0600
 #endif
@@ -245,6 +245,16 @@ static CoreAppIdentitySharedOutcome shared_read_data(CoreAppIdentityShared *shar
     }
     *exists = true;
     shared->initial_creation_permitted = false;
+#if !defined(_WIN32)
+    {
+        struct stat status;
+        if (fstat(fd, &status) != 0 || !S_ISREG(status.st_mode)) {
+            (void)SHARED_CLOSE(fd);
+            return shared_outcome(CORE_APP_IDENTITY_SHARED_FAILED,
+                                  CORE_APP_IDENTITY_SHARED_STAGE_READ, false);
+        }
+    }
+#endif
     while (*size < sizeof(shared->read_buffer)) {
         int got = (int)SHARED_READ(fd, shared->read_buffer + *size,
                                    (unsigned int)(sizeof(shared->read_buffer) - *size));
