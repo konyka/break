@@ -215,6 +215,38 @@ TEST(break_net_adapter_step_lifecycle)
     SnowAcceptorDestroy(acceptor);
 }
 
+TEST(break_net_adapter_epoch_overflow_refuses_accept)
+{
+    BreakNetReactorConfig config = break_net_test_config(BREAK_NET_DRIVE_STEP);
+    BreakNetReactor *reactor = break_net_reactor_create(&config);
+    SnowAcceptor *acceptor = break_net_test_acceptor();
+    BreakNetEvent event = {0};
+    bool saw_opened = false;
+    int fd;
+    int attempts;
+    ASSERT_NOT_NULL(reactor);
+    ASSERT_NOT_NULL(acceptor);
+    ASSERT_TRUE(break_net_reactor_set_acceptor(reactor, acceptor));
+    ASSERT_TRUE(break_net_reactor_set_next_connection_epoch_for_test(reactor, 0u));
+    ASSERT_TRUE(break_net_reactor_start(reactor));
+    fd = break_net_test_connect(acceptor);
+    ASSERT_TRUE(fd >= 0);
+    for (attempts = 0; attempts < 20 &&
+         break_net_reactor_state_for_test(reactor) != 5; ++attempts) {
+        (void)break_net_reactor_step(reactor, 5);
+    }
+    ASSERT_EQ(break_net_reactor_state_for_test(reactor), 5);
+    while (break_net_reactor_poll_event(reactor, &event) == BREAK_NET_EVENT_OK) {
+        if (event.type == BREAK_NET_EVENT_CONNECTION_OPENED) saw_opened = true;
+        break_net_event_release(&event);
+    }
+    ASSERT_FALSE(saw_opened);
+    close(fd);
+    ASSERT_TRUE(break_net_reactor_stop(reactor, 1000u));
+    break_net_reactor_destroy(reactor);
+    SnowAcceptorDestroy(acceptor);
+}
+
 TEST(break_net_adapter_rejects_duplicate_start)
 {
     BreakNetReactorConfig config =
@@ -439,6 +471,7 @@ typedef struct {
     BreakNetEventType last_type;
     uint64_t last_key;
     uint64_t last_correlation;
+    uint64_t last_epoch;
     uint16_t last_message_id;
 } NetHookLog;
 
@@ -450,6 +483,7 @@ static void net_hook_record(void *user, const BreakNetEventInfo *info)
     log->last_type = info->type;
     log->last_key = info->connection_key;
     log->last_correlation = info->correlation_id;
+    log->last_epoch = info->connection_epoch;
     log->last_message_id = info->message_id;
 }
 
@@ -505,6 +539,32 @@ TEST(break_net_adapter_event_hook_reports_queued_and_dropped_events)
     break_net_reactor_destroy(reactor);
 }
 
+TEST(break_net_adapter_test_events_carry_explicit_epoch)
+{
+    BreakNetReactorConfig config = break_net_test_config(BREAK_NET_DRIVE_STEP);
+    BreakNetReactor *reactor = break_net_reactor_create(&config);
+    BreakNetEvent event = {0};
+    NetHookLog log = {0};
+    unsigned char payload[] = {1u, 2u};
+    ASSERT_NOT_NULL(reactor);
+    ASSERT_TRUE(break_net_reactor_set_event_hook(reactor, net_hook_record, &log));
+    ASSERT_TRUE(break_net_reactor_enqueue_correlated_message_with_epoch_for_test(
+        reactor, 9u, 33u, 1u, 19u, 0xabcdefu, payload, sizeof(payload)));
+    ASSERT_EQ(log.last_epoch, 19u);
+    ASSERT_EQ(break_net_reactor_poll_event(reactor, &event), BREAK_NET_EVENT_OK);
+    ASSERT_EQ(event.connection_epoch, 19u);
+    ASSERT_EQ(event.message.correlation_id, 0xabcdefu);
+    break_net_event_release(&event);
+
+    ASSERT_TRUE(break_net_reactor_enqueue_correlated_message_for_test(
+        reactor, 9u, 33u, 1u, 0xabcdefu, payload, sizeof(payload)));
+    ASSERT_EQ(log.last_epoch, 0u);
+    ASSERT_EQ(break_net_reactor_poll_event(reactor, &event), BREAK_NET_EVENT_OK);
+    ASSERT_EQ(event.connection_epoch, 0u);
+    break_net_event_release(&event);
+    break_net_reactor_destroy(reactor);
+}
+
 TEST(break_net_adapter_outbound_drain_drops_stale_uid)
 {
     BreakNetReactorConfig config = break_net_test_config(BREAK_NET_DRIVE_STEP);
@@ -520,6 +580,78 @@ TEST(break_net_adapter_outbound_drain_drops_stale_uid)
               BREAK_NET_SEND_OK);
     ASSERT_TRUE(break_net_reactor_step(reactor, 0));
     ASSERT_EQ(break_net_reactor_outbound_count(reactor), 0u);
+    ASSERT_TRUE(break_net_reactor_stop(reactor, 1000u));
+    break_net_reactor_destroy(reactor);
+    SnowAcceptorDestroy(acceptor);
+}
+
+TEST(break_net_adapter_epoch_send_and_close_are_atomic)
+{
+    BreakNetReactorConfig config = break_net_test_config(BREAK_NET_DRIVE_STEP);
+    BreakNetReactor *reactor = break_net_reactor_create(&config);
+    SnowAcceptor *acceptor = break_net_test_acceptor();
+    BreakNetOwnedMessage sent = {0};
+    unsigned char payload[4] = {1u, 2u, 3u, 4u};
+    uint64_t sent_key = 0u;
+    const uint64_t key = 0x50u;
+    ASSERT_NOT_NULL(reactor);
+    ASSERT_NOT_NULL(acceptor);
+    ASSERT_TRUE(break_net_reactor_set_acceptor(reactor, acceptor));
+    ASSERT_TRUE(break_net_reactor_start(reactor));
+    ASSERT_TRUE(break_net_reactor_add_identity_with_epoch_for_test(
+        reactor, key, 9u, NULL));
+    ASSERT_FALSE(break_net_reactor_connection_matches_epoch(NULL, key, 9u));
+    ASSERT_FALSE(break_net_reactor_connection_matches_epoch(reactor, 0u, 9u));
+    ASSERT_FALSE(break_net_reactor_connection_matches_epoch(reactor, key, 0u));
+    ASSERT_FALSE(break_net_reactor_connection_matches_epoch(reactor, key, 8u));
+    ASSERT_TRUE(break_net_reactor_connection_matches_epoch(reactor, key, 9u));
+
+    ASSERT_EQ(break_net_reactor_send_if_epoch(
+                  reactor, key, 8u, BREAK_NET_MESSAGE_ID_PING, 1u, 1u,
+                  payload, sizeof(payload)),
+              BREAK_NET_SEND_STALE);
+    ASSERT_EQ(break_net_reactor_send_if_epoch(
+                  reactor, key, 0u, BREAK_NET_MESSAGE_ID_PING, 1u, 1u,
+                  payload, sizeof(payload)),
+              BREAK_NET_SEND_STALE);
+    ASSERT_EQ(break_net_reactor_send_and_close_if_epoch(
+                  reactor, key, 8u, BREAK_NET_MESSAGE_ID_PING, 1u, 1u,
+                  payload, sizeof(payload)),
+              BREAK_NET_SEND_STALE);
+    ASSERT_EQ(break_net_reactor_outbound_count(reactor), 0u);
+    ASSERT_FALSE(break_net_reactor_close_requested_for_test(reactor, key));
+
+    ASSERT_EQ(break_net_reactor_send_if_epoch(
+                  reactor, key, 9u, BREAK_NET_MESSAGE_ID_PING, 1u, 0x77u,
+                  payload, sizeof(payload)),
+              BREAK_NET_SEND_OK);
+    ASSERT_EQ(break_net_reactor_outbound_count(reactor), 1u);
+    ASSERT_EQ(break_net_reactor_poll_outbound_for_test(reactor, &sent_key, &sent),
+              BREAK_NET_EVENT_OK);
+    ASSERT_EQ(sent_key, key);
+    ASSERT_EQ(sent.correlation_id, 0x77u);
+    break_net_message_release(&sent);
+
+    ASSERT_EQ(break_net_reactor_send_and_close_if_epoch(
+                  reactor, key, 9u, BREAK_NET_MESSAGE_ID_PING, 1u, 0x88u,
+                  payload, sizeof(payload)),
+              BREAK_NET_SEND_OK);
+    ASSERT_EQ(break_net_reactor_outbound_count(reactor), 1u);
+    ASSERT_TRUE(break_net_reactor_close_requested_for_test(reactor, key));
+    ASSERT_EQ(break_net_reactor_send_and_close_if_epoch(
+                  reactor, key, 8u, BREAK_NET_MESSAGE_ID_PING, 1u, 0x99u,
+                  payload, sizeof(payload)),
+              BREAK_NET_SEND_STALE);
+    ASSERT_EQ(break_net_reactor_send_if_epoch(
+                  reactor, key, 9u, BREAK_NET_MESSAGE_ID_PING, 1u, 0x99u,
+                  payload, sizeof(payload)),
+              BREAK_NET_SEND_CLOSED);
+    ASSERT_EQ(break_net_reactor_outbound_count(reactor), 1u);
+    ASSERT_EQ(break_net_reactor_poll_outbound_for_test(reactor, &sent_key, &sent),
+              BREAK_NET_EVENT_OK);
+    ASSERT_EQ(sent.correlation_id, 0x88u);
+    break_net_message_release(&sent);
+    break_net_reactor_retire_key_for_test(reactor, key);
     ASSERT_TRUE(break_net_reactor_stop(reactor, 1000u));
     break_net_reactor_destroy(reactor);
     SnowAcceptorDestroy(acceptor);
@@ -951,6 +1083,8 @@ TEST(break_net_adapter_loopback_close_emits_event_and_releases_identity)
     SnowTcpClient *client = NULL;
     BreakNetEvent event = {0};
     uint64_t connection_key = 0u;
+    uint64_t connection_epoch = 0u;
+    uint64_t closed_epoch = 0u;
     uint64_t deadline;
     bool saw_close = false;
 
@@ -973,6 +1107,7 @@ TEST(break_net_adapter_loopback_close_emits_event_and_releases_identity)
         if (break_net_reactor_poll_event(reactor, &event) == BREAK_NET_EVENT_OK) {
             if (event.type == BREAK_NET_EVENT_CONNECTION_OPENED) {
                 connection_key = event.connection_key;
+                connection_epoch = event.connection_epoch;
             }
             break_net_event_release(&event);
         } else {
@@ -980,6 +1115,9 @@ TEST(break_net_adapter_loopback_close_emits_event_and_releases_identity)
         }
     }
     ASSERT_TRUE(connection_key != 0u);
+    ASSERT_EQ(connection_epoch, 1u);
+    ASSERT_TRUE(break_net_reactor_connection_matches_epoch(
+        reactor, connection_key, connection_epoch));
     ASSERT_EQ(break_net_reactor_connection_identity_count_for_test(reactor), 1u);
 
     ASSERT_EQ(SnowTcpClientClose(client), SNOW_OK);
@@ -990,6 +1128,7 @@ TEST(break_net_adapter_loopback_close_emits_event_and_releases_identity)
                 (event.type == BREAK_NET_EVENT_CONNECTION_CLOSED ||
                  event.type == BREAK_NET_EVENT_TRANSPORT_ERROR)) {
                 saw_close = true;
+                closed_epoch = event.connection_epoch;
             }
             break_net_event_release(&event);
         } else {
@@ -997,6 +1136,7 @@ TEST(break_net_adapter_loopback_close_emits_event_and_releases_identity)
         }
     }
     ASSERT_TRUE(saw_close);
+    ASSERT_EQ(closed_epoch, connection_epoch);
     deadline = break_net_monotonic_us() + UINT64_C(2000000);
     while (break_net_monotonic_us() < deadline &&
            break_net_reactor_connection_identity_count_for_test(reactor) != 0u) {
@@ -1397,6 +1537,7 @@ TEST(break_net_adapter_loopback_wire_round_trip)
     size_t incoming_size = 0u;
     size_t received = 0u;
     uint64_t connection_key = 0u;
+    uint64_t opened_epoch = 0u;
     int attempts;
 
     acceptor = break_net_test_acceptor();
@@ -1427,12 +1568,19 @@ TEST(break_net_adapter_loopback_wire_round_trip)
     for (attempts = 0; attempts < 100; ++attempts) {
         if (break_net_reactor_poll_event(reactor, &event) == BREAK_NET_EVENT_OK) {
             if (event.type == BREAK_NET_EVENT_MESSAGE_RECEIVED) break;
+            if (event.type == BREAK_NET_EVENT_CONNECTION_OPENED) {
+                opened_epoch = event.connection_epoch;
+            }
             break_net_event_release(&event);
         }
         usleep(10000u);
     }
     ASSERT_EQ(event.type, BREAK_NET_EVENT_MESSAGE_RECEIVED);
     connection_key = event.connection_key;
+    ASSERT_EQ(opened_epoch, 1u);
+    ASSERT_EQ(event.connection_epoch, opened_epoch);
+    ASSERT_TRUE(break_net_reactor_connection_matches_epoch(
+        reactor, connection_key, opened_epoch));
     ASSERT_EQ(event.message.message_id, BREAK_NET_MESSAGE_ID_AUTH);
     ASSERT_EQ(event.message.protocol_version, BREAK_NET_PROTOCOL_VERSION);
     ASSERT_EQ(event.message.sequence, 7u);
@@ -2486,6 +2634,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(break_net_adapter_rejects_identity_capacity_overflow);
     RUN_TEST(break_net_adapter_acceptor_setter_is_created_only);
     RUN_TEST(break_net_adapter_step_lifecycle);
+    RUN_TEST(break_net_adapter_epoch_overflow_refuses_accept);
     RUN_TEST(break_net_adapter_rejects_duplicate_start);
     RUN_TEST(break_net_adapter_stop_is_idempotent);
     RUN_TEST(break_net_adapter_thread_lifecycle);
@@ -2498,7 +2647,9 @@ TEST_MAIN_BEGIN()
     RUN_TEST(break_net_adapter_event_queue_fifo_and_payload_ownership);
     RUN_TEST(break_net_adapter_event_queue_full_releases_owned_packet);
     RUN_TEST(break_net_adapter_event_hook_reports_queued_and_dropped_events);
+    RUN_TEST(break_net_adapter_test_events_carry_explicit_epoch);
     RUN_TEST(break_net_adapter_outbound_drain_drops_stale_uid);
+    RUN_TEST(break_net_adapter_epoch_send_and_close_are_atomic);
 #ifdef BREAK_ENABLE_CRYPTO
     RUN_TEST(break_net_adapter_send_and_close_requires_the_live_nonce);
     RUN_TEST(break_net_adapter_send_and_close_overload_leaves_the_connection_open);

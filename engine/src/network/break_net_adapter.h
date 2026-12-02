@@ -95,7 +95,8 @@ typedef enum BreakNetSendResult {
     BREAK_NET_SEND_OK = 0,
     BREAK_NET_SEND_INVALID,
     BREAK_NET_SEND_OVERLOAD,
-    BREAK_NET_SEND_CLOSED
+    BREAK_NET_SEND_CLOSED,
+    BREAK_NET_SEND_STALE
 } BreakNetSendResult;
 
 BreakNetPollResult break_net_reactor_poll_event(BreakNetReactor *reactor,
@@ -116,6 +117,19 @@ BreakNetSendResult break_net_reactor_send_correlated(BreakNetReactor *reactor,
                                                      uint16_t protocol_version,
                                                      uint64_t correlation_id,
                                                      const void *data, size_t size);
+/* Epoch-checked operations bind a queued reply to one accepted connection,
+ * even if a recycled transport slot later reuses its key. */
+bool break_net_reactor_connection_matches_epoch(
+    BreakNetReactor *reactor, uint64_t key, uint64_t epoch);
+BreakNetSendResult break_net_reactor_send_if_epoch(
+    BreakNetReactor *reactor, uint64_t key, uint64_t epoch,
+    uint16_t message_id, uint16_t protocol_version,
+    uint64_t correlation_id, const void *data, size_t size);
+/* The epoch check, enqueue and close request share the identity lock. */
+BreakNetSendResult break_net_reactor_send_and_close_if_epoch(
+    BreakNetReactor *reactor, uint64_t key, uint64_t epoch,
+    uint16_t message_id, uint16_t protocol_version,
+    uint64_t correlation_id, const void *data, size_t size);
 size_t break_net_reactor_outbound_count(BreakNetReactor *reactor);
 
 #ifdef BREAK_ENABLE_CRYPTO
@@ -166,6 +180,7 @@ typedef struct BreakNetEventInfo {
     uint64_t correlation_id;  /* MESSAGE_RECEIVED only, else 0 */
     size_t payload_size;      /* MESSAGE_RECEIVED only, else 0 */
     bool queued;
+    uint64_t connection_epoch;
 } BreakNetEventInfo;
 
 typedef void (*BreakNetEventHookFn)(void *user, const BreakNetEventInfo *info);
@@ -231,12 +246,22 @@ bool break_net_reactor_enqueue_correlated_message_for_test(
     BreakNetReactor *reactor, uint64_t connection_key, uint16_t message_id,
     uint16_t protocol_version, uint64_t correlation_id, const void *data,
     size_t size);
+bool break_net_reactor_enqueue_correlated_message_with_epoch_for_test(
+    BreakNetReactor *reactor, uint64_t connection_key, uint16_t message_id,
+    uint16_t protocol_version, uint64_t connection_epoch,
+    uint64_t correlation_id, const void *data, size_t size);
 /* Test-only: adds a live identity for key with no transport (sends to it
  * are queued but never written; do not step the reactor afterwards). With
  * BREAK_ENABLE_CRYPTO and a non-NULL nonce it carries that AUTH server
  * nonce. False when the key is already live or the table is full. */
 bool break_net_reactor_add_identity_for_test(BreakNetReactor *reactor, uint64_t key,
                                              const uint8_t nonce[16]);
+bool break_net_reactor_add_identity_with_epoch_for_test(
+    BreakNetReactor *reactor, uint64_t key, uint64_t epoch,
+    const uint8_t nonce[16]);
+/* Test-only: forces the next accept epoch; zero exercises exhaustion. */
+bool break_net_reactor_set_next_connection_epoch_for_test(
+    BreakNetReactor *reactor, uint64_t epoch);
 /* Test-only: runs the retirement a reused snow slot triggers for key. */
 void break_net_reactor_retire_key_for_test(BreakNetReactor *reactor, uint64_t key);
 /* Test-only: true when the live identity of key has a server close pending. */

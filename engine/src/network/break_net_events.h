@@ -24,6 +24,7 @@ typedef struct BreakNetEvent {
     BreakNetConnectionKey connection_key;
     uint32_t reason;
     BreakNetOwnedMessage message;
+    uint64_t connection_epoch;
 } BreakNetEvent;
 
 void break_net_event_release(BreakNetEvent *event);

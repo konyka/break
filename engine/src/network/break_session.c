@@ -40,6 +40,8 @@ typedef struct BreakSessionEntry {
     BreakConnectionKey connection;
     BreakSessionId id;
     BreakSessionState state;
+    uint64_t connection_epoch;
+    BreakSessionAuthMethod auth_method;
     bool used;
     bool auth_seen;
     bool ping_seen;
@@ -326,7 +328,9 @@ static void break_session_rate_reset(const BreakSessionManager *manager,
     }
 }
 
-bool break_session_manager_bind(BreakSessionManager *manager, BreakConnectionKey connection)
+static bool break_session_manager_bind_epoch(BreakSessionManager *manager,
+                                             BreakConnectionKey connection,
+                                             uint64_t epoch)
 {
     size_t i;
     if (manager == NULL || connection == 0u || find_entry(manager, connection) != NULL) {
@@ -340,6 +344,7 @@ bool break_session_manager_bind(BreakSessionManager *manager, BreakConnectionKey
         if (!manager->entries[i].used) {
             manager->entries[i].used = true;
             manager->entries[i].connection = connection;
+            manager->entries[i].connection_epoch = epoch;
             manager->entries[i].id = manager->next_id;
             if (manager->next_id != UINT64_MAX) {
                 ++manager->next_id;
@@ -351,6 +356,17 @@ bool break_session_manager_bind(BreakSessionManager *manager, BreakConnectionKey
         }
     }
     return false;
+}
+
+bool break_session_manager_bind(BreakSessionManager *manager, BreakConnectionKey connection)
+{
+    return break_session_manager_bind_epoch(manager, connection, 0u);
+}
+
+bool break_session_manager_bind_with_epoch(
+    BreakSessionManager *manager, BreakConnectionKey connection, uint64_t epoch)
+{
+    return epoch != 0u && break_session_manager_bind_epoch(manager, connection, epoch);
 }
 
 bool break_session_manager_transition(BreakSessionManager *manager,
@@ -396,6 +412,31 @@ bool break_session_manager_auth_succeeded(BreakSessionManager *manager,
     }
 #endif
     return transitioned;
+}
+
+bool break_session_manager_auth_succeeded_external(
+    BreakSessionManager *manager, BreakConnectionKey connection,
+    uint64_t epoch, BreakSessionAuthMethod method)
+{
+    BreakSessionEntry *entry;
+    if (manager == NULL || method != BREAK_SESSION_AUTH_EXTERNAL_MTLS || epoch == 0u) {
+        return false;
+    }
+    entry = find_entry(manager, connection);
+    if (entry == NULL || entry->state != BREAK_SESSION_NEW ||
+        entry->connection_epoch != epoch ||
+        !break_net_reactor_connection_matches_epoch(manager->reactor, connection, epoch)) {
+        return false;
+    }
+    if (!break_session_manager_begin_auth(manager, connection) ||
+        !break_session_manager_auth_succeeded(manager, connection)) {
+        return false;
+    }
+    entry->auth_method = method;
+#ifdef BREAK_ENABLE_CRYPTO
+    entry->key_id_valid = false;
+#endif
+    return true;
 }
 
 bool break_session_manager_close(BreakSessionManager *manager,
@@ -513,6 +554,7 @@ static bool break_session_auth_v2_received(
         return break_session_auth_fail(manager, event->connection_key,
                                        BREAK_SESSION_APPLY_INVALID);
     }
+    entry->auth_method = BREAK_SESSION_AUTH_V2;
     return break_session_record(manager, BREAK_SESSION_APPLY_OK);
 }
 
@@ -648,27 +690,35 @@ bool break_session_manager_apply_adapter_event(BreakSessionManager *manager,
     switch (event->type) {
     case BREAK_NET_EVENT_CONNECTION_OPENED:
         if (entry != NULL && manager->next_id != UINT64_MAX) {
-            /* A CLOSED entry is finalized only after the reactor queue drains,
-             * so its OPENED is always a successor. A CLOSING entry is reclaimed
-             * only when its old nonce differs from the live identity's nonce:
-             * that proves snow retired the old identity and reused its slot. */
-            bool reclaim = entry->state == BREAK_SESSION_CLOSED;
+            bool reclaim = false;
+            if (event->connection_epoch != 0u && entry->connection_epoch != 0u) {
+                reclaim = event->connection_epoch != entry->connection_epoch;
+            } else if (event->connection_epoch == 0u && entry->connection_epoch == 0u) {
+                /* Legacy manual events retain CLOSED rebinding and the nonce
+                 * proof for a CLOSING entry. Directory events never use it. */
+                reclaim = entry->state == BREAK_SESSION_CLOSED;
 #ifdef BREAK_ENABLE_CRYPTO
-            u8 live_nonce[16] = {0};
-            if (entry->state == BREAK_SESSION_CLOSING && entry->server_nonce_valid &&
-                break_session_auth_configured_internal() &&
-                break_net_reactor_auth_server_nonce_for_session(
-                    manager->reactor, event->connection_key, live_nonce)) {
-                reclaim = !break_session_nonce_equal(live_nonce, entry->server_nonce);
-            }
-            break_session_wipe(live_nonce, sizeof(live_nonce));
+                u8 live_nonce[16] = {0};
+                if (entry->state == BREAK_SESSION_CLOSING && entry->server_nonce_valid &&
+                    break_session_auth_configured_internal() &&
+                    break_net_reactor_auth_server_nonce_for_session(
+                        manager->reactor, event->connection_key, live_nonce)) {
+                    reclaim = !break_session_nonce_equal(live_nonce, entry->server_nonce);
+                }
+                break_session_wipe(live_nonce, sizeof(live_nonce));
 #endif
+            }
             if (reclaim) {
                 BreakConnectionKey key = entry->connection;
-                break_session_state_store(entry, BREAK_SESSION_CLOSED);
+                if (entry->state == BREAK_SESSION_NEW) {
+                    entry->state = BREAK_SESSION_CLOSED;
+                } else {
+                    break_session_state_store(entry, BREAK_SESSION_CLOSED);
+                }
                 memset(entry, 0, sizeof(*entry));
                 entry->used = true;
                 entry->connection = key;
+                entry->connection_epoch = event->connection_epoch;
                 entry->id = manager->next_id++;
                 entry->state = BREAK_SESSION_NEW;
                 break_session_rate_reset(manager, entry);
@@ -688,7 +738,10 @@ bool break_session_manager_apply_adapter_event(BreakSessionManager *manager,
                                             ? BREAK_SESSION_APPLY_STALE
                                             : BREAK_SESSION_APPLY_DUPLICATE);
         }
-        handled = break_session_manager_bind(manager, event->connection_key);
+        handled = event->connection_epoch != 0u
+                      ? break_session_manager_bind_with_epoch(
+                            manager, event->connection_key, event->connection_epoch)
+                      : break_session_manager_bind(manager, event->connection_key);
 #ifdef BREAK_ENABLE_CRYPTO
         if (handled) {
             entry = find_entry(manager, event->connection_key);
@@ -701,12 +754,16 @@ bool break_session_manager_apply_adapter_event(BreakSessionManager *manager,
                                      BREAK_SESSION_APPLY_INVALID);
     case BREAK_NET_EVENT_CONNECTION_CLOSED:
     case BREAK_NET_EVENT_TRANSPORT_ERROR:
-        handled = break_session_manager_close(manager, event->connection_key, event->reason);
+        handled = entry != NULL && entry->connection_epoch == event->connection_epoch &&
+                  break_session_manager_close(manager, event->connection_key, event->reason);
         return break_session_record(manager, handled ? BREAK_SESSION_APPLY_OK :
                                      (entry == NULL ? BREAK_SESSION_APPLY_UNKNOWN :
                                       BREAK_SESSION_APPLY_STALE));
     case BREAK_NET_EVENT_MESSAGE_RECEIVED:
         if (entry == NULL) return break_session_record(manager, BREAK_SESSION_APPLY_UNKNOWN);
+        if (entry->connection_epoch != event->connection_epoch) {
+            return break_session_record(manager, BREAK_SESSION_APPLY_STALE);
+        }
         if (entry->state == BREAK_SESSION_CLOSING || entry->state == BREAK_SESSION_CLOSED) {
             return break_session_record(manager, BREAK_SESSION_APPLY_STALE);
         }
@@ -1025,6 +1082,15 @@ BreakSessionState break_session_manager_state(const BreakSessionManager *manager
     }
     entry = find_const_entry(manager, connection);
     return entry == NULL ? BREAK_SESSION_UNKNOWN : entry->state;
+}
+
+BreakSessionAuthMethod break_session_manager_auth_method(
+    const BreakSessionManager *manager, BreakConnectionKey connection)
+{
+    const BreakSessionEntry *entry;
+    if (manager == NULL) return BREAK_SESSION_AUTH_NONE;
+    entry = find_const_entry(manager, connection);
+    return entry == NULL ? BREAK_SESSION_AUTH_NONE : entry->auth_method;
 }
 
 BreakSessionId break_session_manager_session_id(const BreakSessionManager *manager,

@@ -48,6 +48,54 @@ static uint64_t break_session_monotonic_us(void)
            (uint64_t)now.tv_nsec / UINT64_C(1000);
 }
 
+static const BreakNetMessageRegistry *test_directory_registry(void)
+{
+    static BreakNetMessageRegistry registry;
+    static bool initialized;
+    if (!initialized) {
+        break_net_message_registry_init(&registry);
+        const u16 ids[4] = {0x4010u, 0x4011u, 0x4012u, 0x4013u};
+        const usize sizes[4] = {12u, 40u, 64u, 12352u};
+        for (u32 i = 0; i < 4u; ++i) {
+            const BreakNetMessageDefinition definition = {
+                ids[i], 1u, 1u, sizes[i], BREAK_NET_MESSAGE_PHASE_AUTHENTICATED,
+                BREAK_NET_DUPLICATE_IDEMPOTENT
+            };
+            if (!break_net_message_registry_register(&registry, &definition)) abort();
+        }
+        initialized = true;
+    }
+    return &registry;
+}
+
+static BreakNetReactor *make_step_reactor_with_registry(void)
+{
+    BreakNetReactorConfig config = {0};
+    config.drive_mode = BREAK_NET_DRIVE_STEP;
+    config.max_connections = 4u;
+    BreakNetReactor *reactor = break_net_reactor_create(&config);
+    if (reactor == NULL || !break_net_reactor_set_registry(
+                              reactor, test_directory_registry())) {
+        break_net_reactor_destroy(reactor);
+        return NULL;
+    }
+    return reactor;
+}
+
+static BreakSessionManager *make_manager(BreakNetReactor *reactor, u64 first_id)
+{
+    BreakSessionConfig config = {0};
+    config.max_sessions = 4u;
+    config.first_session_id = first_id;
+    config.registry = test_directory_registry();
+    BreakSessionManager *manager = break_session_manager_create(&config);
+    if (manager == NULL || !break_session_manager_attach_reactor(manager, reactor)) {
+        break_session_manager_destroy(manager);
+        return NULL;
+    }
+    return manager;
+}
+
 static const uint8_t k_payload[] = {0x10u, 0x20u, 0x30u, 0x40u};
 static size_t g_auth_dispatches;
 static bool g_handler_result = true;
@@ -314,6 +362,138 @@ TEST(break_envelope_correlation_rejects_malformed_extension)
     ASSERT_EQ(decoded.payload_size, sizeof(max_payload));
 }
 
+TEST(stale_message_cannot_auth_write_reply_or_close_successor)
+{
+    BreakNetReactor *reactor = make_step_reactor_with_registry();
+    BreakSessionManager *manager = make_manager(reactor, 1u);
+    ASSERT_NOT_NULL(reactor);
+    ASSERT_NOT_NULL(manager);
+    const uint64_t key = 41u;
+    ASSERT_TRUE(break_net_reactor_add_identity_with_epoch_for_test(
+        reactor, key, 2u, NULL));
+    ASSERT_TRUE(break_session_manager_bind_with_epoch(manager, key, 1u));
+    ASSERT_FALSE(break_session_manager_auth_succeeded_external(
+        manager, key, 1u, BREAK_SESSION_AUTH_EXTERNAL_MTLS));
+    ASSERT_FALSE(break_session_manager_auth_succeeded_external(
+        manager, key, 2u, BREAK_SESSION_AUTH_EXTERNAL_MTLS));
+    ASSERT_EQ(break_session_manager_auth_method(manager, key),
+              BREAK_SESSION_AUTH_NONE);
+    const u8 request[40] = {0};
+    ASSERT_EQ(break_net_reactor_send_if_epoch(
+                  reactor, key, 1u, 0x4011u, 1u, 9u, request, sizeof(request)),
+              BREAK_NET_SEND_STALE);
+    ASSERT_EQ(break_net_reactor_send_and_close_if_epoch(
+                  reactor, key, 1u, 0x4011u, 1u, 9u, request, sizeof(request)),
+              BREAK_NET_SEND_STALE);
+    ASSERT_EQ(break_net_reactor_outbound_count(reactor), 0u);
+    ASSERT_FALSE(break_net_reactor_close_requested_for_test(reactor, key));
+    ASSERT_TRUE(break_net_reactor_connection_matches_epoch(reactor, key, 2u));
+    break_session_manager_destroy(manager);
+    break_net_reactor_destroy(reactor);
+}
+
+TEST(external_mtls_authenticates_without_auth_v2_key_id)
+{
+    BreakNetReactor *reactor = make_step_reactor_with_registry();
+    BreakSessionManager *manager = make_manager(reactor, 10u);
+    const uint64_t key = 42u;
+    ASSERT_NOT_NULL(reactor);
+    ASSERT_NOT_NULL(manager);
+    ASSERT_FALSE(break_session_manager_bind_with_epoch(manager, key, 0u));
+    ASSERT_EQ(break_session_manager_state(manager, key), BREAK_SESSION_UNKNOWN);
+    ASSERT_TRUE(break_net_reactor_add_identity_with_epoch_for_test(
+        reactor, key, 7u, NULL));
+    ASSERT_TRUE(break_session_manager_bind_with_epoch(manager, key, 7u));
+    ASSERT_FALSE(break_session_manager_auth_succeeded_external(
+        manager, key, 0u, BREAK_SESSION_AUTH_EXTERNAL_MTLS));
+    ASSERT_FALSE(break_session_manager_auth_succeeded_external(
+        manager, key, 7u, BREAK_SESSION_AUTH_V2));
+    ASSERT_FALSE(break_session_manager_auth_succeeded_external(
+        manager, key, 8u, BREAK_SESSION_AUTH_EXTERNAL_MTLS));
+    ASSERT_EQ(break_session_manager_state(manager, key), BREAK_SESSION_NEW);
+    ASSERT_TRUE(break_session_manager_auth_succeeded_external(
+        manager, key, 7u, BREAK_SESSION_AUTH_EXTERNAL_MTLS));
+    ASSERT_EQ(break_session_manager_state(manager, key), BREAK_SESSION_AUTHENTICATED);
+    ASSERT_EQ(break_session_manager_auth_method(manager, key),
+              BREAK_SESSION_AUTH_EXTERNAL_MTLS);
+    ASSERT_FALSE(break_session_manager_auth_succeeded_external(
+        manager, key, 7u, BREAK_SESSION_AUTH_EXTERNAL_MTLS));
+#ifdef BREAK_ENABLE_CRYPTO
+    {
+        u8 key_id[8];
+        ASSERT_FALSE(break_session_manager_key_id(manager, key, key_id));
+    }
+#endif
+    break_session_manager_destroy(manager);
+    break_net_reactor_destroy(reactor);
+}
+
+TEST(old_close_cannot_clear_successor_session)
+{
+    BreakNetReactor *reactor = make_step_reactor_with_registry();
+    BreakSessionManager *manager = make_manager(reactor, 20u);
+    const uint64_t key = 43u;
+    BreakNetEvent event = {0};
+    BreakSessionId first_id;
+    const u8 request[40] = {0};
+    ASSERT_NOT_NULL(reactor);
+    ASSERT_NOT_NULL(manager);
+    event.type = BREAK_NET_EVENT_CONNECTION_OPENED;
+    event.connection_key = key;
+    event.connection_epoch = 1u;
+    ASSERT_TRUE(break_session_manager_apply_adapter_event(manager, &event));
+    first_id = break_session_manager_session_id(manager, key);
+    event.connection_epoch = 2u;
+    ASSERT_TRUE(break_session_manager_apply_adapter_event(manager, &event));
+    ASSERT_EQ(break_session_manager_state(manager, key), BREAK_SESSION_NEW);
+    ASSERT_TRUE(break_session_manager_session_id(manager, key) != first_id);
+
+    event.type = BREAK_NET_EVENT_CONNECTION_CLOSED;
+    event.connection_epoch = 1u;
+    ASSERT_FALSE(break_session_manager_apply_adapter_event(manager, &event));
+    ASSERT_EQ(break_session_manager_last_result(manager), BREAK_SESSION_APPLY_STALE);
+    ASSERT_EQ(break_session_manager_state(manager, key), BREAK_SESSION_NEW);
+    ASSERT_TRUE(break_net_reactor_enqueue_correlated_message_with_epoch_for_test(
+        reactor, key, 0x4011u, 1u, 1u, 9u, request, sizeof(request)));
+    ASSERT_EQ(break_session_manager_poll_adapter(manager, 1u), 1u);
+    ASSERT_EQ(break_session_manager_last_result(manager), BREAK_SESSION_APPLY_STALE);
+    ASSERT_EQ(break_session_manager_state(manager, key), BREAK_SESSION_NEW);
+
+    event.connection_epoch = 2u;
+    ASSERT_TRUE(break_session_manager_apply_adapter_event(manager, &event));
+    ASSERT_EQ(break_session_manager_state(manager, key), BREAK_SESSION_CLOSING);
+    break_session_manager_destroy(manager);
+    break_net_reactor_destroy(reactor);
+}
+
+#ifdef BREAK_ENABLE_CRYPTO
+TEST(successor_recycling_preserves_auth_configuration_accounting)
+{
+    BreakNetReactor *reactor = make_step_reactor_with_registry();
+    BreakSessionManager *manager = make_manager(reactor, 30u);
+    BreakSessionConfig other_config = {0};
+    BreakSessionManager *other = break_session_manager_create(&other_config);
+    BreakNetEvent opened = {0};
+    bool clear_rejected;
+    ASSERT_NOT_NULL(reactor);
+    ASSERT_NOT_NULL(manager);
+    ASSERT_NOT_NULL(other);
+    ASSERT_TRUE(break_session_manager_bind(other, 0x999u));
+    ASSERT_TRUE(break_session_manager_begin_auth(other, 0x999u));
+    opened.type = BREAK_NET_EVENT_CONNECTION_OPENED;
+    opened.connection_key = 44u;
+    opened.connection_epoch = 1u;
+    ASSERT_TRUE(break_session_manager_apply_adapter_event(manager, &opened));
+    opened.connection_epoch = 2u;
+    ASSERT_TRUE(break_session_manager_apply_adapter_event(manager, &opened));
+    clear_rejected = !break_session_set_auth(NULL, NULL);
+    break_session_manager_destroy(other);
+    break_session_manager_destroy(manager);
+    break_net_reactor_destroy(reactor);
+    ASSERT_TRUE(clear_rejected);
+}
+#endif
+
 TEST(break_session_legal_transitions_and_unknown_connection)
 {
     BreakSessionConfig config = {0};
@@ -444,7 +624,7 @@ TEST(break_session_applies_adapter_lifecycle_without_taking_payload_ownership)
     ASSERT_FALSE(break_session_manager_apply_adapter_event(manager, &message));
     ASSERT_FALSE(break_session_manager_apply_adapter_event(manager, &closed));
     ASSERT_FALSE(break_session_manager_apply_adapter_event(manager, &(BreakNetEvent){
-        BREAK_NET_EVENT_MESSAGE_RECEIVED, 0x99u, 0u, {0}
+        BREAK_NET_EVENT_MESSAGE_RECEIVED, 0x99u, 0u, {0}, 0u
     }));
 
     break_net_event_release(&opened);
@@ -1711,6 +1891,8 @@ TEST(break_session_auth_v2_loopback_authenticates)
     ASSERT_TRUE(break_session_auth_wait_terminal(&fixture));
     ASSERT_EQ(break_session_manager_state(fixture.manager, fixture.key),
               BREAK_SESSION_AUTHENTICATED);
+    ASSERT_EQ(break_session_manager_auth_method(fixture.manager, fixture.key),
+              BREAK_SESSION_AUTH_V2);
     break_session_auth_fixture_close(&fixture);
     ASSERT_TRUE(break_session_set_auth(NULL, NULL));
 }
@@ -4031,6 +4213,9 @@ TEST_MAIN_BEGIN()
     RUN_TEST(break_envelope_correlation_id_round_trips_on_the_wire);
     RUN_TEST(break_envelope_uncorrelated_frames_keep_the_base_layout);
     RUN_TEST(break_envelope_correlation_rejects_malformed_extension);
+    RUN_TEST(stale_message_cannot_auth_write_reply_or_close_successor);
+    RUN_TEST(external_mtls_authenticates_without_auth_v2_key_id);
+    RUN_TEST(old_close_cannot_clear_successor_session);
     RUN_TEST(break_session_legal_transitions_and_unknown_connection);
     RUN_TEST(break_session_rejects_backward_transition_and_duplicate_auth);
     RUN_TEST(break_session_rejects_stale_event_after_close);
@@ -4053,6 +4238,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(break_session_registry_enroll_messages_match_crypto_mode);
     RUN_TEST(break_session_registry_has_physics_sync_messages);
 #ifdef BREAK_ENABLE_CRYPTO
+    RUN_TEST(successor_recycling_preserves_auth_configuration_accounting);
     RUN_TEST(break_session_max_age_expires_at_poll);
     RUN_TEST(break_session_max_age_fails_closed_when_the_clock_fails);
     RUN_TEST(break_session_max_age_closes_a_session_authenticated_without_a_clock);

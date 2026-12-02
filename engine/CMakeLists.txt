@@ -1010,7 +1010,7 @@ if(BREAK_ENABLE_SNOWFLAKE)
         target_compile_definitions(break_net PUBLIC BREAK_ENABLE_CRYPTO=1)
         target_link_libraries(break_net PUBLIC break_crypto)
     endif()
-    # Test variant: same sources with the BREAK_NET_TESTING seams (fault
+    # Test variant: same sources with the BREAK_NET_TESTING seams (fault/epoch
     # injection, step delay, queue probes, auth snapshot hook). Only the
     # break_net/break_session unit tests link it; the editor and every other
     # consumer link the seam-free break_net (test_release_config_contract).

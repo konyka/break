@@ -57,6 +57,12 @@ typedef enum BreakSessionState {
     BREAK_SESSION_UNKNOWN
 } BreakSessionState;
 
+typedef enum BreakSessionAuthMethod {
+    BREAK_SESSION_AUTH_NONE = 0,
+    BREAK_SESSION_AUTH_V2,
+    BREAK_SESSION_AUTH_EXTERNAL_MTLS
+} BreakSessionAuthMethod;
+
 typedef enum BreakSessionEvent {
     BREAK_SESSION_EVENT_AUTHENTICATED = 0
 } BreakSessionEvent;
@@ -131,9 +137,17 @@ void break_session_manager_destroy(BreakSessionManager *manager);
  * max_events bounds CLOSED finalization, not the capacity-bounded expiry scan. */
 size_t break_session_manager_poll(BreakSessionManager *manager, uint32_t max_events);
 bool break_session_manager_bind(BreakSessionManager *manager, BreakConnectionKey connection);
+/* Directory connections always bind to a nonzero accept epoch. */
+bool break_session_manager_bind_with_epoch(
+    BreakSessionManager *manager, BreakConnectionKey connection, uint64_t epoch);
 bool break_session_manager_begin_auth(BreakSessionManager *manager, BreakConnectionKey connection);
 bool break_session_manager_auth_succeeded(BreakSessionManager *manager,
                                           BreakConnectionKey connection);
+/* Authenticates a NEW session only while epoch names both its entry and the
+ * live transport identity. External mTLS never manufactures an AUTH v2 key id. */
+bool break_session_manager_auth_succeeded_external(
+    BreakSessionManager *manager, BreakConnectionKey connection,
+    uint64_t epoch, BreakSessionAuthMethod method);
 bool break_session_manager_close(BreakSessionManager *manager,
                                   BreakConnectionKey connection, uint32_t reason);
 bool break_session_manager_transition(BreakSessionManager *manager,
@@ -236,6 +250,8 @@ size_t break_session_manager_poll_adapter(BreakSessionManager *manager,
                                            uint32_t max_events);
 BreakSessionState break_session_manager_state(const BreakSessionManager *manager,
                                                BreakConnectionKey connection);
+BreakSessionAuthMethod break_session_manager_auth_method(
+    const BreakSessionManager *manager, BreakConnectionKey connection);
 BreakSessionId break_session_manager_session_id(const BreakSessionManager *manager,
                                                 BreakConnectionKey connection);
 BreakSessionApplyResult break_session_manager_last_result(
