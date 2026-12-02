@@ -1006,7 +1006,9 @@ if(BREAK_ENABLE_SNOWFLAKE)
     # never the !BREAK_ENABLE_SNOWFLAKE stub surface.
     target_compile_definitions(break_net PUBLIC BREAK_ENABLE_SNOWFLAKE=1)
     if(BREAK_ENABLE_CRYPTO)
-        target_sources(break_net PRIVATE src/network/break_enroll.c)
+        target_sources(break_net PRIVATE
+            src/network/break_enroll.c
+            src/network/break_identity_directory_wire.c)
         target_compile_definitions(break_net PUBLIC BREAK_ENABLE_CRYPTO=1)
         target_link_libraries(break_net PUBLIC break_crypto)
     endif()
@@ -7520,6 +7522,18 @@ endif()
         set_tests_properties(test_break_net_registry PROPERTIES
             TIMEOUT 20 LABELS "network;snowflake;registry")
 
+        if(BREAK_ENABLE_CRYPTO)
+            add_executable(test_break_identity_directory_wire
+                tests/test_break_identity_directory_wire.c)
+            target_include_directories(test_break_identity_directory_wire PRIVATE
+                ${CMAKE_CURRENT_SOURCE_DIR}/src ${TEST_INCLUDE_DIRS})
+            target_link_libraries(test_break_identity_directory_wire PRIVATE break_net_test)
+            add_test(NAME test_break_identity_directory_wire
+                COMMAND test_break_identity_directory_wire)
+            set_tests_properties(test_break_identity_directory_wire PROPERTIES
+                TIMEOUT 20 LABELS "network;snowflake;identity-directory")
+        endif()
+
         add_executable(test_break_replication tests/test_break_replication.c)
         target_include_directories(test_break_replication PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/src ${TEST_INCLUDE_DIRS})
@@ -8830,6 +8844,14 @@ endif()
         src/network/break_prediction.c src/network/break_prediction_wire.c)
     target_include_directories(fuzz_prediction_wire PRIVATE ${TEST_INCLUDE_DIRS})
 
+    if(BREAK_ENABLE_SNOWFLAKE AND BREAK_ENABLE_CRYPTO)
+        add_executable(fuzz_break_identity_directory_wire EXCLUDE_FROM_ALL
+            tests/fuzz_break_identity_directory_wire.c)
+        target_include_directories(fuzz_break_identity_directory_wire PRIVATE
+            ${TEST_INCLUDE_DIRS})
+        target_link_libraries(fuzz_break_identity_directory_wire PRIVATE break_net)
+    endif()
+
     # Mutation fuzzer for break_crash_symbols_open, the untrusted ELF/Mach-O
     # (thin or universal) symbol-file parser the server-side crash symbol store
     # runs on files it is handed. Seeds from a real binary and checks open and
@@ -8982,6 +9004,12 @@ endif()
         set_tests_properties(fuzz_runtime_metrics_decompress_smoke PROPERTIES LABELS "fuzz")
         add_test(NAME fuzz_prediction_wire_smoke COMMAND fuzz_prediction_wire 2000 89)
         set_tests_properties(fuzz_prediction_wire_smoke PROPERTIES LABELS "fuzz")
+        if(TARGET fuzz_break_identity_directory_wire)
+            add_test(NAME fuzz_break_identity_directory_wire_smoke
+                COMMAND fuzz_break_identity_directory_wire --seed 97 --iterations 2000)
+            set_tests_properties(fuzz_break_identity_directory_wire_smoke PROPERTIES
+                LABELS "fuzz")
+        endif()
         add_test(NAME fuzz_break_online_voice_smoke COMMAND fuzz_break_online_voice 2000 43)
         if(TARGET fuzz_crash_symbols)
             add_test(NAME fuzz_crash_symbols_smoke COMMAND fuzz_crash_symbols 2000 59)
