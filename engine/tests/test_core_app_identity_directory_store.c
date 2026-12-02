@@ -660,6 +660,67 @@ TEST(missing_corrupt_or_deleted_data_is_not_recreated) {
     store_fixture_cleanup(&fixture);
 }
 
+TEST(existing_resolve_rejects_live_data_deletion) {
+    StoreFixture fixture;
+    CoreAppIdentityDirectoryStoreOutcome outcome;
+    CoreAppIdentityDirectoryStore *store;
+    BreakIdentityDirectoryRecord record;
+    BreakIdentityDirectorySnapshot confirmed;
+    store_fixture_init(&fixture, "directory_existing_deleted_data");
+    store = create_initialized_store(&fixture, &outcome);
+    ASSERT_NOT_NULL(store);
+    outcome = core_app_identity_directory_store_resolve(store, k_key_a, 3u, &record);
+    ASSERT_EQ(outcome.result, CORE_APP_IDENTITY_DIRECTORY_STORE_OK);
+    confirmed = *core_app_identity_directory_store_snapshot(store);
+    ASSERT_EQ(remove(fixture.path), 0);
+
+    outcome = core_app_identity_directory_store_resolve(store, k_key_a, 7u, &record);
+    ASSERT_EQ(outcome.result, CORE_APP_IDENTITY_DIRECTORY_STORE_FAILED);
+    ASSERT_EQ(outcome.stage, CORE_APP_IDENTITY_DIRECTORY_STORE_STAGE_READ);
+    ASSERT_EQ(outcome.changed, false);
+    ASSERT_TRUE(memcmp(core_app_identity_directory_store_snapshot(store), &confirmed,
+                       sizeof(confirmed)) == 0);
+    ASSERT_FALSE(core_app_identity_directory_store_needs_recovery(store));
+    ASSERT_FALSE(store_path_exists(fixture.path));
+    ASSERT_TRUE(core_app_identity_directory_store_destroy(store));
+    store_fixture_cleanup(&fixture);
+}
+
+TEST(existing_resolve_rejects_replaced_sidecar) {
+    StoreFixture fixture;
+    CoreAppIdentityDirectoryStoreOutcome outcome;
+    CoreAppIdentityDirectoryStore *store;
+    BreakIdentityDirectoryRecord record;
+    BreakIdentityDirectorySnapshot confirmed;
+    static char before[STORE_TEST_MAX_TEXT + 1u];
+    usize before_size = 0u;
+    char replacement[320];
+    store_fixture_init(&fixture, "directory_existing_replaced_sidecar");
+    store = create_initialized_store(&fixture, &outcome);
+    ASSERT_NOT_NULL(store);
+    outcome = core_app_identity_directory_store_resolve(store, k_key_a, 3u, &record);
+    ASSERT_EQ(outcome.result, CORE_APP_IDENTITY_DIRECTORY_STORE_OK);
+    confirmed = *core_app_identity_directory_store_snapshot(store);
+    ASSERT_TRUE(store_read_bytes(fixture.path, before, sizeof(before), &before_size));
+    ASSERT_EQ(snprintf(replacement, sizeof(replacement), "%s.replace", fixture.lock_path) > 0, 1);
+    (void)remove(replacement);
+    ASSERT_TRUE(store_write_text(replacement,
+                                 "# core_app remote identity directory 1\n"
+                                 "epoch ffffffffffffffffffffffffffffffff\n"));
+    ASSERT_EQ(rename(replacement, fixture.lock_path), 0);
+
+    outcome = core_app_identity_directory_store_resolve(store, k_key_a, 7u, &record);
+    ASSERT_EQ(outcome.result, CORE_APP_IDENTITY_DIRECTORY_STORE_CONFLICT);
+    ASSERT_EQ(outcome.stage, CORE_APP_IDENTITY_DIRECTORY_STORE_STAGE_LOCK);
+    ASSERT_EQ(outcome.changed, false);
+    ASSERT_TRUE(memcmp(core_app_identity_directory_store_snapshot(store), &confirmed,
+                       sizeof(confirmed)) == 0);
+    ASSERT_FALSE(core_app_identity_directory_store_needs_recovery(store));
+    ASSERT_TRUE(store_text_equals(fixture.path, before, before_size));
+    ASSERT_TRUE(core_app_identity_directory_store_destroy(store));
+    store_fixture_cleanup(&fixture);
+}
+
 TEST(missing_replaced_and_symlinked_sidecar_are_rejected) {
     StoreFixture fixture;
     CoreAppIdentityDirectoryStoreOutcome outcome;
@@ -843,6 +904,7 @@ TEST(pending_record_is_not_resolvable_and_confirmed_reads_remain_available) {
     CoreAppIdentityDirectoryStoreOutcome outcome;
     CoreAppIdentityDirectoryStore *store;
     BreakIdentityDirectoryRecord record;
+    BreakIdentityDirectorySnapshot confirmed;
     store_fixture_init(&fixture, "directory_confirmed_pending");
     store = create_initialized_store(&fixture, &outcome);
     ASSERT_NOT_NULL(store);
@@ -852,9 +914,13 @@ TEST(pending_record_is_not_resolvable_and_confirmed_reads_remain_available) {
         store, PLATFORM_ATOMIC_RENAMED_DURABILITY_UNKNOWN);
     outcome = core_app_identity_directory_store_resolve(store, k_key_b, 5u, &record);
     ASSERT_EQ(outcome.result, CORE_APP_IDENTITY_DIRECTORY_STORE_RETRY_LATER);
+    confirmed = *core_app_identity_directory_store_snapshot(store);
     outcome = core_app_identity_directory_store_resolve(store, k_key_a, 7u, &record);
     ASSERT_EQ(outcome.result, CORE_APP_IDENTITY_DIRECTORY_STORE_OK);
     ASSERT_EQ(record.preferred_slot, 2u);
+    ASSERT_TRUE(memcmp(core_app_identity_directory_store_snapshot(store), &confirmed,
+                       sizeof(confirmed)) == 0);
+    ASSERT_TRUE(core_app_identity_directory_store_needs_recovery(store));
     outcome = core_app_identity_directory_store_resolve(store, k_key_b, 7u, &record);
     ASSERT_EQ(outcome.result, CORE_APP_IDENTITY_DIRECTORY_STORE_RETRY_LATER);
     ASSERT_EQ(core_app_identity_directory_store_snapshot(store)->revision, 1u);
@@ -865,6 +931,46 @@ TEST(pending_record_is_not_resolvable_and_confirmed_reads_remain_available) {
     outcome = core_app_identity_directory_store_resolve(store, k_key_b, 7u, &record);
     ASSERT_EQ(outcome.result, CORE_APP_IDENTITY_DIRECTORY_STORE_OK);
     ASSERT_EQ(record.preferred_slot, 5u);
+    ASSERT_TRUE(core_app_identity_directory_store_destroy(store));
+    store_fixture_cleanup(&fixture);
+}
+
+TEST(failed_confirmed_read_during_pending_preserves_both_states) {
+    StoreFixture fixture;
+    CoreAppIdentityDirectoryStoreOutcome outcome;
+    CoreAppIdentityDirectoryStore *store;
+    BreakIdentityDirectoryRecord record;
+    BreakIdentityDirectorySnapshot confirmed;
+    static char pending_text[STORE_TEST_MAX_TEXT + 1u];
+    usize pending_text_size = 0u;
+    char replacement[320];
+    store_fixture_init(&fixture, "directory_pending_failed_confirmed_read");
+    store = create_initialized_store(&fixture, &outcome);
+    ASSERT_NOT_NULL(store);
+    outcome = core_app_identity_directory_store_resolve(store, k_key_a, 2u, &record);
+    ASSERT_EQ(outcome.result, CORE_APP_IDENTITY_DIRECTORY_STORE_OK);
+    core_app_identity_directory_store_inject_commit_for_test(
+        store, PLATFORM_ATOMIC_RENAMED_DURABILITY_UNKNOWN);
+    outcome = core_app_identity_directory_store_resolve(store, k_key_b, 5u, &record);
+    ASSERT_EQ(outcome.result, CORE_APP_IDENTITY_DIRECTORY_STORE_RETRY_LATER);
+    confirmed = *core_app_identity_directory_store_snapshot(store);
+    ASSERT_TRUE(store_read_bytes(fixture.path, pending_text, sizeof(pending_text),
+                                 &pending_text_size));
+    ASSERT_EQ(snprintf(replacement, sizeof(replacement), "%s.replace", fixture.lock_path) > 0, 1);
+    (void)remove(replacement);
+    ASSERT_TRUE(store_write_text(replacement,
+                                 "# core_app remote identity directory 1\n"
+                                 "epoch ffffffffffffffffffffffffffffffff\n"));
+    ASSERT_EQ(rename(replacement, fixture.lock_path), 0);
+
+    outcome = core_app_identity_directory_store_resolve(store, k_key_a, 7u, &record);
+    ASSERT_EQ(outcome.result, CORE_APP_IDENTITY_DIRECTORY_STORE_CONFLICT);
+    ASSERT_EQ(outcome.changed, false);
+    ASSERT_TRUE(memcmp(core_app_identity_directory_store_snapshot(store), &confirmed,
+                       sizeof(confirmed)) == 0);
+    ASSERT_EQ(core_app_identity_directory_store_snapshot(store)->revision, 1u);
+    ASSERT_TRUE(core_app_identity_directory_store_needs_recovery(store));
+    ASSERT_TRUE(store_text_equals(fixture.path, pending_text, pending_text_size));
     ASSERT_TRUE(core_app_identity_directory_store_destroy(store));
     store_fixture_cleanup(&fixture);
 }
@@ -1014,12 +1120,15 @@ TEST_MAIN_BEGIN()
     RUN_TEST(strict_data_format_rejects_noncanonical_and_invalid_snapshots);
     RUN_TEST(uppercase_trailing_bytes_and_oversize_data_are_rejected);
     RUN_TEST(missing_corrupt_or_deleted_data_is_not_recreated);
+    RUN_TEST(existing_resolve_rejects_live_data_deletion);
+    RUN_TEST(existing_resolve_rejects_replaced_sidecar);
     RUN_TEST(missing_replaced_and_symlinked_sidecar_are_rejected);
     RUN_TEST(owner_only_modes_are_enforced_on_reopen);
     RUN_TEST(capacity_1024_and_existing_identity_at_capacity);
     RUN_TEST(rename_unknown_requires_identical_recommit);
     RUN_TEST(pending_snapshot_is_not_published_when_identical_recommit_fails);
     RUN_TEST(pending_record_is_not_resolvable_and_confirmed_reads_remain_available);
+    RUN_TEST(failed_confirmed_read_during_pending_preserves_both_states);
     RUN_TEST(recovery_rejects_old_visible_content_without_overwriting);
     RUN_TEST(recover_without_pending_is_a_conflict);
 #if defined(CORE_APP_IDENTITY_DIRECTORY_STORE_TEST_WRAP_FS)

@@ -670,6 +670,24 @@ CoreAppIdentityDirectoryStoreOutcome core_app_identity_directory_store_resolve(
     }
     existing = store_find(&store->last_confirmed, key_id);
     if (existing) {
+        if (store->has_pending) {
+            if (!store_encode(&store->pending_commit, store->pending_text,
+                              sizeof(store->pending_text), &store->pending_text_size)) {
+                return store_outcome(CORE_APP_IDENTITY_DIRECTORY_STORE_CONFLICT,
+                                     CORE_APP_IDENTITY_DIRECTORY_STORE_STAGE_RECOVER, false);
+            }
+            outcome = store_prepare_visible(store, store->pending_text,
+                                            store->pending_text_size, false);
+        } else {
+            if (!store_encode(&store->last_confirmed, store->confirmed_text,
+                              sizeof(store->confirmed_text), &store->confirmed_text_size)) {
+                return store_outcome(CORE_APP_IDENTITY_DIRECTORY_STORE_FAILED,
+                                     CORE_APP_IDENTITY_DIRECTORY_STORE_STAGE_WRITE, false);
+            }
+            outcome = store_prepare_visible(store, store->confirmed_text,
+                                            store->confirmed_text_size, false);
+        }
+        if (outcome.result != CORE_APP_IDENTITY_DIRECTORY_STORE_OK) return outcome;
         *out_record = *existing;
         return store_outcome(CORE_APP_IDENTITY_DIRECTORY_STORE_OK,
                              CORE_APP_IDENTITY_DIRECTORY_STORE_STAGE_NONE, false);
