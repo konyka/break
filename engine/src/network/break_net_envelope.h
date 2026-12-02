@@ -61,11 +61,20 @@ typedef enum BreakNetEnvelopeResult {
 BreakNetEnvelopeResult break_net_envelope_encode(const BreakNetEnvelope *envelope,
                                                   uint8_t *buffer, size_t buffer_size,
                                                   size_t *encoded_size);
+BreakNetEnvelopeResult break_net_envelope_encode_with_registry(
+    const BreakNetMessageRegistry *registry, const BreakNetEnvelope *envelope,
+    uint8_t *buffer, size_t buffer_size, size_t *encoded_size);
 BreakNetEnvelopeResult break_net_envelope_decode(const uint8_t *buffer, size_t buffer_size,
                                                   BreakNetEnvelope *envelope);
+BreakNetEnvelopeResult break_net_envelope_decode_with_registry(
+    const BreakNetMessageRegistry *registry, const uint8_t *buffer,
+    size_t buffer_size, BreakNetEnvelope *envelope);
 BreakNetEnvelopeResult break_net_envelope_decode_with_context(
     BreakNetEnvelopeContext *context, const uint8_t *buffer, size_t buffer_size,
     BreakNetEnvelope *envelope);
+BreakNetEnvelopeResult break_net_envelope_decode_with_context_and_registry(
+    const BreakNetMessageRegistry *registry, BreakNetEnvelopeContext *context,
+    const uint8_t *buffer, size_t buffer_size, BreakNetEnvelope *envelope);
 
 #ifdef __cplusplus
 }

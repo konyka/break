@@ -156,6 +156,7 @@ struct BreakNetReactor {
     BreakNetReactorConfig config;
     SnowNetThread *SnowThread;
     SnowAcceptor *acceptor;
+    const BreakNetMessageRegistry *registry;
     enum BreakNetState state;
     atomic_flag step_driver;
     PlatformMutex lifecycle_mutex;
@@ -199,6 +200,13 @@ struct BreakNetReactor {
     BreakNetAdmissionState *admission;
 };
 
+static const BreakNetMessageRegistry *break_net_selected_registry(
+    const BreakNetReactor *reactor)
+{
+    return reactor->registry != NULL
+               ? reactor->registry : break_net_message_registry_default();
+}
+
 /* Received-message view over a decoded envelope, keeping its correlation
  * ID (the envelope correlation extension). */
 static BreakNetMessageResult break_net_view_from_envelope(
@@ -218,7 +226,7 @@ static BreakNetMessageResult break_net_view_from_envelope(
  * pre-TLS parser body, extracted unchanged: plaintext-mode wire behavior is
  * byte-identical to before. */
 static SnowNbPacket break_net_parse_plaintext_frame(
-    SnowNetworkBuffer *buffer, SnowConnection *connection,
+    BreakNetReactor *reactor, SnowNetworkBuffer *buffer, SnowConnection *connection,
     BreakNetEnvelopeContext *envelope_context)
 {
     uint8_t header[BREAK_NET_ENVELOPE_HEADER_SIZE];
@@ -250,8 +258,9 @@ static SnowNbPacket break_net_parse_plaintext_frame(
             free(frame_header);
             return kSnowNbPacketErr;
         }
-        if (break_net_envelope_decode_with_context(envelope_context,
-                                                   frame_header, frame_size, &envelope) != BREAK_NET_ENVELOPE_OK) {
+        if (break_net_envelope_decode_with_context_and_registry(
+                break_net_selected_registry(reactor), envelope_context,
+                frame_header, frame_size, &envelope) != BREAK_NET_ENVELOPE_OK) {
             free(frame_header);
             return kSnowNbPacketErr;
         }
@@ -408,7 +417,7 @@ static SnowNbPacket break_net_parser_tls(BreakNetReactor *reactor,
      * LESS; intermediate FULLs each consumed ciphertext. */
     for (;;) {
         SnowNbPacket result =
-            break_net_parse_plaintext_frame(connection_context->tls_plain,
+            break_net_parse_plaintext_frame(reactor, connection_context->tls_plain,
                                             connection,
                                             &connection_context->envelope);
         SnowRecvContext *entry;
@@ -424,8 +433,9 @@ static SnowNbPacket break_net_parser_tls(BreakNetReactor *reactor,
             SnowRecvContextBuffer(entry, &data, &size);
             event.type = BREAK_NET_EVENT_MESSAGE_RECEIVED;
             event.connection_key = (uint64_t)SnowConnectionUid(connection);
-            if (break_net_envelope_decode((const uint8_t *)data, size, &envelope) ==
-                    BREAK_NET_ENVELOPE_OK &&
+            if (break_net_envelope_decode_with_registry(
+                    break_net_selected_registry(reactor), (const uint8_t *)data,
+                    size, &envelope) == BREAK_NET_ENVELOPE_OK &&
                 break_net_view_from_envelope(&view, &envelope) == BREAK_NET_MESSAGE_OK &&
                 break_net_message_copy(&event.message, &view) == BREAK_NET_MESSAGE_OK) {
                 if (!break_net_event_push(reactor, &event)) {
@@ -452,7 +462,7 @@ static SnowNbPacket break_net_parser(SnowNetworkBuffer *buffer,
     BreakNetConnectionContext *connection_context =
         (BreakNetConnectionContext *)SnowConnectionUser(connection);
     if (reactor == NULL || reactor->tls_ctx == NULL) {
-        return break_net_parse_plaintext_frame(buffer, connection,
+        return break_net_parse_plaintext_frame(reactor, buffer, connection,
             connection_context != NULL ? &connection_context->envelope : NULL);
     }
     return break_net_parser_tls(reactor, buffer, connection, connection_context);
@@ -614,8 +624,9 @@ static void break_net_on_packet(SnowConnection *connection,
         SnowRecvContextBuffer(entry, &data, &size);
         event.type = BREAK_NET_EVENT_MESSAGE_RECEIVED;
         event.connection_key = (uint64_t)SnowConnectionUid(connection);
-        if (break_net_envelope_decode((const uint8_t *)data, size, &envelope) !=
-                BREAK_NET_ENVELOPE_OK ||
+        if (break_net_envelope_decode_with_registry(
+                break_net_selected_registry(reactor), (const uint8_t *)data,
+                size, &envelope) != BREAK_NET_ENVELOPE_OK ||
             break_net_view_from_envelope(&view, &envelope) != BREAK_NET_MESSAGE_OK ||
             break_net_message_copy(&event.message, &view) != BREAK_NET_MESSAGE_OK) {
             break_net_event_release(&event);
@@ -946,8 +957,9 @@ static void break_net_drain_outbound(BreakNetReactor *reactor)
             envelope.payload = command->message.data;
             envelope.payload_size = command->message.size;
             status = command->message.sequence != 0u &&
-                     break_net_envelope_encode(&envelope, encoded, sizeof(encoded), &encoded_size) ==
-                         BREAK_NET_ENVELOPE_OK
+                     break_net_envelope_encode_with_registry(
+                         break_net_selected_registry(reactor), &envelope,
+                         encoded, sizeof(encoded), &encoded_size) == BREAK_NET_ENVELOPE_OK
                          ? SNOW_OK
                          : SNOW_ERR_INVAL;
             if (status == SNOW_OK) {
@@ -1165,6 +1177,20 @@ bool break_net_reactor_set_acceptor(BreakNetReactor *reactor, void *acceptor)
     platform_mutex_lock(&reactor->lifecycle_mutex);
     if (reactor->state == BREAK_NET_STATE_CREATED) {
         reactor->acceptor = (SnowAcceptor *)acceptor;
+        accepted = true;
+    }
+    platform_mutex_unlock(&reactor->lifecycle_mutex);
+    return accepted;
+}
+
+bool break_net_reactor_set_registry(BreakNetReactor *reactor,
+                                    const BreakNetMessageRegistry *registry)
+{
+    bool accepted = false;
+    if (reactor == NULL || registry == NULL) return false;
+    platform_mutex_lock(&reactor->lifecycle_mutex);
+    if (reactor->state == BREAK_NET_STATE_CREATED) {
+        reactor->registry = registry;
         accepted = true;
     }
     platform_mutex_unlock(&reactor->lifecycle_mutex);

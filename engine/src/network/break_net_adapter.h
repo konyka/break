@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "network/break_net_events.h"
+#include "network/break_net_message_registry.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -43,6 +44,9 @@ void break_net_reactor_destroy(BreakNetReactor *reactor);
 bool break_net_reactor_start(BreakNetReactor *reactor);
 /* Borrowed caller-owned Snowflake acceptor; valid only before start. */
 bool break_net_reactor_set_acceptor(BreakNetReactor *reactor, void *acceptor);
+/* CREATED state only. The registry is borrowed and must outlive the reactor. */
+bool break_net_reactor_set_registry(
+    BreakNetReactor *reactor, const BreakNetMessageRegistry *registry);
 
 typedef struct BreakNetTlsConfig {
     const char *cert_file;   /* PEM; server cert — required */

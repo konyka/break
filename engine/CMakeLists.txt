@@ -7512,6 +7512,14 @@ endif()
         set_tests_properties(test_break_net_adapter PROPERTIES
             TIMEOUT 20 LABELS "network;snowflake")
 
+        add_executable(test_break_net_registry tests/test_break_net_registry.c)
+        target_include_directories(test_break_net_registry PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/src ${TEST_INCLUDE_DIRS})
+        target_link_libraries(test_break_net_registry PRIVATE break_net_test)
+        add_test(NAME test_break_net_registry COMMAND test_break_net_registry)
+        set_tests_properties(test_break_net_registry PROPERTIES
+            TIMEOUT 20 LABELS "network;snowflake;registry")
+
         add_executable(test_break_replication tests/test_break_replication.c)
         target_include_directories(test_break_replication PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/src ${TEST_INCLUDE_DIRS})
