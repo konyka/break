@@ -5665,6 +5665,42 @@ endif()
         target_include_directories(test_core_app_identity_shared_process PRIVATE ${TEST_INCLUDE_DIRS})
     endif()
 
+    if(UNIX AND TARGET break_net AND BREAK_ENABLE_CRYPTO)
+        add_executable(test_core_app_identity_directory_store
+            tests/test_core_app_identity_directory_store.c
+            apps/core_app/core_app_identity_directory_store.c
+            src/platform/keyring_lock.c src/platform/platform_fs.c)
+        set_property(TARGET test_core_app_identity_directory_store PROPERTY C_STANDARD 11)
+        target_include_directories(test_core_app_identity_directory_store PRIVATE
+            ${TEST_INCLUDE_DIRS})
+        target_compile_definitions(test_core_app_identity_directory_store PRIVATE
+            CORE_APP_IDENTITY_DIRECTORY_STORE_TESTING=1)
+        target_link_libraries(test_core_app_identity_directory_store PRIVATE break_net m)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+            target_compile_definitions(test_core_app_identity_directory_store PRIVATE
+                CORE_APP_IDENTITY_DIRECTORY_STORE_TEST_WRAP_FS=1)
+            target_link_options(test_core_app_identity_directory_store PRIVATE
+                "-Wl,--wrap=fsync" "-Wl,--wrap=rename")
+        endif()
+        add_test(NAME test_core_app_identity_directory_store
+            COMMAND test_core_app_identity_directory_store)
+        set_tests_properties(test_core_app_identity_directory_store PROPERTIES
+            LABELS "headless;core_app;identity-directory" TIMEOUT 60)
+
+        add_executable(test_core_app_identity_directory_store_process
+            tests/test_core_app_identity_directory_store_process.c
+            apps/core_app/core_app_identity_directory_store.c
+            src/platform/keyring_lock.c src/platform/platform_fs.c)
+        set_property(TARGET test_core_app_identity_directory_store_process PROPERTY C_STANDARD 11)
+        target_include_directories(test_core_app_identity_directory_store_process PRIVATE
+            ${TEST_INCLUDE_DIRS})
+        target_link_libraries(test_core_app_identity_directory_store_process PRIVATE break_net m)
+        add_test(NAME test_core_app_identity_directory_store_process
+            COMMAND test_core_app_identity_directory_store_process)
+        set_tests_properties(test_core_app_identity_directory_store_process PROPERTIES
+            LABELS "headless;core_app;identity-directory" TIMEOUT 60)
+    endif()
+
     add_executable(test_core_app_runtime tests/test_core_app_runtime.c
         apps/core_app/core_app_gpu.c
         apps/core_app/core_app_mesh.c)
