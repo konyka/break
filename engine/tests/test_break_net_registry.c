@@ -121,6 +121,11 @@ static bool break_net_registry_test_receive(BreakNetReactor *reactor, int fd,
     return received == size;
 }
 
+TEST(null_reactor_registry_selection_uses_default) {
+    ASSERT_TRUE(break_net_reactor_selected_registry_for_test(NULL) ==
+                break_net_message_registry_default());
+}
+
 TEST(custom_registry_does_not_change_default_codec) {
     BreakNetMessageRegistry registry;
     break_net_message_registry_init(&registry);
@@ -294,6 +299,7 @@ TEST(reactor_uses_borrowed_registry_for_real_adapter_traffic) {
 }
 
 TEST_MAIN_BEGIN()
+    RUN_TEST(null_reactor_registry_selection_uses_default);
     RUN_TEST(custom_registry_does_not_change_default_codec);
     RUN_TEST(reactor_registry_is_created_only_and_borrowed);
     RUN_TEST(reactor_uses_borrowed_registry_for_real_adapter_traffic);

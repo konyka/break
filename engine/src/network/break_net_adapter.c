@@ -210,9 +210,17 @@ struct BreakNetReactor {
 static const BreakNetMessageRegistry *break_net_selected_registry(
     const BreakNetReactor *reactor)
 {
-    return reactor->registry != NULL
+    return reactor != NULL && reactor->registry != NULL
                ? reactor->registry : break_net_message_registry_default();
 }
+
+#ifdef BREAK_NET_TESTING
+const BreakNetMessageRegistry *break_net_reactor_selected_registry_for_test(
+    const BreakNetReactor *reactor)
+{
+    return break_net_selected_registry(reactor);
+}
+#endif
 
 /* Received-message view over a decoded envelope, keeping its correlation
  * ID (the envelope correlation extension). */

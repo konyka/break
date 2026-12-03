@@ -414,13 +414,14 @@ static void assert_bootstrap_rejected_without_write(const char *name, int reject
     config = client_config(&fixture, &clock, &random);
     if (rejection == 0) {
         config.ca_file = fixture.wrong_ca;
-        config.cert_file = fixture.wrong_client_cert;
-        config.key_file = fixture.wrong_client_key;
     } else if (rejection == 1) {
         config.server_name = "wrong.localhost";
     } else if (rejection == 3) {
         config.cert_file = NULL;
         config.key_file = NULL;
+    } else if (rejection == 4) {
+        config.cert_file = fixture.wrong_client_cert;
+        config.key_file = fixture.wrong_client_key;
     }
     client = break_identity_directory_client_create(&config);
     ASSERT_NOT_NULL(client);
@@ -438,6 +439,11 @@ TEST(client_rejects_wrong_ca_dns_missing_ip_san_and_certless_without_writes)
     assert_bootstrap_rejected_without_write("client_wrong_dns", 1);
     assert_bootstrap_rejected_without_write("client_missing_ip_san", 2);
     assert_bootstrap_rejected_without_write("client_certless", 3);
+}
+
+TEST(client_rejects_wrong_client_certificate_without_writes)
+{
+    assert_bootstrap_rejected_without_write("client_wrong_client_certificate", 4);
 }
 
 TEST(client_initial_full_can_complete_after_runtime_deadline)
@@ -990,6 +996,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(client_real_mtls_ip_bootstrap_resolve_snapshot_and_tls_floor);
     RUN_TEST(client_real_mtls_explicit_localhost_verification);
     RUN_TEST(client_rejects_wrong_ca_dns_missing_ip_san_and_certless_without_writes);
+    RUN_TEST(client_rejects_wrong_client_certificate_without_writes);
     RUN_TEST(client_initial_full_can_complete_after_runtime_deadline);
     RUN_TEST(client_initial_full_timeout_is_bounded_and_never_succeeds);
     RUN_TEST(client_runtime_connect_timeout_and_tcp_destroy);

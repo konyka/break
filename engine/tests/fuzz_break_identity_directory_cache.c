@@ -25,6 +25,8 @@ typedef struct Reference {
 typedef struct FuzzStats {
     unsigned long valid_full;
     unsigned long valid_resolve;
+    unsigned long post_base_resolve;
+    unsigned long changed_preference;
     unsigned long truncation;
     unsigned long wrong_epoch;
     unsigned long wrong_revision;
@@ -292,6 +294,41 @@ static bool mutate_missing_record(BreakIdentityDirectoryCache *cache,
                            "FULL without a confirmed record was not a conflict");
 }
 
+static bool mutate_confirmed_preference(BreakIdentityDirectoryCache *cache,
+                                        const Reference *reference, FuzzStats *stats)
+{
+    BreakIdentityDirectoryCache before = *cache;
+    BreakIdentityDirectoryResolveResult result;
+    const ReferenceRecord *record = NULL;
+    u32 start;
+    if (reference->base_count == 0u) return fail("changed-preference mutation needs a base");
+    start = rnd() % reference->count;
+    for (u32 i = 0u; i < reference->count; ++i) {
+        const ReferenceRecord *candidate =
+            &reference->records[(start + i) % reference->count];
+        if (candidate->in_base) {
+            record = candidate;
+            break;
+        }
+    }
+    if (record == NULL) return fail("changed-preference mutation found no confirmed key");
+    memset(&result, 0, sizeof(result));
+    result.status = BREAK_IDENTITY_DIRECTORY_OK;
+    result.preferred_slot = (record->preferred_slot + 1u + rnd() % 7u) % 8u;
+    result.revision = reference->base_count;
+    memcpy(result.key_id, record->key_id, 8u);
+    result.epoch = reference->epoch;
+    if (break_identity_directory_cache_apply_resolve(cache, &result) !=
+        BREAK_IDENTITY_DIRECTORY_CACHE_CONFLICT) {
+        return fail("changed preference for a confirmed key was not a conflict");
+    }
+    if (memcmp(cache, &before, sizeof(*cache)) != 0) {
+        return fail("changed-preference RESOLVE mutated the cache");
+    }
+    ++stats->changed_preference;
+    return check_cache(cache, reference);
+}
+
 static bool apply_mutation(BreakIdentityDirectoryCache *cache, const Reference *reference,
                            u32 kind, FuzzStats *stats)
 {
@@ -402,6 +439,13 @@ static bool run_iteration(FuzzStats *stats)
                           stats)) {
         return false;
     }
+    if (reference.base_count == 0u &&
+        !apply_valid_full(&cache, &reference, UINT64_MAX, stats)) {
+        return false;
+    }
+    if (!apply_valid_resolve(&cache, &reference, reference.count, stats)) return false;
+    ++stats->post_base_resolve;
+    if (!mutate_confirmed_preference(&cache, &reference, stats)) return false;
     if (!apply_mutation(&cache, &reference, (u32)(current_iteration % 6ul), stats)) {
         return false;
     }
@@ -445,17 +489,20 @@ int main(int argc, char **argv)
         if (!run_iteration(&stats)) return 1;
     }
     if (iterations >= 6ul &&
-        (stats.truncation == 0ul || stats.wrong_epoch == 0ul ||
+        (stats.post_base_resolve == 0ul || stats.changed_preference == 0ul ||
+         stats.truncation == 0ul || stats.wrong_epoch == 0ul ||
          stats.wrong_revision == 0ul || stats.wrong_hash == 0ul ||
          stats.missing_record == 0ul || stats.overlays_reduced == 0ul)) {
         fail("mutation or overlay coverage was empty");
         return 1;
     }
     printf("fuzz_break_identity_directory_cache: seed=%lu iterations=%lu "
-           "valid_full=%lu valid_resolve=%lu truncation=%lu wrong_epoch=%lu "
-           "wrong_revision=%lu wrong_hash=%lu missing_record=%lu overlays_reduced=%lu\n",
+           "valid_full=%lu valid_resolve=%lu post_base_resolve=%lu changed_preference=%lu "
+           "truncation=%lu wrong_epoch=%lu wrong_revision=%lu wrong_hash=%lu "
+           "missing_record=%lu overlays_reduced=%lu\n",
            current_seed, iterations, stats.valid_full, stats.valid_resolve,
-           stats.truncation, stats.wrong_epoch, stats.wrong_revision, stats.wrong_hash,
-           stats.missing_record, stats.overlays_reduced);
+           stats.post_base_resolve, stats.changed_preference, stats.truncation,
+           stats.wrong_epoch, stats.wrong_revision, stats.wrong_hash, stats.missing_record,
+           stats.overlays_reduced);
     return 0;
 }

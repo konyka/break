@@ -200,6 +200,10 @@ bool break_net_reactor_set_event_hook(BreakNetReactor *reactor,
 /* Test seams below exist only in the break_net_test library
  * (BREAK_NET_TESTING=1); the shipped break_net carries none of them. */
 
+/* Test-only: exposes the adapter's registry selection, including NULL input. */
+const BreakNetMessageRegistry *break_net_reactor_selected_registry_for_test(
+    const BreakNetReactor *reactor);
+
 /* Test-only: the per-IP admission table size. */
 size_t break_net_reactor_admission_ip_capacity_for_test(void);
 /* Test-only: run the admission check for ip at now_ms (monotonic ms) on the
