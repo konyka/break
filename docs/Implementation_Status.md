@@ -15515,7 +15515,7 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **CRLF 行长度**（`scenario.c` `level_user_stream_read_line`）：容量检查在换行判断之前，511 字节内容加 CRLF 的行被流读取拒绝，整块解析器却接受。先判换行；`test_core_app_runtime` 新增该边界用例，恢复旧顺序判红。
 - **三维裁剪缺进程内测试**：设计 §4 列出的测试不存在，新增 `world_prediction_interest_full_culls_by_the_3d_distance`（半径 3，A(0,0,0)、B(1,2,2)、C(2,2,2)）；z 读不到时判红。测试辅助函数加了 z 轴。
 - **文档**：level users 设计与 `core_app_integration.md` 的「8 槽 × 519 tick = 4152 条、超过 64 KiB」更正为 513 tick、4104 条（文件约 64,823 字节，未超 64 KiB），测试注释同步；三维设计补 §6（线格式在所有 prediction 模式都变了、补测试）；身份目录设计补 §8；头文件补匿名模式下槽编号可关联会话的说明、目录保存策略、legacy 互斥范围；`core_app_network.h` 的 “either acceleration” 改为 “any”；组裁剪测试注释改为说明 `authenticate_for_test` 不设 key_id。
-- **未修**：level 物理半径 guard（`level_radius` 为 0 时不应裁剪）无专门测试；整块解析器的 byte-cap、NUL 与超长行用例对实现变化不敏感；三维 golden 只覆盖部分组件。
+- **未修**：level 物理半径 guard（`level_radius` 为 0 时不应裁剪）无专门测试（已于 2026-12-03 补 `level_user_interest_zero_radius_does_not_cull_by_physics`）；整块解析器的 byte-cap、NUL 与超长行用例对实现变化不敏感；三维 golden 只覆盖部分组件。
 - **验证**：Snowflake 构建（Metal、网络开）`test_core_app_net_transport` 131/131、`test_core_app_runtime` 89/89；上述每个新用例都做了变异验证（共 12 项变异，全部判红后恢复）；Snowflake 网络相关 CTest 子集 90/90；本机全量 Metal 470/470、MoltenVK 473/473（各 10 项条件跳过）。
 
 本提交自身的远端工作流结果不在此预写。
@@ -15612,5 +15612,18 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **问题二**：`fuzz_core_app_identity_shared` 只打印 `accepted`，拒绝的输入一律算通过，所以“解析器拒绝一切”的回归不会被 `fuzz_core_app_identity_shared_smoke` 发现。现在先要求未变异种子被接受、恰为 2 条且规范重编码一致，结束时 `accepted == 0` 判失败。变异验证：把 parse 改成恒返回 `FAILED` 后 smoke 退出 1；恢复后 seed 97、2000 次 `accepted=76`，退出 0。
 - **文档修正**：`docs/design/security_threat_model.md` 不再笼统写“支持的平台 owner-only”，改为 POSIX 0600、Win32 ACL 继承父目录；`docs/cross_engine/missing_capabilities.md` 注明真实场景中两个 core_app 实例是先后运行，并发写者来自独立 helper 进程，两个 core_app 进程没有同时争锁。
 - **本机验证（macOS）**：Metal 全量 472/472、MoltenVK 全量 475/475（各含既有条件 skip），Snowflake 网络树定向 94/94；新增测试与 fuzz 源在 `-Wall -Wextra -Wshadow -Wpedantic` 下无诊断。
+
+本提交自身的远端工作流结果不在此预写。
+
+## 复查既有未解决项并补 level 物理半径 guard 测试（2026-12-03）
+
+远端无新提交（HEAD 与 `origin/master` 同为 `1675e6ff`）。本轮不引入功能，只逐项复查此前记录的未解决项，补一个缺失的测试，并修正已经过期的清单。
+
+- **已补测试**：`core_app_net_transport.c:1474` 的 `interest->level_radius != 0u` guard 先前没有专门测试。新增 `level_user_interest_zero_radius_does_not_cull_by_physics`：`prediction_interest_radius=10`、`level_user_interest_radius=0`、`level_users` 开启，三名用户中 B 置为非 live、C 的物理 x 置为 100，A 的视图仍须包含三个槽。变异验证：去掉该 guard 后此用例判红（`has_entity(view_a, slots[1])` 为 false），恢复后 142/142。
+- **依赖环卡死已不存在**：`runtime_reload_deps.c:274` 的 `drop_loop_members` 配合 `break_asset_graph_dependents` 的传递闭包，覆盖 3 节点及更长的环；自环被 `asset_graph.c:138` 在入图时拒绝；只有部分成员入队时 `next_ready` 直接放行，不会停滞；`dependents` 返回 OVERLOAD 时环内成员的依赖集大小相同，`next_ready` 会把它们一并当作非阻塞者，退化为排序精度下降而不是死循环；`take_riders` 的 `rider_count` 至少为 1，`coalesced` 不会下溢。现有 26 例全部通过，缺口只是没有 3 节点环与“入队后才 OVERLOAD”的用例。
+- **metrics push 的 256 字节问题已修**：256 是响应缓冲区而非请求体上限，`8fbdaf28` 已把判定改为 `status == 200 && (BHTTP_OK || BHTTP_ERR_TOO_BIG)`（`runtime_metrics_push_http.c:31`），回归测试为 `a_200_answer_with_a_large_body_is_still_ok`。请求体上限是 65536 字节，先计长再按 OVERLOAD 拒发，不截断。
+- **编辑器热重载悬空引用已修**：`40317e8f` 让 `editor_hot_reload.c:340` 在图重建时改绑、在图消失时销毁 deps；队列里的陈旧 id 由 `break_runtime_reload_deps_set_graph` 按 `contains` 剔除，且 id 是 `u64` 而非指针。
+- **ECS O(n²) 仍保持“决定不修”**：`ecs.c:640` 的空闲栈线性扫描加 memmove，上限为 `ECS_MAX_ENTITIES` 65536，core_app 实际只有 10 个实体；最坏情况需要已认证服务端构造，为 CPU 开销而非内存安全问题。
+- **本机验证（macOS）**：Metal 全量 472/472、MoltenVK 全量 475/475（各含既有条件 skip）；Snowflake 网络树定向 96/96，其中 `test_core_app_net_transport` 142/142、`test_runtime_reload_deps` 26/26、`test_runtime_metrics_push_http` 全通过。新测试在 `-Wall -Wextra -Wshadow` 下无诊断。
 
 本提交自身的远端工作流结果不在此预写。

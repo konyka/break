@@ -2312,3 +2312,7 @@ POSIX 的 `O_NOFOLLOW|O_CLOEXEC`、0600、`fstat` 普通文件检查与既有清
 ### 补充（2026-12-02）：共享身份目录数据文件
 
 `--identity-directory-shared-file` 的数据文件在 POSIX 上以非阻塞方式打开，并且必须是普通文件。FIFO、目录或设备文件会使 refresh/resolve 返回 `FAILED/READ`，transport 保留上次快照，并按现有规则在下一个 60 tick 周期重试，不会卡住 owner 线程。`fuzz_core_app_identity_shared_smoke` 现在要求种子被接受、且至少接受一个变异输入，否则判失败。
+
+### 补充（2026-12-03）：level 用户兴趣半径为 0
+
+不传 `--level-user-interest-radius` 时 `level_radius` 为 0，物理位置完全不参与裁剪：非 live 或任意远的 level 用户仍会出现在他人的预测视图中，只有 `--prediction-interest-radius` 的整数半径和同组规则生效。CLI 拒绝显式传 0，所以这只在该选项缺省时出现。该语义由 `level_user_interest_zero_radius_does_not_cull_by_physics` 钉住。

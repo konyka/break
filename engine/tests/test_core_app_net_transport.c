@@ -7840,6 +7840,67 @@ TEST(prediction_anonymous_requires_world_replication_and_prediction) {
 }
 
 
+/* Without --level-user-interest-radius the physics position never culls:
+ * only the integer prediction radius applies, even for far or dead users. */
+TEST(level_user_interest_zero_radius_does_not_cull_by_physics) {
+    AspectTransportFixture fixture;
+    CoreAppNetWorldTestView view;
+    const BreakConnectionKey keys[3] = {0x9b01u, 0x9b02u, 0x9b03u};
+    CoreAppLevelUserIntent intents[CORE_APP_LEVEL_USERS_MAX];
+    CoreAppLevelUserState states[3];
+    int slots[3] = {-1, -1, -1};
+    bool ready;
+    u32 count = 0u;
+    memset(&fixture, 0, sizeof(fixture));
+    fixture.config.prediction = true;
+    fixture.config.level_users = true;
+    fixture.config.prediction_interest_radius = 10u;
+    fixture.config.level_user_interest_radius = 0u;
+    ready = world_fixture_start_with(&fixture, "core_app_level_interest_zero.port", true, false) &&
+            world_fixture_open(&fixture, keys[0]) &&
+            break_net_reactor_enqueue_opened_for_test(fixture.reactor, keys[1]) &&
+            break_net_reactor_enqueue_opened_for_test(fixture.reactor, keys[2]);
+    if (ready) {
+        world_fixture_tick(&fixture);
+        for (u32 i = 0u; ready && i < 3u; ++i) {
+            ready = world_fixture_welcome(&fixture, keys[i]) &&
+                    core_app_net_transport_prediction_open_for_test(fixture.transport, keys[i]);
+            slots[i] = core_app_net_transport_world_slot_for_test(fixture.transport, keys[i]);
+        }
+    }
+    ASSERT_TRUE(ready);
+    count = fixture.hooks.level_user_intents(fixture.hooks.user, 1u, intents,
+                                             CORE_APP_LEVEL_USERS_MAX);
+    ASSERT_EQ(count, 3u);
+    memset(states, 0, sizeof(states));
+    for (u32 i = 0u; i < 3u; ++i) {
+        states[i].slot = intents[i].slot;
+        states[i].session = intents[i].session;
+        states[i].flags = CORE_APP_LEVEL_USER_LIVE | CORE_APP_LEVEL_USER_GROUNDED;
+    }
+    states[1].flags = 0u;
+    states[2].x = 100.0f;
+    fixture.hooks.level_user_states(fixture.hooks.user, 1u, 1u, states, 3u);
+    core_app_net_transport_world_prediction_sync_for_test(fixture.transport);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view) && view.created);
+    {
+        BreakWorldSnapshot *snapshot =
+            break_world_snapshot_build(view.authoritative, view.schemas, fixture.tick + 1u);
+        BreakWorldSnapshot *view_a =
+            snapshot ? core_app_net_transport_world_prediction_view_for_test(fixture.transport,
+                                                                            keys[0], snapshot)
+                     : NULL;
+        ASSERT_NOT_NULL(view_a);
+        ASSERT_TRUE(break_world_snapshot_has_entity(view_a, view.prediction_slots[slots[0]]));
+        ASSERT_TRUE(break_world_snapshot_has_entity(view_a, view.prediction_slots[slots[1]]));
+        ASSERT_TRUE(break_world_snapshot_has_entity(view_a, view.prediction_slots[slots[2]]));
+        break_world_snapshot_release(view_a);
+        break_world_snapshot_release(snapshot);
+    }
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    aspect_fixture_dispose(&fixture);
+}
+
 /* --level-user-interest-radius: cull by the physics position, not the
  * integer prediction body. */
 TEST(level_user_interest_culls_by_physics_distance) {
@@ -9776,6 +9837,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(prediction_anonymous_off_keeps_the_key_id_component);
     RUN_TEST(prediction_anonymous_requires_world_replication_and_prediction);
     RUN_TEST(level_user_interest_culls_by_physics_distance);
+    RUN_TEST(level_user_interest_zero_radius_does_not_cull_by_physics);
     RUN_TEST(level_user_interest_requires_level_users);
     RUN_TEST(interest_cull_fixed_objects_drops_distant_diagnostic_objects);
     RUN_TEST(interest_cull_fixed_objects_requires_a_physical_radius);
