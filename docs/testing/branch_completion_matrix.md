@@ -12,7 +12,7 @@ Task 1 基线：`0d6c3167c2ea1a003ce1e108052f6538436be1b9`；提交范围命令�
 - NEGATIVE_CONTROL：故意失败或一次性诊断，只允许留在历史，不作为产品变更。
 - PORT：有效行为尚未合入，指向对应 P1–P10 子项目。
 
-测试证据只记录实际执行结果。Task 1 未运行产品测试，其静态项保留 `NOT RUN`；尚未到执行阶段的 QNX/独立工具项目为 `PLANNED`。静态 Git 检查不等于测试通过。Task 2 只把下方 `e9272031265c` 与 `7aacf49c8f4b` 两行更新为本工作树的实际完成状态和 focused 收据；其他分支状态不变，Task 4/5 必须替换对应 macOS/Core App 的 `NOT RUN`。
+测试证据只记录实际执行结果。Task 1 未运行产品测试，其静态项保留 `NOT RUN`；尚未到执行阶段的 QNX/独立工具项目为 `PLANNED`。静态 Git 检查不等于测试通过。Task 2 只把下方 `e9272031265c` 与 `7aacf49c8f4b` 两行更新为本工作树的实际完成状态和 focused 收据；Task 3 只把 `cry-integration` 未提交 structured 注册行更新为本工作树的真实实现提交和实际测试收据；其他分支状态不变，Task 4/5 必须替换对应 macOS/Core App 的 `NOT RUN`。
 
 ## 固定现场
 
@@ -97,7 +97,7 @@ Step 2 共输出 59 个“分支/提交”映射（58 个不同提交；`767f6bf
 | --- | --- | --- | --- |
 | `docs/coreapp-runtime-publish-design` 未提交 `publish_filter` | SUPERSEDED | `8aacfc870696` `publish_keep`、`c091604c9fb7` epoch 修复、`fd0225093d35` reliable-log 过滤；Task 5 核验 | 静态：三个主线提交 ancestry 均 exit 0；归档 `runtime-world-session.patch`（12185 字节）引入第二套 `publish_filter`，当前 `runtime_world_session.c/.h` 使用 `publish_keep`；World Session/filter/resume/loopback focused NOT RUN（Task 5） |
 | `cry-integration` / `e07574b69959` 及已提交历史 | IN_MASTER | `e07574b69959` 本身即主分支祖先 | 静态：`git merge-base --is-ancestor e07574b69959 origin/master` exit 0；本任务无产品测试，NOT RUN |
-| `cry-integration` 未提交 structured 注册 | PORT | Task 3 / P2 完整 structured fuzz，不只保留 CMake 注册 | 静态：`checkpoint-structured-registration.patch`（1099 字节）只新增 6 行 `fuzz_core_app_checkpoint_structured` 注册；CLI、共享 mutator、覆盖统计和 CTest focused NOT RUN（Task 3） |
+| `cry-integration` 未提交 structured 注册 | PORT | Task 3 / P2 已完成：实现提交 `26aa4bf3c5e70aa4c26500e000380ba3693a82a2`；完整 structured 驱动、共享 custom mutator、严格 CLI 与 CTest 已落地，不是旧 6 行注册的直接覆盖 | Linux/GCC 普通 focused 5/5（并行 3）；helper 直接 5/5、849920 组容量/尺寸/seed canary+确定性组合，独立 Clang ASan/UBSan helper 1/1；4000 次 `ok=61 nofind=80 invalid=3394 overload=465`；only-ok 变异 structured+CLI 0/2（exit 8），恢复 5/5；Clang 23.1.6 ASan/UBSan libFuzzer 已识别 custom mutator 并实际完成 50000 runs，1/1；Windows/macOS NOT RUN |
 
 ### `feat/platform-abstraction`
 
@@ -154,5 +154,5 @@ Step 2 共输出 59 个“分支/提交”映射（58 个不同提交；`767f6bf
 
 - Step 2 输出覆盖：59/59 个分支/提交映射；QNX 早期五个祖先提交也已逐项列出。
 - 三个未提交现场均有二进制补丁；归档不代表合入，未提交内容没有应用到当前工作树。
-- Core App/macOS 的 focused 测试全部由 Task 4/5 后续执行并替换 `NOT RUN`；Task 2/3 的移植测试尚未执行；QNX 和独立工具 PAL 项保持 `PLANNED`。
+- 仍标 `NOT RUN` 的 Core App/macOS 项由 Task 4/5 后续执行并替换；Task 2/3 的移植测试已在对应行记录实际收据；QNX 和独立工具 PAL 项保持 `PLANNED`。
 - 不恢复 X11/GLX、故意 RED、一次性 probe/workflow；不改变 packer/verify_pak 当前递归与安全语义。
