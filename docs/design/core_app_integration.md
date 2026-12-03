@@ -2491,3 +2491,16 @@ agent-622 的整分支终审无 Critical/Important，Ready to merge Yes。其唯
 `3456084a` 只调整测试驱动：启动 C 后，必须等其 `.initial/.ready` 都确认 slot 0，才创建 expected slot 1 的 D；没有 sleep、重试或放宽 expected。为让序列化后的两个 core 活到全部最终断言完成，仅 concurrent 使用 **40000 帧**有界场景，remote/recovery/offline 的默认 10000 不变。两个 core 仍同时存活并自然退出，保留最终 trace、统计和 port-file 清理；A initial/candidate 1/2、revision 3→4 恰好一次、唯一 durable A、两端动态 winner 收敛及后续 progress 全部保留。独立评审认定该修正 clean。
 
 最终普通/ASan concurrent 各连续 3/3 通过，最终完整矩阵为普通 focused 16/16（36.64 s）、全量 568 项中 564 执行通过加四个既有 skip（462.16 s），ASan+UBSan 15/15（64.01 s），TSan 10/10（9.43 s），无 sanitizer/leak 诊断。精确 fuzz 计数和外部边界见跨平台矩阵同日追加；这些仍是本机证据，不是物理跨机器或新 hardening HEAD 的 CI PASS。
+
+
+## 补充（2026-12-04）：`301e1cc7` 的加固 CI 实际收据
+
+本节所有 run 均属于 `301e1cc713ac3409f887dff1ec835c7de4772eb2`，与此前 `b9e01021` 的 run 及其后 `0a74d975` 文档提交严格区分。新收据文档提交自身的 CI 不在此预写。
+
+- **主 CI**：[run 47162336137](https://github.com/konyka/break/actions/runs/47162336137) completed/success，共 **28 jobs = 25 success + 3 conditional skipped，0 failure，0 cancelled**。三个 skip 为 `lane-gpu-runtime-windows-d3d12`、`lane: proton compatibility`（参考项）和 Steam Deck / Linux Wayland real-GPU Vulkan benchmark。该 run 实际包含并通过当前源码的既有测试范围，但不能据此推断每个 job 都启用了 Snowflake 目录测试。
+- **macOS Snowflake 覆盖仍未执行**：job `144452969593` 仅为 job-level success。私有依赖访问不可用，钉版 checkout、install、configure、build、24 项 focused、remote/recovery/concurrent 三项真实身份场景及 wire/cache fuzz 全部 skipped；只有 `Record unavailable dependency boundary` 成功。29-target/24+3/fuzz 覆盖已经配置，但实际状态为 **UNAVAILABLE / not executed，不是 PASS**。
+- **Windows**：windows-d3d12 run `47162336083` completed/success，job `144452969978` 完成全部 build、headless+contract、WARP floor/push-offset、Agility 和 artifact 步骤。该工作流仍在 Snowflake 目录客户端范围之外，不能写成 Windows 原生目录客户端证据。
+- **兼容通道**：proton-d3d12 run `47166323246` completed/success，job `144467284119` 完成 install/contract/receipt/upload；这只是兼容性证据，不是原生 D3D12 或目录客户端证明。
+- **QUIC 未触发**：本提交没有改变 QUIC path filters 覆盖的路径，因此状态是 **not applicable / not triggered**，不是 run result。上一阶段 QUIC run 不复用为本轮证据，也不虚构四个 weak-network 场景的新结果。
+
+两台物理主机仍由用户确认不可用，本次 follow-up 未继续 SSH 重试。物理 Fedora↔macOS、macOS 原生 focused、Windows 原生客户端和 Windows→POSIX mTLS 全部保持 **NOT RUN**，既没有 waived 也没有 passed；上述 CI 收据不能替代这些直接主机验收。

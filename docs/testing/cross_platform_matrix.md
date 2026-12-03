@@ -749,3 +749,33 @@ macOS 与 Windows 最新脱敏 verbose 诊断一致：**TCP established，但远
 - Windows→POSIX 目录 mTLS。
 
 推送前，`3456084a` 及后续文档提交的实际 CI 均为 **PENDING，尚无 run ID**。此前 `b9e01021` 的主 CI、Windows、Proton、QUIC 结果只作历史证据；后续收据追加只能使用新提交的实际运行结果，不得预写成功。服务发现、replicas/failover、leases/fencing、历史 reclamation、跨实例状态 handoff、客户端物理预测和 Windows durable server 仍不属于本切片。
+
+
+### 2026-12-04：`301e1cc7` 加固 CI 收据与仍未执行项
+
+本节只记录 head 为 `301e1cc713ac3409f887dff1ec835c7de4772eb2` 的新实际结果。它们不是较早 `b9e01021`/`0a74d975` 阶段的收据，也不属于本次新收据文档提交自身；后者的 CI 不预写。
+
+#### 主 CI 与目录 Snowflake 门控
+
+[主 CI run 47162336137](https://github.com/konyka/break/actions/runs/47162336137) 为 completed/success：**28 total jobs = 25 success + 3 conditional skipped，0 failure，0 cancelled**。它包含并通过了当前源码的既有测试范围，但主 run 总成功不等于所有 job 都启用了 Snowflake 目录测试。
+
+| 项目 | 实际结果与证据边界 |
+|---|---|
+| 三个条件 skip | `lane-gpu-runtime-windows-d3d12`；`lane: proton compatibility`（参考项）；Steam Deck / Linux Wayland real-GPU Vulkan benchmark。均不计为成功执行 |
+| macOS Snowflake replication | job `144452969593` 仅 job-level success；私有依赖不可用，所有目录构建/测试/fuzz 步骤 skipped |
+| windows-d3d12 | run `47162336083`、job `144452969978` completed/success；build、headless+contract、WARP floor/push-offset、Agility、artifact 全部完成，但不属于 Snowflake 目录客户端范围 |
+| proton-d3d12 | run `47166323246`、job `144467284119` completed/success；install、contract、receipt、upload 完成，仅兼容性证据 |
+| QUIC | 本提交未改变其 path filters，**not applicable / not triggered**；不是 run result，不复用上一阶段 QUIC run |
+
+macOS Snowflake job 中，钉版依赖 checkout、install、configure、29 个目标 build、24 项 focused、三个真实身份场景和 wire/cache 两项 fuzz 均未执行；只有 `Record unavailable dependency boundary` 成功。因此新增覆盖配置的实际状态继续为 **UNAVAILABLE / not executed**，不得把 job success 写成 29 targets、24+3 tests 或 fuzz PASS。
+
+#### 直接外部平台保持 NOT RUN
+
+用户确认两台物理主机当前不可用，本次收据 follow-up **没有进一步 SSH 重试**，也没有新的远端 archive、build、test 或进程。以下项目保持 **NOT RUN**，不视为 waived 或 passed：
+
+- 两个物理 Fedora↔macOS 方向；
+- macOS 原生 focused 与 fuzz；
+- Windows 原生目录客户端；
+- Windows→POSIX 目录 mTLS。
+
+主 CI、Windows 和 Proton 成功只覆盖各自既有范围，QUIC 未触发不产生新场景证据。任何后续收据都必须使用对应新提交的实际 run，不能沿用本节 ID 或预写结果。
