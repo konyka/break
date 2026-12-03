@@ -1,3 +1,11 @@
+## 历史分支第一批整合最终门禁（2026-12-04）
+
+- **被测代码**：`cbb2663747eb36160f6347167f3e4bfe1db71c73`。Task 1–5 均通过独立规格与质量评审；全分支总审发现的 structured 退出码假绿风险由 CMake wrapper 修复，限定复审确认三项发现全部解决。
+- **普通矩阵**：Vulkan + 固定 Snowflake + Core App network，非图形、非 fuzz、非 GPU、非音频设备集合共 **531 项入选、527 PASS、4 个既有条件 SKIP、0 FAIL、0 意外 Not Run**，303.21 秒。跳过项仅为 D3D12 依赖门和三个 Core App nm 工具能力合同。
+- **fuzz**：完整 `fuzz` 标签 **32/32 PASS**，6.91 秒；包括共享 mutator、4000 次 structured、CLI、late-exit/missing-category wrapper selftest 和现有 corpus/smoke。
+- **sanitizer**：独立 ASan+UBSan+leak focused **13/13 PASS**，0.61 秒，无地址、未定义行为或泄漏报告；Clang libFuzzer `-runs=50000 -seed=1 -max_len=2048` **1/1 PASS**，2.20 秒。
+- **边界**：本收据是 Linux 本机结果，不替代原生 Windows/macOS、实体 Cocoa GL、D3D12/WARP、QNX 或跨机验收。独立工具 PAL 和 QNX P5–P10 继续按后续计划执行；远端 CI 在推送后另行记录。
+
 ## macOS Cocoa 呈现与 GL 扫描防回退合同（2026-12-04）
 
 - **范围**：新增 `test_cocoa_explorer_present_contract`、对应 selftest 和

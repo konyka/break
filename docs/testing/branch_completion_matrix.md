@@ -196,3 +196,15 @@ ctest --test-dir build-branch-equivalence --output-on-failure --no-tests=error -
 ```
 
 exit 0；**8 PASS、0 SKIP、0 FAIL、0 Not Run**，总测试时间 149.08 秒。`test_core_app_assets` 内部 24/24；checkout 验证 12 个正式资产，dangling `.git` 三条路径均 fail-closed；compat 和真实 nested CTest 配置合同均 PASS。CTest config 的 `intentional_no_nm` 正合同故意固定 `CMAKE_NM=FALSE`，nested symbol scan 因此产生一次设计的 `UNVERIFIED`/skip 并验证其成功转发；外层测试及 archived nested CTest 均 PASS，这不是宿主工具缺失、配置失败或本集合的顶层 SKIP。
+
+## 第一批最终本地门禁（2026-12-04）
+
+被测代码为 `cbb2663747eb36160f6347167f3e4bfe1db71c73`，全分支总审及修复后的限定复审均通过。
+
+- 普通非图形/非 fuzz/非 GPU/非音频设备：**531 selected、527 PASS、4 documented SKIP、0 FAIL、0 意外 Not Run**，303.21 秒。跳过仅为 D3D12 依赖门和三个 Core App nm 工具能力合同。
+- 完整 fuzz 标签：**32/32 PASS**，6.91 秒。
+- 独立 ASan+UBSan+leak focused：**13/13 PASS**，0.61 秒，无 sanitizer 报告。
+- Clang libFuzzer 50000 次：**1/1 PASS**，2.20 秒。
+- structured 4000/41：`ok=61 nofind=80 invalid=3394 overload=465`；wrapper 同时检查进程退出码、完整输出、四类非零及计数总和，late-exit 与 missing-category 负例均拒绝。
+
+本批结果不将 Linux 证据扩展为原生 Windows/macOS、实体 Cocoa GL、D3D12/WARP、QNX 或跨机 PASS。工具 PAL、QNX P5–P10 和实体平台事项继续保持后续计划或 NOT RUN。
