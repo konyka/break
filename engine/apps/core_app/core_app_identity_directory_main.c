@@ -32,6 +32,9 @@ int main(int argc, char **argv)
     struct sigaction action;
     bool crash_after_commit = false;
     bool port_file_durability_unknown = false;
+#ifdef CORE_APP_IDENTITY_DIRECTORY_SERVER_TESTING
+    const char *request_journal = NULL;
+#endif
     int status = 0;
     int i;
     memset(&config, 0, sizeof(config));
@@ -61,6 +64,15 @@ int main(int argc, char **argv)
             return directory_usage(argv[0]);
 #endif
         }
+#ifdef CORE_APP_IDENTITY_DIRECTORY_SERVER_TESTING
+        if (strcmp(option, "--test-request-journal") == 0) {
+            if (request_journal != NULL || i + 1 >= argc || argv[i + 1][0] == '\0') {
+                return directory_usage(argv[0]);
+            }
+            request_journal = argv[++i];
+            continue;
+        }
+#endif
         if (strcmp(option, "--bind") == 0) {
             destination = &config.bind;
         } else if (strcmp(option, "--tls-cert") == 0) {
@@ -97,6 +109,12 @@ int main(int argc, char **argv)
 #ifdef CORE_APP_IDENTITY_DIRECTORY_SERVER_TESTING
     core_app_identity_directory_server_set_crash_after_commit_for_test(
         server, crash_after_commit);
+    if (request_journal != NULL &&
+        !core_app_identity_directory_server_set_request_journal_for_test(
+            server, request_journal)) {
+        (void)core_app_identity_directory_server_destroy(server);
+        return 1;
+    }
     if (port_file_durability_unknown) {
         core_app_identity_directory_server_inject_port_commit_for_test(
             server, PLATFORM_ATOMIC_RENAMED_DURABILITY_UNKNOWN);

@@ -60,6 +60,8 @@ struct CoreAppIdentityDirectoryServer {
     bool crash_after_commit;
     bool inject_port_commit;
     PlatformAtomicCommitResult injected_port_commit;
+    char request_journal_path[DIRECTORY_PATH_CAPACITY];
+    FILE *request_journal;
 #endif
 };
 
@@ -72,6 +74,29 @@ static bool directory_copy(char *out, usize capacity, const char *value, bool re
     memcpy(out, value, length + 1u);
     return true;
 }
+
+#ifdef CORE_APP_IDENTITY_DIRECTORY_SERVER_TESTING
+static bool directory_journal_resolve_for_test(
+    CoreAppIdentityDirectoryServer *server,
+    const BreakIdentityDirectoryResolveRequest *request)
+{
+    static const char hex[] = "0123456789abcdef";
+    char key_id[17];
+    char line[32];
+    int length;
+    if (server == NULL || request == NULL) return false;
+    if (server->request_journal == NULL) return true;
+    for (u32 i = 0u; i < 8u; ++i) {
+        key_id[i * 2u] = hex[request->key_id[i] >> 4u];
+        key_id[i * 2u + 1u] = hex[request->key_id[i] & 0x0fu];
+    }
+    key_id[16] = '\0';
+    length = snprintf(line, sizeof(line), "resolve %s %u\n", key_id,
+                      (unsigned)request->candidate_slot);
+    return length > 0 && (usize)length < sizeof(line) &&
+           fwrite(line, 1u, (usize)length, server->request_journal) == (usize)length;
+}
+#endif
 
 static bool directory_clock_ms(u64 *out_ms)
 {
@@ -343,6 +368,13 @@ static bool directory_on_resolve(BreakConnectionKey key, const BreakNetOwnedMess
         ++server->stats.stale_dropped;
         return true;
     }
+#ifdef CORE_APP_IDENTITY_DIRECTORY_SERVER_TESTING
+    if (!directory_journal_resolve_for_test(server, &request)) {
+        server->fatal = true;
+        server->stop_requested = true;
+        return true;
+    }
+#endif
     memset(&record, 0, sizeof(record));
     outcome = core_app_identity_directory_store_resolve(server->store, request.key_id,
                                                         request.candidate_slot, &record);
@@ -624,6 +656,17 @@ bool core_app_identity_directory_server_start(CoreAppIdentityDirectoryServer *se
         !directory_parse_bind(server->bind, host, sizeof(host), &port)) {
         return false;
     }
+#ifdef CORE_APP_IDENTITY_DIRECTORY_SERVER_TESTING
+    if (server->request_journal_path[0] != '\0' && server->request_journal == NULL) {
+        server->request_journal = fopen(server->request_journal_path, "wb");
+        if (server->request_journal == NULL) return false;
+        if (setvbuf(server->request_journal, NULL, _IONBF, 0) != 0) {
+            (void)fclose(server->request_journal);
+            server->request_journal = NULL;
+            return false;
+        }
+    }
+#endif
     status = SnowEndpointCreate(&endpoint);
     if (status == SNOW_OK) status = SnowEndpointSetHost(endpoint, host);
     if (status == SNOW_OK) status = SnowEndpointSetPort(endpoint, port);
@@ -707,6 +750,12 @@ bool core_app_identity_directory_server_destroy(CoreAppIdentityDirectoryServer *
         !core_app_identity_directory_store_destroy(server->store)) {
         ok = false;
     }
+#ifdef CORE_APP_IDENTITY_DIRECTORY_SERVER_TESTING
+    if (server->request_journal != NULL) {
+        if (fclose(server->request_journal) != 0) ok = false;
+        server->request_journal = NULL;
+    }
+#endif
     free(server);
     return ok;
 }
@@ -792,6 +841,14 @@ void core_app_identity_directory_server_set_crash_after_commit_for_test(
     CoreAppIdentityDirectoryServer *server, bool enabled)
 {
     if (server != NULL) server->crash_after_commit = enabled;
+}
+
+bool core_app_identity_directory_server_set_request_journal_for_test(
+    CoreAppIdentityDirectoryServer *server, const char *path)
+{
+    return server != NULL && !server->started && server->request_journal == NULL &&
+           directory_copy(server->request_journal_path,
+                          sizeof(server->request_journal_path), path, true);
 }
 
 void core_app_identity_directory_server_inject_port_commit_for_test(

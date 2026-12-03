@@ -607,3 +607,10 @@ ctest --test-dir build-task9-win --output-on-failure --no-tests=error `
 随后在 Fedora 启动带实际测试接口 IP SAN 的 POSIX 目录，Windows 原生客户端用同一临时 CA/client 证书执行 mTLS bootstrap、已知/未知 RESOLVE、FULL、目录重启后的持久化与容量终态。应保存脱敏的协议状态、revision、hash 检查和进程退出码。Windows 不作为该目录的 durable server，也不从客户端成功推断服务端在 Windows 的 fsync/锁语义。
 
 Fedora 的提交前完整 `ctest --test-dir build-aoi-net --output-on-failure -j2` 另取得 567 registered、563 执行通过、0 failed、4 个既有条件 skip、0 个意外 Not Run（448.00 秒）。这仍只属于本机 Linux 证据，不改变上表 macOS/Windows 的 NOT RUN 状态。
+
+
+### 2026-12-03 Task 9 fix round 1：请求级证据补强（仅 Fedora）
+
+远程目录 recovery 现已按每个测试目录进程的独立 journal 核对原始/重试 key+candidate，并要求 post-crash resolve_ok 的字节偏移早于 recovered；容量普通重启的初始 D RESOLVE 与重启后零 RESOLVE 合计恰为 1。正式目录不包含或接受该测试选项。两场景 2/2、cache fuzz seed 97/20000、相关回归 12/12 均通过。
+
+这项补强仅提高前述 Fedora loopback 证据的请求级可信度。macOS 缺 `MACOS_HOST`、Windows SSH 退出 255 的阻塞和所有外部 NOT RUN 状态完全不变，未执行新的跨机器命令，也未形成 Windows 服务端强持久性声明。

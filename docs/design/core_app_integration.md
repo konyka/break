@@ -2382,3 +2382,12 @@ GREEN 为 2/2、0 失败，联合运行 24.29 秒；remote 9.52 秒，recovery 1
 首次把已有-key RESOLVE 的响应改为后到 candidate 时，remote 场景一度未判红；根因是 core B 的初始 FULL 已覆盖 A，正常运行只发生 cache lookup，不能覆盖该服务分支。没有将这次运行计为变异通过。现有 `test_core_app_net_client` 因此新增独立 `directory-resolve EXPECTED_SLOT CANDIDATE_SLOT CA CERT KEY` 诊断模式（world-slot 参数不变）：先真实 mTLS bootstrap FULL，确认 A 已是槽 2，再以 candidate 3 发送同 key RESOLVE，严格检查 preferred=2、原 revision/epoch/key/correlation。remote 在该探针前后均要求 revision 4 不变。目标补入该 client 既有依赖的 `src/platform/time.c` 和 `_POSIX_C_SOURCE=200809L`，没有新增库依赖。最终变异重跑及补强后的全套件结果另见任务报告；本节不把中间一次旧二进制运行当作生产 RED/GREEN 证据。
 
 补强后重新执行相同完整构建和全量 CTest，结果仍为 567 registered、563 执行通过、0 failed、4 个同名条件 skip、0 个意外 Not Run；CTest 446.66 秒，完整命令 456.903 秒。remote（含 existing-key probe）8.88 秒，recovery 13.72 秒，cache smoke 实际执行通过。日志为 `build-aoi-net/task9-full-precommit-strengthened.log`，既有 Lua 警告仍为 6 次。该次是上述变异暴露覆盖缺口后的重新验证，不覆盖或改写前一次 448.00 秒记录。
+
+
+## 补充（2026-12-03）：恢复验收的请求级证据
+
+Task 9 fix round 1 在既有 `CORE_APP_IDENTITY_DIRECTORY_SERVER_TESTING` 域加入 `--test-request-journal PATH`。该选项的解析、路径字段、写入函数和 setter 全部受同一宏保护；正式目录以 usage/2 拒绝此选项，正式二进制不含选项文本或 journal 符号。测试目录在有效、当前 epoch 的真实 RESOLVE 进入 store 前写入一行 `resolve <16 位小写 key_id> <candidate>`。路径使用既有有界复制，行缓冲为 32 字节，文件为无缓冲写入；每个进程使用 WORK_DIR 中独立文件，崩溃和重启不互相覆盖。日志不含 PSK、私钥或证书内容。
+
+两个恢复阶段分别要求原始/重试 journal 都恰有一条相同 key+candidate：A=0 与 B=1。驱动在崩溃时记录 core trace 字节偏移，恢复后要求该偏移后的首个 `resolve_ok` 位于首个 `recovered` 之前；若 `recovered` 先出现或只伴随 snapshot/unchanged，则立即失败，并把两个绝对偏移写入 `*.recovery-order`。容量阶段要求初始目录恰有 D/candidate 0 一条，重启目录 journal 为空，因此跨进程线上总数恰为 1，而不是仅依赖 pending/terminal 统计。
+
+新断言先在既有测试目录上因缺少 journal 接口得到 recovery RED（退出 2、CTest 退出 8），实现后两场景 2/2（23.99 秒）。另将 resolve_ok 诊断故意改写为 unchanged，recovery 以 `recovered without a preceding post-crash RESOLVE` 判红，证明 snapshot/unchanged-only 不能满足顺序断言；恢复后重新通过。cache fuzz seed 97/20000 与 12 项直接相关回归均通过。上述证据仍只属 Fedora loopback，不改变外部平台 NOT RUN 边界。

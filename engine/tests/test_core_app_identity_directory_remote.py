@@ -147,9 +147,9 @@ def wait_port(child, path, expected=None):
     return read_port(path)
 
 
-def start_directory(name, port=None, initialize=False, crash=False):
+def start_directory(name, port=None, initialize=False, crash=False, journal=False):
     executable = ARGS.directory
-    if crash:
+    if crash or journal:
         executable = executable.with_name(executable.name + "_test")
     port_file = WORK_DIR / f"{name}.port"
     command = [
@@ -169,6 +169,8 @@ def start_directory(name, port=None, initialize=False, crash=False):
     ]
     if initialize:
         command.append("--initialize")
+    if crash or journal:
+        command.extend(["--test-request-journal", WORK_DIR / f"{name}.journal"])
     if crash:
         command.append("--test-crash-after-commit")
     child = start(name, command)
@@ -358,6 +360,74 @@ def wait_trace(core, event, count=1):
             return False
 
     wait_for(f"{core.name} trace {event} count={count}", ready, children=(core,))
+
+
+def trace_offset(core):
+    return (WORK_DIR / f"{core.name}.trace").stat().st_size
+
+
+def expect_retry_recovery(core, crash_offset):
+    trace_path = WORK_DIR / f"{core.name}.trace"
+    resolve_event = "event=identity_directory_remote result=resolve_ok stage=resolve"
+    recovered_event = "event=identity_directory_remote result=recovered stage=sync"
+
+    def ordered():
+        try:
+            text = trace_path.read_text(encoding="utf-8")
+        except OSError:
+            return False
+        suffix = text[crash_offset:]
+        resolve = suffix.find(resolve_event)
+        recovered = suffix.find(recovered_event)
+        if recovered >= 0 and (resolve < 0 or resolve > recovered):
+            raise AssertionError(f"{core.name} recovered without a preceding post-crash RESOLVE")
+        return resolve >= 0 and recovered > resolve
+
+    wait_for(f"{core.name} post-crash resolve_ok before recovered", ordered, children=(core,))
+    text = trace_path.read_text(encoding="utf-8")
+    resolve = crash_offset + text[crash_offset:].find(resolve_event)
+    recovered = crash_offset + text[crash_offset:].find(recovered_event)
+    (WORK_DIR / f"{core.name}.recovery-order").write_text(
+        f"resolve_offset={resolve} recovered_offset={recovered}\n",
+        encoding="ascii",
+    )
+
+
+def read_request_journal(name):
+    path = WORK_DIR / f"{name}.journal"
+    if path.stat().st_size > 4096:
+        raise AssertionError(f"{name} request journal exceeds the test bound")
+    text = path.read_text(encoding="ascii")
+    records = []
+    for line in text.splitlines(keepends=True):
+        match = re.fullmatch(r"resolve ([0-9a-f]{16}) ([0-7])\n", line)
+        if match is None:
+            raise AssertionError(f"{name} request journal is malformed")
+        records.append((match.group(1), int(match.group(2))))
+    return records
+
+
+def wait_capacity_recovery(core):
+    trace_path = WORK_DIR / f"{core.name}.trace"
+    recovered_event = "event=identity_directory_remote result=recovered stage=sync"
+
+    def ready():
+        if read_request_journal("directory_capacity_restart"):
+            raise AssertionError("capacity restart repeated the on-wire D RESOLVE")
+        try:
+            return recovered_event in trace_path.read_text(encoding="utf-8")
+        except OSError:
+            return False
+
+    wait_for(f"{core.name} capacity restart without another RESOLVE", ready, children=(core,))
+
+
+def expect_retry_journal(original, retry, identity, candidate):
+    expected = [(IDENTITIES[identity], candidate)]
+    original_records = read_request_journal(original)
+    retry_records = read_request_journal(retry)
+    if original_records != expected or retry_records != original_records:
+        raise AssertionError(f"{identity} original/retry key+candidate differ")
 
 
 def read_store():
@@ -618,17 +688,20 @@ def execute_recovery_steps():
     crash_a = start_client("crash_a", crash_core_port, "a", 0)
     wait_process(crash_directory, expected=70)
     pause_process(crash_core)
+    crash_offset = trace_offset(crash_core)
     wait_store(1, {"a": 0})
     crash_port_file.unlink()
 
-    directory, _, directory_port_file = start_directory("directory_retry", directory_port)
+    directory, _, directory_port_file = start_directory(
+        "directory_retry", directory_port, journal=True
+    )
     resume_process(crash_core)
     wait_trace(crash_core, "event=identity_directory_remote result=degraded stage=sync")
-    wait_trace(crash_core, "event=identity_directory_remote result=resolve_ok stage=resolve")
+    expect_retry_recovery(crash_core, crash_offset)
+    expect_retry_journal("directory_commit_crash", "directory_retry", "a", 0)
     expect_client_ready(crash_a, "a", 0)
     expect_store(1, {"a": 0})
     wait_trace(crash_core, "event=identity_directory_remote result=snapshot_ok stage=snapshot")
-    wait_trace(crash_core, "event=identity_directory_remote result=recovered stage=sync")
     release_client(crash_a)
     wait_process(crash_core)
     expect_port_removed(crash_core_port)
@@ -647,6 +720,7 @@ def execute_recovery_steps():
     outage_b = start_client("outage_b", outage_core_port, "b", 1)
     wait_process(outage_crash, expected=70)
     pause_process(outage_core)
+    outage_offset = trace_offset(outage_core)
     wait_store(2, {"a": 0, "b": 1})
     resume_process(outage_core)
     before_a = progress_packets(outage_a)
@@ -656,12 +730,12 @@ def execute_recovery_steps():
     pause_process(outage_core)
     outage_crash_port.unlink()
     directory, _, directory_port_file = start_directory(
-        "directory_normal_restart", directory_port
+        "directory_normal_restart", directory_port, journal=True
     )
     resume_process(outage_core)
     wait_trace(outage_core, "event=identity_directory_remote result=degraded stage=sync")
-    wait_trace(outage_core, "event=identity_directory_remote result=resolve_ok stage=resolve")
-    wait_trace(outage_core, "event=identity_directory_remote result=recovered stage=sync")
+    expect_retry_recovery(outage_core, outage_offset)
+    expect_retry_journal("directory_outage", "directory_normal_restart", "b", 1)
     wait_trace(outage_core, "event=identity_directory_remote result=snapshot_ok stage=snapshot")
     expect_client_ready(outage_b, "b", 1)
     expect_store(2, {"a": 0, "b": 1})
@@ -677,7 +751,7 @@ def execute_recovery_steps():
     write_capacity_store()
     expect_store(1024, {})
     directory, directory_port, directory_port_file = start_directory(
-        "directory_capacity", directory_port
+        "directory_capacity", directory_port, journal=True
     )
     capacity_core = start_core("capacity_core", directory_port)
     capacity_port = WORK_DIR / "capacity_core.port"
@@ -689,10 +763,14 @@ def execute_recovery_steps():
     terminate_process(directory)
     expect_port_removed(directory_port_file)
     directory, _, directory_port_file = start_directory(
-        "directory_capacity_restart", directory_port
+        "directory_capacity_restart", directory_port, journal=True
     )
     resume_process(capacity_core)
-    wait_trace(capacity_core, "event=identity_directory_remote result=recovered stage=sync")
+    wait_capacity_recovery(capacity_core)
+    initial_requests = read_request_journal("directory_capacity")
+    restarted_requests = read_request_journal("directory_capacity_restart")
+    if initial_requests != [(IDENTITIES["d"], 0)] or restarted_requests:
+        raise AssertionError("capacity restart repeated the on-wire D RESOLVE")
     capacity_trace = (WORK_DIR / "capacity_core.trace").read_text(encoding="utf-8")
     if capacity_trace.count("event=identity_directory_remote result=pending stage=resolve") != 1:
         raise AssertionError("capacity restart generated another device resolution")
@@ -714,7 +792,8 @@ def execute_recovery_steps():
     (WORK_DIR / "scenario.summary").write_text(
         "recovery: crash=70; same candidate A=0; revision=1 exactly once; "
         "normal restart persisted through revision=2; authenticated World progressed "
-        "during outage; FULL recovered; capacity=1024 terminal restart suppressed\n",
+        "during outage; ordered resolve_ok before recovered; request journals matched; "
+        "FULL recovered; capacity=1024 exact one D RESOLVE across restart\n",
         encoding="ascii",
     )
     print((WORK_DIR / "scenario.summary").read_text(encoding="ascii"), end="")
