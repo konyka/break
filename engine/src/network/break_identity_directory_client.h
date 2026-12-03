@@ -100,6 +100,8 @@ void break_identity_directory_client_exhaust_correlations_for_test(
     BreakIdentityDirectoryClient *client);
 void break_identity_directory_client_inject_write_want_for_test(
     BreakIdentityDirectoryClient *client, const int *errors, usize count);
+void break_identity_directory_client_inject_read_error_for_test(
+    BreakIdentityDirectoryClient *client, int error);
 usize break_identity_directory_client_write_count_for_test(
     const BreakIdentityDirectoryClient *client);
 const void *break_identity_directory_client_write_buffer_for_test(

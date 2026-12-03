@@ -410,7 +410,8 @@ static int core_app_main(int argc, char **argv) {
         } else if ((matched = take_value(argc, argv, &i, "--identity-directory-port",
                                          &value)) != 0) {
             u32 port = 0u;
-            if (matched < 0 || !parse_frames(value, &port) || port > 65535u) {
+            if (matched < 0 || !parse_frames(value, &port) || port == 0u ||
+                port > 65535u) {
                 return cli_error("--identity-directory-port requires 1..65535");
             }
             net_config.identity_directory_port = port;

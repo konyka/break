@@ -82,6 +82,7 @@ struct BreakIdentityDirectoryClient {
     usize write_count;
     bool override_verify_result;
     long verify_result;
+    int read_error;
 #endif
 };
 
@@ -413,6 +414,18 @@ static int directory_tls_write(BreakIdentityDirectoryClient *client, const u8 *d
     return result;
 }
 
+static int directory_tls_read_error(BreakIdentityDirectoryClient *client, int result)
+{
+    int error = SSL_get_error(client->tls, result);
+#ifdef BREAK_NET_TESTING
+    if (client->read_error != SSL_ERROR_NONE) {
+        error = client->read_error;
+        client->read_error = SSL_ERROR_NONE;
+    }
+#endif
+    return error;
+}
+
 static u32 directory_get32(const u8 *input)
 {
     return (u32)input[0] | ((u32)input[1] << 8u) |
@@ -548,11 +561,13 @@ static BreakIdentityDirectoryClientResult directory_step_ready(
             client->rx_size += (usize)result;
             continue;
         }
-        error = SSL_get_error(client->tls, result);
+        error = directory_tls_read_error(client, result);
         if (error == SSL_ERROR_WANT_READ || error == SSL_ERROR_WANT_WRITE) break;
         if (error == SSL_ERROR_ZERO_RETURN || (error == SSL_ERROR_SYSCALL && result == 0)) {
             return directory_disconnected(client);
         }
+        if (error == SSL_ERROR_SSL)
+            return directory_fail(client, BREAK_IDENTITY_DIRECTORY_CLIENT_TLS_FAILED);
         return directory_fail(client, BREAK_IDENTITY_DIRECTORY_CLIENT_CONNECT_FAILED);
     }
     return directory_process_frames(client);
@@ -899,6 +914,12 @@ void break_identity_directory_client_inject_write_want_for_test(
     client->write_count = 0u;
     client->write_want_count = count > 2u ? 2u : count;
     for (usize i = 0u; i < client->write_want_count; ++i) client->write_wants[i] = errors[i];
+}
+
+void break_identity_directory_client_inject_read_error_for_test(
+    BreakIdentityDirectoryClient *client, int error)
+{
+    if (client != NULL) client->read_error = error;
 }
 
 usize break_identity_directory_client_write_count_for_test(

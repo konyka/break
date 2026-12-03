@@ -234,7 +234,9 @@ static bool wait_for_event(BreakIdentityDirectoryClient *client, DirectoryFixtur
         BreakIdentityDirectoryClientResult result = break_identity_directory_client_step(client);
         BreakIdentityDirectoryClientEvent event;
         if (result != BREAK_IDENTITY_DIRECTORY_CLIENT_OK &&
-            result != BREAK_IDENTITY_DIRECTORY_CLIENT_CONNECT_FAILED) {
+            result != BREAK_IDENTITY_DIRECTORY_CLIENT_CONNECT_FAILED &&
+            (type != BREAK_IDENTITY_DIRECTORY_CLIENT_EVENT_READY ||
+             result != BREAK_IDENTITY_DIRECTORY_CLIENT_TLS_FAILED)) {
             return false;
         }
         if (fixture->server != NULL &&
@@ -620,6 +622,55 @@ TEST(client_ssl_write_want_read_and_write_reuse_exact_buffer)
     ASSERT_TRUE(directory_fixture_destroy(&fixture));
 }
 
+TEST(client_tls_record_read_failure_is_tls_fault)
+{
+    DirectoryFixture fixture;
+    TestClock clock = {0};
+    TestRandom random = {.value = UINT64_C(0x6123)};
+    BreakIdentityDirectoryClientConfig config;
+    BreakIdentityDirectoryClient *client;
+    BreakIdentityDirectorySnapshot snapshot;
+    BreakIdentityDirectoryClientEvent event;
+    BreakIdentityDirectoryClientStats before;
+    BreakIdentityDirectoryClientStats after;
+    u64 generation;
+    directory_fixture_init(&fixture, "client_tls_record_read_failure");
+    ASSERT_TRUE(directory_fixture_start(&fixture));
+    clock.server = fixture.server;
+    clock.advance_ms = 1u;
+    config = client_config(&fixture, &clock, &random);
+    client = break_identity_directory_client_create(&config);
+    ASSERT_NOT_NULL(client);
+    ASSERT_EQ(break_identity_directory_client_bootstrap(client, &snapshot),
+              BREAK_IDENTITY_DIRECTORY_CLIENT_OK);
+    ASSERT_EQ(break_identity_directory_client_stage_for_test(client),
+              BREAK_IDENTITY_DIRECTORY_CLIENT_STAGE_READY);
+    (void)drain_events(client);
+    before = break_identity_directory_client_stats(client);
+    generation = break_identity_directory_client_generation_for_test(client);
+    clock.advance_ms = 0u;
+    break_identity_directory_client_inject_read_error_for_test(client, SSL_ERROR_SSL);
+    ASSERT_EQ(break_identity_directory_client_step(client),
+              BREAK_IDENTITY_DIRECTORY_CLIENT_TLS_FAILED);
+    after = break_identity_directory_client_stats(client);
+    ASSERT_EQ(after.tls_failures, before.tls_failures + 1u);
+    ASSERT_EQ(after.connections, before.connections);
+    ASSERT_EQ(after.reconnects, before.reconnects);
+    ASSERT_EQ(after.timeouts, before.timeouts);
+    ASSERT_EQ(after.protocol_failures, before.protocol_failures);
+    ASSERT_EQ(after.clock_failures, before.clock_failures);
+    ASSERT_TRUE(break_identity_directory_client_poll_event(client, &event));
+    ASSERT_EQ(event.type, BREAK_IDENTITY_DIRECTORY_CLIENT_EVENT_FAULT);
+    ASSERT_EQ(event.result, BREAK_IDENTITY_DIRECTORY_CLIENT_TLS_FAILED);
+    ASSERT_EQ(event.generation, generation);
+    ASSERT_TRUE(break_identity_directory_client_poll_event(client, &event));
+    ASSERT_EQ(event.type, BREAK_IDENTITY_DIRECTORY_CLIENT_EVENT_DISCONNECTED);
+    ASSERT_EQ(event.generation, generation);
+    ASSERT_FALSE(break_identity_directory_client_poll_event(client, &event));
+    break_identity_directory_client_destroy(client);
+    ASSERT_TRUE(directory_fixture_destroy(&fixture));
+}
+
 TEST(client_checks_verify_result_after_otherwise_successful_handshake)
 {
     DirectoryFixture fixture;
@@ -944,6 +995,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(client_runtime_connect_timeout_and_tcp_destroy);
     RUN_TEST(client_runtime_request_timeout_and_clock_failure);
     RUN_TEST(client_ssl_write_want_read_and_write_reuse_exact_buffer);
+    RUN_TEST(client_tls_record_read_failure_is_tls_fault);
     RUN_TEST(client_checks_verify_result_after_otherwise_successful_handshake);
     RUN_TEST(client_reconnects_with_new_generation_and_drops_stale_events);
     RUN_TEST(client_four_event_queue_overflows_to_fault_and_disconnect);

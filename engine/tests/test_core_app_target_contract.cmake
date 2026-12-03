@@ -423,6 +423,8 @@ if(NETWORK_ENABLED AND NETWORK_TRANSPORT)
         expect_last_error(remote_port_bad_${bad_port_name}
             "--identity-directory-port requires 1..65535")
     endforeach()
+    expect_exit(remote_port_zero_alone 2 --identity-directory-port 0)
+    expect_last_error(remote_port_zero_alone "--identity-directory-port requires 1..65535")
     expect_exit(remote_port_empty 2 ${shared_keyring_network} --identity-directory-port=)
     expect_last_error(remote_port_empty "--identity-directory-port requires 1..65535")
     expect_exit(remote_port_missing 2 ${shared_keyring_network} --identity-directory-port)
