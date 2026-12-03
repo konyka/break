@@ -414,6 +414,39 @@ TEST(snapshot_hash_golden_and_empty_hash)
     ASSERT_FALSE(break_identity_directory_compute_hash(&epoch, 0u, NULL, 0u, NULL));
 }
 
+TEST(snapshot_result_rejects_zero_epoch)
+{
+    BreakIdentityDirectorySnapshotResult result;
+    BreakIdentityDirectorySnapshotResult decoded;
+    u8 encoded[BREAK_IDENTITY_DIRECTORY_SNAPSHOT_HEADER_SIZE];
+    usize encoded_size;
+
+    for (u32 status = BREAK_IDENTITY_DIRECTORY_OK;
+         status <= BREAK_IDENTITY_DIRECTORY_RETRY_LATER; ++status) {
+        memset(&result, 0, sizeof(result));
+        result.status = (BreakIdentityDirectoryStatus)status;
+        ASSERT_TRUE(refresh_hash(&result));
+        memset(encoded, 0xa5, sizeof(encoded));
+        encoded_size = 99u;
+        ASSERT_FALSE(break_identity_directory_encode_snapshot_result(
+            &result, encoded, sizeof(encoded), &encoded_size));
+        ASSERT_EQ(encoded_size, 99u);
+        ASSERT_TRUE(all_bytes(encoded, sizeof(encoded), 0xa5u));
+        write_snapshot_wire(&result, encoded);
+        ASSERT_DECODE_REJECT(break_identity_directory_decode_snapshot_result(
+            encoded, sizeof(encoded), &decoded), decoded);
+
+        result.snapshot.epoch.bytes[0] = 1u;
+        ASSERT_TRUE(refresh_hash(&result));
+        ASSERT_TRUE(break_identity_directory_encode_snapshot_result(
+            &result, encoded, sizeof(encoded), &encoded_size));
+        ASSERT_EQ(encoded_size, sizeof(encoded));
+        ASSERT_TRUE(break_identity_directory_decode_snapshot_result(
+            encoded, encoded_size, &decoded));
+        ASSERT_TRUE(memcmp(&decoded, &result, sizeof(result)) == 0);
+    }
+}
+
 TEST(snapshot_result_golden_and_non_full_statuses_round_trip)
 {
     BreakIdentityDirectorySnapshotResult result;
@@ -724,6 +757,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(snapshot_request_golden_bootstrap_and_round_trip);
     RUN_TEST(snapshot_request_rejects_unknown_flags_reserved_and_bad_bootstrap);
     RUN_TEST(snapshot_hash_golden_and_empty_hash);
+    RUN_TEST(snapshot_result_rejects_zero_epoch);
     RUN_TEST(snapshot_result_golden_and_non_full_statuses_round_trip);
     RUN_TEST(snapshot_result_maximum_size_round_trip_and_capacity);
     RUN_TEST(snapshot_result_rejects_duplicate_unsorted_zero_key_and_slot_eight);

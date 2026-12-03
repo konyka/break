@@ -71,7 +71,8 @@ static bool valid_snapshot_request(const BreakIdentityDirectorySnapshotRequest *
 static bool valid_snapshot_result(const BreakIdentityDirectorySnapshotResult *result)
 {
     BreakIdentityDirectoryHash expected_hash;
-    if (!result || !valid_status((u32)result->status) ||
+    if (!result || bytes_are_zero(result->snapshot.epoch.bytes, 16u) ||
+        !valid_status((u32)result->status) ||
         result->snapshot.count > BREAK_IDENTITY_DIRECTORY_MAX_IDENTITIES) {
         return false;
     }

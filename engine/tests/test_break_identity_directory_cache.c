@@ -120,6 +120,21 @@ TEST(snapshot_request_uses_base_identity_and_forces_for_overlays)
     ASSERT_EQ(request.known_revision, 2u);
 }
 
+TEST(snapshot_result_rejects_zero_epoch)
+{
+    BreakIdentityDirectoryCache cache;
+    BreakIdentityDirectoryCache before;
+    BreakIdentityDirectorySnapshot full0 = make_full(0u, 0u);
+    break_identity_directory_cache_init(&cache);
+    memset(full0.epoch.bytes, 0, sizeof(full0.epoch.bytes));
+    ASSERT_TRUE(refresh_hash(&full0));
+    before = cache;
+    ASSERT_EQ(break_identity_directory_cache_apply_snapshot(
+                  &cache, BREAK_IDENTITY_DIRECTORY_OK, &full0, true),
+              BREAK_IDENTITY_DIRECTORY_CACHE_INVALID);
+    assert_cache_unchanged(&cache, &before);
+}
+
 TEST(full_revision_regression_is_stale_and_transactional)
 {
     BreakIdentityDirectoryCache cache;
@@ -468,6 +483,32 @@ TEST(unchanged_requires_no_force_no_overlay_and_exact_identity)
     assert_cache_unchanged(&cache, &before);
 }
 
+TEST(snapshot_only_retry_later_is_transient)
+{
+    BreakIdentityDirectoryCache cache;
+    BreakIdentityDirectoryCache before;
+    BreakIdentityDirectorySnapshot header = make_full(0u, 0u);
+    break_identity_directory_cache_init(&cache);
+
+    before = cache;
+    ASSERT_EQ(break_identity_directory_cache_apply_snapshot(
+                  &cache, BREAK_IDENTITY_DIRECTORY_INVALID, &header, false),
+              BREAK_IDENTITY_DIRECTORY_CACHE_INVALID);
+    assert_cache_unchanged(&cache, &before);
+
+    before = cache;
+    ASSERT_EQ(break_identity_directory_cache_apply_snapshot(
+                  &cache, BREAK_IDENTITY_DIRECTORY_CAPACITY_FULL, &header, false),
+              BREAK_IDENTITY_DIRECTORY_CACHE_CONFLICT);
+    assert_cache_unchanged(&cache, &before);
+
+    before = cache;
+    ASSERT_EQ(break_identity_directory_cache_apply_snapshot(
+                  &cache, BREAK_IDENTITY_DIRECTORY_RETRY_LATER, &header, false),
+              BREAK_IDENTITY_DIRECTORY_CACHE_OK);
+    assert_cache_unchanged(&cache, &before);
+}
+
 TEST(snapshot_error_statuses_require_empty_records_and_never_mutate)
 {
     BreakIdentityDirectoryCache cache;
@@ -485,9 +526,15 @@ TEST(snapshot_error_statuses_require_empty_records_and_never_mutate)
         assert_cache_unchanged(&cache, &before);
         full1.count = 0u;
         before = cache;
+        BreakIdentityDirectoryCacheResult expected = BREAK_IDENTITY_DIRECTORY_CACHE_OK;
+        if (status == BREAK_IDENTITY_DIRECTORY_INVALID) {
+            expected = BREAK_IDENTITY_DIRECTORY_CACHE_INVALID;
+        } else if (status == BREAK_IDENTITY_DIRECTORY_CAPACITY_FULL) {
+            expected = BREAK_IDENTITY_DIRECTORY_CACHE_CONFLICT;
+        }
         ASSERT_EQ(break_identity_directory_cache_apply_snapshot(
                       &cache, (BreakIdentityDirectoryStatus)status, &full1, false),
-                  BREAK_IDENTITY_DIRECTORY_CACHE_OK);
+                  expected);
         assert_cache_unchanged(&cache, &before);
         full1.count = 1u;
     }
@@ -511,6 +558,7 @@ TEST(lookup_and_count_handle_empty_and_null_without_false_success)
 TEST_MAIN_BEGIN()
     RUN_TEST(delayed_full_preserves_newer_overlay);
     RUN_TEST(snapshot_request_uses_base_identity_and_forces_for_overlays);
+    RUN_TEST(snapshot_result_rejects_zero_epoch);
     RUN_TEST(full_revision_regression_is_stale_and_transactional);
     RUN_TEST(full_epoch_change_is_conflict_and_transactional);
     RUN_TEST(full_same_revision_different_content_is_conflict_and_transactional);
@@ -520,6 +568,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(resolve_epoch_revision_shape_and_overlay_capacity_are_checked);
     RUN_TEST(error_resolve_responses_never_mutate_cache);
     RUN_TEST(unchanged_requires_no_force_no_overlay_and_exact_identity);
+    RUN_TEST(snapshot_only_retry_later_is_transient);
     RUN_TEST(snapshot_error_statuses_require_empty_records_and_never_mutate);
     RUN_TEST(lookup_and_count_handle_empty_and_null_without_false_success);
 TEST_MAIN_END()

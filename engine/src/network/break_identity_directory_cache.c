@@ -198,12 +198,19 @@ BreakIdentityDirectoryCacheResult break_identity_directory_cache_apply_snapshot(
     BreakIdentityDirectoryCache *cache, BreakIdentityDirectoryStatus status,
     const BreakIdentityDirectorySnapshot *snapshot, bool requested_force_full)
 {
-    if (cache == NULL || snapshot == NULL || !directory_valid_status(status)) {
+    if (cache == NULL || snapshot == NULL || !directory_valid_status(status) ||
+        directory_bytes_are_zero(snapshot->epoch.bytes, 16u)) {
         return BREAK_IDENTITY_DIRECTORY_CACHE_INVALID;
     }
     if (status == BREAK_IDENTITY_DIRECTORY_OK) return directory_apply_full(cache, snapshot);
     if (snapshot->count != 0u) return BREAK_IDENTITY_DIRECTORY_CACHE_INVALID;
-    if (status != BREAK_IDENTITY_DIRECTORY_UNCHANGED) {
+    if (status == BREAK_IDENTITY_DIRECTORY_INVALID) {
+        return BREAK_IDENTITY_DIRECTORY_CACHE_INVALID;
+    }
+    if (status == BREAK_IDENTITY_DIRECTORY_CAPACITY_FULL) {
+        return BREAK_IDENTITY_DIRECTORY_CACHE_CONFLICT;
+    }
+    if (status == BREAK_IDENTITY_DIRECTORY_RETRY_LATER) {
         return BREAK_IDENTITY_DIRECTORY_CACHE_OK;
     }
     if (!cache->base_valid || requested_force_full ||

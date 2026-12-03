@@ -890,6 +890,62 @@ TEST(remote_retry_later_keeps_watch_operation_and_cache)
     ASSERT_TRUE(remote_fixture_destroy(&fixture));
 }
 
+TEST(snapshot_only_retry_later_is_transient)
+{
+    for (u32 status = BREAK_IDENTITY_DIRECTORY_INVALID;
+         status <= BREAK_IDENTITY_DIRECTORY_RETRY_LATER; ++status) {
+        RemoteFixture fixture;
+        CoreAppIdentityRemoteTestView view;
+        BreakIdentityDirectoryCache before;
+        BreakIdentityDirectorySnapshot snapshot;
+        remote_fixture_init(&fixture, "remote_snapshot_status_admission");
+        remote_detach_server(&fixture);
+        for (u32 i = 0u;
+             i < 60u && !remote_view(fixture.remote).snapshot_in_flight; ++i) {
+            core_app_identity_remote_step(fixture.remote);
+        }
+        view = remote_view(fixture.remote);
+        ASSERT_TRUE(view.snapshot_in_flight);
+        before = *core_app_identity_remote_cache_for_test(fixture.remote);
+        memset(&snapshot, 0, sizeof(snapshot));
+        snapshot.epoch = before.base.epoch;
+        ASSERT_TRUE(remote_inject_snapshot(&fixture, view.snapshot_generation,
+                                           view.snapshot_correlation,
+                                           (BreakIdentityDirectoryStatus)status, &snapshot));
+        core_app_identity_remote_step(fixture.remote);
+        view = remote_view(fixture.remote);
+        ASSERT_FALSE(view.snapshot_in_flight);
+        ASSERT_TRUE(memcmp(core_app_identity_remote_cache_for_test(fixture.remote), &before,
+                           sizeof(before)) == 0);
+
+        if (status == BREAK_IDENTITY_DIRECTORY_RETRY_LATER) {
+            ASSERT_FALSE(view.content_conflict);
+            ASSERT_EQ(core_app_identity_remote_stats(fixture.remote).content_conflicts, 0u);
+            ASSERT_TRUE(view.backoff_active);
+            ASSERT_TRUE(view.snapshot_due);
+            fixture.now_ms = view.retry_not_before_ms;
+            core_app_identity_remote_step(fixture.remote);
+            view = remote_view(fixture.remote);
+            ASSERT_FALSE(view.content_conflict);
+            ASSERT_FALSE(view.backoff_active);
+            ASSERT_TRUE(view.snapshot_in_flight);
+        } else {
+            ASSERT_TRUE(view.content_conflict);
+            ASSERT_EQ(core_app_identity_remote_stats(fixture.remote).content_conflicts, 1u);
+            ASSERT_FALSE(view.snapshot_due);
+            for (u32 i = 0u; i < 120u; ++i) core_app_identity_remote_step(fixture.remote);
+            view = remote_view(fixture.remote);
+            ASSERT_FALSE(view.snapshot_in_flight);
+            ASSERT_EQ(core_app_identity_remote_resolve(
+                          fixture.remote, (const u8 *)"device0z", 7u, 22u, NULL),
+                      CORE_APP_IDENTITY_REMOTE_CONTENT_CONFLICT);
+        }
+        core_app_identity_remote_destroy(fixture.remote);
+        fixture.remote = NULL;
+        ASSERT_TRUE(remote_fixture_destroy(&fixture));
+    }
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(remote_real_mtls_bootstrap_unchanged_resolve_and_cache_hit);
     RUN_TEST(remote_watch_bounds_coalesce_by_key_and_keep_first_candidate);
@@ -901,4 +957,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(remote_cancel_removes_only_exact_watch);
     RUN_TEST(remote_content_conflict_preserves_cache_and_stops_new_requests);
     RUN_TEST(remote_retry_later_keeps_watch_operation_and_cache);
+    RUN_TEST(snapshot_only_retry_later_is_transient);
 TEST_MAIN_END()
