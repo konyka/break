@@ -2175,6 +2175,10 @@ static int common_record_fields_fail(BreakCrashRecord *r, pid_t child_pid) {
 
 #endif /* !_WIN32 */
 
+#if defined(_WIN32)
+#define CRASH_TEST_MAIN_BEGIN() TEST_MAIN_BEGIN()
+#endif
+
 #if !defined(_WIN32)
 /* Privacy pin helper: true when the lowercase-hex encoding of `plain`
  * (e.g. an env string) appears in the raw record bytes — i.e. when the

@@ -762,7 +762,6 @@ static PLATFORM_THREAD_RET frame_begin_probe_worker(PLATFORM_THREAD_ARG arg)
     break_lua_runtime_begin_frame(g_probe_rt, 0.1);
     return PLATFORM_THREAD_RETURN;
 }
-#endif
 
 static int frame_non_owner_child_main(void)
 {
@@ -775,6 +774,12 @@ static int frame_non_owner_child_main(void)
     }
     return 0;
 }
+#else
+static int frame_non_owner_child_main(void)
+{
+    return 0;
+}
+#endif
 
 TEST(frame_dispatch_rejects_non_owner_thread_with_abort)
 {

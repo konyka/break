@@ -60,7 +60,7 @@ test_qnx_spawn_child_envp_destroy(char **envp)
 
 static const char *test_qnx_spawn_program_path;
 
-static int test_qnx_spawn_death_child(int (*child_main)(void))
+static TEST_QNX_SPAWN_MAYBE_UNUSED int test_qnx_spawn_death_child(int (*child_main)(void))
 {
     fflush(NULL);
 #if defined(__QNXNTO__)
@@ -112,6 +112,9 @@ static int test_qnx_spawn_death_child(int (*child_main)(void))
 #endif
 }
 
+#if defined(_WIN32)
+#define TEST_QNX_SPAWN_MAIN_BEGIN(child_main) TEST_MAIN_BEGIN() (void)child_main;
+#else
 #define TEST_QNX_SPAWN_MAIN_BEGIN(child_main) \
     int main(int argc, char **argv) { \
         const char *child_override = getenv("BREAK_QNX_DEATH_CHILD"); \
@@ -121,6 +124,7 @@ static int test_qnx_spawn_death_child(int (*child_main)(void))
             return child_main(); \
         } \
         printf("=== Running Tests ===\n");
+#endif
 #endif
 
 #endif

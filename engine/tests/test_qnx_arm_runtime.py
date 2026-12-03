@@ -13,6 +13,10 @@ from unittest import mock
 
 sys.dont_write_bytecode = True
 
+POSIX_ONLY = unittest.skipIf(
+    os.name == "nt",
+    "needs a POSIX shell, symlink privilege and absolute POSIX paths")
+
 
 MODULE_PATH = Path(__file__).parents[1] / "tools/qnx/build_arm_runtime.py"
 SPEC = importlib.util.spec_from_file_location("build_arm_runtime", MODULE_PATH)
@@ -104,6 +108,7 @@ def write_elf(path, machine=183, elf_class=2):
     path.write_bytes(data)
 
 
+@POSIX_ONLY
 class VulkanRuntimeStageTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -247,6 +252,7 @@ class VulkanRuntimeStageTests(unittest.TestCase):
             self.stage(self.output.parent / "wrong-arch")
 
 
+@POSIX_ONLY
 class TargetSuiteVulkanTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -559,6 +565,7 @@ class TargetSuiteVulkanTests(unittest.TestCase):
         self.assertFalse(self.probe.exists())
 
 
+@POSIX_ONLY
 class SpawnEnvironmentTests(unittest.TestCase):
     def test_normal_child_envp_drops_only_ld_preload(self):
         source = r'''
@@ -623,6 +630,7 @@ int main(void) {
 
 
 class DeployScriptTests(unittest.TestCase):
+    @POSIX_ONLY
     def test_partial_vulkan_inputs_fail_before_target_access(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
@@ -660,6 +668,7 @@ class DeployScriptTests(unittest.TestCase):
             self.assertIn("must be provided together", result.stderr)
             self.assertFalse((base / "work").exists())
 
+    @POSIX_ONLY
     def test_deploy_passes_sanitizer_flags_from_build_cache(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
@@ -717,6 +726,7 @@ class DeployScriptTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("--asan --ubsan", probe.read_text())
 
+    @POSIX_ONLY
     def test_deploy_excludes_python_bytecode(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
@@ -783,6 +793,7 @@ class DeployScriptTests(unittest.TestCase):
                 "__pycache__" in Path(name).parts or name.endswith(".pyc")
                 for name in names), names)
 
+    @POSIX_ONLY
     def test_tar_and_loopback_deploy_only_selected_artifacts(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
