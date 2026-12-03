@@ -115,7 +115,8 @@ static bool reference_resolve_result(const u8 *data, usize size, WireModel *out)
     if (size != BREAK_IDENTITY_DIRECTORY_RESOLVE_RESULT_SIZE) return false;
     status = read32(data);
     preferred_slot = read32(data + 4u);
-    if (status > BREAK_IDENTITY_DIRECTORY_RETRY_LATER || bytes_zero(data + 16u, 8u) ||
+    if (status > BREAK_IDENTITY_DIRECTORY_RETRY_LATER ||
+        (status != BREAK_IDENTITY_DIRECTORY_INVALID && bytes_zero(data + 16u, 8u)) ||
         (status == BREAK_IDENTITY_DIRECTORY_OK ? preferred_slot >= 8u : preferred_slot != 0u)) {
         return false;
     }
