@@ -2405,3 +2405,43 @@ Task 9 fix round 1 在既有 `CORE_APP_IDENTITY_DIRECTORY_SERVER_TESTING` 域加
 - 新 `test_core_app_network_identity_directory_concurrent` 使用同一目录及两个同时存活的正式 core_app。两个设备进程对同一未知 A 分别形成 initial slot 1/2；目录从已有三条记录的 revision 3 只增至 4，A 只有一条 durable 记录，两个 World 报告随后采用同一实际胜者并继续推进。测试专用 `world-slot` 的 expected=8 仅表示等待 `<HOLD_FILE>.slot` 给出动态偏好，不是产品协议或 CLI 扩展。
 
 本轮 `build-aoi-net -j2` 的 store/store_process/server/wire/client/cache/Remote/transport/adapter/session/TLS 与 remote/recovery/concurrent 共 15/15 通过（24.08 秒）。并发正确实现一次实测 durable A=1，两份 initial 为同一 key 的 1/2，两份 ready/progress 均收敛到 1；故意让已有 key 响应采用后到 candidate 的另一次运行中 durable A=2，core A 客户端退出 1、场景判红。该结果只是 Fedora 本机 loopback，不是跨机器、sanitizer 或 CI 结论。
+
+
+## 补充（2026-12-03）：远程身份目录最终实现与三项真实场景收口
+
+### 默认兼容、缓存与 core 生命周期
+
+远程目录是显式 default-off 模式：只有配置六个对应 CLI/config 字段中的远程字段时才进入完整性校验，address/port/CA/client cert/key 必需，server-name 可选；未配置时不创建 Remote、目录 socket、SSL_CTX、缓存或新增 trace，既有本地目录和设备路径不变。模式要求 `--network`、逐设备 keyring，排斥共享 PSK 与两个既有本地目录选项。
+
+客户端只让完整且通过 epoch/revision/hash/规范记录校验的 FULL 替换 base，RESOLVE 只合并对应当前 generation/correlation/key/请求形状的 overlay。同 epoch 不允许 revision 回退，同 revision 必须 hash 和规范记录一致；更高 revision 的 FULL 必须保留全部不可变 base 记录，并覆盖所有 `overlay.revision <= full.revision` 的 key/value，否则整份拒绝。接受 FULL 只清除已覆盖 overlay，较新 overlay 保留并迫使下一次 SNAPSHOT 使用 FORCE_FULL；UNCHANGED 仅在完整 base、无未合并 overlay、未强制 FULL 且三元组完全一致时接受。错误、超时、容量满、断线、旧 generation/correlation 均不清空或改写旧缓存；epoch 改变或内容分叉进入停止新请求的内容冲突状态。
+
+调度以 **8/8/1/1024** 为明确边界：8 个本地槽、最多 8 个身份 RESOLVE 和 1 个 SNAPSHOT 待处理，overlay 也最多 8 项，线上最多一个 outstanding；连续发送 8 个 RESOLVE 后必须让已到期的 SNAPSHOT 先发，目录最多 1024 条记录。运行期连接与请求期限各 2000 ms，冷启动则是共享的 5000 ms 总预算；初始 FULL 必须早于设备 AUTH 安装、core acceptor bind/listen 和 port file 发布。2500 ms 初始 FULL 已验证单连接成功，5000 ms 边界保持失败且输出不变，2001 ms 前实际 core listener 连接失败且无 port file。
+
+迁移只在目标通过 `net_slot_reusable` 后调用 `net_slot_move`，目标占用或异步关闭未完成时不抢占。close/release 在清 key/session 前以相同 key+session 调用 Remote cancel；旧响应可以按不可变内容规则合并缓存，但不能完成新 session 的 watch、清其 pending 或触发迁移。目录故障不绕过设备 TLS/AUTH，也不停止本地 tick/World；stop timeout 保留 Remote/reactor，正常停止后才销毁。standalone 的 initialization、lock、read、commit、recovery、response_send、stop 诊断累计每次结果，持续相同结果只按变化发事件；日志不含 key_id、凭据、证书/私钥内容或配置路径。
+
+### remote：两个先后运行的 core 与不可变首次偏好
+
+进程拓扑是一个正式独立目录、先后运行的正式 core A/core B，以及分别连接所属 core 的独立 `world-slot` 设备进程；core A 与 B 不是本场景中的同时存活进程。目录↔core 是真实 mTLS FULL/RESOLVE，设备↔core 是真实 TLS+AUTH v2 和 World FULL/delta，槽结论来自客户端重建 World 的组件 9/10。
+
+1. core A 的 B=0、C=1、A=2 均从 initial 到 ready；存储首次达到 revision 3，保存 A→2、B→0、C→1，随后三个设备和 core A 完整退出。
+2. core B 的 D=0、B=1、C=2。A 的持久偏好虽为 2，但 initial 必须为本地槽 3；`.progress` 在槽 3 达到至少 72 包后才释放 C，C 完全关闭后 final ready 为 2，initial 记录不被改写。
+3. 最终 revision 4、四条记录：A→2、D→0，B/C 仍为第一次提交的 0/1，而不是第二 core 的 candidate 1/2。额外 existing-key 真实 mTLS 探针以 A/candidate 3 请求，必须返回原偏好 2 且 revision 4 不变，证明 first-commit-wins。
+4. core A/B 认证设备数分别为 3/4，remote resolve_ok 分别为 3/1，无 content conflict、capacity terminal 或 protocol failure。剔除 `network*`、`keyring` 与 `identity_directory_remote` 后，两份 COREAPPTRACE 均与同一固定场景的离线运行逐行相同。
+
+### recovery：提交判账、同 candidate 重试与容量终态
+
+每个阶段均由独立正式 core_app、独立目录进程和独立设备进程组成。目录的 crash/journal 阶段使用包含同一生产 server/store 源码的 `core_app_identity_directory_test`，测试编译域选项只用于确定性 crash 和请求 journal；正式可执行程序对这些选项的拒绝另行验证，不能把测试程序写成正式二进制证据。
+
+- **commit 后、响应前崩溃**：A/candidate 0 的目录在 durable commit 后 `_exit(70)`，磁盘为 revision 1、A→0。同端口/同存储重启后，原 Remote 以相同 key+candidate 和新 correlation 重试，A initial/final 均为 0，revision 保持 1；原/重试目录 journal 各恰有一条 A/0。崩溃偏移后的首个 `resolve_ok` 必须早于 `recovered`，随后 FULL `snapshot_ok`；只用 snapshot/unchanged 不能满足该顺序。
+- **运行期中断与普通重启**：A→0 已确认，B/candidate 1 的真实新提交触发目录 exit 70；目录不可用期间 A 保持认证并在槽 0 取得严格增加的 World progress。重启后 B final 为 1，revision 2 不重复增加，原/重试 journal 各恰有一条 B/1，同样满足 resolve_ok→recovered→FULL。
+- **capacity terminal**：以公开格式和独立 SHA-256 构造合法 1024 记录存储，真实目录完成解析并提供 mTLS FULL。D/candidate 0 留在本地槽 0 而不取得 durable 偏好，产生一次 CAPACITY_FULL/capacity_terminal，revision 1024 不变。普通停止/重启后，初始目录恰有一条 D/0 线上 RESOLVE，重启目录 journal 为空，pending 与 capacity_terminal 事件均不再次增加；因此“跨重启零重试”由实际线上请求证明，而不是只看终态统计。
+
+rename-after-unknown 的 **pending 不发布** 是另一项真实 server handler/store 服务级证据：首提交返回 RETRY_LATER 后，SNAPSHOT 只能看到 last_confirmed，重提交失败、换身份或新 correlation 均不得提前发布 pending；可见旧内容或合法第三方内容必须冲突且不被覆盖。恢复 pending 原字节后，只有相同 key+candidate 的 identical-byte durable recommit 才能发布原偏好。该项不是物理断电或跨机器证明。
+
+### concurrent：两个同时存活 core 的并发首登记
+
+一个正式目录下同时启动正式 core A 和 core B，二者在整个竞争期间都保持运行。A 核先以 B 占槽 0，B 核先以 C=0、D=1；等待磁盘基线严格达到 revision 3、记录 B→0/C→0/D→1 后，再同时启动两个连接同一未知 A 的独立设备。A 核的 target initial/candidate 为 1，B 核为 2，两个 initial 都绑定相同 key。
+
+目录只能从 revision 3 增至 4 恰好一次，最终恰有四条不同记录且 A 仅一条，durable winner 只能是 1 或 2；这就是 first-commit-wins。测试以原子控制文件把实际 winner 交给两个测试设备，两端 ready 必须都等于 winner，并各自继续取得严格增加的 World progress，最终 revision/记录集合保持不变。若 winner 为 1，先释放 B 核占槽 1 的 D 并等待异步关闭，迁移仍不得抢占。正确实现的一次运行 durable A=1、两端 ready=1；把已有 key 响应改为后到 candidate 的变异运行 durable A=2，使 candidate 1 的一端退出 1、CTest 判红，拒绝 later-candidate-wins。
+
+以上 remote/recovery/concurrent 全部只是 **Fedora 本机独立进程 loopback**。最终普通 focused 16/16 与 ASan+UBSan focused 13/13 均包含三项场景；TSan focused 10/10 不包含真实 core_app/Lua 进程。未发生物理 Fedora↔macOS、Windows→POSIX 或 CI 执行，完整结果和外部阻塞见 `docs/testing/cross_platform_matrix.md` 同日追加。

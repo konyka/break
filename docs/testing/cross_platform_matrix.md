@@ -623,3 +623,46 @@ Fedora 的提交前完整 `ctest --test-dir build-aoi-net --output-on-failure -j
 并发场景实际运行两个同时存活的正式 core_app 和独立目录，目录 mTLS、设备 TLS+AUTH v2 与 World 报告均执行；同一未知身份的本地 candidate 为 1/2，基线 revision 3 到最终 4 只增加一次，记录数从三条到四条且该身份唯一。正确运行中胜者为 1，两核最终报告均为 1；later-candidate-wins 变异运行中胜者为 2，分歧使客户端退出 1 且 CTest 失败。
 
 本轮没有执行最终 full/sanitizer matrix，没有发起新的 macOS/Windows 或跨机器运行，也没有 CI 收据。前文这些平台的 NOT RUN/阻塞状态不变；真实 loopback 结果不能扩展为 Windows durable server 或远程平台结论。
+
+
+### 2026-12-03 Task 10：最终本地矩阵、外部阻塞更正与 CI 待执行
+
+本节只追加最终结果和当前阻塞，不改写上文 Task 9、终审修复或早期平台记录。产品验证对应 `5fb60ef1`；`f10a53b1` 是其后的 CI-only 提交。三个真实场景均为 Fedora 本机独立进程 loopback，不是物理跨机器证据。
+
+#### 最终本地执行结果
+
+| 验证组 | 实际结果 | 范围与精确说明 |
+|---|---|---|
+| 普通 focused | **16/16 PASS，0 FAIL，22.04 s** | store/store_process/server/wire/client/cache/transport/registry/adapter/session/TLS、两个 fuzz smoke 与 remote/recovery/concurrent |
+| 普通完整 CTest | **568 registered；564 executed passed；0 failed；0 unexpected Not Run；452.15 s** | 四项条件 skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计执行通过 |
+| ASan+UBSan+leak focused | **13/13 PASS，0 FAIL，42.27 s** | 含全部三个真实进程场景；无 ASan、LeakSanitizer 或 UBSan 诊断 |
+| ASan wire fuzz | `seed=97 iterations=20000 accepted=10405 rejected=9595` | 实际运行并退出 0 |
+| ASan cache fuzz | `seed=97 iterations=20000 valid_full=60000 valid_resolve=50126 truncation=3334 wrong_epoch=6667 wrong_revision=3333 wrong_hash=3333 missing_record=3333 overlays_reduced=50126` | 实际运行并退出 0；独立参考模型逐项核对 |
+| TSan focused | **10/10 PASS，0 FAIL，10.84 s** | 库级/non-Lua focused；无 ThreadSanitizer 诊断，不含真实 core_app/Lua 进程 |
+
+普通构建仍出现既有 vendored Lua `loslib.c:174` 的 **六条** `tmpnam`/`mkstemp` 链接警告；它们不是新增 sanitizer 诊断，也没有被隐藏。全进程 **Fedora GCC 16/glibc 2.44 core_app/Lua TSan** 仍在 Lua longjmp CHECK 以 **66** 退出，该限制既不是 conditional skip 也不是 PASS，不能用上述 10/10 取代。
+
+三项场景的精确断言保持为：remote 的 A initial 3/final 2、槽 3 至少 72 包、revision 3→4、B/C 首次候选不覆盖、existing-key candidate 3 返回原偏好 2，以及两个 core 的非网络 trace 与离线逐行相同；recovery 的 A/0 与 B/1 原请求和重试 journal 完全一致、revision 1/2 不重复推进、resolve_ok 位于 recovered 前、目录中断期间 World progress 严格增加，容量 1024 下 D/0 跨重启合计恰一条线上 RESOLVE 且重启后无新 pending/capacity 事件；concurrent 的两个 core 同时存活，同一 A 的 initial/candidate 为 1/2，revision 3→4 恰好一次、A 仅一条 durable 记录、两端 ready/progress 收敛到同一 first-commit-wins winner。运行中 rename-after-unknown 的 pending 不进入 RESOLVE/SNAPSHOT，只允许 identical-byte durable recommit；这是服务级 fault/state-machine 证据，不是物理断电证明。
+
+#### macOS/Windows 当前阻塞更正（仍为 NOT RUN）
+
+早期“`MACOS_HOST` 未设置”的记录是当时事实，保留不改。随后环境中 **`MACOS_IP`、`MACOS_USERNAME`、`MACOS_KEY` 均已存在**，执行者仅使用命令内 `MACOS_HOST="$MACOS_IP"` 映射，没有打印或写入任何环境值。两次 agent 有界尝试以及之后一次 controller 重试都退出 **255**，脱敏诊断均为：
+
+```text
+Connection closed by <redacted> port 22
+```
+
+失败发生在任何远端工具或验证命令执行之前，不能进一步声称认证、主机密钥或工具可用性已经通过。Windows 的后续有界检查也同样以 SSH **255/connection-closed** 结束。
+
+因此，当前没有创建或传输远端 archive，没有远端 checkout/configure/build/test/fuzz，也没有启动远端目录/core/client 进程；两个物理 Fedora↔macOS 方向、macOS 原生、Windows 原生构建/wire/cache/client 和 Windows→POSIX 目录 mTLS 全部继续 **NOT RUN**。上文“macOS 可达时必须执行的完整步骤”和“Windows 恢复后必须执行的原生步骤”的完整命令原样保留，仍是通道恢复后的待执行清单；本节只更正当前 blocker，不把旧命令改写成已执行记录。
+
+#### macOS CI 源覆盖与未运行门禁
+
+`f10a53b109b2b673b3da4421d036bbb0350681dd` 只修改 `.github/workflows/ci.yml`：
+
+- macOS Snowflake job 的显式构建清单共 **29 个目标**，新增目录证书、正式/测试目录程序、直接测试与两个 fuzz 目标，同时保留 `core_app`、测试客户端和 transport。
+- 直接测试精确正则共 **24 项**，以 `ctest -N --no-tests=error`、`Total Tests: 24` 和 `0 tests failed out of 24` 锁定注册/通过门禁。
+- 独立真实进程步骤精确选择 **remote、recovery、concurrent 3 项**，分别锁定注册数与通过数。
+- `fuzz_break_identity_directory_wire` 和 `fuzz_break_identity_directory_cache` 各执行一次，命令参数均为 `--seed 97 --iterations 20000`。
+
+RED 源合同曾缺 20 个标记；GREEN/YAML/diff 检查通过，独立 scoped source review 无 Critical/Important/Minor。该结论只证明 CI 配置覆盖，**没有实际 CI run ID 或结果**。本任务未推送；在推送并实际执行前，29 个目标构建、24+3 测试和两个 20,000 次 fuzz 的远端状态全部为 **PENDING，不是 PASS**。既有 Snowflake 访问门控不变，访问不可用时的 skip/UNAVAILABLE 同样不能计为测试通过。

@@ -536,3 +536,43 @@ core_app 新增远程目录专用事件和停止统计，至少区分：
 3. 历史身份回收和授权粒度收窄。
 4. 客户端双 World 的聚合状态与 tick 映射，然后再评估物理角色预测。
 5. Windows 强持久化服务端的 PAL 与原生故障矩阵。
+
+
+## 15. 实现记录（2026-12-03）
+
+本节仅为按日期追加的实现记录，不改写前述已批准设计，也不把设计目标自动扩展为其他引擎能力。实际交付以这里的文件、提交和验证边界为准。
+
+### 15.1 Tasks 1–10 的实际提交、公开接口组与关键文件
+
+1. **Task 1，显式消息 registry（`fac39c5f`）**：新增三个 `break_net_envelope_*_with_registry` 编解码入口及 CREATED-only `break_net_reactor_set_registry`；旧入口继续委托默认 registry。关键文件为 `engine/src/network/break_net_envelope.{h,c}`、`break_net_adapter.{h,c}` 和 `engine/tests/test_break_net_registry.c`。
+2. **Task 2，连接代次、external auth 与原子发送（`9f2190f9`、`16e2986a`）**：`BreakNetEvent`/event info 追加 `connection_epoch`，新增 `BreakSessionAuthMethod`、`break_session_manager_bind_with_epoch`、`break_session_manager_auth_succeeded_external`、epoch 查询，以及 `break_net_reactor_{connection_matches_epoch,send_if_epoch,send_and_close_if_epoch}`；旧 CLOSE/延迟回调不能作用于后继 identity。关键文件为 `break_net_events.h`、`break_net_adapter.{h,c}`、`break_session.{h,c}`。
+3. **Task 3，四消息线协议与 hash（`a2f22c2d`）**：公开 RESOLVE/RESULT、SNAPSHOT/RESULT 的类型、严格编解码、四消息 registry 和 `break_identity_directory_compute_hash`，固定 1024 条、16B epoch、32B hash、12B 记录和 12352B 最大快照。关键文件为 `engine/src/network/break_identity_directory_wire.{h,c}`、对应 wire 测试与 `fuzz_break_identity_directory_wire.c`。
+4. **Task 4，POSIX 单写者存储（`0187c25d`、`20e0e274`）**：公开 Store config/outcome/result/stage、create/resolve/snapshot/recover/needs_recovery/destroy；实现 sidecar 锁、严格规范文本、原子提交、confirmed/pending 与恢复判账。关键文件为 `engine/apps/core_app/core_app_identity_directory_store.{h,c}`、`test_core_app_identity_directory_store.c` 和独立进程测试。
+5. **Task 5，mTLS 服务与 standalone（`36feee6a`、`4932b14a`）**：公开 Server config/stats/create/start/step/request_stop/stats/destroy，`BreakNetTlsConfig` 末尾追加可选 `ciphers`；交付独立 `core_app_identity_directory`、直接叶子证书生成器和真实握手/背压测试。关键文件为 `core_app_identity_directory_server.{h,c}`、`core_app_identity_directory_main.c`、`test_core_app_identity_directory_server.c`、`make_identity_directory_certs.cmake`。后续 `49fe5488` 只修正独立 wire fuzz 参考模型对 INVALID 零 key 的一致性。
+6. **Task 6，主动非阻塞客户端与 checked clock（`4636c1b0`、`d006a5f1`）**：公开 Client config/event/result/stats、bootstrap/step/send_resolve/send_snapshot/poll_event/stats/destroy，新增 `time_microseconds_checked` 而保留旧 clock API；连接 generation 内有界 correlation 不复用。关键文件为 `break_identity_directory_client.{h,c}`、`break_identity_directory_socket.h`、`break_identity_directory_socket_{posix,win32}.c`、`engine/src/platform/time.{h,c}`。
+7. **Task 7，base+overlay 与 Remote 调度（`6285f213`、`95f6825a`）**：公开 Cache bootstrap/apply_resolve/apply_snapshot/make_snapshot_request/lookup/overlay_count，以及 Remote create/bootstrap/step/resolve/cancel/lookup/stats/destroy；修正当前 wrong-key 响应未完成操作的问题。关键文件为 `engine/src/network/break_identity_directory_cache.{h,c}`、`engine/apps/core_app/core_app_identity_remote.{h,c}` 及两者测试。
+8. **Task 8，core_app 配置与生命周期（`a6364b09`、`657a1794`）**：`CoreAppNetTransportConfig` 末尾追加 address/CA/cert/key/server-name/port，六个 CLI 选项接入 bootstrap、运行期调度、迁移/cancel/session 和停止统计；运行期 TLS failure 采用兼容追加计数。关键文件为 `core_app_net_transport.{h,c}`、`engine/apps/core_app/main.c`、`test_core_app_net_transport.c`。
+9. **Task 9，真实进程与独立缓存 fuzz（`2a9ffcc9`、`eaebd8ed`）**：不新增产品协议；交付 remote/recovery CTest、缓存参考模型 fuzz、existing-key 诊断和测试编译域 request journal，证明同 key+candidate 重试与容量重启零新增线上请求。关键文件为 `engine/tests/test_core_app_identity_directory_remote.py`、`fuzz_break_identity_directory_cache.c`、`test_core_app_net_client.c`。
+10. **Task 10，合并、终审与矩阵**：`43339753` 合并当时 `origin/master`（`0a2bc632`）；`94f81ce1`、`4e2d346a`、`64a89a4b` 分别承载四项 Important 修复、并发基线等待和失败启动计数，`5fb60ef1` 修复 shutdown cleanup-failure UAF。Server config/stats 以尾部追加方式增加诊断 callback/user 与七阶段累计统计，关键文件为 server/main、client、transport 及真实场景测试。`f10a53b1` 仅扩展 `.github/workflows/ci.yml` 的 macOS 覆盖。本文追加前的最终产品+CI HEAD 是 `f10a53b1`；不预写本次文档提交 SHA。
+
+### 15.2 已实现的不变量与兼容边界
+
+- **default-off 配置**：未提供远程字段时不创建目录 socket、SSL_CTX、Remote/cache 或新增 trace，默认 registry 与既有本地目录/设备路径不变。任一远程字段出现即要求 address、1..65535 port、CA、client cert/key 完整，server-name 可选；要求 network 和逐设备 keyring，拒绝共享 PSK，并与两个本地目录选项互斥。
+- **协议与 hash**：消息 ID 为 `0x4010`/`0x4011`/`0x4012`/`0x4013`，采用固定小端、严格长度/标志/排序/容量校验。快照身份为 `SHA-256("BRIDIR1" || directory_epoch || LE64(revision) || LE32(record_count) || canonical_records)`；revision 等于记录数，hash 是分支检测而非 MAC。
+- **代次与原子发送**：客户端 generation+correlation 只匹配当前 outstanding 和请求形状；服务端 accept 分配非零 connection epoch，并贯穿 OPENED/MESSAGE/CLOSED、Session 和事件通知。external-auth、业务准入及发送前均核对 epoch，`send_if_epoch`/`send_and_close_if_epoch` 在同一 identity 锁内完成比较、enqueue 和可选 close，旧事件不得影响后继连接。
+- **TLS 与信任**：独立服务不安装进程全局设备 AUTH，使用目录专用 CA 和直接签发叶子证书；信任及 cert/key 轮换经受控重启。服务端只开放 TLS 1.2 `ECDHE+AESGCM` 与 TLS 1.3 默认套件，客户端最低 TLS 1.2，并验证 CA 和 DNS/IP SAN。core_app 是完全受信写者：有效客户端证书可读取全目录和登记任意 key_id，被攻陷后可投毒首次偏好或耗尽容量，不能解释为逐设备授权。
+- **POSIX confirmed/pending 与恢复**：提交前失败保持 last_confirmed；rename-after-unknown 返回 RETRY_LATER，pending 不进入成功 RESOLVE 或 SNAPSHOT，并暂停新身份写入。运行中后续有效 RESOLVE 在 owner 线程至多触发一次恢复，只有可见内容与 pending 逐字节相同才执行 identical-byte durable recommit；旧/第三方内容冲突且不覆盖。port-file 原子提交为 `RENAMED_DURABILITY_UNKNOWN` 时绝不报告 ready。锁保持到 reactor/session 停止，stop timeout 保留对象、fd、锁和 port file。
+- **base+overlay**：只有完整验证的 FULL 替换 base，RESOLVE 只合并对应 key 的 overlay。同 epoch revision 不得回退，同 revision 必须 hash/记录相同；更高 revision FULL 必须保留全部不可变 base，并包含所有不高于其 revision 的 overlay key/value，否则整份拒绝。接受 FULL 只清已覆盖 overlay，较新项保留且下次 FORCE_FULL；base 已有同值不制造 overlay。UNCHANGED 要求完整 base、无未合并 overlay、未 FORCE_FULL 且三元组完全一致；旧代次、错误、超时、容量满和断线均保持缓存，epoch/内容冲突停止新请求并保留旧缓存。
+- **8/8/1/1024 有界调度**：8 个本地槽，最多 8 个身份 RESOLVE/overlay 和 1 个 SNAPSHOT 待处理，线上一个 outstanding；连续 8 个 RESOLVE 后优先发送已到期 SNAPSHOT，目录容量为 1024。容量终态只作用于新身份，普通刷新和目录重启不清除，也不反复发 RESOLVE。
+- **core 启动与生命周期**：5000 ms 有界 bootstrap 共享 TCP/TLS/初始 FULL 总预算，不继承运行期 2000 ms 期限；只有有效初始 FULL 后才安装设备 AUTH、创建 listener 并写 port file。启动失败回滚部分状态，运行期目录故障不关闭设备或停止本地模拟。迁移必须经 `net_slot_reusable` 和 `net_slot_move`，close/release 按 key+session 精确 cancel；旧响应不能完成新 session、清 pending 或触发迁移。
+- **诊断与隐私**：Remote/client 和 standalone 累计连接、重连、TLS/protocol/clock、恢复、提交、发送和停止等真实结果；initialization、lock、read、commit、recovery、response_send、stop 相同持续结果按变化限流但计数不丢。日志只含结果、阶段、revision 和计数，不含 key_id、PSK、keyring、证书/私钥内容、环境值或配置路径。create/start 失败保留因果计数，cleanup failure 后最终输出不再读取已 free server。
+
+### 15.3 最终证据与未关闭范围
+
+remote/recovery/concurrent 的精确进程拓扑、initial/final slot、progress/revision/candidate/journal、first-commit-wins、pending 不发布、容量跨重启零重试和非网络离线 trace 断言见 `docs/design/core_app_integration.md` 同日记录。它们全部是 Fedora 本机独立进程 loopback，不是物理跨机器证据。
+
+最终普通 focused **16/16（22.04 s）**；全量 **568 registered、564 executed passed、0 failed、0 unexpected Not Run、4 个具名条件 skip（452.15 s）**。ASan+UBSan+leak **13/13（42.27 s）**，wire/cache seed 97 各 20,000 次及精确计数见矩阵，无 sanitizer/leak 诊断；TSan focused **10/10（10.84 s）** 无诊断。六条既有 Lua tmpnam/mkstemp 链接警告保留。Fedora GCC 16/glibc 2.44 全进程 core_app/Lua TSan 仍在 Lua longjmp CHECK exit 66，不记 skip/PASS。
+
+独立终审的四项 Important 和残余 shutdown UAF 均已处理，无开放 Critical/Important；deferred Minors 经最终 adjudication 均非阻断。这只是代码/测试证据。后续 macOS 和 Windows SSH 均在命令前以 255/connection-closed 失败，物理 Fedora↔macOS、macOS/Windows 原生及 Windows→POSIX 均 NOT RUN。`f10a53b1` 的 **29 targets、24 focused+3 real-process gates、两个 20,000-iteration fuzz** 已通过独立源码评审，但未推送，实际 CI run ID/结果 **PENDING**。
+
+本次只关闭“跨机器单写者不可变偏好目录”的实现切片。服务发现、多副本/failover、活跃连接 lease/fencing、历史回收、跨实例 World/物理/session 交接、客户端物理预测和 Windows 强持久化服务端仍为开放项或非目标；物理跨机器验证尚未执行。

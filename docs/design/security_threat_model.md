@@ -201,3 +201,18 @@ content-addressed chunk store（文件名 = 内容 SHA-256 hex；写入经 tmp+f
 独立目录服务的 initialization、lock、read、commit、recovery、response_send、stop 诊断只携带阶段、结果、revision 和累计计数；同阶段相同持续结果只在变化时打印，计数不因限流丢失。standalone 的最终计数与事件均不写 key_id、PSK/凭据、证书或私钥内容，也不写 storage、CA、cert/key、port-file 等配置路径。回调在 owner 调用线程同步执行，不创建日志线程。
 
 正式 CLI 没有为这波修复增加故障开关；测试继续复用既有编译域注入。正式二进制的 release/symbol 合同及 CLI 对既有测试选项的拒绝已在本机复验。上述隐私结论来自事件内容断言与 standalone 日志扫描，不构成外部平台或 CI 安全验收。
+
+
+### 13.4 远程单写者目录的信任与密码学边界（2026-12-03）
+
+远程目录实现沿用并落实远程目录设计 §11 的受信写者模型，不改变设备认证语义：
+
+- **独立 mTLS 单写者服务。** `core_app_identity_directory` 是独立进程，以目录专用 CA 验证受信 core_app 客户端证书，测试及第一期部署模型均为 CA 直接签发叶子证书。服务与目录客户端均不调用进程全局 `break_session_set_auth`，不生成设备 AUTH CHALLENGE，也不伪造 AUTH v2 `key_id`；core 的设备 TLS+AUTH v2 仍在自己的 listener 上按原合同执行。证书、私钥、CA 信任的轮换通过受控重启完成，不宣称热轮换、在线 CRL/OCSP 或任意中间链已交付。
+- **TLS 版本与身份验证。** 服务端目录专用配置只开放 TLS 1.2 的 `ECDHE+AESGCM` 和 TLS 1.3 默认套件；客户端显式设置 TLS 1.2 最低版本，加载独立 client cert/key 并检查匹配。客户端始终验证 CA；设置 server-name 时使用 SNI 和 DNS 验证，否则对数字连接地址执行 IP SAN 验证，不以 CN 代替。无证书、错误 CA、低版本或身份验证失败均 fail-closed，`CONNECTION_OPENED` 本身不等于 mTLS 已认证。
+- **完全受信 core_app 写者风险仍在。** 专用 CA 证明调用者是受信 core_app，不证明其有权代表某个特定设备。任一有效目录客户端证书都可读取完整目录并登记任意非零 key_id；被攻陷或配置错误的 core_app 可以永久投毒首次偏好、读取身份标识或耗尽 1024 条容量。mTLS、不可变记录和 first-commit-wins 都不能消除此风险，部署必须隔离目录端口、限制发证和私钥访问。
+- **hash、epoch 与原子发送不是授权。** 快照 SHA-256 只检测内容分支和误关联，不是 MAC/签名；correlation 不是认证、持久去重或 fencing token。客户端 generation/correlation 与服务端 transport connection epoch 分别阻止旧响应和 Snow key 复用；服务端在 external-auth、业务处理及 `send_if_epoch`/`send_and_close_if_epoch` 前校验 epoch，比较、enqueue 与可选 close 在同一 identity 锁内完成，旧事件不得写目录、回复或关闭后继连接。
+- **存储与恢复的信任域。** POSIX sidecar 锁和原子写只协调受控本地目录中的配合进程，不能约束不配合写者，也不是跨机器 fencing。last_confirmed 与 pending 分离，rename 后持久性未知绝不作为 OK/ready；只有可见内容与 pending 逐字节一致时才允许相同内容的 durable recommit，旧内容或第三种内容按冲突处理。故障注入证明状态机和服务接线，不证明真实断电、硬件或所有文件系统持久性。
+- **累计诊断保持隐私。** core/standalone 只记录结果、阶段、revision 与计数；initialization、lock、read、commit、recovery、response_send、stop 的同阶段持续结果按变化限流，但累计计数不丢失。事件和最终计数不写 key_id、PSK、keyring、证书/私钥内容、环境变量值或 storage/CA/cert/key/port-file 配置路径。create/start 失败也保留因果计数；cleanup failure 后不再解引用已销毁 server，最终输出只读事先保存的诊断快照。
+- **未关闭的安全能力。** 本切片不提供动态服务发现、多副本/选主/故障转移、活跃连接租约、全局槽独占、实例 fencing、历史回收或吊销联动，也不交接跨实例 World/物理/session 状态。Windows 强持久化目录服务端仍未交付；Windows 原生客户端到 POSIX 服务尚为 NOT RUN，不能从 Fedora loopback 推断其安全验收。
+
+上述结论来自源码、定向测试、故障注入和本机独立进程证据。最终独立评审无开放 Critical/Important，deferred Minors 均明确非阻断；这不构成外部平台、物理跨机器或 CI 已执行的安全声明。

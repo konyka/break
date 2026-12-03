@@ -1315,3 +1315,21 @@ authority handoff 和默认全局公平调度仍未交付。正常断连顺序�
 3. **历史身份回收**：记录只新增，不因离线、断开或迁移删除；1024 条容量用尽是 OVERLOAD，不是自动回收。实例世代、revision、tombstone、离线过期、吊销联动和历史偏好清理策略均未交付。
 
 因此，早期条目中的广义“跨进程/跨实例身份目录”不得整体标成完成；本次关闭项始终限定为本地文件系统多实例偏好共享。Windows 原生多写者、OS lock fault 与真实 TLS 证据缺口，以及真实 core_app/Lua 的 TSan 进程限制保持不变。
+
+
+## 补充（2026-12-03）：只关闭“跨机器单写者不可变偏好目录”的实现切片
+
+Tasks 1–10 已交付独立 mTLS 单写者目录、四消息协议、POSIX confirmed/pending 持久化与恢复、非阻塞客户端、base+overlay 缓存、default-off core_app 接线，以及本机独立进程 remote/recovery/concurrent 验证。因此，上文“跨机器 TLS 目录服务仍未交付”的结论只在 **“跨机器单写者不可变偏好目录”的代码与本地测试实现切片** 上关闭。
+
+这不是物理跨机器验收完成声明：macOS 与 Windows 的后续 SSH 检查均在命令执行前以 255/connection-closed 结束，未传输 archive，未执行远端构建、测试或进程；两个物理 Fedora↔macOS 方向、macOS 原生和 Windows 原生/client-to-POSIX 均为 **NOT RUN**。`f10a53b1` 只增加 macOS CI 覆盖源，实际 CI run ID/结果仍为 PENDING。不得把 Fedora loopback、故障注入、源码评审或 CI 配置写成真实跨机器通过。
+
+以下能力继续作为开放项或明确非目标，不因本切片而关闭：
+
+1. **服务发现、多副本与故障转移**：动态发现、选主、复制、跨地域部署、备份回滚和灾难恢复仍未交付；目录仍是单点。
+2. **活跃连接 lease 与 fencing**：偏好记录不证明在线或槽占用，不提供全局槽独占、实例世代、连接所有权、强制单实例登录或跨机器 fencing。
+3. **历史回收与授权收窄**：没有 tombstone、自动过期、历史偏好清理、吊销联动或逐设备目录写授权；1024 条容量耗尽仍不是回收机制。
+4. **跨实例状态交接**：不在实例间交接 World、物理、预测、输入队列、session 或 admission 状态；`net_slot_move` 仍只迁移单进程状态。
+5. **客户端物理预测**：客户端双 World/表现 World 聚合、物理角色预测与校正及远端实体表现接线不因偏好目录交付而完成。
+6. **Windows 强持久化服务端**：Windows rename-after-unknown、fsync/锁与断电语义仍未实现或验收；规划中的 Windows 原生客户端证据也不能替代该服务端能力。
+
+本项不表示更大的跨实例 World、权威模拟、物理预测或高可用引擎已经完成。默认关闭时既有单实例、本地共享目录、设备 TLS+AUTH v2、World 与槽迁移保持兼容；最终本地矩阵和未执行平台的准确边界分别见 `docs/Implementation_Status.md`、`docs/testing/cross_platform_matrix.md` 同日记录。
