@@ -703,6 +703,25 @@ cmake --build build-macos --parallel
 - MoltenVK/Vulkan SDK、`shaderc_shared` 和 FreeType（当前 Cocoa 路径会探测并链接）
 - Metal、QuartzCore、IOKit、CoreServices、CoreFoundation（系统框架，自动链接）
 
+#### Cocoa 呈现与 GL 扫描静态防回退合同
+
+以下宿主合同不要求 macOS 或图形环境。`test_cocoa_explorer_present_contract`
+检查 `ex_platform_macos.m` 使用双缓冲和 `flushBuffer`，并专门拒绝旧的
+`[g_gl_ctx flush]`；对应 selftest 用两个源码变异证明诊断有效。
+`test_no_hidden_gl_fallback_contract` 驱动真实 GL 扫描器，证明 `build-archive`
+下的坏副本被忽略、真实 `src/actual.c` 违规带路径失败，删除违规后恢复通过。
+既有 `test_no_hidden_gl_fallback` 保持注册。
+
+```bash
+cmake -S engine -B build-cocoa-contract -DCMAKE_BUILD_TYPE=Debug -DENGINE_BUILD_TESTS=ON
+ctest --test-dir build-cocoa-contract --output-on-failure --no-tests=error -j3 \
+  -R '^(test_cocoa_explorer_present_contract|test_cocoa_explorer_present_contract_selftest|test_no_hidden_gl_fallback|test_no_hidden_gl_fallback_contract)$'
+```
+
+2026-12-04 Linux 宿主实测上述精确选择 **4/4 PASS**。这些静态源码与扫描器合同
+通过不等于实体 Cocoa GL 像素呈现通过；实体 macOS 运行和 macOS hosted CI 均为
+**NOT RUN**，仍需在 macOS hosted runner 上实际执行并通过。
+
 #### macOS 文件监视
 - 小/浅目录树使用 `kqueue` 以获得精确的单文件事件
 - 大/深目录树使用 `FSEvents` 以降低 watch 数量

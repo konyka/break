@@ -3950,6 +3950,24 @@ endif()
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_no_hidden_gl_fallback.cmake)
     set_tests_properties(test_no_hidden_gl_fallback PROPERTIES
         LABELS "headless;platform_contract")
+    add_test(NAME test_cocoa_explorer_present_contract COMMAND ${CMAKE_COMMAND}
+        -DCOCOA_EXPLORER_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tools/ex_platform_macos.m
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cocoa_explorer_present_contract.cmake)
+    set_tests_properties(test_cocoa_explorer_present_contract PROPERTIES
+        LABELS "headless;platform_contract")
+    add_test(NAME test_cocoa_explorer_present_contract_selftest COMMAND ${CMAKE_COMMAND}
+        -DCONTRACT=${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cocoa_explorer_present_contract.cmake
+        -DCOCOA_EXPLORER_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tools/ex_platform_macos.m
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cocoa_explorer_present_contract_selftest.cmake)
+    set_tests_properties(test_cocoa_explorer_present_contract_selftest PROPERTIES
+        LABELS "headless;platform_contract")
+    add_test(NAME test_no_hidden_gl_fallback_contract COMMAND ${CMAKE_COMMAND}
+        -DSCANNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/test_no_hidden_gl_fallback.cmake
+        -DWHITELIST=${CMAKE_CURRENT_SOURCE_DIR}/tests/gl_fallback_whitelist.txt
+        -DWORK=${CMAKE_CURRENT_BINARY_DIR}/no-hidden-gl-contract
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_no_hidden_gl_fallback_contract.cmake)
+    set_tests_properties(test_no_hidden_gl_fallback_contract PROPERTIES
+        LABELS "headless;platform_contract")
     add_executable(test_rhi_capabilities tests/test_rhi_capabilities.c
         ${RHI_CORE_SOURCES} src/core/log.c)
     target_compile_definitions(test_rhi_capabilities PRIVATE ENGINE_RHI_TEST=1)

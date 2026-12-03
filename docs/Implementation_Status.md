@@ -1,3 +1,21 @@
+## macOS Cocoa 呈现与 GL 扫描防回退合同（2026-12-04）
+
+- **范围**：新增 `test_cocoa_explorer_present_contract`、对应 selftest 和
+  `test_no_hidden_gl_fallback_contract`，三项均注册为
+  `headless;platform_contract`；保留既有 `test_no_hidden_gl_fallback`。
+  不修改 `engine/tools/ex_platform_macos.m` 产品实现，不恢复 X11，也不新增依赖。
+- **RED/GREEN**：selftest 将 `flushBuffer` 改为 `flush` 后命中专门的 legacy
+  诊断，将 `NSOpenGLPFADoubleBuffer` 改为 `NSOpenGLPFAAccelerated` 后命中对应
+  required-token 诊断；未修改源码通过并输出成功 marker。GL 正反夹具先证明
+  `build-archive/src/rhi_gl.c` 坏副本被忽略，再证明真实 `src/actual.c` 的
+  `rhi_gl` 违规失败且诊断含路径，删除该文件后恢复通过。
+- **实际验证**：按 `docs/Build_Guide.md` 的两条命令配置并运行精确选择，
+  Linux 宿主 CTest **4/4 PASS**，0 失败；两项 Cocoa 测试、原扫描器和扫描器
+  正反合同均执行，没有以缺失输入或无关解析错误充当 RED。
+- **边界**：这些结果只覆盖静态文本合同与扫描器行为，不证明实体 Cocoa GL
+  像素呈现。实体 macOS 运行 **NOT RUN**，macOS hosted CI **NOT RUN**，仍需
+  hosted runner 实际通过；本任务未预写或宣称任何 CI 结果。
+
 ## Windows ARM64 本机验证与测试契约修复（2026-11-22）
 
 - **范围与记录**：源码为 `master` 的 `728f700f`，仅验证该分支，其他远程分支未构建或测试。W9 组合、完整复现命令、每用户 ARM64 OpenSSL/Python 环境和执行记录见 `docs/testing/cross_platform_matrix.md` §4.7、§6；构建入口同步见 `docs/Build_Guide.md`。本机为 Windows 11 ARM64（Snapdragon X Elite X1E78100），最终工具链为 VS 18.12.1 / MSVC 14.52.37025 HostARM64、CMake 4.5.0-rc2、OpenSSL 4.1.0 ARM64。

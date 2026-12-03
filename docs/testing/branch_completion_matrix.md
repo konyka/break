@@ -12,7 +12,7 @@ Task 1 基线：`0d6c3167c2ea1a003ce1e108052f6538436be1b9`；提交范围命令�
 - NEGATIVE_CONTROL：故意失败或一次性诊断，只允许留在历史，不作为产品变更。
 - PORT：有效行为尚未合入，指向对应 P1–P10 子项目。
 
-测试证据只记录实际执行结果。Task 1 未运行产品测试，其静态项保留 `NOT RUN`；尚未到执行阶段的 QNX/独立工具项目为 `PLANNED`。静态 Git 检查不等于测试通过。Task 2 只把下方 `e9272031265c` 与 `7aacf49c8f4b` 两行更新为本工作树的实际完成状态和 focused 收据；Task 3 只把 `cry-integration` 未提交 structured 注册行更新为本工作树的真实实现提交和实际测试收据；其他分支状态不变，Task 4/5 必须替换对应 macOS/Core App 的 `NOT RUN`。
+测试证据只记录实际执行结果。Task 1 未运行产品测试，其静态项保留 `NOT RUN`；尚未到执行阶段的 QNX/独立工具项目为 `PLANNED`。静态 Git 检查不等于测试通过。Task 2 只把下方 `e9272031265c` 与 `7aacf49c8f4b` 两行更新为本工作树的实际完成状态和 focused 收据；Task 3 只把 `cry-integration` 未提交 structured 注册行更新为本工作树的真实实现提交和实际测试收据；其他分支状态不变；Task 4 已替换 macOS focused 合同的 `NOT RUN`，但实体 Cocoa GL 像素呈现和 hosted CI 仍为 `NOT RUN`，Task 5 仍须替换 Core App 对应项。
 
 ## 固定现场
 
@@ -76,8 +76,8 @@ Step 2 共输出 59 个“分支/提交”映射（58 个不同提交；`767f6bf
 
 | 分支/提交 | 分类 | 主分支对应或后续任务 | 实际证据 |
 | --- | --- | --- | --- |
-| `macos-cocoa-flushbuffer` / `4318b8445723` | EQUIVALENT | `63d7e33b0e57`；Task 4 防回退 | 静态：`63d7e33b0e57` ancestry exit 0；两提交的 `engine/tools/ex_platform_macos.m` 差异为空；focused `test_no_hidden_gl_fallback` 与 Cocoa 合同 NOT RUN（Task 4） |
-| `macos-metal-review` / `65cb3ae17611` | EQUIVALENT | `63d7e33b0e57`；Task 4 防回退及扫描 guard | 静态：`63d7e33b0e57` ancestry exit 0；`ex_platform_macos.m` 与 `test_no_hidden_gl_fallback.cmake` 同主线对应内容，后续 CMake 变化不回退；focused 同上 NOT RUN（Task 4） |
+| `macos-cocoa-flushbuffer` / `4318b8445723` | EQUIVALENT | `63d7e33b0e57`；Task 4 防回退合同已落地 | 静态：`63d7e33b0e57` ancestry exit 0；两提交的 `engine/tools/ex_platform_macos.m` 差异为空；Task 4 Linux 宿主 focused CTest 4/4 PASS（两项 Cocoa 合同、`test_no_hidden_gl_fallback` 及其正反合同）；legacy flush 与缺双缓冲变异分别命中专门诊断，原文件 GREEN；实体 Cocoa GL 像素呈现与 macOS hosted CI NOT RUN |
+| `macos-metal-review` / `65cb3ae17611` | EQUIVALENT | `63d7e33b0e57`；Task 4 防回退及扫描 guard 已落地 | 静态：`63d7e33b0e57` ancestry exit 0；`ex_platform_macos.m` 与 `test_no_hidden_gl_fallback.cmake` 同主线对应内容，后续 CMake 变化不回退；Task 4 同组 focused CTest 4/4 PASS；`build-archive` 坏副本被忽略，真实 `src/actual.c` 违规带路径失败，删除后恢复 GREEN；实体 Cocoa GL 像素呈现与 macOS hosted CI NOT RUN |
 
 ### `final-platform-fixes`
 
@@ -154,5 +154,5 @@ Step 2 共输出 59 个“分支/提交”映射（58 个不同提交；`767f6bf
 
 - Step 2 输出覆盖：59/59 个分支/提交映射；QNX 早期五个祖先提交也已逐项列出。
 - 三个未提交现场均有二进制补丁；归档不代表合入，未提交内容没有应用到当前工作树。
-- 仍标 `NOT RUN` 的 Core App/macOS 项由 Task 4/5 后续执行并替换；Task 2/3 的移植测试已在对应行记录实际收据；QNX 和独立工具 PAL 项保持 `PLANNED`。
+- 仍标 `NOT RUN` 的 Core App 项由 Task 5 后续执行并替换；Task 4 macOS focused 静态合同已执行，实体 Cocoa GL 像素呈现与 hosted CI 边界见两个 macOS 行；Task 2/3 的移植测试已在对应行记录实际收据；QNX 和独立工具 PAL 项保持 `PLANNED`。
 - 不恢复 X11/GLX、故意 RED、一次性 probe/workflow；不改变 packer/verify_pak 当前递归与安全语义。
