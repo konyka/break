@@ -2391,3 +2391,7 @@ Task 9 fix round 1 在既有 `CORE_APP_IDENTITY_DIRECTORY_SERVER_TESTING` 域加
 两个恢复阶段分别要求原始/重试 journal 都恰有一条相同 key+candidate：A=0 与 B=1。驱动在崩溃时记录 core trace 字节偏移，恢复后要求该偏移后的首个 `resolve_ok` 位于首个 `recovered` 之前；若 `recovered` 先出现或只伴随 snapshot/unchanged，则立即失败，并把两个绝对偏移写入 `*.recovery-order`。容量阶段要求初始目录恰有 D/candidate 0 一条，重启目录 journal 为空，因此跨进程线上总数恰为 1，而不是仅依赖 pending/terminal 统计。
 
 新断言先在既有测试目录上因缺少 journal 接口得到 recovery RED（退出 2、CTest 退出 8），实现后两场景 2/2（23.99 秒）。另将 resolve_ok 诊断故意改写为 unchanged，recovery 以 `recovered without a preceding post-crash RESOLVE` 判红，证明 snapshot/unchanged-only 不能满足顺序断言；恢复后重新通过。cache fuzz seed 97/20000 与 12 项直接相关回归均通过。上述证据仍只属 Fedora loopback，不改变外部平台 NOT RUN 边界。
+
+### 补充（2026-12-03）：level 用户兴趣半径为 0
+
+不传 `--level-user-interest-radius` 时 `level_radius` 为 0，物理位置完全不参与裁剪：非 live 或任意远的 level 用户仍会出现在他人的预测视图中，只有 `--prediction-interest-radius` 的整数半径和同组规则生效。CLI 拒绝显式传 0，所以这只在该选项缺省时出现。该语义由 `level_user_interest_zero_radius_does_not_cull_by_physics` 钉住。
