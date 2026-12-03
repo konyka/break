@@ -95,6 +95,8 @@ int break_identity_directory_client_tls_version_for_test(
     const BreakIdentityDirectoryClient *client);
 u64 break_identity_directory_client_generation_for_test(
     const BreakIdentityDirectoryClient *client);
+void break_identity_directory_client_exhaust_correlations_for_test(
+    BreakIdentityDirectoryClient *client);
 void break_identity_directory_client_inject_write_want_for_test(
     BreakIdentityDirectoryClient *client, const int *errors, usize count);
 usize break_identity_directory_client_write_count_for_test(

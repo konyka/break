@@ -18,6 +18,7 @@
 #define DIRECTORY_EVENT_CAPACITY 4u
 #define DIRECTORY_IO_BUDGET 4u
 #define DIRECTORY_RANDOM_ATTEMPTS 8u
+#define DIRECTORY_CORRELATION_CAPACITY 1024u
 
 #ifdef BREAK_NET_TESTING
 #define DIRECTORY_WRITE_TRACE_CAPACITY 4u
@@ -53,7 +54,8 @@ struct BreakIdentityDirectoryClient {
     u64 connection_started_ms;
     u64 request_started_ms;
     u64 request_correlation;
-    u64 last_correlation;
+    u64 used_correlations[DIRECTORY_CORRELATION_CAPACITY];
+    u32 correlation_count;
     u16 request_message_id;
     bool request_active;
     bool tx_active;
@@ -170,7 +172,6 @@ static void directory_close_transport(BreakIdentityDirectoryClient *client)
     client->connection_started_ms = 0u;
     client->rx_size = 0u;
     client->next_sequence = 1u;
-    client->last_correlation = 0u;
     memset(&client->decode_context, 0, sizeof(client->decode_context));
     directory_clear_request(client);
 }
@@ -266,22 +267,34 @@ static bool directory_now(BreakIdentityDirectoryClient *client, u64 *out_ms)
     return ok;
 }
 
-static bool directory_new_correlation(BreakIdentityDirectoryClient *client, u64 *out_correlation)
+static BreakIdentityDirectoryClientResult directory_new_correlation(
+    BreakIdentityDirectoryClient *client, u64 *out_correlation)
 {
+    if (client->correlation_count == DIRECTORY_CORRELATION_CAPACITY) {
+        return BREAK_IDENTITY_DIRECTORY_CLIENT_OVERLOAD;
+    }
     for (u32 attempt = 0u; attempt < DIRECTORY_RANDOM_ATTEMPTS; ++attempt) {
         u8 bytes[8];
         u64 value = 0u;
+        bool used = false;
         bool ok = client->random != NULL
                       ? client->random(client->random_user, bytes, sizeof(bytes))
                       : break_crypto_random(bytes, sizeof(bytes));
-        if (!ok) return false;
+        if (!ok) return BREAK_IDENTITY_DIRECTORY_CLIENT_INVALID;
         for (u32 i = 0u; i < 8u; ++i) value |= (u64)bytes[i] << (8u * i);
-        if (value != 0u && value != client->last_correlation) {
-            *out_correlation = value;
-            return true;
+        if (value == 0u) continue;
+        for (u32 i = 0u; i < client->correlation_count; ++i) {
+            if (client->used_correlations[i] == value) {
+                used = true;
+                break;
+            }
         }
+        if (used) continue;
+        client->used_correlations[client->correlation_count++] = value;
+        *out_correlation = value;
+        return BREAK_IDENTITY_DIRECTORY_CLIENT_OK;
     }
-    return false;
+    return BREAK_IDENTITY_DIRECTORY_CLIENT_INVALID;
 }
 
 static BreakIdentityDirectoryClientResult directory_queue_request(
@@ -289,12 +302,14 @@ static BreakIdentityDirectoryClientResult directory_queue_request(
     usize payload_size, u64 now_ms, u64 *out_correlation)
 {
     BreakNetEnvelope envelope;
+    BreakIdentityDirectoryClientResult correlation_result;
     u64 correlation;
     usize encoded_size = 0u;
-    if (client->request_active || client->tx_active || client->next_sequence == 0u ||
-        !directory_new_correlation(client, &correlation)) {
+    if (client->request_active || client->tx_active || client->next_sequence == 0u) {
         return BREAK_IDENTITY_DIRECTORY_CLIENT_INVALID;
     }
+    correlation_result = directory_new_correlation(client, &correlation);
+    if (correlation_result != BREAK_IDENTITY_DIRECTORY_CLIENT_OK) return correlation_result;
     memset(&envelope, 0, sizeof(envelope));
     envelope.protocol_version = BREAK_NET_PROTOCOL_VERSION;
     envelope.message_id = message_id;
@@ -311,7 +326,6 @@ static BreakIdentityDirectoryClientResult directory_queue_request(
     client->request_message_id = message_id;
     client->request_correlation = correlation;
     client->request_started_ms = now_ms;
-    client->last_correlation = correlation;
     client->tx_active = true;
     client->tx_size = encoded_size;
     client->tx_sent = 0u;
@@ -325,6 +339,7 @@ static BreakIdentityDirectoryClientResult directory_start_connection(
     BreakIdentityDirectorySocketConnectResult connected;
     if (client->generation == UINT64_MAX) return BREAK_IDENTITY_DIRECTORY_CLIENT_OVERLOAD;
     ++client->generation;
+    client->correlation_count = 0u;
     if (client->statistics.connections != 0u) ++client->statistics.reconnects;
     ++client->statistics.connections;
     client->connection_started_ms = now_ms;
@@ -660,7 +675,6 @@ BreakIdentityDirectoryClientResult break_identity_directory_client_bootstrap(
     BreakIdentityDirectoryClient *client, BreakIdentityDirectorySnapshot *out_snapshot)
 {
     u64 started_ms;
-    u64 last_correlation;
     BreakIdentityDirectoryClientResult last_result = BREAK_IDENTITY_DIRECTORY_CLIENT_CONNECT_FAILED;
     bool need_request = true;
     if (client == NULL || out_snapshot == NULL || client->bootstrap_active ||
@@ -674,7 +688,6 @@ BreakIdentityDirectoryClientResult break_identity_directory_client_bootstrap(
         client->bootstrap_active = false;
         return directory_fail(client, BREAK_IDENTITY_DIRECTORY_CLIENT_CLOCK_FAILED);
     }
-    last_correlation = client->last_correlation;
     for (;;) {
         u64 now_ms;
         BreakIdentityDirectoryClientResult result;
@@ -696,19 +709,27 @@ BreakIdentityDirectoryClientResult break_identity_directory_client_bootstrap(
         }
         if (need_request) {
             BreakIdentityDirectorySnapshotRequest request;
-            client->last_correlation = last_correlation;
-            memset(&request, 0, sizeof(request));
-            request.force_full = true;
-            result = directory_queue_request(
-                client, BREAK_NET_MESSAGE_ID_IDENTITY_DIRECTORY_SNAPSHOT, &request, sizeof(request),
-                now_ms, NULL);
+            result = directory_start_connection(client, now_ms);
             if (result != BREAK_IDENTITY_DIRECTORY_CLIENT_OK) {
-                client->bootstrap_active = false;
-                return directory_fail(client, BREAK_IDENTITY_DIRECTORY_CLIENT_PROTOCOL_FAILED);
+                result = directory_fail(client, result);
+            } else {
+                memset(&request, 0, sizeof(request));
+                request.force_full = true;
+                result = directory_queue_request(
+                    client, BREAK_NET_MESSAGE_ID_IDENTITY_DIRECTORY_SNAPSHOT,
+                    &request, sizeof(request), now_ms, NULL);
+                if (result == BREAK_IDENTITY_DIRECTORY_CLIENT_OVERLOAD) {
+                    client->bootstrap_active = false;
+                    return directory_overload(client);
+                }
+                if (result != BREAK_IDENTITY_DIRECTORY_CLIENT_OK) {
+                    client->bootstrap_active = false;
+                    return directory_fail(client, BREAK_IDENTITY_DIRECTORY_CLIENT_PROTOCOL_FAILED);
+                }
+                need_request = false;
             }
-            need_request = false;
         }
-        result = directory_step_at(client, now_ms);
+        if (!need_request) result = directory_step_at(client, now_ms);
         if (client->bootstrap_complete) {
             *out_snapshot = client->bootstrap_snapshot;
             client->bootstrap_active = false;
@@ -764,6 +785,10 @@ bool break_identity_directory_client_send_resolve(
     }
     result = directory_queue_request(client, BREAK_NET_MESSAGE_ID_IDENTITY_DIRECTORY_RESOLVE,
                                      payload, sizeof(payload), now_ms, out_correlation);
+    if (result == BREAK_IDENTITY_DIRECTORY_CLIENT_OVERLOAD) {
+        (void)directory_overload(client);
+        return false;
+    }
     return result == BREAK_IDENTITY_DIRECTORY_CLIENT_OK;
 }
 
@@ -788,6 +813,10 @@ bool break_identity_directory_client_send_snapshot(
     }
     result = directory_queue_request(client, BREAK_NET_MESSAGE_ID_IDENTITY_DIRECTORY_SNAPSHOT,
                                      payload, sizeof(payload), now_ms, out_correlation);
+    if (result == BREAK_IDENTITY_DIRECTORY_CLIENT_OVERLOAD) {
+        (void)directory_overload(client);
+        return false;
+    }
     return result == BREAK_IDENTITY_DIRECTORY_CLIENT_OK;
 }
 
@@ -838,6 +867,12 @@ u64 break_identity_directory_client_generation_for_test(
     const BreakIdentityDirectoryClient *client)
 {
     return client != NULL ? client->generation : 0u;
+}
+
+void break_identity_directory_client_exhaust_correlations_for_test(
+    BreakIdentityDirectoryClient *client)
+{
+    if (client != NULL) client->correlation_count = DIRECTORY_CORRELATION_CAPACITY;
 }
 
 void break_identity_directory_client_inject_write_want_for_test(

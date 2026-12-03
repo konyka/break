@@ -54,6 +54,9 @@ typedef struct TestRandom {
     u32 zero_count;
     u32 calls;
     bool fail;
+    const u64 *sequence;
+    usize sequence_size;
+    usize sequence_index;
 } TestRandom;
 
 static void directory_sleep_ms(u32 milliseconds)
@@ -183,6 +186,8 @@ static bool test_random(void *user, u8 *out, usize size)
     if (random->zero_count != 0u) {
         --random->zero_count;
         value = 0u;
+    } else if (random->sequence != NULL && random->sequence_index < random->sequence_size) {
+        value = random->sequence[random->sequence_index++];
     } else {
         value = random->value;
     }
@@ -311,7 +316,7 @@ TEST(client_real_mtls_ip_bootstrap_resolve_snapshot_and_tls_floor)
 {
     DirectoryFixture fixture;
     TestClock clock = {0};
-    TestRandom random = {UINT64_C(0x0102030405060708), 0u, 0u, false};
+    TestRandom random = {.value = UINT64_C(0x0102030405060708)};
     BreakIdentityDirectoryClientConfig config;
     BreakIdentityDirectoryClient *client;
     BreakIdentityDirectorySnapshot snapshot;
@@ -388,7 +393,7 @@ static void assert_bootstrap_rejected_without_write(const char *name, int reject
 {
     DirectoryFixture fixture;
     TestClock clock = {0};
-    TestRandom random = {UINT64_C(0x1234), 0u, 0u, false};
+    TestRandom random = {.value = UINT64_C(0x1234)};
     BreakIdentityDirectoryClientConfig config;
     BreakIdentityDirectoryClient *client;
     BreakIdentityDirectorySnapshot snapshot;
@@ -433,7 +438,7 @@ TEST(client_initial_full_timeout_is_bounded_and_never_succeeds)
 {
     DirectoryFixture fixture;
     TestClock clock = {0};
-    TestRandom random = {UINT64_C(0x2345), 0u, 0u, false};
+    TestRandom random = {.value = UINT64_C(0x2345)};
     BreakIdentityDirectoryClientConfig config;
     BreakIdentityDirectoryClient *client;
     BreakIdentityDirectorySnapshot snapshot;
@@ -462,7 +467,7 @@ TEST(client_runtime_connect_timeout_and_tcp_destroy)
 {
     DirectoryFixture fixture;
     TestClock clock = {0};
-    TestRandom random = {UINT64_C(0x3456), 0u, 0u, false};
+    TestRandom random = {.value = UINT64_C(0x3456)};
     BreakIdentityDirectoryClientConfig config;
     BreakIdentityDirectoryClient *client;
     BreakIdentityDirectoryClientEvent event;
@@ -499,7 +504,7 @@ TEST(client_runtime_request_timeout_and_clock_failure)
 {
     DirectoryFixture fixture;
     TestClock clock = {0};
-    TestRandom random = {UINT64_C(0x4567), 0u, 0u, false};
+    TestRandom random = {.value = UINT64_C(0x4567)};
     BreakIdentityDirectoryClientConfig config;
     BreakIdentityDirectoryClient *client;
     BreakIdentityDirectorySnapshot snapshot;
@@ -549,7 +554,7 @@ TEST(client_ssl_write_want_read_and_write_reuse_exact_buffer)
 {
     DirectoryFixture fixture;
     TestClock clock = {0};
-    TestRandom random = {UINT64_C(0x5678), 0u, 0u, false};
+    TestRandom random = {.value = UINT64_C(0x5678)};
     BreakIdentityDirectoryClientConfig config;
     BreakIdentityDirectoryClient *client;
     BreakIdentityDirectorySnapshot snapshot;
@@ -584,7 +589,7 @@ TEST(client_checks_verify_result_after_otherwise_successful_handshake)
 {
     DirectoryFixture fixture;
     TestClock clock = {0};
-    TestRandom random = {UINT64_C(0x6789), 0u, 0u, false};
+    TestRandom random = {.value = UINT64_C(0x6789)};
     BreakIdentityDirectoryClientConfig config;
     BreakIdentityDirectoryClient *client;
     BreakIdentityDirectorySnapshot snapshot;
@@ -608,7 +613,7 @@ TEST(client_reconnects_with_new_generation_and_drops_stale_events)
 {
     DirectoryFixture fixture;
     TestClock clock = {0};
-    TestRandom random = {UINT64_C(0x789a), 0u, 0u, false};
+    TestRandom random = {.value = UINT64_C(0x789a)};
     BreakIdentityDirectoryClientConfig config;
     BreakIdentityDirectoryClient *client;
     BreakIdentityDirectoryClientEvent event;
@@ -662,7 +667,7 @@ TEST(client_four_event_queue_overflows_to_fault_and_disconnect)
 {
     DirectoryFixture fixture;
     TestClock clock = {0};
-    TestRandom random = {UINT64_C(0x89ab), 0u, 0u, false};
+    TestRandom random = {.value = UINT64_C(0x89ab)};
     BreakIdentityDirectoryClientConfig config;
     BreakIdentityDirectoryClient *client;
     BreakIdentityDirectoryClientEvent event;
@@ -703,7 +708,7 @@ TEST(client_destroy_during_tls_handshake)
 {
     DirectoryFixture fixture;
     TestClock clock = {0};
-    TestRandom random = {UINT64_C(0x9abc), 0u, 0u, false};
+    TestRandom random = {.value = UINT64_C(0x9abc)};
     BreakIdentityDirectoryClientConfig config;
     BreakIdentityDirectoryClient *client;
     bool reached_tls = false;
@@ -720,6 +725,145 @@ TEST(client_destroy_during_tls_handshake)
         if (!reached_tls) directory_sleep_ms(1u);
     }
     ASSERT_TRUE(reached_tls);
+    break_identity_directory_client_destroy(client);
+    ASSERT_TRUE(directory_fixture_destroy(&fixture));
+}
+
+static bool send_resolve_and_wait(BreakIdentityDirectoryClient *client,
+                                  DirectoryFixture *fixture, const u8 key_id[8],
+                                  u32 candidate_slot, u64 expected_correlation)
+{
+    BreakIdentityDirectoryClientEvent event;
+    u64 correlation = 0u;
+    return break_identity_directory_client_send_resolve(
+               client, key_id, candidate_slot, &correlation) &&
+           correlation == expected_correlation &&
+           wait_for_event(client, fixture, BREAK_IDENTITY_DIRECTORY_CLIENT_EVENT_RESOLVE,
+                          &event) &&
+           event.correlation == expected_correlation &&
+           event.result == BREAK_IDENTITY_DIRECTORY_CLIENT_OK &&
+           event.value.resolve.status == BREAK_IDENTITY_DIRECTORY_OK;
+}
+
+TEST(client_correlation_rejects_immediate_duplicate_on_one_generation)
+{
+    static const u64 sequence[] = {UINT64_C(0x1111), UINT64_C(0x1111)};
+    DirectoryFixture fixture;
+    TestClock clock = {0};
+    TestRandom random = {0};
+    BreakIdentityDirectoryClientConfig config;
+    BreakIdentityDirectoryClient *client;
+    BreakIdentityDirectorySnapshot snapshot;
+    u64 generation;
+    u64 attempted = 1u;
+    directory_fixture_init(&fixture, "client_correlation_immediate_duplicate");
+    ASSERT_TRUE(directory_fixture_start(&fixture));
+    clock.server = fixture.server;
+    clock.advance_ms = 1u;
+    random.value = UINT64_C(0x1000);
+    config = client_config(&fixture, &clock, &random);
+    client = break_identity_directory_client_create(&config);
+    ASSERT_NOT_NULL(client);
+    ASSERT_EQ(break_identity_directory_client_bootstrap(client, &snapshot),
+              BREAK_IDENTITY_DIRECTORY_CLIENT_OK);
+    (void)drain_events(client);
+    clock.advance_ms = 0u;
+    random.value = UINT64_C(0x1111);
+    random.sequence = sequence;
+    random.sequence_size = 2u;
+    generation = break_identity_directory_client_generation_for_test(client);
+    ASSERT_TRUE(send_resolve_and_wait(client, &fixture, (const u8 *)"device0a", 1u,
+                                      UINT64_C(0x1111)));
+    ASSERT_FALSE(break_identity_directory_client_send_resolve(
+        client, (const u8 *)"device0b", 2u, &attempted));
+    ASSERT_EQ(attempted, 0u);
+    ASSERT_EQ(break_identity_directory_client_generation_for_test(client), generation);
+    ASSERT_EQ(directory_revision(&fixture), 1u);
+    break_identity_directory_client_destroy(client);
+    ASSERT_TRUE(directory_fixture_destroy(&fixture));
+}
+
+TEST(client_correlation_rejects_nonadjacent_reuse_on_one_generation)
+{
+    static const u64 sequence[] = {
+        UINT64_C(0x2111), UINT64_C(0x2222), UINT64_C(0x2111)
+    };
+    DirectoryFixture fixture;
+    TestClock clock = {0};
+    TestRandom random = {0};
+    BreakIdentityDirectoryClientConfig config;
+    BreakIdentityDirectoryClient *client;
+    BreakIdentityDirectorySnapshot snapshot;
+    u64 generation;
+    u64 attempted = 1u;
+    directory_fixture_init(&fixture, "client_correlation_nonadjacent_reuse");
+    ASSERT_TRUE(directory_fixture_start(&fixture));
+    clock.server = fixture.server;
+    clock.advance_ms = 1u;
+    random.value = UINT64_C(0x2000);
+    config = client_config(&fixture, &clock, &random);
+    client = break_identity_directory_client_create(&config);
+    ASSERT_NOT_NULL(client);
+    ASSERT_EQ(break_identity_directory_client_bootstrap(client, &snapshot),
+              BREAK_IDENTITY_DIRECTORY_CLIENT_OK);
+    (void)drain_events(client);
+    clock.advance_ms = 0u;
+    random.value = UINT64_C(0x2111);
+    random.sequence = sequence;
+    random.sequence_size = 3u;
+    generation = break_identity_directory_client_generation_for_test(client);
+    ASSERT_TRUE(send_resolve_and_wait(client, &fixture, (const u8 *)"device0a", 1u,
+                                      UINT64_C(0x2111)));
+    ASSERT_TRUE(send_resolve_and_wait(client, &fixture, (const u8 *)"device0b", 2u,
+                                      UINT64_C(0x2222)));
+    ASSERT_FALSE(break_identity_directory_client_send_resolve(
+        client, (const u8 *)"device0c", 3u, &attempted));
+    ASSERT_EQ(attempted, 0u);
+    ASSERT_EQ(break_identity_directory_client_generation_for_test(client), generation);
+    ASSERT_EQ(directory_revision(&fixture), 2u);
+    break_identity_directory_client_destroy(client);
+    ASSERT_TRUE(directory_fixture_destroy(&fixture));
+}
+
+TEST(client_correlation_exhaustion_faults_and_reconnects_with_fresh_scope)
+{
+    DirectoryFixture fixture;
+    TestClock clock = {0};
+    TestRandom random = {.value = UINT64_C(0x3000)};
+    BreakIdentityDirectoryClientConfig config;
+    BreakIdentityDirectoryClient *client;
+    BreakIdentityDirectorySnapshot snapshot;
+    BreakIdentityDirectoryClientEvent event;
+    u64 generation;
+    u64 attempted = 1u;
+    directory_fixture_init(&fixture, "client_correlation_exhaustion");
+    ASSERT_TRUE(directory_fixture_start(&fixture));
+    clock.server = fixture.server;
+    clock.advance_ms = 1u;
+    config = client_config(&fixture, &clock, &random);
+    client = break_identity_directory_client_create(&config);
+    ASSERT_NOT_NULL(client);
+    ASSERT_EQ(break_identity_directory_client_bootstrap(client, &snapshot),
+              BREAK_IDENTITY_DIRECTORY_CLIENT_OK);
+    (void)drain_events(client);
+    generation = break_identity_directory_client_generation_for_test(client);
+    break_identity_directory_client_exhaust_correlations_for_test(client);
+    ASSERT_FALSE(break_identity_directory_client_send_resolve(
+        client, (const u8 *)"device0a", 1u, &attempted));
+    ASSERT_EQ(attempted, 0u);
+    ASSERT_EQ(break_identity_directory_client_stats(client).overloads, 1u);
+    ASSERT_TRUE(break_identity_directory_client_poll_event(client, &event));
+    ASSERT_EQ(event.type, BREAK_IDENTITY_DIRECTORY_CLIENT_EVENT_FAULT);
+    ASSERT_EQ(event.result, BREAK_IDENTITY_DIRECTORY_CLIENT_OVERLOAD);
+    ASSERT_TRUE(break_identity_directory_client_poll_event(client, &event));
+    ASSERT_EQ(event.type, BREAK_IDENTITY_DIRECTORY_CLIENT_EVENT_DISCONNECTED);
+    ASSERT_TRUE(wait_for_event(client, &fixture, BREAK_IDENTITY_DIRECTORY_CLIENT_EVENT_READY,
+                               &event));
+    ASSERT_TRUE(event.generation > generation);
+    random.value = UINT64_C(0x3000);
+    clock.advance_ms = 0u;
+    ASSERT_TRUE(send_resolve_and_wait(client, &fixture, (const u8 *)"device0a", 1u,
+                                      UINT64_C(0x3000)));
     break_identity_directory_client_destroy(client);
     ASSERT_TRUE(directory_fixture_destroy(&fixture));
 }
@@ -768,5 +912,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(client_reconnects_with_new_generation_and_drops_stale_events);
     RUN_TEST(client_four_event_queue_overflows_to_fault_and_disconnect);
     RUN_TEST(client_destroy_during_tls_handshake);
+    RUN_TEST(client_correlation_rejects_immediate_duplicate_on_one_generation);
+    RUN_TEST(client_correlation_rejects_nonadjacent_reuse_on_one_generation);
+    RUN_TEST(client_correlation_exhaustion_faults_and_reconnects_with_fresh_scope);
     RUN_TEST(client_default_csprng_correlation_is_nonzero);
 TEST_MAIN_END()
