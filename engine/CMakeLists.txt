@@ -9291,17 +9291,27 @@ endif()
                  COMMAND fuzz_core_app_checkpoint --replay ${CORE_APP_CHECKPOINT_CORPUS})
         set_tests_properties(fuzz_core_app_checkpoint_corpus PROPERTIES LABELS "fuzz")
         add_test(NAME fuzz_core_app_checkpoint_structured
-                 COMMAND fuzz_core_app_checkpoint --structured 4000 41)
+                 COMMAND ${CMAKE_COMMAND}
+                     -DCHECKPOINT_FUZZER=$<TARGET_FILE:fuzz_core_app_checkpoint>
+                     -DCHECKPOINT_ITERATIONS=4000
+                     -DCHECKPOINT_SEED=41
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_core_app_checkpoint_structured.cmake)
         set_tests_properties(fuzz_core_app_checkpoint_structured PROPERTIES
-            LABELS "fuzz"
-            PASS_REGULAR_EXPRESSION
-            "structured iterations=4000 ok=[1-9][0-9]* nofind=[1-9][0-9]* invalid=[1-9][0-9]* overload=[1-9][0-9]*")
+            LABELS "fuzz" TIMEOUT 60)
         add_test(NAME fuzz_core_app_checkpoint_cli
             COMMAND ${CMAKE_COMMAND}
                 -DCHECKPOINT_FUZZER=$<TARGET_FILE:fuzz_core_app_checkpoint>
                 -DCHECKPOINT_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/core_app_checkpoint_cli
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_checkpoint_cli.cmake)
         set_tests_properties(fuzz_core_app_checkpoint_cli PROPERTIES LABELS "fuzz" TIMEOUT 60)
+        add_test(NAME fuzz_core_app_checkpoint_structured_wrapper_selftest
+            COMMAND ${CMAKE_COMMAND}
+                -DCHECKPOINT_WRAPPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_core_app_checkpoint_structured.cmake
+                -DCHECKPOINT_FUZZER=$<TARGET_FILE:fuzz_core_app_checkpoint>
+                -DCHECKPOINT_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/core_app_checkpoint_structured_wrapper_selftest
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_checkpoint_structured_wrapper.cmake)
+        set_tests_properties(fuzz_core_app_checkpoint_structured_wrapper_selftest PROPERTIES
+            LABELS "fuzz" TIMEOUT 60)
         set_tests_properties(fuzz_scene_serial_smoke fuzz_net_packet_smoke
             fuzz_decode_image_smoke fuzz_vfs_pak_smoke fuzz_asset_gltf_smoke
             fuzz_mycompose_tree_smoke fuzz_mycompose_intent_smoke

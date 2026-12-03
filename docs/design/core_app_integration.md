@@ -888,7 +888,7 @@ fuzz corpus 不落盘、无 libFuzzer 结构感知；`fuzz_core_app_network` 未
 
 - 新公共测试入口 `core_app_checkpoint_mutate(uint8_t *data, size_t size, size_t max_size, unsigned int seed)` 是普通 fuzzer 和 libFuzzer 共用的唯一有界实现。局部 LCG 不读写普通 fuzzer 的 `rng_state`；操作固定为 bit flip、敌意小端 word、zero run、truncate、insert byte、delete byte、duplicate run，以及空输入写入容量受限的 `CORECKPT` 前缀。NULL、零容量和 `size > max_size` 返回 0；插入/复制前先检查完整增量，容量不足退化为原位 bit flip。索引按 `size_t` 边界生成，大于 32 位的范围使用两次 LCG 合成 64 位值，不做可能截断为零的 `size_t`→`uint32_t` 模数转换。
 - `fuzz_core_app_checkpoint --structured <iterations> <seed>` 在普通随机解析之前严格处理参数：迭代范围 1–1000000，种子范围 0–`UINT_MAX-1`，只接受完整十进制数字；非法 structured 参数和未知 `--` 选项退出 2，不回退到随机 smoke。每轮以 `iteration % 4` 选择独立 encoder 生成的基本、缺 RUNTIME、坏 magic、count=17 四种起点之一，复制到 `CORPUS_MAX_BYTES` 工作区后以 `seed + iteration` 变异，再经 `check_manifest` 分类为 `ok/nofind/invalid/overload`。invariant 失败立即失败；成功必须恰好执行请求轮数、四个 payload 不变且四个计数都非零。合法但太短的运行也可能因覆盖不足退出 1，这与参数解析拒绝不同。所有 structured 成功/失败出口都删除 `fuzz_core_app_ckpt_<pid>/structured` 及其根目录。
-- `CORE_APP_LIBFUZZER=1` 导出只转发上述 helper 的 `LLVMFuzzerCustomMutator`；普通和 libFuzzer 目标都编译 `fuzz_core_app_checkpoint_mutator.c`，没有第二份 switch。新增 `test_core_app_checkpoint_mutator`（`headless;fuzz`）、`fuzz_core_app_checkpoint_structured`（4000、seed 41）和 `fuzz_core_app_checkpoint_cli`；structured CTest 正则同时要求四个非零计数，CLI 合同覆盖参数边界、确定性、短运行覆盖失败、普通随机模式和临时目录清理。
+- `CORE_APP_LIBFUZZER=1` 导出只转发上述 helper 的 `LLVMFuzzerCustomMutator`；普通和 libFuzzer 目标都编译 `fuzz_core_app_checkpoint_mutator.c`，没有第二份 switch。新增 `test_core_app_checkpoint_mutator`（`headless;fuzz`）、`fuzz_core_app_checkpoint_structured`（4000、seed 41）、`fuzz_core_app_checkpoint_cli` 和 `fuzz_core_app_checkpoint_structured_wrapper_selftest`。structured CTest 通过 wrapper 执行真实 CLI，先断言进程 exit 0，再要求 stderr 为空、stdout 完整匹配 iterations/seed 与四类非零计数并校验计数总和，全部通过才输出成功标记，不再使用 `PASS_REGULAR_EXPRESSION`。selftest 只在 binary tree 生成 CMake test double，验证完整成功行后非零退出被诊断拒绝、exit 0 但缺类别被拒绝以及真实 4000/41 正例；`CHECKPOINT_TEST_DOUBLE` 是与正式 `CHECKPOINT_FUZZER` 互斥的 selftest 专用入口。CLI 合同继续覆盖参数边界、确定性、短运行覆盖失败、普通随机模式和临时目录清理。
 
 实际 RED/GREEN 与数量：
 
@@ -896,6 +896,8 @@ fuzz corpus 不落盘、无 libFuzzer 结构感知；`fuzz_core_app_network` 未
 - 旧 structured CLI 对 `--structured 20 41` 退出 0，却打印普通随机 `iterations=500 accepted=156 rejected=344`，没有 structured 输出，构成驱动 RED。实现后普通 focused **5/5 PASS**（并行 3），4000 次固定种子实际输出 `ok=61 nofind=80 invalid=3394 overload=465 seed=41`，总和恰好 4000；200 次两次输出逐字一致。
 - 临时把覆盖门改为只检查 `ok`，并把每轮改成未变异的合法基本起点后，200 次输出 `ok=200 nofind=0 invalid=0 overload=0`，structured 与 CLI CTest **0/2 PASS、2 FAIL**（exit 8）。从备份逐字恢复后 focused 再次 **5/5 PASS**；变异未提交。
 - Clang 23.1.6 + ASan/UBSan 的真实 `libfuzz_core_app_checkpoint_run` 明确打印 `found LLVMFuzzerCustomMutator`，完成 `Done 50000 runs`，最终 `cov: 338 ft: 765`，CTest **1/1 PASS**，无 sanitizer 报告和 scratch 残留。本组证据仅覆盖当前 Linux 构建；Windows/macOS 原生运行不在本任务收据内。
+
+评审加固（Task 6）：最小临时 CTest 项目用原 structured 正则和真实格式的成功行复现了子进程 exit 1 仍被 CTest 判 PASS。新增的 wrapper selftest 先因 wrapper 不存在而 RED；实现后，late-exit double 在打印完全匹配的成功行后 exit 1，wrapper 以包含 `exit code 1` 的诊断拒绝，missing-category double 虽 exit 0 也因 `nofind=0` 被拒绝，真实 4000/41 正例被接受。最终普通 focused 精确六项 **6/6 PASS、0 SKIP、0 FAIL、0 Not Run**，helper 直接 **5/5**；独立 Clang ASan/UBSan helper 本 fix 重跑 **1/1 PASS**，无 sanitizer/leak 诊断。上述 50000-run libFuzzer 是 Task 3 保留证据，本 fix 未重跑，也未运行普通全量。
 
 ### 补充：stop 超时 `leaked` 路径的单元测试（2026-11-15）
 

@@ -337,13 +337,13 @@ cmake -S engine -B build-compose-fuzz -DENGINE_BUILD_TESTS=ON -DENGINE_BUILD_FUZ
 cmake --build build-compose-fuzz --target fuzz_mycompose_tree fuzz_mycompose_intent -j3
 ctest --test-dir build-compose-fuzz -L fuzz -j3
 
-# checkpoint 普通随机、corpus、structured、CLI 与共享 mutator 单测
+# checkpoint 普通随机、corpus、structured wrapper/selftest、CLI 与共享 mutator 单测
 cmake -S engine -B build-checkpoint-structured -DCMAKE_BUILD_TYPE=Debug \
   -DENGINE_BUILD_TESTS=ON -DENGINE_BUILD_FUZZ_SMOKE=ON
 cmake --build build-checkpoint-structured --parallel 3 --target \
   fuzz_core_app_checkpoint test_core_app_checkpoint_mutator
 ctest --test-dir build-checkpoint-structured --output-on-failure --no-tests=error -j3 \
-  -R '^(test_core_app_checkpoint_mutator|fuzz_core_app_checkpoint_smoke|fuzz_core_app_checkpoint_corpus|fuzz_core_app_checkpoint_structured|fuzz_core_app_checkpoint_cli)$'
+  -R '^(test_core_app_checkpoint_mutator|fuzz_core_app_checkpoint_smoke|fuzz_core_app_checkpoint_corpus|fuzz_core_app_checkpoint_structured|fuzz_core_app_checkpoint_cli|fuzz_core_app_checkpoint_structured_wrapper_selftest)$'
 ./build-checkpoint-structured/fuzz_core_app_checkpoint --structured 4000 41
 
 # libFuzzer 覆盖率引导（仅 Clang；目标同样 EXCLUDE_FROM_ALL）
@@ -356,7 +356,9 @@ ctest --test-dir build-libfuzzer -L libfuzzer --output-on-failure
 
 `fuzz_core_app_checkpoint --structured <iterations> <seed>` 接受完整的无符号十进制迭代数 `1..1000000` 和种子 `0..UINT_MAX-1`；缺参、多参、符号、空白、非数字、溢出、越界及其他未知 `--` 选项退出 2，不回退成随机 smoke。参数合法不代表短运行必然成功：每轮由基本、缺 RUNTIME、坏 magic、count=17 四种起点轮换，任一 `ok/nofind/invalid/overload` 计数为零都会退出 1。成功输出恰好请求的迭代数和四类非零计数；四个固定 payload 保持不变，`structured` 临时目录在成功和失败路径都删除。普通 `[iterations] [seed]`、`--emit-corpus`、`--replay` 保持不变。
 
-`core_app_checkpoint_mutate` 是普通 structured 驱动和 `LLVMFuzzerCustomMutator` 的唯一有界实现，覆盖 bit flip、敌意小端 word、zero run、truncate、insert、delete、duplicate run，以及空输入的容量受限 `CORECKPT` 前缀。它使用局部 LCG，不读写普通 fuzzer 的全局随机状态；插入/复制容量不足时退化为原位 bit flip。`fuzz_core_app_checkpoint_structured` 的 CTest 正则同时要求四个非零计数，CLI 合同还检查固定种子输出完全相同和非法参数矩阵。
+`core_app_checkpoint_mutate` 是普通 structured 驱动和 `LLVMFuzzerCustomMutator` 的唯一有界实现，覆盖 bit flip、敌意小端 word、zero run、truncate、insert、delete、duplicate run，以及空输入的容量受限 `CORECKPT` 前缀。它使用局部 LCG，不读写普通 fuzzer 的全局随机状态；插入/复制容量不足时退化为原位 bit flip。`fuzz_core_app_checkpoint_structured` 由 `run_core_app_checkpoint_structured.cmake` 执行真实 `--structured 4000 41`：wrapper 首先要求进程 exit 0，再要求 stderr 为空、stdout 恰好一行且 iterations/seed 与 `ok/nofind/invalid/overload` 四类非零计数匹配，并校验四类总和，全部通过才输出 `CHECKPOINT_STRUCTURED_WRAPPER_OK`；CTest 不再对该测试使用 `PASS_REGULAR_EXPRESSION`。`fuzz_core_app_checkpoint_structured_wrapper_selftest` 在 binary tree 生成 late-exit 和 missing-category 的 CMake test double，分别确认完整成功行后非零退出被带退出码诊断拒绝、exit 0 但缺类也被拒绝，同时执行真实 4000/41 正例。`CHECKPOINT_TEST_DOUBLE` 是该 selftest 专用且与 `CHECKPOINT_FUZZER` 互斥的入口，正式 structured 只传真实 fuzzer。CLI 合同还检查固定种子输出完全相同和非法参数矩阵。
+
+本批评审修复的 Linux/GCC focused 实测为 **6/6 PASS**（以上精确六项，0 SKIP、0 FAIL、0 Not Run），helper 直接 **5/5**；独立 Clang ASan/UBSan helper **1/1 PASS**。libFuzzer 50000-run 收据仍属 Task 3，本 fix 未重跑。
 
 `ENGINE_BUILD_LIBFUZZER=ON` 要求 Clang（GCC 或 MSVC 下 configure 直接 FATAL）。`libfuzz_core_app_network_run` 以 `-runs=200000 -seed=1 -max_len=2048` 运行，种子取自已提交的 `engine/tests/data/core_app_network_corpus`（只读），新输入写入构建树下的 `libfuzz_core_app_network_corpus/`。`libfuzz_core_app_scenario_run` 以 `-runs=200000 -seed=1 -max_len=70000` 运行，种子取自 `engine/tests/data/core_app_scenario_corpus`，新输入写入 `libfuzz_core_app_scenario_corpus/`。`libfuzz_core_app_checkpoint_run` 以 `-runs=50000 -seed=1 -max_len=2048` 运行，种子取自 `engine/tests/data/core_app_checkpoint_corpus`，新输入写入 `libfuzz_core_app_checkpoint_corpus/`；它在构建树下建 `fuzz_core_app_ckpt_<pid>/libfuzz/` 放四个固定载荷，每个输入写成 `manifest.core`，进程退出时删除。三个目标都把被测源文件直接编进目标，使其带覆盖插桩。失败时 libFuzzer 在工作目录留下 `crash-*` 文件，可直接作为参数重放：`./libfuzz_core_app_network crash-<hash>`（scenario 同理）。
 
