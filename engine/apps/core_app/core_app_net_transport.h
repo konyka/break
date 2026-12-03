@@ -272,6 +272,7 @@ typedef struct CoreAppNetWorldTestView {
 typedef struct CoreAppNetConnectionTestView {
     u64 key;
     bool authenticated;
+    bool reclaim_pending;
     u64 session_id;
     int session_state;
     bool correction_pending;

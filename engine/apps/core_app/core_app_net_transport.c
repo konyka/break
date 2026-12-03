@@ -4350,6 +4350,7 @@ bool core_app_net_transport_connection_for_test(CoreAppNetTransport *transport, 
     if (!transport || slot >= CORE_APP_NET_MAX_CONNECTIONS) return false;
     out->key = transport->keys[slot];
     out->authenticated = transport->authenticated[slot];
+    out->reclaim_pending = transport->reclaim_pending[slot];
     out->session_id = transport->session_ids[slot];
     out->session_state = out->key != 0u
                              ? (int)break_session_manager_state(transport->manager, out->key)

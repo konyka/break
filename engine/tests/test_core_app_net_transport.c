@@ -10386,6 +10386,7 @@ static void remote_core_assert_terminal_resolve(BreakIdentityDirectoryStatus sta
     CoreAppIdentityRemoteTestView view;
     CoreAppIdentityRemoteStats before;
     CoreAppIdentityRemoteStats after;
+    CoreAppNetConnectionTestView connection;
     BreakIdentityDirectoryResolveResult result;
     u64 generation = 0u;
     u64 correlation = 0u;
@@ -10397,6 +10398,9 @@ static void remote_core_assert_terminal_resolve(BreakIdentityDirectoryStatus sta
     remote = core_app_net_transport_identity_remote_for_test(fixture.core.transport);
     before = core_app_identity_remote_stats(remote);
     ASSERT_TRUE(before.pending > 0u);
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(fixture.core.transport, 0u,
+                                                           &connection));
+    ASSERT_TRUE(connection.reclaim_pending);
     ASSERT_EQ(ring_trace_count(fixture.core.trace,
                               "event=identity_directory_remote result=pending stage=resolve\n"),
               1u);
@@ -10412,7 +10416,15 @@ static void remote_core_assert_terminal_resolve(BreakIdentityDirectoryStatus sta
               status == BREAK_IDENTITY_DIRECTORY_CAPACITY_FULL ? 1u : 0u);
     ASSERT_EQ(view.watch_count, status == BREAK_IDENTITY_DIRECTORY_CAPACITY_FULL ? 0u : 1u);
     ASSERT_TRUE(view.content_conflict == (status == BREAK_IDENTITY_DIRECTORY_INVALID));
-    for (u32 i = 0u; i < 4u; ++i) ring_tick(&fixture.core);
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(fixture.core.transport, 0u,
+                                                           &connection));
+    ASSERT_FALSE(connection.reclaim_pending);
+    for (u32 i = 0u; i < 4u; ++i) {
+        ring_tick(&fixture.core);
+        ASSERT_TRUE(core_app_net_transport_connection_for_test(fixture.core.transport, 0u,
+                                                               &connection));
+        ASSERT_FALSE(connection.reclaim_pending);
+    }
     after = core_app_identity_remote_stats(remote);
     ASSERT_EQ(after.pending, before.pending);
     ASSERT_EQ(after.resolve_ok, 0u);
