@@ -241,9 +241,7 @@ static bool remote_handle_resolve(CoreAppIdentityRemote *remote,
         RemoteResolveOperation *candidate = &remote->operations[i];
         if (candidate->used && candidate->in_flight &&
             candidate->generation == event->generation &&
-            candidate->correlation == event->correlation &&
-            (result->status == BREAK_IDENTITY_DIRECTORY_INVALID ||
-             memcmp(candidate->key_id, result->key_id, 8u) == 0)) {
+            candidate->correlation == event->correlation) {
             operation = candidate;
             break;
         }
@@ -256,6 +254,12 @@ static bool remote_handle_resolve(CoreAppIdentityRemote *remote,
     operation->generation = 0u;
     operation->correlation = 0u;
     if (event->result != BREAK_IDENTITY_DIRECTORY_CLIENT_OK) return true;
+    if (result->status != BREAK_IDENTITY_DIRECTORY_INVALID &&
+        memcmp(operation->key_id, result->key_id, 8u) != 0) {
+        memset(operation, 0, sizeof(*operation));
+        remote_content_conflict(remote);
+        return true;
+    }
     if (result->status == BREAK_IDENTITY_DIRECTORY_RETRY_LATER ||
         result->status == BREAK_IDENTITY_DIRECTORY_UNCHANGED) {
         remote_schedule_backoff(remote);

@@ -439,13 +439,14 @@ TEST(remote_old_response_does_not_complete_another_session_watch)
     ASSERT_TRUE(remote_fixture_destroy(&fixture));
 }
 
-TEST(remote_stale_generation_correlation_and_key_cannot_complete_watch)
+TEST(remote_stale_events_are_dropped_and_current_wrong_key_conflicts)
 {
     RemoteFixture fixture;
     CoreAppIdentityRemoteTestView view;
     const CoreAppIdentityRemoteTestOperation *operation;
     BreakIdentityDirectoryClientEvent event;
     BreakIdentityDirectoryResolveResult result;
+    BreakIdentityDirectoryCache before;
     const u8 *key = (const u8 *)"device0a";
     const u8 *other = (const u8 *)"device0b";
     u64 generation_dropped;
@@ -476,6 +477,9 @@ TEST(remote_stale_generation_correlation_and_key_cannot_complete_watch)
     ASSERT_FALSE(core_app_identity_remote_lookup(fixture.remote, key, NULL));
     view = remote_view(fixture.remote);
     ASSERT_TRUE(remote_watch_exists(&view, key, 11u));
+    operation = remote_find_operation(&view, key);
+    ASSERT_NOT_NULL(operation);
+    ASSERT_TRUE(operation->in_flight);
 
     event.generation = operation->generation;
     event.correlation = operation->correlation + 1u;
@@ -486,29 +490,35 @@ TEST(remote_stale_generation_correlation_and_key_cannot_complete_watch)
     ASSERT_EQ(core_app_identity_remote_stats(fixture.remote).cache_stale_dropped,
               stale_dropped + 1u);
     ASSERT_FALSE(core_app_identity_remote_lookup(fixture.remote, key, NULL));
+    view = remote_view(fixture.remote);
+    operation = remote_find_operation(&view, key);
+    ASSERT_NOT_NULL(operation);
+    ASSERT_TRUE(operation->in_flight);
 
-    event.correlation = operation->correlation;
-    event.value.resolve = remote_resolve_result(&fixture, other, 7u, 1u,
-                                                BREAK_IDENTITY_DIRECTORY_OK);
-    ASSERT_TRUE(break_identity_directory_client_queue_event_for_test(
-        core_app_identity_remote_client_for_test(fixture.remote), &event));
+    before = *core_app_identity_remote_cache_for_test(fixture.remote);
+    result = remote_resolve_result(&fixture, other, 7u, 1u, BREAK_IDENTITY_DIRECTORY_OK);
     stale_dropped = core_app_identity_remote_stats(fixture.remote).cache_stale_dropped;
-    core_app_identity_remote_step(fixture.remote);
-    ASSERT_EQ(core_app_identity_remote_stats(fixture.remote).cache_stale_dropped,
-              stale_dropped + 1u);
-    ASSERT_FALSE(core_app_identity_remote_lookup(fixture.remote, key, NULL));
-    ASSERT_FALSE(core_app_identity_remote_lookup(fixture.remote, other, NULL));
-
-    result = remote_resolve_result(&fixture, key, 3u, 1u, BREAK_IDENTITY_DIRECTORY_OK);
     ASSERT_TRUE(remote_inject_resolve(&fixture, operation->generation, operation->correlation,
                                       &result));
     core_app_identity_remote_step(fixture.remote);
     view = remote_view(fixture.remote);
-    ASSERT_TRUE(remote_watch_exists(&view, key, 11u));
-    ASSERT_EQ(view.watch_count, 1u);
+    ASSERT_TRUE(view.content_conflict);
     ASSERT_EQ(view.operation_count, 0u);
+    ASSERT_EQ(view.watch_count, 1u);
+    ASSERT_TRUE(remote_watch_exists(&view, key, 11u));
+    ASSERT_EQ(core_app_identity_remote_stats(fixture.remote).content_conflicts, 1u);
+    ASSERT_EQ(core_app_identity_remote_stats(fixture.remote).cache_stale_dropped, stale_dropped);
+    ASSERT_TRUE(memcmp(core_app_identity_remote_cache_for_test(fixture.remote), &before,
+                       sizeof(before)) == 0);
+    ASSERT_FALSE(core_app_identity_remote_lookup(fixture.remote, key, NULL));
+    ASSERT_FALSE(core_app_identity_remote_lookup(fixture.remote, other, NULL));
     ASSERT_EQ(core_app_identity_remote_resolve(fixture.remote, key, 4u, 11u, NULL),
-              CORE_APP_IDENTITY_REMOTE_OK);
+              CORE_APP_IDENTITY_REMOTE_CONTENT_CONFLICT);
+    core_app_identity_remote_step(fixture.remote);
+    view = remote_view(fixture.remote);
+    ASSERT_TRUE(view.content_conflict);
+    ASSERT_EQ(view.operation_count, 0u);
+    ASSERT_TRUE(remote_watch_exists(&view, key, 11u));
     core_app_identity_remote_destroy(fixture.remote);
     fixture.remote = NULL;
     ASSERT_TRUE(remote_fixture_destroy(&fixture));
@@ -884,7 +894,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(remote_real_mtls_bootstrap_unchanged_resolve_and_cache_hit);
     RUN_TEST(remote_watch_bounds_coalesce_by_key_and_keep_first_candidate);
     RUN_TEST(remote_old_response_does_not_complete_another_session_watch);
-    RUN_TEST(remote_stale_generation_correlation_and_key_cannot_complete_watch);
+    RUN_TEST(remote_stale_events_are_dropped_and_current_wrong_key_conflicts);
     RUN_TEST(remote_full_overlay_count_pauses_and_full_refresh_resumes_resolve);
     RUN_TEST(remote_due_snapshot_preempts_after_eight_consecutive_resolves);
     RUN_TEST(remote_capacity_terminal_is_bounded_and_survives_refresh_and_restart);
