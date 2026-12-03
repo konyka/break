@@ -714,3 +714,38 @@ proton-d3d12 初次本地 `gh watch` 曾得到 API EOF，当时 run 仍为 in_pr
 macOS 与 Windows 最新脱敏 verbose 诊断一致：**TCP established，但远端 SSH banner 未到达；KEX/auth 未开始，未报告 host-key failure，随后 connection closed，rc=255**。没有发送凭据，没有创建/传输 archive，没有远端 build/test/fuzz 或目录/core/client 进程。
 
 该诊断不能细分为认证失败或主机密钥失败，也不证明其中任何一项成功。物理 Fedora↔macOS 两方向与 Windows→POSIX 目录 mTLS 继续 **NOT RUN / pending**；前述完整待执行命令保持不变。主 CI、Windows、Proton 或 QUIC 的 job 结果均不替代这些直接主机验收。
+
+
+### 2026-12-04：远程身份目录加固最终矩阵与外部边界
+
+本节记录 `3456084a51fbb6a154a7b706068c950a5155974a` 的最终本地结果。它晚于前述 `b9e01021` CI 收据；旧 run ID 不属于本 hardening HEAD，也不能作为本轮通过证据。
+
+#### 最终实际执行结果
+
+| 验证组 | 实际结果 | 精确范围 |
+|---|---|---|
+| 普通 focused | **16/16 PASS，0 FAIL，36.64 s** | store/store_process/server/wire/client/cache/transport/registry/adapter/session/TLS、两个 fuzz smoke 与 remote/recovery/concurrent |
+| 普通完整 CTest | **568 registered；564 executed passed；0 failed；0 unexpected Not Run；462.16 s** | 四个条件 skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计执行通过 |
+| ASan+UBSan+leak focused | **15/15 PASS，0 FAIL，64.01 s** | 含三个真实进程场景及两个 fuzz smoke；无 ASan、LeakSanitizer、UBSan 诊断 |
+| ASan wire fuzz | `seed=97 iterations=20000 accepted=10405 rejected=9595 zero_epoch_coverage=5` | 五种状态的零 epoch 响应均有确定性拒绝/model-agreement，非零 epoch 正控制保留 |
+| ASan cache fuzz | `seed=97 iterations=20000 valid_full=63243 valid_resolve=69871 post_base_resolve=20000 changed_preference=20000 truncation=3334 wrong_epoch=6667 wrong_revision=3333 wrong_hash=3333 missing_record=3333 overlays_reduced=69871` | 非空 base RESOLVE 与同键改偏好均实际覆盖，拒绝时 cache/reference 不变 |
+| TSan focused | **10/10 PASS，0 FAIL，9.43 s** | 库级/non-Lua focused；无 ThreadSanitizer 诊断，不含真实 core_app/Lua 进程 |
+
+既有 Lua `tmpnam`/`mkstemp` 链接警告仍按原问题单独记录，不伪装为 sanitizer 结果。Fedora GCC 16/glibc 2.44 全进程 core_app/Lua TSan 仍在 Lua longjmp CHECK 以 **66** 退出；该限制既不是 skip 也不是 PASS，不能由上述 TSan 10/10 替代。
+
+#### 中间 ASan RED 与最终 supersede 关系
+
+第一次最终 ASan focused 实际停在 **14/15**，失败项为 concurrent：旧夹具在启动 C、D 后才等待 ready，实际认证顺序产生 **D=0、C=1**，使固定 expected C=0 失败。explicit ASan fuzz 与 TSan 因 pipeline 停止而未在该轮启动。这是测试进程启动顺序竞态，不是生产偏好冲突。
+
+`3456084a` 要求 C 完整 ready=0 后才启动 D=1；concurrent-only 的有界 **40000 帧**保证后续断言完成后自然最终 trace/shutdown，不改变其他场景的 10000 帧。两个 core 同时存活、同时发起同一 A 的 candidate 1/2 竞争、revision 3→4 恰好一次、唯一 durable A、双方 winner/progress 收敛等断言均保留。普通与 ASan concurrent 各连续 3/3，独立评审 clean。上述最终矩阵取代当前交付状态中的中间 RED，但不删除或改写该失败历史。
+
+#### 物理主机与新 hardening HEAD 的 CI
+
+用户确认两台物理主机当前不可用；本轮 **没有继续 SSH retry loop**，也没有新的远端 archive/build/test/process。以下项目保持 **NOT RUN**，不是 waiver 或 PASS：
+
+- 两个物理 Fedora↔macOS 方向；
+- macOS 原生 focused 与显式 fuzz；
+- Windows 原生目录客户端构建/运行；
+- Windows→POSIX 目录 mTLS。
+
+推送前，`3456084a` 及后续文档提交的实际 CI 均为 **PENDING，尚无 run ID**。此前 `b9e01021` 的主 CI、Windows、Proton、QUIC 结果只作历史证据；后续收据追加只能使用新提交的实际运行结果，不得预写成功。服务发现、replicas/failover、leases/fencing、历史 reclamation、跨实例状态 handoff、客户端物理预测和 Windows durable server 仍不属于本切片。

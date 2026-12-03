@@ -216,3 +216,14 @@ content-addressed chunk store（文件名 = 内容 SHA-256 hex；写入经 tmp+f
 - **未关闭的安全能力。** 本切片不提供动态服务发现、多副本/选主/故障转移、活跃连接租约、全局槽独占、实例 fencing、历史回收或吊销联动，也不交接跨实例 World/物理/session 状态。Windows 强持久化目录服务端仍未交付；Windows 原生客户端到 POSIX 服务尚为 NOT RUN，不能从 Fedora loopback 推断其安全验收。
 
 上述结论来自源码、定向测试、故障注入和本机独立进程证据。最终独立评审无开放 Critical/Important，deferred Minors 均明确非阻断；这不构成外部平台、物理跨机器或 CI 已执行的安全声明。
+
+
+### 13.5 快照状态与 TLS 读取加固边界（2026-12-04）
+
+- **快照 epoch 与失败准入。** 所有状态的 SNAPSHOT 响应，包括 OK、UNCHANGED、INVALID、CAPACITY_FULL、RETRY_LATER，都必须使用非零 epoch；只有客户端初始 SNAPSHOT 请求允许全零 epoch。共享 FULL validator 同时覆盖直接 bootstrap 和 apply_snapshot，空 cache 与已有 base 遇到零 epoch 都拒绝且原缓存逐字节不变。该例外只用于请求首次同步，不削弱响应身份检查。
+- **错误状态不重试成分叉。** INVALID 与 CAPACITY_FULL 响应分别经 cache INVALID/CONFLICT 汇入 Remote content conflict，保留旧 cache、清当前 in-flight 并停止后续 SNAPSHOT；只有 RETRY_LATER 可沿既有 backoff 重试。core 的 CAPACITY_FULL/CONTENT_CONFLICT 终态清 `reclaim_pending`，临时 OVERLOAD 则保留 pending，容量解除后才重试。
+- **TLS record read 错误明确归类。** READY 读路径的 `SSL_ERROR_SSL` 进入既有 TLS_FAILED 故障路径，每个 connection generation 只增加一次 `tls_failures` 并发出对应事件，不再误记为 CONNECT_FAILED。`SSL_ERROR_ZERO_RETURN`、干净 EOF 和其他 syscall/socket 错误保持原分类；测试注入口只在 `BREAK_NET_TESTING`，不进入正式导出。
+- **CA 负例隔离。** wrong-server-CA 测试只替换客户端信任 CA，client cert/key 保持服务端信任；独立 wrong-client-cert 测试使用正确 CA、只替换客户端 cert/key。两者均须 TLS_FAILED 且服务 revision/resolve_ok 为零，避免双变量夹具掩盖具体验证失败。
+- **默认 registry 与兼容边界。** NULL reactor 或 NULL 可选 registry 的选择回退既有默认 registry，不再 NULL 解引用；默认关闭时目录四消息仍不进入默认 registry，既有 CORE/WORLD schema 与完整 trace 不变。该修正不扩大远程模式的默认攻击面。
+
+独立整分支评审无 Critical/Important，唯一 fuzz reference Minor 已修复并复审 clean。上述结论来自源码、故障注入、真实 mTLS 和本机测试；两台物理主机当前不可用且未继续 SSH 重试，外部平台仍 NOT RUN，新 hardening HEAD 的 CI 在推送前 PENDING。服务发现、多副本、lease/fencing、历史回收、跨实例状态交接、客户端物理预测和 Windows durable server 均未因此交付。

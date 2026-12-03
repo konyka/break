@@ -576,3 +576,39 @@ remote/recovery/concurrent 的精确进程拓扑、initial/final slot、progress
 独立终审的四项 Important 和残余 shutdown UAF 均已处理，无开放 Critical/Important；deferred Minors 经最终 adjudication 均非阻断。这只是代码/测试证据。后续 macOS 和 Windows SSH 均在命令前以 255/connection-closed 失败，物理 Fedora↔macOS、macOS/Windows 原生及 Windows→POSIX 均 NOT RUN。`f10a53b1` 的 **29 targets、24 focused+3 real-process gates、两个 20,000-iteration fuzz** 已通过独立源码评审，但未推送，实际 CI run ID/结果 **PENDING**。
 
 本次只关闭“跨机器单写者不可变偏好目录”的实现切片。服务发现、多副本/failover、活跃连接 lease/fencing、历史回收、跨实例 World/物理/session 交接、客户端物理预测和 Windows 强持久化服务端仍为开放项或非目标；物理跨机器验证尚未执行。
+
+
+## 16. 加固实现记录（2026-12-04）
+
+本节仅追加远程身份目录后续加固的实现与证据，不改写 §1–15 或既有历史收据。最终加固实现 HEAD 为 `3456084a51fbb6a154a7b706068c950a5155974a`。
+
+### 16.1 提交和独立评审
+
+1. `e9b1568f`：加固计划。
+2. `8a3104af`：SNAPSHOT 响应 epoch/status 准入；`5b938a6c` 修复共享 FULL validator，覆盖直接 cache bootstrap。
+3. `cbd82562`：TLS read 错误分类与显式 port guard。
+4. `2eb12132`：NULL registry 回退及 CA、异步关闭、default-off、core 接线、cache fuzz 评审债务；`97025450` 增加 core `reclaim_pending` 直接观察与 CONTENT_CONFLICT 专用变异证据。
+5. `f316a1e4`：独立 wire fuzz 参考模型的零 epoch 响应校验和五状态确定性覆盖。
+6. `3456084a`：并发真实场景基线客户端顺序与有界自然收尾修正。
+
+agent-622 的最终整分支评审结论为 **no Critical/Important，Ready to merge: Yes**。唯一非阻断 Minor 是 wire fuzz model 未对齐零 epoch 响应且随机覆盖不足；`f316a1e4` 已修复，原 reviewer 复审 ADDRESSED/clean。并发夹具修正也经独立评审 clean。
+
+### 16.2 加固后的实际不变量
+
+- 所有 SNAPSHOT 响应均要求非零 epoch；只有全零 epoch 的初始 SNAPSHOT 请求继续合法。空/非空 cache 的直接 bootstrap 与 apply_snapshot 共用 FULL validator，拒绝时完整 cache 不变。
+- SNAPSHOT 状态只有 RETRY_LATER 可重试；INVALID/CAPACITY_FULL 映射为 cache 错误/冲突并进入 Remote content conflict，无 in-flight、无后续新 SNAPSHOT。core CAPACITY_FULL/CONTENT_CONFLICT 清 `reclaim_pending`，临时 OVERLOAD 保留 pending，watch 容量释放后重试。
+- READY 的 `SSL_ERROR_SSL` 通过唯一 `directory_fail` 路径映射 TLS_FAILED，每个 generation 只计一次；干净 EOF 与其他 socket 错误不变，测试注入口不进入正式符号。
+- NULL reactor/registry 选择回退默认 registry。wrong-server-CA 负例只换 CA，wrong-client-cert 负例只换客户端 cert/key，二者均无目录写入。异步关闭完成前 source/target 状态不迁移；default-off 的默认 registry、schema 与完整 trace 保持兼容。
+- cache fuzz 保证非空 base 后新键 RESOLVE 和同键 changed-preference CONFLICT 覆盖；独立 wire fuzz reference 对五种状态的零 epoch 响应均拒绝，`zero_epoch_coverage=5`，非零 epoch 正控制仍接受。
+
+**lone-port 证据更正**：基线 `parse_frames` 已通过 `parsed == 0` 拒绝单独 port 0，不存在旧 lone-port bug。局部显式 guard 只为可读性保留，新测试是既有行为 characterization；删除局部 guard 是等价 mutation，不是产品验收失败，未为制造 RED 改动通用 parser。
+
+**并发验证历史**：第一轮最终 ASan focused 14/15，concurrent 因 C/D 启动竞态实际得到 D=0/C=1 而失败，后续 explicit fuzz/TSan 未启动。最终修正先等 C ready=0 再启动 D=1，并只对 concurrent 使用 40000 帧以保留自然最终 trace/shutdown；两个同时存活 core、A candidate 1/2、revision 3→4、唯一 durable A 和 winner/progress 断言全部不变。最终矩阵 supersede 当前状态中的中间 RED，但不擦除历史。
+
+### 16.3 最终验证与未执行边界
+
+普通 focused **16/16（36.64 s）**；全量 **568 registered、564 executed passed、0 failed、0 unexpected Not Run、462.16 s**，四个 skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`。ASan+UBSan+leak **15/15（64.01 s）**，TSan **10/10（9.43 s）**，最终无 sanitizer/leak 诊断。
+
+wire 为 `seed=97 iterations=20000 accepted=10405 rejected=9595 zero_epoch_coverage=5`；cache 为 `seed=97 iterations=20000 valid_full=63243 valid_resolve=69871 post_base_resolve=20000 changed_preference=20000 truncation=3334 wrong_epoch=6667 wrong_revision=3333 wrong_hash=3333 missing_record=3333 overlays_reduced=69871`。既有 Lua tmpnam/mkstemp 警告与 Fedora 全进程 core_app/Lua TSan exit-66 限制分别保留，不记 skip/PASS。
+
+两台物理主机当前不可用，未继续 SSH retry loop；物理 Fedora↔macOS、macOS 原生 focused、Windows 原生客户端和 Windows→POSIX mTLS 均 NOT RUN，不构成 waiver/PASS。推送前此 hardening HEAD 的实际 CI **PENDING 且无 run ID**；后续收据只能追加新的实际结果。本次不扩展到服务发现、replicas、leases/fencing、历史 reclamation、跨实例状态 handoff、客户端物理预测或 Windows durable server。

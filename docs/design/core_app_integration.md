@@ -2457,3 +2457,37 @@ rename-after-unknown 的 **pending 不发布** 是另一项真实 server handler
 - **QUIC 私有依赖边界**：run `47095677579` 在 `b9e01021` 上 completed/success，job `144215873008`；Snowflake 私有依赖不可用，四个 weak-network 场景均 skipped，记为 **UNAVAILABLE**，不记为场景 PASS。
 
 直接外部主机仍为 NOT RUN。macOS 与 Windows 最新脱敏 verbose 诊断都只证明 TCP 已建立，随后在未收到远端 SSH banner 时连接关闭、rc=255；KEX/auth 未开始，未报告 host-key failure。没有发送凭据，也没有 archive、远端构建/测试或进程，不能据此推断认证或主机密钥结论。物理 Fedora↔macOS 和 Windows→POSIX 目录验证仍待执行，本机 loopback 与上述 CI 结果均不能替代它们。
+
+
+## 补充（2026-12-04）：远程身份目录加固、证据更正与并发夹具复验
+
+### 协议、TLS 与 core 接线
+
+`8a3104af` 要求所有状态的 SNAPSHOT 响应都使用非零 epoch，零 epoch 的初始 SNAPSHOT 请求例外保持不变；INVALID/CAPACITY_FULL 不再被当作可重试状态，cache 分别映射 INVALID/CONFLICT，并经 Remote 既有入口进入 content conflict。只有 RETRY_LATER 保留原 cache、backoff 和后续 SNAPSHOT 重试。`5b938a6c` 将 FULL 的非零 epoch 准入下沉到共享 validator，直接 bootstrap 空 cache/已有 base 与 apply_snapshot 都拒绝零 epoch 且原 cache 逐字节不变。
+
+`cbd82562` 在 READY 的真实 `SSL_read`/`SSL_get_error` 路径中把 `SSL_ERROR_SSL` 送入既有 `directory_fail(TLS_FAILED)`：当前 generation 的 FAULT/DISCONNECTED 和 `tls_failures` 只记一次，connections/reconnects、timeout、protocol、clock 计数不变；干净 EOF 和其他 socket 错误保持原分类。测试观察缝只在 `BREAK_NET_TESTING`，正式库与 core 不导出它。
+
+`2eb12132` 的实际生产修正只有 `break_net_selected_registry` 对 NULL reactor/registry 回退默认 registry；其余多为测试和证据补强：
+
+- wrong-server-CA 用例只改变客户端信任 CA，保留服务端信任的 client cert/key；独立 wrong-client-cert 用例则使用正确 CA、只换客户端 cert/key。两者均真实执行 mTLS bootstrap，要求 TLS_FAILED、revision/resolve_ok 为零，不再用双变量夹具冒充单一 CA 验证。
+- 异步关闭测试在 target 的 World transition/admission 仍 pending 时连续 pump，source slot/key/authenticated/world_open 均不动；只有 drain 完成关闭后才允许迁移到偏好槽。
+- default-off 用例直接检查默认 registry、四个目录消息未混入、CORE_SNAPSHOT/WORLD_CONTROL schema、World 未创建，以及既有 listening 与全零 network_stats 的完整 trace；未改变生产默认值。
+- core 接线以真实 TLS+AUTH v2、当前 generation/correlation 和实际 wire 响应覆盖 CAPACITY_FULL、CONTENT_CONFLICT 与临时 OVERLOAD。前两者清 watch/pending 且不反复请求；OVERLOAD 保持 core pending，释放一个既有 watch 后才建立新 operation。
+- `97025450` 在测试 view 中直接读出真实 `reclaim_pending`：响应前为 true，CAPACITY_FULL/CONTENT_CONFLICT 首次处理后及后续四 tick 均为 false。CONTENT_CONFLICT 专用 skip-clear mutation 实际判红，不再以 Remote 聚合计数或限频 trace 代替 core slot 证据。
+- cache fuzz 在非空 base 后执行合法新键 RESOLVE，并对已确认 key 构造同 epoch、当前 revision、不同 preferred_slot 的响应；后者必须为 CONFLICT，reference 与整个 cache 都保持不变。最终 `post_base_resolve=20000 changed_preference=20000`，不是空覆盖。
+
+agent-622 的整分支终审无 Critical/Important，Ready to merge Yes。其唯一 Minor 由 `f316a1e4` 修复：独立 wire fuzz reference 同样拒绝零 epoch 响应，五种状态都有确定性 model-agreement 和非零 epoch 正控制，`zero_epoch_coverage=5`；复审 clean。
+
+### lone-port 0 的证据更正
+
+旧结论若写成“基线存在单独 port 0 绕过”是不准确的。基线 `parse_frames` 在数值分支中已有 `parsed == 0u` 拒绝，端口解析先调用它，因此单独 `--identity-directory-port 0` 在新局部 guard 之前就以 usage 2 和既有 `requires 1..65535` 消息退出。
+
+当前显式 `port == 0u` 仅为局部可读性保留。新 lone-port 用例是对既有行为的 characterization；提交后删除该局部项仍通过，属于 **equivalent mutation**，不是产品功能验收失败，也不是可以隐瞒的缺失 RED。没有为制造失败而修改通用 parser 或其他无关语义。
+
+### 并发夹具的中间 ASan RED 与最终修正
+
+第一轮最终矩阵的普通 focused/full 已通过，但 ASan focused 停在 **14/15**：concurrent 的实际报告为 D initial=0、C initial=1，C 因固定 expected=0 退出。旧驱动连续启动 C 和 D 后才等待任一 ready，D 可先完成 TLS+AUTH v2 并占槽 0。这是夹具认证顺序竞态，不是目录 first-commit-wins 生产缺陷；该中间 RED 保留，不被最终绿色覆盖成“从未失败”。
+
+`3456084a` 只调整测试驱动：启动 C 后，必须等其 `.initial/.ready` 都确认 slot 0，才创建 expected slot 1 的 D；没有 sleep、重试或放宽 expected。为让序列化后的两个 core 活到全部最终断言完成，仅 concurrent 使用 **40000 帧**有界场景，remote/recovery/offline 的默认 10000 不变。两个 core 仍同时存活并自然退出，保留最终 trace、统计和 port-file 清理；A initial/candidate 1/2、revision 3→4 恰好一次、唯一 durable A、两端动态 winner 收敛及后续 progress 全部保留。独立评审认定该修正 clean。
+
+最终普通/ASan concurrent 各连续 3/3 通过，最终完整矩阵为普通 focused 16/16（36.64 s）、全量 568 项中 564 执行通过加四个既有 skip（462.16 s），ASan+UBSan 15/15（64.01 s），TSan 10/10（9.43 s），无 sanitizer/leak 诊断。精确 fuzz 计数和外部边界见跨平台矩阵同日追加；这些仍是本机证据，不是物理跨机器或新 hardening HEAD 的 CI PASS。
