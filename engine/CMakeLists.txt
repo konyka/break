@@ -1267,6 +1267,26 @@ endif()
 
 include(CTest)
 if(ENGINE_BUILD_TESTS)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        add_executable(test_platform_time tests/test_platform_time.c src/platform/time.c)
+        target_include_directories(test_platform_time PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+        target_compile_definitions(test_platform_time PRIVATE _POSIX_C_SOURCE=200809L)
+        target_link_options(test_platform_time PRIVATE "-Wl,--wrap=nanosleep")
+        target_link_libraries(test_platform_time PRIVATE m)
+        add_test(NAME test_platform_time COMMAND test_platform_time)
+
+        add_executable(test_platform_time_qnx tests/test_platform_time_qnx.c src/platform/time.c)
+        target_include_directories(test_platform_time_qnx PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+        target_compile_definitions(test_platform_time_qnx PRIVATE
+            ENGINE_PLATFORM_TIME_QNX_TEST=1 _POSIX_C_SOURCE=200809L)
+        target_link_options(test_platform_time_qnx PRIVATE
+            "-Wl,--wrap=clock_gettime" "-Wl,--wrap=clock_nanosleep")
+        target_link_libraries(test_platform_time_qnx PRIVATE m)
+        add_test(NAME test_platform_time_qnx COMMAND test_platform_time_qnx)
+        set_tests_properties(test_platform_time test_platform_time_qnx PROPERTIES
+            LABELS "headless;platform;host_sim" TIMEOUT 30)
+    endif()
+
     add_executable(test_platform_compat tests/test_platform_compat.c)
     target_include_directories(test_platform_compat PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     if(ENGINE_PLATFORM STREQUAL "linux")

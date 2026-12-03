@@ -237,3 +237,11 @@ cmake --build engine/build-qnx -j
   `engine/src/platform/window_mobile.c`（QNX 守卫）
 - Screen 窗口层：`engine/src/platform/window_screen.c`、CMake 选项 `ENGINE_QNX_SCREEN`、
   契约测试 `test_platform_compat_qnx_screen`
+
+## 9. 2026-12-04 追加：平台时钟 deadline 与 EINTR
+
+P5 Task 1 修复了 `time_delta_since` 对未来时间戳的无符号下溢，并区分睡眠续睡策略：普通 POSIX 继续使用 `nanosleep` 写回的剩余相对 `timespec`；QNX 读取一次单调时钟并规范化绝对 deadline，`EINTR` 后以相同 `TIMER_ABSTIME` deadline 重试，永久错误退出，读时钟失败不睡。`time_microseconds_checked()`、Windows QPC checked clock、现有失败/溢出 hook 及后续 API 均保留。
+
+Linux GNU/Clang 宿主新增 `test_platform_time` 与 `test_platform_time_qnx`。后者只在私有测试目标定义 `ENGINE_PLATFORM_TIME_QNX_TEST=1`，通过 wrap `clock_gettime`/`clock_nanosleep` 验证一次规范化、相同 deadline 重试、永久错误不忙循环和读时钟失败不睡；没有在正式库或 Linux 全局定义 `__QNX__`。
+
+验证收据：normal、ASan、UBSan、TSan focused 各 **2/2 PASS，0 FAIL**；normal 下两项时钟测试与 `test_profiler`、`test_mipmap_stream` 联合回归 **4/4 PASS，0 FAIL**。证据等级仅为 **HOST SIM PASS**；**真实 QNX NOT RUN**，不构成本节之后的新 qcc 或 Neutrino 目标机收据。详细 RED/GREEN 与配置见 `docs/testing/qnx_general_correctness.md`。

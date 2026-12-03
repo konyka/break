@@ -83,6 +83,7 @@ bool time_microseconds_checked(u64 *out_us)
 f64 time_delta_since(u64 last_us)
 {
     u64 now = time_microseconds();
+    if (now <= last_us) return 0.0;
     return (f64)(now - last_us) / 1e6;
 }
 
@@ -100,6 +101,7 @@ void time_sleep_us(u64 microseconds)
 }
 
 #else
+#include <errno.h>
 #include <time.h>
 
 static bool time_base_ns_checked(u64 *out_ns)
@@ -156,16 +158,38 @@ bool time_microseconds_checked(u64 *out_us)
 f64 time_delta_since(u64 last_us)
 {
     u64 now = time_microseconds();
+    if (now <= last_us) return 0.0;
     return (f64)(now - last_us) / 1e6;
 }
 
 void time_sleep_us(u64 microseconds)
 {
-    struct timespec ts = {
+#if defined(__QNX__) || defined(ENGINE_PLATFORM_TIME_QNX_TEST)
+    u64 now_ns;
+    u64 deadline_ns;
+    struct timespec deadline;
+    int rc;
+
+    if (!time_base_ns_checked(&now_ns)) return;
+    if (microseconds > (UINT64_MAX - now_ns) / UINT64_C(1000)) return;
+    deadline_ns = now_ns + microseconds * UINT64_C(1000);
+    deadline.tv_sec = (time_t)(deadline_ns / UINT64_C(1000000000));
+    deadline.tv_nsec = (long)(deadline_ns % UINT64_C(1000000000));
+    do {
+        rc = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &deadline, NULL);
+    } while (rc == EINTR);
+#else
+    struct timespec request = {
         .tv_sec  = (time_t)(microseconds / 1000000),
         .tv_nsec = (long)((microseconds % 1000000) * 1000),
     };
-    nanosleep(&ts, NULL);
+    struct timespec remaining = request;
+    for (;;) {
+        int rc = nanosleep(&remaining, &remaining);
+        if (rc == 0) break;
+        if (errno != EINTR) break;
+    }
+#endif
 }
 
 #endif
