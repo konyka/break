@@ -65,6 +65,31 @@ cmake -B build-d3d12 -DENGINE_RHI_BACKEND=d3d12
 cmake --build build-d3d12
 ```
 
+#### PAL 文件时间与脚本热加载
+
+`platform_fs` 提供 `u32 platform_file_mtime(const char *path)`，返回 `1..UINT32_MAX`
+范围内的 Unix 秒。NULL、空路径、长度达到 `PLATFORM_FS_PATH_CAPACITY` 的路径、
+缺失路径、系统调用失败、非正时间和超出 `u32` 范围的时间都返回 `0`。文件和目录
+均为合法输入；POSIX `stat` 与 Win32 `CreateFileA` 默认跟随链接，Win32 以
+`FILE_FLAG_BACKUP_SEMANTICS` 打开目录并用 `GetFileTime` 读取写入时间。
+
+`script_reload_if_changed` 使用该 PAL：mtime 不变时不重载，变化且 replacement 有效时
+才加载并更新 `last_mtime`；坏 replacement 保留旧脚本内容和最后成功时间。
+`rhi_oracle_write_ppm` 同样通过 `platform_mkdir` 创建 `tests/golden`，显式忽略返回值，
+保留目录已存在时继续写文件的既有语义。独立 `test_script` 与 `test_rhi_oracle`
+目标都直接编译 `platform_fs.c`。
+
+从仓库根目录运行 focused 验证（构建与 CTest 并行度均为 3）：
+
+```bash
+cmake -S engine -B build-pal-mtime -DCMAKE_BUILD_TYPE=Debug \
+  -DENGINE_BUILD_TESTS=ON -DENGINE_BUILD_FUZZ_SMOKE=ON
+cmake --build build-pal-mtime --parallel 3 --target \
+  test_platform_fs_write test_script test_rhi_oracle test_hotreload test_profiler
+ctest --test-dir build-pal-mtime --output-on-failure --no-tests=error -j3 \
+  -R '^(test_platform_fs_write|test_script|test_rhi_oracle|test_hotreload|test_profiler)$'
+```
+
 ## RHI 后端链接模型
 
 - `engine` 静态库只含 `RHI_CORE_SOURCES`（rhi.c 调度/校验、ownership、validation、resources、present_history），不再编译任何后端源。

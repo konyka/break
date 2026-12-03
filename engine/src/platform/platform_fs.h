@@ -67,10 +67,12 @@ bool platform_list_dir(const char *path, PlatformDirEntry *entries, u32 capacity
 /* and commit degenerates to abort (false, no rename).               */
 /*                                                                   */
 /* POSIX: the committed file carries mkstemp's 0600 mode; callers    */
-/* needing other modes chmod after commit. platform_file_size        */
-/* follows symlinks (stat(2)) — a symlink to a regular file reports  */
-/* the target's size. platform_mkdir uses mode 0755. Paths bounded   */
-/* by PLATFORM_FS_PATH_CAPACITY (the ".tmpXXXXXX" suffix must fit).  */
+/* needing other modes chmod after commit. platform_file_size and    */
+/* platform_file_mtime follow symlinks (stat(2)); file size requires */
+/* a regular file, while mtime accepts files and directories.        */
+/* platform_mkdir uses mode 0755. Paths are bounded by                 */
+/* PLATFORM_FS_PATH_CAPACITY; only the atomic writer needs room for    */
+/* its ".tmpXXXXXX" suffix.                                            */
 /* ---------------------------------------------------------------- */
 
 /* platform_fs.h write-side PAL additions. The optional diagnostic open
@@ -114,3 +116,6 @@ void platform_atomic_writer_abort(PlatformAtomicWriter *w);   /* close + unlink 
 
 bool platform_mkdir(const char *path);                        /* single level; true if exists-as-dir */
 bool platform_file_size(const char *path, u64 *out_size);     /* false if missing/not-regular */
+/* Unix seconds; 0 means invalid, missing, failed or outside the u32 range.
+ * Files and directories are accepted; links are followed. */
+u32 platform_file_mtime(const char *path);

@@ -3989,7 +3989,7 @@ endif()
         LABELS "headless;platform_contract")
 
     add_executable(test_rhi_oracle tests/test_rhi_oracle.c tests/rhi_oracle.c
-        src/core/log.c)
+        src/core/log.c src/platform/platform_fs.c)
     target_include_directories(test_rhi_oracle PRIVATE ${TEST_INCLUDE_DIRS})
     # rhi_oracle_capture_presented references rhi_screenshot; the headless
     # backend resolves it (same pattern as the RHI contract tests above).
@@ -8738,8 +8738,9 @@ endif()
     add_test(NAME test_vehicle COMMAND test_vehicle)
     set_tests_properties(test_vehicle PROPERTIES LABELS "headless;physics")
 
-    # test_script: needs script.c + log.c
-    add_executable(test_script tests/test_script.c src/script/script.c src/core/log.c src/core/string.c)
+    # test_script: standalone script engine plus shared mtime PAL.
+    add_executable(test_script tests/test_script.c src/script/script.c src/core/log.c
+        src/core/string.c src/platform/platform_fs.c)
     target_include_directories(test_script PRIVATE ${TEST_INCLUDE_DIRS})
     target_link_libraries(test_script PRIVATE m)
     add_test(NAME test_script COMMAND test_script)

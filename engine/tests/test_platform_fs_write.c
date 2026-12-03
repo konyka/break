@@ -11,8 +11,9 @@
  * fail-closed: open NULL with no tmp residue, and a mid-write permission
  * flip → commit false with target untouched; platform_mkdir single-level /
  * exists-as-dir true / missing parent false / colliding file false;
- * platform_file_size 0-byte / 1 MiB / missing / directory; NULL + over-long
- * argument matrix. */
+ * platform_file_size 0-byte / 1 MiB / missing / directory;
+ * platform_file_mtime Unix seconds / file + directory / followed symlink;
+ * NULL + over-long argument matrix. */
 
 /* glibc under -std=c11 (__STRICT_ANSI__) hides chmod/getrlimit/sigprocmask
  * without a feature test macro (the test_editor_assets.c precedent). */
@@ -63,6 +64,25 @@ static bool put_file(const char *path, const void *data, usize len) {
     }
     return fclose(fp) == 0;
 }
+
+#if defined(_WIN32)
+#include <sys/utime.h>
+static bool set_mtime(const char *path, u32 seconds) {
+    struct __utimbuf64 times;
+    times.actime = (__time64_t)seconds;
+    times.modtime = (__time64_t)seconds;
+    return _utime64(path, &times) == 0;
+}
+#else
+#include <time.h>
+#include <utime.h>
+static bool set_mtime(const char *path, u32 seconds) {
+    struct utimbuf times;
+    times.actime = (time_t)seconds;
+    times.modtime = (time_t)seconds;
+    return utime(path, &times) == 0;
+}
+#endif
 
 /* Reads the whole file for content comparison (NUL-terminated; cap includes
  * the NUL). -1 = cannot open, -2 = longer than cap - 1. */
@@ -394,6 +414,28 @@ TEST(file_size_zero_and_1mib) {
     ASSERT_TRUE(TEST_RMDIR(root) == 0);
 }
 
+TEST(file_mtime_uses_unix_seconds_and_follows_links) {
+    char root[512];
+    test_tmp(root, sizeof(root), "fsw_mtime");
+    ASSERT_TRUE(mk_dir(root));
+    char file[600];
+    join2(file, sizeof(file), root, "value.bin");
+    ASSERT_TRUE(put_file(file, "value", 5));
+    ASSERT_TRUE(set_mtime(file, 1700000000u));
+    ASSERT_EQ(platform_file_mtime(file), 1700000000u);
+    ASSERT_TRUE(set_mtime(root, 1700000001u));
+    ASSERT_EQ(platform_file_mtime(root), 1700000001u);
+#if !defined(_WIN32)
+    char link[600];
+    join2(link, sizeof(link), root, "value-link");
+    ASSERT_EQ(symlink("value.bin", link), 0);
+    ASSERT_EQ(platform_file_mtime(link), 1700000000u);
+    remove(link);
+#endif
+    remove(file);
+    ASSERT_TRUE(TEST_RMDIR(root) == 0);
+}
+
 TEST(null_and_error_matrix) {
     u64 size = 0;
     ASSERT_TRUE(platform_atomic_writer_open(NULL) == NULL);
@@ -406,6 +448,9 @@ TEST(null_and_error_matrix) {
     ASSERT_FALSE(platform_file_size(NULL, &size));
     ASSERT_FALSE(platform_file_size("x", NULL));
     ASSERT_FALSE(platform_file_size("", &size));
+    ASSERT_EQ(platform_file_mtime(NULL), 0u);
+    ASSERT_EQ(platform_file_mtime(""), 0u);
+    ASSERT_EQ(platform_file_mtime("definitely-missing-break-file"), 0u);
 
     /* Over-long paths (no room for the ".tmpXXXXXX" suffix / NUL). */
     char long_path[1200];
@@ -414,6 +459,7 @@ TEST(null_and_error_matrix) {
     ASSERT_TRUE(platform_atomic_writer_open(long_path) == NULL);
     ASSERT_FALSE(platform_mkdir(long_path));
     ASSERT_FALSE(platform_file_size(long_path, &size));
+    ASSERT_EQ(platform_file_mtime(long_path), 0u);
 
     char root[512];
     test_tmp(root, sizeof(root), "fsw_null");
@@ -608,5 +654,6 @@ TEST_MAIN_BEGIN()
 #endif
     RUN_TEST(mkdir_single_level_and_existing);
     RUN_TEST(file_size_zero_and_1mib);
+    RUN_TEST(file_mtime_uses_unix_seconds_and_follows_links);
     RUN_TEST(null_and_error_matrix);
 TEST_MAIN_END()

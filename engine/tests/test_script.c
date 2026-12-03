@@ -8,6 +8,34 @@
 #include <math.h>
 #include <stdio.h>
 
+#if defined(_WIN32)
+#include <sys/utime.h>
+static bool set_mtime(const char *path, u32 seconds) {
+    struct __utimbuf64 times;
+    times.actime = (__time64_t)seconds;
+    times.modtime = (__time64_t)seconds;
+    return _utime64(path, &times) == 0;
+}
+#else
+#include <time.h>
+#include <utime.h>
+static bool set_mtime(const char *path, u32 seconds) {
+    struct utimbuf times;
+    times.actime = (time_t)seconds;
+    times.modtime = (time_t)seconds;
+    return utime(path, &times) == 0;
+}
+#endif
+
+static bool write_script_with_mtime(const char *path, const char *source, u32 seconds) {
+    FILE *file = fopen(path, "wb");
+    if (!file) return false;
+    size_t length = strlen(source);
+    bool written = fwrite(source, 1, length, file) == length;
+    if (fclose(file) != 0) return false;
+    return written && set_mtime(path, seconds);
+}
+
 /* ----------------------------------------------------------------------- */
 
 TEST(init_shutdown)
@@ -272,6 +300,39 @@ TEST(reload_if_changed_is_per_engine)
     remove(path); /* R444: was never removed; stale mtime broke this mtime test */
 }
 
+TEST(reload_if_changed_uses_real_mtime_and_preserves_last_valid)
+{
+    char path[64];
+    test_tmp(path, sizeof path, "test_reload_real_mtime.script");
+    ASSERT_TRUE(write_script_with_mtime(path, "var value = 1\n", 1700000100u));
+
+    ScriptEngine se = {0};
+    script_engine_init(&se);
+    script_reload_if_changed(&se, path);
+    ASSERT_TRUE(se.loaded);
+    ASSERT_EQ(se.last_mtime, 1700000100u);
+    ASSERT_TRUE(fabsf(script_get_global(&se, "value") - 1.0f) < 0.001f);
+
+    ASSERT_TRUE(write_script_with_mtime(path, "var value = 2\n", 1700000100u));
+    script_reload_if_changed(&se, path);
+    ASSERT_EQ(se.last_mtime, 1700000100u);
+    ASSERT_TRUE(fabsf(script_get_global(&se, "value") - 1.0f) < 0.001f);
+
+    ASSERT_TRUE(write_script_with_mtime(path, "var value = 2\n", 1700000101u));
+    script_reload_if_changed(&se, path);
+    ASSERT_EQ(se.last_mtime, 1700000101u);
+    ASSERT_TRUE(fabsf(script_get_global(&se, "value") - 2.0f) < 0.001f);
+
+    ASSERT_TRUE(write_script_with_mtime(path, "var value = nan\n", 1700000102u));
+    script_reload_if_changed(&se, path);
+    ASSERT_EQ(se.last_mtime, 1700000101u);
+    ASSERT_STR_EQ(se.source, "var value = 2");
+    ASSERT_TRUE(fabsf(script_get_global(&se, "value") - 2.0f) < 0.001f);
+
+    script_engine_shutdown(&se);
+    remove(path);
+}
+
 /* ----------------------------------------------------------------------- */
 /*  Edge Cases                                                              */
 /* ----------------------------------------------------------------------- */
@@ -430,6 +491,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(load_rejects_nonfinite_values_preserves_previous_script);
     RUN_TEST(script_comments_ignored);
     RUN_TEST(reload_if_changed_is_per_engine);
+    RUN_TEST(reload_if_changed_uses_real_mtime_and_preserves_last_valid);
     /* Edge cases */
     RUN_TEST(script_empty_file);
     RUN_TEST(script_only_comments);

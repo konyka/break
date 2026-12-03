@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
+#include <platform/platform_fs.h>
 
 void script_engine_init(ScriptEngine *se) {
     memset(se, 0, sizeof(*se));
@@ -297,12 +297,6 @@ void script_call(ScriptEngine *se, const char *func_name) {
     }
 }
 
-static u32 file_mtime(const char *path) {
-    struct stat st;
-    if (stat(path, &st) != 0) return 0;
-    return (u32)st.st_mtime;
-}
-
 void script_reload_if_changed(ScriptEngine *se, const char *path) {
     if (!se) return;
     /* R309 (CORRECTNESS): track the observed mtime PER ENGINE, not in a
@@ -318,7 +312,7 @@ void script_reload_if_changed(ScriptEngine *se, const char *path) {
      *      or "unchanged" (never reloads) depending on mtime collisions.
      * se->last_mtime is zeroed by script_engine_init, so a fresh engine always
      * loads the current file on its first check. */
-    u32 mt = file_mtime(path);
+    u32 mt = platform_file_mtime(path);
     if (mt != 0 && mt != se->last_mtime) {
         if (script_load(se, path))
             se->last_mtime = mt;

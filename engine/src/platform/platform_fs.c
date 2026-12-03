@@ -3,8 +3,9 @@
  * opendir/readdir + lstat (no symlink following), Win32 FindFirstFileA.
  * Write side (Stage 5 Phase A Task 3): PlatformAtomicWriter +
  * platform_mkdir + platform_file_size — contract and crash-safety ordering
- * documented in platform_fs.h; POSIX branch tested, Win32 branch
- * compile-only (kept minimal and correct by inspection). */
+ * documented in platform_fs.h; platform_file_mtime is the shared file and
+ * directory timestamp primitive. POSIX branch tested; Win32 branch requires
+ * native build/runtime verification. */
 
 #if !defined(_WIN32)
 /* glibc: the engine pins _POSIX_C_SOURCE=199309L, which hides lstat()
@@ -413,6 +414,27 @@ bool platform_file_size(const char *path, u64 *out_size) {
     return true;
 }
 
+u32 platform_file_mtime(const char *path) {
+    if (!path) return 0u;
+    usize path_len = strlen(path);
+    if (path_len == 0u || path_len + 1u > PLATFORM_FS_PATH_CAPACITY) return 0u;
+    HANDLE handle = CreateFileA(path, 0,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (handle == INVALID_HANDLE_VALUE) return 0u;
+    FILETIME write_time;
+    BOOL ok = GetFileTime(handle, NULL, NULL, &write_time);
+    CloseHandle(handle);
+    if (!ok) return 0u;
+    ULARGE_INTEGER ticks;
+    ticks.LowPart = write_time.dwLowDateTime;
+    ticks.HighPart = write_time.dwHighDateTime;
+    u64 seconds = ticks.QuadPart / 10000000ULL;
+    if (seconds < 11644473600ULL) return 0u;
+    seconds -= 11644473600ULL;
+    return seconds > 0u && seconds <= 0xFFFFFFFFu ? (u32)seconds : 0u;
+}
+
 #else /* POSIX */
 
 #include <dirent.h>
@@ -709,6 +731,16 @@ bool platform_file_size(const char *path, u64 *out_size) {
     if (!S_ISREG(st.st_mode)) return false; /* e.g. a directory */
     *out_size = (u64)st.st_size;
     return true;
+}
+
+u32 platform_file_mtime(const char *path) {
+    if (!path) return 0u;
+    usize path_len = strlen(path);
+    if (path_len == 0u || path_len + 1u > PLATFORM_FS_PATH_CAPACITY) return 0u;
+    struct stat st;
+    if (stat(path, &st) != 0 || st.st_mtime <= 0) return 0u;
+    u64 seconds = (u64)st.st_mtime;
+    return seconds <= 0xFFFFFFFFu ? (u32)seconds : 0u;
 }
 
 #endif

@@ -12,7 +12,7 @@ Task 1 基线：`0d6c3167c2ea1a003ce1e108052f6538436be1b9`；提交范围命令�
 - NEGATIVE_CONTROL：故意失败或一次性诊断，只允许留在历史，不作为产品变更。
 - PORT：有效行为尚未合入，指向对应 P1–P10 子项目。
 
-测试证据只记录实际执行结果。本任务未运行产品测试，因此相应项为 `NOT RUN`；尚未到执行阶段的 QNX/独立工具项目为 `PLANNED`。静态 Git 检查不等于测试通过。Task 4/5 必须替换对应 macOS/Core App 的 `NOT RUN`。
+测试证据只记录实际执行结果。Task 1 未运行产品测试，其静态项保留 `NOT RUN`；尚未到执行阶段的 QNX/独立工具项目为 `PLANNED`。静态 Git 检查不等于测试通过。Task 2 只把下方 `e9272031265c` 与 `7aacf49c8f4b` 两行更新为本工作树的实际完成状态和 focused 收据；其他分支状态不变，Task 4/5 必须替换对应 macOS/Core App 的 `NOT RUN`。
 
 ## 固定现场
 
@@ -108,8 +108,8 @@ Step 2 共输出 59 个“分支/提交”映射（58 个不同提交；`767f6bf
 | 同分支 / `af77e6eb97b7` platform_file test scaffold | SUPERSEDED | 当前 `platform_fs` 入口；Task 2 只补缺失行为 | 静态：旧 `test_platform_file.c` 在主线不存在，当前测试为 `test_platform_fs_write.c`；focused PAL 测试 NOT RUN（Task 2/5） |
 | 同分支 / `d40c222395e1` cross-platform file API | SUPERSEDED | `c9f71e349aee` 所在主线的 `platform_fs.h/.c`，不引入旧并行 `platform/file.*` | 静态：主线 `file.c/file.h` 均不存在，`platform_fs.c/.h` 存在；focused PAL 测试 NOT RUN（Task 2/5） |
 | 同分支 / `f73143a3bbb3` net_replication PAL | EQUIVALENT | `ceed156707cd` 的 Windows mkdir/scan/load/save 行为；不恢复旧 walker | 静态：`ceed156707cd` ancestry exit 0 且直接实现 Win32 目录与 peer 持久化，当前主线未采用旧 `platform_dir_foreach`；focused `test_net_replication` NOT RUN（Task 5） |
-| 同分支 / `e9272031265c` script hot-reload mtime | PORT | Task 2 / P1 `platform_file_mtime` 与 `script.c` 迁移 | 静态：当前 `engine/src/script/script.c` 仍有本地 `stat` mtime helper；focused `test_script`、hotreload/mtime 边界 NOT RUN（Task 2） |
-| 同分支 / `7aacf49c8f4b` mkdir call-site | PORT | Task 2 / P1 收口当前 `engine/tests/rhi_oracle.c` | 静态：当前 `rhi_oracle.c` 仍定义 `oracle_mkdir` 并直接调用；focused `rhi_oracle` 路径合同 NOT RUN（Task 2） |
+| 同分支 / `e9272031265c` script hot-reload mtime | PORT | Task 2 / P1 已完成：共享 `platform_file_mtime`，`script.c` 已迁移 | Linux/GCC focused `test_platform_fs_write` 12/12、`test_script` 21/21；真实重写与固定 mtime 覆盖同时间不重载、变化重载、坏 replacement 保留旧内容和时间；固定 `return 1u` 变异使两者分别降为 11/12、20/21，恢复后通过；Windows/macOS NOT RUN |
+| 同分支 / `7aacf49c8f4b` mkdir call-site | PORT | Task 2 / P1 已完成：`engine/tests/rhi_oracle.c` 使用共享 `platform_mkdir` | Linux/GCC focused `test_rhi_oracle` 3/3，独立目标已直接链接 `platform_fs.c`；目录已存在语义保持忽略返回值；同组 `test_hotreload` 7/7、`test_profiler` 28/28；Windows/macOS NOT RUN |
 | 同分支 / `4a137307e2a3` packer PAL | PORT | 独立工具 PAL 后续计划；保持当前递归和安全行为 | 静态：当前 `packer.c::scan_dir` 自我递归，`9a1565b51bbb` 已固定重名/溢出/原子替换；PLANNED（不混入 Task 2，不恢复旧单层 walker） |
 | 同分支 / `2ce714d51d56` verify_pak PAL | PORT | 独立工具 PAL 后续计划；保持当前递归和安全行为 | 静态：当前 `verify_pak.c` 明确镜像递归 `scan_dir`，`0eee4283f991` 固定孤儿检测；PLANNED（保留错误传播与递归，不恢复旧单层描述） |
 | 同分支 / `66c7958b6fd5` task thread wrappers | EQUIVALENT | `ceed156707cd` 复用 `core/platform_thread.h` | 静态：该主线提交删除 task 本地线程/mutex wrappers；当前 `task.h` 直接包含 `core/platform_thread.h`；focused task 测试 NOT RUN（Task 5） |

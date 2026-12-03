@@ -6,17 +6,10 @@
  * tolerance. Set the env var GOLDEN_UPDATE=1 to regenerate the reference. */
 #include "rhi_oracle.h"
 #include <core/log.h>
+#include <platform/platform_fs.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#ifdef _WIN32
-#include <direct.h>
-#define oracle_mkdir(p) _mkdir(p)
-#else
-#include <sys/stat.h>
-#define oracle_mkdir(p) mkdir(p, 0755)
-#endif
 
 void rhi_oracle_downsample(const u8 *rgba, u32 w, u32 h, u8 *grid) {
     for (u32 gy = 0; gy < RHI_ORACLE_GH; gy++) {
@@ -47,8 +40,8 @@ void rhi_oracle_downsample(const u8 *rgba, u32 w, u32 h, u8 *grid) {
 }
 
 bool rhi_oracle_write_ppm(const char *path, const u8 *grid) {
-    oracle_mkdir("tests");
-    oracle_mkdir("tests/golden");
+    (void)platform_mkdir("tests");
+    (void)platform_mkdir("tests/golden");
     FILE *f = fopen(path, "wb");
     if (!f) return false;
     fprintf(f, "P6\n%d %d\n255\n", (int)RHI_ORACLE_GW, (int)RHI_ORACLE_GH);
