@@ -6219,6 +6219,7 @@ endif()
         # a step held on another thread forces the reactor stop to time out.
         add_executable(test_core_app_net_transport tests/test_core_app_net_transport.c
             apps/core_app/core_app_net_transport.c apps/core_app/core_app_identity_shared.c
+            apps/core_app/core_app_identity_remote.c
             src/network/network.c src/platform/platform_fs.c
             src/platform/keyring_lock.c
             src/core/trace_core_app.c src/core/clock_offset.c
@@ -6229,9 +6230,13 @@ endif()
             ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app ${TEST_INCLUDE_DIRS})
         target_compile_definitions(test_core_app_net_transport PRIVATE
             CORE_APP_NET_TRANSPORT=1 CORE_APP_NET_TRANSPORT_TESTING=1
-            CORE_APP_IDENTITY_SHARED_TESTING=1
+            CORE_APP_IDENTITY_SHARED_TESTING=1 CORE_APP_IDENTITY_REMOTE_TESTING=1
+            CORE_APP_IDENTITY_DIRECTORY_TEST_CERT_DIR="${_identity_directory_cert_dir}"
+            CORE_APP_IDENTITY_DIRECTORY_EXECUTABLE="$<TARGET_FILE:core_app_identity_directory>"
             ENGINE_PLATFORM_LINUX=1 _POSIX_C_SOURCE=200809L
             CORE_APP_TEST_SSL_FIXTURE_DIR=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl)
+        add_dependencies(test_core_app_net_transport core_app_identity_directory_test_certs
+            core_app_identity_directory)
         # runtime_core: the transport publishes reactor events on the bus,
         # and the bus records drops through the engine profiler.
         target_link_libraries(test_core_app_net_transport PRIVATE

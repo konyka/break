@@ -9,6 +9,7 @@
 #endif
 #include "core_app_net_transport.h"
 
+#include "core_app_identity_remote.h"
 #include "core_app_identity_shared.h"
 
 #include <ecs/world_session.h>
@@ -379,6 +380,22 @@ struct CoreAppNetTransport {
     bool identity_shared_trace_valid;
     bool identity_shared_pending[CORE_APP_NET_MAX_CONNECTIONS];
     u32 identity_shared_candidate[CORE_APP_NET_MAX_CONNECTIONS];
+    CoreAppIdentityRemote *identity_remote;
+    char identity_directory_address[64];
+    char identity_directory_ca[CORE_APP_NET_PATH_CAPACITY];
+    char identity_directory_cert[CORE_APP_NET_PATH_CAPACITY];
+    char identity_directory_key[CORE_APP_NET_PATH_CAPACITY];
+    char identity_directory_server_name[256];
+    u32 identity_directory_port;
+    CoreAppIdentityRemoteStats identity_remote_last_stats;
+    u64 identity_remote_tls_failures;
+    bool identity_remote_trace_valid;
+    bool identity_remote_degraded;
+    bool identity_remote_conflict_traced;
+#ifdef CORE_APP_NET_TRANSPORT_TESTING
+    BreakIdentityDirectoryClockMsFn identity_remote_clock_ms;
+    void *identity_remote_clock_user;
+#endif
     /* last content committed to identity_directory_file; a save with the
      * same content is skipped */
     char identity_directory_saved[1024];
@@ -1822,7 +1839,7 @@ static void net_world_close(CoreAppNetTransport *t, u32 slot) {
 static void net_slot_record_identity(CoreAppNetTransport *t, u32 slot) {
     bool nonzero = false;
     for (u32 b = 0u; b < 8u; ++b) nonzero = nonzero || t->slot_key_ids[slot][b] != 0u;
-    if (nonzero) {
+    if (!t->identity_remote && nonzero) {
         memcpy(t->identity_directory[slot], t->slot_key_ids[slot],
                sizeof(t->identity_directory[slot]));
     }
@@ -1830,6 +1847,8 @@ static void net_slot_record_identity(CoreAppNetTransport *t, u32 slot) {
 }
 
 static void net_release_slot(CoreAppNetTransport *t, u32 slot, bool close_connection) {
+    core_app_identity_remote_cancel(t->identity_remote, t->slot_key_ids[slot],
+                                    t->session_ids[slot]);
     net_voice_release(t, slot);
     net_aspect_close(t, slot);
     net_prediction_close(t, slot);
@@ -2556,6 +2575,126 @@ static void net_identity_shared_resolve_slot(CoreAppNetTransport *t, u32 slot) {
     }
 }
 
+static void net_identity_remote_event(CoreAppNetTransport *t, const char *result,
+                                      const char *stage) {
+    char line[192];
+    snprintf(line, sizeof(line),
+             "COREAPPTRACE version=1 event=identity_directory_remote result=%s stage=%s\n",
+             result, stage);
+    net_trace(t, line);
+}
+
+static void net_identity_remote_bootstrap_failed(CoreAppNetTransport *t,
+                                                 BreakIdentityDirectoryClientResult result) {
+    const char *name = "protocol_failed";
+    switch (result) {
+        case BREAK_IDENTITY_DIRECTORY_CLIENT_TLS_FAILED:
+            t->identity_remote_tls_failures++;
+            name = "tls_failed";
+            break;
+        case BREAK_IDENTITY_DIRECTORY_CLIENT_TIMEOUT: name = "timeout"; break;
+        case BREAK_IDENTITY_DIRECTORY_CLIENT_CLOCK_FAILED: name = "clock_failed"; break;
+        case BREAK_IDENTITY_DIRECTORY_CLIENT_OVERLOAD: name = "overloaded"; break;
+        case BREAK_IDENTITY_DIRECTORY_CLIENT_CONNECT_FAILED: name = "degraded"; break;
+        case BREAK_IDENTITY_DIRECTORY_CLIENT_OK:
+        case BREAK_IDENTITY_DIRECTORY_CLIENT_INVALID:
+        case BREAK_IDENTITY_DIRECTORY_CLIENT_PROTOCOL_FAILED: break;
+    }
+    net_identity_remote_event(t, name, "bootstrap");
+}
+
+static void net_identity_remote_observe(CoreAppNetTransport *t) {
+    CoreAppIdentityRemoteStats current = core_app_identity_remote_stats(t->identity_remote);
+    const CoreAppIdentityRemoteStats previous = t->identity_remote_last_stats;
+    bool degraded;
+    bool progress;
+    if (!t->identity_remote_trace_valid) {
+        t->identity_remote_last_stats = current;
+        t->identity_remote_trace_valid = true;
+        return;
+    }
+    degraded = current.client.reconnects != previous.client.reconnects ||
+               current.client.timeouts != previous.client.timeouts ||
+               current.client.protocol_failures != previous.client.protocol_failures ||
+               current.client.clock_failures != previous.client.clock_failures ||
+               current.client.overloads != previous.client.overloads ||
+               current.content_conflicts != previous.content_conflicts;
+    if (current.client.reconnects != previous.client.reconnects) {
+        net_identity_remote_event(t, "reconnect", "sync");
+        net_identity_remote_event(t, "connecting", "sync");
+    } else if (current.client.connections != previous.client.connections) {
+        net_identity_remote_event(t, "connecting", "sync");
+    }
+    if (degraded && !t->identity_remote_degraded) {
+        net_identity_remote_event(t, "degraded", "sync");
+    }
+    t->identity_remote_degraded = t->identity_remote_degraded || degraded;
+    if (current.client.timeouts != previous.client.timeouts) {
+        net_identity_remote_event(t, "timeout", "sync");
+    }
+    if (current.client.stale_dropped != previous.client.stale_dropped ||
+        current.cache_stale_dropped != previous.cache_stale_dropped) {
+        net_identity_remote_event(t, "stale_response_dropped", "sync");
+    }
+    if (current.client.generation_dropped != previous.client.generation_dropped) {
+        net_identity_remote_event(t, "generation_dropped", "sync");
+    }
+    if (current.client.protocol_failures != previous.client.protocol_failures) {
+        net_identity_remote_event(t, "protocol_failed", "sync");
+    }
+    if (current.client.clock_failures != previous.client.clock_failures) {
+        net_identity_remote_event(t, "clock_failed", "sync");
+    }
+    if (current.client.overloads != previous.client.overloads) {
+        net_identity_remote_event(t, "overloaded", "sync");
+    }
+    if (current.content_conflicts != previous.content_conflicts &&
+        !t->identity_remote_conflict_traced) {
+        net_identity_remote_event(t, "content_conflict", "sync");
+        t->identity_remote_conflict_traced = true;
+    }
+    if (current.resolve_ok != previous.resolve_ok) {
+        net_identity_remote_event(t, "resolve_ok", "resolve");
+    }
+    if (current.snapshots != previous.snapshots) {
+        net_identity_remote_event(t, "snapshot_ok", "snapshot");
+    }
+    if (current.unchanged != previous.unchanged) {
+        net_identity_remote_event(t, "unchanged", "snapshot");
+    }
+    progress = current.resolve_ok != previous.resolve_ok ||
+               current.snapshots != previous.snapshots || current.unchanged != previous.unchanged;
+    if (progress && t->identity_remote_degraded) {
+        net_identity_remote_event(t, "recovered", "sync");
+        net_identity_remote_event(t, "ready", "sync");
+        t->identity_remote_degraded = false;
+    }
+    t->identity_remote_last_stats = current;
+}
+
+static void net_trace_identity_remote_stats(CoreAppNetTransport *t) {
+    CoreAppIdentityRemoteStats stats;
+    char line[1024];
+    if (!t->identity_remote) return;
+    stats = core_app_identity_remote_stats(t->identity_remote);
+    snprintf(line, sizeof(line),
+             "COREAPPTRACE version=1 event=network_identity_remote_stats resolve_ok=%" PRIu64
+             " snapshots=%" PRIu64 " unchanged=%" PRIu64 " pending=%" PRIu64
+             " capacity_terminal=%" PRIu64 " content_conflict=%" PRIu64
+             " stale_response_dropped=%" PRIu64 " generation_dropped=%" PRIu64
+             " connections=%" PRIu64 " reconnect=%" PRIu64 " timeout=%" PRIu64
+             " tls_failed=%" PRIu64 " protocol_failed=%" PRIu64 " clock_failed=%" PRIu64
+             " overloaded=%" PRIu64 "\n",
+             stats.resolve_ok, stats.snapshots, stats.unchanged, stats.pending,
+             stats.capacity_terminal, stats.content_conflicts,
+             stats.cache_stale_dropped + stats.client.stale_dropped,
+             stats.client.generation_dropped, stats.client.connections, stats.client.reconnects,
+             stats.client.timeouts, t->identity_remote_tls_failures,
+             stats.client.protocol_failures, stats.client.clock_failures,
+             stats.client.overloads);
+    net_trace(t, line);
+}
+
 /* Only newly authenticated connections reclaim a preferred slot. A busy
  * preference leaves the connection pending until the target is fully
  * reusable; a connection already at its preference never moves. */
@@ -2574,7 +2713,26 @@ static void net_reclaim_identity_slots(CoreAppNetTransport *t) {
             t->reclaim_pending[i] = false;
             continue;
         }
-        if (t->identity_directory_shared) {
+        if (t->identity_remote) {
+            CoreAppIdentityRemoteResolution resolution = core_app_identity_remote_resolve(
+                t->identity_remote, t->slot_key_ids[i], i, t->session_ids[i], &target);
+            if (resolution == CORE_APP_IDENTITY_REMOTE_OK) {
+                preference = target < CORE_APP_NET_MAX_CONNECTIONS;
+            } else if (resolution == CORE_APP_IDENTITY_REMOTE_PENDING ||
+                       resolution == CORE_APP_IDENTITY_REMOTE_OVERLOAD) {
+                continue;
+            } else {
+                t->reclaim_pending[i] = false;
+                if (resolution == CORE_APP_IDENTITY_REMOTE_CAPACITY_FULL) {
+                    net_identity_remote_event(t, "capacity_terminal", "resolve");
+                } else if (resolution == CORE_APP_IDENTITY_REMOTE_CONTENT_CONFLICT &&
+                           !t->identity_remote_conflict_traced) {
+                    net_identity_remote_event(t, "content_conflict", "resolve");
+                    t->identity_remote_conflict_traced = true;
+                }
+                continue;
+            }
+        } else if (t->identity_directory_shared) {
             preference = core_app_identity_shared_lookup(t->identity_directory_shared,
                                                          t->slot_key_ids[i], &target) &&
                          target < CORE_APP_NET_MAX_CONNECTIONS;
@@ -2665,6 +2823,7 @@ static bool net_on_clock_probe(BreakConnectionKey connection,
 }
 
 static void net_close_slot(CoreAppNetTransport *t, u32 i) {
+    core_app_identity_remote_cancel(t->identity_remote, t->slot_key_ids[i], t->session_ids[i]);
     net_slot_record_identity(t, i);
     t->identity_shared_pending[i] = false;
     t->identity_shared_candidate[i] = 0u;
@@ -2691,6 +2850,7 @@ static void net_sync_sessions(CoreAppNetTransport *t, u32 tick) {
             /* auth is always installed, so AUTHENTICATED implies AUTH v2 and a
              * key_id; a false return would leave the zeroed id. */
             (void)break_session_manager_key_id(t->manager, key, t->slot_key_ids[i]);
+            if (t->identity_remote) net_identity_remote_event(t, "pending", "resolve");
             if (t->identity_directory_shared) {
                 bool nonzero = false;
                 for (u32 b = 0u; b < 8u; ++b) nonzero = nonzero || t->slot_key_ids[i][b] != 0u;
@@ -2832,6 +2992,10 @@ static void net_prediction_send(CoreAppNetTransport *t) {
 
 static void net_pump(CoreAppNetTransport *t, int timeout_ms, u32 *budget, u32 tick) {
     BreakNetEvent event;
+    if (t->identity_remote) {
+        core_app_identity_remote_step(t->identity_remote);
+        net_identity_remote_observe(t);
+    }
     (void)break_net_reactor_step(t->reactor, timeout_ms);
     while (*budget > 0u && break_net_reactor_poll_event(t->reactor, &event) == BREAK_NET_EVENT_OK) {
         bool session_applied = false;
@@ -3463,7 +3627,7 @@ static void net_identity_directory_save(CoreAppNetTransport *t) {
 static BreakRuntimeError net_start(void *user, FILE *trace) {
     CoreAppNetTransport *t = (CoreAppNetTransport *)user;
     if (!t || t->started || t->reactor || t->keyring || t->enroll ||
-        t->identity_directory_shared) {
+        t->identity_directory_shared || t->identity_remote) {
         return BREAK_RUNTIME_INVALID;
     }
     BreakNetReactorConfig reactor_config;
@@ -3565,6 +3729,41 @@ static BreakRuntimeError net_start(void *user, FILE *trace) {
     }
     stage = "prediction";
     if (t->prediction && !net_prediction_create(t)) goto fail;
+    if (t->identity_directory_address[0] != '\0') {
+        stage = "identity_directory_remote";
+        BreakIdentityDirectoryClientConfig remote_config = {0};
+        BreakIdentityDirectoryClientResult remote_result;
+        remote_config.address = t->identity_directory_address;
+        remote_config.port = (u16)t->identity_directory_port;
+        remote_config.ca_file = t->identity_directory_ca;
+        remote_config.cert_file = t->identity_directory_cert;
+        remote_config.key_file = t->identity_directory_key;
+        remote_config.server_name = t->identity_directory_server_name[0] != '\0'
+                                        ? t->identity_directory_server_name
+                                        : NULL;
+#ifdef CORE_APP_NET_TRANSPORT_TESTING
+        remote_config.clock_ms = t->identity_remote_clock_ms;
+        remote_config.clock_user = t->identity_remote_clock_user;
+#endif
+        memset(&t->identity_remote_last_stats, 0, sizeof(t->identity_remote_last_stats));
+        t->identity_remote_tls_failures = 0u;
+        t->identity_remote_trace_valid = false;
+        t->identity_remote_degraded = false;
+        t->identity_remote_conflict_traced = false;
+        net_identity_remote_event(t, "bootstrap_started", "bootstrap");
+        net_identity_remote_event(t, "listener_deferred", "bootstrap");
+        t->identity_remote = core_app_identity_remote_create(&remote_config);
+        if (t->identity_remote == NULL) goto fail;
+        remote_result = core_app_identity_remote_bootstrap(t->identity_remote);
+        if (remote_result != BREAK_IDENTITY_DIRECTORY_CLIENT_OK) {
+            net_identity_remote_bootstrap_failed(t, remote_result);
+            goto fail;
+        }
+        t->identity_remote_last_stats = core_app_identity_remote_stats(t->identity_remote);
+        t->identity_remote_trace_valid = true;
+        net_identity_remote_event(t, "synced", "bootstrap");
+        net_identity_remote_event(t, "ready", "bootstrap");
+    }
     stage = "bind";
     if (SnowEndpointCreate(&endpoint) != SNOW_OK) goto fail;
     status = SnowEndpointSetHost(endpoint, t->host);
@@ -3963,6 +4162,16 @@ static BreakRuntimeError net_destroy(void *user) {
         (void)remove(t->port_file);
         t->port_file_written = false;
     }
+    net_trace_identity_remote_stats(t);
+    if (reactor_stopped && t->identity_remote) {
+        core_app_identity_remote_destroy(t->identity_remote);
+        t->identity_remote = NULL;
+        memset(&t->identity_remote_last_stats, 0, sizeof(t->identity_remote_last_stats));
+        t->identity_remote_tls_failures = 0u;
+        t->identity_remote_trace_valid = false;
+        t->identity_remote_degraded = false;
+        t->identity_remote_conflict_traced = false;
+    }
     memset(t->keys, 0, sizeof(t->keys));
     memset(t->authenticated, 0, sizeof(t->authenticated));
     memset(t->welcomed, 0, sizeof(t->welcomed));
@@ -3989,7 +4198,14 @@ static BreakRuntimeError net_destroy(void *user) {
 }
 
 CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConfig *config) {
+    bool remote_identity;
     if (!config) return NULL;
+    remote_identity = config->identity_directory_address != NULL ||
+                      config->identity_directory_ca != NULL ||
+                      config->identity_directory_cert != NULL ||
+                      config->identity_directory_key != NULL ||
+                      config->identity_directory_server_name != NULL ||
+                      config->identity_directory_port != 0u;
     CoreAppNetTransport *t = (CoreAppNetTransport *)calloc(1u, sizeof(*t));
     if (!t) return NULL;
     if (!core_app_net_parse_bind(config->bind, t->host, sizeof(t->host), &t->port) ||
@@ -4013,6 +4229,27 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
         (config->identity_directory_shared_file &&
          !net_copy(t->identity_directory_shared_file, sizeof(t->identity_directory_shared_file),
                    config->identity_directory_shared_file)) ||
+        (remote_identity &&
+         (!config->identity_directory_address || !config->identity_directory_ca ||
+          !config->identity_directory_cert || !config->identity_directory_key ||
+          config->identity_directory_port == 0u || config->identity_directory_port > 65535u ||
+          !config->keyring_file || config->identity_directory_file ||
+          config->identity_directory_shared_file)) ||
+        (config->identity_directory_address &&
+         !net_copy(t->identity_directory_address, sizeof(t->identity_directory_address),
+                   config->identity_directory_address)) ||
+        (config->identity_directory_ca &&
+         !net_copy(t->identity_directory_ca, sizeof(t->identity_directory_ca),
+                   config->identity_directory_ca)) ||
+        (config->identity_directory_cert &&
+         !net_copy(t->identity_directory_cert, sizeof(t->identity_directory_cert),
+                   config->identity_directory_cert)) ||
+        (config->identity_directory_key &&
+         !net_copy(t->identity_directory_key, sizeof(t->identity_directory_key),
+                   config->identity_directory_key)) ||
+        (config->identity_directory_server_name &&
+         !net_copy(t->identity_directory_server_name, sizeof(t->identity_directory_server_name),
+                   config->identity_directory_server_name)) ||
         config->poll_ms > CORE_APP_NET_MAX_POLL_MS ||
         (config->level_users && (!config->world_replication || !config->prediction)) ||
         (config->prediction_anonymous && (!config->world_replication || !config->prediction)) ||
@@ -4050,6 +4287,7 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
     t->interest_cull_fixed_objects = config->interest_cull_fixed_objects;
     t->prediction_interest_same_group = config->prediction_interest_same_group;
     t->prediction_interest_radius = config->prediction_interest_radius;
+    t->identity_directory_port = config->identity_directory_port;
     return t;
 }
 
@@ -4376,6 +4614,29 @@ BreakWorldSnapshot *core_app_net_transport_world_prediction_view_for_test(
                                        net_world_prediction_keep_user(transport, key));
 }
 
+CoreAppIdentityRemote *core_app_net_transport_identity_remote_for_test(
+    CoreAppNetTransport *transport) {
+    return transport ? transport->identity_remote : NULL;
+}
+
+void core_app_net_transport_identity_remote_clock_for_test(
+    CoreAppNetTransport *transport, BreakIdentityDirectoryClockMsFn clock_ms, void *clock_user) {
+    if (!transport) return;
+    transport->identity_remote_clock_ms = clock_ms;
+    transport->identity_remote_clock_user = clock_user;
+}
+
+void core_app_net_transport_identity_close_for_test(CoreAppNetTransport *transport, u64 key,
+                                                    bool release) {
+    int slot = transport ? net_slot_find(transport, key) : -1;
+    if (slot < 0) return;
+    if (release) {
+        net_release_slot(transport, (u32)slot, false);
+    } else {
+        net_close_slot(transport, (u32)slot);
+    }
+}
+
 BreakNetReactor *core_app_net_transport_reactor_for_test(CoreAppNetTransport *transport) {
     return transport ? transport->reactor : NULL;
 }
@@ -4390,6 +4651,8 @@ bool core_app_net_transport_reclaim_for_test(CoreAppNetTransport *transport) {
     net_release_baselines(transport);
     core_app_identity_shared_destroy(transport->identity_directory_shared);
     transport->identity_directory_shared = NULL;
+    core_app_identity_remote_destroy(transport->identity_remote);
+    transport->identity_remote = NULL;
     free(transport);
     return true;
 }

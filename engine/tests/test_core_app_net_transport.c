@@ -1,6 +1,7 @@
 #include "test_framework.h"
 
 #include "../apps/core_app/core_app_net_transport.h"
+#include "../apps/core_app/core_app_identity_remote.h"
 #include "../apps/core_app/core_app_identity_shared.h"
 
 #include <crypto/break_crypto.h>
@@ -27,6 +28,7 @@
 #include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdatomic.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -35,6 +37,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/file.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #ifndef CORE_APP_TEST_SSL_FIXTURE_DIR
@@ -4701,6 +4704,8 @@ typedef struct RingFixture {
     bool started;
     BreakRuntimeBus *world_bus;
     BreakRuntimeCoordinator *world_coordinator;
+    BreakIdentityDirectoryClockMsFn remote_clock;
+    void *remote_clock_user;
 } RingFixture;
 
 typedef struct RingClient {
@@ -4750,6 +4755,10 @@ static bool ring_fixture_start(RingFixture *f) {
     f->trace = tmpfile();
     f->transport = f->trace ? core_app_net_transport_create(&f->config) : NULL;
     if (!f->transport) return false;
+    if (f->remote_clock) {
+        core_app_net_transport_identity_remote_clock_for_test(
+            f->transport, f->remote_clock, f->remote_clock_user);
+    }
     core_app_net_transport_hooks(f->transport, &f->hooks);
     if (f->hooks.start(f->hooks.user, f->trace) != BREAK_RUNTIME_OK) return false;
     f->started = true;
@@ -4789,6 +4798,10 @@ static bool ring_world_prediction_start(RingFixture *f) {
         break_runtime_coordinator_create(&coordinator_config, &f->world_coordinator) !=
             BREAK_RUNTIME_OK) {
         return false;
+    }
+    if (f->remote_clock) {
+        core_app_net_transport_identity_remote_clock_for_test(
+            f->transport, f->remote_clock, f->remote_clock_user);
     }
     core_app_net_transport_hooks(f->transport, &f->hooks);
     if (f->hooks.start(f->hooks.user, f->trace) != BREAK_RUNTIME_OK) return false;
@@ -9662,6 +9675,619 @@ TEST(identity_directory_moves_only_after_authentication) {
     ASSERT_TRUE(stopped);
 }
 
+typedef enum RemoteCoreStartMode {
+    REMOTE_CORE_START_NORMAL = 0,
+    REMOTE_CORE_START_PROBE,
+    REMOTE_CORE_START_LISTENER_FAILURE
+} RemoteCoreStartMode;
+
+typedef struct RemoteCoreFixture {
+    RingFixture core;
+    pid_t directory_pid;
+    char storage[256];
+    char lock_path[288];
+    char directory_port_file[256];
+    char directory_cert[256];
+    char directory_key[256];
+    char client_cert[256];
+    char client_key[256];
+    char ca[256];
+    char core_bind[64];
+    u16 directory_port;
+    u16 core_port;
+    u64 now_ms;
+    u32 held_calls;
+    bool hold_bootstrap;
+    bool bootstrap_probe_done;
+    bool bootstrap_probe_connected;
+    bool bootstrap_port_file_existed;
+    bool world;
+} RemoteCoreFixture;
+
+static void remote_core_cert_path(char *out, usize capacity, const char *name) {
+    int written = snprintf(out, capacity, "%s/%s", CORE_APP_IDENTITY_DIRECTORY_TEST_CERT_DIR,
+                           name);
+    if (written <= 0 || (usize)written >= capacity) abort();
+}
+
+static int remote_core_read_port(const char *path) {
+    FILE *file = fopen(path, "rb");
+    unsigned port = 0u;
+    int result;
+    if (!file) return -1;
+    result = fscanf(file, "%u", &port);
+    fclose(file);
+    return result == 1 && port > 0u && port <= 65535u ? (int)port : -1;
+}
+
+static u16 remote_core_unused_port(void) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in address;
+    socklen_t size = sizeof(address);
+    u16 port = 0u;
+    memset(&address, 0, sizeof(address));
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (fd >= 0 && bind(fd, (struct sockaddr *)&address, sizeof(address)) == 0 &&
+        getsockname(fd, (struct sockaddr *)&address, &size) == 0) {
+        port = ntohs(address.sin_port);
+    }
+    if (fd >= 0) close(fd);
+    return port;
+}
+
+static bool remote_core_tcp_connect(u16 port) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in address;
+    int result;
+    if (fd < 0) return false;
+    memset(&address, 0, sizeof(address));
+    address.sin_family = AF_INET;
+    address.sin_port = htons(port);
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    result = connect(fd, (struct sockaddr *)&address, sizeof(address));
+    close(fd);
+    return result == 0;
+}
+
+static bool remote_core_clock(void *user, u64 *out_ms) {
+    RemoteCoreFixture *fixture = (RemoteCoreFixture *)user;
+    if (fixture->hold_bootstrap) {
+        if (!fixture->bootstrap_probe_done) {
+            fixture->bootstrap_probe_done = true;
+            fixture->bootstrap_probe_connected = remote_core_tcp_connect(fixture->core_port);
+            fixture->bootstrap_port_file_existed = file_exists(fixture->core.port_file);
+        }
+        if (++fixture->held_calls >= 8u) fixture->hold_bootstrap = false;
+    }
+    *out_ms = ++fixture->now_ms;
+    return true;
+}
+
+static pid_t remote_core_active_pid = -1;
+
+static void remote_core_reap_active(void) {
+    int status;
+    if (remote_core_active_pid <= 0) return;
+    (void)kill(remote_core_active_pid, SIGKILL);
+    while (waitpid(remote_core_active_pid, &status, 0) < 0 && errno == EINTR) {
+    }
+    remote_core_active_pid = -1;
+}
+
+static void remote_core_reap_active_at_exit(void) {
+    remote_core_reap_active();
+}
+
+static bool remote_core_start_directory(RemoteCoreFixture *fixture) {
+    static bool registered;
+    remote_core_reap_active();
+    if (!registered) {
+        if (atexit(remote_core_reap_active_at_exit) != 0) return false;
+        registered = true;
+    }
+    fixture->directory_pid = fork();
+    if (fixture->directory_pid == 0) {
+        execl(CORE_APP_IDENTITY_DIRECTORY_EXECUTABLE, CORE_APP_IDENTITY_DIRECTORY_EXECUTABLE,
+              "--bind", "127.0.0.1:0", "--tls-cert", fixture->directory_cert,
+              "--tls-key", fixture->directory_key, "--tls-client-ca", fixture->ca,
+              "--storage", fixture->storage, "--port-file", fixture->directory_port_file,
+              "--initialize", (char *)NULL);
+        _exit(127);
+    }
+    if (fixture->directory_pid < 0) return false;
+    remote_core_active_pid = fixture->directory_pid;
+    for (u32 i = 0u; i < 1000u; ++i) {
+        int status;
+        int port = remote_core_read_port(fixture->directory_port_file);
+        if (port > 0) {
+            fixture->directory_port = (u16)port;
+            return true;
+        }
+        if (waitpid(fixture->directory_pid, &status, WNOHANG) == fixture->directory_pid) {
+            fixture->directory_pid = -1;
+            remote_core_active_pid = -1;
+            return false;
+        }
+        {
+            struct timespec pause = {0, 10000000L};
+            (void)nanosleep(&pause, NULL);
+        }
+    }
+    return false;
+}
+
+static bool remote_core_stop_directory(RemoteCoreFixture *fixture) {
+    int status = 0;
+    bool ok = true;
+    if (fixture->directory_pid <= 0) return true;
+    if (kill(fixture->directory_pid, SIGTERM) != 0 && errno != ESRCH) ok = false;
+    (void)kill(fixture->directory_pid, SIGCONT);
+    for (u32 i = 0u; i < 500u; ++i) {
+        pid_t result = waitpid(fixture->directory_pid, &status, WNOHANG);
+        if (result == fixture->directory_pid) {
+            fixture->directory_pid = -1;
+            remote_core_active_pid = -1;
+            return ok && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+        }
+        if (result < 0) {
+            fixture->directory_pid = -1;
+            remote_core_active_pid = -1;
+            return false;
+        }
+        {
+            struct timespec pause = {0, 2000000L};
+            (void)nanosleep(&pause, NULL);
+        }
+    }
+    ok = kill(fixture->directory_pid, SIGKILL) == 0;
+    ok = waitpid(fixture->directory_pid, &status, 0) == fixture->directory_pid && ok;
+    fixture->directory_pid = -1;
+    remote_core_active_pid = -1;
+    return ok;
+}
+
+static bool remote_core_prepare(RemoteCoreFixture *fixture, const char *name, bool world,
+                                RemoteCoreStartMode mode) {
+    char base[192];
+    memset(fixture, 0, sizeof(*fixture));
+    fixture->world = world;
+    (void)test_tmp(base, sizeof(base), name);
+    if (snprintf(fixture->storage, sizeof(fixture->storage), "%s.directory", base) <= 0 ||
+        snprintf(fixture->lock_path, sizeof(fixture->lock_path), "%s.lock", fixture->storage) <= 0 ||
+        snprintf(fixture->directory_port_file, sizeof(fixture->directory_port_file), "%s.port",
+                 base) <= 0) {
+        abort();
+    }
+    remote_core_cert_path(fixture->directory_cert, sizeof(fixture->directory_cert), "server.pem");
+    remote_core_cert_path(fixture->directory_key, sizeof(fixture->directory_key), "server.key");
+    remote_core_cert_path(fixture->client_cert, sizeof(fixture->client_cert), "client.pem");
+    remote_core_cert_path(fixture->client_key, sizeof(fixture->client_key), "client.key");
+    remote_core_cert_path(fixture->ca, sizeof(fixture->ca), "ca.pem");
+    (void)remove(fixture->storage);
+    (void)remove(fixture->lock_path);
+    (void)remove(fixture->directory_port_file);
+    if (!remote_core_start_directory(fixture)) return false;
+
+    ring_fixture_paths(&fixture->core, name);
+    if (!ring_write(fixture->core.ring, true, true)) return false;
+    fixture->core.config.identity_directory_address = "127.0.0.1";
+    fixture->core.config.identity_directory_port = fixture->directory_port;
+    fixture->core.config.identity_directory_ca = fixture->ca;
+    fixture->core.config.identity_directory_cert = fixture->client_cert;
+    fixture->core.config.identity_directory_key = fixture->client_key;
+    fixture->core.remote_clock = remote_core_clock;
+    fixture->core.remote_clock_user = fixture;
+    if (mode != REMOTE_CORE_START_NORMAL) {
+        fixture->core_port = remote_core_unused_port();
+        if (fixture->core_port == 0u ||
+            snprintf(fixture->core_bind, sizeof(fixture->core_bind), "127.0.0.1:%u",
+                     (unsigned)fixture->core_port) <= 0) {
+            return false;
+        }
+        fixture->core.config.bind = fixture->core_bind;
+        fixture->hold_bootstrap = mode == REMOTE_CORE_START_PROBE;
+        if (mode == REMOTE_CORE_START_LISTENER_FAILURE) {
+            fixture->core.config.tls_cert = fixture->storage;
+        }
+    }
+    return world ? ring_world_prediction_start(&fixture->core)
+                 : ring_fixture_start(&fixture->core);
+}
+
+static bool remote_core_dispose(RemoteCoreFixture *fixture) {
+    bool ok = true;
+    if (fixture->core.started) {
+        ok = fixture->world ? ring_world_prediction_stop(&fixture->core)
+                            : ring_fixture_stop(&fixture->core);
+    }
+    ring_fixture_dispose(&fixture->core);
+    break_runtime_coordinator_destroy(fixture->core.world_coordinator);
+    fixture->core.world_coordinator = NULL;
+    break_runtime_bus_destroy(fixture->core.world_bus);
+    fixture->core.world_bus = NULL;
+    ok = remote_core_stop_directory(fixture) && ok;
+    if (remove(fixture->storage) != 0 && errno != ENOENT) ok = false;
+    if (remove(fixture->lock_path) != 0 && errno != ENOENT) ok = false;
+    if (remove(fixture->directory_port_file) != 0 && errno != ENOENT) ok = false;
+    return ok;
+}
+
+static bool remote_core_watch_exists(const CoreAppIdentityRemoteTestView *view,
+                                     const u8 key_id[8], u64 session_id) {
+    for (u32 i = 0u; i < 8u; ++i) {
+        if (view->watches[i].used && view->watches[i].session_id == session_id &&
+            memcmp(view->watches[i].key_id, key_id, 8u) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static const CoreAppIdentityRemoteTestOperation *remote_core_operation(
+    const CoreAppIdentityRemoteTestView *view, const u8 key_id[8]) {
+    for (u32 i = 0u; i < 8u; ++i) {
+        if (view->operations[i].used &&
+            memcmp(view->operations[i].key_id, key_id, 8u) == 0) {
+            return &view->operations[i];
+        }
+    }
+    return NULL;
+}
+
+static bool remote_core_inject_resolve(RemoteCoreFixture *fixture, u64 generation,
+                                       u64 correlation, u32 preferred_slot) {
+    CoreAppIdentityRemote *remote =
+        core_app_net_transport_identity_remote_for_test(fixture->core.transport);
+    const BreakIdentityDirectoryCache *cache = core_app_identity_remote_cache_for_test(remote);
+    BreakIdentityDirectoryResolveResult result;
+    BreakNetMessageRegistry registry;
+    BreakNetEnvelope envelope;
+    u8 payload[BREAK_IDENTITY_DIRECTORY_RESOLVE_RESULT_SIZE];
+    u8 encoded[128];
+    usize encoded_size = 0u;
+    static u32 next_sequence = 500u;
+    memset(&result, 0, sizeof(result));
+    result.status = BREAK_IDENTITY_DIRECTORY_OK;
+    result.preferred_slot = preferred_slot;
+    result.revision = cache->base.revision + 1u;
+    memcpy(result.key_id, k_ring_id_a, 8u);
+    result.epoch = cache->base.epoch;
+    break_identity_directory_message_registry(&registry);
+    memset(&envelope, 0, sizeof(envelope));
+    envelope.protocol_version = BREAK_NET_PROTOCOL_VERSION;
+    envelope.message_id = BREAK_NET_MESSAGE_ID_IDENTITY_DIRECTORY_RESOLVE_RESULT;
+    envelope.sequence = next_sequence++;
+    envelope.correlation_id = correlation;
+    envelope.payload = payload;
+    envelope.payload_size = sizeof(payload);
+    return break_identity_directory_encode_resolve_result(&result, payload, sizeof(payload)) &&
+           break_net_envelope_encode_with_registry(&registry, &envelope, encoded, sizeof(encoded),
+                                                   &encoded_size) == BREAK_NET_ENVELOPE_OK &&
+           break_identity_directory_client_process_envelope_for_test(
+               core_app_identity_remote_client_for_test(remote), generation, encoded,
+               encoded_size);
+}
+
+static bool remote_core_wait_cached(RemoteCoreFixture *fixture, const u8 key_id[8]) {
+    CoreAppIdentityRemote *remote =
+        core_app_net_transport_identity_remote_for_test(fixture->core.transport);
+    for (u32 i = 0u; i < 1000u; ++i) {
+        if (core_app_identity_remote_lookup(remote, key_id, NULL)) return true;
+        ring_tick(&fixture->core);
+    }
+    return false;
+}
+
+static bool remote_core_wait_reusable(RemoteCoreFixture *fixture, u32 slot) {
+    for (u32 i = 0u; i < 400u; ++i) {
+        CoreAppNetConnectionTestView view;
+        if (!core_app_net_transport_connection_for_test(fixture->core.transport, slot, &view)) {
+            return false;
+        }
+        if (view.key == 0u && !view.world_open && view.world_transition_kind == 0u &&
+            view.world_transition_key == 0u && !view.world_admission_pending) {
+            return true;
+        }
+        ring_tick(&fixture->core);
+    }
+    {
+        CoreAppNetConnectionTestView view;
+        if (core_app_net_transport_connection_for_test(fixture->core.transport, slot, &view)) {
+            fprintf(stderr,
+                    "remote slot wait timeout: slot=%u occupied=%d state=%d close_requested=%d"
+                    " world_open=%d desired=%d transition=%u transition_pending=%d"
+                    " admission_pending=%d\n",
+                    slot, view.key != 0u, view.session_state,
+                    break_net_reactor_close_requested_for_test(
+                        core_app_net_transport_reactor_for_test(fixture->core.transport), view.key),
+                    view.world_open, view.world_desired_open, view.world_transition_kind,
+                    view.world_transition_key != 0u, view.world_admission_pending);
+        }
+    }
+    return false;
+}
+
+TEST(remote_directory_requires_complete_explicit_configuration) {
+    CoreAppNetTransportConfig config = {0};
+    CoreAppNetTransport *transport;
+    config.bind = "127.0.0.1:0";
+    config.tls_cert = "listener.pem";
+    config.tls_key = "listener.key";
+    config.keyring_file = "devices.keyring";
+    config.port_file = "core.port";
+    config.identity_directory_address = "127.0.0.1";
+    ASSERT_TRUE(core_app_net_transport_create(&config) == NULL);
+    config.identity_directory_port = 7443u;
+    config.identity_directory_ca = "ca.pem";
+    config.identity_directory_cert = "client.pem";
+    config.identity_directory_key = "client.key";
+    config.identity_directory_file = "local.identity";
+    ASSERT_TRUE(core_app_net_transport_create(&config) == NULL);
+    config.identity_directory_file = NULL;
+    config.psk_env = "CORE_APP_TEST_PSK";
+    config.keyring_file = NULL;
+    ASSERT_TRUE(core_app_net_transport_create(&config) == NULL);
+
+    config.psk_env = NULL;
+    config.keyring_file = "devices.keyring";
+    transport = core_app_net_transport_create(&config);
+    ASSERT_NOT_NULL(transport);
+    ASSERT_TRUE(core_app_net_transport_identity_remote_for_test(transport) == NULL);
+    core_app_net_transport_free(transport);
+    config.identity_directory_port = 65536u;
+    ASSERT_TRUE(core_app_net_transport_create(&config) == NULL);
+    config.identity_directory_port = 7443u;
+    config.identity_directory_shared_file = "shared.identity";
+    ASSERT_TRUE(core_app_net_transport_create(&config) == NULL);
+}
+
+TEST(remote_directory_default_off_preserves_trace_and_lifecycle) {
+    RingFixture fixture;
+    ring_fixture_paths(&fixture, "core_app_remote_default_off");
+    ASSERT_TRUE(ring_write(fixture.ring, true, false));
+    ASSERT_TRUE(ring_fixture_start(&fixture));
+    ASSERT_TRUE(core_app_net_transport_identity_remote_for_test(fixture.transport) == NULL);
+    ring_tick(&fixture);
+    ASSERT_TRUE(ring_fixture_stop(&fixture));
+    ASSERT_FALSE(trace_contains(fixture.trace, "event=identity_directory_remote"));
+    ASSERT_FALSE(trace_contains(fixture.trace, "event=network_identity_remote_stats"));
+    ASSERT_EQ(ring_trace_count(fixture.trace,
+                              "event=network result=listening tls=1 auth=v2\n"), 1u);
+    ring_fixture_dispose(&fixture);
+}
+
+TEST(remote_directory_initial_full_precedes_core_listener) {
+    RemoteCoreFixture fixture;
+    ASSERT_TRUE(remote_core_prepare(&fixture, "core_app_remote_bootstrap_order", false,
+                                    REMOTE_CORE_START_PROBE));
+    ASSERT_TRUE(fixture.bootstrap_probe_done);
+    ASSERT_FALSE(fixture.bootstrap_probe_connected);
+    ASSERT_FALSE(fixture.bootstrap_port_file_existed);
+    ASSERT_TRUE(file_exists(fixture.core.port_file));
+    ASSERT_TRUE(core_app_identity_remote_stats(
+                    core_app_net_transport_identity_remote_for_test(fixture.core.transport))
+                    .snapshots >= 1u);
+    ASSERT_TRUE(trace_contains(fixture.core.trace,
+                               "event=identity_directory_remote result=bootstrap_started"));
+    ASSERT_TRUE(trace_contains(fixture.core.trace,
+                               "event=identity_directory_remote result=listener_deferred"));
+    ASSERT_TRUE(trace_contains(fixture.core.trace,
+                               "event=identity_directory_remote result=synced"));
+    ASSERT_TRUE(ring_fixture_stop(&fixture.core));
+    ASSERT_TRUE(trace_contains(fixture.core.trace, "event=network_identity_remote_stats"));
+    ASSERT_FALSE(trace_contains(fixture.core.trace, fixture.ca));
+    ASSERT_FALSE(trace_contains(fixture.core.trace, fixture.client_key));
+    ASSERT_TRUE(remote_core_dispose(&fixture));
+}
+
+TEST(remote_directory_listener_failure_cleans_partial_start) {
+    RemoteCoreFixture fixture;
+    CoreAppNetWorldTestView world;
+    ASSERT_FALSE(remote_core_prepare(&fixture, "core_app_remote_listener_failure", true,
+                                     REMOTE_CORE_START_LISTENER_FAILURE));
+    ASSERT_FALSE(file_exists(fixture.core.port_file));
+    ASSERT_FALSE(remote_core_tcp_connect(fixture.core_port));
+    ASSERT_TRUE(core_app_net_transport_identity_remote_for_test(fixture.core.transport) == NULL);
+    ASSERT_TRUE(core_app_net_transport_reactor_for_test(fixture.core.transport) == NULL);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.core.transport, &world));
+    ASSERT_FALSE(world.created);
+    ASSERT_TRUE(trace_contains(fixture.core.trace,
+                               "event=network result=rejected stage=tls"));
+    ASSERT_TRUE(trace_contains(fixture.core.trace, "event=network_identity_remote_stats"));
+    ASSERT_EQ(fixture.core.hooks.stop_admission(fixture.core.hooks.user), BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture.core.hooks.drain(fixture.core.hooks.user), BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture.core.hooks.destroy(fixture.core.hooks.user), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(remote_core_dispose(&fixture));
+}
+
+TEST(unauthenticated_device_never_queues_remote_resolve) {
+    RemoteCoreFixture fixture;
+    RingClient client;
+    CoreAppIdentityRemoteTestView view;
+    ring_client_init(&client);
+    ASSERT_TRUE(remote_core_prepare(&fixture, "core_app_remote_unauthenticated", false,
+                                    REMOTE_CORE_START_NORMAL));
+    ASSERT_TRUE(ring_client_open(&client, &fixture.core));
+    for (u32 i = 0u; i < 8u; ++i) ring_tick(&fixture.core);
+    core_app_identity_remote_view_for_test(
+        core_app_net_transport_identity_remote_for_test(fixture.core.transport), &view);
+    ASSERT_EQ(view.watch_count, 0u);
+    ASSERT_EQ(view.operation_count, 0u);
+    ASSERT_EQ(core_app_identity_remote_stats(
+                  core_app_net_transport_identity_remote_for_test(fixture.core.transport))
+                  .resolve_ok, 0u);
+    ring_client_close(&client);
+    ASSERT_TRUE(ring_fixture_stop(&fixture.core));
+    ASSERT_TRUE(remote_core_dispose(&fixture));
+}
+
+TEST(remote_directory_disconnect_keeps_device_simulation_running) {
+    RemoteCoreFixture fixture;
+    RingClient client;
+    CoreAppNetConnectionTestView before;
+    CoreAppNetConnectionTestView after;
+    CoreAppNetWorldTestView world;
+    CoreAppIdentityRemoteStats stats;
+    int slot;
+    i32 position = 0;
+    i32 velocity = 0;
+    u32 flags = 0u;
+    ring_client_init(&client);
+    ASSERT_TRUE(remote_core_prepare(&fixture, "core_app_remote_disconnect", true,
+                                    REMOTE_CORE_START_NORMAL));
+    ASSERT_EQ(ring_connect(&client, &fixture.core, k_ring_id_a, 0x10u), 1);
+    ASSERT_TRUE(remote_core_wait_cached(&fixture, k_ring_id_a));
+    slot = ring_single_authenticated_slot(&fixture.core);
+    ASSERT_TRUE(slot >= 0);
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(fixture.core.transport, (u32)slot,
+                                                           &before));
+    ASSERT_TRUE(core_app_net_transport_prediction_apply_for_test(fixture.core.transport,
+                                                                 before.key, 3, 0, 0));
+    ASSERT_TRUE(remote_core_stop_directory(&fixture));
+    fixture.now_ms += 10000u;
+    for (u32 i = 0u; i < 80u; ++i) {
+        fixture.now_ms += 1000u;
+        ring_tick(&fixture.core);
+    }
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(fixture.core.transport, (u32)slot,
+                                                           &after));
+    ASSERT_TRUE(after.key == before.key && after.authenticated &&
+                after.session_id == before.session_id);
+    ASSERT_TRUE(core_app_net_transport_prediction_apply_for_test(fixture.core.transport,
+                                                                 before.key, 3, 0, 0));
+    ring_tick(&fixture.core);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.core.transport, &world));
+    ASSERT_TRUE(world_prediction_read(world.authoritative, world.prediction_slots[slot],
+                                      &position, &velocity, &flags));
+    ASSERT_TRUE(position > 0);
+    stats = core_app_identity_remote_stats(
+        core_app_net_transport_identity_remote_for_test(fixture.core.transport));
+    ASSERT_EQ(stats.resolve_ok, 1u);
+    ring_client_close(&client);
+    ASSERT_TRUE(ring_world_prediction_stop(&fixture.core));
+    ASSERT_TRUE(trace_contains(fixture.core.trace,
+                               "event=identity_directory_remote result=degraded") ||
+                trace_contains(fixture.core.trace,
+                               "event=identity_directory_remote result=reconnect"));
+    ASSERT_FALSE(trace_contains(fixture.core.trace, "6465766963653061"));
+    ASSERT_TRUE(remote_core_dispose(&fixture));
+}
+
+TEST(remote_directory_reclaims_preferred_slot_after_async_close) {
+    RemoteCoreFixture fixture;
+    RingClient a;
+    RingClient b;
+    RingClient a2;
+    CoreAppNetWorldTestView world;
+    CoreAppNetConnectionTestView moving;
+    CoreAppNetConnectionTestView preferred;
+    int slot_a = -1;
+    int slot_b = -1;
+    int slot_a2 = -1;
+    ring_client_init(&a);
+    ring_client_init(&b);
+    ring_client_init(&a2);
+    ASSERT_TRUE(remote_core_prepare(&fixture, "core_app_remote_reclaim", true,
+                                    REMOTE_CORE_START_NORMAL));
+    ASSERT_EQ(ring_connect(&a, &fixture.core, k_ring_id_a, 0x10u), 1);
+    ASSERT_TRUE(remote_core_wait_cached(&fixture, k_ring_id_a));
+    slot_a = ring_single_authenticated_slot(&fixture.core);
+    ASSERT_EQ(slot_a, 0);
+    ring_client_close(&a);
+    ASSERT_TRUE(remote_core_wait_reusable(&fixture, 0u));
+
+    ASSERT_EQ(ring_connect(&b, &fixture.core, k_ring_id_b, 0x50u), 1);
+    ASSERT_TRUE(remote_core_wait_cached(&fixture, k_ring_id_b));
+    slot_b = ring_single_authenticated_slot(&fixture.core);
+    ASSERT_EQ(slot_b, 0);
+    ASSERT_EQ(ring_connect(&a2, &fixture.core, k_ring_id_a, 0x10u), 1);
+    ring_tick(&fixture.core);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.core.transport, &world));
+    slot_a2 = ring_world_slot_with_identity(&world, ring_key_id_u64(k_ring_id_a));
+    ASSERT_EQ(slot_a2, 1);
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(fixture.core.transport, 1u, &moving));
+    ASSERT_EQ(core_app_identity_remote_stats(
+                  core_app_net_transport_identity_remote_for_test(fixture.core.transport))
+                  .resolve_ok, 2u);
+
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(fixture.core.transport, 0u,
+                                                           &preferred));
+    core_app_net_transport_identity_close_for_test(fixture.core.transport, preferred.key, true);
+    ring_client_close(&b);
+    ASSERT_TRUE(remote_core_wait_reusable(&fixture, 0u));
+    for (u32 i = 0u; i < 20u &&
+                core_app_net_transport_world_slot_for_test(fixture.core.transport, moving.key) != 0;
+         ++i) {
+        ring_tick(&fixture.core);
+    }
+    ASSERT_EQ(core_app_net_transport_world_slot_for_test(fixture.core.transport, moving.key), 0);
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(fixture.core.transport, 0u, &moving));
+    ASSERT_TRUE(moving.authenticated);
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(fixture.core.transport, 1u, &moving));
+    ASSERT_EQ(moving.key, 0u);
+    ring_client_close(&a2);
+    ASSERT_TRUE(ring_world_prediction_stop(&fixture.core));
+    ASSERT_TRUE(remote_core_dispose(&fixture));
+}
+
+TEST(remote_directory_old_response_cannot_complete_different_session) {
+    RemoteCoreFixture fixture;
+    RingClient old_client;
+    RingClient new_client;
+    CoreAppIdentityRemote *remote;
+    CoreAppIdentityRemoteTestView view;
+    CoreAppNetConnectionTestView old_view;
+    CoreAppNetConnectionTestView new_view;
+    const CoreAppIdentityRemoteTestOperation *operation;
+    u64 response_generation = 0u;
+    u64 response_correlation = 0u;
+    bool sent = false;
+    ring_client_init(&old_client);
+    ring_client_init(&new_client);
+    ASSERT_TRUE(remote_core_prepare(&fixture, "core_app_remote_old_session", false,
+                                    REMOTE_CORE_START_NORMAL));
+    ASSERT_EQ(kill(fixture.directory_pid, SIGSTOP), 0);
+    ASSERT_EQ(ring_connect(&old_client, &fixture.core, k_ring_id_a, 0x10u), 1);
+    remote = core_app_net_transport_identity_remote_for_test(fixture.core.transport);
+    for (u32 i = 0u; i < 20u && !sent; ++i) {
+        core_app_identity_remote_view_for_test(remote, &view);
+        operation = remote_core_operation(&view, k_ring_id_a);
+        sent = operation && operation->in_flight;
+        if (!sent) ring_tick(&fixture.core);
+    }
+    ASSERT_TRUE(sent);
+    response_generation = operation->generation;
+    response_correlation = operation->correlation;
+    ASSERT_EQ(ring_connect(&new_client, &fixture.core, k_ring_id_a, 0x10u), 1);
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(fixture.core.transport, 0u, &old_view));
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(fixture.core.transport, 1u, &new_view));
+    ASSERT_NEQ(old_view.session_id, new_view.session_id);
+    core_app_identity_remote_view_for_test(remote, &view);
+    ASSERT_TRUE(remote_core_watch_exists(&view, k_ring_id_a, old_view.session_id));
+    ASSERT_TRUE(remote_core_watch_exists(&view, k_ring_id_a, new_view.session_id));
+
+    core_app_net_transport_identity_close_for_test(fixture.core.transport, old_view.key, false);
+    core_app_identity_remote_view_for_test(remote, &view);
+    ASSERT_FALSE(remote_core_watch_exists(&view, k_ring_id_a, old_view.session_id));
+    ASSERT_TRUE(remote_core_watch_exists(&view, k_ring_id_a, new_view.session_id));
+    core_app_net_transport_identity_close_for_test(fixture.core.transport, old_view.key, true);
+    core_app_identity_remote_view_for_test(remote, &view);
+    ASSERT_TRUE(remote_core_watch_exists(&view, k_ring_id_a, new_view.session_id));
+
+    ASSERT_TRUE(remote_core_inject_resolve(&fixture, response_generation, response_correlation,
+                                           0u));
+    core_app_identity_remote_step(remote);
+    ASSERT_TRUE(core_app_identity_remote_lookup(remote, k_ring_id_a, NULL));
+    core_app_identity_remote_view_for_test(remote, &view);
+    ASSERT_FALSE(remote_core_watch_exists(&view, k_ring_id_a, old_view.session_id));
+    ASSERT_TRUE(remote_core_watch_exists(&view, k_ring_id_a, new_view.session_id));
+    ring_client_close(&old_client);
+    ring_client_close(&new_client);
+    ASSERT_TRUE(ring_fixture_stop(&fixture.core));
+    ASSERT_TRUE(remote_core_dispose(&fixture));
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(destroy_reports_stop_timeout_and_keeps_the_reactor);
     RUN_TEST(voice_frame_counts_invalid_and_skipped_frames);
@@ -9804,4 +10430,12 @@ TEST_MAIN_BEGIN()
     RUN_TEST(identity_directory_is_saved_on_destroy);
     RUN_TEST(identity_directory_skips_an_unchanged_save);
     RUN_TEST(identity_directory_moves_only_after_authentication);
+    RUN_TEST(remote_directory_requires_complete_explicit_configuration);
+    RUN_TEST(remote_directory_default_off_preserves_trace_and_lifecycle);
+    RUN_TEST(remote_directory_initial_full_precedes_core_listener);
+    RUN_TEST(remote_directory_listener_failure_cleans_partial_start);
+    RUN_TEST(unauthenticated_device_never_queues_remote_resolve);
+    RUN_TEST(remote_directory_disconnect_keeps_device_simulation_running);
+    RUN_TEST(remote_directory_reclaims_preferred_slot_after_async_close);
+    RUN_TEST(remote_directory_old_response_cannot_complete_different_session);
 TEST_MAIN_END()

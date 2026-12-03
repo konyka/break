@@ -374,6 +374,67 @@ if(NETWORK_ENABLED AND NETWORK_TRANSPORT)
         "--identity-directory-shared-file conflicts with --identity-directory-file")
     set(shared_keyring_network --network --bind 127.0.0.1:0 --tls-cert c.pem --tls-key k.pem
         --keyring-file shared.keyring --port-file port.txt)
+    set(remote_keyring_network ${shared_keyring_network}
+        --identity-directory-address 127.0.0.1 --identity-directory-port 7443
+        --identity-directory-ca ca.pem --identity-directory-cert client.pem
+        --identity-directory-key client.key)
+    expect_exit(remote_address_without_network 2 --identity-directory-address 127.0.0.1)
+    expect_last_error(remote_address_without_network "network options require --network")
+    expect_exit(remote_incomplete 2 ${shared_keyring_network}
+        --identity-directory-address 127.0.0.1)
+    expect_last_error(remote_incomplete
+        "remote identity directory requires --identity-directory-address, --identity-directory-port, --identity-directory-ca, --identity-directory-cert and --identity-directory-key")
+    expect_exit(remote_requires_keyring 2 ${interest_network}
+        --identity-directory-address 127.0.0.1 --identity-directory-port 7443
+        --identity-directory-ca ca.pem --identity-directory-cert client.pem
+        --identity-directory-key client.key)
+    expect_last_error(remote_requires_keyring "remote identity directory requires --keyring-file")
+    expect_exit(remote_conflicts_local 2 ${remote_keyring_network}
+        --identity-directory-file local.dir)
+    expect_last_error(remote_conflicts_local
+        "remote identity directory conflicts with --identity-directory-file and --identity-directory-shared-file")
+    expect_exit(remote_conflicts_shared 2 ${remote_keyring_network}
+        --identity-directory-shared-file shared.dir)
+    expect_last_error(remote_conflicts_shared
+        "remote identity directory conflicts with --identity-directory-file and --identity-directory-shared-file")
+    expect_runtime_failed(remote_reaches_runtime ${remote_keyring_network})
+    expect_runtime_failed(remote_server_name_reaches_runtime ${remote_keyring_network}
+        --identity-directory-server-name localhost)
+    foreach(option IN ITEMS address ca cert key server-name)
+        expect_exit(remote_${option}_missing 2 --identity-directory-${option})
+        expect_last_error(remote_${option}_missing
+            "--identity-directory-${option} requires a nonempty value")
+        expect_exit(remote_${option}_empty 2 --identity-directory-${option}=)
+        expect_last_error(remote_${option}_empty
+            "--identity-directory-${option} requires a nonempty value")
+        if(NOT help_out MATCHES "--identity-directory-${option}")
+            record_error("help does not list --identity-directory-${option}: ${help_out}")
+        endif()
+    endforeach()
+    if(NOT help_out MATCHES "--identity-directory-port PORT")
+        record_error("help does not list --identity-directory-port PORT: ${help_out}")
+    endif()
+    foreach(bad_port IN ITEMS 0 65536 4294967296 -1 +1 " 1" 1x nope)
+        string(MAKE_C_IDENTIFIER "${bad_port}" bad_port_name)
+        expect_exit(remote_port_bad_${bad_port_name} 2 ${shared_keyring_network}
+            --identity-directory-address 127.0.0.1 --identity-directory-port "${bad_port}"
+            --identity-directory-ca ca.pem --identity-directory-cert client.pem
+            --identity-directory-key client.key)
+        expect_last_error(remote_port_bad_${bad_port_name}
+            "--identity-directory-port requires 1..65535")
+    endforeach()
+    expect_exit(remote_port_empty 2 ${shared_keyring_network} --identity-directory-port=)
+    expect_last_error(remote_port_empty "--identity-directory-port requires 1..65535")
+    expect_exit(remote_port_missing 2 ${shared_keyring_network} --identity-directory-port)
+    expect_last_error(remote_port_missing "--identity-directory-port requires 1..65535")
+    expect_runtime_failed(remote_port_min_reaches_runtime ${shared_keyring_network}
+        --identity-directory-address 127.0.0.1 --identity-directory-port 1
+        --identity-directory-ca ca.pem --identity-directory-cert client.pem
+        --identity-directory-key client.key)
+    expect_runtime_failed(remote_port_max_reaches_runtime ${shared_keyring_network}
+        --identity-directory-address 127.0.0.1 --identity-directory-port 65535
+        --identity-directory-ca ca.pem --identity-directory-cert client.pem
+        --identity-directory-key client.key)
     expect_runtime_failed(shared_identity_reaches_runtime ${shared_keyring_network}
         --identity-directory-shared-file shared.dir)
     if(NOT help_out MATCHES "--identity-directory-shared-file PATH")

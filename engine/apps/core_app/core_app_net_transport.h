@@ -131,6 +131,15 @@ typedef struct CoreAppNetTransportConfig {
      * world_reliable_publish), because the legacy path has no per-connection
      * cull. */
     u32 prediction_interest_radius;
+    /* Optional remote identity directory. Address, port, CA, client cert and
+     * client key are required together; server_name alone is optional. Remote
+     * mode requires keyring_file and excludes both local directory modes. */
+    const char *identity_directory_address;
+    const char *identity_directory_ca;
+    const char *identity_directory_cert;
+    const char *identity_directory_key;
+    const char *identity_directory_server_name;
+    u32 identity_directory_port;
 } CoreAppNetTransportConfig;
 
 /* Validates the configuration shape (every field present, exactly one of
@@ -200,6 +209,8 @@ BreakRuntimeError core_app_net_transport_event_stats(CoreAppNetTransport *transp
 bool core_app_net_event_notice_decode(const void *data, usize size, CoreAppNetEventNotice *out);
 
 #ifdef CORE_APP_NET_TRANSPORT_TESTING
+#include "core_app_identity_remote.h"
+
 #include <ecs/world_session.h>
 #include <network/break_online_types.h>
 
@@ -331,6 +342,12 @@ void core_app_net_transport_world_prediction_sync_for_test(CoreAppNetTransport *
  * is configured or the view cannot be built; the caller releases the view. */
 BreakWorldSnapshot *core_app_net_transport_world_prediction_view_for_test(
     CoreAppNetTransport *transport, u64 key, const BreakWorldSnapshot *snapshot);
+CoreAppIdentityRemote *core_app_net_transport_identity_remote_for_test(
+    CoreAppNetTransport *transport);
+void core_app_net_transport_identity_remote_clock_for_test(
+    CoreAppNetTransport *transport, BreakIdentityDirectoryClockMsFn clock_ms, void *clock_user);
+void core_app_net_transport_identity_close_for_test(CoreAppNetTransport *transport, u64 key,
+                                                    bool release);
 /* Test-only (test_core_app_net_transport): the live reactor, or NULL. */
 BreakNetReactor *core_app_net_transport_reactor_for_test(CoreAppNetTransport *transport);
 /* Test-only: after the step that blocked the stop has returned, stops and

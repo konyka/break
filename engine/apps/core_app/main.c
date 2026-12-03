@@ -69,6 +69,12 @@ static void print_help(void) {
          "  --prediction-interest-same-group\n"
          "  --identity-directory-file PATH\n"
          "  --identity-directory-shared-file PATH\n"
+         "  --identity-directory-address IPV4_OR_IPV6\n"
+         "  --identity-directory-port PORT (1..65535)\n"
+         "  --identity-directory-ca PATH\n"
+         "  --identity-directory-cert PATH\n"
+         "  --identity-directory-key PATH\n"
+         "  --identity-directory-server-name DNS_NAME\n"
          "  --prediction-interest-radius N (1..1000000)\n"
          "  --level-users-record PATH (requires the level user hooks)\n"
 #endif
@@ -394,6 +400,45 @@ static int core_app_main(int argc, char **argv) {
             }
             net_config.identity_directory_shared_file = value;
             net_option_seen = true;
+        } else if ((matched = take_value(argc, argv, &i, "--identity-directory-address",
+                                         &value)) != 0) {
+            if (matched < 0) {
+                return cli_error("--identity-directory-address requires a nonempty value");
+            }
+            net_config.identity_directory_address = value;
+            net_option_seen = true;
+        } else if ((matched = take_value(argc, argv, &i, "--identity-directory-port",
+                                         &value)) != 0) {
+            u32 port = 0u;
+            if (matched < 0 || !parse_frames(value, &port) || port > 65535u) {
+                return cli_error("--identity-directory-port requires 1..65535");
+            }
+            net_config.identity_directory_port = port;
+            net_option_seen = true;
+        } else if ((matched = take_value(argc, argv, &i, "--identity-directory-ca",
+                                         &value)) != 0) {
+            if (matched < 0) return cli_error("--identity-directory-ca requires a nonempty value");
+            net_config.identity_directory_ca = value;
+            net_option_seen = true;
+        } else if ((matched = take_value(argc, argv, &i, "--identity-directory-cert",
+                                         &value)) != 0) {
+            if (matched < 0) {
+                return cli_error("--identity-directory-cert requires a nonempty value");
+            }
+            net_config.identity_directory_cert = value;
+            net_option_seen = true;
+        } else if ((matched = take_value(argc, argv, &i, "--identity-directory-key",
+                                         &value)) != 0) {
+            if (matched < 0) return cli_error("--identity-directory-key requires a nonempty value");
+            net_config.identity_directory_key = value;
+            net_option_seen = true;
+        } else if ((matched = take_value(argc, argv, &i, "--identity-directory-server-name",
+                                         &value)) != 0) {
+            if (matched < 0) {
+                return cli_error("--identity-directory-server-name requires a nonempty value");
+            }
+            net_config.identity_directory_server_name = value;
+            net_option_seen = true;
         } else if (strcmp(argv[i], "--prediction-interest-same-group") == 0) {
             net_config.prediction_interest_same_group = true;
             net_option_seen = true;
@@ -464,6 +509,31 @@ static int core_app_main(int argc, char **argv) {
 #if CORE_APP_NET_TRANSPORT
     if (net_option_seen && !config.network)
         return cli_error("network options require --network");
+    {
+        bool remote_identity = net_config.identity_directory_address != NULL ||
+                               net_config.identity_directory_ca != NULL ||
+                               net_config.identity_directory_cert != NULL ||
+                               net_config.identity_directory_key != NULL ||
+                               net_config.identity_directory_server_name != NULL ||
+                               net_config.identity_directory_port != 0u;
+        if (remote_identity &&
+            (!net_config.identity_directory_address || net_config.identity_directory_port == 0u ||
+             !net_config.identity_directory_ca || !net_config.identity_directory_cert ||
+             !net_config.identity_directory_key)) {
+            return cli_error(
+                "remote identity directory requires --identity-directory-address, "
+                "--identity-directory-port, --identity-directory-ca, "
+                "--identity-directory-cert and --identity-directory-key");
+        }
+        if (remote_identity && !net_config.keyring_file)
+            return cli_error("remote identity directory requires --keyring-file");
+        if (remote_identity &&
+            (net_config.identity_directory_file || net_config.identity_directory_shared_file)) {
+            return cli_error(
+                "remote identity directory conflicts with --identity-directory-file and "
+                "--identity-directory-shared-file");
+        }
+    }
     if (net_config.identity_directory_shared_file && net_config.identity_directory_file) {
         return cli_error("--identity-directory-shared-file conflicts with --identity-directory-file");
     }
