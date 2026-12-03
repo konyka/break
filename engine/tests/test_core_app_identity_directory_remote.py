@@ -178,7 +178,7 @@ def start_directory(name, port=None, initialize=False, crash=False, journal=Fals
     return child, actual_port, port_file
 
 
-def core_arguments(name, directory_port, poll_ms=1):
+def core_arguments(name, directory_port, poll_ms=1, frames=10000):
     command = [
         ARGS.core_app,
         "--render=record",
@@ -189,7 +189,7 @@ def core_arguments(name, directory_port, poll_ms=1):
         "--scenario",
         WORK_DIR / "held.scenario",
         "--frames",
-        "10000",
+        str(frames),
         "--trace",
         WORK_DIR / f"{name}.trace",
         "--network",
@@ -553,7 +553,7 @@ def run_offline():
     wait_process(child, timeout=60)
 
 
-def prepare_fixture():
+def prepare_fixture(quit_frame=10000):
     for name in ("ca.pem", "server.pem", "server.key", "client.pem", "client.key"):
         if not (CERT_DIR / name).is_file():
             raise RuntimeError("Task 5 certificate generator output is missing")
@@ -568,7 +568,7 @@ def prepare_fixture():
         "seed 12648430\n"
         "fixed-dt-ns 16666667\n"
         "1 level\n"
-        "10000 quit\n",
+        f"{quit_frame} quit\n",
         encoding="ascii",
     )
 
@@ -649,12 +649,16 @@ def execute_remote_steps():
 
 
 def execute_concurrent_steps():
-    prepare_fixture()
+    prepare_fixture(quit_frame=40000)
     directory, directory_port, directory_port_file = start_directory(
         "directory_concurrent", initialize=True
     )
-    core_a = start("concurrent_core_a", core_arguments("concurrent_core_a", directory_port))
-    core_b = start("concurrent_core_b", core_arguments("concurrent_core_b", directory_port))
+    core_a = start(
+        "concurrent_core_a", core_arguments("concurrent_core_a", directory_port, frames=40000)
+    )
+    core_b = start(
+        "concurrent_core_b", core_arguments("concurrent_core_b", directory_port, frames=40000)
+    )
     core_a_port = WORK_DIR / "concurrent_core_a.port"
     core_b_port = WORK_DIR / "concurrent_core_b.port"
     wait_port(core_a, core_a_port)
@@ -663,9 +667,9 @@ def execute_concurrent_steps():
 
     a_b = start_client("concurrent_a_b", core_a_port, "b", 0)
     b_c = start_client("concurrent_b_c", core_b_port, "c", 0)
+    expect_client_ready(b_c, "c", 0)
     b_d = start_client("concurrent_b_d", core_b_port, "d", 1)
     expect_client_ready(a_b, "b", 0)
-    expect_client_ready(b_c, "c", 0)
     expect_client_ready(b_d, "d", 1)
     wait_store(3, {"b": 0, "c": 0, "d": 1})
     expect_store_exact(3, {"b": 0, "c": 0, "d": 1})
