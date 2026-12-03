@@ -12,6 +12,9 @@
 - **实际验证**：按 `docs/Build_Guide.md` 的两条命令配置并运行精确选择，
   Linux 宿主 CTest **4/4 PASS**，0 失败；两项 Cocoa 测试、原扫描器和扫描器
   正反合同均执行，没有以缺失输入或无关解析错误充当 RED。
+- **实现收据**：上述合同与文档由 `a774f5d2c2fd913d1927d7c9f9c793c243d0d020`
+  （`test(platform): pin Cocoa frame presentation`）引入；本后续收据只补记实际实现
+  提交和已完成的本地 4/4 结果，不代表实体 macOS 或 hosted CI 已运行。
 - **边界**：这些结果只覆盖静态文本合同与扫描器行为，不证明实体 Cocoa GL
   像素呈现。实体 macOS 运行 **NOT RUN**，macOS hosted CI **NOT RUN**，仍需
   hosted runner 实际通过；本任务未预写或宣称任何 CI 结果。
