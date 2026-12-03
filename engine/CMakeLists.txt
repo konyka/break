@@ -1009,6 +1009,7 @@ if(BREAK_ENABLE_SNOWFLAKE)
         target_sources(break_net PRIVATE
             src/network/break_enroll.c
             src/network/break_identity_directory_wire.c
+            src/network/break_identity_directory_cache.c
             src/network/break_identity_directory_client.c)
         if(ENGINE_PLATFORM STREQUAL "windows")
             target_sources(break_net PRIVATE src/network/break_identity_directory_socket_win32.c)
@@ -1877,6 +1878,7 @@ if(CORE_APP_ENABLE_NETWORK AND BREAK_ENABLE_SNOWFLAKE)
     endif()
     target_sources(core_app PRIVATE apps/core_app/core_app_net_transport.c
         apps/core_app/core_app_identity_shared.c
+        apps/core_app/core_app_identity_remote.c
         src/core/clock_offset.c src/platform/keyring_lock.c)
     target_link_libraries(core_app PRIVATE break_net break_online break_ecs_replication)
     target_compile_definitions(core_app PRIVATE CORE_APP_NET_TRANSPORT=1)
@@ -5785,6 +5787,17 @@ endif()
             LABELS "headless;core_app;identity-directory;network;snowflake;tls"
             TIMEOUT 90)
 
+        add_executable(test_break_identity_directory_cache
+            tests/test_break_identity_directory_cache.c)
+        set_property(TARGET test_break_identity_directory_cache PROPERTY C_STANDARD 11)
+        target_include_directories(test_break_identity_directory_cache PRIVATE
+            ${TEST_INCLUDE_DIRS})
+        target_link_libraries(test_break_identity_directory_cache PRIVATE break_net m)
+        add_test(NAME test_break_identity_directory_cache
+            COMMAND test_break_identity_directory_cache)
+        set_tests_properties(test_break_identity_directory_cache PROPERTIES
+            LABELS "headless;network;snowflake;identity-directory" TIMEOUT 60)
+
         add_executable(test_break_identity_directory_client
             tests/test_break_identity_directory_client.c
             apps/core_app/core_app_identity_directory_server.c
@@ -5806,6 +5819,30 @@ endif()
             COMMAND test_break_identity_directory_client)
         set_tests_properties(test_break_identity_directory_client PROPERTIES
             LABELS "headless;network;snowflake;identity-directory;tls" TIMEOUT 90)
+
+        add_executable(test_core_app_identity_remote
+            tests/test_core_app_identity_remote.c
+            apps/core_app/core_app_identity_remote.c
+            apps/core_app/core_app_identity_directory_server.c
+            apps/core_app/core_app_identity_directory_store.c
+            src/platform/keyring_lock.c src/platform/platform_fs.c src/platform/time.c)
+        set_property(TARGET test_core_app_identity_remote PROPERTY C_STANDARD 11)
+        target_include_directories(test_core_app_identity_remote PRIVATE
+            ${TEST_INCLUDE_DIRS})
+        target_compile_definitions(test_core_app_identity_remote PRIVATE
+            CORE_APP_IDENTITY_REMOTE_TESTING=1
+            CORE_APP_IDENTITY_DIRECTORY_SERVER_TESTING=1
+            CORE_APP_IDENTITY_DIRECTORY_STORE_TESTING=1
+            CORE_APP_IDENTITY_DIRECTORY_TEST_CERT_DIR="${_identity_directory_cert_dir}"
+            _POSIX_C_SOURCE=200809L)
+        target_link_libraries(test_core_app_identity_remote PRIVATE
+            break_net_test OpenSSL::SSL OpenSSL::Crypto m)
+        add_dependencies(test_core_app_identity_remote
+            core_app_identity_directory_test_certs)
+        add_test(NAME test_core_app_identity_remote
+            COMMAND test_core_app_identity_remote)
+        set_tests_properties(test_core_app_identity_remote PROPERTIES
+            LABELS "headless;core_app;network;snowflake;identity-directory;tls" TIMEOUT 90)
     endif()
 
     add_executable(test_core_app_runtime tests/test_core_app_runtime.c
