@@ -61,6 +61,7 @@ struct CoreAppIdentityDirectoryServer {
     bool port_file_written;
 #ifdef CORE_APP_IDENTITY_DIRECTORY_SERVER_TESTING
     bool crash_after_commit;
+    bool cleanup_failure_for_test;
     bool inject_port_commit;
     PlatformAtomicCommitResult injected_port_commit;
     char request_journal_path[DIRECTORY_PATH_CAPACITY];
@@ -925,6 +926,7 @@ bool core_app_identity_directory_server_destroy(CoreAppIdentityDirectoryServer *
         if (fclose(server->request_journal) != 0) ok = false;
         server->request_journal = NULL;
     }
+    if (server->cleanup_failure_for_test) ok = false;
 #endif
     directory_observe(server, CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_STOP,
                       ok ? CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_OK
@@ -1014,6 +1016,12 @@ void core_app_identity_directory_server_set_crash_after_commit_for_test(
     CoreAppIdentityDirectoryServer *server, bool enabled)
 {
     if (server != NULL) server->crash_after_commit = enabled;
+}
+
+void core_app_identity_directory_server_set_cleanup_failure_for_test(
+    CoreAppIdentityDirectoryServer *server, bool enabled)
+{
+    if (server != NULL) server->cleanup_failure_for_test = enabled;
 }
 
 bool core_app_identity_directory_server_set_request_journal_for_test(

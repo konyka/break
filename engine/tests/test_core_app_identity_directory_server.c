@@ -1220,7 +1220,8 @@ TEST(identity_directory_port_file_unknown_fails_start)
 
 static pid_t directory_process_start(const char *executable, const DirectoryFixture *fixture,
                                      bool initialize, bool crash_after_commit,
-                                     bool port_file_durability_unknown, const char *output_path)
+                                     bool port_file_durability_unknown, bool cleanup_failure,
+                                     const char *output_path)
 {
     char *arguments[18];
     usize count = 0u;
@@ -1243,6 +1244,7 @@ static pid_t directory_process_start(const char *executable, const DirectoryFixt
     if (port_file_durability_unknown) {
         arguments[count++] = "--test-port-file-durability-unknown";
     }
+    if (cleanup_failure) arguments[count++] = "--test-cleanup-failure";
     arguments[count] = NULL;
     pid = fork();
     if (pid == 0) {
@@ -1286,22 +1288,57 @@ static int directory_process_wait_bounded(pid_t pid, u32 timeout_ms)
     }
 }
 
+static bool directory_read_diagnostic_log(const DirectoryFixture *fixture, char *out,
+                                          usize capacity)
+{
+    FILE *file;
+    usize size;
+    bool ok;
+    if (capacity == 0u) return false;
+    file = fopen(fixture->diagnostic_log, "rb");
+    if (file == NULL) return false;
+    size = fread(out, 1u, capacity - 1u, file);
+    ok = !ferror(file) && fclose(file) == 0;
+    out[size] = '\0';
+    return ok;
+}
+
+static u32 directory_text_count(const char *text, const char *needle)
+{
+    u32 count = 0u;
+    usize size = strlen(needle);
+    const char *at = text;
+    while ((at = strstr(at, needle)) != NULL) {
+        ++count;
+        at += size;
+    }
+    return count;
+}
+
 TEST(identity_directory_cli_port_file_unknown_is_not_ready)
 {
     DirectoryFixture fixture;
     pid_t process;
     int exit_code;
     bool ready;
+    bool log_read;
     bool cleaned;
+    char log[16384];
+    const char *initialization_stats =
+        "event=identity_directory_server_stats stage=initialization ok=1 failed=1 busy=0 "
+        "conflict=0 retry_later=0 timeout=0 overloaded=0 stale=0\n";
+    const char *stop_stats =
+        "event=identity_directory_server_stats stage=stop ok=1 failed=0 busy=0 conflict=0 "
+        "retry_later=0 timeout=0 overloaded=0 stale=0\n";
     directory_fixture_init(&fixture, "directory_port_unknown_cli");
     process = directory_process_start(DIRECTORY_RELEASE_EXECUTABLE, &fixture,
-                                      true, false, true, NULL);
+                                      true, false, true, false, NULL);
     ASSERT_TRUE(process > 0);
     ASSERT_TRUE(directory_process_wait(process, 2u));
     ASSERT_FALSE(access(fixture.storage, F_OK) == 0);
 
     process = directory_process_start(DIRECTORY_TEST_EXECUTABLE, &fixture,
-                                      true, false, true, NULL);
+                                      true, false, true, false, fixture.diagnostic_log);
     ASSERT_TRUE(process > 0);
     exit_code = directory_process_wait_bounded(process, 2000u);
     ready = directory_read_port(fixture.port_file) > 0;
@@ -1309,9 +1346,18 @@ TEST(identity_directory_cli_port_file_unknown_is_not_ready)
         (void)kill(process, SIGTERM);
         (void)directory_process_wait(process, 0u);
     }
+    log_read = directory_read_diagnostic_log(&fixture, log, sizeof(log));
     cleaned = directory_fixture_destroy(&fixture);
     ASSERT_FALSE(ready);
     ASSERT_EQ(exit_code, 1);
+    ASSERT_TRUE(log_read);
+    ASSERT_EQ(directory_text_count(
+                  log, "event=identity_directory_server stage=initialization result=failed "
+                       "revision=0\n"),
+              1u);
+    ASSERT_EQ(directory_text_count(log, initialization_stats), 1u);
+    ASSERT_EQ(directory_text_count(log, stop_stats), 1u);
+    ASSERT_TRUE(strstr(log, fixture.storage) == NULL);
     ASSERT_TRUE(cleaned);
 }
 
@@ -1327,12 +1373,12 @@ TEST(identity_directory_cli_crash_is_test_only_and_commit_is_idempotent)
     int port = 0;
     bool received;
     directory_fixture_init(&fixture, "directory_cli_crash");
-    process = directory_process_start(DIRECTORY_RELEASE_EXECUTABLE, &fixture, true, true, false, NULL);
+    process = directory_process_start(DIRECTORY_RELEASE_EXECUTABLE, &fixture, true, true, false, false, NULL);
     ASSERT_TRUE(process > 0);
     ASSERT_TRUE(directory_process_wait(process, 2u));
     ASSERT_FALSE(access(fixture.storage, F_OK) == 0);
 
-    process = directory_process_start(DIRECTORY_TEST_EXECUTABLE, &fixture, true, true, false, NULL);
+    process = directory_process_start(DIRECTORY_TEST_EXECUTABLE, &fixture, true, true, false, false, NULL);
     ASSERT_TRUE(process > 0);
     ASSERT_TRUE(directory_wait_port(fixture.port_file, &port));
     ASSERT_TRUE(directory_client_open(&client, &fixture, true, false, TLS1_2_VERSION));
@@ -1385,7 +1431,7 @@ TEST(identity_directory_cli_read_failure_has_causal_final_counters)
     ASSERT_NOT_NULL(store);
     ASSERT_TRUE(core_app_identity_directory_store_destroy(store));
     ASSERT_TRUE(directory_write_store(&fixture, "broken\n", 7u));
-    process = directory_process_start(DIRECTORY_RELEASE_EXECUTABLE, &fixture, false, false, false,
+    process = directory_process_start(DIRECTORY_RELEASE_EXECUTABLE, &fixture, false, false, false, false,
                                       fixture.diagnostic_log);
     ASSERT_TRUE(process > 0);
     exit_code = directory_process_wait_bounded(process, 2000u);
@@ -1396,16 +1442,57 @@ TEST(identity_directory_cli_read_failure_has_causal_final_counters)
     ASSERT_FALSE(ferror(log_file));
     ASSERT_EQ(fclose(log_file), 0);
     log[log_size] = '\0';
-    ASSERT_TRUE(strstr(log, "event=identity_directory_server stage=read result=failed "
-                            "revision=0\n") != NULL);
-    ASSERT_TRUE(strstr(log, "event=identity_directory_server_stats stage=read ok=0 failed=1 "
-                            "busy=0 conflict=0 retry_later=0 timeout=0 overloaded=0 stale=0\n") !=
-                NULL);
-    ASSERT_TRUE(strstr(log, "event=identity_directory_server_stats stage=initialization ok=0 "
-                            "failed=1 busy=0 conflict=0 retry_later=0 timeout=0 overloaded=0 "
-                            "stale=0\n") != NULL);
+    ASSERT_EQ(directory_text_count(log, "event=identity_directory_server stage=read result=failed "
+                                        "revision=0\n"),
+              1u);
+    ASSERT_EQ(directory_text_count(log, "event=identity_directory_server_stats stage=read ok=0 "
+                                        "failed=1 busy=0 conflict=0 retry_later=0 timeout=0 "
+                                        "overloaded=0 stale=0\n"),
+              1u);
+    ASSERT_EQ(directory_text_count(log, "event=identity_directory_server_stats stage=initialization "
+                                        "ok=0 failed=1 busy=0 conflict=0 retry_later=0 timeout=0 "
+                                        "overloaded=0 stale=0\n"),
+              1u);
     ASSERT_TRUE(strstr(log, fixture.storage) == NULL);
     ASSERT_TRUE(strstr(log, fixture.server_cert) == NULL);
+    ASSERT_TRUE(directory_fixture_destroy(&fixture));
+}
+
+TEST(identity_directory_cli_cleanup_failure_is_destroyed_and_reports_once)
+{
+    DirectoryFixture fixture;
+    pid_t process;
+    int port = 0;
+    char log[16384];
+    const char *stop_event =
+        "event=identity_directory_server stage=stop result=failed revision=0\n";
+    const char *stop_stats =
+        "event=identity_directory_server_stats stage=stop ok=0 failed=1 busy=0 conflict=0 "
+        "retry_later=0 timeout=0 overloaded=0 stale=0\n";
+    const char *initialization_stats =
+        "event=identity_directory_server_stats stage=initialization ok=1 failed=0 busy=0 "
+        "conflict=0 retry_later=0 timeout=0 overloaded=0 stale=0\n";
+    directory_fixture_init(&fixture, "directory_cli_cleanup_failure");
+    process = directory_process_start(DIRECTORY_RELEASE_EXECUTABLE, &fixture, true, false, false,
+                                      true, NULL);
+    ASSERT_TRUE(process > 0);
+    ASSERT_TRUE(directory_process_wait(process, 2u));
+    ASSERT_FALSE(access(fixture.storage, F_OK) == 0);
+    process = directory_process_start(DIRECTORY_TEST_EXECUTABLE, &fixture, true, false, false,
+                                      true, fixture.diagnostic_log);
+    ASSERT_TRUE(process > 0);
+    ASSERT_TRUE(directory_wait_port(fixture.port_file, &port));
+    ASSERT_EQ(kill(process, SIGTERM), 0);
+    ASSERT_TRUE(directory_process_wait(process, 1u));
+    ASSERT_FALSE(access(fixture.port_file, F_OK) == 0);
+    ASSERT_TRUE(directory_read_diagnostic_log(&fixture, log, sizeof(log)));
+    ASSERT_EQ(directory_text_count(log, stop_event), 1u);
+    ASSERT_EQ(directory_text_count(log, stop_stats), 1u);
+    ASSERT_EQ(directory_text_count(log, initialization_stats), 1u);
+    ASSERT_TRUE(strstr(log, "AddressSanitizer") == NULL);
+    ASSERT_TRUE(strstr(log, fixture.storage) == NULL);
+    ASSERT_TRUE(strstr(log, fixture.server_cert) == NULL);
+    ASSERT_TRUE(strstr(log, "device0a") == NULL);
     ASSERT_TRUE(directory_fixture_destroy(&fixture));
 }
 
@@ -1421,7 +1508,7 @@ TEST(identity_directory_cli_signal_stop_removes_port_file)
     size_t log_size;
     FILE *log_file;
     directory_fixture_init(&fixture, "directory_cli_signal");
-    process = directory_process_start(DIRECTORY_RELEASE_EXECUTABLE, &fixture, true, false, false,
+    process = directory_process_start(DIRECTORY_RELEASE_EXECUTABLE, &fixture, true, false, false, false,
                                       fixture.diagnostic_log);
     ASSERT_TRUE(process > 0);
     ASSERT_TRUE(directory_wait_port(fixture.port_file, &port));
@@ -1434,13 +1521,16 @@ TEST(identity_directory_cli_signal_stop_removes_port_file)
     ASSERT_FALSE(ferror(log_file));
     ASSERT_EQ(fclose(log_file), 0);
     log[log_size] = '\0';
-    ASSERT_TRUE(strstr(log, "event=identity_directory_server stage=initialization result=ok "
-                            "revision=0\n") != NULL);
-    ASSERT_TRUE(strstr(log, "event=identity_directory_server stage=stop result=ok "
-                            "revision=0\n") != NULL);
-    ASSERT_TRUE(strstr(log, "event=identity_directory_server_stats stage=stop ok=1 failed=0 "
-                            "busy=0 conflict=0 retry_later=0 timeout=0 overloaded=0 stale=0\n") !=
-                NULL);
+    ASSERT_EQ(directory_text_count(log, "event=identity_directory_server stage=initialization "
+                                        "result=ok revision=0\n"),
+              1u);
+    ASSERT_EQ(directory_text_count(log, "event=identity_directory_server stage=stop result=ok "
+                                        "revision=0\n"),
+              1u);
+    ASSERT_EQ(directory_text_count(log, "event=identity_directory_server_stats stage=stop ok=1 "
+                                        "failed=0 busy=0 conflict=0 retry_later=0 timeout=0 "
+                                        "overloaded=0 stale=0\n"),
+              1u);
     ASSERT_TRUE(strstr(log, fixture.storage) == NULL);
     ASSERT_TRUE(strstr(log, fixture.server_cert) == NULL);
     ASSERT_TRUE(strstr(log, fixture.client_key) == NULL);
@@ -1470,5 +1560,6 @@ TEST_MAIN_BEGIN()
     RUN_TEST(identity_directory_cli_port_file_unknown_is_not_ready);
     RUN_TEST(identity_directory_cli_crash_is_test_only_and_commit_is_idempotent);
     RUN_TEST(identity_directory_cli_read_failure_has_causal_final_counters);
+    RUN_TEST(identity_directory_cli_cleanup_failure_is_destroyed_and_reports_once);
     RUN_TEST(identity_directory_cli_signal_stop_removes_port_file);
 TEST_MAIN_END()

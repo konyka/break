@@ -150,6 +150,7 @@ int main(int argc, char **argv)
     bool destroyed;
     bool crash_after_commit = false;
     bool port_file_durability_unknown = false;
+    bool cleanup_failure = false;
 #ifdef CORE_APP_IDENTITY_DIRECTORY_SERVER_TESTING
     const char *request_journal = NULL;
 #endif
@@ -178,6 +179,15 @@ int main(int argc, char **argv)
 #ifdef CORE_APP_IDENTITY_DIRECTORY_SERVER_TESTING
             if (port_file_durability_unknown) return directory_usage(argv[0]);
             port_file_durability_unknown = true;
+            continue;
+#else
+            return directory_usage(argv[0]);
+#endif
+        }
+        if (strcmp(option, "--test-cleanup-failure") == 0) {
+#ifdef CORE_APP_IDENTITY_DIRECTORY_SERVER_TESTING
+            if (cleanup_failure) return directory_usage(argv[0]);
+            cleanup_failure = true;
             continue;
 #else
             return directory_usage(argv[0]);
@@ -234,6 +244,8 @@ int main(int argc, char **argv)
 #ifdef CORE_APP_IDENTITY_DIRECTORY_SERVER_TESTING
     core_app_identity_directory_server_set_crash_after_commit_for_test(
         server, crash_after_commit);
+    core_app_identity_directory_server_set_cleanup_failure_for_test(
+        server, cleanup_failure);
     if (request_journal != NULL &&
         !core_app_identity_directory_server_set_request_journal_for_test(
             server, request_journal)) {
@@ -247,6 +259,7 @@ int main(int argc, char **argv)
 #else
     (void)crash_after_commit;
     (void)port_file_durability_unknown;
+    (void)cleanup_failure;
 #endif
     if (!core_app_identity_directory_server_start(server)) {
         status = 1;
@@ -262,10 +275,7 @@ shutdown:
     core_app_identity_directory_server_request_stop(server);
     diagnostics.stats = core_app_identity_directory_server_stats(server);
     destroyed = core_app_identity_directory_server_destroy(server);
-    if (!destroyed) {
-        status = 1;
-        diagnostics.stats = core_app_identity_directory_server_stats(server);
-    }
+    if (!destroyed) status = 1;
     directory_main_print_stats(&diagnostics);
     return status;
 }
