@@ -9701,6 +9701,7 @@ typedef struct RemoteCoreFixture {
     bool bootstrap_probe_done;
     bool bootstrap_probe_connected;
     bool bootstrap_port_file_existed;
+    bool use_real_clock;
     bool world;
 } RemoteCoreFixture;
 
@@ -9752,6 +9753,10 @@ static bool remote_core_tcp_connect(u16 port) {
 
 static bool remote_core_clock(void *user, u64 *out_ms) {
     RemoteCoreFixture *fixture = (RemoteCoreFixture *)user;
+    if (fixture->use_real_clock) {
+        *out_ms = ring_now_ms();
+        return true;
+    }
     if (fixture->hold_bootstrap) {
         if (!fixture->bootstrap_probe_done) {
             fixture->bootstrap_probe_done = true;
@@ -9781,18 +9786,28 @@ static void remote_core_reap_active_at_exit(void) {
 
 static bool remote_core_start_directory(RemoteCoreFixture *fixture) {
     static bool registered;
+    char bind[64];
+    const char *bind_value = "127.0.0.1:0";
     remote_core_reap_active();
     if (!registered) {
         if (atexit(remote_core_reap_active_at_exit) != 0) return false;
         registered = true;
     }
+    if (fixture->directory_port != 0u) {
+        if (snprintf(bind, sizeof(bind), "127.0.0.1:%u",
+                     (unsigned)fixture->directory_port) <= 0) {
+            return false;
+        }
+        bind_value = bind;
+    }
+    (void)remove(fixture->directory_port_file);
     fixture->directory_pid = fork();
     if (fixture->directory_pid == 0) {
         execl(CORE_APP_IDENTITY_DIRECTORY_EXECUTABLE, CORE_APP_IDENTITY_DIRECTORY_EXECUTABLE,
-              "--bind", "127.0.0.1:0", "--tls-cert", fixture->directory_cert,
+              "--bind", bind_value, "--tls-cert", fixture->directory_cert,
               "--tls-key", fixture->directory_key, "--tls-client-ca", fixture->ca,
               "--storage", fixture->storage, "--port-file", fixture->directory_port_file,
-              "--initialize", (char *)NULL);
+              fixture->directory_port == 0u ? "--initialize" : NULL, (char *)NULL);
         _exit(127);
     }
     if (fixture->directory_pid < 0) return false;
@@ -10006,6 +10021,19 @@ static bool remote_core_wait_reusable(RemoteCoreFixture *fixture, u32 slot) {
         }
     }
     return false;
+}
+
+static u64 remote_core_final_stats_field(FILE *trace, const char *field) {
+    static char text[65536];
+    char key[48];
+    const char *line;
+    const char *at;
+    ring_trace_text(trace, text, sizeof(text));
+    line = strstr(text, "event=network_identity_remote_stats ");
+    if (!line) return UINT64_MAX;
+    snprintf(key, sizeof(key), " %s=", field);
+    at = strstr(line, key);
+    return at ? (u64)strtoull(at + strlen(key), NULL, 10) : UINT64_MAX;
 }
 
 TEST(remote_directory_requires_complete_explicit_configuration) {
@@ -10288,6 +10316,85 @@ TEST(remote_directory_old_response_cannot_complete_different_session) {
     ASSERT_TRUE(remote_core_dispose(&fixture));
 }
 
+TEST(remote_directory_runtime_tls_failure_is_visible_and_counted) {
+    RemoteCoreFixture fixture;
+    CoreAppIdentityRemoteStats initial_stats;
+    CoreAppIdentityRemoteStats runtime_stats = {0};
+    bool prepared = remote_core_prepare(&fixture, "core_app_remote_runtime_tls", false,
+                                        REMOTE_CORE_START_NORMAL);
+    bool initial_full = false;
+    bool directory_stopped = false;
+    bool restarted = false;
+    bool invalid_stopped = false;
+    bool core_stopped = false;
+    bool disposed;
+    bool private_trace = false;
+    u32 tls_events = 0u;
+    u64 final_tls = UINT64_MAX;
+    if (prepared) {
+        initial_stats = core_app_identity_remote_stats(
+            core_app_net_transport_identity_remote_for_test(fixture.core.transport));
+        initial_full = initial_stats.snapshots == 1u && initial_stats.client.connections == 1u &&
+                       initial_stats.client.reconnects == 0u;
+    }
+    if (initial_full) directory_stopped = remote_core_stop_directory(&fixture);
+    if (directory_stopped) {
+        remote_core_cert_path(fixture.directory_cert, sizeof(fixture.directory_cert),
+                              "no-ip-server.pem");
+        remote_core_cert_path(fixture.directory_key, sizeof(fixture.directory_key),
+                              "no-ip-server.key");
+        restarted = remote_core_start_directory(&fixture);
+        fixture.use_real_clock = restarted;
+    }
+    if (restarted) {
+        struct timespec pause = {0, 1000000L};
+        for (u32 i = 0u; i < 5000u; ++i) {
+            ring_tick(&fixture.core);
+            (void)nanosleep(&pause, NULL);
+            tls_events = ring_trace_count(
+                fixture.core.trace,
+                "event=identity_directory_remote result=tls_failed stage=sync\n");
+            if (tls_events != 0u) break;
+        }
+        runtime_stats = core_app_identity_remote_stats(
+            core_app_net_transport_identity_remote_for_test(fixture.core.transport));
+        invalid_stopped = remote_core_stop_directory(&fixture);
+    }
+    if (fixture.core.started) core_stopped = ring_fixture_stop(&fixture.core);
+    if (fixture.core.trace) {
+        tls_events = ring_trace_count(
+            fixture.core.trace, "event=identity_directory_remote result=tls_failed stage=sync\n");
+        final_tls = remote_core_final_stats_field(fixture.core.trace, "tls_failed");
+        private_trace = !trace_contains(fixture.core.trace, "no-ip-server") &&
+                        !trace_contains(fixture.core.trace, "6465766963653061");
+    }
+    disposed = remote_core_dispose(&fixture);
+    if (tls_events == 0u || final_tls != 1u) {
+        fprintf(stderr,
+                "runtime TLS accounting mismatch: initial_full=%d restarted=%d events=%u"
+                " shutdown_count=%llu connections=%llu reconnects=%llu client_tls=%llu"
+                " timeout=%llu protocol=%llu clock=%llu overload=%llu\n",
+                initial_full, restarted, tls_events, (unsigned long long)final_tls,
+                (unsigned long long)runtime_stats.client.connections,
+                (unsigned long long)runtime_stats.client.reconnects,
+                (unsigned long long)runtime_stats.client.tls_failures,
+                (unsigned long long)runtime_stats.client.timeouts,
+                (unsigned long long)runtime_stats.client.protocol_failures,
+                (unsigned long long)runtime_stats.client.clock_failures,
+                (unsigned long long)runtime_stats.client.overloads);
+    }
+    ASSERT_TRUE(prepared);
+    ASSERT_TRUE(initial_full);
+    ASSERT_TRUE(directory_stopped);
+    ASSERT_TRUE(restarted);
+    ASSERT_TRUE(invalid_stopped);
+    ASSERT_TRUE(core_stopped);
+    ASSERT_TRUE(private_trace);
+    ASSERT_TRUE(tls_events > 0u);
+    ASSERT_EQ(final_tls, 1u);
+    ASSERT_TRUE(disposed);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(destroy_reports_stop_timeout_and_keeps_the_reactor);
     RUN_TEST(voice_frame_counts_invalid_and_skipped_frames);
@@ -10438,4 +10545,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(remote_directory_disconnect_keeps_device_simulation_running);
     RUN_TEST(remote_directory_reclaims_preferred_slot_after_async_close);
     RUN_TEST(remote_directory_old_response_cannot_complete_different_session);
+    RUN_TEST(remote_directory_runtime_tls_failure_is_visible_and_counted);
 TEST_MAIN_END()

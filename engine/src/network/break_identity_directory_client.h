@@ -78,6 +78,7 @@ typedef struct BreakIdentityDirectoryClientStats {
     u64 clock_failures;
     u64 protocol_failures;
     u64 overloads;
+    u64 tls_failures;
 } BreakIdentityDirectoryClientStats;
 BreakIdentityDirectoryClientStats break_identity_directory_client_stats(
     const BreakIdentityDirectoryClient *client);

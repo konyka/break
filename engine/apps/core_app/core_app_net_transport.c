@@ -388,7 +388,6 @@ struct CoreAppNetTransport {
     char identity_directory_server_name[256];
     u32 identity_directory_port;
     CoreAppIdentityRemoteStats identity_remote_last_stats;
-    u64 identity_remote_tls_failures;
     bool identity_remote_trace_valid;
     bool identity_remote_degraded;
     bool identity_remote_conflict_traced;
@@ -2589,7 +2588,6 @@ static void net_identity_remote_bootstrap_failed(CoreAppNetTransport *t,
     const char *name = "protocol_failed";
     switch (result) {
         case BREAK_IDENTITY_DIRECTORY_CLIENT_TLS_FAILED:
-            t->identity_remote_tls_failures++;
             name = "tls_failed";
             break;
         case BREAK_IDENTITY_DIRECTORY_CLIENT_TIMEOUT: name = "timeout"; break;
@@ -2614,6 +2612,7 @@ static void net_identity_remote_observe(CoreAppNetTransport *t) {
         return;
     }
     degraded = current.client.reconnects != previous.client.reconnects ||
+               current.client.tls_failures != previous.client.tls_failures ||
                current.client.timeouts != previous.client.timeouts ||
                current.client.protocol_failures != previous.client.protocol_failures ||
                current.client.clock_failures != previous.client.clock_failures ||
@@ -2631,6 +2630,9 @@ static void net_identity_remote_observe(CoreAppNetTransport *t) {
     t->identity_remote_degraded = t->identity_remote_degraded || degraded;
     if (current.client.timeouts != previous.client.timeouts) {
         net_identity_remote_event(t, "timeout", "sync");
+    }
+    if (current.client.tls_failures != previous.client.tls_failures) {
+        net_identity_remote_event(t, "tls_failed", "sync");
     }
     if (current.client.stale_dropped != previous.client.stale_dropped ||
         current.cache_stale_dropped != previous.cache_stale_dropped) {
@@ -2689,7 +2691,7 @@ static void net_trace_identity_remote_stats(CoreAppNetTransport *t) {
              stats.capacity_terminal, stats.content_conflicts,
              stats.cache_stale_dropped + stats.client.stale_dropped,
              stats.client.generation_dropped, stats.client.connections, stats.client.reconnects,
-             stats.client.timeouts, t->identity_remote_tls_failures,
+             stats.client.timeouts, stats.client.tls_failures,
              stats.client.protocol_failures, stats.client.clock_failures,
              stats.client.overloads);
     net_trace(t, line);
@@ -3746,7 +3748,6 @@ static BreakRuntimeError net_start(void *user, FILE *trace) {
         remote_config.clock_user = t->identity_remote_clock_user;
 #endif
         memset(&t->identity_remote_last_stats, 0, sizeof(t->identity_remote_last_stats));
-        t->identity_remote_tls_failures = 0u;
         t->identity_remote_trace_valid = false;
         t->identity_remote_degraded = false;
         t->identity_remote_conflict_traced = false;
@@ -4167,7 +4168,6 @@ static BreakRuntimeError net_destroy(void *user) {
         core_app_identity_remote_destroy(t->identity_remote);
         t->identity_remote = NULL;
         memset(&t->identity_remote_last_stats, 0, sizeof(t->identity_remote_last_stats));
-        t->identity_remote_tls_failures = 0u;
         t->identity_remote_trace_valid = false;
         t->identity_remote_degraded = false;
         t->identity_remote_conflict_traced = false;

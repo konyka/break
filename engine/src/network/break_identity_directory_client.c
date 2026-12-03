@@ -225,6 +225,7 @@ static BreakIdentityDirectoryClientResult directory_fail(
     BreakIdentityDirectoryClientEvent event;
     u64 generation = client->generation;
     if (result == BREAK_IDENTITY_DIRECTORY_CLIENT_TIMEOUT) ++client->statistics.timeouts;
+    if (result == BREAK_IDENTITY_DIRECTORY_CLIENT_TLS_FAILED) ++client->statistics.tls_failures;
     if (result == BREAK_IDENTITY_DIRECTORY_CLIENT_PROTOCOL_FAILED) {
         ++client->statistics.protocol_failures;
     }
