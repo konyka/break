@@ -16,6 +16,8 @@ if(NOT rc EQUAL 0)
 endif()
 file(WRITE "${OUTPUT_DIR}/server.ext"
   "subjectAltName=IP:127.0.0.1,DNS:localhost\nextendedKeyUsage=serverAuth\n")
+file(WRITE "${OUTPUT_DIR}/no-ip-server.ext"
+  "subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\n")
 file(WRITE "${OUTPUT_DIR}/client.ext" "extendedKeyUsage=clientAuth\n")
 
 function(sign_directory_leaf name serial extension_file)
@@ -37,6 +39,7 @@ function(sign_directory_leaf name serial extension_file)
   endif()
 endfunction()
 sign_directory_leaf(server 2 server.ext)
+sign_directory_leaf(no-ip-server 5 no-ip-server.ext)
 sign_directory_leaf(client 3 client.ext)
 
 execute_process(COMMAND "${OPENSSL_EXECUTABLE}" req -x509 -newkey ec

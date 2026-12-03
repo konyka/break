@@ -1008,9 +1008,18 @@ if(BREAK_ENABLE_SNOWFLAKE)
     if(BREAK_ENABLE_CRYPTO)
         target_sources(break_net PRIVATE
             src/network/break_enroll.c
-            src/network/break_identity_directory_wire.c)
+            src/network/break_identity_directory_wire.c
+            src/network/break_identity_directory_client.c)
+        if(ENGINE_PLATFORM STREQUAL "windows")
+            target_sources(break_net PRIVATE src/network/break_identity_directory_socket_win32.c)
+        else()
+            target_sources(break_net PRIVATE src/network/break_identity_directory_socket_posix.c)
+        endif()
         target_compile_definitions(break_net PUBLIC BREAK_ENABLE_CRYPTO=1)
-        target_link_libraries(break_net PUBLIC break_crypto)
+        target_link_libraries(break_net PUBLIC break_crypto OpenSSL::SSL OpenSSL::Crypto)
+        if(ENGINE_PLATFORM STREQUAL "windows")
+            target_link_libraries(break_net PUBLIC ws2_32)
+        endif()
     endif()
     # Test variant: same sources with the BREAK_NET_TESTING seams (fault/epoch
     # injection, step delay, queue probes, auth snapshot hook). Only network
@@ -1029,7 +1038,11 @@ if(BREAK_ENABLE_SNOWFLAKE)
             BREAK_ENABLE_SNOWFLAKE=1 BREAK_NET_TESTING=1)
         if(BREAK_ENABLE_CRYPTO)
             target_compile_definitions(break_net_test PUBLIC BREAK_ENABLE_CRYPTO=1)
-            target_link_libraries(break_net_test PUBLIC break_crypto)
+            target_link_libraries(break_net_test PUBLIC
+                break_crypto OpenSSL::SSL OpenSSL::Crypto)
+            if(ENGINE_PLATFORM STREQUAL "windows")
+                target_link_libraries(break_net_test PUBLIC ws2_32)
+            endif()
         endif()
     endif()
 
@@ -5723,6 +5736,8 @@ endif()
             ${_identity_directory_cert_dir}/server.key
             ${_identity_directory_cert_dir}/client.pem
             ${_identity_directory_cert_dir}/client.key
+            ${_identity_directory_cert_dir}/no-ip-server.pem
+            ${_identity_directory_cert_dir}/no-ip-server.key
             ${_identity_directory_cert_dir}/wrong-client.pem
             ${_identity_directory_cert_dir}/wrong-client.key)
         add_custom_command(OUTPUT ${_identity_directory_cert_outputs}
@@ -5769,6 +5784,28 @@ endif()
         set_tests_properties(test_core_app_identity_directory_server PROPERTIES
             LABELS "headless;core_app;identity-directory;network;snowflake;tls"
             TIMEOUT 90)
+
+        add_executable(test_break_identity_directory_client
+            tests/test_break_identity_directory_client.c
+            apps/core_app/core_app_identity_directory_server.c
+            apps/core_app/core_app_identity_directory_store.c
+            src/platform/keyring_lock.c src/platform/platform_fs.c src/platform/time.c)
+        set_property(TARGET test_break_identity_directory_client PROPERTY C_STANDARD 11)
+        target_include_directories(test_break_identity_directory_client PRIVATE
+            ${TEST_INCLUDE_DIRS})
+        target_compile_definitions(test_break_identity_directory_client PRIVATE
+            CORE_APP_IDENTITY_DIRECTORY_SERVER_TESTING=1
+            CORE_APP_IDENTITY_DIRECTORY_STORE_TESTING=1
+            CORE_APP_IDENTITY_DIRECTORY_TEST_CERT_DIR="${_identity_directory_cert_dir}"
+            BREAK_PLATFORM_TIME_TESTING=1 _POSIX_C_SOURCE=200809L)
+        target_link_libraries(test_break_identity_directory_client PRIVATE
+            break_net_test OpenSSL::SSL OpenSSL::Crypto m)
+        add_dependencies(test_break_identity_directory_client
+            core_app_identity_directory_test_certs)
+        add_test(NAME test_break_identity_directory_client
+            COMMAND test_break_identity_directory_client)
+        set_tests_properties(test_break_identity_directory_client PROPERTIES
+            LABELS "headless;network;snowflake;identity-directory;tls" TIMEOUT 90)
     endif()
 
     add_executable(test_core_app_runtime tests/test_core_app_runtime.c
