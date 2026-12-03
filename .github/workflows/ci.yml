@@ -1487,16 +1487,54 @@ jobs:
             test_world_session \
             test_world_session_loopback \
             test_world_session_recovery \
-            test_runtime_world_session
+            test_runtime_world_session \
+            core_app_identity_directory_test_certs \
+            core_app_identity_directory \
+            core_app_identity_directory_test \
+            test_break_identity_directory_wire \
+            test_break_identity_directory_cache \
+            test_break_identity_directory_client \
+            test_core_app_identity_directory_store \
+            test_core_app_identity_directory_store_process \
+            test_core_app_identity_directory_server \
+            test_core_app_identity_remote \
+            test_break_net_registry \
+            test_break_net_adapter \
+            test_break_net_tls \
+            fuzz_break_identity_directory_wire \
+            fuzz_break_identity_directory_cache
 
       - name: Test Snowflake replication and real socket loopback
         if: steps.snow_access.outputs.available == 'true'
         run: |
           set -o pipefail
+          tests='^(test_break_replication_session|test_break_online_aspect_session|test_break_online_aspect_session_link|test_break_session|test_break_replication_wire|test_break_replication_fragment|test_public_api_cpp20|test_core_app_net_transport|test_core_app_network_aspect|test_world_session|test_world_session_loopback|test_world_session_recovery|test_runtime_world_session|test_core_app_network_world|test_break_identity_directory_wire|test_break_identity_directory_cache|test_break_identity_directory_client|test_core_app_identity_directory_store|test_core_app_identity_directory_store_process|test_core_app_identity_directory_server|test_core_app_identity_remote|test_break_net_registry|test_break_net_adapter|test_break_net_tls)$'
+          ctest --test-dir build-snowflake -N --no-tests=error -R "$tests" \
+            | tee snowflake-replication-registration.log
+          grep -Fqx 'Total Tests: 24' snowflake-replication-registration.log
           ctest --test-dir build-snowflake --output-on-failure --no-tests=error \
-            -R '^(test_break_replication_session|test_break_online_aspect_session|test_break_online_aspect_session_link|test_break_session|test_break_replication_wire|test_break_replication_fragment|test_public_api_cpp20|test_core_app_net_transport|test_core_app_network_aspect|test_world_session|test_world_session_loopback|test_world_session_recovery|test_runtime_world_session|test_core_app_network_world)$' \
+            -R "$tests" \
             | tee snowflake-replication.log
-          grep -q '100% tests passed out of 14' snowflake-replication.log
+          grep -Fqx '100% tests passed, 0 tests failed out of 24' snowflake-replication.log
+
+      - name: Test remote identity directory real processes
+        if: steps.snow_access.outputs.available == 'true'
+        run: |
+          set -o pipefail
+          tests='^(test_core_app_network_identity_directory_remote|test_core_app_network_identity_directory_recovery|test_core_app_network_identity_directory_concurrent)$'
+          ctest --test-dir build-snowflake -N --no-tests=error -R "$tests" \
+            | tee identity-directory-process-registration.log
+          grep -Fqx 'Total Tests: 3' identity-directory-process-registration.log
+          ctest --test-dir build-snowflake --output-on-failure --no-tests=error \
+            -R "$tests" \
+            | tee identity-directory-process.log
+          grep -Fqx '100% tests passed, 0 tests failed out of 3' identity-directory-process.log
+
+      - name: Fuzz identity directory wire and cache
+        if: steps.snow_access.outputs.available == 'true'
+        run: |
+          ./build-snowflake/fuzz_break_identity_directory_wire --seed 97 --iterations 20000
+          ./build-snowflake/fuzz_break_identity_directory_cache --seed 97 --iterations 20000
 
       - name: Record unavailable dependency boundary
         if: steps.snow_access.outputs.available == 'false'
