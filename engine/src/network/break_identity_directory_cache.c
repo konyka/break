@@ -48,7 +48,8 @@ static BreakIdentityDirectoryOverlay *directory_overlay(
 static bool directory_valid_full(const BreakIdentityDirectorySnapshot *snapshot)
 {
     BreakIdentityDirectoryHash expected_hash;
-    if (snapshot == NULL || snapshot->count > BREAK_IDENTITY_DIRECTORY_MAX_IDENTITIES ||
+    if (snapshot == NULL || directory_bytes_are_zero(snapshot->epoch.bytes, 16u) ||
+        snapshot->count > BREAK_IDENTITY_DIRECTORY_MAX_IDENTITIES ||
         snapshot->revision != snapshot->count) {
         return false;
     }
@@ -199,7 +200,8 @@ BreakIdentityDirectoryCacheResult break_identity_directory_cache_apply_snapshot(
     const BreakIdentityDirectorySnapshot *snapshot, bool requested_force_full)
 {
     if (cache == NULL || snapshot == NULL || !directory_valid_status(status) ||
-        directory_bytes_are_zero(snapshot->epoch.bytes, 16u)) {
+        (status != BREAK_IDENTITY_DIRECTORY_OK &&
+         directory_bytes_are_zero(snapshot->epoch.bytes, 16u))) {
         return BREAK_IDENTITY_DIRECTORY_CACHE_INVALID;
     }
     if (status == BREAK_IDENTITY_DIRECTORY_OK) return directory_apply_full(cache, snapshot);

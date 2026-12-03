@@ -120,6 +120,40 @@ TEST(snapshot_request_uses_base_identity_and_forces_for_overlays)
     ASSERT_EQ(request.known_revision, 2u);
 }
 
+TEST(bootstrap_rejects_zero_epoch_on_empty_cache)
+{
+    BreakIdentityDirectoryCache cache;
+    BreakIdentityDirectoryCache before;
+    BreakIdentityDirectorySnapshot valid = make_full(0u, 0u);
+    BreakIdentityDirectorySnapshot invalid = valid;
+    break_identity_directory_cache_init(&cache);
+    memset(invalid.epoch.bytes, 0, sizeof(invalid.epoch.bytes));
+    ASSERT_TRUE(refresh_hash(&invalid));
+    before = cache;
+    ASSERT_EQ(break_identity_directory_cache_bootstrap(&cache, &invalid),
+              BREAK_IDENTITY_DIRECTORY_CACHE_INVALID);
+    assert_cache_unchanged(&cache, &before);
+    ASSERT_EQ(break_identity_directory_cache_bootstrap(&cache, &valid),
+              BREAK_IDENTITY_DIRECTORY_CACHE_OK);
+}
+
+TEST(bootstrap_rejects_zero_epoch_on_populated_cache)
+{
+    BreakIdentityDirectoryCache cache;
+    BreakIdentityDirectoryCache before;
+    BreakIdentityDirectorySnapshot valid = make_full(1u, 1u);
+    BreakIdentityDirectorySnapshot invalid = valid;
+    break_identity_directory_cache_init(&cache);
+    ASSERT_EQ(break_identity_directory_cache_bootstrap(&cache, &valid),
+              BREAK_IDENTITY_DIRECTORY_CACHE_OK);
+    memset(invalid.epoch.bytes, 0, sizeof(invalid.epoch.bytes));
+    ASSERT_TRUE(refresh_hash(&invalid));
+    before = cache;
+    ASSERT_EQ(break_identity_directory_cache_bootstrap(&cache, &invalid),
+              BREAK_IDENTITY_DIRECTORY_CACHE_INVALID);
+    assert_cache_unchanged(&cache, &before);
+}
+
 TEST(snapshot_result_rejects_zero_epoch)
 {
     BreakIdentityDirectoryCache cache;
@@ -558,6 +592,8 @@ TEST(lookup_and_count_handle_empty_and_null_without_false_success)
 TEST_MAIN_BEGIN()
     RUN_TEST(delayed_full_preserves_newer_overlay);
     RUN_TEST(snapshot_request_uses_base_identity_and_forces_for_overlays);
+    RUN_TEST(bootstrap_rejects_zero_epoch_on_empty_cache);
+    RUN_TEST(bootstrap_rejects_zero_epoch_on_populated_cache);
     RUN_TEST(snapshot_result_rejects_zero_epoch);
     RUN_TEST(full_revision_regression_is_stale_and_transactional);
     RUN_TEST(full_epoch_change_is_conflict_and_transactional);
