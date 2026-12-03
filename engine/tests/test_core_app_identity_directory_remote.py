@@ -667,6 +667,7 @@ def execute_concurrent_steps():
     expect_client_ready(a_b, "b", 0)
     expect_client_ready(b_c, "c", 0)
     expect_client_ready(b_d, "d", 1)
+    wait_store(3, {"b": 0, "c": 0, "d": 1})
     expect_store_exact(3, {"b": 0, "c": 0, "d": 1})
 
     target_a = start_client("concurrent_a_identity", core_a_port, "a", 8)
