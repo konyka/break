@@ -12,7 +12,7 @@ Task 1 基线：`0d6c3167c2ea1a003ce1e108052f6538436be1b9`；提交范围命令�
 - NEGATIVE_CONTROL：故意失败或一次性诊断，只允许留在历史，不作为产品变更。
 - PORT：有效行为尚未合入，指向对应 P1–P10 子项目。
 
-测试证据只记录实际执行结果。Task 1 未运行产品测试，其静态项保留 `NOT RUN`；尚未到执行阶段的 QNX/独立工具项目为 `PLANNED`。静态 Git 检查不等于测试通过。Task 2 只把下方 `e9272031265c` 与 `7aacf49c8f4b` 两行更新为本工作树的实际完成状态和 focused 收据；Task 3 只把 `cry-integration` 未提交 structured 注册行更新为本工作树的真实实现提交和实际测试收据；其他分支状态不变；Task 4 已替换 macOS focused 合同的 `NOT RUN`，但实体 Cocoa GL 像素呈现和 hosted CI 仍为 `NOT RUN`，Task 5 仍须替换 Core App 对应项。
+测试证据只记录实际执行结果。Task 1 未运行产品测试，其静态项保留 `NOT RUN`；尚未到执行阶段的 QNX/独立工具项目为 `PLANNED`。静态 Git 检查不等于测试通过。Task 2 只把下方 `e9272031265c` 与 `7aacf49c8f4b` 两行更新为本工作树的实际完成状态和 focused 收据；Task 3 只把 `cry-integration` 未提交 structured 注册行更新为本工作树的真实实现提交和实际测试收据；其他分支状态不变；Task 4 已替换 macOS focused 合同的 `NOT RUN`，但实体 Cocoa GL 像素呈现和 hosted CI 仍为 `NOT RUN`。Task 5 已用本工作树新建的 `build-branch-equivalence` 替换两个 Core App 分支及 World AOI 的对应占位，实际命令和退出码见文末 `T5-WORLD`、`T5-CORE`。
 
 ## 固定现场
 
@@ -43,34 +43,34 @@ Step 2 共输出 59 个“分支/提交”映射（58 个不同提交；`767f6bf
 
 | 分支/提交 | 分类 | 主分支对应或后续任务 | 实际证据 |
 | --- | --- | --- | --- |
-| `core-app-ci-apfs-red` / `767f6bfbad1d` native validation lane | NEGATIVE_CONTROL | 不移植临时 lane；Task 5 核验永久 Core App 合同 | 静态：新增 `core-app-native-validation.yml` 与 `test_core_app_native_validation.cmake`，并改临时 D3D12 lane；focused Core App 合同 NOT RUN（Task 5） |
-| 同分支 / `8b892cb8be21` reserved-alias RED | NEGATIVE_CONTROL | 不恢复破坏顺序；Task 5 只验证当前 reserved-word 拒绝 | 静态：修改 `test_core_app_assets.c` 和临时 lane 以保留 reserved-alias 失败变异；focused `test_core_app_assets` NOT RUN（Task 5） |
-| 同分支 / `259026df66a5` merge RED with Windows fixes | NEGATIVE_CONTROL | 合入节点不移植；正式 POSIX 修复只认主线 `e8512df07ed8` | 静态：第二父 `e8512df07ed8` 为 `origin/master` 祖先（exit 0），第一父仍含 reserved-alias RED；focused 合同 NOT RUN（Task 5） |
+| `core-app-ci-apfs-red` / `767f6bfbad1d` native validation lane | NEGATIVE_CONTROL | 不移植临时 lane；当前永久 Core App 合同已核验 | 静态：新增 `core-app-native-validation.yml` 与 `test_core_app_native_validation.cmake`，并改临时 D3D12 lane；T5-CORE 8/8 PASS、exit 0，未恢复临时 lane |
+| 同分支 / `8b892cb8be21` reserved-alias RED | NEGATIVE_CONTROL | 不恢复破坏顺序；当前 reserved-word 拒绝由永久资产合同保护 | 静态：修改 `test_core_app_assets.c` 和临时 lane 以保留 reserved-alias 失败变异；T5-CORE 的 `test_core_app_assets` PASS，内部 24/24，包含 reserved/case/trailing-dot alias 拒绝 |
+| 同分支 / `259026df66a5` merge RED with Windows fixes | NEGATIVE_CONTROL | 合入节点不移植；正式 POSIX 修复只认主线 `e8512df07ed8` | 静态：第二父 `e8512df07ed8` 为 `origin/master` 祖先（exit 0），第一父仍含 reserved-alias RED；T5-CORE 8/8 PASS、exit 0，正式资产与 POSIX 输入合同均通过 |
 
 ### `core-app-ci-validation`
 
 | 分支/提交 | 分类 | 主分支对应或后续任务 | 实际证据 |
 | --- | --- | --- | --- |
-| `core-app-ci-validation` / `767f6bfbad1d` native validation lane | NEGATIVE_CONTROL | 不移植临时 lane；Task 5 核验永久合同 | 静态：新增临时 native-validation workflow/CMake 合同；focused Core App 合同 NOT RUN（Task 5） |
-| 同分支 / `34a2552f1c52` Windows diagnostics | NEGATIVE_CONTROL | 一次性诊断留在历史 | 静态：只改临时 native-validation/D3D12 workflow 及其诊断合同；focused 永久合同 NOT RUN（Task 5） |
-| 同分支 / `434d56b849a6` preserve diagnostic failures | NEGATIVE_CONTROL | 不恢复故意保留失败的诊断设置 | 静态：只改上述临时 workflow/诊断合同；focused 永久合同 NOT RUN（Task 5） |
-| 同分支 / `f9f6f9be1ac8` combine diagnostics merge | EQUIVALENT | 不移植 merge 节点；上游对应 `c3d2a4bb1060` | 静态：第二父 `c3d2a4bb1060` 为主线祖先（exit 0），第一父诊断已单列 NEGATIVE_CONTROL；focused `test_core_app_baker_diagnostics` NOT RUN（Task 5） |
-| 同分支 / `38c63e016ee3` launch probe plan | NEGATIVE_CONTROL | 一次性 probe 计划不进入产品文档 | 静态：仅新增 `2026-11-11-core-app-windows-launch-probe.md`；无产品测试，NOT RUN |
-| 同分支 / `6effef3cb6eb` process launch probe | NEGATIVE_CONTROL | 不恢复 probe；正式修复由 `987121d96e08` 承担 | 静态：新增 `test_core_app_process_launch.c/.cmake` 并接入临时 lane；focused 当前启动合同 NOT RUN（Task 5） |
-| 同分支 / `d5ca72d618cc` preserve launch probe failures | NEGATIVE_CONTROL | 不恢复保留 probe 失败的设置 | 静态：只改临时 lane 和 probe 合同；focused 当前启动合同 NOT RUN（Task 5） |
-| 同分支 / `bf234c927ddf` validate launch repair merge | EQUIVALENT | `987121d96e08` Windows 启动参数引用修复 | 静态：第二父 `987121d96e08` 为主线祖先（exit 0）；focused `test_ci_image_fix2.py` 与 Core App 合同 NOT RUN（Task 5） |
-| 同分支 / `f457e6100007` verify launch repair | EQUIVALENT | `987121d96e08`；不移植临时验证 lane | 静态：该提交只改临时 lane；其第一父链已纳入主线 `987121d96e08` 启动修复；focused 当前启动合同 NOT RUN（Task 5） |
-| 同分支 / `1dc92a7e3d5e` asset byte diagnostics | NEGATIVE_CONTROL | 一次性资产字节诊断留在历史 | 静态：只改临时 native-validation workflow/合同；focused 当前资产合同 NOT RUN（Task 5） |
-| 同分支 / `038c594ec87b` asset checkout merge | EQUIVALENT | `a1504864f798` dangling Git metadata 拒绝 | 静态：第二父 `a1504864f798` 为主线祖先（exit 0），主线存在 `test_core_app_checkout_attributes*.cmake`；focused 两项 checkout 合同 NOT RUN（Task 5） |
-| 同分支 / `281bfe15dfba` nested CTest merge | EQUIVALENT | `8f12b057ad62` nested CTest 配置 | 静态：第二父 `8f12b057ad62` 为主线祖先（exit 0）；focused `test_core_app_ctest_config_contract` NOT RUN（Task 5） |
-| 同分支 / `0559e661047b` real D3D12 SDK merge | EQUIVALENT | `27748559d50c` 归档真实 D3D12 SDK | 静态：第二父 `27748559d50c` 为主线祖先（exit 0）；focused `test_core_app_contract_compat` NOT RUN（Task 5） |
-| 同分支 / `ec8741771cec` upstream Core App merge | EQUIVALENT | `c6e8b80adda7`；不复制 merge 节点 | 静态：第二父 `c6e8b80adda7` 为主线祖先（exit 0）；focused Core App 合同组 NOT RUN（Task 5） |
-| 同分支 / `10af9b0df1f6` D3D12 gate restoration | EQUIVALENT | `27748559d50c`、`c6e8b80adda7` 的永久 D3D12 gate | 静态：主线保留 `.github/workflows/windows-d3d12.yml`，旧 native-validation lane 不保留；focused D3D12 合同 NOT RUN（Task 5） |
-| 同分支 / `cf19d8a1e064` native D3D12 evidence | EQUIVALENT | 当前 `test_core_app_contract_compat.cmake`；临时 lane 不移植 | 静态：主线存在永久 contract-compat 合同，`c6e8b80adda7` 为祖先；focused D3D12 gate 证据 NOT RUN（Task 5） |
-| 同分支 / `73e1e267a680` reject missing nested fixtures | EQUIVALENT | 当前 `test_core_app_contract_compat.cmake` 与 nested 合同 | 静态：主线存在对应永久合同，旧 native-validation lane 不保留；focused missing-fixture 合同 NOT RUN（Task 5） |
-| 同分支 / `a258e088e1f7` final Core App contracts merge | EQUIVALENT | `8c4570933220` Core App gate acceptance | 静态：第二父 `8c4570933220` 为主线祖先（exit 0）；focused assets/naming/nested/CTest 合同 NOT RUN（Task 5） |
-| 同分支 / `0ce1c8a8c513` portable toolchains merge | EQUIVALENT | `501dacf66943` nested compiler 保全 | 静态：第二父 `501dacf66943` 为主线祖先（exit 0）；focused target/nm/CTest/nested 合同 NOT RUN（Task 5） |
-| 同分支 / `24df3cdcc777` POSIX Bash/UTF-8 | EQUIVALENT | `e8512df07ed8` POSIX Bash/UTF-8 | 静态：`e8512df07ed8` 为同主题主线提交且 ancestry exit 0；focused `test_ci_image_fix2.py`、`test_rollback_input_contract.py` NOT RUN（Task 5） |
+| `core-app-ci-validation` / `767f6bfbad1d` native validation lane | NEGATIVE_CONTROL | 不移植临时 lane；当前永久合同已核验 | 静态：新增临时 native-validation workflow/CMake 合同；T5-CORE 8/8 PASS、exit 0，未恢复临时 lane |
+| 同分支 / `34a2552f1c52` Windows diagnostics | NEGATIVE_CONTROL | 一次性诊断留在历史 | 静态：只改临时 native-validation/D3D12 workflow 及其诊断合同；T5-CORE 的 `test_core_app_baker_diagnostics` PASS，旧诊断设置不移植 |
+| 同分支 / `434d56b849a6` preserve diagnostic failures | NEGATIVE_CONTROL | 不恢复故意保留失败的诊断设置 | 静态：只改上述临时 workflow/诊断合同；T5-CORE 的 `test_core_app_baker_diagnostics` PASS，未恢复失败保留设置 |
+| 同分支 / `f9f6f9be1ac8` combine diagnostics merge | EQUIVALENT | 不移植 merge 节点；上游对应 `c3d2a4bb1060` | 静态：第二父 `c3d2a4bb1060` 为主线祖先（exit 0），第一父诊断已单列 NEGATIVE_CONTROL；T5-CORE 的 `test_core_app_baker_diagnostics` PASS |
+| 同分支 / `38c63e016ee3` launch probe plan | NEGATIVE_CONTROL | 一次性 probe 计划不进入产品文档 | 静态：仅新增 `2026-11-11-core-app-windows-launch-probe.md`，历史计划本身无产品测试；当前永久合同由 T5-CORE 8/8 PASS、exit 0 核验，不恢复该计划 |
+| 同分支 / `6effef3cb6eb` process launch probe | NEGATIVE_CONTROL | 不恢复 probe；正式修复由 `987121d96e08` 承担 | 静态：新增 `test_core_app_process_launch.c/.cmake` 并接入临时 lane；T5-CORE 的 baker diagnostics 与 compat 均 PASS，旧 probe 未恢复；Win32 `_spawnv` 分支未在 Linux 执行 |
+| 同分支 / `d5ca72d618cc` preserve launch probe failures | NEGATIVE_CONTROL | 不恢复保留 probe 失败的设置 | 静态：只改临时 lane 和 probe 合同；T5-CORE 8/8 PASS、exit 0，旧 probe 与保留失败设置均未恢复 |
+| 同分支 / `bf234c927ddf` validate launch repair merge | EQUIVALENT | `987121d96e08` Windows 启动参数引用修复 | 静态：第二父 `987121d96e08` 为主线祖先（exit 0）；T5-CORE 的 `test_core_app_baker_diagnostics`、`test_ci_image_fix2` 与 compat 均 PASS |
+| 同分支 / `f457e6100007` verify launch repair | EQUIVALENT | `987121d96e08`；不移植临时验证 lane | 静态：该提交只改临时 lane；其第一父链已纳入主线 `987121d96e08` 启动修复；T5-CORE 的 baker diagnostics 与 compat 均 PASS，临时 lane 未恢复 |
+| 同分支 / `1dc92a7e3d5e` asset byte diagnostics | NEGATIVE_CONTROL | 一次性资产字节诊断留在历史 | 静态：只改临时 native-validation workflow/合同；T5-CORE 的 `test_core_app_assets` 内部 24/24、baker diagnostics PASS，旧临时诊断不移植 |
+| 同分支 / `038c594ec87b` asset checkout merge | EQUIVALENT | `a1504864f798` dangling Git metadata 拒绝 | 静态：第二父 `a1504864f798` 为主线祖先（exit 0）；T5-CORE 两项 checkout 合同均 PASS，12 个正式资产分类完整，dangling `.git` 对 checkout/formal/naming 均 fail-closed |
+| 同分支 / `281bfe15dfba` nested CTest merge | EQUIVALENT | `8f12b057ad62` nested CTest 配置 | 静态：第二父 `8f12b057ad62` 为主线祖先（exit 0）；T5-CORE 的 `test_core_app_ctest_config_contract` PASS，含真实 nested configure/build/CTest |
+| 同分支 / `0559e661047b` real D3D12 SDK merge | EQUIVALENT | `27748559d50c` 归档真实 D3D12 SDK | 静态：第二父 `27748559d50c` 为主线祖先（exit 0）；T5-CORE 的 `test_core_app_contract_compat` PASS；本次不是原生 D3D12/WARP 运行 |
+| 同分支 / `ec8741771cec` upstream Core App merge | EQUIVALENT | `c6e8b80adda7`；不复制 merge 节点 | 静态：第二父 `c6e8b80adda7` 为主线祖先（exit 0）；T5-CORE 8/8 PASS、exit 0 |
+| 同分支 / `10af9b0df1f6` D3D12 gate restoration | EQUIVALENT | `27748559d50c`、`c6e8b80adda7` 的永久 D3D12 gate | 静态：主线保留 `.github/workflows/windows-d3d12.yml`，旧 native-validation lane 不保留；T5-CORE 的 compat 与 CTest config 合同 PASS，未宣称原生 D3D12 执行 |
+| 同分支 / `cf19d8a1e064` native D3D12 evidence | EQUIVALENT | 当前 `test_core_app_contract_compat.cmake`；临时 lane 不移植 | 静态：主线存在永久 contract-compat 合同，`c6e8b80adda7` 为祖先；T5-CORE compat PASS，旧临时 lane 未恢复，原生 D3D12 证据不由本次 Linux 运行替代 |
+| 同分支 / `73e1e267a680` reject missing nested fixtures | EQUIVALENT | 当前 `test_core_app_contract_compat.cmake` 与 nested 合同 | 静态：主线存在对应永久合同，旧 native-validation lane 不保留；T5-CORE compat 与 CTest config 合同均 PASS，包含 nested 正负合同 |
+| 同分支 / `a258e088e1f7` final Core App contracts merge | EQUIVALENT | `8c4570933220` Core App gate acceptance | 静态：第二父 `8c4570933220` 为主线祖先（exit 0）；T5-CORE assets、checkout/dangling、compat 与 CTest config 均 PASS |
+| 同分支 / `0ce1c8a8c513` portable toolchains merge | EQUIVALENT | `501dacf66943` nested compiler 保全 | 静态：第二父 `501dacf66943` 为主线祖先（exit 0）；T5-CORE compat 与 CTest config 均 PASS，真实编译器、generator、`-C` 和正负 nested 路径被执行 |
+| 同分支 / `24df3cdcc777` POSIX Bash/UTF-8 | EQUIVALENT | `e8512df07ed8` POSIX Bash/UTF-8 | 静态：`e8512df07ed8` 为同主题主线提交且 ancestry exit 0；T5-CORE 的 `test_ci_image_fix2`、`test_rollback_input_contract` 均 PASS，后者注入 payload 无副作用 |
 
 ### macOS 呈现
 
@@ -95,7 +95,7 @@ Step 2 共输出 59 个“分支/提交”映射（58 个不同提交；`767f6bf
 
 | 分支/提交 | 分类 | 主分支对应或后续任务 | 实际证据 |
 | --- | --- | --- | --- |
-| `docs/coreapp-runtime-publish-design` 未提交 `publish_filter` | SUPERSEDED | `8aacfc870696` `publish_keep`、`c091604c9fb7` epoch 修复、`fd0225093d35` reliable-log 过滤；Task 5 核验 | 静态：三个主线提交 ancestry 均 exit 0；归档 `runtime-world-session.patch`（12185 字节）引入第二套 `publish_filter`，当前 `runtime_world_session.c/.h` 使用 `publish_keep`；World Session/filter/resume/loopback focused NOT RUN（Task 5） |
+| `docs/coreapp-runtime-publish-design` 未提交 `publish_filter` | SUPERSEDED | `8aacfc870696` `publish_keep`、`c091604c9fb7` 重复 OVERLOAD 恢复修正、`fd0225093d35` reliable-log 过滤；旧补丁在 clean/ACK gate 之前过滤且不保留永久实现的身份对账语义，不进入主分支，当前 `publish_keep` 不被替换 | 静态：三个主线提交 ancestry 均 exit 0；归档 `runtime-world-session.patch`（12185 字节）引入第二套 `publish_filter`，当前 `runtime_world_session.c/.h` 使用 `publish_keep`；T5-WORLD 9/9 PASS、exit 0，filtered full/delta、重复 OVERLOAD、ACK-held 与真实双连接 reliable interest 均实际执行 |
 | `cry-integration` / `e07574b69959` 及已提交历史 | IN_MASTER | `e07574b69959` 本身即主分支祖先 | 静态：`git merge-base --is-ancestor e07574b69959 origin/master` exit 0；本任务无产品测试，NOT RUN |
 | `cry-integration` 未提交 structured 注册 | PORT | Task 3 / P2 已完成：实现提交 `26aa4bf3c5e70aa4c26500e000380ba3693a82a2`；完整 structured 驱动、共享 custom mutator、严格 CLI 与 CTest 已落地，不是旧 6 行注册的直接覆盖 | Linux/GCC 普通 focused 5/5（并行 3）；helper 直接 5/5、849920 组容量/尺寸/seed canary+确定性组合，独立 Clang ASan/UBSan helper 1/1；4000 次 `ok=61 nofind=80 invalid=3394 overload=465`；only-ok 变异 structured+CLI 0/2（exit 8），恢复 5/5；Clang 23.1.6 ASan/UBSan libFuzzer 已识别 custom mutator 并实际完成 50000 runs，1/1；Windows/macOS NOT RUN |
 
@@ -154,5 +154,45 @@ Step 2 共输出 59 个“分支/提交”映射（58 个不同提交；`767f6bf
 
 - Step 2 输出覆盖：59/59 个分支/提交映射；QNX 早期五个祖先提交也已逐项列出。
 - 三个未提交现场均有二进制补丁；归档不代表合入，未提交内容没有应用到当前工作树。
-- 仍标 `NOT RUN` 的 Core App 项由 Task 5 后续执行并替换；Task 4 macOS focused 静态合同已执行，实体 Cocoa GL 像素呈现与 hosted CI 边界见两个 macOS 行；Task 2/3 的移植测试已在对应行记录实际收据；QNX 和独立工具 PAL 项保持 `PLANNED`。
-- 不恢复 X11/GLX、故意 RED、一次性 probe/workflow；不改变 packer/verify_pak 当前递归与安全语义。
+- Task 5 已替换两个 Core App 分支与 World AOI 的对应 `NOT RUN`：World/AOI 9/9、Core App 8/8，均为 0 SKIP、0 FAIL、0 Not Run，命令和退出码如下。Task 4 实体 Cocoa GL 像素呈现与 hosted CI、QNX、独立工具 PAL 和其他未执行平台边界保持原状。
+- 不恢复 X11/GLX、故意 RED、一次性 probe/workflow；不改变 packer/verify_pak 当前递归与安全语义；不引入第二套 `publish_filter` API。
+
+## Task 5 实际命令与退出码
+
+测试源码 HEAD 为 `859ad833b73a943ff8d1b881ffd69418e67e3506`，保留 Task 2/3/4 当前提交。配置、构建和 CTest 均在本工作树执行；构建并行度固定为 3。
+
+```bash
+cmake -S engine -B build-branch-equivalence -DCMAKE_BUILD_TYPE=Debug \
+  -DENGINE_BUILD_TESTS=ON -DENGINE_BUILD_FUZZ_SMOKE=ON \
+  -DENGINE_RHI_BACKEND=vulkan -DBREAK_ENABLE_SNOWFLAKE=ON \
+  -DSNOWFLAKE_SOURCE_DIR=/home/timeshift/opensource/snowflake-pin \
+  -DCORE_APP_ENABLE_NETWORK=ON
+cmake --build build-branch-equivalence --parallel 3 --target \
+  test_runtime_world_session test_world_snapshot_filter test_world_session_recovery \
+  test_world_session_loopback test_core_app_net_transport test_core_app_assets \
+  test_core_app_assets_launch_diagnostic test_core_app_net_client core_app
+```
+
+配置 exit 0，实际使用固定 Snowflake `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`、`snow::net`、OpenSSL 和 Vulkan；构建 exit 0，只有既有 Lua `tmpnam`/`mkstemp` 链接警告。
+
+### T5-WORLD
+
+先执行 `ctest -N`，精确列出 9 项（exit 0），再运行：
+
+```bash
+ctest --test-dir build-branch-equivalence --output-on-failure --no-tests=error -j3 \
+  -R '^(test_runtime_world_session|test_runtime_world_session_target_contract|test_world_snapshot_filter|test_world_session_recovery|test_world_session_loopback|test_core_app_net_transport|test_core_app_network_world|test_core_app_network_world_reliable|test_core_app_network_world_reliable_prediction_interest)$'
+```
+
+exit 0；**9 PASS、0 SKIP、0 FAIL、0 Not Run**，总测试时间 28.79 秒。逐项为 `test_core_app_network_world`、`test_core_app_network_world_reliable`、`test_core_app_network_world_reliable_prediction_interest`、`test_core_app_net_transport`、`test_world_snapshot_filter`、`test_world_session_recovery`、`test_world_session_loopback`、`test_runtime_world_session`、`test_runtime_world_session_target_contract` 全部 PASS。日志包含 filtered full/delta、`publish_repeated_overload_resume_keeps_e1_epoch_and_sends_e2`、`publish_waits_for_ack_holds_until_ack_or_need_full`，以及 reliable interest 两客户端认证、A 逐包读取并 ACK、B 移动确认和 `full`/`delta` 视图变化。
+
+### T5-CORE
+
+先执行 `ctest -N`，精确列出 8 项（exit 0），再运行：
+
+```bash
+ctest --test-dir build-branch-equivalence --output-on-failure --no-tests=error -j3 \
+  -R '^(test_core_app_assets|test_core_app_baker_diagnostics|test_core_app_checkout_attributes|test_core_app_checkout_attributes_dangling|test_core_app_contract_compat|test_core_app_ctest_config_contract|test_ci_image_fix2|test_rollback_input_contract)$'
+```
+
+exit 0；**8 PASS、0 SKIP、0 FAIL、0 Not Run**，总测试时间 149.08 秒。`test_core_app_assets` 内部 24/24；checkout 验证 12 个正式资产，dangling `.git` 三条路径均 fail-closed；compat 和真实 nested CTest 配置合同均 PASS。CTest config 的 `intentional_no_nm` 正合同故意固定 `CMAKE_NM=FALSE`，nested symbol scan 因此产生一次设计的 `UNVERIFIED`/skip 并验证其成功转发；外层测试及 archived nested CTest 均 PASS，这不是宿主工具缺失、配置失败或本集合的顶层 SKIP。

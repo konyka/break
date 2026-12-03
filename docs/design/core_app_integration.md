@@ -2517,3 +2517,16 @@ agent-622 的整分支终审无 Critical/Important，Ready to merge Yes。其唯
 - **QUIC 未触发**：本提交没有改变 QUIC path filters 覆盖的路径，因此状态是 **not applicable / not triggered**，不是 run result。上一阶段 QUIC run 不复用为本轮证据，也不虚构四个 weak-network 场景的新结果。
 
 两台物理主机仍由用户确认不可用，本次 follow-up 未继续 SSH 重试。物理 Fedora↔macOS、macOS 原生 focused、Windows 原生客户端和 Windows→POSIX mTLS 全部保持 **NOT RUN**，既没有 waived 也没有 passed；上述 CI 收据不能替代这些直接主机验收。
+
+
+## 补充（2026-12-04）：历史 Core App 分支的永久实现复验
+
+在 `859ad833b73a943ff8d1b881ffd69418e67e3506` 上新建 `build-branch-equivalence`，以固定 `/home/timeshift/opensource/snowflake-pin`、Vulkan、`CORE_APP_ENABLE_NETWORK=ON` 配置并完成指定目标构建，构建并行度为 3。此次只核验既有 `_spawnv`、checkout、compat 与网络实现，没有恢复旧 process probe、故意 RED 或临时 workflow，也没有修改产品代码。
+
+`T5-CORE` 的精确 CTest 集合为 **8 PASS、0 SKIP、0 FAIL、0 Not Run，exit 0**：`test_core_app_assets`、`test_core_app_baker_diagnostics`、两项 checkout、`test_core_app_contract_compat`、`test_core_app_ctest_config_contract`、`test_ci_image_fix2`、`test_rollback_input_contract`。资产测试内部为 24/24，包含 reserved/case/trailing-dot alias 拒绝；checkout 实际分类 12 个正式资产，dangling `.git` 对 checkout/formal/naming 均保持 fail-closed。compat 与 CTest config 合同实际执行 nested configure/build/CTest 和 generator、编译器、`-C`、nm 正负路径。
+
+`test_core_app_ctest_config_contract` 的 `intentional_no_nm` 夹具故意固定 `CMAKE_NM=FALSE`，其 nested symbol scan 因该显式能力边界产生设计的 `UNVERIFIED`/skip，随后 archived nested CTest 和外层合同均 PASS。这不是本次宿主配置失败，也不是 focused 集合的顶层 SKIP。
+
+同一构建的 `T5-WORLD` 为 **9/9 PASS、exit 0**。其中 `test_core_app_network_world_reliable_prediction_interest` 实际运行两个 TLS/AUTH v2 客户端：A、B 均认证并取得独立 session，A 逐包读取并 ACK，B 的移动得到确认；日志出现可靠 World 的 full/delta 与 interest 视图变化。精确命令、逐项结果和场景收据见 `docs/testing/branch_completion_matrix.md` 与 Task 5 报告。
+
+本次证据来自 Linux loopback 和静态/嵌套合同：没有执行 Win32 `_spawnv` 分支、原生 D3D12/WARP 或其他外部主机。既有原生证据不被本次结果替代，也不把上述未执行平台记为 PASS。

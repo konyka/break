@@ -255,3 +255,19 @@ witness，用 `break_aoi_compute` 得到 scope，经 `break_net_entity_map` 绑�
 ## 补充（2026-11-30）：三维位置已交付
 
 预测体与可见范围现为三维：`--prediction-interest-radius` 按三轴 u32 环距离的平方和裁剪，组件 17、18 携带 z 与 vz。见 `docs/design/core_app_integration.md` 同日补充。`break_aoi` 网格仍不接 core_app（8 个槽逐对比较，f32 无法表达 u32 环）。
+
+
+## 补充（2026-12-04）：永久实现复验与旧 AOI 补丁处置
+
+在 `859ad833b73a943ff8d1b881ffd69418e67e3506` 的 `build-branch-equivalence` 中，固定 Snowflake、Vulkan 和完整 Core App 网络配置成功，指定目标以并行度 3 构建成功。`T5-WORLD` 精确集合实际执行为 **9 PASS、0 SKIP、0 FAIL、0 Not Run，exit 0**，没有使用空正则或旧构建收据。
+
+场景证据包括：
+
+- `test_world_snapshot_filter` 的 `filtered_views_diff_and_apply_like_full_snapshots` 与 AOI scope 用例通过。
+- `test_world_session_recovery` 的 filtered delta chain、实体重新进入视图、`publish_from_log_filtered_full_after_lagged_is_the_view` 和 filtered OVERLOAD 原视图续发通过。
+- `test_runtime_world_session` 的 `publish_repeated_overload_resume_keeps_e1_epoch_and_sends_e2`、`publish_waits_for_ack_holds_until_ack_or_need_full`、`publish_keep_overload_resume_tracks_the_filtered_view_identity` 及 reliable-log keep 用例通过。
+- `test_core_app_network_world_reliable_prediction_interest` 不是单元替身：A、B 两个客户端均真实认证，分别取得 session 1/2；A 的 `read_and_acked_every_packet` 与 B 的 `moves_confirmed` 均通过。实际日志出现 `kind=full view=unopened`，随后 B 在 interest 外/内移动形成 `view=absent`、`view=b0`、`view=b5` 等 delta 视图。
+
+归档的未提交旧 AOI `publish_filter` 补丁保持 **SUPERSEDED**。它在 clean/ACK gate 之前插入过滤、没有当前永久实现的完整身份对账与恢复语义；该问题不进入主分支。当前入口仍是 `BreakRuntimeWorldSessionConfig.publish_keep` 及配套的 per-connection view 身份处理，`8aacfc87` 之后由 `c091604c` 的重复 OVERLOAD 恢复修正和 `fd022509` 等可靠日志过滤实现补足；本次没有引入或恢复第二套 `publish_filter` API，也没有替换 `publish_keep`。
+
+完整配置、构建、CTest 命令和退出码见 `docs/testing/branch_completion_matrix.md` 的 `T5-WORLD` 与 Task 5 报告。本次只追加实测证据，未改动已通过的 runtime/Core App 产品实现。
