@@ -1366,6 +1366,49 @@ TEST(identity_directory_cli_crash_is_test_only_and_commit_is_idempotent)
     ASSERT_TRUE(directory_fixture_destroy(&fixture));
 }
 
+TEST(identity_directory_cli_read_failure_has_causal_final_counters)
+{
+    DirectoryFixture fixture;
+    CoreAppIdentityDirectoryStoreConfig store_config;
+    CoreAppIdentityDirectoryStoreOutcome outcome;
+    CoreAppIdentityDirectoryStore *store;
+    pid_t process;
+    char log[16384];
+    size_t log_size;
+    FILE *log_file;
+    int exit_code;
+    directory_fixture_init(&fixture, "directory_cli_read_failure");
+    memset(&store_config, 0, sizeof(store_config));
+    store_config.path = fixture.storage;
+    store_config.initialize = true;
+    store = core_app_identity_directory_store_create(&store_config, &outcome);
+    ASSERT_NOT_NULL(store);
+    ASSERT_TRUE(core_app_identity_directory_store_destroy(store));
+    ASSERT_TRUE(directory_write_store(&fixture, "broken\n", 7u));
+    process = directory_process_start(DIRECTORY_RELEASE_EXECUTABLE, &fixture, false, false, false,
+                                      fixture.diagnostic_log);
+    ASSERT_TRUE(process > 0);
+    exit_code = directory_process_wait_bounded(process, 2000u);
+    ASSERT_EQ(exit_code, 1);
+    log_file = fopen(fixture.diagnostic_log, "rb");
+    ASSERT_NOT_NULL(log_file);
+    log_size = fread(log, 1u, sizeof(log) - 1u, log_file);
+    ASSERT_FALSE(ferror(log_file));
+    ASSERT_EQ(fclose(log_file), 0);
+    log[log_size] = '\0';
+    ASSERT_TRUE(strstr(log, "event=identity_directory_server stage=read result=failed "
+                            "revision=0\n") != NULL);
+    ASSERT_TRUE(strstr(log, "event=identity_directory_server_stats stage=read ok=0 failed=1 "
+                            "busy=0 conflict=0 retry_later=0 timeout=0 overloaded=0 stale=0\n") !=
+                NULL);
+    ASSERT_TRUE(strstr(log, "event=identity_directory_server_stats stage=initialization ok=0 "
+                            "failed=1 busy=0 conflict=0 retry_later=0 timeout=0 overloaded=0 "
+                            "stale=0\n") != NULL);
+    ASSERT_TRUE(strstr(log, fixture.storage) == NULL);
+    ASSERT_TRUE(strstr(log, fixture.server_cert) == NULL);
+    ASSERT_TRUE(directory_fixture_destroy(&fixture));
+}
+
 TEST(identity_directory_cli_signal_stop_removes_port_file)
 {
     DirectoryFixture fixture;
@@ -1426,5 +1469,6 @@ TEST_MAIN_BEGIN()
     RUN_TEST(identity_directory_port_file_unknown_fails_start);
     RUN_TEST(identity_directory_cli_port_file_unknown_is_not_ready);
     RUN_TEST(identity_directory_cli_crash_is_test_only_and_commit_is_idempotent);
+    RUN_TEST(identity_directory_cli_read_failure_has_causal_final_counters);
     RUN_TEST(identity_directory_cli_signal_stop_removes_port_file);
 TEST_MAIN_END()

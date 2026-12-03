@@ -39,8 +39,8 @@ static const char *directory_result_name(CoreAppIdentityDirectoryServerResult re
     return result < CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_COUNT ? names[result] : "invalid";
 }
 
-static const CoreAppIdentityDirectoryServerStageStats *directory_main_stage_stats(
-    const CoreAppIdentityDirectoryServerStats *stats, CoreAppIdentityDirectoryServerStage stage)
+static CoreAppIdentityDirectoryServerStageStats *directory_main_stage_stats(
+    CoreAppIdentityDirectoryServerStats *stats, CoreAppIdentityDirectoryServerStage stage)
 {
     switch (stage) {
     case CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_INITIALIZATION:
@@ -62,6 +62,43 @@ static const CoreAppIdentityDirectoryServerStageStats *directory_main_stage_stat
     }
 }
 
+static void directory_main_account_without_server(
+    DirectoryMainDiagnostics *diagnostics, CoreAppIdentityDirectoryServerStage stage,
+    CoreAppIdentityDirectoryServerResult result)
+{
+    CoreAppIdentityDirectoryServerStageStats *stats =
+        directory_main_stage_stats(&diagnostics->stats, stage);
+    if (stats == NULL) return;
+    switch (result) {
+    case CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_OK:
+        ++stats->ok;
+        break;
+    case CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_FAILED:
+        ++stats->failed;
+        break;
+    case CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_BUSY:
+        ++stats->busy;
+        break;
+    case CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_CONFLICT:
+        ++stats->conflict;
+        break;
+    case CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_RETRY_LATER:
+        ++stats->retry_later;
+        break;
+    case CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_TIMEOUT:
+        ++stats->timeout;
+        break;
+    case CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_OVERLOADED:
+        ++stats->overloaded;
+        break;
+    case CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_STALE:
+        ++stats->stale;
+        break;
+    default:
+        break;
+    }
+}
+
 static void directory_main_diagnostic(void *user, CoreAppIdentityDirectoryServerStage stage,
                                       CoreAppIdentityDirectoryServerResult result, u64 revision)
 {
@@ -71,10 +108,12 @@ static void directory_main_diagnostic(void *user, CoreAppIdentityDirectoryServer
             (unsigned long long)revision);
     if (diagnostics->server != NULL) {
         diagnostics->stats = core_app_identity_directory_server_stats(diagnostics->server);
+    } else {
+        directory_main_account_without_server(diagnostics, stage, result);
     }
 }
 
-static void directory_main_print_stats(const DirectoryMainDiagnostics *diagnostics)
+static void directory_main_print_stats(DirectoryMainDiagnostics *diagnostics)
 {
     for (CoreAppIdentityDirectoryServerStage stage =
              CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_INITIALIZATION;
