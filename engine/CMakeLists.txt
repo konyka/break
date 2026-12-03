@@ -8982,11 +8982,18 @@ endif()
         ${CMAKE_CURRENT_SOURCE_DIR}/src/myui)
     target_link_libraries(fuzz_mycompose_intent PRIVATE mycompose m Threads::Threads)
 
+    add_executable(test_core_app_checkpoint_mutator
+        tests/test_core_app_checkpoint_mutator.c tests/fuzz_core_app_checkpoint_mutator.c)
+    target_include_directories(test_core_app_checkpoint_mutator PRIVATE ${TEST_INCLUDE_DIRS})
+    add_test(NAME test_core_app_checkpoint_mutator COMMAND test_core_app_checkpoint_mutator)
+    set_tests_properties(test_core_app_checkpoint_mutator PROPERTIES
+        LABELS "headless;fuzz" TIMEOUT 60)
+
     # Core app integration fuzzers: the checkpoint manifest reader, the
     # scenario text parser and the snapshot wire decoder/admission path. EXCLUDE_FROM_ALL like the other fuzz_* targets;
     # the fuzz lane builds them explicitly.
     add_executable(fuzz_core_app_checkpoint EXCLUDE_FROM_ALL
-        tests/fuzz_core_app_checkpoint.c)
+        tests/fuzz_core_app_checkpoint.c tests/fuzz_core_app_checkpoint_mutator.c)
     target_include_directories(fuzz_core_app_checkpoint PRIVATE ${TEST_INCLUDE_DIRS})
     target_link_libraries(fuzz_core_app_checkpoint PRIVATE core_app_runtime m)
 
@@ -9265,6 +9272,18 @@ endif()
         add_test(NAME fuzz_core_app_checkpoint_corpus
                  COMMAND fuzz_core_app_checkpoint --replay ${CORE_APP_CHECKPOINT_CORPUS})
         set_tests_properties(fuzz_core_app_checkpoint_corpus PROPERTIES LABELS "fuzz")
+        add_test(NAME fuzz_core_app_checkpoint_structured
+                 COMMAND fuzz_core_app_checkpoint --structured 4000 41)
+        set_tests_properties(fuzz_core_app_checkpoint_structured PROPERTIES
+            LABELS "fuzz"
+            PASS_REGULAR_EXPRESSION
+            "structured iterations=4000 ok=[1-9][0-9]* nofind=[1-9][0-9]* invalid=[1-9][0-9]* overload=[1-9][0-9]*")
+        add_test(NAME fuzz_core_app_checkpoint_cli
+            COMMAND ${CMAKE_COMMAND}
+                -DCHECKPOINT_FUZZER=$<TARGET_FILE:fuzz_core_app_checkpoint>
+                -DCHECKPOINT_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/core_app_checkpoint_cli
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_checkpoint_cli.cmake)
+        set_tests_properties(fuzz_core_app_checkpoint_cli PROPERTIES LABELS "fuzz" TIMEOUT 60)
         set_tests_properties(fuzz_scene_serial_smoke fuzz_net_packet_smoke
             fuzz_decode_image_smoke fuzz_vfs_pak_smoke fuzz_asset_gltf_smoke
             fuzz_mycompose_tree_smoke fuzz_mycompose_intent_smoke
@@ -9339,7 +9358,8 @@ endif()
             set_tests_properties(libfuzz_core_app_scenario_run PROPERTIES
                 LABELS "fuzz;libfuzzer" TIMEOUT 300)
             add_executable(libfuzz_core_app_checkpoint EXCLUDE_FROM_ALL
-                tests/fuzz_core_app_checkpoint.c apps/core_app/core_app_checkpoint.c
+                tests/fuzz_core_app_checkpoint.c tests/fuzz_core_app_checkpoint_mutator.c
+                apps/core_app/core_app_checkpoint.c
                 src/platform/platform_fs.c src/core/log.c)
             target_compile_definitions(libfuzz_core_app_checkpoint PRIVATE CORE_APP_LIBFUZZER=1)
             target_compile_options(libfuzz_core_app_checkpoint PRIVATE

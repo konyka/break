@@ -10,6 +10,8 @@
  *
  * Usage:
  *   fuzz_core_app_checkpoint [iterations] [seed]   random mutation run
+ *   fuzz_core_app_checkpoint --structured <iterations> <seed>
+ *       deterministic bounded mutations from four checkpoint starting points
  *   fuzz_core_app_checkpoint --emit-corpus <dir>   write the fixed manifest samples
  *   fuzz_core_app_checkpoint --replay <file>...    stage each sample as manifest.core
  *       next to the four fixed payloads and check probe and find(RUNTIME) against
@@ -21,7 +23,10 @@
  * the same invariants replay checks, without an expected prefix. */
 
 #include "../apps/core_app/core_app_checkpoint.h"
+#include "fuzz_core_app_checkpoint_mutator.h"
 
+#include <errno.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -622,8 +627,135 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     }
     return 0;
 }
+
+size_t LLVMFuzzerCustomMutator(uint8_t *data, size_t size, size_t max_size,
+                               unsigned int seed) {
+    return core_app_checkpoint_mutate(data, size, max_size, seed);
+}
 #else
+static int run_structured(long iterations, unsigned int seed) {
+    char root[256];
+    char directory[600];
+    int counts[4] = {0, 0, 0, 0};
+    int rc = 1;
+    scratch_root(root, sizeof(root));
+    join_path(directory, sizeof(directory), root, "structured");
+    remove_tree(directory);
+    remove_tree(root);
+    if (!make_directory(root) || !make_directory(directory) ||
+        !write_default_payloads(directory)) {
+        fprintf(stderr, "fuzz_core_app_checkpoint: cannot prepare %s\n", directory);
+        goto cleanup;
+    }
+
+    for (long iteration = 0; iteration < iterations; ++iteration) {
+        unsigned char baseline[CORPUS_MAX_BYTES];
+        unsigned char working[CORPUS_MAX_BYTES];
+        CorpusRecord records[4];
+        corpus_default_records(records);
+        u32 count = iteration % 4L == 1L ? 3u : 4u;
+        size_t baseline_size = corpus_encode(baseline, 1u, records, count);
+        switch (iteration % 4L) {
+            case 2L:
+                baseline[0] = 'X';
+                break;
+            case 3L:
+                corpus_put32(baseline + 32u, 17u);
+                break;
+            default:
+                break;
+        }
+        memcpy(working, baseline, sizeof(working));
+        size_t mutated_size = core_app_checkpoint_mutate(
+            working, baseline_size, sizeof(working), seed + (unsigned int)iteration);
+        BreakRuntimeError probe = BREAK_RUNTIME_OK;
+        BreakRuntimeError find = BREAK_RUNTIME_OK;
+        if (check_manifest(directory, working, (long)mutated_size, "structured", &probe,
+                           &find) != 0) {
+            goto cleanup;
+        }
+        if (probe == BREAK_RUNTIME_OK && find == BREAK_RUNTIME_OK) {
+            counts[0]++;
+        } else if (probe == BREAK_RUNTIME_OK && find == BREAK_RUNTIME_INVALID) {
+            counts[1]++;
+        } else if (probe == BREAK_RUNTIME_INVALID) {
+            counts[2]++;
+        } else if (probe == BREAK_RUNTIME_OVERLOAD) {
+            counts[3]++;
+        } else {
+            fprintf(stderr, "fuzz_core_app_checkpoint: structured probe=%d find=%d\n",
+                    (int)probe, (int)find);
+            goto cleanup;
+        }
+    }
+
+    if (!payloads_unchanged(directory)) {
+        fprintf(stderr, "fuzz_core_app_checkpoint: structured modified a payload\n");
+        goto cleanup;
+    }
+    if (counts[0] == 0 || counts[1] == 0 || counts[2] == 0 || counts[3] == 0) {
+        fprintf(stderr, "fuzz_core_app_checkpoint: structured needs ok, nofind, invalid and "
+                "overload outcomes (ok=%d nofind=%d invalid=%d overload=%d)\n",
+                counts[0], counts[1], counts[2], counts[3]);
+        goto cleanup;
+    }
+    printf("fuzz_core_app_checkpoint: structured iterations=%ld "
+           "ok=%d nofind=%d invalid=%d overload=%d seed=%u\n",
+           iterations, counts[0], counts[1], counts[2], counts[3], seed);
+    rc = 0;
+
+cleanup:
+    remove_tree(directory);
+    remove_tree(root);
+    return rc;
+}
+
+static int decimal_digits(const char *text) {
+    if (!*text) return 0;
+    for (const char *p = text; *p; ++p) {
+        if (*p < '0' || *p > '9') return 0;
+    }
+    return 1;
+}
+
+static int parse_iterations(const char *text, long *out) {
+    char *end = NULL;
+    if (!decimal_digits(text)) return 0;
+    errno = 0;
+    long value = strtol(text, &end, 10);
+    if (errno != 0 || end == text || *end != '\0' || value < 1L || value > 1000000L) {
+        return 0;
+    }
+    *out = value;
+    return 1;
+}
+
+static int parse_seed(const char *text, unsigned int *out) {
+    char *end = NULL;
+    if (!decimal_digits(text)) return 0;
+    errno = 0;
+    unsigned long value = strtoul(text, &end, 10);
+    if (errno != 0 || end == text || *end != '\0' || value >= (unsigned long)UINT_MAX) {
+        return 0;
+    }
+    *out = (unsigned int)value;
+    return 1;
+}
+
 int main(int argc, char **argv) {
+    if (argc > 1 && strcmp(argv[1], "--structured") == 0) {
+        long iterations = 0;
+        unsigned int seed = 0u;
+        if (argc != 4 || !parse_iterations(argv[2], &iterations) ||
+            !parse_seed(argv[3], &seed)) {
+            return 2;
+        }
+        return run_structured(iterations, seed);
+    }
+    if (argc > 1 && strncmp(argv[1], "--", 2u) == 0 &&
+        strcmp(argv[1], "--replay") != 0 && strcmp(argv[1], "--emit-corpus") != 0) {
+        return 2;
+    }
     if (argc > 1 && strcmp(argv[1], "--replay") == 0) return replay_corpus(argc - 2, argv + 2);
     if (argc == 3 && strcmp(argv[1], "--emit-corpus") == 0) return emit_corpus(argv[2]);
     long iterations = argc > 1 ? strtol(argv[1], NULL, 10) : 500L;
