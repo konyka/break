@@ -31,6 +31,7 @@ int main(int argc, char **argv)
     CoreAppIdentityDirectoryServer *server;
     struct sigaction action;
     bool crash_after_commit = false;
+    bool port_file_durability_unknown = false;
     int status = 0;
     int i;
     memset(&config, 0, sizeof(config));
@@ -46,6 +47,15 @@ int main(int argc, char **argv)
 #ifdef CORE_APP_IDENTITY_DIRECTORY_SERVER_TESTING
             if (crash_after_commit) return directory_usage(argv[0]);
             crash_after_commit = true;
+            continue;
+#else
+            return directory_usage(argv[0]);
+#endif
+        }
+        if (strcmp(option, "--test-port-file-durability-unknown") == 0) {
+#ifdef CORE_APP_IDENTITY_DIRECTORY_SERVER_TESTING
+            if (port_file_durability_unknown) return directory_usage(argv[0]);
+            port_file_durability_unknown = true;
             continue;
 #else
             return directory_usage(argv[0]);
@@ -87,8 +97,13 @@ int main(int argc, char **argv)
 #ifdef CORE_APP_IDENTITY_DIRECTORY_SERVER_TESTING
     core_app_identity_directory_server_set_crash_after_commit_for_test(
         server, crash_after_commit);
+    if (port_file_durability_unknown) {
+        core_app_identity_directory_server_inject_port_commit_for_test(
+            server, PLATFORM_ATOMIC_RENAMED_DURABILITY_UNKNOWN);
+    }
 #else
     (void)crash_after_commit;
+    (void)port_file_durability_unknown;
 #endif
     if (!core_app_identity_directory_server_start(server)) {
         (void)core_app_identity_directory_server_destroy(server);

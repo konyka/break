@@ -49,7 +49,9 @@ static bool valid_resolve_request(const BreakIdentityDirectoryResolveRequest *re
 
 static bool valid_resolve_result(const BreakIdentityDirectoryResolveResult *result)
 {
-    if (!result || !valid_status((u32)result->status) || bytes_are_zero(result->key_id, 8u)) {
+    if (!result || !valid_status((u32)result->status) ||
+        (result->status != BREAK_IDENTITY_DIRECTORY_INVALID &&
+         bytes_are_zero(result->key_id, 8u))) {
         return false;
     }
     if (result->status == BREAK_IDENTITY_DIRECTORY_OK) return result->preferred_slot < 8u;

@@ -58,6 +58,8 @@ struct CoreAppIdentityDirectoryServer {
     bool port_file_written;
 #ifdef CORE_APP_IDENTITY_DIRECTORY_SERVER_TESTING
     bool crash_after_commit;
+    bool inject_port_commit;
+    PlatformAtomicCommitResult injected_port_commit;
 #endif
 };
 
@@ -155,10 +157,10 @@ static bool directory_write_port_file(CoreAppIdentityDirectoryServer *server)
         return false;
     }
     committed = platform_atomic_writer_commit_status(writer);
-    if (committed != PLATFORM_ATOMIC_SUCCESS_DURABLE &&
-        committed != PLATFORM_ATOMIC_RENAMED_DURABILITY_UNKNOWN) {
-        return false;
-    }
+#ifdef CORE_APP_IDENTITY_DIRECTORY_SERVER_TESTING
+    if (server->inject_port_commit) committed = server->injected_port_commit;
+#endif
+    if (committed != PLATFORM_ATOMIC_SUCCESS_DURABLE) return false;
     server->port_file_written = true;
     return true;
 }
@@ -790,5 +792,14 @@ void core_app_identity_directory_server_set_crash_after_commit_for_test(
     CoreAppIdentityDirectoryServer *server, bool enabled)
 {
     if (server != NULL) server->crash_after_commit = enabled;
+}
+
+void core_app_identity_directory_server_inject_port_commit_for_test(
+    CoreAppIdentityDirectoryServer *server, PlatformAtomicCommitResult result)
+{
+    if (server != NULL) {
+        server->inject_port_commit = true;
+        server->injected_port_commit = result;
+    }
 }
 #endif

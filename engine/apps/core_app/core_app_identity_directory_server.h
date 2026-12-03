@@ -59,6 +59,8 @@ BreakNetSendResult core_app_identity_directory_server_send_stale_resolve_for_tes
     CoreAppIdentityDirectoryServer *server, u64 key, u64 epoch, u64 correlation);
 void core_app_identity_directory_server_set_crash_after_commit_for_test(
     CoreAppIdentityDirectoryServer *server, bool enabled);
+void core_app_identity_directory_server_inject_port_commit_for_test(
+    CoreAppIdentityDirectoryServer *server, PlatformAtomicCommitResult result);
 #endif
 
 #ifdef __cplusplus

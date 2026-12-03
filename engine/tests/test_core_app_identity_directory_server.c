@@ -427,23 +427,24 @@ static bool directory_queue_resolve(CoreAppIdentityDirectoryServer *server, u64 
         (u32)correlation, correlation, payload, sizeof(payload));
 }
 
-static BreakIdentityDirectoryResolveResult directory_poll_resolve(
-    BreakNetReactor *reactor, u64 expected_key, u64 expected_correlation)
+static bool directory_poll_resolve(BreakNetReactor *reactor, u64 expected_key,
+                                   u64 expected_correlation,
+                                   BreakIdentityDirectoryResolveResult *out_result)
 {
     BreakNetOwnedMessage message;
     BreakIdentityDirectoryResolveResult result;
     u64 sent_key = 0u;
+    bool ok;
     memset(&message, 0, sizeof(message));
     memset(&result, 0, sizeof(result));
-    if (break_net_reactor_poll_outbound_for_test(reactor, &sent_key, &message) !=
-            BREAK_NET_EVENT_OK ||
-        sent_key != expected_key || message.correlation_id != expected_correlation ||
-        message.message_id != BREAK_NET_MESSAGE_ID_IDENTITY_DIRECTORY_RESOLVE_RESULT ||
-        !break_identity_directory_decode_resolve_result(message.data, message.size, &result)) {
-        result.status = BREAK_IDENTITY_DIRECTORY_INVALID;
-    }
+    ok = break_net_reactor_poll_outbound_for_test(reactor, &sent_key, &message) ==
+             BREAK_NET_EVENT_OK &&
+         sent_key == expected_key && message.correlation_id == expected_correlation &&
+         message.message_id == BREAK_NET_MESSAGE_ID_IDENTITY_DIRECTORY_RESOLVE_RESULT &&
+         break_identity_directory_decode_resolve_result(message.data, message.size, &result);
     break_net_message_release(&message);
-    return result;
+    if (ok) *out_result = result;
+    return ok;
 }
 
 TEST(identity_directory_config_and_cipher_passthrough)
@@ -616,9 +617,10 @@ TEST(identity_directory_stale_epochs_cannot_auth_write_reply_or_close_successor)
     ASSERT_EQ(stats.resolve_ok, 1u);
     ASSERT_EQ(directory_fixture_revision(&fixture), 1u);
     ASSERT_EQ(break_net_reactor_outbound_count(reactor), 1u);
-    result = directory_poll_resolve(reactor, key, 0x555u);
+    ASSERT_TRUE(directory_poll_resolve(reactor, key, 0x555u, &result));
     ASSERT_EQ(result.status, BREAK_IDENTITY_DIRECTORY_OK);
     ASSERT_EQ(result.preferred_slot, 5u);
+    core_app_identity_directory_server_drained_for_test(fixture.server, key, 12u);
 
     ASSERT_EQ(core_app_identity_directory_server_send_stale_resolve_for_test(
                   fixture.server, key, 11u, 0x556u), BREAK_NET_SEND_STALE);
@@ -636,7 +638,7 @@ TEST(identity_directory_stale_epochs_cannot_auth_write_reply_or_close_successor)
         0x558u, 0x558u, invalid, sizeof(invalid)));
     core_app_identity_directory_server_process_events_for_test(fixture.server);
     ASSERT_TRUE(break_net_reactor_close_requested_for_test(reactor, key));
-    result = directory_poll_resolve(reactor, key, 0x558u);
+    ASSERT_TRUE(directory_poll_resolve(reactor, key, 0x558u, &result));
     ASSERT_EQ(result.status, BREAK_IDENTITY_DIRECTORY_INVALID);
     stats = core_app_identity_directory_server_stats(fixture.server);
     ASSERT_EQ(stats.protocol_errors, 1u);
@@ -722,7 +724,7 @@ TEST(identity_directory_unknown_durability_returns_retry_later)
     ASSERT_TRUE(directory_queue_resolve(fixture.server, key, 41u, 0x777u,
                                         (const u8 *)"device0a", 4u));
     core_app_identity_directory_server_process_events_for_test(fixture.server);
-    result = directory_poll_resolve(reactor, key, 0x777u);
+    ASSERT_TRUE(directory_poll_resolve(reactor, key, 0x777u, &result));
     ASSERT_EQ(result.status, BREAK_IDENTITY_DIRECTORY_RETRY_LATER);
     ASSERT_EQ(result.revision, 0u);
     ASSERT_EQ(directory_fixture_revision(&fixture), 0u);
@@ -803,22 +805,52 @@ TEST(identity_directory_stop_timeout_retains_server_lock_and_port_file)
     ASSERT_TRUE(directory_fixture_destroy(&fixture));
 }
 
-static pid_t directory_process_start(const char *executable, const DirectoryFixture *fixture,
-                                     bool initialize, bool crash_after_commit)
+TEST(identity_directory_port_file_unknown_fails_start)
 {
-    char *const arguments[] = {
-        (char *)executable,
-        "--bind", "127.0.0.1:0",
-        "--tls-cert", (char *)fixture->server_cert,
-        "--tls-key", (char *)fixture->server_key,
-        "--tls-client-ca", (char *)fixture->ca,
-        "--storage", (char *)fixture->storage,
-        "--port-file", (char *)fixture->port_file,
-        initialize ? "--initialize" : NULL,
-        crash_after_commit ? "--test-crash-after-commit" : NULL,
-        NULL
-    };
-    pid_t pid = fork();
+    DirectoryFixture fixture;
+    bool started;
+    bool port_visible;
+    bool destroyed;
+    directory_fixture_init(&fixture, "directory_port_unknown_start");
+    fixture.server = core_app_identity_directory_server_create(&fixture.config);
+    ASSERT_NOT_NULL(fixture.server);
+    core_app_identity_directory_server_inject_port_commit_for_test(
+        fixture.server, PLATFORM_ATOMIC_RENAMED_DURABILITY_UNKNOWN);
+    started = core_app_identity_directory_server_start(fixture.server);
+    port_visible = access(fixture.port_file, F_OK) == 0;
+    destroyed = directory_fixture_destroy(&fixture);
+    ASSERT_FALSE(started);
+    ASSERT_FALSE(port_visible);
+    ASSERT_TRUE(destroyed);
+}
+
+static pid_t directory_process_start(const char *executable, const DirectoryFixture *fixture,
+                                     bool initialize, bool crash_after_commit,
+                                     bool port_file_durability_unknown)
+{
+    char *arguments[18];
+    usize count = 0u;
+    pid_t pid;
+    arguments[count++] = (char *)executable;
+    arguments[count++] = "--bind";
+    arguments[count++] = "127.0.0.1:0";
+    arguments[count++] = "--tls-cert";
+    arguments[count++] = (char *)fixture->server_cert;
+    arguments[count++] = "--tls-key";
+    arguments[count++] = (char *)fixture->server_key;
+    arguments[count++] = "--tls-client-ca";
+    arguments[count++] = (char *)fixture->ca;
+    arguments[count++] = "--storage";
+    arguments[count++] = (char *)fixture->storage;
+    arguments[count++] = "--port-file";
+    arguments[count++] = (char *)fixture->port_file;
+    if (initialize) arguments[count++] = "--initialize";
+    if (crash_after_commit) arguments[count++] = "--test-crash-after-commit";
+    if (port_file_durability_unknown) {
+        arguments[count++] = "--test-port-file-durability-unknown";
+    }
+    arguments[count] = NULL;
+    pid = fork();
     if (pid == 0) {
         int nullfd = open("/dev/null", O_WRONLY);
         if (nullfd >= 0) {
@@ -841,6 +873,52 @@ static bool directory_process_wait(pid_t pid, int expected_status)
     return WIFEXITED(status) && WEXITSTATUS(status) == expected_status;
 }
 
+static int directory_process_wait_bounded(pid_t pid, u32 timeout_ms)
+{
+    u64 deadline = directory_monotonic_ms() + timeout_ms;
+    for (;;) {
+        int status = 0;
+        pid_t result = waitpid(pid, &status, WNOHANG);
+        if (result == pid) {
+            if (WIFEXITED(status)) return WEXITSTATUS(status);
+            if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
+            return -1;
+        }
+        if (result < 0 && errno != EINTR) return -1;
+        if (directory_monotonic_ms() >= deadline) return -1;
+        directory_sleep_ms(10u);
+    }
+}
+
+TEST(identity_directory_cli_port_file_unknown_is_not_ready)
+{
+    DirectoryFixture fixture;
+    pid_t process;
+    int exit_code;
+    bool ready;
+    bool cleaned;
+    directory_fixture_init(&fixture, "directory_port_unknown_cli");
+    process = directory_process_start(DIRECTORY_RELEASE_EXECUTABLE, &fixture,
+                                      true, false, true);
+    ASSERT_TRUE(process > 0);
+    ASSERT_TRUE(directory_process_wait(process, 2u));
+    ASSERT_FALSE(access(fixture.storage, F_OK) == 0);
+
+    process = directory_process_start(DIRECTORY_TEST_EXECUTABLE, &fixture,
+                                      true, false, true);
+    ASSERT_TRUE(process > 0);
+    exit_code = directory_process_wait_bounded(process, 2000u);
+    ready = directory_read_port(fixture.port_file) > 0;
+    if (exit_code < 0) {
+        (void)kill(process, SIGTERM);
+        (void)directory_process_wait(process, 0u);
+    }
+    cleaned = directory_fixture_destroy(&fixture);
+    ASSERT_FALSE(ready);
+    ASSERT_EQ(exit_code, 1);
+    ASSERT_TRUE(cleaned);
+}
+
 TEST(identity_directory_cli_crash_is_test_only_and_commit_is_idempotent)
 {
     DirectoryFixture fixture;
@@ -853,12 +931,12 @@ TEST(identity_directory_cli_crash_is_test_only_and_commit_is_idempotent)
     int port = 0;
     bool received;
     directory_fixture_init(&fixture, "directory_cli_crash");
-    process = directory_process_start(DIRECTORY_RELEASE_EXECUTABLE, &fixture, true, true);
+    process = directory_process_start(DIRECTORY_RELEASE_EXECUTABLE, &fixture, true, true, false);
     ASSERT_TRUE(process > 0);
     ASSERT_TRUE(directory_process_wait(process, 2u));
     ASSERT_FALSE(access(fixture.storage, F_OK) == 0);
 
-    process = directory_process_start(DIRECTORY_TEST_EXECUTABLE, &fixture, true, true);
+    process = directory_process_start(DIRECTORY_TEST_EXECUTABLE, &fixture, true, true, false);
     ASSERT_TRUE(process > 0);
     ASSERT_TRUE(directory_wait_port(fixture.port_file, &port));
     ASSERT_TRUE(directory_client_open(&client, &fixture, true, false, TLS1_2_VERSION));
@@ -901,7 +979,7 @@ TEST(identity_directory_cli_signal_stop_removes_port_file)
     pid_t process;
     int port = 0;
     directory_fixture_init(&fixture, "directory_cli_signal");
-    process = directory_process_start(DIRECTORY_TEST_EXECUTABLE, &fixture, true, false);
+    process = directory_process_start(DIRECTORY_TEST_EXECUTABLE, &fixture, true, false, false);
     ASSERT_TRUE(process > 0);
     ASSERT_TRUE(directory_wait_port(fixture.port_file, &port));
     ASSERT_EQ(kill(process, SIGTERM), 0);
@@ -925,6 +1003,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(identity_directory_unknown_durability_returns_retry_later);
     RUN_TEST(identity_directory_dropped_event_is_fatal_and_stops_writes);
     RUN_TEST(identity_directory_stop_timeout_retains_server_lock_and_port_file);
+    RUN_TEST(identity_directory_port_file_unknown_fails_start);
+    RUN_TEST(identity_directory_cli_port_file_unknown_is_not_ready);
     RUN_TEST(identity_directory_cli_crash_is_test_only_and_commit_is_idempotent);
     RUN_TEST(identity_directory_cli_signal_stop_removes_port_file);
 TEST_MAIN_END()
