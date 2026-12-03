@@ -43,9 +43,11 @@ typedef struct DirectoryFixture {
 
 typedef struct TestClock {
     u64 now_ms;
+    u64 last_ms;
     u64 advance_ms;
     bool fail;
     bool stall_after_snapshot;
+    u64 stall_release_ms;
     CoreAppIdentityDirectoryServer *server;
 } TestClock;
 
@@ -169,10 +171,12 @@ static bool test_clock_ms(void *user, u64 *out_ms)
     if (clock->fail) return false;
     if (clock->server != NULL &&
         (!clock->stall_after_snapshot ||
-         core_app_identity_directory_server_stats(clock->server).snapshots == 0u)) {
+         core_app_identity_directory_server_stats(clock->server).snapshots == 0u ||
+         (clock->stall_release_ms != 0u && clock->now_ms >= clock->stall_release_ms))) {
         (void)core_app_identity_directory_server_step(clock->server, 0);
     }
     *out_ms = clock->now_ms;
+    clock->last_ms = clock->now_ms;
     clock->now_ms += clock->advance_ms;
     return true;
 }
@@ -434,6 +438,36 @@ TEST(client_rejects_wrong_ca_dns_missing_ip_san_and_certless_without_writes)
     assert_bootstrap_rejected_without_write("client_certless", 3);
 }
 
+TEST(client_initial_full_can_complete_after_runtime_deadline)
+{
+    DirectoryFixture fixture;
+    TestClock clock = {0};
+    TestRandom random = {.value = UINT64_C(0x2250)};
+    BreakIdentityDirectoryClientConfig config;
+    BreakIdentityDirectoryClient *client;
+    BreakIdentityDirectorySnapshot snapshot;
+    directory_fixture_init(&fixture, "client_initial_full_delayed_2500");
+    ASSERT_TRUE(directory_fixture_start(&fixture));
+    clock.server = fixture.server;
+    clock.advance_ms = 25u;
+    clock.stall_after_snapshot = true;
+    clock.stall_release_ms = 2500u;
+    config = client_config(&fixture, &clock, &random);
+    client = break_identity_directory_client_create(&config);
+    ASSERT_NOT_NULL(client);
+    memset(&snapshot, 0xa5, sizeof(snapshot));
+    ASSERT_EQ(break_identity_directory_client_bootstrap(client, &snapshot),
+              BREAK_IDENTITY_DIRECTORY_CLIENT_OK);
+    ASSERT_TRUE(clock.now_ms >= 2001u && clock.now_ms < 5000u);
+    ASSERT_EQ(snapshot.revision, 0u);
+    ASSERT_EQ(snapshot.count, 0u);
+    ASSERT_EQ(break_identity_directory_client_stats(client).connections, 1u);
+    ASSERT_EQ(break_identity_directory_client_stats(client).timeouts, 0u);
+    ASSERT_EQ(core_app_identity_directory_server_stats(fixture.server).snapshots, 1u);
+    break_identity_directory_client_destroy(client);
+    ASSERT_TRUE(directory_fixture_destroy(&fixture));
+}
+
 TEST(client_initial_full_timeout_is_bounded_and_never_succeeds)
 {
     DirectoryFixture fixture;
@@ -457,7 +491,8 @@ TEST(client_initial_full_timeout_is_bounded_and_never_succeeds)
               BREAK_IDENTITY_DIRECTORY_CLIENT_TIMEOUT);
     ASSERT_TRUE(memcmp(&snapshot, &before, sizeof(snapshot)) == 0);
     ASSERT_TRUE(break_identity_directory_client_stats(client).timeouts != 0u);
-    ASSERT_TRUE(break_identity_directory_client_stats(client).connections >= 2u);
+    ASSERT_EQ(break_identity_directory_client_stats(client).connections, 1u);
+    ASSERT_EQ(clock.last_ms, 5000u);
     ASSERT_EQ(directory_revision(&fixture), 0u);
     break_identity_directory_client_destroy(client);
     ASSERT_TRUE(directory_fixture_destroy(&fixture));
@@ -904,6 +939,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(client_real_mtls_ip_bootstrap_resolve_snapshot_and_tls_floor);
     RUN_TEST(client_real_mtls_explicit_localhost_verification);
     RUN_TEST(client_rejects_wrong_ca_dns_missing_ip_san_and_certless_without_writes);
+    RUN_TEST(client_initial_full_can_complete_after_runtime_deadline);
     RUN_TEST(client_initial_full_timeout_is_bounded_and_never_succeeds);
     RUN_TEST(client_runtime_connect_timeout_and_tcp_destroy);
     RUN_TEST(client_runtime_request_timeout_and_clock_failure);

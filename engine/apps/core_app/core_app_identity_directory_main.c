@@ -16,6 +16,83 @@ static void directory_signal_handler(int signal_number)
     g_directory_signal = 1;
 }
 
+typedef struct DirectoryMainDiagnostics {
+    CoreAppIdentityDirectoryServer *server;
+    CoreAppIdentityDirectoryServerStats stats;
+} DirectoryMainDiagnostics;
+
+static const char *directory_stage_name(CoreAppIdentityDirectoryServerStage stage)
+{
+    static const char *const names[CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_COUNT] = {
+        "none", "initialization", "lock", "read", "commit", "recovery", "response_send",
+        "stop"
+    };
+    return stage < CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_COUNT ? names[stage] : "invalid";
+}
+
+static const char *directory_result_name(CoreAppIdentityDirectoryServerResult result)
+{
+    static const char *const names[CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_COUNT] = {
+        "none", "ok", "failed", "busy", "conflict", "retry_later", "timeout",
+        "overloaded", "stale"
+    };
+    return result < CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_COUNT ? names[result] : "invalid";
+}
+
+static const CoreAppIdentityDirectoryServerStageStats *directory_main_stage_stats(
+    const CoreAppIdentityDirectoryServerStats *stats, CoreAppIdentityDirectoryServerStage stage)
+{
+    switch (stage) {
+    case CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_INITIALIZATION:
+        return &stats->initialization;
+    case CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_LOCK:
+        return &stats->lock;
+    case CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_READ:
+        return &stats->read;
+    case CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_COMMIT:
+        return &stats->commit;
+    case CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_RECOVERY:
+        return &stats->recovery;
+    case CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_RESPONSE_SEND:
+        return &stats->response_send;
+    case CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_STOP:
+        return &stats->stop;
+    default:
+        return NULL;
+    }
+}
+
+static void directory_main_diagnostic(void *user, CoreAppIdentityDirectoryServerStage stage,
+                                      CoreAppIdentityDirectoryServerResult result, u64 revision)
+{
+    DirectoryMainDiagnostics *diagnostics = (DirectoryMainDiagnostics *)user;
+    fprintf(stderr, "event=identity_directory_server stage=%s result=%s revision=%llu\n",
+            directory_stage_name(stage), directory_result_name(result),
+            (unsigned long long)revision);
+    if (diagnostics->server != NULL) {
+        diagnostics->stats = core_app_identity_directory_server_stats(diagnostics->server);
+    }
+}
+
+static void directory_main_print_stats(const DirectoryMainDiagnostics *diagnostics)
+{
+    for (CoreAppIdentityDirectoryServerStage stage =
+             CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_INITIALIZATION;
+         stage < CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_COUNT; ++stage) {
+        const CoreAppIdentityDirectoryServerStageStats *stats =
+            directory_main_stage_stats(&diagnostics->stats, stage);
+        if (stats == NULL) continue;
+        fprintf(stderr,
+                "event=identity_directory_server_stats stage=%s ok=%llu failed=%llu busy=%llu "
+                "conflict=%llu retry_later=%llu timeout=%llu overloaded=%llu stale=%llu\n",
+                directory_stage_name(stage), (unsigned long long)stats->ok,
+                (unsigned long long)stats->failed, (unsigned long long)stats->busy,
+                (unsigned long long)stats->conflict, (unsigned long long)stats->retry_later,
+                (unsigned long long)stats->timeout, (unsigned long long)stats->overloaded,
+                (unsigned long long)stats->stale);
+    }
+}
+
 static int directory_usage(const char *executable)
 {
     fprintf(stderr,
@@ -29,7 +106,9 @@ int main(int argc, char **argv)
 {
     CoreAppIdentityDirectoryServerConfig config;
     CoreAppIdentityDirectoryServer *server;
+    DirectoryMainDiagnostics diagnostics;
     struct sigaction action;
+    bool destroyed;
     bool crash_after_commit = false;
     bool port_file_durability_unknown = false;
 #ifdef CORE_APP_IDENTITY_DIRECTORY_SERVER_TESTING
@@ -38,6 +117,7 @@ int main(int argc, char **argv)
     int status = 0;
     int i;
     memset(&config, 0, sizeof(config));
+    memset(&diagnostics, 0, sizeof(diagnostics));
     for (i = 1; i < argc; ++i) {
         const char *option = argv[i];
         const char **destination = NULL;
@@ -104,16 +184,22 @@ int main(int argc, char **argv)
         sigaction(SIGTERM, &action, NULL) != 0) {
         return 1;
     }
+    config.diagnostic = directory_main_diagnostic;
+    config.diagnostic_user = &diagnostics;
     server = core_app_identity_directory_server_create(&config);
-    if (server == NULL) return 1;
+    if (server == NULL) {
+        directory_main_print_stats(&diagnostics);
+        return 1;
+    }
+    diagnostics.server = server;
 #ifdef CORE_APP_IDENTITY_DIRECTORY_SERVER_TESTING
     core_app_identity_directory_server_set_crash_after_commit_for_test(
         server, crash_after_commit);
     if (request_journal != NULL &&
         !core_app_identity_directory_server_set_request_journal_for_test(
             server, request_journal)) {
-        (void)core_app_identity_directory_server_destroy(server);
-        return 1;
+        status = 1;
+        goto shutdown;
     }
     if (port_file_durability_unknown) {
         core_app_identity_directory_server_inject_port_commit_for_test(
@@ -124,8 +210,8 @@ int main(int argc, char **argv)
     (void)port_file_durability_unknown;
 #endif
     if (!core_app_identity_directory_server_start(server)) {
-        (void)core_app_identity_directory_server_destroy(server);
-        return 1;
+        status = 1;
+        goto shutdown;
     }
     while (g_directory_signal == 0) {
         if (!core_app_identity_directory_server_step(server, 10)) {
@@ -133,7 +219,14 @@ int main(int argc, char **argv)
             break;
         }
     }
+shutdown:
     core_app_identity_directory_server_request_stop(server);
-    if (!core_app_identity_directory_server_destroy(server)) status = 1;
+    diagnostics.stats = core_app_identity_directory_server_stats(server);
+    destroyed = core_app_identity_directory_server_destroy(server);
+    if (!destroyed) {
+        status = 1;
+        diagnostics.stats = core_app_identity_directory_server_stats(server);
+    }
+    directory_main_print_stats(&diagnostics);
     return status;
 }

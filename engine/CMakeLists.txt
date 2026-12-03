@@ -5912,7 +5912,7 @@ endif()
         target_compile_definitions(test_core_app_net_client PRIVATE _POSIX_C_SOURCE=200809L)
         target_link_libraries(test_core_app_net_client PRIVATE core_app_network break_net
             break_online m)
-        foreach(_identity_directory_mode IN ITEMS remote recovery)
+        foreach(_identity_directory_mode IN ITEMS remote recovery concurrent)
             add_test(NAME test_core_app_network_identity_directory_${_identity_directory_mode}
                 COMMAND "${Python3_EXECUTABLE}"
                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_identity_directory_remote.py

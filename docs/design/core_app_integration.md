@@ -2395,3 +2395,13 @@ Task 9 fix round 1 在既有 `CORE_APP_IDENTITY_DIRECTORY_SERVER_TESTING` 域加
 ### 补充（2026-12-03）：level 用户兴趣半径为 0
 
 不传 `--level-user-interest-radius` 时 `level_radius` 为 0，物理位置完全不参与裁剪：非 live 或任意远的 level 用户仍会出现在他人的预测视图中，只有 `--prediction-interest-radius` 的整数半径和同组规则生效。CLI 拒绝显式传 0，所以这只在该选项缺省时出现。该语义由 `level_user_interest_zero_radius_does_not_cull_by_physics` 钉住。
+
+
+### 2026-12-03 终审修复：运行中恢复、bootstrap 期限与并发首登记
+
+- rename 后持久性未知现在由后续有效 RESOLVE 在目录服务 owner 线程触发恢复；每个请求最多调用一次既有 `store_recover`，仍要求可见字节与 pending 完全一致并重新 durable commit。重提交失败、旧内容或合法第三方内容均保留 pending；SNAPSHOT 在恢复前只含 last_confirmed。服务级回归还覆盖了首响应 drain、新 correlation、原 candidate、不同新身份及恢复后 revision 1。
+- bootstrap 的 TCP/TLS/request 检查改用各自 attempt 开始时的 5000 ms 总预算剩余量，不再继承运行期 2000 ms 期限。fake-clock 证明 2500 ms 初始 FULL 单连接成功、5000 ms 边界 TIMEOUT 且输出不变；运行期 2001 ms 超时不变。独立目录进程被 SIGSTOP 到 fake 2500 ms 的 core 接线测试，在开始和 2001 ms 两次确认 core listener 连接失败且 port file 不存在。
+- 独立目录服务新增 initialization、lock、read、commit、recovery、response_send、stop 的阶段/结果计数和变化限流事件。standalone 在正常及失败收尾打印最终计数；stop timeout 保留对象与锁，后续成功停止另计。回调同步运行于 owner 调用路径，CLI 默认值未增加新选项。
+- 新 `test_core_app_network_identity_directory_concurrent` 使用同一目录及两个同时存活的正式 core_app。两个设备进程对同一未知 A 分别形成 initial slot 1/2；目录从已有三条记录的 revision 3 只增至 4，A 只有一条 durable 记录，两个 World 报告随后采用同一实际胜者并继续推进。测试专用 `world-slot` 的 expected=8 仅表示等待 `<HOLD_FILE>.slot` 给出动态偏好，不是产品协议或 CLI 扩展。
+
+本轮 `build-aoi-net -j2` 的 store/store_process/server/wire/client/cache/Remote/transport/adapter/session/TLS 与 remote/recovery/concurrent 共 15/15 通过（24.08 秒）。并发正确实现一次实测 durable A=1，两份 initial 为同一 key 的 1/2，两份 ready/progress 均收敛到 1；故意让已有 key 响应采用后到 candidate 的另一次运行中 durable A=2，core A 客户端退出 1、场景判红。该结果只是 Fedora 本机 loopback，不是跨机器、sanitizer 或 CI 结论。

@@ -52,6 +52,9 @@ struct CoreAppIdentityDirectoryServer {
     DirectoryConnectionState connections[DIRECTORY_CONNECTION_CAPACITY];
     const BreakNetEvent *current_event;
     CoreAppIdentityDirectoryServerStats stats;
+    CoreAppIdentityDirectoryServerResult diagnostic_results[
+        CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_COUNT];
+    bool diagnostic_valid[CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_COUNT];
     bool started;
     atomic_bool stop_requested;
     bool fatal;
@@ -73,6 +76,134 @@ static bool directory_copy(char *out, usize capacity, const char *value, bool re
     if ((required && length == 0u) || length >= capacity) return false;
     memcpy(out, value, length + 1u);
     return true;
+}
+
+static CoreAppIdentityDirectoryServerStageStats *directory_stage_stats(
+    CoreAppIdentityDirectoryServer *server, CoreAppIdentityDirectoryServerStage stage)
+{
+    switch (stage) {
+    case CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_INITIALIZATION:
+        return &server->stats.initialization;
+    case CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_LOCK:
+        return &server->stats.lock;
+    case CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_READ:
+        return &server->stats.read;
+    case CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_COMMIT:
+        return &server->stats.commit;
+    case CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_RECOVERY:
+        return &server->stats.recovery;
+    case CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_RESPONSE_SEND:
+        return &server->stats.response_send;
+    case CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_STOP:
+        return &server->stats.stop;
+    default:
+        return NULL;
+    }
+}
+
+static void directory_observe(CoreAppIdentityDirectoryServer *server,
+                              CoreAppIdentityDirectoryServerStage stage,
+                              CoreAppIdentityDirectoryServerResult result)
+{
+    CoreAppIdentityDirectoryServerStageStats *stats;
+    const BreakIdentityDirectorySnapshot *snapshot;
+    u64 revision = 0u;
+    if (server == NULL || result == CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_NONE ||
+        result >= CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_COUNT) {
+        return;
+    }
+    stats = directory_stage_stats(server, stage);
+    if (stats == NULL) return;
+    switch (result) {
+    case CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_OK:
+        ++stats->ok;
+        break;
+    case CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_FAILED:
+        ++stats->failed;
+        break;
+    case CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_BUSY:
+        ++stats->busy;
+        break;
+    case CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_CONFLICT:
+        ++stats->conflict;
+        break;
+    case CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_RETRY_LATER:
+        ++stats->retry_later;
+        break;
+    case CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_TIMEOUT:
+        ++stats->timeout;
+        break;
+    case CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_OVERLOADED:
+        ++stats->overloaded;
+        break;
+    case CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_STALE:
+        ++stats->stale;
+        break;
+    default:
+        return;
+    }
+    if (server->diagnostic_valid[stage] && server->diagnostic_results[stage] == result) return;
+    server->diagnostic_valid[stage] = true;
+    server->diagnostic_results[stage] = result;
+    if (server->config.diagnostic == NULL) return;
+    if (server->store != NULL) {
+        snapshot = core_app_identity_directory_store_snapshot(server->store);
+        if (snapshot != NULL) revision = snapshot->revision;
+    }
+    server->config.diagnostic(server->config.diagnostic_user, stage, result, revision);
+}
+
+static CoreAppIdentityDirectoryServerResult directory_store_result(
+    CoreAppIdentityDirectoryStoreResult result)
+{
+    switch (result) {
+    case CORE_APP_IDENTITY_DIRECTORY_STORE_OK:
+        return CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_OK;
+    case CORE_APP_IDENTITY_DIRECTORY_STORE_BUSY:
+        return CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_BUSY;
+    case CORE_APP_IDENTITY_DIRECTORY_STORE_CONFLICT:
+        return CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_CONFLICT;
+    case CORE_APP_IDENTITY_DIRECTORY_STORE_RETRY_LATER:
+    case CORE_APP_IDENTITY_DIRECTORY_STORE_CAPACITY_FULL:
+        return CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_RETRY_LATER;
+    default:
+        return CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_FAILED;
+    }
+}
+
+static void directory_observe_store(CoreAppIdentityDirectoryServer *server,
+                                    CoreAppIdentityDirectoryStoreOutcome outcome)
+{
+    CoreAppIdentityDirectoryServerStage stage;
+    if (outcome.stage == CORE_APP_IDENTITY_DIRECTORY_STORE_STAGE_NONE && outcome.changed) {
+        stage = CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_COMMIT;
+        directory_observe(server, stage, directory_store_result(outcome.result));
+        return;
+    }
+    switch (outcome.stage) {
+    case CORE_APP_IDENTITY_DIRECTORY_STORE_STAGE_LOCK:
+        stage = CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_LOCK;
+        break;
+    case CORE_APP_IDENTITY_DIRECTORY_STORE_STAGE_READ:
+    case CORE_APP_IDENTITY_DIRECTORY_STORE_STAGE_PARSE:
+    case CORE_APP_IDENTITY_DIRECTORY_STORE_STAGE_CLOSE:
+        stage = CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_READ;
+        break;
+    case CORE_APP_IDENTITY_DIRECTORY_STORE_STAGE_WRITE:
+    case CORE_APP_IDENTITY_DIRECTORY_STORE_STAGE_COMMIT:
+        stage = CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_COMMIT;
+        break;
+    case CORE_APP_IDENTITY_DIRECTORY_STORE_STAGE_RECOVER:
+        stage = CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_RECOVERY;
+        break;
+    case CORE_APP_IDENTITY_DIRECTORY_STORE_STAGE_OPEN:
+    case CORE_APP_IDENTITY_DIRECTORY_STORE_STAGE_RANDOM:
+        stage = CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_INITIALIZATION;
+        break;
+    default:
+        return;
+    }
+    directory_observe(server, stage, directory_store_result(outcome.result));
 }
 
 #ifdef CORE_APP_IDENTITY_DIRECTORY_SERVER_TESTING
@@ -270,14 +401,19 @@ static DirectoryConnectionState *directory_message_connection(
 static void directory_handle_send_result(CoreAppIdentityDirectoryServer *server,
                                          u64 key, u64 epoch, BreakNetSendResult sent)
 {
-    if (sent == BREAK_NET_SEND_OK) return;
+    CoreAppIdentityDirectoryServerResult result = CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_OK;
     if (sent == BREAK_NET_SEND_OVERLOAD) {
         ++server->stats.overloaded;
+        result = CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_OVERLOADED;
     } else if (sent == BREAK_NET_SEND_STALE) {
         ++server->stats.stale_dropped;
-    } else if (sent == BREAK_NET_SEND_INVALID) {
-        ++server->stats.protocol_errors;
+        result = CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_STALE;
+    } else if (sent != BREAK_NET_SEND_OK) {
+        if (sent == BREAK_NET_SEND_INVALID) ++server->stats.protocol_errors;
+        result = CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_FAILED;
     }
+    directory_observe(server, CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_RESPONSE_SEND, result);
+    if (sent == BREAK_NET_SEND_OK) return;
     directory_close_connection(server, key, epoch);
 }
 
@@ -349,6 +485,7 @@ static bool directory_on_resolve(BreakConnectionKey key, const BreakNetOwnedMess
     BreakIdentityDirectoryResolveResult result;
     BreakIdentityDirectoryRecord record;
     CoreAppIdentityDirectoryStoreOutcome outcome;
+    bool recovery_attempted = false;
     const BreakIdentityDirectorySnapshot *confirmed;
     BreakNetSendResult sent;
     if (connection == NULL) return true;
@@ -376,8 +513,19 @@ static bool directory_on_resolve(BreakConnectionKey key, const BreakNetOwnedMess
     }
 #endif
     memset(&record, 0, sizeof(record));
+    if (core_app_identity_directory_store_needs_recovery(server->store)) {
+        CoreAppIdentityDirectoryStoreOutcome recovery =
+            core_app_identity_directory_store_recover(server->store);
+        recovery_attempted = true;
+        directory_observe_store(server, recovery);
+    }
     outcome = core_app_identity_directory_store_resolve(server->store, request.key_id,
                                                         request.candidate_slot, &record);
+    if ((!recovery_attempted || outcome.stage != CORE_APP_IDENTITY_DIRECTORY_STORE_STAGE_RECOVER) &&
+        (outcome.changed || (outcome.result != CORE_APP_IDENTITY_DIRECTORY_STORE_OK &&
+                             outcome.result != CORE_APP_IDENTITY_DIRECTORY_STORE_CAPACITY_FULL))) {
+        directory_observe_store(server, outcome);
+    }
     confirmed = core_app_identity_directory_store_snapshot(server->store);
     memset(&result, 0, sizeof(result));
     memcpy(result.key_id, request.key_id, 8u);
@@ -593,6 +741,8 @@ CoreAppIdentityDirectoryServer *core_app_identity_directory_server_create(
     server->config.storage = server->storage;
     server->config.port_file = server->port_file[0] != '\0' ? server->port_file : NULL;
     server->config.initialize = config->initialize;
+    server->config.diagnostic = config->diagnostic;
+    server->config.diagnostic_user = config->diagnostic_user;
 
     memset(&store_config, 0, sizeof(store_config));
     store_config.path = server->storage;
@@ -600,9 +750,14 @@ CoreAppIdentityDirectoryServer *core_app_identity_directory_server_create(
     server->store = core_app_identity_directory_store_create(&store_config, &store_outcome);
     if (server->store == NULL ||
         store_outcome.result != CORE_APP_IDENTITY_DIRECTORY_STORE_OK) {
+        directory_observe_store(server, store_outcome);
+        directory_observe(server, CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_INITIALIZATION,
+                          CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_FAILED);
         free(server);
         return NULL;
     }
+    directory_observe(server, CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_INITIALIZATION,
+                      CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_OK);
     break_identity_directory_message_registry(&server->registry);
     memset(&reactor_config, 0, sizeof(reactor_config));
     reactor_config.drive_mode = BREAK_NET_DRIVE_STEP;
@@ -635,6 +790,8 @@ CoreAppIdentityDirectoryServer *core_app_identity_directory_server_create(
         !break_session_manager_set_message_handler(
             server->manager, BREAK_NET_MESSAGE_ID_IDENTITY_DIRECTORY_SNAPSHOT,
             directory_on_snapshot, server)) {
+        directory_observe(server, CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_INITIALIZATION,
+                          CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_FAILED);
         break_session_manager_destroy(server->manager);
         break_net_reactor_destroy(server->reactor);
         (void)core_app_identity_directory_store_destroy(server->store);
@@ -642,6 +799,13 @@ CoreAppIdentityDirectoryServer *core_app_identity_directory_server_create(
         return NULL;
     }
     return server;
+}
+
+static bool directory_start_failed(CoreAppIdentityDirectoryServer *server)
+{
+    directory_observe(server, CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_INITIALIZATION,
+                      CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_FAILED);
+    return false;
 }
 
 bool core_app_identity_directory_server_start(CoreAppIdentityDirectoryServer *server)
@@ -652,18 +816,19 @@ bool core_app_identity_directory_server_start(CoreAppIdentityDirectoryServer *se
     BreakNetRateLimitConfig limits;
     char host[64];
     int port;
-    if (server == NULL || server->started || server->stop_requested || server->fatal ||
+    if (server == NULL) return false;
+    if (server->started || server->stop_requested || server->fatal ||
         !directory_parse_bind(server->bind, host, sizeof(host), &port)) {
-        return false;
+        return directory_start_failed(server);
     }
 #ifdef CORE_APP_IDENTITY_DIRECTORY_SERVER_TESTING
     if (server->request_journal_path[0] != '\0' && server->request_journal == NULL) {
         server->request_journal = fopen(server->request_journal_path, "wb");
-        if (server->request_journal == NULL) return false;
+        if (server->request_journal == NULL) return directory_start_failed(server);
         if (setvbuf(server->request_journal, NULL, _IONBF, 0) != 0) {
             (void)fclose(server->request_journal);
             server->request_journal = NULL;
-            return false;
+            return directory_start_failed(server);
         }
     }
 #endif
@@ -672,7 +837,9 @@ bool core_app_identity_directory_server_start(CoreAppIdentityDirectoryServer *se
     if (status == SNOW_OK) status = SnowEndpointSetPort(endpoint, port);
     if (status == SNOW_OK) status = SnowAcceptorCreate(endpoint, &server->acceptor);
     SnowEndpointDestroy(endpoint);
-    if (status != SNOW_OK || SnowAcceptorBind(server->acceptor, 64) != SNOW_OK) return false;
+    if (status != SNOW_OK || SnowAcceptorBind(server->acceptor, 64) != SNOW_OK) {
+        return directory_start_failed(server);
+    }
 
     memset(&tls, 0, sizeof(tls));
     tls.cert_file = server->tls_cert;
@@ -689,11 +856,11 @@ bool core_app_identity_directory_server_start(CoreAppIdentityDirectoryServer *se
         !break_net_reactor_set_acceptor(server->reactor, server->acceptor) ||
         !break_net_reactor_start(server->reactor) ||
         !break_net_reactor_is_ready(server->reactor)) {
-        return false;
+        return directory_start_failed(server);
     }
     if (!directory_write_port_file(server)) {
         if (server->port_file[0] != '\0') (void)remove(server->port_file);
-        return false;
+        return directory_start_failed(server);
     }
     server->started = true;
     return true;
@@ -737,6 +904,8 @@ bool core_app_identity_directory_server_destroy(CoreAppIdentityDirectoryServer *
     core_app_identity_directory_server_request_stop(server);
     if (server->reactor != NULL &&
         !break_net_reactor_stop(server->reactor, DIRECTORY_STOP_TIMEOUT_MS)) {
+        directory_observe(server, CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_STOP,
+                          CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_TIMEOUT);
         return false;
     }
     if (server->port_file_written) {
@@ -750,12 +919,16 @@ bool core_app_identity_directory_server_destroy(CoreAppIdentityDirectoryServer *
         !core_app_identity_directory_store_destroy(server->store)) {
         ok = false;
     }
+    server->store = NULL;
 #ifdef CORE_APP_IDENTITY_DIRECTORY_SERVER_TESTING
     if (server->request_journal != NULL) {
         if (fclose(server->request_journal) != 0) ok = false;
         server->request_journal = NULL;
     }
 #endif
+    directory_observe(server, CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_STOP,
+                      ok ? CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_OK
+                         : CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_FAILED);
     free(server);
     return ok;
 }

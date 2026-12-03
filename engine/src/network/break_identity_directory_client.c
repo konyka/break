@@ -70,6 +70,7 @@ struct BreakIdentityDirectoryClient {
     u32 event_count;
     bool bootstrap_active;
     bool bootstrap_complete;
+    u64 bootstrap_started_ms;
     BreakIdentityDirectorySnapshot bootstrap_snapshot;
     BreakIdentityDirectoryClientStats statistics;
 #ifdef BREAK_NET_TESTING
@@ -494,6 +495,14 @@ static BreakIdentityDirectoryClientResult directory_process_frames(
     return BREAK_IDENTITY_DIRECTORY_CLIENT_OK;
 }
 
+static u64 directory_attempt_timeout_ms(const BreakIdentityDirectoryClient *client,
+                                        u64 attempt_started_ms)
+{
+    if (!client->bootstrap_active) return DIRECTORY_CONNECTION_TIMEOUT_MS;
+    return DIRECTORY_BOOTSTRAP_TIMEOUT_MS -
+           (attempt_started_ms - client->bootstrap_started_ms);
+}
+
 static BreakIdentityDirectoryClientResult directory_step_ready(
     BreakIdentityDirectoryClient *client, u64 now_ms)
 {
@@ -505,7 +514,8 @@ static BreakIdentityDirectoryClientResult directory_step_ready(
             ++client->statistics.clock_failures;
             return directory_fail(client, BREAK_IDENTITY_DIRECTORY_CLIENT_CLOCK_FAILED);
         }
-        if (now_ms - client->request_started_ms >= DIRECTORY_CONNECTION_TIMEOUT_MS) {
+        if (now_ms - client->request_started_ms >=
+            directory_attempt_timeout_ms(client, client->request_started_ms)) {
             return directory_fail(client, BREAK_IDENTITY_DIRECTORY_CLIENT_TIMEOUT);
         }
     }
@@ -562,7 +572,8 @@ static BreakIdentityDirectoryClientResult directory_step_at(
             ++client->statistics.clock_failures;
             return directory_fail(client, BREAK_IDENTITY_DIRECTORY_CLIENT_CLOCK_FAILED);
         }
-        if (now_ms - client->connection_started_ms >= DIRECTORY_CONNECTION_TIMEOUT_MS) {
+        if (now_ms - client->connection_started_ms >=
+            directory_attempt_timeout_ms(client, client->connection_started_ms)) {
             return directory_fail(client, BREAK_IDENTITY_DIRECTORY_CLIENT_TIMEOUT);
         }
     }
@@ -689,6 +700,7 @@ BreakIdentityDirectoryClientResult break_identity_directory_client_bootstrap(
         client->bootstrap_active = false;
         return directory_fail(client, BREAK_IDENTITY_DIRECTORY_CLIENT_CLOCK_FAILED);
     }
+    client->bootstrap_started_ms = started_ms;
     for (;;) {
         u64 now_ms;
         BreakIdentityDirectoryClientResult result;

@@ -227,6 +227,13 @@ def start_core(name, directory_port, poll_ms=1):
     return child
 
 
+def set_dynamic_expected_slot(child, slot):
+    path = WORK_DIR / f"{child.name}.hold.slot"
+    temporary = WORK_DIR / f"{child.name}.hold.slot.tmp"
+    temporary.write_text(f"{slot}\n", encoding="ascii")
+    temporary.replace(path)
+
+
 def start_client(name, port_file, identity, expected_slot):
     env = os.environ.copy()
     env["CORE_APP_TEST_KEY_ID"] = IDENTITIES[identity]
@@ -454,6 +461,16 @@ def expect_store(revision, identities):
             raise AssertionError(f"directory preference for {identity} is not {slot}")
 
 
+def expect_store_exact(revision, identities):
+    actual_revision, records = read_store()
+    expected = {IDENTITIES[identity]: slot for identity, slot in identities.items()}
+    if actual_revision != revision or records != expected:
+        raise AssertionError(
+            f"directory state revision={actual_revision} records={len(records)}, "
+            f"expected revision={revision} records={len(expected)}"
+        )
+
+
 def wait_store(revision, identities):
     def ready():
         try:
@@ -631,6 +648,101 @@ def execute_remote_steps():
     print((WORK_DIR / "scenario.summary").read_text(encoding="ascii"), end="")
 
 
+def execute_concurrent_steps():
+    prepare_fixture()
+    directory, directory_port, directory_port_file = start_directory(
+        "directory_concurrent", initialize=True
+    )
+    core_a = start("concurrent_core_a", core_arguments("concurrent_core_a", directory_port))
+    core_b = start("concurrent_core_b", core_arguments("concurrent_core_b", directory_port))
+    core_a_port = WORK_DIR / "concurrent_core_a.port"
+    core_b_port = WORK_DIR / "concurrent_core_b.port"
+    wait_port(core_a, core_a_port)
+    wait_port(core_b, core_b_port)
+    expect_store_exact(0, {})
+
+    a_b = start_client("concurrent_a_b", core_a_port, "b", 0)
+    b_c = start_client("concurrent_b_c", core_b_port, "c", 0)
+    b_d = start_client("concurrent_b_d", core_b_port, "d", 1)
+    expect_client_ready(a_b, "b", 0)
+    expect_client_ready(b_c, "c", 0)
+    expect_client_ready(b_d, "d", 1)
+    expect_store_exact(3, {"b": 0, "c": 0, "d": 1})
+
+    target_a = start_client("concurrent_a_identity", core_a_port, "a", 8)
+    target_b = start_client("concurrent_b_identity", core_b_port, "a", 8)
+    wait_report("concurrent_a_identity", ".initial", 1, "a", child=target_a)
+    wait_report("concurrent_b_identity", ".initial", 2, "a", child=target_b)
+    for target in (target_a, target_b):
+        wait_for(
+            f"{target.name} authenticated World progress",
+            lambda target=target: (
+                (read_report(target.name, ".progress") or {}).get("identity")
+                == IDENTITIES["a"]
+                and (read_report(target.name, ".progress") or {}).get("packets", 0) >= 2
+            ),
+            children=(target, core_a, core_b),
+        )
+
+    def committed():
+        try:
+            revision, records = read_store()
+        except (OSError, AssertionError):
+            return False
+        return (
+            revision == 4
+            and len(records) == 4
+            and records.get(IDENTITIES["a"]) in (1, 2)
+        )
+
+    wait_for(
+        "one concurrent A record and one revision increment",
+        committed,
+        children=(target_a, target_b, core_a, core_b),
+    )
+    _, records = read_store()
+    winner = records[IDENTITIES["a"]]
+    expect_store_exact(4, {"a": winner, "b": 0, "c": 0, "d": 1})
+    set_dynamic_expected_slot(target_a, winner)
+    set_dynamic_expected_slot(target_b, winner)
+
+    d_released = False
+    if winner == 1:
+        release_client(b_d)
+        d_released = True
+    wait_report("concurrent_a_identity", ".ready", winner, "a", child=target_a)
+    wait_report("concurrent_b_identity", ".ready", winner, "a", child=target_b)
+    for target in (target_a, target_b):
+        before = progress_packets(target)
+        set_progress_enabled(target, True)
+        wait_progress_increase(target, "a", winner, before)
+        set_progress_enabled(target, False)
+    expect_store_exact(4, {"a": winner, "b": 0, "c": 0, "d": 1})
+
+    release_client(target_a)
+    release_client(target_b)
+    release_client(a_b)
+    release_client(b_c)
+    if not d_released:
+        release_client(b_d)
+    wait_process(core_a, timeout=60)
+    wait_process(core_b, timeout=60)
+    expect_port_removed(core_a_port)
+    expect_port_removed(core_b_port)
+    expect_remote_trace(core_a, 2, 2, 2)
+    expect_remote_trace(core_b, 3, 3, 3)
+    expect_store_exact(4, {"a": winner, "b": 0, "c": 0, "d": 1})
+    terminate_process(directory)
+    expect_port_removed(directory_port_file)
+    (WORK_DIR / "scenario.summary").write_text(
+        f"concurrent: two live cores; A initial slots=1/2; durable A={winner}; "
+        "revision 3->4 exactly once; one A record; both dynamic World reports "
+        "converged and progressed; directory mTLS and device TLS+AUTH-v2 verified\n",
+        encoding="ascii",
+    )
+    print((WORK_DIR / "scenario.summary").read_text(encoding="ascii"), end="")
+
+
 def write_capacity_store():
     text = STORAGE.read_text(encoding="ascii")
     epoch_match = re.search(r"^epoch ([0-9a-f]{32})$", text, re.MULTILINE)
@@ -802,7 +914,7 @@ def execute_recovery_steps():
 def main():
     global ARGS, WORK_DIR, CERT_DIR, STORAGE
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", choices=("remote", "recovery"), required=True)
+    parser.add_argument("--mode", choices=("remote", "recovery", "concurrent"), required=True)
     parser.add_argument("--work-dir", type=Path, required=True)
     parser.add_argument("--directory", type=Path, required=True)
     parser.add_argument("--core-app", type=Path, required=True)
@@ -822,6 +934,8 @@ def main():
     try:
         if ARGS.mode == "remote":
             execute_remote_steps()
+        elif ARGS.mode == "concurrent":
+            execute_concurrent_steps()
         else:
             execute_recovery_steps()
         assert_no_sensitive_material()

@@ -36,6 +36,7 @@ typedef struct DirectoryFixture {
     char storage[256];
     char lock_path[288];
     char port_file[288];
+    char diagnostic_log[256];
     char server_cert[256];
     char server_key[256];
     char client_cert[256];
@@ -46,6 +47,64 @@ typedef struct DirectoryFixture {
     CoreAppIdentityDirectoryServerConfig config;
     CoreAppIdentityDirectoryServer *server;
 } DirectoryFixture;
+
+typedef struct DirectoryDiagnosticCapture {
+    CoreAppIdentityDirectoryServer *server;
+    CoreAppIdentityDirectoryServerStage stages[128];
+    CoreAppIdentityDirectoryServerResult results[128];
+    u64 revisions[128];
+    u32 count;
+    CoreAppIdentityDirectoryServerStats stats;
+} DirectoryDiagnosticCapture;
+
+static void directory_capture_diagnostic(void *user, CoreAppIdentityDirectoryServerStage stage,
+                                         CoreAppIdentityDirectoryServerResult result,
+                                         u64 revision)
+{
+    DirectoryDiagnosticCapture *capture = (DirectoryDiagnosticCapture *)user;
+    if (capture->count < 128u) {
+        capture->stages[capture->count] = stage;
+        capture->results[capture->count] = result;
+        capture->revisions[capture->count] = revision;
+        ++capture->count;
+    }
+    if (capture->server != NULL) {
+        capture->stats = core_app_identity_directory_server_stats(capture->server);
+    }
+}
+
+static u32 directory_capture_count(const DirectoryDiagnosticCapture *capture,
+                                   CoreAppIdentityDirectoryServerStage stage,
+                                   CoreAppIdentityDirectoryServerResult result)
+{
+    u32 count = 0u;
+    for (u32 i = 0u; i < capture->count; ++i) {
+        if (capture->stages[i] == stage && capture->results[i] == result) ++count;
+    }
+    return count;
+}
+
+static void directory_capture_reset(DirectoryDiagnosticCapture *capture)
+{
+    CoreAppIdentityDirectoryServer *server = capture->server;
+    memset(capture, 0, sizeof(*capture));
+    capture->server = server;
+}
+
+static void directory_fixture_capture(DirectoryFixture *fixture,
+                                      DirectoryDiagnosticCapture *capture)
+{
+    memset(capture, 0, sizeof(*capture));
+    fixture->config.diagnostic = directory_capture_diagnostic;
+    fixture->config.diagnostic_user = capture;
+}
+
+static void directory_capture_bind(DirectoryDiagnosticCapture *capture,
+                                   CoreAppIdentityDirectoryServer *server)
+{
+    capture->server = server;
+    if (server != NULL) capture->stats = core_app_identity_directory_server_stats(server);
+}
 
 typedef struct DirectoryClient {
     int fd;
@@ -128,7 +187,8 @@ static void directory_fixture_init(DirectoryFixture *fixture, const char *name)
     (void)test_tmp(base, sizeof(base), name);
     if (snprintf(fixture->storage, sizeof(fixture->storage), "%s.directory", base) <= 0 ||
         snprintf(fixture->lock_path, sizeof(fixture->lock_path), "%s.lock", fixture->storage) <= 0 ||
-        snprintf(fixture->port_file, sizeof(fixture->port_file), "%s.port", base) <= 0) {
+        snprintf(fixture->port_file, sizeof(fixture->port_file), "%s.port", base) <= 0 ||
+        snprintf(fixture->diagnostic_log, sizeof(fixture->diagnostic_log), "%s.log", base) <= 0) {
         abort();
     }
     directory_path(fixture->server_cert, sizeof(fixture->server_cert), DIRECTORY_TEST_CERTS,
@@ -147,6 +207,7 @@ static void directory_fixture_init(DirectoryFixture *fixture, const char *name)
     (void)remove(fixture->storage);
     (void)remove(fixture->lock_path);
     (void)remove(fixture->port_file);
+    (void)remove(fixture->diagnostic_log);
     fixture->config.bind = "127.0.0.1:0";
     fixture->config.tls_cert = fixture->server_cert;
     fixture->config.tls_key = fixture->server_key;
@@ -173,6 +234,7 @@ static bool directory_fixture_destroy(DirectoryFixture *fixture)
     if (remove(fixture->storage) != 0 && errno != ENOENT) ok = false;
     if (remove(fixture->lock_path) != 0 && errno != ENOENT) ok = false;
     if (remove(fixture->port_file) != 0 && errno != ENOENT) ok = false;
+    if (remove(fixture->diagnostic_log) != 0 && errno != ENOENT) ok = false;
     return ok;
 }
 
@@ -447,6 +509,96 @@ static bool directory_poll_resolve(BreakNetReactor *reactor, u64 expected_key,
     return ok;
 }
 
+static bool directory_queue_snapshot(CoreAppIdentityDirectoryServer *server, u64 key, u64 epoch,
+                                     u64 correlation,
+                                     const BreakIdentityDirectorySnapshotRequest *request)
+{
+    u8 payload[BREAK_IDENTITY_DIRECTORY_SNAPSHOT_REQUEST_SIZE];
+    return break_identity_directory_encode_snapshot_request(request, payload, sizeof(payload)) &&
+           core_app_identity_directory_server_message_for_test(
+               server, key, epoch, BREAK_NET_MESSAGE_ID_IDENTITY_DIRECTORY_SNAPSHOT,
+               (u32)correlation, correlation, payload, sizeof(payload));
+}
+
+static bool directory_poll_snapshot(BreakNetReactor *reactor, u64 expected_key,
+                                    u64 expected_correlation,
+                                    BreakIdentityDirectorySnapshotResult *out_result)
+{
+    BreakNetOwnedMessage message;
+    BreakIdentityDirectorySnapshotResult result;
+    u64 sent_key = 0u;
+    bool ok;
+    memset(&message, 0, sizeof(message));
+    memset(&result, 0, sizeof(result));
+    ok = break_net_reactor_poll_outbound_for_test(reactor, &sent_key, &message) ==
+             BREAK_NET_EVENT_OK &&
+         sent_key == expected_key && message.correlation_id == expected_correlation &&
+         message.message_id == BREAK_NET_MESSAGE_ID_IDENTITY_DIRECTORY_SNAPSHOT_RESULT &&
+         break_identity_directory_decode_snapshot_result(message.data, message.size, &result);
+    break_net_message_release(&message);
+    if (ok) *out_result = result;
+    return ok;
+}
+
+static bool directory_read_store(const DirectoryFixture *fixture, char *out, usize capacity,
+                                 usize *out_size)
+{
+    FILE *file = fopen(fixture->storage, "rb");
+    usize size;
+    if (file == NULL) return false;
+    size = fread(out, 1u, capacity, file);
+    if (ferror(file) || !feof(file) || fclose(file) != 0) return false;
+    *out_size = size;
+    return true;
+}
+
+static bool directory_write_store(const DirectoryFixture *fixture, const char *text, usize size)
+{
+    FILE *file = fopen(fixture->storage, "wb");
+    bool ok;
+    if (file == NULL) return false;
+    ok = fwrite(text, 1u, size, file) == size && fflush(file) == 0 &&
+         fsync(fileno(file)) == 0;
+    return fclose(file) == 0 && ok;
+}
+
+static bool directory_write_third_party_store(const DirectoryFixture *fixture)
+{
+    static const char hex[] = "0123456789abcdef";
+    const BreakIdentityDirectorySnapshot *confirmed = core_app_identity_directory_store_snapshot(
+        core_app_identity_directory_server_store_for_test(fixture->server));
+    BreakIdentityDirectorySnapshot third = *confirmed;
+    char epoch[33];
+    char hash[65];
+    char text[512];
+    int size;
+    third.count = 1u;
+    third.revision = 1u;
+    memcpy(third.records[0].key_id, "device0c", 8u);
+    third.records[0].preferred_slot = 6u;
+    if (!break_identity_directory_compute_hash(&third.epoch, third.revision, third.records,
+                                               third.count, &third.hash)) {
+        return false;
+    }
+    for (u32 i = 0u; i < 16u; ++i) {
+        epoch[i * 2u] = hex[third.epoch.bytes[i] >> 4u];
+        epoch[i * 2u + 1u] = hex[third.epoch.bytes[i] & 0x0fu];
+    }
+    epoch[32] = '\0';
+    for (u32 i = 0u; i < 32u; ++i) {
+        hash[i * 2u] = hex[third.hash.bytes[i] >> 4u];
+        hash[i * 2u + 1u] = hex[third.hash.bytes[i] & 0x0fu];
+    }
+    hash[64] = '\0';
+    size = snprintf(text, sizeof(text),
+                    "# core_app remote identity directory 1\n"
+                    "epoch %s\nrevision 1\nsha256 %s\n"
+                    "6465766963653063 6\n",
+                    epoch, hash);
+    return size > 0 && (usize)size < sizeof(text) &&
+           directory_write_store(fixture, text, (usize)size);
+}
+
 TEST(identity_directory_config_and_cipher_passthrough)
 {
     BreakNetReactorConfig reactor_config;
@@ -481,6 +633,69 @@ TEST(identity_directory_config_and_cipher_passthrough)
     break_net_reactor_destroy(default_reactor);
     break_net_reactor_destroy(bad_cipher_reactor);
     break_net_reactor_destroy(directory_reactor);
+}
+
+TEST(identity_directory_diagnostics_distinguish_initialization_lock_and_read)
+{
+    DirectoryFixture fixture;
+    DirectoryFixture second;
+    DirectoryDiagnosticCapture capture;
+    DirectoryDiagnosticCapture second_capture;
+    CoreAppIdentityDirectoryServerStats stats;
+    u32 idle_events;
+    directory_fixture_init(&fixture, "directory_diagnostics_init");
+    directory_fixture_capture(&fixture, &capture);
+    ASSERT_TRUE(directory_fixture_start(&fixture));
+    directory_capture_bind(&capture, fixture.server);
+    ASSERT_EQ(directory_capture_count(
+                  &capture, CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_INITIALIZATION,
+                  CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_OK),
+              1u);
+    stats = core_app_identity_directory_server_stats(fixture.server);
+    ASSERT_EQ(stats.initialization.ok, 1u);
+    idle_events = capture.count;
+    for (u32 i = 0u; i < 10u; ++i) {
+        ASSERT_TRUE(core_app_identity_directory_server_step(fixture.server, 0));
+    }
+    ASSERT_EQ(capture.count, idle_events);
+
+    directory_fixture_init(&second, "directory_diagnostics_lock");
+    second.config.storage = fixture.storage;
+    second.config.initialize = false;
+    directory_fixture_capture(&second, &second_capture);
+    second.server = core_app_identity_directory_server_create(&second.config);
+    ASSERT_TRUE(second.server == NULL);
+    ASSERT_EQ(directory_capture_count(&second_capture,
+                                      CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_LOCK,
+                                      CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_BUSY),
+              1u);
+    ASSERT_EQ(directory_capture_count(
+                  &second_capture, CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_INITIALIZATION,
+                  CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_FAILED),
+              1u);
+
+    core_app_identity_directory_server_request_stop(fixture.server);
+    ASSERT_TRUE(core_app_identity_directory_server_destroy(fixture.server));
+    fixture.server = NULL;
+    ASSERT_EQ(directory_capture_count(&capture, CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_STOP,
+                                      CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_OK),
+              1u);
+    ASSERT_EQ(capture.stats.stop.ok, 1u);
+    capture.server = NULL;
+    directory_capture_reset(&capture);
+    ASSERT_TRUE(directory_write_store(&fixture, "broken\n", 7u));
+    fixture.config.initialize = false;
+    fixture.server = core_app_identity_directory_server_create(&fixture.config);
+    ASSERT_TRUE(fixture.server == NULL);
+    ASSERT_EQ(directory_capture_count(&capture, CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_READ,
+                                      CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_FAILED),
+              1u);
+    ASSERT_EQ(directory_capture_count(
+                  &capture, CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_INITIALIZATION,
+                  CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_FAILED),
+              1u);
+    ASSERT_TRUE(directory_fixture_destroy(&second));
+    ASSERT_TRUE(directory_fixture_destroy(&fixture));
 }
 
 TEST(identity_directory_mtls_resolve_snapshot_and_idempotence)
@@ -675,11 +890,14 @@ TEST(identity_directory_outbound_overload_closes_without_rolling_back_commit)
     DirectoryFixture fixture;
     BreakNetReactor *reactor;
     CoreAppIdentityDirectoryServerStats stats;
+    DirectoryDiagnosticCapture capture;
     u8 response[BREAK_IDENTITY_DIRECTORY_RESOLVE_RESULT_SIZE] = {0};
     const u64 key = 0x51u;
     u32 i;
     directory_fixture_init(&fixture, "directory_outbound_overload");
+    directory_fixture_capture(&fixture, &capture);
     ASSERT_TRUE(directory_fixture_start(&fixture));
+    directory_capture_bind(&capture, fixture.server);
     reactor = core_app_identity_directory_server_reactor_for_test(fixture.server);
     ASSERT_TRUE(break_net_reactor_add_identity_with_epoch_for_test(reactor, key, 31u, NULL));
     core_app_identity_directory_server_opened_for_test(fixture.server, key, 31u);
@@ -699,6 +917,11 @@ TEST(identity_directory_outbound_overload_closes_without_rolling_back_commit)
     core_app_identity_directory_server_process_events_for_test(fixture.server);
     stats = core_app_identity_directory_server_stats(fixture.server);
     ASSERT_EQ(stats.overloaded, 1u);
+    ASSERT_EQ(stats.response_send.overloaded, 1u);
+    ASSERT_EQ(directory_capture_count(
+                  &capture, CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_RESPONSE_SEND,
+                  CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_OVERLOADED),
+              1u);
     ASSERT_EQ(directory_fixture_revision(&fixture), 2u);
     ASSERT_EQ(break_net_reactor_outbound_count(reactor), BREAK_NET_OUTBOUND_QUEUE_CAPACITY);
     ASSERT_TRUE(break_net_reactor_close_requested_for_test(reactor, key));
@@ -731,6 +954,164 @@ TEST(identity_directory_unknown_durability_returns_retry_later)
     stats = core_app_identity_directory_server_stats(fixture.server);
     ASSERT_EQ(stats.resolve_ok, 0u);
     ASSERT_EQ(stats.storage_retries, 1u);
+    ASSERT_TRUE(directory_fixture_destroy(&fixture));
+}
+
+static bool directory_service_resolve(DirectoryFixture *fixture, BreakNetReactor *reactor,
+                                      u64 key, u64 epoch, u64 correlation, const u8 key_id[8],
+                                      u32 candidate, BreakIdentityDirectoryResolveResult *result)
+{
+    bool ok = directory_queue_resolve(fixture->server, key, epoch, correlation, key_id, candidate);
+    core_app_identity_directory_server_process_events_for_test(fixture->server);
+    ok = directory_poll_resolve(reactor, key, correlation, result) && ok;
+    core_app_identity_directory_server_drained_for_test(fixture->server, key, epoch);
+    return ok;
+}
+
+TEST(identity_directory_unknown_durability_recovers_in_running_service)
+{
+    DirectoryFixture fixture;
+    BreakNetReactor *reactor;
+    CoreAppIdentityDirectoryStore *store;
+    BreakIdentityDirectoryResolveResult resolve;
+    BreakIdentityDirectorySnapshotResult snapshot;
+    BreakIdentityDirectorySnapshotRequest snapshot_request;
+    DirectoryDiagnosticCapture capture;
+    CoreAppIdentityDirectoryServerStats stats;
+    static char old_text[32769];
+    static char pending_text[32769];
+    static char third_text[32769];
+    static char visible_text[32769];
+    usize old_size = 0u;
+    usize pending_size = 0u;
+    usize third_size = 0u;
+    usize visible_size = 0u;
+    const u64 key = 0x62u;
+    directory_fixture_init(&fixture, "directory_service_recovery");
+    directory_fixture_capture(&fixture, &capture);
+    ASSERT_TRUE(directory_fixture_start(&fixture));
+    directory_capture_bind(&capture, fixture.server);
+    reactor = core_app_identity_directory_server_reactor_for_test(fixture.server);
+    store = core_app_identity_directory_server_store_for_test(fixture.server);
+    ASSERT_TRUE(directory_read_store(&fixture, old_text, sizeof(old_text), &old_size));
+    ASSERT_TRUE(break_net_reactor_add_identity_with_epoch_for_test(reactor, key, 42u, NULL));
+    core_app_identity_directory_server_opened_for_test(fixture.server, key, 42u);
+
+    core_app_identity_directory_store_inject_commit_for_test(
+        store, PLATFORM_ATOMIC_RENAMED_DURABILITY_UNKNOWN);
+    ASSERT_TRUE(directory_service_resolve(&fixture, reactor, key, 42u, 0x1001u,
+                                          (const u8 *)"device0a", 4u, &resolve));
+    ASSERT_EQ(resolve.status, BREAK_IDENTITY_DIRECTORY_RETRY_LATER);
+    ASSERT_EQ(resolve.revision, 0u);
+    ASSERT_TRUE(core_app_identity_directory_store_needs_recovery(store));
+    stats = core_app_identity_directory_server_stats(fixture.server);
+    ASSERT_EQ(stats.commit.retry_later, 1u);
+    ASSERT_EQ(stats.response_send.ok, 1u);
+    ASSERT_EQ(directory_capture_count(&capture, CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_COMMIT,
+                                      CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_RETRY_LATER),
+              1u);
+    ASSERT_TRUE(directory_read_store(&fixture, pending_text, sizeof(pending_text), &pending_size));
+    ASSERT_TRUE(pending_size != old_size || memcmp(pending_text, old_text, old_size) != 0);
+
+    memset(&snapshot_request, 0, sizeof(snapshot_request));
+    snapshot_request.epoch.bytes[0] = 0xffu;
+    snapshot_request.known_hash.bytes[0] = 0xffu;
+    core_app_identity_directory_store_inject_commit_for_test(
+        store, PLATFORM_ATOMIC_NOT_COMMITTED_TARGET_UNCHANGED);
+    ASSERT_TRUE(directory_queue_snapshot(fixture.server, key, 42u, 0x1002u, &snapshot_request));
+    core_app_identity_directory_server_process_events_for_test(fixture.server);
+    ASSERT_TRUE(directory_poll_snapshot(reactor, key, 0x1002u, &snapshot));
+    core_app_identity_directory_server_drained_for_test(fixture.server, key, 42u);
+    ASSERT_EQ(snapshot.status, BREAK_IDENTITY_DIRECTORY_OK);
+    ASSERT_EQ(snapshot.snapshot.revision, 0u);
+    ASSERT_EQ(snapshot.snapshot.count, 0u);
+    ASSERT_TRUE(core_app_identity_directory_store_needs_recovery(store));
+
+    core_app_identity_directory_store_inject_commit_for_test(
+        store, PLATFORM_ATOMIC_NOT_COMMITTED_TARGET_UNCHANGED);
+    ASSERT_TRUE(directory_service_resolve(&fixture, reactor, key, 42u, 0x1003u,
+                                          (const u8 *)"device0b", 2u, &resolve));
+    ASSERT_EQ(resolve.status, BREAK_IDENTITY_DIRECTORY_RETRY_LATER);
+    ASSERT_EQ(resolve.revision, 0u);
+    ASSERT_EQ(directory_fixture_revision(&fixture), 0u);
+    ASSERT_TRUE(core_app_identity_directory_store_needs_recovery(store));
+
+    core_app_identity_directory_store_inject_commit_for_test(
+        store, PLATFORM_ATOMIC_NOT_COMMITTED_TARGET_UNCHANGED);
+    ASSERT_TRUE(directory_service_resolve(&fixture, reactor, key, 42u, 0x1004u,
+                                          (const u8 *)"device0a", 4u, &resolve));
+    ASSERT_EQ(resolve.status, BREAK_IDENTITY_DIRECTORY_RETRY_LATER);
+    ASSERT_TRUE(core_app_identity_directory_store_needs_recovery(store));
+    stats = core_app_identity_directory_server_stats(fixture.server);
+    ASSERT_EQ(stats.recovery.retry_later, 2u);
+    ASSERT_EQ(directory_capture_count(&capture, CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_RECOVERY,
+                                      CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_RETRY_LATER),
+              1u);
+
+    ASSERT_TRUE(directory_write_store(&fixture, old_text, old_size));
+    ASSERT_TRUE(directory_service_resolve(&fixture, reactor, key, 42u, 0x1005u,
+                                          (const u8 *)"device0a", 4u, &resolve));
+    ASSERT_EQ(resolve.status, BREAK_IDENTITY_DIRECTORY_RETRY_LATER);
+    ASSERT_TRUE(core_app_identity_directory_store_needs_recovery(store));
+    ASSERT_TRUE(directory_read_store(&fixture, visible_text, sizeof(visible_text), &visible_size));
+    ASSERT_EQ(visible_size, old_size);
+    ASSERT_TRUE(memcmp(visible_text, old_text, old_size) == 0);
+
+    ASSERT_TRUE(directory_write_store(&fixture, pending_text, pending_size));
+    ASSERT_TRUE(directory_write_third_party_store(&fixture));
+    ASSERT_TRUE(directory_read_store(&fixture, third_text, sizeof(third_text), &third_size));
+    ASSERT_TRUE(directory_service_resolve(&fixture, reactor, key, 42u, 0x1006u,
+                                          (const u8 *)"device0a", 4u, &resolve));
+    ASSERT_EQ(resolve.status, BREAK_IDENTITY_DIRECTORY_RETRY_LATER);
+    ASSERT_TRUE(core_app_identity_directory_store_needs_recovery(store));
+    ASSERT_TRUE(directory_read_store(&fixture, visible_text, sizeof(visible_text), &visible_size));
+    ASSERT_EQ(visible_size, third_size);
+    ASSERT_TRUE(memcmp(visible_text, third_text, third_size) == 0);
+    stats = core_app_identity_directory_server_stats(fixture.server);
+    ASSERT_EQ(stats.recovery.conflict, 2u);
+    ASSERT_EQ(directory_capture_count(&capture, CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_RECOVERY,
+                                      CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_CONFLICT),
+              1u);
+
+    ASSERT_TRUE(directory_write_store(&fixture, pending_text, pending_size));
+    ASSERT_TRUE(directory_service_resolve(&fixture, reactor, key, 42u, 0x1007u,
+                                          (const u8 *)"device0a", 4u, &resolve));
+    ASSERT_EQ(resolve.status, BREAK_IDENTITY_DIRECTORY_OK);
+    ASSERT_EQ(resolve.preferred_slot, 4u);
+    ASSERT_EQ(resolve.revision, 1u);
+    ASSERT_FALSE(core_app_identity_directory_store_needs_recovery(store));
+    ASSERT_EQ(directory_fixture_revision(&fixture), 1u);
+    ASSERT_TRUE(directory_read_store(&fixture, visible_text, sizeof(visible_text), &visible_size));
+    ASSERT_EQ(visible_size, pending_size);
+    ASSERT_TRUE(memcmp(visible_text, pending_text, pending_size) == 0);
+    stats = core_app_identity_directory_server_stats(fixture.server);
+    ASSERT_EQ(stats.recovery.ok, 1u);
+    ASSERT_EQ(stats.response_send.ok, 7u);
+    ASSERT_EQ(directory_capture_count(&capture, CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_RECOVERY,
+                                      CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_OK),
+              1u);
+    ASSERT_EQ(directory_capture_count(
+                  &capture, CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_RESPONSE_SEND,
+                  CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_OK),
+              1u);
+
+    ASSERT_TRUE(directory_service_resolve(&fixture, reactor, key, 42u, 0x1008u,
+                                          (const u8 *)"device0a", 7u, &resolve));
+    ASSERT_EQ(resolve.status, BREAK_IDENTITY_DIRECTORY_OK);
+    ASSERT_EQ(resolve.preferred_slot, 4u);
+    ASSERT_EQ(resolve.revision, 1u);
+    ASSERT_TRUE(directory_service_resolve(&fixture, reactor, key, 42u, 0x1009u,
+                                          (const u8 *)"device0b", 2u, &resolve));
+    ASSERT_EQ(resolve.status, BREAK_IDENTITY_DIRECTORY_OK);
+    ASSERT_EQ(resolve.preferred_slot, 2u);
+    ASSERT_EQ(resolve.revision, 2u);
+    stats = core_app_identity_directory_server_stats(fixture.server);
+    ASSERT_EQ(stats.commit.ok, 1u);
+    ASSERT_EQ(stats.response_send.ok, 9u);
+    ASSERT_EQ(directory_capture_count(
+                  &capture, CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_RESPONSE_SEND,
+                  CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_OK),
+              1u);
     ASSERT_TRUE(directory_fixture_destroy(&fixture));
 }
 
@@ -775,12 +1156,16 @@ TEST(identity_directory_stop_timeout_retains_server_lock_and_port_file)
     CoreAppIdentityDirectoryServer *second;
     pthread_t thread;
     DirectoryStepThread args;
+    DirectoryDiagnosticCapture capture;
+    CoreAppIdentityDirectoryServerStats stats;
     bool first_destroy;
     bool second_destroy;
     bool second_rejected;
     bool port_retained;
     directory_fixture_init(&fixture, "directory_stop_timeout");
+    directory_fixture_capture(&fixture, &capture);
     ASSERT_TRUE(directory_fixture_start(&fixture));
+    directory_capture_bind(&capture, fixture.server);
     ASSERT_TRUE(break_net_reactor_step_delay_for_test(
         core_app_identity_directory_server_reactor_for_test(fixture.server), 100u));
     memset(&args, 0, sizeof(args));
@@ -788,6 +1173,7 @@ TEST(identity_directory_stop_timeout_retains_server_lock_and_port_file)
     ASSERT_EQ(pthread_create(&thread, NULL, directory_step_thread_main, &args), 0);
     directory_sleep_ms(20u);
     first_destroy = core_app_identity_directory_server_destroy(fixture.server);
+    stats = core_app_identity_directory_server_stats(fixture.server);
     port_retained = access(fixture.port_file, F_OK) == 0;
     fixture.config.initialize = false;
     second = core_app_identity_directory_server_create(&fixture.config);
@@ -797,10 +1183,18 @@ TEST(identity_directory_stop_timeout_retains_server_lock_and_port_file)
     second_destroy = core_app_identity_directory_server_destroy(fixture.server);
     fixture.server = NULL;
     ASSERT_FALSE(first_destroy);
+    ASSERT_EQ(stats.stop.timeout, 1u);
+    ASSERT_EQ(directory_capture_count(&capture, CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_STOP,
+                                      CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_TIMEOUT),
+              1u);
     ASSERT_TRUE(port_retained);
     ASSERT_TRUE(second_rejected);
     ASSERT_TRUE(args.result);
     ASSERT_TRUE(second_destroy);
+    ASSERT_EQ(capture.stats.stop.ok, 1u);
+    ASSERT_EQ(directory_capture_count(&capture, CORE_APP_IDENTITY_DIRECTORY_SERVER_STAGE_STOP,
+                                      CORE_APP_IDENTITY_DIRECTORY_SERVER_RESULT_OK),
+              1u);
     ASSERT_FALSE(access(fixture.port_file, F_OK) == 0);
     ASSERT_TRUE(directory_fixture_destroy(&fixture));
 }
@@ -826,7 +1220,7 @@ TEST(identity_directory_port_file_unknown_fails_start)
 
 static pid_t directory_process_start(const char *executable, const DirectoryFixture *fixture,
                                      bool initialize, bool crash_after_commit,
-                                     bool port_file_durability_unknown)
+                                     bool port_file_durability_unknown, const char *output_path)
 {
     char *arguments[18];
     usize count = 0u;
@@ -852,7 +1246,9 @@ static pid_t directory_process_start(const char *executable, const DirectoryFixt
     arguments[count] = NULL;
     pid = fork();
     if (pid == 0) {
-        int nullfd = open("/dev/null", O_WRONLY);
+        int nullfd = output_path != NULL
+                         ? open(output_path, O_WRONLY | O_CREAT | O_TRUNC, 0600)
+                         : open("/dev/null", O_WRONLY);
         if (nullfd >= 0) {
             (void)dup2(nullfd, STDOUT_FILENO);
             (void)dup2(nullfd, STDERR_FILENO);
@@ -899,13 +1295,13 @@ TEST(identity_directory_cli_port_file_unknown_is_not_ready)
     bool cleaned;
     directory_fixture_init(&fixture, "directory_port_unknown_cli");
     process = directory_process_start(DIRECTORY_RELEASE_EXECUTABLE, &fixture,
-                                      true, false, true);
+                                      true, false, true, NULL);
     ASSERT_TRUE(process > 0);
     ASSERT_TRUE(directory_process_wait(process, 2u));
     ASSERT_FALSE(access(fixture.storage, F_OK) == 0);
 
     process = directory_process_start(DIRECTORY_TEST_EXECUTABLE, &fixture,
-                                      true, false, true);
+                                      true, false, true, NULL);
     ASSERT_TRUE(process > 0);
     exit_code = directory_process_wait_bounded(process, 2000u);
     ready = directory_read_port(fixture.port_file) > 0;
@@ -931,12 +1327,12 @@ TEST(identity_directory_cli_crash_is_test_only_and_commit_is_idempotent)
     int port = 0;
     bool received;
     directory_fixture_init(&fixture, "directory_cli_crash");
-    process = directory_process_start(DIRECTORY_RELEASE_EXECUTABLE, &fixture, true, true, false);
+    process = directory_process_start(DIRECTORY_RELEASE_EXECUTABLE, &fixture, true, true, false, NULL);
     ASSERT_TRUE(process > 0);
     ASSERT_TRUE(directory_process_wait(process, 2u));
     ASSERT_FALSE(access(fixture.storage, F_OK) == 0);
 
-    process = directory_process_start(DIRECTORY_TEST_EXECUTABLE, &fixture, true, true, false);
+    process = directory_process_start(DIRECTORY_TEST_EXECUTABLE, &fixture, true, true, false, NULL);
     ASSERT_TRUE(process > 0);
     ASSERT_TRUE(directory_wait_port(fixture.port_file, &port));
     ASSERT_TRUE(directory_client_open(&client, &fixture, true, false, TLS1_2_VERSION));
@@ -978,13 +1374,35 @@ TEST(identity_directory_cli_signal_stop_removes_port_file)
     CoreAppIdentityDirectoryStore *store;
     pid_t process;
     int port = 0;
+    char log[16384];
+    size_t log_size;
+    FILE *log_file;
     directory_fixture_init(&fixture, "directory_cli_signal");
-    process = directory_process_start(DIRECTORY_TEST_EXECUTABLE, &fixture, true, false, false);
+    process = directory_process_start(DIRECTORY_RELEASE_EXECUTABLE, &fixture, true, false, false,
+                                      fixture.diagnostic_log);
     ASSERT_TRUE(process > 0);
     ASSERT_TRUE(directory_wait_port(fixture.port_file, &port));
     ASSERT_EQ(kill(process, SIGTERM), 0);
     ASSERT_TRUE(directory_process_wait(process, 0));
     ASSERT_FALSE(access(fixture.port_file, F_OK) == 0);
+    log_file = fopen(fixture.diagnostic_log, "rb");
+    ASSERT_NOT_NULL(log_file);
+    log_size = fread(log, 1u, sizeof(log) - 1u, log_file);
+    ASSERT_FALSE(ferror(log_file));
+    ASSERT_EQ(fclose(log_file), 0);
+    log[log_size] = '\0';
+    ASSERT_TRUE(strstr(log, "event=identity_directory_server stage=initialization result=ok "
+                            "revision=0\n") != NULL);
+    ASSERT_TRUE(strstr(log, "event=identity_directory_server stage=stop result=ok "
+                            "revision=0\n") != NULL);
+    ASSERT_TRUE(strstr(log, "event=identity_directory_server_stats stage=stop ok=1 failed=0 "
+                            "busy=0 conflict=0 retry_later=0 timeout=0 overloaded=0 stale=0\n") !=
+                NULL);
+    ASSERT_TRUE(strstr(log, fixture.storage) == NULL);
+    ASSERT_TRUE(strstr(log, fixture.server_cert) == NULL);
+    ASSERT_TRUE(strstr(log, fixture.client_key) == NULL);
+    ASSERT_TRUE(strstr(log, "device0a") == NULL);
+    ASSERT_TRUE(strstr(log, "PRIVATE KEY") == NULL);
     memset(&store_config, 0, sizeof(store_config));
     store_config.path = fixture.storage;
     store = core_app_identity_directory_store_create(&store_config, &outcome);
@@ -995,12 +1413,14 @@ TEST(identity_directory_cli_signal_stop_removes_port_file)
 
 TEST_MAIN_BEGIN()
     RUN_TEST(identity_directory_config_and_cipher_passthrough);
+    RUN_TEST(identity_directory_diagnostics_distinguish_initialization_lock_and_read);
     RUN_TEST(identity_directory_mtls_resolve_snapshot_and_idempotence);
     RUN_TEST(identity_directory_rejects_certless_wrong_ca_and_old_tls_without_writes);
     RUN_TEST(identity_directory_stale_epochs_cannot_auth_write_reply_or_close_successor);
     RUN_TEST(identity_directory_second_outstanding_closes_without_second_commit);
     RUN_TEST(identity_directory_outbound_overload_closes_without_rolling_back_commit);
     RUN_TEST(identity_directory_unknown_durability_returns_retry_later);
+    RUN_TEST(identity_directory_unknown_durability_recovers_in_running_service);
     RUN_TEST(identity_directory_dropped_event_is_fatal_and_stops_writes);
     RUN_TEST(identity_directory_stop_timeout_retains_server_lock_and_port_file);
     RUN_TEST(identity_directory_port_file_unknown_fails_start);

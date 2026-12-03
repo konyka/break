@@ -614,3 +614,12 @@ Fedora 的提交前完整 `ctest --test-dir build-aoi-net --output-on-failure -j
 远程目录 recovery 现已按每个测试目录进程的独立 journal 核对原始/重试 key+candidate，并要求 post-crash resolve_ok 的字节偏移早于 recovered；容量普通重启的初始 D RESOLVE 与重启后零 RESOLVE 合计恰为 1。正式目录不包含或接受该测试选项。两场景 2/2、cache fuzz seed 97/20000、相关回归 12/12 均通过。
 
 这项补强仅提高前述 Fedora loopback 证据的请求级可信度。macOS 缺 `MACOS_HOST`、Windows SSH 退出 255 的阻塞和所有外部 NOT RUN 状态完全不变，未执行新的跨机器命令，也未形成 Windows 服务端强持久性声明。
+
+
+### 2026-12-03 终审修复波次（仅 Fedora loopback）
+
+`build-aoi-net` 新增 `test_core_app_network_identity_directory_concurrent`，沿用 `network;snowflake;core_app;identity_directory` 标签和 180 秒超时。remote、recovery、concurrent 与其他直接相关测试合计 15/15 通过；`test_core_app_target_contract`、`test_core_app_nm_symbol_missing`、`test_release_config_contract` 通过，缺工具负例 `test_core_app_nm_missing`、`test_core_app_nm_unsupported` 按条件 skip。
+
+并发场景实际运行两个同时存活的正式 core_app 和独立目录，目录 mTLS、设备 TLS+AUTH v2 与 World 报告均执行；同一未知身份的本地 candidate 为 1/2，基线 revision 3 到最终 4 只增加一次，记录数从三条到四条且该身份唯一。正确运行中胜者为 1，两核最终报告均为 1；later-candidate-wins 变异运行中胜者为 2，分歧使客户端退出 1 且 CTest 失败。
+
+本轮没有执行最终 full/sanitizer matrix，没有发起新的 macOS/Windows 或跨机器运行，也没有 CI 收据。前文这些平台的 NOT RUN/阻塞状态不变；真实 loopback 结果不能扩展为 Windows durable server 或远程平台结论。

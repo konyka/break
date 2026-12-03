@@ -9762,6 +9762,9 @@ typedef struct RemoteCoreFixture {
     bool bootstrap_probe_done;
     bool bootstrap_probe_connected;
     bool bootstrap_port_file_existed;
+    bool bootstrap_late_probe_done;
+    bool bootstrap_late_probe_connected;
+    bool bootstrap_late_port_file_existed;
     bool use_real_clock;
     bool world;
 } RemoteCoreFixture;
@@ -9824,7 +9827,16 @@ static bool remote_core_clock(void *user, u64 *out_ms) {
             fixture->bootstrap_probe_connected = remote_core_tcp_connect(fixture->core_port);
             fixture->bootstrap_port_file_existed = file_exists(fixture->core.port_file);
         }
-        if (++fixture->held_calls >= 8u) fixture->hold_bootstrap = false;
+        ++fixture->held_calls;
+        if (fixture->held_calls == 2001u) {
+            fixture->bootstrap_late_probe_done = true;
+            fixture->bootstrap_late_probe_connected = remote_core_tcp_connect(fixture->core_port);
+            fixture->bootstrap_late_port_file_existed = file_exists(fixture->core.port_file);
+        }
+        if (fixture->held_calls >= 2500u) {
+            fixture->hold_bootstrap = false;
+            if (kill(fixture->directory_pid, SIGCONT) != 0) fixture->hold_bootstrap = true;
+        }
     }
     *out_ms = ++fixture->now_ms;
     return true;
@@ -9963,6 +9975,7 @@ static bool remote_core_prepare(RemoteCoreFixture *fixture, const char *name, bo
         }
         fixture->core.config.bind = fixture->core_bind;
         fixture->hold_bootstrap = mode == REMOTE_CORE_START_PROBE;
+        if (fixture->hold_bootstrap && kill(fixture->directory_pid, SIGSTOP) != 0) return false;
         if (mode == REMOTE_CORE_START_LISTENER_FAILURE) {
             fixture->core.config.tls_cert = fixture->storage;
         }
@@ -10148,15 +10161,22 @@ TEST(remote_directory_default_off_preserves_trace_and_lifecycle) {
 
 TEST(remote_directory_initial_full_precedes_core_listener) {
     RemoteCoreFixture fixture;
+    CoreAppIdentityRemoteStats stats;
     ASSERT_TRUE(remote_core_prepare(&fixture, "core_app_remote_bootstrap_order", false,
                                     REMOTE_CORE_START_PROBE));
     ASSERT_TRUE(fixture.bootstrap_probe_done);
     ASSERT_FALSE(fixture.bootstrap_probe_connected);
     ASSERT_FALSE(fixture.bootstrap_port_file_existed);
+    ASSERT_TRUE(fixture.bootstrap_late_probe_done);
+    ASSERT_FALSE(fixture.bootstrap_late_probe_connected);
+    ASSERT_FALSE(fixture.bootstrap_late_port_file_existed);
+    ASSERT_TRUE(fixture.held_calls >= 2001u);
     ASSERT_TRUE(file_exists(fixture.core.port_file));
-    ASSERT_TRUE(core_app_identity_remote_stats(
-                    core_app_net_transport_identity_remote_for_test(fixture.core.transport))
-                    .snapshots >= 1u);
+    stats = core_app_identity_remote_stats(
+        core_app_net_transport_identity_remote_for_test(fixture.core.transport));
+    ASSERT_TRUE(stats.snapshots >= 1u);
+    ASSERT_EQ(stats.client.connections, 1u);
+    ASSERT_EQ(stats.client.timeouts, 0u);
     ASSERT_TRUE(trace_contains(fixture.core.trace,
                                "event=identity_directory_remote result=bootstrap_started"));
     ASSERT_TRUE(trace_contains(fixture.core.trace,

@@ -19,7 +19,8 @@
  * "world-reliable-prediction" checks the same slot on the reliable path of a
  * --world-reliable --prediction server; "world-slot" holds one key's connection
  * until its rebuilt World slot reaches a requested index and a hold file appears;
- * a HOLD_FILE.progress control enables World consumption and progress while held;
+ * EXPECTED_SLOT=8 waits for HOLD_FILE.slot to supply that index; a HOLD_FILE.progress
+ * control enables World consumption and progress while held;
  * "world-prediction-interest" checks
  * that a --prediction-interest-radius server shows one device's slot to
  * another only within the radius; "world-reliable-prediction-interest" checks
@@ -63,6 +64,7 @@
 #include <snow/openssl.h>
 
 #include <arpa/inet.h>
+#include <errno.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <signal.h>
@@ -3856,6 +3858,23 @@ static bool world_slot_publish_report(const char *report_path, const char *suffi
     return ok;
 }
 
+static bool world_slot_update_expected(const char *hold_file, u32 *expected_slot) {
+    char path[520];
+    unsigned value = 0u;
+    char extra;
+    FILE *file;
+    int fields;
+    int path_size = snprintf(path, sizeof(path), "%s.slot", hold_file);
+    if (path_size <= 0 || (usize)path_size >= sizeof(path)) return false;
+    file = fopen(path, "rb");
+    if (!file) return errno == ENOENT;
+    fields = fscanf(file, " %u %c", &value, &extra);
+    if (fclose(file) != 0) return false;
+    if (fields != 1 || value >= NET_CLIENT_WORLD_PREDICTION_SLOTS) return false;
+    *expected_slot = (u32)value;
+    return true;
+}
+
 static void scenario_world_slot(u32 expected_slot, const char *hold_file, const char *report_path,
                                 const u8 key_id[8]) {
     NetClient a;
@@ -3903,12 +3922,19 @@ static void scenario_world_slot(u32 expected_slot, const char *hold_file, const 
         ok = world_slot_publish_report(report_path, ".progress", actual_slot, key_id, packets);
         check(ok, "world_slot_progress_report_published");
     }
+    if (ok && expected_slot == NET_CLIENT_WORLD_PREDICTION_SLOTS) {
+        ok = world_slot_update_expected(hold_file, &expected_slot);
+    }
     done = ok && actual_slot == expected_slot;
     migration_deadline = now_ms() + 15000u;
     while (ok && !done && now_ms() < migration_deadline) {
         WorldAttempt attempt;
         bool found;
         u32 observed_slot;
+        if (expected_slot == NET_CLIENT_WORLD_PREDICTION_SLOTS) {
+            ok = world_slot_update_expected(hold_file, &expected_slot);
+            if (!ok) break;
+        }
         ok = world_send_control(&a, &peer, BREAK_WORLD_SESSION_CONTROL_ACK, &last) &&
              world_receive_attempt(&a, &peer, &attempt);
         if (!ok) break;
@@ -4085,10 +4111,11 @@ int main(int argc, char **argv) {
     u32 world_slot_expected_slot = 0u;
     const char *trace_path = NULL;
     if (world_slot) {
-        if (argv[4][0] < '0' || argv[4][0] > '7' || argv[4][1] != '\0' ||
+        if (argv[4][0] < '0' || argv[4][0] > '8' || argv[4][1] != '\0' ||
             !decode_hex(getenv("CORE_APP_TEST_KEY_ID"), world_slot_key_id,
                         sizeof(world_slot_key_id))) {
-            fprintf(stderr, "world-slot requires EXPECTED_SLOT 0..7 and CORE_APP_TEST_KEY_ID\n");
+            fprintf(stderr,
+                    "world-slot requires EXPECTED_SLOT 0..8 and CORE_APP_TEST_KEY_ID\n");
             return 2;
         }
         world_slot_expected_slot = (u32)(argv[4][0] - '0');

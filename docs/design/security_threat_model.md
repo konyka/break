@@ -194,3 +194,10 @@ content-addressed chunk store（文件名 = 内容 SHA-256 hex；写入经 tmp+f
 现实现把 no-follow 决策前移到打开时：严格 UTF-8→UTF-16 转换后，`CreateFileW` 使用 `FILE_FLAG_OPEN_REPARSE_POINT`，随后才在同一 HANDLE 上检查 disk 类型与 `FileAttributeTagInfo`，拒绝目录、reparse point 和 device。验证后的 HANDLE 经 `_open_osfhandle` 转交 CRT fd 所有权，再使用同一非阻塞锁协议；失败路径不进入数据读写。POSIX no-follow/普通文件语义不变。
 
 这只加强本地协作写者信任域内的 sidecar 完整性检查，不把文件锁、严格解析或原子 rename 变成认证机制，也不改变 §13 的本地写权限、拒绝服务和无跨机器保证边界。新源码合同及 Zig/MinGW 实际源编译已通过；Windows 原生 reparse/symlink、多写者、驱动级锁故障与真实 TLS 仍未运行，不能宣称这些 Windows 攻击路径已获运行时验收。
+
+
+### 13.3 远程目录服务诊断的隐私边界（2026-12-03）
+
+独立目录服务的 initialization、lock、read、commit、recovery、response_send、stop 诊断只携带阶段、结果、revision 和累计计数；同阶段相同持续结果只在变化时打印，计数不因限流丢失。standalone 的最终计数与事件均不写 key_id、PSK/凭据、证书或私钥内容，也不写 storage、CA、cert/key、port-file 等配置路径。回调在 owner 调用线程同步执行，不创建日志线程。
+
+正式 CLI 没有为这波修复增加故障开关；测试继续复用既有编译域注入。正式二进制的 release/symbol 合同及 CLI 对既有测试选项的拒绝已在本机复验。上述隐私结论来自事件内容断言与 standalone 日志扫描，不构成外部平台或 CI 安全验收。
