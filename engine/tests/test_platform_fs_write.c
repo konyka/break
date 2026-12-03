@@ -66,12 +66,22 @@ static bool put_file(const char *path, const void *data, usize len) {
 }
 
 #if defined(_WIN32)
-#include <sys/utime.h>
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
 static bool set_mtime(const char *path, u32 seconds) {
-    struct __utimbuf64 times;
-    times.actime = (__time64_t)seconds;
-    times.modtime = (__time64_t)seconds;
-    return _utime64(path, &times) == 0;
+    HANDLE handle = CreateFileA(path, GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (handle == INVALID_HANDLE_VALUE) return false;
+    u64 ticks = ((u64)seconds + 11644473600ULL) * 10000000ULL;
+    FILETIME write_time;
+    write_time.dwLowDateTime = (DWORD)(ticks & 0xFFFFFFFFu);
+    write_time.dwHighDateTime = (DWORD)(ticks >> 32);
+    BOOL ok = SetFileTime(handle, NULL, NULL, &write_time);
+    CloseHandle(handle);
+    return ok != 0;
 }
 #else
 #include <time.h>

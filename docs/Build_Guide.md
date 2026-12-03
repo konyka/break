@@ -73,6 +73,12 @@ cmake --build build-d3d12
 均为合法输入；POSIX `stat` 与 Win32 `CreateFileA` 默认跟随链接，Win32 以
 `FILE_FLAG_BACKUP_SEMANTICS` 打开目录并用 `GetFileTime` 读取写入时间。
 
+`test_platform_fs_write` 的 Win32 固定时间夹具不能用 CRT `_utime64` 设置目录；
+它通过 `CreateFileA`（`GENERIC_WRITE`、完整共享和 `FILE_FLAG_BACKUP_SEMANTICS`）
+打开文件或目录，将 Unix 秒换算为 FILETIME 后调用 `SetFileTime`。POSIX 夹具继续使用
+`utime`；只操作文件的 `test_script` helper 不变。这是测试夹具实现，不改变上述 PAL
+公共合同。
+
 `script_reload_if_changed` 使用该 PAL：mtime 不变时不重载，变化且 replacement 有效时
 才加载并更新 `last_mtime`；坏 replacement 保留旧脚本内容和最后成功时间。
 `rhi_oracle_write_ppm` 同样通过 `platform_mkdir` 创建 `tests/golden`，显式忽略返回值，

@@ -15693,3 +15693,12 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **变异收据**：仅临时把 POSIX `platform_file_mtime` 的 `stat` 成功路径改成固定 `return 1u`，重建后 PAL **11/12**、脚本 **20/21**，CTest **0/2 PASS**；失败分别为固定 Unix 秒断言和 `last_mtime == 1700000100u` 断言。恢复实现并重建全部五个 focused 目标后再次 **5/5 PASS**，变异未提交。
 - **最小编译修正**：简报中的 POSIX 测试 helper 在 `test_script.c` 真实编译时因 `time_t` 未声明而失败；两个独立测试 helper 都显式增加 `<time.h>` 后通过。公共 API 和生产合同未因此改变。完整命令、原始失败摘要和文件清单见 `.superpowers/sdd/2026-12-04-branch-recovery-foundations/task-2-report.md`。
 - **验证边界**：本轮实际环境仅为 Linux/GCC 16.2.1；Windows 与 macOS 编译、运行均 **NOT RUN**。Win32 目录/链接打开、FILETIME 换算和 `_utime64` 夹具仍须原生 Windows 验证，macOS 的 POSIX 分支也须原生验证。本轮未重跑完整 headless 矩阵，既有 528 selected 基线没有被当成本任务新收据；未推送。
+
+
+## PAL mtime Win32 目录测试夹具修复（2026-12-04）
+
+- **真实 Windows RED**：run [47223863726](https://github.com/konyka/break/actions/runs/47223863726) / job `144672872826` 的 Windows + D3D12 `test_platform_fs_write` 实测 **7/8**。文件固定 mtime 及其读取断言已通过，随后 `engine/tests/test_platform_fs_write.c:426` 报 `set_mtime(root, 1700000001u) is false`；失败只在目录设置步骤，不是 `platform_file_mtime` 读取断言失败。原始 job 日志已通过 `gh run view` 读取并归档。
+- **根因与最小修复**：Win32 测试 helper 使用 CRT `_utime64`，不支持目录。仅将该 helper 改为 `CreateFileA`（`GENERIC_WRITE`、完整共享、`OPEN_EXISTING`、`FILE_FLAG_BACKUP_SEMANTICS`）和 `SetFileTime`，Unix 秒先加 `11644473600` 再乘 `10000000`；检查打开与设置结果并关闭句柄。POSIX helper、全部断言、目录精确值 `1700000001`、`test_script` helper、生产 `platform_file_mtime` 和公共合同均不变。
+- **Linux 回归**：`cmake --build build-pal-mtime --parallel 3 --target test_platform_fs_write test_script` 成功，无新警告；focused CTest **2/2 PASS、0 FAIL**，直接运行分别为 `test_platform_fs_write` **12/12**、`test_script` **21/21**。
+- **Win32 编译边界**：仓库存在 `engine/toolchain-mingw.cmake`，但宿主缺少 `x86_64-w64-mingw32-gcc/g++/windres`，故 MinGW target 构建 **NOT RUN**。现有 Zig **0.16.0** 以 `--target=x86_64-windows-gnu`、C11、`-Wall -Wextra -Werror -pedantic` 编译真实 `test_platform_fs_write.c` 为 Windows 对象成功且零诊断；这只是交叉编译证据，不是 Windows 原生运行或修复后 PASS。
+- **后续验证**：修复后的原生 Windows 结果仍为 **NOT RUN**，等待控制器推送后的新 CI；本条不预写 run ID 或结果。未推送。完整命令和报告见 `.superpowers/sdd/2026-12-04-branch-recovery-foundations/task-6-windows-fix-report.md`。
