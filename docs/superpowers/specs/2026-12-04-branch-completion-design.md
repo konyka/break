@@ -2,7 +2,7 @@
 
 日期：2026-12-04
 
-状态：总设计已确认，待书面复核
+状态：总设计已确认；Task 1 证据已固定，后续移植与验证待执行
 
 基线：`origin/master` = `0c8cfb95c2e813489a3a2446504e3899b427912d`
 
@@ -242,3 +242,17 @@ TDD：在旧实现变异上证明合同 RED，在当前实现上 GREEN。实体 
 - 如果外部依赖仍不可用，最终报告必须明确剩余阻塞项；不能为了宣称“全部分支完成”而降低验收标准。
 
 本任务只有在所有有效分支内容均已处理、可在现有环境完成的测试全部通过、文档同步、主分支推送完成且冗余分支清理完成后才可标记完成。实体平台验收若仍是原始目标的必需部分，则原始目标继续保持 blocked。
+
+## 9. Task 1 证据固定记录（2026-12-04）
+
+Task 1 在执行工作树基线 `0d6c3167c2ea1a003ce1e108052f6538436be1b9` 上完成证据归档；本设计的提交范围基线 `origin/master` 仍为 `0c8cfb95c2e813489a3a2446504e3899b427912d`。逐提交分类、主线对应和 focused 测试状态见[历史分支完成与整合矩阵](../../testing/branch_completion_matrix.md)。
+
+三个源工作树只执行了 `git diff --binary`，未应用、暂存或清理其修改。归档位于主检出的 `.superpowers/branch-retirement/2026-12-04/`：
+
+- `runtime-world-session.patch`：12185 字节，对应 `docs/coreapp-runtime-publish-design` HEAD `a7b1ae43dd74` 的未提交 World Session 修改。
+- `checkpoint-structured-registration.patch`：1099 字节，对应 `cry-integration` HEAD `e07574b69959` 的未提交 CMake 注册。
+- `superseded-platform-window.patch`：17443 字节，对应 `final-platform-fixes` HEAD `bfd680580f42` 的未提交 X11 修改。
+
+矩阵覆盖 Step 2 的 59/59 个分支/提交输出，并单列 QNX 五个已合入祖先提交、`cry-integration` 祖先 tip、三个未提交现场和本地 `remote-identity-directory`。本任务只执行 Git 静态检查和文档检查；所有产品测试保持 `NOT RUN`，QNX 与独立工具 PAL 后续项保持 `PLANNED`，不得据此宣称实体平台或产品测试 PASS。
+
+P1 第 4 项的工具事实保持不变：packer/verify_pak 当前均递归遍历，PAL 收口另立计划，并保留现有路径校验、重名/溢出拒绝、孤儿检测、错误传播和原子替换语义。Task 1 未修改产品代码，未恢复 X11/GLX、故意 RED 或临时 probe/workflow。
