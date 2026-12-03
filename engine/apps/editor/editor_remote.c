@@ -1485,7 +1485,7 @@ bool break_editor_remote_start(BreakEditorRemote *r) {
         goto fail;
     }
     if (r->use_tls) {
-        BreakNetTlsConfig tls;
+        BreakNetTlsConfig tls = {0};
         tls.cert_file = r->tls_cert;
         tls.key_file = r->tls_key;
         tls.ca_file = r->tls_ca[0] != '\0' ? r->tls_ca : NULL;

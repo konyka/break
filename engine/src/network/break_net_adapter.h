@@ -53,8 +53,12 @@ typedef struct BreakNetTlsConfig {
     const char *key_file;    /* PEM; matching key — required */
     const char *ca_file;     /* PEM; optional (NULL) — client verification CA */
     int verify_peer;         /* 0 = do not request client certs; 1 = require+verify */
+    /* Optional OpenSSL TLS 1.2-and-earlier cipher list; NULL keeps the old default.
+     * TLS 1.3 ciphersuites retain their OpenSSL defaults. */
+    const char *ciphers;
 } BreakNetTlsConfig;
-/* CREATED state only; copies the strings. TLS is a server-side acceptor mode:
+/* CREATED state only; copies path strings and applies ciphers while constructing
+ * the Snow context. TLS is a server-side acceptor mode:
  * with TLS set, EVERY accepted connection must complete a TLS handshake before any
  * envelope parses; handshake failure closes the connection (fail-closed).
  * false on: non-CREATED state, NULL, missing cert/key, snow built without OpenSSL.
@@ -161,6 +165,10 @@ BreakNetSendResult break_net_reactor_send_and_close_if_nonce(
  * TLS: the socket closes after the encrypted bytes are written, without a
  * TLS close_notify, so strict clients may report an unexpected EOF. */
 bool break_net_reactor_close(BreakNetReactor *reactor, uint64_t connection_key);
+/* Epoch-checked close for services that must not let a delayed callback close a
+ * successor which recycled the same key. False performs no close. */
+bool break_net_reactor_close_if_epoch(BreakNetReactor *reactor,
+                                      uint64_t connection_key, uint64_t epoch);
 
 /* Event hook (design: docs/design/runtime_message_model.md "网络事件接入总线").
  * Called once for every event the reactor produces, after it was queued

@@ -1013,9 +1013,9 @@ if(BREAK_ENABLE_SNOWFLAKE)
         target_link_libraries(break_net PUBLIC break_crypto)
     endif()
     # Test variant: same sources with the BREAK_NET_TESTING seams (fault/epoch
-    # injection, step delay, queue probes, auth snapshot hook). Only the
-    # break_net/break_session unit tests link it; the editor and every other
-    # consumer link the seam-free break_net (test_release_config_contract).
+    # injection, step delay, queue probes, auth snapshot hook). Only network
+    # unit tests (including the directory service test) link it; the editor and
+    # every other consumer link seam-free break_net (test_release_config_contract).
     if(ENGINE_BUILD_TESTS)
         get_target_property(_break_net_sources break_net SOURCES)
         add_library(break_net_test STATIC EXCLUDE_FROM_ALL ${_break_net_sources})
@@ -1873,6 +1873,20 @@ else()
     target_compile_definitions(core_app PRIVATE CORE_APP_NET_TRANSPORT=0)
     target_compile_definitions(core_app_runtime PRIVATE CORE_APP_NET_TRANSPORT=0)
     set(_core_app_net_transport OFF)
+endif()
+
+# POSIX single-writer identity directory. This is a separate process so its
+# external-mTLS sessions never share core_app's process-wide AUTH-v2 domain.
+if(UNIX AND TARGET break_net AND BREAK_ENABLE_CRYPTO)
+    add_executable(core_app_identity_directory
+        apps/core_app/core_app_identity_directory_main.c
+        apps/core_app/core_app_identity_directory_server.c
+        apps/core_app/core_app_identity_directory_store.c
+        src/platform/keyring_lock.c src/platform/platform_fs.c)
+    set_property(TARGET core_app_identity_directory PROPERTY C_STANDARD 11)
+    target_include_directories(core_app_identity_directory PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(core_app_identity_directory PRIVATE break_net m)
 endif()
 
 # Formal optional Stage 4 scene editor core library: the document model
@@ -5699,6 +5713,62 @@ endif()
             COMMAND test_core_app_identity_directory_store_process)
         set_tests_properties(test_core_app_identity_directory_store_process PROPERTIES
             LABELS "headless;core_app;identity-directory" TIMEOUT 60)
+
+        find_program(CORE_APP_IDENTITY_DIRECTORY_OPENSSL_EXECUTABLE NAMES openssl REQUIRED)
+        set(_identity_directory_cert_dir
+            ${CMAKE_CURRENT_BINARY_DIR}/core_app_identity_directory_test_certs)
+        set(_identity_directory_cert_outputs
+            ${_identity_directory_cert_dir}/ca.pem
+            ${_identity_directory_cert_dir}/server.pem
+            ${_identity_directory_cert_dir}/server.key
+            ${_identity_directory_cert_dir}/client.pem
+            ${_identity_directory_cert_dir}/client.key
+            ${_identity_directory_cert_dir}/wrong-client.pem
+            ${_identity_directory_cert_dir}/wrong-client.key)
+        add_custom_command(OUTPUT ${_identity_directory_cert_outputs}
+            COMMAND ${CMAKE_COMMAND}
+                -DOPENSSL_EXECUTABLE=${CORE_APP_IDENTITY_DIRECTORY_OPENSSL_EXECUTABLE}
+                -DOUTPUT_DIR=${_identity_directory_cert_dir}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/make_identity_directory_certs.cmake
+            DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/make_identity_directory_certs.cmake
+            COMMENT "Generating temporary identity-directory test certificates")
+        add_custom_target(core_app_identity_directory_test_certs
+            DEPENDS ${_identity_directory_cert_outputs})
+        add_executable(core_app_identity_directory_test
+            apps/core_app/core_app_identity_directory_main.c
+            apps/core_app/core_app_identity_directory_server.c
+            apps/core_app/core_app_identity_directory_store.c
+            src/platform/keyring_lock.c src/platform/platform_fs.c)
+        set_property(TARGET core_app_identity_directory_test PROPERTY C_STANDARD 11)
+        target_include_directories(core_app_identity_directory_test PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/src)
+        target_compile_definitions(core_app_identity_directory_test PRIVATE
+            CORE_APP_IDENTITY_DIRECTORY_SERVER_TESTING=1)
+        target_link_libraries(core_app_identity_directory_test PRIVATE break_net m)
+        add_executable(test_core_app_identity_directory_server
+            tests/test_core_app_identity_directory_server.c
+            apps/core_app/core_app_identity_directory_server.c
+            apps/core_app/core_app_identity_directory_store.c
+            src/platform/keyring_lock.c src/platform/platform_fs.c)
+        set_property(TARGET test_core_app_identity_directory_server PROPERTY C_STANDARD 11)
+        target_include_directories(test_core_app_identity_directory_server PRIVATE
+            ${TEST_INCLUDE_DIRS})
+        target_compile_definitions(test_core_app_identity_directory_server PRIVATE
+            CORE_APP_IDENTITY_DIRECTORY_SERVER_TESTING=1
+            CORE_APP_IDENTITY_DIRECTORY_STORE_TESTING=1
+            CORE_APP_IDENTITY_DIRECTORY_TEST_CERT_DIR="${_identity_directory_cert_dir}"
+            CORE_APP_IDENTITY_DIRECTORY_TEST_EXECUTABLE="$<TARGET_FILE:core_app_identity_directory_test>"
+            CORE_APP_IDENTITY_DIRECTORY_RELEASE_EXECUTABLE="$<TARGET_FILE:core_app_identity_directory>")
+        target_link_libraries(test_core_app_identity_directory_server PRIVATE
+            break_net_test OpenSSL::SSL OpenSSL::Crypto m)
+        add_dependencies(test_core_app_identity_directory_server
+            core_app_identity_directory_test_certs core_app_identity_directory_test
+            core_app_identity_directory)
+        add_test(NAME test_core_app_identity_directory_server
+            COMMAND test_core_app_identity_directory_server)
+        set_tests_properties(test_core_app_identity_directory_server PROPERTIES
+            LABELS "headless;core_app;identity-directory;network;snowflake;tls"
+            TIMEOUT 90)
     endif()
 
     add_executable(test_core_app_runtime tests/test_core_app_runtime.c

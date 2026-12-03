@@ -1289,6 +1289,7 @@ bool break_net_reactor_set_tls(BreakNetReactor *reactor, const BreakNetTlsConfig
     opts.key_file = cfg->key_file;
     opts.ca_file = cfg->ca_file;
     opts.verify_peer = cfg->verify_peer != 0;
+    opts.ciphers = cfg->ciphers;
     platform_mutex_lock(&reactor->lifecycle_mutex);
     if (reactor->state != BREAK_NET_STATE_CREATED || reactor->tls_ctx != NULL) {
         platform_mutex_unlock(&reactor->lifecycle_mutex);
@@ -2466,6 +2467,28 @@ bool break_net_reactor_close(BreakNetReactor *reactor, uint64_t connection_key)
     identity = break_net_identity_find(reactor, connection_key);
     if (identity != NULL && !identity->closing) {
         identity->close_requested = true; /* idempotent */
+        accepted = true;
+    }
+    platform_mutex_unlock(&reactor->queue_mutex);
+    return accepted;
+}
+
+bool break_net_reactor_close_if_epoch(BreakNetReactor *reactor,
+                                      uint64_t connection_key, uint64_t epoch)
+{
+    BreakNetConnectionIdentity *identity;
+    bool accepted = false;
+    if (reactor == NULL || connection_key == 0u || epoch == 0u) return false;
+    platform_mutex_lock(&reactor->lifecycle_mutex);
+    if (reactor->state != BREAK_NET_STATE_STARTED) {
+        platform_mutex_unlock(&reactor->lifecycle_mutex);
+        return false;
+    }
+    platform_mutex_unlock(&reactor->lifecycle_mutex);
+    platform_mutex_lock(&reactor->queue_mutex);
+    identity = break_net_identity_find(reactor, connection_key);
+    if (identity != NULL && !identity->closing && identity->connection_epoch == epoch) {
+        identity->close_requested = true;
         accepted = true;
     }
     platform_mutex_unlock(&reactor->queue_mutex);
