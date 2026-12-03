@@ -157,6 +157,7 @@ static bool reference_snapshot_result(const u8 *data, usize size, WireModel *out
     revision = read64(data + 20u);
     count = read32(data + 28u);
     if (status > BREAK_IDENTITY_DIRECTORY_RETRY_LATER ||
+        bytes_zero(data + 4u, 16u) ||
         count > BREAK_IDENTITY_DIRECTORY_MAX_IDENTITIES ||
         size != BREAK_IDENTITY_DIRECTORY_SNAPSHOT_HEADER_SIZE +
                     (usize)count * BREAK_IDENTITY_DIRECTORY_RECORD_SIZE ||
@@ -496,6 +497,66 @@ static int check_one(MessageKind kind, const u8 *data, usize size, bool *accepte
     return 0;
 }
 
+static int check_zero_epoch_snapshot_results(unsigned long *coverage)
+{
+    WireModel model;
+    u8 wire[BREAK_IDENTITY_DIRECTORY_SNAPSHOT_HEADER_SIZE];
+    u8 encoded[BREAK_IDENTITY_DIRECTORY_SNAPSHOT_HEADER_SIZE];
+
+    for (u32 status = BREAK_IDENTITY_DIRECTORY_OK;
+         status <= BREAK_IDENTITY_DIRECTORY_RETRY_LATER; ++status) {
+        usize encoded_size = 0u;
+        bool accepted = false;
+        memset(&model, 0, sizeof(model));
+        model.snapshot_result.status = (BreakIdentityDirectoryStatus)status;
+        if (!reference_hash(&model.snapshot_result.snapshot.epoch, 0u, NULL, 0u,
+                            &model.snapshot_result.snapshot.hash)) {
+            abort();
+        }
+        write_snapshot_model(&model.snapshot_result, wire);
+        if (actual_encode(MESSAGE_SNAPSHOT_RESULT, &model, encoded, sizeof(encoded),
+                          &encoded_size)) {
+            fprintf(stderr,
+                    "identity directory fuzz: zero-epoch snapshot encode accepted status=%u\n",
+                    (unsigned)status);
+            return 1;
+        }
+        if (check_one(MESSAGE_SNAPSHOT_RESULT, wire, sizeof(wire), &accepted) != 0) {
+            fprintf(stderr, "identity directory fuzz: deterministic zero epoch status=%u\n",
+                    (unsigned)status);
+            return 1;
+        }
+        if (accepted) {
+            fprintf(stderr, "identity directory fuzz: zero-epoch snapshot decode accepted\n");
+            return 1;
+        }
+
+        model.snapshot_result.snapshot.epoch.bytes[0] = 1u;
+        if (!reference_hash(&model.snapshot_result.snapshot.epoch, 0u, NULL, 0u,
+                            &model.snapshot_result.snapshot.hash)) {
+            abort();
+        }
+        if (!actual_encode(MESSAGE_SNAPSHOT_RESULT, &model, encoded, sizeof(encoded),
+                           &encoded_size) ||
+            encoded_size != sizeof(wire)) {
+            fprintf(stderr, "identity directory fuzz: nonzero snapshot encode rejected\n");
+            return 1;
+        }
+        write_snapshot_model(&model.snapshot_result, wire);
+        if (memcmp(wire, encoded, sizeof(wire)) != 0) {
+            fprintf(stderr, "identity directory fuzz: nonzero snapshot encode mismatch\n");
+            return 1;
+        }
+        if (check_one(MESSAGE_SNAPSHOT_RESULT, encoded, sizeof(encoded), &accepted) != 0 ||
+            !accepted) {
+            fprintf(stderr, "identity directory fuzz: nonzero snapshot positive control failed\n");
+            return 1;
+        }
+        ++*coverage;
+    }
+    return 0;
+}
+
 static bool parse_number(const char *text, unsigned long *out)
 {
     char *end = NULL;
@@ -515,6 +576,7 @@ int main(int argc, char **argv)
     unsigned long iterations = 20000ul;
     unsigned long accepted_count = 0ul;
     unsigned long rejected_count = 0ul;
+    unsigned long zero_epoch_coverage = 0ul;
 
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--seed") == 0 && i + 1 < argc) {
@@ -526,6 +588,7 @@ int main(int argc, char **argv)
             return 2;
         }
     }
+    if (check_zero_epoch_snapshot_results(&zero_epoch_coverage) != 0) return 1;
     rng_state = (u64)seed ^ UINT64_C(0x9e3779b97f4a7c15);
     for (unsigned long iteration = 0ul; iteration < iterations; ++iteration) {
         MessageKind kind = (MessageKind)(rnd() % MESSAGE_KIND_COUNT);
@@ -549,7 +612,8 @@ int main(int argc, char **argv)
             ++rejected_count;
         }
     }
-    printf("fuzz_break_identity_directory_wire: seed=%lu iterations=%lu accepted=%lu rejected=%lu\n",
-           seed, iterations, accepted_count, rejected_count);
+    printf("fuzz_break_identity_directory_wire: seed=%lu iterations=%lu accepted=%lu rejected=%lu "
+           "zero_epoch_coverage=%lu\n",
+           seed, iterations, accepted_count, rejected_count, zero_epoch_coverage);
     return 0;
 }
