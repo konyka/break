@@ -530,3 +530,80 @@ Windows 原生验收仍必须执行上一节目录、锁、rename、独立写进
 - 未扩展声明：Windows 原生多写者/reparse 故障、网络文件系统、真实 TLS 和真实 core_app/Lua TSan 仍按各自计划执行，未在本节标记完成。
 
 后续矩阵若再次出现 macOS 无步骤日志取消，保留本节原生证据并单独记录 runner 状态，不把取消原因归为测试失败或通过。
+
+
+## 2026-12-03：远程身份目录的 Fedora↔macOS / Windows 验收记录
+
+### 实际结果与边界
+
+| 通道 | 状态 | 实际证据或精确阻塞 |
+|---|---|---|
+| Fedora Linux x86-64 | PASS（仅本机 loopback） | `build-aoi-net` 两个真实场景 2/2，cache fuzz seed 97/20000 退出 0；直接相关回归 20/20。真实目录 mTLS、设备 TLS+AUTH v2 和 World 均执行。 |
+| 工具门槛 | PASS | `which ssh sshpass rsync cmake ctest` 五项均找到；本机 CMake/CTest 4.3.0。 |
+| macOS 原生 Snowflake+headless | NOT RUN | 环境门槛中 `MACOS_HOST` 未设置；未发起 SSH、未传输文件、未执行构建或测试。`MACOS_USERNAME`/`MACOS_KEY` 是否存在不替代缺失主机。 |
+| Fedora 目录/core + macOS 第二 core | NOT RUN | 同上；没有跨机器偏好、设备或 trace 结论。 |
+| macOS 目录宿主 + 客户端/持久化 | NOT RUN | 同上；不能从 Fedora loopback 推断。 |
+| Windows 原生构建/wire/cache/client | NOT RUN | 首次 SSH 到既有 Windows 环境执行 `exit 0` 返回 255；原始诊断未记录以避免泄露地址/账户。未传输 archive，未执行原生构建。 |
+| Windows → POSIX 目录 mTLS | NOT RUN | 同一 SSH 阻塞；没有 mTLS 握手或目录记录结果。Windows 仍只作为客户端，不声明服务端强持久性。 |
+
+任何环境变量值、远端原始路径、账户、主机和凭据均未写入本节或证据日志。SSH 保持用户既有 known_hosts 和默认 `StrictHostKeyChecking`，没有设置 `no`、删除主机密钥或绕过认证。Windows 的失败步骤等价于：
+
+```sh
+SSHPASS="$WINDOWS_KEY" sshpass -e ssh -o ConnectTimeout=10 \
+  "$WINDOWS_USERNAME@$WINDOWS_IP" "exit 0"
+```
+
+其退出码为 255；未进行破坏性重试或关闭检查后重试。
+
+### macOS 可达时必须执行的完整步骤
+
+以下均为待执行步骤，不是本次结果。只在三个 `MACOS_*` 变量均已由既有环境提供时执行：
+
+1. 用 `git archive --format=tar --prefix=remote-identity-directory/ -o <临时目录>/source.tar <已验收提交>` 生成归档，不传构建目录、keyring、证书私钥或本地凭据。传输命令为 `SSHPASS="$MACOS_KEY" sshpass -e rsync -az -e ssh <临时目录>/source.tar "$MACOS_USERNAME@$MACOS_HOST":<远端临时目录>/source.tar`；远端命令均用 `SSHPASS="$MACOS_KEY" sshpass -e ssh "$MACOS_USERNAME@$MACOS_HOST" ...`。
+2. 在远端临时目录解包归档，使用已有钉版 Snowflake，并沿用 CI 的原生配置：
+
+   ```sh
+   cmake -S engine -B build-task9-macos -G Ninja \
+     -DCMAKE_BUILD_TYPE=Debug -DENGINE_RHI_BACKEND=metal -DENGINE_VULKAN=OFF \
+     -DBREAK_ENABLE_SNOWFLAKE=ON -DBREAK_ENABLE_CRYPTO=ON \
+     -DCORE_APP_ENABLE_NETWORK=ON \
+     -DSNOWFLAKE_SOURCE_DIR=<远端既有钉版 Snowflake 路径> \
+     -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
+   cmake --build build-task9-macos -j2 --target \
+     core_app_identity_directory_test_certs core_app_identity_directory \
+     core_app_identity_directory_test core_app test_core_app_net_client \
+     test_core_app_identity_directory_store test_core_app_identity_directory_store_process \
+     test_core_app_identity_directory_server test_break_identity_directory_wire \
+     test_break_identity_directory_cache test_break_identity_directory_client \
+     test_core_app_identity_remote test_core_app_net_transport \
+     fuzz_break_identity_directory_wire fuzz_break_identity_directory_cache
+   ctest --test-dir build-task9-macos --output-on-failure --no-tests=error -j2 \
+     -R '^(test_break_identity_directory_wire|test_break_identity_directory_cache|test_break_identity_directory_client|test_core_app_identity_directory_store|test_core_app_identity_directory_store_process|test_core_app_identity_directory_server|test_core_app_identity_remote|test_core_app_net_transport|test_core_app_network_identity_directory_remote|test_core_app_network_identity_directory_recovery)$'
+   ./build-task9-macos/fuzz_break_identity_directory_wire --seed 97 --iterations 20000
+   ./build-task9-macos/fuzz_break_identity_directory_cache --seed 97 --iterations 20000
+   ```
+
+   这些目标必须实际注册、构建和执行；零匹配或缺目标不是 PASS。
+3. **Fedora 宿主目录方向**：Fedora 启动一个正式目录和 core A，macOS 启动 core B；两者使用各自 core 端口和逐设备 keyring。目录地址使用 Fedora 实际测试网卡 IPv4，临时服务证书的 `subjectAltName` 必须含该 `IP:<Fedora 测试地址>`，core 的 `--identity-directory-address` 使用该地址。设备分别连接本机 core，复现 remote 的 A/B/C/D 顺序：A 实例 B=0/C=1/A=2；B 实例 D=0/B=1/C=2，A initial=3、progress≥72、C 退出后 final=2。保存两端脱敏 trace、报告和退出码，比较非网络 trace 与各自离线运行。
+4. **macOS 宿主目录方向**：停止并完整回收上述目录/core/设备后，在 macOS 以临时存储 `--initialize` 启动目录，Fedora 与 macOS 各运行 core 和独立设备；证书 SAN 改含 macOS 实际测试接口 IP。重复客户端偏好、revision、正常运行、目录停止期间 World 进度和恢复 FULL。随后优雅停止目录，以同一存储重启，再用真实 mTLS RESOLVE/FULL 验证记录仍在、revision 不重复增加。两个方向分别记账，不能只执行其一就写 Fedora↔macOS PASS。
+
+### Windows 恢复后必须执行的原生步骤
+
+先在 Windows 原生环境使用同一 Git archive 和既有 Snowflake/OpenSSL，不传本地凭据。Clang 示例沿用 CI 的 Ninja/headless 参数；MSVC 可换 `engine/toolchain-msvc.cmake`：
+
+```powershell
+cmake -S engine -B build-task9-win -G Ninja `
+  -DCMAKE_C_COMPILER=clang -DCMAKE_BUILD_TYPE=Debug `
+  -DBREAK_ENABLE_SNOWFLAKE=ON -DBREAK_ENABLE_CRYPTO=ON `
+  -DCORE_APP_ENABLE_NETWORK=ON -DENGINE_VULKAN=OFF `
+  -DSNOWFLAKE_SOURCE_DIR=<Windows 上既有钉版 Snowflake 路径>
+cmake --build build-task9-win --parallel 2 --target break_net test_break_identity_directory_wire
+ctest --test-dir build-task9-win --output-on-failure --no-tests=error `
+  -R '^test_break_identity_directory_wire$'
+```
+
+`break_net` 原生构建必须实际包含 Win32 socket、cipher、cache 和 client 源；只构建 wire 不能称为客户端覆盖。当前 cache/client/server 的行为测试含 POSIX 服务夹具，不能把 Linux 结果或源码扫描写成 Windows runtime PASS。若相应 CTest 未注册，必须明确标 NOT RUN，而不是以 `--no-tests=error` 之外的方式掩盖。
+
+随后在 Fedora 启动带实际测试接口 IP SAN 的 POSIX 目录，Windows 原生客户端用同一临时 CA/client 证书执行 mTLS bootstrap、已知/未知 RESOLVE、FULL、目录重启后的持久化与容量终态。应保存脱敏的协议状态、revision、hash 检查和进程退出码。Windows 不作为该目录的 durable server，也不从客户端成功推断服务端在 Windows 的 fsync/锁语义。
+
+Fedora 的提交前完整 `ctest --test-dir build-aoi-net --output-on-failure -j2` 另取得 567 registered、563 执行通过、0 failed、4 个既有条件 skip、0 个意外 Not Run（448.00 秒）。这仍只属于本机 Linux 证据，不改变上表 macOS/Windows 的 NOT RUN 状态。

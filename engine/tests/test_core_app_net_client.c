@@ -19,6 +19,7 @@
  * "world-reliable-prediction" checks the same slot on the reliable path of a
  * --world-reliable --prediction server; "world-slot" holds one key's connection
  * until its rebuilt World slot reaches a requested index and a hold file appears;
+ * a HOLD_FILE.progress control enables World consumption and progress while held;
  * "world-prediction-interest" checks
  * that a --prediction-interest-radius server shows one device's slot to
  * another only within the radius; "world-reliable-prediction-interest" checks
@@ -32,8 +33,12 @@
  *         world-prediction-interest|world-reliable-prediction-interest]
  *        [--trace PATH]
  *        test_core_app_net_client PORT_FILE REPORT_FILE world-slot EXPECTED_SLOT HOLD_FILE
- * The PSK is read from CORE_APP_TEST_PSK (64 hex digits). world-slot also reads
- * CORE_APP_TEST_KEY_ID (16 hex digits); all other modes authenticate as coreapp1.
+ *        test_core_app_net_client PORT_FILE REPORT_FILE directory-resolve
+ *        EXPECTED_SLOT CANDIDATE_SLOT CA CERT KEY
+ * directory-resolve performs a direct mTLS first-commit-wins check for an existing key.
+ * The PSK is read from CORE_APP_TEST_PSK (64 hex digits). world-slot and
+ * directory-resolve also read CORE_APP_TEST_KEY_ID (16 hex digits); other core modes
+ * authenticate as coreapp1.
  * With --trace the
  * peer writes its own core_app-format trace: one
  * event=network_session_welcome line per accepted welcome, so trace_merge
@@ -46,6 +51,7 @@
 #include <core/trace_core_app.h>
 #include <crypto/break_crypto.h>
 #include <ecs/world_session.h>
+#include <network/break_identity_directory_client.h>
 #include <network/break_net_envelope.h>
 #include <network/break_net_message_registry.h>
 #include <network/break_online_aspect.h>
@@ -3864,6 +3870,8 @@ static void scenario_world_slot(u32 expected_slot, const char *hold_file, const 
     bool released = false;
     u64 migration_deadline;
     u64 hold_deadline;
+    char progress_path[520];
+    int progress_path_size;
     memset(&a, 0, sizeof(a));
     memset(&peer, 0, sizeof(peer));
     memset(&last, 0, sizeof(last));
@@ -3919,18 +3927,33 @@ static void scenario_world_slot(u32 expected_slot, const char *hold_file, const 
         ok = world_slot_publish_report(report_path, ".ready", actual_slot, key_id, packets);
         check(ok, "world_slot_ready_report_published");
     }
-    if (ok) ok = world_send_control(&a, &peer, BREAK_WORLD_SESSION_CONTROL_ACK, &last);
-    check(ok, "world_slot_acknowledged_every_received_packet");
+    progress_path_size = snprintf(progress_path, sizeof(progress_path), "%s.progress", hold_file);
+    if (progress_path_size <= 0 || (usize)progress_path_size >= sizeof(progress_path)) ok = false;
     if (done && ok) {
         hold_deadline = now_ms() + 15000u;
-        while (!released && now_ms() < hold_deadline) {
+        while (!released && ok && now_ms() < hold_deadline) {
+            WorldAttempt attempt;
             struct timespec pause = {0, 20000000L};
             released = access(hold_file, F_OK) == 0;
-            if (!released) nanosleep(&pause, NULL);
+            if (released) break;
+            if (access(progress_path, F_OK) != 0) {
+                nanosleep(&pause, NULL);
+                continue;
+            }
+            ok = world_send_control(&a, &peer, BREAK_WORLD_SESSION_CONTROL_ACK, &last) &&
+                 world_receive_attempt(&a, &peer, &attempt);
+            if (!ok) break;
+            packets++;
+            last = attempt;
+            ok = world_slot_find_own(&peer, key_id, &actual_slot) &&
+                 actual_slot == expected_slot &&
+                 world_slot_publish_report(report_path, ".progress", actual_slot, key_id, packets);
         }
         if (access(hold_file, F_OK) == 0) released = true;
         check(released, "world_slot_hold_file_released");
     }
+    if (done && ok) ok = world_send_control(&a, &peer, BREAK_WORLD_SESSION_CONTROL_ACK, &last);
+    check(ok, "world_slot_acknowledged_every_received_packet");
     fprintf(g_report, "world_slot initial=%u final=%u expected=%u packets=%u released=%u\n",
             initial_slot, actual_slot, expected_slot, packets, released ? 1u : 0u);
     client_close(&a);
@@ -3945,7 +3968,96 @@ static void scenario_world_prediction_anonymous(void) {
     scenario_world_prediction_impl(true);
 }
 
+static int directory_resolve_main(const char *port_path, const char *report_path,
+                                  u32 expected_slot, u32 candidate_slot,
+                                  const char *ca_path, const char *cert_path,
+                                  const char *key_path) {
+    BreakIdentityDirectoryClientConfig config;
+    BreakIdentityDirectoryClient *client = NULL;
+    BreakIdentityDirectorySnapshot snapshot;
+    BreakIdentityDirectoryClientEvent event;
+    u8 key_id[8];
+    u64 correlation = 0u;
+    u64 deadline;
+    bool confirmed = false;
+    bool resolved = false;
+    u32 actual_slot = 8u;
+    memset(&snapshot, 0, sizeof(snapshot));
+    g_report = fopen(report_path, "wb");
+    if (!g_report) return 2;
+    check(decode_hex(getenv("CORE_APP_TEST_KEY_ID"), key_id, sizeof(key_id)),
+          "directory_resolve_key_id");
+    check(wait_port(port_path), "directory_resolve_port_file_published");
+    memset(&config, 0, sizeof(config));
+    config.address = "127.0.0.1";
+    config.port = g_port;
+    config.ca_file = ca_path;
+    config.cert_file = cert_path;
+    config.key_file = key_path;
+    if (g_failures == 0) client = break_identity_directory_client_create(&config);
+    check(client != NULL, "directory_resolve_client_created");
+    if (client) {
+        check(break_identity_directory_client_bootstrap(client, &snapshot) ==
+                  BREAK_IDENTITY_DIRECTORY_CLIENT_OK,
+              "directory_resolve_initial_full");
+        for (u32 i = 0u; i < snapshot.count; ++i) {
+            if (memcmp(snapshot.records[i].key_id, key_id, 8u) == 0) {
+                confirmed = snapshot.records[i].preferred_slot == expected_slot;
+                actual_slot = snapshot.records[i].preferred_slot;
+            }
+        }
+        check(confirmed, "directory_resolve_key_was_already_confirmed");
+        while (break_identity_directory_client_poll_event(client, &event)) {}
+        check(break_identity_directory_client_send_resolve(client, key_id, candidate_slot,
+                                                           &correlation),
+              "directory_resolve_same_key_new_candidate_sent");
+    }
+    deadline = now_ms() + 10000u;
+    while (client && !resolved && g_failures == 0 && now_ms() < deadline) {
+        if (break_identity_directory_client_step(client) != BREAK_IDENTITY_DIRECTORY_CLIENT_OK) {
+            check(false, "directory_resolve_step");
+            break;
+        }
+        while (break_identity_directory_client_poll_event(client, &event)) {
+            if (event.type == BREAK_IDENTITY_DIRECTORY_CLIENT_EVENT_RESOLVE &&
+                event.correlation == correlation) {
+                resolved = true;
+                actual_slot = event.value.resolve.preferred_slot;
+                check(event.result == BREAK_IDENTITY_DIRECTORY_CLIENT_OK &&
+                          event.value.resolve.status == BREAK_IDENTITY_DIRECTORY_OK &&
+                          memcmp(event.value.resolve.key_id, key_id, 8u) == 0 &&
+                          event.value.resolve.revision == snapshot.revision &&
+                          memcmp(event.value.resolve.epoch.bytes, snapshot.epoch.bytes, 16u) == 0,
+                      "directory_resolve_response_identity_and_revision");
+            }
+        }
+        if (!resolved) {
+            struct timespec pause = {0, 1000000L};
+            nanosleep(&pause, NULL);
+        }
+    }
+    check(resolved && actual_slot == expected_slot,
+          "directory_resolve_first_commit_wins_over_later_candidate");
+    fprintf(g_report,
+            "directory_resolve slot=%u expected=%u candidate=%u revision=%llu resolved=%u\n",
+            actual_slot, expected_slot, candidate_slot,
+            (unsigned long long)snapshot.revision, resolved ? 1u : 0u);
+    fprintf(g_report, "client failures=%d\n", g_failures);
+    break_identity_directory_client_destroy(client);
+    fclose(g_report);
+    g_report = NULL;
+    return g_failures == 0 ? 0 : 1;
+}
+
 int main(int argc, char **argv) {
+    if (argc == 9 && strcmp(argv[3], "directory-resolve") == 0) {
+        if (argv[4][0] < '0' || argv[4][0] > '7' || argv[4][1] != '\0' ||
+            argv[5][0] < '0' || argv[5][0] > '7' || argv[5][1] != '\0') {
+            return 2;
+        }
+        return directory_resolve_main(argv[1], argv[2], (u32)(argv[4][0] - '0'),
+                                      (u32)(argv[5][0] - '0'), argv[6], argv[7], argv[8]);
+    }
     bool enroll = argc == 4 && strcmp(argv[3], "enroll") == 0;
     bool issued_auth = argc == 4 && strcmp(argv[3], "issued-auth") == 0;
     bool late_auth = argc == 4 && strcmp(argv[3], "late-auth") == 0;

@@ -2312,3 +2312,73 @@ POSIX 的 `O_NOFOLLOW|O_CLOEXEC`、0600、`fstat` 普通文件检查与既有清
 ### 补充（2026-12-02）：共享身份目录数据文件
 
 `--identity-directory-shared-file` 的数据文件在 POSIX 上以非阻塞方式打开，并且必须是普通文件。FIFO、目录或设备文件会使 refresh/resolve 返回 `FAILED/READ`，transport 保留上次快照，并按现有规则在下一个 60 tick 周期重试，不会卡住 owner 线程。`fuzz_core_app_identity_shared_smoke` 现在要求种子被接受、且至少接受一个变异输入，否则判失败。
+
+
+## 补充（2026-12-03）：远程身份目录的真实多进程、恢复与缓存 Fuzz 验收
+
+### 场景入口与 RED
+
+`test_core_app_network_identity_directory_remote` 和 `test_core_app_network_identity_directory_recovery` 均由 `engine/tests/test_core_app_identity_directory_remote.py` 驱动，CTest 标签为 `network;snowflake;core_app;identity_directory`，各限时 180 秒。缓存入口为 `fuzz_break_identity_directory_cache`，另有 `fuzz_break_identity_directory_cache_smoke`。
+
+先重新生成 `build-aoi-net`，`ctest --test-dir build-aoi-net -N -R '^test_core_app_network_identity_directory_(remote|recovery)$'` 明确列出 2 项而非空匹配。场景占位分别因 remote preference/recovery revision 断言尚未实现而退出非零，CTest 为 0/2、退出 8；缓存目标实际编译后因独立参考模型尚未实现退出 1。没有把旧可执行文件或零匹配当作 RED。
+
+实际构建使用既有 Task 5 证书生成器和真实 Task 8 可执行文件：
+
+```sh
+cmake --build build-aoi-net -j2 --target \
+  core_app_identity_directory_test_certs core_app_identity_directory \
+  core_app_identity_directory_test core_app test_core_app_net_client \
+  fuzz_break_identity_directory_cache
+ctest --test-dir build-aoi-net --output-on-failure \
+  -R '^test_core_app_network_identity_directory_(remote|recovery)$'
+./build-aoi-net/fuzz_break_identity_directory_cache --seed 97 --iterations 20000
+```
+
+GREEN 为 2/2、0 失败，联合运行 24.29 秒；remote 9.52 秒，recovery 14.76 秒。直接相关的 store/store_process/server/cache/client/Remote/transport/wire/adapter/session/TLS、既有 shared-identity、loopback/World 和 fuzz smoke 共 20/20 通过，0 失败，51.46 秒。
+
+### remote 的进程拓扑与 trace 断言
+
+一个正式 `core_app_identity_directory` 先以 `--initialize` 和独立存储启动；core A、core B 是先后运行的两个正式 `core_app` 进程，设备则是多个独立 `test_core_app_net_client ... world-slot EXPECTED_SLOT HOLD_FILE` 进程。目录与 core 之间是真实 mTLS FULL/RESOLVE；目录与 core 不共享 SessionManager 或进程全局 AUTH 域。core 与设备之间实际执行 TLS、AUTH v2、World FULL/delta 重建，槽结论来自客户端 World 组件 9/10，而非目录文件推断。
+
+严格顺序如下：
+
+1. core A 中 B 占本地槽 0、C 占 1、A 占 2，每个均取得匹配的 `.initial` 与 `.ready`；持久化首次形成 revision 3、A→2，B→0、C→1。随后释放并回收三个设备和 core A。
+2. core B 中 D 占 0、B 占 1、C 占 2。A 的持久化偏好仍为 2，但本地首个 World 必须是槽 3；只有 `.progress` 保持 A/槽 3 且至少 72 包后才释放 C。C 完全退出后，A 的 `.ready` 必须为槽 2，`.initial` 不得从 3 改写。
+3. 目录最终为 revision 4；A→2、D→0，且 B/C 继续保存首次提交的 0/1，不被第二实例的本地 1/2 覆盖。所有剩余 HOLD_FILE 在 `finally` 中释放，所有子进程按 terminate、5 秒等待、必要时 kill 回收；正式 core 和目录自然/优雅退出后 port file 均不存在。
+4. core A/B 的 trace 都要求 `listening tls=1 auth=v2`、实际认证设备数分别恰为 3/4，远程 `resolve_ok` 分别恰为 3/1，且无 content conflict、capacity terminal 或 protocol failure。过滤 `network*`、`keyring` 与 `identity_directory_remote` 后，两个实例的其余 COREAPPTRACE 均与同一固定场景离线运行逐行相同，证明目录和设备流量没有改变非网络模拟。
+
+`world-slot` 的参数与报告格式未变。新增 `<HOLD_FILE>.progress` 是测试专用控制文件：存在时才在 HOLD 期间继续 ACK/重建 World 并更新 `.progress`，用于证明宕机期间已认证设备仍在推进；不存在时保留旧的等待行为。
+
+### recovery 的提交、重试与容量终态
+
+恢复分成三个短的真实 core 阶段，避免 10000 帧固定场景在较慢目录恢复前自然退出：
+
+- **post-commit/pre-response**：仅测试编译域的 `core_app_identity_directory_test --test-crash-after-commit` 在 A/candidate 0 的 durable commit 后、响应前 `_exit(70)`。存储必须成为 revision 1、A→0。替代正式目录以同端口、同存储启动后，原 Remote operation 使用同 candidate 重试；必须出现第三个事件顺序所要求的 degraded→resolve_ok→recovered，revision 仍为 1，随后运行期 `snapshot_ok` 证明 FULL 已收敛。该 core 停止统计为 `resolve_ok=1 snapshots=2 reconnect=1`，无 protocol/content 错误。
+- **运行期中断与正常重启**：A 已从存储命中，B 的真实新提交使测试目录 `_exit(70)`。A 保持已认证连接，`<HOLD_FILE>.progress` 开启后必须看到严格增加的 World 包；随后 B 以 candidate 1 重试，revision 2 不得再次增加，恢复后再次 FULL。该 core 同样为 `resolve_ok=1 snapshots=2 reconnect=1`，最终 A→0、B→1。这里的“正常重启”指重启正式目录二进制并复用 durable store；故障注入符号仍只在测试目标。
+- **capacity terminal**：目录停止后，夹具按公开格式和独立 SHA-256 构造合法、排序的 1024 记录存储；随后仍由真实目录解析并通过 mTLS 提供 FULL。新 D 得到 CAPACITY_FULL，core 锁存一次 `capacity_terminal`，D 的 World 连接继续有效。普通目录停止/重启后，恢复同步不新增设备 pending/resolve，停止统计为 `resolve_ok=0 capacity_terminal=1 connections=2 reconnect=1`。既有 Remote 直接测试另行核对终端集合跨刷新/重启的有界性。
+
+为消除不限速 10000 帧与网络退避之间的宿主机速度竞态，驱动只在故障已发生或目录替换所需的调度边界使用 SIGSTOP/SIGCONT；运行期 World 增长断言始终在 core 已恢复执行的窗口内完成。清理会先 SIGCONT 所有暂停子进程，再执行统一终止序列。日志、trace、报告均在各自 WORK_DIR；自动扫描拒绝 PSK、`CORE_APP_TEST_PSK` 标记和私钥文本。
+
+### 缓存独立模型与变异覆盖
+
+`fuzz_break_identity_directory_cache.c` 的参考实现独立序列化 `BRIDIR1` 并调用 SHA-256，维护严格排序的不可变身份映射、base 记录和 overlay revision。每个用例执行空 FULL bootstrap、1..4 个有效 RESOLVE、合法部分或完整 FULL、一个变异以及最终覆盖 FULL。模型逐条核对 lookup、base hash/epoch/revision/count 与 overlay 数；所有拒绝操作要求整个 cache 逐字节不变。overlay 只有在合法 FULL 确实覆盖对应记录后才允许减少，缺 base/已到期 overlay 的 FULL 必须为 CONFLICT。
+
+固定 seed 97、20000 次退出 0，实际计数为 `valid_full=60000 valid_resolve=50126 truncation=3334 wrong_epoch=6667 wrong_revision=3333 wrong_hash=3333 missing_record=3333 overlays_reduced=50126`。变异包括线协议截断、错 epoch、错 revision、错 hash、缺确认记录和错 epoch RESOLVE；没有通过放宽模型取得绿色。
+
+### 平台与警告边界
+
+本节结果来自 Fedora Linux x86-64 的普通 `build-aoi-net`，不是 macOS 或 Windows 运行证据。完整平台步骤与 2026-12-03 的未执行原因见 `docs/testing/cross_platform_matrix.md` 同日条目。Windows 只规划为 POSIX 目录的原生客户端，不作 Windows 目录服务端或强持久性声明。
+
+构建仍只有既有 vendored Lua `loslib.c:174` 的 `tmpnam`/`mkstemp` 链接警告。没有运行或宣称 full-process TSan 通过：既有 Fedora GCC 16/glibc 2.44 限制是在 Lua longjmp CHECK 处以 66 退出，该限制与本普通构建结果分开保留。
+
+
+### 提交前全套件实据（2026-12-03）
+
+执行 `cmake --build build-aoi-net -j2`、显式 `cmake --build build-aoi-net -j2 --target fuzz_break_identity_directory_cache`，随后仅一次提交前 `ctest --test-dir build-aoi-net --output-on-failure -j2`。结果为 567 项注册、563 项实际执行通过、0 失败、4 项既有条件 skip、0 个意外 Not Run，总测试时间 448.00 秒；完整命令（含构建）本地日志耗时 453.573 秒。skip 仍为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`。所有非 skip 项均实际执行，包括两个新进程场景和新 cache fuzz smoke。日志为 `build-aoi-net/task9-full-precommit.log`，其中既有 Lua `tmpnam`/`mkstemp` 警告出现 6 次，没有被隐藏或改为其他诊断。
+
+
+### existing-key 诊断补强（2026-12-03）
+
+首次把已有-key RESOLVE 的响应改为后到 candidate 时，remote 场景一度未判红；根因是 core B 的初始 FULL 已覆盖 A，正常运行只发生 cache lookup，不能覆盖该服务分支。没有将这次运行计为变异通过。现有 `test_core_app_net_client` 因此新增独立 `directory-resolve EXPECTED_SLOT CANDIDATE_SLOT CA CERT KEY` 诊断模式（world-slot 参数不变）：先真实 mTLS bootstrap FULL，确认 A 已是槽 2，再以 candidate 3 发送同 key RESOLVE，严格检查 preferred=2、原 revision/epoch/key/correlation。remote 在该探针前后均要求 revision 4 不变。目标补入该 client 既有依赖的 `src/platform/time.c` 和 `_POSIX_C_SOURCE=200809L`，没有新增库依赖。最终变异重跑及补强后的全套件结果另见任务报告；本节不把中间一次旧二进制运行当作生产 RED/GREEN 证据。
+
+补强后重新执行相同完整构建和全量 CTest，结果仍为 567 registered、563 执行通过、0 failed、4 个同名条件 skip、0 个意外 Not Run；CTest 446.66 秒，完整命令 456.903 秒。remote（含 existing-key probe）8.88 秒，recovery 13.72 秒，cache smoke 实际执行通过。日志为 `build-aoi-net/task9-full-precommit-strengthened.log`，既有 Lua 警告仍为 6 次。该次是上述变异暴露覆盖缺口后的重新验证，不覆盖或改写前一次 448.00 秒记录。

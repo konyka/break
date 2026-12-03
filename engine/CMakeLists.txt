@@ -5905,12 +5905,25 @@ endif()
         add_executable(test_core_app_net_client tests/test_core_app_net_client.c
             src/network/network.c src/core/clock_offset.c src/core/trace_core_app.c
             src/physics/physics_sync.c src/physics/physics.c src/physics/bvh.c
-            src/math/math.c src/core/log.c)
+            src/math/math.c src/core/log.c src/platform/time.c)
         set_property(TARGET test_core_app_net_client PROPERTY C_STANDARD 11)
         target_include_directories(test_core_app_net_client PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app ${CMAKE_CURRENT_SOURCE_DIR}/src)
+        target_compile_definitions(test_core_app_net_client PRIVATE _POSIX_C_SOURCE=200809L)
         target_link_libraries(test_core_app_net_client PRIVATE core_app_network break_net
             break_online m)
+        foreach(_identity_directory_mode IN ITEMS remote recovery)
+            add_test(NAME test_core_app_network_identity_directory_${_identity_directory_mode}
+                COMMAND "${Python3_EXECUTABLE}"
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_identity_directory_remote.py
+                    --mode ${_identity_directory_mode}
+                    --work-dir ${CMAKE_CURRENT_BINARY_DIR}/core_app_network_identity_directory_${_identity_directory_mode}
+                    --directory $<TARGET_FILE:core_app_identity_directory>
+                    --core-app $<TARGET_FILE:core_app>
+                    --net-client $<TARGET_FILE:test_core_app_net_client>)
+            set_tests_properties(test_core_app_network_identity_directory_${_identity_directory_mode}
+                PROPERTIES LABELS "network;snowflake;core_app;identity_directory" TIMEOUT 180)
+        endforeach()
         add_test(NAME test_core_app_network_loopback
             COMMAND ${CMAKE_COMMAND}
                 -DMODE=loopback
@@ -9035,6 +9048,12 @@ endif()
         target_include_directories(fuzz_break_identity_directory_wire PRIVATE
             ${TEST_INCLUDE_DIRS})
         target_link_libraries(fuzz_break_identity_directory_wire PRIVATE break_net)
+        add_executable(fuzz_break_identity_directory_cache EXCLUDE_FROM_ALL
+            tests/fuzz_break_identity_directory_cache.c)
+        set_property(TARGET fuzz_break_identity_directory_cache PROPERTY C_STANDARD 11)
+        target_include_directories(fuzz_break_identity_directory_cache PRIVATE
+            ${TEST_INCLUDE_DIRS})
+        target_link_libraries(fuzz_break_identity_directory_cache PRIVATE break_net)
     endif()
 
     # Mutation fuzzer for break_crash_symbols_open, the untrusted ELF/Mach-O
@@ -9194,6 +9213,10 @@ endif()
                 COMMAND fuzz_break_identity_directory_wire --seed 97 --iterations 2000)
             set_tests_properties(fuzz_break_identity_directory_wire_smoke PROPERTIES
                 LABELS "fuzz")
+            add_test(NAME fuzz_break_identity_directory_cache_smoke
+                COMMAND fuzz_break_identity_directory_cache --seed 97 --iterations 2000)
+            set_tests_properties(fuzz_break_identity_directory_cache_smoke PROPERTIES
+                LABELS "fuzz;network;snowflake;identity_directory")
         endif()
         add_test(NAME fuzz_break_online_voice_smoke COMMAND fuzz_break_online_voice 2000 43)
         if(TARGET fuzz_crash_symbols)
