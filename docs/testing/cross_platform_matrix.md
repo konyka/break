@@ -666,3 +666,51 @@ Connection closed by <redacted> port 22
 - `fuzz_break_identity_directory_wire` 和 `fuzz_break_identity_directory_cache` 各执行一次，命令参数均为 `--seed 97 --iterations 20000`。
 
 RED 源合同曾缺 20 个标记；GREEN/YAML/diff 检查通过，独立 scoped source review 无 Critical/Important/Minor。该结论只证明 CI 配置覆盖，**没有实际 CI run ID 或结果**。本任务未推送；在推送并实际执行前，29 个目标构建、24+3 测试和两个 20,000 次 fuzz 的远端状态全部为 **PENDING，不是 PASS**。既有 Snowflake 访问门控不变，访问不可用时的 skip/UNAVAILABLE 同样不能计为测试通过。
+
+
+### 2026-12-03：`b9e01021` 的 CI 收据、私有依赖门控与外部主机边界
+
+本节所有 CI 收据均属于 `b9e0102142aec6435c0da75bf7c8e4d14a450bb7`，用于更新上一节在当时尚未取得 run/result 的记录；历史文字不改写。本次新的收据文档提交自身没有预写 run ID 或结果。
+
+#### 主 CI 实际结果
+
+[主 CI run 47095677874](https://github.com/konyka/break/actions/runs/47095677874) 的 head 为 `b9e01021`，状态 completed/success：**28 total jobs = 25 success + 3 conditional skipped，0 failure，0 cancelled**。
+
+| 项目 | 实际结果与证据边界 |
+|---|---|
+| 三个条件 skip | `lane-gpu-runtime-windows-d3d12`；`lane: proton compatibility`（参考项）；Steam Deck / Linux Wayland real-GPU Vulkan benchmark。均不计为成功执行 |
+| macOS native Metal | job `144215874770` success，仅其既有 Metal 范围 |
+| macOS Cocoa+MoltenVK | job `144215874481` success，仅其既有 Cocoa/MoltenVK 范围 |
+| Linux GCC TSan | job `144216289821` success，仅其既有 TSan 范围；不改变 Fedora core_app/Lua longjmp exit-66 的独立环境限制 |
+| Linux GCC ASan+UBSan | job `144216289935` success，仅其既有 sanitizer 范围 |
+| Windows Clang ASan / MinGW | jobs `144215874882` / `144215874568` success，仅各自既有构建与测试范围 |
+
+这些成功 job 不能被合并解释为“所有平台都运行了新目录客户端测试”。目录协议/缓存/服务是否实际执行，必须逐 job 看其测试步骤；尤其下列 Snowflake job 没有执行新增目录覆盖。
+
+#### macOS Snowflake 新覆盖：UNAVAILABLE，不是 PASS
+
+主 CI 的 macOS Snowflake replication job `144215874406` 是 **job-level success only**。私有 Snowflake 访问门控不可用，以下步骤全部 skipped：
+
+1. 钉版依赖 checkout 与安装；
+2. configure 和 29 个目标的 build；
+3. 精确 24 项 focused CTest；
+4. remote、recovery、concurrent 三个身份真实进程门禁；
+5. wire 与 cache 两个 `--seed 97 --iterations 20000` fuzz 命令。
+
+只有 `Record unavailable dependency boundary` 步骤成功，证明不可用边界被如实记录。由此，`f10a53b1` 的 CI 覆盖配置已进入 `b9e01021`，但其目录构建、测试和 fuzz 的实际状态为 **UNAVAILABLE / not executed**；不得把 job success 写成 29 targets、24+3 tests 或 fuzz PASS。
+
+#### 其他工作流实际结果
+
+| 工作流 | run / job | 实际结果与不能扩展的结论 |
+|---|---|---|
+| windows-d3d12 | run `47095677601`，job `144215872538` | 在 `b9e01021` 上 completed/success；build、headless+contract、WARP floor/push-offset、Agility 与 artifact 步骤完成。未启用新的 Snowflake 身份客户端，不是 Windows 原生目录客户端证据 |
+| proton-d3d12 | run `47097914134`，job `144223700332` | 在 `b9e01021` 上 completed/success；install、contract、receipt、upload 完成。仅兼容性证据，不是原生 D3D12 或目录客户端证明 |
+| QUIC | run `47095677579`，job `144215873008` | 在 `b9e01021` 上 completed/success；私有 Snowflake 依赖不可用，四个 weak-network 场景 skipped，记 **UNAVAILABLE**，不记场景 PASS |
+
+proton-d3d12 初次本地 `gh watch` 曾得到 API EOF，当时 run 仍为 in_progress；后续重试正常完成。这是本地 API 读取问题，不是 workflow failure，也不额外产生一次工作流结果。
+
+#### 直接外部主机仍为 NOT RUN
+
+macOS 与 Windows 最新脱敏 verbose 诊断一致：**TCP established，但远端 SSH banner 未到达；KEX/auth 未开始，未报告 host-key failure，随后 connection closed，rc=255**。没有发送凭据，没有创建/传输 archive，没有远端 build/test/fuzz 或目录/core/client 进程。
+
+该诊断不能细分为认证失败或主机密钥失败，也不证明其中任何一项成功。物理 Fedora↔macOS 两方向与 Windows→POSIX 目录 mTLS 继续 **NOT RUN / pending**；前述完整待执行命令保持不变。主 CI、Windows、Proton 或 QUIC 的 job 结果均不替代这些直接主机验收。

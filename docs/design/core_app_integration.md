@@ -2445,3 +2445,15 @@ rename-after-unknown 的 **pending 不发布** 是另一项真实 server handler
 目录只能从 revision 3 增至 4 恰好一次，最终恰有四条不同记录且 A 仅一条，durable winner 只能是 1 或 2；这就是 first-commit-wins。测试以原子控制文件把实际 winner 交给两个测试设备，两端 ready 必须都等于 winner，并各自继续取得严格增加的 World progress，最终 revision/记录集合保持不变。若 winner 为 1，先释放 B 核占槽 1 的 D 并等待异步关闭，迁移仍不得抢占。正确实现的一次运行 durable A=1、两端 ready=1；把已有 key 响应改为后到 candidate 的变异运行 durable A=2，使 candidate 1 的一端退出 1、CTest 判红，拒绝 later-candidate-wins。
 
 以上 remote/recovery/concurrent 全部只是 **Fedora 本机独立进程 loopback**。最终普通 focused 16/16 与 ASan+UBSan focused 13/13 均包含三项场景；TSan focused 10/10 不包含真实 core_app/Lua 进程。未发生物理 Fedora↔macOS、Windows→POSIX 或 CI 执行，完整结果和外部阻塞见 `docs/testing/cross_platform_matrix.md` 同日追加。
+
+
+## 补充（2026-12-03）：`b9e01021` 的 CI 实际收据与目录覆盖边界
+
+本节只追加提交 `b9e0102142aec6435c0da75bf7c8e4d14a450bb7` 对应的实际 GitHub 结果，不改写此前“未推送/CI PENDING”的历史时点。新收据文档提交自身的 run/result 不在此预写。
+
+- **主 CI**：[run 47095677874](https://github.com/konyka/break/actions/runs/47095677874) 的 head 为 `b9e01021`，completed/success；共 28 个 job，25 success、3 个条件 skip、0 failure、0 cancelled。三个 skip 为 `lane-gpu-runtime-windows-d3d12`、`lane: proton compatibility`（仅参考）和 Steam Deck / Linux Wayland real-GPU Vulkan benchmark。相关成功 job 包括 macOS native Metal `144215874770`、macOS Cocoa+MoltenVK `144215874481`、Linux GCC TSan `144216289821`、Linux GCC ASan+UBSan `144216289935`、Windows Clang ASan `144215874882` 和 Windows MinGW `144215874568`；它们只证明各自既有范围，不能推断每个 job 都运行了新的目录客户端测试。
+- **macOS Snowflake 目录覆盖仍未执行**：job `144215874406` 仅为 job-level success。私有 Snowflake 访问门控不可用，因此钉版依赖 checkout、安装、configure、build、24 个 focused、3 个身份真实进程步骤和 wire/cache 两个 fuzz 步骤全部 skipped；只有 Record unavailable dependency boundary 成功。`f10a53b1` 的新覆盖已存在，但实际状态是 **UNAVAILABLE / not executed，不是 PASS**，29 个目标和 24+3+fuzz 门禁没有取得运行证据。
+- **Windows 与兼容通道**：windows-d3d12 run `47095677601` 在 `b9e01021` 上 completed/success，job `144215872538` 完成 build、headless+contract、WARP floor/push-offset、Agility 与 artifact 步骤；它未启用新的 Snowflake 身份客户端，不是 Windows 原生目录客户端证据。proton-d3d12 run `47097914134` completed/success，job `144223700332` 完成 install/contract/receipt/upload，只证明兼容通道，不是原生 D3D12 或目录客户端证明。首次本地 `gh watch` 遇到 API EOF 时该 run 仍为 in_progress；重试正常完成，这是本地 API 读取中断，不是 workflow failure。
+- **QUIC 私有依赖边界**：run `47095677579` 在 `b9e01021` 上 completed/success，job `144215873008`；Snowflake 私有依赖不可用，四个 weak-network 场景均 skipped，记为 **UNAVAILABLE**，不记为场景 PASS。
+
+直接外部主机仍为 NOT RUN。macOS 与 Windows 最新脱敏 verbose 诊断都只证明 TCP 已建立，随后在未收到远端 SSH banner 时连接关闭、rc=255；KEX/auth 未开始，未报告 host-key failure。没有发送凭据，也没有 archive、远端构建/测试或进程，不能据此推断认证或主机密钥结论。物理 Fedora↔macOS 和 Windows→POSIX 目录验证仍待执行，本机 loopback 与上述 CI 结果均不能替代它们。
