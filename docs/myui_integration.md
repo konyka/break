@@ -40,9 +40,9 @@ UBSan 的 pending/stress/window-manager focused 均为 **3/3 PASS**，normal `te
 
 Review fix round 1 补齐了失活 pending 的 lease 析构重入：entry 在 `timer_entry_free()` 前先从
 manager 可见 pending 数组摘除并同步 reindex，循环边界改为读取实时 `pending->size`，因此析构
-调用 `my_timer_remove(Q)` 后不会再用旧边界访问已释放 Q。私有 `pending_committing` 深度只在
-提交/sweep 期间延迟 manager dispose，不禁止 lease 析构，也不拒绝其中的 sibling remove；若析构
-请求销毁 manager，则在数组所有权恢复一致后统一释放。新增 remove-sibling 与 destroy-manager
+调用 `my_timer_remove(Q)` 后不会再用旧边界访问已释放 Q。私有 `pending_committing` 深度在
+提交/sweep 期间延迟 manager dispose 并拒绝重入 fire，不禁止 lease 析构，也不拒绝其中的
+sibling remove；若析构请求销毁 manager，则在数组所有权恢复一致后统一释放。新增 remove-sibling 与 destroy-manager
 两条真实回归，普通配置以 free-guard、due/fire、回调次数和 manager 释放次数作确定断言，ASan
 覆盖原 UAF 轨迹。活动 64 项 outer fire 的 `remove_at` 操作数仍为 **0**，失活项的安全摘除不退化
 为所有活动项逐项头删。

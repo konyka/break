@@ -621,7 +621,8 @@ uint32_t my_timer_manager_fire(my_timer_manager_t* mgr) {
   if (mgr == NULL) {
     return 0;
   }
-  if (mgr->destroy_requested || mgr->disposing || mgr->operating != 0u) {
+  if (mgr->destroy_requested || mgr->disposing || mgr->operating != 0u ||
+      mgr->pending_committing != 0u) {
     return 0;
   }
   now = mgr->now_fn != NULL ? mgr->now_fn(mgr->now_ctx) : 0;

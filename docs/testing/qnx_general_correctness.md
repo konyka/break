@@ -297,3 +297,15 @@ Fix round 1 最终 normal、ASan、UBSan 均重新构建并运行 `test_break_cr
 每项 selected=2 均为 `test_engine_mobile_host` 与 `test_engine_lifecycle`。构建与 CTest 均使用并行 3；ASan 使用 `detect_leaks=1:halt_on_error=1`，UBSan 使用 `halt_on_error=1:print_stacktrace=1`。无 SKIP、超时或 sanitizer 报告，Task 1–7 修复保留。
 
 以上为 Linux 宿主 focused 证据；**真实 QNX、完整 CTest、Windows 和非 x86 宿主 NOT RUN**。
+
+## 2026-12-04 — Task 9：timer pending 提交期间重入 fire
+
+最终总审发现前置 active 的所有权窗口：pending 为 `[A(active),P(inactive lease)]` 时，A 已进入 heap，但在外层提交完成前仍留有逻辑 pending 槽位。P 摘除并释放时，最后 lease unref 执行用户析构；旧 fire 入口未检查 `pending_committing`，析构中的嵌套 fire 可再次提交 A，使同一 entry 在 heap 中出现两份，后续销毁发生 UAF/double-free。
+
+新增 `timer_pending_active_before_lease_rejects_reentrant_fire`：真实执行 P 析构和嵌套 fire，直接检查提交后的 heap/pending 基数，再检查 A 回调一次、P 不回调、manager/A 无重复释放。生产未改时 normal 确定失败为 `heap_size_after_commit != 1u`；ASan 在重复 A 的 `timer_free_array → timer_entry_free → timer_index_remove` 路径报告 heap-use-after-free。
+
+新增 `timer_pending_heap_oom_rejects_reentrant_fire_and_preserves_retry`：leading active 先占满 heap，A 首次 heap push OOM，P 属于未扫描尾部；P 在既有 sweep 释放并重入 fire。修复前 normal 确定失败为 `state.nested_fired != 0u`。GREEN 要求嵌套 fire 返回 0、首次 OOM 后 heap=8/pending=1、leading/A 均未提前回调；恢复分配后第一轮重试只执行 leading 并提交 A，第二轮只执行 A，最终两者各一次、P 零次。
+
+最小生产修复只在 `my_timer_manager_fire()` 入口增加 `pending_committing != 0u` 时返回 0。普通 callback 的 nested fire 不受此条件影响；既有 sibling remove 和 manager destroy 重入修复不变。deferred dispose 仍在提交深度 decrement 后且为 0 时才执行，新 guard 使提交期间的重入 fire 无法绕入另一条 dispose 路径。
+
+构建与 CTest 均使用并行 3：normal、ASan、UBSan 的 `test_myui_timer_pending + test_myui_timer_stress + test_myui_window_manager` 各 **3/3 PASS，0 FAIL**；normal 上述三项加 `test_myui_break_pal` 为 **4/4 PASS，0 FAIL**。活动 64 项 probe 直跑仍为 **0 次** `remove_at`；既有 OOM `[0] → [1..7]`、deadline/ID、nested fire、lease 和 deferred destroy 回归全部保留。按要求未跑全量；**真实 QNX NOT RUN**。
