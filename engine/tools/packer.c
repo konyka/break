@@ -1,3 +1,6 @@
+#include <core/types.h>
+#include <platform/platform_fs.h>
+#include "pak_tree.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,14 +13,7 @@
     #define NOMINMAX
     #endif
     #include <windows.h>
-#else
-    #include <dirent.h>
-    #include <sys/stat.h>
 #endif
-
-typedef unsigned int       u32;
-typedef unsigned long long u64;
-typedef unsigned char      u8;
 
 #define MAX_ENTRIES   4096  /* Keep in sync with VFS_MAX_PAK_ENTRIES. */
 #define MAX_PATH_LEN  260
@@ -46,9 +42,8 @@ static u32     g_entry_count;
 static char    g_paths[MAX_ENTRIES][MAX_PATH_LEN];
 static int     g_path_error; /* R428: set on any path truncation; main aborts. */
 
-/* R428: pattern/rel/full were fixed 1024-byte buffers — deep trees silently
- * truncated, skipping files or packing them under truncated names. Check
- * every snprintf return and fail loudly instead. Returns 0 on truncation. */
+/* R428: recursive scan joins are checked by pak_tree. This helper retains the
+ * output-path check and aborts before a truncated path can corrupt the pak. */
 static int check_path_len(int ret, size_t bufsize, const char *what) {
     if (ret < 0 || (size_t)ret >= bufsize) {
         fprintf(stderr, "ERROR: %s path exceeds %zu bytes (truncation would corrupt the pak)\n",
@@ -57,47 +52,6 @@ static int check_path_len(int ret, size_t bufsize, const char *what) {
         return 0;
     }
     return 1;
-}
-
-/* Query file size (64-bit safe). Returns 0 on failure. */
-static int get_file_size(const char *path, u64 *out_size) {
-#ifdef _WIN32
-    WIN32_FILE_ATTRIBUTE_DATA attr;
-    if (!GetFileAttributesExA(path, GetFileExInfoStandard, &attr))
-        return 0;
-    *out_size = ((u64)attr.nFileSizeHigh << 32) | (u64)attr.nFileSizeLow;
-    return 1;
-#else
-    struct stat st;
-    if (stat(path, &st) != 0)
-        return 0;
-    *out_size = (u64)st.st_size;
-    return 1;
-#endif
-}
-
-/* Check whether a path is a directory. */
-static int is_directory(const char *path) {
-#ifdef _WIN32
-    DWORD attr = GetFileAttributesA(path);
-    return attr != INVALID_FILE_ATTRIBUTES &&
-           (attr & FILE_ATTRIBUTE_DIRECTORY);
-#else
-    struct stat st;
-    return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
-#endif
-}
-
-/* Check whether a path is a regular file. */
-static int is_regular_file(const char *path) {
-#ifdef _WIN32
-    DWORD attr = GetFileAttributesA(path);
-    return attr != INVALID_FILE_ATTRIBUTES &&
-           !(attr & FILE_ATTRIBUTE_DIRECTORY);
-#else
-    struct stat st;
-    return stat(path, &st) == 0 && S_ISREG(st.st_mode);
-#endif
 }
 
 static void add_file(const char *rel_path, const char *abs_path) {
@@ -121,8 +75,19 @@ static void add_file(const char *rel_path, const char *abs_path) {
         }
     }
 
+    /* R428: g_paths is MAX_PATH_LEN (260) — a longer abs path was silently
+     * truncated by strncpy, so the packed entry later read the wrong file.
+     * Fail loudly instead. */
+    size_t abs_len = strlen(abs_path);
+    if (abs_len >= MAX_PATH_LEN) {
+        fprintf(stderr, "ERROR: absolute path exceeds %d bytes: '%s'\n",
+                MAX_PATH_LEN, abs_path);
+        g_path_error = 1;
+        return;
+    }
+
     u64 sz;
-    if (!get_file_size(abs_path, &sz)) return;
+    if (!platform_file_size(abs_path, &sz)) return;
 
     if (sz > 0xFFFFFFFFull) {
         fprintf(stderr, "WARN: '%s' exceeds 4 GB limit, skipping\n", abs_path);
@@ -134,17 +99,6 @@ static void add_file(const char *rel_path, const char *abs_path) {
      * relative paths exceed MAX_PATH_LEN or total name data exceeds buffer. */
     if (g_name_size + name_len > MAX_ENTRIES * MAX_PATH_LEN) {
         fprintf(stderr, "WARN: name buffer full, skipping '%s'\n", rel_path);
-        return;
-    }
-
-    /* R428: g_paths is MAX_PATH_LEN (260) — a longer abs path was silently
-     * truncated by strncpy, so the packed entry later read the wrong file.
-     * Fail loudly instead. */
-    size_t abs_len = strlen(abs_path);
-    if (abs_len >= MAX_PATH_LEN) {
-        fprintf(stderr, "ERROR: absolute path exceeds %d bytes: '%s'\n",
-                MAX_PATH_LEN, abs_path);
-        g_path_error = 1;
         return;
     }
 
@@ -161,81 +115,29 @@ static void add_file(const char *rel_path, const char *abs_path) {
     g_entries[idx].data_offset = 0;
 }
 
-static void scan_dir(const char *base_dir, const char *rel_prefix) {
-#ifdef _WIN32
-    char pattern[1024];
-    int ret;
-    if (rel_prefix[0])
-        ret = snprintf(pattern, sizeof(pattern), "%s/%s/*", base_dir, rel_prefix);
-    else
-        ret = snprintf(pattern, sizeof(pattern), "%s/*", base_dir);
-    if (!check_path_len(ret, sizeof(pattern), "search pattern")) return;
-
-    WIN32_FIND_DATAA fd;
-    HANDLE hFind = FindFirstFileA(pattern, &fd);
-    if (hFind == INVALID_HANDLE_VALUE) return;
-
-    do {
-        if (fd.cFileName[0] == '.') continue;
-
-        char rel[1024];
-        if (rel_prefix[0])
-            ret = snprintf(rel, sizeof(rel), "%s/%s", rel_prefix, fd.cFileName);
-        else
-            ret = snprintf(rel, sizeof(rel), "%s", fd.cFileName);
-        if (!check_path_len(ret, sizeof(rel), "relative")) continue;
-
-        char full[1024];
-        ret = snprintf(full, sizeof(full), "%s/%s", base_dir, rel);
-        if (!check_path_len(ret, sizeof(full), "full")) continue;
-
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-            scan_dir(base_dir, rel);
-        } else {
-            add_file(rel, full);
-        }
-    } while (FindNextFileA(hFind, &fd));
-
-    FindClose(hFind);
-#else
-    char path[1024];
-    int ret = snprintf(path, sizeof(path), "%s/%s", base_dir, rel_prefix);
-    if (!check_path_len(ret, sizeof(path), "directory")) return;
-
-    DIR *d = opendir(path);
-    if (!d) return;
-
-    struct dirent *ent;
-    while ((ent = readdir(d)) != NULL) {
-        if (ent->d_name[0] == '.') continue;
-
-        char rel[1024];
-        if (rel_prefix[0])
-            ret = snprintf(rel, sizeof(rel), "%s/%s", rel_prefix, ent->d_name);
-        else
-            ret = snprintf(rel, sizeof(rel), "%s", ent->d_name);
-        if (!check_path_len(ret, sizeof(rel), "relative")) continue;
-
-        char full[1024];
-        ret = snprintf(full, sizeof(full), "%s/%s", base_dir, rel);
-        if (!check_path_len(ret, sizeof(full), "full")) continue;
-
-        struct stat st;
-        if (stat(full, &st) == 0) {
-            if (S_ISDIR(st.st_mode)) {
-                scan_dir(base_dir, rel);
-            } else if (S_ISREG(st.st_mode)) {
-                add_file(rel, full);
-            }
-        }
-    }
-    closedir(d);
-#endif
+static void scan_file(const char *rel_path, const char *abs_path, void *user) {
+    (void)user;
+    add_file(rel_path, abs_path);
 }
 
-/* Write a single file's data to the output stream.
+static void scan_error(PakTreeErrorKind kind, const char *operation,
+                       const char *path, void *user) {
+    (void)path;
+    (void)user;
+    if (kind == PAK_TREE_ERROR_PATH) {
+        fprintf(stderr, "ERROR: %s path exceeds 1023 bytes (truncation would corrupt the pak)\n",
+                operation);
+        g_path_error = 1;
+    }
+}
+
+static void scan_dir(const char *base_dir, const char *rel_prefix) {
+    pak_tree_walk(base_dir, rel_prefix, scan_file, scan_error, NULL);
+}
+
+/* Write a single file's data through the atomic output writer.
  * On Windows, uses memory-mapped I/O for zero-copy. */
-static int write_file_data(const char *path, u32 size, FILE *out) {
+static int write_file_data(const char *path, u32 size, PlatformAtomicWriter *out) {
     if (size == 0) return 1; /* nothing to write for empty files */
 
 #ifdef _WIN32
@@ -264,8 +166,7 @@ static int write_file_data(const char *path, u32 size, FILE *out) {
         return 0;
     }
 
-    /* R164: Check fwrite return value to detect disk-full errors. */
-    if (fwrite(data, 1, size, out) != size) {
+    if (!platform_atomic_writer_write(out, data, size)) {
         fprintf(stderr, "ERROR: failed to write data for '%s' (disk full?)\n", path);
         UnmapViewOfFile(data);
         CloseHandle(hMap);
@@ -293,8 +194,7 @@ static int write_file_data(const char *path, u32 size, FILE *out) {
             fclose(fp);
             return 0;
         }
-        /* R164: Check fwrite return value to detect disk-full errors. */
-        if (fwrite(buf, 1, chunk, out) != chunk) {
+        if (!platform_atomic_writer_write(out, buf, chunk)) {
             fprintf(stderr, "ERROR: failed to write data for '%s' (disk full?)\n", path);
             fclose(fp);
             return 0;
@@ -316,6 +216,18 @@ static const char *basename_of(const char *path) {
     return name ? name + 1 : path;
 }
 
+static void report_atomic_diagnostic(const PlatformAtomicWriterDiagnostic *diagnostic) {
+    if (!diagnostic->step) return;
+    fprintf(stderr,
+            "ERROR: atomic output step '%s' failed (temporary='%s', target='%s', "
+            "raw=%lld, os_error=%llu, errno=%d, got=%llu, expected=%llu)\n",
+            diagnostic->step, diagnostic->temporary_path, diagnostic->target_path,
+            (long long)diagnostic->raw_result,
+            (unsigned long long)diagnostic->os_error, diagnostic->crt_error,
+            (unsigned long long)diagnostic->got,
+            (unsigned long long)diagnostic->expected);
+}
+
 int main(int argc, char **argv) {
     if (argc < 3) {
         fprintf(stderr, "Usage: %s <output.pak> <input_dir_or_file> [...]\n", argv[0]);
@@ -325,9 +237,10 @@ int main(int argc, char **argv) {
     const char *output = argv[1];
 
     for (int i = 2; i < argc; i++) {
-        if (is_directory(argv[i])) {
+        PlatformPathKind input_kind = platform_path_kind(argv[i]);
+        if (input_kind == PLATFORM_PATH_KIND_DIRECTORY) {
             scan_dir(argv[i], "");
-        } else if (is_regular_file(argv[i])) {
+        } else if (input_kind == PLATFORM_PATH_KIND_REGULAR) {
             const char *name = basename_of(argv[i]);
             add_file(name, argv[i]);
         } else {
@@ -366,58 +279,57 @@ int main(int argc, char **argv) {
         total_offset += g_entries[i].size;
     }
 
-    /* Write "<output>.tmp" and rename it over the output only when every
-     * byte made it, so a failed run never leaves a truncated pak behind or
-     * destroys the previous one. */
+    /* Keep the historical 268-byte temporary-path capacity even though the PAL
+     * accepts longer paths. The PAL creates the actual unique .tmpXXXXXX name. */
     char tmp_path[MAX_PATH_LEN + 8];
-    if (!check_path_len(snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", output),
+    if (!check_path_len(snprintf(tmp_path, sizeof(tmp_path), "%s.tmpXXXXXX", output),
                         sizeof(tmp_path), "output"))
         return 1;
-    FILE *out = fopen(tmp_path, "wb");
+
+    PlatformAtomicWriterDiagnostic diagnostic;
+    PlatformAtomicWriter *out = platform_atomic_writer_open_diagnostic(output, &diagnostic);
     if (!out) {
-        fprintf(stderr, "ERROR: cannot create '%s'\n", tmp_path);
+        fprintf(stderr, "ERROR: cannot create temporary output for '%s'; "
+                "previous target unchanged\n", output);
+        report_atomic_diagnostic(&diagnostic);
         return 1;
     }
 
-    /* R164: Check fwrite return values to detect disk-full / I/O errors. */
     u32 magic = PAK_MAGIC;
     u32 version = 1;
-    int write_ok = 1;
-    write_ok &= (fwrite(&magic, 4, 1, out) == 1);
-    write_ok &= (fwrite(&version, 4, 1, out) == 1);
-    write_ok &= (fwrite(&g_entry_count, 4, 1, out) == 1);
-    write_ok &= (fwrite(&g_name_size, 4, 1, out) == 1);
-    write_ok &= (fwrite(g_entries, sizeof(PakEntry), g_entry_count, out) == g_entry_count);
-    write_ok &= (fwrite(g_names, 1, g_name_size, out) == g_name_size);
-    if (!write_ok) {
+    if (!platform_atomic_writer_write(out, &magic, 4) ||
+        !platform_atomic_writer_write(out, &version, 4) ||
+        !platform_atomic_writer_write(out, &g_entry_count, 4) ||
+        !platform_atomic_writer_write(out, &g_name_size, 4) ||
+        !platform_atomic_writer_write(out, g_entries,
+                                      (usize)sizeof(PakEntry) * g_entry_count) ||
+        !platform_atomic_writer_write(out, g_names, g_name_size)) {
         fprintf(stderr, "ERROR: failed to write PAK header (disk full?)\n");
-        fclose(out);
-        remove(tmp_path);
+        platform_atomic_writer_abort(out);
+        report_atomic_diagnostic(&diagnostic);
         return 1;
     }
 
     for (u32 i = 0; i < g_entry_count; i++) {
         if (!write_file_data(g_paths[i], g_entries[i].size, out)) {
-            fclose(out);
-            remove(tmp_path);
+            platform_atomic_writer_abort(out);
+            report_atomic_diagnostic(&diagnostic);
             return 1;
         }
     }
 
-    int flush_rc = fflush(out);
-    int close_rc = fclose(out);
-    if (flush_rc != 0 || close_rc != 0) {
-        fprintf(stderr, "ERROR: failed to flush '%s' (disk full?)\n", tmp_path);
-        remove(tmp_path);
-        return 1;
-    }
-#ifdef _WIN32
-    if (!MoveFileExA(tmp_path, output, MOVEFILE_REPLACE_EXISTING)) {
-#else
-    if (rename(tmp_path, output) != 0) {
-#endif
-        fprintf(stderr, "ERROR: cannot replace '%s'\n", output);
-        remove(tmp_path);
+    PlatformAtomicCommitResult committed = platform_atomic_writer_commit_status(out);
+    if (committed != PLATFORM_ATOMIC_SUCCESS_DURABLE) {
+        if (committed == PLATFORM_ATOMIC_NOT_COMMITTED_TARGET_UNCHANGED) {
+            fprintf(stderr, "ERROR: could not commit '%s'; previous target unchanged\n",
+                    output);
+        } else if (committed == PLATFORM_ATOMIC_RENAMED_DURABILITY_UNKNOWN) {
+            fprintf(stderr, "ERROR: replaced '%s', but directory durability is unknown\n",
+                    output);
+        } else {
+            fprintf(stderr, "ERROR: could not commit '%s'; target state unknown\n", output);
+        }
+        report_atomic_diagnostic(&diagnostic);
         return 1;
     }
     printf("Packed %u files into '%s' (%llu bytes)\n",

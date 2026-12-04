@@ -110,8 +110,8 @@ Step 2 共输出 59 个“分支/提交”映射（58 个不同提交；`767f6bf
 | 同分支 / `f73143a3bbb3` net_replication PAL | EQUIVALENT | `ceed156707cd` 的 Windows mkdir/scan/load/save 行为；不恢复旧 walker | 静态：`ceed156707cd` ancestry exit 0 且直接实现 Win32 目录与 peer 持久化，当前主线未采用旧 `platform_dir_foreach`；focused `test_net_replication` NOT RUN（Task 5） |
 | 同分支 / `e9272031265c` script hot-reload mtime | PORT | Task 2 / P1 已完成：共享 `platform_file_mtime`，`script.c` 已迁移 | Linux/GCC focused `test_platform_fs_write` 12/12、`test_script` 21/21；真实重写与固定 mtime 覆盖同时间不重载、变化重载、坏 replacement 保留旧内容和时间；固定 `return 1u` 变异使两者分别降为 11/12、20/21，恢复后通过；Windows/macOS NOT RUN |
 | 同分支 / `7aacf49c8f4b` mkdir call-site | PORT | Task 2 / P1 已完成：`engine/tests/rhi_oracle.c` 使用共享 `platform_mkdir` | Linux/GCC focused `test_rhi_oracle` 3/3，独立目标已直接链接 `platform_fs.c`；目录已存在语义保持忽略返回值；同组 `test_hotreload` 7/7、`test_profiler` 28/28；Windows/macOS NOT RUN |
-| 同分支 / `4a137307e2a3` packer PAL | PORT | 独立工具 PAL 后续计划；保持当前递归和安全行为 | 静态：当前 `packer.c::scan_dir` 自我递归，`9a1565b51bbb` 已固定重名/溢出/原子替换；PLANNED（不混入 Task 2，不恢复旧单层 walker） |
-| 同分支 / `2ce714d51d56` verify_pak PAL | PORT | 独立工具 PAL 后续计划；保持当前递归和安全行为 | 静态：当前 `verify_pak.c` 明确镜像递归 `scan_dir`，`0eee4283f991` 固定孤儿检测；PLANNED（保留错误传播与递归，不恢复旧单层描述） |
+| 同分支 / `4a137307e2a3` packer PAL | PORT | 本地重实现完成：`67f509f5` 共享大小查询、`3bba0875` 原子输出、`1cb427a7` 共享递归 walker、`7ddcac43` 覆盖补强；不复制旧直接写输出或不安全 walker | Linux Task 5 九项变异均 RED/恢复 GREEN，normal/ASan/UBSan focused 各 4/4；普通全套 489 selected、485 PASS、4 SKIP、0 FAIL；旧安全行为经重实现保留，原生 Windows NOT RUN；OPEN/ENUM/stat 进一步 fail-closed 仍 OPEN |
+| 同分支 / `2ce714d51d56` verify_pak PAL | PORT | 本地重实现完成：`67f509f5` 共享大小查询、`1cb427a7` 共享 walker、`7ddcac43` 精确 PATH 覆盖；保留 orphan/逐字节比较，旧忽略 walker 错误及不安全特殊文件行为不移植 | Linux Task 5 orphan、链接、PATH 等变异均捕获；normal/ASan/UBSan focused 各 4/4，普通全套 489 selected、485 PASS、4 SKIP、0 FAIL；原生 Windows NOT RUN；ENUM/分类/stat 进一步 fail-closed 仍 OPEN |
 | 同分支 / `66c7958b6fd5` task thread wrappers | EQUIVALENT | `ceed156707cd` 复用 `core/platform_thread.h` | 静态：该主线提交删除 task 本地线程/mutex wrappers；当前 `task.h` 直接包含 `core/platform_thread.h`；focused task 测试 NOT RUN（Task 5） |
 | 同分支 / `e9ad2bb5a057` milestone docs | SUPERSEDED | 当前总设计及 `platform_fs`/`platform_thread` 实际路径 | 静态：旧 milestone 描述的是已取代的并行 file API；不恢复旧文档结论；文档检查 NOT RUN（Task 5） |
 | 同分支 / `21ba5d12e62d` Windows demo/async wait | EQUIVALENT | `ceed156707cd` 的 `CAM_PATH_CAPACITY`；`8e543060df05` 的 monotonic deadline waits | 静态：两个主线提交均存在且分别覆盖 Windows 宏冲突与 async-loader 有界等待；focused `test_async_loader` 和 Windows demo build NOT RUN（Task 5） |
@@ -214,3 +214,24 @@ exit 0；**8 PASS、0 SKIP、0 FAIL、0 Not Run**，总测试时间 149.08 秒�
 最终主分支代码 `7bc69a2ea75824a8395a25eeb64ce569234a5dc3`：主 CI run `47228004294` success（25 success＋3 条件跳过），Windows D3D12 run `47228003952` success，Proton run `47230173930` success。初版 Windows 目录 `set_mtime` 失败已由测试夹具的 Win32 `SetFileTime` 修复闭环；生产 PAL 未改。QUIC run `47223863577` 因私有依赖不可用，四个场景均未执行，只记 UNAVAILABLE。
 
 本地已删除两个 Core App 临时分支、`cry-integration`、World AOI 文档分支和旧窗口修复分支；远端已删除两个 Core App 临时分支及两个 macOS 历史分支。三个未提交现场均在移除前核对归档补丁 SHA-256。工具 PAL、QNX P5–P10 和实体平台边界不因本批清理而消失。
+
+## 工具 PAL Task 5 本地最终门禁（2026-12-04）
+
+本节更新前述 PAL `PLANNED` 占位和第一批的历史“后续计划”描述；它不表示远端 CI、merge 或退役已经完成。
+
+- 被测 BASE：`87d921730c1a658682894f9a80697f1c3bc49313`。`4a137307` / `2ce714d5` 的有效意图已分别由当前共享大小查询、原子输出、流式 PAL/递归 walker、orphan/内容验证及测试补强重实现；提交映射见上方两行。
+- 九项要求变异均被对应 roundtrip/write_failure/PAL/walker 运行时测试捕获，成功构建后才 RED；每项恢复后 blob/SHA-256/diff 一致并同组 GREEN。没有漏检、编译失败冒充 RED 或变异提交。
+- normal、ASan `detect_leaks=1`、UBSan `halt_on_error` focused 各 **4/4 PASS**，三独立运行 12/12，无 sanitizer 报告；普通 PAL 20/20、walker 5/5。
+- 完整普通 engine 构建成功；`-LE 'graphics|fuzz|gpu|audio_device'` 为 **502 registered、489 selected、485 PASS、4 documented SKIP、0 FAIL、0 unexpected Not Run**，147.67 秒。四项 skip 与上一批同类门禁一致：D3D12 依赖门及三个 Core App NM 能力合同。
+- 旧直接写输出、旧 walker 错误忽略和不安全特殊文件行为不移植。`TOOL_RUNNER` 和 ARM64 QEMU 条件构建/选择保留，本 Task 5 未新跑 ARM；原生 Windows MSVC/Clang ASan/MinGW、junction、文件链接权限均为 **NOT RUN**。
+- **4GiB 总偏移未动态覆盖**，不得由小文件或 RLIMIT 测试推断。**OPEN/ENUM/stat 进一步 fail-closed 保持 OPEN**：packer 的 OPEN/ENUM/分类/大小查询失败仍可静默跳过，verify 的 ENUM/分类失败仍不传播；该限制在后续独立项目及任何分支退役后都必须保留。
+
+本地未 push、未 merge、未删除 `feat/platform-abstraction`。控制器仍须取得原生 Windows focused 和全分支评审结果，之后才按总设计执行普通合入、实际 CI 记录和退役；QNX 分支门禁不被本节替代。
+
+## 工具 PAL 合入与 `feat/platform-abstraction` 退役（2026-12-05）
+
+- 原生 CI 首次 run `47294759682` 暴露三类测试合同错误（旧 CMake 的 `IN_LIST`、macOS `/tmp` 符号链接导致的 1023 字节夹具、Windows 不可创建的 `...` 文件名与错误的空目录假设），由 `e878d654` 修正，详见 `docs/testing/resource_tools_pal.md`“原生 CI 修正”。
+- 修正后验证 run `47372887804`：25 success、3 skipped、0 failure；Windows MSVC/Clang/Clang ASan/MinGW 与 macOS Metal/MoltenVK 全部 success。本机普通全套 502 项 0 失败（4 个既有 SKIP）。
+- 正式分支 `resource-tools-pal` 以普通 merge 进入 `master`；一次性 workflow 提交 `bbcec2f0` 只存在于已删除的验证分支，未进入主线。
+- `4a137307` / `2ce714d5` 的有效意图由 `67f509f5`、`3bba0875`、`1cb427a7`、`7ddcac43`、`85bf24ab`、`e878d654` 重实现，`feat/platform-abstraction` 其余提交已在上表标为 EQUIVALENT/SUPERSEDED/PORT 完成，因此本地与远端历史分支删除。
+- 保留限制：**4GiB 总偏移未动态覆盖**；**OPEN/ENUM/stat 进一步 fail-closed 仍为 OPEN**；`test_packer_windows_file_symlink` 实测为 PASS 还是权限 SKIP 未知；Win32 `FindNextFileA` 动态故障注入 NOT RUN。

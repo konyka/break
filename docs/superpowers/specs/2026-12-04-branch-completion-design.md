@@ -2,7 +2,7 @@
 
 日期：2026-12-04
 
-状态：第一批及 P5 通用正确性已完成实现、独立评审和本地最终矩阵；主分支与 CI 收据见实现状态文档；独立工具 PAL 与 P6–P10 仍为后续计划
+状态：第一批及 P5 通用正确性已完成实现、独立评审和本地最终矩阵；独立工具 PAL 已完成本地重实现、九项变异与最终矩阵，原生 Windows CI/合入/退役待控制器；P6–P10 仍为后续计划
 
 基线：`origin/master` = `0c8cfb95c2e813489a3a2446504e3899b427912d`
 
@@ -46,7 +46,7 @@
 | --- | --- | --- |
 | `core-app-ci-apfs-red` | 正式修复已在主分支；独有内容包括临时原生验证 lane 和 reserved-alias 故意 RED | 不移植旧实现；验证当前永久合同后退役 |
 | `core-app-ci-validation` | Windows 启动、资产、nested CTest、D3D12 gate 和 POSIX Bash 修复已由主分支接收 | 不恢复探针和临时 workflow；验证当前永久合同后退役 |
-| `feat/platform-abstraction` | task、网络和 Windows 修复大多已等价；mtime、部分调用点收口仍缺失 | 基于 `platform_fs` 小步重做有效部分 |
+| `feat/platform-abstraction` | task、网络和 Windows 修复大多已等价；mtime、调用点及 packer/verify_pak PAL 已基于当前主线重实现并完成本地验收 | 不复制旧实现；保留原生 Windows CI 与 OPEN/ENUM/stat fail-closed 后续门禁，再由控制器退役 |
 | `feat/qnx-compat` | 含通用正确性修复、Screen/WSI、软件 PAL、Vulkan post 和外部工具链；也含旧接口及 X11 | 拆成多个独立子项目选择性整合 |
 | `macos-cocoa-flushbuffer` | 有效补丁已由 `63d7e33b` 接收 | 增加防回退合同；验证后退役 |
 | `macos-metal-review` | 与上一分支有效内容相同，主线还接收了扫描 guard | 同上 |
@@ -256,3 +256,17 @@ Task 1 在执行工作树基线 `0d6c3167c2ea1a003ce1e108052f6538436be1b9` 上�
 矩阵覆盖 Step 2 的 59/59 个分支/提交输出，并单列 QNX 五个已合入祖先提交、`cry-integration` 祖先 tip、三个未提交现场和本地 `remote-identity-directory`。本任务只执行 Git 静态检查和文档检查；所有产品测试保持 `NOT RUN`，QNX 与独立工具 PAL 后续项保持 `PLANNED`，不得据此宣称实体平台或产品测试 PASS。
 
 P1 第 4 项的工具事实保持不变：packer/verify_pak 当前均递归遍历，PAL 收口另立计划，并保留现有路径校验、重名/溢出拒绝、孤儿检测、错误传播和原子替换语义。Task 1 未修改产品代码，未恢复 X11/GLX、故意 RED 或临时 probe/workflow。
+
+## 10. 工具 PAL 本地完成状态与剩余门禁（2026-12-04）
+
+P1 第 4 项现已由独立计划完成本地重实现：旧 `4a137307` 映射到 `67f509f5`（共享大小查询）、`3bba0875`（原子输出）、`1cb427a7`（共享递归 walker）和 `7ddcac43`（覆盖补强）；旧 `2ce714d5` 映射到共享大小查询、walker、orphan/内容校验及精确 PATH 回归。测试基线提交 `ff0b3d10`、`b6fa28d2` 保留。旧直接写输出、忽略 walker 错误和不安全特殊文件行为不移植，也不恢复旧 `platform/file.*`。
+
+Task 5 在 BASE `87d921730c1a658682894f9a80697f1c3bc49313` 上实际完成九项运行时 RED/逐字恢复 GREEN；normal、ASan+leak、UBSan focused 各 4/4，普通完整 engine 构建及排除矩阵为 **502 registered、489 selected、485 PASS、4 documented SKIP、0 FAIL、0 unexpected Not Run**。普通直接 PAL/walker 为 20/20、5/5，详细命令、数量和 hash 见 `docs/testing/resource_tools_pal.md`。
+
+这仍不是整个历史分支目标的完成声明，以下门禁继续有效：
+
+1. 原生 Windows MSVC `/W4 /WX`、Clang ASan、MinGW 及 junction/文件链接条件测试必须由控制器在实际 Windows CI 运行；本机结果为 NOT RUN。仅交叉编译不能关闭验收。
+2. `TOOL_RUNNER` 与 ARM64 QEMU 构建/roundtrip 选择保留；本 Task 5 未产生新的 ARM 运行收据。
+3. **4GiB 总偏移未动态覆盖**，现有小文件和 RLIMIT 写失败测试不构成该 guard 的运行证据。
+4. **OPEN/ENUM/stat 进一步 fail-closed 保持 OPEN。** packer 的目录 OPEN/ENUM、路径分类/大小查询失败仍可能按历史策略静默跳过；verify 的 ENUM/分类失败仍不传播。若另立收紧项目，必须保留本段和分支矩阵记录，不能因删除历史分支而丢失。
+5. 本任务没有 push、普通 merge 或删除本地/远端 `feat/platform-abstraction`。控制器须在原生 Windows focused、全分支评审和合入结果满足门禁后执行这些步骤；QNX 分支与工具 PAL 的退役仍互不替代。
