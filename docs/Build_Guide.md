@@ -79,6 +79,18 @@ cmake --build build-d3d12
 `utime`；只操作文件的 `test_script` helper 不变。这是测试夹具实现，不改变上述 PAL
 公共合同。
 
+`platform_file_size` 保持 `bool (const char *, u64 *)` 签名并在 POSIX/Win32 都跟随链接
+目标、拒绝目录。2026-12-04 最终修复将 Win32 的 `GetFileAttributesExA`（按 Microsoft
+文档返回链接自身属性）改为 `CreateFileA`：零 desired access、完整共享、
+`FILE_FLAG_BACKUP_SEMANTICS`，不使用 `FILE_FLAG_OPEN_REPARSE_POINT`；
+`GetFileInformationByHandle` 拒绝目录，`GetFileSizeEx` 读取目标大小，所有取得句柄后的
+失败路径都关闭句柄。原生文件链接测试固定 `real.bin` / `file_link` 均为 12 bytes，
+并在初次 verify 后把目标改成同长度不同内容，要求两项都报告 content mismatch。
+
+本机仅以 Zig `x86_64-windows-gnu` 编译真实 `platform_fs.c` 和测试源来检查 Win32 API
+类型；这不是原生运行。Windows 文件链接、junction、权限 SKIP 和 MSVC/MinGW lane 仍为
+NOT RUN，直到控制器执行原生 Windows CI。
+
 `script_reload_if_changed` 使用该 PAL：mtime 不变时不重载，变化且 replacement 有效时
 才加载并更新 `last_mtime`；坏 replacement 保留旧脚本内容和最后成功时间。
 `rhi_oracle_write_ppm` 同样通过 `platform_mkdir` 创建 `tests/golden`，显式忽略返回值，
@@ -1389,6 +1401,31 @@ Cocoa 测试直接断言 `NSWindow` 的全屏样式、屏幕矩形、窗口层�
 - 最多 4096 个文件
 - 递归扫描目录
 
+POSIX 下新建或原子替换的 PAK 输出权限为 **0600**，不受调用者 `umask`（包括
+`umask 022`）放宽；这是相对旧实现 0644 输出的安全收紧。packer 通过
+`PlatformAtomicWriter` 在目标同目录写入唯一的 `output.pak.tmpXXXXXX` 临时文件，
+不会复用固定 `.tmp` 名称；历史的 268 字节临时路径容量检查仍然保留。header、entry
+table、name table 和 payload 的每次写入都必须成功，否则立即中止 writer 并清理临时
+输出。
+
+packer 只有收到 `PLATFORM_ATOMIC_SUCCESS_DURABLE` 才报告成功。POSIX 下该状态表示文件
+`fsync`、关闭、原子替换及目录 `fsync` 全部完成。替换前失败会报告旧目标未变；
+若替换已经完成、但目录持久化步骤失败，则报告目标**已替换而目录持久性未知**并非零
+退出，不能声称旧目标仍保留，也不会再次 abort 或回滚已替换目标。Win32 继续使用 PAL
+的 `MoveFileExA(..., MOVEFILE_WRITE_THROUGH)` 分支，其实机证据边界见
+`docs/testing/resource_tools_pal.md`。
+
+packer 与 verify_pak 共用 `pak_tree` 递归 walker 和流式 `PlatformDirReader`；通用 reader
+只排除精确的 `.` / `..`，工具 walker 负责过滤所有 dot 前缀文件/目录。walker 的
+`platform_path_kind` 在 POSIX 使用 `stat` 跟随文件和目录链接，FIFO 等特殊文件不打包；
+这与 `platform_list_dir` 既有单层、`lstat` 不跟随合同是两条不同 API 路径，不应混写。
+directory、relative、full 拼接均有 1024 字节容量检查。重名、4097 项、orphan、源内容变化
+及已有目录替换均有负向 roundtrip；写失败另由真实 RLIMIT_FSIZE 子进程验证。
+
+需要区分已测与未测：小文件/1 MiB/RLIMIT 测试没有动态覆盖累计数据偏移超过 4GiB 的
+guard；OPEN/ENUM/stat 的历史静默跳过策略也未全面收紧为 fail-closed。原生 Windows
+分支必须由 Windows CI 实际构建运行，Linux 结果不能替代。
+
 ### 5.2 着色器编译（Vulkan）
 Vulkan 着色器需要 SPIR-V 编译：
 ```bash
@@ -1745,7 +1782,9 @@ voice-lane 切片前的选择为二百五十八项：在上述二百四十六项
 
 packer 切片前的选择为二百五十九项：在上述二百五十八项之外加入 `test_core_app_voice_lane`。它由宿主 `cmake -P engine/tests/test_core_app_voice_lane.cmake` 驱动，经 `CORE_APP_RUNNER` 以 `--voice=fake` 运行 arm64 `core_app`：检查语音通道就绪先于运行时运行、停止先于运行时停止，产生与消费帧数一致且无丢帧、序号缺口与采集/参考溢出，处理后 PCM 非静音，两次 fake 运行 trace 逐字节一致，未开启语音时无语音事件且切换请求以 `reason=mode` 拒绝，非法 `--voice` 取值与组合以退出码 2 拒绝，场景中的采集设备切换被记录与计数，退出 tick 上的切换请求恰得一条 `failed reason=stopped`。不使用 `LD_PRELOAD`，QEMU 下约 4.4 秒。新增一个平铺精确 alternative，完整表达式仍为 31 个捕获组，构建列表不变（`core_app` 已在其中）。`test_core_app_voice`、`test_core_app_voice_null`、`test_core_app_voice_device` 与需要真实音频设备的测试不在选择内。
 
-editor-manifest-cli 切片前的选择为二百六十项：在上述二百五十九项之外加入 `test_packer_roundtrip`。它由宿主 `cmake -P engine/tests/test_packer_roundtrip.cmake` 驱动，经 `TOOL_RUNNER`（即 `CMAKE_CROSSCOMPILING_EMULATOR`，原生为空）运行 arm64 `packer` 与 `verify_pak`：从目录树打包后由 `verify_pak` 校验并要求报告 `3 pak entries`，删除源文件后孤儿条目报错且指出 `sub/b.lua`，改动源文件后校验以非零退出，同名包内路径被拒绝且不留输出，超出容量的文件数打包失败且不留 `many.pak`，打包失败时不覆盖已有包且不留 `.tmp`。构建列表加入 `packer verify_pak`，QEMU 下约 0.4 秒。新增一个平铺精确 alternative，完整表达式仍为 31 个捕获组。
+editor-manifest-cli 切片前的选择为二百六十项：在上述二百五十九项之外加入 `test_packer_roundtrip`。它由宿主 `cmake -P engine/tests/test_packer_roundtrip.cmake` 驱动，经 `TOOL_RUNNER`（即 `CMAKE_CROSSCOMPILING_EMULATOR`，原生为空）运行 arm64 `packer` 与 `verify_pak`。引入时目录树为 `3 pak entries`，并检查 orphan、内容变化、同名拒绝、容量溢出和失败输出保护；构建列表加入 `packer verify_pak`，当时 QEMU 下约 0.4 秒。新增一个平铺精确 alternative，完整表达式仍为 31 个捕获组。
+
+2026-12-04 工具 PAL 重实现后，同一 runner/ARM 选择保持不变，但当前 roundtrip 合同已扩展：POSIX 精确 7 项并实际跟随文件/目录链接，原生 Windows 精确 6 项并执行 junction；另覆盖 root/nested dot 过滤、显式 hidden 输入、0600、唯一 tmp、verify 初始 PATH、长绝对输入、orphan 中普通及链接路径、已有目录 sentinel、OLD 保留和 tmp 清理。上面的“3 项、0.4 秒”仅是引入时历史收据，不是当前行为或本 Task 5 的新 ARM 测量。
 
 选择当前恰好二百六十一项：在上述二百六十项之外加入 `test_editor_plugin_manifest_cli`。它由宿主 `cmake -P engine/tests/test_editor_plugin_manifest_cli.cmake` 驱动，清除 `DISPLAY` 与 `WAYLAND_DISPLAY` 后经 `EDITOR_RUNNER`（即 `CMAKE_CROSSCOMPILING_EMULATOR`，原生为空）运行 arm64 `editor`：非法哈希、缺失文件、缺少参数值及多次给出时以最后一次为准的清单都以退出码 2 在开窗前拒绝并给出对应诊断；合法清单在 stderr 报告条目数与插件路径，随后裸 `--remote` 以失败即关闭在开窗前退出。lane 未开启 `BREAK_EDITOR_PLUGINS`，插件按“未加载”报告。构建列表加入 `editor`，QEMU 下约 0.2 秒。新增一个平铺精确 alternative，完整表达式仍为 31 个捕获组。
 

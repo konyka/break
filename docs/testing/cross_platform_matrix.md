@@ -779,3 +779,34 @@ macOS Snowflake job 中，钉版依赖 checkout、install、configure、29 个�
 - Windows→POSIX 目录 mTLS。
 
 主 CI、Windows 和 Proton 成功只覆盖各自既有范围，QUIC 未触发不产生新场景证据。任何后续收据都必须使用对应新提交的实际 run，不能沿用本节 ID 或预写结果。
+
+### 2026-12-04：packer / verify_pak 工具 PAL 本地最终验收
+
+源码 BASE 为 `87d921730c1a658682894f9a80697f1c3bc49313`（`resource-tools-pal` 已同步 master）；实现提交为 `ff0b3d10`、`b6fa28d2`、`67f509f5`、`3bba0875`、`1cb427a7`、`7ddcac43`。本节只是本地验收收据，不预写后续文档提交或远端 CI 结果。
+
+| 通道 | 实际结果 | 边界 |
+|---|---|---|
+| Linux normal focused | **4/4 PASS**，0 FAIL、0 SKIP，0.23 s | PAL、walker、roundtrip、write_failure；直接 PAL 20/20、walker 5/5 |
+| Linux Clang ASan focused | **4/4 PASS**，0 FAIL、0 SKIP，0.29 s | `detect_leaks=1:halt_on_error=1`，无 ASan/LSan 报告 |
+| Linux Clang UBSan focused | **4/4 PASS**，0 FAIL、0 SKIP，0.24 s | `halt_on_error=1:print_stacktrace=1`，无 UBSan 报告 |
+| Linux normal 完整排除矩阵 | **502 registered；489 selected；485 PASS；4 SKIP；0 FAIL；0 unexpected Not Run**，147.67 s | 完整 engine 构建成功；四个既有条件 skip 为 D3D12 依赖门和三个 Core App NM 能力合同 |
+| 九项源码变异 | **9/9 被对应运行时测试捕获**，全部逐字恢复并 GREEN | 非编译 RED；源 SHA-256/Git blob 与变异前一致，无变异提交 |
+| 原生 Windows W1–W4 | **NOT RUN** | 本机无 native Windows/MinGW/Wine；MSVC `/W4 /WX`、Clang ASan、MinGW、junction、文件链接权限和 Win32 PAL/walker 待控制器 CI |
+| ARM64 QEMU | 本 Task 5 **NOT RUN** | `TOOL_RUNNER`、ARM 构建清单及 QEMU roundtrip 选择原样保留；不将既有路径或历史收据写成本轮新 PASS |
+
+完整构建只有既有 vendored Lua `tmpnam` 链接警告。上述结果不覆盖被排除的 graphics/fuzz/gpu/audio_device，也不构成 macOS、真实 QNX 或物理设备证据。
+
+**未动态覆盖 4GiB 总偏移。** 小文件 roundtrip、1 MiB atomic-writer 和 RLIMIT_FSIZE 写失败均未让 PAK 累计数据偏移超过 `0xFFFFFFFF`；`packer.c` 的 u64 guard 仅经代码审阅。另一个独立后续限制是 OPEN/ENUM/stat 的进一步 fail-closed：packer 仍可能静默跳过目录 OPEN/ENUM、路径分类或大小查询失败，verify 的 ENUM/分类失败仍不传播。本轮没有把这些历史策略收紧伪写成完成，也不能在未来删除 `feat/platform-abstraction` 时丢失该后续项。原生 Windows CI、merge/push 与分支退役均由控制器继续执行。
+
+### 2026-12-04：工具 PAL 最终总审唯一 fix wave
+
+源码 BASE 为 `5196aa1575a366374eb13e780eef27cf64cb6583`。Win32 `platform_file_size` 从链接自身属性查询改为 target-handle 查询，原生文件链接测试固定两个 12-byte 目标并增加同长度 content-mismatch 负向；`platform_path_kind`、FindNext 动态覆盖及 0600/唯一临时名文档边界同步修正。
+
+| 通道 | 实际结果 | 证据边界 |
+|---|---|---|
+| Linux normal focused | **4/4 PASS**，0.23 s | PAL、walker、roundtrip、write_failure |
+| Linux Clang ASan focused | **4/4 PASS**，0.30 s | `detect_leaks=1:halt_on_error=1`，无 ASan/LSan 报告 |
+| Linux Clang UBSan focused | **4/4 PASS**，0.23 s | `halt_on_error=1:print_stacktrace=1`，无 UBSan 报告 |
+| Zig 0.16.0 Windows compile | 四个真实 PAL/测试/工具源以 `-Wall -Wextra -Werror` 编译通过 | `x86_64-windows-gnu`；只检查编译和 API 类型，不是 Windows 运行 |
+| POSIX 宿主语义模拟 | size-0 `file_link` 共同假绿被新 12-byte 断言捕获；恢复后含 content-mismatch 负向的脚本 GREEN | 只证明测试敏感性，不是旧/新 Win32 动态结果 |
+| 原生 Windows | **NOT RUN** | 等控制器手动 CI；junction、文件链接、dangling、权限 SKIP、MSVC/MinGW、FindNext 动态故障注入均不得由上述结果替代 |

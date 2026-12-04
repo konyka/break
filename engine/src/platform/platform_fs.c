@@ -1,7 +1,9 @@
 /* platform_fs — the repo's bounded filesystem PAL. Read side:
- * platform_list_dir (Stage 4 scene editor Phase 3 Task 1), POSIX
- * opendir/readdir + lstat (no symlink following), Win32 FindFirstFileA.
- * Write side (Stage 5 Phase A Task 3): PlatformAtomicWriter +
+ * platform_list_dir (Stage 4 scene editor Phase 3 Task 1) keeps its POSIX
+ * opendir/readdir + lstat no-follow contract. The independent streaming
+ * PlatformDirReader and platform_path_kind serve trusted resource-tool
+ * traversal; their follow/error/empty-directory semantics are documented in
+ * platform_fs.h. Write side (Stage 5 Phase A Task 3): PlatformAtomicWriter +
  * platform_mkdir + platform_file_size — contract and crash-safety ordering
  * documented in platform_fs.h; platform_file_mtime is the shared file and
  * directory timestamp primitive. POSIX branch tested; Win32 branch requires
@@ -97,7 +99,8 @@ bool platform_list_dir(const char *path, PlatformDirEntry *entries, u32 capacity
     WIN32_FIND_DATAA fd;
     HANDLE h = FindFirstFileA(pattern, &fd);
     if (h == INVALID_HANDLE_VALUE) {
-        /* An existing but empty directory yields ERROR_FILE_NOT_FOUND. */
+        /* A directory without even "." and ".." (e.g. some volume roots)
+         * yields ERROR_FILE_NOT_FOUND. */
         if (GetLastError() == ERROR_FILE_NOT_FOUND) return true;
         return false;
     }
@@ -130,6 +133,76 @@ bool platform_list_dir(const char *path, PlatformDirEntry *entries, u32 capacity
     }
     *out_count = count;
     return true;
+}
+
+PlatformPathKind platform_path_kind(const char *path) {
+    if (!path || !path[0]) return PLATFORM_PATH_KIND_ERROR;
+    DWORD attributes = GetFileAttributesA(path);
+    if (attributes == INVALID_FILE_ATTRIBUTES) return PLATFORM_PATH_KIND_ERROR;
+    return (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0
+               ? PLATFORM_PATH_KIND_DIRECTORY
+               : PLATFORM_PATH_KIND_REGULAR;
+}
+
+struct PlatformDirReader {
+    HANDLE handle;
+    WIN32_FIND_DATAA data;
+    bool has_current;
+};
+
+PlatformDirStatus platform_dir_open(const char *path, PlatformDirReader **out_reader) {
+    if (!out_reader) return PLATFORM_DIR_STATUS_ERROR;
+    *out_reader = NULL;
+    if (!path || !path[0]) return PLATFORM_DIR_STATUS_ERROR;
+    usize path_len = strlen(path);
+    if (path_len + 1u > PLATFORM_FS_PATH_CAPACITY)
+        return PLATFORM_DIR_STATUS_PATH_TOO_LONG;
+
+    char pattern[PLATFORM_FS_PATH_CAPACITY + 3u];
+    int written = snprintf(pattern, sizeof(pattern), "%s/*", path);
+    if (written < 0 || (usize)written >= sizeof(pattern))
+        return PLATFORM_DIR_STATUS_PATH_TOO_LONG;
+
+    PlatformDirReader *reader = (PlatformDirReader *)calloc(1, sizeof(*reader));
+    if (!reader) return PLATFORM_DIR_STATUS_ERROR;
+    reader->handle = FindFirstFileA(pattern, &reader->data);
+    if (reader->handle == INVALID_HANDLE_VALUE) {
+        DWORD saved_error = GetLastError();
+        free(reader);
+        SetLastError(saved_error);
+        return PLATFORM_DIR_STATUS_ERROR;
+    }
+    reader->has_current = true;
+    *out_reader = reader;
+    return PLATFORM_DIR_STATUS_OK;
+}
+
+PlatformDirStatus platform_dir_next(PlatformDirReader *reader, char *out_name,
+                                    usize out_capacity) {
+    if (!reader || !out_name || out_capacity == 0u) return PLATFORM_DIR_STATUS_ERROR;
+    for (;;) {
+        if (!reader->has_current) {
+            if (!FindNextFileA(reader->handle, &reader->data)) {
+                DWORD error = GetLastError();
+                if (error == ERROR_NO_MORE_FILES) return PLATFORM_DIR_STATUS_END;
+                SetLastError(error);
+                return PLATFORM_DIR_STATUS_ERROR;
+            }
+        }
+        reader->has_current = false;
+        const char *name = reader->data.cFileName;
+        if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) continue;
+        usize name_len = strlen(name);
+        if (name_len + 1u > out_capacity) return PLATFORM_DIR_STATUS_PATH_TOO_LONG;
+        memcpy(out_name, name, name_len + 1u);
+        return PLATFORM_DIR_STATUS_OK;
+    }
+}
+
+void platform_dir_close(PlatformDirReader *reader) {
+    if (!reader) return;
+    FindClose(reader->handle);
+    free(reader);
 }
 
 /* ---------------------------------------------------------------- */
@@ -407,10 +480,26 @@ bool platform_file_size(const char *path, u64 *out_size) {
     if (!path || !out_size) return false;
     usize path_len = strlen(path);
     if (path_len == 0 || path_len + 1 > PLATFORM_FS_PATH_CAPACITY) return false;
-    WIN32_FILE_ATTRIBUTE_DATA d;
-    if (!GetFileAttributesExA(path, GetFileExInfoStandard, &d)) return false;
-    if ((d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) return false;
-    *out_size = ((u64)d.nFileSizeHigh << 32) | (u64)d.nFileSizeLow;
+    HANDLE handle = CreateFileA(path, 0,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (handle == INVALID_HANDLE_VALUE) return false;
+    BY_HANDLE_FILE_INFORMATION info;
+    if (!GetFileInformationByHandle(handle, &info)) {
+        CloseHandle(handle);
+        return false;
+    }
+    if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        CloseHandle(handle);
+        return false;
+    }
+    LARGE_INTEGER size;
+    if (!GetFileSizeEx(handle, &size)) {
+        CloseHandle(handle);
+        return false;
+    }
+    CloseHandle(handle);
+    *out_size = (u64)size.QuadPart;
     return true;
 }
 
@@ -492,6 +581,63 @@ bool platform_list_dir(const char *path, PlatformDirEntry *entries, u32 capacity
     }
     *out_count = count;
     return true;
+}
+
+PlatformPathKind platform_path_kind(const char *path) {
+    if (!path || !path[0]) return PLATFORM_PATH_KIND_ERROR;
+    struct stat st;
+    if (stat(path, &st) != 0) return PLATFORM_PATH_KIND_ERROR;
+    if (S_ISREG(st.st_mode)) return PLATFORM_PATH_KIND_REGULAR;
+    if (S_ISDIR(st.st_mode)) return PLATFORM_PATH_KIND_DIRECTORY;
+    return PLATFORM_PATH_KIND_OTHER;
+}
+
+struct PlatformDirReader {
+    DIR *dir;
+};
+
+PlatformDirStatus platform_dir_open(const char *path, PlatformDirReader **out_reader) {
+    if (!out_reader) return PLATFORM_DIR_STATUS_ERROR;
+    *out_reader = NULL;
+    if (!path || !path[0]) return PLATFORM_DIR_STATUS_ERROR;
+    usize path_len = strlen(path);
+    if (path_len + 1u > PLATFORM_FS_PATH_CAPACITY)
+        return PLATFORM_DIR_STATUS_PATH_TOO_LONG;
+
+    DIR *dir = opendir(path);
+    if (!dir) return PLATFORM_DIR_STATUS_ERROR;
+    PlatformDirReader *reader = (PlatformDirReader *)malloc(sizeof(*reader));
+    if (!reader) {
+        int saved_errno = errno;
+        closedir(dir);
+        errno = saved_errno;
+        return PLATFORM_DIR_STATUS_ERROR;
+    }
+    reader->dir = dir;
+    *out_reader = reader;
+    return PLATFORM_DIR_STATUS_OK;
+}
+
+PlatformDirStatus platform_dir_next(PlatformDirReader *reader, char *out_name,
+                                    usize out_capacity) {
+    if (!reader || !out_name || out_capacity == 0u) return PLATFORM_DIR_STATUS_ERROR;
+    for (;;) {
+        errno = 0;
+        struct dirent *entry = readdir(reader->dir);
+        if (!entry) return errno == 0 ? PLATFORM_DIR_STATUS_END : PLATFORM_DIR_STATUS_ERROR;
+        const char *name = entry->d_name;
+        if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) continue;
+        usize name_len = strlen(name);
+        if (name_len + 1u > out_capacity) return PLATFORM_DIR_STATUS_PATH_TOO_LONG;
+        memcpy(out_name, name, name_len + 1u);
+        return PLATFORM_DIR_STATUS_OK;
+    }
+}
+
+void platform_dir_close(PlatformDirReader *reader) {
+    if (!reader) return;
+    closedir(reader->dir);
+    free(reader);
 }
 
 /* ---------------------------------------------------------------- */

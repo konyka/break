@@ -6,21 +6,13 @@
  * <source_dir>/<entry>, so a stale or extra entry is caught too. */
 #include <asset/vfs.h>
 #include <core/log.h>
+#include <platform/platform_fs.h>
+#include "pak_tree.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define VERIFY_CHUNK_BYTES (64u * 1024u)
-
-#ifdef _WIN32
-    #ifndef WIN32_LEAN_AND_MEAN
-    #define WIN32_LEAN_AND_MEAN
-    #endif
-    #include <windows.h>
-#else
-    #include <dirent.h>
-    #include <sys/stat.h>
-#endif
 
 static int verify_file(VFS *vfs, const char *pak_name,
                        const char *disk_path) {
@@ -39,19 +31,17 @@ static int verify_file(VFS *vfs, const char *pak_name,
         vfs_close(f);
         return 0;
     }
-    fseek(fp, 0, SEEK_END);
-    long disk_size = ftell(fp);
-    if (disk_size < 0) {
-        fprintf(stderr, "FAIL: ftell error for '%s'\n", disk_path);
+    u64 disk_size;
+    if (!platform_file_size(disk_path, &disk_size)) {
+        fprintf(stderr, "FAIL: cannot query file size for '%s'\n", disk_path);
         fclose(fp);
         vfs_close(f);
         return 0;
     }
-    fseek(fp, 0, SEEK_SET);
 
-    if ((usize)disk_size != pak_size) {
-        fprintf(stderr, "FAIL: size mismatch for '%s' (pak=%zu, disk=%ld)\n",
-                pak_name, pak_size, disk_size);
+    if ((u64)pak_size != disk_size) {
+        fprintf(stderr, "FAIL: size mismatch for '%s' (pak=%zu, disk=%llu)\n",
+                pak_name, pak_size, (unsigned long long)disk_size);
         fclose(fp);
         vfs_close(f);
         return 0;
@@ -101,104 +91,35 @@ static int verify_file(VFS *vfs, const char *pak_name,
     return match;
 }
 
-/* R428: mirror packer.c's recursive scan_dir. The old code only scanned
- * top-level files of src_dir, but the packer recurses and stores names like
- * "sub/file" — nested entries were never verified yet the tool printed
- * success. Returns 1 when every file under base_dir/rel_prefix matches. */
-static int verify_dir(VFS *vfs, const char *base_dir, const char *rel_prefix) {
-    int all_ok = 1;
-#ifdef _WIN32
-    char pattern[1024];
-    if (rel_prefix[0])
-        snprintf(pattern, sizeof(pattern), "%s/%s/*", base_dir, rel_prefix);
-    else
-        snprintf(pattern, sizeof(pattern), "%s/*", base_dir);
-    WIN32_FIND_DATAA fd;
-    HANDLE hFind = FindFirstFileA(pattern, &fd);
-    if (hFind == INVALID_HANDLE_VALUE) {
-        fprintf(stderr, "FAIL: cannot scan '%s/%s'\n", base_dir, rel_prefix);
-        return 0;
-    }
-    do {
-        if (fd.cFileName[0] == '.') continue;
+typedef struct {
+    VFS *vfs;
+    int all_ok;
+} VerifyWalk;
 
-        char rel[1024];
-        int ret;
-        if (rel_prefix[0])
-            ret = snprintf(rel, sizeof(rel), "%s/%s", rel_prefix, fd.cFileName);
-        else
-            ret = snprintf(rel, sizeof(rel), "%s", fd.cFileName);
-        if (ret < 0 || (size_t)ret >= sizeof(rel)) {
-            fprintf(stderr, "FAIL: path too long under '%s'\n", base_dir);
-            all_ok = 0;
-            continue;
-        }
+static void verify_walk_file(const char *rel, const char *full, void *user) {
+    VerifyWalk *walk = (VerifyWalk *)user;
+    if (!verify_file(walk->vfs, rel, full)) walk->all_ok = 0;
+}
 
-        char full[1024];
-        ret = snprintf(full, sizeof(full), "%s/%s", base_dir, rel);
-        if (ret < 0 || (size_t)ret >= sizeof(full)) {
-            fprintf(stderr, "FAIL: path too long under '%s'\n", base_dir);
-            all_ok = 0;
-            continue;
-        }
-
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-            if (!verify_dir(vfs, base_dir, rel))
-                all_ok = 0;
-        } else {
-            if (!verify_file(vfs, rel, full))
-                all_ok = 0;
-        }
-    } while (FindNextFileA(hFind, &fd));
-    FindClose(hFind);
-#else
-    char path[1024];
-    snprintf(path, sizeof(path), "%s/%s", base_dir, rel_prefix);
-
-    DIR *d = opendir(path);
-    if (!d) {
+static void verify_walk_error(PakTreeErrorKind kind, const char *operation,
+                              const char *path, void *user) {
+    VerifyWalk *walk = (VerifyWalk *)user;
+    (void)operation;
+    if (kind == PAK_TREE_ERROR_OPEN) {
         fprintf(stderr, "FAIL: cannot scan '%s'\n", path);
-        return 0;
+        walk->all_ok = 0;
+    } else if (kind == PAK_TREE_ERROR_PATH) {
+        fprintf(stderr, "FAIL: path too long under '%s'\n", path);
+        walk->all_ok = 0;
     }
-    struct dirent *ent;
-    while ((ent = readdir(d)) != NULL) {
-        if (ent->d_name[0] == '.') continue;
+}
 
-        /* R428: check snprintf returns — fail loudly on truncation instead of
-         * silently skipping (also silences -Wformat-truncation). */
-        char rel[1024];
-        int ret;
-        if (rel_prefix[0])
-            ret = snprintf(rel, sizeof(rel), "%s/%s", rel_prefix, ent->d_name);
-        else
-            ret = snprintf(rel, sizeof(rel), "%s", ent->d_name);
-        if (ret < 0 || (size_t)ret >= sizeof(rel)) {
-            fprintf(stderr, "FAIL: path too long under '%s'\n", base_dir);
-            all_ok = 0;
-            continue;
-        }
-
-        char full[1024];
-        ret = snprintf(full, sizeof(full), "%s/%s", base_dir, rel);
-        if (ret < 0 || (size_t)ret >= sizeof(full)) {
-            fprintf(stderr, "FAIL: path too long under '%s'\n", base_dir);
-            all_ok = 0;
-            continue;
-        }
-
-        struct stat st;
-        if (stat(full, &st) != 0) continue;
-        if (S_ISDIR(st.st_mode)) {
-            if (!verify_dir(vfs, base_dir, rel))
-                all_ok = 0;
-        } else if (S_ISREG(st.st_mode)) {
-            if (!verify_file(vfs, rel, full))
-                all_ok = 0;
-        }
-    }
-    closedir(d);
-#endif
-    return all_ok;
+/* Shared traversal keeps historical error policy: OPEN/PATH and file compare
+ * failures propagate, while ENUM and path classification failures do not. */
+static int verify_dir(VFS *vfs, const char *base_dir, const char *rel_prefix) {
+    VerifyWalk walk = { vfs, 1 };
+    pak_tree_walk(base_dir, rel_prefix, verify_walk_file, verify_walk_error, &walk);
+    return walk.all_ok;
 }
 
 typedef struct {
@@ -218,14 +139,8 @@ static bool check_entry_has_source(void *user, const char *path, u32 size) {
         scan->all_ok = 0;
         return true;
     }
-#ifdef _WIN32
-    DWORD attr = GetFileAttributesA(full);
-    bool is_file = attr != INVALID_FILE_ATTRIBUTES &&
-                   (attr & FILE_ATTRIBUTE_DIRECTORY) == 0;
-#else
-    struct stat st;
-    bool is_file = stat(full, &st) == 0 && S_ISREG(st.st_mode);
-#endif
+    u64 source_size;
+    bool is_file = platform_file_size(full, &source_size);
     if (!is_file) {
         fprintf(stderr, "FAIL: pak entry '%s' has no source file\n", path);
         scan->all_ok = 0;
