@@ -48,6 +48,7 @@ struct my_timer_manager_t {
   bool destroy_requested;
   bool disposing;
   unsigned int operating;
+  unsigned int pending_committing;
   int firing; /**< > 0 while callbacks run */
   my_timer_entry_t* current; /**< callback entry, temporarily outside arrays */
   my_timer_index_slot_t* index_slots;
@@ -399,10 +400,11 @@ void my_timer_manager_destroy(my_timer_manager_t* mgr) {
   if (mgr->disposing) {
     return;
   }
-  /* A callback may destroy its owning loop/manager. Keep the manager alive
-   * until the outermost fire has unwound, because the current entry is still
-   * being finalized by that fire. */
-  if (mgr->firing != 0 || mgr->operating != 0u) {
+  /* A callback or pending-entry lease destructor may destroy its owning
+   * loop/manager. Keep the manager alive until the outermost fire and pending
+   * commit have unwound, because their entries are still being finalized. */
+  if (mgr->firing != 0 || mgr->operating != 0u ||
+      mgr->pending_committing != 0u) {
     mgr->destroy_requested = true;
     return;
   }
@@ -694,14 +696,18 @@ uint32_t my_timer_manager_fire(my_timer_manager_t* mgr) {
   if (mgr->firing == 0) {
     size_t read_index = 0u;
     size_t write_index = 0u;
-    size_t pending_size = mgr->pending->size;
-    while (read_index < pending_size) {
-      t = (my_timer_entry_t*)mgr->pending->items[read_index++];
+    mgr->pending_committing++;
+    while (read_index < mgr->pending->size) {
+      t = (my_timer_entry_t*)mgr->pending->items[read_index];
       if (!t->active) {
+        (void)my_darray_remove_at(mgr->pending, read_index);
+        timer_pending_reindex_from(mgr, read_index);
         timer_entry_free(mgr, t);
         continue;
       }
+      read_index++;
       if (timer_heap_push(mgr->timers, t) != MY_RET_OK) {
+        size_t pending_size = mgr->pending->size;
         mgr->pending->items[write_index] = t;
         t->location = MY_TIMER_LOCATION_PENDING;
         t->pending_index = write_index++;
@@ -716,6 +722,11 @@ uint32_t my_timer_manager_fire(my_timer_manager_t* mgr) {
     }
     mgr->pending->size = write_index;
     my_timer_sweep(mgr);
+    mgr->pending_committing--;
+    if (mgr->destroy_requested && mgr->pending_committing == 0u) {
+      timer_manager_dispose(mgr);
+      return fired;
+    }
   }
   return fired;
 }

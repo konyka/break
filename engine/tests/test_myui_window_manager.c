@@ -344,6 +344,16 @@ static void timer_free_guard_free(void* ctx, void* ptr) {
   free(ptr);
 }
 
+static size_t timer_free_guard_pointer_count(const timer_free_guard_t* state,
+                                             const void* ptr) {
+  size_t count = 0u;
+  size_t i;
+  for (i = 0u; i < state->freed_count; ++i) {
+    if (state->freed[i] == ptr) count++;
+  }
+  return count;
+}
+
 typedef struct undo_guard_alloc_t {
   bool bad_size_request;
 } undo_guard_alloc_t;
@@ -849,10 +859,19 @@ typedef struct timer_destroy_reentrant_test_t {
 typedef struct timer_lease_test_t {
   my_emitter_context_lease_t* lease;
   my_timer_manager_t* manager;
+  uint32_t pending_id;
+  uint32_t sibling_id;
+  uint32_t remove_id;
+  my_ret_t destructor_remove_result;
+  my_ret_t cancel_pending_result;
   int callback_count;
   int destroy_count;
+  int producer_fires;
+  int manager_destroy_calls;
+  bool add_failed;
   bool invalidate_in_callback;
   bool destroy_manager_in_destructor;
+  bool remove_sibling_in_destructor;
   bool api_reentry_rejected;
   bool probe_api_reentry;
   int sibling_callback_count;
@@ -990,7 +1009,12 @@ static void timer_lease_destroy(void* context) {
         my_timer_manager_due_in_ms(state->manager) == UINT32_MAX &&
         my_timer_manager_fire(state->manager) == 0u;
   }
+  if (state->remove_id != 0u) {
+    state->destructor_remove_result =
+        my_timer_remove(state->manager, state->remove_id);
+  }
   if (state->destroy_manager_in_destructor) {
+    state->manager_destroy_calls++;
     my_timer_manager_destroy(state->manager);
   }
 }
@@ -1002,6 +1026,29 @@ static my_ret_t timer_lease_callback(void* context) {
     my_emitter_context_lease_invalidate(state->lease);
   }
   return MY_RET_OK;
+}
+
+static my_ret_t timer_pending_lease_producer_callback(void* context) {
+  timer_lease_test_t* state = (timer_lease_test_t*)context;
+  state->producer_fires++;
+  state->pending_id = my_timer_add_lease(state->manager, timer_lease_callback,
+                                         state->lease, 1u);
+  if (state->pending_id == 0u) {
+    state->add_failed = true;
+    return MY_RET_FAIL;
+  }
+  my_emitter_context_lease_unref(state->lease);
+  state->lease = NULL;
+  state->sibling_id = my_timer_add(state->manager, timer_lease_sibling_callback,
+                                   state, 1u);
+  if (state->sibling_id == 0u) {
+    state->add_failed = true;
+  } else if (state->remove_sibling_in_destructor) {
+    state->remove_id = state->sibling_id;
+  }
+  state->cancel_pending_result =
+      my_timer_remove(state->manager, state->pending_id);
+  return MY_RET_FAIL;
 }
 
 TEST(emitter_destroy_from_callback_defers_free_and_stops_emit)
@@ -1615,6 +1662,94 @@ TEST(timer_lease_cleanup_destroy_stops_sibling_timers)
   ASSERT_EQ(state.callback_count, 0);
   ASSERT_EQ(state.sibling_callback_count, 0);
   ASSERT_EQ(state.destroy_count, 1);
+}
+
+TEST(timer_pending_inactive_lease_destructor_can_remove_sibling)
+{
+  timer_free_guard_t guard = {0};
+  my_allocator_t allocator = {&guard, timer_free_guard_alloc,
+                              timer_free_guard_calloc, timer_free_guard_realloc,
+                              timer_free_guard_free};
+  my_timer_manager_t* timers;
+  timer_lease_test_t state = {0};
+  uint32_t producer_id;
+  uint32_t fired;
+  uint32_t due;
+  uint32_t second_fired;
+
+  g_timer_test_now = 100u;
+  timers = my_timer_manager_create(&allocator, timer_test_now, NULL);
+  ASSERT_NOT_NULL(timers);
+  state.manager = timers;
+  state.remove_sibling_in_destructor = true;
+  state.lease = my_emitter_context_lease_create(&allocator, &state,
+                                                timer_lease_destroy);
+  ASSERT_NOT_NULL(state.lease);
+  producer_id = my_timer_add(timers, timer_pending_lease_producer_callback,
+                             &state, 10u);
+  ASSERT_TRUE(producer_id != 0u);
+  g_timer_test_now = 110u;
+  fired = my_timer_manager_fire(timers);
+  due = my_timer_manager_due_in_ms(timers);
+  g_timer_test_now = 111u;
+  second_fired = my_timer_manager_fire(timers);
+  my_timer_manager_destroy(timers);
+
+  ASSERT_EQ(fired, 1u);
+  ASSERT_EQ(due, UINT32_MAX);
+  ASSERT_EQ(second_fired, 0u);
+  ASSERT_FALSE(state.add_failed);
+  ASSERT_TRUE(state.lease == NULL);
+  ASSERT_EQ(state.producer_fires, 1);
+  ASSERT_EQ(state.cancel_pending_result, MY_RET_OK);
+  ASSERT_TRUE(state.sibling_id != 0u);
+  ASSERT_EQ(state.remove_id, state.sibling_id);
+  ASSERT_EQ(state.destructor_remove_result, MY_RET_OK);
+  ASSERT_EQ(state.callback_count, 0);
+  ASSERT_EQ(state.sibling_callback_count, 0);
+  ASSERT_EQ(state.destroy_count, 1);
+  ASSERT_EQ(state.manager_destroy_calls, 0);
+  ASSERT_EQ(timer_free_guard_pointer_count(&guard, timers), 1u);
+  ASSERT_FALSE(guard.duplicate_free);
+}
+
+TEST(timer_pending_inactive_lease_destructor_defers_manager_destroy)
+{
+  timer_free_guard_t guard = {0};
+  my_allocator_t allocator = {&guard, timer_free_guard_alloc,
+                              timer_free_guard_calloc, timer_free_guard_realloc,
+                              timer_free_guard_free};
+  my_timer_manager_t* timers;
+  timer_lease_test_t state = {0};
+  uint32_t producer_id;
+  uint32_t fired;
+
+  g_timer_test_now = 100u;
+  timers = my_timer_manager_create(&allocator, timer_test_now, NULL);
+  ASSERT_NOT_NULL(timers);
+  state.manager = timers;
+  state.destroy_manager_in_destructor = true;
+  state.lease = my_emitter_context_lease_create(&allocator, &state,
+                                                timer_lease_destroy);
+  ASSERT_NOT_NULL(state.lease);
+  producer_id = my_timer_add(timers, timer_pending_lease_producer_callback,
+                             &state, 10u);
+  ASSERT_TRUE(producer_id != 0u);
+  g_timer_test_now = 110u;
+  fired = my_timer_manager_fire(timers);
+
+  ASSERT_EQ(fired, 1u);
+  ASSERT_FALSE(state.add_failed);
+  ASSERT_TRUE(state.lease == NULL);
+  ASSERT_EQ(state.producer_fires, 1);
+  ASSERT_EQ(state.cancel_pending_result, MY_RET_OK);
+  ASSERT_TRUE(state.sibling_id != 0u);
+  ASSERT_EQ(state.callback_count, 0);
+  ASSERT_EQ(state.sibling_callback_count, 0);
+  ASSERT_EQ(state.destroy_count, 1);
+  ASSERT_EQ(state.manager_destroy_calls, 1);
+  ASSERT_EQ(timer_free_guard_pointer_count(&guard, timers), 1u);
+  ASSERT_FALSE(guard.duplicate_free);
 }
 
 TEST(timer_fire_does_not_allocate_deferred_storage)
@@ -10403,6 +10538,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(timer_lease_callback_can_invalidate_and_keep_running);
     RUN_TEST(timer_lease_context_destroy_cannot_reenter_manager_dispose);
     RUN_TEST(timer_lease_cleanup_destroy_stops_sibling_timers);
+    RUN_TEST(timer_pending_inactive_lease_destructor_can_remove_sibling);
+    RUN_TEST(timer_pending_inactive_lease_destructor_defers_manager_destroy);
     RUN_TEST(emitter_destroy_from_callback_defers_free_and_stops_emit);
     RUN_TEST(emitter_owned_context_releases_once_on_off_and_destroy);
     RUN_TEST(emitter_owned_context_off_allows_reentrant_destroy);

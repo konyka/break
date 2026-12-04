@@ -56,3 +56,16 @@ Linux GNU/Clang `test_myui_timer_pending` 直接链接真实 `myui_core`，以 `
 ### 性能测量（非门槛）
 
 `test_myui_timer_stress` 仅检查单生产者 10,000 个 pending 全部创建、下一轮全部触发，并报告 7 次外层提交的当前中位数，没有墙钟上限，也未移植旧四生产者测试。本次 Debug 宿主记录：normal **1198 µs**、ASan **3078 µs**、UBSan **1780 µs**。性能数字只描述本次测量；正确性依据是上述 **64→0 操作数**、真实 OOM 顺序、生命周期回归及 sanitizer 结果。
+
+### Fix round 1：失活 pending 的 lease 析构重入
+
+独立评审指出 `[P,Q]` 轨迹：P 在外层 fire 中取消且持有最后 lease 引用，压缩释放 P 时同步执行用户析构；若析构 `my_timer_remove(Q)`，Q 被摘除并释放且 pending 大小缩为 1，旧代码仍按缓存的 `pending_size=2` 读取 `items[1]`。若析构请求 `my_timer_manager_destroy()`，还可能在 P 仍属 pending 数组时 dispose，造成重复释放和 manager UAF。
+
+先添加两个真实 window-manager 回归，生产未改时取得 RED：
+
+- remove-sibling 用例的普通构建在前述 due/fire、回调次数、析构次数与 manager 状态断言后，明确失败于 `guard.duplicate_free is true`；destroy-manager 用例随后实际 SEGFAULT。
+- ASan 在 `my_timer.c:700` 报告 `heap-use-after-free`，释放栈为 lease destructor → `my_timer_remove(Q)` → `timer_entry_free(Q)`，与评审轨迹一致。
+
+修复先对失活项执行 `my_darray_remove_at(read_index)` 和 `timer_pending_reindex_from`，确认它已从 manager 可见集合摘除后才 `timer_entry_free`；主循环使用实时 `pending->size`，不再跨用户析构缓存边界。新增私有 `pending_committing` 深度，使提交/sweep 中的 manager destroy 延迟到所有权一致后执行，但 `my_timer_remove(Q)` 仍真实执行并返回 `MY_RET_OK`。活动项继续使用 read/write 压缩，没有恢复逐项头删。
+
+Fix 后普通两个新用例验证：P/Q 回调均为 0、P 析构恰好一次、remove(Q) 成功、后续 due 为 `UINT32_MAX` 且再次 fire 为 0；destroy 变体验证 manager 恰好释放一次。normal、ASan、UBSan focused 均重跑为 **3/3 PASS，0 FAIL**，normal 三项 focused + `test_myui_break_pal` 联合为 **4/4 PASS**。活动 64 项 probe 直跑仍为 **0 次** `remove_at`，OOM 的 **[0] → [1,2,3,4,5,6,7]** 顺序回归通过。证据仍为 Linux 宿主测试；**真实 QNX NOT RUN**。
