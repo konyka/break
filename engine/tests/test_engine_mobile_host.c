@@ -4,9 +4,10 @@
 #include <platform/time.h>
 
 static u64 test_clock_us = 1000u;
+static u64 test_clock_step_us = 16000u;
 
 void time_init(void) {}
-u64 time_microseconds(void) { test_clock_us += 16000u; return test_clock_us; }
+u64 time_microseconds(void) { test_clock_us += test_clock_step_us; return test_clock_us; }
 void time_sleep_us(u64 microseconds) { (void)microseconds; }
 
 typedef struct {
@@ -128,8 +129,45 @@ TEST(host_suspends_and_resumes_mobile_surface_on_engine_thread)
     engine_shutdown(&engine);
 }
 
+TEST(fps_uses_raw_wall_delta_when_simulation_delta_is_clamped)
+{
+    int window;
+    const EngineConfig config = {
+        .width = 320, .height = 240, .title = "FPS wall clock", .target_fps = 0.0,
+        .native_window = &window,
+    };
+    Engine engine = {0};
+    bool initialized;
+    bool frame_completed = false;
+    f64 raw_delta_time, delta_time, fps_accum, fps;
+    u64 fps_frames;
+
+    test_clock_us = 1000u;
+    test_clock_step_us = 300000u;
+    initialized = engine_init(&engine, &config);
+    if (initialized) frame_completed = engine_frame(&engine);
+    raw_delta_time = engine.raw_delta_time;
+    delta_time = engine.delta_time;
+    fps_accum = engine.fps_accum;
+    fps = engine.fps;
+    fps_frames = engine.fps_frames;
+
+    test_clock_step_us = 16000u;
+    engine_shutdown(&engine);
+
+    ASSERT_TRUE(initialized);
+    ASSERT_TRUE(frame_completed);
+    ASSERT_FLOAT_EQ(raw_delta_time, 0.6, 1e-6);
+    ASSERT_FLOAT_EQ(delta_time, 0.1, 1e-6);
+    ASSERT_FLOAT_EQ(fps_accum, 0.0, 1e-6);
+    ASSERT_FLOAT_EQ(fps, 1.0 / 0.6, 1e-6);
+    ASSERT_EQ(fps_frames, 0u);
+    ASSERT_EQ(engine.platform, NULL);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(host_receives_native_handles_and_polls_after_input_reset);
     RUN_TEST(host_can_resize_mobile_drawable_before_rendering);
     RUN_TEST(host_suspends_and_resumes_mobile_surface_on_engine_thread);
+    RUN_TEST(fps_uses_raw_wall_delta_when_simulation_delta_is_clamped);
 TEST_MAIN_END()

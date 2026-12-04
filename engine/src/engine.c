@@ -114,7 +114,7 @@ bool engine_frame(Engine *e) {
     if (e->delta_time > 0.1) e->delta_time = 0.1;
     e->last_frame_us = now_us;
     e->frame_count++;
-    e->fps_accum += e->delta_time;
+    e->fps_accum += e->raw_delta_time;
     e->fps_frames++;
 
     if (e->fps_accum >= 0.5) {

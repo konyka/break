@@ -1359,15 +1359,20 @@ typedef struct {
 
 typedef struct {
     Platform *platform;       // 平台抽象
-    f64       delta_time;     // 帧间隔（秒）
+    f64       delta_time;     // 模拟步长（秒），最大 0.1 秒
+    f64       raw_delta_time; // 原始墙钟帧间隔（秒），不钳制
     u64       frame_count;    // 累计帧数
     f64       fps;            // 当前 FPS
     f64       target_fps;     // 目标帧率
     u64       last_frame_us;  // 上帧时间戳
-    f64       fps_accum;      // FPS 计算累积器
+    f64       fps_accum;      // FPS 统计的原始墙钟累计秒数
     u64       fps_frames;     // FPS 帧数累积
 } Engine;
 ```
+
+`delta_time` 是传给模拟更新的步长，单次最多 0.1 秒，以避免暂停或长时间卡顿造成物理穿透和动画跳变；
+`raw_delta_time` 保留同一帧未经钳制的原始墙钟间隔。FPS 统计按 `raw_delta_time` 累加，
+因此低帧率不会被模拟步长的 0.1 秒上限高估；帧率限制器与既有 `%.0f FPS` 日志格式不变。
 
 ### 13.2 生命周期
 

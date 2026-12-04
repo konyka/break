@@ -275,3 +275,25 @@ BREAK_CRASH_QNX_SIM outside the precise QNX SIM PRIVATE definition is forbidden
 移除该变异行后，`engine/CMakeLists.txt` 的 SHA-256 在变异前后均为 `3874889ab2259a29cb8eb90ee2f4097b0fed20b1cee31b28fe2475fe9edc88d0`，对 HEAD 的该文件 diff 为空，contract 恢复 **1/1 PASS**。变异同样未提交。
 
 Fix round 1 最终 normal、ASan、UBSan 均重新构建并运行 `test_break_crash_qnx_sim + test_break_crash + test_break_crash_target_contract`，构建/CTest 并行 3，结果分别为 **3/3 PASS、0 FAIL**（Total Test time：0.61 s / 0.19 s / 0.62 s）。生产 `.c` 与 `engine/CMakeLists.txt` 均不在本轮差异中；证据仍为 **HOST SIM PASS**，真实 QNX **NOT RUN**。
+
+## 2026-12-04 — Task 8：FPS 使用原始墙钟 delta
+
+`engine_frame()` 的 FPS 累加输入由钳制后的 `delta_time` 改为 `raw_delta_time`。模拟步长仍最多为 0.1 秒，原始墙钟帧间隔不钳制；limiter、host poll、帧推进顺序和 `%.0f FPS` 日志格式均未修改。`engine.h` 与 `docs/Engine_Modules.md` 明确区分两种 delta 及 FPS 统计语义。
+
+### Fake-clock RED / GREEN
+
+`test_engine_mobile_host` 的 fake clock 增加可配置步长，默认仍为每次 16 ms。新增 `fps_uses_raw_wall_delta_when_simulation_delta_is_clamped`：目标帧率为 0，每次 clock read 前进 300 ms，一帧读取两次，因此原始墙钟间隔为 0.6 秒。精确断言要求 `raw_delta_time=0.6`、`delta_time=0.1`、`fps_accum=0`、`fps=1/0.6`、`fps_frames=0`。测试先保存实际状态，再恢复 16 ms 步长并执行 `engine_shutdown()`，最后才断言，避免 RED 的提前返回泄漏资源或污染其他测试。
+
+生产修改前，normal 成功构建并取得真实行为 RED：`raw_delta_time` 与 `delta_time` 断言已通过，随后失败为 `fps_accum != 0.0 (diff=0.1)`；旧实现因此只有 `fps_frames=1` 且 `fps=0`。内部摘要为 **3 passed / 1 failed / 4 total**，CTest 为 **0/1 PASS**；shutdown 日志出现在失败断言之前。单行修复后，同一 normal 目标先取得 **1/1 CTest PASS**。
+
+### 三配置验证
+
+| 构建目录 | selected | PASS | FAIL | CTest 原始摘要 | Total Test time |
+|---|---:|---:|---:|---|---|
+| `build-p5-normal` | 2 | 2 | 0 | `100% tests passed, 0 tests failed out of 2` | 0.01 s |
+| `build-p5-asan` | 2 | 2 | 0 | `100% tests passed, 0 tests failed out of 2` | 0.01 s |
+| `build-p5-ubsan` | 2 | 2 | 0 | `100% tests passed, 0 tests failed out of 2` | 0.01 s |
+
+每项 selected=2 均为 `test_engine_mobile_host` 与 `test_engine_lifecycle`。构建与 CTest 均使用并行 3；ASan 使用 `detect_leaks=1:halt_on_error=1`，UBSan 使用 `halt_on_error=1:print_stacktrace=1`。无 SKIP、超时或 sanitizer 报告，Task 1–7 修复保留。
+
+以上为 Linux 宿主 focused 证据；**真实 QNX、完整 CTest、Windows 和非 x86 宿主 NOT RUN**。
