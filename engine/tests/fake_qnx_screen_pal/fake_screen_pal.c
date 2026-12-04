@@ -38,6 +38,7 @@ typedef struct fake_event_data_t {
 
 struct _screen_event {
     fake_event_data_t data;
+    screen_context_t receiver;
 };
 
 struct _screen_buffer {
@@ -71,6 +72,7 @@ struct _screen_window {
     int buffer_count;
     uint8_t *displayed;
     int displayed_size[2];
+    bool alias;
     struct _screen_window *next;
 };
 
@@ -810,12 +812,39 @@ int screen_set_event_property_pv(screen_event_t ev, int pname, void **param)
     return 0;
 }
 
+/* Like libscreen, a received event's window that the receiving context did
+ * not create comes back as a fresh local handle on every query; the caller
+ * must release it with screen_destroy_window(), and releasing it does not
+ * destroy the window itself. Windows the receiver created come back as the
+ * original handle, and windows that no longer exist as NULL. */
 int screen_get_event_property_pv(screen_event_t ev, int pname, void **param)
 {
+    screen_window_t win;
     if (ev == NULL || param == NULL || pname != SCREEN_PROPERTY_WINDOW) {
         return fake_fail(EINVAL);
     }
-    param[0] = ev->data.window;
+    win = ev->data.window;
+    if (win == NULL || ev->receiver == NULL) {
+        param[0] = win;
+        return 0;
+    }
+    pthread_mutex_lock(&g_lock);
+    if (!window_live_locked(win)) {
+        win = NULL;
+    } else if (win->alias || win->context != ev->receiver) {
+        screen_window_t handle = calloc(1, sizeof(*handle));
+        if (handle == NULL) {
+            pthread_mutex_unlock(&g_lock);
+            return fake_fail(ENOMEM);
+        }
+        handle->context = ev->receiver;
+        handle->alias = true;
+        handle->next = g_windows;
+        g_windows = handle;
+        win = handle;
+    }
+    pthread_mutex_unlock(&g_lock);
+    param[0] = win;
     return 0;
 }
 
@@ -845,6 +874,24 @@ int screen_send_event(screen_context_t ctx, screen_event_t ev, pid_t pid)
     }
     pthread_mutex_unlock(&g_lock);
     return result == 0 ? fake_done(FAKE_SCREEN_OP_SEND_EVENT, 0) : fake_fail(result);
+}
+
+int fake_screen_inject_event(screen_context_t ctx, screen_event_t ev)
+{
+    int result = 0;
+    if (ev == NULL) return fake_fail(EINVAL);
+    pthread_mutex_lock(&g_lock);
+    if (!context_live_locked(ctx)) {
+        result = EINVAL;
+    } else if (ctx->count == FAKE_EVENT_QUEUE_CAPACITY) {
+        result = EAGAIN;
+    } else {
+        ctx->queue[(ctx->head + ctx->count) % FAKE_EVENT_QUEUE_CAPACITY] = ev->data;
+        ctx->count++;
+        pthread_cond_broadcast(&ctx->cond);
+    }
+    pthread_mutex_unlock(&g_lock);
+    return result == 0 ? 0 : fake_fail(result);
 }
 
 static void deadline_after_ns(struct timespec *deadline, uint64_t timeout_ns)
@@ -880,6 +927,7 @@ int screen_get_event(screen_context_t ctx, screen_event_t ev, uint64_t timeout)
             memset(&ev->data, 0, sizeof(ev->data));
             ev->data.type = SCREEN_EVENT_NONE;
         }
+        ev->receiver = ctx;
     }
     pthread_mutex_unlock(&g_lock);
     return result == 0 ? fake_done(FAKE_SCREEN_OP_GET_EVENT, 0) : fake_fail(result);

@@ -60,6 +60,9 @@ int fake_screen_live_windows(void);
 int fake_screen_live_events(void);
 int fake_screen_live_buffer_sets(void);
 int fake_screen_pending_events(screen_context_t ctx);
+/* Queue a copy of ev on ctx regardless of its window's owning context, as
+ * libscreen does for events about windows ctx merely references. */
+int fake_screen_inject_event(screen_context_t ctx, screen_event_t ev);
 
 /* Copy the four raw memory bytes of one displayed pixel; false outside the
  * displayed image. */

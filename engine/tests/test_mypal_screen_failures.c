@@ -946,6 +946,102 @@ TEST(screen_queue_destroy_unlocks_before_payload_destructors)
   checked_close(&allocator);
 }
 
+typedef struct window_event_state_t {
+  my_pal_main_loop_t* loop;
+  my_pal_window_t* own;
+  int own_quits;
+  int other_events;
+} window_event_state_t;
+
+static my_ret_t window_event_handler(void* context, my_pal_window_t* window,
+                                     const my_event_t* event) {
+  window_event_state_t* state = (window_event_state_t*)context;
+  if (window == NULL) return MY_RET_OK;
+  if (window != state->own) {
+    state->other_events++;
+  } else if (event->type == MY_EVENT_QUIT) {
+    state->own_quits++;
+  }
+  return MY_RET_OK;
+}
+
+static bool inject_window_event(my_pal_t* pal, screen_window_t window,
+                                int type, int subtype) {
+  screen_event_t event = NULL;
+  int name = SCREEN_PROPERTY_SIZE;
+  bool ok = screen_create_event(&event) == 0 &&
+            screen_set_event_property_iv(event, SCREEN_PROPERTY_TYPE, &type) ==
+                0 &&
+            screen_set_event_property_pv(event, SCREEN_PROPERTY_WINDOW,
+                                         (void**)&window) == 0 &&
+            screen_set_event_property_iv(event, SCREEN_PROPERTY_SUBTYPE,
+                                         &subtype) == 0 &&
+            screen_set_event_property_iv(event, SCREEN_PROPERTY_NAME, &name) ==
+                0 &&
+            fake_screen_inject_event(
+                (screen_context_t)my_pal_screen_native_context(pal), event) ==
+                0;
+  if (event != NULL) (void)screen_destroy_event(event);
+  return ok;
+}
+
+static bool own_window_still_posts(my_pal_window_t* window) {
+  my_lcd_t* lcd = my_pal_window_get_lcd(window);
+  uint32_t before = my_pal_screen_test_post_count(window);
+  if (lcd == NULL || my_lcd_begin_frame(lcd, NULL) != MY_RET_OK) return false;
+  return my_lcd_end_frame(lcd) == MY_RET_OK &&
+         my_pal_screen_test_post_count(window) == before + 1u;
+}
+
+TEST(screen_foreign_window_events_release_handles)
+{
+  static const int types[] = {SCREEN_EVENT_POINTER, SCREEN_EVENT_KEYBOARD,
+                              SCREEN_EVENT_PROPERTY, SCREEN_EVENT_MANAGER,
+                              SCREEN_EVENT_CLOSE};
+  my_pal_t* pal = my_pal_create(NULL);
+  window_event_state_t state = {0};
+  screen_context_t other = NULL;
+  screen_window_t foreign = NULL;
+  int live_before = 0;
+  size_t i;
+  CHECK(pal != NULL);
+  if (pal == NULL) return;
+  reset_faults();
+  state.own = my_pal_window_create(pal, 64, 48, "own window");
+  state.loop = my_pal_main_loop_create(pal);
+  CHECK(state.own != NULL && state.loop != NULL);
+  CHECK(screen_create_context(&other, SCREEN_APPLICATION_CONTEXT) == 0);
+  CHECK(screen_create_window(&foreign, other) == 0);
+  (void)my_pal_set_event_handler(pal, window_event_handler, &state);
+  if (state.own != NULL && state.loop != NULL && foreign != NULL) {
+    live_before = fake_screen_live_windows();
+    for (i = 0u; i < sizeof(types) / sizeof(types[0]); ++i) {
+      CHECK(inject_window_event(pal, foreign, types[i], SCREEN_EVENT_CLOSE));
+    }
+    CHECK(inject_window_event(
+        pal, (screen_window_t)my_pal_screen_native_window(state.own),
+        SCREEN_EVENT_CLOSE, 0));
+    CHECK(my_pal_main_loop_add_timer(state.loop, quit_timer, state.loop, 50u) !=
+          0u);
+    CHECK(my_pal_main_loop_run(state.loop) == MY_RET_OK);
+    if (fake_screen_live_windows() != live_before) {
+      printf("  live windows before=%d after=%d\n", live_before,
+             fake_screen_live_windows());
+    }
+    CHECK(fake_screen_live_windows() == live_before);
+    CHECK(state.other_events == 0);
+    CHECK(state.own_quits == 1);
+    CHECK(my_pal_screen_native_window(state.own) != NULL);
+    CHECK(own_window_still_posts(state.own));
+  }
+  (void)my_pal_set_event_handler(pal, NULL, NULL);
+  if (state.loop != NULL) my_pal_main_loop_destroy(state.loop);
+  if (state.own != NULL) my_pal_window_destroy(state.own);
+  if (foreign != NULL) (void)screen_destroy_window(foreign);
+  if (other != NULL) (void)screen_destroy_context(other);
+  my_pal_destroy(pal);
+}
+
 int main(int argc, char** argv)
 {
   my_pal_t* probe;
@@ -981,6 +1077,7 @@ int main(int argc, char** argv)
   RUN_SCREEN_TEST(screen_queue_destroy_releases_pending_command);
   RUN_SCREEN_TEST(screen_queue_destroy_unlocks_before_payload_destructors);
   RUN_SCREEN_TEST(screen_get_event_eintr_and_error_paths);
+  RUN_SCREEN_TEST(screen_foreign_window_events_release_handles);
   printf("\n=== Results: %d passed, %d failed, %d total ===\n",
          g_test_pass, g_test_fail, g_test_count);
   return g_test_fail > 0 ? 1 : 0;

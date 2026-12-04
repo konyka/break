@@ -1100,7 +1100,14 @@ static void screen_loop_native(my_screen_loop_t* l, int type) {
     return;
   }
   w = screen_window_find(l->pal, native);
-  if (w == NULL) return;
+  if (w == NULL) {
+    /* A window this context did not create comes back as a local handle the
+     * caller must release; for SCREEN_EVENT_CLOSE this is also the release
+     * Qt's finishCloseEvent performs. Our own windows stay linked until
+     * destroy, so an unmatched handle is never one of ours. */
+    if (native != NULL) (void)screen_destroy_window(native);
+    return;
+  }
   w->native_depth++;
   if (type == SCREEN_EVENT_MANAGER) {
     int subtype = -1;
