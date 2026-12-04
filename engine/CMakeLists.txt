@@ -2976,15 +2976,32 @@ target_include_directories(verify_pak PRIVATE
 if(ENGINE_PLATFORM STREQUAL "windows")
     target_compile_definitions(verify_pak PRIVATE _WIN32_WINNT=0x0601)
 endif()
+set(_packer_test_native_windows OFF)
+if(WIN32 AND NOT CMAKE_CROSSCOMPILING)
+    set(_packer_test_native_windows ON)
+endif()
 if(ENGINE_BUILD_TESTS)
     add_test(NAME test_packer_roundtrip
         COMMAND ${CMAKE_COMMAND}
             -DPACKER=$<TARGET_FILE:packer>
             -DVERIFY=$<TARGET_FILE:verify_pak>
             "-DTOOL_RUNNER=${CMAKE_CROSSCOMPILING_EMULATOR}"
+            -DTARGET_POSIX=${UNIX}
+            -DTARGET_WINDOWS=${WIN32}
+            -DNATIVE_WINDOWS=${_packer_test_native_windows}
             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/packer-roundtrip
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_packer_roundtrip.cmake)
     set_tests_properties(test_packer_roundtrip PROPERTIES LABELS "headless;asset")
+
+    if(UNIX AND NOT CMAKE_CROSSCOMPILING)
+        add_executable(test_packer_write_failure tests/test_packer_write_failure.c)
+        add_test(NAME test_packer_write_failure
+            COMMAND $<TARGET_FILE:test_packer_write_failure>
+                $<TARGET_FILE:packer>
+                ${CMAKE_CURRENT_BINARY_DIR}/packer-write-failure)
+        set_tests_properties(test_packer_write_failure PROPERTIES
+            LABELS "headless;asset" TIMEOUT 30)
+    endif()
 endif()
 
 # OFFLINE release tooling for signed update manifests (keygen/build/sign);
