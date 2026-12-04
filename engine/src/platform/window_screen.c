@@ -5,21 +5,24 @@
  * the QNX Screen API (screen_context/screen_window), polls Screen events
  * (cancellable close, pointer, keyboard), and exposes the window/context
  * handles to the Vulkan Screen WSI (vkCreateScreenSurfaceQNX). The default
- * RHI is headless; explicit ENGINE_VULKAN builds add SCREEN_USAGE_VULKAN.
+ * RHI is headless; explicit ENGINE_VULKAN builds add SCREEN_USAGE_VULKAN
+ * unless BREAK_VK_HEADLESS_SURFACE=1 selects the offscreen headless surface.
  * Runtime receipts require a target running the screen service
  * (docs/qnx_compat.md).
  *
  * Not yet mapped (follow-up with the graphics milestone): text/IME,
- * clipboard, monitors, relative mouse mode. Those surface fail-closed
+ * clipboard, relative mouse mode. Those surface fail-closed
  * exactly like window_mobile.c.
  */
 
 #if defined(ENGINE_PLATFORM_QNX) && defined(ENGINE_QNX_SCREEN)
 
 #include <platform/platform.h>
+#include <platform/platform_vk_surface.h>
 #include <platform/screen_keymap.h>
 #include <screen/screen.h>
 #include <sys/keycodes.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <platform/window_mode.h>
@@ -44,6 +47,16 @@ _Static_assert(KEYCODE_DELETE == SCREEN_KEYMAP_PC(0xFF), "DELETE drifted");
 _Static_assert(KEYCODE_LEFT_SHIFT == SCREEN_KEYMAP_PC(0xE1), "LSHIFT drifted");
 _Static_assert(KEYCODE_LEFT_CTRL == SCREEN_KEYMAP_PC(0xE3), "LCTRL drifted");
 
+/* Project-private cooperative close request ('MYUC'), not a QNX Screen
+ * constant: a cooperating manager sends SCREEN_EVENT_MANAGER with this
+ * subtype and must set SCREEN_PROPERTY_WINDOW to the target window. Stock
+ * QNX managers never send it. Handled like SCREEN_EVENT_CLOSE, so it stays
+ * cancellable. */
+#define PLATFORM_SCREEN_MANAGER_CLOSE_SUBTYPE 0x4d595543
+/* Upper bound on SCREEN_PROPERTY_DISPLAY_COUNT before the display list is
+ * fetched; larger or negative counts are treated as a failed query. */
+#define PLATFORM_SCREEN_MAX_NATIVE_DISPLAYS 64
+
 struct Platform {
     screen_context_t ctx;
     screen_window_t  win;
@@ -51,7 +64,7 @@ struct Platform {
     InputState       input;
     InputExtended    input_extended;
     u32              width, height;
-    bool             close_requested;  /* SCREEN_EVENT_CLOSE (cancellable) */
+    bool             close_requested;  /* CLOSE / manager close (cancellable) */
     u64              media_generation;
     PlatformMediaContext media;
     PlatformWsiSurface   wsi;
@@ -88,7 +101,7 @@ Platform *platform_create(const PlatformConfig *cfg)
     int format = SCREEN_FORMAT_RGBA8888;
     int usage = SCREEN_USAGE_READ | SCREEN_USAGE_WRITE;
 #if defined(ENGINE_VULKAN)
-    usage |= SCREEN_USAGE_VULKAN;
+    if (!platform_vk_headless_surface_requested()) usage |= SCREEN_USAGE_VULKAN;
 #endif
     if (screen_set_window_property_iv(p->win, SCREEN_PROPERTY_SIZE, size) != 0 ||
         screen_set_window_property_iv(p->win, SCREEN_PROPERTY_FORMAT, &format) != 0 ||
@@ -190,6 +203,20 @@ static void screen_apply_keyboard(Platform *p)
     input_set_key(&p->input, engine_key, (flags[0] & KEY_DOWN) != 0);
 }
 
+/* The context also receives events for windows it merely references;
+ * only events whose source is this platform's window are translated.
+ * Querying SCREEN_PROPERTY_WINDOW allocates a local handle for any other
+ * window, which must be released with screen_destroy_window(). */
+static bool screen_event_from_window(Platform *p)
+{
+    screen_window_t source = NULL;
+    if (screen_get_event_property_pv(p->ev, SCREEN_PROPERTY_WINDOW,
+                                     (void **)&source) != 0) return false;
+    if (source == p->win) return true;
+    if (source != NULL) (void)screen_destroy_window(source);
+    return false;
+}
+
 PlatformEventResult platform_poll(Platform *p)
 {
     if (!p) return PLATFORM_EVENT_QUIT;
@@ -203,13 +230,22 @@ PlatformEventResult platform_poll(Platform *p)
         if (type == SCREEN_EVENT_NONE) break;
         switch (type) {
         case SCREEN_EVENT_CLOSE:
-            p->close_requested = true;
+            if (screen_event_from_window(p)) p->close_requested = true;
             break;
+        case SCREEN_EVENT_MANAGER: {
+            int subtype = 0;
+            if (screen_event_from_window(p) &&
+                screen_get_event_property_iv(p->ev, SCREEN_PROPERTY_SUBTYPE,
+                                             &subtype) == 0 &&
+                subtype == PLATFORM_SCREEN_MANAGER_CLOSE_SUBTYPE)
+                p->close_requested = true;
+            break;
+        }
         case SCREEN_EVENT_POINTER:
-            screen_apply_pointer(p);
+            if (screen_event_from_window(p)) screen_apply_pointer(p);
             break;
         case SCREEN_EVENT_KEYBOARD:
-            screen_apply_keyboard(p);
+            if (screen_event_from_window(p)) screen_apply_keyboard(p);
             break;
         default:
             /* Remaining metadata events are drained but not translated;
@@ -275,6 +311,9 @@ static void screen_size(Platform *p, u32 *w, u32 *h)
             ch = (u32)size[1];
             p->width = cw;
             p->height = ch;
+            if (p->wsi.logical_width != cw || p->wsi.logical_height != ch ||
+                p->wsi.drawable_width != cw || p->wsi.drawable_height != ch)
+                (void)platform_wsi_surface_resize(&p->wsi, cw, ch, cw, ch);
         }
     }
     if (w) *w = cw;
@@ -324,7 +363,6 @@ PlatformClipboardResult platform_clipboard_get_text_alloc(Platform *p, char **ou
     if (out) *out = NULL;
     return PLATFORM_CLIPBOARD_EMPTY;
 }
-f32 platform_get_dpi(Platform *p)          { (void)p; return 96.0f; }
 f32 platform_get_content_scale(Platform *p){ (void)p; return 1.0f; }
 f32 platform_get_input_scale(Platform *p)  { (void)p; return 1.0f; }
 i32 platform_get_scale_factor(Platform *p) { (void)p; return 1; }
@@ -335,11 +373,129 @@ bool platform_get_media_context(Platform *p, PlatformMediaContext *out)
     return true;
 }
 u64 platform_get_media_generation(Platform *p) { return p ? p->media_generation : 0u; }
-u32 platform_get_monitor_count(Platform *p) { (void)p; return 0u; }
+
+/* Fills displays with the context's display list; *count is the native count
+ * clamped to PLATFORM_MAX_MONITORS. */
+static bool screen_monitor_displays(
+    Platform *p, screen_display_t displays[PLATFORM_SCREEN_MAX_NATIVE_DISPLAYS],
+    u32 *count)
+{
+    int native_count = 0;
+    *count = 0u;
+    if (p == NULL ||
+        screen_get_context_property_iv(p->ctx, SCREEN_PROPERTY_DISPLAY_COUNT,
+                                       &native_count) != 0 ||
+        native_count < 0 || native_count > PLATFORM_SCREEN_MAX_NATIVE_DISPLAYS)
+        return false;
+    if (native_count == 0) return true;
+    memset(displays, 0, sizeof(displays[0]) * PLATFORM_SCREEN_MAX_NATIVE_DISPLAYS);
+    if (screen_get_context_property_pv(p->ctx, SCREEN_PROPERTY_DISPLAYS,
+                                       (void **)displays) != 0)
+        return false;
+    for (int i = 0; i < native_count; i++) {
+        if (displays[i] == NULL) return false;
+    }
+    *count = native_count > PLATFORM_MAX_MONITORS ? PLATFORM_MAX_MONITORS
+                                                  : (u32)native_count;
+    return true;
+}
+
+/* DPI from SCREEN_PROPERTY_DPI, else pixel size over SCREEN_PROPERTY_PHYSICAL_SIZE
+ * (millimetres), else 96. */
+static f32 screen_display_dpi(screen_display_t display, const int size[2])
+{
+    int dpi[2] = { 0, 0 };
+    int physical[2] = { 0, 0 };
+    if (screen_get_display_property_iv(display, SCREEN_PROPERTY_DPI, dpi) == 0 &&
+        dpi[0] > 0)
+        return (f32)dpi[0];
+    if (screen_get_display_property_iv(display, SCREEN_PROPERTY_PHYSICAL_SIZE,
+                                       physical) == 0) {
+        if (physical[0] > 0) return (f32)size[0] * 25.4f / (f32)physical[0];
+        if (physical[1] > 0) return (f32)size[1] * 25.4f / (f32)physical[1];
+    }
+    return 96.0f;
+}
+
+static i32 screen_dpi_scale(f32 dpi)
+{
+    if (dpi >= (f32)INT32_MAX * 96.0f) return INT32_MAX;
+    i32 scale = (i32)((dpi + 48.0f) / 96.0f);
+    return scale < 1 ? 1 : scale;
+}
+
+static bool screen_monitor_fill(Platform *p, screen_display_t display, u32 index,
+                                MonitorInfo *out)
+{
+    int size[2] = { 0, 0 };
+    int position[2] = { 0, 0 };
+    screen_display_mode_t mode;
+    screen_display_t current = NULL;
+    if (screen_get_display_property_iv(display, SCREEN_PROPERTY_SIZE, size) != 0 ||
+        size[0] <= 0 || size[1] <= 0 ||
+        screen_get_display_property_iv(display, SCREEN_PROPERTY_POSITION,
+                                       position) != 0)
+        return false;
+    out->x = position[0];
+    out->y = position[1];
+    out->width = (u32)size[0];
+    out->height = (u32)size[1];
+    if (screen_get_display_property_cv(display, SCREEN_PROPERTY_ID_STRING,
+                                       (int)sizeof(out->name), out->name) != 0)
+        out->name[0] = '\0';
+    out->name[sizeof(out->name) - 1u] = '\0';
+    if (out->name[0] == '\0') {
+        memcpy(out->name, "Screen ", 7u);
+        out->name[7] = (char)('1' + index);
+        out->name[8] = '\0';
+    }
+    memset(&mode, 0, sizeof(mode));
+    if (screen_get_display_property_pv(display, SCREEN_PROPERTY_MODE,
+                                       (void **)&mode) == 0 &&
+        (mode.flags & SCREEN_DISPLAY_MODE_REFRESH_VALID) != 0u)
+        out->refresh_rate = mode.refresh;
+    out->dpi = screen_display_dpi(display, size);
+    out->scale = screen_dpi_scale(out->dpi);
+    /* Primary = the display this window is on; the first display when the
+     * window has not been placed yet. */
+    if (screen_get_window_property_pv(p->win, SCREEN_PROPERTY_DISPLAY,
+                                      (void **)&current) == 0 && current != NULL)
+        out->primary = current == display;
+    else
+        out->primary = index == 0u;
+    return true;
+}
+
+u32 platform_get_monitor_count(Platform *p)
+{
+    screen_display_t displays[PLATFORM_SCREEN_MAX_NATIVE_DISPLAYS];
+    u32 count;
+    return screen_monitor_displays(p, displays, &count) ? count : 0u;
+}
+
 bool platform_get_monitor_info(Platform *p, u32 i, MonitorInfo *out)
 {
-    (void)p; (void)i; (void)out;
-    return false;
+    screen_display_t displays[PLATFORM_SCREEN_MAX_NATIVE_DISPLAYS];
+    u32 count;
+    if (out == NULL) return false;
+    memset(out, 0, sizeof(*out));
+    if (!screen_monitor_displays(p, displays, &count) || i >= count ||
+        !screen_monitor_fill(p, displays[i], i, out)) {
+        memset(out, 0, sizeof(*out));
+        return false;
+    }
+    return true;
+}
+
+/* DPI of the monitor holding the window; 96 when no display answers. */
+f32 platform_get_dpi(Platform *p)
+{
+    u32 count = platform_get_monitor_count(p);
+    MonitorInfo info;
+    for (u32 i = 0; i < count; i++) {
+        if (platform_get_monitor_info(p, i, &info) && info.primary) return info.dpi;
+    }
+    return 96.0f;
 }
 
 #endif /* ENGINE_PLATFORM_QNX && ENGINE_QNX_SCREEN */

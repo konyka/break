@@ -6,6 +6,13 @@
 - **验证**：每项 RED 后 GREEN，另有 12 个 PAL 变异全部被捕获（明细见 `docs/qnx_compat.md` §13）；focused normal/ASan/UBSan 各 **8/8**、TSan **3/3**，无 sanitizer 报告；normal 全量 **524/524**（4 个既有 SKIP），180.4 秒；zig Windows/macOS 交叉编译共享改动通过。
 - **边界**：证据为 HOST SIM / COMPILED。QNX SDP/qcc 交叉编译、真实 screen 服务下的六个套件、QNX sanitizer 均 **NOT RUN**；P8–P10 仍为 PLANNED。
 
+## P6b QNX Screen 事件、显示器与 headless surface 开关（2026-12-05）
+
+- **范围**：补齐设计规格 §P6 在 master 上剩余的五项，选择性重实现 `origin/feat/qnx-compat` 中的对应部分，未合并历史分支。提交 `5f263fee`、`879f1a36`、`20d2279c`、`50be5a06`、`c3186e3a`。
+- **行为**：POINTER/KEYBOARD/CLOSE 只处理来源为本窗口的事件；manager close subtype `0x4d595543` 走可取消关闭；窗口尺寸变化使 WSI 进入 RESIZED；显示器枚举读取 Screen display 属性（DPI 回退到物理尺寸再回退 96，数量上限 64 并截断到 `PLATFORM_MAX_MONITORS`，失败时清零），`platform_get_dpi` 返回窗口所在显示器的 DPI；`BREAK_VK_HEADLESS_SURFACE=1` 切换到 `VK_EXT_headless_surface` / `vkCreateHeadlessSurfaceEXT`，窗口不声明 `SCREEN_USAGE_VULKAN`。CPU readback/Screen post 留给 P8。
+- **验证**：每项先 RED 后 GREEN（明细见 `docs/qnx_compat.md` §12.z）；normal、ASan、UBSan focused（`screen|qnx|wsi|vk_surface`）各 **27/27 PASS**；normal 全量 `ctest -j12` **518 项 100% 通过，0 失败**，4 个既有 SKIP（`test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`），214.1 秒；`zig cc` Windows 编译 `platform_vk_surface.c` 通过。
+- **边界**：证据为 HOST SIM / COMPILED。QNX SDP 交叉编译、真实 Screen 头中新属性的取值、目标机 screen 服务与 QNX Vulkan ICD 均 **NOT RUN**。
+
 ## P6 QNX Screen 窗口与 Vulkan WSI（2026-12-05）
 
 - **范围**：在当前 master 上选择性重实现 `55c4949d8992`、`6c3efb7e7853`、`678797648ae3` 中属于 P6 的部分；代码提交 `c6b9da64`，未合并历史分支，未恢复 X11/GLX/Xlib。

@@ -128,12 +128,12 @@ Step 2 共输出 59 个“分支/提交”映射（58 个不同提交；`767f6bf
 | 同分支 / `0b90056f911b` aarch64 receipts | IN_MASTER | `0b90056f911b` | 静态：ancestry exit 0；P10 收据核验 PLANNED |
 | 同分支 / `84cce458685b` Screen window | IN_MASTER | `84cce458685b` | 静态：ancestry exit 0；P10 收据核验 PLANNED |
 | 同分支 / `f9879ee224d4` keyboard/wheel | IN_MASTER | `f9879ee224d4` | 静态：ancestry exit 0；P10 收据核验 PLANNED |
-| 同分支 / `55c4949d8992` Screen Vulkan WSI | PORT | P6 Screen/WSI 已由 `c6b9da64` 重实现；P9 shaderc、P10 文档/收据保留 | P6 宿主收据：可取消关闭、属性失败清理、`SCREEN_USAGE_VULKAN`、WSI backend 6、`VK_QNX_screen_surface`、宿主 ABI、描述符与 QNX 配置门 normal/ASan/UBSan focused 各 14/14；Xlib 分支未移植；P9/P10 PLANNED，真实 QNX NOT RUN |
+| 同分支 / `55c4949d8992` Screen Vulkan WSI | PORT | P6 Screen/WSI 已由 `c6b9da64` 重实现；P9 shaderc、P10 文档/收据保留 | P6 宿主收据：可取消关闭、属性失败清理、`SCREEN_USAGE_VULKAN`、WSI backend 6、`VK_QNX_screen_surface`、宿主 ABI、描述符与 QNX 配置门 normal/ASan/UBSan focused 各 14/14；P6b 剩余项已完成：显式 `BREAK_VK_HEADLESS_SURFACE` 开关（`c3186e3a`，`VK_EXT_headless_surface` + headless sType 宿主 ABI 钉死），CPU readback/Screen post 归 P8，normal/ASan/UBSan focused 各 27/27；Xlib 分支未移植；P9/P10 PLANNED，真实 QNX NOT RUN |
 | 同分支 / `628e7c28e18c` master merge | PORT | 不移植 merge 节点；第一父内容按 P6/P9/P10 | 静态：第二父 `8eee4a5819d5` 为主线祖先（exit 0），第一父 `55c4949d8992` 已单列 PORT；PLANNED |
 | 同分支 / `29edc295e5bb` QNX receipts | PORT | P10 按当前提交重写收据 | 静态：只改 `Implementation_Status.md`、`qnx_compat.md`，历史收据不能直接当当前 PASS；PLANNED |
 | 同分支 / `7347d01f6fb4` timer correctness/perf | PORT | P5 `time.c`、`my_timer.c` 已由 `1c225a49`、`8a6c0fc6`、`a0898226`、`af6c7d88`、`02ad80e6` 重实现；P10 真实目标/性能收据保留 | P5 时钟 normal/ASan/UBSan/TSan 各 2/2；timer normal/ASan/UBSan 各 3/3，64 active 头删 64→0，OOM/lease 重入及提交期 fire 回归通过；旧 workflow 不移植，真实 QNX NOT RUN |
 | 同分支 / `26e137322e89` master merge | PORT | 不移植 merge 节点；第一父内容按 P5/P10 | 静态：第二父 `2584a56e024b` 为主线祖先（exit 0），第一父链的 WSI/timer 项已逐行映射；PLANNED |
-| 同分支 / `6c3efb7e7853` native Screen PAL | PORT | P5 软件 canvas/正确性由 `c265b6eb`、`d26a72ae`、`2f3f1462` 重实现；P6 Screen 窗口部分由 `c6b9da64` 重实现；P7 最小软件 myui Screen PAL（生命周期/清理、RGBA8888 双 buffer + CPU shadow + dirty 并集、非阻塞 dequeue/post 与恢复、事件循环、输入）由 `84f4846d`、`d561b28c`、`2ea2c40b`、`153337c4` 重实现；P10 文档保留 | P5 soft raster/chart normal/ASan/UBSan focused 通过；P6 Screen 窗口宿主模拟 normal/ASan/UBSan 各 9/9；P7 六个 `*_sim` 套件（假 Screen 服务）加 RGBA8888/dirty 并集测试 normal/ASan/UBSan 各 8/8、TSan 3/3，12 个 PAL 变异全被捕获，normal 全量 524/524（4 既有 SKIP）；连接真实服务的六个 P7 套件仅 QNX 注册，真实 QNX NOT RUN，P10 PLANNED |
+| 同分支 / `6c3efb7e7853` native Screen PAL | PORT | P5 软件 canvas/正确性由 `c265b6eb`、`d26a72ae`、`2f3f1462` 重实现；P6 Screen 窗口部分由 `c6b9da64` 重实现，P6b 剩余项由 `5f263fee`、`879f1a36`、`20d2279c`、`50be5a06` 重实现；P7 最小软件 myui Screen PAL（生命周期/清理、RGBA8888 双 buffer + CPU shadow + dirty 并集、非阻塞 dequeue/post 与恢复、事件循环、输入）由 `84f4846d`、`d561b28c`、`2ea2c40b`、`153337c4` 重实现；P10 文档保留 | P5 soft raster/chart normal/ASan/UBSan focused 通过；P6 Screen 窗口宿主模拟 normal/ASan/UBSan 各 9/9；P6b 宿主模拟两个变体各 21/21；P7 六个 `*_sim` 套件（假 Screen 服务）加 RGBA8888/dirty 并集测试 normal/ASan/UBSan 各 8/8、TSan 3/3，12 个 PAL 变异全被捕获，normal 全量 524/524（4 既有 SKIP）；连接真实服务的六个 P7 套件仅 QNX 注册，真实 QNX NOT RUN，P10 PLANNED |
 | 同分支 / `02c68b7e0617` master merge | PORT | 不移植 merge 节点；第一父内容按 P5–P7/P10 | 静态：第二父 `7b6e7738b6f4` 为主线祖先（exit 0），第一父 `6c3efb7e7853` 已单列 PORT；PLANNED |
 | 同分支 / `71049ed0e20f` master merge | PORT | 不移植 merge 节点；继承项仍按 P5–P10 | 静态：第二父 `e92ac1bcd251` 为主线祖先（exit 0），本节点无新的非 merge 提交，第一父链已逐项映射；PLANNED |
 | 同分支 / `d5b811ee2a08` portability/validation | PORT | P5 crash 由 `b4a733b7`、`e602795a` 重实现；P9 target/toolchain、P10 文档保留 | QNX crash HOST SIM 0/4 RED→4/4 GREEN，五次 IGN/mask/fd/宏隔离变异门通过；normal/ASan/UBSan 各 3/3，正式库 1TU/0依赖/39符号；真实 QNX 与 P9/P10 NOT RUN/PLANNED |
@@ -241,6 +241,12 @@ exit 0；**8 PASS、0 SKIP、0 FAIL、0 Not Run**，总测试时间 149.08 秒�
 - `55c4949d8992` 的 Screen/WSI 部分及 `6c3efb7e7853`、`678797648ae3` 中属于 P6 的 Screen 窗口与 Vulkan 配置门部分，已由 `c6b9da64` 与评审修复 `6a2738da` 在主线重实现，并以普通 merge 合入 `master`。
 - 证据：本地 normal 全量 509/509（4 个既有 SKIP），ASan/UBSan 相关 24/24；原生 CI run `47384304211` 23 success，run `47388358337` 补齐 macOS MoltenVK 与 iOS success（详见 `docs/qnx_compat.md` §12.y）。
 - `feat/qnx-compat` 远端分支继续保留：P7（myui Screen PAL）、P8（post/recovery）、P9（shaderc 与工具链）、P10（收据重写）仍为 PLANNED；真实 QNX SDP/qcc/目标机 NOT RUN。
+
+## QNX P6b 合入（2026-12-05）
+
+- P6 剩余项（输入/关闭来源过滤与外窗句柄释放、项目私有 manager close、resize→WSI、显示器与 DPI、`BREAK_VK_HEADLESS_SURFACE` 显式开关）由 `5f263fee`、`879f1a36`、`20d2279c`、`50be5a06`、`c3186e3a` 与评审修复 `70899431` 重实现，`master` 以 fast-forward 合入。
+- 证据：本地 normal 518/518（4 个既有 SKIP），ASan/UBSan focused 27/27；原生 CI run `47402746030` 25 success、3 skipped、0 failure。
+- 真实 QNX 仍 NOT RUN；首要目标机核对项是事件 `SCREEN_PROPERTY_WINDOW` 对本窗口是否返回同一句柄（见 `docs/qnx_compat.md` §12.z）。
 
 ## QNX P7 本地完成（2026-12-05，分支 `qnx-p7-screen-pal`，未 push/merge）
 

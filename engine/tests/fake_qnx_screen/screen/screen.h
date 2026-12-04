@@ -60,3 +60,50 @@ int screen_create_event(screen_event_t *pev);
 int screen_destroy_event(screen_event_t ev);
 int screen_get_event(screen_context_t ctx, screen_event_t ev, unsigned long long timeout);
 int screen_get_event_property_iv(screen_event_t ev, int pname, int *param);
+
+/* Event source, window-manager events and display enumeration. */
+enum {
+    SCREEN_EVENT_MANAGER = 4
+};
+
+enum {
+    SCREEN_PROPERTY_WINDOW = 11,
+    SCREEN_PROPERTY_SUBTYPE
+};
+
+int screen_get_event_property_pv(screen_event_t ev, int pname, void **param);
+
+typedef struct _screen_display *screen_display_t;
+
+typedef struct _screen_mode {
+    unsigned int width;
+    unsigned int height;
+    unsigned int refresh;
+    unsigned int interlaced;
+    unsigned int aspect_ratio[2];
+    unsigned int flags;
+    unsigned int index;
+    int format;
+    unsigned int reserved[5];
+} screen_display_mode_t;
+
+enum {
+    SCREEN_PROPERTY_DISPLAY_COUNT = 13,
+    SCREEN_PROPERTY_DISPLAYS,
+    SCREEN_PROPERTY_DISPLAY,
+    SCREEN_PROPERTY_PHYSICAL_SIZE,
+    SCREEN_PROPERTY_DPI,
+    SCREEN_PROPERTY_MODE,
+    SCREEN_PROPERTY_ID_STRING
+};
+
+enum {
+    SCREEN_DISPLAY_MODE_REFRESH_VALID = 0x4
+};
+
+int screen_get_context_property_iv(screen_context_t ctx, int pname, int *param);
+int screen_get_context_property_pv(screen_context_t ctx, int pname, void **param);
+int screen_get_window_property_pv(screen_window_t win, int pname, void **param);
+int screen_get_display_property_iv(screen_display_t disp, int pname, int *param);
+int screen_get_display_property_pv(screen_display_t disp, int pname, void **param);
+int screen_get_display_property_cv(screen_display_t disp, int pname, int len, char *param);
