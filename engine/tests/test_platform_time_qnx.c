@@ -103,8 +103,32 @@ TEST(qnx_sleep_clock_read_failure_does_not_sleep)
     ASSERT_EQ(sleep_calls, 0u);
 }
 
+TEST(qnx_sleep_rejects_seconds_beyond_simulated_time_t_range)
+{
+    reset_fake_clock();
+
+    time_sleep_us(4294967296000000ULL);
+
+    ASSERT_EQ(clock_gettime_calls, 1u);
+    ASSERT_EQ(sleep_calls, 0u);
+}
+
+TEST(qnx_sleep_accepts_simulated_time_t_maximum_second)
+{
+    reset_fake_clock();
+
+    time_sleep_us(4294967172000000ULL);
+
+    ASSERT_EQ(clock_gettime_calls, 1u);
+    ASSERT_EQ(sleep_calls, 1u);
+    ASSERT_EQ((u64)sleep_deadlines[0].tv_sec, UINT64_C(4294967295));
+    ASSERT_EQ(sleep_deadlines[0].tv_nsec, 999500000L);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(qnx_sleep_retries_the_same_normalized_absolute_deadline);
     RUN_TEST(qnx_sleep_permanent_error_does_not_busy_loop);
     RUN_TEST(qnx_sleep_clock_read_failure_does_not_sleep);
+    RUN_TEST(qnx_sleep_rejects_seconds_beyond_simulated_time_t_range);
+    RUN_TEST(qnx_sleep_accepts_simulated_time_t_maximum_second);
 TEST_MAIN_END()

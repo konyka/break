@@ -167,13 +167,20 @@ void time_sleep_us(u64 microseconds)
 #if defined(__QNX__) || defined(ENGINE_PLATFORM_TIME_QNX_TEST)
     u64 now_ns;
     u64 deadline_ns;
+    u64 deadline_seconds;
     struct timespec deadline;
     int rc;
 
     if (!time_base_ns_checked(&now_ns)) return;
     if (microseconds > (UINT64_MAX - now_ns) / UINT64_C(1000)) return;
     deadline_ns = now_ns + microseconds * UINT64_C(1000);
-    deadline.tv_sec = (time_t)(deadline_ns / UINT64_C(1000000000));
+    deadline_seconds = deadline_ns / UINT64_C(1000000000);
+#if defined(ENGINE_PLATFORM_TIME_QNX_TEST) && \
+    defined(ENGINE_PLATFORM_TIME_QNX_TEST_MAX_TIME_T_SECONDS)
+    if (deadline_seconds > (u64)ENGINE_PLATFORM_TIME_QNX_TEST_MAX_TIME_T_SECONDS) return;
+#endif
+    deadline.tv_sec = (time_t)deadline_seconds;
+    if ((u64)deadline.tv_sec != deadline_seconds) return;
     deadline.tv_nsec = (long)(deadline_ns % UINT64_C(1000000000));
     do {
         rc = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &deadline, NULL);

@@ -1278,7 +1278,9 @@ if(ENGINE_BUILD_TESTS)
         add_executable(test_platform_time_qnx tests/test_platform_time_qnx.c src/platform/time.c)
         target_include_directories(test_platform_time_qnx PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
         target_compile_definitions(test_platform_time_qnx PRIVATE
-            ENGINE_PLATFORM_TIME_QNX_TEST=1 _POSIX_C_SOURCE=200809L)
+            ENGINE_PLATFORM_TIME_QNX_TEST=1
+            ENGINE_PLATFORM_TIME_QNX_TEST_MAX_TIME_T_SECONDS=4294967295ULL
+            _POSIX_C_SOURCE=200809L)
         target_link_options(test_platform_time_qnx PRIVATE
             "-Wl,--wrap=clock_gettime" "-Wl,--wrap=clock_nanosleep")
         target_link_libraries(test_platform_time_qnx PRIVATE m)
