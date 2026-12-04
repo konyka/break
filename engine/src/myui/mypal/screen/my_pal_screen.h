@@ -7,6 +7,12 @@
  * timers/commands, keyboard (with KEY_CAP Unicode commits), pointer, wheel
  * and close. GLES, Vulkan surfaces, cursor shapes and system clipboard/IME
  * are not provided by this port.
+ *
+ * Each acquired buffer is refreshed from the shadow only inside the damage
+ * posted from the other buffer since it last matched, so the dirty rect
+ * passed to begin_frame must bound every pixel the frame modifies (NULL
+ * means the whole window); my_window_paint passes the union of its dirty
+ * rects and clips drawing to them.
  */
 #ifndef MY_PAL_SCREEN_H
 #define MY_PAL_SCREEN_H
@@ -45,5 +51,7 @@ bool my_pal_screen_has_native_ime(void);
 my_ret_t my_pal_screen_test_ime_state(my_pal_window_t* win,
                                       my_pal_screen_ime_state_t* out);
 uint32_t my_pal_screen_test_post_count(my_pal_window_t* win);
+/* Bytes copied from the CPU shadow into acquired Screen buffers so far. */
+uint64_t my_pal_screen_test_restored_bytes(my_pal_window_t* win);
 
 #endif /* MY_PAL_SCREEN_H */

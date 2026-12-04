@@ -204,6 +204,7 @@ TEST(screen_damage_and_buffer_reuse)
   my_pal_t* pal = NULL;
   my_pal_window_t* window = NULL;
   my_lcd_t* lcd;
+  uint64_t restored_before = 0u;
   uint32_t i = 0u;
   counting_allocator_init(&allocator);
   CHECK(allocator.debug != NULL);
@@ -218,6 +219,7 @@ TEST(screen_damage_and_buffer_reuse)
   if (window != NULL && my_pal_window_show(window) == MY_RET_OK &&
       prime_buffers(window)) {
     lcd = my_pal_window_get_lcd(window);
+    restored_before = my_pal_screen_test_restored_bytes(window);
     allocator.allocations = 0u;
     allocator.frees = 0u;
     reset_native_counters();
@@ -234,6 +236,25 @@ TEST(screen_damage_and_buffer_reuse)
   CHECK(content_errors == 0u);
   CHECK(rect_errors == 0u);
   CHECK(my_pal_screen_test_post_count(window) == 10u);
+  /* Each acquired buffer is restored only from the damage presented from the
+   * other buffer since it last matched the shadow: the first damaged frame
+   * catches up on the second priming frame (full), each later one on the
+   * previous 16x12 frame. Full-shadow restores would copy 8 full frames. */
+  {
+    const uint64_t full_bytes =
+        (uint64_t)SCREEN_TEST_WIDTH * SCREEN_TEST_HEIGHT * 4u;
+    const uint64_t small_bytes = (uint64_t)damage.w * (uint64_t)damage.h * 4u;
+    uint64_t restored = window != NULL
+                            ? my_pal_screen_test_restored_bytes(window) -
+                                  restored_before
+                            : 0u;
+    if (restored != full_bytes + 7u * small_bytes) {
+      printf("  restored bytes for 8 small frames: %llu (expected %llu)\n",
+             (unsigned long long)restored,
+             (unsigned long long)(full_bytes + 7u * small_bytes));
+    }
+    CHECK(restored == full_bytes + 7u * small_bytes);
+  }
   CHECK(allocator.allocations == 0u);
   CHECK(allocator.frees == 0u);
   CHECK(pointer_queries == 0u);

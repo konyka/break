@@ -59,9 +59,13 @@ struct my_screen_window_t {
   bool destroy_requested;
 };
 
+/* stale bounds the pixels in which this buffer differs from the CPU shadow:
+ * the union of damage posted from other buffers since it last matched. */
 typedef struct my_screen_buffer_slot_t {
   screen_buffer_t buffer;
   my_lcd_t* mem;
+  bool has_stale;
+  my_rect_t stale;
 } my_screen_buffer_slot_t;
 
 typedef struct my_screen_lcd_t {
@@ -72,6 +76,7 @@ typedef struct my_screen_lcd_t {
   my_screen_buffer_slot_t slots[SCREEN_BUFFER_SLOT_COUNT];
   uint8_t* shadow;
   uint32_t post_count;
+  uint64_t restored_bytes;
   bool buffer_acquired;
   bool restore_required;
   bool in_frame;
@@ -199,19 +204,53 @@ static my_pixel_format_t screen_lcd_format(my_lcd_t* lcd) {
   return MY_PIXEL_FORMAT_BGRA8888;
 }
 
+static my_screen_buffer_slot_t* screen_lcd_slot(my_screen_lcd_t* x) {
+  uint32_t i;
+  for (i = 0u; i < SCREEN_BUFFER_SLOT_COUNT; ++i) {
+    if (x->slots[i].mem != NULL && x->slots[i].buffer == x->buffer) {
+      return &x->slots[i];
+    }
+  }
+  return NULL;
+}
+
+/* Brings the acquired buffer back in line with the shadow by copying only
+ * the damage it missed while other buffers were presented. */
 static my_ret_t screen_lcd_restore(my_screen_lcd_t* x) {
   my_rect_t bounds = screen_lcd_bounds(x);
+  my_screen_buffer_slot_t* slot = screen_lcd_slot(x);
+  my_rect_t stale;
   uint8_t* pixels;
   uint32_t stride;
-  if (x->mem == NULL || x->shadow == NULL) return MY_RET_FAIL;
+  if (x->mem == NULL || x->shadow == NULL || slot == NULL) return MY_RET_FAIL;
+  if (!slot->has_stale) return MY_RET_OK;
   pixels = my_lcd_get_buffer(x->mem);
   stride = my_lcd_get_stride(x->mem);
   if (pixels == NULL || stride < (uint32_t)x->window->width * 4u) {
     return MY_RET_FAIL;
   }
-  screen_copy_rect(pixels, stride, x->shadow,
-                   (uint32_t)x->window->width * 4u, &bounds);
+  if (my_rect_intersect(&slot->stale, &bounds, &stale)) {
+    screen_copy_rect(pixels, stride, x->shadow,
+                     (uint32_t)x->window->width * 4u, &stale);
+    x->restored_bytes += (uint64_t)(uint32_t)stale.w * (uint32_t)stale.h * 4u;
+  }
+  slot->has_stale = false;
   return MY_RET_OK;
+}
+
+static void screen_lcd_age_other_slots(my_screen_lcd_t* x,
+                                       const my_rect_t* damage) {
+  uint32_t i;
+  for (i = 0u; i < SCREEN_BUFFER_SLOT_COUNT; ++i) {
+    my_screen_buffer_slot_t* slot = &x->slots[i];
+    if (slot->mem == NULL || slot->buffer == x->buffer) continue;
+    if (slot->has_stale) {
+      my_rect_union(&slot->stale, damage, &slot->stale);
+    } else {
+      slot->stale = *damage;
+      slot->has_stale = true;
+    }
+  }
 }
 
 static my_rect_t screen_lcd_frame_damage(const my_screen_lcd_t* x) {
@@ -288,6 +327,8 @@ static my_ret_t screen_lcd_prepare(my_screen_lcd_t* x, screen_buffer_t buffer) {
   if (mem == NULL) return MY_RET_OOM;
   slot->buffer = buffer;
   slot->mem = mem;
+  slot->has_stale = true;
+  slot->stale = screen_lcd_bounds(x);
   x->mem = mem;
   x->buffer = buffer;
   return MY_RET_OK;
@@ -365,6 +406,7 @@ static my_ret_t screen_lcd_end(my_lcd_t* lcd) {
   }
   if (screen_post_window(x->window->native, x->buffer, count, rects,
                          SCREEN_DONT_BLOCK) == 0) {
+    screen_lcd_age_other_slots(x, &damage);
     x->has_unposted = false;
     x->post_count++;
     x->buffer_acquired = false;
@@ -699,6 +741,11 @@ my_ret_t my_pal_screen_test_ime_state(my_pal_window_t* win,
 uint32_t my_pal_screen_test_post_count(my_pal_window_t* win) {
   my_screen_window_t* w = (my_screen_window_t*)win;
   return w != NULL && w->lcd != NULL ? w->lcd->post_count : 0u;
+}
+
+uint64_t my_pal_screen_test_restored_bytes(my_pal_window_t* win) {
+  my_screen_window_t* w = (my_screen_window_t*)win;
+  return w != NULL && w->lcd != NULL ? w->lcd->restored_bytes : 0u;
 }
 
 /* ---------------- main loop ---------------- */
