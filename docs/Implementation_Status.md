@@ -1,3 +1,11 @@
+## P5 QNX 通用正确性整合（2026-12-04）
+
+- **范围**：平台时钟/EINTR/deadline、timer pending 压缩与 lease 重入、异步请求堆容量、GL depth cubemap、软件光栅、chart、QNX crash 宿主模拟和 FPS raw wall delta，共八项独立 TDD 任务；被测代码 `02ad80e634afd10fbdb2a8525771b0fa5714f3d0`。
+- **评审**：每项均完成独立规格/质量评审及所需修复复审；最终全分支评审发现的 pending 提交期重入 fire 重复入堆/UAF 已由普通与 OOM 回归关闭，scoped re-review 通过。
+- **普通与 ASan**：两者非图形/非 fuzz 集合均为 **489 selected、485 PASS、4 documented SKIP、0 FAIL**；完整当前配置 fuzz 各 **29/29 PASS**。普通耗时 178.71 秒，ASan 181.05 秒；无地址或泄漏报告。
+- **其他门禁**：UBSan focused **19/19**、TSan 时钟/异步 **5/5**；真实 Wayland/Intel GL 的普通、ASan、UBSan 合同+runtime 各 **2/2**，每次 32/32 cubemap 生命周期、0 SKIP；未修改 `test_lod_skin` **1/1**，不作为新性能证据。
+- **边界**：QNX clock/crash 为 HOST SIM，真实 QNX、物理 Screen/GPU、Windows、非 x86 和 P6–P10 均未由本批验收；独立工具 PAL 继续后续计划。完整明细见 `docs/testing/qnx_general_correctness.md`。
+
 ## 第一批远端 CI 与分支退役（2026-12-04）
 
 - **最终主分支代码**：`7bc69a2ea75824a8395a25eeb64ce569234a5dc3`。主 CI run `47228004294` 为 **success**，28 jobs 中 25 success、3 个既有条件跳过、0 failure、0 cancelled；跳过为 Steam Deck 实体 GPU、Proton 参考 lane 和 Windows D3D12 真实 GPU lane。

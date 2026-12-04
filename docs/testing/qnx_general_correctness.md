@@ -309,3 +309,16 @@ Fix round 1 最终 normal、ASan、UBSan 均重新构建并运行 `test_break_cr
 最小生产修复只在 `my_timer_manager_fire()` 入口增加 `pending_committing != 0u` 时返回 0。普通 callback 的 nested fire 不受此条件影响；既有 sibling remove 和 manager destroy 重入修复不变。deferred dispose 仍在提交深度 decrement 后且为 0 时才执行，新 guard 使提交期间的重入 fire 无法绕入另一条 dispose 路径。
 
 构建与 CTest 均使用并行 3：normal、ASan、UBSan 的 `test_myui_timer_pending + test_myui_timer_stress + test_myui_window_manager` 各 **3/3 PASS，0 FAIL**；normal 上述三项加 `test_myui_break_pal` 为 **4/4 PASS，0 FAIL**。活动 64 项 probe 直跑仍为 **0 次** `remove_at`；既有 OOM `[0] → [1..7]`、deadline/ID、nested fire、lease 和 deferred destroy 回归全部保留。按要求未跑全量；**真实 QNX NOT RUN**。
+
+## 2026-12-04 — P5 最终整合矩阵
+
+被测代码为 `02ad80e634afd10fbdb2a8525771b0fa5714f3d0`。八项实现均通过逐任务独立评审；全分支总审发现的 pending 提交期重入 fire 已通过普通及 OOM 两个针对性 RED、最小 guard 和 scoped re-review 关闭。
+
+- 普通非图形/非 fuzz/非 GPU/非音频设备：**489 selected、485 PASS、4 documented SKIP、0 FAIL、0 意外 Not Run**，178.71 秒。跳过仅为 D3D12 依赖门及三个 Core App nm 工具能力合同。
+- 普通完整 fuzz 标签（当前配置未启用 Snowflake）：**29/29 PASS**，7.03 秒；未注册的 Snowflake 专属目标不计入该数量。未修改的 `test_lod_skin` 另为 **1/1 PASS**，3.84 秒，不据此宣称新优化性能。
+- ASan+leak：普通集合同样为 **489 selected、485 PASS、4 documented SKIP、0 FAIL**，181.05 秒；fuzz **29/29 PASS**，9.22 秒，无地址或泄漏报告。
+- UBSan 跨八项实现 focused：**19/19 PASS**，1.35 秒，无运行时诊断。
+- TSan 时钟与异步加载 focused：**5/5 PASS**，3.47 秒，无线程诊断。
+- 真实 Wayland/Intel Mesa GL：普通、ASan、UBSan 的 `test_rhi_wayland_runtime + test_rhi_backend_internal_contract` 各 **2/2 PASS**，分别 0.70、1.20、0.88 秒；runtime 每次均为 3/3 子测试、32/32 cubemap 生命周期、0 SKIP。ASan 继续使用既有 NVIDIA-only 外部模块 LSan 抑制，不抑制 engine/test 分配。
+
+以上为当前 Linux 宿主及真实本机 GL 证据。QNX clock/crash 仅为 HOST SIM；真实 QNX SDP、交叉编译、Neutrino TID/mask、物理 Screen/GPU、Windows、非 x86 和 P6–P10 均保持 NOT RUN 或后续计划，不因 P5 合入而关闭。
