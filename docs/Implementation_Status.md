@@ -1,3 +1,11 @@
+## 工具 PAL 本地最终验收（2026-12-04）
+
+- **重实现映射**：旧 `4a137307` / `2ce714d5` 已由当前工具 PAL 切片重实现，核心提交为 `67f509f5`、`3bba0875`、`1cb427a7`、`7ddcac43`，测试基线为 `ff0b3d10`、`b6fa28d2`。旧直接写输出、忽略 walker 错误和不安全特殊文件行为不移植；主线已有递归、重名/溢出拒绝、orphan、0600 与原子替换语义保留。
+- **九项变异**：递归、`stat→lstat`、dot 过滤、重名、4097 项、orphan、writer write false、直接写目标、rel/full 长度检查均被对应运行时测试捕获；每项逐字恢复后同组 GREEN，产品源 SHA-256/Git blob 与变异前一致，未提交变异。
+- **focused**：normal、Clang ASan（`detect_leaks=1`）和 Clang UBSan（`halt_on_error=1`）各 **4/4 PASS**，合计三个独立运行 12/12，无 sanitizer 报告；普通 PAL/walker 内部分别 **20/20、5/5**。
+- **普通完整矩阵**：完整 engine 构建成功；**502 registered、489 selected、485 PASS、4 documented SKIP、0 FAIL、0 unexpected Not Run**，147.67 秒。仅有既有 Lua `tmpnam` 链接警告；四个 skip 为 D3D12 依赖门和三个 Core App NM 能力合同。
+- **证据边界**：4GiB 总偏移 guard 未动态覆盖，小文件/RLIMIT 测试不能代替；OPEN/ENUM/stat 进一步 fail-closed 仍是独立后续限制。原生 Windows、MSVC `/W4 /WX`、Clang ASan、MinGW、junction 和文件链接均 **NOT RUN**；`TOOL_RUNNER` 与 ARM QEMU 条件路径保留，但本轮未新跑 ARM。未 push、未 merge、未退役 `feat/platform-abstraction`，远端步骤由控制器执行。详见 `docs/testing/resource_tools_pal.md`。
+
 ## P5 远端 CI 闭环（2026-12-04）
 
 - **最终主分支代码**：`47102f93971d7347e8550b210f0d3d80dcef530f`。主 CI run `47274105539` success，28 jobs 为 25 success＋3 个既有条件跳过、0 failure；Windows D3D12 run `47274105897` success，Proton run `47276240720` success。

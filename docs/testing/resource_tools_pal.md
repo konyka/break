@@ -175,3 +175,54 @@ done
 每个配置均为 **4 selected、4 PASS、0 FAIL、0 SKIP**；最终合计为三次独立运行的 **12/12**，不是新增十二项测试。roundtrip 实际覆盖 POSIX 精确 7 项、链接、隐藏过滤、verify 初始截断、0600、长输入、orphan/content 负向及原子输出；write_failure 继续验证真实 RLIMIT_FSIZE payload 诊断和 OLD/tmp。
 
 平台边界：本机没有 native Windows，也没有 MinGW 交叉编译器。Win32 reader、`FindNextFileA` 错误分支、非目录 REGULAR、junction DIRECTORY、walker junction 递归和 Windows 空目录 verify 差异均有条件测试/实现，但均为 **NOT RUN**；POSIX 结果不替代 native Windows CI。普通全套 487 项基线未在本任务重跑。
+
+## Task 5：本地最终变异与完整矩阵（2026-12-04）
+
+Task 5 从同步 master 后的 BASE `87d921730c1a658682894f9a80697f1c3bc49313` 开始。当前重实现由 `ff0b3d10`、`b6fa28d2`、`67f509f5`、`3bba0875`、`1cb427a7`、`7ddcac43` 构成；旧 `4a137307` / `2ce714d5` 不直接覆盖到当前源码，旧直接写输出、忽略 walker 错误及不安全特殊文件行为均不移植。
+
+### 九项变异敏感性
+
+每项均先成功构建真实工具/测试，再取得运行时 RED；随后用变异前副本逐字恢复，核对 Git blob/SHA-256 和空 diff，并重跑同组测试恢复 GREEN。没有以编译失败充当 RED，也没有未捕获项或变异提交。
+
+| # | 临时变异 | 实际 RED 与恢复 |
+|---|---|---|
+| 1 | 删除 walker 递归调用 | walker 内部 3/5、roundtrip 仅 3 项而非 7 项；恢复后 2/2 CTest GREEN |
+| 2 | POSIX `platform_path_kind` `stat→lstat` | PAL 19/20、walker 4/5、roundtrip 仅 4 项；恢复后 3/3 GREEN |
+| 3 | 删除工具层 dot 过滤 | walker 4/5，roundtrip 得到 11 项并包含 hidden 路径；恢复后 2/2 GREEN |
+| 4 | 删除重名分支的 `g_path_error=1` | roundtrip 报告 `packer accepted duplicate pak names`；恢复后 1/1 GREEN |
+| 5 | 第 4097 项不再置错 | packer 错误成功写出 4096 项，roundtrip 在 4097 项场景 RED；恢复后 1/1 GREEN |
+| 6 | 删除 orphan 回调的源文件存在性检查，保留枚举计数 | roundtrip 精确在 `verify_pak accepted a pak with an entry missing on disk` RED；恢复后 1/1 GREEN |
+| 7 | POSIX payload 忽略 atomic writer write false | 真实 RLIMIT_FSIZE helper 因缺少 `failed to write data` payload 诊断 RED；恢复后 1/1 GREEN |
+| 8 | POSIX writer 直接 `O_TRUNC` 写目标 | PAL 17/20，abort/rename 失败保护失效；write_failure 明确发现 OLD 被改；恢复后 2/2 GREEN |
+| 9 | 同时删除 walker rel/full 长度检查 | 真实深树 walker 4/5，1024 字节 full path 不再产生 PATH callback；恢复后 1/1 GREEN |
+
+四个变异涉及的产品源文件恢复后 SHA-256 分别为：`pak_tree.c` `f9d4bb3ee63c2c7e48685ee8076e8723dd4add80702b03ad766f3f619d520598`，`packer.c` `e2557df2eded731d82f44625f1df16bc3779a7d9e678ce418e23d2fbf90f8bc8`，`verify_pak.c` `c8418a07aedeb500e0987875e60ad4c526009da9b75789e041bb5a169cc5ea02`，`platform_fs.c` `f99153b206be2d16086d7d9d109ea1788968778a456808b38abaeca671bf4dd5`。
+
+### 最终 focused 与普通完整矩阵
+
+normal 使用本机 GCC Debug/OpenGL；ASan、UBSan 使用 Clang 23.1.6 Debug/OpenGL。ASan 环境为 `ASAN_OPTIONS=detect_leaks=1:halt_on_error=1`，UBSan 为 `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`。三配置均构建五个 focused target，并选择相同四项 CTest：
+
+| 配置 | selected | PASS | FAIL | SKIP | 实际时间 |
+|---|---:|---:|---:|---:|---:|
+| normal | 4 | 4 | 0 | 0 | 0.23 s |
+| ASan | 4 | 4 | 0 | 0 | 0.29 s |
+| UBSan | 4 | 4 | 0 | 0 | 0.24 s |
+
+这是三个独立运行合计 **12/12**，不是十二项注册测试；ASan/LeakSanitizer/UBSan 均无报告。普通直接二进制的内部结果为 PAL **20/20**、walker **5/5**。
+
+普通完整 `cmake --build build-tools-pal-normal --parallel 3` 成功，仅有既有 vendored Lua `tmpnam` 链接警告。随后原样运行：
+
+```bash
+ctest --test-dir build-tools-pal-normal --output-on-failure --no-tests=error -j3 \
+  -LE 'graphics|fuzz|gpu|audio_device'
+```
+
+结果为 **502 registered、489 selected、485 PASS、4 documented SKIP、0 FAIL、0 unexpected Not Run**，147.67 秒。四个 SKIP 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`；CTest 的 “did not run” 列表仅包含这四项，不另计为意外 Not Run。
+
+### 保留条件与未完成边界
+
+- roundtrip 仍通过 `TOOL_RUNNER=${CMAKE_CROSSCOMPILING_EMULATOR}` 启动工具；ARM64 CI workflow 仍显式构建 `packer verify_pak` 并把 roundtrip 纳入 QEMU 选择。本 Task 5 没有新跑 ARM64 QEMU，不能把既有路径保留写成新 ARM PASS。
+- 本机没有原生 Windows、MinGW 或 Wine。Windows MSVC `/W4 /WX`、Clang ASan、MinGW、Win32 PAL/walker、junction 和文件链接权限分支均为 **NOT RUN**，等待控制器推送后的原生 CI；未推送、未退役分支。
+- **4GiB 总偏移 guard 未动态覆盖。** 当前小文件 roundtrip、1 MiB writer 测试和 8 KiB/RLIMIT_FSIZE 写失败测试都没有构造累计数据偏移超过 `0xFFFFFFFF` 的归档；`packer.c` 的 u64 累加及超限拒绝只有代码审阅证据，不能声称上述小文件测试覆盖它。
+- 历史错误策略尚未全面 fail-closed：packer 的 OPEN/ENUM、`platform_path_kind` / `platform_file_size` 失败仍可能静默跳过；verify 的 ENUM/分类失败仍不传播。进一步收紧是独立后续项目，必须在分支矩阵保留，不能由本轮 PASS 或未来分支退役消除。
+- 本轮只执行本地最终验证、文档和自审；远端 Windows CI、普通 merge/push 及 `feat/platform-abstraction` 退役仍由控制器执行。
