@@ -148,7 +148,7 @@ Step 2 共输出 59 个“分支/提交”映射（58 个不同提交；`767f6bf
 
 | 分支/提交 | 分类 | 主分支对应或后续任务 | 实际证据 |
 | --- | --- | --- | --- |
-| 本地 `remote-identity-directory` / `0c8cfb95c2e8` | EQUIVALENT | 与总设计基线 `origin/master` 同 commit；本地验收记录另行保留 | 静态：两个 ref 均解析为 `0c8cfb95c2e8`，ancestry exit 0；本任务未读取或归档本地验收记录，focused 测试 NOT RUN |
+| 本地 `remote-identity-directory` / `0c8cfb95c2e8` | EQUIVALENT，已退役 | 代码与主线相同；工作树中的 99 个本地验收记录已逐字节核对复制到主工作区 `.superpowers/sdd/`（git 忽略目录） | 2026-12-05：`git rev-list --count master..remote-identity-directory` 为 0，`merge-base --is-ancestor` exit 0；99 个记录文件逐个 `cmp` 一致后删除工作树与本地分支（远端从未存在）。实体 macOS/Windows 验收步骤改为直接对已验收提交执行 `git archive`，不依赖该分支 |
 
 ## 覆盖与后续门禁
 
