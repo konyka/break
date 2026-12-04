@@ -99,19 +99,21 @@ QNX Neutrino 没有 epoll/kqueue，`poll()` 是原生就绪通知机制。在 po
   → `screen_create_window` → 属性（SIZE/FORMAT_RGBA8888/USAGE）→
   `screen_flush_context`；目标机无 screen 服务时首步即失败、返回 NULL
   （运行时优雅 fail-closed，headless 行为不受影响）；
-- `platform_poll` 非阻塞 `screen_get_event`：CLOSE → 可取消的 QUIT
-  （`platform_cancel_close` 清除，P6）；
+- `platform_poll` 非阻塞 `screen_get_event`：只处理来源为本窗口的事件
+  （P6b，§12.z）；CLOSE 与 manager close subtype → 可取消的 QUIT
+  （`platform_cancel_close` 清除，P6/P6b）；
   POINTER → 坐标（`input_set_mouse`）+ 左中右键（`input_set_key`，
   `SCREEN_*_MOUSE_BUTTON` 掩码）+ 垂直滚轮（`SCREEN_PROPERTY_MOUSE_WHEEL`，
   上为正，遵循引擎统一的滚动方向约定）；KEYBOARD → `SCREEN_PROPERTY_SYM` +
   `SCREEN_PROPERTY_FLAGS`（KEY_DOWN/KEY_REPEAT/KEY_SYM_VALID）经
   `screen_keymap.h` 映射到引擎共享键码；
-  尺寸查询实时读 `SCREEN_PROPERTY_SIZE` 并缓存；
+  尺寸查询实时读 `SCREEN_PROPERTY_SIZE` 并缓存，变化时 WSI 进入 RESIZED；
+  显示器枚举与 DPI 读 Screen display 属性（P6b，§12.z）；
 - `screen_keymap.h`：QNX 键符号（Unicode 可打印集 + `KEYCODE_PC_KEYS`
   偏移）→ 引擎键码的纯整数映射，宿主全平台可测
   （`test_screen_keymap`）；`window_screen.c` 以 `_Static_assert` 把镜像
   常量钉死在真实 `<sys/keycodes.h>` 上，漂移即编译错误；
-  文本/IME/剪贴板/显示器枚举留给图形里程碑（fail-closed 桩）；
+  文本/IME/剪贴板留给图形里程碑（fail-closed 桩）；
 - WSI 句柄语义：`platform_window_native/surface_native` = `screen_window_t`，
   `platform_display_native` = `screen_context_t`——即
   `vkCreateScreenSurfaceQNX` 所需的一对句柄（P6 已接入，§12）。
@@ -332,3 +334,40 @@ Minor 同步处理：`test_qnx_rhi_backend_gate` 只在原生 Linux 树注册（
 - 三个 skipped 与主线一致：Steam Deck 实机 GPU、D3D12 GPU runtime、Proton 参考 lane。
 
 这些 lane 只覆盖宿主模拟、编译和配置门；真实 QNX 项仍全部 NOT RUN。
+
+### 12.z P6b：输入来源过滤、manager close、resize、显示器与 headless surface 开关（2026-12-05）
+
+P6b 补齐设计规格 §P6 在 master 上剩余的五项，参考 `origin/feat/qnx-compat` 的 `window_screen.c`、`platform_vk_surface.c` 与 `test_platform_screen_simulated.c` 选择性重实现，没有 merge 或 cherry-pick。提交：`5f263fee`（来源过滤）、`879f1a36`（manager close）、`20d2279c`（resize）、`50be5a06`（显示器/DPI）、`c3186e3a`（headless surface 开关）。
+
+- **来源过滤**：POINTER、KEYBOARD 事件先用 `screen_get_event_property_pv(SCREEN_PROPERTY_WINDOW)` 取来源窗口，查询失败或不是本平台窗口即忽略。**CLOSE 事件同样过滤**（历史分支未过滤）：`platform.h` 对 `platform_cancel_close` 的约定是“本窗口的关闭按钮 / WM delete”，而 Screen context 也会收到它引用的其他窗口的 CLOSE，不过滤会让别的窗口关闭时本应用退出。来源查询失败的 CLOSE 也忽略，宁可漏一次关闭请求，也不因无法确认来源而退出。
+- **manager close**：`SCREEN_EVENT_MANAGER` 且来源为本窗口、`SCREEN_PROPERTY_SUBTYPE == PLATFORM_SCREEN_MANAGER_CLOSE_SUBTYPE`（`0x4d595543`，宏定义在 `window_screen.c`）时设置 `close_requested`，与 CLOSE 一样可由 `platform_cancel_close` 取消；不移植历史分支的永久 `quit` 和收到后立即停止处理队列。
+- **resize**：`platform_get_size` / `_logical_size` / `_drawable_size` 查询到的窗口 `SCREEN_PROPERTY_SIZE` 与 WSI 记录不同时调用 `platform_wsi_surface_resize`，WSI 状态变为 `PLATFORM_WSI_RESIZED`；非正尺寸被忽略，保留上一次尺寸。
+- **显示器与 DPI**：`platform_get_monitor_count` / `platform_get_monitor_info` 读取 context 的 `SCREEN_PROPERTY_DISPLAY_COUNT` / `DISPLAYS`；数量为负或大于 64（`PLATFORM_SCREEN_MAX_NATIVE_DISPLAYS`）视为查询失败且不取列表，列表中有 NULL 也失败，结果截断到 `PLATFORM_MAX_MONITORS`。每个显示器读 SIZE（必须为正）、POSITION（必需），ID_STRING（缺失时为 `Screen N`，总是 NUL 结尾）、MODE 刷新率（仅 `SCREEN_DISPLAY_MODE_REFRESH_VALID`）、DPI（缺失时按 PHYSICAL_SIZE 毫米换算，再缺失为 96）；scale = 四舍五入 dpi/96，最小 1，超出 `INT32_MAX` 时饱和。primary 为窗口 `SCREEN_PROPERTY_DISPLAY` 所在显示器，窗口尚未关联显示器时为第一个。任何失败返回 false 且 `out` 清零。`platform_get_dpi` 改为返回 primary 显示器的 DPI，无显示器时为 96（与其他后端 NULL/未知时的 96 一致）；`platform_get_content_scale` 等仍为 1，未改变输入坐标语义。
+- **headless surface 开关**：QNX + Screen 下 `BREAK_VK_HEADLESS_SURFACE=1`（其他值或未设置均不生效）时，`platform_vk_required_instance_extensions` 返回 `VK_KHR_surface` + `VK_EXT_headless_surface`，`platform_vk_create_surface_handles` 经 `vkCreateHeadlessSurfaceEXT` 创建（create-info sType `1000256000`，`PVkHeadlessSurfaceCreateInfo` 由 ABI 测试对照宿主 Khronos 头逐字段钉死），`ENGINE_VULKAN` 窗口不再声明 `SCREEN_USAGE_VULKAN`。判断函数 `platform_vk_headless_surface_requested` 放在 `platform_vk_surface.h`，窗口层与 surface 层共用。master 的 `rhi_vk.c` 只经 PAL 取扩展和创建 surface，所以开关无需改 RHI；该路径只离屏渲染、不向 Screen 呈现。CPU readback + Screen post（`BREAK_VK_SCREEN_POST`）属于 P8，未移植。环境变量直接用 `getenv` 读取：`rhi_runtime.h` 的 getenv 注入只服务 RHI 后端选择，PAL 层没有同类接缝；测试用 `TEST_SETENV` / `TEST_UNSETENV` 设置并在每例结束时清除。
+
+#### RED/GREEN
+
+| 任务 | RED（实现前实际输出） | GREEN |
+|------|------|------|
+| 1 来源过滤 | `screen_input_from_other_windows_is_ignored`：`input->mouse_x != 0.0f (diff=50)`；`screen_close_of_other_windows_is_ignored`：`platform_poll(platform) != PLATFORM_EVENT_NONE` | 11/11（两个变体） |
+| 2 manager close | `screen_manager_close_filters_source_and_subtype`：`platform_poll(platform) != PLATFORM_EVENT_QUIT` | 12/12 |
+| 3 resize | `screen_size_change_resizes_wsi_surface`：`wsi.state != PLATFORM_WSI_RESIZED` | 13/13 |
+| 4 显示器/DPI | 7 个 `screen_monitor_*` 用例全部失败，如 `platform_get_monitor_count(platform) != 1u`、`platform_get_monitor_info(platform, 0u, &info) is false`、`monitor_info_is_zero(&info) is false` | 20/20 |
+| 5 headless 开关 | `test_platform_vk_surface_qnx_screen`：`"VK_QNX_screen_surface" != "VK_EXT_headless_surface"`、`platform_vk_create_surface_handles(...) != PLATFORM_VK_SURFACE_OK`、`"vkCreateScreenSurfaceQNX" != "vkCreateHeadlessSurfaceEXT"`；`_vk` 变体：`(g_last_usage & SCREEN_USAGE_VULKAN) == 0 is false`；ABI 测试编译失败：`'PVkHeadlessSurfaceCreateInfo' undeclared` | screen simulated 两个变体各 21/21；vk surface screen 9/9、headless 3/3；ABI（qnx_screen 与宿主）各 3/3 |
+
+（表中 RED 时，失败用例提前返回会遗留句柄计数，后续 `screen_property_failure_cleans_up` 等用例连带失败；实现后全部恢复。）
+
+#### 命令与结果
+
+- 配置：`cmake -S engine -B build-p6b-normal -DENGINE_BUILD_TESTS=ON`；`build-p6b-asan` / `build-p6b-ubsan` 加 `-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DENGINE_USE_ASAN=ON` / `-DENGINE_USE_UBSAN=ON`，sanitizer 树只构建 focused 目标。
+- focused：`ctest -R "screen|qnx|wsi|vk_surface" -j12`，normal、ASan、UBSan 各 **27/27 PASS**，无 sanitizer 报告。
+- 全量 normal：见 `docs/Implementation_Status.md` 的 P6b 条目。
+- `zig cc -target x86_64-windows-gnu -std=c11 -Wall -Wextra -Wpedantic -Werror -DENGINE_PLATFORM_WINDOWS=1` 编译 `platform_vk_surface.c` 通过；gcc 以同样选项编译 QNX 有/无 Screen 两种 `platform_vk_surface.c` 通过。
+
+#### NOT RUN
+
+- QNX SDP / qcc 交叉编译，以及真实 `<screen/screen.h>` 中 `SCREEN_EVENT_MANAGER`、`SCREEN_PROPERTY_SUBTYPE`、`DISPLAY_COUNT`、`DISPLAYS`、`DPI`、`PHYSICAL_SIZE`、`MODE`、`ID_STRING`、`screen_display_mode_t` 的取值与布局（假头数值为任意值）；
+- 目标机 screen 服务下的来源过滤、manager close subtype、窗口尺寸变化、多显示器枚举；
+- QNX Vulkan ICD 上的 `VK_EXT_headless_surface` 与 `vkCreateHeadlessSurfaceEXT`。
+
+证据等级仅为 **HOST SIM PASS / COMPILED**。
