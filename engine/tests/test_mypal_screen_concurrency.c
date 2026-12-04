@@ -9,6 +9,7 @@
 #include <screen/screen.h>
 #include "fake_screen_pal.h"
 #include <stdatomic.h>
+#include <unistd.h>
 
 static atomic_int screen_wake_count;
 
@@ -441,6 +442,121 @@ TEST(screen_destroy_discards_detached_successors)
   ASSERT_FALSE(state.timed_out);
 }
 
+#define SCREEN_FLOOD_MOVES 100
+
+typedef struct screen_flood_state_t {
+  my_pal_main_loop_t* loop;
+  char order[2 * SCREEN_FLOOD_MOVES + 1];
+  int recorded;
+  int moves;
+  int commands;
+  int submit_errors;
+} screen_flood_state_t;
+
+static void screen_flood_record(screen_flood_state_t* state, char kind) {
+  if (state->recorded < 2 * SCREEN_FLOOD_MOVES) {
+    state->order[state->recorded++] = kind;
+  }
+}
+
+static my_ret_t screen_flood_command(void* context) {
+  screen_flood_state_t* state = (screen_flood_state_t*)context;
+  screen_flood_record(state, 'C');
+  if (++state->commands == SCREEN_FLOOD_MOVES) {
+    (void)my_pal_main_loop_quit(state->loop);
+  }
+  return MY_RET_OK;
+}
+
+static my_ret_t screen_flood_event(void* context, my_pal_window_t* window,
+                                   const my_event_t* event) {
+  screen_flood_state_t* state = (screen_flood_state_t*)context;
+  my_ui_command_t* command;
+  (void)window;
+  if (event->type == MY_EVENT_COMMAND) {
+    my_ui_command_dispatch((my_ui_command_t*)event->u.command.data);
+    return MY_RET_OK;
+  }
+  if (event->type != MY_EVENT_POINTER_MOVE) return MY_RET_OK;
+  state->moves++;
+  screen_flood_record(state, 'E');
+  command = my_ui_command_create(NULL, screen_flood_command, state, NULL);
+  if (command == NULL || my_ui_command_submit(state->loop, command) != MY_RET_OK) {
+    state->submit_errors++;
+  }
+  my_ui_command_unref(command);
+  return MY_RET_OK;
+}
+
+static my_ret_t screen_flood_timeout(void* context) {
+  (void)my_pal_main_loop_quit(((screen_flood_state_t*)context)->loop);
+  return MY_RET_FAIL;
+}
+
+static bool screen_send_source_pointer(my_pal_t* pal, screen_window_t window,
+                                       int x) {
+  screen_event_t event = NULL;
+  int type = SCREEN_EVENT_POINTER;
+  int position[2] = {x, 1};
+  bool ok = screen_create_event(&event) == 0 &&
+            screen_set_event_property_iv(event, SCREEN_PROPERTY_TYPE, &type) ==
+                0 &&
+            screen_set_event_property_pv(event, SCREEN_PROPERTY_WINDOW,
+                                         (void**)&window) == 0 &&
+            screen_set_event_property_iv(event, SCREEN_PROPERTY_SOURCE_POSITION,
+                                         position) == 0 &&
+            screen_send_event((screen_context_t)my_pal_screen_native_context(pal),
+                              event, getpid()) == 0;
+  if (event != NULL) (void)screen_destroy_event(event);
+  return ok;
+}
+
+TEST(screen_native_flood_drains_before_commands)
+{
+  my_pal_t* pal = my_pal_create(NULL);
+  my_pal_window_t* window = NULL;
+  screen_flood_state_t state;
+  bool sent = true;
+  int i;
+  ASSERT_NOT_NULL(pal);
+  memset(&state, 0, sizeof(state));
+  window = my_pal_window_create(pal, 160, 120, "myui Screen pointer flood");
+  state.loop = my_pal_main_loop_create(pal);
+  if (window == NULL || state.loop == NULL) {
+    if (state.loop != NULL) my_pal_main_loop_destroy(state.loop);
+    if (window != NULL) my_pal_window_destroy(window);
+    my_pal_destroy(pal);
+    ASSERT_TRUE(false);
+    return;
+  }
+  (void)my_pal_set_event_handler(pal, screen_flood_event, &state);
+  for (i = 0; i <= SCREEN_FLOOD_MOVES && sent; ++i) {
+    sent = screen_send_source_pointer(
+        pal, (screen_window_t)my_pal_screen_native_window(window), i);
+  }
+  if (sent) {
+    (void)my_pal_main_loop_add_timer(state.loop, screen_flood_timeout, &state,
+                                     2000u);
+    (void)my_pal_main_loop_run(state.loop);
+  }
+  (void)my_pal_set_event_handler(pal, NULL, NULL);
+  my_pal_main_loop_destroy(state.loop);
+  my_pal_window_destroy(window);
+  my_pal_destroy(pal);
+  state.order[state.recorded] = '\0';
+  printf("screen_native_flood,moves=%d,commands=%d,prefix=%.12s\n",
+         state.moves, state.commands, state.order);
+  ASSERT_TRUE(sent);
+  ASSERT_EQ(state.submit_errors, 0);
+  ASSERT_EQ(state.moves, SCREEN_FLOOD_MOVES);
+  ASSERT_EQ(state.commands, SCREEN_FLOOD_MOVES);
+  ASSERT_EQ(state.recorded, 2 * SCREEN_FLOOD_MOVES);
+  for (i = 0; i < SCREEN_FLOOD_MOVES; ++i) {
+    if (state.order[i] != 'E') break;
+  }
+  ASSERT_EQ(i, SCREEN_FLOOD_MOVES);
+}
+
 int main(void)
 {
   my_pal_t* probe;
@@ -458,6 +574,7 @@ int main(void)
   RUN_TEST(screen_command_timer_concurrency);
   RUN_TEST(screen_nested_commands_share_pending_wakeup);
   RUN_TEST(screen_destroy_discards_detached_successors);
+  RUN_TEST(screen_native_flood_drains_before_commands);
   printf("\n=== Results: %d passed, %d failed, %d total ===\n",
          g_test_pass, g_test_fail, g_test_count);
   return g_test_fail > 0 ? 1 : 0;

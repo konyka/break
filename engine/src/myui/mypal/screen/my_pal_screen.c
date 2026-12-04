@@ -1153,6 +1153,7 @@ static my_ret_t screen_loop_run(my_pal_main_loop_t* loop) {
   l->running = true;
   while (!atomic_load_explicit(&l->quit, memory_order_acquire)) {
     uint32_t due;
+    uint32_t native_count;
     uint64_t timeout;
     int type;
     bool pending = screen_loop_drain(l, SCREEN_DRAIN_BATCH);
@@ -1163,18 +1164,30 @@ static my_ret_t screen_loop_run(my_pal_main_loop_t* loop) {
     timeout = pending ? 0u
                       : due == UINT32_MAX ? UINT64_MAX
                                           : (uint64_t)due * 1000000u;
-    if (screen_get_event(l->pal->context, l->pal->event, timeout) != 0) {
-      if (errno == EINTR) continue;
-      result = MY_RET_FAIL;
-      break;
+    /* Wait once, then drain whatever else is queued with timeout 0 (bounded
+     * by SCREEN_DRAIN_BATCH) so a pointer flood is handled within one
+     * iteration instead of one event per pass of queued commands. */
+    for (native_count = 0u; native_count < SCREEN_DRAIN_BATCH;
+         ++native_count) {
+      if (screen_get_event(l->pal->context, l->pal->event,
+                           native_count == 0u ? timeout : 0u) != 0) {
+        if (errno != EINTR) result = MY_RET_FAIL;
+        break;
+      }
+      type = SCREEN_EVENT_NONE;
+      if (screen_get_event_property_iv(l->pal->event, SCREEN_PROPERTY_TYPE,
+                                       &type) != 0) {
+        result = MY_RET_FAIL;
+        break;
+      }
+      if (type == SCREEN_EVENT_NONE) break;
+      screen_loop_native(l, type);
+      if (l->destroy_requested ||
+          atomic_load_explicit(&l->quit, memory_order_acquire)) {
+        break;
+      }
     }
-    type = SCREEN_EVENT_NONE;
-    if (screen_get_event_property_iv(l->pal->event, SCREEN_PROPERTY_TYPE,
-                                     &type) != 0) {
-      result = MY_RET_FAIL;
-      break;
-    }
-    if (type != SCREEN_EVENT_NONE) screen_loop_native(l, type);
+    if (result != MY_RET_OK) break;
   }
   (void)screen_loop_drain(l, screen_loop_pending_count(l));
   l->running = false;
