@@ -124,11 +124,11 @@ ctest --test-dir build-tools-pal-normal --output-on-failure --no-tests=error -j3
 
 ### API RED / GREEN
 
-Task 4 BASE 为 `3bba0875c906489801ed2eb1dd256e1142767d43`，Task 1–3 的链接跟随、精确条目、0600、原子替换、写失败诊断及 OLD/tmp 合同均保留。先在 `test_platform_fs_write` 中加入新 API 测试而未声明接口，实际构建得到编译 RED：缺少 `platform_path_kind`、`PlatformPathKind`、`PlatformDirReader`、`PlatformDirStatus` 及对应枚举值。实现声明和 POSIX/Win32 分支后，该测试构建并通过；Linux 内部最终为 **19 passed、0 failed**。
+Task 4 BASE 为 `3bba0875c906489801ed2eb1dd256e1142767d43`，Task 1–3 的链接跟随、精确条目、0600、原子替换、写失败诊断及 OLD/tmp 合同均保留。先在 `test_platform_fs_write` 中加入新 API 测试而未声明接口，实际构建得到编译 RED：缺少 `platform_path_kind`、`PlatformPathKind`、`PlatformDirReader`、`PlatformDirStatus` 及对应枚举值。实现声明和 POSIX/Win32 分支后，该测试构建并通过；round1 增补直接 open PATH_TOO_LONG 覆盖后，Linux 内部最终为 **20 passed、0 failed**。
 
 `platform_path_kind` 是可信工具输入的即时分类，不是不可信路径的安全认证；分类和之后打开之间仍可能竞争。POSIX 使用 `stat` 跟随文件/目录链接，dangling 为 ERROR，FIFO 等非普通非目录对象为 OTHER。Win32 使用 `GetFileAttributesA`，存在的非目录项为 REGULAR，目录及 junction 为 DIRECTORY。1024 字节上限由递归适配器执行，而不是把该分类 API 当作安全边界。
 
-流式 `PlatformDirReader` 不排序、不递归、不分类，保持 OS 顺序，仅排除精确的 `.` 和 `..`，其他 dotfile 照常返回。小输出缓冲返回 `PATH_TOO_LONG` 且当前项已消费，下一次继续后续项；无效 NULL/零容量参数为 ERROR 且不消费。文件、缺失、NULL/空路径 open 失败并清空输出指针，close 消耗 reader，`close(NULL)` 为 no-op。POSIX 每次 `readdir` 前清 `errno`；Linux 用链接器 `--wrap=readdir` 注入一次 EIO，确认 ERROR 与 END 可区分，之后恢复真实实现。Win32 明确把 `ERROR_NO_MORE_FILES` 映射 END，其他 `FindNextFileA` 错误映射 ERROR。所有打开/分配失败路径关闭已取得的句柄，ASan/UBSan focused 运行无发现。
+流式 `PlatformDirReader` 不排序、不递归、不分类，保持 OS 顺序，仅排除精确的 `.` 和 `..`，其他 dotfile 照常返回。小输出缓冲返回 `PATH_TOO_LONG` 且当前项已消费，下一次继续后续项；无效 NULL/零容量参数为 ERROR 且不消费。文件、缺失、NULL/空路径 open 失败并清空输出指针；round1 另以 1025 字节纯内存路径直接调用 open，覆盖 walker 无法抵达的 `PATH_TOO_LONG` 分支并断言输出指针清空。close 消耗 reader，`close(NULL)` 为 no-op。POSIX 每次 `readdir` 前清 `errno`；Linux 用链接器 `--wrap=readdir` 注入一次 EIO，确认 ERROR 与 END 可区分，之后恢复真实实现。Win32 明确把 `ERROR_NO_MORE_FILES` 映射 END，其他 `FindNextFileA` 错误映射 ERROR。所有打开/分配失败路径关闭已取得的句柄，ASan/UBSan focused 运行无发现。
 
 空目录没有被人为统一：POSIX open 成功、next 返回 END；Win32 保留 `FindFirstFileA("*")` 对空目录的 `ERROR_FILE_NOT_FOUND`，open 返回 ERROR。因此 packer 在两种平台仍静默忽略空目录，而 verify 的旧行为仍为 POSIX 接受、Win32 因 OPEN 失败。这是显式 PAL 平台状态和测试合同，不是隐藏的 verify 语义变化。`platform_list_dir` 的 bounded/no-follow 合同及实现均未修改。
 
@@ -149,7 +149,9 @@ walker 对每个 `snprintf` 检查负返回值及 `>= capacity`，只递归 DIRE
 
 - packer：PATH 设置 `g_path_error` 并非零退出；OPEN、ENUM、`platform_path_kind`/`platform_file_size` 查询失败仍按旧策略静默跳过。已有条目溢出、重复名、260 字节绝对输入和 OLD/tmp 保护不变。
 - verify：OPEN、PATH 和任一文件打开/查询/大小/内容比较失败使 `all_ok=0`；ENUM 与 stat/分类失败仍不传播。orphan 扫描行为不变。
-- verify 初始 `base_dir`/`rel_prefix` 现在先经 walker 的受检拼接，不再把未检查的 search-pattern/path 截断交给 OS。roundtrip 以 1100 字节路径组件验证非零退出且明确报告 `FAIL: path too long`，固定 checked fail-closed；不声称旧版本在该夹具上曾错误返回成功。
+- verify 初始 `base_dir`/`rel_prefix` 现在先经 walker 的受检拼接，不再把未检查的 search-pattern/path 截断交给 OS。roundtrip 以 1100 字节路径组件验证非零退出；round1 将断言收紧为精确查找 `FAIL: path too long under '${verify_long_source}'`，与 orphan 扫描的 `FAIL: path too long for pak entry` 完全区分，固定 checked fail-closed，不声称旧版本在该夹具上曾错误返回成功。
+
+round1 变异临时删除 `verify_walk_error` 的整个 PATH 分支，保留 orphan 扫描。`test_packer_roundtrip` 按预期 RED：stderr 仍有 orphan 的 `FAIL: path too long for pak entry '.hidden-file'`，verify 也仍非零，但缺少带完整 `verify_long_source` 的初始 walker 诊断，精确断言因此失败。恢复 PATH 分支后 `verify_pak.c` blob hash 回到 `86121455f6c8bba282782d67061b33c126b36248`，`git diff --exit-code` 通过，roundtrip 恢复 GREEN；变异未进入提交。
 
 ### 三配置 focused 验证
 

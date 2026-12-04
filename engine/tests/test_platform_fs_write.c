@@ -320,6 +320,17 @@ TEST(dir_reader_open_and_null_error_matrix) {
     ASSERT_TRUE(TEST_RMDIR(root) == 0);
 }
 
+TEST(dir_reader_open_over_capacity_returns_path_too_long) {
+    char path[PLATFORM_FS_PATH_CAPACITY + 2u];
+    memset(path, 'p', PLATFORM_FS_PATH_CAPACITY + 1u);
+    path[PLATFORM_FS_PATH_CAPACITY + 1u] = '\0';
+    ASSERT_EQ(strlen(path), PLATFORM_FS_PATH_CAPACITY + 1u);
+
+    PlatformDirReader *reader = (PlatformDirReader *)(uintptr_t)1;
+    ASSERT_EQ(platform_dir_open(path, &reader), PLATFORM_DIR_STATUS_PATH_TOO_LONG);
+    ASSERT_TRUE(reader == NULL);
+}
+
 TEST(dir_reader_empty_directory_preserves_native_open_behavior) {
     char root[512];
     test_tmp(root, sizeof(root), "fs_dir_empty");
@@ -901,6 +912,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(dir_reader_preserves_os_order_and_dotfile_rules);
     RUN_TEST(dir_reader_small_buffer_consumes_entry_then_continues);
     RUN_TEST(dir_reader_open_and_null_error_matrix);
+    RUN_TEST(dir_reader_open_over_capacity_returns_path_too_long);
     RUN_TEST(dir_reader_empty_directory_preserves_native_open_behavior);
 #if defined(KERNEL_TEST_WRAP_FS)
     RUN_TEST(dir_reader_distinguishes_readdir_error_from_end);

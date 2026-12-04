@@ -150,9 +150,11 @@ execute_process(COMMAND ${TOOL_RUNNER} "${VERIFY}" "${WORK}/explicit-hidden.pak"
 if(rc EQUAL 0)
     message(FATAL_ERROR "verify_pak accepted an overlong initial source path: ${out}${err}")
 endif()
-if(NOT err MATCHES "FAIL: path too long")
+string(FIND "${err}" "FAIL: path too long under '${verify_long_source}'"
+       initial_path_error_pos)
+if(initial_path_error_pos EQUAL -1)
     message(FATAL_ERROR
-        "verify_pak did not report the checked initial path truncation: ${out}${err}")
+        "verify_pak did not report the initial walker PATH failure with full source context: ${out}${err}")
 endif()
 message(STATUS "verify initial source-path truncation is fail-closed: RUN")
 
