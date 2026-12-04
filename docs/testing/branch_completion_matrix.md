@@ -208,3 +208,9 @@ exit 0；**8 PASS、0 SKIP、0 FAIL、0 Not Run**，总测试时间 149.08 秒�
 - structured 4000/41：`ok=61 nofind=80 invalid=3394 overload=465`；wrapper 同时检查进程退出码、完整输出、四类非零及计数总和，late-exit 与 missing-category 负例均拒绝。
 
 本批结果不将 Linux 证据扩展为原生 Windows/macOS、实体 Cocoa GL、D3D12/WARP、QNX 或跨机 PASS。工具 PAL、QNX P5–P10 和实体平台事项继续保持后续计划或 NOT RUN。
+
+## 第一批远端 CI 与退役收据（2026-12-04）
+
+最终主分支代码 `7bc69a2ea75824a8395a25eeb64ce569234a5dc3`：主 CI run `47228004294` success（25 success＋3 条件跳过），Windows D3D12 run `47228003952` success，Proton run `47230173930` success。初版 Windows 目录 `set_mtime` 失败已由测试夹具的 Win32 `SetFileTime` 修复闭环；生产 PAL 未改。QUIC run `47223863577` 因私有依赖不可用，四个场景均未执行，只记 UNAVAILABLE。
+
+本地已删除两个 Core App 临时分支、`cry-integration`、World AOI 文档分支和旧窗口修复分支；远端已删除两个 Core App 临时分支及两个 macOS 历史分支。三个未提交现场均在移除前核对归档补丁 SHA-256。工具 PAL、QNX P5–P10 和实体平台边界不因本批清理而消失。

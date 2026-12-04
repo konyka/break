@@ -1,3 +1,11 @@
+## 第一批远端 CI 与分支退役（2026-12-04）
+
+- **最终主分支代码**：`7bc69a2ea75824a8395a25eeb64ce569234a5dc3`。主 CI run `47228004294` 为 **success**，28 jobs 中 25 success、3 个既有条件跳过、0 failure、0 cancelled；跳过为 Steam Deck 实体 GPU、Proton 参考 lane 和 Windows D3D12 真实 GPU lane。
+- **Windows**：run `47228003952` / job `144687308137` 为 success，配置、构建、headless/contract、WARP runtime、push-constant gate 和 Agility deployment 全部实际通过；Real GPU 步骤仍是既有 placeholder，不构成独立显卡证据。Proton run `47230173930` 为 success。
+- **Windows 回归闭环**：初版 run `47223863726` 与主 CI `47223863611` 的四个 Windows 编译器 lane 均只在目录 `set_mtime` 失败；`_utime64` 测试夹具改用 `CreateFileA`/`SetFileTime` 后上述新 runs 通过。生产 `platform_file_mtime` 未因此改变。
+- **QUIC 边界**：run `47223863577` 为 job-level success，但私有依赖不可用，四个弱网场景均未执行，证据等级是 **UNAVAILABLE**，不是 PASS；后续测试夹具提交未触发该 path-filtered workflow。
+- **退役完成**：本地删除 `core-app-ci-apfs-red`、`core-app-ci-validation`、`cry-integration`、`docs/coreapp-runtime-publish-design`、`final-platform-fixes`；远端删除前两者及 `macos-cocoa-flushbuffer`、`macos-metal-review`。三个旧未提交现场移除前均与本地归档补丁 SHA-256 逐字节核对一致。`feat/platform-abstraction` 的工具 PAL 和 `feat/qnx-compat` 的 P5–P10 继续保留。
+
 ## 历史分支第一批整合最终门禁（2026-12-04）
 
 - **被测代码**：`cbb2663747eb36160f6347167f3e4bfe1db71c73`。Task 1–5 均通过独立规格与质量评审；全分支总审发现的 structured 退出码假绿风险由 CMake wrapper 修复，限定复审确认三项发现全部解决。
