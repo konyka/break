@@ -425,6 +425,27 @@ TEST(screen_native_close_has_source_window)
   ASSERT_EQ(g_timer_fires, 0);
 }
 
+TEST(screen_standard_manager_close_subtype)
+{
+  /* Window managers request close with SCREEN_EVENT_MANAGER whose SUBTYPE is
+   * SCREEN_EVENT_CLOSE (Qt QNX plugin handleManagerEvent); other subtypes are
+   * ignored. Not yet verified on a target. */
+  g_window = my_pal_window_create(g_pal, 160, 120, "myui manager close");
+  ASSERT_NOT_NULL(g_window);
+  g_loop = my_pal_main_loop_create(g_pal);
+  ASSERT_NOT_NULL(g_loop);
+  reset_native_events();
+  ASSERT_EQ(native_send_manager(SCREEN_EVENT_POINTER), MY_RET_OK);
+  ASSERT_EQ(native_send_manager(SCREEN_EVENT_CLOSE), MY_RET_OK);
+  ASSERT_NEQ(my_pal_main_loop_add_timer(g_loop, screen_timer_callback, NULL,
+                                        1000u), 0u);
+  ASSERT_EQ(my_pal_main_loop_run(g_loop), MY_RET_OK);
+  ASSERT_EQ(g_native_count, 1);
+  ASSERT_EQ(g_bad_window, 0);
+  ASSERT_EQ(g_native_events[0].type, MY_EVENT_QUIT);
+  ASSERT_EQ(g_timer_fires, 0);
+}
+
 TEST(screen_gles_unavailable_is_fail_closed_and_balanced)
 {
   my_allocator_t* debug = my_allocator_debug_create(NULL);

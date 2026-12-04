@@ -264,10 +264,9 @@ static my_ret_t native_send_property(int property) {
   return native_event_send(event);
 }
 
-static my_ret_t native_send_close(void) {
+static my_ret_t native_send_manager(int subtype) {
   screen_context_t context = NULL;
   screen_event_t event;
-  int subtype = MY_PAL_SCREEN_MANAGER_CLOSE;
   int result;
   int error;
   if (screen_create_context(&context, SCREEN_WINDOW_MANAGER_CONTEXT) != 0 ||
@@ -287,6 +286,10 @@ static my_ret_t native_send_close(void) {
   (void)screen_destroy_context(context);
   errno = error;
   return result == 0 ? MY_RET_OK : MY_RET_FAIL;
+}
+
+static my_ret_t native_send_close(void) {
+  return native_send_manager((int)MY_PAL_SCREEN_MANAGER_CLOSE);
 }
 
 static void reset_native_events(void) {
@@ -335,6 +338,9 @@ int main(void) {
   cleanup_loop();
   cleanup_window();
   RUN_TEST(screen_native_close_has_source_window);
+  cleanup_loop();
+  cleanup_window();
+  RUN_TEST(screen_standard_manager_close_subtype);
   cleanup_loop();
   cleanup_window();
   RUN_TEST(screen_gles_unavailable_is_fail_closed_and_balanced);

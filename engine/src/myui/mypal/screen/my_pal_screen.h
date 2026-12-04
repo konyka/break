@@ -13,7 +13,8 @@
 
 #include "mypal/my_pal.h"
 
-/** SCREEN_EVENT_MANAGER subtype used by a cooperating manager to request close. */
+/** Project-private SCREEN_EVENT_MANAGER close subtype ('MYUC'). The PAL also
+ * accepts the stock subtype SCREEN_EVENT_CLOSE (Qt QNX plugin). */
 #define MY_PAL_SCREEN_MANAGER_CLOSE 0x4d595543u
 
 typedef struct my_pal_screen_ime_state_t {

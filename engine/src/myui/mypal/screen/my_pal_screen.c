@@ -1134,7 +1134,8 @@ static void screen_loop_native(my_screen_loop_t* l, int type) {
     int subtype = -1;
     if (screen_get_event_property_iv(l->pal->event, SCREEN_PROPERTY_SUBTYPE,
                                      &subtype) != 0 ||
-        (uint32_t)subtype != MY_PAL_SCREEN_MANAGER_CLOSE) {
+        (subtype != SCREEN_EVENT_CLOSE &&
+         (uint32_t)subtype != MY_PAL_SCREEN_MANAGER_CLOSE)) {
       screen_win_native_release(w);
       return;
     }

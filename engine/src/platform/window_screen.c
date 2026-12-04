@@ -47,10 +47,11 @@ _Static_assert(KEYCODE_DELETE == SCREEN_KEYMAP_PC(0xFF), "DELETE drifted");
 _Static_assert(KEYCODE_LEFT_SHIFT == SCREEN_KEYMAP_PC(0xE1), "LSHIFT drifted");
 _Static_assert(KEYCODE_LEFT_CTRL == SCREEN_KEYMAP_PC(0xE3), "LCTRL drifted");
 
-/* Project-private cooperative close request ('MYUC'), not a QNX Screen
- * constant: a cooperating manager sends SCREEN_EVENT_MANAGER with this
- * subtype and must set SCREEN_PROPERTY_WINDOW to the target window. Stock
- * QNX managers never send it. Handled like SCREEN_EVENT_CLOSE, so it stays
+/* Window-manager close requests arrive as SCREEN_EVENT_MANAGER for
+ * SCREEN_PROPERTY_WINDOW with SUBTYPE == SCREEN_EVENT_CLOSE (the stock form,
+ * per the Qt QNX plugin's handleManagerEvent; not yet verified on a target)
+ * or with the project-private cooperative subtype below ('MYUC', not a QNX
+ * Screen constant). Both are handled like SCREEN_EVENT_CLOSE, so they stay
  * cancellable. */
 #define PLATFORM_SCREEN_MANAGER_CLOSE_SUBTYPE 0x4d595543
 /* Upper bound on SCREEN_PROPERTY_DISPLAY_COUNT before the display list is
@@ -237,7 +238,8 @@ PlatformEventResult platform_poll(Platform *p)
             if (screen_event_from_window(p) &&
                 screen_get_event_property_iv(p->ev, SCREEN_PROPERTY_SUBTYPE,
                                              &subtype) == 0 &&
-                subtype == PLATFORM_SCREEN_MANAGER_CLOSE_SUBTYPE)
+                (subtype == SCREEN_EVENT_CLOSE ||
+                 subtype == PLATFORM_SCREEN_MANAGER_CLOSE_SUBTYPE))
                 p->close_requested = true;
             break;
         }
