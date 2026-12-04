@@ -26,6 +26,11 @@ typedef struct my_pal_screen_ime_state_t {
   int32_t spot_y;
 } my_pal_screen_ime_state_t;
 
+/* Threading: only my_pal_main_loop_post_event / my_ui_command_submit and
+ * my_pal_main_loop_quit may be called from other threads. Every other call,
+ * including my_pal_window_destroy, my_pal_main_loop_destroy and
+ * my_pal_destroy, must run on the thread that runs the loop (or, before or
+ * after run, the thread that owns the PAL). */
 my_pal_t* my_pal_screen_create(const my_allocator_t* allocator);
 void* my_pal_screen_native_context(my_pal_t* pal);
 void* my_pal_screen_native_window(my_pal_window_t* win);

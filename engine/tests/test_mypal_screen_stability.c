@@ -26,6 +26,7 @@
 #define SCREEN_TEST_WIDTH 96u
 #define SCREEN_TEST_HEIGHT 64u
 #define SCREEN_PRODUCER_MAX_IN_FLIGHT 4096u
+#define SCREEN_PRODUCER_CAP_SLEEP_US 100u
 
 #define CHECK(x) do { \
   if (!(x)) { \
@@ -715,7 +716,7 @@ static PLATFORM_THREAD_RET stress_producer_run(PLATFORM_THREAD_ARG argument) {
                SCREEN_PRODUCER_MAX_IN_FLIGHT &&
            !atomic_load_explicit(&state->stop_producers,
                                  memory_order_acquire)) {
-      platform_thread_yield();
+      time_sleep_us(SCREEN_PRODUCER_CAP_SLEEP_US);
     }
   }
   return PLATFORM_THREAD_RETURN;
