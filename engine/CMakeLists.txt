@@ -1407,6 +1407,21 @@ if(ENGINE_BUILD_TESTS)
             COMMAND test_platform_screen_simulated_vk)
         set_tests_properties(test_platform_screen_simulated_vk PROPERTIES
             LABELS "headless;platform_contract")
+
+        # QNX P8 CPU readback -> Screen post module against the same fake
+        # SDK, with injected readback/allocator (no Vulkan device).
+        add_executable(test_rhi_vk_screen_post
+            tests/test_rhi_vk_screen_post.c
+            src/rhi/rhi_vk_screen_post.c
+            src/core/log.c)
+        target_include_directories(test_rhi_vk_screen_post PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/tests
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_qnx_screen)
+        target_compile_definitions(test_rhi_vk_screen_post PRIVATE
+            ENGINE_PLATFORM_QNX=1 ENGINE_QNX_SCREEN=1)
+        add_test(NAME test_rhi_vk_screen_post COMMAND test_rhi_vk_screen_post)
+        set_tests_properties(test_rhi_vk_screen_post PROPERTIES
+            LABELS "headless;platform_contract")
     endif()
 
     # QNX Screen keymap: pure integer mapping, host-testable on every lane;

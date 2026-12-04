@@ -108,3 +108,36 @@ int screen_get_window_property_pv(screen_window_t win, int pname, void **param);
 int screen_get_display_property_iv(screen_display_t disp, int pname, int *param);
 int screen_get_display_property_pv(screen_display_t disp, int pname, void **param);
 int screen_get_display_property_cv(screen_display_t disp, int pname, int len, char *param);
+
+/* Render buffers, posting and pixmap capture (rhi_vk_screen_post.c,
+ * implemented in test_rhi_vk_screen_post.c). */
+typedef struct _screen_buffer *screen_buffer_t;
+typedef struct _screen_pixmap *screen_pixmap_t;
+
+enum {
+    SCREEN_PROPERTY_BUFFER_SIZE = 20,
+    SCREEN_PROPERTY_POINTER,
+    SCREEN_PROPERTY_STRIDE,
+    SCREEN_PROPERTY_RENDER_BUFFERS
+};
+
+enum {
+    SCREEN_DONT_BLOCK = 1 << 0,
+    SCREEN_EXPLICIT_ENQUEUE = 1 << 3
+};
+
+int screen_create_window_buffers(screen_window_t win, int count);
+int screen_destroy_window_buffers(screen_window_t win);
+int screen_dequeue_window_render_buffer(screen_buffer_t *pbuf, screen_window_t win, int flags);
+int screen_enqueue_render_buffer(screen_buffer_t buf);
+int screen_post_window(screen_window_t win, screen_buffer_t buf, int count,
+                       const int *dirty_rects, int flags);
+int screen_get_buffer_property_pv(screen_buffer_t buf, int pname, void **param);
+int screen_get_buffer_property_iv(screen_buffer_t buf, int pname, int *param);
+int screen_create_pixmap(screen_pixmap_t *ppix, screen_context_t ctx);
+int screen_destroy_pixmap(screen_pixmap_t pix);
+int screen_set_pixmap_property_iv(screen_pixmap_t pix, int pname, const int *param);
+int screen_create_pixmap_buffer(screen_pixmap_t pix);
+int screen_get_pixmap_property_pv(screen_pixmap_t pix, int pname, void **param);
+int screen_read_window(screen_window_t win, screen_buffer_t buf, int count,
+                       const int *read_rects, int flags);
