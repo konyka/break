@@ -253,3 +253,9 @@ exit 0；**8 PASS、0 SKIP、0 FAIL、0 Not Run**，总测试时间 149.08 秒�
 - `6c3efb7e7853` 的最小 myui Screen PAL 与 `678797648ae3` 中的 P7 部分已由 `84f4846d`、`d561b28c`、`2ea2c40b`、`153337c4` 重实现；GLES/ANGLE、IPC、cursor 仍属 P9，Vulkan post/recovery 属 P8，收据重写属 P10。
 - 证据：宿主模拟 focused normal/ASan/UBSan 各 8/8、TSan 3/3，normal 全量 524/524（4 个既有 SKIP）；连接真实 screen 服务的套件与 QNX 交叉编译 NOT RUN（详见 `docs/qnx_compat.md` §13）。
 - 独立评审修复（`a99490ac`…`fd32b3c2`，详见 `docs/qnx_compat.md` §13.6）：sim 与 `MYUI_PAL` 解耦（wayland 配置树 0/6→6/6）；QNX 真实服务只注册 runtime/E2E；像素改为 RGBX8888 + `MY_PIXEL_FORMAT_BGRA8888` 并撤回共享 `MY_PIXEL_FORMAT_RGBA8888`（revert `84f4846d`）；外窗句柄释放、SYM/CAP 键盘、标准 manager close subtype 与滚轮取反（后两项同时改 `window_screen.c`）、SOURCE_POSITION、原生事件排空、按 buffer 缺失 damage 恢复。focused（`mypal_screen|myui_screen_e2e|vgcanvas_backend|myui_window_manager|screen_simulated`）normal/ASan/UBSan/TSan 各 10/10。语义基于 Qt QNX 插件源码，目标机 NOT RUN。
+
+## QNX P7 合入（2026-12-05）
+
+- 最小软件 myui Screen PAL 由 `2ea2c40b`、`153337c4` 与评审修复（`a99490ac` 至 `364e7b65`）以及 CI 修正 `e5f7d077` 重实现，以普通 merge 合入 `master`。共享 myr 的 RGBA8888 改动 `84f4846d` 已由 `aa6caa48` 完整回退，共享 myr 文件与主线一致。
+- 证据：本地 normal 全量 524/524（4 个既有 SKIP），normal/ASan/UBSan/TSan focused 各 10/10；原生 CI run `47431464166` 25 success、3 skipped、0 failure（首轮 `47428466574` 的两条 macOS 失败为宿主定时精度预算，已改为仅 Linux 强制）。
+- 字节序、SYM/CAP、滚轮方向、manager subtype 依据 Qt QNX 插件源码，真实 QNX NOT RUN；GLES/ANGLE、IPC、cursor 属 P9，myui Vulkan 挂载属 P8。
