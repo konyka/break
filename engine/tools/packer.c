@@ -1,5 +1,6 @@
 #include <core/types.h>
 #include <platform/platform_fs.h>
+#include "pak_tree.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,9 +13,6 @@
     #define NOMINMAX
     #endif
     #include <windows.h>
-#else
-    #include <dirent.h>
-    #include <sys/stat.h>
 #endif
 
 #define MAX_ENTRIES   4096  /* Keep in sync with VFS_MAX_PAK_ENTRIES. */
@@ -44,9 +42,8 @@ static u32     g_entry_count;
 static char    g_paths[MAX_ENTRIES][MAX_PATH_LEN];
 static int     g_path_error; /* R428: set on any path truncation; main aborts. */
 
-/* R428: pattern/rel/full were fixed 1024-byte buffers — deep trees silently
- * truncated, skipping files or packing them under truncated names. Check
- * every snprintf return and fail loudly instead. Returns 0 on truncation. */
+/* R428: recursive scan joins are checked by pak_tree. This helper retains the
+ * output-path check and aborts before a truncated path can corrupt the pak. */
 static int check_path_len(int ret, size_t bufsize, const char *what) {
     if (ret < 0 || (size_t)ret >= bufsize) {
         fprintf(stderr, "ERROR: %s path exceeds %zu bytes (truncation would corrupt the pak)\n",
@@ -55,30 +52,6 @@ static int check_path_len(int ret, size_t bufsize, const char *what) {
         return 0;
     }
     return 1;
-}
-
-/* Check whether a path is a directory. */
-static int is_directory(const char *path) {
-#ifdef _WIN32
-    DWORD attr = GetFileAttributesA(path);
-    return attr != INVALID_FILE_ATTRIBUTES &&
-           (attr & FILE_ATTRIBUTE_DIRECTORY);
-#else
-    struct stat st;
-    return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
-#endif
-}
-
-/* Check whether a path is a regular file. */
-static int is_regular_file(const char *path) {
-#ifdef _WIN32
-    DWORD attr = GetFileAttributesA(path);
-    return attr != INVALID_FILE_ATTRIBUTES &&
-           !(attr & FILE_ATTRIBUTE_DIRECTORY);
-#else
-    struct stat st;
-    return stat(path, &st) == 0 && S_ISREG(st.st_mode);
-#endif
 }
 
 static void add_file(const char *rel_path, const char *abs_path) {
@@ -142,76 +115,24 @@ static void add_file(const char *rel_path, const char *abs_path) {
     g_entries[idx].data_offset = 0;
 }
 
-static void scan_dir(const char *base_dir, const char *rel_prefix) {
-#ifdef _WIN32
-    char pattern[1024];
-    int ret;
-    if (rel_prefix[0])
-        ret = snprintf(pattern, sizeof(pattern), "%s/%s/*", base_dir, rel_prefix);
-    else
-        ret = snprintf(pattern, sizeof(pattern), "%s/*", base_dir);
-    if (!check_path_len(ret, sizeof(pattern), "search pattern")) return;
+static void scan_file(const char *rel_path, const char *abs_path, void *user) {
+    (void)user;
+    add_file(rel_path, abs_path);
+}
 
-    WIN32_FIND_DATAA fd;
-    HANDLE hFind = FindFirstFileA(pattern, &fd);
-    if (hFind == INVALID_HANDLE_VALUE) return;
-
-    do {
-        if (fd.cFileName[0] == '.') continue;
-
-        char rel[1024];
-        if (rel_prefix[0])
-            ret = snprintf(rel, sizeof(rel), "%s/%s", rel_prefix, fd.cFileName);
-        else
-            ret = snprintf(rel, sizeof(rel), "%s", fd.cFileName);
-        if (!check_path_len(ret, sizeof(rel), "relative")) continue;
-
-        char full[1024];
-        ret = snprintf(full, sizeof(full), "%s/%s", base_dir, rel);
-        if (!check_path_len(ret, sizeof(full), "full")) continue;
-
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-            scan_dir(base_dir, rel);
-        } else {
-            add_file(rel, full);
-        }
-    } while (FindNextFileA(hFind, &fd));
-
-    FindClose(hFind);
-#else
-    char path[1024];
-    int ret = snprintf(path, sizeof(path), "%s/%s", base_dir, rel_prefix);
-    if (!check_path_len(ret, sizeof(path), "directory")) return;
-
-    DIR *d = opendir(path);
-    if (!d) return;
-
-    struct dirent *ent;
-    while ((ent = readdir(d)) != NULL) {
-        if (ent->d_name[0] == '.') continue;
-
-        char rel[1024];
-        if (rel_prefix[0])
-            ret = snprintf(rel, sizeof(rel), "%s/%s", rel_prefix, ent->d_name);
-        else
-            ret = snprintf(rel, sizeof(rel), "%s", ent->d_name);
-        if (!check_path_len(ret, sizeof(rel), "relative")) continue;
-
-        char full[1024];
-        ret = snprintf(full, sizeof(full), "%s/%s", base_dir, rel);
-        if (!check_path_len(ret, sizeof(full), "full")) continue;
-
-        struct stat st;
-        if (stat(full, &st) == 0) {
-            if (S_ISDIR(st.st_mode)) {
-                scan_dir(base_dir, rel);
-            } else if (S_ISREG(st.st_mode)) {
-                add_file(rel, full);
-            }
-        }
+static void scan_error(PakTreeErrorKind kind, const char *operation,
+                       const char *path, void *user) {
+    (void)path;
+    (void)user;
+    if (kind == PAK_TREE_ERROR_PATH) {
+        fprintf(stderr, "ERROR: %s path exceeds 1023 bytes (truncation would corrupt the pak)\n",
+                operation);
+        g_path_error = 1;
     }
-    closedir(d);
-#endif
+}
+
+static void scan_dir(const char *base_dir, const char *rel_prefix) {
+    pak_tree_walk(base_dir, rel_prefix, scan_file, scan_error, NULL);
 }
 
 /* Write a single file's data through the atomic output writer.
@@ -316,9 +237,10 @@ int main(int argc, char **argv) {
     const char *output = argv[1];
 
     for (int i = 2; i < argc; i++) {
-        if (is_directory(argv[i])) {
+        PlatformPathKind input_kind = platform_path_kind(argv[i]);
+        if (input_kind == PLATFORM_PATH_KIND_DIRECTORY) {
             scan_dir(argv[i], "");
-        } else if (is_regular_file(argv[i])) {
+        } else if (input_kind == PLATFORM_PATH_KIND_REGULAR) {
             const char *name = basename_of(argv[i]);
             add_file(name, argv[i]);
         } else {

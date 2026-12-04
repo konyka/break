@@ -119,3 +119,57 @@ ctest --test-dir build-tools-pal-normal --output-on-failure --no-tests=error -j3
 敏感性变异前 `packer.c` blob hash 为 `b820eab15a4924986adc53809d5389981656d64b`。临时把 POSIX payload 的 writer write 返回值丢弃后，`test_packer_write_failure` 按预期 **RED**：PAL 最终在 commit 返回未提交，但 helper 正确拒绝缺少 `failed to write data` payload 诊断的运行。恢复原检查后 blob hash 逐字相同，重建并恢复上述 **3/3 PASS**；变异未进入提交。
 
 本任务没有迁移递归扫描、改变 Task 2 大小查询、修改 PAK 格式或链接整个 engine。Linux native POSIX 为实际运行证据；原生 Windows 的 mmap 输入读取、writer 输出、junction、文件链接及 Win32 commit 分支均为 **NOT RUN**，等待 native Windows CI，不由 POSIX 结果替代。普通全套 487 项基线也未在本任务重跑。
+
+## Task 4：流式目录 PAL 与共享递归 walker（2026-12-04）
+
+### API RED / GREEN
+
+Task 4 BASE 为 `3bba0875c906489801ed2eb1dd256e1142767d43`，Task 1–3 的链接跟随、精确条目、0600、原子替换、写失败诊断及 OLD/tmp 合同均保留。先在 `test_platform_fs_write` 中加入新 API 测试而未声明接口，实际构建得到编译 RED：缺少 `platform_path_kind`、`PlatformPathKind`、`PlatformDirReader`、`PlatformDirStatus` 及对应枚举值。实现声明和 POSIX/Win32 分支后，该测试构建并通过；Linux 内部最终为 **19 passed、0 failed**。
+
+`platform_path_kind` 是可信工具输入的即时分类，不是不可信路径的安全认证；分类和之后打开之间仍可能竞争。POSIX 使用 `stat` 跟随文件/目录链接，dangling 为 ERROR，FIFO 等非普通非目录对象为 OTHER。Win32 使用 `GetFileAttributesA`，存在的非目录项为 REGULAR，目录及 junction 为 DIRECTORY。1024 字节上限由递归适配器执行，而不是把该分类 API 当作安全边界。
+
+流式 `PlatformDirReader` 不排序、不递归、不分类，保持 OS 顺序，仅排除精确的 `.` 和 `..`，其他 dotfile 照常返回。小输出缓冲返回 `PATH_TOO_LONG` 且当前项已消费，下一次继续后续项；无效 NULL/零容量参数为 ERROR 且不消费。文件、缺失、NULL/空路径 open 失败并清空输出指针，close 消耗 reader，`close(NULL)` 为 no-op。POSIX 每次 `readdir` 前清 `errno`；Linux 用链接器 `--wrap=readdir` 注入一次 EIO，确认 ERROR 与 END 可区分，之后恢复真实实现。Win32 明确把 `ERROR_NO_MORE_FILES` 映射 END，其他 `FindNextFileA` 错误映射 ERROR。所有打开/分配失败路径关闭已取得的句柄，ASan/UBSan focused 运行无发现。
+
+空目录没有被人为统一：POSIX open 成功、next 返回 END；Win32 保留 `FindFirstFileA("*")` 对空目录的 `ERROR_FILE_NOT_FOUND`，open 返回 ERROR。因此 packer 在两种平台仍静默忽略空目录，而 verify 的旧行为仍为 POSIX 接受、Win32 因 OPEN 失败。这是显式 PAL 平台状态和测试合同，不是隐藏的 verify 语义变化。`platform_list_dir` 的 bounded/no-follow 合同及实现均未修改。
+
+### walker RED / GREEN 与路径边界
+
+先提供 `pak_tree.h` 接口和 `test_pak_tree`，target 暂不含实现文件，实际链接得到多处 `undefined reference to pak_tree_walk` RED。随后实现 `pak_tree.c` 并接入测试，最终 Linux 内部 **5 passed、0 failed**。覆盖：
+
+- 三层递归、root/nested dotfile、隐藏目录子树过滤，以及显式 `rel_prefix`。
+- POSIX 文件链接、目录链接和 FIFO；Win32 原生 junction 测试分支。
+- PATH/OPEN/ENUM callback；ENUM 使用真实 PAL 加 Linux readdir 链接 wrap，故障后再次真实遍历成功。
+- 1024 字节容量包含 NUL：1023 字节 directory 可进入 OPEN，1024 字节在 `directory` 拼接处 PATH；真实 POSIX 深树中 1023 字节文件路径触发文件 callback，1024 字节路径触发 `full` PATH callback，不截断后误打包。
+
+walker 对每个 `snprintf` 检查负返回值及 `>= capacity`，只递归 DIRECTORY、只对 REGULAR 调用文件 callback，分类失败和 POSIX special-file 仍静默跳过。工具层继续以 `name[0]=='.'` 过滤；未加入排序、inode 集合或去重，也未改变链接策略。
+
+### packer / verify 错误语义
+
+两个工具已删除各自的 `dirent`/`FindFirstFileA` 扫描分支及重复输入分类，均显式编译 `tools/pak_tree.c` 和 `src/platform/platform_fs.c`。packer Windows mmap 输入、Task 3 原子输出及 commit 三态保持不变。
+
+- packer：PATH 设置 `g_path_error` 并非零退出；OPEN、ENUM、`platform_path_kind`/`platform_file_size` 查询失败仍按旧策略静默跳过。已有条目溢出、重复名、260 字节绝对输入和 OLD/tmp 保护不变。
+- verify：OPEN、PATH 和任一文件打开/查询/大小/内容比较失败使 `all_ok=0`；ENUM 与 stat/分类失败仍不传播。orphan 扫描行为不变。
+- verify 初始 `base_dir`/`rel_prefix` 现在先经 walker 的受检拼接，不再把未检查的 search-pattern/path 截断交给 OS。roundtrip 以 1100 字节路径组件验证非零退出且明确报告 `FAIL: path too long`，固定 checked fail-closed；不声称旧版本在该夹具上曾错误返回成功。
+
+### 三配置 focused 验证
+
+环境为 Linux x86_64、Debug、tests ON、OpenGL；normal 使用现有 `/usr/bin/cc`，ASan/UBSan 新目录分别使用 Clang 23.1.6，且互斥设置 sanitizer 选项。构建均 `--parallel 3`，CTest 均 `-j3`：
+
+```bash
+CC=clang CXX=clang++ cmake -S engine -B build-tools-pal-asan \
+  -DCMAKE_BUILD_TYPE=Debug -DENGINE_BUILD_TESTS=ON \
+  -DENGINE_RHI_BACKEND=opengl -DENGINE_USE_ASAN=ON -DENGINE_USE_UBSAN=OFF
+CC=clang CXX=clang++ cmake -S engine -B build-tools-pal-ubsan \
+  -DCMAKE_BUILD_TYPE=Debug -DENGINE_BUILD_TESTS=ON \
+  -DENGINE_RHI_BACKEND=opengl -DENGINE_USE_ASAN=OFF -DENGINE_USE_UBSAN=ON
+for b in build-tools-pal-normal build-tools-pal-asan build-tools-pal-ubsan; do
+  cmake --build "$b" --parallel 3 --target \
+    packer verify_pak test_platform_fs_write test_pak_tree test_packer_write_failure
+  ctest --test-dir "$b" --output-on-failure --no-tests=error -j3 \
+    -R '^(test_platform_fs_write|test_pak_tree|test_packer_roundtrip|test_packer_write_failure)$'
+done
+```
+
+每个配置均为 **4 selected、4 PASS、0 FAIL、0 SKIP**；最终合计为三次独立运行的 **12/12**，不是新增十二项测试。roundtrip 实际覆盖 POSIX 精确 7 项、链接、隐藏过滤、verify 初始截断、0600、长输入、orphan/content 负向及原子输出；write_failure 继续验证真实 RLIMIT_FSIZE payload 诊断和 OLD/tmp。
+
+平台边界：本机没有 native Windows，也没有 MinGW 交叉编译器。Win32 reader、`FindNextFileA` 错误分支、非目录 REGULAR、junction DIRECTORY、walker junction 递归和 Windows 空目录 verify 差异均有条件测试/实现，但均为 **NOT RUN**；POSIX 结果不替代 native Windows CI。普通全套 487 项基线未在本任务重跑。

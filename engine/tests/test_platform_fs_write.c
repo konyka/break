@@ -25,6 +25,7 @@
 
 #include <platform/platform_fs.h>
 
+#include <errno.h>
 #include <string.h>
 
 #if !defined(_WIN32)
@@ -33,7 +34,7 @@
 #include <signal.h>
 #endif
 #if defined(KERNEL_TEST_WRAP_FS)
-#include <errno.h>
+#include <dirent.h>
 #endif
 
 /* ------------------------------------------------------------------ */
@@ -114,6 +115,247 @@ static u32 dir_count(const char *path) {
     if (!platform_list_dir(path, entries, 16, &count)) return 99u;
     return count;
 }
+
+/* ------------------------------------------------------------------ */
+/* platform_path_kind / PlatformDirReader                              */
+/* ------------------------------------------------------------------ */
+
+#if defined(KERNEL_TEST_WRAP_FS)
+static u32 g_readdir_failures;
+static u32 g_readdir_injected;
+
+struct dirent *__real_readdir(DIR *dir);
+
+struct dirent *__wrap_readdir(DIR *dir) {
+    if (g_readdir_failures > 0u) {
+        --g_readdir_failures;
+        ++g_readdir_injected;
+        errno = EIO;
+        return NULL;
+    }
+    return __real_readdir(dir);
+}
+#endif
+
+TEST(path_kind_file_directory_and_invalid_paths) {
+    char root[512];
+    test_tmp(root, sizeof(root), "fs_path_kind");
+    ASSERT_TRUE(mk_dir(root));
+    char file[600];
+    join2(file, sizeof(file), root, "plain.bin");
+    ASSERT_TRUE(put_file(file, "x", 1));
+    char missing[600];
+    join2(missing, sizeof(missing), root, "missing");
+
+    ASSERT_EQ(platform_path_kind(root), PLATFORM_PATH_KIND_DIRECTORY);
+    ASSERT_EQ(platform_path_kind(file), PLATFORM_PATH_KIND_REGULAR);
+    ASSERT_EQ(platform_path_kind(missing), PLATFORM_PATH_KIND_ERROR);
+    ASSERT_EQ(platform_path_kind(NULL), PLATFORM_PATH_KIND_ERROR);
+    ASSERT_EQ(platform_path_kind(""), PLATFORM_PATH_KIND_ERROR);
+
+    ASSERT_EQ(remove(file), 0);
+    ASSERT_TRUE(TEST_RMDIR(root) == 0);
+}
+
+#if !defined(_WIN32)
+TEST(path_kind_posix_follows_links_and_classifies_special_files) {
+    char root[512];
+    test_tmp(root, sizeof(root), "fs_path_kind_posix");
+    ASSERT_TRUE(mk_dir(root));
+    char file[600], directory[600], file_link[600], dir_link[600];
+    char dangling[600], fifo[600];
+    join2(file, sizeof(file), root, "plain.bin");
+    join2(directory, sizeof(directory), root, "sub");
+    join2(file_link, sizeof(file_link), root, "file-link");
+    join2(dir_link, sizeof(dir_link), root, "dir-link");
+    join2(dangling, sizeof(dangling), root, "dangling");
+    join2(fifo, sizeof(fifo), root, "fifo");
+    ASSERT_TRUE(put_file(file, "x", 1));
+    ASSERT_TRUE(mk_dir(directory));
+    ASSERT_EQ(symlink("plain.bin", file_link), 0);
+    ASSERT_EQ(symlink("sub", dir_link), 0);
+    ASSERT_EQ(symlink("absent", dangling), 0);
+    ASSERT_EQ(mkfifo(fifo, 0600), 0);
+
+    ASSERT_EQ(platform_path_kind(file_link), PLATFORM_PATH_KIND_REGULAR);
+    ASSERT_EQ(platform_path_kind(dir_link), PLATFORM_PATH_KIND_DIRECTORY);
+    ASSERT_EQ(platform_path_kind(dangling), PLATFORM_PATH_KIND_ERROR);
+    ASSERT_EQ(platform_path_kind(fifo), PLATFORM_PATH_KIND_OTHER);
+
+    ASSERT_EQ(remove(file_link), 0);
+    ASSERT_EQ(remove(dir_link), 0);
+    ASSERT_EQ(remove(dangling), 0);
+    ASSERT_EQ(remove(fifo), 0);
+    ASSERT_EQ(remove(file), 0);
+    ASSERT_TRUE(TEST_RMDIR(directory) == 0);
+    ASSERT_TRUE(TEST_RMDIR(root) == 0);
+}
+#else
+TEST(path_kind_win32_junction_is_directory) {
+    char root[512];
+    test_tmp(root, sizeof(root), "fs_path_kind_win32");
+    ASSERT_TRUE(mk_dir(root));
+    char target[600], junction[600], command[1400];
+    join2(target, sizeof(target), root, "target");
+    join2(junction, sizeof(junction), root, "junction");
+    ASSERT_TRUE(mk_dir(target));
+    int n = snprintf(command, sizeof(command),
+                     "cmd.exe /d /c mklink /J \"%s\" \"%s\" >NUL",
+                     junction, target);
+    ASSERT_TRUE(n > 0 && (usize)n < sizeof(command));
+    ASSERT_EQ(system(command), 0);
+    ASSERT_EQ(platform_path_kind(junction), PLATFORM_PATH_KIND_DIRECTORY);
+
+    ASSERT_TRUE(RemoveDirectoryA(junction) != 0);
+    ASSERT_TRUE(TEST_RMDIR(target) == 0);
+    ASSERT_TRUE(TEST_RMDIR(root) == 0);
+}
+#endif
+
+TEST(dir_reader_preserves_os_order_and_dotfile_rules) {
+    char root[512];
+    test_tmp(root, sizeof(root), "fs_dir_order");
+    ASSERT_TRUE(mk_dir(root));
+    static const char *const names[] = {"z.txt", ".hidden", "...", "a.txt"};
+    char path[600];
+    for (u32 i = 0; i < 4u; ++i) {
+        join2(path, sizeof(path), root, names[i]);
+        ASSERT_TRUE(put_file(path, names[i], strlen(names[i])));
+    }
+
+    PlatformDirEntry listed[8];
+    u32 expected_count = 0;
+    ASSERT_TRUE(platform_list_dir(root, listed, 8, &expected_count));
+    ASSERT_EQ(expected_count, 4u);
+    PlatformDirReader *reader = NULL;
+    ASSERT_EQ(platform_dir_open(root, &reader), PLATFORM_DIR_STATUS_OK);
+    ASSERT_NOT_NULL(reader);
+    char actual[PLATFORM_FS_NAME_CAPACITY];
+    bool saw_hidden = false;
+    bool saw_triple_dot = false;
+    for (u32 i = 0; i < expected_count; ++i) {
+        ASSERT_EQ(platform_dir_next(reader, actual, sizeof(actual)), PLATFORM_DIR_STATUS_OK);
+        ASSERT_STR_EQ(actual, listed[i].name);
+        if (strcmp(actual, ".hidden") == 0) saw_hidden = true;
+        if (strcmp(actual, "...") == 0) saw_triple_dot = true;
+    }
+    ASSERT_EQ(platform_dir_next(reader, actual, sizeof(actual)), PLATFORM_DIR_STATUS_END);
+    platform_dir_close(reader);
+    ASSERT_TRUE(saw_hidden);
+    ASSERT_TRUE(saw_triple_dot);
+
+    for (u32 i = 0; i < 4u; ++i) {
+        join2(path, sizeof(path), root, names[i]);
+        ASSERT_EQ(remove(path), 0);
+    }
+    ASSERT_TRUE(TEST_RMDIR(root) == 0);
+}
+
+TEST(dir_reader_small_buffer_consumes_entry_then_continues) {
+    char root[512];
+    test_tmp(root, sizeof(root), "fs_dir_small_buffer");
+    ASSERT_TRUE(mk_dir(root));
+    char path[600];
+    join2(path, sizeof(path), root, "first");
+    ASSERT_TRUE(put_file(path, "1", 1));
+    join2(path, sizeof(path), root, "second");
+    ASSERT_TRUE(put_file(path, "2", 1));
+
+    PlatformDirEntry expected[2];
+    u32 count = 0;
+    ASSERT_TRUE(platform_list_dir(root, expected, 2, &count));
+    ASSERT_EQ(count, 2u);
+    PlatformDirReader *reader = NULL;
+    ASSERT_EQ(platform_dir_open(root, &reader), PLATFORM_DIR_STATUS_OK);
+    char tiny[1];
+    char name[PLATFORM_FS_NAME_CAPACITY];
+    ASSERT_EQ(platform_dir_next(reader, tiny, sizeof(tiny)),
+              PLATFORM_DIR_STATUS_PATH_TOO_LONG);
+    ASSERT_EQ(platform_dir_next(reader, name, sizeof(name)), PLATFORM_DIR_STATUS_OK);
+    ASSERT_STR_EQ(name, expected[1].name);
+    ASSERT_EQ(platform_dir_next(reader, name, sizeof(name)), PLATFORM_DIR_STATUS_END);
+    platform_dir_close(reader);
+
+    join2(path, sizeof(path), root, "first");
+    ASSERT_EQ(remove(path), 0);
+    join2(path, sizeof(path), root, "second");
+    ASSERT_EQ(remove(path), 0);
+    ASSERT_TRUE(TEST_RMDIR(root) == 0);
+}
+
+TEST(dir_reader_open_and_null_error_matrix) {
+    char root[512];
+    test_tmp(root, sizeof(root), "fs_dir_errors");
+    ASSERT_TRUE(mk_dir(root));
+    char file[600], missing[600];
+    join2(file, sizeof(file), root, "plain.bin");
+    join2(missing, sizeof(missing), root, "absent");
+    ASSERT_TRUE(put_file(file, "x", 1));
+
+    PlatformDirReader *reader = (PlatformDirReader *)(uintptr_t)1;
+    ASSERT_EQ(platform_dir_open(NULL, &reader), PLATFORM_DIR_STATUS_ERROR);
+    ASSERT_TRUE(reader == NULL);
+    reader = (PlatformDirReader *)(uintptr_t)1;
+    ASSERT_EQ(platform_dir_open("", &reader), PLATFORM_DIR_STATUS_ERROR);
+    ASSERT_TRUE(reader == NULL);
+    ASSERT_EQ(platform_dir_open(root, NULL), PLATFORM_DIR_STATUS_ERROR);
+    reader = (PlatformDirReader *)(uintptr_t)1;
+    ASSERT_EQ(platform_dir_open(file, &reader), PLATFORM_DIR_STATUS_ERROR);
+    ASSERT_TRUE(reader == NULL);
+    reader = (PlatformDirReader *)(uintptr_t)1;
+    ASSERT_EQ(platform_dir_open(missing, &reader), PLATFORM_DIR_STATUS_ERROR);
+    ASSERT_TRUE(reader == NULL);
+
+    char name[32];
+    ASSERT_EQ(platform_dir_next(NULL, name, sizeof(name)), PLATFORM_DIR_STATUS_ERROR);
+    platform_dir_close(NULL);
+    ASSERT_EQ(platform_dir_open(root, &reader), PLATFORM_DIR_STATUS_OK);
+    ASSERT_EQ(platform_dir_next(reader, NULL, sizeof(name)), PLATFORM_DIR_STATUS_ERROR);
+    ASSERT_EQ(platform_dir_next(reader, name, 0), PLATFORM_DIR_STATUS_ERROR);
+    ASSERT_EQ(platform_dir_next(reader, name, sizeof(name)), PLATFORM_DIR_STATUS_OK);
+    ASSERT_STR_EQ(name, "plain.bin");
+    platform_dir_close(reader);
+
+    ASSERT_EQ(remove(file), 0);
+    ASSERT_TRUE(TEST_RMDIR(root) == 0);
+}
+
+TEST(dir_reader_empty_directory_preserves_native_open_behavior) {
+    char root[512];
+    test_tmp(root, sizeof(root), "fs_dir_empty");
+    ASSERT_TRUE(mk_dir(root));
+    PlatformDirReader *reader = NULL;
+    PlatformDirStatus opened = platform_dir_open(root, &reader);
+#if defined(_WIN32)
+    ASSERT_EQ(opened, PLATFORM_DIR_STATUS_ERROR);
+    ASSERT_TRUE(reader == NULL);
+#else
+    ASSERT_EQ(opened, PLATFORM_DIR_STATUS_OK);
+    ASSERT_NOT_NULL(reader);
+    char name[8];
+    errno = EIO;
+    ASSERT_EQ(platform_dir_next(reader, name, sizeof(name)), PLATFORM_DIR_STATUS_END);
+    platform_dir_close(reader);
+#endif
+    ASSERT_TRUE(TEST_RMDIR(root) == 0);
+}
+
+#if defined(KERNEL_TEST_WRAP_FS)
+TEST(dir_reader_distinguishes_readdir_error_from_end) {
+    char root[512];
+    test_tmp(root, sizeof(root), "fs_dir_readdir_error");
+    ASSERT_TRUE(mk_dir(root));
+    PlatformDirReader *reader = NULL;
+    ASSERT_EQ(platform_dir_open(root, &reader), PLATFORM_DIR_STATUS_OK);
+    g_readdir_failures = 1u;
+    g_readdir_injected = 0u;
+    char name[8];
+    ASSERT_EQ(platform_dir_next(reader, name, sizeof(name)), PLATFORM_DIR_STATUS_ERROR);
+    ASSERT_EQ(g_readdir_injected, 1u);
+    platform_dir_close(reader);
+    ASSERT_TRUE(TEST_RMDIR(root) == 0);
+}
+#endif
 
 /* ------------------------------------------------------------------ */
 /* PlatformAtomicWriter                                                */
@@ -650,6 +892,19 @@ TEST(file_size_follows_symlinks) {
 #endif
 
 TEST_MAIN_BEGIN()
+    RUN_TEST(path_kind_file_directory_and_invalid_paths);
+#if defined(_WIN32)
+    RUN_TEST(path_kind_win32_junction_is_directory);
+#else
+    RUN_TEST(path_kind_posix_follows_links_and_classifies_special_files);
+#endif
+    RUN_TEST(dir_reader_preserves_os_order_and_dotfile_rules);
+    RUN_TEST(dir_reader_small_buffer_consumes_entry_then_continues);
+    RUN_TEST(dir_reader_open_and_null_error_matrix);
+    RUN_TEST(dir_reader_empty_directory_preserves_native_open_behavior);
+#if defined(KERNEL_TEST_WRAP_FS)
+    RUN_TEST(dir_reader_distinguishes_readdir_error_from_end);
+#endif
     RUN_TEST(commit_content_readable_tmp_gone);
     RUN_TEST(commit_overwrites_existing_target);
     RUN_TEST(abort_no_residue_target_untouched);

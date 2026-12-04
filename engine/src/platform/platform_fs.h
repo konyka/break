@@ -40,6 +40,48 @@ typedef struct PlatformDirEntry { char name[256]; bool is_dir; } PlatformDirEntr
  *   unspecified. */
 bool platform_list_dir(const char *path, PlatformDirEntry *entries, u32 capacity, u32 *out_count);
 
+/* Streaming tool-side traversal PAL. This is separate from platform_list_dir;
+ * the bounded, no-follow listing contract above is unchanged.
+ *
+ * platform_path_kind follows POSIX links with stat. On Win32 every existing
+ * non-directory is REGULAR, while directories and junctions are DIRECTORY.
+ * Dangling links, inaccessible/missing paths and invalid arguments are ERROR;
+ * POSIX non-regular, non-directory objects are OTHER. This is a best-effort
+ * classification for trusted tool inputs, not a security check for untrusted
+ * paths: classification and later use are separate OS operations and can race.
+ * Recursive callers must enforce their own 1024-byte path limit. */
+typedef enum PlatformPathKind {
+    PLATFORM_PATH_KIND_ERROR = 0,
+    PLATFORM_PATH_KIND_REGULAR,
+    PLATFORM_PATH_KIND_DIRECTORY,
+    PLATFORM_PATH_KIND_OTHER
+} PlatformPathKind;
+PlatformPathKind platform_path_kind(const char *path);
+
+/* A reader yields entry names in native OS order, without sorting, recursion
+ * or type classification. Only exact "." and ".." are excluded. open rejects
+ * NULL/empty paths and non-directories, sets *out_reader to NULL on failure,
+ * and returns PATH_TOO_LONG when path does not fit PLATFORM_FS_PATH_CAPACITY.
+ * The native empty-directory distinction is intentional: POSIX open succeeds
+ * and next returns END; Win32 FindFirstFileA reports ERROR_FILE_NOT_FOUND, so
+ * open returns ERROR. This preserves existing packer/verify empty-tree behavior.
+ *
+ * next returns PATH_TOO_LONG when out_capacity cannot hold the current name
+ * plus NUL; that entry is consumed and the next call advances. Invalid next
+ * arguments return ERROR without consuming an entry. readdir/FindNextFile
+ * errors are ERROR and distinct from END. close consumes the reader on every
+ * path; close(NULL) is a no-op. */
+typedef struct PlatformDirReader PlatformDirReader;
+typedef enum PlatformDirStatus {
+    PLATFORM_DIR_STATUS_OK = 0,
+    PLATFORM_DIR_STATUS_END,
+    PLATFORM_DIR_STATUS_ERROR,
+    PLATFORM_DIR_STATUS_PATH_TOO_LONG
+} PlatformDirStatus;
+PlatformDirStatus platform_dir_open(const char *path, PlatformDirReader **out_reader);
+PlatformDirStatus platform_dir_next(PlatformDirReader *reader, char *out_name, usize out_capacity);
+void platform_dir_close(PlatformDirReader *reader);
+
 /* ---------------------------------------------------------------- */
 /* Stage 5 Phase A Task 3: write-side PAL. The POSIX and Win32       */
 /* implementations share the durability contract below.              */

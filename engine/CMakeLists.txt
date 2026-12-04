@@ -2841,7 +2841,7 @@ if(ENGINE_BUILD_TESTS)
     engine_link_rhi_backend(test_vulkan)
 endif()
 
-add_executable(packer tools/packer.c src/platform/platform_fs.c)
+add_executable(packer tools/packer.c tools/pak_tree.c src/platform/platform_fs.c)
 target_include_directories(packer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
     target_compile_options(packer PRIVATE -Wno-format-truncation)
@@ -2969,7 +2969,7 @@ add_executable(trace_merge tools/trace_merge.c src/core/trace_merge.c
 target_include_directories(trace_merge PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 # Verification tool: mounts a .pak via VFS and compares against source files
-add_executable(verify_pak tools/verify_pak.c src/asset/vfs.c src/core/log.c
+add_executable(verify_pak tools/verify_pak.c tools/pak_tree.c src/asset/vfs.c src/core/log.c
     src/platform/platform_fs.c)
 target_include_directories(verify_pak PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -8127,6 +8127,19 @@ endif()
     target_link_libraries(test_break_version PRIVATE m)
     add_test(NAME test_break_version COMMAND test_break_version)
 
+    # Tool-only recursive traversal shares the PAL implementation but keeps
+    # its own fault-injection executable; production has no test globals.
+    add_executable(test_pak_tree tests/test_pak_tree.c tools/pak_tree.c
+        src/platform/platform_fs.c)
+    target_include_directories(test_pak_tree PRIVATE ${TEST_INCLUDE_DIRS})
+    target_link_libraries(test_pak_tree PRIVATE m)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_definitions(test_pak_tree PRIVATE PAK_TREE_TEST_WRAP_FS=1)
+        target_link_options(test_pak_tree PRIVATE "-Wl,--wrap=readdir")
+    endif()
+    add_test(NAME test_pak_tree COMMAND test_pak_tree)
+    set_tests_properties(test_pak_tree PROPERTIES LABELS "headless;asset;platform")
+
     # Stage 5 Phase A Task 3: write-side PAL (PlatformAtomicWriter /
     # platform_mkdir / platform_file_size). platform_fs.c's single production
     # owner is the engine target; this test compiles the TU inline (the
@@ -8137,7 +8150,7 @@ endif()
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_definitions(test_platform_fs_write PRIVATE KERNEL_TEST_WRAP_FS=1)
         target_link_options(test_platform_fs_write PRIVATE
-            "-Wl,--wrap=fsync" "-Wl,--wrap=rename")
+            "-Wl,--wrap=fsync" "-Wl,--wrap=rename" "-Wl,--wrap=readdir")
     endif()
     add_test(NAME test_platform_fs_write COMMAND test_platform_fs_write)
     set_tests_properties(test_platform_fs_write PROPERTIES LABELS "headless;platform")

@@ -139,6 +139,23 @@ if(NOT rc EQUAL 0 OR NOT out MATCHES "(^|\n)1 pak entries")
         "explicit hidden file did not roundtrip under its basename (${rc}): ${out}${err}")
 endif()
 
+# The initial verify source path is checked before any OS scan. An overlong
+# argument must fail because it was rejected as a path, not accidentally fail
+# later because a truncated directory happened not to open.
+string(REPEAT "v" 1100 verify_long_component)
+set(verify_long_source "${WORK}/${verify_long_component}")
+execute_process(COMMAND ${TOOL_RUNNER} "${VERIFY}" "${WORK}/explicit-hidden.pak"
+                        "${verify_long_source}"
+                RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(rc EQUAL 0)
+    message(FATAL_ERROR "verify_pak accepted an overlong initial source path: ${out}${err}")
+endif()
+if(NOT err MATCHES "FAIL: path too long")
+    message(FATAL_ERROR
+        "verify_pak did not report the checked initial path truncation: ${out}${err}")
+endif()
+message(STATUS "verify initial source-path truncation is fail-closed: RUN")
+
 # A source file removed after packing leaves an orphan entry in the pak.
 file(REMOVE "${WORK}/src/sub/b.lua")
 execute_process(COMMAND ${TOOL_RUNNER} "${VERIFY}" "${WORK}/out.pak" "${WORK}/src"
