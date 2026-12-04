@@ -1,6 +1,6 @@
 /**
  * @file my_pal_screen.c
- * @brief QNX Screen PAL port: RGBA8888 software windows and a Screen loop.
+ * @brief QNX Screen PAL port: RGBX8888 software windows and a Screen loop.
  */
 #include "mypal/screen/my_pal_screen.h"
 #include "myui/my_ui_command_internal.h"
@@ -193,7 +193,10 @@ static uint32_t screen_lcd_height(my_lcd_t* lcd) {
 
 static my_pixel_format_t screen_lcd_format(my_lcd_t* lcd) {
   (void)lcd;
-  return MY_PIXEL_FORMAT_RGBA8888;
+  /* SCREEN_FORMAT_RGBX8888 is a packed 0xXXRRGGBB word (Qt QNX plugin
+   * qqnxbuffer.cpp maps it to QImage::Format_RGB32); on little-endian memory
+   * that is bytes B,G,R,X, i.e. MY_PIXEL_FORMAT_BGRA8888. */
+  return MY_PIXEL_FORMAT_BGRA8888;
 }
 
 static my_ret_t screen_lcd_restore(my_screen_lcd_t* x) {
@@ -281,7 +284,7 @@ static my_ret_t screen_lcd_prepare(my_screen_lcd_t* x, screen_buffer_t buffer) {
   }
   mem = my_lcd_mem_create_from_buffer(
       w->pal->allocator, (uint32_t)w->width, (uint32_t)w->height,
-      MY_PIXEL_FORMAT_RGBA8888, pixels, (uint32_t)stride);
+      MY_PIXEL_FORMAT_BGRA8888, pixels, (uint32_t)stride);
   if (mem == NULL) return MY_RET_OOM;
   slot->buffer = buffer;
   slot->mem = mem;
@@ -616,7 +619,7 @@ static my_pal_window_t* screen_pal_window_create(my_pal_t* pal, int32_t width,
   my_screen_pal_t* p = (my_screen_pal_t*)pal;
   my_screen_window_t* w;
   int size[2];
-  int format = SCREEN_FORMAT_RGBA8888;
+  int format = SCREEN_FORMAT_RGBX8888;
   int usage = SCREEN_USAGE_READ | SCREEN_USAGE_WRITE;
   int visible = 0;
   if (p == NULL || !screen_size_supported(width, height)) return NULL;

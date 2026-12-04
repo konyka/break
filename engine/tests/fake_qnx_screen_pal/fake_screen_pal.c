@@ -225,6 +225,29 @@ bool fake_screen_displayed_pixel(screen_window_t win, int x, int y, uint8_t out[
     return ok;
 }
 
+bool fake_screen_displayed_rgba(screen_window_t win, int x, int y, uint8_t *r,
+                                uint8_t *g, uint8_t *b, uint8_t *a)
+{
+    bool ok = false;
+    uint32_t word = 0u;
+    int format = 0;
+    pthread_mutex_lock(&g_lock);
+    if (window_live_locked(win) && win->displayed != NULL && x >= 0 && y >= 0 &&
+        x < win->displayed_size[0] && y < win->displayed_size[1]) {
+        memcpy(&word, win->displayed + ((size_t)y * (size_t)win->displayed_size[0] +
+                                        (size_t)x) * 4u, 4u);
+        format = win->format;
+        ok = true;
+    }
+    pthread_mutex_unlock(&g_lock);
+    if (!ok) return false;
+    if (r != NULL) *r = (uint8_t)(word >> 16);
+    if (g != NULL) *g = (uint8_t)(word >> 8);
+    if (b != NULL) *b = (uint8_t)word;
+    if (a != NULL) *a = format == SCREEN_FORMAT_RGBX8888 ? 0xFFu : (uint8_t)(word >> 24);
+    return true;
+}
+
 int screen_create_context(screen_context_t *pctx, int flags)
 {
     screen_context_t ctx;
@@ -497,7 +520,8 @@ int screen_create_window_buffers(screen_window_t win, int count)
     if (count <= 0 || count > FAKE_BUFFER_MAX) return fake_fail(EINVAL);
     pthread_mutex_lock(&g_lock);
     if (!window_live_locked(win) || win->buffer_count > 0 ||
-        win->format != SCREEN_FORMAT_RGBA8888) {
+        (win->format != SCREEN_FORMAT_RGBA8888 &&
+         win->format != SCREEN_FORMAT_RGBX8888)) {
         result = EINVAL;
     } else {
         int width = win->buffer_size[0] > 0 ? win->buffer_size[0] : win->size[0];

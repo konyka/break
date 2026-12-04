@@ -297,10 +297,12 @@ TEST(screen_history_survives_alternating_damage)
       stride = my_lcd_get_stride(lcd);
       valid = pixels != NULL && stride >= 48u * 4u && pixels[0] == 16u;
       for (region = 0u; valid && region < 2u; ++region) {
+        static const uint32_t bgra_from_rgba[4] = {2u, 1u, 0u, 3u};
         size_t offset = (size_t)regions[region].y * stride +
                         (size_t)regions[region].x * 4u;
         for (channel = 0u; valid && channel < 4u; ++channel) {
-          valid = pixels[offset + channel] == colors[region][channel];
+          valid = pixels[offset + channel] ==
+                  colors[region][bgra_from_rgba[channel]];
         }
       }
       if (!valid) {
@@ -322,6 +324,53 @@ TEST(screen_history_survives_alternating_damage)
   CHECK(content_errors == 0u);
   CHECK(rect_errors == 0u);
   CHECK(my_pal_screen_test_post_count(window) == 10u);
+  if (window != NULL) my_pal_window_destroy(window);
+  if (pal != NULL) my_pal_destroy(pal);
+}
+
+TEST(screen_red_fill_lands_as_packed_argb_bytes)
+{
+  /* Screen RGBA8888/RGBX8888 buffers hold packed 0xAARRGGBB / 0xXXRRGGBB
+   * words (Qt QNX plugin qqnxbuffer.cpp); on little-endian memory that is
+   * bytes B,G,R,A. A red clear must land as byte[0]=B=0, byte[2]=R=0xFF and
+   * decode as opaque red. Based on Qt QNX plugin source, not yet verified
+   * on a target. */
+  const my_rect_t full = {0, 0, SCREEN_TEST_WIDTH, SCREEN_TEST_HEIGHT};
+  my_pal_t* pal = my_pal_create(NULL);
+  my_pal_window_t* window = NULL;
+  my_lcd_t* lcd = NULL;
+  uint8_t pixel[4] = {0u, 0u, 0u, 0u};
+  uint8_t rgba[4] = {0u, 0u, 0u, 0u};
+  bool read = false;
+  bool decoded = false;
+  CHECK(pal != NULL && my_pal_screen_native_context(pal) != NULL);
+  if (pal != NULL) {
+    window = my_pal_window_create(pal, SCREEN_TEST_WIDTH, SCREEN_TEST_HEIGHT,
+                                  "myui Screen red fill");
+    CHECK(window != NULL);
+  }
+  if (window != NULL && my_pal_window_show(window) == MY_RET_OK) {
+    lcd = my_pal_window_get_lcd(window);
+    CHECK(lcd != NULL);
+  }
+  if (lcd != NULL && my_lcd_begin_frame(lcd, NULL) == MY_RET_OK) {
+    CHECK(my_lcd_fill_rect(lcd, &full,
+                           my_color_rgba(0xFFu, 0u, 0u, 0xFFu)) == MY_RET_OK);
+    CHECK(my_lcd_end_frame(lcd) == MY_RET_OK);
+    read = fake_screen_displayed_pixel(
+        (screen_window_t)my_pal_screen_native_window(window), 4, 5, pixel);
+    decoded = fake_screen_displayed_rgba(
+        (screen_window_t)my_pal_screen_native_window(window), 4, 5, &rgba[0],
+        &rgba[1], &rgba[2], &rgba[3]);
+  }
+  CHECK(read && decoded);
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+  CHECK(pixel[0] == 0u);     /* B */
+  CHECK(pixel[1] == 0u);     /* G */
+  CHECK(pixel[2] == 0xFFu);  /* R */
+#endif
+  CHECK(rgba[0] == 0xFFu && rgba[1] == 0u && rgba[2] == 0u);
+  CHECK(rgba[3] == 0xFFu);
   if (window != NULL) my_pal_window_destroy(window);
   if (pal != NULL) my_pal_destroy(pal);
 }
@@ -435,6 +484,7 @@ int main(void)
   printf("=== Running Tests ===\n");
   RUN_TEST(screen_damage_and_buffer_reuse);
   RUN_TEST(screen_history_survives_alternating_damage);
+  RUN_TEST(screen_red_fill_lands_as_packed_argb_bytes);
   RUN_TEST(screen_present_throughput);
   printf("\n=== Results: %d passed, %d failed, %d total ===\n",
          g_test_pass, g_test_fail, g_test_count);

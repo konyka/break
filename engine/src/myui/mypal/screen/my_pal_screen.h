@@ -1,6 +1,6 @@
 /**
  * @file my_pal_screen.h
- * @brief QNX Screen PAL port: software RGBA8888 windows and a Screen loop.
+ * @brief QNX Screen PAL port: software RGBX8888 windows and a Screen loop.
  *
  * Minimal port (P7): two Screen render buffers per window behind a CPU
  * shadow, non-blocking dequeue/post with damage rects, run/quit/post_event/

@@ -4,7 +4,8 @@
  * PAL host simulation. Models contexts, windows, double render buffers with
  * dequeue/post/enqueue states, a displayed image that is only updated inside
  * posted dirty rects, and a per-context event queue whose screen_get_event
- * blocks until an event arrives or the timeout (nanoseconds) expires. */
+ * blocks until an event arrives or the timeout (nanoseconds) expires.
+ * Buffer bytes are packed native-endian 32-bit words (see screen/screen.h). */
 
 #include <screen/screen.h>
 
@@ -60,5 +61,10 @@ int fake_screen_live_events(void);
 int fake_screen_live_buffer_sets(void);
 int fake_screen_pending_events(screen_context_t ctx);
 
-/* Copy one displayed RGBA pixel; false outside the displayed image. */
+/* Copy the four raw memory bytes of one displayed pixel; false outside the
+ * displayed image. */
 bool fake_screen_displayed_pixel(screen_window_t win, int x, int y, uint8_t out[4]);
+/* Decode one displayed pixel as the packed native-endian 0xAARRGGBB /
+ * 0xXXRRGGBB word the window format describes; alpha is 0xFF for RGBX8888. */
+bool fake_screen_displayed_rgba(screen_window_t win, int x, int y, uint8_t *r,
+                                uint8_t *g, uint8_t *b, uint8_t *a);

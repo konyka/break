@@ -15,7 +15,7 @@ TEST(screen_window_lifecycle_and_double_buffer)
   expect_native_buffer_count(2);
   ASSERT_EQ(screen_get_window_property_iv(native_window(),
                                           SCREEN_PROPERTY_FORMAT, &format), 0);
-  ASSERT_EQ(format, SCREEN_FORMAT_RGBA8888);
+  ASSERT_EQ(format, SCREEN_FORMAT_RGBX8888);
   ASSERT_EQ(screen_get_window_property_iv(native_window(),
                                           SCREEN_PROPERTY_USAGE, &usage), 0);
   ASSERT_EQ(usage & (SCREEN_USAGE_READ | SCREEN_USAGE_WRITE),
@@ -30,7 +30,7 @@ TEST(screen_window_lifecycle_and_double_buffer)
   ASSERT_NOT_NULL(lcd);
   ASSERT_EQ(my_lcd_get_width(lcd), 320u);
   ASSERT_EQ(my_lcd_get_height(lcd), 180u);
-  ASSERT_EQ(my_lcd_get_format(lcd), MY_PIXEL_FORMAT_RGBA8888);
+  ASSERT_EQ(my_lcd_get_format(lcd), MY_PIXEL_FORMAT_BGRA8888);
 
   ASSERT_EQ(my_lcd_begin_frame(lcd, NULL), MY_RET_OK);
   fill_frame(lcd, 0x40u);

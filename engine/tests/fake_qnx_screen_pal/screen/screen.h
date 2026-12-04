@@ -62,8 +62,12 @@ enum {
     SCREEN_FLAG_DISPLACEMENT_VALID = 1 << 2
 };
 
+/* Packed native-endian 32-bit words: RGBA8888 = 0xAARRGGBB, RGBX8888 =
+ * 0xXXRRGGBB (Qt QNX plugin qqnxbuffer.cpp maps them to
+ * QImage::Format_ARGB32_Premultiplied / Format_RGB32). */
 enum {
-    SCREEN_FORMAT_RGBA8888 = 8
+    SCREEN_FORMAT_RGBA8888 = 8,
+    SCREEN_FORMAT_RGBX8888 = 9
 };
 
 enum {
