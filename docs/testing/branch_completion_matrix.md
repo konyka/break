@@ -227,3 +227,11 @@ exit 0；**8 PASS、0 SKIP、0 FAIL、0 Not Run**，总测试时间 149.08 秒�
 - **4GiB 总偏移未动态覆盖**，不得由小文件或 RLIMIT 测试推断。**OPEN/ENUM/stat 进一步 fail-closed 保持 OPEN**：packer 的 OPEN/ENUM/分类/大小查询失败仍可静默跳过，verify 的 ENUM/分类失败仍不传播；该限制在后续独立项目及任何分支退役后都必须保留。
 
 本地未 push、未 merge、未删除 `feat/platform-abstraction`。控制器仍须取得原生 Windows focused 和全分支评审结果，之后才按总设计执行普通合入、实际 CI 记录和退役；QNX 分支门禁不被本节替代。
+
+## 工具 PAL 合入与 `feat/platform-abstraction` 退役（2026-12-05）
+
+- 原生 CI 首次 run `47294759682` 暴露三类测试合同错误（旧 CMake 的 `IN_LIST`、macOS `/tmp` 符号链接导致的 1023 字节夹具、Windows 不可创建的 `...` 文件名与错误的空目录假设），由 `e878d654` 修正，详见 `docs/testing/resource_tools_pal.md`“原生 CI 修正”。
+- 修正后验证 run `47372887804`：25 success、3 skipped、0 failure；Windows MSVC/Clang/Clang ASan/MinGW 与 macOS Metal/MoltenVK 全部 success。本机普通全套 502 项 0 失败（4 个既有 SKIP）。
+- 正式分支 `resource-tools-pal` 以普通 merge 进入 `master`；一次性 workflow 提交 `bbcec2f0` 只存在于已删除的验证分支，未进入主线。
+- `4a137307` / `2ce714d5` 的有效意图由 `67f509f5`、`3bba0875`、`1cb427a7`、`7ddcac43`、`85bf24ab`、`e878d654` 重实现，`feat/platform-abstraction` 其余提交已在上表标为 EQUIVALENT/SUPERSEDED/PORT 完成，因此本地与远端历史分支删除。
+- 保留限制：**4GiB 总偏移未动态覆盖**；**OPEN/ENUM/stat 进一步 fail-closed 仍为 OPEN**；`test_packer_windows_file_symlink` 实测为 PASS 还是权限 SKIP 未知；Win32 `FindNextFileA` 动态故障注入 NOT RUN。

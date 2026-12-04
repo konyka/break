@@ -259,4 +259,20 @@ Minor 同步收口：`platform_path_kind` 的 dangling ERROR 仅指 POSIX，Win3
 | Windows MSVC、Clang、Clang ASan、MinGW：`test_platform_fs_write.c:223` 无法创建 `...` | Win32 会去掉文件名尾部的点，`...` 不是合法文件名 | Windows 使用 `..triple`，POSIX 仍使用 `...`；两平台都验证只排除精确的 `.`/`..` |
 | 同上：`test_platform_fs_write.c:341` 空目录 open 不是 ERROR | 原合同假设错误：`FindFirstFileA` 对空目录返回 `.`/`..`，open 成功 | 测试改为 `dir_reader_empty_directory_opens_then_ends`，两平台都断言 open OK 后 next END；`platform_fs.h` 注释同步 |
 
-macOS 根因来自 CI 报错位置与 macOS `/tmp` 布局的推断；本机无法登录实体 macOS（SSH 连接被对端关闭），修正需由验证分支重跑的 macOS lane 确认。本机 Linux normal、ASan、UBSan 的 `test_pak_tree`、`test_platform_fs_write`、`test_packer_roundtrip`、`test_packer_write_failure` 均为 4/4 PASS。
+macOS 根因来自 CI 报错位置与 macOS `/tmp` 布局的推断；本机无法登录实体 macOS（SSH 连接被对端关闭），因此以重跑的原生 macOS lane 作为确认。本机 Linux normal、ASan、UBSan 的 `test_pak_tree`、`test_platform_fs_write`、`test_packer_roundtrip`、`test_packer_write_failure` 均为 4/4 PASS。
+
+### 修正后的原生 CI 结果
+
+验证分支提交 `978b170a`（正式修复 `e878d654` 加一次性 workflow 触发提交，后者不进入主线）触发 CI run `47372887804`：**25 success、3 skipped、0 failure**。三个 skipped 与主线 P5 CI 相同（Steam Deck 实机 GPU、D3D12 GPU runtime、Proton 参考 lane）。前一次 run `47369331689` 中 Windows 四条 lane 与 macOS Metal 已转绿，但 macOS MoltenVK、iOS 和 macOS Redis 三条 lane 未分配到 runner、零步骤即被取消，因此重新触发而不是引用该次结果。
+
+| lane | job | 结果 |
+|---|---|---|
+| Windows + MSVC (headless) | `145180199044` | success |
+| Windows + Clang (headless) | `145180199381` | success |
+| Windows + Clang ASan (headless) | `145180199882` | success |
+| Windows + MinGW GCC (headless) | `145180199551` | success |
+| Windows + Clang (win32 native surface) | `145180200000` | success |
+| macOS native Metal (Clang) | `145180199812` | success |
+| macOS Cocoa + MoltenVK (Clang) | `145180199340` | success |
+
+Windows headless lane 运行 `ctest -LE "graphics|gpu|audio_device"`，包含 `test_platform_fs_write`、`test_pak_tree`、`test_packer_roundtrip`、`test_packer_write_failure` 和原生专用 `test_packer_windows_file_symlink`。CI 只输出失败项，收据也不含逐项结果，所以 **`test_packer_windows_file_symlink` 是实际 PASS 还是权限 SKIP 无法从本次证据区分**；可以确认的是它没有 FAIL。Win32 `FindNextFileA` 非结束错误的动态故障注入仍为 NOT RUN。4GiB 总偏移和 OPEN/ENUM/stat 进一步 fail-closed 两项限制保持不变。
