@@ -133,14 +133,14 @@ Step 2 共输出 59 个“分支/提交”映射（58 个不同提交；`767f6bf
 | 同分支 / `29edc295e5bb` QNX receipts | PORT | P10 按当前提交重写收据 | 静态：只改 `Implementation_Status.md`、`qnx_compat.md`，历史收据不能直接当当前 PASS；PLANNED |
 | 同分支 / `7347d01f6fb4` timer correctness/perf | PORT | P5 `time.c`、`my_timer.c` 已由 `1c225a49`、`8a6c0fc6`、`a0898226`、`af6c7d88`、`02ad80e6` 重实现；P10 真实目标/性能收据保留 | P5 时钟 normal/ASan/UBSan/TSan 各 2/2；timer normal/ASan/UBSan 各 3/3，64 active 头删 64→0，OOM/lease 重入及提交期 fire 回归通过；旧 workflow 不移植，真实 QNX NOT RUN |
 | 同分支 / `26e137322e89` master merge | PORT | 不移植 merge 节点；第一父内容按 P5/P10 | 静态：第二父 `2584a56e024b` 为主线祖先（exit 0），第一父链的 WSI/timer 项已逐行映射；PLANNED |
-| 同分支 / `6c3efb7e7853` native Screen PAL | PORT | P5 软件 canvas/正确性由 `c265b6eb`、`d26a72ae`、`2f3f1462` 重实现；P6 Screen 窗口部分由 `c6b9da64` 重实现；P7 最小 PAL、P10 文档保留 | P5 soft raster/chart normal/ASan/UBSan focused 通过；P6 Screen 窗口（可取消关闭、失败清理、标题 false、输入）宿主模拟 normal/ASan/UBSan 各 9/9（含 `_vk` 变体）；P6b 剩余项已完成：输入/关闭来源过滤 `5f263fee`、可取消 manager close `879f1a36`、resize→WSI RESIZED `20d2279c`、显示器枚举与 DPI `50be5a06`，宿主模拟两个变体各 21/21；myui Screen PAL 未移植，P7/P10 PLANNED，真实 QNX NOT RUN |
+| 同分支 / `6c3efb7e7853` native Screen PAL | PORT | P5 软件 canvas/正确性由 `c265b6eb`、`d26a72ae`、`2f3f1462` 重实现；P6 Screen 窗口部分由 `c6b9da64` 重实现，P6b 剩余项由 `5f263fee`、`879f1a36`、`20d2279c`、`50be5a06` 重实现；P7 最小软件 myui Screen PAL（生命周期/清理、RGBA8888 双 buffer + CPU shadow + dirty 并集、非阻塞 dequeue/post 与恢复、事件循环、输入）由 `84f4846d`、`d561b28c`、`2ea2c40b`、`153337c4` 重实现；P10 文档保留 | P5 soft raster/chart normal/ASan/UBSan focused 通过；P6 Screen 窗口宿主模拟 normal/ASan/UBSan 各 9/9；P6b 宿主模拟两个变体各 21/21；P7 六个 `*_sim` 套件（假 Screen 服务）加 RGBA8888/dirty 并集测试 normal/ASan/UBSan 各 8/8、TSan 3/3，12 个 PAL 变异全被捕获，normal 全量 524/524（4 既有 SKIP）；连接真实服务的六个 P7 套件仅 QNX 注册，真实 QNX NOT RUN，P10 PLANNED |
 | 同分支 / `02c68b7e0617` master merge | PORT | 不移植 merge 节点；第一父内容按 P5–P7/P10 | 静态：第二父 `7b6e7738b6f4` 为主线祖先（exit 0），第一父 `6c3efb7e7853` 已单列 PORT；PLANNED |
 | 同分支 / `71049ed0e20f` master merge | PORT | 不移植 merge 节点；继承项仍按 P5–P10 | 静态：第二父 `e92ac1bcd251` 为主线祖先（exit 0），本节点无新的非 merge 提交，第一父链已逐项映射；PLANNED |
 | 同分支 / `d5b811ee2a08` portability/validation | PORT | P5 crash 由 `b4a733b7`、`e602795a` 重实现；P9 target/toolchain、P10 文档保留 | QNX crash HOST SIM 0/4 RED→4/4 GREEN，五次 IGN/mask/fd/宏隔离变异门通过；normal/ASan/UBSan 各 3/3，正式库 1TU/0依赖/39符号；真实 QNX 与 P9/P10 NOT RUN/PLANNED |
 | 同分支 / `a5e5cda7ebc9` master merge | PORT | 不移植 merge 节点；第一父内容按 P5/P9/P10 | 静态：第二父 `a647cc8e1b09` 为主线祖先（exit 0），第一父 `d5b811ee2a08` 已单列 PORT；PLANNED |
 | 同分支 / `e3dcadbb8b11` master merge | PORT | 不移植 merge 节点；继承项仍按 P5–P10 | 静态：第二父 `b8a36b65dca0` 为主线祖先（exit 0），本节点无新的非 merge 提交；PLANNED |
 | 同分支 / `463d717fe333` Windows clock for timer tests | PORT | P5 timer 使用当前跨平台 clock/测试设施；P10 目标主机边界保留 | Linux wrap pending/stress/window_manager 均通过；旧专用 QNX timer Windows 接线不原样移植。主 CI run `47274105539` 的 Windows lanes 已成功，覆盖当前共享测试路径；真实 QNX 与其他目标性能 NOT RUN |
-| 同分支 / `678797648ae3` compat gates | PORT | P5 async/GL/FPS 由 `21cf4d34`、`bea856f8`、`25adb930` 重实现；P6 Vulkan 配置门由 `c6b9da64` 重实现；P7 Screen PAL、P8 post/recovery、P9 可选能力/工具链、P10 文档保留 | async 四配置各 3/3（257 RED→1024 GREEN）；真实 GL 三配置各 2/2、32/32 生命周期；FPS 三配置各 2/2；P6 `test_qnx_rhi_backend_gate` 8 个 `CMAKE_SYSTEM_NAME=QNX` 嵌套配置加 1 次重配置 normal/ASan/UBSan 均通过；lod 优化和降低日志级别不移植，X11 测试不移植，P7–P10 PLANNED，真实 QNX NOT RUN |
+| 同分支 / `678797648ae3` compat gates | PORT | P5 async/GL/FPS 由 `21cf4d34`、`bea856f8`、`25adb930` 重实现；P6 Vulkan 配置门由 `c6b9da64` 重实现；P7 部分（KEY_CAP Unicode、相对指针、进程内剪贴板、非原生 IME 状态、mutex 队列与有界批处理）由 `153337c4` 重实现；P8 post/recovery、P9 GLES/ANGLE、IPC、cursor 与工具链、P10 文档保留 | async 四配置各 3/3（257 RED→1024 GREEN）；真实 GL 三配置各 2/2、32/32 生命周期；FPS 三配置各 2/2；P6 `test_qnx_rhi_backend_gate` normal/ASan/UBSan 均通过；P7 部分见上一行 `6c3efb7e7853`（宿主模拟）；lod 优化和降低日志级别不移植，X11 测试不移植，P8–P10 PLANNED，真实 QNX NOT RUN |
 | 同分支 / `ebf2cb76f676` Windows clock merge | PORT | P5/P10；不移植 merge 节点 | 静态：第二父 `463d717fe333` 是本表 PORT 提交而非主线祖先，第一父 `678797648ae3` 已单列；PLANNED |
 | 同分支 / `e4474a5199ad` QNX tests on Windows | PORT | P9 测试兼容层；P10 主机/目标边界 | 静态：只改 crash/Lua 测试、`test_qnx_arm_runtime.py`、`test_qnx_spawn.h`；P9/P10 PLANNED，不能写成 QNX 目标 PASS |
 
@@ -247,3 +247,15 @@ exit 0；**8 PASS、0 SKIP、0 FAIL、0 Not Run**，总测试时间 149.08 秒�
 - P6 剩余项（输入/关闭来源过滤与外窗句柄释放、项目私有 manager close、resize→WSI、显示器与 DPI、`BREAK_VK_HEADLESS_SURFACE` 显式开关）由 `5f263fee`、`879f1a36`、`20d2279c`、`50be5a06`、`c3186e3a` 与评审修复 `70899431` 重实现，`master` 以 fast-forward 合入。
 - 证据：本地 normal 518/518（4 个既有 SKIP），ASan/UBSan focused 27/27；原生 CI run `47402746030` 25 success、3 skipped、0 failure。
 - 真实 QNX 仍 NOT RUN；首要目标机核对项是事件 `SCREEN_PROPERTY_WINDOW` 对本窗口是否返回同一句柄（见 `docs/qnx_compat.md` §12.z）。
+
+## QNX P7 本地完成（2026-12-05，分支 `qnx-p7-screen-pal`，未 push/merge）
+
+- `6c3efb7e7853` 的最小 myui Screen PAL 与 `678797648ae3` 中的 P7 部分已由 `84f4846d`、`d561b28c`、`2ea2c40b`、`153337c4` 重实现；GLES/ANGLE、IPC、cursor 仍属 P9，Vulkan post/recovery 属 P8，收据重写属 P10。
+- 证据：宿主模拟 focused normal/ASan/UBSan 各 8/8、TSan 3/3，normal 全量 524/524（4 个既有 SKIP）；连接真实 screen 服务的套件与 QNX 交叉编译 NOT RUN（详见 `docs/qnx_compat.md` §13）。
+- 独立评审修复（`a99490ac`…`fd32b3c2`，详见 `docs/qnx_compat.md` §13.6）：sim 与 `MYUI_PAL` 解耦（wayland 配置树 0/6→6/6）；QNX 真实服务只注册 runtime/E2E；像素改为 RGBX8888 + `MY_PIXEL_FORMAT_BGRA8888` 并撤回共享 `MY_PIXEL_FORMAT_RGBA8888`（revert `84f4846d`）；外窗句柄释放、SYM/CAP 键盘、标准 manager close subtype 与滚轮取反（后两项同时改 `window_screen.c`）、SOURCE_POSITION、原生事件排空、按 buffer 缺失 damage 恢复。focused（`mypal_screen|myui_screen_e2e|vgcanvas_backend|myui_window_manager|screen_simulated`）normal/ASan/UBSan/TSan 各 10/10。语义基于 Qt QNX 插件源码，目标机 NOT RUN。
+
+## QNX P7 合入（2026-12-05）
+
+- 最小软件 myui Screen PAL 由 `2ea2c40b`、`153337c4` 与评审修复（`a99490ac` 至 `364e7b65`）以及 CI 修正 `e5f7d077` 重实现，以普通 merge 合入 `master`。共享 myr 的 RGBA8888 改动 `84f4846d` 已由 `aa6caa48` 完整回退，共享 myr 文件与主线一致。
+- 证据：本地 normal 全量 524/524（4 个既有 SKIP），normal/ASan/UBSan/TSan focused 各 10/10；原生 CI run `47431464166` 25 success、3 skipped、0 failure（首轮 `47428466574` 的两条 macOS 失败为宿主定时精度预算，已改为仅 Linux 强制）。
+- 字节序、SYM/CAP、滚轮方向、manager subtype 依据 Qt QNX 插件源码，真实 QNX NOT RUN；GLES/ANGLE、IPC、cursor 属 P9，myui Vulkan 挂载属 P8。

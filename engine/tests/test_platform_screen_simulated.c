@@ -453,7 +453,9 @@ TEST(screen_pointer_and_keyboard_reach_input_state)
     ASSERT_EQ(platform_poll(platform), PLATFORM_EVENT_NONE);
     ASSERT_FLOAT_EQ(input->mouse_x, 12.0f, 0.001f);
     ASSERT_FLOAT_EQ(input->mouse_y, 34.0f, 0.001f);
-    ASSERT_FLOAT_EQ(input->scroll_dy, 2.0f, 0.001f);
+    /* Raw Screen MOUSE_WHEEL is positive for wheel-down (the Qt QNX plugin
+     * negates it); engine scroll_dy is positive for wheel-up like Win32. */
+    ASSERT_FLOAT_EQ(input->scroll_dy, -2.0f, 0.001f);
     ASSERT_TRUE(input_key_down(input, INPUT_MOUSE_LEFT));
     ASSERT_TRUE(input_key_down(input, 256));
     fake_screen_push((ScriptedScreenEvent){.type = SCREEN_EVENT_KEYBOARD,
@@ -529,6 +531,29 @@ TEST(screen_manager_close_filters_source_and_subtype)
     fake_screen_push((ScriptedScreenEvent){.type = SCREEN_EVENT_MANAGER,
                                            .subtype = FAKE_SCREEN_MANAGER_CLOSE});
     ASSERT_EQ(platform_poll(platform), PLATFORM_EVENT_QUIT);
+    ASSERT_EQ(platform_poll(platform), PLATFORM_EVENT_QUIT);
+    platform_cancel_close(platform);
+    ASSERT_EQ(platform_poll(platform), PLATFORM_EVENT_NONE);
+    platform_destroy(platform);
+    assert_no_live_handles();
+}
+
+TEST(screen_standard_manager_close_subtype_is_cancellable)
+{
+    /* SCREEN_EVENT_MANAGER with SUBTYPE == SCREEN_EVENT_CLOSE is the stock
+     * window-manager close request (Qt QNX plugin handleManagerEvent). Not
+     * yet verified on a target. */
+    Platform *platform = screen_create_default();
+
+    ASSERT_NOT_NULL(platform);
+    fake_screen_push((ScriptedScreenEvent){.type = SCREEN_EVENT_MANAGER,
+                                           .source = FAKE_SCREEN_SOURCE_OTHER,
+                                           .subtype = SCREEN_EVENT_CLOSE});
+    fake_screen_push((ScriptedScreenEvent){.type = SCREEN_EVENT_MANAGER,
+                                           .subtype = SCREEN_EVENT_POINTER});
+    ASSERT_EQ(platform_poll(platform), PLATFORM_EVENT_NONE);
+    fake_screen_push((ScriptedScreenEvent){.type = SCREEN_EVENT_MANAGER,
+                                           .subtype = SCREEN_EVENT_CLOSE});
     ASSERT_EQ(platform_poll(platform), PLATFORM_EVENT_QUIT);
     platform_cancel_close(platform);
     ASSERT_EQ(platform_poll(platform), PLATFORM_EVENT_NONE);
@@ -863,6 +888,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(screen_input_from_other_windows_is_ignored);
     RUN_TEST(screen_close_of_other_windows_is_ignored);
     RUN_TEST(screen_manager_close_filters_source_and_subtype);
+    RUN_TEST(screen_standard_manager_close_subtype_is_cancellable);
     RUN_TEST(screen_size_change_resizes_wsi_surface);
     RUN_TEST(screen_monitor_enumerates_native_display_metadata);
     RUN_TEST(screen_monitor_dpi_falls_back_to_physical_size_then_96);

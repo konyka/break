@@ -1,6 +1,12 @@
 # myui 集成与 Break RHI 后端
 
-> **2.0.0 当前边界：** X11 support was removed; Linux only uses the native Wayland port. Valid `MYUI_PAL` values are `wayland`, `win32`, `cocoa`, and `dummy`; `x11` is a fail-closed legacy configuration. Vulkan remains the default RHI and OpenGL is the final fallback. Dated sections below are historical implementation and incident records: their X11/GLX commands, test counts, and conclusions are preserved as evidence, not current support claims.
+> **2.0.0 当前边界：** X11 support was removed; Linux only uses the native Wayland port. Valid `MYUI_PAL` values are `wayland`, `win32`, `cocoa`, `screen` (QNX only), and `dummy`; `x11` is a fail-closed legacy configuration. Vulkan remains the default RHI and OpenGL is the final fallback. Dated sections below are historical implementation and incident records: their X11/GLX commands, test counts, and conclusions are preserved as evidence, not current support claims.
+
+## QNX Screen 软件 PAL（2026-12-05）
+
+`MYUI_PAL=screen` 选择 `mypal/screen/my_pal_screen.c`，只能在 QNX 目标配置（其他系统 FATAL）。窗口是两个不透明 `SCREEN_FORMAT_RGBX8888` Screen render buffer 加一份 CPU shadow，LCD 格式为 `MY_PIXEL_FORMAT_BGRA8888`（打包 `0xXXRRGGBB`，小端内存 B,G,R,X；依据 Qt QNX 插件 `qqnxbuffer.cpp`，尚未在目标机验证）。取得 buffer 时只从 shadow 复制它错过的 damage，`end_frame` 只 post 本帧 dirty 包围盒，post 失败的 damage 与下一帧合并。dequeue/post 不阻塞，没有空闲 buffer 时 `my_lcd_begin_frame` 返回 `MY_RET_PENDING`，调用方在下一个 timer 或事件后重试。`my_window_paint` 以全部 dirty rect 的并集调用 `begin_frame`；这只影响 Screen PAL，其他 canvas/LCD 忽略 dirty 参数。
+
+能力边界：剪贴板只在 PAL 实例内（`my_pal_screen_clipboard_is_process_local()`）；没有系统 IME（`my_pal_screen_has_native_ime()` 为 false），IME 设置只记录状态；键盘按 Qt QNX 插件模型，文本只来自有效 SYM，可打印 ASCII 只作为 `MY_EVENT_KEY_DOWN`、其他字符只作为 `MY_EVENT_IME_COMMIT`；滚轮取反后以向上为正；没有 GL、Vulkan surface、cursor 形状或窗口移动，相应包装返回 NULL / `MY_RET_NOT_SUPPORTED`；scale 固定 1.0。非 QNX 宿主用假 Screen 服务编译真实 PAL 运行六个 `*_sim` 套件，sim 自带固定 Screen 的 `my_pal_create`，与 `MYUI_PAL` 无关；连接真实 screen 服务的只有 runtime 与 E2E 两个套件，只在 QNX 注册，尚未运行。详见 `docs/qnx_compat.md` §13。
 
 ## 声明式 UI：Compose + MVI（2026-11-13）
 

@@ -44,15 +44,15 @@ option(RULE_ENGINE_ENABLE_C11_PARALLEL "Enable the optional C11 rule match execu
 option(RULE_ENGINE_ENABLE_REDIS "Enable native Redis state provider (requires hiredis and a controlled integration service)" OFF)
 # MYUI_PAL option anchor
 set(MYUI_PAL "dummy" CACHE STRING
-    "myui PAL port: dummy | wayland | win32 | cocoa")
-set_property(CACHE MYUI_PAL PROPERTY STRINGS dummy wayland win32 cocoa)
-set(MYUI_PAL_VALID_VALUES dummy wayland win32 cocoa)
+    "myui PAL port: dummy | wayland | win32 | cocoa | screen")
+set_property(CACHE MYUI_PAL PROPERTY STRINGS dummy wayland win32 cocoa screen)
+set(MYUI_PAL_VALID_VALUES dummy wayland win32 cocoa screen)
 if(MYUI_PAL STREQUAL "x11")
     message(FATAL_ERROR "X11 support was removed; use native Wayland")
 endif()
 if(NOT MYUI_PAL IN_LIST MYUI_PAL_VALID_VALUES)
     message(FATAL_ERROR
-        "Unsupported MYUI_PAL='${MYUI_PAL}'; expected dummy, wayland, win32, or cocoa")
+        "Unsupported MYUI_PAL='${MYUI_PAL}'; expected dummy, wayland, win32, cocoa, or screen")
 endif()
 if(MYUI_PAL STREQUAL "win32" AND NOT WIN32)
     message(FATAL_ERROR "MYUI_PAL=win32 requires a Windows host")
@@ -62,6 +62,9 @@ if(MYUI_PAL STREQUAL "cocoa" AND NOT APPLE)
 endif()
 if(MYUI_PAL STREQUAL "wayland" AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
     message(FATAL_ERROR "MYUI_PAL=wayland requires a Linux/Wayland target")
+endif()
+if(MYUI_PAL STREQUAL "screen" AND NOT CMAKE_SYSTEM_NAME STREQUAL "QNX")
+    message(FATAL_ERROR "MYUI_PAL=screen requires QNX Screen")
 endif()
 
 set(RULE_ENGINE_REDIS_SOURCE_DIR "" CACHE PATH
@@ -2204,7 +2207,22 @@ elseif(MYUI_PAL STREQUAL "wayland")
         ${CMAKE_CURRENT_BINARY_DIR}/xdg-shell-protocol.c)
 endif()
 
+if(MYUI_PAL STREQUAL "screen")
+    if(NOT ENGINE_QNX_SCREEN OR NOT ENGINE_QNX_SCREEN_INCLUDE_DIR OR
+       NOT ENGINE_QNX_SCREEN_LIBRARY)
+        message(FATAL_ERROR "MYUI_PAL=screen requires QNX Screen headers and library")
+    endif()
+    list(APPEND MYUI_CORE_SOURCES src/myui/mypal/my_pal.c
+        src/myui/mypal/dummy/my_pal_dummy.c
+        src/myui/mypal/screen/my_pal_screen.c src/platform/time.c)
+endif()
+
 add_library(myui_core STATIC ${MYUI_CORE_SOURCES})
+if(MYUI_PAL STREQUAL "screen")
+    target_compile_definitions(myui_core PUBLIC MYUI_PAL_SCREEN=1)
+    target_include_directories(myui_core PUBLIC ${ENGINE_QNX_SCREEN_INCLUDE_DIR})
+    target_link_libraries(myui_core PUBLIC ${ENGINE_QNX_SCREEN_LIBRARY})
+endif()
 if(MYUI_PAL STREQUAL "win32" AND WIN32)
     target_compile_definitions(myui_core PUBLIC MYUI_PAL_WIN32=1)
     target_link_libraries(myui_core PUBLIC gdi32 user32 opengl32)
@@ -3969,6 +3987,82 @@ endif()
         # suppressions in test_vulkan_lsan.h; all other tests/options stay intact.
         set_tests_properties(test_myui_window_manager test_myui_vgcanvas_backend
             PROPERTIES ENVIRONMENT "VK_LOADER_DISABLE_DYNAMIC_LIBRARY_UNLOADING=1")
+    endif()
+
+    # myui QNX Screen PAL (P7). Real-service builds (MYUI_PAL=screen, QNX only)
+    # link libscreen; every other host compiles the real my_pal_screen.c
+    # against the fake Screen service in tests/fake_qnx_screen_pal.
+    set(MYUI_SCREEN_PAL_TESTS
+        runtime failures concurrency present e2e stability)
+    # Only runtime and e2e exercise the real libscreen; the other suites
+    # include tests/fake_qnx_screen_pal/fake_screen_pal.h and drive the fake
+    # service through its hooks, so they cannot compile against a real SDP.
+    # The real-service build (MYUI_PAL=screen, QNX only) registers just these.
+    set(MYUI_SCREEN_PAL_REAL_TESTS runtime e2e)
+    if(MYUI_PAL STREQUAL "screen")
+        foreach(_screen_pal_case IN LISTS MYUI_SCREEN_PAL_REAL_TESTS)
+            if(_screen_pal_case STREQUAL "e2e")
+                set(_screen_pal_name test_myui_screen_e2e)
+            else()
+                set(_screen_pal_name test_mypal_screen_${_screen_pal_case})
+            endif()
+            add_executable(${_screen_pal_name} tests/${_screen_pal_name}.c)
+            target_include_directories(${_screen_pal_name} PRIVATE
+                ${TEST_INCLUDE_DIRS} ${CMAKE_CURRENT_SOURCE_DIR}/src/myui
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+            target_compile_definitions(${_screen_pal_name} PRIVATE
+                MYUI_SCREEN_PAL_REAL_SERVICE=1)
+            target_link_libraries(${_screen_pal_name} PRIVATE myui_core m
+                Threads::Threads)
+            add_test(NAME ${_screen_pal_name} COMMAND ${_screen_pal_name})
+            set_tests_properties(${_screen_pal_name} PROPERTIES
+                LABELS "graphics;platform_runtime;myui_screen"
+                SKIP_RETURN_CODE 77 TIMEOUT 120)
+        endforeach()
+    elseif(NOT ENGINE_PLATFORM STREQUAL "qnx" AND
+           CMAKE_C_COMPILER_ID MATCHES "GNU|Clang" AND NOT WIN32)
+        # The sim dispatcher (screen_sim_pal.c) hardcodes the Screen port, so
+        # the sim never inherits myui_core's PUBLIC MYUI_PAL_* define and never
+        # dispatches my_pal_create() to the wrong port on the wayland/cocoa
+        # lanes. The shared my_pal.c and my_pal_dummy.c are deliberately NOT
+        # compiled here: that keeps the PAL selection out of this archive and
+        # avoids duplicate my_pal_create / my_pal_dummy_* symbols.
+        add_library(myui_screen_pal_sim STATIC
+            tests/fake_qnx_screen_pal/screen_sim_pal.c
+            src/myui/mypal/screen/my_pal_screen.c
+            src/platform/time.c
+            tests/fake_qnx_screen_pal/fake_screen_pal.c)
+        target_include_directories(myui_screen_pal_sim PUBLIC
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_qnx_screen_pal
+            ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/src/myui)
+        target_compile_definitions(myui_screen_pal_sim PUBLIC
+            MYUI_PAL_SCREEN=1 PRIVATE _POSIX_C_SOURCE=200809L)
+        target_link_libraries(myui_screen_pal_sim PUBLIC myui_core
+            Threads::Threads)
+        foreach(_screen_pal_case IN LISTS MYUI_SCREEN_PAL_TESTS)
+            if(_screen_pal_case STREQUAL "e2e")
+                set(_screen_pal_name test_myui_screen_e2e_sim)
+                set(_screen_pal_src tests/test_myui_screen_e2e.c)
+            else()
+                set(_screen_pal_name test_mypal_screen_${_screen_pal_case}_sim)
+                set(_screen_pal_src
+                    tests/test_mypal_screen_${_screen_pal_case}.c)
+            endif()
+            if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/${_screen_pal_src})
+                continue()
+            endif()
+            add_executable(${_screen_pal_name} ${_screen_pal_src})
+            target_include_directories(${_screen_pal_name} PRIVATE
+                ${TEST_INCLUDE_DIRS} ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+            target_compile_definitions(${_screen_pal_name} PRIVATE
+                _POSIX_C_SOURCE=200809L)
+            target_link_libraries(${_screen_pal_name} PRIVATE
+                myui_screen_pal_sim m)
+            add_test(NAME ${_screen_pal_name} COMMAND ${_screen_pal_name})
+            set_tests_properties(${_screen_pal_name} PROPERTIES
+                LABELS "headless;platform_contract;myui_screen"
+                TIMEOUT 120)
+        endforeach()
     endif()
 
     # Win32 headless contract for the desktop GL WGL pointer resolution.
