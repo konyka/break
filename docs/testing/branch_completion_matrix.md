@@ -252,3 +252,4 @@ exit 0；**8 PASS、0 SKIP、0 FAIL、0 Not Run**，总测试时间 149.08 秒�
 
 - `6c3efb7e7853` 的最小 myui Screen PAL 与 `678797648ae3` 中的 P7 部分已由 `84f4846d`、`d561b28c`、`2ea2c40b`、`153337c4` 重实现；GLES/ANGLE、IPC、cursor 仍属 P9，Vulkan post/recovery 属 P8，收据重写属 P10。
 - 证据：宿主模拟 focused normal/ASan/UBSan 各 8/8、TSan 3/3，normal 全量 524/524（4 个既有 SKIP）；连接真实 screen 服务的套件与 QNX 交叉编译 NOT RUN（详见 `docs/qnx_compat.md` §13）。
+- 独立评审修复（`a99490ac`…`fd32b3c2`，详见 `docs/qnx_compat.md` §13.6）：sim 与 `MYUI_PAL` 解耦（wayland 配置树 0/6→6/6）；QNX 真实服务只注册 runtime/E2E；像素改为 RGBX8888 + `MY_PIXEL_FORMAT_BGRA8888` 并撤回共享 `MY_PIXEL_FORMAT_RGBA8888`（revert `84f4846d`）；外窗句柄释放、SYM/CAP 键盘、标准 manager close subtype 与滚轮取反（后两项同时改 `window_screen.c`）、SOURCE_POSITION、原生事件排空、按 buffer 缺失 damage 恢复。focused（`mypal_screen|myui_screen_e2e|vgcanvas_backend|myui_window_manager|screen_simulated`）normal/ASan/UBSan/TSan 各 10/10。语义基于 Qt QNX 插件源码，目标机 NOT RUN。

@@ -1,3 +1,11 @@
+## P7 QNX Screen PAL 独立评审修复（2026-12-05）
+
+- **范围**：分支 `qnx-p7-screen-pal`，提交 `a99490ac`…`fd32b3c2`（未 push/merge）。QNX 语义依据 Qt QNX 插件源码（`qqnxbuffer.cpp`、`qqnxscreeneventhandler.cpp`、`qqnxrasterwindow.cpp`），**尚未在目标机验证**。
+- **Critical**：宿主 sim 改用固定 Screen 的 `screen_sim_pal.c`，不再继承 `myui_core` 的 PUBLIC `MYUI_PAL_*`（`-DMYUI_PAL=wayland` 树 0/6→6/6）；`MYUI_PAL=screen` 只注册 runtime/E2E，四个假服务套件在 `MYUI_SCREEN_PAL_REAL_SERVICE` 下 `#error`；Screen 窗口改为不透明 `SCREEN_FORMAT_RGBX8888` + `MY_PIXEL_FORMAT_BGRA8888`（打包 `0xXXRRGGBB`），撤回共享 `MY_PIXEL_FORMAT_RGBA8888`（revert `84f4846d`）。
+- **Important/Minor**：外窗事件句柄释放；键盘按 Qt 取 SYM/CAP，文本只来自 SYM（Shift+a 得 "A"，Ctrl+Shift+Z 不插入）；manager close 接受标准 `SUBTYPE == SCREEN_EVENT_CLOSE`，滚轮取反，这两项同时改了 engine `window_screen.c`；指针坐标无条件取 `SOURCE_POSITION` 并删除自造的标志；每轮以 timeout 0 排空原生事件（上限 256）；acquire 只复制 buffer 错过的 damage（8 个小帧从 1843200 字节降到一次整帧 + 7×768 字节）；生产者在在途上限处 sleep。
+- **验证**：每项 RED→GREEN（`docs/qnx_compat.md` §13.6）；focused normal/ASan/UBSan/TSan 各 **10/10**，无 sanitizer 报告；`-DMYUI_PAL=wayland` 宿主树六个 `*_sim` 6/6；normal 全量 `ctest -j12` **524/524**，4 个既有 SKIP（`test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`），186.8 秒，含 `test_repo_naming_contract`。
+- **边界**：HOST SIM / COMPILED；真实字节序、SYM/CAP、滚轮符号、manager subtype、句柄同一性、send_event 唤醒、vsync 下 buffer 占用均 NOT RUN。
+
 ## P7 QNX 最小软件 myui Screen PAL（2026-12-05）
 
 - **范围**：在当前 master 上选择性重实现 `6c3efb7e7853` 的 myui Screen PAL 及 `678797648ae3` 中属于最小闭环的部分；提交 `84f4846d`（RGBA8888）、`d561b28c`（dirty 并集）、`2ea2c40b`（假 Screen 服务）、`153337c4`（PAL、测试、构建接线）。未合并历史分支，未恢复 X11/GLX/Xlib，未改 Vulkan/GL 路径。

@@ -378,6 +378,10 @@ P6b 补齐设计规格 §P6 在 master 上剩余的五项，参考 `origin/feat/
 
 独立评审无 Critical。Important：其他窗口句柄泄漏已修复——假 SDK 改为对其他窗口每次查询分配需释放的新句柄后，`screen_input_from_other_windows_is_ignored` 等用例在 `g_window_count != 0` 处 RED，修复后 focused 27/27 GREEN；manager close 改述为项目私有协议；句柄同一性假设列入 NOT RUN 首项。Minor：headless 开关辅助函数仅在 QNX+Screen 编译，并注明只应在启动前设置环境变量。未加入来源查询失败的调试日志，因为宿主模拟目标不链接日志模块。显示器列表 64 项上限下的热插拔竞争、旋转显示器 PHYSICAL_SIZE 回退与 `platform_get_dpi` 查询成本保留为已知限制。
 
+#### P7 评审后追加（2026-12-05，分支 `qnx-p7-screen-pal`）
+
+`window_screen.c` 随 P7 独立评审做了两处改动（详见 §13.6 I3、I4；基于 Qt QNX 插件源码，尚未在目标机验证）：manager close 除私有 `0x4d595543` 外也接受标准 `SUBTYPE == SCREEN_EVENT_CLOSE`（`758f977b`，仍可 `platform_cancel_close`）；原始 `SCREEN_PROPERTY_MOUSE_WHEEL` 取反后写入 `scroll_dy`，与 Win32 一致以向上为正（`92ee8241`）。`test_platform_screen_simulated` 两个变体各 22/22。上文“manager close 是项目私有协议、标准窗口管理器不会发送”的描述已被这一改动取代。
+
 #### 原生 CI
 
 评审修复后的 `70899431` 经一次性验证分支 `qnx-p6b-validation`（只额外一条 workflow 触发提交，不进入主线）运行 CI run `47402746030`：**25 success、3 skipped、0 failure**。Windows MSVC、Clang、Clang ASan、MinGW、win32 native surface，Linux 全部 lane，macOS native Metal、Cocoa + MoltenVK、Redis、Snowflake 以及 iOS build-only 均 success；三个 skipped 与主线相同。本地 normal 全量 518/518（4 个既有 SKIP），ASan、UBSan focused 各 27/27。`master` 以 fast-forward 前进到 `70899431`。
@@ -390,18 +394,18 @@ P7 在当前 master 上选择性重实现 `6c3efb7e7853` 的 myui Screen PAL，�
 
 ### 13.1 范围
 
-- **生命周期与错误清理**：`my_pal_screen_create` 依次创建 context、接收事件、唤醒事件并设置唤醒 cookie，任一步失败都销毁已建句柄。窗口创建检查 SIZE/FORMAT(RGBA8888)/USAGE(READ|WRITE)/VISIBLE/flush/create buffers、首个 buffer 的 POINTER/STRIDE 与标题，失败释放 native window 与内存。事件处理中销毁窗口（`native_depth`）和 timer 回调中销毁 loop 均延迟到安全点释放。
-- **RGBA8888 双 buffer、CPU shadow、dirty 包围盒**：每窗口两个 Screen render buffer，每个 buffer 一次性包装成 `my_lcd_mem` 并复用（后续帧不再查询 POINTER/STRIDE，也不分配）。每次 acquire 都从 CPU shadow 恢复完整上一帧，所以交替的不相交 dirty 不会丢历史像素；`my_window_paint` 现以所有 dirty rect 的并集开始帧，PAL 只 post 一个包围盒。共享代码新增 `MY_PIXEL_FORMAT_RGBA8888`（`my_lcd.h`、`my_lcd_mem.c` 填充/混合/span，`my_vgcanvas_soft.c` 打包），枚举值追加在 MONO 之后，既有值不变。
+- **生命周期与错误清理**：`my_pal_screen_create` 依次创建 context、接收事件、唤醒事件并设置唤醒 cookie，任一步失败都销毁已建句柄。窗口创建检查 SIZE/FORMAT(RGBX8888，§13.6 评审修复前为 RGBA8888)/USAGE(READ|WRITE)/VISIBLE/flush/create buffers、首个 buffer 的 POINTER/STRIDE 与标题，失败释放 native window 与内存。事件处理中销毁窗口（`native_depth`）和 timer 回调中销毁 loop 均延迟到安全点释放。
+- **双 buffer、CPU shadow、dirty 包围盒**：每窗口两个 Screen render buffer，每个 buffer 一次性包装成 `my_lcd_mem` 并复用（后续帧不再查询 POINTER/STRIDE，也不分配）。acquire 时从 CPU shadow 恢复该 buffer 缺失的像素，所以交替的不相交 dirty 不会丢历史像素（§13.6 评审修复后只复制缺失 damage，之前每帧复制整个 shadow）；`my_window_paint` 以所有 dirty rect 的并集开始帧，PAL 只 post 一个包围盒。像素格式见 §13.6 C3：最初为共享代码新增的 `MY_PIXEL_FORMAT_RGBA8888`，评审后改用既有 `MY_PIXEL_FORMAT_BGRA8888` 并撤回该共享改动。
 - **非阻塞 dequeue/post 与恢复**：dequeue 与 post 均用 `SCREEN_DONT_BLOCK`；`EWOULDBLOCK` 返回 `MY_RET_PENDING`，其他错误返回 `MY_RET_FAIL`。post 失败保留已获取 buffer 和未显示 damage，下一帧把它与新 dirty 合并后再 post。shadow/LCD 包装 OOM 与 POINTER/STRIDE 失败会归还 buffer；resize 中途失败把窗口置为 `buffer_replace_failed`，`get_lcd` 返回 NULL、`begin_frame` 返回 FAIL，再次 resize 可恢复。外部改变 SIZE 或 `SCREEN_EVENT_PROPERTY`(SIZE) 触发重建并投递 `MY_EVENT_RESIZE`。
 - **事件循环**：`run` 每轮先 drain 有界批次（256），再 fire timer，再以 timer 截止时间（有待处理项时为 0）调用 `screen_get_event`；`EINTR` 重试，其他错误使 `run` 返回 FAIL。`post_event` 复制 IME 文本；队列非空期间只发一次唤醒（wake 合并）。每批先从队列摘下再无锁派发，handler 中新提交的命令进入下一批；loop 在批内被销毁时，同批后续命令只释放不执行。`run` 返回前有限 drain 当时已排队的项；`destroy` 释放未执行命令的 payload。
-- **输入**：键盘（`KEY_SYM_VALID` 必需，PC 键与小键盘映射、Shift/Ctrl/Alt、BACK_TAB 加 Shift），`KEY_CAP_VALID` 且 cap 与 sym 不同或 sym 无映射时额外投递 UTF-8 `MY_EVENT_IME_COMMIT`（拒绝代理区与 >U+10FFFF）；指针绝对/源坐标/相对位移、按钮变化、滚轮；`SCREEN_EVENT_CLOSE` 和 subtype 为 `MY_PAL_SCREEN_MANAGER_CLOSE` 的 manager 事件投递带源窗口的 `MY_EVENT_QUIT`。
-- **能力边界**：剪贴板只保存在 PAL 实例内（`my_pal_screen_clipboard_is_process_local()` 返回 true，不同 PAL 实例互不可见，截断按 UTF-8 边界）；没有系统 IME（`my_pal_screen_has_native_ime()` 返回 false），`ime_set_enabled/surrounding/spot` 只记录状态供测试读取，文本只来自 KEY_CAP commit。GL（`gl_enable`/`gl_enable_api`）、`vk_create_surface`、`set_cursor`、`move`、`begin_move` 槽位为 NULL，包装函数按 `my_pal.h` 约定返回 NULL / `MY_RET_NOT_SUPPORTED` / `MY_RET_INVALID_PARAMS`；scale 固定 1.0。
+- **输入**（§13.6 评审修复后的语义）：键盘按 Qt QNX 插件模型，`KEY_CAP_VALID` 必需，键值为有效 SYM（非 0xFFFFFFFF）否则 CAP，文本只来自有效 SYM：可打印 ASCII 只作为 `MY_EVENT_KEY_DOWN`（文本控件在无 Ctrl 时插入），其他字符只作为 UTF-8 `MY_EVENT_IME_COMMIT`（拒绝代理区、私用区与 >U+10FFFF），同一按键不会两者都发；PC 键与小键盘映射、Shift/Ctrl/Alt、BACK_TAB 加 Shift。指针坐标取 `SCREEN_PROPERTY_SOURCE_POSITION`，按钮变化，滚轮取反后投递。`SCREEN_EVENT_CLOSE`，以及 subtype 为 `SCREEN_EVENT_CLOSE` 或项目私有 `MY_PAL_SCREEN_MANAGER_CLOSE` 的 manager 事件，投递带源窗口的 `MY_EVENT_QUIT`。
+- **能力边界**：剪贴板只保存在 PAL 实例内（`my_pal_screen_clipboard_is_process_local()` 返回 true，不同 PAL 实例互不可见，截断按 UTF-8 边界）；没有系统 IME（`my_pal_screen_has_native_ime()` 返回 false），`ime_set_enabled/surrounding/spot` 只记录状态供测试读取，文本只来自键盘 SYM。GL（`gl_enable`/`gl_enable_api`）、`vk_create_surface`、`set_cursor`、`move`、`begin_move` 槽位为 NULL，包装函数按 `my_pal.h` 约定返回 NULL / `MY_RET_NOT_SUPPORTED` / `MY_RET_INVALID_PARAMS`；scale 固定 1.0。
 
 ### 13.2 构建门
 
 - `MYUI_PAL=screen` 在非 QNX 上 FATAL（`engine/CMakeLists.txt` 与 `engine/src/myui/mypal/CMakeLists.txt` 各有一道：`MYUI_PAL=screen requires QNX Screen`）；QNX 上还要求 `ENGINE_QNX_SCREEN` 找到 `screen/screen.h` 与 libscreen，然后把 PAL 编进 `myui_core` 并定义 `MYUI_PAL_SCREEN=1`。已在 Linux 宿主实际验证两处 FATAL。
-- `MYUI_PAL=screen` 时注册连接真实服务的 `test_mypal_screen_{runtime,failures,concurrency,present,stability}` 与 `test_myui_screen_e2e`（找不到服务时退出码 77）。这六个只有 QNX 能配置，本轮 **NOT RUN**。
-- 其他非 Windows GCC/Clang 宿主构建静态库 `myui_screen_pal_sim`：直接编译真实 `my_pal_screen.c`、`my_pal.c`、`my_pal_dummy.c`、`time.c` 与假服务 `tests/fake_qnx_screen_pal/fake_screen_pal.c`，注册同源的六个 `*_sim` 测试（标签 `headless;platform_contract;myui_screen`）。
+- `MYUI_PAL=screen` 时只注册连接真实服务的 `test_mypal_screen_runtime` 与 `test_myui_screen_e2e`（找不到服务时退出码 77，`MYUI_SCREEN_PAL_REAL_SERVICE=1`）。failures/concurrency/present/stability 依赖 `fake_screen_pal.h` 与假服务 hook，不能对真实 libscreen 编译，不注册，并在该宏下 `#error`（§13.6 C2；本节最初写的“六个都注册”是错误的）。这两个只有 QNX 能配置，本轮 **NOT RUN**。
+- 其他非 Windows GCC/Clang 宿主构建静态库 `myui_screen_pal_sim`：直接编译真实 `my_pal_screen.c`、宿主专用分发 `tests/fake_qnx_screen_pal/screen_sim_pal.c`（`my_pal_create` 固定返回 Screen PAL）、`time.c` 与假服务 `tests/fake_qnx_screen_pal/fake_screen_pal.c`，注册六个 `*_sim` 测试（标签 `headless;platform_contract;myui_screen`）。不编译共享 `my_pal.c`/`my_pal_dummy.c`，因此与 `MYUI_PAL` 无关（§13.6 C1）。
 - 假 Screen 服务与 P6 的 `tests/fake_qnx_screen` 分开，不修改后者：它模拟 buffer 的 free/acquired/front 状态、只在 post 的 dirty rect 内更新的显示图像、按 context 的事件队列和带超时阻塞的 `screen_get_event`（send 唤醒）、manager context 定向投递，以及每个调用的 hook（计数与 errno 注入）。历史测试中的 `-Wl,--wrap` 全部改为这个 hook。
 
 ### 13.3 RED/GREEN
@@ -458,3 +462,46 @@ done
 - QNX 上的 ASan/UBSan（规格要求的 QNX sanitizer 运行需要目标机）。
 
 证据等级：**HOST SIM PASS / COMPILED**。
+
+### 13.6 独立评审修复（2026-12-05）
+
+QNX 语义依据 Qt QNX 平台插件源码：[`qqnxbuffer.cpp`](https://raw.githubusercontent.com/qt/qtbase/dev/src/plugins/platforms/qnx/qqnxbuffer.cpp)（像素格式）、[`qqnxscreeneventhandler.cpp`](https://raw.githubusercontent.com/qt/qtbase/dev/src/plugins/platforms/qnx/qqnxscreeneventhandler.cpp)（键盘、滚轮、指针、manager close、CLOSE 后释放），以及 [`qqnxrasterwindow.cpp`](https://raw.githubusercontent.com/qt/qtbase/dev/src/plugins/platforms/qnx/qqnxrasterwindow.cpp)（buffer 内容保留）。**以下语义均基于 Qt QNX 插件源码，尚未在目标机验证。**
+
+提交：`a99490ac`（C1）、`b89ebcc9`（C2）、`955c8ba2` + `aa6caa48`（C3）、`054140e3`（I1）、`5759be68`（I2）、`758f977b`（I3）、`92ee8241`（I4）、`fd32b3c2`（I5）、`8730e1d2`（M3）、`3609d16b`（M2/M4）、`1209a744`（M5）。
+
+| 项 | 修复 | RED（实现前实际输出） | GREEN |
+|------|------|------|------|
+| C1 sim 选错 PAL | `myui_screen_pal_sim` 链接 `myui_core`，后者 PUBLIC 导出 `MYUI_PAL_WAYLAND`/`MYUI_PAL_COCOA`，sim 内的共享 `my_pal.c` 因此分发到 Wayland/Cocoa。改为宿主专用 `screen_sim_pal.c`（固定 `my_pal_screen_create`），sim 不再编译 `my_pal.c`/`my_pal_dummy.c`，也消除重复符号 | `/tmp/p7-wayland`（`-DMYUI_PAL=wayland`）：`runtime_sim (SEGFAULT)`、`failures_sim (Timeout)`，其余四个 Failed，0/6 | 同一 wayland 树 6/6 |
+| C2 真实服务注册 | `MYUI_PAL=screen` 只注册 runtime、e2e；四个假服务套件在 `MYUI_SCREEN_PAL_REAL_SERVICE` 下 `#error` | 以只含 `screen/screen.h`、`sys/keycodes.h` 的模拟 SDP 目录做 `gcc -fsyntax-only -DMYUI_SCREEN_PAL_REAL_SERVICE=1`：failures/concurrency/present/stability `fatal error: fake_screen_pal.h：没有那个文件或目录` | runtime、e2e 语法检查 rc=0；其余四个报 `cannot build against real libscreen` |
+| C3 字节序 | `SCREEN_FORMAT_RGBA8888`/`RGBX8888` 是本机字节序打包的 `0xAARRGGBB`/`0xXXRRGGBB`（Qt 映射为 `Format_ARGB32_Premultiplied`/`Format_RGB32`），小端内存为 B,G,R,A。LCD 改用既有 `MY_PIXEL_FORMAT_BGRA8888`；窗口改为 `SCREEN_FORMAT_RGBX8888`，合成器忽略 alpha 字节，窗口必然不透明，不依赖每处清屏都写 0xFF。假服务按打包字值解码。共享 `MY_PIXEL_FORMAT_RGBA8888` 已无其他使用者，整体 revert `84f4846d`（含其 3 个测试） | `screen_red_fill_lands_as_packed_argb_bytes`：`pixel[0] == 0u`、`pixel[2] == 0xFFu` 失败 | present 4/4，vgcanvas backend 通过 |
+| I1 外窗句柄 | 事件 `SCREEN_PROPERTY_WINDOW` 不属于本 PAL 的窗口时 `screen_destroy_window` 释放该本地句柄（CLOSE 时这也就是 Qt `finishCloseEvent` 做的释放）。本 PAL 的窗口在 destroy 前一直在链表中，匹配到的句柄永不释放。假服务对接收 context 未创建的窗口每次查询分配新句柄 | `screen_foreign_window_events_release_handles`：`live windows before=2 after=7` | failures 18/18；自有窗口 CLOSE 后仍可 post |
+| I2 键盘 | 见 §13.1 输入；Shift+a 只得 "A"，Ctrl+Shift+Z 不插入 | runtime `g_native_count != 8`；E2E `edit text: "qAaz"` | runtime 15/15，E2E 1/1（文本 "qA"） |
+| I3 manager close | PAL 与 `window_screen.c` 同时接受 `SUBTYPE == SCREEN_EVENT_CLOSE` 与私有 `0x4d595543`；engine 侧仍可 `platform_cancel_close` | runtime `screen_standard_manager_close_subtype`：`g_native_count != 1`；simulated `screen_standard_manager_close_subtype_is_cancellable`：`platform_poll(platform) != PLATFORM_EVENT_QUIT` | runtime 15/15；simulated 两个变体各 22/22 |
+| I4 滚轮 | 原始 MOUSE_WHEEL 正值为向下（Qt `wheelDelta *= -10`）；engine `scroll_dy` 与 Win32 一致以向上为正，myui delta 与 Wayland PAL 一致以向上为正，两处都取反 | simulated `input->scroll_dy != -2.0f (diff=4)`；runtime `delta != -3`、`delta != -2` | 同上 |
+| I5 整帧 shadow 拷贝 | 每个 buffer 记录自它与 shadow 一致以来、从另一 buffer post 出去的 damage 并集，acquire 时只复制这部分；新包装的 buffer 初始为全窗口 stale，resize 后重新包装 | `screen_damage_and_buffer_reuse`：8 个 16x12 帧复制 `1843200` 字节（8 整帧） | 一次整帧追平 + 7×768 字节，与预期精确相等；present/failures/stability 内容校验通过 |
+| M1 | `docs/myui_integration.md` 改述：dirty 并集只对 Screen PAL 有效，其他 canvas 忽略 dirty 参数 | — | — |
+| M2 | `my_pal_screen.h` 写明窗口/loop/PAL destroy 只能在 loop 线程调用 | — | — |
+| M3 原生事件排空 | 阻塞等待一次后以 timeout 0 继续取事件直到 NONE，上限 256，quit/destroy 时提前停 | `screen_native_flood_drains_before_commands`：`prefix=ECECECECECEC`，`i != SCREEN_FLOOD_MOVES` | concurrency 4/4（`prefix=EEEEEEEEEEEE`） |
+| M4 | stability 生产者在在途上限处 `time_sleep_us(100)` 代替 yield 自旋 | —（仅测试负载） | stability 3/3 |
+| M5 指针坐标 | 与 Qt 一致无条件取 `SCREEN_PROPERTY_SOURCE_POSITION`；删除假头中自造的 `SCREEN_FLAG_{POSITION,SOURCE_POSITION,DISPLACEMENT}_VALID` 与 DISPLACEMENT 路径 | `screen_native_pointer_uses_source_position`：`g_native_events[0].u.pointer.x != 13`（读到了全局 POSITION） | runtime 15/15 |
+
+I5 的正确性依赖两点：其一，`begin_frame` 的 dirty 必须覆盖本帧修改的全部像素（`my_window_paint` 传并集并按 dirty 裁剪；已写入 `my_pal_screen.h`）；其二，Screen 在 buffer 重新 dequeue 时保留其上次内容。Qt 的 `qqnxrasterwindow.cpp` 同样依赖第二点（只把上一 buffer 的脏区 blit 到当前 buffer）。
+
+#### NOT RUN 新增项
+
+- **真实字节序**：RGBX8888 在目标机内存中是否确为 B,G,R,X（大端目标会不同；测试只在小端断言原始字节）。
+- **SYM/CAP**：真实 libscreen 对 Shift/Ctrl/死键/IME 填充 SYM、CAP、KEY_CAP_VALID 的方式。
+- **滚轮符号**：原始 MOUSE_WHEEL 正值是否为向下，以及每格的数值。
+- **manager subtype**：标准窗口管理器是否以 `SCREEN_EVENT_MANAGER` + `SUBTYPE == SCREEN_EVENT_CLOSE` 请求关闭，以及 SCREEN_EVENT_CLOSE 后是否必须释放本 context 自建窗口之外的对象。
+- **句柄同一性**：事件 `SCREEN_PROPERTY_WINDOW` 对本 context 创建的窗口是否返回原句柄（I1 与输入过滤都依赖它，同 §12.z 首要核对项）。
+- **send_event 唤醒**：`screen_send_event(ctx, ev, getpid())` 是否可靠唤醒同一进程阻塞中的 `screen_get_event`。
+- **vsync 下的 buffer 占用**：post 后 front buffer 何时可再 dequeue，以及重新 dequeue 的 buffer 是否保留内容（I5 前提）。
+
+#### 命令与结果
+
+- focused：`ctest -R "mypal_screen|myui_screen_e2e|vgcanvas_backend|myui_window_manager|screen_simulated"`，build-p7-normal/asan/ubsan/tsan 各 **10/10**（ASan `detect_leaks=1`，UBSan/TSan `halt_on_error=1`），0 个 sanitizer 报告。
+- C1：`cmake -S engine -B /tmp/p7-wayland -DENGINE_BUILD_TESTS=ON -DMYUI_PAL=wayland`，六个 `*_sim` 修复前 0/6、修复后 6/6。
+- 全量 normal：`ctest -j12` **524/524**，4 个既有 SKIP，186.8 秒。
+- `zig cc -target x86_64-windows-gnu -std=c11 -Wall -Wextra -Werror` 编译 `my_lcd_mem.c`、`my_vgcanvas_soft.c`、`my_window.c` 通过（前两者已恢复为 master 内容）；`window_screen.c` 不在 Windows 编译。
+
+证据等级仍为 **HOST SIM PASS / COMPILED**。
