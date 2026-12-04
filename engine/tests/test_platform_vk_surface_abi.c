@@ -58,6 +58,19 @@ TEST(metal_surface_create_info_abi) {
 }
 #endif
 
+TEST(headless_surface_create_info_abi) {
+    ASSERT_EQ(sizeof(PVkHeadlessSurfaceCreateInfo), sizeof(VkHeadlessSurfaceCreateInfoEXT));
+    ASSERT_EQ(offsetof(PVkHeadlessSurfaceCreateInfo, sType),
+              offsetof(VkHeadlessSurfaceCreateInfoEXT, sType));
+    ASSERT_EQ(offsetof(PVkHeadlessSurfaceCreateInfo, pNext),
+              offsetof(VkHeadlessSurfaceCreateInfoEXT, pNext));
+    ASSERT_EQ(offsetof(PVkHeadlessSurfaceCreateInfo, flags),
+              offsetof(VkHeadlessSurfaceCreateInfoEXT, flags));
+    ASSERT_EQ(PVK_STYPE_HEADLESS_SURFACE_CREATE_INFO_EXT,
+              (u32)VK_STRUCTURE_TYPE_HEADLESS_SURFACE_CREATE_INFO_EXT);
+    ASSERT_EQ(PVK_STYPE_HEADLESS_SURFACE_CREATE_INFO_EXT, 1000256000u);
+}
+
 TEST(dummy_when_no_host_branch) { ASSERT_TRUE(1); }
 
 TEST_MAIN_BEGIN()
@@ -70,5 +83,6 @@ TEST_MAIN_BEGIN()
 #elif defined(ENGINE_PLATFORM_MACOS)
     RUN_TEST(metal_surface_create_info_abi);
 #endif
+    RUN_TEST(headless_surface_create_info_abi);
     RUN_TEST(dummy_when_no_host_branch);
 TEST_MAIN_END()

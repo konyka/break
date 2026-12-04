@@ -1,7 +1,7 @@
 #pragma once
 #include <core/types.h>
 
-/* 五个 WSI surface create-info 的最小 ABI 声明。sType 数值与字段布局由
+/* 六个 surface create-info（五个 WSI + headless）的最小 ABI 声明。sType 数值与字段布局由
  * engine/tests/test_platform_vk_surface_abi.c 对照真实 <vulkan/vulkan.h>
  * 逐字段钉死；任何漂移在编译期/测试期失败，而不是在 GPU 上出错。 */
 #define PVK_STYPE_WAYLAND_SURFACE_CREATE_INFO_KHR 1000006000u
@@ -9,6 +9,7 @@
 #define PVK_STYPE_WIN32_SURFACE_CREATE_INFO_KHR   1000009000u
 #define PVK_STYPE_METAL_SURFACE_CREATE_INFO_EXT   1000217000u
 #define PVK_STYPE_SCREEN_SURFACE_CREATE_INFO_QNX  1000378000u
+#define PVK_STYPE_HEADLESS_SURFACE_CREATE_INFO_EXT 1000256000u
 #define PVK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR 0x00000001u
 
 typedef struct PVkWin32SurfaceCreateInfo {
@@ -27,6 +28,10 @@ typedef struct PVkMetalSurfaceCreateInfo {
 typedef struct PVkScreenSurfaceCreateInfo {
     u32 sType; const void *pNext; u32 flags; void *context; void *window;
 } PVkScreenSurfaceCreateInfo;
+/* VkHeadlessSurfaceCreateInfoEXT：无原生句柄。 */
+typedef struct PVkHeadlessSurfaceCreateInfo {
+    u32 sType; const void *pNext; u32 flags;
+} PVkHeadlessSurfaceCreateInfo;
 
 /* 各平台 vkCreate*Surface* 共享同一签名形状：(instance, create_info,
  * allocator, out_surface)，VkResult 为 i32。 */
