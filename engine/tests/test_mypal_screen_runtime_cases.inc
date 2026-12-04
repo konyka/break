@@ -368,33 +368,31 @@ TEST(screen_native_keycap_unicode_text_events)
   ASSERT_EQ(g_native_events[7].u.key.key, MY_KEY_RETURN);
 }
 
-TEST(screen_native_displacement_moves_without_fake_wheel)
+TEST(screen_native_pointer_uses_source_position)
 {
-  g_window = my_pal_window_create(g_pal, 160, 120, "myui relative pointer");
+  /* Window-local coordinates come from SCREEN_PROPERTY_SOURCE_POSITION with
+   * no flag checks, as in the Qt QNX plugin; POSITION is display-global. */
+  g_window = my_pal_window_create(g_pal, 160, 120, "myui source position");
   ASSERT_NOT_NULL(g_window);
   g_loop = my_pal_main_loop_create(g_pal);
   ASSERT_NOT_NULL(g_loop);
   reset_native_events();
-  ASSERT_EQ(native_send_pointer(10, 20, 0, 0, 0), MY_RET_OK);
-  ASSERT_EQ(native_send_displacement(3, -2, 0, 0), MY_RET_OK);
-  ASSERT_EQ(native_send_displacement(-4, 5, SCREEN_LEFT_MOUSE_BUTTON, 2),
-            MY_RET_OK);
-  ASSERT_EQ(native_send_displacement(1, 1, SCREEN_LEFT_MOUSE_BUTTON, 0),
-            MY_RET_OK);
+  ASSERT_EQ(native_send_pointer_at(10, 20, 110, 220, 0, 0, 0), MY_RET_OK);
+  ASSERT_EQ(native_send_pointer_at(13, 18, 113, 218, 0, 0, 0), MY_RET_OK);
+  ASSERT_EQ(native_send_pointer_at(9, 23, 109, 223, SCREEN_LEFT_MOUSE_BUTTON,
+                                   2, 0), MY_RET_OK);
   ASSERT_NEQ(my_pal_main_loop_add_timer(g_loop, screen_timer_callback, NULL,
                                         1000u), 0u);
   ASSERT_EQ(my_pal_main_loop_run(g_loop), MY_RET_OK);
-  ASSERT_EQ(g_native_count, 5);
+  ASSERT_EQ(g_native_count, 4);
   ASSERT_EQ(g_native_overflow, 0);
   ASSERT_EQ(g_bad_window, 0);
   ASSERT_EQ(g_native_events[0].type, MY_EVENT_POINTER_MOVE);
   ASSERT_EQ(g_native_events[0].u.pointer.x, 13);
   ASSERT_EQ(g_native_events[0].u.pointer.y, 18);
-  ASSERT_EQ(g_native_events[0].u.pointer.delta, 0);
   ASSERT_EQ(g_native_events[1].type, MY_EVENT_POINTER_MOVE);
   ASSERT_EQ(g_native_events[1].u.pointer.x, 9);
   ASSERT_EQ(g_native_events[1].u.pointer.y, 23);
-  ASSERT_EQ(g_native_events[1].u.pointer.delta, 0);
   ASSERT_EQ(g_native_events[2].type, MY_EVENT_POINTER_WHEEL);
   ASSERT_EQ(g_native_events[2].u.pointer.x, 9);
   ASSERT_EQ(g_native_events[2].u.pointer.y, 23);
@@ -402,10 +400,6 @@ TEST(screen_native_displacement_moves_without_fake_wheel)
   ASSERT_EQ(g_native_events[3].type, MY_EVENT_POINTER_DOWN);
   ASSERT_EQ(g_native_events[3].u.pointer.x, 9);
   ASSERT_EQ(g_native_events[3].u.pointer.y, 23);
-  ASSERT_EQ(g_native_events[4].type, MY_EVENT_POINTER_MOVE);
-  ASSERT_EQ(g_native_events[4].u.pointer.x, 10);
-  ASSERT_EQ(g_native_events[4].u.pointer.y, 24);
-  ASSERT_EQ(g_native_events[4].u.pointer.delta, 0);
 }
 
 TEST(screen_native_close_has_source_window)

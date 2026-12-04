@@ -171,51 +171,34 @@ static my_ret_t native_event_send(screen_event_t event) {
   return result == 0 ? MY_RET_OK : MY_RET_FAIL;
 }
 
-static my_ret_t native_send_pointer(int x, int y, int buttons, int wheel,
-                                    int modifiers) {
+static my_ret_t native_send_pointer_at(int x, int y, int global_x,
+                                       int global_y, int buttons, int wheel,
+                                       int modifiers) {
   screen_event_t event;
-  int position[2] = {x, y};
-  int flags = SCREEN_FLAG_POSITION_VALID;
+  int source_position[2] = {x, y};
+  int position[2] = {global_x, global_y};
   if (native_event_begin(SCREEN_EVENT_POINTER, &event) != MY_RET_OK) {
     return MY_RET_FAIL;
   }
-  if (screen_set_event_property_iv(event, SCREEN_PROPERTY_POSITION, position) !=
+  if (screen_set_event_property_iv(event, SCREEN_PROPERTY_SOURCE_POSITION,
+                                   source_position) != 0 ||
+      screen_set_event_property_iv(event, SCREEN_PROPERTY_POSITION, position) !=
           0 ||
       screen_set_event_property_iv(event, SCREEN_PROPERTY_BUTTONS, &buttons) !=
           0 ||
       screen_set_event_property_iv(event, SCREEN_PROPERTY_MOUSE_WHEEL, &wheel) !=
           0 ||
       screen_set_event_property_iv(event, SCREEN_PROPERTY_MODIFIERS,
-                                   &modifiers) != 0 ||
-      screen_set_event_property_iv(event, SCREEN_PROPERTY_FLAGS, &flags) != 0) {
+                                   &modifiers) != 0) {
     (void)screen_destroy_event(event);
     return MY_RET_FAIL;
   }
   return native_event_send(event);
 }
 
-static my_ret_t native_send_displacement(int dx, int dy, int buttons,
-                                         int wheel) {
-  screen_event_t event;
-  int displacement[2] = {dx, dy};
-  int flags = SCREEN_FLAG_DISPLACEMENT_VALID;
-  int modifiers = 0;
-  if (native_event_begin(SCREEN_EVENT_POINTER, &event) != MY_RET_OK) {
-    return MY_RET_FAIL;
-  }
-  if (screen_set_event_property_iv(event, SCREEN_PROPERTY_DISPLACEMENT,
-                                   displacement) != 0 ||
-      screen_set_event_property_iv(event, SCREEN_PROPERTY_BUTTONS, &buttons) !=
-          0 ||
-      screen_set_event_property_iv(event, SCREEN_PROPERTY_MOUSE_WHEEL, &wheel) !=
-          0 ||
-      screen_set_event_property_iv(event, SCREEN_PROPERTY_MODIFIERS,
-                                   &modifiers) != 0 ||
-      screen_set_event_property_iv(event, SCREEN_PROPERTY_FLAGS, &flags) != 0) {
-    (void)screen_destroy_event(event);
-    return MY_RET_FAIL;
-  }
-  return native_event_send(event);
+static my_ret_t native_send_pointer(int x, int y, int buttons, int wheel,
+                                    int modifiers) {
+  return native_send_pointer_at(x, y, x, y, buttons, wheel, modifiers);
 }
 
 static my_ret_t native_send_key_cap(int symbol, int cap, int flags,
@@ -334,7 +317,7 @@ int main(void) {
   RUN_TEST(screen_native_keycap_unicode_text_events);
   cleanup_loop();
   cleanup_window();
-  RUN_TEST(screen_native_displacement_moves_without_fake_wheel);
+  RUN_TEST(screen_native_pointer_uses_source_position);
   cleanup_loop();
   cleanup_window();
   RUN_TEST(screen_native_close_has_source_window);

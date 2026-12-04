@@ -1027,76 +1027,52 @@ static void screen_native_pointer_event(my_screen_loop_t* l,
   screen_loop_deliver(l, &w->base, &event);
 }
 
+/* Window-local coordinates come from SCREEN_PROPERTY_SOURCE_POSITION with no
+ * flag checks, as in the Qt QNX plugin (not yet verified on a target). */
 static void screen_native_pointer(my_screen_loop_t* l,
                                   my_screen_window_t* w) {
   screen_event_t native = l->pal->event;
-  int flags = 0;
   int position[2];
-  int origin[2] = {0, 0};
   int wheel = 0;
   int buttons = (int)w->buttons;
   uint32_t changed;
   uint32_t i;
-  int64_t x;
-  int64_t y;
+  int32_t x;
+  int32_t y;
   bool moved;
   uint8_t modifiers = screen_native_modifiers(native);
-  (void)screen_get_event_property_iv(native, SCREEN_PROPERTY_FLAGS, &flags);
-  if ((flags & SCREEN_FLAG_DISPLACEMENT_VALID) != 0) {
-    if (screen_get_event_property_iv(native, SCREEN_PROPERTY_DISPLACEMENT,
-                                     position) != 0) {
-      return;
-    }
-    x = (int64_t)w->pointer_x + position[0];
-    y = (int64_t)w->pointer_y + position[1];
-    moved = position[0] != 0 || position[1] != 0;
-  } else {
-    if ((flags & SCREEN_FLAG_SOURCE_POSITION_VALID) != 0) {
-      if (screen_get_event_property_iv(native, SCREEN_PROPERTY_SOURCE_POSITION,
-                                       position) != 0) {
-        return;
-      }
-    } else if (screen_get_event_property_iv(native, SCREEN_PROPERTY_POSITION,
-                                            position) != 0) {
-      return;
-    }
-    x = position[0];
-    y = position[1];
-    if ((flags & SCREEN_FLAG_SOURCE_POSITION_VALID) == 0 &&
-        (flags & SCREEN_FLAG_POSITION_VALID) != 0 &&
-        screen_get_window_property_iv(w->native, SCREEN_PROPERTY_POSITION,
-                                      origin) == 0) {
-      x -= origin[0];
-      y -= origin[1];
-    }
-    moved = !w->has_pointer_position || w->pointer_x != x || w->pointer_y != y;
+  if (screen_get_event_property_iv(native, SCREEN_PROPERTY_SOURCE_POSITION,
+                                   position) != 0) {
+    return;
   }
-  if (x < INT32_MIN || x > INT32_MAX || y < INT32_MIN || y > INT32_MAX) return;
+  x = position[0];
+  y = position[1];
+  moved = !w->has_pointer_position || w->pointer_x != x || w->pointer_y != y;
   (void)screen_get_event_property_iv(native, SCREEN_PROPERTY_BUTTONS, &buttons);
   (void)screen_get_event_property_iv(native, SCREEN_PROPERTY_MOUSE_WHEEL,
                                      &wheel);
   changed = w->buttons ^ (uint32_t)buttons;
   if (w->has_pointer_position && moved) {
-    screen_native_pointer_event(l, w, MY_EVENT_POINTER_MOVE, (int32_t)x,
-                                (int32_t)y, 0u, modifiers, 0);
+    screen_native_pointer_event(l, w, MY_EVENT_POINTER_MOVE, x, y, 0u,
+                                modifiers, 0);
   }
   w->has_pointer_position = true;
-  w->pointer_x = (int32_t)x;
-  w->pointer_y = (int32_t)y;
+  w->pointer_x = x;
+  w->pointer_y = y;
   w->buttons = (uint32_t)buttons;
   if (wheel != 0 && wheel != INT_MIN) {
     /* Raw MOUSE_WHEEL is positive for wheel-down (the Qt QNX plugin negates
      * it); myui delta is positive for wheel-up. */
-    screen_native_pointer_event(l, w, MY_EVENT_POINTER_WHEEL, (int32_t)x,
-                                (int32_t)y, 0u, modifiers, -wheel);
+    screen_native_pointer_event(l, w, MY_EVENT_POINTER_WHEEL, x, y, 0u,
+                                modifiers, -wheel);
   }
   for (i = 0u; i < 3u && !w->destroy_requested && !l->destroy_requested; ++i) {
     uint32_t mask = 1u << i;
     if ((changed & mask) != 0) {
       bool down = ((uint32_t)buttons & mask) != 0;
       screen_native_pointer_event(
-          l, w, down ? MY_EVENT_POINTER_DOWN : MY_EVENT_POINTER_UP,
-          (int32_t)x, (int32_t)y, (uint8_t)(i + 1u), modifiers, 0);
+          l, w, down ? MY_EVENT_POINTER_DOWN : MY_EVENT_POINTER_UP, x, y,
+          (uint8_t)(i + 1u), modifiers, 0);
     }
   }
 }

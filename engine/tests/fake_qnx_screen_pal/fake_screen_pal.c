@@ -24,7 +24,6 @@ typedef struct fake_event_data_t {
     screen_window_t window;
     int position[2];
     int source_position[2];
-    int displacement[2];
     int buttons;
     int wheel;
     int sym;
@@ -773,7 +772,6 @@ static int *event_iv_slot(fake_event_data_t *data, int pname, int *count)
         case SCREEN_PROPERTY_NAME: return &data->name;
         case SCREEN_PROPERTY_POSITION: *count = 2; return data->position;
         case SCREEN_PROPERTY_SOURCE_POSITION: *count = 2; return data->source_position;
-        case SCREEN_PROPERTY_DISPLACEMENT: *count = 2; return data->displacement;
         case SCREEN_PROPERTY_USER_DATA: *count = 4; return data->user_data;
         default: return NULL;
     }

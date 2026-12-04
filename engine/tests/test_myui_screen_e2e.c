@@ -98,7 +98,7 @@ static my_ret_t native_send_pointer(screen_e2e_state_t* state, int32_t x,
       (screen_window_t)my_pal_screen_native_window(state->win->pal_window);
   int origin[2] = {0, 0};
   int position[2];
-  int flags = SCREEN_FLAG_POSITION_VALID;
+  int source_position[2] = {x, y};
   int wheel = 0;
   int modifiers = 0;
   int64_t native_x;
@@ -119,15 +119,16 @@ static my_ret_t native_send_pointer(screen_e2e_state_t* state, int32_t x,
   if (native_event_begin(state, SCREEN_EVENT_POINTER, &event) != MY_RET_OK) {
     return MY_RET_FAIL;
   }
-  if (screen_set_event_property_iv(event, SCREEN_PROPERTY_POSITION, position) !=
+  if (screen_set_event_property_iv(event, SCREEN_PROPERTY_SOURCE_POSITION,
+                                   source_position) != 0 ||
+      screen_set_event_property_iv(event, SCREEN_PROPERTY_POSITION, position) !=
           0 ||
       screen_set_event_property_iv(event, SCREEN_PROPERTY_BUTTONS, &buttons) !=
           0 ||
       screen_set_event_property_iv(event, SCREEN_PROPERTY_MOUSE_WHEEL, &wheel) !=
           0 ||
       screen_set_event_property_iv(event, SCREEN_PROPERTY_MODIFIERS,
-                                   &modifiers) != 0 ||
-      screen_set_event_property_iv(event, SCREEN_PROPERTY_FLAGS, &flags) != 0) {
+                                   &modifiers) != 0) {
     (void)screen_destroy_event(event);
     return MY_RET_FAIL;
   }
