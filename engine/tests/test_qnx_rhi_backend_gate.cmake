@@ -117,3 +117,22 @@ expect_fatal(d3d12-screen
 expect_fatal(legacy-vulkan-option
     "ENGINE_VULKAN on qnx requires ENGINE_RHI_BACKEND=vulkan"
     ${screen_found_args} -DENGINE_RHI_BACKEND=auto -DENGINE_VULKAN=ON)
+
+# Reconfiguring the explicit-vulkan tree back to auto must return to headless:
+# the ENGINE_VULKAN=ON written by the vulkan backend is a build default, not a
+# user choice, so it must not trip the legacy-option guard.
+execute_process(
+    COMMAND "${CMAKE_BIN}" -S "${ENGINE_SOURCE_DIR}" -B "${TEST_BINARY_DIR}/vulkan-screen"
+        ${common_args} ${screen_found_args} -DENGINE_RHI_BACKEND=auto
+    RESULT_VARIABLE reconfigure_result
+    OUTPUT_VARIABLE reconfigure_output
+    ERROR_VARIABLE reconfigure_error)
+if(NOT reconfigure_result EQUAL 0)
+    message(FATAL_ERROR
+        "qnx vulkan -> auto reconfigure must succeed:\n${reconfigure_output}${reconfigure_error}")
+endif()
+file(STRINGS "${TEST_BINARY_DIR}/vulkan-screen/CMakeCache.txt" reconfigure_effective
+    REGEX "^ENGINE_RHI_BACKEND_EFFECTIVE:INTERNAL=")
+if(NOT reconfigure_effective STREQUAL "ENGINE_RHI_BACKEND_EFFECTIVE:INTERNAL=headless")
+    message(FATAL_ERROR "qnx vulkan -> auto reconfigure must resolve to headless; got '${reconfigure_effective}'")
+endif()

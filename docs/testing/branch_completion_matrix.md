@@ -140,7 +140,7 @@ Step 2 共输出 59 个“分支/提交”映射（58 个不同提交；`767f6bf
 | 同分支 / `a5e5cda7ebc9` master merge | PORT | 不移植 merge 节点；第一父内容按 P5/P9/P10 | 静态：第二父 `a647cc8e1b09` 为主线祖先（exit 0），第一父 `d5b811ee2a08` 已单列 PORT；PLANNED |
 | 同分支 / `e3dcadbb8b11` master merge | PORT | 不移植 merge 节点；继承项仍按 P5–P10 | 静态：第二父 `b8a36b65dca0` 为主线祖先（exit 0），本节点无新的非 merge 提交；PLANNED |
 | 同分支 / `463d717fe333` Windows clock for timer tests | PORT | P5 timer 使用当前跨平台 clock/测试设施；P10 目标主机边界保留 | Linux wrap pending/stress/window_manager 均通过；旧专用 QNX timer Windows 接线不原样移植。主 CI run `47274105539` 的 Windows lanes 已成功，覆盖当前共享测试路径；真实 QNX 与其他目标性能 NOT RUN |
-| 同分支 / `678797648ae3` compat gates | PORT | P5 async/GL/FPS 由 `21cf4d34`、`bea856f8`、`25adb930` 重实现；P6 Vulkan 配置门由 `c6b9da64` 重实现；P7 Screen PAL、P8 post/recovery、P9 可选能力/工具链、P10 文档保留 | async 四配置各 3/3（257 RED→1024 GREEN）；真实 GL 三配置各 2/2、32/32 生命周期；FPS 三配置各 2/2；P6 `test_qnx_rhi_backend_gate` 9 次 `CMAKE_SYSTEM_NAME=QNX` 嵌套配置 normal/ASan/UBSan 均通过；lod 优化和降低日志级别不移植，X11 测试不移植，P7–P10 PLANNED，真实 QNX NOT RUN |
+| 同分支 / `678797648ae3` compat gates | PORT | P5 async/GL/FPS 由 `21cf4d34`、`bea856f8`、`25adb930` 重实现；P6 Vulkan 配置门由 `c6b9da64` 重实现；P7 Screen PAL、P8 post/recovery、P9 可选能力/工具链、P10 文档保留 | async 四配置各 3/3（257 RED→1024 GREEN）；真实 GL 三配置各 2/2、32/32 生命周期；FPS 三配置各 2/2；P6 `test_qnx_rhi_backend_gate` 8 个 `CMAKE_SYSTEM_NAME=QNX` 嵌套配置加 1 次重配置 normal/ASan/UBSan 均通过；lod 优化和降低日志级别不移植，X11 测试不移植，P7–P10 PLANNED，真实 QNX NOT RUN |
 | 同分支 / `ebf2cb76f676` Windows clock merge | PORT | P5/P10；不移植 merge 节点 | 静态：第二父 `463d717fe333` 是本表 PORT 提交而非主线祖先，第一父 `678797648ae3` 已单列；PLANNED |
 | 同分支 / `e4474a5199ad` QNX tests on Windows | PORT | P9 测试兼容层；P10 主机/目标边界 | 静态：只改 crash/Lua 测试、`test_qnx_arm_runtime.py`、`test_qnx_spawn.h`；P9/P10 PLANNED，不能写成 QNX 目标 PASS |
 

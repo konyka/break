@@ -216,7 +216,6 @@ PlatformEventResult platform_poll(Platform *p)
              * see the file header. */
             break;
         }
-        if (p->close_requested) break;
     }
     return p->close_requested ? PLATFORM_EVENT_QUIT : PLATFORM_EVENT_NONE;
 }

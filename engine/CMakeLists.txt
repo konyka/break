@@ -313,6 +313,10 @@ if(ENGINE_PLATFORM STREQUAL "qnx")
             "(ENGINE_QNX_SCREEN=ON with screen/screen.h + libscreen from the SDP); "
             "the default auto backend is headless")
     endif()
+    if(ENGINE_VULKAN AND ENGINE_RHI_BACKEND STREQUAL "auto" AND
+       NOT _engine_vulkan_user_choice)
+        set(ENGINE_VULKAN OFF CACHE BOOL "Use Vulkan backend instead of OpenGL" FORCE)
+    endif()
     if(ENGINE_VULKAN AND NOT ENGINE_RHI_BACKEND STREQUAL "vulkan")
         message(FATAL_ERROR
             "ENGINE_VULKAN on qnx requires ENGINE_RHI_BACKEND=vulkan and the QNX Screen window layer")
@@ -4547,8 +4551,8 @@ endif()
             ${_rhi_selector_toolchain_defs}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rhi_backend_selection.cmake)
     # Pure configure logic; the nested CMAKE_SYSTEM_NAME=QNX configure reuses
-    # the host compiler, which only GCC/Clang on a Linux host accept.
-    if(NOT ENGINE_PLATFORM STREQUAL "qnx" AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
+    # the host compiler, so it only runs in native Linux GCC/Clang trees.
+    if(ENGINE_PLATFORM STREQUAL "linux" AND NOT CMAKE_CROSSCOMPILING)
         add_test(NAME test_qnx_rhi_backend_gate
             COMMAND ${CMAKE_COMMAND}
                 -DENGINE_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}

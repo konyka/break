@@ -2,7 +2,7 @@
 
 QNX Neutrino 目标的第一个里程碑：**headless 兼容层**。引擎核心与 myui
 （dummy PAL 离屏路径）以 QNX 平台定义编译并可在无显示环境运行；窗口/图形
-保持 fail-closed，直到集成 Screen WSI。本文记录架构决策、TDD 过程、
+保持 fail-closed；P6（§12）已接入 Screen Vulkan WSI 与显式 Vulkan 配置门，仅有宿主模拟与编译证据。本文记录架构决策、TDD 过程、
 验证状态与目标机操作步骤。
 
 **2026-10-26 真机收据**：QNX SDP 8.0.0（qcc/gcc 12.2）x86_64 交叉编译
@@ -13,8 +13,8 @@ QNX 8.0.0 Neutrino x86_64 目标机（QEMU/KVM VM）上 **144/144 通过**，
 **2026-10-26 Screen 窗口层（追加）**：SDP 提供 `screen.h` + 双架构
 `libscreen.so`，新增 `window_screen.c`（ENGINE_QNX_SCREEN，默认探测启用）：
 平台层经 Screen API 自建原生窗口、轮询 close/pointer 事件；x86_64 与
-aarch64le 双架构交叉编译+链接 100%（**COMPILED**）。GL/Vulkan-via-Screen
-与运行时收据（需目标机 screen 服务）仍是后续工作。
+aarch64le 双架构交叉编译+链接 100%（**COMPILED**）。Vulkan-via-Screen 已在 P6（§12）
+接入；GL-via-Screen 与运行时收据（需目标机 screen 服务）仍是后续工作。
 
 ## 1. 范围与证据等级
 
@@ -94,7 +94,7 @@ QNX Neutrino 没有 epoll/kqueue，`poll()` 是原生就绪通知机制。在 po
   `$QNX_TARGET` 与 `$QNX_TARGET/<arch>`（QNX 多架构布局：头文件在
   `usr/include`，库在 `<arch>/usr/lib`）；
 - 平台描述符随之切换：surface = `ENGINE_SURFACE_QNX_SCREEN`（平台自建
-  原生窗口，非宿主注入），图形 API 仍 fail-closed，证据 COMPILED；
+  原生窗口，非宿主注入），默认图形 API 仍 fail-closed；显式 Vulkan 构建见 §12，证据 COMPILED；
 - `platform_create` 走 `screen_create_context(SCREEN_APPLICATION_CONTEXT)`
   → `screen_create_window` → 属性（SIZE/FORMAT_RGBA8888/USAGE）→
   `screen_flush_context`；目标机无 screen 服务时首步即失败、返回 NULL
@@ -220,7 +220,7 @@ cmake --build engine/build-qnx -j
    已映射（`screen_keymap.h`）；Vulkan WSI（`vkCreateScreenSurfaceQNX`）
    与显式 Vulkan 配置门已在 P6 接入（§12，HOST SIM）；剩余：GL-via-Screen、
    文本/IME/剪贴板/显示器事件、目标机（screen 服务 + Vulkan ICD）运行收据；
-3. Vulkan（QNX 平台 Vulkan driver via Screen）或 GLES2 后端：
+3. Vulkan 目标机运行（Screen WSI 已在 §12 接入，需 QNX Vulkan driver 与 P9 shaderc）或 GLES2 后端：
    myui `MYUI_GLES2` 已是可复用后端，接入 Screen EGL；
 4. `ENGINE_NET_LOOP_POLL` 在高 fd 数下的 tunable（当前重建仅发生在
    注册变更时，稳态零开销）；
@@ -273,7 +273,7 @@ Run `47266568592` 暴露两个独立接线问题。第一，target contract 的�
 
 P6 在当前 master 上选择性重实现 `55c4949d8992` 的 Screen/WSI 部分，以及 `6c3efb7e7853`、`678797648ae3` 中的 Screen 窗口与 Vulkan 配置门；没有 cherry-pick 或合并历史分支，没有恢复 X11/GLX/Xlib。代码提交 `c6b9da64`。
 
-- **可取消关闭**：`SCREEN_EVENT_CLOSE` 只设置 `close_requested`，`platform_poll` 返回 QUIT 并停止消费后续事件；`platform_cancel_close` 清除该标志，下一次 poll 继续处理队列中剩余事件并返回 NONE。`platform_set_window_title` 在 QNX Screen 上仍返回 false，由测试钉住；`InputExtended` 保持不变。
+- **可取消关闭**：`SCREEN_EVENT_CLOSE` 只设置 `close_requested`，`platform_poll` 与 Wayland/Win32 一致，仍把本次队列中的后续事件全部处理完再返回 QUIT，因此关闭确认期间输入不会积压；`platform_cancel_close` 清除该标志，下一次 poll 返回 NONE。`platform_set_window_title` 在 QNX Screen 上仍返回 false，由测试钉住；`InputExtended` 保持不变。
 - **初始化失败清理**：SIZE、FORMAT、USAGE 属性与 `screen_flush_context` 的返回值全部检查，任一失败走 `screen_destroy_handles`，`platform_create` 返回 NULL；`ENGINE_VULKAN` 构建的窗口 usage 追加 `SCREEN_USAGE_VULKAN`。
 - **WSI backend**：新增 `PLATFORM_WSI_BACKEND_QNX_SCREEN = 6`。`SIMULATE_QNX_SCREEN` 或 `ENGINE_PLATFORM_QNX && ENGINE_QNX_SCREEN` 选择它；无 Screen 的 QNX 仍为 0。
 - **Vulkan surface**：`platform_vk_surface.c` 增加 `VK_QNX_screen_surface` 分支，扩展列表为 `VK_KHR_surface` + `VK_QNX_screen_surface`，入口 `vkCreateScreenSurfaceQNX`；create-info 为 sType `1000378000`、context = `platform_display_native`（`screen_context_t`）、window = `platform_surface_native`（`screen_window_t`）。句柄缺失返回 UNAVAILABLE 且不查入口，入口缺失返回 PROC_MISSING，创建失败返回 CREATE_FAILED 并清零 surface。
@@ -288,14 +288,14 @@ P6 在当前 master 上选择性重实现 `55c4949d8992` 的 Screen/WSI 部分�
 | 2 失败清理 | `screen_property_failure_cleans_up`：`platform == NULL is false`；`_vk` 变体 `screen_window_usage_matches_build`：`(g_last_usage & SCREEN_USAGE_VULKAN) != 0 is false` | 两个变体各 9/9 |
 | 3 WSI backend | `test_platform_wsi_lifecycle_qnx_screen` 与 `test_platform_wsi_compile_matrix` 编译失败：`'PLATFORM_WSI_BACKEND_QNX_SCREEN' undeclared` | lifecycle 8/8，compile matrix 通过（新增 3 个 case） |
 | 4 Vulkan surface | `test_platform_vk_surface_qnx_screen` 编译失败：`unknown type name 'PVkScreenSurfaceCreateInfo'`；token 合同：`platform_vk_surface.c missing platform branch token: ENGINE_PLATFORM_QNX`；ABI：`'PVkScreenSurfaceCreateInfo' undeclared` | screen 6/6，headless 3/3（实现前即通过，作为 fail-closed 守卫），ABI 2/2，合同通过 |
-| 5 配置门/描述符 | `test_platform_compat_qnx_screen_vk`：`ENGINE_PLATFORM_COMPAT.vulkan_support != ENGINE_VULKAN_SUPPORT_COMPILED`；`test_qnx_rhi_backend_gate`：`qnx explicit vulkan with the Screen layer must configure: … ENGINE_RHI_BACKEND=vulkan is UNAVAILABLE on qnx (headless platform; Screen WSI is not integrated)` | 描述符三变体各 1/1；配置门 9 次嵌套配置全部符合预期 |
+| 5 配置门/描述符 | `test_platform_compat_qnx_screen_vk`：`ENGINE_PLATFORM_COMPAT.vulkan_support != ENGINE_VULKAN_SUPPORT_COMPILED`；`test_qnx_rhi_backend_gate`：`qnx explicit vulkan with the Screen layer must configure: … ENGINE_RHI_BACKEND=vulkan is UNAVAILABLE on qnx (headless platform; Screen WSI is not integrated)` | 描述符三变体各 1/1；配置门 8 个嵌套配置加 1 次 vulkan→auto 重配置全部符合预期 |
 
 ### 12.2 测试方式与命令
 
 - `test_platform_screen_simulated`（及 `_vk`，额外定义 `ENGINE_VULKAN=1`）以 `tests/fake_qnx_screen` 编译真实 `window_screen.c`；假 Screen 增加脚本化事件队列、单点失败注入和 context/window/event 存活计数。
 - `test_platform_vk_surface_qnx_{screen,headless}` 以 `ENGINE_PLATFORM_QNX=1`（screen 变体加 `ENGINE_QNX_SCREEN=1`）编译真实 `platform_vk_surface.c`，用假 `get_proc` 捕获入口名与 create-info。
 - `test_platform_vk_surface_abi_qnx_screen` 在宿主用 Khronos `vulkan/vulkan_screen.h` 逐字段钉死 `PVkScreenSurfaceCreateInfo`；假 Screen 头只提供结构体标签。真实 SDP 头的钉死仍由 qnx 交叉构建上的 `test_platform_vk_surface_abi` 承担。
-- `test_qnx_rhi_backend_gate`（`tests/test_qnx_rhi_backend_gate.cmake`）仿照 `test_rhi_backend_selection`，用 `CMAKE_SYSTEM_NAME=QNX` + 宿主编译器做真实嵌套 configure，覆盖 auto（有/无 Screen）→ headless、vulkan + Screen → vulkan、vulkan 无 Screen / `ENGINE_QNX_SCREEN=OFF` → FATAL、opengl/d3d12 → FATAL、单独 `ENGINE_VULKAN=ON` → FATAL。选择嵌套 configure 而不是文本断言，是因为门逻辑在编译前执行，宿主无需 SDP 即可真实跑通；Screen 层“找到”通过把缓存路径指向假 Screen SDK 实现，Vulkan/shaderc 路径同样以缓存短路，不测试发现逻辑。该测试只在 Linux 宿主注册：嵌套 configure 把宿主编译器当作 QNX 编译器使用，只有 Linux 上的 GCC/Clang 能满足；Windows/macOS lane 不运行它。
+- `test_qnx_rhi_backend_gate`（`tests/test_qnx_rhi_backend_gate.cmake`）仿照 `test_rhi_backend_selection`，用 `CMAKE_SYSTEM_NAME=QNX` + 宿主编译器做真实嵌套 configure，覆盖 auto（有/无 Screen）→ headless、vulkan + Screen → vulkan、vulkan 无 Screen / `ENGINE_QNX_SCREEN=OFF` → FATAL、opengl/d3d12 → FATAL、单独 `ENGINE_VULKAN=ON` → FATAL，共 8 个独立配置；另把 vulkan 树以 `auto` 重配置，要求回到 headless（评审发现的缓存残留 `ENGINE_VULKAN=ON` 曾使其 FATAL）。选择嵌套 configure 而不是文本断言，是因为门逻辑在编译前执行，宿主无需 SDP 即可真实跑通；Screen 层“找到”通过把缓存路径指向假 Screen SDK 实现，Vulkan/shaderc 路径同样以缓存短路，不测试发现逻辑。该测试只在 Linux 宿主注册：嵌套 configure 把宿主编译器当作 QNX 编译器使用，只有 Linux 上的 GCC/Clang 能满足；Windows/macOS lane 不运行它。
 - 另以同一宿主 QNX 工具链、假 Screen SDK 和 `ENGINE_RHI_BACKEND=vulkan` 手工配置并构建 `engine` + `engine_rhi_vulkan`，编译通过。
 - 构建：`cmake -S engine -B build-p6-normal -DCMAKE_BUILD_TYPE=Debug -DENGINE_RHI_BACKEND=opengl -DMYUI_PAL=dummy -DENGINE_BUILD_TESTS=ON`；ASan/UBSan 以 `CC=clang CXX=clang++` 加 `-DENGINE_USE_ASAN=ON` / `-DENGINE_USE_UBSAN=ON` 配置 `build-p6-asan` / `build-p6-ubsan`，`-j12`。
 - focused：normal、ASan、UBSan 各 **14/14 PASS**（11 个可执行测试 + compile matrix、vk surface token 合同、QNX 配置门）。
@@ -310,4 +310,15 @@ P6 在当前 master 上选择性重实现 `55c4949d8992` 的 Screen/WSI 部分�
 - QNX Vulkan ICD 上的 `vkCreateScreenSurfaceQNX`、swapchain 与 present；
 - 真实 SDP 中 `SCREEN_USAGE_VULKAN` 的取值（宿主假头中的数值是任意值）。
 
-以上均未运行，证据等级仅为 **HOST SIM PASS / COMPILED**。shaderc 交叉（P9）、myui Screen PAL（P7）、post/recovery（P8）、收据重写（P10）不在 P6 范围，仍为 PLANNED。
+以上均未运行，证据等级仅为 **HOST SIM PASS / COMPILED**。注意：显式 `ENGINE_RHI_BACKEND=vulkan` 在真实 QNX 交叉配置时还要求 shaderc（`SHADERC_LIB`/`SHADERC_INCLUDE_DIR`），QNX SDP 不提供，因此在 P9 完成前真实交叉配置会在 shaderc 门失败；宿主配置门测试以缓存路径短路该检查。shaderc 交叉（P9）、myui Screen PAL（P7）、post/recovery（P8）、收据重写（P10）不在 P6 范围，仍为 PLANNED。
+
+### 12.x 独立评审修复（2026-12-05）
+
+独立评审未发现 Critical，发现两项 Important，均先 RED 后 GREEN：
+
+| 问题 | RED | 修复 |
+|---|---|---|
+| qnx 显式 vulkan 树重配置为 `auto` 时 FATAL：vulkan 分支以 FORCE 写入的 `ENGINE_VULKAN=ON` 被当成用户的旧开关 | `test_qnx_rhi_backend_gate` 新增重配置用例：`qnx vulkan -> auto reconfigure must succeed` | qnx 门内，`auto` 且 `ENGINE_VULKAN` 不是用户选择时把缓存复位为 OFF；用户显式 `-DENGINE_VULKAN=ON` 仍 FATAL |
+| CLOSE 后 `platform_poll` 立即 break，与 Wayland/Win32 的整队列处理不一致，关闭确认期间每帧只消费一个事件 | `screen_close_still_drains_later_events`：`input_key_down(input, 256) is false` | 删除 CLOSE 后的 break，队列处理完再返回 QUIT |
+
+Minor 同步处理：`test_qnx_rhi_backend_gate` 只在原生 Linux 树注册（`ENGINE_PLATFORM STREQUAL "linux" AND NOT CMAKE_CROSSCOMPILING`），避免 ARM64/Android 交叉树把交叉编译器当宿主编译器；文首、§2.6、§7 中“Vulkan-via-Screen 仍是后续工作”的过时描述已改为指向本节；补充 shaderc 门限制。

@@ -255,7 +255,7 @@ TEST(screen_close_is_cancellable)
     assert_no_live_handles();
 }
 
-TEST(screen_close_leaves_later_events_queued)
+TEST(screen_close_still_drains_later_events)
 {
     Platform *platform = screen_create_default();
     InputState *input;
@@ -267,12 +267,16 @@ TEST(screen_close_leaves_later_events_queued)
     fake_screen_push((ScriptedScreenEvent){.type = SCREEN_EVENT_KEYBOARD,
                                            .sym = KEYCODE_ESCAPE,
                                            .flags = KEY_SYM_VALID | KEY_DOWN});
+    fake_screen_push((ScriptedScreenEvent){.type = SCREEN_EVENT_POINTER,
+                                           .pos = {7, 9}});
     ASSERT_EQ(platform_poll(platform), PLATFORM_EVENT_QUIT);
-    ASSERT_FALSE(input_key_down(input, 256));
+    ASSERT_TRUE(input_key_down(input, 256));
+    ASSERT_FLOAT_EQ(input->mouse_x, 7.0f, 0.001f);
+    ASSERT_EQ(g_queue_head, g_queue_tail);
     platform_cancel_close(platform);
     ASSERT_EQ(platform_poll(platform), PLATFORM_EVENT_NONE);
-    ASSERT_TRUE(input_key_down(input, 256));
     platform_destroy(platform);
+    assert_no_live_handles();
 }
 
 TEST(screen_window_title_is_unsupported)
@@ -359,7 +363,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(screen_start_fullscreen_is_the_same_fixed_mode);
     RUN_TEST(screen_window_mode_null_safety);
     RUN_TEST(screen_close_is_cancellable);
-    RUN_TEST(screen_close_leaves_later_events_queued);
+    RUN_TEST(screen_close_still_drains_later_events);
     RUN_TEST(screen_window_title_is_unsupported);
     RUN_TEST(screen_pointer_and_keyboard_reach_input_state);
     RUN_TEST(screen_property_failure_cleans_up);
