@@ -1,10 +1,16 @@
+## P5 远端 CI 闭环（2026-12-04）
+
+- **最终主分支代码**：`47102f93971d7347e8550b210f0d3d80dcef530f`。主 CI run `47274105539` success，28 jobs 为 25 success＋3 个既有条件跳过、0 failure；Windows D3D12 run `47274105897` success，Proton run `47276240720` success。
+- **跨平台回归闭环**：初版 `b3efacb2` 的旧 CMake crash 宏合同失败，以及 ARM workflow 漏构建已选择的 `test_break_crash_qnx_sim`，分别由字面量合同和显式 ARM target 修复。修复前在 CMake 3.28.3 复现合同 RED，修复后 3.28.3/4.3 均 GREEN；本地 ARM64 GCC 13.3/QEMU 8.2.2 的普通 crash、SIM、target contract 为 **3/3 PASS**，没有删除或跳过测试。
+- **QUIC**：run `47266568684` 仍因私有依赖不可用而未执行四个弱网场景，只记 UNAVAILABLE。Windows/Linux hosted 与 ARM Linux QEMU 证据不等于真实 QNX、物理 Screen/GPU 或实体跨机验收。
+
 ## P5 QNX 通用正确性整合（2026-12-04）
 
 - **范围**：平台时钟/EINTR/deadline、timer pending 压缩与 lease 重入、异步请求堆容量、GL depth cubemap、软件光栅、chart、QNX crash 宿主模拟和 FPS raw wall delta，共八项独立 TDD 任务；被测代码 `02ad80e634afd10fbdb2a8525771b0fa5714f3d0`。
 - **评审**：每项均完成独立规格/质量评审及所需修复复审；最终全分支评审发现的 pending 提交期重入 fire 重复入堆/UAF 已由普通与 OOM 回归关闭，scoped re-review 通过。
 - **普通与 ASan**：两者非图形/非 fuzz 集合均为 **489 selected、485 PASS、4 documented SKIP、0 FAIL**；完整当前配置 fuzz 各 **29/29 PASS**。普通耗时 178.71 秒，ASan 181.05 秒；无地址或泄漏报告。
 - **其他门禁**：UBSan focused **19/19**、TSan 时钟/异步 **5/5**；真实 Wayland/Intel GL 的普通、ASan、UBSan 合同+runtime 各 **2/2**，每次 32/32 cubemap 生命周期、0 SKIP；未修改 `test_lod_skin` **1/1**，不作为新性能证据。
-- **边界**：QNX clock/crash 为 HOST SIM，真实 QNX、物理 Screen/GPU、Windows、非 x86 和 P6–P10 均未由本批验收；独立工具 PAL 继续后续计划。完整明细见 `docs/testing/qnx_general_correctness.md`。
+- **边界**：本机 QNX clock/crash 为 HOST SIM；Windows 与 ARM Linux QEMU 的 hosted 证据见上节，但不等于真实 QNX、物理 Screen/GPU、实体跨机或其他非 x86 平台验收。P6–P10 与独立工具 PAL 继续后续计划。完整明细见 `docs/testing/qnx_general_correctness.md`。
 
 ## 第一批远端 CI 与分支退役（2026-12-04）
 

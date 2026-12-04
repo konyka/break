@@ -322,3 +322,32 @@ Fix round 1 最终 normal、ASan、UBSan 均重新构建并运行 `test_break_cr
 - 真实 Wayland/Intel Mesa GL：普通、ASan、UBSan 的 `test_rhi_wayland_runtime + test_rhi_backend_internal_contract` 各 **2/2 PASS**，分别 0.70、1.20、0.88 秒；runtime 每次均为 3/3 子测试、32/32 cubemap 生命周期、0 SKIP。ASan 继续使用既有 NVIDIA-only 外部模块 LSan 抑制，不抑制 engine/test 分配。
 
 以上为当前 Linux 宿主及真实本机 GL 证据。QNX clock/crash 仅为 HOST SIM；真实 QNX SDP、交叉编译、Neutrino TID/mask、物理 Screen/GPU、Windows、非 x86 和 P6–P10 均保持 NOT RUN 或后续计划，不因 P5 合入而关闭。
+
+## 2026-12-04 — Crash/QNX 推送后跨平台 CI 回归
+
+Run `47266568592` 的九个 Linux lane 共同失败于 `test_break_crash_target_contract.cmake:118-123`。旧 CMake 对精确宏正则中的 `\{` 报 `Invalid escape sequence`，随后 `REGEX MATCHALL` 找不到实际存在的 PRIVATE 定义；本机 CMake 4.3 的旧合同却为 GREEN，证明这是版本相关的门禁实现问题，不是宏隔离要求本身错误。
+
+门禁改为 bracket-quoted literal 保存完整允许定义，以 `string(FIND)` 定位，按 literal 长度和 `string(SUBSTRING)` 只移除第一次出现，再拒绝剩余文本中的任何 `BREAK_CRASH_QNX_SIM`。因此没有正则转义或版本差异；重复允许行会留下第二次出现并失败，目录级或其他 target 宏也继续失败。正式 archive 1 TU、零依赖、39 公共符号、精确 SIM 源列表及三个 wrap 检查未放宽。
+
+实际合同矩阵如下；目录级与重复定义均使用 build 目录中的 CMake 文本副本注入，没有修改正式 `engine/CMakeLists.txt`：
+
+| 场景 | CMake 3.28.3 | CMake 4.3.0 |
+|---|---|---|
+| 修复前正常合同 | RED：`Invalid escape sequence \{` + 精确匹配失败 | GREEN |
+| 修复后正常合同 | GREEN | GREEN |
+| 目录级 `add_compile_definitions` 变异 | RED | RED |
+| 重复 PRIVATE 允许行变异 | RED | RED |
+
+ARM64 job `144818520212` 的 0 秒无输出失败不是 QEMU 缺少测试能力。workflow 的 CTest 正则中 `test_break_crash` 没有结尾锚点，因此实际选择了 `test_break_crash_qnx_sim`；但 ARM 的显式 `cmake --build --target` 清单只有普通 crash target。完整构建日志没有 SIM 编译或链接记录。CI 同版本 QEMU 8.2.2 对不存在可执行文件的最小对照恰为无输出、退出码 1，与 job 收据一致。修复仅在 `.github/workflows/ci.yml` 的显式构建清单加入既有 `test_break_crash_qnx_sim`，保留注册和 QEMU 运行，没有增加 native-only 跳过，也无需修改 crash/SIM 产品或测试逻辑。
+
+本地以 CI 同版本 GCC 13.3、GNU ld 2.42、Ubuntu ARM64 libc 2.39 和 QEMU 8.2.2 构建并运行三项真实 ARM64 测试：**3/3 PASS、0 FAIL**，0.43 秒。普通 crash 与 SIM 都是实际 AArch64 PIE 可执行文件；target contract 也重新交叉编译其最小链接程序并在 QEMU 中执行。SIM 同源码另在 QEMU 11.1.3 下通过。该结果证明测试可以由 QEMU 支持，不据此宣称 GitHub post-fix run 已执行。
+
+本机 normal、ASan、UBSan 的 `test_break_crash_qnx_sim + test_break_crash + test_break_crash_target_contract` 最终各 **3/3 PASS、0 FAIL**（0.63 / 0.19 / 0.62 秒），构建/CTest 并行 3。完整原始 run、ARM job、本地 CMake 变异和 focused 日志归档于 `build-p5-ci-47266568592/`；详细命令与根因排查见 Task 9 CI 报告。
+
+以上新增非本机架构证据仅为 **ARM64 Linux + QEMU USER PASS**；QNX clock/crash 仍为 **HOST SIM PASS**，**真实 QNX SDP/Neutrino/TID/mask NOT RUN**。post-fix GitHub CI、完整 CTest、Windows 及其他非 x86 平台不在本轮本地验证范围内。
+
+## 2026-12-04 — P5 远端 CI 闭环
+
+最终主分支代码 `47102f93971d7347e8550b210f0d3d80dcef530f`：主 CI run `47274105539` success（25 success＋3 条件跳过），Windows D3D12 run `47274105897` success，Proton run `47276240720` success。
+
+初版 `b3efacb2` 的旧 CMake crash 宏合同已在 CMake 3.28.3 上复现 RED并修复为无正则转义的字面量合同；3.28.3/4.3 的目录级及重复宏变异继续 RED。ARM QEMU 的 0 秒失败根因是 workflow 选择了 SIM 却漏构建二进制，现已在显式 target 清单补齐；本地 ARM64 GCC 13.3/QEMU 8.2.2 的普通 crash、SIM、target contract 为 3/3 PASS，没有 native-only 跳过。以上仍是 Linux hosted/ARM Linux QEMU 证据，真实 QNX、物理 Screen/GPU 和 P6–P10 不因此关闭。QUIC run `47266568684` 四场景未执行，保持 UNAVAILABLE。
