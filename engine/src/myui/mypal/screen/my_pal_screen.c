@@ -1084,9 +1084,11 @@ static void screen_native_pointer(my_screen_loop_t* l,
   w->pointer_x = (int32_t)x;
   w->pointer_y = (int32_t)y;
   w->buttons = (uint32_t)buttons;
-  if (wheel != 0) {
+  if (wheel != 0 && wheel != INT_MIN) {
+    /* Raw MOUSE_WHEEL is positive for wheel-down (the Qt QNX plugin negates
+     * it); myui delta is positive for wheel-up. */
     screen_native_pointer_event(l, w, MY_EVENT_POINTER_WHEEL, (int32_t)x,
-                                (int32_t)y, 0u, modifiers, wheel);
+                                (int32_t)y, 0u, modifiers, -wheel);
   }
   for (i = 0u; i < 3u && !w->destroy_requested && !l->destroy_requested; ++i) {
     uint32_t mask = 1u << i;

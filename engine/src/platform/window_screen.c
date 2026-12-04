@@ -181,11 +181,13 @@ static void screen_apply_pointer(Platform *p)
         input_set_key(&p->input, INPUT_MOUSE_RIGHT,
                       (buttons[0] & SCREEN_RIGHT_MOUSE_BUTTON) != 0);
     }
-    /* Vertical wheel: upward ticks map to positive dy. */
+    /* Raw MOUSE_WHEEL is positive for wheel-down (the Qt QNX plugin negates
+     * it; not yet verified on a target); engine dy is positive for wheel-up
+     * like the Win32 backend, so negate. */
     int wheel[1] = { 0 };
     if (screen_get_event_property_iv(p->ev, SCREEN_PROPERTY_MOUSE_WHEEL,
                                      wheel) == 0 && wheel[0] != 0) {
-        input_set_scroll(&p->input, 0.0f, (f32)wheel[0]);
+        input_set_scroll(&p->input, 0.0f, -(f32)wheel[0]);
     }
 }
 

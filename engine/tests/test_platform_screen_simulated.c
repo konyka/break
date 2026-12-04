@@ -453,7 +453,9 @@ TEST(screen_pointer_and_keyboard_reach_input_state)
     ASSERT_EQ(platform_poll(platform), PLATFORM_EVENT_NONE);
     ASSERT_FLOAT_EQ(input->mouse_x, 12.0f, 0.001f);
     ASSERT_FLOAT_EQ(input->mouse_y, 34.0f, 0.001f);
-    ASSERT_FLOAT_EQ(input->scroll_dy, 2.0f, 0.001f);
+    /* Raw Screen MOUSE_WHEEL is positive for wheel-down (the Qt QNX plugin
+     * negates it); engine scroll_dy is positive for wheel-up like Win32. */
+    ASSERT_FLOAT_EQ(input->scroll_dy, -2.0f, 0.001f);
     ASSERT_TRUE(input_key_down(input, INPUT_MOUSE_LEFT));
     ASSERT_TRUE(input_key_down(input, 256));
     fake_screen_push((ScriptedScreenEvent){.type = SCREEN_EVENT_KEYBOARD,

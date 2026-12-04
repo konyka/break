@@ -293,7 +293,9 @@ TEST(screen_native_pointer_and_keyboard_events)
   ASSERT_EQ(g_native_events[1].u.pointer.x, 30);
   ASSERT_EQ(g_native_events[1].u.pointer.y, 40);
   ASSERT_EQ(g_native_events[2].type, MY_EVENT_POINTER_WHEEL);
-  ASSERT_EQ(g_native_events[2].u.pointer.delta, 3);
+  /* Raw Screen MOUSE_WHEEL is positive for wheel-down (Qt QNX plugin negates
+   * it); myui delta is positive for wheel-up like the Wayland PAL. */
+  ASSERT_EQ(g_native_events[2].u.pointer.delta, -3);
   ASSERT_EQ(g_native_events[3].type, MY_EVENT_POINTER_UP);
   ASSERT_EQ(g_native_events[3].u.pointer.button, 1u);
   ASSERT_EQ(g_native_events[4].type, MY_EVENT_KEY_DOWN);
@@ -396,7 +398,7 @@ TEST(screen_native_displacement_moves_without_fake_wheel)
   ASSERT_EQ(g_native_events[2].type, MY_EVENT_POINTER_WHEEL);
   ASSERT_EQ(g_native_events[2].u.pointer.x, 9);
   ASSERT_EQ(g_native_events[2].u.pointer.y, 23);
-  ASSERT_EQ(g_native_events[2].u.pointer.delta, 2);
+  ASSERT_EQ(g_native_events[2].u.pointer.delta, -2);
   ASSERT_EQ(g_native_events[3].type, MY_EVENT_POINTER_DOWN);
   ASSERT_EQ(g_native_events[3].u.pointer.x, 9);
   ASSERT_EQ(g_native_events[3].u.pointer.y, 23);
