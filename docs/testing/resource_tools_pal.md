@@ -17,7 +17,7 @@ Task 1 BASE 为 `a5cc340afc3ea689ddcb61968bf5f4e76778c668`，Task 2 BASE 为 `b6
 
 roundtrip 继续通过 `TOOL_RUNNER` 使用 `CMAKE_CROSSCOMPILING_EMULATOR`。写失败 helper 仅在 `UNIX AND NOT CMAKE_CROSSCOMPILING` 时构建和注册，交叉 QEMU 不被当作宿主资源限制注入证据。
 
-原生 Windows 的 roundtrip 使用 `mklink /J` 执行 mandatory 目录 junction 递归合同，精确集合为 6 项，不再尝试文件链接；junction 创建失败仍使测试失败。文件符号链接由仅在 `WIN32 AND NOT CMAKE_CROSSCOMPILING` 注册的 `test_packer_windows_file_symlink` 独立验证，成功时精确验证 `real.bin` 与 `file_link` 两项。只有创建错误明确包含权限/策略信息（`A required privilege is not held`、`privilege` 或独立错误码 1314）才输出一次 `PACKER_WINDOWS_FILE_SYMLINK_PRIVILEGE_SKIP`；CTest 以 `SKIP_RETURN_CODE=77` 和该 token 的 `SKIP_REGULAR_EXPRESSION` 记为 Skipped。CMake 3.28 走 token + FATAL_ERROR 回退，不依赖 `cmake_language(EXIT)`；所有非权限创建错误均为 FAIL。非原生 Windows 不注册该测试，也不会用 POSIX 链接结果替代。
+原生 Windows 的 roundtrip 使用 `mklink /J` 执行 mandatory 目录 junction 递归合同，精确集合为 6 项，不再尝试文件链接；junction 创建失败仍使测试失败。文件符号链接由仅在 `WIN32 AND NOT CMAKE_CROSSCOMPILING` 注册的 `test_packer_windows_file_symlink` 独立验证，成功时精确验证 `real.bin` 与 `file_link` 两项均为 **12 bytes**；初次 verify 后把目标从 `linked bytes` 改为同长度的 `linked BYTES`，要求两项 verify 都因 content mismatch 失败，然后清理工作目录。只有创建错误明确包含权限/策略信息（`A required privilege is not held`、`privilege` 或独立错误码 1314）才输出一次 `PACKER_WINDOWS_FILE_SYMLINK_PRIVILEGE_SKIP`；CTest 以 `SKIP_RETURN_CODE=77` 和该 token 的 `SKIP_REGULAR_EXPRESSION` 记为 Skipped。CMake 3.28 走 token + FATAL_ERROR 回退，不依赖 `cmake_language(EXIT)`；所有非权限创建错误均为 FAIL。非原生 Windows 不注册该测试，也不会用 POSIX 链接结果替代。
 
 ## 实际验证（2026-12-04）
 
@@ -126,7 +126,7 @@ ctest --test-dir build-tools-pal-normal --output-on-failure --no-tests=error -j3
 
 Task 4 BASE 为 `3bba0875c906489801ed2eb1dd256e1142767d43`，Task 1–3 的链接跟随、精确条目、0600、原子替换、写失败诊断及 OLD/tmp 合同均保留。先在 `test_platform_fs_write` 中加入新 API 测试而未声明接口，实际构建得到编译 RED：缺少 `platform_path_kind`、`PlatformPathKind`、`PlatformDirReader`、`PlatformDirStatus` 及对应枚举值。实现声明和 POSIX/Win32 分支后，该测试构建并通过；round1 增补直接 open PATH_TOO_LONG 覆盖后，Linux 内部最终为 **20 passed、0 failed**。
 
-`platform_path_kind` 是可信工具输入的即时分类，不是不可信路径的安全认证；分类和之后打开之间仍可能竞争。POSIX 使用 `stat` 跟随文件/目录链接，dangling 为 ERROR，FIFO 等非普通非目录对象为 OTHER。Win32 使用 `GetFileAttributesA`，存在的非目录项为 REGULAR，目录及 junction 为 DIRECTORY。1024 字节上限由递归适配器执行，而不是把该分类 API 当作安全边界。
+`platform_path_kind` 是可信工具输入的即时分类，不是不可信路径的安全认证；分类和之后打开之间仍可能竞争。POSIX 使用 `stat` 跟随文件/目录链接，**POSIX dangling 为 ERROR**，FIFO 等非普通非目录对象为 OTHER。Win32 使用 `GetFileAttributesA` 分类链接自身：存在的非目录项为 REGULAR，目录及 junction 为 DIRECTORY；dangling 链接也可保留该自身分类，目标是否存在由后续打开确定。不可访问/缺失路径和无效参数为 ERROR。1024 字节上限由递归适配器执行，而不是把该分类 API 当作安全边界。
 
 流式 `PlatformDirReader` 不排序、不递归、不分类，保持 OS 顺序，仅排除精确的 `.` 和 `..`，其他 dotfile 照常返回。小输出缓冲返回 `PATH_TOO_LONG` 且当前项已消费，下一次继续后续项；无效 NULL/零容量参数为 ERROR 且不消费。文件、缺失、NULL/空路径 open 失败并清空输出指针；round1 另以 1025 字节纯内存路径直接调用 open，覆盖 walker 无法抵达的 `PATH_TOO_LONG` 分支并断言输出指针清空。close 消耗 reader，`close(NULL)` 为 no-op。POSIX 每次 `readdir` 前清 `errno`；Linux 用链接器 `--wrap=readdir` 注入一次 EIO，确认 ERROR 与 END 可区分，之后恢复真实实现。Win32 明确把 `ERROR_NO_MORE_FILES` 映射 END，其他 `FindNextFileA` 错误映射 ERROR。所有打开/分配失败路径关闭已取得的句柄，ASan/UBSan focused 运行无发现。
 
@@ -174,7 +174,7 @@ done
 
 每个配置均为 **4 selected、4 PASS、0 FAIL、0 SKIP**；最终合计为三次独立运行的 **12/12**，不是新增十二项测试。roundtrip 实际覆盖 POSIX 精确 7 项、链接、隐藏过滤、verify 初始截断、0600、长输入、orphan/content 负向及原子输出；write_failure 继续验证真实 RLIMIT_FSIZE payload 诊断和 OLD/tmp。
 
-平台边界：本机没有 native Windows，也没有 MinGW 交叉编译器。Win32 reader、`FindNextFileA` 错误分支、非目录 REGULAR、junction DIRECTORY、walker junction 递归和 Windows 空目录 verify 差异均有条件测试/实现，但均为 **NOT RUN**；POSIX 结果不替代 native Windows CI。普通全套 487 项基线未在本任务重跑。
+平台边界：本机没有 native Windows，也没有 MinGW 交叉编译器。Win32 reader 的非目录 REGULAR、junction DIRECTORY、walker junction 递归和 Windows 空目录 verify 差异均有条件测试/实现，但均为 **NOT RUN**；POSIX 结果不替代 native Windows CI。**Win32 `FindNextFileA` 的非 `ERROR_NO_MORE_FILES` 错误分支只有实现与静态审查，动态故障注入为 NOT RUN**，不声称条件测试已覆盖该分支。普通全套 487 项基线未在本任务重跑。
 
 ## Task 5：本地最终变异与完整矩阵（2026-12-04）
 
@@ -226,3 +226,24 @@ ctest --test-dir build-tools-pal-normal --output-on-failure --no-tests=error -j3
 - **4GiB 总偏移 guard 未动态覆盖。** 当前小文件 roundtrip、1 MiB writer 测试和 8 KiB/RLIMIT_FSIZE 写失败测试都没有构造累计数据偏移超过 `0xFFFFFFFF` 的归档；`packer.c` 的 u64 累加及超限拒绝只有代码审阅证据，不能声称上述小文件测试覆盖它。
 - 历史错误策略尚未全面 fail-closed：packer 的 OPEN/ENUM、`platform_path_kind` / `platform_file_size` 失败仍可能静默跳过；verify 的 ENUM/分类失败仍不传播。进一步收紧是独立后续项目，必须在分支矩阵保留，不能由本轮 PASS 或未来分支退役消除。
 - 本轮只执行本地最终验证、文档和自审；远端 Windows CI、普通 merge/push 及 `feat/platform-abstraction` 退役仍由控制器执行。
+
+## 最终总审唯一 fix wave（2026-12-04）
+
+BASE 为 `5196aa1575a366374eb13e780eef27cf64cb6583`。Critical 根因是 Microsoft 的 [GetFileAttributesExA](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfileattributesexa) 合同明确返回符号链接自身属性；旧 Win32 `platform_file_size` 因而可能给 `file_link` 报告 0 或错误大小。packer 对 size 0 不写 payload，verify 又通过同一 API 得到 0 并跳过内容循环，旧的 `[0-9]+ bytes` 测试会把两个 `OK` 当成成功。
+
+Win32 现在按 [CreateFileA](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilea) 默认 reparse-point 行为打开目标：零 desired access、`FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE`、`FILE_FLAG_BACKUP_SEMANTICS`，不使用 `FILE_FLAG_OPEN_REPARSE_POINT`。`GetFileInformationByHandle` 拒绝目录，`GetFileSizeEx` 读取目标大小；取得句柄后的信息查询、目录拒绝和大小查询失败路径均关闭句柄。NULL、空路径、容量上限和 u64 输出不变，公共签名不变。
+
+原生 `test_packer_windows_file_symlink` 固定 `real.bin` 与 `file_link` 都是 `linked bytes` 的 **12 bytes**，再把目标改成同长度 `linked BYTES`，要求两项都报告 content mismatch。权限分支仍只接受明确 privilege/1314，其他创建错误 FAIL。
+
+测试敏感性使用宿主语义模拟，而非冒充 Windows：临时让 POSIX PAL 仅对 `file_link` 返回 size 0，实际得到 `real.bin` 12 bytes、`file_link` 0 bytes 且 verify 成功的共同假绿，新测试在精确 12-byte 断言处 RED。恢复后 blob 回到 `f2bc87db99d0bcbd4e90ab46b3fd30782af1cfcc`，同一脚本包括 content-mismatch 负向检查转 GREEN。真实旧/新 Win32 二进制均为 **NOT RUN**。
+
+Minor 同步收口：`platform_path_kind` 的 dangling ERROR 仅指 POSIX，Win32 分类链接自身并由后续打开确定目标；Win32 `FindNextFileA` 非结束错误只有实现/静态审查，动态故障注入 NOT RUN；0600 和唯一临时名明确为本切片新增收紧。
+
+| 验证 | 结果 |
+|---|---|
+| Linux normal focused | **4/4 PASS**，0 FAIL、0 SKIP，0.23 s |
+| Linux Clang ASan focused | **4/4 PASS**，0 FAIL、0 SKIP，0.30 s；无 ASan/LSan 报告 |
+| Linux Clang UBSan focused | **4/4 PASS**，0 FAIL、0 SKIP，0.23 s；无 UBSan 报告 |
+| Zig 0.16.0 `x86_64-windows-gnu` | 真实 `platform_fs.c`、`test_platform_fs_write.c`、`packer.c`、`verify_pak.c` 以 `-Wall -Wextra -Werror` 编译通过；仅编译，不运行 |
+
+**原生 Windows junction、文件链接目标大小/content、dangling、权限 SKIP、MSVC/MinGW 和 FindNext 动态故障注入均 NOT RUN，直到控制器执行手动原生 Windows CI。** Zig 和 POSIX 宿主模拟都不能关闭这些验收项。

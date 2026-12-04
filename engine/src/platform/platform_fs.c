@@ -479,10 +479,26 @@ bool platform_file_size(const char *path, u64 *out_size) {
     if (!path || !out_size) return false;
     usize path_len = strlen(path);
     if (path_len == 0 || path_len + 1 > PLATFORM_FS_PATH_CAPACITY) return false;
-    WIN32_FILE_ATTRIBUTE_DATA d;
-    if (!GetFileAttributesExA(path, GetFileExInfoStandard, &d)) return false;
-    if ((d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) return false;
-    *out_size = ((u64)d.nFileSizeHigh << 32) | (u64)d.nFileSizeLow;
+    HANDLE handle = CreateFileA(path, 0,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (handle == INVALID_HANDLE_VALUE) return false;
+    BY_HANDLE_FILE_INFORMATION info;
+    if (!GetFileInformationByHandle(handle, &info)) {
+        CloseHandle(handle);
+        return false;
+    }
+    if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        CloseHandle(handle);
+        return false;
+    }
+    LARGE_INTEGER size;
+    if (!GetFileSizeEx(handle, &size)) {
+        CloseHandle(handle);
+        return false;
+    }
+    CloseHandle(handle);
+    *out_size = (u64)size.QuadPart;
     return true;
 }
 

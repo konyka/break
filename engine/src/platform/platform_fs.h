@@ -43,12 +43,14 @@ bool platform_list_dir(const char *path, PlatformDirEntry *entries, u32 capacity
 /* Streaming tool-side traversal PAL. This is separate from platform_list_dir;
  * the bounded, no-follow listing contract above is unchanged.
  *
- * platform_path_kind follows POSIX links with stat. On Win32 every existing
- * non-directory is REGULAR, while directories and junctions are DIRECTORY.
- * Dangling links, inaccessible/missing paths and invalid arguments are ERROR;
- * POSIX non-regular, non-directory objects are OTHER. This is a best-effort
- * classification for trusted tool inputs, not a security check for untrusted
- * paths: classification and later use are separate OS operations and can race.
+ * platform_path_kind follows POSIX links with stat; POSIX dangling links are
+ * ERROR. On Win32 GetFileAttributesA classifies the link itself: every existing
+ * non-directory is REGULAR, while directories and junctions are DIRECTORY;
+ * whether a link target exists is determined by a later open. Inaccessible or
+ * missing paths and invalid arguments are ERROR. POSIX non-regular,
+ * non-directory objects are OTHER. This is a best-effort classification for
+ * trusted tool inputs, not a security check for untrusted paths: classification
+ * and later use are separate OS operations and can race.
  * Recursive callers must enforce their own 1024-byte path limit. */
 typedef enum PlatformPathKind {
     PLATFORM_PATH_KIND_ERROR = 0,

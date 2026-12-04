@@ -1,6 +1,14 @@
+## 工具 PAL 最终总审唯一 fix wave（2026-12-04）
+
+- **Critical**：Win32 `platform_file_size` 不再用返回链接自身属性的 `GetFileAttributesExA`，改为 `CreateFileA` 默认跟随 reparse point、完整共享与 `FILE_FLAG_BACKUP_SEMANTICS`，再以 `GetFileInformationByHandle` 拒绝目录、`GetFileSizeEx` 取得目标大小；所有取得句柄后的失败路径关闭句柄，公共签名和参数边界不变。
+- **原生测试**：`real.bin` / `file_link` 必须均为 12 bytes；目标改成同长度不同内容后，两项都必须 content mismatch。只有明确 privilege/1314 允许既有 SKIP，其他错误 FAIL。POSIX 宿主 size-0 模拟已证明新断言能捕获旧共同假绿，但真实 Win32 仍 NOT RUN。
+- **Minor**：dangling ERROR 限定 POSIX，Win32 分类链接自身并由后续打开确定目标；Win32 FindNext 非结束错误只有实现/静态审查，动态故障注入 NOT RUN；0600 和唯一临时名是本切片新增收紧，不与主线已有递归、重名/orphan、原子替换并列。
+- **验证**：Linux normal / ASan / UBSan focused 各 **4/4 PASS**（0.23 / 0.30 / 0.23 秒），无 sanitizer 报告；Zig 0.16.0 `x86_64-windows-gnu` 对真实 PAL、PAL 测试、packer、verify 四源 `-Wall -Wextra -Werror` 编译通过，仅属编译证据。
+- **边界**：原生 Windows junction、文件链接目标大小/content、dangling、权限 SKIP、MSVC/MinGW 和 FindNext 动态故障注入均 **NOT RUN，直到控制器手动 Windows CI**；未 push。
+
 ## 工具 PAL 本地最终验收（2026-12-04）
 
-- **重实现映射**：旧 `4a137307` / `2ce714d5` 已由当前工具 PAL 切片重实现，核心提交为 `67f509f5`、`3bba0875`、`1cb427a7`、`7ddcac43`，测试基线为 `ff0b3d10`、`b6fa28d2`。旧直接写输出、忽略 walker 错误和不安全特殊文件行为不移植；主线已有递归、重名/溢出拒绝、orphan、0600 与原子替换语义保留。
+- **重实现映射**：旧 `4a137307` / `2ce714d5` 已由当前工具 PAL 切片重实现，核心提交为 `67f509f5`、`3bba0875`、`1cb427a7`、`7ddcac43`，测试基线为 `ff0b3d10`、`b6fa28d2`。旧直接写输出、忽略 walker 错误和不安全特殊文件行为不移植；主线已有递归、重名/溢出拒绝、orphan 与原子替换语义保留。**0600 输出权限和唯一临时名是本切片新增收紧**，不与上述主线已有行为混列。
 - **九项变异**：递归、`stat→lstat`、dot 过滤、重名、4097 项、orphan、writer write false、直接写目标、rel/full 长度检查均被对应运行时测试捕获；每项逐字恢复后同组 GREEN，产品源 SHA-256/Git blob 与变异前一致，未提交变异。
 - **focused**：normal、Clang ASan（`detect_leaks=1`）和 Clang UBSan（`halt_on_error=1`）各 **4/4 PASS**，合计三个独立运行 12/12，无 sanitizer 报告；普通 PAL/walker 内部分别 **20/20、5/5**。
 - **普通完整矩阵**：完整 engine 构建成功；**502 registered、489 selected、485 PASS、4 documented SKIP、0 FAIL、0 unexpected Not Run**，147.67 秒。仅有既有 Lua `tmpnam` 链接警告；四个 skip 为 D3D12 依赖门和三个 Core App NM 能力合同。

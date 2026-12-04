@@ -79,6 +79,18 @@ cmake --build build-d3d12
 `utime`；只操作文件的 `test_script` helper 不变。这是测试夹具实现，不改变上述 PAL
 公共合同。
 
+`platform_file_size` 保持 `bool (const char *, u64 *)` 签名并在 POSIX/Win32 都跟随链接
+目标、拒绝目录。2026-12-04 最终修复将 Win32 的 `GetFileAttributesExA`（按 Microsoft
+文档返回链接自身属性）改为 `CreateFileA`：零 desired access、完整共享、
+`FILE_FLAG_BACKUP_SEMANTICS`，不使用 `FILE_FLAG_OPEN_REPARSE_POINT`；
+`GetFileInformationByHandle` 拒绝目录，`GetFileSizeEx` 读取目标大小，所有取得句柄后的
+失败路径都关闭句柄。原生文件链接测试固定 `real.bin` / `file_link` 均为 12 bytes，
+并在初次 verify 后把目标改成同长度不同内容，要求两项都报告 content mismatch。
+
+本机仅以 Zig `x86_64-windows-gnu` 编译真实 `platform_fs.c` 和测试源来检查 Win32 API
+类型；这不是原生运行。Windows 文件链接、junction、权限 SKIP 和 MSVC/MinGW lane 仍为
+NOT RUN，直到控制器执行原生 Windows CI。
+
 `script_reload_if_changed` 使用该 PAL：mtime 不变时不重载，变化且 replacement 有效时
 才加载并更新 `last_mtime`；坏 replacement 保留旧脚本内容和最后成功时间。
 `rhi_oracle_write_ppm` 同样通过 `platform_mkdir` 创建 `tests/golden`，显式忽略返回值，
