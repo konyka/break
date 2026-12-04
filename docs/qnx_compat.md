@@ -26,7 +26,7 @@ aarch64le 双架构交叉编译+链接 100%（**COMPILED**）。GL/Vulkan-via-Sc
 | myui（widget/layout/css/edit/echart/mvvm/离屏 vgcanvas） | **真机全量 HEADLESS** | 同上（myui 全部 headless 测试在目标机通过） |
 | 效率（吞吐下限断言） | 真机冒烟锁定 | `test_qnx_perf_smoke` 目标机实测见 §6 |
 | 窗口层（QNX Screen） | **COMPILED**（x86_64 + aarch64le 交叉编译/链接） | `ENGINE_QNX_SCREEN` 默认探测启用；`test_platform_compat_qnx_screen`（描述符契约，host CI） |
-| 图形 API / Vulkan | **UNAVAILABLE，fail-closed** | `ENGINE_VULKAN=ON` 于 qnx 配置期直接 FATAL；RHI 解析为 `headless` |
+| 图形 API / Vulkan | 默认 headless；显式 Vulkan 为 **COMPILED（HOST SIM）** | `auto` 解析为 `headless`；`ENGINE_RHI_BACKEND=vulkan` 仅在探测到 Screen 层时允许（§12）；GPU 运行时 NOT RUN |
 
 窗口/图形升级到 Screen WSI 的路径见 §7。
 
@@ -61,10 +61,12 @@ QNX Neutrino 没有 epoll/kqueue，`poll()` 是原生就绪通知机制。在 po
 
 ### 2.3 headless RHI 解析
 
-`ENGINE_RHI_BACKEND` 在 qnx 平台只接受 `auto`，解析结果为 `headless`：
+`ENGINE_RHI_BACKEND` 在 qnx 平台默认 `auto`，解析结果为 `headless`：
 
-- 显式 opengl/vulkan/metal/d3d12 → 配置期 FATAL（fail-closed，不静默回退）；
-- `ENGINE_VULKAN=ON` → 配置期 FATAL（无 Screen/Vulkan WSI）;
+- 显式 opengl/metal/d3d12 → 配置期 FATAL（fail-closed，不静默回退）；
+- 显式 vulkan → 仅当 Screen 层可用（`ENGINE_QNX_SCREEN=ON` 且找到
+  `screen/screen.h` + `libscreen`）时解析为 `vulkan`，否则 FATAL（P6，§12）；
+- 未经 `ENGINE_RHI_BACKEND=vulkan` 单独打开 `ENGINE_VULKAN=ON` → 配置期 FATAL;
 - `engine_link_rhi_backend()` 增加 `headless` 分支链接 `engine_rhi_headless`
   （全入口 fail-closed），保持构建图在目标上完整。
 
@@ -97,7 +99,8 @@ QNX Neutrino 没有 epoll/kqueue，`poll()` 是原生就绪通知机制。在 po
   → `screen_create_window` → 属性（SIZE/FORMAT_RGBA8888/USAGE）→
   `screen_flush_context`；目标机无 screen 服务时首步即失败、返回 NULL
   （运行时优雅 fail-closed，headless 行为不受影响）；
-- `platform_poll` 非阻塞 `screen_get_event`：CLOSE → QUIT；
+- `platform_poll` 非阻塞 `screen_get_event`：CLOSE → 可取消的 QUIT
+  （`platform_cancel_close` 清除，P6）；
   POINTER → 坐标（`input_set_mouse`）+ 左中右键（`input_set_key`，
   `SCREEN_*_MOUSE_BUTTON` 掩码）+ 垂直滚轮（`SCREEN_PROPERTY_MOUSE_WHEEL`，
   上为正，遵循引擎统一的滚动方向约定）；KEYBOARD → `SCREEN_PROPERTY_SYM` +
@@ -110,8 +113,8 @@ QNX Neutrino 没有 epoll/kqueue，`poll()` 是原生就绪通知机制。在 po
   常量钉死在真实 `<sys/keycodes.h>` 上，漂移即编译错误；
   文本/IME/剪贴板/显示器枚举留给图形里程碑（fail-closed 桩）；
 - WSI 句柄语义：`platform_window_native/surface_native` = `screen_window_t`，
-  `platform_display_native` = `screen_context_t`——正是未来
-  `vkCreateScreenSurfaceQNX` 所需的一对句柄。
+  `platform_display_native` = `screen_context_t`——即
+  `vkCreateScreenSurfaceQNX` 所需的一对句柄（P6 已接入，§12）。
 
 ## 3. TDD 记录
 
@@ -214,9 +217,9 @@ cmake --build engine/build-qnx -j
    x86_64 交叉 100% + 目标机 144/144 + §6 收据；aarch64le 交叉 100%
    （COMPILED），aarch64le 目标机运行与非 VM 真硬件收据待补）；
 2. Screen：窗口层已 COMPILED（`window_screen.c`，见 §2.6），键盘/滚轮
-   已映射（`screen_keymap.h`）；剩余：GL/Vulkan-via-Screen
-   （`vkCreateScreenSurfaceQNX` 句柄已就绪）、文本/IME/剪贴板/显示器
-   事件、目标机（screen 服务）运行收据；
+   已映射（`screen_keymap.h`）；Vulkan WSI（`vkCreateScreenSurfaceQNX`）
+   与显式 Vulkan 配置门已在 P6 接入（§12，HOST SIM）；剩余：GL-via-Screen、
+   文本/IME/剪贴板/显示器事件、目标机（screen 服务 + Vulkan ICD）运行收据；
 3. Vulkan（QNX 平台 Vulkan driver via Screen）或 GLES2 后端：
    myui `MYUI_GLES2` 已是可复用后端，接入 Screen EGL；
 4. `ENGINE_NET_LOOP_POLL` 在高 fd 数下的 tunable（当前重建仅发生在
@@ -265,3 +268,44 @@ Run `47266568592` 暴露两个独立接线问题。第一，target contract 的�
 本地使用 GCC 13.3、GNU ld 2.42、Ubuntu ARM64 libc 2.39 与 QEMU 8.2.2 实际构建并运行普通 crash、QNX SIM 和交叉 target contract：**3/3 PASS、0 FAIL**。本机 normal/ASan/UBSan 同三项也各 **3/3 PASS、0 FAIL**。原始 CI 与复验日志位于 `build-p5-ci-47266568592/`。
 
 新增收据等级是 **ARM64 Linux + QEMU USER PASS**，不是 Neutrino 目标机证据。**真实 QNX TID/mask 与 SDP/qcc NOT RUN**；post-fix GitHub CI 需后续推送后运行，当前不预先宣称通过。
+
+## 12. 2026-12-05 追加：P6 Screen 窗口与 Vulkan WSI
+
+P6 在当前 master 上选择性重实现 `55c4949d8992` 的 Screen/WSI 部分，以及 `6c3efb7e7853`、`678797648ae3` 中的 Screen 窗口与 Vulkan 配置门；没有 cherry-pick 或合并历史分支，没有恢复 X11/GLX/Xlib。代码提交 `c6b9da64`。
+
+- **可取消关闭**：`SCREEN_EVENT_CLOSE` 只设置 `close_requested`，`platform_poll` 返回 QUIT 并停止消费后续事件；`platform_cancel_close` 清除该标志，下一次 poll 继续处理队列中剩余事件并返回 NONE。`platform_set_window_title` 在 QNX Screen 上仍返回 false，由测试钉住；`InputExtended` 保持不变。
+- **初始化失败清理**：SIZE、FORMAT、USAGE 属性与 `screen_flush_context` 的返回值全部检查，任一失败走 `screen_destroy_handles`，`platform_create` 返回 NULL；`ENGINE_VULKAN` 构建的窗口 usage 追加 `SCREEN_USAGE_VULKAN`。
+- **WSI backend**：新增 `PLATFORM_WSI_BACKEND_QNX_SCREEN = 6`。`SIMULATE_QNX_SCREEN` 或 `ENGINE_PLATFORM_QNX && ENGINE_QNX_SCREEN` 选择它；无 Screen 的 QNX 仍为 0。
+- **Vulkan surface**：`platform_vk_surface.c` 增加 `VK_QNX_screen_surface` 分支，扩展列表为 `VK_KHR_surface` + `VK_QNX_screen_surface`，入口 `vkCreateScreenSurfaceQNX`；create-info 为 sType `1000378000`、context = `platform_display_native`（`screen_context_t`）、window = `platform_surface_native`（`screen_window_t`）。句柄缺失返回 UNAVAILABLE 且不查入口，入口缺失返回 PROC_MISSING，创建失败返回 CREATE_FAILED 并清零 surface。
+- **描述符**：QNX + Screen + `ENGINE_VULKAN` 为 `ENGINE_VULKAN_SUPPORT_COMPILED` / `ENGINE_TARGET_GRAPHICS_API_VULKAN`，证据仍为 COMPILED；默认 Screen 与无 Screen 描述符不变。
+- **配置门**：qnx `auto` 仍解析为 `headless`；`ENGINE_RHI_BACKEND=vulkan` 只有探测到 Screen 层才解析为 `vulkan` 并给 engine 定义 `ENGINE_VULKAN=1`，否则 FATAL；opengl/d3d12 等仍 FATAL；单独 `-DENGINE_VULKAN=ON` 也 FATAL。Screen 探测从平台分支前移到 RHI 门，两处共用同一结果。
+
+### 12.1 RED/GREEN
+
+| 任务 | RED（实现前实际输出） | GREEN |
+|------|------|------|
+| 1 可取消关闭 | `screen_close_is_cancellable` 与 `screen_close_leaves_later_events_queued`：`platform_poll(platform) != PLATFORM_EVENT_NONE`（7 例 4 过 3 败，第三个失败是前两例提前返回遗留的句柄计数） | 7/7 |
+| 2 失败清理 | `screen_property_failure_cleans_up`：`platform == NULL is false`；`_vk` 变体 `screen_window_usage_matches_build`：`(g_last_usage & SCREEN_USAGE_VULKAN) != 0 is false` | 两个变体各 9/9 |
+| 3 WSI backend | `test_platform_wsi_lifecycle_qnx_screen` 与 `test_platform_wsi_compile_matrix` 编译失败：`'PLATFORM_WSI_BACKEND_QNX_SCREEN' undeclared` | lifecycle 8/8，compile matrix 通过（新增 3 个 case） |
+| 4 Vulkan surface | `test_platform_vk_surface_qnx_screen` 编译失败：`unknown type name 'PVkScreenSurfaceCreateInfo'`；token 合同：`platform_vk_surface.c missing platform branch token: ENGINE_PLATFORM_QNX`；ABI：`'PVkScreenSurfaceCreateInfo' undeclared` | screen 6/6，headless 3/3（实现前即通过，作为 fail-closed 守卫），ABI 2/2，合同通过 |
+| 5 配置门/描述符 | `test_platform_compat_qnx_screen_vk`：`ENGINE_PLATFORM_COMPAT.vulkan_support != ENGINE_VULKAN_SUPPORT_COMPILED`；`test_qnx_rhi_backend_gate`：`qnx explicit vulkan with the Screen layer must configure: … ENGINE_RHI_BACKEND=vulkan is UNAVAILABLE on qnx (headless platform; Screen WSI is not integrated)` | 描述符三变体各 1/1；配置门 9 次嵌套配置全部符合预期 |
+
+### 12.2 测试方式与命令
+
+- `test_platform_screen_simulated`（及 `_vk`，额外定义 `ENGINE_VULKAN=1`）以 `tests/fake_qnx_screen` 编译真实 `window_screen.c`；假 Screen 增加脚本化事件队列、单点失败注入和 context/window/event 存活计数。
+- `test_platform_vk_surface_qnx_{screen,headless}` 以 `ENGINE_PLATFORM_QNX=1`（screen 变体加 `ENGINE_QNX_SCREEN=1`）编译真实 `platform_vk_surface.c`，用假 `get_proc` 捕获入口名与 create-info。
+- `test_platform_vk_surface_abi_qnx_screen` 在宿主用 Khronos `vulkan/vulkan_screen.h` 逐字段钉死 `PVkScreenSurfaceCreateInfo`；假 Screen 头只提供结构体标签。真实 SDP 头的钉死仍由 qnx 交叉构建上的 `test_platform_vk_surface_abi` 承担。
+- `test_qnx_rhi_backend_gate`（`tests/test_qnx_rhi_backend_gate.cmake`）仿照 `test_rhi_backend_selection`，用 `CMAKE_SYSTEM_NAME=QNX` + 宿主编译器做真实嵌套 configure，覆盖 auto（有/无 Screen）→ headless、vulkan + Screen → vulkan、vulkan 无 Screen / `ENGINE_QNX_SCREEN=OFF` → FATAL、opengl/d3d12 → FATAL、单独 `ENGINE_VULKAN=ON` → FATAL。选择嵌套 configure 而不是文本断言，是因为门逻辑在编译前执行，宿主无需 SDP 即可真实跑通；Screen 层“找到”通过把缓存路径指向假 Screen SDK 实现，Vulkan/shaderc 路径同样以缓存短路，不测试发现逻辑。
+- 另以同一宿主 QNX 工具链、假 Screen SDK 和 `ENGINE_RHI_BACKEND=vulkan` 手工配置并构建 `engine` + `engine_rhi_vulkan`，编译通过。
+- 构建：`cmake -S engine -B build-p6-normal -DCMAKE_BUILD_TYPE=Debug -DENGINE_RHI_BACKEND=opengl -DMYUI_PAL=dummy -DENGINE_BUILD_TESTS=ON`；ASan/UBSan 以 `CC=clang CXX=clang++` 加 `-DENGINE_USE_ASAN=ON` / `-DENGINE_USE_UBSAN=ON` 配置 `build-p6-asan` / `build-p6-ubsan`，`-j12`。
+- focused：normal、ASan、UBSan 各 **14/14 PASS**（11 个可执行测试 + compile matrix、vk surface token 合同、QNX 配置门）。
+- 交叉编译检查：`zig cc -target x86_64-windows-gnu -std=c11 -Wall -Wextra -Werror -pedantic -DENGINE_PLATFORM_WINDOWS=1` 编译 `platform_vk_surface.c` 通过；gcc/clang 以 `-Werror -pedantic` 编译 QNX 有/无 Screen 两种 `platform_vk_surface.c` 与有/无 `ENGINE_VULKAN` 的 `window_screen.c` 通过。
+
+### 12.3 NOT RUN
+
+- QNX SDP / qcc 真实交叉编译（x86_64、aarch64le），以及真实 `<screen/screen.h>`、`<sys/keycodes.h>` 下的 `_Static_assert` 与 ABI 钉死；
+- 目标机 screen 服务下的窗口创建、关闭取消、指针/键盘事件；
+- QNX Vulkan ICD 上的 `vkCreateScreenSurfaceQNX`、swapchain 与 present；
+- 真实 SDP 中 `SCREEN_USAGE_VULKAN` 的取值（宿主假头中的数值是任意值）。
+
+以上均未运行，证据等级仅为 **HOST SIM PASS / COMPILED**。shaderc 交叉（P9）、myui Screen PAL（P7）、post/recovery（P8）、收据重写（P10）不在 P6 范围，仍为 PLANNED。

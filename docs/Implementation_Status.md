@@ -1,3 +1,11 @@
+## P6 QNX Screen 窗口与 Vulkan WSI（2026-12-05）
+
+- **范围**：在当前 master 上选择性重实现 `55c4949d8992`、`6c3efb7e7853`、`678797648ae3` 中属于 P6 的部分；代码提交 `c6b9da64`，未合并历史分支，未恢复 X11/GLX/Xlib。
+- **行为**：QNX Screen 关闭事件可由 `platform_cancel_close` 取消；SIZE/FORMAT/USAGE/flush 任一失败即释放 context/window/event 并返回 NULL；`ENGINE_VULKAN` 窗口加 `SCREEN_USAGE_VULKAN`；`PLATFORM_WSI_BACKEND_QNX_SCREEN = 6`；`platform_vk_surface.c` 新增 `VK_QNX_screen_surface` / `vkCreateScreenSurfaceQNX`（sType 1000378000，context=display，window=surface）；QNX+Screen+Vulkan 描述符为 Vulkan COMPILED。窗口标题在 QNX Screen 上仍返回 false。
+- **配置**：qnx 默认 RHI 仍为 headless；`ENGINE_RHI_BACKEND=vulkan` 只在找到 Screen 层时解析为 vulkan，否则 FATAL；opengl/d3d12 等仍 FATAL。
+- **验证**：每项任务先 RED 后 GREEN（明细见 `docs/qnx_compat.md` §12）；normal、ASan、UBSan focused 各 **14/14 PASS**；`zig cc` Windows 编译 `platform_vk_surface.c` 通过。
+- **边界**：证据为 HOST SIM / COMPILED。QNX SDP/qcc 交叉编译、真实 Screen 头静态断言、目标机 screen 服务、`vkCreateScreenSurfaceQNX`、swapchain/present 均 **NOT RUN**；P7–P10 仍为 PLANNED。
+
 ## P5 远端 CI 闭环（2026-12-04）
 
 - **最终主分支代码**：`47102f93971d7347e8550b210f0d3d80dcef530f`。主 CI run `47274105539` success，28 jobs 为 25 success＋3 个既有条件跳过、0 failure；Windows D3D12 run `47274105897` success，Proton run `47276240720` success。
