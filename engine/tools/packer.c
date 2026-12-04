@@ -1,3 +1,5 @@
+#include <core/types.h>
+#include <platform/platform_fs.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,10 +16,6 @@
     #include <dirent.h>
     #include <sys/stat.h>
 #endif
-
-typedef unsigned int       u32;
-typedef unsigned long long u64;
-typedef unsigned char      u8;
 
 #define MAX_ENTRIES   4096  /* Keep in sync with VFS_MAX_PAK_ENTRIES. */
 #define MAX_PATH_LEN  260
@@ -57,23 +55,6 @@ static int check_path_len(int ret, size_t bufsize, const char *what) {
         return 0;
     }
     return 1;
-}
-
-/* Query file size (64-bit safe). Returns 0 on failure. */
-static int get_file_size(const char *path, u64 *out_size) {
-#ifdef _WIN32
-    WIN32_FILE_ATTRIBUTE_DATA attr;
-    if (!GetFileAttributesExA(path, GetFileExInfoStandard, &attr))
-        return 0;
-    *out_size = ((u64)attr.nFileSizeHigh << 32) | (u64)attr.nFileSizeLow;
-    return 1;
-#else
-    struct stat st;
-    if (stat(path, &st) != 0)
-        return 0;
-    *out_size = (u64)st.st_size;
-    return 1;
-#endif
 }
 
 /* Check whether a path is a directory. */
@@ -121,8 +102,19 @@ static void add_file(const char *rel_path, const char *abs_path) {
         }
     }
 
+    /* R428: g_paths is MAX_PATH_LEN (260) — a longer abs path was silently
+     * truncated by strncpy, so the packed entry later read the wrong file.
+     * Fail loudly instead. */
+    size_t abs_len = strlen(abs_path);
+    if (abs_len >= MAX_PATH_LEN) {
+        fprintf(stderr, "ERROR: absolute path exceeds %d bytes: '%s'\n",
+                MAX_PATH_LEN, abs_path);
+        g_path_error = 1;
+        return;
+    }
+
     u64 sz;
-    if (!get_file_size(abs_path, &sz)) return;
+    if (!platform_file_size(abs_path, &sz)) return;
 
     if (sz > 0xFFFFFFFFull) {
         fprintf(stderr, "WARN: '%s' exceeds 4 GB limit, skipping\n", abs_path);
@@ -134,17 +126,6 @@ static void add_file(const char *rel_path, const char *abs_path) {
      * relative paths exceed MAX_PATH_LEN or total name data exceeds buffer. */
     if (g_name_size + name_len > MAX_ENTRIES * MAX_PATH_LEN) {
         fprintf(stderr, "WARN: name buffer full, skipping '%s'\n", rel_path);
-        return;
-    }
-
-    /* R428: g_paths is MAX_PATH_LEN (260) — a longer abs path was silently
-     * truncated by strncpy, so the packed entry later read the wrong file.
-     * Fail loudly instead. */
-    size_t abs_len = strlen(abs_path);
-    if (abs_len >= MAX_PATH_LEN) {
-        fprintf(stderr, "ERROR: absolute path exceeds %d bytes: '%s'\n",
-                MAX_PATH_LEN, abs_path);
-        g_path_error = 1;
         return;
     }
 

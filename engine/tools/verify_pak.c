@@ -6,6 +6,7 @@
  * <source_dir>/<entry>, so a stale or extra entry is caught too. */
 #include <asset/vfs.h>
 #include <core/log.h>
+#include <platform/platform_fs.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,19 +40,17 @@ static int verify_file(VFS *vfs, const char *pak_name,
         vfs_close(f);
         return 0;
     }
-    fseek(fp, 0, SEEK_END);
-    long disk_size = ftell(fp);
-    if (disk_size < 0) {
-        fprintf(stderr, "FAIL: ftell error for '%s'\n", disk_path);
+    u64 disk_size;
+    if (!platform_file_size(disk_path, &disk_size)) {
+        fprintf(stderr, "FAIL: cannot query file size for '%s'\n", disk_path);
         fclose(fp);
         vfs_close(f);
         return 0;
     }
-    fseek(fp, 0, SEEK_SET);
 
-    if ((usize)disk_size != pak_size) {
-        fprintf(stderr, "FAIL: size mismatch for '%s' (pak=%zu, disk=%ld)\n",
-                pak_name, pak_size, disk_size);
+    if ((u64)pak_size != disk_size) {
+        fprintf(stderr, "FAIL: size mismatch for '%s' (pak=%zu, disk=%llu)\n",
+                pak_name, pak_size, (unsigned long long)disk_size);
         fclose(fp);
         vfs_close(f);
         return 0;
@@ -218,14 +217,8 @@ static bool check_entry_has_source(void *user, const char *path, u32 size) {
         scan->all_ok = 0;
         return true;
     }
-#ifdef _WIN32
-    DWORD attr = GetFileAttributesA(full);
-    bool is_file = attr != INVALID_FILE_ATTRIBUTES &&
-                   (attr & FILE_ATTRIBUTE_DIRECTORY) == 0;
-#else
-    struct stat st;
-    bool is_file = stat(full, &st) == 0 && S_ISREG(st.st_mode);
-#endif
+    u64 source_size;
+    bool is_file = platform_file_size(full, &source_size);
     if (!is_file) {
         fprintf(stderr, "FAIL: pak entry '%s' has no source file\n", path);
         scan->all_ok = 0;
