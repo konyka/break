@@ -1,4 +1,7 @@
 #include "test_framework.h"
+#if defined(MYUI_SCREEN_PAL_REAL_SERVICE)
+#error "this suite drives the fake Screen service and cannot build against real libscreen"
+#endif
 #include "mypal/screen/my_pal_screen.h"
 #include "myui/my_ui_command.h"
 #include <screen/screen.h>

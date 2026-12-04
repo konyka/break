@@ -3994,8 +3994,13 @@ endif()
     # against the fake Screen service in tests/fake_qnx_screen_pal.
     set(MYUI_SCREEN_PAL_TESTS
         runtime failures concurrency present e2e stability)
+    # Only runtime and e2e exercise the real libscreen; the other suites
+    # include tests/fake_qnx_screen_pal/fake_screen_pal.h and drive the fake
+    # service through its hooks, so they cannot compile against a real SDP.
+    # The real-service build (MYUI_PAL=screen, QNX only) registers just these.
+    set(MYUI_SCREEN_PAL_REAL_TESTS runtime e2e)
     if(MYUI_PAL STREQUAL "screen")
-        foreach(_screen_pal_case IN LISTS MYUI_SCREEN_PAL_TESTS)
+        foreach(_screen_pal_case IN LISTS MYUI_SCREEN_PAL_REAL_TESTS)
             if(_screen_pal_case STREQUAL "e2e")
                 set(_screen_pal_name test_myui_screen_e2e)
             else()
