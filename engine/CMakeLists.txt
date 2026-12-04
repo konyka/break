@@ -3651,6 +3651,17 @@ if(ENGINE_BUILD_TESTS)
     set_tests_properties(test_rhi_vk_probe PROPERTIES
         LABELS "headless;platform_contract")
 
+    # QNX P8 present recovery: header-only severity merge and readback wait
+    # status (rhi_vk_present_recovery.h); headless and engine-free.
+    add_executable(test_rhi_vk_present_recovery_logic
+        tests/test_rhi_vk_present_recovery_logic.c)
+    target_include_directories(test_rhi_vk_present_recovery_logic PRIVATE
+        ${TEST_INCLUDE_DIRS})
+    add_test(NAME test_rhi_vk_present_recovery_logic
+        COMMAND test_rhi_vk_present_recovery_logic)
+    set_tests_properties(test_rhi_vk_present_recovery_logic PROPERTIES
+        LABELS "headless;platform_contract")
+
     if(ENGINE_PLATFORM STREQUAL "linux" AND ENGINE_ENABLE_WAYLAND)
         if(NOT ENGINE_VULKAN)
             add_executable(test_rhi_wayland_runtime tests/test_rhi_wayland_runtime.c)
