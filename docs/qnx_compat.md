@@ -322,3 +322,13 @@ P6 在当前 master 上选择性重实现 `55c4949d8992` 的 Screen/WSI 部分�
 | CLOSE 后 `platform_poll` 立即 break，与 Wayland/Win32 的整队列处理不一致，关闭确认期间每帧只消费一个事件 | `screen_close_still_drains_later_events`：`input_key_down(input, 256) is false` | 删除 CLOSE 后的 break，队列处理完再返回 QUIT |
 
 Minor 同步处理：`test_qnx_rhi_backend_gate` 只在原生 Linux 树注册（`ENGINE_PLATFORM STREQUAL "linux" AND NOT CMAKE_CROSSCOMPILING`），避免 ARM64/Android 交叉树把交叉编译器当宿主编译器；文首、§2.6、§7 中“Vulkan-via-Screen 仍是后续工作”的过时描述已改为指向本节；补充 shaderc 门限制。
+
+### 12.y 原生 CI（2026-12-05）
+
+评审修复 `6a2738da` 经一次性验证分支 `qnx-p6-validation`（仅额外一条 workflow 触发提交和一条空提交，均不进入主线）运行原生 CI：
+
+- run `47384304211`：**23 success、3 skipped、0 failure**；Windows MSVC、Clang、Clang ASan、MinGW、win32 native surface，Linux 全部 lane（含 ASan+UBSan、TSan、ARM64 QEMU、clean-room），以及 macOS native Metal、macOS Redis 均 success。macOS Cocoa + MoltenVK 与 iOS 两条 lane 未分配到 runner、零步骤即被取消，不计为结果。
+- 同一代码的重新触发 run `47388358337` 中，macOS Cocoa + MoltenVK（job `145234704855`）与 iOS build-only（job `145234704782`）均 success。
+- 三个 skipped 与主线一致：Steam Deck 实机 GPU、D3D12 GPU runtime、Proton 参考 lane。
+
+这些 lane 只覆盖宿主模拟、编译和配置门；真实 QNX 项仍全部 NOT RUN。

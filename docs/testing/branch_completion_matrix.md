@@ -235,3 +235,9 @@ exit 0；**8 PASS、0 SKIP、0 FAIL、0 Not Run**，总测试时间 149.08 秒�
 - 正式分支 `resource-tools-pal` 以普通 merge 进入 `master`；一次性 workflow 提交 `bbcec2f0` 只存在于已删除的验证分支，未进入主线。
 - `4a137307` / `2ce714d5` 的有效意图由 `67f509f5`、`3bba0875`、`1cb427a7`、`7ddcac43`、`85bf24ab`、`e878d654` 重实现，`feat/platform-abstraction` 其余提交已在上表标为 EQUIVALENT/SUPERSEDED/PORT 完成，因此本地与远端历史分支删除。
 - 保留限制：**4GiB 总偏移未动态覆盖**；**OPEN/ENUM/stat 进一步 fail-closed 仍为 OPEN**；`test_packer_windows_file_symlink` 实测为 PASS 还是权限 SKIP 未知；Win32 `FindNextFileA` 动态故障注入 NOT RUN。
+
+## QNX P6 合入（2026-12-05）
+
+- `55c4949d8992` 的 Screen/WSI 部分及 `6c3efb7e7853`、`678797648ae3` 中属于 P6 的 Screen 窗口与 Vulkan 配置门部分，已由 `c6b9da64` 与评审修复 `6a2738da` 在主线重实现，并以普通 merge 合入 `master`。
+- 证据：本地 normal 全量 509/509（4 个既有 SKIP），ASan/UBSan 相关 24/24；原生 CI run `47384304211` 23 success，run `47388358337` 补齐 macOS MoltenVK 与 iOS success（详见 `docs/qnx_compat.md` §12.y）。
+- `feat/qnx-compat` 远端分支继续保留：P7（myui Screen PAL）、P8（post/recovery）、P9（shaderc 与工具链）、P10（收据重写）仍为 PLANNED；真实 QNX SDP/qcc/目标机 NOT RUN。
