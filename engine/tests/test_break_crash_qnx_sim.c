@@ -36,6 +36,11 @@ static int g_rollback_count;
 static int g_rollback_signals[SIM_CRASH_SIGNAL_COUNT];
 static int g_last_old_action_index;
 static int g_track_uninstall;
+static int g_uninstall_ignore_count;
+static int g_uninstall_old_count;
+static int g_uninstall_unexpected_count;
+static u32 g_uninstall_ignore_mask;
+static u32 g_uninstall_old_mask;
 static int g_noop_after_old;
 static int g_seen_old_action;
 static int g_event_index;
@@ -57,6 +62,10 @@ static bool sim_same_action(const struct sigaction *a, const struct sigaction *b
     if (((a->sa_flags ^ b->sa_flags) & SA_SIGINFO) != 0) return false;
     if (a->sa_flags & SA_SIGINFO) return a->sa_sigaction == b->sa_sigaction;
     return a->sa_handler == b->sa_handler;
+}
+
+static bool sim_is_ignore_action(const struct sigaction *a) {
+    return (a->sa_flags & SA_SIGINFO) == 0 && a->sa_handler == SIG_IGN;
 }
 
 static bool sim_mask_matches_initial(const sigset_t *set) {
@@ -87,6 +96,11 @@ static void sim_probe_reset(void) {
     g_rollback_count = 0;
     g_last_old_action_index = -1;
     g_track_uninstall = 0;
+    g_uninstall_ignore_count = 0;
+    g_uninstall_old_count = 0;
+    g_uninstall_unexpected_count = 0;
+    g_uninstall_ignore_mask = 0;
+    g_uninstall_old_mask = 0;
     g_noop_after_old = 0;
     g_seen_old_action = 0;
     g_event_index = 0;
@@ -134,15 +148,23 @@ int __wrap_sigaction(int sig, const struct sigaction *act, struct sigaction *old
         g_rollback_count++;
         g_last_old_action_index = event;
     }
-    if (act != NULL && slot >= 0 && g_track_uninstall) {
+    if (g_track_uninstall) {
         int event = g_event_index++;
-        if (sim_same_action(act, &g_old_actions[slot])) {
+        if (act == NULL || slot < 0) {
+            g_uninstall_unexpected_count++;
+        } else if (sim_is_ignore_action(act)) {
+            g_uninstall_ignore_count++;
+            g_uninstall_ignore_mask |= (u32)1u << slot;
+            if (noop_restore_index < 0) noop_restore_index = event;
+            if (g_seen_old_action) g_noop_after_old = 1;
+        } else if (sim_same_action(act, &g_old_actions[slot])) {
+            g_uninstall_old_count++;
+            g_uninstall_old_mask |= (u32)1u << slot;
             if (old_action_restore_index < 0) old_action_restore_index = event;
             g_last_old_action_index = event;
             g_seen_old_action = 1;
         } else {
-            if (noop_restore_index < 0) noop_restore_index = event;
-            if (g_seen_old_action) g_noop_after_old = 1;
+            g_uninstall_unexpected_count++;
         }
     }
     return __real_sigaction(sig, act, oldact);
@@ -311,6 +333,11 @@ TEST(qnx_install_uninstall_restores_initial_mask_and_orders_actions) {
     int old_index = old_action_restore_index;
     int last_old_index = g_last_old_action_index;
     int noop_after_old = g_noop_after_old;
+    int uninstall_ignore_count = g_uninstall_ignore_count;
+    int uninstall_old_count = g_uninstall_old_count;
+    int uninstall_unexpected_count = g_uninstall_unexpected_count;
+    u32 uninstall_ignore_mask = g_uninstall_ignore_mask;
+    u32 uninstall_old_mask = g_uninstall_old_mask;
 
     ASSERT_TRUE(__real_sigprocmask(SIG_SETMASK, &original_mask, NULL) == 0);
     sim_rm_tree(root);
@@ -322,6 +349,12 @@ TEST(qnx_install_uninstall_restores_initial_mask_and_orders_actions) {
     ASSERT_EQ(after_install_usr1, 1);
     ASSERT_EQ(after_install_segv, 0);
     ASSERT_FALSE(is_installed);
+    ASSERT_EQ(uninstall_ignore_count, SIM_CRASH_SIGNAL_COUNT);
+    ASSERT_EQ(uninstall_old_count, SIM_CRASH_SIGNAL_COUNT);
+    ASSERT_EQ(uninstall_unexpected_count, 0);
+    ASSERT_EQ(uninstall_ignore_mask, 0x1fu);
+    ASSERT_EQ(uninstall_old_mask, 0x1fu);
+    ASSERT_TRUE(noop_index >= 0);
     ASSERT_TRUE(noop_index < old_index);
     ASSERT_EQ(noop_after_old, 0);
     ASSERT_EQ(uninstall_mask_restores, 1);

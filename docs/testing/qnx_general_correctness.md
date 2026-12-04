@@ -247,3 +247,31 @@ ctest --test-dir "$b" --parallel 3 --output-on-failure --no-tests=error \
 生成树核对显示 SIM `C_DEFINES` 只有 `BREAK_BUILD_ID` 与 `BREAK_CRASH_QNX_SIM=1`，正式 `break_crash` 的 `C_DEFINES` 为空；SIM link line 仅含要求的三个 wrap。没有 SKIP、超时或 sanitizer 报告。
 
 **HOST SIM PASS**：上述结果只覆盖 Linux GNU 宿主上的 QNX 分支与故障注入。**真实 QNX TID/mask NOT RUN**；没有 qcc/Neutrino 交叉编译或目标机运行收据，完整 CTest、Windows 和非 x86 宿主也 NOT RUN。Task 1–6 修复保留。
+
+### Fix round 1：action 严格分类与全文件宏隔离门禁
+
+本轮不改变已通过的 crash 产品行为，只修复评审指出的两个测试 Important。
+
+第一处原 wrapper 把所有不同于旧 action 的值都归为 noop，且完全跳过 IGN 时 `noop_restore_index=-1`、`old_action_restore_index=0`，旧断言 `-1 < 0` 反而通过。现在卸载期间的每次 `sigaction` 都严格分为：无 `SA_SIGINFO` 且 handler 精确为 `SIG_IGN`、对应该信号旧 action、unexpected；NULL query、其他信号及其他 action 都计入 unexpected。测试断言恰好五次 IGN、五次旧 action、零 unexpected，IGN 与旧 action 的五位信号位图均为 `0x1f`，并要求所有 IGN 在首个旧 action 之前。
+
+临时从生产 uninstall 完全删除 noop 构造与五次 `SIG_IGN` 安装循环后，normal SIM 成功构建并取得真实 RED：
+
+```text
+uninstall_ignore_count != SIM_CRASH_SIGNAL_COUNT
+=== Results: 3 passed, 1 failed, 4 total ===
+```
+
+逐字恢复后，生产 `break_crash.c` 的 SHA-256 在变异前后均为 `18d48e2059fc190859770d9748efc06b225b2c19d0ce71e3e3804d406c4704ed`，`git diff --exit-code HEAD -- engine/src/crash/break_crash.c` 返回 0，同一 SIM 恢复 **1/1 CTest PASS**。变异未提交。
+
+第二处原合同只检查第一个正式库小块，不能发现块外目录级宏或其他 target 宏。新合同在完整 `engine/CMakeLists.txt` 中要求唯一精确匹配的 `test_break_crash_qnx_sim PRIVATE ... BREAK_CRASH_QNX_SIM=1 ...` 定义，先从完整文本移除该唯一定义，再拒绝剩余任何 `BREAK_CRASH_QNX_SIM`。原 archive 1 TU、零依赖、39 符号和精确 SIM target 检查全部保留。
+
+临时在正式库块外添加目录级 `add_compile_definitions(BREAK_CRASH_QNX_SIM=1)` 后，target contract 确定性 RED：
+
+```text
+BREAK_CRASH_QNX_SIM outside the precise QNX SIM PRIVATE definition is forbidden
+0% tests passed, 1 tests failed out of 1
+```
+
+移除该变异行后，`engine/CMakeLists.txt` 的 SHA-256 在变异前后均为 `3874889ab2259a29cb8eb90ee2f4097b0fed20b1cee31b28fe2475fe9edc88d0`，对 HEAD 的该文件 diff 为空，contract 恢复 **1/1 PASS**。变异同样未提交。
+
+Fix round 1 最终 normal、ASan、UBSan 均重新构建并运行 `test_break_crash_qnx_sim + test_break_crash + test_break_crash_target_contract`，构建/CTest 并行 3，结果分别为 **3/3 PASS、0 FAIL**（Total Test time：0.61 s / 0.19 s / 0.62 s）。生产 `.c` 与 `engine/CMakeLists.txt` 均不在本轮差异中；证据仍为 **HOST SIM PASS**，真实 QNX **NOT RUN**。
