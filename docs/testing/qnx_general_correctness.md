@@ -69,3 +69,22 @@ Linux GNU/Clang `test_myui_timer_pending` 直接链接真实 `myui_core`，以 `
 修复先对失活项执行 `my_darray_remove_at(read_index)` 和 `timer_pending_reindex_from`，确认它已从 manager 可见集合摘除后才 `timer_entry_free`；主循环使用实时 `pending->size`，不再跨用户析构缓存边界。新增私有 `pending_committing` 深度，使提交/sweep 中的 manager destroy 延迟到所有权一致后执行，但 `my_timer_remove(Q)` 仍真实执行并返回 `MY_RET_OK`。活动项继续使用 read/write 压缩，没有恢复逐项头删。
 
 Fix 后普通两个新用例验证：P/Q 回调均为 0、P 析构恰好一次、remove(Q) 成功、后续 due 为 `UINT32_MAX` 且再次 fire 为 0；destroy 变体验证 manager 恰好释放一次。normal、ASan、UBSan focused 均重跑为 **3/3 PASS，0 FAIL**，normal 三项 focused + `test_myui_break_pal` 联合为 **4/4 PASS**。活动 64 项 probe 直跑仍为 **0 次** `remove_at`，OOM 的 **[0] → [1,2,3,4,5,6,7]** 顺序回归通过。证据仍为 Linux 宿主测试；**真实 QNX NOT RUN**。
+
+## 2026-12-04 — Task 3：async_loader 请求堆容量
+
+`ASYNC_MAX_REQUESTS` 保持 1024，`ASYNC_HEAP_SIZE` 改为直接引用它，并以 `_Static_assert(ASYNC_HEAP_SIZE >= ASYNC_MAX_REQUESTS)` 固定“每个请求槽都能进入 pending heap”的容量契约。completion queue、slot CAS、取消、shutdown、请求调度和日志级别均未修改，Task 1/2 修复保留。
+
+新增 `test_async_loader_heap_capacity`：fake VFS 只替换 I/O 边界，真实 heap、单个 I/O worker 和 completion 实现保持不变。首个 gate 请求进入 fake read 后阻塞，主线程不调用 `async_loader_tick`，继续各提交一次 1023 个 payload，不重试被拒绝请求。所有功能断言都推迟到释放 gate、tick drain、loader/decode shutdown 和 fake 锁销毁之后；目标设置 `RUN_SERIAL TRUE` 与 `TIMEOUT 60`。
+
+### RED / GREEN 与四配置验证
+
+生产修改前，normal 确定性输出为 **gate=1、accepted=257、callbacks=257、pending=0、drained=1**，随后因 `accepted != 1024u` 失败；shutdown 已正常完成，没有因 RED 断言提前返回而遗留 worker。最小实现后，同一普通二进制输出 **accepted=1024、callbacks=1024、pending=0、drained=1**，并验证全部接受 ID 非零且两两唯一。
+
+| 配置 | selected | PASS | FAIL | 范围 |
+|------|----------|------|------|------|
+| normal | 3 | 3 | 0 | heap_capacity、async_loader、mipmap_stream |
+| ASan | 3 | 3 | 0 | 同上，leak detection 与 halt-on-error |
+| UBSan | 3 | 3 | 0 | 同上，halt-on-error |
+| TSan | 3 | 3 | 0 | 同上，halt-on-error |
+
+所有构建使用 `--parallel 3`，最终 CTest 使用 `--parallel 3 --output-on-failure --no-tests=error`；四配置均为 `100% tests passed, 0 tests failed out of 3`。没有通过重试请求、重跑失败用例或放宽等待来取得结果。以上为 Linux 宿主单元/集成证据；**真实 QNX NOT RUN**。

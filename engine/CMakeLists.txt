@@ -5244,6 +5244,24 @@ endif()
     # Other CTest jobs can starve those workers and cause a false timeout.
     set_tests_properties(test_async_loader PROPERTIES RUN_SERIAL TRUE)
 
+    # The fake VFS blocks only I/O; the real heap, worker and completion code run.
+    add_executable(test_async_loader_heap_capacity tests/test_async_loader_heap_capacity.c
+        src/asset/async_loader.c src/asset/decode_pipeline.c src/core/log.c
+        external/stb_image_impl.c)
+    target_include_directories(test_async_loader_heap_capacity PRIVATE ${TEST_INCLUDE_DIRS})
+    if(ENGINE_PLATFORM STREQUAL "linux")
+        target_compile_definitions(test_async_loader_heap_capacity PRIVATE ENGINE_PLATFORM_LINUX=1 _POSIX_C_SOURCE=199309L)
+        target_link_libraries(test_async_loader_heap_capacity PRIVATE pthread m)
+    elseif(ENGINE_PLATFORM STREQUAL "qnx")
+        target_compile_definitions(test_async_loader_heap_capacity PRIVATE ENGINE_PLATFORM_QNX=1 _POSIX_C_SOURCE=199309L)
+        target_link_libraries(test_async_loader_heap_capacity PRIVATE m)
+    elseif(ENGINE_PLATFORM STREQUAL "windows")
+        target_compile_definitions(test_async_loader_heap_capacity PRIVATE ENGINE_PLATFORM_WINDOWS=1 _CRT_SECURE_NO_WARNINGS)
+        target_link_libraries(test_async_loader_heap_capacity PRIVATE kernel32)
+    endif()
+    add_test(NAME test_async_loader_heap_capacity COMMAND test_async_loader_heap_capacity)
+    set_tests_properties(test_async_loader_heap_capacity PROPERTIES RUN_SERIAL TRUE TIMEOUT 60)
+
     # test_ecs: needs ecs.c + log.c
     add_executable(test_ecs tests/test_ecs.c src/ecs/ecs.c src/core/log.c)
     target_include_directories(test_ecs PRIVATE ${TEST_INCLUDE_DIRS})

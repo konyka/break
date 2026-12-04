@@ -13,14 +13,16 @@
 #endif
 
 /* ---- Constants ---- */
-#define ASYNC_HEAP_SIZE        256   /* Pending request heap capacity */
+#define ASYNC_MAX_REQUESTS     1024
+#define ASYNC_HEAP_SIZE        ASYNC_MAX_REQUESTS  /* Pending request heap capacity */
+_Static_assert(ASYNC_HEAP_SIZE >= ASYNC_MAX_REQUESTS,
+               "request heap must accept every request slot");
 /* R165-A: Queue capacity must match max requests to prevent MPSC ring-buffer
  * overflow. With ASYNC_QUEUE_SIZE=256 and ASYNC_MAX_REQUESTS=1024, if more than
  * 256 completions are enqueued before the consumer drains them, older entries
  * are silently overwritten by newer producers, causing stale/corrupted data. */
 #define ASYNC_QUEUE_SIZE       1024  /* Completion queue capacity; power of 2 */
 #define ASYNC_QUEUE_MASK       (ASYNC_QUEUE_SIZE - 1)
-#define ASYNC_MAX_REQUESTS     1024
 #define ASYNC_SLOT_BITS        10    /* log2(1024) */
 #define ASYNC_SLOT_MASK        (ASYNC_MAX_REQUESTS - 1)
 
