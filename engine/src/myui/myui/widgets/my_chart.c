@@ -204,14 +204,31 @@ static float chart_animated_value(const my_chart_t* chart, float value) {
   return value * chart->animation_progress;
 }
 
+static int chart_interpolate_channel(uint8_t low, uint8_t high, float t) {
+  int delta = (int)high - (int)low;
+  int value = (int)low + (int)(delta * t);
+  if (value < 0) return 0;
+  if (value > 255) return 255;
+  return value;
+}
+
 static uint32_t chart_visual_color(const my_chart_t* chart, float value,
                                    uint32_t fallback) {
   float t;
+  float span;
   uint8_t lr, lg, lb, la, hr, hg, hb, ha;
-  if (!chart->visual_map_set || chart->visual_map_max <= chart->visual_map_min)
+  if (!chart->visual_map_set || !isfinite(value) ||
+      !isfinite(chart->visual_map_min) || !isfinite(chart->visual_map_max) ||
+      chart->visual_map_max <= chart->visual_map_min)
     return fallback;
-  t = (value - chart->visual_map_min) /
-      (chart->visual_map_max - chart->visual_map_min);
+  span = chart->visual_map_max - chart->visual_map_min;
+  if (isfinite(span)) {
+    t = (value - chart->visual_map_min) / span;
+  } else {
+    t = (float)(((long double)value - (long double)chart->visual_map_min) /
+                ((long double)chart->visual_map_max -
+                 (long double)chart->visual_map_min));
+  }
   if (t < 0.0f) t = 0.0f;
   if (t > 1.0f) t = 1.0f;
   lr = (uint8_t)(chart->visual_map_low_color >> 24);
@@ -222,10 +239,10 @@ static uint32_t chart_visual_color(const my_chart_t* chart, float value,
   hg = (uint8_t)(chart->visual_map_high_color >> 16);
   hb = (uint8_t)(chart->visual_map_high_color >> 8);
   ha = (uint8_t)chart->visual_map_high_color;
-  return ((uint32_t)(lr + (uint8_t)((hr - lr) * t)) << 24) |
-         ((uint32_t)(lg + (uint8_t)((hg - lg) * t)) << 16) |
-         ((uint32_t)(lb + (uint8_t)((hb - lb) * t)) << 8) |
-         (uint32_t)(la + (uint8_t)((ha - la) * t));
+  return ((uint32_t)chart_interpolate_channel(lr, hr, t) << 24) |
+         ((uint32_t)chart_interpolate_channel(lg, hg, t) << 16) |
+         ((uint32_t)chart_interpolate_channel(lb, hb, t) << 8) |
+         (uint32_t)chart_interpolate_channel(la, ha, t);
 }
 
 static void chart_draw_visual_map(const my_chart_t* chart, my_vgcanvas_t* vg,
@@ -238,9 +255,14 @@ static void chart_draw_visual_map(const my_chart_t* chart, my_vgcanvas_t* vg,
   for (unsigned i = 0u; i < 16u; i++) {
     float t0 = (float)i / 16.0f;
     float t1 = (float)(i + 1u) / 16.0f;
-    float value = chart->visual_map_min +
-                  (chart->visual_map_max - chart->visual_map_min) *
-                      (t0 + t1) * 0.5f;
+    float span = chart->visual_map_max - chart->visual_map_min;
+    float value = chart->visual_map_min + span * (t0 + t1) * 0.5f;
+    if (!isfinite(span)) {
+      value = (float)((long double)chart->visual_map_min +
+                      ((long double)chart->visual_map_max -
+                       (long double)chart->visual_map_min) *
+                          ((long double)t0 + (long double)t1) * 0.5L);
+    }
     my_vgcanvas_set_fill_color(vg, my_color_from_rgba32(
         chart_visual_color(chart, value, chart->visual_map_low_color)));
     my_vgcanvas_fill_rect(vg, &(my_rectf_t){x + w - map_w + map_w * t0, y,

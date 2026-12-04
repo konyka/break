@@ -34,6 +34,13 @@ static void dump_ppm_if_requested(const uint8_t* pixels, uint32_t width,
   dump_ppm(pixels, width, height, stride, getenv("MYUI_CHART_DUMP_PPM"));
 }
 
+static uint32_t chart_pixel_rgba(const uint8_t* pixels, uint32_t stride,
+                                 uint32_t x, uint32_t y) {
+  const uint8_t* pixel = pixels + (size_t)y * stride + (size_t)x * 4u;
+  return ((uint32_t)pixel[2] << 24) | ((uint32_t)pixel[1] << 16) |
+         ((uint32_t)pixel[0] << 8) | (uint32_t)pixel[3];
+}
+
 TEST(chart_rejects_invalid_series_and_range) {
   my_widget_t* chart = my_chart_create(NULL, MY_CHART_LINE);
   my_chart_series_t series = {"Revenue", NULL, 0u, 0xE85D75FFu, 0u, false};
@@ -694,6 +701,124 @@ TEST(chart_paints_visual_map_legend) {
   my_vgcanvas_destroy(canvas);
   my_lcd_destroy(lcd);
   my_widget_unref(chart);
+}
+
+TEST(chart_visual_map_interpolates_exact_pixels) {
+  static const float values[] = {-1.0f, 0.0f, 50.0f, 100.0f, 101.0f};
+  static const uint32_t sample_x[] = {69u, 122u, 175u, 228u, 281u};
+  static const uint32_t expected[] = {
+      0xF1E1D1FFu, 0xF1E1D1FFu, 0x818181FFu, 0x102030FFu, 0x102030FFu};
+  my_chart_series_t series = {"v", values, 5u, 0x3A86FFFFu, 0u, false};
+  my_widget_t* chart = my_chart_create(NULL, MY_CHART_HEATMAP);
+  my_lcd_t* lcd = my_lcd_mem_create(NULL, 320u, 180u, MY_PIXEL_FORMAT_BGRA8888);
+  my_vgcanvas_t* canvas = my_vgcanvas_soft_create(NULL, lcd);
+  uint32_t actual[5];
+  uint8_t* pixels;
+
+  ASSERT_NOT_NULL(chart);
+  ASSERT_NOT_NULL(lcd);
+  ASSERT_NOT_NULL(canvas);
+  chart->rect.w = 320;
+  chart->rect.h = 180;
+  ASSERT_EQ(my_chart_set_range(chart, 0.0f, 100.0f), MY_RET_OK);
+  ASSERT_EQ(my_chart_set_series(chart, 0u, &series), MY_RET_OK);
+  ASSERT_EQ(my_chart_set_visual_map(chart, 0.0f, 100.0f, 0xF1E1D1FFu,
+                                    0x102030FFu), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_begin_frame(canvas, NULL), MY_RET_OK);
+  chart->vtable->on_paint(chart, canvas);
+  ASSERT_EQ(my_vgcanvas_end_frame(canvas), MY_RET_OK);
+  pixels = my_lcd_mem_get_buffer(lcd);
+  for (size_t i = 0u; i < 5u; i++)
+    actual[i] = chart_pixel_rgba(pixels, my_lcd_mem_get_stride(lcd),
+                                 sample_x[i], 92u);
+  my_vgcanvas_destroy(canvas);
+  my_lcd_destroy(lcd);
+  my_widget_unref(chart);
+  for (size_t i = 0u; i < 5u; i++) {
+    if (actual[i] != expected[i])
+      printf("\n  pixel[%zu]: expected=%08X actual=%08X\n", i,
+             (unsigned)expected[i], (unsigned)actual[i]);
+    ASSERT_EQ(actual[i], expected[i]);
+  }
+}
+
+TEST(chart_visual_map_descending_channel_keeps_exact_midpoint) {
+  static const float values[] = {0.0f, 0.5f, 1.0f};
+  static const uint32_t sample_x[] = {86u, 175u, 264u};
+  static const uint32_t expected[] = {
+      0x000001FFu, 0x000001FFu, 0x000000FFu};
+  my_chart_series_t series = {"v", values, 3u, 0x3A86FFFFu, 0u, false};
+  my_widget_t* chart = my_chart_create(NULL, MY_CHART_HEATMAP);
+  my_lcd_t* lcd = my_lcd_mem_create(NULL, 320u, 180u, MY_PIXEL_FORMAT_BGRA8888);
+  my_vgcanvas_t* canvas = my_vgcanvas_soft_create(NULL, lcd);
+  uint32_t actual[3];
+  uint8_t* pixels;
+
+  ASSERT_NOT_NULL(chart);
+  ASSERT_NOT_NULL(lcd);
+  ASSERT_NOT_NULL(canvas);
+  chart->rect.w = 320;
+  chart->rect.h = 180;
+  ASSERT_EQ(my_chart_set_range(chart, 0.0f, 1.0f), MY_RET_OK);
+  ASSERT_EQ(my_chart_set_series(chart, 0u, &series), MY_RET_OK);
+  ASSERT_EQ(my_chart_set_visual_map(chart, 0.0f, 1.0f, 0x000001FFu,
+                                    0x000000FFu), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_begin_frame(canvas, NULL), MY_RET_OK);
+  chart->vtable->on_paint(chart, canvas);
+  ASSERT_EQ(my_vgcanvas_end_frame(canvas), MY_RET_OK);
+  pixels = my_lcd_mem_get_buffer(lcd);
+  for (size_t i = 0u; i < 3u; i++)
+    actual[i] = chart_pixel_rgba(pixels, my_lcd_mem_get_stride(lcd),
+                                 sample_x[i], 92u);
+  my_vgcanvas_destroy(canvas);
+  my_lcd_destroy(lcd);
+  my_widget_unref(chart);
+  for (size_t i = 0u; i < 3u; i++) {
+    if (actual[i] != expected[i])
+      printf("\n  pixel[%zu]: expected=%08X actual=%08X\n", i,
+             (unsigned)expected[i], (unsigned)actual[i]);
+    ASSERT_EQ(actual[i], expected[i]);
+  }
+}
+
+TEST(chart_visual_map_extreme_span_paints_exact_pixels_and_legend) {
+  static const float values[] = {-FLT_MAX, 0.0f, FLT_MAX};
+  static const uint32_t sample_x[] = {42u, 175u, 308u, 257u, 263u};
+  static const uint32_t sample_y[] = {154u, 92u, 30u, 35u, 35u};
+  static const uint32_t expected[] = {
+      0xF1E1D1FFu, 0x818181FFu, 0x102030FFu, 0x888786FFu, 0x7A7B7CFFu};
+  my_chart_series_t series = {"v", values, 3u, 0x3A86FFFFu, 0u, false};
+  my_widget_t* chart = my_chart_create(NULL, MY_CHART_SCATTER);
+  my_lcd_t* lcd = my_lcd_mem_create(NULL, 320u, 180u, MY_PIXEL_FORMAT_BGRA8888);
+  my_vgcanvas_t* canvas = my_vgcanvas_soft_create(NULL, lcd);
+  uint32_t actual[5];
+  uint8_t* pixels;
+
+  ASSERT_NOT_NULL(chart);
+  ASSERT_NOT_NULL(lcd);
+  ASSERT_NOT_NULL(canvas);
+  chart->rect.w = 320;
+  chart->rect.h = 180;
+  ASSERT_EQ(my_chart_set_range(chart, -1.0f, 1.0f), MY_RET_OK);
+  ASSERT_EQ(my_chart_set_series(chart, 0u, &series), MY_RET_OK);
+  ASSERT_EQ(my_chart_set_visual_map(chart, -FLT_MAX, FLT_MAX, 0xF1E1D1FFu,
+                                    0x102030FFu), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_begin_frame(canvas, NULL), MY_RET_OK);
+  chart->vtable->on_paint(chart, canvas);
+  ASSERT_EQ(my_vgcanvas_end_frame(canvas), MY_RET_OK);
+  pixels = my_lcd_mem_get_buffer(lcd);
+  for (size_t i = 0u; i < 5u; i++)
+    actual[i] = chart_pixel_rgba(pixels, my_lcd_mem_get_stride(lcd),
+                                 sample_x[i], sample_y[i]);
+  my_vgcanvas_destroy(canvas);
+  my_lcd_destroy(lcd);
+  my_widget_unref(chart);
+  for (size_t i = 0u; i < 5u; i++) {
+    if (actual[i] != expected[i])
+      printf("\n  pixel[%zu]: expected=%08X actual=%08X\n", i,
+             (unsigned)expected[i], (unsigned)actual[i]);
+    ASSERT_EQ(actual[i], expected[i]);
+  }
 }
 
 TEST(chart_stacked_endpoint_matches_segment_geometry) {
@@ -1806,6 +1931,9 @@ TEST_MAIN_BEGIN()
   RUN_TEST(chart_brush_selects_category_window);
   RUN_TEST(chart_accessible_description_and_keyboard_navigation);
   RUN_TEST(chart_paints_visual_map_legend);
+  RUN_TEST(chart_visual_map_interpolates_exact_pixels);
+  RUN_TEST(chart_visual_map_descending_channel_keeps_exact_midpoint);
+  RUN_TEST(chart_visual_map_extreme_span_paints_exact_pixels_and_legend);
   RUN_TEST(chart_stacked_endpoint_matches_segment_geometry);
   RUN_TEST(chart_stacked_bars_share_category_slot);
   RUN_TEST(chart_clamps_values_and_formats_hover_tooltip);

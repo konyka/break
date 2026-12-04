@@ -171,3 +171,27 @@ my_vgcanvas_soft.c:1396:12: runtime error: signed integer overflow:
 BGRA image 用例在原 bilinear 场景全部完成后切换到 NEAREST：正常 2×2→4×4 的 `(1,1)` 固定为红色、`(3,3)` 固定为白色，随后以 scale=`FLT_MAX` 绘制并进入非 MONO nearest 源坐标差商，最后恢复红色探针。原 bilinear `[64,64,159,255]` 量化断言保持且先执行，没有被 nearest 替换。
 
 最终 normal、ASan、UBSan 的 backend 直跑均为 **51 passed / 0 failed / 51 total**；三配置 `test_myui_vgcanvas_backend + test_myui_window_manager` CTest 均为 **2/2 PASS，0 FAIL**。构建与 CTest 继续使用并行 3，直接非有限公共 transform 输入仍返回 `MY_RET_INVALID_PARAMS`。本轮不重写其他光栅路径，验证边界仍仅限 Linux 宿主 focused 测试。
+
+## 2026-12-04 — Task 6：chart visual map 精确插值与极端范围
+
+生产修改只涉及 `chart_interpolate_channel()`、`chart_visual_color()` 和 `chart_draw_visual_map()`。RGBA 各通道先以带符号 `int` 计算 `high-low` 和截断插值，再限制到 0–255，不再把负浮点增量转换为 `uint8_t`。非有限配置端点或 value 使用既有 fallback；有限 float span 保留原归一化与 legend 乘法顺序，只有有限端点的 float span 相减溢出时才用 `long double` 归一化并计算 legend 段中点。公共 API、series/range 校验、其他 chart 模式及 hover/index 逻辑均未修改。
+
+### 精确像素 RED / GREEN
+
+三项新用例均通过真实 `my_chart`、LCD 和 software canvas 绘制，不用容差或生产 helper 生成期待值：
+
+- 普通 `[0,100]`、`F1E1D1FF → 102030FF`：heatmap 的 `-1/0/50/100/101` 在 `(69,92)/(122,92)/(175,92)/(228,92)/(281,92)` 严格为 **`F1E1D1FF/F1E1D1FF/818181FF/102030FF/102030FF`**。
+- 下降蓝色通道 `000001FF → 000000FF`：值 `0/0.5/1` 在 `(86,92)/(175,92)/(264,92)` 严格为 **`000001FF/000001FF/000000FF`**，中点 `(175,92)` 保持 **`000001FF`**。
+- 极端 `[-FLT_MAX,FLT_MAX]`：scatter 的 `-FLT_MAX/0/FLT_MAX` 在 `(42,154)/(175,92)/(308,30)` 严格为 **`F1E1D1FF/818181FF/102030FF`**。同一真实 paint 中，legend 第 8/9 段（零基索引 7/8，归一化位置 `15/32`、`17/32`）在 `(257,35)`、`(263,35)` 严格为 **`888786FF`、`7A7B7CFF`**，因此极端 legend 确实经过 `chart_draw_visual_map()`，不是只测数据点。
+
+只添加测试后，normal 与 UBSan 均成功构建，但 `test_myui_chart` 均为 **1/1 CTest FAIL**，内部原始摘要均为 **58 passed / 3 failed / 61 total**。两种构建的实际 RED 相同：普通高端点得到 `112130FF`（应 `102030FF`），下降高端点得到 `000100FF`（应 `000000FF`），极端中点得到 `F1E1D1FF`（应 `818181FF`）。旧实现的下降中点在断言高端点之前已经通过，没有把它虚报为普通行为失败；当前 UBSan 配置也未打印 float-cast-overflow 栈，RED 依据是真实精确像素失败。
+
+最小修复后，同一 UBSan chart 目标先单独通过；最终三配置联合回归如下，构建和 CTest 均使用并行 3：
+
+| 构建目录 | selected | PASS | FAIL | CTest 原始摘要 | Total Test time |
+|---|---:|---:|---:|---|---:|
+| `build-p5-normal` | 3 | 3 | 0 | `100% tests passed, 0 tests failed out of 3` | 0.03 s |
+| `build-p5-asan` | 3 | 3 | 0 | `100% tests passed, 0 tests failed out of 3` | 0.05 s |
+| `build-p5-ubsan` | 3 | 3 | 0 | `100% tests passed, 0 tests failed out of 3` | 0.03 s |
+
+每项 selected=3 均为 `test_myui_chart`、`test_myui_chart_group`、`test_myui_echart_adapter`。ASan 显式使用 `detect_leaks=1:halt_on_error=1`，UBSan 显式使用 `halt_on_error=1:print_stacktrace=1`。以上为 Linux 宿主 focused 证据；**真实 QNX、完整 CTest、Windows 和非 x86 宿主 NOT RUN**。Task 1–5 文件及修复保留。
