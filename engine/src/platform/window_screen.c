@@ -190,6 +190,16 @@ static void screen_apply_keyboard(Platform *p)
     input_set_key(&p->input, engine_key, (flags[0] & KEY_DOWN) != 0);
 }
 
+/* The context also receives events for windows it merely references;
+ * only events whose source is this platform's window are translated. */
+static bool screen_event_from_window(Platform *p)
+{
+    screen_window_t source = NULL;
+    return screen_get_event_property_pv(p->ev, SCREEN_PROPERTY_WINDOW,
+                                        (void **)&source) == 0 &&
+           source == p->win;
+}
+
 PlatformEventResult platform_poll(Platform *p)
 {
     if (!p) return PLATFORM_EVENT_QUIT;
@@ -203,13 +213,13 @@ PlatformEventResult platform_poll(Platform *p)
         if (type == SCREEN_EVENT_NONE) break;
         switch (type) {
         case SCREEN_EVENT_CLOSE:
-            p->close_requested = true;
+            if (screen_event_from_window(p)) p->close_requested = true;
             break;
         case SCREEN_EVENT_POINTER:
-            screen_apply_pointer(p);
+            if (screen_event_from_window(p)) screen_apply_pointer(p);
             break;
         case SCREEN_EVENT_KEYBOARD:
-            screen_apply_keyboard(p);
+            if (screen_event_from_window(p)) screen_apply_keyboard(p);
             break;
         default:
             /* Remaining metadata events are drained but not translated;

@@ -60,3 +60,15 @@ int screen_create_event(screen_event_t *pev);
 int screen_destroy_event(screen_event_t ev);
 int screen_get_event(screen_context_t ctx, screen_event_t ev, unsigned long long timeout);
 int screen_get_event_property_iv(screen_event_t ev, int pname, int *param);
+
+/* Event source, window-manager events and display enumeration. */
+enum {
+    SCREEN_EVENT_MANAGER = 4
+};
+
+enum {
+    SCREEN_PROPERTY_WINDOW = 11,
+    SCREEN_PROPERTY_SUBTYPE
+};
+
+int screen_get_event_property_pv(screen_event_t ev, int pname, void **param);

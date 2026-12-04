@@ -17,6 +17,8 @@ struct _screen_context { int unused; };
 struct _screen_window { int size[2]; int visible; };
 struct _screen_event {
     int type;
+    int source;
+    int subtype;
     int pos[2];
     int buttons;
     int wheel;
@@ -24,8 +26,16 @@ struct _screen_event {
     int flags;
 };
 
+enum {
+    FAKE_SCREEN_SOURCE_OWN = 0,
+    FAKE_SCREEN_SOURCE_OTHER,
+    FAKE_SCREEN_SOURCE_MISSING
+};
+
 typedef struct ScriptedScreenEvent {
     int type;
+    int source;
+    int subtype;
     int pos[2];
     int buttons;
     int wheel;
@@ -51,6 +61,8 @@ static int g_event_count = 0;
 static ScriptedScreenEvent g_queue[FAKE_SCREEN_QUEUE_CAPACITY];
 static int g_queue_head = 0;
 static int g_queue_tail = 0;
+static screen_window_t g_own_window = NULL;
+static struct _screen_window g_other_window;
 
 static void fake_screen_reset(void)
 {
@@ -92,6 +104,7 @@ int screen_create_window(screen_window_t *pwin, screen_context_t ctx)
     (void)ctx;
     *pwin = calloc(1, sizeof(**pwin));
     if (*pwin != NULL) g_window_count++;
+    g_own_window = *pwin;
     return *pwin != NULL ? 0 : -1;
 }
 
@@ -148,6 +161,8 @@ int screen_get_event(screen_context_t ctx, screen_event_t ev, unsigned long long
     if (g_queue_head < g_queue_tail) {
         const ScriptedScreenEvent *next = &g_queue[g_queue_head++];
         ev->type = next->type;
+        ev->source = next->source;
+        ev->subtype = next->subtype;
         ev->pos[0] = next->pos[0];
         ev->pos[1] = next->pos[1];
         ev->buttons = next->buttons;
@@ -170,8 +185,18 @@ int screen_get_event_property_iv(screen_event_t ev, int pname, int *param)
     case SCREEN_PROPERTY_MOUSE_WHEEL: param[0] = ev->wheel; return 0;
     case SCREEN_PROPERTY_SYM: param[0] = ev->sym; return 0;
     case SCREEN_PROPERTY_FLAGS: param[0] = ev->flags; return 0;
+    case SCREEN_PROPERTY_SUBTYPE: param[0] = ev->subtype; return 0;
     default: return -1;
     }
+}
+
+int screen_get_event_property_pv(screen_event_t ev, int pname, void **param)
+{
+    if (pname != SCREEN_PROPERTY_WINDOW ||
+        ev->source == FAKE_SCREEN_SOURCE_MISSING) return -1;
+    *(screen_window_t *)param = ev->source == FAKE_SCREEN_SOURCE_OTHER
+                                    ? &g_other_window : g_own_window;
+    return 0;
 }
 
 static Platform *screen_create_default(void)
@@ -323,6 +348,53 @@ TEST(screen_pointer_and_keyboard_reach_input_state)
     assert_no_live_handles();
 }
 
+TEST(screen_input_from_other_windows_is_ignored)
+{
+    static const int foreign_sources[] = {
+        FAKE_SCREEN_SOURCE_OTHER, FAKE_SCREEN_SOURCE_MISSING
+    };
+    Platform *platform = screen_create_default();
+    InputState *input;
+
+    ASSERT_NOT_NULL(platform);
+    input = platform_input(platform);
+    ASSERT_NOT_NULL(input);
+    for (size_t i = 0; i < sizeof(foreign_sources) / sizeof(foreign_sources[0]); i++) {
+        fake_screen_push((ScriptedScreenEvent){.type = SCREEN_EVENT_POINTER,
+                                               .source = foreign_sources[i],
+                                               .pos = {50, 60},
+                                               .buttons = SCREEN_LEFT_MOUSE_BUTTON,
+                                               .wheel = 3});
+        fake_screen_push((ScriptedScreenEvent){.type = SCREEN_EVENT_KEYBOARD,
+                                               .source = foreign_sources[i],
+                                               .sym = KEYCODE_ESCAPE,
+                                               .flags = KEY_SYM_VALID | KEY_DOWN});
+        ASSERT_EQ(platform_poll(platform), PLATFORM_EVENT_NONE);
+        ASSERT_FLOAT_EQ(input->mouse_x, 0.0f, 0.001f);
+        ASSERT_FLOAT_EQ(input->mouse_y, 0.0f, 0.001f);
+        ASSERT_FLOAT_EQ(input->scroll_dy, 0.0f, 0.001f);
+        ASSERT_FALSE(input_key_down(input, INPUT_MOUSE_LEFT));
+        ASSERT_FALSE(input_key_down(input, 256));
+    }
+    platform_destroy(platform);
+    assert_no_live_handles();
+}
+
+TEST(screen_close_of_other_windows_is_ignored)
+{
+    Platform *platform = screen_create_default();
+
+    ASSERT_NOT_NULL(platform);
+    fake_screen_push((ScriptedScreenEvent){.type = SCREEN_EVENT_CLOSE,
+                                           .source = FAKE_SCREEN_SOURCE_OTHER});
+    fake_screen_push((ScriptedScreenEvent){.type = SCREEN_EVENT_CLOSE,
+                                           .source = FAKE_SCREEN_SOURCE_MISSING});
+    ASSERT_EQ(platform_poll(platform), PLATFORM_EVENT_NONE);
+    ASSERT_EQ(g_queue_head, g_queue_tail);
+    platform_destroy(platform);
+    assert_no_live_handles();
+}
+
 TEST(screen_property_failure_cleans_up)
 {
     const PlatformConfig config = {.width = 640, .height = 360, .title = "Break QNX Screen"};
@@ -366,6 +438,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(screen_close_still_drains_later_events);
     RUN_TEST(screen_window_title_is_unsupported);
     RUN_TEST(screen_pointer_and_keyboard_reach_input_state);
+    RUN_TEST(screen_input_from_other_windows_is_ignored);
+    RUN_TEST(screen_close_of_other_windows_is_ignored);
     RUN_TEST(screen_property_failure_cleans_up);
     RUN_TEST(screen_window_usage_matches_build);
 TEST_MAIN_END()
