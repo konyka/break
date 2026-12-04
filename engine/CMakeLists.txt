@@ -4546,7 +4546,9 @@ endif()
             -DBREAK_ENABLE_CRYPTO=${BREAK_ENABLE_CRYPTO}
             ${_rhi_selector_toolchain_defs}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rhi_backend_selection.cmake)
-    if(NOT ENGINE_PLATFORM STREQUAL "qnx")
+    # Pure configure logic; the nested CMAKE_SYSTEM_NAME=QNX configure reuses
+    # the host compiler, which only GCC/Clang on a Linux host accept.
+    if(NOT ENGINE_PLATFORM STREQUAL "qnx" AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
         add_test(NAME test_qnx_rhi_backend_gate
             COMMAND ${CMAKE_COMMAND}
                 -DENGINE_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}

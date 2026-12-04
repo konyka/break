@@ -295,11 +295,12 @@ P6 在当前 master 上选择性重实现 `55c4949d8992` 的 Screen/WSI 部分�
 - `test_platform_screen_simulated`（及 `_vk`，额外定义 `ENGINE_VULKAN=1`）以 `tests/fake_qnx_screen` 编译真实 `window_screen.c`；假 Screen 增加脚本化事件队列、单点失败注入和 context/window/event 存活计数。
 - `test_platform_vk_surface_qnx_{screen,headless}` 以 `ENGINE_PLATFORM_QNX=1`（screen 变体加 `ENGINE_QNX_SCREEN=1`）编译真实 `platform_vk_surface.c`，用假 `get_proc` 捕获入口名与 create-info。
 - `test_platform_vk_surface_abi_qnx_screen` 在宿主用 Khronos `vulkan/vulkan_screen.h` 逐字段钉死 `PVkScreenSurfaceCreateInfo`；假 Screen 头只提供结构体标签。真实 SDP 头的钉死仍由 qnx 交叉构建上的 `test_platform_vk_surface_abi` 承担。
-- `test_qnx_rhi_backend_gate`（`tests/test_qnx_rhi_backend_gate.cmake`）仿照 `test_rhi_backend_selection`，用 `CMAKE_SYSTEM_NAME=QNX` + 宿主编译器做真实嵌套 configure，覆盖 auto（有/无 Screen）→ headless、vulkan + Screen → vulkan、vulkan 无 Screen / `ENGINE_QNX_SCREEN=OFF` → FATAL、opengl/d3d12 → FATAL、单独 `ENGINE_VULKAN=ON` → FATAL。选择嵌套 configure 而不是文本断言，是因为门逻辑在编译前执行，宿主无需 SDP 即可真实跑通；Screen 层“找到”通过把缓存路径指向假 Screen SDK 实现，Vulkan/shaderc 路径同样以缓存短路，不测试发现逻辑。
+- `test_qnx_rhi_backend_gate`（`tests/test_qnx_rhi_backend_gate.cmake`）仿照 `test_rhi_backend_selection`，用 `CMAKE_SYSTEM_NAME=QNX` + 宿主编译器做真实嵌套 configure，覆盖 auto（有/无 Screen）→ headless、vulkan + Screen → vulkan、vulkan 无 Screen / `ENGINE_QNX_SCREEN=OFF` → FATAL、opengl/d3d12 → FATAL、单独 `ENGINE_VULKAN=ON` → FATAL。选择嵌套 configure 而不是文本断言，是因为门逻辑在编译前执行，宿主无需 SDP 即可真实跑通；Screen 层“找到”通过把缓存路径指向假 Screen SDK 实现，Vulkan/shaderc 路径同样以缓存短路，不测试发现逻辑。该测试只在 Linux 宿主注册：嵌套 configure 把宿主编译器当作 QNX 编译器使用，只有 Linux 上的 GCC/Clang 能满足；Windows/macOS lane 不运行它。
 - 另以同一宿主 QNX 工具链、假 Screen SDK 和 `ENGINE_RHI_BACKEND=vulkan` 手工配置并构建 `engine` + `engine_rhi_vulkan`，编译通过。
 - 构建：`cmake -S engine -B build-p6-normal -DCMAKE_BUILD_TYPE=Debug -DENGINE_RHI_BACKEND=opengl -DMYUI_PAL=dummy -DENGINE_BUILD_TESTS=ON`；ASan/UBSan 以 `CC=clang CXX=clang++` 加 `-DENGINE_USE_ASAN=ON` / `-DENGINE_USE_UBSAN=ON` 配置 `build-p6-asan` / `build-p6-ubsan`，`-j12`。
 - focused：normal、ASan、UBSan 各 **14/14 PASS**（11 个可执行测试 + compile matrix、vk surface token 合同、QNX 配置门）。
-- 全量（normal）：`ctest -j12` 共 507 项，结果见下一条复跑记录。首次运行时，未提交的计划文件约束说明含命名契约禁用词，使 `test_repo_naming_contract` 失败；改写该说明并提交后复跑。
+- 全量（normal）：首次运行时，未提交的计划文件约束说明含命名契约禁用词，使 `test_repo_naming_contract` 失败；改写该说明并提交，再合入含工具 PAL 的新 master（`fbe30126`）后复跑，`ctest -j12` 共 509 项 **100% 通过，0 失败**，其中 4 个既有 SKIP（`test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`），169.3 秒。
+- 同一合入后，ASan、UBSan 树对 `screen|qnx|wsi_compile|wsi_lifecycle|vk_surface` 匹配的 24 项均 **24/24 PASS**，无 sanitizer 报告。
 - 交叉编译检查：`zig cc -target x86_64-windows-gnu -std=c11 -Wall -Wextra -Werror -pedantic -DENGINE_PLATFORM_WINDOWS=1` 编译 `platform_vk_surface.c` 通过；gcc/clang 以 `-Werror -pedantic` 编译 QNX 有/无 Screen 两种 `platform_vk_surface.c` 与有/无 `ENGINE_VULKAN` 的 `window_screen.c` 通过。
 
 ### 12.3 NOT RUN
