@@ -130,7 +130,7 @@ Task 4 BASE 为 `3bba0875c906489801ed2eb1dd256e1142767d43`，Task 1–3 的链�
 
 流式 `PlatformDirReader` 不排序、不递归、不分类，保持 OS 顺序，仅排除精确的 `.` 和 `..`，其他 dotfile 照常返回。小输出缓冲返回 `PATH_TOO_LONG` 且当前项已消费，下一次继续后续项；无效 NULL/零容量参数为 ERROR 且不消费。文件、缺失、NULL/空路径 open 失败并清空输出指针；round1 另以 1025 字节纯内存路径直接调用 open，覆盖 walker 无法抵达的 `PATH_TOO_LONG` 分支并断言输出指针清空。close 消耗 reader，`close(NULL)` 为 no-op。POSIX 每次 `readdir` 前清 `errno`；Linux 用链接器 `--wrap=readdir` 注入一次 EIO，确认 ERROR 与 END 可区分，之后恢复真实实现。Win32 明确把 `ERROR_NO_MORE_FILES` 映射 END，其他 `FindNextFileA` 错误映射 ERROR。所有打开/分配失败路径关闭已取得的句柄，ASan/UBSan focused 运行无发现。
 
-空目录没有被人为统一：POSIX open 成功、next 返回 END；Win32 保留 `FindFirstFileA("*")` 对空目录的 `ERROR_FILE_NOT_FOUND`，open 返回 ERROR。因此 packer 在两种平台仍静默忽略空目录，而 verify 的旧行为仍为 POSIX 接受、Win32 因 OPEN 失败。这是显式 PAL 平台状态和测试合同，不是隐藏的 verify 语义变化。`platform_list_dir` 的 bounded/no-follow 合同及实现均未修改。
+空目录在两个平台行为一致：open 成功、next 返回 END。Win32 的 `FindFirstFileA("<dir>/*")` 对空目录仍返回 `.` 与 `..`，reader 跳过这两项后得到 END；只有连 `.`/`..` 都没有的目录（如部分卷根）才得到 `ERROR_FILE_NOT_FOUND` 并使 open 返回 ERROR。最初的合同曾假设 Win32 空目录 open 返回 ERROR，原生 CI run `47294759682` 证明该假设错误（见下文“原生 CI 修正”）。旧 verify 同样基于 `FindFirstFileA`，因此 packer 与 verify 对空目录的行为均未改变。`platform_list_dir` 的 bounded/no-follow 合同及实现均未修改。
 
 ### walker RED / GREEN 与路径边界
 
@@ -139,7 +139,7 @@ Task 4 BASE 为 `3bba0875c906489801ed2eb1dd256e1142767d43`，Task 1–3 的链�
 - 三层递归、root/nested dotfile、隐藏目录子树过滤，以及显式 `rel_prefix`。
 - POSIX 文件链接、目录链接和 FIFO；Win32 原生 junction 测试分支。
 - PATH/OPEN/ENUM callback；ENUM 使用真实 PAL 加 Linux readdir 链接 wrap，故障后再次真实遍历成功。
-- 1024 字节容量包含 NUL：1023 字节 directory 可进入 OPEN，1024 字节在 `directory` 拼接处 PATH；真实 POSIX 深树中 1023 字节文件路径触发文件 callback，1024 字节路径触发 `full` PATH callback，不截断后误打包。
+- 1024 字节容量包含 NUL：1023 字节 directory 可进入 OPEN，1024 字节在 `directory` 拼接处 PATH；真实 POSIX 深树（根目录先经 `realpath` 解析，夹具文件以相对路径创建）中 1023 字节文件路径触发文件 callback，1024 字节路径触发 `full` PATH callback，不截断后误打包。
 
 walker 对每个 `snprintf` 检查负返回值及 `>= capacity`，只递归 DIRECTORY、只对 REGULAR 调用文件 callback，分类失败和 POSIX special-file 仍静默跳过。工具层继续以 `name[0]=='.'` 过滤；未加入排序、inode 集合或去重，也未改变链接策略。
 
@@ -174,7 +174,7 @@ done
 
 每个配置均为 **4 selected、4 PASS、0 FAIL、0 SKIP**；最终合计为三次独立运行的 **12/12**，不是新增十二项测试。roundtrip 实际覆盖 POSIX 精确 7 项、链接、隐藏过滤、verify 初始截断、0600、长输入、orphan/content 负向及原子输出；write_failure 继续验证真实 RLIMIT_FSIZE payload 诊断和 OLD/tmp。
 
-平台边界：本机没有 native Windows，也没有 MinGW 交叉编译器。Win32 reader 的非目录 REGULAR、junction DIRECTORY、walker junction 递归和 Windows 空目录 verify 差异均有条件测试/实现，但均为 **NOT RUN**；POSIX 结果不替代 native Windows CI。**Win32 `FindNextFileA` 的非 `ERROR_NO_MORE_FILES` 错误分支只有实现与静态审查，动态故障注入为 NOT RUN**，不声称条件测试已覆盖该分支。普通全套 487 项基线未在本任务重跑。
+平台边界：本机没有 native Windows，也没有 MinGW 交叉编译器。Win32 reader 的非目录 REGULAR、junction DIRECTORY、walker junction 递归均有条件测试/实现，当时均为 **NOT RUN**（Windows 空目录与 dotfile 合同已由后文原生 CI 修正）；POSIX 结果不替代 native Windows CI。**Win32 `FindNextFileA` 的非 `ERROR_NO_MORE_FILES` 错误分支只有实现与静态审查，动态故障注入为 NOT RUN**，不声称条件测试已覆盖该分支。普通全套 487 项基线未在本任务重跑。
 
 ## Task 5：本地最终变异与完整矩阵（2026-12-04）
 
@@ -247,3 +247,16 @@ Minor 同步收口：`platform_path_kind` 的 dangling ERROR 仅指 POSIX，Win3
 | Zig 0.16.0 `x86_64-windows-gnu` | 真实 `platform_fs.c`、`test_platform_fs_write.c`、`packer.c`、`verify_pak.c` 以 `-Wall -Wextra -Werror` 编译通过；仅编译，不运行 |
 
 **原生 Windows junction、文件链接目标大小/content、dangling、权限 SKIP、MSVC/MinGW 和 FindNext 动态故障注入均 NOT RUN，直到控制器执行手动原生 Windows CI。** Zig 和 POSIX 宿主模拟都不能关闭这些验收项。
+
+## 原生 CI 修正（2026-12-04）
+
+一次性验证分支 `resource-tools-pal-validation` 的 CI run `47294759682` 在原生环境中暴露三处测试合同错误，均已按 RED→GREEN 修正，产品代码行为未改变：
+
+| RED | 根因 | 修正 |
+|---|---|---|
+| 所有 Linux、ARM64 QEMU、clean-room lane：`test_packer_roundtrip.cmake:171` “Unknown arguments specified” | `cmake -P` 脚本没有 `cmake_minimum_required`，CMP0057 未设置，`IN_LIST` 不被识别 | 改用 `list(FIND)`，不依赖策略 |
+| macOS Metal / MoltenVK：`test_pak_tree.c:305` 无法创建 1023 字节夹具 | macOS `/tmp` 是指向 `/private/tmp` 的符号链接，内核解析后的路径多 8 字节，超过 `MAXPATHLEN`（1024，含 NUL）；1024 字节夹具本身也无法以绝对路径创建 | 根目录先 `realpath`，使被遍历的路径长度等于内核解析长度；两个夹具文件先 `chdir` 到最深目录再以相对名创建/删除 |
+| Windows MSVC、Clang、Clang ASan、MinGW：`test_platform_fs_write.c:223` 无法创建 `...` | Win32 会去掉文件名尾部的点，`...` 不是合法文件名 | Windows 使用 `..triple`，POSIX 仍使用 `...`；两平台都验证只排除精确的 `.`/`..` |
+| 同上：`test_platform_fs_write.c:341` 空目录 open 不是 ERROR | 原合同假设错误：`FindFirstFileA` 对空目录返回 `.`/`..`，open 成功 | 测试改为 `dir_reader_empty_directory_opens_then_ends`，两平台都断言 open OK 后 next END；`platform_fs.h` 注释同步 |
+
+macOS 根因来自 CI 报错位置与 macOS `/tmp` 布局的推断；本机无法登录实体 macOS（SSH 连接被对端关闭），修正需由验证分支重跑的 macOS lane 确认。本机 Linux normal、ASan、UBSan 的 `test_pak_tree`、`test_platform_fs_write`、`test_packer_roundtrip`、`test_packer_write_failure` 均为 4/4 PASS。

@@ -216,7 +216,13 @@ TEST(dir_reader_preserves_os_order_and_dotfile_rules) {
     char root[512];
     test_tmp(root, sizeof(root), "fs_dir_order");
     ASSERT_TRUE(mk_dir(root));
-    static const char *const names[] = {"z.txt", ".hidden", "...", "a.txt"};
+#if defined(_WIN32)
+    /* Win32 strips trailing dots, so "..." is not a creatable name there. */
+#define DOT_PREFIX_NAME "..triple"
+#else
+#define DOT_PREFIX_NAME "..."
+#endif
+    static const char *const names[] = {"z.txt", ".hidden", DOT_PREFIX_NAME, "a.txt"};
     char path[600];
     for (u32 i = 0; i < 4u; ++i) {
         join2(path, sizeof(path), root, names[i]);
@@ -237,12 +243,13 @@ TEST(dir_reader_preserves_os_order_and_dotfile_rules) {
         ASSERT_EQ(platform_dir_next(reader, actual, sizeof(actual)), PLATFORM_DIR_STATUS_OK);
         ASSERT_STR_EQ(actual, listed[i].name);
         if (strcmp(actual, ".hidden") == 0) saw_hidden = true;
-        if (strcmp(actual, "...") == 0) saw_triple_dot = true;
+        if (strcmp(actual, DOT_PREFIX_NAME) == 0) saw_triple_dot = true;
     }
     ASSERT_EQ(platform_dir_next(reader, actual, sizeof(actual)), PLATFORM_DIR_STATUS_END);
     platform_dir_close(reader);
     ASSERT_TRUE(saw_hidden);
     ASSERT_TRUE(saw_triple_dot);
+#undef DOT_PREFIX_NAME
 
     for (u32 i = 0; i < 4u; ++i) {
         join2(path, sizeof(path), root, names[i]);
@@ -331,23 +338,17 @@ TEST(dir_reader_open_over_capacity_returns_path_too_long) {
     ASSERT_TRUE(reader == NULL);
 }
 
-TEST(dir_reader_empty_directory_preserves_native_open_behavior) {
+TEST(dir_reader_empty_directory_opens_then_ends) {
     char root[512];
     test_tmp(root, sizeof(root), "fs_dir_empty");
     ASSERT_TRUE(mk_dir(root));
     PlatformDirReader *reader = NULL;
-    PlatformDirStatus opened = platform_dir_open(root, &reader);
-#if defined(_WIN32)
-    ASSERT_EQ(opened, PLATFORM_DIR_STATUS_ERROR);
-    ASSERT_TRUE(reader == NULL);
-#else
-    ASSERT_EQ(opened, PLATFORM_DIR_STATUS_OK);
+    ASSERT_EQ(platform_dir_open(root, &reader), PLATFORM_DIR_STATUS_OK);
     ASSERT_NOT_NULL(reader);
     char name[8];
     errno = EIO;
     ASSERT_EQ(platform_dir_next(reader, name, sizeof(name)), PLATFORM_DIR_STATUS_END);
     platform_dir_close(reader);
-#endif
     ASSERT_TRUE(TEST_RMDIR(root) == 0);
 }
 
@@ -913,7 +914,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(dir_reader_small_buffer_consumes_entry_then_continues);
     RUN_TEST(dir_reader_open_and_null_error_matrix);
     RUN_TEST(dir_reader_open_over_capacity_returns_path_too_long);
-    RUN_TEST(dir_reader_empty_directory_preserves_native_open_behavior);
+    RUN_TEST(dir_reader_empty_directory_opens_then_ends);
 #if defined(KERNEL_TEST_WRAP_FS)
     RUN_TEST(dir_reader_distinguishes_readdir_error_from_end);
 #endif

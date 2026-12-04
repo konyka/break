@@ -64,9 +64,8 @@ PlatformPathKind platform_path_kind(const char *path);
  * or type classification. Only exact "." and ".." are excluded. open rejects
  * NULL/empty paths and non-directories, sets *out_reader to NULL on failure,
  * and returns PATH_TOO_LONG when path does not fit PLATFORM_FS_PATH_CAPACITY.
- * The native empty-directory distinction is intentional: POSIX open succeeds
- * and next returns END; Win32 FindFirstFileA reports ERROR_FILE_NOT_FOUND, so
- * open returns ERROR. This preserves existing packer/verify empty-tree behavior.
+ * An empty directory opens successfully and next returns END on both POSIX
+ * and Win32 (FindFirstFileA still yields "." and "..", which are skipped).
  *
  * next returns PATH_TOO_LONG when out_capacity cannot hold the current name
  * plus NUL; that entry is consumed and the next call advances. Invalid next

@@ -99,7 +99,8 @@ bool platform_list_dir(const char *path, PlatformDirEntry *entries, u32 capacity
     WIN32_FIND_DATAA fd;
     HANDLE h = FindFirstFileA(pattern, &fd);
     if (h == INVALID_HANDLE_VALUE) {
-        /* An existing but empty directory yields ERROR_FILE_NOT_FOUND. */
+        /* A directory without even "." and ".." (e.g. some volume roots)
+         * yields ERROR_FILE_NOT_FOUND. */
         if (GetLastError() == ERROR_FILE_NOT_FOUND) return true;
         return false;
     }

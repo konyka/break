@@ -20,6 +20,7 @@
 #endif
 #include <windows.h>
 #else
+#include <limits.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -279,6 +280,16 @@ static bool make_deep_directory(const char *root, usize target_length, char *out
     return true;
 }
 
+/* Creates or removes `name` inside `directory` via a relative path, so the
+ * kernel never sees an absolute path at or beyond MAXPATHLEN (1024 on macOS). */
+static bool in_directory(const char *directory, const char *name, const char *data) {
+    char saved[1100];
+    if (!getcwd(saved, sizeof(saved))) return false;
+    if (chdir(directory) != 0) return false;
+    bool ok = data ? put_file(name, data) : remove(name) == 0;
+    return chdir(saved) == 0 && ok;
+}
+
 static bool remove_deep_directories(char *directory, usize root_length) {
     while (strlen(directory) > root_length) {
         if (TEST_RMDIR(directory) != 0) return false;
@@ -290,9 +301,13 @@ static bool remove_deep_directories(char *directory, usize root_length) {
 }
 
 TEST(walk_accepts_1023_byte_file_path_and_rejects_1024) {
-    char root[512];
-    test_tmp(root, sizeof(root), "pak_tree_limit");
-    ASSERT_TRUE(mk_dir(root));
+    char link_root[512];
+    test_tmp(link_root, sizeof(link_root), "pak_tree_limit");
+    ASSERT_TRUE(mk_dir(link_root));
+    /* macOS /tmp is a symlink to /private/tmp; resolve it so the walked path
+     * length is the length the kernel actually resolves. */
+    char root[PATH_MAX];
+    ASSERT_NOT_NULL(realpath(link_root, root));
     usize root_length = strlen(root);
     char deepest[1024];
     ASSERT_TRUE(make_deep_directory(root, 1014u, deepest, sizeof(deepest)));
@@ -302,8 +317,8 @@ TEST(walk_accepts_1023_byte_file_path_and_rejects_1024) {
     join2(rejected, sizeof(rejected), deepest, "file2.bin");
     ASSERT_EQ(strlen(accepted), 1023u);
     ASSERT_EQ(strlen(rejected), 1024u);
-    ASSERT_TRUE(put_file(accepted, "accepted"));
-    ASSERT_TRUE(put_file(rejected, "rejected"));
+    ASSERT_TRUE(in_directory(deepest, "file.bin", "accepted"));
+    ASSERT_TRUE(in_directory(deepest, "file2.bin", "rejected"));
 
     WalkCapture capture;
     memset(&capture, 0, sizeof(capture));
@@ -316,8 +331,8 @@ TEST(walk_accepts_1023_byte_file_path_and_rejects_1024) {
     ASSERT_EQ(capture.errors[0].kind, PAK_TREE_ERROR_PATH);
     ASSERT_STR_EQ(capture.errors[0].operation, "full");
 
-    ASSERT_EQ(remove(rejected), 0);
-    ASSERT_EQ(remove(accepted), 0);
+    ASSERT_TRUE(in_directory(deepest, "file2.bin", NULL));
+    ASSERT_TRUE(in_directory(deepest, "file.bin", NULL));
     ASSERT_TRUE(remove_deep_directories(deepest, root_length));
     ASSERT_TRUE(TEST_RMDIR(root) == 0);
 }
