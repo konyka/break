@@ -877,6 +877,44 @@ TEST(screen_headless_surface_switch_omits_vulkan_usage)
     assert_no_live_handles();
 }
 
+TEST(screen_post_switch_uses_native_usage_with_headless_surface)
+{
+    Platform *platform;
+
+    TEST_SETENV("BREAK_VK_HEADLESS_SURFACE", "1");
+    TEST_SETENV("BREAK_VK_SCREEN_POST", "1");
+    platform = screen_create_default();
+    TEST_UNSETENV("BREAK_VK_SCREEN_POST");
+    TEST_UNSETENV("BREAK_VK_HEADLESS_SURFACE");
+    ASSERT_NOT_NULL(platform);
+    ASSERT_TRUE((g_last_usage & SCREEN_USAGE_READ) != 0);
+    ASSERT_TRUE((g_last_usage & SCREEN_USAGE_WRITE) != 0);
+    ASSERT_TRUE((g_last_usage & SCREEN_USAGE_VULKAN) == 0);
+#if defined(ENGINE_VULKAN)
+    ASSERT_TRUE((g_last_usage & SCREEN_USAGE_NATIVE) != 0);
+#else
+    ASSERT_TRUE((g_last_usage & SCREEN_USAGE_NATIVE) == 0);
+#endif
+    platform_destroy(platform);
+    assert_no_live_handles();
+}
+
+TEST(screen_post_switch_alone_keeps_vulkan_usage)
+{
+    Platform *platform;
+
+    TEST_SETENV("BREAK_VK_SCREEN_POST", "1");
+    platform = screen_create_default();
+    TEST_UNSETENV("BREAK_VK_SCREEN_POST");
+    ASSERT_NOT_NULL(platform);
+    ASSERT_TRUE((g_last_usage & SCREEN_USAGE_NATIVE) == 0);
+#if defined(ENGINE_VULKAN)
+    ASSERT_TRUE((g_last_usage & SCREEN_USAGE_VULKAN) != 0);
+#endif
+    platform_destroy(platform);
+    assert_no_live_handles();
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(screen_window_is_fixed_borderless_fullscreen);
     RUN_TEST(screen_start_fullscreen_is_the_same_fixed_mode);
@@ -900,4 +938,6 @@ TEST_MAIN_BEGIN()
     RUN_TEST(screen_property_failure_cleans_up);
     RUN_TEST(screen_window_usage_matches_build);
     RUN_TEST(screen_headless_surface_switch_omits_vulkan_usage);
+    RUN_TEST(screen_post_switch_uses_native_usage_with_headless_surface);
+    RUN_TEST(screen_post_switch_alone_keeps_vulkan_usage);
 TEST_MAIN_END()

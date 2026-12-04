@@ -31,6 +31,16 @@ static inline bool platform_vk_headless_surface_requested(void) {
     const char *value = getenv(PLATFORM_VK_HEADLESS_SURFACE_ENV);
     return value != NULL && strcmp(value, "1") == 0;
 }
+
+/* BREAK_VK_SCREEN_POST=1 只在 headless surface 开关同时打开时生效：
+ * 窗口改为 SCREEN_USAGE_NATIVE，rhi_vk.c 每帧把呈现的 Vulkan 图像 CPU
+ * 读回后 post 到 Screen 窗口（兼容/正确性路径，不代表硬件性能）。 */
+#define PLATFORM_VK_SCREEN_POST_ENV "BREAK_VK_SCREEN_POST"
+static inline bool platform_vk_screen_post_requested(void) {
+    const char *value = getenv(PLATFORM_VK_SCREEN_POST_ENV);
+    return platform_vk_headless_surface_requested() &&
+           value != NULL && strcmp(value, "1") == 0;
+}
 #endif
 
 /* 必需的 Vulkan instance 扩展（编译期平台常量）。两段式惯用法：
