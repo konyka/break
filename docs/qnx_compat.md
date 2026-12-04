@@ -255,3 +255,13 @@ QNX 的 mask 事务只位于 normal-context install/uninstall：安装在任何 
 Linux GNU/Clang 的 `test_break_crash_qnx_sim` 直接编译正式 `break_crash.c`，仅该 executable 私有定义 `BREAK_CRASH_QNX_SIM=1` 并 wrap `sigaction`、`sigprocmask`、`pthread_self`；正式库与 Linux 全局均未定义 `__QNX__`。target contract 只允许这一份额外 SIM 源文件引用，正式 archive 仍为一个 TU、零链接依赖、39 个公共符号。
 
 四个 HOST SIM 场景覆盖真实 crash record 的非零注入 pthread TID、初始 mask 保存与卸载恢复、noop 先于旧 action、部分安装逆序回滚/mask/fd/is_installed，以及初始 mask 查询失败。normal、ASan、UBSan 的 `qnx_sim + break_crash + target_contract` 均为 **3/3 PASS，0 FAIL**，构建与 CTest 使用并行 3。证据等级仅为 **HOST SIM PASS**；**真实 QNX TID/mask NOT RUN**，没有新增 qcc 或 Neutrino 目标机收据。详见 `docs/testing/qnx_general_correctness.md`。
+
+## 11. 2026-12-04 追加：crash/QNX 跨平台 CI 回归
+
+Run `47266568592` 暴露两个独立接线问题。第一，target contract 的精确宏正则依赖 CMake 正则转义行为，旧 CMake 3.28.3 对 `\{` 报警并无法匹配实际 PRIVATE 定义。现改用 bracket literal、`string(FIND)` 和按 literal 长度的单次 `SUBSTRING` 移除；剩余文本出现任何 `BREAK_CRASH_QNX_SIM` 仍失败。CMake 3.28.3/4.3.0 正常合同均 GREEN，目录级宏和重复允许行在两个版本下均 RED，archive 1 TU/零依赖/39 符号及三 wrap 规则未放宽。
+
+第二，ARM64 job `144818520212` 并非 SIM 在 QEMU 中启动崩溃，而是 workflow 的 CTest 前缀正则选择了 SIM、显式构建 target 清单却漏掉它。CI 同版本 QEMU 8.2.2 对缺失二进制的对照同样无输出退出 1。`.github/workflows/ci.yml` 现已把 `test_break_crash_qnx_sim` 加入 ARM 构建清单，CTest 注册和 QEMU 执行保留，未引入 cross-compiling 跳过。
+
+本地使用 GCC 13.3、GNU ld 2.42、Ubuntu ARM64 libc 2.39 与 QEMU 8.2.2 实际构建并运行普通 crash、QNX SIM 和交叉 target contract：**3/3 PASS、0 FAIL**。本机 normal/ASan/UBSan 同三项也各 **3/3 PASS、0 FAIL**。原始 CI 与复验日志位于 `build-p5-ci-47266568592/`。
+
+新增收据等级是 **ARM64 Linux + QEMU USER PASS**，不是 Neutrino 目标机证据。**真实 QNX TID/mask 与 SDP/qcc NOT RUN**；post-fix GitHub CI 需后续推送后运行，当前不预先宣称通过。
