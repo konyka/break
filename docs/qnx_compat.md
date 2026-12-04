@@ -508,4 +508,4 @@ I5 的正确性依赖两点：其一，`begin_frame` 的 dirty 必须覆盖本�
 
 ### 13.7 原生 CI 修正（2026-12-05）
 
-验证分支 run `47428466574` 中，macOS Cocoa + MoltenVK lane 的六个 `*_sim` 套件里 runtime、failures、present、e2e、stability 均通过，确认 C1（宿主模拟固定使用 Screen PAL）在 cocoa lane 生效。唯一失败是 `test_mypal_screen_concurrency_sim` 的 16 ms 档：该 runner 上 16 ms 定时等待实际耗时约 76 ms（p50 约 60 ms 延迟），超过 25 ms p99 预算。延迟预算衡量的是宿主条件变量定时等待精度，不是 PAL 逻辑，因此改为仅在 Linux 强制；其他宿主仍打印延迟并强制计数、顺序、提前触发与唤醒合并检查，5 秒 watchdog 仍兜底挂死。真实 QNX 上的定时精度仍 NOT RUN。
+验证分支 run `47428466574` 中，macOS Cocoa + MoltenVK lane 的六个 `*_sim` 套件里 runtime、failures、present、e2e、stability 均通过，确认 C1（宿主模拟固定使用 Screen PAL）在 cocoa lane 生效。唯一失败是 `test_mypal_screen_concurrency_sim` 的 16 ms 档：该 runner 上 16 ms 定时等待实际耗时约 76 ms（p50 约 60 ms 延迟），超过 25 ms p99 预算；同一 run 的 macOS native Metal lane 在 1 ms 档即测得 p50 约 26 ms。延迟预算衡量的是宿主条件变量定时等待精度，不是 PAL 逻辑，因此改为仅在 Linux 强制；其他宿主仍打印延迟并强制计数、顺序、提前触发与唤醒合并检查，5 秒 watchdog 仍兜底挂死。真实 QNX 上的定时精度仍 NOT RUN。
