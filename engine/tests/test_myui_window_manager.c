@@ -761,17 +761,30 @@ static my_ret_t timer_repeat_callback(void* context) {
   return MY_RET_OK;
 }
 
-typedef struct timer_pending_oom_test_t {
+typedef struct timer_pending_oom_test_t timer_pending_oom_test_t;
+
+typedef struct timer_pending_number_t {
+  timer_pending_oom_test_t* state;
+  size_t number;
+} timer_pending_number_t;
+
+struct timer_pending_oom_test_t {
   my_timer_manager_t* manager;
   text_area_fail_alloc_t* allocation;
+  timer_pending_number_t pending[8];
+  size_t pending_order[8];
   int pending_fires;
   int fires;
   bool add_failed;
-} timer_pending_oom_test_t;
+};
 
 static my_ret_t timer_pending_fire_callback(void* context) {
-  int* fires = (int*)context;
-  (*fires)++;
+  timer_pending_number_t* pending = (timer_pending_number_t*)context;
+  timer_pending_oom_test_t* state = pending->state;
+  if (state->pending_fires >= 0 && state->pending_fires < 8) {
+    state->pending_order[state->pending_fires] = pending->number;
+  }
+  state->pending_fires++;
   return MY_RET_FAIL;
 }
 
@@ -782,8 +795,10 @@ static my_ret_t timer_add_during_callback(void* context) {
   if (state->fires == 1) {
     /* Fill pending's initial capacity before forcing heap growth to fail. */
     for (i = 0u; i < 8u; ++i) {
+      state->pending[i].state = state;
+      state->pending[i].number = i;
       if (my_timer_add(state->manager, timer_pending_fire_callback,
-                       &state->pending_fires, 1u) == 0u) {
+                       &state->pending[i], 1u) == 0u) {
         state->add_failed = true;
       }
     }
@@ -1655,9 +1670,14 @@ TEST(timer_pending_heap_oom_preserves_added_timer)
   g_timer_test_now = 111u;
   ASSERT_EQ(my_timer_manager_fire(timers), 1u);
   ASSERT_EQ(state.pending_fires, 1);
+  ASSERT_EQ(state.pending_order[0], 0u);
   g_timer_test_now = 112u;
   ASSERT_EQ(my_timer_manager_fire(timers), 7u);
   ASSERT_EQ(state.pending_fires, 8);
+  for (i = 0u; i < sizeof(state.pending_order) / sizeof(state.pending_order[0]);
+       ++i) {
+    ASSERT_EQ(state.pending_order[i], i);
+  }
   for (i = 0u; i < sizeof(ids) / sizeof(ids[0]); ++i) {
     (void)my_timer_remove(timers, ids[i]);
   }

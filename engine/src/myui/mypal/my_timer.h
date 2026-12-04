@@ -14,7 +14,9 @@
  * until the outermost fire unwinds, and no further timers run in that fire.
  * While a callback runs, its entry is held in an inline current slot; timers
  * added by callbacks enter pending and are committed at the outermost fire
- * boundary, avoiding per-fire deferred allocation.
+ * boundary with one read/write compaction pass, avoiding per-fire deferred
+ * allocation and repeated head removal. If heap growth fails, the current and
+ * unread entries remain queued in their original order for a later retry.
  */
 #ifndef MY_TIMER_H
 #define MY_TIMER_H

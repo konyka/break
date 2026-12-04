@@ -21,6 +21,28 @@ PAL timer manager 以 deadline min-heap 处理唤醒，同时以私有 ID 索引
 callback 运行中的 timer 保持既有延迟失活语义；callback 新增的 pending timer 在最外层 fire
 结束后才进入 heap，索引位置在每次移动时同步更新。该优化不改变 PAL/UI 的单线程事件循环约束。
 
+## Timer pending 单趟提交（2026-12-04）
+
+最外层 `my_timer_manager_fire()` 以 `read_index/write_index` 单趟压缩并提交 pending，不再逐项
+头删或在每次删除后重排整个剩余队列。扫描到的失活项立即释放；成功项进入既有 deadline/ID
+min-heap。首次 heap 扩容 OOM 时，当前项和所有未扫描项按原顺序留在压缩后的 pending 尾部，
+其私有 `pending_index/location` 同步重设，后续 fire 可以重试。通用 sweep 仍保留原有
+reindex helper，公共 timer API 不变。
+
+正确性门为 Linux GNU/Clang 的 `test_myui_timer_pending`：链接
+`--wrap=my_darray_remove_at`，只在外层 fire 启用操作计数。64 个混合 deadline pending 的
+旧实现记录 **64 次**头删（RED），单趟实现记录 **0 次**（GREEN）；同一用例还逐项核对
+deadline 优先、同 deadline 按 ID 的真实回调轨迹。扩展后的 window-manager OOM 用例验证首次
+重试只执行 **0 号**，第二次依次执行 **1–7 号**，而不是只检查总数。嵌套 fire、回调取消、
+lease 和 deferred destroy 继续由 `test_myui_window_manager` 生命周期回归覆盖。normal、ASan、
+UBSan 的 pending/stress/window-manager focused 均为 **3/3 PASS**，normal `test_myui_break_pal`
+为 **1/1 PASS**。
+
+`test_myui_timer_stress` 是独立的**性能测量与完整性检查**：一个生产者创建 10,000 个 pending，
+验证全部创建并在下一轮全部触发，打印 7 次外层提交的当前中位数，不设墙钟门槛。本次 Debug
+宿主测量为 normal **1198 µs**、ASan **3078 µs**、UBSan **1780 µs**；这些数字不是跨机器
+性能承诺，也不替代上述操作数与生命周期正确性证据。
+
 ## Vulkan 关闭时的 ABI 契约（2026-09-07）
 
 `MYUI_VULKAN=OFF` 或 Vulkan SDK 不可用时，Vulkan canvas 源文件仍提供完整的公共入口桩。

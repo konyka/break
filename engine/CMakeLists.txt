@@ -3741,6 +3741,22 @@ endif()
     target_link_libraries(test_myui_window_manager PRIVATE myui_core m)
     add_test(NAME test_myui_window_manager COMMAND test_myui_window_manager)
 
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        add_executable(test_myui_timer_pending tests/test_myui_timer_pending.c)
+        target_include_directories(test_myui_timer_pending PRIVATE
+            ${TEST_INCLUDE_DIRS} ${CMAKE_CURRENT_SOURCE_DIR}/src/myui)
+        target_link_libraries(test_myui_timer_pending PRIVATE myui_core m)
+        target_link_options(test_myui_timer_pending PRIVATE
+            "-Wl,--wrap=my_darray_remove_at")
+        add_test(NAME test_myui_timer_pending COMMAND test_myui_timer_pending)
+    endif()
+
+    add_executable(test_myui_timer_stress tests/test_myui_timer_stress.c)
+    target_include_directories(test_myui_timer_stress PRIVATE
+        ${TEST_INCLUDE_DIRS} ${CMAKE_CURRENT_SOURCE_DIR}/src/myui)
+    target_link_libraries(test_myui_timer_stress PRIVATE myui_core m)
+    add_test(NAME test_myui_timer_stress COMMAND test_myui_timer_stress)
+
     add_executable(test_myui_break_pal tests/test_myui_break_pal.c
         src/myui/mypal/break/my_pal_break.c
         src/myui/mypal/dummy/my_pal_dummy.c)
