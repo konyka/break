@@ -110,3 +110,41 @@ Fedora Wayland 会话和真实设备均可用，运行不是 77/SKIP。设备为
 每项 selected=2 都是 `test_rhi_wayland_runtime` 与 `test_rhi_backend_internal_contract`，最终三配置均为 `100% tests passed, 0 tests failed out of 2`。ASan 首次运行在三个功能子测试已经 PASS 后，额外报告 6509 字节外部 vendor 分配；完整堆栈归因于 `libEGL_nvidia.so` 初始化缓存。CTest 复用仓库已有 `core_app_gpu_lsan.supp` 的 NVIDIA-only 模块规则及 `fast_unwind_on_malloc=0` 后通过，直接运行显示 135 次命中全部来自 `libEGL_nvidia.so`，没有抑制引擎静态代码，也没有修改系统 Mesa。
 
 以上静态合同和真实 GL 证据仅覆盖本机 Fedora Wayland/OpenGL。**真实 QNX NOT RUN**；Win32/WGL、其他 compositor/GPU/驱动和完整 CTest 套件 NOT RUN。Task 1–3 文件及行为未改。
+
+## 2026-12-04 — Task 5：软件光栅极端浮点、尺寸与插值 UB
+
+`my_vgcanvas_soft.c` 新增统一的 `soft_float_to_i32()`：NaN 转为 0，大于等于 `2147483648.0f` 的值饱和为 `INT32_MAX`，小于等于 `-2147483648.0f` 的值饱和为 `INT32_MIN`，其余值保持原有截断转换。`soft_floor_i32()`、`soft_ceil_i32()` 和 `soft_round()` 复用该边界；`soft_rect_extent_i32(a,b)` 先以 `int64_t` 求 `b-a`，再通过 `my_rect_offset_i32(0, difference)` 饱和，没有把 origin 与 extent 混为同一参数。
+
+既有直接转换已在原调用点替换，覆盖 span、AA0/AA2 fill/stroke、fill/stroke/rounded rect、clip/reset clip、round cap/join disk、字体 device size 与测量、line parity、BGRA8888/MONO image 以及 `sample_bilinear()` 的 `fx16/fy16`。image 源坐标在乘法前先把目标坐标差提升为 `int64_t`，返回值再饱和。正常双线性 16.16 坐标与 1/256 权重量化公式未改。
+
+### RED / GREEN
+
+新增六组真实 backend 用例：rect、path AA0、path AA2、BGRA8888 image、MONO image、字体测量。直接 NaN/±Inf scale/translation 仍必须返回 `MY_RET_INVALID_PARAMS`；有限 `FLT_MAX` 的累加与乘法用于在光栅内部形成 Inf/NaN，矩形覆盖 `[-3e9,+3e9]`。每个子场景均 save/restore、恢复 scale=1、清出已知背景后绘制红色矩形并断言目标像素；MONO 以全 1 背景验证红色 luma threshold 将目标位清 0，不是只检查进程未崩溃。
+
+生产修改前，普通配置新增 suite 实际为 **1/1 CTest PASS**，没有假定或断言 x86 的越界 cast 结果。UBSan 按简报命令得到 **1/1 FAIL**，首个有效诊断为：
+
+```text
+my_vgcanvas_soft.c:571:7: runtime error: signed integer overflow:
+-2147483648 + -1 cannot be represented in type 'int'
+#0 soft_fill_circle
+#1 soft_stroke
+#2 my_vgcanvas_stroke
+#3 soft_test_extreme_path
+#4 test_soft_path_aa0_extreme_transforms_are_bounded
+```
+
+该 RED 发生在前面 44 项既有/新增用例已通过之后，不是编译错误、超时或人为崩溃。修复后同一 UBSan 目标为 **1/1 PASS**。针对这条同路径诊断，circle 的圆心偏移、半径平方和行端点使用 64 位运算，行扫描仍由 clip 限制；rect/span 的相邻端点运算也避免饱和后再次触发有符号溢出。
+
+BGRA 正常像素夹具以 2×2 红/绿/蓝/白源图双线性绘制到 4×4，固定断言 `(1,1)` 的 BGRA 字节为 **`[64,64,159,255]`**，即 RGBA `(159,64,64,255)`；它在修复后的 normal/ASan/UBSan 均通过。原 backend 的 rect、path、MONO dither、文字和 capability 用例也全部保留。
+
+### 三配置验证
+
+构建使用 `--parallel 3`，CTest 使用 `--parallel 3 --output-on-failure --no-tests=error`；ASan 显式 `detect_leaks=1:halt_on_error=1`，UBSan 显式 `halt_on_error=1:print_stacktrace=1`。
+
+| 构建目录 | selected | PASS | FAIL | CTest 原始摘要 | Total Test time |
+|---|---:|---:|---:|---|---:|
+| `build-p5-normal` | 2 | 2 | 0 | `100% tests passed, 0 tests failed out of 2` | 0.42 s |
+| `build-p5-asan` | 2 | 2 | 0 | `100% tests passed, 0 tests failed out of 2` | 0.79 s |
+| `build-p5-ubsan` | 2 | 2 | 0 | `100% tests passed, 0 tests failed out of 2` | 0.19 s |
+
+每项 selected=2 均为 `test_myui_vgcanvas_backend` 与 `test_myui_window_manager`。没有整文件覆盖历史 soft canvas，没有引入 RGBA8888/Screen 能力或无关渲染重构，Task 1–4 修复保留。以上为 Linux 宿主 focused 证据；**真实 QNX NOT RUN**，完整 CTest、其他架构及 Windows NOT RUN。

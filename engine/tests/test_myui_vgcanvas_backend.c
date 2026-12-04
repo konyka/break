@@ -1,6 +1,7 @@
 #include "test_framework.h"
 #include "test_vulkan_lsan.h"
 
+#include <float.h>
 #include <math.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -1789,6 +1790,302 @@ TEST(soft_mono_image_uses_ordered_dither)
   my_lcd_destroy(lcd);
 }
 
+static void soft_test_reject_nonfinite_transforms(my_vgcanvas_t* canvas) {
+  ASSERT_EQ(my_vgcanvas_set_scale(canvas, NAN), MY_RET_INVALID_PARAMS);
+  ASSERT_EQ(my_vgcanvas_set_scale(canvas, INFINITY), MY_RET_INVALID_PARAMS);
+  ASSERT_EQ(my_vgcanvas_set_scale(canvas, -INFINITY), MY_RET_INVALID_PARAMS);
+  ASSERT_EQ(my_vgcanvas_translate(canvas, NAN, 0.0f), MY_RET_INVALID_PARAMS);
+  ASSERT_EQ(my_vgcanvas_translate(canvas, INFINITY, 0.0f),
+            MY_RET_INVALID_PARAMS);
+  ASSERT_EQ(my_vgcanvas_translate(canvas, -INFINITY, 0.0f),
+            MY_RET_INVALID_PARAMS);
+  ASSERT_EQ(my_vgcanvas_translate(canvas, 0.0f, NAN), MY_RET_INVALID_PARAMS);
+  ASSERT_EQ(my_vgcanvas_translate(canvas, 0.0f, INFINITY),
+            MY_RET_INVALID_PARAMS);
+  ASSERT_EQ(my_vgcanvas_translate(canvas, 0.0f, -INFINITY),
+            MY_RET_INVALID_PARAMS);
+}
+
+static void soft_test_restore_red(my_vgcanvas_t* canvas, my_lcd_t* lcd) {
+  my_pixel_format_t format = my_lcd_get_format(lcd);
+  uint8_t* pixels;
+  uint32_t stride;
+
+  ASSERT_EQ(my_vgcanvas_restore(canvas), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_set_scale(canvas, 1.0f), MY_RET_OK);
+  pixels = my_lcd_mem_get_buffer(lcd);
+  stride = my_lcd_mem_get_stride(lcd);
+  ASSERT_NOT_NULL(pixels);
+  memset(pixels, format == MY_PIXEL_FORMAT_MONO ? 0xFF : 0,
+         (size_t)stride * my_lcd_get_height(lcd));
+  ASSERT_EQ(my_vgcanvas_set_fill_color(canvas, my_color_rgb(255, 0, 0)),
+            MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_fill_rect(canvas, &(my_rectf_t){0, 0, 4, 4}),
+            MY_RET_OK);
+  if (format == MY_PIXEL_FORMAT_BGRA8888) {
+    const uint8_t* pixel = pixels + stride + 4u;
+    ASSERT_EQ(pixel[0], 0u);
+    ASSERT_EQ(pixel[1], 0u);
+    ASSERT_EQ(pixel[2], 255u);
+    ASSERT_EQ(pixel[3], 255u);
+  } else {
+    ASSERT_EQ(format, MY_PIXEL_FORMAT_MONO);
+    ASSERT_TRUE((pixels[0] & 0x80u) == 0u);
+  }
+}
+
+TEST(soft_rect_extreme_transforms_are_bounded)
+{
+  my_lcd_t* lcd = my_lcd_mem_create(NULL, 16, 16, MY_PIXEL_FORMAT_BGRA8888);
+  my_vgcanvas_t* canvas;
+
+  ASSERT_NOT_NULL(lcd);
+  canvas = my_vgcanvas_soft_create(NULL, lcd);
+  ASSERT_NOT_NULL(canvas);
+
+  ASSERT_EQ(my_vgcanvas_save(canvas), MY_RET_OK);
+  soft_test_reject_nonfinite_transforms(canvas);
+  soft_test_restore_red(canvas, lcd);
+
+  ASSERT_EQ(my_vgcanvas_save(canvas), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_set_scale(canvas, FLT_MAX), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_fill_rect(
+                canvas, &(my_rectf_t){-3.0e9f, -3.0e9f, 6.0e9f, 6.0e9f}),
+            MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_stroke_rect(
+                canvas, &(my_rectf_t){-3.0e9f, -3.0e9f, 6.0e9f, 6.0e9f}),
+            MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_clip_rect(
+                canvas, &(my_rectf_t){-3.0e9f, -3.0e9f, 6.0e9f, 6.0e9f}),
+            MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_reset_clip(
+                canvas, &(my_rectf_t){-3.0e9f, -3.0e9f, 6.0e9f, 6.0e9f}),
+            MY_RET_OK);
+  soft_test_restore_red(canvas, lcd);
+
+  ASSERT_EQ(my_vgcanvas_save(canvas), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_translate(canvas, FLT_MAX, FLT_MAX), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_translate(canvas, FLT_MAX, FLT_MAX), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_fill_rect(
+                canvas, &(my_rectf_t){-3.0e9f, -3.0e9f, 6.0e9f, 6.0e9f}),
+            MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_stroke_rect(
+                canvas, &(my_rectf_t){-3.0e9f, -3.0e9f, 6.0e9f, 6.0e9f}),
+            MY_RET_OK);
+  soft_test_restore_red(canvas, lcd);
+
+  ASSERT_EQ(my_vgcanvas_save(canvas), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_translate(canvas, -FLT_MAX, -FLT_MAX), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_translate(canvas, -FLT_MAX, -FLT_MAX), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_fill_rect(
+                canvas, &(my_rectf_t){FLT_MAX, FLT_MAX, FLT_MAX, FLT_MAX}),
+            MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_stroke_rect(
+                canvas, &(my_rectf_t){FLT_MAX, FLT_MAX, FLT_MAX, FLT_MAX}),
+            MY_RET_OK);
+  soft_test_restore_red(canvas, lcd);
+
+  ASSERT_EQ(my_vgcanvas_save(canvas), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_fill_rounded_rect(
+                canvas, &(my_rectf_t){0, 0, 8, 8}, FLT_MAX),
+            MY_RET_OK);
+  soft_test_restore_red(canvas, lcd);
+
+  my_vgcanvas_destroy(canvas);
+  my_lcd_destroy(lcd);
+}
+
+static void soft_test_extreme_path(my_vgcanvas_t* canvas, my_lcd_t* lcd) {
+  ASSERT_EQ(my_vgcanvas_save(canvas), MY_RET_OK);
+  soft_test_reject_nonfinite_transforms(canvas);
+  soft_test_restore_red(canvas, lcd);
+
+  ASSERT_EQ(my_vgcanvas_save(canvas), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_set_scale(canvas, FLT_MAX), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_set_line_width(canvas, FLT_MAX), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_begin_path(canvas), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_move_to(canvas, -3.0e9f, -3.0e9f), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_line_to(canvas, 3.0e9f, -3.0e9f), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_line_to(canvas, 3.0e9f, 3.0e9f), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_line_to(canvas, -3.0e9f, 3.0e9f), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_close_path(canvas), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_fill(canvas), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_stroke(canvas), MY_RET_OK);
+  soft_test_restore_red(canvas, lcd);
+
+  ASSERT_EQ(my_vgcanvas_save(canvas), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_translate(canvas, FLT_MAX, 0.0f), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_begin_path(canvas), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_move_to(canvas, -FLT_MAX, 0.0f), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_line_to(canvas, 0.0f, 0.0f), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_line_to(canvas, FLT_MAX, 4.0f), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_line_to(canvas, -FLT_MAX, 4.0f), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_close_path(canvas), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_fill(canvas), MY_RET_OK);
+  soft_test_restore_red(canvas, lcd);
+
+  ASSERT_EQ(my_vgcanvas_save(canvas), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_translate(canvas, FLT_MAX, FLT_MAX), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_translate(canvas, FLT_MAX, FLT_MAX), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_set_line_cap(canvas, MY_LINE_CAP_ROUND), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_set_line_join(canvas, MY_LINE_JOIN_ROUND), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_begin_path(canvas), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_move_to(canvas, 0.0f, 0.0f), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_line_to(canvas, 4.0f, 4.0f), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_line_to(canvas, 8.0f, 0.0f), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_stroke(canvas), MY_RET_OK);
+  soft_test_restore_red(canvas, lcd);
+}
+
+TEST(soft_path_aa0_extreme_transforms_are_bounded)
+{
+  my_lcd_t* lcd = my_lcd_mem_create(NULL, 16, 16, MY_PIXEL_FORMAT_BGRA8888);
+  my_vgcanvas_t* canvas;
+
+  ASSERT_NOT_NULL(lcd);
+  canvas = my_vgcanvas_soft_create(NULL, lcd);
+  ASSERT_NOT_NULL(canvas);
+  ASSERT_EQ(my_vgcanvas_set_antialias_level(canvas, 0), MY_RET_OK);
+  soft_test_extreme_path(canvas, lcd);
+  my_vgcanvas_destroy(canvas);
+  my_lcd_destroy(lcd);
+}
+
+TEST(soft_path_aa2_extreme_transforms_are_bounded)
+{
+  my_lcd_t* lcd = my_lcd_mem_create(NULL, 16, 16, MY_PIXEL_FORMAT_BGRA8888);
+  my_vgcanvas_t* canvas;
+
+  ASSERT_NOT_NULL(lcd);
+  canvas = my_vgcanvas_soft_create(NULL, lcd);
+  ASSERT_NOT_NULL(canvas);
+  ASSERT_EQ(my_vgcanvas_set_antialias_level(canvas, 2), MY_RET_OK);
+  soft_test_extreme_path(canvas, lcd);
+  my_vgcanvas_destroy(canvas);
+  my_lcd_destroy(lcd);
+}
+
+static void soft_test_extreme_image(my_vgcanvas_t* canvas, my_lcd_t* lcd,
+                                    const uint8_t image[16]) {
+  ASSERT_EQ(my_vgcanvas_save(canvas), MY_RET_OK);
+  soft_test_reject_nonfinite_transforms(canvas);
+  soft_test_restore_red(canvas, lcd);
+
+  ASSERT_EQ(my_vgcanvas_save(canvas), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_set_scale(canvas, FLT_MAX), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_draw_image(
+                canvas, image, 2, 2,
+                &(my_rectf_t){-3.0e9f, -3.0e9f, 6.0e9f, 6.0e9f}, NULL),
+            MY_RET_OK);
+  soft_test_restore_red(canvas, lcd);
+
+  ASSERT_EQ(my_vgcanvas_save(canvas), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_set_scale(canvas, FLT_MAX), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_draw_image(canvas, image, 2, 2,
+                                   &(my_rectf_t){0, 0, 1, 1}, NULL),
+            MY_RET_OK);
+  soft_test_restore_red(canvas, lcd);
+
+  ASSERT_EQ(my_vgcanvas_save(canvas), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_draw_image(
+                canvas, image, 2, 2,
+                &(my_rectf_t){0, 0, FLT_MAX, FLT_MAX}, NULL),
+            MY_RET_OK);
+  soft_test_restore_red(canvas, lcd);
+
+  ASSERT_EQ(my_vgcanvas_save(canvas), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_translate(canvas, FLT_MAX, FLT_MAX), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_translate(canvas, FLT_MAX, FLT_MAX), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_draw_image(
+                canvas, image, 2, 2,
+                &(my_rectf_t){-3.0e9f, -3.0e9f, 6.0e9f, 6.0e9f}, NULL),
+            MY_RET_OK);
+  soft_test_restore_red(canvas, lcd);
+
+  ASSERT_EQ(my_vgcanvas_save(canvas), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_translate(canvas, -FLT_MAX, -FLT_MAX), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_translate(canvas, -FLT_MAX, -FLT_MAX), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_draw_image(
+                canvas, image, 2, 2,
+                &(my_rectf_t){FLT_MAX, FLT_MAX, FLT_MAX, FLT_MAX}, NULL),
+            MY_RET_OK);
+  soft_test_restore_red(canvas, lcd);
+}
+
+TEST(soft_bgra_image_extreme_transforms_are_bounded)
+{
+  static const uint8_t image[16] = {
+      255, 0, 0, 255, 0, 255, 0, 255,
+      0, 0, 255, 255, 255, 255, 255, 255,
+  };
+  my_lcd_t* lcd = my_lcd_mem_create(NULL, 16, 16, MY_PIXEL_FORMAT_BGRA8888);
+  my_vgcanvas_t* canvas;
+  const uint8_t* pixel;
+
+  ASSERT_NOT_NULL(lcd);
+  canvas = my_vgcanvas_soft_create(NULL, lcd);
+  ASSERT_NOT_NULL(canvas);
+  ASSERT_EQ(my_vgcanvas_set_scale_filter(canvas, MY_SCALE_FILTER_BILINEAR),
+            MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_draw_image(canvas, image, 2, 2,
+                                   &(my_rectf_t){0, 0, 4, 4}, NULL),
+            MY_RET_OK);
+  pixel = my_lcd_mem_get_buffer(lcd) + my_lcd_mem_get_stride(lcd) + 4u;
+  ASSERT_EQ(pixel[0], 64u);
+  ASSERT_EQ(pixel[1], 64u);
+  ASSERT_EQ(pixel[2], 159u);
+  ASSERT_EQ(pixel[3], 255u);
+  soft_test_extreme_image(canvas, lcd, image);
+  my_vgcanvas_destroy(canvas);
+  my_lcd_destroy(lcd);
+}
+
+TEST(soft_mono_image_extreme_transforms_are_bounded)
+{
+  static const uint8_t image[16] = {
+      255, 0, 0, 255, 0, 255, 0, 255,
+      0, 0, 255, 255, 255, 255, 255, 255,
+  };
+  my_lcd_t* lcd = my_lcd_mem_create(NULL, 16, 16, MY_PIXEL_FORMAT_MONO);
+  my_vgcanvas_t* canvas;
+
+  ASSERT_NOT_NULL(lcd);
+  canvas = my_vgcanvas_soft_create(NULL, lcd);
+  ASSERT_NOT_NULL(canvas);
+  ASSERT_EQ(my_vgcanvas_set_scale_filter(canvas, MY_SCALE_FILTER_BILINEAR),
+            MY_RET_OK);
+  soft_test_extreme_image(canvas, lcd, image);
+  my_vgcanvas_destroy(canvas);
+  my_lcd_destroy(lcd);
+}
+
+TEST(soft_font_measurement_extreme_scale_recovers)
+{
+  static const uint8_t bitmap[] = {0xFF};
+  test_font_t font = {{&s_test_font_vtable}, bitmap, bitmap, 0};
+  my_lcd_t* lcd = my_lcd_mem_create(NULL, 16, 16, MY_PIXEL_FORMAT_BGRA8888);
+  my_vgcanvas_t* canvas;
+  int32_t width = -1;
+  int32_t height = -1;
+
+  ASSERT_NOT_NULL(lcd);
+  canvas = my_vgcanvas_soft_create(NULL, lcd);
+  ASSERT_NOT_NULL(canvas);
+  ASSERT_EQ(my_vgcanvas_save(canvas), MY_RET_OK);
+  soft_test_reject_nonfinite_transforms(canvas);
+  soft_test_restore_red(canvas, lcd);
+
+  ASSERT_EQ(my_vgcanvas_save(canvas), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_set_font(canvas, (my_font_t*)&font, 12), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_set_scale(canvas, FLT_MAX), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_measure_text(canvas, "A", &width, &height), MY_RET_OK);
+  ASSERT_EQ(width, 0);
+  ASSERT_EQ(height, 0);
+  soft_test_restore_red(canvas, lcd);
+  my_vgcanvas_destroy(canvas);
+  my_lcd_destroy(lcd);
+}
+
 TEST(lcd_rejects_dimension_and_stride_overflow)
 {
   uint8_t buffer[8] = {0};
@@ -1891,6 +2188,12 @@ TEST_MAIN_BEGIN()
 #endif
     RUN_TEST(soft_fill_closes_open_subpaths);
     RUN_TEST(soft_mono_image_uses_ordered_dither);
+    RUN_TEST(soft_rect_extreme_transforms_are_bounded);
+    RUN_TEST(soft_path_aa0_extreme_transforms_are_bounded);
+    RUN_TEST(soft_path_aa2_extreme_transforms_are_bounded);
+    RUN_TEST(soft_bgra_image_extreme_transforms_are_bounded);
+    RUN_TEST(soft_mono_image_extreme_transforms_are_bounded);
+    RUN_TEST(soft_font_measurement_extreme_scale_recovers);
     RUN_TEST(lcd_rejects_dimension_and_stride_overflow);
     RUN_TEST(break_rhi_rejects_dimensions_that_do_not_fit_ui_rect);
 #ifndef MYUI_HAS_VULKAN

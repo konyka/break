@@ -110,8 +110,27 @@ static my_ret_t soft_grow(const my_allocator_t* alloc, void** arr, size_t* cap,
 
 /* ---------------- drawing helpers ---------------- */
 
+static int32_t soft_float_to_i32(float value) {
+  if (isnan(value)) return 0;
+  if (value >= 2147483648.0f) return INT32_MAX;
+  if (value <= -2147483648.0f) return INT32_MIN;
+  return (int32_t)value;
+}
+
+static int32_t soft_floor_i32(float value) {
+  return soft_float_to_i32(floorf(value));
+}
+
+static int32_t soft_ceil_i32(float value) {
+  return soft_float_to_i32(ceilf(value));
+}
+
 static int32_t soft_round(float v) {
-  return (int32_t)floorf(v + 0.5f);
+  return soft_floor_i32(v + 0.5f);
+}
+
+static int32_t soft_rect_extent_i32(int32_t a, int32_t b) {
+  return my_rect_offset_i32(0, (int64_t)b - (int64_t)a);
 }
 
 /** @brief Fill a device-space rect, clipped to the current clip; tracked dirty. */
@@ -170,16 +189,17 @@ static void aa_add(uint8_t* cov, int32_t idx, int n) {
 /** @brief Accumulate x-coverage (0..4 per pixel) of span [xl,xr] into cov. */
 static void span_accum(uint8_t* cov, int32_t base_x,
                        int32_t width, float xl, float xr) {
-  int32_t x0 = base_x, x1 = base_x + width;
+  int32_t x0 = base_x, x1 = my_rect_offset_i32(base_x, width);
   float fxl, fxr;
-  int32_t lpix, rpix, p;
+  int32_t lpix, rpix;
+  int64_t p;
   if (xr <= xl) {
     return;
   }
   fxl = xl - floorf(xl);
   fxr = xr - floorf(xr);
-  lpix = (int32_t)floorf(xl);
-  rpix = (int32_t)floorf(xr);
+  lpix = soft_floor_i32(xl);
+  rpix = soft_floor_i32(xr);
   if (lpix == rpix) {
     int k, n = 0;
     for (k = 0; k < 4; k++) {
@@ -199,10 +219,12 @@ static void span_accum(uint8_t* cov, int32_t base_x,
   /* R713: clamp the interior loop to the buffer once — no per-pixel
    * bounds test; the saturating +4 is aa_add(idx, 4) inlined. */
   {
-    int32_t inner0 = lpix + 1 > x0 ? lpix + 1 : x0;
-    int32_t inner1 = rpix - 1 < x1 - 1 ? rpix - 1 : x1 - 1;
+    int64_t inner0 = (int64_t)lpix + 1 > x0 ? (int64_t)lpix + 1 : x0;
+    int64_t inner1 = (int64_t)rpix - 1 < (int64_t)x1 - 1
+                         ? (int64_t)rpix - 1
+                         : (int64_t)x1 - 1;
     for (p = inner0; p <= inner1; p++) {
-      int32_t idx = p - x0;
+      int32_t idx = (int32_t)(p - x0);
       int v = cov[idx] + 4;
       cov[idx] = (uint8_t)(v > 8 ? 8 : v);
     }
@@ -326,17 +348,18 @@ static my_ret_t fill_polys(my_vgcanvas_soft_t* s, const path_point_t* pts,
   }
   if (s->antialias_level <= 0) {
     /* hard edges: pixel-center rule */
-    for (y = clip->y; y < clip->y + clip->h; y++) {
+    for (y = clip->y; (int64_t)y < my_rect_bottom_i64(clip); y++) {
       size_t nxs = collect_intersections_dev(dpts, contours, ncontours,
                                              (float)y + 0.5f, xs, xs_cap,
                                              true);
       size_t k;
       qsort(xs, nxs, sizeof(float), float_cmp);
       for (k = 0; k + 1 < nxs; k += 2) {
-        int32_t xa = (int32_t)ceilf(xs[k] - 0.5f);
-        int32_t xb = (int32_t)ceilf(xs[k + 1] - 0.5f);
+        int32_t xa = soft_ceil_i32(xs[k] - 0.5f);
+        int32_t xb = soft_ceil_i32(xs[k + 1] - 0.5f);
         if (xb > xa) {
-          soft_fill_device_rect(s, my_rect_init(xa, y, xb - xa, 1), color);
+          soft_fill_device_rect(
+              s, my_rect_init(xa, y, soft_rect_extent_i32(xa, xb), 1), color);
         }
       }
     }
@@ -359,6 +382,8 @@ static my_ret_t fill_polys(my_vgcanvas_soft_t* s, const path_point_t* pts,
        * y+ty without the scale, emptying the fill at scale != 1) */
       float ymin = dpts[0].y, ymax = ymin;
       int32_t row0, row1;
+      int32_t floor_min, ceil_max;
+      int64_t clip_bottom = my_rect_bottom_i64(clip);
       for (pi = 1; pi < npts; pi++) {
         float py = dpts[pi].y;
         if (py < ymin) {
@@ -368,15 +393,18 @@ static my_ret_t fill_polys(my_vgcanvas_soft_t* s, const path_point_t* pts,
           ymax = py;
         }
       }
-      row0 = (int32_t)floorf(ymin) > clip->y ? (int32_t)floorf(ymin) : clip->y;
-      row1 = (int32_t)ceilf(ymax) < clip->y + clip->h ? (int32_t)ceilf(ymax)
-                                                      : clip->y + clip->h;
+      floor_min = soft_floor_i32(ymin);
+      ceil_max = soft_ceil_i32(ymax);
+      row0 = floor_min > clip->y ? floor_min : clip->y;
+      row1 = (int64_t)ceil_max < clip_bottom
+                 ? ceil_max
+                 : my_rect_offset_i32(0, clip_bottom);
       for (y = row0; y < row1; y++) {
       float row_min = 0.0f, row_max = 0.0f;
       int32_t bx0, bw;
       int hh;
       size_t nxs2[2] = {0u, 0u};
-      row_min = (float)(clip->x + clip->w);
+      row_min = (float)my_rect_right_i64(clip);
       row_max = (float)clip->x;
       for (hh = 0; hh < halves; hh++) {
         float* hx = xs + (size_t)hh * xs_cap;
@@ -397,13 +425,13 @@ static my_ret_t fill_polys(my_vgcanvas_soft_t* s, const path_point_t* pts,
       if (row_max <= row_min) {
         continue;
       }
-      bx0 = (int32_t)floorf(row_min);
+      bx0 = soft_floor_i32(row_min);
       if (bx0 < clip->x) {
         bx0 = clip->x;
       }
-      bw = (int32_t)ceilf(row_max) - bx0;
-      if (bx0 + bw > clip->x + clip->w) {
-        bw = clip->x + clip->w - bx0;
+      bw = soft_rect_extent_i32(bx0, soft_ceil_i32(row_max));
+      if ((int64_t)bx0 + bw > my_rect_right_i64(clip)) {
+        bw = my_rect_offset_i32(0, my_rect_right_i64(clip) - (int64_t)bx0);
       }
       if (bw <= 0) {
         continue;
@@ -434,11 +462,12 @@ static my_ret_t fill_polys(my_vgcanvas_soft_t* s, const path_point_t* pts,
 /** @brief User-space rect -> device-space rect (origin floor, size exact). */
 static my_rect_t soft_user_rect_to_device(const my_vgcanvas_soft_t* s,
                                           const my_rectf_t* r) {
-  int32_t x0 = (int32_t)floorf(SOFT_SX(s, r->x));
-  int32_t y0 = (int32_t)floorf(SOFT_SY(s, r->y));
-  int32_t x1 = (int32_t)floorf(SOFT_SX(s, r->x + r->w));
-  int32_t y1 = (int32_t)floorf(SOFT_SY(s, r->y + r->h));
-  return my_rect_init(x0, y0, x1 - x0, y1 - y0);
+  int32_t x0 = soft_floor_i32(SOFT_SX(s, r->x));
+  int32_t y0 = soft_floor_i32(SOFT_SY(s, r->y));
+  int32_t x1 = soft_floor_i32(SOFT_SX(s, r->x + r->w));
+  int32_t y1 = soft_floor_i32(SOFT_SY(s, r->y + r->h));
+  return my_rect_init(x0, y0, soft_rect_extent_i32(x0, x1),
+                      soft_rect_extent_i32(y0, y1));
 }
 
 /* ---------------- vtable: frame ---------------- */
@@ -493,12 +522,14 @@ static my_ret_t soft_clip_rect(my_vgcanvas_t* vg, const my_rectf_t* rect) {
     return MY_RET_INVALID_PARAMS;
   }
   /* clip is inclusive: origin floors, far edge ceils */
-  dev = my_rect_init((int32_t)floorf(SOFT_SX(s, rect->x)),
-                     (int32_t)floorf(SOFT_SY(s, rect->y)),
-                     (int32_t)ceilf(SOFT_SX(s, rect->x + rect->w)) -
-                         (int32_t)floorf(SOFT_SX(s, rect->x)),
-                     (int32_t)ceilf(SOFT_SY(s, rect->y + rect->h)) -
-                         (int32_t)floorf(SOFT_SY(s, rect->y)));
+  {
+    int32_t x0 = soft_floor_i32(SOFT_SX(s, rect->x));
+    int32_t y0 = soft_floor_i32(SOFT_SY(s, rect->y));
+    int32_t x1 = soft_ceil_i32(SOFT_SX(s, rect->x + rect->w));
+    int32_t y1 = soft_ceil_i32(SOFT_SY(s, rect->y + rect->h));
+    dev = my_rect_init(x0, y0, soft_rect_extent_i32(x0, x1),
+                       soft_rect_extent_i32(y0, y1));
+  }
   if (my_rect_intersect(&s->state.clip, &dev, &clipped)) {
     s->state.clip = clipped;
   } else {
@@ -546,30 +577,57 @@ static my_ret_t soft_stroke_rect(my_vgcanvas_t* vg, const my_rectf_t* rect) {
   if (lw < 1) {
     lw = 1;
   }
-  if (lw * 2 >= r.w || lw * 2 >= r.h) {
+  if ((int64_t)lw * 2 >= r.w || (int64_t)lw * 2 >= r.h) {
     /* degenerate: the stroke covers everything */
     soft_fill_device_rect(s, r, s->state.stroke_color);
     return MY_RET_OK;
   }
   soft_fill_device_rect(s, my_rect_init(r.x, r.y, r.w, lw), s->state.stroke_color);
-  soft_fill_device_rect(s, my_rect_init(r.x, r.y + r.h - lw, r.w, lw),
-                        s->state.stroke_color);
-  soft_fill_device_rect(s, my_rect_init(r.x, r.y + lw, lw, r.h - 2 * lw),
-                        s->state.stroke_color);
-  soft_fill_device_rect(s, my_rect_init(r.x + r.w - lw, r.y + lw, lw, r.h - 2 * lw),
-                        s->state.stroke_color);
+  soft_fill_device_rect(
+      s,
+      my_rect_init(r.x, my_rect_offset_i32(r.y, (int64_t)r.h - lw), r.w, lw),
+      s->state.stroke_color);
+  soft_fill_device_rect(
+      s, my_rect_init(r.x, my_rect_offset_i32(r.y, lw), lw, r.h - 2 * lw),
+      s->state.stroke_color);
+  soft_fill_device_rect(
+      s,
+      my_rect_init(my_rect_offset_i32(r.x, (int64_t)r.w - lw),
+                   my_rect_offset_i32(r.y, lw), lw, r.h - 2 * lw),
+      s->state.stroke_color);
   return MY_RET_OK;
 }
 
 /** @brief Scanline-filled circle of radius r centered at (cx, cy). */
 static void soft_fill_circle(my_vgcanvas_soft_t* s, int32_t cx, int32_t cy,
                              int32_t r, my_color_t color) {
-  int32_t dy;
+  const my_rect_t* clip = &s->state.clip;
+  if (r < 0 || my_rect_is_empty(clip)) {
+    return;
+  }
   if (s->antialias_level <= 0) {
-    for (dy = -r; dy <= r; dy++) {
-      int32_t dx = (int32_t)floorf(sqrtf((float)(r * r - dy * dy)));
-      soft_fill_device_rect(s, my_rect_init(cx - dx, cy + dy, 2 * dx + 1, 1),
-                            color);
+    int64_t dy;
+    int64_t dy0 = -(int64_t)r, dy1 = r;
+    int64_t clip_y0 = clip->y;
+    int64_t clip_y1 = my_rect_bottom_i64(clip) - 1;
+    if (clip_y1 > INT32_MAX) {
+      clip_y1 = INT32_MAX;
+    }
+    if (dy0 < clip_y0 - cy) {
+      dy0 = clip_y0 - cy;
+    }
+    if (dy1 > clip_y1 - cy) {
+      dy1 = clip_y1 - cy;
+    }
+    for (dy = dy0; dy <= dy1; dy++) {
+      int64_t r2 = (int64_t)r * r - dy * dy;
+      int32_t dx = soft_floor_i32(sqrtf((float)r2));
+      soft_fill_device_rect(
+          s,
+          my_rect_init(my_rect_offset_i32(cx, -(int64_t)dx),
+                       my_rect_offset_i32(cy, dy),
+                       my_rect_offset_i32(0, 2 * (int64_t)dx + 1), 1),
+          color);
     }
     return;
   }
@@ -578,30 +636,34 @@ static void soft_fill_circle(my_vgcanvas_soft_t* s, int32_t cx, int32_t cy,
     static const float OFF1[1] = {0.5f};
     static const float OFF2[2] = {0.25f, 0.75f};
     const float* offs = halves == 2 ? OFF2 : OFF1;
-    const my_rect_t* clip = &s->state.clip;
-    int32_t y0 = cy - r > clip->y ? cy - r : clip->y;
-    int32_t y1 = cy + r < clip->y + clip->h - 1 ? cy + r : clip->y + clip->h - 1;
+    int64_t y0 = (int64_t)cy - r > clip->y ? (int64_t)cy - r : clip->y;
+    int64_t y1 = (int64_t)cy + r < my_rect_bottom_i64(clip) - 1
+                     ? (int64_t)cy + r
+                     : my_rect_bottom_i64(clip) - 1;
+    int64_t yy;
+    float r2 = (float)((int64_t)r * r);
     aa_rowbuf_t rb;
-    int32_t y;
-    if (clip->w <= 0) {
-      return;
+    if (y1 > INT32_MAX) {
+      y1 = INT32_MAX;
     }
     rb.cov = (uint8_t*)my_mem_alloc(s->allocator, (size_t)clip->w * 2);
     if (rb.cov == NULL) {
       return;
     }
     rb.alpha = rb.cov + clip->w;
-    for (y = y0; y <= y1; y++) {
+    for (yy = y0; yy <= y1; yy++) {
       int hh;
+      int32_t y = (int32_t)yy;
       float fx = (float)cx + 0.5f;
-      int32_t bx0 = (int32_t)floorf(fx - (float)r);
-      int32_t bw = (int32_t)ceilf(fx + (float)r) - bx0 + 1;
+      int32_t bx0 = soft_floor_i32(fx - (float)r);
+      int32_t bw = my_rect_offset_i32(
+          soft_rect_extent_i32(bx0, soft_ceil_i32(fx + (float)r)), 1);
       if (bx0 < clip->x) {
-        bw -= clip->x - bx0;
+        bw = my_rect_offset_i32(bw, (int64_t)bx0 - clip->x);
         bx0 = clip->x;
       }
-      if (bx0 + bw > clip->x + clip->w) {
-        bw = clip->x + clip->w - bx0;
+      if ((int64_t)bx0 + bw > my_rect_right_i64(clip)) {
+        bw = my_rect_offset_i32(0, my_rect_right_i64(clip) - (int64_t)bx0);
       }
       if (bw <= 0) {
         continue;
@@ -610,10 +672,10 @@ static void soft_fill_circle(my_vgcanvas_soft_t* s, int32_t cx, int32_t cy,
       for (hh = 0; hh < halves; hh++) {
         float fdy = (float)y + offs[hh] - ((float)cy + 0.5f);
         float fdx;
-        if (fdy * fdy > (float)(r * r)) {
+        if (fdy * fdy > r2) {
           continue;
         }
-        fdx = sqrtf((float)(r * r) - fdy * fdy);
+        fdx = sqrtf(r2 - fdy * fdy);
         span_accum(rb.cov, bx0, bw, fx - fdx, fx + fdx);
       }
       emit_row(s, &rb, y, bx0, bw, 4 * halves, color);
@@ -643,17 +705,28 @@ static my_ret_t soft_fill_rounded_rect(my_vgcanvas_t* vg, const my_rectf_t* rect
     return MY_RET_OK;
   }
   /* body: full-height middle band + two side bands between the corners */
-  soft_fill_device_rect(s, my_rect_init(r.x + ri, r.y, r.w - 2 * ri, r.h),
-                        s->state.fill_color);
-  soft_fill_device_rect(s, my_rect_init(r.x, r.y + ri, ri, r.h - 2 * ri),
-                        s->state.fill_color);
-  soft_fill_device_rect(s, my_rect_init(r.x + r.w - ri, r.y + ri, ri, r.h - 2 * ri),
-                        s->state.fill_color);
+  soft_fill_device_rect(
+      s, my_rect_init(my_rect_offset_i32(r.x, ri), r.y, r.w - 2 * ri, r.h),
+      s->state.fill_color);
+  soft_fill_device_rect(
+      s,
+      my_rect_init(r.x, my_rect_offset_i32(r.y, ri), ri, r.h - 2 * ri),
+      s->state.fill_color);
+  soft_fill_device_rect(
+      s,
+      my_rect_init(my_rect_offset_i32(r.x, (int64_t)r.w - ri),
+                   my_rect_offset_i32(r.y, ri), ri, r.h - 2 * ri),
+      s->state.fill_color);
   /* corners: quarter circles (full circles, overdrawing the body is fine) */
-  soft_fill_circle(s, r.x + ri, r.y + ri, ri, s->state.fill_color);
-  soft_fill_circle(s, r.x + r.w - ri - 1, r.y + ri, ri, s->state.fill_color);
-  soft_fill_circle(s, r.x + ri, r.y + r.h - ri - 1, ri, s->state.fill_color);
-  soft_fill_circle(s, r.x + r.w - ri - 1, r.y + r.h - ri - 1, ri,
+  soft_fill_circle(s, my_rect_offset_i32(r.x, ri),
+                   my_rect_offset_i32(r.y, ri), ri, s->state.fill_color);
+  soft_fill_circle(s, my_rect_offset_i32(r.x, (int64_t)r.w - ri - 1),
+                   my_rect_offset_i32(r.y, ri), ri, s->state.fill_color);
+  soft_fill_circle(s, my_rect_offset_i32(r.x, ri),
+                   my_rect_offset_i32(r.y, (int64_t)r.h - ri - 1), ri,
+                   s->state.fill_color);
+  soft_fill_circle(s, my_rect_offset_i32(r.x, (int64_t)r.w - ri - 1),
+                   my_rect_offset_i32(r.y, (int64_t)r.h - ri - 1), ri,
                    s->state.fill_color);
   return MY_RET_OK;
 }
@@ -868,18 +941,18 @@ static my_ret_t soft_stroke_union(my_vgcanvas_soft_t* s, float half,
     size_t edges = c->count > 1 ? (c->closed ? c->count : c->count - 1) : 0;
     if (c->count > 1 && !c->closed &&
         s->state.line_cap == MY_LINE_CAP_ROUND) {
-      int32_t r = (int32_t)(half * s->state.scale + 0.5f);
+      int32_t r = soft_round(half * s->state.scale);
       size_t last = c->start + c->count - 1;
-      disks[nd].cx = (int32_t)floorf(SOFT_SX(s, s->points[c->start].x) +
+      disks[nd].cx = soft_floor_i32(SOFT_SX(s, s->points[c->start].x) +
                                      odd_off);
-      disks[nd].cy = (int32_t)floorf(SOFT_SY(s, s->points[c->start].y) +
+      disks[nd].cy = soft_floor_i32(SOFT_SY(s, s->points[c->start].y) +
                                      odd_off);
       disks[nd].r = r;
       nd++;
       disks[nd].cx =
-          (int32_t)floorf(SOFT_SX(s, s->points[last].x) + odd_off);
+          soft_floor_i32(SOFT_SX(s, s->points[last].x) + odd_off);
       disks[nd].cy =
-          (int32_t)floorf(SOFT_SY(s, s->points[last].y) + odd_off);
+          soft_floor_i32(SOFT_SY(s, s->points[last].y) + odd_off);
       disks[nd].r = r;
       nd++;
     }
@@ -934,11 +1007,11 @@ static my_ret_t soft_stroke_union(my_vgcanvas_soft_t* s, float half,
       np += 4;
       if (s->state.line_join == MY_LINE_JOIN_ROUND &&
           (c->closed || i + 1 < c->count)) {
-        disks[nd].cx = (int32_t)floorf(SOFT_SX(s, s->points[c->start + j].x) +
+        disks[nd].cx = soft_floor_i32(SOFT_SX(s, s->points[c->start + j].x) +
                                        odd_off);
-        disks[nd].cy = (int32_t)floorf(SOFT_SY(s, s->points[c->start + j].y) +
+        disks[nd].cy = soft_floor_i32(SOFT_SY(s, s->points[c->start + j].y) +
                                        odd_off);
-        disks[nd].r = (int32_t)(half * s->state.scale + 0.5f);
+        disks[nd].r = soft_round(half * s->state.scale);
         nd++;
       }
     }
@@ -981,7 +1054,7 @@ static my_ret_t soft_stroke_union(my_vgcanvas_soft_t* s, float half,
   }
 
   /* row range: quads (device) and disks, intersected with the clip */
-  ymin = (float)(clip->y + clip->h);
+  ymin = (float)my_rect_bottom_i64(clip);
   ymax = (float)clip->y;
   for (i = 0; i < np; i++) {
     if (dpts[i].y < ymin) {
@@ -1010,8 +1083,8 @@ static my_ret_t soft_stroke_union(my_vgcanvas_soft_t* s, float half,
     qymax[i] = hi;
   }
   for (i = 0; i < nd; i++) {
-    float y0 = (float)(disks[i].cy - disks[i].r);
-    float y1 = (float)(disks[i].cy + disks[i].r + 1);
+    float y0 = (float)((int64_t)disks[i].cy - disks[i].r);
+    float y1 = (float)((int64_t)disks[i].cy + disks[i].r + 1);
     if (y0 < ymin) {
       ymin = y0;
     }
@@ -1019,9 +1092,15 @@ static my_ret_t soft_stroke_union(my_vgcanvas_soft_t* s, float half,
       ymax = y1;
     }
   }
-  row0 = (int32_t)floorf(ymin) > clip->y ? (int32_t)floorf(ymin) : clip->y;
-  row1 = (int32_t)ceilf(ymax) < clip->y + clip->h ? (int32_t)ceilf(ymax)
-                                                  : clip->y + clip->h;
+  {
+    int32_t floor_min = soft_floor_i32(ymin);
+    int32_t ceil_max = soft_ceil_i32(ymax);
+    int64_t clip_bottom = my_rect_bottom_i64(clip);
+    row0 = floor_min > clip->y ? floor_min : clip->y;
+    row1 = (int64_t)ceil_max < clip_bottom
+               ? ceil_max
+               : my_rect_offset_i32(0, clip_bottom);
+  }
   for (y = row0; y < row1; y++) {
     int hh;
     memset(rb.cov, 0, (size_t)clip->w);
@@ -1085,7 +1164,7 @@ static my_ret_t soft_stroke(my_vgcanvas_t* vg) {
     half = 0.5f;
   }
   /* odd integer widths: shift 0.5px so thin lines land on pixel centers */
-  if (((int32_t)s->state.line_width) % 2 == 1) {
+  if (soft_float_to_i32(s->state.line_width) % 2 == 1) {
     odd_off = 0.5f;
   }
   if (s->antialias_level >= 1 && s->contour_count > 0) {
@@ -1098,14 +1177,14 @@ static my_ret_t soft_stroke(my_vgcanvas_t* vg) {
     size_t edges = c->count > 1 ? (c->closed ? c->count : c->count - 1) : 0;
     if (c->count > 1 && !c->closed && s->state.line_cap == MY_LINE_CAP_ROUND) {
       /* round caps: half-lw disks on the two endpoints (coverage-AA) */
-      int32_t r = (int32_t)(half * s->state.scale + 0.5f);
-      int32_t cx0 = (int32_t)floorf(SOFT_SX(s, s->points[c->start].x) +
+      int32_t r = soft_round(half * s->state.scale);
+      int32_t cx0 = soft_floor_i32(SOFT_SX(s, s->points[c->start].x) +
                                     odd_off);
-      int32_t cy0 = (int32_t)floorf(SOFT_SY(s, s->points[c->start].y) +
+      int32_t cy0 = soft_floor_i32(SOFT_SY(s, s->points[c->start].y) +
                                     odd_off);
       size_t last = c->start + c->count - 1;
-      int32_t cx1 = (int32_t)floorf(SOFT_SX(s, s->points[last].x) + odd_off);
-      int32_t cy1 = (int32_t)floorf(SOFT_SY(s, s->points[last].y) + odd_off);
+      int32_t cx1 = soft_floor_i32(SOFT_SX(s, s->points[last].x) + odd_off);
+      int32_t cy1 = soft_floor_i32(SOFT_SY(s, s->points[last].y) + odd_off);
       if (r > 0) {
         soft_fill_circle(s, cx0, cy0, r, s->state.stroke_color);
         soft_fill_circle(s, cx1, cy1, r, s->state.stroke_color);
@@ -1163,12 +1242,12 @@ static my_ret_t soft_stroke(my_vgcanvas_t* vg) {
        * over-blend with segment ends for translucent strokes, noted) */
       if (s->state.line_join == MY_LINE_JOIN_ROUND &&
           (c->closed || i + 1 < c->count)) {
-        int32_t r = (int32_t)(half * s->state.scale + 0.5f);
+        int32_t r = soft_round(half * s->state.scale);
         if (r > 0) {
           soft_fill_circle(
-              s, (int32_t)floorf(s->points[c->start + j].x + s->state.tx +
+              s, soft_floor_i32(s->points[c->start + j].x + s->state.tx +
                                  odd_off),
-              (int32_t)floorf(s->points[c->start + j].y + s->state.ty +
+              soft_floor_i32(s->points[c->start + j].y + s->state.ty +
                               odd_off),
               r, s->state.stroke_color);
         }
@@ -1252,7 +1331,7 @@ static my_ret_t soft_set_line_join(my_vgcanvas_t* vg, my_line_join_t join) {
 
 /** @brief Font size in device pixels (M12c: logical size * scale). */
 static int32_t soft_dev_font_size(const my_vgcanvas_soft_t* s) {
-  int32_t d = (int32_t)((float)s->state.font_size * s->state.scale + 0.5f);
+  int32_t d = soft_round((float)s->state.font_size * s->state.scale);
   return d > 0 ? d : 1;
 }
 
@@ -1459,7 +1538,7 @@ static my_ret_t soft_measure_text(my_vgcanvas_t* vg, const char* text,
         for (i = 0; i < shaped.count; i++) {
           width += shaped.glyphs[i].advance_x_26_6;
         }
-        if (w != NULL) *w = (int32_t)((width + 32) / 64);
+        if (w != NULL) *w = my_rect_offset_i32(0, (width + 32) / 64);
         if (h != NULL) {
           *h = my_font_line_height(s->state.font, soft_dev_font_size(s));
         }
@@ -1479,7 +1558,7 @@ static my_ret_t soft_measure_text(my_vgcanvas_t* vg, const char* text,
       int64_t width = 0;
       size_t i;
       for (i = 0; i < shaped.count; i++) width += shaped.glyphs[i].advance_x_26_6;
-      if (w != NULL) *w = (int32_t)((width + 32) / 64);
+      if (w != NULL) *w = my_rect_offset_i32(0, (width + 32) / 64);
       if (h != NULL) *h = my_font_line_height(s->state.font,
                                                soft_dev_font_size(s));
       my_font_shape_destroy(&shaped);
@@ -1489,10 +1568,10 @@ static my_ret_t soft_measure_text(my_vgcanvas_t* vg, const char* text,
   }
   if (ret == MY_RET_OK && s->state.scale != 1.0f) {
     if (w != NULL) {
-      *w = (int32_t)((float)*w / s->state.scale + 0.5f);
+      *w = soft_float_to_i32((float)*w / s->state.scale + 0.5f);
     }
     if (h != NULL) {
-      *h = (int32_t)((float)*h / s->state.scale + 0.5f);
+      *h = soft_float_to_i32((float)*h / s->state.scale + 0.5f);
     }
   }
   return ret;
@@ -1509,8 +1588,10 @@ static my_ret_t soft_measure_text(my_vgcanvas_t* vg, const char* text,
  * weights (ax == ay == 0, e.g. exact integer scales) short-circuit. */
 static void sample_bilinear(const uint8_t* rgba, int32_t w, int32_t h,
                             float gx, float gy, uint8_t out[4]) {
-  int32_t fx16 = (int32_t)(gx * 65536.0f + (gx >= 0.0f ? 0.5f : -0.5f));
-  int32_t fy16 = (int32_t)(gy * 65536.0f + (gy >= 0.0f ? 0.5f : -0.5f));
+  int32_t fx16 = soft_float_to_i32(
+      gx * 65536.0f + (gx >= 0.0f ? 0.5f : -0.5f));
+  int32_t fy16 = soft_float_to_i32(
+      gy * 65536.0f + (gy >= 0.0f ? 0.5f : -0.5f));
   int32_t x0 = fx16 >> 16, y0 = fy16 >> 16;
   uint32_t ax = (uint32_t)(fx16 & 0xFFFF);
   uint32_t ay = (uint32_t)(fy16 & 0xFFFF);
@@ -1754,10 +1835,10 @@ static my_ret_t soft_draw_image(my_vgcanvas_t* vg, const uint8_t* rgba,
   if (fmt == MY_PIXEL_FORMAT_MONO) {
     int32_t y;
     uint32_t mono_stride;
-    dev = my_rect_init((int32_t)floorf(SOFT_SX(s, dst->x)),
-                       (int32_t)floorf(SOFT_SY(s, dst->y)),
-                       (int32_t)floorf(dst->w * s->state.scale),
-                       (int32_t)floorf(dst->h * s->state.scale));
+    dev = my_rect_init(soft_floor_i32(SOFT_SX(s, dst->x)),
+                       soft_floor_i32(SOFT_SY(s, dst->y)),
+                       soft_floor_i32(dst->w * s->state.scale),
+                       soft_floor_i32(dst->h * s->state.scale));
     if (!my_rect_intersect(&dev, &s->state.clip, &clipped)) {
       return MY_RET_OK;
     }
@@ -1772,10 +1853,10 @@ static my_ret_t soft_draw_image(my_vgcanvas_t* vg, const uint8_t* rgba,
       int32_t x;
       memset(row, 0, mono_stride);
       for (x = clipped.x; (int64_t)x < my_rect_right_i64(&clipped); x++) {
-        int32_t sx = (int32_t)((int64_t)(x - dev.x) * w /
-                               (dev.w > 0 ? dev.w : 1));
-        int32_t sy = (int32_t)((int64_t)(y - dev.y) * h /
-                               (dev.h > 0 ? dev.h : 1));
+        int32_t sx = my_rect_offset_i32(
+            0, ((int64_t)x - dev.x) * w / (dev.w > 0 ? dev.w : 1));
+        int32_t sy = my_rect_offset_i32(
+            0, ((int64_t)y - dev.y) * h / (dev.h > 0 ? dev.h : 1));
         const uint8_t* pixel = rgba +
             ((size_t)(sy < 0 ? 0 : sy >= h ? h - 1 : sy) * (size_t)w +
              (size_t)(sx < 0 ? 0 : sx >= w ? w - 1 : sx)) * 4u;
@@ -1798,10 +1879,10 @@ static my_ret_t soft_draw_image(my_vgcanvas_t* vg, const uint8_t* rgba,
     return MY_RET_OK;
   }
   bpp = my_pixel_format_bpp(fmt) / 8u;
-  dev = my_rect_init((int32_t)floorf(SOFT_SX(s, dst->x)),
-                     (int32_t)floorf(SOFT_SY(s, dst->y)),
-                     (int32_t)floorf(dst->w * s->state.scale),
-                     (int32_t)floorf(dst->h * s->state.scale));
+  dev = my_rect_init(soft_floor_i32(SOFT_SX(s, dst->x)),
+                     soft_floor_i32(SOFT_SY(s, dst->y)),
+                     soft_floor_i32(dst->w * s->state.scale),
+                     soft_floor_i32(dst->h * s->state.scale));
   if (!my_rect_intersect(&dev, &s->state.clip, &clipped)) {
     return MY_RET_OK;
   }
@@ -1835,8 +1916,8 @@ static my_ret_t soft_draw_image(my_vgcanvas_t* vg, const uint8_t* rgba,
     return MY_RET_OOM;
   }
   for (dy = clipped.y; (int64_t)dy < my_rect_bottom_i64(&clipped); dy++) {
-    int32_t sy =
-        (int32_t)((int64_t)(dy - dev.y) * sh / (dev.h > 0 ? dev.h : 1));
+    int32_t sy = my_rect_offset_i32(
+        0, ((int64_t)dy - dev.y) * sh / (dev.h > 0 ? dev.h : 1));
     int32_t dx;
     uint8_t* out = row;
     if (sy < 0) {
@@ -1848,17 +1929,17 @@ static my_ret_t soft_draw_image(my_vgcanvas_t* vg, const uint8_t* rgba,
     for (dx = clipped.x; (int64_t)dx < my_rect_right_i64(&clipped); dx++) {
       if (s->scale_filter == MY_SCALE_FILTER_BILINEAR) {
         uint8_t px4[4];
-        float fx = ((float)(dx - dev.x) + 0.5f) * (float)sw /
+        float fx = ((float)((int64_t)dx - dev.x) + 0.5f) * (float)sw /
                        (float)(dev.w > 0 ? dev.w : 1) -
                    0.5f;
-        float fy = ((float)(dy - dev.y) + 0.5f) * (float)sh /
+        float fy = ((float)((int64_t)dy - dev.y) + 0.5f) * (float)sh /
                        (float)(dev.h > 0 ? dev.h : 1) -
                    0.5f;
         sample_bilinear(src, sw, sh, fx, fy, px4);
         pack_native(fmt, px4, bg, out);
       } else {
-        int32_t sx =
-            (int32_t)((int64_t)(dx - dev.x) * sw / (dev.w > 0 ? dev.w : 1));
+        int32_t sx = my_rect_offset_i32(
+            0, ((int64_t)dx - dev.x) * sw / (dev.w > 0 ? dev.w : 1));
         if (sx < 0) {
           sx = 0;
         }
@@ -1958,12 +2039,14 @@ static my_ret_t soft_reset_clip(my_vgcanvas_t* vg, const my_rectf_t* rect) {
   if (!my_vgcanvas_finite_rect(rect)) {
     return MY_RET_INVALID_PARAMS;
   }
-  dev = my_rect_init((int32_t)floorf(SOFT_SX(s, rect->x)),
-                     (int32_t)floorf(SOFT_SY(s, rect->y)),
-                     (int32_t)ceilf(SOFT_SX(s, rect->x + rect->w)) -
-                         (int32_t)floorf(SOFT_SX(s, rect->x)),
-                     (int32_t)ceilf(SOFT_SY(s, rect->y + rect->h)) -
-                         (int32_t)floorf(SOFT_SY(s, rect->y)));
+  {
+    int32_t x0 = soft_floor_i32(SOFT_SX(s, rect->x));
+    int32_t y0 = soft_floor_i32(SOFT_SY(s, rect->y));
+    int32_t x1 = soft_ceil_i32(SOFT_SX(s, rect->x + rect->w));
+    int32_t y1 = soft_ceil_i32(SOFT_SY(s, rect->y + rect->h));
+    dev = my_rect_init(x0, y0, soft_rect_extent_i32(x0, x1),
+                       soft_rect_extent_i32(y0, y1));
+  }
   s->state.clip = dev; /* replace, not intersect */
   return MY_RET_OK;
 }
