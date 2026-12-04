@@ -309,50 +309,61 @@ TEST(screen_native_pointer_and_keyboard_events)
 
 TEST(screen_native_keycap_unicode_text_events)
 {
+  /* Qt QNX plugin model (qqnxscreeneventhandler.cpp): KEY_CAP_VALID is
+   * required, the key is SYM when valid (and not 0xFFFFFFFF) else CAP, and
+   * text comes only from a valid SYM. Printable ASCII arrives as KEY_DOWN
+   * alone (text widgets insert it), other text as IME_COMMIT alone. */
+  const int both = KEY_DOWN | KEY_SYM_VALID | KEY_CAP_VALID;
   g_window = my_pal_window_create(g_pal, 160, 120, "myui Unicode keycap");
   ASSERT_NOT_NULL(g_window);
   g_loop = my_pal_main_loop_create(g_pal);
   ASSERT_NOT_NULL(g_loop);
   reset_native_events();
-  ASSERT_EQ(native_send_key_cap('a', 0xe9,
-                                KEY_DOWN | KEY_SYM_VALID | KEY_CAP_VALID, 0),
+  ASSERT_EQ(native_send_key_cap('A', 'a', both, KEYMOD_SHIFT), MY_RET_OK);
+  ASSERT_EQ(native_send_key_cap(0, 'a', KEY_CAP_VALID, KEYMOD_SHIFT),
             MY_RET_OK);
-  ASSERT_EQ(native_send_key_cap('a', 0xe9,
-                                KEY_SYM_VALID | KEY_CAP_VALID, 0), MY_RET_OK);
-  ASSERT_EQ(native_send_key_cap(0x1f642, 0x1f642,
-                                KEY_DOWN | KEY_SYM_VALID | KEY_CAP_VALID, 0),
+  ASSERT_EQ(native_send_key_cap('Z', 'z', both, KEYMOD_CTRL | KEYMOD_SHIFT),
             MY_RET_OK);
-  ASSERT_EQ(native_send_key_cap('a', 0xd800,
-                                KEY_DOWN | KEY_SYM_VALID | KEY_CAP_VALID, 0),
+  ASSERT_EQ(native_send_key_cap(0xe9, 0xe9, both, 0), MY_RET_OK);
+  ASSERT_EQ(native_send_key_cap('a', 0xe9, both, 0), MY_RET_OK);
+  ASSERT_EQ(native_send_key_cap(0x1f642, 0x1f642, both, 0), MY_RET_OK);
+  ASSERT_EQ(native_send_key_cap(0xd800, 'a', both, 0), MY_RET_OK);
+  ASSERT_EQ(native_send_key_cap('a', 'a', KEY_DOWN | KEY_SYM_VALID, 0),
             MY_RET_OK);
-  ASSERT_EQ(native_send_key_cap('a', 0x110000,
-                                KEY_DOWN | KEY_SYM_VALID | KEY_CAP_VALID, 0),
+  ASSERT_EQ(native_send_key_cap(0, 'a', KEY_DOWN | KEY_CAP_VALID, 0),
             MY_RET_OK);
-  ASSERT_EQ(native_send_key_cap(0xe9, 0xe9, KEY_DOWN | KEY_SYM_VALID, 0),
+  ASSERT_EQ(native_send_key_cap(0, 'c', KEY_DOWN | KEY_CAP_VALID, KEYMOD_CTRL),
             MY_RET_OK);
-  ASSERT_EQ(native_send_key_cap('a', 'a',
-                                KEY_DOWN | KEY_SYM_VALID | KEY_CAP_VALID, 0),
+  ASSERT_EQ(native_send_key_cap(-1, 'a', both, 0), MY_RET_OK);
+  ASSERT_EQ(native_send_key_cap(0xe9, 0xe9, both, KEYMOD_CTRL), MY_RET_OK);
+  ASSERT_EQ(native_send_key_cap(KEYCODE_RETURN, KEYCODE_RETURN, both, 0),
             MY_RET_OK);
   ASSERT_NEQ(my_pal_main_loop_add_timer(g_loop, screen_timer_callback, NULL,
                                         1000u), 0u);
   ASSERT_EQ(my_pal_main_loop_run(g_loop), MY_RET_OK);
-  ASSERT_EQ(g_native_count, 7);
+  ASSERT_EQ(g_native_count, 8);
   ASSERT_EQ(g_native_overflow, 0);
   ASSERT_EQ(g_bad_window, 0);
   ASSERT_EQ(g_native_events[0].type, MY_EVENT_KEY_DOWN);
-  ASSERT_EQ(g_native_events[0].u.key.key, (uint32_t)'a');
-  ASSERT_EQ(g_native_events[1].type, MY_EVENT_IME_COMMIT);
-  ASSERT_STR_EQ(g_native_events[1].u.ime.text, "\xc3\xa9");
-  ASSERT_EQ(g_native_events[2].type, MY_EVENT_KEY_UP);
-  ASSERT_EQ(g_native_events[2].u.key.key, (uint32_t)'a');
+  ASSERT_EQ(g_native_events[0].u.key.key, (uint32_t)'A');
+  ASSERT_EQ(g_native_events[0].u.key.modifiers, MY_KEYMOD_SHIFT);
+  ASSERT_EQ(g_native_events[1].type, MY_EVENT_KEY_UP);
+  ASSERT_EQ(g_native_events[1].u.key.key, (uint32_t)'a');
+  ASSERT_EQ(g_native_events[2].type, MY_EVENT_KEY_DOWN);
+  ASSERT_EQ(g_native_events[2].u.key.key, (uint32_t)'Z');
+  ASSERT_EQ(g_native_events[2].u.key.modifiers,
+            MY_KEYMOD_CTRL | MY_KEYMOD_SHIFT);
   ASSERT_EQ(g_native_events[3].type, MY_EVENT_IME_COMMIT);
-  ASSERT_STR_EQ(g_native_events[3].u.ime.text, "\xf0\x9f\x99\x82");
+  ASSERT_STR_EQ(g_native_events[3].u.ime.text, "\xc3\xa9");
   ASSERT_EQ(g_native_events[4].type, MY_EVENT_KEY_DOWN);
   ASSERT_EQ(g_native_events[4].u.key.key, (uint32_t)'a');
-  ASSERT_EQ(g_native_events[5].type, MY_EVENT_KEY_DOWN);
-  ASSERT_EQ(g_native_events[5].u.key.key, (uint32_t)'a');
+  ASSERT_EQ(g_native_events[5].type, MY_EVENT_IME_COMMIT);
+  ASSERT_STR_EQ(g_native_events[5].u.ime.text, "\xf0\x9f\x99\x82");
   ASSERT_EQ(g_native_events[6].type, MY_EVENT_KEY_DOWN);
-  ASSERT_EQ(g_native_events[6].u.key.key, (uint32_t)'a');
+  ASSERT_EQ(g_native_events[6].u.key.key, (uint32_t)'c');
+  ASSERT_EQ(g_native_events[6].u.key.modifiers, MY_KEYMOD_CTRL);
+  ASSERT_EQ(g_native_events[7].type, MY_EVENT_KEY_DOWN);
+  ASSERT_EQ(g_native_events[7].u.key.key, MY_KEY_RETURN);
 }
 
 TEST(screen_native_displacement_moves_without_fake_wheel)

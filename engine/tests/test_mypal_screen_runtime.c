@@ -236,7 +236,7 @@ static my_ret_t native_send_key_cap(int symbol, int cap, int flags,
 }
 
 static my_ret_t native_send_key(int symbol, int flags, int modifiers) {
-  return native_send_key_cap(symbol, 0, flags, modifiers);
+  return native_send_key_cap(symbol, symbol, flags | KEY_CAP_VALID, modifiers);
 }
 
 static my_ret_t native_resize(int width, int height) {

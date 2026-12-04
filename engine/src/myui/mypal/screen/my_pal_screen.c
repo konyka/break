@@ -950,34 +950,55 @@ static uint8_t screen_utf8_encode(uint32_t cp, char text[5]) {
   return 4u;
 }
 
+static bool screen_key_is_printable(uint32_t key) {
+  return key >= 32u && key <= 126u;
+}
+
+/* Follows the Qt QNX plugin (qqnxscreeneventhandler.cpp, not yet verified on
+ * a target): KEY_CAP_VALID is required, the key is SYM when valid (and not
+ * 0xFFFFFFFF) else CAP, and text comes only from a valid SYM. Like the other
+ * myui PALs, printable ASCII travels as KEY_DOWN alone (text widgets insert
+ * it when Ctrl is up) and any other text as a separate IME_COMMIT, so one
+ * keypress never inserts twice. A CAP-only printable press without Ctrl
+ * carries no text in Qt, so it is dropped rather than inserted. */
 static void screen_native_keyboard(my_screen_loop_t* l,
                                    my_screen_window_t* w) {
   screen_event_t native = l->pal->event;
   my_event_t event;
-  int symbol;
-  int flags;
+  int symbol = 0;
+  int flags = 0;
   int cap = 0;
   char text[5] = {0, 0, 0, 0, 0};
-  bool cap_valid;
-  bool commit;
-  if (screen_get_event_property_iv(native, SCREEN_PROPERTY_SYM, &symbol) != 0 ||
-      screen_get_event_property_iv(native, SCREEN_PROPERTY_FLAGS, &flags) != 0 ||
-      (flags & KEY_SYM_VALID) == 0 || w->destroy_requested ||
-      l->destroy_requested) {
+  bool down;
+  bool sym_valid;
+  bool commit = false;
+  int virtual_key;
+  if (screen_get_event_property_iv(native, SCREEN_PROPERTY_FLAGS, &flags) != 0 ||
+      (flags & KEY_CAP_VALID) == 0 ||
+      screen_get_event_property_iv(native, SCREEN_PROPERTY_KEY_CAP, &cap) != 0 ||
+      w->destroy_requested || l->destroy_requested) {
     return;
   }
-  cap_valid = (flags & KEY_CAP_VALID) != 0 &&
-              screen_get_event_property_iv(native, SCREEN_PROPERTY_KEY_CAP,
-                                           &cap) == 0 &&
-              cap >= 0 && screen_utf8_encode((uint32_t)cap, text) != 0u;
-  event = my_event_init((flags & KEY_DOWN) != 0 ? MY_EVENT_KEY_DOWN
-                                                : MY_EVENT_KEY_UP);
+  sym_valid = (flags & KEY_SYM_VALID) != 0 &&
+              screen_get_event_property_iv(native, SCREEN_PROPERTY_SYM,
+                                           &symbol) == 0 &&
+              (uint32_t)symbol != 0xffffffffu;
+  virtual_key = sym_valid ? symbol : cap;
+  down = (flags & KEY_DOWN) != 0;
+  event = my_event_init(down ? MY_EVENT_KEY_DOWN : MY_EVENT_KEY_UP);
   event.time_ms = screen_now_ms(l->pal);
-  event.u.key.key = screen_native_key_symbol(symbol);
+  event.u.key.key = screen_native_key_symbol(virtual_key);
   event.u.key.modifiers = screen_native_modifiers(native);
-  if (symbol == KEYCODE_BACK_TAB) event.u.key.modifiers |= MY_KEYMOD_SHIFT;
-  commit = (flags & KEY_DOWN) != 0 && cap_valid &&
-           (cap != symbol || event.u.key.key == MY_KEY_UNKNOWN);
+  if (virtual_key == KEYCODE_BACK_TAB) event.u.key.modifiers |= MY_KEYMOD_SHIFT;
+  if (down && !sym_valid && screen_key_is_printable(event.u.key.key) &&
+      (event.u.key.modifiers & MY_KEYMOD_CTRL) == 0) {
+    return;
+  }
+  if (down && sym_valid && symbol >= 0x80 &&
+      (event.u.key.modifiers & MY_KEYMOD_CTRL) == 0 &&
+      !(symbol >= 0xe000 && symbol <= 0xf8ff)) {
+    commit = screen_utf8_encode((uint32_t)symbol, text) != 0u;
+  }
   if (event.u.key.key != MY_KEY_UNKNOWN) {
     screen_loop_deliver(l, &w->base, &event);
   }

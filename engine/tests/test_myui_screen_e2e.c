@@ -141,14 +141,14 @@ static my_ret_t native_send_widget_pointer(screen_e2e_state_t* state,
   return native_send_pointer(state, x, y, buttons);
 }
 
-static my_ret_t native_send_key(screen_e2e_state_t* state, int symbol,
-                                int flags) {
+static my_ret_t native_send_key_cap(screen_e2e_state_t* state, int symbol,
+                                    int cap, int flags, int modifiers) {
   screen_event_t event;
-  int modifiers = 0;
   if (native_event_begin(state, SCREEN_EVENT_KEYBOARD, &event) != MY_RET_OK) {
     return MY_RET_FAIL;
   }
   if (screen_set_event_property_iv(event, SCREEN_PROPERTY_SYM, &symbol) != 0 ||
+      screen_set_event_property_iv(event, SCREEN_PROPERTY_KEY_CAP, &cap) != 0 ||
       screen_set_event_property_iv(event, SCREEN_PROPERTY_FLAGS, &flags) != 0 ||
       screen_set_event_property_iv(event, SCREEN_PROPERTY_MODIFIERS,
                                    &modifiers) != 0) {
@@ -156,6 +156,19 @@ static my_ret_t native_send_key(screen_e2e_state_t* state, int symbol,
     return MY_RET_FAIL;
   }
   return native_event_send(state, event);
+}
+
+static my_ret_t native_send_key(screen_e2e_state_t* state, int symbol,
+                                int flags) {
+  return native_send_key_cap(state, symbol, symbol, flags | KEY_CAP_VALID, 0);
+}
+
+static bool native_send_key_press(screen_e2e_state_t* state, int symbol,
+                                  int cap, int modifiers) {
+  const int flags = KEY_SYM_VALID | KEY_CAP_VALID;
+  return native_send_key_cap(state, symbol, cap, KEY_DOWN | flags,
+                             modifiers) == MY_RET_OK &&
+         native_send_key_cap(state, symbol, cap, flags, modifiers) == MY_RET_OK;
 }
 
 static my_ret_t native_resize(screen_e2e_state_t* state, int width, int height) {
@@ -332,23 +345,33 @@ static my_ret_t e2e_phase(void* context) {
       (void)e2e_check(state,
                       native_send_key(state, 'q', KEY_SYM_VALID) == MY_RET_OK,
                       "q key up injection failed");
+      (void)e2e_check(state,
+                      native_send_key_press(state, 'A', 'a', KEYMOD_SHIFT),
+                      "Shift+a injection failed");
+      (void)e2e_check(state,
+                      native_send_key_press(state, 'Z', 'z',
+                                            KEYMOD_CTRL | KEYMOD_SHIFT),
+                      "Ctrl+Shift+Z injection failed");
       return MY_RET_OK;
     case 2:
       (void)e2e_check(state, state->edit_focuses == 1,
                       "edit focus listener count is not one");
       (void)e2e_check(state, state->edit_blurs == 0,
-                      "edit lost focus while typing q");
+                      "edit lost focus while typing");
       (void)e2e_check(state, state->win->dispatcher.focused == state->edit,
                       "dispatcher focus is not the edit");
       (void)e2e_check(state, ((my_edit_t*)state->edit)->focused,
                       "edit focused state is false");
-      (void)e2e_check(state, state->edit_changes == 1,
-                      "edit changed listener count is not one");
-      (void)e2e_check(state, state->edit_key_ups == 1,
-                      "edit key up listener count is not one");
+      (void)e2e_check(state, state->edit_changes == 2,
+                      "edit changed listener count is not two");
+      (void)e2e_check(state, state->edit_key_ups == 3,
+                      "edit key up listener count is not three");
+      if (strcmp(my_edit_get_text(state->edit), "qA") != 0) {
+        printf("  edit text: \"%s\"\n", my_edit_get_text(state->edit));
+      }
       (void)e2e_check(state,
-                      strcmp(my_edit_get_text(state->edit), "q") == 0,
-                      "native q key did not edit the text");
+                      strcmp(my_edit_get_text(state->edit), "qA") == 0,
+                      "q, Shift+a and Ctrl+Shift+Z did not edit to \"qA\"");
       (void)e2e_check(state, !((my_button_t*)state->button)->pressed,
                       "button delayed release did not complete");
       (void)e2e_check(
