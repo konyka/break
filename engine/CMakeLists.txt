@@ -288,10 +288,35 @@ if(ENGINE_RHI_BACKEND STREQUAL "metal" AND NOT APPLE)
     message(FATAL_ERROR
         "metal backend is UNAVAILABLE on this platform (native Metal requires macOS/iOS)")
 endif()
-if(ENGINE_PLATFORM STREQUAL "qnx" AND NOT ENGINE_RHI_BACKEND STREQUAL "auto")
-    # Fail closed: QNX has no window system / GL / Vulkan WSI in this tree.
-    message(FATAL_ERROR
-        "ENGINE_RHI_BACKEND=${ENGINE_RHI_BACKEND} is UNAVAILABLE on qnx (headless platform; Screen WSI is not integrated)")
+if(ENGINE_PLATFORM STREQUAL "qnx")
+    # QNX graphics is Screen + Vulkan only. The default (auto) stays headless;
+    # explicit vulkan needs the Screen window layer, which hosts the
+    # vkCreateScreenSurfaceQNX WSI. Every other backend fails closed.
+    if(ENGINE_QNX_SCREEN)
+        find_path(ENGINE_QNX_SCREEN_INCLUDE_DIR screen/screen.h)
+        find_library(ENGINE_QNX_SCREEN_LIBRARY screen)
+    endif()
+    if(ENGINE_QNX_SCREEN AND ENGINE_QNX_SCREEN_INCLUDE_DIR AND
+       ENGINE_QNX_SCREEN_LIBRARY)
+        set(_engine_qnx_screen_found TRUE)
+    else()
+        set(_engine_qnx_screen_found FALSE)
+    endif()
+    if(NOT ENGINE_RHI_BACKEND STREQUAL "auto" AND
+       NOT ENGINE_RHI_BACKEND STREQUAL "vulkan")
+        message(FATAL_ERROR
+            "ENGINE_RHI_BACKEND=${ENGINE_RHI_BACKEND} is UNAVAILABLE on qnx (headless auto or Screen-based vulkan only)")
+    endif()
+    if(ENGINE_RHI_BACKEND STREQUAL "vulkan" AND NOT _engine_qnx_screen_found)
+        message(FATAL_ERROR
+            "ENGINE_RHI_BACKEND=vulkan on qnx requires the QNX Screen window layer "
+            "(ENGINE_QNX_SCREEN=ON with screen/screen.h + libscreen from the SDP); "
+            "the default auto backend is headless")
+    endif()
+    if(ENGINE_VULKAN AND NOT ENGINE_RHI_BACKEND STREQUAL "vulkan")
+        message(FATAL_ERROR
+            "ENGINE_VULKAN on qnx requires ENGINE_RHI_BACKEND=vulkan and the QNX Screen window layer")
+    endif()
 endif()
 if(ENGINE_RHI_BACKEND STREQUAL "vulkan")
     set(ENGINE_VULKAN ON CACHE BOOL "Use Vulkan backend instead of OpenGL" FORCE)
@@ -309,9 +334,9 @@ if(ENGINE_RHI_BACKEND STREQUAL "metal")
     # metal 不改写 ENGINE_VULKAN（保持 OFF），兼容层语义仅服务 gl/vk。
 elseif(ENGINE_RHI_BACKEND STREQUAL "d3d12" AND WIN32)
     set(_rhi_backend_effective "d3d12")
-elseif(ENGINE_PLATFORM STREQUAL "qnx")
-    # QNX milestone is headless: every graphics entry point fails closed
-    # (engine_rhi_headless), matching the platform descriptor's evidence.
+elseif(ENGINE_PLATFORM STREQUAL "qnx" AND NOT ENGINE_VULKAN)
+    # QNX default is headless: every graphics entry point fails closed
+    # (engine_rhi_headless). Explicit vulkan resolves below.
     set(_rhi_backend_effective "headless")
 elseif(ENGINE_VULKAN)
     set(_rhi_backend_effective "vulkan")
@@ -334,10 +359,6 @@ message(STATUS "RHI backend: requested=${ENGINE_RHI_BACKEND}; effective=${ENGINE
 if(ENGINE_PLATFORM STREQUAL "linux" AND
    (ENGINE_RHI_BACKEND_EFFECTIVE STREQUAL "opengl" OR ENGINE_RHI_MULTI_BACKEND_ACTIVE))
     find_package(OpenGL REQUIRED COMPONENTS OpenGL EGL)
-endif()
-if(ENGINE_PLATFORM STREQUAL "qnx" AND ENGINE_VULKAN)
-    message(FATAL_ERROR
-        "ENGINE_VULKAN is UNAVAILABLE on qnx (no Screen/Vulkan WSI; headless platform)")
 endif()
 if(ENGINE_PLATFORM STREQUAL "android" AND ENGINE_VULKAN)
     find_path(ANDROID_NATIVE_WINDOW_INCLUDE_DIR android/native_window.h)
@@ -1331,9 +1352,20 @@ if(ENGINE_BUILD_TESTS)
     add_test(NAME test_platform_compat_qnx_screen
         COMMAND test_platform_compat_qnx_screen)
 
+    # QNX Screen + explicit Vulkan descriptor variant.
+    add_executable(test_platform_compat_qnx_screen_vk
+        tests/test_platform_compat_simulated.c)
+    target_include_directories(test_platform_compat_qnx_screen_vk
+        PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_compile_definitions(test_platform_compat_qnx_screen_vk PRIVATE
+        SIMULATE_QNX=1 ENGINE_QNX_SCREEN=1 ENGINE_VULKAN=1)
+    add_test(NAME test_platform_compat_qnx_screen_vk
+        COMMAND test_platform_compat_qnx_screen_vk)
+
     # QNX Screen window layer compiled against a fake Screen SDK
-    # (tests/fake_qnx_screen): fixed borderless-fullscreen contract on every
-    # host lane (FS4).
+    # (tests/fake_qnx_screen): fixed borderless-fullscreen contract (FS4),
+    # cancellable close, input and init-failure cleanup on every host lane.
+    # The _vk variant pins SCREEN_USAGE_VULKAN for ENGINE_VULKAN builds.
     if(NOT ENGINE_PLATFORM STREQUAL "qnx")
         add_executable(test_platform_screen_simulated
             tests/test_platform_screen_simulated.c
@@ -1350,6 +1382,23 @@ if(ENGINE_BUILD_TESTS)
         add_test(NAME test_platform_screen_simulated
             COMMAND test_platform_screen_simulated)
         set_tests_properties(test_platform_screen_simulated PROPERTIES
+            LABELS "headless;platform_contract")
+
+        add_executable(test_platform_screen_simulated_vk
+            tests/test_platform_screen_simulated.c
+            src/platform/window_screen.c
+            src/platform/input.c
+            src/platform/input_extended.c
+            src/platform/platform_config.c)
+        target_include_directories(test_platform_screen_simulated_vk PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/tests
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_qnx_screen)
+        target_compile_definitions(test_platform_screen_simulated_vk PRIVATE
+            ENGINE_PLATFORM_QNX=1 ENGINE_QNX_SCREEN=1 ENGINE_VULKAN=1)
+        target_link_libraries(test_platform_screen_simulated_vk PRIVATE m)
+        add_test(NAME test_platform_screen_simulated_vk
+            COMMAND test_platform_screen_simulated_vk)
+        set_tests_properties(test_platform_screen_simulated_vk PROPERTIES
             LABELS "headless;platform_contract")
     endif()
 
@@ -1371,7 +1420,7 @@ if(ENGINE_BUILD_TESTS)
     set_tests_properties(test_platform_window_mode PROPERTIES
         LABELS "headless;platform_contract")
 
-    foreach(_wsi_name IN ITEMS WAYLAND WIN32 COCOA ANDROID IOS)
+    foreach(_wsi_name IN ITEMS WAYLAND WIN32 COCOA ANDROID IOS QNX_SCREEN)
         string(TOLOWER "${_wsi_name}" _wsi_lower)
         add_executable(test_platform_wsi_lifecycle_${_wsi_lower}
             tests/test_platform_wsi_lifecycle.c)
@@ -1395,6 +1444,10 @@ if(ENGINE_BUILD_TESTS)
     endfunction()
     add_wsi_compile_case(ios_before_macos 5 ENGINE_PLATFORM_IOS=1 ENGINE_PLATFORM_MACOS=1)
     add_wsi_compile_case(qnx_unavailable 0 ENGINE_PLATFORM_QNX=1)
+    add_wsi_compile_case(qnx_screen 6 ENGINE_PLATFORM_QNX=1 ENGINE_QNX_SCREEN=1)
+    add_wsi_compile_case(sim_qnx_screen 6 SIMULATE_QNX_SCREEN=1)
+    add_wsi_compile_case(sim_qnx_screen_real_windows 6
+        SIMULATE_QNX_SCREEN=1 ENGINE_PLATFORM_WINDOWS=1)
     add_wsi_compile_case(harmonyos_unavailable 0 ENGINE_PLATFORM_HARMONYOS=1)
     add_wsi_compile_case(no_platform_unavailable 0)
     add_wsi_compile_case(sim_ios_real_macos 5 SIMULATE_IOS=1 ENGINE_PLATFORM_MACOS=1)
@@ -2685,21 +2738,21 @@ elseif(ENGINE_PLATFORM STREQUAL "macos")
     )
 elseif(ENGINE_PLATFORM STREQUAL "qnx")
     # QNX: window layer is Screen when the SDP provides screen.h/libscreen
-    # (ENGINE_QNX_SCREEN — window_screen.c creates its own native window);
-    # otherwise window_mobile.c keeps platform_create fail-closed. Graphics
-    # above the window layer stays headless-only either way (RHI gates above).
-    if(ENGINE_QNX_SCREEN)
-        find_path(ENGINE_QNX_SCREEN_INCLUDE_DIR screen/screen.h)
-        find_library(ENGINE_QNX_SCREEN_LIBRARY screen)
-    endif()
-    if(ENGINE_QNX_SCREEN AND ENGINE_QNX_SCREEN_INCLUDE_DIR AND
-       ENGINE_QNX_SCREEN_LIBRARY)
+    # (ENGINE_QNX_SCREEN, probed at the RHI gate above; window_screen.c
+    # creates its own native window); otherwise window_mobile.c keeps
+    # platform_create fail-closed. The default RHI is headless; explicit
+    # vulkan (gated above on the Screen layer) adds the Screen Vulkan WSI.
+    if(_engine_qnx_screen_found)
         message(STATUS "QNX Screen window layer: ${ENGINE_QNX_SCREEN_LIBRARY}")
         target_compile_definitions(engine PUBLIC
             ENGINE_PLATFORM_QNX=1 ENGINE_QNX_SCREEN=1 _POSIX_C_SOURCE=200112L)
         target_sources(engine PRIVATE src/platform/window_screen.c)
         target_include_directories(engine PRIVATE ${ENGINE_QNX_SCREEN_INCLUDE_DIR})
         target_link_libraries(engine PRIVATE ${ENGINE_QNX_SCREEN_LIBRARY})
+        if(ENGINE_VULKAN)
+            find_package(Vulkan REQUIRED)
+            target_compile_definitions(engine PUBLIC ENGINE_VULKAN=1)
+        endif()
     else()
         message(STATUS
             "QNX Screen window layer unavailable; headless fail-closed platform")
@@ -4461,6 +4514,19 @@ endif()
             -DBREAK_ENABLE_CRYPTO=${BREAK_ENABLE_CRYPTO}
             ${_rhi_selector_toolchain_defs}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rhi_backend_selection.cmake)
+    if(NOT ENGINE_PLATFORM STREQUAL "qnx")
+        add_test(NAME test_qnx_rhi_backend_gate
+            COMMAND ${CMAKE_COMMAND}
+                -DENGINE_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+                -DTEST_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}/qnx-rhi-gate-contract
+                -DHOST_C_COMPILER=${CMAKE_C_COMPILER}
+                -DHOST_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+                -DCMAKE_GENERATOR=${CMAKE_GENERATOR}
+                -DBREAK_ENABLE_CRYPTO=${BREAK_ENABLE_CRYPTO}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_qnx_rhi_backend_gate.cmake)
+        set_tests_properties(test_qnx_rhi_backend_gate PROPERTIES
+            LABELS "headless;platform_contract" TIMEOUT 300)
+    endif()
     add_test(NAME test_locked_dependencies
         COMMAND ${CMAKE_COMMAND}
             -DLOCK_JSON=${CMAKE_CURRENT_SOURCE_DIR}/external/locked_dependencies.json
@@ -5032,6 +5098,42 @@ endif()
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_platform_wsi_wiring_contract.cmake)
     set_tests_properties(test_platform_wsi_wiring_contract PROPERTIES
         LABELS "platform_contract")
+    # platform_vk_surface.c compiled as a QNX build on the host: the
+    # VK_QNX_screen_surface branch with the Screen layer, fail-closed without.
+    foreach(_qnx_vk_case IN ITEMS screen headless)
+        set(_qnx_vk_target test_platform_vk_surface_qnx_${_qnx_vk_case})
+        add_executable(${_qnx_vk_target}
+            tests/test_platform_vk_surface_qnx_screen.c
+            src/platform/platform_vk_surface.c)
+        target_include_directories(${_qnx_vk_target} PRIVATE
+            ${TEST_INCLUDE_DIRS})
+        target_compile_definitions(${_qnx_vk_target} PRIVATE ENGINE_PLATFORM_QNX=1)
+        if(_qnx_vk_case STREQUAL "screen")
+            target_compile_definitions(${_qnx_vk_target} PRIVATE ENGINE_QNX_SCREEN=1)
+        endif()
+        add_test(NAME ${_qnx_vk_target} COMMAND ${_qnx_vk_target})
+        set_tests_properties(${_qnx_vk_target} PROPERTIES
+            LABELS "headless;platform_contract")
+    endforeach()
+    # PVkScreenSurfaceCreateInfo pinned against the Khronos vulkan_screen.h
+    # on the host; the fake Screen header only supplies the struct tags.
+    # The real-SDP pin is test_platform_vk_surface_abi on qnx cross builds.
+    if(NOT ENGINE_PLATFORM STREQUAL "qnx")
+        find_path(ENGINE_VULKAN_SCREEN_INCLUDE_DIR vulkan/vulkan_screen.h)
+    endif()
+    if(ENGINE_VULKAN_SCREEN_INCLUDE_DIR)
+        add_executable(test_platform_vk_surface_abi_qnx_screen
+            tests/test_platform_vk_surface_abi.c)
+        target_include_directories(test_platform_vk_surface_abi_qnx_screen PRIVATE
+            ${TEST_INCLUDE_DIRS} ${ENGINE_VULKAN_SCREEN_INCLUDE_DIR}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_qnx_screen)
+        target_compile_definitions(test_platform_vk_surface_abi_qnx_screen PRIVATE
+            ENGINE_PLATFORM_QNX=1 ENGINE_QNX_SCREEN=1)
+        add_test(NAME test_platform_vk_surface_abi_qnx_screen
+            COMMAND test_platform_vk_surface_abi_qnx_screen)
+        set_tests_properties(test_platform_vk_surface_abi_qnx_screen PROPERTIES
+            LABELS "headless;platform_contract")
+    endif()
     if(TARGET Vulkan::Vulkan)
         add_executable(test_platform_vk_surface_abi
             tests/test_platform_vk_surface_abi.c)
@@ -5055,6 +5157,16 @@ endif()
         elseif(ENGINE_PLATFORM STREQUAL "macos")
             target_compile_definitions(test_platform_vk_surface_abi PRIVATE
                 ENGINE_PLATFORM_MACOS=1)
+        elseif(ENGINE_PLATFORM STREQUAL "qnx")
+            target_compile_definitions(test_platform_vk_surface_abi PRIVATE
+                ENGINE_PLATFORM_QNX=1)
+            if(ENGINE_QNX_SCREEN AND ENGINE_QNX_SCREEN_INCLUDE_DIR AND
+               ENGINE_QNX_SCREEN_LIBRARY)
+                target_compile_definitions(test_platform_vk_surface_abi PRIVATE
+                    ENGINE_QNX_SCREEN=1)
+                target_include_directories(test_platform_vk_surface_abi PRIVATE
+                    ${ENGINE_QNX_SCREEN_INCLUDE_DIR})
+            endif()
         endif()
         add_test(NAME test_platform_vk_surface_abi
             COMMAND test_platform_vk_surface_abi)

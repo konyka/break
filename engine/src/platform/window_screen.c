@@ -3,10 +3,11 @@
  *
  * Milestone: COMPILED. The platform creates its own native window through
  * the QNX Screen API (screen_context/screen_window), polls Screen events
- * (close + pointer), and exposes the window/context handles for a future
- * GL/Vulkan-via-Screen RHI. Runtime receipts require a target running the
- * screen service; until then every graphics entry point above this layer
- * stays fail-closed (headless RHI, docs/qnx_compat.md §7).
+ * (cancellable close, pointer, keyboard), and exposes the window/context
+ * handles to the Vulkan Screen WSI (vkCreateScreenSurfaceQNX). The default
+ * RHI is headless; explicit ENGINE_VULKAN builds add SCREEN_USAGE_VULKAN.
+ * Runtime receipts require a target running the screen service
+ * (docs/qnx_compat.md).
  *
  * Not yet mapped (follow-up with the graphics milestone): text/IME,
  * clipboard, monitors, relative mouse mode. Those surface fail-closed
@@ -50,7 +51,7 @@ struct Platform {
     InputState       input;
     InputExtended    input_extended;
     u32              width, height;
-    bool             quit;
+    bool             close_requested;  /* SCREEN_EVENT_CLOSE (cancellable) */
     u64              media_generation;
     PlatformMediaContext media;
     PlatformWsiSurface   wsi;
@@ -84,12 +85,19 @@ Platform *platform_create(const PlatformConfig *cfg)
     }
 
     int size[2] = { (int)cfg->width, (int)cfg->height };
-    (void)screen_set_window_property_iv(p->win, SCREEN_PROPERTY_SIZE, size);
     int format = SCREEN_FORMAT_RGBA8888;
-    (void)screen_set_window_property_iv(p->win, SCREEN_PROPERTY_FORMAT, &format);
     int usage = SCREEN_USAGE_READ | SCREEN_USAGE_WRITE;
-    (void)screen_set_window_property_iv(p->win, SCREEN_PROPERTY_USAGE, &usage);
-    (void)screen_flush_context(p->ctx, 0);
+#if defined(ENGINE_VULKAN)
+    usage |= SCREEN_USAGE_VULKAN;
+#endif
+    if (screen_set_window_property_iv(p->win, SCREEN_PROPERTY_SIZE, size) != 0 ||
+        screen_set_window_property_iv(p->win, SCREEN_PROPERTY_FORMAT, &format) != 0 ||
+        screen_set_window_property_iv(p->win, SCREEN_PROPERTY_USAGE, &usage) != 0 ||
+        screen_flush_context(p->ctx, 0) != 0) {
+        screen_destroy_handles(p);
+        free(p);
+        return NULL;
+    }
 
     p->width = cfg->width;
     p->height = cfg->height;
@@ -195,7 +203,7 @@ PlatformEventResult platform_poll(Platform *p)
         if (type == SCREEN_EVENT_NONE) break;
         switch (type) {
         case SCREEN_EVENT_CLOSE:
-            p->quit = true;
+            p->close_requested = true;
             break;
         case SCREEN_EVENT_POINTER:
             screen_apply_pointer(p);
@@ -208,12 +216,15 @@ PlatformEventResult platform_poll(Platform *p)
              * see the file header. */
             break;
         }
-        if (p->quit) break;
+        if (p->close_requested) break;
     }
-    return p->quit ? PLATFORM_EVENT_QUIT : PLATFORM_EVENT_NONE;
+    return p->close_requested ? PLATFORM_EVENT_QUIT : PLATFORM_EVENT_NONE;
 }
 
-void platform_cancel_close(Platform *p) { (void)p; }
+void platform_cancel_close(Platform *p)
+{
+    if (p != NULL) p->close_requested = false;
+}
 bool platform_set_window_title(Platform *p, const char *utf8)
 {
     (void)p; (void)utf8; return false; /* QNX screen: no title bar */

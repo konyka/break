@@ -59,6 +59,7 @@ TEST(wsi_backend_values_are_abi_stable)
     ASSERT_EQ(PLATFORM_WSI_BACKEND_COCOA, 3);
     ASSERT_EQ(PLATFORM_WSI_BACKEND_ANDROID, 4);
     ASSERT_EQ(PLATFORM_WSI_BACKEND_IOS, 5);
+    ASSERT_EQ(PLATFORM_WSI_BACKEND_QNX_SCREEN, 6);
 }
 
 TEST(wsi_lifecycle_compiles_for_named_backend)
@@ -76,6 +77,9 @@ TEST(wsi_lifecycle_compiles_for_named_backend)
     ASSERT_EQ(surface.backend, PLATFORM_WSI_BACKEND_ANDROID);
 #elif defined(SIMULATE_IOS) || defined(ENGINE_PLATFORM_IOS)
     ASSERT_EQ(surface.backend, PLATFORM_WSI_BACKEND_IOS);
+#elif defined(SIMULATE_QNX_SCREEN) || \
+    (defined(ENGINE_PLATFORM_QNX) && defined(ENGINE_QNX_SCREEN))
+    ASSERT_EQ(surface.backend, PLATFORM_WSI_BACKEND_QNX_SCREEN);
 #else
 #error "WSI lifecycle test must explicitly select a backend"
 #endif

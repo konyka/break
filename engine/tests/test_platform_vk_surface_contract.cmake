@@ -11,9 +11,10 @@ file(READ "${ENGINE_CMAKE}" engine_cmake_text)
 foreach(forbidden_token
         "vkCreateWin32SurfaceKHR" "vkCreateXlibSurfaceKHR"
         "vkCreateWaylandSurfaceKHR" "vkCreateAndroidSurfaceKHR"
+        "vkCreateScreenSurfaceQNX"
         "VkMetalSurfaceCreateInfoEXT" "VkWin32SurfaceCreateInfoKHR"
         "VkXlibSurfaceCreateInfoKHR" "VkWaylandSurfaceCreateInfoKHR"
-        "VkAndroidSurfaceCreateInfoKHR")
+        "VkAndroidSurfaceCreateInfoKHR" "VkScreenSurfaceCreateInfoQNX")
     string(FIND "${vk_text}" "${forbidden_token}" forbidden_offset)
     if(NOT forbidden_offset EQUAL -1)
         message(FATAL_ERROR
@@ -40,9 +41,10 @@ endif()
 file(READ "${VK_SURFACE_SOURCE}" surface_text)
 foreach(required_token
         "ENGINE_PLATFORM_WINDOWS" "ENGINE_PLATFORM_WAYLAND"
-        "ENGINE_PLATFORM_ANDROID"
+        "ENGINE_PLATFORM_ANDROID" "ENGINE_PLATFORM_QNX" "ENGINE_QNX_SCREEN"
         "vkCreateWin32SurfaceKHR" "vkCreateWaylandSurfaceKHR"
-        "vkCreateAndroidSurfaceKHR" "vkCreateMetalSurfaceEXT")
+        "vkCreateAndroidSurfaceKHR" "vkCreateMetalSurfaceEXT"
+        "vkCreateScreenSurfaceQNX" "VK_QNX_screen_surface")
     string(FIND "${surface_text}" "${required_token}" surface_offset)
     if(surface_offset EQUAL -1)
         message(FATAL_ERROR
@@ -65,6 +67,15 @@ foreach(dual_token "ENGINE_PLATFORM_MACOS" "ENGINE_PLATFORM_IOS")
             "platform_vk_surface.c missing platform branch token: ${dual_token}")
     endif()
 endforeach()
+# QNX Vulkan 窗口必须声明 SCREEN_USAGE_VULKAN，否则 Screen 不为该窗口分配
+# Vulkan 可用的缓冲。
+get_filename_component(engine_source_dir "${ENGINE_CMAKE}" DIRECTORY)
+file(READ "${engine_source_dir}/src/platform/window_screen.c" qnx_screen_text)
+string(FIND "${qnx_screen_text}" "usage |= SCREEN_USAGE_VULKAN;" qnx_usage_offset)
+if(qnx_usage_offset EQUAL -1)
+    message(FATAL_ERROR "QNX Vulkan windows must opt into SCREEN_USAGE_VULKAN")
+endif()
+
 # PAL 源必须编入 engine target。
 string(FIND "${engine_cmake_text}" "src/platform/platform_vk_surface.c" cmake_offset)
 if(cmake_offset EQUAL -1)
