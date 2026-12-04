@@ -420,6 +420,42 @@ TEST(screen_manager_close_filters_source_and_subtype)
     assert_no_live_handles();
 }
 
+TEST(screen_size_change_resizes_wsi_surface)
+{
+    Platform *platform = screen_create_default();
+    PlatformWsiSurface wsi;
+    const int resized[2] = { 800, 480 };
+    const int invalid[2] = { 0, 480 };
+    u32 width = 0;
+    u32 height = 0;
+
+    ASSERT_NOT_NULL(platform);
+    platform_get_size(platform, &width, &height);
+    ASSERT_TRUE(platform_wsi_surface_query(platform, &wsi));
+    ASSERT_EQ(wsi.state, PLATFORM_WSI_CREATED);
+    ASSERT_EQ(screen_set_window_property_iv(
+                  (screen_window_t)platform_window_native(platform),
+                  SCREEN_PROPERTY_SIZE, resized), 0);
+    platform_get_drawable_size(platform, &width, &height);
+    ASSERT_EQ(width, 800u);
+    ASSERT_EQ(height, 480u);
+    ASSERT_TRUE(platform_wsi_surface_query(platform, &wsi));
+    ASSERT_EQ(wsi.state, PLATFORM_WSI_RESIZED);
+    ASSERT_EQ(wsi.logical_width, 800u);
+    ASSERT_EQ(wsi.logical_height, 480u);
+    ASSERT_EQ(wsi.drawable_width, 800u);
+    ASSERT_EQ(wsi.drawable_height, 480u);
+    ASSERT_EQ(screen_set_window_property_iv(
+                  (screen_window_t)platform_window_native(platform),
+                  SCREEN_PROPERTY_SIZE, invalid), 0);
+    platform_get_size(platform, &width, &height);
+    ASSERT_EQ(width, 800u);
+    ASSERT_TRUE(platform_wsi_surface_query(platform, &wsi));
+    ASSERT_EQ(wsi.drawable_width, 800u);
+    platform_destroy(platform);
+    assert_no_live_handles();
+}
+
 TEST(screen_property_failure_cleans_up)
 {
     const PlatformConfig config = {.width = 640, .height = 360, .title = "Break QNX Screen"};
@@ -466,6 +502,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(screen_input_from_other_windows_is_ignored);
     RUN_TEST(screen_close_of_other_windows_is_ignored);
     RUN_TEST(screen_manager_close_filters_source_and_subtype);
+    RUN_TEST(screen_size_change_resizes_wsi_surface);
     RUN_TEST(screen_property_failure_cleans_up);
     RUN_TEST(screen_window_usage_matches_build);
 TEST_MAIN_END()

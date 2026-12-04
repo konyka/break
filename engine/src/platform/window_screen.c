@@ -298,6 +298,9 @@ static void screen_size(Platform *p, u32 *w, u32 *h)
             ch = (u32)size[1];
             p->width = cw;
             p->height = ch;
+            if (p->wsi.logical_width != cw || p->wsi.logical_height != ch ||
+                p->wsi.drawable_width != cw || p->wsi.drawable_height != ch)
+                (void)platform_wsi_surface_resize(&p->wsi, cw, ch, cw, ch);
         }
     }
     if (w) *w = cw;
