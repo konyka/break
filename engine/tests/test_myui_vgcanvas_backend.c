@@ -933,6 +933,14 @@ static const my_font_vtable_t s_test_font_vtable = {
     test_font_descent,     test_font_line_height, test_font_destroy, NULL,
     test_font_shape,       test_font_get_glyph_id, NULL, NULL, NULL};
 
+static const my_font_vtable_t s_test_unshaped_font_vtable = {
+    .measure = test_font_measure,
+    .get_glyph = test_font_get_glyph,
+    .ascent = test_font_ascent,
+    .descent = test_font_descent,
+    .line_height = test_font_line_height,
+    .destroy = test_font_destroy};
+
 static const my_font_vtable_t s_test_shape_ex_font_vtable = {
     .measure = test_font_measure,
     .get_glyph = test_font_get_glyph,
@@ -2036,6 +2044,32 @@ TEST(soft_bgra_image_extreme_transforms_are_bounded)
   ASSERT_EQ(pixel[2], 159u);
   ASSERT_EQ(pixel[3], 255u);
   soft_test_extreme_image(canvas, lcd, image);
+
+  memset(my_lcd_mem_get_buffer(lcd), 0,
+         (size_t)my_lcd_mem_get_stride(lcd) * my_lcd_get_height(lcd));
+  ASSERT_EQ(my_vgcanvas_set_scale_filter(canvas, MY_SCALE_FILTER_NEAREST),
+            MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_draw_image(canvas, image, 2, 2,
+                                   &(my_rectf_t){0, 0, 4, 4}, NULL),
+            MY_RET_OK);
+  pixel = my_lcd_mem_get_buffer(lcd) + my_lcd_mem_get_stride(lcd) + 4u;
+  ASSERT_EQ(pixel[0], 0u);
+  ASSERT_EQ(pixel[1], 0u);
+  ASSERT_EQ(pixel[2], 255u);
+  ASSERT_EQ(pixel[3], 255u);
+  pixel = my_lcd_mem_get_buffer(lcd) +
+          (size_t)3 * my_lcd_mem_get_stride(lcd) + 12u;
+  ASSERT_EQ(pixel[0], 255u);
+  ASSERT_EQ(pixel[1], 255u);
+  ASSERT_EQ(pixel[2], 255u);
+  ASSERT_EQ(pixel[3], 255u);
+
+  ASSERT_EQ(my_vgcanvas_save(canvas), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_set_scale(canvas, FLT_MAX), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_draw_image(canvas, image, 2, 2,
+                                   &(my_rectf_t){0, 0, 1, 1}, NULL),
+            MY_RET_OK);
+  soft_test_restore_red(canvas, lcd);
   my_vgcanvas_destroy(canvas);
   my_lcd_destroy(lcd);
 }
@@ -2063,6 +2097,8 @@ TEST(soft_font_measurement_extreme_scale_recovers)
 {
   static const uint8_t bitmap[] = {0xFF};
   test_font_t font = {{&s_test_font_vtable}, bitmap, bitmap, 0};
+  test_font_t unshaped_font = {
+      {&s_test_unshaped_font_vtable}, bitmap, bitmap, 0};
   my_lcd_t* lcd = my_lcd_mem_create(NULL, 16, 16, MY_PIXEL_FORMAT_BGRA8888);
   my_vgcanvas_t* canvas;
   int32_t width = -1;
@@ -2075,12 +2111,40 @@ TEST(soft_font_measurement_extreme_scale_recovers)
   soft_test_reject_nonfinite_transforms(canvas);
   soft_test_restore_red(canvas, lcd);
 
+  memset(my_lcd_mem_get_buffer(lcd), 0,
+         (size_t)my_lcd_mem_get_stride(lcd) * my_lcd_get_height(lcd));
+  ASSERT_EQ(my_vgcanvas_set_fill_color(canvas, my_color_rgb(255, 255, 255)),
+            MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_set_font(canvas, (my_font_t*)&unshaped_font, 12),
+            MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_draw_text(canvas, "A", 0.0f, 0.0f), MY_RET_OK);
+  {
+    const uint8_t* pixel = my_lcd_mem_get_buffer(lcd) +
+                           (size_t)11 * my_lcd_mem_get_stride(lcd);
+    ASSERT_EQ(pixel[0], 255u);
+    ASSERT_EQ(pixel[1], 255u);
+    ASSERT_EQ(pixel[2], 255u);
+  }
+
   ASSERT_EQ(my_vgcanvas_save(canvas), MY_RET_OK);
   ASSERT_EQ(my_vgcanvas_set_font(canvas, (my_font_t*)&font, 12), MY_RET_OK);
   ASSERT_EQ(my_vgcanvas_set_scale(canvas, FLT_MAX), MY_RET_OK);
   ASSERT_EQ(my_vgcanvas_measure_text(canvas, "A", &width, &height), MY_RET_OK);
   ASSERT_EQ(width, 0);
   ASSERT_EQ(height, 0);
+  soft_test_restore_red(canvas, lcd);
+
+  ASSERT_EQ(my_vgcanvas_save(canvas), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_set_font(canvas, (my_font_t*)&font, 12), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_set_scale(canvas, FLT_MAX), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_draw_text(canvas, "A", 1.0f, 1.0f), MY_RET_OK);
+  soft_test_restore_red(canvas, lcd);
+
+  ASSERT_EQ(my_vgcanvas_save(canvas), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_set_font(canvas, (my_font_t*)&unshaped_font, 12),
+            MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_set_scale(canvas, FLT_MAX), MY_RET_OK);
+  ASSERT_EQ(my_vgcanvas_draw_text(canvas, "A", 1.0f, 1.0f), MY_RET_OK);
   soft_test_restore_red(canvas, lcd);
   my_vgcanvas_destroy(canvas);
   my_lcd_destroy(lcd);

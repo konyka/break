@@ -148,3 +148,26 @@ BGRA 正常像素夹具以 2×2 红/绿/蓝/白源图双线性绘制到 4×4，�
 | `build-p5-ubsan` | 2 | 2 | 0 | `100% tests passed, 0 tests failed out of 2` | 0.19 s |
 
 每项 selected=2 均为 `test_myui_vgcanvas_backend` 与 `test_myui_window_manager`。没有整文件覆盖历史 soft canvas，没有引入 RGBA8888/Screen 能力或无关渲染重构，Task 1–4 修复保留。以上为 Linux 宿主 focused 证据；**真实 QNX NOT RUN**，完整 CTest、其他架构及 Windows NOT RUN。
+
+### Fix round 1：饱和 font size 后的文字坐标组合与 nearest 覆盖
+
+评审指出第一轮只保护 `soft_dev_font_size()` 的转换，font size/ascent/top 饱和到 `INT32_MAX` 后，glyph 坐标仍在 clip 前以 int32 组合。现有 font 用例因此扩展为真实 shaped 和 unshaped 两次 `draw_text("A",1,1)`：unshaped 使用没有 shape slot 的既有 test-font 变体，强制走 `soft_draw_cp()` fallback；两个子场景均恢复 scale=1 并执行红色像素探针，没有新增测试组。
+
+生产修改前，带 shaped/unshaped draw 的普通 backend 实际 **1/1 PASS**。UBSan halt-on-error 确定性 **1/1 FAIL**，首个栈为：
+
+```text
+my_vgcanvas_soft.c:1396:12: runtime error: signed integer overflow:
+2147483647 + 2147483647 cannot be represented in type 'int'
+#0 soft_draw_shaped_glyph
+#1 soft_draw_text
+#2 my_vgcanvas_draw_text
+#3 test_soft_font_measurement_extreme_scale_recovers
+```
+
+以可恢复 UBSan 直跑继续执行后，unshaped 也在 `soft_draw_cp:1350` 得到同一 `INT32_MAX + INT32_MAX` 诊断，栈经 `soft_draw_text:1470`。这两条诊断分别证明 shaped/unshaped 新覆盖有效；正式 RED 仍以 halt-on-error 的 CTest 失败为准。
+
+最小修复只改 `soft_draw_cp()` 和 `soft_draw_shaped_glyph()` 的坐标组合：`gx` 用 `my_rect_offset_i32(rounded_pen,bearing_x)`；`gy` 在 `int64_t` 中组合 ascent、bearing_y 和 shaped offset_y 后一次饱和；每行 `dy` 用 `my_rect_offset_i32(gy,row)`。font 公共 API、shape 选择、pen advance、clip/blend 和返回码未改。正常 unshaped 12px 夹具断言 `(0,11)` RGB 为白色，既有 shaped 正常像素用例继续通过。
+
+BGRA image 用例在原 bilinear 场景全部完成后切换到 NEAREST：正常 2×2→4×4 的 `(1,1)` 固定为红色、`(3,3)` 固定为白色，随后以 scale=`FLT_MAX` 绘制并进入非 MONO nearest 源坐标差商，最后恢复红色探针。原 bilinear `[64,64,159,255]` 量化断言保持且先执行，没有被 nearest 替换。
+
+最终 normal、ASan、UBSan 的 backend 直跑均为 **51 passed / 0 failed / 51 total**；三配置 `test_myui_vgcanvas_backend + test_myui_window_manager` CTest 均为 **2/2 PASS，0 FAIL**。构建与 CTest 继续使用并行 3，直接非有限公共 transform 输入仍返回 `MY_RET_INVALID_PARAMS`。本轮不重写其他光栅路径，验证边界仍仅限 Linux 宿主 focused 测试。

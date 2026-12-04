@@ -1346,11 +1346,11 @@ static void soft_draw_cp(my_vgcanvas_soft_t* s, uint32_t cp, float* pen_x,
       MY_RET_OK) {
     return;
   }
-  gx = soft_round(*pen_x) + g.bearing_x;
-  gy = top + ascent - g.bearing_y;
+  gx = my_rect_offset_i32(soft_round(*pen_x), g.bearing_x);
+  gy = my_rect_offset_i32(top, (int64_t)ascent - g.bearing_y);
   if (g.bitmap != NULL) {
     for (row = 0; row < g.h; row++) {
-      int32_t dy = gy + row;
+      int32_t dy = my_rect_offset_i32(gy, row);
       int64_t dx1_64 = (int64_t)gx + g.w;
       int32_t dx0 = gx, dx1 = dx1_64 > INT32_MAX ? INT32_MAX
                                                    : (int32_t)dx1_64;
@@ -1392,11 +1392,12 @@ static void soft_draw_shaped_glyph(my_vgcanvas_soft_t* s,
     *pen_x += advance;
     return;
   }
-  gx = soft_round(*pen_x + offset_x) + g.bearing_x;
-  gy = top + ascent - g.bearing_y - soft_round(offset_y);
+  gx = my_rect_offset_i32(soft_round(*pen_x + offset_x), g.bearing_x);
+  gy = my_rect_offset_i32(
+      top, (int64_t)ascent - g.bearing_y - soft_round(offset_y));
   if (g.bitmap != NULL) {
     for (row = 0; row < g.h; row++) {
-      int32_t dy = gy + row;
+      int32_t dy = my_rect_offset_i32(gy, row);
       int64_t dx1_64 = (int64_t)gx + g.w;
       int32_t dx0 = gx, dx1 = dx1_64 > INT32_MAX ? INT32_MAX
                                                    : (int32_t)dx1_64;
