@@ -299,6 +299,7 @@ P6 在当前 master 上选择性重实现 `55c4949d8992` 的 Screen/WSI 部分�
 - 另以同一宿主 QNX 工具链、假 Screen SDK 和 `ENGINE_RHI_BACKEND=vulkan` 手工配置并构建 `engine` + `engine_rhi_vulkan`，编译通过。
 - 构建：`cmake -S engine -B build-p6-normal -DCMAKE_BUILD_TYPE=Debug -DENGINE_RHI_BACKEND=opengl -DMYUI_PAL=dummy -DENGINE_BUILD_TESTS=ON`；ASan/UBSan 以 `CC=clang CXX=clang++` 加 `-DENGINE_USE_ASAN=ON` / `-DENGINE_USE_UBSAN=ON` 配置 `build-p6-asan` / `build-p6-ubsan`，`-j12`。
 - focused：normal、ASan、UBSan 各 **14/14 PASS**（11 个可执行测试 + compile matrix、vk surface token 合同、QNX 配置门）。
+- 全量（normal，提交 `00e74fb6` 后）：`ctest -j12` 共 507 项，**502 PASS、4 SKIP、1 FAIL**，用时 175.6 秒。4 个 SKIP 为既有的 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`。唯一 FAIL 是 `test_repo_naming_contract`，原因是工作树中未跟踪的计划文件 `docs/superpowers/plans/2026-12-05-qnx-p6-screen-wsi.md` 的约束说明里出现了 cry/game 字样；临时移走该文件后同一测试 PASS，提交内容本身无命名违规。
 - 交叉编译检查：`zig cc -target x86_64-windows-gnu -std=c11 -Wall -Wextra -Werror -pedantic -DENGINE_PLATFORM_WINDOWS=1` 编译 `platform_vk_surface.c` 通过；gcc/clang 以 `-Werror -pedantic` 编译 QNX 有/无 Screen 两种 `platform_vk_surface.c` 与有/无 `ENGINE_VULKAN` 的 `window_screen.c` 通过。
 
 ### 12.3 NOT RUN
