@@ -53,11 +53,27 @@ TEST(simulated_descriptor)
     ASSERT_EQ(ENGINE_PLATFORM_COMPAT.support_evidence,
               ENGINE_SUPPORT_EVIDENCE_NONE);
 #elif defined(SIMULATE_QNX)
-#if defined(ENGINE_QNX_SCREEN)
-    /* QNX + Screen window layer: the platform creates its own native window
-     * (screen_context/screen_window), so the surface exists while graphics
-     * (GL/Vulkan via Screen) and runtime receipts remain future work —
+#if defined(ENGINE_QNX_SCREEN) && defined(ENGINE_VULKAN)
+    /* QNX + Screen + explicit Vulkan: the vkCreateScreenSurfaceQNX branch is
+     * compiled; GPU runtime receipts need a target with a Vulkan driver, so
      * evidence stays COMPILED. */
+    ASSERT_EQ(ENGINE_PLATFORM_COMPAT_TARGET_FAMILY, ENGINE_TARGET_FAMILY_QNX);
+    ASSERT_EQ(ENGINE_PLATFORM_COMPAT_NET_LOOP, ENGINE_NET_LOOP_POLL);
+    ASSERT_EQ(ENGINE_PLATFORM_COMPAT_SURFACE, ENGINE_SURFACE_QNX_SCREEN);
+    ASSERT_EQ(ENGINE_PLATFORM_COMPAT_GRAPHICS_API, ENGINE_GRAPHICS_API_NONE);
+    ASSERT_FALSE(ENGINE_PLATFORM_COMPAT_REQUIRES_HOST_SURFACE);
+    ASSERT_EQ(ENGINE_PLATFORM_COMPAT.native_graphics_api,
+              ENGINE_NATIVE_GRAPHICS_API_NONE);
+    ASSERT_EQ(ENGINE_PLATFORM_COMPAT.vulkan_support,
+              ENGINE_VULKAN_SUPPORT_COMPILED);
+    ASSERT_EQ(ENGINE_PLATFORM_COMPAT.target_graphics_api,
+              ENGINE_TARGET_GRAPHICS_API_VULKAN);
+    ASSERT_EQ(ENGINE_PLATFORM_COMPAT.support_evidence,
+              ENGINE_SUPPORT_EVIDENCE_COMPILED);
+#elif defined(ENGINE_QNX_SCREEN)
+    /* QNX + Screen window layer: the platform creates its own native window
+     * (screen_context/screen_window). The default RHI is headless, so the
+     * descriptor advertises no graphics API; evidence stays COMPILED. */
     ASSERT_EQ(ENGINE_PLATFORM_COMPAT_TARGET_FAMILY, ENGINE_TARGET_FAMILY_QNX);
     ASSERT_EQ(ENGINE_PLATFORM_COMPAT_NET_LOOP, ENGINE_NET_LOOP_POLL);
     ASSERT_EQ(ENGINE_PLATFORM_COMPAT_SURFACE, ENGINE_SURFACE_QNX_SCREEN);

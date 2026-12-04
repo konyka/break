@@ -1,3 +1,12 @@
+## P6 QNX Screen 窗口与 Vulkan WSI（2026-12-05）
+
+- **范围**：在当前 master 上选择性重实现 `55c4949d8992`、`6c3efb7e7853`、`678797648ae3` 中属于 P6 的部分；代码提交 `c6b9da64`，未合并历史分支，未恢复 X11/GLX/Xlib。
+- **行为**：QNX Screen 关闭事件可由 `platform_cancel_close` 取消；SIZE/FORMAT/USAGE/flush 任一失败即释放 context/window/event 并返回 NULL；`ENGINE_VULKAN` 窗口加 `SCREEN_USAGE_VULKAN`；`PLATFORM_WSI_BACKEND_QNX_SCREEN = 6`；`platform_vk_surface.c` 新增 `VK_QNX_screen_surface` / `vkCreateScreenSurfaceQNX`（sType 1000378000，context=display，window=surface）；QNX+Screen+Vulkan 描述符为 Vulkan COMPILED。窗口标题在 QNX Screen 上仍返回 false。
+- **配置**：qnx 默认 RHI 仍为 headless；`ENGINE_RHI_BACKEND=vulkan` 只在找到 Screen 层时解析为 vulkan，否则 FATAL；opengl/d3d12 等仍 FATAL。
+- **验证**：每项任务先 RED 后 GREEN（明细见 `docs/qnx_compat.md` §12）；normal、ASan、UBSan focused 各 **14/14 PASS**；normal 全量结果见 `docs/qnx_compat.md` §12 复跑记录；`zig cc` Windows 编译 `platform_vk_surface.c` 通过。
+- **评审修复**：独立评审的两项 Important（vulkan→auto 重配置失败、CLOSE 后不再处理队列）已按 TDD 修复，见 `docs/qnx_compat.md` §12.x。
+- **边界**：证据为 HOST SIM / COMPILED。QNX SDP/qcc 交叉编译、真实 Screen 头静态断言、目标机 screen 服务、`vkCreateScreenSurfaceQNX`、swapchain/present 均 **NOT RUN**；P7–P10 仍为 PLANNED。
+
 ## 工具 PAL 最终总审唯一 fix wave（2026-12-04）
 
 - **Critical**：Win32 `platform_file_size` 不再用返回链接自身属性的 `GetFileAttributesExA`，改为 `CreateFileA` 默认跟随 reparse point、完整共享与 `FILE_FLAG_BACKUP_SEMANTICS`，再以 `GetFileInformationByHandle` 拒绝目录、`GetFileSizeEx` 取得目标大小；所有取得句柄后的失败路径关闭句柄，公共签名和参数边界不变。

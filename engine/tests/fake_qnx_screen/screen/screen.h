@@ -39,7 +39,8 @@ enum {
 
 enum {
     SCREEN_USAGE_READ = 1 << 1,
-    SCREEN_USAGE_WRITE = 1 << 2
+    SCREEN_USAGE_WRITE = 1 << 2,
+    SCREEN_USAGE_VULKAN = 1 << 12
 };
 
 enum {

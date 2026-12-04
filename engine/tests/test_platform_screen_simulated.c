@@ -2,29 +2,80 @@
 
 /* QNX Screen window layer (window_screen.c) compiled on the host against a
  * fake Screen SDK (tests/fake_qnx_screen): checks the fixed-fullscreen
- * window-mode contract (FS2/FS4) without a QNX target. */
+ * window-mode contract (FS2/FS4), the cancellable close and the input
+ * contract without a QNX target. */
 
 #include "platform/platform.h"
 
 #include <screen/screen.h>
 
 #include <stdlib.h>
+#include <string.h>
+#include <sys/keycodes.h>
 
 struct _screen_context { int unused; };
 struct _screen_window { int size[2]; int visible; };
-struct _screen_event { int unused; };
+struct _screen_event {
+    int type;
+    int pos[2];
+    int buttons;
+    int wheel;
+    int sym;
+    int flags;
+};
 
+typedef struct ScriptedScreenEvent {
+    int type;
+    int pos[2];
+    int buttons;
+    int wheel;
+    int sym;
+    int flags;
+} ScriptedScreenEvent;
+
+#define FAKE_SCREEN_QUEUE_CAPACITY 16
+
+enum {
+    FAKE_SCREEN_FAIL_NONE = 0,
+    FAKE_SCREEN_FAIL_SIZE,
+    FAKE_SCREEN_FAIL_FORMAT,
+    FAKE_SCREEN_FAIL_USAGE,
+    FAKE_SCREEN_FAIL_FLUSH
+};
+
+static int g_fail_point = FAKE_SCREEN_FAIL_NONE;
+static int g_last_usage = 0;
+static int g_context_count = 0;
 static int g_window_count = 0;
+static int g_event_count = 0;
+static ScriptedScreenEvent g_queue[FAKE_SCREEN_QUEUE_CAPACITY];
+static int g_queue_head = 0;
+static int g_queue_tail = 0;
+
+static void fake_screen_reset(void)
+{
+    g_fail_point = FAKE_SCREEN_FAIL_NONE;
+    g_last_usage = 0;
+    g_queue_head = 0;
+    g_queue_tail = 0;
+}
+
+static void fake_screen_push(ScriptedScreenEvent event)
+{
+    if (g_queue_tail < FAKE_SCREEN_QUEUE_CAPACITY) g_queue[g_queue_tail++] = event;
+}
 
 int screen_create_context(screen_context_t *pctx, int flags)
 {
     (void)flags;
     *pctx = calloc(1, sizeof(**pctx));
+    if (*pctx != NULL) g_context_count++;
     return *pctx != NULL ? 0 : -1;
 }
 
 int screen_destroy_context(screen_context_t ctx)
 {
+    if (ctx != NULL) g_context_count--;
     free(ctx);
     return 0;
 }
@@ -33,7 +84,7 @@ int screen_flush_context(screen_context_t ctx, int flags)
 {
     (void)ctx;
     (void)flags;
-    return 0;
+    return g_fail_point == FAKE_SCREEN_FAIL_FLUSH ? -1 : 0;
 }
 
 int screen_create_window(screen_window_t *pwin, screen_context_t ctx)
@@ -53,6 +104,11 @@ int screen_destroy_window(screen_window_t win)
 
 int screen_set_window_property_iv(screen_window_t win, int pname, const int *param)
 {
+    if ((pname == SCREEN_PROPERTY_SIZE && g_fail_point == FAKE_SCREEN_FAIL_SIZE) ||
+        (pname == SCREEN_PROPERTY_FORMAT && g_fail_point == FAKE_SCREEN_FAIL_FORMAT) ||
+        (pname == SCREEN_PROPERTY_USAGE && g_fail_point == FAKE_SCREEN_FAIL_USAGE))
+        return -1;
+    if (pname == SCREEN_PROPERTY_USAGE) g_last_usage = param[0];
     if (pname == SCREEN_PROPERTY_SIZE) {
         win->size[0] = param[0];
         win->size[1] = param[1];
@@ -73,11 +129,13 @@ int screen_get_window_property_iv(screen_window_t win, int pname, int *param)
 int screen_create_event(screen_event_t *pev)
 {
     *pev = calloc(1, sizeof(**pev));
+    if (*pev != NULL) g_event_count++;
     return *pev != NULL ? 0 : -1;
 }
 
 int screen_destroy_event(screen_event_t ev)
 {
+    if (ev != NULL) g_event_count--;
     free(ev);
     return 0;
 }
@@ -85,17 +143,49 @@ int screen_destroy_event(screen_event_t ev)
 int screen_get_event(screen_context_t ctx, screen_event_t ev, unsigned long long timeout)
 {
     (void)ctx;
-    (void)ev;
     (void)timeout;
+    memset(ev, 0, sizeof(*ev));
+    if (g_queue_head < g_queue_tail) {
+        const ScriptedScreenEvent *next = &g_queue[g_queue_head++];
+        ev->type = next->type;
+        ev->pos[0] = next->pos[0];
+        ev->pos[1] = next->pos[1];
+        ev->buttons = next->buttons;
+        ev->wheel = next->wheel;
+        ev->sym = next->sym;
+        ev->flags = next->flags;
+    }
     return 0;
 }
 
 int screen_get_event_property_iv(screen_event_t ev, int pname, int *param)
 {
-    (void)ev;
-    if (pname != SCREEN_PROPERTY_TYPE) return -1;
-    param[0] = SCREEN_EVENT_NONE;
-    return 0;
+    switch (pname) {
+    case SCREEN_PROPERTY_TYPE: param[0] = ev->type; return 0;
+    case SCREEN_PROPERTY_POSITION:
+        param[0] = ev->pos[0];
+        param[1] = ev->pos[1];
+        return 0;
+    case SCREEN_PROPERTY_BUTTONS: param[0] = ev->buttons; return 0;
+    case SCREEN_PROPERTY_MOUSE_WHEEL: param[0] = ev->wheel; return 0;
+    case SCREEN_PROPERTY_SYM: param[0] = ev->sym; return 0;
+    case SCREEN_PROPERTY_FLAGS: param[0] = ev->flags; return 0;
+    default: return -1;
+    }
+}
+
+static Platform *screen_create_default(void)
+{
+    const PlatformConfig config = {.width = 640, .height = 360, .title = "Break QNX Screen"};
+    fake_screen_reset();
+    return platform_create(&config);
+}
+
+static void assert_no_live_handles(void)
+{
+    ASSERT_EQ(g_context_count, 0);
+    ASSERT_EQ(g_window_count, 0);
+    ASSERT_EQ(g_event_count, 0);
 }
 
 TEST(screen_window_is_fixed_borderless_fullscreen)
@@ -146,8 +236,136 @@ TEST(screen_window_mode_null_safety)
     platform_toggle_fullscreen(NULL);
 }
 
+TEST(screen_close_is_cancellable)
+{
+    Platform *platform = screen_create_default();
+
+    ASSERT_NOT_NULL(platform);
+    fake_screen_push((ScriptedScreenEvent){.type = SCREEN_EVENT_CLOSE});
+    ASSERT_EQ(platform_poll(platform), PLATFORM_EVENT_QUIT);
+    ASSERT_EQ(platform_poll(platform), PLATFORM_EVENT_QUIT);
+    platform_cancel_close(platform);
+    ASSERT_EQ(platform_poll(platform), PLATFORM_EVENT_NONE);
+    fake_screen_push((ScriptedScreenEvent){.type = SCREEN_EVENT_CLOSE});
+    ASSERT_EQ(platform_poll(platform), PLATFORM_EVENT_QUIT);
+    platform_cancel_close(platform);
+    ASSERT_EQ(platform_poll(platform), PLATFORM_EVENT_NONE);
+    platform_cancel_close(NULL);
+    platform_destroy(platform);
+    assert_no_live_handles();
+}
+
+TEST(screen_close_still_drains_later_events)
+{
+    Platform *platform = screen_create_default();
+    InputState *input;
+
+    ASSERT_NOT_NULL(platform);
+    input = platform_input(platform);
+    ASSERT_NOT_NULL(input);
+    fake_screen_push((ScriptedScreenEvent){.type = SCREEN_EVENT_CLOSE});
+    fake_screen_push((ScriptedScreenEvent){.type = SCREEN_EVENT_KEYBOARD,
+                                           .sym = KEYCODE_ESCAPE,
+                                           .flags = KEY_SYM_VALID | KEY_DOWN});
+    fake_screen_push((ScriptedScreenEvent){.type = SCREEN_EVENT_POINTER,
+                                           .pos = {7, 9}});
+    ASSERT_EQ(platform_poll(platform), PLATFORM_EVENT_QUIT);
+    ASSERT_TRUE(input_key_down(input, 256));
+    ASSERT_FLOAT_EQ(input->mouse_x, 7.0f, 0.001f);
+    ASSERT_EQ(g_queue_head, g_queue_tail);
+    platform_cancel_close(platform);
+    ASSERT_EQ(platform_poll(platform), PLATFORM_EVENT_NONE);
+    platform_destroy(platform);
+    assert_no_live_handles();
+}
+
+TEST(screen_window_title_is_unsupported)
+{
+    Platform *platform = screen_create_default();
+
+    ASSERT_NOT_NULL(platform);
+    ASSERT_FALSE(platform_set_window_title(platform, "Break QNX Screen"));
+    ASSERT_FALSE(platform_set_window_title(platform, NULL));
+    ASSERT_FALSE(platform_set_window_title(NULL, "Break QNX Screen"));
+    platform_destroy(platform);
+}
+
+TEST(screen_pointer_and_keyboard_reach_input_state)
+{
+    Platform *platform = screen_create_default();
+    InputState *input;
+
+    ASSERT_NOT_NULL(platform);
+    ASSERT_NOT_NULL(platform_input_extended(platform));
+    ASSERT_TRUE(platform_input_extended(NULL) == NULL);
+    ASSERT_TRUE(platform_input(NULL) == NULL);
+    input = platform_input(platform);
+    ASSERT_NOT_NULL(input);
+    fake_screen_push((ScriptedScreenEvent){.type = SCREEN_EVENT_POINTER,
+                                           .pos = {12, 34},
+                                           .buttons = SCREEN_LEFT_MOUSE_BUTTON,
+                                           .wheel = 2});
+    fake_screen_push((ScriptedScreenEvent){.type = SCREEN_EVENT_KEYBOARD,
+                                           .sym = KEYCODE_ESCAPE,
+                                           .flags = KEY_SYM_VALID | KEY_DOWN});
+    ASSERT_EQ(platform_poll(platform), PLATFORM_EVENT_NONE);
+    ASSERT_FLOAT_EQ(input->mouse_x, 12.0f, 0.001f);
+    ASSERT_FLOAT_EQ(input->mouse_y, 34.0f, 0.001f);
+    ASSERT_FLOAT_EQ(input->scroll_dy, 2.0f, 0.001f);
+    ASSERT_TRUE(input_key_down(input, INPUT_MOUSE_LEFT));
+    ASSERT_TRUE(input_key_down(input, 256));
+    fake_screen_push((ScriptedScreenEvent){.type = SCREEN_EVENT_KEYBOARD,
+                                           .sym = KEYCODE_ESCAPE,
+                                           .flags = KEY_SYM_VALID});
+    ASSERT_EQ(platform_poll(platform), PLATFORM_EVENT_NONE);
+    ASSERT_FALSE(input_key_down(input, 256));
+    platform_destroy(platform);
+    assert_no_live_handles();
+}
+
+TEST(screen_property_failure_cleans_up)
+{
+    const PlatformConfig config = {.width = 640, .height = 360, .title = "Break QNX Screen"};
+    static const int fail_points[] = {
+        FAKE_SCREEN_FAIL_SIZE, FAKE_SCREEN_FAIL_FORMAT,
+        FAKE_SCREEN_FAIL_USAGE, FAKE_SCREEN_FAIL_FLUSH
+    };
+
+    for (size_t i = 0; i < sizeof(fail_points) / sizeof(fail_points[0]); i++) {
+        Platform *platform;
+        fake_screen_reset();
+        g_fail_point = fail_points[i];
+        platform = platform_create(&config);
+        ASSERT_TRUE(platform == NULL);
+        assert_no_live_handles();
+    }
+    fake_screen_reset();
+}
+
+TEST(screen_window_usage_matches_build)
+{
+    Platform *platform = screen_create_default();
+
+    ASSERT_NOT_NULL(platform);
+    ASSERT_TRUE((g_last_usage & SCREEN_USAGE_READ) != 0);
+    ASSERT_TRUE((g_last_usage & SCREEN_USAGE_WRITE) != 0);
+#if defined(ENGINE_VULKAN)
+    ASSERT_TRUE((g_last_usage & SCREEN_USAGE_VULKAN) != 0);
+#else
+    ASSERT_TRUE((g_last_usage & SCREEN_USAGE_VULKAN) == 0);
+#endif
+    platform_destroy(platform);
+    assert_no_live_handles();
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(screen_window_is_fixed_borderless_fullscreen);
     RUN_TEST(screen_start_fullscreen_is_the_same_fixed_mode);
     RUN_TEST(screen_window_mode_null_safety);
+    RUN_TEST(screen_close_is_cancellable);
+    RUN_TEST(screen_close_still_drains_later_events);
+    RUN_TEST(screen_window_title_is_unsupported);
+    RUN_TEST(screen_pointer_and_keyboard_reach_input_state);
+    RUN_TEST(screen_property_failure_cleans_up);
+    RUN_TEST(screen_window_usage_matches_build);
 TEST_MAIN_END()
