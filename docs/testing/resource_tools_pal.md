@@ -2,9 +2,9 @@
 
 ## 性质与范围
 
-本文件记录 `test_packer_roundtrip`、`test_packer_write_failure` 与原生 Windows 专用的 `test_packer_windows_file_symlink` 对现有工具行为的 characterization 约束，以及 Task 2 复用 `platform_file_size` 的纯重构验证。Task 1 在建立回归时没有修改 `engine/tools/packer.c` 或 `engine/tools/verify_pak.c`；Task 2 只迁移大小查询与 orphan 源文件分类，不定义新行为，也不迁移 `scan_dir` / `verify_dir`。
+本文件记录 `test_packer_roundtrip`、`test_packer_write_failure` 与原生 Windows 专用的 `test_packer_windows_file_symlink` 对现有工具行为的 characterization 约束、Task 2 复用 `platform_file_size` 的纯重构验证，以及 Task 3 收口 `PlatformAtomicWriter` 带来的 0600 权限安全收紧和持久化语义。Task 1 在建立回归时没有修改 `engine/tools/packer.c` 或 `engine/tools/verify_pak.c`；Task 2 只迁移大小查询与 orphan 源文件分类，不定义新行为，也不迁移 `scan_dir` / `verify_dir`。Task 3 不是纯重构。
 
-Task 1 BASE 为 `a5cc340afc3ea689ddcb61968bf5f4e76778c668`，Task 2 BASE 为 `b6fa28d2f5beb1f608e94f8d3f637cc13f5d625f`。既有普通全套选择基线为 **487 selected、483 PASS、4 documented SKIP、0 FAIL**；这是 Task 1 开始时的已知基线，不是这两个任务重新运行全套得到的结果，也不与下方的聚焦结果混算。
+Task 1 BASE 为 `a5cc340afc3ea689ddcb61968bf5f4e76778c668`，Task 2 BASE 为 `b6fa28d2f5beb1f608e94f8d3f637cc13f5d625f`，Task 3 BASE 为 `67f509f50319be9d799fba8117c0833c82457181`。既有普通全套选择基线为 **487 selected、483 PASS、4 documented SKIP、0 FAIL**；这是 Task 1 开始时的已知基线，不是这些任务重新运行全套得到的结果，也不与下方的聚焦结果混算。
 
 ## 固定的行为
 
@@ -73,3 +73,49 @@ ctest --test-dir build-tools-pal-normal --output-on-failure --no-tests=error -j3
 变异前 `platform_fs.c` blob hash 为 `45b9be1f182cddd95bdcfca5bd4f9958a4a0a553`，逐字恢复后相同，`git diff --exit-code -- engine/src/platform/platform_fs.c` 为空；`packer.c` / `verify_pak.c` hash 也分别保持 `043b46cf5fd1ddca96b5a6d4b58d78d9c17dc5e6` / `63613f121bfabca5a7229392ef30d1596a0b406a`。变异未进入产品提交；恢复重建后的聚焦测试为 3/3 PASS。
 
 本机证据仍限于 Linux native POSIX；原生 Windows junction、文件链接权限分支和 Win32 非目录运行为 **NOT RUN**，不由 POSIX 结果替代。
+
+## Task 3：原子输出与 0600 安全收紧（2026-12-04）
+
+### 真实行为 RED
+
+Task 3 从 `67f509f50319be9d799fba8117c0833c82457181` 开始，Task 1/2 提交均保留。未修改产品代码前先 configure、构建四个 target 并运行三项聚焦 CTest，结果为 **3 selected、3 PASS、0 FAIL、0 SKIP**。
+
+随后在独立 scratch 目录中实际执行旧 packer，子进程设置 `umask 022`，用 `stat -c %a` 读取新输出：
+
+```bash
+umask 022
+./build-tools-pal-normal/packer <scratch>/out.pak <scratch>/src/empty.bin
+stat -c '%a' <scratch>/out.pak
+# 644；新合同要求 600
+```
+
+把同一行为加入 roundtrip 后，在旧 packer 上单独运行 `test_packer_roundtrip` 得到真实 **RED**：实际模式字符串为 `-rw-r--r--`，测试明确报告 `fresh pak under umask 022 must be POSIX 0600`。因此本任务包含从 0644 到 0600 的明确安全收紧，不声称纯重构。
+
+### 输出收口与持久化边界
+
+`packer` 的 header、entry table、name table 与 payload 全部改用 `PlatformAtomicWriter`。`write_file_data` 的输出参数为 `PlatformAtomicWriter *`；Windows 输入仍使用 mmap，POSIX 输入仍按 64 KiB `fread` 分块。任一 writer write 返回 false 都立即走 abort；payload 路径在返回主函数 abort 前先关闭 mmap/文件输入资源。open 使用 diagnostic 形式，诊断记录首个 PAL 错误步骤，并在临时名已分配时包含实际临时路径。
+
+输出仍先经过历史 `MAX_PATH_LEN + 8`（268 字节）临时路径容量检查，但以 `.tmpXXXXXX` 计算所需空间，PAL 的更大路径容量不会放宽工具合同。实际临时文件由 PAL 在同目录唯一创建，不再是固定 `output.pak.tmp`。roundtrip 继续用 `${output}.tmp*` glob，RLIMIT helper 继续以 `limited.pak.tmp` 前缀扫描，二者都覆盖唯一后缀并拒绝所有残留。
+
+commit 使用三态 `commit_status`，writer 在所有 commit 结果下都只消费一次：
+
+- 仅 `PLATFORM_ATOMIC_SUCCESS_DURABLE` 打印 Packed 并返回成功。
+- `PLATFORM_ATOMIC_NOT_COMMITTED_TARGET_UNCHANGED` 非零退出并明确报告 previous target unchanged。
+- `PLATFORM_ATOMIC_RENAMED_DURABILITY_UNKNOWN` 非零退出并明确报告目标已 replaced、directory durability unknown；不声称旧目标保留，不二次 abort，也不回滚 rename。
+
+### GREEN、故障注入与变异恢复
+
+实现后及变异恢复后均重建四个 target，并运行：
+
+```bash
+cmake --build build-tools-pal-normal --parallel 3 --target \
+  packer verify_pak test_packer_write_failure test_platform_fs_write
+ctest --test-dir build-tools-pal-normal --output-on-failure --no-tests=error -j3 \
+  -R '^(test_packer_roundtrip|test_packer_write_failure|test_platform_fs_write)$'
+```
+
+两轮结果均为 **3 selected、3 PASS、0 FAIL、0 SKIP**。其中 roundtrip 实际运行 umask 022 0600、POSIX 链接、长输入路径、扫描前 OLD 保留、已有目录替换失败和 tmp 清理；write_failure 实际运行 RLIMIT_FSIZE、payload 诊断、OLD 保留及 tmp 清理；`test_platform_fs_write` 的 file fsync、rename 和 directory fsync 故障注入继续通过，三态结果及 rename 后新内容可见性由该 PAL 测试验证。
+
+敏感性变异前 `packer.c` blob hash 为 `b820eab15a4924986adc53809d5389981656d64b`。临时把 POSIX payload 的 writer write 返回值丢弃后，`test_packer_write_failure` 按预期 **RED**：PAL 最终在 commit 返回未提交，但 helper 正确拒绝缺少 `failed to write data` payload 诊断的运行。恢复原检查后 blob hash 逐字相同，重建并恢复上述 **3/3 PASS**；变异未进入提交。
+
+本任务没有迁移递归扫描、改变 Task 2 大小查询、修改 PAK 格式或链接整个 engine。Linux native POSIX 为实际运行证据；原生 Windows 的 mmap 输入读取、writer 输出、junction、文件链接及 Win32 commit 分支均为 **NOT RUN**，等待 native Windows CI，不由 POSIX 结果替代。普通全套 487 项基线也未在本任务重跑。

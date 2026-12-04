@@ -1389,6 +1389,20 @@ Cocoa 测试直接断言 `NSWindow` 的全屏样式、屏幕矩形、窗口层�
 - 最多 4096 个文件
 - 递归扫描目录
 
+POSIX 下新建或原子替换的 PAK 输出权限为 **0600**，不受调用者 `umask`（包括
+`umask 022`）放宽；这是相对旧实现 0644 输出的安全收紧。packer 通过
+`PlatformAtomicWriter` 在目标同目录写入唯一的 `output.pak.tmpXXXXXX` 临时文件，
+不会复用固定 `.tmp` 名称；历史的 268 字节临时路径容量检查仍然保留。header、entry
+table、name table 和 payload 的每次写入都必须成功，否则立即中止 writer 并清理临时
+输出。
+
+packer 只有收到 `PLATFORM_ATOMIC_SUCCESS_DURABLE` 才报告成功。POSIX 下该状态表示文件
+`fsync`、关闭、原子替换及目录 `fsync` 全部完成。替换前失败会报告旧目标未变；
+若替换已经完成、但目录持久化步骤失败，则报告目标**已替换而目录持久性未知**并非零
+退出，不能声称旧目标仍保留，也不会再次 abort 或回滚已替换目标。Win32 继续使用 PAL
+的 `MoveFileExA(..., MOVEFILE_WRITE_THROUGH)` 分支，其实机证据边界见
+`docs/testing/resource_tools_pal.md`。
+
 ### 5.2 着色器编译（Vulkan）
 Vulkan 着色器需要 SPIR-V 编译：
 ```bash

@@ -214,9 +214,9 @@ static void scan_dir(const char *base_dir, const char *rel_prefix) {
 #endif
 }
 
-/* Write a single file's data to the output stream.
+/* Write a single file's data through the atomic output writer.
  * On Windows, uses memory-mapped I/O for zero-copy. */
-static int write_file_data(const char *path, u32 size, FILE *out) {
+static int write_file_data(const char *path, u32 size, PlatformAtomicWriter *out) {
     if (size == 0) return 1; /* nothing to write for empty files */
 
 #ifdef _WIN32
@@ -245,8 +245,7 @@ static int write_file_data(const char *path, u32 size, FILE *out) {
         return 0;
     }
 
-    /* R164: Check fwrite return value to detect disk-full errors. */
-    if (fwrite(data, 1, size, out) != size) {
+    if (!platform_atomic_writer_write(out, data, size)) {
         fprintf(stderr, "ERROR: failed to write data for '%s' (disk full?)\n", path);
         UnmapViewOfFile(data);
         CloseHandle(hMap);
@@ -274,8 +273,7 @@ static int write_file_data(const char *path, u32 size, FILE *out) {
             fclose(fp);
             return 0;
         }
-        /* R164: Check fwrite return value to detect disk-full errors. */
-        if (fwrite(buf, 1, chunk, out) != chunk) {
+        if (!platform_atomic_writer_write(out, buf, chunk)) {
             fprintf(stderr, "ERROR: failed to write data for '%s' (disk full?)\n", path);
             fclose(fp);
             return 0;
@@ -295,6 +293,18 @@ static const char *basename_of(const char *path) {
     if (bslash && (!name || bslash > name))
         name = bslash;
     return name ? name + 1 : path;
+}
+
+static void report_atomic_diagnostic(const PlatformAtomicWriterDiagnostic *diagnostic) {
+    if (!diagnostic->step) return;
+    fprintf(stderr,
+            "ERROR: atomic output step '%s' failed (temporary='%s', target='%s', "
+            "raw=%lld, os_error=%llu, errno=%d, got=%llu, expected=%llu)\n",
+            diagnostic->step, diagnostic->temporary_path, diagnostic->target_path,
+            (long long)diagnostic->raw_result,
+            (unsigned long long)diagnostic->os_error, diagnostic->crt_error,
+            (unsigned long long)diagnostic->got,
+            (unsigned long long)diagnostic->expected);
 }
 
 int main(int argc, char **argv) {
@@ -347,58 +357,57 @@ int main(int argc, char **argv) {
         total_offset += g_entries[i].size;
     }
 
-    /* Write "<output>.tmp" and rename it over the output only when every
-     * byte made it, so a failed run never leaves a truncated pak behind or
-     * destroys the previous one. */
+    /* Keep the historical 268-byte temporary-path capacity even though the PAL
+     * accepts longer paths. The PAL creates the actual unique .tmpXXXXXX name. */
     char tmp_path[MAX_PATH_LEN + 8];
-    if (!check_path_len(snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", output),
+    if (!check_path_len(snprintf(tmp_path, sizeof(tmp_path), "%s.tmpXXXXXX", output),
                         sizeof(tmp_path), "output"))
         return 1;
-    FILE *out = fopen(tmp_path, "wb");
+
+    PlatformAtomicWriterDiagnostic diagnostic;
+    PlatformAtomicWriter *out = platform_atomic_writer_open_diagnostic(output, &diagnostic);
     if (!out) {
-        fprintf(stderr, "ERROR: cannot create '%s'\n", tmp_path);
+        fprintf(stderr, "ERROR: cannot create temporary output for '%s'; "
+                "previous target unchanged\n", output);
+        report_atomic_diagnostic(&diagnostic);
         return 1;
     }
 
-    /* R164: Check fwrite return values to detect disk-full / I/O errors. */
     u32 magic = PAK_MAGIC;
     u32 version = 1;
-    int write_ok = 1;
-    write_ok &= (fwrite(&magic, 4, 1, out) == 1);
-    write_ok &= (fwrite(&version, 4, 1, out) == 1);
-    write_ok &= (fwrite(&g_entry_count, 4, 1, out) == 1);
-    write_ok &= (fwrite(&g_name_size, 4, 1, out) == 1);
-    write_ok &= (fwrite(g_entries, sizeof(PakEntry), g_entry_count, out) == g_entry_count);
-    write_ok &= (fwrite(g_names, 1, g_name_size, out) == g_name_size);
-    if (!write_ok) {
+    if (!platform_atomic_writer_write(out, &magic, 4) ||
+        !platform_atomic_writer_write(out, &version, 4) ||
+        !platform_atomic_writer_write(out, &g_entry_count, 4) ||
+        !platform_atomic_writer_write(out, &g_name_size, 4) ||
+        !platform_atomic_writer_write(out, g_entries,
+                                      (usize)sizeof(PakEntry) * g_entry_count) ||
+        !platform_atomic_writer_write(out, g_names, g_name_size)) {
         fprintf(stderr, "ERROR: failed to write PAK header (disk full?)\n");
-        fclose(out);
-        remove(tmp_path);
+        platform_atomic_writer_abort(out);
+        report_atomic_diagnostic(&diagnostic);
         return 1;
     }
 
     for (u32 i = 0; i < g_entry_count; i++) {
         if (!write_file_data(g_paths[i], g_entries[i].size, out)) {
-            fclose(out);
-            remove(tmp_path);
+            platform_atomic_writer_abort(out);
+            report_atomic_diagnostic(&diagnostic);
             return 1;
         }
     }
 
-    int flush_rc = fflush(out);
-    int close_rc = fclose(out);
-    if (flush_rc != 0 || close_rc != 0) {
-        fprintf(stderr, "ERROR: failed to flush '%s' (disk full?)\n", tmp_path);
-        remove(tmp_path);
-        return 1;
-    }
-#ifdef _WIN32
-    if (!MoveFileExA(tmp_path, output, MOVEFILE_REPLACE_EXISTING)) {
-#else
-    if (rename(tmp_path, output) != 0) {
-#endif
-        fprintf(stderr, "ERROR: cannot replace '%s'\n", output);
-        remove(tmp_path);
+    PlatformAtomicCommitResult committed = platform_atomic_writer_commit_status(out);
+    if (committed != PLATFORM_ATOMIC_SUCCESS_DURABLE) {
+        if (committed == PLATFORM_ATOMIC_NOT_COMMITTED_TARGET_UNCHANGED) {
+            fprintf(stderr, "ERROR: could not commit '%s'; previous target unchanged\n",
+                    output);
+        } else if (committed == PLATFORM_ATOMIC_RENAMED_DURABILITY_UNKNOWN) {
+            fprintf(stderr, "ERROR: replaced '%s', but directory durability is unknown\n",
+                    output);
+        } else {
+            fprintf(stderr, "ERROR: could not commit '%s'; target state unknown\n", output);
+        }
+        report_atomic_diagnostic(&diagnostic);
         return 1;
     }
     printf("Packed %u files into '%s' (%llu bytes)\n",

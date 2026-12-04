@@ -92,10 +92,32 @@ else()
     message(STATUS "POSIX or native Windows link contracts: NOT RUN on this target/host")
 endif()
 
-execute_process(COMMAND ${TOOL_RUNNER} "${PACKER}" "${WORK}/out.pak" "${WORK}/src"
-                RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
-if(NOT rc EQUAL 0)
-    message(FATAL_ERROR "packer failed (${rc}): ${out}${err}")
+if(TARGET_POSIX)
+    # A fresh pak is private regardless of the caller's umask. This is an
+    # intentional tightening from the historical fopen-based 0644 output.
+    execute_process(COMMAND /bin/sh -c "umask 022; exec \"$@\"" packer-umask-022
+                            ${TOOL_RUNNER} "${PACKER}" "${WORK}/out.pak" "${WORK}/src"
+                    RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+    if(NOT rc EQUAL 0)
+        message(FATAL_ERROR "packer failed under umask 022 (${rc}): ${out}${err}")
+    endif()
+    execute_process(COMMAND ls -ld "${WORK}/out.pak"
+                    RESULT_VARIABLE mode_rc OUTPUT_VARIABLE mode_out ERROR_VARIABLE mode_err)
+    if(NOT mode_rc EQUAL 0)
+        message(FATAL_ERROR "could not inspect fresh pak permissions: ${mode_err}")
+    endif()
+    string(SUBSTRING "${mode_out}" 0 10 output_mode)
+    if(NOT output_mode STREQUAL "-rw-------")
+        message(FATAL_ERROR
+            "fresh pak under umask 022 must be POSIX 0600, got '${output_mode}': ${mode_out}")
+    endif()
+    message(STATUS "POSIX umask 022 fresh-output 0600 contract: RUN")
+else()
+    execute_process(COMMAND ${TOOL_RUNNER} "${PACKER}" "${WORK}/out.pak" "${WORK}/src"
+                    RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+    if(NOT rc EQUAL 0)
+        message(FATAL_ERROR "packer failed (${rc}): ${out}${err}")
+    endif()
 endif()
 verify_exact_entries("${WORK}/out.pak" "${WORK}/src" "${expected_entries}")
 
