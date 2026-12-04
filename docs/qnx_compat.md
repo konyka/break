@@ -376,3 +376,7 @@ P6b 补齐设计规格 §P6 在 master 上剩余的五项，参考 `origin/feat/
 #### 独立评审修复
 
 独立评审无 Critical。Important：其他窗口句柄泄漏已修复——假 SDK 改为对其他窗口每次查询分配需释放的新句柄后，`screen_input_from_other_windows_is_ignored` 等用例在 `g_window_count != 0` 处 RED，修复后 focused 27/27 GREEN；manager close 改述为项目私有协议；句柄同一性假设列入 NOT RUN 首项。Minor：headless 开关辅助函数仅在 QNX+Screen 编译，并注明只应在启动前设置环境变量。未加入来源查询失败的调试日志，因为宿主模拟目标不链接日志模块。显示器列表 64 项上限下的热插拔竞争、旋转显示器 PHYSICAL_SIZE 回退与 `platform_get_dpi` 查询成本保留为已知限制。
+
+#### 原生 CI
+
+评审修复后的 `70899431` 经一次性验证分支 `qnx-p6b-validation`（只额外一条 workflow 触发提交，不进入主线）运行 CI run `47402746030`：**25 success、3 skipped、0 failure**。Windows MSVC、Clang、Clang ASan、MinGW、win32 native surface，Linux 全部 lane，macOS native Metal、Cocoa + MoltenVK、Redis、Snowflake 以及 iOS build-only 均 success；三个 skipped 与主线相同。本地 normal 全量 518/518（4 个既有 SKIP），ASan、UBSan focused 各 27/27。`master` 以 fast-forward 前进到 `70899431`。

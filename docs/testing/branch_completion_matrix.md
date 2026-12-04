@@ -241,3 +241,9 @@ exit 0；**8 PASS、0 SKIP、0 FAIL、0 Not Run**，总测试时间 149.08 秒�
 - `55c4949d8992` 的 Screen/WSI 部分及 `6c3efb7e7853`、`678797648ae3` 中属于 P6 的 Screen 窗口与 Vulkan 配置门部分，已由 `c6b9da64` 与评审修复 `6a2738da` 在主线重实现，并以普通 merge 合入 `master`。
 - 证据：本地 normal 全量 509/509（4 个既有 SKIP），ASan/UBSan 相关 24/24；原生 CI run `47384304211` 23 success，run `47388358337` 补齐 macOS MoltenVK 与 iOS success（详见 `docs/qnx_compat.md` §12.y）。
 - `feat/qnx-compat` 远端分支继续保留：P7（myui Screen PAL）、P8（post/recovery）、P9（shaderc 与工具链）、P10（收据重写）仍为 PLANNED；真实 QNX SDP/qcc/目标机 NOT RUN。
+
+## QNX P6b 合入（2026-12-05）
+
+- P6 剩余项（输入/关闭来源过滤与外窗句柄释放、项目私有 manager close、resize→WSI、显示器与 DPI、`BREAK_VK_HEADLESS_SURFACE` 显式开关）由 `5f263fee`、`879f1a36`、`20d2279c`、`50be5a06`、`c3186e3a` 与评审修复 `70899431` 重实现，`master` 以 fast-forward 合入。
+- 证据：本地 normal 518/518（4 个既有 SKIP），ASan/UBSan focused 27/27；原生 CI run `47402746030` 25 success、3 skipped、0 failure。
+- 真实 QNX 仍 NOT RUN；首要目标机核对项是事件 `SCREEN_PROPERTY_WINDOW` 对本窗口是否返回同一句柄（见 `docs/qnx_compat.md` §12.z）。
