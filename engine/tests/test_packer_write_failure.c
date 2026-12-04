@@ -14,6 +14,11 @@
 
 #define TEST_PATH_CAP 4096
 #define INPUT_SIZE 8192u
+#define CHILD_STDERR_CAP 16384u
+#define CHILD_SIGNAL_SETUP_FAILED 120
+#define CHILD_RLIMIT_SETUP_FAILED 121
+#define CHILD_DUP2_SETUP_FAILED 122
+#define CHILD_EXEC_FAILED 127
 
 static int path_join(char *out, size_t cap, const char *dir, const char *name) {
     int written = snprintf(out, cap, "%s/%s", dir, name);
@@ -89,11 +94,47 @@ static int scan_tmp_files(const char *work, const char *prefix, int remove_files
     return found;
 }
 
+static int read_all_stderr(int fd, char *text, size_t cap) {
+    char chunk[512];
+    size_t used = 0;
+    int overflow = 0;
+    for (;;) {
+        ssize_t count = read(fd, chunk, sizeof(chunk));
+        if (count > 0) {
+            size_t amount = (size_t)count;
+            size_t available = cap - 1u - used;
+            if (amount > available) {
+                amount = available;
+                overflow = 1;
+            }
+            memcpy(text + used, chunk, amount);
+            used += amount;
+        } else if (count == 0) {
+            break;
+        } else if (errno != EINTR) {
+            perror("read child stderr");
+            text[used] = '\0';
+            close(fd);
+            return -1;
+        }
+    }
+    text[used] = '\0';
+    if (close(fd) != 0) {
+        perror("close child stderr");
+        return -1;
+    }
+    return overflow ? -1 : 0;
+}
+
 int main(int argc, char **argv) {
     unsigned char input_data[INPUT_SIZE];
     char input[TEST_PATH_CAP];
     char output[TEST_PATH_CAP];
     const char *tmp_prefix = "limited.pak.tmp";
+    int stderr_pipe[2];
+    char child_stderr[CHILD_STDERR_CAP];
+    int capture_rc;
+    int exit_code = -1;
     pid_t pid;
     pid_t waited;
     int status = 0;
@@ -120,24 +161,38 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    if (pipe(stderr_pipe) != 0) {
+        perror("pipe");
+        return 1;
+    }
     pid = fork();
     if (pid < 0) {
         perror("fork");
+        close(stderr_pipe[0]);
+        close(stderr_pipe[1]);
         return 1;
     }
     if (pid == 0) {
         struct rlimit limit = {64u, 64u};
         char *child_argv[4];
-        if (signal(SIGXFSZ, SIG_IGN) == SIG_ERR) _exit(120);
-        if (setrlimit(RLIMIT_FSIZE, &limit) != 0) _exit(121);
+        close(stderr_pipe[0]);
+        if (dup2(stderr_pipe[1], STDERR_FILENO) < 0) _exit(CHILD_DUP2_SETUP_FAILED);
+        close(stderr_pipe[1]);
+        if (signal(SIGXFSZ, SIG_IGN) == SIG_ERR) _exit(CHILD_SIGNAL_SETUP_FAILED);
+        if (setrlimit(RLIMIT_FSIZE, &limit) != 0) _exit(CHILD_RLIMIT_SETUP_FAILED);
         child_argv[0] = argv[1];
         child_argv[1] = output;
         child_argv[2] = input;
         child_argv[3] = NULL;
         execv(argv[1], child_argv);
-        _exit(127);
+        perror("execv");
+        _exit(CHILD_EXEC_FAILED);
     }
 
+    close(stderr_pipe[1]);
+    child_stderr[0] = '\0';
+    capture_rc = read_all_stderr(stderr_pipe[0], child_stderr, sizeof(child_stderr));
+    if (child_stderr[0]) fputs(child_stderr, stderr);
     do {
         waited = waitpid(pid, &status, 0);
     } while (waited < 0 && errno == EINTR);
@@ -153,8 +208,25 @@ int main(int argc, char **argv) {
             fprintf(stderr, "packer did not exit normally\n");
         }
         ok = 0;
-    } else if (WEXITSTATUS(status) == 0) {
-        fprintf(stderr, "packer reported success despite RLIMIT_FSIZE\n");
+    } else {
+        exit_code = WEXITSTATUS(status);
+        if (exit_code == 0) {
+            fprintf(stderr, "packer reported success despite RLIMIT_FSIZE\n");
+            ok = 0;
+        } else if (exit_code == CHILD_SIGNAL_SETUP_FAILED ||
+                   exit_code == CHILD_RLIMIT_SETUP_FAILED ||
+                   exit_code == CHILD_DUP2_SETUP_FAILED ||
+                   exit_code == CHILD_EXEC_FAILED) {
+            fprintf(stderr, "child setup/exec failed with reserved exit code %d\n", exit_code);
+            ok = 0;
+        }
+    }
+    if (capture_rc != 0) {
+        fprintf(stderr, "child stderr capture failed or overflowed\n");
+        ok = 0;
+    } else if (!strstr(child_stderr, "failed to write data")) {
+        fprintf(stderr, "child did not report the expected payload write failure (exit %d)\n",
+                exit_code);
         ok = 0;
     }
     if (!output_is_old(output)) {
@@ -169,6 +241,6 @@ int main(int argc, char **argv) {
         perror("fixture cleanup");
         return 1;
     }
-    puts("packer write failure: nonzero exit, OLD preserved, no tmp residue");
+    puts("packer write failure: payload diagnostic, nonzero exit, OLD preserved, no tmp residue");
     return 0;
 }

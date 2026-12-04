@@ -2993,6 +2993,19 @@ if(ENGINE_BUILD_TESTS)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_packer_roundtrip.cmake)
     set_tests_properties(test_packer_roundtrip PROPERTIES LABELS "headless;asset")
 
+    if(_packer_test_native_windows)
+        add_test(NAME test_packer_windows_file_symlink
+            COMMAND ${CMAKE_COMMAND}
+                -DPACKER=$<TARGET_FILE:packer>
+                -DVERIFY=$<TARGET_FILE:verify_pak>
+                -DWORK=${CMAKE_CURRENT_BINARY_DIR}/packer-windows-file-symlink
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_packer_windows_file_symlink.cmake)
+        set_tests_properties(test_packer_windows_file_symlink PROPERTIES
+            LABELS "headless;asset;platform_contract"
+            SKIP_RETURN_CODE 77
+            SKIP_REGULAR_EXPRESSION "PACKER_WINDOWS_FILE_SYMLINK_PRIVILEGE_SKIP")
+    endif()
+
     if(UNIX AND NOT CMAKE_CROSSCOMPILING)
         add_executable(test_packer_write_failure tests/test_packer_write_failure.c)
         add_test(NAME test_packer_write_failure
