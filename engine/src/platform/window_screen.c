@@ -44,6 +44,10 @@ _Static_assert(KEYCODE_DELETE == SCREEN_KEYMAP_PC(0xFF), "DELETE drifted");
 _Static_assert(KEYCODE_LEFT_SHIFT == SCREEN_KEYMAP_PC(0xE1), "LSHIFT drifted");
 _Static_assert(KEYCODE_LEFT_CTRL == SCREEN_KEYMAP_PC(0xE3), "LCTRL drifted");
 
+/* SCREEN_EVENT_MANAGER subtype a window manager sends to ask this window to
+ * close ('MYUC'); handled like SCREEN_EVENT_CLOSE, so it stays cancellable. */
+#define PLATFORM_SCREEN_MANAGER_CLOSE_SUBTYPE 0x4d595543
+
 struct Platform {
     screen_context_t ctx;
     screen_window_t  win;
@@ -51,7 +55,7 @@ struct Platform {
     InputState       input;
     InputExtended    input_extended;
     u32              width, height;
-    bool             close_requested;  /* SCREEN_EVENT_CLOSE (cancellable) */
+    bool             close_requested;  /* CLOSE / manager close (cancellable) */
     u64              media_generation;
     PlatformMediaContext media;
     PlatformWsiSurface   wsi;
@@ -215,6 +219,15 @@ PlatformEventResult platform_poll(Platform *p)
         case SCREEN_EVENT_CLOSE:
             if (screen_event_from_window(p)) p->close_requested = true;
             break;
+        case SCREEN_EVENT_MANAGER: {
+            int subtype = 0;
+            if (screen_event_from_window(p) &&
+                screen_get_event_property_iv(p->ev, SCREEN_PROPERTY_SUBTYPE,
+                                             &subtype) == 0 &&
+                subtype == PLATFORM_SCREEN_MANAGER_CLOSE_SUBTYPE)
+                p->close_requested = true;
+            break;
+        }
         case SCREEN_EVENT_POINTER:
             if (screen_event_from_window(p)) screen_apply_pointer(p);
             break;

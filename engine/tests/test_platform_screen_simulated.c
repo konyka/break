@@ -44,6 +44,7 @@ typedef struct ScriptedScreenEvent {
 } ScriptedScreenEvent;
 
 #define FAKE_SCREEN_QUEUE_CAPACITY 16
+#define FAKE_SCREEN_MANAGER_CLOSE 0x4d595543
 
 enum {
     FAKE_SCREEN_FAIL_NONE = 0,
@@ -395,6 +396,30 @@ TEST(screen_close_of_other_windows_is_ignored)
     assert_no_live_handles();
 }
 
+TEST(screen_manager_close_filters_source_and_subtype)
+{
+    Platform *platform = screen_create_default();
+
+    ASSERT_NOT_NULL(platform);
+    fake_screen_push((ScriptedScreenEvent){.type = SCREEN_EVENT_MANAGER,
+                                           .source = FAKE_SCREEN_SOURCE_OTHER,
+                                           .subtype = FAKE_SCREEN_MANAGER_CLOSE});
+    fake_screen_push((ScriptedScreenEvent){.type = SCREEN_EVENT_MANAGER,
+                                           .source = FAKE_SCREEN_SOURCE_MISSING,
+                                           .subtype = FAKE_SCREEN_MANAGER_CLOSE});
+    fake_screen_push((ScriptedScreenEvent){.type = SCREEN_EVENT_MANAGER,
+                                           .subtype = 0});
+    ASSERT_EQ(platform_poll(platform), PLATFORM_EVENT_NONE);
+    fake_screen_push((ScriptedScreenEvent){.type = SCREEN_EVENT_MANAGER,
+                                           .subtype = FAKE_SCREEN_MANAGER_CLOSE});
+    ASSERT_EQ(platform_poll(platform), PLATFORM_EVENT_QUIT);
+    ASSERT_EQ(platform_poll(platform), PLATFORM_EVENT_QUIT);
+    platform_cancel_close(platform);
+    ASSERT_EQ(platform_poll(platform), PLATFORM_EVENT_NONE);
+    platform_destroy(platform);
+    assert_no_live_handles();
+}
+
 TEST(screen_property_failure_cleans_up)
 {
     const PlatformConfig config = {.width = 640, .height = 360, .title = "Break QNX Screen"};
@@ -440,6 +465,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(screen_pointer_and_keyboard_reach_input_state);
     RUN_TEST(screen_input_from_other_windows_is_ignored);
     RUN_TEST(screen_close_of_other_windows_is_ignored);
+    RUN_TEST(screen_manager_close_filters_source_and_subtype);
     RUN_TEST(screen_property_failure_cleans_up);
     RUN_TEST(screen_window_usage_matches_build);
 TEST_MAIN_END()
