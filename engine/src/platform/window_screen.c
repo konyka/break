@@ -47,8 +47,11 @@ _Static_assert(KEYCODE_DELETE == SCREEN_KEYMAP_PC(0xFF), "DELETE drifted");
 _Static_assert(KEYCODE_LEFT_SHIFT == SCREEN_KEYMAP_PC(0xE1), "LSHIFT drifted");
 _Static_assert(KEYCODE_LEFT_CTRL == SCREEN_KEYMAP_PC(0xE3), "LCTRL drifted");
 
-/* SCREEN_EVENT_MANAGER subtype a window manager sends to ask this window to
- * close ('MYUC'); handled like SCREEN_EVENT_CLOSE, so it stays cancellable. */
+/* Project-private cooperative close request ('MYUC'), not a QNX Screen
+ * constant: a cooperating manager sends SCREEN_EVENT_MANAGER with this
+ * subtype and must set SCREEN_PROPERTY_WINDOW to the target window. Stock
+ * QNX managers never send it. Handled like SCREEN_EVENT_CLOSE, so it stays
+ * cancellable. */
 #define PLATFORM_SCREEN_MANAGER_CLOSE_SUBTYPE 0x4d595543
 /* Upper bound on SCREEN_PROPERTY_DISPLAY_COUNT before the display list is
  * fetched; larger or negative counts are treated as a failed query. */
@@ -201,13 +204,17 @@ static void screen_apply_keyboard(Platform *p)
 }
 
 /* The context also receives events for windows it merely references;
- * only events whose source is this platform's window are translated. */
+ * only events whose source is this platform's window are translated.
+ * Querying SCREEN_PROPERTY_WINDOW allocates a local handle for any other
+ * window, which must be released with screen_destroy_window(). */
 static bool screen_event_from_window(Platform *p)
 {
     screen_window_t source = NULL;
-    return screen_get_event_property_pv(p->ev, SCREEN_PROPERTY_WINDOW,
-                                        (void **)&source) == 0 &&
-           source == p->win;
+    if (screen_get_event_property_pv(p->ev, SCREEN_PROPERTY_WINDOW,
+                                     (void **)&source) != 0) return false;
+    if (source == p->win) return true;
+    if (source != NULL) (void)screen_destroy_window(source);
+    return false;
 }
 
 PlatformEventResult platform_poll(Platform *p)

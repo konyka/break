@@ -78,7 +78,6 @@ static ScriptedScreenEvent g_queue[FAKE_SCREEN_QUEUE_CAPACITY];
 static int g_queue_head = 0;
 static int g_queue_tail = 0;
 static screen_window_t g_own_window = NULL;
-static struct _screen_window g_other_window;
 static struct _screen_display g_displays[FAKE_SCREEN_DISPLAY_CAP];
 static screen_display_t g_display_refs[FAKE_SCREEN_DISPLAY_CAP];
 static int g_native_display_count = 1;
@@ -296,8 +295,17 @@ int screen_get_event_property_pv(screen_event_t ev, int pname, void **param)
 {
     if (pname != SCREEN_PROPERTY_WINDOW ||
         ev->source == FAKE_SCREEN_SOURCE_MISSING) return -1;
-    *(screen_window_t *)param = ev->source == FAKE_SCREEN_SOURCE_OTHER
-                                    ? &g_other_window : g_own_window;
+    if (ev->source == FAKE_SCREEN_SOURCE_OTHER) {
+        /* Like libscreen, a window this context did not create comes back as
+         * a fresh local handle the caller must release with
+         * screen_destroy_window(). */
+        screen_window_t foreign = calloc(1, sizeof(*foreign));
+        if (foreign == NULL) return -1;
+        g_window_count++;
+        *(screen_window_t *)param = foreign;
+        return 0;
+    }
+    *(screen_window_t *)param = g_own_window;
     return 0;
 }
 

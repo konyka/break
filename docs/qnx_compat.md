@@ -339,8 +339,8 @@ Minor 同步处理：`test_qnx_rhi_backend_gate` 只在原生 Linux 树注册（
 
 P6b 补齐设计规格 §P6 在 master 上剩余的五项，参考 `origin/feat/qnx-compat` 的 `window_screen.c`、`platform_vk_surface.c` 与 `test_platform_screen_simulated.c` 选择性重实现，没有 merge 或 cherry-pick。提交：`5f263fee`（来源过滤）、`879f1a36`（manager close）、`20d2279c`（resize）、`50be5a06`（显示器/DPI）、`c3186e3a`（headless surface 开关）。
 
-- **来源过滤**：POINTER、KEYBOARD 事件先用 `screen_get_event_property_pv(SCREEN_PROPERTY_WINDOW)` 取来源窗口，查询失败或不是本平台窗口即忽略。**CLOSE 事件同样过滤**（历史分支未过滤）：`platform.h` 对 `platform_cancel_close` 的约定是“本窗口的关闭按钮 / WM delete”，而 Screen context 也会收到它引用的其他窗口的 CLOSE，不过滤会让别的窗口关闭时本应用退出。来源查询失败的 CLOSE 也忽略，宁可漏一次关闭请求，也不因无法确认来源而退出。
-- **manager close**：`SCREEN_EVENT_MANAGER` 且来源为本窗口、`SCREEN_PROPERTY_SUBTYPE == PLATFORM_SCREEN_MANAGER_CLOSE_SUBTYPE`（`0x4d595543`，宏定义在 `window_screen.c`）时设置 `close_requested`，与 CLOSE 一样可由 `platform_cancel_close` 取消；不移植历史分支的永久 `quit` 和收到后立即停止处理队列。
+- **来源过滤**：POINTER、KEYBOARD 事件先用 `screen_get_event_property_pv(SCREEN_PROPERTY_WINDOW)` 取来源窗口，查询失败或不是本平台窗口即忽略。**CLOSE 事件同样过滤**（历史分支未过滤）：`platform.h` 对 `platform_cancel_close` 的约定是“本窗口的关闭按钮 / WM delete”，而 Screen context 也会收到它引用的其他窗口的 CLOSE，不过滤会让别的窗口关闭时本应用退出。来源查询失败的 CLOSE 也忽略，宁可漏一次关闭请求，也不因无法确认来源而退出。QNX 文档规定查询 `SCREEN_PROPERTY_WINDOW` 得到的非本 context 创建的窗口句柄需由调用方 `screen_destroy_window()` 释放，因此来源不是本窗口时立即释放该句柄（本窗口句柄不释放）。
+- **manager close**：这是本项目私有的协作关闭协议，不是 QNX Screen 常量；标准 QNX 窗口管理器不会发送。协作方发送 `SCREEN_EVENT_MANAGER`，并且必须自行设置 `SCREEN_PROPERTY_WINDOW` 为目标窗口（QNX 文档未把 MANAGER 列为携带 WINDOW 属性的事件）。来源为本窗口且 `SCREEN_PROPERTY_SUBTYPE == PLATFORM_SCREEN_MANAGER_CLOSE_SUBTYPE`（`0x4d595543`，即 `MYUC`，宏定义在 `window_screen.c`）时设置 `close_requested`，与 CLOSE 一样可由 `platform_cancel_close` 取消；不移植历史分支的永久 `quit` 和收到后立即停止处理队列。
 - **resize**：`platform_get_size` / `_logical_size` / `_drawable_size` 查询到的窗口 `SCREEN_PROPERTY_SIZE` 与 WSI 记录不同时调用 `platform_wsi_surface_resize`，WSI 状态变为 `PLATFORM_WSI_RESIZED`；非正尺寸被忽略，保留上一次尺寸。
 - **显示器与 DPI**：`platform_get_monitor_count` / `platform_get_monitor_info` 读取 context 的 `SCREEN_PROPERTY_DISPLAY_COUNT` / `DISPLAYS`；数量为负或大于 64（`PLATFORM_SCREEN_MAX_NATIVE_DISPLAYS`）视为查询失败且不取列表，列表中有 NULL 也失败，结果截断到 `PLATFORM_MAX_MONITORS`。每个显示器读 SIZE（必须为正）、POSITION（必需），ID_STRING（缺失时为 `Screen N`，总是 NUL 结尾）、MODE 刷新率（仅 `SCREEN_DISPLAY_MODE_REFRESH_VALID`）、DPI（缺失时按 PHYSICAL_SIZE 毫米换算，再缺失为 96）；scale = 四舍五入 dpi/96，最小 1，超出 `INT32_MAX` 时饱和。primary 为窗口 `SCREEN_PROPERTY_DISPLAY` 所在显示器，窗口尚未关联显示器时为第一个。任何失败返回 false 且 `out` 清零。`platform_get_dpi` 改为返回 primary 显示器的 DPI，无显示器时为 96（与其他后端 NULL/未知时的 96 一致）；`platform_get_content_scale` 等仍为 1，未改变输入坐标语义。
 - **headless surface 开关**：QNX + Screen 下 `BREAK_VK_HEADLESS_SURFACE=1`（其他值或未设置均不生效）时，`platform_vk_required_instance_extensions` 返回 `VK_KHR_surface` + `VK_EXT_headless_surface`，`platform_vk_create_surface_handles` 经 `vkCreateHeadlessSurfaceEXT` 创建（create-info sType `1000256000`，`PVkHeadlessSurfaceCreateInfo` 由 ABI 测试对照宿主 Khronos 头逐字段钉死），`ENGINE_VULKAN` 窗口不再声明 `SCREEN_USAGE_VULKAN`。判断函数 `platform_vk_headless_surface_requested` 放在 `platform_vk_surface.h`，窗口层与 surface 层共用。master 的 `rhi_vk.c` 只经 PAL 取扩展和创建 surface，所以开关无需改 RHI；该路径只离屏渲染、不向 Screen 呈现。CPU readback + Screen post（`BREAK_VK_SCREEN_POST`）属于 P8，未移植。环境变量直接用 `getenv` 读取：`rhi_runtime.h` 的 getenv 注入只服务 RHI 后端选择，PAL 层没有同类接缝；测试用 `TEST_SETENV` / `TEST_UNSETENV` 设置并在每例结束时清除。
@@ -367,7 +367,12 @@ P6b 补齐设计规格 §P6 在 master 上剩余的五项，参考 `origin/feat/
 #### NOT RUN
 
 - QNX SDP / qcc 交叉编译，以及真实 `<screen/screen.h>` 中 `SCREEN_EVENT_MANAGER`、`SCREEN_PROPERTY_SUBTYPE`、`DISPLAY_COUNT`、`DISPLAYS`、`DPI`、`PHYSICAL_SIZE`、`MODE`、`ID_STRING`、`screen_display_mode_t` 的取值与布局（假头数值为任意值）；
+- **首要目标机核对项**：libscreen 对本 context 创建的窗口，事件 `SCREEN_PROPERTY_WINDOW` 是否返回同一个本地句柄。来源过滤依赖 `source == p->win`；若真实实现每次返回新句柄，所有输入和关闭事件都会被忽略，窗口将无法关闭。宿主模拟按“本窗口返回原句柄、其他窗口返回需释放的新句柄”建模，不能证明该假设；
 - 目标机 screen 服务下的来源过滤、manager close subtype、窗口尺寸变化、多显示器枚举；
 - QNX Vulkan ICD 上的 `VK_EXT_headless_surface` 与 `vkCreateHeadlessSurfaceEXT`。
 
 证据等级仅为 **HOST SIM PASS / COMPILED**。
+
+#### 独立评审修复
+
+独立评审无 Critical。Important：其他窗口句柄泄漏已修复——假 SDK 改为对其他窗口每次查询分配需释放的新句柄后，`screen_input_from_other_windows_is_ignored` 等用例在 `g_window_count != 0` 处 RED，修复后 focused 27/27 GREEN；manager close 改述为项目私有协议；句柄同一性假设列入 NOT RUN 首项。Minor：headless 开关辅助函数仅在 QNX+Screen 编译，并注明只应在启动前设置环境变量。未加入来源查询失败的调试日志，因为宿主模拟目标不链接日志模块。显示器列表 64 项上限下的热插拔竞争、旋转显示器 PHYSICAL_SIZE 回退与 `platform_get_dpi` 查询成本保留为已知限制。

@@ -1,8 +1,10 @@
 #pragma once
 #include <core/types.h>
 #include <platform/platform.h>
+#if defined(ENGINE_PLATFORM_QNX) && defined(ENGINE_QNX_SCREEN)
 #include <stdlib.h>
 #include <string.h>
+#endif
 
 /* platform 层不包含 <vulkan/vulkan.h>（分层规则：PAL 只依赖 OS API）。
  * VkInstance 以 void * 传入；VkSurfaceKHR（不可分派句柄，64 位）以 u64 传出；
@@ -22,10 +24,14 @@ typedef enum PlatformVkSurfaceError {
  * vkCreateHeadlessSurfaceEXT 创建，Screen 窗口不再声明 SCREEN_USAGE_VULKAN。
  * 只是离屏路径，不向 Screen 呈现；其余平台不读取该变量。 */
 #define PLATFORM_VK_HEADLESS_SURFACE_ENV "BREAK_VK_HEADLESS_SURFACE"
+#if defined(ENGINE_PLATFORM_QNX) && defined(ENGINE_QNX_SCREEN)
+/* 每次调用都重新读取环境变量：只应在启动前设置，platform_create 与
+ * vk_init 之间修改会让窗口 usage 与 surface 类型不一致。 */
 static inline bool platform_vk_headless_surface_requested(void) {
     const char *value = getenv(PLATFORM_VK_HEADLESS_SURFACE_ENV);
     return value != NULL && strcmp(value, "1") == 0;
 }
+#endif
 
 /* 必需的 Vulkan instance 扩展（编译期平台常量）。两段式惯用法：
  * out == NULL 或 capacity < 所需个数时不写入、返回所需个数。 */
