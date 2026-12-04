@@ -4016,9 +4016,14 @@ endif()
         endforeach()
     elseif(NOT ENGINE_PLATFORM STREQUAL "qnx" AND
            CMAKE_C_COMPILER_ID MATCHES "GNU|Clang" AND NOT WIN32)
+        # The sim dispatcher (screen_sim_pal.c) hardcodes the Screen port, so
+        # the sim never inherits myui_core's PUBLIC MYUI_PAL_* define and never
+        # dispatches my_pal_create() to the wrong port on the wayland/cocoa
+        # lanes. The shared my_pal.c and my_pal_dummy.c are deliberately NOT
+        # compiled here: that keeps the PAL selection out of this archive and
+        # avoids duplicate my_pal_create / my_pal_dummy_* symbols.
         add_library(myui_screen_pal_sim STATIC
-            src/myui/mypal/my_pal.c
-            src/myui/mypal/dummy/my_pal_dummy.c
+            tests/fake_qnx_screen_pal/screen_sim_pal.c
             src/myui/mypal/screen/my_pal_screen.c
             src/platform/time.c
             tests/fake_qnx_screen_pal/fake_screen_pal.c)
