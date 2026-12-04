@@ -3549,12 +3549,16 @@ if(ENGINE_BUILD_TESTS)
             add_executable(test_rhi_wayland_runtime tests/test_rhi_wayland_runtime.c)
             target_include_directories(test_rhi_wayland_runtime PRIVATE
                 ${TEST_INCLUDE_DIRS} ${WAYLAND_INCLUDE_DIRS})
-            target_link_libraries(test_rhi_wayland_runtime PRIVATE engine m
+            target_link_libraries(test_rhi_wayland_runtime PRIVATE engine glad m
                 ${WAYLAND_LIBRARIES})
             engine_link_rhi_backend(test_rhi_wayland_runtime)
             add_test(NAME test_rhi_wayland_runtime COMMAND test_rhi_wayland_runtime)
             set_tests_properties(test_rhi_wayland_runtime PROPERTIES
                 LABELS "graphics;platform_runtime" SKIP_RETURN_CODE 77)
+            if(ENGINE_USE_ASAN AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+                set_property(TEST test_rhi_wayland_runtime APPEND PROPERTY ENVIRONMENT
+                    "LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tests/core_app_gpu_lsan.supp:fast_unwind_on_malloc=0")
+            endif()
 
             add_executable(test_mesh_gpu_gl tests/test_mesh_gpu_gl.c)
             target_include_directories(test_mesh_gpu_gl PRIVATE ${TEST_INCLUDE_DIRS})

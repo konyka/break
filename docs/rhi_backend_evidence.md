@@ -312,3 +312,24 @@ macOS 侧 8 提交（`3efd4df7..b8308c8e`：Metal compiled backend 接线、test
 | 2026-10-28 | 同上 | Apple M2 / Metal + MoltenVK | 合入远程 165 提交后的 macOS 复验：`break_crash` 线程 id/头文件、`nm` 符号 `_` 前缀、OpenSSL 路径、平台相关测试断言；两套全量 CTest、Metal `-L graphics`、`test_rhi_metal_resources`；`BREAK_RENDER_PATH=deferred` 与默认路径缩略图 mad；窗口切换演示 | Metal 225/225、MoltenVK 226/226（D3D12 gate 按平台跳过）、graphics 5/5 与 4/4、资源测试 54/54；延迟亮度 37.3（VK 37.7）mad 4.5，默认 mad 7.1；两后端各 2 次 `ok=1`、无 ERROR | 纯远程 `46c00163` 在 macOS 上同样编译失败/8 项测试失败（worktree 实测），非本次合入引入 |
 | 2026-10-28 | 同上 | Apple M2 / Metal + MoltenVK | 同步 17 个远程提交后 review：Metal 离屏/MRT 的 `rhi_cmd_set_viewport` 跟随目标约定（负高度）、`editor_color` 管线 `u_mvp`/`u_color` push 偏移；`BREAK_EDITOR_INPUT_SCRIPT=ON` 编辑器脚本回放截图；两套全量 CTest、Metal `-L graphics` | `test_rhi_metal_resources` **56/56**（2 个新用例修复前失败）；Metal 228/228、MoltenVK 229/229、graphics 5/5；编辑器截图 UI 方向正确、无 `uniform resolve failed` | 3D 代理几何像素未单独验证；证据等级不变 |
 | 2026-10-29 | 同上 | Apple M2 / Metal + MoltenVK | 同步 7 个远程提交后 review：Metal `rhi_screenshot` 按 rhi.h 返回 RGBA8（BGRA 交换链读回后交换 R/B）；`BREAK_EDITOR_INPUT_SCRIPT=ON` 编辑器截图；`BREAK_CAM=0,9,16,0,-25 BREAK_UI=0 BREAK_SCREENSHOT=60` 两后端平均 RGB；两套全量 CTest、Metal `-L graphics` | `test_rhi_metal_resources` **56/56**；Metal 230/230、MoltenVK 231/231、graphics 6/6；Metal/VK 平均 RGB 145.3/148.6/142.4 对 145.2/148.5/142.3（修复前 R/B 互换）；编辑器按钮与选中行显示为主题蓝色 | 仅截图读回路径；证据等级不变 |
+
+
+## 收据追加（P5 Task 4：Wayland OpenGL depth cubemap 销毁，2026-12-04）
+
+**范围与根因**：BASE `21cf4d34d114032f8b617b44026f6f22a7b81dae`。GL depth cubemap 的 texture slot 在创建时登记为 `RHI_RES_CUBEMAP`，`rhi_cubemap_depth_fbo_destroy()` 却按 `RHI_RES_TEXTURE` 查找，导致 slot usage 回落但真实 GL name 未 retire。生产差异仅为该 depth lookup 改成 `RHI_RES_CUBEMAP`；FBO 所有权、bind/texture cache invalidation 和 deferred retire 机制不变。
+
+**静态合同**：`test_rhi_backend_internal_contract` 从 `rhi_gl.c` 截取 destroy 至 bind_face 前的函数区间，要求 depth lookup 使用 CUBEMAP。未修复源码在 `build-p5-normal` 按简报命令构建 `engine_rhi_opengl` 后，合同为 **1/1 FAIL**，错误为 `OpenGL cubemap depth FBO destroy must look up depth_tex as RHI_RES_CUBEMAP`；修复后 **1/1 PASS**。这属于源码合同证据，不代替真实 GL。
+
+**真实 GL RED**：`test_rhi_wayland_runtime` 新增 `wayland_gl_depth_cubemap_destroy_releases_texture`，只使用 Wayland/EGL 和 glad，没有 X11 依赖。32 轮均保存 depth `RHIResourceSlot`、usage 基线和实际 GL texture name；创建时要求 `glIsTexture == GL_TRUE`，destroy 后跑一帧 `rhi_frame_begin/end/present` 回收 retire queue，再要求 `glIsTexture == GL_FALSE`、FBO 整体清零、usage 回基线。未修复实现于本机 **Mesa Intel(R) UHD Graphics (TGL GT1)，OpenGL 4.6 Core，Mesa 26.2.7** 上 32/32 轮均检出遗留 name，runtime **2 passed / 1 failed / 3 total**，不是 compositor/device SKIP。每轮 RED 清理均 delete 遗留 name 并 free 遗留 slot payload，最终断言前销毁 device/platform。
+
+**GREEN / 三配置**：单行修复后，普通、ASan、UBSan 的 damage、depth lifetime、f16 roundtrip 三个真实 GL 子测试均通过；depth lifetime 为 32/32。最终每套构建同时选中 runtime 与源码合同：
+
+| 构建目录 | 配置 | selected | PASS | FAIL | SKIP/UNAVAILABLE | Total Test time |
+|---|---|---:|---:|---:|---:|---:|
+| `build-p5-gl` | Debug OpenGL + Wayland | 2 | 2 | 0 | 0 | 0.68 s |
+| `build-p5-gl-asan` | 同上 + ASan，显式 `detect_leaks=1` | 2 | 2 | 0 | 0 | 1.56 s |
+| `build-p5-gl-ubsan` | 同上 + UBSan，halt-on-error | 2 | 2 | 0 | 0 | 0.63 s |
+
+**ASan 外部 vendor 边界**：第一次 ASan 运行的功能结果为 **3/3 PASS**，随后 LSan 报 6509 字节 / 135 allocations；加深堆栈后归因到 `libEGL_nvidia.so` vendor 初始化缓存，而非实际 Mesa renderer 或引擎静态分配。目标在 Linux ASan 下复用既有 `tests/core_app_gpu_lsan.supp`（仅 NVIDIA 模块）与 `fast_unwind_on_malloc=0`，最终 CTest 通过；直接复验显示 135 次抑制全部为 `libEGL_nvidia.so`。没有改系统 Mesa，也没有使用 `detect_leaks=0`。
+
+**未运行边界**：本收据只声明上述 Fedora Wayland/Intel Mesa 实跑及静态合同。真实 QNX、Win32/WGL、其他 compositor/GPU/驱动和完整 CTest 套件均 **NOT RUN**。Task 1–3 修复保留，本任务未修改其实现文件。

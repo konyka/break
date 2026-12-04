@@ -396,3 +396,19 @@ string(FIND "${rhi_text}" "rhi_backend_internal.h" rhi_include_offset)
 if(rhi_include_offset EQUAL -1)
     message(FATAL_ERROR "rhi.c must include the private internal contract explicitly")
 endif()
+
+string(FIND "${gl_text}" "void rhi_cubemap_depth_fbo_destroy(" depth_destroy_start)
+string(FIND "${gl_text}" "void rhi_cubemap_depth_fbo_bind_face(" depth_destroy_end)
+if(depth_destroy_start EQUAL -1 OR depth_destroy_end EQUAL -1 OR
+        NOT depth_destroy_end GREATER depth_destroy_start)
+    message(FATAL_ERROR "OpenGL cubemap depth FBO destroy function is missing")
+endif()
+math(EXPR depth_destroy_length "${depth_destroy_end} - ${depth_destroy_start}")
+string(SUBSTRING "${gl_text}" ${depth_destroy_start} ${depth_destroy_length}
+    depth_destroy_text)
+string(FIND "${depth_destroy_text}" "dev, fbo->depth_tex, RHI_RES_CUBEMAP"
+    depth_cubemap_lookup_offset)
+if(depth_cubemap_lookup_offset EQUAL -1)
+    message(FATAL_ERROR
+        "OpenGL cubemap depth FBO destroy must look up depth_tex as RHI_RES_CUBEMAP")
+endif()

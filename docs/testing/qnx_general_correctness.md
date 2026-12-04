@@ -88,3 +88,25 @@ Fix 后普通两个新用例验证：P/Q 回调均为 0、P 析构恰好一次�
 | TSan | 3 | 3 | 0 | 同上，halt-on-error |
 
 所有构建使用 `--parallel 3`，最终 CTest 使用 `--parallel 3 --output-on-failure --no-tests=error`；四配置均为 `100% tests passed, 0 tests failed out of 3`。没有通过重试请求、重跑失败用例或放宽等待来取得结果。以上为 Linux 宿主单元/集成证据；**真实 QNX NOT RUN**。
+
+## 2026-12-04 — Task 4：OpenGL depth cubemap 销毁
+
+`rhi_cubemap_depth_fbo_create()` 将 depth texture slot 登记为 `RHI_RES_CUBEMAP`，旧销毁路径却按 `RHI_RES_TEXTURE` 查找。查找失败后仍释放 depth slot，因此只看 `rhi_device_resource_usage()` 会假绿，而真实 GL texture name 和对应 `GLTextureData` 遗留。生产修复只把该 lookup 改为 `RHI_RES_CUBEMAP`；FBO 删除、FBO bind cache invalidation、texture-unit cache invalidation、deferred retire 和 depth slot 所有权框架均未改。
+
+`test_rhi_backend_internal_contract` 现在截取的仅是 `rhi_cubemap_depth_fbo_destroy()` 函数区间，并要求其中存在 `dev, fbo->depth_tex, RHI_RES_CUBEMAP`。生产修改前该项确定性 RED；修改后通过。
+
+`test_rhi_wayland_runtime` 新增真实 EGL/GL 生命周期用例，没有引入 X11 依赖。每轮保存 `RHIResourceSlot` 和其中 `GLTextureData.gl_tex` 的 name 字节，以 `glIsTexture` 验证创建时为 `GL_TRUE`；destroy 后实际执行 `rhi_frame_begin/end/present` 推进 deferred retire，再要求 name 为 `GL_FALSE`、整个 `RHICubemapDepthFBO` 清零且 resource usage 回到基线。共执行 32 轮，不能只凭 usage 通过。RED 路径每轮先 `glDeleteTextures` 删除遗留 name 并释放遗留 slot payload，再执行最终断言；设备与 platform 也在断言前销毁。
+
+### RED / GREEN 与三配置验证
+
+Fedora Wayland 会话和真实设备均可用，运行不是 77/SKIP。设备为 **Mesa Intel(R) UHD Graphics (TGL GT1)，OpenGL 4.6 Core，Mesa 26.2.7**。未修复实现的 runtime RED 在 32/32 轮都打印 `leaked GL texture`，最终 `live_after_destroy != 0u`；同一轮源码合同也因要求 CUBEMAP lookup 而 RED。单行修复后普通 runtime 的 damage、depth cube lifetime、f16 cubemap 三个子测试全部通过。
+
+| 构建目录 | 配置 | 最终 selected | PASS | FAIL | 真实 runtime |
+|---|---|---:|---:|---:|---|
+| `build-p5-gl` | Debug OpenGL + Wayland | 2 | 2 | 0 | 3/3 子测试，32/32 生命周期 |
+| `build-p5-gl-asan` | 同上 + ASan | 2 | 2 | 0 | 同上，显式 `detect_leaks=1` |
+| `build-p5-gl-ubsan` | 同上 + UBSan | 2 | 2 | 0 | 同上，halt-on-error |
+
+每项 selected=2 都是 `test_rhi_wayland_runtime` 与 `test_rhi_backend_internal_contract`，最终三配置均为 `100% tests passed, 0 tests failed out of 2`。ASan 首次运行在三个功能子测试已经 PASS 后，额外报告 6509 字节外部 vendor 分配；完整堆栈归因于 `libEGL_nvidia.so` 初始化缓存。CTest 复用仓库已有 `core_app_gpu_lsan.supp` 的 NVIDIA-only 模块规则及 `fast_unwind_on_malloc=0` 后通过，直接运行显示 135 次命中全部来自 `libEGL_nvidia.so`，没有抑制引擎静态代码，也没有修改系统 Mesa。
+
+以上静态合同和真实 GL 证据仅覆盖本机 Fedora Wayland/OpenGL。**真实 QNX NOT RUN**；Win32/WGL、其他 compositor/GPU/驱动和完整 CTest 套件 NOT RUN。Task 1–3 文件及行为未改。

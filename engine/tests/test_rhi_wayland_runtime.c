@@ -2,7 +2,9 @@
 
 #include "platform/platform.h"
 #include "rhi/rhi.h"
+#include "rhi/rhi_backend_internal.h"
 
+#include <glad.h>
 #include <wayland-client.h>
 
 static bool g_runtime_skip;
@@ -89,6 +91,112 @@ TEST(wayland_egl_damage_frame_lifecycle)
     platform_destroy(platform);
 }
 
+static bool run_one_frame_to_reclaim_retire_queue(RHIDevice *device)
+{
+    RHICmdBuffer *cmd = rhi_frame_begin(device);
+    if (cmd == NULL) return false;
+    rhi_frame_end(device);
+    rhi_present(device);
+    return true;
+}
+
+TEST(wayland_gl_depth_cubemap_destroy_releases_texture)
+{
+    const PlatformConfig config = {.width = 320, .height = 240,
+                                   .title = "Break GL depth cube lifetime runtime"};
+    Platform *platform = platform_create(&config);
+    RHIDevice *device = NULL;
+    u32 drawable_width = 0u, drawable_height = 0u;
+    u32 baseline_usage = 0u;
+    u32 create_failures = 0u, slot_failures = 0u;
+    u32 create_name_failures = 0u, retire_frame_failures = 0u;
+    u32 live_after_destroy = 0u, handle_clear_failures = 0u;
+    u32 usage_failures = 0u;
+    u32 iteration;
+    bool baseline_valid;
+
+    if (platform == NULL) {
+        printf("  FAIL: platform_create returned NULL\n");
+        g_test_fail++;
+        return;
+    }
+    platform_get_drawable_size(platform, &drawable_width, &drawable_height);
+    device = rhi_device_create(RHI_BACKEND_OPENGL,
+                                platform_window_native(platform),
+                                platform_display_native(platform),
+                                drawable_width, drawable_height);
+    if (device == NULL) {
+        printf("UNAVAILABLE backend=opengl reason=device-create\n");
+        g_runtime_skip = true;
+        platform_destroy(platform);
+        return;
+    }
+    runtime_log_device(device);
+    rhi_set_vsync(device, false);
+    baseline_valid = rhi_device_resource_usage(device, &baseline_usage, NULL);
+    if (!baseline_valid) {
+        rhi_device_destroy(device);
+        platform_destroy(platform);
+    }
+    ASSERT_TRUE(baseline_valid);
+
+    for (iteration = 0u; iteration < 32u; ++iteration) {
+        RHICubemapDepthFBO fbo = rhi_cubemap_depth_fbo_create(device, 16u);
+        RHICubemapDepthFBO zero_fbo;
+        RHIResourceSlot depth_slot;
+        GLuint depth_name = 0u;
+        GLboolean alive_at_create = GL_FALSE;
+        GLboolean alive_after_retire = GL_FALSE;
+        u32 used = 0u;
+        bool frame_ran;
+
+        memset(&zero_fbo, 0, sizeof(zero_fbo));
+        memset(&depth_slot, 0, sizeof(depth_slot));
+        if (!rhi_handle_valid(fbo.fb) || !rhi_handle_valid(fbo.depth_tex) ||
+            fbo.depth_tex.index >= RHI_MAX_RESOURCES) {
+            create_failures++;
+        } else {
+            depth_slot = device->slots[fbo.depth_tex.index];
+            if (depth_slot.ptr == NULL || depth_slot.type != RHI_RES_CUBEMAP) {
+                slot_failures++;
+            } else {
+                memcpy(&depth_name, depth_slot.ptr, sizeof(depth_name));
+                alive_at_create = glIsTexture(depth_name);
+                if (alive_at_create != GL_TRUE) create_name_failures++;
+            }
+        }
+
+        rhi_cubemap_depth_fbo_destroy(device, &fbo);
+        frame_ran = run_one_frame_to_reclaim_retire_queue(device);
+        if (!frame_ran) retire_frame_failures++;
+        if (depth_name != 0u) {
+            alive_after_retire = glIsTexture(depth_name);
+            if (alive_after_retire != GL_FALSE) {
+                live_after_destroy++;
+                printf("  depth cubemap iteration %u leaked GL texture %u\n",
+                       iteration, (unsigned)depth_name);
+                glDeleteTextures(1, &depth_name);
+                free(depth_slot.ptr);
+            }
+        }
+        if (memcmp(&fbo, &zero_fbo, sizeof(fbo)) != 0) handle_clear_failures++;
+        if (!rhi_device_resource_usage(device, &used, NULL) || used != baseline_usage) {
+            usage_failures++;
+        }
+    }
+
+    rhi_device_destroy(device);
+    platform_destroy(platform);
+
+    ASSERT_EQ(create_failures, 0u);
+    ASSERT_EQ(slot_failures, 0u);
+    ASSERT_EQ(create_name_failures, 0u);
+    ASSERT_EQ(retire_frame_failures, 0u);
+    ASSERT_EQ(live_after_destroy, 0u);
+    ASSERT_EQ(handle_clear_failures, 0u);
+    ASSERT_EQ(usage_failures, 0u);
+}
+
 TEST(wayland_gl_f16_cubemap_roundtrip)
 {
     /* R696: the R624/R625 color-cube byte contract on the GL backend —
@@ -171,6 +279,7 @@ int main(void)
     }
     printf("=== Running Tests ===\n");
     RUN_TEST(wayland_egl_damage_frame_lifecycle);
+    RUN_TEST(wayland_gl_depth_cubemap_destroy_releases_texture);
     RUN_TEST(wayland_gl_f16_cubemap_roundtrip);
     printf("\n=== Results: %d passed, %d failed, %d total ===\n",
            g_test_pass, g_test_fail, g_test_count);
