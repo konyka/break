@@ -2022,17 +2022,20 @@ static const char *expected_build_id(void) {
     return (plus && plus[1]) ? plus + 1 : "unknown";
 }
 
-/* Assertions every captured record shares: the child's pid/tid (main
- * thread: tid == pid), nonzero rip, the build-id suffix, and a non-empty
- * all-basename module list. */
+/* Assertions every captured record shares: the child's pid, the platform's
+ * main-thread tid, the build-id suffix, and platform-supported registers and
+ * module metadata. QNX pthread ids start at 1; registers/modules are Linux-only. */
 static int common_record_fields_fail(BreakCrashRecord *r, pid_t child_pid) {
     int failed = 0;
     u64 regs[3] = {0, 0, 0};
     break_crash_record_registers(r, regs);
     if (break_crash_record_pid(r) != (u64)child_pid) failed = 1;
-#if defined(__APPLE__)
+#if defined(__QNX__)
+    if (break_crash_record_tid(r) != 1u) failed = 1;
+    (void)regs;
+#elif defined(__APPLE__)
     /* macOS thread ids are not pids, and register capture is Linux
-     * x86_64 only (see break_crash.c): require a real tid, skip regs. */
+     * x86_64/arm64 only (see break_crash.c): require a real tid, skip regs. */
     if (break_crash_record_tid(r) == 0) failed = 1;
     (void)regs;
 #else
@@ -2042,8 +2045,8 @@ static int common_record_fields_fail(BreakCrashRecord *r, pid_t child_pid) {
 #endif
     if (strcmp(break_crash_record_build_id(r), expected_build_id()) != 0) failed = 1;
     u64 mods = break_crash_record_module_count(r);
-#if defined(__APPLE__)
-    /* Module capture parses /proc/self/maps (Linux only): empty on macOS. */
+#if defined(__APPLE__) || defined(__QNX__)
+    /* Module capture parses /proc/self/maps (Linux only): empty elsewhere. */
 #else
     if (mods < 1) failed = 1;
 #endif
@@ -2105,7 +2108,7 @@ TEST(crash_segv_captures_record) {
     ASSERT_FALSE(common_record_fields_fail(r, pid));
     const u8 *bytes = NULL;
     usize win = break_crash_record_stack_window(r, &bytes);
-#if !defined(__APPLE__) /* rsp (hence the window) is captured on Linux x86_64 only */
+#if !defined(__APPLE__) && !defined(__QNX__) /* rsp/window capture is Linux-only */
     ASSERT_TRUE(win > 0);                          /* stack window present */
 #endif
     ASSERT_TRUE(win <= BREAK_CRASH_STACK_WINDOW_MAX);

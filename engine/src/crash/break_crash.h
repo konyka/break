@@ -346,13 +346,17 @@ u32 break_crash_spool_upload_pending(BreakCrashSpool *s, BreakCrashUploadFn up, 
  *                                         so no errno write) — gettid(2) is
  *                                         absent from the POSIX list only
  *                                         because it is not POSIX
+ *    pthread_self / pthread_threadid_np — QNX/macOS platform thread-id queries,
+ *                                         used only by bc_thread_id
  *    lseek, write, fsync                — POSIX.1 list (pre-opened fd)
  *    signal, sigemptyset, sigaddset,
  *    sigprocmask, raise, _exit          — POSIX.1 list (restore-and-die tail)
  *    bs_* helpers                       — hand-rolled pure-memory hex append,
  *                                         no libc at all
- *  BANNED in the handler: malloc/free, stdio, open, locks/pthread, and any
- *  libc beyond the whitelist (formatting is pure-memory by construction).
+ *  BANNED in the handler: malloc/free, stdio, open, locks, pthread APIs other
+ *  than the platform thread-id queries above, and any libc beyond the
+ *  whitelist (formatting is pure-memory by construction). QNX signal-mask
+ *  transactions live exclusively in normal-context install/uninstall.
  *
  *  Thread/concurrency semantics (documented, pinned by review): install and
  *  uninstall are NOT thread-safe — call install once at startup, uninstall
@@ -407,7 +411,8 @@ bool break_crash_summary_set(BreakCrashSummary *s, const char *section,
                              const char *key, const char *value);
 usize break_crash_summary_format(const BreakCrashSummary *s, char *out,
                                  usize capacity);
-/* Restores previous handlers; spool intact; inbox fd closed. */
+/* Restores previous handlers and the saved QNX signal mask; spool intact;
+ * inbox fd closed. */
 void break_crash_uninstall(void);
 #ifdef __cplusplus
 } /* extern "C" */

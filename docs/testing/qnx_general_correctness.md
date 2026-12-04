@@ -195,3 +195,55 @@ BGRA image 用例在原 bilinear 场景全部完成后切换到 NEAREST：正常
 | `build-p5-ubsan` | 3 | 3 | 0 | `100% tests passed, 0 tests failed out of 3` | 0.03 s |
 
 每项 selected=3 均为 `test_myui_chart`、`test_myui_chart_group`、`test_myui_echart_adapter`。ASan 显式使用 `detect_leaks=1:halt_on_error=1`，UBSan 显式使用 `halt_on_error=1:print_stacktrace=1`。以上为 Linux 宿主 focused 证据；**真实 QNX、完整 CTest、Windows 和非 x86 宿主 NOT RUN**。Task 1–5 文件及修复保留。
+
+## 2026-12-04 — Task 7：QNX crash 线程 ID 与信号掩码
+
+QNX `bc_thread_id()` 现在返回 `(u64)(uintptr_t)pthread_self()`。现有 crash child 的公共 record 校验在 QNX 接受主线程 ID 1，不要求 Linux TID==PID，也不要求 Linux-only registers、stack window 或 `/proc/self/maps` modules。Linux 继续使用 kernel TID，macOS 继续使用 `pthread_threadid_np`。
+
+QNX install/uninstall 的 mask 操作全部位于 normal context。install 在 handler 替换前查询并保存初始 mask，屏蔽 `SIGSEGV/SIGABRT/SIGILL/SIGFPE/SIGBUS`，完成 pre-opened fd、旧 action、one-shot guard 与 installed 状态后再恢复保存 mask。第四个 handler（`SIGFPE`）注入失败时，已安装项按 `SIGILL → SIGABRT → SIGSEGV` 逆序恢复，然后恢复 mask、关闭 inbox fd，`break_crash_is_installed()` 保持 false。初始 mask 查询失败时没有任何 handler 安装，inbox fd 也关闭。
+
+uninstall 先临时屏蔽五类信号，对全部五项设置 noop `SIG_IGN` action，再恢复全部旧 action，最后 `SIG_SETMASK` 恢复安装时保存的 mask 并关闭 fd。async-signal-safe handler 的既有 restore-and-die 尾部未增加任何 mask 操作。Linux/macOS install/uninstall 路径未改。
+
+### 私有 HOST SIM 与四个场景
+
+仅 `test_break_crash_qnx_sim` executable 定义 `BREAK_CRASH_QNX_SIM=1`，直接编译正式 `break_crash.c` 并 wrap `sigaction`、`sigprocmask`、`pthread_self`。正式 archive 没有该宏、没有链接依赖或新增公共符号；Linux 全局和正式库均不定义 `__QNX__`。
+
+1. fork child 安装真实 crash handler 并由 `SIGABRT` 终止，parent 从 spool 恢复并解析真实 record，断言其 TID 等于注入的非零 `0x12345678`，不是只测 helper 或 mock 返回值。
+2. 初始 mask 中 `SIGUSR1` blocked、`SIGSEGV` unblocked；安装后保持该状态。安装后再把当前 mask 改为仅 `SIGUSR2`，卸载必须恢复最初的 `SIGUSR1` 状态，并验证全部 noop 在任何旧 action 之前、保存 mask 的恢复在最后一个旧 action 之后。
+3. 第四个 `sigaction` 安装失败，验证三次逆序回滚及真实 action 查询一致、初始 mask 恢复、`/proc/self/fd` 中无 inbox 泄漏、`break_crash_is_installed()==false`。
+4. 初始 mask 查询注入 `EIO`，验证安装返回 false、零次 handler 安装、无 inbox fd 泄漏且 installed 为 false。
+
+target contract 将 `src/crash/break_crash.c` 的提及数固定为 2，并要求第二次只能来自精确的 `test_break_crash_qnx_sim` 源列表；SIM 宏、三个 wrap 和 CTest 注册均有合同。正式 `break_crash` archive 规则未放宽：一个 TU、零链接依赖、39 个公共符号。CMake 的旧注释由 36 修正为 39。
+
+### RED / GREEN
+
+生产 `break_crash.c` 修改前，旧生成树首次构建因尚未重配置而没有新 target；按原缓存重配置后测试成功编译并取得真实行为 RED：
+
+```text
+[1] record_tid != injected_nonzero_pthread_id
+[2] mask_queries_at_install != 1
+[3] queries != 1
+[4] installed is true
+=== Results: 0 passed, 4 failed, 4 total ===
+0% tests passed, 1 tests failed out of 1
+```
+
+首个失败是真实 recovered record 仍写 Linux TID，而非注入的非零 pthread ID；其余分别证明旧实现没有初始 mask 事务并忽略查询失败。最小生产修改后，同一 SIM 直接运行结果为 **4 passed / 0 failed / 4 total**。
+
+最终每个配置均执行：
+
+```sh
+cmake --build "$b" --parallel 3 --target test_break_crash_qnx_sim test_break_crash
+ctest --test-dir "$b" --parallel 3 --output-on-failure --no-tests=error \
+  -R '^(test_break_crash_qnx_sim|test_break_crash|test_break_crash_target_contract)$'
+```
+
+| 构建目录 | selected | PASS | FAIL | CTest 原始摘要 | Total Test time |
+|---|---:|---:|---:|---|---:|
+| `build-p5-normal` | 3 | 3 | 0 | `100% tests passed, 0 tests failed out of 3` | 0.59 s |
+| `build-p5-asan` | 3 | 3 | 0 | `100% tests passed, 0 tests failed out of 3` | 0.25 s |
+| `build-p5-ubsan` | 3 | 3 | 0 | `100% tests passed, 0 tests failed out of 3` | 0.62 s |
+
+生成树核对显示 SIM `C_DEFINES` 只有 `BREAK_BUILD_ID` 与 `BREAK_CRASH_QNX_SIM=1`，正式 `break_crash` 的 `C_DEFINES` 为空；SIM link line 仅含要求的三个 wrap。没有 SKIP、超时或 sanitizer 报告。
+
+**HOST SIM PASS**：上述结果只覆盖 Linux GNU 宿主上的 QNX 分支与故障注入。**真实 QNX TID/mask NOT RUN**；没有 qcc/Neutrino 交叉编译或目标机运行收据，完整 CTest、Windows 和非 x86 宿主也 NOT RUN。Task 1–6 修复保留。

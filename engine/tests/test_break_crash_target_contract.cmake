@@ -4,8 +4,9 @@
 #   1. The break_crash target lives inside the if(BREAK_ENABLE_CRASH)
 #      gated block (OFF → target absent); the option exists.
 #   2. Source-list pin: break_crash is a formal STATIC library owning
-#      exactly one TU (src/crash/break_crash.c, one mention in the file);
-#      the engine target does not compile it. break_crash links NOTHING
+#      exactly one TU (src/crash/break_crash.c); only the precise private QNX
+#      host-SIM executable may compile that TU a second time. The engine target
+#      does not compile it. break_crash links NOTHING
 #      (zero dependencies — the PAL and break_version are consumed
 #      header-only; callers link platform_fs.c / break_version.c
 #      themselves).
@@ -73,12 +74,18 @@ if(crash_block MATCHES "target_link_libraries\\(break_crash")
     message(FATAL_ERROR "break_crash must link NOTHING (zero dependencies)")
 endif()
 
-# The break_crash TU has exactly one mention in the whole file (the test
-# targets link the library rather than compiling the TU inline).
+# The production TU has exactly two mentions: the formal archive owns it, and
+# the sole private QNX host-SIM executable compiles it with its own wrappers.
 string(REGEX MATCHALL "src/crash/break_crash\\.c" crash_src_mentions "${cmake_text}")
 list(LENGTH crash_src_mentions crash_src_mentions_count)
-if(NOT crash_src_mentions_count EQUAL 1)
-    message(FATAL_ERROR "src/crash/break_crash.c must appear exactly once (break_crash owns it); got ${crash_src_mentions_count}")
+if(NOT crash_src_mentions_count EQUAL 2)
+    message(FATAL_ERROR "src/crash/break_crash.c must appear exactly twice (break_crash and its precise QNX SIM executable); got ${crash_src_mentions_count}")
+endif()
+if(NOT cmake_text MATCHES "add_executable\\(test_break_crash_qnx_sim tests/test_break_crash_qnx_sim.c src/crash/break_crash.c src/platform/platform_fs.c src/core/break_version.c\\)")
+    message(FATAL_ERROR "the only extra break_crash.c consumer must be the exact QNX SIM executable")
+endif()
+if(crash_block MATCHES "BREAK_CRASH_QNX_SIM")
+    message(FATAL_ERROR "BREAK_CRASH_QNX_SIM is private to test_break_crash_qnx_sim")
 endif()
 
 # The engine target must not compile it.
@@ -107,6 +114,18 @@ if(NOT cmake_text MATCHES "target_link_libraries\\(test_break_crash PRIVATE brea
 endif()
 if(NOT cmake_text MATCHES "add_test\\(NAME test_break_crash COMMAND test_break_crash\\)")
     message(FATAL_ERROR "missing test_break_crash ctest registration")
+endif()
+if(NOT cmake_text MATCHES "target_compile_definitions\\(test_break_crash_qnx_sim PRIVATE BREAK_CRASH_QNX_SIM=1 BREAK_BUILD_ID=\"\\$\{BREAK_BUILD_ID\}\"\\)")
+    message(FATAL_ERROR "QNX SIM does not privately define BREAK_CRASH_QNX_SIM=1")
+endif()
+if(NOT cmake_text MATCHES "target_link_options\\(test_break_crash_qnx_sim PRIVATE \"-Wl,--wrap=sigaction\" \"-Wl,--wrap=sigprocmask\" \"-Wl,--wrap=pthread_self\"\\)")
+    message(FATAL_ERROR "QNX SIM must wrap exactly sigaction, sigprocmask and pthread_self")
+endif()
+if(NOT cmake_text MATCHES "target_link_libraries\\(test_break_crash_qnx_sim PRIVATE m\\)")
+    message(FATAL_ERROR "QNX SIM must compile the TU privately, not link break_crash")
+endif()
+if(NOT cmake_text MATCHES "add_test\\(NAME test_break_crash_qnx_sim COMMAND test_break_crash_qnx_sim\\)")
+    message(FATAL_ERROR "missing test_break_crash_qnx_sim ctest registration")
 endif()
 if(NOT cmake_text MATCHES "add_test\\(NAME test_break_crash_target_contract")
     message(FATAL_ERROR "missing test_break_crash_target_contract registration")

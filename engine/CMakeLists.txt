@@ -8373,7 +8373,7 @@ endif()
     # test_break_version precedent) for the Task 2 build-id capture. The
     # contract ctest pins the option gate, the target shape + zero-dep rule,
     # the engine/engine_demo/dxx_break/editor no-link rule, the nm export
-    # gate (exactly 36 public symbols), and a minimal archive link test.
+    # gate (exactly 39 public symbols), and a minimal archive link test.
     if(BREAK_ENABLE_CRASH)
         add_executable(test_break_crash tests/test_break_crash.c src/platform/platform_fs.c src/core/break_version.c)
         target_include_directories(test_break_crash PRIVATE ${TEST_INCLUDE_DIRS})
@@ -8381,6 +8381,16 @@ endif()
         target_link_libraries(test_break_crash PRIVATE break_crash m)
         add_test(NAME test_break_crash COMMAND test_break_crash)
         set_tests_properties(test_break_crash PROPERTIES LABELS "headless;crash")
+
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+            add_executable(test_break_crash_qnx_sim tests/test_break_crash_qnx_sim.c src/crash/break_crash.c src/platform/platform_fs.c src/core/break_version.c)
+            target_include_directories(test_break_crash_qnx_sim PRIVATE ${TEST_INCLUDE_DIRS})
+            target_compile_definitions(test_break_crash_qnx_sim PRIVATE BREAK_CRASH_QNX_SIM=1 BREAK_BUILD_ID="${BREAK_BUILD_ID}")
+            target_link_options(test_break_crash_qnx_sim PRIVATE "-Wl,--wrap=sigaction" "-Wl,--wrap=sigprocmask" "-Wl,--wrap=pthread_self")
+            target_link_libraries(test_break_crash_qnx_sim PRIVATE m)
+            add_test(NAME test_break_crash_qnx_sim COMMAND test_break_crash_qnx_sim)
+            set_tests_properties(test_break_crash_qnx_sim PROPERTIES LABELS "headless;crash;host_sim")
+        endif()
 
         # Sanitizer trees propagate their flags to the contract's
         # system-compiler link test (the crypto/update contract precedent).

@@ -245,3 +245,13 @@ P5 Task 1 修复了 `time_delta_since` 对未来时间戳的无符号下溢，�
 Linux GNU/Clang 宿主新增 `test_platform_time` 与 `test_platform_time_qnx`。后者只在私有测试目标定义 `ENGINE_PLATFORM_TIME_QNX_TEST=1`，通过 wrap `clock_gettime`/`clock_nanosleep` 验证一次规范化、相同 deadline 重试、永久错误不忙循环和读时钟失败不睡；没有在正式库或 Linux 全局定义 `__QNX__`。
 
 验证收据：normal、ASan、UBSan、TSan focused 各 **2/2 PASS，0 FAIL**；normal 下两项时钟测试与 `test_profiler`、`test_mipmap_stream` 联合回归 **4/4 PASS，0 FAIL**。证据等级仅为 **HOST SIM PASS**；**真实 QNX NOT RUN**，不构成本节之后的新 qcc 或 Neutrino 目标机收据。详细 RED/GREEN 与配置见 `docs/testing/qnx_general_correctness.md`。
+
+## 10. 2026-12-04 追加：crash 线程 ID 与信号掩码
+
+P5 Task 7 让 QNX crash record 的 `tid` 使用 `(u64)(uintptr_t)pthread_self()`；现有 crash child 按 QNX 语义接受主线程 ID 1，不再要求 Linux 的 TID==PID、寄存器或 `/proc/self/maps` 模块元数据。Linux/macOS 的线程 ID 和 install/uninstall 行为保持。
+
+QNX 的 mask 事务只位于 normal-context install/uninstall：安装在任何 handler 替换前保存调用线程 mask，临时屏蔽五类 crash 信号，状态就绪后恢复；部分 `sigaction` 安装失败时逆序恢复已替换 action，再恢复保存 mask、关闭 inbox fd，并保持 `break_crash_is_installed()==false`。初始 mask 查询失败在零次 handler 安装的情况下关闭 fd。卸载先对全部 crash 信号安装 noop（`SIG_IGN`）action，再恢复旧 action，最后以 `SIG_SETMASK` 恢复安装时保存的 mask；async-signal-safe handler 没有增加 mask 操作。
+
+Linux GNU/Clang 的 `test_break_crash_qnx_sim` 直接编译正式 `break_crash.c`，仅该 executable 私有定义 `BREAK_CRASH_QNX_SIM=1` 并 wrap `sigaction`、`sigprocmask`、`pthread_self`；正式库与 Linux 全局均未定义 `__QNX__`。target contract 只允许这一份额外 SIM 源文件引用，正式 archive 仍为一个 TU、零链接依赖、39 个公共符号。
+
+四个 HOST SIM 场景覆盖真实 crash record 的非零注入 pthread TID、初始 mask 保存与卸载恢复、noop 先于旧 action、部分安装逆序回滚/mask/fd/is_installed，以及初始 mask 查询失败。normal、ASan、UBSan 的 `qnx_sim + break_crash + target_contract` 均为 **3/3 PASS，0 FAIL**，构建与 CTest 使用并行 3。证据等级仅为 **HOST SIM PASS**；**真实 QNX TID/mask NOT RUN**，没有新增 qcc 或 Neutrino 目标机收据。详见 `docs/testing/qnx_general_correctness.md`。

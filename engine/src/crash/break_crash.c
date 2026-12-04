@@ -41,7 +41,8 @@
 #if defined(__linux__)
 #include <sys/syscall.h>
 #include <ucontext.h>
-#elif defined(__APPLE__)
+#endif
+#if defined(__APPLE__) || defined(__QNX__) || defined(BREAK_CRASH_QNX_SIM)
 #include <pthread.h>
 #endif
 #endif
@@ -1253,6 +1254,9 @@ static struct {
     usize blob_len;
     u8 record_buf[BREAK_CRASH_RECORD_MAX];
     struct sigaction old_act[BC_CRASH_SIGNAL_COUNT];
+#if defined(__QNX__) || defined(BREAK_CRASH_QNX_SIM)
+    sigset_t saved_mask;
+#endif
     /* Privacy zone (privacy-by-omission, capture-side enforcement): the
      * argv/env strings block sits at the TOP of the initial [stack] mapping;
      * a shallow main-thread crash's [rsp, rsp+4KiB) window would otherwise
@@ -1473,10 +1477,12 @@ static void bc_crash_die(int sig) {
     _exit(128 + sig);
 }
 
-/* Kernel thread id for the record. Linux: gettid; macOS: syscall(2) is
- * deprecated, pthread_threadid_np gives the same per-thread 64-bit id. */
+/* Thread id for the record. QNX uses its nonzero pthread id (the main thread
+ * is 1); Linux uses the kernel thread id; macOS uses pthread_threadid_np. */
 static u64 bc_thread_id(void) {
-#if defined(__linux__)
+#if defined(__QNX__) || defined(BREAK_CRASH_QNX_SIM)
+    return (u64)(uintptr_t)pthread_self();
+#elif defined(__linux__)
     return (u64)(unsigned long)syscall(SYS_gettid);
 #elif defined(__APPLE__)
     uint64_t tid = 0;
@@ -1656,6 +1662,23 @@ bool break_crash_install(const BreakCrashConfig *config) {
     int fd = open(inbox, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
     if (fd < 0) return false;
 
+#if defined(__QNX__) || defined(BREAK_CRASH_QNX_SIM)
+    sigset_t block;
+    if (sigprocmask(SIG_SETMASK, (void *)0, &g_crash.saved_mask) != 0) {
+        (void)close(fd);
+        return false;
+    }
+    (void)sigemptyset(&block);
+    int m;
+    for (m = 0; m < BC_CRASH_SIGNAL_COUNT; m++) {
+        (void)sigaddset(&block, BC_CRASH_SIGNALS[m]);
+    }
+    if (sigprocmask(SIG_BLOCK, &block, (void *)0) != 0) {
+        (void)close(fd);
+        return false;
+    }
+#endif
+
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
     sa.sa_sigaction = bc_crash_handler;
@@ -1666,6 +1689,9 @@ bool break_crash_install(const BreakCrashConfig *config) {
     for (k = 0; k < BC_CRASH_SIGNAL_COUNT; k++) {
         if (sigaction(BC_CRASH_SIGNALS[k], &sa, &old[k]) != 0) {
             while (--k >= 0) (void)sigaction(BC_CRASH_SIGNALS[k], &old[k], (void *)0);
+#if defined(__QNX__) || defined(BREAK_CRASH_QNX_SIM)
+            (void)sigprocmask(SIG_SETMASK, &g_crash.saved_mask, (void *)0);
+#endif
             (void)close(fd);
             return false;
         }
@@ -1674,6 +1700,9 @@ bool break_crash_install(const BreakCrashConfig *config) {
     g_crash.inbox_fd = fd;
     atomic_flag_clear(&g_crash_once);
     g_crash.installed = 1;
+#if defined(__QNX__) || defined(BREAK_CRASH_QNX_SIM)
+    (void)sigprocmask(SIG_SETMASK, &g_crash.saved_mask, (void *)0);
+#endif
     return true;
 }
 
@@ -1695,10 +1724,30 @@ void break_crash_set_context_blob(const void *data, usize len) {
 
 void break_crash_uninstall(void) {
     if (!g_crash.installed) return;
+#if defined(__QNX__) || defined(BREAK_CRASH_QNX_SIM)
+    sigset_t block;
+    (void)sigemptyset(&block);
+    int m;
+    for (m = 0; m < BC_CRASH_SIGNAL_COUNT; m++) {
+        (void)sigaddset(&block, BC_CRASH_SIGNALS[m]);
+    }
+    (void)sigprocmask(SIG_BLOCK, &block, (void *)0);
+
+    struct sigaction noop;
+    memset(&noop, 0, sizeof(noop));
+    noop.sa_handler = SIG_IGN;
+    (void)sigemptyset(&noop.sa_mask);
+    for (m = 0; m < BC_CRASH_SIGNAL_COUNT; m++) {
+        (void)sigaction(BC_CRASH_SIGNALS[m], &noop, (void *)0);
+    }
+#endif
     int k;
     for (k = 0; k < BC_CRASH_SIGNAL_COUNT; k++) {
         (void)sigaction(BC_CRASH_SIGNALS[k], &g_crash.old_act[k], (void *)0);
     }
+#if defined(__QNX__) || defined(BREAK_CRASH_QNX_SIM)
+    (void)sigprocmask(SIG_SETMASK, &g_crash.saved_mask, (void *)0);
+#endif
     (void)close(g_crash.inbox_fd);
     g_crash.inbox_fd = -1;
     g_crash.installed = 0;
