@@ -1,3 +1,11 @@
+## P7 QNX 最小软件 myui Screen PAL（2026-12-05）
+
+- **范围**：在当前 master 上选择性重实现 `6c3efb7e7853` 的 myui Screen PAL 及 `678797648ae3` 中属于最小闭环的部分；提交 `84f4846d`（RGBA8888）、`d561b28c`（dirty 并集）、`2ea2c40b`（假 Screen 服务）、`153337c4`（PAL、测试、构建接线）。未合并历史分支，未恢复 X11/GLX/Xlib，未改 Vulkan/GL 路径。
+- **行为**：RGBA8888 双 Screen buffer + CPU shadow，post 单个 dirty 包围盒；非阻塞 dequeue/post，`EWOULDBLOCK` 为 `MY_RET_PENDING`，未显示 damage 合并重发，OOM/resize 失败可恢复；Screen 事件循环含 timer、命令、唤醒合并、256 条有界批次和有限 drain；键盘、KEY_CAP Unicode commit、指针、滚轮、close。剪贴板只在进程内，IME 非原生（均有查询 API）；GLES/IPC/cursor（P9）与 Vulkan post/recovery（P8）不在范围。
+- **构建**：`MYUI_PAL=screen` 在非 QNX 上 FATAL；非 QNX 宿主以 `tests/fake_qnx_screen_pal` 编译真实 `my_pal_screen.c`，运行 runtime/failures/concurrency/present/E2E/stability 六个 `*_sim` 套件。
+- **验证**：每项 RED 后 GREEN，另有 12 个 PAL 变异全部被捕获（明细见 `docs/qnx_compat.md` §13）；focused normal/ASan/UBSan 各 **8/8**、TSan **3/3**，无 sanitizer 报告；normal 全量 **524/524**（4 个既有 SKIP），180.4 秒；zig Windows/macOS 交叉编译共享改动通过。
+- **边界**：证据为 HOST SIM / COMPILED。QNX SDP/qcc 交叉编译、真实 screen 服务下的六个套件、QNX sanitizer 均 **NOT RUN**；P8–P10 仍为 PLANNED。
+
 ## P6 QNX Screen 窗口与 Vulkan WSI（2026-12-05）
 
 - **范围**：在当前 master 上选择性重实现 `55c4949d8992`、`6c3efb7e7853`、`678797648ae3` 中属于 P6 的部分；代码提交 `c6b9da64`，未合并历史分支，未恢复 X11/GLX/Xlib。

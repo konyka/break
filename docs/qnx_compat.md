@@ -2,7 +2,7 @@
 
 QNX Neutrino 目标的第一个里程碑：**headless 兼容层**。引擎核心与 myui
 （dummy PAL 离屏路径）以 QNX 平台定义编译并可在无显示环境运行；窗口/图形
-保持 fail-closed；P6（§12）已接入 Screen Vulkan WSI 与显式 Vulkan 配置门，仅有宿主模拟与编译证据。本文记录架构决策、TDD 过程、
+保持 fail-closed；P6（§12）已接入 Screen Vulkan WSI 与显式 Vulkan 配置门，P7（§13）已接入最小软件 myui Screen PAL，二者仅有宿主模拟与编译证据。本文记录架构决策、TDD 过程、
 验证状态与目标机操作步骤。
 
 **2026-10-26 真机收据**：QNX SDP 8.0.0（qcc/gcc 12.2）x86_64 交叉编译
@@ -82,6 +82,7 @@ QNX Neutrino 没有 epoll/kqueue，`poll()` 是原生就绪通知机制。在 po
 ### 2.5 myui
 
 - `MYUI_PAL` 默认 `dummy`（离屏、确定性），与 QNX headless 形态一致；
+  `MYUI_PAL=screen` 选择 P7 软件 Screen PAL（§13），只允许 QNX 目标；
 - `MYUI_GLES2` / `MYUI_GL_DESKTOP` / `MYUI_VULKAN` 探测仅限
   linux/win32，qnx 自动跳过（无窗口系统）；
 - myui 全部 headless 测试（布局/CSS/编辑器/echart/MVVM/窗口管理/指标）
@@ -332,3 +333,80 @@ Minor 同步处理：`test_qnx_rhi_backend_gate` 只在原生 Linux 树注册（
 - 三个 skipped 与主线一致：Steam Deck 实机 GPU、D3D12 GPU runtime、Proton 参考 lane。
 
 这些 lane 只覆盖宿主模拟、编译和配置门；真实 QNX 项仍全部 NOT RUN。
+
+## 13. 2026-12-05 追加：P7 最小软件 myui Screen PAL
+
+P7 在当前 master 上选择性重实现 `6c3efb7e7853` 的 myui Screen PAL，以及 `678797648ae3` 中属于最小闭环的 KEY_CAP Unicode、相对指针、进程内剪贴板、非原生 IME 状态和有界批处理；没有 cherry-pick 或合并历史分支。ANGLE/GLES（`my_pal_screen_gl.c`）、Unix-socket IPC（`my_pal_screen_ipc.c`）、软件/原生 cursor（`my_pal_screen_cursor.c`、pointer session）和 Vulkan surfaceless provider 不在 P7 范围：GL/IPC/cursor 留给 P9，Vulkan post/recovery 留给 P8。没有恢复 X11/GLX/Xlib。
+
+代码提交：`84f4846d`（RGBA8888）、`d561b28c`（dirty 并集）、`2ea2c40b`（假 Screen 服务）、`153337c4`（PAL、测试与构建接线）。
+
+### 13.1 范围
+
+- **生命周期与错误清理**：`my_pal_screen_create` 依次创建 context、接收事件、唤醒事件并设置唤醒 cookie，任一步失败都销毁已建句柄。窗口创建检查 SIZE/FORMAT(RGBA8888)/USAGE(READ|WRITE)/VISIBLE/flush/create buffers、首个 buffer 的 POINTER/STRIDE 与标题，失败释放 native window 与内存。事件处理中销毁窗口（`native_depth`）和 timer 回调中销毁 loop 均延迟到安全点释放。
+- **RGBA8888 双 buffer、CPU shadow、dirty 包围盒**：每窗口两个 Screen render buffer，每个 buffer 一次性包装成 `my_lcd_mem` 并复用（后续帧不再查询 POINTER/STRIDE，也不分配）。每次 acquire 都从 CPU shadow 恢复完整上一帧，所以交替的不相交 dirty 不会丢历史像素；`my_window_paint` 现以所有 dirty rect 的并集开始帧，PAL 只 post 一个包围盒。共享代码新增 `MY_PIXEL_FORMAT_RGBA8888`（`my_lcd.h`、`my_lcd_mem.c` 填充/混合/span，`my_vgcanvas_soft.c` 打包），枚举值追加在 MONO 之后，既有值不变。
+- **非阻塞 dequeue/post 与恢复**：dequeue 与 post 均用 `SCREEN_DONT_BLOCK`；`EWOULDBLOCK` 返回 `MY_RET_PENDING`，其他错误返回 `MY_RET_FAIL`。post 失败保留已获取 buffer 和未显示 damage，下一帧把它与新 dirty 合并后再 post。shadow/LCD 包装 OOM 与 POINTER/STRIDE 失败会归还 buffer；resize 中途失败把窗口置为 `buffer_replace_failed`，`get_lcd` 返回 NULL、`begin_frame` 返回 FAIL，再次 resize 可恢复。外部改变 SIZE 或 `SCREEN_EVENT_PROPERTY`(SIZE) 触发重建并投递 `MY_EVENT_RESIZE`。
+- **事件循环**：`run` 每轮先 drain 有界批次（256），再 fire timer，再以 timer 截止时间（有待处理项时为 0）调用 `screen_get_event`；`EINTR` 重试，其他错误使 `run` 返回 FAIL。`post_event` 复制 IME 文本；队列非空期间只发一次唤醒（wake 合并）。每批先从队列摘下再无锁派发，handler 中新提交的命令进入下一批；loop 在批内被销毁时，同批后续命令只释放不执行。`run` 返回前有限 drain 当时已排队的项；`destroy` 释放未执行命令的 payload。
+- **输入**：键盘（`KEY_SYM_VALID` 必需，PC 键与小键盘映射、Shift/Ctrl/Alt、BACK_TAB 加 Shift），`KEY_CAP_VALID` 且 cap 与 sym 不同或 sym 无映射时额外投递 UTF-8 `MY_EVENT_IME_COMMIT`（拒绝代理区与 >U+10FFFF）；指针绝对/源坐标/相对位移、按钮变化、滚轮；`SCREEN_EVENT_CLOSE` 和 subtype 为 `MY_PAL_SCREEN_MANAGER_CLOSE` 的 manager 事件投递带源窗口的 `MY_EVENT_QUIT`。
+- **能力边界**：剪贴板只保存在 PAL 实例内（`my_pal_screen_clipboard_is_process_local()` 返回 true，不同 PAL 实例互不可见，截断按 UTF-8 边界）；没有系统 IME（`my_pal_screen_has_native_ime()` 返回 false），`ime_set_enabled/surrounding/spot` 只记录状态供测试读取，文本只来自 KEY_CAP commit。GL（`gl_enable`/`gl_enable_api`）、`vk_create_surface`、`set_cursor`、`move`、`begin_move` 槽位为 NULL，包装函数按 `my_pal.h` 约定返回 NULL / `MY_RET_NOT_SUPPORTED` / `MY_RET_INVALID_PARAMS`；scale 固定 1.0。
+
+### 13.2 构建门
+
+- `MYUI_PAL=screen` 在非 QNX 上 FATAL（`engine/CMakeLists.txt` 与 `engine/src/myui/mypal/CMakeLists.txt` 各有一道：`MYUI_PAL=screen requires QNX Screen`）；QNX 上还要求 `ENGINE_QNX_SCREEN` 找到 `screen/screen.h` 与 libscreen，然后把 PAL 编进 `myui_core` 并定义 `MYUI_PAL_SCREEN=1`。已在 Linux 宿主实际验证两处 FATAL。
+- `MYUI_PAL=screen` 时注册连接真实服务的 `test_mypal_screen_{runtime,failures,concurrency,present,stability}` 与 `test_myui_screen_e2e`（找不到服务时退出码 77）。这六个只有 QNX 能配置，本轮 **NOT RUN**。
+- 其他非 Windows GCC/Clang 宿主构建静态库 `myui_screen_pal_sim`：直接编译真实 `my_pal_screen.c`、`my_pal.c`、`my_pal_dummy.c`、`time.c` 与假服务 `tests/fake_qnx_screen_pal/fake_screen_pal.c`，注册同源的六个 `*_sim` 测试（标签 `headless;platform_contract;myui_screen`）。
+- 假 Screen 服务与 P6 的 `tests/fake_qnx_screen` 分开，不修改后者：它模拟 buffer 的 free/acquired/front 状态、只在 post 的 dirty rect 内更新的显示图像、按 context 的事件队列和带超时阻塞的 `screen_get_event`（send 唤醒）、manager context 定向投递，以及每个调用的 hook（计数与 errno 注入）。历史测试中的 `-Wl,--wrap` 全部改为这个 hook。
+
+### 13.3 RED/GREEN
+
+| 任务 | RED | GREEN |
+|------|------|------|
+| RGBA8888（`84f4846d`） | `test_myui_vgcanvas_backend` 编译失败：`'MY_PIXEL_FORMAT_RGBA8888' undeclared`（3 个新用例） | 54/54 |
+| dirty 并集（`d561b28c`） | `window_paint_begins_with_union_of_dirty_rects`：`g_window_dirty_frame_capture.dirty.w != expected.w`（267 过 1 败） | 268/268 |
+| PAL 与六个宿主套件（`2ea2c40b`、`153337c4`） | 以只含头文件 include 的空 `my_pal_screen.c` 构建 runtime 套件：链接失败 `undefined reference to 'my_pal_screen_create'` 等 | runtime 14/14、failures 17/17、concurrency 3/3、present 3/3、E2E 1/1、stability 3/3 |
+
+PAL 套件按 runtime → failures → concurrency → present → E2E → stability 顺序运行。由于实现与测试同批移植，另做了变异门，证明各套件确实约束对应行为：对 `my_pal_screen.c` 逐一注入 12 个变异，每个都被所属套件捕获，之后源文件 SHA-256 与变异前一致（`ceeee32f…`），变异均未提交：
+
+| 规格项 | 变异 | 捕获套件与失败 |
+|------|------|------|
+| 1 错误清理 | 窗口属性失败时不销毁 native window | failures 5 例失败：`destroyed_windows == windows` |
+| 2 CPU shadow | 跳过 acquire 后的 shadow 恢复 | present 全部失败：`content_errors == 0u` |
+| 2 dirty 包围盒 | post 宽度 +1 | present：`rect_errors == 0u` |
+| 3 damage 合并 | 不合并未显示 damage | failures：`last_post_rect … == 22 && … == 23` |
+| 3 PENDING | `EWOULDBLOCK` 不再映射为 PENDING | failures 2 例：`… == MY_RET_PENDING` |
+| 4 wake 合并 | 每次 post 都发唤醒 | concurrency：`screen_run_concurrency(1u)`、`wake_count != 2` |
+| 4 有界批次/销毁 | 批内销毁后仍派发后继 | concurrency：`state.child_executed != 0` |
+| 5 Unicode | 不投递 KEY_CAP commit | runtime：`g_native_count != 7` |
+| 5 滚轮 | 丢弃滚轮 | runtime 2 例：`g_native_count != 8` / `!= 5` |
+| 5 close | 忽略 manager close | runtime：`g_native_count != 1` |
+| 6 剪贴板 | set 返回 NOT_SUPPORTED | runtime：`set_text … != MY_RET_OK` |
+| 6 IME | `has_native_ime` 返回 true | runtime：`my_pal_screen_has_native_ime() is true` |
+
+宿主测试相对历史版本的改动：`--wrap` 改为 hook；stability 读取假服务的成功计数作为 native 句柄收支；去掉 cursor/pointer session、GLES、IPC、Vulkan 用例；stability 的四生产者 soak 增加每生产者 4096 条在途上限（`max_in_flight` 打印在收据行中）。不加上限时，宿主上不限速的 1 秒回归会排队约 2000 万条命令、驻留约 3.8 GiB；加上限后约 9 MiB，0 FIFO/失败错误。
+
+### 13.4 命令与结果
+
+```bash
+cmake -S engine -B build-p7-normal -DENGINE_BUILD_TESTS=ON
+cmake --build build-p7-normal -j12
+(cd build-p7-normal && ctest -R "mypal|myui_screen|my_lcd|vgcanvas|myui_window")
+for s in ASAN UBSAN TSAN; do
+  cmake -S engine -B build-p7-${s,,} -DENGINE_BUILD_TESTS=ON \
+    -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DENGINE_USE_$s=ON
+done
+```
+
+- focused（6 个 `*_sim` + `test_myui_vgcanvas_backend` + `test_myui_window_manager`）：normal **8/8**；Clang ASan（`detect_leaks=1`）**8/8**、Clang UBSan（`halt_on_error=1`）**8/8**，均无 sanitizer 报告。sanitizer 树只构建 focused 目标。
+- TSan：Clang `-DENGINE_USE_TSAN=ON`（`halt_on_error=1`）下 runtime、concurrency、stability 三个多线程/唤醒相关套件 **3/3**，0 个 ThreadSanitizer 报告；已用 `nm` 确认三个 sanitizer 树的可执行文件均含对应运行时符号。
+- 全量 normal：`ctest -j12` 共 524 项 **100% 通过、0 失败**，4 个既有 SKIP（`test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`），180.4 秒；含 `test_repo_naming_contract`。
+- 交叉编译：`zig cc -target x86_64-windows-gnu -std=c11 -Wall -Wextra -Werror` 编译 `my_lcd_mem.c`、`my_vgcanvas_soft.c`、`my_window.c`、`my_pal.c` 通过；`-target aarch64-macos` 编译前三者通过。只是编译证据。
+
+宿主吞吐数字（例如 present 小 damage 每秒约 22 万次 accepted post）只反映假服务内存拷贝，不是 Screen 或显示性能。
+
+### 13.5 NOT RUN
+
+- QNX SDP / qcc 交叉编译 `my_pal_screen.c`，以及真实 `<screen/screen.h>`、`<sys/keycodes.h>` 常量（假头数值是任意值，keycodes 按 QNX 布局手写）；
+- `MYUI_PAL=screen` 下连接真实 screen 服务的六个套件：`test_mypal_screen_runtime`、`test_mypal_screen_failures`、`test_mypal_screen_concurrency`、`test_mypal_screen_present`、`test_mypal_screen_stability`、`test_myui_screen_e2e`；
+- 真实 Screen 的 `EWOULDBLOCK`、post 后 buffer 归还、manager close 投递、KEY_CAP 填充方式与显示帧率；
+- QNX 上的 ASan/UBSan（规格要求的 QNX sanitizer 运行需要目标机）。
+
+证据等级：**HOST SIM PASS / COMPILED**。
