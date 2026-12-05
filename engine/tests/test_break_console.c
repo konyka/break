@@ -1,0 +1,348 @@
+#include "test_framework.h"
+
+#include <system/break_console.h>
+
+#include <stdio.h>
+#include <string.h>
+
+typedef struct OutputLog {
+    char lines[96][BREAK_CONSOLE_OUTPUT_CAPACITY];
+    u32 count;
+} OutputLog;
+
+static void capture(const char *line, void *user) {
+    OutputLog *log = (OutputLog *)user;
+    if (log->count < 96u) snprintf(log->lines[log->count], BREAK_CONSOLE_OUTPUT_CAPACITY, "%s", line);
+    log->count++;
+}
+
+static bool log_has(const OutputLog *log, const char *needle) {
+    for (u32 i = 0u; i < log->count && i < 96u; ++i)
+        if (strstr(log->lines[i], needle)) return true;
+    return false;
+}
+
+typedef struct CallLog { u32 calls; u32 argc; char argv[4][64]; } CallLog;
+
+static BreakConsoleStatus record_cmd(BreakConsole *console, u32 argc,
+                                     const char *const *argv, void *user) {
+    CallLog *log = (CallLog *)user;
+    (void)console;
+    log->calls++;
+    log->argc = argc;
+    for (u32 i = 0u; i < argc && i < 4u; ++i) snprintf(log->argv[i], 64, "%s", argv[i]);
+    return BREAK_CONSOLE_OK;
+}
+
+static BreakCVarRegistry *make_cvars(void) {
+    BreakCVarRegistry *r = break_cvar_create(16u);
+    BreakCVarDesc d;
+    memset(&d, 0, sizeof(d));
+    d.name = "app.speed"; d.type = BREAK_CVAR_INT; d.min_integer = 0; d.max_integer = 10;
+    d.default_value.integer = 3; d.help = "speed";
+    if (break_cvar_register(r, &d) != BREAK_CVAR_OK) return NULL;
+    memset(&d, 0, sizeof(d));
+    d.name = "app.label"; d.type = BREAK_CVAR_STRING; d.default_value.string = "x";
+    if (break_cvar_register(r, &d) != BREAK_CVAR_OK) return NULL;
+    memset(&d, 0, sizeof(d));
+    d.name = "sv.cheat"; d.type = BREAK_CVAR_BOOL; d.flags = BREAK_CVAR_CHEAT;
+    if (break_cvar_register(r, &d) != BREAK_CVAR_OK) return NULL;
+    return r;
+}
+
+static i64 speed(BreakCVarRegistry *r) {
+    BreakCVarValue v;
+    return break_cvar_get(r, "app.speed", BREAK_CVAR_INT, &v) == BREAK_CVAR_OK ? v.integer : -1;
+}
+
+static void write_file(const char *path, const char *text) {
+    FILE *f = fopen(path, "wb");
+    if (f) { fputs(text, f); fclose(f); }
+}
+
+TEST(register_rejects_duplicates_cvar_names_and_overflow) {
+    OutputLog out = {0};
+    CallLog calls = {0};
+    BreakCVarRegistry *r = make_cvars();
+    BreakConsole *c = break_console_create(r, capture, &out);
+    BreakConsoleCommandDesc d = { "do.it", "does it", 0u, record_cmd, &calls };
+    char name[32];
+    u32 registered = 0u;
+    ASSERT_NOT_NULL(c);
+    ASSERT_TRUE(break_console_create(NULL, capture, &out) == NULL);
+    ASSERT_EQ(break_console_register(c, &d), BREAK_CONSOLE_OK);
+    ASSERT_EQ(break_console_register(c, &d), BREAK_CONSOLE_REJECTED);
+    d.name = "app.speed";
+    ASSERT_EQ(break_console_register(c, &d), BREAK_CONSOLE_REJECTED);
+    d.name = "bad name";
+    ASSERT_EQ(break_console_register(c, &d), BREAK_CONSOLE_INVALID);
+    d.name = "set";
+    ASSERT_EQ(break_console_register(c, &d), BREAK_CONSOLE_REJECTED);
+    for (u32 i = 0u; i < BREAK_CONSOLE_MAX_COMMANDS; ++i) {
+        snprintf(name, sizeof(name), "c%u", i);
+        d.name = name;
+        if (break_console_register(c, &d) == BREAK_CONSOLE_OK) registered++;
+        else break;
+    }
+    ASSERT_EQ(registered, BREAK_CONSOLE_MAX_COMMANDS - 7u); /* 6 built-ins + do.it */
+    snprintf(name, sizeof(name), "overflow");
+    d.name = name;
+    ASSERT_EQ(break_console_register(c, &d), BREAK_CONSOLE_OVERLOAD);
+    break_console_destroy(c);
+    break_cvar_destroy(r);
+}
+
+TEST(tokenizer_quotes_escapes_comments_and_semicolons) {
+    OutputLog out = {0};
+    CallLog calls = {0};
+    BreakCVarRegistry *r = make_cvars();
+    BreakConsole *c = break_console_create(r, capture, &out);
+    BreakConsoleCommandDesc d = { "rec", NULL, 0u, record_cmd, &calls };
+    ASSERT_EQ(break_console_register(c, &d), BREAK_CONSOLE_OK);
+    ASSERT_EQ(break_console_execute(c, "rec \"a b\" \"q\\\"x\" c\\d // tail"), BREAK_CONSOLE_OK);
+    ASSERT_EQ(calls.argc, 4u);
+    ASSERT_STR_EQ(calls.argv[1], "a b");
+    ASSERT_STR_EQ(calls.argv[2], "q\"x");
+    ASSERT_STR_EQ(calls.argv[3], "c\\d");
+    ASSERT_EQ(break_console_execute(c, "app.speed 4; rec \"x;y\" # c"), BREAK_CONSOLE_OK);
+    ASSERT_EQ(speed(r), 4);
+    ASSERT_STR_EQ(calls.argv[1], "x;y");
+    ASSERT_EQ(break_console_execute(c, "rec \"open"), BREAK_CONSOLE_INVALID);
+    ASSERT_EQ(break_console_execute(c, "   ;  # only comment"), BREAK_CONSOLE_OK);
+    break_console_destroy(c);
+    break_cvar_destroy(r);
+}
+
+TEST(line_and_argument_limits) {
+    OutputLog out = {0};
+    CallLog calls = {0};
+    char line[BREAK_CONSOLE_LINE_CAPACITY + 8];
+    BreakCVarRegistry *r = make_cvars();
+    BreakConsole *c = break_console_create(r, capture, &out);
+    BreakConsoleCommandDesc d = { "rec", NULL, 0u, record_cmd, &calls };
+    ASSERT_EQ(break_console_register(c, &d), BREAK_CONSOLE_OK);
+    memset(line, 'a', BREAK_CONSOLE_LINE_CAPACITY);
+    line[BREAK_CONSOLE_LINE_CAPACITY] = '\0';
+    ASSERT_EQ(break_console_execute(c, line), BREAK_CONSOLE_OVERLOAD);
+    strcpy(line, "rec");
+    for (u32 i = 0u; i < BREAK_CONSOLE_MAX_ARGS; ++i) strcat(line, " a");
+    ASSERT_EQ(break_console_execute(c, line), BREAK_CONSOLE_OVERLOAD);
+    ASSERT_EQ(calls.calls, 0u);
+    break_console_destroy(c);
+    break_cvar_destroy(r);
+}
+
+TEST(cvar_query_set_and_status_mapping) {
+    OutputLog out = {0};
+    BreakCVarRegistry *r = make_cvars();
+    BreakConsole *c = break_console_create(r, capture, &out);
+    ASSERT_EQ(break_console_execute(c, "app.speed"), BREAK_CONSOLE_OK);
+    ASSERT_TRUE(log_has(&out, "app.speed = 3"));
+    ASSERT_EQ(break_console_execute(c, "set app.speed 7"), BREAK_CONSOLE_OK);
+    ASSERT_EQ(speed(r), 7);
+    ASSERT_EQ(break_console_execute(c, "app.speed 11"), BREAK_CONSOLE_OVERLOAD);
+    ASSERT_EQ(break_console_execute(c, "app.speed abc"), BREAK_CONSOLE_INVALID);
+    ASSERT_EQ(break_console_execute(c, "app.speed 1 2"), BREAK_CONSOLE_INVALID);
+    ASSERT_EQ(break_console_execute(c, "nope 1"), BREAK_CONSOLE_NOT_FOUND);
+    ASSERT_TRUE(log_has(&out, "unknown command or cvar: nope"));
+    ASSERT_EQ(break_console_execute(c, "reset app.speed"), BREAK_CONSOLE_OK);
+    ASSERT_EQ(speed(r), 3);
+    ASSERT_EQ(break_console_execute(c, "app.label \"two words\""), BREAK_CONSOLE_OK);
+    ASSERT_EQ(break_console_execute(c, "app.label"), BREAK_CONSOLE_OK);
+    ASSERT_TRUE(log_has(&out, "app.label = two words"));
+    ASSERT_EQ(break_console_execute(c, "app.speed 4; nope; app.speed 99"), BREAK_CONSOLE_OVERLOAD);
+    ASSERT_EQ(speed(r), 4);
+    break_console_destroy(c);
+    break_cvar_destroy(r);
+}
+
+TEST(cheat_gate_for_cvars_and_commands) {
+    OutputLog out = {0};
+    CallLog calls = {0};
+    BreakCVarRegistry *r = make_cvars();
+    BreakConsole *c = break_console_create(r, capture, &out);
+    BreakConsoleCommandDesc d = { "god", NULL, BREAK_CONSOLE_COMMAND_CHEAT, record_cmd, &calls };
+    ASSERT_EQ(break_console_register(c, &d), BREAK_CONSOLE_OK);
+    ASSERT_EQ(break_console_execute(c, "sv.cheat 1"), BREAK_CONSOLE_REJECTED);
+    ASSERT_EQ(break_console_execute(c, "god"), BREAK_CONSOLE_REJECTED);
+    ASSERT_EQ(calls.calls, 0u);
+    break_console_set_allow_cheat(c, true);
+    ASSERT_EQ(break_console_execute(c, "sv.cheat 1"), BREAK_CONSOLE_OK);
+    ASSERT_EQ(break_console_execute(c, "god"), BREAK_CONSOLE_OK);
+    ASSERT_EQ(calls.calls, 1u);
+    break_console_destroy(c);
+    break_cvar_destroy(r);
+}
+
+TEST(find_help_echo_builtins) {
+    OutputLog out = {0};
+    BreakCVarRegistry *r = make_cvars();
+    BreakConsole *c = break_console_create(r, capture, &out);
+    ASSERT_EQ(break_console_execute(c, "find app."), BREAK_CONSOLE_OK);
+    ASSERT_TRUE(log_has(&out, "app.label = x"));
+    ASSERT_TRUE(log_has(&out, "app.speed = 3"));
+    ASSERT_FALSE(log_has(&out, "sv.cheat"));
+    out.count = 0u;
+    ASSERT_EQ(break_console_execute(c, "help app.speed"), BREAK_CONSOLE_OK);
+    ASSERT_TRUE(log_has(&out, "app.speed (int"));
+    ASSERT_TRUE(log_has(&out, "[0..10]"));
+    ASSERT_TRUE(log_has(&out, "speed"));
+    ASSERT_EQ(break_console_execute(c, "help"), BREAK_CONSOLE_OK);
+    ASSERT_TRUE(log_has(&out, "exec - "));
+    ASSERT_EQ(break_console_execute(c, "help nope"), BREAK_CONSOLE_NOT_FOUND);
+    out.count = 0u;
+    ASSERT_EQ(break_console_execute(c, "echo  hello   \"big world\""), BREAK_CONSOLE_OK);
+    ASSERT_STR_EQ(out.lines[0], "hello big world");
+    break_console_destroy(c);
+    break_cvar_destroy(r);
+}
+
+TEST(find_caps_rows) {
+    OutputLog out = {0};
+    BreakCVarRegistry *r = break_cvar_create(128u);
+    BreakConsole *c;
+    char name[32];
+    for (u32 i = 0u; i < 70u; ++i) {
+        BreakCVarDesc d;
+        memset(&d, 0, sizeof(d));
+        snprintf(name, sizeof(name), "v%03u", i);
+        d.name = name; d.type = BREAK_CVAR_BOOL;
+        ASSERT_EQ(break_cvar_register(r, &d), BREAK_CVAR_OK);
+    }
+    c = break_console_create(r, capture, &out);
+    ASSERT_EQ(break_console_execute(c, "find v"), BREAK_CONSOLE_OK);
+    ASSERT_EQ(out.count, BREAK_CONSOLE_FIND_MAX_ROWS + 1u);
+    ASSERT_TRUE(log_has(&out, "... 6 more"));
+    break_console_destroy(c);
+    break_cvar_destroy(r);
+}
+
+TEST(exec_runs_lines_reports_failures_and_detects_cycles) {
+    OutputLog out = {0};
+    char a[512], b[512], deep[512], line[600];
+    BreakCVarRegistry *r = make_cvars();
+    BreakConsole *c = break_console_create(r, capture, &out);
+    test_tmp(a, sizeof(a), "console_a.cfg");
+    test_tmp(b, sizeof(b), "console_b.cfg");
+    test_tmp(deep, sizeof(deep), "console_deep.cfg");
+    snprintf(line, sizeof(line), "app.speed 5\nnope\napp.speed 6\nexec \"%s\"\n", b);
+    write_file(a, line);
+    snprintf(line, sizeof(line), "exec \"%s\"\n", a);
+    write_file(b, line);
+    ASSERT_EQ(break_console_exec_file(c, a), BREAK_CONSOLE_REJECTED);
+    ASSERT_EQ(speed(r), 6);
+    ASSERT_TRUE(log_has(&out, "first at line 2"));
+    ASSERT_TRUE(log_has(&out, "exec cycle"));
+    snprintf(line, sizeof(line), "exec \"%s\"\n", deep);
+    write_file(deep, line);
+    out.count = 0u;
+    ASSERT_EQ(break_console_exec_file(c, deep), BREAK_CONSOLE_REJECTED);
+    ASSERT_EQ(break_console_exec_file(c, "/nonexistent/x.cfg"), BREAK_CONSOLE_FAILED);
+    write_file(a, "app.speed 1\n\xff\xfe\n");
+    ASSERT_EQ(break_console_exec_file(c, a), BREAK_CONSOLE_INVALID);
+    ASSERT_EQ(speed(r), 6);
+    remove(a); remove(b); remove(deep);
+    break_console_destroy(c);
+    break_cvar_destroy(r);
+}
+
+typedef struct DepthCtx { BreakConsole *console; char path[512]; } DepthCtx;
+
+TEST(exec_depth_limit_without_cycle) {
+    OutputLog out = {0};
+    char paths[10][512];
+    char line[600];
+    BreakCVarRegistry *r = make_cvars();
+    BreakConsole *c = break_console_create(r, capture, &out);
+    for (u32 i = 0u; i < 10u; ++i) {
+        char name[32];
+        snprintf(name, sizeof(name), "console_depth_%u.cfg", i);
+        test_tmp(paths[i], sizeof(paths[i]), name);
+    }
+    for (u32 i = 0u; i < 10u; ++i) {
+        if (i + 1u < 10u) snprintf(line, sizeof(line), "exec \"%s\"\n", paths[i + 1u]);
+        else snprintf(line, sizeof(line), "app.speed 9\n");
+        write_file(paths[i], line);
+    }
+    ASSERT_EQ(break_console_exec_file(c, paths[0]), BREAK_CONSOLE_REJECTED);
+    ASSERT_EQ(speed(r), 3);
+    ASSERT_EQ(break_console_exec_file(c, paths[2]), BREAK_CONSOLE_OK);
+    ASSERT_EQ(speed(r), 9);
+    for (u32 i = 0u; i < 10u; ++i) remove(paths[i]);
+    break_console_destroy(c);
+    break_cvar_destroy(r);
+}
+
+TEST(exec_rejects_oversized_file) {
+    OutputLog out = {0};
+    char path[512];
+    BreakCVarRegistry *r = make_cvars();
+    BreakConsole *c = break_console_create(r, capture, &out);
+    FILE *f;
+    test_tmp(path, sizeof(path), "console_big.cfg");
+    f = fopen(path, "wb");
+    ASSERT_NOT_NULL(f);
+    for (u32 i = 0u; i < BREAK_CONSOLE_EXEC_MAX_BYTES + 1u; ++i) fputc('#', f);
+    fclose(f);
+    ASSERT_EQ(break_console_exec_file(c, path), BREAK_CONSOLE_OVERLOAD);
+    remove(path);
+    break_console_destroy(c);
+    break_cvar_destroy(r);
+}
+
+TEST(completion_sorted_counted_and_common_prefix) {
+    OutputLog out = {0};
+    CallLog calls = {0};
+    const char *items[4];
+    char prefix[64];
+    BreakCVarRegistry *r = make_cvars();
+    BreakConsole *c = break_console_create(r, capture, &out);
+    BreakConsoleCommandDesc d = { "app.save", NULL, 0u, record_cmd, &calls };
+    ASSERT_EQ(break_console_register(c, &d), BREAK_CONSOLE_OK);
+    ASSERT_EQ(break_console_complete(c, "app.", items, 2u), 3u);
+    ASSERT_STR_EQ(items[0], "app.label");
+    ASSERT_STR_EQ(items[1], "app.save");
+    ASSERT_EQ(break_console_complete(c, "app.s", items, 4u), 2u);
+    ASSERT_STR_EQ(items[0], "app.save");
+    ASSERT_STR_EQ(items[1], "app.speed");
+    ASSERT_EQ(break_console_common_prefix(c, "ap", prefix, sizeof(prefix)), 4u);
+    ASSERT_STR_EQ(prefix, "app.");
+    ASSERT_EQ(break_console_common_prefix(c, "app.sp", prefix, sizeof(prefix)), 9u);
+    ASSERT_STR_EQ(prefix, "app.speed");
+    ASSERT_EQ(break_console_common_prefix(c, "zz", prefix, sizeof(prefix)), 2u);
+    ASSERT_STR_EQ(prefix, "zz");
+    ASSERT_EQ(break_console_complete(c, "e", items, 4u), 2u); /* echo, exec */
+    break_console_destroy(c);
+    break_cvar_destroy(r);
+}
+
+TEST(output_lines_truncate_on_utf8_boundary) {
+    OutputLog out = {0};
+    char text[600];
+    BreakCVarRegistry *r = make_cvars();
+    BreakConsole *c = break_console_create(r, capture, &out);
+    text[0] = '\0';
+    for (u32 i = 0u; i < 100u; ++i) strcat(text, "\xe4\xb8\xad"); /* 300 bytes */
+    break_console_print(c, "%s", text);
+    ASSERT_EQ(out.count, 1u);
+    ASSERT_TRUE(strlen(out.lines[0]) <= BREAK_CONSOLE_OUTPUT_CAPACITY - 1u);
+    ASSERT_TRUE(strcmp(out.lines[0] + strlen(out.lines[0]) - 3u, "...") == 0);
+    ASSERT_EQ((strlen(out.lines[0]) - 3u) % 3u, 0u);
+    break_console_destroy(c);
+    break_cvar_destroy(r);
+}
+
+TEST_MAIN_BEGIN()
+    RUN_TEST(register_rejects_duplicates_cvar_names_and_overflow);
+    RUN_TEST(tokenizer_quotes_escapes_comments_and_semicolons);
+    RUN_TEST(line_and_argument_limits);
+    RUN_TEST(cvar_query_set_and_status_mapping);
+    RUN_TEST(cheat_gate_for_cvars_and_commands);
+    RUN_TEST(find_help_echo_builtins);
+    RUN_TEST(find_caps_rows);
+    RUN_TEST(exec_runs_lines_reports_failures_and_detects_cycles);
+    RUN_TEST(exec_depth_limit_without_cycle);
+    RUN_TEST(exec_rejects_oversized_file);
+    RUN_TEST(completion_sorted_counted_and_common_prefix);
+    RUN_TEST(output_lines_truncate_on_utf8_boundary);
+TEST_MAIN_END()

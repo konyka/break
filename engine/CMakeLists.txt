@@ -8560,6 +8560,13 @@ endif()
     add_test(NAME test_break_cvar COMMAND test_break_cvar)
     set_tests_properties(test_break_cvar PROPERTIES LABELS "headless;system")
 
+    add_executable(test_break_console tests/test_break_console.c
+        src/platform/platform_fs.c)
+    target_include_directories(test_break_console PRIVATE ${TEST_INCLUDE_DIRS})
+    target_link_libraries(test_break_console PRIVATE break_console)
+    add_test(NAME test_break_console COMMAND test_break_console)
+    set_tests_properties(test_break_console PROPERTIES LABELS "headless;system")
+
     add_test(NAME test_break_console_target_contract
         COMMAND ${CMAKE_COMMAND}
             -DENGINE_CMAKE=${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt
