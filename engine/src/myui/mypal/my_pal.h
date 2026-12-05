@@ -426,7 +426,9 @@ static inline my_ret_t my_pal_window_begin_move(my_pal_window_t* win) {
 }
 
 /** @brief Set the mouse cursor shape over this window (M21a).
- * NOT_SUPPORTED when the port has no cursor control (NULL slot). */
+ * NOT_SUPPORTED when the port has no cursor control: a NULL slot, or a
+ * port whose cursor is optional and currently off (the QNX Screen port
+ * while its software cursor is disabled). */
 static inline my_ret_t my_pal_window_set_cursor(my_pal_window_t* win,
                                                 my_cursor_t cursor) {
   if (win == NULL || win->vtable == NULL) {

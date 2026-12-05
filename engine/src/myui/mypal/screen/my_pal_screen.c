@@ -68,7 +68,8 @@ struct my_screen_window_t {
 };
 
 /* stale bounds the pixels in which this buffer differs from the CPU shadow:
- * the union of damage posted from other buffers since it last matched. */
+ * the union of damage posted from other buffers since it last matched, plus
+ * the software cursor this buffer posted itself. */
 typedef struct my_screen_buffer_slot_t {
   screen_buffer_t buffer;
   my_lcd_t* mem;
@@ -401,8 +402,9 @@ static my_ret_t screen_lcd_begin(my_lcd_t* lcd, const my_rect_t* dirty) {
 }
 
 /* Captures app_damage into the shadow, composites the software cursor into
- * the acquired buffer only and posts app_damage plus the old and new cursor
- * rects (the whole buffer when full). The buffer's slot then records the
+ * the acquired buffer only and posts one bounding box of app_damage and the
+ * old and new cursor rects (the whole buffer when full); the buffer-age
+ * tracking also keeps a single bounding rect per buffer. The buffer's slot then records the
  * cursor as stale so the next restore removes it; a failed post erases it
  * from the still-acquired buffer and keeps app_damage for the next post. */
 static my_ret_t screen_lcd_present(my_screen_lcd_t* x, my_rect_t app_damage,
