@@ -40,7 +40,7 @@ static u32     g_name_size;
 static PakEntry g_entries[MAX_ENTRIES];
 static u32     g_entry_count;
 static char    g_paths[MAX_ENTRIES][MAX_PATH_LEN];
-static int     g_path_error; /* R428: set on any path truncation; main aborts. */
+static int     g_path_error; /* Set on any input, traversal, size or path error; main aborts. */
 
 /* R428: recursive scan joins are checked by pak_tree. This helper retains the
  * output-path check and aborts before a truncated path can corrupt the pak. */

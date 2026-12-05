@@ -3112,14 +3112,20 @@ if(ENGINE_BUILD_TESTS)
         # the production packer and verify_pak stay unwrapped.
         foreach(_pak_tool packer verify_pak)
             get_target_property(_pak_tool_sources ${_pak_tool} SOURCES)
-            get_target_property(_pak_tool_includes ${_pak_tool} INCLUDE_DIRECTORIES)
             add_executable(${_pak_tool}_fault_test ${_pak_tool_sources}
                 tests/pak_tool_fault_shim.c)
-            target_include_directories(${_pak_tool}_fault_test PRIVATE ${_pak_tool_includes})
+            foreach(_pak_tool_property INCLUDE_DIRECTORIES COMPILE_DEFINITIONS
+                    COMPILE_OPTIONS)
+                get_target_property(_pak_tool_value ${_pak_tool} ${_pak_tool_property})
+                if(_pak_tool_value)
+                    set_property(TARGET ${_pak_tool}_fault_test
+                        PROPERTY ${_pak_tool_property} ${_pak_tool_value})
+                endif()
+            endforeach()
             target_link_options(${_pak_tool}_fault_test PRIVATE
-                "-Wl,--wrap=readdir" "-Wl,--wrap=stat")
+                "-Wl,--wrap=readdir" "-Wl,--wrap=readdir64"
+                "-Wl,--wrap=stat" "-Wl,--wrap=stat64")
         endforeach()
-        target_compile_options(packer_fault_test PRIVATE -Wno-format-truncation)
         set(_pak_tools_fault_args
             -DPACKER_FAULT=$<TARGET_FILE:packer_fault_test>
             -DVERIFY_FAULT=$<TARGET_FILE:verify_pak_fault_test>)

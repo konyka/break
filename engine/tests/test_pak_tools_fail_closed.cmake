@@ -138,10 +138,15 @@ endif()
 if(DEFINED PACKER_FAULT AND DEFINED VERIFY_FAULT)
     # readdir fails mid-enumeration: an incomplete listing must not be packed.
     file(WRITE "${WORK}/enum.pak" "OLD")
+    # The explicit file input needs no readdir, so the pak would not be empty
+    # if packer ignored the failed directory enumeration.
     run_tool(${CMAKE_COMMAND} -E env PAK_TOOL_FAULT_READDIR=1
-             "${PACKER_FAULT}" "${WORK}/enum.pak" "${WORK}/src")
+             "${PACKER_FAULT}" "${WORK}/enum.pak" "${WORK}/src/sub/b.txt" "${WORK}/src")
     if(NOT err MATCHES "PAK_TOOL_FAULT_INJECTED readdir")
         message(FATAL_ERROR "packer readdir fault was not injected: ${err}")
+    endif()
+    if(err MATCHES "no files to pack")
+        message(FATAL_ERROR "enumeration error case degenerated to an empty pak: ${err}")
     endif()
     assert_pack_refused("enumeration error" "${WORK}/enum.pak" "enumerate")
     run_tool(${CMAKE_COMMAND} -E env PAK_TOOL_FAULT_READDIR=1
@@ -165,8 +170,9 @@ else()
     message(STATUS "readdir and size-query fault injection: NOT RUN (no fault shim)")
 endif()
 
-# u32 limits, using sparse files so no payload is ever written. packer must
-# reject before it opens the output. dd seek works on Linux and macOS alike.
+# u32 limits, using sparse files so no payload is ever written: a single file
+# over 4 GiB, and an entry whose start offset passes 4 GiB (three 2 GiB parts).
+# packer must reject both before it opens the output. dd seek works on Linux and macOS alike.
 function(make_sparse path size result_var)
     execute_process(COMMAND dd if=/dev/null "of=${path}" bs=1 "seek=${size}"
                     RESULT_VARIABLE sparse_rc OUTPUT_QUIET ERROR_QUIET)
@@ -175,9 +181,12 @@ endfunction()
 set(sparse_run OFF)
 if(NATIVE_POSIX)
     file(MAKE_DIRECTORY "${WORK}/sparse")
-    make_sparse("${WORK}/sparse/probe.bin" 2147483648 probe_rc)
-    file(SIZE "${WORK}/sparse/probe.bin" probe_size)
-    if(probe_rc EQUAL 0 AND probe_size EQUAL 2147483648)
+    make_sparse("${WORK}/sparse/probe.bin" 4294967296 probe_rc)
+    set(probe_size 0)
+    if(probe_rc EQUAL 0 AND EXISTS "${WORK}/sparse/probe.bin")
+        file(SIZE "${WORK}/sparse/probe.bin" probe_size)
+    endif()
+    if(probe_size EQUAL 4294967296)
         execute_process(COMMAND du -k "${WORK}/sparse/probe.bin"
                         OUTPUT_VARIABLE du_out ERROR_QUIET)
         string(REGEX MATCH "^[0-9]+" du_kib "${du_out}")
@@ -207,7 +216,8 @@ if(sparse_run)
 
     file(WRITE "${WORK}/total.pak" "OLD")
     run_tool(${TOOL_RUNNER} "${PACKER}" "${WORK}/total.pak" "${WORK}/total")
-    assert_pack_refused("total data over 4 GiB" "${WORK}/total.pak" "exceeds 4 GB")
+    assert_pack_refused("entry offset over 4 GiB" "${WORK}/total.pak"
+                        "total data size exceeds 4 GB")
     file(REMOVE_RECURSE "${WORK}/big" "${WORK}/total")
 else()
     message(STATUS "sparse 4 GiB limit contracts: NOT RUN (no sparse-file support)")

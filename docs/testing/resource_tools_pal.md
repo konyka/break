@@ -141,14 +141,14 @@ Task 4 BASE 为 `3bba0875c906489801ed2eb1dd256e1142767d43`，Task 1–3 的链�
 - PATH/OPEN/ENUM callback；ENUM 使用真实 PAL 加 Linux readdir 链接 wrap，故障后再次真实遍历成功。
 - 1024 字节容量包含 NUL：1023 字节 directory 可进入 OPEN，1024 字节在 `directory` 拼接处 PATH；真实 POSIX 深树（根目录先经 `realpath` 解析，夹具文件以相对路径创建）中 1023 字节文件路径触发文件 callback，1024 字节路径触发 `full` PATH callback，不截断后误打包。
 
-walker 对每个 `snprintf` 检查负返回值及 `>= capacity`，只递归 DIRECTORY、只对 REGULAR 调用文件 callback，分类失败和 POSIX special-file 仍静默跳过。工具层继续以 `name[0]=='.'` 过滤；未加入排序、inode 集合或去重，也未改变链接策略。
+walker 对每个 `snprintf` 检查负返回值及 `>= capacity`，只递归 DIRECTORY、只对 REGULAR 调用文件 callback，分类失败和 POSIX special-file 当时仍静默跳过（分类失败现报告为 `PAK_TREE_ERROR_STAT`，special file 仍忽略）。工具层继续以 `name[0]=='.'` 过滤；未加入排序、inode 集合或去重，也未改变链接策略。
 
 ### packer / verify 错误语义
 
 两个工具已删除各自的 `dirent`/`FindFirstFileA` 扫描分支及重复输入分类，均显式编译 `tools/pak_tree.c` 和 `src/platform/platform_fs.c`。packer Windows mmap 输入、Task 3 原子输出及 commit 三态保持不变。
 
-- packer：PATH 设置 `g_path_error` 并非零退出；OPEN、ENUM、`platform_path_kind`/`platform_file_size` 查询失败仍按旧策略静默跳过。已有条目溢出、重复名、260 字节绝对输入和 OLD/tmp 保护不变。
-- verify：OPEN、PATH 和任一文件打开/查询/大小/内容比较失败使 `all_ok=0`；ENUM 与 stat/分类失败仍不传播。orphan 扫描行为不变。
+- packer：PATH 设置 `g_path_error` 并非零退出；OPEN、ENUM、`platform_path_kind`/`platform_file_size` 查询失败当时仍按旧策略静默跳过（已由文末“遍历与大小失败全部 fail-closed”一节收紧）。已有条目溢出、重复名、260 字节绝对输入和 OLD/tmp 保护不变。
+- verify：OPEN、PATH 和任一文件打开/查询/大小/内容比较失败使 `all_ok=0`；ENUM 与 stat/分类失败当时仍不传播（已由文末一节收紧）。orphan 扫描行为不变。
 - verify 初始 `base_dir`/`rel_prefix` 现在先经 walker 的受检拼接，不再把未检查的 search-pattern/path 截断交给 OS。roundtrip 以 1100 字节路径组件验证非零退出；round1 将断言收紧为精确查找 `FAIL: path too long under '${verify_long_source}'`，与 orphan 扫描的 `FAIL: path too long for pak entry` 完全区分，固定 checked fail-closed，不声称旧版本在该夹具上曾错误返回成功。
 
 round1 变异临时删除 `verify_walk_error` 的整个 PATH 分支，保留 orphan 扫描。`test_packer_roundtrip` 按预期 RED：stderr 仍有 orphan 的 `FAIL: path too long for pak entry '.hidden-file'`，verify 也仍非零，但缺少带完整 `verify_long_source` 的初始 walker 诊断，精确断言因此失败。恢复 PATH 分支后 `verify_pak.c` blob hash 回到 `86121455f6c8bba282782d67061b33c126b36248`，`git diff --exit-code` 通过，roundtrip 恢复 GREEN；变异未进入提交。
@@ -275,7 +275,7 @@ macOS 根因来自 CI 报错位置与 macOS `/tmp` 布局的推断；本机无�
 | macOS native Metal (Clang) | `145180199812` | success |
 | macOS Cocoa + MoltenVK (Clang) | `145180199340` | success |
 
-Windows headless lane 运行 `ctest -LE "graphics|gpu|audio_device"`，包含 `test_platform_fs_write`、`test_pak_tree`、`test_packer_roundtrip`、`test_packer_write_failure` 和原生专用 `test_packer_windows_file_symlink`。CI 只输出失败项，收据也不含逐项结果，所以 **`test_packer_windows_file_symlink` 是实际 PASS 还是权限 SKIP 无法从本次证据区分**；可以确认的是它没有 FAIL。Win32 `FindNextFileA` 非结束错误的动态故障注入仍为 NOT RUN。4GiB 总偏移和 OPEN/ENUM/stat 进一步 fail-closed 两项限制保持不变。
+Windows headless lane 运行 `ctest -LE "graphics|gpu|audio_device"`，包含 `test_platform_fs_write`、`test_pak_tree`、`test_packer_roundtrip`、`test_packer_write_failure` 和原生专用 `test_packer_windows_file_symlink`。CI 只输出失败项，收据也不含逐项结果，所以 **`test_packer_windows_file_symlink` 是实际 PASS 还是权限 SKIP 无法从本次证据区分**；可以确认的是它没有 FAIL。Win32 `FindNextFileA` 非结束错误的动态故障注入仍为 NOT RUN。4GiB 总偏移和 OPEN/ENUM/stat 进一步 fail-closed 两项限制当时保持不变，已由文末一节关闭。
 
 ## 遍历与大小失败全部 fail-closed，4GiB 动态覆盖（2026-12-05）
 
@@ -284,7 +284,7 @@ Windows headless lane 运行 `ctest -LE "graphics|gpu|audio_device"`，包含 `t
 ### 新行为
 
 - `pak_tree`：新增 `PAK_TREE_ERROR_STAT`。条目无法分类（`platform_path_kind` 返回 ERROR，例如悬空链接或 `stat` 失败）时，以 operation `classify` 和完整条目路径回调，然后继续遍历。POSIX FIFO 等 special file（OTHER）保持静默忽略。
-- packer：PATH、OPEN、ENUM、STAT 回调一律设置 `g_path_error`，main 在打开输出前 abort。以下情况也由 WARN 改为 ERROR 并 abort：命令行输入不存在或不可访问、输入既非普通文件也非目录、`platform_file_size` 查询失败、单个文件超过 4GiB、名字表溢出。已有输出保持原样，不留 `.tmp*`。
+- packer：PATH、OPEN、ENUM、STAT 回调一律设置 `g_path_error`，main 在打开输出前 abort。以下情况也由 WARN 改为 ERROR 并 abort：命令行输入不存在或不可访问、输入既非普通文件也非目录、`platform_file_size` 查询失败、单个文件超过 4GiB、名字表溢出。名字表溢出在当前限制下不可达（绝对路径最多 259 字节，相对名是其后缀，单个名字含 NUL 最多 260 字节，最多 4096 项正好等于 4096×260 的容量），只作防御，无动态测试。已有输出保持原样，不留 `.tmp*`。
 - verify_pak：PATH、OPEN、ENUM、STAT 回调一律使 `all_ok=0`，并输出 `FAIL: cannot enumerate` / `FAIL: cannot classify` 等诊断。
 
 ### 测试
@@ -294,13 +294,13 @@ Windows headless lane 运行 `ctest -LE "graphics|gpu|audio_device"`，包含 `t
   - 缺失的命令行输入（全平台）。
   - 悬空链接：packer 拒绝、verify 失败；FIFO 仍被两者忽略（POSIX）。
   - `chmod 000` 子目录的 OPEN 失败：packer 拒绝、verify 失败（原生 POSIX 且非 root；root 下记 NOT RUN）。
-  - readdir 中途 EIO 的 ENUM 失败：packer 拒绝、verify 失败；输入分类成功但随后大小查询 `stat` 失败：packer 拒绝。这两项使用仅测试构建的 `packer_fault_test` / `verify_pak_fault_test`，它们与正式工具源文件相同，额外链接 `engine/tests/pak_tool_fault_shim.c` 并以 `-Wl,--wrap=readdir,--wrap=stat` 注入故障；每次注入向 stderr 打印 `PAK_TOOL_FAULT_INJECTED`，测试先确认标记出现，防止“故障没发生却通过”。只在 Linux GNU/Clang 非交叉构建注册，正式 `packer` / `verify_pak` 不含 shim。
-  - 4GiB 上限：用稀疏文件（`dd if=/dev/null bs=1 seek=N`，Linux 与 macOS 通用）构造单个 4GiB 文件以及 3×2GiB 的总量。前者在旧实现上 WARN 后跳过并成功打出 1 项（实际 RED），现在 abort；后者旧实现已 abort，现在加入动态覆盖。两种情况都在打开输出之前失败，不写任何 payload。先用 2GiB 探针确认文件系统支持稀疏文件（`du` 小于 1MiB），否则记 NOT RUN。
+  - readdir EIO 的 ENUM 失败：packer 拒绝（同时传入一个显式文件，它不经 readdir，因此若 packer 忽略 ENUM 会打出 1 项，测试还断言 stderr 不含 `no files to pack`，防止退化为空目录失败）、verify 失败；输入分类成功但随后大小查询 `stat` 失败：packer 拒绝。这两项使用仅测试构建的 `packer_fault_test` / `verify_pak_fault_test`，它们与正式工具源文件相同，复制正式目标的 include 目录、编译定义和编译选项，额外链接 `engine/tests/pak_tool_fault_shim.c` 并 wrap `readdir`/`readdir64`/`stat`/`stat64` 注入故障（64 位名覆盖 `_FILE_OFFSET_BITS=64` 构建；glibc 2.33 之前 `stat` 走 `__xstat`，wrap 不生效，测试会因缺少注入标记而失败，不会误通过）；每次注入向 stderr 打印 `PAK_TOOL_FAULT_INJECTED`，测试先确认标记出现，防止“故障没发生却通过”。只在 Linux GNU/Clang 非交叉构建注册，正式 `packer` / `verify_pak` 不含 shim。
+  - 4GiB 上限：用稀疏文件（`dd if=/dev/null bs=1 seek=N`，Linux 与 macOS 通用）构造单个 4GiB 文件，以及 3×2GiB 使第三个条目起始偏移超过 4GiB。前者在旧实现上 WARN 后跳过并成功打出 1 项（实际 RED），现在 abort；后者旧实现已 abort，现在加入动态覆盖。两种情况都在打开输出之前失败，不写任何 payload。注意该 guard 只检查每个条目的起始偏移：例如 2GiB+3GiB 的总量超过 4GiB，但两个条目的偏移和大小都能用 u32 表示，packer 会正常写出，vfs 以 u64 校验结尾，这是合法 pak。测试先用 4GiB 探针确认文件存在、大小正确且 `du` 小于 1MiB（真正稀疏），否则记 NOT RUN。
 - 实现前对旧工具逐项实测的 RED：缺失输入、悬空链接（packer 与 verify）、`chmod 000` 目录（packer）、ENUM（verify 仍报 “All files verified successfully!”）、大小查询失败、单文件超 4GiB 均错误地返回成功。`chmod 000` 下的旧 verify 与 ENUM 下的旧 packer 本就失败（后者只因目录为空而报 “no files to pack”）。
 
 ### 验证
 
-- Linux 普通 Debug 构建：focused `pak_tree|packer|pak_tools|platform_fs` 5/5 PASS，`test_pak_tools_fail_closed` 中 11 个场景全部为 RUN。
+- Linux 普通 Debug 构建（本机非 root）：focused `pak_tree|packer|pak_tools|platform_fs` 5/5 PASS，`test_pak_tools_fail_closed` 中 11 个场景全部为 RUN。CI 的 Linux 容器以 root 运行，`chmod 000` 场景在那里记 NOT RUN，只有非 root 主机（如 macOS runner）执行。
 - ASan+UBSan（GCC，`-fno-sanitize-recover=undefined`）focused 5/5 PASS。
 - `zig cc -target x86_64-windows-gnu -std=c11 -Wall -Wextra -Werror` 编译 `packer.c`、`verify_pak.c`、`pak_tree.c` 通过（COMPILED）。
 - Windows 上 `test_pak_tools_fail_closed` 只运行“缺失输入”场景，其余记 NOT RUN；Win32 `FindNextFileA` 动态故障注入仍为 NOT RUN。
