@@ -2214,7 +2214,8 @@ if(MYUI_PAL STREQUAL "screen")
     endif()
     list(APPEND MYUI_CORE_SOURCES src/myui/mypal/my_pal.c
         src/myui/mypal/dummy/my_pal_dummy.c
-        src/myui/mypal/screen/my_pal_screen.c src/platform/time.c)
+        src/myui/mypal/screen/my_pal_screen.c
+        src/myui/mypal/screen/my_pal_screen_cursor.c src/platform/time.c)
 endif()
 
 add_library(myui_core STATIC ${MYUI_CORE_SOURCES})
@@ -4004,7 +4005,7 @@ endif()
     # link libscreen; every other host compiles the real my_pal_screen.c
     # against the fake Screen service in tests/fake_qnx_screen_pal.
     set(MYUI_SCREEN_PAL_TESTS
-        runtime failures concurrency present e2e stability)
+        runtime failures concurrency present e2e stability cursor)
     # Only runtime and e2e exercise the real libscreen; the other suites
     # include tests/fake_qnx_screen_pal/fake_screen_pal.h and drive the fake
     # service through its hooks, so they cannot compile against a real SDP.
@@ -4041,6 +4042,7 @@ endif()
         add_library(myui_screen_pal_sim STATIC
             tests/fake_qnx_screen_pal/screen_sim_pal.c
             src/myui/mypal/screen/my_pal_screen.c
+            src/myui/mypal/screen/my_pal_screen_cursor.c
             src/platform/time.c
             tests/fake_qnx_screen_pal/fake_screen_pal.c)
         target_include_directories(myui_screen_pal_sim PUBLIC

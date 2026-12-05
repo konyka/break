@@ -3,6 +3,7 @@
  * @brief QNX Screen PAL port: RGBX8888 software windows and a Screen loop.
  */
 #include "mypal/screen/my_pal_screen.h"
+#include "mypal/screen/my_pal_screen_cursor.h"
 #include "myui/my_ui_command_internal.h"
 #include "myr/my_lcd_mem.h"
 #include "myc/my_str.h"
@@ -45,6 +46,7 @@ struct my_screen_window_t {
   int32_t height;
   char* title;
   char* ime_surrounding;
+  my_screen_cursor_t cursor;
   int32_t ime_cursor;
   int32_t ime_anchor;
   int32_t ime_spot_x;
@@ -84,6 +86,11 @@ typedef struct my_screen_lcd_t {
   my_rect_t dirty;
   bool has_unposted;
   my_rect_t unposted;
+  /* Whether these buffers have presented an application frame yet, and the
+   * cursor the last accepted post left on the display. */
+  bool presented;
+  my_rect_t posted_cursor;
+  my_screen_cursor_t posted;
 } my_screen_lcd_t;
 
 typedef struct my_screen_event_t {
@@ -178,6 +185,8 @@ static void screen_lcd_release_buffers(my_screen_lcd_t* x) {
   x->in_frame = false;
   x->has_dirty = false;
   x->has_unposted = false;
+  x->presented = false;
+  x->posted_cursor = my_rect_init(0, 0, 0, 0);
 }
 
 static void screen_lcd_destroy(my_lcd_t* lcd) {
@@ -351,11 +360,9 @@ static my_ret_t screen_lcd_acquire(my_screen_lcd_t* x, bool pending_ok) {
   return MY_RET_OK;
 }
 
-static my_ret_t screen_lcd_begin(my_lcd_t* lcd, const my_rect_t* dirty) {
-  my_screen_lcd_t* x = (my_screen_lcd_t*)lcd;
+/* Acquires a buffer if none is held and repairs what it missed. */
+static my_ret_t screen_lcd_ready(my_screen_lcd_t* x) {
   my_ret_t result;
-  if (x->in_frame) return MY_RET_INVALID_PARAMS;
-  if (x->window->buffer_replace_failed) return MY_RET_FAIL;
   if (!x->buffer_acquired) {
     result = screen_lcd_acquire(x, true);
     if (result != MY_RET_OK) return result;
@@ -369,6 +376,16 @@ static my_ret_t screen_lcd_begin(my_lcd_t* lcd, const my_rect_t* dirty) {
     }
     x->restore_required = false;
   }
+  return MY_RET_OK;
+}
+
+static my_ret_t screen_lcd_begin(my_lcd_t* lcd, const my_rect_t* dirty) {
+  my_screen_lcd_t* x = (my_screen_lcd_t*)lcd;
+  my_ret_t result;
+  if (x->in_frame) return MY_RET_INVALID_PARAMS;
+  if (x->window->buffer_replace_failed) return MY_RET_FAIL;
+  result = screen_lcd_ready(x);
+  if (result != MY_RET_OK) return result;
   result = my_lcd_begin_frame(x->mem, dirty);
   if (result != MY_RET_OK) return result;
   x->in_frame = true;
@@ -377,14 +394,101 @@ static my_ret_t screen_lcd_begin(my_lcd_t* lcd, const my_rect_t* dirty) {
   return MY_RET_OK;
 }
 
+/* Captures app_damage into the shadow, composites the software cursor into
+ * the acquired buffer only and posts app_damage plus the old and new cursor
+ * rects (the whole buffer when full). The buffer's slot then records the
+ * cursor as stale so the next restore removes it; a failed post erases it
+ * from the still-acquired buffer and keeps app_damage for the next post. */
+static my_ret_t screen_lcd_present(my_screen_lcd_t* x, my_rect_t app_damage,
+                                   bool full) {
+  my_screen_window_t* w = x->window;
+  my_screen_buffer_slot_t* slot = screen_lcd_slot(x);
+  my_rect_t cursor = my_screen_cursor_rect(&w->cursor, w->width, w->height);
+  my_rect_t damage;
+  my_ret_t result;
+  int rect[4];
+  int error;
+  if (!my_rect_is_empty(&app_damage)) {
+    result = screen_lcd_capture(x, &app_damage);
+    if (result != MY_RET_OK) return result;
+  }
+  if (!my_rect_is_empty(&cursor)) {
+    result = my_screen_cursor_composite(
+        &w->cursor, my_lcd_get_buffer(x->mem), my_lcd_get_stride(x->mem),
+        w->width, w->height, MY_PIXEL_FORMAT_BGRA8888);
+    if (result != MY_RET_OK) {
+      x->unposted = app_damage;
+      x->has_unposted = !my_rect_is_empty(&app_damage);
+      return result;
+    }
+  }
+  my_rect_union(&app_damage, &x->posted_cursor, &damage);
+  my_rect_union(&damage, &cursor, &damage);
+  rect[0] = damage.x;
+  rect[1] = damage.y;
+  rect[2] = damage.w;
+  rect[3] = damage.h;
+  if (screen_post_window(w->native, x->buffer, full ? 0 : 1,
+                         full ? NULL : rect, SCREEN_DONT_BLOCK) == 0) {
+    if (!my_rect_is_empty(&app_damage)) {
+      screen_lcd_age_other_slots(x, &app_damage);
+    }
+    if (slot != NULL && !my_rect_is_empty(&cursor)) {
+      if (slot->has_stale) {
+        my_rect_union(&slot->stale, &cursor, &slot->stale);
+      } else {
+        slot->stale = cursor;
+        slot->has_stale = true;
+      }
+    }
+    x->posted_cursor = cursor;
+    x->posted = w->cursor;
+    x->has_unposted = false;
+    x->post_count++;
+    x->buffer_acquired = false;
+    return MY_RET_OK;
+  }
+  error = errno;
+  if (!my_rect_is_empty(&cursor)) {
+    screen_copy_rect(my_lcd_get_buffer(x->mem), my_lcd_get_stride(x->mem),
+                     x->shadow, (uint32_t)w->width * 4u, &cursor);
+  }
+  x->unposted = app_damage;
+  x->has_unposted = !my_rect_is_empty(&app_damage);
+  return error == EWOULDBLOCK ? MY_RET_PENDING : MY_RET_FAIL;
+}
+
+static bool screen_cursor_unchanged(const my_screen_lcd_t* x,
+                                    const my_rect_t* cursor) {
+  const my_screen_cursor_t* now = &x->window->cursor;
+  if (my_rect_is_empty(cursor)) return my_rect_is_empty(&x->posted_cursor);
+  return cursor->x == x->posted_cursor.x && cursor->y == x->posted_cursor.y &&
+         cursor->w == x->posted_cursor.w && cursor->h == x->posted_cursor.h &&
+         now->shape == x->posted.shape && now->x == x->posted.x &&
+         now->y == x->posted.y;
+}
+
+/* Presents a cursor-only change between application frames. Skipped before
+ * the first application frame, inside a frame (its end includes the cursor)
+ * or while no buffer is free; the next present then covers the old and new
+ * cursor rects. */
+static void screen_lcd_refresh_cursor(my_screen_lcd_t* x) {
+  my_screen_window_t* w = x->window;
+  my_rect_t cursor = my_screen_cursor_rect(&w->cursor, w->width, w->height);
+  my_rect_t pending = my_rect_init(0, 0, 0, 0);
+  if (!x->presented || x->in_frame || w->buffer_replace_failed ||
+      screen_cursor_unchanged(x, &cursor) || screen_lcd_ready(x) != MY_RET_OK) {
+    return;
+  }
+  if (x->has_unposted) pending = x->unposted;
+  (void)screen_lcd_present(x, pending, false);
+}
+
 static my_ret_t screen_lcd_end(my_lcd_t* lcd) {
   my_screen_lcd_t* x = (my_screen_lcd_t*)lcd;
   my_ret_t result;
   my_rect_t damage;
-  int rect[4];
-  int count = 0;
-  const int* rects = NULL;
-  int error;
+  bool full;
   if (!x->in_frame) return MY_RET_INVALID_PARAMS;
   x->in_frame = false;
   damage = screen_lcd_frame_damage(x);
@@ -394,28 +498,10 @@ static my_ret_t screen_lcd_end(my_lcd_t* lcd) {
     x->has_unposted = true;
     return result;
   }
-  result = screen_lcd_capture(x, &damage);
-  if (result != MY_RET_OK) return result;
-  if (x->has_dirty || x->has_unposted) {
-    rect[0] = damage.x;
-    rect[1] = damage.y;
-    rect[2] = damage.w;
-    rect[3] = damage.h;
-    count = 1;
-    rects = rect;
-  }
-  if (screen_post_window(x->window->native, x->buffer, count, rects,
-                         SCREEN_DONT_BLOCK) == 0) {
-    screen_lcd_age_other_slots(x, &damage);
-    x->has_unposted = false;
-    x->post_count++;
-    x->buffer_acquired = false;
-    return MY_RET_OK;
-  }
-  error = errno;
-  x->unposted = damage;
-  x->has_unposted = true;
-  return error == EWOULDBLOCK ? MY_RET_PENDING : MY_RET_FAIL;
+  full = !x->has_dirty && !x->has_unposted;
+  result = screen_lcd_present(x, damage, full);
+  if (result == MY_RET_OK) x->presented = true;
+  return result;
 }
 
 static my_ret_t screen_lcd_draw_pixels(my_lcd_t* lcd, const void* pixels,
@@ -479,6 +565,24 @@ static my_ret_t screen_win_set_name(my_screen_window_t* w, const char* title) {
                                        (int)length, title) == 0
              ? MY_RET_OK
              : MY_RET_FAIL;
+}
+
+static void screen_win_refresh_cursor(my_screen_window_t* w) {
+  if (w->lcd != NULL && !w->destroy_requested) {
+    screen_lcd_refresh_cursor(w->lcd);
+  }
+}
+
+/* Without the opt-in software cursor this port has no cursor control, so
+ * the shape is only remembered and the call reports NOT_SUPPORTED. */
+static my_ret_t screen_win_set_cursor(my_pal_window_t* win,
+                                      my_cursor_t cursor) {
+  my_screen_window_t* w = (my_screen_window_t*)win;
+  my_ret_t result = my_screen_cursor_set_shape(&w->cursor, cursor);
+  if (!w->cursor.enabled) return MY_RET_NOT_SUPPORTED;
+  if (result != MY_RET_OK) return result;
+  screen_win_refresh_cursor(w);
+  return MY_RET_OK;
 }
 
 static my_ret_t screen_win_set_title(my_pal_window_t* win, const char* title) {
@@ -648,7 +752,8 @@ static const my_pal_window_vtable_t s_window_vtable = {
     .destroy = screen_win_destroy,
     .ime_set_enabled = screen_win_ime_set_enabled,
     .ime_set_surrounding = screen_win_ime_set_surrounding,
-    .ime_set_spot = screen_win_ime_set_spot};
+    .ime_set_spot = screen_win_ime_set_spot,
+    .set_cursor = screen_win_set_cursor};
 
 static void screen_native_window_discard(screen_window_t native) {
   (void)screen_destroy_window_buffers(native);
@@ -669,6 +774,7 @@ static my_pal_window_t* screen_pal_window_create(my_pal_t* pal, int32_t width,
   if (w == NULL) return NULL;
   w->base.vtable = &s_window_vtable;
   w->pal = p;
+  my_screen_cursor_init(&w->cursor);
   w->width = width;
   w->height = height;
   size[0] = width;
@@ -735,6 +841,31 @@ my_ret_t my_pal_screen_test_ime_state(my_pal_window_t* win,
   out->anchor = w->ime_anchor;
   out->spot_x = w->ime_spot_x;
   out->spot_y = w->ime_spot_y;
+  return MY_RET_OK;
+}
+
+my_ret_t my_pal_screen_software_cursor_set_enabled(my_pal_window_t* win,
+                                                   bool enabled) {
+  my_screen_window_t* w = (my_screen_window_t*)win;
+  if (w == NULL || w->destroy_requested) return MY_RET_INVALID_PARAMS;
+  my_screen_cursor_set_enabled(&w->cursor, enabled);
+  screen_win_refresh_cursor(w);
+  return MY_RET_OK;
+}
+
+my_ret_t my_pal_screen_test_cursor_state(my_pal_window_t* win,
+                                         my_pal_screen_cursor_state_t* out) {
+  my_screen_window_t* w = (my_screen_window_t*)win;
+  if (w == NULL || out == NULL || w->destroy_requested) {
+    return MY_RET_INVALID_PARAMS;
+  }
+  out->enabled = w->cursor.enabled;
+  out->has_position = w->cursor.has_position;
+  out->shape = w->cursor.shape;
+  out->x = w->cursor.x;
+  out->y = w->cursor.y;
+  out->posted = w->lcd != NULL ? w->lcd->posted_cursor
+                               : my_rect_init(0, 0, 0, 0);
   return MY_RET_OK;
 }
 
@@ -1099,6 +1230,8 @@ static void screen_native_pointer(my_screen_loop_t* l,
   (void)screen_get_event_property_iv(native, SCREEN_PROPERTY_MOUSE_WHEEL,
                                      &wheel);
   changed = w->buttons ^ (uint32_t)buttons;
+  my_screen_cursor_set_position(&w->cursor, x, y);
+  screen_win_refresh_cursor(w);
   if (w->has_pointer_position && moved) {
     screen_native_pointer_event(l, w, MY_EVENT_POINTER_MOVE, x, y, 0u,
                                 modifiers, 0);
