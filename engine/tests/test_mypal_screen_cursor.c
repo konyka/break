@@ -438,24 +438,48 @@ TEST(cursor_damage_survives_failed_post)
   ASSERT_EQ(displayed_mismatches(), 0u);
 }
 
-TEST(cursor_lands_after_busy_buffer_without_app_frames)
+TEST(cursor_post_carries_damage_of_a_failed_app_post)
 {
-  my_pal_screen_cursor_state_t state;
-  uint32_t idle_runs;
+  const my_rect_t app = {120, 90, 10, 8};
   open_window();
   ASSERT_NOT_NULL(g_window);
   ASSERT_EQ(my_pal_screen_software_cursor_set_enabled(g_window, true),
             MY_RET_OK);
   ASSERT_EQ(move_pointer(20, 20), MY_RET_OK);
   ASSERT_EQ(draw_frame(NULL, 50u, 60u, 70u), MY_RET_OK);
-  g_fail_next_dequeue = EWOULDBLOCK;
+  g_fail_next_post = EIO;
+  ASSERT_EQ(draw_frame(&app, 200u, 10u, 10u), MY_RET_FAIL);
   ASSERT_EQ(move_pointer(60, 40), MY_RET_OK);
+  ASSERT_TRUE(posted_rect_is(
+      UNION_OF(app, arrow_at(20, 20), arrow_at(60, 40))));
+  build_expected(true, MY_CURSOR_ARROW, 60, 40);
+  ASSERT_EQ(displayed_mismatches(), 0u);
+}
+
+TEST(cursor_lands_after_busy_buffer_without_app_frames)
+{
+  my_pal_screen_cursor_state_t state;
+  uint64_t started_us;
+  open_window();
+  ASSERT_NOT_NULL(g_window);
+  ASSERT_EQ(my_pal_screen_software_cursor_set_enabled(g_window, true),
+            MY_RET_OK);
+  ASSERT_EQ(move_pointer(20, 20), MY_RET_OK);
+  ASSERT_EQ(draw_frame(NULL, 50u, 60u, 70u), MY_RET_OK);
+  g_post_count = 0;
+  g_fail_next_dequeue = EWOULDBLOCK;
+  ASSERT_EQ(send_pointer(60, 40), MY_RET_OK);
+  started_us = time_microseconds();
+  ASSERT_EQ(run_loop_for(200u), MY_RET_OK);
   ASSERT_EQ(g_fail_next_dequeue, 0);
-  for (idle_runs = 0u; idle_runs < 5u; ++idle_runs) {
-    ASSERT_EQ(my_pal_screen_test_cursor_state(g_window, &state), MY_RET_OK);
-    if (rect_equal(state.posted, arrow_at(60, 40))) break;
-    ASSERT_EQ(run_loop(), MY_RET_OK);
+  ASSERT_EQ(g_post_count, 1);
+  if (g_post_us[0] - started_us >= 150000u) {
+    printf("  cursor retry landed after %llu us\n",
+           (unsigned long long)(g_post_us[0] - started_us));
   }
+  ASSERT_TRUE(g_post_us[0] - started_us < 150000u);
+  ASSERT_EQ(my_pal_screen_test_cursor_state(g_window, &state), MY_RET_OK);
+  ASSERT_FALSE(state.pending);
   ASSERT_TRUE(rect_equal(state.posted, arrow_at(60, 40)));
   ASSERT_TRUE(posted_rect_is(UNION_OF(arrow_at(20, 20), arrow_at(60, 40))));
   build_expected(true, MY_CURSOR_ARROW, 60, 40);
@@ -609,6 +633,8 @@ int main(void)
   RUN_TEST(cursor_shape_change_redraws_in_place);
   close_window();
   RUN_TEST(cursor_damage_survives_failed_post);
+  close_window();
+  RUN_TEST(cursor_post_carries_damage_of_a_failed_app_post);
   close_window();
   RUN_TEST(cursor_lands_after_busy_buffer_without_app_frames);
   close_window();
