@@ -735,8 +735,10 @@ endif()
 
 # System console core: CVar registry + command console. Crypto-free; linked by
 # core_app_runtime and editor. engine, engine_demo and dxx_break never link it
-# (test_break_console_target_contract). platform_fs symbols come from the
-# consumer's engine link (or the test's inline platform_fs.c).
+# (test_break_console_target_contract, plus the transitive LINK_LIBRARIES walk
+# near the core_app_runtime pin). break_console declares no platform_fs
+# dependency: consumers that link engine (which owns platform_fs.c) provide
+# those symbols, and standalone tests compile platform_fs.c inline.
 add_library(break_console STATIC
     src/system/break_cvar.c
     src/system/break_console.c)
@@ -10523,6 +10525,41 @@ foreach(_core_app_legacy IN ITEMS engine engine_demo dxx_break)
             message(FATAL_ERROR "${_core_app_legacy} links a P12 integration library: ${_core_app_link}")
         endif()
     endforeach()
+endforeach()
+# System console: engine, engine_demo and dxx_break must not reach
+# break_console through any chain of CMake targets (direct, PUBLIC or
+# PRIVATE). Walks LINK_LIBRARIES and INTERFACE_LINK_LIBRARIES; names that are
+# not targets (system libraries, flags) end the walk.
+foreach(_console_root IN ITEMS engine engine_demo dxx_break)
+    set(_console_pending ${_console_root})
+    set(_console_seen "")
+    while(_console_pending)
+        list(POP_FRONT _console_pending _console_target)
+        if(_console_target IN_LIST _console_seen)
+            continue()
+        endif()
+        list(APPEND _console_seen ${_console_target})
+        if(_console_target STREQUAL "break_console")
+            message(FATAL_ERROR "${_console_root} links break_console transitively")
+        endif()
+        get_target_property(_console_alias ${_console_target} ALIASED_TARGET)
+        if(_console_alias)
+            list(APPEND _console_pending ${_console_alias})
+            continue()
+        endif()
+        foreach(_console_property IN ITEMS LINK_LIBRARIES INTERFACE_LINK_LIBRARIES)
+            get_target_property(_console_links ${_console_target} ${_console_property})
+            if(NOT _console_links)
+                continue()
+            endif()
+            foreach(_console_link IN LISTS _console_links)
+                string(REGEX REPLACE "^\\$<LINK_ONLY:([^>]+)>$" "\\1" _console_link "${_console_link}")
+                if(TARGET "${_console_link}")
+                    list(APPEND _console_pending "${_console_link}")
+                endif()
+            endforeach()
+        endforeach()
+    endwhile()
 endforeach()
 get_target_property(_core_app_network_definitions core_app COMPILE_DEFINITIONS)
 if(CORE_APP_ENABLE_NETWORK)

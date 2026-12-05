@@ -22,10 +22,16 @@ endif()
 if(NOT cmake_text MATCHES "set_property\\(TARGET break_console PROPERTY C_STANDARD 11\\)")
     message(FATAL_ERROR "break_console does not pin C11")
 endif()
-# Defined at top level, not inside the crypto gate.
+# Defined at top level, not inside the crypto gate or any other block: every
+# if( opened before it, at any indentation, is closed again, and the
+# add_library line itself is not indented.
 string(SUBSTRING "${cmake_text}" 0 ${console_pos} before_console)
-string(REGEX MATCHALL "\nif\\(" opens "${before_console}")
-string(REGEX MATCHALL "\nendif\\(" closes "${before_console}")
+set(before_console "\n${before_console}")
+string(REGEX MATCHALL "\n[ \t]*if[ \t]*\\(" opens "${before_console}")
+string(REGEX MATCHALL "\n[ \t]*endif[ \t]*\\(" closes "${before_console}")
+if(NOT before_console MATCHES "\n$")
+    message(FATAL_ERROR "break_console must be defined at top level (add_library is indented)")
+endif()
 list(LENGTH opens open_count)
 list(LENGTH closes close_count)
 if(NOT open_count EQUAL close_count)
