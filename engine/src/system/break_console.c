@@ -83,14 +83,14 @@ static BreakConsoleStatus console_status_worse(BreakConsoleStatus a, BreakConsol
 
 const char *break_console_status_name(BreakConsoleStatus status) {
     switch (status) {
-    case BREAK_CONSOLE_OK: return "ok";
-    case BREAK_CONSOLE_INVALID: return "invalid";
-    case BREAK_CONSOLE_OVERLOAD: return "overload";
-    case BREAK_CONSOLE_REJECTED: return "rejected";
-    case BREAK_CONSOLE_FAILED: return "failed";
-    case BREAK_CONSOLE_NOT_FOUND: return "not_found";
+    case BREAK_CONSOLE_OK: return "OK";
+    case BREAK_CONSOLE_INVALID: return "INVALID";
+    case BREAK_CONSOLE_OVERLOAD: return "OVERLOAD";
+    case BREAK_CONSOLE_REJECTED: return "REJECTED";
+    case BREAK_CONSOLE_FAILED: return "FAILED";
+    case BREAK_CONSOLE_NOT_FOUND: return "NOT_FOUND";
     }
-    return "unknown";
+    return "UNKNOWN";
 }
 
 void break_console_print(BreakConsole *console, const char *fmt, ...) {
@@ -698,4 +698,63 @@ BreakConsoleStatus break_console_register(BreakConsole *console,
     command->user = desc->user;
     console->command_count++;
     return BREAK_CONSOLE_OK;
+}
+
+static BreakConsoleStatus console_apply_cvar(BreakConsole *console, const char *name,
+                                             const char *value) {
+    if (!console_name_valid(name))
+        return console_error(console, BREAK_CONSOLE_INVALID, "invalid cvar name: %s", name);
+    if (!break_cvar_exists(console->cvars, name))
+        return console_error(console, BREAK_CONSOLE_NOT_FOUND, "unknown cvar: %s", name);
+    return console_cvar_error(console, break_cvar_parse_set(console->cvars, name, value,
+                                                            console->allow_cheat), name);
+}
+
+int break_console_apply_args(BreakConsole *console, int argc, char **argv, int first,
+                             bool *consumed, BreakConsoleStatus *out_status) {
+    if (out_status) *out_status = BREAK_CONSOLE_OK;
+    if (!console || !argv || argc < 0 || first < 0) {
+        if (out_status) *out_status = BREAK_CONSOLE_INVALID;
+        return first < 0 ? 0 : first;
+    }
+    for (int i = first; i < argc; i++) {
+        const char *arg = argv[i];
+        const char *equals;
+        int used = 1;
+        BreakConsoleStatus status;
+        if (!arg || arg[0] != '+' || arg[1] == '\0') continue;
+        equals = strchr(arg + 1, '=');
+        if (equals) {
+            char name[BREAK_CVAR_NAME_CAPACITY];
+            usize length = (usize)(equals - (arg + 1));
+            if (length >= sizeof(name)) {
+                status = console_error(console, BREAK_CONSOLE_INVALID, "cvar name too long: %s",
+                                       arg);
+            } else {
+                memcpy(name, arg + 1, length);
+                name[length] = '\0';
+                status = console_apply_cvar(console, name, equals + 1);
+            }
+        } else if (i + 1 >= argc || !argv[i + 1]) {
+            status = strcmp(arg + 1, "exec") == 0
+                         ? console_error(console, BREAK_CONSOLE_INVALID, "+exec needs a path")
+                         : console_error(console, BREAK_CONSOLE_INVALID, "%s needs a value",
+                                         arg);
+        } else {
+            used = 2;
+            status = strcmp(arg + 1, "exec") == 0
+                         ? break_console_exec_file(console, argv[i + 1])
+                         : console_apply_cvar(console, arg + 1, argv[i + 1]);
+        }
+        if (status != BREAK_CONSOLE_OK) {
+            if (out_status) *out_status = status;
+            return i;
+        }
+        if (consumed) {
+            consumed[i] = true;
+            if (used == 2) consumed[i + 1] = true;
+        }
+        i += used - 1;
+    }
+    return -1;
 }

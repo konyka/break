@@ -96,3 +96,17 @@ u32 break_console_complete(const BreakConsole *console, const char *prefix,
 usize break_console_common_prefix(const BreakConsole *console, const char *prefix,
                                   char *out, usize capacity);
 const char *break_console_status_name(BreakConsoleStatus status);
+
+/* Scans argv[first..argc) left to right. Only two forms are console
+ * arguments: CVar assignments ("+name=value", or "+name value" with the value
+ * in the next entry) and "+exec path". A lone "+" and every argument that does
+ * not start with '+' are left to the caller. "+name=" sets an empty value,
+ * which only string CVars accept. Assignments honour the console's allow_cheat.
+ * consumed (may be NULL) must hold argc entries; consumed[i] becomes true for
+ * every entry used. Stops at the first failure and returns its index (*out_status,
+ * may be NULL, gets its status: INVALID for a missing value or path or a bad
+ * name, NOT_FOUND for an unknown CVar, otherwise the set or exec status);
+ * returns -1 when everything applied. A NULL console or argv, or a negative
+ * first, is INVALID and returns max(first, 0). */
+int break_console_apply_args(BreakConsole *console, int argc, char **argv, int first,
+                             bool *consumed, BreakConsoleStatus *out_status);

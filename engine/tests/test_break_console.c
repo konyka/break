@@ -332,6 +332,65 @@ TEST(output_lines_truncate_on_utf8_boundary) {
     break_cvar_destroy(r);
 }
 
+TEST(apply_args_handles_forms_and_reports_first_failure) {
+    OutputLog out = {0};
+    char cfg[512];
+    char *argv[16];
+    bool consumed[16];
+    BreakConsoleStatus status = BREAK_CONSOLE_OK;
+    BreakCVarRegistry *r = make_cvars();
+    BreakConsole *c = break_console_create(r, capture, &out);
+    BreakCVarValue v;
+    test_tmp(cfg, sizeof(cfg), "console_args.cfg");
+    write_file(cfg, "app.label from-file\n");
+    argv[0] = "app"; argv[1] = "--keep"; argv[2] = "+app.speed=8";
+    argv[3] = "+exec"; argv[4] = cfg; argv[5] = "+app.label"; argv[6] = "late";
+    argv[7] = "--also";
+    memset(consumed, 0, sizeof(consumed));
+    ASSERT_EQ(break_console_apply_args(c, 8, argv, 1, consumed, &status), -1);
+    ASSERT_EQ(speed(r), 8);
+    ASSERT_EQ(break_cvar_get(r, "app.label", BREAK_CVAR_STRING, &v), BREAK_CVAR_OK);
+    ASSERT_STR_EQ(v.string, "late");
+    ASSERT_FALSE(consumed[1]);
+    ASSERT_TRUE(consumed[2] && consumed[3] && consumed[4] && consumed[5] && consumed[6]);
+    ASSERT_FALSE(consumed[7]);
+
+    argv[1] = "+app.speed=2"; argv[2] = "+nope=1"; argv[3] = "+app.speed=3";
+    ASSERT_EQ(break_console_apply_args(c, 4, argv, 1, NULL, &status), 2);
+    ASSERT_EQ(status, BREAK_CONSOLE_NOT_FOUND);
+    ASSERT_EQ(speed(r), 2);
+    argv[1] = "+app.speed=99";
+    ASSERT_EQ(break_console_apply_args(c, 2, argv, 1, NULL, &status), 1);
+    ASSERT_EQ(status, BREAK_CONSOLE_OVERLOAD);
+    argv[1] = "+exec";
+    ASSERT_EQ(break_console_apply_args(c, 2, argv, 1, NULL, &status), 1);
+    ASSERT_EQ(status, BREAK_CONSOLE_INVALID);
+    argv[1] = "+app.speed";
+    ASSERT_EQ(break_console_apply_args(c, 2, argv, 1, NULL, &status), 1);
+    ASSERT_EQ(status, BREAK_CONSOLE_INVALID);
+    argv[1] = "+app.label=";
+    ASSERT_EQ(break_console_apply_args(c, 2, argv, 1, NULL, &status), -1);
+    ASSERT_EQ(break_cvar_get(r, "app.label", BREAK_CVAR_STRING, &v), BREAK_CVAR_OK);
+    ASSERT_STR_EQ(v.string, "");
+    argv[1] = "+";
+    ASSERT_EQ(break_console_apply_args(c, 2, argv, 1, NULL, &status), -1);
+    remove(cfg);
+    break_console_destroy(c);
+    break_cvar_destroy(r);
+}
+
+TEST(status_names_and_error_lines_use_upper_case) {
+    OutputLog out = {0};
+    BreakCVarRegistry *r = make_cvars();
+    BreakConsole *c = break_console_create(r, capture, &out);
+    ASSERT_STR_EQ(break_console_status_name(BREAK_CONSOLE_NOT_FOUND), "NOT_FOUND");
+    ASSERT_STR_EQ(break_console_status_name(BREAK_CONSOLE_OVERLOAD), "OVERLOAD");
+    ASSERT_EQ(break_console_execute(c, "nope"), BREAK_CONSOLE_NOT_FOUND);
+    ASSERT_TRUE(log_has(&out, "error: NOT_FOUND: unknown command or cvar: nope"));
+    break_console_destroy(c);
+    break_cvar_destroy(r);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(register_rejects_duplicates_cvar_names_and_overflow);
     RUN_TEST(tokenizer_quotes_escapes_comments_and_semicolons);
@@ -345,4 +404,6 @@ TEST_MAIN_BEGIN()
     RUN_TEST(exec_rejects_oversized_file);
     RUN_TEST(completion_sorted_counted_and_common_prefix);
     RUN_TEST(output_lines_truncate_on_utf8_boundary);
+    RUN_TEST(apply_args_handles_forms_and_reports_first_failure);
+    RUN_TEST(status_names_and_error_lines_use_upper_case);
 TEST_MAIN_END()
