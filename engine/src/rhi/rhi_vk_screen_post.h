@@ -23,6 +23,7 @@ typedef struct {
 
 #define RHI_VK_SCREEN_POST_BUFFER_COUNT 2
 #define RHI_VK_SCREEN_POST_MAX_DAMAGE RHI_MAX_PRESENT_DAMAGE_RECTS
+#define RHI_VK_SCREEN_POST_MAX_VERIFY_ATTEMPTS 3
 
 typedef struct {
     void *window;
@@ -37,6 +38,12 @@ typedef struct {
     /* 首帧（及其后直到一次完整成功）以 SCREEN_EXPLICIT_ENQUEUE post，
      * 经 screen_read_window 读回逐字节比较后再归还 buffer。 */
     bool verified;
+    u32 verify_attempts;
+    /* SCREEN_DONT_BLOCK dequeue found no free buffer: post skipped, damage kept. */
+    u64 skipped_count;
+    /* 失败日志只在失败阶段变化时打印一次（恢复成功后复位）。 */
+    const char *last_failed_stage;
+    u32 logged_failures;
     /* 未确认显示的 damage（x,y,w,h），下一次成功 post 时与本帧合并。 */
     i32 saved_damage[RHI_VK_SCREEN_POST_MAX_DAMAGE][4];
     u32 saved_damage_count;

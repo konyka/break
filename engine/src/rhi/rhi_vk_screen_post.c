@@ -108,9 +108,18 @@ static bool vk_screen_post_prepare_staging(RHIVkScreenPost *post, usize bytes) {
     return true;
 }
 
+typedef enum {
+    VK_SCREEN_POST_VERIFY_MATCH = 0,
+    VK_SCREEN_POST_VERIFY_MISMATCH,
+    VK_SCREEN_POST_VERIFY_UNAVAILABLE,
+} VkScreenPostVerify;
+
 /* First-frame check: read the posted window back through a pixmap and
- * compare it byte for byte with the Vulkan readback. */
-static bool vk_screen_post_verify(RHIVkScreenPost *post, u32 width, u32 height) {
+ * compare it byte for byte with the Vulkan readback. A capture that cannot
+ * be taken (screen_read_window returns ENOENT on the QNX virtual display)
+ * is UNAVAILABLE, not a mismatch. */
+static VkScreenPostVerify vk_screen_post_verify(RHIVkScreenPost *post, u32 width,
+                                                u32 height) {
     screen_pixmap_t pixmap = NULL;
     screen_buffer_t buffer = NULL;
     u8 *pixels = NULL;
@@ -119,8 +128,10 @@ static bool vk_screen_post_verify(RHIVkScreenPost *post, u32 width, u32 height) 
     int format = SCREEN_FORMAT_RGBA8888;
     int usage = SCREEN_USAGE_READ | SCREEN_USAGE_WRITE | SCREEN_USAGE_NATIVE;
     usize row = (usize)width * 4u;
+    VkScreenPostVerify result = VK_SCREEN_POST_VERIFY_MATCH;
     bool ok;
-    if (screen_create_pixmap(&pixmap, (screen_context_t)post->context) != 0) return false;
+    if (screen_create_pixmap(&pixmap, (screen_context_t)post->context) != 0)
+        return VK_SCREEN_POST_VERIFY_UNAVAILABLE;
     ok = screen_set_pixmap_property_iv(pixmap, SCREEN_PROPERTY_BUFFER_SIZE, size) == 0 &&
          screen_set_pixmap_property_iv(pixmap, SCREEN_PROPERTY_FORMAT, &format) == 0 &&
          screen_set_pixmap_property_iv(pixmap, SCREEN_PROPERTY_USAGE, &usage) == 0 &&
@@ -133,15 +144,35 @@ static bool vk_screen_post_verify(RHIVkScreenPost *post, u32 width, u32 height) 
          screen_get_buffer_property_iv(buffer, SCREEN_PROPERTY_STRIDE, &stride) == 0 &&
          pixels != NULL && stride >= 0 && (usize)stride >= row &&
          screen_read_window((screen_window_t)post->window, buffer, 0, NULL, 0) == 0;
+    if (!ok) {
+        result = VK_SCREEN_POST_VERIFY_UNAVAILABLE;
+        if (post->verify_attempts == 0u)
+            LOG_WARN("VK: Screen post first-frame capture unavailable (errno=%d); "
+                     "pixel verification skipped", errno);
+    }
     for (u32 y = 0; ok && y < height; y++) {
         if (memcmp(pixels + (usize)y * (usize)stride, post->staging + (usize)y * row,
                    row) != 0) {
             LOG_ERROR("VK: Screen post first-frame pixel mismatch at row %u", y);
+            result = VK_SCREEN_POST_VERIFY_MISMATCH;
             ok = false;
         }
     }
     (void)screen_destroy_pixmap(pixmap);
-    return ok;
+    return result;
+}
+
+/* Logs a failure only when the failing stage changes; a success re-arms
+ * it. errno is meaningful only for failed Screen calls. */
+static void vk_screen_post_log_failure(RHIVkScreenPost *post, const char *stage,
+                                       bool screen_call, int error) {
+    if (post->last_failed_stage == stage) return;
+    post->last_failed_stage = stage;
+    post->logged_failures++;
+    if (screen_call)
+        LOG_ERROR("VK: Screen post stage %s failed (errno=%d)", stage, error);
+    else
+        LOG_ERROR("VK: Screen post stage %s failed", stage);
 }
 
 RHIResult rhi_vk_screen_post_present(RHIVkScreenPost *post, u32 width, u32 height,
@@ -153,6 +184,8 @@ RHIResult rhi_vk_screen_post_present(RHIVkScreenPost *post, u32 width, u32 heigh
     int actual[2] = { 0, 0 };
     const char *stage;
     RHIResult result = RHI_RESULT_ERROR;
+    bool screen_call = true;
+    int error = 0;
     bool resized;
     usize row;
 
@@ -189,6 +222,7 @@ RHIResult rhi_vk_screen_post_present(RHIVkScreenPost *post, u32 width, u32 heigh
     stage = "window_buffers";
     if (!vk_screen_post_prepare_buffers(post, width, height)) goto fail;
     stage = "staging_allocation";
+    screen_call = false;
     if (!vk_screen_post_prepare_staging(post, row * height)) goto fail;
 
     stage = "readback";
@@ -198,14 +232,25 @@ RHIResult rhi_vk_screen_post_present(RHIVkScreenPost *post, u32 width, u32 heigh
         if (status != RHI_VK_SCREEN_READBACK_OK) {
             result = rhi_vk_screen_readback_result(status);
             if (status == RHI_VK_SCREEN_READBACK_TIMEOUT) stage = "readback_timeout";
+            else if (status == RHI_VK_SCREEN_READBACK_DEVICE_LOST) stage = "readback_device_lost";
             goto fail;
         }
     }
 
     stage = "dequeue_window_render_buffer";
+    screen_call = true;
+    errno = 0;
     if (screen_dequeue_window_render_buffer(&buffer, (screen_window_t)post->window,
                                             SCREEN_DONT_BLOCK) != 0 || buffer == NULL) {
+        error = errno;
         buffer = NULL;
+        if (error == EWOULDBLOCK || error == EAGAIN) {
+            /* Both buffers still held by Screen: skip this post, keep the
+             * damage for the next one (my_pal_screen.c reports PENDING). */
+            vk_screen_post_save_damage(post, &merged);
+            post->skipped_count++;
+            return RHI_RESULT_OK;
+        }
         goto fail;
     }
     stage = "buffer_pointer_stride";
@@ -223,7 +268,8 @@ RHIResult rhi_vk_screen_post_present(RHIVkScreenPost *post, u32 width, u32 heigh
 
     stage = "screen_post_window";
     {
-        const bool verify = !post->verified;
+        const bool verify = !post->verified &&
+                            post->verify_attempts < RHI_VK_SCREEN_POST_MAX_VERIFY_ATTEMPTS;
         const int flags = verify ? (SCREEN_EXPLICIT_ENQUEUE | SCREEN_DONT_BLOCK)
                                  : SCREEN_DONT_BLOCK;
         if (screen_post_window((screen_window_t)post->window, buffer,
@@ -233,24 +279,28 @@ RHIResult rhi_vk_screen_post_present(RHIVkScreenPost *post, u32 width, u32 heigh
             goto fail;
         }
         if (verify) {
-            bool verified = vk_screen_post_verify(post, width, height);
+            VkScreenPostVerify verified = vk_screen_post_verify(post, width, height);
+            post->verify_attempts++;
             stage = "screen_enqueue_render_buffer";
             vk_screen_post_release_buffer(post, buffer);
             if (post->outstanding_buffer != NULL) goto fail;
             stage = "first_frame_pixel_compare";
-            if (!verified) goto fail;
-            post->verified = true;
+            screen_call = false;
+            if (verified == VK_SCREEN_POST_VERIFY_MISMATCH) goto fail;
+            if (verified == VK_SCREEN_POST_VERIFY_MATCH) post->verified = true;
         }
     }
 
     post->saved_damage_count = 0u;
     post->saved_full_damage = false;
     post->post_count++;
+    post->last_failed_stage = NULL;
     return RHI_RESULT_OK;
 
 fail:
+    if (screen_call && error == 0) error = errno;
     vk_screen_post_save_damage(post, &merged);
-    LOG_ERROR("VK: Screen post stage %s failed (errno=%d)", stage, errno);
+    vk_screen_post_log_failure(post, stage, screen_call, error);
     return result;
 }
 

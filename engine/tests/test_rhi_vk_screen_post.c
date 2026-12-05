@@ -9,6 +9,7 @@
 
 #include <screen/screen.h>
 
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -43,6 +44,8 @@ static int g_last_post_rects[4 * 32];
 static int g_last_post_flags;
 static int g_last_post_buffer;
 static int g_fail_dequeue;
+static int g_dequeue_errno;
+static int g_fail_read;
 static int g_fail_post;
 static int g_fail_enqueue;
 static int g_fail_create;
@@ -99,7 +102,7 @@ int screen_dequeue_window_render_buffer(screen_buffer_t *pbuf, screen_window_t w
     g_dequeue_calls++;
     *pbuf = NULL;
     if (win != &g_win || (flags & SCREEN_DONT_BLOCK) == 0) return -1;
-    if (g_fail_dequeue > 0) { g_fail_dequeue--; return -1; }
+    if (g_fail_dequeue > 0) { g_fail_dequeue--; errno = g_dequeue_errno; return -1; }
     for (int i = 0; i < g_buffer_count; i++) {
         if (!g_dequeued[i]) {
             g_dequeued[i] = true;
@@ -196,6 +199,7 @@ int screen_read_window(screen_window_t win, screen_buffer_t buf, int count,
     (void)flags;
     if (win != &g_win || buf != &g_capture_buffer) return -1;
     g_read_calls++;
+    if (g_fail_read > 0) { g_fail_read--; errno = ENOENT; return -1; }
     memcpy(g_capture_pixels, g_buffer_pixels[g_last_post_buffer], sizeof(g_capture_pixels));
     if (g_capture_corrupt) g_capture_pixels[0] ^= 0xffu;
     return 0;
@@ -237,6 +241,8 @@ static void fake_reset(void) {
     g_last_post_count = -1;
     g_last_post_flags = 0;
     g_last_post_buffer = 0;
+    g_dequeue_errno = EIO;
+    g_fail_read = 0;
     g_fail_dequeue = g_fail_post = g_fail_enqueue = g_fail_create = 0;
     g_size_mismatch = 0;
     g_capture_corrupt = false;
@@ -615,6 +621,106 @@ TEST(invalid_sizes_are_rejected_without_native_calls) {
     post_close(&post);
 }
 
+TEST(dequeue_would_block_skips_post_and_keeps_damage) {
+    RHIVkScreenPost post;
+    const RHIPresentRect first[1] = { { 3, 3, 2u, 2u } };
+    const RHIPresentRect second[1] = { { 9, 1, 2u, 2u } };
+    post_open_verified(&post, 16u, 8u);
+    g_fail_dequeue = 1;
+    g_dequeue_errno = EWOULDBLOCK;
+    ASSERT_EQ(rhi_vk_screen_post_present(&post, 16u, 8u, first, 1u), RHI_RESULT_OK);
+    ASSERT_EQ(post.saved_damage_count, 1u);
+    ASSERT_EQ(post.skipped_count, 1u);
+    ASSERT_EQ(g_post_calls, 1);
+    g_fail_dequeue = 1;
+    g_dequeue_errno = EAGAIN;
+    ASSERT_EQ(rhi_vk_screen_post_present(&post, 16u, 8u, second, 1u), RHI_RESULT_OK);
+    ASSERT_EQ(post.saved_damage_count, 2u);
+    ASSERT_EQ(post.skipped_count, 2u);
+    ASSERT_EQ(rhi_vk_screen_post_present(&post, 16u, 8u, NULL, 0u), RHI_RESULT_OK);
+    ASSERT_EQ(g_last_post_count, 0);
+    ASSERT_EQ(rhi_vk_screen_post_present(&post, 16u, 8u, first, 1u), RHI_RESULT_OK);
+    ASSERT_EQ(g_last_post_count, 1);
+    post_close(&post);
+}
+
+TEST(dequeue_would_block_merges_saved_damage_into_next_post) {
+    RHIVkScreenPost post;
+    const RHIPresentRect first[1] = { { 3, 3, 2u, 2u } };
+    const RHIPresentRect second[1] = { { 9, 1, 2u, 2u } };
+    post_open_verified(&post, 16u, 8u);
+    g_fail_dequeue = 1;
+    g_dequeue_errno = EWOULDBLOCK;
+    ASSERT_EQ(rhi_vk_screen_post_present(&post, 16u, 8u, first, 1u), RHI_RESULT_OK);
+    ASSERT_EQ(rhi_vk_screen_post_present(&post, 16u, 8u, second, 1u), RHI_RESULT_OK);
+    ASSERT_EQ(g_last_post_count, 2);
+    ASSERT_EQ(g_last_post_rects[0], 3);
+    ASSERT_EQ(g_last_post_rects[4], 9);
+    ASSERT_EQ(post.saved_damage_count, 0u);
+    post_close(&post);
+}
+
+TEST(read_window_failure_skips_verification_without_error) {
+    RHIVkScreenPost post;
+    post_open(&post);
+    g_fail_read = 1;
+    ASSERT_EQ(rhi_vk_screen_post_present(&post, 16u, 8u, NULL, 0u), RHI_RESULT_OK);
+    ASSERT_FALSE(post.verified);
+    ASSERT_EQ(post.verify_attempts, 1u);
+    ASSERT_EQ(dequeued_count(), 0);
+    ASSERT_EQ(post.post_count, 1u);
+    ASSERT_EQ(rhi_vk_screen_post_present(&post, 16u, 8u, NULL, 0u), RHI_RESULT_OK);
+    ASSERT_TRUE(post.verified);
+    ASSERT_EQ(g_read_calls, 2);
+    post_close(&post);
+}
+
+TEST(read_window_always_failing_stops_after_capped_attempts) {
+    RHIVkScreenPost post;
+    post_open(&post);
+    g_fail_read = 1000;
+    for (int i = 0; i < 10; i++)
+        ASSERT_EQ(rhi_vk_screen_post_present(&post, 16u, 8u, NULL, 0u), RHI_RESULT_OK);
+    ASSERT_EQ(g_read_calls, RHI_VK_SCREEN_POST_MAX_VERIFY_ATTEMPTS);
+    ASSERT_EQ(post.verify_attempts, (u32)RHI_VK_SCREEN_POST_MAX_VERIFY_ATTEMPTS);
+    ASSERT_FALSE(post.verified);
+    ASSERT_TRUE((g_last_post_flags & SCREEN_EXPLICIT_ENQUEUE) == 0);
+    ASSERT_EQ(dequeued_count(), 0);
+    post_close(&post);
+}
+
+TEST(pixel_mismatch_is_retried_only_up_to_the_cap) {
+    RHIVkScreenPost post;
+    post_open(&post);
+    g_capture_corrupt = true;
+    for (int i = 0; i < RHI_VK_SCREEN_POST_MAX_VERIFY_ATTEMPTS; i++)
+        ASSERT_EQ(rhi_vk_screen_post_present(&post, 16u, 8u, NULL, 0u), RHI_RESULT_ERROR);
+    ASSERT_EQ(rhi_vk_screen_post_present(&post, 16u, 8u, NULL, 0u), RHI_RESULT_OK);
+    ASSERT_EQ(g_read_calls, RHI_VK_SCREEN_POST_MAX_VERIFY_ATTEMPTS);
+    ASSERT_FALSE(post.verified);
+    post_close(&post);
+}
+
+TEST(repeated_identical_failures_log_once) {
+    RHIVkScreenPost post;
+    post_open_verified(&post, 16u, 8u);
+    g_fail_post = 3;
+    ASSERT_EQ(rhi_vk_screen_post_present(&post, 16u, 8u, NULL, 0u), RHI_RESULT_ERROR);
+    ASSERT_EQ(post.logged_failures, 1u);
+    ASSERT_EQ(rhi_vk_screen_post_present(&post, 16u, 8u, NULL, 0u), RHI_RESULT_ERROR);
+    ASSERT_EQ(rhi_vk_screen_post_present(&post, 16u, 8u, NULL, 0u), RHI_RESULT_ERROR);
+    ASSERT_EQ(post.logged_failures, 1u);
+    g_readback_status = RHI_VK_SCREEN_READBACK_TIMEOUT;
+    ASSERT_EQ(rhi_vk_screen_post_present(&post, 16u, 8u, NULL, 0u), RHI_RESULT_ERROR);
+    ASSERT_EQ(post.logged_failures, 2u);
+    g_readback_status = RHI_VK_SCREEN_READBACK_OK;
+    ASSERT_EQ(rhi_vk_screen_post_present(&post, 16u, 8u, NULL, 0u), RHI_RESULT_OK);
+    g_fail_post = 1;
+    ASSERT_EQ(rhi_vk_screen_post_present(&post, 16u, 8u, NULL, 0u), RHI_RESULT_ERROR);
+    ASSERT_EQ(post.logged_failures, 3u);
+    post_close(&post);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(init_rejects_missing_handles_and_ops);
     RUN_TEST(buffers_are_created_lazily_and_destroyed_on_shutdown);
@@ -639,4 +745,10 @@ TEST_MAIN_BEGIN()
     RUN_TEST(readback_device_lost_is_reported);
     RUN_TEST(readback_failure_is_an_error);
     RUN_TEST(invalid_sizes_are_rejected_without_native_calls);
+    RUN_TEST(dequeue_would_block_skips_post_and_keeps_damage);
+    RUN_TEST(dequeue_would_block_merges_saved_damage_into_next_post);
+    RUN_TEST(read_window_failure_skips_verification_without_error);
+    RUN_TEST(read_window_always_failing_stops_after_capped_attempts);
+    RUN_TEST(pixel_mismatch_is_retried_only_up_to_the_cap);
+    RUN_TEST(repeated_identical_failures_log_once);
 TEST_MAIN_END()

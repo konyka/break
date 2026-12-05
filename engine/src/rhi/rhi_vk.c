@@ -554,6 +554,7 @@ typedef struct {
      * its resources until its fence signals. */
     bool screen_post_enabled;
     RHIVkScreenPost screen_post;
+    RHIResult screen_post_last_result;
     struct {
         VkBuffer buffer;
         VkDeviceMemory memory;
@@ -2128,8 +2129,8 @@ static RHIVkScreenReadbackStatus vk_screen_readback(void *user, u8 *pixels,
     vk_note_result(vk, r);
     if (r != VK_SUCCESS) {
         if (r == VK_TIMEOUT)
-            LOG_WARN("VK: Screen readback fence still pending after %llu ns; post skipped",
-                     (unsigned long long)VK_SCREEN_READBACK_TIMEOUT_NS);
+            LOG_DEBUG("VK: Screen readback fence still pending after %llu ns; post skipped",
+                      (unsigned long long)VK_SCREEN_READBACK_TIMEOUT_NS);
         return rhi_vk_screen_readback_status((i32)r);
     }
     vk->screen_readback.pending = false;
@@ -4114,8 +4115,13 @@ void rhi_present(RHIDevice *dev) {
         if (rhi_vk_present_wait_source(true, vk->screen_readback.submitted) ==
             RHI_VK_PRESENT_WAIT_READBACK)
             present_wait = vk->readback_semaphores[vk->image_index];
-        if (screen_post_result != RHI_RESULT_OK)
-            LOG_ERROR("VK: CPU readback + Screen post failed (%d)", (int)screen_post_result);
+        if (screen_post_result != vk->screen_post_last_result) {
+            if (screen_post_result != RHI_RESULT_OK)
+                LOG_ERROR("VK: CPU readback + Screen post failed (%d)", (int)screen_post_result);
+            else
+                LOG_INFO("VK: CPU readback + Screen post recovered");
+            vk->screen_post_last_result = screen_post_result;
+        }
     }
 #endif
 

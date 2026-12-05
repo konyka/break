@@ -29,7 +29,8 @@ foreach(token
         "rhi_vk_present_wait_source("
         "rhi_vk_present_wait_index("
         "VK_RETIRE_PRESENT(vk, VK_OBJECT_TYPE_SEMAPHORE, vk->readback_semaphores[i])"
-        "vk->readback_semaphores[vk->image_index]")
+        "vk->readback_semaphores[vk->image_index]"
+        "screen_post_result != vk->screen_post_last_result")
     string(FIND "${vk_text}" "${token}" offset)
     if(offset EQUAL -1)
         message(FATAL_ERROR "rhi_vk.c missing Screen post wiring: ${token}")
