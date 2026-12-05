@@ -277,6 +277,35 @@ static int apply_console_arg(BreakConsole *console, int argc, char **argv, int *
     return 0;
 }
 
+/* Every option the main loop reads with take_value, so the --config pre-pass
+ * can skip their separate values (test_core_app_target_contract keeps the
+ * list in sync). */
+static const char *const kValueOptions[] = {
+    "--config", "--render", "--audio", "--audio-device", "--voice-capture-device",
+    "--voice-aligner-crossfade", "--voice-bypass", "--voice", "--assets", "--scenario",
+    "--checkpoint", "--crash-context", "--level-users-replay", "--level-users-record",
+    "--trace", "--trace-json", "--screenshot", "--frames",
+#if CORE_APP_NET_TRANSPORT
+    "--bind", "--tls-cert", "--tls-key", "--psk-env", "--keyring-file",
+    "--enroll-codes-file", "--enroll-per-ip-per-minute", "--port-file", "--net-poll-ms",
+    "--identity-directory-file", "--identity-directory-shared-file",
+    "--identity-directory-address", "--identity-directory-port", "--identity-directory-ca",
+    "--identity-directory-cert", "--identity-directory-key",
+    "--identity-directory-server-name", "--level-user-interest-radius",
+    "--prediction-interest-radius",
+#endif
+};
+
+/* True when argv[index] consumes argv[index + 1] in the main loop: a value
+ * option without "=" or a "+name"/"+exec" console argument without "=". */
+static bool takes_next_argument(const char *arg) {
+    if (arg[0] == '+') return arg[1] != '\0' && strchr(arg, '=') == NULL;
+    for (usize i = 0u; i < sizeof(kValueOptions) / sizeof(kValueOptions[0]); ++i) {
+        if (strcmp(arg, kValueOptions[i]) == 0) return true;
+    }
+    return false;
+}
+
 static int core_app_cli_main(int argc, char **argv, BreakConsole *console) {
     BreakCVarRegistry *cvars = break_console_cvars(console);
     const char *config_path = NULL;
@@ -312,7 +341,10 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console) {
         const char *value = NULL;
         int matched = take_value(argc, argv, &i, "--config", &value);
         if (matched < 0) return cli_error("--config requires a nonempty path");
-        if (matched == 0) continue;
+        if (matched == 0) {
+            if (takes_next_argument(argv[i]) && i + 1 < argc) ++i;
+            continue;
+        }
         if (config_path) return cli_error("--config may be given only once");
         config_path = value;
     }
@@ -568,6 +600,7 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console) {
 #if CORE_APP_NET_TRANSPORT
     if (break_cvar_get(cvars, "net.poll_ms", BREAK_CVAR_INT, &cvar_value) != BREAK_CVAR_OK)
         return cli_error("could not read net.poll_ms");
+    if ((u32)cvar_value.integer != net_config.poll_ms) net_option_seen = true;
     net_config.poll_ms = (u32)cvar_value.integer;
 #endif
     fprintf(stderr, "core_app: event=console cvars=%u commands=%u config=%s\n",
