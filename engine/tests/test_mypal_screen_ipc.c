@@ -968,6 +968,7 @@ TEST(server_failure_fails_client_calls_fast)
   my_ret_t second;
   my_ret_t reopen;
   uint64_t reopen_elapsed;
+  uint64_t first_elapsed;
   ASSERT_TRUE(fixture_start(&fixture, NULL));
   ASSERT_EQ(my_pal_screen_ipc_client_open(NULL, fixture.path, &client), MY_RET_OK);
   ASSERT_EQ(my_pal_screen_ipc_client_set_timeout(client, 3000u), MY_RET_OK);
@@ -975,7 +976,9 @@ TEST(server_failure_fails_client_calls_fast)
   tiny = saved;
   tiny.rlim_cur = 1u;
   ASSERT_EQ(setrlimit(RLIMIT_NOFILE, &tiny), 0);
+  start = now_ms();
   first = my_pal_screen_ipc_clipboard_set(client, "poll-fails-next");
+  first_elapsed = now_ms() - start;
   sleep_ms(50);
   start = now_ms();
   second = my_pal_screen_ipc_clipboard_set(client, "after-failure");
@@ -989,7 +992,10 @@ TEST(server_failure_fails_client_calls_fast)
   fixture_stop(&fixture);
   printf("(failed call %llu ms, reopen %llu ms) ", (unsigned long long)elapsed,
          (unsigned long long)reopen_elapsed);
-  ASSERT_EQ(first, MY_RET_OK);
+  /* The server may serve this request before its next poll() fails, or fail
+   * first; either way the call must not wait out its 3 s deadline. */
+  ASSERT_TRUE(first == MY_RET_OK || first == MY_RET_FAIL);
+  ASSERT_TRUE(first_elapsed < 1000u);
   ASSERT_EQ(second, MY_RET_FAIL);
   ASSERT_TRUE(elapsed < 1000u);
   ASSERT_EQ(reopen, MY_RET_FAIL);
