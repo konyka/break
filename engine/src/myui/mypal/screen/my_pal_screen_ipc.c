@@ -27,8 +27,10 @@
 
 #if defined(MSG_NOSIGNAL) && !defined(__APPLE__)
 #define IPC_SEND_FLAGS MSG_NOSIGNAL
+#define IPC_NOSIGPIPE_REQUIRED 0
 #elif defined(SO_NOSIGPIPE)
 #define IPC_SEND_FLAGS 0
+#define IPC_NOSIGPIPE_REQUIRED 1
 #else
 #error "my_pal_screen_ipc needs MSG_NOSIGNAL or SO_NOSIGPIPE"
 #endif
@@ -297,7 +299,8 @@ static bool ipc_configure_fd(int fd, bool is_socket) {
 #if defined(SO_NOSIGPIPE)
   if (is_socket) {
     int one = 1;
-    if (setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one)) != 0) {
+    if (setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one)) != 0 &&
+        IPC_NOSIGPIPE_REQUIRED) {
       return false;
     }
   }
