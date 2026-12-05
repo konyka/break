@@ -344,10 +344,14 @@ my_ret_t my_vggeometry_fill(my_vggeometry_t* g, const my_rect_t* clip) {
           }
           j = 0;
         }
-        x0 = g->points[c->start + i].x + g->tx;
-        y0 = g->points[c->start + i].y + g->ty;
-        x1 = g->points[c->start + j].x + g->tx;
-        y1 = g->points[c->start + j].y + g->ty;
+        /* Clip rows and the final spans are in device space (point*scale),
+         * so sample the polygon edges in device space too; otherwise a
+         * nonzero clip offset at scale != 1 never meets the polygon and the
+         * fill comes out empty. */
+        x0 = (g->points[c->start + i].x + g->tx) * g->scale;
+        y0 = (g->points[c->start + i].y + g->ty) * g->scale;
+        x1 = (g->points[c->start + j].x + g->tx) * g->scale;
+        y1 = (g->points[c->start + j].y + g->ty) * g->scale;
         if ((y0 <= yc) != (y1 <= yc) && nxs < xs_cap) {
           xs[nxs++] = x0 + (yc - y0) * (x1 - x0) / (y1 - y0);
         }
@@ -356,11 +360,14 @@ my_ret_t my_vggeometry_fill(my_vggeometry_t* g, const my_rect_t* clip) {
     if (nxs > 1) {
       qsort(xs, nxs, sizeof(float), float_cmp);
       for (k = 0; k + 1 < nxs; k += 2) {
-        /* spans are computed in device space: undo translate for push */
-        float xa = ceilf(xs[k] - 0.5f) - g->tx;
-        float xb = ceilf(xs[k + 1] - 0.5f) - g->tx;
-        my_vggeometry_rect(g, xa, (float)y - g->ty, xb,
-                           (float)y + 1.0f - g->ty);
+        /* my_vggeometry_push multiplies by (point + translate) * scale, so
+         * convert the device-space span back to user space for the rect. */
+        float inv = 1.0f / g->scale;
+        float xa = (ceilf(xs[k] - 0.5f)) * inv - g->tx;
+        float xb = (ceilf(xs[k + 1] - 0.5f)) * inv - g->tx;
+        float yu = (float)y * inv - g->ty;
+        float yu1 = ((float)y + 1.0f) * inv - g->ty;
+        my_vggeometry_rect(g, xa, yu, xb, yu1);
       }
     }
   }

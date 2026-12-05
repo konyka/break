@@ -1,3 +1,9 @@
+## GPU canvas 路径填充缩放修复（2026-12-05）
+
+- **问题**：`my_vggeometry_fill`（Vulkan/GLES2/break_rhi 共用）按设备空间 clip 行扫描、却在未缩放空间求边交点，scale≠1 且 clip 偏移非 0 时路径填充为空（HiDPI 下三角形等路径不显示）。
+- **修复**：交点与 span 统一在设备空间计算，再换回用户空间交给 `my_vggeometry_rect`；scale 1 输出不变。
+- **验证**：几何单测 RED（填充为空）→ GREEN；Screen Vulkan HiDPI 用例恢复三角形，三驱动 interior 0 mismatch；normal 全量 535/535，graphics 13/13。GLES2 与 break_rhi 无独立 scale≠1 像素测试，属代码推导。
+
 ## P9c QNX offscreen Vulkan canvas→Screen LCD（2026-12-05）
 
 - **范围**：设计规格 §P9 的“offscreen Vulkan canvas→LCD”，即 P8 留下的 myui Vulkan canvas→Screen 挂载。分支 `qnx-p9c-vk-lcd`，提交 `af21adc8`、`436170da`、`0218aad9`、`f7322365`，未 push/merge。选择性重实现 `678797648ae3` 与历史 `test_mypal_screen_vulkan.c`，复用主线已有的 `my_pal_vulkan_provider_t`，未新增 PAL API。
