@@ -35,7 +35,8 @@ typedef struct EditorPanelFlow EditorPanelFlow;
 typedef struct EditorPanelAudio EditorPanelAudio;
 
 /* Shared shell services implemented in editor_panels.c. editor_shell_log
- * appends one bounded (<=127 visible bytes) line to the shared console ring;
+ * appends one bounded (<=127 visible bytes, cut on a UTF-8 boundary) line to
+ * the shared console ring;
  * editor_shell_refresh_all republishes outliner/inspector/status after a
  * document mutation. */
 void editor_shell_log(BreakEditorShell *shell, const char *fmt, ...);

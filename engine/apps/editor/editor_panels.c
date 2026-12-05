@@ -399,22 +399,47 @@ static void shell_reset_camera(BreakEditorShell *shell);
 static void shell_do_new_scene(BreakEditorShell *shell);
 static void shell_palette_set_open(BreakEditorShell *shell, bool open);
 
-/* Bounded console log: appends one <=127-byte line to the ring, dropping the
- * oldest entry when full, and republishes the joined text to the read-only
- * console widget. Non-static: the Phase 3 panels route their lines (lua|
- * output, asset load notices) through it (editor_shell_internal.h). */
+/* Drops a UTF-8 sequence left incomplete at the end of a truncated line. */
+static void shell_trim_partial_utf8(char *line, size_t len) {
+    size_t lead = len;
+    size_t need;
+    u8 c;
+    while (lead > 0u && ((u8)line[lead - 1u] & 0xC0u) == 0x80u) {
+        lead--;
+    }
+    if (lead == 0u) {
+        return;
+    }
+    lead--;
+    c = (u8)line[lead];
+    need = c < 0x80u ? 1u : (c & 0xE0u) == 0xC0u ? 2u
+         : (c & 0xF0u) == 0xE0u ? 3u : 4u;
+    if (lead + need > len) {
+        line[lead] = '\0';
+    }
+}
+
+/* Bounded console log: appends one <=127-byte line to the ring (a longer
+ * line is cut on a UTF-8 boundary), dropping the oldest entry when full, and
+ * republishes the joined text to the read-only console widget. Non-static:
+ * the Phase 3 panels route their lines (lua| output, asset load notices)
+ * through it (editor_shell_internal.h). */
 void editor_shell_log(BreakEditorShell *shell, const char *fmt, ...) {
     char line[EDITOR_CONSOLE_LINE_BYTES];
     va_list ap;
+    int written;
     size_t pos = 0u;
     u32 i;
     if (shell == NULL || fmt == NULL) {
         return;
     }
     va_start(ap, fmt);
-    (void)vsnprintf(line, sizeof(line), fmt, ap);
+    written = vsnprintf(line, sizeof(line), fmt, ap);
     va_end(ap);
     line[sizeof(line) - 1u] = '\0';
+    if (written >= (int)sizeof(line)) {
+        shell_trim_partial_utf8(line, sizeof(line) - 1u);
+    }
     if (shell->console_count < EDITOR_CONSOLE_CAPACITY) {
         u32 slot = (shell->console_head + shell->console_count) %
                    EDITOR_CONSOLE_CAPACITY;

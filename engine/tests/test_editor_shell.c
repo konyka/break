@@ -7781,6 +7781,132 @@ TEST(console_panel_tab_through_real_dispatch_completes_and_keeps_focus)
     break_editor_shell_destroy(shell);
 }
 
+static BreakConsoleStatus console_test_noop(BreakConsole *console, u32 argc,
+                                            const char *const *argv, void *user) {
+    (void)console;
+    (void)argc;
+    (void)argv;
+    (void)user;
+    return BREAK_CONSOLE_OK;
+}
+
+/* Every line of the joined console text is valid UTF-8 and at most 127 bytes. */
+static bool console_lines_valid_utf8(const char *text) {
+    const unsigned char *p = (const unsigned char *)text;
+    size_t line = 0u;
+    while (*p != '\0') {
+        unsigned char c = *p;
+        size_t n = c < 0x80u ? 1u : (c & 0xE0u) == 0xC0u ? 2u
+                 : (c & 0xF0u) == 0xE0u ? 3u : (c & 0xF8u) == 0xF0u ? 4u : 0u;
+        if (c == '\n') {
+            line = 0u;
+            p++;
+            continue;
+        }
+        if (n == 0u) {
+            return false;
+        }
+        for (size_t i = 1u; i < n; i++) {
+            if ((p[i] & 0xC0u) != 0x80u) {
+                return false;
+            }
+        }
+        line += n;
+        if (line > 127u) {
+            return false;
+        }
+        p += n;
+    }
+    return true;
+}
+
+TEST(console_panel_tab_logs_every_shown_candidate_in_full)
+{
+    BreakEditorShell *shell = break_editor_shell_create_for_test();
+    BreakConsoleCommandDesc desc;
+    my_widget_t *edit;
+    char names[9][64];
+    const char *text;
+    ASSERT_NOT_NULL(shell);
+    edit = find(shell, "editor-console-edit");
+    ASSERT_NOT_NULL(edit);
+    memset(&desc, 0, sizeof(desc));
+    desc.run = console_test_noop;
+    for (u32 i = 0u; i < 9u; i++) {
+        snprintf(names[i], sizeof(names[i]),
+                 "zz.a_rather_long_console_command_name_for_wrapping_%u", i);
+        desc.name = names[i];
+        ASSERT_EQ(break_console_register(break_editor_shell_console(shell), &desc),
+                  BREAK_CONSOLE_OK);
+    }
+    ASSERT_EQ(my_edit_set_text(edit, "zz."), MY_RET_OK);
+    emit_key_down(edit, MY_KEY_TAB);
+    text = break_editor_shell_console_text(shell);
+    for (u32 i = 0u; i < 8u; i++) {
+        char needle[72];
+        snprintf(needle, sizeof(needle), "  %s", names[i]);
+        ASSERT_TRUE(strstr(text, needle) != NULL);
+    }
+    ASSERT_TRUE(strstr(text, names[8]) == NULL);
+    ASSERT_TRUE(console_lines_valid_utf8(text));
+    break_editor_shell_destroy(shell);
+}
+
+TEST(console_ring_cuts_long_lines_on_utf8_boundaries)
+{
+    BreakEditorShell *shell = break_editor_shell_create_for_test();
+    my_widget_t *edit;
+    char line[256];
+    const char *text;
+    ASSERT_NOT_NULL(shell);
+    edit = find(shell, "editor-console-edit");
+    ASSERT_NOT_NULL(edit);
+    /* "> echo a" + 3-byte characters: the 127-byte cut lands mid-character */
+    snprintf(line, sizeof(line), "echo a");
+    for (u32 i = 0u; i < 60u; i++) {
+        strcat(line, "\xe4\xb8\xad");
+    }
+    ASSERT_EQ(my_edit_set_text(edit, line), MY_RET_OK);
+    emit_activate(edit);
+    text = break_editor_shell_console_text(shell);
+    ASSERT_TRUE(strstr(text, "> echo a\xe4\xb8\xad") != NULL);
+    ASSERT_TRUE(console_lines_valid_utf8(text));
+    break_editor_shell_destroy(shell);
+}
+
+TEST(console_panel_without_core_leaves_tab_to_focus_traversal)
+{
+    BreakEditorShell *shell;
+    my_window_t *win;
+    my_widget_t *edit;
+    my_event_t ev;
+    break_editor_shell_fail_console_core_for_test();
+    shell = break_editor_shell_create_for_test();
+    ASSERT_NOT_NULL(shell);
+    ASSERT_TRUE(break_editor_shell_console(shell) == NULL);
+    win = break_editor_shell_window(shell);
+    edit = find(shell, "editor-console-edit");
+    ASSERT_NOT_NULL(win);
+    ASSERT_NOT_NULL(edit);
+    shell_paint(shell);
+    ASSERT_EQ(my_edit_set_text(edit, "scene.s"), MY_RET_OK);
+    my_event_dispatcher_set_focus(&win->dispatcher, edit);
+    ev = my_event_init(MY_EVENT_KEY_DOWN);
+    ev.u.key.key = MY_KEY_TAB;
+    ev.u.key.modifiers = 0u;
+    ASSERT_TRUE(my_event_dispatch(&win->dispatcher, &ev));
+    ASSERT_STR_EQ(my_edit_get_text(edit), "scene.s");
+    ASSERT_TRUE(win->dispatcher.focused != edit);
+    emit_activate(edit);
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "> scene.s") != NULL);
+    break_editor_shell_destroy(shell);
+    /* the hook is one-shot: the next shell has a console again */
+    shell = break_editor_shell_create_for_test();
+    ASSERT_NOT_NULL(shell);
+    ASSERT_NOT_NULL(break_editor_shell_console(shell));
+    break_editor_shell_destroy(shell);
+}
+
 TEST(console_panel_scene_save_command_reports_like_ctrl_s)
 {
     BreakEditorShell *shell = break_editor_shell_create_for_test();
@@ -15610,6 +15736,9 @@ TEST_MAIN_BEGIN()
     RUN_TEST(console_panel_runs_commands_into_console_ring);
     RUN_TEST(console_panel_tab_completes_and_history_recalls);
     RUN_TEST(console_panel_tab_through_real_dispatch_completes_and_keeps_focus);
+    RUN_TEST(console_panel_tab_logs_every_shown_candidate_in_full);
+    RUN_TEST(console_ring_cuts_long_lines_on_utf8_boundaries);
+    RUN_TEST(console_panel_without_core_leaves_tab_to_focus_traversal);
     RUN_TEST(console_panel_scene_save_command_reports_like_ctrl_s);
     RUN_TEST(console_panel_sits_under_the_console_log);
     RUN_TEST(profiler_panel_populates_rows_after_pumped_frame);

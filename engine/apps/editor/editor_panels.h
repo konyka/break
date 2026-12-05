@@ -652,6 +652,9 @@ void break_editor_shell_network_tick_for_test(BreakEditorShell *shell);
 /* One-shot failure of the shared diagnostics row attachment, for the
  * lifetime regression test. Never compiled into the production editor. */
 void break_editor_shell_fail_diag_attach_for_test(void);
+/* One-shot failure of the next console command core creation, so the next
+ * shell's console panel builds degraded (break_editor_shell_console NULL). */
+void break_editor_shell_fail_console_core_for_test(void);
 #endif
 
 /* ---------------- main loop window notices ----------------

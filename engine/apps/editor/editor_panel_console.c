@@ -12,7 +12,8 @@
  *     output lines land in the ring UNPREFIXED.
  *   - Tab (key_down MY_KEY_TAB, no modifiers): break_console_common_prefix
  *     on the current text replaces the field; when more than one candidate
- *     matches, up to 8 of them are logged as one "  a  b  c" line.
+ *     matches, the first 8 of them are logged as "  a  b  c" lines, wrapped
+ *     so each line fits the 128-byte console ring entry.
  *
  *     DISPATCH FINDING (verified against engine/src/myui/myui/
  *     my_event_dispatch.c): on the real key route the dispatcher sends Tab
@@ -30,8 +31,8 @@
  *     shared code — the existing pattern). Up walks newest->oldest, Down
  *     walks back; the in-progress line is stashed on the first Up.
  *   - A NULL console (core create failure, e.g. OOM) degrades Enter to a
- *     bounded "console| error: console unavailable" line; the panel still
- *     builds.
+ *     bounded "console| error: console unavailable" line and leaves Tab to
+ *     focus traversal; the panel still builds.
  *
  * Threading: single-owner-thread convention — the shell thread owns the
  * core and registry; destroy runs before the doc is destroyed. */
@@ -51,11 +52,19 @@
 #include "myui/widgets/my_edit.h"
 #include "myui/widgets/my_label.h"
 
+#ifdef BREAK_EDITOR_SHELL_TESTING
+static bool g_editor_fail_console_core;
+void break_editor_shell_fail_console_core_for_test(void) {
+    g_editor_fail_console_core = true;
+}
+#endif
+
 #define EDITOR_CONSOLE_HISTORY_CAPACITY 32u
 #define EDITOR_CONSOLE_HISTORY_BYTES 1024u /* holds any 255-codepoint line */
 #define EDITOR_CONSOLE_EDIT_MAX_CODEPOINTS 255u
 #define EDITOR_CONSOLE_CVAR_CAPACITY 32u
 #define EDITOR_CONSOLE_COMPLETE_MAX 8u
+#define EDITOR_CONSOLE_LOG_LINE_BYTES 128u /* console ring line, NUL included */
 
 struct EditorPanelConsole {
     BreakEditorShell *shell;  /* borrowed */
@@ -170,21 +179,21 @@ static void console_complete(EditorPanelConsole *panel) {
     total = break_console_complete(panel->console, prefix, candidates,
                                    EDITOR_CONSOLE_COMPLETE_MAX);
     if (total > 1u) {
-        char line[EDITOR_CONSOLE_HISTORY_BYTES];
+        char line[EDITOR_CONSOLE_LOG_LINE_BYTES];
         size_t pos = 0u;
         u32 shown = total < EDITOR_CONSOLE_COMPLETE_MAX
                         ? total
                         : EDITOR_CONSOLE_COMPLETE_MAX;
         u32 i;
         for (i = 0u; i < shown; i++) {
-            int n = snprintf(line + pos, sizeof(line) - pos, "  %s",
-                             candidates[i]);
-            if (n < 0 || (size_t)n >= sizeof(line) - pos) {
-                break;
+            size_t len = strlen(candidates[i]);
+            if (pos > 0u && pos + 2u + len >= sizeof(line)) {
+                editor_shell_log(panel->shell, "%s", line);
+                pos = 0u;
             }
-            pos += (size_t)n;
+            (void)snprintf(line + pos, sizeof(line) - pos, "  %s", candidates[i]);
+            pos += 2u + len;
         }
-        line[pos] = '\0';
         editor_shell_log(panel->shell, "%s", line);
     }
 }
@@ -230,11 +239,14 @@ static void on_console_edit_key_down(void *ctx, const char *event, void *data) {
 
 /* Section vtable: consume an unmodified Tab bubbling up from the focused
  * edit so the dispatcher does not walk focus away (see the DISPATCH FINDING
- * in the header comment). Everything else bubbles on. */
+ * in the header comment). Without a console core Tab completes nothing, so
+ * it bubbles on like everything else. The section's user data is the panel. */
 static my_ret_t console_section_on_event(my_widget_t *widget,
                                          const my_event_t *event) {
-    (void)widget;
-    if (event != NULL && event->type == MY_EVENT_KEY_DOWN &&
+    const EditorPanelConsole *panel =
+        (const EditorPanelConsole *)my_widget_get_user_data(widget);
+    if (panel != NULL && panel->console != NULL && event != NULL &&
+        event->type == MY_EVENT_KEY_DOWN &&
         event->u.key.key == MY_KEY_TAB && event->u.key.modifiers == 0u) {
         return MY_RET_OK;
     }
@@ -274,6 +286,13 @@ EditorPanelConsole *editor_panel_console_create(BreakEditorShell *shell) {
      * line per Enter), the panel still builds */
     panel->cvars = break_cvar_create(EDITOR_CONSOLE_CVAR_CAPACITY);
     panel->console = break_console_create(panel->cvars, console_panel_output, shell);
+#ifdef BREAK_EDITOR_SHELL_TESTING
+    if (g_editor_fail_console_core) {
+        g_editor_fail_console_core = false;
+        break_console_destroy(panel->console);
+        panel->console = NULL;
+    }
+#endif
     console_register_builtins(panel);
     panel->history_cursor = 0u;
     return panel;
@@ -302,6 +321,7 @@ bool editor_panel_console_build(EditorPanelConsole *panel, my_widget_t *parent) 
         return false;
     }
     (void)my_widget_subclass_init(section, &k_console_section_vtable);
+    (void)my_widget_set_user_data(section, panel);
     (void)my_widget_set_layouter(section,
                                  my_layouter_linear_create(NULL, false, 2));
     label = my_label_create(NULL, break_editor_tr(BREAK_EDITOR_TR_CONSOLE_TITLE));
