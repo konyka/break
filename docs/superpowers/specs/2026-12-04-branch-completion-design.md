@@ -53,7 +53,7 @@
 | `final-platform-fixes` | 提交和未提交修改都只涉及 X11 | 不恢复；归档未提交补丁后退役 |
 | `cry-integration` | 已提交历史在主分支；六行未提交 CMake 注册了不存在的 structured fuzz 模式 | 完整实现 structured fuzz 后退役 |
 | `docs/coreapp-runtime-publish-design` | 未提交 AOI 过滤实现已被主线 `publish_keep`、可靠日志和恢复修复取代 | 验证现有实现；归档旧补丁后退役 |
-| `remote-identity-directory` | 代码与主分支相同；工作树保存本地验收记录 | 保留记录，待记录归档及实体平台边界明确后清理工作树 |
+| `remote-identity-directory` | 代码与主分支相同；工作树保存本地验收记录 | 已完成（2026-12-05）：记录逐字节核对后归入主工作区 `.superpowers/sdd/`，工作树与本地分支已删除；实体平台步骤直接对已验收提交 `git archive` |
 
 “退役”表示不再需要该开发分支，不表示改写公开历史。选择性移植后，分支可以不是主分支祖先；此时必须用提交映射和实际代码/测试证明无遗漏，不能只依赖 `git branch --merged`。
 
