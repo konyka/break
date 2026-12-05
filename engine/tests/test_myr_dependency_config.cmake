@@ -162,7 +162,8 @@ endforeach()
 
 foreach(required_text
         "MYUI_THIRD_PARTY_DIR"
-        "CMAKE_CURRENT_LIST_DIR}/../../../external")
+        "CMAKE_CURRENT_LIST_DIR}/../../../external"
+        "my_window_vk_lcd.c")
     string(FIND "${myui_cmake}" "${required_text}" text_offset)
     if(text_offset EQUAL -1)
         message(FATAL_ERROR "myui dependency contract missing: ${required_text}")

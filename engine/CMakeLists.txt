@@ -2129,6 +2129,7 @@ set(MYUI_CORE_SOURCES
     src/myui/myui/my_theme.c
     src/myui/myui/my_animator.c
     src/myui/myui/my_window.c
+    src/myui/myui/my_window_vk_lcd.c
     src/myui/myui/my_window_manager.c
     src/myui/myui/my_undo_stack.c
     src/myui/myui/my_undo_manager.c
@@ -4020,6 +4021,14 @@ endif()
         set_tests_properties(test_myui_window_manager test_myui_vgcanvas_backend
             PROPERTIES ENVIRONMENT "VK_LOADER_DISABLE_DYNAMIC_LIBRARY_UNLOADING=1")
     endif()
+
+    add_executable(test_myui_window_vk_lcd tests/test_myui_window_vk_lcd.c)
+    target_include_directories(test_myui_window_vk_lcd PRIVATE
+        ${TEST_INCLUDE_DIRS} ${CMAKE_CURRENT_SOURCE_DIR}/src/myui)
+    target_link_libraries(test_myui_window_vk_lcd PRIVATE myui_core m)
+    add_test(NAME test_myui_window_vk_lcd COMMAND test_myui_window_vk_lcd)
+    set_tests_properties(test_myui_window_vk_lcd PROPERTIES
+        LABELS "headless;myui_screen")
 
     # Screen PAL software cursor (P9a): pure shape/clip/composite module.
     if(NOT WIN32)
