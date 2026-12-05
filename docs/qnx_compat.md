@@ -894,7 +894,7 @@ cmake --build . --target $t && ctest -R "mypal_screen|myui_screen_e2e|screen_cur
 
 实现中的偏差：
 - **评审要求的“end_frame PENDING 保留 dirty 且不 post”未按字面实现**。超时帧已经提交，保留 dirty 会让下一次 paint 重新渲染、再次提交并再次等待；GPU 若比上限慢就永远不会收敛（0 ns 用例实测 200 次 paint 后仍只有 1 次 post）。改为：dirty 清空，damage 留在 adapter，readback 的 fence 覆盖之前提交的帧，所以同一 paint 内 readback 成功就会 post；readback 也超时时本 paint 不 post，下一次 paint 完成。
-- **HiDPI 用例不含三角形路径**：路径填充在 GPU canvas 上本身不是 scale 正确的（`my_vggeometry_fill` 在设备行上扫描未缩放的点，Vulkan/GLES2/break_rhi 共用），scale 2 下三角形在 Vulkan 侧不显示，与本项无关。该用例去掉三角形，只用矩形与圆角矩形；既有缺口记入 NOT RUN。
+- **HiDPI 用例的三角形路径**：最初该用例去掉了三角形，因为路径填充在 GPU canvas 上不是 scale 正确的（`my_vggeometry_fill` 在设备行上扫描未缩放的点）。该缺陷已于 2026-12-05 修复（§17.9），用例现在包含三角形。
 
 命令与结果（合入 `486ac29b` 之后，`4f37d666`）：
 - focused（同 §17.5 正则；P9b 新增的 `test_mypal_screen_ipc_spawn` 只是 ctest 项、没有同名目标，从 `--target` 列表中排除）：normal **17/17**（另含 `test_myui_window_manager`、`test_myui_break_pal`），Clang ASan（`detect_leaks=1`）**15/15**、Clang UBSan（`halt_on_error=1`）**15/15**，0 个 sanitizer 报告；两个 sanitizer 树中 `test_mypal_screen_vulkan_sim` 均真实运行 **19/19**。`/tmp/p9c-wayland`（`MYUI_PAL=wayland`）**13/13**。
@@ -909,10 +909,21 @@ cmake --build . --target $t && ctest -R "mypal_screen|myui_screen_e2e|screen_cur
 - QNX SDP/qcc 交叉编译 `my_window_vk_lcd.c` 与改动后的 `my_vgcanvas_vulkan.c`；QNX 上 sanitizer；TSan 树本项未构建（改动不引入新线程）。
 - 性能：每帧整幅 GPU→主机拷贝加 damage 区域 CPU swizzle，是兼容路径，未测帧率。
 - 已知限制：offscreen resize/改 AA 时的 `vkDeviceWaitIdle`（重建路径，非每帧）与窗口化 swapchain 路径的 `UINT64_MAX` 等待未改。超时路径（§17.7）用注入与 0 ns 上限在真实 GPU 上运行，但宿主 GPU 从未真正卡住 1 秒；真实设备丢失（`VK_ERROR_DEVICE_LOST`）只经注入覆盖。
-- 既有缺口（未修）：GPU canvas 的路径填充在 scale≠1 时不正确（`my_vggeometry_fill`），Screen 固定 scale 1 不受影响。
+- GPU canvas 路径填充在 scale≠1 时不正确的既有缺陷已修复，见 §17.9。
 
 证据等级：**HOST SIM（宿主真实 Vulkan）/ COMPILED**。
 
 ### 17.8 原生 CI（2026-12-05）
 
 评审修复并合入最新 master 后的分支，经一次性验证分支 `qnx-p9c-validation`（只额外一条 workflow 触发提交，不进入主线）运行 CI run `47522269079`：**25 success、3 skipped、0 failure**。共享 `my_vgcanvas_vulkan.c` 与 `my_window.c` 的改动在 Linux Wayland + Vulkan（GCC 与 lavapipe Clang 的真实 Vulkan）、macOS Cocoa + MoltenVK 与 native Metal、Windows MSVC/Clang/Clang ASan/MinGW、Linux ASan+UBSan 与 TSan 等全部 lane 上编译运行通过；三个 skipped 与主线一致。本地合入后 normal 全量 535/535（4 个既有 SKIP），宿主 Intel/NVIDIA/lavapipe 开启 Khronos 同步验证 0 VUID、0 SYNC-HAZARD。真实 QNX Vulkan ICD 与 Screen 显示仍 NOT RUN。
+
+### 17.9 GPU canvas 路径填充的缩放修复（2026-12-05）
+
+`my_vggeometry_fill`（Vulkan、GLES2、break_rhi 三个 GPU canvas 共用）按设备空间的 clip 行扫描，却用未乘缩放的 `point + translate` 求多边形边的交点。clip 偏移为 0 时恰好能填出来；canvas 实际传入的设备空间 clip 偏移不为 0 且 scale≠1 时，扫描行与多边形不相交，填充为空。修复后交点与 span 都在设备空间计算，再除以 scale 换回 `my_vggeometry_rect` 需要的用户空间；scale 1 的输出与修复前逐像素一致。
+
+| 验证 | RED（修复前） | GREEN |
+|---|---|---|
+| `test_myui_vggeometry`：translate (50,50)、scale 2、设备 clip `{100,100,40,40}` 的 10×10 方形 | `geo.vert_count > 0u is false`（填充为空） | 覆盖设备像素 [100,120)²、面积 400；scale 1 用例覆盖不变 |
+| `test_mypal_screen_vulkan_sim` HiDPI（scale 2）恢复三角形路径 | `interior mismatch at (79,71): soft 29,77,219 vulkan 245,245,245`（Vulkan 侧三角形缺失） | Intel Mesa、NVIDIA、lavapipe 均 interior 0 mismatch、max_delta 0、edge_mean 6 |
+
+normal 全量 535/535（4 个既有 SKIP），宿主真实 Vulkan `ctest -L graphics` 13/13；原生 CI run `47525487765` 25 success、3 skipped、0 failure（含 Linux Wayland OpenGL/Vulkan、macOS MoltenVK 与 Metal、Windows 各 lane）。GLES2 与 break_rhi 共用同一函数，宿主无对应 scale≠1 的像素对比测试，修复对二者为代码推导，未单独运行验证。

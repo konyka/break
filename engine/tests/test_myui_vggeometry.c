@@ -270,6 +270,82 @@ TEST(geometry_preserves_oom_status_instead_of_partial_vertices)
     my_vggeometry_destroy(&geo);
 }
 
+/* Covered device pixels of a filled path: every emitted triangle pair is a
+ * one-row span rect, so sum their device-space areas and bounds. */
+static void fill_device_bounds(const my_vggeometry_t* geo, float* min_x,
+                               float* min_y, float* max_x, float* max_y,
+                               float* area)
+{
+    size_t i;
+    *min_x = *min_y = FLT_MAX;
+    *max_x = *max_y = -FLT_MAX;
+    *area = 0.0f;
+    for (i = 0; i + 12u <= geo->vert_count; i += 12u) {
+        float x0 = geo->verts[i], y0 = geo->verts[i + 1];
+        float x1 = geo->verts[i + 4], y1 = geo->verts[i + 5];
+        if (x0 < *min_x) *min_x = x0;
+        if (y0 < *min_y) *min_y = y0;
+        if (x1 > *max_x) *max_x = x1;
+        if (y1 > *max_y) *max_y = y1;
+        *area += (x1 - x0) * (y1 - y0);
+    }
+}
+
+TEST(fill_is_scale_correct)
+{
+    /* translate (50,50), scale 2: user square [0,10) maps to device
+     * [100,120)x[100,120). The clip is device space, as the canvases pass
+     * it, and does NOT overlap the unscaled user rows, so a fill that scans
+     * in unscaled space emits nothing. */
+    const my_rect_t clip = {100, 100, 40, 40};
+    my_vggeometry_t geo;
+    float min_x, min_y, max_x, max_y, area;
+    my_vggeometry_init(&geo, NULL);
+    my_vggeometry_set_transform(&geo, 50.0f, 50.0f, 2.0f);
+    ASSERT_EQ(my_vggeometry_begin_path(&geo), MY_RET_OK);
+    ASSERT_EQ(my_vggeometry_move_to(&geo, 0.0f, 0.0f), MY_RET_OK);
+    ASSERT_EQ(my_vggeometry_line_to(&geo, 10.0f, 0.0f), MY_RET_OK);
+    ASSERT_EQ(my_vggeometry_line_to(&geo, 10.0f, 10.0f), MY_RET_OK);
+    ASSERT_EQ(my_vggeometry_line_to(&geo, 0.0f, 10.0f), MY_RET_OK);
+    ASSERT_EQ(my_vggeometry_close_path(&geo), MY_RET_OK);
+    my_vggeometry_begin_verts(&geo);
+    ASSERT_EQ(my_vggeometry_fill(&geo, &clip), MY_RET_OK);
+    ASSERT_TRUE(geo.vert_count > 0u);
+    fill_device_bounds(&geo, &min_x, &min_y, &max_x, &max_y, &area);
+    ASSERT_FLOAT_EQ(min_x, 100.0f, 0.001f);
+    ASSERT_FLOAT_EQ(min_y, 100.0f, 0.001f);
+    ASSERT_FLOAT_EQ(max_x, 120.0f, 0.001f);
+    ASSERT_FLOAT_EQ(max_y, 120.0f, 0.001f);
+    ASSERT_FLOAT_EQ(area, 400.0f, 0.001f);
+    my_vggeometry_destroy(&geo);
+}
+
+TEST(fill_at_scale_one_is_unchanged)
+{
+    /* scale 1 must keep the exact device coverage it produced before. */
+    const my_rect_t clip = {0, 0, 64, 64};
+    my_vggeometry_t geo;
+    float min_x, min_y, max_x, max_y, area;
+    my_vggeometry_init(&geo, NULL);
+    my_vggeometry_set_transform(&geo, 2.0f, 3.0f, 1.0f);
+    ASSERT_EQ(my_vggeometry_begin_path(&geo), MY_RET_OK);
+    ASSERT_EQ(my_vggeometry_move_to(&geo, 0.0f, 0.0f), MY_RET_OK);
+    ASSERT_EQ(my_vggeometry_line_to(&geo, 10.0f, 0.0f), MY_RET_OK);
+    ASSERT_EQ(my_vggeometry_line_to(&geo, 10.0f, 10.0f), MY_RET_OK);
+    ASSERT_EQ(my_vggeometry_line_to(&geo, 0.0f, 10.0f), MY_RET_OK);
+    ASSERT_EQ(my_vggeometry_close_path(&geo), MY_RET_OK);
+    my_vggeometry_begin_verts(&geo);
+    ASSERT_EQ(my_vggeometry_fill(&geo, &clip), MY_RET_OK);
+    fill_device_bounds(&geo, &min_x, &min_y, &max_x, &max_y, &area);
+    ASSERT_FLOAT_EQ(min_x, 2.0f, 0.001f);
+    ASSERT_FLOAT_EQ(min_y, 3.0f, 0.001f);
+    ASSERT_FLOAT_EQ(max_x, 12.0f, 0.001f);
+    ASSERT_FLOAT_EQ(max_y, 13.0f, 0.001f);
+    ASSERT_FLOAT_EQ(area, 100.0f, 0.001f);
+    my_vggeometry_destroy(&geo);
+}
+
+
 TEST_MAIN_BEGIN()
     RUN_TEST(rect_emits_two_triangles);
     RUN_TEST(transform_is_applied);
@@ -284,4 +360,6 @@ TEST_MAIN_BEGIN()
     RUN_TEST(geometry_rejects_clip_endpoint_overflow);
     RUN_TEST(geometry_never_emits_nonfinite_vertices);
     RUN_TEST(geometry_preserves_oom_status_instead_of_partial_vertices);
+    RUN_TEST(fill_is_scale_correct);
+    RUN_TEST(fill_at_scale_one_is_unchanged);
 TEST_MAIN_END()

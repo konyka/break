@@ -813,10 +813,9 @@ static bool hidpi_render(bool vulkan, uint8_t* out) {
   my_pal_dummy_set_scale_factor(pal, 2.0f);
   if (my_pal_register_vulkan_provider(pal, &provider) != MY_RET_OK) goto out;
   win = my_window_create(NULL, pal, kWidth, kHeight, "hidpi");
-  /* path fills are not scale-correct on the GPU canvases (my_vggeometry_fill
-   * scans device rows over unscaled points), so HiDPI uses rect shapes */
+  /* The full scene, triangle path fill included: my_vggeometry_fill is now
+   * scale-correct, so the GPU and software canvases must match at scale 2. */
   if (win == NULL || !scene_build(win, &scene)) goto out;
-  my_widget_remove_child((my_widget_t*)win, scene.tri.widget);
   if (vulkan && my_window_enable_gpu(win, MY_GPU_VULKAN) != MY_RET_OK) {
     printf("  HiDPI Vulkan mount failed\n");
     goto out;
