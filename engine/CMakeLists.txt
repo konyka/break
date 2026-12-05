@@ -733,10 +733,23 @@ if(BREAK_ENABLE_CRYPTO)
     target_link_libraries(break_integrity PUBLIC break_crypto)
 endif()
 
+# System console core: CVar registry + command console. Crypto-free; linked by
+# core_app_runtime and editor. engine, engine_demo and dxx_break never link it
+# (test_break_console_target_contract). platform_fs symbols come from the
+# consumer's engine link (or the test's inline platform_fs.c).
+add_library(break_console STATIC
+    src/system/break_cvar.c
+    src/system/break_console.c)
+set_property(TARGET break_console PROPERTY C_STANDARD 11)
+target_include_directories(break_console PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+if(NOT WIN32)
+    target_link_libraries(break_console PUBLIC m)
+endif()
+
 # P11 system extensions remain an opt-in library; the engine never links it.
 if(TARGET break_integrity)
     add_library(break_system STATIC
-        src/system/break_cvar.c
         src/system/break_xml.c
         src/system/break_plugin.c
         src/platform/platform_dynamic.c)
@@ -744,6 +757,7 @@ if(TARGET break_integrity)
     target_include_directories(break_system PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(break_system PUBLIC break_crypto ${CMAKE_DL_LIBS})
+    target_link_libraries(break_system PUBLIC break_console)
 endif()
 
 # Stage 5 Phase C Tasks 1-3: break_crash — the crash record format (canonical
@@ -8539,6 +8553,20 @@ endif()
     add_test(NAME test_platform_fs_write COMMAND test_platform_fs_write)
     set_tests_properties(test_platform_fs_write PROPERTIES LABELS "headless;platform")
 
+    add_executable(test_break_cvar tests/test_break_cvar.c
+        src/platform/platform_fs.c)
+    target_include_directories(test_break_cvar PRIVATE ${TEST_INCLUDE_DIRS})
+    target_link_libraries(test_break_cvar PRIVATE break_console)
+    add_test(NAME test_break_cvar COMMAND test_break_cvar)
+    set_tests_properties(test_break_cvar PROPERTIES LABELS "headless;system")
+
+    add_test(NAME test_break_console_target_contract
+        COMMAND ${CMAKE_COMMAND}
+            -DENGINE_CMAKE=${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_break_console_target_contract.cmake)
+    set_tests_properties(test_break_console_target_contract PROPERTIES
+        LABELS "headless;system;platform_contract")
+
     if(WIN32)
         # Includes platform_fs.c with FindNextFileA redirected to a fault fake.
         add_executable(test_platform_fs_win32_faults tests/test_platform_fs_win32_faults.c
@@ -8550,13 +8578,6 @@ endif()
     endif()
 
     if(TARGET break_system)
-        add_executable(test_break_cvar tests/test_break_cvar.c
-            src/platform/platform_fs.c)
-        target_include_directories(test_break_cvar PRIVATE ${TEST_INCLUDE_DIRS})
-        target_link_libraries(test_break_cvar PRIVATE break_system)
-        add_test(NAME test_break_cvar COMMAND test_break_cvar)
-        set_tests_properties(test_break_cvar PROPERTIES LABELS "headless;system")
-
         add_executable(test_break_xml tests/test_break_xml.c)
         target_include_directories(test_break_xml PRIVATE ${TEST_INCLUDE_DIRS})
         target_link_libraries(test_break_xml PRIVATE break_system)

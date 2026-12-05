@@ -33,8 +33,15 @@ if(system_pos LESS 0 OR tests_pos LESS 0 OR system_pos GREATER tests_pos)
     message(FATAL_ERROR "break_system must exist independently of ENGINE_BUILD_TESTS")
 endif()
 
+string(FIND "${cmake_text}" "add_library(break_console STATIC" console_pos)
+if(console_pos LESS 0 OR console_pos GREATER system_pos)
+    message(FATAL_ERROR "break_console must be defined before break_system")
+endif()
+string(FIND "${cmake_text}" "src/system/break_cvar.c" cvar_pos)
+if(cvar_pos LESS console_pos OR cvar_pos GREATER system_pos)
+    message(FATAL_ERROR "src/system/break_cvar.c is not owned by break_console")
+endif()
 foreach(src IN ITEMS
-        src/system/break_cvar.c
         src/system/break_xml.c
         src/system/break_plugin.c
         src/platform/platform_dynamic.c)
@@ -43,6 +50,9 @@ foreach(src IN ITEMS
         message(FATAL_ERROR "${src} is not owned by break_system")
     endif()
 endforeach()
+if(NOT cmake_text MATCHES "target_link_libraries\\(break_system PUBLIC break_console\\)")
+    message(FATAL_ERROR "break_system must keep exporting the CVar API through break_console")
+endif()
 
 if(NOT cmake_text MATCHES "set_property\\(TARGET break_system PROPERTY C_STANDARD 11\\)")
     message(FATAL_ERROR "break_system does not pin C11")

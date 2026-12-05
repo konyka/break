@@ -10,6 +10,9 @@
 #include <string.h>
 
 #define BREAK_CVAR_CONFIG_LINE_CAPACITY 256u
+#define BREAK_CVAR_KNOWN_FLAGS                                       \
+    (BREAK_CVAR_READONLY | BREAK_CVAR_CHEAT | BREAK_CVAR_ARCHIVE |   \
+     BREAK_CVAR_REQUIRE_RESTART)
 
 typedef struct BreakCVarEntry {
     bool used;
@@ -25,6 +28,9 @@ typedef struct BreakCVarEntry {
     f64 max_number;
     BreakCVarChangedFn changed;
     void *changed_user;
+    char help[BREAK_CVAR_HELP_CAPACITY];
+    BreakCVarValue default_value;
+    char default_string[BREAK_CVAR_STRING_CAPACITY];
 } BreakCVarEntry;
 
 struct BreakCVarRegistry {
@@ -35,6 +41,7 @@ struct BreakCVarRegistry {
     char *config;
     bool notifying;
     bool destroy_pending;
+    bool startup_locked;
 };
 
 static bool cvar_name_valid(const char *name) {
@@ -108,21 +115,25 @@ static BreakCVarStatus cvar_validate_value(const BreakCVarEntry *entry,
     }
 }
 
+static bool cvar_value_matches(const BreakCVarEntry *entry, BreakCVarValue value) {
+    BreakCVarEntry candidate;
+    if (entry->type == BREAK_CVAR_STRING)
+        return value.string && strcmp(entry->string, value.string) == 0;
+    candidate = *entry;
+    candidate.value = value;
+    return cvar_values_equal(entry, &candidate);
+}
+
 static BreakCVarStatus cvar_apply(BreakCVarEntry *entry, BreakCVarValue value,
-                                  bool allow_cheat, bool from_config) {
+                                  bool allow_cheat, bool from_config, bool locked) {
     BreakCVarStatus status;
-    BreakCVarEntry candidate = *entry;
+    if (locked && (entry->flags & BREAK_CVAR_REQUIRE_RESTART) &&
+        !cvar_value_matches(entry, value)) return BREAK_CVAR_REJECTED;
     if ((entry->flags & BREAK_CVAR_CHEAT) && !allow_cheat)
         return BREAK_CVAR_REJECTED;
     if (entry->flags & BREAK_CVAR_READONLY) {
-        if (!from_config) return BREAK_CVAR_REJECTED;
-        if (entry->type == BREAK_CVAR_STRING) {
-            if (!value.string || strcmp(entry->string, value.string) != 0)
-                return BREAK_CVAR_REJECTED;
-        } else {
-            candidate.value = value;
-            if (!cvar_values_equal(entry, &candidate)) return BREAK_CVAR_REJECTED;
-        }
+        if (!from_config || !cvar_value_matches(entry, value))
+            return BREAK_CVAR_REJECTED;
         return BREAK_CVAR_OK;
     }
     status = cvar_validate_value(entry, value);
@@ -175,8 +186,13 @@ BreakCVarStatus break_cvar_register(BreakCVarRegistry *registry,
     BreakCVarStatus status;
     if (!registry || !desc || registry->notifying || !cvar_name_valid(desc->name) ||
         desc->type < BREAK_CVAR_BOOL || desc->type > BREAK_CVAR_STRING ||
-        (desc->flags & ~(BREAK_CVAR_READONLY | BREAK_CVAR_CHEAT)) != 0u)
+        (desc->flags & ~(u32)BREAK_CVAR_KNOWN_FLAGS) != 0u)
         return BREAK_CVAR_INVALID;
+    if (desc->help) {
+        usize help_length = strlen(desc->help);
+        if (help_length >= BREAK_CVAR_HELP_CAPACITY ||
+            !break_system_utf8_valid(desc->help, help_length)) return BREAK_CVAR_INVALID;
+    }
     if (cvar_find(registry, desc->name) >= 0) return BREAK_CVAR_REJECTED;
     if (registry->count == registry->capacity) return BREAK_CVAR_OVERLOAD;
     entry = &registry->entries[registry->count];
@@ -198,13 +214,17 @@ BreakCVarStatus break_cvar_register(BreakCVarRegistry *registry,
     if (status != BREAK_CVAR_OK)
         return status == BREAK_CVAR_OVERLOAD ? BREAK_CVAR_INVALID : status;
     memcpy(entry->name, desc->name, strlen(desc->name) + 1u);
+    if (desc->help) memcpy(entry->help, desc->help, strlen(desc->help) + 1u);
     entry->used = true;
     if (desc->type == BREAK_CVAR_STRING) {
         size_t length = strlen(desc->default_value.string);
         memcpy(entry->string, desc->default_value.string, length + 1u);
+        memcpy(entry->default_string, desc->default_value.string, length + 1u);
         entry->value.string = entry->string;
+        entry->default_value.string = entry->default_string;
     } else {
         entry->value = desc->default_value;
+        entry->default_value = desc->default_value;
     }
     registry->count++;
     return BREAK_CVAR_OK;
@@ -224,19 +244,12 @@ BreakCVarStatus break_cvar_get(const BreakCVarRegistry *registry,
     return BREAK_CVAR_OK;
 }
 
-BreakCVarStatus break_cvar_set(BreakCVarRegistry *registry, const char *name,
-                               BreakCVarValue value, bool allow_cheat) {
-    i32 index;
-    BreakCVarEntry *entry;
-    BreakCVarEntry old;
-    BreakCVarStatus status;
-    if (!registry || registry->notifying || !cvar_name_valid(name))
-        return registry && registry->notifying ? BREAK_CVAR_REJECTED : BREAK_CVAR_INVALID;
-    index = cvar_find(registry, name);
-    if (index < 0) return BREAK_CVAR_FAILED;
-    entry = &registry->entries[index];
-    old = *entry;
-    status = cvar_apply(entry, value, allow_cheat, false);
+static BreakCVarStatus cvar_set_entry(BreakCVarRegistry *registry, i32 index,
+                                      BreakCVarValue value, bool allow_cheat) {
+    BreakCVarEntry *entry = &registry->entries[index];
+    BreakCVarEntry old = *entry;
+    BreakCVarStatus status = cvar_apply(entry, value, allow_cheat, false,
+                                        registry->startup_locked);
     if (status != BREAK_CVAR_OK) return status;
     if (!cvar_values_equal(&old, entry) && entry->changed) {
         registry->notifying = true;
@@ -245,6 +258,134 @@ BreakCVarStatus break_cvar_set(BreakCVarRegistry *registry, const char *name,
         if (registry->destroy_pending) break_cvar_destroy(registry);
     }
     return BREAK_CVAR_OK;
+}
+
+static BreakCVarStatus cvar_mutation_index(const BreakCVarRegistry *registry,
+                                           const char *name, i32 *out_index) {
+    if (!registry || registry->notifying || !cvar_name_valid(name))
+        return registry && registry->notifying ? BREAK_CVAR_REJECTED : BREAK_CVAR_INVALID;
+    *out_index = cvar_find(registry, name);
+    return *out_index < 0 ? BREAK_CVAR_FAILED : BREAK_CVAR_OK;
+}
+
+BreakCVarStatus break_cvar_set(BreakCVarRegistry *registry, const char *name,
+                               BreakCVarValue value, bool allow_cheat) {
+    i32 index = -1;
+    BreakCVarStatus status = cvar_mutation_index(registry, name, &index);
+    if (status != BREAK_CVAR_OK) return status;
+    return cvar_set_entry(registry, index, value, allow_cheat);
+}
+
+BreakCVarStatus break_cvar_reset(BreakCVarRegistry *registry, const char *name,
+                                 bool allow_cheat) {
+    i32 index = -1;
+    BreakCVarValue value;
+    const BreakCVarEntry *entry;
+    BreakCVarStatus status = cvar_mutation_index(registry, name, &index);
+    if (status != BREAK_CVAR_OK) return status;
+    entry = &registry->entries[index];
+    value = entry->default_value;
+    if (entry->type == BREAK_CVAR_STRING) value.string = entry->default_string;
+    return cvar_set_entry(registry, index, value, allow_cheat);
+}
+
+void break_cvar_lock_startup(BreakCVarRegistry *registry) {
+    if (registry) registry->startup_locked = true;
+}
+
+bool break_cvar_startup_locked(const BreakCVarRegistry *registry) {
+    return registry && registry->startup_locked;
+}
+
+bool break_cvar_exists(const BreakCVarRegistry *registry, const char *name) {
+    return cvar_find(registry, name) >= 0;
+}
+
+BreakCVarStatus break_cvar_describe(const BreakCVarRegistry *registry,
+                                    const char *name, BreakCVarInfo *out_info) {
+    i32 index;
+    const BreakCVarEntry *entry;
+    if (!registry || !out_info || !cvar_name_valid(name)) return BREAK_CVAR_INVALID;
+    index = cvar_find(registry, name);
+    if (index < 0) return BREAK_CVAR_FAILED;
+    entry = &registry->entries[index];
+    out_info->name = entry->name;
+    out_info->type = entry->type;
+    out_info->flags = entry->flags;
+    out_info->help = entry->help;
+    out_info->min_integer = entry->min_integer;
+    out_info->max_integer = entry->max_integer;
+    out_info->min_number = entry->min_number;
+    out_info->max_number = entry->max_number;
+    return BREAK_CVAR_OK;
+}
+
+BreakCVarStatus break_cvar_format(const BreakCVarRegistry *registry,
+                                  const char *name, char *buffer,
+                                  usize capacity) {
+    i32 index;
+    const BreakCVarEntry *entry;
+    int written = 0;
+    if (!registry || !buffer || capacity == 0u || !cvar_name_valid(name))
+        return BREAK_CVAR_INVALID;
+    index = cvar_find(registry, name);
+    if (index < 0) return BREAK_CVAR_FAILED;
+    entry = &registry->entries[index];
+    switch (entry->type) {
+    case BREAK_CVAR_BOOL:
+        written = snprintf(buffer, capacity, "%s", entry->value.boolean ? "true" : "false");
+        break;
+    case BREAK_CVAR_INT:
+        written = snprintf(buffer, capacity, "%lld", (long long)entry->value.integer);
+        break;
+    case BREAK_CVAR_FLOAT:
+        for (int precision = 15; precision <= 17; ++precision) {
+            written = snprintf(buffer, capacity, "%.*g", precision, entry->value.number);
+            if (written < 0 || (usize)written >= capacity) break;
+            if (strtod(buffer, NULL) == entry->value.number) break;
+        }
+        break;
+    case BREAK_CVAR_STRING:
+        written = snprintf(buffer, capacity, "%s", entry->string);
+        break;
+    default:
+        buffer[0] = '\0';
+        return BREAK_CVAR_INVALID;
+    }
+    if (written < 0 || (usize)written >= capacity) {
+        buffer[0] = '\0';
+        return BREAK_CVAR_OVERLOAD;
+    }
+    return BREAK_CVAR_OK;
+}
+
+static bool cvar_has_prefix(const char *name, const char *prefix, usize prefix_length) {
+    return prefix_length == 0u || strncmp(name, prefix, prefix_length) == 0;
+}
+
+u32 break_cvar_enumerate(const BreakCVarRegistry *registry, const char *prefix,
+                         BreakCVarVisitFn visit, void *user) {
+    u32 order[BREAK_CVAR_HARD_MAX];
+    u32 count = 0u;
+    usize prefix_length = prefix ? strlen(prefix) : 0u;
+    if (!registry) return 0u;
+    for (u32 i = 0u; i < registry->capacity; i++) {
+        const BreakCVarEntry *entry = &registry->entries[i];
+        u32 slot;
+        if (!entry->used || !cvar_has_prefix(entry->name, prefix, prefix_length)) continue;
+        slot = count++;
+        while (slot > 0u &&
+               strcmp(registry->entries[order[slot - 1u]].name, entry->name) > 0) {
+            order[slot] = order[slot - 1u];
+            slot--;
+        }
+        order[slot] = i;
+    }
+    if (!visit) return count;
+    for (u32 i = 0u; i < count; i++) {
+        if (!visit(registry->entries[order[i]].name, user)) break;
+    }
+    return count;
 }
 
 static char *cvar_trim(char *text) {
@@ -257,29 +398,13 @@ static char *cvar_trim(char *text) {
     return text;
 }
 
-static BreakCVarStatus cvar_parse_line(BreakCVarRegistry *registry, char *line,
-                                       bool allow_cheat) {
-    char *equals = strchr(line, '=');
-    char *name;
-    char *text;
+static BreakCVarStatus cvar_parse_text(const BreakCVarEntry *entry, const char *text,
+                                       BreakCVarValue *out) {
     BreakCVarValue value;
-    BreakCVarEntry *entry;
-    i32 index;
-    BreakCVarStatus status;
-    if (!equals) return BREAK_CVAR_INVALID;
-    *equals = '\0';
-    name = cvar_trim(line);
-    text = cvar_trim(equals + 1);
-    if (!cvar_name_valid(name)) return BREAK_CVAR_INVALID;
-    index = cvar_find(registry, name);
-    if (index < 0) return BREAK_CVAR_FAILED;
-    entry = &registry->scratch[index];
-    if (entry->seen_in_config) return BREAK_CVAR_INVALID;
-    entry->seen_in_config = true;
     switch (entry->type) {
     case BREAK_CVAR_BOOL:
-        if (strcmp(text, "true") == 0) value.boolean = true;
-        else if (strcmp(text, "false") == 0) value.boolean = false;
+        if (strcmp(text, "true") == 0 || strcmp(text, "1") == 0) value.boolean = true;
+        else if (strcmp(text, "false") == 0 || strcmp(text, "0") == 0) value.boolean = false;
         else return BREAK_CVAR_INVALID;
         break;
     case BREAK_CVAR_INT: {
@@ -309,9 +434,47 @@ static BreakCVarStatus cvar_parse_line(BreakCVarRegistry *registry, char *line,
     default:
         return BREAK_CVAR_INVALID;
     }
-    status = cvar_apply(entry, value, allow_cheat, true);
+    *out = value;
+    return BREAK_CVAR_OK;
+}
+
+static BreakCVarStatus cvar_parse_line(BreakCVarRegistry *registry, char *line,
+                                       bool allow_cheat) {
+    char *equals = strchr(line, '=');
+    char *name;
+    char *text;
+    BreakCVarValue value;
+    BreakCVarEntry *entry;
+    i32 index;
+    BreakCVarStatus status;
+    if (!equals) return BREAK_CVAR_INVALID;
+    *equals = '\0';
+    name = cvar_trim(line);
+    text = cvar_trim(equals + 1);
+    if (!cvar_name_valid(name)) return BREAK_CVAR_INVALID;
+    index = cvar_find(registry, name);
+    if (index < 0) return BREAK_CVAR_FAILED;
+    entry = &registry->scratch[index];
+    if (entry->seen_in_config) return BREAK_CVAR_INVALID;
+    entry->seen_in_config = true;
+    status = cvar_parse_text(entry, text, &value);
+    if (status != BREAK_CVAR_OK) return status;
+    status = cvar_apply(entry, value, allow_cheat, true, registry->startup_locked);
     if (status != BREAK_CVAR_OK) entry->seen_in_config = false;
     return status;
+}
+
+BreakCVarStatus break_cvar_parse_set(BreakCVarRegistry *registry,
+                                     const char *name, const char *text,
+                                     bool allow_cheat) {
+    i32 index = -1;
+    BreakCVarValue value;
+    BreakCVarStatus status = cvar_mutation_index(registry, name, &index);
+    if (status != BREAK_CVAR_OK) return status;
+    if (!text) return BREAK_CVAR_INVALID;
+    status = cvar_parse_text(&registry->entries[index], text, &value);
+    if (status != BREAK_CVAR_OK) return status;
+    return cvar_set_entry(registry, index, value, allow_cheat);
 }
 
 BreakCVarStatus break_cvar_load(BreakCVarRegistry *registry, const char *path,
@@ -381,8 +544,8 @@ BreakCVarStatus break_cvar_load(BreakCVarRegistry *registry, const char *path,
     return BREAK_CVAR_OK;
 }
 
-BreakCVarStatus break_cvar_save(const BreakCVarRegistry *registry,
-                                const char *path) {
+static BreakCVarStatus cvar_save_filtered(const BreakCVarRegistry *registry,
+                                          const char *path, u32 required_flags) {
     PlatformAtomicWriter *writer;
     if (!registry || !path || !path[0]) return BREAK_CVAR_INVALID;
     writer = platform_atomic_writer_open(path);
@@ -391,7 +554,8 @@ BreakCVarStatus break_cvar_save(const BreakCVarRegistry *registry,
         const BreakCVarEntry *entry = &registry->entries[i];
         char line[BREAK_CVAR_CONFIG_LINE_CAPACITY];
         int length = 0;
-        if (!entry->used || (entry->flags & BREAK_CVAR_READONLY)) continue;
+        if (!entry->used || (entry->flags & BREAK_CVAR_READONLY) ||
+            (entry->flags & required_flags) != required_flags) continue;
         switch (entry->type) {
         case BREAK_CVAR_BOOL:
             length = snprintf(line, sizeof(line), "%s=%s\n", entry->name,
@@ -419,4 +583,14 @@ BreakCVarStatus break_cvar_save(const BreakCVarRegistry *registry,
         }
     }
     return platform_atomic_writer_commit(writer) ? BREAK_CVAR_OK : BREAK_CVAR_FAILED;
+}
+
+BreakCVarStatus break_cvar_save(const BreakCVarRegistry *registry,
+                                const char *path) {
+    return cvar_save_filtered(registry, path, 0u);
+}
+
+BreakCVarStatus break_cvar_save_archived(const BreakCVarRegistry *registry,
+                                         const char *path) {
+    return cvar_save_filtered(registry, path, BREAK_CVAR_ARCHIVE);
 }
