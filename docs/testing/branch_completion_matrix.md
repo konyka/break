@@ -140,7 +140,7 @@ Step 2 共输出 59 个“分支/提交”映射（58 个不同提交；`767f6bf
 | 同分支 / `a5e5cda7ebc9` master merge | PORT | 不移植 merge 节点；第一父内容按 P5/P9/P10 | 静态：第二父 `a647cc8e1b09` 为主线祖先（exit 0），第一父 `d5b811ee2a08` 已单列 PORT；PLANNED |
 | 同分支 / `e3dcadbb8b11` master merge | PORT | 不移植 merge 节点；继承项仍按 P5–P10 | 静态：第二父 `b8a36b65dca0` 为主线祖先（exit 0），本节点无新的非 merge 提交；PLANNED |
 | 同分支 / `463d717fe333` Windows clock for timer tests | PORT | P5 timer 使用当前跨平台 clock/测试设施；P10 目标主机边界保留 | Linux wrap pending/stress/window_manager 均通过；旧专用 QNX timer Windows 接线不原样移植。主 CI run `47274105539` 的 Windows lanes 已成功，覆盖当前共享测试路径；真实 QNX 与其他目标性能 NOT RUN |
-| 同分支 / `678797648ae3` compat gates | PORT | P5 async/GL/FPS 由 `21cf4d34`、`bea856f8`、`25adb930` 重实现；P6 Vulkan 配置门由 `c6b9da64` 重实现；P7 部分（KEY_CAP Unicode、相对指针、进程内剪贴板、非原生 IME 状态、mutex 队列与有界批处理）由 `153337c4` 重实现；P8 引擎侧 Vulkan CPU readback→Screen post 与 present 恢复由 `78424755`、`a07c93a1`、`ddbaf8d7`、`ba440c4e` 重实现，P8 myui Vulkan canvas→Screen 挂载保留；P9 GLES/ANGLE、IPC、cursor 与工具链、P10 文档保留 | async 四配置各 3/3（257 RED→1024 GREEN）；真实 GL 三配置各 2/2、32/32 生命周期；FPS 三配置各 2/2；P6 `test_qnx_rhi_backend_gate` normal/ASan/UBSan 均通过；P7 部分见上一行 `6c3efb7e7853`（宿主模拟）；lod 优化和降低日志级别不移植，X11 测试不移植，P8 引擎部分宿主模拟：post 模块 23/23、present 严重度 8/8、窗口 usage 24/24，focused normal 39/39、ASan/UBSan 38/39（`glad` 既有 clang 23 失败致 1 项未构建）；myui Vulkan 挂载与 P9–P10 PLANNED，真实 QNX NOT RUN |
+| 同分支 / `678797648ae3` compat gates | PORT | P5 async/GL/FPS 由 `21cf4d34`、`bea856f8`、`25adb930` 重实现；P6 Vulkan 配置门由 `c6b9da64` 重实现；P7 部分（KEY_CAP Unicode、相对指针、进程内剪贴板、非原生 IME 状态、mutex 队列与有界批处理）由 `153337c4` 重实现；P8 引擎侧 Vulkan CPU readback→Screen post 与 present 恢复由 `78424755`、`a07c93a1`、`ddbaf8d7`、`ba440c4e` 重实现，P8 myui Vulkan canvas→Screen 挂载保留；P9a 软件 cursor 由 `fcd7b8ee`、`43c873ca` 与评审修复 `62ce3dd2`、`1f5494ec`、`45e78ae6`、`a2d29311`、`f84f66fe` 重实现（原生 pointer session deferred）；P9 GLES/ANGLE、IPC 与工具链、P10 文档保留 | async 四配置各 3/3（257 RED→1024 GREEN）；真实 GL 三配置各 2/2、32/32 生命周期；FPS 三配置各 2/2；P6 `test_qnx_rhi_backend_gate` normal/ASan/UBSan 均通过；P7 部分见上一行 `6c3efb7e7853`（宿主模拟）；lod 优化和降低日志级别不移植，X11 测试不移植，P8 引擎部分宿主模拟：post 模块 23/23、present 严重度 8/8、窗口 usage 24/24，focused normal 39/39、ASan/UBSan 38/39（`glad` 既有 clang 23 失败致 1 项未构建）；myui Vulkan 挂载与 P9–P10 PLANNED，真实 QNX NOT RUN |
 | 同分支 / `ebf2cb76f676` Windows clock merge | PORT | P5/P10；不移植 merge 节点 | 静态：第二父 `463d717fe333` 是本表 PORT 提交而非主线祖先，第一父 `678797648ae3` 已单列；PLANNED |
 | 同分支 / `e4474a5199ad` QNX tests on Windows | PORT | P9 测试兼容层；P10 主机/目标边界 | 静态：只改 crash/Lua 测试、`test_qnx_arm_runtime.py`、`test_qnx_spawn.h`；P9/P10 PLANNED，不能写成 QNX 目标 PASS |
 
@@ -271,3 +271,16 @@ exit 0；**8 PASS、0 SKIP、0 FAIL、0 Not Run**，总测试时间 149.08 秒�
 - Vulkan CPU 回读 → Screen post 与 present 恢复（`BREAK_VK_SCREEN_POST=1`，需同时 `BREAK_VK_HEADLESS_SURFACE=1`）由 `78424755`、`a07c93a1`、`ddbaf8d7`、`ba440c4e` 与评审修复 `ff5b59a0`、`409021f1`、`823dd034` 重实现，以普通 merge 合入 `master`；未移植历史 `UINT64_MAX` 等待。
 - 证据：本地 normal 全量 528/528（4 个既有 SKIP），宿主真实 Vulkan `ctest -L graphics` 12/12；原生 CI run `47459422337` 25 success、3 skipped、0 failure。
 - 真实 QNX Vulkan ICD 回读、Screen post/enqueue 与首帧比较 NOT RUN；myui Vulkan canvas → Screen 挂载仍 PLANNED（P9）。
+
+## QNX P9a 软件 cursor 本地完成（2026-12-05，分支 `qnx-p9-screen-cursor`，未 push/merge）
+
+- 设计规格 §P9 的 cursor 一项：`my_pal_screen_cursor.{h,c}` 与 Screen PAL 的 opt-in 软件 cursor 由 `fcd7b8ee`、`43c873ca` 重实现（cursor 只进 post buffer、shadow 保持干净，damage = 旧 ∪ 新 cursor 矩形，post 失败与 resize 已覆盖）。原生 Screen pointer session/`SCREEN_PROPERTY_CURSOR` 因假服务不模拟而 deferred。
+- 证据：focused（`test_screen_cursor` + 七个 `*_sim`）normal/ASan/UBSan/TSan 与 `-DMYUI_PAL=wayland` 树各 8/8，7 个 PAL 变异全被捕获；normal 全量 526/526（4 个既有 SKIP）。详见 `docs/qnx_compat.md` §15。
+- 评审修复 `62ce3dd2`…`f84f66fe`（详见 `docs/qnx_compat.md` §15.5）：myui 子项目 Screen 源列表补 `my_pal_screen_cursor.c`（契约 RED→GREEN）、忙 buffer 后由 loop 重试、cursor post 合并与 16 ms 节流、失败应用 post 后的 damage 用例；focused 各树 8/8，12 个变异全捕获，normal 全量 526/526。
+- P9 其余项（GLES/ANGLE、IPC、shaderc 与工具链）仍为 PLANNED；真实 QNX NOT RUN。
+
+## QNX P9a 软件光标合入（2026-12-05）
+
+- myui Screen PAL 软件 cursor 由 `fcd7b8ee`、`43c873ca` 与评审修复 `62ce3dd2`、`1f5494ec`、`45e78ae6`、`a2d29311`、`f9acaebe`、`f84f66fe` 重实现，以普通 merge 合入 `master`。
+- 证据：本地 normal 全量 530/530（4 个既有 SKIP），ASan/UBSan/TSan focused 各 8/8，12 项变异全部捕获；原生 CI run `47463355319` 25 success、3 skipped、0 failure。
+- 原生 Screen pointer session 光标 deferred；P9 其余项（IPC 剪贴板/IME 测试服务、GLES/ANGLE、offscreen Vulkan canvas→LCD、TLS/ASan 兼容层、AArch64 QEMU 与部署、工具链固定版本）仍 PLANNED；真实 QNX NOT RUN。

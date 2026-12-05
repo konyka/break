@@ -168,3 +168,20 @@ foreach(required_text
         message(FATAL_ERROR "myui dependency contract missing: ${required_text}")
     endif()
 endforeach()
+
+# The Screen PAL port and its software cursor are one unit: every Screen
+# source list must compile both, or MYUI_PAL=screen links with undefined
+# my_screen_cursor_* symbols.
+string(FIND "${mypal_cmake}" "MYUI_PAL STREQUAL \"screen\")" screen_offset)
+if(screen_offset EQUAL -1)
+    message(FATAL_ERROR "mypal Screen source list not found")
+endif()
+string(SUBSTRING "${mypal_cmake}" ${screen_offset} -1 mypal_screen_branch)
+string(REGEX MATCH "set\\(MYUI_PAL_SOURCES[^)]*\\)" mypal_screen_sources
+    "${mypal_screen_branch}")
+foreach(required_text "screen/my_pal_screen.c" "screen/my_pal_screen_cursor.c")
+    string(FIND "${mypal_screen_sources}" "${required_text}" text_offset)
+    if(text_offset EQUAL -1)
+        message(FATAL_ERROR "mypal Screen source list missing: ${required_text}")
+    endif()
+endforeach()

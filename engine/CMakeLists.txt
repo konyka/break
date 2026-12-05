@@ -2234,7 +2234,8 @@ if(MYUI_PAL STREQUAL "screen")
     endif()
     list(APPEND MYUI_CORE_SOURCES src/myui/mypal/my_pal.c
         src/myui/mypal/dummy/my_pal_dummy.c
-        src/myui/mypal/screen/my_pal_screen.c src/platform/time.c)
+        src/myui/mypal/screen/my_pal_screen.c
+        src/myui/mypal/screen/my_pal_screen_cursor.c src/platform/time.c)
 endif()
 
 add_library(myui_core STATIC ${MYUI_CORE_SOURCES})
@@ -4020,11 +4021,22 @@ endif()
             PROPERTIES ENVIRONMENT "VK_LOADER_DISABLE_DYNAMIC_LIBRARY_UNLOADING=1")
     endif()
 
+    # Screen PAL software cursor (P9a): pure shape/clip/composite module.
+    if(NOT WIN32)
+        add_executable(test_screen_cursor tests/test_screen_cursor.c
+            src/myui/mypal/screen/my_pal_screen_cursor.c)
+        target_include_directories(test_screen_cursor PRIVATE
+            ${TEST_INCLUDE_DIRS} ${CMAKE_CURRENT_SOURCE_DIR}/src/myui)
+        add_test(NAME test_screen_cursor COMMAND test_screen_cursor)
+        set_tests_properties(test_screen_cursor PROPERTIES
+            LABELS "headless;myui_screen")
+    endif()
+
     # myui QNX Screen PAL (P7). Real-service builds (MYUI_PAL=screen, QNX only)
     # link libscreen; every other host compiles the real my_pal_screen.c
     # against the fake Screen service in tests/fake_qnx_screen_pal.
     set(MYUI_SCREEN_PAL_TESTS
-        runtime failures concurrency present e2e stability)
+        runtime failures concurrency present e2e stability cursor)
     # Only runtime and e2e exercise the real libscreen; the other suites
     # include tests/fake_qnx_screen_pal/fake_screen_pal.h and drive the fake
     # service through its hooks, so they cannot compile against a real SDP.
@@ -4061,6 +4073,7 @@ endif()
         add_library(myui_screen_pal_sim STATIC
             tests/fake_qnx_screen_pal/screen_sim_pal.c
             src/myui/mypal/screen/my_pal_screen.c
+            src/myui/mypal/screen/my_pal_screen_cursor.c
             src/platform/time.c
             tests/fake_qnx_screen_pal/fake_screen_pal.c)
         target_include_directories(myui_screen_pal_sim PUBLIC

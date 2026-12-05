@@ -1,3 +1,11 @@
+## P9a QNX Screen PAL 软件 cursor（2026-12-05）
+
+- **范围**：设计规格 §P9 的 cursor 一项，分支 `qnx-p9-screen-cursor`，提交 `fcd7b8ee`（纯 cursor 模块）、`43c873ca`（PAL 集成），未 push/merge。选择性重实现 `origin/feat/qnx-compat` 的软件 cursor，未合并历史分支。
+- **行为**：`my_pal_screen_software_cursor_set_enabled` 默认关闭；开启后 16x16 arrow/text/hand 按 BGRA 合成到 post buffer，CPU shadow 不含 cursor；post damage = 应用 damage ∪ 旧 cursor ∪ 新 cursor，cursor 矩形记为该 buffer 的 stale，下次 acquire 从 shadow 修复；指针移动、换形、开关只标记待显示，由 run loop 每轮合并 post 一次（cursor-only post 间隔 ≥16 ms，忙 buffer 时 loop 以有界超时重试，应用帧也会清除标记）；post 失败擦除并保留 damage；resize 只重置已显示 cursor 状态，enabled/形状/位置保留。关闭时 `set_cursor` 仍返回 `MY_RET_NOT_SUPPORTED`。
+- **验证**：两项均 RED（缺头文件 / 缺类型与函数）后 GREEN（7/7、6/6），7 个 PAL 变异全被捕获；focused normal/ASan/UBSan/TSan 与 `-DMYUI_PAL=wayland` 树各 **8/8**；normal 全量 `ctest -j12` **526/526**，4 个既有 SKIP，182.6 秒（明细见 `docs/qnx_compat.md` §15）。
+- **评审修复**（`62ce3dd2`、`1f5494ec`、`45e78ae6`、`a2d29311`、`f9acaebe`、`f84f66fe`）：myui 子项目 Screen 源列表补 cursor 源并由 `test_myr_dependency_config` 钉住；忙 buffer 后的 cursor 由 loop 重试落地；cursor post 合并与 16 ms 节流（200 次排队移动 200→1 次 post）；补“失败应用 post 后 cursor post 携带其 damage”用例。各项 RED→GREEN 见 `docs/qnx_compat.md` §15.5，12 个变异全捕获；focused 四树与 wayland 树各 8/8，全量 526/526（4 个既有 SKIP），195.2 秒。
+- **边界**：HOST SIM / COMPILED。原生 Screen cursor/pointer session deferred（假服务不模拟）；真实 QNX 显示、vsync 下 cursor-only post、QNX 交叉编译均 NOT RUN；P9 其余项 PLANNED。
+
 ## P8 QNX Vulkan Screen post 独立评审修复（2026-12-05）
 
 - **范围**：分支 `qnx-p8-vk-screen-post`，merge `557975bb` 之后的 `ff5b59a0`、`409021f1`、`823dd034`（未 push/merge）。评审确认非 QNX present 行为不变。

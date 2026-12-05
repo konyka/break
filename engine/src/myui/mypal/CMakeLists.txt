@@ -76,7 +76,7 @@ elseif(MYUI_PAL STREQUAL "screen")
   find_path(MYUI_SCREEN_INCLUDE_DIR screen/screen.h REQUIRED)
   find_library(MYUI_SCREEN_LIBRARY screen REQUIRED)
   set(MYUI_PAL_SOURCES dummy/my_pal_dummy.c screen/my_pal_screen.c
-      ../../platform/time.c)
+      screen/my_pal_screen_cursor.c ../../platform/time.c)
   set(MYUI_PAL_DEFINES MYUI_PAL_SCREEN=1)
   set(MYUI_PAL_LIBS ${MYUI_SCREEN_LIBRARY})
   list(APPEND MYUI_PAL_INCLUDES ${MYUI_SCREEN_INCLUDE_DIR})
