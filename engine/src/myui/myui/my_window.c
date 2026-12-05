@@ -18,6 +18,7 @@
 #include "myui/my_layout.h"
 #include "myui/my_undo_manager.h"
 #include "myui/my_window_manager.h"
+#include "myui/my_window_vk_lcd.h"
 
 /* ---------------- widget vtable ---------------- */
 
@@ -635,15 +636,21 @@ static my_ret_t window_enable_gpu_soft(my_window_t* win) {
 /* ---------------- vulkan present adapter (M25b) ----------------
  * Mounts my_vgcanvas_vulkan_present() as the GL-adapter swap_buffers so
  * the window's present protocol (make_current -> paint -> swap) works
- * unchanged. */
+ * unchanged. On a PAL without a Vulkan surface (zero provider extensions)
+ * the canvas is offscreen and swap copies the frame's damage from its
+ * readback into the window lcd, which the PAL presents (P9c). */
 
 typedef struct vk_present_adapter_t {
   my_pal_gl_t base;
   my_vgcanvas_t* vg;    /**< borrowed (owned by the window) */
-  my_pal_window_t* win; /**< borrowed (for get_size) */
+  my_pal_window_t* win; /**< borrowed (for get_size and the lcd) */
   my_pal_t* pal;        /**< borrowed (for the current display scale) */
   const my_allocator_t* allocator;
   float scale;
+  bool offscreen;
+  bool has_damage; /**< rendered damage not yet copied into the lcd */
+  my_rect_t damage;
+  my_window_vk_lcd_staging_t staging;
 } vk_present_adapter_t;
 
 static my_ret_t vk_adapter_make_current(my_pal_gl_t* gl) {
@@ -651,8 +658,55 @@ static my_ret_t vk_adapter_make_current(my_pal_gl_t* gl) {
   return MY_RET_OK;
 }
 
+static my_ret_t vk_adapter_get_size(my_pal_gl_t* gl, int32_t* w, int32_t* h);
+
+/* Undisplayed damage stays in the adapter until the lcd frame has ended;
+ * from then on the PAL keeps whatever its post did not show. */
+static my_ret_t vk_adapter_present_lcd(vk_present_adapter_t* adapter) {
+  int32_t width = 0;
+  int32_t height = 0;
+  my_lcd_t* lcd;
+  my_ret_t result;
+  my_ret_t end_result;
+  if (!adapter->has_damage) {
+    return MY_RET_OK;
+  }
+  if (vk_adapter_get_size(&adapter->base, &width, &height) != MY_RET_OK) {
+    return MY_RET_FAIL;
+  }
+  lcd = my_pal_window_get_lcd(adapter->win);
+  if (lcd == NULL ||
+      !my_window_vk_lcd_format_supported(my_lcd_get_format(lcd)) ||
+      my_lcd_get_width(lcd) != (uint32_t)width ||
+      my_lcd_get_height(lcd) != (uint32_t)height) {
+    return MY_RET_FAIL;
+  }
+  result = my_window_vk_lcd_staging_reserve(adapter->allocator,
+                                            &adapter->staging, width, height);
+  if (result != MY_RET_OK) {
+    return result;
+  }
+  result = my_vgcanvas_vulkan_readback(adapter->vg, adapter->staging.pixels,
+                                       width, height);
+  if (result != MY_RET_OK) {
+    return result;
+  }
+  result = my_lcd_begin_frame(lcd, &adapter->damage);
+  if (result != MY_RET_OK) {
+    return result;
+  }
+  result = my_window_vk_lcd_copy_rgba_to_bgra(
+      my_lcd_get_buffer(lcd), my_lcd_get_stride(lcd), adapter->staging.pixels,
+      width, height, &adapter->damage);
+  end_result = my_lcd_end_frame(lcd);
+  adapter->has_damage = false;
+  return result != MY_RET_OK ? result : end_result;
+}
+
 static my_ret_t vk_adapter_swap(my_pal_gl_t* gl) {
-  return my_vgcanvas_vulkan_present(((vk_present_adapter_t*)gl)->vg);
+  vk_present_adapter_t* adapter = (vk_present_adapter_t*)gl;
+  return adapter->offscreen ? vk_adapter_present_lcd(adapter)
+                            : my_vgcanvas_vulkan_present(adapter->vg);
 }
 
 static my_ret_t vk_adapter_get_size(my_pal_gl_t* gl, int32_t* w, int32_t* h) {
@@ -694,6 +748,7 @@ static bool vk_adapter_has_multisample(my_pal_gl_t* gl) {
 static void vk_adapter_destroy(my_pal_gl_t* gl) {
   vk_present_adapter_t* a = (vk_present_adapter_t*)gl;
   if (a != NULL) {
+    my_window_vk_lcd_staging_release(a->allocator, &a->staging);
     my_mem_free(a->allocator, a); /* the vgcanvas is NOT ours */
   }
 }
@@ -702,6 +757,59 @@ static const my_pal_gl_vtable_t VK_ADAPTER_VTABLE = {
     vk_adapter_make_current, vk_adapter_swap, vk_adapter_get_size,
     vk_adapter_has_multisample, vk_adapter_destroy};
 
+static my_ret_t window_vk_adapter_mount(my_window_t* win, my_vgcanvas_t* vg,
+                                        bool offscreen) {
+  vk_present_adapter_t* ad;
+  ad = (vk_present_adapter_t*)my_mem_calloc(win->allocator, 1,
+                                            sizeof(vk_present_adapter_t));
+  if (ad == NULL) {
+    my_vgcanvas_destroy(vg); /* destroys the surface with it */
+    return MY_RET_OOM;
+  }
+  ad->base.vtable = &VK_ADAPTER_VTABLE;
+  ad->vg = vg;
+  ad->win = win->pal_window;
+  ad->pal = win->pal;
+  ad->allocator = win->allocator;
+  ad->scale = win->scale;
+  ad->offscreen = offscreen;
+  window_release_gpu_resources(win);
+  win->vg = vg;
+  win->vg_owned = true;
+  win->gl = (my_pal_gl_t*)ad;
+  win->gl_owned = true;
+  win->gpu_backend = MY_GPU_VULKAN;
+  window_configure_vgcanvas(win, vg);
+  if (offscreen) {
+    my_widget_invalidate((my_widget_t*)win, NULL);
+  }
+  return MY_RET_OK;
+}
+
+/* Surfaceless PALs (P9c): any failure keeps the current canvas and logs once
+ * per attempt; the window keeps painting through the software path. */
+static my_ret_t window_enable_gpu_vulkan_lcd(my_window_t* win) {
+  my_lcd_t* lcd = my_pal_window_get_lcd(win->pal_window);
+  my_vgcanvas_t* vg;
+  int32_t w = 0, h = 0;
+  if (lcd == NULL || !my_window_vk_lcd_format_supported(my_lcd_get_format(lcd))) {
+    MY_LOGW("Vulkan lcd mount: lcd missing or not BGRA8888; "
+            "falling back to the software canvas");
+    return MY_RET_NOT_SUPPORTED;
+  }
+  my_pal_window_get_size(win->pal_window, &w, &h);
+  w = (int32_t)((float)w * win->scale + 0.5f);
+  h = (int32_t)((float)h * win->scale + 0.5f);
+  vg = my_vgcanvas_vulkan_create_offscreen(win->allocator, w > 0 ? w : 1,
+                                           h > 0 ? h : 1);
+  if (vg == NULL) {
+    MY_LOGW("Vulkan lcd mount: no usable Vulkan device; "
+            "falling back to the software canvas");
+    return MY_RET_NOT_SUPPORTED;
+  }
+  return window_vk_adapter_mount(win, vg, true);
+}
+
 static my_ret_t window_enable_gpu_vulkan(my_window_t* win) {
   void* inst;
   void* surf;
@@ -709,16 +817,20 @@ static my_ret_t window_enable_gpu_vulkan(my_window_t* win) {
   const char* extension_names[MYUI_VULKAN_MAX_INSTANCE_EXTENSIONS];
   uint32_t extension_index;
   my_vgcanvas_t* vg;
-  vk_present_adapter_t* ad;
+  my_ret_t provider_result;
   int32_t w = 0, h = 0;
   if (win->gpu_backend == MY_GPU_VULKAN && win->gl != NULL &&
       win->vg != NULL) {
     return MY_RET_OK;
   }
   memset(&instance_extensions, 0, sizeof(instance_extensions));
-  if (my_pal_get_vulkan_instance_extensions(
-          win->pal, win->pal_window, &instance_extensions) == MY_RET_OK &&
-      instance_extensions.count != 0u) {
+  provider_result = my_pal_get_vulkan_instance_extensions(
+      win->pal, win->pal_window, &instance_extensions);
+  if (my_window_vk_lcd_wants_offscreen(provider_result,
+                                       instance_extensions.count)) {
+    return window_enable_gpu_vulkan_lcd(win);
+  }
+  if (provider_result == MY_RET_OK && instance_extensions.count != 0u) {
     for (extension_index = 0; extension_index < instance_extensions.count;
          ++extension_index) {
       extension_names[extension_index] = instance_extensions.names[extension_index];
@@ -748,26 +860,7 @@ static my_ret_t window_enable_gpu_vulkan(my_window_t* win) {
     return MY_RET_FAIL;
   }
   my_vgcanvas_vulkan_instance_release();
-  ad = (vk_present_adapter_t*)my_mem_calloc(win->allocator, 1,
-                                            sizeof(vk_present_adapter_t));
-  if (ad == NULL) {
-    my_vgcanvas_destroy(vg); /* destroys the surface with it */
-    return MY_RET_OOM;
-  }
-  ad->base.vtable = &VK_ADAPTER_VTABLE;
-  ad->vg = vg;
-  ad->win = win->pal_window;
-  ad->pal = win->pal;
-  ad->allocator = win->allocator;
-  ad->scale = win->scale;
-  window_release_gpu_resources(win);
-  win->vg = vg;
-  win->vg_owned = true;
-  win->gl = (my_pal_gl_t*)ad;
-  win->gl_owned = true;
-  win->gpu_backend = MY_GPU_VULKAN;
-  window_configure_vgcanvas(win, vg);
-  return MY_RET_OK;
+  return window_vk_adapter_mount(win, vg, false);
 }
 
 my_ret_t my_window_enable_gpu(my_window_t* win, my_gpu_backend_t backend) {
@@ -1082,7 +1175,19 @@ void my_window_paint(my_window_t* win) {
     my_window_restore_dirty(win, &frame_dirty);
     goto done;
   }
-  if (win->gl != NULL) {
+  if (win->gl != NULL && win->gpu_backend == MY_GPU_VULKAN &&
+      ((vk_present_adapter_t*)win->gl)->offscreen) {
+    vk_present_adapter_t* adapter = (vk_present_adapter_t*)win->gl;
+    if (adapter->has_damage) {
+      my_rect_union(&adapter->damage, &dirty_bounds, &adapter->damage);
+    } else {
+      adapter->damage = dirty_bounds;
+      adapter->has_damage = true;
+    }
+    if (my_pal_gl_swap_buffers(win->gl) != MY_RET_OK && adapter->has_damage) {
+      my_window_restore_dirty(win, &frame_dirty);
+    }
+  } else if (win->gl != NULL) {
     my_pal_gl_swap_buffers(win->gl);
   }
 done:

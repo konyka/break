@@ -4121,6 +4121,28 @@ endif()
         # MoltenVK cannot be probed safely.
         set_tests_properties(test_mypal_screen_vulkan_fallback_sim PROPERTIES
             SKIP_RETURN_CODE 77)
+        # Real Vulkan offscreen canvas -> Screen lcd (P9c): needs a device,
+        # so it carries the graphics label and skips (77) without one.
+        if(MYUI_VULKAN_ENABLED)
+            add_executable(test_mypal_screen_vulkan_sim
+                tests/test_mypal_screen_vulkan.c)
+            target_include_directories(test_mypal_screen_vulkan_sim PRIVATE
+                ${TEST_INCLUDE_DIRS} ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+            target_compile_definitions(test_mypal_screen_vulkan_sim PRIVATE
+                _POSIX_C_SOURCE=200809L)
+            target_link_libraries(test_mypal_screen_vulkan_sim PRIVATE
+                myui_screen_pal_sim m)
+            add_test(NAME test_mypal_screen_vulkan_sim
+                COMMAND test_mypal_screen_vulkan_sim)
+            set_tests_properties(test_mypal_screen_vulkan_sim PROPERTIES
+                LABELS "graphics;platform_runtime;myui_screen"
+                SKIP_RETURN_CODE 77 TIMEOUT 120)
+            if(ENGINE_USE_ASAN AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+                set_tests_properties(test_mypal_screen_vulkan_sim
+                    test_mypal_screen_vulkan_fallback_sim PROPERTIES
+                    ENVIRONMENT "VK_LOADER_DISABLE_DYNAMIC_LIBRARY_UNLOADING=1")
+            endif()
+        endif()
     endif()
 
     # Win32 headless contract for the desktop GL WGL pointer resolution.

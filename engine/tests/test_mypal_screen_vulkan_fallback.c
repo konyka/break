@@ -85,33 +85,34 @@ TEST(screen_vulkan_provider_rejects_foreign_windows) {
   my_pal_destroy(first);
 }
 
-static void displayed_bgr(my_pal_window_t* window, int x, int y,
+static bool displayed_rgb(my_pal_window_t* window, int x, int y,
                           uint8_t out[3]) {
-  uint8_t r = 0;
-  uint8_t g = 0;
-  uint8_t b = 0;
   screen_window_t native = (screen_window_t)my_pal_screen_native_window(window);
-  if (!fake_screen_displayed_rgba(native, x, y, &r, &g, &b, NULL)) {
-    r = g = b = 0x55;
-  }
-  out[0] = b;
-  out[1] = g;
-  out[2] = r;
+  return fake_screen_displayed_rgba(native, x, y, &out[0], &out[1], &out[2],
+                                    NULL);
+}
+
+static void paint_window(my_window_t* win) {
+  my_widget_invalidate((my_widget_t*)win, NULL);
+  my_window_paint(win);
 }
 
 TEST(vulkan_failure_falls_back_to_software_with_one_log) {
   my_allocator_t* debug = my_allocator_debug_create(NULL);
   my_pal_t* pal;
   my_window_t* win;
+  my_window_t* reference;
   my_ret_t result;
   uint8_t pixel[3];
+  uint8_t expected[3];
   int logs;
   ASSERT_NOT_NULL(debug);
   pal = my_pal_screen_create(debug);
   ASSERT_NOT_NULL(pal);
   win = my_window_create(debug, pal, kWidth, kHeight, "fallback");
+  reference = my_window_create(debug, pal, kWidth, kHeight, "reference");
   ASSERT_NOT_NULL(win);
-  win->bg_color = my_color_rgb(12, 140, 230);
+  ASSERT_NOT_NULL(reference);
   ASSERT_TRUE(capture_begin());
   result = my_window_enable_gpu(win, MY_GPU_VULKAN);
   logs = capture_end_count(FALLBACK_LOG_MARKER);
@@ -119,14 +120,15 @@ TEST(vulkan_failure_falls_back_to_software_with_one_log) {
   ASSERT_EQ(logs, 1);
   ASSERT_EQ(win->gpu_backend, MY_GPU_SOFT);
   ASSERT_TRUE(win->gl == NULL);
-  my_widget_invalidate((my_widget_t*)win, NULL);
-  my_window_paint(win);
+  paint_window(win);
+  paint_window(reference);
   ASSERT_TRUE(win->vg != NULL);
   ASSERT_EQ(my_pal_screen_test_post_count(win->pal_window), 1u);
-  displayed_bgr(win->pal_window, kWidth / 2, kHeight / 2, pixel);
-  ASSERT_EQ(pixel[0], 230);
-  ASSERT_EQ(pixel[1], 140);
-  ASSERT_EQ(pixel[2], 12);
+  ASSERT_TRUE(displayed_rgb(win->pal_window, kWidth / 2, kHeight / 2, pixel));
+  ASSERT_TRUE(displayed_rgb(reference->pal_window, kWidth / 2, kHeight / 2,
+                            expected));
+  ASSERT_TRUE(memcmp(pixel, expected, 3u) == 0);
+  my_widget_unref((my_widget_t*)reference);
   my_widget_unref((my_widget_t*)win);
   my_pal_destroy(pal);
   ASSERT_EQ(my_allocator_debug_leak_count(debug), 0);
