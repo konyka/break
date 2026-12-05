@@ -57,8 +57,8 @@
   enum {
       BREAK_CVAR_READONLY = 1u << 0,
       BREAK_CVAR_CHEAT = 1u << 1,
-      BREAK_CVAR_ARCHIVE = 1u << 2,
-      BREAK_CVAR_REQUIRE_RESTART = 1u << 3
+      BREAK_CVAR_ARCHIVE = 1u << 3,
+      BREAK_CVAR_REQUIRE_RESTART = 1u << 4 /* bit 2 stays unknown: an existing test registers flags=4u and expects INVALID */
   };
   #define BREAK_CVAR_HELP_CAPACITY 128u
   #define BREAK_CVAR_FORMAT_CAPACITY 160u
