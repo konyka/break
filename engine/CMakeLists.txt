@@ -4045,7 +4045,8 @@ endif()
     # link libscreen; every other host compiles the real my_pal_screen.c
     # against the fake Screen service in tests/fake_qnx_screen_pal.
     set(MYUI_SCREEN_PAL_TESTS
-        runtime failures concurrency present e2e stability cursor)
+        runtime failures concurrency present e2e stability cursor
+        vulkan_fallback)
     # Only runtime and e2e exercise the real libscreen; the other suites
     # include tests/fake_qnx_screen_pal/fake_screen_pal.h and drive the fake
     # service through its hooks, so they cannot compile against a real SDP.
@@ -4116,6 +4117,10 @@ endif()
                 LABELS "headless;platform_contract;myui_screen"
                 TIMEOUT 120)
         endforeach()
+        # Hides the ICDs and skips (77) where the loader still finds one or
+        # MoltenVK cannot be probed safely.
+        set_tests_properties(test_mypal_screen_vulkan_fallback_sim PROPERTIES
+            SKIP_RETURN_CODE 77)
     endif()
 
     # Win32 headless contract for the desktop GL WGL pointer resolution.
