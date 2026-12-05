@@ -926,4 +926,4 @@ cmake --build . --target $t && ctest -R "mypal_screen|myui_screen_e2e|screen_cur
 | `test_myui_vggeometry`：translate (50,50)、scale 2、设备 clip `{100,100,40,40}` 的 10×10 方形 | `geo.vert_count > 0u is false`（填充为空） | 覆盖设备像素 [100,120)²、面积 400；scale 1 用例覆盖不变 |
 | `test_mypal_screen_vulkan_sim` HiDPI（scale 2）恢复三角形路径 | `interior mismatch at (79,71): soft 29,77,219 vulkan 245,245,245`（Vulkan 侧三角形缺失） | Intel Mesa、NVIDIA、lavapipe 均 interior 0 mismatch、max_delta 0、edge_mean 6 |
 
-normal 全量 535/535（4 个既有 SKIP），宿主真实 Vulkan `ctest -L graphics` 13/13。GLES2 与 break_rhi 共用同一函数，宿主无对应 scale≠1 的像素对比测试，修复对二者为代码推导，未单独运行验证。
+normal 全量 535/535（4 个既有 SKIP），宿主真实 Vulkan `ctest -L graphics` 13/13；原生 CI run `47525487765` 25 success、3 skipped、0 failure（含 Linux Wayland OpenGL/Vulkan、macOS MoltenVK 与 Metal、Windows 各 lane）。GLES2 与 break_rhi 共用同一函数，宿主无对应 scale≠1 的像素对比测试，修复对二者为代码推导，未单独运行验证。
