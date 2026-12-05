@@ -804,9 +804,82 @@ TEST(connections_without_hello_are_dropped_after_grace)
   fixture_stop(&fixture);
 }
 
+/* Full 4 KiB replies the peer can buffer before a nonblocking send would
+ * block, measured on a socketpair of the same family. */
+static uint32_t socket_reply_capacity(void) {
+  uint8_t reply[TEST_HEADER_SIZE + 4u + MY_PAL_SCREEN_IPC_MAX_TEXT_BYTES];
+  uint32_t count = 0u;
+  int pair[2];
+  if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair) != 0) return 0u;
+  (void)fcntl(pair[0], F_SETFL, fcntl(pair[0], F_GETFL) | O_NONBLOCK);
+  memset(reply, 'r', sizeof(reply));
+  while (count < 4096u && send(pair[0], reply, sizeof(reply), 0) ==
+                              (ssize_t)sizeof(reply)) {
+    count++;
+  }
+  close(pair[0]);
+  close(pair[1]);
+  return count;
+}
+
+/* Socket buffer plus a few queued replies: EOF reaches the server while its
+ * reply queue is non-empty and the socket is full. */
 TEST(half_closed_client_still_receives_replies)
 {
-  enum { kGets = 96 };
+  ipc_fixture_t fixture;
+  my_pal_screen_ipc_client_t* client = NULL;
+  uint8_t frame[TEST_MAX_FRAME];
+  uint8_t* requests;
+  char* text;
+  uint32_t gets = socket_reply_capacity() + 4u;
+  uint32_t i;
+  int fd;
+  ASSERT_TRUE(gets > 4u);
+  ASSERT_TRUE(fixture_start(&fixture, NULL));
+  text = (char*)malloc(MY_PAL_SCREEN_IPC_MAX_TEXT_BYTES + 1u);
+  ASSERT_NOT_NULL(text);
+  memset(text, 'h', MY_PAL_SCREEN_IPC_MAX_TEXT_BYTES);
+  text[MY_PAL_SCREEN_IPC_MAX_TEXT_BYTES] = '\0';
+  ASSERT_EQ(my_pal_screen_ipc_client_open(NULL, fixture.path, &client), MY_RET_OK);
+  ASSERT_EQ(my_pal_screen_ipc_clipboard_set(client, text), MY_RET_OK);
+  my_pal_screen_ipc_client_destroy(client);
+  free(text);
+  requests = (uint8_t*)malloc((size_t)gets * TEST_HEADER_SIZE);
+  ASSERT_NOT_NULL(requests);
+  for (i = 0u; i < gets; ++i) {
+    make_frame(requests + (size_t)i * TEST_HEADER_SIZE, TEST_REQ_CLIPBOARD_GET,
+               100u + i, NULL, 0u);
+  }
+  fd = raw_connect(fixture.path);
+  if (fd < 0) free(requests);
+  ASSERT_TRUE(fd >= 0);
+  if (!write_all(fd, requests, (size_t)gets * TEST_HEADER_SIZE) ||
+      shutdown(fd, SHUT_WR) != 0) {
+    free(requests);
+    close(fd);
+    ASSERT_TRUE(false);
+  }
+  free(requests);
+  sleep_ms(200);
+  for (i = 0u; i < gets; ++i) {
+    bool received = read_frame(fd, frame);
+    if (!received) printf("\n  reply %u of %u missing\n", i, gets);
+    ASSERT_TRUE(received);
+    ASSERT_EQ(frame[6], TEST_RESPONSE);
+    ASSERT_EQ(get32(frame + 8u), 100u + i);
+    ASSERT_EQ(get32(frame + 12u), 4u + MY_PAL_SCREEN_IPC_MAX_TEXT_BYTES);
+  }
+  printf("(%u replies after half-close) ", gets);
+  ASSERT_TRUE(wait_closed(fd, 3000));
+  close(fd);
+  fixture_stop(&fixture);
+}
+
+/* A client that pipelines far more replies than the queue holds before it
+ * reads is throttled through the socket, not disconnected. */
+TEST(pipelining_client_is_throttled_not_dropped)
+{
+  enum { kGets = 240 };
   ipc_fixture_t fixture;
   my_pal_screen_ipc_client_t* client = NULL;
   uint8_t frame[TEST_MAX_FRAME];
@@ -817,7 +890,7 @@ TEST(half_closed_client_still_receives_replies)
   ASSERT_TRUE(fixture_start(&fixture, NULL));
   text = (char*)malloc(MY_PAL_SCREEN_IPC_MAX_TEXT_BYTES + 1u);
   ASSERT_NOT_NULL(text);
-  memset(text, 'h', MY_PAL_SCREEN_IPC_MAX_TEXT_BYTES);
+  memset(text, 'p', MY_PAL_SCREEN_IPC_MAX_TEXT_BYTES);
   text[MY_PAL_SCREEN_IPC_MAX_TEXT_BYTES] = '\0';
   ASSERT_EQ(my_pal_screen_ipc_client_open(NULL, fixture.path, &client), MY_RET_OK);
   ASSERT_EQ(my_pal_screen_ipc_clipboard_set(client, text), MY_RET_OK);
@@ -827,20 +900,16 @@ TEST(half_closed_client_still_receives_replies)
   ASSERT_TRUE(fd >= 0);
   for (i = 0u; i < kGets; ++i) {
     make_frame(requests + i * TEST_HEADER_SIZE, TEST_REQ_CLIPBOARD_GET,
-               100u + i, NULL, 0u);
+               500u + i, NULL, 0u);
   }
   ASSERT_TRUE(write_all(fd, requests, sizeof(requests)));
-  ASSERT_EQ(shutdown(fd, SHUT_WR), 0);
   sleep_ms(200);
   for (i = 0u; i < kGets; ++i) {
     bool received = read_frame(fd, frame);
     if (!received) printf("\n  reply %u of %u missing\n", i, (unsigned)kGets);
     ASSERT_TRUE(received);
-    ASSERT_EQ(frame[6], TEST_RESPONSE);
-    ASSERT_EQ(get32(frame + 8u), 100u + i);
-    ASSERT_EQ(get32(frame + 12u), 4u + MY_PAL_SCREEN_IPC_MAX_TEXT_BYTES);
+    ASSERT_EQ(get32(frame + 8u), 500u + i);
   }
-  ASSERT_TRUE(wait_closed(fd, 3000));
   close(fd);
   fixture_stop(&fixture);
 }
@@ -898,6 +967,7 @@ TEST(server_failure_fails_client_calls_fast)
   my_ret_t first;
   my_ret_t second;
   my_ret_t reopen;
+  uint64_t reopen_elapsed;
   ASSERT_TRUE(fixture_start(&fixture, NULL));
   ASSERT_EQ(my_pal_screen_ipc_client_open(NULL, fixture.path, &client), MY_RET_OK);
   ASSERT_EQ(my_pal_screen_ipc_client_set_timeout(client, 3000u), MY_RET_OK);
@@ -911,15 +981,19 @@ TEST(server_failure_fails_client_calls_fast)
   second = my_pal_screen_ipc_clipboard_set(client, "after-failure");
   elapsed = now_ms() - start;
   ASSERT_EQ(setrlimit(RLIMIT_NOFILE, &saved), 0);
+  start = now_ms();
   reopen = my_pal_screen_ipc_client_open(NULL, fixture.path, &late);
+  reopen_elapsed = now_ms() - start;
   my_pal_screen_ipc_client_destroy(late);
   my_pal_screen_ipc_client_destroy(client);
   fixture_stop(&fixture);
-  printf("(failed call took %llu ms) ", (unsigned long long)elapsed);
+  printf("(failed call %llu ms, reopen %llu ms) ", (unsigned long long)elapsed,
+         (unsigned long long)reopen_elapsed);
   ASSERT_EQ(first, MY_RET_OK);
   ASSERT_EQ(second, MY_RET_FAIL);
   ASSERT_TRUE(elapsed < 1000u);
   ASSERT_EQ(reopen, MY_RET_FAIL);
+  ASSERT_TRUE(reopen_elapsed < 1000u);
 #else
   printf("(poll failure injection needs Linux RLIMIT_NOFILE semantics) ");
 #endif
@@ -1680,6 +1754,7 @@ int main(int argc, char** argv) {
   RUN_TEST(stalled_partial_frame_is_dropped_but_idle_client_is_kept);
   RUN_TEST(connections_without_hello_are_dropped_after_grace);
   RUN_TEST(half_closed_client_still_receives_replies);
+  RUN_TEST(pipelining_client_is_throttled_not_dropped);
   RUN_TEST(pipelined_requests_and_trailing_garbage);
   RUN_TEST(server_failure_fails_client_calls_fast);
   RUN_TEST(two_clients_exchange_ime_in_both_directions);
