@@ -1,3 +1,10 @@
+## P9c QNX offscreen Vulkan canvas→Screen LCD（2026-12-05）
+
+- **范围**：设计规格 §P9 的“offscreen Vulkan canvas→LCD”，即 P8 留下的 myui Vulkan canvas→Screen 挂载。分支 `qnx-p9c-vk-lcd`，提交 `af21adc8`、`436170da`、`0218aad9`、`f7322365`，未 push/merge。选择性重实现 `678797648ae3` 与历史 `test_mypal_screen_vulkan.c`，复用主线已有的 `my_pal_vulkan_provider_t`，未新增 PAL API。
+- **行为**：显式调用 `my_window_enable_gpu(win, MY_GPU_VULKAN)` 开启，默认仍是软件 canvas。Screen PAL 的 provider 报告 0 个实例扩展，`my_window` 据此创建 offscreen Vulkan canvas；每帧把 dirty 包围盒从 R,G,B,A readback 换成 B,G,R,A 写入 lcd，由 PAL 的软件 present 路径完成 damage post、buffer-age 恢复与软件 cursor。无 ICD/无设备/非 BGRA lcd 时打印一条警告并留在软件 canvas；lcd 帧失败保留窗口 dirty；resize 重建 offscreen 目标与 staging。offscreen begin/end/readback 的 fence 等待改为上限 1 秒（原 `UINT64_MAX` 与 `vkQueueWaitIdle`），超时返回 `MY_RET_PENDING`。`MY_GPU_AUTO` 在有设备的 Screen 上现在会挂上 Vulkan。
+- **验证**：RED/GREEN、像素度量（3x3 平坦内部每通道 ≤2；边缘平均差 <48 且占比 <25%）与变异门见 `docs/qnx_compat.md` §17；宿主三个真实 ICD 内部 0 不一致、边缘平均差 5；focused normal/Clang ASan/Clang UBSan 各 **13/13**，`-DMYUI_PAL=wayland` 树 **11/11**，`ctest -L graphics` **13/13**；normal 全量 `ctest -j12` **533/533**，4 个既有 SKIP（`test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`），169.1 秒；`zig cc` Windows `-Werror` 编译三个改动文件通过。
+- **边界**：HOST SIM（宿主真实 Vulkan）/ COMPILED。真实 QNX Vulkan ICD、真实 screen 服务、QNX 交叉编译与显示帧率 NOT RUN；offscreen 重建路径的 `vkDeviceWaitIdle` 与窗口化 swapchain 的 `UINT64_MAX` 等待未改。
+
 ## P9a QNX Screen PAL 软件 cursor（2026-12-05）
 
 - **范围**：设计规格 §P9 的 cursor 一项，分支 `qnx-p9-screen-cursor`，提交 `fcd7b8ee`（纯 cursor 模块）、`43c873ca`（PAL 集成），未 push/merge。选择性重实现 `origin/feat/qnx-compat` 的软件 cursor，未合并历史分支。

@@ -135,7 +135,7 @@ TEST(vulkan_failure_falls_back_to_software_with_one_log) {
   my_allocator_debug_destroy(debug);
 }
 
-TEST(auto_backend_keeps_the_software_canvas_on_screen) {
+TEST(auto_backend_without_a_device_stays_on_software) {
   my_pal_t* pal = my_pal_screen_create(NULL);
   my_window_t* win;
   ASSERT_NOT_NULL(pal);
@@ -168,7 +168,7 @@ int main(void) {
   RUN_TEST(screen_vulkan_provider_is_surfaceless);
   RUN_TEST(screen_vulkan_provider_rejects_foreign_windows);
   RUN_TEST(vulkan_failure_falls_back_to_software_with_one_log);
-  RUN_TEST(auto_backend_keeps_the_software_canvas_on_screen);
+  RUN_TEST(auto_backend_without_a_device_stays_on_software);
   printf("\n=== Results: %d passed, %d failed, %d total ===\n", g_test_pass,
          g_test_fail, g_test_count);
   return g_test_fail > 0 ? 1 : 0;
