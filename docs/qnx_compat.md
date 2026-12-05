@@ -1,22 +1,40 @@
-# QNX 平台兼容（feat/qnx-compat，2026-10-26）
+# QNX 平台兼容
 
-QNX Neutrino 目标的第一个里程碑：**headless 兼容层**。引擎核心与 myui
-（dummy PAL 离屏路径）以 QNX 平台定义编译并可在无显示环境运行；窗口/图形
-保持 fail-closed；P6（§12）已接入 Screen Vulkan WSI 与显式 Vulkan 配置门，P7（§13）已接入最小软件 myui Screen PAL，P8（§14）已接入引擎侧 Vulkan CPU readback→Screen post 与 present 恢复，三者仅有宿主模拟与编译证据。本文记录架构决策、TDD 过程、
-验证状态与目标机操作步骤。
+> **当前状态（2026-12-05，主线 `6aeda412`）先看 §0。** §1–§8 是 2026-10-26 `feat/qnx-compat` 历史里程碑的原始记录，保留作历史；其中“真机 144/144”等收据对应历史提交 `6be46bd1`/`0b90056f`，不是当前主线的证据。
 
-**2026-10-26 真机收据**：QNX SDP 8.0.0（qcc/gcc 12.2）x86_64 交叉编译
-100% 通过；全部 headless 测试（144 条命令，含 WILL_FAIL 语义）在
-QNX 8.0.0 Neutrino x86_64 目标机（QEMU/KVM VM）上 **144/144 通过**，
-证据等级由 COMPILED 升级为 **HEADLESS**。
+## 0. 当前能力矩阵（按主线提交重写，2026-12-05）
 
-**2026-10-26 Screen 窗口层（追加）**：SDP 提供 `screen.h` + 双架构
-`libscreen.so`，新增 `window_screen.c`（ENGINE_QNX_SCREEN，默认探测启用）：
-平台层经 Screen API 自建原生窗口、轮询 close/pointer 事件；x86_64 与
-aarch64le 双架构交叉编译+链接 100%（**COMPILED**）。Vulkan-via-Screen 已在 P6（§12）
-接入；GL-via-Screen 与运行时收据（需目标机 screen 服务）仍是后续工作。
+证据等级：**TARGET** = 当前主线在 QNX 目标机运行通过；**HISTORICAL TARGET** = 只有历史提交的目标机收据，之后相关代码已修改；**HOST SIM** = 宿主用假 SDK 运行真实源码通过；**COMPILED** = 仅编译/配置门证据；**NOT RUN** = 无证据；**PLANNED/DEFERRED** = 未实现。
 
-## 1. 范围与证据等级
+自历史收据提交 `6be46bd1`（2026-10-26）以来，QNX 路径（`window_screen.c`、`mypal/screen/`、`rhi_vk_screen_post.c`、`platform/time.c`、`platform_vk_surface.c`）在主线上又有 42 个提交，所以下表没有一项是 TARGET。
+
+| 能力 | 当前主线状态 | 证据等级 | 依据 |
+|------|--------------|----------|------|
+| 平台描述符、`poll()` net_loop、引擎核心与 myui headless | 已实现 | HISTORICAL TARGET + HOST SIM | 历史目标机 144/146（§5）；当前宿主 `test_platform_compat_qnx_screen`、`test_platform_compat_qnx_screen_vk`、`test_net_loop_qnx` |
+| 时钟 deadline/EINTR、crash 线程 ID 与信号掩码（P5） | 已实现 | HOST SIM（另有 ARM64 Linux QEMU user） | §9–§11 |
+| Screen 窗口：可取消关闭、属性失败清理、来源过滤与外窗句柄释放、manager close、resize→WSI、显示器/DPI、滚轮方向（P6/P6b/P7 修正） | 已实现 | HOST SIM | §12、§12.z、§13.6；首要目标机核对项：事件 `SCREEN_PROPERTY_WINDOW` 对本窗口是否返回同一句柄 |
+| 显式 Vulkan 配置门、`VK_QNX_screen_surface`、`BREAK_VK_HEADLESS_SURFACE`（P6/P6b） | 已实现 | HOST SIM + COMPILED | §12；真实 QNX Vulkan ICD NOT RUN |
+| Vulkan CPU 回读→Screen post 与 present 恢复，`BREAK_VK_SCREEN_POST`（P8 引擎侧） | 已实现 | HOST SIM（post 模块）+ COMPILED（`rhi_vk.c` 回读路径） | §14；回读信号量/屏障/1 秒 fence 等待从未运行 |
+| myui 最小软件 Screen PAL（P7） | 已实现 | HOST SIM | §13；字节序、SYM/CAP、滚轮、manager subtype 依据 Qt QNX 插件源码，未上机 |
+| myui 软件光标（P9a） | 已实现 | HOST SIM | §15；原生 pointer session 光标 DEFERRED |
+| 应用级剪贴板/IME 测试服务（P9b） | 进行中 | — | 见后续章节 |
+| myui Vulkan canvas→Screen 挂载（P8/P9） | 未实现 | PLANNED | 主线已有 `my_vgcanvas_vulkan_create_offscreen` 与 readback，可在宿主真实 Vulkan 上验证 |
+| GLES/ANGLE、TLS/ASan 兼容层、AArch64 QEMU 与部署脚本、shaderc/SwiftShader/ANGLE 固定版本（P9） | 未实现 | BLOCKED | 需要 ANGLE 源码、QNX SDP 或 QNX 目标机，本机均没有 |
+| QNX SDP/qcc 交叉编译当前主线 | — | NOT RUN | 本机无 SDP；最近一次交叉编译收据是历史提交 `6be46bd1` |
+| 当前主线在 QNX 目标机运行（x86_64 或 aarch64le） | — | NOT RUN | 无目标机 |
+
+### 0.1 重新取得目标机收据的步骤
+
+每份收据必须记录：源码提交 SHA、架构（x86_64/aarch64le）、SDP 版本、完整命令、日志文件与每条命令的退出码。宿主全绿不能替代这些收据。
+
+1. 在主仓库对要验收的提交执行 `git archive`，按 §4.1 用 SDP 工具链交叉编译 normal 树（`ENGINE_RHI_BACKEND=auto`，即 headless）。
+2. 部署到目标机，运行 headless 套件（§4.1 的运行器），记录通过数和失败项。
+3. 有 Screen 服务时，以 `MYUI_PAL=screen` 配置并运行仅在 QNX 注册的真实服务套件 `test_mypal_screen_runtime`、`test_myui_screen_e2e`（其他 Screen 套件依赖假 SDK，不能对真实服务编译）。引擎窗口层目前没有连接真实 Screen 服务的运行时测试；历史分支的 `test_platform_qnx_screen_runtime` 未移植，需要时另行设计。
+4. 首先核对 §0 表中的目标机核对项：事件窗口句柄同一性、RGBX8888 字节序、SYM/CAP 文本、滚轮方向、manager close subtype、`screen_send_event` 唤醒、vsync 下 buffer 保持。
+5. 有支持 `VK_QNX_screen_surface` 的 ICD 时，以 `ENGINE_RHI_BACKEND=vulkan` 构建并运行 `test_vulkan`；有 `VK_EXT_headless_surface` 时再分别设置 `BREAK_VK_HEADLESS_SURFACE=1` 与 `BREAK_VK_SCREEN_POST=1` 运行。
+6. 把结果回填 §0 表，状态改为 TARGET，并在 `docs/testing/branch_completion_matrix.md` 对应行写明收据位置。
+
+## 1. 范围与证据等级（历史，2026-10-26）
 
 | 能力 | 状态 | 证据 |
 |------|------|------|
@@ -175,7 +193,7 @@ cmake --build engine/build-qnx -j
 全部 headless 测试照常运行。它验证平台接线与 POSIX 代码路径，
 **不**验证 qcc 工具链与 Neutrino 目标机运行时——那需要 §4.1 与真机。
 
-## 5. 已验证状态（2026-10-26，分支 feat/qnx-compat）
+## 5. 已验证状态（历史，2026-10-26，分支 feat/qnx-compat；不是当前主线收据，见 §0）
 
 - Linux 宿主基线（改动前 master）：headless 套件 168 项全绿；
 - 宿主 QNX 平台模拟树：全量构建通过；headless 套件 168 项全绿
@@ -214,7 +232,7 @@ cmake --build engine/build-qnx -j
 目标机后续运行把打印值继续回填本表即可累积收据（对齐
 `docs/rhi_backend_evidence.md` 的证据分级习惯）。
 
-## 7. 升级路径（后续里程碑）
+## 7. 升级路径（历史；当前进度以 §0 为准）
 
 1. ~~真机：SDP 交叉编译 + Neutrino 目标跑套件与冒烟~~（已完成，2026-10-26：
    x86_64 交叉 100% + 目标机 144/144 + §6 收据；aarch64le 交叉 100%

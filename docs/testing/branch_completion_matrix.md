@@ -123,14 +123,14 @@ Step 2 共输出 59 个“分支/提交”映射（58 个不同提交；`767f6bf
 
 | 分支/提交 | 分类 | 主分支对应或后续任务 | 实际证据 |
 | --- | --- | --- | --- |
-| `feat/qnx-compat` / `dff3de1dfaa8` headless compat | IN_MASTER | `dff3de1dfaa8` | 静态：ancestry exit 0；P10 收据核验 PLANNED |
-| 同分支 / `6be46bd18768` on-target receipts | IN_MASTER | `6be46bd18768` | 静态：ancestry exit 0；P10 收据核验 PLANNED |
-| 同分支 / `0b90056f911b` aarch64 receipts | IN_MASTER | `0b90056f911b` | 静态：ancestry exit 0；P10 收据核验 PLANNED |
+| `feat/qnx-compat` / `dff3de1dfaa8` headless compat | IN_MASTER | `dff3de1dfaa8` | 静态：ancestry exit 0；P10 已在 `docs/qnx_compat.md` §0 标为 HISTORICAL TARGET（当前主线目标机 NOT RUN） |
+| 同分支 / `6be46bd18768` on-target receipts | IN_MASTER | `6be46bd18768` | 静态：ancestry exit 0；P10：收据只对应该历史提交，§0 标为 HISTORICAL TARGET，之后 QNX 路径另有 42 个主线提交 |
+| 同分支 / `0b90056f911b` aarch64 receipts | IN_MASTER | `0b90056f911b` | 静态：ancestry exit 0；P10：aarch64le 仅历史 COMPILED，当前主线 NOT RUN（§0） |
 | 同分支 / `84cce458685b` Screen window | IN_MASTER | `84cce458685b` | 静态：ancestry exit 0；P10 收据核验 PLANNED |
 | 同分支 / `f9879ee224d4` keyboard/wheel | IN_MASTER | `f9879ee224d4` | 静态：ancestry exit 0；P10 收据核验 PLANNED |
 | 同分支 / `55c4949d8992` Screen Vulkan WSI | PORT | P6 Screen/WSI 已由 `c6b9da64` 重实现；P9 shaderc、P10 文档/收据保留 | P6 宿主收据：可取消关闭、属性失败清理、`SCREEN_USAGE_VULKAN`、WSI backend 6、`VK_QNX_screen_surface`、宿主 ABI、描述符与 QNX 配置门 normal/ASan/UBSan focused 各 14/14；P6b 剩余项已完成：显式 `BREAK_VK_HEADLESS_SURFACE` 开关（`c3186e3a`，`VK_EXT_headless_surface` + headless sType 宿主 ABI 钉死），CPU readback/Screen post 归 P8，normal/ASan/UBSan focused 各 27/27；Xlib 分支未移植；P9/P10 PLANNED，真实 QNX NOT RUN |
 | 同分支 / `628e7c28e18c` master merge | PORT | 不移植 merge 节点；第一父内容按 P6/P9/P10 | 静态：第二父 `8eee4a5819d5` 为主线祖先（exit 0），第一父 `55c4949d8992` 已单列 PORT；PLANNED |
-| 同分支 / `29edc295e5bb` QNX receipts | PORT | P10 按当前提交重写收据 | 静态：只改 `Implementation_Status.md`、`qnx_compat.md`，历史收据不能直接当当前 PASS；PLANNED |
+| 同分支 / `29edc295e5bb` QNX receipts | PORT | P10 已按主线 `6aeda412` 重写能力矩阵（`docs/qnx_compat.md` §0），历史收据保留并标为历史 | 静态：历史收据不当作当前 PASS；重新取得目标机收据的步骤见 §0.1，执行需 SDP 与目标机，BLOCKED |
 | 同分支 / `7347d01f6fb4` timer correctness/perf | PORT | P5 `time.c`、`my_timer.c` 已由 `1c225a49`、`8a6c0fc6`、`a0898226`、`af6c7d88`、`02ad80e6` 重实现；P10 真实目标/性能收据保留 | P5 时钟 normal/ASan/UBSan/TSan 各 2/2；timer normal/ASan/UBSan 各 3/3，64 active 头删 64→0，OOM/lease 重入及提交期 fire 回归通过；旧 workflow 不移植，真实 QNX NOT RUN |
 | 同分支 / `26e137322e89` master merge | PORT | 不移植 merge 节点；第一父内容按 P5/P10 | 静态：第二父 `2584a56e024b` 为主线祖先（exit 0），第一父链的 WSI/timer 项已逐行映射；PLANNED |
 | 同分支 / `6c3efb7e7853` native Screen PAL | PORT | P5 软件 canvas/正确性由 `c265b6eb`、`d26a72ae`、`2f3f1462` 重实现；P6 Screen 窗口部分由 `c6b9da64` 重实现，P6b 剩余项由 `5f263fee`、`879f1a36`、`20d2279c`、`50be5a06` 重实现；P7 最小软件 myui Screen PAL（生命周期/清理、RGBA8888 双 buffer + CPU shadow + dirty 并集、非阻塞 dequeue/post 与恢复、事件循环、输入）由 `84f4846d`、`d561b28c`、`2ea2c40b`、`153337c4` 重实现；P10 文档保留 | P5 soft raster/chart normal/ASan/UBSan focused 通过；P6 Screen 窗口宿主模拟 normal/ASan/UBSan 各 9/9；P6b 宿主模拟两个变体各 21/21；P7 六个 `*_sim` 套件（假 Screen 服务）加 RGBA8888/dirty 并集测试 normal/ASan/UBSan 各 8/8、TSan 3/3，12 个 PAL 变异全被捕获，normal 全量 524/524（4 既有 SKIP）；连接真实服务的六个 P7 套件仅 QNX 注册，真实 QNX NOT RUN，P10 PLANNED |
