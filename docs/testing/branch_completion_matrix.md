@@ -326,3 +326,4 @@ exit 0；**8 PASS、0 SKIP、0 FAIL、0 Not Run**，总测试时间 149.08 秒�
 - 仍保留：`test_packer_windows_file_symlink` 实测为 PASS 还是权限 SKIP 未知；Win32 `FindNextFileA` 动态故障注入 NOT RUN；Windows 上新测试只跑缺失输入场景。
 - 原生 CI run `47532474452`：25 success、3 skipped、0 failure；本机普通全套 536 项 0 失败（4 个既有 SKIP）。
 - Win32 `FindNextFileA` 动态故障注入已由 `test_platform_fs_win32_faults` 关闭，原生 RED/GREEN 见 `docs/testing/resource_tools_pal.md`“Win32 `FindNextFileA` 故障注入”。
+- `test_packer_windows_file_symlink` 在 Windows Clang 与 Clang ASan lane 实测 **Passed**（run `47540855284`），不是权限 SKIP；MSVC/MinGW lane 仍只确认无 FAIL。
