@@ -303,7 +303,26 @@ Windows headless lane 运行 `ctest -LE "graphics|gpu|audio_device"`，包含 `t
 - Linux 普通 Debug 构建（本机非 root）：focused `pak_tree|packer|pak_tools|platform_fs` 5/5 PASS，`test_pak_tools_fail_closed` 中 11 个场景全部为 RUN。CI 的 Linux 容器以 root 运行，`chmod 000` 场景在那里记 NOT RUN，只有非 root 主机（如 macOS runner）执行。
 - ASan+UBSan（GCC，`-fno-sanitize-recover=undefined`）focused 5/5 PASS。
 - `zig cc -target x86_64-windows-gnu -std=c11 -Wall -Wextra -Werror` 编译 `packer.c`、`verify_pak.c`、`pak_tree.c` 通过（COMPILED）。
-- Windows 上 `test_pak_tools_fail_closed` 只运行“缺失输入”场景，其余记 NOT RUN；Win32 `FindNextFileA` 动态故障注入仍为 NOT RUN。
+- Windows 上 `test_pak_tools_fail_closed` 只运行“缺失输入”场景，其余记 NOT RUN；Win32 `FindNextFileA` 动态故障注入当时仍为 NOT RUN（已由下一节关闭）。
 - 原生 CI：验证分支 `pak-tools-fail-closed-validation` 的 run `47532474452` 为 **25 success、3 skipped、0 failure**（skipped 为 Steam Deck 实机 GPU、D3D12 GPU runtime、Proton 参考 lane），Windows MSVC/Clang/Clang ASan/MinGW、macOS Metal/MoltenVK、Linux ASan+UBSan/TSan/arm64 QEMU 均 success。CI 日志只输出失败项，因此各 lane 上哪些场景是 RUN、哪些是 NOT RUN 无法从本次证据区分；可以确认 `test_pak_tools_fail_closed` 没有在任何 lane FAIL。
 - 敏感性变异：临时让 packer 的 ENUM 分支不置错后，`test_pak_tools_fail_closed` 实际 RED（`enumeration error: packer succeeded (0): Packed 1 files`）；恢复后 GREEN，变异未提交。独立评审另以副本验证了大小查询、单文件 4GiB、STAT 分支和 verify ENUM 四个变异均被捕获。
 - 本机普通全套 536 项 0 失败（4 个既有 SKIP）。
+
+## Win32 `FindNextFileA` 故障注入（2026-12-05）
+
+本节关闭前文多处“Win32 `FindNextFileA` 非结束错误的动态故障注入 NOT RUN”。
+
+MSVC 没有链接期 wrap，因此新增仅在 `WIN32` 注册的 `test_platform_fs_win32_faults`（`engine/tests/test_platform_fs_win32_faults.c`）：测试 TU 先定义一个计数假函数，再以 `#define FindNextFileA fault_find_next_file_a` 直接 `#include` `platform_fs.c`，并链接 `tools/pak_tree.c`。假函数未布防时转发真实 API，布防后在第 N 次调用失败一次并设置指定错误码。产品 `platform_fs.c` 未修改。覆盖：
+
+1. `platform_dir_next` 遇到 `ERROR_ACCESS_DENIED` 返回 ERROR（不是 END），且保留 `GetLastError()`。
+2. `ERROR_NO_MORE_FILES` 仍映射为 END。
+3. 未布防时 reader 正常列出 2 个文件后 END。
+4. `platform_list_dir` 在第 2 次 `FindNextFileA` 失败时返回 false 且 `out_count=0`；撤防后同目录列出 2 项。
+5. `pak_tree_walk` 把该失败报告为恰好 1 次 `PAK_TREE_ERROR_ENUM`，无其他错误种类。
+
+每个用例都断言假函数确实注入了 1 次。
+
+- 本机：`zig cc -target x86_64-windows-gnu -Werror` 编译并链接通过（COMPILED）；本机没有 Windows 运行环境。
+- 原生 RED：验证分支 `win32-findnext-fault-validation` 上临时提交一个变异，把 `platform_dir_next` 与 `platform_list_dir` 的所有 `FindNextFileA` 失败都当作结束。CI run `47534414832` 的 Windows + Clang (headless) lane 实际 FAIL，失败项正好是用例 1、4、5（`status != PLATFORM_DIR_STATUS_ERROR`、`ok is true`、`counts.enum_errors != 1`），用例 2、3 通过。该次 run 随后取消，变异提交从验证分支删除，没有进入正式分支。
+- 原生 GREEN：去掉变异后的 CI run `47535702896` 为 24 success、3 skipped、1 failure。Windows MSVC/Clang/Clang ASan/MinGW headless 与 win32 native surface 均 success。唯一失败是 Linux + GCC (TSan) 的 `test_mypal_screen_cursor_sim` 用例 `cursor_posts_are_spaced_and_late_motion_still_lands`，与本改动无关：master 上的 run `47534029651` 同一 lane、同一断言（`first != 1`）已失败过；本机把测试与 3 个忙循环绑在同一 CPU 上可 30/30 复现，该时序问题单独修复。
+- 本机普通全套 536 项 0 失败（4 个既有 SKIP）；新测试只在 Windows 注册。
