@@ -3989,6 +3989,17 @@ endif()
             PROPERTIES ENVIRONMENT "VK_LOADER_DISABLE_DYNAMIC_LIBRARY_UNLOADING=1")
     endif()
 
+    # Screen PAL software cursor (P9a): pure shape/clip/composite module.
+    if(NOT WIN32)
+        add_executable(test_screen_cursor tests/test_screen_cursor.c
+            src/myui/mypal/screen/my_pal_screen_cursor.c)
+        target_include_directories(test_screen_cursor PRIVATE
+            ${TEST_INCLUDE_DIRS} ${CMAKE_CURRENT_SOURCE_DIR}/src/myui)
+        add_test(NAME test_screen_cursor COMMAND test_screen_cursor)
+        set_tests_properties(test_screen_cursor PROPERTIES
+            LABELS "headless;myui_screen")
+    endif()
+
     # myui QNX Screen PAL (P7). Real-service builds (MYUI_PAL=screen, QNX only)
     # link libscreen; every other host compiles the real my_pal_screen.c
     # against the fake Screen service in tests/fake_qnx_screen_pal.
