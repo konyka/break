@@ -135,6 +135,59 @@ TEST(vulkan_failure_falls_back_to_software_with_one_log) {
   my_allocator_debug_destroy(debug);
 }
 
+static my_ret_t occupy_provider(void* context, my_pal_window_t* window,
+                                const char* const** names, uint32_t* count) {
+  (void)context;
+  (void)window;
+  *names = NULL;
+  *count = 0u;
+  return MY_RET_OK;
+}
+
+static void occupy_release(void* context) {
+  (void)context;
+}
+
+enum { kProviderSlots = 64 };
+
+/* With every provider slot taken the PAL still works (software only): one
+ * warning, a usable window and lcd, and Vulkan reported unsupported. */
+TEST(screen_pal_survives_a_full_vulkan_provider_table) {
+  static my_pal_t fillers[kProviderSlots];
+  static const my_pal_vtable_t filler_vtable = {0};
+  my_pal_vulkan_provider_t provider = {
+      sizeof(provider), MY_PAL_VULKAN_PROVIDER_ABI_VERSION, occupy_provider,
+      NULL, occupy_release};
+  my_pal_vulkan_instance_extensions_t extensions;
+  my_pal_t* pal;
+  my_window_t* win;
+  int registered = 0;
+  int logs;
+  int i;
+  for (i = 0; i < kProviderSlots; ++i) {
+    fillers[i].vtable = &filler_vtable;
+    if (my_pal_register_vulkan_provider(&fillers[i], &provider) == MY_RET_OK) {
+      registered++;
+    }
+  }
+  ASSERT_TRUE(capture_begin());
+  pal = my_pal_screen_create(NULL);
+  logs = capture_end_count("Vulkan provider");
+  for (i = 0; i < registered; ++i) my_pal_unregister_vulkan_provider(&fillers[i]);
+  ASSERT_NOT_NULL(pal);
+  ASSERT_EQ(logs, 1);
+  ASSERT_EQ(my_pal_get_vulkan_instance_extensions(pal, NULL, &extensions),
+            MY_RET_NOT_SUPPORTED);
+  win = my_window_create(NULL, pal, kWidth, kHeight, "no-provider");
+  ASSERT_NOT_NULL(win);
+  ASSERT_EQ(my_window_enable_gpu(win, MY_GPU_VULKAN), MY_RET_NOT_SUPPORTED);
+  ASSERT_EQ(win->gpu_backend, MY_GPU_SOFT);
+  paint_window(win);
+  ASSERT_EQ(my_pal_screen_test_post_count(win->pal_window), 1u);
+  my_widget_unref((my_widget_t*)win);
+  my_pal_destroy(pal);
+}
+
 TEST(auto_backend_without_a_device_stays_on_software) {
   my_pal_t* pal = my_pal_screen_create(NULL);
   my_window_t* win;
@@ -169,6 +222,7 @@ int main(void) {
   RUN_TEST(screen_vulkan_provider_rejects_foreign_windows);
   RUN_TEST(vulkan_failure_falls_back_to_software_with_one_log);
   RUN_TEST(auto_backend_without_a_device_stays_on_software);
+  RUN_TEST(screen_pal_survives_a_full_vulkan_provider_table);
   printf("\n=== Results: %d passed, %d failed, %d total ===\n", g_test_pass,
          g_test_fail, g_test_count);
   return g_test_fail > 0 ? 1 : 0;

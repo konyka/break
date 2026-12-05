@@ -661,11 +661,19 @@ static my_ret_t vk_adapter_make_current(my_pal_gl_t* gl) {
 
 static my_ret_t vk_adapter_get_size(my_pal_gl_t* gl, int32_t* w, int32_t* h);
 
+static bool s_fail_next_vk_lcd_copy;
+
+void my_window_test_fail_next_vk_lcd_copy(void) {
+  s_fail_next_vk_lcd_copy = true;
+}
+
 /* Undisplayed damage stays in the adapter until the lcd frame has ended;
  * from then on the PAL keeps whatever its post did not show. */
 static my_ret_t vk_adapter_present_lcd(vk_present_adapter_t* adapter) {
   int32_t width = 0;
   int32_t height = 0;
+  int32_t logical_w = 0;
+  my_rect_t damage;
   my_lcd_t* lcd;
   my_ret_t result;
   my_ret_t end_result;
@@ -674,6 +682,21 @@ static my_ret_t vk_adapter_present_lcd(vk_present_adapter_t* adapter) {
   }
   if (vk_adapter_get_size(&adapter->base, &width, &height) != MY_RET_OK) {
     return MY_RET_FAIL;
+  }
+  if (my_pal_window_get_size(adapter->win, &logical_w, NULL) != MY_RET_OK ||
+      logical_w <= 0) {
+    return MY_RET_FAIL;
+  }
+  /* damage is in logical pixels, the readback and lcd in drawable pixels */
+  result = my_window_vk_lcd_scale_damage(&adapter->damage,
+                                         (float)width / (float)logical_w,
+                                         width, height, &damage);
+  if (result == MY_RET_NOT_FOUND) {
+    adapter->has_damage = false;
+    return MY_RET_OK;
+  }
+  if (result != MY_RET_OK) {
+    return result;
   }
   lcd = my_pal_window_get_lcd(adapter->win);
   if (lcd == NULL ||
@@ -693,16 +716,25 @@ static my_ret_t vk_adapter_present_lcd(vk_present_adapter_t* adapter) {
     adapter->device_failed = result == MY_RET_FAIL;
     return result;
   }
-  result = my_lcd_begin_frame(lcd, &adapter->damage);
+  result = my_lcd_begin_frame(lcd, &damage);
   if (result != MY_RET_OK) {
     return result;
   }
-  result = my_window_vk_lcd_copy_rgba_to_bgra(
-      my_lcd_get_buffer(lcd), my_lcd_get_stride(lcd), adapter->staging.pixels,
-      width, height, &adapter->damage);
+  if (s_fail_next_vk_lcd_copy) {
+    s_fail_next_vk_lcd_copy = false;
+    result = MY_RET_INVALID_PARAMS;
+  } else {
+    result = my_window_vk_lcd_copy_rgba_to_bgra(
+        my_lcd_get_buffer(lcd), my_lcd_get_stride(lcd), adapter->staging.pixels,
+        width, height, &damage);
+  }
   end_result = my_lcd_end_frame(lcd);
+  if (result != MY_RET_OK) {
+    return result;
+  }
+  /* once the lcd frame ended the PAL owns whatever its post did not show */
   adapter->has_damage = false;
-  return result != MY_RET_OK ? result : end_result;
+  return end_result;
 }
 
 static my_ret_t vk_adapter_swap(my_pal_gl_t* gl) {

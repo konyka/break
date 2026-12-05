@@ -4,10 +4,12 @@
 #endif
 #include "test_vulkan_lsan.h"
 
+#include "mypal/dummy/my_pal_dummy.h"
 #include "mypal/screen/my_pal_screen.h"
 #include "mypal/screen/my_pal_screen_cursor.h"
 #include "myr/my_vgcanvas_vulkan.h"
 #include "myui/my_window.h"
+#include "myui/my_window_vk_lcd.h"
 
 #include <errno.h>
 #include <platform/time.h>
@@ -24,7 +26,8 @@
  * rounding may move a channel by 1). Every other pixel is an anti-aliased
  * edge, where the software coverage rasterizer and the GPU's MSAA sample
  * pattern legitimately differ: there the mean per-channel error must stay
- * below kEdgeMeanLimit, and edges must stay under kEdgeSharePercent of the
+ * below kEdgeMeanLimit (Intel, NVIDIA and lavapipe measure 4-5), and edges
+ * must stay under kEdgeSharePercent of the
  * image so a blank or shifted frame cannot pass as "all edges". */
 enum {
   kWidth = 96,
@@ -33,7 +36,7 @@ enum {
   kResizedHeight = 80,
   kMaxPixels = kResizedWidth * kResizedHeight,
   kInteriorTolerance = 2,
-  kEdgeMeanLimit = 48,
+  kEdgeMeanLimit = 16,
   kEdgeSharePercent = 25
 };
 
@@ -766,6 +769,92 @@ TEST(vulkan_frames_composite_the_software_cursor_on_top) {
   ASSERT_TRUE(memcmp(g_soft, g_vulkan, count * 4u) == 0);
 }
 
+/* A failed lcd copy (after the lcd frame began) must keep the rendered
+ * damage so the next paint copies it again. */
+TEST(vulkan_failed_lcd_copy_keeps_the_damage) {
+  fixture_t f;
+  ASSERT_TRUE(fixture_open(&f, true, "copy-fail"));
+  ASSERT_TRUE(paint_full(&f));
+  my_window_test_fail_next_vk_lcd_copy();
+  repaint_pill(&f, my_color_rgb(244, 108, 17));
+  ASSERT_EQ(f.win->gpu_backend, MY_GPU_VULKAN);
+  my_window_paint(f.win);
+  ASSERT_TRUE(display_matches_soft_scene(&f, kWidth, kHeight));
+  ASSERT_EQ(fixture_close(&f), 0);
+}
+
+static my_ret_t surfaceless_provider(void* context, my_pal_window_t* window,
+                                     const char* const** names,
+                                     uint32_t* count) {
+  (void)context;
+  (void)window;
+  *names = NULL;
+  *count = 0u;
+  return MY_RET_OK;
+}
+
+static void surfaceless_release(void* context) {
+  (void)context;
+}
+
+/* Draws the scene at scale 2 on the dummy PAL (BGRA lcd of twice the logical
+ * size), repaints one shape, and returns the lcd pixels as R,G,B,A. */
+static bool hidpi_render(bool vulkan, uint8_t* out) {
+  my_pal_vulkan_provider_t provider = {
+      sizeof(provider), MY_PAL_VULKAN_PROVIDER_ABI_VERSION,
+      surfaceless_provider, NULL, surfaceless_release};
+  my_pal_t* pal = my_pal_dummy_create(NULL);
+  my_window_t* win = NULL;
+  scene_t scene;
+  my_lcd_t* lcd;
+  bool ok = false;
+  int32_t y;
+  if (pal == NULL) return false;
+  my_pal_dummy_set_scale_factor(pal, 2.0f);
+  if (my_pal_register_vulkan_provider(pal, &provider) != MY_RET_OK) goto out;
+  win = my_window_create(NULL, pal, kWidth, kHeight, "hidpi");
+  /* path fills are not scale-correct on the GPU canvases (my_vggeometry_fill
+   * scans device rows over unscaled points), so HiDPI uses rect shapes */
+  if (win == NULL || !scene_build(win, &scene)) goto out;
+  my_widget_remove_child((my_widget_t*)win, scene.tri.widget);
+  if (vulkan && my_window_enable_gpu(win, MY_GPU_VULKAN) != MY_RET_OK) {
+    printf("  HiDPI Vulkan mount failed\n");
+    goto out;
+  }
+  my_widget_invalidate((my_widget_t*)win, NULL);
+  my_window_paint(win);
+  scene.pill.color = my_color_rgb(244, 108, 17);
+  my_widget_invalidate(scene.pill.widget, NULL);
+  my_window_paint(win);
+  lcd = my_pal_window_get_lcd(win->pal_window);
+  if (lcd == NULL || my_lcd_get_width(lcd) != 2u * kWidth ||
+      my_lcd_get_height(lcd) != 2u * kHeight) {
+    goto out;
+  }
+  for (y = 0; y < 2 * kHeight; ++y) {
+    memcpy(out + (size_t)y * 2u * kWidth * 4u,
+           my_lcd_get_buffer(lcd) + (size_t)y * my_lcd_get_stride(lcd),
+           2u * kWidth * 4u);
+  }
+  rgba_to_bgra_in_place(out, (size_t)4u * kWidth * kHeight);
+  ok = true;
+out:
+  if (win != NULL) my_widget_unref((my_widget_t*)win);
+  my_pal_unregister_vulkan_provider(pal);
+  my_pal_destroy(pal);
+  return ok;
+}
+
+TEST(vulkan_lcd_mount_scales_logical_damage_to_drawable_pixels) {
+  static uint8_t soft[4 * kWidth * kHeight * 4];
+  static uint8_t vk[4 * kWidth * kHeight * 4];
+  compare_result_t result;
+  ASSERT_TRUE(hidpi_render(false, soft));
+  ASSERT_TRUE(hidpi_render(true, vk));
+  result = compare_images(soft, vk, 2 * kWidth, 2 * kHeight);
+  ASSERT_TRUE(compare_ok(&result, 2 * kWidth, 2 * kHeight));
+}
+
 int main(void) {
   my_vgcanvas_t* probe;
   if (getenv("BREAK_MYUI_SKIP_VK_SENSITIVE") != NULL) {
@@ -799,6 +888,8 @@ int main(void) {
   RUN_TEST(vulkan_resize_while_a_readback_is_in_flight);
   RUN_TEST(vulkan_zero_wait_bound_converges_through_real_timeouts);
   RUN_TEST(vulkan_frames_composite_the_software_cursor_on_top);
+  RUN_TEST(vulkan_failed_lcd_copy_keeps_the_damage);
+  RUN_TEST(vulkan_lcd_mount_scales_logical_damage_to_drawable_pixels);
   printf("\n=== Results: %d passed, %d failed, %d total ===\n", g_test_pass,
          g_test_fail, g_test_count);
   return g_test_fail > 0 ? 1 : 0;

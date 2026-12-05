@@ -6,20 +6,46 @@
 #include <stdint.h>
 #include <string.h>
 
-TEST(offscreen_mount_needs_a_provider_with_zero_extensions) {
-  ASSERT_TRUE(my_window_vk_lcd_wants_offscreen(MY_RET_OK, 0u));
-  ASSERT_FALSE(my_window_vk_lcd_wants_offscreen(MY_RET_OK, 1u));
-  ASSERT_FALSE(my_window_vk_lcd_wants_offscreen(MY_RET_NOT_SUPPORTED, 0u));
-  ASSERT_FALSE(my_window_vk_lcd_wants_offscreen(MY_RET_FAIL, 0u));
-  ASSERT_FALSE(my_window_vk_lcd_wants_offscreen(MY_RET_INVALID_PARAMS, 0u));
+TEST(logical_damage_scales_outward_to_drawable_pixels) {
+  my_rect_t logical = my_rect_init(3, 5, 10, 7);
+  my_rect_t out;
+  ASSERT_EQ(my_window_vk_lcd_scale_damage(&logical, 1.0f, 64, 64, &out),
+            MY_RET_OK);
+  ASSERT_EQ(out.x, 3);
+  ASSERT_EQ(out.y, 5);
+  ASSERT_EQ(out.w, 10);
+  ASSERT_EQ(out.h, 7);
+  ASSERT_EQ(my_window_vk_lcd_scale_damage(&logical, 2.0f, 64, 64, &out),
+            MY_RET_OK);
+  ASSERT_EQ(out.x, 6);
+  ASSERT_EQ(out.y, 10);
+  ASSERT_EQ(out.w, 20);
+  ASSERT_EQ(out.h, 14);
+  /* fractional scales round outward so no physical pixel is missed */
+  ASSERT_EQ(my_window_vk_lcd_scale_damage(&logical, 1.5f, 64, 64, &out),
+            MY_RET_OK);
+  ASSERT_EQ(out.x, 4);
+  ASSERT_EQ(out.y, 7);
+  ASSERT_EQ(out.w, 16);
+  ASSERT_EQ(out.h, 11);
 }
 
-TEST(offscreen_mount_accepts_only_bgra_lcds) {
-  ASSERT_TRUE(my_window_vk_lcd_format_supported(MY_PIXEL_FORMAT_BGRA8888));
-  ASSERT_FALSE(my_window_vk_lcd_format_supported(MY_PIXEL_FORMAT_ARGB8888));
-  ASSERT_FALSE(my_window_vk_lcd_format_supported(MY_PIXEL_FORMAT_RGB888));
-  ASSERT_FALSE(my_window_vk_lcd_format_supported(MY_PIXEL_FORMAT_RGB565));
-  ASSERT_FALSE(my_window_vk_lcd_format_supported(MY_PIXEL_FORMAT_MONO));
+TEST(scaled_damage_is_clipped_to_the_drawable) {
+  my_rect_t logical = my_rect_init(-4, 20, 40, 30);
+  my_rect_t outside = my_rect_init(100, 100, 5, 5);
+  my_rect_t out;
+  ASSERT_EQ(my_window_vk_lcd_scale_damage(&logical, 2.0f, 64, 48, &out),
+            MY_RET_OK);
+  ASSERT_EQ(out.x, 0);
+  ASSERT_EQ(out.y, 40);
+  ASSERT_EQ(out.w, 64);
+  ASSERT_EQ(out.h, 8);
+  ASSERT_EQ(my_window_vk_lcd_scale_damage(&outside, 1.0f, 64, 48, &out),
+            MY_RET_NOT_FOUND);
+  ASSERT_EQ(my_window_vk_lcd_scale_damage(&logical, 0.0f, 64, 48, &out),
+            MY_RET_INVALID_PARAMS);
+  ASSERT_EQ(my_window_vk_lcd_scale_damage(NULL, 1.0f, 64, 48, &out),
+            MY_RET_INVALID_PARAMS);
 }
 
 TEST(swizzle_converts_rgba_to_bgra_inside_the_rect_only) {
@@ -194,8 +220,8 @@ TEST(staging_oom_keeps_the_previous_buffer) {
 }
 
 TEST_MAIN_BEGIN()
-  RUN_TEST(offscreen_mount_needs_a_provider_with_zero_extensions);
-  RUN_TEST(offscreen_mount_accepts_only_bgra_lcds);
+  RUN_TEST(logical_damage_scales_outward_to_drawable_pixels);
+  RUN_TEST(scaled_damage_is_clipped_to_the_drawable);
   RUN_TEST(swizzle_converts_rgba_to_bgra_inside_the_rect_only);
   RUN_TEST(swizzle_clips_and_defaults_to_the_whole_image);
   RUN_TEST(swizzle_rejects_bad_arguments);

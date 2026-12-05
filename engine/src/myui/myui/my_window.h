@@ -216,9 +216,12 @@ my_ret_t my_window_enable_gl(my_window_t* win);
  * (no native surface, e.g. QNX Screen) renders with the offscreen Vulkan
  * canvas and copies each frame's dirty bounds from its readback into the
  * window lcd, which the PAL presents (damage, buffer reuse and software
- * cursor stay the PAL's). If that canvas cannot be created (no ICD/device,
- * non-BGRA8888 lcd) the call logs one warning, keeps the current canvas and
- * returns MY_RET_NOT_SUPPORTED.
+ * cursor stay the PAL's); logical damage is scaled to drawable pixels. If
+ * that canvas cannot be created (no ICD/device, non-BGRA8888 lcd) the call
+ * logs one warning, keeps the current canvas and returns
+ * MY_RET_NOT_SUPPORTED. A device failure after mounting drops back to the
+ * software canvas once (one warning) and repaints the whole window; a GPU
+ * timeout keeps the submitted frame and posts it on a later paint.
  */
 my_ret_t my_window_enable_gpu(my_window_t* win, my_gpu_backend_t backend);
 /**

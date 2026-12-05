@@ -4,6 +4,7 @@
  */
 #include "myui/my_window_vk_lcd.h"
 
+#include <math.h>
 #include <stddef.h>
 
 bool my_window_vk_lcd_wants_offscreen(my_ret_t provider_result,
@@ -18,6 +19,32 @@ bool my_window_vk_lcd_format_supported(my_pixel_format_t format) {
 static bool vk_lcd_size_valid(int32_t width, int32_t height) {
   return width > 0 && height > 0 && width <= INT32_MAX / 4 &&
          (size_t)(uint32_t)height <= SIZE_MAX / ((size_t)(uint32_t)width * 4u);
+}
+
+my_ret_t my_window_vk_lcd_scale_damage(const my_rect_t* logical, float scale,
+                                       int32_t width, int32_t height,
+                                       my_rect_t* out) {
+  double x0, y0, x1, y1;
+  my_rect_t bounds;
+  my_rect_t scaled;
+  if (logical == NULL || out == NULL || !(scale > 0.0f) || width <= 0 ||
+      height <= 0) {
+    return MY_RET_INVALID_PARAMS;
+  }
+  x0 = floor((double)logical->x * scale);
+  y0 = floor((double)logical->y * scale);
+  x1 = ceil(((double)logical->x + (double)logical->w) * scale);
+  y1 = ceil(((double)logical->y + (double)logical->h) * scale);
+  if (x0 < 0.0) x0 = 0.0;
+  if (y0 < 0.0) y0 = 0.0;
+  if (x1 > (double)width) x1 = (double)width;
+  if (y1 > (double)height) y1 = (double)height;
+  if (x1 <= x0 || y1 <= y0) return MY_RET_NOT_FOUND;
+  bounds = my_rect_init(0, 0, width, height);
+  scaled = my_rect_init((int32_t)x0, (int32_t)y0, (int32_t)(x1 - x0),
+                        (int32_t)(y1 - y0));
+  if (!my_rect_intersect(&scaled, &bounds, out)) return MY_RET_NOT_FOUND;
+  return MY_RET_OK;
 }
 
 my_ret_t my_window_vk_lcd_copy_rgba_to_bgra(uint8_t* dst, uint32_t dst_stride,

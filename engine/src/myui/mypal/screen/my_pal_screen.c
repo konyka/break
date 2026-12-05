@@ -1616,8 +1616,8 @@ my_pal_t* my_pal_screen_create(const my_allocator_t* allocator) {
   vulkan_provider.release_context = screen_vulkan_provider_release;
   if (my_pal_register_vulkan_provider(&p->base, &vulkan_provider) !=
       MY_RET_OK) {
-    screen_pal_destroy(&p->base);
-    return NULL;
+    MY_LOGW("Screen PAL: Vulkan provider registration failed; "
+            "windows keep the software canvas");
   }
   return &p->base;
 }

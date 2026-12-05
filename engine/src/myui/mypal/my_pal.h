@@ -108,7 +108,15 @@ typedef struct my_pal_media_provider_t {
 
 #define MY_PAL_MEDIA_PROVIDER_ABI_VERSION 1u
 
-/** @brief Versioned optional Vulkan WSI extension provider. */
+/**
+ * @brief Versioned optional Vulkan WSI extension provider.
+ * get_instance_extensions reports the instance extensions a window's native
+ * surface needs. Reporting MY_RET_OK with count 0 is a distinct contract: the
+ * port has no Vulkan surface ("surfaceless"), and my_window_enable_gpu
+ * (MY_GPU_VULKAN) mounts the offscreen Vulkan canvas and presents its
+ * readback through the window lcd instead of calling vk_create_surface.
+ * No provider (MY_RET_NOT_SUPPORTED) keeps the legacy WSI extension set.
+ */
 typedef my_ret_t (*my_pal_vulkan_instance_extensions_fn)(
     void* context, my_pal_window_t* window, const char* const** names,
     uint32_t* count);

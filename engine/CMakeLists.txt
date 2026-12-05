@@ -4146,7 +4146,8 @@ endif()
         # so it carries the graphics label and skips (77) without one.
         if(MYUI_VULKAN_ENABLED)
             add_executable(test_mypal_screen_vulkan_sim
-                tests/test_mypal_screen_vulkan.c)
+                tests/test_mypal_screen_vulkan.c
+                src/myui/mypal/dummy/my_pal_dummy.c)
             target_include_directories(test_mypal_screen_vulkan_sim PRIVATE
                 ${TEST_INCLUDE_DIRS} ${CMAKE_CURRENT_SOURCE_DIR}/tests)
             target_compile_definitions(test_mypal_screen_vulkan_sim PRIVATE

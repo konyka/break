@@ -32,6 +32,14 @@ bool my_window_vk_lcd_wants_offscreen(my_ret_t provider_result,
 bool my_window_vk_lcd_format_supported(my_pixel_format_t format);
 
 /**
+ * @brief Map a logical damage rect to drawable pixels: scale, round outward,
+ * clip to width x height. MY_RET_NOT_FOUND when nothing remains.
+ */
+my_ret_t my_window_vk_lcd_scale_damage(const my_rect_t* logical, float scale,
+                                       int32_t width, int32_t height,
+                                       my_rect_t* out);
+
+/**
  * @brief Copy rect (clipped to width x height; NULL = whole image) from a
  * tightly packed R,G,B,A image into a B,G,R,A destination with dst_stride.
  */
@@ -50,5 +58,9 @@ my_ret_t my_window_vk_lcd_staging_reserve(const my_allocator_t* allocator,
 
 void my_window_vk_lcd_staging_release(const my_allocator_t* allocator,
                                       my_window_vk_lcd_staging_t* staging);
+
+/** @brief Test-only: make the next lcd copy of a mounted Vulkan canvas fail
+ * after its lcd frame began (process-wide, not thread-safe). */
+void my_window_test_fail_next_vk_lcd_copy(void);
 
 #endif /* MY_WINDOW_VK_LCD_H */
