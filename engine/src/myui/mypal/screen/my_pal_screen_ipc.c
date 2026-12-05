@@ -1,5 +1,7 @@
 #if defined(__APPLE__)
 #define _DARWIN_C_SOURCE 1
+#elif defined(__linux__)
+#define _GNU_SOURCE 1
 #else
 #undef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
@@ -233,13 +235,48 @@ static bool ipc_ime_payload_valid(const uint8_t* payload, size_t length,
   return cursor == 0;
 }
 
+/* Absolute, fits sun_path, and the parent is a real directory owned by the
+ * effective uid with no group/other permissions. */
 static bool ipc_path_valid(const char* path, size_t* out_length) {
+  char parent[sizeof(((struct sockaddr_un*)0)->sun_path)];
+  struct stat info;
+  const char* slash;
   size_t length;
   if (path == NULL || path[0] != '/') return false;
   length = strlen(path);
-  if (length >= sizeof(((struct sockaddr_un*)0)->sun_path)) return false;
+  if (length >= sizeof(parent)) return false;
+  slash = strrchr(path, '/');
+  if (slash[1] == '\0' || slash == path) return false;
+  memcpy(parent, path, (size_t)(slash - path));
+  parent[slash - path] = '\0';
+  if (lstat(parent, &info) != 0 || !S_ISDIR(info.st_mode) ||
+      info.st_uid != geteuid() || (info.st_mode & 077u) != 0u) {
+    return false;
+  }
   *out_length = length;
   return true;
+}
+
+/* Rejects a peer whose uid differs from ours where the OS reports it. */
+static bool ipc_peer_trusted(int fd) {
+#if defined(SO_PEERCRED) && defined(__linux__)
+  struct ucred credentials;
+  socklen_t size = (socklen_t)sizeof(credentials);
+  if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &credentials, &size) != 0 ||
+      size != (socklen_t)sizeof(credentials)) {
+    return false;
+  }
+  return credentials.uid == geteuid();
+#elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__) || \
+    defined(__OpenBSD__)
+  uid_t uid;
+  gid_t gid;
+  if (getpeereid(fd, &uid, &gid) != 0) return false;
+  return uid == geteuid();
+#else
+  (void)fd;
+  return true;
+#endif
 }
 
 static void ipc_fill_address(struct sockaddr_un* address, const char* path,
@@ -522,7 +559,7 @@ static void ipc_server_accept(my_pal_screen_ipc_server_t* server) {
       if (errno == EINTR) continue;
       return;
     }
-    if (!ipc_configure_fd(fd, true)) {
+    if (!ipc_configure_fd(fd, true) || !ipc_peer_trusted(fd)) {
       close(fd);
       continue;
     }
@@ -952,6 +989,7 @@ my_ret_t my_pal_screen_ipc_client_open(
       !ipc_client_connect(client->fd, socket_path, length,
                           ipc_now_ns() + (uint64_t)client->timeout_ms *
                                              IPC_NS_PER_MS) ||
+      !ipc_peer_trusted(client->fd) ||
       ipc_client_call_locked(client, IPC_HELLO, NULL, 0u, body, NULL) !=
           MY_RET_OK) {
     my_pal_screen_ipc_client_destroy(client);

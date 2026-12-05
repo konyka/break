@@ -56,6 +56,7 @@ typedef struct ipc_fixture_t {
 } ipc_fixture_t;
 
 static const char* g_program_path;
+static char g_private_dir[64];
 
 static uint64_t now_ms(void) {
   struct timespec now;
@@ -219,8 +220,41 @@ static bool wait_closed(int fd, int timeout_ms) {
 }
 
 static void socket_path(char* path, size_t capacity, const char* name) {
-  test_tmp(path, capacity, name);
+  int written = snprintf(path, capacity, "%s/%s", g_private_dir, name);
+  if (written < 0 || (size_t)written >= capacity) test_tmp_path_truncated();
   (void)unlink(path);
+}
+
+/* Best-effort cleanup of whatever a failed case left in the private dir. */
+static void remove_private_dir(void) {
+  static const char* leftovers[] = {"screen_ipc_socket", "screen_ipc_missing",
+                                    "screen_ipc_clobber",
+                                    "screen_ipc_clobber_target",
+                                    "screen_ipc_fake", "parent_link",
+                                    "parent/s"};
+  char path[128];
+  size_t i;
+  for (i = 0u; i < sizeof(leftovers) / sizeof(leftovers[0]); ++i) {
+    (void)snprintf(path, sizeof(path), "%s/%s", g_private_dir, leftovers[i]);
+    (void)unlink(path);
+  }
+  (void)snprintf(path, sizeof(path), "%s/parent", g_private_dir);
+  (void)chmod(path, 0700);
+  (void)rmdir(path);
+  (void)rmdir(path);
+  (void)snprintf(path, sizeof(path), "%s/screen_ipc_clobber", g_private_dir);
+  (void)rmdir(path);
+  (void)chmod(g_private_dir, 0700);
+  (void)rmdir(g_private_dir);
+}
+
+static bool private_dir_create(void) {
+  char base[48];
+  int written;
+  test_tmp(base, sizeof(base), "ipc");
+  written = snprintf(g_private_dir, sizeof(g_private_dir), "%s_XXXXXX", base);
+  if (written < 0 || (size_t)written >= sizeof(g_private_dir)) return false;
+  return mkdtemp(g_private_dir) != NULL;
 }
 
 static bool fixture_start(ipc_fixture_t* fixture,
@@ -294,7 +328,7 @@ TEST(socket_path_length_is_bounded_by_sun_path)
   my_pal_screen_ipc_server_t* server = NULL;
   my_pal_screen_ipc_client_t* client = NULL;
   size_t prefix_length;
-  test_tmp(prefix, sizeof(prefix), "ipc_len_");
+  socket_path(prefix, sizeof(prefix), "len_");
   prefix_length = strlen(prefix);
   ASSERT_TRUE(prefix_length + 2u < sizeof(longest));
   memcpy(longest, prefix, prefix_length);
@@ -314,6 +348,90 @@ TEST(socket_path_length_is_bounded_by_sun_path)
   my_pal_screen_ipc_client_destroy(client);
   my_pal_screen_ipc_server_destroy(server);
   ASSERT_EQ(access(longest, F_OK), -1);
+}
+
+static my_ret_t start_and_open(const char* path) {
+  my_pal_screen_ipc_server_t* server = NULL;
+  my_pal_screen_ipc_client_t* client = NULL;
+  my_ret_t start = my_pal_screen_ipc_server_start(NULL, path, &server);
+  my_ret_t open = my_pal_screen_ipc_client_open(NULL, path, &client);
+  my_pal_screen_ipc_client_destroy(client);
+  my_pal_screen_ipc_server_destroy(server);
+  if (start != open) return MY_RET_FAIL;
+  return start;
+}
+
+TEST(socket_parent_directory_must_be_private)
+{
+  ipc_fixture_t fixture;
+  my_pal_screen_ipc_client_t* client = NULL;
+  char dir[96];
+  char path[128];
+  char link_dir[96];
+  char link_path[128];
+  static const char* foreign_dirs[] = {"/var/cache/ldconfig", "/var/lib/private",
+                                       "/var/spool/cron", "/var/db/sudo"};
+  size_t i;
+  socket_path(dir, sizeof(dir), "parent");
+  (void)rmdir(dir);
+  ASSERT_EQ(mkdir(dir, 0700), 0);
+  (void)snprintf(path, sizeof(path), "%s/s", dir);
+  ASSERT_EQ(start_and_open(path), MY_RET_OK);
+  ASSERT_EQ(chmod(dir, 0770), 0);
+  ASSERT_EQ(start_and_open(path), MY_RET_INVALID_PARAMS);
+  ASSERT_EQ(chmod(dir, 0701), 0);
+  ASSERT_EQ(start_and_open(path), MY_RET_INVALID_PARAMS);
+  ASSERT_EQ(chmod(dir, 0750), 0);
+  ASSERT_EQ(start_and_open(path), MY_RET_INVALID_PARAMS);
+  ASSERT_EQ(chmod(dir, 0700), 0);
+  ASSERT_EQ(start_and_open("/tmp/break_ipc_shared_tmp_socket"),
+            MY_RET_INVALID_PARAMS);
+  ASSERT_EQ(access("/tmp/break_ipc_shared_tmp_socket", F_OK), -1);
+  ASSERT_EQ(start_and_open("/break_ipc_root_socket"), MY_RET_INVALID_PARAMS);
+
+  socket_path(link_dir, sizeof(link_dir), "parent_link");
+  (void)unlink(link_dir);
+  ASSERT_EQ(symlink(dir, link_dir), 0);
+  (void)snprintf(link_path, sizeof(link_path), "%s/s", link_dir);
+  ASSERT_EQ(start_and_open(link_path), MY_RET_INVALID_PARAMS);
+
+  ASSERT_TRUE(fixture_start(&fixture, NULL));
+  (void)snprintf(link_path, sizeof(link_path), "%s/via_link", link_dir);
+  ASSERT_EQ(unlink(link_dir), 0);
+  ASSERT_EQ(symlink(g_private_dir, link_dir), 0);
+  (void)snprintf(link_path, sizeof(link_path), "%s/screen_ipc_socket", link_dir);
+  ASSERT_EQ(my_pal_screen_ipc_client_open(NULL, link_path, &client),
+            MY_RET_INVALID_PARAMS);
+  ASSERT_TRUE(client == NULL);
+  ASSERT_EQ(chmod(g_private_dir, 0755), 0);
+  ASSERT_EQ(my_pal_screen_ipc_client_open(NULL, fixture.path, &client),
+            MY_RET_INVALID_PARAMS);
+  ASSERT_EQ(chmod(g_private_dir, 0700), 0);
+  ASSERT_EQ(my_pal_screen_ipc_client_open(NULL, fixture.path, &client), MY_RET_OK);
+  my_pal_screen_ipc_client_destroy(client);
+  fixture_stop(&fixture);
+  ASSERT_EQ(unlink(link_dir), 0);
+
+  if (geteuid() == 0) {
+    printf("(running as root: foreign-owner case not exercised) ");
+  } else {
+    bool foreign_checked = false;
+    for (i = 0u; i < sizeof(foreign_dirs) / sizeof(foreign_dirs[0]); ++i) {
+      struct stat info;
+      char foreign[128];
+      if (lstat(foreign_dirs[i], &info) != 0 || !S_ISDIR(info.st_mode) ||
+          info.st_uid == geteuid() || (info.st_mode & 077u) != 0u) {
+        continue;
+      }
+      (void)snprintf(foreign, sizeof(foreign), "%s/break_ipc", foreign_dirs[i]);
+      ASSERT_EQ(start_and_open(foreign), MY_RET_INVALID_PARAMS);
+      foreign_checked = true;
+      printf("(foreign owner: %s) ", foreign_dirs[i]);
+      break;
+    }
+    if (!foreign_checked) printf("(no foreign-owned 0700 directory found) ");
+  }
+  ASSERT_EQ(rmdir(dir), 0);
 }
 
 TEST(socket_is_owner_only_and_unlinked_on_shutdown)
@@ -1351,9 +1469,14 @@ int main(int argc, char** argv) {
   }
   g_program_path = argv[0];
   (void)signal(SIGPIPE, SIG_DFL);
+  if (!private_dir_create()) {
+    printf("FAIL: mkdtemp private socket directory\n");
+    return 1;
+  }
   printf("=== Running Tests ===\n");
   RUN_TEST(api_rejects_invalid_arguments_and_unknown_endpoint);
   RUN_TEST(socket_path_length_is_bounded_by_sun_path);
+  RUN_TEST(socket_parent_directory_must_be_private);
   RUN_TEST(socket_is_owner_only_and_unlinked_on_shutdown);
   RUN_TEST(start_refuses_to_clobber_non_socket_or_live_paths);
   RUN_TEST(clipboard_round_trip_boundaries_and_utf8);
@@ -1371,6 +1494,7 @@ int main(int argc, char** argv) {
   RUN_TEST(client_rejects_malformed_server_responses);
   RUN_TEST(client_call_deadline_survives_eintr_and_stalled_server);
   RUN_TEST(shutdown_reclaims_clients_paths_and_allocations);
+  remove_private_dir();
   printf("\n=== Results: %d passed, %d failed, %d total ===\n",
          g_test_pass, g_test_fail, g_test_count);
   return g_test_fail > 0 ? 1 : 0;

@@ -7,11 +7,17 @@
  * authentication or confidentiality promise. The Screen PAL does not use it; its
  * clipboard stays process-local and it has no native IME.
  *
- * The socket path must be absolute and shorter than sockaddr_un.sun_path. The
- * server chmods the socket to 0600 before listen() (OSes that ignore socket
- * file permissions need a 0700 parent directory), refuses an existing
- * non-socket path or a live socket, reclaims a stale socket owned by the
- * caller, and unlinks the path on destroy only while it is still its socket.
+ * The caller must supply a private directory: the socket path must be
+ * absolute, shorter than sockaddr_un.sun_path, and its parent must be a real
+ * directory (not a symlink) owned by the effective uid with no group or other
+ * permissions (e.g. a mkdtemp() directory). Server start and client open both
+ * return INVALID_PARAMS otherwise. The server chmods the socket to 0600 before
+ * listen(), refuses an existing non-socket path or a live socket, reclaims a
+ * stale socket owned by the caller, and unlinks the path on destroy only
+ * while it is still its socket. Where the OS reports peer credentials
+ * (SO_PEERCRED on Linux, getpeereid on Apple/BSD) both ends also reject a
+ * peer with a different uid. Every process running as the same uid is
+ * trusted: it can read and replace the clipboard and send IME events.
  *
  * Messages carry at most MY_PAL_SCREEN_IPC_MAX_TEXT_BYTES of UTF-8 text and are
  * validated in both directions; a peer that sends an invalid frame, stalls a
