@@ -326,3 +326,14 @@ MSVC 没有链接期 wrap，因此新增仅在 `WIN32` 注册的 `test_platform_
 - 原生 RED：验证分支 `win32-findnext-fault-validation` 上临时提交一个变异，把 `platform_dir_next` 与 `platform_list_dir` 的所有 `FindNextFileA` 失败都当作结束。CI run `47534414832` 的 Windows + Clang (headless) lane 实际 FAIL，失败项正好是用例 1、4、5（`status != PLATFORM_DIR_STATUS_ERROR`、`ok is true`、`counts.enum_errors != 1`），用例 2、3 通过。该次 run 随后取消，变异提交从验证分支删除，没有进入正式分支。
 - 原生 GREEN：去掉变异后的 CI run `47535702896` 为 24 success、3 skipped、1 failure。Windows MSVC/Clang/Clang ASan/MinGW headless 与 win32 native surface 均 success。唯一失败是 Linux + GCC (TSan) 的 `test_mypal_screen_cursor_sim` 用例 `cursor_posts_are_spaced_and_late_motion_still_lands`，与本改动无关：master 上的 run `47534029651` 同一 lane、同一断言（`first != 1`）已失败过；本机把测试与 3 个忙循环绑在同一 CPU 上可 30/30 复现，该时序问题单独修复。
 - 本机普通全套 536 项 0 失败（4 个既有 SKIP）；新测试只在 Windows 注册。
+
+## Windows 逐项结果证据（2026-12-06）
+
+前文多处记录“`test_packer_windows_file_symlink` 实测为 PASS 还是权限 SKIP 无法区分”，因为 CI 只输出失败项。一次性证据分支 `win-evidence-validation` 只在 Windows Clang 与 Clang ASan 两条 headless lane 的 ctest 之后追加 `grep -E "test_packer|test_pak_|test_platform_fs"`（该提交不进入主线，分支已删除）。run `47540855284` 中五条 Windows lane 全部 success，逐项结果：
+
+| lane | job | 结果 |
+|---|---|---|
+| Windows + Clang (headless) | `145738571244` | `test_packer_roundtrip`、`test_packer_windows_file_symlink`、`test_pak_tools_fail_closed`、`test_pak_tree`、`test_platform_fs_write`、`test_platform_fs_win32_faults` 均 **Passed** |
+| Windows + Clang ASan (headless) | `145738570998` | 同上 6 项均 **Passed** |
+
+因此在 GitHub Windows runner 上，文件符号链接合同是**实际 PASS**，不是权限 SKIP。MSVC 与 MinGW lane 使用另一段 ctest 脚本，本次没有追加逐项输出，那两条 lane 仍只能确认“没有 FAIL”。
