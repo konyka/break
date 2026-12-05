@@ -21,6 +21,7 @@
 #define SCREEN_WAKE_COOKIE 0x51554e58
 #define SCREEN_BUFFER_SLOT_COUNT 2u
 #define SCREEN_DRAIN_BATCH 256u
+#define SCREEN_CURSOR_RETRY_MS 16u
 
 typedef struct my_screen_window_t my_screen_window_t;
 
@@ -57,6 +58,8 @@ struct my_screen_window_t {
   int32_t pointer_y;
   bool ime_enabled;
   bool has_pointer_position;
+  /* The software cursor changed but no post has shown it yet. */
+  bool cursor_dirty;
   bool buffer_replace_failed;
   bool destroy_requested;
 };
@@ -443,6 +446,7 @@ static my_ret_t screen_lcd_present(my_screen_lcd_t* x, my_rect_t app_damage,
     }
     x->posted_cursor = cursor;
     x->posted = w->cursor;
+    w->cursor_dirty = false;
     x->has_unposted = false;
     x->post_count++;
     x->buffer_acquired = false;
@@ -468,18 +472,22 @@ static bool screen_cursor_unchanged(const my_screen_lcd_t* x,
          now->y == x->posted.y;
 }
 
-/* Presents a cursor-only change between application frames. Skipped before
- * the first application frame, inside a frame (its end includes the cursor)
- * or while no buffer is free; the next present then covers the old and new
- * cursor rects. */
+/* Presents a pending cursor-only change between application frames. Before
+ * the first application frame, after a failed buffer replacement or when the
+ * display already matches there is nothing to post; inside a frame its end
+ * includes the cursor. When no buffer is free or the post fails the window
+ * stays cursor_dirty and the run loop retries. */
 static void screen_lcd_refresh_cursor(my_screen_lcd_t* x) {
   my_screen_window_t* w = x->window;
   my_rect_t cursor = my_screen_cursor_rect(&w->cursor, w->width, w->height);
   my_rect_t pending = my_rect_init(0, 0, 0, 0);
-  if (!x->presented || x->in_frame || w->buffer_replace_failed ||
-      screen_cursor_unchanged(x, &cursor) || screen_lcd_ready(x) != MY_RET_OK) {
+  if (x->in_frame) return;
+  if (!x->presented || w->buffer_replace_failed ||
+      screen_cursor_unchanged(x, &cursor)) {
+    w->cursor_dirty = false;
     return;
   }
+  if (screen_lcd_ready(x) != MY_RET_OK) return;
   if (x->has_unposted) pending = x->unposted;
   (void)screen_lcd_present(x, pending, false);
 }
@@ -568,9 +576,24 @@ static my_ret_t screen_win_set_name(my_screen_window_t* w, const char* title) {
 }
 
 static void screen_win_refresh_cursor(my_screen_window_t* w) {
+  w->cursor_dirty = true;
   if (w->lcd != NULL && !w->destroy_requested) {
     screen_lcd_refresh_cursor(w->lcd);
   }
+}
+
+/* Retries every pending cursor post; returns whether any is still pending. */
+static bool screen_pal_retry_cursors(my_screen_pal_t* p) {
+  my_screen_window_t* w;
+  bool pending = false;
+  for (w = p->windows; w != NULL; w = w->next) {
+    if (!w->cursor_dirty) continue;
+    if (w->lcd != NULL && !w->destroy_requested) {
+      screen_lcd_refresh_cursor(w->lcd);
+    }
+    if (w->cursor_dirty) pending = true;
+  }
+  return pending;
 }
 
 /* Without the opt-in software cursor this port has no cursor control, so
@@ -1341,6 +1364,9 @@ static my_ret_t screen_loop_run(my_pal_main_loop_t* loop) {
     (void)my_timer_manager_fire(l->timers);
     if (atomic_load_explicit(&l->quit, memory_order_acquire)) break;
     due = my_timer_manager_due_in_ms(l->timers);
+    if (screen_pal_retry_cursors(l->pal) && due > SCREEN_CURSOR_RETRY_MS) {
+      due = SCREEN_CURSOR_RETRY_MS;
+    }
     timeout = pending ? 0u
                       : due == UINT32_MAX ? UINT64_MAX
                                           : (uint64_t)due * 1000000u;
