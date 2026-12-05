@@ -1,6 +1,6 @@
 /* Shared PAK traversal contract tests: recursion, tool-level dot filtering,
  * native link policy, special files, exact 1024-byte path capacity, and
- * PATH/OPEN/ENUM callbacks. Linux wraps readdir for one-shot fault injection;
+ * PATH/OPEN/ENUM/STAT callbacks. Linux wraps readdir for one-shot fault injection;
  * all non-injected calls use the real PAL and libc implementation. */
 #if !defined(_WIN32)
 #define _DEFAULT_SOURCE
@@ -338,6 +338,34 @@ TEST(walk_accepts_1023_byte_file_path_and_rejects_1024) {
 }
 #endif
 
+#if !defined(_WIN32)
+TEST(walk_reports_unclassifiable_entry_and_continues) {
+    char root[512];
+    test_tmp(root, sizeof(root), "pak_tree_stat");
+    ASSERT_TRUE(mk_dir(root));
+    char file[600], dangling[600];
+    join2(file, sizeof(file), root, "file.bin");
+    join2(dangling, sizeof(dangling), root, "dangling");
+    ASSERT_TRUE(put_file(file, "payload"));
+    ASSERT_EQ(symlink("absent-target", dangling), 0);
+
+    WalkCapture capture;
+    memset(&capture, 0, sizeof(capture));
+    pak_tree_walk(root, "", capture_file, capture_error, &capture);
+    ASSERT_FALSE(capture.overflow);
+    ASSERT_EQ(capture.file_count, 1u);
+    ASSERT_STR_EQ(capture.files[0], "file.bin");
+    ASSERT_EQ(capture.error_count, 1u);
+    ASSERT_EQ(capture.errors[0].kind, PAK_TREE_ERROR_STAT);
+    ASSERT_STR_EQ(capture.errors[0].operation, "classify");
+    ASSERT_STR_EQ(capture.errors[0].path, dangling);
+
+    ASSERT_EQ(remove(dangling), 0);
+    ASSERT_EQ(remove(file), 0);
+    ASSERT_TRUE(TEST_RMDIR(root) == 0);
+}
+#endif
+
 #if defined(PAK_TREE_TEST_WRAP_FS)
 TEST(walk_reports_enum_error_then_real_reader_still_works) {
     char root[512];
@@ -377,6 +405,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(walk_path_capacity_includes_nul);
 #if !defined(_WIN32)
     RUN_TEST(walk_accepts_1023_byte_file_path_and_rejects_1024);
+    RUN_TEST(walk_reports_unclassifiable_entry_and_continues);
 #endif
 #if defined(PAK_TREE_TEST_WRAP_FS)
     RUN_TEST(walk_reports_enum_error_then_real_reader_still_works);

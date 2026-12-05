@@ -105,17 +105,25 @@ static void verify_walk_error(PakTreeErrorKind kind, const char *operation,
                               const char *path, void *user) {
     VerifyWalk *walk = (VerifyWalk *)user;
     (void)operation;
-    if (kind == PAK_TREE_ERROR_OPEN) {
+    switch (kind) {
+    case PAK_TREE_ERROR_OPEN:
         fprintf(stderr, "FAIL: cannot scan '%s'\n", path);
-        walk->all_ok = 0;
-    } else if (kind == PAK_TREE_ERROR_PATH) {
+        break;
+    case PAK_TREE_ERROR_PATH:
         fprintf(stderr, "FAIL: path too long under '%s'\n", path);
-        walk->all_ok = 0;
+        break;
+    case PAK_TREE_ERROR_ENUM:
+        fprintf(stderr, "FAIL: cannot enumerate '%s'\n", path);
+        break;
+    case PAK_TREE_ERROR_STAT:
+        fprintf(stderr, "FAIL: cannot classify '%s'\n", path);
+        break;
     }
+    walk->all_ok = 0;
 }
 
-/* Shared traversal keeps historical error policy: OPEN/PATH and file compare
- * failures propagate, while ENUM and path classification failures do not. */
+/* Every traversal failure (OPEN, PATH, ENUM, STAT) and every file compare
+ * failure makes verification fail. */
 static int verify_dir(VFS *vfs, const char *base_dir, const char *rel_prefix) {
     VerifyWalk walk = { vfs, 1 };
     pak_tree_walk(base_dir, rel_prefix, verify_walk_file, verify_walk_error, &walk);

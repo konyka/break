@@ -276,3 +276,31 @@ macOS 根因来自 CI 报错位置与 macOS `/tmp` 布局的推断；本机无�
 | macOS Cocoa + MoltenVK (Clang) | `145180199340` | success |
 
 Windows headless lane 运行 `ctest -LE "graphics|gpu|audio_device"`，包含 `test_platform_fs_write`、`test_pak_tree`、`test_packer_roundtrip`、`test_packer_write_failure` 和原生专用 `test_packer_windows_file_symlink`。CI 只输出失败项，收据也不含逐项结果，所以 **`test_packer_windows_file_symlink` 是实际 PASS 还是权限 SKIP 无法从本次证据区分**；可以确认的是它没有 FAIL。Win32 `FindNextFileA` 非结束错误的动态故障注入仍为 NOT RUN。4GiB 总偏移和 OPEN/ENUM/stat 进一步 fail-closed 两项限制保持不变。
+
+## 遍历与大小失败全部 fail-closed，4GiB 动态覆盖（2026-12-05）
+
+本节取代上文“packer / verify 错误语义”中的“静默跳过 / 不传播”条目，以及原生 CI 一节末尾“4GiB 总偏移和 OPEN/ENUM/stat 进一步 fail-closed 两项限制保持不变”的说法。
+
+### 新行为
+
+- `pak_tree`：新增 `PAK_TREE_ERROR_STAT`。条目无法分类（`platform_path_kind` 返回 ERROR，例如悬空链接或 `stat` 失败）时，以 operation `classify` 和完整条目路径回调，然后继续遍历。POSIX FIFO 等 special file（OTHER）保持静默忽略。
+- packer：PATH、OPEN、ENUM、STAT 回调一律设置 `g_path_error`，main 在打开输出前 abort。以下情况也由 WARN 改为 ERROR 并 abort：命令行输入不存在或不可访问、输入既非普通文件也非目录、`platform_file_size` 查询失败、单个文件超过 4GiB、名字表溢出。已有输出保持原样，不留 `.tmp*`。
+- verify_pak：PATH、OPEN、ENUM、STAT 回调一律使 `all_ok=0`，并输出 `FAIL: cannot enumerate` / `FAIL: cannot classify` 等诊断。
+
+### 测试
+
+- `test_pak_tree` 新增 `walk_reports_unclassifiable_entry_and_continues`（POSIX）：悬空链接产生 1 个 STAT 回调，同目录普通文件仍被遍历。去掉 `pak_tree.c` 的新分支时实际 RED：`capture.error_count != 1u`（5 passed、1 failed）。
+- 新增 `test_pak_tools_fail_closed`（`engine/tests/test_pak_tools_fail_closed.cmake`），所有平台注册。每个拒绝场景都断言非零退出、stderr 含对应路径或诊断、预置 `OLD` 输出逐字节不变、无 `.tmp*` 残留：
+  - 缺失的命令行输入（全平台）。
+  - 悬空链接：packer 拒绝、verify 失败；FIFO 仍被两者忽略（POSIX）。
+  - `chmod 000` 子目录的 OPEN 失败：packer 拒绝、verify 失败（原生 POSIX 且非 root；root 下记 NOT RUN）。
+  - readdir 中途 EIO 的 ENUM 失败：packer 拒绝、verify 失败；输入分类成功但随后大小查询 `stat` 失败：packer 拒绝。这两项使用仅测试构建的 `packer_fault_test` / `verify_pak_fault_test`，它们与正式工具源文件相同，额外链接 `engine/tests/pak_tool_fault_shim.c` 并以 `-Wl,--wrap=readdir,--wrap=stat` 注入故障；每次注入向 stderr 打印 `PAK_TOOL_FAULT_INJECTED`，测试先确认标记出现，防止“故障没发生却通过”。只在 Linux GNU/Clang 非交叉构建注册，正式 `packer` / `verify_pak` 不含 shim。
+  - 4GiB 上限：用稀疏文件（`dd if=/dev/null bs=1 seek=N`，Linux 与 macOS 通用）构造单个 4GiB 文件以及 3×2GiB 的总量。前者在旧实现上 WARN 后跳过并成功打出 1 项（实际 RED），现在 abort；后者旧实现已 abort，现在加入动态覆盖。两种情况都在打开输出之前失败，不写任何 payload。先用 2GiB 探针确认文件系统支持稀疏文件（`du` 小于 1MiB），否则记 NOT RUN。
+- 实现前对旧工具逐项实测的 RED：缺失输入、悬空链接（packer 与 verify）、`chmod 000` 目录（packer）、ENUM（verify 仍报 “All files verified successfully!”）、大小查询失败、单文件超 4GiB 均错误地返回成功。`chmod 000` 下的旧 verify 与 ENUM 下的旧 packer 本就失败（后者只因目录为空而报 “no files to pack”）。
+
+### 验证
+
+- Linux 普通 Debug 构建：focused `pak_tree|packer|pak_tools|platform_fs` 5/5 PASS，`test_pak_tools_fail_closed` 中 11 个场景全部为 RUN。
+- ASan+UBSan（GCC，`-fno-sanitize-recover=undefined`）focused 5/5 PASS。
+- `zig cc -target x86_64-windows-gnu -std=c11 -Wall -Wextra -Werror` 编译 `packer.c`、`verify_pak.c`、`pak_tree.c` 通过（COMPILED）。
+- Windows 上 `test_pak_tools_fail_closed` 只运行“缺失输入”场景，其余记 NOT RUN；Win32 `FindNextFileA` 动态故障注入仍为 NOT RUN。

@@ -87,10 +87,16 @@ static void add_file(const char *rel_path, const char *abs_path) {
     }
 
     u64 sz;
-    if (!platform_file_size(abs_path, &sz)) return;
+    if (!platform_file_size(abs_path, &sz)) {
+        fprintf(stderr, "ERROR: cannot query file size for '%s'\n", abs_path);
+        g_path_error = 1;
+        return;
+    }
 
     if (sz > 0xFFFFFFFFull) {
-        fprintf(stderr, "WARN: '%s' exceeds 4 GB limit, skipping\n", abs_path);
+        fprintf(stderr, "ERROR: '%s' exceeds 4 GB limit (PAK format uses u32 sizes)\n",
+                abs_path);
+        g_path_error = 1;
         return;
     }
 
@@ -98,7 +104,8 @@ static void add_file(const char *rel_path, const char *abs_path) {
     /* R105-2: Bounds-check g_names to prevent buffer overflow when
      * relative paths exceed MAX_PATH_LEN or total name data exceeds buffer. */
     if (g_name_size + name_len > MAX_ENTRIES * MAX_PATH_LEN) {
-        fprintf(stderr, "WARN: name buffer full, skipping '%s'\n", rel_path);
+        fprintf(stderr, "ERROR: name buffer full at '%s'\n", rel_path);
+        g_path_error = 1;
         return;
     }
 
@@ -120,15 +127,27 @@ static void scan_file(const char *rel_path, const char *abs_path, void *user) {
     add_file(rel_path, abs_path);
 }
 
+/* Every traversal failure aborts the run: a pak built from a partial or
+ * misclassified tree would silently miss content. */
 static void scan_error(PakTreeErrorKind kind, const char *operation,
                        const char *path, void *user) {
-    (void)path;
     (void)user;
-    if (kind == PAK_TREE_ERROR_PATH) {
+    switch (kind) {
+    case PAK_TREE_ERROR_PATH:
         fprintf(stderr, "ERROR: %s path exceeds 1023 bytes (truncation would corrupt the pak)\n",
                 operation);
-        g_path_error = 1;
+        break;
+    case PAK_TREE_ERROR_OPEN:
+        fprintf(stderr, "ERROR: cannot open directory '%s'\n", path);
+        break;
+    case PAK_TREE_ERROR_ENUM:
+        fprintf(stderr, "ERROR: cannot enumerate directory '%s'\n", path);
+        break;
+    case PAK_TREE_ERROR_STAT:
+        fprintf(stderr, "ERROR: cannot classify '%s'\n", path);
+        break;
     }
+    g_path_error = 1;
 }
 
 static void scan_dir(const char *base_dir, const char *rel_prefix) {
@@ -243,16 +262,21 @@ int main(int argc, char **argv) {
         } else if (input_kind == PLATFORM_PATH_KIND_REGULAR) {
             const char *name = basename_of(argv[i]);
             add_file(name, argv[i]);
+        } else if (input_kind == PLATFORM_PATH_KIND_ERROR) {
+            fprintf(stderr, "ERROR: input '%s' not found or not accessible\n", argv[i]);
+            g_path_error = 1;
         } else {
-            fprintf(stderr, "WARN: skipping '%s' (not found)\n", argv[i]);
+            fprintf(stderr, "ERROR: input '%s' is not a regular file or directory\n",
+                    argv[i]);
+            g_path_error = 1;
         }
     }
 
-    /* R428: any path truncation, duplicate name or entry overflow during
-     * scanning means the pak would be incomplete or corrupt — abort instead
-     * of writing it. */
+    /* R428: any input, traversal, size, path, duplicate-name or overflow
+     * error during scanning means the pak would be incomplete or corrupt —
+     * abort instead of writing it. */
     if (g_path_error) {
-        fprintf(stderr, "ERROR: aborting due to path truncation errors above\n");
+        fprintf(stderr, "ERROR: aborting due to input errors above\n");
         return 1;
     }
 
