@@ -167,6 +167,7 @@ PAL：`engine/src/platform/platform_dynamic.{h,c}`。管理器：`engine/src/sys
 - `test_break_cvar` 18 例、`test_break_console` 18 例、`test_editor_shell` 201 例（新增 8 例与 1 处 zh-CN 断言），`test_core_app_target_contract` 新增控制台进程用例，`test_break_console_target_contract`、`test_break_system_target_contract` 更新。
 - 审查发现的 16 项问题都先写失败测试再修复；纯测试强度项用临时变异证明有效（变异未提交）。
 - 本机 Linux：普通 Debug 全量 538/538（4 个既有 SKIP）；`BREAK_ENABLE_SNOWFLAKE=ON` + `CORE_APP_ENABLE_NETWORK=ON` 树的相关子集 108/108；`BREAK_ENABLE_CRYPTO=OFF` 下 `break_console` 及其测试通过；ASan+UBSan 下三个测试与 `core_app` 手动运行无报告；libFuzzer 对执行器、exec 与补全跑 80 秒（约 338 万输入）无崩溃。
+- 原生 CI：一次性验证分支 `system-console-validation` 的 run `47580582604` 为 **25 success、3 skipped、0 failure**（skipped 为 D3D12 GPU runtime、Steam Deck 实机 GPU、Proton 参考 lane），Windows MSVC/Clang/Clang ASan/MinGW 与 macOS lane 均 success。CI 中 Snowflake lane 无凭证，网络树只在本机运行。
 - `zig cc -target x86_64-windows-gnu -Werror` 编译 `break_cvar.c`、`break_console.c`、`core_app/main.c`、编辑器两个源文件通过（COMPILED）；Windows 上的 `_fullpath`/`_stricmp` 路径未运行（NOT RUN）。
 
 ### 不在范围
