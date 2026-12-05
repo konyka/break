@@ -310,3 +310,12 @@ exit 0；**8 PASS、0 SKIP、0 FAIL、0 Not Run**，总测试时间 149.08 秒�
 - 由 `af21adc8`、`436170da`、`0218aad9`、`f7322365` 与评审修复 `0942a99b`、`4f37d666` 重实现，以普通 merge 合入 `master`；显式 `my_window_enable_gpu(MY_GPU_VULKAN)`，无设备或运行期设备丢失时回退软件画布。
 - 证据：本地 normal 全量 535/535（4 个既有 SKIP），宿主三驱动真实 Vulkan 像素比对与 Khronos 同步验证 0 冒险；原生 CI run `47522269079` 25 success、3 skipped、0 failure。
 - 已知限制：回读仍拷贝整帧；GPU 画布在缩放≠1 时路径填充错误的既有缺陷已于 2026-12-05 修复（`docs/qnx_compat.md` §17.9）；真实 QNX Vulkan ICD 与真实设备丢失 NOT RUN。
+
+## QNX 当前汇总（2026-12-05，主线 `19f08b14`）
+
+上面按日期追加的各节是当时的状态快照，其中“仍 PLANNED”的说法已被后续合入取代；当前能力与证据以 `docs/qnx_compat.md` §0 为准。
+
+- **已在主线重实现并经原生 CI 验证**：P5、P6、P6b、P7、P8 引擎侧、P9a 软件光标、P9b 剪贴板/IME 测试服务、P9c 离屏 Vulkan canvas→Screen LCD、P10 能力矩阵，以及 GPU canvas 路径填充缩放修复。证据等级为 HOST SIM / COMPILED，没有一项是当前主线的 TARGET。
+- **DEFERRED**：原生 Screen pointer session 光标（假 SDK 未建模，无法如实测试）。
+- **BLOCKED（缺外部条件）**：GLES/ANGLE（需 ANGLE 源码与 QNX EGL）、QNX TLS/ASan 兼容层（依赖 QNX 8.0 x86_64 私有 TLS ABI，源码以 `#error` 限定该平台）、AArch64 QEMU 与部署脚本、shaderc/SwiftShader/ANGLE 固定版本可重放构建、当前主线的 SDP 交叉编译与目标机收据（§0.1）。本机没有 QNX SDP、QNX 目标机或 ANGLE 源码。
+- `origin/feat/qnx-compat` 继续保留：其中 BLOCKED 项的历史实现仍是唯一参考，取得 SDP 与目标机后需要据此重实现。
