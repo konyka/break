@@ -671,6 +671,10 @@ BreakCVarRegistry *break_console_cvars(BreakConsole *console) {
     return console ? console->cvars : NULL;
 }
 
+u32 break_console_command_count(const BreakConsole *console) {
+    return console ? console->command_count : 0u;
+}
+
 void break_console_set_allow_cheat(BreakConsole *console, bool allow) {
     if (console) console->allow_cheat = allow;
 }

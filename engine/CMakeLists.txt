@@ -1955,7 +1955,7 @@ target_include_directories(core_app_network PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/s
 set_property(TARGET core_app_runtime PROPERTY C_STANDARD 11)
 target_include_directories(core_app_runtime PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(core_app_runtime PUBLIC
-    engine break_kernel break_ai break_flow break_lua break_kernel_lua runtime_core)
+    engine break_kernel break_ai break_flow break_lua break_kernel_lua runtime_core break_console)
 add_executable(core_app apps/core_app/main.c apps/core_app/core_app_gpu.c
     apps/core_app/core_app_mesh.c)
 target_link_libraries(core_app PRIVATE core_app_runtime core_app_network m)
@@ -2516,7 +2516,7 @@ target_include_directories(editor PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/myui
     ${CMAKE_CURRENT_SOURCE_DIR}/external
 )
-target_link_libraries(editor PRIVATE break_editor break_lua break_myui engine m)
+target_link_libraries(editor PRIVATE break_editor break_lua break_myui break_console engine m)
 if(BREAK_ENABLE_SNOWFLAKE)
     target_link_libraries(editor PRIVATE break_net)
 else()
@@ -8570,6 +8570,7 @@ endif()
     add_test(NAME test_break_console_target_contract
         COMMAND ${CMAKE_COMMAND}
             -DENGINE_CMAKE=${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt
+            -DREQUIRE_CONSUMERS=ON
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_break_console_target_contract.cmake)
     set_tests_properties(test_break_console_target_contract PROPERTIES
         LABELS "headless;system;platform_contract")
@@ -10506,7 +10507,7 @@ if(NOT "${_core_app_runtime_sources}" STREQUAL "${_core_app_runtime_expected_sou
 endif()
 get_target_property(_core_app_runtime_links core_app_runtime LINK_LIBRARIES)
 set(_core_app_runtime_expected
-    "engine;break_kernel;break_ai;break_flow;break_lua;break_kernel_lua;runtime_core")
+    "engine;break_kernel;break_ai;break_flow;break_lua;break_kernel_lua;runtime_core;break_console")
 if(NOT "${_core_app_runtime_links}" STREQUAL "${_core_app_runtime_expected}")
     message(FATAL_ERROR "core_app_runtime LINK_LIBRARIES changed: ${_core_app_runtime_links}")
 endif()

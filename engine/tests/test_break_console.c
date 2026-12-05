@@ -85,6 +85,7 @@ TEST(register_rejects_duplicates_cvar_names_and_overflow) {
         else break;
     }
     ASSERT_EQ(registered, BREAK_CONSOLE_MAX_COMMANDS - 7u); /* 6 built-ins + do.it */
+    ASSERT_EQ(break_console_command_count(c), BREAK_CONSOLE_MAX_COMMANDS);
     snprintf(name, sizeof(name), "overflow");
     d.name = name;
     ASSERT_EQ(break_console_register(c, &d), BREAK_CONSOLE_OVERLOAD);
@@ -178,6 +179,8 @@ TEST(find_help_echo_builtins) {
     OutputLog out = {0};
     BreakCVarRegistry *r = make_cvars();
     BreakConsole *c = break_console_create(r, capture, &out);
+    ASSERT_EQ(break_console_command_count(c), 6u);
+    ASSERT_EQ(break_console_command_count(NULL), 0u);
     ASSERT_EQ(break_console_execute(c, "find app."), BREAK_CONSOLE_OK);
     ASSERT_TRUE(log_has(&out, "app.label = x"));
     ASSERT_TRUE(log_has(&out, "app.speed = 3"));

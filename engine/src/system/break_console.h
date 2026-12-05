@@ -50,6 +50,8 @@ BreakConsole *break_console_create(BreakCVarRegistry *cvars, BreakConsoleOutputF
                                    void *output_user);
 void break_console_destroy(BreakConsole *console);
 BreakCVarRegistry *break_console_cvars(BreakConsole *console);
+/* Registered commands, built-ins included; 0 for NULL. */
+u32 break_console_command_count(const BreakConsole *console);
 /* Default false. Gates CHEAT commands and CHEAT CVars. */
 void break_console_set_allow_cheat(BreakConsole *console, bool allow);
 
