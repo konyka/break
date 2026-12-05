@@ -3105,6 +3105,48 @@ if(ENGINE_BUILD_TESTS)
             SKIP_REGULAR_EXPRESSION "PACKER_WINDOWS_FILE_SYMLINK_PRIVILEGE_SKIP")
     endif()
 
+    set(_pak_tools_fault_args "")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang"
+       AND NOT CMAKE_CROSSCOMPILING)
+        # Test-only copies of the tools with readdir/stat fault injection;
+        # the production packer and verify_pak stay unwrapped.
+        foreach(_pak_tool packer verify_pak)
+            get_target_property(_pak_tool_sources ${_pak_tool} SOURCES)
+            add_executable(${_pak_tool}_fault_test ${_pak_tool_sources}
+                tests/pak_tool_fault_shim.c)
+            foreach(_pak_tool_property INCLUDE_DIRECTORIES COMPILE_DEFINITIONS
+                    COMPILE_OPTIONS)
+                get_target_property(_pak_tool_value ${_pak_tool} ${_pak_tool_property})
+                if(_pak_tool_value)
+                    set_property(TARGET ${_pak_tool}_fault_test
+                        PROPERTY ${_pak_tool_property} ${_pak_tool_value})
+                endif()
+            endforeach()
+            target_link_options(${_pak_tool}_fault_test PRIVATE
+                "-Wl,--wrap=readdir" "-Wl,--wrap=readdir64"
+                "-Wl,--wrap=stat" "-Wl,--wrap=stat64")
+        endforeach()
+        set(_pak_tools_fault_args
+            -DPACKER_FAULT=$<TARGET_FILE:packer_fault_test>
+            -DVERIFY_FAULT=$<TARGET_FILE:verify_pak_fault_test>)
+    endif()
+    set(_pak_tools_native_posix OFF)
+    if(UNIX AND NOT CMAKE_CROSSCOMPILING)
+        set(_pak_tools_native_posix ON)
+    endif()
+    add_test(NAME test_pak_tools_fail_closed
+        COMMAND ${CMAKE_COMMAND}
+            -DPACKER=$<TARGET_FILE:packer>
+            -DVERIFY=$<TARGET_FILE:verify_pak>
+            ${_pak_tools_fault_args}
+            "-DTOOL_RUNNER=${CMAKE_CROSSCOMPILING_EMULATOR}"
+            -DTARGET_POSIX=${UNIX}
+            -DNATIVE_POSIX=${_pak_tools_native_posix}
+            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/pak-tools-fail-closed
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_pak_tools_fail_closed.cmake)
+    set_tests_properties(test_pak_tools_fail_closed PROPERTIES
+        LABELS "headless;asset" TIMEOUT 120)
+
     if(UNIX AND NOT CMAKE_CROSSCOMPILING)
         add_executable(test_packer_write_failure tests/test_packer_write_failure.c)
         add_test(NAME test_packer_write_failure

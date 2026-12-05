@@ -1422,9 +1422,12 @@ packer 与 verify_pak 共用 `pak_tree` 递归 walker 和流式 `PlatformDirRead
 directory、relative、full 拼接均有 1024 字节容量检查。重名、4097 项、orphan、源内容变化
 及已有目录替换均有负向 roundtrip；写失败另由真实 RLIMIT_FSIZE 子进程验证。
 
-需要区分已测与未测：小文件/1 MiB/RLIMIT 测试没有动态覆盖累计数据偏移超过 4GiB 的
-guard；OPEN/ENUM/stat 的历史静默跳过策略也未全面收紧为 fail-closed。原生 Windows
-分支必须由 Windows CI 实际构建运行，Linux 结果不能替代。
+遍历中的 PATH/OPEN/ENUM/STAT（无法分类，如悬空链接）错误、缺失的命令行输入、大小查询
+失败、单文件超过 4GiB 均使 packer 在打开输出前 abort，使 verify_pak 失败；
+`test_pak_tools_fail_closed` 用稀疏文件覆盖单文件 4GiB 与条目起始偏移超过 4GiB 两个
+guard，用仅测试构建的 `packer_fault_test` / `verify_pak_fault_test`（链接期 wrap
+`readdir`/`stat`）注入 ENUM 与大小查询失败。原生 Windows 分支必须由 Windows CI 实际构建
+运行，Linux 结果不能替代；Windows 上该测试只跑缺失输入场景。
 
 ### 5.2 着色器编译（Vulkan）
 Vulkan 着色器需要 SPIR-V 编译：

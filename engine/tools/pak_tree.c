@@ -60,6 +60,8 @@ void pak_tree_walk(const char *base_dir, const char *rel_prefix,
             pak_tree_walk(base_dir, rel, on_file, on_error, user);
         } else if (kind == PLATFORM_PATH_KIND_REGULAR) {
             on_file(rel, full, user);
+        } else if (kind == PLATFORM_PATH_KIND_ERROR) {
+            report_error(on_error, PAK_TREE_ERROR_STAT, "classify", full, user);
         }
     }
     if (status == PLATFORM_DIR_STATUS_PATH_TOO_LONG) {

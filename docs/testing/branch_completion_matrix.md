@@ -319,3 +319,9 @@ exit 0；**8 PASS、0 SKIP、0 FAIL、0 Not Run**，总测试时间 149.08 秒�
 - **DEFERRED**：原生 Screen pointer session 光标（假 SDK 未建模，无法如实测试）。
 - **BLOCKED（缺外部条件）**：GLES/ANGLE（需 ANGLE 源码与 QNX EGL）、QNX TLS/ASan 兼容层（依赖 QNX 8.0 x86_64 私有 TLS ABI，源码以 `#error` 限定该平台）、AArch64 QEMU 与部署脚本、shaderc/SwiftShader/ANGLE 固定版本可重放构建、当前主线的 SDP 交叉编译与目标机收据（§0.1）。本机没有 QNX SDP、QNX 目标机或 ANGLE 源码。
 - `origin/feat/qnx-compat` 继续保留：其中 BLOCKED 项的历史实现仍是唯一参考，取得 SDP 与目标机后需要据此重实现。
+
+## 资源工具 fail-closed 收口（2026-12-05）
+
+- 上文“工具 PAL 合入”中保留的两项限制已关闭：**4GiB 上限现有动态覆盖**（稀疏文件，单文件超 4GiB 与条目起始偏移超 4GiB 均在写出前 abort）；**OPEN/ENUM/stat 失败现在全部 fail-closed**（packer abort 且保留旧输出，verify_pak 失败）。详见 `docs/testing/resource_tools_pal.md`“遍历与大小失败全部 fail-closed，4GiB 动态覆盖”。
+- 仍保留：`test_packer_windows_file_symlink` 实测为 PASS 还是权限 SKIP 未知；Win32 `FindNextFileA` 动态故障注入 NOT RUN；Windows 上新测试只跑缺失输入场景。
+- 原生 CI run `47532474452`：25 success、3 skipped、0 failure；本机普通全套 536 项 0 失败（4 个既有 SKIP）。
