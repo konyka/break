@@ -126,6 +126,17 @@ static my_ret_t settle_cursor(void) {
   return MY_RET_PENDING;
 }
 
+/* Runs short loops until at least count posts happened (bounded to ~2 s), so
+ * a slow or contended host cannot quit the loop before the event is read. */
+static my_ret_t wait_for_posts(int count) {
+  uint32_t i;
+  for (i = 0u; i < 2000u && g_post_count < count; ++i) {
+    my_ret_t result = run_loop_for(1u);
+    if (result != MY_RET_OK) return result;
+  }
+  return g_post_count >= count ? MY_RET_OK : MY_RET_PENDING;
+}
+
 static my_ret_t move_pointer(int x, int y) {
   if (send_pointer(x, y) != MY_RET_OK) return MY_RET_FAIL;
   return settle_cursor();
@@ -518,11 +529,12 @@ TEST(cursor_posts_are_spaced_and_late_motion_still_lands)
   ASSERT_EQ(draw_frame(NULL, 30u, 60u, 90u), MY_RET_OK);
   g_post_count = 0;
   ASSERT_EQ(send_pointer(40, 40), MY_RET_OK);
-  ASSERT_EQ(run_loop_for(1u), MY_RET_OK);
+  ASSERT_EQ(wait_for_posts(1), MY_RET_OK);
   first = g_post_count;
   ASSERT_EQ(first, 1);
   ASSERT_EQ(send_pointer(80, 60), MY_RET_OK);
-  ASSERT_EQ(run_loop_for(60u), MY_RET_OK);
+  ASSERT_EQ(wait_for_posts(2), MY_RET_OK);
+  ASSERT_EQ(run_loop(), MY_RET_OK);
   ASSERT_EQ(g_post_count, 2);
   if (g_post_us[1] - g_post_us[0] < 16000u) {
     printf("  cursor posts %llu us apart\n",

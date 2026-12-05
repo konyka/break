@@ -683,6 +683,12 @@ NOT RUN 不变（§15.4）；另：myui 子项目 QNX 配置只用宿主编译�
 
 评审修复并合入最新 master 后的分支，经一次性验证分支 `qnx-p9a-validation`（只额外一条 workflow 触发提交，不进入主线）运行 CI run `47463355319`：**25 success、3 skipped、0 failure**。Windows MSVC、Clang、Clang ASan、MinGW、win32 native surface，macOS native Metal、Cocoa + MoltenVK、Redis、Snowflake、iOS build-only，以及 Linux 全部 lane 均 success；三个 skipped 与主线一致。macOS 两条 lane 运行了 `test_screen_cursor` 与 Screen `*_sim` 套件。本地合入后 normal 全量 530/530（4 个既有 SKIP），ASan/UBSan/TSan focused 各 8/8。真实 QNX、原生 pointer session 光标仍 NOT RUN/deferred。
 
+### 15.7 间隔用例的宿主调度修复（2026-12-05）
+
+`cursor_posts_are_spaced_and_late_motion_still_lands` 在 Linux + GCC (TSan) lane 间歇失败（master run `47534029651`、验证 run `47535702896`，断言 `first != 1`）。原因在测试：发出指针事件后只跑一个 1 ms 定时的 loop，主机繁忙时 quit 定时器先到期，loop 还没读到事件就退出；第二次 post 也只给 60 ms。本机把 TSan 版本测试与 3 个忙循环绑定在同一 CPU（`taskset -c 0`）可 **30/30** 复现。
+
+修复只改测试：新增 `wait_for_posts(count)`，反复运行 1 ms loop 直到 post 数达到目标（上限约 2 s），之后再跑一次 10 ms loop 断言没有多余 post；16 ms 最小间隔断言不变。PAL 未修改。同一绑核负载下 TSan 版本 **0/30** 失败，普通构建空闲 30 次 0 失败。
+
 ## 16. 2026-12-05 追加：P9b 应用级 Unix-socket clipboard/IME 测试服务
 
 设计规格 §P9 的“应用级 Unix-socket clipboard/IME 测试服务”一项。参考 `origin/feat/qnx-compat` 的 `my_pal_screen_ipc.{h,c}` 与 `test_mypal_screen_ipc.c` 选择性重实现，没有 merge 或 cherry-pick。代码提交：`ef800952`。
