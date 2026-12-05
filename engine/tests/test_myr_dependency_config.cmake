@@ -185,11 +185,22 @@ foreach(required_text "screen/my_pal_screen.c" "screen/my_pal_screen_cursor.c")
         message(FATAL_ERROR "mypal Screen source list missing: ${required_text}")
     endif()
 endforeach()
-# The clipboard/IME test IPC is an opt-in test service, not part of the PAL.
-string(FIND "${mypal_cmake}" "my_pal_screen_ipc" text_offset)
-if(NOT text_offset EQUAL -1)
-    message(FATAL_ERROR "mypal must not compile the Screen test IPC: my_pal_screen_ipc.c")
-endif()
+# The clipboard/IME test IPC is an opt-in test service, not part of the PAL:
+# no myui subproject build file may name it.
+get_filename_component(myui_root "${MYPAL_CMAKE}" DIRECTORY)
+get_filename_component(myui_root "${myui_root}" DIRECTORY)
+file(GLOB_RECURSE myui_build_files LIST_DIRECTORIES false
+    "${myui_root}/CMakeLists.txt" "${myui_root}/*.cmake")
+list(APPEND myui_build_files "${myui_root}/CMakeLists.txt")
+list(REMOVE_DUPLICATES myui_build_files)
+foreach(myui_build_file IN LISTS myui_build_files)
+    file(READ "${myui_build_file}" myui_build_text)
+    string(FIND "${myui_build_text}" "my_pal_screen_ipc" text_offset)
+    if(NOT text_offset EQUAL -1)
+        message(FATAL_ERROR
+            "myui must not compile the Screen test IPC: ${myui_build_file}")
+    endif()
+endforeach()
 if(DEFINED ENGINE_CMAKE)
     file(READ "${ENGINE_CMAKE}" engine_cmake)
     # qcc reports CMAKE_C_COMPILER_ID QCC; the IPC test must still register.
@@ -206,10 +217,15 @@ if(DEFINED ENGINE_CMAKE)
         message(FATAL_ERROR
             "test_mypal_screen_ipc guard must accept qcc (QCC): ${ipc_test_guard}")
     endif()
-    string(REGEX MATCHALL "list\\(APPEND MYUI_CORE_SOURCES[^)]*\\)"
-        engine_myui_sources "${engine_cmake}")
-    string(FIND "${engine_myui_sources}" "my_pal_screen_ipc" text_offset)
-    if(NOT text_offset EQUAL -1)
-        message(FATAL_ERROR "myui_core must not compile the Screen test IPC: my_pal_screen_ipc.c")
+    # The only my_pal_screen_ipc.c in the engine build is the test's own.
+    string(REGEX MATCHALL "my_pal_screen_ipc\\.c" ipc_mentions "${engine_cmake}")
+    list(LENGTH ipc_mentions ipc_mention_count)
+    string(REGEX MATCH "add_executable\\(test_mypal_screen_ipc[^)]*\\)"
+        ipc_test_block "${engine_cmake}")
+    string(FIND "${ipc_test_block}" "my_pal_screen_ipc.c" text_offset)
+    if(NOT ipc_mention_count EQUAL 1 OR text_offset EQUAL -1)
+        message(FATAL_ERROR
+            "my_pal_screen_ipc.c may appear only in add_executable(test_mypal_screen_ipc ...); "
+            "engine/CMakeLists.txt names it ${ipc_mention_count} time(s)")
     endif()
 endif()
