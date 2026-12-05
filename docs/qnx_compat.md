@@ -803,3 +803,7 @@ ctest -R "screen_ipc|mypal_screen|screen_cursor|myr_dependency"
 - `test_repo_naming_contract` 2303 个文件通过，本分支提交说明无禁用词；zig 对 aarch64-macos、x86_64-macos、x86_64-linux-musl、aarch64-linux-gnu 编译模块与测试通过。
 
 - 补充（评审修复后）：QNX 上是否提供 `SO_PEERCRED`/`getpeereid` 未核对，代码在 QNX 上不做对端 uid 检查，只依赖私有父目录；`accept4`/`pipe2` 只在 Linux 使用。
+
+### 16.8 原生 CI（2026-12-05）
+
+评审修复后的分支经一次性验证分支 `qnx-p9b-validation`（只额外一条 workflow 触发提交，不进入主线）运行 CI run `47512826601`：**25 success、3 skipped、0 failure**。macOS native Metal 与 Cocoa + MoltenVK lane 在原生 macOS 上运行了 `test_mypal_screen_ipc`（`SO_NOSIGPIPE` 路径与 `getpeereid` 对端校验），Linux ASan+UBSan、TSan 等全部 lane 与 Windows 各 lane（该测试在 Windows 不注册）均 success；三个 skipped 与主线一致。最终提交上本地 normal 全量 532/532（4 个既有 SKIP）。真实 QNX 仍 NOT RUN。
