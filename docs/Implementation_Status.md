@@ -1,3 +1,10 @@
+## P8 QNX 引擎侧 Vulkan CPU readback→Screen post 与 present 恢复（2026-12-05）
+
+- **范围**：分支 `qnx-p8-vk-screen-post`，提交 `78424755`、`a07c93a1`、`ddbaf8d7`、`ba440c4e`（未 push/merge）。选择性重实现 `origin/feat/qnx-compat` 的 `rhi_vk_screen_post` 与 `678797648ae3` 中属于 P8 引擎 RHI 的部分；myui Vulkan canvas→Screen 挂载不在范围。定位为兼容/正确性路径，不代表硬件呈现性能。
+- **行为**：`BREAK_VK_HEADLESS_SURFACE=1` + `BREAK_VK_SCREEN_POST=1` 时 Screen 窗口声明 `SCREEN_USAGE_NATIVE`；`rhi_present` 在帧提交后把 acquired image 拷到持久 host-visible buffer（fence 等待上限 1 秒，不用 `UINT64_MAX`/`vkDeviceWaitIdle`），经 `rhi_vk_screen_post` 写入双 Screen buffer 并带 dirty rect post；首帧以 `SCREEN_EXPLICIT_ENQUEUE` post 后用 `screen_read_window` 逐字节比较；失败保存 damage 并在下次成功时合并，未能归还的 buffer 在下次 dequeue 前归还，resize 重建 buffer 并整帧 post。post 失败后仍 `vkQueuePresentKHR` 并推进帧；结果按 DEVICE_LOST > 重建失败 > ERROR > OUT_OF_DATE 合并。
+- **验证**：每项 RED→GREEN（`docs/qnx_compat.md` §14.3）；focused（`screen|qnx|vk_surface|rhi_vk|wsi|present_recovery`）normal **39/39**，ASan/UBSan 各 **38/39** 且无 sanitizer 报告（`test_rhi_vk_alloc_fault` 因 clang 23 对未改动的 `external/glad.c` 报 `-Wunused-but-set-global` 未构建，origin/master 同样失败）；宿主 Vulkan `ctest -L graphics` 12/12（含 `test_vulkan`）；normal 全量 `ctest -j12` **528/528**，4 个既有 SKIP（`test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`），255.7 秒；`zig cc` Windows 编译 `rhi_vk.c`、`platform_vk_surface.c`、`rhi_vk_screen_post.c` 通过。
+- **边界**：HOST SIM / COMPILED。QNX 交叉编译、真实 Screen 常量取值、QNX Vulkan ICD 上的 readback、真实 screen 服务下的 `SCREEN_USAGE_NATIVE`/post/enqueue/read_window 语义与字节序均 **NOT RUN**。
+
 ## P7 QNX Screen PAL 独立评审修复（2026-12-05）
 
 - **范围**：分支 `qnx-p7-screen-pal`，提交 `a99490ac`…`fd32b3c2`（未 push/merge）。QNX 语义依据 Qt QNX 插件源码（`qqnxbuffer.cpp`、`qqnxscreeneventhandler.cpp`、`qqnxrasterwindow.cpp`），**尚未在目标机验证**。

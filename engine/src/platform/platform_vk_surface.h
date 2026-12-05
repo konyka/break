@@ -22,7 +22,8 @@ typedef enum PlatformVkSurfaceError {
 /* QNX Screen 的显式 headless surface 开关：BREAK_VK_HEADLESS_SURFACE=1 时
  * instance 扩展改为 VK_KHR_surface + VK_EXT_headless_surface，surface 经
  * vkCreateHeadlessSurfaceEXT 创建，Screen 窗口不再声明 SCREEN_USAGE_VULKAN。
- * 只是离屏路径，不向 Screen 呈现；其余平台不读取该变量。 */
+ * 单独使用时只是离屏路径，不向 Screen 呈现（再加 BREAK_VK_SCREEN_POST=1
+ * 才经 CPU readback post 到窗口，见下）；其余平台不读取这两个变量。 */
 #define PLATFORM_VK_HEADLESS_SURFACE_ENV "BREAK_VK_HEADLESS_SURFACE"
 #if defined(ENGINE_PLATFORM_QNX) && defined(ENGINE_QNX_SCREEN)
 /* 每次调用都重新读取环境变量：只应在启动前设置，platform_create 与

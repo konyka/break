@@ -2,7 +2,7 @@
 
 QNX Neutrino 目标的第一个里程碑：**headless 兼容层**。引擎核心与 myui
 （dummy PAL 离屏路径）以 QNX 平台定义编译并可在无显示环境运行；窗口/图形
-保持 fail-closed；P6（§12）已接入 Screen Vulkan WSI 与显式 Vulkan 配置门，P7（§13）已接入最小软件 myui Screen PAL，二者仅有宿主模拟与编译证据。本文记录架构决策、TDD 过程、
+保持 fail-closed；P6（§12）已接入 Screen Vulkan WSI 与显式 Vulkan 配置门，P7（§13）已接入最小软件 myui Screen PAL，P8（§14）已接入引擎侧 Vulkan CPU readback→Screen post 与 present 恢复，三者仅有宿主模拟与编译证据。本文记录架构决策、TDD 过程、
 验证状态与目标机操作步骤。
 
 **2026-10-26 真机收据**：QNX SDP 8.0.0（qcc/gcc 12.2）x86_64 交叉编译
@@ -511,3 +511,51 @@ I5 的正确性依赖两点：其一，`begin_frame` 的 dirty 必须覆盖本�
 验证分支 run `47428466574` 中，macOS Cocoa + MoltenVK lane 的六个 `*_sim` 套件里 runtime、failures、present、e2e、stability 均通过，确认 C1（宿主模拟固定使用 Screen PAL）在 cocoa lane 生效。唯一失败是 `test_mypal_screen_concurrency_sim` 的 16 ms 档：该 runner 上 16 ms 定时等待实际耗时约 76 ms（p50 约 60 ms 延迟），超过 25 ms p99 预算；同一 run 的 macOS native Metal lane 在 1 ms 档即测得 p50 约 26 ms。延迟预算衡量的是宿主条件变量定时等待精度，不是 PAL 逻辑，因此改为仅在 Linux 强制；其他宿主仍打印延迟并强制计数、顺序、提前触发与唤醒合并检查，5 秒 watchdog 仍兜底挂死。真实 QNX 上的定时精度仍 NOT RUN。
 
 修正后的重新验证 run `47431464166`：**25 success、3 skipped、0 failure**。macOS native Metal、Cocoa + MoltenVK、Redis、Snowflake、iOS build-only，Windows MSVC、Clang、Clang ASan、MinGW、win32 native surface 与全部 Linux lane 均 success；三个 skipped 与主线一致。一次性验证分支 `qnx-p7-validation` 只额外携带一条 workflow 触发提交，不进入主线。
+
+## 14. 2026-12-05 追加：P8 引擎侧 Vulkan CPU readback→Screen post 与 present 恢复
+
+### 14.1 范围与定位
+
+设计规格 §P8 的引擎 RHI 部分。参考 `origin/feat/qnx-compat` 的 `rhi_vk_screen_post.{h,c}`、`rhi_vk.c` 中的 post 接线、`test_rhi_vk_screen_post.c`、`test_rhi_vk_present_recovery.c` 与 `678797648ae3` 选择性重实现，没有 merge 或 cherry-pick。提交：`78424755`（present 严重度纯逻辑）、`a07c93a1`（窗口 usage 开关）、`ddbaf8d7`（post 模块）、`ba440c4e`（`rhi_vk.c` 接线）。myui Vulkan canvas→Screen 挂载不在本项范围，仍为 PLANNED。
+
+该路径是**兼容与正确性路径**：每帧把 GPU 图像拷到主机内存再写进 Screen buffer，不代表硬件呈现性能；历史分支的 CPU readback 帧率数据不在此引用。
+
+### 14.2 开关与行为
+
+- `BREAK_VK_SCREEN_POST=1` 只在 `BREAK_VK_HEADLESS_SURFACE=1` 同时设置时生效（判断函数 `platform_vk_screen_post_requested`，`platform_vk_surface.h`），其他值或单独设置都不生效；两者都只应在启动前设置。生效时 `window_screen.c` 的 `ENGINE_VULKAN` 窗口声明 `SCREEN_USAGE_NATIVE`（替代 `SCREEN_USAGE_VULKAN`），`vk_init` 初始化 post 状态；只设 post 开关时窗口仍为 `SCREEN_USAGE_VULKAN`。其他平台不读取这两个变量，Vulkan 仍是其余平台的默认后端，OpenGL 回退未改。
+- **post 模块**（`engine/src/rhi/rhi_vk_screen_post.c`，仅 QNX+Screen 编译）：首帧 present 时才设置 `SCREEN_PROPERTY_BUFFER_SIZE` 并 `screen_create_window_buffers(2)`；尺寸变化时先销毁再按新尺寸重建，丢弃为旧尺寸保存的 damage 并整帧 post。顺序为：归还遗留 buffer → 准备 buffer 与 staging → readback → `screen_dequeue_window_render_buffer(SCREEN_DONT_BLOCK)` → 检查 pointer/stride/BUFFER_SIZE 与 drawable 一致 → 逐行拷贝 → `screen_post_window`。readback 在 dequeue 之前，因此 readback 超时或失败时不占用 Screen buffer。
+- **首帧校验**：到第一次完整成功为止，post 用 `SCREEN_EXPLICIT_ENQUEUE | SCREEN_DONT_BLOCK`，随后用 RGBA8888 pixmap `screen_read_window` 读回窗口内容，与 readback 逐字节比较，再 `screen_enqueue_render_buffer` 归还；比较不一致返回 ERROR，下一帧重新校验。之后的帧只用 `SCREEN_DONT_BLOCK`。
+- **damage**：`dev->frame_damage`（左上原点）裁剪到 drawable 后作为 dirty rects 传给 `screen_post_window`；无 damage 时 count 为 0（整帧）。任何失败都保存本帧合并后的 damage，下一次成功 post 时与新 damage 合并（超过 16 个矩形或保存的是整帧时退化为整帧）。
+- **buffer 归还**：post 失败、尺寸检查失败或显式 enqueue 帧都会立即尝试归还；`screen_enqueue_render_buffer` 失败时记为 `outstanding_buffer`，下一帧在任何 dequeue 或重建 buffer 之前先归还，仍失败则本帧直接报 ERROR 且不 dequeue。shutdown 归还遗留 buffer 并销毁窗口 buffer。
+- **readback 与等待**（`rhi_vk.c` 的 `vk_screen_readback`）：使用持久的 host-visible buffer、命令缓冲、fence 和 semaphore。拷贝在帧提交之后提交，等待该帧的 render semaphore，完成后 signal 自己的 semaphore，`vkQueuePresentKHR` 改为等待它。CPU 只等这个 fence，上限 `VK_SCREEN_READBACK_TIMEOUT_NS` = 1 秒；超时时这一帧不 post（返回 ERROR，damage 保留），fence 仍在途时资源保留，下一帧先 `vkGetFenceStatus` 检查，未完成则直接跳过。DEVICE_LOST 由 `vk_note_result` 锁存并返回 DEVICE_LOST。没有使用 `UINT64_MAX`、`vkDeviceWaitIdle` 或 `vkQueueWaitIdle`，也不经 `rhi_screenshot`（它会 `vkDeviceWaitIdle`）。swapchain 为 BGRA 时字节直接复制，RGBA 时交换 R/B，使 Screen buffer 中为小端 `SCREEN_FORMAT_RGBA8888` 的 B,G,R,A 字节序（与 P7 记录的 Qt `0xAARRGGBB` 打包解读一致，**目标机未核对**）。
+- **present 恢复**（`rhi_vk_present_recovery.h`）：Screen post 失败后仍调用 `vkQueuePresentKHR`、推进 `current_frame` 并清理 damage 与 frame owner，acquire 出的 image 总能回到呈现引擎。结果按严重度合并：DEVICE_LOST > 交换链重建失败等其他错误 > ERROR > OUT_OF_DATE > OK，所以 post ERROR 与 present OUT_OF_DATE 同时出现时返回 ERROR，且照常重建交换链；DEVICE_LOST 不会被 post 错误覆盖。非 QNX 平台 `screen_post_result` 恒为 OK，合并结果与原实现逐项相同（SUBOPTIMAL 仍报 OUT_OF_DATE 并重建）。
+- 未改动：`rhi_frame_begin` 的 `vk_wait_fence`（10 秒 ×2 有界）、acquire 的 `UINT64_MAX` 与 `device_destroy` 中的 `UINT64_MAX` 等既有等待保持原样；本项新增的等待都有上限。
+
+### 14.3 RED/GREEN
+
+| 任务 | RED（实现前实际输出） | GREEN |
+|------|------|------|
+| 1 present 严重度纯逻辑 | `test_rhi_vk_present_recovery_logic` 编译失败：`rhi/rhi_vk_present_recovery.h：没有那个文件或目录` | 8/8 |
+| 2 窗口 usage 开关 | `test_platform_screen_simulated_vk`：`(g_last_usage & SCREEN_USAGE_NATIVE) != 0 is false`（后一例因遗留句柄连带失败） | 两个变体各 24/24 |
+| 3 post 模块 | 对空实现 22/23 失败，如 `rhi_vk_screen_post_init(post, &g_win, &g_ctx, &g_ops) is false`、`rhi_vk_screen_post_present(...) != RHI_RESULT_INVALID_ARGUMENT` | `test_rhi_vk_screen_post` 23/23 |
+| 4 `rhi_vk.c` 接线 | `test_rhi_vk_screen_post_contract`：`rhi_vk.c missing Screen post wiring: #include <rhi/rhi_vk_present_recovery.h>` | 合同通过；`test_rhi_vk_qnx_screen_compile`（QNX+Screen 宏下对假 SDK 编译 `rhi_vk.c` 与 post 模块）通过 |
+
+`test_rhi_vk_screen_post` 覆盖：init 参数拒绝；buffer 延迟创建与 shutdown 销毁；首帧显式 enqueue 校验与像素不一致；dirty rect 裁剪；失败保存 damage 并在下次成功时合并、整帧 damage 优先、超过 16 个矩形退化为整帧；显式 enqueue 失败后下一帧先归还再 dequeue；post 与 enqueue 同时失败；buffer 一直无法归还时不 dequeue；dequeue 失败不 enqueue；resize 重建 buffer、整帧 post、丢弃旧尺寸 damage、先归还遗留 buffer；buffer 创建失败下一帧重试；原生尺寸不符；staging OOM 与重分配；readback 超时、DEVICE_LOST、一般失败；非法尺寸与 damage 参数。测试用事件序列（如 `CRDPVE`）断言调用顺序。
+
+### 14.4 命令与结果
+
+- 配置：`cmake -S engine -B build-p8-normal -DENGINE_BUILD_TESTS=ON`（宿主 Vulkan + shaderc，auto 解析为 vulkan）；`build-p8-asan` / `build-p8-ubsan` 加 `-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DENGINE_USE_ASAN=ON` / `-DENGINE_USE_UBSAN=ON`，只构建 focused 目标。
+- focused：`ctest -R "screen|qnx|vk_surface|rhi_vk|wsi|present_recovery" -j12`。normal **39/39**；ASan、UBSan 各 **38/39**，无 sanitizer 报告，唯一未运行的是 `test_rhi_vk_alloc_fault`：clang 23 对未改动的第三方 `engine/external/glad.c` 报 `-Wunused-but-set-global`，`glad` 无法构建（origin/master 同样失败）。
+- 真实 Linux Vulkan（lavapipe/宿主 ICD）：`ctest -L graphics` **12/12**，含 `test_vulkan`、`test_world_presentation_vk`、`rhi_swapchain_bench`，证明 present 结果合并改写未回归非 QNX 路径。
+- 全量 normal：见 `docs/Implementation_Status.md` 的 P8 条目。
+- `zig cc -target x86_64-windows-gnu -std=c11 -Wall -Wextra -Wpedantic -Werror -DENGINE_PLATFORM_WINDOWS=1 -DENGINE_VULKAN=1` 编译 `rhi_vk.c`、`platform_vk_surface.c`、`rhi_vk_screen_post.c` 通过（`rhi_vk.c` 用宿主 Vulkan/shaderc 头）。
+
+### 14.5 NOT RUN
+
+- QNX SDP / qcc 交叉编译，以及真实 `<screen/screen.h>` 中 `SCREEN_USAGE_NATIVE`、`SCREEN_EXPLICIT_ENQUEUE`、`SCREEN_DONT_BLOCK`、`SCREEN_PROPERTY_BUFFER_SIZE` / `POINTER` / `STRIDE` / `RENDER_BUFFERS` 的取值（假头数值为任意值）；
+- 目标机 QNX Vulkan ICD 上的 `VK_EXT_headless_surface` 交换链、`vk_screen_readback` 拷贝与 1 秒 fence 等待、semaphore 链接，以及 `test_rhi_vk_qnx_screen_compile` 之外的任何运行；
+- 真实 screen 服务下 `SCREEN_USAGE_NATIVE` 窗口的 buffer 分配、`screen_post_window` 的 dirty rect 与 `SCREEN_EXPLICIT_ENQUEUE` 语义、`screen_read_window` 首帧像素比较、`screen_enqueue_render_buffer` 失败后的恢复、显示器上的实际字节序与颜色；
+- 历史分支 `test_rhi_vk_present_recovery.c` 那类经 `--wrap` 驱动真实设备的端到端用例未移植：它需要 QNX 目标机上的 Vulkan 设备与 Screen；宿主改由纯逻辑测试、合同测试与 Linux 图形回归分担；
+- myui Vulkan canvas→Screen 挂载（P8 的 myui 部分）。
+
+证据等级仅为 **HOST SIM PASS / COMPILED**。
