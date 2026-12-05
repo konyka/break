@@ -559,7 +559,7 @@ SSHPASS="$WINDOWS_KEY" sshpass -e ssh -o ConnectTimeout=10 \
 
 以下均为待执行步骤，不是本次结果。只在三个 `MACOS_*` 变量均已由既有环境提供时执行：
 
-1. 用 `git archive --format=tar --prefix=remote-identity-directory/ -o <临时目录>/source.tar <已验收提交>` 生成归档，不传构建目录、keyring、证书私钥或本地凭据。传输命令为 `SSHPASS="$MACOS_KEY" sshpass -e rsync -az -e ssh <临时目录>/source.tar "$MACOS_USERNAME@$MACOS_HOST":<远端临时目录>/source.tar`；远端命令均用 `SSHPASS="$MACOS_KEY" sshpass -e ssh "$MACOS_USERNAME@$MACOS_HOST" ...`。
+1. 用 `git archive --format=tar --prefix=identity-directory-acceptance/ -o <临时目录>/source.tar <已验收提交>` 生成归档（在主仓库对该提交执行，无需本地 `remote-identity-directory` 分支，该分支已于 2026-12-05 退役），不传构建目录、keyring、证书私钥或本地凭据。传输命令为 `SSHPASS="$MACOS_KEY" sshpass -e rsync -az -e ssh <临时目录>/source.tar "$MACOS_USERNAME@$MACOS_HOST":<远端临时目录>/source.tar`；远端命令均用 `SSHPASS="$MACOS_KEY" sshpass -e ssh "$MACOS_USERNAME@$MACOS_HOST" ...`。
 2. 在远端临时目录解包归档，使用已有钉版 Snowflake，并沿用 CI 的原生配置：
 
    ```sh
