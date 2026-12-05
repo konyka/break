@@ -304,3 +304,6 @@ Windows headless lane 运行 `ctest -LE "graphics|gpu|audio_device"`，包含 `t
 - ASan+UBSan（GCC，`-fno-sanitize-recover=undefined`）focused 5/5 PASS。
 - `zig cc -target x86_64-windows-gnu -std=c11 -Wall -Wextra -Werror` 编译 `packer.c`、`verify_pak.c`、`pak_tree.c` 通过（COMPILED）。
 - Windows 上 `test_pak_tools_fail_closed` 只运行“缺失输入”场景，其余记 NOT RUN；Win32 `FindNextFileA` 动态故障注入仍为 NOT RUN。
+- 原生 CI：验证分支 `pak-tools-fail-closed-validation` 的 run `47532474452` 为 **25 success、3 skipped、0 failure**（skipped 为 Steam Deck 实机 GPU、D3D12 GPU runtime、Proton 参考 lane），Windows MSVC/Clang/Clang ASan/MinGW、macOS Metal/MoltenVK、Linux ASan+UBSan/TSan/arm64 QEMU 均 success。CI 日志只输出失败项，因此各 lane 上哪些场景是 RUN、哪些是 NOT RUN 无法从本次证据区分；可以确认 `test_pak_tools_fail_closed` 没有在任何 lane FAIL。
+- 敏感性变异：临时让 packer 的 ENUM 分支不置错后，`test_pak_tools_fail_closed` 实际 RED（`enumeration error: packer succeeded (0): Packed 1 files`）；恢复后 GREEN，变异未提交。独立评审另以副本验证了大小查询、单文件 4GiB、STAT 分支和 verify ENUM 四个变异均被捕获。
+- 本机普通全套 536 项 0 失败（4 个既有 SKIP）。
