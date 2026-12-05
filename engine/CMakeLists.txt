@@ -2490,7 +2490,7 @@ engine_link_rhi_backend(dxx_break)
 # view over editor_remote.h's read-only accessors, no new link).
 add_executable(editor apps/editor/editor_main.c apps/editor/editor_panels.c apps/editor/editor_audio_sink.c
     apps/editor/editor_viewport3d.c apps/editor/editor_shader_source.c apps/editor/editor_shader_reload.c apps/editor/editor_image_preview.c apps/editor/editor_scene_textures.c apps/editor/editor_theme.c apps/editor/editor_settings.c
-    apps/editor/editor_panel_assets.c apps/editor/editor_panel_lua.c
+    apps/editor/editor_panel_assets.c apps/editor/editor_panel_lua.c apps/editor/editor_panel_console.c
     apps/editor/editor_panel_flow.c apps/editor/editor_panel_profiler.c apps/editor/editor_panel_audio.c apps/editor/editor_audio_preview.c
     apps/editor/editor_remote.c apps/editor/editor_panel_network.c
         apps/editor/editor_panel_render.c apps/editor/editor_hot_reload.c
@@ -2516,7 +2516,7 @@ target_include_directories(editor PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/myui
     ${CMAKE_CURRENT_SOURCE_DIR}/external
 )
-target_link_libraries(editor PRIVATE break_editor break_lua break_myui break_console engine m)
+target_link_libraries(editor PRIVATE break_editor break_lua break_myui engine m break_console)
 if(BREAK_ENABLE_SNOWFLAKE)
     target_link_libraries(editor PRIVATE break_net)
 else()
@@ -7676,7 +7676,7 @@ endif()
     # pure view over the remote's read-only accessors).
     add_executable(test_editor_shell tests/test_editor_shell.c
         apps/editor/editor_panels.c apps/editor/editor_viewport3d.c apps/editor/editor_shader_source.c apps/editor/editor_shader_reload.c apps/editor/editor_image_preview.c apps/editor/editor_scene_textures.c apps/editor/editor_theme.c apps/editor/editor_settings.c
-        apps/editor/editor_panel_assets.c apps/editor/editor_panel_lua.c
+        apps/editor/editor_panel_assets.c apps/editor/editor_panel_lua.c apps/editor/editor_panel_console.c
         apps/editor/editor_panel_flow.c apps/editor/editor_panel_profiler.c apps/editor/editor_panel_audio.c apps/editor/editor_audio_preview.c
         apps/editor/editor_remote.c apps/editor/editor_panel_network.c
         apps/editor/editor_panel_render.c apps/editor/editor_hot_reload.c
@@ -7720,7 +7720,7 @@ endif()
         target_link_libraries(test_editor_shell PRIVATE kernel32)
     endif()
     target_link_libraries(test_editor_shell PRIVATE runtime_core_test)
-    target_link_libraries(test_editor_shell PRIVATE break_editor_test myui_core stb_image_write m)
+    target_link_libraries(test_editor_shell PRIVATE break_editor_test myui_core break_console stb_image_write m)
     add_test(NAME test_editor_shell COMMAND test_editor_shell)
     set_tests_properties(test_editor_shell PROPERTIES LABELS "headless;editor")
 
@@ -9719,7 +9719,7 @@ endif()
     if(BREAK_ENABLE_SNOWFLAKE)
         add_executable(fuzz_editor_remote EXCLUDE_FROM_ALL tests/fuzz_editor_remote.c
             apps/editor/editor_panels.c apps/editor/editor_viewport3d.c apps/editor/editor_shader_source.c apps/editor/editor_shader_reload.c apps/editor/editor_image_preview.c apps/editor/editor_scene_textures.c apps/editor/editor_theme.c apps/editor/editor_settings.c
-            apps/editor/editor_panel_assets.c apps/editor/editor_panel_lua.c
+            apps/editor/editor_panel_assets.c apps/editor/editor_panel_lua.c apps/editor/editor_panel_console.c
             apps/editor/editor_panel_flow.c apps/editor/editor_panel_profiler.c apps/editor/editor_panel_audio.c apps/editor/editor_audio_preview.c
             apps/editor/editor_remote.c apps/editor/editor_panel_network.c
             apps/editor/editor_panel_render.c apps/editor/editor_hot_reload.c
@@ -9742,7 +9742,7 @@ endif()
             target_link_libraries(fuzz_editor_remote PRIVATE kernel32)
         endif()
         target_link_libraries(fuzz_editor_remote PRIVATE break_net
-            runtime_core_test break_editor_test myui_core m)
+            runtime_core_test break_editor_test myui_core break_console m)
     endif()
 
     if(ENGINE_BUILD_FUZZ_SMOKE)

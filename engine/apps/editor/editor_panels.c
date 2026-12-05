@@ -184,6 +184,7 @@ struct BreakEditorShell {
      * under the inspector. */
     EditorPanelAssets *assets_panel;
     EditorPanelLua *lua_panel;
+    EditorPanelConsole *console_panel;
     EditorPanelFlow *flow_panel;
     EditorPanelAudio *audio_panel;
     EditorPanelProfiler *profiler_panel;
@@ -440,6 +441,19 @@ void editor_shell_log(BreakEditorShell *shell, const char *fmt, ...) {
     if (shell->console_area != NULL) {
         (void)my_text_area_set_text(shell->console_area,
                                     shell->console_text);
+    }
+}
+
+/* Empties the console ring and the console widget (console.clear). */
+void editor_shell_console_clear(BreakEditorShell *shell) {
+    if (shell == NULL) {
+        return;
+    }
+    shell->console_head = 0u;
+    shell->console_count = 0u;
+    shell->console_text[0] = '\0';
+    if (shell->console_area != NULL) {
+        (void)my_text_area_set_text(shell->console_area, "");
     }
 }
 
@@ -2403,6 +2417,7 @@ static void shell_retranslate(BreakEditorShell *shell) {
     }
     editor_panel_assets_retranslate(shell->assets_panel);
     editor_panel_lua_retranslate(shell->lua_panel);
+    editor_panel_console_retranslate(shell->console_panel);
     editor_panel_flow_retranslate(shell->flow_panel);
     editor_panel_audio_retranslate(shell->audio_panel);
     editor_panel_profiler_retranslate(shell->profiler_panel);
@@ -2533,6 +2548,13 @@ static void shell_tabs_apply(BreakEditorShell *shell, u32 area) {
         if (strip != NULL && i < my_widget_child_count(strip)) {
             (void)my_widget_set_style_class(my_widget_get_child(strip, i),
                                             on ? "active" : NULL);
+        }
+    }
+    if (area == 0u) {
+        /* the command field sits under the log on the Console page */
+        my_widget_t *field = shell_find(shell, "editor-console-panel");
+        if (field != NULL) {
+            (void)my_widget_set_visible(field, shell->active_tab[0] == 0u);
         }
     }
     if (strip != NULL && strip->parent != NULL) {
@@ -2963,7 +2985,10 @@ static bool shell_build_panels(BreakEditorShell *shell, my_widget_t *content) {
     if (bottom == NULL) {
         return false;
     }
-    /* Console / Lua tool window: tab strip over one page at a time */
+    /* Console / Lua tool window: tab strip over one page at a time. The
+     * Console page is the log plus the break_console command field under it
+     * (editor-console-panel, a fixed-height sibling shown only with tab 0 by
+     * shell_tabs_apply) */
     (void)my_widget_set_layouter(bottom,
                                  my_layouter_linear_create(NULL, false, 0));
     shell_tabs_build(shell, bottom, 0u, 0u);
@@ -2976,7 +3001,8 @@ static bool shell_build_panels(BreakEditorShell *shell, my_widget_t *content) {
     (void)my_text_area_set_readonly(shell->console_area, true);
     (void)my_text_area_set_hint(shell->console_area, "console");
     shell_add_child(bottom, shell->console_area, "w:1f h:100%");
-    if (!editor_panel_lua_build(shell->lua_panel, bottom) ||
+    if (!editor_panel_console_build(shell->console_panel, bottom) ||
+        !editor_panel_lua_build(shell->lua_panel, bottom) ||
         !editor_panel_flow_build(shell->flow_panel, bottom) ||
         !editor_panel_audio_build(shell->audio_panel, bottom)) {
         my_widget_unref(bottom);
@@ -3122,6 +3148,7 @@ static BreakEditorShell *shell_create_common(my_window_t *win) {
      * error lines instead). */
     shell->assets_panel = editor_panel_assets_create(shell);
     shell->lua_panel = editor_panel_lua_create(shell);
+    shell->console_panel = editor_panel_console_create(shell);
     shell->flow_panel = editor_panel_flow_create(shell);
     shell->audio_panel = editor_panel_audio_create(shell);
     shell->profiler_panel = editor_panel_profiler_create(shell);
@@ -3136,6 +3163,7 @@ static BreakEditorShell *shell_create_common(my_window_t *win) {
         editor_panel_profiler_destroy(shell->profiler_panel);
         editor_panel_audio_destroy(shell->audio_panel);
         editor_panel_flow_destroy(shell->flow_panel);
+        editor_panel_console_destroy(shell->console_panel);
         editor_panel_lua_destroy(shell->lua_panel);
         editor_panel_assets_destroy(shell->assets_panel);
         break_editor_viewport3d_destroy(shell->vp3d);
@@ -3148,6 +3176,7 @@ static BreakEditorShell *shell_create_common(my_window_t *win) {
         return NULL;
     }
     if (shell->assets_panel == NULL || shell->lua_panel == NULL ||
+        shell->console_panel == NULL ||
         shell->flow_panel == NULL || shell->audio_panel == NULL ||
         shell->profiler_panel == NULL ||
         shell->network_panel == NULL || shell->render_panel == NULL) {
@@ -3157,6 +3186,7 @@ static BreakEditorShell *shell_create_common(my_window_t *win) {
         editor_panel_profiler_destroy(shell->profiler_panel);
         editor_panel_audio_destroy(shell->audio_panel);
         editor_panel_flow_destroy(shell->flow_panel);
+        editor_panel_console_destroy(shell->console_panel);
         editor_panel_lua_destroy(shell->lua_panel);
         editor_panel_assets_destroy(shell->assets_panel);
         break_editor_viewport3d_destroy(shell->vp3d);
@@ -3183,6 +3213,7 @@ static BreakEditorShell *shell_create_common(my_window_t *win) {
         editor_panel_profiler_destroy(shell->profiler_panel);
         editor_panel_audio_destroy(shell->audio_panel);
         editor_panel_flow_destroy(shell->flow_panel);
+        editor_panel_console_destroy(shell->console_panel);
         editor_panel_lua_destroy(shell->lua_panel);
         editor_panel_assets_destroy(shell->assets_panel);
         break_editor_viewport3d_destroy(shell->vp3d);
@@ -3458,6 +3489,7 @@ bool break_editor_shell_destroy(BreakEditorShell *shell) {
     editor_panel_profiler_destroy(shell->profiler_panel);
     editor_panel_audio_destroy(shell->audio_panel);
     editor_panel_flow_destroy(shell->flow_panel);
+    editor_panel_console_destroy(shell->console_panel);
     editor_panel_lua_destroy(shell->lua_panel);
     editor_panel_assets_destroy(shell->assets_panel);
     break_editor_gizmo_destroy(shell->gizmo);
@@ -4356,6 +4388,17 @@ const char *break_editor_shell_assets_path_text(const BreakEditorShell *shell) {
 usize break_editor_shell_lua_history_count(const BreakEditorShell *shell) {
     return shell != NULL
                ? editor_panel_lua_history_count(shell->lua_panel)
+               : 0u;
+}
+
+struct BreakConsole *break_editor_shell_console(BreakEditorShell *shell) {
+    return shell != NULL ? editor_panel_console_core(shell->console_panel)
+                         : NULL;
+}
+
+usize break_editor_shell_console_history_count(const BreakEditorShell *shell) {
+    return shell != NULL
+               ? editor_panel_console_history_count(shell->console_panel)
                : 0u;
 }
 

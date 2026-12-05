@@ -96,6 +96,10 @@
  *     output lines land in the SHARED console ring prefixed "lua| ").
  *     my_edit has no history recall, so the panel owns a bounded 32-entry
  *     history with Up/Down set_text recall.
+ *   - CONSOLE command field (editor_panel_console.c) under the log on the
+ *     Console page: Enter runs break_console_execute ("> <line>" echo, output
+ *     unprefixed in the shared ring), Tab completes, Up/Down recall 32
+ *     entries. Commands: scene.save (Ctrl+S) and console.clear.
  *   - PROFILER view under the inspector (h:30%): pure view — snapshots
  *     profiler_last_frame() at <= 4 Hz from break_editor_shell_tick into
  *     top-N (N<=16) "<name> <ms> ms" rows; NEVER mutates profiler state.
@@ -423,6 +427,11 @@ bool break_editor_shell_image_preview_stats(const BreakEditorShell *shell,
 /* Lua console history depth (bounded at 32 entries; my_edit has no history
  * recall, so the panel owns it — Up/Down set_text). */
 usize break_editor_shell_lua_history_count(const BreakEditorShell *shell);
+
+/* Console command field (break_console). NULL when the console could not be
+ * created. */
+struct BreakConsole *break_editor_shell_console(BreakEditorShell *shell);
+usize break_editor_shell_console_history_count(const BreakEditorShell *shell);
 
 /* Flow Graph node rows, refreshed from the shared command-stack revision. */
 usize break_editor_shell_flow_row_count(const BreakEditorShell *shell);
