@@ -4032,6 +4032,27 @@ endif()
             LABELS "headless;myui_screen")
     endif()
 
+    # Screen clipboard/IME test IPC (P9b): POSIX Unix-socket test service,
+    # never part of the PAL, so it registers independent of MYUI_PAL. qcc
+    # reports compiler ID QCC.
+    if(NOT WIN32 AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang|QCC")
+        add_executable(test_mypal_screen_ipc tests/test_mypal_screen_ipc.c
+            src/myui/mypal/screen/my_pal_screen_ipc.c src/myui/myc/my_mem.c)
+        target_include_directories(test_mypal_screen_ipc PRIVATE
+            ${TEST_INCLUDE_DIRS} ${CMAKE_CURRENT_SOURCE_DIR}/src/myui)
+        target_link_libraries(test_mypal_screen_ipc PRIVATE Threads::Threads)
+        if(ENGINE_PLATFORM STREQUAL "qnx" AND ENGINE_HAVE_LIBSOCKET)
+            target_link_libraries(test_mypal_screen_ipc PRIVATE socket)
+        endif()
+        add_test(NAME test_mypal_screen_ipc COMMAND test_mypal_screen_ipc)
+        # The spawn case runs alone so TSan builds can report a real SKIP.
+        add_test(NAME test_mypal_screen_ipc_spawn
+            COMMAND test_mypal_screen_ipc --spawn)
+        set_tests_properties(test_mypal_screen_ipc test_mypal_screen_ipc_spawn
+            PROPERTIES LABELS "headless;platform_contract;myui_screen"
+            TIMEOUT 120 SKIP_RETURN_CODE 77)
+    endif()
+
     # myui QNX Screen PAL (P7). Real-service builds (MYUI_PAL=screen, QNX only)
     # link libscreen; every other host compiles the real my_pal_screen.c
     # against the fake Screen service in tests/fake_qnx_screen_pal.
@@ -4666,6 +4687,7 @@ endif()
             -DMYMVVM_UI_CMAKE=${CMAKE_CURRENT_SOURCE_DIR}/src/myui/mymvvm_myui/CMakeLists.txt
             -DMYPAL_CMAKE=${CMAKE_CURRENT_SOURCE_DIR}/src/myui/mypal/CMakeLists.txt
             -DMYR_VULKAN_C=${CMAKE_CURRENT_SOURCE_DIR}/src/myui/myr/my_vgcanvas_vulkan.c
+            -DENGINE_CMAKE=${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_myr_dependency_config.cmake)
     # macOS 上 engine configure 恒要求 shaderc+Vulkan（molten-vk 无
     # libvulkan.dylib，自动发现必败），把外层已解析的路径透传给嵌套
