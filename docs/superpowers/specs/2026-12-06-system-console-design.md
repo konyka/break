@@ -43,7 +43,7 @@
   - `BREAK_CVAR_REQUIRE_RESTART`：调用新增的 `break_cvar_lock_startup(registry)` 之后修改返回 `REJECTED`；锁定前（cfg 与命令行阶段）允许修改。锁定不可撤销，`break_cvar_load` 在锁定后遇到此类项同样返回 `REJECTED` 且不改动任何值（沿用 load 的事务语义）。
 - 新增 `BreakCVarDesc.help`（`const char *`，可为 NULL，最长 127 字节，注册时拷贝）。在结构体末尾追加字段；现有调用方都用指定初始化器或 `memset` 零初始化（实现时逐个核对 `break_cvar_register` 调用点），不受影响。
 - 新增按名字前缀的有序枚举：`break_cvar_enumerate(registry, prefix, callback, user)`，按名字字典序回调。
-- 新增 `break_cvar_format(registry, name, buffer, capacity)`：把当前值格式化成文本（bool 为 `0/1`，float 用最短可往返表示），供 `name` 查询与补全显示使用。
+- 新增 `break_cvar_format(registry, name, buffer, capacity)`：把当前值格式化成文本（bool 为 `true/false`，与 cfg 文件格式一致；赋值时 `1/0` 也接受；float 用最短可往返表示），供 `name` 查询与补全显示使用。
 
 ### 4.3 命令注册表与执行器（`break_console.h`）
 
