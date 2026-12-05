@@ -18,7 +18,7 @@
 
 ### 配置文法与事务
 
-每行是 `name=value`。名字和值两侧的 ASCII 空白被 trim；空行和第一个非空白字符为 `#` 的行被忽略。字符串没有引号或反斜杠转义，也不能包含控制字符或首尾空格；其余文本原样保存。bool 只接受 `true` / `false`，int 是完整十进制，double 必须有限且完整消费。
+每行是 `name=value`。名字和值两侧的 ASCII 空白被 trim；空行和第一个非空白字符为 `#` 的行被忽略。（这是 `break_cvar_load`/`save` 的值文件格式；控制台 `exec` 执行的是命令脚本，语法见第 5 节。）字符串没有引号或反斜杠转义，也不能包含控制字符或首尾空格；其余文本原样保存。bool 只接受 `true` / `false`，int 是完整十进制，double 必须有限且完整消费。
 
 未知名字、重复名字、非法值、NUL、超过 64 KiB 的文件或超过 255 字节的行都会失败。load 先读入创建时分配的缓冲，在暂存表应用并验证所有行，成功后才交换主/暂存表并按注册顺序通知变化；失败不改变值或触发回调。
 
@@ -113,3 +113,62 @@ PAL：`engine/src/platform/platform_dynamic.{h,c}`。管理器：`engine/src/sys
 ### 插件面板输入框（2026-11-16）
 
 每个插件面板最多 2 个单行输入框（`BREAK_EDITOR_PLUGIN_PANEL_INPUTS_MAX`），显示在面板文本和按钮行之间。插件通过 `BreakEditorPluginApi` 末尾的 `add_panel_input` 和 `set_panel_input_hint` 添加输入框和翻译提示文字，规则与按钮相同。注册表为每个输入框保存草稿（最多 1023 字节，不允许控制字符），页面重建后草稿保留；编辑框限制 255 个码点，保证能放进草稿。输入时（"changed"）保存草稿；回车（"activate"）时保存并用 shell 的 doc 调用回调 `bool fn(void *user, BreakEditorDoc *doc, const char *text)`，返回 false 时控制台记录「plugin input '<面板>.<输入框>' failed」，然后刷新视图和插件页，并把焦点交回重建后的编辑框。插件页的定时刷新在焦点位于该页内时跳过，避免打断输入；显式刷新不受影响。设计与验证见 `docs/superpowers/plans/2026-11-16-plugin-panel-inputs.md`。
+
+## 5. 控制台核心（break_console，2026-12-06）
+
+设计：`docs/superpowers/specs/2026-12-06-system-console-design.md`；计划：`docs/superpowers/plans/2026-12-06-system-console.md`。对应 CrySystem 的控制台（`XConsole.cpp`、`XConsoleVariable.cpp`、`ConsoleBatchFile.cpp`、`SystemCFG.cpp`、`CmdLine.cpp`）。
+
+### 目标与链接
+
+- `break_console`（`src/system/break_cvar.c` + `src/system/break_console.c`）是顶层静态库，C11，不依赖 crypto、Lua、RHI、myui，`BREAK_ENABLE_CRYPTO=OFF` 时也生成。库本身不编入 `platform_fs.c`：链接 `engine` 的消费者由 `engine` 提供，独立测试内联编译它。
+- 链接方：`core_app_runtime`（进而 `core_app`）与 `editor`。`break_system` 不再自带 `break_cvar.c`，改为 `PUBLIC` 链接 `break_console`，插件路径的符号不变。
+- `engine`、`engine_demo`、`dxx_break` 不链接它：`test_break_console_target_contract` 检查源码结构，配置期另有递归遍历这三个目标 `LINK_LIBRARIES`/`INTERFACE_LINK_LIBRARIES` 的检查，传递链接也会让配置失败。
+
+### CVar 扩展（只增不改）
+
+- 新标志 `BREAK_CVAR_ARCHIVE = 1u << 3`、`BREAK_CVAR_REQUIRE_RESTART = 1u << 4`。bit 2 刻意保持未知，原有测试用 `flags=4u` 期望 `INVALID`。
+- `BreakCVarDesc.help`（≤127 字节 UTF-8，注册时拷贝），`break_cvar_describe` 读回名字、类型、标志、帮助和范围。
+- `break_cvar_lock_startup` 不可撤销；锁定后对 `REQUIRE_RESTART` 项的 `set`/`reset`/`parse_set`/`load` 返回 `REJECTED`（设成当前值不算修改），`load` 仍是事务式，被拒时不改任何值。
+- `break_cvar_reset` 恢复注册默认值；`break_cvar_parse_set` 按文本赋值，bool 接受 `true/false/1/0`；值文件 `load` 仍只接受 `true/false`。
+- `break_cvar_format`：bool 输出 `true/false`，float 取 `%.15g`～`%.17g` 中最短且能精确读回的写法，放不下返回 `OVERLOAD`。
+- `break_cvar_enumerate` 按名字前缀、字典序回调，返回总匹配数；`break_cvar_save_archived` 只写带 `ARCHIVE` 的非只读项；`break_cvar_exists`。
+
+### 命令语法与执行
+
+- 一行最长 1023 字节、最多 32 个参数；空白分隔；双引号内支持 `\"` 与 `\\`；未加引号的 `#` 或 `//` 结束整行（包括其后的 `;`），参数里要保留 `//` 时加引号；未加引号的 `;` 分隔多条命令。
+- 首个词是命令就执行命令；是 CVar 时，一个词打印 `name = value`，两个词赋值；否则 `NOT_FOUND`。每个失败输出一行 `error: <STATUS>: <原因>`，一行的返回值取最坏的状态，排序 `OK < NOT_FOUND < INVALID < OVERLOAD < REJECTED < FAILED`。状态名大写：`OK/INVALID/OVERLOAD/REJECTED/FAILED/NOT_FOUND`。
+- 内置命令：`set`、`reset`、`find [prefix]`（最多 64 行，多出部分只打印数量）、`help [name]`、`exec <path>`、`echo`。命令最多 128 个（含 6 个内置），与 CVar 共用命名空间。`CHEAT` 的 CVar 与命令在 `allow_cheat` 关闭时 `REJECTED`。
+- `exec`：文件最大 64 KiB，必须是合法 UTF-8、不含 NUL，开头的 UTF-8 BOM 被跳过；嵌套最多 8 层；按规范化路径（POSIX `realpath`，Windows `_fullpath` 后不区分大小写比较）检测环，环返回 `REJECTED`；单行失败不中断，结束时报告失败行数和第一个失败行号。
+- 补全：`break_console_complete` 返回 CVar 名与命令名中以前缀开头的有序候选和总数；`break_console_common_prefix` 给 Tab 用。
+- 输出逐行经调用方回调送出，每行最多 255 字节，截断时在 UTF-8 字符边界处以 `...` 结尾。
+- 只在 owner 线程同步调用，不加锁；`execute` 不做堆分配，每层嵌套有独立的行缓冲和参数数组，命令回调可以再调用 `execute`/`exec_file`。
+
+### 命令行
+
+`break_console_apply_args` 处理 `+name=value`、`+name value` 和 `+exec path`；单独的 `+` 与不以 `+` 开头的参数留给调用方。`+name=` 只对字符串 CVar 合法。失败时返回该 `+` 参数自身的下标（两参数形式也是 `+name` 的下标）。
+
+### core_app
+
+- 新选项 `--config PATH`（只能给一次）和 `+` 参数。启动顺序：注册 CVar → 执行 `--config` → 按 argv 顺序处理其余参数 → `break_cvar_lock_startup` → 读回配置 → 原有初始化。
+- CVar：`app.max_frames`（0..4294967295，0 表示不限）、`app.fixed_step`（`REQUIRE_RESTART`）、网络传输构建中另有 `net.poll_ms`（0..100）。`--frames`、`--fixed-step`、`--net-poll-ms` 保留原有校验和报错，并写入对应 CVar，因此与 `+` 参数之间按 argv 中的先后决定，cfg 文件最先应用。
+- `net.poll_ms` 一旦不等于默认值，与 `--net-poll-ms` 一样要求 `--network`。
+- `--config` 预扫描会跳过取值选项（由 `kValueOptions[]` 表列出）和 `+name`/`+exec` 的值；合同测试扫描 `main.c`，表与 `take_value` 调用不一致时失败。
+- 锁定后在 stderr 输出一行 `core_app: event=console cvars=<n> commands=<m> config=<path|none>`。失败的 `+` 参数输出 `core_app: console argument <i> (<arg>) failed: <STATUS>` 并以 2 退出；`--config` 失败输出 `could not apply --config <path>: <STATUS>`。
+- 运行期间没有控制台输入通道。
+
+### 编辑器
+
+- 控制台页签在日志下方有一个命令输入框（`editor-console-edit`），只在该页签显示。Enter 执行，回显 `> <命令>`，输出写进共享控制台环；Tab 补全到公共前缀，多个候选时全部前 8 个按行宽分多行写出；Up/Down 浏览 32 条历史。Tab 只在控制台核心可用时被输入框截住，Shift+Tab 仍移动焦点。
+- 注册命令：`scene.save`（等同 Ctrl+S，没有场景路径时输出同样提示并返回 `FAILED`）、`console.clear`。本次没有注册编辑器 CVar。
+- 控制台环每行 128 字节，写入时在 UTF-8 边界截断。新文字有 en-US 与 zh-CN 两套。
+
+### 测试与证据
+
+- `test_break_cvar` 18 例、`test_break_console` 18 例、`test_editor_shell` 201 例（新增 8 例与 1 处 zh-CN 断言），`test_core_app_target_contract` 新增控制台进程用例，`test_break_console_target_contract`、`test_break_system_target_contract` 更新。
+- 审查发现的 16 项问题都先写失败测试再修复；纯测试强度项用临时变异证明有效（变异未提交）。
+- 本机 Linux：普通 Debug 全量 538/538（4 个既有 SKIP）；`BREAK_ENABLE_SNOWFLAKE=ON` + `CORE_APP_ENABLE_NETWORK=ON` 树的相关子集 108/108；`BREAK_ENABLE_CRYPTO=OFF` 下 `break_console` 及其测试通过；ASan+UBSan 下三个测试与 `core_app` 手动运行无报告；libFuzzer 对执行器、exec 与补全跑 80 秒（约 338 万输入）无崩溃。
+- `zig cc -target x86_64-windows-gnu -Werror` 编译 `break_cvar.c`、`break_console.c`、`core_app/main.c`、编辑器两个源文件通过（COMPILED）；Windows 上的 `_fullpath`/`_stricmp` 路径未运行（NOT RUN）。
+
+### 不在范围
+
+`core_app` 运行中的终端控制台、远程控制台命令、CVar 组（规格预设）、把 `core_app` 全部 `--xxx` 参数迁成 CVar。后续子项目依次是日志 sink、计时器、内存统计、VFS 补强和规格预设。
