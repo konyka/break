@@ -325,3 +325,4 @@ exit 0；**8 PASS、0 SKIP、0 FAIL、0 Not Run**，总测试时间 149.08 秒�
 - 上文“工具 PAL 合入”中保留的两项限制已关闭：**4GiB 上限现有动态覆盖**（稀疏文件，单文件超 4GiB 与条目起始偏移超 4GiB 均在写出前 abort）；**OPEN/ENUM/stat 失败现在全部 fail-closed**（packer abort 且保留旧输出，verify_pak 失败）。详见 `docs/testing/resource_tools_pal.md`“遍历与大小失败全部 fail-closed，4GiB 动态覆盖”。
 - 仍保留：`test_packer_windows_file_symlink` 实测为 PASS 还是权限 SKIP 未知；Win32 `FindNextFileA` 动态故障注入 NOT RUN；Windows 上新测试只跑缺失输入场景。
 - 原生 CI run `47532474452`：25 success、3 skipped、0 failure；本机普通全套 536 项 0 失败（4 个既有 SKIP）。
+- Win32 `FindNextFileA` 动态故障注入已由 `test_platform_fs_win32_faults` 关闭，原生 RED/GREEN 见 `docs/testing/resource_tools_pal.md`“Win32 `FindNextFileA` 故障注入”。
