@@ -493,7 +493,8 @@ static uint64_t screen_lcd_refresh_cursor(my_screen_lcd_t* x, uint64_t now_us) {
     w->cursor_dirty = false;
     return 0u;
   }
-  if (w->has_cursor_post && now_us - w->cursor_post_us < SCREEN_CURSOR_INTERVAL_US) {
+  if (w->has_cursor_post &&
+      now_us - w->cursor_post_us < SCREEN_CURSOR_INTERVAL_US) {
     return SCREEN_CURSOR_INTERVAL_US - (now_us - w->cursor_post_us);
   }
   if (screen_lcd_ready(x) != MY_RET_OK) return SCREEN_CURSOR_INTERVAL_US;
@@ -502,7 +503,7 @@ static uint64_t screen_lcd_refresh_cursor(my_screen_lcd_t* x, uint64_t now_us) {
     return SCREEN_CURSOR_INTERVAL_US;
   }
   w->has_cursor_post = true;
-  w->cursor_post_us = now_us;
+  w->cursor_post_us = time_microseconds();
   return 0u;
 }
 
