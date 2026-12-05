@@ -912,3 +912,7 @@ cmake --build . --target $t && ctest -R "mypal_screen|myui_screen_e2e|screen_cur
 - 既有缺口（未修）：GPU canvas 的路径填充在 scale≠1 时不正确（`my_vggeometry_fill`），Screen 固定 scale 1 不受影响。
 
 证据等级：**HOST SIM（宿主真实 Vulkan）/ COMPILED**。
+
+### 17.8 原生 CI（2026-12-05）
+
+评审修复并合入最新 master 后的分支，经一次性验证分支 `qnx-p9c-validation`（只额外一条 workflow 触发提交，不进入主线）运行 CI run `47522269079`：**25 success、3 skipped、0 failure**。共享 `my_vgcanvas_vulkan.c` 与 `my_window.c` 的改动在 Linux Wayland + Vulkan（GCC 与 lavapipe Clang 的真实 Vulkan）、macOS Cocoa + MoltenVK 与 native Metal、Windows MSVC/Clang/Clang ASan/MinGW、Linux ASan+UBSan 与 TSan 等全部 lane 上编译运行通过；三个 skipped 与主线一致。本地合入后 normal 全量 535/535（4 个既有 SKIP），宿主 Intel/NVIDIA/lavapipe 开启 Khronos 同步验证 0 VUID、0 SYNC-HAZARD。真实 QNX Vulkan ICD 与 Screen 显示仍 NOT RUN。

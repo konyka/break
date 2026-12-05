@@ -304,3 +304,9 @@ exit 0；**8 PASS、0 SKIP、0 FAIL、0 Not Run**，总测试时间 149.08 秒�
 - 证据：每项 RED→GREEN 与 4 个变异门见 `docs/qnx_compat.md` §17；宿主真实 Vulkan（Intel Mesa、NVIDIA RTX A5000、lavapipe）像素比较内部 0 不一致、边缘平均差 5；focused normal/ASan/UBSan 各 13/13，`-DMYUI_PAL=wayland` 树 11/11，`ctest -L graphics` 13/13，normal 全量 533/533（4 个既有 SKIP）。
 - 真实 QNX Vulkan ICD、真实 screen 服务下的挂载、QNX 交叉编译 NOT RUN。
 - 评审修复 `0942a99b`、`4f37d666`（合入 master `486ac29b` 之后，详见 `docs/qnx_compat.md` §17.7）：运行时设备失败回退软件 canvas（一次日志）、超时路径在真实 GPU 上经注入与 0 ns 上限运行（含 readback 在途时销毁/resize）、provider 0 扩展契约写入 `my_pal.h`、Screen PAL 在 provider 注册失败时仍可创建、lcd 拷贝失败保留 damage、逻辑 damage 缩放到 drawable 像素、边缘容差 48→16。三驱动 + validation（含同步校验）`ctest -L graphics` 各 13/13、0 VUID；focused normal 17/17、ASan/UBSan 各 15/15，wayland 树 13/13，normal 全量 535/535（4 个既有 SKIP）。
+
+## QNX P9c 离屏 Vulkan canvas→Screen LCD 合入（2026-12-05）
+
+- 由 `af21adc8`、`436170da`、`0218aad9`、`f7322365` 与评审修复 `0942a99b`、`4f37d666` 重实现，以普通 merge 合入 `master`；显式 `my_window_enable_gpu(MY_GPU_VULKAN)`，无设备或运行期设备丢失时回退软件画布。
+- 证据：本地 normal 全量 535/535（4 个既有 SKIP），宿主三驱动真实 Vulkan 像素比对与 Khronos 同步验证 0 冒险；原生 CI run `47522269079` 25 success、3 skipped、0 failure。
+- 已知限制：回读仍拷贝整帧；GPU 画布在缩放≠1 时路径填充错误（P9c 之前已存在，影响 Vulkan/GLES2/break_rhi，Screen 恒为缩放 1，未修）；真实 QNX Vulkan ICD 与真实设备丢失 NOT RUN。
