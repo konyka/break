@@ -222,3 +222,48 @@ string(FIND "${myr_vulkan_c}" "VKC_OFFSCREEN_WAIT_NS" bound_offset)
 if(bound_offset EQUAL -1)
     message(FATAL_ERROR "offscreen wait bound VKC_OFFSCREEN_WAIT_NS missing")
 endif()
+
+# The clipboard/IME test IPC is an opt-in test service, not part of the PAL:
+# no myui subproject build file may name it.
+get_filename_component(myui_root "${MYPAL_CMAKE}" DIRECTORY)
+get_filename_component(myui_root "${myui_root}" DIRECTORY)
+file(GLOB_RECURSE myui_build_files LIST_DIRECTORIES false
+    "${myui_root}/CMakeLists.txt" "${myui_root}/*.cmake")
+list(APPEND myui_build_files "${myui_root}/CMakeLists.txt")
+list(REMOVE_DUPLICATES myui_build_files)
+foreach(myui_build_file IN LISTS myui_build_files)
+    file(READ "${myui_build_file}" myui_build_text)
+    string(FIND "${myui_build_text}" "my_pal_screen_ipc" text_offset)
+    if(NOT text_offset EQUAL -1)
+        message(FATAL_ERROR
+            "myui must not compile the Screen test IPC: ${myui_build_file}")
+    endif()
+endforeach()
+if(DEFINED ENGINE_CMAKE)
+    file(READ "${ENGINE_CMAKE}" engine_cmake)
+    # qcc reports CMAKE_C_COMPILER_ID QCC; the IPC test must still register.
+    string(FIND "${engine_cmake}" "add_executable(test_mypal_screen_ipc"
+        ipc_test_offset)
+    if(ipc_test_offset EQUAL -1)
+        message(FATAL_ERROR "test_mypal_screen_ipc registration not found")
+    endif()
+    string(SUBSTRING "${engine_cmake}" 0 ${ipc_test_offset} ipc_test_prefix)
+    string(FIND "${ipc_test_prefix}" "if(" ipc_if_offset REVERSE)
+    string(SUBSTRING "${ipc_test_prefix}" ${ipc_if_offset} -1 ipc_test_guard)
+    string(REGEX MATCH "^if\\([^\n]*" ipc_test_guard "${ipc_test_guard}")
+    if(NOT ipc_test_guard MATCHES "QCC")
+        message(FATAL_ERROR
+            "test_mypal_screen_ipc guard must accept qcc (QCC): ${ipc_test_guard}")
+    endif()
+    # The only my_pal_screen_ipc.c in the engine build is the test's own.
+    string(REGEX MATCHALL "my_pal_screen_ipc\\.c" ipc_mentions "${engine_cmake}")
+    list(LENGTH ipc_mentions ipc_mention_count)
+    string(REGEX MATCH "add_executable\\(test_mypal_screen_ipc[^)]*\\)"
+        ipc_test_block "${engine_cmake}")
+    string(FIND "${ipc_test_block}" "my_pal_screen_ipc.c" text_offset)
+    if(NOT ipc_mention_count EQUAL 1 OR text_offset EQUAL -1)
+        message(FATAL_ERROR
+            "my_pal_screen_ipc.c may appear only in add_executable(test_mypal_screen_ipc ...); "
+            "engine/CMakeLists.txt names it ${ipc_mention_count} time(s)")
+    endif()
+endif()
