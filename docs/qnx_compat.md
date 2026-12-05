@@ -688,6 +688,7 @@ NOT RUN 不变（§15.4）；另：myui 子项目 QNX 配置只用宿主编译�
 `cursor_posts_are_spaced_and_late_motion_still_lands` 在 Linux + GCC (TSan) lane 间歇失败（master run `47534029651`、验证 run `47535702896`，断言 `first != 1`）。原因在测试：发出指针事件后只跑一个 1 ms 定时的 loop，主机繁忙时 quit 定时器先到期，loop 还没读到事件就退出；第二次 post 也只给 60 ms。本机把 TSan 版本测试与 3 个忙循环绑定在同一 CPU（`taskset -c 0`）可 **30/30** 复现。
 
 修复只改测试：新增 `wait_for_posts(count)`，反复运行 1 ms loop 直到 post 数达到目标（上限约 2 s），之后再跑一次 10 ms loop 断言没有多余 post；16 ms 最小间隔断言不变。PAL 未修改。同一绑核负载下 TSan 版本 **0/30** 失败，普通构建空闲 30 次 0 失败。
+原生 CI：验证分支 `screen-cursor-timing-validation` 的 run `47538409143` 为 **25 success、3 skipped、0 failure**，含 Linux + GCC (TSan) lane；本机普通全套 536/536（4 个既有 SKIP）。单次 GREEN 不能证明 flake 消失，只说明修复后未复现；绑核复现是主要证据。
 
 ## 16. 2026-12-05 追加：P9b 应用级 Unix-socket clipboard/IME 测试服务
 
