@@ -6,7 +6,11 @@
  * shadow, non-blocking dequeue/post with damage rects, run/quit/post_event/
  * timers/commands, keyboard (with KEY_CAP Unicode commits), pointer, wheel
  * and close, plus an opt-in software cursor (P9a). GLES, Vulkan surfaces, a
- * native Screen cursor and system clipboard/IME are not provided.
+ * native Screen cursor and system clipboard/IME are not provided. The PAL
+ * registers a Vulkan provider with zero instance extensions, so
+ * my_window_enable_gpu(MY_GPU_VULKAN) renders with the offscreen Vulkan
+ * canvas and presents its readback through this lcd (P9c); the software
+ * canvas stays the default.
  *
  * Each acquired buffer is refreshed from the shadow only inside the damage
  * posted from the other buffer since it last matched (plus any software

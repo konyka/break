@@ -8,6 +8,7 @@ add_library(myui STATIC
   my_theme.c
   my_animator.c
   my_window.c
+  my_window_vk_lcd.c
   my_window_manager.c
   my_undo_stack.c
   my_undo_manager.c

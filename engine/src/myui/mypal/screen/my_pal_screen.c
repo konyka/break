@@ -1552,9 +1552,31 @@ static float screen_pal_scale(my_pal_t* pal) {
   return 1.0f;
 }
 
+/* Screen has no Vulkan WSI surface in this port: zero instance extensions
+ * select the offscreen canvas, presented through the window's lcd. */
+static my_ret_t screen_vulkan_instance_extensions(void* context,
+                                                  my_pal_window_t* window,
+                                                  const char* const** names,
+                                                  uint32_t* count) {
+  my_screen_pal_t* p = (my_screen_pal_t*)context;
+  my_screen_window_t* w = (my_screen_window_t*)window;
+  if (p == NULL || w == NULL || w->pal != p || w->destroy_requested ||
+      names == NULL || count == NULL) {
+    return MY_RET_INVALID_PARAMS;
+  }
+  *names = NULL;
+  *count = 0u;
+  return MY_RET_OK;
+}
+
+static void screen_vulkan_provider_release(void* context) {
+  (void)context;
+}
+
 static void screen_pal_destroy(my_pal_t* pal) {
   my_screen_pal_t* p = (my_screen_pal_t*)pal;
   if (p == NULL) return;
+  my_pal_unregister_vulkan_provider(pal);
   my_pal_unregister_media_provider(pal);
   if (p->event != NULL) (void)screen_destroy_event(p->event);
   if (p->wake_event != NULL) (void)screen_destroy_event(p->wake_event);
@@ -1572,6 +1594,7 @@ my_pal_t* my_pal_screen_create(const my_allocator_t* allocator) {
   my_screen_pal_t* p = my_mem_calloc(allocator, 1, sizeof(*p));
   int type = SCREEN_EVENT_USER;
   int data[4] = {SCREEN_WAKE_COOKIE, 0, 0, 0};
+  my_pal_vulkan_provider_t vulkan_provider;
   if (p == NULL) return NULL;
   p->base.vtable = &s_pal_vtable;
   p->allocator = allocator;
@@ -1584,6 +1607,17 @@ my_pal_t* my_pal_screen_create(const my_allocator_t* allocator) {
                                    data) != 0) {
     screen_pal_destroy(&p->base);
     return NULL;
+  }
+  memset(&vulkan_provider, 0, sizeof(vulkan_provider));
+  vulkan_provider.size = sizeof(vulkan_provider);
+  vulkan_provider.abi_version = MY_PAL_VULKAN_PROVIDER_ABI_VERSION;
+  vulkan_provider.get_instance_extensions = screen_vulkan_instance_extensions;
+  vulkan_provider.context = p;
+  vulkan_provider.release_context = screen_vulkan_provider_release;
+  if (my_pal_register_vulkan_provider(&p->base, &vulkan_provider) !=
+      MY_RET_OK) {
+    MY_LOGW("Screen PAL: Vulkan provider registration failed; "
+            "windows keep the software canvas");
   }
   return &p->base;
 }

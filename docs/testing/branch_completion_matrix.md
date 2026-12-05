@@ -140,7 +140,7 @@ Step 2 共输出 59 个“分支/提交”映射（58 个不同提交；`767f6bf
 | 同分支 / `a5e5cda7ebc9` master merge | PORT | 不移植 merge 节点；第一父内容按 P5/P9/P10 | 静态：第二父 `a647cc8e1b09` 为主线祖先（exit 0），第一父 `d5b811ee2a08` 已单列 PORT；PLANNED |
 | 同分支 / `e3dcadbb8b11` master merge | PORT | 不移植 merge 节点；继承项仍按 P5–P10 | 静态：第二父 `b8a36b65dca0` 为主线祖先（exit 0），本节点无新的非 merge 提交；PLANNED |
 | 同分支 / `463d717fe333` Windows clock for timer tests | PORT | P5 timer 使用当前跨平台 clock/测试设施；P10 目标主机边界保留 | Linux wrap pending/stress/window_manager 均通过；旧专用 QNX timer Windows 接线不原样移植。主 CI run `47274105539` 的 Windows lanes 已成功，覆盖当前共享测试路径；真实 QNX 与其他目标性能 NOT RUN |
-| 同分支 / `678797648ae3` compat gates | PORT | P5 async/GL/FPS 由 `21cf4d34`、`bea856f8`、`25adb930` 重实现；P6 Vulkan 配置门由 `c6b9da64` 重实现；P7 部分（KEY_CAP Unicode、相对指针、进程内剪贴板、非原生 IME 状态、mutex 队列与有界批处理）由 `153337c4` 重实现；P8 引擎侧 Vulkan CPU readback→Screen post 与 present 恢复由 `78424755`、`a07c93a1`、`ddbaf8d7`、`ba440c4e` 重实现，P8 myui Vulkan canvas→Screen 挂载保留；P9a 软件 cursor 由 `fcd7b8ee`、`43c873ca` 与评审修复 `62ce3dd2`、`1f5494ec`、`45e78ae6`、`a2d29311`、`f84f66fe` 重实现（原生 pointer session deferred）；P9 GLES/ANGLE、IPC 与工具链、P10 文档保留 | async 四配置各 3/3（257 RED→1024 GREEN）；真实 GL 三配置各 2/2、32/32 生命周期；FPS 三配置各 2/2；P6 `test_qnx_rhi_backend_gate` normal/ASan/UBSan 均通过；P7 部分见上一行 `6c3efb7e7853`（宿主模拟）；lod 优化和降低日志级别不移植，X11 测试不移植，P8 引擎部分宿主模拟：post 模块 23/23、present 严重度 8/8、窗口 usage 24/24，focused normal 39/39、ASan/UBSan 38/39（`glad` 既有 clang 23 失败致 1 项未构建）；myui Vulkan 挂载与 P9–P10 PLANNED，真实 QNX NOT RUN |
+| 同分支 / `678797648ae3` compat gates | PORT | P5 async/GL/FPS 由 `21cf4d34`、`bea856f8`、`25adb930` 重实现；P6 Vulkan 配置门由 `c6b9da64` 重实现；P7 部分（KEY_CAP Unicode、相对指针、进程内剪贴板、非原生 IME 状态、mutex 队列与有界批处理）由 `153337c4` 重实现；P8 引擎侧 Vulkan CPU readback→Screen post 与 present 恢复由 `78424755`、`a07c93a1`、`ddbaf8d7`、`ba440c4e` 重实现，P8/P9c myui Vulkan canvas→Screen 挂载由分支 `qnx-p9c-vk-lcd` 的 `af21adc8`、`436170da`、`0218aad9`、`f7322365` 重实现（未合入；历史 `VK_EXT_headless_surface` 暗号改为 0 扩展 provider）；P9a 软件 cursor 由 `fcd7b8ee`、`43c873ca` 与评审修复 `62ce3dd2`、`1f5494ec`、`45e78ae6`、`a2d29311`、`f84f66fe` 重实现（原生 pointer session deferred）；P9 GLES/ANGLE、IPC 与工具链、P10 文档保留 | async 四配置各 3/3（257 RED→1024 GREEN）；真实 GL 三配置各 2/2、32/32 生命周期；FPS 三配置各 2/2；P6 `test_qnx_rhi_backend_gate` normal/ASan/UBSan 均通过；P7 部分见上一行 `6c3efb7e7853`（宿主模拟）；lod 优化和降低日志级别不移植，X11 测试不移植，P8 引擎部分宿主模拟：post 模块 23/23、present 严重度 8/8、窗口 usage 24/24，focused normal 39/39、ASan/UBSan 38/39（`glad` 既有 clang 23 失败致 1 项未构建）；myui Vulkan 挂载宿主真实 Vulkan（Intel/NVIDIA/lavapipe）`test_mypal_screen_vulkan_sim` 19/19、fallback 5/5、helper 8/8（含评审修复 `0942a99b`、`4f37d666`）；P9 其余与 P10 PLANNED，真实 QNX NOT RUN |
 | 同分支 / `ebf2cb76f676` Windows clock merge | PORT | P5/P10；不移植 merge 节点 | 静态：第二父 `463d717fe333` 是本表 PORT 提交而非主线祖先，第一父 `678797648ae3` 已单列；PLANNED |
 | 同分支 / `e4474a5199ad` QNX tests on Windows | PORT | P9 测试兼容层；P10 主机/目标边界 | 静态：只改 crash/Lua 测试、`test_qnx_arm_runtime.py`、`test_qnx_spawn.h`；P9/P10 PLANNED，不能写成 QNX 目标 PASS |
 
@@ -297,3 +297,16 @@ exit 0；**8 PASS、0 SKIP、0 FAIL、0 Not Run**，总测试时间 149.08 秒�
 - 应用级 Unix-socket 剪贴板/IME 测试服务由 `ef800952` 与评审修复 `0dad5f36`、`0c57e805`、`84a7edb9`、`37a35c80`、`a33f35b9`、`6b88ebdb`、`ab367859` 重实现，以普通 merge 合入 `master`；未接入 PAL，契约禁止其进入任何 myui 源文件列表。
 - 证据：本地 normal 全量 532/532（4 个既有 SKIP），normal/ASan/UBSan/TSan focused 各 10/10，TSan 20 次重复 20/20，32 项变异全部捕获；原生 CI run `47512826601` 25 success、3 skipped、0 failure（含原生 macOS 实际运行）。
 - 非目标：认证、机密性、跨用户访问控制、系统 IME。真实 QNX（含 `SO_PEERCRED`/`getpeereid` 可用性）NOT RUN。
+
+## QNX P9c offscreen Vulkan canvas→Screen LCD 本地完成（2026-12-05，分支 `qnx-p9c-vk-lcd`，未 push/merge）
+
+- 设计规格 §P9 的“offscreen Vulkan canvas→LCD”（即 P8 的 myui Vulkan canvas→Screen 挂载）：`af21adc8`（纯逻辑 helper `my_window_vk_lcd.{h,c}`，并入引擎与 myui 子项目源列表）、`436170da`（offscreen begin/end/readback fence 等待上限 1 秒，readback 资源持久化）、`0218aad9`（Screen PAL 注册 0 扩展 Vulkan provider）、`f7322365`（`my_window_enable_gpu(MY_GPU_VULKAN)` 的 offscreen→lcd 挂载）。
+- 证据：每项 RED→GREEN 与 4 个变异门见 `docs/qnx_compat.md` §17；宿主真实 Vulkan（Intel Mesa、NVIDIA RTX A5000、lavapipe）像素比较内部 0 不一致、边缘平均差 5；focused normal/ASan/UBSan 各 13/13，`-DMYUI_PAL=wayland` 树 11/11，`ctest -L graphics` 13/13，normal 全量 533/533（4 个既有 SKIP）。
+- 真实 QNX Vulkan ICD、真实 screen 服务下的挂载、QNX 交叉编译 NOT RUN。
+- 评审修复 `0942a99b`、`4f37d666`（合入 master `486ac29b` 之后，详见 `docs/qnx_compat.md` §17.7）：运行时设备失败回退软件 canvas（一次日志）、超时路径在真实 GPU 上经注入与 0 ns 上限运行（含 readback 在途时销毁/resize）、provider 0 扩展契约写入 `my_pal.h`、Screen PAL 在 provider 注册失败时仍可创建、lcd 拷贝失败保留 damage、逻辑 damage 缩放到 drawable 像素、边缘容差 48→16。三驱动 + validation（含同步校验）`ctest -L graphics` 各 13/13、0 VUID；focused normal 17/17、ASan/UBSan 各 15/15，wayland 树 13/13，normal 全量 535/535（4 个既有 SKIP）。
+
+## QNX P9c 离屏 Vulkan canvas→Screen LCD 合入（2026-12-05）
+
+- 由 `af21adc8`、`436170da`、`0218aad9`、`f7322365` 与评审修复 `0942a99b`、`4f37d666` 重实现，以普通 merge 合入 `master`；显式 `my_window_enable_gpu(MY_GPU_VULKAN)`，无设备或运行期设备丢失时回退软件画布。
+- 证据：本地 normal 全量 535/535（4 个既有 SKIP），宿主三驱动真实 Vulkan 像素比对与 Khronos 同步验证 0 冒险；原生 CI run `47522269079` 25 success、3 skipped、0 failure。
+- 已知限制：回读仍拷贝整帧；GPU 画布在缩放≠1 时路径填充错误（P9c 之前已存在，影响 Vulkan/GLES2/break_rhi，Screen 恒为缩放 1，未修）；真实 QNX Vulkan ICD 与真实设备丢失 NOT RUN。

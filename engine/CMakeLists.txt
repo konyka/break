@@ -2129,6 +2129,7 @@ set(MYUI_CORE_SOURCES
     src/myui/myui/my_theme.c
     src/myui/myui/my_animator.c
     src/myui/myui/my_window.c
+    src/myui/myui/my_window_vk_lcd.c
     src/myui/myui/my_window_manager.c
     src/myui/myui/my_undo_stack.c
     src/myui/myui/my_undo_manager.c
@@ -4021,6 +4022,14 @@ endif()
             PROPERTIES ENVIRONMENT "VK_LOADER_DISABLE_DYNAMIC_LIBRARY_UNLOADING=1")
     endif()
 
+    add_executable(test_myui_window_vk_lcd tests/test_myui_window_vk_lcd.c)
+    target_include_directories(test_myui_window_vk_lcd PRIVATE
+        ${TEST_INCLUDE_DIRS} ${CMAKE_CURRENT_SOURCE_DIR}/src/myui)
+    target_link_libraries(test_myui_window_vk_lcd PRIVATE myui_core m)
+    add_test(NAME test_myui_window_vk_lcd COMMAND test_myui_window_vk_lcd)
+    set_tests_properties(test_myui_window_vk_lcd PROPERTIES
+        LABELS "headless;myui_screen")
+
     # Screen PAL software cursor (P9a): pure shape/clip/composite module.
     if(NOT WIN32)
         add_executable(test_screen_cursor tests/test_screen_cursor.c
@@ -4057,7 +4066,8 @@ endif()
     # link libscreen; every other host compiles the real my_pal_screen.c
     # against the fake Screen service in tests/fake_qnx_screen_pal.
     set(MYUI_SCREEN_PAL_TESTS
-        runtime failures concurrency present e2e stability cursor)
+        runtime failures concurrency present e2e stability cursor
+        vulkan_fallback)
     # Only runtime and e2e exercise the real libscreen; the other suites
     # include tests/fake_qnx_screen_pal/fake_screen_pal.h and drive the fake
     # service through its hooks, so they cannot compile against a real SDP.
@@ -4128,6 +4138,33 @@ endif()
                 LABELS "headless;platform_contract;myui_screen"
                 TIMEOUT 120)
         endforeach()
+        # Hides the ICDs and skips (77) where the loader still finds one or
+        # MoltenVK cannot be probed safely.
+        set_tests_properties(test_mypal_screen_vulkan_fallback_sim PROPERTIES
+            SKIP_RETURN_CODE 77)
+        # Real Vulkan offscreen canvas -> Screen lcd (P9c): needs a device,
+        # so it carries the graphics label and skips (77) without one.
+        if(MYUI_VULKAN_ENABLED)
+            add_executable(test_mypal_screen_vulkan_sim
+                tests/test_mypal_screen_vulkan.c
+                src/myui/mypal/dummy/my_pal_dummy.c)
+            target_include_directories(test_mypal_screen_vulkan_sim PRIVATE
+                ${TEST_INCLUDE_DIRS} ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+            target_compile_definitions(test_mypal_screen_vulkan_sim PRIVATE
+                _POSIX_C_SOURCE=200809L)
+            target_link_libraries(test_mypal_screen_vulkan_sim PRIVATE
+                myui_screen_pal_sim m)
+            add_test(NAME test_mypal_screen_vulkan_sim
+                COMMAND test_mypal_screen_vulkan_sim)
+            set_tests_properties(test_mypal_screen_vulkan_sim PROPERTIES
+                LABELS "graphics;platform_runtime;myui_screen"
+                SKIP_RETURN_CODE 77 TIMEOUT 120)
+            if(ENGINE_USE_ASAN AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+                set_tests_properties(test_mypal_screen_vulkan_sim
+                    test_mypal_screen_vulkan_fallback_sim PROPERTIES
+                    ENVIRONMENT "VK_LOADER_DISABLE_DYNAMIC_LIBRARY_UNLOADING=1")
+            endif()
+        endif()
     endif()
 
     # Win32 headless contract for the desktop GL WGL pointer resolution.

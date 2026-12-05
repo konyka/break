@@ -26,7 +26,7 @@ typedef enum my_gpu_backend_t {
   MY_GPU_SOFT,     /**< CPU rasterizer (always available) */
   MY_GPU_GLES2,    /**< OpenGL ES 2.0 (most mature GL path) */
   MY_GPU_OPENGL,   /**< desktop OpenGL (compat profile, GLSL 1.20) */
-  MY_GPU_VULKAN    /**< Vulkan WSI canvas (requires PAL + Vulkan build) */
+  MY_GPU_VULKAN    /**< Vulkan canvas: WSI, or offscreen -> lcd on surfaceless PALs */
 } my_gpu_backend_t;
 
 /** @brief Top-level window (IS-A widget: embed as first member). */
@@ -212,6 +212,16 @@ my_ret_t my_window_enable_gl(my_window_t* win);
  * on this port/build, MY_RET_FAIL when context/backend creation fails.
  * Resize events use logical pixels for widget layout. GPU canvas viewport,
  * swapchain and framebuffer sizes use the PAL-reported drawable pixels.
+ * VULKAN on a PAL whose Vulkan provider reports zero instance extensions
+ * (no native surface, e.g. QNX Screen) renders with the offscreen Vulkan
+ * canvas and copies each frame's dirty bounds from its readback into the
+ * window lcd, which the PAL presents (damage, buffer reuse and software
+ * cursor stay the PAL's); logical damage is scaled to drawable pixels. If
+ * that canvas cannot be created (no ICD/device, non-BGRA8888 lcd) the call
+ * logs one warning, keeps the current canvas and returns
+ * MY_RET_NOT_SUPPORTED. A device failure after mounting drops back to the
+ * software canvas once (one warning) and repaints the whole window; a GPU
+ * timeout keeps the submitted frame and posts it on a later paint.
  */
 my_ret_t my_window_enable_gpu(my_window_t* win, my_gpu_backend_t backend);
 /**

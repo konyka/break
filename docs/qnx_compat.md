@@ -18,7 +18,7 @@
 | myui 最小软件 Screen PAL（P7） | 已实现 | HOST SIM | §13；字节序、SYM/CAP、滚轮、manager subtype 依据 Qt QNX 插件源码，未上机 |
 | myui 软件光标（P9a） | 已实现 | HOST SIM | §15；原生 pointer session 光标 DEFERRED |
 | 应用级剪贴板/IME 测试服务（P9b） | 已实现 | HOST SIM（Linux 宿主实际运行真实 AF_UNIX socket，无假 SDK）+ COMPILED（macOS、musl、arm64 Linux） | §16；不是 OS 剪贴板/系统 IME，不监听网络，不承诺认证或加密；qcc 编译与目标机 NOT RUN |
-| myui Vulkan canvas→Screen 挂载（P8/P9） | 未实现 | PLANNED | 主线已有 `my_vgcanvas_vulkan_create_offscreen` 与 readback，可在宿主真实 Vulkan 上验证 |
+| myui Vulkan canvas→Screen 挂载（P8/P9c，`my_window_enable_gpu(MY_GPU_VULKAN)`） | 已实现 | HOST SIM（宿主真实 Vulkan：Intel Mesa、NVIDIA、lavapipe） | §17（含 §17.7 评审修复）；真实 QNX Vulkan ICD 与显示 NOT RUN |
 | GLES/ANGLE、TLS/ASan 兼容层、AArch64 QEMU 与部署脚本、shaderc/SwiftShader/ANGLE 固定版本（P9） | 未实现 | BLOCKED | 需要 ANGLE 源码、QNX SDP 或 QNX 目标机，本机均没有 |
 | QNX SDP/qcc 交叉编译当前主线 | — | NOT RUN | 本机无 SDP；最近一次交叉编译收据是历史提交 `6be46bd1` |
 | 当前主线在 QNX 目标机运行（x86_64 或 aarch64le） | — | NOT RUN | 无目标机 |
@@ -807,3 +807,112 @@ ctest -R "screen_ipc|mypal_screen|screen_cursor|myr_dependency"
 ### 16.8 原生 CI（2026-12-05）
 
 评审修复后的分支经一次性验证分支 `qnx-p9b-validation`（只额外一条 workflow 触发提交，不进入主线）运行 CI run `47512826601`：**25 success、3 skipped、0 failure**。macOS native Metal 与 Cocoa + MoltenVK lane 在原生 macOS 上运行了 `test_mypal_screen_ipc`（`SO_NOSIGPIPE` 路径与 `getpeereid` 对端校验），Linux ASan+UBSan、TSan 等全部 lane 与 Windows 各 lane（该测试在 Windows 不注册）均 success；三个 skipped 与主线一致。最终提交上本地 normal 全量 532/532（4 个既有 SKIP）。真实 QNX 仍 NOT RUN。
+
+## 17. 2026-12-05 追加：P9c offscreen Vulkan canvas→Screen LCD
+
+设计规格 §P9 的“offscreen Vulkan canvas→LCD”一项，即 P8 留下的“myui Vulkan canvas→Screen 挂载”。参考 `678797648ae3` 的 `my_window.c`/`my_pal_screen.c`/`my_pal.h`/`my_vgcanvas_vulkan.h` 与 `origin/feat/qnx-compat:engine/tests/test_mypal_screen_vulkan.c` 选择性重实现，没有 merge 或 cherry-pick。分支 `qnx-p9c-vk-lcd`（基于 `8cc40a67`），未 push/merge。
+
+代码提交：`af21adc8`（纯逻辑 helper）、`436170da`（offscreen 有界等待）、`0218aad9`（Screen 无 surface Vulkan provider）、`f7322365`（窗口挂载与 graphics 套件）。
+
+### 17.1 范围与开关
+
+- **开关**：沿用主线其他 PAL 选 Vulkan canvas 的 API `my_window_enable_gpu(win, MY_GPU_VULKAN)`，没有新增环境变量。不调用 `my_window_enable_gpu` 时仍是软件 canvas。行为变化：`MY_GPU_AUTO`（GLES2→OPENGL→VULKAN）在 Screen 上原先因 `vk_create_surface` 为 NULL 必然停在软件 canvas，现在有 Vulkan 设备时会挂上 offscreen Vulkan canvas（与 AUTO 在其他 PAL 上“先试 GPU”的语义一致）；无设备时打印同一条回退日志、返回 OK 并留在软件 canvas（`auto_backend_without_a_device_stays_on_software`）。主线没有调用方在 Screen 上使用 AUTO。
+- **无 surface 判定**：主线已有版本化 `my_pal_vulkan_provider_t`（`my_pal_register_vulkan_provider`），本项未新增 API。Screen PAL 注册一个对本 PAL 窗口返回 **0 个实例扩展** 的 provider（外来或已销毁窗口返回 `MY_RET_INVALID_PARAMS`，PAL destroy 时注销）；`my_window` 把“provider 查询成功且扩展数为 0”判定为无原生 surface，改走 `my_vgcanvas_vulkan_create_offscreen`（纯函数 `my_window_vk_lcd_wants_offscreen`）。历史实现用 `VK_KHR_surface + VK_EXT_headless_surface` 这对扩展名作为暗号，且会要求加载器提供这两个实例扩展；0 扩展不依赖任何 WSI 扩展，所以没有 headless surface 扩展的 QNX ICD 也能挂载。其他 PAL（无 provider 或扩展数非 0）走原有 WSI 路径，未改。
+- **present**：挂载为 `vk_present_adapter_t` 的 offscreen 变体。`my_window_paint` 把本帧 dirty 包围盒记入 adapter；swap 时 `my_vgcanvas_vulkan_readback` 到按尺寸复用的 staging（`my_window_vk_lcd_staging_reserve`），`my_lcd_begin_frame(lcd, &damage)` 后只把 damage 区域从 R,G,B,A 换成 B,G,R,A 写入 lcd（`my_window_vk_lcd_copy_rgba_to_bgra`），再 `my_lcd_end_frame`。因此 P7 的 CPU shadow、按缺失 damage 的 buffer-age 恢复、post 失败合并 damage、P9a 软件 cursor 合成全部照常由 PAL 完成。挂载只接受 `MY_PIXEL_FORMAT_BGRA8888` lcd。
+- **字节序**：readback 为 R,G,B,A（offscreen 目标 `VK_FORMAT_R8G8B8A8_UNORM`，头文件注明）；Screen lcd 为 `MY_PIXEL_FORMAT_BGRA8888`（§13.6 C3，小端 `0xXXRRGGBB`）。交换 R/B 的纯函数有单测（矩形裁剪、NULL=整幅、参数拒绝）。
+- **damage**：Vulkan canvas 本身不报告 damage，使用 `my_window_paint` 的 dirty 包围盒（与软件 canvas 传给 PAL 的同一个矩形，逻辑像素，§17.7 起缩放到 drawable 像素）；首帧挂载时整窗失效。offscreen 目标是持久的单采样图像（MSAA 时每帧整幅 resolve 到它），所以 damage 外的像素保持上一帧内容，只读写 damage 区域是安全的。readback 本身仍拷整幅（`vkCmdCopyImageToBuffer` 全尺寸），只是写 lcd 时裁剪。
+- **失败与回退**：lcd 缺失/非 BGRA，或 `my_vgcanvas_vulkan_create_offscreen` 返回 NULL（无 ICD、无设备、实例/设备创建失败），打印一条 `MY_LOGW`（“…falling back to the software canvas”），返回 `MY_RET_NOT_SUPPORTED`，窗口保持原 canvas（软件）继续绘制，不会黑屏。帧内 lcd begin（如 `EWOULDBLOCK`）或拷贝失败时保留 adapter damage 并把窗口 dirty 恢复，下一次 paint 重试；lcd 帧已结束（post 失败）时 damage 由 PAL 的 unposted 合并负责。GPU 超时与设备失败的处理见 §17.7（超时不恢复 dirty、由后续 paint 完成；设备失败回退软件 canvas）。
+- **resize**：`MY_EVENT_RESIZE` 沿用主线 `my_vgcanvas_vulkan_resize`（offscreen 目标在下一帧 begin 时重建，失败不提交），staging 在下一次 swap 时按新尺寸重分配；尺寸与 lcd 不一致时本帧失败并保留 dirty。
+- **有界等待**：主线 offscreen 路径原有 `vkWaitForFences(..., UINT64_MAX)`（begin_frame、end_frame、readback）与 readback 的 `vkQueueWaitIdle`（经 `vk_oneshot_submit`）。现在 offscreen 的三处 fence 等待都经 `vk_offscreen_wait`，上限 `VKC_OFFSCREEN_WAIT_NS` = 1 秒（与 P8 引擎侧相同），超时返回 `MY_RET_PENDING`；readback 改用持久 host-visible buffer、命令缓冲与 fence，拷贝后加 `TRANSFER_WRITE → HOST_READ` 屏障，超时后 buffer 保持在途，下次 readback 先等它。窗口化（swapchain）路径的 `UINT64_MAX` 等待、resize/AA 重建与 destroy 中的 `vkDeviceWaitIdle` 未改（**已知限制**：offscreen resize 或改 AA 等级时的资源重建仍 `vkDeviceWaitIdle`，只在尺寸/质量变化时发生，不在每帧路径上）。
+
+### 17.2 RED/GREEN
+
+| 项 | RED（实现前实际输出） | GREEN |
+|------|------|------|
+| 纯逻辑 helper（`af21adc8`） | `test_myui_window_vk_lcd` 编译失败：`myui/my_window_vk_lcd.h：没有那个文件或目录`；加头文件后链接失败 `undefined reference to 'my_window_vk_lcd_wants_offscreen'` | 8/8（挂载判定、BGRA 格式、swizzle 矩形/裁剪/拒绝、staging 复用/拒绝/OOM 保留旧 buffer） |
+| myui 子项目源列表 | `test_myr_dependency_config`：`myui dependency contract missing: my_window_vk_lcd.c` | `engine/src/myui/myui/CMakeLists.txt` 与引擎 `MYUI_CORE_SOURCES` 均加入；契约通过 |
+| 有界等待（`436170da`） | `test_myr_dependency_config`：`offscreen wait must be bounded: vk_begin_body lacks vk_offscreen_wait(` | 契约通过（三处必须经 `vk_offscreen_wait`，end_frame/readback 禁止 `UINT64_MAX`、`vkQueueWaitIdle`、`vk_oneshot_submit`，必须定义 `VKC_OFFSCREEN_WAIT_NS`）；`test_myui_vgcanvas_backend` 51/51 |
+| Screen provider（`0218aad9`） | `test_mypal_screen_vulkan_fallback_sim`：`my_pal_get_vulkan_instance_extensions(pal, window, &extensions) != MY_RET_OK`、外来窗口 `!= MY_RET_INVALID_PARAMS`、`logs != 1`（1/4） | provider 两例通过（3/4，回退日志例待挂载） |
+| 窗口挂载（`f7322365`） | `test_mypal_screen_vulkan_sim`：7 例全部 `Vulkan lcd mount failed: -5`（0/7） | 8/8；fallback 4/4 |
+
+实现首轮 GREEN 前的测试修正：两处断言写错（首帧 dirty 是窗口整矩形，PAL 因此 post 一个整窗矩形而不是 count 0；resize 后 PAL 重建 buffer 时已有一次 acquire，post 计数改为相对值），回退用例的期望色改为与同 PAL 下另一软件窗口逐像素一致（窗口 bg 受主题覆盖，硬编码颜色是错误期望）。
+
+变异门（对 `f7322365` 的实现逐一注入后恢复，`cmp` 一致，未提交）：去掉 R/B 交换 5/7 失败；damage 改为整窗 2/7 失败（post rect 断言）；resize 不调用 `my_vgcanvas_vulkan_resize` 1/7 失败；lcd 帧失败不恢复 dirty 最初 **未被捕获**，为此新增 `vulkan_busy_lcd_keeps_the_window_dirty_for_a_retry`（dequeue 注入 `EWOULDBLOCK`，下一次无新失效的 paint 必须 post），该变异随即 1/8 失败。
+
+### 17.3 像素比较度量
+
+`test_mypal_screen_vulkan_sim` 让真实 Screen PAL（假 Screen 服务）分别以软件 canvas 与真实 Vulkan offscreen canvas 绘制同一场景（96x64 背景、矩形、圆角矩形、三角形路径），读取假服务的显示图像比较：
+
+- 软件图像中 3x3 邻域同色的像素为“内部”，每通道差必须 ≤2（两者都是精确填充，只允许 GPU unorm 舍入）；
+- 其余像素为抗锯齿边缘：软件 canvas 的覆盖率光栅化与 GPU MSAA 采样位置合法地不同，因此只要求边缘每通道平均差 <48，并且边缘像素占比 <25%（防止空白或错位帧以“全是边缘”通过）；
+- 测试还断言内部像素多于一半。
+
+宿主实测（Intel Mesa、NVIDIA RTX A5000、lavapipe 三个 ICD 分别用 `VK_DRIVER_FILES` 强制）：内部 5208 像素 0 不一致、最大差 0；边缘 936 像素（15%）平均差 5；resize 后 128x80 内部 9304 像素 0 不一致。
+
+套件 8 例：挂载状态；整帧与软件一致；局部重绘只 post damage 且结果与软件一致；交替 buffer 3 帧后无历史丢失；post 失败后下一帧 rect 为两次 damage 并集；lcd 忙（dequeue `EWOULDBLOCK`）时窗口保持 dirty 并在下一次 paint 落地；resize 重建 offscreen 目标并与软件一致；开启软件 cursor 后显示 = Vulkan 内容 + 独立测试过的 cursor 合成（逐字节一致）。
+
+### 17.4 注册与标签
+
+- `test_mypal_screen_vulkan_sim`：与 P7 `*_sim` 相同注册条件（非 QNX、非 Windows、GCC/Clang、与 `MYUI_PAL` 无关，链接 `myui_screen_pal_sim`），另要求 `MYUI_VULKAN_ENABLED`；标签 `graphics;platform_runtime;myui_screen`，`SKIP_RETURN_CODE 77`（启动时探测 `my_vgcanvas_vulkan_create_offscreen`，无设备或设置了 `BREAK_MYUI_SKIP_VK_SENSITIVE` 时退出 77）。CI 的 headless lane 以 `-LE graphics` 排除它。
+- `test_mypal_screen_vulkan_fallback_sim`：`MYUI_SCREEN_PAL_TESTS` 列表新成员（`headless;platform_contract;myui_screen`），启动时把 `VK_DRIVER_FILES`/`VK_ICD_FILENAMES` 指向不存在的文件模拟无 ICD；若加载器仍能建出设备或设置了 `BREAK_MYUI_SKIP_VK_SENSITIVE` 则退出 77（`SKIP_RETURN_CODE 77`）。4 例：provider 0 扩展且无原生 surface、外来窗口被拒、无 ICD 时一次日志回退且软件帧照常 post、无设备时 AUTO 留在软件 canvas。
+- `test_myui_window_vk_lcd`：所有宿主（`headless;myui_screen`）。
+- 两个 Screen Vulkan 套件依赖假服务，不在 `MYUI_SCREEN_PAL_REAL_TESTS` 中，并在 `MYUI_SCREEN_PAL_REAL_SERVICE` 下 `#error`。Linux ASan 树为它们设置 `VK_LOADER_DISABLE_DYNAMIC_LIBRARY_UNLOADING=1`（与 `test_myui_vgcanvas_backend` 相同），并包含 `test_vulkan_lsan.h`。
+
+### 17.5 命令与结果
+
+```bash
+cmake -S engine -B build-p9c-normal -DENGINE_BUILD_TESTS=ON
+for s in ASAN UBSAN; do CC=clang CXX=clang++ cmake -S engine -B build-p9c-${s,,} \
+  -DENGINE_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Debug -DENGINE_USE_$s=ON; done
+CC=clang cmake -S engine -B /tmp/p9c-wayland -DENGINE_BUILD_TESTS=ON -DMYUI_PAL=wayland
+t=$(ctest -N -R "mypal_screen|myui_screen_e2e|screen_cursor|vgcanvas|myr_dependency|window_vk_lcd" | awk '/Test +#/{print $3}')
+cmake --build . --target $t && ctest -R "mypal_screen|myui_screen_e2e|screen_cursor|vgcanvas|myr_dependency|window_vk_lcd"
+```
+
+- focused：normal **13/13**、Clang ASan（`detect_leaks=1`）**13/13**、Clang UBSan（`halt_on_error=1`）**13/13**，0 个 sanitizer 报告，`flags.make` 含 `-fsanitize`；两个 sanitizer 树中 `test_mypal_screen_vulkan_sim` 均真实运行（非 SKIP，8/8）。`/tmp/p9c-wayland`（`MYUI_PAL=wayland`，不含 vgcanvas/myr_dependency 两项）**11/11**，两个新 Screen Vulkan 套件在该树中通过。
+- 宿主真实 Vulkan：`ctest -L graphics` **13/13**（原 12 项 + `test_mypal_screen_vulkan_sim`）。
+- 全量 normal：`ctest -j12` **533/533**，4 个既有 SKIP（`test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`），169.1 秒，含 `test_repo_naming_contract`。
+- `zig cc -target x86_64-windows-gnu -std=c11 -Wall -Wextra -Werror` 编译 `my_window_vk_lcd.c`、`my_window.c`、`my_vgcanvas_vulkan.c` 通过；后两者另以 `-DMYUI_HAS_VULKAN=1`（宿主 Vulkan 头）编译通过。只是编译证据。
+
+### 17.7 独立评审修复（2026-12-05）
+
+评审结论：无 Critical；窗口化/swapchain 与非 Screen PAL 经代码阅读确认未变，Intel/NVIDIA/lavapipe 上 validation layer 无报错。控制器已把 origin/master（`02f082c4`，P9b IPC）合入本分支为 `486ac29b`。修复提交：`0942a99b`（Important 1、2 与 flake 风险）、`4f37d666`（Important 3 与其余 Minor）。
+
+| 项 | 修复 | RED（实现前实际输出） | GREEN |
+|------|------|------|------|
+| I1 运行时设备丢失无回退 | offscreen begin_frame、end_frame 或 readback 返回 `MY_RET_FAIL`（非 PENDING）时 `window_release_gpu_resources`，回到软件 canvas，整窗失效，打印一次 `…Vulkan device failed; falling back to the software canvas`；之后的 paint 由软件 canvas 完成 | 新增三例（begin/end/readback 各注入 1000 次 `MY_RET_FAIL`）：`logs != 1`，窗口一直停在 Vulkan、每次 paint 都失败 | 三例通过：一次日志、`gpu_backend == MY_GPU_SOFT`、dirty 清空、显示与软件场景一致 |
+| I2 超时路径从未运行 | 测试专用 `my_vgcanvas_vulkan_test_set_offscreen_wait_ns`（替换 1 秒上限，0 = 只轮询一次）与 `my_vgcanvas_vulkan_test_inject_offscreen_wait`（让某类等待的下 N 次直接报 PENDING/FAIL，GPU 工作照常提交），所有构建都编入，头文件注明仅供测试。语义修正：超时帧已提交，paint 不再恢复 dirty（否则会重新渲染、重新提交并再次等待，GPU 比上限慢时永远不收敛），damage 留在 adapter，下一次 paint（即使没有新失效）只完成 readback 并 post；readback 超时后，若其后没有提交新帧（`target_serial` 未变）则直接复用已完成的拷贝 | end 超时：`my_dirty_rects_count(&f.win->dirty) != 0u`（dirty 被恢复）；readback 超时同上；0 ns 上限：200 次 paint 后 `posts=1`，从未收敛 | end 超时同一 paint 内完成并 post（readback 的 fence 覆盖先提交的帧）且不重渲染；end+readback 都超时时下一次 paint post；readback 超时后下一帧恢复；readback 在途时销毁与 resize；0 ns 上限经真实 `VK_TIMEOUT` 收敛（Intel/NVIDIA/lavapipe 各 2 次 paint、2 次 post） |
+| I3 provider 契约 | `my_pal.h` 说明：`MY_RET_OK` 且 count 0 表示“无 surface：挂载 offscreen canvas 并经 lcd present”，不是 WSI surface；无 provider（NOT_SUPPORTED）保持原 WSI 扩展集 | —（文档） | — |
+| M Screen PAL 注册失败 | provider 注册失败（64 槽满或 PENDING）只打印一次警告，PAL 照常创建，窗口只有软件 canvas | `screen_pal_survives_a_full_vulkan_provider_table`：`pal is NULL` | 通过：一次警告，`my_window_enable_gpu(MY_GPU_VULKAN)` 返回 NOT_SUPPORTED，软件帧照常 post |
+| M lcd 拷贝失败 | `my_lcd_begin_frame` 之后拷贝失败时保留 adapter damage（只有 lcd 帧成功结束后才清除，之后未显示部分归 PAL 的 unposted 合并）；测试专用 `my_window_test_fail_next_vk_lcd_copy` 注入 | `vulkan_failed_lcd_copy_keeps_the_damage` 对清除 damage 的实现：`display_matches_soft_scene(&f, kWidth, kHeight) is false` | 通过 |
+| M 坐标系 | damage 为逻辑像素，readback/lcd 为 drawable 像素：`my_window_vk_lcd_scale_damage` 按 drawable/逻辑宽度比放大、向外取整并裁剪 | helper：`implicit declaration of function 'my_window_vk_lcd_scale_damage'`；挂载：dummy PAL scale 2 下 `vulkan_lcd_mount_scales_logical_damage_to_drawable_pixels` 对未缩放实现 `compare_ok(...) is false` | helper 2 例（含 1.5 倍向外取整、负坐标裁剪、窗外 NOT_FOUND）；scale 2 下 192x128 内部 0 不一致、边缘平均差 4 |
+| M flake 风险 | `test_myui_vgcanvas_backend`、两个 Screen Vulkan 套件启动时把上限设为 30 秒，sanitizer 下的慢软件 ICD 不会把一帧变成 PENDING；超时用例自行注入或缩短上限 | —（无法稳定复现；CI 上 1 秒上限此前未触发） | 三个套件通过 |
+| M 容差与弱测试 | 边缘平均差上限 48→16（三个驱动实测 4–5）；删除两个近乎同义反复的判定测试（`wants_offscreen`/`format_supported`，它们分别由 fallback 套件的 provider 与挂载路径覆盖），换成上面的缩放映射测试 | — | `test_myui_window_vk_lcd` 8/8 |
+| 可选 perf | 未做：readback 仍拷整幅，只在写 lcd 时裁剪（§17.1 已记录） | — | — |
+
+变异门（注入后恢复，`cmp` 一致，未提交）：回退时不释放 GPU 资源 3/17 失败；PENDING 时恢复 dirty 3/17 失败；readback 超时后不复用已完成拷贝 1/17 失败（0 ns 用例）；缩放比固定为 1 失败 HiDPI 例；拷贝失败时清除 damage 失败拷贝例。曾尝试的“target rebuild 时 bump `target_serial`”被变异证明没有用例约束（rebuild 只发生在 begin_frame 内，随后必有新提交 bump），已删去。
+
+实现中的偏差：
+- **评审要求的“end_frame PENDING 保留 dirty 且不 post”未按字面实现**。超时帧已经提交，保留 dirty 会让下一次 paint 重新渲染、再次提交并再次等待；GPU 若比上限慢就永远不会收敛（0 ns 用例实测 200 次 paint 后仍只有 1 次 post）。改为：dirty 清空，damage 留在 adapter，readback 的 fence 覆盖之前提交的帧，所以同一 paint 内 readback 成功就会 post；readback 也超时时本 paint 不 post，下一次 paint 完成。
+- **HiDPI 用例不含三角形路径**：路径填充在 GPU canvas 上本身不是 scale 正确的（`my_vggeometry_fill` 在设备行上扫描未缩放的点，Vulkan/GLES2/break_rhi 共用），scale 2 下三角形在 Vulkan 侧不显示，与本项无关。该用例去掉三角形，只用矩形与圆角矩形；既有缺口记入 NOT RUN。
+
+命令与结果（合入 `486ac29b` 之后，`4f37d666`）：
+- focused（同 §17.5 正则；P9b 新增的 `test_mypal_screen_ipc_spawn` 只是 ctest 项、没有同名目标，从 `--target` 列表中排除）：normal **17/17**（另含 `test_myui_window_manager`、`test_myui_break_pal`），Clang ASan（`detect_leaks=1`）**15/15**、Clang UBSan（`halt_on_error=1`）**15/15**，0 个 sanitizer 报告；两个 sanitizer 树中 `test_mypal_screen_vulkan_sim` 均真实运行 **19/19**。`/tmp/p9c-wayland`（`MYUI_PAL=wayland`）**13/13**。
+- 宿主真实 Vulkan + `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation VK_LAYER_VALIDATE_SYNC=1`（loader 日志确认层已插入）：`VK_DRIVER_FILES` 分别为 Intel、NVIDIA、lavapipe 时 `ctest -L graphics` 各 **13/13**，`test_mypal_screen_vulkan_sim` 各 **19/19**，0 个 VUID、0 个 SYNC-HAZARD。
+- 全量 normal：`ctest -j12` **535/535**，4 个既有 SKIP，187.7 秒，含 `test_repo_naming_contract`。
+- `zig cc -target x86_64-windows-gnu -std=c11 -Wall -Wextra -Werror` 编译 `my_window_vk_lcd.c`、`my_window.c`、`my_vgcanvas_vulkan.c`（各含/不含 `-DMYUI_HAS_VULKAN=1`）通过；`my_pal_screen.c` 只在 QNX 与宿主 sim 编译，不在 Windows 编译。
+
+### 17.6 NOT RUN / deferred
+
+- **真实 QNX Vulkan ICD**：QNX 上 `vkCreateInstance` 不带任何实例扩展、选择图形队列、offscreen 渲染与 readback 均未运行；QNX ICD 是否提供 `VK_FORMAT_R8G8B8A8_UNORM` 的 COLOR_ATTACHMENT|TRANSFER_SRC 支持与 4x MSAA 未核对。
+- 真实 screen 服务下的整条路径（`MYUI_PAL=screen` 的 runtime/E2E 不含 Vulkan 用例；两个新套件依赖假服务）；显示器上的实际字节序与颜色（同 §13.6 首要核对项）。
+- QNX SDP/qcc 交叉编译 `my_window_vk_lcd.c` 与改动后的 `my_vgcanvas_vulkan.c`；QNX 上 sanitizer；TSan 树本项未构建（改动不引入新线程）。
+- 性能：每帧整幅 GPU→主机拷贝加 damage 区域 CPU swizzle，是兼容路径，未测帧率。
+- 已知限制：offscreen resize/改 AA 时的 `vkDeviceWaitIdle`（重建路径，非每帧）与窗口化 swapchain 路径的 `UINT64_MAX` 等待未改。超时路径（§17.7）用注入与 0 ns 上限在真实 GPU 上运行，但宿主 GPU 从未真正卡住 1 秒；真实设备丢失（`VK_ERROR_DEVICE_LOST`）只经注入覆盖。
+- 既有缺口（未修）：GPU canvas 的路径填充在 scale≠1 时不正确（`my_vggeometry_fill`），Screen 固定 scale 1 不受影响。
+
+证据等级：**HOST SIM（宿主真实 Vulkan）/ COMPILED**。
+
+### 17.8 原生 CI（2026-12-05）
+
+评审修复并合入最新 master 后的分支，经一次性验证分支 `qnx-p9c-validation`（只额外一条 workflow 触发提交，不进入主线）运行 CI run `47522269079`：**25 success、3 skipped、0 failure**。共享 `my_vgcanvas_vulkan.c` 与 `my_window.c` 的改动在 Linux Wayland + Vulkan（GCC 与 lavapipe Clang 的真实 Vulkan）、macOS Cocoa + MoltenVK 与 native Metal、Windows MSVC/Clang/Clang ASan/MinGW、Linux ASan+UBSan 与 TSan 等全部 lane 上编译运行通过；三个 skipped 与主线一致。本地合入后 normal 全量 535/535（4 个既有 SKIP），宿主 Intel/NVIDIA/lavapipe 开启 Khronos 同步验证 0 VUID、0 SYNC-HAZARD。真实 QNX Vulkan ICD 与 Screen 显示仍 NOT RUN。

@@ -162,7 +162,8 @@ endforeach()
 
 foreach(required_text
         "MYUI_THIRD_PARTY_DIR"
-        "CMAKE_CURRENT_LIST_DIR}/../../../external")
+        "CMAKE_CURRENT_LIST_DIR}/../../../external"
+        "my_window_vk_lcd.c")
     string(FIND "${myui_cmake}" "${required_text}" text_offset)
     if(text_offset EQUAL -1)
         message(FATAL_ERROR "myui dependency contract missing: ${required_text}")
@@ -185,6 +186,43 @@ foreach(required_text "screen/my_pal_screen.c" "screen/my_pal_screen_cursor.c")
         message(FATAL_ERROR "mypal Screen source list missing: ${required_text}")
     endif()
 endforeach()
+
+# Offscreen canvases (the Screen LCD mount presents every frame through
+# readback) must never wait without a bound: no UINT64_MAX fence waits and no
+# vkQueueWaitIdle in the per-frame end_frame/readback paths, and begin_frame
+# waits through the same bounded helper.
+function(extract_vulkan_function signature out_var)
+    string(FIND "${myr_vulkan_c}" "${signature}" fn_offset)
+    if(fn_offset EQUAL -1)
+        message(FATAL_ERROR "Vulkan function not found: ${signature}")
+    endif()
+    string(SUBSTRING "${myr_vulkan_c}" ${fn_offset} -1 fn_tail)
+    string(FIND "${fn_tail}" "\n}\n" fn_end)
+    string(SUBSTRING "${fn_tail}" 0 ${fn_end} fn_body)
+    set(${out_var} "${fn_body}" PARENT_SCOPE)
+endfunction()
+extract_vulkan_function("static my_ret_t vk_begin_frame(" vk_begin_body)
+extract_vulkan_function("static my_ret_t vk_end_frame(" vk_end_body)
+extract_vulkan_function("my_ret_t my_vgcanvas_vulkan_readback(" vk_readback_body)
+foreach(body_var vk_begin_body vk_end_body vk_readback_body)
+    string(FIND "${${body_var}}" "vk_offscreen_wait(" wait_offset)
+    if(wait_offset EQUAL -1)
+        message(FATAL_ERROR "offscreen wait must be bounded: ${body_var} lacks vk_offscreen_wait(")
+    endif()
+endforeach()
+foreach(body_var vk_end_body vk_readback_body)
+    foreach(forbidden "UINT64_MAX" "vkQueueWaitIdle" "vk_oneshot_submit")
+        string(FIND "${${body_var}}" "${forbidden}" forbidden_offset)
+        if(NOT forbidden_offset EQUAL -1)
+            message(FATAL_ERROR "offscreen wait must be bounded: ${body_var} uses ${forbidden}")
+        endif()
+    endforeach()
+endforeach()
+string(FIND "${myr_vulkan_c}" "VKC_OFFSCREEN_WAIT_NS" bound_offset)
+if(bound_offset EQUAL -1)
+    message(FATAL_ERROR "offscreen wait bound VKC_OFFSCREEN_WAIT_NS missing")
+endif()
+
 # The clipboard/IME test IPC is an opt-in test service, not part of the PAL:
 # no myui subproject build file may name it.
 get_filename_component(myui_root "${MYPAL_CMAKE}" DIRECTORY)

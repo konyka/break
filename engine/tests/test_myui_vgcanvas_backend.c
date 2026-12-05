@@ -2205,6 +2205,11 @@ TEST_MAIN_BEGIN()
         printf("\n=== Results: skipped (GPU-less host) ===\n");
         return 0;
     }
+#if defined(MYUI_HAS_VULKAN)
+    /* slow software ICDs under sanitizers must not hit the 1 s offscreen
+     * fence bound and turn a long frame into MY_RET_PENDING */
+    my_vgcanvas_vulkan_test_set_offscreen_wait_ns(30000000000ull);
+#endif
     RUN_TEST(vgcanvas_public_api_rejects_null_canvas);
     RUN_TEST(vgcanvas_public_api_reports_missing_backend_slots);
     RUN_TEST(lcd_public_api_rejects_missing_backend_slots);
