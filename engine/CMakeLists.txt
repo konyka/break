@@ -8539,6 +8539,16 @@ endif()
     add_test(NAME test_platform_fs_write COMMAND test_platform_fs_write)
     set_tests_properties(test_platform_fs_write PROPERTIES LABELS "headless;platform")
 
+    if(WIN32)
+        # Includes platform_fs.c with FindNextFileA redirected to a fault fake.
+        add_executable(test_platform_fs_win32_faults tests/test_platform_fs_win32_faults.c
+            tools/pak_tree.c)
+        target_include_directories(test_platform_fs_win32_faults PRIVATE ${TEST_INCLUDE_DIRS})
+        add_test(NAME test_platform_fs_win32_faults COMMAND test_platform_fs_win32_faults)
+        set_tests_properties(test_platform_fs_win32_faults PROPERTIES
+            LABELS "headless;platform")
+    endif()
+
     if(TARGET break_system)
         add_executable(test_break_cvar tests/test_break_cvar.c
             src/platform/platform_fs.c)
