@@ -28,7 +28,7 @@
 ## 跨模块的共同边界（2026-12-06）
 
 - **网络在 CI 里没有被执行。** `break_net` 只在 `BREAK_ENABLE_SNOWFLAKE=ON` 时生成，`core_app` 的网络路径还要 `CORE_APP_ENABLE_NETWORK=ON`，两者默认 OFF。CI 中唯一开启两者的 lane 是 macOS Snowflake replication（`.github/workflows/ci.yml` 约 1460 行），它依赖私有 `SNOWFLAKE_READ_TOKEN`；未配置时报告 “UNAVAILABLE (no credential; no test ran)”，例如 run `47538409143`。网络、会话、TLS/AUTH-v2、复制、语音、编辑器 remote 的证据因此只来自本机 Linux 网络树、ASan 树和 TSan 树。
-- **多个已交付库没有生产使用方。** `break_update`、`break_http`、`break_authority`、`break_integrity`、`break_lua_debug`、`break_system`（编辑器插件选项默认 OFF）、`mycompose_myui` 都只被测试链接；`render_graph.c` 在 `engine` 里但没有生产调用；物理的绳索/布料/软体/破坏和音频的扩展事件/音乐/HRTF/DSP 链在 `main.c` 与 `apps/` 中没有调用。
+- **多个已交付库没有生产使用方。** `break_update`、`break_http`、`break_authority`、`break_integrity`、`break_lua_debug`、`break_system` 的 XML 与插件部分（编辑器插件选项默认 OFF）、`mycompose_myui` 都只被测试链接（CVar 已于 2026-12-06 拆到 `break_console`，进入 `core_app` 与 `editor`）；`render_graph.c` 在 `engine` 里但没有生产调用；物理的绳索/布料/软体/破坏和音频的扩展事件/音乐/HRTF/DSP 链在 `main.c` 与 `apps/` 中没有调用。
 - **平台证据。** 大部分运行证据是 Linux 本机和 GitHub hosted runner。Linux GPU lane 是 lavapipe/llvmpipe 软件渲染；D3D12 真 GPU 与 Steam Deck lane 受 `ENABLE_GPU_LANES` 门控而 skipped；hosted macOS Metal lane 降级为 headless 收据；macOS/Windows 实体机、QNX 目标机、听测、实体触摸/振动设备均 NOT RUN。
 
 ## 17 个模块
@@ -39,12 +39,14 @@
 
 - **Break 现状：已具基础；插件为 focused（默认关闭）。**
   - `framework/` 的 `RuntimeModuleInterface`、`BaseApplication` 提供 Init/Tick/DeInit 生命周期，编入 `empty`/`common`。`common_runtime`（`BREAK_FRAMEWORK_ENABLE_RUNTIME=ON`）的 `RuntimeBusApplication` 在 Tick 中消费运行时总线通知，测试 `test_framework_runtime_bus`。
-  - `break_system`（`src/system/break_cvar.c`、`break_xml.c`、`break_plugin.c`，`BREAK_ENABLE_CRYPTO`）提供注册式 CVar、有界 XML、PAL 动态插件：manifest、SHA-256 allowlist、`abi_version`/`struct_size` 门控、逆序卸载、引用非零拒绝卸载。`engine`/`engine_demo`/`dxx_break` 不链接它（`engine/CMakeLists.txt:736`）。测试 `test_break_cvar`、`test_break_xml`、`test_break_plugin`、`test_break_system_target_contract`。
+  - `break_console`（`src/system/break_cvar.c`、`break_console.c`，不依赖 crypto）提供注册式 CVar 与控制台：命令注册、一行执行器、`exec` 脚本、补全、命令行 `+name=value`。**正式 runtime**：`core_app`（`--config` 与 `+` 参数）和 `editor`（控制台页签的命令输入框）都链接它（2026-12-06，见 `docs/design/system_extensions.md` 第 5 节）。测试 `test_break_cvar`、`test_break_console`、`test_break_console_target_contract`。
+  - `break_system`（`break_xml.c`、`break_plugin.c`，`BREAK_ENABLE_CRYPTO`，并 `PUBLIC` 链接 `break_console`）提供有界 XML、PAL 动态插件：manifest、SHA-256 allowlist、`abi_version`/`struct_size` 门控、逆序卸载、引用非零拒绝卸载。`engine`/`engine_demo`/`dxx_break` 不链接它。测试 `test_break_xml`、`test_break_plugin`、`test_break_system_target_contract`。
   - 编辑器插件：`BREAK_EDITOR_PLUGINS`（默认 OFF）时 `break_editor_plugin_loader` 链入 `editor`，插件可注册命令、面板（文本/按钮/输入框）、组件类型和 I18N。CI 的 Linux ASan lane 开启该选项（`ci.yml:162-165`）。测试 `test_editor_plugin_load`、`test_editor_plugin_manifest_cli`。
 - **仍缺：**
   - 引擎子系统本身的模块依赖解析与热替换；插件之间的依赖声明。
   - 插件只有哈希 allowlist，不是签名认证（`docs/design/system_extensions.md`）。
   - 产品发行打包闭环。
+  - 控制台：`core_app` 运行中没有控制台输入通道，没有远程控制台命令；CVar 组（规格预设）未做；`core_app` 只把 3 个参数迁成 CVar。
   - Linux 以外的插件 PAL 只做了 CI 构建，原生运行结果见 `system_extensions.md:87`。
 
 ### 2. ECS / 实体

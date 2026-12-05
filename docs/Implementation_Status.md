@@ -1,3 +1,10 @@
+## 系统控制台核心 break_console（2026-12-06）
+
+- **范围**：CrySystem 补齐的第 1 个子项目（控制台）。设计 `docs/superpowers/specs/2026-12-06-system-console-design.md`，计划 `docs/superpowers/plans/2026-12-06-system-console.md`，说明 `docs/design/system_extensions.md` 第 5 节。
+- **行为**：CVar 从 crypto 门控的 `break_system` 拆到不依赖 crypto 的 `break_console`，新增 `ARCHIVE`/`REQUIRE_RESTART` 标志、帮助文本、重置、按文本赋值、格式化、前缀枚举和只存 ARCHIVE 项；加入命令注册、一行执行器（引号、`;`、整行注释）、`set/reset/find/help/exec/echo`、`exec` 脚本（64 KiB、8 层、环检测、BOM）、补全和命令行 `+` 参数。`core_app` 新增 `--config` 与 `+` 参数，迁移 `app.max_frames`、`app.fixed_step`、`net.poll_ms`；编辑器控制台页签新增命令输入框（Enter、Tab 补全、历史、`scene.save`、`console.clear`）。
+- **验证**：每个任务先 RED 后 GREEN；独立评审 1 项 Important、16 项 Minor 全部先测后修。普通 Debug 全量 538/538（4 个既有 SKIP）；网络传输树相关子集 108/108；crypto 关闭构建通过；ASan+UBSan 无报告；libFuzzer 80 秒无崩溃；zig Windows 交叉编译通过；命名契约通过；原生 CI run `47580582604` 25 success、3 skipped、0 failure。
+- **边界**：Windows/macOS 运行为 NOT RUN（只有交叉编译）；`core_app` 运行中没有控制台输入通道，没有远程控制台；CVar 组与其他参数迁移不在本项。
+
 ## GPU canvas 路径填充缩放修复（2026-12-05）
 
 - **问题**：`my_vggeometry_fill`（Vulkan/GLES2/break_rhi 共用）按设备空间 clip 行扫描、却在未缩放空间求边交点，scale≠1 且 clip 偏移非 0 时路径填充为空（HiDPI 下三角形等路径不显示）。

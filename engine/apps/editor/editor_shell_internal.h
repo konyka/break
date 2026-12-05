@@ -29,16 +29,20 @@
 
 typedef struct EditorPanelAssets EditorPanelAssets;
 typedef struct EditorPanelLua EditorPanelLua;
+typedef struct EditorPanelConsole EditorPanelConsole;
 typedef struct EditorPanelProfiler EditorPanelProfiler;
 typedef struct EditorPanelFlow EditorPanelFlow;
 typedef struct EditorPanelAudio EditorPanelAudio;
 
 /* Shared shell services implemented in editor_panels.c. editor_shell_log
- * appends one bounded (<=127 visible bytes) line to the shared console ring;
+ * appends one bounded (<=127 visible bytes, cut on a UTF-8 boundary) line to
+ * the shared console ring;
  * editor_shell_refresh_all republishes outliner/inspector/status after a
  * document mutation. */
 void editor_shell_log(BreakEditorShell *shell, const char *fmt, ...);
 void editor_shell_refresh_all(BreakEditorShell *shell);
+/* Reset the shared console ring (console.clear command). */
+void editor_shell_console_clear(BreakEditorShell *shell);
 /* Re-points the scene-texture watcher at the document's RESOURCES chunk and
  * the current scene path. Call after anything that replaces the document or
  * changes where the scene lives (load, new, external reload, save-as). */
@@ -98,6 +102,15 @@ usize editor_panel_lua_history_count(const EditorPanelLua *panel);
 /* Ctrl+Shift+L: replace the console with a fresh sandbox. Returns false (and
  * leaves the panel degraded) when the new console cannot be created. */
 bool editor_panel_lua_reload(EditorPanelLua *panel);
+
+/* Console command field (break_console, system console Task 5). Owns its own
+ * BreakCVarRegistry; a NULL core (create failure) degrades Enter to a bounded
+ * error line. */
+EditorPanelConsole *editor_panel_console_create(BreakEditorShell *shell);
+void editor_panel_console_destroy(EditorPanelConsole *panel);
+bool editor_panel_console_build(EditorPanelConsole *panel, my_widget_t *parent);
+usize editor_panel_console_history_count(const EditorPanelConsole *panel);
+struct BreakConsole *editor_panel_console_core(EditorPanelConsole *panel);
 
 EditorPanelFlow *editor_panel_flow_create(BreakEditorShell *shell);
 void editor_panel_flow_destroy(EditorPanelFlow *panel);
@@ -288,6 +301,7 @@ const char *editor_panel_render_row_text(const BreakEditorPanelRender *p,
  * titles and hints; called by break_editor_shell_set_language. NULL-safe. */
 void editor_panel_assets_retranslate(EditorPanelAssets *panel);
 void editor_panel_lua_retranslate(EditorPanelLua *panel);
+void editor_panel_console_retranslate(EditorPanelConsole *panel);
 void editor_panel_profiler_retranslate(EditorPanelProfiler *panel);
 void editor_panel_network_retranslate(BreakEditorPanelNetwork *p);
 void editor_panel_render_retranslate(BreakEditorPanelRender *p);

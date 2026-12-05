@@ -733,10 +733,25 @@ if(BREAK_ENABLE_CRYPTO)
     target_link_libraries(break_integrity PUBLIC break_crypto)
 endif()
 
+# System console core: CVar registry + command console. Crypto-free; linked by
+# core_app_runtime and editor. engine, engine_demo and dxx_break never link it
+# (test_break_console_target_contract, plus the transitive LINK_LIBRARIES walk
+# near the core_app_runtime pin). break_console declares no platform_fs
+# dependency: consumers that link engine (which owns platform_fs.c) provide
+# those symbols, and standalone tests compile platform_fs.c inline.
+add_library(break_console STATIC
+    src/system/break_cvar.c
+    src/system/break_console.c)
+set_property(TARGET break_console PROPERTY C_STANDARD 11)
+target_include_directories(break_console PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+if(NOT WIN32)
+    target_link_libraries(break_console PUBLIC m)
+endif()
+
 # P11 system extensions remain an opt-in library; the engine never links it.
 if(TARGET break_integrity)
     add_library(break_system STATIC
-        src/system/break_cvar.c
         src/system/break_xml.c
         src/system/break_plugin.c
         src/platform/platform_dynamic.c)
@@ -744,6 +759,7 @@ if(TARGET break_integrity)
     target_include_directories(break_system PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(break_system PUBLIC break_crypto ${CMAKE_DL_LIBS})
+    target_link_libraries(break_system PUBLIC break_console)
 endif()
 
 # Stage 5 Phase C Tasks 1-3: break_crash — the crash record format (canonical
@@ -1941,7 +1957,7 @@ target_include_directories(core_app_network PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/s
 set_property(TARGET core_app_runtime PROPERTY C_STANDARD 11)
 target_include_directories(core_app_runtime PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(core_app_runtime PUBLIC
-    engine break_kernel break_ai break_flow break_lua break_kernel_lua runtime_core)
+    engine break_kernel break_ai break_flow break_lua break_kernel_lua runtime_core break_console)
 add_executable(core_app apps/core_app/main.c apps/core_app/core_app_gpu.c
     apps/core_app/core_app_mesh.c)
 target_link_libraries(core_app PRIVATE core_app_runtime core_app_network m)
@@ -2476,7 +2492,7 @@ engine_link_rhi_backend(dxx_break)
 # view over editor_remote.h's read-only accessors, no new link).
 add_executable(editor apps/editor/editor_main.c apps/editor/editor_panels.c apps/editor/editor_audio_sink.c
     apps/editor/editor_viewport3d.c apps/editor/editor_shader_source.c apps/editor/editor_shader_reload.c apps/editor/editor_image_preview.c apps/editor/editor_scene_textures.c apps/editor/editor_theme.c apps/editor/editor_settings.c
-    apps/editor/editor_panel_assets.c apps/editor/editor_panel_lua.c
+    apps/editor/editor_panel_assets.c apps/editor/editor_panel_lua.c apps/editor/editor_panel_console.c
     apps/editor/editor_panel_flow.c apps/editor/editor_panel_profiler.c apps/editor/editor_panel_audio.c apps/editor/editor_audio_preview.c
     apps/editor/editor_remote.c apps/editor/editor_panel_network.c
         apps/editor/editor_panel_render.c apps/editor/editor_hot_reload.c
@@ -2502,7 +2518,7 @@ target_include_directories(editor PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/myui
     ${CMAKE_CURRENT_SOURCE_DIR}/external
 )
-target_link_libraries(editor PRIVATE break_editor break_lua break_myui engine m)
+target_link_libraries(editor PRIVATE break_editor break_lua break_myui engine m break_console)
 if(BREAK_ENABLE_SNOWFLAKE)
     target_link_libraries(editor PRIVATE break_net)
 else()
@@ -7662,7 +7678,7 @@ endif()
     # pure view over the remote's read-only accessors).
     add_executable(test_editor_shell tests/test_editor_shell.c
         apps/editor/editor_panels.c apps/editor/editor_viewport3d.c apps/editor/editor_shader_source.c apps/editor/editor_shader_reload.c apps/editor/editor_image_preview.c apps/editor/editor_scene_textures.c apps/editor/editor_theme.c apps/editor/editor_settings.c
-        apps/editor/editor_panel_assets.c apps/editor/editor_panel_lua.c
+        apps/editor/editor_panel_assets.c apps/editor/editor_panel_lua.c apps/editor/editor_panel_console.c
         apps/editor/editor_panel_flow.c apps/editor/editor_panel_profiler.c apps/editor/editor_panel_audio.c apps/editor/editor_audio_preview.c
         apps/editor/editor_remote.c apps/editor/editor_panel_network.c
         apps/editor/editor_panel_render.c apps/editor/editor_hot_reload.c
@@ -7706,7 +7722,7 @@ endif()
         target_link_libraries(test_editor_shell PRIVATE kernel32)
     endif()
     target_link_libraries(test_editor_shell PRIVATE runtime_core_test)
-    target_link_libraries(test_editor_shell PRIVATE break_editor_test myui_core stb_image_write m)
+    target_link_libraries(test_editor_shell PRIVATE break_editor_test myui_core break_console stb_image_write m)
     add_test(NAME test_editor_shell COMMAND test_editor_shell)
     set_tests_properties(test_editor_shell PROPERTIES LABELS "headless;editor")
 
@@ -8539,6 +8555,28 @@ endif()
     add_test(NAME test_platform_fs_write COMMAND test_platform_fs_write)
     set_tests_properties(test_platform_fs_write PROPERTIES LABELS "headless;platform")
 
+    add_executable(test_break_cvar tests/test_break_cvar.c
+        src/platform/platform_fs.c)
+    target_include_directories(test_break_cvar PRIVATE ${TEST_INCLUDE_DIRS})
+    target_link_libraries(test_break_cvar PRIVATE break_console)
+    add_test(NAME test_break_cvar COMMAND test_break_cvar)
+    set_tests_properties(test_break_cvar PROPERTIES LABELS "headless;system")
+
+    add_executable(test_break_console tests/test_break_console.c
+        src/platform/platform_fs.c)
+    target_include_directories(test_break_console PRIVATE ${TEST_INCLUDE_DIRS})
+    target_link_libraries(test_break_console PRIVATE break_console)
+    add_test(NAME test_break_console COMMAND test_break_console)
+    set_tests_properties(test_break_console PROPERTIES LABELS "headless;system")
+
+    add_test(NAME test_break_console_target_contract
+        COMMAND ${CMAKE_COMMAND}
+            -DENGINE_CMAKE=${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt
+            -DREQUIRE_CONSUMERS=ON
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_break_console_target_contract.cmake)
+    set_tests_properties(test_break_console_target_contract PROPERTIES
+        LABELS "headless;system;platform_contract")
+
     if(WIN32)
         # Includes platform_fs.c with FindNextFileA redirected to a fault fake.
         add_executable(test_platform_fs_win32_faults tests/test_platform_fs_win32_faults.c
@@ -8550,13 +8588,6 @@ endif()
     endif()
 
     if(TARGET break_system)
-        add_executable(test_break_cvar tests/test_break_cvar.c
-            src/platform/platform_fs.c)
-        target_include_directories(test_break_cvar PRIVATE ${TEST_INCLUDE_DIRS})
-        target_link_libraries(test_break_cvar PRIVATE break_system)
-        add_test(NAME test_break_cvar COMMAND test_break_cvar)
-        set_tests_properties(test_break_cvar PROPERTIES LABELS "headless;system")
-
         add_executable(test_break_xml tests/test_break_xml.c)
         target_include_directories(test_break_xml PRIVATE ${TEST_INCLUDE_DIRS})
         target_link_libraries(test_break_xml PRIVATE break_system)
@@ -9690,7 +9721,7 @@ endif()
     if(BREAK_ENABLE_SNOWFLAKE)
         add_executable(fuzz_editor_remote EXCLUDE_FROM_ALL tests/fuzz_editor_remote.c
             apps/editor/editor_panels.c apps/editor/editor_viewport3d.c apps/editor/editor_shader_source.c apps/editor/editor_shader_reload.c apps/editor/editor_image_preview.c apps/editor/editor_scene_textures.c apps/editor/editor_theme.c apps/editor/editor_settings.c
-            apps/editor/editor_panel_assets.c apps/editor/editor_panel_lua.c
+            apps/editor/editor_panel_assets.c apps/editor/editor_panel_lua.c apps/editor/editor_panel_console.c
             apps/editor/editor_panel_flow.c apps/editor/editor_panel_profiler.c apps/editor/editor_panel_audio.c apps/editor/editor_audio_preview.c
             apps/editor/editor_remote.c apps/editor/editor_panel_network.c
             apps/editor/editor_panel_render.c apps/editor/editor_hot_reload.c
@@ -9713,7 +9744,7 @@ endif()
             target_link_libraries(fuzz_editor_remote PRIVATE kernel32)
         endif()
         target_link_libraries(fuzz_editor_remote PRIVATE break_net
-            runtime_core_test break_editor_test myui_core m)
+            runtime_core_test break_editor_test myui_core break_console m)
     endif()
 
     if(ENGINE_BUILD_FUZZ_SMOKE)
@@ -10478,7 +10509,7 @@ if(NOT "${_core_app_runtime_sources}" STREQUAL "${_core_app_runtime_expected_sou
 endif()
 get_target_property(_core_app_runtime_links core_app_runtime LINK_LIBRARIES)
 set(_core_app_runtime_expected
-    "engine;break_kernel;break_ai;break_flow;break_lua;break_kernel_lua;runtime_core")
+    "engine;break_kernel;break_ai;break_flow;break_lua;break_kernel_lua;runtime_core;break_console")
 if(NOT "${_core_app_runtime_links}" STREQUAL "${_core_app_runtime_expected}")
     message(FATAL_ERROR "core_app_runtime LINK_LIBRARIES changed: ${_core_app_runtime_links}")
 endif()
@@ -10494,6 +10525,41 @@ foreach(_core_app_legacy IN ITEMS engine engine_demo dxx_break)
             message(FATAL_ERROR "${_core_app_legacy} links a P12 integration library: ${_core_app_link}")
         endif()
     endforeach()
+endforeach()
+# System console: engine, engine_demo and dxx_break must not reach
+# break_console through any chain of CMake targets (direct, PUBLIC or
+# PRIVATE). Walks LINK_LIBRARIES and INTERFACE_LINK_LIBRARIES; names that are
+# not targets (system libraries, flags) end the walk.
+foreach(_console_root IN ITEMS engine engine_demo dxx_break)
+    set(_console_pending ${_console_root})
+    set(_console_seen "")
+    while(_console_pending)
+        list(POP_FRONT _console_pending _console_target)
+        if(_console_target IN_LIST _console_seen)
+            continue()
+        endif()
+        list(APPEND _console_seen ${_console_target})
+        if(_console_target STREQUAL "break_console")
+            message(FATAL_ERROR "${_console_root} links break_console transitively")
+        endif()
+        get_target_property(_console_alias ${_console_target} ALIASED_TARGET)
+        if(_console_alias)
+            list(APPEND _console_pending ${_console_alias})
+            continue()
+        endif()
+        foreach(_console_property IN ITEMS LINK_LIBRARIES INTERFACE_LINK_LIBRARIES)
+            get_target_property(_console_links ${_console_target} ${_console_property})
+            if(NOT _console_links)
+                continue()
+            endif()
+            foreach(_console_link IN LISTS _console_links)
+                string(REGEX REPLACE "^\\$<LINK_ONLY:([^>]+)>$" "\\1" _console_link "${_console_link}")
+                if(TARGET "${_console_link}")
+                    list(APPEND _console_pending "${_console_link}")
+                endif()
+            endforeach()
+        endforeach()
+    endwhile()
 endforeach()
 get_target_property(_core_app_network_definitions core_app COMPILE_DEFINITIONS)
 if(CORE_APP_ENABLE_NETWORK)

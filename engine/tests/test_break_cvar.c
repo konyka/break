@@ -383,6 +383,190 @@ TEST(load_callback_destroy_still_finishes_outer_notification) {
     remove(path);
 }
 
+TEST(archive_flag_limits_save_archived) {
+    char path[512];
+    BreakCVarRegistry *r = break_cvar_create(4u);
+    BreakCVarDesc d = desc("keep", BREAK_CVAR_INT);
+    ASSERT_NOT_NULL(r);
+    d.flags = BREAK_CVAR_ARCHIVE;
+    d.default_value.integer = 7;
+    ASSERT_EQ(break_cvar_register(r, &d), BREAK_CVAR_OK);
+    ASSERT_EQ(add_int(r, "skip", 3, 0, 10, 0u, NULL), BREAK_CVAR_OK);
+    test_tmp(path, sizeof(path), "cvar_archive.cfg");
+    ASSERT_EQ(break_cvar_save_archived(r, path), BREAK_CVAR_OK);
+    {
+        FILE *f = fopen(path, "rb");
+        char text[128] = {0};
+        ASSERT_NOT_NULL(f);
+        (void)fread(text, 1u, sizeof(text) - 1u, f);
+        fclose(f);
+        ASSERT_STR_EQ(text, "keep=7\n");
+    }
+    remove(path);
+    break_cvar_destroy(r);
+}
+
+TEST(require_restart_rejected_after_lock_and_load_stays_atomic) {
+    char path[512];
+    BreakCVarValue v = { .integer = 5 };
+    BreakCVarValue out;
+    BreakCVarRegistry *r = break_cvar_create(4u);
+    ASSERT_NOT_NULL(r);
+    ASSERT_EQ(add_int(r, "restart", 1, 0, 10, BREAK_CVAR_REQUIRE_RESTART, NULL), BREAK_CVAR_OK);
+    ASSERT_EQ(add_int(r, "live", 1, 0, 10, 0u, NULL), BREAK_CVAR_OK);
+    ASSERT_EQ(break_cvar_set(r, "restart", v, false), BREAK_CVAR_OK);
+    ASSERT_FALSE(break_cvar_startup_locked(r));
+    break_cvar_lock_startup(r);
+    ASSERT_TRUE(break_cvar_startup_locked(r));
+    v.integer = 6;
+    ASSERT_EQ(break_cvar_set(r, "restart", v, false), BREAK_CVAR_REJECTED);
+    ASSERT_EQ(break_cvar_reset(r, "restart", false), BREAK_CVAR_REJECTED);
+    ASSERT_EQ(break_cvar_parse_set(r, "restart", "6", false), BREAK_CVAR_REJECTED);
+    test_tmp(path, sizeof(path), "cvar_restart.cfg");
+    {
+        FILE *f = fopen(path, "wb");
+        ASSERT_NOT_NULL(f);
+        fputs("live=9\nrestart=8\n", f);
+        fclose(f);
+    }
+    ASSERT_EQ(break_cvar_load(r, path, false), BREAK_CVAR_REJECTED);
+    ASSERT_EQ(break_cvar_get(r, "live", BREAK_CVAR_INT, &out), BREAK_CVAR_OK);
+    ASSERT_EQ(out.integer, 1);
+    ASSERT_EQ(break_cvar_get(r, "restart", BREAK_CVAR_INT, &out), BREAK_CVAR_OK);
+    ASSERT_EQ(out.integer, 5);
+    remove(path);
+    break_cvar_destroy(r);
+}
+
+TEST(help_describe_reset_and_exists) {
+    BreakCVarInfo info;
+    BreakCVarValue v = { .integer = 9 };
+    BreakCVarValue out;
+    char long_help[200];
+    BreakCVarRegistry *r = break_cvar_create(4u);
+    BreakCVarDesc d = desc("speed", BREAK_CVAR_INT);
+    ASSERT_NOT_NULL(r);
+    d.default_value.integer = 2;
+    d.min_integer = 0;
+    d.max_integer = 10;
+    d.help = "movement speed";
+    ASSERT_EQ(break_cvar_register(r, &d), BREAK_CVAR_OK);
+    ASSERT_TRUE(break_cvar_exists(r, "speed"));
+    ASSERT_FALSE(break_cvar_exists(r, "nope"));
+    ASSERT_EQ(break_cvar_describe(r, "speed", &info), BREAK_CVAR_OK);
+    ASSERT_STR_EQ(info.name, "speed");
+    ASSERT_STR_EQ(info.help, "movement speed");
+    ASSERT_EQ(info.type, BREAK_CVAR_INT);
+    ASSERT_EQ(info.max_integer, 10);
+    ASSERT_EQ(break_cvar_describe(r, "nope", &info), BREAK_CVAR_FAILED);
+    ASSERT_EQ(break_cvar_set(r, "speed", v, false), BREAK_CVAR_OK);
+    ASSERT_EQ(break_cvar_reset(r, "speed", false), BREAK_CVAR_OK);
+    ASSERT_EQ(break_cvar_get(r, "speed", BREAK_CVAR_INT, &out), BREAK_CVAR_OK);
+    ASSERT_EQ(out.integer, 2);
+    memset(long_help, 'h', sizeof(long_help) - 1u);
+    long_help[sizeof(long_help) - 1u] = '\0';
+    d = desc("other", BREAK_CVAR_INT);
+    d.help = long_help;
+    ASSERT_EQ(break_cvar_register(r, &d), BREAK_CVAR_INVALID);
+    break_cvar_destroy(r);
+}
+
+TEST(format_and_parse_set_roundtrip_every_type) {
+    char text[BREAK_CVAR_FORMAT_CAPACITY];
+    char tiny[3];
+    BreakCVarValue out;
+    BreakCVarRegistry *r = break_cvar_create(8u);
+    BreakCVarDesc b = desc("flag", BREAK_CVAR_BOOL);
+    BreakCVarDesc s = desc("label", BREAK_CVAR_STRING);
+    ASSERT_NOT_NULL(r);
+    s.default_value.string = "two words";
+    ASSERT_EQ(break_cvar_register(r, &b), BREAK_CVAR_OK);
+    ASSERT_EQ(break_cvar_register(r, &s), BREAK_CVAR_OK);
+    ASSERT_EQ(add_int(r, "count", 3, -5, 500, 0u, NULL), BREAK_CVAR_OK);
+    ASSERT_EQ(add_float(r, "ratio", 0.1), BREAK_CVAR_OK);
+    ASSERT_EQ(break_cvar_format(r, "flag", text, sizeof(text)), BREAK_CVAR_OK);
+    ASSERT_STR_EQ(text, "false");
+    ASSERT_EQ(break_cvar_parse_set(r, "flag", "1", false), BREAK_CVAR_OK);
+    ASSERT_EQ(break_cvar_format(r, "flag", text, sizeof(text)), BREAK_CVAR_OK);
+    ASSERT_STR_EQ(text, "true");
+    ASSERT_EQ(break_cvar_parse_set(r, "count", "-4", false), BREAK_CVAR_OK);
+    ASSERT_EQ(break_cvar_format(r, "count", text, sizeof(text)), BREAK_CVAR_OK);
+    ASSERT_STR_EQ(text, "-4");
+    ASSERT_EQ(break_cvar_format(r, "ratio", text, sizeof(text)), BREAK_CVAR_OK);
+    ASSERT_STR_EQ(text, "0.1");
+    ASSERT_EQ(break_cvar_parse_set(r, "ratio", text, false), BREAK_CVAR_OK);
+    ASSERT_EQ(break_cvar_get(r, "ratio", BREAK_CVAR_FLOAT, &out), BREAK_CVAR_OK);
+    ASSERT_TRUE(out.number == 0.1);
+    ASSERT_EQ(break_cvar_format(r, "label", text, sizeof(text)), BREAK_CVAR_OK);
+    ASSERT_STR_EQ(text, "two words");
+    ASSERT_EQ(break_cvar_format(r, "label", tiny, sizeof(tiny)), BREAK_CVAR_OVERLOAD);
+    ASSERT_EQ(break_cvar_format(r, "missing", text, sizeof(text)), BREAK_CVAR_FAILED);
+    ASSERT_EQ(break_cvar_parse_set(r, "count", "4x", false), BREAK_CVAR_INVALID);
+    ASSERT_EQ(break_cvar_parse_set(r, "count", "501", false), BREAK_CVAR_OVERLOAD);
+    ASSERT_EQ(break_cvar_parse_set(r, "flag", "yes", false), BREAK_CVAR_INVALID);
+    ASSERT_EQ(break_cvar_parse_set(r, "missing", "1", false), BREAK_CVAR_FAILED);
+    break_cvar_destroy(r);
+}
+
+TEST(config_bools_accept_only_true_and_false) {
+    char path[256];
+    BreakCVarRegistry *r = break_cvar_create(4u);
+    BreakCVarValue value;
+    u32 speed_changes = 0u;
+    const char *bad_documents[] = { "speed=12\nflag=1\n", "speed=12\nflag=0\n" };
+    test_tmp(path, sizeof(path), "cvar_bool_digits.cfg");
+    ASSERT_NOT_NULL(r);
+    ASSERT_EQ(add_bool(r, "flag", true), BREAK_CVAR_OK);
+    ASSERT_EQ(add_int(r, "speed", 10, 0, 20, 0u, &speed_changes), BREAK_CVAR_OK);
+    for (u32 i = 0u; i < 2u; i++) {
+        ASSERT_TRUE(write_bytes(path, bad_documents[i], strlen(bad_documents[i])));
+        ASSERT_EQ(break_cvar_load(r, path, false), BREAK_CVAR_INVALID);
+        ASSERT_EQ(break_cvar_get(r, "speed", BREAK_CVAR_INT, &value), BREAK_CVAR_OK);
+        ASSERT_EQ(value.integer, 10);
+        ASSERT_EQ(speed_changes, 0u);
+    }
+    ASSERT_TRUE(write_bytes(path, "flag=false\n", 11u));
+    ASSERT_EQ(break_cvar_load(r, path, false), BREAK_CVAR_OK);
+    ASSERT_EQ(break_cvar_get(r, "flag", BREAK_CVAR_BOOL, &value), BREAK_CVAR_OK);
+    ASSERT_FALSE(value.boolean);
+    ASSERT_EQ(break_cvar_parse_set(r, "flag", "1", false), BREAK_CVAR_OK);
+    ASSERT_EQ(break_cvar_get(r, "flag", BREAK_CVAR_BOOL, &value), BREAK_CVAR_OK);
+    ASSERT_TRUE(value.boolean);
+    ASSERT_EQ(break_cvar_parse_set(r, "flag", "0", false), BREAK_CVAR_OK);
+    ASSERT_EQ(break_cvar_get(r, "flag", BREAK_CVAR_BOOL, &value), BREAK_CVAR_OK);
+    ASSERT_FALSE(value.boolean);
+    break_cvar_destroy(r);
+    remove(path);
+}
+
+typedef struct VisitLog { char names[8][BREAK_CVAR_NAME_CAPACITY]; u32 count; u32 stop_after; } VisitLog;
+static bool visit_record(const char *name, void *user) {
+    VisitLog *log = (VisitLog *)user;
+    if (log->count < 8u) snprintf(log->names[log->count], BREAK_CVAR_NAME_CAPACITY, "%s", name);
+    log->count++;
+    return log->stop_after == 0u || log->count < log->stop_after;
+}
+
+TEST(enumerate_is_sorted_filtered_and_counts_all_matches) {
+    VisitLog log;
+    BreakCVarRegistry *r = break_cvar_create(8u);
+    ASSERT_NOT_NULL(r);
+    ASSERT_EQ(add_int(r, "net.b", 0, 0, 1, 0u, NULL), BREAK_CVAR_OK);
+    ASSERT_EQ(add_int(r, "app.z", 0, 0, 1, 0u, NULL), BREAK_CVAR_OK);
+    ASSERT_EQ(add_int(r, "net.a", 0, 0, 1, 0u, NULL), BREAK_CVAR_OK);
+    memset(&log, 0, sizeof(log));
+    ASSERT_EQ(break_cvar_enumerate(r, "net.", visit_record, &log), 2u);
+    ASSERT_EQ(log.count, 2u);
+    ASSERT_STR_EQ(log.names[0], "net.a");
+    ASSERT_STR_EQ(log.names[1], "net.b");
+    memset(&log, 0, sizeof(log));
+    log.stop_after = 1u;
+    ASSERT_EQ(break_cvar_enumerate(r, NULL, visit_record, &log), 3u);
+    ASSERT_EQ(log.count, 1u);
+    ASSERT_STR_EQ(log.names[0], "app.z");
+    break_cvar_destroy(r);
+}
+
 TEST_MAIN_BEGIN()
     callback_count = 0u;
     RUN_TEST(register_and_read_all_types);
@@ -397,4 +581,10 @@ TEST_MAIN_BEGIN()
     RUN_TEST(string_set_accepts_pointer_into_current_value);
     RUN_TEST(set_callback_can_defer_destroy_until_notification_ends);
     RUN_TEST(load_callback_destroy_still_finishes_outer_notification);
+    RUN_TEST(archive_flag_limits_save_archived);
+    RUN_TEST(require_restart_rejected_after_lock_and_load_stays_atomic);
+    RUN_TEST(help_describe_reset_and_exists);
+    RUN_TEST(format_and_parse_set_roundtrip_every_type);
+    RUN_TEST(config_bools_accept_only_true_and_false);
+    RUN_TEST(enumerate_is_sorted_filtered_and_counts_all_matches);
 TEST_MAIN_END()

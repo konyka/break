@@ -7,6 +7,7 @@
 #include <audio/audio_voice_processor.h>
 #include <core/trace_core_app.h>
 #include <platform/time.h>
+#include <system/break_console.h>
 
 #if CORE_APP_NET_TRANSPORT
 #include "core_app_net_transport.h"
@@ -45,6 +46,8 @@ static void print_help(void) {
          "  --screenshot PATH\n"
          "  --fixed-step\n"
          "  --frames N\n"
+         "  --config PATH (console file, applied before other arguments)\n"
+         "  +name=value | +name value | +exec PATH  set console variables\n"
          "  --require-device\n"
          "  --network\n"
 #if CORE_APP_NET_TRANSPORT
@@ -231,7 +234,82 @@ static bool parse_poll_ms(const char *value, u32 *out) {
 }
 #endif
 
-static int core_app_main(int argc, char **argv) {
+static void console_output(const char *line, void *user) {
+    (void)user;
+    fprintf(stderr, "core_app: %s\n", line);
+}
+
+static bool register_int_cvar(BreakCVarRegistry *cvars, const char *name, i64 value, i64 max,
+                              const char *help) {
+    BreakCVarDesc desc = {.name = name, .type = BREAK_CVAR_INT, .max_integer = max, .help = help};
+    desc.default_value.integer = value;
+    return break_cvar_register(cvars, &desc) == BREAK_CVAR_OK;
+}
+
+static bool register_cvars(BreakCVarRegistry *cvars, const CoreAppConfig *config) {
+    BreakCVarDesc fixed_step = {
+        .name = "app.fixed_step",
+        .type = BREAK_CVAR_BOOL,
+        .flags = BREAK_CVAR_REQUIRE_RESTART,
+        .help = "advance by a fixed tick instead of wall time",
+    };
+    fixed_step.default_value.boolean = config->fixed_step;
+    return register_int_cvar(cvars, "app.max_frames", config->max_frames, UINT32_MAX,
+                             "stop after N ticks; 0 = no limit") &&
+           break_cvar_register(cvars, &fixed_step) == BREAK_CVAR_OK;
+}
+
+static bool set_int_cvar(BreakCVarRegistry *cvars, const char *name, u32 value) {
+    BreakCVarValue cvar_value = {.integer = value};
+    return break_cvar_set(cvars, name, cvar_value, false) == BREAK_CVAR_OK;
+}
+
+static int apply_console_arg(BreakConsole *console, int argc, char **argv, int *index) {
+    bool assignment = strchr(argv[*index], '=') != NULL;
+    int end = assignment || *index + 1 >= argc ? *index + 1 : *index + 2;
+    BreakConsoleStatus status = BREAK_CONSOLE_OK;
+    if (break_console_apply_args(console, end, argv, *index, NULL, &status) >= 0) {
+        fprintf(stderr, "core_app: console argument %d (%s) failed: %s\n", *index, argv[*index],
+                break_console_status_name(status));
+        return 2;
+    }
+    if (!assignment) ++*index;
+    return 0;
+}
+
+/* Every option the main loop reads with take_value, so the --config pre-pass
+ * can skip their separate values (test_core_app_target_contract keeps the
+ * list in sync). */
+static const char *const kValueOptions[] = {
+    "--config", "--render", "--audio", "--audio-device", "--voice-capture-device",
+    "--voice-aligner-crossfade", "--voice-bypass", "--voice", "--assets", "--scenario",
+    "--checkpoint", "--crash-context", "--level-users-replay", "--level-users-record",
+    "--trace", "--trace-json", "--screenshot", "--frames",
+#if CORE_APP_NET_TRANSPORT
+    "--bind", "--tls-cert", "--tls-key", "--psk-env", "--keyring-file",
+    "--enroll-codes-file", "--enroll-per-ip-per-minute", "--port-file", "--net-poll-ms",
+    "--identity-directory-file", "--identity-directory-shared-file",
+    "--identity-directory-address", "--identity-directory-port", "--identity-directory-ca",
+    "--identity-directory-cert", "--identity-directory-key",
+    "--identity-directory-server-name", "--level-user-interest-radius",
+    "--prediction-interest-radius",
+#endif
+};
+
+/* True when argv[index] consumes argv[index + 1] in the main loop: a value
+ * option without "=" or a "+name"/"+exec" console argument without "=". */
+static bool takes_next_argument(const char *arg) {
+    if (arg[0] == '+') return arg[1] != '\0' && strchr(arg, '=') == NULL;
+    for (usize i = 0u; i < sizeof(kValueOptions) / sizeof(kValueOptions[0]); ++i) {
+        if (strcmp(arg, kValueOptions[i]) == 0) return true;
+    }
+    return false;
+}
+
+static int core_app_cli_main(int argc, char **argv, BreakConsole *console) {
+    BreakCVarRegistry *cvars = break_console_cvars(console);
+    const char *config_path = NULL;
+    BreakCVarValue cvar_value;
     CoreAppConfig config = {
         .asset_root = "assets/core_app",
         .render_mode = CORE_APP_RENDER_AUTO,
@@ -253,15 +331,40 @@ static int core_app_main(int argc, char **argv) {
     bool net_option_seen = false;
 #endif
 
-    if (argc == 2 && strcmp(argv[1], "--help") == 0) {
-        print_help();
-        return 0;
+    if (!register_cvars(cvars, &config)) return cli_error("could not register console variables");
+#if CORE_APP_NET_TRANSPORT
+    if (!register_int_cvar(cvars, "net.poll_ms", net_config.poll_ms, 100,
+                           "network poll pacing in milliseconds; 0 = no pacing"))
+        return cli_error("could not register console variables");
+#endif
+    for (int i = 1; i < argc; ++i) {
+        const char *value = NULL;
+        int matched = take_value(argc, argv, &i, "--config", &value);
+        if (matched < 0) return cli_error("--config requires a nonempty path");
+        if (matched == 0) {
+            if (takes_next_argument(argv[i]) && i + 1 < argc) ++i;
+            continue;
+        }
+        if (config_path) return cli_error("--config may be given only once");
+        config_path = value;
+    }
+    if (config_path) {
+        BreakConsoleStatus status = break_console_exec_file(console, config_path);
+        if (status != BREAK_CONSOLE_OK) {
+            fprintf(stderr, "core_app: could not apply --config %s: %s\n", config_path,
+                    break_console_status_name(status));
+            return 2;
+        }
     }
 
     for (int i = 1; i < argc; ++i) {
         const char *value = NULL;
         int matched;
-        if ((matched = take_value(argc, argv, &i, "--render", &value)) != 0) {
+        if (argv[i][0] == '+' && argv[i][1] != '\0') {
+            if (apply_console_arg(console, argc, argv, &i) != 0) return 2;
+        } else if (take_value(argc, argv, &i, "--config", &value) != 0) {
+            continue;
+        } else if ((matched = take_value(argc, argv, &i, "--render", &value)) != 0) {
             if (matched < 0 || !parse_render(value, &config.render_mode))
                 return cli_error("invalid --render value");
         } else if ((matched = take_value(argc, argv, &i, "--audio", &value)) != 0) {
@@ -328,6 +431,8 @@ static int core_app_main(int argc, char **argv) {
         } else if ((matched = take_value(argc, argv, &i, "--frames", &value)) != 0) {
             if (matched < 0 || !parse_frames(value, &config.max_frames))
                 return cli_error("--frames requires a positive 32-bit integer");
+            if (!set_int_cvar(cvars, "app.max_frames", config.max_frames))
+                return cli_error("could not set app.max_frames");
 #if CORE_APP_NET_TRANSPORT
         } else if ((matched = take_value(argc, argv, &i, "--bind", &value)) != 0) {
             if (matched < 0) return cli_error("--bind requires HOST:PORT");
@@ -368,7 +473,8 @@ static int core_app_main(int argc, char **argv) {
             u32 poll_ms = 0u;
             if (matched < 0 || !parse_poll_ms(value, &poll_ms))
                 return cli_error("--net-poll-ms requires 0..100");
-            net_config.poll_ms = poll_ms;
+            if (!set_int_cvar(cvars, "net.poll_ms", poll_ms))
+                return cli_error("could not set net.poll_ms");
             net_option_seen = true;
         } else if (strcmp(argv[i], "--voice-relay") == 0) {
             net_config.voice_relay = true;
@@ -469,7 +575,9 @@ static int core_app_main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--trace-timestamps") == 0) {
             trace_timestamps = true;
         } else if (strcmp(argv[i], "--fixed-step") == 0) {
-            config.fixed_step = true;
+            cvar_value.boolean = true;
+            if (break_cvar_set(cvars, "app.fixed_step", cvar_value, false) != BREAK_CVAR_OK)
+                return cli_error("could not set app.fixed_step");
         } else if (strcmp(argv[i], "--require-device") == 0) {
             config.require_device = true;
         } else if (strcmp(argv[i], "--network") == 0) {
@@ -482,6 +590,22 @@ static int core_app_main(int argc, char **argv) {
             return cli_error("unknown or malformed argument");
         }
     }
+    break_cvar_lock_startup(cvars);
+    if (break_cvar_get(cvars, "app.max_frames", BREAK_CVAR_INT, &cvar_value) != BREAK_CVAR_OK)
+        return cli_error("could not read app.max_frames");
+    config.max_frames = (u32)cvar_value.integer;
+    if (break_cvar_get(cvars, "app.fixed_step", BREAK_CVAR_BOOL, &cvar_value) != BREAK_CVAR_OK)
+        return cli_error("could not read app.fixed_step");
+    config.fixed_step = cvar_value.boolean;
+#if CORE_APP_NET_TRANSPORT
+    if (break_cvar_get(cvars, "net.poll_ms", BREAK_CVAR_INT, &cvar_value) != BREAK_CVAR_OK)
+        return cli_error("could not read net.poll_ms");
+    if ((u32)cvar_value.integer != net_config.poll_ms) net_option_seen = true;
+    net_config.poll_ms = (u32)cvar_value.integer;
+#endif
+    fprintf(stderr, "core_app: event=console cvars=%u commands=%u config=%s\n",
+            break_cvar_enumerate(cvars, NULL, NULL, NULL), break_console_command_count(console),
+            config_path ? config_path : "none");
     if (config.voice_mode == CORE_APP_VOICE_DEVICE && config.audio_mode != CORE_APP_AUDIO_DEVICE)
         return cli_error("--voice=device requires --audio=device");
     if ((config.voice_aligner_sinc || config.voice_aligner_crossfade_frames > 0u ||
@@ -616,6 +740,26 @@ static int core_app_main(int argc, char **argv) {
         fprintf(stderr, "core_app: could not write --trace-json %s\n", trace_json_path);
         if (exit_code == 0) exit_code = 2;
     }
+    return exit_code;
+}
+
+static int core_app_main(int argc, char **argv) {
+    BreakCVarRegistry *cvars;
+    BreakConsole *console;
+    int exit_code;
+    if (argc == 2 && strcmp(argv[1], "--help") == 0) {
+        print_help();
+        return 0;
+    }
+    cvars = break_cvar_create(32u);
+    console = cvars ? break_console_create(cvars, console_output, NULL) : NULL;
+    if (!console) {
+        break_cvar_destroy(cvars);
+        return cli_error("could not create the console");
+    }
+    exit_code = core_app_cli_main(argc, argv, console);
+    break_console_destroy(console);
+    break_cvar_destroy(cvars);
     return exit_code;
 }
 

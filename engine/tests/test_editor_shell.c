@@ -32,6 +32,7 @@
 #include <scene/scene_serial.h>
 #include "editor_theme.h"
 #include <editor/editor_i18n.h>
+#include <system/break_console.h>
 #include "editor_panels.h"
 #include "editor_shader_reload.h"
 #include "editor_shader_source.h"
@@ -5958,8 +5959,8 @@ TEST(tool_window_tabs_show_one_page_per_area)
     ASSERT_TRUE(profiler->rect.y >= diag_tabs->rect.y + diag_tabs->rect.h);
     ASSERT_EQ(profiler->rect.w, diag->rect.w);
     ASSERT_TRUE(profiler->rect.h >= diag->rect.h - diag_tabs->rect.h - 4);
-    ASSERT_TRUE(console->rect.h >= find(shell, "editor-bottom")->rect.h -
-                                       bottom_tabs->rect.h - 4);
+    ASSERT_TRUE(console->rect.h + find(shell, "editor-console-panel")->rect.h >=
+                find(shell, "editor-bottom")->rect.h - bottom_tabs->rect.h - 4);
     /* real pointer click on a tab switches the page */
     pointer_click(shell, tab_at(diag_tabs, 2u));
     shell_paint(shell);
@@ -7693,6 +7694,279 @@ TEST(lua_panel_history_up_down_recall)
     emit_key_down(edit, MY_KEY_UP);
     emit_key_down(edit, MY_KEY_UP);
     ASSERT_STR_EQ(my_edit_get_text(edit), "return 1");
+    break_editor_shell_destroy(shell);
+}
+
+TEST(console_panel_runs_commands_into_console_ring)
+{
+    BreakEditorShell *shell = break_editor_shell_create_for_test();
+    my_widget_t *edit;
+    ASSERT_NOT_NULL(shell);
+    ASSERT_NOT_NULL(break_editor_shell_console(shell));
+    edit = find(shell, "editor-console-edit");
+    ASSERT_NOT_NULL(edit);
+    ASSERT_EQ(my_edit_set_text(edit, "echo hello console"), MY_RET_OK);
+    emit_activate(edit);
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "> echo hello console") != NULL);
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "hello console\n") != NULL);
+    ASSERT_STR_EQ(my_edit_get_text(edit), "");
+    ASSERT_EQ(break_editor_shell_console_history_count(shell), 1u);
+    ASSERT_EQ(my_edit_set_text(edit, "nope"), MY_RET_OK);
+    emit_activate(edit);
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "unknown command or cvar: nope") != NULL);
+    ASSERT_EQ(my_edit_set_text(edit, "console.clear"), MY_RET_OK);
+    emit_activate(edit);
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "hello console") == NULL);
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "unknown command") == NULL);
+    break_editor_shell_destroy(shell);
+}
+
+TEST(console_panel_tab_completes_and_history_recalls)
+{
+    BreakEditorShell *shell = break_editor_shell_create_for_test();
+    my_widget_t *edit;
+    ASSERT_NOT_NULL(shell);
+    edit = find(shell, "editor-console-edit");
+    ASSERT_NOT_NULL(edit);
+    ASSERT_EQ(my_edit_set_text(edit, "scene.s"), MY_RET_OK);
+    emit_key_down(edit, MY_KEY_TAB);
+    ASSERT_STR_EQ(my_edit_get_text(edit), "scene.save");
+    ASSERT_EQ(my_edit_set_text(edit, "e"), MY_RET_OK);
+    emit_key_down(edit, MY_KEY_TAB);
+    ASSERT_STR_EQ(my_edit_get_text(edit), "e");
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "echo") != NULL);
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "exec") != NULL);
+    ASSERT_EQ(my_edit_set_text(edit, "echo one"), MY_RET_OK);
+    emit_activate(edit);
+    ASSERT_EQ(my_edit_set_text(edit, "echo two"), MY_RET_OK);
+    emit_activate(edit);
+    emit_key_down(edit, MY_KEY_UP);
+    ASSERT_STR_EQ(my_edit_get_text(edit), "echo two");
+    emit_key_down(edit, MY_KEY_UP);
+    ASSERT_STR_EQ(my_edit_get_text(edit), "echo one");
+    emit_key_down(edit, MY_KEY_DOWN);
+    emit_key_down(edit, MY_KEY_DOWN);
+    ASSERT_STR_EQ(my_edit_get_text(edit), "");
+    break_editor_shell_destroy(shell);
+}
+
+TEST(console_panel_tab_through_real_dispatch_completes_and_keeps_focus)
+{
+    BreakEditorShell *shell = break_editor_shell_create_for_test();
+    my_window_t *win;
+    my_widget_t *edit;
+    my_event_t ev;
+    ASSERT_NOT_NULL(shell);
+    win = break_editor_shell_window(shell);
+    edit = find(shell, "editor-console-edit");
+    ASSERT_NOT_NULL(win);
+    ASSERT_NOT_NULL(edit);
+    shell_paint(shell);
+    ASSERT_EQ(my_edit_set_text(edit, "scene.s"), MY_RET_OK);
+    my_event_dispatcher_set_focus(&win->dispatcher, edit);
+    ASSERT_TRUE(win->dispatcher.focused == edit);
+    /* Tab goes through the real dispatcher: the edit does not consume it, so
+     * without the panel swallowing it focus traversal would leave the field */
+    ev = my_event_init(MY_EVENT_KEY_DOWN);
+    ev.u.key.key = MY_KEY_TAB;
+    ev.u.key.modifiers = 0u;
+    ASSERT_TRUE(my_event_dispatch(&win->dispatcher, &ev));
+    ASSERT_STR_EQ(my_edit_get_text(edit), "scene.save");
+    ASSERT_TRUE(win->dispatcher.focused == edit);
+    /* Shift+Tab is not completion: it still walks focus */
+    ev.u.key.modifiers = MY_KEYMOD_SHIFT;
+    ASSERT_TRUE(my_event_dispatch(&win->dispatcher, &ev));
+    ASSERT_STR_EQ(my_edit_get_text(edit), "scene.save");
+    ASSERT_TRUE(win->dispatcher.focused != edit);
+    break_editor_shell_destroy(shell);
+}
+
+static BreakConsoleStatus console_test_noop(BreakConsole *console, u32 argc,
+                                            const char *const *argv, void *user) {
+    (void)console;
+    (void)argc;
+    (void)argv;
+    (void)user;
+    return BREAK_CONSOLE_OK;
+}
+
+/* Every line of the joined console text is valid UTF-8 and at most 127 bytes. */
+static bool console_lines_valid_utf8(const char *text) {
+    const unsigned char *p = (const unsigned char *)text;
+    size_t line = 0u;
+    while (*p != '\0') {
+        unsigned char c = *p;
+        size_t n = c < 0x80u ? 1u : (c & 0xE0u) == 0xC0u ? 2u
+                 : (c & 0xF0u) == 0xE0u ? 3u : (c & 0xF8u) == 0xF0u ? 4u : 0u;
+        if (c == '\n') {
+            line = 0u;
+            p++;
+            continue;
+        }
+        if (n == 0u) {
+            return false;
+        }
+        for (size_t i = 1u; i < n; i++) {
+            if ((p[i] & 0xC0u) != 0x80u) {
+                return false;
+            }
+        }
+        line += n;
+        if (line > 127u) {
+            return false;
+        }
+        p += n;
+    }
+    return true;
+}
+
+TEST(console_panel_tab_logs_every_shown_candidate_in_full)
+{
+    BreakEditorShell *shell = break_editor_shell_create_for_test();
+    BreakConsoleCommandDesc desc;
+    my_widget_t *edit;
+    char names[9][64];
+    const char *text;
+    ASSERT_NOT_NULL(shell);
+    edit = find(shell, "editor-console-edit");
+    ASSERT_NOT_NULL(edit);
+    memset(&desc, 0, sizeof(desc));
+    desc.run = console_test_noop;
+    for (u32 i = 0u; i < 9u; i++) {
+        snprintf(names[i], sizeof(names[i]),
+                 "zz.a_rather_long_console_command_name_for_wrapping_%u", i);
+        desc.name = names[i];
+        ASSERT_EQ(break_console_register(break_editor_shell_console(shell), &desc),
+                  BREAK_CONSOLE_OK);
+    }
+    ASSERT_EQ(my_edit_set_text(edit, "zz."), MY_RET_OK);
+    emit_key_down(edit, MY_KEY_TAB);
+    text = break_editor_shell_console_text(shell);
+    for (u32 i = 0u; i < 8u; i++) {
+        char needle[72];
+        snprintf(needle, sizeof(needle), "  %s", names[i]);
+        ASSERT_TRUE(strstr(text, needle) != NULL);
+    }
+    ASSERT_TRUE(strstr(text, names[8]) == NULL);
+    ASSERT_TRUE(console_lines_valid_utf8(text));
+    break_editor_shell_destroy(shell);
+}
+
+TEST(console_ring_cuts_long_lines_on_utf8_boundaries)
+{
+    BreakEditorShell *shell = break_editor_shell_create_for_test();
+    my_widget_t *edit;
+    char line[256];
+    const char *text;
+    ASSERT_NOT_NULL(shell);
+    edit = find(shell, "editor-console-edit");
+    ASSERT_NOT_NULL(edit);
+    /* "> echo a" + 3-byte characters: the 127-byte cut lands mid-character */
+    snprintf(line, sizeof(line), "echo a");
+    for (u32 i = 0u; i < 60u; i++) {
+        strcat(line, "\xe4\xb8\xad");
+    }
+    ASSERT_EQ(my_edit_set_text(edit, line), MY_RET_OK);
+    emit_activate(edit);
+    text = break_editor_shell_console_text(shell);
+    ASSERT_TRUE(strstr(text, "> echo a\xe4\xb8\xad") != NULL);
+    ASSERT_TRUE(console_lines_valid_utf8(text));
+    break_editor_shell_destroy(shell);
+}
+
+TEST(console_panel_without_core_leaves_tab_to_focus_traversal)
+{
+    BreakEditorShell *shell;
+    my_window_t *win;
+    my_widget_t *edit;
+    my_event_t ev;
+    break_editor_shell_fail_console_core_for_test();
+    shell = break_editor_shell_create_for_test();
+    ASSERT_NOT_NULL(shell);
+    ASSERT_TRUE(break_editor_shell_console(shell) == NULL);
+    win = break_editor_shell_window(shell);
+    edit = find(shell, "editor-console-edit");
+    ASSERT_NOT_NULL(win);
+    ASSERT_NOT_NULL(edit);
+    shell_paint(shell);
+    ASSERT_EQ(my_edit_set_text(edit, "scene.s"), MY_RET_OK);
+    my_event_dispatcher_set_focus(&win->dispatcher, edit);
+    ev = my_event_init(MY_EVENT_KEY_DOWN);
+    ev.u.key.key = MY_KEY_TAB;
+    ev.u.key.modifiers = 0u;
+    ASSERT_TRUE(my_event_dispatch(&win->dispatcher, &ev));
+    ASSERT_STR_EQ(my_edit_get_text(edit), "scene.s");
+    ASSERT_TRUE(win->dispatcher.focused != edit);
+    emit_activate(edit);
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "> scene.s") != NULL);
+    break_editor_shell_destroy(shell);
+    /* the hook is one-shot: the next shell has a console again */
+    shell = break_editor_shell_create_for_test();
+    ASSERT_NOT_NULL(shell);
+    ASSERT_NOT_NULL(break_editor_shell_console(shell));
+    break_editor_shell_destroy(shell);
+}
+
+TEST(console_panel_scene_save_command_reports_like_ctrl_s)
+{
+    BreakEditorShell *shell = break_editor_shell_create_for_test();
+    BreakEditorDoc *doc;
+    my_widget_t *edit;
+    char dir[512];
+    char path[600];
+    char sidecar[700];
+    ASSERT_NOT_NULL(shell);
+    edit = find(shell, "editor-console-edit");
+    ASSERT_NOT_NULL(edit);
+    test_tmp(dir, sizeof(dir), "editor_shell_console_save");
+    TEST_MKDIR(dir);
+    snprintf(path, sizeof(path), "%s/scene.bscn", dir);
+    snprintf(sidecar, sizeof(sidecar), "%s" BREAK_EDITOR_SIDECAR_SUFFIX, path);
+    /* no scene path: the Ctrl+S message, and the command fails */
+    ASSERT_EQ(break_console_execute(break_editor_shell_console(shell), "scene.save"),
+              BREAK_CONSOLE_FAILED);
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "no scene path yet") != NULL);
+    ASSERT_FALSE(file_exists(path));
+    ASSERT_TRUE(break_editor_shell_set_scene_path(shell, path));
+    emit_click(find(shell, "editor-add-button"));
+    doc = break_editor_shell_doc(shell);
+    ASSERT_TRUE(break_editor_doc_is_dirty(doc));
+    ASSERT_EQ(my_edit_set_text(edit, "scene.save"), MY_RET_OK);
+    emit_activate(edit);
+    ASSERT_TRUE(file_exists(path));
+    ASSERT_TRUE(file_exists(sidecar));
+    ASSERT_FALSE(break_editor_doc_is_dirty(doc));
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "saved ") != NULL);
+    remove(path);
+    remove(sidecar);
+    TEST_RMDIR(dir);
+    break_editor_shell_destroy(shell);
+}
+
+TEST(console_panel_sits_under_the_console_log)
+{
+    BreakEditorShell *shell = break_editor_shell_create_for_test();
+    my_widget_t *bottom, *console, *panel, *edit;
+    ASSERT_NOT_NULL(shell);
+    shell_paint(shell);
+    bottom = find(shell, "editor-bottom");
+    console = find(shell, "editor-console");
+    panel = find(shell, "editor-console-panel");
+    edit = find(shell, "editor-console-edit");
+    ASSERT_TRUE(bottom && console && panel && edit);
+    ASSERT_TRUE(panel->parent == bottom);
+    /* Console page: the log on top, the command field under it */
+    ASSERT_TRUE(console->visible && panel->visible);
+    ASSERT_TRUE(panel->rect.h > 0);
+    ASSERT_EQ(panel->rect.w, bottom->rect.w);
+    ASSERT_TRUE(panel->rect.y >= console->rect.y + console->rect.h);
+    ASSERT_STR_EQ(((const my_label_t *)find(shell, "editor-console-label"))->text, "Console");
+    /* part of the Console page: hidden with the log on other pages */
+    ASSERT_TRUE(break_editor_shell_select_tab(shell, 0u, 1u));
+    ASSERT_FALSE(panel->visible);
+    ASSERT_FALSE(console->visible);
+    ASSERT_TRUE(break_editor_shell_select_tab(shell, 0u, 0u));
+    ASSERT_TRUE(panel->visible);
     break_editor_shell_destroy(shell);
 }
 
@@ -14172,6 +14446,7 @@ TEST(i18n_palette_switches_language_at_runtime)
     ASSERT_STR_EQ(label_text(shell, "editor-render-label"), "渲染（4 Hz）");
     ASSERT_STR_EQ(label_text(shell, "editor-network-label"), "网络（4 Hz）");
     ASSERT_STR_EQ(label_text(shell, "editor-lua-label"), "Lua 控制台");
+    ASSERT_STR_EQ(label_text(shell, "editor-console-label"), "控制台");
     ASSERT_TRUE(strncmp(label_text(shell, "editor-assets-path"), "资源：", 9u) == 0);
     ASSERT_TRUE(strstr(break_editor_shell_status_text(shell), "实体=") != NULL);
     /* the line announcing the switch is already in the new language; the
@@ -15458,6 +15733,14 @@ TEST_MAIN_BEGIN()
     RUN_TEST(lua_panel_eval_routes_result_to_console_ring);
     RUN_TEST(lua_panel_spawn_updates_outliner_and_ctrl_z_reverts);
     RUN_TEST(lua_panel_history_up_down_recall);
+    RUN_TEST(console_panel_runs_commands_into_console_ring);
+    RUN_TEST(console_panel_tab_completes_and_history_recalls);
+    RUN_TEST(console_panel_tab_through_real_dispatch_completes_and_keeps_focus);
+    RUN_TEST(console_panel_tab_logs_every_shown_candidate_in_full);
+    RUN_TEST(console_ring_cuts_long_lines_on_utf8_boundaries);
+    RUN_TEST(console_panel_without_core_leaves_tab_to_focus_traversal);
+    RUN_TEST(console_panel_scene_save_command_reports_like_ctrl_s);
+    RUN_TEST(console_panel_sits_under_the_console_log);
     RUN_TEST(profiler_panel_populates_rows_after_pumped_frame);
     RUN_TEST(phase3_layout_assets_lua_profiler_panels_present);
     RUN_TEST(network_panel_remote_off_row);
