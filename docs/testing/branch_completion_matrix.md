@@ -284,3 +284,9 @@ exit 0；**8 PASS、0 SKIP、0 FAIL、0 Not Run**，总测试时间 149.08 秒�
 - myui Screen PAL 软件 cursor 由 `fcd7b8ee`、`43c873ca` 与评审修复 `62ce3dd2`、`1f5494ec`、`45e78ae6`、`a2d29311`、`f9acaebe`、`f84f66fe` 重实现，以普通 merge 合入 `master`。
 - 证据：本地 normal 全量 530/530（4 个既有 SKIP），ASan/UBSan/TSan focused 各 8/8，12 项变异全部捕获；原生 CI run `47463355319` 25 success、3 skipped、0 failure。
 - 原生 Screen pointer session 光标 deferred；P9 其余项（IPC 剪贴板/IME 测试服务、GLES/ANGLE、offscreen Vulkan canvas→LCD、TLS/ASan 兼容层、AArch64 QEMU 与部署、工具链固定版本）仍 PLANNED；真实 QNX NOT RUN。
+
+## QNX P9b 剪贴板/IME 测试 IPC 本地完成（2026-12-05，分支 `qnx-p9b-screen-ipc`，未 push/merge）
+
+- 设计规格 §P9 的“应用级 Unix-socket clipboard/IME 测试服务”：`my_pal_screen_ipc.{h,c}` 由 `ef800952` 选择性重实现（参考 `origin/feat/qnx-compat`，未 merge/cherry-pick）。显式 opt-in、只用 AF_UNIX 的应用内测试服务；不是 OS 剪贴板/系统 IME，不监听网络，不承诺认证或加密。Screen PAL 不使用它，P7 的进程内剪贴板与非原生 IME 不变；`test_myr_dependency_config` 断言它不进入 `mypal`/`myui_core` 源列表。
+- 证据：`test_mypal_screen_ipc` 19/19（链接失败 RED→GREEN），22 个安全/健壮性变异全部捕获；focused（`screen_ipc|mypal_screen|screen_cursor|myr_dependency`）normal/ASan/UBSan/TSan 各 9/9，TSan 整套连跑 20/20；spawn 子进程用例在 TSan 下显式 SKIP。zig 编译 aarch64/x86_64 macOS、musl、arm64 Linux 通过。详见 `docs/qnx_compat.md` §16。
+- 真实 QNX、macOS 原生运行 NOT RUN；PAL 集成 deferred；P9 其余项（GLES/ANGLE、offscreen Vulkan canvas→LCD、TLS/ASan 兼容层、AArch64 QEMU 与部署、工具链固定版本）仍 PLANNED。

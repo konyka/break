@@ -1,3 +1,10 @@
+## P9b QNX Screen 剪贴板/IME 测试 IPC（2026-12-05）
+
+- **范围**：设计规格 §P9 的“应用级 Unix-socket clipboard/IME 测试服务”，分支 `qnx-p9b-screen-ipc`，提交 `ef800952`，未 push/merge。选择性重实现 `origin/feat/qnx-compat` 的 `my_pal_screen_ipc`，未合并历史分支。
+- **行为**：显式 opt-in 的应用内 AF_UNIX 测试服务，提供剪贴板 set/get/clear 与 IME preedit/commit 广播。不是 OS 剪贴板或系统 IME，不监听网络，不承诺认证或加密；Screen PAL 不使用它，P7 的进程内剪贴板与非原生 IME 不变。socket 设为 0600，路径受 `sun_path` 限制，拒绝覆盖非 socket 或活 socket，只 unlink 自己的 inode；文本上限 4096 字节 UTF-8，双向校验；最多 8 个客户端；半帧超时、订阅者溢出均断开；等待有 deadline 且 EINTR 安全；`MSG_NOSIGNAL`/`SO_NOSIGPIPE`；`FD_CLOEXEC`。
+- **验证**：链接失败 RED → 19/19 GREEN，22 个变异全部捕获；focused normal/ASan/UBSan/TSan 各 **9/9**，TSan 整套连跑 20/20（spawn 用例在 TSan 下显式 SKIP）；normal 全量 `ctest -j12` **531/531**，4 个既有 SKIP，182.1 秒；zig 编译 macOS（aarch64/x86_64）、musl、arm64 Linux 通过。明细见 `docs/qnx_compat.md` §16。
+- **边界**：HOST PASS（Linux）/ COMPILED（macOS）。真实 QNX 与 macOS 原生运行 NOT RUN；PAL 集成 deferred；P9 其余项 PLANNED。
+
 ## P9a QNX Screen PAL 软件 cursor（2026-12-05）
 
 - **范围**：设计规格 §P9 的 cursor 一项，分支 `qnx-p9-screen-cursor`，提交 `fcd7b8ee`（纯 cursor 模块）、`43c873ca`（PAL 集成），未 push/merge。选择性重实现 `origin/feat/qnx-compat` 的软件 cursor，未合并历史分支。

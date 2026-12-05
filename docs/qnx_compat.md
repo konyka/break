@@ -664,3 +664,93 @@ NOT RUN 不变（§15.4）；另：myui 子项目 QNX 配置只用宿主编译�
 ### 15.6 原生 CI（2026-12-05）
 
 评审修复并合入最新 master 后的分支，经一次性验证分支 `qnx-p9a-validation`（只额外一条 workflow 触发提交，不进入主线）运行 CI run `47463355319`：**25 success、3 skipped、0 failure**。Windows MSVC、Clang、Clang ASan、MinGW、win32 native surface，macOS native Metal、Cocoa + MoltenVK、Redis、Snowflake、iOS build-only，以及 Linux 全部 lane 均 success；三个 skipped 与主线一致。macOS 两条 lane 运行了 `test_screen_cursor` 与 Screen `*_sim` 套件。本地合入后 normal 全量 530/530（4 个既有 SKIP），ASan/UBSan/TSan focused 各 8/8。真实 QNX、原生 pointer session 光标仍 NOT RUN/deferred。
+
+## 16. 2026-12-05 追加：P9b 应用级 Unix-socket clipboard/IME 测试服务
+
+设计规格 §P9 的“应用级 Unix-socket clipboard/IME 测试服务”一项。参考 `origin/feat/qnx-compat` 的 `my_pal_screen_ipc.{h,c}` 与 `test_mypal_screen_ipc.c` 选择性重实现，没有 merge 或 cherry-pick。代码提交：`ef800952`。
+
+### 16.1 范围与非目标
+
+- **定位**：显式 opt-in 的应用内测试服务，用于同一主机、同一应用的多个进程之间交换剪贴板文本和 IME preedit/commit，供测试模拟“另一个进程的剪贴板/输入法”。
+- **非目标**：**不是** OS 剪贴板或系统 IME 端点，不接入 QNX Screen 的剪贴板/输入法服务；**只用 AF_UNIX**，从不监听网络；**不承诺认证、加密或访问控制**，同一 uid 下能打开 socket 的进程都能读写，也能冒充其他客户端发 IME 事件。不得把它升级为公网或系统级服务。
+- **与 PAL 的关系**：历史分支的 `my_pal_screen.c` 从未引用 IPC 模块（`git show origin/feat/qnx-compat:engine/src/myui/mypal/screen/my_pal_screen.c | grep -n ipc` 无输出），本切片也不接入 PAL。P7 的进程内剪贴板（`my_pal_screen_clipboard_is_process_local()` 为 true）与非原生 IME（`my_pal_screen_has_native_ime()` 为 false）保持不变。模块不进入 `mypal`/`myui_core` 源列表，`test_myr_dependency_config` 对两处都做了反向断言。
+- **API**（`engine/src/myui/mypal/screen/my_pal_screen_ipc.h`）：`server_start/destroy`、`client_open/destroy/set_timeout`、`clipboard_set/get/clear`、`ime_set_subscribed/preedit/commit/next_event`。返回 `my_ret_t`；任何传输或协议错误返回 `MY_RET_FAIL` 并关闭该客户端。
+
+### 16.2 协议与安全约束
+
+- 帧头 16 字节：`MYIP` 魔数、版本 1（大端 u16）、kind、flags（必须为 0）、请求 id（非 0）、payload 长度。payload 上限 4096 字节文本 + 4 字节（cursor 或 status）。kind：请求 HELLO/SET/GET/CLEAR/SUBSCRIBE/PREEDIT/COMMIT，服务端发 RESPONSE 与 PREEDIT/COMMIT 事件。
+- **双向校验**：服务端对每个请求检查魔数、版本、flags、长度上限、kind、id、按 kind 的精确长度（GET/CLEAR/HELLO 为 0，SUBSCRIBE 为 1 且值 0/1）、UTF-8（拒绝过长编码、代理区、>U+10FFFF、截断与 NUL）和 cursor 范围（preedit 为 [0, 码点数]，commit 必须为 0）；任何违规都直接断开该连接，不回错误帧。客户端对每个响应检查相同的帧头、请求 id 匹配、按请求 kind 的 status 集合与 body 长度、GET 文本 UTF-8；事件帧检查 kind、来源 id 非 0、cursor 与 UTF-8。客户端 open 时先做 HELLO 握手，握手失败 open 返回 FAIL。
+- **socket 文件**：路径必须为绝对路径且 `strlen < sizeof(sun_path)`；`bind` 后 `chmod 0600` 并复核 inode、uid 与权限，然后才 `listen`（Linux 上 socket 连接需要写权限；不检查 socket 权限的系统需由调用者把 socket 放在 0700 目录）。已存在的路径：非 socket（普通文件、目录、符号链接）或属于其他 uid 时 FAIL 且不改动；是本 uid 的 socket 时先 connect 探测，仍有人监听时 FAIL，只有 `ECONNREFUSED`（无人监听）时才在复核 inode 后 unlink 回收。destroy 只在路径仍是自己 bind 的那个 inode 时 unlink。
+- **有界**：最多 8 个客户端（`MY_PAL_SCREEN_IPC_MAX_CLIENTS`），满员时新连接被关闭，客户端 open 在握手阶段失败；每连接输入缓冲 1 帧、输出缓冲 8 个最大帧，订阅者输出溢出即断开（不静默丢事件）；客户端事件队列 8 条，溢出断开；半帧停留超过 1 秒断开，空闲连接保持。
+- **等待**：服务端单线程 `poll`（唤醒 pipe + 监听 + 全部连接，最长 1 秒或下一个半帧期限），不阻塞在单个客户端上。客户端每次调用用一个绝对 deadline（默认 2000 ms，`client_set_timeout` 可设 1..60000 ms，`ime_next_event` 的 timeout 上限 60000 ms），`EINTR` 后按剩余时间继续等待，不延长也不提前返回；connect 同样有 deadline。
+- **SIGPIPE**：Linux/QNX 用 `MSG_NOSIGNAL`；Apple 平台即使头文件定义了 `MSG_NOSIGNAL` 也改用每个 socket 的 `SO_NOSIGPIPE`（zig 的 macOS 头文件定义了该宏，旧 Darwin 内核不认）；两者都没有时 `#error`。
+- **FD_CLOEXEC**：监听、连接、唤醒 pipe 与客户端 socket 都设 `FD_CLOEXEC`（有 `SOCK_CLOEXEC` 时创建即设）和 `O_NONBLOCK`。
+- **线程**：server start/destroy 在同一线程调用，服务在自己的线程上运行，剪贴板状态只由该线程访问，所以 server 与调用者分配器之间没有并发。同一客户端的调用由内部 mutex 串行，可来自任意线程；destroy 必须在该客户端所有调用返回之后。
+- 与历史实现的主要差异：每客户端一个线程 + 50 ms 轮询改为单线程 poll；剪贴板改为固定 4097 字节缓冲，不在服务线程分配；增加 HELLO 握手、0600 权限、拒绝覆盖、inode 校验 unlink、半帧超时、订阅者溢出断开、可配置有界超时与 macOS `SO_NOSIGPIPE`；fork 用例改为 `posix_spawn` 子进程（同时检查子进程没有继承模块的描述符）。
+
+### 16.3 构建与注册
+
+- `test_mypal_screen_ipc` 在非 Windows 的 GCC/Clang 宿主注册（`engine/CMakeLists.txt`，与 `MYUI_PAL` 无关），直接编译 `my_pal_screen_ipc.c` 与 `my_mem.c`，链接 Threads；QNX 上 `ENGINE_HAVE_LIBSOCKET` 时再链接 `socket`。标签 `headless;platform_contract;myui_screen`，TIMEOUT 120。Windows 构建不编译该模块。
+- `test_myr_dependency_config` 新增：`mypal` 子项目的 `CMakeLists.txt` 与 engine 的 `list(APPEND MYUI_CORE_SOURCES …)` 都不得包含 `my_pal_screen_ipc`（新增 `-DENGINE_CMAKE` 参数）。
+
+### 16.4 RED/GREEN
+
+| 项 | RED（实现前实际输出） | GREEN |
+|------|------|------|
+| 模块与 19 个用例 | 以只含头文件 include 的 `my_pal_screen_ipc.c` 构建：链接失败 `undefined reference to 'my_pal_screen_ipc_server_start'`、`'my_pal_screen_ipc_client_open'` 等 | `test_mypal_screen_ipc` 19/19 |
+| 不进入 PAL 源列表 | 临时把 `screen/my_pal_screen_ipc.c` 加入 mypal 源列表：`mypal must not compile the Screen test IPC: my_pal_screen_ipc.c`；加入 engine `MYUI_CORE_SOURCES`：`myui_core must not compile the Screen test IPC` | 契约通过（临时改动已恢复） |
+
+模块与测试同批编写，另做变异门：对 `my_pal_screen_ipc.c` 逐一注入 22 个变异，每个都被套件捕获，之后源文件与变异前 `cmp` 一致，变异均未提交。
+
+| 要求 | 变异 | 捕获用例与失败 |
+|------|------|------|
+| 0600 | 去掉 `chmod` | 16 例失败，如 `server_start(NULL, longest, &server) != MY_RET_OK`（权限复核失败） |
+| 不覆盖非 socket | 探测前先 `unlink` | `start_refuses_to_clobber…`：`server_start(NULL, path, &other) != MY_RET_FAIL` |
+| 不抢占活 socket | 跳过 connect 探测 | 同上，第二个 server 启动成功 |
+| 只 unlink 自己的 inode | 不比较 inode | `file_has(fixture.path, "replaced") is false` |
+| shutdown unlink | 不 unlink | 3 例：`access(longest, F_OK) != -1` 等 |
+| sun_path 上限 | `>=` 改 `>` | `server_start(NULL, too_long, &server) != MY_RET_INVALID_PARAMS` |
+| 4096 上限 | 去掉服务端文本长度检查 | `raw_expect_closed(… MAX_TEXT_BYTES + 1u …) is false` |
+| 版本 | 不检查版本 | 2 例：`raw_expect_closed(fixture.path, frame, TEST_HEADER_SIZE, false) is false` |
+| 类型 | 未知 kind 不断开 | `raw_reject(fixture.path, bad_kinds[i], …) is false` |
+| 长度 | GET 允许 body | `raw_reject(… TEST_REQ_CLIPBOARD_GET, 7u, "x", 1u) is false` |
+| UTF-8 | 接受代理区 | 2 例：`clipboard_set(first, invalid[i]) != MY_RET_INVALID_PARAMS` 与线上拒绝 |
+| 客户端校验响应 | 任意 status/body 都接受 | `client_rejects_malformed…`：`call_result != MY_RET_FAIL` |
+| 客户端校验事件 | 不检查事件 cursor | 同上（坏 cursor 事件先于响应到达） |
+| EINTR 不中断 | `EINTR` 返回错误 | 2 例：`result != MY_RET_PENDING`（1 ms 即返回） |
+| EINTR 不延长 | 每次 `EINTR` 延长 5 ms | 2 例：`(10043 ms, 2000 signals)`、`(5005 ms, …)`，`elapsed … < 1000u is false` |
+| SIGPIPE | send 不带 `MSG_NOSIGNAL` | 进程被 SIGPIPE 杀死（退出码 -13） |
+| FD_CLOEXEC | 不设 `FD_CLOEXEC` | 2 例：子进程报继承描述符、`(flags & FD_CLOEXEC) != 0 is false` |
+| 客户端上限 | 只用 7 个槽 | `client_open(…, &clients[i]) != MY_RET_OK` |
+| 半帧超时 | 期限放大 1000 倍 | `wait_closed(fd, 4000) is false` |
+| 订阅者溢出 | 溢出时静默丢弃 | `result != MY_RET_FAIL`（慢订阅者未被断开） |
+| IME 不回送自己 | 广播包含发送者 | 2 例：`ime_next_event(first, &event, 0u) != MY_RET_PENDING` |
+| 客户端串行 | 去掉客户端 mutex | `concurrent_clients_and_shared_client…`：`atomic_load(&failures) != 0` |
+
+首轮变异门中 4 个变异无法编译（替换文本写错）、`client: event cursor unchecked` 未被捕获：fake server 的坏 cursor 事件替换了响应帧，客户端随后因收不到响应超时失败，与事件校验无关。修正测试使坏事件先于正常响应发送后，该变异被捕获；重写后的 4 个变异均被捕获。
+
+### 16.5 命令与结果
+
+```bash
+cmake -S engine -B build-p9b -DCMAKE_BUILD_TYPE=Debug
+for s in ASAN UBSAN TSAN; do cmake -S engine -B build-p9b-${s,,} -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DENGINE_USE_$s=ON; done
+t=$(ctest -N -R "screen_ipc|mypal_screen|screen_cursor|myr_dependency" | awk '/Test +#/{print $3}')
+cmake --build . --target $(echo "$t" | grep -v myr_dependency)
+ctest -R "screen_ipc|mypal_screen|screen_cursor|myr_dependency"
+```
+
+- focused（`test_mypal_screen_ipc`、`test_screen_cursor`、七个 `*_sim`、`test_myr_dependency_config`，共 9 项）：normal、Clang ASan（`detect_leaks=1`）、Clang UBSan（`halt_on_error=1`）、Clang TSan（`halt_on_error=1`）各 **9/9**，0 个 sanitizer 报告；三个 sanitizer 树的 `flags.make` 分别含 `-fsanitize=address`/`undefined`/`thread`。（`test_myr_dependency_config` 是 cmake 脚本，没有构建目标，所以从 `--target` 列表中去掉。）
+- TSan 重复：`test_mypal_screen_ipc` 整个套件（含并发、共享客户端、debug 分配器、两个 EINTR 用例）连跑 **20/20**，0 个 `WARNING: ThreadSanitizer`。
+- **TSan 下的显式 SKIP**：`spawned_process_shares_clipboard_and_ime_without_inheriting_fds` 在 `__SANITIZE_THREAD__`/`__has_feature(thread_sanitizer)` 下打印 `SKIP under ThreadSanitizer …` 并计为通过；normal/ASan/UBSan 树实际运行。本机临时去掉该条件在 TSan 下连跑 5 次也通过，跳过是为了让 TSan 下不出现多线程进程 spawn 子进程的情况，不是已观察到的失败。
+- 全量 normal：`ctest -j12` **531/531**，4 个既有 SKIP（`test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`），182.1 秒，含 `test_repo_naming_contract` 与 `test_myr_dependency_config`。
+- 可移植性（只是编译证据）：`zig cc -std=c11 -Wall -Wextra -Werror -pedantic -c -o /dev/null` 对模块与测试，目标 `aarch64-macos`、`x86_64-macos`、`x86_64-linux-musl`、`aarch64-linux-gnu` 全部通过；`aarch64-macos` 预处理确认 `IPC_SEND_FLAGS` 展开为 `0`（走 `SO_NOSIGPIPE`）。zig 0.16 的 `-fsyntax-only` 对任何输入都报 `FileNotFound`（工具问题），所以改为编译到 `/dev/null`。
+
+### 16.6 NOT RUN / deferred
+
+- 真实 QNX：qcc 交叉编译与目标机运行均 NOT RUN；QNX 上 `MSG_NOSIGNAL`、`SOCK_CLOEXEC`、`sun_len`、socket 文件权限是否在 connect 时生效、libsocket 链接均未核对。
+- macOS 只有 zig 编译证据，原生运行 NOT RUN（预计由 CI macOS lane 覆盖）；`SO_NOSIGPIPE` 的运行时行为未在 Apple 上验证。
+- PAL 集成 deferred：Screen PAL 不使用本服务；若以后要让 PAL 剪贴板/IME 走 IPC，需要另行设计 opt-in 开关并在 host-sim 中覆盖。
+- 认证、加密、跨 uid 访问控制、系统 IME 均为明确的非目标，不是待办。
+
+证据等级：**HOST PASS（Linux）/ COMPILED（macOS、musl、arm64 Linux）**。
