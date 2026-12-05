@@ -6,6 +6,8 @@
 #include <rhi/rhi_native_vulkan.h>
 #include <rhi/rhi_vk_probe.h>
 #include <rhi/rhi_result_map.h>
+#include <rhi/rhi_vk_present_recovery.h>
+#include <rhi/rhi_vk_screen_post.h>
 #include "rhi/rhi_rollout.h"
 #include <platform/platform_vk_surface.h>
 #include <platform/time.h>
@@ -26,6 +28,8 @@
 _Static_assert(VK_ERROR_DEVICE_LOST == -4, "vk result constant drift");
 _Static_assert(VK_ERROR_OUT_OF_DATE_KHR == -1000001004, "vk result constant drift");
 _Static_assert(VK_ERROR_SURFACE_LOST_KHR == -1000000000, "vk result constant drift");
+_Static_assert(VK_SUBOPTIMAL_KHR == 1000001003, "vk result constant drift");
+_Static_assert(VK_TIMEOUT == 2, "vk result constant drift");
 
 /* Probe-header constant pinning: any drift between rhi_vk_probe.h and the
  * Vulkan/RHI enums fails here at compile time instead of on a GPU. */
@@ -543,6 +547,30 @@ typedef struct {
      * submission (vk_queue_submit) instead of one submit + idle wait each. */
     VkCommandBuffer layout_cb;
     RHIVkSyncCounters sync_counters;
+#if defined(ENGINE_PLATFORM_QNX) && defined(ENGINE_QNX_SCREEN)
+    /* QNX P8: BREAK_VK_HEADLESS_SURFACE=1 + BREAK_VK_SCREEN_POST=1 read the
+     * presented image back into persistent host memory and post it to the
+     * Screen window. A readback still pending after a timed-out wait keeps
+     * its resources until its fence signals. */
+    bool screen_post_enabled;
+    RHIVkScreenPost screen_post;
+    RHIResult screen_post_last_result;
+    struct {
+        VkBuffer buffer;
+        VkDeviceMemory memory;
+        void *mapped;
+        VkDeviceSize bytes;
+        VkCommandBuffer cmd;
+        VkFence fence;
+        bool pending;
+        bool submitted;
+    } screen_readback;
+    /* One readback-done semaphore per swapchain image, created and retired
+     * with the swapchain like render_semaphores: frame N+1 never re-signals
+     * the semaphore frame N's present may still be waiting on. */
+    VkSemaphore *readback_semaphores;
+    u32 readback_semaphore_count;
+#endif
 } VKBackend;
 
 static bool vk_blas_buffer_address(VKBackend *vk, RHIDevice *dev,
@@ -1630,6 +1658,22 @@ static bool vk_create_swapchain(VKBackend *vk, u32 w, u32 h,
         }
         vk->render_semaphore_count = i + 1u;
     }
+#if defined(ENGINE_PLATFORM_QNX) && defined(ENGINE_QNX_SCREEN)
+    if (vk->screen_post_enabled) {
+        vk->readback_semaphores = calloc(vk->swap_count, sizeof(VkSemaphore));
+        if (!vk->readback_semaphores) { LOG_FATAL("VK: OOM readback semaphores"); return false; }
+        for (u32 i = 0; i < vk->swap_count; i++) {
+            VkSemaphoreCreateInfo sci3 = {0};
+            sci3.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+            if (vkCreateSemaphore(vk->device, &sci3, NULL, &vk->readback_semaphores[i]) != VK_SUCCESS) {
+                LOG_FATAL("VK: failed to create readback semaphore %u", i);
+                vk->readback_semaphore_count = i;
+                return false;
+            }
+            vk->readback_semaphore_count = i + 1u;
+        }
+    }
+#endif
     return true;
 }
 
@@ -1808,6 +1852,16 @@ static void vk_cleanup_swapchain(VKBackend *vk) {
         vk->render_semaphores = NULL;
     }
     vk->render_semaphore_count = 0u;
+#if defined(ENGINE_PLATFORM_QNX) && defined(ENGINE_QNX_SCREEN)
+    if (vk->readback_semaphores) {
+        for (u32 i = 0; i < vk->readback_semaphore_count; i++)
+            if (vk->readback_semaphores[i] != VK_NULL_HANDLE)
+                vkDestroySemaphore(vk->device, vk->readback_semaphores[i], NULL);
+        free(vk->readback_semaphores);
+        vk->readback_semaphores = NULL;
+    }
+    vk->readback_semaphore_count = 0u;
+#endif
     vk->swap_count = 0u;
     if (vk->swapchain) { vkDestroySwapchainKHR(vk->device, vk->swapchain, NULL); vk->swapchain = VK_NULL_HANDLE; }
 }
@@ -1849,6 +1903,13 @@ static VkSwapchainKHR vk_retire_swapchain_objects(VKBackend *vk) {
     free(vk->render_semaphores);
     vk->render_semaphores = NULL;
     vk->render_semaphore_count = 0u;
+#if defined(ENGINE_PLATFORM_QNX) && defined(ENGINE_QNX_SCREEN)
+    for (u32 i = 0; vk->readback_semaphores && i < vk->readback_semaphore_count; i++)
+        VK_RETIRE_PRESENT(vk, VK_OBJECT_TYPE_SEMAPHORE, vk->readback_semaphores[i]);
+    free(vk->readback_semaphores);
+    vk->readback_semaphores = NULL;
+    vk->readback_semaphore_count = 0u;
+#endif
     vk->swap_count = 0u;
     VkSwapchainKHR old = vk->swapchain;
     vk->swapchain = VK_NULL_HANDLE;
@@ -1886,6 +1947,198 @@ static RHIResult vk_recreate_swapchain(VKBackend *vk, u32 w, u32 h) {
     }
     return RHI_RESULT_OK;
 }
+
+#if defined(ENGINE_PLATFORM_QNX) && defined(ENGINE_QNX_SCREEN)
+/* ---- QNX P8: CPU readback for the Screen post path ---- */
+
+/* Bounded CPU wait for one readback; a timeout skips this frame's post
+ * (the frame is still presented) instead of blocking or latching loss. */
+#define VK_SCREEN_READBACK_TIMEOUT_NS (1000ull * 1000ull * 1000ull)
+
+static void vk_screen_readback_release(VKBackend *vk) {
+    if (vk->device == VK_NULL_HANDLE) return;
+    if (vk->screen_readback.cmd != VK_NULL_HANDLE)
+        vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &vk->screen_readback.cmd);
+    if (vk->screen_readback.fence != VK_NULL_HANDLE)
+        vkDestroyFence(vk->device, vk->screen_readback.fence, NULL);
+    if (vk->screen_readback.mapped != NULL)
+        vkUnmapMemory(vk->device, vk->screen_readback.memory);
+    if (vk->screen_readback.buffer != VK_NULL_HANDLE)
+        vkDestroyBuffer(vk->device, vk->screen_readback.buffer, NULL);
+    if (vk->screen_readback.memory != VK_NULL_HANDLE)
+        vkFreeMemory(vk->device, vk->screen_readback.memory, NULL);
+    memset(&vk->screen_readback, 0, sizeof(vk->screen_readback));
+}
+
+static VkResult vk_screen_readback_prepare(VKBackend *vk, VkDeviceSize bytes) {
+    VkBufferCreateInfo bci = {0};
+    VkMemoryRequirements req;
+    VkMemoryAllocateInfo mai = {0};
+    VkCommandBufferAllocateInfo cai = {0};
+    VkFenceCreateInfo fci = {0};
+    VkResult r;
+    if (vk->screen_readback.pending) {
+        r = vkGetFenceStatus(vk->device, vk->screen_readback.fence);
+        vk_note_result(vk, r);
+        if (r == VK_NOT_READY) return VK_TIMEOUT;
+        if (r != VK_SUCCESS) return r;
+        vk->screen_readback.pending = false;
+    }
+    if (vk->screen_readback.buffer != VK_NULL_HANDLE && vk->screen_readback.bytes == bytes)
+        return VK_SUCCESS;
+    vk_screen_readback_release(vk);
+    bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    bci.size = bytes;
+    bci.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    r = vkCreateBuffer(vk->device, &bci, NULL, &vk->screen_readback.buffer);
+    if (r != VK_SUCCESS) goto fail;
+    vkGetBufferMemoryRequirements(vk->device, vk->screen_readback.buffer, &req);
+    mai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    mai.allocationSize = req.size;
+    mai.memoryTypeIndex = vk_find_memory(vk, req.memoryTypeBits,
+                                         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                         VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    r = vk_allocate_memory(vk, &mai, &vk->screen_readback.memory);
+    if (r != VK_SUCCESS) goto fail;
+    r = vkBindBufferMemory(vk->device, vk->screen_readback.buffer,
+                           vk->screen_readback.memory, 0);
+    if (r != VK_SUCCESS) goto fail;
+    r = vkMapMemory(vk->device, vk->screen_readback.memory, 0, bytes, 0,
+                    &vk->screen_readback.mapped);
+    if (r != VK_SUCCESS) goto fail;
+    cai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+    cai.commandPool = vk->cmd_pool;
+    cai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    cai.commandBufferCount = 1;
+    r = vkAllocateCommandBuffers(vk->device, &cai, &vk->screen_readback.cmd);
+    if (r != VK_SUCCESS) goto fail;
+    fci.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+    r = vkCreateFence(vk->device, &fci, NULL, &vk->screen_readback.fence);
+    if (r != VK_SUCCESS) goto fail;
+    vk->screen_readback.bytes = bytes;
+    return VK_SUCCESS;
+fail:
+    vk_note_result(vk, r);
+    vk_screen_readback_release(vk);
+    return r;
+}
+
+/* Copies the acquired swapchain image after the frame's submission (waiting
+ * on its render semaphore) and signals readback_semaphores[image_index],
+ * which rhi_present then waits on instead of the render semaphore. Pixels
+ * are written as B,G,R,A bytes, the little-endian SCREEN_FORMAT_RGBA8888
+ * layout; swapchain formats other than 8-bit RGBA/BGRA are rejected. */
+static RHIVkScreenReadbackStatus vk_screen_readback(void *user, u8 *pixels,
+                                                   u32 width, u32 height) {
+    VKBackend *vk = (VKBackend *)user;
+    VkCommandBufferBeginInfo begin = {0};
+    VkImageMemoryBarrier barrier = {0};
+    VkBufferMemoryBarrier host_barrier = {0};
+    VkBufferImageCopy region = {0};
+    RHIVkScreenPixelLayout layout;
+    u32 done_index;
+    VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    VkSubmitInfo si = {0};
+    VkImage image;
+    VkResult r;
+    const usize count = (usize)width * (usize)height;
+    if (vk->device_lost) return RHI_VK_SCREEN_READBACK_DEVICE_LOST;
+    if (width != vk->swap_extent.width || height != vk->swap_extent.height ||
+        vk->swap_images == NULL || vk->image_index >= vk->swap_count)
+        return RHI_VK_SCREEN_READBACK_FAILED;
+    layout = rhi_vk_screen_pixel_layout((u32)vk->swap_format);
+    done_index = rhi_vk_present_wait_index(vk->image_index, vk->readback_semaphore_count);
+    if (layout == RHI_VK_SCREEN_PIXELS_UNSUPPORTED || done_index == UINT32_MAX)
+        return RHI_VK_SCREEN_READBACK_FAILED;
+    r = vk_screen_readback_prepare(vk, (VkDeviceSize)count * 4u);
+    if (r != VK_SUCCESS) return rhi_vk_screen_readback_status((i32)r);
+
+    image = vk->swap_images[vk->image_index];
+    begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    r = vkResetCommandBuffer(vk->screen_readback.cmd, 0);
+    if (r == VK_SUCCESS) r = vkBeginCommandBuffer(vk->screen_readback.cmd, &begin);
+    if (r != VK_SUCCESS) {
+        vk_note_result(vk, r);
+        return rhi_vk_screen_readback_status((i32)r) == RHI_VK_SCREEN_READBACK_DEVICE_LOST
+                   ? RHI_VK_SCREEN_READBACK_DEVICE_LOST : RHI_VK_SCREEN_READBACK_FAILED;
+    }
+    /* The submission waits on the render semaphore at TRANSFER, so the
+     * layout transition chains from that stage with no source access. */
+    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    barrier.srcAccessMask = 0;
+    barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    barrier.oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = image;
+    barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    barrier.subresourceRange.levelCount = 1;
+    barrier.subresourceRange.layerCount = 1;
+    vkCmdPipelineBarrier(vk->screen_readback.cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &barrier);
+    region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    region.imageSubresource.layerCount = 1;
+    region.imageExtent.width = width;
+    region.imageExtent.height = height;
+    region.imageExtent.depth = 1;
+    vkCmdCopyImageToBuffer(vk->screen_readback.cmd, image,
+                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                           vk->screen_readback.buffer, 1, &region);
+    host_barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+    host_barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    host_barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+    host_barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    host_barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    host_barrier.buffer = vk->screen_readback.buffer;
+    host_barrier.size = VK_WHOLE_SIZE;
+    vkCmdPipelineBarrier(vk->screen_readback.cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_PIPELINE_STAGE_HOST_BIT, 0, 0, NULL, 1, &host_barrier,
+                         0, NULL);
+    barrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    barrier.dstAccessMask = 0;
+    barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    vkCmdPipelineBarrier(vk->screen_readback.cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, NULL, 0, NULL,
+                         1, &barrier);
+    r = vkEndCommandBuffer(vk->screen_readback.cmd);
+    if (r == VK_SUCCESS) r = vkResetFences(vk->device, 1, &vk->screen_readback.fence);
+    if (r == VK_SUCCESS) {
+        si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        si.waitSemaphoreCount = 1;
+        si.pWaitSemaphores = &vk->render_semaphores[vk->image_index];
+        si.pWaitDstStageMask = &wait_stage;
+        si.commandBufferCount = 1;
+        si.pCommandBuffers = &vk->screen_readback.cmd;
+        si.signalSemaphoreCount = 1;
+        si.pSignalSemaphores = &vk->readback_semaphores[done_index];
+        r = vk_queue_submit(vk, 1, &si, vk->screen_readback.fence);
+    }
+    vk_note_result(vk, r);
+    if (r != VK_SUCCESS)
+        return r == VK_ERROR_DEVICE_LOST ? RHI_VK_SCREEN_READBACK_DEVICE_LOST
+                                         : RHI_VK_SCREEN_READBACK_FAILED;
+    vk->screen_readback.submitted = true;
+    vk->screen_readback.pending = true;
+
+    r = vkWaitForFences(vk->device, 1, &vk->screen_readback.fence, VK_TRUE,
+                        VK_SCREEN_READBACK_TIMEOUT_NS);
+    vk_note_result(vk, r);
+    if (r != VK_SUCCESS) {
+        if (r == VK_TIMEOUT)
+            LOG_DEBUG("VK: Screen readback fence still pending after %llu ns; post skipped",
+                      (unsigned long long)VK_SCREEN_READBACK_TIMEOUT_NS);
+        return rhi_vk_screen_readback_status((i32)r);
+    }
+    vk->screen_readback.pending = false;
+    return rhi_vk_screen_convert_pixels(layout, (const u8 *)vk->screen_readback.mapped,
+                                        pixels, count)
+               ? RHI_VK_SCREEN_READBACK_OK : RHI_VK_SCREEN_READBACK_FAILED;
+}
+#endif
 
 /* ---- Init/Shutdown ---- */
 
@@ -2090,6 +2343,20 @@ static bool vk_init(RHIDevice *dev, void *window_native, void *display_native, u
         vk->native_window = (struct ANativeWindow *)window_native;
 #endif
     }
+#if defined(ENGINE_PLATFORM_QNX) && defined(ENGINE_QNX_SCREEN)
+    if (platform_vk_screen_post_requested()) {
+        const RHIVkScreenPostOps post_ops = { vk_screen_readback, NULL, NULL, vk };
+        if (!rhi_vk_screen_post_init(&vk->screen_post, window_native, display_native,
+                                     &post_ops)) {
+            LOG_ERROR("VK: failed to initialize CPU readback + Screen post");
+            vk_init_cleanup(dev, vk);
+            return false;
+        }
+        vk->screen_post_enabled = true;
+        LOG_INFO("VK: headless surface with CPU readback + Screen post "
+                 "(compatibility path)");
+    }
+#endif
     vk_startup_phase(startup_timing, startup_t0, "surface_create");
 
     u32 gpu_count = 0;
@@ -2946,7 +3213,14 @@ static void vk_shutdown(RHIDevice *dev) {
         vk->fallback_2d_view = VK_NULL_HANDLE;
         vk->fallback_2d_image = VK_NULL_HANDLE;
         vk->fallback_2d_memory = VK_NULL_HANDLE;
+#if defined(ENGINE_PLATFORM_QNX) && defined(ENGINE_QNX_SCREEN)
+        vk_screen_readback_release(vk);
+#endif
     }
+#if defined(ENGINE_PLATFORM_QNX) && defined(ENGINE_QNX_SCREEN)
+    rhi_vk_screen_post_shutdown(&vk->screen_post);
+    vk->screen_post_enabled = false;
+#endif
 
 #if defined(ENGINE_PLATFORM_ANDROID)
     if (vk->native_window) {
@@ -3574,6 +3848,18 @@ bool rhi_screenshot(RHIDevice *dev, u32 x, u32 y, u32 w, u32 h,
     vkCmdCopyImageToBuffer(cmd, src_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                            staging_buf, 1, &region);
 
+    /* Make the copy visible to the host read after the queue wait. */
+    VkBufferMemoryBarrier host_barrier = {0};
+    host_barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+    host_barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    host_barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+    host_barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    host_barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    host_barrier.buffer = staging_buf;
+    host_barrier.size = VK_WHOLE_SIZE;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                         0, 0, NULL, 1, &host_barrier, 0, NULL);
+
     /* Restore swapchain image layout. */
     barrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
     barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT;
@@ -3815,10 +4101,34 @@ void rhi_present(RHIDevice *dev) {
         return;
     }
 
+    RHIResult screen_post_result = RHI_RESULT_OK;
+    VkSemaphore present_wait = vk->render_semaphores[vk->image_index];
+#if defined(ENGINE_PLATFORM_QNX) && defined(ENGINE_QNX_SCREEN)
+    /* A failed post never skips vkQueuePresentKHR: the acquired image must
+     * go back to the presentation engine. When the readback consumed the
+     * render semaphore, the present waits on the readback's semaphore. */
+    if (vk->screen_post_enabled) {
+        vk->screen_readback.submitted = false;
+        screen_post_result = rhi_vk_screen_post_present(
+            &vk->screen_post, vk->swap_extent.width, vk->swap_extent.height,
+            dev->frame_damage, dev->frame_damage_count);
+        if (rhi_vk_present_wait_source(true, vk->screen_readback.submitted) ==
+            RHI_VK_PRESENT_WAIT_READBACK)
+            present_wait = vk->readback_semaphores[vk->image_index];
+        if (screen_post_result != vk->screen_post_last_result) {
+            if (screen_post_result != RHI_RESULT_OK)
+                LOG_ERROR("VK: CPU readback + Screen post failed (%d)", (int)screen_post_result);
+            else
+                LOG_INFO("VK: CPU readback + Screen post recovered");
+            vk->screen_post_last_result = screen_post_result;
+        }
+    }
+#endif
+
     VkPresentInfoKHR pi = {0};
     pi.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
     pi.waitSemaphoreCount = 1;
-    pi.pWaitSemaphores = &vk->render_semaphores[vk->image_index];
+    pi.pWaitSemaphores = &present_wait;
     pi.swapchainCount = 1;
     pi.pSwapchains = &vk->swapchain;
     pi.pImageIndices = &vk->image_index;
@@ -3851,21 +4161,16 @@ void rhi_present(RHIDevice *dev) {
         vk->sync_counters.present_regions++;
     }
 
-    VkResult res = vkQueuePresentKHR(vk->present_queue, &pi);
-    if (res == VK_ERROR_DEVICE_LOST) {
-        rhi_device_set_lifecycle_result(dev, RHI_RESULT_DEVICE_LOST);
-    } else if (res == VK_ERROR_OUT_OF_DATE_KHR || res == VK_SUBOPTIMAL_KHR) {
-        rhi_device_set_lifecycle_result(dev, RHI_RESULT_OUT_OF_DATE);
-    } else if (res != VK_SUCCESS) {
-        rhi_device_set_lifecycle_result(dev, RHI_RESULT_ERROR);
-    } else {
-        rhi_device_set_lifecycle_result(dev, RHI_RESULT_OK);
-    }
-    if (res == VK_ERROR_OUT_OF_DATE_KHR || res == VK_SUBOPTIMAL_KHR) {
+    VkResult res = vk->device_lost ? VK_ERROR_DEVICE_LOST
+                                   : vkQueuePresentKHR(vk->present_queue, &pi);
+    RHIResult result = rhi_vk_present_classify((i32)res);
+    if (rhi_vk_present_needs_recreate((i32)res)) {
         RHIResult recreate_result = vk_recreate_swapchain(vk, dev->width, dev->height);
         if (recreate_result != RHI_RESULT_OK)
-            rhi_device_set_lifecycle_result(dev, recreate_result);
+            result = rhi_vk_present_merge(result, recreate_result);
     }
+    result = rhi_vk_present_merge(result, screen_post_result);
+    rhi_device_set_lifecycle_result(dev, result);
 
     vk->current_frame = (vk->current_frame + 1) % VK_MAX_FRAMES;
     vk->frame_submitted = false;

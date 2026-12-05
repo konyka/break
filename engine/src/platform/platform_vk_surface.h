@@ -22,7 +22,8 @@ typedef enum PlatformVkSurfaceError {
 /* QNX Screen 的显式 headless surface 开关：BREAK_VK_HEADLESS_SURFACE=1 时
  * instance 扩展改为 VK_KHR_surface + VK_EXT_headless_surface，surface 经
  * vkCreateHeadlessSurfaceEXT 创建，Screen 窗口不再声明 SCREEN_USAGE_VULKAN。
- * 只是离屏路径，不向 Screen 呈现；其余平台不读取该变量。 */
+ * 单独使用时只是离屏路径，不向 Screen 呈现（再加 BREAK_VK_SCREEN_POST=1
+ * 才经 CPU readback post 到窗口，见下）；其余平台不读取这两个变量。 */
 #define PLATFORM_VK_HEADLESS_SURFACE_ENV "BREAK_VK_HEADLESS_SURFACE"
 #if defined(ENGINE_PLATFORM_QNX) && defined(ENGINE_QNX_SCREEN)
 /* 每次调用都重新读取环境变量：只应在启动前设置，platform_create 与
@@ -30,6 +31,16 @@ typedef enum PlatformVkSurfaceError {
 static inline bool platform_vk_headless_surface_requested(void) {
     const char *value = getenv(PLATFORM_VK_HEADLESS_SURFACE_ENV);
     return value != NULL && strcmp(value, "1") == 0;
+}
+
+/* BREAK_VK_SCREEN_POST=1 只在 headless surface 开关同时打开时生效：
+ * 窗口改为 SCREEN_USAGE_NATIVE，rhi_vk.c 每帧把呈现的 Vulkan 图像 CPU
+ * 读回后 post 到 Screen 窗口（兼容/正确性路径，不代表硬件性能）。 */
+#define PLATFORM_VK_SCREEN_POST_ENV "BREAK_VK_SCREEN_POST"
+static inline bool platform_vk_screen_post_requested(void) {
+    const char *value = getenv(PLATFORM_VK_SCREEN_POST_ENV);
+    return platform_vk_headless_surface_requested() &&
+           value != NULL && strcmp(value, "1") == 0;
 }
 #endif
 

@@ -6,7 +6,9 @@
  * (cancellable close, pointer, keyboard), and exposes the window/context
  * handles to the Vulkan Screen WSI (vkCreateScreenSurfaceQNX). The default
  * RHI is headless; explicit ENGINE_VULKAN builds add SCREEN_USAGE_VULKAN
- * unless BREAK_VK_HEADLESS_SURFACE=1 selects the offscreen headless surface.
+ * unless BREAK_VK_HEADLESS_SURFACE=1 selects the offscreen headless surface;
+ * adding BREAK_VK_SCREEN_POST=1 switches to SCREEN_USAGE_NATIVE for the
+ * CPU readback + screen_post_window path in rhi_vk.c.
  * Runtime receipts require a target running the screen service
  * (docs/qnx_compat.md).
  *
@@ -102,7 +104,8 @@ Platform *platform_create(const PlatformConfig *cfg)
     int format = SCREEN_FORMAT_RGBA8888;
     int usage = SCREEN_USAGE_READ | SCREEN_USAGE_WRITE;
 #if defined(ENGINE_VULKAN)
-    if (!platform_vk_headless_surface_requested()) usage |= SCREEN_USAGE_VULKAN;
+    if (platform_vk_screen_post_requested()) usage |= SCREEN_USAGE_NATIVE;
+    else if (!platform_vk_headless_surface_requested()) usage |= SCREEN_USAGE_VULKAN;
 #endif
     if (screen_set_window_property_iv(p->win, SCREEN_PROPERTY_SIZE, size) != 0 ||
         screen_set_window_property_iv(p->win, SCREEN_PROPERTY_FORMAT, &format) != 0 ||
