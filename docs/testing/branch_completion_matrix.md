@@ -278,3 +278,9 @@ exit 0；**8 PASS、0 SKIP、0 FAIL、0 Not Run**，总测试时间 149.08 秒�
 - 证据：focused（`test_screen_cursor` + 七个 `*_sim`）normal/ASan/UBSan/TSan 与 `-DMYUI_PAL=wayland` 树各 8/8，7 个 PAL 变异全被捕获；normal 全量 526/526（4 个既有 SKIP）。详见 `docs/qnx_compat.md` §15。
 - 评审修复 `62ce3dd2`…`f84f66fe`（详见 `docs/qnx_compat.md` §15.5）：myui 子项目 Screen 源列表补 `my_pal_screen_cursor.c`（契约 RED→GREEN）、忙 buffer 后由 loop 重试、cursor post 合并与 16 ms 节流、失败应用 post 后的 damage 用例；focused 各树 8/8，12 个变异全捕获，normal 全量 526/526。
 - P9 其余项（GLES/ANGLE、IPC、shaderc 与工具链）仍为 PLANNED；真实 QNX NOT RUN。
+
+## QNX P9a 软件光标合入（2026-12-05）
+
+- myui Screen PAL 软件 cursor 由 `fcd7b8ee`、`43c873ca` 与评审修复 `62ce3dd2`、`1f5494ec`、`45e78ae6`、`a2d29311`、`f9acaebe`、`f84f66fe` 重实现，以普通 merge 合入 `master`。
+- 证据：本地 normal 全量 530/530（4 个既有 SKIP），ASan/UBSan/TSan focused 各 8/8，12 项变异全部捕获；原生 CI run `47463355319` 25 success、3 skipped、0 failure。
+- 原生 Screen pointer session 光标 deferred；P9 其余项（IPC 剪贴板/IME 测试服务、GLES/ANGLE、offscreen Vulkan canvas→LCD、TLS/ASan 兼容层、AArch64 QEMU 与部署、工具链固定版本）仍 PLANNED；真实 QNX NOT RUN。

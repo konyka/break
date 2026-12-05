@@ -660,3 +660,7 @@ cmake --build . --target $t && ctest -R "mypal_screen|myui_screen_e2e|screen_cur
 
 NOT RUN 不变（§15.4）；另：myui 子项目 QNX 配置只用宿主编译器与占位 SDK 检查生成的源列表与符号解析，不是 qcc 交叉编译。
 
+
+### 15.6 原生 CI（2026-12-05）
+
+评审修复并合入最新 master 后的分支，经一次性验证分支 `qnx-p9a-validation`（只额外一条 workflow 触发提交，不进入主线）运行 CI run `47463355319`：**25 success、3 skipped、0 failure**。Windows MSVC、Clang、Clang ASan、MinGW、win32 native surface，macOS native Metal、Cocoa + MoltenVK、Redis、Snowflake、iOS build-only，以及 Linux 全部 lane 均 success；三个 skipped 与主线一致。macOS 两条 lane 运行了 `test_screen_cursor` 与 Screen `*_sim` 套件。本地合入后 normal 全量 530/530（4 个既有 SKIP），ASan/UBSan/TSan focused 各 8/8。真实 QNX、原生 pointer session 光标仍 NOT RUN/deferred。
