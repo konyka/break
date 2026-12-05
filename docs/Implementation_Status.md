@@ -1,3 +1,10 @@
+## P9a QNX Screen PAL 软件 cursor（2026-12-05）
+
+- **范围**：设计规格 §P9 的 cursor 一项，分支 `qnx-p9-screen-cursor`，提交 `fcd7b8ee`（纯 cursor 模块）、`43c873ca`（PAL 集成），未 push/merge。选择性重实现 `origin/feat/qnx-compat` 的软件 cursor，未合并历史分支。
+- **行为**：`my_pal_screen_software_cursor_set_enabled` 默认关闭；开启后 16x16 arrow/text/hand 按 BGRA 合成到 post buffer，CPU shadow 不含 cursor；post damage = 应用 damage ∪ 旧 cursor ∪ 新 cursor，cursor 矩形记为该 buffer 的 stale，下次 acquire 从 shadow 修复；指针移动、换形、关闭在有空闲 buffer 时立即 post，否则随下一帧；post 失败擦除并保留 damage；resize 清空 cursor 状态。关闭时 `set_cursor` 仍返回 `MY_RET_NOT_SUPPORTED`。
+- **验证**：两项均 RED（缺头文件 / 缺类型与函数）后 GREEN（7/7、6/6），7 个 PAL 变异全被捕获；focused normal/ASan/UBSan/TSan 与 `-DMYUI_PAL=wayland` 树各 **8/8**；normal 全量 `ctest -j12` **526/526**，4 个既有 SKIP，182.6 秒（明细见 `docs/qnx_compat.md` §15）。
+- **边界**：HOST SIM / COMPILED。原生 Screen cursor/pointer session deferred（假服务不模拟）；真实 QNX 显示、vsync 下 cursor-only post、QNX 交叉编译均 NOT RUN；P9 其余项 PLANNED。
+
 ## P7 QNX Screen PAL 独立评审修复（2026-12-05）
 
 - **范围**：分支 `qnx-p7-screen-pal`，提交 `a99490ac`…`fd32b3c2`（未 push/merge）。QNX 语义依据 Qt QNX 插件源码（`qqnxbuffer.cpp`、`qqnxscreeneventhandler.cpp`、`qqnxrasterwindow.cpp`），**尚未在目标机验证**。

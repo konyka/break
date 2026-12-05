@@ -388,7 +388,7 @@ P6b 补齐设计规格 §P6 在 master 上剩余的五项，参考 `origin/feat/
 
 ## 13. 2026-12-05 追加：P7 最小软件 myui Screen PAL
 
-P7 在当前 master 上选择性重实现 `6c3efb7e7853` 的 myui Screen PAL，以及 `678797648ae3` 中属于最小闭环的 KEY_CAP Unicode、相对指针、进程内剪贴板、非原生 IME 状态和有界批处理；没有 cherry-pick 或合并历史分支。ANGLE/GLES（`my_pal_screen_gl.c`）、Unix-socket IPC（`my_pal_screen_ipc.c`）、软件/原生 cursor（`my_pal_screen_cursor.c`、pointer session）和 Vulkan surfaceless provider 不在 P7 范围：GL/IPC/cursor 留给 P9，Vulkan post/recovery 留给 P8。没有恢复 X11/GLX/Xlib。
+P7 在当前 master 上选择性重实现 `6c3efb7e7853` 的 myui Screen PAL，以及 `678797648ae3` 中属于最小闭环的 KEY_CAP Unicode、相对指针、进程内剪贴板、非原生 IME 状态和有界批处理；没有 cherry-pick 或合并历史分支。ANGLE/GLES（`my_pal_screen_gl.c`）、Unix-socket IPC（`my_pal_screen_ipc.c`）、软件/原生 cursor（`my_pal_screen_cursor.c`、pointer session）和 Vulkan surfaceless provider 不在 P7 范围：GL/IPC/cursor 留给 P9，Vulkan post/recovery 留给 P8。没有恢复 X11/GLX/Xlib。软件 cursor 已在 P9a 完成（§15）。
 
 代码提交：`84f4846d`（RGBA8888）、`d561b28c`（dirty 并集）、`2ea2c40b`（假 Screen 服务）、`153337c4`（PAL、测试与构建接线）。
 
@@ -399,7 +399,7 @@ P7 在当前 master 上选择性重实现 `6c3efb7e7853` 的 myui Screen PAL，�
 - **非阻塞 dequeue/post 与恢复**：dequeue 与 post 均用 `SCREEN_DONT_BLOCK`；`EWOULDBLOCK` 返回 `MY_RET_PENDING`，其他错误返回 `MY_RET_FAIL`。post 失败保留已获取 buffer 和未显示 damage，下一帧把它与新 dirty 合并后再 post。shadow/LCD 包装 OOM 与 POINTER/STRIDE 失败会归还 buffer；resize 中途失败把窗口置为 `buffer_replace_failed`，`get_lcd` 返回 NULL、`begin_frame` 返回 FAIL，再次 resize 可恢复。外部改变 SIZE 或 `SCREEN_EVENT_PROPERTY`(SIZE) 触发重建并投递 `MY_EVENT_RESIZE`。
 - **事件循环**：`run` 每轮先 drain 有界批次（256），再 fire timer，再以 timer 截止时间（有待处理项时为 0）调用 `screen_get_event`；`EINTR` 重试，其他错误使 `run` 返回 FAIL。`post_event` 复制 IME 文本；队列非空期间只发一次唤醒（wake 合并）。每批先从队列摘下再无锁派发，handler 中新提交的命令进入下一批；loop 在批内被销毁时，同批后续命令只释放不执行。`run` 返回前有限 drain 当时已排队的项；`destroy` 释放未执行命令的 payload。
 - **输入**（§13.6 评审修复后的语义）：键盘按 Qt QNX 插件模型，`KEY_CAP_VALID` 必需，键值为有效 SYM（非 0xFFFFFFFF）否则 CAP，文本只来自有效 SYM：可打印 ASCII 只作为 `MY_EVENT_KEY_DOWN`（文本控件在无 Ctrl 时插入），其他字符只作为 UTF-8 `MY_EVENT_IME_COMMIT`（拒绝代理区、私用区与 >U+10FFFF），同一按键不会两者都发；PC 键与小键盘映射、Shift/Ctrl/Alt、BACK_TAB 加 Shift。指针坐标取 `SCREEN_PROPERTY_SOURCE_POSITION`，按钮变化，滚轮取反后投递。`SCREEN_EVENT_CLOSE`，以及 subtype 为 `SCREEN_EVENT_CLOSE` 或项目私有 `MY_PAL_SCREEN_MANAGER_CLOSE` 的 manager 事件，投递带源窗口的 `MY_EVENT_QUIT`。
-- **能力边界**：剪贴板只保存在 PAL 实例内（`my_pal_screen_clipboard_is_process_local()` 返回 true，不同 PAL 实例互不可见，截断按 UTF-8 边界）；没有系统 IME（`my_pal_screen_has_native_ime()` 返回 false），`ime_set_enabled/surrounding/spot` 只记录状态供测试读取，文本只来自键盘 SYM。GL（`gl_enable`/`gl_enable_api`）、`vk_create_surface`、`set_cursor`、`move`、`begin_move` 槽位为 NULL，包装函数按 `my_pal.h` 约定返回 NULL / `MY_RET_NOT_SUPPORTED` / `MY_RET_INVALID_PARAMS`；scale 固定 1.0。
+- **能力边界**：剪贴板只保存在 PAL 实例内（`my_pal_screen_clipboard_is_process_local()` 返回 true，不同 PAL 实例互不可见，截断按 UTF-8 边界）；没有系统 IME（`my_pal_screen_has_native_ime()` 返回 false），`ime_set_enabled/surrounding/spot` 只记录状态供测试读取，文本只来自键盘 SYM。GL（`gl_enable`/`gl_enable_api`）、`vk_create_surface`、`set_cursor`（P9a 起非 NULL，见 §15）、`move`、`begin_move` 槽位为 NULL，包装函数按 `my_pal.h` 约定返回 NULL / `MY_RET_NOT_SUPPORTED` / `MY_RET_INVALID_PARAMS`；scale 固定 1.0。
 
 ### 13.2 构建门
 
@@ -511,3 +511,55 @@ I5 的正确性依赖两点：其一，`begin_frame` 的 dirty 必须覆盖本�
 验证分支 run `47428466574` 中，macOS Cocoa + MoltenVK lane 的六个 `*_sim` 套件里 runtime、failures、present、e2e、stability 均通过，确认 C1（宿主模拟固定使用 Screen PAL）在 cocoa lane 生效。唯一失败是 `test_mypal_screen_concurrency_sim` 的 16 ms 档：该 runner 上 16 ms 定时等待实际耗时约 76 ms（p50 约 60 ms 延迟），超过 25 ms p99 预算；同一 run 的 macOS native Metal lane 在 1 ms 档即测得 p50 约 26 ms。延迟预算衡量的是宿主条件变量定时等待精度，不是 PAL 逻辑，因此改为仅在 Linux 强制；其他宿主仍打印延迟并强制计数、顺序、提前触发与唤醒合并检查，5 秒 watchdog 仍兜底挂死。真实 QNX 上的定时精度仍 NOT RUN。
 
 修正后的重新验证 run `47431464166`：**25 success、3 skipped、0 failure**。macOS native Metal、Cocoa + MoltenVK、Redis、Snowflake、iOS build-only，Windows MSVC、Clang、Clang ASan、MinGW、win32 native surface 与全部 Linux lane 均 success；三个 skipped 与主线一致。一次性验证分支 `qnx-p7-validation` 只额外携带一条 workflow 触发提交，不进入主线。
+
+## 15. 2026-12-05 追加：P9a myui Screen PAL 软件 cursor
+
+P9 的 cursor 一项（设计规格 `docs/superpowers/specs/2026-12-04-branch-completion-design.md` §P9）在 master 上选择性重实现 `origin/feat/qnx-compat` 的 `my_pal_screen_cursor.{h,c}` 与 `my_pal_screen.c` 中的软件 cursor 部分，未合并或 cherry-pick 历史分支。P9 其余项（GLES/ANGLE、IPC、shaderc 与工具链）仍为 PLANNED。
+
+代码提交：`fcd7b8ee`（纯 cursor 模块）、`43c873ca`（PAL 集成）。
+
+### 15.1 范围
+
+- **纯模块** `engine/src/myui/mypal/screen/my_pal_screen_cursor.{h,c}`：`MY_CURSOR_ARROW`/`TEXT`/`HAND` 三个 16x16 字形（黑色描边、白色填充，热点分别为 (0,0)、(7,7)、(5,0)）；`my_screen_cursor_rect` 返回裁剪到窗口内的覆盖矩形，负坐标、边缘与 `INT32_MIN/MAX` 用 64 位运算不溢出；`my_screen_cursor_composite` 只接受 `MY_PIXEL_FORMAT_BGRA8888`（其他格式 `MY_RET_NOT_SUPPORTED`），只写覆盖矩形，alpha 字节为 0xFF；未知形状 `MY_RET_INVALID_PARAMS` 且保持原形状。历史实现的合成假定 RGBA，黑白像素与字节序无关，但 alpha 位置按 BGRA 第 4 字节固定。
+- **PAL 集成**：`my_pal_screen_software_cursor_set_enabled(win, enabled)` 显式开启，默认关闭。cursor 只合成到即将 post 的 Screen buffer，CPU shadow 永远不含 cursor 像素。每次 post 的 damage 为应用 damage ∪ 上次显示的 cursor 矩形 ∪ 当前 cursor 矩形；post 成功后把当前 cursor 矩形并入该 buffer slot 的 stale，下次 acquire 时由 master 的按缺失 damage 恢复逻辑从干净 shadow 修复，所以移动、换形或关闭都不留残影。指针事件更新位置，`set_cursor` 换形，开/关，三者在第一帧应用画面之后、有空闲 buffer 时立即做一次只含 cursor 的 post；没有空闲 buffer（`EWOULDBLOCK`）或正在帧内时延到下一帧。post 失败时从 shadow 擦掉仍持有 buffer 中的 cursor，并保留应用 damage 供下次合并；`posted_cursor` 不变，下次 post 仍包含旧矩形。resize 释放旧 buffer 时清空已显示 cursor 状态，新尺寸首帧之前不做 cursor-only post。
+- **set_cursor 语义**：P7 中该槽位为 NULL（返回 `MY_RET_NOT_SUPPORTED`）。现在槽位非 NULL，但软件 cursor 关闭时只记录合法形状并仍返回 `MY_RET_NOT_SUPPORTED`，与 P7 对调用方可见的结果一致；开启后返回 OK 或 `MY_RET_INVALID_PARAMS`。
+- **原生 cursor 未做**：历史分支用 `screen_create_session_type(SCREEN_EVENT_POINTER)` + `SCREEN_PROPERTY_CURSOR` 设置原生形状。master 的假 Screen 服务不模拟 session/cursor API，无法诚实测试，因此不实现，列为 deferred。
+- **测试访问器**：`my_pal_screen_test_cursor_state` 返回 enabled/has_position/shape/x/y 与上次被接受 post 显示的 cursor 矩形。
+
+### 15.2 RED/GREEN
+
+| 项 | RED | GREEN |
+|------|------|------|
+| 纯模块（`fcd7b8ee`） | `test_screen_cursor` 编译失败：`mypal/screen/my_pal_screen_cursor.h：没有那个文件或目录` | 7/7（形状/热点、BGRA 字节、负坐标与边缘裁剪、极值坐标、非法形状、非法目标） |
+| PAL 集成（`43c873ca`） | `test_mypal_screen_cursor_sim` 编译失败：`unknown type name 'my_pal_screen_cursor_state_t'`、`implicit declaration of function 'my_pal_screen_test_cursor_state'` | 6/6 |
+
+PAL 套件 `engine/tests/test_mypal_screen_cursor.c` 的 6 个用例：默认关闭且 `set_cursor` 仍 NOT_SUPPORTED、移动无残影且 post rect = 旧 ∪ 新（含负坐标部分可见）、应用帧覆盖/不覆盖 cursor 时都从干净 shadow 修复、换形原地重画、post 失败后 damage 保留、resize 后按新边界裁剪。每次都把假服务的整幅显示图像逐像素对比期望（干净内容 + 独立测试过的合成结果）。
+
+实现首轮 GREEN 前的一次失败：测试复用了已 quit 的 loop（quit 标志不复位，第二次 `run` 立即返回、指针事件未处理），改为每次投递新建 loop 后 6/6。
+
+另对 `my_pal_screen.c` 注入 7 个变异，全部被 cursor 套件捕获（源文件随后恢复，`cmp` 一致，未提交）：先合成后写 shadow（cursor 烤进 shadow）4 例失败；damage 不含旧 cursor 矩形 5 例；不把 cursor 记入 slot stale 4 例；post 失败不擦除 1 例；post 失败丢弃应用 damage 1 例；指针移动不刷新 4 例；resize 不清空 cursor 状态 1 例。
+
+### 15.3 命令与结果
+
+```bash
+cmake -S engine -B build-p9 -DCMAKE_BUILD_TYPE=Debug
+for s in ASAN UBSAN TSAN; do CC=clang CXX=clang++ cmake -S engine -B build-p9-${s,,} \
+  -DCMAKE_BUILD_TYPE=Debug -DENGINE_USE_$s=ON; done
+CC=clang cmake -S engine -B /tmp/p9-wayland -DCMAKE_BUILD_TYPE=Debug -DMYUI_PAL=wayland
+t=$(ctest -N -R "mypal_screen|myui_screen_e2e|screen_cursor" | awk '/Test +#/{print $3}')
+cmake --build . --target $t && ctest -R "mypal_screen|myui_screen_e2e|screen_cursor"
+```
+
+- focused（`test_screen_cursor` + 七个 `*_sim`）：normal、Clang ASan、Clang UBSan、Clang TSan、`-DMYUI_PAL=wayland` 宿主树各 **8/8**，无 sanitizer 报告；已确认 cursor 目标的 `flags.make` 分别含 `-fsanitize=address`/`undefined`/`thread`。
+- 全量 normal：`ctest -j12` **526/526**，4 个既有 SKIP（`test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`），182.6 秒，含 `test_repo_naming_contract`。
+- 注册：`test_screen_cursor` 在所有非 Windows 宿主注册；`test_mypal_screen_cursor_sim` 随 `MYUI_SCREEN_PAL_TESTS` 列表注册，条件与 P7 的 sim 相同（非 QNX、非 Windows、GCC/Clang，与 `MYUI_PAL` 无关）。它依赖假服务 hook，不在 `MYUI_SCREEN_PAL_REAL_TESTS` 中，并在 `MYUI_SCREEN_PAL_REAL_SERVICE` 下 `#error`。`MYUI_PAL=screen` 时 `my_pal_screen_cursor.c` 一并编入 `myui_core`。
+
+### 15.4 NOT RUN / deferred
+
+- **原生 Screen cursor / pointer session**（deferred）：`screen_create_session_type`、`SCREEN_PROPERTY_CURSOR`、`SCREEN_CURSOR_SHAPE_*` 均未实现；假服务不模拟这些 API。
+- 真实 Screen 上软件 cursor 的显示：cursor-only post 的频率与 vsync 下 buffer 占用（指针洪泛时多半落到下一帧）、重新 dequeue 的 buffer 是否保留内容（与 §13.6 I5 同一前提）、`SOURCE_POSITION` 与显示坐标是否一致。
+- QNX SDP/qcc 交叉编译 `my_pal_screen_cursor.c` 与真实服务下的 runtime/E2E；QNX 上的 sanitizer。
+- 系统 cursor 与软件 cursor 同时可见的问题：开启软件 cursor 不会隐藏系统指针（没有原生 API）。
+- HiDPI：scale 固定 1.0，字形不缩放。
+
+证据等级：**HOST SIM PASS / COMPILED**。
