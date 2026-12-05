@@ -1481,7 +1481,8 @@ if(ENGINE_BUILD_TESTS)
         COMMAND "${CMAKE_COMMAND}" --build "${CMAKE_CURRENT_BINARY_DIR}"
             --target test_platform_wsi_compile_matrix -j3)
     set_tests_properties(test_platform_wsi_compile_matrix PROPERTIES
-        LABELS "headless;platform_contract")
+        LABELS "headless;platform_contract"
+        RESOURCE_LOCK engine_nested_build_tree)
 endif()
 
 # glad.c is generated code — suppress pedantic warnings (void* to fn ptr casts)
@@ -5131,7 +5132,8 @@ endif()
             COMMAND "${CMAKE_COMMAND}" --build "${CMAKE_CURRENT_BINARY_DIR}"
                 --target test_rhi_vk_qnx_screen_compile)
         set_tests_properties(test_rhi_vk_qnx_screen_compile PROPERTIES
-            LABELS "headless;platform_contract")
+            LABELS "headless;platform_contract"
+            RESOURCE_LOCK engine_nested_build_tree)
     endif()
     # Plan C Task 14: CI lane separation contract (text-level).
     add_test(NAME test_ci_lane_separation
