@@ -119,4 +119,4 @@
 - 子项目拆分与顺序如第 1 节；第一个做控制台核心。
 - 采用第 3 节的推荐方案。
 - `core_app` 首批只迁 `app.max_frames`、`app.fixed_step`、`net.poll_ms` 三个参数；编辑器首批 CVar 在实现时从可安全读写的设置中选取，不超过 5 个。
-- 命名使用 `break_console` / `BreakConsole*`，符合仓库现有 `break_*` 前缀与 Google C 风格，不含 cry/game/player/enemy。
+- 命名使用 `break_console` / `BreakConsole*`，符合仓库现有 `break_*` 前缀与 Google C 风格，并通过仓库命名契约（`test_repo_naming_contract`）。

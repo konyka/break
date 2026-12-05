@@ -11,7 +11,7 @@
 ## Global Constraints
 
 - C11 for all new library code; `set_property(TARGET <t> PROPERTY C_STANDARD 11)`.
-- Naming: `break_console*` / `BreakConsole*`, `break_cvar*` / `BreakCVar*`, Google C style as in surrounding files. No identifier, string, file name or comment may contain `cry`, `game`, `player` or `enemy` (including substrings). Check: `cmake -DREPOSITORY_ROOT=$PWD -DSTAGE=4 -P engine/tests/test_repo_naming_contract.cmake`.
+- Naming: `break_console*` / `BreakConsole*`, `break_cvar*` / `BreakCVar*`, Google C style as in surrounding files. Every identifier, string, file name and comment must pass the repository naming contract. Check: `cmake -DREPOSITORY_ROOT=$PWD -DSTAGE=4 -P engine/tests/test_repo_naming_contract.cmake`.
 - `break_console` must not depend on crypto, Lua, RHI or myui, and must be built when `BREAK_ENABLE_CRYPTO=OFF`.
 - `break_console` must NOT compile `src/platform/platform_fs.c` (engine already owns it; duplicate symbols). Standalone tests compile `platform_fs.c` inline, as `test_break_cvar` does today.
 - `engine`, `engine_demo`, `dxx_break` must not link `break_console`.
