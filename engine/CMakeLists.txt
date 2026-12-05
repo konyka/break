@@ -4033,8 +4033,9 @@ endif()
     endif()
 
     # Screen clipboard/IME test IPC (P9b): POSIX Unix-socket test service,
-    # never part of the PAL, so it registers independent of MYUI_PAL.
-    if(NOT WIN32 AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    # never part of the PAL, so it registers independent of MYUI_PAL. qcc
+    # reports compiler ID QCC.
+    if(NOT WIN32 AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang|QCC")
         add_executable(test_mypal_screen_ipc tests/test_mypal_screen_ipc.c
             src/myui/mypal/screen/my_pal_screen_ipc.c src/myui/myc/my_mem.c)
         target_include_directories(test_mypal_screen_ipc PRIVATE

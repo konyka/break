@@ -708,7 +708,7 @@ NOT RUN 不变（§15.4）；另：myui 子项目 QNX 配置只用宿主编译�
 
 ### 16.3 构建与注册
 
-- `test_mypal_screen_ipc` 在非 Windows 的 GCC/Clang 宿主注册（`engine/CMakeLists.txt`，与 `MYUI_PAL` 无关），直接编译 `my_pal_screen_ipc.c` 与 `my_mem.c`，链接 Threads；QNX 上 `ENGINE_HAVE_LIBSOCKET` 时再链接 `socket`。标签 `headless;platform_contract;myui_screen`，TIMEOUT 120。Windows 构建不编译该模块。
+- `test_mypal_screen_ipc` 在非 Windows 的 GCC/Clang/QCC 编译器上注册（`engine/CMakeLists.txt`，与 `MYUI_PAL` 无关；qcc 的 `CMAKE_C_COMPILER_ID` 为 `QCC`，评审修复前漏掉，真实 QNX 构建不会注册），直接编译 `my_pal_screen_ipc.c` 与 `my_mem.c`，链接 Threads；QNX 上 `ENGINE_HAVE_LIBSOCKET` 时再链接 `socket`。标签 `headless;platform_contract;myui_screen`，TIMEOUT 120。Windows 构建不编译该模块。
 - `test_myr_dependency_config` 新增：`mypal` 子项目的 `CMakeLists.txt` 与 engine 的 `list(APPEND MYUI_CORE_SOURCES …)` 都不得包含 `my_pal_screen_ipc`（新增 `-DENGINE_CMAKE` 参数）。
 
 ### 16.4 RED/GREEN

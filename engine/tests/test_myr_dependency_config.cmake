@@ -192,6 +192,20 @@ if(NOT text_offset EQUAL -1)
 endif()
 if(DEFINED ENGINE_CMAKE)
     file(READ "${ENGINE_CMAKE}" engine_cmake)
+    # qcc reports CMAKE_C_COMPILER_ID QCC; the IPC test must still register.
+    string(FIND "${engine_cmake}" "add_executable(test_mypal_screen_ipc"
+        ipc_test_offset)
+    if(ipc_test_offset EQUAL -1)
+        message(FATAL_ERROR "test_mypal_screen_ipc registration not found")
+    endif()
+    string(SUBSTRING "${engine_cmake}" 0 ${ipc_test_offset} ipc_test_prefix)
+    string(FIND "${ipc_test_prefix}" "if(" ipc_if_offset REVERSE)
+    string(SUBSTRING "${ipc_test_prefix}" ${ipc_if_offset} -1 ipc_test_guard)
+    string(REGEX MATCH "^if\\([^\n]*" ipc_test_guard "${ipc_test_guard}")
+    if(NOT ipc_test_guard MATCHES "QCC")
+        message(FATAL_ERROR
+            "test_mypal_screen_ipc guard must accept qcc (QCC): ${ipc_test_guard}")
+    endif()
     string(REGEX MATCHALL "list\\(APPEND MYUI_CORE_SOURCES[^)]*\\)"
         engine_myui_sources "${engine_cmake}")
     string(FIND "${engine_myui_sources}" "my_pal_screen_ipc" text_offset)
