@@ -31,7 +31,7 @@
 
 ### 4.1 `break_console` 静态库
 
-- 源文件：`src/system/break_cvar.c`（移入）与新增的 `src/system/break_console.c`。库本身**不**编入 `src/platform/platform_fs.c`：`engine` 已经包含它，`core_app` 与 `editor` 都链接 `engine`，再编一份会重复定义符号。`break_console` 以 `PUBLIC` 依赖声明需要 `platform_fs` 符号，由链接 `engine` 的目标提供；独立测试可执行文件像现有 `test_break_cvar` 一样自行编入 `platform_fs.c`。`break_system` 仍按现状自带 `platform_dynamic.c`。
+- 源文件：`src/system/break_cvar.c`（移入）与新增的 `src/system/break_console.c`。库本身**不**编入 `src/platform/platform_fs.c`：`engine` 已经包含它，`core_app` 与 `editor` 都链接 `engine`，再编一份会重复定义符号。`break_console` 不声明任何 `platform_fs` 依赖：它用到的 `platform_fs` 符号由链接 `engine`（`platform_fs.c` 的唯一 owner）的消费方提供；独立测试可执行文件像现有 `test_break_cvar` 一样自行编入 `platform_fs.c`。`break_system` 仍按现状自带 `platform_dynamic.c`。
 - C11，不依赖 crypto、Lua、RHI。`BREAK_ENABLE_CRYPTO=OFF` 时也生成。
 - `break_system` 改为 `break_xml.c`、`break_plugin.c`、`platform_dynamic.c`，并 `PUBLIC` 链接 `break_console`，对现有使用方（插件、编辑器插件加载器、测试）保持同样的符号。
 - 链接方：`core_app_runtime`（进而 `core_app`）、`editor`。`engine`、`engine_demo`、`dxx_break` 不链接，由目标契约测试钉住。
@@ -43,7 +43,7 @@
   - `BREAK_CVAR_REQUIRE_RESTART`：调用新增的 `break_cvar_lock_startup(registry)` 之后修改返回 `REJECTED`；锁定前（cfg 与命令行阶段）允许修改。锁定不可撤销，`break_cvar_load` 在锁定后遇到此类项同样返回 `REJECTED` 且不改动任何值（沿用 load 的事务语义）。
 - 新增 `BreakCVarDesc.help`（`const char *`，可为 NULL，最长 127 字节，注册时拷贝）。在结构体末尾追加字段；现有调用方都用指定初始化器或 `memset` 零初始化（实现时逐个核对 `break_cvar_register` 调用点），不受影响。
 - 新增按名字前缀的有序枚举：`break_cvar_enumerate(registry, prefix, callback, user)`，按名字字典序回调。
-- 新增 `break_cvar_format(registry, name, buffer, capacity)`：把当前值格式化成文本（bool 为 `true/false`，与 cfg 文件格式一致；赋值时 `1/0` 也接受；float 用最短可往返表示），供 `name` 查询与补全显示使用。
+- 新增 `break_cvar_format(registry, name, buffer, capacity)`：把当前值格式化成文本（bool 为 `true/false`，与 cfg 文件格式一致；`break_cvar_parse_set`（控制台赋值与 `+` 参数）也接受 `1/0`，`break_cvar_load` 读 cfg 时只接受 `true/false`；float 用最短可往返表示），供 `name` 查询与补全显示使用。
 
 ### 4.3 命令注册表与执行器（`break_console.h`）
 
@@ -58,9 +58,9 @@
   - `help [name]`：无参数时列出全部命令；有参数时输出该 CVar 或命令的帮助、类型、范围、标志。
   - `exec <path>`：逐行执行文件。
   - `echo <text...>`。
-- 分词：空白分隔；双引号包住含空白的参数，`\"` 与 `\\` 为转义；`//` 与 `#` 开始的行尾注释被忽略（引号内除外）。一行内 `;` 分隔多条命令（引号内的 `;` 不分隔）。单行最多 1024 字节、32 个参数。
+- 分词：空白分隔；双引号包住含空白的参数，`\"` 与 `\\` 为转义；`//` 与 `#` 开始的注释结束整行，其后 `;` 分隔的命令也不执行（引号内除外；出现在参数中间时同样生效，例如 `a//b` 只得到 `a`，需要保留时加引号）。一行内 `;` 分隔多条命令（引号内的 `;` 不分隔）。单行最多 1024 字节、32 个参数。
 - `exec`：
-  - 文件最大 64 KiB，内容必须是合法 UTF-8。
+  - 文件最大 64 KiB，内容必须是合法 UTF-8；开头的 UTF-8 BOM 被跳过。
   - 嵌套深度上限 8；对正在执行的文件再次 `exec`（按规范化后的路径比较）返回 `REJECTED`，用于检测环。
   - 一行失败不终止整个文件；结束时汇总失败行数，第一个失败行号写进输出。整个 exec 的返回值为最坏的一条状态。
 - 状态码 `BreakConsoleStatus`：`OK / INVALID / OVERLOAD / REJECTED / FAILED / NOT_FOUND`。`NOT_FOUND` 表示未知的命令或 CVar。CVar 层的状态按名一一映射。
@@ -79,9 +79,9 @@
 - 首批 CVar：只覆盖已有的少量运行参数，名字采用 `app.*`、`net.*` 前缀，例如：
   - `app.max_frames`：对应 `--frames`。
   - `app.fixed_step`：对应现有的 fixed_step 开关，标志 `REQUIRE_RESTART`。
-  - `net.poll_ms`：对应 `--net-poll-ms`，范围 0..100。
+  - `net.poll_ms`：对应 `--net-poll-ms`，范围 0..100。与 `--net-poll-ms` 一样需要 `--network`：锁定后值不等于默认值即视为给出了网络参数。
 
-  同一参数同时由 `--xxx` 和 `+` 给出时，以命令行中位置靠后的为准。原有 `--xxx` 参数全部保留，帮助文本加入 `--config` 与 `+name=value` 说明。
+  同一参数同时由 `--xxx` 和 `+` 给出时，以命令行中位置靠后的为准。查找 `--config` 的预扫描跳过带独立值的选项与 `+name`/`+exec` 的值，所以 `--scenario --config` 中的 `--config` 是场景路径。原有 `--xxx` 参数全部保留，帮助文本加入 `--config` 与 `+name=value` 说明。
 - 运行中不提供控制台输入通道（没有终端控制台 UI，属于后续）；`core_app` 在启动日志中输出一行 `event=console cvars=N commands=M config=<path|none>`，供进程测试断言。
 
 ### 4.6 `editor` 接线
