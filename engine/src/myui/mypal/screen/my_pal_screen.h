@@ -49,13 +49,16 @@ typedef struct my_pal_screen_cursor_state_t {
   int32_t x;
   int32_t y;
   my_rect_t posted; /* cursor pixels the last accepted post displayed */
+  bool pending;     /* a cursor change no post has shown yet */
 } my_pal_screen_cursor_state_t;
 
 /* Opt in (default off) to a 16x16 cursor composited into each posted
  * buffer at the last pointer position; the CPU shadow never contains it.
- * Changes are presented at once when a buffer is free, else with the next
- * frame. While disabled, my_pal_window_set_cursor only records the shape
- * and returns MY_RET_NOT_SUPPORTED. */
+ * Pointer motion, shape and enable changes only mark the cursor pending;
+ * the run loop posts it once per native event batch, at most every 16 ms,
+ * and any application frame shows it too. While disabled,
+ * my_pal_window_set_cursor only records the shape and returns
+ * MY_RET_NOT_SUPPORTED. */
 my_ret_t my_pal_screen_software_cursor_set_enabled(my_pal_window_t* win,
                                                    bool enabled);
 

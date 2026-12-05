@@ -24,6 +24,8 @@ static int g_post_rect_count;
 static my_rect_t g_post_rect;
 static int g_fail_next_post;
 static int g_fail_next_dequeue;
+static uint64_t g_post_us[8];
+static my_cursor_t g_hover_shape = (my_cursor_t)-1;
 
 static int cursor_hook(void* context, const fake_screen_call_t* call) {
   (void)context;
@@ -38,6 +40,7 @@ static int cursor_hook(void* context, const fake_screen_call_t* call) {
     g_fail_next_post = 0;
     return error;
   }
+  if (g_post_count < 8) g_post_us[g_post_count] = time_microseconds();
   g_post_count++;
   g_post_rect_count = call->count;
   g_post_rect = call->count > 0 && call->rects != NULL
@@ -50,8 +53,10 @@ static int cursor_hook(void* context, const fake_screen_call_t* call) {
 static my_ret_t cursor_event_handler(void* context, my_pal_window_t* window,
                                      const my_event_t* event) {
   (void)context;
-  (void)window;
-  (void)event;
+  if (event->type == MY_EVENT_POINTER_MOVE && window != NULL &&
+      g_hover_shape != (my_cursor_t)-1) {
+    (void)my_pal_window_set_cursor(window, g_hover_shape);
+  }
   return MY_RET_OK;
 }
 
@@ -90,11 +95,11 @@ static my_ret_t send_pointer(int x, int y) {
 }
 
 /* A loop stays quit once quit, so each run uses a fresh one. */
-static my_ret_t run_loop(void) {
+static my_ret_t run_loop_for(uint32_t ms) {
   my_ret_t result = MY_RET_FAIL;
   g_loop = my_pal_main_loop_create(g_pal);
   if (g_loop != NULL &&
-      my_pal_main_loop_add_timer(g_loop, quit_timer, NULL, 10u) != 0u) {
+      my_pal_main_loop_add_timer(g_loop, quit_timer, NULL, ms) != 0u) {
     result = my_pal_main_loop_run(g_loop);
   }
   if (g_loop != NULL) my_pal_main_loop_destroy(g_loop);
@@ -102,9 +107,28 @@ static my_ret_t run_loop(void) {
   return result;
 }
 
+static my_ret_t run_loop(void) {
+  return run_loop_for(10u);
+}
+
+/* Runs the loop until no cursor post is pending (bounded). */
+static my_ret_t settle_cursor(void) {
+  my_pal_screen_cursor_state_t state;
+  uint32_t i;
+  for (i = 0u; i < 20u; ++i) {
+    my_ret_t result = run_loop();
+    if (result != MY_RET_OK) return result;
+    if (my_pal_screen_test_cursor_state(g_window, &state) != MY_RET_OK) {
+      return MY_RET_FAIL;
+    }
+    if (!state.pending) return MY_RET_OK;
+  }
+  return MY_RET_PENDING;
+}
+
 static my_ret_t move_pointer(int x, int y) {
   if (send_pointer(x, y) != MY_RET_OK) return MY_RET_FAIL;
-  return run_loop();
+  return settle_cursor();
 }
 
 static void clean_fill(const my_rect_t* rect, uint8_t r, uint8_t g,
@@ -222,6 +246,7 @@ static void open_window(void) {
   g_window = my_pal_window_create(g_pal, kWidth, kHeight, "myui cursor");
   g_fail_next_post = 0;
   g_fail_next_dequeue = 0;
+  g_hover_shape = (my_cursor_t)-1;
   g_post_count = 0;
   g_post_rect_count = -1;
 }
@@ -293,6 +318,7 @@ TEST(cursor_motion_presents_old_and_new_rect_without_trails)
   }
   ASSERT_EQ(my_pal_screen_software_cursor_set_enabled(g_window, false),
             MY_RET_OK);
+  ASSERT_EQ(settle_cursor(), MY_RET_OK);
   ASSERT_TRUE(posted_rect_is(arrow_at(3, 2)));
   build_expected(false, MY_CURSOR_ARROW, 0, 0);
   ASSERT_EQ(displayed_mismatches(), 0u);
@@ -330,7 +356,7 @@ TEST(cursor_app_frames_repair_cursor_from_clean_shadow)
   ASSERT_EQ(my_pal_screen_software_cursor_set_enabled(g_window, false),
             MY_RET_OK);
   ASSERT_EQ(draw_frame(&far, 1u, 2u, 3u), MY_RET_OK);
-  ASSERT_TRUE(posted_rect_is(far));
+  ASSERT_TRUE(posted_rect_is(UNION_OF(far, arrow_at(70, 60))));
   ASSERT_EQ(draw_frame(&far, 4u, 5u, 6u), MY_RET_OK);
   build_expected(false, MY_CURSOR_ARROW, 0, 0);
   ASSERT_EQ(displayed_mismatches(), 0u);
@@ -350,11 +376,13 @@ TEST(cursor_shape_change_redraws_in_place)
   build_expected(true, MY_CURSOR_ARROW, 30, 30);
   ASSERT_EQ(displayed_mismatches(), 0u);
   ASSERT_EQ(my_pal_window_set_cursor(g_window, MY_CURSOR_TEXT), MY_RET_OK);
+  ASSERT_EQ(settle_cursor(), MY_RET_OK);
   ASSERT_TRUE(posted_rect_is(
       UNION_OF(arrow_at(30, 30), my_rect_init(23, 23, 16, 16))));
   build_expected(true, MY_CURSOR_TEXT, 30, 30);
   ASSERT_EQ(displayed_mismatches(), 0u);
   ASSERT_EQ(my_pal_window_set_cursor(g_window, MY_CURSOR_HAND), MY_RET_OK);
+  ASSERT_EQ(settle_cursor(), MY_RET_OK);
   ASSERT_TRUE(posted_rect_is(UNION_OF(my_rect_init(23, 23, 16, 16),
                                       my_rect_init(25, 30, 16, 16))));
   build_expected(true, MY_CURSOR_HAND, 30, 30);
@@ -363,6 +391,7 @@ TEST(cursor_shape_change_redraws_in_place)
   ASSERT_EQ(my_pal_window_set_cursor(g_window, MY_CURSOR_HAND), MY_RET_OK);
   ASSERT_EQ(my_pal_window_set_cursor(g_window, (my_cursor_t)7),
             MY_RET_INVALID_PARAMS);
+  ASSERT_EQ(settle_cursor(), MY_RET_OK);
   ASSERT_EQ(g_post_count, posts);
   ASSERT_EQ(draw_frame(&(my_rect_t){130, 100, 4, 4}, 7u, 7u, 7u), MY_RET_OK);
   build_expected(true, MY_CURSOR_HAND, 30, 30);
@@ -398,10 +427,13 @@ TEST(cursor_damage_survives_failed_post)
   g_fail_next_post = EIO;
   ASSERT_EQ(my_pal_screen_software_cursor_set_enabled(g_window, false),
             MY_RET_OK);
-  build_expected(true, MY_CURSOR_ARROW, 90, 70);
+  ASSERT_EQ(settle_cursor(), MY_RET_OK);
+  ASSERT_EQ(g_fail_next_post, 0);
+  ASSERT_TRUE(posted_rect_is(arrow_at(90, 70)));
+  build_expected(false, MY_CURSOR_ARROW, 0, 0);
   ASSERT_EQ(displayed_mismatches(), 0u);
   ASSERT_EQ(draw_frame(&first, 11u, 12u, 13u), MY_RET_OK);
-  ASSERT_TRUE(posted_rect_is(UNION_OF(first, arrow_at(90, 70))));
+  ASSERT_TRUE(posted_rect_is(first));
   build_expected(false, MY_CURSOR_ARROW, 0, 0);
   ASSERT_EQ(displayed_mismatches(), 0u);
 }
@@ -427,6 +459,95 @@ TEST(cursor_lands_after_busy_buffer_without_app_frames)
   ASSERT_TRUE(rect_equal(state.posted, arrow_at(60, 40)));
   ASSERT_TRUE(posted_rect_is(UNION_OF(arrow_at(20, 20), arrow_at(60, 40))));
   build_expected(true, MY_CURSOR_ARROW, 60, 40);
+  ASSERT_EQ(displayed_mismatches(), 0u);
+}
+
+TEST(cursor_motion_flood_coalesces_into_one_post)
+{
+  int posts;
+  int i;
+  open_window();
+  ASSERT_NOT_NULL(g_window);
+  ASSERT_EQ(my_pal_screen_software_cursor_set_enabled(g_window, true),
+            MY_RET_OK);
+  ASSERT_EQ(move_pointer(5, 5), MY_RET_OK);
+  ASSERT_EQ(draw_frame(NULL, 30u, 60u, 90u), MY_RET_OK);
+  posts = g_post_count;
+  for (i = 0; i < 200; ++i) {
+    ASSERT_EQ(send_pointer(10 + i % 100, 10 + i / 4), MY_RET_OK);
+  }
+  ASSERT_EQ(run_loop(), MY_RET_OK);
+  ASSERT_EQ(g_post_count, posts + 1);
+  ASSERT_TRUE(posted_rect_is(UNION_OF(arrow_at(5, 5), arrow_at(109, 59))));
+  build_expected(true, MY_CURSOR_ARROW, 109, 59);
+  ASSERT_EQ(displayed_mismatches(), 0u);
+}
+
+TEST(cursor_posts_are_spaced_and_late_motion_still_lands)
+{
+  int first;
+  open_window();
+  ASSERT_NOT_NULL(g_window);
+  ASSERT_EQ(my_pal_screen_software_cursor_set_enabled(g_window, true),
+            MY_RET_OK);
+  ASSERT_EQ(move_pointer(5, 5), MY_RET_OK);
+  ASSERT_EQ(draw_frame(NULL, 30u, 60u, 90u), MY_RET_OK);
+  g_post_count = 0;
+  ASSERT_EQ(send_pointer(40, 40), MY_RET_OK);
+  ASSERT_EQ(run_loop_for(1u), MY_RET_OK);
+  first = g_post_count;
+  ASSERT_EQ(first, 1);
+  ASSERT_EQ(send_pointer(80, 60), MY_RET_OK);
+  ASSERT_EQ(run_loop_for(60u), MY_RET_OK);
+  ASSERT_EQ(g_post_count, 2);
+  if (g_post_us[1] - g_post_us[0] < 16000u) {
+    printf("  cursor posts %llu us apart\n",
+           (unsigned long long)(g_post_us[1] - g_post_us[0]));
+  }
+  ASSERT_TRUE(g_post_us[1] - g_post_us[0] >= 16000u);
+  build_expected(true, MY_CURSOR_ARROW, 80, 60);
+  ASSERT_EQ(displayed_mismatches(), 0u);
+}
+
+TEST(cursor_app_frame_clears_pending_cursor_post)
+{
+  my_pal_screen_cursor_state_t state;
+  int posts;
+  open_window();
+  ASSERT_NOT_NULL(g_window);
+  ASSERT_EQ(my_pal_screen_software_cursor_set_enabled(g_window, true),
+            MY_RET_OK);
+  ASSERT_EQ(move_pointer(30, 30), MY_RET_OK);
+  ASSERT_EQ(draw_frame(NULL, 30u, 60u, 90u), MY_RET_OK);
+  posts = g_post_count;
+  ASSERT_EQ(my_pal_window_set_cursor(g_window, MY_CURSOR_TEXT), MY_RET_OK);
+  ASSERT_EQ(g_post_count, posts);
+  ASSERT_EQ(my_pal_screen_test_cursor_state(g_window, &state), MY_RET_OK);
+  ASSERT_TRUE(state.pending);
+  ASSERT_EQ(draw_frame(&(my_rect_t){130, 100, 4, 4}, 7u, 7u, 7u), MY_RET_OK);
+  ASSERT_EQ(g_post_count, posts + 1);
+  ASSERT_EQ(my_pal_screen_test_cursor_state(g_window, &state), MY_RET_OK);
+  ASSERT_FALSE(state.pending);
+  ASSERT_EQ(run_loop(), MY_RET_OK);
+  ASSERT_EQ(g_post_count, posts + 1);
+  build_expected(true, MY_CURSOR_TEXT, 30, 30);
+  ASSERT_EQ(displayed_mismatches(), 0u);
+}
+
+TEST(cursor_hover_shape_change_shares_the_motion_post)
+{
+  int posts;
+  open_window();
+  ASSERT_NOT_NULL(g_window);
+  ASSERT_EQ(my_pal_screen_software_cursor_set_enabled(g_window, true),
+            MY_RET_OK);
+  ASSERT_EQ(move_pointer(30, 30), MY_RET_OK);
+  ASSERT_EQ(draw_frame(NULL, 30u, 60u, 90u), MY_RET_OK);
+  posts = g_post_count;
+  g_hover_shape = MY_CURSOR_HAND;
+  ASSERT_EQ(move_pointer(50, 50), MY_RET_OK);
+  ASSERT_EQ(g_post_count, posts + 1);
+  build_expected(true, MY_CURSOR_HAND, 50, 50);
   ASSERT_EQ(displayed_mismatches(), 0u);
 }
 
@@ -490,6 +611,14 @@ int main(void)
   RUN_TEST(cursor_damage_survives_failed_post);
   close_window();
   RUN_TEST(cursor_lands_after_busy_buffer_without_app_frames);
+  close_window();
+  RUN_TEST(cursor_motion_flood_coalesces_into_one_post);
+  close_window();
+  RUN_TEST(cursor_posts_are_spaced_and_late_motion_still_lands);
+  close_window();
+  RUN_TEST(cursor_app_frame_clears_pending_cursor_post);
+  close_window();
+  RUN_TEST(cursor_hover_shape_change_shares_the_motion_post);
   close_window();
   RUN_TEST(cursor_follows_resize_and_clips_to_new_bounds);
   close_window();

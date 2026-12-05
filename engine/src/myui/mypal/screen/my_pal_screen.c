@@ -21,7 +21,7 @@
 #define SCREEN_WAKE_COOKIE 0x51554e58
 #define SCREEN_BUFFER_SLOT_COUNT 2u
 #define SCREEN_DRAIN_BATCH 256u
-#define SCREEN_CURSOR_RETRY_MS 16u
+#define SCREEN_CURSOR_INTERVAL_US 16000u
 
 typedef struct my_screen_window_t my_screen_window_t;
 
@@ -58,8 +58,11 @@ struct my_screen_window_t {
   int32_t pointer_y;
   bool ime_enabled;
   bool has_pointer_position;
-  /* The software cursor changed but no post has shown it yet. */
+  /* The software cursor changed but no post has shown it yet; the run loop
+   * posts it, at most once per SCREEN_CURSOR_INTERVAL_US. */
   bool cursor_dirty;
+  bool has_cursor_post;
+  uint64_t cursor_post_us;
   bool buffer_replace_failed;
   bool destroy_requested;
 };
@@ -472,24 +475,33 @@ static bool screen_cursor_unchanged(const my_screen_lcd_t* x,
          now->y == x->posted.y;
 }
 
-/* Presents a pending cursor-only change between application frames. Before
- * the first application frame, after a failed buffer replacement or when the
- * display already matches there is nothing to post; inside a frame its end
- * includes the cursor. When no buffer is free or the post fails the window
- * stays cursor_dirty and the run loop retries. */
-static void screen_lcd_refresh_cursor(my_screen_lcd_t* x) {
+/* Presents a pending cursor-only change between application frames and
+ * returns how long (us) the loop may wait before trying again; 0 when
+ * nothing is pending. Before the first application frame, after a failed
+ * buffer replacement or when the display already matches there is nothing
+ * to post; inside a frame its end includes the cursor. Throttled, busy or
+ * failed posts keep the window cursor_dirty. */
+static uint64_t screen_lcd_refresh_cursor(my_screen_lcd_t* x, uint64_t now_us) {
   my_screen_window_t* w = x->window;
   my_rect_t cursor = my_screen_cursor_rect(&w->cursor, w->width, w->height);
   my_rect_t pending = my_rect_init(0, 0, 0, 0);
-  if (x->in_frame) return;
+  if (x->in_frame) return SCREEN_CURSOR_INTERVAL_US;
   if (!x->presented || w->buffer_replace_failed ||
       screen_cursor_unchanged(x, &cursor)) {
     w->cursor_dirty = false;
-    return;
+    return 0u;
   }
-  if (screen_lcd_ready(x) != MY_RET_OK) return;
+  if (w->has_cursor_post && now_us - w->cursor_post_us < SCREEN_CURSOR_INTERVAL_US) {
+    return SCREEN_CURSOR_INTERVAL_US - (now_us - w->cursor_post_us);
+  }
+  if (screen_lcd_ready(x) != MY_RET_OK) return SCREEN_CURSOR_INTERVAL_US;
   if (x->has_unposted) pending = x->unposted;
-  (void)screen_lcd_present(x, pending, false);
+  if (screen_lcd_present(x, pending, false) != MY_RET_OK) {
+    return SCREEN_CURSOR_INTERVAL_US;
+  }
+  w->has_cursor_post = true;
+  w->cursor_post_us = now_us;
+  return 0u;
 }
 
 static my_ret_t screen_lcd_end(my_lcd_t* lcd) {
@@ -575,25 +587,25 @@ static my_ret_t screen_win_set_name(my_screen_window_t* w, const char* title) {
              : MY_RET_FAIL;
 }
 
-static void screen_win_refresh_cursor(my_screen_window_t* w) {
-  w->cursor_dirty = true;
-  if (w->lcd != NULL && !w->destroy_requested) {
-    screen_lcd_refresh_cursor(w->lcd);
-  }
-}
-
-/* Retries every pending cursor post; returns whether any is still pending. */
-static bool screen_pal_retry_cursors(my_screen_pal_t* p) {
+/* Posts every pending cursor change; returns the shortest wait (us) before
+ * one is due again, or 0 when none is pending. */
+static uint64_t screen_pal_flush_cursors(my_screen_pal_t* p) {
+  uint64_t now_us = time_microseconds();
+  uint64_t wait_us = 0u;
   my_screen_window_t* w;
-  bool pending = false;
   for (w = p->windows; w != NULL; w = w->next) {
+    uint64_t window_wait;
     if (!w->cursor_dirty) continue;
-    if (w->lcd != NULL && !w->destroy_requested) {
-      screen_lcd_refresh_cursor(w->lcd);
+    if (w->lcd == NULL || w->destroy_requested) {
+      w->cursor_dirty = false;
+      continue;
     }
-    if (w->cursor_dirty) pending = true;
+    window_wait = screen_lcd_refresh_cursor(w->lcd, now_us);
+    if (window_wait != 0u && (wait_us == 0u || window_wait < wait_us)) {
+      wait_us = window_wait;
+    }
   }
-  return pending;
+  return wait_us;
 }
 
 /* Without the opt-in software cursor this port has no cursor control, so
@@ -604,7 +616,7 @@ static my_ret_t screen_win_set_cursor(my_pal_window_t* win,
   my_ret_t result = my_screen_cursor_set_shape(&w->cursor, cursor);
   if (!w->cursor.enabled) return MY_RET_NOT_SUPPORTED;
   if (result != MY_RET_OK) return result;
-  screen_win_refresh_cursor(w);
+  w->cursor_dirty = true;
   return MY_RET_OK;
 }
 
@@ -872,7 +884,7 @@ my_ret_t my_pal_screen_software_cursor_set_enabled(my_pal_window_t* win,
   my_screen_window_t* w = (my_screen_window_t*)win;
   if (w == NULL || w->destroy_requested) return MY_RET_INVALID_PARAMS;
   my_screen_cursor_set_enabled(&w->cursor, enabled);
-  screen_win_refresh_cursor(w);
+  w->cursor_dirty = true;
   return MY_RET_OK;
 }
 
@@ -889,6 +901,7 @@ my_ret_t my_pal_screen_test_cursor_state(my_pal_window_t* win,
   out->y = w->cursor.y;
   out->posted = w->lcd != NULL ? w->lcd->posted_cursor
                                : my_rect_init(0, 0, 0, 0);
+  out->pending = w->cursor_dirty;
   return MY_RET_OK;
 }
 
@@ -1254,7 +1267,7 @@ static void screen_native_pointer(my_screen_loop_t* l,
                                      &wheel);
   changed = w->buttons ^ (uint32_t)buttons;
   my_screen_cursor_set_position(&w->cursor, x, y);
-  screen_win_refresh_cursor(w);
+  w->cursor_dirty = true;
   if (w->has_pointer_position && moved) {
     screen_native_pointer_event(l, w, MY_EVENT_POINTER_MOVE, x, y, 0u,
                                 modifiers, 0);
@@ -1358,18 +1371,20 @@ static my_ret_t screen_loop_run(my_pal_main_loop_t* loop) {
     uint32_t due;
     uint32_t native_count;
     uint64_t timeout;
+    uint64_t cursor_wait_us;
     int type;
     bool pending = screen_loop_drain(l, SCREEN_DRAIN_BATCH);
     if (atomic_load_explicit(&l->quit, memory_order_acquire)) break;
+    cursor_wait_us = screen_pal_flush_cursors(l->pal);
     (void)my_timer_manager_fire(l->timers);
     if (atomic_load_explicit(&l->quit, memory_order_acquire)) break;
     due = my_timer_manager_due_in_ms(l->timers);
-    if (screen_pal_retry_cursors(l->pal) && due > SCREEN_CURSOR_RETRY_MS) {
-      due = SCREEN_CURSOR_RETRY_MS;
-    }
     timeout = pending ? 0u
                       : due == UINT32_MAX ? UINT64_MAX
                                           : (uint64_t)due * 1000000u;
+    if (cursor_wait_us != 0u && timeout > cursor_wait_us * 1000u) {
+      timeout = cursor_wait_us * 1000u;
+    }
     /* Wait once, then drain whatever else is queued with timeout 0 (bounded
      * by SCREEN_DRAIN_BATCH) so a pointer flood is handled within one
      * iteration instead of one event per pass of queued commands. */
