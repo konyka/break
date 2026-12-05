@@ -78,9 +78,28 @@ my_ret_t my_vgcanvas_vulkan_present(my_vgcanvas_t* vg);
  * bytes, top-left origin, R/G/B/A order). Offscreen canvases only.
  * Offscreen begin_frame, end_frame and readback wait on fences for at most
  * one second each; MY_RET_PENDING means the GPU did not finish in time (the
- * work stays queued and the next call waits for it again).
+ * work stays queued and the next call waits for it again), MY_RET_FAIL a lost
+ * or failed device.
  */
 my_ret_t my_vgcanvas_vulkan_readback(my_vgcanvas_t* vg, uint8_t* rgba,
                                      int32_t width, int32_t height);
+
+/* Test-only hooks (compiled in every build, process-wide, not thread-safe;
+ * production code never calls them). */
+#define MY_VGCANVAS_VULKAN_WAIT_BEGIN 0
+#define MY_VGCANVAS_VULKAN_WAIT_END 1
+#define MY_VGCANVAS_VULKAN_WAIT_READBACK 2
+
+/** @brief Replace the one-second offscreen fence bound (0 = poll once). */
+void my_vgcanvas_vulkan_test_set_offscreen_wait_ns(uint64_t timeout_ns);
+
+/**
+ * @brief Make the next count offscreen waits of kind `wait` (BEGIN, END or
+ * READBACK) report result (MY_RET_PENDING = timeout, MY_RET_FAIL = device
+ * loss) without waiting; the real GPU work stays submitted. Each kind keeps
+ * its own injection; count 0 clears it.
+ */
+void my_vgcanvas_vulkan_test_inject_offscreen_wait(my_ret_t result, int wait,
+                                                   uint32_t count);
 
 #endif /* MY_VGCANVAS_VULKAN_H */

@@ -649,6 +649,7 @@ typedef struct vk_present_adapter_t {
   float scale;
   bool offscreen;
   bool has_damage; /**< rendered damage not yet copied into the lcd */
+  bool device_failed; /**< a Vulkan step failed (not timed out) */
   my_rect_t damage;
   my_window_vk_lcd_staging_t staging;
 } vk_present_adapter_t;
@@ -689,6 +690,7 @@ static my_ret_t vk_adapter_present_lcd(vk_present_adapter_t* adapter) {
   result = my_vgcanvas_vulkan_readback(adapter->vg, adapter->staging.pixels,
                                        width, height);
   if (result != MY_RET_OK) {
+    adapter->device_failed = result == MY_RET_FAIL;
     return result;
   }
   result = my_lcd_begin_frame(lcd, &adapter->damage);
@@ -1134,6 +1136,43 @@ size_t my_window_tick_style_clocks(my_window_t* win, double now_ms) {
                      : 0u;
 }
 
+static vk_present_adapter_t* window_vk_lcd_adapter(my_window_t* win) {
+  vk_present_adapter_t* adapter;
+  if (win->gl == NULL || win->gpu_backend != MY_GPU_VULKAN) {
+    return NULL;
+  }
+  adapter = (vk_present_adapter_t*)win->gl;
+  return adapter->offscreen ? adapter : NULL;
+}
+
+/* Device loss or a failed rebuild: drop the Vulkan canvas for good and
+ * repaint everything with the software canvas on the next paint. */
+static void window_vk_lcd_fall_back(my_window_t* win) {
+  MY_LOGW("Vulkan lcd mount: Vulkan device failed; "
+          "falling back to the software canvas");
+  window_release_gpu_resources(win);
+  my_widget_invalidate((my_widget_t*)win, NULL);
+}
+
+/* Copies the rendered damage into the lcd. A timeout keeps the damage for
+ * the next paint (the frame is already submitted, nothing is re-rendered);
+ * other lcd failures restore the frame's dirty rects. */
+static void window_vk_lcd_present(my_window_t* win,
+                                  vk_present_adapter_t* adapter,
+                                  const my_dirty_rects_t* frame_dirty) {
+  my_ret_t result = my_pal_gl_swap_buffers(win->gl);
+  if (result == MY_RET_OK || result == MY_RET_PENDING) {
+    return;
+  }
+  if (adapter->device_failed) {
+    window_vk_lcd_fall_back(win);
+    return;
+  }
+  if (frame_dirty != NULL && adapter->has_damage) {
+    my_window_restore_dirty(win, frame_dirty);
+  }
+}
+
 void my_window_paint(my_window_t* win) {
   my_vgcanvas_t* vg;
   my_dirty_rects_t frame_dirty;
@@ -1141,6 +1180,7 @@ void my_window_paint(my_window_t* win) {
   size_t i;
   my_ret_t ret;
   my_window_t* held_win;
+  vk_present_adapter_t* vk_lcd;
   if (win == NULL) {
     return;
   }
@@ -1149,7 +1189,11 @@ void my_window_paint(my_window_t* win) {
   if (my_window_prepare_layout(win) != MY_RET_OK) {
     goto done;
   }
+  vk_lcd = window_vk_lcd_adapter(win);
   if (my_dirty_rects_count(&win->dirty) == 0) {
+    if (vk_lcd != NULL && vk_lcd->has_damage) {
+      window_vk_lcd_present(win, vk_lcd, NULL);
+    }
     goto done;
   }
   frame_dirty = win->dirty;
@@ -1162,7 +1206,11 @@ void my_window_paint(my_window_t* win) {
     my_rect_union(&dirty_bounds, my_dirty_rects_get(&win->dirty, i),
                   &dirty_bounds);
   }
-  if (my_vgcanvas_begin_frame(vg, &dirty_bounds) != MY_RET_OK) {
+  ret = my_vgcanvas_begin_frame(vg, &dirty_bounds);
+  if (ret != MY_RET_OK) {
+    if (vk_lcd != NULL && ret == MY_RET_FAIL) {
+      window_vk_lcd_fall_back(win);
+    }
     goto done;
   }
   ret = window_record_dirty(win);
@@ -1171,23 +1219,31 @@ void my_window_paint(my_window_t* win) {
     (void)my_vgcanvas_end_frame(vg);
     goto done;
   }
-  if (my_vgcanvas_end_frame(vg) != MY_RET_OK) {
+  ret = my_vgcanvas_end_frame(vg);
+  if (vk_lcd != NULL) {
+    if (ret == MY_RET_FAIL) {
+      window_vk_lcd_fall_back(win);
+      goto done;
+    }
+    if (ret != MY_RET_OK && ret != MY_RET_PENDING) {
+      my_window_restore_dirty(win, &frame_dirty);
+      goto done;
+    }
+    /* PENDING: submitted but not finished; the readback waits for it */
+    if (vk_lcd->has_damage) {
+      my_rect_union(&vk_lcd->damage, &dirty_bounds, &vk_lcd->damage);
+    } else {
+      vk_lcd->damage = dirty_bounds;
+      vk_lcd->has_damage = true;
+    }
+    window_vk_lcd_present(win, vk_lcd, &frame_dirty);
+    goto done;
+  }
+  if (ret != MY_RET_OK) {
     my_window_restore_dirty(win, &frame_dirty);
     goto done;
   }
-  if (win->gl != NULL && win->gpu_backend == MY_GPU_VULKAN &&
-      ((vk_present_adapter_t*)win->gl)->offscreen) {
-    vk_present_adapter_t* adapter = (vk_present_adapter_t*)win->gl;
-    if (adapter->has_damage) {
-      my_rect_union(&adapter->damage, &dirty_bounds, &adapter->damage);
-    } else {
-      adapter->damage = dirty_bounds;
-      adapter->has_damage = true;
-    }
-    if (my_pal_gl_swap_buffers(win->gl) != MY_RET_OK && adapter->has_damage) {
-      my_window_restore_dirty(win, &frame_dirty);
-    }
-  } else if (win->gl != NULL) {
+  if (win->gl != NULL) {
     my_pal_gl_swap_buffers(win->gl);
   }
 done:

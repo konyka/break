@@ -10,6 +10,7 @@
 #include "myui/my_window.h"
 
 #include <errno.h>
+#include <platform/time.h>
 #include <screen/screen.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -433,6 +434,176 @@ TEST(vulkan_busy_lcd_keeps_the_window_dirty_for_a_retry) {
   ASSERT_EQ(fixture_close(&f), 0);
 }
 
+/* Offscreen fence waits per Vulkan paint: begin_frame, end_frame, readback. */
+enum { kWaitBegin = 0, kWaitEnd = 1, kWaitReadback = 2 };
+#define TEST_WAIT_NS 30000000000ull
+
+static bool display_matches_soft_scene(fixture_t* f, int32_t width,
+                                       int32_t height) {
+  fixture_t soft;
+  compare_result_t result;
+  if (!capture_displayed(f->win, width, height, g_vulkan)) return false;
+  if (!fixture_open(&soft, false, "reference")) return false;
+  soft.scene.block.color = f->scene.block.color;
+  soft.scene.pill.color = f->scene.pill.color;
+  soft.scene.tri.color = f->scene.tri.color;
+  if (width != kWidth || height != kHeight) {
+    my_event_t event = my_event_init(MY_EVENT_RESIZE);
+    if (my_pal_window_resize(soft.win->pal_window, width, height) !=
+        MY_RET_OK) {
+      (void)fixture_close(&soft);
+      return false;
+    }
+    event.u.resize.w = width;
+    event.u.resize.h = height;
+    (void)my_window_on_pal_event(soft.win, &event);
+  }
+  if (!paint_full(&soft) || !capture_displayed(soft.win, width, height, g_soft)) {
+    (void)fixture_close(&soft);
+    return false;
+  }
+  (void)fixture_close(&soft);
+  result = compare_images(g_soft, g_vulkan, width, height);
+  return compare_ok(&result, width, height);
+}
+
+static void repaint_pill(fixture_t* f, my_color_t color) {
+  f->scene.pill.color = color;
+  my_widget_invalidate(f->scene.pill.widget, NULL);
+  my_window_paint(f->win);
+}
+
+/* A frame whose fence wait timed out is already submitted, so the paint
+ * neither re-renders it nor restores dirty rects (re-rendering would resubmit
+ * and never converge on a GPU slower than the bound). The readback is queued
+ * after the frame and its fence covers it: the post lands as soon as that
+ * readback completes, here in the same paint, otherwise on a later one. */
+TEST(vulkan_end_frame_timeout_does_not_rerender_and_still_posts) {
+  fixture_t f;
+  ASSERT_TRUE(fixture_open(&f, true, "end-timeout"));
+  ASSERT_TRUE(paint_full(&f));
+  my_vgcanvas_vulkan_test_inject_offscreen_wait(MY_RET_PENDING, kWaitEnd, 1u);
+  repaint_pill(&f, my_color_rgb(244, 108, 17));
+  ASSERT_EQ(my_dirty_rects_count(&f.win->dirty), 0u);
+  ASSERT_EQ(f.win->gpu_backend, MY_GPU_VULKAN);
+  ASSERT_EQ(my_pal_screen_test_post_count(f.win->pal_window), 2u);
+  my_window_paint(f.win);
+  ASSERT_EQ(my_pal_screen_test_post_count(f.win->pal_window), 2u);
+  ASSERT_TRUE(display_matches_soft_scene(&f, kWidth, kHeight));
+  ASSERT_EQ(fixture_close(&f), 0);
+}
+
+/* End frame and readback both time out: nothing posts, the damage waits in
+ * the adapter, and the next paint (no new invalidation) posts it. */
+TEST(vulkan_end_and_readback_timeouts_post_on_the_next_paint) {
+  fixture_t f;
+  ASSERT_TRUE(fixture_open(&f, true, "end-readback-timeout"));
+  ASSERT_TRUE(paint_full(&f));
+  my_vgcanvas_vulkan_test_inject_offscreen_wait(MY_RET_PENDING, kWaitEnd, 1u);
+  my_vgcanvas_vulkan_test_inject_offscreen_wait(MY_RET_PENDING, kWaitReadback,
+                                                1u);
+  repaint_pill(&f, my_color_rgb(244, 108, 17));
+  ASSERT_EQ(my_pal_screen_test_post_count(f.win->pal_window), 1u);
+  ASSERT_EQ(my_dirty_rects_count(&f.win->dirty), 0u);
+  my_window_paint(f.win);
+  ASSERT_EQ(my_pal_screen_test_post_count(f.win->pal_window), 2u);
+  ASSERT_TRUE(display_matches_soft_scene(&f, kWidth, kHeight));
+  ASSERT_EQ(fixture_close(&f), 0);
+}
+
+static FILE* g_capture;
+static int g_saved_stderr = -1;
+
+static bool capture_begin(void) {
+  fflush(stderr);
+  g_capture = tmpfile();
+  if (g_capture == NULL) return false;
+  g_saved_stderr = dup(STDERR_FILENO);
+  if (g_saved_stderr < 0 || dup2(fileno(g_capture), STDERR_FILENO) < 0) {
+    fclose(g_capture);
+    g_capture = NULL;
+    return false;
+  }
+  return true;
+}
+
+static int capture_end_count(const char* marker) {
+  char line[512];
+  int count = 0;
+  fflush(stderr);
+  (void)dup2(g_saved_stderr, STDERR_FILENO);
+  close(g_saved_stderr);
+  g_saved_stderr = -1;
+  rewind(g_capture);
+  while (fgets(line, sizeof(line), g_capture) != NULL) {
+    if (strstr(line, marker) != NULL) count++;
+  }
+  fclose(g_capture);
+  g_capture = NULL;
+  return count;
+}
+
+/* A lost device makes the step fail (not time out): the window must drop the
+ * Vulkan canvas once, log once and repaint everything in software. */
+static void check_device_loss_falls_back(int wait) {
+  fixture_t f;
+  int logs;
+  ASSERT_TRUE(fixture_open(&f, true, "device-lost"));
+  ASSERT_TRUE(paint_full(&f));
+  ASSERT_TRUE(capture_begin());
+  my_vgcanvas_vulkan_test_inject_offscreen_wait(MY_RET_FAIL, wait, 1000u);
+  repaint_pill(&f, my_color_rgb(244, 108, 17));
+  my_window_paint(f.win);
+  my_window_paint(f.win);
+  my_vgcanvas_vulkan_test_inject_offscreen_wait(MY_RET_OK, wait, 0u);
+  logs = capture_end_count("falling back to the software canvas");
+  ASSERT_EQ(logs, 1);
+  ASSERT_EQ(f.win->gpu_backend, MY_GPU_SOFT);
+  ASSERT_TRUE(f.win->gl == NULL);
+  ASSERT_EQ(my_dirty_rects_count(&f.win->dirty), 0u);
+  ASSERT_TRUE(my_pal_screen_test_post_count(f.win->pal_window) >= 2u);
+  ASSERT_TRUE(display_matches_soft_scene(&f, kWidth, kHeight));
+  ASSERT_EQ(fixture_close(&f), 0);
+}
+
+TEST(vulkan_device_loss_in_begin_frame_falls_back_to_software) {
+  check_device_loss_falls_back(kWaitBegin);
+}
+
+TEST(vulkan_device_loss_in_end_frame_falls_back_to_software) {
+  check_device_loss_falls_back(kWaitEnd);
+}
+
+TEST(vulkan_device_loss_in_readback_falls_back_to_software) {
+  check_device_loss_falls_back(kWaitReadback);
+}
+
+TEST(vulkan_readback_timeout_recovers_on_the_next_frame) {
+  fixture_t f;
+  ASSERT_TRUE(fixture_open(&f, true, "readback-timeout"));
+  ASSERT_TRUE(paint_full(&f));
+  my_vgcanvas_vulkan_test_inject_offscreen_wait(MY_RET_PENDING, kWaitReadback,
+                                                1u);
+  repaint_pill(&f, my_color_rgb(244, 108, 17));
+  ASSERT_EQ(my_pal_screen_test_post_count(f.win->pal_window), 1u);
+  ASSERT_EQ(my_dirty_rects_count(&f.win->dirty), 0u);
+  my_window_paint(f.win);
+  ASSERT_EQ(my_pal_screen_test_post_count(f.win->pal_window), 2u);
+  ASSERT_TRUE(display_matches_soft_scene(&f, kWidth, kHeight));
+  ASSERT_EQ(fixture_close(&f), 0);
+}
+
+TEST(vulkan_destroy_while_a_readback_is_in_flight) {
+  fixture_t f;
+  ASSERT_TRUE(fixture_open(&f, true, "destroy-in-flight"));
+  ASSERT_TRUE(paint_full(&f));
+  my_vgcanvas_vulkan_test_inject_offscreen_wait(MY_RET_PENDING, kWaitReadback,
+                                                1u);
+  repaint_pill(&f, my_color_rgb(244, 108, 17));
+  ASSERT_EQ(my_pal_screen_test_post_count(f.win->pal_window), 1u);
+  ASSERT_EQ(fixture_close(&f), 0);
+}
+
 static my_ret_t resize_native(fixture_t* f, int width, int height) {
   my_event_t event = my_event_init(MY_EVENT_RESIZE);
   if (my_pal_window_resize(f->win->pal_window, width, height) != MY_RET_OK) {
@@ -522,6 +693,50 @@ static void rgba_to_bgra_in_place(uint8_t* pixels, size_t count) {
   }
 }
 
+TEST(vulkan_resize_while_a_readback_is_in_flight) {
+  fixture_t f;
+  ASSERT_TRUE(fixture_open(&f, true, "resize-in-flight"));
+  ASSERT_TRUE(paint_full(&f));
+  my_vgcanvas_vulkan_test_inject_offscreen_wait(MY_RET_PENDING, kWaitReadback,
+                                                1u);
+  repaint_pill(&f, my_color_rgb(244, 108, 17));
+  ASSERT_EQ(my_pal_screen_test_post_count(f.win->pal_window), 1u);
+  ASSERT_EQ(resize_native(&f, kResizedWidth, kResizedHeight), MY_RET_OK);
+  my_window_paint(f.win);
+  ASSERT_EQ(f.win->gpu_backend, MY_GPU_VULKAN);
+  ASSERT_EQ(my_dirty_rects_count(&f.win->dirty), 0u);
+  ASSERT_TRUE(display_matches_soft_scene(&f, kResizedWidth, kResizedHeight));
+  ASSERT_EQ(fixture_close(&f), 0);
+}
+
+/* A zero bound makes every fence wait poll once, so the real VK_TIMEOUT
+ * path runs; the loop must still converge on the correct frame. */
+TEST(vulkan_zero_wait_bound_converges_through_real_timeouts) {
+  fixture_t f;
+  int paints = 0;
+  uint64_t start_us;
+  ASSERT_TRUE(fixture_open(&f, true, "zero-wait"));
+  ASSERT_TRUE(paint_full(&f));
+  f.scene.pill.color = my_color_rgb(244, 108, 17);
+  my_widget_invalidate(f.scene.pill.widget, NULL);
+  my_vgcanvas_vulkan_test_set_offscreen_wait_ns(0u);
+  start_us = time_microseconds();
+  while (my_pal_screen_test_post_count(f.win->pal_window) < 2u &&
+         time_microseconds() - start_us < 10000000u) {
+    my_window_paint(f.win);
+    paints++;
+    time_sleep_us(200u);
+  }
+  my_vgcanvas_vulkan_test_set_offscreen_wait_ns(TEST_WAIT_NS);
+  printf("  [zero-wait] paints=%d posts=%u ", paints,
+         my_pal_screen_test_post_count(f.win->pal_window));
+  ASSERT_EQ(my_dirty_rects_count(&f.win->dirty), 0u);
+  ASSERT_EQ(f.win->gpu_backend, MY_GPU_VULKAN);
+  ASSERT_EQ(my_pal_screen_test_post_count(f.win->pal_window), 2u);
+  ASSERT_TRUE(display_matches_soft_scene(&f, kWidth, kHeight));
+  ASSERT_EQ(fixture_close(&f), 0);
+}
+
 TEST(vulkan_frames_composite_the_software_cursor_on_top) {
   fixture_t f;
   my_screen_cursor_t cursor;
@@ -563,6 +778,9 @@ int main(void) {
     return 77;
   }
   my_vgcanvas_destroy(probe);
+  /* slow software ICDs under sanitizers must not turn a long frame into a
+   * spurious PENDING; the timeout cases inject or shrink the bound */
+  my_vgcanvas_vulkan_test_set_offscreen_wait_ns(TEST_WAIT_NS);
   printf("=== Running Tests ===\n");
   RUN_TEST(vulkan_mount_uses_the_offscreen_canvas_on_screen);
   RUN_TEST(vulkan_frame_matches_software_canvas_on_the_display);
@@ -571,6 +789,15 @@ int main(void) {
   RUN_TEST(vulkan_failed_post_keeps_damage_for_the_next_frame);
   RUN_TEST(vulkan_busy_lcd_keeps_the_window_dirty_for_a_retry);
   RUN_TEST(vulkan_resize_recreates_the_offscreen_target);
+  RUN_TEST(vulkan_end_frame_timeout_does_not_rerender_and_still_posts);
+  RUN_TEST(vulkan_end_and_readback_timeouts_post_on_the_next_paint);
+  RUN_TEST(vulkan_readback_timeout_recovers_on_the_next_frame);
+  RUN_TEST(vulkan_device_loss_in_begin_frame_falls_back_to_software);
+  RUN_TEST(vulkan_device_loss_in_end_frame_falls_back_to_software);
+  RUN_TEST(vulkan_device_loss_in_readback_falls_back_to_software);
+  RUN_TEST(vulkan_destroy_while_a_readback_is_in_flight);
+  RUN_TEST(vulkan_resize_while_a_readback_is_in_flight);
+  RUN_TEST(vulkan_zero_wait_bound_converges_through_real_timeouts);
   RUN_TEST(vulkan_frames_composite_the_software_cursor_on_top);
   printf("\n=== Results: %d passed, %d failed, %d total ===\n", g_test_pass,
          g_test_fail, g_test_count);

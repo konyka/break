@@ -487,6 +487,10 @@ typedef struct my_vgcanvas_vulkan_t {
   void* readback_map;
   VkDeviceSize readback_size;
   bool readback_in_flight;
+  /* bumped by every submitted frame; a finished copy is reused only while
+   * no frame was submitted after it */
+  uint64_t target_serial;
+  uint64_t readback_serial;
 
   vk_glyph_entry_t glyph_cache[VKC_GLYPH_CACHE];
   vk_img_entry_t img_cache[VKC_IMG_CACHE];
@@ -578,9 +582,17 @@ static my_ret_t vk_oneshot_submit(VkCommandBuffer cmd) {
 /** @brief Bounded fence wait for offscreen canvases: MY_RET_PENDING when the
  * GPU has not finished within VKC_OFFSCREEN_WAIT_NS (the fence stays
  * unsignaled and is waited again by the next call). */
-static my_ret_t vk_offscreen_wait(VkFence fence) {
-  VkResult r = vkWaitForFences(g_vk.dev, 1, &fence, VK_TRUE,
-                               VKC_OFFSCREEN_WAIT_NS);
+static uint64_t s_offscreen_wait_ns = VKC_OFFSCREEN_WAIT_NS;
+static my_ret_t s_wait_inject_result[3];
+static uint32_t s_wait_inject_count[3];
+
+static my_ret_t vk_offscreen_wait(VkFence fence, int kind) {
+  VkResult r;
+  if (s_wait_inject_count[kind] != 0u) {
+    s_wait_inject_count[kind]--;
+    return s_wait_inject_result[kind];
+  }
+  r = vkWaitForFences(g_vk.dev, 1, &fence, VK_TRUE, s_offscreen_wait_ns);
   if (r == VK_SUCCESS) return MY_RET_OK;
   return r == VK_TIMEOUT ? MY_RET_PENDING : MY_RET_FAIL;
 }
@@ -1893,7 +1905,8 @@ static my_ret_t vk_begin_frame(my_vgcanvas_t* vg, const my_rect_t* dirty) {
   }
   f = &c->frames[c->frame_idx];
   if (c->offscreen) {
-    my_ret_t waited = vk_offscreen_wait(f->fence);
+    my_ret_t waited =
+        vk_offscreen_wait(f->fence, MY_VGCANVAS_VULKAN_WAIT_BEGIN);
     if (waited != MY_RET_OK) return waited;
   } else {
     vkWaitForFences(g_vk.dev, 1, &f->fence, VK_TRUE, UINT64_MAX);
@@ -2024,6 +2037,7 @@ static my_ret_t vk_flush(my_vgcanvas_vulkan_t* c) {
     return MY_RET_FAIL;
   }
   c->cmd_pending = false;
+  c->target_serial++;
   return MY_RET_OK;
 }
 
@@ -2033,7 +2047,8 @@ static my_ret_t vk_end_frame(my_vgcanvas_t* vg) {
     /* offscreen has no present step: submit right away */
     my_ret_t r = vk_flush(c);
     if (r == MY_RET_OK) {
-      r = vk_offscreen_wait(c->frames[c->frame_idx].fence);
+      r = vk_offscreen_wait(c->frames[c->frame_idx].fence,
+                            MY_VGCANVAS_VULKAN_WAIT_END);
     }
     return r;
   }
@@ -3210,20 +3225,29 @@ my_ret_t my_vgcanvas_vulkan_readback(my_vgcanvas_t* vg, uint8_t* rgba,
      * needed. */
     return MY_RET_NOT_SUPPORTED;
   }
+  sz = (VkDeviceSize)width * (VkDeviceSize)height * 4;
   if (c->readback_in_flight) {
-    /* a previous copy timed out: its buffer cannot be reused until done */
-    ret = vk_offscreen_wait(c->readback_fence);
+    /* a previous copy timed out: finish it, and use it if nothing was
+     * rendered since (resubmitting would never converge on a GPU slower
+     * than the wait bound) */
+    ret = vk_offscreen_wait(c->readback_fence,
+                            MY_VGCANVAS_VULKAN_WAIT_READBACK);
     if (ret != MY_RET_OK) return ret;
     c->readback_in_flight = false;
+    if (!c->cmd_pending && c->readback_serial == c->target_serial &&
+        c->readback_size == sz) {
+      memcpy(rgba, c->readback_map, (size_t)sz);
+      return MY_RET_OK;
+    }
   }
   if (c->cmd_pending) {
     if (vk_flush(c) != MY_RET_OK) {
       return MY_RET_FAIL;
     }
-    ret = vk_offscreen_wait(c->frames[c->frame_idx].fence);
+    ret = vk_offscreen_wait(c->frames[c->frame_idx].fence,
+                            MY_VGCANVAS_VULKAN_WAIT_END);
     if (ret != MY_RET_OK) return ret;
   }
-  sz = (VkDeviceSize)width * (VkDeviceSize)height * 4;
   if (vk_readback_prepare(c, sz) != MY_RET_OK) {
     return MY_RET_FAIL;
   }
@@ -3249,14 +3273,40 @@ my_ret_t my_vgcanvas_vulkan_readback(my_vgcanvas_t* vg, uint8_t* rgba,
     return MY_RET_FAIL;
   }
   c->readback_in_flight = true;
-  ret = vk_offscreen_wait(c->readback_fence);
+  c->readback_serial = c->target_serial;
+  ret = vk_offscreen_wait(c->readback_fence, MY_VGCANVAS_VULKAN_WAIT_READBACK);
   if (ret != MY_RET_OK) return ret;
   c->readback_in_flight = false;
   memcpy(rgba, c->readback_map, (size_t)sz);
   return MY_RET_OK;
 }
 
+void my_vgcanvas_vulkan_test_set_offscreen_wait_ns(uint64_t timeout_ns) {
+  s_offscreen_wait_ns = timeout_ns;
+}
+
+void my_vgcanvas_vulkan_test_inject_offscreen_wait(my_ret_t result, int wait,
+                                                   uint32_t count) {
+  if (wait < MY_VGCANVAS_VULKAN_WAIT_BEGIN ||
+      wait > MY_VGCANVAS_VULKAN_WAIT_READBACK) {
+    return;
+  }
+  s_wait_inject_result[wait] = result;
+  s_wait_inject_count[wait] = count;
+}
+
 #else /* !MYUI_HAS_VULKAN */
+
+void my_vgcanvas_vulkan_test_set_offscreen_wait_ns(uint64_t timeout_ns) {
+  (void)timeout_ns;
+}
+
+void my_vgcanvas_vulkan_test_inject_offscreen_wait(my_ret_t result, int wait,
+                                                   uint32_t count) {
+  (void)result;
+  (void)wait;
+  (void)count;
+}
 
 void* my_vgcanvas_vulkan_instance(void) {
   return NULL;
