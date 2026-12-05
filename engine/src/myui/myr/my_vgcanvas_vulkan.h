@@ -7,8 +7,9 @@
  * a VkSurfaceKHR (my_pal_window_vk_create_surface, void*-typed) and
  * hands it to my_vgcanvas_vulkan_create(); frames are presented via
  * my_vgcanvas_vulkan_present() (the window mounts it as its GL-adapter
- * swap_buffers). Offscreen path (tests): no surface, renders into a
- * private image, my_vgcanvas_vulkan_readback() copies it to host memory.
+ * swap_buffers). Offscreen path (tests and surfaceless PAL lcd mounts): no
+ * surface, renders into a private image, my_vgcanvas_vulkan_readback()
+ * copies it to host memory.
  *
  * Built only with MYUI_HAS_VULKAN; otherwise every entry point returns
  * NULL/MY_RET_NOT_SUPPORTED.
@@ -59,7 +60,7 @@ my_vgcanvas_t* my_vgcanvas_vulkan_create(const my_allocator_t* allocator,
 /** @brief Destroy a surface NOT consumed by a successful create. */
 void my_vgcanvas_vulkan_destroy_surface(void* vk_surface);
 
-/** @brief Create the surface-less offscreen backend (tests, M25b). */
+/** @brief Create the surface-less offscreen backend (tests, lcd mounts). */
 my_vgcanvas_t* my_vgcanvas_vulkan_create_offscreen(
     const my_allocator_t* allocator, int32_t width, int32_t height);
 
@@ -75,6 +76,9 @@ my_ret_t my_vgcanvas_vulkan_present(my_vgcanvas_t* vg);
 /**
  * @brief Copy the current offscreen image into rgba (width*height*4
  * bytes, top-left origin, R/G/B/A order). Offscreen canvases only.
+ * Offscreen begin_frame, end_frame and readback wait on fences for at most
+ * one second each; MY_RET_PENDING means the GPU did not finish in time (the
+ * work stays queued and the next call waits for it again).
  */
 my_ret_t my_vgcanvas_vulkan_readback(my_vgcanvas_t* vg, uint8_t* rgba,
                                      int32_t width, int32_t height);

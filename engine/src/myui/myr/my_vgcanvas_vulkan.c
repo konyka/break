@@ -42,6 +42,7 @@
 #define VKC_GLYPH_CACHE 64
 #define VKC_IMG_CACHE 16
 #define VKC_PUSH_SIZE 32 /* std140 push block: vec2 + pad + vec4 */
+#define VKC_OFFSCREEN_WAIT_NS 1000000000ull
 
 /* ---------------- global (shared, refcounted) ---------------- */
 
@@ -478,6 +479,15 @@ typedef struct my_vgcanvas_vulkan_t {
   VkDeviceMemory vbuf_mem;
   void* vbuf_map;
 
+  /* offscreen readback: reused across frames, waited with a bound */
+  VkCommandBuffer readback_cmd;
+  VkFence readback_fence;
+  VkBuffer readback_buf;
+  VkDeviceMemory readback_mem;
+  void* readback_map;
+  VkDeviceSize readback_size;
+  bool readback_in_flight;
+
   vk_glyph_entry_t glyph_cache[VKC_GLYPH_CACHE];
   vk_img_entry_t img_cache[VKC_IMG_CACHE];
   uint64_t img_tick;
@@ -563,6 +573,16 @@ static my_ret_t vk_oneshot_submit(VkCommandBuffer cmd) {
   vkQueueWaitIdle(g_vk.queue);
   vkFreeCommandBuffers(g_vk.dev, g_vk.upload_pool, 1, &cmd);
   return MY_RET_OK;
+}
+
+/** @brief Bounded fence wait for offscreen canvases: MY_RET_PENDING when the
+ * GPU has not finished within VKC_OFFSCREEN_WAIT_NS (the fence stays
+ * unsignaled and is waited again by the next call). */
+static my_ret_t vk_offscreen_wait(VkFence fence) {
+  VkResult r = vkWaitForFences(g_vk.dev, 1, &fence, VK_TRUE,
+                               VKC_OFFSCREEN_WAIT_NS);
+  if (r == VK_SUCCESS) return MY_RET_OK;
+  return r == VK_TIMEOUT ? MY_RET_PENDING : MY_RET_FAIL;
 }
 
 static void vk_transition(VkCommandBuffer cmd, VkImage img,
@@ -1872,7 +1892,12 @@ static my_ret_t vk_begin_frame(my_vgcanvas_t* vg, const my_rect_t* dirty) {
     c->need_recreate = false;
   }
   f = &c->frames[c->frame_idx];
-  vkWaitForFences(g_vk.dev, 1, &f->fence, VK_TRUE, UINT64_MAX);
+  if (c->offscreen) {
+    my_ret_t waited = vk_offscreen_wait(f->fence);
+    if (waited != MY_RET_OK) return waited;
+  } else {
+    vkWaitForFences(g_vk.dev, 1, &f->fence, VK_TRUE, UINT64_MAX);
+  }
   vk_retire_collect(c, c->frame_idx); /* slot's GPU work is done */
   vkResetFences(g_vk.dev, 1, &f->fence);
   if (!c->offscreen) {
@@ -2008,8 +2033,7 @@ static my_ret_t vk_end_frame(my_vgcanvas_t* vg) {
     /* offscreen has no present step: submit right away */
     my_ret_t r = vk_flush(c);
     if (r == MY_RET_OK) {
-      vk_frame_t* f = &c->frames[c->frame_idx];
-      vkWaitForFences(g_vk.dev, 1, &f->fence, VK_TRUE, UINT64_MAX);
+      r = vk_offscreen_wait(c->frames[c->frame_idx].fence);
     }
     return r;
   }
@@ -2861,6 +2885,8 @@ static my_ret_t vk_draw_image(my_vgcanvas_t* vg, const uint8_t* rgba,
 
 /* ---------------- lifecycle ---------------- */
 
+static void vk_readback_release(my_vgcanvas_vulkan_t* c);
+
 static void vk_destroy(my_vgcanvas_t* vg) {
   my_vgcanvas_vulkan_t* c = (my_vgcanvas_vulkan_t*)vg;
   size_t i;
@@ -2868,6 +2894,10 @@ static void vk_destroy(my_vgcanvas_t* vg) {
     return;
   }
   vkDeviceWaitIdle(g_vk.dev);
+  vk_readback_release(c);
+  if (c->readback_fence != VK_NULL_HANDLE) {
+    vkDestroyFence(g_vk.dev, c->readback_fence, NULL);
+  }
   vk_retire_collect(c, 0);
   vk_retire_collect(c, 1);
   my_mem_free(c->allocator, c->retired[0]);
@@ -3057,14 +3087,118 @@ my_vgcanvas_t* my_vgcanvas_vulkan_create_offscreen(
 
 /* ---------------- readback (offscreen) ---------------- */
 
+static void vk_readback_release(my_vgcanvas_vulkan_t* c) {
+  if (c->readback_map != NULL) {
+    vkUnmapMemory(g_vk.dev, c->readback_mem);
+    c->readback_map = NULL;
+  }
+  if (c->readback_buf != VK_NULL_HANDLE) {
+    vkDestroyBuffer(g_vk.dev, c->readback_buf, NULL);
+    c->readback_buf = VK_NULL_HANDLE;
+  }
+  if (c->readback_mem != VK_NULL_HANDLE) {
+    vkFreeMemory(g_vk.dev, c->readback_mem, NULL);
+    c->readback_mem = VK_NULL_HANDLE;
+  }
+  c->readback_size = 0;
+}
+
+/** @brief Persistent host-visible buffer, command buffer and fence; the
+ * buffer is recreated only when the frame size changes. */
+static my_ret_t vk_readback_prepare(my_vgcanvas_vulkan_t* c, VkDeviceSize sz) {
+  if (c->readback_cmd == VK_NULL_HANDLE) {
+    VkCommandBufferAllocateInfo cai;
+    memset(&cai, 0, sizeof(cai));
+    cai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+    cai.commandPool = c->cmd_pool;
+    cai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    cai.commandBufferCount = 1;
+    if (vkAllocateCommandBuffers(g_vk.dev, &cai, &c->readback_cmd) !=
+        VK_SUCCESS) {
+      c->readback_cmd = VK_NULL_HANDLE;
+      return MY_RET_FAIL;
+    }
+  }
+  if (c->readback_fence == VK_NULL_HANDLE) {
+    VkFenceCreateInfo fci;
+    memset(&fci, 0, sizeof(fci));
+    fci.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+    if (vkCreateFence(g_vk.dev, &fci, NULL, &c->readback_fence) !=
+        VK_SUCCESS) {
+      c->readback_fence = VK_NULL_HANDLE;
+      return MY_RET_FAIL;
+    }
+  }
+  if (c->readback_buf != VK_NULL_HANDLE && c->readback_size == sz) {
+    return MY_RET_OK;
+  }
+  vk_readback_release(c);
+  if (vk_make_buffer(sz, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                         VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                     &c->readback_buf, &c->readback_mem) != MY_RET_OK) {
+    c->readback_buf = VK_NULL_HANDLE;
+    c->readback_mem = VK_NULL_HANDLE;
+    return MY_RET_FAIL;
+  }
+  if (vkMapMemory(g_vk.dev, c->readback_mem, 0, sz, 0, &c->readback_map) !=
+      VK_SUCCESS) {
+    c->readback_map = NULL;
+    vk_readback_release(c);
+    return MY_RET_FAIL;
+  }
+  c->readback_size = sz;
+  return MY_RET_OK;
+}
+
+static void vk_readback_record(my_vgcanvas_vulkan_t* c, int32_t width,
+                               int32_t height) {
+  VkCommandBuffer cmd = c->readback_cmd;
+  VkBufferImageCopy cp;
+  VkBufferMemoryBarrier host_barrier;
+  vk_transition(cmd, c->target_imgs[0],
+                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                VK_ACCESS_TRANSFER_READ_BIT,
+                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT, 0);
+  memset(&cp, 0, sizeof(cp));
+  cp.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+  cp.imageSubresource.layerCount = 1;
+  cp.imageExtent.width = (uint32_t)width;
+  cp.imageExtent.height = (uint32_t)height;
+  cp.imageExtent.depth = 1;
+  vkCmdCopyImageToBuffer(cmd, c->target_imgs[0],
+                         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, c->readback_buf,
+                         1, &cp);
+  vk_transition(cmd, c->target_imgs[0], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                VK_ACCESS_TRANSFER_READ_BIT,
+                VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
+                    VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT,
+                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0);
+  memset(&host_barrier, 0, sizeof(host_barrier));
+  host_barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+  host_barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+  host_barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+  host_barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  host_barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  host_barrier.buffer = c->readback_buf;
+  host_barrier.size = VK_WHOLE_SIZE;
+  vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                       VK_PIPELINE_STAGE_HOST_BIT, 0, 0, NULL, 1,
+                       &host_barrier, 0, NULL);
+}
+
 my_ret_t my_vgcanvas_vulkan_readback(my_vgcanvas_t* vg, uint8_t* rgba,
                                      int32_t width, int32_t height) {
   my_vgcanvas_vulkan_t* c = (my_vgcanvas_vulkan_t*)vg;
-  VkBuffer buf = VK_NULL_HANDLE;
-  VkDeviceMemory mem = VK_NULL_HANDLE;
-  VkCommandBuffer cmd;
+  VkCommandBufferBeginInfo bi;
+  VkSubmitInfo si;
   VkDeviceSize sz;
-  void* map;
+  my_ret_t ret;
   if (c == NULL || rgba == NULL || width != c->fb_w || height != c->fb_h) {
     return MY_RET_INVALID_PARAMS;
   }
@@ -3076,62 +3210,49 @@ my_ret_t my_vgcanvas_vulkan_readback(my_vgcanvas_t* vg, uint8_t* rgba,
      * needed. */
     return MY_RET_NOT_SUPPORTED;
   }
+  if (c->readback_in_flight) {
+    /* a previous copy timed out: its buffer cannot be reused until done */
+    ret = vk_offscreen_wait(c->readback_fence);
+    if (ret != MY_RET_OK) return ret;
+    c->readback_in_flight = false;
+  }
   if (c->cmd_pending) {
-    vk_frame_t* f = &c->frames[c->frame_idx];
     if (vk_flush(c) != MY_RET_OK) {
       return MY_RET_FAIL;
     }
-    vkWaitForFences(g_vk.dev, 1, &f->fence, VK_TRUE, UINT64_MAX);
+    ret = vk_offscreen_wait(c->frames[c->frame_idx].fence);
+    if (ret != MY_RET_OK) return ret;
   }
   sz = (VkDeviceSize)width * (VkDeviceSize)height * 4;
-  if (vk_make_buffer(sz, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                         VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                     &buf, &mem) != MY_RET_OK) {
+  if (vk_readback_prepare(c, sz) != MY_RET_OK) {
     return MY_RET_FAIL;
   }
-  if (vk_oneshot(&cmd) != MY_RET_OK) {
-    vkDestroyBuffer(g_vk.dev, buf, NULL);
-    vkFreeMemory(g_vk.dev, mem, NULL);
+  if (vkResetFences(g_vk.dev, 1, &c->readback_fence) != VK_SUCCESS ||
+      vkResetCommandBuffer(c->readback_cmd, 0) != VK_SUCCESS) {
     return MY_RET_FAIL;
   }
-  vk_transition(cmd, c->target_imgs[0],
-                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-                VK_ACCESS_TRANSFER_READ_BIT,
-                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                VK_PIPELINE_STAGE_TRANSFER_BIT, 0);
-  {
-    VkBufferImageCopy cp;
-    memset(&cp, 0, sizeof(cp));
-    cp.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    cp.imageSubresource.layerCount = 1;
-    cp.imageExtent.width = (uint32_t)width;
-    cp.imageExtent.height = (uint32_t)height;
-    cp.imageExtent.depth = 1;
-    vkCmdCopyImageToBuffer(cmd, c->target_imgs[0],
-                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buf, 1,
-                           &cp);
-  }
-  vk_transition(cmd, c->target_imgs[0],
-                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                VK_ACCESS_TRANSFER_READ_BIT,
-                VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
-                    VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-                VK_PIPELINE_STAGE_TRANSFER_BIT,
-                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0);
-  if (vk_oneshot_submit(cmd) != MY_RET_OK) {
-    vkDestroyBuffer(g_vk.dev, buf, NULL);
-    vkFreeMemory(g_vk.dev, mem, NULL);
+  memset(&bi, 0, sizeof(bi));
+  bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+  bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+  if (vkBeginCommandBuffer(c->readback_cmd, &bi) != VK_SUCCESS) {
     return MY_RET_FAIL;
   }
-  vkMapMemory(g_vk.dev, mem, 0, sz, 0, &map);
-  memcpy(rgba, map, (size_t)sz);
-  vkUnmapMemory(g_vk.dev, mem);
-  vkDestroyBuffer(g_vk.dev, buf, NULL);
-  vkFreeMemory(g_vk.dev, mem, NULL);
+  vk_readback_record(c, width, height);
+  if (vkEndCommandBuffer(c->readback_cmd) != VK_SUCCESS) {
+    return MY_RET_FAIL;
+  }
+  memset(&si, 0, sizeof(si));
+  si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+  si.commandBufferCount = 1;
+  si.pCommandBuffers = &c->readback_cmd;
+  if (vkQueueSubmit(g_vk.queue, 1, &si, c->readback_fence) != VK_SUCCESS) {
+    return MY_RET_FAIL;
+  }
+  c->readback_in_flight = true;
+  ret = vk_offscreen_wait(c->readback_fence);
+  if (ret != MY_RET_OK) return ret;
+  c->readback_in_flight = false;
+  memcpy(rgba, c->readback_map, (size_t)sz);
   return MY_RET_OK;
 }
 
