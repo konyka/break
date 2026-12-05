@@ -55,3 +55,54 @@ static inline RHIResult rhi_vk_screen_readback_result(RHIVkScreenReadbackStatus 
     if (status == RHI_VK_SCREEN_READBACK_DEVICE_LOST) return RHI_RESULT_DEVICE_LOST;
     return RHI_RESULT_ERROR;
 }
+
+/* swapchain 格式到 Screen 字节序（小端 SCREEN_FORMAT_RGBA8888 = B,G,R,A）。
+ * 只接受 8 位四通道 RGBA/BGRA（UNORM/SRGB）：VK_FORMAT_B8G8R8A8_UNORM = 44，
+ * _SRGB = 50，VK_FORMAT_R8G8B8A8_UNORM = 37，_SRGB = 43；其余格式拒绝
+ * readback。 */
+typedef enum {
+    RHI_VK_SCREEN_PIXELS_UNSUPPORTED = 0,
+    RHI_VK_SCREEN_PIXELS_BGRA,
+    RHI_VK_SCREEN_PIXELS_RGBA,
+} RHIVkScreenPixelLayout;
+
+static inline RHIVkScreenPixelLayout rhi_vk_screen_pixel_layout(u32 vk_format) {
+    if (vk_format == 44u || vk_format == 50u) return RHI_VK_SCREEN_PIXELS_BGRA;
+    if (vk_format == 37u || vk_format == 43u) return RHI_VK_SCREEN_PIXELS_RGBA;
+    return RHI_VK_SCREEN_PIXELS_UNSUPPORTED;
+}
+
+static inline bool rhi_vk_screen_convert_pixels(RHIVkScreenPixelLayout layout,
+                                                const u8 *src, u8 *dst, usize count) {
+    if (src == NULL || dst == NULL) return false;
+    if (layout == RHI_VK_SCREEN_PIXELS_BGRA) {
+        for (usize i = 0; i < count * 4u; ++i) dst[i] = src[i];
+        return true;
+    }
+    if (layout != RHI_VK_SCREEN_PIXELS_RGBA) return false;
+    for (usize i = 0; i < count; ++i) {
+        dst[i * 4u + 0u] = src[i * 4u + 2u];
+        dst[i * 4u + 1u] = src[i * 4u + 1u];
+        dst[i * 4u + 2u] = src[i * 4u + 0u];
+        dst[i * 4u + 3u] = src[i * 4u + 3u];
+    }
+    return true;
+}
+
+/* vkQueuePresentKHR 等待的信号量：本帧 readback 已提交（它消费了 render
+ * 信号量）时等该 image 的 readback-done 信号量，否则（未启用、跳过、在提交前
+ * 失败）等 render 信号量。两组信号量都按 image_index 一张一个。 */
+typedef enum {
+    RHI_VK_PRESENT_WAIT_RENDER = 0,
+    RHI_VK_PRESENT_WAIT_READBACK,
+} RHIVkPresentWaitSource;
+
+static inline RHIVkPresentWaitSource rhi_vk_present_wait_source(bool post_enabled,
+                                                                bool readback_submitted) {
+    return post_enabled && readback_submitted ? RHI_VK_PRESENT_WAIT_READBACK
+                                              : RHI_VK_PRESENT_WAIT_RENDER;
+}
+
+static inline u32 rhi_vk_present_wait_index(u32 image_index, u32 semaphore_count) {
+    return image_index < semaphore_count ? image_index : UINT32_MAX;
+}

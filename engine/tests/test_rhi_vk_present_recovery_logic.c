@@ -73,6 +73,56 @@ TEST(readback_status_maps_to_post_result) {
               RHI_RESULT_DEVICE_LOST);
 }
 
+TEST(screen_layout_accepts_only_8bit_rgba_bgra) {
+    ASSERT_EQ(rhi_vk_screen_pixel_layout(44u), RHI_VK_SCREEN_PIXELS_BGRA);
+    ASSERT_EQ(rhi_vk_screen_pixel_layout(50u), RHI_VK_SCREEN_PIXELS_BGRA);
+    ASSERT_EQ(rhi_vk_screen_pixel_layout(37u), RHI_VK_SCREEN_PIXELS_RGBA);
+    ASSERT_EQ(rhi_vk_screen_pixel_layout(43u), RHI_VK_SCREEN_PIXELS_RGBA);
+    ASSERT_EQ(rhi_vk_screen_pixel_layout(0u), RHI_VK_SCREEN_PIXELS_UNSUPPORTED);
+    ASSERT_EQ(rhi_vk_screen_pixel_layout(64u), RHI_VK_SCREEN_PIXELS_UNSUPPORTED);
+    ASSERT_EQ(rhi_vk_screen_pixel_layout(97u), RHI_VK_SCREEN_PIXELS_UNSUPPORTED);
+    ASSERT_EQ(rhi_vk_screen_pixel_layout(38u), RHI_VK_SCREEN_PIXELS_UNSUPPORTED);
+}
+
+TEST(screen_convert_copies_bgra_and_swizzles_rgba) {
+    const u8 src[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+    u8 out[8] = { 0 };
+    ASSERT_TRUE(rhi_vk_screen_convert_pixels(RHI_VK_SCREEN_PIXELS_BGRA, src, out, 2u));
+    for (u32 i = 0; i < 8u; i++) ASSERT_EQ(out[i], src[i]);
+    ASSERT_TRUE(rhi_vk_screen_convert_pixels(RHI_VK_SCREEN_PIXELS_RGBA, src, out, 2u));
+    ASSERT_EQ(out[0], 3);
+    ASSERT_EQ(out[1], 2);
+    ASSERT_EQ(out[2], 1);
+    ASSERT_EQ(out[3], 4);
+    ASSERT_EQ(out[4], 7);
+    ASSERT_EQ(out[5], 6);
+    ASSERT_EQ(out[6], 5);
+    ASSERT_EQ(out[7], 8);
+}
+
+TEST(screen_convert_rejects_unsupported_and_null) {
+    const u8 src[4] = { 1, 2, 3, 4 };
+    u8 out[4] = { 9, 9, 9, 9 };
+    ASSERT_FALSE(rhi_vk_screen_convert_pixels(RHI_VK_SCREEN_PIXELS_UNSUPPORTED, src, out, 1u));
+    ASSERT_EQ(out[0], 9);
+    ASSERT_FALSE(rhi_vk_screen_convert_pixels(RHI_VK_SCREEN_PIXELS_BGRA, NULL, out, 1u));
+    ASSERT_FALSE(rhi_vk_screen_convert_pixels(RHI_VK_SCREEN_PIXELS_BGRA, src, NULL, 1u));
+}
+
+TEST(present_waits_on_readback_semaphore_only_after_submission) {
+    ASSERT_EQ(rhi_vk_present_wait_source(false, false), RHI_VK_PRESENT_WAIT_RENDER);
+    ASSERT_EQ(rhi_vk_present_wait_source(true, false), RHI_VK_PRESENT_WAIT_RENDER);
+    ASSERT_EQ(rhi_vk_present_wait_source(true, true), RHI_VK_PRESENT_WAIT_READBACK);
+    ASSERT_EQ(rhi_vk_present_wait_source(false, true), RHI_VK_PRESENT_WAIT_RENDER);
+}
+
+TEST(present_wait_index_uses_the_presented_image) {
+    ASSERT_EQ(rhi_vk_present_wait_index(0u, 3u), 0u);
+    ASSERT_EQ(rhi_vk_present_wait_index(2u, 3u), 2u);
+    ASSERT_EQ(rhi_vk_present_wait_index(3u, 3u), UINT32_MAX);
+    ASSERT_EQ(rhi_vk_present_wait_index(0u, 0u), UINT32_MAX);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(present_classify_maps_vk_results);
     RUN_TEST(present_needs_recreate_only_for_out_of_date_and_suboptimal);
@@ -82,4 +132,9 @@ TEST_MAIN_BEGIN()
     RUN_TEST(merge_ok_is_identity);
     RUN_TEST(readback_wait_status_maps_timeout_and_device_lost);
     RUN_TEST(readback_status_maps_to_post_result);
+    RUN_TEST(screen_layout_accepts_only_8bit_rgba_bgra);
+    RUN_TEST(screen_convert_copies_bgra_and_swizzles_rgba);
+    RUN_TEST(screen_convert_rejects_unsupported_and_null);
+    RUN_TEST(present_waits_on_readback_semaphore_only_after_submission);
+    RUN_TEST(present_wait_index_uses_the_presented_image);
 TEST_MAIN_END()

@@ -23,7 +23,13 @@ foreach(token
         "rhi_vk_screen_readback_status("
         "VK_SCREEN_READBACK_TIMEOUT_NS"
         "_Static_assert(VK_SUBOPTIMAL_KHR == 1000001003"
-        "_Static_assert(VK_TIMEOUT == 2")
+        "_Static_assert(VK_TIMEOUT == 2"
+        "rhi_vk_screen_pixel_layout("
+        "rhi_vk_screen_convert_pixels("
+        "rhi_vk_present_wait_source("
+        "rhi_vk_present_wait_index("
+        "VK_RETIRE_PRESENT(vk, VK_OBJECT_TYPE_SEMAPHORE, vk->readback_semaphores[i])"
+        "vk->readback_semaphores[vk->image_index]")
     string(FIND "${vk_text}" "${token}" offset)
     if(offset EQUAL -1)
         message(FATAL_ERROR "rhi_vk.c missing Screen post wiring: ${token}")
@@ -67,7 +73,61 @@ foreach(forbidden "UINT64_MAX" "vkDeviceWaitIdle" "vkQueueWaitIdle" "vk_wait_fen
     endif()
 endforeach()
 
+# One readback-done semaphore per swapchain image, owned by the swapchain:
+# the readback resources (buffer/fence/command buffer) never own one.
+string(FIND "${vk_text}" "static void vk_screen_readback_release(" rel_begin)
+string(SUBSTRING "${vk_text}" ${rel_begin} -1 rel_text)
+string(FIND "${rel_text}" "\n}\n" rel_end)
+string(SUBSTRING "${rel_text}" 0 ${rel_end} rel_text)
+string(FIND "${rel_text}" "vkDestroySemaphore" rel_sem)
+if(NOT rel_sem EQUAL -1)
+    message(FATAL_ERROR "readback release must not destroy a present-wait semaphore")
+endif()
+string(FIND "${vk_text}" "static VkResult vk_screen_readback_prepare(" prep_begin)
+string(SUBSTRING "${vk_text}" ${prep_begin} -1 prep_text)
+string(FIND "${prep_text}" "\n}\n" prep_end)
+string(SUBSTRING "${prep_text}" 0 ${prep_end} prep_text)
+foreach(forbidden "vkCreateSemaphore" "vkDestroySemaphore")
+    string(FIND "${prep_text}" "${forbidden}" bad)
+    if(NOT bad EQUAL -1)
+        message(FATAL_ERROR "readback prepare must not manage semaphores: ${forbidden}")
+    endif()
+endforeach()
+
+# Barrier chain: the layout barrier starts at the semaphore wait stage
+# (TRANSFER, no source access) and the copy is made host-visible.
+foreach(token
+        "barrier.srcAccessMask = 0;"
+        "vkCmdPipelineBarrier(vk->screen_readback.cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,\n                         VK_PIPELINE_STAGE_TRANSFER_BIT,"
+        "VK_ACCESS_HOST_READ_BIT"
+        "VK_PIPELINE_STAGE_HOST_BIT")
+    string(FIND "${rb_text}" "${token}" offset)
+    if(offset EQUAL -1)
+        message(FATAL_ERROR "Screen readback barrier missing: ${token}")
+    endif()
+endforeach()
+string(FIND "${rb_text}" "VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT" color_stage)
+if(NOT color_stage EQUAL -1)
+    message(FATAL_ERROR
+        "Screen readback layout barrier must chain with the TRANSFER semaphore wait stage")
+endif()
+
 string(FIND "${cmake_text}" "target_sources(engine_rhi_vulkan PRIVATE src/rhi/rhi_vk_screen_post.c)" src_offset)
 if(src_offset EQUAL -1)
     message(FATAL_ERROR "engine_rhi_vulkan must compile rhi_vk_screen_post.c on QNX")
 endif()
+
+# rhi_screenshot (shared path) makes its copy host-visible before mapping.
+string(FIND "${vk_text}" "bool rhi_screenshot(RHIDevice *dev," shot_begin)
+if(shot_begin EQUAL -1)
+    message(FATAL_ERROR "rhi_screenshot not found")
+endif()
+string(SUBSTRING "${vk_text}" ${shot_begin} -1 shot_text)
+string(FIND "${shot_text}" "\n}\n" shot_end)
+string(SUBSTRING "${shot_text}" 0 ${shot_end} shot_text)
+foreach(token "VK_ACCESS_HOST_READ_BIT" "VK_PIPELINE_STAGE_HOST_BIT")
+    string(FIND "${shot_text}" "${token}" offset)
+    if(offset EQUAL -1)
+        message(FATAL_ERROR "rhi_screenshot readback barrier missing: ${token}")
+    endif()
+endforeach()
