@@ -578,3 +578,8 @@ I5 的正确性依赖两点：其一，`begin_frame` 的 dirty 必须覆盖本�
 | M 每帧错误日志与陈旧 errno | `repeated_identical_failures_log_once`：`post.logged_failures != 1u` | 失败阶段变化时才打印；errno 只用于失败的 Screen 调用；`rhi_present` 只在结果变化时打印（合同钉住） |
 | M 嵌套 `cmake --build` 并发 | 无运行时 RED（竞态不可稳定复现），`ctest --show-only=json-v1` 修复前两项无 `RESOURCE_LOCK` | 两项共享 `RESOURCE_LOCK engine_nested_build_tree` |
 | M 文档措辞 | — | §14.2 写明 readback 锁存 DEVICE_LOST 时不调用 `vkQueuePresentKHR`；§14.4 写明 graphics 12/12 不覆盖 OUT_OF_DATE/重建失败，等价性来自代码分析；present DEVICE_LOST 未经 `vk_note_result` 锁存记为既有缺口 |
+
+### 14.7 原生 CI（2026-12-05）
+
+评审修复后的分支经一次性验证分支 `qnx-p8-validation`（只额外一条 workflow 触发提交，不进入主线）运行 CI run `47459422337`：**25 success、3 skipped、0 failure**。Windows MSVC、Clang、Clang ASan、MinGW、win32 native surface，macOS native Metal、Cocoa + MoltenVK、Redis、Snowflake、iOS build-only，以及 Linux 全部 lane（含 Wayland + Vulkan GCC / lavapipe Clang 的真实 Vulkan present、ASan+UBSan、TSan、ARM64 QEMU）均 success；三个 skipped 与主线一致。共享 `rhi_screenshot` 新增的 host 可见性屏障因此在 Linux 真实 Vulkan 与 MoltenVK lane 上编译运行通过。QNX Vulkan 回读路径仍只有编译与源码契约证据，NOT RUN。
+

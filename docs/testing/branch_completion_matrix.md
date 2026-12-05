@@ -265,3 +265,9 @@ exit 0；**8 PASS、0 SKIP、0 FAIL、0 Not Run**，总测试时间 149.08 秒�
 - `678797648ae3` 中属于 P8 引擎 RHI 的部分（CPU readback→Screen buffer、首帧像素比较、post/enqueue 生命周期、post 失败后的 present 恢复）已由 `78424755`、`a07c93a1`、`ddbaf8d7`、`ba440c4e` 重实现，与主线现有 present damage 实现合并；历史分支的 `UINT64_MAX` 等待未移植，readback fence 等待上限 1 秒。myui Vulkan canvas→Screen 挂载仍为 PLANNED。
 - 证据：宿主模拟与编译，详见 `docs/qnx_compat.md` §14；QNX 交叉编译、QNX Vulkan ICD readback、真实 screen 服务下的 post/enqueue NOT RUN。
 - 独立评审修复（merge `557975bb` 之后，`ff5b59a0`、`409021f1`、`823dd034`，详见 `docs/qnx_compat.md` §14.6）：每 swapchain image 一个 readback-done semaphore 并经 `VK_RETIRE_PRESENT` 退役；Screen readback 与 `rhi_screenshot` 加 `TRANSFER_WRITE → HOST_READ` 屏障；布局屏障改为 `TRANSFER`、无源访问；只接受 8 位 RGBA/BGRA；`screen_read_window` 失败只跳过首帧校验（最多 3 次）；dequeue `EAGAIN` 跳过 post 并保留 damage；日志按状态变化打印；嵌套构建测试共享 `RESOURCE_LOCK`。post 模块 29/29、纯逻辑 13/13；Vulkan readback 侧只编译未运行。
+
+## QNX P8 引擎侧合入（2026-12-05）
+
+- Vulkan CPU 回读 → Screen post 与 present 恢复（`BREAK_VK_SCREEN_POST=1`，需同时 `BREAK_VK_HEADLESS_SURFACE=1`）由 `78424755`、`a07c93a1`、`ddbaf8d7`、`ba440c4e` 与评审修复 `ff5b59a0`、`409021f1`、`823dd034` 重实现，以普通 merge 合入 `master`；未移植历史 `UINT64_MAX` 等待。
+- 证据：本地 normal 全量 528/528（4 个既有 SKIP），宿主真实 Vulkan `ctest -L graphics` 12/12；原生 CI run `47459422337` 25 success、3 skipped、0 failure。
+- 真实 QNX Vulkan ICD 回读、Screen post/enqueue 与首帧比较 NOT RUN；myui Vulkan canvas → Screen 挂载仍 PLANNED（P9）。
