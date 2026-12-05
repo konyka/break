@@ -1681,6 +1681,10 @@ endif()
 if(ENGINE_VULKAN OR (ENGINE_PLATFORM STREQUAL "macos" AND
    NOT ENGINE_RHI_BACKEND_EFFECTIVE STREQUAL "metal"))
     add_library(engine_rhi_vulkan STATIC EXCLUDE_FROM_ALL src/rhi/rhi_vk.c)
+    if(ENGINE_PLATFORM STREQUAL "qnx")
+        target_sources(engine_rhi_vulkan PRIVATE src/rhi/rhi_vk_screen_post.c)
+        target_include_directories(engine_rhi_vulkan PRIVATE ${ENGINE_QNX_SCREEN_INCLUDE_DIR})
+    endif()
     target_include_directories(engine_rhi_vulkan PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/external)
     if(SHADERC_INCLUDE_DIR)
@@ -5103,6 +5107,32 @@ endif()
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_platform_vk_surface_contract.cmake)
     set_tests_properties(test_platform_vk_surface_contract PROPERTIES
         LABELS "platform_contract")
+    add_test(NAME test_rhi_vk_screen_post_contract
+        COMMAND ${CMAKE_COMMAND}
+            -DRHI_VK_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/src/rhi/rhi_vk.c
+            -DENGINE_CMAKE=${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rhi_vk_screen_post_contract.cmake)
+    set_tests_properties(test_rhi_vk_screen_post_contract PROPERTIES
+        LABELS "headless;platform_contract")
+    # rhi_vk.c compiled as a QNX + Screen TU against the fake Screen SDK so
+    # the guarded readback/post wiring is compiled on every Vulkan host.
+    if(NOT ENGINE_PLATFORM STREQUAL "qnx" AND TARGET Vulkan::Vulkan AND
+       SHADERC_INCLUDE_DIR)
+        add_library(test_rhi_vk_qnx_screen_compile OBJECT EXCLUDE_FROM_ALL
+            src/rhi/rhi_vk.c src/rhi/rhi_vk_screen_post.c)
+        target_include_directories(test_rhi_vk_qnx_screen_compile PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/external
+            ${SHADERC_INCLUDE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_qnx_screen)
+        target_compile_definitions(test_rhi_vk_qnx_screen_compile PRIVATE
+            ENGINE_VULKAN=1 ENGINE_PLATFORM_QNX=1 ENGINE_QNX_SCREEN=1
+            _POSIX_C_SOURCE=200112L)
+        target_link_libraries(test_rhi_vk_qnx_screen_compile PRIVATE Vulkan::Vulkan)
+        add_test(NAME test_rhi_vk_qnx_screen_compile
+            COMMAND "${CMAKE_COMMAND}" --build "${CMAKE_CURRENT_BINARY_DIR}"
+                --target test_rhi_vk_qnx_screen_compile)
+        set_tests_properties(test_rhi_vk_qnx_screen_compile PROPERTIES
+            LABELS "headless;platform_contract")
+    endif()
     # Plan C Task 14: CI lane separation contract (text-level).
     add_test(NAME test_ci_lane_separation
         COMMAND ${CMAKE_COMMAND}

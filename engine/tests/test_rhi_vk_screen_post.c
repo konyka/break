@@ -462,6 +462,7 @@ TEST(dequeue_failure_never_enqueues_and_saves_damage) {
     ASSERT_STR_EQ(g_events, "RD");
     ASSERT_EQ(post.saved_damage_count, 1u);
     ASSERT_EQ(g_readback_calls, 2);
+    ASSERT_EQ(g_post_calls, 1);
     post_close(&post);
 }
 
