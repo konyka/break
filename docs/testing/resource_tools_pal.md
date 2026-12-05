@@ -336,4 +336,13 @@ MSVC 没有链接期 wrap，因此新增仅在 `WIN32` 注册的 `test_platform_
 | Windows + Clang (headless) | `145738571244` | `test_packer_roundtrip`、`test_packer_windows_file_symlink`、`test_pak_tools_fail_closed`、`test_pak_tree`、`test_platform_fs_write`、`test_platform_fs_win32_faults` 均 **Passed** |
 | Windows + Clang ASan (headless) | `145738570998` | 同上 6 项均 **Passed** |
 
-因此在 GitHub Windows runner 上，文件符号链接合同是**实际 PASS**，不是权限 SKIP。MSVC 与 MinGW lane 使用另一段 ctest 脚本，本次没有追加逐项输出，那两条 lane 仍只能确认“没有 FAIL”。
+因此在 GitHub Windows runner 上，文件符号链接合同是**实际 PASS**，不是权限 SKIP。
+
+MSVC 与 MinGW lane 使用另一段 ctest 脚本，由第二个一次性分支 `win-evidence2-validation` 在其 ctest 之后（保存退出码之后）追加同样的 grep。run `47543535941` 中两条 lane 均 success：
+
+| lane | job | 结果 |
+|---|---|---|
+| Windows + MSVC (headless) | `145746943562` | 同上 6 项均 **Passed** |
+| Windows + MinGW GCC (headless) | `145746943722` | 同上 6 项均 **Passed** |
+
+四条 Windows headless lane（MSVC、Clang、Clang ASan、MinGW）都有逐项 PASS 证据。
