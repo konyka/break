@@ -1,154 +1,294 @@
-# Cross-Engine Stage 1：Break 缺失能力清单
+# Cross-Engine：Break 缺失能力清单
 
 ## 简介
 
-本文是阶段 1 的 `missing_capabilities` 文档。目标不是宣布任何引擎“完整”或替代产品需求，而是以可追溯证据整理 Break 与 CryENGINE、BW191、Unreal Engine 5.8.3 的能力边界，并指出后续阶段需要补齐的缺口。
+本文以可追溯证据整理 Break 与 CryENGINE、BW191、Unreal Engine 5.8.3 的能力边界，并列出仍需补齐的缺口。目标不是宣布任何引擎“完整”。
 
-比较固定覆盖以下 17 个模块，并且各节保持相同顺序：**模块系统、ECS/实体、世界/场景、任务、线程/消息、网络、UI/输入、渲染/RHI、物理、音频、资产/热重载、编辑器、诊断/远程调试、崩溃上传、在线更新、安全/反作弊、大世界/流式**。
+比较固定覆盖以下 17 个模块，各节顺序不变：**模块系统、ECS/实体、世界/场景、任务、线程/消息、网络、UI/输入、渲染/RHI、物理、音频、资产/热重载、编辑器、诊断/远程调试、崩溃上传、在线更新、安全/反作弊、大世界/流式**。
+
+**阅读顺序（2026-12-06 改写）**：“17 个模块”一节是**当前状态**，于 2026-12-06 按源码、`engine/CMakeLists.txt` 链接关系、测试注册和 `docs/design/*.md` 重新核对后改写。2026-10 的原始阶段 1 判断已过时，原文移到文末“附录：阶段 1 原始判断（2026-10，已过时）”，只作历史记录。“补充证据修订”与“补充交付记录”各节是按日期追加的交付日志，保持原文；它们与本节冲突时以本节为准。
 
 ## 证据口径
 
-- Break 的状态只引用当前仓库中的 [`docs/Implementation_Status.md`](../Implementation_Status.md)、[`docs/Architecture_Overview.md`](../Architecture_Overview.md) 和明确的源码/测试路径；“已实现”不等于“有接口声明”。
-- `正式 runtime` 指被正式 `engine`/demo 或正式运行时目标链接并有相应运行证据；`focused/test-only` 指测试目标直接编入的切片或只在测试配置生成的目标，不能升级为产品运行时能力。
-- `已具基础` 表示可复用的底层机制存在，但不表示对应产品系统已经交付；`产品级未实现` 表示尚无足够证据证明有完整的生命周期、工具链、部署、升级或运营闭环。
-- 外部资料以仓库中的 [`cryengine_inventory.md`](cryengine_inventory.md)、[`bw191_inventory.md`](bw191_inventory.md)、[`unreal_inventory.md`](unreal_inventory.md) 及其引用的架构资料为限。未被这些资料直接证明的外部能力统一标记为 **资料不足**，不作推测。
-- 影响与建议描述“为什么需要后续立项”，不是本阶段的交付承诺。模块内同时出现多个状态时，以更严格的集成边界为准。
+- Break 的状态以源码路径、`engine/CMakeLists.txt` 的目标与链接行、CTest 注册的测试名和设计文档为准；“有接口声明”不等于“已实现”。
+- 外部资料以 [`cryengine_inventory.md`](cryengine_inventory.md)、[`bw191_inventory.md`](bw191_inventory.md)、[`unreal_inventory.md`](unreal_inventory.md) 及其引用的架构资料为限；未被直接证明的外部能力标为 **资料不足**。
+- 一个模块内同时有多种状态时，标题给出主体状态，子项另行注明更严格的边界。
+- 生产目标指 `engine`、`engine_demo`、`dxx_break`、`editor`、`core_app`。只被测试或未被任何生产目标链接的可选库算 focused/test-only。
 
 ## 统一状态分组
 
 | 分组 | 含义 |
 |---|---|
-| 已具基础 | Break 有明确源码、公共接口或架构基础，可作为后续实现起点。 |
-| focused/test-only | 有 focused API、测试或测试专用目标，但未进入正式 runtime/demo 链路。 |
-| 正式 runtime | 已进入正式运行时目标，并有文档或测试证据支持；仍可能有平台/功能边界。 |
+| 已具基础 | 有明确源码、公共接口或架构基础，可作为后续实现起点。 |
+| focused/test-only | 有 API、库和测试，但没有被任何生产目标链接，或只在默认关闭的选项下链接。 |
+| 正式 runtime | 已链接进生产目标，并有测试或运行证据；仍可能有平台/功能边界。 |
 | 产品级未实现 | 缺少完整产品生命周期、工具、服务端、运营或安全闭环；不能按局部 API 推断已交付。 |
 | 资料不足 | 现有外部资料不足以确认能力，保持未知。 |
 
+## 跨模块的共同边界（2026-12-06）
+
+- **网络在 CI 里没有被执行。** `break_net` 只在 `BREAK_ENABLE_SNOWFLAKE=ON` 时生成，`core_app` 的网络路径还要 `CORE_APP_ENABLE_NETWORK=ON`，两者默认 OFF。CI 中唯一开启两者的 lane 是 macOS Snowflake replication（`.github/workflows/ci.yml` 约 1460 行），它依赖私有 `SNOWFLAKE_READ_TOKEN`；未配置时报告 “UNAVAILABLE (no credential; no test ran)”，例如 run `47538409143`。网络、会话、TLS/AUTH-v2、复制、语音、编辑器 remote 的证据因此只来自本机 Linux 网络树、ASan 树和 TSan 树。
+- **多个已交付库没有生产使用方。** `break_update`、`break_http`、`break_authority`、`break_integrity`、`break_lua_debug`、`break_system`（编辑器插件选项默认 OFF）、`mycompose_myui` 都只被测试链接；`render_graph.c` 在 `engine` 里但没有生产调用；物理的绳索/布料/软体/破坏和音频的扩展事件/音乐/HRTF/DSP 链在 `main.c` 与 `apps/` 中没有调用。
+- **平台证据。** 大部分运行证据是 Linux 本机和 GitHub hosted runner。Linux GPU lane 是 lavapipe/llvmpipe 软件渲染；D3D12 真 GPU 与 Steam Deck lane 受 `ENABLE_GPU_LANES` 门控而 skipped；hosted macOS Metal lane 降级为 headless 收据；macOS/Windows 实体机、QNX 目标机、听测、实体触摸/振动设备均 NOT RUN。
+
 ## 17 个模块
+
+本节为 2026-12-06 的当前状态。外部证据（CryENGINE、BW191、Unreal 的对应能力）沿用阶段 1 的引用，见文末附录各节的“外部证据”，此处不重复。
 
 ### 1. 模块系统
 
-- **Break 现状：已具基础 / 正式 runtime。** `docs/Architecture_Overview.md` 描述 `engine/`、`framework/`、`empty/` 的分层；`framework/interface/` 与 `framework/common/` 提供 `RuntimeModuleInterface`、`BaseApplication` 的 Init/Tick/DeInit 生命周期。架构还明确目录隔离、头文件接口和 CMake 单后端链接边界。
-- **外部证据：** CryENGINE 的模块化 DLL 由 [`docs/CryENGINE_Architecture.md`](../CryENGINE_Architecture.md#L24) 直接记载；BW191 的客户端/服务端独立进程由 [`docs/BW191_Architecture.md`](../BW191_Architecture.md#L52) 记载；Unreal 的 `FModuleManager`/插件加载见 [`docs/ue5.8.3/README.md`](../ue5.8.3/README.md#L34) 和第 24、25 章。具体版本级模块热替换、卸载保证和部署策略：**资料不足**。
-- **缺口、影响与后续：** Break 没有被证据覆盖的统一插件目录、模块依赖解析、运行时热卸载/热替换和产品发行打包闭环。后续阶段建议先定义模块 manifest、依赖拓扑、加载相位和失败回滚，再连接 framework 与 editor/tooling。
+- **Break 现状：已具基础；插件为 focused（默认关闭）。**
+  - `framework/` 的 `RuntimeModuleInterface`、`BaseApplication` 提供 Init/Tick/DeInit 生命周期，编入 `empty`/`common`。`common_runtime`（`BREAK_FRAMEWORK_ENABLE_RUNTIME=ON`）的 `RuntimeBusApplication` 在 Tick 中消费运行时总线通知，测试 `test_framework_runtime_bus`。
+  - `break_system`（`src/system/break_cvar.c`、`break_xml.c`、`break_plugin.c`，`BREAK_ENABLE_CRYPTO`）提供注册式 CVar、有界 XML、PAL 动态插件：manifest、SHA-256 allowlist、`abi_version`/`struct_size` 门控、逆序卸载、引用非零拒绝卸载。`engine`/`engine_demo`/`dxx_break` 不链接它（`engine/CMakeLists.txt:736`）。测试 `test_break_cvar`、`test_break_xml`、`test_break_plugin`、`test_break_system_target_contract`。
+  - 编辑器插件：`BREAK_EDITOR_PLUGINS`（默认 OFF）时 `break_editor_plugin_loader` 链入 `editor`，插件可注册命令、面板（文本/按钮/输入框）、组件类型和 I18N。CI 的 Linux ASan lane 开启该选项（`ci.yml:162-165`）。测试 `test_editor_plugin_load`、`test_editor_plugin_manifest_cli`。
+- **仍缺：**
+  - 引擎子系统本身的模块依赖解析与热替换；插件之间的依赖声明。
+  - 插件只有哈希 allowlist，不是签名认证（`docs/design/system_extensions.md`）。
+  - 产品发行打包闭环。
+  - Linux 以外的插件 PAL 只做了 CI 构建，原生运行结果见 `system_extensions.md:87`。
 
 ### 2. ECS / 实体
 
-- **Break 现状：已具基础；focused/test-only。** `engine/src/ecs/` 有 ECS；`world_snapshot.*`、`world_delta.*`、`replication_schema.*` 的 snapshot、delta、schema 和 generation 证据见 [`docs/Implementation_Status.md`](../Implementation_Status.md#L32) 与 [`docs/Architecture_Overview.md`](../Architecture_Overview.md#L482)。这些 snapshot/schema/delta/AoI/replication focused sources 当前直接编入测试 target，不在正式 `engine` static library。
-- **外部证据：** CryENGINE 的 `CryEntitySystem` 组件实体见 [`docs/CryENGINE_Architecture.md`](../CryENGINE_Architecture.md#L139)；BW191 的 entity manager/type 和 BaseApp 实体见 [`docs/BW191_Architecture.md`](../BW191_Architecture.md#L39)；Unreal 的 UObject/Actor/组件见 [`docs/ue5.8.3/README.md`](../ue5.8.3/README.md#L19)。跨引擎 ECS 数据布局、反射和迁移细节：**资料不足**。
-- **缺口、影响与后续：** Break 缺正式 runtime 的实体世界接入、schema negotiation、持久化/编辑器反射和 logic-facing API。后续阶段建议把 focused sources 纳入受控 runtime target，补实体生命周期、组件注册 ABI、序列化版本和真实 session/replication 链路。
+- **Break 现状：正式 runtime。**
+  - `engine/src/ecs/`：archetype、缓存查询、快照/增量、replication schema、对象池。
+  - `break_ecs_replication` 是独立静态库，被 `break_editor`（`CMakeLists.txt:2040`）、`break_kernel`、`break_replication_core` 链接，进入 `editor`；开启网络时 `core_app` 也直接链接它（`:1985`）。
+  - `break_kernel`：实体类注册表（64 类、4096 个 Actor）、关卡、ActionMap、Area、物品/背包/武器，经 `core_app_runtime` 进入 `core_app`（`:1943-1944`）。
+  - 测试 `test_ecs_replication`、`test_world_merge`、`test_world_session`、`test_break_kernel_*`、`test_break_kernel_target_contract`。
+- **仍缺：**
+  - 权威 simulation 合并、inbound 应用到权威 World、共享 live World、跨 World 持久身份（`docs/Implementation_Status.md` 约 14157 行；`docs/design/runtime_network.md:473`）。
+  - `BreakNetEntityId` 与 World Entity 的绑定仍由调用方维护；AOI scope 谓词未被 Publication/Runtime adapter/`core_app --world-replication` 调用（`ecs_snapshot_replication_aoi.md:369`）。
+  - 关卡中每连接一个由其输入驱动的用户实体、物理角色、槽实体与持久身份绑定（`core_app_integration.md:2072`）。
+  - 用组件代替 Cry 的代理/扩展体系，这是设计取舍，不计为缺口。
 
 ### 3. 世界 / 场景
 
-- **Break 现状：已具基础。** [`docs/Architecture_Overview.md`](../Architecture_Overview.md#L133-L136) 将 ECS、Asset、Renderer 列为核心模块；RHI、相机、剔除、地形、水体和后处理在 renderer 目录中有架构定位。当前 snapshot/AoI 只证明确定性数据和可见性范围切片，不证明完整可编辑 world/scene runtime。
-- **外部证据：** CryENGINE 的 3D 场景、sector、地形、遮挡裁剪在 [`docs/CryENGINE_Architecture.md`](../CryENGINE_Architecture.md#L47)；BW191 的 chunk/cell 空间模型在 [`docs/BW191_Architecture.md`](../BW191_Architecture.md#L110)；Unreal 的 `UWorld`、Actor 和 World Partition 见 [`docs/ue5.8.3/README.md`](../ue5.8.3/README.md#L20-L21)。三者的完整场景编辑、保存和跨版本迁移闭环：**资料不足**。
-- **缺口、影响与后续：** Break 缺少被证实的场景资产编排、层级/关卡实例、世界保存与编辑器 round-trip。后续阶段建议先确定 world ownership、场景序列化格式、加载事务和运行时场景变更边界，再接流式系统。
+- **Break 现状：正式 runtime。**
+  - `scene_serial`（BSCN v3，兼容读取 v1/v2）、`scene_state` 关卡快照；`world_presentation`（LogicThread 快照、RenderThread 提交）；`world_stream*`、植被、昼夜、VisArea 都编入 `engine`（`CMakeLists.txt:1146-1148`）。
+  - `break_editor` 与 `editor` 提供场景编辑与 BSCN 保存/加载 round-trip；`break_kernel` 的关卡加载/卸载进入 `core_app`。
+  - 测试 `test_scene_serial`、`test_editor_scene`、`test_world_stream_*`、`test_world_presentation*`。
+- **仍缺：**
+  - prefab（`scene_save_prefab`/`scene_instantiate_prefab`）没有生产调用，只有测试。
+  - 场景依赖图已建立：编辑器经 `break_editor_scene_deps_build`（`apps/editor/editor_panels.c`），`core_app` 在关卡加载时调用 `break_scene_manifest_graph_build`（`apps/core_app/core_app.c`）。`runtime_asset_streaming.md:471` 的“编辑器尚未调用”已过时。但 `core_app` 只用该图做加载校验，不驱动热重载（见第 11 节）。
+  - 层级/关卡实例与多关卡并存：`break_kernel` 同时只允许一个已加载关卡。
+  - 新增世界表现（植被、昼夜、VisArea、贴花等）没有真实 GPU 截图回归，CPU 结果不证明画面（`docs/design/core_style_runtime.md:11`）。
+  - 实体多时需要的 `break_aoi` 网格未接入 `core_app`：它用 8 槽逐对比较（`runtime_world_aoi_integration.md:228`）。
 
 ### 4. 任务
 
-- **Break 现状：已具基础 / 正式 runtime。** `engine/src/task/task.h` 定义 `TaskSystem`；架构文档说明 worker、外部提交和 `task_wait` 的线程约束（[`docs/Architecture_Overview.md`](../Architecture_Overview.md#L438-L440)）。
-- **外部证据：** Unreal 的 TaskGraph/UE Tasks 在 [`docs/ue5.8.3/README.md`](../ue5.8.3/README.md#L19) 和第 26 章有索引；CryENGINE、BW191 在当前参考资料中没有可核验的任务调度 API/调度策略：**资料不足**。
-- **缺口、影响与后续：** Break 尚无证据覆盖优先级、取消、跨帧 continuation、任务图可视化和产品级工作窃取调优。后续建议补 task ownership/cancellation、fence/continuation 契约，以及诊断导出；不得把现有线程池基础误报为完整作业系统。
+- **Break 现状：正式 runtime。**
+  - `task.c`/`task_frame.c` 在 `engine`（`CMakeLists.txt:1202-1203`）。已有 HIGH/NORMAL/LOW 优先级、工作窃取、`TaskCancelToken` 协作取消、`task_submit_dep` 依赖、`TaskFrameQueue` 跨帧 continuation、每 worker 计数、任务图 Chrome trace 导出（`task_trace_export`）。
+  - 生产使用：`main.c` 的可见性任务与物理并行调度器（`physics_task_parallel_for`）、ECS `ecs_parallel_for`、`world_stream_job`；`runtime_core` 的 task facade 被 `core_app` 与 `editor` 使用。
+  - 测试 `test_task`、`test_task_steal`、`test_task_frame`、`test_task_trace`、`test_main_physics_dispatch_contract`、`test_runtime_facade`。
+- **仍缺：** 基于计数的窃取调优（批量窃取、按负载选择受害者）与交互式任务图可视化工具；目前只有 JSON 导出（`docs/Implementation_Status.md` 约 358、365 行）。
 
 ### 5. 线程 / 消息
 
-- **Break 现状：已具基础；网络消息为 focused/test-only。** Task worker 与主线程边界见 `engine/src/task/task.h`；Session/adapter 的消息 view/copy、队列和 close watermark 见 [`docs/Architecture_Overview.md`](../Architecture_Overview.md#L442-L480)。网络线程不直接访问 LogicThread、ECS、Lua、UI 或 RHI。
-- **外部证据：** Unreal 的线程、队列、消息、委托专题见 [`docs/ue5.8.3/README.md`](../ue5.8.3/README.md#L42-L47)；CryENGINE/BW191 的通用消息总线、跨进程事件和线程模型：**资料不足**。
-- **缺口、影响与后续：** Break 缺统一 engine-wide event bus、跨线程取消/背压策略和可观测的消息拓扑。后续建议制定消息所有权、序列化、队列容量、优先级与关停协议，并把 network/session 的局部队列接入统一诊断，而不是直接扩大共享状态。
+- **Break 现状：正式 runtime（`runtime_core`，进入 `core_app` 与 `editor`，不进 `engine`）。**
+  - `runtime_core` 提供有界线程 stop/join、异步 IO facade、MPSC 队列（满时 OVERLOAD、控制槽预留）、6 阶段关闭协调器、staged reload 状态机、依赖驱动 reload、主循环观察。
+  - `BreakRuntimeBus`：kind 注册表（≤64）、订阅者（≤32）、按 kind 扇出与配额、控制 kind、拓扑 JSON 导出、丢弃/拒绝记入 profiler、进程内关联 ID。
+  - 已接入总线的域：task、IO、`core_app` 网络与语音事件、主循环、编辑器 shell、C++ framework。
+  - 测试 `test_runtime_core`、`test_runtime_bus`、`test_runtime_io`、`test_runtime_reload*`、`test_runtime_mainloop*`。
+- **仍缺：**
+  - `core_app` 之外的 LogicThread 现有队列尚未消费总线；C++ framework 只消费 IO 通知（`runtime_message_model.md` 约 398-441 行）。
+  - 默认全局公平调度（`runtime_message_model.md:5`）。
+  - schema negotiation、authority handoff 与认证后端（`runtime_thread_model.md:267`）。
 
 ### 6. 网络
 
-- **Break 现状：focused/test-only。** `engine/src/network/break_net_{adapter,message,protocol}.{h,c}` 与 `break_net` 仅在 `ENGINE_BUILD_TESTS=ON && BREAK_ENABLE_SNOWFLAKE=ON` 时生成；真实 loopback 覆盖 inbound/outbound/close，Session 有 18-byte envelope，但 `engine_demo`/`dxx_break` 不链接它。证据见 [`docs/Implementation_Status.md`](../Implementation_Status.md#L50-L55)。
-- **外部证据：** CryENGINE 有 CryNetwork、RMI、同步、预测/回滚的仓库参考描述，见 [`docs/CryENGINE_Architecture.md`](../CryENGINE_Architecture.md#L147-L153)；BW191 有 LoginApp/BaseApp/CellApp、服务端连接和过滤器，见 [`docs/BW191_Architecture.md`](../BW191_Architecture.md#L52-L107)；Unreal NetDriver/Iris/复制见 [`docs/ue5.8.3/README.md`](../ue5.8.3/README.md#L27)。具体可靠性、部署规模和运营工具：**资料不足**。
-- **缺口、影响与后续：** Break 缺正式 socket/session 接线、认证后端、重连、预测/回滚、schema negotiation、超时/eviction scheduler、加密认证和服务端集群。后续建议先把 adapter 从 test-only 提升为显式 runtime 组件，再按认证、可靠传输、复制和服务端部署分阶段验收。
+- **Break 现状：正式 runtime，但仅在默认关闭的选项下构建；CI 未执行。**
+  - `break_net`（`BREAK_ENABLE_SNOWFLAKE=ON` 时生成，不依赖 `ENGINE_BUILD_TESTS`）包含 UDP 可靠/不可靠、18 字节 envelope 会话、TLS/mTLS、CHALLENGE/AUTH-v2、keyring、注册、消息与身份限速、关联 ID。
+  - `break_online` 提供大厅、匹配、NAT、语音、aspect 复制；`break_net_quic`（`BREAK_ENABLE_QUIC`）提供 QUIC。
+  - 预测与时序相关：`break_prediction`（含 wire、session、World 组件）、`break_snapshot_interp`、`break_lag_compensation`。
+  - 生产链接：`core_app` 在 `CORE_APP_ENABLE_NETWORK=ON` 且 `BREAK_ENABLE_SNOWFLAKE=ON` 时链接 `break_net`、`break_online`、`break_ecs_replication`、`runtime_world_session`（`CMakeLists.txt:1955-1985`）；`editor` 在 Snowflake 开启时链接 `break_net` 供 `--remote` 使用（`:2506-2507`）。
+  - 证据：本机 loopback 与进程测试，如 `test_core_app_network_loopback`、`test_break_session`、`test_break_net_tls`、`test_break_prediction*`。CI 中唯一开启网络的 lane 无凭证，报告 UNAVAILABLE（见“跨模块的共同边界”）。
+- **仍缺：**
+  - Session/bridge 的完整接线：BRWD message ID、registry、fragment 映射、认证 phase、completion drain（`session_protocol.md:332`）。
+  - 完整 sanitizer suite、aspect bridge、真实网络与远端验收（`online_session_network.md:139`）；`core_app` 默认启用、生产关卡重建基线、跨连接共享 World（`online_session_network.md:183`）。
+  - 预测回滚，以及预测器接入 `break_ecs_replication` 快照流与 `core_app`（`client_prediction.md` §4）。
+  - 认证后端、分布式 Cell、Lua logic callback、editor RPC（`runtime_network.md:19`）。
+  - QUIC：Windows、IPv6、连接迁移上报、datagram 与 `break_replay_window` 接线（`quic_transport.md:248`）。
+  - 让网络 lane 在 CI 中真正运行：需要 Snowflake 凭证，或不依赖私有仓库的构建方式。
 
 ### 7. UI / 输入
 
-- **Break 现状：正式 runtime（边界明确）。** `engine/src/ui/`、`engine/src/platform/` 提供 debug UI、字体、窗口、键鼠/手柄输入；2.0.0 起 Linux 仅使用 Wayland，另有 Win32、Cocoa 和输入能力（[`docs/Architecture_Overview.md`](../Architecture_Overview.md#L125-L142)、[`docs/Architecture_Overview.md`](../Architecture_Overview.md#L428-L436)）。
-- **外部证据：** CryInput/CryFont 见 [`docs/CryENGINE_Architecture.md`](../CryENGINE_Architecture.md#L163-L172)；BW191 的 GUI、输入和客户端脚本见 [`docs/BW191_Architecture.md`](../BW191_Architecture.md#L35-L50)；Unreal Slate/UMG/Input/IME 见 [`docs/ue5.8.3/README.md`](../ue5.8.3/README.md#L26)。完整 UI 编辑器、无障碍和输入重映射产品能力：**资料不足**。
-- **缺口、影响与后续：** Break 的证据集中在 debug/UI 与平台输入，不足以证明完整 retained-mode UI、复杂文本、焦点/无障碍、输入配置资产和 UI 编辑器。后续建议先抽离正式 UI runtime 与 debug UI 的边界，再补布局/文本/焦点/输入映射的可部署契约。
+- **Break 现状：正式 runtime；Compose 为 focused/test-only。**
+  - `myui_core`：retained 控件树、布局、CSS、YAML loader、MVVM、图表，以及 soft/GLES2/GL/Vulkan 四种 canvas。
+  - 文本：可选 HarfBuzz 与 SheenBidi，UAX#14 官方语料 60,487/60,487 边界通过（`myui_remaining_work.md:2020`）；焦点与 IME 已有（`myui_integration.md` 约 2037-2047 行）。
+  - `break_myui`（myui 桥接与 debug UI）被 `engine_demo`、`dxx_break`、`editor` 链接。
+  - PAL：dummy/wayland/win32/cocoa/screen；Linux 只支持 Wayland，`MYUI_PAL=x11` 直接报错。
+  - 输入：键鼠、手柄、ActionMap 整表重绑定（进入 `core_app`），Wayland/Win32 触摸，Linux/Windows 手柄振动。
+  - `mycompose`（C 与 C++20 的 Compose + MVI）只被测试链接。
+  - 编辑器 I18N 支持 en-US/zh-CN 运行时切换。
+- **仍缺：**
+  - 无障碍；UI 编辑器；可持久化的输入绑定配置资产（`core_app` 的 9 个动作写死在 `core_app_simulation.c`）。
+  - Vulkan/GL 真实窗口的运行时协商矩阵、HiDPI/输入/IME/显示设备矩阵（`myui_integration.md:1863`、`:1870`）。
+  - 按可见区域分帧的重排预算；Vulkan、Win32、macOS 仍全屏 present；locale-specific tailoring（`myui_remaining_work.md:2017-2020`）。
+  - Cocoa/移动端/QNX 原生触摸与振动，实体触摸屏与振动设备验证（`input_extended.md:9`、`:92`）。
+  - I18N 不支持 RTL 语言（`editor_i18n.md:28`、`:56`）。
+  - Windows/macOS 原生 smoke 与物理设备矩阵（`myui_remaining_work.md:2022`）；QNX 真实 Screen 为 NOT RUN（`qnx_compat.md`）。
 
 ### 8. 渲染 / RHI
 
-- **Break 现状：正式 runtime。** `engine/src/rhi/` 的 compile-time single backend 模型、Vulkan/Metal/D3D12/OpenGL/headless 边界和 capability contract 见 [`docs/Architecture_Overview.md`](../Architecture_Overview.md#L125-L135)、[`docs/Architecture_Overview.md`](../Architecture_Overview.md#L243-L295)。D3D12 仍有 MRT MSAA、cubemap FBO 等明确限制；Implementation Status 记录了 focused/WARP 和 GPU/runtime 证据及未实现项（[`docs/Implementation_Status.md`](../Implementation_Status.md#L57-L64)、[`docs/Implementation_Status.md`](../Implementation_Status.md#L107-L123)）。
-- **外部证据：** CryENGINE RenderDLL/D3D9/NULL 与后处理见 [`docs/CryENGINE_Architecture.md`](../CryENGINE_Architecture.md#L69-L87)；BW191 客户端渲染能力只有概览级说明；Unreal RHI、RenderCore/RDG、Renderer 和 shader/DDC 见 [`docs/ue5.8.3/README.md`](../ue5.8.3/README.md#L22-L25)。BW191 的后端细节与跨平台性能等级：**资料不足**。
-- **缺口、影响与后续：** Break 缺产品级渲染资产/shader 编译与缓存、完整 render graph、跨后端 feature parity、GPU crash recovery 和全平台 benchmark gate。后续建议优先收口后端能力矩阵、render-pass/资源生命周期和 shader pipeline cache，再扩展高级 renderer；不可将 headless 或 focused 像素测试等同于全部产品渲染能力。
+- **Break 现状：正式 runtime。**
+  - 默认构建是多后端加运行时回退：Linux/Windows 的 `auto` 选 Vulkan 并同时链接 OpenGL，设备创建失败时回退到 OpenGL（`CMakeLists.txt:252-281`、`:353-361`；`docs/design/rhi_runtime_backend.md`）。
+  - D3D12、Metal、headless 后端都在；D3D12 有构建期 DXIL，Metal 有离线 MSL manifest。`engine_demo`、`dxx_break`、`editor`、`core_app` 都经 `engine_link_rhi_backend` 链接 RHI。
+  - 测试 `test_vulkan`、`test_rhi_dispatch`、`test_rhi_runtime_select`、`test_rhi_golden_parity`、`test_d3d12_warp_runtime`、`test_rhi_runtime_fallback_*`、`test_render_graph`。
+- **仍缺：**
+  - D3D12 MSAA 未接线，能力只报 1x（`rhi_d3d12.c:6286`）。
+  - Metal 没有 `indirect_count`，`rhi_cmd_bind_shadow_texture` 未实现（`rhi_metal.m` 约 3196、3325 行）。
+  - 设备创建成功后不再回退，D3D12/Metal 不在回退链里，Windows 上的回退未验证（`rhi_runtime_backend.md:10-12`、`:102`）；rollout JSON 的 `fallback_chain` 运行时不读取（`graphics_backend_audit.md:76`）。
+  - device-lost 只锁存状态后退出，不恢复。
+  - 所有后端都没有 pipeline cache（无 `VkPipelineCache`/PipelineLibrary），Vulkan 在运行时用 shaderc 编译。
+  - `render_graph.c` 在 `engine` 中但没有生产调用者。
+  - 真 GPU 证据：Linux 只有软件渲染；D3D12 真 GPU 与 Steam Deck lane skipped；hosted macOS Metal 降级为 headless 收据；iOS/Android 无真机证据（`graphics_backend_audit.md:88-89`）。
 
 ### 9. 物理
 
-- **Break 现状：已具基础；产品级未实现。** `engine/src/physics/` 在架构核心模块表中存在并声明刚体/角色控制方向（[`docs/Architecture_Overview.md`](../Architecture_Overview.md#L136-L139)），但当前状态文档没有足以证明完整 solver、车辆、布料、破坏和正式 logic 集成的统一 runtime 收据。
-- **外部证据：** CryPhysics 明确列出刚体、碰撞、角色、载具、布料、破坏，见 [`docs/CryENGINE_Architecture.md`](../CryENGINE_Architecture.md#L129-L137)；Unreal Chaos 见 [`docs/ue5.8.3/README.md`](../ue5.8.3/README.md#L28)；BW191 的物理源码绑定有概览记录，完整 solver 能力：**资料不足**。
-- **缺口、影响与后续：** Break 缺被验证的确定性/并行 solver、碰撞过滤、角色/车辆、布料破坏、回放和网络同步。后续建议先定义 physics world ownership、固定步长、查询/事件 API 和 snapshot 边界，再按功能增加 solver 与工具。
+- **Break 现状：正式 runtime。**
+  - `engine` 内编入 `physics.c`、`physics_task.c`、`physics_replay.c`、`physics_sync.c`、`ragdoll.c`、`vehicle.c`、`rope.c`、`cloth.c`、`destructible.c`、`soft_body.c`、`bvh.c`、`character.c`（`CMakeLists.txt:1201-1212`）。
+  - 已有约束：距离、球铰、铰链、滑轨、锥 twist。
+  - 确定性：去掉 `rsqrtss`，物理与数学源码按 `-ffp-contract=off` 编译，使用确定性 `math_atan2f`/`math_sincosf`；平移、旋转、铰链三组金标准哈希在 x86-64 与 arm64 上逐位一致（`physics_extended.md:172-197`）。
+  - 接触求解与积分并行，结果与串行逐位相同，`main.c` 已挂上 `TaskSystem`。
+  - 生产调用：`engine_demo`（刚体同步、CCD、并行调度）、`core_app`（载具、布娃娃、角色控制、`physics_sync` 修正编码）。
+  - 测试 `test_physics*`、`test_ragdoll`、`test_vehicle`、`test_character`、`test_rope`、`test_cloth`、`test_soft_body`、`test_destructible`、`test_core_app_lifecycle_vehicle`、`test_core_app_lifecycle_ragdoll`。
+- **仍缺：**
+  - 绳索、布料、软体、破坏在 `main.c` 与 `apps/` 中没有调用，只有测试。
+  - 碰撞过滤：`physics.h` 没有 layer/mask/group。
+  - 射线轮不模拟轮胎几何或 Pacejka；布娃娃最多 32 骨、没有自碰撞过滤组（`physics_extended.md:133`）。
+  - 约束求解不并行；演示世界容量 256，达不到并行积分阈值（`physics_extended.md:215`）。
+  - 客户端物理预测与校正：`core_app` 只在服务端编码修正（`physics_sync_encode_correction`），没有生产代码调用 `physics_sync_apply_received`。
+  - 跨平台确定性：金标准之外的场景，以及布料、绳索、软体、破坏、滑轨不在 arm64 选择中（`physics_extended.md:162`）；MSVC 若开 `/arch:AVX2` 需补 `/fp:contract-`。
 
 ### 10. 音频
 
-- **Break 现状：已具基础；产品级未实现。** `engine/src/audio/` 与 miniaudio 依赖在 [`docs/Architecture_Overview.md`](../Architecture_Overview.md#L139-L140)、[`docs/Architecture_Overview.md`](../Architecture_Overview.md#L221-L233) 可见；当前证据未证明完整 mixer、空间音频、资源热加载、音频线程和发行级设备恢复。
-- **外部证据：** CrySoundSystem 有音频播放/3D 音效概览，见 [`docs/CryENGINE_Architecture.md`](../CryENGINE_Architecture.md#L163-L172)；BW191 有 FantasyDemo 音频资源和 FMOD runtime 目录，见 [`docs/BW191_Architecture.md`](../BW191_Architecture.md#L22-L30)、[`docs/BW191_Architecture.md`](../BW191_Architecture.md#L159-L162)；Unreal AudioDevice/Mixer/MetaSound 见 [`docs/ue5.8.3/README.md`](../ue5.8.3/README.md#L30)。具体能力等级和混音拓扑：**资料不足**。
-- **缺口、影响与后续：** Break 缺音频资产管线、bus/mixer、3D attenuation、设备热插拔、录制/混音诊断和网络语音。后续建议先固化 audio thread/command ownership 与设备错误恢复，再接资源、空间化和工具。
+- **Break 现状：正式 runtime。**
+  - `src/audio/*.c` 全部编入 `engine`（`CMakeLists.txt:1213-1223`）：miniaudio 设备、bus、命名声音事件与重触发策略、音乐 playlist 与交叉淡化、滤波/延迟/混响 DSP、射线遮挡与距离衰减、HRTF、PCM 流（sinc 重采样、声像、ITD）、采集、AEC、残余回声抑制、频谱降噪、AGC、对齐器、漂移补偿、WAV。
+  - 生产使用：`core_app_runtime` 的 `core_app_audio.c`（三种模式、设备重开、命名设备切换）与 `core_app_voice.c` 语音泵；`editor` 的 `editor_audio_sink.c`；`engine_demo` 的 bus 与流。
+  - 测试：20 余个 `test_audio*`（含 `test_audio_realtime_contract`），以及真机 lane `test_core_app_audio_device`、`_named_device`、`_voice_device`（无设备时以 77 跳过）。
+- **仍缺：**
+  - 扩展事件、音乐、HRTF、DSP 链没有生产调用者：`core_app` 仍用 `audio_play_3d_source`（`core_app_audio.c:419`），拾取声只发 PLAY_3D、不跟随用户移动。
+  - 没有任何听测结论，没有真实麦克风/扬声器验证（`audio_extended.md:16`、`:386`）；arm64 只有 QEMU 证据（`:453`）。
+  - 语音编码只有 IMA ADPCM（BRV2），没有 Opus；多声道 AEC 与立体声参考未做（`audio_extended.md:211`、`:223`）。
+  - 对端混音器未接入应用，`core_app` 没有客户端模式（`core_app_integration.md:1776`）。
+  - 音频资产管线：未核实。
 
 ### 11. 资产 / 热重载
 
-- **Break 现状：已具基础。** `engine/src/asset/` 的 asset、hotreload、vfs 在 [`docs/Architecture_Overview.md`](../Architecture_Overview.md#L133-L135) 列出；平台 filewatch 与 shader/资源热重载方向见 [`docs/Architecture_Overview.md`](../Architecture_Overview.md#L428-L436)、[`docs/Architecture_Overview.md`](../Architecture_Overview.md#L204-L217)。
-- **外部证据：** CryENGINE 有 CGF/MeshCompiler 和资源编译器目录，见 [`docs/CryENGINE_Architecture.md`](../CryENGINE_Architecture.md#L47-L67)；BW191 有 res、doc_watcher、内容工具，见 [`docs/BW191_Architecture.md`](../BW191_Architecture.md#L110-L123)、[`docs/BW191_Architecture.md`](../BW191_Architecture.md#L175-L190)；Unreal AssetRegistry/Cook/Pak/IoStore/DDC 见 [`docs/ue5.8.3/README.md`](../ue5.8.3/README.md#L36-L37)。
-- **缺口、影响与后续：** Break 缺完整导入器、依赖图、派生数据缓存、cook/package、版本化资产格式和编辑器 round-trip。后续建议从 VFS/asset identity/异步 IO 契约开始，随后建设 importer、缓存、打包和热重载失效策略；当前不能把 filewatch 视为完整资产管线。
+- **Break 现状：正式 runtime。**
+  - `engine` 内：`asset.c`、`async_loader.c`、`decode_pipeline.c`、`hotreload.c`、`vfs.c`、`mipmap_stream.c`（`CMakeLists.txt:1194-1199`），提供 VFS 目录/PAK 挂载与安全校验、异步加载、mip 流式、多平台文件监视。
+  - `runtime_core` 内：`asset_graph`（依赖图、加载顺序、环与缺失检测、失效传播）、`scene_manifest_graph`、staged reload（失败保留旧版本）、依赖驱动 reload。
+  - 编辑器：场景、shader、图片/纹理、场景纹理热重载。
+  - 工具：`packer`/`verify_pak` 对打不开的目录、列举失败、无法分类的条目与大小查询失败都直接报错中止（fail-closed），4GiB 上限有动态测试（`docs/testing/resource_tools_pal.md`）。
+  - 测试 `test_vfs`、`test_async_loader`、`test_hotreload`、`test_asset_graph`、`test_scene_manifest_graph`、`test_runtime_reload_deps`、`test_editor_scene_deps`、`test_packer_roundtrip`、`test_pak_tools_fail_closed`。
+- **仍缺：**
+  - 完整导入器、派生数据缓存（DDC）、cook/package 流水线（`runtime_asset_streaming.md:316`）。
+  - 跨设备依赖图、异步 GPU 上传、render-scene/SCENE_NODES 所有权、remote load/save（`editor_hot_reload.md:16`）。
+  - 材质参数编辑；实体与材质之间没有数据关联（`editor_hot_reload.md:123`、`:136`）。
+  - `core_app` 没有资产热重载协调器，依赖图只用于关卡加载校验。
+  - 签名包与分布式资产缓存（`runtime_asset_streaming.md:14`）。
+  - Windows/macOS 实机验证。
 
 ### 12. 编辑器
 
-- **Break 现状：产品级未实现。** `framework/` 与 demo/工具提供应用骨架，但 [`docs/Architecture_Overview.md`](../Architecture_Overview.md#L542-L548) 仍将编辑器/设计工具列为待创建文档，当前状态没有正式 level/content editor runtime 证据。
-- **外部证据：** CryENGINE Sandbox/工具集在参考资料中仅以目录和架构定位出现；BW191 有 content tools reference、运行工具和 FantasyDemo；Unreal UnrealEd/LevelEditor/ContentBrowser/事务见 [`docs/ue5.8.3/README.md`](../ue5.8.3/README.md#L38)。具体编辑器能力、可扩展 API 和版本：CryENGINE/BW191 **资料不足**（仅有仓库概览）。
-- **缺口、影响与后续：** Break 缺场景编辑、属性检查、资源浏览、撤销/事务、PIE/预览、工具插件和内容验证。后续建议以资产/场景 round-trip 为第一阶段验收，不应先做孤立 UI 外壳。
-- **2026-10-30 补充：** 场景编辑器已作为可选目标交付（`break_editor` + `editor`）：文档模型与撤销/重做、BSCN 场景存取、组件注册表、outliner/inspector、3D viewport + gizmo + 相机聚焦、asset browser 与热加载、profiler/network/render 诊断面板、Lua console（带指令与 64 MiB 内存预算）、命令面板、I18N 与 CLion 风格主题，见 [`docs/design/editor_phase1.md`](../design/editor_phase1.md) 及 `docs/design/editor_*.md`。仍缺：PIE、多选、插件系统、场景保真渲染。
+- **Break 现状：正式 runtime。**
+  - `break_editor` 库与 `editor` 可执行文件（`CMakeLists.txt:2037`、`:2477-2541`）。
+  - 编辑能力：文档模型与撤销/重做、BSCN 存取、组件注册表、outliner/inspector、多选、3D viewport + gizmo + 相机聚焦、asset browser 与热加载。
+  - 面板：profiler、network、render、audio、flow；Lua console（指令与 64 MiB 内存预算）；命令面板。
+  - 其他：remote session（TLS + PSK、每客户端撤销 UNDO_OWN）、插件（面板/按钮/输入框/组件类型，`BREAK_EDITOR_PLUGINS`）、I18N、CLion 风格主题与字体。
+  - 测试：27 项，包括 `test_editor_shell`、`test_editor_plugin_load`、`test_break_editor_target_contract`。
+- **仍缺：**
+  - PIE：F5–F8 只在当前进程内运行并回滚，不在独立 `core_app` 进程运行场景（`docs/Implementation_Status.md` 约 12791 行）。
+  - 场景保真渲染：视口只画代理立方体，没有材质预览（`editor_viewport.md:57`、`:174`）。
+  - Inspector 的整数、枚举、字符串字段（`editor_phase1.md:137`）；文件对话框与菜单栏（`:131`）；真正的线框光栅（`editor_viewport.md:208`）。
+  - crash/trace 查看器：编辑器源码中没有。
+  - render debugger 的帧捕获、逐 draw 检查、纹理查看器（`editor_render_debugger.md:9`）。
+  - remote 的 WAN、权限、冲突合并、客户端选择保存路径（`editor_remote.md:157-164`）。
+  - Windows/macOS 实机运行（`editor_hot_reload.md:101`、`:119`）；Windows MSVC 只有构建与部分测试证据。
 
 ### 13. 诊断 / 远程调试
 
-- **Break 现状：已具基础 / 正式 runtime（局部）。** Core 包含 log、profiler、assert；架构文档记载 profiler provenance/chrome trace sidecar（[`docs/Architecture_Overview.md`](../Architecture_Overview.md#L270-L272)），Implementation Status 还记录 sanitizer、CTest 和各后端证据边界。远程调试协议与统一 Insights 类工具未见正式 runtime 证据。
-- **外部证据：** CrySystem 有 CVar、调试/性能分析概览，见 [`docs/CryENGINE_Architecture.md`](../CryENGINE_Architecture.md#L215-L223)；BW191 有 watcher、message_logger、运维工具，见 [`docs/BW191_Architecture.md`](../BW191_Architecture.md#L70-L79)；Unreal Trace/Insights/Stats/Automation 与远程控制见 [`docs/ue5.8.3/README.md`](../ue5.8.3/README.md#L39-L47)。跨引擎远程协议的部署细节：**资料不足**。
-- **缺口、影响与后续：** Break 缺统一 trace schema、远程 console/inspector、线上采集权限和跨线程/网络关联 ID。后续建议先统一事件、时间戳、线程和 provenance schema，再提供本地导出与受控远程通道。
-- **2026-10-30 补充（阶段 1 之后的交付）：** 编辑器 remote session（TLS + PSK 认证、服务端关闭与认证 deadline、network 面板含会话计数与 `rate_limited`）、render debugger 面板、profiler 面板已交付，见 [`docs/design/editor_remote.md`](../design/editor_remote.md)、[`docs/design/editor_render_debugger.md`](../design/editor_render_debugger.md)。仍缺：统一 trace schema、跨线程/网络关联 ID、生产部署的远程通道。
+- **Break 现状：正式 runtime（Lua 调试器为 focused/test-only）。**
+  - `engine` 内：`profiler.c`（Chrome trace）、`trace_core_app`、`trace_merge`（多进程合并与时钟对齐）、`clock_offset`（NTP 式估计，`core_app` 网络传输实际使用）、`trace_schema.h`（`break.trace` v1）、任务图 trace 导出。
+  - `runtime_core` 内：`runtime_profiler` 的关联事件与 flow 导出；`runtime_metrics` 的计数器/仪表、历史、阈值告警、边沿检测、持久化。`runtime_metrics_push_http` 提供 HTTP 推送，依赖 `break_http`。
+  - 编辑器：profiler、render、network 面板，remote session（TLS/AUTH-v2、keyring 热重载与吊销、关联 ID、远程 Lua 求值）。
+  - `break_lua_debug`（断点、单步、调用栈、局部变量）只被测试链接。
+  - 测试 `test_profiler`、`test_clock_offset`、`test_trace_merge*`、`test_task_trace`、`test_runtime_metrics*`、`test_break_lua_debug`、`fuzz_editor_remote_smoke`。
+- **仍缺：**
+  - 生产部署的远程通道：WAN、多客户端管理、逐设备密钥分发/HSM（`editor_remote.md` §9）。
+  - 指标采集服务端与告警订阅者：客户端推送已实现，服务端不在范围。
+  - Lua 远程调试协议：设计上明确不做（`lua_debug_binding.md:23`）；`break_lua_debug` 也没有接入编辑器。
+  - 线上采集的权限模型；关联 ID 尚未贯穿 session/replication 的全部路径。
 
 ### 14. 崩溃上传
 
-- **Break 现状：产品级未实现。** 当前证据覆盖 assert/log/profiler、ASan/UBSan/TSan 与测试日志，但没有崩溃捕获、minidump、符号服务器、脱敏或上传服务的正式 runtime 证据。
-- **外部证据：** Unreal 诊断章节包含崩溃相关方向，见 [`docs/ue5.8.3/README.md`](../ue5.8.3/README.md#L39-L40)；CryENGINE/BW191 的崩溃收集、上传、保留和隐私策略：**资料不足**。
-- **缺口、影响与后续：** 缺口会使现场崩溃难以归因，也无法形成版本/平台/符号关联。后续建议先实现本地 crash envelope、线程/构建/GPU provenance 和符号化，再独立设计上传、重试、脱敏、限流与删除政策；不应把测试 sanitizer 报告称为崩溃上传能力。
-- **2026-10-30 补充：** 客户端半侧已交付（`break_crash`：async-signal-safe 捕获、`break-crash-v1` 记录、有界 spool、脱敏、调用方提供的上传回调与重试策略），见 [`docs/design/crash_reporting.md`](../design/crash_reporting.md)。仍缺：真实上传传输、服务端符号化、聚类与回归统计。
+- **Break 现状：本地捕获为正式 runtime（`core_app`，Linux）；上传与服务端为 focused/test-only。**
+  - `break_crash`（`BREAK_ENABLE_CRASH` 默认 ON）提供 async-signal-safe 捕获、`break-crash-v1` 记录、有界 spool、脱敏、上传回调与重试。`core_app` 经 `core_app_diagnostics` 链接，由 `--crash-context DIR` 开启。
+  - 服务端库：`break_crash_symbolize`（ELF + Mach-O，仅 `UNIX AND NOT APPLE`）、`break_crash_cluster`（聚类与回归统计）、`break_crash_upload_http`。
+  - 参考服务与工具 `break_crash_server`、`break_crash_report` 只在 `ENGINE_BUILD_TESTS` 块内构建。
+  - 测试：`test_break_crash`（37 例）、`_symbolize`（45 例）、`_cluster`（26 例）、`_upload_http`（8 例）、`_e2e`（11 个场景）、`test_core_app_diagnostics`（`crash_symbolization.md:131`）。
+- **仍缺：**
+  - 没有发布二进制会真的上传：`core_app` 不链接也不调用 `break_crash_upload_http`（`crash_reporting.md:279`；`crash_symbolization.md:143`）。
+  - 生产服务：认证上传者、按客户端限速、记录存储与保留、仪表板、告警（`crash_symbolization.md:141`）。
+  - 格式与平台：没有 minidump/PE（`crash_reporting.md:226`）；Windows SEH/VEH 是 stub（`:228`）；没有 DWARF CFI（`crash_symbolization.md:140`）；没有验证 macOS 客户端生成的真实崩溃记录（`:139`）。
 
 ### 15. 在线更新
 
-- **Break 现状：产品级未实现。** `docs/Implementation_Status.md` 明确将 online update 列为未实现边界（例如网络/session 与 ECS 集成限制，见 [`docs/Implementation_Status.md`](../Implementation_Status.md#L30-L38)、[`docs/Implementation_Status.md`](../Implementation_Status.md#L46-L48)）；未发现正式 patch/manifest/回滚服务链路。
-- **外部证据：** Unreal 的 BuildGraph/UAT、Cook/Package/IoStore 可作为构建和分发相关参考，见 [`docs/ue5.8.3/README.md`](../ue5.8.3/README.md#L35-L37)，但不自动证明在线更新；CryENGINE/BW191 的在线更新协议、签名和回滚：**资料不足**。
-- **缺口、影响与后续：** 缺 manifest、差分包、签名验证、原子切换、失败回滚、版本兼容和 CDN/服务端运维。后续建议先定义内容版本与兼容矩阵，再实现离线可重复 apply/rollback，最后接在线服务；不得由 asset hot reload 推断为在线更新。
-- **2026-10-30 补充：** 客户端离线机制已交付（`break_update`：签名 manifest、内容寻址分块、断点续传、A/B 槽、原子激活、确认启动与回滚、渠道策略、灰度分桶客户端半侧），见 [`docs/design/update_client.md`](../design/update_client.md)。仍缺：真实 HTTP/TLS 传输、更新服务端、离线签名工具与密钥生命周期。
+- **Break 现状：focused/test-only（没有生产使用方）。**
+  - `break_update`（签名 manifest、内容寻址分块、断点续传、A/B 槽、原子激活、确认启动与回滚、渠道与灰度）与 `break_http`（HTTP/TLS、SPKI 钉扎、CRL、CONNECT 代理 Basic/Digest、OCSP stapling）均受 `BREAK_ENABLE_CRYPTO` 门控。
+  - 离线签名工具 `break_manifest_tool`、`break_manifest_verify`（POSIX）；参考服务 `break_update_server` 只在测试块内。
+  - 测试：`test_break_update`（21 例）、`_client`（44 例）、`test_break_http`（72 例）、`test_break_update_e2e`、`test_break_manifest_tool`。
+- **仍缺：**
+  - 应用接线：没有任何生产目标链接 `break_update`/`break_http`，没有发布二进制会下载更新（`update_transport.md:62`；`update_client.md:351` 的目标契约钉住了这一点）。
+  - 签名密钥的保管、轮换、吊销与发布流水线（`update_client.md:346`）。
+  - 生产更新服务、CDN、访问控制（`update_client.md:315`；`update_transport.md:57`）；HTTP/2、主动 OCSP、https 代理（`update_transport.md:134`）。
+  - 本地 state 文件没有 MAC（`security_threat_model.md:137`）。
+  - Windows/macOS 客户端未实现（`update_client.md:129`）。
+  - 二进制差分包：未核实。
 
 ### 16. 安全 / 反作弊
 
-- **Break 现状：产品级未实现。** Session 有 envelope 校验、长度/版本/序列检查；fragment checksum 是完整性校验而非加密认证，Implementation Status 明确将 cryptographic authentication、security integration 列为未实现边界（[`docs/Implementation_Status.md`](../Implementation_Status.md#L36-L38)、[`docs/Implementation_Status.md`](../Implementation_Status.md#L46-L48)）。
-- **外部证据：** 现有 CryENGINE、BW191、UE5.8.3 参考资料未提供足以核验的完整反作弊、密钥生命周期、服务器权威安全模型或发行安全方案：**资料不足**。
-- **缺口、影响与后续：** Break 缺认证/授权、密钥轮换、传输和存储保护、反篡改、服务器权威校验、审计与隐私边界。后续建议先做 threat model 与 trust boundary，再定义加密认证、重放防护、权限和审计；不能把 magic/length/checksum 校验升级为安全能力。
-- **2026-10-30 补充：** 已交付：威胁模型（[`docs/design/security_threat_model.md`](../design/security_threat_model.md)）、`break_crypto`（OpenSSL EVP 封装，零自造密码学）、TLS 传输与 mTLS、CHALLENGE/AUTH-v2 HMAC 会话认证、握手级重放论证、admission 限速、每连接消息/字节限速（`break_session_manager_set_message_rate`，默认关闭）、应用消息防重放窗口库（`break_replay_window`，流式传输上已决定不接入：重连重放已被握手 nonce 阻断，连接内由严格递增序号阻断；留给将来的数据报 / 逐消息 AEAD 通道，采用 epoch+64 位计数方案，见 [`docs/design/transport_security.md`](../design/transport_security.md) §3 的 2026-10-30 决策）。仍缺：服务器权威实现、客户端反篡改（仅成本模型文档）、凭证 provisioning/轮换/吊销。
+- **Break 现状：传输安全为正式 runtime（随网络选项构建，CI 未执行）；服务器权威与客户端反篡改为 focused/test-only。**
+  - 威胁模型见 `docs/design/security_threat_model.md`。
+  - `break_crypto` 是 OpenSSL EVP 封装，不自造密码学。
+  - `break_net` 内的安全部件：TLS 与 mTLS、CHALLENGE/AUTH-v2 HMAC、`break_keyring`（重载、轮换、吊销）、`break_enroll` 注册、admission 与每连接消息/字节限速、身份限速；`break_replay_window` 被 `break_authority`、`break_cell_link`、`break_net_quic`、`break_online` 使用。
+  - `break_authority`：服务端权威输入校验库。`break_integrity`：客户端完整性检查库。两者都只被测试链接。
+  - 测试：`test_break_crypto`（20 例）、`test_break_net_tls`（10 例）、`test_break_session`（53 例）、`test_break_keyring`（9 例）、`test_break_enroll`、`test_break_authority`（14 例）、`test_break_integrity`（8 例）。
+- **仍缺：**
+  - 服务器权威产品：没有服务端产品、网络前端和持久化，未接到 `break_session`（`server_authority.md:3`、`:55`）。
+  - 客户端反篡改：没有任何目标链接 `break_integrity`，Windows/macOS 未实现（`client_integrity.md:39-40`）。
+  - 凭证：硬件证明、托管/HSM、分布式吊销、Windows 权限保证、生产/WAN 验证（`transport_security.md:185`）；Windows 原生客户端 NOT RUN（`security_threat_model.md:216`）。
+  - 战斗裁决：命中检测、生命扣减、死亡和客户端伤害裁决都未交付；`break_kernel` 只输出开火意图（`items_weapons.md:7`）。
 
 ### 17. 大世界 / 流式
 
-- **Break 现状：focused/test-only；产品级未实现。** `break_aoi.*` 有空间网格、Witness、owner/dormant/relevancy、hysteresis 和确定性 enter/stay/leave；`break_replication.*` 有 Real/Ghost 与带宽预算，但 focused sources 不在正式 `engine` static library，且 distributed Cell service、timeout/eviction、正式 session integration 未实现。证据见 [`docs/Architecture_Overview.md`](../Architecture_Overview.md#L482-L506)。
-- **外部证据：** BW191 的 CellApp 分区、chunk portal 和分布式空间是直接可见的参考，见 [`docs/BW191_Architecture.md`](../BW191_Architecture.md#L52-L107)、[`docs/BW191_Architecture.md`](../BW191_Architecture.md#L110-L123)； CryENGINE sector/场景管理见 [`docs/CryENGINE_Architecture.md`](../CryENGINE_Architecture.md#L47-L67)；Unreal World Partition/LevelStreaming/DataLayer 见 [`docs/ue5.8.3/README.md`](../ue5.8.3/README.md#L20-L21)。具体容量、迁移和线上 SLA：**资料不足**。
-- **缺口、影响与后续：** Break 缺世界分区服务、持久化、跨分区 authority handoff、流式 IO/优先级、客户端预测/回滚和大世界工具链。后续建议先把 AoI 与正式网络/session 接上，再定义 cell ownership、迁移事务、持久化和可观测性；当前 AoI 不能称为完整大世界系统。
+- **Break 现状：客户端流式为正式 runtime；分区与交接为 focused（库与测试，没有服务端产品）。**
+  - `world_stream*` 在 `engine` 内：64 m 块驻留与卸载、任务系统写回、VFS `tile_<x>_<z>.bin` 加载。
+  - `break_replication_core` 提供 `break_aoi`（空间网格、Witness、owner/dormant/relevancy、滞回）、`break_replication`（Real/Ghost、带宽预算、分片编解码与重组池超时/驱逐）、`break_cell_partition` 与 `break_cell_handoff`（含按负载拆分/合并）；`break_cell_link`（`BREAK_ENABLE_CRYPTO`）负责跨进程交接传输。
+  - 这些库经 `break_net` 与 `break_online` 在网络选项开启时进入 `core_app`。
+  - 测试 `test_world_stream_job`、`test_world_stream_world`、`test_break_cell_handoff`、`test_break_replication_fragment`、`test_break_replication_session`、`test_core_app_network_world_prediction_interest`。
+- **仍缺：**
+  - 分布式 Cell 服务与世界持久化：只有库与进程内/本机测试，没有服务端部署（`runtime_network.md:19`）。
+  - 接收方 inbound 应用到 simulation、共享 live World、预测回滚（`runtime_network.md:473`）。
+  - 完整资产链（`ecs_snapshot_replication_aoi.md:283`）。
+  - `core_app` 的兴趣裁剪默认不裁剪固定诊断对象，需要 `--level-user-interest-radius`（`runtime_world_aoi_integration.md:245`）；`break_aoi` 网格未接入 `core_app`。
+  - 流式 IO 优先级与大世界工具链。
 
 ## 与 Break 的比较边界
 
 1. **比较的是能力边界，不是代码量。** CryENGINE/BW191 的架构文档是仓库内参考资料，Unreal 资料是 UE5.8.3 源码抽取导航；它们不能证明所有发行版、平台或线上服务能力。
-2. **局部 API 不等于产品能力。** Break 的 ECS/replication/AoI/fragment 与 Snowflake adapter 有明确 focused 证据，但 source/target 边界仍决定其不是正式 runtime；同理 RHI contract test 不等于所有后端 feature parity。
-3. **文档、编译、focused、runtime 分开。** `docs/Architecture_Overview.md` 的架构定位、源码存在、编译成功、headless/focused 测试、native-surface/GPU runtime 和 benchmark-comparable 是不同证据等级，不能互换。
-4. **外部未知不补齐。** 对 CryENGINE、BW191、Unreal 未在现有参考资料中直接确认的模块、版本、平台、服务或安全性质，保持“资料不足”；本文件不根据产品声誉或名称推断实现。
-5. **范围限制。** 本阶段只创建缺口文档；不改变源码、CMake、测试或其他文档，也不把后续建议写成当前交付。
+2. **局部 API 不等于产品能力。** 一个库有 API 和测试，不等于有生产使用方；“跨模块的共同边界”列出了已交付但未被生产目标使用的库。
+3. **证据分级。** 架构定位、源码存在、编译成功、headless/focused 测试、真实设备运行和可比基准是不同等级，不能互换。软件渲染 lane 的像素结果不等于真 GPU 证据，CI 中 UNAVAILABLE 的 lane 不算通过。
+4. **外部未知不补齐。** 现有参考资料没有直接确认的外部模块、版本、平台、服务或安全性质，保持“资料不足”。
+5. **范围。** 2026-12-06 的改写只改本文件，不改源码、CMake 或测试；“仍缺”是待立项清单，不是交付承诺。
 
 ## 来源与限制
 
-- Break 状态主来源：[`docs/Implementation_Status.md`](../Implementation_Status.md)、[`docs/Architecture_Overview.md`](../Architecture_Overview.md)。实现级追踪优先使用这两份文档中列出的源码路径、target 条件和测试结果。
+- Break 状态主来源：2026-12-06 起为源码路径、`engine/CMakeLists.txt` 的目标与链接行、CTest 注册的测试名和 `docs/design/*.md`；[`docs/Implementation_Status.md`](../Implementation_Status.md) 与 [`docs/Architecture_Overview.md`](../Architecture_Overview.md) 作为交付日志参考，其中部分早期表述（例如编辑器“待创建”）已过时。
 - CryENGINE 参考：[`docs/CryENGINE_Architecture.md`](../CryENGINE_Architecture.md)。该文件描述 CryENGINE v3.1.2 的仓库结构与模块概览，不是本阶段重新核验的完整源码审计。
 - BW191 参考：[`docs/BW191_Architecture.md`](../BW191_Architecture.md)。该文件描述客户端、服务端 Cell/BaseApp、工具与脚本概览，不足以证明每个产品模块的运行时细节。
 - Unreal 参考入口：[`docs/ue5.8.3/README.md`](../ue5.8.3/README.md)，并链接到本目录的 `design/01~32`、`appendix/` 和 `PROGRESS.md`。README 明确列出抽取器覆盖范围和第三方/平台闭源限制。
-- Inventory 限制：本次读取时仓库没有三份阶段 inventory 文件；因此不能宣称已完成对三份 inventory 的逐项交叉复核。后续若 inventory 补入，应按本文 17 节顺序复核状态、来源链接和“资料不足”标记。
-- 覆盖统计：17/17 模块已逐节覆盖；每节均包含 Break 状态、外部证据边界、影响和后续建议。正式 runtime、focused/test-only、产品级未实现和资料不足均有明确使用场景；外部引擎未核验的细节不作推测。
+- Inventory 限制：阶段 1 写作时仓库没有三份 inventory 文件；它们现已存在于本目录，但外部证据部分在 2026-12-06 改写中没有重新逐项交叉复核。
+- 覆盖统计：17/17 模块已逐节覆盖。当前状态一节每节包含 Break 现状与仍缺；外部证据、影响和建议见附录原文。正式 runtime、focused/test-only、产品级未实现和资料不足均有明确使用场景；外部引擎未核验的细节不作推测。
 
 ## 补充证据修订（2026-10-22）
 
@@ -1333,3 +1473,123 @@ Tasks 1–10 已交付独立 mTLS 单写者目录、四消息协议、POSIX conf
 6. **Windows 强持久化服务端**：Windows rename-after-unknown、fsync/锁与断电语义仍未实现或验收；规划中的 Windows 原生客户端证据也不能替代该服务端能力。
 
 本项不表示更大的跨实例 World、权威模拟、物理预测或高可用引擎已经完成。默认关闭时既有单实例、本地共享目录、设备 TLS+AUTH v2、World 与槽迁移保持兼容；最终本地矩阵和未执行平台的准确边界分别见 `docs/Implementation_Status.md`、`docs/testing/cross_platform_matrix.md` 同日记录。
+
+## 附录：阶段 1 原始判断（2026-10，已过时）
+
+以下是 2026-10 阶段 1 的原文，保留作历史记录。其中多数“Break 现状”和“缺口”已被后续交付推翻，当前状态以前文“17 个模块”一节为准；各节的“外部证据”仍是本文对外部引擎的唯一引用来源。原文第 5 条“本阶段只创建缺口文档”指当时的阶段 1。
+
+
+### 原 1. 模块系统
+
+- **Break 现状：已具基础 / 正式 runtime。** `docs/Architecture_Overview.md` 描述 `engine/`、`framework/`、`empty/` 的分层；`framework/interface/` 与 `framework/common/` 提供 `RuntimeModuleInterface`、`BaseApplication` 的 Init/Tick/DeInit 生命周期。架构还明确目录隔离、头文件接口和 CMake 单后端链接边界。
+- **外部证据：** CryENGINE 的模块化 DLL 由 [`docs/CryENGINE_Architecture.md`](../CryENGINE_Architecture.md#L24) 直接记载；BW191 的客户端/服务端独立进程由 [`docs/BW191_Architecture.md`](../BW191_Architecture.md#L52) 记载；Unreal 的 `FModuleManager`/插件加载见 [`docs/ue5.8.3/README.md`](../ue5.8.3/README.md#L34) 和第 24、25 章。具体版本级模块热替换、卸载保证和部署策略：**资料不足**。
+- **缺口、影响与后续：** Break 没有被证据覆盖的统一插件目录、模块依赖解析、运行时热卸载/热替换和产品发行打包闭环。后续阶段建议先定义模块 manifest、依赖拓扑、加载相位和失败回滚，再连接 framework 与 editor/tooling。
+
+### 原 2. ECS / 实体
+
+- **Break 现状：已具基础；focused/test-only。** `engine/src/ecs/` 有 ECS；`world_snapshot.*`、`world_delta.*`、`replication_schema.*` 的 snapshot、delta、schema 和 generation 证据见 [`docs/Implementation_Status.md`](../Implementation_Status.md#L32) 与 [`docs/Architecture_Overview.md`](../Architecture_Overview.md#L482)。这些 snapshot/schema/delta/AoI/replication focused sources 当前直接编入测试 target，不在正式 `engine` static library。
+- **外部证据：** CryENGINE 的 `CryEntitySystem` 组件实体见 [`docs/CryENGINE_Architecture.md`](../CryENGINE_Architecture.md#L139)；BW191 的 entity manager/type 和 BaseApp 实体见 [`docs/BW191_Architecture.md`](../BW191_Architecture.md#L39)；Unreal 的 UObject/Actor/组件见 [`docs/ue5.8.3/README.md`](../ue5.8.3/README.md#L19)。跨引擎 ECS 数据布局、反射和迁移细节：**资料不足**。
+- **缺口、影响与后续：** Break 缺正式 runtime 的实体世界接入、schema negotiation、持久化/编辑器反射和 logic-facing API。后续阶段建议把 focused sources 纳入受控 runtime target，补实体生命周期、组件注册 ABI、序列化版本和真实 session/replication 链路。
+
+### 原 3. 世界 / 场景
+
+- **Break 现状：已具基础。** [`docs/Architecture_Overview.md`](../Architecture_Overview.md#L133-L136) 将 ECS、Asset、Renderer 列为核心模块；RHI、相机、剔除、地形、水体和后处理在 renderer 目录中有架构定位。当前 snapshot/AoI 只证明确定性数据和可见性范围切片，不证明完整可编辑 world/scene runtime。
+- **外部证据：** CryENGINE 的 3D 场景、sector、地形、遮挡裁剪在 [`docs/CryENGINE_Architecture.md`](../CryENGINE_Architecture.md#L47)；BW191 的 chunk/cell 空间模型在 [`docs/BW191_Architecture.md`](../BW191_Architecture.md#L110)；Unreal 的 `UWorld`、Actor 和 World Partition 见 [`docs/ue5.8.3/README.md`](../ue5.8.3/README.md#L20-L21)。三者的完整场景编辑、保存和跨版本迁移闭环：**资料不足**。
+- **缺口、影响与后续：** Break 缺少被证实的场景资产编排、层级/关卡实例、世界保存与编辑器 round-trip。后续阶段建议先确定 world ownership、场景序列化格式、加载事务和运行时场景变更边界，再接流式系统。
+
+### 原 4. 任务
+
+- **Break 现状：已具基础 / 正式 runtime。** `engine/src/task/task.h` 定义 `TaskSystem`；架构文档说明 worker、外部提交和 `task_wait` 的线程约束（[`docs/Architecture_Overview.md`](../Architecture_Overview.md#L438-L440)）。
+- **外部证据：** Unreal 的 TaskGraph/UE Tasks 在 [`docs/ue5.8.3/README.md`](../ue5.8.3/README.md#L19) 和第 26 章有索引；CryENGINE、BW191 在当前参考资料中没有可核验的任务调度 API/调度策略：**资料不足**。
+- **缺口、影响与后续：** Break 尚无证据覆盖优先级、取消、跨帧 continuation、任务图可视化和产品级工作窃取调优。后续建议补 task ownership/cancellation、fence/continuation 契约，以及诊断导出；不得把现有线程池基础误报为完整作业系统。
+
+### 原 5. 线程 / 消息
+
+- **Break 现状：已具基础；网络消息为 focused/test-only。** Task worker 与主线程边界见 `engine/src/task/task.h`；Session/adapter 的消息 view/copy、队列和 close watermark 见 [`docs/Architecture_Overview.md`](../Architecture_Overview.md#L442-L480)。网络线程不直接访问 LogicThread、ECS、Lua、UI 或 RHI。
+- **外部证据：** Unreal 的线程、队列、消息、委托专题见 [`docs/ue5.8.3/README.md`](../ue5.8.3/README.md#L42-L47)；CryENGINE/BW191 的通用消息总线、跨进程事件和线程模型：**资料不足**。
+- **缺口、影响与后续：** Break 缺统一 engine-wide event bus、跨线程取消/背压策略和可观测的消息拓扑。后续建议制定消息所有权、序列化、队列容量、优先级与关停协议，并把 network/session 的局部队列接入统一诊断，而不是直接扩大共享状态。
+
+### 原 6. 网络
+
+- **Break 现状：focused/test-only。** `engine/src/network/break_net_{adapter,message,protocol}.{h,c}` 与 `break_net` 仅在 `ENGINE_BUILD_TESTS=ON && BREAK_ENABLE_SNOWFLAKE=ON` 时生成；真实 loopback 覆盖 inbound/outbound/close，Session 有 18-byte envelope，但 `engine_demo`/`dxx_break` 不链接它。证据见 [`docs/Implementation_Status.md`](../Implementation_Status.md#L50-L55)。
+- **外部证据：** CryENGINE 有 CryNetwork、RMI、同步、预测/回滚的仓库参考描述，见 [`docs/CryENGINE_Architecture.md`](../CryENGINE_Architecture.md#L147-L153)；BW191 有 LoginApp/BaseApp/CellApp、服务端连接和过滤器，见 [`docs/BW191_Architecture.md`](../BW191_Architecture.md#L52-L107)；Unreal NetDriver/Iris/复制见 [`docs/ue5.8.3/README.md`](../ue5.8.3/README.md#L27)。具体可靠性、部署规模和运营工具：**资料不足**。
+- **缺口、影响与后续：** Break 缺正式 socket/session 接线、认证后端、重连、预测/回滚、schema negotiation、超时/eviction scheduler、加密认证和服务端集群。后续建议先把 adapter 从 test-only 提升为显式 runtime 组件，再按认证、可靠传输、复制和服务端部署分阶段验收。
+
+### 原 7. UI / 输入
+
+- **Break 现状：正式 runtime（边界明确）。** `engine/src/ui/`、`engine/src/platform/` 提供 debug UI、字体、窗口、键鼠/手柄输入；2.0.0 起 Linux 仅使用 Wayland，另有 Win32、Cocoa 和输入能力（[`docs/Architecture_Overview.md`](../Architecture_Overview.md#L125-L142)、[`docs/Architecture_Overview.md`](../Architecture_Overview.md#L428-L436)）。
+- **外部证据：** CryInput/CryFont 见 [`docs/CryENGINE_Architecture.md`](../CryENGINE_Architecture.md#L163-L172)；BW191 的 GUI、输入和客户端脚本见 [`docs/BW191_Architecture.md`](../BW191_Architecture.md#L35-L50)；Unreal Slate/UMG/Input/IME 见 [`docs/ue5.8.3/README.md`](../ue5.8.3/README.md#L26)。完整 UI 编辑器、无障碍和输入重映射产品能力：**资料不足**。
+- **缺口、影响与后续：** Break 的证据集中在 debug/UI 与平台输入，不足以证明完整 retained-mode UI、复杂文本、焦点/无障碍、输入配置资产和 UI 编辑器。后续建议先抽离正式 UI runtime 与 debug UI 的边界，再补布局/文本/焦点/输入映射的可部署契约。
+
+### 原 8. 渲染 / RHI
+
+- **Break 现状：正式 runtime。** `engine/src/rhi/` 的 compile-time single backend 模型、Vulkan/Metal/D3D12/OpenGL/headless 边界和 capability contract 见 [`docs/Architecture_Overview.md`](../Architecture_Overview.md#L125-L135)、[`docs/Architecture_Overview.md`](../Architecture_Overview.md#L243-L295)。D3D12 仍有 MRT MSAA、cubemap FBO 等明确限制；Implementation Status 记录了 focused/WARP 和 GPU/runtime 证据及未实现项（[`docs/Implementation_Status.md`](../Implementation_Status.md#L57-L64)、[`docs/Implementation_Status.md`](../Implementation_Status.md#L107-L123)）。
+- **外部证据：** CryENGINE RenderDLL/D3D9/NULL 与后处理见 [`docs/CryENGINE_Architecture.md`](../CryENGINE_Architecture.md#L69-L87)；BW191 客户端渲染能力只有概览级说明；Unreal RHI、RenderCore/RDG、Renderer 和 shader/DDC 见 [`docs/ue5.8.3/README.md`](../ue5.8.3/README.md#L22-L25)。BW191 的后端细节与跨平台性能等级：**资料不足**。
+- **缺口、影响与后续：** Break 缺产品级渲染资产/shader 编译与缓存、完整 render graph、跨后端 feature parity、GPU crash recovery 和全平台 benchmark gate。后续建议优先收口后端能力矩阵、render-pass/资源生命周期和 shader pipeline cache，再扩展高级 renderer；不可将 headless 或 focused 像素测试等同于全部产品渲染能力。
+
+### 原 9. 物理
+
+- **Break 现状：已具基础；产品级未实现。** `engine/src/physics/` 在架构核心模块表中存在并声明刚体/角色控制方向（[`docs/Architecture_Overview.md`](../Architecture_Overview.md#L136-L139)），但当前状态文档没有足以证明完整 solver、车辆、布料、破坏和正式 logic 集成的统一 runtime 收据。
+- **外部证据：** CryPhysics 明确列出刚体、碰撞、角色、载具、布料、破坏，见 [`docs/CryENGINE_Architecture.md`](../CryENGINE_Architecture.md#L129-L137)；Unreal Chaos 见 [`docs/ue5.8.3/README.md`](../ue5.8.3/README.md#L28)；BW191 的物理源码绑定有概览记录，完整 solver 能力：**资料不足**。
+- **缺口、影响与后续：** Break 缺被验证的确定性/并行 solver、碰撞过滤、角色/车辆、布料破坏、回放和网络同步。后续建议先定义 physics world ownership、固定步长、查询/事件 API 和 snapshot 边界，再按功能增加 solver 与工具。
+
+### 原 10. 音频
+
+- **Break 现状：已具基础；产品级未实现。** `engine/src/audio/` 与 miniaudio 依赖在 [`docs/Architecture_Overview.md`](../Architecture_Overview.md#L139-L140)、[`docs/Architecture_Overview.md`](../Architecture_Overview.md#L221-L233) 可见；当前证据未证明完整 mixer、空间音频、资源热加载、音频线程和发行级设备恢复。
+- **外部证据：** CrySoundSystem 有音频播放/3D 音效概览，见 [`docs/CryENGINE_Architecture.md`](../CryENGINE_Architecture.md#L163-L172)；BW191 有 FantasyDemo 音频资源和 FMOD runtime 目录，见 [`docs/BW191_Architecture.md`](../BW191_Architecture.md#L22-L30)、[`docs/BW191_Architecture.md`](../BW191_Architecture.md#L159-L162)；Unreal AudioDevice/Mixer/MetaSound 见 [`docs/ue5.8.3/README.md`](../ue5.8.3/README.md#L30)。具体能力等级和混音拓扑：**资料不足**。
+- **缺口、影响与后续：** Break 缺音频资产管线、bus/mixer、3D attenuation、设备热插拔、录制/混音诊断和网络语音。后续建议先固化 audio thread/command ownership 与设备错误恢复，再接资源、空间化和工具。
+
+### 原 11. 资产 / 热重载
+
+- **Break 现状：已具基础。** `engine/src/asset/` 的 asset、hotreload、vfs 在 [`docs/Architecture_Overview.md`](../Architecture_Overview.md#L133-L135) 列出；平台 filewatch 与 shader/资源热重载方向见 [`docs/Architecture_Overview.md`](../Architecture_Overview.md#L428-L436)、[`docs/Architecture_Overview.md`](../Architecture_Overview.md#L204-L217)。
+- **外部证据：** CryENGINE 有 CGF/MeshCompiler 和资源编译器目录，见 [`docs/CryENGINE_Architecture.md`](../CryENGINE_Architecture.md#L47-L67)；BW191 有 res、doc_watcher、内容工具，见 [`docs/BW191_Architecture.md`](../BW191_Architecture.md#L110-L123)、[`docs/BW191_Architecture.md`](../BW191_Architecture.md#L175-L190)；Unreal AssetRegistry/Cook/Pak/IoStore/DDC 见 [`docs/ue5.8.3/README.md`](../ue5.8.3/README.md#L36-L37)。
+- **缺口、影响与后续：** Break 缺完整导入器、依赖图、派生数据缓存、cook/package、版本化资产格式和编辑器 round-trip。后续建议从 VFS/asset identity/异步 IO 契约开始，随后建设 importer、缓存、打包和热重载失效策略；当前不能把 filewatch 视为完整资产管线。
+
+### 原 12. 编辑器
+
+- **Break 现状：产品级未实现。** `framework/` 与 demo/工具提供应用骨架，但 [`docs/Architecture_Overview.md`](../Architecture_Overview.md#L542-L548) 仍将编辑器/设计工具列为待创建文档，当前状态没有正式 level/content editor runtime 证据。
+- **外部证据：** CryENGINE Sandbox/工具集在参考资料中仅以目录和架构定位出现；BW191 有 content tools reference、运行工具和 FantasyDemo；Unreal UnrealEd/LevelEditor/ContentBrowser/事务见 [`docs/ue5.8.3/README.md`](../ue5.8.3/README.md#L38)。具体编辑器能力、可扩展 API 和版本：CryENGINE/BW191 **资料不足**（仅有仓库概览）。
+- **缺口、影响与后续：** Break 缺场景编辑、属性检查、资源浏览、撤销/事务、PIE/预览、工具插件和内容验证。后续建议以资产/场景 round-trip 为第一阶段验收，不应先做孤立 UI 外壳。
+- **2026-10-30 补充：** 场景编辑器已作为可选目标交付（`break_editor` + `editor`）：文档模型与撤销/重做、BSCN 场景存取、组件注册表、outliner/inspector、3D viewport + gizmo + 相机聚焦、asset browser 与热加载、profiler/network/render 诊断面板、Lua console（带指令与 64 MiB 内存预算）、命令面板、I18N 与 CLion 风格主题，见 [`docs/design/editor_phase1.md`](../design/editor_phase1.md) 及 `docs/design/editor_*.md`。仍缺：PIE、多选、插件系统、场景保真渲染。
+
+### 原 13. 诊断 / 远程调试
+
+- **Break 现状：已具基础 / 正式 runtime（局部）。** Core 包含 log、profiler、assert；架构文档记载 profiler provenance/chrome trace sidecar（[`docs/Architecture_Overview.md`](../Architecture_Overview.md#L270-L272)），Implementation Status 还记录 sanitizer、CTest 和各后端证据边界。远程调试协议与统一 Insights 类工具未见正式 runtime 证据。
+- **外部证据：** CrySystem 有 CVar、调试/性能分析概览，见 [`docs/CryENGINE_Architecture.md`](../CryENGINE_Architecture.md#L215-L223)；BW191 有 watcher、message_logger、运维工具，见 [`docs/BW191_Architecture.md`](../BW191_Architecture.md#L70-L79)；Unreal Trace/Insights/Stats/Automation 与远程控制见 [`docs/ue5.8.3/README.md`](../ue5.8.3/README.md#L39-L47)。跨引擎远程协议的部署细节：**资料不足**。
+- **缺口、影响与后续：** Break 缺统一 trace schema、远程 console/inspector、线上采集权限和跨线程/网络关联 ID。后续建议先统一事件、时间戳、线程和 provenance schema，再提供本地导出与受控远程通道。
+- **2026-10-30 补充（阶段 1 之后的交付）：** 编辑器 remote session（TLS + PSK 认证、服务端关闭与认证 deadline、network 面板含会话计数与 `rate_limited`）、render debugger 面板、profiler 面板已交付，见 [`docs/design/editor_remote.md`](../design/editor_remote.md)、[`docs/design/editor_render_debugger.md`](../design/editor_render_debugger.md)。仍缺：统一 trace schema、跨线程/网络关联 ID、生产部署的远程通道。
+
+### 原 14. 崩溃上传
+
+- **Break 现状：产品级未实现。** 当前证据覆盖 assert/log/profiler、ASan/UBSan/TSan 与测试日志，但没有崩溃捕获、minidump、符号服务器、脱敏或上传服务的正式 runtime 证据。
+- **外部证据：** Unreal 诊断章节包含崩溃相关方向，见 [`docs/ue5.8.3/README.md`](../ue5.8.3/README.md#L39-L40)；CryENGINE/BW191 的崩溃收集、上传、保留和隐私策略：**资料不足**。
+- **缺口、影响与后续：** 缺口会使现场崩溃难以归因，也无法形成版本/平台/符号关联。后续建议先实现本地 crash envelope、线程/构建/GPU provenance 和符号化，再独立设计上传、重试、脱敏、限流与删除政策；不应把测试 sanitizer 报告称为崩溃上传能力。
+- **2026-10-30 补充：** 客户端半侧已交付（`break_crash`：async-signal-safe 捕获、`break-crash-v1` 记录、有界 spool、脱敏、调用方提供的上传回调与重试策略），见 [`docs/design/crash_reporting.md`](../design/crash_reporting.md)。仍缺：真实上传传输、服务端符号化、聚类与回归统计。
+
+### 原 15. 在线更新
+
+- **Break 现状：产品级未实现。** `docs/Implementation_Status.md` 明确将 online update 列为未实现边界（例如网络/session 与 ECS 集成限制，见 [`docs/Implementation_Status.md`](../Implementation_Status.md#L30-L38)、[`docs/Implementation_Status.md`](../Implementation_Status.md#L46-L48)）；未发现正式 patch/manifest/回滚服务链路。
+- **外部证据：** Unreal 的 BuildGraph/UAT、Cook/Package/IoStore 可作为构建和分发相关参考，见 [`docs/ue5.8.3/README.md`](../ue5.8.3/README.md#L35-L37)，但不自动证明在线更新；CryENGINE/BW191 的在线更新协议、签名和回滚：**资料不足**。
+- **缺口、影响与后续：** 缺 manifest、差分包、签名验证、原子切换、失败回滚、版本兼容和 CDN/服务端运维。后续建议先定义内容版本与兼容矩阵，再实现离线可重复 apply/rollback，最后接在线服务；不得由 asset hot reload 推断为在线更新。
+- **2026-10-30 补充：** 客户端离线机制已交付（`break_update`：签名 manifest、内容寻址分块、断点续传、A/B 槽、原子激活、确认启动与回滚、渠道策略、灰度分桶客户端半侧），见 [`docs/design/update_client.md`](../design/update_client.md)。仍缺：真实 HTTP/TLS 传输、更新服务端、离线签名工具与密钥生命周期。
+
+### 原 16. 安全 / 反作弊
+
+- **Break 现状：产品级未实现。** Session 有 envelope 校验、长度/版本/序列检查；fragment checksum 是完整性校验而非加密认证，Implementation Status 明确将 cryptographic authentication、security integration 列为未实现边界（[`docs/Implementation_Status.md`](../Implementation_Status.md#L36-L38)、[`docs/Implementation_Status.md`](../Implementation_Status.md#L46-L48)）。
+- **外部证据：** 现有 CryENGINE、BW191、UE5.8.3 参考资料未提供足以核验的完整反作弊、密钥生命周期、服务器权威安全模型或发行安全方案：**资料不足**。
+- **缺口、影响与后续：** Break 缺认证/授权、密钥轮换、传输和存储保护、反篡改、服务器权威校验、审计与隐私边界。后续建议先做 threat model 与 trust boundary，再定义加密认证、重放防护、权限和审计；不能把 magic/length/checksum 校验升级为安全能力。
+- **2026-10-30 补充：** 已交付：威胁模型（[`docs/design/security_threat_model.md`](../design/security_threat_model.md)）、`break_crypto`（OpenSSL EVP 封装，零自造密码学）、TLS 传输与 mTLS、CHALLENGE/AUTH-v2 HMAC 会话认证、握手级重放论证、admission 限速、每连接消息/字节限速（`break_session_manager_set_message_rate`，默认关闭）、应用消息防重放窗口库（`break_replay_window`，流式传输上已决定不接入：重连重放已被握手 nonce 阻断，连接内由严格递增序号阻断；留给将来的数据报 / 逐消息 AEAD 通道，采用 epoch+64 位计数方案，见 [`docs/design/transport_security.md`](../design/transport_security.md) §3 的 2026-10-30 决策）。仍缺：服务器权威实现、客户端反篡改（仅成本模型文档）、凭证 provisioning/轮换/吊销。
+
+### 原 17. 大世界 / 流式
+
+- **Break 现状：focused/test-only；产品级未实现。** `break_aoi.*` 有空间网格、Witness、owner/dormant/relevancy、hysteresis 和确定性 enter/stay/leave；`break_replication.*` 有 Real/Ghost 与带宽预算，但 focused sources 不在正式 `engine` static library，且 distributed Cell service、timeout/eviction、正式 session integration 未实现。证据见 [`docs/Architecture_Overview.md`](../Architecture_Overview.md#L482-L506)。
+- **外部证据：** BW191 的 CellApp 分区、chunk portal 和分布式空间是直接可见的参考，见 [`docs/BW191_Architecture.md`](../BW191_Architecture.md#L52-L107)、[`docs/BW191_Architecture.md`](../BW191_Architecture.md#L110-L123)； CryENGINE sector/场景管理见 [`docs/CryENGINE_Architecture.md`](../CryENGINE_Architecture.md#L47-L67)；Unreal World Partition/LevelStreaming/DataLayer 见 [`docs/ue5.8.3/README.md`](../ue5.8.3/README.md#L20-L21)。具体容量、迁移和线上 SLA：**资料不足**。
+- **缺口、影响与后续：** Break 缺世界分区服务、持久化、跨分区 authority handoff、流式 IO/优先级、客户端预测/回滚和大世界工具链。后续建议先把 AoI 与正式网络/session 接上，再定义 cell ownership、迁移事务、持久化和可观测性；当前 AoI 不能称为完整大世界系统。
+
+### 原比较边界
+
+1. **比较的是能力边界，不是代码量。** CryENGINE/BW191 的架构文档是仓库内参考资料，Unreal 资料是 UE5.8.3 源码抽取导航；它们不能证明所有发行版、平台或线上服务能力。
+2. **局部 API 不等于产品能力。** Break 的 ECS/replication/AoI/fragment 与 Snowflake adapter 有明确 focused 证据，但 source/target 边界仍决定其不是正式 runtime；同理 RHI contract test 不等于所有后端 feature parity。
+3. **文档、编译、focused、runtime 分开。** `docs/Architecture_Overview.md` 的架构定位、源码存在、编译成功、headless/focused 测试、native-surface/GPU runtime 和 benchmark-comparable 是不同证据等级，不能互换。
+4. **外部未知不补齐。** 对 CryENGINE、BW191、Unreal 未在现有参考资料中直接确认的模块、版本、平台、服务或安全性质，保持“资料不足”；本文件不根据产品声誉或名称推断实现。
+5. **范围限制。** 本阶段只创建缺口文档；不改变源码、CMake、测试或其他文档，也不把后续建议写成当前交付。
