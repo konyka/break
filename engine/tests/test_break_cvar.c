@@ -508,6 +508,37 @@ TEST(format_and_parse_set_roundtrip_every_type) {
     break_cvar_destroy(r);
 }
 
+TEST(config_bools_accept_only_true_and_false) {
+    char path[256];
+    BreakCVarRegistry *r = break_cvar_create(4u);
+    BreakCVarValue value;
+    u32 speed_changes = 0u;
+    const char *bad_documents[] = { "speed=12\nflag=1\n", "speed=12\nflag=0\n" };
+    test_tmp(path, sizeof(path), "cvar_bool_digits.cfg");
+    ASSERT_NOT_NULL(r);
+    ASSERT_EQ(add_bool(r, "flag", true), BREAK_CVAR_OK);
+    ASSERT_EQ(add_int(r, "speed", 10, 0, 20, 0u, &speed_changes), BREAK_CVAR_OK);
+    for (u32 i = 0u; i < 2u; i++) {
+        ASSERT_TRUE(write_bytes(path, bad_documents[i], strlen(bad_documents[i])));
+        ASSERT_EQ(break_cvar_load(r, path, false), BREAK_CVAR_INVALID);
+        ASSERT_EQ(break_cvar_get(r, "speed", BREAK_CVAR_INT, &value), BREAK_CVAR_OK);
+        ASSERT_EQ(value.integer, 10);
+        ASSERT_EQ(speed_changes, 0u);
+    }
+    ASSERT_TRUE(write_bytes(path, "flag=false\n", 11u));
+    ASSERT_EQ(break_cvar_load(r, path, false), BREAK_CVAR_OK);
+    ASSERT_EQ(break_cvar_get(r, "flag", BREAK_CVAR_BOOL, &value), BREAK_CVAR_OK);
+    ASSERT_FALSE(value.boolean);
+    ASSERT_EQ(break_cvar_parse_set(r, "flag", "1", false), BREAK_CVAR_OK);
+    ASSERT_EQ(break_cvar_get(r, "flag", BREAK_CVAR_BOOL, &value), BREAK_CVAR_OK);
+    ASSERT_TRUE(value.boolean);
+    ASSERT_EQ(break_cvar_parse_set(r, "flag", "0", false), BREAK_CVAR_OK);
+    ASSERT_EQ(break_cvar_get(r, "flag", BREAK_CVAR_BOOL, &value), BREAK_CVAR_OK);
+    ASSERT_FALSE(value.boolean);
+    break_cvar_destroy(r);
+    remove(path);
+}
+
 typedef struct VisitLog { char names[8][BREAK_CVAR_NAME_CAPACITY]; u32 count; u32 stop_after; } VisitLog;
 static bool visit_record(const char *name, void *user) {
     VisitLog *log = (VisitLog *)user;
@@ -554,5 +585,6 @@ TEST_MAIN_BEGIN()
     RUN_TEST(require_restart_rejected_after_lock_and_load_stays_atomic);
     RUN_TEST(help_describe_reset_and_exists);
     RUN_TEST(format_and_parse_set_roundtrip_every_type);
+    RUN_TEST(config_bools_accept_only_true_and_false);
     RUN_TEST(enumerate_is_sorted_filtered_and_counts_all_matches);
 TEST_MAIN_END()

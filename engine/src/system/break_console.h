@@ -64,18 +64,21 @@ BreakConsoleStatus break_console_register(BreakConsole *console,
 
 /* Runs one line of up to 1023 bytes (OVERLOAD, nothing runs, otherwise).
  * Unquoted ';' separates statements; whitespace separates tokens; "..."
- * groups, with \" and \\ as the only escapes inside quotes; unquoted // or #
- * ends the statement; more than 32 tokens is OVERLOAD. A command name runs the
+ * groups, with \" and \\ as the only escapes inside quotes; an unquoted // or
+ * # ends the whole line, later statements included, even inside a token
+ * ("a//b" is the token "a"; quote it to keep the text); more than 32 tokens is
+ * OVERLOAD. A command name runs the
  * command; a CVar name alone prints "name = value", a CVar name with one value
  * sets it; anything else is NOT_FOUND. Every failure prints one
  * "error: <status>: <detail>" line. Returns the worst statement status.
  * Nesting deeper than BREAK_CONSOLE_EXEC_MAX_DEPTH + 1 is REJECTED. */
 BreakConsoleStatus break_console_execute(BreakConsole *console, const char *line);
 
-/* Executes a UTF-8 text file of at most 64 KiB line by line. FAILED when
- * unreadable, OVERLOAD when larger, INVALID on a NUL byte or invalid UTF-8
- * (nothing runs). REJECTED when nesting exceeds 8 files or the path, after
- * realpath/_fullpath (raw path if that fails), is already executing. Keeps
+/* Executes a UTF-8 text file of at most 64 KiB line by line; a leading UTF-8
+ * BOM is skipped. FAILED when unreadable, OVERLOAD when larger, INVALID on a
+ * NUL byte or invalid UTF-8 (nothing runs). REJECTED when nesting exceeds 8
+ * files or the path, after realpath/_fullpath (raw path if that fails), is
+ * already executing (compared case-insensitively on Windows). Keeps
  * going after a failed line, then prints the failed line count and the first
  * failed line number. Returns the worst line status. */
 BreakConsoleStatus break_console_exec_file(BreakConsole *console, const char *path);
@@ -105,7 +108,9 @@ const char *break_console_status_name(BreakConsoleStatus status);
  * not start with '+' are left to the caller. "+name=" sets an empty value,
  * which only string CVars accept. Assignments honour the console's allow_cheat.
  * consumed (may be NULL) must hold argc entries; consumed[i] becomes true for
- * every entry used. Stops at the first failure and returns its index (*out_status,
+ * every entry used. Stops at the first failure and returns the index of the
+ * argument starting with '+' (also for a bad value in the "+name value" form,
+ * whose value sits at index + 1) (*out_status,
  * may be NULL, gets its status: INVALID for a missing value or path or a bad
  * name, NOT_FOUND for an unknown CVar, otherwise the set or exec status);
  * returns -1 when everything applied. A NULL console or argv, or a negative

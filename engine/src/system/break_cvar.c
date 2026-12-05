@@ -399,12 +399,14 @@ static char *cvar_trim(char *text) {
 }
 
 static BreakCVarStatus cvar_parse_text(const BreakCVarEntry *entry, const char *text,
-                                       BreakCVarValue *out) {
+                                       bool bool_digits, BreakCVarValue *out) {
     BreakCVarValue value;
     switch (entry->type) {
     case BREAK_CVAR_BOOL:
-        if (strcmp(text, "true") == 0 || strcmp(text, "1") == 0) value.boolean = true;
-        else if (strcmp(text, "false") == 0 || strcmp(text, "0") == 0) value.boolean = false;
+        if (strcmp(text, "true") == 0 || (bool_digits && strcmp(text, "1") == 0))
+            value.boolean = true;
+        else if (strcmp(text, "false") == 0 || (bool_digits && strcmp(text, "0") == 0))
+            value.boolean = false;
         else return BREAK_CVAR_INVALID;
         break;
     case BREAK_CVAR_INT: {
@@ -457,7 +459,7 @@ static BreakCVarStatus cvar_parse_line(BreakCVarRegistry *registry, char *line,
     entry = &registry->scratch[index];
     if (entry->seen_in_config) return BREAK_CVAR_INVALID;
     entry->seen_in_config = true;
-    status = cvar_parse_text(entry, text, &value);
+    status = cvar_parse_text(entry, text, false, &value);
     if (status != BREAK_CVAR_OK) return status;
     status = cvar_apply(entry, value, allow_cheat, true, registry->startup_locked);
     if (status != BREAK_CVAR_OK) entry->seen_in_config = false;
@@ -472,7 +474,7 @@ BreakCVarStatus break_cvar_parse_set(BreakCVarRegistry *registry,
     BreakCVarStatus status = cvar_mutation_index(registry, name, &index);
     if (status != BREAK_CVAR_OK) return status;
     if (!text) return BREAK_CVAR_INVALID;
-    status = cvar_parse_text(&registry->entries[index], text, &value);
+    status = cvar_parse_text(&registry->entries[index], text, true, &value);
     if (status != BREAK_CVAR_OK) return status;
     return cvar_set_entry(registry, index, value, allow_cheat);
 }

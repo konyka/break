@@ -94,6 +94,8 @@ BreakCVarStatus break_cvar_describe(const BreakCVarRegistry *registry,
 BreakCVarStatus break_cvar_format(const BreakCVarRegistry *registry,
                                   const char *name, char *buffer,
                                   usize capacity);
+/* Parses text by the cfg value rules and sets it, except that bools also
+ * accept 1 and 0 here (break_cvar_load takes only true and false). */
 BreakCVarStatus break_cvar_parse_set(BreakCVarRegistry *registry,
                                      const char *name, const char *text,
                                      bool allow_cheat);

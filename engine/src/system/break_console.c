@@ -213,7 +213,7 @@ static BreakConsoleStatus console_tokenize(char *buffer, char **argv, u32 *out_a
         char *write;
         bool in_quote = false;
         while (*read == ' ' || *read == '\t' || *read == '\r' || *read == '\n') read++;
-        if (*read == '\0' || *read == '#' || (read[0] == '/' && read[1] == '/')) break;
+        if (*read == '\0') break;
         if (argc == BREAK_CONSOLE_MAX_ARGS) return BREAK_CONSOLE_OVERLOAD;
         argv[argc++] = read;
         write = read;
@@ -234,8 +234,7 @@ static BreakConsoleStatus console_tokenize(char *buffer, char **argv, u32 *out_a
                 }
                 continue;
             }
-            if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '#' ||
-                (c == '/' && read[1] == '/')) break;
+            if (c == ' ' || c == '\t' || c == '\r' || c == '\n') break;
             read++;
             if (c == '"') in_quote = true;
             else *write++ = c;
@@ -437,6 +436,9 @@ static char *console_next_statement(char *cursor, char **out_next) {
             else if (*end == '"') in_quote = false;
         } else if (*end == '"') {
             in_quote = true;
+        } else if (*end == '#' || (end[0] == '/' && end[1] == '/')) {
+            *end = '\0';
+            break;
         } else if (*end == ';') {
             *end = '\0';
             *out_next = end + 1;
@@ -513,6 +515,14 @@ static bool console_resolve_path(const char *path, char *out, usize capacity) {
     return true;
 }
 
+static bool console_path_equal(const char *a, const char *b) {
+#if defined(_WIN32)
+    return _stricmp(a, b) == 0;
+#else
+    return strcmp(a, b) == 0;
+#endif
+}
+
 static BreakConsoleStatus console_read_file(BreakConsole *console, const char *path,
                                             char **out_text, usize *out_size) {
     FILE *file = fopen(path, "rb");
@@ -549,6 +559,10 @@ static BreakConsoleStatus console_read_file(BreakConsole *console, const char *p
         return console_error(console, BREAK_CONSOLE_INVALID, "%s is not UTF-8 text", path);
     }
     text[size] = '\0';
+    if (size >= 3u && memcmp(text, "\xEF\xBB\xBF", 3u) == 0) {
+        size -= 3u;
+        memmove(text, text + 3u, size + 1u);
+    }
     *out_text = text;
     *out_size = size;
     return BREAK_CONSOLE_OK;
@@ -573,7 +587,7 @@ BreakConsoleStatus break_console_exec_file(BreakConsole *console, const char *pa
     if (!console_resolve_path(path, slot, BREAK_CONSOLE_EXEC_PATH_CAPACITY))
         return console_error(console, BREAK_CONSOLE_INVALID, "exec path too long");
     for (u32 i = 0u; i < console->exec_depth; i++) {
-        if (strcmp(console->exec_stack[i], slot) == 0)
+        if (console_path_equal(console->exec_stack[i], slot))
             return console_error(console, BREAK_CONSOLE_REJECTED, "exec cycle: %s", path);
     }
     status = console_read_file(console, path, &text, &size);
