@@ -41,6 +41,7 @@
 #define IPC_OUT_CAPACITY (8u * IPC_MAX_FRAME)
 #define IPC_CLIENT_EVENTS 8u
 #define IPC_PARTIAL_FRAME_NS 1000000000ull
+#define IPC_HELLO_GRACE_NS 1000000000ull
 #define IPC_SERVICE_POLL_MS 1000
 #define IPC_NS_PER_MS 1000000ull
 
@@ -62,6 +63,9 @@ typedef struct ipc_connection_t {
   uint32_t id;
   bool subscribed;
   bool closing;
+  bool hello_done;
+  bool read_closed;
+  uint64_t accepted_ns;
   uint64_t partial_since_ns;
   size_t in_length;
   size_t out_offset;
@@ -81,6 +85,7 @@ struct my_pal_screen_ipc_server_t {
   pthread_t thread;
   bool thread_started;
   atomic_bool stopping;
+  atomic_bool failed;
   uint32_t next_client_id;
   bool has_clipboard;
   size_t clipboard_length;
@@ -422,11 +427,12 @@ static bool ipc_handle_request(my_pal_screen_ipc_server_t* server,
   uint32_t id = ipc_get32(frame + 8u);
   uint32_t length = ipc_get32(frame + 12u);
   const uint8_t* payload = frame + IPC_HEADER_SIZE;
-  if (id == 0u) return false;
+  if (id == 0u || connection->hello_done != (kind != IPC_HELLO)) return false;
   switch (kind) {
     case IPC_HELLO: {
       uint8_t body[4];
       if (length != 0u) return false;
+      connection->hello_done = true;
       ipc_put32(body, connection->id);
       ipc_respond(connection, id, MY_RET_OK, body, sizeof(body));
       return true;
@@ -474,24 +480,21 @@ static bool ipc_handle_request(my_pal_screen_ipc_server_t* server,
   }
 }
 
-static void ipc_connection_read(my_pal_screen_ipc_server_t* server,
-                                ipc_connection_t* connection) {
+static bool ipc_connection_has_room(const ipc_connection_t* connection) {
+  return IPC_OUT_CAPACITY - (connection->out_length - connection->out_offset) >=
+         IPC_MAX_FRAME;
+}
+
+/* Handles buffered frames while a worst-case reply still fits, so a client
+ * that pipelines faster than it reads is throttled through the socket
+ * buffer instead of overflowing its reply queue. */
+static void ipc_connection_process(my_pal_screen_ipc_server_t* server,
+                                   ipc_connection_t* connection) {
   size_t used = 0u;
   bool consumed = false;
-  ssize_t count;
-  if (connection->closing) return;
-  do {
-    count = recv(connection->fd, connection->in + connection->in_length,
-                 sizeof(connection->in) - connection->in_length, 0);
-  } while (count < 0 && errno == EINTR);
-  if (count == 0 ||
-      (count < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) {
-    connection->closing = true;
-    return;
-  }
-  if (count < 0) return;
-  connection->in_length += (size_t)count;
-  while (!connection->closing && connection->in_length - used >= IPC_HEADER_SIZE) {
+  while (!connection->closing &&
+         connection->in_length - used >= IPC_HEADER_SIZE &&
+         ipc_connection_has_room(connection)) {
     uint32_t payload_length;
     size_t frame_length;
     if (!ipc_header_valid(connection->in + used, &payload_length)) {
@@ -511,7 +514,7 @@ static void ipc_connection_read(my_pal_screen_ipc_server_t* server,
     connection->in_length -= used;
     memmove(connection->in, connection->in + used, connection->in_length);
   }
-  if (connection->in_length == 0u) {
+  if (connection->in_length == 0u || !ipc_connection_has_room(connection)) {
     connection->partial_since_ns = 0u;
   } else if (consumed || connection->partial_since_ns == 0u) {
     connection->partial_since_ns = ipc_now_ns();
@@ -519,11 +522,38 @@ static void ipc_connection_read(my_pal_screen_ipc_server_t* server,
   }
 }
 
+static bool ipc_connection_wants_input(const ipc_connection_t* connection) {
+  return !connection->read_closed && !connection->closing &&
+         connection->in_length < sizeof(connection->in) &&
+         ipc_connection_has_room(connection);
+}
+
+static void ipc_connection_read(my_pal_screen_ipc_server_t* server,
+                                ipc_connection_t* connection) {
+  ssize_t count;
+  if (!ipc_connection_wants_input(connection)) return;
+  do {
+    count = recv(connection->fd, connection->in + connection->in_length,
+                 sizeof(connection->in) - connection->in_length, 0);
+  } while (count < 0 && errno == EINTR);
+  if (count == 0) {
+    connection->read_closed = true;
+  } else if (count < 0) {
+    if (errno != EAGAIN && errno != EWOULDBLOCK) connection->closing = true;
+    return;
+  } else {
+    connection->in_length += (size_t)count;
+  }
+  ipc_connection_process(server, connection);
+}
+
 static void ipc_connection_close(ipc_connection_t* connection) {
   close(connection->fd);
   connection->fd = -1;
   connection->subscribed = false;
   connection->closing = false;
+  connection->hello_done = false;
+  connection->read_closed = false;
   connection->partial_since_ns = 0u;
   connection->in_length = 0u;
   connection->out_offset = 0u;
@@ -536,8 +566,14 @@ static void ipc_close_finished(my_pal_screen_ipc_server_t* server) {
   for (i = 0u; i < MY_PAL_SCREEN_IPC_MAX_CLIENTS; ++i) {
     ipc_connection_t* connection = &server->connections[i];
     if (connection->fd < 0) continue;
-    if (connection->partial_since_ns != 0u &&
-        now - connection->partial_since_ns >= IPC_PARTIAL_FRAME_NS) {
+    if ((connection->partial_since_ns != 0u &&
+         now - connection->partial_since_ns >= IPC_PARTIAL_FRAME_NS) ||
+        (!connection->hello_done &&
+         now - connection->accepted_ns >= IPC_HELLO_GRACE_NS)) {
+      connection->closing = true;
+    }
+    if (connection->read_closed &&
+        connection->out_length == connection->out_offset) {
       connection->closing = true;
     }
     if (connection->closing) ipc_connection_close(connection);
@@ -557,7 +593,11 @@ static void ipc_server_accept(my_pal_screen_ipc_server_t* server) {
   for (accepted = 0u; accepted <= MY_PAL_SCREEN_IPC_MAX_CLIENTS; ++accepted) {
     ipc_connection_t* slot;
     uint32_t i;
+#if defined(__linux__) && defined(SOCK_CLOEXEC)
+    int fd = accept4(server->listen_fd, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
+#else
     int fd = accept(server->listen_fd, NULL, NULL);
+#endif
     if (fd < 0) {
       if (errno == EINTR) continue;
       return;
@@ -579,6 +619,7 @@ static void ipc_server_accept(my_pal_screen_ipc_server_t* server) {
       continue;
     }
     slot->fd = fd;
+    slot->accepted_ns = ipc_now_ns();
     server->next_client_id++;
     if (server->next_client_id == 0u) server->next_client_id = 1u;
     slot->id = server->next_client_id;
@@ -592,7 +633,13 @@ static int ipc_service_timeout(const my_pal_screen_ipc_server_t* server) {
   for (i = 0u; i < MY_PAL_SCREEN_IPC_MAX_CLIENTS; ++i) {
     const ipc_connection_t* connection = &server->connections[i];
     uint64_t expires;
-    if (connection->fd < 0 || connection->partial_since_ns == 0u) continue;
+    if (connection->fd < 0) continue;
+    if (!connection->hello_done) {
+      expires = connection->accepted_ns + IPC_HELLO_GRACE_NS;
+      if (expires <= now) return 0;
+      if (expires - now < timeout_ns) timeout_ns = expires - now;
+    }
+    if (connection->partial_since_ns == 0u) continue;
     expires = connection->partial_since_ns + IPC_PARTIAL_FRAME_NS;
     if (expires <= now) return 0;
     if (expires - now < timeout_ns) timeout_ns = expires - now;
@@ -616,7 +663,7 @@ static void* ipc_server_main(void* opaque) {
       ipc_connection_t* connection = &server->connections[i];
       if (connection->fd < 0) continue;
       fds[count].fd = connection->fd;
-      fds[count].events = POLLIN;
+      fds[count].events = ipc_connection_wants_input(connection) ? POLLIN : 0;
       if (connection->out_length > connection->out_offset) {
         fds[count].events |= POLLOUT;
       }
@@ -627,6 +674,7 @@ static void* ipc_server_main(void* opaque) {
     result = poll(fds, count, ipc_service_timeout(server));
     if (result < 0) {
       if (errno == EINTR) continue;
+      atomic_store_explicit(&server->failed, true, memory_order_release);
       break;
     }
     if ((fds[0].revents & POLLIN) != 0) {
@@ -638,13 +686,25 @@ static void* ipc_server_main(void* opaque) {
       ipc_connection_t* connection = polled[i - 2u];
       short revents = fds[i].revents;
       if ((revents & POLLNVAL) != 0) connection->closing = true;
-      if ((revents & POLLOUT) != 0) ipc_connection_flush(connection);
+      if ((revents & POLLOUT) != 0) {
+        ipc_connection_flush(connection);
+        ipc_connection_process(server, connection);
+      }
       if ((revents & (POLLIN | POLLHUP | POLLERR)) != 0) {
         ipc_connection_read(server, connection);
       }
     }
     ipc_close_finished(server);
     if ((fds[1].revents & POLLIN) != 0) ipc_server_accept(server);
+  }
+  if (atomic_load_explicit(&server->failed, memory_order_acquire)) {
+    uint32_t i;
+    for (i = 0u; i < MY_PAL_SCREEN_IPC_MAX_CLIENTS; ++i) {
+      if (server->connections[i].fd >= 0) {
+        ipc_connection_close(&server->connections[i]);
+      }
+    }
+    (void)shutdown(server->listen_fd, SHUT_RDWR);
   }
   return NULL;
 }
@@ -724,6 +784,7 @@ my_ret_t my_pal_screen_ipc_server_start(
   server->wake_fds[1] = -1;
   memcpy(server->path, socket_path, length + 1u);
   atomic_init(&server->stopping, false);
+  atomic_init(&server->failed, false);
   server->connections = (ipc_connection_t*)my_mem_calloc(
       allocator, MY_PAL_SCREEN_IPC_MAX_CLIENTS, sizeof(ipc_connection_t));
   if (server->connections == NULL) {
@@ -736,7 +797,11 @@ my_ret_t my_pal_screen_ipc_server_start(
   result = ipc_reclaim_stale_path(socket_path, length);
   if (result != MY_RET_OK) goto failure;
   result = MY_RET_FAIL;
+#if defined(__linux__) && defined(O_CLOEXEC)
+  if (pipe2(server->wake_fds, O_CLOEXEC | O_NONBLOCK) != 0) {
+#else
   if (pipe(server->wake_fds) != 0) {
+#endif
     server->wake_fds[0] = -1;
     server->wake_fds[1] = -1;
     goto failure;
@@ -749,8 +814,11 @@ my_ret_t my_pal_screen_ipc_server_start(
   if (server->listen_fd < 0) goto failure;
   ipc_fill_address(&address, socket_path, length);
   if (bind(server->listen_fd, (struct sockaddr*)&address,
-           (socklen_t)sizeof(address)) != 0 ||
-      lstat(socket_path, &info) != 0) {
+           (socklen_t)sizeof(address)) != 0) {
+    goto failure;
+  }
+  if (lstat(socket_path, &info) != 0) {
+    (void)unlink(socket_path);
     goto failure;
   }
   server->bound = true;

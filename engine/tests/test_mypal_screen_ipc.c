@@ -17,6 +17,7 @@
 #include <spawn.h>
 #include <stdatomic.h>
 #include <stdint.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -118,7 +119,7 @@ static int raw_socket(void) {
   return fd;
 }
 
-static int raw_connect(const char* path) {
+static int raw_connect_bare(const char* path) {
   struct sockaddr_un address;
   int fd;
   if (strlen(path) >= sizeof(address.sun_path)) return -1;
@@ -126,6 +127,28 @@ static int raw_connect(const char* path) {
   if (fd < 0) return -1;
   fill_address(&address, path);
   if (connect(fd, (struct sockaddr*)&address, (socklen_t)sizeof(address)) != 0) {
+    close(fd);
+    return -1;
+  }
+  return fd;
+}
+
+static bool write_all(int fd, const void* data, size_t length);
+static bool read_frame(int fd, uint8_t* frame);
+
+static int raw_connect(const char* path) {
+  uint8_t frame[TEST_MAX_FRAME];
+  int fd = raw_connect_bare(path);
+  if (fd < 0) return -1;
+  memcpy(frame, "MYIP", 4u);
+  frame[4] = 0u;
+  frame[5] = (uint8_t)MY_PAL_SCREEN_IPC_PROTOCOL_VERSION;
+  frame[6] = TEST_REQ_HELLO;
+  frame[7] = 0u;
+  memset(frame + 8u, 0, 8u);
+  frame[11] = 0x5au;
+  if (!write_all(fd, frame, TEST_HEADER_SIZE) || !read_frame(fd, frame) ||
+      frame[6] != TEST_RESPONSE || frame[11] != 0x5au) {
     close(fd);
     return -1;
   }
@@ -659,7 +682,13 @@ TEST(wire_rejects_bad_headers_lengths_types_and_payloads)
     ASSERT_TRUE(raw_reject(fixture.path, bad_kinds[i], 7u, NULL, 0u));
   }
   ASSERT_TRUE(raw_reject(fixture.path, TEST_REQ_CLIPBOARD_GET, 0u, NULL, 0u));
-  ASSERT_TRUE(raw_reject(fixture.path, TEST_REQ_HELLO, 7u, "x", 1u));
+  ASSERT_TRUE(raw_reject(fixture.path, TEST_REQ_HELLO, 7u, NULL, 0u));
+  fd = raw_connect_bare(fixture.path);
+  ASSERT_TRUE(fd >= 0);
+  make_frame(frame, TEST_REQ_HELLO, 7u, "x", 1u);
+  ASSERT_TRUE(write_all(fd, frame, TEST_HEADER_SIZE + 1u));
+  ASSERT_TRUE(wait_closed(fd, 900));
+  close(fd);
   ASSERT_TRUE(raw_reject(fixture.path, TEST_REQ_CLIPBOARD_GET, 7u, "x", 1u));
   ASSERT_TRUE(raw_reject(fixture.path, TEST_REQ_CLIPBOARD_CLEAR, 7u, "x", 1u));
   payload[0] = 2u;
@@ -737,6 +766,163 @@ TEST(stalled_partial_frame_is_dropped_but_idle_client_is_kept)
   ASSERT_STR_EQ(output, "idle-ok");
   my_pal_screen_ipc_client_destroy(idle);
   fixture_stop(&fixture);
+}
+
+TEST(connections_without_hello_are_dropped_after_grace)
+{
+  ipc_fixture_t fixture;
+  my_pal_screen_ipc_client_t* client = NULL;
+  uint8_t frame[TEST_MAX_FRAME];
+  int idle[MY_PAL_SCREEN_IPC_MAX_CLIENTS];
+  uint64_t start;
+  uint32_t i;
+  int fd;
+  ASSERT_TRUE(fixture_start(&fixture, NULL));
+  fd = raw_connect_bare(fixture.path);
+  ASSERT_TRUE(fd >= 0);
+  make_frame(frame, TEST_REQ_CLIPBOARD_GET, 3u, NULL, 0u);
+  start = now_ms();
+  ASSERT_TRUE(write_all(fd, frame, TEST_HEADER_SIZE));
+  ASSERT_TRUE(wait_closed(fd, 3000));
+  ASSERT_TRUE(now_ms() - start < 900u);
+  close(fd);
+  for (i = 0u; i < MY_PAL_SCREEN_IPC_MAX_CLIENTS; ++i) {
+    idle[i] = raw_connect_bare(fixture.path);
+    ASSERT_TRUE(idle[i] >= 0);
+  }
+  sleep_ms(100);
+  ASSERT_EQ(my_pal_screen_ipc_client_open(NULL, fixture.path, &client), MY_RET_FAIL);
+  start = now_ms();
+  for (i = 0u; i < MY_PAL_SCREEN_IPC_MAX_CLIENTS; ++i) {
+    ASSERT_TRUE(wait_closed(idle[i], 3000));
+    close(idle[i]);
+  }
+  printf("(idle dropped after %llu ms) ", (unsigned long long)(now_ms() - start));
+  ASSERT_EQ(my_pal_screen_ipc_client_open(NULL, fixture.path, &client), MY_RET_OK);
+  ASSERT_EQ(my_pal_screen_ipc_clipboard_set(client, "after-grace"), MY_RET_OK);
+  my_pal_screen_ipc_client_destroy(client);
+  fixture_stop(&fixture);
+}
+
+TEST(half_closed_client_still_receives_replies)
+{
+  enum { kGets = 96 };
+  ipc_fixture_t fixture;
+  my_pal_screen_ipc_client_t* client = NULL;
+  uint8_t frame[TEST_MAX_FRAME];
+  uint8_t requests[kGets * TEST_HEADER_SIZE];
+  char* text;
+  uint32_t i;
+  int fd;
+  ASSERT_TRUE(fixture_start(&fixture, NULL));
+  text = (char*)malloc(MY_PAL_SCREEN_IPC_MAX_TEXT_BYTES + 1u);
+  ASSERT_NOT_NULL(text);
+  memset(text, 'h', MY_PAL_SCREEN_IPC_MAX_TEXT_BYTES);
+  text[MY_PAL_SCREEN_IPC_MAX_TEXT_BYTES] = '\0';
+  ASSERT_EQ(my_pal_screen_ipc_client_open(NULL, fixture.path, &client), MY_RET_OK);
+  ASSERT_EQ(my_pal_screen_ipc_clipboard_set(client, text), MY_RET_OK);
+  my_pal_screen_ipc_client_destroy(client);
+  free(text);
+  fd = raw_connect(fixture.path);
+  ASSERT_TRUE(fd >= 0);
+  for (i = 0u; i < kGets; ++i) {
+    make_frame(requests + i * TEST_HEADER_SIZE, TEST_REQ_CLIPBOARD_GET,
+               100u + i, NULL, 0u);
+  }
+  ASSERT_TRUE(write_all(fd, requests, sizeof(requests)));
+  ASSERT_EQ(shutdown(fd, SHUT_WR), 0);
+  sleep_ms(200);
+  for (i = 0u; i < kGets; ++i) {
+    bool received = read_frame(fd, frame);
+    if (!received) printf("\n  reply %u of %u missing\n", i, (unsigned)kGets);
+    ASSERT_TRUE(received);
+    ASSERT_EQ(frame[6], TEST_RESPONSE);
+    ASSERT_EQ(get32(frame + 8u), 100u + i);
+    ASSERT_EQ(get32(frame + 12u), 4u + MY_PAL_SCREEN_IPC_MAX_TEXT_BYTES);
+  }
+  ASSERT_TRUE(wait_closed(fd, 3000));
+  close(fd);
+  fixture_stop(&fixture);
+}
+
+TEST(pipelined_requests_and_trailing_garbage)
+{
+  ipc_fixture_t fixture;
+  uint8_t frame[TEST_MAX_FRAME];
+  uint8_t batch[5u * (TEST_HEADER_SIZE + 8u)];
+  size_t used = 0u;
+  uint32_t i;
+  int fd;
+  ASSERT_TRUE(fixture_start(&fixture, NULL));
+  fd = raw_connect(fixture.path);
+  ASSERT_TRUE(fd >= 0);
+  make_frame(batch + used, TEST_REQ_CLIPBOARD_SET, 31u, "one", 3u);
+  used += TEST_HEADER_SIZE + 3u;
+  make_frame(batch + used, TEST_REQ_CLIPBOARD_GET, 32u, NULL, 0u);
+  used += TEST_HEADER_SIZE;
+  make_frame(batch + used, TEST_REQ_CLIPBOARD_SET, 33u, "two", 3u);
+  used += TEST_HEADER_SIZE + 3u;
+  make_frame(batch + used, TEST_REQ_CLIPBOARD_GET, 34u, NULL, 0u);
+  used += TEST_HEADER_SIZE;
+  ASSERT_TRUE(write_all(fd, batch, used));
+  for (i = 31u; i <= 34u; ++i) {
+    ASSERT_TRUE(read_frame(fd, frame));
+    ASSERT_EQ(get32(frame + 8u), i);
+    if (i == 32u) ASSERT_TRUE(memcmp(frame + TEST_HEADER_SIZE + 4u, "one", 3u) == 0);
+    if (i == 34u) ASSERT_TRUE(memcmp(frame + TEST_HEADER_SIZE + 4u, "two", 3u) == 0);
+  }
+  used = 0u;
+  make_frame(batch, TEST_REQ_CLIPBOARD_GET, 35u, NULL, 0u);
+  used += TEST_HEADER_SIZE;
+  memset(batch + used, 'Z', TEST_HEADER_SIZE);
+  used += TEST_HEADER_SIZE;
+  ASSERT_TRUE(write_all(fd, batch, used));
+  ASSERT_TRUE(read_frame(fd, frame));
+  ASSERT_EQ(get32(frame + 8u), 35u);
+  ASSERT_TRUE(memcmp(frame + TEST_HEADER_SIZE + 4u, "two", 3u) == 0);
+  ASSERT_TRUE(wait_closed(fd, 900));
+  close(fd);
+  fixture_stop(&fixture);
+}
+
+TEST(server_failure_fails_client_calls_fast)
+{
+#if defined(__linux__)
+  ipc_fixture_t fixture;
+  my_pal_screen_ipc_client_t* client = NULL;
+  my_pal_screen_ipc_client_t* late = NULL;
+  struct rlimit saved;
+  struct rlimit tiny;
+  uint64_t start;
+  uint64_t elapsed;
+  my_ret_t first;
+  my_ret_t second;
+  my_ret_t reopen;
+  ASSERT_TRUE(fixture_start(&fixture, NULL));
+  ASSERT_EQ(my_pal_screen_ipc_client_open(NULL, fixture.path, &client), MY_RET_OK);
+  ASSERT_EQ(my_pal_screen_ipc_client_set_timeout(client, 3000u), MY_RET_OK);
+  ASSERT_EQ(getrlimit(RLIMIT_NOFILE, &saved), 0);
+  tiny = saved;
+  tiny.rlim_cur = 1u;
+  ASSERT_EQ(setrlimit(RLIMIT_NOFILE, &tiny), 0);
+  first = my_pal_screen_ipc_clipboard_set(client, "poll-fails-next");
+  sleep_ms(50);
+  start = now_ms();
+  second = my_pal_screen_ipc_clipboard_set(client, "after-failure");
+  elapsed = now_ms() - start;
+  ASSERT_EQ(setrlimit(RLIMIT_NOFILE, &saved), 0);
+  reopen = my_pal_screen_ipc_client_open(NULL, fixture.path, &late);
+  my_pal_screen_ipc_client_destroy(late);
+  my_pal_screen_ipc_client_destroy(client);
+  fixture_stop(&fixture);
+  printf("(failed call took %llu ms) ", (unsigned long long)elapsed);
+  ASSERT_EQ(first, MY_RET_OK);
+  ASSERT_EQ(second, MY_RET_FAIL);
+  ASSERT_TRUE(elapsed < 1000u);
+  ASSERT_EQ(reopen, MY_RET_FAIL);
+#else
+  printf("(poll failure injection needs Linux RLIMIT_NOFILE semantics) ");
+#endif
 }
 
 TEST(two_clients_exchange_ime_in_both_directions)
@@ -922,14 +1108,9 @@ static bool set_cloexec(int fd) {
   int flags = fcntl(fd, F_GETFD);
   return flags >= 0 && fcntl(fd, F_SETFD, flags | FD_CLOEXEC) == 0;
 }
-#endif
 
 TEST(spawned_process_shares_clipboard_and_ime_without_inheriting_fds)
 {
-#if defined(TEST_UNDER_TSAN)
-  printf("SKIP under ThreadSanitizer: child processes of a multithreaded "
-         "process are kept out of TSan runs; the normal/ASan/UBSan trees run it ");
-#else
   ipc_fixture_t fixture;
   int parent_to_child[2];
   int child_to_parent[2];
@@ -1002,8 +1183,8 @@ TEST(spawned_process_shares_clipboard_and_ime_without_inheriting_fds)
   close(child_to_parent[0]);
   my_pal_screen_ipc_client_destroy(parent);
   fixture_stop(&fixture);
-#endif
 }
+#endif
 
 TEST(module_descriptors_are_close_on_exec)
 {
@@ -1473,6 +1654,21 @@ int main(int argc, char** argv) {
     printf("FAIL: mkdtemp private socket directory\n");
     return 1;
   }
+  if (argc == 2 && strcmp(argv[1], "--spawn") == 0) {
+#if defined(TEST_UNDER_TSAN)
+    printf("SKIP: ThreadSanitizer builds do not spawn children from this "
+           "multithreaded process; the normal/ASan/UBSan trees run this case\n");
+    remove_private_dir();
+    return 77;
+#else
+    printf("=== Running Tests ===\n");
+    RUN_TEST(spawned_process_shares_clipboard_and_ime_without_inheriting_fds);
+    remove_private_dir();
+    printf("\n=== Results: %d passed, %d failed, %d total ===\n", g_test_pass,
+           g_test_fail, g_test_count);
+    return g_test_fail > 0 ? 1 : 0;
+#endif
+  }
   printf("=== Running Tests ===\n");
   RUN_TEST(api_rejects_invalid_arguments_and_unknown_endpoint);
   RUN_TEST(socket_path_length_is_bounded_by_sun_path);
@@ -1482,10 +1678,13 @@ int main(int argc, char** argv) {
   RUN_TEST(clipboard_round_trip_boundaries_and_utf8);
   RUN_TEST(wire_rejects_bad_headers_lengths_types_and_payloads);
   RUN_TEST(stalled_partial_frame_is_dropped_but_idle_client_is_kept);
+  RUN_TEST(connections_without_hello_are_dropped_after_grace);
+  RUN_TEST(half_closed_client_still_receives_replies);
+  RUN_TEST(pipelined_requests_and_trailing_garbage);
+  RUN_TEST(server_failure_fails_client_calls_fast);
   RUN_TEST(two_clients_exchange_ime_in_both_directions);
   RUN_TEST(client_count_is_bounded_and_slots_are_reused);
   RUN_TEST(slow_subscriber_is_disconnected_with_bounded_queue);
-  RUN_TEST(spawned_process_shares_clipboard_and_ime_without_inheriting_fds);
   RUN_TEST(module_descriptors_are_close_on_exec);
   RUN_TEST(peer_close_never_raises_sigpipe);
   RUN_TEST(concurrent_clients_and_shared_client_are_serialized);

@@ -4045,8 +4045,12 @@ endif()
             target_link_libraries(test_mypal_screen_ipc PRIVATE socket)
         endif()
         add_test(NAME test_mypal_screen_ipc COMMAND test_mypal_screen_ipc)
-        set_tests_properties(test_mypal_screen_ipc PROPERTIES
-            LABELS "headless;platform_contract;myui_screen" TIMEOUT 120)
+        # The spawn case runs alone so TSan builds can report a real SKIP.
+        add_test(NAME test_mypal_screen_ipc_spawn
+            COMMAND test_mypal_screen_ipc --spawn)
+        set_tests_properties(test_mypal_screen_ipc test_mypal_screen_ipc_spawn
+            PROPERTIES LABELS "headless;platform_contract;myui_screen"
+            TIMEOUT 120 SKIP_RETURN_CODE 77)
     endif()
 
     # myui QNX Screen PAL (P7). Real-service builds (MYUI_PAL=screen, QNX only)

@@ -20,14 +20,22 @@
  * trusted: it can read and replace the clipboard and send IME events.
  *
  * Messages carry at most MY_PAL_SCREEN_IPC_MAX_TEXT_BYTES of UTF-8 text and are
- * validated in both directions; a peer that sends an invalid frame, stalls a
- * partial frame, or lets its output queue overflow is disconnected. All waits
- * are bounded and EINTR-safe, sends never raise SIGPIPE, and every descriptor
- * is close-on-exec.
+ * validated in both directions. The server drops a connection that sends an
+ * invalid frame, sends no HELLO within about 1 s, stalls a partial frame, or
+ * lets its event queue overflow; after a half-close it sends the pending
+ * replies before closing. All waits are bounded and EINTR-safe and sends never
+ * raise SIGPIPE. Descriptors are created close-on-exec where the OS allows it
+ * atomically (SOCK_CLOEXEC; accept4/pipe2 on Linux); elsewhere FD_CLOEXEC is
+ * set right after creation, so a concurrent fork+exec in another thread can
+ * still inherit one in that window. If the server thread hits a fatal poll
+ * error it closes every connection and the listener, so client calls fail
+ * with MY_RET_FAIL instead of waiting out their deadline.
  *
  * Threading: server start/destroy run on one thread; the server serves clients
- * on its own thread. Calls on one client are serialized internally and may come
+ * on its own thread. Calls on one client are serialized by a mutex and may come
  * from any thread; destroy a client only after every call on it returned.
+ * Deadlines start once the mutex is held, so on a shared client a call can
+ * first wait for another thread's ime_next_event (up to MAX_TIMEOUT_MS).
  */
 #ifndef MY_PAL_SCREEN_IPC_H
 #define MY_PAL_SCREEN_IPC_H
