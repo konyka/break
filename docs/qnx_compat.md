@@ -516,15 +516,15 @@ I5 的正确性依赖两点：其一，`begin_frame` 的 dirty 必须覆盖本�
 
 P9 的 cursor 一项（设计规格 `docs/superpowers/specs/2026-12-04-branch-completion-design.md` §P9）在 master 上选择性重实现 `origin/feat/qnx-compat` 的 `my_pal_screen_cursor.{h,c}` 与 `my_pal_screen.c` 中的软件 cursor 部分，未合并或 cherry-pick 历史分支。P9 其余项（GLES/ANGLE、IPC、shaderc 与工具链）仍为 PLANNED。
 
-代码提交：`fcd7b8ee`（纯 cursor 模块）、`43c873ca`（PAL 集成）。
+代码提交：`fcd7b8ee`（纯 cursor 模块）、`43c873ca`（PAL 集成）；评审修复见 §15.5。
 
 ### 15.1 范围
 
 - **纯模块** `engine/src/myui/mypal/screen/my_pal_screen_cursor.{h,c}`：`MY_CURSOR_ARROW`/`TEXT`/`HAND` 三个 16x16 字形（黑色描边、白色填充，热点分别为 (0,0)、(7,7)、(5,0)）；`my_screen_cursor_rect` 返回裁剪到窗口内的覆盖矩形，负坐标、边缘与 `INT32_MIN/MAX` 用 64 位运算不溢出；`my_screen_cursor_composite` 只接受 `MY_PIXEL_FORMAT_BGRA8888`（其他格式 `MY_RET_NOT_SUPPORTED`），只写覆盖矩形，alpha 字节为 0xFF；未知形状 `MY_RET_INVALID_PARAMS` 且保持原形状。历史实现的合成假定 RGBA，黑白像素与字节序无关，但 alpha 位置按 BGRA 第 4 字节固定。
-- **PAL 集成**：`my_pal_screen_software_cursor_set_enabled(win, enabled)` 显式开启，默认关闭。cursor 只合成到即将 post 的 Screen buffer，CPU shadow 永远不含 cursor 像素。每次 post 的 damage 为应用 damage ∪ 上次显示的 cursor 矩形 ∪ 当前 cursor 矩形；post 成功后把当前 cursor 矩形并入该 buffer slot 的 stale，下次 acquire 时由 master 的按缺失 damage 恢复逻辑从干净 shadow 修复，所以移动、换形或关闭都不留残影。指针事件更新位置，`set_cursor` 换形，开/关，三者在第一帧应用画面之后、有空闲 buffer 时立即做一次只含 cursor 的 post；没有空闲 buffer（`EWOULDBLOCK`）或正在帧内时延到下一帧。post 失败时从 shadow 擦掉仍持有 buffer 中的 cursor，并保留应用 damage 供下次合并；`posted_cursor` 不变，下次 post 仍包含旧矩形。resize 释放旧 buffer 时清空已显示 cursor 状态，新尺寸首帧之前不做 cursor-only post。
+- **PAL 集成**：`my_pal_screen_software_cursor_set_enabled(win, enabled)` 显式开启，默认关闭。cursor 只合成到即将 post 的 Screen buffer，CPU shadow 永远不含 cursor 像素。每次 post 的 damage 为应用 damage ∪ 上次显示的 cursor 矩形 ∪ 当前 cursor 矩形；post 成功后把当前 cursor 矩形并入该 buffer slot 的 stale，下次 acquire 时由 master 的按缺失 damage 恢复逻辑从干净 shadow 修复，所以移动、换形或关闭都不留残影。指针事件更新位置，`set_cursor` 换形，开/关，三者只把窗口标为 cursor 待显示（§15.5 I2 之前是立即 post）；run loop 每轮在等待原生事件前统一 post 一次，两次只含 cursor 的 post 间隔至少 16 ms，应用帧也会显示 cursor 并清除该标记。没有空闲 buffer（`EWOULDBLOCK`）或 post 失败时标记保留，loop 等待原生事件的超时缩短到下次可重试时刻（§15.5 I1）。post 失败时从 shadow 擦掉仍持有 buffer 中的 cursor，并保留应用 damage 供下次合并；`posted_cursor` 不变，下次 post 仍包含旧矩形。resize 释放旧 buffer 时只重置“已显示 cursor”状态（posted 矩形与是否已有应用帧），enabled、形状与位置保留；新尺寸首帧之前不做 cursor-only post。post 只传一个包围盒：假服务支持多矩形，但按 buffer 的 stale 记账本身也只保存一个包围盒，拆成三个矩形只省少量显示拷贝，未做。
 - **set_cursor 语义**：P7 中该槽位为 NULL（返回 `MY_RET_NOT_SUPPORTED`）。现在槽位非 NULL，但软件 cursor 关闭时只记录合法形状并仍返回 `MY_RET_NOT_SUPPORTED`，与 P7 对调用方可见的结果一致；开启后返回 OK 或 `MY_RET_INVALID_PARAMS`。
 - **原生 cursor 未做**：历史分支用 `screen_create_session_type(SCREEN_EVENT_POINTER)` + `SCREEN_PROPERTY_CURSOR` 设置原生形状。master 的假 Screen 服务不模拟 session/cursor API，无法诚实测试，因此不实现，列为 deferred。
-- **测试访问器**：`my_pal_screen_test_cursor_state` 返回 enabled/has_position/shape/x/y 与上次被接受 post 显示的 cursor 矩形。
+- **测试访问器**：`my_pal_screen_test_cursor_state` 返回 enabled/has_position/shape/x/y、上次被接受 post 显示的 cursor 矩形，以及 `pending`（有尚未显示的 cursor 变化）。
 
 ### 15.2 RED/GREEN
 
@@ -563,3 +563,29 @@ cmake --build . --target $t && ctest -R "mypal_screen|myui_screen_e2e|screen_cur
 - HiDPI：scale 固定 1.0，字形不缩放。
 
 证据等级：**HOST SIM PASS / COMPILED**。
+
+### 15.5 独立评审修复（2026-12-05）
+
+评审前控制器已把 origin/master 合入本分支（`0d61815f`）。提交：`62ce3dd2`（C1）、`1f5494ec`（I1）、`45e78ae6`（I2）、`a2d29311`（I3）、`f9acaebe`（Minor 注释）、`f84f66fe`（I2 节流计时修正）。
+
+| 项 | 修复 | RED（实现前实际输出） | GREEN |
+|------|------|------|------|
+| C1 myui 子项目漏编 cursor | `engine/src/myui/mypal/CMakeLists.txt` 的 `MYUI_PAL=screen` 源列表加入 `screen/my_pal_screen_cursor.c`；`test_myr_dependency_config.cmake` 截取该分支的 `set(MYUI_PAL_SOURCES …)`，要求同时含 `my_pal_screen.c` 与 `my_pal_screen_cursor.c` | `mypal Screen source list missing: screen/my_pal_screen_cursor.c`（第一版正则停在 `find_path(...)` 的右括号，报 `source list not found`，属错误原因，已改写后再取 RED） | 契约通过；`cmake -S engine/src/myui -DCMAKE_SYSTEM_NAME=QNX -DMYUI_PAL=screen`（`/tmp` 下用假 `screen.h`/`sys/keycodes.h` 与空 `libscreen.a` 占位）生成的 `mypal/CMakeFiles/mypal.dir/build.make` 含该源，`libmypal.a` 中 `my_pal_screen.c.o` 的 `U my_screen_cursor_rect/composite` 由 `my_pal_screen_cursor.c.o` 的 `T` 提供 |
+| I1 忙 buffer 时丢最后一次移动 | 每窗口 `cursor_dirty`，任何成功 post 清除；loop 每轮重试，待重试时 `screen_get_event` 超时取下次可重试时刻（最多 16 ms）而非无限 | `cursor_lands_after_busy_buffer_without_app_frames`：dequeue 注入一次 `EWOULDBLOCK` 后 5 次空闲 loop，`rect_equal(state.posted, arrow_at(60, 40)) is false` | 12/12；I3 后该用例改为单次 200 ms loop 内必须在 150 ms 内落地 |
+| I2 cursor-only post 未合并 | 指针、`set_cursor`、开关只置脏；loop 每轮（原生批次之后、下次等待之前）每窗口最多 post 一次，cursor-only post 间隔 ≥16 ms（`time_microseconds`，post 被接受后计时）；应用帧清除标记；hover 中移动+换形合为一次 | 对 `1f5494ec` 的 PAL 运行新用例 5/11 失败：200 次排队移动 `g_post_count != posts + 1`；两次 post 间隔 `1091 us`，`>= 16000u is false`；`set_cursor` 后立即 post（`g_post_count != posts`）；hover `g_post_count != posts + 1`；关闭后应用帧的 rect 不含旧 cursor | 11/11 |
+| I2 计时修正 | 间隔起点改为 post 被接受之后的时刻（之前用本轮开始前读取的时间，早于 dequeue/合成/post） | TSan 树在全量构建并发负载下 `cursor posts 15997 us apart`，`>= 16000u is false` | TSan 树 15 次连跑与负载下 focused 8/8 |
+| I3 测试缺口 | 新增 `cursor_post_carries_damage_of_a_failed_app_post`：应用 post 失败后指针移动，post rect 含应用 damage，显示逐像素一致 | 删除 `if (x->has_unposted) pending = x->unposted;` 后原套件全过（评审复现）；加入用例后该变异：`posted_rect_is( UNION_OF(app, arrow_at(20, 20), arrow_at(60, 40))) is false` | 12/12 |
+| Minor | `my_pal.h` 注明非 NULL 槽位在 Screen 软件 cursor 关闭时也返回 NOT_SUPPORTED；slot 注释注明 stale 含本 buffer 自己 post 的 cursor；post 注释说明只传一个包围盒的原因；文档改正 resize 只重置已显示状态 | — | — |
+
+变异门（12 个用例，每个变异后恢复，`cmp` 一致，未提交），全部被捕获：cursor 烤进 shadow 10 例失败；damage 不含旧 cursor 10 例；不记 slot stale 4 例；post 失败不擦除 1 例；post 失败丢应用 damage 2 例；指针不置脏 8 例；resize 不重置 1 例；cursor-only post 丢弃未显示应用 damage 1 例（I3 用例）；去掉 16 ms 节流 1 例（间隔用例）；loop 不 flush 12 例；loop 不缩短等待 1 例（busy buffer 用例 150 ms 上限）；成功 post 不清标记 1 例（应用帧清除用例）。
+
+实现中的一次测试修改：I1 前的 `cursor_damage_survives_failed_post` 依赖“失败的 cursor-only post 之后不再重试”，I1 后 loop 会立即重试，改为两次移动一次 loop 投递后断言最终 post；之后 I2 把开/关与换形改为由 loop 显示，相关用例在断言前加 `settle_cursor()`（循环运行 loop 直到 `pending` 为 false，至多 20 次）。
+
+命令与结果见下：
+
+- focused（`test_screen_cursor` + 七个 `*_sim`，共 8 项）：normal、Clang ASan、Clang UBSan、Clang TSan、`/tmp/p9-wayland`（`-DMYUI_PAL=wayland`）各 **8/8**，0 个 sanitizer 报告（sanitizer 与 wayland 树在全量 ctest 并发负载下运行）。
+- `test_myr_dependency_config`、`test_repo_naming_contract` 通过。
+- 全量 normal（含 `f84f66fe`）：`ctest -j12` **526/526**，4 个既有 SKIP（`test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`），195.2 秒。
+
+NOT RUN 不变（§15.4）；另：myui 子项目 QNX 配置只用宿主编译器与占位 SDK 检查生成的源列表与符号解析，不是 qcc 交叉编译。
+

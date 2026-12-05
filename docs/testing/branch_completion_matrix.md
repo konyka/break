@@ -264,4 +264,5 @@ exit 0；**8 PASS、0 SKIP、0 FAIL、0 Not Run**，总测试时间 149.08 秒�
 
 - 设计规格 §P9 的 cursor 一项：`my_pal_screen_cursor.{h,c}` 与 Screen PAL 的 opt-in 软件 cursor 由 `fcd7b8ee`、`43c873ca` 重实现（cursor 只进 post buffer、shadow 保持干净，damage = 旧 ∪ 新 cursor 矩形，post 失败与 resize 已覆盖）。原生 Screen pointer session/`SCREEN_PROPERTY_CURSOR` 因假服务不模拟而 deferred。
 - 证据：focused（`test_screen_cursor` + 七个 `*_sim`）normal/ASan/UBSan/TSan 与 `-DMYUI_PAL=wayland` 树各 8/8，7 个 PAL 变异全被捕获；normal 全量 526/526（4 个既有 SKIP）。详见 `docs/qnx_compat.md` §15。
+- 评审修复 `62ce3dd2`…`f84f66fe`（详见 `docs/qnx_compat.md` §15.5）：myui 子项目 Screen 源列表补 `my_pal_screen_cursor.c`（契约 RED→GREEN）、忙 buffer 后由 loop 重试、cursor post 合并与 16 ms 节流、失败应用 post 后的 damage 用例；focused 各树 8/8，12 个变异全捕获，normal 全量 526/526。
 - P9 其余项（GLES/ANGLE、IPC、shaderc 与工具链）仍为 PLANNED；真实 QNX NOT RUN。
