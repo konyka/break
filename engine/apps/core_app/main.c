@@ -5,6 +5,7 @@
 #endif
 
 #include <audio/audio_voice_processor.h>
+#include <core/log.h>
 #include <core/trace_core_app.h>
 #include <platform/time.h>
 #include <system/break_console.h>
@@ -46,6 +47,8 @@ static void print_help(void) {
          "  --screenshot PATH\n"
          "  --fixed-step\n"
          "  --frames N\n"
+         "  --log-level LEVEL (trace|debug|info|warn|error|fatal, default info)\n"
+         "  --log-file PATH (append log records)\n"
          "  --config PATH (console file, applied before other arguments)\n"
          "  +name=value | +name value | +exec PATH  set console variables\n"
          "  --require-device\n"
@@ -246,6 +249,13 @@ static bool register_int_cvar(BreakCVarRegistry *cvars, const char *name, i64 va
     return break_cvar_register(cvars, &desc) == BREAK_CVAR_OK;
 }
 
+static bool register_string_cvar(BreakCVarRegistry *cvars, const char *name, const char *value,
+                                 u32 flags, const char *help) {
+    BreakCVarDesc desc = {.name = name, .type = BREAK_CVAR_STRING, .flags = flags, .help = help};
+    desc.default_value.string = value;
+    return break_cvar_register(cvars, &desc) == BREAK_CVAR_OK;
+}
+
 static bool register_cvars(BreakCVarRegistry *cvars, const CoreAppConfig *config) {
     BreakCVarDesc fixed_step = {
         .name = "app.fixed_step",
@@ -256,7 +266,25 @@ static bool register_cvars(BreakCVarRegistry *cvars, const CoreAppConfig *config
     fixed_step.default_value.boolean = config->fixed_step;
     return register_int_cvar(cvars, "app.max_frames", config->max_frames, UINT32_MAX,
                              "stop after N ticks; 0 = no limit") &&
-           break_cvar_register(cvars, &fixed_step) == BREAK_CVAR_OK;
+           break_cvar_register(cvars, &fixed_step) == BREAK_CVAR_OK &&
+           register_string_cvar(cvars, "log.level", "info", 0u,
+                                "minimum log level: trace|debug|info|warn|error|fatal") &&
+           register_string_cvar(cvars, "log.file", "", BREAK_CVAR_REQUIRE_RESTART,
+                                "append log records to this file; empty = off");
+}
+
+static bool set_string_cvar(BreakCVarRegistry *cvars, const char *name, const char *value) {
+    BreakCVarValue cvar_value = {.string = value};
+    return break_cvar_set(cvars, name, cvar_value, false) == BREAK_CVAR_OK;
+}
+
+/* log.level holds the lowercase name once parsed (indexed by LogLevel). */
+static const char *const kLogLevelCVarNames[] = {"trace", "debug", "info",
+                                                 "warn",  "error", "fatal"};
+
+static int invalid_log_level(const char *value) {
+    fprintf(stderr, "core_app: invalid log.level '%s'\n", value);
+    return 2;
 }
 
 static bool set_int_cvar(BreakCVarRegistry *cvars, const char *name, u32 value) {
@@ -284,7 +312,7 @@ static const char *const kValueOptions[] = {
     "--config", "--render", "--audio", "--audio-device", "--voice-capture-device",
     "--voice-aligner-crossfade", "--voice-bypass", "--voice", "--assets", "--scenario",
     "--checkpoint", "--crash-context", "--level-users-replay", "--level-users-record",
-    "--trace", "--trace-json", "--screenshot", "--frames",
+    "--trace", "--trace-json", "--screenshot", "--frames", "--log-level", "--log-file",
 #if CORE_APP_NET_TRANSPORT
     "--bind", "--tls-cert", "--tls-key", "--psk-env", "--keyring-file",
     "--enroll-codes-file", "--enroll-per-ip-per-minute", "--port-file", "--net-poll-ms",
@@ -306,7 +334,8 @@ static bool takes_next_argument(const char *arg) {
     return false;
 }
 
-static int core_app_cli_main(int argc, char **argv, BreakConsole *console) {
+static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
+                             LogFileSink **log_sink) {
     BreakCVarRegistry *cvars = break_console_cvars(console);
     const char *config_path = NULL;
     BreakCVarValue cvar_value;
@@ -318,6 +347,7 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console) {
     int exit_code = 2;
     const char *trace_json_path = NULL;
     bool trace_timestamps = false;
+    LogLevel log_level = LOG_INFO;
     BreakRuntimeError result;
 #if CORE_APP_CRASH_CONTEXT
     const char *crash_context = NULL;
@@ -433,6 +463,13 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console) {
                 return cli_error("--frames requires a positive 32-bit integer");
             if (!set_int_cvar(cvars, "app.max_frames", config.max_frames))
                 return cli_error("could not set app.max_frames");
+        } else if ((matched = take_value(argc, argv, &i, "--log-level", &value)) != 0) {
+            if (matched < 0) return cli_error("--log-level requires a nonempty value");
+            if (!set_string_cvar(cvars, "log.level", value)) return invalid_log_level(value);
+        } else if ((matched = take_value(argc, argv, &i, "--log-file", &value)) != 0) {
+            if (matched < 0) return cli_error("--log-file requires a nonempty path");
+            if (!set_string_cvar(cvars, "log.file", value))
+                return cli_error("--log-file path is too long or has invalid characters");
 #if CORE_APP_NET_TRANSPORT
         } else if ((matched = take_value(argc, argv, &i, "--bind", &value)) != 0) {
             if (matched < 0) return cli_error("--bind requires HOST:PORT");
@@ -606,6 +643,22 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console) {
     fprintf(stderr, "core_app: event=console cvars=%u commands=%u config=%s\n",
             break_cvar_enumerate(cvars, NULL, NULL, NULL), break_console_command_count(console),
             config_path ? config_path : "none");
+    if (break_cvar_get(cvars, "log.level", BREAK_CVAR_STRING, &cvar_value) != BREAK_CVAR_OK)
+        return cli_error("could not read log.level");
+    if (!log_parse_level(cvar_value.string, &log_level))
+        return invalid_log_level(cvar_value.string);
+    log_set_level(log_level);
+    if (!set_string_cvar(cvars, "log.level", kLogLevelCVarNames[log_level]))
+        return cli_error("could not set log.level");
+    if (break_cvar_get(cvars, "log.file", BREAK_CVAR_STRING, &cvar_value) != BREAK_CVAR_OK)
+        return cli_error("could not read log.file");
+    if (cvar_value.string[0] != '\0') {
+        *log_sink = log_file_sink_open(cvar_value.string, log_level);
+        if (!*log_sink) {
+            fprintf(stderr, "core_app: could not open --log-file %s\n", cvar_value.string);
+            return 2;
+        }
+    }
     if (config.voice_mode == CORE_APP_VOICE_DEVICE && config.audio_mode != CORE_APP_AUDIO_DEVICE)
         return cli_error("--voice=device requires --audio=device");
     if ((config.voice_aligner_sinc || config.voice_aligner_crossfade_frames > 0u ||
@@ -746,6 +799,7 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console) {
 static int core_app_main(int argc, char **argv) {
     BreakCVarRegistry *cvars;
     BreakConsole *console;
+    LogFileSink *log_sink = NULL;
     int exit_code;
     if (argc == 2 && strcmp(argv[1], "--help") == 0) {
         print_help();
@@ -757,7 +811,8 @@ static int core_app_main(int argc, char **argv) {
         break_cvar_destroy(cvars);
         return cli_error("could not create the console");
     }
-    exit_code = core_app_cli_main(argc, argv, console);
+    exit_code = core_app_cli_main(argc, argv, console, &log_sink);
+    log_file_sink_close(log_sink);
     break_console_destroy(console);
     break_cvar_destroy(cvars);
     return exit_code;
