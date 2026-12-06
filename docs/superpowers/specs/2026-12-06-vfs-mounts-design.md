@@ -16,7 +16,10 @@ CrySystem 的 `CryPak` 支持按优先级打开/关闭 pak、mod 路径、从 pa
 ### 2.1 挂载句柄与优先级（`vfs.h`，只增不改）
 
 ```c
-typedef u32 VFSMountId;  /* 0 = invalid; generation in the high bits */
+/* 0 = invalid. Ids come from a per-VFS serial counter that skips 0 and any id
+ * still mounted (only possible after the counter wraps), so an unmounted id
+ * stays dead until the serial comes back round to it. */
+typedef u32 VFSMountId;
 
 VFSMountId vfs_mount_dir_priority(VFS *vfs, const char *dir_path, i32 priority);
 VFSMountId vfs_mount_pak_priority(VFS *vfs, const char *pak_path, i32 priority);
@@ -26,7 +29,7 @@ u32        vfs_mount_count(const VFS *vfs);
 
 - 查找顺序：优先级高者先；优先级相同时后挂载者先（与现有 `vfs_mount_*` 行为一致）。
 - 现有 `vfs_mount_dir`/`vfs_mount_pak` 等价于优先级 0 的挂载，返回 bool 不变。
-- `vfs_unmount` 释放该挂载的 PAK 资源并压缩挂载表；旧 id 失效（代际）。
+- `vfs_unmount` 释放该挂载的 PAK 资源并压缩挂载表；旧 id 失效（序号递增，不复用仍挂载的 id）。
 - 线程规则沿用现状：挂载/卸载不得与 `vfs_open` 并发（`vfs.h` 已有此约定）。`core_app` 只在 IO 停止时换根（现有代码已如此）。
 - 挂载表仍是内嵌数组（16 项），只是顺序按（优先级，挂载序号）保持有序。`VFS` 结构体字段 `mounts`/`mount_count` 的直接访问方（`core_app`）改用 API；其他直接访问方实现时逐个核对。
 
