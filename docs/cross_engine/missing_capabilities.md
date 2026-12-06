@@ -31,6 +31,21 @@
 - **多个已交付库没有生产使用方。** `break_update`、`break_http`、`break_authority`、`break_integrity`、`break_lua_debug`、`break_system` 的 XML 与插件部分（编辑器插件选项默认 OFF）、`mycompose_myui` 都只被测试链接（CVar 已于 2026-12-06 拆到 `break_console`，进入 `core_app` 与 `editor`）；`render_graph.c` 在 `engine` 里但没有生产调用；物理的绳索/布料/软体/破坏和音频的扩展事件/音乐/HRTF/DSP 链在 `main.c` 与 `apps/` 中没有调用。
 - **平台证据。** 大部分运行证据是 Linux 本机和 GitHub hosted runner。Linux GPU lane 是 lavapipe/llvmpipe 软件渲染；D3D12 真 GPU 与 Steam Deck lane 受 `ENABLE_GPU_LANES` 门控而 skipped；hosted macOS Metal lane 降级为 headless 收据；macOS/Windows 实体机、QNX 目标机、听测、实体触摸/振动设备均 NOT RUN。
 
+## CrySystem 补齐小结（2026-12-06）
+
+对照 CryENGINE 3.1 `CrySystem` 的差距拆成 6 个子项目，各自经过设计、计划、TDD、独立评审、原生 CI 后合入 master：
+
+| 子项目 | CrySystem 对应 | Break 交付 | 生产使用方 |
+|---|---|---|---|
+| 1 控制台核心 | `XConsole`、`XConsoleVariable`、`ConsoleBatchFile`、`SystemCFG`、`CmdLine` | `break_console`：CVar 标志与帮助、命令、`exec`、补全、`+name=value` | `core_app`（`--config`、`+` 参数）、编辑器命令输入框 |
+| 2 日志 sink | `Log.cpp` | `log.c` 多 sink、无颜色记录、文件 sink | `core_app`（`--log-level`/`--log-file`）、编辑器控制台路由 |
+| 3 帧计时器 | `Timer.cpp` | `FrameTimer`：缩放、暂停、平滑、最大步长、固定步长 | `engine_frame` |
+| 4 进程内存 | `MemoryManager`/`CrySizer`（部分） | `platform_memory`：RSS、峰值、虚拟内存 | `core_app` trace、编辑器 `mem` 命令 |
+| 5 VFS 挂载 | `CryPak`（部分） | 挂载句柄与优先级、卸载、PAK v2 CRC32、`verify_pak --self` | `core_app` 换关卡根、编辑器 PAK 列表、`packer` |
+| 6 规格预设 | `AutoDetectSpec` | `spec_preset` 分级与预设、`platform_cpu` 线程与内存探测 | `engine_demo` 启动画质、`BREAK_SPEC` |
+
+仍未覆盖的 CrySystem 能力：CVar 组（`sys_spec_*`）、按子系统的内存打标签与预算、分配回放、PAK 压缩与加密、关卡缓存 pak 与文件访问记录、本地化字符串表（只有编辑器 I18N）、系统事件分发器的标准事件、远程控制台、运行期终端控制台。属于旧平台或第三方的部分（Xenon/PS3、Scaleform、Jira、Excel、AVI、DxDiag）不在范围内。
+
 ## 17 个模块
 
 本节为 2026-12-06 的当前状态。外部证据（CryENGINE、BW191、Unreal 的对应能力）沿用阶段 1 的引用，见文末附录各节的“外部证据”，此处不重复。
@@ -47,7 +62,7 @@
   - 引擎子系统本身的模块依赖解析与热替换；插件之间的依赖声明。
   - 插件只有哈希 allowlist，不是签名认证（`docs/design/system_extensions.md`）。
   - 产品发行打包闭环。
-  - 控制台：`core_app` 运行中没有控制台输入通道，没有远程控制台命令；CVar 组（规格预设）未做；`core_app` 只把 3 个参数迁成 CVar。
+  - 控制台：`core_app` 运行中没有控制台输入通道，没有远程控制台命令；CVar 组（`sys_spec_*` 式规格分组）未做，规格分级本身见第 8 节；`core_app` 只把 3 个参数迁成 CVar。
   - 帧计时器：没有 `t_Scale`/`t_Smoothing`/`t_FixedStep`/`t_MaxStep` 一类 CVar 接入（目前没有同时具备控制台并使用 `engine_frame` 的宿主）；`engine_demo` 的慢放仍只让物理 0.25 倍，没有改成全局时间缩放；没有多计时器分组与按计时器暂停。
   - Linux 以外的插件 PAL 只做了 CI 构建，原生运行结果见 `system_extensions.md:87`。
 
@@ -137,7 +152,10 @@
   - 默认构建是多后端加运行时回退：Linux/Windows 的 `auto` 选 Vulkan 并同时链接 OpenGL，设备创建失败时回退到 OpenGL（`CMakeLists.txt:252-281`、`:353-361`；`docs/design/rhi_runtime_backend.md`）。
   - D3D12、Metal、headless 后端都在；D3D12 有构建期 DXIL，Metal 有离线 MSL manifest。`engine_demo`、`dxx_break`、`editor`、`core_app` 都经 `engine_link_rhi_backend` 链接 RHI。
   - 测试 `test_vulkan`、`test_rhi_dispatch`、`test_rhi_runtime_select`、`test_rhi_golden_parity`、`test_d3d12_warp_runtime`、`test_rhi_runtime_fallback_*`、`test_render_graph`。
+  - 硬件规格分级（2026-12-06，对应 CrySystem `AutoDetectSpec` 写出 `sys_spec` 的那一步）：`platform/platform_cpu.c` 采集逻辑线程数与物理内存，`renderer/spec_preset.c` 结合 RHI 设备类型分出 low/medium/high/ultra，并映射到 `engine_demo` 的渲染缩放、FXAA、bloom、SSAO、TAA；`engine_demo` 启动时自动选择，`BREAK_SPEC` 可覆盖。medium 等于此前的默认画质。测试 `test_spec_preset`、`test_platform_cpu`、`test_main_spec_preset_contract`。设计见 `docs/superpowers/specs/2026-12-06-spec-presets-design.md`。
 - **仍缺：**
+  - OpenGL、D3D12、Metal 后端不报告 GPU 类型（`rhi_gl.c` 只区分软件渲染器与 OTHER，`rhi_d3d12.c`、`rhi_metal.m` 固定 UNKNOWN），规格分级在这些后端上最高为 medium；只有 Vulkan 能分出独立显卡而到 high/ultra。
+  - 规格分级只到 `engine_demo` 的五项画质：没有 `sys_spec_*` 式的 CVar 分组（`engine_demo` 没有控制台，`core_app`/编辑器不用这些参数）；不读显存容量，没有驱动黑名单，也没有基准测试式的自动调优。
   - D3D12 MSAA 未接线，能力只报 1x（`rhi_d3d12.c:6286`）。
   - Metal 没有 `indirect_count`，`rhi_cmd_bind_shadow_texture` 未实现（`rhi_metal.m` 约 3196、3325 行）。
   - 设备创建成功后不再回退，D3D12/Metal 不在回退链里，Windows 上的回退未验证（`rhi_runtime_backend.md:10-12`、`:102`）；rollout JSON 的 `fallback_chain` 运行时不读取（`graphics_backend_audit.md:76`）。

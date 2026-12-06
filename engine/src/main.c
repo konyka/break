@@ -63,6 +63,8 @@
 #include <ui/imgui.h>
 #include <platform/input.h>
 #include <platform/time.h>
+#include <platform/platform_cpu.h>
+#include <renderer/spec_preset.h>
 #include <asset/mipmap_stream.h>
 #include <core/alloc.h>
 #include <script/script.h>
@@ -4875,6 +4877,65 @@ static void apply_frame_pacing(Engine *e, RHIDevice *dev, bool vsync_enabled,
     e->target_fps = vsync_enabled ? 0.0f : limit_when_off;
 }
 
+/* F6/F7/F8 option tables, shared by the key cyclers, the imui Quality panel
+ * and the startup sync; indexed by the preset indices the hardware spec level
+ * selects (renderer/spec_preset.h). */
+static const f32 demo_fxaa_thresholds[] = { 0.0832f, 0.0312f, 0.0125f };
+static const f32 demo_bloom_strengths[] = { 0.0f, 0.2f, 0.4f, 0.7f };
+static const f32 demo_ssao_radii[] = { 0.0f, 0.3f, 0.5f, 0.8f };
+/* post_process_init's R446-tuned bloom (0.15) is the startup value of this
+ * slot; only the other bloom presets take their table strength at startup. */
+#define DEMO_BLOOM_DEFAULT_PRESET 2
+
+/* Applies the quality preset indices to systems whose *_init just reset
+ * them, at startup and after the FS3 resize fallback re-inits one. NULL
+ * skips a system. BREAK_BLOOM=0 is re-applied after the bloom sync so the
+ * switch survives both. */
+static void engine_demo_sync_quality(PostProcess *pp, SSAOSystem *ssao, FXAASystem *fxaa,
+                                     i32 bloom_preset, i32 ssao_preset, i32 fxaa_preset) {
+    if (pp) {
+        if (bloom_preset != DEMO_BLOOM_DEFAULT_PRESET)
+            pp->bloom_strength = demo_bloom_strengths[bloom_preset];
+        const char *e = getenv("BREAK_BLOOM");
+        if (e && !atoi(e)) pp->bloom_strength = 0.0f;
+    }
+    if (ssao) ssao->radius = demo_ssao_radii[ssao_preset];
+    if (fxaa) fxaa->threshold = demo_fxaa_thresholds[fxaa_preset];
+}
+
+/* Hardware spec level -> startup quality preset. BREAK_SPEC=low|medium|
+ * high|ultra (case-insensitive) overrides the automatic level; an empty
+ * value counts as unset, an unparsable one warns and keeps the automatic
+ * level. */
+static SpecPreset engine_demo_select_spec(const RHIDevice *dev) {
+    SpecHardware hw = { platform_cpu_thread_count(), platform_system_memory_bytes(),
+                        RHI_DEVICE_TYPE_UNKNOWN };
+    RHIDeviceInfo info;
+    if (dev && rhi_device_get_info(dev, &info)) hw.gpu_type = info.device_type;
+    SpecLevel level = spec_level_detect(&hw);
+    const char *source = "auto";
+    const char *e = getenv("BREAK_SPEC");
+    if (e && e[0]) {
+        SpecLevel forced;
+        if (spec_level_parse(e, &forced)) {
+            level = forced;
+            source = "env";
+        } else {
+            LOG_WARN("BREAK_SPEC=\"%s\" is not low|medium|high|ultra; keeping auto level %s",
+                     e, spec_level_name(level));
+        }
+    }
+    SpecPreset preset;
+    if (!spec_preset_for_level(level, &preset)) {
+        level = SPEC_LEVEL_MEDIUM;
+        spec_preset_for_level(level, &preset);
+    }
+    LOG_INFO("spec: level=%s source=%s cpu_threads=%u memory=%llu gpu=%s",
+             spec_level_name(level), source, hw.cpu_threads,
+             (unsigned long long)hw.system_memory_bytes, rhi_device_type_name(hw.gpu_type));
+    return preset;
+}
+
 #if !defined(ENGINE_PLATFORM_IOS)
 int main(int argc, char **argv) {
     return engine_demo_main(argc, argv, NULL);
@@ -5395,8 +5456,11 @@ int engine_demo_main(int argc, char **argv, const EngineConfig *host_config) {
      * 重建（与 last_hr_pipeline 同一判据），shutdown 一并销毁。 */
     RHIPipelineBindings *hr_bind = NULL;
 
+    /* The device exists (render_init above) and render_scale_idx sizes rw/rh
+     * just below, so the spec preset is chosen here. */
+    SpecPreset demo_spec = engine_demo_select_spec(render.device);
     const f32 render_scale_options[] = { 0.3f, 0.5f, 0.75f, 1.0f };
-    i32 render_scale_idx = 1;
+    i32 render_scale_idx = (i32)demo_spec.render_scale_index;
     f32 render_scale = render_scale_options[render_scale_idx];
     u32 rw = (u32)(w * render_scale); if (rw < 1) rw = 1;
     u32 rh = (u32)(h * render_scale); if (rh < 1) rh = 1;
@@ -5491,12 +5555,12 @@ f32 cg_contrast = 1.05f;
 f32 cg_brightness = 1.0f;
 f32 cg_temperature = 0.0f;
 f32 cg_tint = 0.0f;
-i32 fxaa_preset = 1;
-i32 bloom_preset = 2;
-i32 ssao_preset = 2;
+i32 fxaa_preset = (i32)demo_spec.fxaa_preset;
+i32 bloom_preset = (i32)demo_spec.bloom_preset;
+i32 ssao_preset = (i32)demo_spec.ssao_preset;
 f32 god_rays_intensity = 0.3f;
 i32 gr_preset = 2;
-bool taa_enabled = true;
+bool taa_enabled = demo_spec.taa;
 bool fxaa_enabled = true;
 bool mb_enabled = true;
 bool dof_enabled = false; /* R446: default off -- DOF focus behavior was never visually validated pre-R445 (post chain was dead); toggle key keeps it available */
@@ -5518,7 +5582,6 @@ bool dof_enabled = false; /* R446: default off -- DOF focus behavior was never v
  *
  * BREAK_TAA=0 / BREAK_MB=0 keep their R446 meaning: they turn the pass
  * off for a scripted A/B measurement. `=1` is no longer special. */
-{ const char *e = getenv("BREAK_BLOOM"); if (e && !atoi(e)) postfx.bloom_strength = 0.0f; }
 /* R446: BREAK_UI=0 — hide the debug HUD for clean scripted captures (HUD text
  * is drawn post-tonemap and polluted pixel-diff A/B measurements). */
 { const char *e = getenv("BREAK_UI"); if (e && !atoi(e)) ui.visible = false; }
@@ -5675,6 +5738,13 @@ struct { bool taa,fxaa,mb,dof,ssr,ssgi,cs,vol,lf,bloom,gr,sss,sharpen,cg,lensfx;
     volumetric_init(&vol, render.device, rw, rh);
     tonemap_init(&tonemap, render.device);
     fxaa_init(&fxaa_sys, render.device, rw, rh);
+    /* post_process_init/ssao_init/fxaa_init reset these values, so the spec
+     * preset (and BREAK_BLOOM=0, which used to be overwritten here) follows
+     * them. */
+    engine_demo_sync_quality(&postfx, &ssao, &fxaa_sys, bloom_preset, ssao_preset, fxaa_preset);
+    LOG_INFO("spec: effective render_scale=%.2f fxaa_threshold=%.4f bloom=%.2f ssao_radius=%.2f taa=%s",
+             render_scale, fxaa_sys.threshold, postfx.bloom_strength, ssao.radius,
+             taa_enabled ? "on" : "off");
     ssgi_init(&ssgi_sys, render.device, rw, rh);
     lens_flare_init(&lens_flare, render.device, rw, rh);
     sharpen_init(&sharpen_sys, render.device, rw, rh);
@@ -6673,27 +6743,24 @@ struct { bool taa,fxaa,mb,dof,ssr,ssgi,cs,vol,lf,bloom,gr,sss,sharpen,cg,lensfx;
         /* F6: cycle FXAA quality (low/med/high) */
         if (input_key_pressed(platform_input(engine.platform), 276)) {
             fxaa_preset = (fxaa_preset + 1) % 3;
-            const float thresholds[] = { 0.0832f, 0.0312f, 0.0125f };
             const char *qp_names[] = { "low", "medium", "high" };
-            fxaa_sys.threshold = thresholds[fxaa_preset];
+            fxaa_sys.threshold = demo_fxaa_thresholds[fxaa_preset];
             LOG_INFO("FXAA quality: %s", qp_names[fxaa_preset]);
         }
 
         /* F7: cycle bloom intensity (off/low/med/high) */
         if (input_key_pressed(platform_input(engine.platform), 277)) {
             bloom_preset = (bloom_preset + 1) % 4;
-            const float strengths[] = { 0.0f, 0.2f, 0.4f, 0.7f };
             const char *bl_names[] = { "off", "low", "medium", "high" };
-            postfx.bloom_strength = strengths[bloom_preset];
+            postfx.bloom_strength = demo_bloom_strengths[bloom_preset];
             LOG_INFO("Bloom: %s (%.1f)", bl_names[bloom_preset], postfx.bloom_strength);
         }
 
         /* F8: cycle SSAO intensity (off/low/med/high) */
         if (input_key_pressed(platform_input(engine.platform), 278)) {
             ssao_preset = (ssao_preset + 1) % 4;
-            const float radii[] = { 0.0f, 0.3f, 0.5f, 0.8f };
             const char *ao_names[] = { "off", "low", "medium", "high" };
-            ssao.radius = radii[ssao_preset];
+            ssao.radius = demo_ssao_radii[ssao_preset];
             LOG_INFO("SSAO: %s (radius %.1f)", ao_names[ssao_preset], ssao.radius);
         }
 
@@ -7061,12 +7128,16 @@ struct { bool taa,fxaa,mb,dof,ssr,ssgi,cs,vol,lf,bloom,gr,sss,sharpen,cg,lensfx;
 #define FS3_RESIZE_OR_REINIT(resize_ok, shutdown_call, init_call, label) \
             do { if (!(resize_ok)) { LOG_WARN("RESIZE_FALLBACK %s", label); \
                  shutdown_call; init_call; rebuild_fallbacks++; } } while (0)
+            /* A fallback re-init resets bloom strength, SSAO radius and FXAA
+             * threshold; they are re-synced from the preset indices below. */
+            bool pp_reinit = false, ssao_reinit = false, fxaa_reinit = false;
             FS3_RESIZE_OR_REINIT(post_process_resize(&postfx, render.device, rw, rh),
                                  post_process_shutdown(&postfx),
-                                 post_process_init(&postfx, render.device, rw, rh), "post_process");
+                                 { post_process_init(&postfx, render.device, rw, rh); pp_reinit = true; },
+                                 "post_process");
             FS3_RESIZE_OR_REINIT(ssao_resize(&ssao, render.device, rw, rh),
                                  ssao_shutdown(&ssao),
-                                 ssao_init(&ssao, render.device, rw, rh), "ssao");
+                                 { ssao_init(&ssao, render.device, rw, rh); ssao_reinit = true; }, "ssao");
             FS3_RESIZE_OR_REINIT(taa_resize(&taa, render.device, rw, rh),
                                  taa_shutdown(&taa),
                                  taa_init(&taa, render.device, rw, rh), "taa");
@@ -7081,7 +7152,7 @@ struct { bool taa,fxaa,mb,dof,ssr,ssgi,cs,vol,lf,bloom,gr,sss,sharpen,cg,lensfx;
                                  volumetric_init(&vol, render.device, rw, rh), "volumetric");
             FS3_RESIZE_OR_REINIT(fxaa_resize(&fxaa_sys, render.device, rw, rh),
                                  fxaa_shutdown(&fxaa_sys),
-                                 fxaa_init(&fxaa_sys, render.device, rw, rh), "fxaa");
+                                 { fxaa_init(&fxaa_sys, render.device, rw, rh); fxaa_reinit = true; }, "fxaa");
             FS3_RESIZE_OR_REINIT(ssgi_resize(&ssgi_sys, render.device, rw, rh),
                                  ssgi_shutdown(&ssgi_sys),
                                  ssgi_init(&ssgi_sys, render.device, rw, rh), "ssgi");
@@ -7122,6 +7193,9 @@ struct { bool taa,fxaa,mb,dof,ssr,ssgi,cs,vol,lf,bloom,gr,sss,sharpen,cg,lensfx;
                                  combined_color_shutdown(&combined_color),
                                  combined_color_init(&combined_color, render.device, rw, rh), "combined_color");
 #undef FS3_RESIZE_OR_REINIT
+            engine_demo_sync_quality(pp_reinit ? &postfx : NULL, ssao_reinit ? &ssao : NULL,
+                                     fxaa_reinit ? &fxaa_sys : NULL,
+                                     bloom_preset, ssao_preset, fxaa_preset);
             rebuild_t_tail = time_microseconds();
             occlusion_cull_resize(&occ_sys, rw, rh);
             deferred_resize(&render.deferred, render.device, rw, rh);
@@ -11699,16 +11773,12 @@ struct { bool taa,fxaa,mb,dof,ssr,ssgi,cs,vol,lf,bloom,gr,sss,sharpen,cg,lensfx;
                 fxaa_changed |= imui_radio(&imui_ctx, 12, "FXAA low",    &fxaa_preset, 0);
                 fxaa_changed |= imui_radio(&imui_ctx, 13, "FXAA medium", &fxaa_preset, 1);
                 fxaa_changed |= imui_radio(&imui_ctx, 14, "FXAA high",   &fxaa_preset, 2);
-                if (fxaa_changed) {
-                    const float thresholds[] = { 0.0832f, 0.0312f, 0.0125f };
-                    fxaa_sys.threshold = thresholds[fxaa_preset];
-                }
+                if (fxaa_changed)
+                    fxaa_sys.threshold = demo_fxaa_thresholds[fxaa_preset];
                 /* R441: SSAO intensity as an int slider bound to ssao_preset
                  * (same off/low/med/high mapping as the F8 key cycler). */
-                if (imui_slider_int(&imui_ctx, 15, "SSAO", &ssao_preset, 0, 3)) {
-                    const float radii[] = { 0.0f, 0.3f, 0.5f, 0.8f };
-                    ssao.radius = radii[ssao_preset];
-                }
+                if (imui_slider_int(&imui_ctx, 15, "SSAO", &ssao_preset, 0, 3))
+                    ssao.radius = demo_ssao_radii[ssao_preset];
             }
             imui_end(&imui_ctx, cmd);
         } else if (imui_font_ready) {
