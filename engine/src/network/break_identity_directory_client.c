@@ -6,6 +6,7 @@
 #include "platform/time.h"
 
 #include <openssl/bio.h>
+#include <openssl/err.h>
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
 
@@ -15,6 +16,7 @@
 
 #define DIRECTORY_CONNECTION_TIMEOUT_MS UINT64_C(2000)
 #define DIRECTORY_BOOTSTRAP_TIMEOUT_MS UINT64_C(5000)
+#define DIRECTORY_BOOTSTRAP_RETRY_US 20000u
 #define DIRECTORY_EVENT_CAPACITY 4u
 #define DIRECTORY_IO_BUDGET 4u
 #define DIRECTORY_RANDOM_ATTEMPTS 8u
@@ -409,6 +411,10 @@ static int directory_tls_write(BreakIdentityDirectoryClient *client, const u8 *d
         }
     }
 #endif
+    /* SSL_get_error consults the thread error queue, so a failure left there
+     * by any other OpenSSL user on this thread would be reported as a TLS
+     * error on a healthy connection. */
+    ERR_clear_error();
     result = SSL_write(client->tls, data, (int)size);
     *out_error = result > 0 ? SSL_ERROR_NONE : SSL_get_error(client->tls, result);
     return result;
@@ -555,6 +561,7 @@ static BreakIdentityDirectoryClientResult directory_step_ready(
         if (client->rx_size == sizeof(client->rx)) {
             return directory_fail(client, BREAK_IDENTITY_DIRECTORY_CLIENT_PROTOCOL_FAILED);
         }
+        ERR_clear_error();
         result = SSL_read(client->tls, client->rx + client->rx_size,
                           (int)(sizeof(client->rx) - client->rx_size));
         if (result > 0) {
@@ -607,7 +614,9 @@ static BreakIdentityDirectoryClientResult directory_step_at(
         }
     }
     if (client->state == DIRECTORY_TLS_HANDSHAKING) {
-        int handshake = SSL_connect(client->tls);
+        int handshake;
+        ERR_clear_error();
+        handshake = SSL_connect(client->tls);
         if (handshake == 1) {
             BreakIdentityDirectoryClientEvent event;
             if (directory_verify_result(client) != X509_V_OK) {
@@ -775,6 +784,10 @@ BreakIdentityDirectoryClientResult break_identity_directory_client_bootstrap(
         }
         directory_clear_events(client);
         need_request = true;
+        /* A refused connect returns at once, so an unpaced retry would spin
+         * on the CPU for the whole bootstrap budget. Pace it like the
+         * progress path. */
+        time_sleep_us(DIRECTORY_BOOTSTRAP_RETRY_US);
     }
 }
 

@@ -6282,8 +6282,19 @@ endif()
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/make_identity_directory_certs.cmake
             DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/make_identity_directory_certs.cmake
             COMMENT "Generating temporary identity-directory test certificates")
+        # The certificates are short-lived, and add_custom_command only looks
+        # at timestamps, so a build tree older than the validity window would
+        # keep serving expired certificates and fail every TLS test. This
+        # target re-checks the remaining validity on every build and
+        # regenerates when it runs short.
         add_custom_target(core_app_identity_directory_test_certs
-            DEPENDS ${_identity_directory_cert_outputs})
+            COMMAND ${CMAKE_COMMAND}
+                -DOPENSSL_EXECUTABLE=${CORE_APP_IDENTITY_DIRECTORY_OPENSSL_EXECUTABLE}
+                -DOUTPUT_DIR=${_identity_directory_cert_dir}
+                -DCHECK_ONLY=ON
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/make_identity_directory_certs.cmake
+            DEPENDS ${_identity_directory_cert_outputs}
+            VERBATIM)
         add_executable(core_app_identity_directory_test
             apps/core_app/core_app_identity_directory_main.c
             apps/core_app/core_app_identity_directory_server.c

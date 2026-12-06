@@ -10,6 +10,7 @@
 #include <network/break_identity_directory_client.h>
 #include <network/break_identity_directory_socket.h>
 #include <network/break_net_envelope.h>
+#include <openssl/err.h>
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
 #include <platform/time.h>
@@ -318,6 +319,41 @@ TEST(client_validates_config_and_socket_never_resolves_hostnames)
     break_identity_directory_socket_close(socket);
 }
 
+/* A directory that is down must not make bootstrap spin: a refused connect
+ * returns at once, so the retry has to be paced or the whole 5 s budget is
+ * burned on the CPU. Uses the real clock, because a fake clock paces the
+ * loop by itself and would hide an unpaced retry. */
+TEST(client_bootstrap_against_a_closed_port_paces_its_retries)
+{
+    BreakIdentityDirectoryClientConfig config;
+    BreakIdentityDirectoryClient *client;
+    BreakIdentityDirectorySnapshot snapshot;
+    BreakIdentityDirectoryClientStats stats;
+    char ca[512];
+    char cert[512];
+    char key[512];
+    directory_path(ca, sizeof(ca), "ca.pem");
+    directory_path(cert, sizeof(cert), "client.pem");
+    directory_path(key, sizeof(key), "client.key");
+    memset(&config, 0, sizeof(config));
+    config.address = "127.0.0.1";
+    config.port = 9u; /* discard, closed on the loopback */
+    config.ca_file = ca;
+    config.cert_file = cert;
+    config.key_file = key;
+    client = break_identity_directory_client_create(&config);
+    ASSERT_NOT_NULL(client);
+    memset(&snapshot, 0xa5, sizeof(snapshot));
+    ASSERT_EQ(break_identity_directory_client_bootstrap(client, &snapshot),
+              BREAK_IDENTITY_DIRECTORY_CLIENT_CONNECT_FAILED);
+    stats = break_identity_directory_client_stats(client);
+    /* 5 s of real time paced at 20 ms per retry allows a few hundred
+     * attempts; an unpaced loop reaches tens of thousands. */
+    ASSERT_TRUE(stats.connections >= 1u);
+    ASSERT_TRUE(stats.connections <= 1000u);
+    break_identity_directory_client_destroy(client);
+}
+
 TEST(client_real_mtls_ip_bootstrap_resolve_snapshot_and_tls_floor)
 {
     DirectoryFixture fixture;
@@ -624,6 +660,46 @@ TEST(client_ssl_write_want_read_and_write_reuse_exact_buffer)
                            break_identity_directory_client_write_data_for_test(client, 0u),
                            break_identity_directory_client_write_size_for_test(client, 0u)) == 0);
     }
+    break_identity_directory_client_destroy(client);
+    ASSERT_TRUE(directory_fixture_destroy(&fixture));
+}
+
+/* SSL_get_error consults the thread error queue, so a failure another
+ * OpenSSL user on this thread left behind must not be reported as a TLS
+ * fault on a healthy, idle connection. */
+TEST(client_ignores_a_foreign_openssl_error_queue_entry)
+{
+    DirectoryFixture fixture;
+    TestClock clock = {0};
+    TestRandom random = {.value = UINT64_C(0x7311)};
+    BreakIdentityDirectoryClientConfig config;
+    BreakIdentityDirectoryClient *client;
+    BreakIdentityDirectorySnapshot snapshot;
+    BreakIdentityDirectoryClientStats before;
+    BreakIdentityDirectoryClientStats after;
+    directory_fixture_init(&fixture, "client_foreign_error_queue");
+    ASSERT_TRUE(directory_fixture_start(&fixture));
+    clock.server = fixture.server;
+    clock.advance_ms = 1u;
+    config = client_config(&fixture, &clock, &random);
+    client = break_identity_directory_client_create(&config);
+    ASSERT_NOT_NULL(client);
+    ASSERT_EQ(break_identity_directory_client_bootstrap(client, &snapshot),
+              BREAK_IDENTITY_DIRECTORY_CLIENT_OK);
+    ASSERT_EQ(break_identity_directory_client_stage_for_test(client),
+              BREAK_IDENTITY_DIRECTORY_CLIENT_STAGE_READY);
+    (void)drain_events(client);
+    before = break_identity_directory_client_stats(client);
+    /* what a failed handshake on another connection leaves behind */
+    ERR_put_error(ERR_LIB_SSL, 0, 1, "foreign", 1);
+    ASSERT_EQ(break_identity_directory_client_step(client),
+              BREAK_IDENTITY_DIRECTORY_CLIENT_OK);
+    after = break_identity_directory_client_stats(client);
+    ASSERT_EQ(after.tls_failures, before.tls_failures);
+    ASSERT_EQ(after.reconnects, before.reconnects);
+    ASSERT_EQ(break_identity_directory_client_stage_for_test(client),
+              BREAK_IDENTITY_DIRECTORY_CLIENT_STAGE_READY);
+    ERR_clear_error();
     break_identity_directory_client_destroy(client);
     ASSERT_TRUE(directory_fixture_destroy(&fixture));
 }
@@ -993,6 +1069,7 @@ TEST(client_default_csprng_correlation_is_nonzero)
 TEST_MAIN_BEGIN()
     RUN_TEST(checked_clock_reports_failures_and_overflow_without_touching_output);
     RUN_TEST(client_validates_config_and_socket_never_resolves_hostnames);
+    RUN_TEST(client_bootstrap_against_a_closed_port_paces_its_retries);
     RUN_TEST(client_real_mtls_ip_bootstrap_resolve_snapshot_and_tls_floor);
     RUN_TEST(client_real_mtls_explicit_localhost_verification);
     RUN_TEST(client_rejects_wrong_ca_dns_missing_ip_san_and_certless_without_writes);
@@ -1002,6 +1079,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(client_runtime_connect_timeout_and_tcp_destroy);
     RUN_TEST(client_runtime_request_timeout_and_clock_failure);
     RUN_TEST(client_ssl_write_want_read_and_write_reuse_exact_buffer);
+    RUN_TEST(client_ignores_a_foreign_openssl_error_queue_entry);
     RUN_TEST(client_tls_record_read_failure_is_tls_fault);
     RUN_TEST(client_checks_verify_result_after_otherwise_successful_handshake);
     RUN_TEST(client_reconnects_with_new_generation_and_drops_stale_events);
