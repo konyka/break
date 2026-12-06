@@ -47,7 +47,7 @@
   - 引擎子系统本身的模块依赖解析与热替换；插件之间的依赖声明。
   - 插件只有哈希 allowlist，不是签名认证（`docs/design/system_extensions.md`）。
   - 产品发行打包闭环。
-  - 控制台：`core_app` 运行中没有控制台输入通道，没有远程控制台命令；CVar 组（规格预设）未做；`core_app` 只把 3 个参数迁成 CVar。
+  - 控制台：`core_app` 运行中没有控制台输入通道，没有远程控制台命令；CVar 组（`sys_spec_*` 式规格分组）未做，规格分级本身见第 8 节；`core_app` 只把 3 个参数迁成 CVar。
   - 帧计时器：没有 `t_Scale`/`t_Smoothing`/`t_FixedStep`/`t_MaxStep` 一类 CVar 接入（目前没有同时具备控制台并使用 `engine_frame` 的宿主）；`engine_demo` 的慢放仍只让物理 0.25 倍，没有改成全局时间缩放；没有多计时器分组与按计时器暂停。
   - Linux 以外的插件 PAL 只做了 CI 构建，原生运行结果见 `system_extensions.md:87`。
 
@@ -137,7 +137,9 @@
   - 默认构建是多后端加运行时回退：Linux/Windows 的 `auto` 选 Vulkan 并同时链接 OpenGL，设备创建失败时回退到 OpenGL（`CMakeLists.txt:252-281`、`:353-361`；`docs/design/rhi_runtime_backend.md`）。
   - D3D12、Metal、headless 后端都在；D3D12 有构建期 DXIL，Metal 有离线 MSL manifest。`engine_demo`、`dxx_break`、`editor`、`core_app` 都经 `engine_link_rhi_backend` 链接 RHI。
   - 测试 `test_vulkan`、`test_rhi_dispatch`、`test_rhi_runtime_select`、`test_rhi_golden_parity`、`test_d3d12_warp_runtime`、`test_rhi_runtime_fallback_*`、`test_render_graph`。
+  - 硬件规格分级（2026-12-06，对应 CrySystem `AutoDetectSpec` 写出 `sys_spec` 的那一步）：`platform/platform_cpu.c` 采集逻辑线程数与物理内存，`renderer/spec_preset.c` 结合 RHI 设备类型分出 low/medium/high/ultra，并映射到 `engine_demo` 的渲染缩放、FXAA、bloom、SSAO、TAA；`engine_demo` 启动时自动选择，`BREAK_SPEC` 可覆盖。medium 等于此前的默认画质。测试 `test_spec_preset`、`test_platform_cpu`、`test_main_spec_preset_contract`。设计见 `docs/superpowers/specs/2026-12-06-spec-presets-design.md`。
 - **仍缺：**
+  - 规格分级只到 `engine_demo` 的五项画质：没有 `sys_spec_*` 式的 CVar 分组（`engine_demo` 没有控制台，`core_app`/编辑器不用这些参数）；不读显存容量，没有驱动黑名单，也没有基准测试式的自动调优。
   - D3D12 MSAA 未接线，能力只报 1x（`rhi_d3d12.c:6286`）。
   - Metal 没有 `indirect_count`，`rhi_cmd_bind_shadow_texture` 未实现（`rhi_metal.m` 约 3196、3325 行）。
   - 设备创建成功后不再回退，D3D12/Metal 不在回退链里，Windows 上的回退未验证（`rhi_runtime_backend.md:10-12`、`:102`）；rollout JSON 的 `fallback_chain` 运行时不读取（`graphics_backend_audit.md:76`）。
