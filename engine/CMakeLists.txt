@@ -10005,6 +10005,12 @@ endif()
     add_test(NAME test_clock_offset COMMAND test_clock_offset)
     set_tests_properties(test_clock_offset PROPERTIES LABELS "headless")
 
+    add_executable(test_frame_timer tests/test_frame_timer.c src/core/frame_timer.c)
+    target_include_directories(test_frame_timer PRIVATE ${TEST_INCLUDE_DIRS})
+    target_link_libraries(test_frame_timer PRIVATE m)
+    add_test(NAME test_frame_timer COMMAND test_frame_timer)
+    set_tests_properties(test_frame_timer PROPERTIES LABELS "headless;core")
+
     add_executable(test_trace_core_app tests/test_trace_core_app.c src/core/trace_core_app.c)
     target_include_directories(test_trace_core_app PRIVATE ${TEST_INCLUDE_DIRS})
     add_test(NAME test_trace_core_app COMMAND test_trace_core_app)
