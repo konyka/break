@@ -23,6 +23,7 @@
 #include <windows.h>
 #include <io.h>
 #else
+#include <sched.h>
 #include <time.h>
 #include <unistd.h>
 #endif
@@ -68,8 +69,22 @@ static LogLevel log_clamp_level(LogLevel level) {
     return level;
 }
 
+#define LOG_LOCK_SPINS_BEFORE_YIELD 64u
+
+/* A holder may be blocked in fwrite to stderr or in a sink, so waiters spin
+ * briefly and then give up the CPU. sched_yield is in libc and SwitchToThread
+ * in kernel32: no new link dependency. */
 static void log_lock(void) {
-    while (atomic_flag_test_and_set_explicit(&g_sink_lock, memory_order_acquire)) {}
+    u32 spins = 0u;
+    while (atomic_flag_test_and_set_explicit(&g_sink_lock, memory_order_acquire)) {
+        if (++spins < LOG_LOCK_SPINS_BEFORE_YIELD) continue;
+        spins = 0u;
+#if defined(_WIN32)
+        (void)SwitchToThread();
+#else
+        (void)sched_yield();
+#endif
+    }
 }
 
 static void log_unlock(void) {
@@ -129,11 +144,16 @@ static u64 log_time_us(void) {
     return now > base ? now - base : 0u;
 }
 
+/* Largest cut <= limit that does not split a UTF-8 sequence in text. */
+static usize log_utf8_cut(const char *text, usize limit) {
+    usize cut = limit;
+    while (cut > 0u && ((unsigned char)text[cut] & 0xc0u) == 0x80u) cut--;
+    return cut;
+}
+
 /* Cut a truncated message so it ends on a UTF-8 lead byte, then mark it. */
 static void log_mark_truncated(char *msg) {
-    usize cut = LOG_MESSAGE_CAPACITY - 4u;
-    while (cut > 0u && ((unsigned char)msg[cut] & 0xc0u) == 0x80u) cut--;
-    memcpy(msg + cut, "...", 4u);
+    memcpy(msg + log_utf8_cut(msg, LOG_MESSAGE_CAPACITY - 4u), "...", 4u);
 }
 
 void log_set_level(LogLevel level) {
@@ -332,8 +352,8 @@ static void log_file_sink_write(const LogRecord *record, void *user) {
     }
     len = (usize)n;
     if (len >= sizeof(line)) {
-        len = sizeof(line) - 1u;
-        line[len - 1u] = '\n';
+        len = log_utf8_cut(line, sizeof(line) - 2u);
+        line[len++] = '\n';
     }
     if (sink->max_bytes > 0u && sink->bytes + len > sink->max_bytes) {
         n = snprintf(line, sizeof(line), "[log truncated at %llu bytes]\n",
@@ -368,6 +388,8 @@ LogFileSink *log_file_sink_open_limited(const char *path, LogLevel min_level, u6
     size = fseek(sink->file, 0L, SEEK_END) == 0 ? ftell(sink->file) : -1L;
     sink->bytes = size > 0 ? (u64)size : 0u;
     sink->max_bytes = max_bytes;
+    /* A file already at the limit gets nothing, not one more note per reopen. */
+    sink->stopped = max_bytes > 0u && sink->bytes >= max_bytes;
     atomic_init(&sink->failures, 0u);
     sink->handle = log_add_sink(log_file_sink_write, sink, min_level);
     if (sink->handle == 0u) {

@@ -39,7 +39,9 @@ typedef struct LogRecord {
 
 /* Sinks run on the logging thread with the sink lock held: a LOG_* call from
  * inside a sink is dropped (see log_dropped_reentrant), and log_add_sink /
- * log_remove_sink / log_set_sink_level fail there. */
+ * log_remove_sink / log_set_sink_level fail there. Every other thread that
+ * logs waits for the sink to return, so a sink must be quick, must not block,
+ * and must not take a lock that a thread may hold while it calls LOG_*. */
 typedef void (*LogSinkFn)(const LogRecord *record, void *user);
 typedef u32 LogSinkHandle; /* 0 = invalid; low 8 bits slot+1, high 24 bits generation */
 
@@ -63,9 +65,10 @@ u64 log_dropped_reentrant(void);
  * failure or a full sink table. */
 typedef struct LogFileSink LogFileSink;
 LogFileSink *log_file_sink_open(const char *path, LogLevel min_level);
-/* max_bytes > 0 caps the file size (including bytes already in the file): the
- * first record that would cross it is replaced by one
- * "[log truncated at N bytes]" line and nothing more is written. */
+/* max_bytes > 0 caps the file size, counting bytes already in the file: the
+ * sink stops writing records before the file would exceed max_bytes; one
+ * "[log truncated at N bytes]" note line may follow. A file that is already
+ * at or over max_bytes when opened gets nothing. */
 LogFileSink *log_file_sink_open_limited(const char *path, LogLevel min_level, u64 max_bytes);
 /* Unregisters the sink, then closes the file. NULL is a no-op; called from
  * inside a sink callback it does nothing (the sink stays open). */
