@@ -727,7 +727,14 @@ TEST(vfs_access_hook_reports_successful_opens_only)
     ASSERT_STR_EQ(rec.paths[1], "lua/init.lua");
     ASSERT_EQ(rec.sources[1], VFS_ACCESS_PAK);
     ASSERT_EQ(rec.sizes[1], (usize)8);
+    vfs_note_access(vfs, "direct.bin", VFS_ACCESS_DIR, 3u);
+    ASSERT_EQ(rec.count, 3u);
+    ASSERT_STR_EQ(rec.paths[2], "direct.bin");
+    ASSERT_EQ(rec.sizes[2], (usize)3);
+    rec.count = 2u;
     vfs_set_access_log(vfs, NULL, &rec);
+    vfs_note_access(vfs, "direct.bin", VFS_ACCESS_DIR, 3u);
+    vfs_note_access(NULL, "direct.bin", VFS_ACCESS_DIR, 3u);
     f = vfs_open(vfs, "hello.txt");
     ASSERT_NOT_NULL(f);
     vfs_close(f);

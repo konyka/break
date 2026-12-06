@@ -343,6 +343,14 @@ void vfs_set_access_log(VFS *vfs, VFSAccessFn fn, void *user) {
     vfs->access_user = fn ? user : NULL;
 }
 
+void vfs_note_access(VFS *vfs, const char *path, VFSAccessSource source, usize size) {
+    if (!vfs || !path || !vfs->access_fn) return;
+    AsyncMutex *lk = (AsyncMutex *)vfs->pak_lock;
+    if (lk) async_mutex_lock(lk);
+    vfs->access_fn(path, source, size, vfs->access_user);
+    if (lk) async_mutex_unlock(lk);
+}
+
 /* Successful opens only; serialized because async IO workers open at once. */
 static VFSFile *vfs_report_open(VFS *vfs, const char *path, VFSAccessSource source,
                                 VFSFile *f) {

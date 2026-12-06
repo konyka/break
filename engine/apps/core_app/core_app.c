@@ -16,6 +16,7 @@
 #include <renderer/lod_skin.h>
 #include <asset/scene_manifest_graph.h>
 #include <asset/vfs.h>
+#include <asset/vfs_access_list.h>
 #include <audio/audio_extended.h>
 #include <kernel/break_flow.h>
 #include <kernel/break_kernel_internal.h>
@@ -80,6 +81,12 @@
 #define CORE_APP_HAPTIC_DURATION_MS 120u
 
 typedef struct CoreLevel {
+    /* Borrowed VFS (when --vfs-access-log records) and the level asset root
+     * its log is relative to: files read directly (not through the VFS) from
+     * that root are reported with vfs_note_access, which takes the VFS lock
+     * the IO worker's opens use. NULL = not recording. */
+    VFS *access_vfs;
+    const char *access_root;
     World *world;
     Scene scene;
     BreakKernel *actor_runtime;
@@ -260,6 +267,7 @@ struct CoreApp {
     CoreLevel *retired_level;
     FILE *trace;
     BreakSystemEventDispatcher *events;
+    VFSAccessList *vfs_access; /* outlives app->vfs; NULL without the option */
     CoreAppRender render;
     CoreAppAudio audio;
     CoreAppResourceTable resources;
@@ -607,6 +615,23 @@ static bool app_read_asset(const char *root, const char *name, usize maximum,
            app_read_file(path, maximum, out_bytes, out_size);
 }
 
+/* Level files read without the VFS still belong in the access list when
+ * they come from the level asset root (checkpoint files do not). */
+static void level_note_read(const CoreLevel *level, const char *root, const char *name,
+                            usize size) {
+    if (level && level->access_vfs && level->access_root && root && name &&
+        strcmp(root, level->access_root) == 0) {
+        vfs_note_access(level->access_vfs, name, VFS_ACCESS_DIR, size);
+    }
+}
+
+static bool level_read_asset(const CoreLevel *level, const char *root, const char *name,
+                             usize maximum, u8 **out_bytes, usize *out_size) {
+    if (!app_read_asset(root, name, maximum, out_bytes, out_size)) return false;
+    level_note_read(level, root, name, *out_size);
+    return true;
+}
+
 static void core_app_level_destroy(CoreLevel *level) {
     if (!level) return;
     /* Device handles die with the level that uploaded them. mesh_device is
@@ -829,7 +854,7 @@ static BreakRuntimeError stage_flow(CoreLevel *candidate, const char *root,
                                     const char *name) {
     u8 *bytes = NULL;
     usize size = 0u;
-    if (!app_read_asset(root, name, CORE_APP_TEXT_FILE_MAX_BYTES, &bytes, &size)) {
+    if (!level_read_asset(candidate, root, name, CORE_APP_TEXT_FILE_MAX_BYTES, &bytes, &size)) {
         return BREAK_RUNTIME_FAILED;
     }
     candidate->flow_bytes = bytes;
@@ -881,8 +906,8 @@ static BreakRuntimeError stage_lua(CoreLevel *candidate,
         }
         u8 *source = NULL;
         usize source_size = 0u;
-        if (!app_read_asset(asset_root, filename, BREAK_LUA_MAX_MODULE_BYTES,
-                             &source, &source_size)) {
+        if (!level_read_asset(candidate, asset_root, filename, BREAK_LUA_MAX_MODULE_BYTES,
+                              &source, &source_size)) {
             return BREAK_RUNTIME_FAILED;
         }
         BreakLuaError result = break_lua_runtime_load_module(
@@ -906,6 +931,7 @@ static BreakRuntimeError stage_actor(CoreLevel *candidate,
                        &candidate->actor_size)) {
         return BREAK_RUNTIME_FAILED;
     }
+    level_note_read(candidate, source->actor_root, source->actor_name, candidate->actor_size);
     BreakKernelLevelHooks hooks;
     memset(&hooks, 0, sizeof(hooks));
     hooks.load = app_level_hook_load;
@@ -1322,8 +1348,8 @@ static BreakRuntimeError stage_animation(CoreLevel *candidate,
                                               const char *asset_root) {
     u8 *bytes = NULL;
     usize size = 0u;
-    if (!app_read_asset(asset_root, "level.banm", ANIM_CODEC_MAX_BYTES,
-                         &bytes, &size)) {
+    if (!level_read_asset(candidate, asset_root, "level.banm", ANIM_CODEC_MAX_BYTES,
+                          &bytes, &size)) {
         return BREAK_RUNTIME_FAILED;
     }
     AnimCodecResult result = anim_codec_decode(bytes, size, &candidate->animation);
@@ -1587,6 +1613,8 @@ static BreakRuntimeError core_app_level_stage(CoreApp *app,
     CoreLevel *candidate = (CoreLevel *)calloc(1u, sizeof(*candidate));
     if (!candidate) return BREAK_RUNTIME_OOM;
     candidate->generation = app->next_generation;
+    candidate->access_vfs = app->vfs_access ? app->vfs : NULL;
+    candidate->access_root = source->asset_root;
     BreakRuntimeError result = stage_bscn(app, candidate, source->scene_root,
                                           source->scene_name, out_runtime_fatal);
     if (result != BREAK_RUNTIME_OK) goto reject;
@@ -3422,6 +3450,14 @@ BreakRuntimeError core_app_run(const CoreAppConfig *config, int *out_exit_code) 
     stage = "io";
     app->vfs = vfs_create();
     if (!app->vfs) goto finished;
+    if (config->vfs_access_log_path) {
+        app->vfs_access = vfs_access_list_create();
+        if (!app->vfs_access) {
+            result = BREAK_RUNTIME_OOM;
+            goto finished;
+        }
+        vfs_set_access_log(app->vfs, vfs_access_list_record, app->vfs_access);
+    }
     BreakRuntimeIoConfig io_config;
     memset(&io_config, 0, sizeof(io_config));
     io_config.vfs = app->vfs;
@@ -3699,6 +3735,11 @@ BreakRuntimeError core_app_run(const CoreAppConfig *config, int *out_exit_code) 
             app->gpu.frames_presented, app->gpu.screenshots_written);
     }
     result = app_trace_memory(app, "stop");
+    if (result == BREAK_RUNTIME_OK && app->vfs_access)
+        result = app_trace(app,
+            "COREAPPTRACE version=1 event=vfs_access files=%u opens=%" PRIu64 " dropped=%u\n",
+            vfs_access_list_count(app->vfs_access), vfs_access_list_total_opens(app->vfs_access),
+            vfs_access_list_dropped(app->vfs_access));
     if (result == BREAK_RUNTIME_OK)
         result = app_trace(app, "COREAPPTRACE version=1 event=runtime_stopped\n");
     if (result != BREAK_RUNTIME_OK) {
@@ -3756,6 +3797,13 @@ finished:
         result = BREAK_RUNTIME_FAILED;
     }
     core_app_level_user_log_stream_close(&app->level_users_replay);
+    if (app->vfs_access) {
+        /* written after the VFS is gone: the list owns its own copy */
+        if (!vfs_access_list_write(app->vfs_access, config->vfs_access_log_path))
+            fprintf(stderr, "core_app: could not write --vfs-access-log %s\n",
+                    config->vfs_access_log_path);
+        vfs_access_list_destroy(app->vfs_access);
+    }
     core_app_input_destroy(app->input);
     free(app->scenario.events);
     break_system_event_dispatcher_destroy(app->events);

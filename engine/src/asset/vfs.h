@@ -126,6 +126,10 @@ u32        vfs_crc_failures(const VFS *vfs);
  * under the VFS lock; fn must not call vfs_open. NULL fn turns it off. Same
  * thread rules as vfs_mount_*: never concurrently with vfs_open. */
 void vfs_set_access_log(VFS *vfs, VFSAccessFn fn, void *user);
+/* Reports a file the caller read without vfs_open (e.g. straight from the
+ * mounted root) to the access log, under the same lock. No-op without a
+ * log or for NULL arguments. */
+void vfs_note_access(VFS *vfs, const char *path, VFSAccessSource source, usize size);
 
 VFSFile *vfs_open(VFS *vfs, const char *path);
 usize    vfs_read(VFSFile *f, void *buf, usize size);

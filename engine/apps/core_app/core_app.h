@@ -132,6 +132,10 @@ struct CoreAppConfig {
     const char *checkpoint_dir;
     const char *trace_path;
     const char *screenshot_path;
+    /* When set, every file the run opens through its VFS is recorded and
+     * written here at exit (vfs_access_list format), also after a rollback;
+     * a write failure is reported on stderr and leaves the exit code. */
+    const char *vfs_access_log_path;
     CoreAppRenderMode render_mode;
     CoreAppAudioMode audio_mode;
     CoreAppVoiceMode voice_mode;

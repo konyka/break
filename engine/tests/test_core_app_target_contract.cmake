@@ -598,6 +598,46 @@ expect_console_run(console_cfg_then_plus 7 --config "${console_work}/frames.cfg"
 expect_console_run(console_config_applies_first 7 +app.max_frames=7 --config "${console_work}/frames.cfg")
 expect_console_run(console_zero_is_unlimited 499 --frames 2 +app.max_frames=0)
 
+# VFS access log: --vfs-access-log writes the deduplicated list of files the
+# run opened (first-open order) and the trace gains one event=vfs_access line
+# right before runtime_stopped; without the option there is no such line.
+set(access_log "${console_work}/access.txt")
+set(access_trace "${console_work}/access.trace")
+file(REMOVE "${access_log}" "${access_trace}")
+expect_exit(vfs_access_log_run 0 ${console_common} --trace "${access_trace}" +app.max_frames=3
+    --vfs-access-log "${access_log}")
+if(NOT EXISTS "${access_log}")
+    record_error("vfs_access_log: no list written")
+else()
+    file(READ "${access_log}" access_text)
+    if(NOT access_text MATCHES "^break-vfs-access 1\n")
+        record_error("vfs_access_log: missing header: ${access_text}")
+    endif()
+    foreach(access_file level.bscn level.fg actors.sidecar)
+        if(NOT access_text MATCHES "\n[1-9][0-9]* [0-9]+ dir ${access_file}\n")
+            record_error("vfs_access_log: ${access_file} not listed: ${access_text}")
+        endif()
+    endforeach()
+    string(REGEX MATCHALL "\n[0-9]+ [0-9]+ (dir|pak) [^\n]+" access_rows "${access_text}")
+    list(LENGTH access_rows access_files)
+    file(READ "${access_trace}" access_trace_text)
+    if(NOT access_trace_text MATCHES "event=vfs_access files=${access_files} opens=([0-9]+) dropped=0\nCOREAPPTRACE version=1 event=runtime_stopped\n")
+        record_error("vfs_access_log: trace line missing or not before runtime_stopped (files=${access_files}): ${access_trace_text}")
+    endif()
+endif()
+file(REMOVE "${access_trace}")
+expect_exit(vfs_access_log_absent 0 ${console_common} --trace "${access_trace}" +app.max_frames=3)
+file(READ "${access_trace}" access_trace_text)
+if(access_trace_text MATCHES "event=vfs_access")
+    record_error("vfs_access_log_absent: event=vfs_access without the option")
+endif()
+expect_exit(vfs_access_log_missing 2 --vfs-access-log)
+expect_last_error(vfs_access_log_missing "--vfs-access-log requires a nonempty path")
+file(REMOVE "${access_log}")
+expect_exit(vfs_access_log_unwritable 0 ${console_common} --trace "${access_trace}"
+    +app.max_frames=3 --vfs-access-log "${console_work}/no-such-dir/access.txt")
+expect_last_error(vfs_access_log_unwritable "could not write --vfs-access-log ")
+
 # Process memory: one event=memory line right after runtime_running and one
 # right before runtime_stopped. Linux has a /proc backend, so its numbers are
 # required there; other hosts may report result=unavailable.
