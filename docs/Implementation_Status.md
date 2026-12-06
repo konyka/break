@@ -2,7 +2,7 @@
 
 - **范围**：CrySystem 补齐的第 8 个子项目，对应 `CLocalizedStringsManager`。设计 `docs/superpowers/specs/2026-12-06-localization-design.md`，说明 `docs/design/system_extensions.md` 第 9 节，分支 `localization`，未 merge。
 - **行为**：`engine` 新增 `core/localization`：按语言加载 `.strings` 文件（严格 UTF-8、上限与整文件拒绝），当前语言 → 回退语言 → key 的查找，`@key` 展开与 `%1`..`%9` 位置参数。`engine_demo` 的设置面板全部 11 条文字改从 `assets/strings/{en-US,zh-CN}.strings` 读取，`BREAK_LANG` 选语言，zh-CN 时面板字体加 Noto Sans SC 回退（`ui/imgui.h` 新增 `font_renderer_init_fonts`/`imui_font_create`）；新增 `BREAK_SETTINGS=1` 启动时打开面板。
-- **验证**：`test_localization` 桩实现下 10/10 失败 → 11/11；`test_main_localization_contract` 接线前失败 → 通过，3 个变异均被捕获；`test_imgui_compat` 字体链用例先链接失败 → 通过。ASan+UBSan、zig Windows `-Werror`、命名契约通过。本机 `engine_demo` zh-CN/默认/非法值三次运行与截图像素比对见设计说明第 9 节。
+- **验证**：`test_localization` 桩实现下 10/10 失败 → 11/11，评审修复后 14/14；`test_main_localization_contract` 接线前失败 → 通过，3 个变异均被捕获；`test_imgui_compat` 字体链用例先链接失败 → 通过。ASan+UBSan、zig Windows `-Werror`、命名契约通过。本机 `engine_demo` zh-CN/默认/非法值三次运行与截图像素比对见设计说明第 9 节。**评审修复**：新增加载仓库资源文件的用例（改坏 `lang` 或清空一条值即失败）；接受 UTF-8 BOM 与 `lang` 后的制表符；文件只有头部时报 `line 2: missing lang`；`expand` 对找不到的 key 保留 `@key`；截断不再切断 UTF-8 字符；多字体链改为全部用 stb_truetype 加载，Latin 字形与单字体一致，去掉多余的 fopen 探测；`BREAK_SPEC` 注释放回原函数；头文件写明加载不能跨对象并发；文档改正不经 VFS、未调用 `set_fallback` 两处。
 - **边界**：截图只做了脚本比对，没有人工目视；Windows/macOS 只交叉编译；不支持运行中切换语言；编辑器仍用 `editor_i18n`。
 
 ## 系统事件分发器 break_system_event（2026-12-06）

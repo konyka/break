@@ -4904,10 +4904,6 @@ static void engine_demo_sync_quality(PostProcess *pp, SSAOSystem *ssao, FXAASyst
     if (fxaa) fxaa->threshold = demo_fxaa_thresholds[fxaa_preset];
 }
 
-/* Hardware spec level -> startup quality preset. BREAK_SPEC=low|medium|
- * high|ultra (case-insensitive) overrides the automatic level; an empty
- * value counts as unset, an unparsable one warns and keeps the automatic
- * level. */
 /* Settings panel strings: en-US is the fallback, BREAK_LANG picks the
  * language. A table that does not load leaves its keys on screen. */
 static Localization *engine_demo_load_strings(void) {
@@ -4926,8 +4922,9 @@ static Localization *engine_demo_load_strings(void) {
     (void)localization_set_language(strings, "en-US");
     const char *requested = getenv("BREAK_LANG");
     if (requested && requested[0] && !localization_set_language(strings, requested)) {
+        const char *kept = localization_language(strings);
         LOG_WARN("BREAK_LANG=\"%s\" is not a loaded language; keeping %s", requested,
-                 localization_language(strings)[0] ? localization_language(strings) : "en-US");
+                 kept[0] ? kept : "no language (labels show their keys)");
     }
     LOG_INFO("lang: current=%s fallback=en-US keys=%u",
              localization_language(strings)[0] ? localization_language(strings) : "none",
@@ -4935,6 +4932,10 @@ static Localization *engine_demo_load_strings(void) {
     return strings;
 }
 
+/* Hardware spec level -> startup quality preset. BREAK_SPEC=low|medium|
+ * high|ultra (case-insensitive) overrides the automatic level; an empty
+ * value counts as unset, an unparsable one warns and keeps the automatic
+ * level. */
 static SpecPreset engine_demo_select_spec(const RHIDevice *dev) {
     SpecHardware hw = { platform_cpu_thread_count(), platform_system_memory_bytes(),
                         RHI_DEVICE_TYPE_UNKNOWN };

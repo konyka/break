@@ -8,7 +8,7 @@ Break 现状：
 - 编辑器有 `editor_i18n`：key 是编译期枚举，en-US/zh-CN 两张表编进二进制。它适合编辑器自身的界面，但运行时内容无法使用，也不能不重新编译就增加语言。
 - `engine_demo` 的设置面板（`main.c` 里的 `imui_*` 调用）全部是硬编码英文。
 
-**目标**：提供一个运行时字符串表，从 VFS 或磁盘加载按语言分的 UTF-8 文本文件，支持语言切换、缺失回退、`@key` 文本替换和位置参数。生产使用方是 `engine_demo` 的设置面板：用 `BREAK_LANG` 选择语言，在中文下使用仓库里已有的 Noto Sans SC 字体。
+**目标**：提供一个运行时字符串表，从内存或磁盘文件加载按语言分的 UTF-8 文本文件，支持语言切换、缺失回退、`@key` 文本替换和位置参数。生产使用方是 `engine_demo` 的设置面板：用 `BREAK_LANG` 选择语言，在中文下使用仓库里已有的 Noto Sans SC 字体。
 
 ## 2. 组件
 
@@ -23,7 +23,7 @@ settings.vsync = 垂直同步
 greeting.fmt = 你好，%1！已用时 %2
 ```
 
-- 第一条非注释行必须是 `break-strings 1`，第二条必须是 `lang <标签>`。标签 1..15 字节，取自 `[A-Za-z0-9-]`。
+- 开头可以有 UTF-8 BOM。第一条非注释行必须是 `break-strings 1`，第二条必须是 `lang <标签>`（`lang` 后可以是空格或制表符）。标签 1..15 字节，取自 `[A-Za-z0-9-]`。
 - 其余每行是 `key = value`。key 取自 `[a-z0-9._]`，1..63 字节。value 去掉首尾空格，转义只有 `\n`、`\\`、`\t`。`#` 开头的行是注释，空行忽略，接受 `\r\n` 换行。
 - 文件最大 256 KiB，每种语言最多 1024 条，value 解码后最长 1023 字节，必须是合法 UTF-8。
 - 下面几种情况整个文件拒绝加载：key 重复、头部缺失、未知转义、非法 UTF-8、超出上述限制。拒绝时已加载的状态不变。
@@ -51,8 +51,8 @@ bool localization_set_fallback(Localization *loc, const char *tag);   /* 默认 
 const char *localization_get(Localization *loc, const char *key);
 bool localization_has(const Localization *loc, const char *key);       /* 只查当前语言 */
 
-/* 把文本中每个 @key（key 字符集同上）替换为译文；"@@" 输出 "@"。
- * 输出总是以 NUL 结尾，截断时返回 false。 */
+/* 把文本中每个 @key（key 字符集同上）替换为译文，找不到的保留 "@key"；"@@" 输出 "@"。
+ * 输出总是以 NUL 结尾，截断时不会切断 UTF-8 字符，并返回 false。 */
 bool localization_expand(Localization *loc, const char *text, char *out, usize capacity);
 
 /* 把 %1..%9 替换为 args[0..8]；"%%" 输出 "%"；超出 arg_count 的编号原样保留。 */
@@ -70,10 +70,10 @@ u32 localization_missing_count(const Localization *loc);   /* get 回退到 key 
 ### 2.3 `engine_demo` 接线
 
 - 新增资源 `engine/assets/strings/en-US.strings`、`zh-CN.strings`，覆盖设置面板的全部文字：标题、两个分组、VSync、Wireframe、两个太阳角度、三档 FXAA、SSAO。
-- 启动时，`main.c` 经 VFS 读入 `assets/strings/` 下这两个文件，设置回退语言 `en-US`，再按 `BREAK_LANG` 选择语言；未设置时为 `en-US`。语言非法或未加载时写一条 `LOG_WARN`，保持 `en-US`。随后输出一行 `lang: current=<标签> fallback=en-US keys=<条数>`。
+- 启动时，`main.c` 用 `localization_load_file` 按工作目录相对路径读入 `assets/strings/` 下这两个文件（不经 VFS），回退语言用默认的 `en-US`，再按 `BREAK_LANG` 选择语言；未设置时为 `en-US`。语言非法或未加载时写一条 `LOG_WARN`，保持 `en-US`。随后输出一行 `lang: current=<标签> fallback=en-US keys=<条数>`。
 - 设置面板的每个标签改为 `localization_get(loc, "settings.xxx")`。字符串表加载失败时 `get` 返回 key，面板显示 key，用户能看出问题所在。
-- 语言为 zh-CN 时，面板字体改成一条回退链：LiberationSans 在前，`assets/fonts/NotoSansSC-VF.ttf` 在后。`ui/imgui.h` 新增 `font_renderer_init_fonts` 与 `imui_font_create`（打不开的路径跳过，`my_font_create_chain_ex`），`font_renderer_init` 改为调用它。英文时仍只加载 LiberationSans。
-- 新增 `BREAK_SETTINGS=1`：启动时打开设置面板，供脚本截图。
+- 语言为 zh-CN 时，面板字体改成一条回退链：LiberationSans 在前，`assets/fonts/NotoSansSC-VF.ttf` 在后。`ui/imgui.h` 新增 `font_renderer_init_fonts` 与 `imui_font_create`（每个路径都用 stb_truetype 加载，失败的跳过，再用 `my_font_create_chain_from_fonts` 组成回退链，因此 Latin 字形与单字体时一致），`font_renderer_init` 改为调用它。英文时仍只加载 LiberationSans。
+- 新增 `BREAK_SETTINGS=1`：启动时打开设置面板，供脚本截图。面板打开时手动相机输入照常暂停。
 
 ## 3. 测试
 

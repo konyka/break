@@ -127,6 +127,7 @@ TEST(malformed_files_are_rejected_whole) {
         {"bad header", "break-strings 2\nlang en-US\n", LOCALIZATION_PARSE,
          "line 1: missing break-strings header"},
         {"no lang", "break-strings 1\na = b\n", LOCALIZATION_PARSE, "line 2: missing lang"},
+        {"ends after header", "break-strings 1\n", LOCALIZATION_PARSE, "line 2: missing lang"},
         {"bad tag", "break-strings 1\nlang en_US\n", LOCALIZATION_PARSE, "line 2: bad language tag"},
         {"long tag", "break-strings 1\nlang abcdefghijklmnop\n", LOCALIZATION_PARSE,
          "line 2: bad language tag"},
@@ -262,6 +263,38 @@ TEST(header_only_file_and_four_byte_utf8_load) {
     localization_destroy(loc);
 }
 
+TEST(bom_and_tab_after_lang_are_accepted) {
+    Localization *loc = localization_create();
+    char error[64];
+    ASSERT_EQ(load_text(loc, "\xef\xbb\xbf" "break-strings 1\nlang\ten-US\na = b\n", error,
+                        sizeof(error)),
+              LOCALIZATION_OK);
+    ASSERT_TRUE(localization_set_language(loc, "en-US"));
+    ASSERT_STR_EQ(localization_get(loc, "a"), "b");
+    ASSERT_EQ(load_text(loc, "break-strings 1\n\xef\xbb\xbf" "lang x\n", error, sizeof(error)),
+              LOCALIZATION_PARSE);
+    ASSERT_STR_EQ(error, "line 2: missing lang");
+    localization_destroy(loc);
+}
+
+TEST(truncation_never_splits_a_utf8_sequence) {
+    Localization *loc = load_both();
+    char out[16];
+    const char *args[] = {"\xe8\xae\xbe\xe7\xbd\xae"};
+    ASSERT_TRUE(loc != NULL);
+    ASSERT_TRUE(localization_set_language(loc, "zh-CN"));
+    /* 6 bytes of CJK; capacity 5 leaves room for 4, one whole character is 3. */
+    ASSERT_TRUE(!localization_expand(loc, "@settings.title", out, 5u));
+    ASSERT_STR_EQ(out, "\xe8\xae\xbe");
+    ASSERT_TRUE(!localization_expand(loc, "@settings.title", out, 3u));
+    ASSERT_STR_EQ(out, "");
+    ASSERT_TRUE(!localization_format("x%1", args, 1u, out, 6u));
+    ASSERT_STR_EQ(out, "x\xe8\xae\xbe");
+    ASSERT_TRUE(!localization_format("\xe8\xae\xbe\xe7\xbd\xae", NULL, 0u, out, 6u));
+    ASSERT_STR_EQ(out, "\xe8\xae\xbe");
+    localization_destroy(loc);
+}
+
 TEST(error_buffer_is_optional_and_truncated) {
     Localization *loc = localization_create();
     char error[8];
@@ -281,7 +314,10 @@ TEST(expand_replaces_labels) {
     ASSERT_TRUE(localization_expand(loc, "mail@@example and @ alone", out, sizeof(out)));
     ASSERT_STR_EQ(out, "mail@example and @ alone");
     ASSERT_TRUE(localization_expand(loc, "@missing.key!", out, sizeof(out)));
-    ASSERT_STR_EQ(out, "missing.key!");
+    ASSERT_STR_EQ(out, "@missing.key!");
+    ASSERT_EQ(localization_missing_count(loc), 1u);
+    ASSERT_TRUE(localization_expand(loc, "mail a@b.c", out, sizeof(out)));
+    ASSERT_STR_EQ(out, "mail a@b.c");
     ASSERT_TRUE(localization_expand(loc, "end@", out, sizeof(out)));
     ASSERT_STR_EQ(out, "end@");
     ASSERT_TRUE(!localization_expand(loc, "@settings.title and more", out, 6u));
@@ -329,6 +365,42 @@ TEST(load_file_reads_and_reports_io_errors) {
     localization_destroy(loc);
 }
 
+#ifndef BREAK_TEST_ASSET_DIR
+#error "BREAK_TEST_ASSET_DIR must name engine/assets"
+#endif
+
+/* The shipped engine_demo tables load, carry the same keys and no empty
+ * value. test_main_localization_contract ties the keys to main.c. */
+TEST(shipped_tables_load_with_matching_non_empty_keys) {
+    static const char *const kKeys[] = {
+        "settings.title",       "settings.general",    "settings.vsync",
+        "settings.wireframe",   "settings.sun_azimuth", "settings.sun_elevation",
+        "settings.quality",     "settings.fxaa_low",   "settings.fxaa_medium",
+        "settings.fxaa_high",   "settings.ssao"};
+    static const char *const kTags[] = {"en-US", "zh-CN"};
+    Localization *loc = localization_create();
+    char error[128];
+    ASSERT_TRUE(loc != NULL);
+    ASSERT_EQ(localization_load_file(loc, BREAK_TEST_ASSET_DIR "/strings/en-US.strings", error,
+                                     sizeof(error)),
+              LOCALIZATION_OK);
+    ASSERT_EQ(localization_load_file(loc, BREAK_TEST_ASSET_DIR "/strings/zh-CN.strings", error,
+                                     sizeof(error)),
+              LOCALIZATION_OK);
+    for (usize t = 0u; t < sizeof(kTags) / sizeof(kTags[0]); ++t) {
+        ASSERT_TRUE(localization_set_language(loc, kTags[t]));
+        ASSERT_EQ(localization_entry_count(loc), (u32)(sizeof(kKeys) / sizeof(kKeys[0])));
+        for (usize k = 0u; k < sizeof(kKeys) / sizeof(kKeys[0]); ++k) {
+            if (!localization_has(loc, kKeys[k])) printf("    %s lacks %s\n", kTags[t], kKeys[k]);
+            ASSERT_TRUE(localization_has(loc, kKeys[k]));
+            ASSERT_TRUE(localization_get(loc, kKeys[k])[0] != '\0');
+        }
+    }
+    ASSERT_STR_EQ(localization_get(loc, "settings.vsync"), "\xe5\x9e\x82\xe7\x9b\xb4"
+                                                          "\xe5\x90\x8c\xe6\xad\xa5");
+    localization_destroy(loc);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(parses_header_comments_escapes_and_crlf);
     RUN_TEST(lookup_falls_back_then_returns_the_key);
@@ -337,8 +409,11 @@ TEST_MAIN_BEGIN()
     RUN_TEST(malformed_files_are_rejected_whole);
     RUN_TEST(limits_are_enforced);
     RUN_TEST(header_only_file_and_four_byte_utf8_load);
+    RUN_TEST(bom_and_tab_after_lang_are_accepted);
+    RUN_TEST(truncation_never_splits_a_utf8_sequence);
     RUN_TEST(error_buffer_is_optional_and_truncated);
     RUN_TEST(expand_replaces_labels);
     RUN_TEST(format_replaces_positional_arguments);
     RUN_TEST(load_file_reads_and_reports_io_errors);
+    RUN_TEST(shipped_tables_load_with_matching_non_empty_keys);
 TEST_MAIN_END()

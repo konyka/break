@@ -76,23 +76,23 @@ static f32 im_text_width(ImUI *ui, const char *text) {
 #define IMUI_FONT_MAX_PATHS 8u
 
 my_font_t *imui_font_create(const char *const *paths, u32 count) {
-  my_font_source_t sources[IMUI_FONT_MAX_PATHS];
-  u32 loadable = 0u;
   if (paths == NULL || count == 0u || count > IMUI_FONT_MAX_PATHS) return NULL;
   if (count == 1u) {
     my_font_t *single = paths[0] != NULL ? my_font_stb_create(NULL, paths[0], 256) : NULL;
     return single != NULL ? single : my_font_bitmap_create(NULL);
   }
+  /* A chain loads every face with stb_truetype too, so Latin text looks the
+   * same with or without the CJK fallback. Faces that fail to load are
+   * skipped; NULL paths are dropped here. */
+  my_font_t *faces[IMUI_FONT_MAX_PATHS];
+  u32 loaded = 0u;
   for (u32 i = 0u; i < count; ++i) {
-    FILE *probe = paths[i] != NULL ? fopen(paths[i], "rb") : NULL;
-    if (probe == NULL) continue;
-    fclose(probe);
-    sources[loadable].path = paths[i];
-    sources[loadable].face_index = 0;
-    ++loadable;
+    my_font_t *face = paths[i] != NULL ? my_font_stb_create(NULL, paths[i], 256) : NULL;
+    if (face != NULL) faces[loaded++] = face;
   }
-  if (loadable > 0u) {
-    my_font_t *chain = my_font_create_chain_ex(NULL, sources, loadable, 256);
+  if (loaded == 1u) return faces[0];
+  if (loaded > 1u) {
+    my_font_t *chain = my_font_create_chain_from_fonts(NULL, faces, loaded);
     if (chain != NULL) return chain;
   }
   return my_font_bitmap_create(NULL);

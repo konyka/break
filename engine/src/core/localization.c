@@ -184,6 +184,7 @@ LocalizationStatus localization_load_memory(Localization *loc, const char *bytes
     }
     const char *cursor = bytes;
     const char *end = bytes + size;
+    if (size >= 3u && memcmp(bytes, "\xEF\xBB\xBF", 3u) == 0) cursor += 3; /* UTF-8 BOM */
     Line line;
     u32 line_number = 0u;
     bool have_line = false;
@@ -202,11 +203,12 @@ LocalizationStatus localization_load_memory(Localization *loc, const char *bytes
     }
     const char *tag = NULL;
     usize tag_length = 0u;
+    bool lang_line_seen = have_line;
     if (have_line) {
         const char *start = line.start;
         usize length = line.length;
         trim(&start, &length);
-        if (length < 5u || memcmp(start, "lang ", 5u) != 0) {
+        if (length < 5u || memcmp(start, "lang", 4u) != 0 || (start[4] != ' ' && start[4] != '\t')) {
             have_line = false;
         } else {
             tag = start + 5;
@@ -215,7 +217,9 @@ LocalizationStatus localization_load_memory(Localization *loc, const char *bytes
         }
     }
     if (!have_line) {
-        set_error(error, error_capacity, "line %u: missing lang", line_number);
+        /* At end of input the missing line is the one after the last. */
+        set_error(error, error_capacity, "line %u: missing lang",
+                  cursor >= end && tag == NULL && !lang_line_seen ? line_number + 1u : line_number);
         return LOCALIZATION_PARSE;
     }
     if (!tag_valid(tag, tag_length)) {
@@ -466,9 +470,25 @@ static void writer_put(Writer *writer, const char *bytes, usize length) {
     if (length > room) {
         length = room;
         writer->truncated = true;
+        /* Never end on a partial UTF-8 sequence: drop continuation bytes and
+         * the lead byte they belong to when the sequence does not fit. */
+        usize keep = length;
+        while (keep > 0u && ((unsigned char)bytes[keep] & 0xC0u) == 0x80u) --keep;
+        length = keep;
     }
     memcpy(writer->out + writer->used, bytes, length);
     writer->used += length;
+}
+
+/* Bytes in the UTF-8 sequence starting at p (1 for ASCII, a stray byte or
+ * a sequence cut short by the NUL). */
+static usize sequence_length(const char *p) {
+    unsigned char c = (unsigned char)p[0];
+    usize length = c >= 0xF0u ? 4u : c >= 0xE0u ? 3u : c >= 0xC0u ? 2u : 1u;
+    for (usize i = 1u; i < length; ++i) {
+        if (((unsigned char)p[i] & 0xC0u) != 0x80u) return 1u;
+    }
+    return length;
 }
 
 bool localization_expand(Localization *loc, const char *text, char *out, usize capacity) {
@@ -492,13 +512,15 @@ bool localization_expand(Localization *loc, const char *text, char *out, usize c
                 memcpy(key, p + 1, length);
                 key[length] = '\0';
                 const char *value = localization_get(loc, key);
+                if (value == key) writer_put(&writer, p, 1u); /* missing: keep "@key" */
                 writer_put(&writer, value, strlen(value));
                 p += 1u + length;
                 continue;
             }
         }
-        writer_put(&writer, p, 1u);
-        ++p;
+        usize run = sequence_length(p);
+        writer_put(&writer, p, run);
+        p += run;
     }
     out[writer.used] = '\0';
     return !writer.truncated;
@@ -525,8 +547,9 @@ bool localization_format(const char *pattern, const char *const *args, u32 arg_c
                 continue;
             }
         }
-        writer_put(&writer, p, 1u);
-        ++p;
+        usize run = sequence_length(p);
+        writer_put(&writer, p, run);
+        p += run;
     }
     out[writer.used] = '\0';
     return !writer.truncated;

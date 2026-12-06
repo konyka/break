@@ -10067,6 +10067,8 @@ endif()
     set_tests_properties(test_crc32 PROPERTIES LABELS "headless")
     add_executable(test_localization tests/test_localization.c src/core/localization.c)
     target_include_directories(test_localization PRIVATE ${TEST_INCLUDE_DIRS})
+    target_compile_definitions(test_localization PRIVATE
+        BREAK_TEST_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
     add_test(NAME test_localization COMMAND test_localization)
     set_tests_properties(test_localization PROPERTIES LABELS "headless;core")
 

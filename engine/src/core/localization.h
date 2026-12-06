@@ -4,9 +4,10 @@
 
 /* Runtime string tables loaded from per-language `.strings` files (design:
  * docs/superpowers/specs/2026-12-06-localization-design.md). Owner-thread
- * only, no locks.
+ * only, no locks. Loads sort through one file-static pointer, so two loads
+ * must not run at the same time even on different Localization objects.
  *
- * File format (UTF-8):
+ * File format (UTF-8, an optional leading BOM is skipped):
  *   # comment
  *   break-strings 1
  *   lang zh-CN
@@ -63,11 +64,13 @@ bool localization_has(const Localization *loc, const char *key);
 u32 localization_missing_count(const Localization *loc);
 
 /* Replaces every @key (the longest run of key characters after '@', minus a
- * trailing '.') with localization_get; "@@" writes "@"; a lone '@' is kept.
- * Always NUL-terminates when capacity > 0; false when truncated. */
+ * trailing '.') with localization_get; a key that is not found stays
+ * "@key"; "@@" writes "@"; a lone '@' is kept. Always NUL-terminates when
+ * capacity > 0 and never ends on a partial UTF-8 sequence; false when
+ * truncated. */
 bool localization_expand(Localization *loc, const char *text, char *out, usize capacity);
 
 /* Replaces %1..%9 with args[0..8]; "%%" writes "%"; a number at or above
- * arg_count and any other '%' are kept. NUL-terminates like expand. */
+ * arg_count and any other '%' are kept. Truncates like expand. */
 bool localization_format(const char *pattern, const char *const *args, u32 arg_count, char *out,
                          usize capacity);
