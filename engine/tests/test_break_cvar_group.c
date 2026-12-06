@@ -513,12 +513,26 @@ TEST(nested_groups_settle_in_one_call) {
     BreakCVarRegistry *r = make_registry();
     BreakCVarGroupSet *g = break_cvar_group_set_create(r);
     char error[96];
-    ASSERT_EQ(load(g, "g.inner", "[default]\nview.grid = true\n[0]\nview.grid = false\n[1]\n",
-                   0u, error, sizeof(error)),
-              BREAK_CVAR_OK);
-    ASSERT_EQ(load(g, "g.outer", "[default]\n= 1\ng.inner = 1\n[0]\ng.inner = 0\n[1]\n", 0u,
+    ASSERT_EQ(load(g, "g.inner",
+                   "[default]\n= 1\nview.grid = true\n[0]\nview.grid = false\n[1]\n", 0u,
                    error, sizeof(error)),
               BREAK_CVAR_OK);
+    /* the outer group's initial level moves the inner group: load settles it */
+    ASSERT_EQ(load(g, "g.outer", "[default]\n= 0\ng.inner = 1\n[0]\ng.inner = 0\n[1]\n", 0u,
+                   error, sizeof(error)),
+              BREAK_CVAR_OK);
+    ASSERT_EQ(get_int(r, "g.inner"), 0);
+    ASSERT_TRUE(!get_bool(r, "view.grid"));
+    ASSERT_EQ(set_int(r, "g.outer", 1), BREAK_CVAR_OK);
+    ASSERT_EQ(break_cvar_group_apply_pending(g), BREAK_CVAR_OK);
+    ASSERT_TRUE(get_bool(r, "view.grid"));
+    /* group_apply settles the inner group too */
+    ASSERT_EQ(set_int(r, "g.inner", 0), BREAK_CVAR_OK);
+    ASSERT_EQ(break_cvar_group_apply_pending(g), BREAK_CVAR_OK);
+    ASSERT_TRUE(!get_bool(r, "view.grid"));
+    ASSERT_EQ(break_cvar_group_apply(g, "g.outer"), BREAK_CVAR_OK);
+    ASSERT_EQ(get_int(r, "g.inner"), 1);
+    ASSERT_TRUE(get_bool(r, "view.grid"));
     ASSERT_EQ(set_int(r, "g.outer", 0), BREAK_CVAR_OK);
     ASSERT_EQ(break_cvar_group_apply_pending(g), BREAK_CVAR_OK);
     ASSERT_EQ(get_int(r, "g.inner"), 0);
@@ -550,6 +564,29 @@ TEST(gap_levels_are_not_matched) {
     ASSERT_EQ(break_cvar_group_apply_pending(g), BREAK_CVAR_OK);
     ASSERT_TRUE(get_bool(r, "view.grid"));
     ASSERT_EQ(break_cvar_group_real_level(g, "g.gap"), 2);
+    break_cvar_group_set_destroy(g);
+    break_cvar_destroy(r);
+}
+
+/* [0] and [3] both turn the grid off; levels 1 and 2 are gaps that would
+ * match [default] (grid on). Gaps must not be picked by the KEEP scan or by
+ * real_level when the group's own value is a defined level. */
+TEST(gap_levels_are_never_picked_by_a_scan) {
+    static const char text[] =
+        "[default]\n= 3\nview.grid = true\n[0]\nview.grid = false\n[3]\nview.grid = false\n";
+    BreakCVarRegistry *r = make_registry();
+    BreakCVarGroupSet *g = break_cvar_group_set_create(r);
+    char error[96];
+    /* members hold [default]: no defined level matches, keep the initial 3 */
+    ASSERT_EQ(load(g, "g.scan", text, BREAK_CVAR_GROUP_KEEP_MEMBERS, error, sizeof(error)),
+              BREAK_CVAR_OK);
+    ASSERT_EQ(get_int(r, "g.scan"), 3);
+    ASSERT_EQ(break_cvar_group_real_level(g, "g.scan"), -1);
+    ASSERT_EQ(set_int(r, "g.scan", 0), BREAK_CVAR_OK);
+    ASSERT_EQ(break_cvar_group_apply_pending(g), BREAK_CVAR_OK);
+    ASSERT_EQ(break_cvar_set(r, "view.grid", (BreakCVarValue){.boolean = true}, false),
+              BREAK_CVAR_OK);
+    ASSERT_EQ(break_cvar_group_real_level(g, "g.scan"), -1);
     break_cvar_group_set_destroy(g);
     break_cvar_destroy(r);
 }
@@ -607,6 +644,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(level_members_are_written_before_the_remaining_defaults);
     RUN_TEST(nested_groups_settle_in_one_call);
     RUN_TEST(gap_levels_are_not_matched);
+    RUN_TEST(gap_levels_are_never_picked_by_a_scan);
     RUN_TEST(apply_rewrites_the_current_level);
     RUN_TEST(section_names_ignore_case_and_inner_spaces);
 TEST_MAIN_END()

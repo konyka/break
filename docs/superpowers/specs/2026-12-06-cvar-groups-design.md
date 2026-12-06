@@ -69,7 +69,7 @@ u32 break_cvar_group_count(const BreakCVarGroupSet *groups);
 const char *break_cvar_group_name(const BreakCVarGroupSet *groups, u32 index);
 ```
 
-- 应用方式：组 CVar 注册时带 `changed` 回调。`break_cvar` 在回调期间不允许修改注册表（`notifying` 标志），所以回调只记下“待应用”，真正的写入由 `break_cvar_group_apply_pending(groups)` 完成。使用方在 `break_cvar_set` 或 `break_console_execute` 返回后调用它。
+- 应用方式：组 CVar 注册时带 `changed` 回调。`break_cvar` 在回调期间不允许修改注册表（`notifying` 标志），所以回调只记下“待应用”，真正的写入由 `break_cvar_group_apply_pending(groups)` 完成。使用方在 `break_cvar_set` 返回后调用它；控制台输入则在 `break_console` 的语句钩子里调用（见 2.2）。
 - 写入时对每个成员调用 `break_cvar_parse_set`。某一项失败（如成员被设为 READONLY）时继续写其余项，返回第一个错误。
 - 组的值不在等级范围内时由 `break_cvar` 的 INT 范围检查拒绝。等级之间可以有空缺；值落在空缺上时只写 `[default]`。
 - 只在所属线程使用，不加锁。

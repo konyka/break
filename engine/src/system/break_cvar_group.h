@@ -8,7 +8,7 @@
  * member CVars. Owner-thread only, no locks.
  *
  * File format (values follow break_cvar_parse_set, so bools also take 1/0;
- * section names are case-insensitive and may have inner spaces):
+ * section names are case-insensitive and may be padded with spaces):
  *   # comment
  *   [default]
  *   = 1                  (optional initial level; default: lowest level)
@@ -25,8 +25,9 @@
  * performs the writes. Call it after every break_cvar_set or
  * break_cvar_parse_set that may have changed a group, and from a
  * break_console statement hook for console input, so that a later
- * statement still overrides what the group wrote. After a break_cvar_load
- * that sets both a group and one of its members, the group's write wins.
+ * statement still overrides what the group wrote. After a break_cvar_load,
+ * or a break_console_apply_args `+name=value` list, that sets both a group
+ * and one of its members, the group's write wins.
  *
  * A group may list an earlier group as a member; apply_pending settles the
  * chain in one call. Only levels that have a section are candidates for
@@ -75,7 +76,9 @@ BreakCVarStatus break_cvar_group_load(BreakCVarGroupSet *groups, const char *nam
                                       usize error_capacity);
 
 /* Writes the members of every group whose value changed since it was last
- * applied. Returns the first member failure, OK otherwise. */
+ * applied. Returns the first member failure, OK otherwise. load_memory
+ * (without KEEP_MEMBERS) and break_cvar_group_apply also run it, so they
+ * settle every pending group, not only the one they name. */
 BreakCVarStatus break_cvar_group_apply_pending(BreakCVarGroupSet *groups);
 /* Rewrites the members for the group's current value, pending or not
  * (setting a group to the value it already has fires no callback). FAILED
