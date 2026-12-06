@@ -1,3 +1,11 @@
+## 进程内存统计 platform_memory（2026-12-06）
+
+- **范围**：CrySystem 补齐的第 4 个子项目（内存统计）。设计 `docs/superpowers/specs/2026-12-06-memory-stats-design.md`，说明 `docs/design/system_extensions.md` 第 7 节。分支 `memory-stats`，提交 `cd19b261`（platform_memory）、`8cad4b43`（core_app）、`429731cc`（编辑器），未 push/merge。
+- **行为**：`engine` 新增 `platform_memory`，采样进程 RSS、峰值和虚拟内存（Linux `/proc/self/status` 固定 4 KiB 栈缓冲；Windows `K32GetProcessMemoryInfo` + `PROCESS_MEMORY_COUNTERS_EX`，不新增链接库；macOS `task_info(MACH_TASK_BASIC_INFO)`；其他平台返回 false），并提供 1024 进制格式化。`core_app` 在 `runtime_running` 后、`runtime_stopped` 前各写一行 `event=memory stage=start|stop rss=.. peak=.. virtual=..`（失败时 `result=unavailable`）。编辑器控制台新增 `mem` 命令（进程一行，Lua 控制台核心可用时再一行），en-US/zh-CN 两套文字；`editor_lua.h` 新增 `break_editor_lua_memory_in_use`。
+- **测试调整**：RSS 每次运行不同，5 处比较两次运行完整 trace 的断言（lifecycle 确定性、voice lane、network offline 与 `read_core_lines`、`test_core_app_runtime` 的 `level_user_core_trace`）改为去掉 `event=memory` 行后比较，其余行仍逐字节一致。规格 §2.3 说“现有 trace 测试按事件名过滤”，对这几处不成立。
+- **验证**：每部分先 RED 后 GREEN（`test_platform_memory` 10/11 失败 → 11/11；合同 `memory_trace` 4 项失败 → 通过；编辑器 3 例失败 → 通过）。普通 Debug 全量 **539/539**（4 个既有 SKIP）；Clang ASan+UBSan 下 `test_platform_memory`、`test_editor_lua`、`test_editor_shell` 无报告；zig `-Werror` 编译 Windows、macOS aarch64/x86_64 通过；命名契约通过。
+- **边界**：Windows/macOS 后端只交叉编译，未原生运行（NOT RUN，原生 CI 未跑）；Linux `VmHWM` 是近似计数，释放后可能读低几百 KiB，测试按“仍高于基线 32 MiB”断言。不做按子系统打标签的分配统计、内存预算、GPU 显存、`runtime_metrics` 接入。
+
 ## 帧计时器 FrameTimer（2026-12-06）
 
 - **范围**：CrySystem 补齐的第 3 个子项目（`Timer.cpp`）。设计 `docs/superpowers/specs/2026-12-06-frame-timer-design.md`，只交付 §4.1 与 §4.2。

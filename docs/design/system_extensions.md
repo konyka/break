@@ -213,3 +213,38 @@ PAL：`engine/src/platform/platform_dynamic.{h,c}`。管理器：`engine/src/sys
 ### 不在范围
 
 分频道过滤、日志轮转、远程日志上传、结构化 JSON 日志、改写现有 `LOG_*` 调用点。
+
+## 7. 进程内存统计（platform_memory，2026-12-06）
+
+设计：`docs/superpowers/specs/2026-12-06-memory-stats-design.md`。对应 CrySystem 的 `MemoryManager` 进程级统计；`CrySizer`、`MemReplay`、`BudgetingSystem` 不在本项。
+
+### platform_memory
+
+- `engine/src/platform/platform_memory.{h,c}`，编进 `engine`。`platform_memory_query` 填写 `resident_bytes`（RSS / 工作集）、`peak_resident_bytes`（峰值，未知为 0）、`virtual_bytes`（VmSize / 私有字节，未知为 0）；失败时清零并返回 false。线程安全，不写日志。
+- Linux：读 `/proc/self/status` 的 `VmRSS`、`VmHWM`、`VmSize`，用 4 KiB 栈缓冲流式读取，不分配；超过缓冲的长行（如很长的 `Groups:`）整行跳过。`VmRSS` 缺失或格式错误时返回 false；另两项格式错误或换算后超过 `UINT64_MAX` 字节时记为 0。
+- Windows：`K32GetProcessMemoryInfo`（kernel32，不新增 `psapi` 链接）配 `PROCESS_MEMORY_COUNTERS_EX`，取 `WorkingSetSize`、`PeakWorkingSetSize`、`PrivateUsage`。
+- macOS：`task_info(mach_task_self(), MACH_TASK_BASIC_INFO, ...)`，取 `resident_size`、`resident_size_max`、`virtual_size`。
+- 其他平台（QNX 等）返回 false。
+- `platform_memory_format_bytes` 输出 `512 B`、`12.3 KiB`、`45.6 MiB`、`1.2 GiB`（1024 进制，KiB 起一位小数，四舍五入；进位到 1024.0 时换下一个单位，`UINT64_MAX` 为 `16.0 EiB`），放不下时返回 false 且不写。
+- 解析函数 `platform_memory_parse_proc_status` 只在 `BREAK_PLATFORM_MEMORY_TESTING` 下声明和编译，任何宿主都能跑解析用例。
+
+### core_app
+
+- `core_app_run` 在 `runtime_running` 之后、`runtime_stopped` 之前各写一行：`COREAPPTRACE version=1 event=memory stage=start|stop rss=<字节> peak=<字节> virtual=<字节>`；采样失败写 `event=memory stage=... result=unavailable`。只采样这两次，没有周期采样。
+- RSS 每次运行都不同，所以比较两次运行完整 trace 的测试（lifecycle 确定性、voice lane、network offline 与 `read_core_lines`、`test_core_app_runtime` 的 `level_user_core_trace`）改为去掉 `event=memory` 行后比较，其余行仍要求逐字节一致。
+
+### 编辑器
+
+- 控制台命令 `mem` 输出 `process rss <x> (peak <y>), virtual <z>`；采样失败时输出 `process memory unavailable` 并返回 `FAILED`。Lua 面板有控制台核心时再输出 `lua <x> in use`，核心降级时省略。文字走 `break_editor_tr`，有 en-US 与 zh-CN 两套（`LOG_MEM_*`）。
+- `break_editor_lua_memory_in_use` 对控制台的求值 runtime 和 probe runtime 求和（`break_lua_runtime_memory_in_use`）；非 owner 线程或 NULL 返回 0。控制台面板经 `editor_shell_lua_core` → `editor_panel_lua_core` 取得核心，不直接访问面板结构体。
+
+### 测试与证据
+
+- `test_platform_memory`（新，`headless;platform`）11 例：Linux 上 `query` 成功、`peak >= rss`；分配并 memset 64 MiB 后 RSS 至少增加 32 MiB，释放后峰值仍高于基线 32 MiB 以上；解析器（缺字段、非法数字、超大值、无尾换行、`\r\n`）；格式化边界（0、1023、1024、1536、1 MiB−1、1 GiB、`UINT64_MAX`、容量不足）。
+- 发现：Linux 的 `VmHWM` 来自按 CPU 近似的 RSS 计数，释放后读到的峰值可能比释放前低几百 KiB，所以测试不断言严格不减。
+- `test_core_app_target_contract` 新增 `memory_trace` 用例：每个 stage 一行、`rss` 为正整数、Linux 上 `peak >= rss`，且两行紧邻运行标记。`test_editor_shell` 新增 2 例（含 zh-CN 断言与 Lua 核心降级），`test_editor_lua` 新增 1 例。
+- 每部分都先看到 RED 再实现。本机 Linux 普通 Debug 全量、ASan+UBSan（`test_platform_memory`、`test_editor_shell`、`test_editor_lua`）、命名契约通过；`zig cc -Werror` 对 `x86_64-windows-gnu`、`aarch64-macos`、`x86_64-macos` 编译 `platform_memory.c`（含测试宏）通过，并能链接 `test_platform_memory`（COMPILED）。Windows 与 macOS 上的实际运行 NOT RUN，需要原生 CI lane。
+
+### 不在范围
+
+按子系统打标签的分配统计、分配记录/回放、内存预算告警、GPU 显存统计、`runtime_metrics` 接入。

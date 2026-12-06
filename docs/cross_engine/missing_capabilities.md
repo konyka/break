@@ -215,6 +215,7 @@
   - `engine` 内：`profiler.c`（Chrome trace）、`trace_core_app`、`trace_merge`（多进程合并与时钟对齐）、`clock_offset`（NTP 式估计，`core_app` 网络传输实际使用）、`trace_schema.h`（`break.trace` v1）、任务图 trace 导出。
   - `runtime_core` 内：`runtime_profiler` 的关联事件与 flow 导出；`runtime_metrics` 的计数器/仪表、历史、阈值告警、边沿检测、持久化。`runtime_metrics_push_http` 提供 HTTP 推送，依赖 `break_http`。
   - 编辑器：profiler、render、network 面板，remote session（TLS/AUTH-v2、keyring 热重载与吊销、关联 ID、远程 Lua 求值）。
+  - 进程内存（2026-12-06，`docs/design/system_extensions.md` 第 7 节）：`engine` 内的 `platform_memory` 采样 RSS、峰值和虚拟内存（Linux `/proc/self/status`、Windows `K32GetProcessMemoryInfo`、macOS `task_info`，其他平台不支持）；`core_app` 在 trace 中写 `event=memory stage=start|stop`；编辑器控制台命令 `mem` 显示进程内存与 Lua 控制台内存。测试 `test_platform_memory`。
   - `break_lua_debug`（断点、单步、调用栈、局部变量）只被测试链接。
   - 日志（2026-12-06）：`log.c` 支持最多 8 个带独立级别的 sink 和文件 sink；`core_app` 有 `--log-level`/`--log-file`（及 `log.level`/`log.file` CVar）；编辑器把 `LOG_*` 经暂存区送进控制台环，并提供 `log.level`/`log.console_level` 命令（`docs/design/system_extensions.md` 第 6 节）。
   - 测试 `test_profiler`、`test_clock_offset`、`test_trace_merge*`、`test_task_trace`、`test_runtime_metrics*`、`test_break_lua_debug`、`fuzz_editor_remote_smoke`。
@@ -224,6 +225,7 @@
   - Lua 远程调试协议：设计上明确不做（`lua_debug_binding.md:23`）；`break_lua_debug` 也没有接入编辑器。
   - 线上采集的权限模型；关联 ID 尚未贯穿 session/replication 的全部路径。
   - 日志：没有分频道过滤、轮转和远程上传。
+  - 内存：只有进程级总量。没有按子系统打标签的分配统计（`core/alloc.h` 的 `debug_alloc` 没有生产调用）、分配记录/回放、内存预算与告警、GPU 显存统计；`core_app` 只在开始与结束各采样一次；Windows 与 macOS 后端只做了交叉编译，未原生运行。
 
 ### 14. 崩溃上传
 
