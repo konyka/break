@@ -249,7 +249,11 @@ static void assets_panel_refresh(EditorPanelAssets *panel) {
  * logs a header, a format line (version; for v2 the CRC-32 failures found by
  * opening every entry), a line for entries the mount dropped (e.g. a truncated
  * archive), at most EDITOR_PAK_LIST_MAX entry lines and a "more" line, then
- * drops the VFS. The current scene and document are untouched. */
+ * drops the VFS. The current scene and document are untouched.
+ * The v2 check reads every entry's data synchronously on the UI thread, so a
+ * click on a large archive (up to VFS_MAX_PAK_ENTRIES entries of up to
+ * VFS_MAX_FILE_BYTES each) stalls the editor until it finishes; this is
+ * accepted for an explicit, one-off inspection action. */
 #define EDITOR_PAK_LIST_MAX 16u
 
 typedef struct {
