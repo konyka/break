@@ -8,6 +8,7 @@
 #include "core_app_voice.h"
 
 #include <ai/break_ai.h>
+#include <core/log.h>
 #include <core/trace_core_app.h>
 #include <animation/anim_compression.h>
 #include <animation/animation.h>
@@ -30,6 +31,7 @@
 #include <runtime/runtime_io.h>
 #include <scene/scene_serial.h>
 #include <script/break_lua.h>
+#include <system/break_system_event.h>
 
 #include <inttypes.h>
 #include <math.h>
@@ -257,6 +259,7 @@ struct CoreApp {
     CoreLevel *level;
     CoreLevel *retired_level;
     FILE *trace;
+    BreakSystemEventDispatcher *events;
     CoreAppRender render;
     CoreAppAudio audio;
     CoreAppResourceTable resources;
@@ -524,6 +527,26 @@ static BreakRuntimeError app_trace_memory(CoreApp *app, const char *stage) {
         "COREAPPTRACE version=1 event=memory stage=%s rss=%" PRIu64 " peak=%" PRIu64
         " virtual=%" PRIu64 "\n",
         stage, memory.resident_bytes, memory.peak_resident_bytes, memory.virtual_bytes);
+}
+
+static void core_app_level_destroy(CoreLevel *level);
+
+static void app_log_system_event(u32 event, u64 a, u64 b, void *user) {
+    (void)user;
+    LOG_DEBUG("system event: %s a=%" PRIu64 " b=%" PRIu64, break_system_event_name(event), a, b);
+}
+
+static void app_event(CoreApp *app, BreakSystemEvent event, u64 a, u64 b) {
+    (void)break_system_event_dispatch(app->events, (u32)event, a, b);
+}
+
+/* Destroys a level that is no longer app->level, between LEVEL_UNLOAD and
+ * LEVEL_POST_UNLOAD. */
+static void app_destroy_level(CoreApp *app, CoreLevel *level) {
+    u64 generation = level->generation;
+    app_event(app, BREAK_SYSTEM_EVENT_LEVEL_UNLOAD, generation, 0u);
+    core_app_level_destroy(level);
+    app_event(app, BREAK_SYSTEM_EVENT_LEVEL_POST_UNLOAD, generation, 0u);
 }
 
 static BreakRuntimeError app_trace_flow_discard(CoreApp *app, const CoreLevel *level) {
@@ -1693,8 +1716,8 @@ static BreakRuntimeError core_app_level_commit(CoreApp *app, CoreLevel *candidat
         if (result != BREAK_RUNTIME_OK) return result;
         result = core_app_resource_retire_generation(&app->resources, previous_generation);
         if (result != BREAK_RUNTIME_OK) return result;
-        core_app_level_destroy(previous);
         app->retired_level = NULL;
+        app_destroy_level(app, previous);
         result = app_trace(app,
             "COREAPPTRACE version=1 event=level_destroyed generation=%" PRIu64 "\n",
             previous_generation);
@@ -1736,10 +1759,15 @@ static BreakRuntimeError core_app_level_load(CoreApp *app, const char *asset_roo
     CoreLevel *candidate = NULL;
     CoreAppLevelSource source = {asset_root, asset_root, "level.bscn", asset_root,
                                  "level.fg", asset_root, "actors.sidecar"};
+    u64 generation = app->next_generation;
+    app_event(app, BREAK_SYSTEM_EVENT_LEVEL_LOAD_START, generation, 0u);
     BreakRuntimeError result = core_app_level_stage(app, &source, failed_stage,
                                                     out_runtime_fatal, &candidate);
-    if (result != BREAK_RUNTIME_OK) return result;
-    return core_app_level_commit(app, candidate, failed_stage, out_committed);
+    if (result == BREAK_RUNTIME_OK)
+        result = core_app_level_commit(app, candidate, failed_stage, out_committed);
+    app_event(app, BREAK_SYSTEM_EVENT_LEVEL_LOAD_END, generation,
+              result == BREAK_RUNTIME_OK ? 1u : 0u);
+    return result;
 }
 
 static void app_skin_pose(const CoreLevel *level, u32 object, const void **bytes,
@@ -2108,6 +2136,42 @@ static BreakRuntimeError app_trace_load_rejected(CoreApp *app, u32 tick, const c
         " stage=%s\n", tick, app->level ? app->level->generation : 0u, stage);
 }
 
+/* Stages and commits the checkpoint level; *out_loaded is true once it is
+ * app->level. A rejected checkpoint returns the load_rejected trace result. */
+static BreakRuntimeError app_load_checkpoint_level(CoreApp *app, u32 tick, const char *asset_root,
+                                                   const char *directory,
+                                                   const CoreAppCheckpointFile *scene,
+                                                   const CoreAppCheckpointFile *flow,
+                                                   const CoreAppCheckpointFile *actors,
+                                                   const CoreAppRuntimeState *state,
+                                                   bool *out_loaded) {
+    const char *stage = "bscn";
+    bool runtime_fatal = false;
+    CoreLevel *candidate = NULL;
+    CoreAppLevelSource source = {asset_root, directory, scene->name, directory, flow->name,
+                                 directory, actors->name};
+    *out_loaded = false;
+    BreakRuntimeError result = core_app_level_stage(app, &source, &stage, &runtime_fatal,
+                                                    &candidate);
+    if (result != BREAK_RUNTIME_OK) {
+        if (runtime_fatal) return result;
+        return app_trace_load_rejected(app, tick, stage);
+    }
+    result = app_apply_state(candidate, state);
+    if (result != BREAK_RUNTIME_OK) {
+        core_app_level_destroy(candidate);
+        return app_trace_load_rejected(app, tick, "state");
+    }
+    bool committed = false;
+    result = core_app_level_commit(app, candidate, &stage, &committed);
+    if (result != BREAK_RUNTIME_OK) {
+        if (!committed) core_app_level_destroy(candidate);
+        return result;
+    }
+    *out_loaded = true;
+    return BREAK_RUNTIME_OK;
+}
+
 static BreakRuntimeError app_load_checkpoint(CoreApp *app, u32 tick) {
     CoreAppCheckpointFile file;
     u64 generation = 0u;
@@ -2146,27 +2210,13 @@ static BreakRuntimeError app_load_checkpoint(CoreApp *app, u32 tick) {
 
     const char *asset_root = app->level_asset_root ? app->level_asset_root
                                                    : app->config.asset_root;
-    const char *stage = "bscn";
-    bool runtime_fatal = false;
-    CoreLevel *candidate = NULL;
-    CoreAppLevelSource source = {asset_root, directory, scene.name, directory, flow.name,
-                                 directory, actors.name};
-    result = core_app_level_stage(app, &source, &stage, &runtime_fatal, &candidate);
-    if (result != BREAK_RUNTIME_OK) {
-        if (runtime_fatal) return result;
-        return app_trace_load_rejected(app, tick, stage);
-    }
-    result = app_apply_state(candidate, &state);
-    if (result != BREAK_RUNTIME_OK) {
-        core_app_level_destroy(candidate);
-        return app_trace_load_rejected(app, tick, "state");
-    }
-    bool committed = false;
-    result = core_app_level_commit(app, candidate, &stage, &committed);
-    if (result != BREAK_RUNTIME_OK) {
-        if (!committed) core_app_level_destroy(candidate);
-        return result;
-    }
+    u64 level_generation = app->next_generation;
+    app_event(app, BREAK_SYSTEM_EVENT_LEVEL_LOAD_START, level_generation, 0u);
+    bool loaded = false;
+    result = app_load_checkpoint_level(app, tick, asset_root, directory, &scene, &flow, &actors,
+                                       &state, &loaded);
+    app_event(app, BREAK_SYSTEM_EVENT_LEVEL_LOAD_END, level_generation, loaded ? 1u : 0u);
+    if (result != BREAK_RUNTIME_OK || !loaded) return result;
     app->level_asset_root = asset_root;
     app->save_generation = generation;
     CoreAppRuntimeState restored;
@@ -2187,7 +2237,7 @@ static BreakRuntimeError core_app_unload_level(CoreApp *app, bool with_audio) {
     u64 generation = level->generation;
     result = core_app_resource_retire_generation(&app->resources, generation);
     if (result != BREAK_RUNTIME_OK) return result;
-    core_app_level_destroy(level);
+    app_destroy_level(app, level);
     result = app_trace(app,
         "COREAPPTRACE version=1 event=level_unloaded generation=%" PRIu64 "\n",
         generation);
@@ -3262,7 +3312,7 @@ static void app_rollback(CoreApp *app) {
         CoreLevel *level = app->level;
         app->level = NULL;
         u64 generation = level->generation;
-        core_app_level_destroy(level);
+        app_destroy_level(app, level);
         (void)app_trace(app,
             "COREAPPTRACE version=1 event=level_destroyed generation=%" PRIu64 "\n",
             generation);
@@ -3271,7 +3321,7 @@ static void app_rollback(CoreApp *app) {
         CoreLevel *level = app->retired_level;
         app->retired_level = NULL;
         u64 generation = level->generation;
-        core_app_level_destroy(level);
+        app_destroy_level(app, level);
         (void)app_trace(app,
             "COREAPPTRACE version=1 event=level_destroyed generation=%" PRIu64 "\n",
             generation);
@@ -3327,6 +3377,13 @@ BreakRuntimeError core_app_run(const CoreAppConfig *config, int *out_exit_code) 
 
     app->trace = fopen(config->trace_path, "wb");
     if (!app->trace) goto finished;
+    app->events = break_system_event_dispatcher_create();
+    if (!app->events ||
+        break_system_event_add_listener(app->events, app_log_system_event, NULL) == 0u) {
+        stage = "events";
+        result = BREAK_RUNTIME_OOM;
+        goto finished;
+    }
     if (core_app_scenario_load(config->scenario_path, &app->scenario) !=
             CORE_APP_SCENARIO_OK ||
         !app_scenario_supported(&app->scenario, config->checkpoint_dir != NULL)) {
@@ -3620,6 +3677,7 @@ BreakRuntimeError core_app_run(const CoreAppConfig *config, int *out_exit_code) 
         stage = "scenario";
         goto finished;
     }
+    app_event(app, BREAK_SYSTEM_EVENT_SHUTDOWN, 0u, 0u);
     result = break_runtime_coordinator_stop(app->coordinator);
     if (result != BREAK_RUNTIME_OK) {
         stage = "shutdown";
@@ -3630,7 +3688,7 @@ BreakRuntimeError core_app_run(const CoreAppConfig *config, int *out_exit_code) 
         if (app->level) {
             CoreLevel *level = app->level;
             app->level = NULL;
-            core_app_level_destroy(level);
+            app_destroy_level(app, level);
         }
         stage = "gpu_stop";
         result = core_app_gpu_destroy(&app->gpu);
@@ -3700,6 +3758,7 @@ finished:
     core_app_level_user_log_stream_close(&app->level_users_replay);
     core_app_input_destroy(app->input);
     free(app->scenario.events);
+    break_system_event_dispatcher_destroy(app->events);
     free(app);
     return result;
 }
