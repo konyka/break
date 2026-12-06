@@ -15888,3 +15888,13 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
   - `main.c` 在暂停时除以 `delta_time`。
 
 本提交自身的远端工作流结果不在此预写。
+
+
+## NAT 容量用例的竞态修正（2026-12-06）
+
+- **CI 实际失败**：`8a23dd1b` 的 run 47621491184 中，macOS Cocoa + MoltenVK 作业在 `test_break_online_nat` 的 `nat_rejects_malformed_datagrams_and_beyond_peer_capacity` 第 551 行失败，断言 `break_nat_endpoint_registered(fixture.a)` 为假。其余工作流（windows-d3d12、QUIC Weak Network）都是 success。
+- **根因**：测试代码有竞态，产品代码没有问题。用例让 a、b 同时向容量为 1 的协调器发 hello，协调器先处理到谁的 HELLO，谁就占住唯一的槽位。b 先到时 a 收到 OVERLOAD，循环一直等 a 注册，直到超时。
+- **修正**：先让 a 单独完成注册，再发 b 的 hello，并等待协调器把 b 的 HELLO 计为第 4 个无效消息（OVERLOAD）。然后断言 b 未注册，且 peer 数仍为 1。
+- **验证**：本机连续运行 200 次全部 23/23 通过；Metal 和 MoltenVK 构建均为 23/23。变异验证：把容量改为 2 后，新增的第 4 个无效消息断言判红。
+
+本提交自身的远端工作流结果不在此预写。

@@ -539,8 +539,9 @@ TEST(nat_rejects_malformed_datagrams_and_beyond_peer_capacity)
     }
     ASSERT_EQ(break_nat_coordinator_invalid_messages(fixture.coordinator), 3u);
     ASSERT_EQ(break_nat_coordinator_peer_count(fixture.coordinator), 0u);
+    /* a registers alone first: with both hellos in flight, which challenge the
+     * kernel delivers first decides the winner, and b sometimes took the slot. */
     ASSERT_EQ(break_nat_peer_hello(fixture.a), BREAK_RUNTIME_OK);
-    ASSERT_EQ(break_nat_peer_hello(fixture.b), BREAK_RUNTIME_OK);
     {
         u64 deadline = time_microseconds() + UINT64_C(5000000);
         while (!break_nat_endpoint_registered(fixture.a) && time_microseconds() < deadline) {
@@ -549,6 +550,16 @@ TEST(nat_rejects_malformed_datagrams_and_beyond_peer_capacity)
         }
     }
     ASSERT_TRUE(break_nat_endpoint_registered(fixture.a));
+    ASSERT_EQ(break_nat_peer_hello(fixture.b), BREAK_RUNTIME_OK);
+    {
+        u64 deadline = time_microseconds() + UINT64_C(5000000);
+        while (break_nat_coordinator_invalid_messages(fixture.coordinator) < 4u &&
+               time_microseconds() < deadline) {
+            (void)nat_pump_once(&fixture);
+            platform_thread_yield();
+        }
+    }
+    ASSERT_EQ(break_nat_coordinator_invalid_messages(fixture.coordinator), 4u);
     ASSERT_FALSE(break_nat_endpoint_registered(fixture.b));
     ASSERT_EQ(break_nat_coordinator_peer_count(fixture.coordinator), 1u);
     nat_fixture_dispose(&fixture);
