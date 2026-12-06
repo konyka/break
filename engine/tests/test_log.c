@@ -170,6 +170,18 @@ TEST(level_names_parse_case_insensitively) {
     ASSERT_FALSE(log_parse_level(NULL, &l));
 }
 
+/* stderr stays a text-mode stream, so Windows writes each "\n" as "\r\n".
+ * Normalise before comparing; the bytes log.c hands to the stream are what
+ * the assertions pin. */
+static void strip_cr(char *text) {
+    char *out = text;
+    for (const char *in = text; *in; ++in) {
+        if (in[0] == '\r' && in[1] == '\n') continue;
+        *out++ = *in;
+    }
+    *out = '\0';
+}
+
 TEST(stderr_format_is_unchanged_without_sinks) {
     char path[512];
     char text[256] = {0};
@@ -190,6 +202,7 @@ TEST(stderr_format_is_unchanged_without_sinks) {
     (void)fread(text, 1u, sizeof(text) - 1u, f);
     fclose(f);
     remove(path);
+    strip_cr(text);
     ASSERT_TRUE(strstr(text, "\033[33m[WARN ]\033[0m \033[90mtest_log.c:") == text);
     ASSERT_TRUE(strstr(text, "\033[0m fmt ok\n") != NULL);
     log_set_stderr_enabled(false);
@@ -220,6 +233,7 @@ TEST(stderr_keeps_a_long_message_whole) {
     text[n] = '\0';
     fclose(f);
     remove(path);
+    strip_cr(text);
     ASSERT_TRUE(strstr(text, message) != NULL);
     ASSERT_TRUE(strstr(text, "Z\n") != NULL);
 }
