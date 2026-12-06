@@ -1219,6 +1219,7 @@ src/renderer/lens_effects.c
     src/asset/decode_pipeline.c
     src/asset/hotreload.c
     src/asset/vfs.c
+    src/asset/vfs_access_list.c
     src/core/crc32.c
     src/asset/mipmap_stream.c
     src/ecs/ecs.c
@@ -9548,6 +9549,14 @@ endif()
     target_include_directories(test_vfs PRIVATE ${TEST_INCLUDE_DIRS})
     target_link_libraries(test_vfs PRIVATE m)
     add_test(NAME test_vfs COMMAND test_vfs)
+
+    add_executable(test_vfs_access_list tests/test_vfs_access_list.c src/asset/vfs.c
+        src/asset/vfs_access_list.c
+        src/core/crc32.c src/core/log.c src/platform/platform_fs.c)
+    target_include_directories(test_vfs_access_list PRIVATE ${TEST_INCLUDE_DIRS})
+    target_link_libraries(test_vfs_access_list PRIVATE m Threads::Threads)
+    add_test(NAME test_vfs_access_list COMMAND test_vfs_access_list)
+    set_tests_properties(test_vfs_access_list PROPERTIES LABELS "headless;asset")
 
     # R390: glTF loader input validation. Every attribute loop runs before the
     # first rhi_buffer_create, so the malformed-model cases reproduce headlessly

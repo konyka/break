@@ -598,6 +598,112 @@ expect_console_run(console_cfg_then_plus 7 --config "${console_work}/frames.cfg"
 expect_console_run(console_config_applies_first 7 +app.max_frames=7 --config "${console_work}/frames.cfg")
 expect_console_run(console_zero_is_unlimited 499 --frames 2 +app.max_frames=0)
 
+# VFS access log: --vfs-access-log writes the deduplicated list of files the
+# run opened (first-open order) and the trace gains one event=vfs_access line
+# right before runtime_stopped; without the option there is no such line.
+set(access_log "${console_work}/access.txt")
+set(access_trace "${console_work}/access.trace")
+file(REMOVE "${access_log}" "${access_trace}")
+expect_exit(vfs_access_log_run 0 ${console_common} --trace "${access_trace}" +app.max_frames=3
+    --vfs-access-log "${access_log}")
+if(NOT EXISTS "${access_log}")
+    record_error("vfs_access_log: no list written")
+else()
+    file(READ "${access_log}" access_text)
+    if(NOT access_text MATCHES "^break-vfs-access 1\n")
+        record_error("vfs_access_log: missing header: ${access_text}")
+    endif()
+    foreach(access_file level.bscn level.fg actors.sidecar)
+        if(NOT access_text MATCHES "\n[1-9][0-9]* [0-9]+ dir ${access_file}\n")
+            record_error("vfs_access_log: ${access_file} not listed: ${access_text}")
+        endif()
+    endforeach()
+    string(REGEX MATCHALL "\n[0-9]+ [0-9]+ (dir|pak) [^\n]+" access_rows "${access_text}")
+    list(LENGTH access_rows access_files)
+    if(EXISTS "${access_trace}")
+        file(READ "${access_trace}" access_trace_text)
+        if(NOT access_trace_text MATCHES "event=vfs_access files=${access_files} opens=([0-9]+) dropped=0\nCOREAPPTRACE version=1 event=runtime_stopped\n")
+            record_error("vfs_access_log: trace line missing or not before runtime_stopped (files=${access_files}): ${access_trace_text}")
+        endif()
+    endif()
+endif()
+file(REMOVE "${access_trace}")
+expect_exit(vfs_access_log_absent 0 ${console_common} --trace "${access_trace}" +app.max_frames=3)
+if(EXISTS "${access_trace}")
+    file(READ "${access_trace}" access_trace_text)
+    if(access_trace_text MATCHES "event=vfs_access")
+        record_error("vfs_access_log_absent: event=vfs_access without the option")
+    endif()
+endif()
+expect_exit(vfs_access_log_missing 2 --vfs-access-log)
+expect_last_error(vfs_access_log_missing "--vfs-access-log requires a nonempty path")
+file(REMOVE "${access_log}")
+expect_exit(vfs_access_log_unwritable 0 ${console_common} --trace "${access_trace}"
+    +app.max_frames=3 --vfs-access-log "${console_work}/no-such-dir/access.txt")
+expect_last_error(vfs_access_log_unwritable "could not write --vfs-access-log ")
+
+# A checkpoint level mounts its own directory as the level root; its
+# scene_N.bscn belongs to the checkpoint, so the access list must hold only
+# the files the level asset root served.
+set(ckpt_access_scenario "${console_work}/access_ckpt.scenario")
+file(WRITE "${ckpt_access_scenario}"
+    "core-app-scenario 1\n"
+    "seed 1\n"
+    "fixed-dt-ns 16666667\n"
+    "1 level\n"
+    "3 save\n"
+    "4 load\n"
+    "6 quit\n")
+set(ckpt_access_log "${console_work}/access_ckpt.txt")
+file(REMOVE "${ckpt_access_log}")
+file(REMOVE_RECURSE "${console_work}/access_ckpt")
+expect_exit(vfs_access_log_checkpoint 0 --render=record --audio=record --fixed-step
+    --assets "${engine_source_dir}/assets/core_app" --scenario "${ckpt_access_scenario}"
+    --checkpoint "${console_work}/access_ckpt" --trace "${console_work}/access_ckpt.trace"
+    --vfs-access-log "${ckpt_access_log}")
+if(NOT EXISTS "${ckpt_access_log}")
+    record_error("vfs_access_log_checkpoint: no list written")
+else()
+    file(READ "${ckpt_access_log}" ckpt_access_text)
+    if(ckpt_access_text MATCHES "(^|\n)[0-9]+ [0-9]+ dir scene_")
+        record_error("vfs_access_log_checkpoint: checkpoint scene listed: ${ckpt_access_text}")
+    endif()
+    foreach(access_file level.bscn level.fg actors.sidecar)
+        if(NOT ckpt_access_text MATCHES "\n[1-9][0-9]* [0-9]+ dir ${access_file}\n")
+            record_error("vfs_access_log_checkpoint: ${access_file} not listed: ${ckpt_access_text}")
+        endif()
+    endforeach()
+endif()
+# A run that starts from the checkpoint must still list what the level root
+# served through vfs_note_access; only the checkpoint scene is excluded.
+set(ckpt_load_scenario "${console_work}/access_ckpt_load.scenario")
+file(WRITE "${ckpt_load_scenario}"
+    "core-app-scenario 1\n"
+    "seed 1\n"
+    "fixed-dt-ns 16666667\n"
+    "1 load\n"
+    "3 quit\n")
+set(ckpt_load_log "${console_work}/access_ckpt_load.txt")
+file(REMOVE "${ckpt_load_log}")
+expect_exit(vfs_access_log_checkpoint_load 0 --render=record --audio=record --fixed-step
+    --assets "${engine_source_dir}/assets/core_app" --scenario "${ckpt_load_scenario}"
+    --checkpoint "${console_work}/access_ckpt" --trace "${console_work}/access_ckpt_load.trace"
+    --vfs-access-log "${ckpt_load_log}")
+if(NOT EXISTS "${ckpt_load_log}")
+    record_error("vfs_access_log_checkpoint_load: no list written")
+else()
+    file(READ "${ckpt_load_log}" ckpt_load_text)
+    foreach(access_file director.lua level.banm)
+        if(NOT ckpt_load_text MATCHES "\n[1-9][0-9]* [0-9]+ dir ${access_file}\n")
+            record_error("vfs_access_log_checkpoint_load: ${access_file} not listed: ${ckpt_load_text}")
+        endif()
+    endforeach()
+    if(ckpt_load_text MATCHES "(^|\n)[0-9]+ [0-9]+ dir scene_")
+        record_error("vfs_access_log_checkpoint_load: checkpoint scene listed: ${ckpt_load_text}")
+    endif()
+endif()
+file(REMOVE_RECURSE "${console_work}/access_ckpt")
+
 # Process memory: one event=memory line right after runtime_running and one
 # right before runtime_stopped. Linux has a /proc backend, so its numbers are
 # required there; other hosts may report result=unavailable.

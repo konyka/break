@@ -80,12 +80,16 @@ function(run_fault_app name assets scenario expected_rc fault_var)
     if(ARGC GREATER 6)
         set(extra_env "${ARGV6}")
     endif()
+    set(extra_args "")
+    if(ARGC GREATER 7)
+        set(extra_args "${ARGV7}")
+    endif()
     execute_process(
         COMMAND "${CMAKE_COMMAND}" -E env "LD_PRELOAD=${preload}" "${fault_var}=${fault_value}"
             ${extra_env}
             "${CORE_APP}" --render=record --audio=record
             --assets "${assets}" --fixed-step --scenario "${scenario}"
-            --trace "${trace_path}"
+            --trace "${trace_path}" ${extra_args}
         RESULT_VARIABLE rc
         OUTPUT_VARIABLE out
         ERROR_VARIABLE err
@@ -1844,6 +1848,17 @@ if(FAULT_SUPPORTED AND NOT CORE_APP_RUNNER)
     run_fault_app(io_second_wait_fail "${WORK}/good" "${blocked_scenario}" 2
         CORE_APP_TEST_SLOW_BSCN_US 25000000)
     set(blocked_trace "${CORE_APP_LIFECYCLE_TRACE}")
+    # With the access log on, the shutdown timeout leaves the VFS alive while
+    # core_app_run returns: the list must be detached before it is freed, so
+    # the run still ends with the same fatal exit and a written list.
+    set(blocked_access "${WORK}/io_second_wait_fail.access.txt")
+    file(REMOVE "${blocked_access}")
+    set(access_args "--vfs-access-log;${blocked_access}")
+    run_fault_app(io_second_wait_fail_access_log "${WORK}/good" "${blocked_scenario}" 2
+        CORE_APP_TEST_SLOW_BSCN_US 25000000 "X=1" "${access_args}")
+    if(NOT EXISTS "${blocked_access}")
+        record_error("io_second_wait_fail_access_log: no list written")
+    endif()
     if(NOT blocked_trace MATCHES "event=runtime_fault stage=bscn generation=")
         record_error("io_second_wait_fail: second bounded wait failure was not fatal: ${blocked_trace}")
     endif()

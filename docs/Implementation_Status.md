@@ -1,3 +1,10 @@
+## VFS 文件访问记录与按清单打包（2026-12-06）
+
+- **范围**：CrySystem 补齐的第 10 个子项目，对应 CryPak 的文件打开记录（关卡缓存 pak 的输入）。设计 `docs/superpowers/specs/2026-12-06-vfs-access-log-design.md`，说明 `docs/design/system_extensions.md` 第 11 节，分支 `vfs-access-log`。
+- **行为**：VFS 新增 `vfs_set_access_log`、`vfs_set_access_log_paused` 与 `vfs_note_access`；`engine` 新增 `asset/vfs_access_list`（去重、首次打开顺序、原子写出清单）；`core_app --vfs-access-log PATH` 写出一次运行读过的关卡文件（直接读取的 flow、Lua、sidecar、动画也补记），trace 增加 `event=vfs_access`；`packer --list FILE` 只按清单顺序打包列出的文件。
+- **验证**：`test_vfs` 48/48（含 `//`、`.`、`\`、盘符、控制字符被拒的断言）、`test_vfs_access_list` 4/4（桩实现下 4/4 失败，TSan 无报告）、`test_core_app_target_contract` 新增 7 个用例（`--vfs-access-log` 五例、检查点混入检查、从检查点启动仍记 lua/动画）、`test_core_app_lifecycle_load_unload` 新增 `io_second_wait_fail_access_log`（IO 关停超时后不写释放内存）、`test_packer_roundtrip` 新增 `--list` 正反用例、`test_asset_gltf` 53/53（新增 `gltf_rejects_backslash_buffer_uri`），均先失败后通过；全量 552/552、ASan+UBSan、zig Windows `-Werror`、命名契约通过。
+- **边界**：没有关卡缓存 pak 的预加载与分段；`core_app` 不能以 pak 作为关卡根，所以没有“清单 → pak → 运行”的端到端；只记录路径、大小与次数，不记录读取偏移和时间。
+
 ## CVar 组 break_cvar_group（2026-12-06）
 
 - **范围**：CrySystem 补齐的第 9 个子项目，对应 `CXConsoleVariableCVarGroup`。设计 `docs/superpowers/specs/2026-12-06-cvar-groups-design.md`，说明 `docs/design/system_extensions.md` 第 10 节，分支 `cvar-groups`。

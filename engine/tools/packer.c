@@ -47,6 +47,14 @@ static u32     g_entry_count;
 static char    g_paths[MAX_ENTRIES][MAX_PATH_LEN];
 static int     g_path_error; /* Set on any input, traversal, size or path error; main aborts. */
 
+/* --list: the pak names to keep, in list order (vfs_access_list format). */
+#define LIST_HEADER "break-vfs-access 1"
+#define LIST_MAX_BYTES (4u * 1024u * 1024u)
+static char   *g_list_names[MAX_ENTRIES];
+static u32     g_list_count;
+static char   *g_list_text;
+static int     g_list_active;
+
 /* R428: recursive scan joins are checked by pak_tree. This helper retains the
  * output-path check and aborts before a truncated path can corrupt the pak. */
 static int check_path_len(int ret, size_t bufsize, const char *what) {
@@ -59,7 +67,134 @@ static int check_path_len(int ret, size_t bufsize, const char *what) {
     return 1;
 }
 
+static int list_decimal(const char *text) {
+    if (!*text) return 0;
+    for (const char *c = text; *c; c++)
+        if (*c < '0' || *c > '9') return 0;
+    return 1;
+}
+
+/* "<opens> <size>" are decimal counts and the source is dir or pak; a line
+ * that says anything else is malformed even if a path follows it. */
+static int list_column_valid(const char *opens, const char *size, const char *source) {
+    static const char *const k_sources[] = {"dir", "pak"};
+    if (!opens || !size || !source) return 0;
+    if (!list_decimal(opens) || !list_decimal(size)) return 0;
+    for (u32 i = 0; i < 2u; i++)
+        if (strcmp(source, k_sources[i]) == 0) return 1;
+    return 0;
+}
+
+static int list_index(const char *rel_path) {
+    for (u32 i = 0; i < g_list_count; i++) {
+        if (strcmp(g_list_names[i], rel_path) == 0) return (int)i;
+    }
+    return -1;
+}
+
+/* Same rule as the VFS: relative, '/'-separated, no empty, "." or ".."
+ * component, no backslash or drive letter. */
+static int list_name_safe(const char *name) {
+    if (!name[0] || name[0] == '/' || strchr(name, '\\') || strchr(name, ':')) return 0;
+    const char *p = name;
+    while (*p) {
+        const char *slash = strchr(p, '/');
+        size_t len = slash ? (size_t)(slash - p) : strlen(p);
+        if (len == 0 || (len == 1 && p[0] == '.') || (len == 2 && p[0] == '.' && p[1] == '.'))
+            return 0;
+        if (!slash) break;
+        p = slash + 1;
+    }
+    return 1;
+}
+
+/* Parses the list file into g_list_names (pointers into g_list_text). */
+static int load_list(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        fprintf(stderr, "ERROR: --list: cannot read '%s'\n", path);
+        return 0;
+    }
+    g_list_text = (char *)malloc(LIST_MAX_BYTES + 1u);
+    if (!g_list_text) {
+        fclose(f);
+        fprintf(stderr, "ERROR: --list: out of memory\n");
+        return 0;
+    }
+    size_t size = fread(g_list_text, 1, LIST_MAX_BYTES + 1u, f);
+    int failed = ferror(f);
+    fclose(f);
+    if (failed || size > LIST_MAX_BYTES) {
+        fprintf(stderr, "ERROR: --list: cannot read '%s' (or it exceeds %u bytes)\n", path,
+                LIST_MAX_BYTES);
+        return 0;
+    }
+    g_list_text[size] = '\0';
+    if (memchr(g_list_text, '\0', size)) {
+        fprintf(stderr, "ERROR: --list: '%s' contains a NUL byte\n", path);
+        return 0;
+    }
+    char *line = g_list_text;
+    u32 line_number = 0;
+    int saw_header = 0;
+    while (line && *line) {
+        char *next = strchr(line, '\n');
+        if (next) *next++ = '\0';
+        size_t len = strlen(line);
+        if (len && line[len - 1] == '\r') line[--len] = '\0';
+        line_number++;
+        if (!saw_header) {
+            if (strcmp(line, LIST_HEADER) != 0) {
+                fprintf(stderr, "ERROR: --list: line 1: missing '%s' header\n", LIST_HEADER);
+                return 0;
+            }
+            saw_header = 1;
+        } else if (len && line[0] != '#') {
+            /* "<opens> <size> <dir|pak> <path>": the path is the 4th field and
+             * may itself contain spaces. */
+            char *field = line;
+            char *columns[3];
+            for (int k = 0; k < 3; k++) {
+                columns[k] = field;
+                field = field ? strchr(field, ' ') : NULL;
+                if (field) {
+                    *field++ = '\0';
+                }
+            }
+            if (!field || !*field || !list_column_valid(columns[0], columns[1], columns[2])) {
+                fprintf(stderr, "ERROR: --list: line %u: expected '<opens> <size> <dir|pak> <path>'\n",
+                        line_number);
+                return 0;
+            }
+            if (strlen(field) >= MAX_PATH_LEN || !list_name_safe(field)) {
+                fprintf(stderr, "ERROR: --list: line %u: unsafe pak name '%s'\n", line_number,
+                        field);
+                return 0;
+            }
+            if (list_index(field) >= 0) {
+                fprintf(stderr, "ERROR: --list: line %u: duplicate pak name '%s'\n",
+                        line_number, field);
+                return 0;
+            }
+            if (g_list_count == MAX_ENTRIES) {
+                fprintf(stderr, "ERROR: --list: more than %d names\n", MAX_ENTRIES);
+                return 0;
+            }
+            g_list_names[g_list_count++] = field;
+        }
+        line = next;
+    }
+    if (!saw_header) {
+        fprintf(stderr, "ERROR: --list: line 1: missing '%s' header\n", LIST_HEADER);
+        return 0;
+    }
+    g_list_active = 1;
+    return 1;
+}
+
 static void add_file(const char *rel_path, const char *abs_path) {
+    /* --list: inputs that are not listed are simply not packed. */
+    if (g_list_active && list_index(rel_path) < 0) return;
     /* More inputs than a pak can index, or two inputs mapping to the same pak
      * name (vfs_open would only ever serve one of them), make the archive
      * wrong; both abort the run instead of being dropped silently. */
@@ -269,15 +404,63 @@ static void report_atomic_diagnostic(const PlatformAtomicWriterDiagnostic *diagn
             (unsigned long long)diagnostic->expected);
 }
 
+/* Rebuilds the entry arrays in list order; a listed name with no input is
+ * an error (the pak would silently miss a file the run needed). */
+static int order_by_list(void) {
+    static PakEntry entries[MAX_ENTRIES];
+    static char paths[MAX_ENTRIES][MAX_PATH_LEN];
+    static char names[MAX_ENTRIES * MAX_PATH_LEN];
+    u32 name_size = 0;
+    int ok = 1;
+    for (u32 l = 0; l < g_list_count; l++) {
+        u32 found = g_entry_count;
+        for (u32 i = 0; i < g_entry_count; i++) {
+            if (strcmp(g_names + g_entries[i].name_offset, g_list_names[l]) == 0) {
+                found = i;
+                break;
+            }
+        }
+        if (found == g_entry_count) {
+            fprintf(stderr, "ERROR: --list: '%s' is listed but not among the inputs\n",
+                    g_list_names[l]);
+            ok = 0;
+            continue;
+        }
+        u32 len = (u32)strlen(g_list_names[l]) + 1u;
+        entries[l] = g_entries[found];
+        entries[l].name_offset = name_size;
+        memcpy(names + name_size, g_list_names[l], len);
+        name_size += len;
+        memcpy(paths[l], g_paths[found], sizeof(paths[l]));
+    }
+    if (!ok) return 0;
+    memcpy(g_entries, entries, sizeof(PakEntry) * g_list_count);
+    memcpy(g_paths, paths, sizeof(paths[0]) * g_list_count);
+    memcpy(g_names, names, name_size);
+    g_name_size = name_size;
+    g_entry_count = g_list_count;
+    return 1;
+}
+
 int main(int argc, char **argv) {
-    if (argc < 3) {
-        fprintf(stderr, "Usage: %s <output.pak> <input_dir_or_file> [...]\n", argv[0]);
+    int first = 1;
+    if (argc >= 2 && strcmp(argv[1], "--list") == 0) {
+        if (argc < 3) {
+            fprintf(stderr, "ERROR: --list requires a file\n");
+            return 1;
+        }
+        if (!load_list(argv[2])) return 1;
+        first = 3;
+    }
+    if (argc - first < 2) {
+        fprintf(stderr, "Usage: %s [--list FILE] <output.pak> <input_dir_or_file> [...]\n",
+                argv[0]);
         return 1;
     }
 
-    const char *output = argv[1];
+    const char *output = argv[first];
 
-    for (int i = 2; i < argc; i++) {
+    for (int i = first + 1; i < argc; i++) {
         PlatformPathKind input_kind = platform_path_kind(argv[i]);
         if (input_kind == PLATFORM_PATH_KIND_DIRECTORY) {
             scan_dir(argv[i], "");
@@ -299,6 +482,11 @@ int main(int argc, char **argv) {
      * abort instead of writing it. */
     if (g_path_error) {
         fprintf(stderr, "ERROR: aborting due to input errors above\n");
+        return 1;
+    }
+
+    if (g_list_active && !order_by_list()) {
+        fprintf(stderr, "ERROR: aborting due to --list errors above\n");
         return 1;
     }
 

@@ -855,7 +855,7 @@ void     vfs_close(VFSFile *f);
 
 ```c
 // 打包命令行用法（packer 写 PAK v2）
-packer <output.pak> <input_dir_or_file> [...]
+packer [--list access.txt] <output.pak> <input_dir_or_file> [...]
 verify_pak <output.pak> <source_dir>
 verify_pak --self <output.pak>   // 0 通过，1 有条目损坏，2 为 v1（无校验值）
 ```

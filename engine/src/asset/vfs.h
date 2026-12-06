@@ -16,6 +16,10 @@
 typedef struct VFS VFS;
 typedef struct VFSFile VFSFile;
 
+/* vfs_set_access_log callback (declared below). */
+typedef enum VFSAccessSource { VFS_ACCESS_DIR = 0, VFS_ACCESS_PAK } VFSAccessSource;
+typedef void (*VFSAccessFn)(const char *path, VFSAccessSource source, usize size, void *user);
+
 typedef enum {
     VFS_MOUNT_DIR,
     VFS_MOUNT_PAK,
@@ -81,6 +85,9 @@ struct VFS {
      * lock serializes each PAK fseek+fread. Opaque to avoid leaking threading
      * headers into vfs.h consumers (allocated/typed as AsyncMutex in vfs.c). */
     void *pak_lock;
+    VFSAccessFn access_fn;
+    void *access_user;
+    bool access_paused;   /* vfs_open reports are skipped while set */
 };
 
 VFS    *vfs_create(void);
@@ -112,6 +119,27 @@ u32        vfs_pak_rejected_entries(const VFS *vfs, VFSMountId id);
  * vfs_open returned NULL). CRC-32 detects corruption; it is not a security
  * check. 0 for NULL. */
 u32        vfs_crc_failures(const VFS *vfs);
+
+/* Access log (the reference engine's file-open recording): fn runs once for every
+ * vfs_open that succeeds, with the caller's relative path, where it was
+ * found and its size, before vfs_open returns. Failed opens are not
+ * reported. Async IO workers open concurrently, so calls are serialized
+ * under the VFS lock, which is not recursive: fn must not call vfs_open,
+ * vfs_note_access, vfs_read_all, vfs_crc_failures, vfs_set_access_log,
+ * vfs_set_access_log_paused or any other VFS entry that takes that lock.
+ * NULL fn turns it off. Unlike vfs_mount_*, installing, clearing or pausing
+ * the log may run concurrently with vfs_open: those three take the lock and
+ * therefore wait for a report already running. */
+void vfs_set_access_log(VFS *vfs, VFSAccessFn fn, void *user);
+/* Pauses (on true) or resumes reporting for vfs_open only; vfs_note_access
+ * keeps reporting either way, because it is a deliberate caller statement
+ * about a file it read itself. Under the same lock as the callbacks, so a
+ * pause waits for a report already running. */
+void vfs_set_access_log_paused(VFS *vfs, bool paused);
+/* Reports a file the caller read without vfs_open (e.g. straight from the
+ * mounted root) to the access log, under the same lock. No-op without a
+ * log or for NULL arguments. */
+void vfs_note_access(VFS *vfs, const char *path, VFSAccessSource source, usize size);
 
 VFSFile *vfs_open(VFS *vfs, const char *path);
 usize    vfs_read(VFSFile *f, void *buf, usize size);

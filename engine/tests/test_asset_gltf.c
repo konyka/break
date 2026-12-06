@@ -535,6 +535,36 @@ TEST(gltf_rejects_traversal_buffer_uri)
     remove(TMP_GLTF);
 }
 
+/* R431 again, now on the URI guard: gltf_uri_safe splits segments on '/', so
+ * a backslash uri ("..\\evil.bin") would pass and then be opened by fopen on
+ * Windows, where '\\' is a separator too. Backslash and drive letters are
+ * rejected outright. */
+TEST(gltf_rejects_backslash_buffer_uri)
+{
+    static const char *const k_uris[] = {"..\\r431_evil.bin", "sub\\..\\..\\x.bin",
+                                         "C:evil.bin"};
+    for (u32 i = 0; i < 3u; i++) {
+        char json[1024];
+        snprintf(json, sizeof(json),
+                 "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,"
+                 "\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0}],"
+                 "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}],"
+                 "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,"
+                 "\"count\":3,\"type\":\"VEC3\"}],"
+                 "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36}],"
+                 "\"buffers\":[{\"byteLength\":36,\"uri\":\"%s\"}]}",
+                 k_uris[i]);
+        ASSERT_TRUE(write_text(TMP_GLTF, json));
+        AssetCtx ctx;
+        asset_ctx_init(&ctx, NULL);
+        ctx.vfs = NULL;
+        Scene scene;
+        memset(&scene, 0, sizeof(scene));
+        ASSERT_FALSE(asset_load_gltf(&ctx, TMP_GLTF, &scene));
+        remove(TMP_GLTF);
+    }
+}
+
 /* R422: cgltf percent-decodes a buffer uri AFTER combining it with the gltf
  * directory (cgltf_decode_uri in cgltf_load_buffer_file), so a uri with no
  * literal ".." can still traverse: "%2e%2e/" decodes to "../" once the raw-text
@@ -2103,6 +2133,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(gltf_non_float_inverse_bind_converted);
     RUN_TEST(gltf_non_float_position_converted);
     RUN_TEST(gltf_rejects_traversal_buffer_uri);
+    RUN_TEST(gltf_rejects_backslash_buffer_uri);
     RUN_TEST(gltf_rejects_percent_encoded_buffer_uri);
     RUN_TEST(gltf_sparse_position_applies_overrides);
     RUN_TEST(gltf_normalized_u8_weights_load_safely);
