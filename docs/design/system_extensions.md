@@ -337,3 +337,33 @@ PAL：`engine/src/platform/platform_dynamic.{h,c}`。管理器：`engine/src/sys
 - `test_break_console` 新增语句钩子用例（`;`、空语句、exec 每行、失败语句、移除钩子），桩实现下失败、实现后通过。
 - `test_break_cvar` 新增 `check_text` 用例，“总报告匹配”与“不做范围检查”两个变异都会让它失败。
 - `test_editor_shell` 新增 3 例：控制台设置 `view.*` 驱动视口并持久化，命令面板与远程 VIEW 改动后 CVar 跟着变；`view.preset 2/0` 切换全部四项，偏离后 `group.status` 报 `real -1`，重启后保存的状态保留且 real 列与之匹配，`view.preset 2; view.grid false` 中后一句生效，`group.apply` 重新应用；用 `BREAK_ASSET_DIR` 指向临时目录里初始等级为 0 的组文件，确认启动时不写成员。前两例通过 `BREAK_ASSET_DIR` 使用仓库里的文件，与构建目录位置无关。去掉写回、把 `KEEP_MEMBERS` 换成立即应用、把语句钩子换成每行一次，三个变异各自让一例失败。
+
+## 11. VFS 文件访问记录与按清单打包（2026-12-06）
+
+设计：`docs/superpowers/specs/2026-12-06-vfs-access-log-design.md`。对应 CryPak 的文件打开记录（关卡缓存 pak 的输入）；预加载与分段不在本项。
+
+### VFS 与清单
+
+- `vfs_set_access_log(vfs, fn, user)`：`vfs_open` 每次成功（目录挂载或 pak 挂载）返回前调用一次 `fn(path, source, size, user)`；`vfs_read_all` 经由 `vfs_open`，也会记录。失败的打开不报告。异步 IO worker 并发打开，所以回调在 VFS 的锁下串行执行，回调里不得再调用 `vfs_open`。
+- `vfs_note_access`：调用方绕过 VFS、直接从挂载根读取的文件，用它补报，同一把锁。
+- `asset/vfs_access_list`（编进 `engine`）：可直接作为回调使用。同一路径只记一次并累计次数，按首次打开排序；最多 4096 个不同路径（与一个 pak 的条目上限相同），超出的和 `VFS_MAX_PATH` 字节及以上的路径计入 dropped。`vfs_access_list_write` 原子写出：首行 `break-vfs-access 1`，之后每行 `<次数> <大小> <dir|pak> <路径>`。
+
+### core_app
+
+- `--vfs-access-log PATH`：VFS 创建后挂上清单，运行结束（包括回滚）时写出；写出失败只在 stderr 报一行，不改退出码。trace 在 `runtime_stopped` 之前多一行 `event=vfs_access files=<n> opens=<n> dropped=<n>`，不带选项时没有这一行。
+- `core_app` 只有场景（`.bscn`）走 VFS，flow 图、Lua 模块、actor sidecar、动画是直接读文件。这些文件来自关卡资源根时，经 `vfs_note_access` 补记；checkpoint 文件不记。默认关卡的一次运行得到 7 个文件：`level.bscn`、`level.fg`、`director.lua`、`user.lua`、`chaser.lua`、`actors.sidecar`、`level.banm`。record 音频模式不读 wav，所以不在清单中。
+
+### packer --list
+
+- `packer [--list FILE] <output.pak> <input>...`：只打包清单中列出的 pak 名，顺序与清单相同；没有 `--list` 时行为不变。
+- 清单格式即 `vfs_access_list_write` 的输出：必须有头部，`#` 开头为注释，路径取每行第 4 列，可以含空格，接受 `\r\n`。路径规则与 VFS 相同，不能为空，不能以 `/` 开头，不能含 `\`、`:`、空段、`.` 或 `..`。
+- 清单里有而输入里没有的名字、不安全的名字、格式错误的行、重复名字、缺少头部、文件里有 NUL 或超过 4 MiB，都会在打开输出之前中止，旧目标不变。
+
+### 测试与证据
+
+- `test_vfs` 新增访问回调用例：目录与 pak 来源和大小、`vfs_read_all`、失败的打开、`vfs_note_access`、清除回调后不再调用。桩实现下失败，实现后 48/48。
+- `test_vfs_access_list`（新，`headless;asset`）4 例：去重与顺序、容量与超长路径、写出格式与原子性、4 个线程经同一个 VFS 各打开 1000 次后计数为 4000。桩实现下 4/4 失败，实现后通过；ThreadSanitizer 无报告。
+- `test_core_app_target_contract` 新增 4 个用例：清单含 `level.bscn`、`level.fg`、`actors.sidecar`，trace 行的 `files` 与清单行数一致且紧邻 `runtime_stopped`；不带选项时没有该行；选项缺值；清单写不进去时 stderr 报错、退出码 0。接线前失败。
+- `test_packer_roundtrip` 新增 `--list` 用例：只写入两个列出的条目、顺序与清单一致、`verify_pak --self` 通过；缺失、`..`、绝对路径、格式错误、缺少头部、重复名字 6 种清单都被拒绝且旧目标不变；`--list` 缺值与清单不存在。实现前失败。
+- ASan+UBSan 下 packer 处理 `\r\n` 清单与含空格路径无报告；zig `x86_64-windows-gnu -Werror` 编译 `vfs.c`、`vfs_access_list.c`、`packer.c` 通过；命名契约通过。
+- 端到端用清单打出的 pak 作为关卡根运行 `core_app` 不在本项：`core_app` 的关卡根只能是目录。

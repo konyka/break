@@ -1384,7 +1384,13 @@ Cocoa 测试直接断言 `NSWindow` 的全屏样式、屏幕矩形、窗口层�
 ```bash
 # 用法
 ./packer output.pak /path/to/assets [/another/dir ...]
+# 只打包一次运行用到的文件（清单来自 core_app --vfs-access-log）
+./core_app ... --vfs-access-log access.txt
+./packer --list access.txt level.pak engine/assets/core_app
 ```
+
+`--list` 只保留清单里列出的 pak 名，按清单顺序（首次打开顺序）写入；清单里有而输入里没有的
+路径、`..` 或绝对路径、重复名字、缺少 `break-vfs-access 1` 头部都会中止，旧目标不变。
 
 #### PAK 文件格式
 ```
