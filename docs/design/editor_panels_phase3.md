@@ -69,6 +69,9 @@ root（vertical）
   不进入包内导航，不加载场景，文档也不会变脏。包损坏时输出一行失败信息。
   中英文均已翻译。测试：`test_editor_shell` 的
   `assets_panel_pak_activation_lists_entries`。
+  2026-12-06 补充：条目头之后多一行格式信息。v2 pak 输出
+  “  pak v2: N entries, M checksum failures”（逐条 `vfs_open` 校验 CRC-32），
+  v1 pak 输出“  pak v1: no checksums”。
 - **行模型**：行 0 恒为 `..`（root 处钳制 no-op）；行 1..N 绑定模型的
   过滤后快照（目录在前、逐字节序）；目录渲染带尾随 `/`。
 - **激活手势（决策）**：**单击**行即激活。myui list_view 没有双击/Enter

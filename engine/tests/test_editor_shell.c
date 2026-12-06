@@ -7357,6 +7357,7 @@ TEST(assets_panel_pak_activation_lists_entries)
     ASSERT_TRUE(strstr(text, "2") != NULL);
     ASSERT_TRUE(strstr(text, "scenes/main.bscn (5 B)") != NULL);
     ASSERT_TRUE(strstr(text, "lua/init.lua (8 B)") != NULL);
+    ASSERT_TRUE(strstr(text, "pak v2: 2 entries, 0 checksum failures") != NULL);
     ASSERT_TRUE(strstr(text, "not a .bscn") == NULL);
     ASSERT_EQ(break_editor_doc_entity_count(doc), 0u);
     ASSERT_FALSE(break_editor_doc_is_dirty(doc));
@@ -7379,6 +7380,54 @@ TEST(assets_panel_pak_activation_lists_entries)
         ASSERT_TRUE(strstr(text, "f15.txt") != NULL);
         ASSERT_TRUE(strstr(text, "f16.txt") == NULL);
         ASSERT_TRUE(strstr(last_console_line(text), "4 more") != NULL);
+    }
+    /* a v2 pak with a flipped data byte reports the failing entry count */
+    {
+        static const VFSPakSource two[] = {
+            {"a.txt", "alpha", 5},
+            {"b.txt", "beta", 4},
+        };
+        FILE *fp;
+        int c;
+        ASSERT_TRUE(vfs_pak_write(pak, two, 2u));
+        fp = fopen(pak, "r+b");
+        ASSERT_NOT_NULL(fp);
+        ASSERT_EQ(fseek(fp, -1L, SEEK_END), 0);
+        c = fgetc(fp);
+        ASSERT_TRUE(c != EOF);
+        ASSERT_EQ(fseek(fp, -1L, SEEK_END), 0);
+        ASSERT_TRUE(fputc(c ^ 0x01, fp) != EOF);
+        ASSERT_EQ(fclose(fp), 0);
+        emit_click(list_row_by_text(find(shell, "editor-assets-list"),
+                                    "content.pak"));
+        ASSERT_TRUE(strstr(break_editor_shell_console_text(shell),
+                           "pak v2: 2 entries, 1 checksum failures") != NULL);
+        /* the summary is translated */
+        ASSERT_TRUE(break_editor_i18n_set_lang(BREAK_EDITOR_LANG_ZH_CN));
+        emit_click(list_row_by_text(find(shell, "editor-assets-list"),
+                                    "content.pak"));
+        text = break_editor_shell_console_text(shell);
+        (void)break_editor_i18n_set_lang(BREAK_EDITOR_LANG_EN_US);
+        ASSERT_TRUE(strstr(text, "pak 格式 v2：2 个条目，1 个校验失败") != NULL);
+    }
+    /* a v1 pak lists its entries and says it carries no checksums */
+    {
+        static const unsigned char v1[] = {
+            0x45, 0x50, 0x41, 0x54, 1, 0, 0, 0, 1, 0, 0, 0, 6, 0, 0, 0,
+            /* fnv1a("a.txt") = 0xE3BF6DFA; data at 16 + 16 + 6 = 38 */
+            0xFA, 0x6D, 0xBF, 0xE3, 0, 0, 0, 0, 38, 0, 0, 0, 2, 0, 0, 0,
+            'a', '.', 't', 'x', 't', 0, 'h', 'i',
+        };
+        FILE *fp = fopen(pak, "wb");
+        ASSERT_NOT_NULL(fp);
+        ASSERT_EQ(fwrite(v1, 1u, sizeof(v1), fp), sizeof(v1));
+        ASSERT_EQ(fclose(fp), 0);
+        emit_click(list_row_by_text(find(shell, "editor-assets-list"),
+                                    "content.pak"));
+        text = break_editor_shell_console_text(shell);
+        ASSERT_TRUE(strstr(text, "a.txt (2 B)") != NULL);
+        ASSERT_TRUE(strstr(text, "pak v1: no checksums") != NULL);
+        ASSERT_TRUE(strstr(last_console_line(text), "a.txt (2 B)") != NULL);
     }
     /* a corrupt pak reports a failure instead of a listing */
     {

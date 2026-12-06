@@ -246,12 +246,14 @@ static void assets_panel_refresh(EditorPanelAssets *panel) {
 
 
 /* Pak listing (2026-10-30): read-only; mounts the archive in a private VFS,
- * logs at most EDITOR_PAK_LIST_MAX entry lines plus a "more" line, then
- * drops the VFS. The current scene and document are untouched. */
+ * logs a header, a format line (version; for v2 the CRC-32 failures found by
+ * opening every entry), at most EDITOR_PAK_LIST_MAX entry lines and a "more"
+ * line, then drops the VFS. The current scene and document are untouched. */
 #define EDITOR_PAK_LIST_MAX 16u
 
 typedef struct {
     BreakEditorShell *shell;
+    VFS *vfs;
     u32 total;
 } EditorPakList;
 
@@ -259,6 +261,13 @@ static bool assets_pak_count(void *user, const char *path, u32 size) {
     (void)path;
     (void)size;
     ((EditorPakList *)user)->total++;
+    return true;
+}
+
+static bool assets_pak_check(void *user, const char *path, u32 size) {
+    VFSFile *f = vfs_open(((EditorPakList *)user)->vfs, path);
+    (void)size;
+    vfs_close(f);
     return true;
 }
 
@@ -273,19 +282,33 @@ static void assets_list_pak(BreakEditorShell *shell, const char *path,
                             const char *name) {
     EditorPakList l;
     u32 total;
+    u32 version;
+    VFSMountId id = 0u;
     VFS *vfs = vfs_create();
-    if (vfs == NULL || !vfs_mount_pak(vfs, path)) {
+    if (vfs != NULL) id = vfs_mount_pak_priority(vfs, path, 0);
+    if (id == 0u) {
         editor_shell_log(shell, break_editor_tr(BREAK_EDITOR_TR_LOG_PAK_FAILED_FMT),
                          name);
         vfs_destroy(vfs);
         return;
     }
     l.shell = shell;
+    l.vfs = vfs;
     l.total = 0u;
     (void)vfs_enumerate_pak(vfs, assets_pak_count, &l);
     total = l.total;
     editor_shell_log(shell, break_editor_tr(BREAK_EDITOR_TR_LOG_PAK_HEADER_FMT),
                      name, (unsigned)total);
+    version = vfs_pak_version(vfs, id);
+    if (version >= VFS_PAK_VERSION) {
+        (void)vfs_enumerate_pak(vfs, assets_pak_check, &l);
+        editor_shell_log(shell, break_editor_tr(BREAK_EDITOR_TR_LOG_PAK_CHECK_FMT),
+                         (unsigned)version, (unsigned)total,
+                         (unsigned)vfs_crc_failures(vfs));
+    } else {
+        editor_shell_log(shell, break_editor_tr(BREAK_EDITOR_TR_LOG_PAK_NO_CHECK_FMT),
+                         (unsigned)version);
+    }
     l.total = 0u;
     (void)vfs_enumerate_pak(vfs, assets_pak_line, &l);
     if (total > l.total) {
