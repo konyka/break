@@ -9,9 +9,10 @@
  * verify_pak --self <file.pak>
  *   Needs no source tree: reads every entry back through vfs_open, which
  *   checks a v2 entry's CRC-32. Exit 0 when all match, 1 when any entry
- *   fails (each is named) or the pak cannot be mounted, 2 for a v1 pak
- *   ("no checksums (v1)"). CRC-32 detects corruption; it is not a
- *   security check. */
+ *   fails (each is named), the mount dropped entries it cannot serve
+ *   ("N entries rejected at mount", e.g. a truncated archive) or the pak
+ *   cannot be mounted, 2 for a v1 pak ("no checksums (v1)"). CRC-32
+ *   detects corruption; it is not a security check. */
 #include <asset/vfs.h>
 #include <core/log.h>
 #include <platform/platform_fs.h>
@@ -206,9 +207,11 @@ static int verify_self(const char *pak_path) {
     }
     SelfCheck check = { vfs, 0u, 0u, 0u };
     (void)vfs_enumerate_pak(vfs, self_check_entry, &check);
+    u32 rejected = vfs_pak_rejected_entries(vfs, id);
     printf("%u entries, %u checksum failures\n", check.entries, check.checksum_failures);
+    if (rejected) printf("%u entries rejected at mount\n", (unsigned)rejected);
     vfs_destroy(vfs);
-    if (check.checksum_failures || check.unreadable) {
+    if (check.checksum_failures || check.unreadable || rejected) {
         printf("\nVerification FAILED!\n");
         return 1;
     }

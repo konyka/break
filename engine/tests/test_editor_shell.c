@@ -7410,6 +7410,38 @@ TEST(assets_panel_pak_activation_lists_entries)
         (void)break_editor_i18n_set_lang(BREAK_EDITOR_LANG_EN_US);
         ASSERT_TRUE(strstr(text, "pak 格式 v2：2 个条目，1 个校验失败") != NULL);
     }
+    /* a v2 pak cut short by one byte: the mount drops b.txt and the
+     * listing says so instead of looking clean */
+    {
+        static const VFSPakSource two[] = {
+            {"a.txt", "alpha", 5},
+            {"b.txt", "beta", 4},
+        };
+        unsigned char bytes[256];
+        size_t len;
+        FILE *fp;
+        ASSERT_TRUE(vfs_pak_write(pak, two, 2u));
+        fp = fopen(pak, "rb");
+        ASSERT_NOT_NULL(fp);
+        len = fread(bytes, 1u, sizeof(bytes), fp);
+        ASSERT_EQ(fclose(fp), 0);
+        ASSERT_TRUE(len > 1u && len < sizeof(bytes));
+        fp = fopen(pak, "wb");
+        ASSERT_NOT_NULL(fp);
+        ASSERT_EQ(fwrite(bytes, 1u, len - 1u, fp), len - 1u);
+        ASSERT_EQ(fclose(fp), 0);
+        emit_click(list_row_by_text(find(shell, "editor-assets-list"),
+                                    "content.pak"));
+        text = break_editor_shell_console_text(shell);
+        ASSERT_TRUE(strstr(text, "pak v2: 1 entries, 0 checksum failures") != NULL);
+        ASSERT_TRUE(strstr(text, "  1 entries rejected at mount") != NULL);
+        ASSERT_TRUE(break_editor_i18n_set_lang(BREAK_EDITOR_LANG_ZH_CN));
+        emit_click(list_row_by_text(find(shell, "editor-assets-list"),
+                                    "content.pak"));
+        text = break_editor_shell_console_text(shell);
+        (void)break_editor_i18n_set_lang(BREAK_EDITOR_LANG_EN_US);
+        ASSERT_TRUE(strstr(text, "  挂载时丢弃了 1 个条目") != NULL);
+    }
     /* a v1 pak lists its entries and says it carries no checksums */
     {
         static const unsigned char v1[] = {

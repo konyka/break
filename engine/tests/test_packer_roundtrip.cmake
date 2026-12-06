@@ -2,9 +2,10 @@
 # checks it both ways (every source file is in the pak with identical bytes,
 # and the pak holds no entry without a source file).
 # The pak is v2 (per-entry CRC-32): `verify_pak --self` passes on it, exits 1
-# naming the entry after a data byte is flipped, and exits 2 on a v1 pak.
+# naming the entry after a data byte is flipped, exits 1 reporting the entries
+# dropped at mount when the archive is cut short, and exits 2 on a v1 pak.
 # -DPACKER=<packer> -DVERIFY=<verify_pak> -DWORK=<scratch dir>
-# -DFIXTURE=<pak_test_fixture> (byte flip, v1 pak writer)
+# -DFIXTURE=<pak_test_fixture> (byte flip, truncation, v1 pak writer)
 # -DTOOL_RUNNER=<emulator list>, empty natively, runs the tools in a cross build.
 if(NOT DEFINED PACKER OR NOT DEFINED VERIFY OR NOT DEFINED WORK OR NOT DEFINED FIXTURE)
     message(FATAL_ERROR "PACKER, VERIFY, FIXTURE and WORK are required")
@@ -171,6 +172,28 @@ execute_process(COMMAND ${TOOL_RUNNER} "${VERIFY}" "${WORK}/self.pak" "${WORK}/s
                 RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
 if(rc EQUAL 0 OR NOT err MATCHES "b\\.lua")
     message(FATAL_ERROR "verify_pak accepted a corrupted v2 entry (${rc}): ${out}${err}")
+endif()
+
+# One byte cut off the end: b.lua's data now runs past EOF, so the mount drops
+# that entry. --self must not pass just because every remaining entry checks.
+execute_process(COMMAND ${TOOL_RUNNER} "${PACKER}" "${WORK}/cut.pak"
+                        "${WORK}/src/a.txt" "${WORK}/src/sub/b.lua"
+                RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "packer failed on explicit inputs (${rc}): ${out}${err}")
+endif()
+execute_process(COMMAND ${TOOL_RUNNER} "${FIXTURE}" truncate "${WORK}/cut.pak" 1
+                RESULT_VARIABLE rc)
+if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "could not truncate cut.pak")
+endif()
+execute_process(COMMAND ${TOOL_RUNNER} "${VERIFY}" --self "${WORK}/cut.pak"
+                RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(NOT rc EQUAL 1)
+    message(FATAL_ERROR "verify_pak --self must exit 1 on a truncated pak, got ${rc}: ${out}${err}")
+endif()
+if(NOT "${out}${err}" MATCHES "(^|\n)1 entries rejected at mount")
+    message(FATAL_ERROR "verify_pak --self did not report the rejected entry: ${out}${err}")
 endif()
 
 # A v1 pak has nothing to check: exit 2, still readable in source-compare mode.

@@ -69,6 +69,7 @@ struct VFS {
         u32         *pak_hash_table;  /* maps hash → entry index, UINT32_MAX = empty */
         u32          pak_hash_size;   /* power-of-2 table size */
         u32         *pak_crcs;        /* per-entry CRC-32, v2 only (NULL for v1) */
+        u32          pak_rejected;    /* entries dropped at mount (vfs_pak_rejected_entries) */
         i32          priority;
         VFSMountId   id;
     } mounts[VFS_MAX_MOUNTS]; /* ascending (priority, mount order) */
@@ -101,6 +102,12 @@ u32        vfs_mount_count(const VFS *vfs);
 /* Header version (VFS_PAK_VERSION_V1 or VFS_PAK_VERSION) of a mounted PAK;
  * 0 for NULL vfs or an id that is not a mounted PAK. */
 u32        vfs_pak_version(const VFS *vfs, VFSMountId id);
+/* Entries of a mounted PAK that vfs_mount_pak dropped as unservable (name
+ * offset outside the name table or unterminated, data running past EOF, e.g.
+ * a truncated archive). Such entries are lookup misses and are skipped by
+ * vfs_enumerate_pak; header entry_count minus this is the number served.
+ * 0 for NULL vfs or an id that is not a mounted PAK. */
+u32        vfs_pak_rejected_entries(const VFS *vfs, VFSMountId id);
 /* Number of v2 PAK reads whose data did not match the entry CRC-32 (each such
  * vfs_open returned NULL). CRC-32 detects corruption; it is not a security
  * check. 0 for NULL. */

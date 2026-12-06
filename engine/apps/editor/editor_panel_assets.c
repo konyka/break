@@ -247,8 +247,9 @@ static void assets_panel_refresh(EditorPanelAssets *panel) {
 
 /* Pak listing (2026-10-30): read-only; mounts the archive in a private VFS,
  * logs a header, a format line (version; for v2 the CRC-32 failures found by
- * opening every entry), at most EDITOR_PAK_LIST_MAX entry lines and a "more"
- * line, then drops the VFS. The current scene and document are untouched. */
+ * opening every entry), a line for entries the mount dropped (e.g. a truncated
+ * archive), at most EDITOR_PAK_LIST_MAX entry lines and a "more" line, then
+ * drops the VFS. The current scene and document are untouched. */
 #define EDITOR_PAK_LIST_MAX 16u
 
 typedef struct {
@@ -308,6 +309,10 @@ static void assets_list_pak(BreakEditorShell *shell, const char *path,
     } else {
         editor_shell_log(shell, break_editor_tr(BREAK_EDITOR_TR_LOG_PAK_NO_CHECK_FMT),
                          (unsigned)version);
+    }
+    if (vfs_pak_rejected_entries(vfs, id) != 0u) {
+        editor_shell_log(shell, break_editor_tr(BREAK_EDITOR_TR_LOG_PAK_REJECTED_FMT),
+                         (unsigned)vfs_pak_rejected_entries(vfs, id));
     }
     l.total = 0u;
     (void)vfs_enumerate_pak(vfs, assets_pak_line, &l);

@@ -362,6 +362,7 @@ MSVC 与 MinGW lane 使用另一段 ctest 脚本，由第二个一次性分支 `
 `crc32` 是该条目数据字节的 CRC-32（IEEE 802.3，反射多项式 `0xEDB88320`，初值与终值异或 `0xFFFFFFFF`，即 zlib/PNG 所用算法；实现 `engine/src/core/crc32.{h,c}`）。**CRC-32 只用于发现意外损坏，不是安全校验**：任何人都能改数据后重算校验值。防篡改由 `break_update` 的签名 manifest 负责。
 
 - `vfs_mount_pak` 接受 v1 与 v2，按版本取条目大小（16/20 字节），在任何分配之前用文件长度检查条目表与名字表；R160/R388/R412/R499 的加固对两个版本相同。
+- 挂载时名字偏移越界、名字没有结尾 NUL 或数据越过文件末尾（例如被截断的 pak）的条目会被丢弃：查不到，`vfs_enumerate_pak` 也跳过；`vfs_pak_rejected_entries(vfs, id)` 返回这类条目的个数（不是 pak 挂载或 id 无效时为 0）。
 - `vfs_open` 读 v2 条目后重算 CRC，不符时返回 NULL、`LOG_WARN` 一次（带路径）并让 `vfs_crc_failures` 加一；v1 条目原样返回。
 - `packer` 只写 v2。条目表写在数据之前，所以在 4 GB 检查之后、打开原子输出之前先做一次校验遍历：每个输入按 64 KiB 分块读一遍（Windows 走 mmap），不整文件读入内存；任何读失败都中止，已有目标保持不变。随后写数据时再读一遍输入。
 - `vfs_pak_write` 同样写 v2。
@@ -375,6 +376,7 @@ MSVC 与 MinGW lane 使用另一段 ctest 脚本，由第二个一次性分支 `
 | v2，全部一致 | 每条 `OK: '<name>' (<n> bytes)`，末尾 `<N> entries, 0 checksum failures` | 0 |
 | v2，有条目不符 | stderr 每条 `FAIL: checksum mismatch for '<name>'`，摘要 `<N> entries, <M> checksum failures` | 1 |
 | v2，条目无法读出（非校验原因） | stderr `FAIL: cannot read '<name>' from pak` | 1 |
+| v2，挂载时丢弃了条目（如文件被截断） | 摘要之后 `<K> entries rejected at mount`（`<N>` 只计可服务条目） | 1 |
 | v1 | `'<pak>': no checksums (v1)` | 2 |
 | 打不开或不是合法 pak | stderr `FAIL: cannot mount pak` | 1 |
 
@@ -382,6 +384,6 @@ MSVC 与 MinGW lane 使用另一段 ctest 脚本，由第二个一次性分支 `
 
 ### 测试
 
-- `test_packer_roundtrip`：新打出的 pak 头部版本字节为 `02000000`，`--self` 以 0 通过并逐条列出；用 `pak_test_fixture flip` 翻转最后一个数据字节后 `--self` 以 1 退出并只点名 `b.lua`，源目录比较模式也拒绝该条目；`pak_test_fixture write-v1` 写出的 v1 pak 以 2 退出且源目录比较仍通过；pak 不存在时以 1 退出，缺少参数为用法错误。`pak_test_fixture`（`engine/tests/pak_test_fixture.c`）只是字节级夹具，因为 CMake 字符串不能含 NUL。
+- `test_packer_roundtrip`：新打出的 pak 头部版本字节为 `02000000`，`--self` 以 0 通过并逐条列出；用 `pak_test_fixture flip` 翻转最后一个数据字节后 `--self` 以 1 退出并只点名 `b.lua`，源目录比较模式也拒绝该条目；用 `pak_test_fixture truncate` 截掉最后 1 字节后 `b.lua` 的数据越过文件末尾，`--self` 以 1 退出并输出 `1 entries rejected at mount`；`pak_test_fixture write-v1` 写出的 v1 pak 以 2 退出且源目录比较仍通过；pak 不存在时以 1 退出，缺少参数为用法错误。`pak_test_fixture`（`engine/tests/pak_test_fixture.c`）只是字节级夹具，因为 CMake 字符串不能含 NUL。
 - `test_pak_tools_fail_closed`：新增“能查到大小但不可读的输入文件”（`chmod 000`，非 root 的原生 POSIX），packer 拒绝、旧输出保持 `OLD`、无临时文件。改动前的 packer 在写数据阶段同样拒绝该输入，所以这一项固定的是保持不变的行为，不是 RED。
-- `test_vfs`：手工构造的 fixture 保留为 v1 覆盖；新增 v2 写出读回、篡改计数、截断的 v2 条目表、v2 继承加固等用例。`fuzz_vfs_pak` 对 v1 与 v2 两个种子做变异。
+- `test_vfs`：手工构造的 fixture 保留为 v1 覆盖；新增 v2 写出读回、篡改计数、截断的 v2 条目表、v2 继承加固、截断数据与无结尾名字计入 `vfs_pak_rejected_entries` 等用例。`fuzz_vfs_pak` 对 v1 与 v2 两个种子做变异。

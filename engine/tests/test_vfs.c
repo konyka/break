@@ -1271,6 +1271,54 @@ TEST(vfs_pak_v2_keeps_mount_hardening)
     vfs_destroy(vfs);
 }
 
+/* A v2 pak cut short by one byte still mounts, but the last entry's data now
+ * runs past EOF: it is dropped and counted, so a self-check can fail on it. */
+TEST(vfs_pak_rejected_entries_counts_truncated_data)
+{
+    const VFSPakSource src[] = { { "a.txt", "alpha", 5 }, { "b.txt", "beta", 4 } };
+    ASSERT_TRUE(vfs_pak_write(TMP_PAK, src, 2));
+    u8 bytes[256];
+    usize len = 0;
+    ASSERT_TRUE(read_file_bytes(TMP_PAK, bytes, sizeof bytes, &len));
+
+    VFS *vfs = vfs_create();
+    ASSERT_NOT_NULL(vfs);
+    VFSMountId whole = vfs_mount_pak_priority(vfs, TMP_PAK, 0);
+    ASSERT_TRUE(whole != 0u);
+    ASSERT_EQ(vfs_pak_rejected_entries(vfs, whole), 0u);
+    ASSERT_TRUE(vfs_unmount(vfs, whole));
+
+    ASSERT_TRUE(write_file_bytes(TMP_PAK, bytes, len - 1u));
+    VFSMountId cut = vfs_mount_pak_priority(vfs, TMP_PAK, 0);
+    ASSERT_TRUE(cut != 0u);
+    ASSERT_EQ(vfs_pak_rejected_entries(vfs, cut), 1u);
+    ASSERT_EQ(vfs_enumerate_pak(vfs, pak_enum_collect_count, NULL), (usize)1);
+    char buf[16];
+    ASSERT_TRUE(read_text(vfs, "a.txt", buf, sizeof buf));
+    ASSERT_STR_EQ(buf, "alpha");
+    ASSERT_TRUE(vfs_open(vfs, "b.txt") == NULL);
+    ASSERT_EQ(vfs_crc_failures(vfs), 0u);
+
+    /* unterminated names are rejections too */
+    PakHeader hdr;
+    memcpy(&hdr, bytes, sizeof hdr);
+    hdr.name_table_size -= 1u;           /* drops b.txt's NUL */
+    memcpy(bytes, &hdr, sizeof hdr);
+    ASSERT_TRUE(write_file_bytes(TMP_PAK, bytes, len));
+    VFSMountId unterminated = vfs_mount_pak_priority(vfs, TMP_PAK, 0);
+    ASSERT_TRUE(unterminated != 0u);
+    ASSERT_EQ(vfs_pak_rejected_entries(vfs, unterminated), 1u);
+    ASSERT_EQ(vfs_pak_rejected_entries(vfs, cut), 1u);
+
+    VFSMountId dir = vfs_mount_dir_priority(vfs, TMP_DIR, 0);
+    ASSERT_TRUE(dir != 0u);
+    ASSERT_EQ(vfs_pak_rejected_entries(vfs, dir), 0u);
+    ASSERT_EQ(vfs_pak_rejected_entries(vfs, 0u), 0u);
+    ASSERT_EQ(vfs_pak_rejected_entries(vfs, whole), 0u);
+    ASSERT_EQ(vfs_pak_rejected_entries(NULL, cut), 0u);
+    vfs_destroy(vfs);
+}
+
 /* ------------------------------------------------------------------ */
 /*  Edge Cases                                                          */
 /* ------------------------------------------------------------------ */
@@ -1375,6 +1423,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(vfs_pak_v1_still_mounts_without_checksums);
     RUN_TEST(vfs_pak_v2_truncated_entry_table_rejected);
     RUN_TEST(vfs_pak_v2_keeps_mount_hardening);
+    RUN_TEST(vfs_pak_rejected_entries_counts_truncated_data);
     /* Edge cases */
     RUN_TEST(vfs_close_null);
     RUN_TEST(vfs_getc_null);

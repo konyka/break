@@ -222,6 +222,7 @@ VFSMountId vfs_mount_pak_priority(VFS *vfs, const char *pak_path, i32 priority) 
     }
 
     u32 mask = table_size - 1;
+    u32 rejected = 0;
     for (u32 e = 0; e < hdr.entry_count; e++) {
         /* R160-A: Validate name_offset before inserting into hash table.
          * A malicious PAK could set name_offset >= name_table_size, causing an
@@ -237,6 +238,7 @@ VFSMountId vfs_mount_pak_priority(VFS *vfs, const char *pak_path, i32 priority) 
             /* Never reachable through the hash table; the sentinel lets
              * vfs_enumerate_pak skip it too. */
             entries[e].name_offset = UINT32_MAX;
+            rejected++;
             continue;
         }
         u32 slot = entries[e].name_hash & mask;
@@ -257,6 +259,7 @@ VFSMountId vfs_mount_pak_priority(VFS *vfs, const char *pak_path, i32 priority) 
     vfs->mounts[idx].pak_hash_table = table;
     vfs->mounts[idx].pak_hash_size = table_size;
     vfs->mounts[idx].pak_crcs = crcs;
+    vfs->mounts[idx].pak_rejected = rejected;
 
     LOG_INFO("VFS: mounted pak '%s' (v%u, %u files)", pak_path, hdr.version,
              hdr.entry_count);
@@ -297,6 +300,12 @@ u32 vfs_pak_version(const VFS *vfs, VFSMountId id) {
     u32 idx;
     if (!vfs_find_mount(vfs, id, &idx) || vfs->mounts[idx].type != VFS_MOUNT_PAK) return 0u;
     return vfs->mounts[idx].pak_header.version;
+}
+
+u32 vfs_pak_rejected_entries(const VFS *vfs, VFSMountId id) {
+    u32 idx;
+    if (!vfs_find_mount(vfs, id, &idx) || vfs->mounts[idx].type != VFS_MOUNT_PAK) return 0u;
+    return vfs->mounts[idx].pak_rejected;
 }
 
 u32 vfs_crc_failures(const VFS *vfs) {

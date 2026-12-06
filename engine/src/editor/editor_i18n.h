@@ -195,6 +195,7 @@ typedef enum {
     BREAK_EDITOR_TR_LOG_PAK_FAILED_FMT,  /* %s file name */
     BREAK_EDITOR_TR_LOG_PAK_CHECK_FMT,   /* %u version, %u entries, %u checksum failures */
     BREAK_EDITOR_TR_LOG_PAK_NO_CHECK_FMT, /* %u version (v1: no checksums) */
+    BREAK_EDITOR_TR_LOG_PAK_REJECTED_FMT, /* %u entries dropped at mount */
     BREAK_EDITOR_TR_LOG_PLUGIN_CMD_FAILED_FMT, /* %s command id */
     /* inspector component headings */
     BREAK_EDITOR_TR_COMPONENT_TRANSFORM,
