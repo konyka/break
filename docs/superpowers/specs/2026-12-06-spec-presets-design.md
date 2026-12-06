@@ -47,11 +47,11 @@ bool spec_level_parse(const char *text, SpecLevel *out);     /* case-insensitive
 | 条件 | 等级 |
 |---|---|
 | GPU 为 CPU 或虚拟设备，或内存 < 4 GiB，或线程数 < 4 | low |
-| GPU 为集成显卡，或内存 < 8 GiB | medium |
+| GPU 为集成显卡，或内存 < 8 GiB，或 GPU 类型与内存都未知 | medium |
 | GPU 为独立显卡，内存 ≥ 16 GiB，线程数 ≥ 8 | ultra |
 | 其余 | high |
 
-未知字段（0 或 UNKNOWN）不触发降级条件，也不满足升级条件：全部未知时为 high 以下的 `medium`。规则按表中顺序逐行匹配，先命中者生效。
+未知字段（0 或 UNKNOWN）本身不触发 low 的降级条件，也不满足 ultra 的条件；GPU 类型与内存同时未知时落在 medium（第二行），即现有默认画质。规则按表中顺序逐行匹配，先命中者生效。
 
 预设表（与 `main.c` 现有选项表一致，`medium` 即现有默认值）：
 
