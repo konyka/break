@@ -33,7 +33,7 @@
 
 ## CrySystem 补齐小结（2026-12-06）
 
-对照 CryENGINE 3.1 `CrySystem` 的差距拆成 8 个子项目，各自经过设计、计划、TDD、独立评审、原生 CI 后合入 master：
+对照 CryENGINE 3.1 `CrySystem` 的差距拆成 9 个子项目，各自经过设计、计划、TDD、独立评审、原生 CI 后合入 master（第 9 个的合入状态以 `docs/Implementation_Status.md` 为准）：
 
 | 子项目 | CrySystem 对应 | Break 交付 | 生产使用方 |
 |---|---|---|---|
@@ -45,8 +45,9 @@
 | 6 规格预设 | `AutoDetectSpec` | `spec_preset` 分级与预设、`platform_cpu` 线程与内存探测 | `engine_demo` 启动画质、`BREAK_SPEC` |
 | 7 系统事件 | `SystemEventDispatcher`、`ESystemEvent` | `break_system_event`：有界、可重入的同步分发器 | `core_app` 关卡加载/卸载与关停事件（DEBUG 日志） |
 | 8 本地化 | `LocalizedStringManager` | `core/localization`：按语言的 `.strings` 表、回退、`@key` 展开与位置参数 | `engine_demo` 设置面板（`BREAK_LANG`，中文字体回退） |
+| 9 CVar 组 | `CXConsoleVariableCVarGroup`（`sys_spec_*`） | `break_cvar_group`：一个整数 CVar 按等级写一组 CVar，`real_level` 反查 | 编辑器控制台 `view.*` 与 `view.preset`、`group.status` |
 
-仍未覆盖的 CrySystem 能力：CVar 组（`sys_spec_*`）、按子系统的内存打标签与预算、分配回放、PAK 压缩与加密、关卡缓存 pak 与文件访问记录、远程控制台、运行期终端控制台。属于旧平台或第三方的部分（Xenon/PS3、Scaleform、Jira、Excel、AVI、DxDiag）不在范围内。
+仍未覆盖的 CrySystem 能力：`sys_spec_*` 的硬件上限钳制、按子系统的内存打标签与预算、分配回放、PAK 压缩与加密、关卡缓存 pak 与文件访问记录、远程控制台、运行期终端控制台。属于旧平台或第三方的部分（Xenon/PS3、Scaleform、Jira、Excel、AVI、DxDiag）不在范围内。
 
 ## 17 个模块
 

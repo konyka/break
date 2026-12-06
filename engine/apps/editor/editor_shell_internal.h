@@ -122,6 +122,20 @@ void editor_panel_console_destroy(EditorPanelConsole *panel);
 bool editor_panel_console_build(EditorPanelConsole *panel, my_widget_t *parent);
 usize editor_panel_console_history_count(const EditorPanelConsole *panel);
 struct BreakConsole *editor_panel_console_core(EditorPanelConsole *panel);
+/* Viewport toggles shared with the console's view.* CVars
+ * (docs/design/system_extensions.md section 10). The setters persist like
+ * the palette toggles; editor_panel_console_sync_view writes the shell's
+ * current state back into the CVars after any non-console change. */
+typedef enum EditorViewToggle {
+    EDITOR_VIEW_TOGGLE_GRID = 0,
+    EDITOR_VIEW_TOGGLE_STATS,
+    EDITOR_VIEW_TOGGLE_WIREFRAME,
+    EDITOR_VIEW_TOGGLE_SNAP,
+    EDITOR_VIEW_TOGGLE_COUNT
+} EditorViewToggle;
+bool editor_shell_view_toggle(const BreakEditorShell *shell, EditorViewToggle toggle);
+void editor_shell_set_view_toggle(BreakEditorShell *shell, EditorViewToggle toggle, bool on);
+void editor_panel_console_sync_view(EditorPanelConsole *panel);
 
 EditorPanelFlow *editor_panel_flow_create(BreakEditorShell *shell);
 void editor_panel_flow_destroy(EditorPanelFlow *panel);

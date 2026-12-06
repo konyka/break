@@ -1,3 +1,10 @@
+## CVar 组 break_cvar_group（2026-12-06）
+
+- **范围**：CrySystem 补齐的第 9 个子项目，对应 `CXConsoleVariableCVarGroup`。设计 `docs/superpowers/specs/2026-12-06-cvar-groups-design.md`，说明 `docs/design/system_extensions.md` 第 10 节，分支 `cvar-groups`，未 merge。
+- **行为**：`break_console` 新增 `break_cvar_group`：一个 INT CVar 的每个等级写一组成员 CVar（`[default]` + `[N]` 段、待应用、`real_level`、`KEEP_MEMBERS`）；`break_cvar` 新增 `break_cvar_check_text`。编辑器控制台新增 `view.grid/stats/wireframe/snap` 四个 CVar（与菜单、快捷键、远程 VIEW 双向同步并持久化）、资源文件 `engine/assets/editor/view.preset.cfg` 定义的组 `view.preset`，以及 `group.status` 命令。
+- **验证**：`test_break_cvar_group` 桩实现下 14/14 失败 → 14/14；`test_break_cvar` 19/19（`check_text` 两个变异被捕获）；`test_editor_shell` 新增 2 例，214/214；ASan+UBSan、zig Windows `-Werror`、命名契约通过。
+- **边界**：没有 `sys_spec_*` 的硬件上限钳制，不扫描目录；`engine_demo` 画质仍由 `spec_preset` 决定。`KEEP_MEMBERS` 在编辑器里与立即应用等价（见设计说明第 10 节）。
+
 ## 本地化字符串表 localization（2026-12-06）
 
 - **范围**：CrySystem 补齐的第 8 个子项目，对应 `CLocalizedStringsManager`。设计 `docs/superpowers/specs/2026-12-06-localization-design.md`，说明 `docs/design/system_extensions.md` 第 9 节，分支 `localization`。

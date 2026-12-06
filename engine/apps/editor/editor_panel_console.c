@@ -43,6 +43,7 @@
  * Threading: single-owner-thread convention — the shell thread owns the
  * core and registry; destroy runs before the doc is destroyed. */
 
+#include "editor_fonts.h"
 #include "editor_shell_internal.h"
 
 #include <editor/editor_i18n.h>
@@ -54,6 +55,7 @@
 #include <string.h>
 
 #include <system/break_console.h>
+#include <system/break_cvar_group.h>
 
 #include "mypal/my_event.h"
 #include "myui/my_layout.h"
@@ -74,10 +76,16 @@ void break_editor_shell_fail_console_core_for_test(void) {
 #define EDITOR_CONSOLE_COMPLETE_MAX 8u
 #define EDITOR_CONSOLE_LOG_LINE_BYTES 128u /* console ring line, NUL included */
 
+#define EDITOR_VIEW_PRESET_REL "assets/editor/view.preset.cfg"
+
 struct EditorPanelConsole {
     BreakEditorShell *shell;  /* borrowed */
     BreakCVarRegistry *cvars; /* owned (NULL = degraded) */
     BreakConsole *console;    /* owned (NULL = degraded) */
+    BreakCVarGroupSet *groups; /* owned (NULL = no groups) */
+    /* True while sync_view writes the shell state into the view.* CVars, so
+     * their changed callbacks do not write it back again. */
+    bool syncing_view;
     my_widget_t *edit;        /* weak (owned by the window tree) */
     my_widget_t *title;       /* weak */
     char history[EDITOR_CONSOLE_HISTORY_CAPACITY][EDITOR_CONSOLE_HISTORY_BYTES];
@@ -228,6 +236,10 @@ static void on_console_edit_activate(void *ctx, const char *event, void *data) {
     console_history_reset_browse(panel);
     if (panel->console != NULL) {
         (void)break_console_execute(panel->console, text);
+        if (panel->groups != NULL &&
+            break_cvar_group_apply_pending(panel->groups) != BREAK_CVAR_OK) {
+            editor_shell_log(panel->shell, "cvar group: a member refused its value");
+        }
     } else {
         editor_shell_log(panel->shell, "%s",
                          break_editor_tr(BREAK_EDITOR_TR_CONSOLE_UNAVAILABLE));
@@ -331,6 +343,107 @@ static my_ret_t console_section_on_event(my_widget_t *widget,
     return MY_RET_NOT_SUPPORTED;
 }
 
+static const char *const k_view_cvar_names[EDITOR_VIEW_TOGGLE_COUNT] = {
+    "view.grid", "view.stats", "view.wireframe", "view.snap"};
+static const char *const k_view_cvar_help[EDITOR_VIEW_TOGGLE_COUNT] = {
+    "viewport ground grid", "viewport stats overlay", "viewport wireframe proxies",
+    "gizmo snapping"};
+
+/* view.* changed: forward to the shell unless sync_view is the writer. The
+ * CVar user pointer is the panel; the toggle comes from the name. */
+static void console_view_cvar_changed(const char *name, void *user) {
+    EditorPanelConsole *panel = (EditorPanelConsole *)user;
+    BreakCVarValue value;
+    if (panel == NULL || panel->syncing_view || name == NULL) {
+        return;
+    }
+    for (u32 i = 0u; i < (u32)EDITOR_VIEW_TOGGLE_COUNT; ++i) {
+        if (strcmp(name, k_view_cvar_names[i]) == 0 &&
+            break_cvar_get(panel->cvars, name, BREAK_CVAR_BOOL, &value) == BREAK_CVAR_OK) {
+            editor_shell_set_view_toggle(panel->shell, (EditorViewToggle)i, value.boolean);
+            return;
+        }
+    }
+}
+
+void editor_panel_console_sync_view(EditorPanelConsole *panel) {
+    if (panel == NULL || panel->cvars == NULL || panel->syncing_view) {
+        return;
+    }
+    panel->syncing_view = true;
+    for (u32 i = 0u; i < (u32)EDITOR_VIEW_TOGGLE_COUNT; ++i) {
+        BreakCVarValue value;
+        value.boolean = editor_shell_view_toggle(panel->shell, (EditorViewToggle)i);
+        (void)break_cvar_set(panel->cvars, k_view_cvar_names[i], value, false);
+    }
+    panel->syncing_view = false;
+}
+
+static void console_register_view_cvars(EditorPanelConsole *panel) {
+    for (u32 i = 0u; i < (u32)EDITOR_VIEW_TOGGLE_COUNT; ++i) {
+        BreakCVarDesc desc;
+        memset(&desc, 0, sizeof(desc));
+        desc.name = k_view_cvar_names[i];
+        desc.type = BREAK_CVAR_BOOL;
+        desc.help = k_view_cvar_help[i];
+        desc.default_value.boolean = editor_shell_view_toggle(panel->shell, (EditorViewToggle)i);
+        desc.changed = console_view_cvar_changed;
+        desc.changed_user = panel;
+        (void)break_cvar_register(panel->cvars, &desc);
+    }
+}
+
+/* The view.preset group: the first bundled location that loads wins. The
+ * members keep their current values (KEEP_MEMBERS), so saved settings are
+ * never overridden at startup. A missing file only leaves the group out. */
+static void console_load_view_preset(EditorPanelConsole *panel) {
+    char path[512];
+    char error[128];
+    if (panel->groups == NULL) {
+        return;
+    }
+    for (usize i = 0u; i < BREAK_EDITOR_BUNDLED_FONT_PATHS; ++i) {
+        FILE *probe;
+        if (!break_editor_bundled_asset_path(EDITOR_VIEW_PRESET_REL, i, path, sizeof(path))) {
+            continue;
+        }
+        probe = fopen(path, "rb");
+        if (probe == NULL) {
+            continue;
+        }
+        fclose(probe);
+        if (break_cvar_group_load(panel->groups, "view.preset", path,
+                                  BREAK_CVAR_GROUP_KEEP_MEMBERS, error,
+                                  sizeof(error)) != BREAK_CVAR_OK) {
+            editor_shell_log(panel->shell, "view.preset: %s", error);
+        }
+        return;
+    }
+}
+
+/* group.status -> one "<name> = <value> (real <level>)" line per group. */
+static BreakConsoleStatus console_cmd_group_status(BreakConsole *console, u32 argc,
+                                                   const char *const *argv, void *user) {
+    EditorPanelConsole *panel = (EditorPanelConsole *)user;
+    (void)argc;
+    (void)argv;
+    if (panel->groups == NULL || break_cvar_group_count(panel->groups) == 0u) {
+        break_console_print(console, "no cvar groups");
+        return BREAK_CONSOLE_OK;
+    }
+    for (u32 i = 0u; i < break_cvar_group_count(panel->groups); ++i) {
+        const char *name = break_cvar_group_name(panel->groups, i);
+        char value[BREAK_CVAR_FORMAT_CAPACITY];
+        if (break_cvar_format(panel->cvars, name, value, sizeof(value)) != BREAK_CVAR_OK) {
+            value[0] = '?';
+            value[1] = '\0';
+        }
+        break_console_print(console, "%s = %s (real %d)", name, value,
+                            (int)break_cvar_group_real_level(panel->groups, name));
+    }
+    return BREAK_CONSOLE_OK;
+}
+
 static void console_register_builtins(EditorPanelConsole *panel) {
     BreakConsoleCommandDesc desc;
     if (panel->console == NULL) {
@@ -366,6 +479,15 @@ static void console_register_builtins(EditorPanelConsole *panel) {
     desc.run = console_cmd_mem;
     desc.user = panel->shell;
     (void)break_console_register(panel->console, &desc);
+    memset(&desc, 0, sizeof(desc));
+    desc.name = "group.status";
+    desc.help = "show each cvar group's value and the level the cvars match";
+    desc.run = console_cmd_group_status;
+    desc.user = panel;
+    (void)break_console_register(panel->console, &desc);
+    console_register_view_cvars(panel);
+    panel->groups = break_cvar_group_set_create(panel->cvars);
+    console_load_view_preset(panel);
 }
 
 EditorPanelConsole *editor_panel_console_create(BreakEditorShell *shell) {
@@ -398,7 +520,9 @@ void editor_panel_console_destroy(EditorPanelConsole *panel) {
     if (panel == NULL) {
         return;
     }
-    /* CPU-side state only — the edit widget belongs to the window tree. */
+    /* CPU-side state only — the edit widget belongs to the window tree.
+     * Groups borrow the registry, so they go first. */
+    break_cvar_group_set_destroy(panel->groups);
     break_console_destroy(panel->console);
     break_cvar_destroy(panel->cvars);
     free(panel);

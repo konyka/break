@@ -13037,6 +13037,113 @@ TEST(grid_lines_cover_the_ground_plane)
 
 /* The grid is on by default, drawn by the real render path (fake RHI), and
  * the palette toggles it; the choice persists. */
+static void console_run(BreakEditorShell *shell, const char *line)
+{
+    my_widget_t *edit = find(shell, "editor-console-edit");
+    ASSERT_NOT_NULL(edit);
+    ASSERT_EQ(my_edit_set_text(edit, line), MY_RET_OK);
+    emit_activate(edit);
+}
+
+/* View toggles are CVars too: the console sets them, and every other path
+ * (palette, remote VIEW) writes the CVar back. */
+TEST(view_cvars_follow_and_drive_the_viewport_toggles)
+{
+    BreakEditorShell *shell = break_editor_shell_create_for_test();
+    char path[256];
+    ASSERT_NOT_NULL(shell);
+    test_tmp(path, sizeof(path), "editor_shell_view_cvars.ini");
+    remove(path);
+    ASSERT_TRUE(break_editor_shell_use_settings(shell, path, true));
+    ASSERT_TRUE(break_editor_shell_grid_visible(shell));
+    console_run(shell, "view.grid");
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "view.grid = true") != NULL);
+    console_run(shell, "view.grid false");
+    ASSERT_FALSE(break_editor_shell_grid_visible(shell));
+    console_run(shell, "view.wireframe true");
+    ASSERT_TRUE(break_editor_shell_wireframe(shell));
+    console_run(shell, "view.stats false");
+    ASSERT_FALSE(break_editor_shell_viewport_stats_visible(shell));
+    console_run(shell, "view.snap true");
+    ASSERT_TRUE(break_editor_shell_snap_enabled(shell));
+    /* the palette toggles the grid back on; the CVar follows */
+    ASSERT_TRUE(break_editor_shell_dispatch_key(shell, 'p', MY_KEYMOD_CTRL));
+    ASSERT_TRUE(break_editor_shell_palette_set_filter(shell, "grid"));
+    ASSERT_TRUE(break_editor_shell_dispatch_key(shell, MY_KEY_RETURN, 0u));
+    ASSERT_TRUE(break_editor_shell_grid_visible(shell));
+    editor_shell_console_clear(shell);
+    console_run(shell, "view.grid");
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "view.grid = true") != NULL);
+    /* remote VIEW clears the wireframe bit; the CVar follows */
+    ASSERT_TRUE(break_editor_shell_apply_view(shell, BREAK_EDITOR_VIEW_WIREFRAME, 0u));
+    editor_shell_console_clear(shell);
+    console_run(shell, "view.wireframe");
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "view.wireframe = false") != NULL);
+    break_editor_shell_destroy(shell);
+    /* console changes persisted like the other paths */
+    shell = break_editor_shell_create_for_test();
+    ASSERT_NOT_NULL(shell);
+    ASSERT_TRUE(break_editor_shell_use_settings(shell, path, true));
+    ASSERT_TRUE(break_editor_shell_grid_visible(shell));
+    ASSERT_FALSE(break_editor_shell_viewport_stats_visible(shell));
+    ASSERT_TRUE(break_editor_shell_snap_enabled(shell));
+    ASSERT_FALSE(break_editor_shell_wireframe(shell));
+    break_editor_shell_destroy(shell);
+    remove(path);
+}
+
+/* view.preset (engine/assets/editor/view.preset.cfg) switches all four
+ * toggles at once; loading it at startup never overrides saved settings. */
+TEST(view_preset_group_switches_every_toggle_and_keeps_saved_settings)
+{
+    BreakEditorShell *shell = break_editor_shell_create_for_test();
+    char path[256];
+    ASSERT_NOT_NULL(shell);
+    test_tmp(path, sizeof(path), "editor_shell_view_preset.ini");
+    remove(path);
+    ASSERT_TRUE(break_editor_shell_use_settings(shell, path, true));
+    console_run(shell, "group.status");
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "view.preset = 1 (real 1)") != NULL);
+    console_run(shell, "view.preset 2");
+    ASSERT_TRUE(break_editor_shell_grid_visible(shell));
+    ASSERT_TRUE(break_editor_shell_viewport_stats_visible(shell));
+    ASSERT_TRUE(break_editor_shell_wireframe(shell));
+    ASSERT_TRUE(break_editor_shell_snap_enabled(shell));
+    console_run(shell, "view.preset 0");
+    ASSERT_FALSE(break_editor_shell_grid_visible(shell));
+    ASSERT_FALSE(break_editor_shell_viewport_stats_visible(shell));
+    ASSERT_FALSE(break_editor_shell_wireframe(shell));
+    ASSERT_FALSE(break_editor_shell_snap_enabled(shell));
+    /* one toggle off the preset: real level -1 */
+    console_run(shell, "view.grid true");
+    editor_shell_console_clear(shell);
+    console_run(shell, "group.status");
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "view.preset = 0 (real -1)") != NULL);
+    break_editor_shell_destroy(shell);
+    /* restart: the saved state (grid on, rest off) survives the group, and
+     * applying the saved settings writes no group member */
+    shell = break_editor_shell_create_for_test();
+    ASSERT_NOT_NULL(shell);
+    ASSERT_TRUE(break_editor_shell_use_settings(shell, path, true));
+    ASSERT_TRUE(break_editor_shell_grid_visible(shell));
+    ASSERT_FALSE(break_editor_shell_viewport_stats_visible(shell));
+    editor_shell_console_clear(shell);
+    console_run(shell, "group.status");
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "(real -1)") != NULL);
+    /* a saved state that matches a level: group.status reports it */
+    console_run(shell, "view.preset 0");
+    break_editor_shell_destroy(shell);
+    shell = break_editor_shell_create_for_test();
+    ASSERT_NOT_NULL(shell);
+    ASSERT_TRUE(break_editor_shell_use_settings(shell, path, true));
+    ASSERT_FALSE(break_editor_shell_grid_visible(shell));
+    editor_shell_console_clear(shell);
+    console_run(shell, "group.status");
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "(real 0)") != NULL);
+    break_editor_shell_destroy(shell);
+    remove(path);
+}
+
 TEST(viewport_grid_renders_toggles_and_persists)
 {
     EditorShaderEnv env;
@@ -16131,6 +16238,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(shader_reload_watcher_applies_pair_keeps_old_and_recovers);
     RUN_TEST(shader_reload_follows_included_files);
     RUN_TEST(grid_lines_cover_the_ground_plane);
+    RUN_TEST(view_cvars_follow_and_drive_the_viewport_toggles);
+    RUN_TEST(view_preset_group_switches_every_toggle_and_keeps_saved_settings);
     RUN_TEST(viewport_grid_renders_toggles_and_persists);
     RUN_TEST(viewport_wireframe_draws_edges_toggles_and_persists);
     RUN_TEST(shader_reload_initial_failure_recovers_without_implicit_retry);

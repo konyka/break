@@ -159,7 +159,7 @@ PAL：`engine/src/platform/platform_dynamic.{h,c}`。管理器：`engine/src/sys
 ### 编辑器
 
 - 控制台页签在日志下方有一个命令输入框（`editor-console-edit`），只在该页签显示。Enter 执行，回显 `> <命令>`，输出写进共享控制台环；Tab 补全到公共前缀，多个候选时全部前 8 个按行宽分多行写出；Up/Down 浏览 32 条历史。Tab 只在控制台核心可用时被输入框截住，Shift+Tab 仍移动焦点。
-- 注册命令：`scene.save`（等同 Ctrl+S，没有场景路径时输出同样提示并返回 `FAILED`）、`console.clear`。本次没有注册编辑器 CVar。
+- 注册命令：`scene.save`（等同 Ctrl+S，没有场景路径时输出同样提示并返回 `FAILED`）、`console.clear`。当时没有注册编辑器 CVar；`view.*` 四个 CVar、`view.preset` 组与 `group.status` 命令见第 10 节。
 - 控制台环每行 128 字节，写入时在 UTF-8 边界截断。新文字有 en-US 与 zh-CN 两套。
 
 ### 测试与证据
@@ -303,3 +303,30 @@ PAL：`engine/src/platform/platform_dynamic.{h,c}`。管理器：`engine/src/sys
 - `test_main_localization_contract`（新）：key 集合一致、`main.c` 与资源文件的 key 互相覆盖、面板没有字面量标签、字符串在字体创建前加载。接线前失败；把一个标签改回 `"VSync"`、删掉一条中文 key、把加载挪到字体创建之后，三个变异都会失败。
 - `test_imgui_compat` 新增字体链用例：函数不存在时链接失败，实现后通过。
 - 本机 `engine_demo`（Wayland/Vulkan）`BREAK_FRAMES=40` 三次运行均 rc=0：`BREAK_LANG=zh-CN` 输出 `current=zh-CN keys=11`；默认为 `current=en-US`；`BREAK_LANG=xx` 输出警告并保持 `en-US`。截图对比（二值化后逐像素平均差，越小越像）：中文标题行与 Noto Sans SC 18px 渲染的“设置（按 ` 关闭）”差 10.3，与英文标题差 20.3；去掉 Noto 回退后同一行只剩 1 列有墨迹，说明没有回退链时汉字不显示。这个指标对英文截图区分不开（与英文、中文参考分别为 26.1、22.4），英文路径仍是未改动的单字体加载。截图由脚本比对，未经人工目视。
+
+## 10. CVar 组（break_cvar_group，2026-12-06）
+
+设计：`docs/superpowers/specs/2026-12-06-cvar-groups-design.md`。对应 CrySystem 的 `CXConsoleVariableCVarGroup`（`sys_spec_*` 所用的机制）。不含硬件上限钳制与目录扫描。
+
+### 组
+
+- `engine/src/system/break_cvar_group.{h,c}`，编进 `break_console`。组是一个 INT CVar，范围为文件里出现的最小到最大等级。文件由 `[default]` 段（必须最先出现，列出全部成员与默认值，可用 `= N` 给出初始等级，省略时取最小等级）和若干 `[0]`..`[15]` 段组成，等级段只写与默认值不同的成员。
+- 设为 N 时先写 `[N]` 的成员，再写 `[default]` 中 `[N]` 没覆盖的成员；已经等于目标值的成员跳过，不触发它的 changed 回调。等级号在最小与最大之间但没有对应段时只写 `[default]`。
+- `break_cvar` 在 changed 回调中禁止修改注册表，所以组的回调只标记“待应用”，写入由 `break_cvar_group_apply_pending` 完成。
+- 某个成员拒绝新值（如 READONLY）时保留旧值、继续写其余成员，返回第一个错误。
+- `break_cvar_group_real_level`：先试组的当前值，再从小到大试各等级，返回成员实际匹配的等级，都不匹配时返回 -1。
+- 解析错误写成 `line N: 原因`，整个文件拒绝，不注册组、不改任何成员。上限：文件 16 KiB、每组 32 个成员、16 个等级、每个集合 16 个组。
+- `break_cvar` 新增 `break_cvar_check_text`：按 `parse_set` 的规则解析并检查类型与范围，不改值，同时报告是否已等于该值。组用它在加载时校验成员值，在 `real_level` 中做比较。
+
+### 编辑器
+
+- 控制台面板注册 `view.grid`、`view.stats`、`view.wireframe`、`view.snap` 四个 BOOL CVar。在控制台里设置它们会调用 shell 的同一组 setter，并像菜单切换一样保存设置。
+- 菜单、快捷键、命令面板、远程 VIEW、加载设置改变这些状态后，`editor_panel_console_sync_view` 把 shell 的状态写回 CVar。写回期间面板忽略 CVar 回调，不会形成循环。
+- `engine/assets/editor/view.preset.cfg` 定义组 `view.preset`：0 = 全部关闭，1 = 编辑器默认（网格与统计开），2 = 全部打开。面板创建时按字体相同的候选位置查找并以 `KEEP_MEMBERS` 加载：此时 shell 还是默认状态，组值为 1；之后应用保存的设置不会被组覆盖。文件不存在时只是没有这个组；文件有误时在控制台记一行错误。
+- 每条控制台命令执行后调用 `break_cvar_group_apply_pending`。新增命令 `group.status`：每组一行 `<name> = <值> (real <等级>)`。
+
+### 测试与证据
+
+- `test_break_cvar_group`（新，`headless;system`）14 例；桩实现下 14/14 失败，实现后通过。覆盖解析、20 种格式错误（拒绝后组未注册、成员未变、没有触发回调）、应用顺序、空缺等级、范围、待应用、`real_level`、两等级相同时以当前值优先、`KEEP_MEMBERS`、上限、READONLY 成员、从文件加载。ASan+UBSan 无报告；zig `x86_64-windows-gnu -Werror` 编译通过。
+- `test_break_cvar` 新增 `check_text` 用例，“总报告匹配”与“不做范围检查”两个变异都会让它失败。
+- `test_editor_shell` 新增 2 例：控制台设置 `view.*` 驱动视口并持久化，命令面板与远程 VIEW 改动后 CVar 跟着变；`view.preset 2/0` 切换全部四项，偏离后 `group.status` 报 `real -1`，重启后保存的状态保留且 real 列与之匹配。去掉写回后第一例失败。把 `KEEP_MEMBERS` 换成立即应用的变异不会被发现：加载发生在设置应用之前，此时成员正等于等级 1，两者行为相同。
