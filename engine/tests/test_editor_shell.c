@@ -13687,6 +13687,10 @@ static void shader_reload_shell_timeout_retry_body(ShaderReloadFixture *fx) {
     ASSERT_FALSE(break_editor_viewport3d_destroy(vp));
     ASSERT_TRUE(break_editor_shell_viewport3d(shell) == vp);
     ASSERT_FALSE(break_editor_shell_destroy(shell));
+    /* the failed destroy registered the log sink again */
+    ASSERT_EQ(break_editor_shell_log_pending(shell), 0u);
+    LOG_WARN("routed after a failed destroy");
+    ASSERT_EQ(break_editor_shell_log_pending(shell), 1u);
     ASSERT_EQ(break_runtime_bus_subscriber_stats(bus, subscriber_id, &subscriber_stats),
               BREAK_RUNTIME_OK);
     ASSERT_TRUE(fx->shell == shell);
