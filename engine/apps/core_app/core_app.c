@@ -2242,13 +2242,14 @@ static BreakRuntimeError app_load_checkpoint(CoreApp *app, u32 tick) {
     app_event(app, BREAK_SYSTEM_EVENT_LEVEL_LOAD_START, level_generation, 0u);
     bool loaded = false;
     /* The checkpoint stage mounts the checkpoint directory as the level root,
-     * so its scene_N.bscn would otherwise be recorded as a level file. Loading
-     * is synchronous here, so pausing the log cannot drop a concurrent open;
-     * the access list only describes what the level root itself served. */
-    if (app->vfs_access) vfs_set_access_log(app->vfs, NULL, NULL);
+     * so a VFS open of its scene_N.bscn would be recorded as a level file.
+     * Pausing only the vfs_open reports (vfs_note_access keeps reporting)
+     * keeps the scene out while the lua/animation files the stage reads
+     * straight from the asset root still land in the list. */
+    if (app->vfs_access) vfs_set_access_log_paused(app->vfs, true);
     result = app_load_checkpoint_level(app, tick, asset_root, directory, &scene, &flow, &actors,
                                        &state, &loaded);
-    if (app->vfs_access) vfs_set_access_log(app->vfs, vfs_access_list_record, app->vfs_access);
+    if (app->vfs_access) vfs_set_access_log_paused(app->vfs, false);
     app_event(app, BREAK_SYSTEM_EVENT_LEVEL_LOAD_END, level_generation, loaded ? 1u : 0u);
     if (result != BREAK_RUNTIME_OK || !loaded) return result;
     app->level_asset_root = asset_root;

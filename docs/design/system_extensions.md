@@ -346,7 +346,8 @@ PAL：`engine/src/platform/platform_dynamic.{h,c}`。管理器：`engine/src/sys
 
 - `vfs_set_access_log(vfs, fn, user)`：`vfs_open` 每次成功（目录挂载或 pak 挂载）返回前调用一次 `fn(path, source, size, user)`；`vfs_read_all` 经由 `vfs_open`，也会记录。失败的打开不报告。异步 IO worker 并发打开，所以回调在 VFS 的锁下串行执行；那把锁不可重入，回调里不得再调用 `vfs_open`、`vfs_note_access`、`vfs_read_all`、`vfs_crc_failures` 等任何取同一把锁的入口。
 - `vfs_note_access`：调用方绕过 VFS、直接从挂载根读取的文件，用它补报，同一把锁。
-- VFS 接受的相对路径与 pak 条目名同一套规则（无前导 `/`、无 `\`、无盘符、无空段/`.`/`..`），所以引擎写出的清单一定可以被 `packer --list` 读回。
+- `vfs_set_access_log_paused(vfs, paused)`：暂时只停 `vfs_open` 的上报，`vfs_note_access` 照常；同一把锁，所以暂停会等到正在执行的回调返回。`core_app` 在同步的检查点 stage 期间用它，既排除检查点自己的 `scene_N.bscn`，又保留该 stage 从关卡根直读的 lua/动画文件。
+- VFS 接受的相对路径与 pak 条目名同一套规则（无前导 `/`、无 `\`、无盘符、无空段/`.`/`..`、无控制字符），`gltf_uri_safe` 也用同一套组件规则，所以引擎能打开的路径一定能写进清单并被 `packer --list` 读回。
 - `asset/vfs_access_list`（编进 `engine`）：可直接作为回调使用。同一路径只记一次并累计次数，按首次打开排序；最多 4096 个不同路径（与一个 pak 的条目上限相同），超出的和 `VFS_MAX_PATH` 字节及以上的路径计入 dropped。`vfs_access_list_write` 原子写出：首行 `break-vfs-access 1`，之后每行 `<次数> <大小> <dir|pak> <路径>`。
 
 ### core_app

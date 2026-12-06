@@ -87,6 +87,7 @@ struct VFS {
     void *pak_lock;
     VFSAccessFn access_fn;
     void *access_user;
+    bool access_paused;   /* vfs_open reports are skipped while set */
 };
 
 VFS    *vfs_create(void);
@@ -128,6 +129,11 @@ u32        vfs_crc_failures(const VFS *vfs);
  * takes that lock. NULL fn turns it off. Same thread rules as vfs_mount_*:
  * never concurrently with vfs_open. */
 void vfs_set_access_log(VFS *vfs, VFSAccessFn fn, void *user);
+/* Pauses (on true) or resumes reporting for vfs_open only; vfs_note_access
+ * keeps reporting either way, because it is a deliberate caller statement
+ * about a file it read itself. Under the same lock as the callbacks, so a
+ * pause waits for a report already running. */
+void vfs_set_access_log_paused(VFS *vfs, bool paused);
 /* Reports a file the caller read without vfs_open (e.g. straight from the
  * mounted root) to the access log, under the same lock. No-op without a
  * log or for NULL arguments. */

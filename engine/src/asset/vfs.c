@@ -330,6 +330,11 @@ static bool vfs_rel_path_safe(const char *path) {
      * empty, "." or ".." component. Anything else would be a path the packer
      * refuses to pack after the run. */
     if (strchr(path, '\\') || strchr(path, ':')) return false;
+    /* Control bytes (a newline above all) cannot survive the access list's
+     * one-line-per-file format, so a path that carries one is not a name the
+     * VFS serves. */
+    for (const unsigned char *c = (const unsigned char *)path; *c; c++)
+        if (*c < 0x20u || *c == 0x7fu) return false;
     const char *p = path;
     for (;;) {
         const char *slash = strchr(p, '/');
@@ -345,27 +350,43 @@ static bool vfs_rel_path_safe(const char *path) {
 
 void vfs_set_access_log(VFS *vfs, VFSAccessFn fn, void *user) {
     if (!vfs) return;
-    vfs->access_fn = fn;
-    vfs->access_user = fn ? user : NULL;
-}
-
-void vfs_note_access(VFS *vfs, const char *path, VFSAccessSource source, usize size) {
-    if (!vfs || !path || !vfs->access_fn) return;
+    /* Under the same lock the callbacks take: taking it waits for a callback
+     * already running, so a report can never observe a half-installed pair or
+     * call through a pointer that was cleared mid-call. */
     AsyncMutex *lk = (AsyncMutex *)vfs->pak_lock;
     if (lk) async_mutex_lock(lk);
-    vfs->access_fn(path, source, size, vfs->access_user);
+    vfs->access_fn = fn;
+    vfs->access_user = fn ? user : NULL;
     if (lk) async_mutex_unlock(lk);
 }
 
-/* Successful opens only; serialized because async IO workers open at once. */
+void vfs_set_access_log_paused(VFS *vfs, bool paused) {
+    if (!vfs) return;
+    AsyncMutex *lk = (AsyncMutex *)vfs->pak_lock;
+    if (lk) async_mutex_lock(lk);
+    vfs->access_paused = paused;
+    if (lk) async_mutex_unlock(lk);
+}
+
+void vfs_note_access(VFS *vfs, const char *path, VFSAccessSource source, usize size) {
+    if (!vfs || !path) return;
+    AsyncMutex *lk = (AsyncMutex *)vfs->pak_lock;
+    if (lk) async_mutex_lock(lk);
+    VFSAccessFn fn = vfs->access_fn;
+    if (fn) fn(path, source, size, vfs->access_user);
+    if (lk) async_mutex_unlock(lk);
+}
+
+/* Successful opens only; serialized because async IO workers open at once.
+ * fn and user are read under the lock, so a concurrent vfs_set_access_log
+ * waits for this call (and this call never sees a cleared pointer). */
 static VFSFile *vfs_report_open(VFS *vfs, const char *path, VFSAccessSource source,
                                 VFSFile *f) {
-    if (vfs->access_fn) {
-        AsyncMutex *lk = (AsyncMutex *)vfs->pak_lock;
-        if (lk) async_mutex_lock(lk);
-        vfs->access_fn(path, source, f->size, vfs->access_user);
-        if (lk) async_mutex_unlock(lk);
-    }
+    AsyncMutex *lk = (AsyncMutex *)vfs->pak_lock;
+    if (lk) async_mutex_lock(lk);
+    VFSAccessFn fn = vfs->access_paused ? NULL : vfs->access_fn;
+    if (fn) fn(path, source, f->size, vfs->access_user);
+    if (lk) async_mutex_unlock(lk);
     return f;
 }
 

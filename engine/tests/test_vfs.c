@@ -1437,6 +1437,14 @@ TEST(vfs_rejects_path_traversal)
     ASSERT_TRUE(vfs_open(vfs, "/etc/passwd") == NULL);
     ASSERT_TRUE(vfs_open(vfs, "../test_vfs_dir/hello.txt") == NULL);
     ASSERT_TRUE(vfs_open(vfs, "foo/../../etc/passwd") == NULL);
+    /* The VFS accepts exactly the names a pak may hold, so a path the engine
+     * can open is a path packer --list can pack back. */
+    ASSERT_TRUE(vfs_open(vfs, "foo//bar.txt") == NULL);
+    ASSERT_TRUE(vfs_open(vfs, "foo/./bar.txt") == NULL);
+    ASSERT_TRUE(vfs_open(vfs, "./hello.txt") == NULL);
+    ASSERT_TRUE(vfs_open(vfs, "foo\\bar.txt") == NULL);
+    ASSERT_TRUE(vfs_open(vfs, "C:hello.txt") == NULL);
+    ASSERT_TRUE(vfs_open(vfs, "he\nllo.txt") == NULL);
 
     VFSFile *ok = vfs_open(vfs, "hello.txt");
     ASSERT_TRUE(ok != NULL);

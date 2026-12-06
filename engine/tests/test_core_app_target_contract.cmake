@@ -674,6 +674,34 @@ else()
         endif()
     endforeach()
 endif()
+# A run that starts from the checkpoint must still list what the level root
+# served through vfs_note_access; only the checkpoint scene is excluded.
+set(ckpt_load_scenario "${console_work}/access_ckpt_load.scenario")
+file(WRITE "${ckpt_load_scenario}"
+    "core-app-scenario 1\n"
+    "seed 1\n"
+    "fixed-dt-ns 16666667\n"
+    "1 load\n"
+    "3 quit\n")
+set(ckpt_load_log "${console_work}/access_ckpt_load.txt")
+file(REMOVE "${ckpt_load_log}")
+expect_exit(vfs_access_log_checkpoint_load 0 --render=record --audio=record --fixed-step
+    --assets "${engine_source_dir}/assets/core_app" --scenario "${ckpt_load_scenario}"
+    --checkpoint "${console_work}/access_ckpt" --trace "${console_work}/access_ckpt_load.trace"
+    --vfs-access-log "${ckpt_load_log}")
+if(NOT EXISTS "${ckpt_load_log}")
+    record_error("vfs_access_log_checkpoint_load: no list written")
+else()
+    file(READ "${ckpt_load_log}" ckpt_load_text)
+    foreach(access_file director.lua level.banm)
+        if(NOT ckpt_load_text MATCHES "\n[1-9][0-9]* [0-9]+ dir ${access_file}\n")
+            record_error("vfs_access_log_checkpoint_load: ${access_file} not listed: ${ckpt_load_text}")
+        endif()
+    endforeach()
+    if(ckpt_load_text MATCHES "(^|\n)[0-9]+ [0-9]+ dir scene_")
+        record_error("vfs_access_log_checkpoint_load: checkpoint scene listed: ${ckpt_load_text}")
+    endif()
+endif()
 file(REMOVE_RECURSE "${console_work}/access_ckpt")
 
 # Process memory: one event=memory line right after runtime_running and one
