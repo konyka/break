@@ -7,7 +7,8 @@
  * one INT CVar whose value picks a level, and each level writes a set of
  * member CVars. Owner-thread only, no locks.
  *
- * File format (the .cfg value rules):
+ * File format (values follow break_cvar_parse_set, so bools also take 1/0;
+ * section names are case-insensitive and may have inner spaces):
  *   # comment
  *   [default]
  *   = 1                  (optional initial level; default: lowest level)
@@ -21,9 +22,19 @@
  *
  * break_cvar forbids registry mutation inside a changed callback, so the
  * group's callback only marks it pending; break_cvar_group_apply_pending
- * performs the writes. Call it after every break_cvar_set,
- * break_cvar_parse_set, break_cvar_load or break_console_execute that may
- * have changed a group. */
+ * performs the writes. Call it after every break_cvar_set or
+ * break_cvar_parse_set that may have changed a group, and from a
+ * break_console statement hook for console input, so that a later
+ * statement still overrides what the group wrote. After a break_cvar_load
+ * that sets both a group and one of its members, the group's write wins.
+ *
+ * A group may list an earlier group as a member; apply_pending settles the
+ * chain in one call. Only levels that have a section are candidates for
+ * real_level and KEEP_MEMBERS.
+ *
+ * Group CVars keep a pointer to their group and break_cvar has no
+ * unregister: destroy the set only right before the registry, and do not
+ * set a group CVar in between. */
 
 #define BREAK_CVAR_GROUP_MAX_GROUPS 16u
 #define BREAK_CVAR_GROUP_MAX_MEMBERS 32u
@@ -45,8 +56,9 @@ void break_cvar_group_set_destroy(BreakCVarGroupSet *groups);
 
 /* Parses the group file, registers `name` as an INT CVar ranging over the
  * levels it defines, and applies the initial level (unless KEEP_MEMBERS).
- * On any failure nothing is registered and no member changes; error (may be
- * NULL) receives "line N: reason" or a fixed message.
+ * On a parse, limit or registration failure nothing is registered and no
+ * member changes; error (may be NULL) receives "line N: reason" or a fixed
+ * message.
  *   INVALID  NULL argument, bad name or flags, malformed file
  *   FAILED   a member is not registered, or the file cannot be read
  *   OVERLOAD a limit is exceeded or the set is full
@@ -65,11 +77,16 @@ BreakCVarStatus break_cvar_group_load(BreakCVarGroupSet *groups, const char *nam
 /* Writes the members of every group whose value changed since it was last
  * applied. Returns the first member failure, OK otherwise. */
 BreakCVarStatus break_cvar_group_apply_pending(BreakCVarGroupSet *groups);
+/* Rewrites the members for the group's current value, pending or not
+ * (setting a group to the value it already has fires no callback). FAILED
+ * for an unknown group. */
+BreakCVarStatus break_cvar_group_apply(BreakCVarGroupSet *groups, const char *name);
 
 /* The level the members currently match: the group's own value first, then
  * every level from lowest to highest; -1 when none matches or the group is
  * unknown. A level matches when each of its members and each remaining
- * [default] member holds the value the file gives it. */
+ * [default] member holds the value the file gives it. Levels without a
+ * section are tried only as the group's own value. */
 i32 break_cvar_group_real_level(const BreakCVarGroupSet *groups, const char *name);
 u32 break_cvar_group_count(const BreakCVarGroupSet *groups);
 /* Name of group `index` (load order), NULL past the end. */

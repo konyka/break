@@ -523,6 +523,64 @@ TEST(status_names_and_error_lines_use_upper_case) {
     break_cvar_destroy(r);
 }
 
+typedef struct HookLog {
+    BreakCVarRegistry *cvars;
+    i64 speeds[16];
+    u32 count;
+} HookLog;
+
+static void record_statement(BreakConsole *console, void *user) {
+    HookLog *log = (HookLog *)user;
+    (void)console;
+    if (log->count < 16u) log->speeds[log->count] = speed(log->cvars);
+    log->count++;
+}
+
+/* The statement hook runs after every dispatched statement: each `;` part
+ * and each exec file line, in order, before the next one. */
+TEST(statement_hook_runs_after_each_statement) {
+    OutputLog out = {0};
+    HookLog hook = {0};
+    char path[256];
+    BreakCVarRegistry *r = make_cvars();
+    BreakConsole *c = break_console_create(r, capture, &out);
+    hook.cvars = r;
+    break_console_set_statement_hook(c, record_statement, &hook);
+    ASSERT_EQ(break_console_execute(c, "app.speed 4; app.speed 5"), BREAK_CONSOLE_OK);
+    ASSERT_EQ(hook.count, 2u);
+    ASSERT_EQ(hook.speeds[0], 4);
+    ASSERT_EQ(hook.speeds[1], 5);
+    /* an empty statement and a comment dispatch nothing */
+    hook.count = 0u;
+    ASSERT_EQ(break_console_execute(c, ";; # nothing"), BREAK_CONSOLE_OK);
+    ASSERT_EQ(hook.count, 0u);
+    /* exec: each line, then the exec statement itself */
+    test_tmp(path, sizeof(path), "console_hook.cfg");
+    write_file(path, "app.speed 6\napp.speed 7\n");
+    hook.count = 0u;
+    {
+        char line[300];
+        (void)snprintf(line, sizeof(line), "exec \"%s\"", path);
+        ASSERT_EQ(break_console_execute(c, line), BREAK_CONSOLE_OK);
+    }
+    ASSERT_EQ(hook.count, 3u);
+    ASSERT_EQ(hook.speeds[0], 6);
+    ASSERT_EQ(hook.speeds[1], 7);
+    ASSERT_EQ(hook.speeds[2], 7);
+    /* failed statements still run the hook */
+    hook.count = 0u;
+    ASSERT_EQ(break_console_execute(c, "nope"), BREAK_CONSOLE_NOT_FOUND);
+    ASSERT_EQ(hook.count, 1u);
+    break_console_set_statement_hook(c, NULL, NULL);
+    hook.count = 0u;
+    ASSERT_EQ(break_console_execute(c, "app.speed 1"), BREAK_CONSOLE_OK);
+    ASSERT_EQ(hook.count, 0u);
+    break_console_set_statement_hook(NULL, record_statement, &hook);
+    remove(path);
+    break_console_destroy(c);
+    break_cvar_destroy(r);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(register_rejects_duplicates_cvar_names_and_overflow);
     RUN_TEST(tokenizer_quotes_escapes_comments_and_semicolons);
@@ -542,4 +600,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(output_lines_truncate_on_utf8_boundary);
     RUN_TEST(apply_args_handles_forms_and_reports_first_failure);
     RUN_TEST(status_names_and_error_lines_use_upper_case);
+    RUN_TEST(statement_hook_runs_after_each_statement);
 TEST_MAIN_END()

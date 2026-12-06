@@ -236,10 +236,6 @@ static void on_console_edit_activate(void *ctx, const char *event, void *data) {
     console_history_reset_browse(panel);
     if (panel->console != NULL) {
         (void)break_console_execute(panel->console, text);
-        if (panel->groups != NULL &&
-            break_cvar_group_apply_pending(panel->groups) != BREAK_CVAR_OK) {
-            editor_shell_log(panel->shell, "cvar group: a member refused its value");
-        }
     } else {
         editor_shell_log(panel->shell, "%s",
                          break_editor_tr(BREAK_EDITOR_TR_CONSOLE_UNAVAILABLE));
@@ -421,6 +417,39 @@ static void console_load_view_preset(EditorPanelConsole *panel) {
     }
 }
 
+/* After every console statement (each `;` part and each exec line), so a
+ * later statement on the same line overrides what the group just wrote. */
+static void console_after_statement(BreakConsole *console, void *user) {
+    EditorPanelConsole *panel = (EditorPanelConsole *)user;
+    (void)console;
+    if (panel->groups != NULL && break_cvar_group_apply_pending(panel->groups) != BREAK_CVAR_OK) {
+        editor_shell_log(panel->shell, "cvar group: a member refused its value");
+    }
+}
+
+/* group.apply <name> -> rewrite the members for the group's current level
+ * (setting a group to the value it already has changes nothing). */
+static BreakConsoleStatus console_cmd_group_apply(BreakConsole *console, u32 argc,
+                                                  const char *const *argv, void *user) {
+    EditorPanelConsole *panel = (EditorPanelConsole *)user;
+    BreakCVarStatus status;
+    if (argc != 2u) {
+        break_console_print(console, "usage: group.apply <group>");
+        return BREAK_CONSOLE_INVALID;
+    }
+    status = panel->groups != NULL ? break_cvar_group_apply(panel->groups, argv[1])
+                                   : BREAK_CVAR_FAILED;
+    if (status == BREAK_CVAR_FAILED) {
+        break_console_print(console, "no cvar group %s", argv[1]);
+        return BREAK_CONSOLE_NOT_FOUND;
+    }
+    if (status != BREAK_CVAR_OK) {
+        break_console_print(console, "cvar group: a member refused its value");
+        return BREAK_CONSOLE_FAILED;
+    }
+    return BREAK_CONSOLE_OK;
+}
+
 /* group.status -> one "<name> = <value> (real <level>)" line per group. */
 static BreakConsoleStatus console_cmd_group_status(BreakConsole *console, u32 argc,
                                                    const char *const *argv, void *user) {
@@ -485,6 +514,13 @@ static void console_register_builtins(EditorPanelConsole *panel) {
     desc.run = console_cmd_group_status;
     desc.user = panel;
     (void)break_console_register(panel->console, &desc);
+    memset(&desc, 0, sizeof(desc));
+    desc.name = "group.apply";
+    desc.help = "rewrite a cvar group's members for its current level";
+    desc.run = console_cmd_group_apply;
+    desc.user = panel;
+    (void)break_console_register(panel->console, &desc);
+    break_console_set_statement_hook(panel->console, console_after_statement, panel);
     console_register_view_cvars(panel);
     panel->groups = break_cvar_group_set_create(panel->cvars);
     console_load_view_preset(panel);

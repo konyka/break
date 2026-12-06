@@ -24,7 +24,6 @@ typedef struct CVarGroup {
     bool level_defined[CVAR_GROUP_LEVELS];
     i32 min_level;
     i32 max_level;
-    i64 applied; /* value whose members were last written; -1 = none */
     bool pending;
 } CVarGroup;
 
@@ -80,6 +79,16 @@ static CVarGroupMember *find_member(CVarGroup *group, const char *name) {
     return NULL;
 }
 
+static bool label_is_default(const char *label) {
+    static const char kDefault[] = "default";
+    for (usize i = 0u; i < 7u; ++i) {
+        char c = label[i];
+        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        if (c != kDefault[i]) return false;
+    }
+    return true;
+}
+
 /* Parses a decimal level 0..MAX_LEVEL; false otherwise. */
 static bool parse_level(const char *text, usize length, i32 *out) {
     if (length == 0u || length > 2u) return false;
@@ -100,6 +109,7 @@ static BreakCVarStatus parse_group(const BreakCVarRegistry *cvars, const char *n
     const char *end = text + size;
     u32 line_number = 0u;
     i32 section = -2; /* -2 none yet, -1 [default], 0.. a level */
+    u32 default_line = 0u;
     bool have_initial = false;
     i32 initial = 0;
     u32 initial_line = 0u;
@@ -111,12 +121,12 @@ static BreakCVarStatus parse_group(const BreakCVarRegistry *cvars, const char *n
         usize length = (usize)((newline != NULL ? newline : end) - start);
         cursor = newline != NULL ? newline + 1 : end;
         ++line_number;
-        trim(&start, &length);
-        if (length == 0u || start[0] == '#') continue;
         if (memchr(start, '\0', length) != NULL) {
             set_error(error, capacity, "line %u: bad line", line_number);
             return BREAK_CVAR_INVALID;
         }
+        trim(&start, &length);
+        if (length == 0u || start[0] == '#') continue;
         if (start[0] == '[') {
             if (length < 3u || start[length - 1u] != ']') {
                 set_error(error, capacity, "line %u: bad section", line_number);
@@ -124,15 +134,20 @@ static BreakCVarStatus parse_group(const BreakCVarRegistry *cvars, const char *n
             }
             const char *label = start + 1;
             usize label_length = length - 2u;
-            if (label_length == 7u && memcmp(label, "default", 7u) == 0) {
+            trim(&label, &label_length);
+            if (label_length == 7u && label_is_default(label)) {
                 if (section != -2) {
                     set_error(error, capacity, "line %u: bad section", line_number);
                     return BREAK_CVAR_INVALID;
                 }
                 section = -1;
+                default_line = line_number;
                 continue;
             }
-            if (section == -2) break; /* reported as missing [default] below */
+            if (section == -2) {
+                set_error(error, capacity, "line %u: missing [default]", line_number);
+                return BREAK_CVAR_INVALID;
+            }
             i32 level;
             if (!parse_level(label, label_length, &level)) {
                 set_error(error, capacity, "line %u: bad section", line_number);
@@ -148,7 +163,10 @@ static BreakCVarStatus parse_group(const BreakCVarRegistry *cvars, const char *n
             section = level;
             continue;
         }
-        if (section == -2) break;
+        if (section == -2) {
+            set_error(error, capacity, "line %u: missing [default]", line_number);
+            return BREAK_CVAR_INVALID;
+        }
         const char *equals = (const char *)memchr(start, '=', length);
         if (equals == NULL) {
             set_error(error, capacity, "line %u: bad line", line_number);
@@ -232,7 +250,7 @@ static BreakCVarStatus parse_group(const BreakCVarRegistry *cvars, const char *n
         return BREAK_CVAR_INVALID;
     }
     if (group->min_level < 0) {
-        set_error(error, capacity, "line %u: no level", line_number + 1u);
+        set_error(error, capacity, "line %u: no level", default_line);
         return BREAK_CVAR_INVALID;
     }
     if (!have_initial) {
@@ -286,7 +304,6 @@ static BreakCVarStatus apply_level(BreakCVarGroupSet *groups, CVarGroup *group, 
             if (status != BREAK_CVAR_OK && first == BREAK_CVAR_OK) first = status;
         }
     }
-    group->applied = level;
     group->pending = false;
     return first;
 }
@@ -336,11 +353,10 @@ BreakCVarStatus break_cvar_group_load_memory(BreakCVarGroupSet *groups, const ch
         return status;
     }
     memcpy(group->name, name, strlen(name) + 1u);
-    group->applied = -1;
     i64 value = initial;
     if ((flags & BREAK_CVAR_GROUP_KEEP_MEMBERS) != 0u && !level_matches(groups, group, initial)) {
         for (i32 level = group->min_level; level <= group->max_level; ++level) {
-            if (level_matches(groups, group, level)) {
+            if (group->level_defined[level] && level_matches(groups, group, level)) {
                 value = level;
                 break;
             }
@@ -363,11 +379,10 @@ BreakCVarStatus break_cvar_group_load_memory(BreakCVarGroupSet *groups, const ch
         return status;
     }
     groups->groups[groups->group_count++] = group;
-    if ((flags & BREAK_CVAR_GROUP_KEEP_MEMBERS) != 0u) {
-        group->applied = value;
-        return BREAK_CVAR_OK;
-    }
+    if ((flags & BREAK_CVAR_GROUP_KEEP_MEMBERS) != 0u) return BREAK_CVAR_OK;
     status = apply_level(groups, group, value);
+    BreakCVarStatus nested = break_cvar_group_apply_pending(groups);
+    if (status == BREAK_CVAR_OK) status = nested;
     if (status != BREAK_CVAR_OK) set_error(error, error_capacity, "a member refused its value");
     return status;
 }
@@ -406,19 +421,31 @@ BreakCVarStatus break_cvar_group_load(BreakCVarGroupSet *groups, const char *nam
     return status;
 }
 
+static BreakCVarStatus apply_current(BreakCVarGroupSet *groups, CVarGroup *group) {
+    BreakCVarValue value;
+    if (break_cvar_get(groups->cvars, group->name, BREAK_CVAR_INT, &value) != BREAK_CVAR_OK) {
+        group->pending = false;
+        return BREAK_CVAR_FAILED;
+    }
+    return apply_level(groups, group, value.integer);
+}
+
 BreakCVarStatus break_cvar_group_apply_pending(BreakCVarGroupSet *groups) {
     if (groups == NULL) return BREAK_CVAR_INVALID;
     BreakCVarStatus first = BREAK_CVAR_OK;
-    for (u32 i = 0u; i < groups->group_count; ++i) {
-        CVarGroup *group = groups->groups[i];
-        if (!group->pending) continue;
-        BreakCVarValue value;
-        if (break_cvar_get(groups->cvars, group->name, BREAK_CVAR_INT, &value) != BREAK_CVAR_OK) {
-            group->pending = false;
-            continue;
+    /* A group may be a member of a later group, so applying one can make an
+     * earlier one pending again. Members must already exist when a group is
+     * loaded, so there are no cycles and group_count rounds always settle. */
+    for (u32 round = 0u; round <= groups->group_count; ++round) {
+        bool any = false;
+        for (u32 i = 0u; i < groups->group_count; ++i) {
+            CVarGroup *group = groups->groups[i];
+            if (!group->pending) continue;
+            any = true;
+            BreakCVarStatus status = apply_current(groups, group);
+            if (status != BREAK_CVAR_OK && first == BREAK_CVAR_OK) first = status;
         }
-        BreakCVarStatus status = apply_level(groups, group, value.integer);
-        if (status != BREAK_CVAR_OK && first == BREAK_CVAR_OK) first = status;
+        if (!any) break;
     }
     return first;
 }
@@ -440,7 +467,10 @@ i32 break_cvar_group_real_level(const BreakCVarGroupSet *groups, const char *nam
     }
     if (level_matches(groups, group, value.integer)) return (i32)value.integer;
     for (i32 level = group->min_level; level <= group->max_level; ++level) {
-        if (level != value.integer && level_matches(groups, group, level)) return level;
+        if (level != value.integer && group->level_defined[level] &&
+            level_matches(groups, group, level)) {
+            return level;
+        }
     }
     return -1;
 }
@@ -452,4 +482,16 @@ u32 break_cvar_group_count(const BreakCVarGroupSet *groups) {
 const char *break_cvar_group_name(const BreakCVarGroupSet *groups, u32 index) {
     if (groups == NULL || index >= groups->group_count) return NULL;
     return groups->groups[index]->name;
+}
+
+BreakCVarStatus break_cvar_group_apply(BreakCVarGroupSet *groups, const char *name) {
+    if (groups == NULL || name == NULL) return BREAK_CVAR_INVALID;
+    for (u32 i = 0u; i < groups->group_count; ++i) {
+        if (strcmp(groups->groups[i]->name, name) == 0) {
+            BreakCVarStatus status = apply_current(groups, groups->groups[i]);
+            BreakCVarStatus nested = break_cvar_group_apply_pending(groups);
+            return status != BREAK_CVAR_OK ? status : nested;
+        }
+    }
+    return BREAK_CVAR_FAILED;
 }

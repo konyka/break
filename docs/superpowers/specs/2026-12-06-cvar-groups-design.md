@@ -56,17 +56,17 @@ typedef struct BreakCVarGroupSet BreakCVarGroupSet;
 BreakCVarGroupSet *break_cvar_group_set_create(BreakCVarRegistry *cvars);   /* 借用 cvars */
 void break_cvar_group_set_destroy(BreakCVarGroupSet *groups);
 
-/* 解析文件，注册名为 name 的 INT CVar（范围为出现过的最小到最大等级），
- * 并立即应用初始值。失败时不注册、不改动任何 CVar。 */
+/* flags: 0 或 BREAK_CVAR_GROUP_KEEP_MEMBERS */
 BreakCVarStatus break_cvar_group_load(BreakCVarGroupSet *groups, const char *name,
-                                      const char *path, char *error, usize error_capacity);
+                                      const char *path, u32 flags, char *error, usize error_capacity);
 BreakCVarStatus break_cvar_group_load_memory(BreakCVarGroupSet *groups, const char *name,
-                                             const char *text, usize size,
+                                             const char *text, usize size, u32 flags,
                                              char *error, usize error_capacity);
-
-/* 当前 CVar 值能对应的等级：先试组的当前值，再按等级从小到大试；都不匹配返回 -1。 */
+BreakCVarStatus break_cvar_group_apply_pending(BreakCVarGroupSet *groups);
+BreakCVarStatus break_cvar_group_apply(BreakCVarGroupSet *groups, const char *name);
 i32 break_cvar_group_real_level(const BreakCVarGroupSet *groups, const char *name);
 u32 break_cvar_group_count(const BreakCVarGroupSet *groups);
+const char *break_cvar_group_name(const BreakCVarGroupSet *groups, u32 index);
 ```
 
 - 应用方式：组 CVar 注册时带 `changed` 回调。`break_cvar` 在回调期间不允许修改注册表（`notifying` 标志），所以回调只记下“待应用”，真正的写入由 `break_cvar_group_apply_pending(groups)` 完成。使用方在 `break_cvar_set` 或 `break_console_execute` 返回后调用它。
@@ -76,16 +76,17 @@ u32 break_cvar_group_count(const BreakCVarGroupSet *groups);
 
 ### 2.2 编辑器接线
 
-- `editor_panel_console` 注册 4 个 BOOL CVar：`view.grid`、`view.stats`、`view.wireframe`、`view.snap`。每个 CVar 的 `changed` 回调调用 shell 现有的 `shell_set_grid` 等函数，后者会保存设置。
+- `editor_panel_console` 注册 4 个 BOOL CVar：`view.grid`、`view.stats`、`view.wireframe`、`view.snap`。每个 CVar 的 `changed` 回调经新增的 `editor_shell_set_view_toggle` 调用 shell 现有的 `shell_set_grid` 等函数，并由这个包装函数保存设置。
 - 菜单、快捷键、命令面板、远程 `apply_view` 改了这些状态后，shell 回写对应 CVar，保证两边一致。回写期间要忽略 CVar 回调，避免循环。
-- 组文件 `engine/assets/editor/cvar_groups/view.preset.cfg` 定义三个等级：
+- 组文件 `engine/assets/editor/view.preset.cfg` 定义三个等级：
   - 0 = minimal：全部关闭。
   - 1 = default：网格与统计打开，线框与吸附关闭，与编辑器默认设置相同。
   - 2 = debug：全部打开。
   
   `[default]` 写入 `= 1`。
 - 控制台面板创建时（此时 shell 仍是默认状态，设置尚未应用）按 `break_editor_bundled_asset_path` 的候选位置（与字体相同）找到这个文件，用 `BREAK_CVAR_GROUP_KEEP_MEMBERS` 加载：只把组值设为成员已经匹配的等级，不写成员。随后应用保存的设置时，组值保持不变，`group.status` 的 real 列反映实际状态。
-- 控制台执行命令后调用 `break_cvar_group_apply_pending`。新增命令 `group.status`：每组输出一行 `<name> = <值> (real <real_level>)`。
+- `break_console` 新增语句钩子 `break_console_set_statement_hook`：每条语句（`;` 分隔的每一段、exec 文件的每一行）执行后调用。编辑器在钩子里调用 `break_cvar_group_apply_pending`，所以同一行后面的语句仍能覆盖组刚写入的值。
+- 新增命令 `group.status`：每组输出一行 `<name> = <值> (real <real_level>)`。`group.apply <name>` 按当前等级重写成员：把组设成它已有的值不会触发回调，这条命令用来重新应用。
 
 ## 3. 测试
 

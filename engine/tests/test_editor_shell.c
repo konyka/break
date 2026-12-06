@@ -13092,12 +13092,42 @@ TEST(view_cvars_follow_and_drive_the_viewport_toggles)
     remove(path);
 }
 
-/* view.preset (engine/assets/editor/view.preset.cfg) switches all four
- * toggles at once; loading it at startup never overrides saved settings. */
+typedef struct {
+    char *value;
+} EditorAssetEnv;
+
+static void asset_env_save(EditorAssetEnv *env) {
+    const char *value = getenv("BREAK_ASSET_DIR");
+    env->value = NULL;
+    if (value != NULL) {
+        env->value = (char *)malloc(strlen(value) + 1u);
+        if (env->value != NULL) {
+            memcpy(env->value, value, strlen(value) + 1u);
+        }
+    }
+}
+
+static void asset_env_restore(EditorAssetEnv *env) {
+    if (env->value != NULL) {
+        TEST_SETENV("BREAK_ASSET_DIR", env->value);
+        free(env->value);
+    } else {
+        TEST_UNSETENV("BREAK_ASSET_DIR");
+    }
+    env->value = NULL;
+}
+
+/* view.preset switches all four toggles at once; loading it at startup never
+ * overrides saved settings. The shipped file is found through
+ * BREAK_ASSET_DIR so the test does not depend on the build directory. */
 TEST(view_preset_group_switches_every_toggle_and_keeps_saved_settings)
 {
-    BreakEditorShell *shell = break_editor_shell_create_for_test();
+    EditorAssetEnv env;
+    BreakEditorShell *shell;
     char path[256];
+    asset_env_save(&env);
+    ASSERT_EQ(TEST_SETENV("BREAK_ASSET_DIR", BREAK_TEST_ENGINE_SOURCE_DIR), 0);
+    shell = break_editor_shell_create_for_test();
     ASSERT_NOT_NULL(shell);
     test_tmp(path, sizeof(path), "editor_shell_view_preset.ini");
     remove(path);
@@ -13140,8 +13170,55 @@ TEST(view_preset_group_switches_every_toggle_and_keeps_saved_settings)
     editor_shell_console_clear(shell);
     console_run(shell, "group.status");
     ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "(real 0)") != NULL);
+    /* a later statement on the same line overrides the group's write */
+    console_run(shell, "view.preset 2; view.grid false");
+    ASSERT_FALSE(break_editor_shell_grid_visible(shell));
+    ASSERT_TRUE(break_editor_shell_wireframe(shell));
+    /* group.apply re-applies the current level */
+    console_run(shell, "group.apply view.preset");
+    ASSERT_TRUE(break_editor_shell_grid_visible(shell));
+    editor_shell_console_clear(shell);
+    console_run(shell, "group.apply no.such");
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "no cvar group no.such") != NULL);
     break_editor_shell_destroy(shell);
     remove(path);
+    asset_env_restore(&env);
+}
+
+/* A group file whose initial level differs from the shell's state: with
+ * KEEP_MEMBERS the shell keeps its state and the group takes the matching
+ * level; nothing in the file is written at startup. */
+TEST(view_preset_load_never_writes_members_at_startup)
+{
+    EditorAssetEnv env;
+    BreakEditorShell *shell;
+    char dir[256];
+    char sub[300];
+    char file[360];
+    asset_env_save(&env);
+    test_tmp(dir, sizeof(dir), "editor_view_preset_assets");
+    (void)snprintf(sub, sizeof(sub), "%s/assets", dir);
+    (void)TEST_MKDIR(dir);
+    (void)TEST_MKDIR(sub);
+    (void)snprintf(sub, sizeof(sub), "%s/assets/editor", dir);
+    (void)TEST_MKDIR(sub);
+    (void)snprintf(file, sizeof(file), "%s/view.preset.cfg", sub);
+    ASSERT_TRUE(write_text_file(file,
+        "[default]\n= 0\nview.grid = true\nview.stats = true\n"
+        "[0]\nview.grid = false\n[1]\n"));
+    ASSERT_EQ(TEST_SETENV("BREAK_ASSET_DIR", dir), 0);
+    shell = break_editor_shell_create_for_test();
+    ASSERT_NOT_NULL(shell);
+    ASSERT_TRUE(break_editor_shell_grid_visible(shell));
+    console_run(shell, "group.status");
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "view.preset = 1 (real 1)") != NULL);
+    break_editor_shell_destroy(shell);
+    remove(file);
+    (void)TEST_RMDIR(sub);
+    (void)snprintf(sub, sizeof(sub), "%s/assets", dir);
+    (void)TEST_RMDIR(sub);
+    (void)TEST_RMDIR(dir);
+    asset_env_restore(&env);
 }
 
 TEST(viewport_grid_renders_toggles_and_persists)
@@ -16240,6 +16317,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(grid_lines_cover_the_ground_plane);
     RUN_TEST(view_cvars_follow_and_drive_the_viewport_toggles);
     RUN_TEST(view_preset_group_switches_every_toggle_and_keeps_saved_settings);
+    RUN_TEST(view_preset_load_never_writes_members_at_startup);
     RUN_TEST(viewport_grid_renders_toggles_and_persists);
     RUN_TEST(viewport_wireframe_draws_edges_toggles_and_persists);
     RUN_TEST(shader_reload_initial_failure_recovers_without_implicit_retry);

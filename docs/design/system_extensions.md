@@ -311,11 +311,15 @@ PAL：`engine/src/platform/platform_dynamic.{h,c}`。管理器：`engine/src/sys
 ### 组
 
 - `engine/src/system/break_cvar_group.{h,c}`，编进 `break_console`。组是一个 INT CVar，范围为文件里出现的最小到最大等级。文件由 `[default]` 段（必须最先出现，列出全部成员与默认值，可用 `= N` 给出初始等级，省略时取最小等级）和若干 `[0]`..`[15]` 段组成，等级段只写与默认值不同的成员。
-- 设为 N 时先写 `[N]` 的成员，再写 `[default]` 中 `[N]` 没覆盖的成员；已经等于目标值的成员跳过，不触发它的 changed 回调。等级号在最小与最大之间但没有对应段时只写 `[default]`。
+- 设为 N 时先写 `[N]` 的成员，再写 `[default]` 中 `[N]` 没覆盖的成员；已经等于目标值的成员跳过，不触发它的 changed 回调。等级号在最小与最大之间但没有对应段时只写 `[default]`；这种空缺等级不参与 `real_level` 与 `KEEP_MEMBERS` 的匹配，只在它就是组当前值时才算。
+- 值按 `break_cvar_parse_set` 的规则解析，所以布尔成员也接受 `1`/`0`（`.cfg` 加载只接受 `true`/`false`）。段名不区分大小写，方括号内可以有空格；文件中任何位置出现 NUL 都会拒绝。
+- 组可以把更早加载的组列为成员；`apply_pending` 在一次调用里反复处理，直到没有待应用的组（成员必须先存在，所以不会出现环）。
+- 把组设成它已经有的值不会触发回调；`break_cvar_group_apply` 按当前值重写成员。
+- 组 CVar 保存着指向组的指针，而 `break_cvar` 没有注销接口：集合只能在注册表之前销毁，两者之间不能再设置组 CVar。
 - `break_cvar` 在 changed 回调中禁止修改注册表，所以组的回调只标记“待应用”，写入由 `break_cvar_group_apply_pending` 完成。
 - 某个成员拒绝新值（如 READONLY）时保留旧值、继续写其余成员，返回第一个错误。
 - `break_cvar_group_real_level`：先试组的当前值，再从小到大试各等级，返回成员实际匹配的等级，都不匹配时返回 -1。
-- 解析错误写成 `line N: 原因`，整个文件拒绝，不注册组、不改任何成员。上限：文件 16 KiB、每组 32 个成员、16 个等级、每个集合 16 个组。
+- 解析错误写成 `line N: 原因`（行号指向出错的行；缺少等级时指向 `[default]` 所在行），整个文件拒绝，不注册组、不改任何成员。上限：文件 16 KiB、每组 32 个成员、16 个等级、每个集合 16 个组；每个组约 72 KiB。
 - `break_cvar` 新增 `break_cvar_check_text`：按 `parse_set` 的规则解析并检查类型与范围，不改值，同时报告是否已等于该值。组用它在加载时校验成员值，在 `real_level` 中做比较。
 
 ### 编辑器
@@ -323,10 +327,12 @@ PAL：`engine/src/platform/platform_dynamic.{h,c}`。管理器：`engine/src/sys
 - 控制台面板注册 `view.grid`、`view.stats`、`view.wireframe`、`view.snap` 四个 BOOL CVar。在控制台里设置它们会调用 shell 的同一组 setter，并像菜单切换一样保存设置。
 - 菜单、快捷键、命令面板、远程 VIEW、加载设置改变这些状态后，`editor_panel_console_sync_view` 把 shell 的状态写回 CVar。写回期间面板忽略 CVar 回调，不会形成循环。
 - `engine/assets/editor/view.preset.cfg` 定义组 `view.preset`：0 = 全部关闭，1 = 编辑器默认（网格与统计开），2 = 全部打开。面板创建时按字体相同的候选位置查找并以 `KEEP_MEMBERS` 加载：此时 shell 还是默认状态，组值为 1；之后应用保存的设置不会被组覆盖。文件不存在时只是没有这个组；文件有误时在控制台记一行错误。
-- 每条控制台命令执行后调用 `break_cvar_group_apply_pending`。新增命令 `group.status`：每组一行 `<name> = <值> (real <等级>)`。
+- `break_console` 新增语句钩子 `break_console_set_statement_hook`，每条语句（`;` 的每一段、exec 文件的每一行）执行后调用。编辑器在钩子里调用 `break_cvar_group_apply_pending`，因此 `view.preset 2; view.grid false` 的结果是网格关闭。
+- 新增命令 `group.status`：每组一行 `<name> = <值> (real <等级>)`；`group.apply <name>`：按当前等级重写成员。
 
 ### 测试与证据
 
-- `test_break_cvar_group`（新，`headless;system`）14 例；桩实现下 14/14 失败，实现后通过。覆盖解析、20 种格式错误（拒绝后组未注册、成员未变、没有触发回调）、应用顺序、空缺等级、范围、待应用、`real_level`、两等级相同时以当前值优先、`KEEP_MEMBERS`、上限、READONLY 成员、从文件加载。ASan+UBSan 无报告；zig `x86_64-windows-gnu -Werror` 编译通过。
+- `test_break_cvar_group`（新，`headless;system`）19 例；初版 14 例在桩实现下 14/14 失败，评审后新增 5 例（写入顺序、嵌套组、空缺等级、`group_apply`、段名大小写）中 4 例先失败、实现后通过。覆盖解析、22 种格式错误（拒绝后组未注册、成员未变、没有触发回调）、应用顺序、范围、待应用、`real_level`、`KEEP_MEMBERS`、上限、READONLY 成员、从临时目录的文件加载。交换写入顺序、去掉“跳过已匹配成员”、关闭 KEEP 扫描、忽略 KEEP 标志、去掉 `real_level` 的当前值优先，这些变异都会失败。ASan+UBSan 无报告；libFuzzer（ASan+UBSan）评审时 150 秒约 850 万次、修复后 60 秒约 220 万次，无报告；zig `x86_64-windows-gnu -Werror` 编译通过。
+- `test_break_console` 新增语句钩子用例（`;`、空语句、exec 每行、失败语句、移除钩子），桩实现下失败、实现后通过。
 - `test_break_cvar` 新增 `check_text` 用例，“总报告匹配”与“不做范围检查”两个变异都会让它失败。
-- `test_editor_shell` 新增 2 例：控制台设置 `view.*` 驱动视口并持久化，命令面板与远程 VIEW 改动后 CVar 跟着变；`view.preset 2/0` 切换全部四项，偏离后 `group.status` 报 `real -1`，重启后保存的状态保留且 real 列与之匹配。去掉写回后第一例失败。把 `KEEP_MEMBERS` 换成立即应用的变异不会被发现：加载发生在设置应用之前，此时成员正等于等级 1，两者行为相同。
+- `test_editor_shell` 新增 3 例：控制台设置 `view.*` 驱动视口并持久化，命令面板与远程 VIEW 改动后 CVar 跟着变；`view.preset 2/0` 切换全部四项，偏离后 `group.status` 报 `real -1`，重启后保存的状态保留且 real 列与之匹配，`view.preset 2; view.grid false` 中后一句生效，`group.apply` 重新应用；用 `BREAK_ASSET_DIR` 指向临时目录里初始等级为 0 的组文件，确认启动时不写成员。前两例通过 `BREAK_ASSET_DIR` 使用仓库里的文件，与构建目录位置无关。去掉写回、把 `KEEP_MEMBERS` 换成立即应用、把语句钩子换成每行一次，三个变异各自让一例失败。

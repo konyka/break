@@ -2,8 +2,9 @@
 
 - **范围**：CrySystem 补齐的第 9 个子项目，对应 `CXConsoleVariableCVarGroup`。设计 `docs/superpowers/specs/2026-12-06-cvar-groups-design.md`，说明 `docs/design/system_extensions.md` 第 10 节，分支 `cvar-groups`，未 merge。
 - **行为**：`break_console` 新增 `break_cvar_group`：一个 INT CVar 的每个等级写一组成员 CVar（`[default]` + `[N]` 段、待应用、`real_level`、`KEEP_MEMBERS`）；`break_cvar` 新增 `break_cvar_check_text`。编辑器控制台新增 `view.grid/stats/wireframe/snap` 四个 CVar（与菜单、快捷键、远程 VIEW 双向同步并持久化）、资源文件 `engine/assets/editor/view.preset.cfg` 定义的组 `view.preset`，以及 `group.status` 命令。
-- **验证**：`test_break_cvar_group` 桩实现下 14/14 失败 → 14/14；`test_break_cvar` 19/19（`check_text` 两个变异被捕获）；`test_editor_shell` 新增 2 例，214/214；ASan+UBSan、zig Windows `-Werror`、命名契约通过。
-- **边界**：没有 `sys_spec_*` 的硬件上限钳制，不扫描目录；`engine_demo` 画质仍由 `spec_preset` 决定。`KEEP_MEMBERS` 在编辑器里与立即应用等价（见设计说明第 10 节）。
+- **验证**：`test_break_cvar_group` 桩实现下 14/14 失败 → 14/14，评审后 19/19；`test_break_cvar` 19/19（`check_text` 两个变异被捕获）；`test_break_console` 19/19（新增语句钩子用例）；`test_editor_shell` 新增 3 例，215/215；ASan+UBSan、libFuzzer、zig Windows `-Werror`、命名契约通过。初版全量 551/551。
+- **评审修复**：`break_console` 新增语句钩子，组改在每条语句后应用（同一行后面的语句能覆盖组的写入）；嵌套组一次调用即可处理完；空缺等级不参与匹配；新增 `break_cvar_group_apply` 与 `group.apply` 命令；头文件写明集合与注册表的销毁顺序、布尔接受 1/0；`[DEFAULT]` 与 `[ 1 ]` 可用，NUL 在注释里也拒绝，错误行号指向实际行；编辑器测试改用 `BREAK_ASSET_DIR`，与构建目录无关，并新增能发现 KEEP_MEMBERS 变异的用例；单元测试的临时文件改到临时目录。
+- **边界**：没有 `sys_spec_*` 的硬件上限钳制，不扫描目录；`engine_demo` 画质仍由 `spec_preset` 决定。`break_cvar_load` 同时设置组和成员时以组的写入为准。
 
 ## 本地化字符串表 localization（2026-12-06）
 

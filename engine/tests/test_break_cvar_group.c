@@ -288,8 +288,11 @@ TEST(malformed_groups_are_rejected_without_side_effects) {
     static const BadGroup cases[] = {
         {"empty", "", BREAK_CVAR_INVALID, "line 1: missing [default]"},
         {"no default", "[0]\nview.grid = true\n", BREAK_CVAR_INVALID, "line 1: missing [default]"},
-        {"default later", "[0]\n[default]\n", BREAK_CVAR_INVALID, "line 1: missing [default]"},
-        {"no level", "[default]\nview.grid = false\n", BREAK_CVAR_INVALID, "line 3: no level"},
+        {"default later", "# c\n\n[0]\n[default]\n", BREAK_CVAR_INVALID, "line 3: missing [default]"},
+        {"member before default", "view.grid = true\n[default]\n", BREAK_CVAR_INVALID,
+         "line 1: missing [default]"},
+        {"nul in comment", NULL, BREAK_CVAR_INVALID, "line 1: bad line"},
+        {"no level", "[default]\nview.grid = false\n", BREAK_CVAR_INVALID, "line 1: no level"},
         {"bad section", "[default]\nview.grid = false\n[high]\n", BREAK_CVAR_INVALID,
          "line 3: bad section"},
         {"level too high", "[default]\nview.grid = false\n[16]\n", BREAK_CVAR_INVALID,
@@ -329,7 +332,14 @@ TEST(malformed_groups_are_rejected_without_side_effects) {
         BreakCVarStatus status;
         g_changes = 0u;
         memset(error, 'x', sizeof(error));
-        status = load(g, "view.preset", cases[i].text, 0u, error, sizeof(error));
+        if (cases[i].text != NULL) {
+            status = load(g, "view.preset", cases[i].text, 0u, error, sizeof(error));
+        } else {
+            static const char with_nul[] = "# a\0b\n[default]\n[1]\n";
+            status = break_cvar_group_load_memory(g, "view.preset", with_nul,
+                                                  sizeof(with_nul) - 1u, 0u, error,
+                                                  sizeof(error));
+        }
         if (status != cases[i].status || strcmp(error, cases[i].error) != 0)
             printf("    case %s: status %d error '%s'\n", cases[i].name, (int)status, error);
         ASSERT_EQ(status, cases[i].status);
@@ -440,19 +450,141 @@ TEST(load_reads_a_file) {
     FILE *file;
     BreakCVarRegistry *r = make_registry();
     BreakCVarGroupSet *g = break_cvar_group_set_create(r);
-    (void)snprintf(path, sizeof(path), "test_cvar_group_%d.cfg", (int)TEST_GETPID());
+    test_tmp(path, sizeof(path), "cvar_group.cfg");
     file = fopen(path, "wb");
     ASSERT_TRUE(file != NULL);
     ASSERT_EQ(fwrite(kPreset, 1u, sizeof(kPreset) - 1u, file), sizeof(kPreset) - 1u);
     ASSERT_EQ(fclose(file), 0);
-    ASSERT_EQ(break_cvar_group_load(g, "view.preset", path, 0u, error, sizeof(error)),
-              BREAK_CVAR_OK);
-    ASSERT_EQ(remove(path), 0);
+    {
+        BreakCVarStatus status = break_cvar_group_load(g, "view.preset", path, 0u, error,
+                                                       sizeof(error));
+        ASSERT_EQ(remove(path), 0);
+        ASSERT_EQ(status, BREAK_CVAR_OK);
+    }
     ASSERT_EQ(break_cvar_group_load(g, "g.gone", path, 0u, error, sizeof(error)),
               BREAK_CVAR_FAILED);
     ASSERT_TRUE(strncmp(error, "cannot read ", 12u) == 0);
     ASSERT_EQ(break_cvar_group_load(g, "g.gone", NULL, 0u, error, sizeof(error)),
               BREAK_CVAR_INVALID);
+    break_cvar_group_set_destroy(g);
+    break_cvar_destroy(r);
+}
+
+static char g_order[256];
+
+static void record_order(const char *name, void *user) {
+    (void)user;
+    usize used = strlen(g_order);
+    (void)snprintf(g_order + used, sizeof(g_order) - used, "%s,", name);
+}
+
+/* Level members are written before the remaining [default] members, even
+ * when [default] lists a default-only member first. */
+TEST(level_members_are_written_before_the_remaining_defaults) {
+    static const char text[] = "[default]\no.b = false\no.a = false\n[0]\n[1]\no.a = true\n"
+                               "[2]\no.a = true\no.b = true\n";
+    BreakCVarRegistry *r = break_cvar_create(8u);
+    BreakCVarGroupSet *g = break_cvar_group_set_create(r);
+    char error[96];
+    BreakCVarDesc d;
+    memset(&d, 0, sizeof(d));
+    d.type = BREAK_CVAR_BOOL;
+    d.changed = record_order;
+    d.name = "o.a";
+    ASSERT_EQ(break_cvar_register(r, &d), BREAK_CVAR_OK);
+    d.name = "o.b";
+    d.default_value.boolean = true;
+    ASSERT_EQ(break_cvar_register(r, &d), BREAK_CVAR_OK);
+    ASSERT_EQ(load(g, "o.group", text, 0u, error, sizeof(error)), BREAK_CVAR_OK);
+    /* level 0 is empty: both members now hold their [default] false */
+    ASSERT_EQ(break_cvar_set(r, "o.b", (BreakCVarValue){.boolean = true}, false), BREAK_CVAR_OK);
+    g_order[0] = '\0';
+    ASSERT_EQ(set_int(r, "o.group", 1), BREAK_CVAR_OK);
+    ASSERT_EQ(break_cvar_group_apply_pending(g), BREAK_CVAR_OK);
+    /* o.a is level 1's member, o.b falls back to [default] afterwards */
+    ASSERT_STR_EQ(g_order, "o.a,o.b,");
+    break_cvar_group_set_destroy(g);
+    break_cvar_destroy(r);
+}
+
+/* A group may list an earlier group as a member: one apply_pending call
+ * settles both. */
+TEST(nested_groups_settle_in_one_call) {
+    BreakCVarRegistry *r = make_registry();
+    BreakCVarGroupSet *g = break_cvar_group_set_create(r);
+    char error[96];
+    ASSERT_EQ(load(g, "g.inner", "[default]\nview.grid = true\n[0]\nview.grid = false\n[1]\n",
+                   0u, error, sizeof(error)),
+              BREAK_CVAR_OK);
+    ASSERT_EQ(load(g, "g.outer", "[default]\n= 1\ng.inner = 1\n[0]\ng.inner = 0\n[1]\n", 0u,
+                   error, sizeof(error)),
+              BREAK_CVAR_OK);
+    ASSERT_EQ(set_int(r, "g.outer", 0), BREAK_CVAR_OK);
+    ASSERT_EQ(break_cvar_group_apply_pending(g), BREAK_CVAR_OK);
+    ASSERT_EQ(get_int(r, "g.inner"), 0);
+    ASSERT_TRUE(!get_bool(r, "view.grid"));
+    ASSERT_EQ(break_cvar_group_real_level(g, "g.outer"), 0);
+    break_cvar_group_set_destroy(g);
+    break_cvar_destroy(r);
+}
+
+/* Only levels with a section are candidates for real_level and
+ * KEEP_MEMBERS; a gap level still applies [default] when set. */
+TEST(gap_levels_are_not_matched) {
+    static const char text[] = "[default]\n= 3\nview.grid = true\n[0]\nview.grid = false\n[3]\n";
+    BreakCVarRegistry *r = make_registry();
+    BreakCVarGroupSet *g = break_cvar_group_set_create(r);
+    char error[96];
+    ASSERT_EQ(load(g, "g.gap", text, BREAK_CVAR_GROUP_KEEP_MEMBERS, error, sizeof(error)),
+              BREAK_CVAR_OK);
+    ASSERT_EQ(get_int(r, "g.gap"), 3);
+    ASSERT_EQ(break_cvar_group_real_level(g, "g.gap"), 3);
+    ASSERT_EQ(set_int(r, "g.gap", 1), BREAK_CVAR_OK);
+    ASSERT_EQ(break_cvar_group_apply_pending(g), BREAK_CVAR_OK);
+    ASSERT_TRUE(get_bool(r, "view.grid"));
+    /* the group's own (gap) value still counts when the members match */
+    ASSERT_EQ(break_cvar_group_real_level(g, "g.gap"), 1);
+    ASSERT_EQ(set_int(r, "g.gap", 0), BREAK_CVAR_OK);
+    ASSERT_EQ(break_cvar_group_apply_pending(g), BREAK_CVAR_OK);
+    ASSERT_EQ(set_int(r, "g.gap", 2), BREAK_CVAR_OK);
+    ASSERT_EQ(break_cvar_group_apply_pending(g), BREAK_CVAR_OK);
+    ASSERT_TRUE(get_bool(r, "view.grid"));
+    ASSERT_EQ(break_cvar_group_real_level(g, "g.gap"), 2);
+    break_cvar_group_set_destroy(g);
+    break_cvar_destroy(r);
+}
+
+/* Setting the same value fires no changed callback, so nothing is pending;
+ * break_cvar_group_apply rewrites the members anyway. */
+TEST(apply_rewrites_the_current_level) {
+    BreakCVarRegistry *r = make_registry();
+    BreakCVarGroupSet *g = break_cvar_group_set_create(r);
+    char error[96];
+    ASSERT_EQ(load(g, "view.preset", kPreset, 0u, error, sizeof(error)), BREAK_CVAR_OK);
+    ASSERT_EQ(break_cvar_set(r, "view.grid", (BreakCVarValue){.boolean = false}, false),
+              BREAK_CVAR_OK);
+    ASSERT_EQ(set_int(r, "view.preset", 1), BREAK_CVAR_OK);
+    ASSERT_EQ(break_cvar_group_apply_pending(g), BREAK_CVAR_OK);
+    ASSERT_TRUE(!get_bool(r, "view.grid"));
+    ASSERT_EQ(break_cvar_group_apply(g, "view.preset"), BREAK_CVAR_OK);
+    ASSERT_TRUE(get_bool(r, "view.grid"));
+    ASSERT_EQ(break_cvar_group_apply(g, "no.such"), BREAK_CVAR_FAILED);
+    ASSERT_EQ(break_cvar_group_apply(NULL, "view.preset"), BREAK_CVAR_INVALID);
+    break_cvar_group_set_destroy(g);
+    break_cvar_destroy(r);
+}
+
+TEST(section_names_ignore_case_and_inner_spaces) {
+    static const char text[] = "[DEFAULT]\nview.grid = true\n[ 1 ]\n[Default2]\n";
+    BreakCVarRegistry *r = make_registry();
+    BreakCVarGroupSet *g = break_cvar_group_set_create(r);
+    char error[96];
+    ASSERT_EQ(load(g, "g.case", text, 0u, error, sizeof(error)), BREAK_CVAR_INVALID);
+    ASSERT_STR_EQ(error, "line 4: bad section");
+    ASSERT_EQ(load(g, "g.case", "[DEFAULT]\nview.grid = true\n[ 1 ]\n", 0u, error,
+                   sizeof(error)),
+              BREAK_CVAR_OK);
+    ASSERT_EQ(get_int(r, "g.case"), 1);
     break_cvar_group_set_destroy(g);
     break_cvar_destroy(r);
 }
@@ -472,4 +604,9 @@ TEST_MAIN_BEGIN()
     RUN_TEST(too_many_members_is_rejected);
     RUN_TEST(a_member_that_refuses_its_value_does_not_stop_the_rest);
     RUN_TEST(load_reads_a_file);
+    RUN_TEST(level_members_are_written_before_the_remaining_defaults);
+    RUN_TEST(nested_groups_settle_in_one_call);
+    RUN_TEST(gap_levels_are_not_matched);
+    RUN_TEST(apply_rewrites_the_current_level);
+    RUN_TEST(section_names_ignore_case_and_inner_spaces);
 TEST_MAIN_END()

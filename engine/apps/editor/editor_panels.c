@@ -4420,6 +4420,7 @@ void editor_shell_set_view_toggle(BreakEditorShell *shell, EditorViewToggle togg
         if (shell->viewport_widget != NULL) {
             my_widget_invalidate(shell->viewport_widget, NULL);
         }
+        editor_panel_console_sync_view(shell->console_panel);
         break;
     case EDITOR_VIEW_TOGGLE_WIREFRAME:
         shell_set_wireframe(shell, on);
