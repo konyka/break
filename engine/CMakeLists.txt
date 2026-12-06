@@ -3099,10 +3099,13 @@ if(WIN32 AND NOT CMAKE_CROSSCOMPILING)
     set(_packer_test_native_windows ON)
 endif()
 if(ENGINE_BUILD_TESTS)
+    # Byte-level PAK fixtures (tamper, v1 archive) for the roundtrip script.
+    add_executable(pak_test_fixture tests/pak_test_fixture.c)
     add_test(NAME test_packer_roundtrip
         COMMAND ${CMAKE_COMMAND}
             -DPACKER=$<TARGET_FILE:packer>
             -DVERIFY=$<TARGET_FILE:verify_pak>
+            -DFIXTURE=$<TARGET_FILE:pak_test_fixture>
             "-DTOOL_RUNNER=${CMAKE_CROSSCOMPILING_EMULATOR}"
             -DTARGET_POSIX=${UNIX}
             -DTARGET_WINDOWS=${WIN32}

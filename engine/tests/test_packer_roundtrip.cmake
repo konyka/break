@@ -1,10 +1,13 @@
 # End-to-end: tools/packer writes a pak from a directory tree, tools/verify_pak
 # checks it both ways (every source file is in the pak with identical bytes,
 # and the pak holds no entry without a source file).
+# The pak is v2 (per-entry CRC-32): `verify_pak --self` passes on it, exits 1
+# naming the entry after a data byte is flipped, and exits 2 on a v1 pak.
 # -DPACKER=<packer> -DVERIFY=<verify_pak> -DWORK=<scratch dir>
+# -DFIXTURE=<pak_test_fixture> (byte flip, v1 pak writer)
 # -DTOOL_RUNNER=<emulator list>, empty natively, runs the tools in a cross build.
-if(NOT DEFINED PACKER OR NOT DEFINED VERIFY OR NOT DEFINED WORK)
-    message(FATAL_ERROR "PACKER, VERIFY and WORK are required")
+if(NOT DEFINED PACKER OR NOT DEFINED VERIFY OR NOT DEFINED WORK OR NOT DEFINED FIXTURE)
+    message(FATAL_ERROR "PACKER, VERIFY, FIXTURE and WORK are required")
 endif()
 if(NOT DEFINED TARGET_WINDOWS)
     set(TARGET_WINDOWS "${WIN32}")
@@ -120,6 +123,87 @@ else()
     endif()
 endif()
 verify_exact_entries("${WORK}/out.pak" "${WORK}/src" "${expected_entries}")
+
+# The packer writes format v2 (header word 1 == 2, little-endian).
+file(READ "${WORK}/out.pak" pak_version_hex OFFSET 4 LIMIT 4 HEX)
+if(NOT pak_version_hex STREQUAL "02000000")
+    message(FATAL_ERROR "packer did not write a v2 pak (version bytes ${pak_version_hex})")
+endif()
+list(LENGTH expected_entries expected_count)
+execute_process(COMMAND ${TOOL_RUNNER} "${VERIFY}" --self "${WORK}/out.pak"
+                RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "(^|\n)${expected_count} entries, 0 checksum failures")
+    message(FATAL_ERROR "verify_pak --self rejected a fresh v2 pak (${rc}): ${out}${err}")
+endif()
+foreach(entry IN LISTS expected_entries)
+    string(FIND "${out}" "OK: '${entry}' (" entry_pos)
+    if(entry_pos EQUAL -1)
+        message(FATAL_ERROR "verify_pak --self did not check '${entry}': ${out}${err}")
+    endif()
+endforeach()
+
+# Explicit inputs keep argument order, so b.lua's bytes end the archive;
+# flipping the last byte corrupts exactly that entry.
+execute_process(COMMAND ${TOOL_RUNNER} "${PACKER}" "${WORK}/self.pak"
+                        "${WORK}/src/a.txt" "${WORK}/src/sub/b.lua"
+                RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "packer failed on explicit inputs (${rc}): ${out}${err}")
+endif()
+execute_process(COMMAND ${TOOL_RUNNER} "${FIXTURE}" flip "${WORK}/self.pak" 1
+                RESULT_VARIABLE rc)
+if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "could not flip a byte in self.pak")
+endif()
+execute_process(COMMAND ${TOOL_RUNNER} "${VERIFY}" --self "${WORK}/self.pak"
+                RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(NOT rc EQUAL 1)
+    message(FATAL_ERROR "verify_pak --self must exit 1 on a corrupted entry, got ${rc}: ${out}${err}")
+endif()
+if(NOT err MATCHES "checksum mismatch for 'b\\.lua'" OR err MATCHES "'a\\.txt'"
+   OR NOT out MATCHES "2 entries, 1 checksum failures")
+    message(FATAL_ERROR "verify_pak --self did not name exactly the corrupted entry: ${out}${err}")
+endif()
+# The source-compare mode refuses the corrupted entry too.
+file(MAKE_DIRECTORY "${WORK}/self-src")
+file(COPY "${WORK}/src/a.txt" "${WORK}/src/sub/b.lua" DESTINATION "${WORK}/self-src")
+execute_process(COMMAND ${TOOL_RUNNER} "${VERIFY}" "${WORK}/self.pak" "${WORK}/self-src"
+                RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(rc EQUAL 0 OR NOT err MATCHES "b\\.lua")
+    message(FATAL_ERROR "verify_pak accepted a corrupted v2 entry (${rc}): ${out}${err}")
+endif()
+
+# A v1 pak has nothing to check: exit 2, still readable in source-compare mode.
+execute_process(COMMAND ${TOOL_RUNNER} "${FIXTURE}" write-v1 "${WORK}/v1.pak" a.txt alpha
+                RESULT_VARIABLE rc)
+if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "could not write the v1 fixture pak")
+endif()
+execute_process(COMMAND ${TOOL_RUNNER} "${VERIFY}" --self "${WORK}/v1.pak"
+                RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(NOT rc EQUAL 2 OR NOT "${out}${err}" MATCHES "no checksums \\(v1\\)")
+    message(FATAL_ERROR "verify_pak --self must exit 2 with 'no checksums (v1)', got ${rc}: ${out}${err}")
+endif()
+file(MAKE_DIRECTORY "${WORK}/v1-src")
+file(COPY "${WORK}/src/a.txt" DESTINATION "${WORK}/v1-src")
+execute_process(COMMAND ${TOOL_RUNNER} "${VERIFY}" "${WORK}/v1.pak" "${WORK}/v1-src"
+                RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "verify_pak rejected a v1 pak in source-compare mode (${rc}): ${out}${err}")
+endif()
+
+# --self fails closed on a missing or unmountable pak and on bad usage.
+execute_process(COMMAND ${TOOL_RUNNER} "${VERIFY}" --self "${WORK}/no-such.pak"
+                RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
+if(NOT rc EQUAL 1)
+    message(FATAL_ERROR "verify_pak --self on a missing pak must exit 1, got ${rc}")
+endif()
+execute_process(COMMAND ${TOOL_RUNNER} "${VERIFY}" --self
+                RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
+if(rc EQUAL 0 OR rc EQUAL 2)
+    message(FATAL_ERROR "verify_pak --self without a pak must be a usage error, got ${rc}")
+endif()
+message(STATUS "pak v2 checksums and verify_pak --self contract: RUN")
 
 # Directory recursion skips every dot-prefixed file and directory subtree, but
 # an explicitly named hidden file remains an input and its basename is the pak name.

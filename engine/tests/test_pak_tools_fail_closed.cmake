@@ -131,6 +131,16 @@ if(open_contract_run)
     set(err "${verify_err}")
     assert_verify_failed("unreadable directory" "locked")
     file(REMOVE_RECURSE "${WORK}/src/locked")
+
+    # An input that can be sized but not read fails the checksum pass before
+    # any output exists.
+    file(WRITE "${WORK}/src/unreadable.txt" "delta")
+    execute_process(COMMAND chmod 000 "${WORK}/src/unreadable.txt")
+    file(WRITE "${WORK}/unreadable.pak" "OLD")
+    run_tool(${TOOL_RUNNER} "${PACKER}" "${WORK}/unreadable.pak" "${WORK}/src")
+    execute_process(COMMAND chmod 600 "${WORK}/src/unreadable.txt")
+    assert_pack_refused("unreadable input file" "${WORK}/unreadable.pak" "unreadable.txt")
+    file(REMOVE "${WORK}/src/unreadable.txt")
 else()
     message(STATUS "unreadable directory contract: NOT RUN (non-POSIX host or root)")
 endif()
