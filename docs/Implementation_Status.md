@@ -3,6 +3,7 @@
 - **范围**：CrySystem 补齐的第 2 个子项目（`Log.cpp` 对应能力）。设计 `docs/superpowers/specs/2026-12-06-log-sinks-design.md`，计划 `docs/superpowers/plans/2026-12-06-log-sinks.md`，说明 `docs/design/system_extensions.md` 第 6 节。
 - **行为**：`log.c` 增加最多 8 个带独立级别的 sink、无颜色记录、UTF-8 安全截断、重入保护和文件 sink（追加、上限、FATAL 落盘），用 `atomic_flag` 互斥，不新增链接依赖，无 sink 时 stderr 输出不变。`core_app` 新增 `--log-level`/`--log-file` 与 `log.level`/`log.file` CVar；编辑器把 `LOG_*` 经 64 条暂存区在 tick 时写进控制台环，并提供 `log.level`/`log.console_level` 命令。
 - **验证**：每个任务先 RED 后 GREEN。普通 Debug 全量 540/540（4 个既有 SKIP）；网络传输树相关用例通过；ASan+UBSan、TSan（`test_log_threads` 与编辑器日志用例）无报告；zig 交叉编译 Windows/macOS/arm64/musl 通过。
+- **原生 CI**：run `47605658946` 25 success、3 skipped、0 failure（此前两次 run 的 Windows 失败来自 `test_log` 未处理文本模式 CRLF，已修正）。
 - **边界**：完整 TSan `test_editor_shell` 在本机 Fedora 因既有 Lua longjmp 问题中止，由 Ubuntu CI 运行；Windows/macOS 运行 NOT RUN；分频道、轮转、远程上传不在本项。
 
 ## 系统控制台核心 break_console（2026-12-06）

@@ -208,6 +208,8 @@ PAL：`engine/src/platform/platform_dynamic.{h,c}`。管理器：`engine/src/sys
 - 本机 Linux：普通 Debug 全量 540/540（4 个既有 SKIP）；网络传输树 `test_editor_shell` 258/258、`test_core_app_target_contract` 通过；ASan+UBSan 下 `test_log`、`test_log_threads`、`test_editor_shell` 无报告；TSan 下 `test_log_threads` 无报告；`test_editor_shell` 的日志相关用例单独在 TSan 下无报告。完整 TSan `test_editor_shell` 在本机 Fedora 因既有 Lua `longjmp` 问题中止，由 Ubuntu CI lane 运行。
 - `zig cc` 交叉编译 `log.c`（Windows、macOS 两种架构、arm64、musl）、`core_app/main.c`、编辑器两个源文件通过（COMPILED）；Windows/macOS 运行 NOT RUN。
 
+- 原生 CI：一次性验证分支 `log-sinks-validation` 前两次 run（`47598156514`、`47602039934`）的 Windows 4 条 headless lane 失败：`test_log` 的 stderr 用例按 `\n` 逐字节比较，而 Windows 文本模式 stderr 写出 `\r\n`（第一次 run 中 `test_core_app_nested_contract` 的失败也随之出现）。测试改为比较前去掉 `\r` 后，run `47605658946` 为 **25 success、3 skipped、0 failure**。另外把长 `--log-file` 用例在 Windows 上限制在 MAX_PATH 之内。
+
 ### 不在范围
 
 分频道过滤、日志轮转、远程日志上传、结构化 JSON 日志、改写现有 `LOG_*` 调用点。
