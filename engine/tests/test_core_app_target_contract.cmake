@@ -598,6 +598,43 @@ expect_console_run(console_cfg_then_plus 7 --config "${console_work}/frames.cfg"
 expect_console_run(console_config_applies_first 7 +app.max_frames=7 --config "${console_work}/frames.cfg")
 expect_console_run(console_zero_is_unlimited 499 --frames 2 +app.max_frames=0)
 
+# Process memory: one event=memory line right after runtime_running and one
+# right before runtime_stopped. Linux has a /proc backend, so its numbers are
+# required there; other hosts may report result=unavailable.
+set(memory_trace "${console_work}/memory.trace")
+file(REMOVE "${memory_trace}")
+expect_exit(memory_trace_run 0 ${console_common} --trace "${memory_trace}" +app.max_frames=3)
+if(NOT EXISTS "${memory_trace}")
+    record_error("memory_trace: no trace written")
+else()
+    file(READ "${memory_trace}" memory_text)
+    foreach(memory_stage start stop)
+        string(REGEX MATCHALL "COREAPPTRACE version=1 event=memory stage=${memory_stage} [^\n]*\n"
+            memory_lines "${memory_text}")
+        list(LENGTH memory_lines memory_count)
+        if(NOT memory_count EQUAL 1)
+            record_error("memory_trace: ${memory_count} stage=${memory_stage} lines, want 1: ${memory_text}")
+            continue()
+        endif()
+        if(memory_lines MATCHES "^COREAPPTRACE version=1 event=memory stage=${memory_stage} rss=([1-9][0-9]*) peak=([0-9]+) virtual=([0-9]+)\n$")
+            set(memory_rss "${CMAKE_MATCH_1}")
+            set(memory_peak "${CMAKE_MATCH_2}")
+            if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND memory_peak LESS memory_rss)
+                record_error("memory_trace: stage=${memory_stage} peak=${memory_peak} < rss=${memory_rss}")
+            endif()
+        elseif(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" OR
+               NOT memory_lines MATCHES "^COREAPPTRACE version=1 event=memory stage=${memory_stage} result=unavailable\n$")
+            record_error("memory_trace: malformed stage=${memory_stage} line: ${memory_lines}")
+        endif()
+    endforeach()
+    if(NOT memory_text MATCHES "event=runtime_running\nCOREAPPTRACE version=1 event=memory stage=start ")
+        record_error("memory_trace: stage=start does not follow runtime_running: ${memory_text}")
+    endif()
+    if(NOT memory_text MATCHES "event=memory stage=stop [^\n]*\nCOREAPPTRACE version=1 event=runtime_stopped\n")
+        record_error("memory_trace: stage=stop does not precede runtime_stopped: ${memory_text}")
+    endif()
+endif()
+
 expect_exit(console_unknown_cvar 2 ${console_common} --trace "${console_work}/u.trace" +no.such=1)
 expect_last_error(console_unknown_cvar "console argument [0-9]+ \\(\\+no.such=1\\) failed: NOT_FOUND")
 expect_exit(console_out_of_range 2 ${console_common} --trace "${console_work}/r.trace" +app.max_frames=-1)

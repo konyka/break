@@ -1327,6 +1327,11 @@ if(DEFINED INPUT_MODE)
         run_app(determinism_b "${ASSET_ROOT}" "${SCENARIO}" 0)
         set(determinism_b "${CORE_APP_LIFECYCLE_TRACE}")
         expect_event_count(determinism "${determinism_a}" "event=user tick=" 180)
+        # event=memory samples process RSS, which differs between runs.
+        string(REGEX REPLACE "COREAPPTRACE version=1 event=memory [^\n]*\n" ""
+            determinism_a "${determinism_a}")
+        string(REGEX REPLACE "COREAPPTRACE version=1 event=memory [^\n]*\n" ""
+            determinism_b "${determinism_b}")
         if(determinism_a STREQUAL "" OR NOT determinism_a STREQUAL determinism_b)
             record_error("determinism: two runs of ${SCENARIO} produced different traces")
         endif()

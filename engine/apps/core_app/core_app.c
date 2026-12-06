@@ -24,6 +24,7 @@
 #include <physics/ragdoll.h>
 #include <physics/vehicle.h>
 #include <platform/platform_fs.h>
+#include <platform/platform_memory.h>
 #include <runtime/runtime_coordinator.h>
 #include <runtime/runtime_bus.h>
 #include <runtime/runtime_io.h>
@@ -508,6 +509,20 @@ static BreakRuntimeError app_trace(CoreApp *app, const char *format, ...) {
     va_end(args);
     if (written < 0 || fflush(app->trace) != 0) return BREAK_RUNTIME_FAILED;
     return BREAK_RUNTIME_OK;
+}
+
+/* One process memory sample; a host without a backend (or a failed query)
+ * still writes the line, as result=unavailable. */
+static BreakRuntimeError app_trace_memory(CoreApp *app, const char *stage) {
+    PlatformMemoryInfo memory;
+    if (!platform_memory_query(&memory)) {
+        return app_trace(app, "COREAPPTRACE version=1 event=memory stage=%s result=unavailable\n",
+                         stage);
+    }
+    return app_trace(app,
+        "COREAPPTRACE version=1 event=memory stage=%s rss=%" PRIu64 " peak=%" PRIu64
+        " virtual=%" PRIu64 "\n",
+        stage, memory.resident_bytes, memory.peak_resident_bytes, memory.virtual_bytes);
 }
 
 static BreakRuntimeError app_trace_flow_discard(CoreApp *app, const CoreLevel *level) {
@@ -3420,6 +3435,8 @@ BreakRuntimeError core_app_run(const CoreAppConfig *config, int *out_exit_code) 
     if (result != BREAK_RUNTIME_OK) goto finished;
     result = app_trace(app, "COREAPPTRACE version=1 event=runtime_running\n");
     if (result != BREAK_RUNTIME_OK) goto finished;
+    result = app_trace_memory(app, "start");
+    if (result != BREAK_RUNTIME_OK) goto finished;
     app_diagnostics_publish(app);
 
     bool ended = false;
@@ -3618,7 +3635,9 @@ BreakRuntimeError core_app_run(const CoreAppConfig *config, int *out_exit_code) 
             " screenshots=%" PRIu64 "\n",
             app->gpu.frames_presented, app->gpu.screenshots_written);
     }
-    result = app_trace(app, "COREAPPTRACE version=1 event=runtime_stopped\n");
+    result = app_trace_memory(app, "stop");
+    if (result == BREAK_RUNTIME_OK)
+        result = app_trace(app, "COREAPPTRACE version=1 event=runtime_stopped\n");
     if (result != BREAK_RUNTIME_OK) {
         stage = "trace";
         goto finished;
