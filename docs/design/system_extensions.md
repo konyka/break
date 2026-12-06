@@ -231,7 +231,7 @@ PAL：`engine/src/platform/platform_dynamic.{h,c}`。管理器：`engine/src/sys
 ### core_app
 
 - `core_app_run` 在 `runtime_running` 之后、`runtime_stopped` 之前各写一行：`COREAPPTRACE version=1 event=memory stage=start|stop rss=<字节> peak=<字节> virtual=<字节>`；采样失败写 `event=memory stage=... result=unavailable`。只采样这两次，没有周期采样。
-- RSS 每次运行都不同，所以比较两次运行完整 trace 的测试（lifecycle 确定性、voice lane、network offline 与 `read_core_lines`、`test_core_app_runtime` 的 `level_user_core_trace`）改为去掉 `event=memory` 行后比较，其余行仍要求逐字节一致。
+- RSS 每次运行都不同，所以比较两次运行完整 trace 的测试（lifecycle 确定性、voice lane、network offline 与 `read_core_lines`、`test_core_app_runtime` 的 `level_user_core_trace`，以及只在网络构建中注册的 `test_core_app_network_identity_directory_remote`）改为去掉 `event=memory` 行后比较，其余行仍要求逐字节一致。
 
 ### 编辑器
 

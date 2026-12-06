@@ -41,7 +41,7 @@ bool platform_memory_query(PlatformMemoryInfo *out);
 
 ### 2.4 编辑器
 
-- 控制台命令 `mem`：输出三行：
+- 控制台命令 `mem`：输出两行：
   - `process rss <x> (peak <y>), virtual <z>`，查询失败时输出 `process memory unavailable` 并返回 `FAILED`；
   - `lua <x> in use`（Lua 控制台核心不可用时省略）。
 - 需要编辑器 Lua 控制台核心暴露运行时内存：在 `editor_lua.h` 增加 `usize break_editor_lua_memory_in_use(const BreakEditorLuaConsole *)`。

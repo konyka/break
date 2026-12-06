@@ -492,11 +492,11 @@ void editor_shell_log(BreakEditorShell *shell, const char *fmt, ...) {
     }
 }
 
-/* Empties the console ring and the console widget (console.clear). */
 struct BreakEditorLuaConsole *editor_shell_lua_core(BreakEditorShell *shell) {
     return shell != NULL ? editor_panel_lua_core(shell->lua_panel) : NULL;
 }
 
+/* Empties the console ring and the console widget (console.clear). */
 void editor_shell_console_clear(BreakEditorShell *shell) {
     if (shell == NULL) {
         return;
