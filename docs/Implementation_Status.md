@@ -1,9 +1,10 @@
 ## 系统事件分发器 break_system_event（2026-12-06）
 
-- **范围**：CrySystem 补齐的第 7 个子项目，对应 `SystemEventDispatcher` 与 `ESystemEvent`。设计 `docs/superpowers/specs/2026-12-06-system-events-design.md`，说明 `docs/design/system_extensions.md` 第 8 节，分支 `system-events`，未 merge。
+- **范围**：CrySystem 补齐的第 7 个子项目，对应 `SystemEventDispatcher` 与 `ESystemEvent`。设计 `docs/superpowers/specs/2026-12-06-system-events-design.md`，说明 `docs/design/system_extensions.md` 第 8 节，分支 `system-events`。
 - **行为**：`break_console` 新增 `break_system_event`：最多 32 个监听者、按注册顺序同步调用；分发时快照 id、调用前重新查找，回调中移除任意监听者安全，新注册的从下一次分发开始接收；嵌套最多 4 层；非法事件与超深嵌套计入 dropped。`core_app` 在场景 `level` 与 checkpoint `load` 前后发 `LEVEL_LOAD_START`/`LEVEL_LOAD_END`（b=1 成功、0 失败），每次销毁已提交的关卡（替换、`core_app_unload_level`、GPU 分支、回滚）前后发 `LEVEL_UNLOAD`/`LEVEL_POST_UNLOAD`，正常结束时在停止协调器前发 `SHUTDOWN`，结束时仍在的关卡由协调器停止销毁、事件在 `SHUTDOWN` 之后；日志监听者以 DEBUG 级别写 `system event: <名字> a=.. b=..`。trace 不变。
 - **验证**：先 RED 后 GREEN（桩实现下 `test_break_system_event` 11/11 失败 → 11/11；`test_core_app_target_contract` 的 `system_events_debug` 与 `system_events_rejected` 失败 → 通过）。**评审修复**：checkpoint `load` 原先只有旧关卡的卸载事件、没有新关卡的加载事件，现补上（新用例 `system_events_checkpoint` 在去掉补丁后失败）；新增 `system_events_rollback`；静态函数改名 `system_event_find`；头文件说明 id 用尽后 `add_listener` 返回 0；文档改正销毁点与 `SHUTDOWN` 的先后。
 - **边界**：`FOCUS_CHANGED`、`RESIZE`、`LANGUAGE_CHANGED` 暂无生产分发；不做跨线程投递（`runtime_bus` 负责）、优先级与过滤掩码。
+- **原生 CI**：run `47619829984` 25 success、3 skipped、0 failure；本机普通全量 548/548（4 个既有 SKIP），ASan+UBSan 单元测试无报告，zig `x86_64-windows-gnu -Werror` 编译通过。
 
 ## 硬件规格探测与质量预设（2026-12-06）
 

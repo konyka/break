@@ -33,7 +33,7 @@
 
 ## CrySystem 补齐小结（2026-12-06）
 
-对照 CryENGINE 3.1 `CrySystem` 的差距拆成 7 个子项目，各自经过设计、计划、TDD、独立评审、原生 CI 后合入 master（第 7 个合入前以 `docs/Implementation_Status.md` 的状态为准）：
+对照 CryENGINE 3.1 `CrySystem` 的差距拆成 7 个子项目，各自经过设计、计划、TDD、独立评审、原生 CI 后合入 master：
 
 | 子项目 | CrySystem 对应 | Break 交付 | 生产使用方 |
 |---|---|---|---|
