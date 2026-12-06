@@ -1193,6 +1193,7 @@ src/renderer/water.c
     src/renderer/sharpen.c
     src/renderer/motion_blur.c
     src/renderer/motion_history.c
+    src/renderer/spec_preset.c
     src/renderer/contact_shadow.c
     src/renderer/point_shadow.c
     src/renderer/sss.c
@@ -10097,6 +10098,14 @@ endif()
     target_include_directories(test_motion_history PRIVATE ${TEST_INCLUDE_DIRS})
     target_link_libraries(test_motion_history PRIVATE m)
     add_test(NAME test_motion_history COMMAND test_motion_history)
+
+    # Hardware spec level detection and quality preset table: pure CPU,
+    # compiles only spec_preset.c (RHIDeviceType comes from the rhi.h header).
+    add_executable(test_spec_preset tests/test_spec_preset.c src/renderer/spec_preset.c)
+    target_include_directories(test_spec_preset PRIVATE ${TEST_INCLUDE_DIRS})
+    target_link_libraries(test_spec_preset PRIVATE m)
+    add_test(NAME test_spec_preset COMMAND test_spec_preset)
+    set_tests_properties(test_spec_preset PROPERTIES LABELS "headless;renderer")
 
     # CPU thread count + system memory probes shared by task.c and the spec preset.
     add_executable(test_platform_cpu tests/test_platform_cpu.c src/platform/platform_cpu.c)
