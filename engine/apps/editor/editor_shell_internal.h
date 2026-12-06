@@ -22,6 +22,7 @@
  *
  * Threading: single-owner-thread convention, same as the shell/document. */
 
+#include <core/log.h>
 #include <rhi/rhi.h>
 #include "editor_panels.h"
 
@@ -43,6 +44,10 @@ void editor_shell_log(BreakEditorShell *shell, const char *fmt, ...);
 void editor_shell_refresh_all(BreakEditorShell *shell);
 /* Reset the shared console ring (console.clear command). */
 void editor_shell_console_clear(BreakEditorShell *shell);
+/* Level of the shell's LOG_* sink (log.console_level command). The setter
+ * returns false when routing is off (no sink registered). */
+bool editor_shell_set_log_console_level(BreakEditorShell *shell, LogLevel level);
+LogLevel editor_shell_log_console_level(const BreakEditorShell *shell);
 /* Re-points the scene-texture watcher at the document's RESOURCES chunk and
  * the current scene path. Call after anything that replaces the document or
  * changes where the scene lives (load, new, external reload, save-as). */

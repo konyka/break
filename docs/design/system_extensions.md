@@ -173,3 +173,43 @@ PAL：`engine/src/platform/platform_dynamic.{h,c}`。管理器：`engine/src/sys
 ### 不在范围
 
 `core_app` 运行中的终端控制台、远程控制台命令、CVar 组（规格预设）、把 `core_app` 全部 `--xxx` 参数迁成 CVar。后续子项目依次是日志 sink、计时器、内存统计、VFS 补强和规格预设。
+
+## 6. 日志 sink（2026-12-06）
+
+设计：`docs/superpowers/specs/2026-12-06-log-sinks-design.md`；计划：`docs/superpowers/plans/2026-12-06-log-sinks.md`。对应 CrySystem 的 `Log.cpp`（详细级别、日志文件、回调、输出到控制台）。
+
+### 核心（`engine/src/core/log.{h,c}`）
+
+- 最多 8 个 sink（`log_add_sink(fn, user, min_level)`），每个 sink 有自己的最低级别，与全局级别（只控制 stderr）相互独立。句柄带代际，注销后旧句柄失效。
+- 每条消息只格式化一次，送给 sink 的是不带颜色的 `LogRecord`（级别、源文件 basename、行号、消息、单调时钟微秒）。超过 1023 字节在 UTF-8 边界截断并以 `...` 结尾；stderr 仍输出完整消息。
+- 没有 sink 时 stderr 输出与之前逐字节相同。`log_set_stderr_enabled` 可以关闭 stderr。
+- 互斥用 C11 `atomic_flag` 自旋锁（与 `profiler.c` 相同），锁覆盖整次分发（包括 stderr），所有 sink 收到的顺序一致。等待者自旋 64 次后让出 CPU（POSIX `sched_yield`，Win32 `SwitchToThread`），持锁线程卡在 stderr 或 sink 里时不占满一个核。sink 必须快、不能阻塞，也不能拿其他线程可能在调用 `LOG_*` 时持有的锁。`log_remove_sink` 返回后，该 sink 的回调不会在任何线程上运行。`log.c` 没有新增链接依赖（无 pthread、无 libm；`sched_yield` 在 libc，`SwitchToThread` 在 kernel32），被约 93 个目标直接编入。
+- sink 回调里再写日志会被丢弃，计入 `log_dropped_reentrant()`；在回调里注销 sink 或关闭文件 sink 会被拒绝。目前没有信号处理函数调用 `LOG_*`。
+- 文件 sink：`log_file_sink_open(path, level)` / `_open_limited(path, level, max_bytes)`，追加写入，每行 `<秒>.<微秒> [LEVEL] file:line message`，不带颜色；每条 `fflush`，`FATAL` 后 `fsync`/`_commit`；上限计入文件里已有的字节，在文件将要超过上限前停止写记录，之后可能再写一行 `[log truncated at N bytes]`；打开时已达到上限的文件什么都不写（反复重开不会重复写截断行）；超长的一行在 UTF-8 边界截断；写失败只计数。
+- 测试：`test_log`（16 例），Linux 另有 `test_log_threads`（17 例，含 4 线程经同一起跑闸门各写 10 万条、逐线程顺序与回调不重叠检查；去掉分发锁时该例失败）。
+
+### core_app
+
+- CVar `log.level`（字符串，默认 `info`，启动锁定后用 `log_parse_level` 校验，非法值 `invalid log.level '<v>'` 退出 2，存为小写）与 `log.file`（字符串，`REQUIRE_RESTART`）。参数 `--log-level LEVEL`、`--log-file PATH` 与 `+log.level=`、`+log.file=` 按 argv 先后决定。`--log-level` 在出现处立即校验，所以 `--log-level loud +log.level=info` 也以 2 退出。
+- `--log-file` 的路径不受 CVar 127 字节字符串容量限制（保存在 CVar 之外）；`+log.file=` 的值受该容量限制。后面的 `+log.file` 会覆盖 `--log-file`；后面的 `+exec` 脚本若改了 `log.file`（与最后一次 `--log-file` 时记下的值不同）也会覆盖它。`--config` 在 argv 之前执行，所以它设置的 `log.file` 总被 `--log-file` 覆盖。
+- 文件打不开时输出 `could not open --log-file <path>` 并退出 2；sink 在所有退出路径上关闭。
+
+### 编辑器
+
+- 每个 shell 注册一个 sink（默认 INFO）。回调可能在任意线程运行，只在 `atomic_flag` 保护下把记录复制进 64 条暂存环（文件名最多 63 字节、消息最多 127 字节，都在 UTF-8 边界截断），不碰控件；满了丢弃最旧的一条并计数。
+- `break_editor_shell_tick` 最后一步（以及 `break_editor_shell_drain_log`）在 owner 线程把记录写进控制台环，格式 `[LEVEL] file:line message`；有丢弃时在这批之后写一行 `[log] dropped N line(s)`。
+- shell 销毁时第一步注销 sink；sink 表已满时 shell 正常工作但不路由日志，并在控制台写一行提示。
+- 控制台命令 `log.level [name]`（全局级别）与 `log.console_level [name]`（该 shell 的 sink 级别），无参数时打印当前值，未知名字返回 `INVALID`。
+- 现在会出现在编辑器控制台里的引擎日志主要是 `vfs.c` 的挂载 INFO 与 `editor_scene.c` 的侧车 WARN。
+- 测试：`test_editor_shell` 新增 9 例（共 210 例），包括跨线程用例与 sink 表已满的降级。
+
+### 证据
+
+- 本机 Linux：普通 Debug 全量 540/540（4 个既有 SKIP）；网络传输树 `test_editor_shell` 258/258、`test_core_app_target_contract` 通过；ASan+UBSan 下 `test_log`、`test_log_threads`、`test_editor_shell` 无报告；TSan 下 `test_log_threads` 无报告；`test_editor_shell` 的日志相关用例单独在 TSan 下无报告。完整 TSan `test_editor_shell` 在本机 Fedora 因既有 Lua `longjmp` 问题中止，由 Ubuntu CI lane 运行。
+- `zig cc` 交叉编译 `log.c`（Windows、macOS 两种架构、arm64、musl）、`core_app/main.c`、编辑器两个源文件通过（COMPILED）；Windows/macOS 运行 NOT RUN。
+
+- 原生 CI：一次性验证分支 `log-sinks-validation` 前两次 run（`47598156514`、`47602039934`）的 Windows 4 条 headless lane 失败：`test_log` 的 stderr 用例按 `\n` 逐字节比较，而 Windows 文本模式 stderr 写出 `\r\n`（第一次 run 中 `test_core_app_nested_contract` 的失败也随之出现）。测试改为比较前去掉 `\r` 后，run `47605658946` 为 **25 success、3 skipped、0 failure**。另外把长 `--log-file` 用例在 Windows 上限制在 MAX_PATH 之内。
+
+### 不在范围
+
+分频道过滤、日志轮转、远程日志上传、结构化 JSON 日志、改写现有 `LOG_*` 调用点。

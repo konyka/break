@@ -26,8 +26,13 @@ function(contract_skip reason)
 endfunction()
 
 function(expect_exit name expected)
+    set(working_directory_args)
+    if(DEFINED contract_working_directory)
+        set(working_directory_args WORKING_DIRECTORY "${contract_working_directory}")
+    endif()
     execute_process(
         COMMAND "${CORE_APP}" ${ARGN}
+        ${working_directory_args}
         RESULT_VARIABLE rc
         OUTPUT_VARIABLE out
         ERROR_VARIABLE err
@@ -545,9 +550,9 @@ file(WRITE "${console_scenario}"
 set(console_common --render=record --audio=record --fixed-step
     --assets "${engine_source_dir}/assets/core_app" --scenario "${console_scenario}")
 if(NETWORK_TRANSPORT)
-    set(console_cvar_count 3)
+    set(console_cvar_count 5)
 else()
-    set(console_cvar_count 2)
+    set(console_cvar_count 4)
 endif()
 
 function(expect_console_run name expected_ticks)
@@ -647,6 +652,162 @@ foreach(console_bad_trace u r b m)
         record_error("console argument failure reached core_app_run (${console_bad_trace}.trace)")
     endif()
 endforeach()
+
+# Log sinks (docs/superpowers/specs/2026-12-06-log-sinks-design.md §4.3). The one
+# record every short record run logs, in every build, is the vfs.c INFO mount line.
+if(NOT help_out MATCHES "--log-level LEVEL")
+    record_error("help does not list --log-level LEVEL: ${help_out}")
+endif()
+if(NOT help_out MATCHES "--log-file PATH")
+    record_error("help does not list --log-file PATH: ${help_out}")
+endif()
+set(log_work "${CONTRACT_BUILD_ROOT}/log")
+file(REMOVE_RECURSE "${log_work}")
+file(MAKE_DIRECTORY "${log_work}")
+set(log_file "${log_work}/run.log")
+# log.file is a string CVar (< 128 bytes), so the runs use a path relative to
+# log_work: nested contract roots are too deep for an absolute one.
+set(contract_working_directory "${log_work}")
+string(ASCII 27 log_escape)
+
+function(read_log_file name out_var)
+    set(${out_var} "" PARENT_SCOPE)
+    if(NOT EXISTS "${log_file}")
+        record_error("${name}: --log-file did not create ${log_file}")
+        return()
+    endif()
+    file(READ "${log_file}" text)
+    set(${out_var} "${text}" PARENT_SCOPE)
+endfunction()
+
+expect_exit(log_file_written 0 ${console_common} --trace "${log_work}/a.trace" +app.max_frames=2
+    --log-file run.log)
+read_log_file(log_file_written log_text)
+if(NOT log_text MATCHES "[0-9]+\\.[0-9][0-9][0-9][0-9][0-9][0-9] \\[INFO \\] vfs\\.c:[0-9]+ VFS: mounted")
+    record_error("log_file_written: no INFO record in ${log_file}: ${log_text}")
+endif()
+if(log_text MATCHES "${log_escape}")
+    record_error("log_file_written: color codes in the log file")
+endif()
+expect_exit(log_file_appends 0 ${console_common} --trace "${log_work}/a.trace" +app.max_frames=2
+    --log-file=run.log)
+read_log_file(log_file_appends log_text)
+string(REGEX MATCHALL "VFS: mounted" log_mounts "${log_text}")
+list(LENGTH log_mounts log_mount_count)
+if(NOT log_mount_count EQUAL 2)
+    record_error("log_file_appends: ${log_mount_count} mount records, want 2: ${log_text}")
+endif()
+
+file(REMOVE "${log_file}")
+expect_exit(log_level_warn 0 ${console_common} --trace "${log_work}/b.trace" +app.max_frames=2
+    --log-level WARN --log-file run.log)
+get_property(err GLOBAL PROPERTY CORE_APP_LAST_ERR)
+if(err MATCHES "\\[INFO \\]")
+    record_error("log_level_warn: INFO reached stderr: ${err}")
+endif()
+read_log_file(log_level_warn log_text)
+if(log_text MATCHES "\\[INFO \\]")
+    record_error("log_level_warn: INFO records were written: ${log_text}")
+endif()
+
+file(REMOVE "${log_file}")
+expect_exit(log_level_order 0 ${console_common} --trace "${log_work}/d.trace" +app.max_frames=2
+    --log-level error +log.level=info --log-file run.log)
+read_log_file(log_level_order log_text)
+if(NOT log_text MATCHES "\\[INFO \\]")
+    record_error("log_level_order: later +log.level=info did not win: ${log_text}")
+endif()
+file(REMOVE "${log_file}")
+expect_exit(log_level_order_flag 0 ${console_common} --trace "${log_work}/d.trace" +app.max_frames=2
+    +log.level=debug --log-level error +log.file run.log)
+read_log_file(log_level_order_flag log_text)
+if(log_text MATCHES "\\[INFO \\]")
+    record_error("log_level_order_flag: later --log-level error did not win: ${log_text}")
+endif()
+file(REMOVE "${log_file}")
+
+expect_exit(log_level_invalid 2 ${console_common} --trace "${log_work}/c.trace" +log.level=nope)
+expect_last_error(log_level_invalid "core_app: invalid log.level 'nope'\n")
+expect_exit(log_level_flag_invalid 2 --log-level loud)
+expect_last_error(log_level_flag_invalid "core_app: invalid log.level 'loud'\n")
+# --log-level is checked where it appears, not only after later overrides.
+expect_exit(log_level_flag_invalid_overridden 2 ${console_common} --trace "${log_work}/i.trace"
+    --log-level loud +log.level=info)
+expect_last_error(log_level_flag_invalid_overridden "core_app: invalid log.level 'loud'\n")
+expect_exit(log_level_missing 2 --log-level)
+expect_last_error(log_level_missing "--log-level requires a nonempty value")
+expect_exit(log_file_missing 2 --log-file=)
+expect_last_error(log_file_missing "--log-file requires a nonempty path")
+expect_exit(log_file_unwritable 2 ${console_common} --trace "${log_work}/e.trace"
+    --log-file missing-dir/x.log)
+expect_last_error(log_file_unwritable "could not open --log-file missing-dir/x\\.log\n")
+# --log-file is not limited by the 127-byte CVar string capacity. The name
+# is 150 bytes, but on Windows the full path must stay under MAX_PATH (260),
+# so the name shrinks to what the work directory leaves (still > 127 bytes
+# whenever that is possible, otherwise the case is skipped there).
+string(LENGTH "${log_work}/" log_work_length)
+set(log_long_length 150)
+if(CMAKE_HOST_WIN32)
+    math(EXPR log_long_length "259 - ${log_work_length} - 4")
+    if(log_long_length GREATER 150)
+        set(log_long_length 150)
+    endif()
+endif()
+if(log_long_length GREATER 127)
+    string(REPEAT "x" ${log_long_length} log_long_name)
+    file(REMOVE "${log_work}/${log_long_name}.log")
+    expect_exit(log_file_long_path 0 ${console_common} --trace "${log_work}/f.trace"
+        +app.max_frames=2 --log-file "${log_long_name}.log")
+    if(NOT EXISTS "${log_work}/${log_long_name}.log")
+        record_error("log_file_long_path: a ${log_long_length}-byte --log-file name was not written")
+    endif()
+    file(REMOVE "${log_work}/${log_long_name}.log")
+else()
+    message(STATUS "log_file_long_path: NOT RUN (work directory leaves only ${log_long_length} bytes under MAX_PATH)")
+endif()
+# +log.file after --log-file wins, and vice versa.
+file(REMOVE "${log_work}/first.log" "${log_work}/second.log")
+expect_exit(log_file_order_plus_wins 0 ${console_common} --trace "${log_work}/g.trace"
+    +app.max_frames=2 --log-file first.log +log.file=second.log)
+if(EXISTS "${log_work}/first.log" OR NOT EXISTS "${log_work}/second.log")
+    record_error("log_file_order_plus_wins: later +log.file did not win")
+endif()
+file(REMOVE "${log_work}/first.log" "${log_work}/second.log")
+expect_exit(log_file_order_flag_wins 0 ${console_common} --trace "${log_work}/h.trace"
+    +app.max_frames=2 +log.file=first.log --log-file second.log)
+if(EXISTS "${log_work}/first.log" OR NOT EXISTS "${log_work}/second.log")
+    record_error("log_file_order_flag_wins: later --log-file did not win")
+endif()
+file(REMOVE "${log_work}/first.log" "${log_work}/second.log")
+# A log.file set by +exec counts at its argv position too; --config runs
+# before argv, so a --log-file always beats it.
+file(WRITE "${log_work}/first.cfg" "log.file first.log\n")
+file(WRITE "${log_work}/second.cfg" "log.file second.log\n")
+expect_exit(log_file_order_exec_wins 0 ${console_common} --trace "${log_work}/j.trace"
+    +app.max_frames=2 --log-file first.log +exec "${log_work}/second.cfg")
+if(EXISTS "${log_work}/first.log" OR NOT EXISTS "${log_work}/second.log")
+    record_error("log_file_order_exec_wins: later +exec log.file did not win")
+endif()
+file(REMOVE "${log_work}/first.log" "${log_work}/second.log")
+expect_exit(log_file_order_flag_after_exec_wins 0 ${console_common} --trace "${log_work}/k.trace"
+    +app.max_frames=2 +exec "${log_work}/first.cfg" --log-file second.log)
+if(EXISTS "${log_work}/first.log" OR NOT EXISTS "${log_work}/second.log")
+    record_error("log_file_order_flag_after_exec_wins: later --log-file did not win")
+endif()
+file(REMOVE "${log_work}/first.log" "${log_work}/second.log")
+expect_exit(log_file_order_flag_beats_config 0 ${console_common} --trace "${log_work}/l.trace"
+    +app.max_frames=2 --log-file second.log --config "${log_work}/first.cfg")
+if(EXISTS "${log_work}/first.log" OR NOT EXISTS "${log_work}/second.log")
+    record_error("log_file_order_flag_beats_config: --config log.file beat --log-file")
+endif()
+file(REMOVE "${log_work}/first.log" "${log_work}/second.log"
+    "${log_work}/first.cfg" "${log_work}/second.cfg")
+foreach(log_bad_trace c e i)
+    if(EXISTS "${log_work}/${log_bad_trace}.trace")
+        record_error("log option failure reached core_app_run (${log_bad_trace}.trace)")
+    endif()
+endforeach()
+unset(contract_working_directory)
 
 if(NOT DEFINED NM OR "${NM}" STREQUAL "")
     contract_skip("NM was not provided")

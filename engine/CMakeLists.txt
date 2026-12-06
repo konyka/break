@@ -7700,7 +7700,8 @@ endif()
     # engine target carries PUBLIC (the test_editor_lua precedent).
     if(ENGINE_PLATFORM STREQUAL "linux")
         target_compile_definitions(test_editor_shell PRIVATE
-            ENGINE_PLATFORM_LINUX=1 _POSIX_C_SOURCE=199309L)
+            ENGINE_PLATFORM_LINUX=1 _POSIX_C_SOURCE=199309L
+            BREAK_EDITOR_SHELL_THREAD_TESTS=1)
     elseif(ENGINE_PLATFORM STREQUAL "windows")
         target_compile_definitions(test_editor_shell PRIVATE ENGINE_PLATFORM_WINDOWS=1)
     endif()
@@ -8554,6 +8555,19 @@ endif()
     endif()
     add_test(NAME test_platform_fs_write COMMAND test_platform_fs_write)
     set_tests_properties(test_platform_fs_write PROPERTIES LABELS "headless;platform")
+
+    add_executable(test_log tests/test_log.c src/core/log.c)
+    target_include_directories(test_log PRIVATE ${TEST_INCLUDE_DIRS})
+    add_test(NAME test_log COMMAND test_log)
+    set_tests_properties(test_log PROPERTIES LABELS "headless;core")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(test_log_threads tests/test_log.c src/core/log.c)
+        target_include_directories(test_log_threads PRIVATE ${TEST_INCLUDE_DIRS})
+        target_compile_definitions(test_log_threads PRIVATE LOG_TEST_THREADS=1)
+        target_link_libraries(test_log_threads PRIVATE Threads::Threads)
+        add_test(NAME test_log_threads COMMAND test_log_threads)
+        set_tests_properties(test_log_threads PROPERTIES LABELS "headless;core")
+    endif()
 
     add_executable(test_break_cvar tests/test_break_cvar.c
         src/platform/platform_fs.c)

@@ -24,6 +24,7 @@ void break_editor_shell_fail_diag_attach_for_test(void) {
 #endif
 
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,6 +38,7 @@ void break_editor_shell_fail_diag_attach_for_test(void) {
 #include <editor/editor_plugin_panels.h>
 #include <editor/editor_plugin_sections.h>
 
+#include <core/log.h>
 #include "platform/time.h"
 #include <runtime/runtime_bus.h>
 #include <runtime/runtime_mainloop.h>
@@ -61,6 +63,8 @@ void break_editor_shell_fail_diag_attach_for_test(void) {
 #define EDITOR_CONSOLE_CAPACITY 64u
 #define EDITOR_CONSOLE_LINE_BYTES 128u
 #define EDITOR_STATUS_BYTES 256u
+#define EDITOR_LOG_STAGE_CAPACITY 64u
+#define EDITOR_LOG_FILE_BYTES 64u
 #define EDITOR_ROW_CTX_POOL 64u
 #define EDITOR_FIELD_CTX_POOL \
     (BREAK_EDITOR_COMPONENT_REGISTRY_CAPACITY * 9u)
@@ -113,6 +117,15 @@ typedef struct {
     u32 panel;                 /* registry index at the last page rebuild */
     u32 input;
 } EditorPluginInputCtx;
+
+/* One LOG_* record copied by the sink callback (any thread) and moved into
+ * the console ring by break_editor_shell_drain_log (owner thread). */
+typedef struct {
+    LogLevel level;
+    int line;
+    char file[EDITOR_LOG_FILE_BYTES];        /* basename, cut on UTF-8 */
+    char message[EDITOR_CONSOLE_LINE_BYTES]; /* cut on UTF-8 */
+} EditorLogStagedRecord;
 
 typedef struct {
     my_list_adapter_t base;
@@ -271,6 +284,16 @@ struct BreakEditorShell {
     char console_text[EDITOR_CONSOLE_CAPACITY *
                           (EDITOR_CONSOLE_LINE_BYTES + 1u) +
                       1u];
+    /* LOG_* routing (break_editor_shell_drain_log): log_sink is 0 when the
+     * sink table was full. The stage ring is the only state the sink
+     * callback touches, always under log_stage_lock. */
+    LogSinkHandle log_sink;
+    LogLevel log_console_level;
+    atomic_flag log_stage_lock;
+    EditorLogStagedRecord log_stage[EDITOR_LOG_STAGE_CAPACITY];
+    u32 log_stage_head;
+    u32 log_stage_count;
+    u32 log_stage_dropped;
 
     char status_text[EDITOR_STATUS_BYTES];
     char note[EDITOR_CONSOLE_LINE_BYTES]; /* status-bar intent note */
@@ -480,6 +503,129 @@ void editor_shell_console_clear(BreakEditorShell *shell) {
     if (shell->console_area != NULL) {
         (void)my_text_area_set_text(shell->console_area, "");
     }
+}
+
+/* ---------------- LOG_* routing ---------------- */
+
+/* Copies src into dst (cap bytes, NUL included), cutting on a UTF-8 boundary
+ * when it does not fit. */
+static void shell_copy_utf8(char *dst, size_t cap, const char *src) {
+    size_t len = 0u;
+    while (len + 1u < cap && src[len] != '\0') {
+        len++;
+    }
+    memcpy(dst, src, len);
+    dst[len] = '\0';
+    if (src[len] != '\0') {
+        shell_trim_partial_utf8(dst, len);
+    }
+}
+
+static void shell_log_stage_lock(BreakEditorShell *shell) {
+    while (atomic_flag_test_and_set_explicit(&shell->log_stage_lock,
+                                             memory_order_acquire)) {
+    }
+}
+
+static void shell_log_stage_unlock(BreakEditorShell *shell) {
+    atomic_flag_clear_explicit(&shell->log_stage_lock, memory_order_release);
+}
+
+/* Sink callback: runs on whichever thread logged. Touches nothing but the
+ * stage ring (no widgets, no console ring, no allocation). */
+static void shell_log_sink(const LogRecord *record, void *user) {
+    BreakEditorShell *shell = (BreakEditorShell *)user;
+    EditorLogStagedRecord *slot;
+    shell_log_stage_lock(shell);
+    if (shell->log_stage_count == EDITOR_LOG_STAGE_CAPACITY) {
+        shell->log_stage_head =
+            (shell->log_stage_head + 1u) % EDITOR_LOG_STAGE_CAPACITY;
+        shell->log_stage_count--;
+        shell->log_stage_dropped++;
+    }
+    slot = &shell->log_stage[(shell->log_stage_head + shell->log_stage_count) %
+                             EDITOR_LOG_STAGE_CAPACITY];
+    slot->level = record->level;
+    slot->line = record->line;
+    shell_copy_utf8(slot->file, sizeof(slot->file),
+                    record->file != NULL ? record->file : "?");
+    shell_copy_utf8(slot->message, sizeof(slot->message),
+                    record->message != NULL ? record->message : "");
+    shell->log_stage_count++;
+    shell_log_stage_unlock(shell);
+}
+
+/* Registers the shell's sink; a full sink table leaves routing off and says
+ * so once in the console. */
+static void shell_log_attach(BreakEditorShell *shell) {
+    shell->log_sink = log_add_sink(shell_log_sink, shell, shell->log_console_level);
+    if (shell->log_sink == 0u) {
+        editor_shell_log(shell, "[log] console routing unavailable (sink table full)");
+    }
+}
+
+/* Once this returns no sink callback for the shell runs on any thread
+ * (log_remove_sink waits on the sink lock). */
+static void shell_log_detach(BreakEditorShell *shell) {
+    if (shell->log_sink != 0u) {
+        (void)log_remove_sink(shell->log_sink);
+        shell->log_sink = 0u;
+    }
+}
+
+void break_editor_shell_drain_log(BreakEditorShell *shell) {
+    EditorLogStagedRecord batch[EDITOR_LOG_STAGE_CAPACITY];
+    u32 count;
+    u32 dropped;
+    u32 i;
+    if (shell == NULL) {
+        return;
+    }
+    shell_log_stage_lock(shell);
+    count = shell->log_stage_count;
+    dropped = shell->log_stage_dropped;
+    for (i = 0u; i < count; i++) {
+        batch[i] = shell->log_stage[(shell->log_stage_head + i) %
+                                    EDITOR_LOG_STAGE_CAPACITY];
+    }
+    shell->log_stage_head = 0u;
+    shell->log_stage_count = 0u;
+    shell->log_stage_dropped = 0u;
+    shell_log_stage_unlock(shell);
+    for (i = 0u; i < count; i++) {
+        editor_shell_log(shell, "[%s] %s:%d %s", log_level_name(batch[i].level),
+                         batch[i].file, batch[i].line, batch[i].message);
+    }
+    /* after the batch: a full batch would push a leading note out of the
+     * 64-line console ring */
+    if (dropped > 0u) {
+        editor_shell_log(shell, "[log] dropped %u line(s)", (unsigned)dropped);
+    }
+}
+
+usize break_editor_shell_log_pending(const BreakEditorShell *shell) {
+    BreakEditorShell *mut = (BreakEditorShell *)shell;
+    usize count;
+    if (shell == NULL) {
+        return 0u;
+    }
+    shell_log_stage_lock(mut);
+    count = (usize)mut->log_stage_count;
+    shell_log_stage_unlock(mut);
+    return count;
+}
+
+bool editor_shell_set_log_console_level(BreakEditorShell *shell, LogLevel level) {
+    if (shell == NULL || shell->log_sink == 0u ||
+        !log_set_sink_level(shell->log_sink, level)) {
+        return false;
+    }
+    shell->log_console_level = level;
+    return true;
+}
+
+LogLevel editor_shell_log_console_level(const BreakEditorShell *shell) {
+    return shell != NULL ? shell->log_console_level : LOG_INFO;
 }
 
 static void shell_refresh_status(BreakEditorShell *shell) {
@@ -3257,6 +3403,10 @@ static BreakEditorShell *shell_create_common(my_window_t *win) {
     }
     /* shortcuts work before any widget is clicked */
     my_event_dispatcher_set_focus(&win->dispatcher, shell->root);
+    /* last: no failure path above has a sink to remove */
+    atomic_flag_clear_explicit(&shell->log_stage_lock, memory_order_relaxed);
+    shell->log_console_level = LOG_INFO;
+    shell_log_attach(shell);
     editor_shell_log(shell, break_editor_tr(BREAK_EDITOR_TR_LOG_READY));
     return shell;
 }
@@ -3457,10 +3607,14 @@ bool break_editor_shell_destroy(BreakEditorShell *shell) {
     if (shell == NULL) {
         return true;
     }
+    /* first: once the sink is removed no logging thread can reach the shell;
+     * the false (retry) returns below register it again */
+    shell_log_detach(shell);
     /* A timed-out shader worker retains pointers into the viewport. Stop it
      * before any other teardown; false leaves the complete shell intact. */
     if (shell->vp3d != NULL &&
         !break_editor_viewport3d_destroy(shell->vp3d)) {
+        shell_log_attach(shell);
         return false;
     }
     shell->vp3d = NULL;
@@ -3468,6 +3622,7 @@ bool break_editor_shell_destroy(BreakEditorShell *shell) {
      * textures on the borrowed device: stop them with the other owners */
     if (shell->scene_textures != NULL) {
         if (!break_editor_scene_textures_shutdown(shell->scene_textures)) {
+            shell_log_attach(shell);
             return false;
         }
         break_editor_scene_textures_destroy(shell->scene_textures);
@@ -4329,6 +4484,8 @@ void break_editor_shell_tick(BreakEditorShell *shell) {
     /* editor asset hot reload (DEFAULT OFF): external scene edits are staged
      * by Runtime Core workers and committed here, on the shell thread. */
     break_editor_hot_reload_tick(shell->hot_reload);
+    /* last, so records logged by this tick's work show the same frame */
+    break_editor_shell_drain_log(shell);
 }
 
 void break_editor_shell_set_hot_reload(BreakEditorShell *shell,
