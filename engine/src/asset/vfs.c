@@ -325,12 +325,18 @@ static bool vfs_rel_path_safe(const char *path) {
      * is absolute and "..\\foo" escapes the mount root via fopen. Match '\\'
      * everywhere '/' is matched (mirrors gltf_uri_safe in asset.c). */
     if (path[0] == '/' || path[0] == '\\') return false;
+    /* packer --list reads these paths back out of a pak, so the VFS accepts
+     * exactly what a pak name may hold: no backslash, no drive letter, and no
+     * empty, "." or ".." component. Anything else would be a path the packer
+     * refuses to pack after the run. */
+    if (strchr(path, '\\') || strchr(path, ':')) return false;
     const char *p = path;
     for (;;) {
-        if (p[0] == '.' && p[1] == '.' &&
-            (p[2] == '/' || p[2] == '\\' || p[2] == '\0'))
+        const char *slash = strchr(p, '/');
+        usize len = slash ? (usize)(slash - p) : strlen(p);
+        if (len == 0u || (len == 1u && p[0] == '.') ||
+            (len == 2u && p[0] == '.' && p[1] == '.'))
             return false;
-        const char *slash = strpbrk(p, "/\\");
         if (!slash) break;
         p = slash + 1;
     }

@@ -2241,8 +2241,14 @@ static BreakRuntimeError app_load_checkpoint(CoreApp *app, u32 tick) {
     u64 level_generation = app->next_generation;
     app_event(app, BREAK_SYSTEM_EVENT_LEVEL_LOAD_START, level_generation, 0u);
     bool loaded = false;
+    /* The checkpoint stage mounts the checkpoint directory as the level root,
+     * so its scene_N.bscn would otherwise be recorded as a level file. Loading
+     * is synchronous here, so pausing the log cannot drop a concurrent open;
+     * the access list only describes what the level root itself served. */
+    if (app->vfs_access) vfs_set_access_log(app->vfs, NULL, NULL);
     result = app_load_checkpoint_level(app, tick, asset_root, directory, &scene, &flow, &actors,
                                        &state, &loaded);
+    if (app->vfs_access) vfs_set_access_log(app->vfs, vfs_access_list_record, app->vfs_access);
     app_event(app, BREAK_SYSTEM_EVENT_LEVEL_LOAD_END, level_generation, loaded ? 1u : 0u);
     if (result != BREAK_RUNTIME_OK || !loaded) return result;
     app->level_asset_root = asset_root;
@@ -3798,6 +3804,10 @@ finished:
     }
     core_app_level_user_log_stream_close(&app->level_users_replay);
     if (app->vfs_access) {
+        /* An IO shutdown timeout leaves app->vfs alive with workers that can
+         * still report opens, so detach the callback before the list goes
+         * away; the VFS may outlive it. */
+        if (app->vfs) vfs_set_access_log(app->vfs, NULL, NULL);
         /* written after the VFS is gone: the list owns its own copy */
         if (!vfs_access_list_write(app->vfs_access, config->vfs_access_log_path))
             fprintf(stderr, "core_app: could not write --vfs-access-log %s\n",

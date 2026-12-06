@@ -642,6 +642,40 @@ expect_exit(vfs_access_log_unwritable 0 ${console_common} --trace "${access_trac
     +app.max_frames=3 --vfs-access-log "${console_work}/no-such-dir/access.txt")
 expect_last_error(vfs_access_log_unwritable "could not write --vfs-access-log ")
 
+# A checkpoint level mounts its own directory as the level root; its
+# scene_N.bscn belongs to the checkpoint, so the access list must hold only
+# the files the level asset root served.
+set(ckpt_access_scenario "${console_work}/access_ckpt.scenario")
+file(WRITE "${ckpt_access_scenario}"
+    "core-app-scenario 1\n"
+    "seed 1\n"
+    "fixed-dt-ns 16666667\n"
+    "1 level\n"
+    "3 save\n"
+    "4 load\n"
+    "6 quit\n")
+set(ckpt_access_log "${console_work}/access_ckpt.txt")
+file(REMOVE "${ckpt_access_log}")
+file(REMOVE_RECURSE "${console_work}/access_ckpt")
+expect_exit(vfs_access_log_checkpoint 0 --render=record --audio=record --fixed-step
+    --assets "${engine_source_dir}/assets/core_app" --scenario "${ckpt_access_scenario}"
+    --checkpoint "${console_work}/access_ckpt" --trace "${console_work}/access_ckpt.trace"
+    --vfs-access-log "${ckpt_access_log}")
+if(NOT EXISTS "${ckpt_access_log}")
+    record_error("vfs_access_log_checkpoint: no list written")
+else()
+    file(READ "${ckpt_access_log}" ckpt_access_text)
+    if(ckpt_access_text MATCHES "(^|\n)[0-9]+ [0-9]+ dir scene_")
+        record_error("vfs_access_log_checkpoint: checkpoint scene listed: ${ckpt_access_text}")
+    endif()
+    foreach(access_file level.bscn level.fg actors.sidecar)
+        if(NOT ckpt_access_text MATCHES "\n[1-9][0-9]* [0-9]+ dir ${access_file}\n")
+            record_error("vfs_access_log_checkpoint: ${access_file} not listed: ${ckpt_access_text}")
+        endif()
+    endforeach()
+endif()
+file(REMOVE_RECURSE "${console_work}/access_ckpt")
+
 # Process memory: one event=memory line right after runtime_running and one
 # right before runtime_stopped. Linux has a /proc backend, so its numbers are
 # required there; other hosts may report result=unavailable.

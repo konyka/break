@@ -67,6 +67,24 @@ static int check_path_len(int ret, size_t bufsize, const char *what) {
     return 1;
 }
 
+static int list_decimal(const char *text) {
+    if (!*text) return 0;
+    for (const char *c = text; *c; c++)
+        if (*c < '0' || *c > '9') return 0;
+    return 1;
+}
+
+/* "<opens> <size>" are decimal counts and the source is dir or pak; a line
+ * that says anything else is malformed even if a path follows it. */
+static int list_column_valid(const char *opens, const char *size, const char *source) {
+    static const char *const k_sources[] = {"dir", "pak"};
+    if (!opens || !size || !source) return 0;
+    if (!list_decimal(opens) || !list_decimal(size)) return 0;
+    for (u32 i = 0; i < 2u; i++)
+        if (strcmp(source, k_sources[i]) == 0) return 1;
+    return 0;
+}
+
 static int list_index(const char *rel_path) {
     for (u32 i = 0; i < g_list_count; i++) {
         if (strcmp(g_list_names[i], rel_path) == 0) return (int)i;
@@ -135,11 +153,15 @@ static int load_list(const char *path) {
             /* "<opens> <size> <dir|pak> <path>": the path is the 4th field and
              * may itself contain spaces. */
             char *field = line;
-            for (int k = 0; k < 3 && field; k++) {
-                field = strchr(field, ' ');
-                if (field) field++;
+            char *columns[3];
+            for (int k = 0; k < 3; k++) {
+                columns[k] = field;
+                field = field ? strchr(field, ' ') : NULL;
+                if (field) {
+                    *field++ = '\0';
+                }
             }
-            if (!field || !*field) {
+            if (!field || !*field || !list_column_valid(columns[0], columns[1], columns[2])) {
                 fprintf(stderr, "ERROR: --list: line %u: expected '<opens> <size> <dir|pak> <path>'\n",
                         line_number);
                 return 0;

@@ -390,6 +390,9 @@ foreach(bad_case
         "unsafe|break-vfs-access 1\n1 1 dir ../a.txt\n|unsafe"
         "absolute|break-vfs-access 1\n1 1 dir /etc/passwd\n|unsafe"
         "malformed|break-vfs-access 1\njust-a-path\n|line 2"
+        "bad_opens|break-vfs-access 1\nx 1 dir a.txt\n|line 2"
+        "bad_size|break-vfs-access 1\n1 1x dir a.txt\n|line 2"
+        "bad_source|break-vfs-access 1\n1 1 file a.txt\n|line 2"
         "header|a.txt\n|header"
         "duplicate|break-vfs-access 1\n1 1 dir a.txt\n2 2 dir a.txt\n|duplicate")
     string(REPLACE "|" ";" bad_parts "${bad_case}")

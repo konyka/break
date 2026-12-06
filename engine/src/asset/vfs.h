@@ -123,8 +123,10 @@ u32        vfs_crc_failures(const VFS *vfs);
  * vfs_open that succeeds, with the caller's relative path, where it was
  * found and its size, before vfs_open returns. Failed opens are not
  * reported. Async IO workers open concurrently, so calls are serialized
- * under the VFS lock; fn must not call vfs_open. NULL fn turns it off. Same
- * thread rules as vfs_mount_*: never concurrently with vfs_open. */
+ * under the VFS lock, which is not recursive: fn must not call vfs_open,
+ * vfs_note_access, vfs_read_all, vfs_crc_failures or any other VFS entry that
+ * takes that lock. NULL fn turns it off. Same thread rules as vfs_mount_*:
+ * never concurrently with vfs_open. */
 void vfs_set_access_log(VFS *vfs, VFSAccessFn fn, void *user);
 /* Reports a file the caller read without vfs_open (e.g. straight from the
  * mounted root) to the access log, under the same lock. No-op without a
