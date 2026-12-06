@@ -23,12 +23,16 @@ Break 现状：
 typedef enum VFSAccessSource { VFS_ACCESS_DIR = 0, VFS_ACCESS_PAK } VFSAccessSource;
 typedef void (*VFSAccessFn)(const char *path, VFSAccessSource source, usize size, void *user);
 
-/* NULL fn 关闭。与 vfs_mount_* 同一线程规则：不能与 vfs_open 并发调用。 */
+/* NULL fn 关闭。装、清、暂停都会取 pak_lock，因此可以与 vfs_open 并发调用，
+ * 并会等到正在执行的回调返回。 */
 void vfs_set_access_log(VFS *vfs, VFSAccessFn fn, void *user);
+/* 只暂停 vfs_open 的上报；vfs_note_access 照常。 */
+void vfs_set_access_log_paused(VFS *vfs, bool paused);
 ```
 
 - `vfs_open` 成功返回前调用回调，参数为调用方传入的相对路径、来源与文件大小。`vfs_read_all` 经由 `vfs_open`，所以也会记录。失败的打开（包括不存在、超出大小、CRC 不符）不记录。
-- 异步 IO worker 会并发调用 `vfs_open`，所以回调在 `pak_lock` 下串行执行。回调里不得再调用 `vfs_open`。
+- 异步 IO worker 会并发调用 `vfs_open`，所以回调在 `pak_lock` 下串行执行。`pak_lock` 不可重入：回调里不得再调用 `vfs_open`、`vfs_note_access`、`vfs_read_all`、`vfs_crc_failures`、`vfs_set_access_log` 或 `vfs_set_access_log_paused`。
+- 后续修订（实现阶段加入，见 `docs/design/system_extensions.md` 第 11 节）：回调多带一个 `mount` 参数；新增 `vfs_set_access_log_paused`，供 `core_app` 在同步的检查点 stage 期间排除检查点自己的 `scene_N.bscn`，同时保留该 stage 直读的 lua/动画文件。
 
 ### 2.2 访问清单（`engine/src/asset/vfs_access_list.{h,c}`，编进 `engine`）
 
