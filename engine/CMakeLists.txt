@@ -1145,6 +1145,7 @@ add_library(engine STATIC
     src/platform/platform_text.c
     src/platform/platform_fs.c
     src/platform/platform_memory.c
+    src/platform/platform_cpu.c
     src/platform/time.c
     src/platform/filewatch.c
     src/platform/filewatch_backend.c
@@ -1192,6 +1193,7 @@ src/renderer/water.c
     src/renderer/sharpen.c
     src/renderer/motion_blur.c
     src/renderer/motion_history.c
+    src/renderer/spec_preset.c
     src/renderer/contact_shadow.c
     src/renderer/point_shadow.c
     src/renderer/sss.c
@@ -5572,7 +5574,7 @@ endif()
     add_test(NAME test_shadow COMMAND test_shadow)
 
     # test_task: needs task.c + log.c
-    add_executable(test_task_frame tests/test_task_frame.c src/task/task_frame.c src/task/task.c src/core/log.c)
+    add_executable(test_task_frame tests/test_task_frame.c src/task/task_frame.c src/task/task.c src/platform/platform_cpu.c src/core/log.c)
     target_include_directories(test_task_frame PRIVATE ${TEST_INCLUDE_DIRS})
     if(ENGINE_PLATFORM STREQUAL "linux")
         target_compile_definitions(test_task_frame PRIVATE ENGINE_PLATFORM_LINUX=1 _POSIX_C_SOURCE=199309L)
@@ -5588,7 +5590,7 @@ endif()
     endif()
     add_test(NAME test_task_frame COMMAND test_task_frame)
 
-    add_executable(test_task tests/test_task.c src/task/task.c src/core/log.c)
+    add_executable(test_task tests/test_task.c src/task/task.c src/platform/platform_cpu.c src/core/log.c)
     target_include_directories(test_task PRIVATE ${TEST_INCLUDE_DIRS})
     if(ENGINE_PLATFORM STREQUAL "linux")
         target_compile_definitions(test_task PRIVATE ENGINE_PLATFORM_LINUX=1 _POSIX_C_SOURCE=199309L)
@@ -5602,7 +5604,7 @@ endif()
     endif()
     add_test(NAME test_task COMMAND test_task)
 
-    add_executable(test_task_trace tests/test_task_trace.c src/task/task.c src/core/log.c)
+    add_executable(test_task_trace tests/test_task_trace.c src/task/task.c src/platform/platform_cpu.c src/core/log.c)
     target_include_directories(test_task_trace PRIVATE ${TEST_INCLUDE_DIRS})
     if(ENGINE_PLATFORM STREQUAL "linux")
         target_compile_definitions(test_task_trace PRIVATE ENGINE_PLATFORM_LINUX=1 _POSIX_C_SOURCE=199309L)
@@ -5618,7 +5620,7 @@ endif()
     endif()
     add_test(NAME test_task_trace COMMAND test_task_trace)
 
-    add_executable(test_task_steal tests/test_task_steal.c src/task/task.c src/core/log.c)
+    add_executable(test_task_steal tests/test_task_steal.c src/task/task.c src/platform/platform_cpu.c src/core/log.c)
     target_include_directories(test_task_steal PRIVATE ${TEST_INCLUDE_DIRS})
     if(ENGINE_PLATFORM STREQUAL "linux")
         target_compile_definitions(test_task_steal PRIVATE ENGINE_PLATFORM_LINUX=1 _POSIX_C_SOURCE=199309L)
@@ -5635,7 +5637,7 @@ endif()
     add_test(NAME test_task_steal COMMAND test_task_steal)
 
     # test_task_singleton: validates the documented process-wide TaskSystem ownership.
-    add_executable(test_task_singleton tests/test_task_singleton.c src/task/task.c src/core/log.c)
+    add_executable(test_task_singleton tests/test_task_singleton.c src/task/task.c src/platform/platform_cpu.c src/core/log.c)
     target_include_directories(test_task_singleton PRIVATE ${TEST_INCLUDE_DIRS})
     if(ENGINE_PLATFORM STREQUAL "linux")
         target_compile_definitions(test_task_singleton PRIVATE ENGINE_PLATFORM_LINUX=1 _POSIX_C_SOURCE=199309L)
@@ -7082,7 +7084,7 @@ endif()
     set_tests_properties(test_soft_body PROPERTIES LABELS "headless;physics")
 
     add_executable(test_world_stream_job tests/test_world_stream_job.c
-        src/renderer/world_stream_job.c src/renderer/world_stream.c src/task/task.c src/core/log.c)
+        src/renderer/world_stream_job.c src/renderer/world_stream.c src/task/task.c src/platform/platform_cpu.c src/core/log.c)
     target_include_directories(test_world_stream_job PRIVATE ${TEST_INCLUDE_DIRS})
     if(ENGINE_PLATFORM STREQUAL "linux")
         target_compile_definitions(test_world_stream_job PRIVATE ENGINE_PLATFORM_LINUX=1 _POSIX_C_SOURCE=199309L)
@@ -7812,7 +7814,7 @@ endif()
         LABELS "headless;runtime_core;framework")
 
     add_executable(test_runtime_facade tests/test_runtime_facade.c
-        src/task/task.c src/core/log.c src/core/profiler.c src/platform/time.c)
+        src/task/task.c src/platform/platform_cpu.c src/core/log.c src/core/profiler.c src/platform/time.c)
     target_include_directories(test_runtime_facade PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src ${TEST_INCLUDE_DIRS})
     target_compile_definitions(test_runtime_facade PRIVATE BREAK_RUNTIME_TESTING=1)
@@ -7998,7 +8000,7 @@ endif()
 
     # test_ecs_system: needs ecs.c + ecs_system.c + task.c + log.c
     add_executable(test_ecs_system tests/test_ecs_system.c
-        src/ecs/ecs.c src/ecs/ecs_system.c src/task/task.c src/core/log.c)
+        src/ecs/ecs.c src/ecs/ecs_system.c src/task/task.c src/platform/platform_cpu.c src/core/log.c)
     target_include_directories(test_ecs_system PRIVATE ${TEST_INCLUDE_DIRS})
     if(ENGINE_PLATFORM STREQUAL "linux")
         target_compile_definitions(test_ecs_system PRIVATE ENGINE_PLATFORM_LINUX=1 _POSIX_C_SOURCE=199309L)
@@ -8482,7 +8484,7 @@ endif()
        OR ENGINE_PLATFORM STREQUAL "qnx")
         add_executable(test_qnx_perf_smoke tests/test_qnx_perf_smoke.c
             src/network/network.c src/platform/time.c src/network/net_loop_poll.c
-            src/task/task.c src/core/log.c)
+            src/task/task.c src/platform/platform_cpu.c src/core/log.c)
         target_include_directories(test_qnx_perf_smoke PRIVATE
             ${TEST_INCLUDE_DIRS} ${CMAKE_CURRENT_SOURCE_DIR}/src/myui)
         target_compile_definitions(test_qnx_perf_smoke PRIVATE
@@ -9272,7 +9274,7 @@ endif()
     add_test(NAME test_physics_replay COMMAND test_physics_replay)
     set_tests_properties(test_physics_replay PROPERTIES LABELS "headless;physics")
     add_executable(test_physics_parallel tests/test_physics_parallel.c src/physics/physics_task.c
-        src/physics/physics.c src/physics/bvh.c src/math/math.c src/task/task.c src/core/log.c)
+        src/physics/physics.c src/physics/bvh.c src/math/math.c src/task/task.c src/platform/platform_cpu.c src/core/log.c)
     target_include_directories(test_physics_parallel PRIVATE ${TEST_INCLUDE_DIRS})
     if(ENGINE_PLATFORM STREQUAL "linux")
         target_compile_definitions(test_physics_parallel PRIVATE ENGINE_PLATFORM_LINUX=1 _POSIX_C_SOURCE=199309L)
@@ -10107,6 +10109,31 @@ endif()
     target_include_directories(test_motion_history PRIVATE ${TEST_INCLUDE_DIRS})
     target_link_libraries(test_motion_history PRIVATE m)
     add_test(NAME test_motion_history COMMAND test_motion_history)
+
+    # Hardware spec level detection and quality preset table: pure CPU,
+    # compiles only spec_preset.c (RHIDeviceType comes from the rhi.h header).
+    add_executable(test_spec_preset tests/test_spec_preset.c src/renderer/spec_preset.c)
+    target_include_directories(test_spec_preset PRIVATE ${TEST_INCLUDE_DIRS})
+    target_link_libraries(test_spec_preset PRIVATE m)
+    add_test(NAME test_spec_preset COMMAND test_spec_preset)
+    set_tests_properties(test_spec_preset PROPERTIES LABELS "headless;renderer")
+
+    # CPU thread count + system memory probes shared by task.c and the spec preset.
+    add_executable(test_platform_cpu tests/test_platform_cpu.c src/platform/platform_cpu.c)
+    target_include_directories(test_platform_cpu PRIVATE ${TEST_INCLUDE_DIRS})
+    if(ENGINE_PLATFORM STREQUAL "windows")
+        target_compile_definitions(test_platform_cpu PRIVATE ENGINE_PLATFORM_WINDOWS=1)
+    endif()
+    target_link_libraries(test_platform_cpu PRIVATE m)
+    add_test(NAME test_platform_cpu COMMAND test_platform_cpu)
+    set_tests_properties(test_platform_cpu PROPERTIES LABELS "headless;platform")
+
+    add_test(NAME test_main_spec_preset_contract
+        COMMAND ${CMAKE_COMMAND}
+            -DENGINE_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_main_spec_preset_contract.cmake)
+    set_tests_properties(test_main_spec_preset_contract PROPERTIES
+        LABELS "headless;renderer;platform_contract")
 
     # test_terrain: CPU-side terrain height sampling/modify/erode
     add_executable(test_terrain tests/test_terrain.c

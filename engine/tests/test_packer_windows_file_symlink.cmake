@@ -12,7 +12,19 @@ file(CREATE_LINK "${WORK}/src/real.bin" "${WORK}/src/file_link"
      SYMBOLIC RESULT file_link_rc)
 if(NOT file_link_rc STREQUAL "0")
     string(TOLOWER "${file_link_rc}" link_error)
-    if(link_error MATCHES "a required privilege is not held" OR
+    # CMake returns the localized system message, so the English text and the
+    # error code are not reliable. Privilege names are never localized: a
+    # token without SeCreateSymbolicLinkPrivilege (and no Developer Mode, or
+    # the link above would have succeeded) cannot create the link.
+    set(privilege_missing FALSE)
+    execute_process(COMMAND "$ENV{SystemRoot}/System32/whoami.exe" /priv
+                    RESULT_VARIABLE whoami_rc OUTPUT_VARIABLE whoami_out
+                    ERROR_QUIET)
+    if(whoami_rc EQUAL 0 AND NOT whoami_out MATCHES "SeCreateSymbolicLinkPrivilege")
+        set(privilege_missing TRUE)
+    endif()
+    if(privilege_missing OR
+       link_error MATCHES "a required privilege is not held" OR
        link_error MATCHES "privilege" OR
        link_error MATCHES "(^|[^0-9])1314([^0-9]|$)")
         set(skip_token "PACKER_WINDOWS_FILE_SYMLINK_PRIVILEGE_SKIP")
