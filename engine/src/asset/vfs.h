@@ -119,7 +119,7 @@ u32        vfs_pak_rejected_entries(const VFS *vfs, VFSMountId id);
  * check. 0 for NULL. */
 u32        vfs_crc_failures(const VFS *vfs);
 
-/* Access log (CryPak RecordFileOpen equivalent): fn runs once for every
+/* Access log (the reference engine's file-open recording): fn runs once for every
  * vfs_open that succeeds, with the caller's relative path, where it was
  * found and its size, before vfs_open returns. Failed opens are not
  * reported. Async IO workers open concurrently, so calls are serialized
