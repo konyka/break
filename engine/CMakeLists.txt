@@ -3130,7 +3130,7 @@ if(ENGINE_BUILD_TESTS)
     set(_pak_tools_fault_args "")
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang"
        AND NOT CMAKE_CROSSCOMPILING)
-        # Test-only copies of the tools with readdir/stat fault injection;
+        # Test-only copies of the tools with readdir/stat/fread fault injection;
         # the production packer and verify_pak stay unwrapped.
         foreach(_pak_tool packer verify_pak)
             get_target_property(_pak_tool_sources ${_pak_tool} SOURCES)
@@ -3144,9 +3144,12 @@ if(ENGINE_BUILD_TESTS)
                         PROPERTY ${_pak_tool_property} ${_pak_tool_value})
                 endif()
             endforeach()
+            # Fortified fread calls __fread_chk, which --wrap=fread misses.
+            target_compile_options(${_pak_tool}_fault_test PRIVATE -U_FORTIFY_SOURCE)
             target_link_options(${_pak_tool}_fault_test PRIVATE
                 "-Wl,--wrap=readdir" "-Wl,--wrap=readdir64"
-                "-Wl,--wrap=stat" "-Wl,--wrap=stat64")
+                "-Wl,--wrap=stat" "-Wl,--wrap=stat64"
+                "-Wl,--wrap=fopen" "-Wl,--wrap=fopen64" "-Wl,--wrap=fread")
         endforeach()
         set(_pak_tools_fault_args
             -DPACKER_FAULT=$<TARGET_FILE:packer_fault_test>

@@ -158,12 +158,13 @@ static void scan_dir(const char *base_dir, const char *rel_prefix) {
     pak_tree_walk(base_dir, rel_prefix, scan_file, scan_error, NULL);
 }
 
-/* Streams a file's bytes either into the atomic output writer (out != NULL)
- * or through the CRC-32 (crc != NULL). The header and entry table precede the
+/* Streams a file's bytes into the atomic output writer (out != NULL) and/or
+ * through the CRC-32 (crc != NULL). The header and entry table precede the
  * data, so main runs a checksum pass over every input before the output is
- * opened; a read failure there leaves an existing pak untouched. Exactly
- * `size` bytes are consumed, as recorded when the file was scanned.
- * On Windows, uses memory-mapped I/O for zero-copy. */
+ * opened; a read failure there leaves an existing pak untouched. The write
+ * pass recomputes the CRC so main can refuse an input that changed in
+ * between. Exactly `size` bytes are consumed, as recorded when the file was
+ * scanned. On Windows, uses memory-mapped I/O for zero-copy. */
 static int stream_file_data(const char *path, u32 size, PlatformAtomicWriter *out,
                             u32 *crc) {
     if (size == 0) return 1; /* nothing to write for empty files */
@@ -357,9 +358,18 @@ int main(int argc, char **argv) {
     }
 
     for (u32 i = 0; i < g_entry_count; i++) {
-        if (!stream_file_data(g_paths[i], g_entries[i].size, out, NULL)) {
+        u32 crc = 0u;
+        if (!stream_file_data(g_paths[i], g_entries[i].size, out, &crc)) {
             platform_atomic_writer_abort(out);
             report_atomic_diagnostic(&diagnostic);
+            return 1;
+        }
+        /* The entry table already holds the checksum-pass CRC; bytes that
+         * differ now would make a pak that fails its own check. */
+        if (crc != g_entries[i].crc32) {
+            fprintf(stderr, "ERROR: input changed during packing: %s\n", g_paths[i]);
+            fprintf(stderr, "ERROR: aborting; previous target unchanged\n");
+            platform_atomic_writer_abort(out);
             return 1;
         }
     }

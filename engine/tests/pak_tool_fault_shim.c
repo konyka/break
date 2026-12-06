@@ -1,12 +1,17 @@
 /* Link-time fault injection for the packer/verify_pak test builds. Linked
- * with -Wl,--wrap= for readdir, readdir64, stat and stat64 into dedicated
- * copies of the tools (the 64 names are used under _FILE_OFFSET_BITS=64);
- * the production executables never contain it. Faults are armed through the
- * environment and each injection prints a marker so a test can prove that
- * the fault actually happened:
+ * with -Wl,--wrap= for readdir, readdir64, stat, stat64, fopen, fopen64 and
+ * fread into dedicated copies of the tools (the 64 names are used under
+ * _FILE_OFFSET_BITS=64; the copies are built without _FORTIFY_SOURCE so
+ * fread is not redirected to __fread_chk); the production executables never
+ * contain it. Faults are armed through the environment and each injection
+ * prints a marker so a test can prove that the fault actually happened:
  *   PAK_TOOL_FAULT_READDIR=1          first readdir fails with EIO.
  *   PAK_TOOL_FAULT_STAT_PATH=<path>   stat on <path> fails with EIO on call
- *   PAK_TOOL_FAULT_STAT_CALL=<n>      number n (1-based, default 1). */
+ *   PAK_TOOL_FAULT_STAT_CALL=<n>      number n (1-based, default 1).
+ *   PAK_TOOL_FAULT_CHANGE_PATH=<path> the first fread from the second fopen
+ *                                     of <path> returns its first byte XOR
+ *                                     0x01, as if the file changed between
+ *                                     the packer's checksum and write passes. */
 #define _DEFAULT_SOURCE
 #define _LARGEFILE64_SOURCE
 
@@ -21,9 +26,14 @@ struct dirent *__real_readdir(DIR *dir);
 struct dirent64 *__real_readdir64(DIR *dir);
 int __real_stat(const char *path, struct stat *st);
 int __real_stat64(const char *path, struct stat64 *st);
+FILE *__real_fopen(const char *path, const char *mode);
+FILE *__real_fopen64(const char *path, const char *mode);
+size_t __real_fread(void *buf, size_t size, size_t n, FILE *fp);
 
 static int g_readdir_pending = -1;
 static int g_stat_matches;
+static int g_change_opens;
+static FILE *g_change_fp;
 
 static int inject_readdir_fault(void) {
     if (g_readdir_pending < 0) g_readdir_pending = getenv("PAK_TOOL_FAULT_READDIR") != NULL;
@@ -59,4 +69,29 @@ int __wrap_stat(const char *path, struct stat *st) {
 
 int __wrap_stat64(const char *path, struct stat64 *st) {
     return inject_stat_fault(path) ? -1 : __real_stat64(path, st);
+}
+
+static FILE *track_change_open(const char *path, FILE *fp) {
+    const char *target = getenv("PAK_TOOL_FAULT_CHANGE_PATH");
+    if (fp && target && path && strcmp(path, target) == 0 && ++g_change_opens == 2)
+        g_change_fp = fp;
+    return fp;
+}
+
+FILE *__wrap_fopen(const char *path, const char *mode) {
+    return track_change_open(path, __real_fopen(path, mode));
+}
+
+FILE *__wrap_fopen64(const char *path, const char *mode) {
+    return track_change_open(path, __real_fopen64(path, mode));
+}
+
+size_t __wrap_fread(void *buf, size_t size, size_t n, FILE *fp) {
+    size_t got = __real_fread(buf, size, n, fp);
+    if (fp && fp == g_change_fp && got > 0 && size > 0) {
+        g_change_fp = NULL;
+        ((unsigned char *)buf)[0] ^= 0x01u;
+        fputs("PAK_TOOL_FAULT_INJECTED change\n", stderr);
+    }
+    return got;
 }
