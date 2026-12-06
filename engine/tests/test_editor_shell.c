@@ -8153,6 +8153,71 @@ TEST(console_panel_scene_save_command_reports_like_ctrl_s)
     break_editor_shell_destroy(shell);
 }
 
+TEST(console_panel_mem_reports_process_and_lua_memory)
+{
+    BreakEditorShell *shell = break_editor_shell_create_for_test();
+    my_widget_t *edit;
+    const char *text;
+    const char *process;
+    const char *lua;
+    ASSERT_NOT_NULL(shell);
+    edit = find(shell, "editor-console-edit");
+    ASSERT_NOT_NULL(edit);
+    ASSERT_EQ(my_edit_set_text(edit, "mem"), MY_RET_OK);
+    emit_activate(edit);
+    text = break_editor_shell_console_text(shell);
+    ASSERT_TRUE(strstr(text, "> mem\n") != NULL);
+    ASSERT_TRUE(strstr(text, "unknown command") == NULL);
+    process = strstr(text, "\nprocess ");
+    ASSERT_NOT_NULL(process);
+#if defined(__linux__) || defined(_WIN32) || defined(__APPLE__)
+    ASSERT_TRUE(strncmp(process, "\nprocess rss ", 13u) == 0);
+    ASSERT_TRUE(strstr(process, " (peak ") != NULL);
+    ASSERT_TRUE(strstr(process, "), virtual ") != NULL);
+    ASSERT_EQ(break_console_execute(break_editor_shell_console(shell), "mem"),
+              BREAK_CONSOLE_OK);
+#endif
+    lua = strstr(text, "\nlua ");
+    ASSERT_NOT_NULL(lua);
+    ASSERT_TRUE(lua > process);
+    ASSERT_TRUE(strstr(lua, " in use\n") != NULL);
+    ASSERT_TRUE(console_lines_valid_utf8(text));
+    /* the lines follow the editor language */
+    ASSERT_TRUE(break_editor_shell_set_language(shell, BREAK_EDITOR_LANG_ZH_CN));
+    editor_shell_console_clear(shell);
+    (void)break_console_execute(break_editor_shell_console(shell), "mem");
+    text = break_editor_shell_console_text(shell);
+#if defined(__linux__) || defined(_WIN32) || defined(__APPLE__)
+    ASSERT_TRUE(strstr(text, "\xe8\xbf\x9b\xe7\xa8\x8b") != NULL); /* 进程 */
+    ASSERT_TRUE(strstr(text, "process rss ") == NULL);
+#endif
+    ASSERT_TRUE(strstr(text, "lua \xe4\xbd\xbf\xe7\x94\xa8\xe4\xb8\xad ") != NULL); /* 使用中 */
+    ASSERT_TRUE(console_lines_valid_utf8(text));
+    ASSERT_TRUE(break_editor_shell_set_language(shell, BREAK_EDITOR_LANG_EN_US));
+    break_editor_shell_destroy(shell);
+}
+
+TEST(console_panel_mem_without_lua_core_prints_only_the_process_line)
+{
+    BreakEditorShell *shell;
+    const char *text;
+    break_editor_shell_fail_lua_core_for_test();
+    shell = break_editor_shell_create_for_test();
+    ASSERT_NOT_NULL(shell);
+    ASSERT_NOT_NULL(break_editor_shell_console(shell));
+    (void)break_console_execute(break_editor_shell_console(shell), "mem");
+    text = break_editor_shell_console_text(shell);
+    ASSERT_TRUE(strstr(text, "process ") != NULL);
+    ASSERT_TRUE(strstr(text, "lua ") == NULL);
+    break_editor_shell_destroy(shell);
+    /* the hook is one-shot: the next shell has a Lua core again */
+    shell = break_editor_shell_create_for_test();
+    ASSERT_NOT_NULL(shell);
+    (void)break_console_execute(break_editor_shell_console(shell), "mem");
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "lua ") != NULL);
+    break_editor_shell_destroy(shell);
+}
+
 TEST(console_panel_sits_under_the_console_log)
 {
     BreakEditorShell *shell = break_editor_shell_create_for_test();
@@ -15965,6 +16030,8 @@ TEST_MAIN_BEGIN()
 #ifdef BREAK_EDITOR_SHELL_THREAD_TESTS
     RUN_TEST(log_from_another_thread_reaches_console_after_drain);
 #endif
+    RUN_TEST(console_panel_mem_reports_process_and_lua_memory);
+    RUN_TEST(console_panel_mem_without_lua_core_prints_only_the_process_line);
     RUN_TEST(console_panel_sits_under_the_console_log);
     RUN_TEST(profiler_panel_populates_rows_after_pumped_frame);
     RUN_TEST(phase3_layout_assets_lua_profiler_panels_present);

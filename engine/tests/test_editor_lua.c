@@ -261,6 +261,20 @@ TEST(eval_memory_budget_bounds_allocation_storm) {
     fixture_close(&f);
 }
 
+TEST(memory_in_use_reports_the_console_vms) {
+    Fixture f;
+    usize in_use;
+    ASSERT_EQ(break_editor_lua_memory_in_use(NULL), 0u);
+    ASSERT_TRUE(fixture_open(&f));
+    /* both console VMs (eval + probe) are live after create */
+    in_use = break_editor_lua_memory_in_use(f.console);
+    ASSERT_TRUE(in_use > 0u);
+    ASSERT_TRUE(in_use <= 2u * BREAK_EDITOR_LUA_MEMORY_BUDGET);
+    ASSERT_TRUE(break_editor_lua_eval(f.console, "1+1"));
+    ASSERT_TRUE(break_editor_lua_memory_in_use(f.console) > 0u);
+    fixture_close(&f);
+}
+
 TEST(eval_budget_trip_console_survives) {
     Fixture f;
     ASSERT_TRUE(fixture_open(&f));
@@ -1271,6 +1285,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(eval_runtime_error_line_adjusted);
     RUN_TEST(eval_budget_trip_console_survives);
     RUN_TEST(eval_memory_budget_bounds_allocation_storm);
+    RUN_TEST(memory_in_use_reports_the_console_vms);
     RUN_TEST(spawn_record_creates_entity_undoable);
     RUN_TEST(spawn_multi_record_fifo);
     RUN_TEST(set_record_number_string_bool_undoable);

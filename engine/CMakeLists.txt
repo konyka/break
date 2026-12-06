@@ -1144,6 +1144,7 @@ add_library(engine STATIC
     src/platform/platform_vk_surface.c
     src/platform/platform_text.c
     src/platform/platform_fs.c
+    src/platform/platform_memory.c
     src/platform/time.c
     src/platform/filewatch.c
     src/platform/filewatch_backend.c
@@ -3668,6 +3669,13 @@ if(ENGINE_BUILD_TESTS)
         src/platform/platform_config.c)
     target_include_directories(test_platform_config PRIVATE ${TEST_INCLUDE_DIRS})
     add_test(NAME test_platform_config COMMAND test_platform_config)
+
+    add_executable(test_platform_memory tests/test_platform_memory.c
+        src/platform/platform_memory.c)
+    target_include_directories(test_platform_memory PRIVATE ${TEST_INCLUDE_DIRS})
+    target_compile_definitions(test_platform_memory PRIVATE BREAK_PLATFORM_MEMORY_TESTING=1)
+    add_test(NAME test_platform_memory COMMAND test_platform_memory)
+    set_tests_properties(test_platform_memory PROPERTIES LABELS "headless;platform" TIMEOUT 60)
 
     foreach(_mobile_name IN ITEMS IOS ANDROID HARMONYOS QNX)
         string(TOLOWER "${_mobile_name}" _mobile_lower)
@@ -7684,7 +7692,7 @@ endif()
         apps/editor/editor_panel_flow.c apps/editor/editor_panel_profiler.c apps/editor/editor_panel_audio.c apps/editor/editor_audio_preview.c
         apps/editor/editor_remote.c apps/editor/editor_panel_network.c
         apps/editor/editor_panel_render.c apps/editor/editor_hot_reload.c
-        src/platform/platform_fs.c src/core/profiler.c src/platform/time.c
+        src/platform/platform_fs.c src/core/profiler.c src/platform/time.c src/platform/platform_memory.c
         src/asset/vfs.c src/platform/filewatch.c src/platform/filewatch_backend.c
         src/myui/myr/my_vgcanvas_break_rhi.c src/core/shader_io.c
         src/myui/mypal/dummy/my_pal_dummy.c tests/rhi_stubs.c)
@@ -9741,7 +9749,7 @@ endif()
             apps/editor/editor_panel_flow.c apps/editor/editor_panel_profiler.c apps/editor/editor_panel_audio.c apps/editor/editor_audio_preview.c
             apps/editor/editor_remote.c apps/editor/editor_panel_network.c
             apps/editor/editor_panel_render.c apps/editor/editor_hot_reload.c
-            src/platform/platform_fs.c src/core/profiler.c src/platform/time.c
+            src/platform/platform_fs.c src/core/profiler.c src/platform/time.c src/platform/platform_memory.c
             src/asset/vfs.c src/platform/filewatch.c src/platform/filewatch_backend.c
             src/myui/myr/my_vgcanvas_break_rhi.c src/core/shader_io.c
             src/myui/mypal/dummy/my_pal_dummy.c tests/rhi_stubs.c)

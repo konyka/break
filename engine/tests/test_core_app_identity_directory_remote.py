@@ -524,7 +524,10 @@ def non_network_trace(path):
     result = []
     for line in path.read_text(encoding="utf-8").splitlines():
         match = re.search(r" event=([a-z_]+)", line)
-        if match and re.match(r"(?:network|keyring|identity_directory_remote)", match.group(1)):
+        # event=memory samples process RSS, which differs between runs.
+        if match and (match.group(1) == "memory" or
+                      re.match(r"(?:network|keyring|identity_directory_remote)",
+                               match.group(1))):
             continue
         result.append(line)
     if not result:

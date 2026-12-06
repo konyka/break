@@ -2546,8 +2546,11 @@ static size_t level_user_core_trace(char *out, size_t cap) {
     if (!trace) return 0u;
     while (fgets(line, (int)sizeof(line), trace)) {
         const char *event = strstr(line, "event=");
+        /* network/keyring lines belong to the transport, and event=memory
+         * samples process RSS: none of them repeat run to run */
         if (event && (strncmp(event, "event=network", 13u) == 0 ||
-                      strncmp(event, "event=keyring", 13u) == 0)) {
+                      strncmp(event, "event=keyring", 13u) == 0 ||
+                      strncmp(event, "event=memory ", 13u) == 0)) {
             continue;
         }
         if (used + strlen(line) + 1u >= cap) {

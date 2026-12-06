@@ -250,3 +250,8 @@ bool break_editor_lua_eval(BreakEditorLuaConsole *console, const char *input);
  * drain-and-discard count (the batch has no count query); non-owner or NULL
  * => 0. */
 usize break_editor_lua_pending_records(const BreakEditorLuaConsole *console);
+
+/* Bytes the console's Lua VMs (eval runtime + probe runtime) hold now, from
+ * break_lua_runtime_memory_in_use; a runtime lost to a budget trip counts 0
+ * until its lazy re-init. NULL or non-owner => 0. */
+usize break_editor_lua_memory_in_use(const BreakEditorLuaConsole *console);

@@ -669,6 +669,7 @@ void break_editor_shell_fail_diag_attach_for_test(void);
 /* One-shot failure of the next console command core creation, so the next
  * shell's console panel builds degraded (break_editor_shell_console NULL). */
 void break_editor_shell_fail_console_core_for_test(void);
+void break_editor_shell_fail_lua_core_for_test(void);
 #endif
 
 /* ---------------- main loop window notices ----------------

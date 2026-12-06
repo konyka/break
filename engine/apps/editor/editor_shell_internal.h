@@ -48,6 +48,9 @@ void editor_shell_console_clear(BreakEditorShell *shell);
  * returns false when routing is off (no sink registered). */
 bool editor_shell_set_log_console_level(BreakEditorShell *shell, LogLevel level);
 LogLevel editor_shell_log_console_level(const BreakEditorShell *shell);
+/* The Lua panel's console core (mem command), NULL when the Lua panel is
+ * degraded. Borrowed for the current call only (Ctrl+Shift+L replaces it). */
+struct BreakEditorLuaConsole *editor_shell_lua_core(BreakEditorShell *shell);
 /* Re-points the scene-texture watcher at the document's RESOURCES chunk and
  * the current scene path. Call after anything that replaces the document or
  * changes where the scene lives (load, new, external reload, save-as). */
@@ -107,6 +110,9 @@ usize editor_panel_lua_history_count(const EditorPanelLua *panel);
 /* Ctrl+Shift+L: replace the console with a fresh sandbox. Returns false (and
  * leaves the panel degraded) when the new console cannot be created. */
 bool editor_panel_lua_reload(EditorPanelLua *panel);
+/* The panel's Lua console core (NULL when degraded). Borrowed: a reload
+ * replaces it, so do not keep it past the current call. */
+struct BreakEditorLuaConsole *editor_panel_lua_core(EditorPanelLua *panel);
 
 /* Console command field (break_console, system console Task 5). Owns its own
  * BreakCVarRegistry; a NULL core (create failure) degrades Enter to a bounded

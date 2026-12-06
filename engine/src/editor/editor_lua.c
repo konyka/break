@@ -888,6 +888,20 @@ usize break_editor_lua_pending_records(const BreakEditorLuaConsole *console) {
     return total;
 }
 
+usize break_editor_lua_memory_in_use(const BreakEditorLuaConsole *console) {
+    usize total = 0u;
+    if (!console || !console_is_owner(console)) {
+        return 0u;
+    }
+    if (console->runtime) {
+        total += break_lua_runtime_memory_in_use(console->runtime);
+    }
+    if (console->probe_runtime) {
+        total += break_lua_runtime_memory_in_use(console->probe_runtime);
+    }
+    return total;
+}
+
 #if defined(BREAK_EDITOR_TESTING)
 BreakLuaRuntime *break_editor_test_lua_runtime(BreakEditorLuaConsole *console) {
     return console ? console->runtime : NULL;
