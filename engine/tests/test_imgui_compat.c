@@ -4,6 +4,35 @@
 #include "myr/my_vgcanvas_break_rhi.h"
 #include "myr/my_vgcanvas_break_rhi_internal.h"
 
+#ifndef BREAK_TEST_ASSET_DIR
+#error "BREAK_TEST_ASSET_DIR must name engine/assets"
+#endif
+
+TEST(imui_font_chain_covers_latin_and_cjk)
+{
+  const char *latin_only[] = {BREAK_TEST_ASSET_DIR "/LiberationSans-Regular.ttf"};
+  const char *with_cjk[] = {BREAK_TEST_ASSET_DIR "/LiberationSans-Regular.ttf",
+                            BREAK_TEST_ASSET_DIR "/fonts/NotoSansSC-VF.ttf"};
+  const char *missing_first[] = {BREAK_TEST_ASSET_DIR "/no-such-font.ttf",
+                                 BREAK_TEST_ASSET_DIR "/fonts/NotoSansSC-VF.ttf"};
+  my_font_t *font = imui_font_create(latin_only, 1u);
+  ASSERT_NOT_NULL(font);
+  ASSERT_TRUE(my_font_has_glyph(font, 'A'));
+  ASSERT_TRUE(!my_font_has_glyph(font, 0x8BBEu)); /* U+8BBE in "settings" */
+  my_font_destroy(font);
+  font = imui_font_create(with_cjk, 2u);
+  ASSERT_NOT_NULL(font);
+  ASSERT_TRUE(my_font_has_glyph(font, 'A'));
+  ASSERT_TRUE(my_font_has_glyph(font, 0x8BBEu));
+  my_font_destroy(font);
+  font = imui_font_create(missing_first, 2u);
+  ASSERT_NOT_NULL(font);
+  ASSERT_TRUE(my_font_has_glyph(font, 0x8BBEu));
+  my_font_destroy(font);
+  ASSERT_TRUE(imui_font_create(NULL, 1u) == NULL);
+  ASSERT_TRUE(imui_font_create(latin_only, 0u) == NULL);
+}
+
 TEST(imgui_button_clicks_on_release)
 {
   ImUI ui = {0};
@@ -112,6 +141,7 @@ TEST(break_rhi_resize_preserves_pending_aa_request)
 }
 
 TEST_MAIN_BEGIN()
+    RUN_TEST(imui_font_chain_covers_latin_and_cjk);
     RUN_TEST(imgui_button_clicks_on_release);
     RUN_TEST(imgui_controls_update_values);
     RUN_TEST(break_rhi_resize_preserves_or_clamps_device_clip);

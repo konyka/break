@@ -73,14 +73,38 @@ static f32 im_text_width(ImUI *ui, const char *text) {
   return (f32)width;
 }
 
-bool font_renderer_init(FontRenderer *font, RHIDevice *dev, const char *path,
-                        f32 size) {
+#define IMUI_FONT_MAX_PATHS 8u
+
+my_font_t *imui_font_create(const char *const *paths, u32 count) {
+  if (paths == NULL || count == 0u || count > IMUI_FONT_MAX_PATHS) return NULL;
+  if (count == 1u) {
+    my_font_t *single = paths[0] != NULL ? my_font_stb_create(NULL, paths[0], 256) : NULL;
+    return single != NULL ? single : my_font_bitmap_create(NULL);
+  }
+  /* A chain loads every face with stb_truetype too, so Latin text looks the
+   * same with or without the CJK fallback. Faces that fail to load are
+   * skipped; NULL paths are dropped here. */
+  my_font_t *faces[IMUI_FONT_MAX_PATHS];
+  u32 loaded = 0u;
+  for (u32 i = 0u; i < count; ++i) {
+    my_font_t *face = paths[i] != NULL ? my_font_stb_create(NULL, paths[i], 256) : NULL;
+    if (face != NULL) faces[loaded++] = face;
+  }
+  if (loaded == 1u) return faces[0];
+  if (loaded > 1u) {
+    my_font_t *chain = my_font_create_chain_from_fonts(NULL, faces, loaded);
+    if (chain != NULL) return chain;
+  }
+  return my_font_bitmap_create(NULL);
+}
+
+bool font_renderer_init_fonts(FontRenderer *font, RHIDevice *dev,
+                              const char *const *paths, u32 count, f32 size) {
   if (font == NULL || dev == NULL || size <= 0.0f) return false;
   memset(font, 0, sizeof(*font));
   font->device = dev;
   font->size = size;
-  font->font = my_font_stb_create(NULL, path, 256);
-  if (font->font == NULL) font->font = my_font_bitmap_create(NULL);
+  font->font = imui_font_create(paths, count);
   font->vg = my_vgcanvas_break_rhi_create(NULL, dev, 1, 1);
   if (font->font == NULL || font->vg == NULL) {
     if (font->vg != NULL) my_vgcanvas_destroy(font->vg);
@@ -90,6 +114,12 @@ bool font_renderer_init(FontRenderer *font, RHIDevice *dev, const char *path,
   }
   my_vgcanvas_set_font(font->vg, font->font, (int32_t)size);
   return true;
+}
+
+bool font_renderer_init(FontRenderer *font, RHIDevice *dev, const char *path,
+                        f32 size) {
+  const char *paths[1] = {path};
+  return font_renderer_init_fonts(font, dev, paths, 1u, size);
 }
 
 void font_renderer_shutdown(FontRenderer *font) {

@@ -1138,6 +1138,7 @@ add_library(engine STATIC
     src/core/trace_core_app.c
     src/core/trace_merge.c
     src/core/frame_timer.c
+    src/core/localization.c
     src/platform/input.c
     src/platform/input_extended.c
     src/platform/platform_config.c
@@ -3901,6 +3902,8 @@ if(ENGINE_BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/src/myui
     )
     target_link_libraries(test_imgui_compat PRIVATE myui_core engine m)
+    target_compile_definitions(test_imgui_compat PRIVATE
+        BREAK_TEST_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
     engine_link_rhi_backend(test_imgui_compat)
     add_test(NAME test_imgui_compat COMMAND test_imgui_compat)
 
@@ -10062,6 +10065,12 @@ endif()
     target_include_directories(test_crc32 PRIVATE ${TEST_INCLUDE_DIRS})
     add_test(NAME test_crc32 COMMAND test_crc32)
     set_tests_properties(test_crc32 PROPERTIES LABELS "headless")
+    add_executable(test_localization tests/test_localization.c src/core/localization.c)
+    target_include_directories(test_localization PRIVATE ${TEST_INCLUDE_DIRS})
+    target_compile_definitions(test_localization PRIVATE
+        BREAK_TEST_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
+    add_test(NAME test_localization COMMAND test_localization)
+    set_tests_properties(test_localization PROPERTIES LABELS "headless;core")
 
     add_executable(test_trace_core_app tests/test_trace_core_app.c src/core/trace_core_app.c)
     target_include_directories(test_trace_core_app PRIVATE ${TEST_INCLUDE_DIRS})
@@ -10141,6 +10150,12 @@ endif()
             -DENGINE_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_main_spec_preset_contract.cmake)
     set_tests_properties(test_main_spec_preset_contract PROPERTIES
+        LABELS "headless;renderer;platform_contract")
+    add_test(NAME test_main_localization_contract
+        COMMAND ${CMAKE_COMMAND}
+            -DENGINE_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_main_localization_contract.cmake)
+    set_tests_properties(test_main_localization_contract PROPERTIES
         LABELS "headless;renderer;platform_contract")
 
     # test_terrain: CPU-side terrain height sampling/modify/erode

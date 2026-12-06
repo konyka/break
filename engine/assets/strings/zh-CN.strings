@@ -1,0 +1,15 @@
+# engine_demo 设置面板，简体中文。
+break-strings 1
+lang zh-CN
+
+settings.title = 设置（按 ` 关闭）
+settings.general = 常规
+settings.vsync = 垂直同步
+settings.wireframe = 线框
+settings.sun_azimuth = 太阳方位角
+settings.sun_elevation = 太阳高度角
+settings.quality = 画质
+settings.fxaa_low = FXAA 低
+settings.fxaa_medium = FXAA 中
+settings.fxaa_high = FXAA 高
+settings.ssao = 环境光遮蔽

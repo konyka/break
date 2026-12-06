@@ -73,6 +73,7 @@
 #include <animation/animation.h>
 #include <network/net_replication.h>
 #include <network/network.h>
+#include <core/localization.h>
 #include <core/log.h>
 #include <core/profiler.h>
 #include <stdlib.h>
@@ -4903,6 +4904,34 @@ static void engine_demo_sync_quality(PostProcess *pp, SSAOSystem *ssao, FXAASyst
     if (fxaa) fxaa->threshold = demo_fxaa_thresholds[fxaa_preset];
 }
 
+/* Settings panel strings: en-US is the fallback, BREAK_LANG picks the
+ * language. A table that does not load leaves its keys on screen. */
+static Localization *engine_demo_load_strings(void) {
+    static const char *const kFiles[] = {"assets/strings/en-US.strings",
+                                         "assets/strings/zh-CN.strings"};
+    Localization *strings = localization_create();
+    char error[128];
+    if (!strings) {
+        LOG_WARN("lang: out of memory; settings labels show their keys");
+        return NULL;
+    }
+    for (usize i = 0; i < sizeof(kFiles) / sizeof(kFiles[0]); i++) {
+        if (localization_load_file(strings, kFiles[i], error, sizeof(error)) != LOCALIZATION_OK)
+            LOG_WARN("lang: %s: %s", kFiles[i], error);
+    }
+    (void)localization_set_language(strings, "en-US");
+    const char *requested = getenv("BREAK_LANG");
+    if (requested && requested[0] && !localization_set_language(strings, requested)) {
+        const char *kept = localization_language(strings);
+        LOG_WARN("BREAK_LANG=\"%s\" is not a loaded language; keeping %s", requested,
+                 kept[0] ? kept : "no language (labels show their keys)");
+    }
+    LOG_INFO("lang: current=%s fallback=en-US keys=%u",
+             localization_language(strings)[0] ? localization_language(strings) : "none",
+             localization_entry_count(strings));
+    return strings;
+}
+
 /* Hardware spec level -> startup quality preset. BREAK_SPEC=low|medium|
  * high|ultra (case-insensitive) overrides the automatic level; an empty
  * value counts as unset, an unparsable one warns and keeps the automatic
@@ -4992,12 +5021,19 @@ int engine_demo_main(int argc, char **argv, const EngineConfig *host_config) {
     /* Immediate-mode settings panel (Round 10). Uses its own font renderer so
      * its quad batch never clobbers the debug-text batch in the same frame.
      * Toggle with the backtick (`) key; mouse-look is paused while it is open. */
+    Localization *demo_strings = engine_demo_load_strings();
+    const char *imui_font_paths[2] = {"assets/LiberationSans-Regular.ttf",
+                                      "assets/fonts/NotoSansSC-VF.ttf"};
+    /* Latin text never needs the CJK face, so only zh-CN loads the chain. */
+    u32 imui_font_count = strcmp(localization_language(demo_strings), "zh-CN") == 0 ? 2u : 1u;
     FontRenderer imui_font = {0};
     ImUI imui_ctx = {0};
-    bool imui_font_ready = font_renderer_init(&imui_font, render.device,
-                                              "assets/LiberationSans-Regular.ttf", 18.0f);
+    bool imui_font_ready = font_renderer_init_fonts(&imui_font, render.device, imui_font_paths,
+                                                    imui_font_count, 18.0f);
     if (imui_font_ready) imui_init(&imui_ctx, &imui_font);
     bool imui_visible = false;
+    /* BREAK_SETTINGS=1 opens the settings panel at startup (scripted captures). */
+    { const char *e = getenv("BREAK_SETTINGS"); if (e && atoi(e)) imui_visible = imui_font_ready; }
     /* R437: collapsing-header open state for the settings panel groups.
      * Caller-owned (the widgets take a bool*), so it lives here next to
      * imui_visible and persists across frames. */
@@ -11757,27 +11793,36 @@ struct { bool taa,fxaa,mb,dof,ssr,ssgi,cs,vol,lf,bloom,gr,sss,sharpen,cg,lensfx;
                      + (imui_sec_general ? 4.0f : 0.0f)
                      + (imui_sec_quality ? 4.0f : 0.0f); /* R441: +1 SSAO slider */
             imui_panel(&imui_ctx, 16.0f, 96.0f, 260.0f, 8.0f + rows * imui_ctx.row_h);
-            imui_label(&imui_ctx, "Settings  (` to close)");
+            imui_label(&imui_ctx, "%s", localization_get(demo_strings, "settings.title"));
             /* R437: settings grouped under collapsing headers. */
-            if (imui_collapsing_header(&imui_ctx, 10, "General", &imui_sec_general)) {
-                if (imui_checkbox(&imui_ctx, 1, "VSync", &vsync_on))
+            if (imui_collapsing_header(&imui_ctx, 10, localization_get(demo_strings, "settings.general"),
+                                       &imui_sec_general)) {
+                if (imui_checkbox(&imui_ctx, 1, localization_get(demo_strings, "settings.vsync"), &vsync_on))
                     apply_frame_pacing(&engine, render.device, vsync_on, fps_limits[fps_limit_idx]);
-                imui_checkbox(&imui_ctx, 2, "Wireframe", &wireframe_mode);
-                imui_slider_float(&imui_ctx, 3, "Sun azimuth", &sun_azimuth, 0.0f, 6.2831853f);
-                imui_slider_float(&imui_ctx, 4, "Sun elevation", &sun_elevation, -1.4f, 1.4f);
+                imui_checkbox(&imui_ctx, 2, localization_get(demo_strings, "settings.wireframe"),
+                              &wireframe_mode);
+                imui_slider_float(&imui_ctx, 3, localization_get(demo_strings, "settings.sun_azimuth"),
+                                  &sun_azimuth, 0.0f, 6.2831853f);
+                imui_slider_float(&imui_ctx, 4, localization_get(demo_strings, "settings.sun_elevation"),
+                                  &sun_elevation, -1.4f, 1.4f);
             }
-            if (imui_collapsing_header(&imui_ctx, 11, "Quality", &imui_sec_quality)) {
+            if (imui_collapsing_header(&imui_ctx, 11, localization_get(demo_strings, "settings.quality"),
+                                       &imui_sec_quality)) {
                 /* R437: FXAA quality as a radio group bound to fxaa_preset
                  * (same mapping as the F6 key cycler above). */
                 bool fxaa_changed = false;
-                fxaa_changed |= imui_radio(&imui_ctx, 12, "FXAA low",    &fxaa_preset, 0);
-                fxaa_changed |= imui_radio(&imui_ctx, 13, "FXAA medium", &fxaa_preset, 1);
-                fxaa_changed |= imui_radio(&imui_ctx, 14, "FXAA high",   &fxaa_preset, 2);
+                fxaa_changed |= imui_radio(&imui_ctx, 12, localization_get(demo_strings, "settings.fxaa_low"),
+                                           &fxaa_preset, 0);
+                fxaa_changed |= imui_radio(&imui_ctx, 13, localization_get(demo_strings, "settings.fxaa_medium"),
+                                           &fxaa_preset, 1);
+                fxaa_changed |= imui_radio(&imui_ctx, 14, localization_get(demo_strings, "settings.fxaa_high"),
+                                           &fxaa_preset, 2);
                 if (fxaa_changed)
                     fxaa_sys.threshold = demo_fxaa_thresholds[fxaa_preset];
                 /* R441: SSAO intensity as an int slider bound to ssao_preset
                  * (same off/low/med/high mapping as the F8 key cycler). */
-                if (imui_slider_int(&imui_ctx, 15, "SSAO", &ssao_preset, 0, 3))
+                if (imui_slider_int(&imui_ctx, 15, localization_get(demo_strings, "settings.ssao"), &ssao_preset,
+                                    0, 3))
                     ssao.radius = demo_ssao_radii[ssao_preset];
             }
             imui_end(&imui_ctx, cmd);
@@ -12010,6 +12055,7 @@ struct { bool taa,fxaa,mb,dof,ssr,ssgi,cs,vol,lf,bloom,gr,sss,sharpen,cg,lensfx;
     LOG_INFO("  script done");
     if (anim_blend_ready) anim_blend_state_destroy(&anim_blend);
     if (imui_font_ready) font_renderer_shutdown(&imui_font);
+    localization_destroy(demo_strings);
     debug_ui_shutdown(&ui);
     asset_scene_free(&asset, &scene);
     LOG_INFO("  asset done");

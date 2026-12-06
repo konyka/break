@@ -277,3 +277,29 @@ PAL：`engine/src/platform/platform_dynamic.{h,c}`。管理器：`engine/src/sys
 ### 不在范围
 
 `FOCUS_CHANGED`、`RESIZE`、`LANGUAGE_CHANGED` 暂无生产分发：`core_app` 没有窗口，编辑器的语言切换已经直接重翻译。跨线程投递、优先级、事件过滤掩码也不做。
+
+## 9. 本地化字符串表（localization，2026-12-06）
+
+设计：`docs/superpowers/specs/2026-12-06-localization-design.md`。对应 CrySystem 的 `CLocalizedStringsManager`。不含 Excel XML、语音字幕字段、`@cc_` 按键名、日期与时长本地化。
+
+### 字符串表
+
+- `engine/src/core/localization.{h,c}`，编进 `engine`。每种语言一个 UTF-8 `.strings` 文件（开头的 BOM 会跳过）：头部 `break-strings 1` 与 `lang <标签>`，之后每行 `key = value`。key 取自 `[a-z0-9._]`、1..63 字节；转义只有 `\n`、`\t`、`\\`；`#` 开头为注释，接受 `\r\n`。
+- 上限：文件 256 KiB，每种语言 1024 条，value 解码后 1023 字节，最多 8 种语言。UTF-8 严格校验，拒绝过长编码、代理区、超出 U+10FFFF 与 NUL。出错时整个文件拒绝，错误写成 `line N: 原因`（重复 key 报第二次出现的行），已加载的语言不变。同一标签再次加载时整体替换。
+- 查找：当前语言 → 回退语言（默认 `en-US`）→ key 本身，最后一种计入 `localization_missing_count`。key 排序后二分查找，key 与 value 存在每种语言自己的一块内存里。
+- `localization_expand` 把文本中的 `@key` 替换为译文（找不到的保留 `@key` 并计入缺失数，`@@` 输出 `@`，key 末尾的 `.` 不算进 key）；`localization_format` 替换 `%1`..`%9`（`%%` 输出 `%`，超出参数个数的编号原样保留）。两者截断时返回 false，输出总以 NUL 结尾，且不会停在半个 UTF-8 字符上。
+- 只在所属线程使用。排序用 `qsort` 加一个文件内静态指针，因此即使是不同的 `Localization` 对象，加载也不能并发（头文件已写明）。
+
+### engine_demo
+
+- 资源 `engine/assets/strings/en-US.strings`、`zh-CN.strings`，覆盖设置面板的 11 条文字。
+- 启动时 `engine_demo_load_strings` 用工作目录相对路径（不经 VFS）读入两个文件，先设为 `en-US`，再按 `BREAK_LANG` 切换；值不是已加载的语言时写 `LOG_WARN` 并保持当前语言（英文表也没加载时注明标签会显示 key）。随后输出 `lang: current=<标签> fallback=en-US keys=<条数>`。文件加载失败只写警告，面板显示 key。
+- 设置面板的标签全部经 `localization_get`。zh-CN 时面板字体为 LiberationSans + NotoSansSC 回退链（`font_renderer_init_fonts`，每个字体都用 stb_truetype 加载，Latin 字形与单字体时一致），其他语言只用 LiberationSans。
+- `BREAK_SETTINGS=1` 在启动时打开设置面板，供脚本截图；面板打开时手动相机输入暂停（原有行为）。只在启动时选择语言，不支持运行中切换。
+
+### 测试与证据
+
+- `test_localization`（新，`headless;core`）14 例；桩实现下 10/10 失败，实现后通过。其中一例加载仓库里的两个资源文件，检查每个 key 都存在且非空（把 `lang` 改成 `zh_CN` 或清空一条中文值都会失败）。ASan+UBSan 无报告；libFuzzer（ASan+UBSan）覆盖加载、展开与格式化，评审时 150 秒约 2000 万次、修复后 60 秒约 400 万次，无报告；zig `x86_64-windows-gnu -Werror` 编译通过。
+- `test_main_localization_contract`（新）：key 集合一致、`main.c` 与资源文件的 key 互相覆盖、面板没有字面量标签、字符串在字体创建前加载。接线前失败；把一个标签改回 `"VSync"`、删掉一条中文 key、把加载挪到字体创建之后，三个变异都会失败。
+- `test_imgui_compat` 新增字体链用例：函数不存在时链接失败，实现后通过。
+- 本机 `engine_demo`（Wayland/Vulkan）`BREAK_FRAMES=40` 三次运行均 rc=0：`BREAK_LANG=zh-CN` 输出 `current=zh-CN keys=11`；默认为 `current=en-US`；`BREAK_LANG=xx` 输出警告并保持 `en-US`。截图对比（二值化后逐像素平均差，越小越像）：中文标题行与 Noto Sans SC 18px 渲染的“设置（按 ` 关闭）”差 10.3，与英文标题差 20.3；去掉 Noto 回退后同一行只剩 1 列有墨迹，说明没有回退链时汉字不显示。这个指标对英文截图区分不开（与英文、中文参考分别为 26.1、22.4），英文路径仍是未改动的单字体加载。截图由脚本比对，未经人工目视。

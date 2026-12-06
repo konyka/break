@@ -1,0 +1,15 @@
+# engine_demo settings panel, English (fallback language).
+break-strings 1
+lang en-US
+
+settings.title = Settings  (` to close)
+settings.general = General
+settings.vsync = VSync
+settings.wireframe = Wireframe
+settings.sun_azimuth = Sun azimuth
+settings.sun_elevation = Sun elevation
+settings.quality = Quality
+settings.fxaa_low = FXAA low
+settings.fxaa_medium = FXAA medium
+settings.fxaa_high = FXAA high
+settings.ssao = SSAO
