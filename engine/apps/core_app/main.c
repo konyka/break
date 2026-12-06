@@ -339,9 +339,12 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
     BreakCVarRegistry *cvars = break_console_cvars(console);
     const char *config_path = NULL;
     BreakCVarValue cvar_value;
-    /* --log-file keeps its path here (any length, like --trace); a later
-     * +log.file assignment clears it so argv order still decides. */
+    /* --log-file keeps its path here (any length, like --trace), so argv order
+     * decides against the CVar two ways: a later +log.file clears it, and a
+     * later +exec that changes log.file away from the value snapshotted at the
+     * last --log-file makes the CVar win. */
     const char *log_file_arg = NULL;
+    char log_file_snapshot[BREAK_CVAR_STRING_CAPACITY] = "";
     CoreAppConfig config = {
         .asset_root = "assets/core_app",
         .render_mode = CORE_APP_RENDER_AUTO,
@@ -473,9 +476,14 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
                 return cli_error("could not set app.max_frames");
         } else if ((matched = take_value(argc, argv, &i, "--log-level", &value)) != 0) {
             if (matched < 0) return cli_error("--log-level requires a nonempty value");
-            if (!set_string_cvar(cvars, "log.level", value)) return invalid_log_level(value);
+            if (!log_parse_level(value, &log_level) ||
+                !set_string_cvar(cvars, "log.level", kLogLevelCVarNames[log_level]))
+                return invalid_log_level(value);
         } else if ((matched = take_value(argc, argv, &i, "--log-file", &value)) != 0) {
             if (matched < 0) return cli_error("--log-file requires a nonempty path");
+            if (break_cvar_get(cvars, "log.file", BREAK_CVAR_STRING, &cvar_value) != BREAK_CVAR_OK)
+                return cli_error("could not read log.file");
+            (void)snprintf(log_file_snapshot, sizeof(log_file_snapshot), "%s", cvar_value.string);
             log_file_arg = value;
 #if CORE_APP_NET_TRANSPORT
         } else if ((matched = take_value(argc, argv, &i, "--bind", &value)) != 0) {
@@ -660,7 +668,9 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
     if (break_cvar_get(cvars, "log.file", BREAK_CVAR_STRING, &cvar_value) != BREAK_CVAR_OK)
         return cli_error("could not read log.file");
     {
-        const char *log_path = log_file_arg ? log_file_arg : cvar_value.string;
+        const char *log_path = log_file_arg && strcmp(cvar_value.string, log_file_snapshot) == 0
+                                   ? log_file_arg
+                                   : cvar_value.string;
         if (log_path[0] != '\0') {
             *log_sink = log_file_sink_open(log_path, log_level);
             if (!*log_sink) {

@@ -730,6 +730,10 @@ expect_exit(log_level_invalid 2 ${console_common} --trace "${log_work}/c.trace" 
 expect_last_error(log_level_invalid "core_app: invalid log.level 'nope'\n")
 expect_exit(log_level_flag_invalid 2 --log-level loud)
 expect_last_error(log_level_flag_invalid "core_app: invalid log.level 'loud'\n")
+# --log-level is checked where it appears, not only after later overrides.
+expect_exit(log_level_flag_invalid_overridden 2 ${console_common} --trace "${log_work}/i.trace"
+    --log-level loud +log.level=info)
+expect_last_error(log_level_flag_invalid_overridden "core_app: invalid log.level 'loud'\n")
 expect_exit(log_level_missing 2 --log-level)
 expect_last_error(log_level_missing "--log-level requires a nonempty value")
 expect_exit(log_file_missing 2 --log-file=)
@@ -760,7 +764,30 @@ if(EXISTS "${log_work}/first.log" OR NOT EXISTS "${log_work}/second.log")
     record_error("log_file_order_flag_wins: later --log-file did not win")
 endif()
 file(REMOVE "${log_work}/first.log" "${log_work}/second.log")
-foreach(log_bad_trace c e)
+# A log.file set by +exec counts at its argv position too; --config runs
+# before argv, so a --log-file always beats it.
+file(WRITE "${log_work}/first.cfg" "log.file first.log\n")
+file(WRITE "${log_work}/second.cfg" "log.file second.log\n")
+expect_exit(log_file_order_exec_wins 0 ${console_common} --trace "${log_work}/j.trace"
+    +app.max_frames=2 --log-file first.log +exec "${log_work}/second.cfg")
+if(EXISTS "${log_work}/first.log" OR NOT EXISTS "${log_work}/second.log")
+    record_error("log_file_order_exec_wins: later +exec log.file did not win")
+endif()
+file(REMOVE "${log_work}/first.log" "${log_work}/second.log")
+expect_exit(log_file_order_flag_after_exec_wins 0 ${console_common} --trace "${log_work}/k.trace"
+    +app.max_frames=2 +exec "${log_work}/first.cfg" --log-file second.log)
+if(EXISTS "${log_work}/first.log" OR NOT EXISTS "${log_work}/second.log")
+    record_error("log_file_order_flag_after_exec_wins: later --log-file did not win")
+endif()
+file(REMOVE "${log_work}/first.log" "${log_work}/second.log")
+expect_exit(log_file_order_flag_beats_config 0 ${console_common} --trace "${log_work}/l.trace"
+    +app.max_frames=2 --log-file second.log --config "${log_work}/first.cfg")
+if(EXISTS "${log_work}/first.log" OR NOT EXISTS "${log_work}/second.log")
+    record_error("log_file_order_flag_beats_config: --config log.file beat --log-file")
+endif()
+file(REMOVE "${log_work}/first.log" "${log_work}/second.log"
+    "${log_work}/first.cfg" "${log_work}/second.cfg")
+foreach(log_bad_trace c e i)
     if(EXISTS "${log_work}/${log_bad_trace}.trace")
         record_error("log option failure reached core_app_run (${log_bad_trace}.trace)")
     endif()
