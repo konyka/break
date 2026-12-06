@@ -817,8 +817,13 @@ bool scene_instantiate_prefab(World *w, Scene *s, const char *path, Vec3 positio
 #define VFS_PAK_MAGIC   0x54415045  // 'TAPE'
 
 VFS    *vfs_create(void);
-bool    vfs_mount_dir(VFS *vfs, const char *dir_path);  // 挂载目录
-bool    vfs_mount_pak(VFS *vfs, const char *pak_path);  // 挂载打包文件
+bool    vfs_mount_dir(VFS *vfs, const char *dir_path);  // 挂载目录（优先级 0）
+bool    vfs_mount_pak(VFS *vfs, const char *pak_path);  // 挂载打包文件（优先级 0）
+VFSMountId vfs_mount_dir_priority(VFS *vfs, const char *dir_path, i32 priority);
+VFSMountId vfs_mount_pak_priority(VFS *vfs, const char *pak_path, i32 priority);
+bool    vfs_unmount(VFS *vfs, VFSMountId id);           // 卸载，旧 id 失效
+u32     vfs_pak_version(const VFS *vfs, VFSMountId id); // 1 或 2
+u32     vfs_crc_failures(const VFS *vfs);               // v2 CRC 不符次数
 
 VFSFile *vfs_open(VFS *vfs, const char *path);
 u8      *vfs_read_all(VFS *vfs, const char *path, usize *out_size);
@@ -826,13 +831,14 @@ void     vfs_close(VFSFile *f);
 ```
 
 **特性**：
-- 多挂载点优先级查找（后挂载的优先）
-- PAK 打包格式（自定义，含 FNV-1a 哈希索引）；挂载前必须同时匹配 magic 与 `VFS_PAK_VERSION`，避免将不同条目布局的归档按当前格式错误解析
+- 多挂载点优先级查找：优先级高者先，同优先级后挂载的优先；`vfs_unmount` 释放 PAK 资源并压缩挂载表
+- PAK 打包格式（自定义，含 FNV-1a 哈希索引）；挂载前必须匹配 magic 且版本为 1 或 2，条目表按版本取 16/20 字节，避免将不同条目布局的归档按错误格式解析
+- PAK v2 每条目带 CRC-32，`vfs_open` 校验不符返回 NULL 并计入 `vfs_crc_failures`；CRC-32 只用于发现损坏，不是安全校验
 - PAK 名称表条目必须在声明的名称表范围内以 NUL 结束；未终止名称仅在挂载期跳过为查找 miss，不会借助内存分配的哨兵字节错误匹配路径。检查仅在构建索引时执行，不增加 `vfs_open()` 热路径开销或常驻分配
 - 统一接口，上层无需区分目录/PAK 来源
 - `vfs_read_all()` 对目录和 PAK 中的合法空文件返回可由 `free()` 释放的非空 owned buffer，并将 `out_size` 设为零；文件不存在或分配失败仍返回 NULL。返回值不依赖 `malloc(0)` 的平台差异
 
-**单元测试：** `tests/test_vfs.c` (37 测试用例，覆盖目录/PAK 挂载、文件读写（含空文件）、PAK 二进制格式、版本与未终止名称拒绝、挂载优先级、边界条件)
+**单元测试：** `tests/test_vfs.c` (46 测试用例，覆盖目录/PAK 挂载、文件读写（含空文件）、PAK v1/v2 二进制格式、CRC 篡改检测、版本与未终止名称拒绝、挂载优先级与卸载、边界条件)
 
 ### 6.5 Packer 打包工具 (`engine/tools/packer.c`)
 
@@ -845,12 +851,13 @@ void     vfs_close(VFSFile *f);
 - `FindFirstFile`/`FindNextFile` 递归遍历目录树
 - 与 POSIX 版输出二进制兼容（相同 `VFS_PAK_MAGIC` + 小端字节序 + 4 字节对齐）
 
-**验证工具**：`engine/tools/verify_pak.c` — 读取并验证 `.pak` 文件头/索引/数据完整性。
+**验证工具**：`engine/tools/verify_pak.c` — 与源目录逐字节比较，或用 `--self` 只校验 v2 条目 CRC。
 
 ```c
-// 打包命令行用法
-packer <input_dir> <output.pak>
-verify_pak <output.pak>
+// 打包命令行用法（packer 写 PAK v2）
+packer <output.pak> <input_dir_or_file> [...]
+verify_pak <output.pak> <source_dir>
+verify_pak --self <output.pak>   // 0 通过，1 有条目损坏，2 为 v1（无校验值）
 ```
 
 ### 6.6 热重载 (`hotreload.h` / `hotreload.c`)
