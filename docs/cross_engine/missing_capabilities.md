@@ -31,6 +31,21 @@
 - **多个已交付库没有生产使用方。** `break_update`、`break_http`、`break_authority`、`break_integrity`、`break_lua_debug`、`break_system` 的 XML 与插件部分（编辑器插件选项默认 OFF）、`mycompose_myui` 都只被测试链接（CVar 已于 2026-12-06 拆到 `break_console`，进入 `core_app` 与 `editor`）；`render_graph.c` 在 `engine` 里但没有生产调用；物理的绳索/布料/软体/破坏和音频的扩展事件/音乐/HRTF/DSP 链在 `main.c` 与 `apps/` 中没有调用。
 - **平台证据。** 大部分运行证据是 Linux 本机和 GitHub hosted runner。Linux GPU lane 是 lavapipe/llvmpipe 软件渲染；D3D12 真 GPU 与 Steam Deck lane 受 `ENABLE_GPU_LANES` 门控而 skipped；hosted macOS Metal lane 降级为 headless 收据；macOS/Windows 实体机、QNX 目标机、听测、实体触摸/振动设备均 NOT RUN。
 
+## CrySystem 补齐小结（2026-12-06）
+
+对照 CryENGINE 3.1 `CrySystem` 的差距拆成 6 个子项目，各自经过设计、计划、TDD、独立评审、原生 CI 后合入 master：
+
+| 子项目 | CrySystem 对应 | Break 交付 | 生产使用方 |
+|---|---|---|---|
+| 1 控制台核心 | `XConsole`、`XConsoleVariable`、`ConsoleBatchFile`、`SystemCFG`、`CmdLine` | `break_console`：CVar 标志与帮助、命令、`exec`、补全、`+name=value` | `core_app`（`--config`、`+` 参数）、编辑器命令输入框 |
+| 2 日志 sink | `Log.cpp` | `log.c` 多 sink、无颜色记录、文件 sink | `core_app`（`--log-level`/`--log-file`）、编辑器控制台路由 |
+| 3 帧计时器 | `Timer.cpp` | `FrameTimer`：缩放、暂停、平滑、最大步长、固定步长 | `engine_frame` |
+| 4 进程内存 | `MemoryManager`/`CrySizer`（部分） | `platform_memory`：RSS、峰值、虚拟内存 | `core_app` trace、编辑器 `mem` 命令 |
+| 5 VFS 挂载 | `CryPak`（部分） | 挂载句柄与优先级、卸载、PAK v2 CRC32、`verify_pak --self` | `core_app` 换关卡根、编辑器 PAK 列表、`packer` |
+| 6 规格预设 | `AutoDetectSpec` | `spec_preset` 分级与预设、`platform_cpu` 线程与内存探测 | `engine_demo` 启动画质、`BREAK_SPEC` |
+
+仍未覆盖的 CrySystem 能力：CVar 组（`sys_spec_*`）、按子系统的内存打标签与预算、分配回放、PAK 压缩与加密、关卡缓存 pak 与文件访问记录、本地化字符串表（只有编辑器 I18N）、系统事件分发器的标准事件、远程控制台、运行期终端控制台。属于旧平台或第三方的部分（Xenon/PS3、Scaleform、Jira、Excel、AVI、DxDiag）不在范围内。
+
 ## 17 个模块
 
 本节为 2026-12-06 的当前状态。外部证据（CryENGINE、BW191、Unreal 的对应能力）沿用阶段 1 的引用，见文末附录各节的“外部证据”，此处不重复。
