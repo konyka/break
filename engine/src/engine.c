@@ -52,6 +52,10 @@ bool engine_init(Engine *e, const EngineConfig *cfg) {
     e->last_frame_us = time_microseconds();
     e->fps_accum     = 0.0;
     e->fps_frames    = 0;
+    e->ui_delta_time = 0.0;
+    FrameTimerConfig timer_config;
+    frame_timer_default_config(&timer_config);
+    (void)frame_timer_init(&e->timer, &timer_config, e->last_frame_us);
 
     LOG_INFO("Engine initialized successfully");
     return true;
@@ -107,11 +111,14 @@ bool engine_frame(Engine *e) {
 
     now_us = time_microseconds();
 
-    e->delta_time = (f64)(now_us - e->last_frame_us) / 1e6;
-    e->raw_delta_time = e->delta_time;
-    /* R147: Clamp delta_time to prevent physics tunneling / animation jumps
-     * when the process is paused (debugger, system sleep, window minimized). */
-    if (e->delta_time > 0.1) e->delta_time = 0.1;
+    /* R147: delta_time is clamped to prevent physics tunneling / animation
+     * jumps when the process is paused (debugger, system sleep, window
+     * minimized). The clamp now lives in the timer: max_step defaults to
+     * 0.1 s. raw_delta_time stays unclamped for the FPS statistics. */
+    FrameTimerSample sample = frame_timer_tick(&e->timer, now_us);
+    e->raw_delta_time = sample.real_delta;
+    e->delta_time = sample.sim_delta;
+    e->ui_delta_time = sample.ui_delta;
     e->last_frame_us = now_us;
     e->frame_count++;
     e->fps_accum += e->raw_delta_time;
@@ -127,4 +134,20 @@ bool engine_frame(Engine *e) {
     }
 
     return true;
+}
+
+bool engine_set_timer_config(Engine *e, const FrameTimerConfig *config) {
+    return e != NULL && frame_timer_set_config(&e->timer, config);
+}
+
+void engine_get_timer_config(const Engine *e, FrameTimerConfig *out) {
+    frame_timer_get_config(e ? &e->timer : NULL, out);
+}
+
+void engine_set_paused(Engine *e, bool paused) {
+    if (e) frame_timer_set_paused(&e->timer, paused);
+}
+
+bool engine_paused(const Engine *e) {
+    return e != NULL && frame_timer_paused(&e->timer);
 }

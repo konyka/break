@@ -41,12 +41,14 @@
   - `framework/` 的 `RuntimeModuleInterface`、`BaseApplication` 提供 Init/Tick/DeInit 生命周期，编入 `empty`/`common`。`common_runtime`（`BREAK_FRAMEWORK_ENABLE_RUNTIME=ON`）的 `RuntimeBusApplication` 在 Tick 中消费运行时总线通知，测试 `test_framework_runtime_bus`。
   - `break_console`（`src/system/break_cvar.c`、`break_console.c`，不依赖 crypto）提供注册式 CVar 与控制台：命令注册、一行执行器、`exec` 脚本、补全、命令行 `+name=value`。**正式 runtime**：`core_app`（`--config` 与 `+` 参数）和 `editor`（控制台页签的命令输入框）都链接它（2026-12-06，见 `docs/design/system_extensions.md` 第 5 节）。测试 `test_break_cvar`、`test_break_console`、`test_break_console_target_contract`。
   - `break_system`（`break_xml.c`、`break_plugin.c`，`BREAK_ENABLE_CRYPTO`，并 `PUBLIC` 链接 `break_console`）提供有界 XML、PAL 动态插件：manifest、SHA-256 allowlist、`abi_version`/`struct_size` 门控、逆序卸载、引用非零拒绝卸载。`engine`/`engine_demo`/`dxx_break` 不链接它。测试 `test_break_xml`、`test_break_plugin`、`test_break_system_target_contract`。
+  - 帧计时器 `FrameTimer`（`src/core/frame_timer.c`，编进 `engine`，对应 CrySystem `Timer.cpp`）：输入单调时钟微秒，输出真实/UI/模拟三种步长与累计时间，支持时间缩放（0..64）、暂停、最近 N≤32 帧平滑、可配置最大步长（默认 0.1 s，即 R147 的截断）和固定步长。**正式 runtime**：`engine_frame` 用它计算 `delta_time`，新增 `ui_delta_time` 与 `engine_set_timer_config`/`engine_get_timer_config`/`engine_set_paused`/`engine_paused`；默认配置下 `delta_time` 行为不变（2026-12-06，设计 `docs/superpowers/specs/2026-12-06-frame-timer-design.md`）。测试 `test_frame_timer`、`test_engine_mobile_host`、`test_engine_lifecycle`。
   - 编辑器插件：`BREAK_EDITOR_PLUGINS`（默认 OFF）时 `break_editor_plugin_loader` 链入 `editor`，插件可注册命令、面板（文本/按钮/输入框）、组件类型和 I18N。CI 的 Linux ASan lane 开启该选项（`ci.yml:162-165`）。测试 `test_editor_plugin_load`、`test_editor_plugin_manifest_cli`。
 - **仍缺：**
   - 引擎子系统本身的模块依赖解析与热替换；插件之间的依赖声明。
   - 插件只有哈希 allowlist，不是签名认证（`docs/design/system_extensions.md`）。
   - 产品发行打包闭环。
   - 控制台：`core_app` 运行中没有控制台输入通道，没有远程控制台命令；CVar 组（规格预设）未做；`core_app` 只把 3 个参数迁成 CVar。
+  - 帧计时器：没有 `t_Scale`/`t_Smoothing`/`t_FixedStep`/`t_MaxStep` 一类 CVar 接入（目前没有同时具备控制台并使用 `engine_frame` 的宿主）；`engine_demo` 的慢放仍只让物理 0.25 倍，没有改成全局时间缩放；没有多计时器分组与按计时器暂停。
   - Linux 以外的插件 PAL 只做了 CI 构建，原生运行结果见 `system_extensions.md:87`。
 
 ### 2. ECS / 实体

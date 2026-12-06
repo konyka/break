@@ -1136,6 +1136,7 @@ add_library(engine STATIC
     src/core/profiler.c
     src/core/trace_core_app.c
     src/core/trace_merge.c
+    src/core/frame_timer.c
     src/platform/input.c
     src/platform/input_extended.c
     src/platform/platform_config.c
@@ -3688,6 +3689,7 @@ if(ENGINE_BUILD_TESTS)
     add_executable(test_engine_mobile_host
         tests/test_engine_mobile_host.c
         src/engine.c
+        src/core/frame_timer.c
         src/core/log.c
         src/platform/window_mobile.c
         src/platform/input.c
@@ -10004,6 +10006,12 @@ endif()
     target_include_directories(test_clock_offset PRIVATE ${TEST_INCLUDE_DIRS})
     add_test(NAME test_clock_offset COMMAND test_clock_offset)
     set_tests_properties(test_clock_offset PROPERTIES LABELS "headless")
+
+    add_executable(test_frame_timer tests/test_frame_timer.c src/core/frame_timer.c)
+    target_include_directories(test_frame_timer PRIVATE ${TEST_INCLUDE_DIRS})
+    target_link_libraries(test_frame_timer PRIVATE m)
+    add_test(NAME test_frame_timer COMMAND test_frame_timer)
+    set_tests_properties(test_frame_timer PROPERTIES LABELS "headless;core")
 
     add_executable(test_trace_core_app tests/test_trace_core_app.c src/core/trace_core_app.c)
     target_include_directories(test_trace_core_app PRIVATE ${TEST_INCLUDE_DIRS})
