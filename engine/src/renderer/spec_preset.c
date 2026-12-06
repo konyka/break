@@ -30,19 +30,15 @@ SpecLevel spec_level_detect(const SpecHardware *hw) {
     const RHIDeviceType gpu = hw->gpu_type;
     const bool threads_known = threads != 0u;
     const bool memory_known = memory != 0u;
-    const bool gpu_known = gpu != RHI_DEVICE_TYPE_UNKNOWN;
 
     if (gpu == RHI_DEVICE_TYPE_CPU || gpu == RHI_DEVICE_TYPE_VIRTUAL ||
         (memory_known && memory < 4u * SPEC_GIB) ||
         (threads_known && threads < 4u))
         return SPEC_LEVEL_LOW;
-    if (gpu == RHI_DEVICE_TYPE_INTEGRATED ||
-        (memory_known && memory < 8u * SPEC_GIB) ||
-        (!gpu_known && !memory_known))
+    if (gpu != RHI_DEVICE_TYPE_DISCRETE ||
+        !memory_known || memory < 8u * SPEC_GIB)
         return SPEC_LEVEL_MEDIUM;
-    if (gpu == RHI_DEVICE_TYPE_DISCRETE &&
-        memory_known && memory >= 16u * SPEC_GIB &&
-        threads_known && threads >= 8u)
+    if (memory >= 16u * SPEC_GIB && threads_known && threads >= 8u)
         return SPEC_LEVEL_ULTRA;
     return SPEC_LEVEL_HIGH;
 }

@@ -30,12 +30,12 @@ typedef struct SpecPreset {
 } SpecPreset;
 
 /* Rows are matched in order, first hit wins; unknown fields (0 / UNKNOWN)
- * never trigger a low downgrade and never satisfy ultra:
+ * never trigger a low downgrade and never satisfy high or ultra:
  *   low:    CPU or virtual GPU, or memory < 4 GiB, or threads < 4
- *   medium: integrated GPU, or memory < 8 GiB, or GPU type and memory both
- *           unknown
+ *   medium: GPU not known to be discrete (integrated, other, unknown), or
+ *           memory < 8 GiB, or memory unknown
  *   ultra:  discrete GPU, memory >= 16 GiB and threads >= 8
- *   high:   everything else
+ *   high:   everything else (discrete GPU, memory >= 8 GiB)
  * NULL hw is treated as all-unknown (medium). */
 SpecLevel spec_level_detect(const SpecHardware *hw);
 

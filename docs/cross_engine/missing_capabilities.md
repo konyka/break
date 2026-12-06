@@ -139,6 +139,7 @@
   - 测试 `test_vulkan`、`test_rhi_dispatch`、`test_rhi_runtime_select`、`test_rhi_golden_parity`、`test_d3d12_warp_runtime`、`test_rhi_runtime_fallback_*`、`test_render_graph`。
   - 硬件规格分级（2026-12-06，对应 CrySystem `AutoDetectSpec` 写出 `sys_spec` 的那一步）：`platform/platform_cpu.c` 采集逻辑线程数与物理内存，`renderer/spec_preset.c` 结合 RHI 设备类型分出 low/medium/high/ultra，并映射到 `engine_demo` 的渲染缩放、FXAA、bloom、SSAO、TAA；`engine_demo` 启动时自动选择，`BREAK_SPEC` 可覆盖。medium 等于此前的默认画质。测试 `test_spec_preset`、`test_platform_cpu`、`test_main_spec_preset_contract`。设计见 `docs/superpowers/specs/2026-12-06-spec-presets-design.md`。
 - **仍缺：**
+  - OpenGL、D3D12、Metal 后端不报告 GPU 类型（`rhi_gl.c` 只区分软件渲染器与 OTHER，`rhi_d3d12.c`、`rhi_metal.m` 固定 UNKNOWN），规格分级在这些后端上最高为 medium；只有 Vulkan 能分出独立显卡而到 high/ultra。
   - 规格分级只到 `engine_demo` 的五项画质：没有 `sys_spec_*` 式的 CVar 分组（`engine_demo` 没有控制台，`core_app`/编辑器不用这些参数）；不读显存容量，没有驱动黑名单，也没有基准测试式的自动调优。
   - D3D12 MSAA 未接线，能力只报 1x（`rhi_d3d12.c:6286`）。
   - Metal 没有 `indirect_count`，`rhi_cmd_bind_shadow_texture` 未实现（`rhi_metal.m` 约 3196、3325 行）。

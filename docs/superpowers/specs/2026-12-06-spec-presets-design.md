@@ -6,7 +6,7 @@ CrySystem 的 `AutoDetectSpec.cpp` 在首次启动时探测 CPU/GPU/内存，写
 
 - 只有 `task.c` 的 CPU 核数探测，没有内存总量与 GPU 类型的统一采集，也没有质量等级。
 - `engine_demo`（`src/main.c`）的画质由一组写死的默认值决定：`render_scale_idx = 1`（0.5）、`fxaa_preset = 1`、`bloom_preset = 2`、`ssao_preset = 2`，运行中可用按键循环切换；另有 `BREAK_TAA`、`BREAK_BLOOM` 等环境变量开关。
-- RHI 已能给出设备类型（`RHIDeviceInfo.device_type`：集成、独立、虚拟、CPU）。
+- RHI 已能给出设备类型（`RHIDeviceInfo.device_type`：集成、独立、虚拟、CPU、OTHER、UNKNOWN），但只有 Vulkan 报告真实类型；OpenGL 对软件渲染器（llvmpipe/softpipe/SwiftShader）报 CPU、其余报 OTHER，D3D12 与 Metal 固定报 UNKNOWN。
 
 **目标**：提供一个纯 CPU 的规格分级模块，从硬件快照算出质量等级，并把等级映射为 `engine_demo` 已有的几项画质设置；`engine_demo` 启动时按设备自动选择，`BREAK_SPEC=low|medium|high|ultra` 可覆盖。
 
@@ -47,11 +47,11 @@ bool spec_level_parse(const char *text, SpecLevel *out);     /* case-insensitive
 | 条件 | 等级 |
 |---|---|
 | GPU 为 CPU 或虚拟设备，或内存 < 4 GiB，或线程数 < 4 | low |
-| GPU 为集成显卡，或内存 < 8 GiB，或 GPU 类型与内存都未知 | medium |
+| GPU 不是独立显卡（集成、OTHER 或 UNKNOWN），或内存 < 8 GiB，或内存未知 | medium |
 | GPU 为独立显卡，内存 ≥ 16 GiB，线程数 ≥ 8 | ultra |
-| 其余 | high |
+| 其余（独立显卡，内存 ≥ 8 GiB） | high |
 
-未知字段（0 或 UNKNOWN）本身不触发 low 的降级条件，也不满足 ultra 的条件；GPU 类型与内存同时未知时落在 medium（第二行），即现有默认画质。规则按表中顺序逐行匹配，先命中者生效。
+未知字段（0 或 UNKNOWN）本身不触发 low 的降级条件，也不满足 high 或 ultra 的条件：只有确认是独立显卡（`RHI_DEVICE_TYPE_DISCRETE`）且内存已知、≥ 8 GiB 时才能到 high/ultra，其余落在 medium（第二行），即现有默认画质。原因是各后端报告 GPU 类型的能力不同：Vulkan 能区分独立/集成显卡，OpenGL 报 OTHER，D3D12 与 Metal 报 UNKNOWN，集成显卡和 Apple silicon 也会这样报，不能据此提高画质。规则按表中顺序逐行匹配，先命中者生效。
 
 预设表（与 `main.c` 现有选项表一致，`medium` 即现有默认值）：
 
@@ -79,7 +79,7 @@ bool spec_level_parse(const char *text, SpecLevel *out);     /* case-insensitive
 
 - `test_spec_preset`（新，纯 C，不链接 `engine`，只编 `spec_preset.c`）：
   - 分级表每一行的正例与边界（4 GiB、8 GiB、16 GiB 的上下各一字节；4/8 线程；每种 GPU 类型）。
-  - 未知字段：全部未知 → medium；只有 GPU 未知但内存与线程都很高 → high（不升 ultra）。
+  - 未知字段：全部未知 → medium；GPU 为 OTHER 或 UNKNOWN、内存与线程都很高 → medium；独立显卡但内存未知 → medium。
   - 预设表四行与 `main.c` 选项表的取值范围一致（索引不越界）。
   - `spec_level_parse`/`spec_level_name` 往返、大小写、非法值。
 - `test_platform_cpu`（新）：`platform_cpu_thread_count() >= 1`；`platform_system_memory_bytes()` 在 Linux 上 > 256 MiB 且不小于当前进程 RSS。
@@ -93,6 +93,6 @@ bool spec_level_parse(const char *text, SpecLevel *out);     /* case-insensitive
 
 ## 5. 假设（自动模式下的默认决定）
 
-- 分级规则如 §2.1，保守：只有独立显卡、16 GiB 以上、8 线程以上才到 ultra。
+- 分级规则如 §2.1，保守：只有确认的独立显卡、8 GiB 以上才到 high，再加 16 GiB 以上、8 线程以上才到 ultra；不报告 GPU 类型的后端（OpenGL、D3D12、Metal）最高为 medium。
 - 规格模块放在 `renderer/`，因为预设内容是画质设置；硬件采集放在 `platform/`。
 - 自动分级会改变部分机器上的启动画质（例如集成显卡仍为 medium，与现有默认一致；独立显卡机器会提高到 high/ultra）。这是有意的变化，文档写明，`BREAK_SPEC=medium` 可恢复旧默认。

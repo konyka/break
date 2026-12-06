@@ -52,10 +52,21 @@ TEST(ultra_needs_discrete_16_gib_and_8_threads)
     ASSERT_EQ(detect(64u, 128u * GIB, RHI_DEVICE_TYPE_DISCRETE), SPEC_LEVEL_ULTRA);
 }
 
-TEST(other_gpu_type_is_high_not_ultra)
+/* GL reports OTHER and D3D12/Metal report UNKNOWN even on integrated GPUs
+ * and Apple silicon, so only a known discrete GPU may reach high or ultra. */
+TEST(other_gpu_type_caps_at_medium)
 {
-    ASSERT_EQ(detect(16u, 32u * GIB, RHI_DEVICE_TYPE_OTHER), SPEC_LEVEL_HIGH);
+    ASSERT_EQ(detect(16u, 32u * GIB, RHI_DEVICE_TYPE_OTHER), SPEC_LEVEL_MEDIUM);
+    ASSERT_EQ(detect(64u, 128u * GIB, RHI_DEVICE_TYPE_OTHER), SPEC_LEVEL_MEDIUM);
     ASSERT_EQ(detect(16u, 6u * GIB, RHI_DEVICE_TYPE_OTHER), SPEC_LEVEL_MEDIUM);
+    ASSERT_EQ(detect(16u, 2u * GIB, RHI_DEVICE_TYPE_OTHER), SPEC_LEVEL_LOW);
+}
+
+TEST(unknown_gpu_type_caps_at_medium)
+{
+    ASSERT_EQ(detect(16u, 32u * GIB, RHI_DEVICE_TYPE_UNKNOWN), SPEC_LEVEL_MEDIUM);
+    ASSERT_EQ(detect(64u, 128u * GIB, RHI_DEVICE_TYPE_UNKNOWN), SPEC_LEVEL_MEDIUM);
+    ASSERT_EQ(detect(2u, 128u * GIB, RHI_DEVICE_TYPE_UNKNOWN), SPEC_LEVEL_LOW);
 }
 
 TEST(all_unknown_is_medium)
@@ -68,18 +79,14 @@ TEST(unknown_gpu_and_memory_is_medium_even_with_many_threads)
     ASSERT_EQ(detect(64u, 0u, RHI_DEVICE_TYPE_UNKNOWN), SPEC_LEVEL_MEDIUM);
 }
 
-TEST(unknown_gpu_with_plenty_of_memory_and_threads_is_high)
-{
-    ASSERT_EQ(detect(64u, 128u * GIB, RHI_DEVICE_TYPE_UNKNOWN), SPEC_LEVEL_HIGH);
-}
-
 TEST(unknown_fields_do_not_trigger_low)
 {
     /* threads unknown: not < 4, not >= 8 */
     ASSERT_EQ(detect(0u, 32u * GIB, RHI_DEVICE_TYPE_DISCRETE), SPEC_LEVEL_HIGH);
-    /* memory unknown with a known discrete GPU: not < 4/8 GiB, not >= 16 GiB */
-    ASSERT_EQ(detect(16u, 0u, RHI_DEVICE_TYPE_DISCRETE), SPEC_LEVEL_HIGH);
-    ASSERT_EQ(detect(0u, 0u, RHI_DEVICE_TYPE_DISCRETE), SPEC_LEVEL_HIGH);
+    /* memory unknown: not < 4 GiB, but caps at medium even with a discrete GPU */
+    ASSERT_EQ(detect(16u, 0u, RHI_DEVICE_TYPE_DISCRETE), SPEC_LEVEL_MEDIUM);
+    ASSERT_EQ(detect(0u, 0u, RHI_DEVICE_TYPE_DISCRETE), SPEC_LEVEL_MEDIUM);
+    ASSERT_EQ(detect(0u, 0u, RHI_DEVICE_TYPE_INTEGRATED), SPEC_LEVEL_MEDIUM);
 }
 
 TEST(rows_match_in_table_order)
@@ -209,10 +216,10 @@ TEST_MAIN_BEGIN()
     RUN_TEST(medium_for_integrated_gpu);
     RUN_TEST(medium_below_8_gib_boundary);
     RUN_TEST(ultra_needs_discrete_16_gib_and_8_threads);
-    RUN_TEST(other_gpu_type_is_high_not_ultra);
+    RUN_TEST(other_gpu_type_caps_at_medium);
+    RUN_TEST(unknown_gpu_type_caps_at_medium);
     RUN_TEST(all_unknown_is_medium);
     RUN_TEST(unknown_gpu_and_memory_is_medium_even_with_many_threads);
-    RUN_TEST(unknown_gpu_with_plenty_of_memory_and_threads_is_high);
     RUN_TEST(unknown_fields_do_not_trigger_low);
     RUN_TEST(rows_match_in_table_order);
     RUN_TEST(null_hardware_is_medium);
