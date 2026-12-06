@@ -741,15 +741,30 @@ expect_last_error(log_file_missing "--log-file requires a nonempty path")
 expect_exit(log_file_unwritable 2 ${console_common} --trace "${log_work}/e.trace"
     --log-file missing-dir/x.log)
 expect_last_error(log_file_unwritable "could not open --log-file missing-dir/x\\.log\n")
-# --log-file is not limited by the 127-byte CVar string capacity.
-string(REPEAT "x" 150 log_long_name)
-file(REMOVE "${log_work}/${log_long_name}.log")
-expect_exit(log_file_long_path 0 ${console_common} --trace "${log_work}/f.trace" +app.max_frames=2
-    --log-file "${log_long_name}.log")
-if(NOT EXISTS "${log_work}/${log_long_name}.log")
-    record_error("log_file_long_path: a 154-byte --log-file name was not written")
+# --log-file is not limited by the 127-byte CVar string capacity. The name
+# is 150 bytes, but on Windows the full path must stay under MAX_PATH (260),
+# so the name shrinks to what the work directory leaves (still > 127 bytes
+# whenever that is possible, otherwise the case is skipped there).
+string(LENGTH "${log_work}/" log_work_length)
+set(log_long_length 150)
+if(CMAKE_HOST_WIN32)
+    math(EXPR log_long_length "259 - ${log_work_length} - 4")
+    if(log_long_length GREATER 150)
+        set(log_long_length 150)
+    endif()
 endif()
-file(REMOVE "${log_work}/${log_long_name}.log")
+if(log_long_length GREATER 127)
+    string(REPEAT "x" ${log_long_length} log_long_name)
+    file(REMOVE "${log_work}/${log_long_name}.log")
+    expect_exit(log_file_long_path 0 ${console_common} --trace "${log_work}/f.trace"
+        +app.max_frames=2 --log-file "${log_long_name}.log")
+    if(NOT EXISTS "${log_work}/${log_long_name}.log")
+        record_error("log_file_long_path: a ${log_long_length}-byte --log-file name was not written")
+    endif()
+    file(REMOVE "${log_work}/${log_long_name}.log")
+else()
+    message(STATUS "log_file_long_path: NOT RUN (work directory leaves only ${log_long_length} bytes under MAX_PATH)")
+endif()
 # +log.file after --log-file wins, and vice versa.
 file(REMOVE "${log_work}/first.log" "${log_work}/second.log")
 expect_exit(log_file_order_plus_wins 0 ${console_common} --trace "${log_work}/g.trace"
