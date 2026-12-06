@@ -1,4 +1,5 @@
 #include <core/types.h>
+#include <core/crc32.h>
 #include <platform/platform_fs.h>
 #include "pak_tree.h"
 #include <stdio.h>
@@ -18,6 +19,7 @@
 #define MAX_ENTRIES   4096  /* Keep in sync with VFS_MAX_PAK_ENTRIES. */
 #define MAX_PATH_LEN  260
 #define PAK_MAGIC     0x54415045
+#define PAK_VERSION   2     /* Keep in sync with VFS_PAK_VERSION. */
 
 static u32 fnv1a(const char *str) {
     u32 hash = 2166136261u;
@@ -28,12 +30,15 @@ static u32 fnv1a(const char *str) {
     return hash;
 }
 
+/* v2 entry record (VFS PakEntryV2): crc32 covers the entry's data bytes. */
 typedef struct {
     u32 name_hash;
     u32 name_offset;
     u32 data_offset;
     u32 size;
+    u32 crc32;
 } PakEntry;
+BREAK_STATIC_ASSERT(sizeof(PakEntry) == 20, "v2 PAK entry is 20 bytes");
 
 static char    g_names[MAX_ENTRIES * MAX_PATH_LEN];
 static u32     g_name_size;
@@ -154,9 +159,15 @@ static void scan_dir(const char *base_dir, const char *rel_prefix) {
     pak_tree_walk(base_dir, rel_prefix, scan_file, scan_error, NULL);
 }
 
-/* Write a single file's data through the atomic output writer.
- * On Windows, uses memory-mapped I/O for zero-copy. */
-static int write_file_data(const char *path, u32 size, PlatformAtomicWriter *out) {
+/* Streams a file's bytes into the atomic output writer (out != NULL) and/or
+ * through the CRC-32 (crc != NULL). The header and entry table precede the
+ * data, so main runs a checksum pass over every input before the output is
+ * opened; a read failure there leaves an existing pak untouched. The write
+ * pass recomputes the CRC so main can refuse an input that changed in
+ * between. Exactly `size` bytes are consumed, as recorded when the file was
+ * scanned. On Windows, uses memory-mapped I/O for zero-copy. */
+static int stream_file_data(const char *path, u32 size, PlatformAtomicWriter *out,
+                            u32 *crc) {
     if (size == 0) return 1; /* nothing to write for empty files */
 
 #ifdef _WIN32
@@ -165,6 +176,15 @@ static int write_file_data(const char *path, u32 size, PlatformAtomicWriter *out
     if (hFile == INVALID_HANDLE_VALUE) {
         fprintf(stderr, "ERROR: cannot open '%s' (err %lu)\n", path,
                 GetLastError());
+        return 0;
+    }
+
+    /* The view covers the file as it is now; mapping a file that shrank since
+     * it was scanned and reading `size` bytes would fault past its end. */
+    LARGE_INTEGER current;
+    if (!GetFileSizeEx(hFile, &current) || current.QuadPart < (LONGLONG)size) {
+        fprintf(stderr, "ERROR: '%s' is smaller than when it was scanned\n", path);
+        CloseHandle(hFile);
         return 0;
     }
 
@@ -185,7 +205,8 @@ static int write_file_data(const char *path, u32 size, PlatformAtomicWriter *out
         return 0;
     }
 
-    if (!platform_atomic_writer_write(out, data, size)) {
+    if (crc) *crc = crc32_update(*crc, data, size);
+    if (out && !platform_atomic_writer_write(out, data, size)) {
         fprintf(stderr, "ERROR: failed to write data for '%s' (disk full?)\n", path);
         UnmapViewOfFile(data);
         CloseHandle(hMap);
@@ -213,7 +234,8 @@ static int write_file_data(const char *path, u32 size, PlatformAtomicWriter *out
             fclose(fp);
             return 0;
         }
-        if (!platform_atomic_writer_write(out, buf, chunk)) {
+        if (crc) *crc = crc32_update(*crc, buf, chunk);
+        if (out && !platform_atomic_writer_write(out, buf, chunk)) {
             fprintf(stderr, "ERROR: failed to write data for '%s' (disk full?)\n", path);
             fclose(fp);
             return 0;
@@ -303,6 +325,17 @@ int main(int argc, char **argv) {
         total_offset += g_entries[i].size;
     }
 
+    /* Checksum pass: read each input once in 64 KiB chunks (mapped on
+     * Windows) after the 4 GB guards and before the output is opened. */
+    for (u32 i = 0; i < g_entry_count; i++) {
+        u32 crc = 0u;
+        if (!stream_file_data(g_paths[i], g_entries[i].size, NULL, &crc)) {
+            fprintf(stderr, "ERROR: aborting; previous target unchanged\n");
+            return 1;
+        }
+        g_entries[i].crc32 = crc;
+    }
+
     /* Keep the historical 268-byte temporary-path capacity even though the PAL
      * accepts longer paths. The PAL creates the actual unique .tmpXXXXXX name. */
     char tmp_path[MAX_PATH_LEN + 8];
@@ -320,7 +353,7 @@ int main(int argc, char **argv) {
     }
 
     u32 magic = PAK_MAGIC;
-    u32 version = 1;
+    u32 version = PAK_VERSION;
     if (!platform_atomic_writer_write(out, &magic, 4) ||
         !platform_atomic_writer_write(out, &version, 4) ||
         !platform_atomic_writer_write(out, &g_entry_count, 4) ||
@@ -335,9 +368,18 @@ int main(int argc, char **argv) {
     }
 
     for (u32 i = 0; i < g_entry_count; i++) {
-        if (!write_file_data(g_paths[i], g_entries[i].size, out)) {
+        u32 crc = 0u;
+        if (!stream_file_data(g_paths[i], g_entries[i].size, out, &crc)) {
             platform_atomic_writer_abort(out);
             report_atomic_diagnostic(&diagnostic);
+            return 1;
+        }
+        /* The entry table already holds the checksum-pass CRC; bytes that
+         * differ now would make a pak that fails its own check. */
+        if (crc != g_entries[i].crc32) {
+            fprintf(stderr, "ERROR: input changed during packing: %s\n", g_paths[i]);
+            fprintf(stderr, "ERROR: aborting; previous target unchanged\n");
+            platform_atomic_writer_abort(out);
             return 1;
         }
     }

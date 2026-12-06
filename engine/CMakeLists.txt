@@ -1214,6 +1214,7 @@ src/renderer/lens_effects.c
     src/asset/decode_pipeline.c
     src/asset/hotreload.c
     src/asset/vfs.c
+    src/core/crc32.c
     src/asset/mipmap_stream.c
     src/ecs/ecs.c
     src/ecs/ecs_system.c
@@ -2956,7 +2957,7 @@ if(ENGINE_BUILD_TESTS)
     engine_link_rhi_backend(test_vulkan)
 endif()
 
-add_executable(packer tools/packer.c tools/pak_tree.c src/platform/platform_fs.c)
+add_executable(packer tools/packer.c tools/pak_tree.c src/core/crc32.c src/platform/platform_fs.c)
 target_include_directories(packer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
     target_compile_options(packer PRIVATE -Wno-format-truncation)
@@ -3084,7 +3085,7 @@ add_executable(trace_merge tools/trace_merge.c src/core/trace_merge.c
 target_include_directories(trace_merge PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 # Verification tool: mounts a .pak via VFS and compares against source files
-add_executable(verify_pak tools/verify_pak.c tools/pak_tree.c src/asset/vfs.c src/core/log.c
+add_executable(verify_pak tools/verify_pak.c tools/pak_tree.c src/asset/vfs.c src/core/crc32.c src/core/log.c
     src/platform/platform_fs.c)
 target_include_directories(verify_pak PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -3098,10 +3099,13 @@ if(WIN32 AND NOT CMAKE_CROSSCOMPILING)
     set(_packer_test_native_windows ON)
 endif()
 if(ENGINE_BUILD_TESTS)
+    # Byte-level PAK fixtures (tamper, v1 archive) for the roundtrip script.
+    add_executable(pak_test_fixture tests/pak_test_fixture.c)
     add_test(NAME test_packer_roundtrip
         COMMAND ${CMAKE_COMMAND}
             -DPACKER=$<TARGET_FILE:packer>
             -DVERIFY=$<TARGET_FILE:verify_pak>
+            -DFIXTURE=$<TARGET_FILE:pak_test_fixture>
             "-DTOOL_RUNNER=${CMAKE_CROSSCOMPILING_EMULATOR}"
             -DTARGET_POSIX=${UNIX}
             -DTARGET_WINDOWS=${WIN32}
@@ -3126,7 +3130,7 @@ if(ENGINE_BUILD_TESTS)
     set(_pak_tools_fault_args "")
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang"
        AND NOT CMAKE_CROSSCOMPILING)
-        # Test-only copies of the tools with readdir/stat fault injection;
+        # Test-only copies of the tools with readdir/stat/fread fault injection;
         # the production packer and verify_pak stay unwrapped.
         foreach(_pak_tool packer verify_pak)
             get_target_property(_pak_tool_sources ${_pak_tool} SOURCES)
@@ -3140,9 +3144,12 @@ if(ENGINE_BUILD_TESTS)
                         PROPERTY ${_pak_tool_property} ${_pak_tool_value})
                 endif()
             endforeach()
+            # Fortified fread calls __fread_chk, which --wrap=fread misses.
+            target_compile_options(${_pak_tool}_fault_test PRIVATE -U_FORTIFY_SOURCE)
             target_link_options(${_pak_tool}_fault_test PRIVATE
                 "-Wl,--wrap=readdir" "-Wl,--wrap=readdir64"
-                "-Wl,--wrap=stat" "-Wl,--wrap=stat64")
+                "-Wl,--wrap=stat" "-Wl,--wrap=stat64"
+                "-Wl,--wrap=fopen" "-Wl,--wrap=fopen64" "-Wl,--wrap=fread")
         endforeach()
         set(_pak_tools_fault_args
             -DPACKER_FAULT=$<TARGET_FILE:packer_fault_test>
@@ -5672,7 +5679,7 @@ endif()
 
     # test_async_loader: needs async_loader.c + vfs.c + log.c
     add_executable(test_async_loader tests/test_async_loader.c
-        src/asset/async_loader.c src/asset/decode_pipeline.c src/asset/vfs.c src/core/log.c
+        src/asset/async_loader.c src/asset/decode_pipeline.c src/asset/vfs.c src/core/crc32.c src/core/log.c
         external/stb_image_impl.c)
     target_include_directories(test_async_loader PRIVATE ${TEST_INCLUDE_DIRS})
     if(ENGINE_PLATFORM STREQUAL "linux")
@@ -5941,6 +5948,12 @@ endif()
             -DDESIGN_FILE=${CMAKE_CURRENT_SOURCE_DIR}/../docs/design/core_app_integration.md
             -DGIT_EXECUTABLE=${BREAK_GIT_EXECUTABLE}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_naming_contract.cmake)
+    add_test(NAME test_core_app_vfs_contract
+        COMMAND ${CMAKE_COMMAND}
+            -DENGINE_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_vfs_contract.cmake)
+    set_tests_properties(test_core_app_vfs_contract PROPERTIES
+        LABELS "headless;core_app")
     add_test(NAME test_repo_naming_contract
         COMMAND ${CMAKE_COMMAND}
             -DREPOSITORY_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/..
@@ -7073,7 +7086,7 @@ endif()
     set_tests_properties(test_world_stream_job PROPERTIES LABELS "headless;world")
 
     add_executable(test_world_stream_world tests/test_world_stream_world.c
-        src/renderer/world_stream_world.c src/ecs/ecs.c src/asset/vfs.c src/core/log.c)
+        src/renderer/world_stream_world.c src/ecs/ecs.c src/asset/vfs.c src/core/crc32.c src/core/log.c)
     target_include_directories(test_world_stream_world PRIVATE ${TEST_INCLUDE_DIRS})
     if(ENGINE_PLATFORM STREQUAL "linux")
         target_compile_definitions(test_world_stream_world PRIVATE ENGINE_PLATFORM_LINUX=1 _POSIX_C_SOURCE=199309L)
@@ -7694,6 +7707,8 @@ endif()
         apps/editor/editor_panel_render.c apps/editor/editor_hot_reload.c
         src/platform/platform_fs.c src/core/profiler.c src/platform/time.c src/platform/platform_memory.c
         src/asset/vfs.c src/platform/filewatch.c src/platform/filewatch_backend.c
+        src/platform/platform_fs.c src/core/profiler.c src/platform/time.c
+        src/asset/vfs.c src/core/crc32.c src/platform/filewatch.c src/platform/filewatch_backend.c
         src/myui/myr/my_vgcanvas_break_rhi.c src/core/shader_io.c
         src/myui/mypal/dummy/my_pal_dummy.c tests/rhi_stubs.c)
     set_property(TARGET test_editor_shell PROPERTY C_STANDARD 11)
@@ -7885,7 +7900,7 @@ endif()
     # resolving the legacy TaskSystem). The compatibility async loader is not
     # involved in this facade test.
     add_executable(test_runtime_io tests/test_runtime_io.c
-        src/asset/vfs.c src/core/log.c src/core/profiler.c src/platform/time.c)
+        src/asset/vfs.c src/core/crc32.c src/core/log.c src/core/profiler.c src/platform/time.c)
     target_include_directories(test_runtime_io PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src ${TEST_INCLUDE_DIRS})
     target_compile_definitions(test_runtime_io PRIVATE BREAK_RUNTIME_TESTING=1)
@@ -7934,7 +7949,7 @@ endif()
     # only seams are break_runtime_reload_notify_file_event() and the
     # owner-thread commit hook.
     add_executable(test_runtime_reload tests/test_runtime_reload.c
-        src/asset/vfs.c src/core/log.c src/core/profiler.c src/platform/time.c)
+        src/asset/vfs.c src/core/crc32.c src/core/log.c src/core/profiler.c src/platform/time.c)
     target_include_directories(test_runtime_reload PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src ${TEST_INCLUDE_DIRS})
     target_compile_definitions(test_runtime_reload PRIVATE BREAK_RUNTIME_TESTING=1)
@@ -7954,7 +7969,7 @@ endif()
     # test_runtime_reload_deps: dependency-driven hot reload through the real
     # coordinator (docs/design/runtime_hot_reload.md).
     add_executable(test_runtime_reload_deps tests/test_runtime_reload_deps.c
-        src/asset/vfs.c src/core/log.c src/core/profiler.c src/platform/time.c)
+        src/asset/vfs.c src/core/crc32.c src/core/log.c src/core/profiler.c src/platform/time.c)
     target_include_directories(test_runtime_reload_deps PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src ${TEST_INCLUDE_DIRS})
     if(ENGINE_PLATFORM STREQUAL "linux")
@@ -8974,7 +8989,7 @@ endif()
 
     # test_mipmap_stream: streaming residency/eviction over async loader + VFS
     add_executable(test_mipmap_stream tests/test_mipmap_stream.c
-        src/asset/mipmap_stream.c src/asset/async_loader.c src/asset/decode_pipeline.c src/asset/vfs.c
+        src/asset/mipmap_stream.c src/asset/async_loader.c src/asset/decode_pipeline.c src/asset/vfs.c src/core/crc32.c
         src/platform/time.c src/core/log.c external/stb_image_impl.c)
     target_include_directories(test_mipmap_stream PRIVATE ${TEST_INCLUDE_DIRS})
     if(ENGINE_PLATFORM STREQUAL "linux")
@@ -9495,7 +9510,7 @@ endif()
     target_link_libraries(fuzz_scene_serial PRIVATE m)
 
     # test_vfs: needs vfs.c + log.c
-    add_executable(test_vfs tests/test_vfs.c src/asset/vfs.c src/core/log.c)
+    add_executable(test_vfs tests/test_vfs.c src/asset/vfs.c src/core/crc32.c src/core/log.c)
     target_include_directories(test_vfs PRIVATE ${TEST_INCLUDE_DIRS})
     target_link_libraries(test_vfs PRIVATE m)
     add_test(NAME test_vfs COMMAND test_vfs)
@@ -9504,7 +9519,7 @@ endif()
     # first rhi_buffer_create, so the malformed-model cases reproduce headlessly
     # with the test's link-only RHI stubs.
     add_executable(test_asset_gltf tests/test_asset_gltf.c
-        src/asset/asset.c src/asset/vfs.c src/animation/skeleton.c
+        src/asset/asset.c src/asset/vfs.c src/core/crc32.c src/animation/skeleton.c
         src/core/log.c src/math/math.c
         # R615: asset_scene_restore composes scene_serial.c's manifest
         # rebuild, which needs the ECS world for its loaders.
@@ -9520,7 +9535,7 @@ endif()
     # targets: EXCLUDE_FROM_ALL, run by hand under ASan/UBSan. Takes an optional
     # GLB seed path (default engine/assets/test.glb, relative to the repo root).
     add_executable(fuzz_asset_gltf EXCLUDE_FROM_ALL tests/fuzz_asset_gltf.c
-        src/asset/asset.c src/asset/vfs.c src/animation/skeleton.c
+        src/asset/asset.c src/asset/vfs.c src/core/crc32.c src/animation/skeleton.c
         src/core/log.c src/math/math.c
         # R623: asset.c's R615 restore path references scene_serial.c's
         # manifest rebuild, which needs the ECS world (test_asset_gltf's
@@ -9548,7 +9563,7 @@ endif()
     # R388: mutation fuzzer for the PAK mount path. Same usage as
     # fuzz_scene_serial: build explicitly and run by hand under ASan/UBSan.
     add_executable(fuzz_vfs_pak EXCLUDE_FROM_ALL tests/fuzz_vfs_pak.c
-        src/asset/vfs.c src/core/log.c)
+        src/asset/vfs.c src/core/crc32.c src/core/log.c)
     target_include_directories(fuzz_vfs_pak PRIVATE ${TEST_INCLUDE_DIRS})
     target_link_libraries(fuzz_vfs_pak PRIVATE m)
 
@@ -9751,6 +9766,8 @@ endif()
             apps/editor/editor_panel_render.c apps/editor/editor_hot_reload.c
             src/platform/platform_fs.c src/core/profiler.c src/platform/time.c src/platform/platform_memory.c
             src/asset/vfs.c src/platform/filewatch.c src/platform/filewatch_backend.c
+            src/platform/platform_fs.c src/core/profiler.c src/platform/time.c
+            src/asset/vfs.c src/core/crc32.c src/platform/filewatch.c src/platform/filewatch_backend.c
             src/myui/myr/my_vgcanvas_break_rhi.c src/core/shader_io.c
             src/myui/mypal/dummy/my_pal_dummy.c tests/rhi_stubs.c)
         set_property(TARGET fuzz_editor_remote PROPERTY C_STANDARD 11)
@@ -10020,6 +10037,10 @@ endif()
     target_link_libraries(test_frame_timer PRIVATE m)
     add_test(NAME test_frame_timer COMMAND test_frame_timer)
     set_tests_properties(test_frame_timer PROPERTIES LABELS "headless;core")
+    add_executable(test_crc32 tests/test_crc32.c src/core/crc32.c)
+    target_include_directories(test_crc32 PRIVATE ${TEST_INCLUDE_DIRS})
+    add_test(NAME test_crc32 COMMAND test_crc32)
+    set_tests_properties(test_crc32 PROPERTIES LABELS "headless")
 
     add_executable(test_trace_core_app tests/test_trace_core_app.c src/core/trace_core_app.c)
     target_include_directories(test_trace_core_app PRIVATE ${TEST_INCLUDE_DIRS})

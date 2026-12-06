@@ -5,7 +5,9 @@
 #define VFS_MAX_MOUNTS  16
 #define VFS_MAX_PATH    260
 #define VFS_PAK_MAGIC   0x54415045 /* 'EPAT' little-endian = 'TAPE' */
-#define VFS_PAK_VERSION 1
+/* v2 adds a CRC-32 per entry (PakEntryV2); v1 archives stay readable. */
+#define VFS_PAK_VERSION 2
+#define VFS_PAK_VERSION_V1 1
 #define VFS_MAX_PAK_ENTRIES 4096u
 /* R397: DIR mounts read the whole file into memory; cap before calloc like
  * SCRIPT/HOTRELOAD paths so sparse multi-GB files cannot OOM the process. */
@@ -26,12 +28,28 @@ typedef struct {
     u32  size;
 } PakEntry;
 
+/* v2 entry table record: the v1 fields followed by the CRC-32 (core/crc32.h)
+ * of the entry's data bytes. */
+typedef struct {
+    u32  name_hash;
+    u32  name_offset;
+    u32  data_offset;
+    u32  size;
+    u32  crc32;
+} PakEntryV2;
+BREAK_STATIC_ASSERT(sizeof(PakEntry) == 16, "v1 PAK entry is 16 bytes");
+BREAK_STATIC_ASSERT(sizeof(PakEntryV2) == 20, "v2 PAK entry is 20 bytes");
+
 typedef struct {
     u32  magic;
     u32  version;
     u32  entry_count;
     u32  name_table_size;
 } PakHeader;
+
+/* Mount handle: 0 is invalid. Ids come from a per-VFS serial and are never
+ * reused while the serial runs, so an unmounted id stays dead. */
+typedef u32 VFSMountId;
 
 struct VFSFile {
     u8   *data;
@@ -50,8 +68,14 @@ struct VFS {
         /* Hash table for O(1) entry lookup (open-addressing, linear probing) */
         u32         *pak_hash_table;  /* maps hash → entry index, UINT32_MAX = empty */
         u32          pak_hash_size;   /* power-of-2 table size */
-    } mounts[VFS_MAX_MOUNTS];
+        u32         *pak_crcs;        /* per-entry CRC-32, v2 only (NULL for v1) */
+        u32          pak_rejected;    /* entries dropped at mount (vfs_pak_rejected_entries) */
+        i32          priority;
+        VFSMountId   id;
+    } mounts[VFS_MAX_MOUNTS]; /* ascending (priority, mount order) */
     u32 mount_count;
+    VFSMountId last_mount_id;
+    u32 crc_failures;
     /* R255: PAK mounts share one FILE* whose seek cursor is process-global; the
      * async loader runs multiple IO workers that call vfs_open concurrently, so a
      * lock serializes each PAK fseek+fread. Opaque to avoid leaking threading
@@ -63,6 +87,31 @@ VFS    *vfs_create(void);
 void    vfs_destroy(VFS *vfs);
 bool    vfs_mount_dir(VFS *vfs, const char *dir_path);
 bool    vfs_mount_pak(VFS *vfs, const char *pak_path);
+
+/* Lookup order: higher priority first; equal priority, the later mount first.
+ * vfs_mount_dir/vfs_mount_pak are priority-0 mounts. Returns 0 on failure
+ * (same rules as vfs_mount_dir/vfs_mount_pak, including a full table). */
+VFSMountId vfs_mount_dir_priority(VFS *vfs, const char *dir_path, i32 priority);
+VFSMountId vfs_mount_pak_priority(VFS *vfs, const char *pak_path, i32 priority);
+/* Removes the mount and releases its PAK resources; the id is then invalid.
+ * false for NULL vfs, id 0 or an id that is not mounted. Same thread rules as
+ * vfs_mount_*: never concurrently with vfs_open. */
+bool       vfs_unmount(VFS *vfs, VFSMountId id);
+u32        vfs_mount_count(const VFS *vfs);
+
+/* Header version (VFS_PAK_VERSION_V1 or VFS_PAK_VERSION) of a mounted PAK;
+ * 0 for NULL vfs or an id that is not a mounted PAK. */
+u32        vfs_pak_version(const VFS *vfs, VFSMountId id);
+/* Entries of a mounted PAK that vfs_mount_pak dropped as unservable (name
+ * offset outside the name table or unterminated, data running past EOF, e.g.
+ * a truncated archive). Such entries are lookup misses and are skipped by
+ * vfs_enumerate_pak; header entry_count minus this is the number served.
+ * 0 for NULL vfs or an id that is not a mounted PAK. */
+u32        vfs_pak_rejected_entries(const VFS *vfs, VFSMountId id);
+/* Number of v2 PAK reads whose data did not match the entry CRC-32 (each such
+ * vfs_open returned NULL). CRC-32 detects corruption; it is not a security
+ * check. 0 for NULL. */
+u32        vfs_crc_failures(const VFS *vfs);
 
 VFSFile *vfs_open(VFS *vfs, const char *path);
 usize    vfs_read(VFSFile *f, void *buf, usize size);
@@ -76,8 +125,9 @@ usize    vfs_size(VFSFile *f);
 u8      *vfs_read_all(VFS *vfs, const char *path, usize *out_size);
 
 /* Visits every entry of every PAK mount that vfs_open can serve (entries
- * rejected at mount time are skipped), mounts in mount order, entries in
- * archive order. `path` is borrowed for the call only. Return false from
+ * rejected at mount time are skipped), mounts in table order (ascending
+ * priority, then mount order; plain mount order when every priority is 0),
+ * entries in archive order. `path` is borrowed for the call only. Return false from
  * `fn` to stop. Returns the number of entries visited; 0 for NULL vfs/fn.
  * Same thread rules as vfs_mount_*: do not mount concurrently. */
 typedef bool (*VFSPakEntryFn)(void *user, const char *path, u32 size);
@@ -90,8 +140,8 @@ typedef struct {
     const void *data;
     u32         size;
 } VFSPakSource;
-/* Writes a version-VFS_PAK_VERSION archive readable by vfs_mount_pak,
- * entries in the given order. The archive is written to "<path>.tmp" and
+/* Writes a version-VFS_PAK_VERSION (v2, per-entry CRC-32) archive readable by
+ * vfs_mount_pak, entries in the given order. The archive is written to "<path>.tmp" and
  * renamed over `path` only after every byte is flushed, so a failure never
  * leaves a partial archive at `path`. false for NULL path, NULL sources with
  * count > 0, count > VFS_MAX_PAK_ENTRIES, invalid/duplicate names, a total

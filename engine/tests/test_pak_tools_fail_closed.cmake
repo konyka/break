@@ -131,6 +131,16 @@ if(open_contract_run)
     set(err "${verify_err}")
     assert_verify_failed("unreadable directory" "locked")
     file(REMOVE_RECURSE "${WORK}/src/locked")
+
+    # An input that can be sized but not read fails the checksum pass before
+    # any output exists.
+    file(WRITE "${WORK}/src/unreadable.txt" "delta")
+    execute_process(COMMAND chmod 000 "${WORK}/src/unreadable.txt")
+    file(WRITE "${WORK}/unreadable.pak" "OLD")
+    run_tool(${TOOL_RUNNER} "${PACKER}" "${WORK}/unreadable.pak" "${WORK}/src")
+    execute_process(COMMAND chmod 600 "${WORK}/src/unreadable.txt")
+    assert_pack_refused("unreadable input file" "${WORK}/unreadable.pak" "unreadable.txt")
+    file(REMOVE "${WORK}/src/unreadable.txt")
 else()
     message(STATUS "unreadable directory contract: NOT RUN (non-POSIX host or root)")
 endif()
@@ -166,8 +176,20 @@ if(DEFINED PACKER_FAULT AND DEFINED VERIFY_FAULT)
         message(FATAL_ERROR "packer size-query fault was not injected: ${err}")
     endif()
     assert_pack_refused("size query error" "${WORK}/size.pak" "a.txt")
+
+    # The input changes between the checksum pass and the write pass (the
+    # first read of the second open returns a different byte): the entry
+    # table already holds the old CRC, so the pak must not be committed.
+    file(WRITE "${WORK}/change.pak" "OLD")
+    run_tool(${CMAKE_COMMAND} -E env "PAK_TOOL_FAULT_CHANGE_PATH=${WORK}/src/a.txt"
+             "${PACKER_FAULT}" "${WORK}/change.pak" "${WORK}/src/a.txt" "${WORK}/src/sub")
+    if(NOT err MATCHES "PAK_TOOL_FAULT_INJECTED change")
+        message(FATAL_ERROR "packer input-change fault was not injected: ${err}")
+    endif()
+    assert_pack_refused("input changed during packing" "${WORK}/change.pak"
+                        "input changed during packing: ${WORK}/src/a.txt")
 else()
-    message(STATUS "readdir and size-query fault injection: NOT RUN (no fault shim)")
+    message(STATUS "readdir, size-query and input-change fault injection: NOT RUN (no fault shim)")
 endif()
 
 # u32 limits, using sparse files so no payload is ever written: a single file

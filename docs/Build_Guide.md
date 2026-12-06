@@ -1388,9 +1388,10 @@ Cocoa 测试直接断言 `NSWindow` 的全屏样式、屏幕矩形、窗口层�
 #### PAK 文件格式
 ```
 ┌─────────────┐
-│ Header (16B)│  Magic: 0x54415045 ("EAPE"), Version: 1
+│ Header (16B)│  Magic: 0x54415045 ("EAPE"), Version: 2（v1 仍可读）
 ├─────────────┤
-│ Entry[]     │  每条 16B: name_hash + name_offset + data_offset + size
+│ Entry[]     │  v2 每条 20B: name_hash + name_offset + data_offset + size + crc32
+│             │  （v1 每条 16B，无 crc32）
 ├─────────────┤
 │ Names       │  字符串表（\0 结尾）
 ├─────────────┤
@@ -1398,6 +1399,9 @@ Cocoa 测试直接断言 `NSWindow` 的全屏样式、屏幕矩形、窗口层�
 └─────────────┘
 ```
 - FNV-1a 哈希快速查找
+- 每条目 CRC-32（IEEE），`vfs_open` 读取时校验；只用于发现损坏，不是安全校验
+- `verify_pak --self output.pak` 不需要源目录即可校验 CRC（v1 pak 以 2 退出），
+  见 `docs/testing/resource_tools_pal.md`
 - 最多 4096 个文件
 - 递归扫描目录
 

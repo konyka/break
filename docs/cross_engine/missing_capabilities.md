@@ -182,14 +182,17 @@
   - `engine` 内：`asset.c`、`async_loader.c`、`decode_pipeline.c`、`hotreload.c`、`vfs.c`、`mipmap_stream.c`（`CMakeLists.txt:1194-1199`），提供 VFS 目录/PAK 挂载与安全校验、异步加载、mip 流式、多平台文件监视。
   - `runtime_core` 内：`asset_graph`（依赖图、加载顺序、环与缺失检测、失效传播）、`scene_manifest_graph`、staged reload（失败保留旧版本）、依赖驱动 reload。
   - 编辑器：场景、shader、图片/纹理、场景纹理热重载。
+  - VFS 挂载管理（2026-12-06，CrySystem 补齐子项目 5，设计 `docs/superpowers/specs/2026-12-06-vfs-mounts-design.md`）：`vfs_mount_dir_priority`/`vfs_mount_pak_priority` 返回可卸载的 `VFSMountId`，查找顺序为优先级高者先、同优先级后挂载者先；`vfs_unmount` 释放 PAK 资源并压缩挂载表，旧 id 失效。`core_app` 换关卡根目录改用 `vfs_unmount`，不再直接改 `mount_count`（源码契约 `test_core_app_vfs_contract`）。
+  - PAK v2：每条目 CRC-32（IEEE），`vfs_open` 读取时校验，不符返回 NULL 并计入 `vfs_crc_failures`；v1 仍可挂载读取（无校验）。`packer` 与 `vfs_pak_write` 写 v2，`verify_pak --self` 不需要源目录即可校验一个 pak，编辑器资源浏览器列出 pak 时显示格式版本与校验失败数。CRC-32 只用于发现损坏，不是安全校验；防篡改由 `break_update` 的签名 manifest 负责。
   - 工具：`packer`/`verify_pak` 对打不开的目录、列举失败、无法分类的条目与大小查询失败都直接报错中止（fail-closed），4GiB 上限有动态测试（`docs/testing/resource_tools_pal.md`）。
-  - 测试 `test_vfs`、`test_async_loader`、`test_hotreload`、`test_asset_graph`、`test_scene_manifest_graph`、`test_runtime_reload_deps`、`test_editor_scene_deps`、`test_packer_roundtrip`、`test_pak_tools_fail_closed`。
+  - 测试 `test_vfs`、`test_crc32`、`test_async_loader`、`test_hotreload`、`test_asset_graph`、`test_scene_manifest_graph`、`test_runtime_reload_deps`、`test_editor_scene_deps`、`test_packer_roundtrip`、`test_pak_tools_fail_closed`、`test_core_app_vfs_contract`。
 - **仍缺：**
   - 完整导入器、派生数据缓存（DDC）、cook/package 流水线（`runtime_asset_streaming.md:316`）。
   - 跨设备依赖图、异步 GPU 上传、render-scene/SCENE_NODES 所有权、remote load/save（`editor_hot_reload.md:16`）。
   - 材质参数编辑；实体与材质之间没有数据关联（`editor_hot_reload.md:123`、`:136`）。
   - `core_app` 没有资产热重载协调器，依赖图只用于关卡加载校验。
   - 签名包与分布式资产缓存（`runtime_asset_streaming.md:14`）。
+  - 相对 CryPak 仍缺：pak 压缩（需要新依赖）、pak 加密与签名（签名交给更新系统的 manifest）、目录通配枚举、文件访问记录、关卡缓存 pak 预加载。
   - Windows/macOS 实机验证。
 
 ### 12. 编辑器
