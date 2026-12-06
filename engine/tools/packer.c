@@ -179,6 +179,15 @@ static int stream_file_data(const char *path, u32 size, PlatformAtomicWriter *ou
         return 0;
     }
 
+    /* The view covers the file as it is now; mapping a file that shrank since
+     * it was scanned and reading `size` bytes would fault past its end. */
+    LARGE_INTEGER current;
+    if (!GetFileSizeEx(hFile, &current) || current.QuadPart < (LONGLONG)size) {
+        fprintf(stderr, "ERROR: '%s' is smaller than when it was scanned\n", path);
+        CloseHandle(hFile);
+        return 0;
+    }
+
     HANDLE hMap = CreateFileMappingA(hFile, NULL, PAGE_READONLY, 0, 0, NULL);
     if (!hMap) {
         fprintf(stderr, "ERROR: cannot create file mapping for '%s' (err %lu)\n",
