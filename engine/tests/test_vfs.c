@@ -5,7 +5,8 @@
  *   - Directory mount + file read
  *   - vfs_read / vfs_getc / vfs_eof / vfs_size / vfs_read_all
  *   - PAK binary format: write a synthetic PAK, mount and read files
- *   - Mount priority (later mount overrides earlier)
+ *   - Mount priority (later mount overrides earlier; explicit priorities)
+ *   - Mount handles: vfs_unmount, stale ids, table compaction
  *   - Null / edge-case argument handling
  *   - Mount limit (VFS_MAX_MOUNTS)
  */
@@ -615,6 +616,14 @@ static bool pak_enum_collect(void *user, const char *path, u32 size)
     return seen->stop_after == 0 || seen->count < seen->stop_after;
 }
 
+static bool pak_enum_collect_count(void *user, const char *path, u32 size)
+{
+    (void)user;
+    (void)path;
+    (void)size;
+    return true;
+}
+
 /* Two entries: "a.txt" valid, "bad.txt" claiming data past EOF. Enumeration
  * lists only what vfs_open can actually serve, in entry order. */
 TEST(vfs_enumerate_pak_lists_valid_entries_only)
@@ -869,6 +878,193 @@ TEST(vfs_read_partial)
 }
 
 /* ------------------------------------------------------------------ */
+/*  Mount handles and priorities                                        */
+/* ------------------------------------------------------------------ */
+
+static bool read_text(VFS *vfs, const char *path, char *out, usize cap)
+{
+    usize n = 0;
+    u8 *data = vfs_read_all(vfs, path, &n);
+    if (!data || n >= cap) { free(data); return false; }
+    memcpy(out, data, n);
+    out[n] = '\0';
+    free(data);
+    return true;
+}
+
+TEST(vfs_priority_orders_lookup)
+{
+    char dir_lo[128], dir_hi[128], dir_same[128], f[160];
+    char buf[32];
+    test_tmp(dir_lo, sizeof dir_lo, "test_vfs_prio_lo");
+    test_tmp(dir_hi, sizeof dir_hi, "test_vfs_prio_hi");
+    test_tmp(dir_same, sizeof dir_same, "test_vfs_prio_same");
+    ensure_dir(dir_lo);
+    ensure_dir(dir_hi);
+    ensure_dir(dir_same);
+    snprintf(f, sizeof f, "%s/data.txt", dir_lo);
+    make_tmp_file(f, "low");
+    snprintf(f, sizeof f, "%s/data.txt", dir_hi);
+    make_tmp_file(f, "high");
+    snprintf(f, sizeof f, "%s/data.txt", dir_same);
+    make_tmp_file(f, "same");
+
+    VFS *vfs = vfs_create();
+    ASSERT_NOT_NULL(vfs);
+    /* the high-priority mount comes first; the later low mount must not win */
+    VFSMountId hi = vfs_mount_dir_priority(vfs, dir_hi, 10);
+    ASSERT_TRUE(hi != 0u);
+    ASSERT_TRUE(vfs_mount_dir(vfs, dir_lo));
+    ASSERT_EQ(vfs_mount_count(vfs), 2u);
+    ASSERT_TRUE(read_text(vfs, "data.txt", buf, sizeof buf));
+    ASSERT_STR_EQ(buf, "high");
+
+    /* equal priority: the later mount wins */
+    VFSMountId same = vfs_mount_dir_priority(vfs, dir_same, 10);
+    ASSERT_TRUE(same != 0u && same != hi);
+    ASSERT_TRUE(read_text(vfs, "data.txt", buf, sizeof buf));
+    ASSERT_STR_EQ(buf, "same");
+
+    /* unmounting the high layers falls back to the low one */
+    ASSERT_TRUE(vfs_unmount(vfs, same));
+    ASSERT_TRUE(read_text(vfs, "data.txt", buf, sizeof buf));
+    ASSERT_STR_EQ(buf, "high");
+    ASSERT_TRUE(vfs_unmount(vfs, hi));
+    ASSERT_EQ(vfs_mount_count(vfs), 1u);
+    ASSERT_TRUE(read_text(vfs, "data.txt", buf, sizeof buf));
+    ASSERT_STR_EQ(buf, "low");
+
+    /* a negative priority sits below the default 0 even when mounted later */
+    ASSERT_TRUE(vfs_mount_dir_priority(vfs, dir_hi, -1) != 0u);
+    ASSERT_TRUE(read_text(vfs, "data.txt", buf, sizeof buf));
+    ASSERT_STR_EQ(buf, "low");
+
+    /* a PAK layer obeys the same order as directories */
+    char pak[128];
+    test_tmp(pak, sizeof pak, "test_vfs_prio.pak");
+    const VFSPakSource src[] = { { "data.txt", "pak", 3 } };
+    ASSERT_TRUE(vfs_pak_write(pak, src, 1));
+    VFSMountId pk = vfs_mount_pak_priority(vfs, pak, 5);
+    ASSERT_TRUE(pk != 0u);
+    ASSERT_TRUE(vfs_mount_dir(vfs, dir_lo));
+    ASSERT_TRUE(read_text(vfs, "data.txt", buf, sizeof buf));
+    ASSERT_STR_EQ(buf, "pak");
+    ASSERT_TRUE(vfs_unmount(vfs, pk));
+    ASSERT_TRUE(read_text(vfs, "data.txt", buf, sizeof buf));
+    ASSERT_STR_EQ(buf, "low");
+
+    vfs_destroy(vfs);
+    remove(pak);
+    snprintf(f, sizeof f, "%s/data.txt", dir_lo);
+    remove(f);
+    snprintf(f, sizeof f, "%s/data.txt", dir_hi);
+    remove(f);
+    snprintf(f, sizeof f, "%s/data.txt", dir_same);
+    remove(f);
+    TEST_RMDIR(dir_lo);
+    TEST_RMDIR(dir_hi);
+    TEST_RMDIR(dir_same);
+}
+
+TEST(vfs_unmount_invalidates_id)
+{
+    ensure_dir(TMP_DIR);
+    VFS *vfs = vfs_create();
+    ASSERT_NOT_NULL(vfs);
+    VFSMountId a = vfs_mount_dir_priority(vfs, TMP_DIR, 0);
+    ASSERT_TRUE(a != 0u);
+    ASSERT_TRUE(vfs_unmount(vfs, a));
+    ASSERT_EQ(vfs_mount_count(vfs), 0u);
+    ASSERT_FALSE(vfs_unmount(vfs, a));      /* double unmount */
+    ASSERT_FALSE(vfs_unmount(vfs, 0u));     /* invalid id */
+    ASSERT_FALSE(vfs_unmount(NULL, a));
+    ASSERT_EQ(vfs_mount_count(NULL), 0u);
+
+    /* the slot is reused by the next mount, but the old id stays dead */
+    VFSMountId b = vfs_mount_dir_priority(vfs, TMP_DIR, 0);
+    ASSERT_TRUE(b != 0u && b != a);
+    ASSERT_FALSE(vfs_unmount(vfs, a));
+    ASSERT_EQ(vfs_mount_count(vfs), 1u);
+    ASSERT_TRUE(vfs_unmount(vfs, b));
+
+    /* ids never wrap to 0 and skip ids still mounted */
+    VFSMountId c = vfs_mount_dir_priority(vfs, TMP_DIR, 0);
+    ASSERT_TRUE(c != 0u);
+    vfs->last_mount_id = UINT32_MAX;
+    VFSMountId d = vfs_mount_dir_priority(vfs, TMP_DIR, 0);
+    ASSERT_TRUE(d != 0u && d != c);
+    vfs->last_mount_id = c - 1u;
+    VFSMountId e = vfs_mount_dir_priority(vfs, TMP_DIR, 0);
+    ASSERT_TRUE(e != 0u && e != c && e != d);
+    ASSERT_TRUE(vfs_unmount(vfs, c));
+    ASSERT_TRUE(vfs_unmount(vfs, d));
+    ASSERT_TRUE(vfs_unmount(vfs, e));
+    ASSERT_EQ(vfs_mount_count(vfs), 0u);
+
+    /* failed mounts return 0 and change nothing */
+    ASSERT_EQ(vfs_mount_dir_priority(NULL, TMP_DIR, 0), 0u);
+    ASSERT_EQ(vfs_mount_dir_priority(vfs, NULL, 0), 0u);
+    char missing[200];
+    snprintf(missing, sizeof missing, "%s/missing.pak", TMP_DIR);
+    ASSERT_EQ(vfs_mount_pak_priority(vfs, missing, 0), 0u);
+    ASSERT_EQ(vfs_mount_count(vfs), 0u);
+    vfs_destroy(vfs);
+}
+
+TEST(vfs_unmount_pak_releases_entries)
+{
+    const VFSPakSource src[] = { { "a.txt", "AAAA", 4 }, { "b.txt", "BB", 2 } };
+    ASSERT_TRUE(vfs_pak_write(TMP_PAK, src, 2));
+    ensure_dir(TMP_DIR);
+    VFS *vfs = vfs_create();
+    ASSERT_NOT_NULL(vfs);
+    VFSMountId dir = vfs_mount_dir_priority(vfs, TMP_DIR, 0);
+    VFSMountId pak = vfs_mount_pak_priority(vfs, TMP_PAK, 0);
+    ASSERT_TRUE(dir != 0u && pak != 0u);
+    VFSFile *f = vfs_open(vfs, "a.txt");
+    ASSERT_NOT_NULL(f);
+    vfs_close(f);
+    ASSERT_EQ(vfs_enumerate_pak(vfs, pak_enum_collect_count, NULL), (usize)2);
+
+    ASSERT_TRUE(vfs_unmount(vfs, pak));
+    ASSERT_TRUE(vfs_open(vfs, "a.txt") == NULL);
+    ASSERT_EQ(vfs_enumerate_pak(vfs, pak_enum_collect_count, NULL), (usize)0);
+    /* the remaining directory mount still serves its files */
+    make_tmp_file(TMP_FILE, "still here");
+    f = vfs_open(vfs, "hello.txt");
+    ASSERT_NOT_NULL(f);
+    vfs_close(f);
+    ASSERT_TRUE(vfs_unmount(vfs, dir));
+    vfs_destroy(vfs);
+}
+
+TEST(vfs_unmount_frees_a_slot_in_a_full_table)
+{
+    ensure_dir(TMP_DIR);
+    VFS *vfs = vfs_create();
+    ASSERT_NOT_NULL(vfs);
+    VFSMountId ids[VFS_MAX_MOUNTS];
+    for (u32 i = 0; i < VFS_MAX_MOUNTS; i++) {
+        ids[i] = vfs_mount_dir_priority(vfs, TMP_DIR, (i32)(i % 3u));
+        ASSERT_TRUE(ids[i] != 0u);
+    }
+    ASSERT_EQ(vfs_mount_dir_priority(vfs, TMP_DIR, 0), 0u);
+    ASSERT_FALSE(vfs_mount_dir(vfs, TMP_DIR));
+    ASSERT_TRUE(vfs_unmount(vfs, ids[7]));
+    VFSMountId again = vfs_mount_dir_priority(vfs, TMP_DIR, 1);
+    ASSERT_TRUE(again != 0u);
+    ASSERT_EQ(vfs_mount_count(vfs), VFS_MAX_MOUNTS);
+    /* every other id survived the compaction */
+    for (u32 i = 0; i < VFS_MAX_MOUNTS; i++) {
+        if (i == 7u) continue;
+        ASSERT_TRUE(vfs_unmount(vfs, ids[i]));
+    }
+    ASSERT_TRUE(vfs_unmount(vfs, again));
+    ASSERT_EQ(vfs_mount_count(vfs), 0u);
+    vfs_destroy(vfs);
+}
+
+/* ------------------------------------------------------------------ */
 /*  Edge Cases                                                          */
 /* ------------------------------------------------------------------ */
 
@@ -963,6 +1159,10 @@ TEST_MAIN_BEGIN()
     RUN_TEST(vfs_mount_limit);
     RUN_TEST(vfs_pak_header_constants);
     RUN_TEST(vfs_read_partial);
+    RUN_TEST(vfs_priority_orders_lookup);
+    RUN_TEST(vfs_unmount_invalidates_id);
+    RUN_TEST(vfs_unmount_pak_releases_entries);
+    RUN_TEST(vfs_unmount_frees_a_slot_in_a_full_table);
     /* Edge cases */
     RUN_TEST(vfs_close_null);
     RUN_TEST(vfs_getc_null);

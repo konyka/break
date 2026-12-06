@@ -33,6 +33,10 @@ typedef struct {
     u32  name_table_size;
 } PakHeader;
 
+/* Mount handle: 0 is invalid. Ids come from a per-VFS serial and are never
+ * reused while the serial runs, so an unmounted id stays dead. */
+typedef u32 VFSMountId;
+
 struct VFSFile {
     u8   *data;
     usize size;
@@ -50,8 +54,11 @@ struct VFS {
         /* Hash table for O(1) entry lookup (open-addressing, linear probing) */
         u32         *pak_hash_table;  /* maps hash → entry index, UINT32_MAX = empty */
         u32          pak_hash_size;   /* power-of-2 table size */
-    } mounts[VFS_MAX_MOUNTS];
+        i32          priority;
+        VFSMountId   id;
+    } mounts[VFS_MAX_MOUNTS]; /* ascending (priority, mount order) */
     u32 mount_count;
+    VFSMountId last_mount_id;
     /* R255: PAK mounts share one FILE* whose seek cursor is process-global; the
      * async loader runs multiple IO workers that call vfs_open concurrently, so a
      * lock serializes each PAK fseek+fread. Opaque to avoid leaking threading
@@ -63,6 +70,17 @@ VFS    *vfs_create(void);
 void    vfs_destroy(VFS *vfs);
 bool    vfs_mount_dir(VFS *vfs, const char *dir_path);
 bool    vfs_mount_pak(VFS *vfs, const char *pak_path);
+
+/* Lookup order: higher priority first; equal priority, the later mount first.
+ * vfs_mount_dir/vfs_mount_pak are priority-0 mounts. Returns 0 on failure
+ * (same rules as vfs_mount_dir/vfs_mount_pak, including a full table). */
+VFSMountId vfs_mount_dir_priority(VFS *vfs, const char *dir_path, i32 priority);
+VFSMountId vfs_mount_pak_priority(VFS *vfs, const char *pak_path, i32 priority);
+/* Removes the mount and releases its PAK resources; the id is then invalid.
+ * false for NULL vfs, id 0 or an id that is not mounted. Same thread rules as
+ * vfs_mount_*: never concurrently with vfs_open. */
+bool       vfs_unmount(VFS *vfs, VFSMountId id);
+u32        vfs_mount_count(const VFS *vfs);
 
 VFSFile *vfs_open(VFS *vfs, const char *path);
 usize    vfs_read(VFSFile *f, void *buf, usize size);
@@ -76,8 +94,9 @@ usize    vfs_size(VFSFile *f);
 u8      *vfs_read_all(VFS *vfs, const char *path, usize *out_size);
 
 /* Visits every entry of every PAK mount that vfs_open can serve (entries
- * rejected at mount time are skipped), mounts in mount order, entries in
- * archive order. `path` is borrowed for the call only. Return false from
+ * rejected at mount time are skipped), mounts in table order (ascending
+ * priority, then mount order; plain mount order when every priority is 0),
+ * entries in archive order. `path` is borrowed for the call only. Return false from
  * `fn` to stop. Returns the number of entries visited; 0 for NULL vfs/fn.
  * Same thread rules as vfs_mount_*: do not mount concurrently. */
 typedef bool (*VFSPakEntryFn)(void *user, const char *path, u32 size);
