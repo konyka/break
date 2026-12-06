@@ -358,6 +358,74 @@ else()
     message(STATUS "POSIX over-260-byte absolute input path contract: NOT RUN")
 endif()
 
+# --list FILE keeps only the listed pak names, in list order (the
+# vfs_access_list format: header, "<opens> <size> <dir|pak> <path>" rows,
+# '#' comments). A listed name with no input, an unsafe name or a malformed
+# row aborts and leaves the old target untouched.
+file(WRITE "${WORK}/access.txt"
+    "break-vfs-access 1\n"
+    "# first-open order\n"
+    "3 8 dir sub/b.lua\n"
+    "1 5 pak a.txt\n")
+execute_process(COMMAND ${TOOL_RUNNER} "${PACKER}" --list "${WORK}/access.txt"
+                        "${WORK}/listed.pak" "${WORK}/src"
+                RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "packer --list failed (${rc}): ${out}${err}")
+endif()
+execute_process(COMMAND ${TOOL_RUNNER} "${VERIFY}" --self "${WORK}/listed.pak"
+                RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "(^|\n)2 entries, 0 checksum failures")
+    message(FATAL_ERROR "packer --list did not write exactly the 2 listed entries (${rc}): ${out}${err}")
+endif()
+string(FIND "${out}" "OK: 'sub/b.lua' (" listed_b)
+string(FIND "${out}" "OK: 'a.txt' (" listed_a)
+if(listed_b EQUAL -1 OR listed_a EQUAL -1 OR NOT listed_b LESS listed_a)
+    message(FATAL_ERROR "packer --list did not keep list order (b.lua then a.txt): ${out}")
+endif()
+assert_no_tmp("${WORK}/listed.pak")
+file(READ "${WORK}/listed.pak" listed_before HEX)
+foreach(bad_case
+        "missing|break-vfs-access 1\n1 1 dir not/there.txt\n|not/there.txt"
+        "unsafe|break-vfs-access 1\n1 1 dir ../a.txt\n|unsafe"
+        "absolute|break-vfs-access 1\n1 1 dir /etc/passwd\n|unsafe"
+        "malformed|break-vfs-access 1\njust-a-path\n|line 2"
+        "header|a.txt\n|header"
+        "duplicate|break-vfs-access 1\n1 1 dir a.txt\n2 2 dir a.txt\n|duplicate")
+    string(REPLACE "|" ";" bad_parts "${bad_case}")
+    list(GET bad_parts 0 bad_name)
+    list(GET bad_parts 1 bad_text)
+    list(GET bad_parts 2 bad_message)
+    string(REPLACE "\\n" "\n" bad_text "${bad_text}")
+    file(WRITE "${WORK}/bad_${bad_name}.txt" "${bad_text}")
+    execute_process(COMMAND ${TOOL_RUNNER} "${PACKER}" --list "${WORK}/bad_${bad_name}.txt"
+                            "${WORK}/listed.pak" "${WORK}/src"
+                    RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+    if(rc EQUAL 0)
+        message(FATAL_ERROR "packer --list accepted the ${bad_name} list: ${out}${err}")
+    endif()
+    if(NOT err MATCHES "${bad_message}")
+        message(FATAL_ERROR "packer --list ${bad_name}: stderr lacks '${bad_message}': ${err}")
+    endif()
+    file(READ "${WORK}/listed.pak" listed_after HEX)
+    if(NOT listed_after STREQUAL listed_before)
+        message(FATAL_ERROR "packer --list ${bad_name} changed the old target")
+    endif()
+    assert_no_tmp("${WORK}/listed.pak")
+endforeach()
+execute_process(COMMAND ${TOOL_RUNNER} "${PACKER}" --list
+                RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(rc EQUAL 0)
+    message(FATAL_ERROR "packer accepted --list without a file")
+endif()
+execute_process(COMMAND ${TOOL_RUNNER} "${PACKER}" --list "${WORK}/no-such-list.txt"
+                        "${WORK}/listed.pak" "${WORK}/src"
+                RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(rc EQUAL 0 OR NOT err MATCHES "cannot read")
+    message(FATAL_ERROR "packer --list with a missing list (${rc}): ${err}")
+endif()
+message(STATUS "packer --list contracts: RUN")
+
 # rename/replace over an existing directory must fail without changing its
 # contents, and the completed temporary pak must still be removed.
 file(MAKE_DIRECTORY "${WORK}/replace.pak")
