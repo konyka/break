@@ -5,6 +5,7 @@
 - **验证**：测试先行，桩实现下 `test_spec_preset` 15 项失败、`test_platform_cpu` 2 项失败、`test_main_spec_preset_contract` 报缺 11 处接线与 1 处顺序错误，实现后 21/21、4/4、通过。分级表与预设表 9 个变异中 7 个被捕获（8 GiB/16 GiB 边界 off-by-one、去掉 VIRTUAL、去掉全未知→medium、未知内存触发 low、low/medium 行对调、medium 渲染缩放 1→2）；另 2 个是等价变异：medium/ultra 两行对调（两行条件互斥）、ultra 行去掉 `threads_known`（0 本来就不满足 ≥8）。`engine_demo` 在本机（X11/Vulkan，独立显卡，16 线程，62 GiB）跑 `BREAK_FRAMES=30`：自动为 ultra，`low/medium/high/ultra`、大小写、非法值、空值均按预期，rc=0、0 条 ERROR；临时日志确认 rw/rh、FXAA 阈值、bloom、SSAO 半径、TAA 与预设一致，`BREAK_TAA=0`、`BREAK_BLOOM=0` 在 ultra 下仍生效。普通 Debug 全量 `ctest -j8` **541/541**（4 个既有 SKIP：`test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`），187.8 秒；ASan+UBSan 两个新测试无报告；zig `-Werror` 交叉编译 Windows（x86_64-windows-gnu）与 macOS（aarch64）的 `platform_cpu.c`、`spec_preset.c`、`task.c` 通过；命名契约 stage 4 通过。
 - **评审修复**：分级规则改为只有已知独立显卡能到 high/ultra（`test_spec_preset` 先 3 项失败后 21/21）；源码契约新增 BREAK_TAA 之后无 `demo_spec` 赋值、每个字段只赋值一次、medium bloom 守卫、共享选项表、resize 回退重同步与 `spec: effective` 日志检查，评审变异 M1/M4/M5/M6 均被捕获。全量 `ctest -j8` 543/543（4 个既有 SKIP）；`engine_demo` 在本机 Vulkan 自动为 ultra，`BREAK_RHI_BACKEND=opengl` 时 gpu=OTHER、为 medium。
 - **边界**：Windows/macOS 的内存与线程探测只有交叉编译，NOT RUN；没有 `sys_spec_*` 式 CVar 分组，不读显存容量，没有驱动黑名单与基准测试式调优；只有 `engine_demo` 使用等级，`core_app`/编辑器不受影响。
+- **原生 CI**：run `47613090883` 25 success、3 skipped、0 failure；rebase 到含 VFS 的 master `cf642fe6` 后本机普通全量 547/547（4 个既有 SKIP）。
 
 ## VFS 挂载句柄、优先级与 PAK v2 校验（2026-12-06）
 
