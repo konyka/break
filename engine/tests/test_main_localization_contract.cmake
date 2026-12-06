@@ -8,6 +8,8 @@
 #   4. BREAK_LANG is read (in engine_demo_load_strings, defined above main)
 #      and engine_demo_load_strings() runs before the imui font is created,
 #      so the font can follow the language.
+# -P scripts start with old policies on CMake 3.x; IN_LIST needs CMP0057.
+cmake_policy(VERSION 3.20)
 if(NOT DEFINED ENGINE_SOURCE_DIR)
     message(FATAL_ERROR "ENGINE_SOURCE_DIR is required")
 endif()
