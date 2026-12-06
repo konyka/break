@@ -57,6 +57,22 @@ const char *log_level_name(LogLevel level);              /* "TRACE".."FATAL" */
 bool log_parse_level(const char *text, LogLevel *out);    /* case-insensitive */
 u64 log_dropped_reentrant(void);
 
+/* File sink: appends "<seconds>.<micros> [LEVEL] file:line message\n" (time
+ * from LogRecord.time_us, no colors) and flushes every record; FATAL records
+ * are also synced to disk. Returns NULL for a NULL/empty path, an fopen
+ * failure or a full sink table. */
+typedef struct LogFileSink LogFileSink;
+LogFileSink *log_file_sink_open(const char *path, LogLevel min_level);
+/* max_bytes > 0 caps the file size (including bytes already in the file): the
+ * first record that would cross it is replaced by one
+ * "[log truncated at N bytes]" line and nothing more is written. */
+LogFileSink *log_file_sink_open_limited(const char *path, LogLevel min_level, u64 max_bytes);
+/* Unregisters the sink, then closes the file. NULL is a no-op; called from
+ * inside a sink callback it does nothing (the sink stays open). */
+void log_file_sink_close(LogFileSink *sink);
+/* Count of failed writes/flushes; 0 for NULL. */
+u64 log_file_sink_failures(const LogFileSink *sink);
+
 /* Convenience macros — auto-fill file:line */
 #define LOG_TRACE(...) log_write(LOG_TRACE, __FILE__, __LINE__, __VA_ARGS__)
 #define LOG_DEBUG(...) log_write(LOG_DEBUG, __FILE__, __LINE__, __VA_ARGS__)

@@ -1,12 +1,18 @@
-/* clock_gettime needs _POSIX_C_SOURCE >= 199309L before any system header;
- * many targets compile this TU without the engine's feature-test define. */
-#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+/* clock_gettime and fsync need a feature-test macro before any system header;
+ * many targets compile this TU without the engine's define. On Darwin a bare
+ * _POSIX_C_SOURCE 199309L hides snprintf and fsync, so use _DARWIN_C_SOURCE. */
+#if defined(__APPLE__)
+#ifndef _DARWIN_C_SOURCE
+#define _DARWIN_C_SOURCE 1
+#endif
+#elif !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
 #define _POSIX_C_SOURCE 199309L
 #endif
 
 #include <core/log.h>
 #include <stdio.h>
 #include <stdarg.h>
+#include <stdlib.h>
 #include <string.h>
 #include <stdatomic.h>
 
@@ -15,8 +21,10 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <io.h>
 #else
 #include <time.h>
+#include <unistd.h>
 #endif
 
 typedef struct LogSinkSlot {
@@ -286,4 +294,103 @@ void log_write(LogLevel level, const char *file, int line,
     tls_in_sink = false;
     log_unlock();
     va_end(stderr_ap);
+}
+
+struct LogFileSink {
+    FILE *file;
+    LogSinkHandle handle;
+    u64 max_bytes;  /* 0 = unlimited */
+    u64 bytes;
+    bool stopped;
+    _Atomic u64 failures;
+};
+
+static void log_file_sink_fail(LogFileSink *sink) {
+    atomic_fetch_add_explicit(&sink->failures, 1u, memory_order_relaxed);
+}
+
+static void log_file_sink_put(LogFileSink *sink, const char *text, usize len) {
+    if (fwrite(text, 1u, len, sink->file) != len) log_file_sink_fail(sink);
+    sink->bytes += len;
+}
+
+/* Runs under the sink lock, so the struct needs no lock of its own. */
+static void log_file_sink_write(const LogRecord *record, void *user) {
+    LogFileSink *sink = (LogFileSink *)user;
+    char line[LOG_MESSAGE_CAPACITY + 320u];
+    int n;
+    usize len;
+    if (sink->stopped) return;
+    n = snprintf(line, sizeof(line), "%llu.%06llu [%-5s] %s:%d %s\n",
+                 (unsigned long long)(record->time_us / 1000000u),
+                 (unsigned long long)(record->time_us % 1000000u),
+                 level_strings[record->level], record->file, record->line,
+                 record->message);
+    if (n < 0) {
+        log_file_sink_fail(sink);
+        return;
+    }
+    len = (usize)n;
+    if (len >= sizeof(line)) {
+        len = sizeof(line) - 1u;
+        line[len - 1u] = '\n';
+    }
+    if (sink->max_bytes > 0u && sink->bytes + len > sink->max_bytes) {
+        n = snprintf(line, sizeof(line), "[log truncated at %llu bytes]\n",
+                     (unsigned long long)sink->max_bytes);
+        if (n > 0) log_file_sink_put(sink, line, (usize)n);
+        sink->stopped = true;
+    } else {
+        log_file_sink_put(sink, line, len);
+    }
+    if (fflush(sink->file) != 0) log_file_sink_fail(sink);
+    if (record->level == LOG_FATAL) {
+#if defined(_WIN32)
+        if (_commit(_fileno(sink->file)) != 0) log_file_sink_fail(sink);
+#else
+        if (fsync(fileno(sink->file)) != 0) log_file_sink_fail(sink);
+#endif
+    }
+}
+
+LogFileSink *log_file_sink_open_limited(const char *path, LogLevel min_level, u64 max_bytes) {
+    LogFileSink *sink;
+    long size;
+    if (!path || !path[0]) return NULL;
+    sink = (LogFileSink *)calloc(1u, sizeof(*sink));
+    if (!sink) return NULL;
+    sink->file = fopen(path, "ab");
+    if (!sink->file) {
+        free(sink);
+        return NULL;
+    }
+    /* Append mode does not promise the initial position is the end. */
+    size = fseek(sink->file, 0L, SEEK_END) == 0 ? ftell(sink->file) : -1L;
+    sink->bytes = size > 0 ? (u64)size : 0u;
+    sink->max_bytes = max_bytes;
+    atomic_init(&sink->failures, 0u);
+    sink->handle = log_add_sink(log_file_sink_write, sink, min_level);
+    if (sink->handle == 0u) {
+        fclose(sink->file);
+        free(sink);
+        return NULL;
+    }
+    return sink;
+}
+
+LogFileSink *log_file_sink_open(const char *path, LogLevel min_level) {
+    return log_file_sink_open_limited(path, min_level, 0u);
+}
+
+void log_file_sink_close(LogFileSink *sink) {
+    if (!sink) return;
+    /* Refused inside a sink callback: the sink stays registered and open. */
+    if (!log_remove_sink(sink->handle)) return;
+    fclose(sink->file);
+    free(sink);
+}
+
+u64 log_file_sink_failures(const LogFileSink *sink) {
+    if (!sink) return 0u;
+    return atomic_load_explicit(&((LogFileSink *)sink)->failures, memory_order_relaxed);
 }

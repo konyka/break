@@ -179,6 +179,98 @@ TEST(stderr_format_is_unchanged_without_sinks) {
     ASSERT_FALSE(log_stderr_enabled());
 }
 
+static usize read_all(const char *path, char *out, usize cap) {
+    FILE *f = fopen(path, "rb");
+    usize n = 0u;
+    if (!f) return 0u;
+    n = fread(out, 1u, cap - 1u, f);
+    fclose(f);
+    out[n] = '\0';
+    return n;
+}
+
+TEST(file_sink_appends_plain_lines_and_respects_level) {
+    char path[512];
+    char text[2048];
+    LogFileSink *s;
+    reset_logging();
+    test_tmp(path, sizeof(path), "log_file.txt");
+    remove(path);
+    s = log_file_sink_open(path, LOG_WARN);
+    ASSERT_NOT_NULL(s);
+    LOG_INFO("not written");
+    LOG_ERROR("written %d", 1);
+    log_file_sink_close(s);
+    s = log_file_sink_open(path, LOG_INFO);
+    LOG_INFO("appended");
+    log_file_sink_close(s);
+    LOG_ERROR("after close");
+    read_all(path, text, sizeof(text));
+    ASSERT_TRUE(strstr(text, "not written") == NULL);
+    ASSERT_TRUE(strstr(text, " [ERROR] test_log.c:") != NULL);
+    ASSERT_TRUE(strstr(text, "written 1\n") != NULL);
+    ASSERT_TRUE(strstr(text, "] test_log.c:") != NULL);
+    ASSERT_TRUE(strstr(text, "appended\n") != NULL);
+    ASSERT_TRUE(strstr(text, "after close") == NULL);
+    ASSERT_TRUE(strchr(text, '\033') == NULL);
+    ASSERT_TRUE(text[0] >= '0' && text[0] <= '9');
+    ASSERT_TRUE(strstr(text, ".") != NULL);
+    remove(path);
+}
+
+TEST(file_sink_limit_writes_one_truncation_line) {
+    char path[512];
+    char text[4096];
+    LogFileSink *s;
+    reset_logging();
+    test_tmp(path, sizeof(path), "log_limited.txt");
+    remove(path);
+    s = log_file_sink_open_limited(path, LOG_INFO, 200u);
+    ASSERT_NOT_NULL(s);
+    for (u32 i = 0u; i < 20u; ++i) LOG_INFO("line %u with some padding text", i);
+    log_file_sink_close(s);
+    read_all(path, text, sizeof(text));
+    ASSERT_TRUE(strstr(text, "[log truncated at 200 bytes]\n") != NULL);
+    ASSERT_TRUE(strstr(text, "line 19") == NULL);
+    ASSERT_TRUE(strlen(text) <= 200u + 40u);
+    remove(path);
+}
+
+static void closing_sink(const LogRecord *r, void *user) {
+    (void)r;
+    log_file_sink_close(*(LogFileSink **)user);
+}
+
+TEST(file_sink_close_inside_a_sink_is_refused) {
+    char path[512];
+    char text[2048];
+    LogFileSink *s;
+    LogSinkHandle h;
+    reset_logging();
+    test_tmp(path, sizeof(path), "log_close_inside.txt");
+    remove(path);
+    s = log_file_sink_open(path, LOG_INFO);
+    ASSERT_NOT_NULL(s);
+    h = log_add_sink(closing_sink, &s, LOG_INFO);
+    ASSERT_TRUE(h != 0u);
+    LOG_INFO("first");
+    ASSERT_TRUE(log_remove_sink(h));
+    LOG_INFO("still open");
+    log_file_sink_close(s);
+    read_all(path, text, sizeof(text));
+    ASSERT_TRUE(strstr(text, "first\n") != NULL);
+    ASSERT_TRUE(strstr(text, "still open\n") != NULL);
+    remove(path);
+}
+
+TEST(file_sink_open_failure_returns_null) {
+    ASSERT_TRUE(log_file_sink_open("/nonexistent-dir/x/y.log", LOG_INFO) == NULL);
+    ASSERT_TRUE(log_file_sink_open("", LOG_INFO) == NULL);
+    ASSERT_TRUE(log_file_sink_open(NULL, LOG_INFO) == NULL);
+    log_file_sink_close(NULL);
+    ASSERT_EQ(log_file_sink_failures(NULL), 0u);
+}
+
 #if defined(LOG_TEST_THREADS)
 typedef struct ThreadCount { u32 per_thread[4]; u32 last[4]; bool order_ok; } ThreadCount;
 static void thread_sink(const LogRecord *r, void *user) {
@@ -221,5 +313,9 @@ TEST_MAIN_BEGIN()
 #if defined(LOG_TEST_THREADS)
     RUN_TEST(four_threads_deliver_every_record_in_per_thread_order);
 #endif
+    RUN_TEST(file_sink_appends_plain_lines_and_respects_level);
+    RUN_TEST(file_sink_limit_writes_one_truncation_line);
+    RUN_TEST(file_sink_open_failure_returns_null);
+    RUN_TEST(file_sink_close_inside_a_sink_is_refused);
     RUN_TEST(stderr_format_is_unchanged_without_sinks);
 TEST_MAIN_END()
