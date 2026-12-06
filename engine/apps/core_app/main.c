@@ -339,6 +339,9 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
     BreakCVarRegistry *cvars = break_console_cvars(console);
     const char *config_path = NULL;
     BreakCVarValue cvar_value;
+    /* --log-file keeps its path here (any length, like --trace); a later
+     * +log.file assignment clears it so argv order still decides. */
+    const char *log_file_arg = NULL;
     CoreAppConfig config = {
         .asset_root = "assets/core_app",
         .render_mode = CORE_APP_RENDER_AUTO,
@@ -391,6 +394,11 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
         const char *value = NULL;
         int matched;
         if (argv[i][0] == '+' && argv[i][1] != '\0') {
+            if (strncmp(argv[i], "+log.file", sizeof("+log.file") - 1u) == 0 &&
+                (argv[i][sizeof("+log.file") - 1u] == '=' ||
+                 argv[i][sizeof("+log.file") - 1u] == '\0')) {
+                log_file_arg = NULL;
+            }
             if (apply_console_arg(console, argc, argv, &i) != 0) return 2;
         } else if (take_value(argc, argv, &i, "--config", &value) != 0) {
             continue;
@@ -468,8 +476,7 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
             if (!set_string_cvar(cvars, "log.level", value)) return invalid_log_level(value);
         } else if ((matched = take_value(argc, argv, &i, "--log-file", &value)) != 0) {
             if (matched < 0) return cli_error("--log-file requires a nonempty path");
-            if (!set_string_cvar(cvars, "log.file", value))
-                return cli_error("--log-file path is too long or has invalid characters");
+            log_file_arg = value;
 #if CORE_APP_NET_TRANSPORT
         } else if ((matched = take_value(argc, argv, &i, "--bind", &value)) != 0) {
             if (matched < 0) return cli_error("--bind requires HOST:PORT");
@@ -652,11 +659,14 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
         return cli_error("could not set log.level");
     if (break_cvar_get(cvars, "log.file", BREAK_CVAR_STRING, &cvar_value) != BREAK_CVAR_OK)
         return cli_error("could not read log.file");
-    if (cvar_value.string[0] != '\0') {
-        *log_sink = log_file_sink_open(cvar_value.string, log_level);
-        if (!*log_sink) {
-            fprintf(stderr, "core_app: could not open --log-file %s\n", cvar_value.string);
-            return 2;
+    {
+        const char *log_path = log_file_arg ? log_file_arg : cvar_value.string;
+        if (log_path[0] != '\0') {
+            *log_sink = log_file_sink_open(log_path, log_level);
+            if (!*log_sink) {
+                fprintf(stderr, "core_app: could not open --log-file %s\n", log_path);
+                return 2;
+            }
         }
     }
     if (config.voice_mode == CORE_APP_VOICE_DEVICE && config.audio_mode != CORE_APP_AUDIO_DEVICE)

@@ -737,9 +737,29 @@ expect_last_error(log_file_missing "--log-file requires a nonempty path")
 expect_exit(log_file_unwritable 2 ${console_common} --trace "${log_work}/e.trace"
     --log-file missing-dir/x.log)
 expect_last_error(log_file_unwritable "could not open --log-file missing-dir/x\\.log\n")
-string(REPEAT "x" 128 log_long_name)
-expect_exit(log_file_too_long 2 --log-file "${log_long_name}")
-expect_last_error(log_file_too_long "--log-file path is too long or has invalid characters")
+# --log-file is not limited by the 127-byte CVar string capacity.
+string(REPEAT "x" 150 log_long_name)
+file(REMOVE "${log_work}/${log_long_name}.log")
+expect_exit(log_file_long_path 0 ${console_common} --trace "${log_work}/f.trace" +app.max_frames=2
+    --log-file "${log_long_name}.log")
+if(NOT EXISTS "${log_work}/${log_long_name}.log")
+    record_error("log_file_long_path: a 154-byte --log-file name was not written")
+endif()
+file(REMOVE "${log_work}/${log_long_name}.log")
+# +log.file after --log-file wins, and vice versa.
+file(REMOVE "${log_work}/first.log" "${log_work}/second.log")
+expect_exit(log_file_order_plus_wins 0 ${console_common} --trace "${log_work}/g.trace"
+    +app.max_frames=2 --log-file first.log +log.file=second.log)
+if(EXISTS "${log_work}/first.log" OR NOT EXISTS "${log_work}/second.log")
+    record_error("log_file_order_plus_wins: later +log.file did not win")
+endif()
+file(REMOVE "${log_work}/first.log" "${log_work}/second.log")
+expect_exit(log_file_order_flag_wins 0 ${console_common} --trace "${log_work}/h.trace"
+    +app.max_frames=2 +log.file=first.log --log-file second.log)
+if(EXISTS "${log_work}/first.log" OR NOT EXISTS "${log_work}/second.log")
+    record_error("log_file_order_flag_wins: later --log-file did not win")
+endif()
+file(REMOVE "${log_work}/first.log" "${log_work}/second.log")
 foreach(log_bad_trace c e)
     if(EXISTS "${log_work}/${log_bad_trace}.trace")
         record_error("log option failure reached core_app_run (${log_bad_trace}.trace)")
