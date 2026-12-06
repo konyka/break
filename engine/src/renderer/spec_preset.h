@@ -6,7 +6,7 @@
 extern "C" {
 #endif
 
-/* Hardware spec level (CrySystem sys_spec equivalent) and the engine_demo
+/* Hardware spec level (sys_spec style low..ultra) and the engine_demo
  * quality preset each level maps to. Pure CPU: no device or OS calls. */
 typedef enum SpecLevel {
     SPEC_LEVEL_LOW = 0,
