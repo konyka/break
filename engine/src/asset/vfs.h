@@ -125,9 +125,11 @@ u32        vfs_crc_failures(const VFS *vfs);
  * found and its size, before vfs_open returns. Failed opens are not
  * reported. Async IO workers open concurrently, so calls are serialized
  * under the VFS lock, which is not recursive: fn must not call vfs_open,
- * vfs_note_access, vfs_read_all, vfs_crc_failures or any other VFS entry that
- * takes that lock. NULL fn turns it off. Same thread rules as vfs_mount_*:
- * never concurrently with vfs_open. */
+ * vfs_note_access, vfs_read_all, vfs_crc_failures, vfs_set_access_log,
+ * vfs_set_access_log_paused or any other VFS entry that takes that lock.
+ * NULL fn turns it off. Unlike vfs_mount_*, installing, clearing or pausing
+ * the log may run concurrently with vfs_open: those three take the lock and
+ * therefore wait for a report already running. */
 void vfs_set_access_log(VFS *vfs, VFSAccessFn fn, void *user);
 /* Pauses (on true) or resumes reporting for vfs_open only; vfs_note_access
  * keeps reporting either way, because it is a deliberate caller statement

@@ -2249,7 +2249,13 @@ static BreakRuntimeError app_load_checkpoint(CoreApp *app, u32 tick) {
     if (app->vfs_access) vfs_set_access_log_paused(app->vfs, true);
     result = app_load_checkpoint_level(app, tick, asset_root, directory, &scene, &flow, &actors,
                                        &state, &loaded);
-    if (app->vfs_access) vfs_set_access_log_paused(app->vfs, false);
+    /* A fatal stage leaves through finished:, which takes the log down
+     * anyway; resuming here would let a late worker record the checkpoint
+     * scene in between. A rejected load (OK, not loaded) continues in the
+     * same run, so the log must come back. */
+    if (app->vfs_access && !(result != BREAK_RUNTIME_OK && result != BREAK_RUNTIME_REJECTED)) {
+        vfs_set_access_log_paused(app->vfs, false);
+    }
     app_event(app, BREAK_SYSTEM_EVENT_LEVEL_LOAD_END, level_generation, loaded ? 1u : 0u);
     if (result != BREAK_RUNTIME_OK || !loaded) return result;
     app->level_asset_root = asset_root;

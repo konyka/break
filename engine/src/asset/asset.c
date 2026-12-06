@@ -434,9 +434,11 @@ static bool gltf_uri_safe(const char *uri) {
      * and loaded engine-side via asset_load_texture, never through cgltf's
      * decode, but sharing this guard keeps both paths uniformly strict.) */
     if (strchr(uri, '%')) return false;
-    /* Same component rule as the VFS (vfs_rel_path_safe): no empty, "."
-     * or ".." segment, so a URI the parser accepts is also a path the VFS
-     * will open later instead of rejecting at load time. */
+    /* Same rule as the VFS (vfs_rel_path_safe): no backslash (on Windows it
+     * is a separator, so it would carry "..\\" past the VFS check), no
+     * drive letter and no empty, "." or ".." segment, so a URI the parser
+     * accepts is also a path the VFS will open instead of rejecting later. */
+    if (strchr(uri, '\\') || strchr(uri, ':')) return false;
     const char *p = uri;
     for (;;) {
         const char *slash = strchr(p, '/');
