@@ -183,15 +183,15 @@ PAL：`engine/src/platform/platform_dynamic.{h,c}`。管理器：`engine/src/sys
 - 最多 8 个 sink（`log_add_sink(fn, user, min_level)`），每个 sink 有自己的最低级别，与全局级别（只控制 stderr）相互独立。句柄带代际，注销后旧句柄失效。
 - 每条消息只格式化一次，送给 sink 的是不带颜色的 `LogRecord`（级别、源文件 basename、行号、消息、单调时钟微秒）。超过 1023 字节在 UTF-8 边界截断并以 `...` 结尾；stderr 仍输出完整消息。
 - 没有 sink 时 stderr 输出与之前逐字节相同。`log_set_stderr_enabled` 可以关闭 stderr。
-- 互斥用 C11 `atomic_flag` 自旋锁（与 `profiler.c` 相同），锁覆盖整次分发（包括 stderr），所有 sink 收到的顺序一致。`log_remove_sink` 返回后，该 sink 的回调不会在任何线程上运行。`log.c` 没有新增链接依赖（无 pthread、无 libm），被约 93 个目标直接编入。
+- 互斥用 C11 `atomic_flag` 自旋锁（与 `profiler.c` 相同），锁覆盖整次分发（包括 stderr），所有 sink 收到的顺序一致。等待者自旋 64 次后让出 CPU（POSIX `sched_yield`，Win32 `SwitchToThread`），持锁线程卡在 stderr 或 sink 里时不占满一个核。sink 必须快、不能阻塞，也不能拿其他线程可能在调用 `LOG_*` 时持有的锁。`log_remove_sink` 返回后，该 sink 的回调不会在任何线程上运行。`log.c` 没有新增链接依赖（无 pthread、无 libm；`sched_yield` 在 libc，`SwitchToThread` 在 kernel32），被约 93 个目标直接编入。
 - sink 回调里再写日志会被丢弃，计入 `log_dropped_reentrant()`；在回调里注销 sink 或关闭文件 sink 会被拒绝。目前没有信号处理函数调用 `LOG_*`。
-- 文件 sink：`log_file_sink_open(path, level)` / `_open_limited(path, level, max_bytes)`，追加写入，每行 `<秒>.<微秒> [LEVEL] file:line message`，不带颜色；每条 `fflush`，`FATAL` 后 `fsync`/`_commit`；超过上限时写一行 `[log truncated at N bytes]` 后停止；写失败只计数。
-- 测试：`test_log`（11 例），Linux 另有 `test_log_threads`（12 例，含 4 线程各 1 万条、逐线程顺序检查）。
+- 文件 sink：`log_file_sink_open(path, level)` / `_open_limited(path, level, max_bytes)`，追加写入，每行 `<秒>.<微秒> [LEVEL] file:line message`，不带颜色；每条 `fflush`，`FATAL` 后 `fsync`/`_commit`；上限计入文件里已有的字节，在文件将要超过上限前停止写记录，之后可能再写一行 `[log truncated at N bytes]`；打开时已达到上限的文件什么都不写（反复重开不会重复写截断行）；超长的一行在 UTF-8 边界截断；写失败只计数。
+- 测试：`test_log`（16 例），Linux 另有 `test_log_threads`（17 例，含 4 线程经同一起跑闸门各写 10 万条、逐线程顺序与回调不重叠检查；去掉分发锁时该例失败）。
 
 ### core_app
 
-- CVar `log.level`（字符串，默认 `info`，启动锁定后用 `log_parse_level` 校验，非法值 `invalid log.level '<v>'` 退出 2，存为小写）与 `log.file`（字符串，`REQUIRE_RESTART`）。参数 `--log-level LEVEL`、`--log-file PATH` 是两者的别名，与 `+log.level=`、`+log.file=` 按 argv 先后决定。
-- `--log-file` 的路径不受 CVar 127 字节字符串容量限制（保存在 CVar 之外，后面的 `+log.file` 会覆盖它）；`+log.file=` 的值受该容量限制。
+- CVar `log.level`（字符串，默认 `info`，启动锁定后用 `log_parse_level` 校验，非法值 `invalid log.level '<v>'` 退出 2，存为小写）与 `log.file`（字符串，`REQUIRE_RESTART`）。参数 `--log-level LEVEL`、`--log-file PATH` 与 `+log.level=`、`+log.file=` 按 argv 先后决定。`--log-level` 在出现处立即校验，所以 `--log-level loud +log.level=info` 也以 2 退出。
+- `--log-file` 的路径不受 CVar 127 字节字符串容量限制（保存在 CVar 之外）；`+log.file=` 的值受该容量限制。后面的 `+log.file` 会覆盖 `--log-file`；后面的 `+exec` 脚本若改了 `log.file`（与最后一次 `--log-file` 时记下的值不同）也会覆盖它。`--config` 在 argv 之前执行，所以它设置的 `log.file` 总被 `--log-file` 覆盖。
 - 文件打不开时输出 `could not open --log-file <path>` 并退出 2；sink 在所有退出路径上关闭。
 
 ### 编辑器

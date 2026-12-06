@@ -17,7 +17,7 @@ CrySystem 的 `Log.cpp` 提供详细级别、日志文件、回调和输出到�
 
 ## 3. 方案取舍
 
-- **采用：在 `log.c` 内加固定容量的 sink 表**，每个 sink 有自己的最低级别；`log_write` 先格式化一次消息到栈缓冲，再按 sink 分发。分发期间持有一个 `atomic_flag` 自旋锁，保证注册/注销与分发互斥、各 sink 收到的顺序一致。
+- **采用：在 `log.c` 内加固定容量的 sink 表**，每个 sink 有自己的最低级别；`log_write` 先格式化一次消息到栈缓冲，再按 sink 分发。分发期间持有一个 `atomic_flag` 自旋锁，保证注册/注销与分发互斥、各 sink 收到的顺序一致。等待者自旋 64 次后让出 CPU（POSIX `sched_yield`，在 libc 里；Win32 `SwitchToThread`，在 kernel32 里），持锁线程卡在 stderr 或 sink 里时不会占满一个核，也不新增链接依赖。sink 回调必须快、不能阻塞，也不能去拿其他线程可能在调用 `LOG_*` 时持有的锁。
 - **不采用：消息队列 + 后台线程。** 需要线程库并改变“返回时已写出”的语义，崩溃前最后几行可能丢失。
 - **不采用：只给编辑器加一个专用钩子。** 解决不了文件日志与 `core_app` 的需求。
 
@@ -66,13 +66,14 @@ void log_file_sink_close(LogFileSink *sink);
 ### 4.2 文件 sink
 
 - `log_file_sink_open` 以追加方式打开文件并注册 sink；写失败只计数（`log_file_sink_failures`），不递归记日志。每条记录后 `fflush`，`FATAL` 记录后再 `fsync`（POSIX）/`_commit`（Windows）。
-- 文件大小上限：可选参数 `max_bytes`（0 为不限）；超限后停止写入并写最后一行 `[log truncated at N bytes]`。为保持 API 简单，第一版只提供 `log_file_sink_open_limited(path, min_level, max_bytes)`，`log_file_sink_open` 等于 `max_bytes = 0`。
+- 文件大小上限：可选参数 `max_bytes`（0 为不限，文件里已有的字节也计入）；在文件将要超过 `max_bytes` 之前停止写记录，之后可能再写一行 `[log truncated at N bytes]`。打开时文件已经达到或超过 `max_bytes` 则什么都不写，反复重开同一文件不会每次多一行截断提示。超长的一行（文件名加消息超出行缓冲）在 UTF-8 边界截断。为保持 API 简单，第一版只提供 `log_file_sink_open_limited(path, min_level, max_bytes)`，`log_file_sink_open` 等于 `max_bytes = 0`。
 - 文件 sink 不带颜色，时间写成相对进程首条日志的 `秒.微秒`（例如 `12.003456`），不做墙钟时间，避免依赖时区。
 
 ### 4.3 `core_app` 接线
 
-- 新 CVar：`log.level`（字符串，默认 `info`，合法值 `trace/debug/info/warn/error/fatal`，变更回调调用 `log_set_level`）、`log.file`（字符串，默认空；`REQUIRE_RESTART`；非空时启动阶段打开文件 sink）。
-- 新参数 `--log-level LEVEL` 与 `--log-file PATH`，作为两个 CVar 的别名，与 `+log.level=...` 按 argv 顺序决定（与子项目 1 的 `--frames` 同一规则）。非法级别以 2 退出。
+- 新 CVar：`log.level`（字符串，默认 `info`，合法值 `trace/debug/info/warn/error/fatal`）、`log.file`（字符串，默认空；`REQUIRE_RESTART`；非空时启动阶段打开文件 sink）。`BreakCVarDesc` 没有校验器，注册表也拒绝在变更回调里写入，所以 `log.level` 没有变更回调：在启动锁定（`break_cvar_lock_startup`）之后用 `log_parse_level` 校验一次，调用 `log_set_level` 并把 CVar 改写为小写名；非法值输出 `invalid log.level '<v>'` 并以 2 退出。
+- 新参数 `--log-level LEVEL` 与 `--log-file PATH`，与 `+log.level=...`、`+log.file=...` 按 argv 顺序决定（与子项目 1 的 `--frames` 同一规则）。`--log-level` 在出现处立即用 `log_parse_level` 校验，非法值即使后面有 `+log.level=info` 也以 2 退出（`invalid log.level '<v>'`）。
+- `--log-file` 的路径保存在 CVar 之外（不受 127 字节字符串容量限制）。先后规则：后面的 `+log.file` 清掉它；每次 `--log-file` 时记下当时 `log.file` 的值，结束时只有 `log.file` 仍等于这个值才用 `--log-file`，否则（后面的 `+exec` 脚本改了 `log.file`）用 CVar。`--config` 在处理 argv 之前执行，所以它设置的 `log.file` 总会被 argv 里的 `--log-file` 覆盖。
 - 运行结束时关闭文件 sink。
 
 ### 4.4 编辑器接线
@@ -80,7 +81,7 @@ void log_file_sink_close(LogFileSink *sink);
 - 编辑器 shell 创建时注册一个 sink（级别默认 `info`），把记录写进共享控制台环，格式 `[WARN] file:line message`（超长按环宽在 UTF-8 边界截断）。
 - 只有 owner 线程能写控制台环，而日志可能来自任意线程（多个生产者），所以 sink 回调一律把记录放进一个 `atomic_flag` 保护的 64 条环形暂存区，包括 owner 线程自己产生的记录，以保持顺序；`break_editor_shell_tick` 在 owner 线程上取出并写入控制台环。暂存区满时丢弃最旧的一条并计数，下一次 tick 输出一行 `[log] dropped N line(s)`。
 - shell 销毁前注销 sink。
-- 控制台命令（子项目 1 的编辑器控制台）新增 CVar `log.level`（同 `core_app` 语义）与 `log.console_level`（编辑器 sink 自己的级别）。
+- 编辑器控制台（子项目 1）新增控制台命令 `log.level [name]`（全局级别，`log_set_level`）与 `log.console_level [name]`（该 shell 的 sink 级别，`log_set_sink_level`），不是 CVar：`BreakCVarDesc` 没有校验器，非法名字无法在写入时拒绝，而注册表又拒绝在变更回调里回写，所以改成命令，未知名字返回 `INVALID`，无参数时打印当前值。
 
 ## 5. 测试（先写失败测试再实现）
 
@@ -89,7 +90,7 @@ void log_file_sink_close(LogFileSink *sink);
   - 注册/注销、句柄代际失效、上限 8、每 sink 级别过滤、全局级别与 sink 级别相互独立、`log_set_stderr_enabled(false)`。
   - 超长消息在 UTF-8 边界截断。
   - 回调内 `log_write` 被丢弃并计数，不死锁。
-  - 多线程：4 个线程各写 10000 条到一个计数 sink，总数正确、每线程内顺序递增（只在有 pthread 的 Linux 测试构建中注册）。
+  - 多线程：4 个线程在同一起跑闸门（原子计数）后各写 100000 条到一个计数 sink，每线程条数、总数正确，回调互不重叠，每线程内顺序递增（只在有 pthread 的 Linux 测试构建中注册）。
   - `log_parse_level` / `log_level_name`。
   - 文件 sink：内容格式、追加、`max_bytes` 截断行、打开失败返回 NULL。
 - `core_app` 合同测试：`--log-file` 写出文件且包含启动行；`--log-level warn` 抑制 INFO；`+log.level=nope` 以 2 退出；`--log-level debug +log.level=error` 后者生效。
