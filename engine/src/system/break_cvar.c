@@ -479,6 +479,24 @@ BreakCVarStatus break_cvar_parse_set(BreakCVarRegistry *registry,
     return cvar_set_entry(registry, index, value, allow_cheat);
 }
 
+BreakCVarStatus break_cvar_check_text(const BreakCVarRegistry *registry,
+                                      const char *name, const char *text,
+                                      bool *out_matches) {
+    i32 index;
+    BreakCVarValue value;
+    BreakCVarStatus status;
+    if (out_matches) *out_matches = false;
+    if (!registry || !text || !cvar_name_valid(name)) return BREAK_CVAR_INVALID;
+    index = cvar_find(registry, name);
+    if (index < 0) return BREAK_CVAR_FAILED;
+    status = cvar_parse_text(&registry->entries[index], text, true, &value);
+    if (status != BREAK_CVAR_OK) return status;
+    status = cvar_validate_value(&registry->entries[index], value);
+    if (status != BREAK_CVAR_OK) return status;
+    if (out_matches) *out_matches = cvar_value_matches(&registry->entries[index], value);
+    return BREAK_CVAR_OK;
+}
+
 BreakCVarStatus break_cvar_load(BreakCVarRegistry *registry, const char *path,
                                 bool allow_cheat) {
     FILE *file;

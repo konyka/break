@@ -74,6 +74,14 @@ BreakConsoleStatus break_console_register(BreakConsole *console,
  * Nesting deeper than BREAK_CONSOLE_EXEC_MAX_DEPTH + 1 is REJECTED. */
 BreakConsoleStatus break_console_execute(BreakConsole *console, const char *line);
 
+/* Called after every dispatched statement (each `;`-separated part of a
+ * line and each line of an exec file, whatever its status), before the next
+ * one runs. The hook may set CVars (e.g. break_cvar_group_apply_pending) and
+ * execute again; it must not destroy the console. NULL fn removes it. */
+typedef void (*BreakConsoleStatementHookFn)(BreakConsole *console, void *user);
+void break_console_set_statement_hook(BreakConsole *console, BreakConsoleStatementHookFn fn,
+                                      void *user);
+
 /* Executes a UTF-8 text file of at most 64 KiB line by line; a leading UTF-8
  * BOM is skipped. FAILED when unreadable, OVERLOAD when larger, INVALID on a
  * NUL byte or invalid UTF-8 (nothing runs). REJECTED when nesting exceeds 8

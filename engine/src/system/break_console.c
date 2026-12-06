@@ -41,6 +41,8 @@ struct BreakConsole {
     char *args[BREAK_CONSOLE_EXECUTE_MAX_DEPTH][BREAK_CONSOLE_MAX_ARGS];
     char exec_stack[BREAK_CONSOLE_EXEC_MAX_DEPTH][BREAK_CONSOLE_EXEC_PATH_CAPACITY];
     u32 exec_depth;
+    BreakConsoleStatementHookFn statement_hook;
+    void *statement_hook_user;
 };
 
 typedef struct BreakConsoleNameList {
@@ -456,6 +458,13 @@ static usize console_bounded_length(const char *text, usize limit) {
     return length;
 }
 
+void break_console_set_statement_hook(BreakConsole *console, BreakConsoleStatementHookFn fn,
+                                      void *user) {
+    if (!console) return;
+    console->statement_hook = fn;
+    console->statement_hook_user = fn ? user : NULL;
+}
+
 BreakConsoleStatus break_console_execute(BreakConsole *console, const char *line) {
     BreakConsoleStatus worst = BREAK_CONSOLE_OK;
     usize length;
@@ -486,8 +495,11 @@ BreakConsoleStatus break_console_execute(BreakConsole *console, const char *line
         else if (status == BREAK_CONSOLE_OVERLOAD)
             status = console_error(console, status, "more than %u arguments",
                                    BREAK_CONSOLE_MAX_ARGS);
-        else if (argc > 0u)
+        else if (argc > 0u) {
             status = console_dispatch(console, argc, (const char *const *)argv);
+            if (console->statement_hook)
+                console->statement_hook(console, console->statement_hook_user);
+        }
         worst = console_status_worse(worst, status);
         cursor = next;
     }

@@ -330,6 +330,16 @@ bool break_editor_bundled_cjk_font_path(usize index, char *out, usize cap) {
     return bundled_path(BREAK_EDITOR_BUNDLED_CJK_REL, index, out, cap);
 }
 
+bool break_editor_bundled_asset_path(const char *rel, usize index, char *out, usize cap) {
+    if (rel == NULL || rel[0] == '\0') {
+        if (out != NULL && cap > 0u) {
+            out[0] = '\0';
+        }
+        return false;
+    }
+    return bundled_path(rel, index, out, cap);
+}
+
 usize break_editor_font_candidates(BreakEditorLang lang, const char *root,
                                    bool use_fontconfig,
                                    BreakEditorFontChain *out) {

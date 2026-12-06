@@ -371,6 +371,8 @@ bool break_editor_shell_grid_visible(const BreakEditorShell *shell);
 /* Viewport wireframe proxies (default off; palette "Toggle wireframe";
  * persisted as wireframe=on|off; remote VIEW bit 3). */
 bool break_editor_shell_wireframe(const BreakEditorShell *shell);
+/* Gizmo snapping (default off; S / palette; persisted as snap=on|off). */
+bool break_editor_shell_snap_enabled(const BreakEditorShell *shell);
 /* H hides the selected entities in the viewport (not drawn, not pickable,
  * skipped by F on the whole scene) and clears the selection; Alt+H shows
  * everything again. View state: no undo, never saved, removed entities

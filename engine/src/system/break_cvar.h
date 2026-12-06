@@ -101,3 +101,9 @@ BreakCVarStatus break_cvar_parse_set(BreakCVarRegistry *registry,
                                      bool allow_cheat);
 u32 break_cvar_enumerate(const BreakCVarRegistry *registry, const char *prefix,
                          BreakCVarVisitFn visit, void *user);
+/* Parses text the way break_cvar_parse_set does and checks it against the
+ * CVar's type and range without setting it. *out_matches (may be NULL) is
+ * true when the CVar already holds that value. FAILED for an unknown name. */
+BreakCVarStatus break_cvar_check_text(const BreakCVarRegistry *registry,
+                                      const char *name, const char *text,
+                                      bool *out_matches);

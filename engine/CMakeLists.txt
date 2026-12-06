@@ -742,6 +742,7 @@ endif()
 add_library(break_console STATIC
     src/system/break_cvar.c
     src/system/break_console.c
+    src/system/break_cvar_group.c
     src/system/break_system_event.c)
 set_property(TARGET break_console PROPERTY C_STANDARD 11)
 target_include_directories(break_console PUBLIC
@@ -7720,6 +7721,7 @@ endif()
     add_executable(test_editor_shell tests/test_editor_shell.c
         apps/editor/editor_panels.c apps/editor/editor_viewport3d.c apps/editor/editor_shader_source.c apps/editor/editor_shader_reload.c apps/editor/editor_image_preview.c apps/editor/editor_scene_textures.c apps/editor/editor_theme.c apps/editor/editor_settings.c
         apps/editor/editor_panel_assets.c apps/editor/editor_panel_lua.c apps/editor/editor_panel_console.c
+        apps/editor/editor_fonts.c
         apps/editor/editor_panel_flow.c apps/editor/editor_panel_profiler.c apps/editor/editor_panel_audio.c apps/editor/editor_audio_preview.c
         apps/editor/editor_remote.c apps/editor/editor_panel_network.c
         apps/editor/editor_panel_render.c apps/editor/editor_hot_reload.c
@@ -7737,6 +7739,7 @@ endif()
     # panel TU in place (the test_rhi_metal_* source-read precedent).
     target_compile_definitions(test_editor_shell PRIVATE
         BREAK_EDITOR_SHELL_TESTING=1
+        BREAK_TEST_ENGINE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
         BREAK_EDITOR_NETWORK_PANEL_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/apps/editor/editor_panel_network.c
         BREAK_EDITOR_RENDER_PANEL_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/apps/editor/editor_panel_render.c)
     # Phase 3 Task 3: time.c needs the same platform feature macros the
@@ -8625,6 +8628,13 @@ endif()
     target_link_libraries(test_break_console PRIVATE break_console)
     add_test(NAME test_break_console COMMAND test_break_console)
     set_tests_properties(test_break_console PROPERTIES LABELS "headless;system")
+
+    add_executable(test_break_cvar_group tests/test_break_cvar_group.c
+        src/platform/platform_fs.c)
+    target_include_directories(test_break_cvar_group PRIVATE ${TEST_INCLUDE_DIRS})
+    target_link_libraries(test_break_cvar_group PRIVATE break_console)
+    add_test(NAME test_break_cvar_group COMMAND test_break_cvar_group)
+    set_tests_properties(test_break_cvar_group PROPERTIES LABELS "headless;system")
 
     add_executable(test_break_system_event tests/test_break_system_event.c)
     target_include_directories(test_break_system_event PRIVATE ${TEST_INCLUDE_DIRS})
@@ -9785,6 +9795,7 @@ endif()
         add_executable(fuzz_editor_remote EXCLUDE_FROM_ALL tests/fuzz_editor_remote.c
             apps/editor/editor_panels.c apps/editor/editor_viewport3d.c apps/editor/editor_shader_source.c apps/editor/editor_shader_reload.c apps/editor/editor_image_preview.c apps/editor/editor_scene_textures.c apps/editor/editor_theme.c apps/editor/editor_settings.c
             apps/editor/editor_panel_assets.c apps/editor/editor_panel_lua.c apps/editor/editor_panel_console.c
+            apps/editor/editor_fonts.c
             apps/editor/editor_panel_flow.c apps/editor/editor_panel_profiler.c apps/editor/editor_panel_audio.c apps/editor/editor_audio_preview.c
             apps/editor/editor_remote.c apps/editor/editor_panel_network.c
             apps/editor/editor_panel_render.c apps/editor/editor_hot_reload.c

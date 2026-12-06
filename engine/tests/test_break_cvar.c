@@ -567,6 +567,29 @@ TEST(enumerate_is_sorted_filtered_and_counts_all_matches) {
     break_cvar_destroy(r);
 }
 
+TEST(check_text_validates_without_setting) {
+    BreakCVarRegistry *r = break_cvar_create(8u);
+    u32 counter = 0u;
+    bool matches = true;
+    ASSERT_EQ(add_int(r, "app.n", 3, 0, 9, 0u, &counter), BREAK_CVAR_OK);
+    ASSERT_EQ(break_cvar_check_text(r, "app.n", "3", &matches), BREAK_CVAR_OK);
+    ASSERT_TRUE(matches);
+    ASSERT_EQ(break_cvar_check_text(r, "app.n", "4", &matches), BREAK_CVAR_OK);
+    ASSERT_TRUE(!matches);
+    ASSERT_EQ(break_cvar_check_text(r, "app.n", "10", &matches), BREAK_CVAR_OVERLOAD);
+    ASSERT_TRUE(!matches);
+    ASSERT_EQ(break_cvar_check_text(r, "app.n", "x", NULL), BREAK_CVAR_INVALID);
+    ASSERT_EQ(break_cvar_check_text(r, "app.none", "1", NULL), BREAK_CVAR_FAILED);
+    ASSERT_EQ(break_cvar_check_text(r, "app.n", NULL, NULL), BREAK_CVAR_INVALID);
+    ASSERT_EQ(counter, 0u);
+    {
+        BreakCVarValue v;
+        ASSERT_EQ(break_cvar_get(r, "app.n", BREAK_CVAR_INT, &v), BREAK_CVAR_OK);
+        ASSERT_EQ(v.integer, 3);
+    }
+    break_cvar_destroy(r);
+}
+
 TEST_MAIN_BEGIN()
     callback_count = 0u;
     RUN_TEST(register_and_read_all_types);
@@ -587,4 +610,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(format_and_parse_set_roundtrip_every_type);
     RUN_TEST(config_bools_accept_only_true_and_false);
     RUN_TEST(enumerate_is_sorted_filtered_and_counts_all_matches);
+    RUN_TEST(check_text_validates_without_setting);
 TEST_MAIN_END()

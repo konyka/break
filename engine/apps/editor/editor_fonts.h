@@ -48,6 +48,11 @@ bool break_editor_bundled_font_path(usize index, char *out, usize cap);
  * every language, so Chinese renders without any host CJK font. */
 bool break_editor_bundled_cjk_font_path(usize index, char *out, usize cap);
 
+/* Same candidate locations for any file under engine/assets: rel is the
+ * path below the repository's engine/ directory, e.g.
+ * "assets/editor/view.preset.cfg". */
+bool break_editor_bundled_asset_path(const char *rel, usize index, char *out, usize cap);
+
 /* `root` prefixes every built-in table path (NULL or "" = the real file
  * system); tests point it at a temporary tree. `use_fontconfig` lets tests
  * exercise the table alone. Returns the candidate count (0 = nothing found;

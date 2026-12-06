@@ -2019,6 +2019,7 @@ static void shell_execute_palette_command(BreakEditorShell *shell, u32 cmd) {
         if (shell->viewport_widget != NULL) {
             my_widget_invalidate(shell->viewport_widget, NULL);
         }
+        editor_panel_console_sync_view(shell->console_panel);
         shell_settings_save(shell);
         break;
     default:
@@ -2872,6 +2873,7 @@ static void shell_set_snap(BreakEditorShell *shell, bool on) {
                                       on ? EDITOR_SNAP_ROTATE_DEG : 0.0f,
                                       on ? EDITOR_SNAP_SCALE : 0.0f);
     shell_refresh_tool_label(shell);
+    editor_panel_console_sync_view(shell->console_panel);
     shell_settings_save(shell);
 }
 
@@ -2888,6 +2890,7 @@ static void shell_set_wireframe(BreakEditorShell *shell, bool on) {
     if (shell->viewport_widget != NULL) {
         my_widget_invalidate(shell->viewport_widget, NULL);
     }
+    editor_panel_console_sync_view(shell->console_panel);
 }
 
 static void shell_set_grid(BreakEditorShell *shell, bool on) {
@@ -2896,6 +2899,7 @@ static void shell_set_grid(BreakEditorShell *shell, bool on) {
     if (shell->viewport_widget != NULL) {
         my_widget_invalidate(shell->viewport_widget, NULL);
     }
+    editor_panel_console_sync_view(shell->console_panel);
 }
 
 static void shell_note_recent(BreakEditorShell *shell, const char *path) {
@@ -2960,6 +2964,7 @@ bool break_editor_shell_use_settings(BreakEditorShell *shell, const char *path,
     shell->stats = st.stats;
     shell_set_grid(shell, st.grid);
     shell_set_wireframe(shell, st.wireframe);
+    editor_panel_console_sync_view(shell->console_panel);
     shell->recent_count = st.recent_count;
     memcpy(shell->recent, st.recent, sizeof(shell->recent));
     memcpy(shell->settings_path, path, n + 1u);
@@ -4220,6 +4225,7 @@ bool break_editor_shell_apply_view(BreakEditorShell *shell, u8 mask, u8 value) {
     }
     if ((mask & BREAK_EDITOR_VIEW_STATS) != 0u) {
         shell->stats = (value & BREAK_EDITOR_VIEW_STATS) != 0u;
+        editor_panel_console_sync_view(shell->console_panel);
         persist = true;
     }
     if ((mask & BREAK_EDITOR_VIEW_RESET_CAMERA) != 0u) {
@@ -4382,6 +4388,50 @@ bool break_editor_shell_wireframe(const BreakEditorShell *shell) {
 
 bool break_editor_shell_viewport_stats_visible(const BreakEditorShell *shell) {
     return shell != NULL && shell->stats;
+}
+
+bool break_editor_shell_snap_enabled(const BreakEditorShell *shell) {
+    return shell != NULL && shell->snap;
+}
+
+bool editor_shell_view_toggle(const BreakEditorShell *shell, EditorViewToggle toggle) {
+    if (shell == NULL) {
+        return false;
+    }
+    switch (toggle) {
+    case EDITOR_VIEW_TOGGLE_GRID: return shell->grid;
+    case EDITOR_VIEW_TOGGLE_STATS: return shell->stats;
+    case EDITOR_VIEW_TOGGLE_WIREFRAME: return shell->wireframe;
+    case EDITOR_VIEW_TOGGLE_SNAP: return shell->snap;
+    default: return false;
+    }
+}
+
+void editor_shell_set_view_toggle(BreakEditorShell *shell, EditorViewToggle toggle, bool on) {
+    if (shell == NULL || editor_shell_view_toggle(shell, toggle) == on) {
+        return;
+    }
+    switch (toggle) {
+    case EDITOR_VIEW_TOGGLE_GRID:
+        shell_set_grid(shell, on);
+        break;
+    case EDITOR_VIEW_TOGGLE_STATS:
+        shell->stats = on;
+        if (shell->viewport_widget != NULL) {
+            my_widget_invalidate(shell->viewport_widget, NULL);
+        }
+        editor_panel_console_sync_view(shell->console_panel);
+        break;
+    case EDITOR_VIEW_TOGGLE_WIREFRAME:
+        shell_set_wireframe(shell, on);
+        break;
+    case EDITOR_VIEW_TOGGLE_SNAP:
+        shell_set_snap(shell, on); /* saves itself */
+        return;
+    default:
+        return;
+    }
+    shell_settings_save(shell);
 }
 
 const char *break_editor_shell_viewport_overlay_text(BreakEditorShell *shell) {
