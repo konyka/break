@@ -810,3 +810,7 @@ macOS Snowflake job 中，钉版依赖 checkout、install、configure、29 个�
 | Zig 0.16.0 Windows compile | 四个真实 PAL/测试/工具源以 `-Wall -Wextra -Werror` 编译通过 | `x86_64-windows-gnu`；只检查编译和 API 类型，不是 Windows 运行 |
 | POSIX 宿主语义模拟 | size-0 `file_link` 共同假绿被新 12-byte 断言捕获；恢复后含 content-mismatch 负向的脚本 GREEN | 只证明测试敏感性，不是旧/新 Win32 动态结果 |
 | 原生 Windows | **NOT RUN** | 等控制器手动 CI；junction、文件链接、dangling、权限 SKIP、MSVC/MinGW、FindNext 动态故障注入均不得由上述结果替代 |
+
+## 2026-12-06：身份目录测试证书有效期
+
+identity-directory 测试证书现在 30 天有效，每次构建都会检查一次，48 小时内过期就自动重新生成。复用多日的本地构建树不会再因证书过期出现 TLS 用例失败，CI 的全新构建不受影响。macOS 本机：Metal 512/512、MoltenVK 517/517、Snowflake 560/560。

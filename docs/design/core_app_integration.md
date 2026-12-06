@@ -2532,3 +2532,7 @@ agent-622 的整分支终审无 Critical/Important，Ready to merge Yes。其唯
 同一构建的 `T5-WORLD` 为 **9/9 PASS、exit 0**。其中 `test_core_app_network_world_reliable_prediction_interest` 实际运行两个 TLS/AUTH v2 客户端：A、B 均认证并取得独立 session，A 逐包读取并 ACK，B 的移动得到确认；日志出现可靠 World 的 full/delta 与 interest 视图变化。精确命令、逐项结果和场景收据见 `docs/testing/branch_completion_matrix.md` 与 Task 5 报告。
 
 本次证据来自 Linux loopback 和静态/嵌套合同：没有执行 Win32 `_spawnv` 分支、原生 D3D12/WARP 或其他外部主机。既有原生证据不被本次结果替代，也不把上述未执行平台记为 PASS。
+
+## 补充（2026-12-06）：远程身份目录客户端的两处运行时修正
+
+core_app 使用的目录客户端在 bootstrap 失败时不再空转（每次重试间隔 20 ms），并在每次 TLS 调用前清除线程的 OpenSSL 错误队列，避免同线程 World/传输层的 TLS 失败被误记到目录连接上。复用构建树中的目录测试证书改为 30 天有效、临近过期自动重建。细节与回归用例见远程身份目录设计 §17。失败的 `--initialize` 仍按既有设计保留 `<storage>.lock`（`random_failure_and_zero_epoch_fail_closed` 断言其存在），重新初始化前需手工删除该 sidecar。

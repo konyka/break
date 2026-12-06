@@ -612,3 +612,9 @@ agent-622 的最终整分支评审结论为 **no Critical/Important，Ready to m
 wire 为 `seed=97 iterations=20000 accepted=10405 rejected=9595 zero_epoch_coverage=5`；cache 为 `seed=97 iterations=20000 valid_full=63243 valid_resolve=69871 post_base_resolve=20000 changed_preference=20000 truncation=3334 wrong_epoch=6667 wrong_revision=3333 wrong_hash=3333 missing_record=3333 overlays_reduced=69871`。既有 Lua tmpnam/mkstemp 警告与 Fedora 全进程 core_app/Lua TSan exit-66 限制分别保留，不记 skip/PASS。
 
 两台物理主机当前不可用，未继续 SSH retry loop；物理 Fedora↔macOS、macOS 原生 focused、Windows 原生客户端和 Windows→POSIX mTLS 均 NOT RUN，不构成 waiver/PASS。推送前此 hardening HEAD 的实际 CI **PENDING 且无 run ID**；后续收据只能追加新的实际结果。本次不扩展到服务发现、replicas、leases/fencing、历史 reclamation、跨实例状态 handoff、客户端物理预测或 Windows durable server。
+
+## 17. 实现修正（2026-12-06）
+
+- **bootstrap 重试节流**：`break_identity_directory_client.c` 的 bootstrap 循环在连接失败后原先立即重试，直到 `DIRECTORY_BOOTSTRAP_TIMEOUT_MS` 截止都在空转（对关闭端口每秒数万次 connect）。现在每次失败后 `time_sleep_us(DIRECTORY_BOOTSTRAP_RETRY_US)`（20 ms），结果仍为 `CONNECT_FAILED`、截止时间不变。回归 `client_bootstrap_against_a_closed_port_paces_its_retries` 用真实时钟连接 127.0.0.1:9，要求 `stats.connections` 在 1..1000；假时钟会让循环本身变慢而掩盖空转，所以这里不用。修复前和去掉 sleep 的变异都判红。
+- **OpenSSL 错误队列隔离**：OpenSSL 错误队列按线程共享。同一线程上其他 TLS 连接（例如游戏 reactor 遇到端口扫描导致的握手失败）留下的条目，会让目录连接下一次空闲 `SSL_read` 从 `SSL_get_error` 得到 `SSL_ERROR_SSL` 而不是 `WANT_READ`，进而被计为 TLS 失败并断线重连。现在 `SSL_connect`、`SSL_read`、`SSL_write` 前都调用 `ERR_clear_error()`。回归 `client_ignores_a_foreign_openssl_error_queue_entry` 在 READY 后注入一个外来错误，要求 `step` 仍 OK、`tls_failures`/`reconnects` 不变；删除 `SSL_read` 前的清除即判红。
+- **测试证书有效期**：目录测试证书原为 `-days 1`，复用的构建树在一天后全部 TLS 用例失败（CMake 只按时间戳判断，不会重新生成）。现为 30 天，并在每次构建时以 `CHECK_ONLY` 运行 `make_identity_directory_certs.cmake`：三个 pem 任一在 48 小时内过期就重新生成。全新构建（CI）不受影响。

@@ -15866,3 +15866,25 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **Linux 回归**：`cmake --build build-pal-mtime --parallel 3 --target test_platform_fs_write test_script` 成功，无新警告；focused CTest **2/2 PASS、0 FAIL**，直接运行分别为 `test_platform_fs_write` **12/12**、`test_script` **21/21**。
 - **Win32 编译边界**：仓库存在 `engine/toolchain-mingw.cmake`，但宿主缺少 `x86_64-w64-mingw32-gcc/g++/windres`，故 MinGW target 构建 **NOT RUN**。现有 Zig **0.16.0** 以 `--target=x86_64-windows-gnu`、C11、`-Wall -Wextra -Werror -pedantic` 编译真实 `test_platform_fs_write.c` 为 Windows 对象成功且零诊断；这只是交叉编译证据，不是 Windows 原生运行或修复后 PASS。
 - **后续验证**：修复后的原生 Windows 结果仍为 **NOT RUN**，等待控制器推送后的新 CI；本条不预写 run ID 或结果。未推送。完整命令和报告见 `.superpowers/sdd/2026-12-04-branch-recovery-foundations/task-6-windows-fix-report.md`。
+
+
+## 远程身份目录客户端运行时修正与测试证书续期（2026-12-06）
+
+- **同步**：本地从 `0a2bc632` 快进到 `cf642fe6`，再普通合并 `1c6b5f6b`（spec-presets：renderer `spec_preset`、`platform_cpu`、`engine_demo`），无冲突。两个上游 HEAD 的远端 CI 均为 success。
+- **测试证书过期**：复用的 Snowflake 构建树中有 7 个 identity-directory TLS 测试失败。根因是 `make_identity_directory_certs.cmake` 生成的证书只有 1 天有效期，而 custom command 只看文件时间戳，不会重新生成；CI 每次都是全新构建，所以看不到。现在证书改为 30 天有效，`core_app_identity_directory_test_certs` 每次构建都以 `CHECK_ONLY=ON` 执行一次 `openssl x509 -checkend 172800`，48 小时内过期就重新生成。已用一份 1 天期的证书手工验证会触发重新生成。
+- **bootstrap 空转**：`break_identity_directory_client.c` 的 bootstrap 在连接失败后不等待就重试，直到超时。现在每次失败后休眠 20 ms（`DIRECTORY_BOOTSTRAP_RETRY_US`）。新回归 `client_bootstrap_against_a_closed_port_paces_its_retries` 在修复前和去掉 sleep 的变异上都判红。
+- **OpenSSL 错误队列**：同一线程上其他连接留在错误队列里的条目，会让目录连接空闲时的 `SSL_read` 被判为 `SSL_ERROR_SSL`，并按 TLS 故障断线。现在 `SSL_connect`、`SSL_read`、`SSL_write` 前都先调用 `ERR_clear_error()`。新回归 `client_ignores_a_foreign_openssl_error_queue_entry` 在去掉 `SSL_read` 前清除的变异上判红。客户端测试 22/22，新代码通过 `-Wshadow` 自查。
+- **macOS 本机验证**（合并后 HEAD）：Metal **512/512**，MoltenVK **517/517**，Snowflake（pin `c72c6285`）**560/560**。各配置中的 skip 都是既有条件跳过：d3d12 依赖门、nm 缺失/不支持、crash_context 等。
+- **复核后不改**：失败的 `--initialize` 保留 `<storage>.lock` 属于既有设计，`random_failure_and_zero_epoch_fail_closed` 断言了该文件存在。
+- **已知但未修**：
+  - packer 两遍读取都只读扫描时记录的长度，检测不到输入在打包期间变长。
+  - 目录关联 id 用尽后周期性重连（设计如此）。
+  - 按连接指针反查身份时，地址复用可能选错身份。
+  - macOS 只用了 `fsync`，没有 `F_FULLFSYNC`。
+  - console 中命令和 CVar 可以同名。
+  - log 的时间戳在加锁前读取，文件中时间可能不单调。
+  - Windows `ftell` 为 32 位，超过 2 GiB 的日志计数出错。
+  - macOS `virtual_bytes` 的口径与其他平台不同。
+  - `main.c` 在暂停时除以 `delta_time`。
+
+本提交自身的远端工作流结果不在此预写。
