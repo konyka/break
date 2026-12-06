@@ -10117,6 +10117,13 @@ endif()
     add_test(NAME test_platform_cpu COMMAND test_platform_cpu)
     set_tests_properties(test_platform_cpu PROPERTIES LABELS "headless;platform")
 
+    add_test(NAME test_main_spec_preset_contract
+        COMMAND ${CMAKE_COMMAND}
+            -DENGINE_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_main_spec_preset_contract.cmake)
+    set_tests_properties(test_main_spec_preset_contract PROPERTIES
+        LABELS "headless;renderer;platform_contract")
+
     # test_terrain: CPU-side terrain height sampling/modify/erode
     add_executable(test_terrain tests/test_terrain.c
         src/renderer/terrain.c src/core/shader_io.c src/math/math.c src/core/log.c tests/rhi_stubs.c)
