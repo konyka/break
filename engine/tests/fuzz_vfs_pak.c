@@ -1,11 +1,14 @@
 /* Mutation fuzzer for the PAK archive mount path.
  *
- * Builds a valid multi-entry PAK, then repeatedly applies random byte mutations
- * and feeds the result through vfs_mount_pak + vfs_open + vfs_read under
+ * Builds valid multi-entry PAKs in both on-disk versions (v1: 16-byte entries;
+ * v2: 20-byte entries with a CRC-32), then repeatedly applies random byte
+ * mutations to one of them and feeds the result through vfs_mount_pak +
+ * vfs_open + vfs_read under
  * ASan+UBSan. The loader is allowed to reject anything; it is not allowed to
  * crash, read or write out of bounds, or leak. */
 
 #include <asset/vfs.h>
+#include <core/crc32.h>
 #include <core/log.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -47,8 +50,12 @@ static const char *seed_data[SEED_FILES] = {
     "PAK DATA!", "\x01\x02\x03\x04binary", "void main(){}", "q"
 };
 
-/* Serialize a valid PAK into a heap buffer. */
-static unsigned char *build_seed_pak(long *out_len) {
+static size_t entry_bytes(u32 version) {
+    return version == VFS_PAK_VERSION ? sizeof(PakEntryV2) : sizeof(PakEntry);
+}
+
+/* Serialize a valid PAK of the given version into a heap buffer. */
+static unsigned char *build_seed_pak(u32 version, long *out_len) {
     u32 name_sizes[SEED_FILES], data_sizes[SEED_FILES];
     u32 name_table_size = 0, data_total = 0;
     for (int i = 0; i < SEED_FILES; i++) {
@@ -58,7 +65,7 @@ static unsigned char *build_seed_pak(long *out_len) {
         data_total += data_sizes[i];
     }
 
-    u32 table_off = (u32)(sizeof(PakHeader) + SEED_FILES * sizeof(PakEntry));
+    u32 table_off = (u32)(sizeof(PakHeader) + SEED_FILES * entry_bytes(version));
     u32 data_off = table_off + name_table_size;
     long total = (long)data_off + (long)data_total;
 
@@ -66,18 +73,21 @@ static unsigned char *build_seed_pak(long *out_len) {
     if (!buf) return NULL;
 
     PakHeader hdr = { .magic = VFS_PAK_MAGIC,
-                      .version = VFS_PAK_VERSION,
+                      .version = version,
                       .entry_count = SEED_FILES,
                       .name_table_size = name_table_size };
     memcpy(buf, &hdr, sizeof(hdr));
 
     u32 name_cursor = 0, data_cursor = 0;
     for (int i = 0; i < SEED_FILES; i++) {
-        PakEntry e = { .name_hash = fnv1a_name(seed_names[i]),
-                       .name_offset = name_cursor,
-                       .data_offset = data_off + data_cursor,
-                       .size = data_sizes[i] };
-        memcpy(buf + sizeof(PakHeader) + (size_t)i * sizeof(PakEntry), &e, sizeof(e));
+        PakEntryV2 e = { .name_hash = fnv1a_name(seed_names[i]),
+                         .name_offset = name_cursor,
+                         .data_offset = data_off + data_cursor,
+                         .size = data_sizes[i],
+                         .crc32 = crc32_compute(seed_data[i], data_sizes[i]) };
+        /* v1 records are the first 16 bytes of the v2 record */
+        memcpy(buf + sizeof(PakHeader) + (size_t)i * entry_bytes(version), &e,
+               entry_bytes(version));
         memcpy(buf + table_off + name_cursor, seed_names[i], name_sizes[i]);
         memcpy(buf + data_off + data_cursor, seed_data[i], data_sizes[i]);
         name_cursor += name_sizes[i];
@@ -110,8 +120,8 @@ static const u32 interesting_u32[] = {
 /* Random mutations biased toward the header + entry table, where the counts and
  * offsets that drive allocations live. Mixes byte-level flips with word-level
  * writes of boundary values. */
-static void mutate(unsigned char *buf, long n, unsigned nmut) {
-    long hot = (long)(sizeof(PakHeader) + SEED_FILES * sizeof(PakEntry));
+static void mutate(unsigned char *buf, long n, u32 version, unsigned nmut) {
+    long hot = (long)(sizeof(PakHeader) + SEED_FILES * entry_bytes(version));
     if (hot > n) hot = n;
     unsigned nwords = (unsigned)(hot / 4);
     for (unsigned m = 0; m < nmut; m++) {
@@ -140,31 +150,41 @@ int main(int argc, char **argv) {
     char mut_pak[80];
     fuzz_tmp_path(mut_pak, sizeof(mut_pak), "mut.pak");
 
-    long plen = 0;
-    unsigned char *base = build_seed_pak(&plen);
-    if (!base) { fprintf(stderr, "seed pak failed\n"); return 2; }
+    static const u32 versions[2] = { VFS_PAK_VERSION_V1, VFS_PAK_VERSION };
+    long plens[2] = { 0, 0 };
+    unsigned char *bases[2];
+    long max_len = 0;
+    for (int v = 0; v < 2; v++) {
+        bases[v] = build_seed_pak(versions[v], &plens[v]);
+        if (!bases[v]) { fprintf(stderr, "seed pak failed\n"); return 2; }
+        if (plens[v] > max_len) max_len = plens[v];
 
-    /* The unmutated seed must mount and read back correctly, otherwise the
-     * fuzzer is only exercising the reject paths. */
-    if (!write_file(mut_pak, base, plen)) { fprintf(stderr, "write seed failed\n"); return 2; }
-    {
+        /* Each unmutated seed must mount and read back correctly, otherwise
+         * the fuzzer is only exercising the reject paths. */
+        if (!write_file(mut_pak, bases[v], plens[v])) {
+            fprintf(stderr, "write seed failed\n");
+            return 2;
+        }
         VFS *vfs = vfs_create();
-        if (!vfs_mount_pak(vfs, mut_pak)) { fprintf(stderr, "seed pak rejected\n"); return 2; }
+        if (!vfs_mount_pak(vfs, mut_pak)) { fprintf(stderr, "seed pak v%u rejected\n", versions[v]); return 2; }
         for (int i = 0; i < SEED_FILES; i++) {
             VFSFile *f = vfs_open(vfs, seed_names[i]);
             if (!f) { fprintf(stderr, "seed open '%s' failed\n", seed_names[i]); return 2; }
             vfs_close(f);
         }
+        if (vfs_crc_failures(vfs) != 0u) { fprintf(stderr, "seed checksum failed\n"); return 2; }
         vfs_destroy(vfs);
     }
 
-    unsigned char *scratch = (unsigned char *)malloc((size_t)plen);
+    unsigned char *scratch = (unsigned char *)malloc((size_t)max_len);
     if (!scratch) return 2;
-    unsigned mounted = 0, opened = 0;
+    unsigned mounted = 0, opened = 0, crc_failures = 0;
 
     for (unsigned it = 0; it < iters; it++) {
-        memcpy(scratch, base, (size_t)plen);
-        mutate(scratch, plen, 1 + rnd() % 6);
+        int v = (int)(rnd() % 2u);
+        long plen = plens[v];
+        memcpy(scratch, bases[v], (size_t)plen);
+        mutate(scratch, plen, versions[v], 1 + rnd() % 6);
         if (!write_file(mut_pak, scratch, plen)) continue;
 
         VFS *vfs = vfs_create();
@@ -184,12 +204,14 @@ int main(int argc, char **argv) {
             /* Names from a mutated table must not be trusted either. */
             VFSFile *miss = vfs_open(vfs, "definitely/not/present.dat");
             if (miss) vfs_close(miss);
+            crc_failures += vfs_crc_failures(vfs);
         }
         vfs_destroy(vfs);
     }
 
-    printf("fuzz done: %u iters, mounted %u, opened %u\n", iters, mounted, opened);
-    free(base); free(scratch);
+    printf("fuzz done: %u iters, mounted %u, opened %u, crc failures %u\n",
+           iters, mounted, opened, crc_failures);
+    free(bases[0]); free(bases[1]); free(scratch);
     remove(mut_pak);
     return 0;
 }

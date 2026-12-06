@@ -5,7 +5,9 @@
 #define VFS_MAX_MOUNTS  16
 #define VFS_MAX_PATH    260
 #define VFS_PAK_MAGIC   0x54415045 /* 'EPAT' little-endian = 'TAPE' */
-#define VFS_PAK_VERSION 1
+/* v2 adds a CRC-32 per entry (PakEntryV2); v1 archives stay readable. */
+#define VFS_PAK_VERSION 2
+#define VFS_PAK_VERSION_V1 1
 #define VFS_MAX_PAK_ENTRIES 4096u
 /* R397: DIR mounts read the whole file into memory; cap before calloc like
  * SCRIPT/HOTRELOAD paths so sparse multi-GB files cannot OOM the process. */
@@ -25,6 +27,18 @@ typedef struct {
     u32  data_offset;
     u32  size;
 } PakEntry;
+
+/* v2 entry table record: the v1 fields followed by the CRC-32 (core/crc32.h)
+ * of the entry's data bytes. */
+typedef struct {
+    u32  name_hash;
+    u32  name_offset;
+    u32  data_offset;
+    u32  size;
+    u32  crc32;
+} PakEntryV2;
+BREAK_STATIC_ASSERT(sizeof(PakEntry) == 16, "v1 PAK entry is 16 bytes");
+BREAK_STATIC_ASSERT(sizeof(PakEntryV2) == 20, "v2 PAK entry is 20 bytes");
 
 typedef struct {
     u32  magic;
@@ -54,11 +68,13 @@ struct VFS {
         /* Hash table for O(1) entry lookup (open-addressing, linear probing) */
         u32         *pak_hash_table;  /* maps hash → entry index, UINT32_MAX = empty */
         u32          pak_hash_size;   /* power-of-2 table size */
+        u32         *pak_crcs;        /* per-entry CRC-32, v2 only (NULL for v1) */
         i32          priority;
         VFSMountId   id;
     } mounts[VFS_MAX_MOUNTS]; /* ascending (priority, mount order) */
     u32 mount_count;
     VFSMountId last_mount_id;
+    u32 crc_failures;
     /* R255: PAK mounts share one FILE* whose seek cursor is process-global; the
      * async loader runs multiple IO workers that call vfs_open concurrently, so a
      * lock serializes each PAK fseek+fread. Opaque to avoid leaking threading
@@ -81,6 +97,14 @@ VFSMountId vfs_mount_pak_priority(VFS *vfs, const char *pak_path, i32 priority);
  * vfs_mount_*: never concurrently with vfs_open. */
 bool       vfs_unmount(VFS *vfs, VFSMountId id);
 u32        vfs_mount_count(const VFS *vfs);
+
+/* Header version (VFS_PAK_VERSION_V1 or VFS_PAK_VERSION) of a mounted PAK;
+ * 0 for NULL vfs or an id that is not a mounted PAK. */
+u32        vfs_pak_version(const VFS *vfs, VFSMountId id);
+/* Number of v2 PAK reads whose data did not match the entry CRC-32 (each such
+ * vfs_open returned NULL). CRC-32 detects corruption; it is not a security
+ * check. 0 for NULL. */
+u32        vfs_crc_failures(const VFS *vfs);
 
 VFSFile *vfs_open(VFS *vfs, const char *path);
 usize    vfs_read(VFSFile *f, void *buf, usize size);
@@ -109,8 +133,8 @@ typedef struct {
     const void *data;
     u32         size;
 } VFSPakSource;
-/* Writes a version-VFS_PAK_VERSION archive readable by vfs_mount_pak,
- * entries in the given order. The archive is written to "<path>.tmp" and
+/* Writes a version-VFS_PAK_VERSION (v2, per-entry CRC-32) archive readable by
+ * vfs_mount_pak, entries in the given order. The archive is written to "<path>.tmp" and
  * renamed over `path` only after every byte is flushed, so a failure never
  * leaves a partial archive at `path`. false for NULL path, NULL sources with
  * count > 0, count > VFS_MAX_PAK_ENTRIES, invalid/duplicate names, a total

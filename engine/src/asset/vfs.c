@@ -1,4 +1,5 @@
 #include <asset/vfs.h>
+#include <core/crc32.h>
 #include <core/log.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -41,6 +42,7 @@ static void vfs_release_mount(VFS *vfs, u32 index) {
         free(vfs->mounts[index].pak_entries);
         free(vfs->mounts[index].pak_names);
         free(vfs->mounts[index].pak_hash_table);
+        free(vfs->mounts[index].pak_crcs);
     }
 }
 
@@ -126,7 +128,7 @@ VFSMountId vfs_mount_pak_priority(VFS *vfs, const char *pak_path, i32 priority) 
 
     PakHeader hdr;
     if (fread(&hdr, sizeof(hdr), 1, fp) != 1 || hdr.magic != VFS_PAK_MAGIC ||
-        hdr.version != VFS_PAK_VERSION) {
+        (hdr.version != VFS_PAK_VERSION_V1 && hdr.version != VFS_PAK_VERSION)) {
         LOG_ERROR("VFS: invalid pak format '%s'", pak_path);
         fclose(fp);
         return 0u;
@@ -150,8 +152,11 @@ VFSMountId vfs_mount_pak_priority(VFS *vfs, const char *pak_path, i32 priority) 
         fclose(fp);
         return 0u;
     }
+    /* The entry record size depends on the version: v2 appends a CRC-32. */
+    bool has_crcs = hdr.version == VFS_PAK_VERSION;
+    u64 entry_bytes = has_crcs ? (u64)sizeof(PakEntryV2) : (u64)sizeof(PakEntry);
     u64 after_header = (u64)file_size - (u64)sizeof(PakHeader);
-    u64 table_bytes = (u64)hdr.entry_count * (u64)sizeof(PakEntry);
+    u64 table_bytes = (u64)hdr.entry_count * entry_bytes;
     if (table_bytes > after_header ||
         (u64)hdr.name_table_size > after_header - table_bytes) {
         LOG_ERROR("VFS: pak header out of bounds '%s'", pak_path);
@@ -161,8 +166,25 @@ VFSMountId vfs_mount_pak_priority(VFS *vfs, const char *pak_path, i32 priority) 
 
     PakEntry *entries = calloc(hdr.entry_count, sizeof(PakEntry));
     if (!entries) { fclose(fp); return 0u; }
-
-    if (fread(entries, sizeof(PakEntry), hdr.entry_count, fp) != hdr.entry_count) {
+    u32 *crcs = NULL;
+    if (has_crcs) {
+        /* Bounded by the table_bytes check above like the v1 table. */
+        PakEntryV2 *raw = calloc(hdr.entry_count ? hdr.entry_count : 1u, sizeof(PakEntryV2));
+        crcs = calloc(hdr.entry_count ? hdr.entry_count : 1u, sizeof(u32));
+        bool read_ok = raw && crcs &&
+                       fread(raw, sizeof(PakEntryV2), hdr.entry_count, fp) == hdr.entry_count;
+        if (read_ok) {
+            for (u32 e = 0; e < hdr.entry_count; e++) {
+                entries[e].name_hash = raw[e].name_hash;
+                entries[e].name_offset = raw[e].name_offset;
+                entries[e].data_offset = raw[e].data_offset;
+                entries[e].size = raw[e].size;
+                crcs[e] = raw[e].crc32;
+            }
+        }
+        free(raw);
+        if (!read_ok) { free(crcs); free(entries); fclose(fp); return 0u; }
+    } else if (fread(entries, sizeof(PakEntry), hdr.entry_count, fp) != hdr.entry_count) {
         free(entries); fclose(fp); return 0u;
     }
 
@@ -171,20 +193,20 @@ VFSMountId vfs_mount_pak_priority(VFS *vfs, const char *pak_path, i32 priority) 
      * '\0' would cause strcmp in vfs_open to read one byte past the allocation.
      * R388: widened to size_t so the +1 cannot wrap. */
     char *names = calloc((size_t)hdr.name_table_size + 1u, 1);
-    if (!names) { free(entries); fclose(fp); return 0u; }
-    if (fseek(fp, sizeof(PakHeader) + hdr.entry_count * sizeof(PakEntry), SEEK_SET) != 0) {
-        free(names); free(entries); fclose(fp); return 0u;
+    if (!names) { free(crcs); free(entries); fclose(fp); return 0u; }
+    if (fseek(fp, (long)((u64)sizeof(PakHeader) + table_bytes), SEEK_SET) != 0) {
+        free(names); free(crcs); free(entries); fclose(fp); return 0u;
     }
     if (fread(names, 1, hdr.name_table_size, fp) != hdr.name_table_size) {
         /* R143: Check fread return — truncated PAK name table */
-        free(names); free(entries); fclose(fp); return 0u;
+        free(names); free(crcs); free(entries); fclose(fp); return 0u;
     }
 
     /* Build hash table for O(1) lookup: open-addressing with linear probing.
      * R121: Moved BEFORE mount registration so failure doesn't require rollback. */
     u32 table_size = next_pow2(hdr.entry_count * 2);
     u32 *table = (u32 *)malloc(table_size * sizeof(u32));
-    if (!table) { free(names); free(entries); fclose(fp); return 0u; }
+    if (!table) { free(names); free(crcs); free(entries); fclose(fp); return 0u; }
     memset(table, 0xFF, table_size * sizeof(u32)); /* UINT32_MAX = empty */
 
     /* R499: one forward scan finds the final in-table terminator. Every offset
@@ -234,8 +256,10 @@ VFSMountId vfs_mount_pak_priority(VFS *vfs, const char *pak_path, i32 priority) 
     vfs->mounts[idx].pak_names = names;
     vfs->mounts[idx].pak_hash_table = table;
     vfs->mounts[idx].pak_hash_size = table_size;
+    vfs->mounts[idx].pak_crcs = crcs;
 
-    LOG_INFO("VFS: mounted pak '%s' (%u files)", pak_path, hdr.entry_count);
+    LOG_INFO("VFS: mounted pak '%s' (v%u, %u files)", pak_path, hdr.version,
+             hdr.entry_count);
     return vfs->mounts[idx].id;
 }
 
@@ -267,6 +291,21 @@ bool vfs_unmount(VFS *vfs, VFSMountId id) {
 
 u32 vfs_mount_count(const VFS *vfs) {
     return vfs ? vfs->mount_count : 0u;
+}
+
+u32 vfs_pak_version(const VFS *vfs, VFSMountId id) {
+    u32 idx;
+    if (!vfs_find_mount(vfs, id, &idx) || vfs->mounts[idx].type != VFS_MOUNT_PAK) return 0u;
+    return vfs->mounts[idx].pak_header.version;
+}
+
+u32 vfs_crc_failures(const VFS *vfs) {
+    if (!vfs) return 0u;
+    AsyncMutex *lk = (AsyncMutex *)vfs->pak_lock;
+    if (lk) async_mutex_lock(lk);
+    u32 failures = vfs->crc_failures;
+    if (lk) async_mutex_unlock(lk);
+    return failures;
 }
 
 /* R353: DIR mounts join mount_path/path and fopen — reject absolute paths and
@@ -338,6 +377,17 @@ VFSFile *vfs_open(VFS *vfs, const char *path) {
                             if (!pak_ok) {
                                 /* R143: bad seek or truncated PAK entry data */
                                 free(vfs_block); return NULL;
+                            }
+                            const u32 *crcs = vfs->mounts[mi].pak_crcs;
+                            if (crcs && crc32_compute(f->data, pe->size) != crcs[e]) {
+                                /* v2: corrupted entry data is a failed open,
+                                 * counted under the same lock as the reads. */
+                                if (lk) async_mutex_lock(lk);
+                                vfs->crc_failures++;
+                                if (lk) async_mutex_unlock(lk);
+                                LOG_WARN("VFS: pak entry checksum mismatch: %s", path);
+                                free(vfs_block);
+                                return NULL;
                             }
                             f->pos = 0;
                             return f;
@@ -464,7 +514,7 @@ bool vfs_pak_write(const char *path, const VFSPakSource *sources, u32 count) {
         names_size += (u64)len + 1u;
         data_size += src->size;
     }
-    u64 data_start = (u64)sizeof(PakHeader) + (u64)count * sizeof(PakEntry) + names_size;
+    u64 data_start = (u64)sizeof(PakHeader) + (u64)count * sizeof(PakEntryV2) + names_size;
     if (data_start + data_size > UINT32_MAX) return false;
 
     char tmp[VFS_MAX_PATH + 8];
@@ -478,7 +528,8 @@ bool vfs_pak_write(const char *path, const VFSPakSource *sources, u32 count) {
     u32 name_off = 0;
     u32 data_off = (u32)data_start;
     for (u32 i = 0; ok && i < count; i++) {
-        PakEntry e = { fnv1a(sources[i].name), name_off, data_off, sources[i].size };
+        PakEntryV2 e = { fnv1a(sources[i].name), name_off, data_off, sources[i].size,
+                         crc32_compute(sources[i].data, sources[i].size) };
         ok = fwrite(&e, sizeof e, 1, fp) == 1;
         name_off += (u32)strlen(sources[i].name) + 1u;
         data_off += sources[i].size;

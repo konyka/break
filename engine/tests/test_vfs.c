@@ -7,12 +7,14 @@
  *   - PAK binary format: write a synthetic PAK, mount and read files
  *   - Mount priority (later mount overrides earlier; explicit priorities)
  *   - Mount handles: vfs_unmount, stale ids, table compaction
+ *   - PAK v2 per-entry CRC-32 (tamper detection) and v1 compatibility
  *   - Null / edge-case argument handling
  *   - Mount limit (VFS_MAX_MOUNTS)
  */
 
 #include "test_framework.h"
 #include <asset/vfs.h>
+#include <core/crc32.h>
 #include <errno.h>
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -448,7 +450,7 @@ TEST(vfs_pak_format)
 
     PakHeader hdr;
     hdr.magic          = VFS_PAK_MAGIC;
-    hdr.version        = VFS_PAK_VERSION;
+    hdr.version        = VFS_PAK_VERSION_V1;
     hdr.entry_count    = 1;
     hdr.name_table_size = fname_len;
 
@@ -496,7 +498,7 @@ TEST(vfs_pak_unterminated_name_is_miss)
     u32 content_len = (u32)strlen(content);
     u32 data_off = (u32)(sizeof(PakHeader) + sizeof(PakEntry)) + fname_len;
 
-    PakHeader hdr = { .magic = VFS_PAK_MAGIC, .version = VFS_PAK_VERSION,
+    PakHeader hdr = { .magic = VFS_PAK_MAGIC, .version = VFS_PAK_VERSION_V1,
                       .entry_count = 1, .name_table_size = fname_len };
     PakEntry entry = { .name_hash = test_fnv1a(fname), .name_offset = 0,
                        .data_offset = data_off, .size = content_len };
@@ -527,7 +529,7 @@ static void write_pak_with(u32 entry_count, u32 name_table_size,
     u32 fname_len       = (u32)strlen(fname) + 1;
     u32 content_len     = (u32)strlen(content);
 
-    PakHeader hdr = { .magic = VFS_PAK_MAGIC, .version = VFS_PAK_VERSION,
+    PakHeader hdr = { .magic = VFS_PAK_MAGIC, .version = VFS_PAK_VERSION_V1,
                       .entry_count = entry_count, .name_table_size = name_table_size };
     PakEntry entry = { .name_hash = test_fnv1a(fname), .name_offset = 0,
                        .data_offset = entry_data_offset, .size = entry_size };
@@ -632,7 +634,7 @@ TEST(vfs_enumerate_pak_lists_valid_entries_only)
     u32 names_len = (u32)sizeof(names) - 1u;
     const char *content = "AAAA";
     u32 data_off = (u32)(sizeof(PakHeader) + 2u * sizeof(PakEntry)) + names_len;
-    PakHeader hdr = { .magic = VFS_PAK_MAGIC, .version = VFS_PAK_VERSION,
+    PakHeader hdr = { .magic = VFS_PAK_MAGIC, .version = VFS_PAK_VERSION_V1,
                       .entry_count = 2, .name_table_size = names_len };
     PakEntry e[2] = {
         { .name_hash = test_fnv1a("a.txt"), .name_offset = 0,
@@ -805,7 +807,7 @@ TEST(vfs_mount_pak_rejects_path_truncation)
     ASSERT_TRUE(strlen(dir) >= VFS_MAX_PATH);
     int n = snprintf(path, sizeof(path), "%s/archive.pak", dir);
     ASSERT_TRUE(n >= 0 && (usize)n < sizeof(path));
-    PakHeader hdr = { .magic = VFS_PAK_MAGIC, .version = VFS_PAK_VERSION,
+    PakHeader hdr = { .magic = VFS_PAK_MAGIC, .version = VFS_PAK_VERSION_V1,
                       .entry_count = 0u, .name_table_size = 0u };
     FILE *fp = fopen(path, "wb");
     ASSERT_NOT_NULL(fp);
@@ -843,7 +845,10 @@ TEST(vfs_pak_header_constants)
     ASSERT_EQ(b[1], (u8)'P');
     ASSERT_EQ(b[2], (u8)'A');
     ASSERT_EQ(b[3], (u8)'T');
-    ASSERT_EQ(VFS_PAK_VERSION, 1u);
+    ASSERT_EQ(VFS_PAK_VERSION_V1, 1u);
+    ASSERT_EQ(VFS_PAK_VERSION, 2u);
+    ASSERT_EQ(sizeof(PakEntry), (usize)16);
+    ASSERT_EQ(sizeof(PakEntryV2), (usize)20);
 }
 
 TEST(vfs_read_partial)
@@ -1029,6 +1034,7 @@ TEST(vfs_unmount_pak_releases_entries)
     ASSERT_TRUE(vfs_unmount(vfs, pak));
     ASSERT_TRUE(vfs_open(vfs, "a.txt") == NULL);
     ASSERT_EQ(vfs_enumerate_pak(vfs, pak_enum_collect_count, NULL), (usize)0);
+    ASSERT_EQ(vfs_pak_version(vfs, pak), 0u);
     /* the remaining directory mount still serves its files */
     make_tmp_file(TMP_FILE, "still here");
     f = vfs_open(vfs, "hello.txt");
@@ -1061,6 +1067,207 @@ TEST(vfs_unmount_frees_a_slot_in_a_full_table)
     }
     ASSERT_TRUE(vfs_unmount(vfs, again));
     ASSERT_EQ(vfs_mount_count(vfs), 0u);
+    vfs_destroy(vfs);
+}
+
+/* ------------------------------------------------------------------ */
+/*  PAK v2: per-entry CRC-32                                            */
+/* ------------------------------------------------------------------ */
+
+static bool read_file_bytes(const char *path, u8 *buf, usize cap, usize *out_len)
+{
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return false;
+    *out_len = fread(buf, 1, cap, fp);
+    bool ok = feof(fp) != 0;
+    fclose(fp);
+    return ok;
+}
+
+static bool write_file_bytes(const char *path, const u8 *buf, usize len)
+{
+    FILE *fp = fopen(path, "wb");
+    if (!fp) return false;
+    bool ok = fwrite(buf, 1, len, fp) == len;
+    return fclose(fp) == 0 && ok;
+}
+
+TEST(vfs_pak_v2_written_with_entry_checksums)
+{
+    const VFSPakSource src[] = {
+        { "scenes/main.bscn", "SCENE", 5 },
+        { "empty.txt", NULL, 0 },
+    };
+    ASSERT_TRUE(vfs_pak_write(TMP_PAK, src, 2));
+
+    u8 bytes[256];
+    usize len = 0;
+    ASSERT_TRUE(read_file_bytes(TMP_PAK, bytes, sizeof bytes, &len));
+    PakHeader hdr;
+    ASSERT_TRUE(len >= sizeof hdr + 2u * sizeof(PakEntryV2));
+    memcpy(&hdr, bytes, sizeof hdr);
+    ASSERT_EQ(hdr.version, 2u);
+    PakEntryV2 e[2];
+    memcpy(e, bytes + sizeof hdr, sizeof e);
+    ASSERT_EQ(e[0].crc32, crc32_compute("SCENE", 5));
+    ASSERT_EQ(e[1].crc32, 0u);
+    ASSERT_EQ(e[0].data_offset,
+              (u32)(sizeof hdr + 2u * sizeof(PakEntryV2) + hdr.name_table_size));
+    ASSERT_EQ(len, (usize)e[0].data_offset + 5u);
+
+    VFS *vfs = vfs_create();
+    ASSERT_NOT_NULL(vfs);
+    VFSMountId id = vfs_mount_pak_priority(vfs, TMP_PAK, 0);
+    ASSERT_TRUE(id != 0u);
+    ASSERT_EQ(vfs_pak_version(vfs, id), 2u);
+    char buf[16];
+    ASSERT_TRUE(read_text(vfs, "scenes/main.bscn", buf, sizeof buf));
+    ASSERT_STR_EQ(buf, "SCENE");
+    VFSFile *f = vfs_open(vfs, "empty.txt");
+    ASSERT_NOT_NULL(f);
+    vfs_close(f);
+    ASSERT_EQ(vfs_crc_failures(vfs), 0u);
+    ASSERT_EQ(vfs_crc_failures(NULL), 0u);
+    ASSERT_EQ(vfs_pak_version(NULL, id), 0u);
+    ASSERT_EQ(vfs_pak_version(vfs, 0u), 0u);
+    vfs_destroy(vfs);
+}
+
+TEST(vfs_pak_v2_tampered_data_fails_checksum)
+{
+    const VFSPakSource src[] = { { "a.txt", "alpha", 5 }, { "b.txt", "beta", 4 } };
+    ASSERT_TRUE(vfs_pak_write(TMP_PAK, src, 2));
+    u8 bytes[256];
+    usize len = 0;
+    ASSERT_TRUE(read_file_bytes(TMP_PAK, bytes, sizeof bytes, &len));
+    bytes[len - 1u] ^= 0x01u;            /* last byte of b.txt */
+    ASSERT_TRUE(write_file_bytes(TMP_PAK, bytes, len));
+
+    VFS *vfs = vfs_create();
+    ASSERT_NOT_NULL(vfs);
+    ASSERT_TRUE(vfs_mount_pak(vfs, TMP_PAK));
+    ASSERT_TRUE(vfs_open(vfs, "b.txt") == NULL);
+    ASSERT_EQ(vfs_crc_failures(vfs), 1u);
+    usize n = 99;
+    ASSERT_TRUE(vfs_read_all(vfs, "b.txt", &n) == NULL);
+    ASSERT_EQ(n, (usize)0);
+    ASSERT_EQ(vfs_crc_failures(vfs), 2u);
+    /* the intact entry is unaffected and a miss is not a checksum failure */
+    char buf[16];
+    ASSERT_TRUE(read_text(vfs, "a.txt", buf, sizeof buf));
+    ASSERT_STR_EQ(buf, "alpha");
+    ASSERT_TRUE(vfs_open(vfs, "nope.txt") == NULL);
+    ASSERT_EQ(vfs_crc_failures(vfs), 2u);
+    vfs_destroy(vfs);
+}
+
+/* v1 archives carry no checksum: they still mount, report version 1, and a
+ * changed data byte is served as-is (nothing to compare against). */
+TEST(vfs_pak_v1_still_mounts_without_checksums)
+{
+    write_pak_with(1, (u32)strlen("greet.txt") + 1u,
+                   (u32)(sizeof(PakHeader) + sizeof(PakEntry)) + 10u, 9u);
+    VFS *vfs = vfs_create();
+    ASSERT_NOT_NULL(vfs);
+    VFSMountId id = vfs_mount_pak_priority(vfs, TMP_PAK, 0);
+    ASSERT_TRUE(id != 0u);
+    ASSERT_EQ(vfs_pak_version(vfs, id), 1u);
+    char buf[16];
+    ASSERT_TRUE(read_text(vfs, "greet.txt", buf, sizeof buf));
+    ASSERT_STR_EQ(buf, "PAK DATA!");
+    vfs_destroy(vfs);
+
+    u8 bytes[128];
+    usize len = 0;
+    ASSERT_TRUE(read_file_bytes(TMP_PAK, bytes, sizeof bytes, &len));
+    bytes[len - 1u] = (u8)'?';
+    ASSERT_TRUE(write_file_bytes(TMP_PAK, bytes, len));
+    vfs = vfs_create();
+    ASSERT_NOT_NULL(vfs);
+    ASSERT_TRUE(vfs_mount_pak(vfs, TMP_PAK));
+    ASSERT_TRUE(read_text(vfs, "greet.txt", buf, sizeof buf));
+    ASSERT_STR_EQ(buf, "PAK DATA?");
+    ASSERT_EQ(vfs_crc_failures(vfs), 0u);
+    vfs_destroy(vfs);
+}
+
+/* Header + entry_count v2 entries. The file is sized to hold the same count
+ * of 16-byte v1 entries plus the name table, so a v2 mount that sized the
+ * table as v1 would accept it. */
+TEST(vfs_pak_v2_truncated_entry_table_rejected)
+{
+    u8 bytes[sizeof(PakHeader) + 2u * sizeof(PakEntry) + 8u];
+    memset(bytes, 0, sizeof bytes);
+    PakHeader hdr = { .magic = VFS_PAK_MAGIC, .version = VFS_PAK_VERSION,
+                      .entry_count = 2, .name_table_size = 8 };
+    memcpy(bytes, &hdr, sizeof hdr);
+    memcpy(bytes + sizeof bytes - 8u, "a\0b\0c\0d", 8u);
+    ASSERT_TRUE(write_file_bytes(TMP_PAK, bytes, sizeof bytes));
+    VFS *vfs = vfs_create();
+    ASSERT_NOT_NULL(vfs);
+    ASSERT_FALSE(vfs_mount_pak(vfs, TMP_PAK));
+    ASSERT_EQ(vfs_mount_count(vfs), 0u);
+
+    /* the file ends inside the second v2 entry */
+    ASSERT_TRUE(write_file_bytes(TMP_PAK, bytes, sizeof(PakHeader) + 30u));
+    ASSERT_FALSE(vfs_mount_pak(vfs, TMP_PAK));
+    ASSERT_EQ(vfs_mount_count(vfs), 0u);
+
+    /* the same bytes as v1 are a consistent header (entries then fail
+     * validation individually) */
+    hdr.version = VFS_PAK_VERSION_V1;
+    memcpy(bytes, &hdr, sizeof hdr);
+    ASSERT_TRUE(write_file_bytes(TMP_PAK, bytes, sizeof bytes));
+    ASSERT_TRUE(vfs_mount_pak(vfs, TMP_PAK));
+    vfs_destroy(vfs);
+}
+
+/* v2 keeps the v1 mount hardening: R388 name-table overflow and R388
+ * data-past-EOF entries, R499 unterminated names. */
+TEST(vfs_pak_v2_keeps_mount_hardening)
+{
+    const VFSPakSource src[] = { { "greet.txt", "PAK DATA!", 9 } };
+    ASSERT_TRUE(vfs_pak_write(TMP_PAK, src, 1));
+    u8 good[128];
+    usize len = 0;
+    ASSERT_TRUE(read_file_bytes(TMP_PAK, good, sizeof good, &len));
+    u8 bytes[128];
+    PakHeader hdr;
+    PakEntryV2 e;
+    VFS *vfs = vfs_create();
+    ASSERT_NOT_NULL(vfs);
+
+    memcpy(bytes, good, len);
+    memcpy(&hdr, bytes, sizeof hdr);
+    hdr.name_table_size = UINT32_MAX;
+    memcpy(bytes, &hdr, sizeof hdr);
+    ASSERT_TRUE(write_file_bytes(TMP_PAK, bytes, len));
+    ASSERT_FALSE(vfs_mount_pak(vfs, TMP_PAK));
+
+    memcpy(bytes, good, len);
+    memcpy(&hdr, bytes, sizeof hdr);
+    hdr.entry_count = VFS_MAX_PAK_ENTRIES + 1u;
+    memcpy(bytes, &hdr, sizeof hdr);
+    ASSERT_TRUE(write_file_bytes(TMP_PAK, bytes, len));
+    ASSERT_FALSE(vfs_mount_pak(vfs, TMP_PAK));
+
+    memcpy(bytes, good, len);
+    memcpy(&e, bytes + sizeof hdr, sizeof e);
+    e.size = 0xFFFFFF00u;
+    memcpy(bytes + sizeof hdr, &e, sizeof e);
+    ASSERT_TRUE(write_file_bytes(TMP_PAK, bytes, len));
+    ASSERT_TRUE(vfs_mount_pak(vfs, TMP_PAK));
+    ASSERT_TRUE(vfs_open(vfs, "greet.txt") == NULL);
+    ASSERT_EQ(vfs_enumerate_pak(vfs, pak_enum_collect_count, NULL), (usize)0);
+
+    memcpy(bytes, good, len);
+    memcpy(&hdr, bytes, sizeof hdr);
+    hdr.name_table_size -= 1u;           /* drops the name's NUL */
+    memcpy(bytes, &hdr, sizeof hdr);
+    ASSERT_TRUE(write_file_bytes(TMP_PAK, bytes, len));
+    ASSERT_TRUE(vfs_mount_pak(vfs, TMP_PAK));
+    ASSERT_TRUE(vfs_open(vfs, "greet.txt") == NULL);
+    ASSERT_EQ(vfs_crc_failures(vfs), 0u);
     vfs_destroy(vfs);
 }
 
@@ -1163,6 +1370,11 @@ TEST_MAIN_BEGIN()
     RUN_TEST(vfs_unmount_invalidates_id);
     RUN_TEST(vfs_unmount_pak_releases_entries);
     RUN_TEST(vfs_unmount_frees_a_slot_in_a_full_table);
+    RUN_TEST(vfs_pak_v2_written_with_entry_checksums);
+    RUN_TEST(vfs_pak_v2_tampered_data_fails_checksum);
+    RUN_TEST(vfs_pak_v1_still_mounts_without_checksums);
+    RUN_TEST(vfs_pak_v2_truncated_entry_table_rejected);
+    RUN_TEST(vfs_pak_v2_keeps_mount_hardening);
     /* Edge cases */
     RUN_TEST(vfs_close_null);
     RUN_TEST(vfs_getc_null);
