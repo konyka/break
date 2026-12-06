@@ -45,7 +45,7 @@ const char *break_system_event_name(u32 event);
 - **合法事件**：1..`SHUTDOWN` 与 `USER`..0xFFFF。其他值 `dispatch` 返回 0，计入 `dropped`。
 - **顺序**：按注册顺序调用；返回本次实际调用的监听者数。
 - **重入**：
-  - 回调中移除任意监听者（包括自己）是安全的：被移除者在本次分发中不再被调用，槽位在最外层分发结束后压缩。
+  - 回调中移除任意监听者（包括自己）是安全的：分发开始时快照 id，调用前按 id 重新查找，移除时立即压缩表，被移除者在本次分发中不再被调用。
   - 回调中注册的监听者从下一次分发开始接收。
   - 回调中可以再次 `dispatch`，嵌套深度上限 `BREAK_SYSTEM_EVENT_MAX_DEPTH`（4）。超过时返回 0，计入 `dropped`。
   - 回调中不得销毁分发器。
@@ -54,14 +54,14 @@ const char *break_system_event_name(u32 event);
 
 ### 2.2 `core_app` 接线
 
-`core_app_run` 在 `runtime_running` 之前创建分发器，并注册一个日志监听者。该监听者写 `LOG_DEBUG("system event: %s a=%llu b=%llu")`，默认 INFO 级别下不输出，用 `--log-level DEBUG` 可见。分发点如下：
+`core_app_run` 在 `runtime_running` 之前创建分发器，并注册一个日志监听者。该监听者写 `LOG_DEBUG("system event: %s a=%" PRIu64 " b=%" PRIu64)`，默认 INFO 级别下不输出，用 `--log-level DEBUG` 可见。分发点如下：
 
 | 事件 | 位置 |
 |---|---|
-| `LEVEL_LOAD_START` | `core_app_level_load` 开始暂存之前，a 为 `next_generation` |
-| `LEVEL_LOAD_END` | `core_app_level_load` 返回前；成功时 a 为新 generation、b=1，失败时 a 为尝试的 generation、b=0 |
-| `LEVEL_UNLOAD` / `LEVEL_POST_UNLOAD` | 替换旧关卡（commit 路径）、场景 `unload` 事件、关停时销毁关卡这三处，分别在销毁前和销毁后 |
-| `SHUTDOWN` | `runtime_stopped` trace 之前 |
+| `LEVEL_LOAD_START` | `core_app_level_load` 与 checkpoint `load` 开始暂存之前，a 为 `next_generation` |
+| `LEVEL_LOAD_END` | 两条加载路径返回前；成功时 a 为新 generation、b=1，失败时 a 为尝试的 generation、b=0 |
+| `LEVEL_UNLOAD` / `LEVEL_POST_UNLOAD` | `app_destroy_level` 的四个调用点：commit 替换旧关卡、`core_app_unload_level`（场景 `unload` 与协调器 destroy 回调）、协调器停止后的 GPU 分支、回滚；分别在销毁前和销毁后 |
+| `SHUTDOWN` | 场景正常结束、`break_runtime_coordinator_stop` 之前 |
 
 `core_app` 的 trace 不变，因此现有逐字节比较 trace 的测试不受影响。
 

@@ -27,7 +27,7 @@ void break_system_event_dispatcher_destroy(BreakSystemEventDispatcher *dispatche
     free(dispatcher);
 }
 
-static SystemEventListener *find(BreakSystemEventDispatcher *dispatcher,
+static SystemEventListener *system_event_find(BreakSystemEventDispatcher *dispatcher,
                                  BreakSystemEventListenerId id) {
     for (u32 i = 0u; i < dispatcher->count; ++i) {
         if (dispatcher->listeners[i].id == id) return &dispatcher->listeners[i];
@@ -91,7 +91,7 @@ u32 break_system_event_dispatch(BreakSystemEventDispatcher *dispatcher, u32 even
     dispatcher->depth++;
     u32 called = 0u;
     for (u32 i = 0u; i < id_count; ++i) {
-        const SystemEventListener *slot = find(dispatcher, ids[i]);
+        const SystemEventListener *slot = system_event_find(dispatcher, ids[i]);
         if (slot == NULL) continue;
         BreakSystemEventFn fn = slot->fn;
         void *user = slot->user;

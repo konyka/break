@@ -2136,6 +2136,42 @@ static BreakRuntimeError app_trace_load_rejected(CoreApp *app, u32 tick, const c
         " stage=%s\n", tick, app->level ? app->level->generation : 0u, stage);
 }
 
+/* Stages and commits the checkpoint level; *out_loaded is true once it is
+ * app->level. A rejected checkpoint returns the load_rejected trace result. */
+static BreakRuntimeError app_load_checkpoint_level(CoreApp *app, u32 tick, const char *asset_root,
+                                                   const char *directory,
+                                                   const CoreAppCheckpointFile *scene,
+                                                   const CoreAppCheckpointFile *flow,
+                                                   const CoreAppCheckpointFile *actors,
+                                                   const CoreAppRuntimeState *state,
+                                                   bool *out_loaded) {
+    const char *stage = "bscn";
+    bool runtime_fatal = false;
+    CoreLevel *candidate = NULL;
+    CoreAppLevelSource source = {asset_root, directory, scene->name, directory, flow->name,
+                                 directory, actors->name};
+    *out_loaded = false;
+    BreakRuntimeError result = core_app_level_stage(app, &source, &stage, &runtime_fatal,
+                                                    &candidate);
+    if (result != BREAK_RUNTIME_OK) {
+        if (runtime_fatal) return result;
+        return app_trace_load_rejected(app, tick, stage);
+    }
+    result = app_apply_state(candidate, state);
+    if (result != BREAK_RUNTIME_OK) {
+        core_app_level_destroy(candidate);
+        return app_trace_load_rejected(app, tick, "state");
+    }
+    bool committed = false;
+    result = core_app_level_commit(app, candidate, &stage, &committed);
+    if (result != BREAK_RUNTIME_OK) {
+        if (!committed) core_app_level_destroy(candidate);
+        return result;
+    }
+    *out_loaded = true;
+    return BREAK_RUNTIME_OK;
+}
+
 static BreakRuntimeError app_load_checkpoint(CoreApp *app, u32 tick) {
     CoreAppCheckpointFile file;
     u64 generation = 0u;
@@ -2174,27 +2210,13 @@ static BreakRuntimeError app_load_checkpoint(CoreApp *app, u32 tick) {
 
     const char *asset_root = app->level_asset_root ? app->level_asset_root
                                                    : app->config.asset_root;
-    const char *stage = "bscn";
-    bool runtime_fatal = false;
-    CoreLevel *candidate = NULL;
-    CoreAppLevelSource source = {asset_root, directory, scene.name, directory, flow.name,
-                                 directory, actors.name};
-    result = core_app_level_stage(app, &source, &stage, &runtime_fatal, &candidate);
-    if (result != BREAK_RUNTIME_OK) {
-        if (runtime_fatal) return result;
-        return app_trace_load_rejected(app, tick, stage);
-    }
-    result = app_apply_state(candidate, &state);
-    if (result != BREAK_RUNTIME_OK) {
-        core_app_level_destroy(candidate);
-        return app_trace_load_rejected(app, tick, "state");
-    }
-    bool committed = false;
-    result = core_app_level_commit(app, candidate, &stage, &committed);
-    if (result != BREAK_RUNTIME_OK) {
-        if (!committed) core_app_level_destroy(candidate);
-        return result;
-    }
+    u64 level_generation = app->next_generation;
+    app_event(app, BREAK_SYSTEM_EVENT_LEVEL_LOAD_START, level_generation, 0u);
+    bool loaded = false;
+    result = app_load_checkpoint_level(app, tick, asset_root, directory, &scene, &flow, &actors,
+                                       &state, &loaded);
+    app_event(app, BREAK_SYSTEM_EVENT_LEVEL_LOAD_END, level_generation, loaded ? 1u : 0u);
+    if (result != BREAK_RUNTIME_OK || !loaded) return result;
     app->level_asset_root = asset_root;
     app->save_generation = generation;
     CoreAppRuntimeState restored;

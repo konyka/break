@@ -37,7 +37,7 @@ void break_system_event_dispatcher_destroy(BreakSystemEventDispatcher *dispatche
 
 /* Returns 0 for a NULL dispatcher or fn, a (fn, user) pair that is already
  * registered, or a full table. Ids come from a per-dispatcher counter and are
- * never reused. */
+ * never reused; after 2^32 - 1 registrations every later call returns 0. */
 BreakSystemEventListenerId break_system_event_add_listener(
     BreakSystemEventDispatcher *dispatcher, BreakSystemEventFn fn, void *user);
 /* False for an unknown or already removed id. */

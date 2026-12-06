@@ -803,6 +803,62 @@ if(log_text MATCHES "system event:")
     record_error("system_events_info: DEBUG events reached an INFO log: ${log_text}")
 endif()
 file(REMOVE "${log_file}")
+# A checkpoint load is bracketed like a scenario load; a level still live at
+# the end is destroyed by the coordinator stop, after SHUTDOWN.
+set(event_ckpt_scenario "${log_work}/events_ckpt.scenario")
+file(WRITE "${event_ckpt_scenario}"
+    "core-app-scenario 1\n"
+    "seed 1\n"
+    "fixed-dt-ns 16666667\n"
+    "1 level\n"
+    "3 save\n"
+    "4 load\n"
+    "6 quit\n")
+file(REMOVE_RECURSE "${log_work}/events_ckpt")
+expect_exit(system_events_checkpoint 0 --render=record --audio=record --fixed-step
+    --assets "${engine_source_dir}/assets/core_app" --scenario "${event_ckpt_scenario}"
+    --checkpoint events_ckpt --trace "${log_work}/ev4.trace" --log-level DEBUG
+    --log-file run.log)
+read_log_file(system_events_checkpoint log_text)
+string(REGEX MATCHALL "system event: [a-z_]+ a=[0-9]+ b=[0-9]+" event_lines "${log_text}")
+string(REPLACE ";" "\n" event_lines "${event_lines}")
+set(event_expected
+    "system event: level_load_start a=1 b=0"
+    "system event: level_load_end a=1 b=1"
+    "system event: level_load_start a=2 b=0"
+    "system event: level_unload a=1 b=0"
+    "system event: level_post_unload a=1 b=0"
+    "system event: level_load_end a=2 b=1"
+    "system event: shutdown a=0 b=0"
+    "system event: level_unload a=2 b=0"
+    "system event: level_post_unload a=2 b=0")
+string(REPLACE ";" "\n" event_expected "${event_expected}")
+if(NOT event_lines STREQUAL event_expected)
+    record_error("system_events_checkpoint: event sequence\n${event_lines}\nwant\n${event_expected}")
+endif()
+file(REMOVE "${log_file}")
+# A first load that fails rolls back: no SHUTDOWN and no unload events.
+set(event_first_bad "${log_work}/events_first_bad.scenario")
+file(WRITE "${event_first_bad}"
+    "core-app-scenario 1\n"
+    "seed 1\n"
+    "fixed-dt-ns 16666667\n"
+    "1 level ${log_work}/no-such-root\n"
+    "3 quit\n")
+expect_exit(system_events_rollback 2 --render=record --audio=record --fixed-step
+    --assets "${engine_source_dir}/assets/core_app" --scenario "${event_first_bad}"
+    --trace "${log_work}/ev5.trace" --log-level DEBUG --log-file run.log)
+read_log_file(system_events_rollback log_text)
+string(REGEX MATCHALL "system event: [a-z_]+ a=[0-9]+ b=[0-9]+" event_lines "${log_text}")
+string(REPLACE ";" "\n" event_lines "${event_lines}")
+set(event_expected
+    "system event: level_load_start a=1 b=0"
+    "system event: level_load_end a=1 b=0")
+string(REPLACE ";" "\n" event_expected "${event_expected}")
+if(NOT event_lines STREQUAL event_expected)
+    record_error("system_events_rollback: event sequence\n${event_lines}\nwant\n${event_expected}")
+endif()
+file(REMOVE "${log_file}")
 # A rejected load still ends with level_load_end b=0.
 set(event_bad_scenario "${log_work}/events_bad.scenario")
 file(WRITE "${event_bad_scenario}"
