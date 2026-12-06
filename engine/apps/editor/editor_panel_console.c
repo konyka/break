@@ -46,6 +46,8 @@
 #include "editor_shell_internal.h"
 
 #include <editor/editor_i18n.h>
+#include <editor/editor_lua.h>
+#include <platform/platform_memory.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -149,6 +151,40 @@ static BreakConsoleStatus console_cmd_log_console_level(BreakConsole *console, u
     }
     return editor_shell_set_log_console_level(shell, level) ? BREAK_CONSOLE_OK
                                                             : BREAK_CONSOLE_FAILED;
+}
+
+/* mem -> one process line (rss/peak/virtual, FAILED when the host has no
+ * sample) and, when the Lua panel has a core, one "lua <x> in use" line. */
+static BreakConsoleStatus console_cmd_mem(BreakConsole *console, u32 argc,
+                                          const char *const *argv, void *user) {
+    BreakEditorShell *shell = (BreakEditorShell *)user;
+    BreakEditorLuaConsole *lua = editor_shell_lua_core(shell);
+    PlatformMemoryInfo memory;
+    bool sampled;
+    (void)console;
+    (void)argc;
+    (void)argv;
+    sampled = platform_memory_query(&memory);
+    if (sampled) {
+        char rss[24];
+        char peak[24];
+        char virt[24];
+        (void)platform_memory_format_bytes(memory.resident_bytes, rss, sizeof(rss));
+        (void)platform_memory_format_bytes(memory.peak_resident_bytes, peak, sizeof(peak));
+        (void)platform_memory_format_bytes(memory.virtual_bytes, virt, sizeof(virt));
+        editor_shell_log(shell, break_editor_tr(BREAK_EDITOR_TR_LOG_MEM_PROCESS_FMT), rss,
+                         peak, virt);
+    } else {
+        editor_shell_log(shell, "%s",
+                         break_editor_tr(BREAK_EDITOR_TR_LOG_MEM_PROCESS_UNAVAILABLE));
+    }
+    if (lua != NULL) {
+        char in_use[24];
+        (void)platform_memory_format_bytes((u64)break_editor_lua_memory_in_use(lua), in_use,
+                                           sizeof(in_use));
+        editor_shell_log(shell, break_editor_tr(BREAK_EDITOR_TR_LOG_MEM_LUA_FMT), in_use);
+    }
+    return sampled ? BREAK_CONSOLE_OK : BREAK_CONSOLE_FAILED;
 }
 
 static void console_history_push(EditorPanelConsole *panel, const char *text) {
@@ -322,6 +358,12 @@ static void console_register_builtins(EditorPanelConsole *panel) {
     desc.name = "log.console_level";
     desc.help = "show or set the level of log lines shown in this console";
     desc.run = console_cmd_log_console_level;
+    desc.user = panel->shell;
+    (void)break_console_register(panel->console, &desc);
+    memset(&desc, 0, sizeof(desc));
+    desc.name = "mem";
+    desc.help = "show process and Lua memory";
+    desc.run = console_cmd_mem;
     desc.user = panel->shell;
     (void)break_console_register(panel->console, &desc);
 }

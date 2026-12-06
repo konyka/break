@@ -54,6 +54,13 @@
 #define EDITOR_LUA_HISTORY_BYTES 1024u /* holds any 255-codepoint edit line */
 #define EDITOR_LUA_EDIT_MAX_CODEPOINTS 255u
 
+#ifdef BREAK_EDITOR_SHELL_TESTING
+static bool g_editor_fail_lua_core;
+void break_editor_shell_fail_lua_core_for_test(void) {
+    g_editor_fail_lua_core = true;
+}
+#endif
+
 struct EditorPanelLua {
     BreakEditorShell *shell;      /* borrowed */
     BreakEditorLuaConsole *console; /* owned (NULL = degraded) */
@@ -179,6 +186,13 @@ EditorPanelLua *editor_panel_lua_create(BreakEditorShell *shell) {
      * via lua_panel_log; NULL = degraded (bounded error line per eval) */
     panel->console = break_editor_lua_create(break_editor_shell_doc(shell),
                                              lua_panel_log, shell);
+#ifdef BREAK_EDITOR_SHELL_TESTING
+    if (g_editor_fail_lua_core) {
+        g_editor_fail_lua_core = false;
+        break_editor_lua_destroy(panel->console);
+        panel->console = NULL;
+    }
+#endif
     panel->history_cursor = 0u;
     return panel;
 }
@@ -257,6 +271,10 @@ bool editor_panel_lua_build(EditorPanelLua *panel, my_widget_t *parent) {
         return false;
     }
     return true;
+}
+
+BreakEditorLuaConsole *editor_panel_lua_core(EditorPanelLua *panel) {
+    return panel != NULL ? panel->console : NULL;
 }
 
 usize editor_panel_lua_history_count(const EditorPanelLua *panel) {

@@ -7692,7 +7692,7 @@ endif()
         apps/editor/editor_panel_flow.c apps/editor/editor_panel_profiler.c apps/editor/editor_panel_audio.c apps/editor/editor_audio_preview.c
         apps/editor/editor_remote.c apps/editor/editor_panel_network.c
         apps/editor/editor_panel_render.c apps/editor/editor_hot_reload.c
-        src/platform/platform_fs.c src/core/profiler.c src/platform/time.c
+        src/platform/platform_fs.c src/core/profiler.c src/platform/time.c src/platform/platform_memory.c
         src/asset/vfs.c src/platform/filewatch.c src/platform/filewatch_backend.c
         src/myui/myr/my_vgcanvas_break_rhi.c src/core/shader_io.c
         src/myui/mypal/dummy/my_pal_dummy.c tests/rhi_stubs.c)
@@ -9749,7 +9749,7 @@ endif()
             apps/editor/editor_panel_flow.c apps/editor/editor_panel_profiler.c apps/editor/editor_panel_audio.c apps/editor/editor_audio_preview.c
             apps/editor/editor_remote.c apps/editor/editor_panel_network.c
             apps/editor/editor_panel_render.c apps/editor/editor_hot_reload.c
-            src/platform/platform_fs.c src/core/profiler.c src/platform/time.c
+            src/platform/platform_fs.c src/core/profiler.c src/platform/time.c src/platform/platform_memory.c
             src/asset/vfs.c src/platform/filewatch.c src/platform/filewatch_backend.c
             src/myui/myr/my_vgcanvas_break_rhi.c src/core/shader_io.c
             src/myui/mypal/dummy/my_pal_dummy.c tests/rhi_stubs.c)
