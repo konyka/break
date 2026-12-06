@@ -1144,6 +1144,7 @@ add_library(engine STATIC
     src/platform/platform_vk_surface.c
     src/platform/platform_text.c
     src/platform/platform_fs.c
+    src/platform/platform_memory.c
     src/platform/time.c
     src/platform/filewatch.c
     src/platform/filewatch_backend.c
@@ -3668,6 +3669,13 @@ if(ENGINE_BUILD_TESTS)
         src/platform/platform_config.c)
     target_include_directories(test_platform_config PRIVATE ${TEST_INCLUDE_DIRS})
     add_test(NAME test_platform_config COMMAND test_platform_config)
+
+    add_executable(test_platform_memory tests/test_platform_memory.c
+        src/platform/platform_memory.c)
+    target_include_directories(test_platform_memory PRIVATE ${TEST_INCLUDE_DIRS})
+    target_compile_definitions(test_platform_memory PRIVATE BREAK_PLATFORM_MEMORY_TESTING=1)
+    add_test(NAME test_platform_memory COMMAND test_platform_memory)
+    set_tests_properties(test_platform_memory PROPERTIES LABELS "headless;platform" TIMEOUT 60)
 
     foreach(_mobile_name IN ITEMS IOS ANDROID HARMONYOS QNX)
         string(TOLOWER "${_mobile_name}" _mobile_lower)
