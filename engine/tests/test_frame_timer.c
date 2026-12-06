@@ -282,6 +282,21 @@ TEST(reset_clears_the_smoothing_window)
     ASSERT_FLOAT_EQ(s.sim_delta, 0.01, EPS);
 }
 
+TEST(reset_keeps_the_pause_state)
+{
+    FrameTimer t;
+    FrameTimerConfig c = defaults();
+    FrameTimerSample s;
+
+    ASSERT_TRUE(frame_timer_init(&t, &c, 0u));
+    frame_timer_set_paused(&t, true);
+    frame_timer_reset(&t, 5000000u);
+    ASSERT_TRUE(frame_timer_paused(&t));
+    s = frame_timer_tick(&t, 5000000u + 16u * MS);
+    ASSERT_TRUE(s.sim_delta == 0.0);
+    ASSERT_FLOAT_EQ(s.ui_delta, 0.016, EPS);
+}
+
 static bool config_accepted(FrameTimerConfig c)
 {
     FrameTimer t;
@@ -449,6 +464,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(clock_going_back_gives_zero_delta);
     RUN_TEST(times_and_frame_accumulate_and_reset_rebases);
     RUN_TEST(reset_clears_the_smoothing_window);
+    RUN_TEST(reset_keeps_the_pause_state);
     RUN_TEST(config_validation_accepts_boundaries);
     RUN_TEST(config_validation_rejects_out_of_range_values);
     RUN_TEST(invalid_init_leaves_timer_untouched);

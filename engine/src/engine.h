@@ -50,8 +50,10 @@ bool engine_init(Engine *e, const EngineConfig *cfg);
 void engine_shutdown(Engine *e);
 bool engine_frame(Engine *e);
 
-/* Timer control. engine_init resets the timer to frame_timer_default_config
- * and unpauses it. engine_set_timer_config returns false, keeping the old
+/* Timer control. Call only after a successful engine_init: engine_init resets
+ * the timer to frame_timer_default_config and unpauses it, discarding any
+ * config set before it, and a zero-initialized Engine reads as an all-zero
+ * (invalid) config. engine_set_timer_config returns false, keeping the old
  * config, for NULL arguments or an invalid config. A NULL engine reads as the
  * default config and as not paused. */
 bool engine_set_timer_config(Engine *e, const FrameTimerConfig *config);

@@ -39,7 +39,7 @@ typedef struct FrameTimerConfig {
 typedef struct FrameTimerSample {
     f64 real_delta;      /* unclamped wall delta (seconds), never negative */
     f64 ui_delta;        /* real_delta clamped to max_step; unaffected by pause/scale */
-    f64 sim_delta;       /* simulation delta after smoothing, clamp, fixed step, scale, pause */
+    f64 sim_delta;       /* simulation delta after clamp, then smoothing or fixed step, scale, pause */
     f64 sim_time;        /* accumulated sim_delta since init/reset */
     f64 real_time;       /* accumulated real_delta since init/reset */
     u64 frame;           /* number of ticks */
@@ -111,3 +111,10 @@ FrameTimerSample frame_timer_tick(FrameTimer *t, u64 now_us);
 - 计时器放在 `engine/src/core/`，编进 `engine`。
 - `time_scale` 上限 64、平滑窗口上限 32 帧、`max_step` 范围 (0, 1]。
 - `Engine` 新字段追加在结构体末尾，`Engine` 一律以零初始化后经 `engine_init` 使用（现有调用点都是 `Engine engine = {0};`）。
+
+## 8. 实现记录（2026-12-06）
+
+- 引擎层断言放在 `test_engine_mobile_host`（无头、假时钟，`time_sleep_us` 推进假时钟，因此断言是精确值），而不是 `test_engine_lifecycle`：后者链接真实平台，在无窗口环境下从不完成 `engine_init`。
+- 平滑窗口在暂停与固定步长开启时都照常填充，切换回来不会跳变。
+- 时钟回退时 `raw_delta_time` 为 0（旧代码 u64 回绕成巨大值）。
+- 计时器 API 只应在 `engine_init` 成功后使用。

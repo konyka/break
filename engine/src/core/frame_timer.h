@@ -32,13 +32,16 @@ typedef struct FrameTimerConfig {
 typedef struct FrameTimerSample {
     f64 real_delta;      /* unclamped wall delta (seconds), never negative */
     f64 ui_delta;        /* real_delta clamped to max_step; unaffected by pause/scale */
-    f64 sim_delta;       /* simulation delta after smoothing, clamp, fixed step, scale, pause */
+    f64 sim_delta;       /* simulation delta after clamp, then smoothing or fixed step, scale, pause */
     f64 sim_time;        /* accumulated sim_delta since init/reset */
     f64 real_time;       /* accumulated real_delta since init/reset */
     u64 frame;           /* number of ticks since init/reset */
 } FrameTimerSample;
 
-/* Defined here so owners such as Engine can embed it. All fields are private:
+/* The smoothing window keeps filling while paused and while fixed_step is on,
+ * so switching either off does not cause a jump.
+ *
+ * Defined here so owners such as Engine can embed it. All fields are private:
  * use the functions below. */
 typedef struct FrameTimer {
     FrameTimerConfig config;
