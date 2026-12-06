@@ -763,6 +763,64 @@ if(log_text MATCHES "\\[INFO \\]")
 endif()
 file(REMOVE "${log_file}")
 
+# System events: core_app dispatches level and shutdown events through
+# break_system_event; a DEBUG listener logs each one. INFO hides them.
+set(event_scenario "${log_work}/events.scenario")
+file(WRITE "${event_scenario}"
+    "core-app-scenario 1\n"
+    "seed 1\n"
+    "fixed-dt-ns 16666667\n"
+    "1 level\n"
+    "3 level\n"
+    "5 unload\n"
+    "7 quit\n")
+set(event_common --render=record --audio=record --fixed-step
+    --assets "${engine_source_dir}/assets/core_app" --scenario "${event_scenario}")
+expect_exit(system_events_debug 0 ${event_common} --trace "${log_work}/ev.trace"
+    --log-level DEBUG --log-file run.log)
+read_log_file(system_events_debug log_text)
+string(REGEX MATCHALL "system event: [a-z_]+ a=[0-9]+ b=[0-9]+" event_lines "${log_text}")
+string(REPLACE ";" "\n" event_lines "${event_lines}")
+set(event_expected
+    "system event: level_load_start a=1 b=0"
+    "system event: level_load_end a=1 b=1"
+    "system event: level_load_start a=2 b=0"
+    "system event: level_unload a=1 b=0"
+    "system event: level_post_unload a=1 b=0"
+    "system event: level_load_end a=2 b=1"
+    "system event: level_unload a=2 b=0"
+    "system event: level_post_unload a=2 b=0"
+    "system event: shutdown a=0 b=0")
+string(REPLACE ";" "\n" event_expected "${event_expected}")
+if(NOT event_lines STREQUAL event_expected)
+    record_error("system_events_debug: event sequence\n${event_lines}\nwant\n${event_expected}")
+endif()
+file(REMOVE "${log_file}")
+expect_exit(system_events_info 0 ${event_common} --trace "${log_work}/ev2.trace"
+    --log-file run.log)
+read_log_file(system_events_info log_text)
+if(log_text MATCHES "system event:")
+    record_error("system_events_info: DEBUG events reached an INFO log: ${log_text}")
+endif()
+file(REMOVE "${log_file}")
+# A rejected load still ends with level_load_end b=0.
+set(event_bad_scenario "${log_work}/events_bad.scenario")
+file(WRITE "${event_bad_scenario}"
+    "core-app-scenario 1\n"
+    "seed 1\n"
+    "fixed-dt-ns 16666667\n"
+    "1 level\n"
+    "2 level ${log_work}/no-such-root\n"
+    "4 quit\n")
+expect_exit(system_events_rejected 0 --render=record --audio=record --fixed-step
+    --assets "${engine_source_dir}/assets/core_app" --scenario "${event_bad_scenario}"
+    --trace "${log_work}/ev3.trace" --log-level DEBUG --log-file run.log)
+read_log_file(system_events_rejected log_text)
+if(NOT log_text MATCHES "system event: level_load_start a=2 b=0[^\n]*\n([^\n]*\n)*[^\n]*system event: level_load_end a=2 b=0")
+    record_error("system_events_rejected: no failed level_load_end: ${log_text}")
+endif()
+file(REMOVE "${log_file}")
+
 expect_exit(log_level_invalid 2 ${console_common} --trace "${log_work}/c.trace" +log.level=nope)
 expect_last_error(log_level_invalid "core_app: invalid log.level 'nope'\n")
 expect_exit(log_level_flag_invalid 2 --log-level loud)

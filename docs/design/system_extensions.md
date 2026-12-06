@@ -248,3 +248,32 @@ PAL：`engine/src/platform/platform_dynamic.{h,c}`。管理器：`engine/src/sys
 ### 不在范围
 
 按子系统打标签的分配统计、分配记录/回放、内存预算告警、GPU 显存统计、`runtime_metrics` 接入。
+
+## 8. 系统事件分发器（break_system_event，2026-12-06）
+
+设计：`docs/superpowers/specs/2026-12-06-system-events-design.md`。对应 CrySystem 的 `CSystemEventDispatcher` 与 `ESystemEvent`。
+
+### 分发器
+
+- `engine/src/system/break_system_event.{h,c}`，编进 `break_console`（`engine`、`engine_demo`、`dxx_break` 不链接）。
+- 事件：`FOCUS_CHANGED`、`RESIZE`、`LEVEL_LOAD_START`、`LEVEL_LOAD_END`、`LEVEL_UNLOAD`、`LEVEL_POST_UNLOAD`、`LANGUAGE_CHANGED`、`SHUTDOWN`，以及使用方自定义的 `0x1000..0xFFFF`。每个事件带两个 `u64` 参数 `a`、`b`，含义写在头文件的枚举注释里。其他编号不分发，计入 `break_system_event_dropped`。
+- 最多 32 个监听者，内嵌数组，创建后不再分配。同一 (`fn`, `user`) 不能重复注册。监听者 id 是每个分发器的递增序号，不复用。
+- 按注册顺序同步调用。分发开始时先复制当前的 id 列表，调用每个监听者前按 id 重新查找。因此回调里移除任何监听者都安全，被移除者在本次分发中不会再被调用；回调里新注册的监听者从下一次分发开始接收。嵌套分发最多 4 层，更深的计入 dropped。回调里不得销毁分发器。
+- 只在所属线程使用，不加锁。跨线程投递用 `runtime_bus`。CrySystem 原实现在分发中移除监听者会让迭代器失效，这里不存在这个问题。
+
+### core_app
+
+- `core_app_run` 打开 trace 后创建分发器，并注册一个日志监听者，按 `LOG_DEBUG` 输出 `system event: <名字> a=<a> b=<b>`。默认 INFO 级别下看不到，加 `--log-level DEBUG` 可见。
+- 关卡加载：暂存前发 `LEVEL_LOAD_START`（a 为本次使用的 generation），`core_app_level_load` 返回前发 `LEVEL_LOAD_END`（成功 b=1，被拒绝 b=0）。
+- 关卡销毁：替换旧关卡、场景 `unload`、正常关停时的 GPU 路径、回滚这四处，都在 `core_app_level_destroy` 前后各发 `LEVEL_UNLOAD` 与 `LEVEL_POST_UNLOAD`。替换旧关卡时，这两个事件夹在新关卡的 `LEVEL_LOAD_START` 与 `LEVEL_LOAD_END` 之间。
+- `SHUTDOWN` 在场景结束、`break_runtime_coordinator_stop` 之前发出，只在正常结束时发。
+- trace 内容不变，现有逐字节比较 trace 的测试不受影响。
+
+### 测试与证据
+
+- `test_break_system_event`（新，`headless;system`）11 例：注册校验与去重、表满、id 不复用、顺序与参数、非法事件与 USER 区间、回调中移除自己/后面的/前面的监听者、回调中注册、满表时在回调里先移除再注册、嵌套深度上限、名字表。桩实现下 11/11 失败，实现后 11/11 通过。
+- `test_core_app_target_contract` 新增 3 个用例：两次加载加一次卸载的场景在 DEBUG 日志里得到完整的 9 个事件序列；INFO 级别日志中没有 `system event:`；加载不存在的目录得到 `level_load_end a=2 b=0`。接线前失败，接线后通过。
+
+### 不在范围
+
+`FOCUS_CHANGED`、`RESIZE`、`LANGUAGE_CHANGED` 暂无生产分发：`core_app` 没有窗口，编辑器的语言切换已经直接重翻译。跨线程投递、优先级、事件过滤掩码也不做。
