@@ -253,6 +253,7 @@ struct CoreApp {
     CoreAppInput *input;
     BreakRuntimeCoordinator *coordinator;
     VFS *vfs;
+    VFSMountId level_root_mount; /* the level root directory; 0 before the first level */
     CoreLevel *level;
     CoreLevel *retired_level;
     FILE *trace;
@@ -703,14 +704,16 @@ static void app_io_close_notices(CoreApp *app) {
 static BreakRuntimeError stage_bscn(CoreApp *app, CoreLevel *candidate,
                                          const char *root, const char *name,
                                          bool *runtime_fatal) {
-    if (app->vfs->mount_count != 0u) {
-        if (app->vfs->mount_count != 1u ||
-            app->vfs->mounts[0].type != VFS_MOUNT_DIR) {
-            return BREAK_RUNTIME_FAILED;
-        }
-        app->vfs->mount_count = 0u;
+    /* The level root is the VFS's only mount; replace it, never stack it. */
+    if (vfs_mount_count(app->vfs) != (app->level_root_mount != 0u ? 1u : 0u)) {
+        return BREAK_RUNTIME_FAILED;
     }
-    if (!vfs_mount_dir(app->vfs, root)) return BREAK_RUNTIME_FAILED;
+    if (app->level_root_mount != 0u) {
+        if (!vfs_unmount(app->vfs, app->level_root_mount)) return BREAK_RUNTIME_FAILED;
+        app->level_root_mount = 0u;
+    }
+    app->level_root_mount = vfs_mount_dir_priority(app->vfs, root, 0);
+    if (app->level_root_mount == 0u) return BREAK_RUNTIME_FAILED;
     BreakRuntimeError result = break_runtime_io_submit(&candidate->request,
                                                        name, 0u, 0u);
     if (result != BREAK_RUNTIME_OK) return result;
@@ -2806,6 +2809,7 @@ static BreakRuntimeError app_level_destroy_cb(void *user) {
     if (app->vfs && !app->io_running) {
         vfs_destroy(app->vfs);
         app->vfs = NULL;
+        app->level_root_mount = 0u;
     }
     return result;
 }
@@ -3280,6 +3284,7 @@ static void app_rollback(CoreApp *app) {
     if (app->vfs && !app->io_running) {
         vfs_destroy(app->vfs);
         app->vfs = NULL;
+        app->level_root_mount = 0u;
     }
     (void)app_trace(app, "COREAPPTRACE version=1 event=runtime_failed\n");
 }

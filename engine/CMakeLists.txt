@@ -5945,6 +5945,12 @@ endif()
             -DDESIGN_FILE=${CMAKE_CURRENT_SOURCE_DIR}/../docs/design/core_app_integration.md
             -DGIT_EXECUTABLE=${BREAK_GIT_EXECUTABLE}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_naming_contract.cmake)
+    add_test(NAME test_core_app_vfs_contract
+        COMMAND ${CMAKE_COMMAND}
+            -DENGINE_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_vfs_contract.cmake)
+    set_tests_properties(test_core_app_vfs_contract PROPERTIES
+        LABELS "headless;core_app")
     add_test(NAME test_repo_naming_contract
         COMMAND ${CMAKE_COMMAND}
             -DREPOSITORY_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/..
