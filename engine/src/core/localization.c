@@ -219,7 +219,7 @@ LocalizationStatus localization_load_memory(Localization *loc, const char *bytes
     if (!have_line) {
         /* At end of input the missing line is the one after the last. */
         set_error(error, error_capacity, "line %u: missing lang",
-                  cursor >= end && tag == NULL && !lang_line_seen ? line_number + 1u : line_number);
+                  lang_line_seen ? line_number : line_number + 1u);
         return LOCALIZATION_PARSE;
     }
     if (!tag_valid(tag, tag_length)) {
@@ -470,11 +470,17 @@ static void writer_put(Writer *writer, const char *bytes, usize length) {
     if (length > room) {
         length = room;
         writer->truncated = true;
-        /* Never end on a partial UTF-8 sequence: drop continuation bytes and
-         * the lead byte they belong to when the sequence does not fit. */
-        usize keep = length;
-        while (keep > 0u && ((unsigned char)bytes[keep] & 0xC0u) == 0x80u) --keep;
-        length = keep;
+        /* Never end on a partial UTF-8 sequence: if a lead byte within the
+         * last 3 kept bytes starts a sequence that runs past the cut, drop it
+         * and its continuation bytes. Stray continuation bytes are kept. */
+        for (usize back = 1u; back <= 3u && back <= length; ++back) {
+            unsigned char c = (unsigned char)bytes[length - back];
+            if ((c & 0xC0u) != 0x80u) {
+                usize need = c >= 0xF0u ? 4u : c >= 0xE0u ? 3u : c >= 0xC0u ? 2u : 1u;
+                if (need > back) length -= back;
+                break;
+            }
+        }
     }
     memcpy(writer->out + writer->used, bytes, length);
     writer->used += length;
@@ -512,7 +518,8 @@ bool localization_expand(Localization *loc, const char *text, char *out, usize c
                 memcpy(key, p + 1, length);
                 key[length] = '\0';
                 const char *value = localization_get(loc, key);
-                if (value == key) writer_put(&writer, p, 1u); /* missing: keep "@key" */
+                /* localization_get returns its key argument on a miss: keep "@key". */
+                if (value == key) writer_put(&writer, p, 1u);
                 writer_put(&writer, value, strlen(value));
                 p += 1u + length;
                 continue;

@@ -292,6 +292,13 @@ TEST(truncation_never_splits_a_utf8_sequence) {
     ASSERT_STR_EQ(out, "x\xe8\xae\xbe");
     ASSERT_TRUE(!localization_format("\xe8\xae\xbe\xe7\xbd\xae", NULL, 0u, out, 6u));
     ASSERT_STR_EQ(out, "\xe8\xae\xbe");
+    {
+        /* Stray continuation bytes are not part of any character: keep the
+         * valid prefix instead of backing over it. */
+        const char *stray[] = {"a\x80\x80\x80"};
+        ASSERT_TRUE(!localization_format("%1", stray, 1u, out, 4u));
+        ASSERT_STR_EQ(out, "a\x80\x80");
+    }
     localization_destroy(loc);
 }
 

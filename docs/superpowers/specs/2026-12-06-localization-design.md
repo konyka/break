@@ -70,7 +70,7 @@ u32 localization_missing_count(const Localization *loc);   /* get 回退到 key 
 ### 2.3 `engine_demo` 接线
 
 - 新增资源 `engine/assets/strings/en-US.strings`、`zh-CN.strings`，覆盖设置面板的全部文字：标题、两个分组、VSync、Wireframe、两个太阳角度、三档 FXAA、SSAO。
-- 启动时，`main.c` 用 `localization_load_file` 按工作目录相对路径读入 `assets/strings/` 下这两个文件（不经 VFS），回退语言用默认的 `en-US`，再按 `BREAK_LANG` 选择语言；未设置时为 `en-US`。语言非法或未加载时写一条 `LOG_WARN`，保持 `en-US`。随后输出一行 `lang: current=<标签> fallback=en-US keys=<条数>`。
+- 启动时，`main.c` 用 `localization_load_file` 按工作目录相对路径读入 `assets/strings/` 下这两个文件（不经 VFS），回退语言用默认的 `en-US`，再按 `BREAK_LANG` 选择语言；未设置时为 `en-US`。语言非法或未加载时写一条 `LOG_WARN`，保持当前语言（英文表也没加载时注明标签会显示 key）。随后输出一行 `lang: current=<标签> fallback=en-US keys=<条数>`。
 - 设置面板的每个标签改为 `localization_get(loc, "settings.xxx")`。字符串表加载失败时 `get` 返回 key，面板显示 key，用户能看出问题所在。
 - 语言为 zh-CN 时，面板字体改成一条回退链：LiberationSans 在前，`assets/fonts/NotoSansSC-VF.ttf` 在后。`ui/imgui.h` 新增 `font_renderer_init_fonts` 与 `imui_font_create`（每个路径都用 stb_truetype 加载，失败的跳过，再用 `my_font_create_chain_from_fonts` 组成回退链，因此 Latin 字形与单字体时一致），`font_renderer_init` 改为调用它。英文时仍只加载 LiberationSans。
 - 新增 `BREAK_SETTINGS=1`：启动时打开设置面板，供脚本截图。面板打开时手动相机输入照常暂停。
@@ -85,7 +85,10 @@ u32 localization_missing_count(const Localization *loc);   /* get 回退到 key 
   - `expand`：`@key` 后紧跟标点、`@@`、未知 key、截断。
   - `format`：`%1`..`%9`、`%%`、超出 arg_count、截断。
   - 从文件加载与 IO 错误。
-- `test_main_localization_contract`（CMake 源码与资源合同）：两个资源文件的 key 集合一致；`main.c` 用到的每个 `settings.*` key 都在文件里，文件里的每个 `settings.*` key 都被用到；设置面板不再出现硬编码英文标签；`engine_demo_load_strings()` 在 imui 字体创建之前调用。资源文件能否真正加载由 `engine_demo` 运行时的 `lang: ... keys=11` 证明。
+  - UTF-8 BOM、`lang` 后的制表符、只有头部的文件。
+  - 截断不切断 UTF-8 字符，游离的续字节不会让前面的有效内容被丢掉。
+  - 加载仓库里的两个资源文件，每个 key 存在且非空。
+- `test_main_localization_contract`（CMake 源码与资源合同）：两个资源文件的 key 集合一致；`main.c` 用到的每个 `settings.*` key 都在文件里，文件里的每个 `settings.*` key 都被用到；设置面板不再出现硬编码英文标签；`engine_demo_load_strings()` 在 imui 字体创建之前调用。资源文件能否真正加载、每个 key 是否非空由 `test_localization` 的资源用例检查。
 - `test_imgui_compat` 新增字体链用例：只有 Liberation 时没有“设”字的字形，加上 Noto 后有；第一个路径不存在时跳过它。
 - 运行证据：本机 `engine_demo` 分别在 `BREAK_LANG=zh-CN` 与默认语言下运行并截图，确认中文正常显示；`BREAK_LANG=xx` 写出警告。
 
