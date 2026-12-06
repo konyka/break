@@ -1,5 +1,6 @@
 #pragma once
 #include <core/types.h>
+#include <core/frame_timer.h>
 #include <platform/platform.h>
 
 #ifdef __cplusplus
@@ -32,7 +33,7 @@ typedef struct {
 
 struct Engine {
     Platform *platform;
-    f64       delta_time;       /* simulation delta, clamped to 0.1 s (R147) */
+    f64       delta_time;       /* simulation delta from timer (default: clamped to 0.1 s, R147) */
     f64       raw_delta_time;   /* unclamped wall delta used for FPS statistics */
     u64       frame_count;
     f64       fps;
@@ -41,11 +42,22 @@ struct Engine {
     f64       fps_accum;
     u64       fps_frames;
     const EngineHost *host;
+    FrameTimer timer;           /* private; use the engine_*timer* functions */
+    f64       ui_delta_time;    /* wall delta clamped to max_step; ignores pause and scale */
 };
 
 bool engine_init(Engine *e, const EngineConfig *cfg);
 void engine_shutdown(Engine *e);
 bool engine_frame(Engine *e);
+
+/* Timer control. engine_init resets the timer to frame_timer_default_config
+ * and unpauses it. engine_set_timer_config returns false, keeping the old
+ * config, for NULL arguments or an invalid config. A NULL engine reads as the
+ * default config and as not paused. */
+bool engine_set_timer_config(Engine *e, const FrameTimerConfig *config);
+void engine_get_timer_config(const Engine *e, FrameTimerConfig *out);
+void engine_set_paused(Engine *e, bool paused);
+bool engine_paused(const Engine *e);
 
 #ifdef __cplusplus
 } /* extern "C" */

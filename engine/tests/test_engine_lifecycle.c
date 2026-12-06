@@ -48,9 +48,26 @@ TEST(invalid_target_fps_is_rejected)
     ASSERT_EQ(engine.platform, NULL);
 }
 
+TEST(timer_api_rejects_null_arguments)
+{
+    Engine engine = {0};
+    FrameTimerConfig config;
+
+    frame_timer_default_config(&config);
+    ASSERT_FALSE(engine_set_timer_config(NULL, &config));
+    ASSERT_FALSE(engine_set_timer_config(&engine, NULL));
+    engine_get_timer_config(NULL, &config);
+    ASSERT_EQ(config.time_scale, 1.0);
+    ASSERT_EQ(config.max_step, 0.1);
+    engine_get_timer_config(&engine, NULL);
+    engine_set_paused(NULL, true);
+    ASSERT_FALSE(engine_paused(NULL));
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(invalid_initialization_leaves_a_safe_engine_state);
     RUN_TEST(null_engine_arguments_are_rejected);
     RUN_TEST(reinitialization_with_an_active_platform_is_rejected);
     RUN_TEST(invalid_target_fps_is_rejected);
+    RUN_TEST(timer_api_rejects_null_arguments);
 TEST_MAIN_END()

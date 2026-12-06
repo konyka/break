@@ -1136,6 +1136,7 @@ add_library(engine STATIC
     src/core/profiler.c
     src/core/trace_core_app.c
     src/core/trace_merge.c
+    src/core/frame_timer.c
     src/platform/input.c
     src/platform/input_extended.c
     src/platform/platform_config.c
@@ -3688,6 +3689,7 @@ if(ENGINE_BUILD_TESTS)
     add_executable(test_engine_mobile_host
         tests/test_engine_mobile_host.c
         src/engine.c
+        src/core/frame_timer.c
         src/core/log.c
         src/platform/window_mobile.c
         src/platform/input.c
