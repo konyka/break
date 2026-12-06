@@ -68,7 +68,7 @@ const char *break_system_event_name(u32 event);
 ## 3. 测试
 
 - `test_break_system_event`（C 单元测试）：注册/去重/表满/NULL；id 不复用；顺序；非法事件计入 dropped；`USER` 区间；回调中移除自己、移除后面的监听者、移除前面的监听者；回调中注册；嵌套分发与深度上限；名字表。
-- `test_core_app_target_contract`：`--log-level DEBUG --log-file` 跑一个单关卡场景，日志中依次出现 `level_load_start`、`level_load_end ... b=1`、`shutdown`；带 `unload` 事件的场景出现 `level_unload` 与 `level_post_unload`；默认级别下日志中没有 `system event:`。
+- `test_core_app_target_contract`（`--log-level DEBUG --log-file`，逐条比较事件序列）：两次加载加一次卸载；默认级别下日志中没有 `system event:`；加载不存在的目录得到 `b=0`；checkpoint `save`/`load`；flow 图损坏的 checkpoint 被拒绝；首次加载失败回滚。
 - `test_break_console_target_contract`：`break_system_event.c` 属于 `break_console`。
 
 ## 4. 不做

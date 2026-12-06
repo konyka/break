@@ -264,7 +264,7 @@ PAL：`engine/src/platform/platform_dynamic.{h,c}`。管理器：`engine/src/sys
 ### core_app
 
 - `core_app_run` 打开 trace 后创建分发器，并注册一个日志监听者，按 `LOG_DEBUG` 输出 `system event: <名字> a=<a> b=<b>`。默认 INFO 级别下看不到，加 `--log-level DEBUG` 可见。
-- 关卡加载：场景 `level` 与 checkpoint `load` 两条路径都在暂存前发 `LEVEL_LOAD_START`（a 为本次使用的 generation），返回前发 `LEVEL_LOAD_END`（成功 b=1，失败 b=0）。失败既包括被拒绝，也包括提交后才出错、随后进入回滚的情况。
+- 关卡加载：场景 `level` 与 checkpoint `load` 两条路径都在暂存前发 `LEVEL_LOAD_START`（a 为本次使用的 generation），返回前发 `LEVEL_LOAD_END`（成功 b=1，失败 b=0）。失败既包括被拒绝，也包括提交后才出错、随后进入回滚的情况。checkpoint 文件本身读不出或校验不符（trace `stage=checkpoint`）时还没开始暂存，不发加载事件。
 - 关卡销毁：凡是销毁已成为 `app->level`（或待退役）的关卡，都经 `app_destroy_level`，在 `core_app_level_destroy` 前后各发 `LEVEL_UNLOAD` 与 `LEVEL_POST_UNLOAD`。调用点有四处：提交时替换旧关卡、`core_app_unload_level`（场景 `unload` 与协调器停止时的关卡子系统 destroy 回调都走这里）、协调器停止后的 GPU 分支（正常运行时关卡已被 destroy 回调销毁，这里通常不会触发）、回滚。从未提交的候选关卡直接销毁，不发事件。替换旧关卡时，这两个事件夹在新关卡的 `LEVEL_LOAD_START` 与 `LEVEL_LOAD_END` 之间。
 - `SHUTDOWN` 在场景结束、`break_runtime_coordinator_stop` 之前发出，只在正常结束时发。结束时仍有关卡的话，它的 `LEVEL_UNLOAD`/`LEVEL_POST_UNLOAD` 在 `SHUTDOWN` 之后，由协调器停止时发出。
 - trace 内容不变，现有逐字节比较 trace 的测试不受影响。
@@ -272,7 +272,7 @@ PAL：`engine/src/platform/platform_dynamic.{h,c}`。管理器：`engine/src/sys
 ### 测试与证据
 
 - `test_break_system_event`（新，`headless;system`）11 例：注册校验与去重、表满、id 不复用、顺序与参数、非法事件与 USER 区间、回调中移除自己/后面的/前面的监听者、回调中注册、满表时在回调里先移除再注册、嵌套深度上限、名字表。桩实现下 11/11 失败，实现后 11/11 通过。
-- `test_core_app_target_contract` 新增 5 个用例：两次加载加一次卸载的场景在 DEBUG 日志里得到完整的 9 个事件序列；INFO 级别日志中没有 `system event:`；加载不存在的目录得到 `level_load_end a=2 b=0`；`save`/`load` checkpoint 场景得到含 `SHUTDOWN` 之后卸载的 9 个事件；首次加载失败回滚时只有 `level_load_start`/`level_load_end b=0`。接线前失败，接线后通过；checkpoint 用例在去掉 checkpoint 路径的事件后失败。
+- `test_core_app_target_contract` 新增 5 个用例：两次加载加一次卸载的场景在 DEBUG 日志里得到完整的 9 个事件序列；INFO 级别日志中没有 `system event:`；加载不存在的目录得到 `level_load_end a=2 b=0`；`save`/`load` checkpoint 场景得到含 `SHUTDOWN` 之后卸载的 9 个事件；flow 图损坏（manifest 已同步）的 checkpoint 被拒绝时得到 `level_load_end a=2 b=0`，旧关卡保留到关停；首次加载失败回滚时只有 `level_load_start`/`level_load_end b=0`。接线前失败，接线后通过；checkpoint 用例在去掉 checkpoint 路径的事件后失败，被拒绝用例在把 b 改成按返回值判断后失败。该用例需要 Python，测试命令传入 `Python3_EXECUTABLE`。
 
 ### 不在范围
 

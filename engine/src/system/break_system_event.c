@@ -28,7 +28,7 @@ void break_system_event_dispatcher_destroy(BreakSystemEventDispatcher *dispatche
 }
 
 static SystemEventListener *system_event_find(BreakSystemEventDispatcher *dispatcher,
-                                 BreakSystemEventListenerId id) {
+                                              BreakSystemEventListenerId id) {
     for (u32 i = 0u; i < dispatcher->count; ++i) {
         if (dispatcher->listeners[i].id == id) return &dispatcher->listeners[i];
     }

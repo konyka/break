@@ -5792,6 +5792,7 @@ endif()
             -DCRASH_ENABLED=${BREAK_ENABLE_CRASH}
             -DNETWORK_TRANSPORT=${_core_app_net_transport}
             -DCONTRACT_BUILD_ROOT=${CMAKE_CURRENT_BINARY_DIR}/core_app_contract_main
+            -DPython3_EXECUTABLE=${Python3_EXECUTABLE}
             -DNM=${CMAKE_NM}
             -DNM_CAPABLE=${_core_app_nm_capable}
             ${_core_app_nested_toolchain_defs}

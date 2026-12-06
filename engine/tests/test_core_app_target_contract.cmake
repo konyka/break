@@ -837,6 +837,71 @@ if(NOT event_lines STREQUAL event_expected)
     record_error("system_events_checkpoint: event sequence\n${event_lines}\nwant\n${event_expected}")
 endif()
 file(REMOVE "${log_file}")
+# A checkpoint whose flow graph no longer parses is rejected after staging
+# started: level_load_end b=0 and the old level stays.
+if(DEFINED Python3_EXECUTABLE AND NOT Python3_EXECUTABLE STREQUAL "")
+    set(event_bad_ckpt "${log_work}/events_ckpt_bad")
+    file(REMOVE_RECURSE "${event_bad_ckpt}")
+    file(COPY "${log_work}/events_ckpt/" DESTINATION "${event_bad_ckpt}")
+    set(event_patch [=[
+import struct
+import sys
+directory, name = sys.argv[1], sys.argv[2]
+data = b"BFLW definitely-not-a-flow-graph\n"
+with open(directory + "/" + name, "wb") as output:
+    output.write(data)
+digest = 14695981039346656037
+for byte in data:
+    digest ^= byte
+    digest = (digest * 1099511628211) & 0xFFFFFFFFFFFFFFFF
+with open(directory + "/manifest.core", "rb") as source:
+    manifest = bytearray(source.read())
+for index in range(struct.unpack_from("<I", manifest, 32)[0]):
+    offset = 40 + index * 88
+    length = struct.unpack_from("<I", manifest, offset + 4)[0]
+    if bytes(manifest[offset + 24:offset + 24 + length]).decode() == name:
+        struct.pack_into("<QQ", manifest, offset + 8, len(data), digest)
+        break
+else:
+    raise SystemExit("manifest has no record for " + name)
+with open(directory + "/manifest.core", "wb") as output:
+    output.write(manifest)
+]=])
+    execute_process(COMMAND "${Python3_EXECUTABLE}" -c "${event_patch}" "${event_bad_ckpt}"
+        flow_1.fg RESULT_VARIABLE event_patch_rc ERROR_VARIABLE event_patch_err)
+    if(NOT event_patch_rc EQUAL 0)
+        record_error("system_events_checkpoint_rejected: fixture: ${event_patch_err}")
+    else()
+        set(event_bad_ckpt_scenario "${log_work}/events_ckpt_bad.scenario")
+        file(WRITE "${event_bad_ckpt_scenario}"
+            "core-app-scenario 1\n"
+            "seed 1\n"
+            "fixed-dt-ns 16666667\n"
+            "1 level\n"
+            "4 load\n"
+            "6 quit\n")
+        expect_exit(system_events_checkpoint_rejected 0 --render=record --audio=record
+            --fixed-step --assets "${engine_source_dir}/assets/core_app"
+            --scenario "${event_bad_ckpt_scenario}" --checkpoint events_ckpt_bad
+            --trace "${log_work}/ev6.trace" --log-level DEBUG --log-file run.log)
+        read_log_file(system_events_checkpoint_rejected log_text)
+        string(REGEX MATCHALL "system event: [a-z_]+ a=[0-9]+ b=[0-9]+" event_lines "${log_text}")
+        string(REPLACE ";" "\n" event_lines "${event_lines}")
+        set(event_expected
+            "system event: level_load_start a=1 b=0"
+            "system event: level_load_end a=1 b=1"
+            "system event: level_load_start a=2 b=0"
+            "system event: level_load_end a=2 b=0"
+            "system event: shutdown a=0 b=0"
+            "system event: level_unload a=1 b=0"
+            "system event: level_post_unload a=1 b=0")
+        string(REPLACE ";" "\n" event_expected "${event_expected}")
+        if(NOT event_lines STREQUAL event_expected)
+            record_error("system_events_checkpoint_rejected: event sequence\n${event_lines}\nwant\n${event_expected}")
+        endif()
+        file(REMOVE "${log_file}")
+    endif()
+endif()
 # A first load that fails rolls back: no SHUTDOWN and no unload events.
 set(event_first_bad "${log_work}/events_first_bad.scenario")
 file(WRITE "${event_first_bad}"
