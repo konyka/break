@@ -38,6 +38,7 @@ typedef struct {
     u32 size;
     u32 crc32;
 } PakEntry;
+BREAK_STATIC_ASSERT(sizeof(PakEntry) == 20, "v2 PAK entry is 20 bytes");
 
 static char    g_names[MAX_ENTRIES * MAX_PATH_LEN];
 static u32     g_name_size;
