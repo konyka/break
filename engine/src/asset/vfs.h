@@ -16,6 +16,10 @@
 typedef struct VFS VFS;
 typedef struct VFSFile VFSFile;
 
+/* vfs_set_access_log callback (declared below). */
+typedef enum VFSAccessSource { VFS_ACCESS_DIR = 0, VFS_ACCESS_PAK } VFSAccessSource;
+typedef void (*VFSAccessFn)(const char *path, VFSAccessSource source, usize size, void *user);
+
 typedef enum {
     VFS_MOUNT_DIR,
     VFS_MOUNT_PAK,
@@ -81,6 +85,8 @@ struct VFS {
      * lock serializes each PAK fseek+fread. Opaque to avoid leaking threading
      * headers into vfs.h consumers (allocated/typed as AsyncMutex in vfs.c). */
     void *pak_lock;
+    VFSAccessFn access_fn;
+    void *access_user;
 };
 
 VFS    *vfs_create(void);
@@ -112,6 +118,14 @@ u32        vfs_pak_rejected_entries(const VFS *vfs, VFSMountId id);
  * vfs_open returned NULL). CRC-32 detects corruption; it is not a security
  * check. 0 for NULL. */
 u32        vfs_crc_failures(const VFS *vfs);
+
+/* Access log (CryPak RecordFileOpen equivalent): fn runs once for every
+ * vfs_open that succeeds, with the caller's relative path, where it was
+ * found and its size, before vfs_open returns. Failed opens are not
+ * reported. Async IO workers open concurrently, so calls are serialized
+ * under the VFS lock; fn must not call vfs_open. NULL fn turns it off. Same
+ * thread rules as vfs_mount_*: never concurrently with vfs_open. */
+void vfs_set_access_log(VFS *vfs, VFSAccessFn fn, void *user);
 
 VFSFile *vfs_open(VFS *vfs, const char *path);
 usize    vfs_read(VFSFile *f, void *buf, usize size);

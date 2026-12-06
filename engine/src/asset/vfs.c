@@ -337,6 +337,24 @@ static bool vfs_rel_path_safe(const char *path) {
     return true;
 }
 
+void vfs_set_access_log(VFS *vfs, VFSAccessFn fn, void *user) {
+    if (!vfs) return;
+    vfs->access_fn = fn;
+    vfs->access_user = fn ? user : NULL;
+}
+
+/* Successful opens only; serialized because async IO workers open at once. */
+static VFSFile *vfs_report_open(VFS *vfs, const char *path, VFSAccessSource source,
+                                VFSFile *f) {
+    if (vfs->access_fn) {
+        AsyncMutex *lk = (AsyncMutex *)vfs->pak_lock;
+        if (lk) async_mutex_lock(lk);
+        vfs->access_fn(path, source, f->size, vfs->access_user);
+        if (lk) async_mutex_unlock(lk);
+    }
+    return f;
+}
+
 VFSFile *vfs_open(VFS *vfs, const char *path) {
     if (!vfs || !path) return NULL;
     if (!vfs_rel_path_safe(path)) return NULL;
@@ -399,7 +417,7 @@ VFSFile *vfs_open(VFS *vfs, const char *path) {
                                 return NULL;
                             }
                             f->pos = 0;
-                            return f;
+                            return vfs_report_open(vfs, path, VFS_ACCESS_PAK, f);
                         }
                     }
                     slot = (slot + 1) & mask;
@@ -438,7 +456,7 @@ VFSFile *vfs_open(VFS *vfs, const char *path) {
                 }
                 fclose(fp);
                 f->pos = 0;
-                return f;
+                return vfs_report_open(vfs, path, VFS_ACCESS_DIR, f);
             }
         }
     }

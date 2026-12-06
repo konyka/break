@@ -676,6 +676,69 @@ TEST(vfs_enumerate_pak_lists_valid_entries_only)
     vfs_destroy(vfs);
 }
 
+typedef struct AccessRecord {
+    char paths[8][64];
+    VFSAccessSource sources[8];
+    usize sizes[8];
+    u32 count;
+} AccessRecord;
+
+static void record_access(const char *path, VFSAccessSource source, usize size, void *user)
+{
+    AccessRecord *r = (AccessRecord *)user;
+    if (r->count < 8u) {
+        snprintf(r->paths[r->count], sizeof(r->paths[0]), "%s", path);
+        r->sources[r->count] = source;
+        r->sizes[r->count] = size;
+    }
+    r->count++;
+}
+
+/* The access hook sees every successful open (dir and pak mounts, and
+ * vfs_read_all), never a failed one, and stops after being cleared. */
+TEST(vfs_access_hook_reports_successful_opens_only)
+{
+    const VFSPakSource src[] = {
+        { "lua/init.lua", "return 1", 8 },
+    };
+    AccessRecord rec;
+    memset(&rec, 0, sizeof(rec));
+    ASSERT_TRUE(vfs_pak_write(TMP_PAK, src, 1));
+    TEST_MKDIR(TMP_DIR);
+    make_tmp_file(TMP_FILE, "Hello");
+    VFS *vfs = vfs_create();
+    ASSERT_NOT_NULL(vfs);
+    ASSERT_TRUE(vfs_mount_dir(vfs, TMP_DIR));
+    ASSERT_TRUE(vfs_mount_pak(vfs, TMP_PAK));
+    vfs_set_access_log(vfs, record_access, &rec);
+    VFSFile *f = vfs_open(vfs, "hello.txt");
+    ASSERT_NOT_NULL(f);
+    vfs_close(f);
+    usize n = 0;
+    u8 *data = vfs_read_all(vfs, "lua/init.lua", &n);
+    ASSERT_NOT_NULL(data);
+    free(data);
+    ASSERT_TRUE(vfs_open(vfs, "missing.txt") == NULL);
+    ASSERT_TRUE(vfs_open(vfs, "../escape.txt") == NULL);
+    ASSERT_EQ(rec.count, 2u);
+    ASSERT_STR_EQ(rec.paths[0], "hello.txt");
+    ASSERT_EQ(rec.sources[0], VFS_ACCESS_DIR);
+    ASSERT_EQ(rec.sizes[0], (usize)5);
+    ASSERT_STR_EQ(rec.paths[1], "lua/init.lua");
+    ASSERT_EQ(rec.sources[1], VFS_ACCESS_PAK);
+    ASSERT_EQ(rec.sizes[1], (usize)8);
+    vfs_set_access_log(vfs, NULL, &rec);
+    f = vfs_open(vfs, "hello.txt");
+    ASSERT_NOT_NULL(f);
+    vfs_close(f);
+    ASSERT_EQ(rec.count, 2u);
+    vfs_set_access_log(NULL, record_access, &rec);
+    vfs_destroy(vfs);
+    remove(TMP_FILE);
+    TEST_RMDIR(TMP_DIR);
+    remove(TMP_PAK);
+}
+
 TEST(vfs_pak_write_round_trips_through_mount)
 {
     const VFSPakSource src[] = {
@@ -1400,6 +1463,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(vfs_dir_rejects_oversized_file);
     RUN_TEST(vfs_pak_format);
     RUN_TEST(vfs_enumerate_pak_lists_valid_entries_only);
+    RUN_TEST(vfs_access_hook_reports_successful_opens_only);
     RUN_TEST(vfs_pak_write_round_trips_through_mount);
     RUN_TEST(vfs_pak_write_rejects_bad_input_without_leaving_a_file);
     RUN_TEST(vfs_pak_unterminated_name_is_miss);
