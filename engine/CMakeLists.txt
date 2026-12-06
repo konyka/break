@@ -7700,7 +7700,8 @@ endif()
     # engine target carries PUBLIC (the test_editor_lua precedent).
     if(ENGINE_PLATFORM STREQUAL "linux")
         target_compile_definitions(test_editor_shell PRIVATE
-            ENGINE_PLATFORM_LINUX=1 _POSIX_C_SOURCE=199309L)
+            ENGINE_PLATFORM_LINUX=1 _POSIX_C_SOURCE=199309L
+            BREAK_EDITOR_SHELL_THREAD_TESTS=1)
     elseif(ENGINE_PLATFORM STREQUAL "windows")
         target_compile_definitions(test_editor_shell PRIVATE ENGINE_PLATFORM_WINDOWS=1)
     endif()

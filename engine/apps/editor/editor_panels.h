@@ -122,6 +122,8 @@
  * assets/profiler paths and rows bounded by the Task 1 model caps.
  * Phase 4 Task 3: network snapshot 16 rows x 96 bytes refreshed at <= 4 Hz
  * (5 fixed rows + up to 11 connection rows).
+ * LOG_* routing: one log sink per shell, staging buffer 64 records (file name
+ * 63 bytes, message 127 bytes, both cut on UTF-8).
  *
  * Threading: single-owner-thread convention, same as the document. */
 
@@ -384,8 +386,20 @@ bool break_editor_shell_viewport_box_active(BreakEditorShell *shell);
 void break_editor_shell_refresh(BreakEditorShell *shell);
 /* Per-frame housekeeping from the editor main loop: invalidates the viewport
  * widget while visible (live-view damage) and reconciles the gizmo attach
- * with the selection. Safe no-op on NULL. */
+ * with the selection; ends by draining staged LOG_* records into the console
+ * (break_editor_shell_drain_log). Safe no-op on NULL. */
 void break_editor_shell_tick(BreakEditorShell *shell);
+/* LOG_* routing: the shell registers a log sink (level INFO; console command
+ * log.console_level changes it) whose callback, on any thread, only copies
+ * the record into a 64-entry staging buffer (dropping the oldest when full).
+ * break_editor_shell_tick, or this call, moves the staged records into the
+ * console ring as "[LEVEL] file:line message", followed by one
+ * "[log] dropped N line(s)" note after an overflow. Owner thread only; NULL
+ * is a no-op. When the sink table was full at create the shell routes
+ * nothing and logs one "[log] console routing unavailable" note. */
+void break_editor_shell_drain_log(BreakEditorShell *shell);
+/* Records staged and not yet drained (0 for NULL). */
+usize break_editor_shell_log_pending(const BreakEditorShell *shell);
 /* Renders the 3D viewport pass into cmd (between break_ui_frame_begin and
  * break_ui_render). Guarded no-op without a live device/cmd or before the
  * panel tree exists — the dummy-PAL test path never touches the GPU. */

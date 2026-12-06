@@ -30,6 +30,12 @@
  *   - Up/Down history recall mirrors editor_panel_lua.c (per-panel copy, no
  *     shared code — the existing pattern). Up walks newest->oldest, Down
  *     walks back; the in-progress line is stashed on the first Up.
+ *   - log.level [name] reads or sets the process-wide stderr level
+ *     (log_set_level); log.console_level [name] reads or sets the level of
+ *     the shell's LOG_* sink that feeds the console ring. Commands rather
+ *     than CVars: a CVar has no validator for the level name. No argument
+ *     prints "<command> = <lower-case name>"; an unknown name or extra
+ *     arguments is INVALID; log.console_level without routing is FAILED.
  *   - A NULL console (core create failure, e.g. OOM) degrades Enter to a
  *     bounded "console| error: console unavailable" line and leaves Tab to
  *     focus traversal; the panel still builds.
@@ -107,6 +113,42 @@ static BreakConsoleStatus console_cmd_clear(BreakConsole *console, u32 argc,
     (void)argv;
     editor_shell_console_clear(shell);
     return BREAK_CONSOLE_OK;
+}
+
+static const char *const k_console_log_level_names[] = {
+    "trace", "debug", "info", "warn", "error", "fatal"};
+
+static BreakConsoleStatus console_cmd_log_level(BreakConsole *console, u32 argc,
+                                                const char *const *argv, void *user) {
+    LogLevel level;
+    (void)user;
+    if (argc == 1u) {
+        break_console_print(console, "log.level = %s",
+                            k_console_log_level_names[log_get_level()]);
+        return BREAK_CONSOLE_OK;
+    }
+    if (argc != 2u || !log_parse_level(argv[1], &level)) {
+        return BREAK_CONSOLE_INVALID;
+    }
+    log_set_level(level);
+    return BREAK_CONSOLE_OK;
+}
+
+static BreakConsoleStatus console_cmd_log_console_level(BreakConsole *console, u32 argc,
+                                                        const char *const *argv,
+                                                        void *user) {
+    BreakEditorShell *shell = (BreakEditorShell *)user;
+    LogLevel level;
+    if (argc == 1u) {
+        break_console_print(console, "log.console_level = %s",
+                            k_console_log_level_names[editor_shell_log_console_level(shell)]);
+        return BREAK_CONSOLE_OK;
+    }
+    if (argc != 2u || !log_parse_level(argv[1], &level)) {
+        return BREAK_CONSOLE_INVALID;
+    }
+    return editor_shell_set_log_console_level(shell, level) ? BREAK_CONSOLE_OK
+                                                            : BREAK_CONSOLE_FAILED;
 }
 
 static void console_history_push(EditorPanelConsole *panel, const char *text) {
@@ -268,6 +310,18 @@ static void console_register_builtins(EditorPanelConsole *panel) {
     desc.name = "console.clear";
     desc.help = "clear the console log";
     desc.run = console_cmd_clear;
+    desc.user = panel->shell;
+    (void)break_console_register(panel->console, &desc);
+    memset(&desc, 0, sizeof(desc));
+    desc.name = "log.level";
+    desc.help = "show or set the stderr log level: trace|debug|info|warn|error|fatal";
+    desc.run = console_cmd_log_level;
+    desc.user = panel->shell;
+    (void)break_console_register(panel->console, &desc);
+    memset(&desc, 0, sizeof(desc));
+    desc.name = "log.console_level";
+    desc.help = "show or set the level of log lines shown in this console";
+    desc.run = console_cmd_log_console_level;
     desc.user = panel->shell;
     (void)break_console_register(panel->console, &desc);
 }

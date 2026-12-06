@@ -48,8 +48,12 @@
 #include <runtime/runtime_mainloop.h>
 #undef BREAK_RUNTIME_TESTING
 
+#include <core/log.h>
 #include <core/profiler.h>
 #include <platform/time.h>
+#ifdef BREAK_EDITOR_SHELL_THREAD_TESTS
+#include <pthread.h>
+#endif
 #include <audio/audio_wav.h>
 #include <editor/editor_audio.h>
 #include <editor/editor_cmd.h>
@@ -7907,6 +7911,212 @@ TEST(console_panel_without_core_leaves_tab_to_focus_traversal)
     break_editor_shell_destroy(shell);
 }
 
+TEST(log_warn_reaches_console_ring_after_drain)
+{
+    BreakEditorShell *shell = break_editor_shell_create_for_test();
+    ASSERT_NOT_NULL(shell);
+    LOG_WARN("probe warn %d", 7);
+    ASSERT_EQ(break_editor_shell_log_pending(shell), 1u);
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "probe warn 7") == NULL);
+    break_editor_shell_drain_log(shell);
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "[WARN] test_editor_shell.c:") != NULL);
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "probe warn 7") != NULL);
+    ASSERT_EQ(break_editor_shell_log_pending(shell), 0u);
+    break_editor_shell_destroy(shell);
+    LOG_WARN("after destroy must not crash");
+}
+
+TEST(log_tick_drains_staged_records_in_order)
+{
+    BreakEditorShell *shell = break_editor_shell_create_for_test();
+    const char *text;
+    const char *first;
+    const char *second;
+    ASSERT_NOT_NULL(shell);
+    LOG_ERROR("tick first");
+    LOG_INFO("tick second");
+    LOG_DEBUG("tick below the sink level");
+    ASSERT_EQ(break_editor_shell_log_pending(shell), 2u);
+    break_editor_shell_tick(shell);
+    ASSERT_EQ(break_editor_shell_log_pending(shell), 0u);
+    text = break_editor_shell_console_text(shell);
+    first = strstr(text, "[ERROR] test_editor_shell.c:");
+    second = strstr(text, "[INFO] test_editor_shell.c:");
+    ASSERT_TRUE(first != NULL && second != NULL && first < second);
+    ASSERT_TRUE(strstr(text, "tick second") != NULL);
+    ASSERT_TRUE(strstr(text, "tick below the sink level") == NULL);
+    break_editor_shell_destroy(shell);
+}
+
+TEST(log_long_message_is_cut_on_a_utf8_boundary)
+{
+    BreakEditorShell *shell = break_editor_shell_create_for_test();
+    char message[400];
+    ASSERT_NOT_NULL(shell);
+    snprintf(message, sizeof(message), "x");
+    for (u32 i = 0u; i < 100u; i++) {
+        strcat(message, "\xe4\xb8\xad");
+    }
+    LOG_WARN("%s", message);
+    break_editor_shell_drain_log(shell);
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "x\xe4\xb8\xad") != NULL);
+    ASSERT_TRUE(console_lines_valid_utf8(break_editor_shell_console_text(shell)));
+    break_editor_shell_destroy(shell);
+}
+
+TEST(log_stage_overflow_reports_dropped_count)
+{
+    BreakEditorShell *shell = break_editor_shell_create_for_test();
+    ASSERT_NOT_NULL(shell);
+    for (u32 i = 0u; i < 70u; ++i) LOG_INFO("flood %u", i);
+    ASSERT_EQ(break_editor_shell_log_pending(shell), 64u);
+    break_editor_shell_drain_log(shell);
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "[log] dropped 6 line(s)") != NULL);
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "flood 69") != NULL);
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "flood 5\n") == NULL);
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "flood 7\n") != NULL);
+    /* the note follows the batch: a full batch would push a leading note out
+     * of the 64-line console ring */
+    ASSERT_STR_EQ(last_console_line(break_editor_shell_console_text(shell)),
+                  "[log] dropped 6 line(s)\n");
+    LOG_INFO("after the flood");
+    break_editor_shell_drain_log(shell);
+    ASSERT_TRUE(strstr(last_console_line(break_editor_shell_console_text(shell)),
+                       "after the flood") != NULL);
+    break_editor_shell_destroy(shell);
+}
+
+TEST(console_log_level_commands_filter_routing)
+{
+    BreakEditorShell *shell = break_editor_shell_create_for_test();
+    my_widget_t *edit;
+    ASSERT_NOT_NULL(shell);
+    edit = find(shell, "editor-console-edit");
+    ASSERT_NOT_NULL(edit);
+    ASSERT_EQ(my_edit_set_text(edit, "log.console_level error"), MY_RET_OK);
+    emit_activate(edit);
+    LOG_WARN("hidden warn");
+    LOG_ERROR("shown error");
+    break_editor_shell_drain_log(shell);
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "hidden warn") == NULL);
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "shown error") != NULL);
+    ASSERT_EQ(my_edit_set_text(edit, "log.console_level"), MY_RET_OK);
+    emit_activate(edit);
+    ASSERT_STR_EQ(last_console_line(break_editor_shell_console_text(shell)),
+                  "log.console_level = error\n");
+    ASSERT_EQ(my_edit_set_text(edit, "log.console_level loud"), MY_RET_OK);
+    emit_activate(edit);
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "error: INVALID") != NULL);
+    ASSERT_EQ(my_edit_set_text(edit, "log.level"), MY_RET_OK);
+    emit_activate(edit);
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "log.level = ") != NULL);
+    break_editor_shell_destroy(shell);
+}
+
+TEST(console_log_level_command_sets_the_global_level)
+{
+    BreakEditorShell *shell = break_editor_shell_create_for_test();
+    my_widget_t *edit;
+    LogLevel before = log_get_level();
+    ASSERT_NOT_NULL(shell);
+    edit = find(shell, "editor-console-edit");
+    ASSERT_NOT_NULL(edit);
+    ASSERT_EQ(my_edit_set_text(edit, "log.level WARN"), MY_RET_OK);
+    emit_activate(edit);
+    ASSERT_EQ(log_get_level(), LOG_WARN);
+    ASSERT_EQ(my_edit_set_text(edit, "log.level"), MY_RET_OK);
+    emit_activate(edit);
+    ASSERT_STR_EQ(last_console_line(break_editor_shell_console_text(shell)),
+                  "log.level = warn\n");
+    /* the editor sink keeps its own level */
+    LOG_INFO("info still routed");
+    break_editor_shell_drain_log(shell);
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "info still routed") != NULL);
+    ASSERT_EQ(my_edit_set_text(edit, "log.level nope"), MY_RET_OK);
+    emit_activate(edit);
+    ASSERT_TRUE(strstr(last_console_line(break_editor_shell_console_text(shell)),
+                       "error: INVALID") != NULL);
+    ASSERT_EQ(log_get_level(), LOG_WARN);
+    ASSERT_EQ(my_edit_set_text(edit, "log.level info extra"), MY_RET_OK);
+    emit_activate(edit);
+    ASSERT_TRUE(strstr(last_console_line(break_editor_shell_console_text(shell)),
+                       "error: INVALID") != NULL);
+    log_set_level(before);
+    break_editor_shell_destroy(shell);
+}
+
+TEST(log_sinks_are_released_by_shell_destroy)
+{
+    for (u32 i = 0u; i < 3u * LOG_MAX_SINKS; i++) {
+        BreakEditorShell *shell = break_editor_shell_create_for_test();
+        ASSERT_NOT_NULL(shell);
+        LOG_WARN("cycle %u", i);
+        ASSERT_EQ(break_editor_shell_log_pending(shell), 1u);
+        break_editor_shell_destroy(shell);
+    }
+}
+
+static void log_test_null_sink(const LogRecord *record, void *user) {
+    (void)record;
+    (void)user;
+}
+
+TEST(log_routing_degrades_when_the_sink_table_is_full)
+{
+    LogSinkHandle fillers[LOG_MAX_SINKS];
+    u32 filled = 0u;
+    BreakEditorShell *shell;
+    my_widget_t *edit;
+    while (filled < LOG_MAX_SINKS) {
+        LogSinkHandle h = log_add_sink(log_test_null_sink, NULL, LOG_FATAL);
+        if (h == 0u) {
+            break;
+        }
+        fillers[filled++] = h;
+    }
+    shell = break_editor_shell_create_for_test();
+    if (shell != NULL) {
+        LOG_WARN("not routed");
+    }
+    for (u32 i = 0u; i < filled; i++) {
+        (void)log_remove_sink(fillers[i]);
+    }
+    ASSERT_NOT_NULL(shell);
+    ASSERT_EQ(break_editor_shell_log_pending(shell), 0u);
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell),
+                       "[log] console routing unavailable") != NULL);
+    break_editor_shell_drain_log(shell);
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "not routed") == NULL);
+    edit = find(shell, "editor-console-edit");
+    ASSERT_NOT_NULL(edit);
+    ASSERT_EQ(my_edit_set_text(edit, "log.console_level error"), MY_RET_OK);
+    emit_activate(edit);
+    ASSERT_TRUE(strstr(last_console_line(break_editor_shell_console_text(shell)),
+                       "error: FAILED") != NULL);
+    break_editor_shell_destroy(shell);
+}
+
+#ifdef BREAK_EDITOR_SHELL_THREAD_TESTS
+static void *log_test_worker(void *arg) {
+    (void)arg;
+    LOG_WARN("from worker");
+    return NULL;
+}
+
+TEST(log_from_another_thread_reaches_console_after_drain)
+{
+    BreakEditorShell *shell = break_editor_shell_create_for_test();
+    pthread_t worker;
+    ASSERT_NOT_NULL(shell);
+    ASSERT_EQ(pthread_create(&worker, NULL, log_test_worker, NULL), 0);
+    ASSERT_EQ(pthread_join(worker, NULL), 0);
+    ASSERT_EQ(break_editor_shell_log_pending(shell), 1u);
+    break_editor_shell_drain_log(shell);
+    ASSERT_TRUE(strstr(break_editor_shell_console_text(shell), "from worker") != NULL);
+    break_editor_shell_destroy(shell);
+}
+#endif
+
 TEST(console_panel_scene_save_command_reports_like_ctrl_s)
 {
     BreakEditorShell *shell = break_editor_shell_create_for_test();
@@ -15740,6 +15950,17 @@ TEST_MAIN_BEGIN()
     RUN_TEST(console_ring_cuts_long_lines_on_utf8_boundaries);
     RUN_TEST(console_panel_without_core_leaves_tab_to_focus_traversal);
     RUN_TEST(console_panel_scene_save_command_reports_like_ctrl_s);
+    RUN_TEST(log_warn_reaches_console_ring_after_drain);
+    RUN_TEST(log_tick_drains_staged_records_in_order);
+    RUN_TEST(log_long_message_is_cut_on_a_utf8_boundary);
+    RUN_TEST(log_stage_overflow_reports_dropped_count);
+    RUN_TEST(console_log_level_commands_filter_routing);
+    RUN_TEST(console_log_level_command_sets_the_global_level);
+    RUN_TEST(log_sinks_are_released_by_shell_destroy);
+    RUN_TEST(log_routing_degrades_when_the_sink_table_is_full);
+#ifdef BREAK_EDITOR_SHELL_THREAD_TESTS
+    RUN_TEST(log_from_another_thread_reaches_console_after_drain);
+#endif
     RUN_TEST(console_panel_sits_under_the_console_log);
     RUN_TEST(profiler_panel_populates_rows_after_pumped_frame);
     RUN_TEST(phase3_layout_assets_lua_profiler_panels_present);
