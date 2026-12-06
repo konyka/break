@@ -741,7 +741,8 @@ endif()
 # those symbols, and standalone tests compile platform_fs.c inline.
 add_library(break_console STATIC
     src/system/break_cvar.c
-    src/system/break_console.c)
+    src/system/break_console.c
+    src/system/break_system_event.c)
 set_property(TARGET break_console PROPERTY C_STANDARD 11)
 target_include_directories(break_console PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -5791,6 +5792,7 @@ endif()
             -DCRASH_ENABLED=${BREAK_ENABLE_CRASH}
             -DNETWORK_TRANSPORT=${_core_app_net_transport}
             -DCONTRACT_BUILD_ROOT=${CMAKE_CURRENT_BINARY_DIR}/core_app_contract_main
+            -DPython3_EXECUTABLE=${Python3_EXECUTABLE}
             -DNM=${CMAKE_NM}
             -DNM_CAPABLE=${_core_app_nm_capable}
             ${_core_app_nested_toolchain_defs}
@@ -8620,6 +8622,12 @@ endif()
     target_link_libraries(test_break_console PRIVATE break_console)
     add_test(NAME test_break_console COMMAND test_break_console)
     set_tests_properties(test_break_console PROPERTIES LABELS "headless;system")
+
+    add_executable(test_break_system_event tests/test_break_system_event.c)
+    target_include_directories(test_break_system_event PRIVATE ${TEST_INCLUDE_DIRS})
+    target_link_libraries(test_break_system_event PRIVATE break_console)
+    add_test(NAME test_break_system_event COMMAND test_break_system_event)
+    set_tests_properties(test_break_system_event PROPERTIES LABELS "headless;system")
 
     add_test(NAME test_break_console_target_contract
         COMMAND ${CMAKE_COMMAND}
