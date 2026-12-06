@@ -5,6 +5,7 @@
 - **测试调整**：RSS 每次运行不同，6 处比较两次运行完整 trace 的断言（lifecycle 确定性、voice lane、network offline 与 `read_core_lines`、`test_core_app_runtime` 的 `level_user_core_trace`，以及只在网络构建中注册的 `test_core_app_network_identity_directory_remote`）改为去掉 `event=memory` 行后比较，其余行仍逐字节一致。规格 §2.3 说“现有 trace 测试按事件名过滤”，对这几处不成立。
 - **验证**：每部分先 RED 后 GREEN（`test_platform_memory` 10/11 失败 → 11/11；合同 `memory_trace` 4 项失败 → 通过；编辑器 3 例失败 → 通过）。普通 Debug 全量 **539/539**（4 个既有 SKIP）；Clang ASan+UBSan 下 `test_platform_memory`、`test_editor_lua`、`test_editor_shell` 无报告；zig `-Werror` 编译 Windows、macOS aarch64/x86_64 通过；命名契约通过。
 - **边界**：Windows/macOS 后端只交叉编译，未原生运行（NOT RUN，原生 CI 未跑）；Linux `VmHWM` 是近似计数，释放后可能读低几百 KiB，测试按“仍高于基线 32 MiB”断言。不做按子系统打标签的分配统计、内存预算、GPU 显存、`runtime_metrics` 接入。
+- **原生 CI**：run `47610183357` 25 success、3 skipped、0 failure；rebase 到含计时器的 master 后本机普通全量 542/542（4 个既有 SKIP）。
 
 ## 帧计时器 FrameTimer（2026-12-06）
 
