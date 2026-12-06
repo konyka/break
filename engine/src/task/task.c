@@ -1,4 +1,5 @@
 #include <task/task.h>
+#include <platform/platform_cpu.h>
 #include <core/log.h>
 #include <core/trace_schema.h>
 #include <stdarg.h>
@@ -25,11 +26,6 @@ static inline void platform_sleep_ns(u32 ns) {
     if (ms == 0 && ns > 0) { SwitchToThread(); }
     else { Sleep(ms); }
 }
-static inline u32 platform_cpu_count(void) {
-    SYSTEM_INFO si;
-    GetSystemInfo(&si);
-    return (u32)si.dwNumberOfProcessors;
-}
 static u64 task_clock_ns(void) {
     static LARGE_INTEGER freq;
     LARGE_INTEGER now;
@@ -43,10 +39,6 @@ static u64 task_clock_ns(void) {
 static inline void platform_sleep_ns(u32 ns) {
     struct timespec ts = { 0, (long)ns };
     nanosleep(&ts, NULL);
-}
-static inline u32 platform_cpu_count(void) {
-    long n = sysconf(_SC_NPROCESSORS_ONLN);
-    return n > 0 ? (u32)n : 1;
 }
 static u64 task_clock_ns(void) {
     struct timespec now;
@@ -505,7 +497,7 @@ static PLATFORM_THREAD_RET worker_entry(PLATFORM_THREAD_ARG arg) {
 
 TaskSystem *task_system_create(i32 worker_count) {
     if (worker_count <= 0) {
-        u32 cores = platform_cpu_count();
+        u32 cores = platform_cpu_thread_count();
         worker_count = (i32)(cores > 1 ? cores - 1 : 1);
     }
 
