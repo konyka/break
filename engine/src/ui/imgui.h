@@ -24,6 +24,14 @@ typedef struct {
 
 bool font_renderer_init(FontRenderer *font, RHIDevice *dev, const char *path,
                         f32 size);
+/* Like font_renderer_init with a fallback chain: each codepoint uses the
+ * first path whose face has it. Paths that do not load are skipped. */
+bool font_renderer_init_fonts(FontRenderer *font, RHIDevice *dev,
+                              const char *const *paths, u32 count, f32 size);
+/* The face font_renderer_init_fonts uses: one TrueType face for count == 1,
+ * a fallback chain otherwise, the built-in bitmap font when nothing loads.
+ * NULL for NULL paths or count 0 (or above 8). Caller destroys it. */
+my_font_t *imui_font_create(const char *const *paths, u32 count);
 void font_renderer_shutdown(FontRenderer *font);
 
 void imui_init(ImUI *ui, FontRenderer *font);

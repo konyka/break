@@ -1,3 +1,10 @@
+## 本地化字符串表 localization（2026-12-06）
+
+- **范围**：CrySystem 补齐的第 8 个子项目，对应 `CLocalizedStringsManager`。设计 `docs/superpowers/specs/2026-12-06-localization-design.md`，说明 `docs/design/system_extensions.md` 第 9 节，分支 `localization`，未 merge。
+- **行为**：`engine` 新增 `core/localization`：按语言加载 `.strings` 文件（严格 UTF-8、上限与整文件拒绝），当前语言 → 回退语言 → key 的查找，`@key` 展开与 `%1`..`%9` 位置参数。`engine_demo` 的设置面板全部 11 条文字改从 `assets/strings/{en-US,zh-CN}.strings` 读取，`BREAK_LANG` 选语言，zh-CN 时面板字体加 Noto Sans SC 回退（`ui/imgui.h` 新增 `font_renderer_init_fonts`/`imui_font_create`）；新增 `BREAK_SETTINGS=1` 启动时打开面板。
+- **验证**：`test_localization` 桩实现下 10/10 失败 → 11/11；`test_main_localization_contract` 接线前失败 → 通过，3 个变异均被捕获；`test_imgui_compat` 字体链用例先链接失败 → 通过。ASan+UBSan、zig Windows `-Werror`、命名契约通过。本机 `engine_demo` zh-CN/默认/非法值三次运行与截图像素比对见设计说明第 9 节。
+- **边界**：截图只做了脚本比对，没有人工目视；Windows/macOS 只交叉编译；不支持运行中切换语言；编辑器仍用 `editor_i18n`。
+
 ## 系统事件分发器 break_system_event（2026-12-06）
 
 - **范围**：CrySystem 补齐的第 7 个子项目，对应 `SystemEventDispatcher` 与 `ESystemEvent`。设计 `docs/superpowers/specs/2026-12-06-system-events-design.md`，说明 `docs/design/system_extensions.md` 第 8 节，分支 `system-events`。
