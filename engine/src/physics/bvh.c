@@ -601,6 +601,7 @@ static bool ray_aabb_intersect(Vec3 origin, Vec3 inv_dir, const bool axis_parall
 
 static void bvh_raycast_recursive(const BVH *bvh, u32 node_idx,
                                    Vec3 origin, Vec3 inv_dir, const bool axis_parallel[3],
+                                   BVHRayAcceptFn accept, void *user,
                                    f32 *best_t, u32 *best_obj) {
     if (node_idx == BVH_NULL) return;
 
@@ -610,7 +611,7 @@ static void bvh_raycast_recursive(const BVH *bvh, u32 node_idx,
 
     if (node->object_index != BVH_NULL) {
         /* Leaf node - t is already the intersection distance */
-        if (t < *best_t) {
+        if (t < *best_t && (!accept || accept(node->object_index, user))) {
             *best_t = t;
             *best_obj = node->object_index;
         }
@@ -628,17 +629,22 @@ static void bvh_raycast_recursive(const BVH *bvh, u32 node_idx,
             first = node->right;
             second = node->left;
         }
-        bvh_raycast_recursive(bvh, first, origin, inv_dir, axis_parallel, best_t, best_obj);
-        bvh_raycast_recursive(bvh, second, origin, inv_dir, axis_parallel, best_t, best_obj);
+        bvh_raycast_recursive(bvh, first, origin, inv_dir, axis_parallel, accept, user, best_t,
+                              best_obj);
+        bvh_raycast_recursive(bvh, second, origin, inv_dir, axis_parallel, accept, user, best_t,
+                              best_obj);
     } else if (hit_left) {
-        bvh_raycast_recursive(bvh, node->left, origin, inv_dir, axis_parallel, best_t, best_obj);
+        bvh_raycast_recursive(bvh, node->left, origin, inv_dir, axis_parallel, accept, user, best_t,
+                              best_obj);
     } else if (hit_right) {
-        bvh_raycast_recursive(bvh, node->right, origin, inv_dir, axis_parallel, best_t, best_obj);
+        bvh_raycast_recursive(bvh, node->right, origin, inv_dir, axis_parallel, accept, user, best_t,
+                              best_obj);
     }
 }
 
-bool bvh_raycast(const BVH *bvh, Vec3 origin, Vec3 dir, f32 max_dist, BVHRayHit *hit) {
-    if (bvh->root == BVH_NULL) return false;
+bool bvh_raycast_filtered(const BVH *bvh, Vec3 origin, Vec3 dir, f32 max_dist,
+                          BVHRayAcceptFn accept, void *user, BVHRayHit *hit) {
+    if (!bvh || bvh->root == BVH_NULL) return false;
 
     /* Reject non-finite queries (NaN/Inf origin or dir): NaN comparisons pass
      * every slab test and reported a phantom hit at t=0. */
@@ -661,7 +667,8 @@ bool bvh_raycast(const BVH *bvh, Vec3 origin, Vec3 dir, f32 max_dist, BVHRayHit 
     f32 best_t = max_dist;
     u32 best_obj = BVH_NULL;
 
-    bvh_raycast_recursive(bvh, bvh->root, origin, inv_dir, axis_parallel, &best_t, &best_obj);
+    bvh_raycast_recursive(bvh, bvh->root, origin, inv_dir, axis_parallel, accept, user, &best_t,
+                         &best_obj);
 
     if (best_obj != BVH_NULL) {
         if (hit) {
@@ -671,4 +678,8 @@ bool bvh_raycast(const BVH *bvh, Vec3 origin, Vec3 dir, f32 max_dist, BVHRayHit 
         return true;
     }
     return false;
+}
+
+bool bvh_raycast(const BVH *bvh, Vec3 origin, Vec3 dir, f32 max_dist, BVHRayHit *hit) {
+    return bvh_raycast_filtered(bvh, origin, dir, max_dist, NULL, NULL, hit);
 }

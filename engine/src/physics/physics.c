@@ -267,6 +267,8 @@ init:
     b->angular_velocity = vec3(0, 0, 0);
     b->inertia_diag = vec3(0, 0, 0);
     b->step_start_position = pos;
+    b->collision_layer = 1u;
+    b->collision_mask = ~0u;
     pw->bvh_dirty = true;
     return physics_body_handle_from_slot(pw, id);
 }
@@ -1324,6 +1326,13 @@ bool physics_collide(const RigidBody *a, const RigidBody *b, Contact *out) {
     return true;
 }
 
+/* Cry-style layer/mask filter: both directions must agree. Runs before
+ * narrowphase, so a filtered pair costs nothing and never wakes a sleeper. */
+static inline bool physics_pair_passes_filter(const RigidBody *a, const RigidBody *b) {
+    return (a->collision_layer & b->collision_mask) != 0u &&
+           (b->collision_layer & a->collision_mask) != 0u;
+}
+
 static void physics_collision_callback(u32 i, u32 j, void *ctx) {
     PhysicsWorld *pw = (PhysicsWorld *)ctx;
     RigidBody *a = &pw->bodies[i];
@@ -1334,6 +1343,7 @@ static void physics_collision_callback(u32 i, u32 j, void *ctx) {
      * narrowphase per step and inflate the collision stats; no consumer
      * (on_contact is engine/test-only) relies on static-static contacts. */
     if (a->is_static && b->is_static) return;
+    if (!physics_pair_passes_filter(a, b)) return;
 
     Contact contact;
     if (!physics_collide(a, b, &contact)) return;
@@ -1528,7 +1538,7 @@ static void physics_solve_pair(PhysicsWorld *pw, PhysicsPairRecord *r) {
     RigidBody *a = &pw->bodies[r->a];
     RigidBody *b = &pw->bodies[r->b];
     Contact contact;
-    r->hit = physics_collide(a, b, &contact);
+    r->hit = physics_pair_passes_filter(a, b) && physics_collide(a, b, &contact);
     if (!r->hit) return;
     bool dyn_a = a->inv_mass > 0.0f;
     bool dyn_b = b->inv_mass > 0.0f;
@@ -2137,6 +2147,52 @@ void physics_step(PhysicsWorld *pw, f32 dt) {
     for (u32 s = 0; s < pw->post_step_count; s++) {
         pw->post_step_fn[s](pw, pw->post_step_user[s]);
     }
+}
+
+void physics_body_set_collision_filter(PhysicsWorld *pw, PhysicsBodyHandle body, u32 layer, u32 mask) {
+    RigidBody *b = physics_body_resolve(pw, body);
+    if (!b) return;
+    b->collision_layer = layer;
+    b->collision_mask = mask;
+}
+
+u32 physics_body_collision_layer(const PhysicsWorld *pw, PhysicsBodyHandle body) {
+    const RigidBody *b = physics_body_resolve((PhysicsWorld *)pw, body);
+    return b ? b->collision_layer : 0u;
+}
+
+u32 physics_body_collision_mask(const PhysicsWorld *pw, PhysicsBodyHandle body) {
+    const RigidBody *b = physics_body_resolve((PhysicsWorld *)pw, body);
+    return b ? b->collision_mask : 0u;
+}
+
+typedef struct {
+    const PhysicsWorld *pw;
+    u32                 mask;
+} PhysicsRayFilter;
+
+static bool physics_ray_accept(u32 object_index, void *user) {
+    const PhysicsRayFilter *f = (const PhysicsRayFilter *)user;
+    if (object_index >= f->pw->count) return false;
+    return (f->pw->bodies[object_index].collision_layer & f->mask) != 0u;
+}
+
+bool physics_raycast_filtered(const PhysicsWorld *pw, Vec3 origin, Vec3 dir, f32 max_dist, u32 mask,
+                              PhysicsBodyHandle *out_body, f32 *out_t) {
+    if (!pw) return false;
+    if (mask == ~0u) return physics_raycast(pw, origin, dir, max_dist, out_body, out_t);
+    for (int i = 0; i < 3; i++) {
+        if (!isfinite(origin.e[i]) || !isfinite(dir.e[i])) return false;
+    }
+    physics_ensure_bvh(pw);
+    PhysicsRayFilter filter = {pw, mask};
+    BVHRayHit hit;
+    if (bvh_raycast_filtered(&pw->bvh, origin, dir, max_dist, physics_ray_accept, &filter, &hit)) {
+        if (out_body) *out_body = physics_body_handle_from_slot(pw, hit.object_index);
+        if (out_t) *out_t = hit.t;
+        return true;
+    }
+    return false;
 }
 
 bool physics_raycast(const PhysicsWorld *pw, Vec3 origin, Vec3 dir, f32 max_dist, PhysicsBodyHandle *out_body, f32 *out_t) {

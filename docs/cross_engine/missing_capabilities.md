@@ -179,7 +179,7 @@
   - 测试 `test_physics*`、`test_ragdoll`、`test_vehicle`、`test_character`、`test_rope`、`test_cloth`、`test_soft_body`、`test_destructible`、`test_core_app_lifecycle_vehicle`、`test_core_app_lifecycle_ragdoll`。
 - **仍缺：**
   - 绳索、布料、软体、破坏在 `main.c` 与 `apps/` 中没有调用，只有测试。
-  - 碰撞过滤：`physics.h` 没有 layer/mask/group。
+  - 碰撞过滤：已交付 layer/mask（`physics_body_set_collision_filter`，双向判定 `(a->layer & b->mask) && (b->layer & a->mask)`，默认 layer 1 / mask ~0 与旧行为一致；判定在窄相之前，被过滤的碰撞对不花窄相开销；`physics_raycast_filtered` 按同一位掩码过滤射线命中；layer/mask 随快照与 revive 保留）。*group* 由“一位 + 排除该位的掩码”表达，没有单独的 group API。
   - 射线轮不模拟轮胎几何或 Pacejka；布娃娃最多 32 骨、没有自碰撞过滤组（`physics_extended.md:133`）。
   - 约束求解不并行；演示世界容量 256，达不到并行积分阈值（`physics_extended.md:215`）。
   - 客户端物理预测与校正：`core_app` 只在服务端编码修正（`physics_sync_encode_correction`），没有生产代码调用 `physics_sync_apply_received`。

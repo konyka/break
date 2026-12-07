@@ -76,6 +76,13 @@ typedef struct {
 /* `hit` is optional when the caller only needs to know whether any object
  * intersects the ray. */
 bool bvh_raycast(const BVH *bvh, Vec3 origin, Vec3 dir, f32 max_dist, BVHRayHit *hit);
+/* Same query with an optional leaf predicate: an object counts only when
+ * accept(object_index, user) is true. NULL accept accepts every object, which
+ * makes this identical to bvh_raycast. Traversal stays pruned by the best
+ * accepted hit, so a rejected leaf never widens the search. */
+typedef bool (*BVHRayAcceptFn)(u32 object_index, void *user);
+bool bvh_raycast_filtered(const BVH *bvh, Vec3 origin, Vec3 dir, f32 max_dist,
+                          BVHRayAcceptFn accept, void *user, BVHRayHit *hit);
 
 /* Single-object query: find all objects overlapping a given AABB */
 u32 bvh_query_aabb(const BVH *bvh, BVHAABB query, u32 *results, u32 max_results);

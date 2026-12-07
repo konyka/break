@@ -1701,6 +1701,119 @@ TEST(finite_extreme_inputs_stay_finite) {
 
 /* ----------------------------------------------------------------------- */
 
+TEST(collision_filter_default_collides_like_before)
+{
+    PhysicsWorld *pw = physics_world_create(8);
+    PhysicsBodyHandle a = physics_body_create(pw, vec3(0,0,0), vec3(0.5f,0.5f,0.5f), 0.0f, true, 0);
+    PhysicsBodyHandle b = physics_body_create(pw, vec3(0,1.0f,0), vec3(0.5f,0.5f,0.5f), 1.0f, false, 0);
+    ASSERT_EQ(physics_body_collision_layer(pw, a), 1u);
+    ASSERT_EQ(physics_body_collision_mask(pw, a), ~0u);
+    ASSERT_EQ(physics_body_collision_layer(pw, b), 1u);
+    ASSERT_EQ(physics_body_collision_mask(pw, b), ~0u);
+    ASSERT_EQ(pw->collision_count, 0u);
+    pw->bodies[a.index].acceleration = vec3(0,0,0);
+    pw->bodies[b.index].acceleration = vec3(0,-9.81f,0);
+    for (int i = 0; i < 60; i++) physics_step(pw, 1.0f/60.0f);
+    ASSERT_TRUE(pw->collision_count > 0u);
+    physics_world_destroy(pw);
+}
+
+/* Layer/mask is a mutual test: the pair needs a->layer & b->mask and
+ * b->layer & a->mask. A one-way match must not collide and a filtered pair
+ * costs no narrowphase (collision_count stays 0). */
+TEST(collision_filter_rejects_one_way)
+{
+    PhysicsWorld *pw = physics_world_create(8);
+    PhysicsBodyHandle ground = physics_body_create(pw, vec3(0,0,0), vec3(4,0.5f,4), 0.0f, true, 0);
+    PhysicsBodyHandle falling = physics_body_create(pw, vec3(0,1.0f,0), vec3(0.5f,0.5f,0.5f), 1.0f, false, 0);
+    pw->bodies[ground.index].acceleration = vec3(0,0,0);
+    pw->bodies[falling.index].acceleration = vec3(0,-9.81f,0);
+    physics_body_set_collision_filter(pw, ground, 1u, 1u);
+    physics_body_set_collision_filter(pw, falling, 2u, 1u);
+    ASSERT_EQ(physics_body_collision_layer(pw, falling), 2u);
+    ASSERT_EQ(physics_body_collision_mask(pw, ground), 1u);
+    for (int i = 0; i < 120; i++) physics_step(pw, 1.0f/60.0f);
+    ASSERT_EQ(pw->collision_count, 0u);
+    /* No contact resolved the fall: the body passed through the ground. */
+    ASSERT_TRUE(pw->bodies[falling.index].position.e[1] < 0.0f);
+
+    /* A mutual match collides again. */
+    physics_body_set_collision_filter(pw, ground, 1u, ~0u);
+    physics_body_set_collision_filter(pw, falling, 1u, ~0u);
+    pw->bodies[falling.index].position = vec3(0, 0.9f, 0);
+    pw->bodies[falling.index].velocity = vec3(0, 0, 0);
+    physics_step(pw, 1.0f/60.0f);
+    ASSERT_TRUE(pw->collision_count > 0u);
+    physics_world_destroy(pw);
+}
+
+TEST(collision_filter_survives_revive)
+{
+    PhysicsWorld *pw = physics_world_create(4);
+    PhysicsBodyHandle b = physics_body_create(pw, vec3(0,0,0), vec3(0.5f,0.5f,0.5f), 1.0f, false, 0);
+    physics_body_set_collision_filter(pw, b, 4u, 8u);
+    physics_body_park(pw, b);
+    /* Park bumps the slot generation, so revive takes the slot's current
+     * handle, exactly like a real respawn does. */
+    PhysicsBodyHandle parked = b;
+    parked.generation = pw->bodies[b.index].generation;
+    PhysicsBodyHandle again = physics_body_revive(pw, parked, 1.0f, false, 1u);
+    ASSERT_TRUE(physics_body_handle_is_valid(again));
+    /* The filter is a property of the slot, like mass, so revive keeps it. */
+    ASSERT_EQ(physics_body_collision_layer(pw, again), 4u);
+    ASSERT_EQ(physics_body_collision_mask(pw, again), 8u);
+    physics_world_destroy(pw);
+}
+
+TEST(raycast_filtered_skips_layers)
+{
+    PhysicsWorld *pw = physics_world_create(8);
+    PhysicsBodyHandle near_body = physics_body_create(pw, vec3(0,0,2), vec3(0.5f,0.5f,0.5f), 1.0f, false, 0);
+    PhysicsBodyHandle far_body = physics_body_create(pw, vec3(0,0,6), vec3(0.5f,0.5f,0.5f), 1.0f, false, 0);
+    physics_body_set_collision_filter(pw, near_body, 1u, ~0u);
+    physics_body_set_collision_filter(pw, far_body, 2u, ~0u);
+
+    PhysicsBodyHandle hit_body = PHYSICS_BODY_HANDLE_INVALID;
+    f32 hit_t = -1.0f;
+    ASSERT_TRUE(physics_raycast_filtered(pw, vec3(0,0,0), vec3(0,0,1), 100.0f, 1u, &hit_body, &hit_t));
+    ASSERT_EQ(hit_body.index, near_body.index);
+    ASSERT_TRUE(hit_t > 1.0f && hit_t < 1.6f);
+    /* Mask 2 skips the near body and lands on the far one. */
+    ASSERT_TRUE(physics_raycast_filtered(pw, vec3(0,0,0), vec3(0,0,1), 100.0f, 2u, &hit_body, &hit_t));
+    ASSERT_EQ(hit_body.index, far_body.index);
+    ASSERT_TRUE(hit_t > 5.0f && hit_t < 5.6f);
+    ASSERT_FALSE(physics_raycast_filtered(pw, vec3(0,0,0), vec3(0,0,1), 100.0f, 4u, &hit_body, &hit_t));
+    /* ~0u behaves exactly like physics_raycast. */
+    ASSERT_TRUE(physics_raycast_filtered(pw, vec3(0,0,0), vec3(0,0,1), 100.0f, ~0u, &hit_body, &hit_t));
+    ASSERT_EQ(hit_body.index, near_body.index);
+    physics_world_destroy(pw);
+}
+
+/* The filter is part of the replay state: a restore that dropped it would
+ * make a deterministic replay collide differently. */
+TEST(collision_filter_round_trips_through_snapshot)
+{
+    PhysicsWorld *pw = physics_world_create(4);
+    PhysicsBodyHandle b = physics_body_create(pw, vec3(0,0,0), vec3(0.5f,0.5f,0.5f), 1.0f, false, 0);
+    physics_body_set_collision_filter(pw, b, 0x10u, 0x20u);
+    usize size = physics_snapshot_size(pw);
+    ASSERT_TRUE(size > 0u);
+    u8 *buffer = (u8 *)malloc(size);
+    ASSERT_NOT_NULL(buffer);
+    usize written = 0u;
+    ASSERT_TRUE(physics_snapshot_save(pw, buffer, size, &written));
+    ASSERT_EQ(written, size);
+
+    /* A fresh world restores the snapshot and must still filter as recorded. */
+    PhysicsWorld *restored = physics_world_create(4);
+    ASSERT_TRUE(physics_snapshot_restore(restored, buffer, size));
+    ASSERT_EQ(physics_body_collision_layer(restored, b), 0x10u);
+    ASSERT_EQ(physics_body_collision_mask(restored, b), 0x20u);
+    free(buffer);
+    physics_world_destroy(restored);
+    physics_world_destroy(pw);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(aabb_from_body_basic);
     RUN_TEST(aabb_overlap_true);
@@ -1791,4 +1904,9 @@ TEST_MAIN_BEGIN()
     RUN_TEST(physics_snapshot_replay_is_bit_identical);
     RUN_TEST(physics_snapshot_rejects_bad_input);
     RUN_TEST(physics_state_hash_tracks_motion);
+    RUN_TEST(collision_filter_default_collides_like_before);
+    RUN_TEST(collision_filter_rejects_one_way);
+    RUN_TEST(collision_filter_survives_revive);
+    RUN_TEST(raycast_filtered_skips_layers);
+    RUN_TEST(collision_filter_round_trips_through_snapshot);
 TEST_MAIN_END()
