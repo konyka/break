@@ -1537,8 +1537,10 @@ typedef struct {
 static void physics_solve_pair(PhysicsWorld *pw, PhysicsPairRecord *r) {
     RigidBody *a = &pw->bodies[r->a];
     RigidBody *b = &pw->bodies[r->b];
+    r->hit = false;
+    if (!physics_pair_passes_filter(a, b)) return;
     Contact contact;
-    r->hit = physics_pair_passes_filter(a, b) && physics_collide(a, b, &contact);
+    r->hit = physics_collide(a, b, &contact);
     if (!r->hit) return;
     bool dyn_a = a->inv_mass > 0.0f;
     bool dyn_b = b->inv_mass > 0.0f;

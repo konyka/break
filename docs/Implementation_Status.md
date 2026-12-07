@@ -15962,3 +15962,13 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **macOS 本机验证**（修复后）：Metal **518/518**，MoltenVK **523/523**；新代码通过 `-Wshadow` 自查。
 
 本提交自身的远端工作流结果不在此预写。
+
+## MSVC 构建修复：物理成对求解的 C4701（2026-12-07）
+
+- **现象**：`d7fda877`（[CI run 47738831328](https://github.com/konyka/break/actions/runs/47738831328)）和 `8b38688c`（[CI run 47759875909](https://github.com/konyka/break/actions/runs/47759875909)）的 Windows + MSVC (headless) 作业都在 Build 步骤失败；同次的 Windows Clang、Clang ASan、MinGW、windows-d3d12 都通过。`aff277ab` 之前为 success。
+- **原因**：`a7028697` 在 `physics_solve_pair` 中写成 `r->hit = physics_pair_passes_filter(a, b) && physics_collide(a, b, &contact);`。短路求值时 `physics_collide` 可能不执行，MSVC 无法推断 `contact` 在 `r->hit` 为真时一定已写入，报 C4701（可能使用未初始化的局部变量），`/WX` 使其成为错误。Clang/GCC 不报。
+- **定位方法**：作业日志需要登录才能读取，因此把 `aff277ab..d7fda877` 改动过的 8 个 C 源文件展开头文件后，用 Compiler Explorer 上的 MSVC x64 v19.latest 以 `/W4 /WX /std:c11 /experimental:c11atomics` 逐个编译。只有 `physics.c` 报错，位置正是这一行；改回旧写法可以复现，`aff277ab` 版本的 `physics.c` 无警告。
+- **修复**：`engine/src/physics/physics.c` 的 `physics_solve_pair` 先置 `r->hit = false`，过滤器不通过就返回，然后再声明 `contact` 并调用 `physics_collide`。行为不变。修复后 `physics.c` 在 MSVC v19.latest 与 v19.50 下都是 0 警告；`input_bindings.c`、`bvh.c`、`core_app.c`、`core_app_simulation.c`、`main.c`、`test_input_bindings.c`、`test_physics.c`、`test_asset_gltf.c` 本来就是 0 警告。
+- **局限**：Compiler Explorer 编译的是单个展开后的翻译单元，不是 CI 的完整 Ninja 构建；最终以远端 MSVC 作业结果为准。
+
+本提交自身的远端工作流结果不在此预写。
