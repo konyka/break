@@ -136,6 +136,10 @@ struct CoreAppConfig {
      * written here at exit (vfs_access_list format), also after a rollback;
      * a write failure is reported on stderr and leaves the exit code. */
     const char *vfs_access_log_path;
+    /* Optional action-bindings asset (input_bindings format). Actions the
+     * file does not name keep their built-in defaults; a bad file is a
+     * configuration error and the run does not start. */
+    const char *input_bindings_path;
     CoreAppRenderMode render_mode;
     CoreAppAudioMode audio_mode;
     CoreAppVoiceMode voice_mode;

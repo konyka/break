@@ -635,6 +635,24 @@ if(EXISTS "${access_trace}")
         record_error("vfs_access_log_absent: event=vfs_access without the option")
     endif()
 endif()
+# --input-bindings: a valid asset is accepted (the run behaves as before) and
+# a bad one stops the run before it starts, naming the line.
+set(bindings_asset "${console_work}/action.binds")
+file(WRITE "${bindings_asset}" "version 1\nfire key f 0 1\n")
+expect_exit(input_bindings_ok 0 ${console_common} --trace "${console_work}/ib.trace"
+    +app.max_frames=2 --input-bindings "${bindings_asset}")
+set(bindings_bad "${console_work}/action_bad.binds")
+file(WRITE "${bindings_bad}" "version 1\nfire key f 0 1\nfire bogus 1 0 1\n")
+expect_exit(input_bindings_malformed 2 ${console_common} --trace "${console_work}/ib2.trace"
+    +app.max_frames=2 --input-bindings "${bindings_bad}")
+expect_last_error(input_bindings_malformed "--input-bindings .*line 3")
+expect_exit(input_bindings_missing_value 2 --input-bindings)
+expect_last_error(input_bindings_missing_value "--input-bindings requires a nonempty path")
+expect_exit(input_bindings_unreadable 2 ${console_common} --trace "${console_work}/ib3.trace"
+    +app.max_frames=2 --input-bindings "${console_work}/no-such.binds")
+expect_last_error(input_bindings_unreadable "--input-bindings .*cannot read bindings file")
+file(REMOVE "${bindings_asset}" "${bindings_bad}")
+
 expect_exit(vfs_access_log_missing 2 --vfs-access-log)
 expect_last_error(vfs_access_log_missing "--vfs-access-log requires a nonempty path")
 file(REMOVE "${access_log}")

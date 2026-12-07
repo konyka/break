@@ -4,6 +4,7 @@
 #include "core_app_network.h"
 
 #include <ecs/ecs.h>
+#include <input/input_bindings.h>
 #include <kernel/break_kernel.h>
 #include <physics/character.h>
 #include <physics/physics.h>
@@ -33,6 +34,10 @@ typedef struct CoreAppSimulationDesc {
     PhysicsWorld *physics;
     Entity user;
     Vec3 spawn;
+    /* Optional action bindings from a loaded asset. An action the file does
+     * not name keeps the built-in default, so a partial file never leaves an
+     * action unbound. NULL = built-in defaults only. */
+    const InputBindings *bindings;
 } CoreAppSimulationDesc;
 
 typedef struct CoreAppMoveIntent {

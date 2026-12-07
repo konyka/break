@@ -17,6 +17,7 @@
 #include <asset/scene_manifest_graph.h>
 #include <asset/vfs.h>
 #include <asset/vfs_access_list.h>
+#include <input/input_bindings.h>
 #include <audio/audio_extended.h>
 #include <kernel/break_flow.h>
 #include <kernel/break_kernel_internal.h>
@@ -87,6 +88,8 @@ typedef struct CoreLevel {
      * the IO worker's opens use. NULL = not recording. */
     VFS *access_vfs;
     const char *access_root;
+    /* Borrowed --input-bindings (owned by CoreApp); NULL = built-in defaults. */
+    const InputBindings *input_bindings;
     World *world;
     Scene scene;
     BreakKernel *actor_runtime;
@@ -268,6 +271,8 @@ struct CoreApp {
     FILE *trace;
     BreakSystemEventDispatcher *events;
     VFSAccessList *vfs_access; /* outlives app->vfs; NULL without the option */
+    /* Loaded --input-bindings, owned for the run; NULL = built-in defaults. */
+    InputBindings *input_bindings;
     CoreAppRender render;
     CoreAppAudio audio;
     CoreAppResourceTable resources;
@@ -1095,6 +1100,7 @@ static BreakRuntimeError stage_simulation(CoreLevel *candidate) {
     desc.physics = candidate->physics;
     desc.user = user;
     desc.spawn = feet;
+    desc.bindings = candidate->input_bindings;
     candidate->simulation = core_app_simulation_create(&desc);
     if (!candidate->simulation) return BREAK_RUNTIME_FAILED;
     BreakRuntimeError reset = core_app_level_users_reset(&candidate->level_users, feet);
@@ -1615,6 +1621,7 @@ static BreakRuntimeError core_app_level_stage(CoreApp *app,
     candidate->generation = app->next_generation;
     candidate->access_vfs = app->vfs_access ? app->vfs : NULL;
     candidate->access_root = source->asset_root;
+    candidate->input_bindings = app->input_bindings;
     BreakRuntimeError result = stage_bscn(app, candidate, source->scene_root,
                                           source->scene_name, out_runtime_fatal);
     if (result != BREAK_RUNTIME_OK) goto reject;
@@ -3460,6 +3467,27 @@ BreakRuntimeError core_app_run(const CoreAppConfig *config, int *out_exit_code) 
         }
     }
 
+    stage = "input_bindings";
+    if (config->input_bindings_path) {
+        app->input_bindings = (InputBindings *)calloc(1u, sizeof(*app->input_bindings));
+        if (!app->input_bindings) {
+            result = BREAK_RUNTIME_OOM;
+            goto finished;
+        }
+        InputBindings *loaded_bindings = app->input_bindings;
+        const char *bindings_err = NULL;
+        u32 bindings_line = 0u;
+        if (!input_bindings_load_file(config->input_bindings_path, loaded_bindings, &bindings_err,
+                                      &bindings_line)) {
+            fprintf(stderr, "core_app: --input-bindings %s: %s",
+                    config->input_bindings_path, bindings_err ? bindings_err : "invalid");
+            if (bindings_line) fprintf(stderr, " (line %u)", bindings_line);
+            fputc('\n', stderr);
+            result = BREAK_RUNTIME_FAILED;
+            goto finished;
+        }
+    }
+
     stage = "io";
     app->vfs = vfs_create();
     if (!app->vfs) goto finished;
@@ -3821,6 +3849,7 @@ finished:
                     config->vfs_access_log_path);
         vfs_access_list_destroy(app->vfs_access);
     }
+    free(app->input_bindings);
     core_app_input_destroy(app->input);
     free(app->scenario.events);
     break_system_event_dispatcher_destroy(app->events);

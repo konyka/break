@@ -35,7 +35,8 @@ static BreakKernelBinding pad_binding(BreakKernelBindSource source, i32 code, f3
     return binding;
 }
 
-static BreakKernelError bind_actions(BreakKernel *actor_runtime) {
+static BreakKernelError bind_actions(BreakKernel *actor_runtime,
+                                    const InputBindings *override) {
     static const char *const names[CORE_APP_ACTION_COUNT] = {
         "forward", "back", "left", "right", "jump",
         "interact", "fire", "save", "load"
@@ -78,6 +79,20 @@ static BreakKernelError bind_actions(BreakKernel *actor_runtime) {
         actions[i].bindings = bindings[i];
         actions[i].binding_count = counts[i];
     }
+    /* A loaded asset overrides the actions it names; an action it omits keeps
+     * the built-in default, so the index-addressed CORE_APP_ACTION_* lookup in
+     * core_app_simulation_intent never sees an unbound slot. */
+    if (override) {
+        for (u32 o = 0u; o < override->action_count; o++) {
+            const InputAction *replacement = &override->actions[o];
+            for (i = 0u; i < CORE_APP_ACTION_COUNT; ++i) {
+                if (strcmp(actions[i].name, replacement->name) != 0) continue;
+                actions[i].bindings = &replacement->bindings[0].binding;
+                actions[i].binding_count = replacement->binding_count;
+                break;
+            }
+        }
+    }
     return break_kernel_bind_actions(actor_runtime, actions, CORE_APP_ACTION_COUNT);
 }
 
@@ -97,7 +112,7 @@ CoreAppSimulation *core_app_simulation_create(const CoreAppSimulationDesc *desc)
         !isfinite(desc->spawn.e[2])) {
         return NULL;
     }
-    if (bind_actions(desc->actor_runtime) != BREAK_KERNEL_OK) return NULL;
+    if (bind_actions(desc->actor_runtime, desc->bindings) != BREAK_KERNEL_OK) return NULL;
     simulation = (CoreAppSimulation *)calloc(1u, sizeof(*simulation));
     if (!simulation) return NULL;
     simulation->desc = *desc;
