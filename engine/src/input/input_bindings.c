@@ -62,25 +62,44 @@ static bool parse_source(const char *token, BreakKernelBindSource *out_source) {
     return false;
 }
 
-/* pad column: 0 for non-pad sources, 0..255 for pad sources. */
+/* pad column: 0 for non-pad sources, 0..INPUT_MAX_PADS-1 for pad sources. */
 static bool parse_pad(const char *token, BreakKernelBindSource source, i32 *out_pad) {
     char *end = NULL;
     long value = strtol(token, &end, 10);
-    if (!end || *end || value < 0 || value > 255) return false;
+    if (!end || end == token || *end || value < 0 || value >= INPUT_MAX_PADS) return false;
     bool is_pad = source == BREAK_KERNEL_BIND_PAD_BUTTON || source == BREAK_KERNEL_BIND_PAD_AXIS;
     if (!is_pad && value != 0) return false;
     *out_pad = (i32)value;
     return true;
 }
 
+/* The exclusive code limit break_kernel_bind_actions accepts for `source`. */
+static long code_limit(BreakKernelBindSource source) {
+    switch (source) {
+    case BREAK_KERNEL_BIND_KEY:
+    case BREAK_KERNEL_BIND_MOUSE_BUTTON:
+        return INPUT_MAX_KEYS;
+    case BREAK_KERNEL_BIND_MOUSE_AXIS:
+        return 3;
+    case BREAK_KERNEL_BIND_PAD_BUTTON:
+        return INPUT_MAX_PAD_BUTTONS;
+    case BREAK_KERNEL_BIND_PAD_AXIS:
+        return INPUT_MAX_AXES;
+    default:
+        return 0;
+    }
+}
+
 /* A decimal number is always a code. Only a KEY accepts a non-numeric single
  * character, which names that key ("key w" == "key 119"); every other source
- * needs a number, so a pad axis "1" cannot silently become the letter '1'. */
+ * needs a number, so a pad axis "1" cannot silently become the letter '1'.
+ * Codes outside what break_kernel_bind_actions accepts for the source are
+ * rejected here, so a file that parses also binds. */
 static bool parse_code(const char *token, BreakKernelBindSource source, i32 *out_code) {
     char *end = NULL;
     long value = strtol(token, &end, 10);
     if (end && end != token && *end == '\0') {
-        if (value < 0 || value > 65535) return false;
+        if (value < 0 || value >= code_limit(source)) return false;
         *out_code = (i32)value;
         return true;
     }
@@ -97,6 +116,14 @@ static bool parse_scale(const char *token, f32 *out) {
     if (!end || *end) return false;
     if (!(value == value) || value < -1.0e6 || value > 1.0e6) return false;
     *out = (f32)value;
+    return true;
+}
+
+/* Same character rule as break_kernel_copy_name: no control bytes, no '#'. */
+static bool action_name_ok(const char *name) {
+    for (const unsigned char *c = (const unsigned char *)name; *c; c++) {
+        if (*c <= ' ' || *c == '#') return false;
+    }
     return true;
 }
 
@@ -183,6 +210,10 @@ bool input_bindings_parse(const char *text, usize length, InputBindings *out, co
             fail(&p, line_number, "action name too long");
             goto reject;
         }
+        if (!action_name_ok(tokens[0])) {
+            fail(&p, line_number, "bad action name");
+            goto reject;
+        }
         BreakKernelBindSource source;
         if (!parse_source(tokens[1], &source)) {
             fail(&p, line_number, "unknown binding source");
@@ -255,6 +286,12 @@ bool input_bindings_load_file(const char *path, InputBindings *out, const char *
         return false;
     }
     usize length = fread(text, 1u, INPUT_BINDINGS_MAX_BYTES + 1u, file);
+    if (ferror(file)) {
+        fclose(file);
+        free(text);
+        if (err) *err = "cannot read bindings file";
+        return false;
+    }
     bool extra = false;
     if (length > INPUT_BINDINGS_MAX_BYTES) {
         extra = true;

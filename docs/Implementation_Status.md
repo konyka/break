@@ -15930,3 +15930,35 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **验证**：本机连续运行 200 次全部 23/23 通过；Metal 和 MoltenVK 构建均为 23/23。变异验证：把容量改为 2 后，新增的第 4 个无效消息断言判红。
 
 本提交自身的远端工作流结果不在此预写。
+
+
+## 输入绑定、物理碰撞过滤与 glTF URI 测试的审查修正（2026-12-07）
+
+- **同步**：本地从 `7281cfd7` 快进到 `d7fda877`，共 27 个上游提交，涉及 localization、cvar groups、VFS access log 与 packer `--list`、physics layer/mask、input bindings 资产。合并后的基线：Metal 518/518，MoltenVK 523/523。
+- **输入绑定能解析却绑不上**：`input_bindings.c` 原先接受 0..65535 的 code 和 0..255 的 pad，还接受含 `#` 或控制字节的动作名。`break_kernel_bind_actions` 拒绝这些值，所以 `core_app --input-bindings` 能加载这样的文件，到关卡阶段才因 INVALID 失败，没有行号，也和 `core_app.h` 的“坏文件不启动”不符。
+  - 修复：`parse_code` 按 source 使用与内核相同的上限（key/mouse_button < `INPUT_MAX_KEYS`，mouse_axis 0..2，pad_button < `INPUT_MAX_PAD_BUTTONS`，pad_axis < `INPUT_MAX_AXES`）；pad 必须小于 `INPUT_MAX_PADS`；动作名按 `break_kernel_copy_name` 的规则检查。
+  - 读文件时补了 `ferror` 检查。
+  - `input_bindings.h` 原先描述的 `<source>[:<pad>]` 语法从未实现，已改为实际格式 `<action> <source> <code> <pad> [scale]`，并写明单个数字始终按数值解析。
+  - 新测试 `parse_limits_match_the_kernel_binder` 链接 `break_kernel`：每个 source 的最大合法值必须能绑定，越界一位必须解析失败。
+  - 变异验证：放回旧的 code 上限、旧的 pad 上限、去掉动作名检查，三种变异都判红。
+- **CCD 忽略碰撞过滤**：`ccd_sweep` 的静态和动态两遍扫掠都不检查 layer/mask，开了 CCD 的物体仍会被本应穿过的物体挡住。现在两遍都调用 `physics_pair_passes_filter`。
+- **修改过滤器不唤醒睡眠物体**：物体在地面上睡眠后，把过滤器改成排除地面，因为不再有接触，它会一直悬空。现在 `physics_body_set_collision_filter` 在 layer/mask 变化时唤醒该物体，`physics.h` 已同步说明。
+  - 新测试 `collision_filter_applies_to_ccd`（静态墙和动态墙各一次）与 `collision_filter_change_wakes_a_sleeper`。
+  - 变异验证：分别去掉两遍的过滤检查和唤醒调用，三种变异都判红。
+  - 物理测试 90/90。
+- **glTF 反斜杠 URI 测试永远不会失败**：旧测试引用的 `.bin` 都不存在，所以即使没有 URI 守卫，加载也会因为缺文件而失败。另外两个反斜杠用例旧守卫本来就拒绝。
+  - 现在先用 `r431_plain.bin` 证明同样的数据在普通文件名下能加载；在 POSIX 上再真实创建 `C:evil.bin` 和 `r431\evil.bin`，要求它们被拒绝。
+  - 变异验证：去掉 `strchr(uri,'\\') || strchr(uri,':')` 后判红。
+- **只改文档**：
+  - `vfs_access_list` 的 `dropped` 统计的是被丢弃的打开次数，不是不同路径数；头文件和设计文档已改正。
+  - cvar group 在 changed 回调中加载时返回 INVALID（原因是 `break_cvar_register` 拒绝注册），不是头文件写的 REJECTED；头文件已改正。
+  - `localization.h` 中 `@key` 去掉的是所有结尾的点，注释已改正。
+- **已知但未修**：
+  - 角色控制器的扫掠不看碰撞过滤器。
+  - 输入绑定文件中拼错的动作名会被静默忽略。
+  - cvar group 成员名非法时，错误信息说的是“bad value”。
+  - `test_vfs_access_list` 的 `write_produces_the_manifest_and_is_atomic` 实际上没有在同一路径上验证原子性。
+  - packer 检测不到输入在打包期间变长。
+- **macOS 本机验证**（修复后）：Metal **518/518**，MoltenVK **523/523**；新代码通过 `-Wshadow` 自查。
+
+本提交自身的远端工作流结果不在此预写。

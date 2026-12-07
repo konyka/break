@@ -535,33 +535,72 @@ TEST(gltf_rejects_traversal_buffer_uri)
     remove(TMP_GLTF);
 }
 
-/* R431 again, now on the URI guard: gltf_uri_safe splits segments on '/', so
- * a backslash uri ("..\\evil.bin") would pass and then be opened by fopen on
- * Windows, where '\\' is a separator too. Backslash and drive letters are
- * rejected outright. */
+/* R431 again, now on the URI guard: backslash and drive-letter URIs are
+ * rejected outright. On Windows '\\' is a separator and "C:" a drive, so
+ * fopen would follow them; the VFS refuses both too. On POSIX each URI below
+ * also exists as a real 36-byte file (a backslash or colon is an ordinary
+ * filename byte there), and the same bytes load under a plain name, so the
+ * rejection can only come from the guard, not from a missing buffer. */
+static void gltf_buffer_json(char *json, usize cap, const char *uri)
+{
+    snprintf(json, cap,
+             "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,"
+             "\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0}],"
+             "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}],"
+             "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,"
+             "\"count\":3,\"type\":\"VEC3\"}],"
+             "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36}],"
+             "\"buffers\":[{\"byteLength\":36,\"uri\":\"%s\"}]}",
+             uri);
+}
+
+static bool write_bin(const char *path, const void *data, usize n);
+
 TEST(gltf_rejects_backslash_buffer_uri)
 {
-    static const char *const k_uris[] = {"..\\r431_evil.bin", "sub\\..\\..\\x.bin",
-                                         "C:evil.bin"};
-    for (u32 i = 0; i < 3u; i++) {
-        char json[1024];
-        snprintf(json, sizeof(json),
-                 "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,"
-                 "\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0}],"
-                 "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}],"
-                 "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,"
-                 "\"count\":3,\"type\":\"VEC3\"}],"
-                 "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36}],"
-                 "\"buffers\":[{\"byteLength\":36,\"uri\":\"%s\"}]}",
-                 k_uris[i]);
+    static const f32 k_triangle[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+    static const char *const k_json_uris[] = {"..\\\\r431_evil.bin",
+                                              "sub\\\\..\\\\..\\\\x.bin",
+                                              "C:evil.bin", "r431\\\\evil.bin"};
+#if !defined(_WIN32)
+    static const char *const k_file_names[] = {NULL, NULL, "C:evil.bin", "r431\\evil.bin"};
+#endif
+    char dir[128];
+    snprintf(dir, sizeof dir, "%s", TMP_GLTF);
+    *(strrchr(dir, '/') + 1) = '\0';
+    char json[1024];
+    char bin_path[256];
+    AssetCtx ctx;
+    Scene scene;
+
+    snprintf(bin_path, sizeof bin_path, "%sr431_plain.bin", dir);
+    ASSERT_TRUE(write_bin(bin_path, k_triangle, sizeof k_triangle));
+    gltf_buffer_json(json, sizeof json, "r431_plain.bin");
+    ASSERT_TRUE(write_text(TMP_GLTF, json));
+    asset_ctx_init(&ctx, NULL);
+    ctx.vfs = NULL;
+    memset(&scene, 0, sizeof(scene));
+    ASSERT_TRUE(asset_load_gltf(&ctx, TMP_GLTF, &scene));
+    asset_scene_free(&ctx, &scene);
+    remove(bin_path);
+
+    for (u32 i = 0; i < 4u; i++) {
+#if !defined(_WIN32)
+        if (k_file_names[i]) {
+            snprintf(bin_path, sizeof bin_path, "%s%s", dir, k_file_names[i]);
+            ASSERT_TRUE(write_bin(bin_path, k_triangle, sizeof k_triangle));
+        }
+#endif
+        gltf_buffer_json(json, sizeof json, k_json_uris[i]);
         ASSERT_TRUE(write_text(TMP_GLTF, json));
-        AssetCtx ctx;
         asset_ctx_init(&ctx, NULL);
         ctx.vfs = NULL;
-        Scene scene;
         memset(&scene, 0, sizeof(scene));
         ASSERT_FALSE(asset_load_gltf(&ctx, TMP_GLTF, &scene));
         remove(TMP_GLTF);
+#if !defined(_WIN32)
+        if (k_file_names[i]) remove(bin_path);
+#endif
     }
 }
 

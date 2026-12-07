@@ -8,13 +8,18 @@
  *
  *   # comment
  *   version 1
- *   <action> <source>[:<pad>] <code> [scale]
+ *   <action> <source> <code> <pad> [scale]
  *
  * <source> is key | mouse_button | mouse_axis | pad_button | pad_axis.
- * <code> is a key/mouse/pad code (a single printable character is accepted as
- * its ASCII code, so "key w" and "key 119" are the same binding). <scale> is a
- * decimal number, default 1. Blank lines and "#" comments are ignored. The
- * first "version" line must be "version 1".
+ * <code> is a decimal code, range-checked per source exactly as
+ * break_kernel_bind_actions does (key/mouse_button < INPUT_MAX_KEYS,
+ * mouse_axis 0..2, pad_button < INPUT_MAX_PAD_BUTTONS, pad_axis <
+ * INPUT_MAX_AXES). For key only, a single non-digit character is its ASCII
+ * code ("key w" == "key 119"); a digit is always a number, so the "1" key is
+ * "key 49". <pad> is 0 for non-pad sources and < INPUT_MAX_PADS for pad
+ * sources. <scale> is a decimal number, default 1. <action> must not contain
+ * '#' or control bytes. Blank lines and "#" comments are ignored. The first
+ * non-comment line must be "version 1".
  *
  * Parsing is all-or-nothing: a file with any bad line is rejected and the
  * caller keeps whatever it had. Actions appear in first-seen order and each

@@ -10088,6 +10088,16 @@ endif()
     set_tests_properties(test_crc32 PROPERTIES LABELS "headless")
     add_executable(test_input_bindings tests/test_input_bindings.c src/input/input_bindings.c)
     target_include_directories(test_input_bindings PRIVATE ${TEST_INCLUDE_DIRS})
+    # break_kernel checks that every file the parser accepts also binds.
+    target_link_libraries(test_input_bindings PRIVATE break_kernel)
+    if(ENGINE_PLATFORM STREQUAL "linux")
+        target_compile_definitions(test_input_bindings PRIVATE
+            ENGINE_PLATFORM_LINUX=1 _POSIX_C_SOURCE=199309L)
+        target_link_libraries(test_input_bindings PRIVATE pthread m)
+    elseif(ENGINE_PLATFORM STREQUAL "windows")
+        target_compile_definitions(test_input_bindings PRIVATE ENGINE_PLATFORM_WINDOWS=1)
+        target_link_libraries(test_input_bindings PRIVATE kernel32)
+    endif()
     add_test(NAME test_input_bindings COMMAND test_input_bindings)
     set_tests_properties(test_input_bindings PROPERTIES LABELS "headless;input")
 

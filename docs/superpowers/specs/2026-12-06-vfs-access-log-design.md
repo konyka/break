@@ -46,12 +46,12 @@ u32 vfs_access_list_count(const VFSAccessList *list);
 /* 首次打开的顺序；同一路径只记一次，并累计打开次数。 */
 const char *vfs_access_list_path(const VFSAccessList *list, u32 index);
 u32 vfs_access_list_opens(const VFSAccessList *list, u32 index);
-u32 vfs_access_list_dropped(const VFSAccessList *list);   /* 超出上限而丢弃的不同路径数 */
+u32 vfs_access_list_dropped(const VFSAccessList *list);   /* 因超出上限或路径过长而丢弃的打开次数（不是不同路径数） */
 /* 写清单：头部 "break-vfs-access 1"，每行 "<opens> <size> <dir|pak> <path>"，原子写入。 */
 bool vfs_access_list_write(const VFSAccessList *list, const char *path);
 ```
 
-- 最多记录 `VFS_MAX_PAK_ENTRIES`（4096）个不同路径，与一个 pak 能容纳的条目数相同。超出的路径计入 `dropped`，不分配内存。
+- 最多记录 `VFS_MAX_PAK_ENTRIES`（4096）个不同路径，与一个 pak 能容纳的条目数相同。超出的路径不分配内存，每次打开都计入 `dropped`，所以 `dropped` 是丢弃的打开次数，不是丢弃的不同路径数。
 - 查重使用 FNV-1a 加开放寻址，与 VFS 的 pak 表做法一致。
 - 线程：由 VFS 的锁串行调用，本身不加锁。
 

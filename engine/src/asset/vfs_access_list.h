@@ -16,8 +16,9 @@ typedef struct VFSAccessList VFSAccessList;
 VFSAccessList *vfs_access_list_create(void);
 void vfs_access_list_destroy(VFSAccessList *list);
 
-/* A VFSAccessFn; user is the list. Paths of VFS_MAX_PATH bytes or more and
- * new paths past VFS_ACCESS_LIST_MAX_PATHS are counted as dropped. */
+/* A VFSAccessFn; user is the list. Opens of paths of VFS_MAX_PATH bytes or
+ * more, and of new paths past VFS_ACCESS_LIST_MAX_PATHS, are counted as
+ * dropped: the count is of opens, so one dropped path opened 10 times adds 10. */
 void vfs_access_list_record(const char *path, VFSAccessSource source, usize size, void *user);
 
 /* Distinct paths, in first-open order. */

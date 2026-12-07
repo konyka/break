@@ -60,10 +60,11 @@ void break_cvar_group_set_destroy(BreakCVarGroupSet *groups);
  * On a parse, limit or registration failure nothing is registered and no
  * member changes; error (may be NULL) receives "line N: reason" or a fixed
  * message.
- *   INVALID  NULL argument, bad name or flags, malformed file
+ *   INVALID  NULL argument, bad name or flags, malformed file, or called
+ *            inside a changed callback (break_cvar_register refuses then)
  *   FAILED   a member is not registered, or the file cannot be read
  *   OVERLOAD a limit is exceeded or the set is full
- *   REJECTED `name` is already a CVar, or inside a changed callback
+ *   REJECTED `name` is already a CVar
  * Members are applied with break_cvar_parse_set (allow_cheat false); a
  * member that already holds its value is skipped (no changed callback), a
  * member that refuses its value keeps its old one, the rest are still

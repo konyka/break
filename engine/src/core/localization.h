@@ -63,8 +63,8 @@ const char *localization_get(Localization *loc, const char *key);
 bool localization_has(const Localization *loc, const char *key);
 u32 localization_missing_count(const Localization *loc);
 
-/* Replaces every @key (the longest run of key characters after '@', minus a
- * trailing '.') with localization_get; a key that is not found stays
+/* Replaces every @key (the longest run of key characters after '@', minus any
+ * trailing '.'s) with localization_get; a key that is not found stays
  * "@key"; "@@" writes "@"; a lone '@' is kept. Always NUL-terminates when
  * capacity > 0 and never ends on a partial UTF-8 sequence; false when
  * truncated. */

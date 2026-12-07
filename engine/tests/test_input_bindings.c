@@ -1,6 +1,7 @@
 #include "test_framework.h"
 
 #include <input/input_bindings.h>
+#include <kernel/break_kernel.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -186,6 +187,50 @@ TEST(single_character_code_only_applies_to_keys)
     ASSERT_TRUE(parse_fails("version 1\nforward pad_axis x 0 1\n", &reason));
 }
 
+/* Every code/pad the parser accepts must also pass break_kernel_bind_actions,
+ * and the first value past each kernel limit must be a parse error, so a file
+ * that loads cannot fail later when core_app binds it. */
+TEST(parse_limits_match_the_kernel_binder)
+{
+    static const struct {
+        const char *source;
+        i32 code_end;
+        i32 pad_end;
+    } k_limits[] = {
+        {"key", INPUT_MAX_KEYS, 1},
+        {"mouse_button", INPUT_MAX_KEYS, 1},
+        {"mouse_axis", 3, 1},
+        {"pad_button", INPUT_MAX_PAD_BUTTONS, INPUT_MAX_PADS},
+        {"pad_axis", INPUT_MAX_AXES, INPUT_MAX_PADS},
+    };
+    World *world = world_create();
+    BreakKernel *kernel = break_kernel_create(world, NULL);
+    ASSERT_NOT_NULL(kernel);
+    for (usize i = 0; i < sizeof(k_limits) / sizeof(k_limits[0]); i++) {
+        char text[96];
+        InputBindings bindings;
+        BreakKernelActionDesc descs[INPUT_BINDINGS_MAX_ACTIONS];
+        snprintf(text, sizeof(text), "version 1\na %s %d %d 1\n", k_limits[i].source,
+                 (int)(k_limits[i].code_end - 1), (int)(k_limits[i].pad_end - 1));
+        ASSERT_TRUE(parse_ok(text, &bindings));
+        u32 count = input_bindings_describe(&bindings, descs, INPUT_BINDINGS_MAX_ACTIONS);
+        ASSERT_EQ(break_kernel_bind_actions(kernel, descs, count), BREAK_KERNEL_OK);
+        snprintf(text, sizeof(text), "version 1\na %s %d 0 1\n", k_limits[i].source,
+                 (int)k_limits[i].code_end);
+        ASSERT_TRUE(parse_fails(text, NULL));
+        snprintf(text, sizeof(text), "version 1\na %s 0 %d 1\n", k_limits[i].source,
+                 (int)k_limits[i].pad_end);
+        ASSERT_TRUE(parse_fails(text, NULL));
+    }
+    const char *reason = NULL;
+    ASSERT_TRUE(parse_fails("version 1\na#b key w 0 1\n", &reason));
+    ASSERT_STR_EQ(reason, "bad action name");
+    ASSERT_TRUE(parse_fails("version 1\na\x01 key w 0 1\n", &reason));
+    ASSERT_STR_EQ(reason, "bad action name");
+    break_kernel_destroy(kernel);
+    world_destroy(world);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(parse_reads_actions_bindings_and_order);
     RUN_TEST(parse_rejects_each_malformed_shape);
@@ -195,4 +240,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(default_text_parses_and_covers_core_app_actions);
     RUN_TEST(load_file_reads_and_reports_a_missing_path);
     RUN_TEST(single_character_code_only_applies_to_keys);
+    RUN_TEST(parse_limits_match_the_kernel_binder);
 TEST_MAIN_END()

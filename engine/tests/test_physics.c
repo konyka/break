@@ -1747,6 +1747,49 @@ TEST(collision_filter_rejects_one_way)
     physics_world_destroy(pw);
 }
 
+/* CCD honours the filter: a fast CCD body filtered against a thin wall (static
+ * or dynamic) passes through instead of being clamped at it. */
+TEST(collision_filter_applies_to_ccd)
+{
+    for (int dynamic_wall = 0; dynamic_wall < 2; dynamic_wall++) {
+        PhysicsWorld *pw = physics_world_create(64);
+        PhysicsBodyHandle wall = physics_body_create(pw, vec3(5, 0, 0), vec3(0.1f, 5, 5),
+                                                     dynamic_wall ? 1.0f : 0.0f,
+                                                     dynamic_wall == 0, 0);
+        pw->bodies[wall.index].acceleration = vec3(0, 0, 0);
+        PhysicsBodyHandle id = physics_body_create_sphere(pw, vec3(0, 0, 0), 0.5f, 1.0f, false, 0);
+        pw->bodies[id.index].acceleration = vec3(0, 0, 0);
+        physics_body_set_ccd(pw, id, true);
+        physics_body_set_collision_filter(pw, id, 2u, 2u);
+        pw->bodies[id.index].velocity = vec3(1000, 0, 0);
+        physics_step(pw, 0.1f);
+        ASSERT_TRUE(pw->bodies[id.index].position.e[0] > 5.0f);
+        physics_world_destroy(pw);
+    }
+}
+
+/* A body asleep on the ground only wakes on contact; once a filter change
+ * excludes the ground there is no contact, so the setter must wake it. */
+TEST(collision_filter_change_wakes_a_sleeper)
+{
+    PhysicsWorld *pw = physics_world_create(8);
+    PhysicsBodyHandle ground = physics_body_create(pw, vec3(0,0,0), vec3(4,0.5f,4), 0.0f, true, 0);
+    PhysicsBodyHandle box = physics_body_create(pw, vec3(0,1.0f,0), vec3(0.5f,0.5f,0.5f), 1.0f, false, 0);
+    pw->bodies[ground.index].acceleration = vec3(0,0,0);
+    int frames = 0;
+    while (!pw->bodies[box.index].sleeping && frames < 1200) {
+        physics_step(pw, 1.0f/60.0f);
+        frames++;
+    }
+    ASSERT_TRUE(pw->bodies[box.index].sleeping);
+    f32 rest_y = pw->bodies[box.index].position.e[1];
+    physics_body_set_collision_filter(pw, box, 2u, 2u);
+    ASSERT_FALSE(pw->bodies[box.index].sleeping);
+    for (int i = 0; i < 120; i++) physics_step(pw, 1.0f/60.0f);
+    ASSERT_TRUE(pw->bodies[box.index].position.e[1] < rest_y - 1.0f);
+    physics_world_destroy(pw);
+}
+
 TEST(collision_filter_survives_revive)
 {
     PhysicsWorld *pw = physics_world_create(4);
@@ -1906,6 +1949,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(physics_state_hash_tracks_motion);
     RUN_TEST(collision_filter_default_collides_like_before);
     RUN_TEST(collision_filter_rejects_one_way);
+    RUN_TEST(collision_filter_applies_to_ccd);
+    RUN_TEST(collision_filter_change_wakes_a_sleeper);
     RUN_TEST(collision_filter_survives_revive);
     RUN_TEST(raycast_filtered_skips_layers);
     RUN_TEST(collision_filter_round_trips_through_snapshot);

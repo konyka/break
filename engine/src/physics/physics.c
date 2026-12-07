@@ -1835,6 +1835,7 @@ static bool ccd_sweep(PhysicsWorld *pw, u32 self, Vec3 origin, Vec3 delta,
         if (k == self) continue;
         RigidBody *s = &pw->bodies[k];
         if (!s->is_static) continue;
+        if (!physics_pair_passes_filter(&pw->bodies[self], s)) continue;
 
         AABB box = aabb_from_body(s);
         box.min = vec3_sub(box.min, vec3(radius, radius, radius));
@@ -1870,6 +1871,7 @@ static bool ccd_sweep(PhysicsWorld *pw, u32 self, Vec3 origin, Vec3 delta,
         if (k == self) continue;
         RigidBody *s = &pw->bodies[k];
         if (s->is_static) continue;
+        if (!physics_pair_passes_filter(&pw->bodies[self], s)) continue;
 
         AABB box = aabb_from_body(s);
         Vec3 sd = vec3_scale(s->velocity, dt);
@@ -2152,6 +2154,9 @@ void physics_step(PhysicsWorld *pw, f32 dt) {
 void physics_body_set_collision_filter(PhysicsWorld *pw, PhysicsBodyHandle body, u32 layer, u32 mask) {
     RigidBody *b = physics_body_resolve(pw, body);
     if (!b) return;
+    /* A sleeping body only wakes on contact, and a newly filtered pair never
+     * produces one: wake it so it re-evaluates against the new filter. */
+    if (b->collision_layer != layer || b->collision_mask != mask) physics_body_wake(pw, body);
     b->collision_layer = layer;
     b->collision_mask = mask;
 }

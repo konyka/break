@@ -191,9 +191,11 @@ void          physics_body_set_ccd(PhysicsWorld *pw, PhysicsBodyHandle body, boo
 /* Collision layers: a pair collides only when each body's layer bit is set in
  * the other's mask ((a->layer & b->mask) && (b->layer & a->mask)). Bodies and
  * new bodies default to layer 1, mask ~0u, i.e. everything collides as before.
- * Filtering runs before narrowphase, so a filtered pair costs no contact work
- * and never wakes a sleeping body. Bits are independent: a "group" is just a
- * bit plus the masks that exclude it. */
+ * Filtering runs before narrowphase and in the CCD sweeps, so a filtered pair
+ * costs no contact work, never wakes a sleeping body and never clamps a CCD
+ * body. Changing a body's filter wakes that body so it re-evaluates its
+ * contacts. Bits are independent: a "group" is just a bit plus the masks that
+ * exclude it. */
 void          physics_body_set_collision_filter(PhysicsWorld *pw, PhysicsBodyHandle body,
                                                 u32 layer, u32 mask);
 u32           physics_body_collision_layer(const PhysicsWorld *pw, PhysicsBodyHandle body);
