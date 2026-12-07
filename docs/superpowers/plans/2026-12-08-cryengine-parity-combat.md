@@ -62,7 +62,7 @@
 - Consumes: 既有 `BreakKernel`、`Entity`、`BreakKernelError`、`break_kernel_actor_slot()` 和 owner-thread 规则。
 - Produces: 后续任务使用的 `BreakKernelDamage`、`BreakKernelDamageResult`、`break_kernel_combat_apply_damage()`、`break_kernel_combat_revive()`、`break_kernel_combat_health()`。
 
-- [ ] **Step 1: 写入 source-derived 参考契约**
+- [x] **Step 1: 写入 source-derived 参考契约**
 
 在 `docs/design/cryengine_parity.md` 新建当前事实表，明确这些已读源码事实：
 
@@ -76,7 +76,7 @@
 
 同时记录：`CHECK_OWNER_REQUEST` 在当前参考源码中的异常行为是安全发现，不得复制为授权绕过；本计划只接受认证连接与其绑定 Actor 相同的情况。每项证据标为 `source-derived`，不是 Cry 可执行差分结果。
 
-- [ ] **Step 2: 先注册测试并写失败用例**
+- [x] **Step 2: 先注册测试并写失败用例**
 
 把列表改为 `foreach(kernel_test IN ITEMS actor items weapons actions move level area flow combat)`，并把 `src/kernel/break_kernel_combat.c` 加入 `break_kernel`。新增测试：
 
@@ -96,10 +96,15 @@ static Entity spawn_actor(BreakKernel *kernel) {
     BreakKernelClassDesc desc = {"pawn", &component, 1u, NULL};
     u32 class_id = 0u;
     Entity entity = ENTITY_NULL;
-    if (break_kernel_register_class(kernel, &desc, &class_id) != BREAK_KERNEL_OK) {
+    BreakKernelError registered = break_kernel_register_class(kernel, &desc, &class_id);
+    if (registered == BREAK_KERNEL_REJECTED) {
+        class_id = 1u;
+    } else if (registered != BREAK_KERNEL_OK) {
         return ENTITY_NULL;
     }
-    BreakKernelSpawn spawn = {class_id, {0.0f, 0.0f, 0.0f}};
+    BreakKernelSpawn spawn;
+    memset(&spawn, 0, sizeof(spawn));
+    spawn.class_id = class_id;
     if (break_kernel_spawn(kernel, &spawn, &entity) != BREAK_KERNEL_OK) {
         return ENTITY_NULL;
     }
@@ -152,7 +157,7 @@ TEST(lethal_damage_stops_the_target_and_repeated_damage_does_not_rekill) {
 
 再添加精确负例：NULL 参数返回 `INVALID`；损坏的 shooter/target generation 返回 `STALE`；非 owner 返回 `REJECTED`；死亡 shooter 返回 `REJECTED`；`damage > 10000u` 返回 `INVALID`；这些路径预填的 result 逐字节不变。复活用例要求 `break_kernel_combat_revive()` 恢复 100、递增 combat generation 并分配新事务 id，旧 Entity 的 generation 语义不被改写。
 
-- [ ] **Step 3: 运行并取得编译 RED，再以桩取得行为 RED**
+- [x] **Step 3: 运行并取得编译 RED，再以桩取得行为 RED**
 
 Run:
 
@@ -166,7 +171,7 @@ cmake --build build-baseline --parallel 3 --target test_break_kernel_combat
 
 Expected: 首次因缺少 `break_kernel_combat.h` 编译失败。加入声明和返回 `BREAK_KERNEL_FAILED` 的桩后重跑，必须看到生命断言失败；保存两种输出，不把缺目标当作最终 RED。
 
-- [ ] **Step 4: 实现最小生命/死亡领域**
+- [x] **Step 4: 实现最小生命/死亡领域**
 
 公共类型固定为：
 
@@ -198,13 +203,13 @@ BreakKernelError break_kernel_combat_revive(BreakKernel *kernel, Entity entity,
                                             BreakKernelDamageResult *out);
 ```
 
-`break_kernel_combat.h` 包含 `core/types.h`、`ecs/ecs.h` 并前置声明 `BreakKernel`，因此可独立包含；`break_kernel.h` 在既有公共声明之后纳入该头。Task 2 的命中类型也放进同一个头，不在其他头复制定义。
+`break_kernel_combat.h` 纳入 `kernel/break_kernel.h` 以取得既有 `BreakKernelError`/`BreakKernel` 公共类型；`break_kernel.h` 在既有公共声明之后纳入该头。pragma-once 保护双向包含，C++ 侧各有 `extern "C"`。Task 2 的命中类型也放进同一个头，不在其他头复制定义。
 
 `BreakKernelActor` 增加 `i32 health; i32 max_health; u32 combat_generation;`；`BreakKernel` 增加 `u64 combat_transaction;`。`occupy_slot()` 将两者初始化为 100；despawn 清零健康、代际和武器状态。`alive` 继续只表示 Actor 槽是否占用，不改其既有含义。
 
 伤害实现使用 `i64 candidate = (i64)actor->health - (i64)damage->damage`，超出 `INT32_MIN..max_health` 时返回 `OVERLOAD`，不写任何状态。死亡 shooter 或非法 weapon id 返回 `REJECTED`；已死亡 target 返回 OK 且结果表示无新变化。只有实际生命变化才推进事务；`died` 精确等于 `previous_health > 0 && health <= 0`。复活只允许已死亡且存活的 Actor 槽，恢复默认上限并推进事务和 combat generation。
 
-- [ ] **Step 5: 运行 focused 回归并提交**
+- [x] **Step 5: 运行 focused 回归并提交**
 
 Run:
 

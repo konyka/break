@@ -881,6 +881,7 @@ add_library(break_kernel STATIC
     src/kernel/break_kernel.c
     src/kernel/break_kernel_actor.c
     src/kernel/break_kernel_items.c
+    src/kernel/break_kernel_combat.c
     src/kernel/break_kernel_weapons.c
     src/kernel/break_kernel_actions.c
     src/kernel/break_kernel_move.c
@@ -5733,7 +5734,7 @@ endif()
     endif()
     add_test(NAME test_ecs COMMAND test_ecs)
 
-    foreach(kernel_test IN ITEMS actor items weapons actions move level area flow)
+    foreach(kernel_test IN ITEMS actor items weapons actions move level area flow combat)
         add_executable(test_break_kernel_${kernel_test} tests/test_break_kernel_${kernel_test}.c)
         target_include_directories(test_break_kernel_${kernel_test} PRIVATE ${TEST_INCLUDE_DIRS})
         target_link_libraries(test_break_kernel_${kernel_test} PRIVATE break_kernel)

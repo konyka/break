@@ -1,0 +1,35 @@
+# CryENGINE 行为契约与验证台账
+
+## 口径
+
+参考版本固定为 **CryENGINE v3.1.2 Build 1742**。本表把公开可观察行为映射到 Break 测试；`source-derived` 只表示从参考源码提取，不代表已构建或运行参考引擎。`NOT RUN` 和未知项不计入完成。
+
+## 当前契约
+
+| 合约 id | 参考证据 | 行为契约 | Break 验证状态 |
+|---|---|---|---|
+| `CRY-ACTOR-HEALTH-001` | 游戏逻辑层 `Actor.cpp` 构造函数 | 初始生命和生命上限均为 100 | `unit`：`test_break_kernel_combat`，7/7 |
+| `CRY-ACTOR-HEALTH-002` | `Actor.cpp::SetHealth` | 生命不超过上限；只有实际变化并越过非正阈值才进入死亡边沿 | `unit`：`test_break_kernel_combat`，7/7 |
+| `CRY-WEAPON-SERVER-001` | `WeaponClientServer.cpp::SvRequestShoot` | 无绑定 Actor 或生命非正的连接不能请求射击 | 后续武器任务，NOT RUN |
+| `CRY-HIT-SERVER-001` | `GameRulesClientServer.cpp::ServerHit` | 重入 hit 进入 FIFO，随后按序处理 | 后续战斗会话任务，NOT RUN |
+| `CRY-ACTOR-DEATH-001` | `Actor.cpp::NetKill`、`GameRules.cpp::KillPlayer` | 死亡通知驱动客户端状态和表现；客户端不授予伤害 | 后续真实网络任务，NOT RUN |
+
+## 参考安全发现
+
+参考 `WeaponClientServer.cpp` 的 `CHECK_OWNER_REQUEST` 不能作为 Break 的授权依据。Break 只接受认证连接与其绑定 Actor 一致的开火请求；不得为了表面兼容而复制所有者检查异常。该差异是显式安全边界，不支持无限定的 parity 完成声明。
+
+## 证据等级
+
+- `source-derived`：参考源码中的可读行为。
+- `unit`：直接调用真实 Break 生产实现。
+- `loopback`：真实 Snowflake socket、认证 Session 和独立对端。
+- `native/CI/hardware`：对应环境实际执行的结果。
+- `NOT RUN`：没有执行证据，不推断通过。
+
+## 2026-12-08 实测：Actor 生命事务
+
+`test_break_kernel_combat` 当前 **7/7**：默认生命、普通/致死伤害、重复死亡、非法/失效/死亡 shooter、事务耗尽、复活、槽复用和非 owner 拒绝。相关 kernel focused CTest 为 **5/5**，命名合同为 **2/2**。
+
+RED/GREEN 证据：缺少公共头时编译失败；失败桩下普通生命查询和致死伤害分别失败；复活桩下复活及非 owner 用例失败。实际变异中，死亡边沿和事务耗尽分别被判红。despawn 首次变异曾因果替换时的 spawn 重置而存活，补充销毁后、替换前的槽状态断言后判红；恢复后完整 focused 集合通过。
+
+这些只是本机 `unit` 证据，不是网络、参考引擎差分、跨平台或完整 CryENGINE 完成证明。

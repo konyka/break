@@ -14,6 +14,9 @@ static BreakKernelError occupy_slot(BreakKernel *kernel, Entity entity, u32 clas
     kernel->actors[slot].entity = entity;
     kernel->actors[slot].class_id = class_id;
     kernel->actors[slot].alive = true;
+    kernel->actors[slot].health = BREAK_KERNEL_DEFAULT_HEALTH;
+    kernel->actors[slot].max_health = BREAK_KERNEL_DEFAULT_HEALTH;
+    kernel->actors[slot].combat_generation = 1u;
     kernel->slot_of[entity.index] = slot;
     kernel->live_count++;
     *out_slot = slot;
@@ -114,6 +117,9 @@ BreakKernelError break_kernel_despawn(BreakKernel *kernel, Entity entity) {
     break_kernel_weapons_on_despawn(kernel, slot);
     break_kernel_items_on_despawn(kernel, slot);
     world_destroy_entity(kernel->world, entity);
+    kernel->actors[slot].health = 0;
+    kernel->actors[slot].max_health = 0;
+    kernel->actors[slot].combat_generation = 0u;
     kernel->actors[slot].alive = false;
     kernel->actors[slot].entity = ENTITY_NULL;
     kernel->slot_of[entity.index] = UINT32_MAX;

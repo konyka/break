@@ -221,3 +221,5 @@ BreakKernelError break_kernel_area_tick(BreakKernel *kernel);
 #ifdef __cplusplus
 } /* extern "C" */
 #endif
+
+#include <kernel/break_kernel_combat.h>

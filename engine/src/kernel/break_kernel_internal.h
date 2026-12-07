@@ -17,6 +17,9 @@ typedef struct BreakKernelActor {
     Entity entity;
     u32 class_id;
     bool alive;
+    i32 health;
+    i32 max_health;
+    u32 combat_generation;
     u32 weapon_id;
     u32 magazine;
     u32 now_tick;
@@ -53,6 +56,7 @@ struct BreakKernel {
     BreakKernelItemDesc items[BREAK_KERNEL_MAX_ITEMS + 1u];
     BreakKernelWeaponDesc weapons[BREAK_KERNEL_MAX_ITEMS + 1u];
     u64 fire_sequence;
+    u64 combat_transaction;
     u32 *inventories; /* actor_slot * (BREAK_KERNEL_MAX_ITEMS + 1) + item_id */
     u32 *free_stack;
     u32 free_top;
