@@ -19,12 +19,12 @@ static const char k_default_text[] =
     "jump key 32 0 1\n"
     "jump pad_button 0 0 1\n"
     "interact key e 0 1\n"
-    "interact pad_button 3 0 1\n"
-    "fire mouse_button 1 0 1\n"
-    "fire pad_button 10 0 1\n"
+    "interact pad_button 2 0 1\n"
+    "fire mouse_button 300 0 1\n"
+    "fire pad_button 5 0 1\n"
     "# Session\n"
-    "save key 294 0 1\n"
-    "load key 297 0 1\n";
+    "save key 275 0 1\n"
+    "load key 279 0 1\n";
 
 const char *input_bindings_default_text(void) {
     return k_default_text;
@@ -196,7 +196,7 @@ bool input_bindings_parse(const char *text, usize length, InputBindings *out, co
         if (!saw_version) {
             if (token_count != 2u || strcmp(tokens[0], "version") != 0 ||
                 strcmp(tokens[1], "1") != 0) {
-                fail(&p, line_number, "line 1: missing 'version 1'");
+                fail(&p, line_number, "first line must be 'version 1'");
                 goto reject;
             }
             saw_version = true;

@@ -196,12 +196,20 @@ void          physics_body_set_ccd(PhysicsWorld *pw, PhysicsBodyHandle body, boo
  * body. Changing a body's filter wakes that body so it re-evaluates its
  * contacts. Bits are independent: a "group" is just a bit plus the masks that
  * exclude it. */
+/* The pair test itself; the step, CCD and the character controller all use
+ * it, so a filtered pair costs no narrowphase anywhere. */
+static inline bool physics_pair_passes_filter(const RigidBody *a, const RigidBody *b) {
+    return (a->collision_layer & b->collision_mask) != 0u &&
+           (b->collision_layer & a->collision_mask) != 0u;
+}
 void          physics_body_set_collision_filter(PhysicsWorld *pw, PhysicsBodyHandle body,
                                                 u32 layer, u32 mask);
 u32           physics_body_collision_layer(const PhysicsWorld *pw, PhysicsBodyHandle body);
 u32           physics_body_collision_mask(const PhysicsWorld *pw, PhysicsBodyHandle body);
-/* physics_raycast with a filter: the ray only hits bodies whose layer bit is
- * set in mask. mask == ~0u hits everything, like physics_raycast. */
+/* physics_raycast with a filter: the ray only hits bodies whose layer has a
+ * bit set in mask. mask == ~0u hits every body except layer-0 ones, which
+ * collide with nothing and are skipped by every filtered query; mask == 0 hits
+ * nothing. Use physics_raycast for an unfiltered ray. */
 bool          physics_raycast_filtered(const PhysicsWorld *pw, Vec3 origin, Vec3 dir,
                                        f32 max_dist, u32 mask, PhysicsBodyHandle *out_body,
                                        f32 *out_t);

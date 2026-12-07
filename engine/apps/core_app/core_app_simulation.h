@@ -54,6 +54,10 @@ typedef struct CoreAppAccumulator {
 
 typedef struct CoreAppSimulation CoreAppSimulation;
 
+/* The first action in `bindings` that core_app does not define, or NULL when
+ * every name is known (or `bindings` is NULL). A misspelt action would
+ * otherwise be dropped silently and the default kept. */
+const char *core_app_simulation_unknown_action(const InputBindings *bindings);
 CoreAppSimulation *core_app_simulation_create(const CoreAppSimulationDesc *desc);
 void core_app_simulation_destroy(CoreAppSimulation *simulation);
 BreakRuntimeError core_app_simulation_intent(CoreAppSimulation *simulation,

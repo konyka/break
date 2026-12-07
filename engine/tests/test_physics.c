@@ -1790,6 +1790,33 @@ TEST(collision_filter_change_wakes_a_sleeper)
     physics_world_destroy(pw);
 }
 
+/* Changing the supporting body's filter must also wake the sleeper resting on
+ * it, or the sleeper hangs in the air with no contact left to wake it. */
+TEST(collision_filter_change_on_support_wakes_the_resting_body)
+{
+    PhysicsWorld *pw = physics_world_create(8);
+    PhysicsBodyHandle ground = physics_body_create(pw, vec3(0,0,0), vec3(4,0.5f,4), 0.0f, true, 0);
+    PhysicsBodyHandle box = physics_body_create(pw, vec3(0,1.0f,0), vec3(0.5f,0.5f,0.5f), 1.0f, false, 0);
+    pw->bodies[ground.index].acceleration = vec3(0,0,0);
+    int frames = 0;
+    while (!pw->bodies[box.index].sleeping && frames < 1200) {
+        physics_step(pw, 1.0f/60.0f);
+        frames++;
+    }
+    ASSERT_TRUE(pw->bodies[box.index].sleeping);
+    f32 rest_y = pw->bodies[box.index].position.e[1];
+    physics_body_set_collision_filter(pw, ground, 1u, 2u);
+    ASSERT_FALSE(pw->bodies[box.index].sleeping);
+    for (int i = 0; i < 120; i++) physics_step(pw, 1.0f/60.0f);
+    ASSERT_TRUE(pw->bodies[box.index].position.e[1] < rest_y - 1.0f);
+    /* Setting the same filter again is not a change and wakes nothing. */
+    PhysicsBodyHandle sleeper = physics_body_create(pw, vec3(10,1.0f,0), vec3(0.5f,0.5f,0.5f), 1.0f, false, 0);
+    pw->bodies[sleeper.index].sleeping = true;
+    physics_body_set_collision_filter(pw, ground, 1u, 2u);
+    ASSERT_TRUE(pw->bodies[sleeper.index].sleeping);
+    physics_world_destroy(pw);
+}
+
 TEST(collision_filter_survives_revive)
 {
     PhysicsWorld *pw = physics_world_create(4);
@@ -1826,9 +1853,19 @@ TEST(raycast_filtered_skips_layers)
     ASSERT_EQ(hit_body.index, far_body.index);
     ASSERT_TRUE(hit_t > 5.0f && hit_t < 5.6f);
     ASSERT_FALSE(physics_raycast_filtered(pw, vec3(0,0,0), vec3(0,0,1), 100.0f, 4u, &hit_body, &hit_t));
-    /* ~0u behaves exactly like physics_raycast. */
+    /* ~0u hits the nearest body with any layer bit. */
     ASSERT_TRUE(physics_raycast_filtered(pw, vec3(0,0,0), vec3(0,0,1), 100.0f, ~0u, &hit_body, &hit_t));
     ASSERT_EQ(hit_body.index, near_body.index);
+    /* A layer-0 body collides with nothing, so no filtered ray hits it, not
+     * even ~0u; the unfiltered physics_raycast still does. mask 0 hits nothing. */
+    physics_body_set_collision_filter(pw, near_body, 0u, ~0u);
+    ASSERT_TRUE(physics_raycast_filtered(pw, vec3(0,0,0), vec3(0,0,1), 100.0f, ~0u, &hit_body, &hit_t));
+    ASSERT_EQ(hit_body.index, far_body.index);
+    ASSERT_TRUE(physics_raycast(pw, vec3(0,0,0), vec3(0,0,1), 100.0f, &hit_body, &hit_t));
+    ASSERT_EQ(hit_body.index, near_body.index);
+    hit_t = -1.0f;
+    ASSERT_FALSE(physics_raycast_filtered(pw, vec3(0,0,0), vec3(0,0,1), 100.0f, 0u, &hit_body, &hit_t));
+    ASSERT_TRUE(hit_t == -1.0f);
     physics_world_destroy(pw);
 }
 
@@ -1951,6 +1988,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(collision_filter_rejects_one_way);
     RUN_TEST(collision_filter_applies_to_ccd);
     RUN_TEST(collision_filter_change_wakes_a_sleeper);
+    RUN_TEST(collision_filter_change_on_support_wakes_the_resting_body);
     RUN_TEST(collision_filter_survives_revive);
     RUN_TEST(raycast_filtered_skips_layers);
     RUN_TEST(collision_filter_round_trips_through_snapshot);

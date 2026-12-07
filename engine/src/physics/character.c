@@ -14,6 +14,8 @@ CharacterController character_create(Vec3 pos, f32 radius, f32 height) {
     cc.grounded = false;
     cc.jump_requested = false;
     cc.ground_body = PHYSICS_BODY_HANDLE_INVALID;
+    cc.collision_layer = 1u;
+    cc.collision_mask = ~0u;
     return cc;
 }
 
@@ -33,6 +35,8 @@ static RigidBody char_capsule(const CharacterController *cc, Vec3 feet) {
     cap.radius      = r;
     cap.half_height = (cy1 - cy0) * 0.5f;
     cap.is_static   = false;
+    cap.collision_layer = cc->collision_layer;
+    cap.collision_mask  = cc->collision_mask;
     return cap;
 }
 
@@ -87,6 +91,7 @@ static Vec3 char_slide_resolve(const CharacterController *cc, PhysicsWorld *pw,
             for (u32 ci = 0; ci < nc; ci++) {
                 u32 i = candidates[ci];
                 RigidBody *b = &pw->bodies[i];
+                if (!physics_pair_passes_filter(&cap, b)) continue;
                 if (!b->is_static) {
                     /* R436: see the identical branch in the full-scan loop below. */
                     if (b->inv_mass <= 0.0f || physics_body_is_parked(b)) continue;
@@ -123,6 +128,7 @@ static Vec3 char_slide_resolve(const CharacterController *cc, PhysicsWorld *pw,
         } else {
             for (u32 i = 0; i < pw->count; i++) {
                 RigidBody *b = &pw->bodies[i];
+                if (!physics_pair_passes_filter(&cap, b)) continue;
                 if (!b->is_static) {
                     /* R436: dynamic body. Parked tombstones sit at
                      * (0,-1000,0) with inv_mass 0 — never touch them. */
@@ -288,10 +294,11 @@ bool character_is_grounded(const CharacterController *cc) {
     return cc->grounded;
 }
 
-bool physics_sweep_test_ex(const PhysicsWorld *pw, Vec3 origin, Vec3 delta,
-                            PhysicsBodyHandle ignore_body, Vec3 *out_hit_pos, f32 *out_t,
-                            PhysicsBodyHandle *out_body, Vec3 *out_normal) {
-    if (!pw) return false;
+static bool sweep_test(const PhysicsWorld *pw, Vec3 origin, Vec3 delta,
+                       PhysicsBodyHandle ignore_body, bool filtered, u32 mask,
+                       Vec3 *out_hit_pos, f32 *out_t, PhysicsBodyHandle *out_body,
+                       Vec3 *out_normal) {
+    if (!pw || (filtered && mask == 0u)) return false;
     /* Reject non-finite queries (NaN/Inf): NaN comparisons pass every slab
      * test and report a phantom hit at t=0. Same policy as physics_raycast. */
     for (int a = 0; a < 3; a++) {
@@ -338,6 +345,7 @@ bool physics_sweep_test_ex(const PhysicsWorld *pw, Vec3 origin, Vec3 delta,
     for (u32 ci = 0; ci < total; ci++) {
         u32 i = use_bvh ? candidates[ci] : ci;
         if (i == ignore_body.index) continue;
+        if (filtered && (pw->bodies[i].collision_layer & mask) == 0u) continue;
         AABB box = aabb_from_body(&pw->bodies[i]);
 
         f32 tmin = 0.0f, tmax = best_t;
@@ -397,6 +405,20 @@ bool physics_sweep_test_ex(const PhysicsWorld *pw, Vec3 origin, Vec3 delta,
         }
     }
     return hit;
+}
+
+bool physics_sweep_test_ex(const PhysicsWorld *pw, Vec3 origin, Vec3 delta,
+                            PhysicsBodyHandle ignore_body, Vec3 *out_hit_pos, f32 *out_t,
+                            PhysicsBodyHandle *out_body, Vec3 *out_normal) {
+    return sweep_test(pw, origin, delta, ignore_body, false, 0u, out_hit_pos, out_t, out_body,
+                      out_normal);
+}
+
+bool physics_sweep_test_filtered(const PhysicsWorld *pw, Vec3 origin, Vec3 delta,
+                                 PhysicsBodyHandle ignore_body, u32 mask, Vec3 *out_hit_pos,
+                                 f32 *out_t, PhysicsBodyHandle *out_body, Vec3 *out_normal) {
+    return sweep_test(pw, origin, delta, ignore_body, true, mask, out_hit_pos, out_t, out_body,
+                      out_normal);
 }
 
 bool physics_sweep_test(const PhysicsWorld *pw, Vec3 origin, Vec3 delta,

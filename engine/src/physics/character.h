@@ -15,6 +15,11 @@ typedef struct {
     /* Generation-carrying support from the last vertical resolve; invalid
      * when unsupported. Resolve with physics_body_resolve before use. */
     PhysicsBodyHandle ground_body;
+    /* Same layer/mask rule as rigid bodies (physics_body_set_collision_filter):
+     * the capsule only resolves against, stands on or pushes a body when each
+     * side's layer is in the other's mask. character_create sets 1 / ~0u. */
+    u32   collision_layer;
+    u32   collision_mask;
 } CharacterController;
 
 CharacterController character_create(Vec3 pos, f32 radius, f32 height);
@@ -28,3 +33,9 @@ bool    physics_sweep_test(const PhysicsWorld *pw, Vec3 origin, Vec3 delta,
 bool    physics_sweep_test_ex(const PhysicsWorld *pw, Vec3 origin, Vec3 delta,
                                PhysicsBodyHandle ignore_body, Vec3 *out_hit_pos, f32 *out_t,
                                PhysicsBodyHandle *out_body, Vec3 *out_normal);
+/* physics_sweep_test_ex that only hits bodies whose collision_layer has a bit
+ * in `mask`, the physics_raycast_filtered rule: layer-0 bodies are never hit
+ * and mask 0 hits nothing. physics_sweep_test/_ex stay unfiltered. */
+bool    physics_sweep_test_filtered(const PhysicsWorld *pw, Vec3 origin, Vec3 delta,
+                                     PhysicsBodyHandle ignore_body, u32 mask, Vec3 *out_hit_pos,
+                                     f32 *out_t, PhysicsBodyHandle *out_body, Vec3 *out_normal);

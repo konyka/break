@@ -1326,13 +1326,6 @@ bool physics_collide(const RigidBody *a, const RigidBody *b, Contact *out) {
     return true;
 }
 
-/* Cry-style layer/mask filter: both directions must agree. Runs before
- * narrowphase, so a filtered pair costs nothing and never wakes a sleeper. */
-static inline bool physics_pair_passes_filter(const RigidBody *a, const RigidBody *b) {
-    return (a->collision_layer & b->collision_mask) != 0u &&
-           (b->collision_layer & a->collision_mask) != 0u;
-}
-
 static void physics_collision_callback(u32 i, u32 j, void *ctx) {
     PhysicsWorld *pw = (PhysicsWorld *)ctx;
     RigidBody *a = &pw->bodies[i];
@@ -2156,11 +2149,21 @@ void physics_step(PhysicsWorld *pw, f32 dt) {
 void physics_body_set_collision_filter(PhysicsWorld *pw, PhysicsBodyHandle body, u32 layer, u32 mask) {
     RigidBody *b = physics_body_resolve(pw, body);
     if (!b) return;
-    /* A sleeping body only wakes on contact, and a newly filtered pair never
-     * produces one: wake it so it re-evaluates against the new filter. */
-    if (b->collision_layer != layer || b->collision_mask != mask) physics_body_wake(pw, body);
+    if (b->collision_layer == layer && b->collision_mask == mask) return;
     b->collision_layer = layer;
     b->collision_mask = mask;
+    /* A sleeping body only wakes on contact, and a newly filtered pair never
+     * produces one. Wake this body and, like physics_body_park, every dynamic
+     * body, since a sleeper resting on this one may have just lost its
+     * support. */
+    physics_body_wake(pw, body);
+    if (pw->transaction_depth == 0u) {
+        for (u32 i = 0; i < pw->count; i++) {
+            RigidBody *other = &pw->bodies[i];
+            if (!other->is_static && !physics_body_is_parked(other))
+                physics_body_wake(pw, physics_body_handle_from_slot(pw, i));
+        }
+    }
 }
 
 u32 physics_body_collision_layer(const PhysicsWorld *pw, PhysicsBodyHandle body) {
@@ -2187,7 +2190,7 @@ static bool physics_ray_accept(u32 object_index, void *user) {
 bool physics_raycast_filtered(const PhysicsWorld *pw, Vec3 origin, Vec3 dir, f32 max_dist, u32 mask,
                               PhysicsBodyHandle *out_body, f32 *out_t) {
     if (!pw) return false;
-    if (mask == ~0u) return physics_raycast(pw, origin, dir, max_dist, out_body, out_t);
+    if (mask == 0u) return false;
     for (int i = 0; i < 3; i++) {
         if (!isfinite(origin.e[i]) || !isfinite(dir.e[i])) return false;
     }

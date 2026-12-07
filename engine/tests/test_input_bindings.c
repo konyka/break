@@ -2,6 +2,7 @@
 
 #include <input/input_bindings.h>
 #include <kernel/break_kernel.h>
+#include <platform/input.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -68,6 +69,8 @@ TEST(parse_rejects_each_malformed_shape)
         /* version valid but no actions */
         "version 1\n# only a comment\n",
         /* a pad column that is not a number */
+        "version 1\nforward pad_axis 1 x 1\n",
+        /* a non-numeric scale after a valid pad */
         "version 1\nforward pad_axis 1 1 x\n",
     };
     for (usize i = 0; i < sizeof(k_bad) / sizeof(k_bad[0]); i++) {
@@ -147,6 +150,62 @@ TEST(default_text_parses_and_covers_core_app_actions)
             return;
         }
     }
+}
+
+/* The default text claims to be core_app's built-in table: every binding must
+ * use the code the platform layer reports for that control. */
+TEST(default_text_codes_match_the_platform_constants)
+{
+    static const struct {
+        const char           *action;
+        BreakKernelBindSource source;
+        i32                   code;
+        f32                   scale;
+    } k_expected[] = {
+        {"forward", BREAK_KERNEL_BIND_KEY, 'w', 1.0f},
+        {"forward", BREAK_KERNEL_BIND_PAD_AXIS, PAD_AXIS_LEFT_Y, -1.0f},
+        {"back", BREAK_KERNEL_BIND_KEY, 's', 1.0f},
+        {"left", BREAK_KERNEL_BIND_KEY, 'a', 1.0f},
+        {"right", BREAK_KERNEL_BIND_KEY, 'd', 1.0f},
+        {"right", BREAK_KERNEL_BIND_PAD_AXIS, PAD_AXIS_LEFT_X, 1.0f},
+        {"jump", BREAK_KERNEL_BIND_KEY, 32, 1.0f},
+        {"jump", BREAK_KERNEL_BIND_PAD_BUTTON, PAD_BTN_SOUTH, 1.0f},
+        {"interact", BREAK_KERNEL_BIND_KEY, 'e', 1.0f},
+        {"interact", BREAK_KERNEL_BIND_PAD_BUTTON, PAD_BTN_WEST, 1.0f},
+        {"fire", BREAK_KERNEL_BIND_MOUSE_BUTTON, INPUT_MOUSE_LEFT, 1.0f},
+        {"fire", BREAK_KERNEL_BIND_PAD_BUTTON, PAD_BTN_RB, 1.0f},
+        {"save", BREAK_KERNEL_BIND_KEY, 275, 1.0f}, /* F5 */
+        {"load", BREAK_KERNEL_BIND_KEY, 279, 1.0f}, /* F9 */
+    };
+    InputBindings bindings;
+    ASSERT_TRUE(parse_ok(input_bindings_default_text(), &bindings));
+    usize at = 0u;
+    for (u32 a = 0; a < bindings.action_count; a++) {
+        const InputAction *action = &bindings.actions[a];
+        for (u32 b = 0; b < action->binding_count; b++, at++) {
+            ASSERT_TRUE(at < sizeof(k_expected) / sizeof(k_expected[0]));
+            const BreakKernelBinding *got = &action->bindings[b].binding;
+            ASSERT_STR_EQ(action->name, k_expected[at].action);
+            ASSERT_EQ(got->source, k_expected[at].source);
+            ASSERT_EQ(got->code, k_expected[at].code);
+            ASSERT_EQ(got->pad, 0);
+            ASSERT_TRUE(got->scale == k_expected[at].scale);
+        }
+    }
+    ASSERT_EQ(at, sizeof(k_expected) / sizeof(k_expected[0]));
+}
+
+/* A version line after leading comments reports its real line, and the reason
+ * does not claim a different one. */
+TEST(missing_version_reports_the_real_line)
+{
+    static const char k_text[] = "# header\n\nforward key w 0 1\n";
+    InputBindings bindings;
+    const char *err = NULL;
+    u32 line = 0u;
+    ASSERT_FALSE(input_bindings_parse(k_text, strlen(k_text), &bindings, &err, &line));
+    ASSERT_EQ(line, 3u);
+    ASSERT_STR_EQ(err, "first line must be 'version 1'");
 }
 
 TEST(load_file_reads_and_reports_a_missing_path)
@@ -238,6 +297,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(parse_caps_per_action_and_total_actions);
     RUN_TEST(describe_points_into_the_bindings);
     RUN_TEST(default_text_parses_and_covers_core_app_actions);
+    RUN_TEST(default_text_codes_match_the_platform_constants);
+    RUN_TEST(missing_version_reports_the_real_line);
     RUN_TEST(load_file_reads_and_reports_a_missing_path);
     RUN_TEST(single_character_code_only_applies_to_keys);
     RUN_TEST(parse_limits_match_the_kernel_binder);

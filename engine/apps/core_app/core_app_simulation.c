@@ -35,12 +35,25 @@ static BreakKernelBinding pad_binding(BreakKernelBindSource source, i32 code, f3
     return binding;
 }
 
+static const char *const k_action_names[CORE_APP_ACTION_COUNT] = {
+    "forward", "back", "left", "right", "jump",
+    "interact", "fire", "save", "load"
+};
+
+const char *core_app_simulation_unknown_action(const InputBindings *bindings) {
+    if (!bindings) return NULL;
+    for (u32 o = 0u; o < bindings->action_count; o++) {
+        bool known = false;
+        for (u32 i = 0u; i < CORE_APP_ACTION_COUNT; ++i) {
+            if (strcmp(k_action_names[i], bindings->actions[o].name) == 0) known = true;
+        }
+        if (!known) return bindings->actions[o].name;
+    }
+    return NULL;
+}
+
 static BreakKernelError bind_actions(BreakKernel *actor_runtime,
                                     const InputBindings *override) {
-    static const char *const names[CORE_APP_ACTION_COUNT] = {
-        "forward", "back", "left", "right", "jump",
-        "interact", "fire", "save", "load"
-    };
     BreakKernelBinding bindings[CORE_APP_ACTION_COUNT][2];
     u32 counts[CORE_APP_ACTION_COUNT];
     BreakKernelActionDesc actions[CORE_APP_ACTION_COUNT];
@@ -75,7 +88,7 @@ static BreakKernelError bind_actions(BreakKernel *actor_runtime,
     bindings[CORE_APP_ACTION_LOAD][0] = key_binding(CORE_APP_KEY_F9, 1.0f);
     counts[CORE_APP_ACTION_LOAD] = 1u;
     for (i = 0u; i < CORE_APP_ACTION_COUNT; ++i) {
-        actions[i].name = names[i];
+        actions[i].name = k_action_names[i];
         actions[i].bindings = bindings[i];
         actions[i].binding_count = counts[i];
     }

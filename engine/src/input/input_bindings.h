@@ -17,9 +17,13 @@
  * INPUT_MAX_AXES). For key only, a single non-digit character is its ASCII
  * code ("key w" == "key 119"); a digit is always a number, so the "1" key is
  * "key 49". <pad> is 0 for non-pad sources and < INPUT_MAX_PADS for pad
- * sources. <scale> is a decimal number, default 1. <action> must not contain
- * '#' or control bytes. Blank lines and "#" comments are ignored. The first
- * non-comment line must be "version 1".
+ * sources. <scale> is a decimal number, default 1. <action> is at most 31
+ * bytes and must not contain '#' or bytes <= 0x20 (the kernel's name rule).
+ * Blank lines and "#" comments are ignored; any line over 255 bytes, a comment
+ * included, rejects the file. The first non-comment line must be "version 1".
+ * Mouse buttons use their key slots (INPUT_MOUSE_LEFT == 300), and letters are
+ * lowercase, as the platform layers report them. core_app additionally
+ * rejects an action name it does not know.
  *
  * Parsing is all-or-nothing: a file with any bad line is rejected and the
  * caller keeps whatever it had. Actions appear in first-seen order and each
@@ -33,6 +37,10 @@
 typedef struct InputBinding {
     BreakKernelBinding binding;
 } InputBinding;
+/* input_bindings_describe and core_app hand &bindings[0].binding to the kernel
+ * as a BreakKernelBinding array, which needs the wrapper to add no padding. */
+BREAK_STATIC_ASSERT(sizeof(InputBinding) == sizeof(BreakKernelBinding),
+                    "InputBinding must be layout-identical to BreakKernelBinding");
 
 typedef struct InputAction {
     char             name[INPUT_BINDINGS_MAX_NAME];

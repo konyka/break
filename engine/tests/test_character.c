@@ -590,6 +590,86 @@ TEST(character_idle_position_stays_finite)
     physics_world_destroy(pw);
 }
 
+/* The capsule obeys the rigid-body layer/mask rule: a filtered static slab
+ * does not hold the character up, a filtered dynamic box is neither pushed nor
+ * stood on, and the default filter changes nothing. */
+TEST(character_honours_collision_filter)
+{
+    PhysicsWorld *pw = physics_world_create(16);
+    PhysicsBodyHandle floor = physics_body_create(pw, vec3(0, -0.5f, 0), vec3(20, 0.5f, 20), 0.0f, true, 0);
+    PhysicsBodyHandle slab = physics_body_create(pw, vec3(0, 0.5f, 0), vec3(1.0f, 0.5f, 1.0f), 0.0f, true, 0);
+    physics_body_set_collision_filter(pw, slab, 2u, ~0u);
+
+    CharacterController cc = character_create(vec3(0, 3.0f, 0), 0.4f, 1.8f);
+    ASSERT_EQ(cc.collision_layer, 1u);
+    ASSERT_EQ(cc.collision_mask, ~0u);
+    /* Build the BVH first: char_slide_resolve has a BVH path and a full-scan
+     * path, and only the first is taken once the tree exists. */
+    physics_step(pw, 1.0f/60.0f);
+    ASSERT_TRUE(pw->bvh.node_count > 0u);
+    for (int i = 0; i < 300; i++) character_update(&cc, pw, 1.0f/60.0f, vec3(0,0,0), false);
+    /* Default mask ~0u: the slab (layer 2) supports the feet at y=1. */
+    ASSERT_TRUE(cc.position.e[1] > 0.9f);
+
+    /* Mask out layer 2: the character drops through the slab to the floor. */
+    cc.collision_mask = 1u;
+    for (int i = 0; i < 300; i++) character_update(&cc, pw, 1.0f/60.0f, vec3(0,0,0), false);
+    ASSERT_TRUE(cc.position.e[1] < 0.2f);
+    ASSERT_TRUE(cc.grounded);
+    ASSERT_EQ(cc.ground_body.index, floor.index);
+
+    /* A dynamic box on a filtered layer is walked through, not pushed. */
+    PhysicsBodyHandle box = physics_body_create(pw, vec3(3.0f, 0.5f, 0), vec3(0.5f, 0.5f, 0.5f), 1.0f, false, 0);
+    physics_body_set_collision_filter(pw, box, 2u, ~0u);
+    physics_step(pw, 1.0f/60.0f);
+    for (int i = 0; i < 200; i++) character_update(&cc, pw, 1.0f/60.0f, vec3(1, 0, 0), false);
+    ASSERT_TRUE(cc.position.e[0] > 3.5f);
+    ASSERT_TRUE(pw->bodies[box.index].position.e[0] < 3.01f);
+    physics_world_destroy(pw);
+}
+
+/* Same rule on the full-scan path, taken while the BVH has not been built. */
+TEST(character_honours_collision_filter_without_bvh)
+{
+    PhysicsWorld *pw = physics_world_create(16);
+    physics_body_create(pw, vec3(0, -0.5f, 0), vec3(20, 0.5f, 20), 0.0f, true, 0);
+    PhysicsBodyHandle slab = physics_body_create(pw, vec3(0, 0.5f, 0), vec3(1.0f, 0.5f, 1.0f), 0.0f, true, 0);
+    physics_body_set_collision_filter(pw, slab, 2u, ~0u);
+    CharacterController cc = character_create(vec3(0, 3.0f, 0), 0.4f, 1.8f);
+    cc.collision_mask = 1u;
+    ASSERT_EQ(pw->bvh.node_count, 0u);
+    for (int i = 0; i < 300; i++) character_update(&cc, pw, 1.0f/60.0f, vec3(0,0,0), false);
+    ASSERT_EQ(pw->bvh.node_count, 0u);
+    ASSERT_TRUE(cc.position.e[1] < 0.2f);
+    physics_world_destroy(pw);
+}
+
+TEST(sweep_test_filtered_skips_layers)
+{
+    PhysicsWorld *pw = physics_world_create(8);
+    PhysicsBodyHandle near_wall = physics_body_create(pw, vec3(3, 0, 0), vec3(0.5f, 1, 1), 0.0f, true, 0);
+    PhysicsBodyHandle far_wall = physics_body_create(pw, vec3(7, 0, 0), vec3(0.5f, 1, 1), 0.0f, true, 0);
+    physics_body_set_collision_filter(pw, near_wall, 2u, ~0u);
+    PhysicsBodyHandle hit = PHYSICS_BODY_HANDLE_INVALID;
+    f32 t = -1.0f;
+    ASSERT_TRUE(physics_sweep_test_filtered(pw, vec3(0,0,0), vec3(10,0,0), PHYSICS_BODY_HANDLE_INVALID,
+                                            1u, NULL, &t, &hit, NULL));
+    ASSERT_EQ(hit.index, far_wall.index);
+    ASSERT_TRUE(physics_sweep_test_filtered(pw, vec3(0,0,0), vec3(10,0,0), PHYSICS_BODY_HANDLE_INVALID,
+                                            2u, NULL, &t, &hit, NULL));
+    ASSERT_EQ(hit.index, near_wall.index);
+    t = -1.0f;
+    ASSERT_FALSE(physics_sweep_test_filtered(pw, vec3(0,0,0), vec3(10,0,0), PHYSICS_BODY_HANDLE_INVALID,
+                                             0u, NULL, &t, &hit, NULL));
+    ASSERT_TRUE(t == -1.0f);
+    /* The unfiltered sweep still sees the near wall whatever its layer. */
+    physics_body_set_collision_filter(pw, near_wall, 0u, ~0u);
+    ASSERT_TRUE(physics_sweep_test_ex(pw, vec3(0,0,0), vec3(10,0,0), PHYSICS_BODY_HANDLE_INVALID,
+                                      NULL, &t, &hit, NULL));
+    ASSERT_EQ(hit.index, near_wall.index);
+    physics_world_destroy(pw);
+}
+
 /* ----------------------------------------------------------------------- */
 
 TEST_MAIN_BEGIN()
@@ -628,4 +708,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(character_fast_fall_lands_on_slab);
     RUN_TEST(sweep_test_rejects_nan);
     RUN_TEST(character_idle_position_stays_finite);
+    RUN_TEST(character_honours_collision_filter);
+    RUN_TEST(character_honours_collision_filter_without_bvh);
+    RUN_TEST(sweep_test_filtered_skips_layers);
 TEST_MAIN_END()

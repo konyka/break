@@ -143,7 +143,7 @@
   - `mycompose`（C 与 C++20 的 Compose + MVI）只被测试链接。
   - 编辑器 I18N 支持 en-US/zh-CN 运行时切换。
 - **仍缺：**
-  - 无障碍；UI 编辑器；可持久化的输入绑定配置资产已由 `input_bindings` 文本格式与 `core_app --input-bindings` 交付（文件未列出的动作保留内置默认；code/pad 的取值范围与 `break_kernel_bind_actions` 一致，能解析的文件就能绑定）；编辑器内的重绑定 UI 仍缺。
+  - 无障碍；UI 编辑器；可持久化的输入绑定配置资产已由 `input_bindings` 文本格式与 `core_app --input-bindings` 交付（文件未列出的动作保留内置默认；core_app 不认识的动作名使运行在启动前失败并报出该名字；code/pad 的取值范围与 `break_kernel_bind_actions` 一致，能解析的文件就能绑定）；编辑器内的重绑定 UI 仍缺。
   - Vulkan/GL 真实窗口的运行时协商矩阵、HiDPI/输入/IME/显示设备矩阵（`myui_integration.md:1863`、`:1870`）。
   - 按可见区域分帧的重排预算；Vulkan、Win32、macOS 仍全屏 present；locale-specific tailoring（`myui_remaining_work.md:2017-2020`）。
   - Cocoa/移动端/QNX 原生触摸与振动，实体触摸屏与振动设备验证（`input_extended.md:9`、`:92`）。
@@ -179,7 +179,7 @@
   - 测试 `test_physics*`、`test_ragdoll`、`test_vehicle`、`test_character`、`test_rope`、`test_cloth`、`test_soft_body`、`test_destructible`、`test_core_app_lifecycle_vehicle`、`test_core_app_lifecycle_ragdoll`。
 - **仍缺：**
   - 绳索、布料、软体、破坏在 `main.c` 与 `apps/` 中没有调用，只有测试。
-  - 碰撞过滤：已交付 layer/mask（`physics_body_set_collision_filter`，双向判定 `(a->layer & b->mask) && (b->layer & a->mask)`，默认 layer 1 / mask ~0 与旧行为一致；判定在窄相之前，被过滤的碰撞对不花窄相开销；`physics_raycast_filtered` 按同一位掩码过滤射线命中；CCD 的静态与动态两遍扫掠也按同一规则跳过被过滤的物体；修改某物体的 layer/mask 会唤醒该物体；layer/mask 随快照与 revive 保留）。角色控制器的扫掠仍不看过滤器。*group* 由“一位 + 排除该位的掩码”表达，没有单独的 group API。
+  - 碰撞过滤：已交付 layer/mask（`physics_body_set_collision_filter`，双向判定 `(a->layer & b->mask) && (b->layer & a->mask)`，默认 layer 1 / mask ~0 与旧行为一致；判定在窄相之前，被过滤的碰撞对不花窄相开销；`physics_raycast_filtered` 按同一位掩码过滤射线命中；CCD 的静态与动态两遍扫掠也按同一规则跳过被过滤的物体；修改某物体的 layer/mask 会唤醒该物体和所有动态物体；layer 为 0 的物体不被任何带过滤的射线或扫掠命中；角色控制器的胶囊按 `CharacterController.collision_layer/mask` 走同一规则；`physics_sweep_test_filtered` 提供带掩码的扫掠；layer/mask 随快照与 revive 保留）。`physics_state_hash` 不包含 layer/mask，车辆的扫掠仍是不过滤的版本。*group* 由“一位 + 排除该位的掩码”表达，没有单独的 group API。
   - 射线轮不模拟轮胎几何或 Pacejka；布娃娃最多 32 骨、没有自碰撞过滤组（`physics_extended.md:133`）。
   - 约束求解不并行；演示世界容量 256，达不到并行积分阈值（`physics_extended.md:215`）。
   - 客户端物理预测与校正：`core_app` 只在服务端编码修正（`physics_sync_encode_correction`），没有生产代码调用 `physics_sync_apply_received`。
@@ -1564,7 +1564,7 @@ Tasks 1–10 已交付独立 mTLS 单写者目录、四消息协议、POSIX conf
 
 - **Break 现状：已具基础；产品级未实现。** `engine/src/physics/` 在架构核心模块表中存在并声明刚体/角色控制方向（[`docs/Architecture_Overview.md`](../Architecture_Overview.md#L136-L139)），但当前状态文档没有足以证明完整 solver、车辆、布料、破坏和正式 logic 集成的统一 runtime 收据。
 - **外部证据：** CryPhysics 明确列出刚体、碰撞、角色、载具、布料、破坏，见 [`docs/CryENGINE_Architecture.md`](../CryENGINE_Architecture.md#L129-L137)；Unreal Chaos 见 [`docs/ue5.8.3/README.md`](../ue5.8.3/README.md#L28)；BW191 的物理源码绑定有概览记录，完整 solver 能力：**资料不足**。
-- **缺口、影响与后续：** Break 缺被验证的确定性/并行 solver、碰撞过滤、角色/车辆、布料破坏、回放和网络同步。后续建议先定义 physics world ownership、固定步长、查询/事件 API 和 snapshot 边界，再按功能增加 solver 与工具。
+- **缺口、影响与后续：** Break 缺被验证的确定性/并行 solver、角色/车辆（碰撞过滤已交付，见上文物理条目）、布料破坏、回放和网络同步。后续建议先定义 physics world ownership、固定步长、查询/事件 API 和 snapshot 边界，再按功能增加 solver 与工具。
 
 ### 原 10. 音频
 

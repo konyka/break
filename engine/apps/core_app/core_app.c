@@ -3486,6 +3486,13 @@ BreakRuntimeError core_app_run(const CoreAppConfig *config, int *out_exit_code) 
             result = BREAK_RUNTIME_FAILED;
             goto finished;
         }
+        const char *unknown_action = core_app_simulation_unknown_action(loaded_bindings);
+        if (unknown_action) {
+            fprintf(stderr, "core_app: --input-bindings %s: unknown action '%s'\n",
+                    config->input_bindings_path, unknown_action);
+            result = BREAK_RUNTIME_FAILED;
+            goto finished;
+        }
     }
 
     stage = "io";

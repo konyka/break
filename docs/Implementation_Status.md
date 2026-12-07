@@ -15972,3 +15972,28 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **局限**：Compiler Explorer 编译的是单个展开后的翻译单元，不是 CI 的完整 Ninja 构建；最终以远端 MSVC 作业结果为准。
 
 本提交自身的远端工作流结果不在此预写。
+
+## 输入绑定默认表、未知动作名与碰撞过滤补全（2026-12-07）
+
+- **同步**：远端无新提交（`38013e88` 已是 `origin/master`）。
+- **输入绑定**：
+  - `input_bindings_default_text()` 自称是 core_app 的内置绑定，但其中 5 个码与 `core_app_simulation.c` 的硬编码表不同：fire 写成 `mouse_button 1`（鼠标左键实际占 key 槽 300，`INPUT_MOUSE_LEFT`）和 `pad_button 10`（应为 5，`PAD_BTN_RB`）；interact 写成 `pad_button 3`（应为 2，`PAD_BTN_WEST`）；save/load 写成 294/297（CapsLock 与小键盘除号，应为 F5 = 275、F9 = 279）。照抄这份文本的绑定文件里 fire/save/load 不会触发。已改正；新测试 `default_text_codes_match_the_platform_constants` 逐条比对平台常量。
+  - core_app 不认识的动作名原本被 `bind_actions` 静默跳过。新增 `core_app_simulation_unknown_action`，`core_app_run` 在加载绑定文件后调用，遇到未知名字以 `unknown action '<name>'` 报错，运行不启动（退出码 2）。契约测试增加 `input_bindings_unknown_action`，并清理这组用例留下的 trace 文件。名字校验放在 core_app 而不是解析器，因为解析器本身面向任意动作集合。
+  - 首行不是 `version 1` 时，原错误文本写死 "line 1: ..."，与真实行号矛盾；改为 "first line must be 'version 1'"，新测试 `missing_version_reports_the_real_line` 覆盖。
+  - `test_input_bindings.c` 的 "pad column not a number" 用例实际测的是 scale 列；已改为真正的非数字 pad 列，原用例保留为 scale 用例。
+  - `input_bindings.h` 增加 `BREAK_STATIC_ASSERT(sizeof(InputBinding) == sizeof(BreakKernelBinding))`，保证把 `&bindings[0].binding` 当数组交给 kernel 的做法成立；格式说明补充了名字长度、超长注释行、鼠标键占 key 槽和字母小写。
+- **物理碰撞过滤**：
+  - `physics_body_set_collision_filter` 只唤醒被修改的物体，睡在它上面的物体失去支撑后仍然悬空。改为与 `physics_body_park` 相同：值有变化时唤醒所有动态物体（事务中除外）；值不变时什么都不做。新测试 `collision_filter_change_on_support_wakes_the_resting_body`。
+  - `physics_raycast_filtered` 在 `mask == ~0u` 时直接转调 `physics_raycast`，会命中 layer 0 的物体，而其他掩码都不会。去掉这个快速路径，`mask == 0` 直接返回 false；头文件写明 layer-0 物体不被任何带过滤的查询命中。
+  - `physics_pair_passes_filter` 移到 `physics.h`（static inline），供 step、CCD 与角色控制器共用。
+- **角色控制器**：`CharacterController` 增加 `collision_layer` / `collision_mask`（`character_create` 默认 1 / ~0u，行为不变）。胶囊带上这两个值，`char_slide_resolve` 的 BVH 路径与全量扫描路径在推动、站立和静态解算之前都按同一规则跳过被过滤的物体。新增 `physics_sweep_test_filtered`；`physics_sweep_test` / `_ex` 保持不过滤（车辆代码不变）。新测试 `character_honours_collision_filter`（BVH 路径）、`character_honours_collision_filter_without_bvh`（全量扫描路径）、`sweep_test_filtered_skips_layers`。
+- **变异验证**：默认表改回旧码、错误文本改回旧文本、去掉"唤醒所有动态物体"、恢复 `~0u` 快速路径、分别删除角色控制器两条过滤语句和扫掠中的过滤语句，对应测试都判红；恢复后通过。
+- **MSVC**：改动过的 9 个 C 文件（含 `vehicle.c`）展开后在 Compiler Explorer MSVC x64 v19.latest `/W4 /WX` 下均为 0 警告；本机 `-Wshadow-all -Wconditional-uninitialized` 0 警告。
+- **macOS 本机验证**：Metal 518/518，MoltenVK 523/523。`test_core_app_contract_compat` 与 `test_core_app_ctest_config_contract` 用 `git archive HEAD` 打包源码，因此提交之前跑会拿到旧的 core_app 和新的契约脚本、失败在 `input_bindings_unknown_action`；提交后两项通过。
+- **已知但未修**：
+  - `physics_state_hash` 不包含 layer/mask，两端过滤配置不一致时只能在位置分叉后才被发现。
+  - 车辆的悬挂与下车检测扫掠不过滤。
+  - 被过滤的碰撞对仍参与并行求解的岛划分，只影响并行度。
+  - 绑定文件中大写字母（`key W`）被接受但永远不会触发；行内 NUL 之后的内容被忽略。
+  - cvar group 成员名非法时报 "bad value"；`test_vfs_access_list` 原子性用例未在同一路径验证；packer 检测不到打包期间输入变长。
+  - CI 的 `ilammy/msvc-dev-cmd@v1` 仍是 node20，上游最新 v1.13.0 也是 node20，没有可升级的版本。
