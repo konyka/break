@@ -1140,6 +1140,7 @@ add_library(engine STATIC
     src/core/trace_merge.c
     src/core/frame_timer.c
     src/core/localization.c
+    src/input/input_bindings.c
     src/platform/input.c
     src/platform/input_extended.c
     src/platform/platform_config.c
@@ -10085,6 +10086,11 @@ endif()
     target_include_directories(test_crc32 PRIVATE ${TEST_INCLUDE_DIRS})
     add_test(NAME test_crc32 COMMAND test_crc32)
     set_tests_properties(test_crc32 PROPERTIES LABELS "headless")
+    add_executable(test_input_bindings tests/test_input_bindings.c src/input/input_bindings.c)
+    target_include_directories(test_input_bindings PRIVATE ${TEST_INCLUDE_DIRS})
+    add_test(NAME test_input_bindings COMMAND test_input_bindings)
+    set_tests_properties(test_input_bindings PROPERTIES LABELS "headless;input")
+
     add_executable(test_localization tests/test_localization.c src/core/localization.c)
     target_include_directories(test_localization PRIVATE ${TEST_INCLUDE_DIRS})
     target_compile_definitions(test_localization PRIVATE

@@ -1,0 +1,198 @@
+#include "test_framework.h"
+
+#include <input/input_bindings.h>
+
+#include <stdio.h>
+#include <string.h>
+
+static bool parse_ok(const char *text, InputBindings *out) {
+    const char *err = NULL;
+    u32 line = 0u;
+    return input_bindings_parse(text, strlen(text), out, &err, &line);
+}
+
+static bool parse_fails(const char *text, const char **out_reason) {
+    InputBindings bindings;
+    const char *err = NULL;
+    u32 line = 0u;
+    bool ok = input_bindings_parse(text, strlen(text), &bindings, &err, &line);
+    if (out_reason) *out_reason = err;
+    return !ok;
+}
+
+TEST(parse_reads_actions_bindings_and_order)
+{
+    static const char k_text[] =
+        "version 1\n"
+        "# comment line\n"
+        "\n"
+        "forward key w 0 1\n"
+        "forward pad_axis 1 2 1.5\n"
+        "jump key 32 0\n";
+    InputBindings bindings;
+    ASSERT_TRUE(parse_ok(k_text, &bindings));
+    ASSERT_EQ(bindings.action_count, 2u);
+    ASSERT_STR_EQ(bindings.actions[0].name, "forward");
+    ASSERT_EQ(bindings.actions[0].binding_count, 2u);
+    ASSERT_EQ(bindings.actions[0].bindings[0].binding.source, BREAK_KERNEL_BIND_KEY);
+    ASSERT_EQ(bindings.actions[0].bindings[0].binding.code, (i32)'w');
+    ASSERT_TRUE(bindings.actions[0].bindings[0].binding.scale == 1.0f);
+    ASSERT_EQ(bindings.actions[0].bindings[1].binding.source, BREAK_KERNEL_BIND_PAD_AXIS);
+    ASSERT_EQ(bindings.actions[0].bindings[1].binding.code, 1);
+    ASSERT_EQ(bindings.actions[0].bindings[1].binding.pad, 2);
+    ASSERT_TRUE(bindings.actions[0].bindings[1].binding.scale == 1.5f);
+    ASSERT_STR_EQ(bindings.actions[1].name, "jump");
+    /* The default scale is 1 when the column is omitted. */
+    ASSERT_EQ(bindings.actions[1].binding_count, 1u);
+    ASSERT_TRUE(bindings.actions[1].bindings[0].binding.scale == 1.0f);
+}
+
+TEST(parse_rejects_each_malformed_shape)
+{
+    static const char *const k_bad[] = {
+        /* no version header */
+        "forward key w 0 1\n",
+        /* wrong version */
+        "version 2\nforward key w 0 1\n",
+        /* unknown source */
+        "version 1\nforward joystick 1 0 1\n",
+        /* missing code */
+        "version 1\nforward key\n",
+        /* non-numeric non-single-char code */
+        "version 1\nforward key ab 0 1\n",
+        /* bad scale */
+        "version 1\nforward key w 0 nope\n",
+        /* too many fields */
+        "version 1\nforward key w 0 1 extra\n",
+        /* version valid but no actions */
+        "version 1\n# only a comment\n",
+        /* a pad column that is not a number */
+        "version 1\nforward pad_axis 1 1 x\n",
+    };
+    for (usize i = 0; i < sizeof(k_bad) / sizeof(k_bad[0]); i++) {
+        const char *reason = NULL;
+        if (!parse_fails(k_bad[i], &reason)) {
+            printf("  FAIL: case %u was accepted\n", (unsigned)i);
+            g_test_fail++;
+            return;
+        }
+        ASSERT_NOT_NULL(reason);
+    }
+}
+
+TEST(parse_error_reports_line_and_leaves_output_untouched)
+{
+    InputBindings bindings;
+    memset(&bindings, 0x7f, sizeof(bindings));
+    static const char k_text[] = "version 1\nforward key w 0 1\nforward bogus 1 0 1\n";
+    const char *err = NULL;
+    u32 line = 0u;
+    ASSERT_FALSE(input_bindings_parse(k_text, strlen(k_text), &bindings, &err, &line));
+    ASSERT_EQ(line, 3u);
+    ASSERT_NOT_NULL(err);
+    /* All-or-nothing: the failed parse did not mutate the caller's buffer. */
+    ASSERT_EQ(bindings.action_count, 0x7f7f7f7fu);
+}
+
+TEST(parse_caps_per_action_and_total_actions)
+{
+    char text[4096];
+    usize at = (usize)snprintf(text, sizeof(text), "version 1\n");
+    for (u32 i = 0; i < INPUT_BINDINGS_MAX_PER_ACTION + 1u; i++) {
+        at += (usize)snprintf(text + at, sizeof(text) - at, "forward key w 0 1\n");
+    }
+    const char *reason = NULL;
+    ASSERT_TRUE(parse_fails(text, &reason));
+    ASSERT_STR_EQ(reason, "too many bindings for one action");
+
+    at = (usize)snprintf(text, sizeof(text), "version 1\n");
+    for (u32 i = 0; i < INPUT_BINDINGS_MAX_ACTIONS + 1u; i++) {
+        at += (usize)snprintf(text + at, sizeof(text) - at, "a%u key w 0 1\n", i);
+    }
+    ASSERT_TRUE(parse_fails(text, &reason));
+    ASSERT_STR_EQ(reason, "too many actions");
+}
+
+TEST(describe_points_into_the_bindings)
+{
+    static const char k_text[] = "version 1\nforward key w 0 1\njump key 32 0 1\n";
+    InputBindings bindings;
+    ASSERT_TRUE(parse_ok(k_text, &bindings));
+    BreakKernelActionDesc descs[INPUT_BINDINGS_MAX_ACTIONS];
+    ASSERT_EQ(input_bindings_describe(&bindings, descs, 1u), 0u); /* cap too small */
+    ASSERT_EQ(input_bindings_describe(&bindings, descs, INPUT_BINDINGS_MAX_ACTIONS), 2u);
+    ASSERT_STR_EQ(descs[0].name, "forward");
+    ASSERT_EQ(descs[0].binding_count, 1u);
+    ASSERT_EQ(descs[0].bindings[0].code, (i32)'w');
+    /* The descriptors alias the parsed storage instead of copying it. */
+    ASSERT_TRUE(descs[0].bindings == &bindings.actions[0].bindings[0].binding);
+}
+
+TEST(default_text_parses_and_covers_core_app_actions)
+{
+    static const char *const k_actions[] = {"forward", "back", "left", "right", "jump",
+                                            "interact", "fire", "save", "load"};
+    InputBindings bindings;
+    ASSERT_TRUE(parse_ok(input_bindings_default_text(), &bindings));
+    ASSERT_EQ(bindings.action_count, 9u);
+    for (usize i = 0; i < sizeof(k_actions) / sizeof(k_actions[0]); i++) {
+        bool found = false;
+        for (u32 a = 0; a < bindings.action_count; a++) {
+            if (strcmp(bindings.actions[a].name, k_actions[i]) == 0) found = true;
+        }
+        if (!found) {
+            printf("  FAIL: default bindings lack '%s'\n", k_actions[i]);
+            g_test_fail++;
+            return;
+        }
+    }
+}
+
+TEST(load_file_reads_and_reports_a_missing_path)
+{
+    const char *path = "test_input_bindings_tmp.binds";
+    remove(path);
+    const char *err = NULL;
+    u32 line = 0u;
+    InputBindings bindings;
+    ASSERT_FALSE(input_bindings_load_file(path, &bindings, &err, &line));
+    ASSERT_STR_EQ(err, "cannot read bindings file");
+
+    FILE *file = fopen(path, "wb");
+    ASSERT_NOT_NULL(file);
+    static const char k_text[] = "version 1\nforward key w 0 1\n";
+    ASSERT_EQ(fwrite(k_text, 1u, sizeof(k_text) - 1u, file), sizeof(k_text) - 1u);
+    fclose(file);
+    ASSERT_TRUE(input_bindings_load_file(path, &bindings, &err, &line));
+    ASSERT_EQ(bindings.action_count, 1u);
+    remove(path);
+}
+
+/* A single character names a key, but never a pad/mouse code: "pad_axis 1"
+ * must stay the number 1, not become the character '1'. */
+TEST(single_character_code_only_applies_to_keys)
+{
+    static const char k_text[] =
+        "version 1\n"
+        "forward pad_axis 1 0 1\n"
+        "jump key w 0 1\n";
+    InputBindings bindings;
+    ASSERT_TRUE(parse_ok(k_text, &bindings));
+    ASSERT_EQ(bindings.actions[0].bindings[0].binding.code, 1);
+    ASSERT_EQ(bindings.actions[1].bindings[0].binding.code, (i32)'w');
+
+    /* A non-numeric single character on a non-key source is an error. */
+    const char *reason = NULL;
+    ASSERT_TRUE(parse_fails("version 1\nforward pad_axis x 0 1\n", &reason));
+}
+
+TEST_MAIN_BEGIN()
+    RUN_TEST(parse_reads_actions_bindings_and_order);
+    RUN_TEST(parse_rejects_each_malformed_shape);
+    RUN_TEST(parse_error_reports_line_and_leaves_output_untouched);
+    RUN_TEST(parse_caps_per_action_and_total_actions);
+    RUN_TEST(describe_points_into_the_bindings);
+    RUN_TEST(default_text_parses_and_covers_core_app_actions);
+    RUN_TEST(load_file_reads_and_reports_a_missing_path);
+    RUN_TEST(single_character_code_only_applies_to_keys);
+TEST_MAIN_END()
