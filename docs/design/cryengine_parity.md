@@ -10,9 +10,9 @@
 |---|---|---|---|
 | `CRY-ACTOR-HEALTH-001` | 游戏逻辑层 `Actor.cpp` 构造函数 | 初始生命和生命上限均为 100 | `unit`：`test_break_kernel_combat`，11/11 |
 | `CRY-ACTOR-HEALTH-002` | `Actor.cpp::SetHealth` | 生命不超过上限；只有实际变化并越过非正阈值才进入死亡边沿 | `unit`：`test_break_kernel_combat`，11/11 |
-| `CRY-WEAPON-SERVER-001` | `WeaponClientServer.cpp::SvRequestShoot` | 无绑定 Actor 或生命非正的连接不能请求射击 | `unit`：死亡武器门控已覆盖；真实连接接线 NOT RUN |
-| `CRY-HIT-SERVER-001` | `GameRulesClientServer.cpp::ServerHit` | 重入 hit 进入 FIFO，随后按序处理 | 后续战斗会话任务，NOT RUN |
-| `CRY-ACTOR-DEATH-001` | `Actor.cpp::NetKill`、`GameRules.cpp::KillPlayer` | 死亡通知驱动客户端状态和表现；客户端不授予伤害 | 后续真实网络任务，NOT RUN |
+| `CRY-WEAPON-SERVER-001` | `WeaponClientServer.cpp::SvRequestShoot` | 无绑定 Actor 或生命非正的连接不能请求射击 | `unit` + `loopback`：死亡门控、认证绑定与未认证第二连接均有覆盖；完整所有权迁移未完成 |
+| `CRY-HIT-SERVER-001` | `GameRulesClientServer.cpp::ServerHit` | 重入 hit 进入 FIFO，随后按序处理 | `unit`：Session FIFO 与禁止重入 pump 已覆盖；参考可执行差分 NOT RUN |
+| `CRY-ACTOR-DEATH-001` | `Actor.cpp::NetKill`、`GameRules.cpp::KillPlayer` | 死亡通知驱动客户端状态和表现；客户端不授予伤害 | `loopback`：`test_core_app_network_combat` 验证唯一 DEATH、Aspect dead bit 与事务；完整生产客户端 NOT RUN |
 
 ## 参考安全发现
 
@@ -52,4 +52,14 @@ RED/GREEN 证据：缺少公共头时编译失败；失败桩下普通生命查�
 
 新增 BRCF/BRCE codec 与两个默认 registry 项。`test_break_combat_wire` 为 **5/5**，registry 与 Session 联合 CTest 为 **3/3**。验证含固定字节 golden、全部截断、尾随、非法枚举/浮点/保留字段、完整输出原子性及 registry 上限。清零删除和尾随接受两个变异均分别判红，恢复后通过。
 
-registry 旧自定义测试原先使用刚分配的 0x4010，已把测试专用 id 移到未注册的 0x7fff。后续全量 transport 回归发现 0x4010/0x4011 已被身份目录 wire 占用，因此战斗生产 id 最终迁移到 0x4020/0x4021，并通过两个 registry 的组合测试。通用 Session 和 `core_app` 的可选 runtime/transport 接线已完成直接测试；生产服务端 + 独立客户端的真实战斗进程回路仍在后续任务验收。
+registry 旧自定义测试原先使用刚分配的 0x4010，已把测试专用 id 移到未注册的 0x7fff。后续全量 transport 回归发现 0x4010/0x4011 已被身份目录 wire 占用，因此战斗生产 id 最终迁移到 0x4020/0x4021，并通过两个 registry 的组合测试。通用 Session 和 `core_app` 的可选 runtime/transport 接线已完成直接测试；真实进程回路证据见下一节。
+
+## 2026-12-08 实测：真实 Snowflake 战斗闭环
+
+`test_core_app_network_combat` 使用生产 `core_app --network --aspect-replication --combat` 和独立 `test_core_app_net_client combat`，不是生产客户端。客户端从真实 snapshot 读取 level/frame/位置，从真实 BRFG/BRA1 重组取得 Aspect，不硬编码关卡坐标。
+
+实测：首枪 health=93，提交后重复序号不再扣血，前两枪 health=86；第 15 次伤害 health=-5、dead=1，DEATH 恰好一次，死亡后请求没有新伤害，未认证第二连接不改变状态。客户端 `accepted=16 duplicates=1 damage_events=15 death_events=1 last_event_id=32 damage_transaction=15 death_transaction=15 protocol_errors=0`；服务端 `accepted=16 rejected=0 duplicates=1 events_sent=32 send_failed=0 aspect_errors=0 bind_errors=0 tick_errors=0`。
+
+回放窗口接受已提交重复序号时服务端变为 accepted=17、duplicates=0，场景判红；跳过 Aspect 写回时客户端停留在 health=100，场景判红。恢复后 combat、既有 Aspect、普通 loopback、Session、transport、registry 和命名联合 **8/8**。首次重复变异因 pending-queue 去重而存活，改为首枪提交后再重发才取得 RED；不是把存活变异省略。
+
+这些仍是本机 loopback 证据，不是参考引擎动态差分、公网、实体 Windows/macOS 或真实 GPU 验收。

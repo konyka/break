@@ -278,4 +278,4 @@ BRCE/v1 固定 80 字节：`magic[4] || version:u8 || kind:u8 || flags:u16le || 
 
 直接测试 `test_break_combat_session` 为 **14/14**，含 manager 认证、真实 reactor 入站事件队列、owner 前状态不变、重复/乱序/过老/零序号、队列满、空弹匣、死亡 shooter、死亡事件、未映射目标、close/key 复用、emit 重入、真实出站 codec、接收方顺序、OVERLOAD/CLOSED 和 rebaseline。codec/Session/既有 Session CTest 为 **3/3**；加入 registry、回放、预测、kernel combat、公共 C++20 头和命名门禁后为 **9/9**。无 Snowflake 的独立 `build-combat-no-network` 构建中，wire 与公共 C++20 头为 **2/2**。handler 直接执行伤害、禁用 pump、close 不清理、回放窗口接受重复序号均分别判红；同时放开 codec/window 的零序号检查时 wire 和 Session 都判红。恢复后通过。首次缺公共头的编译失败已保存于终端；夹具把 void 注册函数和 map 创建的 bool 返回值误当枚举的错误已修复，不计为产品 RED。publish/rebaseline 在旧桩上分别取得真实行为 RED。
 
-当前已有通用战斗 Session、真实 adapter 队列，以及 `core_app` 的可选 runtime/transport 绑定、Aspect 写回与认证/关闭测试；**生产服务端 + 独立客户端的完整战斗进程回路尚未验收**。完整 CryNetwork 与 CryENGINE 行为一致性也未完成。
+通用战斗 Session、`core_app` 的可选 runtime/transport 绑定和 Aspect 写回均有直接测试；`test_core_app_network_combat` 已在生产服务端与独立客户端之间实际跑通 TLS/AUTH-v2、BRCF、BRCE 和 Aspect 闭环。实测为 accepted=16、duplicates=1、damage_events=15、death_events=1、health=-5、dead=1、events_sent=32，战斗错误计数为零。回放窗口接受已提交重复序号和跳过 Aspect 写回的变异分别判红，恢复后相关回归 8/8。完整 CryNetwork、完整生产客户端与 CryENGINE 行为一致性仍未完成；跨机和实体平台未运行。

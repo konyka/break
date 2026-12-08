@@ -808,7 +808,7 @@ git commit -m "core_app: bind authoritative combat to actors and aspect state"
 - Consumes: Task 4 的真实消息、Task 5 的认证 Session、Task 6 的生产 `core_app --combat`。
 - Produces: `test_core_app_network_combat` 真实进程场景和客户端 `combat` 模式。
 
-- [ ] **Step 1: 先写进程级 RED**
+- [x] **Step 1: 先写进程级 RED**
 
 CTest 注册：
 
@@ -837,7 +837,7 @@ set_tests_properties(test_core_app_network_combat PROPERTIES
 5. 用 Task 6 的 32 发弹匣继续合法开火；第 15 次伤害后目标 health<=0，验证恰好一个 death 事件和 dead bit；死亡后的请求不再产生伤害。测试中途不得依赖未实现的自动装填。
 6. 另开未授权连接尝试请求；它不能改变目标 health。测试结束回收两个连接和服务端。
 
-- [ ] **Step 2: 运行旧实现取得真实 RED**
+- [x] **Step 2: 运行旧实现取得真实 RED**
 
 Run:
 
@@ -849,7 +849,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error \
 
 Expected: 新增客户端/驱动骨架初因缺 codec/场景支持失败；连到未接战斗的生产服务端后，必须因没有 BRCE 或 health 未变化而超时失败。不得用缺目标或旧二进制充当 RED。
 
-- [ ] **Step 3: 完成真实场景并做负向变异**
+- [x] **Step 3: 完成真实场景并做负向变异**
 
 Run:
 
@@ -863,7 +863,7 @@ Expected: PASS，报告至少包含 `accepted`、`duplicates`、`damage_events`�
 
 负向变异分别验证：删除重复检查、信任载荷自报身份、跳过死亡门控、跳过 Aspect 写回、把 drain 改成不应用，每种都必须让该场景或对应 focused 测试失败；恢复后重跑。
 
-- [ ] **Step 4: 更新当前事实并提交**
+- [x] **Step 4: 更新当前事实并提交**
 
 `Implementation_Status.md` 只追加本次实际命令、报告字段和结果。`missing_capabilities.md` 将即时命中的这一条改为“生产服务端 + 独立客户端 loopback 已交付”；保留 projectile、完整生产客户端、多人完整绑定、公网和其他平台缺口。
 

@@ -10,7 +10,9 @@
  * peer;
  * "voice-relay" runs the two relay peers; "voice-mute" runs the two mute
  * peers; "voice-flood" runs the two rate-limit peers; "aspect" exchanges
- * BRFG/BRA1 packets with the optional aspect transport; "world" exchanges
+ * BRFG/BRA1 packets with the optional aspect transport; "combat" exchanges
+ * authenticated BRCF requests and BRCE/Aspect results with the combat server;
+ * "world" exchanges
  * BRWD/BRWC packets with the optional World transport; "prediction" sends
  * prediction input batches and checks the server's snapshots; "world-reliable"
  * checks that a --world-reliable server sends every tick in order;
@@ -52,7 +54,9 @@
 #include <core/trace_core_app.h>
 #include <crypto/break_crypto.h>
 #include <ecs/world_session.h>
+#include <kernel/break_kernel_combat.h>
 #include <network/break_identity_directory_client.h>
+#include <network/break_combat_wire.h>
 #include <network/break_net_envelope.h>
 #include <network/break_net_message_registry.h>
 #include <network/break_online_aspect.h>
@@ -837,7 +841,7 @@ static void aspect_peer_dispose(AspectPeer *peer) {
     memset(peer, 0, sizeof(*peer));
 }
 
-static bool aspect_peer_init(AspectPeer *peer) {
+static bool aspect_peer_init_mode(AspectPeer *peer, bool combat) {
     static const BreakAspectSchema schemas[] = {
         {1u, 1u, BREAK_ASPECT_U32, 4u},
         {2u, 1u, BREAK_ASPECT_U32, 4u},
@@ -857,6 +861,15 @@ static bool aspect_peer_init(AspectPeer *peer) {
             return false;
         }
     }
+    if (combat) {
+        const BreakAspectSchema health = {7u, 1u, BREAK_ASPECT_I32, 4u};
+        const BreakAspectSchema flags = {8u, 1u, BREAK_ASPECT_U32, 4u};
+        if (break_aspect_schema_register(peer->store, &health) != BREAK_RUNTIME_OK ||
+            break_aspect_schema_register(peer->store, &flags) != BREAK_RUNTIME_OK) {
+            aspect_peer_dispose(peer);
+            return false;
+        }
+    }
     if (break_aspect_object_adopt(peer->store, peer->handles[0]) != BREAK_RUNTIME_OK ||
         break_aspect_object_adopt(peer->store, peer->handles[1]) != BREAK_RUNTIME_OK) {
         aspect_peer_dispose(peer);
@@ -869,6 +882,10 @@ static bool aspect_peer_init(AspectPeer *peer) {
         return false;
     }
     return true;
+}
+
+static bool aspect_peer_init(AspectPeer *peer) {
+    return aspect_peer_init_mode(peer, false);
 }
 
 static bool aspect_peer_accept(AspectPeer *peer, const BreakNetEnvelope *env) {
@@ -1040,6 +1057,256 @@ static void scenario_aspect(void) {
             mismatch_fragments);
     client_close(&a);
     aspect_peer_dispose(&peer);
+}
+
+typedef struct CombatClient {
+    AspectPeer peer;
+    NetClient connection;
+    CoreAppSnapshot snapshot;
+    bool has_snapshot;
+    bool health_valid;
+    i32 health;
+    u32 dead;
+    u32 shots;
+    u32 damage_events;
+    u32 death_events;
+    u32 duplicates_sent;
+    u32 protocol_errors;
+    u64 last_event_id;
+    u64 last_damage_transaction;
+    u64 death_transaction;
+} CombatClient;
+
+static void combat_read_health(CombatClient *client) {
+    i32 health = 0;
+    u32 flags = 0u;
+    if (break_aspect_get_i32(client->peer.store, client->peer.handles[1], 7u, &health) ==
+            BREAK_RUNTIME_OK &&
+        break_aspect_get_u32(client->peer.store, client->peer.handles[1], 8u, &flags) ==
+            BREAK_RUNTIME_OK) {
+        client->health = health;
+        client->dead = flags;
+        client->health_valid = true;
+        if ((flags & ~1u) != 0u) client->protocol_errors++;
+    }
+}
+
+static void combat_process(CombatClient *client, const BreakNetEnvelope *env) {
+    if (env->message_id == CORE_APP_SNAPSHOT_MESSAGE_ID) {
+        CoreAppSnapshot next;
+        if (env->protocol_version != CORE_APP_SNAPSHOT_PROTOCOL_VERSION ||
+            core_app_snapshot_decode((const u8 *)env->payload, env->payload_size, &next) !=
+                CORE_APP_SNAPSHOT_OK || !snapshot_shape_ok(&next)) {
+            client->protocol_errors++;
+            return;
+        }
+        if (!client->has_snapshot) {
+            fprintf(g_report,
+                    "combat_snapshot level=%llu frame=%llu user=%g,%g,%g target=%g,%g,%g\n",
+                    (unsigned long long)next.level_generation,
+                    (unsigned long long)next.frame_id,
+                    next.entities[0].x, next.entities[0].y, next.entities[0].z,
+                    next.entities[1].x, next.entities[1].y, next.entities[1].z);
+        }
+        client->snapshot = next;
+        client->has_snapshot = true;
+        return;
+    }
+    if (env->message_id == BREAK_NET_MESSAGE_ID_REPLICATION_FRAGMENT) {
+        if (!aspect_peer_accept(&client->peer, env)) client->protocol_errors++;
+        combat_read_health(client);
+        return;
+    }
+    if (env->message_id != BREAK_NET_MESSAGE_ID_COMBAT_EVENT) return;
+    BreakCombatEvent event;
+    if (env->protocol_version != BREAK_COMBAT_WIRE_VERSION ||
+        break_combat_event_decode((const u8 *)env->payload, env->payload_size, &event) !=
+            BREAK_COMBAT_WIRE_OK) {
+        client->protocol_errors++;
+        return;
+    }
+    if (event.source != break_aspect_aoi_id(client->peer.handles[0]) ||
+        (client->has_snapshot && event.level_generation != client->snapshot.level_generation) ||
+        (client->last_event_id != 0u && event.event_id <= client->last_event_id)) {
+        client->protocol_errors++;
+    }
+    client->last_event_id = event.event_id;
+    if (event.kind == BREAK_COMBAT_EVENT_SHOT) {
+        client->shots++;
+    } else if (event.kind == BREAK_COMBAT_EVENT_DAMAGE) {
+        client->damage_events++;
+        if (event.target != break_aspect_aoi_id(client->peer.handles[1]) ||
+            event.health >= BREAK_KERNEL_DEFAULT_HEALTH || client->death_events != 0u ||
+            (client->last_damage_transaction != 0u &&
+             event.transaction != client->last_damage_transaction + 1u)) {
+            client->protocol_errors++;
+        }
+        client->last_damage_transaction = event.transaction;
+    } else if (event.kind == BREAK_COMBAT_EVENT_DEATH) {
+        client->death_events++;
+        client->death_transaction = event.transaction;
+        if (event.target != break_aspect_aoi_id(client->peer.handles[1]) || event.health > 0 ||
+            event.transaction != client->last_damage_transaction) {
+            client->protocol_errors++;
+        }
+    } else {
+        client->protocol_errors++;
+    }
+}
+
+static bool combat_done(const CombatClient *client, i32 health, u32 damage, u32 shots,
+                        u32 deaths) {
+    if (client->protocol_errors != 0u || client->damage_events > damage ||
+        client->shots > shots || client->death_events > deaths) return true;
+    return client->has_snapshot && client->health_valid && client->health == health &&
+           client->damage_events == damage && client->shots == shots &&
+           client->death_events == deaths;
+}
+
+static bool combat_expect(CombatClient *client, i32 health, u32 damage, u32 shots,
+                          u32 deaths) {
+    u64 deadline = now_ms() + 10000u;
+    while (!combat_done(client, health, damage, shots, deaths) && now_ms() < deadline) {
+        BreakNetEnvelope env;
+        int got = client_recv(&client->connection, &env, 50u);
+        if (got < 0) {
+            client->protocol_errors++;
+            break;
+        }
+        if (got == 1) combat_process(client, &env);
+    }
+    return combat_done(client, health, damage, shots, deaths) &&
+           client->protocol_errors == 0u && client->health_valid &&
+           client->health == health && client->damage_events == damage &&
+           client->shots == shots && client->death_events == deaths;
+}
+
+static bool combat_aim(const CombatClient *client, BreakCombatFireRequest *request,
+                       u64 sequence) {
+    if (!client->has_snapshot) return false;
+    Vec3 origin = vec3(client->snapshot.entities[0].x, client->snapshot.entities[0].y,
+                       client->snapshot.entities[0].z);
+    Vec3 target = vec3(client->snapshot.entities[1].x, client->snapshot.entities[1].y,
+                       client->snapshot.entities[1].z);
+    Vec3 delta = vec3_sub(target, origin);
+    Vec3 direction = vec3_normalize(delta);
+    if (direction.e[0] == 0.0f && direction.e[1] == 0.0f && direction.e[2] == 0.0f) return false;
+    memset(request, 0, sizeof(*request));
+    request->sequence = sequence;
+    request->level_generation = client->snapshot.level_generation;
+    request->view_tick = client->snapshot.frame_id;
+    request->origin = origin;
+    request->direction = direction;
+    request->max_distance = vec3_len(delta) + 1.0f;
+    return true;
+}
+
+static bool combat_send(CombatClient *client, u64 sequence, bool duplicate) {
+    BreakCombatFireRequest request;
+    u8 bytes[BREAK_COMBAT_FIRE_BYTES];
+    if (!combat_aim(client, &request, sequence)) {
+        fprintf(g_report, "combat_send sequence=%llu stage=aim\n", (unsigned long long)sequence);
+        return false;
+    }
+    if (break_combat_fire_encode(&request, bytes, sizeof(bytes)) != BREAK_COMBAT_WIRE_OK) {
+        fprintf(g_report, "combat_send sequence=%llu stage=encode distance=%g\n",
+                (unsigned long long)sequence, request.max_distance);
+        return false;
+    }
+    if (!client_send(&client->connection, BREAK_NET_MESSAGE_ID_COMBAT_FIRE,
+                     BREAK_COMBAT_WIRE_VERSION, bytes, sizeof(bytes))) {
+        fprintf(g_report, "combat_send sequence=%llu stage=wire\n", (unsigned long long)sequence);
+        return false;
+    }
+    if (duplicate) {
+        if (!client_send(&client->connection, BREAK_NET_MESSAGE_ID_COMBAT_FIRE,
+                         BREAK_COMBAT_WIRE_VERSION, bytes, sizeof(bytes))) return false;
+        client->duplicates_sent++;
+    }
+    return true;
+}
+
+static void scenario_combat(void) {
+    CombatClient client;
+    NetClient unauthenticated;
+    memset(&client, 0, sizeof(client));
+    memset(&unauthenticated, 0, sizeof(unauthenticated));
+    unauthenticated.fd = -1;
+    bool started = aspect_peer_init_mode(&client.peer, true);
+    check(started, "combat_aspect_schema");
+    if (!started) goto done;
+    check(client_open(&client.connection), "combat_tls_challenge");
+    check(client_auth(&client.connection, g_psk), "combat_auth_sent");
+    bool ready = combat_expect(&client, BREAK_KERNEL_DEFAULT_HEALTH, 0u, 0u, 0u);
+    check(ready, "combat_initial_health");
+    check(client.has_snapshot && client.protocol_errors == 0u, "combat_snapshot_received");
+    check_welcome(&client.connection, "combat");
+    if (!client.has_snapshot) goto done;
+    check(combat_send(&client, 1u, false), "combat_first_request");
+    check(combat_expect(&client, 93, 1u, 1u, 0u), "combat_first_hit_health_93");
+    check(combat_send(&client, 1u, false), "combat_duplicate_after_first_commit");
+    client.duplicates_sent++;
+    check(combat_send(&client, 2u, false), "combat_second_request");
+    check(combat_expect(&client, 86, 2u, 2u, 0u), "combat_two_hits_health_86");
+    check(client.last_damage_transaction == 2u, "combat_two_damage_transactions");
+    bool progression = true;
+    for (u64 sequence = 3u; sequence <= 15u; ++sequence) {
+        i32 expected = BREAK_KERNEL_DEFAULT_HEALTH - 7 * (i32)sequence;
+        if (!combat_send(&client, sequence, false) ||
+            !combat_expect(&client, expected, (u32)sequence, (u32)sequence,
+                           sequence == 15u ? 1u : 0u)) {
+            progression = false;
+            break;
+        }
+    }
+    check(progression, "combat_fifteen_damage_progression");
+    check(combat_expect(&client, -5, 15u, 15u, 1u), "combat_exactly_one_death");
+    check(client.last_damage_transaction == 15u && client.death_transaction == 15u,
+          "combat_death_transaction");
+    check(combat_send(&client, 16u, false), "combat_post_death_request");
+    check(combat_expect(&client, -5, 15u, 16u, 1u), "combat_dead_target_no_new_damage");
+
+    if (combat_aim(&client, &(BreakCombatFireRequest){0}, 100u)) {
+        check(client_open(&unauthenticated), "combat_unauthenticated_tls");
+        if (unauthenticated.fd >= 0) {
+            BreakCombatFireRequest request;
+            u8 bytes[BREAK_COMBAT_FIRE_BYTES];
+            if (combat_aim(&client, &request, 100u) &&
+                break_combat_fire_encode(&request, bytes, sizeof(bytes)) == BREAK_COMBAT_WIRE_OK) {
+                check(client_send(&unauthenticated, BREAK_NET_MESSAGE_ID_COMBAT_FIRE,
+                                  BREAK_COMBAT_WIRE_VERSION, bytes, sizeof(bytes)),
+                      "combat_unauthenticated_request_sent");
+            }
+        }
+    }
+    u64 before = client.snapshot.frame_id;
+    u64 deadline = now_ms() + 3000u;
+    while (client.snapshot.frame_id <= before && now_ms() < deadline) {
+        BreakNetEnvelope env;
+        int got = client_recv(&client.connection, &env, 50u);
+        if (got < 0) {
+            client.protocol_errors++;
+            break;
+        }
+        if (got == 1) combat_process(&client, &env);
+    }
+    check(client.snapshot.frame_id > before && client.health == -5 && client.dead == 1u &&
+              client.damage_events == 15u && client.death_events == 1u &&
+              client.protocol_errors == 0u,
+          "combat_unauthenticated_request_does_not_change_state");
+    fprintf(g_report,
+            "combat accepted=%u duplicates=%u damage_events=%u death_events=%u health=%d"
+            " dead=%u last_event_id=%llu damage_transaction=%llu death_transaction=%llu"
+            " aspect_packets=%u protocol_errors=%u\n",
+            client.shots, client.duplicates_sent, client.damage_events, client.death_events,
+            client.health, client.dead, (unsigned long long)client.last_event_id,
+            (unsigned long long)client.last_damage_transaction,
+            (unsigned long long)client.death_transaction, client.peer.applied,
+            client.protocol_errors);
+done:
+    client_close(&unauthenticated);
+    client_close(&client.connection);
+    aspect_peer_dispose(&client.peer);
 }
 
 #define NET_CLIENT_WORLD_PACKET_BYTES 16384u
@@ -4093,6 +4360,7 @@ int main(int argc, char **argv) {
     bool voice_flood = argc == 4 && strcmp(argv[3], "voice-flood") == 0;
     bool single = argc == 4 && strcmp(argv[3], "single") == 0;
     bool aspect = argc == 4 && strcmp(argv[3], "aspect") == 0;
+    bool combat = argc == 4 && strcmp(argv[3], "combat") == 0;
     bool world = argc == 4 && strcmp(argv[3], "world") == 0;
     bool prediction = argc == 4 && strcmp(argv[3], "prediction") == 0;
     bool world_reliable = argc == 4 && strcmp(argv[3], "world-reliable") == 0;
@@ -4138,6 +4406,7 @@ int main(int argc, char **argv) {
         voice_flood = argc > 4 && strcmp(argv[3], "voice-flood") == 0;
         single = argc > 4 && strcmp(argv[3], "single") == 0;
         aspect = argc > 4 && strcmp(argv[3], "aspect") == 0;
+        combat = argc > 4 && strcmp(argv[3], "combat") == 0;
         world = argc > 4 && strcmp(argv[3], "world") == 0;
         prediction = argc > 4 && strcmp(argv[3], "prediction") == 0;
         world_reliable = argc > 4 && strcmp(argv[3], "world-reliable") == 0;
@@ -4152,7 +4421,7 @@ int main(int argc, char **argv) {
         world_prediction_anonymous =
             argc > 4 && strcmp(argv[3], "world-prediction-anonymous") == 0;
     } else if (argc != 3 && !enroll && !issued_auth && !late_auth && !voice && !voice_relay &&
-               !voice_mute && !voice_flood && !single && !aspect && !world && !prediction &&
+               !voice_mute && !voice_flood && !single && !aspect && !combat && !world && !prediction &&
                !world_reliable && !world_prediction && !world_reliable_prediction &&
                !world_prediction_interest && !world_reliable_prediction_interest &&
                !world_level_users && !world_prediction_anonymous && !world_slot) {
@@ -4192,6 +4461,8 @@ int main(int argc, char **argv) {
         scenario_single();
     } else if (g_failures == 0 && aspect) {
         scenario_aspect();
+    } else if (g_failures == 0 && combat) {
+        scenario_combat();
     } else if (g_failures == 0 && world) {
         scenario_world();
     } else if (g_failures == 0 && prediction) {

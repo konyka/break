@@ -222,6 +222,8 @@ struct CoreAppCombatRuntime {
     PhysicsWorld *physics;
     Entity user;
     Entity chaser;
+    Vec3 user_position;
+    Vec3 chaser_position;
     PhysicsBodyHandle proxies[2];
     BreakConnectionKey connection;
     u64 level_generation;
@@ -274,6 +276,10 @@ static void runtime_proxy_clear(CoreAppCombatRuntime *runtime) {
 static bool runtime_position(const CoreAppCombatBinding *binding, Entity entity, Vec3 *out) {
     const Vec3 *position = (const Vec3 *)world_get_component(
         binding->actors->world, entity, BREAK_KERNEL_POSITION_COMPONENT);
+    if (!position && entity.index == binding->user.index &&
+        entity.generation == binding->user.generation) position = &binding->user_position;
+    if (!position && entity.index == binding->chaser.index &&
+        entity.generation == binding->chaser.generation) position = &binding->chaser_position;
     if (!position) return false;
     *out = *position;
     return true;
@@ -453,11 +459,16 @@ bool core_app_combat_bind(CoreAppCombatRuntime *runtime,
         binding->level_generation == 0u) return false;
     if (runtime->bound) {
         if (runtime->level_generation == binding->level_generation) {
-            return runtime->kernel == binding->actors && runtime->physics == binding->physics &&
-                   runtime->user.index == binding->user.index &&
-                   runtime->user.generation == binding->user.generation &&
-                   runtime->chaser.index == binding->chaser.index &&
-                   runtime->chaser.generation == binding->chaser.generation;
+            bool same = runtime->kernel == binding->actors && runtime->physics == binding->physics &&
+                        runtime->user.index == binding->user.index &&
+                        runtime->user.generation == binding->user.generation &&
+                        runtime->chaser.index == binding->chaser.index &&
+                        runtime->chaser.generation == binding->chaser.generation;
+            if (same) {
+                runtime->user_position = binding->user_position;
+                runtime->chaser_position = binding->chaser_position;
+            }
+            return same;
         }
         core_app_combat_unbind(runtime, runtime->level_generation);
     }
@@ -469,6 +480,8 @@ bool core_app_combat_bind(CoreAppCombatRuntime *runtime,
     runtime->physics = binding->physics;
     runtime->user = binding->user;
     runtime->chaser = binding->chaser;
+    runtime->user_position = binding->user_position;
+    runtime->chaser_position = binding->chaser_position;
     runtime->level_generation = binding->level_generation;
     WeaponPreparation preparation;
     if (!runtime_weapon_prepare(binding->actors, binding->user, binding->chaser, &preparation)) {
@@ -531,7 +544,8 @@ bool core_app_combat_tick(CoreAppCombatRuntime *runtime, u64 tick) {
     BreakLagCompBox boxes[2];
     Entity entities[2] = {runtime->user, runtime->chaser};
     CoreAppCombatBinding binding = {runtime->kernel, runtime->physics, runtime->user,
-                                    runtime->chaser, runtime->level_generation};
+                                    runtime->chaser, runtime->level_generation,
+                                    runtime->user_position, runtime->chaser_position};
     for (u32 i = 0u; i < 2u; ++i) {
         Vec3 position;
         RigidBody *body = physics_body_resolve(runtime->physics, runtime->proxies[i]);

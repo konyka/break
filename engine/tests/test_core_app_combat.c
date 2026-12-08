@@ -293,8 +293,10 @@ TEST(runtime_binds_real_actors_proxies_and_aspect_health) {
         runtime_fixture_destroy(&fixture);
         ASSERT_TRUE(false);
     }
-    CoreAppCombatBinding binding = {fixture.kernel, fixture.physics, fixture.user,
-                                    fixture.chaser, COMBAT_LEVEL};
+    CoreAppCombatBinding binding = {
+        .actors = fixture.kernel, .physics = fixture.physics, .user = fixture.user,
+        .chaser = fixture.chaser, .level_generation = COMBAT_LEVEL
+    };
     ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &binding));
     ASSERT_EQ(runtime_health(&fixture, 0u), 100);
     ASSERT_EQ(runtime_health(&fixture, 1u), 100);
@@ -348,8 +350,10 @@ TEST(runtime_level_rebinding_drops_old_requests_and_uses_new_positions) {
         runtime_fixture_destroy(&fixture);
         ASSERT_TRUE(false);
     }
-    CoreAppCombatBinding initial = {fixture.kernel, fixture.physics, fixture.user,
-                                    fixture.chaser, COMBAT_LEVEL};
+    CoreAppCombatBinding initial = {
+        .actors = fixture.kernel, .physics = fixture.physics, .user = fixture.user,
+        .chaser = fixture.chaser, .level_generation = COMBAT_LEVEL
+    };
     ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &initial));
     ASSERT_TRUE(core_app_combat_open(fixture.runtime, COMBAT_CONNECTION));
     ASSERT_TRUE(runtime_deliver(&fixture, 1u, 1u, 1u));
@@ -362,7 +366,10 @@ TEST(runtime_level_rebinding_drops_old_requests_and_uses_new_positions) {
     ASSERT_NOT_NULL(new_physics);
     Entity new_user = runtime_actor(new_kernel, vec3(0.0f, 0.0f, 0.0f));
     Entity new_target = runtime_actor(new_kernel, vec3(0.0f, 0.0f, 6.0f));
-    CoreAppCombatBinding replacement = {new_kernel, new_physics, new_user, new_target, 4u};
+    CoreAppCombatBinding replacement = {
+        .actors = new_kernel, .physics = new_physics, .user = new_user,
+        .chaser = new_target, .level_generation = 4u
+    };
     ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &replacement));
     i32 old_health = -1;
     ASSERT_EQ(break_kernel_combat_health(fixture.kernel, fixture.chaser, &old_health),
@@ -389,6 +396,29 @@ TEST(runtime_level_rebinding_drops_old_requests_and_uses_new_positions) {
     runtime_fixture_destroy(&fixture);
 }
 
+TEST(runtime_binding_uses_authoritative_position_when_component_is_absent) {
+    RuntimeFixture fixture;
+    if (!runtime_fixture_init(&fixture)) {
+        runtime_fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    world_remove_component(fixture.world, fixture.chaser, BREAK_KERNEL_POSITION_COMPONENT);
+    CoreAppCombatBinding binding = {
+        .actors = fixture.kernel, .physics = fixture.physics, .user = fixture.user,
+        .chaser = fixture.chaser, .level_generation = COMBAT_LEVEL
+    };
+    binding.user_position = vec3(0.0f, 0.0f, 0.0f);
+    binding.chaser_position = vec3(0.0f, 0.0f, 3.0f);
+    ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &binding));
+    ASSERT_TRUE(core_app_combat_open(fixture.runtime, COMBAT_CONNECTION));
+    ASSERT_TRUE(runtime_deliver(&fixture, 1u, 1u, 1u));
+    ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 1u));
+    i32 health = 0;
+    ASSERT_EQ(break_kernel_combat_health(fixture.kernel, fixture.chaser, &health), BREAK_KERNEL_OK);
+    ASSERT_EQ(health, 93);
+    runtime_fixture_destroy(&fixture);
+}
+
 TEST(runtime_binding_failure_parks_partial_proxies_before_retry) {
     RuntimeFixture fixture;
     if (!runtime_fixture_init(&fixture)) {
@@ -397,8 +427,10 @@ TEST(runtime_binding_failure_parks_partial_proxies_before_retry) {
     }
     PhysicsWorld *too_small = physics_world_create(1u);
     ASSERT_NOT_NULL(too_small);
-    CoreAppCombatBinding binding = {fixture.kernel, too_small, fixture.user,
-                                    fixture.chaser, COMBAT_LEVEL};
+    CoreAppCombatBinding binding = {
+        .actors = fixture.kernel, .physics = too_small, .user = fixture.user,
+        .chaser = fixture.chaser, .level_generation = COMBAT_LEVEL
+    };
     ASSERT_FALSE(core_app_combat_bind(fixture.runtime, &binding));
     ASSERT_TRUE(physics_body_is_parked(&too_small->bodies[0]));
     physics_world_destroy(too_small);
@@ -415,8 +447,10 @@ TEST(runtime_reports_aspect_failure_without_rolling_back_damage) {
         runtime_fixture_destroy(&fixture);
         ASSERT_TRUE(false);
     }
-    CoreAppCombatBinding binding = {fixture.kernel, fixture.physics, fixture.user,
-                                    fixture.chaser, COMBAT_LEVEL};
+    CoreAppCombatBinding binding = {
+        .actors = fixture.kernel, .physics = fixture.physics, .user = fixture.user,
+        .chaser = fixture.chaser, .level_generation = COMBAT_LEVEL
+    };
     ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &binding));
     ASSERT_TRUE(core_app_combat_open(fixture.runtime, COMBAT_CONNECTION));
     ASSERT_EQ(break_aspect_object_destroy(fixture.store, fixture.objects[1]), BREAK_RUNTIME_OK);
@@ -442,6 +476,7 @@ TEST_MAIN_BEGIN()
 #ifdef BREAK_ENABLE_SNOWFLAKE
     RUN_TEST(runtime_binds_real_actors_proxies_and_aspect_health);
     RUN_TEST(runtime_level_rebinding_drops_old_requests_and_uses_new_positions);
+    RUN_TEST(runtime_binding_uses_authoritative_position_when_component_is_absent);
     RUN_TEST(runtime_binding_failure_parks_partial_proxies_before_retry);
     RUN_TEST(runtime_reports_aspect_failure_without_rolling_back_damage);
 #endif

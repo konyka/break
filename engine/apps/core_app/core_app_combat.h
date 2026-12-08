@@ -31,6 +31,8 @@ typedef struct CoreAppCombatBinding {
     Entity user;
     Entity chaser;
     u64 level_generation;
+    Vec3 user_position;
+    Vec3 chaser_position;
 } CoreAppCombatBinding;
 
 typedef struct CoreAppCombatStats {

@@ -455,7 +455,10 @@ TEST(combat_transport_authenticates_one_actor_and_emits_real_events) {
     ASSERT_EQ(break_kernel_spawn(kernel, &spawn, &user), BREAK_KERNEL_OK);
     spawn.position = vec3(0.0f, 0.0f, 3.0f);
     ASSERT_EQ(break_kernel_spawn(kernel, &spawn, &chaser), BREAK_KERNEL_OK);
-    CoreAppCombatBinding binding = {kernel, physics, user, chaser, 9u};
+    CoreAppCombatBinding binding = {
+        .actors = kernel, .physics = physics, .user = user, .chaser = chaser,
+        .level_generation = 9u
+    };
     ASSERT_TRUE(fixture.hooks.combat_bind(fixture.hooks.user, &binding));
     ASSERT_EQ(break_aspect_get_i32(view.authoritative, view.objects[1], 7u, &health),
               BREAK_RUNTIME_OK);

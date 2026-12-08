@@ -15997,3 +15997,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
   - 绑定文件中大写字母（`key W`）被接受但永远不会触发；行内 NUL 之后的内容被忽略。
   - cvar group 成员名非法时报 "bad value"；`test_vfs_access_list` 原子性用例未在同一路径验证；packer 检测不到打包期间输入变长。
   - CI 的 `ilammy/msvc-dev-cmd@v1` 仍是 node20，上游最新 v1.13.0 也是 node20，没有可升级的版本。
+
+## Snowflake 权威即时命中战斗回路（2026-12-08）
+
+- **实际交付**：`core_app --network --aspect-replication --combat` 与独立 `test_core_app_net_client combat` 之间完成真实 TLS/AUTH-v2、snapshot、Aspect 重组、BRCF 和 BRCE。`test_core_app_network_combat` 已由 CTest 注册并实际运行；客户端读取真实 level/frame/位置，不硬编码命中坐标。
+- **实际报告**：首枪 health=93；已提交序号的重复请求不多扣血；两枪 health=86；15 次伤害后 health=-5、dead=1，DEATH 恰好一次，死亡后无新伤害；未认证第二连接不改变状态。客户端为 accepted=16、duplicates=1、damage_events=15、death_events=1、last_event_id=32、伤害/死亡事务均为 15、protocol_errors=0。服务端为 accepted=16、rejected=0、duplicates=1、events_sent=32，其余 combat 错误计数为零。
+- **负向验证**：回放窗口接受已提交重复序号时服务端 accepted=17、duplicates=0，场景判红；跳过生产 Aspect 写回时客户端 health=100，场景判红。恢复后均通过。第一次重复变异只覆盖 pending-queue 去重而未判红，改成首枪提交后重发才覆盖 replay-window；该过程不隐藏。
+- **回归命令**：`cmake --build build-baseline --parallel 3 --target core_app test_core_app_net_client test_break_combat_session test_core_app_combat test_core_app_net_transport test_break_net_registry`，然后 `ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 -R '^(test_core_app_network_combat|test_core_app_network_aspect|test_core_app_network_loopback|test_break_combat_session|test_core_app_combat|test_core_app_net_transport|test_break_net_registry|test_repo_naming_contract)$'`；结果 **8/8 PASS**。
+- **边界**：独立测试客户端不等于完整生产客户端；projectile、近战、爆炸、多人完整所有权、真实 GPU、实体 Windows/macOS 和跨机网络仍未验证。远端分支与本轮 CI 结果见最终交付记录，不在推送前预写。

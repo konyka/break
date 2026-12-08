@@ -290,7 +290,7 @@
   - 服务器权威产品：没有服务端产品、网络前端和持久化，未接到 `break_session`（`server_authority.md:3`、`:55`）。
   - 客户端反篡改：没有任何目标链接 `break_integrity`，Windows/macOS 未实现（`client_integrity.md:39-40`）。
   - 凭证：硬件证明、托管/HSM、分布式吊销、Windows 权限保证、生产/WAN 验证（`transport_security.md:185`）；Windows 原生客户端 NOT RUN（`security_threat_model.md:216`）。
-  - 战斗裁决：命中检测、生命扣减、死亡和客户端伤害裁决都未交付；`break_kernel` 只输出开火意图（`items_weapons.md:7`）。
+  - 战斗裁决：权威即时命中、生命扣减、死亡、认证连接去重和 Aspect 发布已交付，生产 `core_app` 服务端 + 独立 `test_core_app_net_client` 的真实 Snowflake loopback 已验收；见 `docs/design/core_app_integration.md` 的 2026-12-08 战斗条目。仍缺 projectile 弹道、近战/爆炸、完整多人 Actor 分配、完整生产客户端和公网/跨机验收；客户端只消费权威事件/状态，不是伤害授权方。
 
 ### 17. 大世界 / 流式
 

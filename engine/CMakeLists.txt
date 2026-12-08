@@ -6500,7 +6500,7 @@ endif()
         target_include_directories(test_core_app_net_client PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app ${CMAKE_CURRENT_SOURCE_DIR}/src)
         target_compile_definitions(test_core_app_net_client PRIVATE _POSIX_C_SOURCE=200809L)
-        target_link_libraries(test_core_app_net_client PRIVATE core_app_network break_net
+        target_link_libraries(test_core_app_net_client PRIVATE core_app_network break_combat break_net
             break_online m)
         foreach(_identity_directory_mode IN ITEMS remote recovery concurrent)
             add_test(NAME test_core_app_network_identity_directory_${_identity_directory_mode}
@@ -6540,6 +6540,19 @@ endif()
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_network.cmake)
         set_tests_properties(test_core_app_network_aspect PROPERTIES
             LABELS "network;snowflake;core_app;aspect" TIMEOUT 180)
+        add_test(NAME test_core_app_network_combat
+            COMMAND ${CMAKE_COMMAND}
+                -DMODE=combat
+                -DCORE_APP=$<TARGET_FILE:core_app>
+                -DNET_CLIENT=$<TARGET_FILE:test_core_app_net_client>
+                -DASSET_DIR=${CMAKE_CURRENT_SOURCE_DIR}/assets/core_app
+                -DSCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_network_loopback.scenario
+                -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/core_app_network_combat
+                -DTLS_CERT=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_cert.pem
+                -DTLS_KEY=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_key.pem
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_network.cmake)
+        set_tests_properties(test_core_app_network_combat PROPERTIES
+            LABELS "network;snowflake;core_app;combat" TIMEOUT 180)
         add_test(NAME test_core_app_network_world
             COMMAND ${CMAKE_COMMAND}
                 -DMODE=world

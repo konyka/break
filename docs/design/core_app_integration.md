@@ -2550,4 +2550,8 @@ core_app 使用的目录客户端在 bootstrap 失败时不再空转（每次重
 
 已执行：`test_core_app_combat` **8/8**（真实物理、15 次伤害死亡、Aspect 写回/失败、重连、换关卡与代理创建失败回收）；`test_core_app_net_transport` **156/156**（真实 reactor 入站、认证绑定、BRCE 出站、第二连接拒绝和销毁）；`test_core_app_runtime` **90/90**；真实 CLI `test_core_app_target_contract` 通过；`test_core_app_lifecycle_load_unload` 通过。缺 runtime 接口与配置字段分别取得编译 RED，空桩下初始 Aspect/合法请求分别行为 RED；history=rewind=64 的 bind 失败经调试器定位后修复。跳过 Aspect 写回的变异使三个用例判红，恢复后通过。
 
-**仍未验收**：生产 `core_app` 服务端与独立 `test_core_app_net_client` 的真实战斗进程场景、完整生产客户端、公网/跨机、真实 GPU 和其他实体平台。当前证据不能记为完整 CryENGINE 或 CryNetwork parity。
+真实进程闭环随后以 `test_core_app_network_combat` 验收：生产 `core_app --network --aspect-replication --combat` 与独立 `test_core_app_net_client combat` 使用真实 TLS/AUTH-v2、snapshot、Aspect 重组、BRCF 与 BRCE。首枪后为 93，再重发已提交的应用序号不多扣血；前两枪为 86；第 15 次伤害后生命为 -5、dead=1，DEATH 恰好一次，死亡后的请求不新增伤害；未认证第二连接不改变状态。客户端报告 accepted=16、duplicates=1、damage=15、death=1、last_event_id=32、两个事务均为 15、protocol_errors=0；服务端同样为 accepted=16、duplicates=1、events_sent=32，其余战斗错误计数为零。重复窗口与跳过 Aspect 写回的变异分别判红，恢复后 combat、既有 Aspect、普通 loopback 联合 8/8。
+
+修复了一项单测未覆盖的生产差异：真实 chaser 位置由 `CoreLevel.chaser_position` 维护，未必有 World position 组件；`CoreAppCombatBinding` 现在随 owner tick 携带真实 user/chaser 位置，缺组件时使用该值，新增回归证明仍可命中。没有把测试坐标硬编码为关卡事实。
+
+**仍缺**：完整生产客户端、projectile/近战/爆炸、完整多人 Actor 分配、公网/跨机、真实 GPU 和其他实体平台。当前证据不能记为完整 CryENGINE 或 CryNetwork parity。
