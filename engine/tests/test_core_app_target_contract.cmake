@@ -468,6 +468,14 @@ if(NETWORK_ENABLED AND NETWORK_TRANSPORT)
     expect_runtime_failed(world_and_aspect_replication_reach_runtime
         --network --world-replication --aspect-replication --bind 127.0.0.1:0
         --tls-cert c.pem --tls-key k.pem --psk-env CORE_APP_CONTRACT_PSK --port-file port.txt)
+    if(NOT help_out MATCHES "--combat")
+        record_error("help does not list --combat: ${help_out}")
+    endif()
+    expect_exit(combat_without_network 2 --combat)
+    expect_last_error(combat_without_network "--combat requires --network --aspect-replication")
+    expect_exit(combat_without_aspects 2 ${interest_network} --combat)
+    expect_last_error(combat_without_aspects "--combat requires --network --aspect-replication")
+    expect_runtime_failed(combat_reaches_runtime ${interest_network} --aspect-replication --combat)
     expect_exit(network_bad_bind 2 --network --bind localhost:0 --tls-cert c.pem
         --tls-key k.pem --psk-env CORE_APP_CONTRACT_PSK --port-file port.txt)
     expect_last_error(network_bad_bind "invalid --bind value")

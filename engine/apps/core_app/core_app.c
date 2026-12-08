@@ -22,6 +22,9 @@
 #include <kernel/break_flow.h>
 #include <kernel/break_kernel_internal.h>
 #include <kernel/break_kernel_lua.h>
+#if defined(CORE_APP_NET_TRANSPORT) && CORE_APP_NET_TRANSPORT
+#include "core_app_combat.h"
+#endif
 #include <physics/physics.h>
 #include <physics/physics_sync.h>
 #include <physics/ragdoll.h>
@@ -558,6 +561,10 @@ static void app_event(CoreApp *app, BreakSystemEvent event, u64 a, u64 b) {
 static void app_destroy_level(CoreApp *app, CoreLevel *level) {
     u64 generation = level->generation;
     app_event(app, BREAK_SYSTEM_EVENT_LEVEL_UNLOAD, generation, 0u);
+    if (app->config.combat && app->config.network_hooks &&
+        app->config.network_hooks->combat_unbind) {
+        app->config.network_hooks->combat_unbind(app->config.network_hooks->user, generation);
+    }
     core_app_level_destroy(level);
     app_event(app, BREAK_SYSTEM_EVENT_LEVEL_POST_UNLOAD, generation, 0u);
 }
@@ -2835,6 +2842,11 @@ static void app_network_publish(CoreApp *app, u32 tick, Vec3 user_position) {
                                  level->level_user_events.states,
                                  level->level_user_events.state_count);
     }
+    if (app->config.combat) {
+        CoreAppCombatBinding binding = {level->actor_runtime, level->physics, level->user,
+                                        level->chaser, level->generation};
+        (void)hooks->combat_bind(hooks->user, &binding);
+    }
     CoreAppSnapshotEntity entities[2];
     entities[0].index = level->user.index;
     entities[0].generation = level->user.generation;
@@ -3404,6 +3416,9 @@ BreakRuntimeError core_app_run(const CoreAppConfig *config, int *out_exit_code) 
           !config->network_hooks->tick || !config->network_hooks->stop_admission ||
           !config->network_hooks->stop_producers || !config->network_hooks->drain ||
           !config->network_hooks->destroy)) ||
+        (config->combat &&
+         (!config->network || !config->network_hooks ||
+          !config->network_hooks->combat_bind || !config->network_hooks->combat_unbind)) ||
         !config->asset_root ||
         !config->scenario_path || !config->trace_path ||
         (config->screenshot_path && !gpu_lane) ||

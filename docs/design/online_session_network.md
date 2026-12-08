@@ -255,7 +255,7 @@ handoff **不建立跨 World 的持久身份**：两个认证连接各自维护�
 
 ## 补充（2026-12-08）：战斗开火与事件 wire codec
 
-`break_combat_wire.{h,c}` 提供不带 I/O 的严格小端编码。`BREAK_NET_MESSAGE_ID_COMBAT_FIRE=0x4010`，`BREAK_NET_MESSAGE_ID_COMBAT_EVENT=0x4011`；两者均为版本 1、`AUTHENTICATED`、`IDEMPOTENT`，payload 上限精确为 64/80 字节。默认 registry 在 crypto 开/关时分别为 38/35 项。
+`break_combat_wire.{h,c}` 提供不带 I/O 的严格小端编码。`BREAK_NET_MESSAGE_ID_COMBAT_FIRE=0x4020`，`BREAK_NET_MESSAGE_ID_COMBAT_EVENT=0x4021`；两者均为版本 1、`AUTHENTICATED`、`IDEMPOTENT`，payload 上限精确为 64/80 字节。默认 registry 在 crypto 开/关时分别为 38/35 项。
 
 BRCF/v1 固定 64 字节：`magic[4] || version:u8 || reserved_zero[3] || sequence:u64le || level:u64le || view_tick:u64le || origin:f32le[3] || direction:f32le[3] || max_distance:f32le || prediction_handle:u32le`。序号和 level 必须非零，方向必须非零且有限，射程必须有限且非负。报文不含目标、伤害或发送者身份字段；后续 Session 从认证连接和权威状态取得这些事实。
 
@@ -278,4 +278,4 @@ BRCE/v1 固定 80 字节：`magic[4] || version:u8 || kind:u8 || flags:u16le || 
 
 直接测试 `test_break_combat_session` 为 **14/14**，含 manager 认证、真实 reactor 入站事件队列、owner 前状态不变、重复/乱序/过老/零序号、队列满、空弹匣、死亡 shooter、死亡事件、未映射目标、close/key 复用、emit 重入、真实出站 codec、接收方顺序、OVERLOAD/CLOSED 和 rebaseline。codec/Session/既有 Session CTest 为 **3/3**；加入 registry、回放、预测、kernel combat、公共 C++20 头和命名门禁后为 **9/9**。无 Snowflake 的独立 `build-combat-no-network` 构建中，wire 与公共 C++20 头为 **2/2**。handler 直接执行伤害、禁用 pump、close 不清理、回放窗口接受重复序号均分别判红；同时放开 codec/window 的零序号检查时 wire 和 Session 都判红。恢复后通过。首次缺公共头的编译失败已保存于终端；夹具把 void 注册函数和 map 创建的 bool 返回值误当枚举的错误已修复，不计为产品 RED。publish/rebaseline 在旧桩上分别取得真实行为 RED。
 
-当前完成边界是通用战斗 Session 单测与真实 adapter 队列；**生产 `core_app` 战斗绑定、Aspect 写回、生产服务端 + 独立客户端的完整战斗进程回路尚未交付**。完整 CryNetwork 与 CryENGINE 行为一致性也未完成。
+当前已有通用战斗 Session、真实 adapter 队列，以及 `core_app` 的可选 runtime/transport 绑定、Aspect 写回与认证/关闭测试；**生产服务端 + 独立客户端的完整战斗进程回路尚未验收**。完整 CryNetwork 与 CryENGINE 行为一致性也未完成。

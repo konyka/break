@@ -3,6 +3,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef BREAK_ENABLE_SNOWFLAKE
+#include <kernel/break_kernel_internal.h>
+#include <network/break_combat_session.h>
+#include <network/break_online_aspect_replication.h>
+#endif
+
 #define CORE_APP_COMBAT_SCENE_CAPACITY 2u
 
 typedef struct {
@@ -196,3 +202,366 @@ BreakKernelError core_app_combat_scene_raycast(void *user, Entity shooter,
     for (u32 i = 0u; i < 3u; ++i) out_hit->point.e[i] = hit.point[i];
     return BREAK_KERNEL_OK;
 }
+
+#ifdef BREAK_ENABLE_SNOWFLAKE
+#define CORE_APP_COMBAT_WORLD_KEY 1u
+#define CORE_APP_COMBAT_WEAPON 1u
+#define CORE_APP_COMBAT_AMMO 1u
+#define CORE_APP_COMBAT_DAMAGE 7u
+#define CORE_APP_COMBAT_MAGAZINE 32u
+#define CORE_APP_COMBAT_HEALTH_ASPECT 7u
+#define CORE_APP_COMBAT_FLAGS_ASPECT 8u
+#define CORE_APP_COMBAT_DEAD_FLAG 1u
+
+struct CoreAppCombatRuntime {
+    CoreAppCombatTransport transport;
+    BreakNetEntityMap *entities;
+    BreakCombatSession *session;
+    CoreAppCombatScene *scene;
+    BreakKernel *kernel;
+    PhysicsWorld *physics;
+    Entity user;
+    Entity chaser;
+    PhysicsBodyHandle proxies[2];
+    BreakConnectionKey connection;
+    u64 level_generation;
+    u64 aspect_errors;
+    bool bound;
+    bool tick_ok;
+};
+
+typedef struct {
+    u32 slots[2];
+    u32 inventory_before[2];
+    bool item_defined;
+    bool weapon_defined;
+    bool equipped[2];
+} WeaponPreparation;
+
+static BreakKernelError runtime_raycast(void *user, Entity shooter, Vec3 origin,
+                                        Vec3 direction, f32 max_distance, u64 view_tick,
+                                        BreakKernelCombatHit *out_hit) {
+    CoreAppCombatRuntime *runtime = (CoreAppCombatRuntime *)user;
+    return core_app_combat_scene_raycast(runtime->scene, shooter, origin, direction,
+                                         max_distance, view_tick, out_hit);
+}
+
+static bool runtime_identity_bind(BreakNetEntityMap *entities, BreakNetEntityId id,
+                                  Entity entity) {
+    u32 world_key = 0u;
+    Entity current = ENTITY_NULL;
+    BreakNetEntityResult result = break_net_entity_map_entity(entities, id, &world_key, &current);
+    if (result == BREAK_NET_ENTITY_NOT_FOUND) {
+        return break_net_entity_map_adopt(entities, id, CORE_APP_COMBAT_WORLD_KEY, entity) ==
+               BREAK_NET_ENTITY_OK;
+    }
+    return result == BREAK_NET_ENTITY_OK && world_key == CORE_APP_COMBAT_WORLD_KEY &&
+           break_net_entity_map_rebind(entities, id, CORE_APP_COMBAT_WORLD_KEY, entity) ==
+               BREAK_NET_ENTITY_OK;
+}
+
+static void runtime_proxy_clear(CoreAppCombatRuntime *runtime) {
+    for (u32 i = 0u; i < 2u; ++i) {
+        if (runtime->physics && physics_body_handle_is_valid(runtime->proxies[i])) {
+            physics_body_park(runtime->physics, runtime->proxies[i]);
+        }
+        runtime->proxies[i] = PHYSICS_BODY_HANDLE_INVALID;
+    }
+    core_app_combat_scene_destroy(runtime->scene);
+    runtime->scene = NULL;
+}
+
+static bool runtime_position(const CoreAppCombatBinding *binding, Entity entity, Vec3 *out) {
+    const Vec3 *position = (const Vec3 *)world_get_component(
+        binding->actors->world, entity, BREAK_KERNEL_POSITION_COMPONENT);
+    if (!position) return false;
+    *out = *position;
+    return true;
+}
+
+static bool runtime_proxies_create(CoreAppCombatRuntime *runtime,
+                                   const CoreAppCombatBinding *binding) {
+    Vec3 positions[2];
+    if (!runtime_position(binding, binding->user, &positions[0]) ||
+        !runtime_position(binding, binding->chaser, &positions[1])) return false;
+    runtime->physics = binding->physics;
+    runtime->scene = core_app_combat_scene_create(binding->physics, 65u, 64u);
+    if (!runtime->scene) return false;
+    Entity entities[2] = {binding->user, binding->chaser};
+    BreakNetEntityId ids[2] = {
+        break_aspect_aoi_id(runtime->transport.aspect_objects[0]),
+        break_aspect_aoi_id(runtime->transport.aspect_objects[1])
+    };
+    for (u32 i = 0u; i < 2u; ++i) {
+        runtime->proxies[i] = physics_body_create_capsule(binding->physics, positions[i],
+                                                          0.5f, 0.5f, 0.0f, true, 0u);
+        if (!physics_body_handle_is_valid(runtime->proxies[i])) {
+            runtime_proxy_clear(runtime);
+            return false;
+        }
+        physics_body_set_collision_filter(binding->physics, runtime->proxies[i], 2u, 0u);
+        if (!runtime_identity_bind(runtime->entities, ids[i], entities[i]) ||
+            !core_app_combat_scene_bind(runtime->scene, i, entities[i], runtime->proxies[i], ids[i])) {
+            runtime_proxy_clear(runtime);
+            return false;
+        }
+    }
+    return true;
+}
+
+static void runtime_weapon_rollback(BreakKernel *kernel, WeaponPreparation *preparation) {
+    for (u32 i = 0u; i < 2u; ++i) {
+        BreakKernelActor *actor = &kernel->actors[preparation->slots[i]];
+        if (preparation->equipped[i]) (void)break_kernel_weapon_unequip(kernel, actor->entity);
+        kernel->inventories[(usize)preparation->slots[i] * (BREAK_KERNEL_MAX_ITEMS + 1u) +
+                            CORE_APP_COMBAT_AMMO] = preparation->inventory_before[i];
+    }
+    if (preparation->weapon_defined) {
+        memset(&kernel->weapons[CORE_APP_COMBAT_WEAPON], 0,
+               sizeof(kernel->weapons[CORE_APP_COMBAT_WEAPON]));
+    }
+    if (preparation->item_defined) {
+        memset(&kernel->items[CORE_APP_COMBAT_AMMO], 0, sizeof(kernel->items[CORE_APP_COMBAT_AMMO]));
+    }
+}
+
+static bool runtime_weapon_actor_prepare(BreakKernel *kernel, Entity entity,
+                                         WeaponPreparation *preparation, u32 index) {
+    preparation->equipped[index] = false;
+    if (break_kernel_inventory_add(kernel, entity, CORE_APP_COMBAT_AMMO,
+                                   CORE_APP_COMBAT_MAGAZINE) != BREAK_KERNEL_OK ||
+        break_kernel_weapon_equip(kernel, entity, CORE_APP_COMBAT_WEAPON) != BREAK_KERNEL_OK ||
+        break_kernel_weapon_begin_reload(kernel, entity) != BREAK_KERNEL_OK ||
+        break_kernel_weapon_tick(kernel, entity, 1u) != BREAK_KERNEL_OK) {
+        return false;
+    }
+    preparation->equipped[index] = true;
+    return true;
+}
+
+static bool runtime_weapon_prepare(BreakKernel *kernel, Entity user, Entity chaser,
+                                   WeaponPreparation *preparation) {
+    memset(preparation, 0, sizeof(*preparation));
+    preparation->slots[0] = break_kernel_actor_slot(kernel, user);
+    preparation->slots[1] = break_kernel_actor_slot(kernel, chaser);
+    if (preparation->slots[0] == UINT32_MAX || preparation->slots[1] == UINT32_MAX ||
+        user.index == chaser.index || kernel->weapons[CORE_APP_COMBAT_WEAPON].weapon_id != 0u) {
+        return false;
+    }
+    for (u32 i = 0u; i < 2u; ++i) {
+        if (kernel->actors[preparation->slots[i]].weapon_id != 0u) return false;
+        u32 count = kernel->inventories[(usize)preparation->slots[i] *
+                                       (BREAK_KERNEL_MAX_ITEMS + 1u) + CORE_APP_COMBAT_AMMO];
+        preparation->inventory_before[i] = count;
+        u32 limit = kernel->items[CORE_APP_COMBAT_AMMO].stack_limit;
+        if (limit != 0u && (count > limit || limit - count < CORE_APP_COMBAT_MAGAZINE)) return false;
+    }
+    BreakKernelItemDesc item = {CORE_APP_COMBAT_AMMO, 1000000u};
+    if (kernel->items[CORE_APP_COMBAT_AMMO].stack_limit == 0u) {
+        if (break_kernel_item_define(kernel, &item) != BREAK_KERNEL_OK) return false;
+        preparation->item_defined = true;
+    }
+    BreakKernelWeaponDesc weapon = {CORE_APP_COMBAT_WEAPON, CORE_APP_COMBAT_AMMO,
+                                    CORE_APP_COMBAT_DAMAGE, CORE_APP_COMBAT_MAGAZINE, 0u, 1u};
+    if (break_kernel_weapon_define(kernel, &weapon) != BREAK_KERNEL_OK) goto fail;
+    preparation->weapon_defined = true;
+    if (!runtime_weapon_actor_prepare(kernel, user, preparation, 0u) ||
+        !runtime_weapon_actor_prepare(kernel, chaser, preparation, 1u)) {
+        goto fail;
+    }
+    return true;
+fail:
+    runtime_weapon_rollback(kernel, preparation);
+    return false;
+}
+
+static bool runtime_write_aspect(CoreAppCombatRuntime *runtime, Entity entity) {
+    u32 index;
+    if (entity.index == runtime->user.index && entity.generation == runtime->user.generation) {
+        index = 0u;
+    } else if (entity.index == runtime->chaser.index &&
+               entity.generation == runtime->chaser.generation) {
+        index = 1u;
+    } else {
+        return false;
+    }
+    i32 health = 0;
+    if (break_kernel_combat_health(runtime->kernel, entity, &health) != BREAK_KERNEL_OK ||
+        break_aspect_replication_set_i32(runtime->transport.aspects,
+                                         runtime->transport.aspect_objects[index],
+                                         CORE_APP_COMBAT_HEALTH_ASPECT, health) != BREAK_RUNTIME_OK ||
+        break_aspect_replication_set_u32(runtime->transport.aspects,
+                                         runtime->transport.aspect_objects[index],
+                                         CORE_APP_COMBAT_FLAGS_ASPECT,
+                                         health <= 0 ? CORE_APP_COMBAT_DEAD_FLAG : 0u) !=
+            BREAK_RUNTIME_OK) {
+        runtime->aspect_errors++;
+        return false;
+    }
+    return true;
+}
+
+static void runtime_emit(void *user, const BreakCombatEvent *event) {
+    CoreAppCombatRuntime *runtime = (CoreAppCombatRuntime *)user;
+    if (event->target != 0u) {
+        u32 world_key = 0u;
+        Entity target = ENTITY_NULL;
+        if (break_net_entity_map_entity(runtime->entities, event->target, &world_key, &target) !=
+                BREAK_NET_ENTITY_OK || world_key != CORE_APP_COMBAT_WORLD_KEY ||
+            !runtime_write_aspect(runtime, target)) {
+            runtime->tick_ok = false;
+        }
+    }
+    (void)break_combat_session_publish_all(runtime->session, event);
+}
+
+bool core_app_combat_stats(const CoreAppCombatRuntime *runtime, CoreAppCombatStats *out) {
+    if (!out) return false;
+    memset(out, 0, sizeof(*out));
+    if (!runtime) return false;
+    break_combat_session_stats(runtime->session, &out->session);
+    out->aspect_errors = runtime->aspect_errors;
+    return true;
+}
+
+CoreAppCombatRuntime *core_app_combat_create(const CoreAppCombatTransport *transport) {
+    if (!transport || !transport->sessions || !transport->aspects || !transport->aspect_objects ||
+        !break_online_handle_valid(transport->aspect_objects[0]) ||
+        !break_online_handle_valid(transport->aspect_objects[1])) return NULL;
+    CoreAppCombatRuntime *runtime = (CoreAppCombatRuntime *)calloc(1u, sizeof(*runtime));
+    if (!runtime) return NULL;
+    runtime->transport = *transport;
+    BreakNetEntityMapConfig map_config = {2u, 1u};
+    if (!break_net_entity_map_create(&map_config, &runtime->entities)) {
+        free(runtime);
+        return NULL;
+    }
+    return runtime;
+}
+
+void core_app_combat_destroy(CoreAppCombatRuntime *runtime) {
+    if (!runtime) return;
+    core_app_combat_unbind(runtime, runtime->level_generation);
+    break_combat_session_destroy(runtime->session);
+    break_net_entity_map_destroy(runtime->entities);
+    free(runtime);
+}
+
+bool core_app_combat_bind(CoreAppCombatRuntime *runtime,
+                          const CoreAppCombatBinding *binding) {
+    if (!runtime || !binding || !binding->actors || !binding->physics ||
+        binding->level_generation == 0u) return false;
+    if (runtime->bound) {
+        if (runtime->level_generation == binding->level_generation) {
+            return runtime->kernel == binding->actors && runtime->physics == binding->physics &&
+                   runtime->user.index == binding->user.index &&
+                   runtime->user.generation == binding->user.generation &&
+                   runtime->chaser.index == binding->chaser.index &&
+                   runtime->chaser.generation == binding->chaser.generation;
+        }
+        core_app_combat_unbind(runtime, runtime->level_generation);
+    }
+    i32 health = 0;
+    if (break_kernel_combat_health(binding->actors, binding->user, &health) != BREAK_KERNEL_OK ||
+        break_kernel_combat_health(binding->actors, binding->chaser, &health) != BREAK_KERNEL_OK ||
+        !runtime_proxies_create(runtime, binding)) return false;
+    runtime->kernel = binding->actors;
+    runtime->physics = binding->physics;
+    runtime->user = binding->user;
+    runtime->chaser = binding->chaser;
+    runtime->level_generation = binding->level_generation;
+    WeaponPreparation preparation;
+    if (!runtime_weapon_prepare(binding->actors, binding->user, binding->chaser, &preparation)) {
+        runtime_proxy_clear(runtime);
+        return false;
+    }
+    bool created = false;
+    if (!runtime->session) {
+        BreakCombatSessionConfig config;
+        memset(&config, 0, sizeof(config));
+        config.reactor = runtime->transport.reactor;
+        config.kernel = binding->actors;
+        config.hit_provider.user = runtime;
+        config.hit_provider.raycast = runtime_raycast;
+        config.entities = runtime->entities;
+        config.world_key = CORE_APP_COMBAT_WORLD_KEY;
+        config.emit = runtime_emit;
+        config.emit_user = runtime;
+        config.max_connections = 1u;
+        config.level_generation = binding->level_generation;
+        runtime->session = break_combat_session_create(&config);
+        created = runtime->session != NULL;
+    }
+    if (!runtime->session || (created && !break_combat_session_attach(runtime->session,
+                                                                     runtime->transport.sessions)) ||
+        (!created && !break_combat_session_rebaseline(runtime->session, binding->actors,
+                                                     binding->level_generation))) {
+        break_combat_session_destroy(created ? runtime->session : NULL);
+        if (created) runtime->session = NULL;
+        runtime_weapon_rollback(binding->actors, &preparation);
+        runtime_proxy_clear(runtime);
+        return false;
+    }
+    runtime->bound = true;
+    if (!runtime_write_aspect(runtime, runtime->user) ||
+        !runtime_write_aspect(runtime, runtime->chaser)) {
+        core_app_combat_unbind(runtime, runtime->level_generation);
+        runtime_weapon_rollback(binding->actors, &preparation);
+        return false;
+    }
+    return true;
+}
+
+bool core_app_combat_open(CoreAppCombatRuntime *runtime, BreakConnectionKey connection) {
+    if (!runtime || !runtime->bound || connection == 0u || runtime->connection != 0u) return false;
+    if (!break_combat_session_open(runtime->session, connection, runtime->user)) return false;
+    runtime->connection = connection;
+    return true;
+}
+
+void core_app_combat_close(CoreAppCombatRuntime *runtime, BreakConnectionKey connection) {
+    if (!runtime || connection == 0u || runtime->connection != connection) return;
+    (void)break_combat_session_close(runtime->session, connection);
+    runtime->connection = 0u;
+}
+
+bool core_app_combat_tick(CoreAppCombatRuntime *runtime, u64 tick) {
+    if (!runtime || !runtime->bound || tick == 0u) return false;
+    runtime->tick_ok = true;
+    BreakLagCompBox boxes[2];
+    Entity entities[2] = {runtime->user, runtime->chaser};
+    CoreAppCombatBinding binding = {runtime->kernel, runtime->physics, runtime->user,
+                                    runtime->chaser, runtime->level_generation};
+    for (u32 i = 0u; i < 2u; ++i) {
+        Vec3 position;
+        RigidBody *body = physics_body_resolve(runtime->physics, runtime->proxies[i]);
+        if (!runtime_position(&binding, entities[i], &position) || !body) {
+            runtime->tick_ok = false;
+            break;
+        }
+        body->position = position;
+        runtime->physics->bvh_dirty = true;
+        AABB box = aabb_from_body(body);
+        for (u32 axis = 0u; axis < 3u; ++axis) {
+            boxes[i].min[axis] = box.min.e[axis];
+            boxes[i].max[axis] = box.max.e[axis];
+        }
+    }
+    if (runtime->tick_ok &&
+        !core_app_combat_scene_record(runtime->scene, tick, boxes, 2u)) runtime->tick_ok = false;
+    if (runtime->tick_ok) (void)break_combat_session_pump(runtime->session, 8u);
+    return runtime->tick_ok;
+}
+
+void core_app_combat_unbind(CoreAppCombatRuntime *runtime, u64 level_generation) {
+    if (!runtime || !runtime->bound || runtime->level_generation != level_generation) return;
+    (void)break_combat_session_rebaseline(runtime->session, runtime->kernel, level_generation);
+    runtime->connection = 0u;
+    runtime->bound = false;
+    runtime_proxy_clear(runtime);
+    runtime->kernel = NULL;
+    runtime->physics = NULL;
+    runtime->user = ENTITY_NULL;
+    runtime->chaser = ENTITY_NULL;
+}
+#endif

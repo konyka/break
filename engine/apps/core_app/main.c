@@ -67,6 +67,7 @@ static void print_help(void) {
          "  --net-poll-ms 0..100\n"
          "  --voice-relay\n"
          "  --aspect-replication\n"
+         "  --combat (requires --network --aspect-replication)\n"
          "  --world-replication\n"
          "  --world-reliable\n"
          "  --prediction\n"
@@ -543,6 +544,10 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
         } else if (strcmp(argv[i], "--aspect-replication") == 0) {
             net_config.aspect_replication = true;
             net_option_seen = true;
+        } else if (strcmp(argv[i], "--combat") == 0) {
+            config.combat = true;
+            net_config.combat = true;
+            net_option_seen = true;
         } else if (strcmp(argv[i], "--world-replication") == 0) {
             net_config.world_replication = true;
             net_option_seen = true;
@@ -714,6 +719,8 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
     }
 
 #if CORE_APP_NET_TRANSPORT
+    if (net_config.combat && (!config.network || !net_config.aspect_replication))
+        return cli_error("--combat requires --network --aspect-replication");
     if (net_option_seen && !config.network)
         return cli_error("network options require --network");
     {

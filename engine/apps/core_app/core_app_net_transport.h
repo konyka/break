@@ -55,6 +55,7 @@ typedef struct CoreAppNetTransportConfig {
     u32 poll_ms;           /* per-tick socket wait, 0..100; 0 never blocks the tick */
     bool voice_relay;      /* forward accepted peer voice to every other peer */
     bool aspect_replication;
+    bool combat;
     bool world_replication;
     /* World replication publishes through the Runtime adapter by default; true
      * restores the per-slot legacy publish for fallback diagnosis. */

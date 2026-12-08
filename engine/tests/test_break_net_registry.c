@@ -7,6 +7,9 @@
 #include "test_framework.h"
 #include <network/break_net_envelope.h>
 #include <network/break_net_adapter.h>
+#ifdef BREAK_ENABLE_CRYPTO
+#include <network/break_identity_directory_wire.h>
+#endif
 #include <snow/acceptor.h>
 #include <snow/endpoint.h>
 #include <arpa/inet.h>
@@ -332,8 +335,24 @@ TEST(default_registry_accepts_exact_combat_payload_limits) {
     ASSERT_EQ(written, BREAK_NET_ENVELOPE_HEADER_SIZE + 64u);
 }
 
+#ifdef BREAK_ENABLE_CRYPTO
+TEST(combat_and_identity_directory_registries_can_be_combined) {
+    BreakNetMessageRegistry registry;
+    break_identity_directory_message_registry(&registry);
+    const BreakNetMessageRegistry *defaults = break_net_message_registry_default();
+    ASSERT_TRUE(break_net_message_registry_register(
+        &registry, break_net_message_registry_lookup(defaults, BREAK_NET_MESSAGE_ID_COMBAT_FIRE)));
+    ASSERT_TRUE(break_net_message_registry_register(
+        &registry, break_net_message_registry_lookup(defaults, BREAK_NET_MESSAGE_ID_COMBAT_EVENT)));
+    ASSERT_EQ(registry.count, 6u);
+}
+#endif
+
 TEST_MAIN_BEGIN()
     RUN_TEST(default_registry_accepts_exact_combat_payload_limits);
+#ifdef BREAK_ENABLE_CRYPTO
+    RUN_TEST(combat_and_identity_directory_registries_can_be_combined);
+#endif
     RUN_TEST(null_reactor_registry_selection_uses_default);
     RUN_TEST(custom_registry_does_not_change_default_codec);
     RUN_TEST(reactor_registry_is_created_only_and_borrowed);

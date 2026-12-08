@@ -4,7 +4,7 @@
 
 `break_kernel` 现已提供固定物品表、事务式背包和每 Actor 武器状态机。物品与武器 id 都是 1..64；表内嵌在 `BreakKernel`，运行中的物品和武器操作不动态分配内存。
 
-`break_kernel_weapon_fire()` 仍只生成开火意图；`break_kernel_combat_fire()` 现已在意图被接受后调用窄命中提供者，并在命中时执行权威生命/死亡事务。当前只有库级即时命中：没有生产网络接线、projectile 弹道或完整生产客户端。`BreakKernelFireIntent.damage` 完全来自宿主定义的武器配置，客户端报文不能提供伤害值。
+`break_kernel_weapon_fire()` 仍只生成开火意图；`break_kernel_combat_fire()` 现已在意图被接受后调用窄命中提供者，并在命中时执行权威生命/死亡事务。即时命中的库、通用 Snowflake Session 和 `core_app` 可选生产接线已经存在；独立客户端的完整进程回路、projectile 弹道和完整生产客户端仍未验收。`BreakKernelFireIntent.damage` 完全来自宿主定义的武器配置，客户端报文不能提供伤害值。
 
 ## 公开 API
 

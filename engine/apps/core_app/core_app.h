@@ -13,6 +13,7 @@ struct BreakRuntimeCoordinator;
 struct BreakRuntimeWorldSession;
 typedef struct CoreAppConfig CoreAppConfig;
 typedef struct CoreApp CoreApp;
+struct CoreAppCombatBinding;
 
 typedef enum CoreAppRenderMode {
     CORE_APP_RENDER_RECORD = 0,
@@ -43,8 +44,8 @@ typedef enum CoreAppVoiceMode {
  * CoreAppThread. tick
  * receives read-only POD copies plus the physics_state_hash of the live
  * world after the step, and returns nothing, so a network failure
- * can only change network diagnostics, never the simulation. The single
- * exception is the optional level_user_intents hook below. The four stop
+ * can only change network diagnostics, never the simulation. The exceptions
+ * are the optional level_user_intents and combat hooks below. The four stop
  * callbacks follow the runtime coordinator phases and must be idempotent
  * because rollback may call them after a partial start. */
 typedef struct CoreAppNetworkHooks {
@@ -92,6 +93,11 @@ typedef struct CoreAppNetworkHooks {
                               u32 capacity);
     void (*level_user_states)(void *user, u32 tick, u64 generation,
                               const CoreAppLevelUserState *states, u32 count);
+    /* Optional authoritative combat pair, enabled only by config.combat. Bind
+     * receives the current level's owner-owned Actor/physics objects; unbind
+     * runs before those objects are destroyed. Both run on CoreAppThread. */
+    bool (*combat_bind)(void *user, const struct CoreAppCombatBinding *binding);
+    void (*combat_unbind)(void *user, u64 level_generation);
 } CoreAppNetworkHooks;
 
 /* The network event notice kind (core_app_net_transport.h has the layout). */
@@ -161,6 +167,7 @@ struct CoreAppConfig {
     bool fixed_step;
     bool require_device;
     bool network;
+    bool combat;
     const CoreAppNetworkHooks *network_hooks;
     /* Level user input log (core_app_level_user_log_parse has the format).
      * The record path needs network with the level user hook pair; the

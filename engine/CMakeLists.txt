@@ -2015,10 +2015,10 @@ if(CORE_APP_ENABLE_NETWORK AND BREAK_ENABLE_SNOWFLAKE)
             "BREAK_ENABLE_CRYPTO=ON: the core_app transport only speaks AUTH-v2")
     endif()
     target_sources(core_app PRIVATE apps/core_app/core_app_net_transport.c
-        apps/core_app/core_app_identity_shared.c
+        apps/core_app/core_app_combat.c apps/core_app/core_app_identity_shared.c
         apps/core_app/core_app_identity_remote.c
-        src/core/clock_offset.c src/platform/keyring_lock.c)
-    target_link_libraries(core_app PRIVATE break_net break_online break_ecs_replication)
+        src/core/clock_offset.c src/platform/keyring_lock.c src/network/break_lag_compensation.c)
+    target_link_libraries(core_app PRIVATE break_combat break_net break_online break_ecs_replication)
     target_compile_definitions(core_app PRIVATE CORE_APP_NET_TRANSPORT=1)
     target_compile_definitions(core_app_runtime PRIVATE CORE_APP_NET_TRANSPORT=1)
     set(_core_app_net_transport ON)
@@ -5781,6 +5781,7 @@ endif()
         src/physics/physics.c src/physics/bvh.c src/math/math.c src/core/log.c)
     target_include_directories(test_core_app_combat PRIVATE
         ${TEST_INCLUDE_DIRS} ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
+    target_link_libraries(test_core_app_combat PRIVATE break_combat break_online)
     if(ENGINE_PLATFORM STREQUAL "linux")
         target_compile_definitions(test_core_app_combat PRIVATE
             ENGINE_PLATFORM_LINUX=1 _POSIX_C_SOURCE=199309L)
@@ -6820,7 +6821,8 @@ endif()
         # Transport unit test: drives the real hooks against break_net_test so
         # a step held on another thread forces the reactor stop to time out.
         add_executable(test_core_app_net_transport tests/test_core_app_net_transport.c
-            apps/core_app/core_app_net_transport.c apps/core_app/core_app_identity_shared.c
+            apps/core_app/core_app_net_transport.c apps/core_app/core_app_combat.c
+            src/network/break_lag_compensation.c apps/core_app/core_app_identity_shared.c
             apps/core_app/core_app_identity_remote.c
             src/network/network.c src/platform/platform_fs.c
             src/platform/keyring_lock.c
@@ -6842,8 +6844,8 @@ endif()
         # runtime_core: the transport publishes reactor events on the bus,
         # and the bus records drops through the engine profiler.
         target_link_libraries(test_core_app_net_transport PRIVATE
-            core_app_network break_net_test break_online break_ecs_replication runtime_core
-            runtime_world_session_test m Threads::Threads)
+            core_app_network break_combat break_net_test break_online break_ecs_replication
+            runtime_core runtime_world_session_test m Threads::Threads)
         add_test(NAME test_core_app_net_transport COMMAND test_core_app_net_transport)
         set_tests_properties(test_core_app_net_transport PROPERTIES
             LABELS "network;snowflake;core_app" TIMEOUT 30)

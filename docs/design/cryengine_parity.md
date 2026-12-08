@@ -52,4 +52,4 @@ RED/GREEN 证据：缺少公共头时编译失败；失败桩下普通生命查�
 
 新增 BRCF/BRCE codec 与两个默认 registry 项。`test_break_combat_wire` 为 **5/5**，registry 与 Session 联合 CTest 为 **3/3**。验证含固定字节 golden、全部截断、尾随、非法枚举/浮点/保留字段、完整输出原子性及 registry 上限。清零删除和尾随接受两个变异均分别判红，恢复后通过。
 
-registry 旧自定义测试原先使用刚分配的 0x4010，已把测试专用 id 移到未注册的 0x7fff；生产 id 不变。这里没有战斗 Session 或真实战斗回路证据，状态仍保持 NOT RUN。
+registry 旧自定义测试原先使用刚分配的 0x4010，已把测试专用 id 移到未注册的 0x7fff。后续全量 transport 回归发现 0x4010/0x4011 已被身份目录 wire 占用，因此战斗生产 id 最终迁移到 0x4020/0x4021，并通过两个 registry 的组合测试。通用 Session 和 `core_app` 的可选 runtime/transport 接线已完成直接测试；生产服务端 + 独立客户端的真实战斗进程回路仍在后续任务验收。

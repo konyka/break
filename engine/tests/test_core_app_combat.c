@@ -143,9 +143,306 @@ TEST(scene_binding_and_record_reject_ambiguous_or_invalid_state) {
     ASSERT_TRUE(core_app_combat_scene_create(NULL, 4u, 2u) == NULL);
 }
 
+#ifdef BREAK_ENABLE_SNOWFLAKE
+#include <network/break_combat_session.h>
+#include <network/break_online_aspect_replication.h>
+
+#define COMBAT_CONNECTION 41u
+#define COMBAT_LEVEL 3u
+
+typedef struct {
+    World *world;
+    BreakKernel *kernel;
+    PhysicsWorld *physics;
+    BreakSessionManager *manager;
+    BreakAspectStore *store;
+    BreakSpatialIndex *index;
+    BreakAspectReplication *aspects;
+    BreakOnlineHandle objects[2];
+    CoreAppCombatTransport transport;
+    CoreAppCombatRuntime *runtime;
+    u64 level;
+    Entity user;
+    Entity chaser;
+} RuntimeFixture;
+
+static Entity runtime_actor(BreakKernel *kernel, Vec3 position) {
+    ComponentType component = BREAK_KERNEL_POSITION_COMPONENT;
+    BreakKernelClassDesc desc = {"pawn", &component, 1u, NULL};
+    u32 class_id = 0u;
+    Entity entity = ENTITY_NULL;
+    BreakKernelError result = break_kernel_register_class(kernel, &desc, &class_id);
+    if (result == BREAK_KERNEL_REJECTED) class_id = 1u;
+    else if (result != BREAK_KERNEL_OK) return ENTITY_NULL;
+    BreakKernelSpawn spawn;
+    memset(&spawn, 0, sizeof(spawn));
+    spawn.class_id = class_id;
+    spawn.position = position;
+    if (break_kernel_spawn(kernel, &spawn, &entity) != BREAK_KERNEL_OK) return ENTITY_NULL;
+    return entity;
+}
+
+static BreakRuntimeError ignore_fragment(void *user, u64 connection_id,
+                                         const BreakReplicationFragment *fragment) {
+    (void)user;
+    (void)connection_id;
+    (void)fragment;
+    return BREAK_RUNTIME_OK;
+}
+
+static bool runtime_fixture_init(RuntimeFixture *fixture) {
+    memset(fixture, 0, sizeof(*fixture));
+    fixture->world = world_create();
+    if (!fixture->world) return false;
+    world_register_component(fixture->world, BREAK_KERNEL_POSITION_COMPONENT, sizeof(Vec3));
+    fixture->kernel = break_kernel_create(fixture->world, NULL);
+    fixture->physics = physics_world_create(8u);
+    BreakSessionConfig session_config = {0};
+    fixture->manager = break_session_manager_create(&session_config);
+    if (!fixture->kernel || !fixture->physics || !fixture->manager ||
+        !break_session_manager_bind(fixture->manager, COMBAT_CONNECTION) ||
+        !break_session_manager_begin_auth(fixture->manager, COMBAT_CONNECTION) ||
+        !break_session_manager_auth_succeeded(fixture->manager, COMBAT_CONNECTION)) {
+        return false;
+    }
+    BreakAspectStoreConfig store_config = {4u, 16u, 1024u};
+    if (break_aspect_store_create(&store_config, &fixture->store) != BREAK_RUNTIME_OK) return false;
+    for (u32 id = 1u; id <= 8u; ++id) {
+        BreakAspectSchema schema = {id, 1u, id == 7u ? BREAK_ASPECT_I32 : BREAK_ASPECT_U32, 4u};
+        if (id >= 3u && id <= 5u) schema.type = BREAK_ASPECT_F32;
+        if (break_aspect_schema_register(fixture->store, &schema) != BREAK_RUNTIME_OK) return false;
+    }
+    fixture->index = break_spatial_index_create(16.0f);
+    BreakAspectReplicationConfig replication_config;
+    memset(&replication_config, 0, sizeof(replication_config));
+    replication_config.max_connections = 2u;
+    replication_config.max_objects = 4u;
+    replication_config.max_packet_bytes = 1024u;
+    replication_config.max_fragments = 8u;
+    replication_config.send = ignore_fragment;
+    if (!fixture->index || break_aspect_replication_create(&replication_config, fixture->store,
+                                                           fixture->index, &fixture->aspects) !=
+                               BREAK_RUNTIME_OK) return false;
+    BreakOnlineHandle reserved;
+    if (break_aspect_object_create(fixture->store, &reserved) != BREAK_RUNTIME_OK) return false;
+    for (u32 i = 0u; i < 2u; ++i) {
+        BreakReplicationObject desc;
+        memset(&desc, 0, sizeof(desc));
+        desc.flags = BREAK_AOI_OBJECT_ALWAYS_RELEVANT;
+        desc.priority = i;
+        if (break_aspect_object_register(fixture->aspects, &desc, &fixture->objects[i]) !=
+            BREAK_RUNTIME_OK) return false;
+    }
+    fixture->user = runtime_actor(fixture->kernel, vec3(0.0f, 0.0f, 0.0f));
+    fixture->chaser = runtime_actor(fixture->kernel, vec3(0.0f, 0.0f, 3.0f));
+    fixture->transport.sessions = fixture->manager;
+    fixture->transport.reactor = NULL;
+    fixture->transport.aspects = fixture->aspects;
+    fixture->transport.aspect_objects = fixture->objects;
+    fixture->runtime = core_app_combat_create(&fixture->transport);
+    fixture->level = COMBAT_LEVEL;
+    return entity_valid(fixture->user) && entity_valid(fixture->chaser) && fixture->runtime;
+}
+
+static void runtime_fixture_destroy(RuntimeFixture *fixture) {
+    core_app_combat_destroy(fixture->runtime);
+    break_session_manager_destroy(fixture->manager);
+    break_aspect_replication_destroy(fixture->aspects);
+    break_spatial_index_destroy(fixture->index);
+    break_aspect_store_destroy(fixture->store);
+    physics_world_destroy(fixture->physics);
+    break_kernel_destroy(fixture->kernel);
+    world_destroy(fixture->world);
+}
+
+static bool runtime_deliver(RuntimeFixture *fixture, u64 sequence, u64 view_tick,
+                            u32 adapter_sequence) {
+    BreakCombatFireRequest request;
+    memset(&request, 0, sizeof(request));
+    request.sequence = sequence;
+    request.level_generation = fixture->level;
+    request.view_tick = view_tick;
+    request.direction = vec3(0.0f, 0.0f, 1.0f);
+    request.max_distance = 100.0f;
+    u8 bytes[BREAK_COMBAT_FIRE_BYTES];
+    if (break_combat_fire_encode(&request, bytes, sizeof(bytes)) != BREAK_COMBAT_WIRE_OK) {
+        return false;
+    }
+    BreakNetEvent event;
+    memset(&event, 0, sizeof(event));
+    event.type = BREAK_NET_EVENT_MESSAGE_RECEIVED;
+    event.connection_key = COMBAT_CONNECTION;
+    event.message.message_id = BREAK_NET_MESSAGE_ID_COMBAT_FIRE;
+    event.message.protocol_version = 1u;
+    event.message.sequence = adapter_sequence;
+    event.message.data = bytes;
+    event.message.size = sizeof(bytes);
+    return break_session_manager_apply_adapter_event(fixture->manager, &event);
+}
+
+static i32 runtime_health(RuntimeFixture *fixture, u32 object) {
+    i32 health = -1;
+    if (break_aspect_get_i32(fixture->store, fixture->objects[object], 7u, &health) !=
+        BREAK_RUNTIME_OK) return -1;
+    return health;
+}
+
+TEST(runtime_binds_real_actors_proxies_and_aspect_health) {
+    RuntimeFixture fixture;
+    if (!runtime_fixture_init(&fixture)) {
+        runtime_fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    CoreAppCombatBinding binding = {fixture.kernel, fixture.physics, fixture.user,
+                                    fixture.chaser, COMBAT_LEVEL};
+    ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &binding));
+    ASSERT_EQ(runtime_health(&fixture, 0u), 100);
+    ASSERT_EQ(runtime_health(&fixture, 1u), 100);
+    u32 ammo = 0u;
+    ASSERT_EQ(break_kernel_weapon_ammo(fixture.kernel, fixture.user, &ammo), BREAK_KERNEL_OK);
+    ASSERT_EQ(ammo, 32u);
+    ASSERT_EQ(break_kernel_weapon_ammo(fixture.kernel, fixture.chaser, &ammo), BREAK_KERNEL_OK);
+    ASSERT_EQ(ammo, 32u);
+    ASSERT_TRUE(core_app_combat_open(fixture.runtime, COMBAT_CONNECTION));
+    ASSERT_TRUE(runtime_deliver(&fixture, 1u, 1u, 1u));
+    i32 health = 0;
+    ASSERT_EQ(break_kernel_combat_health(fixture.kernel, fixture.chaser, &health), BREAK_KERNEL_OK);
+    ASSERT_EQ(health, 100);
+    ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 1u));
+    ASSERT_EQ(break_kernel_combat_health(fixture.kernel, fixture.chaser, &health), BREAK_KERNEL_OK);
+    ASSERT_EQ(health, 93);
+    ASSERT_EQ(runtime_health(&fixture, 1u), 93);
+    ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &binding));
+    ASSERT_EQ(break_kernel_weapon_ammo(fixture.kernel, fixture.user, &ammo), BREAK_KERNEL_OK);
+    ASSERT_EQ(ammo, 31u);
+    for (u64 sequence = 2u; sequence <= 15u; ++sequence) {
+        ASSERT_TRUE(runtime_deliver(&fixture, sequence, sequence, (u32)sequence));
+        ASSERT_TRUE(core_app_combat_tick(fixture.runtime, (u32)sequence));
+    }
+    ASSERT_EQ(break_kernel_combat_health(fixture.kernel, fixture.chaser, &health), BREAK_KERNEL_OK);
+    ASSERT_EQ(health, -5);
+    ASSERT_EQ(runtime_health(&fixture, 1u), -5);
+    u32 flags = 0u;
+    ASSERT_EQ(break_aspect_get_u32(fixture.store, fixture.objects[1], 8u, &flags),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(flags, 1u);
+    ASSERT_FALSE(core_app_combat_open(fixture.runtime, COMBAT_CONNECTION));
+    ASSERT_TRUE(break_session_manager_bind(fixture.manager, COMBAT_CONNECTION + 1u));
+    ASSERT_TRUE(break_session_manager_begin_auth(fixture.manager, COMBAT_CONNECTION + 1u));
+    ASSERT_TRUE(break_session_manager_auth_succeeded(fixture.manager, COMBAT_CONNECTION + 1u));
+    ASSERT_FALSE(core_app_combat_open(fixture.runtime, COMBAT_CONNECTION + 1u));
+    core_app_combat_close(fixture.runtime, COMBAT_CONNECTION);
+    ASSERT_TRUE(core_app_combat_open(fixture.runtime, COMBAT_CONNECTION));
+    core_app_combat_close(fixture.runtime, COMBAT_CONNECTION);
+    core_app_combat_unbind(fixture.runtime, COMBAT_LEVEL + 1u);
+    ASSERT_TRUE(core_app_combat_open(fixture.runtime, COMBAT_CONNECTION));
+    core_app_combat_close(fixture.runtime, COMBAT_CONNECTION);
+    core_app_combat_unbind(fixture.runtime, COMBAT_LEVEL);
+    ASSERT_FALSE(core_app_combat_open(fixture.runtime, COMBAT_CONNECTION));
+    runtime_fixture_destroy(&fixture);
+}
+
+TEST(runtime_level_rebinding_drops_old_requests_and_uses_new_positions) {
+    RuntimeFixture fixture;
+    if (!runtime_fixture_init(&fixture)) {
+        runtime_fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    CoreAppCombatBinding initial = {fixture.kernel, fixture.physics, fixture.user,
+                                    fixture.chaser, COMBAT_LEVEL};
+    ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &initial));
+    ASSERT_TRUE(core_app_combat_open(fixture.runtime, COMBAT_CONNECTION));
+    ASSERT_TRUE(runtime_deliver(&fixture, 1u, 1u, 1u));
+    World *new_world = world_create();
+    ASSERT_NOT_NULL(new_world);
+    world_register_component(new_world, BREAK_KERNEL_POSITION_COMPONENT, sizeof(Vec3));
+    BreakKernel *new_kernel = break_kernel_create(new_world, NULL);
+    PhysicsWorld *new_physics = physics_world_create(8u);
+    ASSERT_NOT_NULL(new_kernel);
+    ASSERT_NOT_NULL(new_physics);
+    Entity new_user = runtime_actor(new_kernel, vec3(0.0f, 0.0f, 0.0f));
+    Entity new_target = runtime_actor(new_kernel, vec3(0.0f, 0.0f, 6.0f));
+    CoreAppCombatBinding replacement = {new_kernel, new_physics, new_user, new_target, 4u};
+    ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &replacement));
+    i32 old_health = -1;
+    ASSERT_EQ(break_kernel_combat_health(fixture.kernel, fixture.chaser, &old_health),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(old_health, 100);
+    break_kernel_destroy(fixture.kernel);
+    world_destroy(fixture.world);
+    physics_world_destroy(fixture.physics);
+    fixture.world = new_world;
+    fixture.kernel = new_kernel;
+    fixture.physics = new_physics;
+    fixture.user = new_user;
+    fixture.chaser = new_target;
+    fixture.level = 4u;
+    ASSERT_TRUE(core_app_combat_open(fixture.runtime, COMBAT_CONNECTION));
+    ASSERT_TRUE(runtime_deliver(&fixture, 1u, 1u, 2u));
+    ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 1u));
+    i32 health = 0;
+    ASSERT_EQ(break_kernel_combat_health(new_kernel, new_target, &health), BREAK_KERNEL_OK);
+    ASSERT_EQ(health, 93);
+    ASSERT_EQ(runtime_health(&fixture, 1u), 93);
+    core_app_combat_unbind(fixture.runtime, 4u);
+    ASSERT_FALSE(core_app_combat_open(fixture.runtime, COMBAT_CONNECTION));
+    runtime_fixture_destroy(&fixture);
+}
+
+TEST(runtime_binding_failure_parks_partial_proxies_before_retry) {
+    RuntimeFixture fixture;
+    if (!runtime_fixture_init(&fixture)) {
+        runtime_fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    PhysicsWorld *too_small = physics_world_create(1u);
+    ASSERT_NOT_NULL(too_small);
+    CoreAppCombatBinding binding = {fixture.kernel, too_small, fixture.user,
+                                    fixture.chaser, COMBAT_LEVEL};
+    ASSERT_FALSE(core_app_combat_bind(fixture.runtime, &binding));
+    ASSERT_TRUE(physics_body_is_parked(&too_small->bodies[0]));
+    physics_world_destroy(too_small);
+    binding.physics = fixture.physics;
+    ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &binding));
+    ASSERT_EQ(runtime_health(&fixture, 0u), 100);
+    ASSERT_EQ(runtime_health(&fixture, 1u), 100);
+    runtime_fixture_destroy(&fixture);
+}
+
+TEST(runtime_reports_aspect_failure_without_rolling_back_damage) {
+    RuntimeFixture fixture;
+    if (!runtime_fixture_init(&fixture)) {
+        runtime_fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    CoreAppCombatBinding binding = {fixture.kernel, fixture.physics, fixture.user,
+                                    fixture.chaser, COMBAT_LEVEL};
+    ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &binding));
+    ASSERT_TRUE(core_app_combat_open(fixture.runtime, COMBAT_CONNECTION));
+    ASSERT_EQ(break_aspect_object_destroy(fixture.store, fixture.objects[1]), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(runtime_deliver(&fixture, 1u, 1u, 1u));
+    ASSERT_FALSE(core_app_combat_tick(fixture.runtime, 1u));
+    i32 health = 0;
+    ASSERT_EQ(break_kernel_combat_health(fixture.kernel, fixture.chaser, &health), BREAK_KERNEL_OK);
+    ASSERT_EQ(health, 93);
+    CoreAppCombatStats stats;
+    ASSERT_TRUE(core_app_combat_stats(fixture.runtime, &stats));
+    /* SHOT and DAMAGE each attempt the same invalid target. */
+    ASSERT_EQ(stats.aspect_errors, 2u);
+    ASSERT_EQ(stats.session.accepted, 1u);
+    runtime_fixture_destroy(&fixture);
+}
+#endif
+
 TEST_MAIN_BEGIN()
     RUN_TEST(current_tick_raycast_uses_real_bodies_and_ignores_the_shooter);
     RUN_TEST(rewound_raycast_uses_the_target_box_from_the_view_tick);
     RUN_TEST(scene_miss_and_invalid_calls_have_explicit_results);
     RUN_TEST(scene_binding_and_record_reject_ambiguous_or_invalid_state);
+#ifdef BREAK_ENABLE_SNOWFLAKE
+    RUN_TEST(runtime_binds_real_actors_proxies_and_aspect_health);
+    RUN_TEST(runtime_level_rebinding_drops_old_requests_and_uses_new_positions);
+    RUN_TEST(runtime_binding_failure_parks_partial_proxies_before_retry);
+    RUN_TEST(runtime_reports_aspect_failure_without_rolling_back_damage);
+#endif
 TEST_MAIN_END()

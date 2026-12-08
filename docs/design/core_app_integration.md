@@ -2536,3 +2536,18 @@ agent-622 的整分支终审无 Critical/Important，Ready to merge Yes。其唯
 ## 补充（2026-12-06）：远程身份目录客户端的两处运行时修正
 
 core_app 使用的目录客户端在 bootstrap 失败时不再空转（每次重试间隔 20 ms），并在每次 TLS 调用前清除线程的 OpenSSL 错误队列，避免同线程 World/传输层的 TLS 失败被误记到目录连接上。复用构建树中的目录测试证书改为 30 天有效、临近过期自动重建。细节与回归用例见远程身份目录设计 §17。失败的 `--initialize` 仍按既有设计保留 `<storage>.lock`（`random_failure_and_zero_epoch_fail_closed` 断言其存在），重新初始化前需手工删除该 sidecar。
+
+## 补充（2026-12-08）：可选权威即时命中战斗接线
+
+`--combat` 默认关闭，只有与 `--network --aspect-replication` 同时出现才接受；缺少前提在打开 socket 前以 usage/2 拒绝。`CoreAppConfig.combat` 与 `CoreAppNetTransportConfig.combat` 分别表达应用与 transport 配置。默认配置不创建 combat runtime、不注册 BRCF handler、不增加 Aspect schema 或 combat trace。
+
+- `CoreAppCombatRuntime` 复用当前关卡的 `actor_runtime`、physics、user 和 chaser，不另造一套战斗域。runtime 自己拥有两项持久 Entity 映射、命中历史和 Session；Aspect/manager/reactor 都是借用指针。持久 id 使用两个既有 Aspect 对象的 `break_aspect_aoi_id()`，不是把局部 Entity index 当作跨 World 身份。
+- 首次绑定时，为 user/chaser 配置本切片的武器 1：伤害 7、弹匣 32、间隔 0、装填 1 tick，并装填 32 发。这是测试场景配置，不是所有 Cry 武器的通用默认值。同代重复 bind 不重置弹药。失败路径回收已装备状态与库存变更，不把半初始化 Session 留给后续分派。
+- 两个同步 capsule 代理使用 collision layer=2、mask=0，可被 mask 2 的 raycast 命中但不参与普通碰撞对；真实位置每 tick 从 World 同步。历史保留 65 tick，允许最多 64 tick 的回溯；65 是必要的 `max_rewind_ticks < history_ticks` 约束。
+- 认证后的第一个战斗连接绑定当前 user，chaser 为目标；第二个并发绑定被拒绝并关闭，不代表完整多人 Actor 分配已经完成。close/release、key 复用、换关卡都会清对应授权和待发请求。旧关卡销毁前调用 `combat_unbind`，新关卡重新绑定并重置历史；旧 level 队列不进入新 kernel。
+- owner 顺序为当前关卡 bind → 既有网络 drain/认证 → 代理与历史同步 → Session pump → emit 回调写 Aspect 并发送 BRCE → 既有 Aspect sync/drain。Aspect 7 为 I32 health，Aspect 8 为 U32 flags，bit0 表示死亡，其余位为零。Aspect 写失败计数且不回滚已提交伤害。停止顺序保持停止生产、drain、销毁 combat，再销毁 manager。
+- combat 模式输出 `event=network_combat_stats`，字段含 accepted/rejected/duplicates、events_sent/send_failed、aspect_errors 和 bind/tick_errors。`core_app_combat_stats()` 提供同一运行时只读快照。
+
+已执行：`test_core_app_combat` **8/8**（真实物理、15 次伤害死亡、Aspect 写回/失败、重连、换关卡与代理创建失败回收）；`test_core_app_net_transport` **156/156**（真实 reactor 入站、认证绑定、BRCE 出站、第二连接拒绝和销毁）；`test_core_app_runtime` **90/90**；真实 CLI `test_core_app_target_contract` 通过；`test_core_app_lifecycle_load_unload` 通过。缺 runtime 接口与配置字段分别取得编译 RED，空桩下初始 Aspect/合法请求分别行为 RED；history=rewind=64 的 bind 失败经调试器定位后修复。跳过 Aspect 写回的变异使三个用例判红，恢复后通过。
+
+**仍未验收**：生产 `core_app` 服务端与独立 `test_core_app_net_client` 的真实战斗进程场景、完整生产客户端、公网/跨机、真实 GPU 和其他实体平台。当前证据不能记为完整 CryENGINE 或 CryNetwork parity。

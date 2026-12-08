@@ -472,8 +472,8 @@ git commit -m "combat: bind physical and rewound hits to actor identities"
 #define BREAK_COMBAT_WIRE_VERSION 1u
 #define BREAK_COMBAT_FIRE_BYTES 64u
 #define BREAK_COMBAT_EVENT_BYTES 80u
-#define BREAK_NET_MESSAGE_ID_COMBAT_FIRE 0x4010u
-#define BREAK_NET_MESSAGE_ID_COMBAT_EVENT 0x4011u
+#define BREAK_NET_MESSAGE_ID_COMBAT_FIRE 0x4020u
+#define BREAK_NET_MESSAGE_ID_COMBAT_EVENT 0x4021u
 
 typedef struct BreakCombatFireRequest {
     u64 sequence;
@@ -699,6 +699,7 @@ git commit -m "network: authorize and deduplicate combat requests per connection
 - Modify: `engine/apps/core_app/core_app_net_transport.h`
 - Modify: `engine/apps/core_app/core_app_net_transport.c`
 - Modify: `engine/apps/core_app/core_app.c`
+- Modify: `engine/apps/core_app/core_app.h`（combat 配置与 owner 生命周期 hook）
 - Modify: `engine/apps/core_app/main.c`
 - Modify: `engine/tests/test_core_app_combat.c`
 - Modify: `engine/tests/test_core_app_net_transport.c`
@@ -710,7 +711,7 @@ git commit -m "network: authorize and deduplicate combat requests per connection
 - Consumes: Task 3 的场景命中、Task 5 的会话、现有 Aspect store/replication 和 CoreLevel 的 `actor_runtime/user/chaser/physics`。
 - Produces: `CoreAppCombatRuntime`、`core_app_combat_bind/tick/unbind()` 以及默认关闭的 `--combat`。
 
-- [ ] **Step 1: 先写配置和生命周期 RED**
+- [x] **Step 1: 先写配置和生命周期 RED**
 
 `CoreAppNetTransportConfig` 增加 `bool combat;`，`CoreAppConfig` 同样增加对应字段。`--combat` 必须搭配 `--network --aspect-replication`；缺任一条件在打开 socket 前以 usage/2 拒绝。默认配置不产生战斗对象、消息 handler、Aspect schema 变化或 trace。
 
@@ -724,7 +725,7 @@ git commit -m "network: authorize and deduplicate combat requests per connection
 - Aspect schema 只在 combat 模式追加 `{7,1,I32,4}`（health）和 `{8,1,U32,4}`（bit0 dead，其余位保留为零）；combat 关闭时 schema hash 与旧值一致。
 - 伤害后先提交 Actor，再写 Aspect；事件发布使用稳定 transaction/event id。Aspect 写失败必须计入错误，不回滚已发生伤害。
 
-- [ ] **Step 2: 取得 RED 并实现绑定**
+- [x] **Step 2: 取得 RED 并实现绑定**
 
 Run:
 
@@ -763,11 +764,11 @@ bool core_app_combat_tick(CoreAppCombatRuntime *runtime, u64 tick);
 void core_app_combat_unbind(CoreAppCombatRuntime *runtime, u64 level_generation);
 ```
 
-create 复制 `CoreAppCombatTransport` 的借用指针和两个 Aspect 对象句柄，不取得其所有权；transport 在 `core_app_net_transport.c` 内用真实 manager/reactor/replication/`aspect_objects` 填充它，不增加通用测试后门。bind 创建或 rebaseline `BreakCombatSession`，完成代理、scene 和武器准备，中途失败完整回滚。认证/关闭路径分别调用 `core_app_combat_open/close()`；open 只接受当前已认证连接并绑定 user，第二个并发绑定返回 false。
+create 复制 `CoreAppCombatTransport` 的借用指针和两个 Aspect 对象句柄，不取得其所有权；runtime 自己创建两项持久 Entity 映射，id 使用 `break_aspect_aoi_id(aspect_objects[i])`，world key 固定为 1。transport 在 `core_app_net_transport.c` 内用真实 manager/reactor/replication/`aspect_objects` 填充它，不增加通用测试后门。`core_app.h` 增加默认关闭的 combat 配置及 bind/unbind hook；bind 每次 owner tick 接收当前真实 binding，同代幂等，transport 在网络 drain 后执行 combat tick，unbind 在旧 level 销毁前调用。bind 创建或 rebaseline `BreakCombatSession`，完成代理、scene 和武器准备，中途失败完整回滚。认证/关闭路径分别调用 `core_app_combat_open/close()`；open 只接受当前已认证连接并绑定 user，第二个并发绑定返回 false。
 
 tick 顺序为同步代理/记录历史 → `break_combat_session_pump()` → 由 emit 回调写 Aspect 并调用 `break_combat_session_publish_all()`。emit 先尝试 Aspect 写入再安排网络通知；Aspect 写失败必须计入错误，不回滚已发生伤害。unbind 只接受当前 level generation，清授权、队列、历史、代理和旧 level 的未发事件，但保留 Session/handler 到 transport 完全停止之后。
 
-- [ ] **Step 3: 验证生产关闭顺序与回归**
+- [x] **Step 3: 验证生产关闭顺序与回归**
 
 Run:
 

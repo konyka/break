@@ -461,6 +461,29 @@ TEST(invalid_diagnostics_hooks_rejected_before_trace_creation) {
     ASSERT_EQ(remove_result, 0);
 }
 
+TEST(combat_requires_network_and_hooks_before_trace_creation) {
+    char scenario_path[512];
+    char trace_path[512];
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_combat_missing_scenario");
+    test_tmp(trace_path, sizeof(trace_path), "core_app_combat_invalid_trace");
+    (void)remove(scenario_path);
+    (void)remove(trace_path);
+    CoreAppConfig config;
+    memset(&config, 0, sizeof(config));
+    config.render_mode = CORE_APP_RENDER_RECORD;
+    config.audio_mode = CORE_APP_AUDIO_RECORD;
+    config.fixed_step = true;
+    config.asset_root = ".";
+    config.scenario_path = scenario_path;
+    config.trace_path = trace_path;
+    config.combat = true;
+    int exit_code = 0;
+    ASSERT_EQ(core_app_run(&config, &exit_code), BREAK_RUNTIME_FAILED);
+    ASSERT_EQ(exit_code, 2);
+    FILE *trace = fopen(trace_path, "rb");
+    ASSERT_TRUE(trace == NULL);
+}
+
 #define RUNTIME_DIAGNOSTICS_CAPTURE_MAX 8u
 
 typedef struct RuntimeDiagnosticsCapture {
@@ -2986,6 +3009,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(input_diagnostics_reduces_real_frame_to_counts_and_status);
     RUN_TEST(invalid_diagnostics_hooks_fail_before_io);
     RUN_TEST(invalid_diagnostics_hooks_rejected_before_trace_creation);
+    RUN_TEST(combat_requires_network_and_hooks_before_trace_creation);
     RUN_TEST(diagnostics_capture_runtime_tick_zero_and_completed_tick);
     RUN_TEST(diagnostics_max_frames_excludes_unfinished_tick);
     RUN_TEST(world_adapter_query_without_register_is_rejected);

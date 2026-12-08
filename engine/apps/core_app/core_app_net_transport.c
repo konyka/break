@@ -8,6 +8,7 @@
 #define _DARWIN_C_SOURCE 1
 #endif
 #include "core_app_net_transport.h"
+#include "core_app_combat.h"
 
 #include "core_app_identity_remote.h"
 #include "core_app_identity_shared.h"
@@ -419,6 +420,10 @@ struct CoreAppNetTransport {
     bool physics_report_pending;
     bool physics_desync_traced;
     bool aspect_replication;
+    bool combat;
+    CoreAppCombatRuntime *combat_runtime;
+    u64 combat_bind_errors;
+    u64 combat_tick_errors;
     BreakAspectStore *aspect_authoritative;
     BreakAspectStore *aspect_inbound;
     BreakSpatialIndex *aspect_index;
@@ -989,7 +994,7 @@ static BreakRuntimeError net_aspect_send(void *user, u64 connection_id,
     return result;
 }
 
-static bool net_aspect_store_create(BreakAspectStore **out) {
+static bool net_aspect_store_create(BreakAspectStore **out, bool combat) {
     static const BreakAspectSchema schemas[] = {
         {1u, 1u, BREAK_ASPECT_U32, 4u},
         {2u, 1u, BREAK_ASPECT_U32, 4u},
@@ -1005,6 +1010,17 @@ static bool net_aspect_store_create(BreakAspectStore **out) {
     for (u32 i = 0u; i < sizeof(schemas) / sizeof(schemas[0]); ++i) {
         if (break_aspect_schema_register(*out, &schemas[i]) != BREAK_RUNTIME_OK) return false;
     }
+    if (combat) {
+        static const BreakAspectSchema combat_schemas[] = {
+            {7u, 1u, BREAK_ASPECT_I32, 4u},
+            {8u, 1u, BREAK_ASPECT_U32, 4u},
+        };
+        for (u32 i = 0u; i < sizeof(combat_schemas) / sizeof(combat_schemas[0]); ++i) {
+            if (break_aspect_schema_register(*out, &combat_schemas[i]) != BREAK_RUNTIME_OK) {
+                return false;
+            }
+        }
+    }
     return true;
 }
 
@@ -1013,8 +1029,8 @@ static bool net_aspect_create(CoreAppNetTransport *t) {
     BreakAspectSessionConfig session_config;
     BreakReplicationObject desc;
     BreakOnlineHandle reserved;
-    if (!net_aspect_store_create(&t->aspect_authoritative) ||
-        !net_aspect_store_create(&t->aspect_inbound)) {
+    if (!net_aspect_store_create(&t->aspect_authoritative, t->combat) ||
+        !net_aspect_store_create(&t->aspect_inbound, t->combat)) {
         return false;
     }
     t->aspect_index = break_spatial_index_create(16.0f);
@@ -1849,6 +1865,7 @@ static void net_release_slot(CoreAppNetTransport *t, u32 slot, bool close_connec
     core_app_identity_remote_cancel(t->identity_remote, t->slot_key_ids[slot],
                                     t->session_ids[slot]);
     net_voice_release(t, slot);
+    core_app_combat_close(t->combat_runtime, t->keys[slot]);
     net_aspect_close(t, slot);
     net_prediction_close(t, slot);
     net_world_close(t, slot);
@@ -2831,6 +2848,7 @@ static void net_close_slot(CoreAppNetTransport *t, u32 i) {
     t->identity_shared_candidate[i] = 0u;
     t->authenticated[i] = false;
     memset(t->slot_key_ids[i], 0, sizeof(t->slot_key_ids[i]));
+    core_app_combat_close(t->combat_runtime, t->keys[i]);
     if (t->closing[i]) return;
     net_aspect_close(t, i);
     net_prediction_close(t, i);
@@ -2875,6 +2893,10 @@ static void net_sync_sessions(CoreAppNetTransport *t, u32 tick) {
                      " session=%llu tick=%u\n",
                      (unsigned long long)t->session_ids[i], tick);
             net_trace(t, line);
+            if (t->combat && !core_app_combat_open(t->combat_runtime, key)) {
+                net_close_slot(t, i);
+                continue;
+            }
         } else if (state == BREAK_SESSION_CLOSING || state == BREAK_SESSION_CLOSED ||
                    state == BREAK_SESSION_UNKNOWN) {
             net_close_slot(t, i);
@@ -3626,6 +3648,21 @@ static void net_identity_directory_save(CoreAppNetTransport *t) {
     }
 }
 
+static bool net_combat_bind(void *user, const CoreAppCombatBinding *binding) {
+    CoreAppNetTransport *t = (CoreAppNetTransport *)user;
+    if (!t || !t->combat_runtime || !binding) return false;
+    if (!core_app_combat_bind(t->combat_runtime, binding)) {
+        t->combat_bind_errors++;
+        return false;
+    }
+    return true;
+}
+
+static void net_combat_unbind(void *user, u64 level_generation) {
+    CoreAppNetTransport *t = (CoreAppNetTransport *)user;
+    if (t) core_app_combat_unbind(t->combat_runtime, level_generation);
+}
+
 static BreakRuntimeError net_start(void *user, FILE *trace) {
     CoreAppNetTransport *t = (CoreAppNetTransport *)user;
     if (!t || t->started || t->reactor || t->keyring || t->enroll ||
@@ -3724,6 +3761,13 @@ static BreakRuntimeError net_start(void *user, FILE *trace) {
              break_replication_session_handle_message,
              break_aspect_session_bridge(t->aspect_session)))) {
         goto fail;
+    }
+    stage = "combat";
+    if (t->combat) {
+        CoreAppCombatTransport combat_transport = {t->manager, t->reactor,
+                                                   t->aspect_replication_state, t->aspect_objects};
+        t->combat_runtime = core_app_combat_create(&combat_transport);
+        if (!t->combat_runtime) goto fail;
     }
     stage = "world";
     if (t->world_replication && (!net_world_create(t) || !net_world_register_handlers(t))) {
@@ -3855,6 +3899,9 @@ static void net_tick(void *user, u32 tick, u64 level_generation,
     }
     u32 budget = CORE_APP_NET_EVENTS_PER_TICK;
     net_pump(t, (int)t->poll_ms, &budget, tick);
+    if (t->combat_runtime && !core_app_combat_tick(t->combat_runtime, tick)) {
+        t->combat_tick_errors++;
+    }
     net_world_update_prediction(t);
     const u64 now_ms = time_microseconds() / 1000u;
     net_aspect_tick_drain(t, now_ms);
@@ -4063,6 +4110,20 @@ static void net_trace_stats(CoreAppNetTransport *t) {
     net_trace(t, line);
     net_trace_identity_shared_stats(t);
     net_trace_aspect_stats(t);
+    if (t->combat) {
+        CoreAppCombatStats combat;
+        if (core_app_combat_stats(t->combat_runtime, &combat)) {
+            snprintf(line, sizeof(line),
+                     "COREAPPTRACE version=1 event=network_combat_stats accepted=%" PRIu64
+                     " rejected=%" PRIu64 " duplicates=%" PRIu64 " events_sent=%" PRIu64
+                     " send_failed=%" PRIu64 " aspect_errors=%" PRIu64
+                     " bind_errors=%" PRIu64 " tick_errors=%" PRIu64 "\n",
+                     combat.session.accepted, combat.session.rejected, combat.session.duplicates,
+                     combat.session.events_sent, combat.session.send_failed,
+                     combat.aspect_errors, t->combat_bind_errors, t->combat_tick_errors);
+            net_trace(t, line);
+        }
+    }
     net_trace_world_stats(t);
     net_trace_prediction_stats(t);
     if (t->level_users) {
@@ -4132,6 +4193,10 @@ static BreakRuntimeError net_destroy(void *user) {
     t->admission_open = false;
     t->producing = false;
     bool reactor_stopped = !t->reactor || break_net_reactor_stop(t->reactor, 1000u);
+    if (reactor_stopped) {
+        core_app_combat_destroy(t->combat_runtime);
+        t->combat_runtime = NULL;
+    }
     if (t->manager) break_session_manager_destroy(t->manager);
     t->manager = NULL;
     break_enroll_destroy(t->enroll);
@@ -4251,6 +4316,7 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
          !net_copy(t->identity_directory_server_name, sizeof(t->identity_directory_server_name),
                    config->identity_directory_server_name)) ||
         config->poll_ms > CORE_APP_NET_MAX_POLL_MS ||
+        (config->combat && !config->aspect_replication) ||
         (config->level_users && (!config->world_replication || !config->prediction)) ||
         (config->prediction_anonymous && (!config->world_replication || !config->prediction)) ||
         (config->level_user_interest_radius != 0u && !config->level_users) ||
@@ -4277,6 +4343,7 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
                                       : CORE_APP_NET_ENROLL_DEFAULT_PER_IP_PER_MINUTE;
     t->voice_relay = config->voice_relay;
     t->aspect_replication = config->aspect_replication;
+    t->combat = config->combat;
     t->world_replication = config->world_replication;
     t->world_use_legacy_publish = config->world_use_legacy_publish;
     t->world_reliable = config->world_replication && config->world_reliable_publish;
@@ -4820,6 +4887,10 @@ void core_app_net_transport_hooks(CoreAppNetTransport *transport, CoreAppNetwork
     out->attach_bus = net_attach_bus;
     out->world_adapter_register = net_world_adapter_register_hook;
     out->world_adapter = net_world_adapter_hook;
+    if (transport->combat) {
+        out->combat_bind = net_combat_bind;
+        out->combat_unbind = net_combat_unbind;
+    }
     if (transport->level_users) {
         out->level_user_intents = net_level_user_intents;
         out->level_user_states = net_level_user_states;

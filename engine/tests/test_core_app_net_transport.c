@@ -3,10 +3,12 @@
 #include "../apps/core_app/core_app_net_transport.h"
 #include "../apps/core_app/core_app_identity_remote.h"
 #include "../apps/core_app/core_app_identity_shared.h"
+#include "../apps/core_app/core_app_combat.h"
 
 #include <crypto/break_crypto.h>
 #include <ecs/world_session.h>
 #include <network/break_keyring.h>
+#include <network/break_combat_wire.h>
 #include <network/break_net_adapter.h>
 #include <network/break_net_envelope.h>
 #include <network/break_net_message.h>
@@ -311,8 +313,8 @@ typedef struct AspectTransportFixture {
 
 static bool transport_fixture_destroy(AspectTransportFixture *fixture);
 
-static bool aspect_fixture_start(AspectTransportFixture *fixture, const char *name,
-                                 bool enabled) {
+static bool aspect_fixture_start_mode(AspectTransportFixture *fixture, const char *name,
+                                      bool enabled, bool combat) {
     const char *fixtures = CORE_APP_TEST_STR(CORE_APP_TEST_SSL_FIXTURE_DIR);
     memset(fixture, 0, sizeof(*fixture));
     snprintf(fixture->cert, sizeof(fixture->cert), "%s/snow_test_cert.pem", fixtures);
@@ -327,12 +329,18 @@ static bool aspect_fixture_start(AspectTransportFixture *fixture, const char *na
     fixture->config.psk_env = k_psk_env;
     fixture->config.port_file = fixture->port_file;
     fixture->config.aspect_replication = enabled;
+    fixture->config.combat = combat;
     fixture->transport = core_app_net_transport_create(&fixture->config);
     if (!fixture->transport) return false;
     core_app_net_transport_hooks(fixture->transport, &fixture->hooks);
     if (fixture->hooks.start(fixture->hooks.user, fixture->trace) != BREAK_RUNTIME_OK) return false;
     fixture->reactor = core_app_net_transport_reactor_for_test(fixture->transport);
     return fixture->reactor != NULL;
+}
+
+static bool aspect_fixture_start(AspectTransportFixture *fixture, const char *name,
+                                 bool enabled) {
+    return aspect_fixture_start_mode(fixture, name, enabled, false);
 }
 
 static void aspect_fixture_dispose(AspectTransportFixture *fixture) {
@@ -403,6 +411,120 @@ static bool aspect_queue_packet(AspectTransportFixture *fixture, BreakConnection
     }
     break_replication_fragments_free(fragments, fragment_count);
     return handled;
+}
+
+TEST(combat_configuration_requires_aspect_replication) {
+    CoreAppNetTransportConfig config;
+    memset(&config, 0, sizeof(config));
+    config.bind = "127.0.0.1:0";
+    config.tls_cert = "c";
+    config.tls_key = "k";
+    config.psk_env = k_psk_env;
+    config.port_file = "p";
+    config.combat = true;
+    ASSERT_TRUE(core_app_net_transport_create(&config) == NULL);
+    config.aspect_replication = true;
+    CoreAppNetTransport *transport = core_app_net_transport_create(&config);
+    ASSERT_NOT_NULL(transport);
+    core_app_net_transport_free(transport);
+}
+
+TEST(combat_transport_authenticates_one_actor_and_emits_real_events) {
+    AspectTransportFixture fixture;
+    ASSERT_TRUE(aspect_fixture_start_mode(&fixture, "core_app_combat_transport.port", true, true));
+    CoreAppNetAspectTestView view;
+    ASSERT_TRUE(core_app_net_transport_aspect_for_test(fixture.transport, &view));
+    i32 health = -1;
+    ASSERT_EQ(break_aspect_get_i32(view.authoritative, view.objects[1], 7u, &health),
+              BREAK_RUNTIME_FAILED);
+    World *world = world_create();
+    ASSERT_NOT_NULL(world);
+    world_register_component(world, BREAK_KERNEL_POSITION_COMPONENT, sizeof(Vec3));
+    BreakKernel *kernel = break_kernel_create(world, NULL);
+    PhysicsWorld *physics = physics_world_create(8u);
+    ASSERT_NOT_NULL(kernel);
+    ASSERT_NOT_NULL(physics);
+    ComponentType position_component = BREAK_KERNEL_POSITION_COMPONENT;
+    BreakKernelClassDesc actor_class = {"pawn", &position_component, 1u, NULL};
+    u32 class_id = 0u;
+    ASSERT_EQ(break_kernel_register_class(kernel, &actor_class, &class_id), BREAK_KERNEL_OK);
+    BreakKernelSpawn spawn = {0};
+    spawn.class_id = class_id;
+    Entity user = ENTITY_NULL;
+    Entity chaser = ENTITY_NULL;
+    ASSERT_EQ(break_kernel_spawn(kernel, &spawn, &user), BREAK_KERNEL_OK);
+    spawn.position = vec3(0.0f, 0.0f, 3.0f);
+    ASSERT_EQ(break_kernel_spawn(kernel, &spawn, &chaser), BREAK_KERNEL_OK);
+    CoreAppCombatBinding binding = {kernel, physics, user, chaser, 9u};
+    ASSERT_TRUE(fixture.hooks.combat_bind(fixture.hooks.user, &binding));
+    ASSERT_EQ(break_aspect_get_i32(view.authoritative, view.objects[1], 7u, &health),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 100);
+    const BreakConnectionKey first = 0x7409u;
+    const BreakConnectionKey second = 0x740au;
+    ASSERT_TRUE(break_net_reactor_enqueue_opened_for_test(fixture.reactor, first));
+    aspect_fixture_tick(&fixture);
+    ASSERT_TRUE(core_app_net_transport_authenticate_for_test(fixture.transport, first));
+    aspect_fixture_tick(&fixture);
+    BreakCombatFireRequest request;
+    memset(&request, 0, sizeof(request));
+    request.sequence = 1u;
+    request.level_generation = 9u;
+    request.view_tick = 1u;
+    request.direction = vec3(0.0f, 0.0f, 1.0f);
+    request.max_distance = 100.0f;
+    u8 bytes[BREAK_COMBAT_FIRE_BYTES];
+    ASSERT_EQ(break_combat_fire_encode(&request, bytes, sizeof(bytes)), BREAK_COMBAT_WIRE_OK);
+    ASSERT_TRUE(break_net_reactor_enqueue_message_for_test(
+        fixture.reactor, first, BREAK_NET_MESSAGE_ID_COMBAT_FIRE, 1u, bytes, sizeof(bytes)));
+    aspect_fixture_tick(&fixture);
+    ASSERT_EQ(break_aspect_get_i32(view.authoritative, view.objects[1], 7u, &health),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 93);
+    u32 shots = 0u;
+    u32 damages = 0u;
+    BreakNetOwnedMessage outbound;
+    BreakConnectionKey recipient = 0u;
+    while (break_net_reactor_poll_outbound_for_test(fixture.reactor, &recipient, &outbound) ==
+           BREAK_NET_EVENT_OK) {
+        if (outbound.message_id == BREAK_NET_MESSAGE_ID_COMBAT_EVENT) {
+            BreakCombatEvent event;
+            ASSERT_EQ(break_combat_event_decode((const u8 *)outbound.data, outbound.size, &event),
+                      BREAK_COMBAT_WIRE_OK);
+            ASSERT_EQ(event.source, break_aspect_aoi_id(view.objects[0]));
+            if (event.kind == BREAK_COMBAT_EVENT_SHOT) shots++;
+            if (event.kind == BREAK_COMBAT_EVENT_DAMAGE) {
+                damages++;
+                ASSERT_EQ(event.health, 93);
+                ASSERT_EQ(event.target, break_aspect_aoi_id(view.objects[1]));
+            }
+        }
+        break_net_message_release(&outbound);
+    }
+    ASSERT_EQ(shots, 1u);
+    ASSERT_EQ(damages, 1u);
+    ASSERT_TRUE(break_net_reactor_enqueue_opened_for_test(fixture.reactor, second));
+    aspect_fixture_tick(&fixture);
+    ASSERT_TRUE(core_app_net_transport_authenticate_for_test(fixture.transport, second));
+    aspect_fixture_tick(&fixture);
+    int second_slot = core_app_net_transport_world_slot_for_test(fixture.transport, second);
+    ASSERT_TRUE(second_slot >= 0);
+    CoreAppNetConnectionTestView second_view;
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(
+        fixture.transport, (u32)second_slot, &second_view));
+    ASSERT_EQ(second_view.session_state, BREAK_SESSION_CLOSING);
+    ASSERT_EQ(break_aspect_get_i32(view.authoritative, view.objects[1], 7u, &health),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 93);
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    ASSERT_TRUE(trace_contains(fixture.trace, "event=network_aspect_stats"));
+    ASSERT_TRUE(trace_contains(fixture.trace,
+        "event=network_combat_stats accepted=1 rejected=0 duplicates=0 events_sent=2"
+        " send_failed=0 aspect_errors=0 bind_errors=0 tick_errors=0"));
+    aspect_fixture_dispose(&fixture);
+    physics_world_destroy(physics);
+    break_kernel_destroy(kernel);
+    world_destroy(world);
 }
 
 TEST(aspect_transport_default_off_creates_no_state_or_trace) {
@@ -10222,9 +10344,9 @@ TEST(remote_directory_default_off_preserves_trace_and_lifecycle) {
         core_app_net_transport_reactor_for_test(fixture.transport));
     ASSERT_TRUE(registry == break_net_message_registry_default());
 #ifdef BREAK_ENABLE_CRYPTO
-    ASSERT_EQ(registry->count, 36u);
+    ASSERT_EQ(registry->count, 38u);
 #else
-    ASSERT_EQ(registry->count, 33u);
+    ASSERT_EQ(registry->count, 35u);
 #endif
     snapshot = break_net_message_registry_lookup(registry, BREAK_NET_MESSAGE_ID_CORE_SNAPSHOT);
     ASSERT_NOT_NULL(snapshot);
@@ -10754,6 +10876,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(voice_frame_counts_invalid_and_skipped_frames);
     RUN_TEST(reactor_events_are_published_on_the_bus);
     RUN_TEST(attach_bus_rejects_a_conflicting_kind);
+    RUN_TEST(combat_configuration_requires_aspect_replication);
+    RUN_TEST(combat_transport_authenticates_one_actor_and_emits_real_events);
     RUN_TEST(aspect_transport_default_off_creates_no_state_or_trace);
     RUN_TEST(aspect_transport_open_copies_fixed_pod_objects);
     RUN_TEST(aspect_transport_tick_and_shutdown_drain_only_fill_diagnostic_store);
