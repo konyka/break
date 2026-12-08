@@ -899,6 +899,10 @@ add_library(break_combat STATIC src/network/break_combat_wire.c)
 set_property(TARGET break_combat PROPERTY C_STANDARD 11)
 target_include_directories(break_combat PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(break_combat PUBLIC break_kernel)
+if(BREAK_ENABLE_SNOWFLAKE)
+    target_sources(break_combat PRIVATE src/network/break_combat_session.c)
+    target_link_libraries(break_combat PUBLIC break_net)
+endif()
 
 add_library(break_flow STATIC
     src/kernel/break_flow_graph.c
@@ -8369,6 +8373,14 @@ endif()
         add_test(NAME test_break_prediction_session COMMAND test_break_prediction_session)
         set_tests_properties(test_break_prediction_session PROPERTIES
             TIMEOUT 30 LABELS "network;snowflake;session")
+
+        add_executable(test_break_combat_session tests/test_break_combat_session.c)
+        target_include_directories(test_break_combat_session PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/src ${TEST_INCLUDE_DIRS})
+        target_link_libraries(test_break_combat_session PRIVATE break_combat break_net_test)
+        add_test(NAME test_break_combat_session COMMAND test_break_combat_session)
+        set_tests_properties(test_break_combat_session PROPERTIES
+            TIMEOUT 30 LABELS "network;snowflake;session;combat")
 
         add_executable(test_world_session tests/test_world_session.c)
         target_include_directories(test_world_session PRIVATE

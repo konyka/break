@@ -596,7 +596,7 @@ git commit -m "network: add strict combat request and event wire codecs"
 - Consumes: Task 2 的开火编排、Task 4 的 codec、现有 `BreakSessionManager`/`BreakNetReactor`/`BreakReplayWindow`。
 - Produces: `BreakCombatSession` 的 open/close/attach/pump/publish API，供 Task 6 持有。
 
-- [ ] **Step 1: 写授权、去重和生命周期 RED**
+- [x] **Step 1: 写授权、去重和生命周期 RED**
 
 接口固定为：
 
@@ -608,6 +608,8 @@ typedef struct BreakCombatSessionConfig {
     BreakNetReactor *reactor;
     BreakKernel *kernel;
     BreakKernelCombatHitProvider hit_provider;
+    BreakNetEntityMap *entities; /* 借用的持久实体映射，覆盖 shooter 与所有可命中目标 */
+    u32 world_key;
     BreakCombatSessionEmitFn emit;
     void *emit_user;
     usize max_connections;
@@ -646,7 +648,7 @@ void break_combat_session_stats(const BreakCombatSession *session,
 
 必须覆盖：未 open、未认证、错误 level、空弹匣、死亡 shooter、重复序号、窗口内乱序、过老序号、队列满、budget=0、close 后迟到包、key 复用后旧包、容量满。合法乱序请求按到达顺序进入 FIFO；每个序号至多执行一次。重复/非法请求不扣弹、不推进 fire/combat transaction。
 
-- [ ] **Step 2: 取得 RED 并实现最小会话层**
+- [x] **Step 2: 取得 RED 并实现最小会话层**
 
 Run:
 
@@ -657,13 +659,15 @@ cmake --build build-baseline --parallel 3 --target test_break_combat_session
 
 Expected: 先编译失败，桩实现下 handler 入队但 pump 不执行，合法伤害断言失败。
 
-实现时 create 分配全部 slot/队列；attach 只注册 `BREAK_NET_MESSAGE_ID_COMBAT_FIRE`。handler 先检查 Session 为 `AUTHENTICATED`，再解码并复制入队；`pump` 在 owner LogicThread 调用 `break_combat_fire()`。只有校验和领域执行完成后才 `check_and_mark` 序号。发送事件使用 `break_combat_event_encode()` 和 `break_net_reactor_send()`，OVERLOAD/CLOSED 都计入 `send_failed`，不伪装送达。
+实现时 create 分配全部 slot/队列；attach 只注册 `BREAK_NET_MESSAGE_ID_COMBAT_FIRE`。handler 先检查 Session 为 `AUTHENTICATED`，再解码并复制入队；`pump` 在 owner LogicThread 调用 `break_kernel_combat_fire()`。只有校验和领域执行完成后才 `check_and_mark` 序号。发送事件使用 `break_combat_event_encode()` 和 `break_net_reactor_send()`，OVERLOAD/CLOSED 都计入 `send_failed`，不伪装送达。
+
+计划复核补充：Task 4 的 BRCE 使用持久实体 id，但初版 Task 5 配置漏了映射入口。`entities/world_key` 是借用映射；open 必须解析 shooter，Session 包装命中提供者并在 `break_kernel_combat_fire()` 进入伤害事务之前解析目标 id。映射缺失的目标返回 STALE，保留已接受的开火但不扣血，不用局部 Entity index 冒充跨 World id。SHOT 的 transaction 保存开火序号，DAMAGE/DEATH 保存生命事务号；event id 跨 rebaseline 不复用。
 
 `emit` 在每次领域提交后同步收到事件，顺序为 SHOT → DAMAGE（若生命变化）→ DEATH/REVIVE（若状态跨越）；它使上层能在同一 owner 上更新 Aspect 并安排通知，但不得重入 `pump()`。`publish()` 只发送给指定 recipient；`publish_all()` 按 open slot 下标升序发送并返回成功入队数，失败只计数，不中断其他接收方。
 
 `rebaseline()` 只接受非零新 level 和非空 kernel；它清所有 slot、队列、replay window、旧 level 的待发事件并更新借用 kernel/level。close 清整个 slot；同 key 新 open 重置 replay window 和队列。Session 对象及其 attach 的 handler 必须活过 manager 的所有后续消息分派；runtime 先停止并 drain transport，再销毁 Session 和 manager。
 
-- [ ] **Step 3: 验证发送失败与回归**
+- [x] **Step 3: 验证发送失败与回归**
 
 Run:
 

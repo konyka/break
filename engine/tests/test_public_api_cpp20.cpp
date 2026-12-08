@@ -23,6 +23,8 @@
 #include <kernel/break_kernel.h>
 #include <integrity/break_integrity.h>
 #include <network/break_aoi.h>
+#include <network/break_combat_session.h>
+#include <network/break_combat_wire.h>
 #include <network/break_msg_rate.h>
 #include <network/break_net_adapter.h>
 #include <network/break_net_envelope.h>

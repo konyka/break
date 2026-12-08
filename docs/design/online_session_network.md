@@ -263,4 +263,19 @@ BRCE/v1 固定 80 字节：`magic[4] || version:u8 || kind:u8 || flags:u16le || 
 
 编码在全部字段和容量通过后才提交输出；短缓冲返回 FULL，不改变调用方字节。解码要求精确长度，所有截断、尾随、保留位、非法枚举和非有限字段均拒绝并清零输出。`test_break_combat_wire` 为 **5/5**，含两份逐字节 golden、全部截断、尾随、非法值和整缓冲失败原子性。codec/registry/Session 联合 CTest 为 **3/3**。删除解码清零和接受尾随字节的两个变异均分别判红，恢复后通过。
 
-该证据仅覆盖 codec 和既有 TCP/TLS 认证回路所依赖的 registry；战斗 Session、生产 `core_app` 接线和真实战斗进程场景尚未交付。TCP 的有序可靠传输也不冒充 Cry UDP 的 reliable-unordered 实现已完成。
+该证据仅覆盖 codec 和既有 TCP/TLS 认证回路所依赖的 registry；TCP 的有序可靠传输不冒充 Cry UDP 的 reliable-unordered 实现已完成。
+
+## 补充（2026-12-08）：战斗 Session 的授权、去重与事件发送
+
+`break_combat_session.{h,c}` 只在 `BREAK_ENABLE_SNOWFLAKE=ON` 时进入 `break_combat`；wire 仍可在无 Snowflake 的构建中独立使用。Session 不创建 socket，复用现有 `BreakSessionManager`、`BreakNetReactor` 和 pin 住的 Snowflake。配置借用 `BreakKernel`、命中提供者、`BreakNetEntityMap` 和 world key；world key 是持久身份映射的作用域，不与 level generation 混用。新增接口已纳入 `test_public_api_cpp20.cpp`。
+
+- `attach` 只注册 BRCF handler，`open` 要求 manager 中对应连接已是 `AUTHENTICATED`、key 未占用、slot 有容量且 shooter 已绑定非零持久 id。同 key 重复 open 或容量满均拒绝。
+- handler 检查认证、严格解码和 level，复制到每连接容量 8 的 FIFO；它不改弹药、生命或事件号。已完成序号和仍在队列的相同序号只计 duplicate，不重复入队。窗口内乱序按到达顺序执行；过老序号、错误 level、畸形报文和队列满拒绝。零序号由 codec 与 replay window 双重拒绝。
+- `pump(budget=0)` 不执行。其余 pump 在 owner LogicThread 调用 `break_kernel_combat_fire()`，从连接绑定的 Actor 取得 shooter，不接受载荷自报身份。空弹匣、死亡 shooter 和失效身份不扣弹、不扣血、不推进事件号。命中提供者的目标在伤害事务前必须能解析为持久 id，否则保留已接受的开火但不产生伤害。
+- 只有领域开火已被接受才标记应用序号并增加 `accepted`；射线失败但仍已接受的开火也属于 accepted。`emit` 的顺序是 SHOT、生命实际变化时的 DAMAGE、跨越死亡阈值时的一个 DEATH。SHOT 的 transaction 是开火序号，DAMAGE/DEATH 是生命事务号；事件 source/target 来自持久映射，prediction handle 来自请求，event id 在 Session 生命周期内不复用。emit 内重入 pump 返回 0。
+- `publish` 只向当前 open 且属于当前 level 的接收方发送严格 BRCE。`publish_all` 按 slot 下标升序，返回成功入队数；任一接收方失败不中止其他接收方。`events_sent` 只计 reactor 成功入队，实际 reactor 返回的 OVERLOAD/CLOSED 等失败计 `send_failed`；本地无效参数不伪装成网络发送尝试。
+- `close` 清 shooter、持久 id、窗口和全部待发请求；同 key 再次 open 重置窗口与队列。`rebaseline` 要求非空新 kernel 和非零 level，清所有授权、队列和旧 level 待发事件，更新借用 kernel/level，保留 event id 的单调性；上层须先把持久 id 重新绑定到新 World 的 Entity。handler 无 detach 后门，运行时必须停止并 drain transport，之后才销毁 Session/manager。
+
+直接测试 `test_break_combat_session` 为 **14/14**，含 manager 认证、真实 reactor 入站事件队列、owner 前状态不变、重复/乱序/过老/零序号、队列满、空弹匣、死亡 shooter、死亡事件、未映射目标、close/key 复用、emit 重入、真实出站 codec、接收方顺序、OVERLOAD/CLOSED 和 rebaseline。codec/Session/既有 Session CTest 为 **3/3**；加入 registry、回放、预测、kernel combat、公共 C++20 头和命名门禁后为 **9/9**。无 Snowflake 的独立 `build-combat-no-network` 构建中，wire 与公共 C++20 头为 **2/2**。handler 直接执行伤害、禁用 pump、close 不清理、回放窗口接受重复序号均分别判红；同时放开 codec/window 的零序号检查时 wire 和 Session 都判红。恢复后通过。首次缺公共头的编译失败已保存于终端；夹具把 void 注册函数和 map 创建的 bool 返回值误当枚举的错误已修复，不计为产品 RED。publish/rebaseline 在旧桩上分别取得真实行为 RED。
+
+当前完成边界是通用战斗 Session 单测与真实 adapter 队列；**生产 `core_app` 战斗绑定、Aspect 写回、生产服务端 + 独立客户端的完整战斗进程回路尚未交付**。完整 CryNetwork 与 CryENGINE 行为一致性也未完成。
