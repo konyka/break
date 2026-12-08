@@ -251,3 +251,16 @@ bridge 创建配置现在必须同时提供 payload 与动态分片元数据的�
 这是一次 outbound-only 的 handoff：权威侧 build snapshot、publication publish、direct notice，owner drain 把 current 快照按每连接的 ACK/baseline 状态发成 full 或 delta。它是**非可靠的每 epoch 广播**——中间 epoch 允许 coalesce，测试据此只用 sender `next_delta_id-1` 推算实际创建的 attempt 数、断言 target tick 严格递增且最后一个等于 final current，不假设固定包数。
 
 handoff **不建立跨 World 的持久身份**：两个认证连接各自维护独立的 sender 状态与独立入站 remote World，一个连接 ACK 自己的 target 不裁剪另一个连接的 history。它也**不做权威合并**：入站 full/delta 只落到该连接自己的 remote World，权威 simulation 仍只在发布侧。显式公平发送 `fair_outbound_admission=true` 仍是 opt-in：测试用它覆盖「A 填满自身 share、B 仍推进」，默认仍为 false、保持全局 256 槽语义。wire（BRWC/BRWD/BRFG、56 字节控制、16 字节 notice）没有变化。
+
+
+## 补充（2026-12-08）：战斗开火与事件 wire codec
+
+`break_combat_wire.{h,c}` 提供不带 I/O 的严格小端编码。`BREAK_NET_MESSAGE_ID_COMBAT_FIRE=0x4010`，`BREAK_NET_MESSAGE_ID_COMBAT_EVENT=0x4011`；两者均为版本 1、`AUTHENTICATED`、`IDEMPOTENT`，payload 上限精确为 64/80 字节。默认 registry 在 crypto 开/关时分别为 38/35 项。
+
+BRCF/v1 固定 64 字节：`magic[4] || version:u8 || reserved_zero[3] || sequence:u64le || level:u64le || view_tick:u64le || origin:f32le[3] || direction:f32le[3] || max_distance:f32le || prediction_handle:u32le`。序号和 level 必须非零，方向必须非零且有限，射程必须有限且非负。报文不含目标、伤害或发送者身份字段；后续 Session 从认证连接和权威状态取得这些事实。
+
+BRCE/v1 固定 80 字节：`magic[4] || version:u8 || kind:u8 || flags:u16le || level:u64le || event_id:u64le || transaction:u64le || source:u64le || target:u64le || weapon:u32le || health:i32le || prediction_handle:u32le || hit_distance:f32le || hit_point:f32le[3] || reserved_zero:u32le`。kind 为 SHOT/DAMAGE/DEATH/REVIVE；当前唯一 flags 位是 `HIT=1`。level、event id 和 source 必须非零，非 SHOT 的 target 必须非零；命中距离和命中点必须有限，距离不得为负。
+
+编码在全部字段和容量通过后才提交输出；短缓冲返回 FULL，不改变调用方字节。解码要求精确长度，所有截断、尾随、保留位、非法枚举和非有限字段均拒绝并清零输出。`test_break_combat_wire` 为 **5/5**，含两份逐字节 golden、全部截断、尾随、非法值和整缓冲失败原子性。codec/registry/Session 联合 CTest 为 **3/3**。删除解码清零和接受尾随字节的两个变异均分别判红，恢复后通过。
+
+该证据仅覆盖 codec 和既有 TCP/TLS 认证回路所依赖的 registry；战斗 Session、生产 `core_app` 接线和真实战斗进程场景尚未交付。TCP 的有序可靠传输也不冒充 Cry UDP 的 reliable-unordered 实现已完成。

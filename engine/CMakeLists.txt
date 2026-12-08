@@ -895,6 +895,11 @@ if(ENGINE_PLATFORM STREQUAL "linux")
     target_link_libraries(break_kernel PUBLIC pthread)
 endif()
 
+add_library(break_combat STATIC src/network/break_combat_wire.c)
+set_property(TARGET break_combat PROPERTY C_STANDARD 11)
+target_include_directories(break_combat PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(break_combat PUBLIC break_kernel)
+
 add_library(break_flow STATIC
     src/kernel/break_flow_graph.c
     src/kernel/break_flow_serial.c
@@ -5783,6 +5788,13 @@ endif()
     add_test(NAME test_core_app_combat COMMAND test_core_app_combat)
     set_tests_properties(test_core_app_combat PROPERTIES
         LABELS "headless;core_app;combat" TIMEOUT 30)
+
+    add_executable(test_break_combat_wire tests/test_break_combat_wire.c)
+    target_include_directories(test_break_combat_wire PRIVATE ${TEST_INCLUDE_DIRS})
+    target_link_libraries(test_break_combat_wire PRIVATE break_combat)
+    add_test(NAME test_break_combat_wire COMMAND test_break_combat_wire)
+    set_tests_properties(test_break_combat_wire PROPERTIES
+        LABELS "headless;network;combat" TIMEOUT 30)
 
     add_test(NAME test_break_kernel_target_contract
         COMMAND ${CMAKE_COMMAND}

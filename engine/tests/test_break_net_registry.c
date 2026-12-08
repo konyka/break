@@ -15,7 +15,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define BREAK_NET_REGISTRY_TEST_MESSAGE_ID 0x4010u
+#define BREAK_NET_REGISTRY_TEST_MESSAGE_ID 0x7fffu
 #define BREAK_NET_REGISTRY_TEST_PAYLOAD_SIZE 12u
 
 static uint64_t break_net_registry_test_monotonic_us(void)
@@ -130,13 +130,13 @@ TEST(custom_registry_does_not_change_default_codec) {
     BreakNetMessageRegistry registry;
     break_net_message_registry_init(&registry);
     const BreakNetMessageDefinition definition = {
-        0x4010u, 1u, 1u, 12u,
+        BREAK_NET_REGISTRY_TEST_MESSAGE_ID, 1u, 1u, 12u,
         BREAK_NET_MESSAGE_PHASE_AUTHENTICATED,
         BREAK_NET_DUPLICATE_IDEMPOTENT
     };
     ASSERT_TRUE(break_net_message_registry_register(&registry, &definition));
     const uint8_t payload[12] = {0};
-    BreakNetEnvelope input = {1u, 0x4010u, 0u, 1u, 7u, payload, sizeof(payload)};
+    BreakNetEnvelope input = {1u, BREAK_NET_REGISTRY_TEST_MESSAGE_ID, 0u, 1u, 7u, payload, sizeof(payload)};
     uint8_t encoded[64];
     size_t encoded_size = 99u;
     size_t wire_size;
@@ -193,7 +193,7 @@ TEST(reactor_registry_is_created_only_and_borrowed) {
 
 TEST(reactor_uses_borrowed_registry_for_real_adapter_traffic) {
     const BreakNetMessageDefinition definition = {
-        0x4010u, 1u, 1u, 12u,
+        BREAK_NET_REGISTRY_TEST_MESSAGE_ID, 1u, 1u, 12u,
         BREAK_NET_MESSAGE_PHASE_AUTHENTICATED,
         BREAK_NET_DUPLICATE_IDEMPOTENT
     };
@@ -298,7 +298,42 @@ TEST(reactor_uses_borrowed_registry_for_real_adapter_traffic) {
     SnowAcceptorDestroy(acceptor);
 }
 
+TEST(default_registry_accepts_exact_combat_payload_limits) {
+    const BreakNetMessageDefinition *fire = break_net_message_registry_lookup(
+        break_net_message_registry_default(), BREAK_NET_MESSAGE_ID_COMBAT_FIRE);
+    const BreakNetMessageDefinition *event = break_net_message_registry_lookup(
+        break_net_message_registry_default(), BREAK_NET_MESSAGE_ID_COMBAT_EVENT);
+    ASSERT_NOT_NULL(fire);
+    ASSERT_NOT_NULL(event);
+    ASSERT_EQ(fire->payload_limit, 64u);
+    ASSERT_EQ(event->payload_limit, 80u);
+    ASSERT_EQ(fire->minimum_version, 1u);
+    ASSERT_EQ(fire->maximum_version, 1u);
+    ASSERT_EQ(event->minimum_version, 1u);
+    ASSERT_EQ(event->maximum_version, 1u);
+    ASSERT_EQ(fire->phase, BREAK_NET_MESSAGE_PHASE_AUTHENTICATED);
+    ASSERT_EQ(event->phase, BREAK_NET_MESSAGE_PHASE_AUTHENTICATED);
+    ASSERT_EQ(fire->duplicate_policy, BREAK_NET_DUPLICATE_IDEMPOTENT);
+    ASSERT_EQ(event->duplicate_policy, BREAK_NET_DUPLICATE_IDEMPOTENT);
+
+    uint8_t payload[80] = {0};
+    BreakNetEnvelope input = {1u, BREAK_NET_MESSAGE_ID_COMBAT_EVENT, 0u, 1u, 0u,
+                              payload, sizeof(payload)};
+    uint8_t wire[BREAK_NET_ENVELOPE_HEADER_SIZE + sizeof(payload)];
+    size_t written = 0u;
+    ASSERT_EQ(break_net_envelope_encode(&input, wire, sizeof(wire), &written),
+              BREAK_NET_ENVELOPE_OK);
+    ASSERT_EQ(written, sizeof(wire));
+    input.message_id = BREAK_NET_MESSAGE_ID_COMBAT_FIRE;
+    input.payload_size = 64u;
+    written = 0u;
+    ASSERT_EQ(break_net_envelope_encode(&input, wire, sizeof(wire), &written),
+              BREAK_NET_ENVELOPE_OK);
+    ASSERT_EQ(written, BREAK_NET_ENVELOPE_HEADER_SIZE + 64u);
+}
+
 TEST_MAIN_BEGIN()
+    RUN_TEST(default_registry_accepts_exact_combat_payload_limits);
     RUN_TEST(null_reactor_registry_selection_uses_default);
     RUN_TEST(custom_registry_does_not_change_default_codec);
     RUN_TEST(reactor_registry_is_created_only_and_borrowed);

@@ -47,3 +47,9 @@ RED/GREEN 证据：缺少公共头时编译失败；失败桩下普通生命查�
 实际结果：`test_physics` **92/92**、`test_core_app_combat` **4/4**、`test_break_lag_compensation` **10/10**，联合 CTest **3/3**。删除射手过滤使物理用例判红；强制旧 view tick 走当前物理使回溯用例判红。恢复后联合测试通过。
 
 这是库级真实几何与历史证据，不是生产 `core_app` 接线、公网延迟或实体跨机验收。
+
+## 2026-12-08 实测：战斗线协议
+
+新增 BRCF/BRCE codec 与两个默认 registry 项。`test_break_combat_wire` 为 **5/5**，registry 与 Session 联合 CTest 为 **3/3**。验证含固定字节 golden、全部截断、尾随、非法枚举/浮点/保留字段、完整输出原子性及 registry 上限。清零删除和尾随接受两个变异均分别判红，恢复后通过。
+
+registry 旧自定义测试原先使用刚分配的 0x4010，已把测试专用 id 移到未注册的 0x7fff；生产 id 不变。这里没有战斗 Session 或真实战斗回路证据，状态仍保持 NOT RUN。

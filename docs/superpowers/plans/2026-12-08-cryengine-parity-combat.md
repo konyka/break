@@ -462,7 +462,7 @@ git commit -m "combat: bind physical and rewound hits to actor identities"
 - Consumes: `BreakNetOwnedMessage`、`BreakNetMessageDefinition` 和 Task 1 的持久 id/战斗字段。
 - Produces: `BreakCombatFireRequest`、`BreakCombatEvent`、`break_combat_wire_*_encode/decode()` 和消息 id。
 
-- [ ] **Step 1: 写逐字节 golden 与严格解码 RED**
+- [x] **Step 1: 写逐字节 golden 与严格解码 RED**
 
 `break_combat_wire.h` 明确包含 `core/types.h`、`math/math.h`、`ecs/net_entity_map.h`；`BreakNetEntityId` 不在 wire 头中重定义。公共常量与类型：
 
@@ -514,7 +514,7 @@ BRCE/v1 精确 80 字节：`magic[4] || version:u8 || kind:u8 || flags:u16le || 
 
 golden 用非平凡值逐字段验证，例如 sequence=`0x0102030405060708`，origin=`(1,-2,3.5)`，event 同时含非零 health 和命中点。解码测试遍历每个截断长度、尾随一字节、错误 magic/version/kind、非零保留字节、非有限浮点、零序号/level/event id；所有失败清零输出。
 
-- [ ] **Step 2: 取得 RED**
+- [x] **Step 2: 取得 RED**
 
 Run:
 
@@ -525,7 +525,7 @@ cmake --build build-baseline --parallel 3 --target \
 
 Expected: 初因源文件/接口缺失失败；最小桩下 golden 和非法输入用例失败。
 
-- [ ] **Step 3: 实现 codec 与 registry**
+- [x] **Step 3: 实现 codec 与 registry**
 
 先建立清晰的库边界，wire 在无 Snowflake 的构建也可用，session 只在 Snowflake 开启时加入：
 
@@ -559,7 +559,7 @@ BreakCombatWireResult break_combat_event_decode(const u8 *data, usize size,
 
 默认 registry 新增两项，均为版本 1、`AUTHENTICATED`、`IDEMPOTENT`，payload 上限分别精确等于 64/80；registry count 从 36/33 调整为 38/35。`test_break_net_registry` 验证默认 envelope 接受两个 id 的真实最大载荷，并继续验证自定义 registry 与默认 codec 的边界。
 
-- [ ] **Step 4: 回归、文档和提交**
+- [x] **Step 4: 回归、文档和提交**
 
 Run:
 
