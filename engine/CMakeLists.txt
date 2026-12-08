@@ -1526,6 +1526,9 @@ add_library(glad STATIC external/glad.c)
 target_include_directories(glad PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/external)
 if(NOT MSVC)
     target_compile_options(glad PRIVATE -Wno-pedantic)
+    if(CMAKE_C_COMPILER_ID MATCHES "Clang")
+        target_compile_options(glad PRIVATE -Wno-unused-but-set-global)
+    endif()
 else()
     # MSVC: suppress glad-specific warnings (void* <-> function pointer casts)
     target_compile_options(glad PRIVATE /wd4055 /wd4152)
@@ -6546,8 +6549,8 @@ endif()
                 -DCORE_APP=$<TARGET_FILE:core_app>
                 -DNET_CLIENT=$<TARGET_FILE:test_core_app_net_client>
                 -DASSET_DIR=${CMAKE_CURRENT_SOURCE_DIR}/assets/core_app
-                -DSCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_network_loopback.scenario
                 -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/core_app_network_combat
+                -DSCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_combat_reload.scenario
                 -DTLS_CERT=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_cert.pem
                 -DTLS_KEY=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_key.pem
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_network.cmake)
@@ -9749,6 +9752,10 @@ endif()
         src/network/break_prediction.c src/network/break_prediction_wire.c)
     target_include_directories(fuzz_prediction_wire PRIVATE ${TEST_INCLUDE_DIRS})
 
+    add_executable(fuzz_break_combat_wire EXCLUDE_FROM_ALL tests/fuzz_break_combat_wire.c)
+    target_include_directories(fuzz_break_combat_wire PRIVATE ${TEST_INCLUDE_DIRS})
+    target_link_libraries(fuzz_break_combat_wire PRIVATE break_combat)
+
     if(BREAK_ENABLE_SNOWFLAKE AND BREAK_ENABLE_CRYPTO)
         add_executable(fuzz_break_identity_directory_wire EXCLUDE_FROM_ALL
             tests/fuzz_break_identity_directory_wire.c)
@@ -9918,6 +9925,9 @@ endif()
         set_tests_properties(fuzz_runtime_metrics_decompress_smoke PROPERTIES LABELS "fuzz")
         add_test(NAME fuzz_prediction_wire_smoke COMMAND fuzz_prediction_wire 2000 89)
         set_tests_properties(fuzz_prediction_wire_smoke PROPERTIES LABELS "fuzz")
+        add_test(NAME fuzz_break_combat_wire_smoke
+                 COMMAND fuzz_break_combat_wire --seed 97 --iterations 2000)
+        set_tests_properties(fuzz_break_combat_wire_smoke PROPERTIES LABELS "fuzz;network;combat")
         if(TARGET fuzz_break_identity_directory_wire)
             add_test(NAME fuzz_break_identity_directory_wire_smoke
                 COMMAND fuzz_break_identity_directory_wire --seed 97 --iterations 2000)

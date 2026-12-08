@@ -1,5 +1,6 @@
 #include "test_framework.h"
 #include "core_app_combat.h"
+#include <kernel/break_kernel_internal.h>
 
 static BreakLagCompBox box_at_z(f32 z) {
     BreakLagCompBox box = {{-0.5f, -0.5f, z - 0.5f}, {0.5f, 0.5f, z + 0.5f}};
@@ -441,6 +442,42 @@ TEST(runtime_binding_failure_parks_partial_proxies_before_retry) {
     runtime_fixture_destroy(&fixture);
 }
 
+TEST(runtime_weapon_failure_restores_actor_state_and_allows_retry) {
+    RuntimeFixture fixture;
+    if (!runtime_fixture_init(&fixture)) {
+        runtime_fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    BreakKernelItemDesc ammo = {1u, 1000u};
+    BreakKernelWeaponDesc other = {2u, 1u, 1u, 1u, 0u, 1u};
+    ASSERT_EQ(break_kernel_item_define(fixture.kernel, &ammo), BREAK_KERNEL_OK);
+    ASSERT_EQ(break_kernel_weapon_define(fixture.kernel, &other), BREAK_KERNEL_OK);
+    ASSERT_EQ(break_kernel_weapon_equip(fixture.kernel, fixture.user, 2u), BREAK_KERNEL_OK);
+    ASSERT_EQ(break_kernel_weapon_tick(fixture.kernel, fixture.user, UINT32_MAX),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(break_kernel_weapon_unequip(fixture.kernel, fixture.user), BREAK_KERNEL_OK);
+    u32 slot = break_kernel_actor_slot(fixture.kernel, fixture.user);
+    ASSERT_NEQ(slot, UINT32_MAX);
+    BreakKernelActor before = fixture.kernel->actors[slot];
+    CoreAppCombatBinding binding = {
+        .actors = fixture.kernel, .physics = fixture.physics, .user = fixture.user,
+        .chaser = fixture.chaser, .level_generation = COMBAT_LEVEL
+    };
+    ASSERT_FALSE(core_app_combat_bind(fixture.runtime, &binding));
+    ASSERT_TRUE(memcmp(&fixture.kernel->actors[slot], &before, sizeof(before)) == 0);
+    ASSERT_EQ(fixture.kernel->inventories[(usize)slot * (BREAK_KERNEL_MAX_ITEMS + 1u) + 1u],
+              0u);
+    ASSERT_EQ(fixture.kernel->weapons[1].weapon_id, 0u);
+    binding.user = runtime_actor(fixture.kernel, vec3(0.0f, 0.0f, 0.0f));
+    ASSERT_TRUE(entity_valid(binding.user));
+    ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &binding));
+    u32 magazine = 0u;
+    ASSERT_EQ(break_kernel_weapon_ammo(fixture.kernel, binding.user, &magazine),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(magazine, 32u);
+    runtime_fixture_destroy(&fixture);
+}
+
 TEST(runtime_reports_aspect_failure_without_rolling_back_damage) {
     RuntimeFixture fixture;
     if (!runtime_fixture_init(&fixture)) {
@@ -478,6 +515,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(runtime_level_rebinding_drops_old_requests_and_uses_new_positions);
     RUN_TEST(runtime_binding_uses_authoritative_position_when_component_is_absent);
     RUN_TEST(runtime_binding_failure_parks_partial_proxies_before_retry);
+    RUN_TEST(runtime_weapon_failure_restores_actor_state_and_allows_retry);
     RUN_TEST(runtime_reports_aspect_failure_without_rolling_back_damage);
 #endif
 TEST_MAIN_END()

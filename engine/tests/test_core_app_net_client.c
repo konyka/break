@@ -1071,10 +1071,13 @@ typedef struct CombatClient {
     u32 damage_events;
     u32 death_events;
     u32 duplicates_sent;
+    u32 unauthenticated_sent;
     u32 protocol_errors;
     u64 last_event_id;
+    u64 damage_level;
     u64 last_damage_transaction;
     u64 death_transaction;
+    u64 death_level;
 } CombatClient;
 
 static void combat_read_health(CombatClient *client) {
@@ -1135,8 +1138,13 @@ static void combat_process(CombatClient *client, const BreakNetEnvelope *env) {
         client->shots++;
     } else if (event.kind == BREAK_COMBAT_EVENT_DAMAGE) {
         client->damage_events++;
+        if (client->damage_level != event.level_generation) {
+            client->damage_level = event.level_generation;
+            client->last_damage_transaction = 0u;
+        }
         if (event.target != break_aspect_aoi_id(client->peer.handles[1]) ||
-            event.health >= BREAK_KERNEL_DEFAULT_HEALTH || client->death_events != 0u ||
+            event.health >= BREAK_KERNEL_DEFAULT_HEALTH ||
+            client->death_level == event.level_generation ||
             (client->last_damage_transaction != 0u &&
              event.transaction != client->last_damage_transaction + 1u)) {
             client->protocol_errors++;
@@ -1145,6 +1153,7 @@ static void combat_process(CombatClient *client, const BreakNetEnvelope *env) {
     } else if (event.kind == BREAK_COMBAT_EVENT_DEATH) {
         client->death_events++;
         client->death_transaction = event.transaction;
+        client->death_level = event.level_generation;
         if (event.target != break_aspect_aoi_id(client->peer.handles[1]) || event.health > 0 ||
             event.transaction != client->last_damage_transaction) {
             client->protocol_errors++;
@@ -1266,19 +1275,22 @@ static void scenario_combat(void) {
     check(combat_send(&client, 16u, false), "combat_post_death_request");
     check(combat_expect(&client, -5, 15u, 16u, 1u), "combat_dead_target_no_new_damage");
 
-    if (combat_aim(&client, &(BreakCombatFireRequest){0}, 100u)) {
-        check(client_open(&unauthenticated), "combat_unauthenticated_tls");
-        if (unauthenticated.fd >= 0) {
-            BreakCombatFireRequest request;
-            u8 bytes[BREAK_COMBAT_FIRE_BYTES];
-            if (combat_aim(&client, &request, 100u) &&
-                break_combat_fire_encode(&request, bytes, sizeof(bytes)) == BREAK_COMBAT_WIRE_OK) {
-                check(client_send(&unauthenticated, BREAK_NET_MESSAGE_ID_COMBAT_FIRE,
-                                  BREAK_COMBAT_WIRE_VERSION, bytes, sizeof(bytes)),
-                      "combat_unauthenticated_request_sent");
-            }
-        }
+    BreakCombatFireRequest unauthenticated_request;
+    bool have_unauthenticated_request = combat_aim(&client, &unauthenticated_request, 100u);
+    check(have_unauthenticated_request, "combat_unauthenticated_aim");
+    check(client_open(&unauthenticated), "combat_unauthenticated_tls");
+    u8 unauthenticated_bytes[BREAK_COMBAT_FIRE_BYTES];
+    bool unauthenticated_encoded = have_unauthenticated_request &&
+        break_combat_fire_encode(&unauthenticated_request, unauthenticated_bytes,
+                                 sizeof(unauthenticated_bytes)) == BREAK_COMBAT_WIRE_OK;
+    check(unauthenticated_encoded, "combat_unauthenticated_encode");
+    if (unauthenticated.fd >= 0 && unauthenticated_encoded &&
+        client_send(&unauthenticated, BREAK_NET_MESSAGE_ID_COMBAT_FIRE,
+                    BREAK_COMBAT_WIRE_VERSION, unauthenticated_bytes,
+                    sizeof(unauthenticated_bytes))) {
+        client.unauthenticated_sent++;
     }
+    check(client.unauthenticated_sent == 1u, "combat_unauthenticated_request_sent");
     u64 before = client.snapshot.frame_id;
     u64 deadline = now_ms() + 3000u;
     while (client.snapshot.frame_id <= before && now_ms() < deadline) {
@@ -1294,15 +1306,63 @@ static void scenario_combat(void) {
               client.damage_events == 15u && client.death_events == 1u &&
               client.protocol_errors == 0u,
           "combat_unauthenticated_request_does_not_change_state");
+
+    u64 old_level = client.snapshot.level_generation;
+    u64 old_frame = client.snapshot.frame_id;
+    u64 reload_deadline = now_ms() + 30000u;
+    while (client.snapshot.level_generation == old_level && now_ms() < reload_deadline) {
+        BreakNetEnvelope env;
+        int got = client_recv(&client.connection, &env, 50u);
+        if (got < 0) {
+            client.protocol_errors++;
+            break;
+        }
+        if (got == 1) combat_process(&client, &env);
+    }
+    check(client.snapshot.level_generation == old_level + 1u && client.health == 100 &&
+              client.dead == 0u && client.protocol_errors == 0u,
+          "combat_level_rebound");
+    BreakCombatFireRequest stale;
+    u8 stale_bytes[BREAK_COMBAT_FIRE_BYTES];
+    bool stale_sent = combat_aim(&client, &stale, 1000u);
+    if (stale_sent) {
+        stale.level_generation = old_level;
+        stale.view_tick = old_frame;
+        stale_sent = break_combat_fire_encode(&stale, stale_bytes, sizeof(stale_bytes)) ==
+                         BREAK_COMBAT_WIRE_OK &&
+                     client_send(&client.connection, BREAK_NET_MESSAGE_ID_COMBAT_FIRE,
+                                 BREAK_COMBAT_WIRE_VERSION, stale_bytes, sizeof(stale_bytes));
+    }
+    check(stale_sent, "combat_stale_level_request_sent");
+    u64 stale_frame = client.snapshot.frame_id;
+    while (client.snapshot.frame_id == stale_frame && now_ms() < reload_deadline) {
+        BreakNetEnvelope env;
+        int got = client_recv(&client.connection, &env, 50u);
+        if (got < 0) {
+            client.protocol_errors++;
+            break;
+        }
+        if (got == 1) combat_process(&client, &env);
+    }
+    bool stale_inert = client.snapshot.frame_id > stale_frame && client.health == 100 &&
+                       client.damage_events == 15u && client.shots == 16u &&
+                       client.death_events == 1u && client.protocol_errors == 0u;
+    check(stale_inert, "combat_stale_level_request_is_inert");
+    check(combat_send(&client, 1u, false), "combat_new_level_request");
+    check(combat_expect(&client, 93, 16u, 17u, 1u), "combat_new_level_authorized_hit");
+    check(client.last_damage_transaction == 1u && client.death_transaction == 15u,
+          "combat_new_level_transaction_scope");
     fprintf(g_report,
             "combat accepted=%u duplicates=%u damage_events=%u death_events=%u health=%d"
             " dead=%u last_event_id=%llu damage_transaction=%llu death_transaction=%llu"
-            " aspect_packets=%u protocol_errors=%u\n",
+            " aspect_packets=%u protocol_errors=%u unauthenticated_sent=%u"
+            " reloaded_level=%llu stale_level_inert=%d\n",
             client.shots, client.duplicates_sent, client.damage_events, client.death_events,
             client.health, client.dead, (unsigned long long)client.last_event_id,
             (unsigned long long)client.last_damage_transaction,
             (unsigned long long)client.death_transaction, client.peer.applied,
-            client.protocol_errors);
+            client.protocol_errors, client.unauthenticated_sent,
+            (unsigned long long)client.snapshot.level_generation, stale_inert ? 1 : 0);
 done:
     client_close(&unauthenticated);
     client_close(&client.connection);

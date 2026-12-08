@@ -16005,3 +16005,12 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **负向验证**：回放窗口接受已提交重复序号时服务端 accepted=17、duplicates=0，场景判红；跳过生产 Aspect 写回时客户端 health=100，场景判红。恢复后均通过。第一次重复变异只覆盖 pending-queue 去重而未判红，改成首枪提交后重发才覆盖 replay-window；该过程不隐藏。
 - **回归命令**：`cmake --build build-baseline --parallel 3 --target core_app test_core_app_net_client test_break_combat_session test_core_app_combat test_core_app_net_transport test_break_net_registry`，然后 `ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 -R '^(test_core_app_network_combat|test_core_app_network_aspect|test_core_app_network_loopback|test_break_combat_session|test_core_app_combat|test_core_app_net_transport|test_break_net_registry|test_repo_naming_contract)$'`；结果 **8/8 PASS**。
 - **边界**：独立测试客户端不等于完整生产客户端；projectile、近战、爆炸、多人完整所有权、真实 GPU、实体 Windows/macOS 和跨机网络仍未验证。远端分支与本轮 CI 结果见最终交付记录，不在推送前预写。
+
+## 战斗切片的评审与 sanitizer 验证（2026-12-08）
+
+- **代码评审修正**：真实换关卡后按认证 slot 重开授权并保留幂等；武器准备保存完整 Actor/库存状态，equip 成功即记录，失败回滚不留下悬空定义；未认证请求的 aim/encode/TLS/send 均强制断言，驱动要求 `session_phase_rejected=1`。普通非 combat 认证新增直接存活测试，transport 为 **157/157**。最终只读复审没有剩余 Critical/Important。
+- **真实换关卡**：`core_app_combat_reload.scenario` 在同一连接上验证旧 level 请求无效、新 level 请求 health=93、持久 id 不变、新 level 事务从 1 开始；最终 accepted=17、rejected=1、duplicates=1、events_sent=34、phase_rejected=1，战斗错误计数为零。认证阶段放宽的变异实际判红。
+- **fuzz**：`fuzz_break_combat_wire --seed 97 --iterations 2000` 通过，接受 39 个 BRCF、60 个 BRCE 变体；尾随接受变异实际判红。Linux GCC ASan、MSVC、MinGW 的既有 fuzz 构建列表都加入新目标，避免注册后未构建。
+- **ASan+UBSan**：独立 Clang 23.1.6 树，含真实 `core_app` 战斗进程、kernel、Session、physics、registry、transport 与 fuzz，**10/10 PASS**，无 sanitizer/leak 报告。首次构建被生成 glad 的 Clang `-Wunused-but-set-global` 阻断；只对既有 glad target 添加该编译器专用抑制后通过，未放宽其他源码。
+- **TSan**：独立 GCC 16.2.1 树，库、Session、registry 与 transport **7/7 PASS**，无 ThreadSanitizer 报告。真实 core_app/Lua 进程没有计入 TSan 通过。
+- **完整普通回归**：正在运行，尚无通过结论。嵌套 archive 合同需要提交后的 HEAD 才能包含新 fuzz 源；未提交时它按设计报缺文件，不能用该边界冒充产品测试通过。

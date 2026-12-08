@@ -892,7 +892,7 @@ git commit -m "test(core_app): verify authoritative combat over Snowflake"
 - Consumes: 前七项全部产物。
 - Produces: 可重复的 fuzz、sanitizer 和远端验收证据。
 
-- [ ] **Step 1: 先建立会拒绝旧解码器的 fuzz 不变量**
+- [x] **Step 1: 先建立会拒绝旧解码器的 fuzz 不变量**
 
 `fuzz_break_combat_wire.c` 对 BRCF/BRCE 做位翻转、截断、插入、删除、保留字段覆写、kind 极值和浮点非有限注入。每次 decode 后验证：
 
@@ -911,7 +911,7 @@ if (result == BREAK_COMBAT_WIRE_OK) {
 
 对 BRCF 使用同样的独立 canonical round-trip；输出长度不同则只能比较合法输入的精确原始字节，不允许把尾随字节归一化后仍接受。先以故意接受尾随字节的旧桩确认 fuzz 失败，再恢复正常解码器。
 
-- [ ] **Step 2: 普通、ASan+UBSan、TSan focused**
+- [x] **Step 2: 普通、ASan+UBSan、TSan focused**
 
 新建独立树，避免继承旧缓存：
 

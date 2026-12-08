@@ -63,3 +63,5 @@ registry 旧自定义测试原先使用刚分配的 0x4010，已把测试专用 
 回放窗口接受已提交重复序号时服务端变为 accepted=17、duplicates=0，场景判红；跳过 Aspect 写回时客户端停留在 health=100，场景判红。恢复后 combat、既有 Aspect、普通 loopback、Session、transport、registry 和命名联合 **8/8**。首次重复变异因 pending-queue 去重而存活，改为首枪提交后再重发才取得 RED；不是把存活变异省略。
 
 这些仍是本机 loopback 证据，不是参考引擎动态差分、公网、实体 Windows/macOS 或真实 GPU 验收。
+
+同连接换关卡也已实际执行：`core_app_combat_reload.scenario` 中旧 level 请求被拒绝，新 level 合法请求 health=93，持久 id 不变，新 level 的伤害事务从 1 开始。服务端最终 accepted=17、rejected=1、duplicates=1、events_sent=34、phase_rejected=1；缺换关卡重开授权的变异判红。普通非 combat 认证也有直接存活回归，避免可选功能破坏默认路径。

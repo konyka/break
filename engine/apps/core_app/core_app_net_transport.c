@@ -422,6 +422,8 @@ struct CoreAppNetTransport {
     bool aspect_replication;
     bool combat;
     CoreAppCombatRuntime *combat_runtime;
+    BreakConnectionKey combat_keys[CORE_APP_NET_MAX_CONNECTIONS];
+    u64 combat_level_generation;
     u64 combat_bind_errors;
     u64 combat_tick_errors;
     BreakAspectStore *aspect_authoritative;
@@ -1667,6 +1669,7 @@ static void net_world_finish_transition(CoreAppNetTransport *t, u32 slot) {
 
 static void net_release_slot(CoreAppNetTransport *t, u32 slot, bool close_connection);
 static void net_prediction_close(CoreAppNetTransport *t, u32 slot);
+static bool net_combat_open_slot(CoreAppNetTransport *t, u32 slot);
 
 static void net_world_reject_admission(CoreAppNetTransport *t, u32 slot) {
     if (!t->world_admission_pending[slot]) return;
@@ -1866,6 +1869,7 @@ static void net_release_slot(CoreAppNetTransport *t, u32 slot, bool close_connec
                                     t->session_ids[slot]);
     net_voice_release(t, slot);
     core_app_combat_close(t->combat_runtime, t->keys[slot]);
+    t->combat_keys[slot] = 0u;
     net_aspect_close(t, slot);
     net_prediction_close(t, slot);
     net_world_close(t, slot);
@@ -2442,6 +2446,7 @@ static void net_slot_move(CoreAppNetTransport *t, u32 from, u32 to) {
     NET_SLOT_MOVE(aspect_open);
     NET_SLOT_MOVE(aspect_scopes);
     NET_SLOT_MOVE(aspect_aoi);
+    NET_SLOT_MOVE(combat_keys);
     NET_SLOT_MOVE(world_diagnostics);
     NET_SLOT_MOVE(world_open);
     NET_SLOT_MOVE(world_desired_open);
@@ -2849,6 +2854,7 @@ static void net_close_slot(CoreAppNetTransport *t, u32 i) {
     t->authenticated[i] = false;
     memset(t->slot_key_ids[i], 0, sizeof(t->slot_key_ids[i]));
     core_app_combat_close(t->combat_runtime, t->keys[i]);
+    t->combat_keys[i] = 0u;
     if (t->closing[i]) return;
     net_aspect_close(t, i);
     net_prediction_close(t, i);
@@ -2893,7 +2899,7 @@ static void net_sync_sessions(CoreAppNetTransport *t, u32 tick) {
                      " session=%llu tick=%u\n",
                      (unsigned long long)t->session_ids[i], tick);
             net_trace(t, line);
-            if (t->combat && !core_app_combat_open(t->combat_runtime, key)) {
+            if (t->combat && !net_combat_open_slot(t, i)) {
                 net_close_slot(t, i);
                 continue;
             }
@@ -3648,6 +3654,16 @@ static void net_identity_directory_save(CoreAppNetTransport *t) {
     }
 }
 
+static bool net_combat_open_slot(CoreAppNetTransport *t, u32 slot) {
+    if (!t || !t->combat || slot >= CORE_APP_NET_MAX_CONNECTIONS) return false;
+    BreakConnectionKey key = t->keys[slot];
+    if (key == 0u) return false;
+    if (t->combat_keys[slot] == key) return true;
+    if (!core_app_combat_open(t->combat_runtime, key)) return false;
+    t->combat_keys[slot] = key;
+    return true;
+}
+
 static bool net_combat_bind(void *user, const CoreAppCombatBinding *binding) {
     CoreAppNetTransport *t = (CoreAppNetTransport *)user;
     if (!t || !t->combat_runtime || !binding) return false;
@@ -3655,12 +3671,27 @@ static bool net_combat_bind(void *user, const CoreAppCombatBinding *binding) {
         t->combat_bind_errors++;
         return false;
     }
+    if (t->combat_level_generation != binding->level_generation) {
+        t->combat_level_generation = binding->level_generation;
+        memset(t->combat_keys, 0, sizeof(t->combat_keys));
+    }
+    for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
+        if (t->combat_keys[i] == 0u && net_slot_live(t, i) &&
+            !net_combat_open_slot(t, i)) {
+            net_close_slot(t, i);
+        }
+    }
     return true;
 }
 
 static void net_combat_unbind(void *user, u64 level_generation) {
     CoreAppNetTransport *t = (CoreAppNetTransport *)user;
-    if (t) core_app_combat_unbind(t->combat_runtime, level_generation);
+    if (!t) return;
+    core_app_combat_unbind(t->combat_runtime, level_generation);
+    if (t->combat_level_generation == level_generation) {
+        t->combat_level_generation = 0u;
+        memset(t->combat_keys, 0, sizeof(t->combat_keys));
+    }
 }
 
 static BreakRuntimeError net_start(void *user, FILE *trace) {

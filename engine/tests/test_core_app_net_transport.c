@@ -413,6 +413,25 @@ static bool aspect_queue_packet(AspectTransportFixture *fixture, BreakConnection
     return handled;
 }
 
+TEST(noncombat_authenticated_connection_remains_live) {
+    AspectTransportFixture fixture;
+    ASSERT_TRUE(aspect_fixture_start(&fixture, "core_app_noncombat_auth.port", true));
+    const BreakConnectionKey key = 0x7311u;
+    ASSERT_TRUE(break_net_reactor_enqueue_opened_for_test(fixture.reactor, key));
+    aspect_fixture_tick(&fixture);
+    ASSERT_TRUE(core_app_net_transport_authenticate_for_test(fixture.transport, key));
+    aspect_fixture_tick(&fixture);
+    int slot = core_app_net_transport_world_slot_for_test(fixture.transport, key);
+    ASSERT_TRUE(slot >= 0);
+    CoreAppNetConnectionTestView connection;
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(fixture.transport, (u32)slot,
+                                                           &connection));
+    ASSERT_TRUE(connection.authenticated);
+    ASSERT_EQ(connection.session_state, BREAK_SESSION_AUTHENTICATED);
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    aspect_fixture_dispose(&fixture);
+}
+
 TEST(combat_configuration_requires_aspect_replication) {
     CoreAppNetTransportConfig config;
     memset(&config, 0, sizeof(config));
@@ -10879,6 +10898,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(voice_frame_counts_invalid_and_skipped_frames);
     RUN_TEST(reactor_events_are_published_on_the_bus);
     RUN_TEST(attach_bus_rejects_a_conflicting_kind);
+    RUN_TEST(noncombat_authenticated_connection_remains_live);
     RUN_TEST(combat_configuration_requires_aspect_replication);
     RUN_TEST(combat_transport_authenticates_one_actor_and_emits_real_events);
     RUN_TEST(aspect_transport_default_off_creates_no_state_or_trace);

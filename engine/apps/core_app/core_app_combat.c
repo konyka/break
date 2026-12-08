@@ -234,6 +234,7 @@ struct CoreAppCombatRuntime {
 
 typedef struct {
     u32 slots[2];
+    BreakKernelActor actors_before[2];
     u32 inventory_before[2];
     bool item_defined;
     bool weapon_defined;
@@ -319,6 +320,7 @@ static void runtime_weapon_rollback(BreakKernel *kernel, WeaponPreparation *prep
     for (u32 i = 0u; i < 2u; ++i) {
         BreakKernelActor *actor = &kernel->actors[preparation->slots[i]];
         if (preparation->equipped[i]) (void)break_kernel_weapon_unequip(kernel, actor->entity);
+        kernel->actors[preparation->slots[i]] = preparation->actors_before[i];
         kernel->inventories[(usize)preparation->slots[i] * (BREAK_KERNEL_MAX_ITEMS + 1u) +
                             CORE_APP_COMBAT_AMMO] = preparation->inventory_before[i];
     }
@@ -336,13 +338,12 @@ static bool runtime_weapon_actor_prepare(BreakKernel *kernel, Entity entity,
     preparation->equipped[index] = false;
     if (break_kernel_inventory_add(kernel, entity, CORE_APP_COMBAT_AMMO,
                                    CORE_APP_COMBAT_MAGAZINE) != BREAK_KERNEL_OK ||
-        break_kernel_weapon_equip(kernel, entity, CORE_APP_COMBAT_WEAPON) != BREAK_KERNEL_OK ||
-        break_kernel_weapon_begin_reload(kernel, entity) != BREAK_KERNEL_OK ||
-        break_kernel_weapon_tick(kernel, entity, 1u) != BREAK_KERNEL_OK) {
+        break_kernel_weapon_equip(kernel, entity, CORE_APP_COMBAT_WEAPON) != BREAK_KERNEL_OK) {
         return false;
     }
     preparation->equipped[index] = true;
-    return true;
+    return break_kernel_weapon_begin_reload(kernel, entity) == BREAK_KERNEL_OK &&
+           break_kernel_weapon_tick(kernel, entity, 1u) == BREAK_KERNEL_OK;
 }
 
 static bool runtime_weapon_prepare(BreakKernel *kernel, Entity user, Entity chaser,
@@ -356,6 +357,7 @@ static bool runtime_weapon_prepare(BreakKernel *kernel, Entity user, Entity chas
     }
     for (u32 i = 0u; i < 2u; ++i) {
         if (kernel->actors[preparation->slots[i]].weapon_id != 0u) return false;
+        preparation->actors_before[i] = kernel->actors[preparation->slots[i]];
         u32 count = kernel->inventories[(usize)preparation->slots[i] *
                                        (BREAK_KERNEL_MAX_ITEMS + 1u) + CORE_APP_COMBAT_AMMO];
         preparation->inventory_before[i] = count;

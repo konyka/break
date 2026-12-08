@@ -2554,4 +2554,6 @@ core_app 使用的目录客户端在 bootstrap 失败时不再空转（每次重
 
 修复了一项单测未覆盖的生产差异：真实 chaser 位置由 `CoreLevel.chaser_position` 维护，未必有 World position 组件；`CoreAppCombatBinding` 现在随 owner tick 携带真实 user/chaser 位置，缺组件时使用该值，新增回归证明仍可命中。没有把测试坐标硬编码为关卡事实。
 
+`core_app_combat_reload.scenario` 进一步让同一已认证连接实际换到 level 2：旧 level 请求无效果，新 level 合法请求经重新授权后 health=93，source/target 持久 id 不变，新 level 的伤害事务重新从 1 开始，而 event id 保持不复用。最终服务端为 accepted=17、rejected=1、duplicates=1、events_sent=34，phase_rejected=1，战斗错误计数为零。换关卡后不重开 Session 授权的评审变异在真实场景中判红。
+
 **仍缺**：完整生产客户端、projectile/近战/爆炸、完整多人 Actor 分配、公网/跨机、真实 GPU 和其他实体平台。当前证据不能记为完整 CryENGINE 或 CryNetwork parity。
