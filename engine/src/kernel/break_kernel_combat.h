@@ -24,6 +24,29 @@ typedef struct BreakKernelDamageResult {
     bool died;
 } BreakKernelDamageResult;
 
+typedef struct BreakKernelCombatHit {
+    Entity target;
+    Vec3 point;
+    f32 distance;
+} BreakKernelCombatHit;
+
+typedef BreakKernelError (*BreakKernelCombatRaycastFn)(
+    void *user, Entity shooter, Vec3 origin, Vec3 direction,
+    f32 max_distance, u64 view_tick, BreakKernelCombatHit *out_hit);
+
+typedef struct BreakKernelCombatHitProvider {
+    void *user;
+    BreakKernelCombatRaycastFn raycast;
+} BreakKernelCombatHitProvider;
+
+typedef struct BreakKernelCombatShot {
+    BreakKernelFireIntent fire;
+    BreakKernelCombatHit hit;
+    BreakKernelDamageResult damage;
+    BreakKernelError hit_error;
+    bool has_hit;
+} BreakKernelCombatShot;
+
 BreakKernelError break_kernel_combat_health(const BreakKernel *kernel,
                                              Entity entity, i32 *out_health);
 BreakKernelError break_kernel_combat_apply_damage(BreakKernel *kernel,
@@ -31,6 +54,10 @@ BreakKernelError break_kernel_combat_apply_damage(BreakKernel *kernel,
                                                   BreakKernelDamageResult *out);
 BreakKernelError break_kernel_combat_revive(BreakKernel *kernel, Entity entity,
                                             BreakKernelDamageResult *out);
+BreakKernelError break_kernel_combat_fire(
+    BreakKernel *kernel, Entity shooter, Vec3 origin, Vec3 direction,
+    f32 max_distance, u64 view_tick,
+    const BreakKernelCombatHitProvider *provider, BreakKernelCombatShot *out);
 
 #ifdef __cplusplus
 }

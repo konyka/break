@@ -247,7 +247,7 @@ git commit -m "kernel: add authoritative actor health and damage transactions"
 - Consumes: Task 1 的生命/伤害 API；既有 `break_kernel_weapon_fire()`。
 - Produces: `BreakKernelCombatHitProvider`、`BreakKernelCombatShot`、`break_kernel_combat_fire()`，供 Task 3 的命中提供者和 Task 5 的会话层调用。
 
-- [ ] **Step 1: 写死亡门控和命中/未命中 RED**
+- [x] **Step 1: 写死亡门控和命中/未命中 RED**
 
 在武器套件中用 `break_kernel_combat_apply_damage()` 使 shooter 死亡，然后断言：
 
@@ -309,7 +309,7 @@ BreakKernelError break_kernel_combat_fire(
 
 测试 fake provider 分别返回目标、空目标和 `BREAK_KERNEL_FAILED`。合法射线先扣弹再解析；未命中不调用伤害；命中调用 Task 1 的伤害事务；提供者失败必须保留已提交开火并在 `hit_error` 中报告，不能伪装为弹药未扣。非法 origin/direction/max_distance 在任何开火前返回 `INVALID`，`out` 不变。
 
-- [ ] **Step 2: 验证 RED**
+- [x] **Step 2: 验证 RED**
 
 Run:
 
@@ -322,7 +322,7 @@ ctest --test-dir build-baseline --output-on-failure -R \
 
 Expected: 缺少接口时编译失败；最小桩下死亡开火、命中扣血和提供者失败语义均失败。
 
-- [ ] **Step 3: 实现最小编排**
+- [x] **Step 3: 实现最小编排**
 
 `break_kernel_weapon_fire()` 在成功槽查询后增加：
 
@@ -334,7 +334,7 @@ if (kernel->actors[slot].health <= 0) {
 
 `break_kernel_combat_fire()` 的顺序固定为：参数和 owner 预检 → `break_kernel_weapon_fire()` → provider raycast → 命中时 `break_kernel_combat_apply_damage()` → 提交调用方的 `BreakKernelCombatShot`。provider 为空返回 `INVALID`；`ENTITY_NULL` 目标表示 miss。`hit_error != BREAK_KERNEL_OK` 时保留 `fire`，不伪造伤害。先构造局部 shot，只有开火已被接受才写 `out`。
 
-- [ ] **Step 4: 回归、文档和提交**
+- [x] **Step 4: 回归、文档和提交**
 
 Run:
 

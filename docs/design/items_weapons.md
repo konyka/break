@@ -4,7 +4,7 @@
 
 `break_kernel` 现已提供固定物品表、事务式背包和每 Actor 武器状态机。物品与武器 id 都是 1..64；表内嵌在 `BreakKernel`，运行中的物品和武器操作不动态分配内存。
 
-本切片只生成服务端权威的开火意图。命中检测、目标选择、生命扣减、死亡、弹道、网络复制和客户端伤害裁决均未交付。`BreakKernelFireIntent.damage` 完全来自宿主定义的武器配置，不是目标已受伤的结果。
+`break_kernel_weapon_fire()` 仍只生成开火意图；`break_kernel_combat_fire()` 现已在意图被接受后调用窄命中提供者，并在命中时执行权威生命/死亡事务。当前只有库级即时命中：没有生产网络接线、projectile 弹道或完整生产客户端。`BreakKernelFireIntent.damage` 完全来自宿主定义的武器配置，客户端报文不能提供伤害值。
 
 ## 公开 API
 
@@ -101,3 +101,11 @@ ctest --test-dir build-application-tsan \
 ```
 
 两树均为 4/4，无 sanitizer 报告。初始 8 项套件的变异验证中，临时跳过上弹扣备弹使备弹断言及失败重试测试变红（6/8）；临时移除冷却判断使第二次立即开火断言变红（7/8）。评审补强后，临时在扣弹失败时扣空现有备弹、在退弹容量不足时部分填满背包，均使 9 项套件按预期变为 8/9。所有变异恢复后，正常树 9/9、ASan+UBSan 4/4、TSan 4/4 再次通过。
+
+## 补充（2026-12-08）：生命、死亡与即时命中编排
+
+`break_kernel_combat.{h,c}` 提供 Actor 默认生命 100、伤害结果、死亡边沿和复活事务。`break_kernel_combat_apply_damage()` 校验 owner、Entity generation、武器 id 和伤害范围；死亡 shooter 被拒，重复死亡不重复产生事件，事务耗尽不改变状态。复活恢复生命并只推进 combat generation，不改 ECS Entity generation。
+
+`break_kernel_combat_fire()` 先校验射线并调用既有武器开火入口，再经 `BreakKernelCombatHitProvider` 解析命中。命中才进入伤害事务；未命中不扣目标生命；提供者失败由 `hit_error` 报告，同时保留已经提交的开火、弹药和序号，避免把已发生的射击伪装成未发生。死亡 Actor 的 `break_kernel_weapon_fire()` 返回 `REJECTED`，不消耗弹药。
+
+本机 `test_break_kernel_combat` 为 **11/11**，`test_break_kernel_weapons` 为 **17/17**。这些是库级行为，不代表生产 `core_app`、真实物理命中、网络复制或客户端表现已经完成；这些接线由后续任务交付。

@@ -875,7 +875,31 @@ TEST(weapon_tick_reload_failure_rolls_back_all_state_and_inventory) {
     destroy_kernel(kernel, world);
 }
 
+TEST(dead_actor_cannot_fire_or_consume_ammo) {
+    World *world = make_world();
+    BreakKernel *kernel = make_kernel(world, 2);
+    ASSERT_NOT_NULL(kernel);
+    Entity actor = spawn_pawn(kernel);
+    Entity other = spawn_pawn(kernel);
+    ASSERT_TRUE(define_standard_weapon(kernel));
+    ASSERT_EQ(break_kernel_weapon_equip(kernel, actor, WEAPON_ID), BREAK_KERNEL_OK);
+    ASSERT_TRUE(load_standard_weapon(kernel, actor, 2u));
+    BreakKernelDamage lethal = {other, actor, WEAPON_ID, 100u};
+    BreakKernelDamageResult damage;
+    ASSERT_EQ(break_kernel_combat_apply_damage(kernel, &lethal, &damage), BREAK_KERNEL_OK);
+    BreakKernelFireIntent before = sentinel_intent();
+    BreakKernelFireIntent fire = before;
+    ASSERT_EQ(break_kernel_weapon_fire(kernel, actor, &fire), BREAK_KERNEL_REJECTED);
+    ASSERT_TRUE(memcmp(&fire, &before, sizeof(fire)) == 0);
+    u32 magazine = 0u;
+    ASSERT_EQ(break_kernel_weapon_ammo(kernel, actor, &magazine), BREAK_KERNEL_OK);
+    ASSERT_EQ(magazine, 2u);
+    ASSERT_EQ(kernel->fire_sequence, 0u);
+    destroy_kernel(kernel, world);
+}
+
 TEST_MAIN_BEGIN()
+    RUN_TEST(dead_actor_cannot_fire_or_consume_ammo);
     RUN_TEST(fire_cooldown_reload_and_intent_follow_authoritative_state);
     RUN_TEST(reload_without_reserve_rejects_and_failed_deduction_can_retry);
     RUN_TEST(fire_rejects_during_reload_with_round_and_expired_cooldown);

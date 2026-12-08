@@ -90,3 +90,35 @@ BreakKernelError break_kernel_combat_revive(BreakKernel *kernel, Entity entity,
     *out = next;
     return BREAK_KERNEL_OK;
 }
+
+BreakKernelError break_kernel_combat_fire(
+    BreakKernel *kernel, Entity shooter, Vec3 origin, Vec3 direction,
+    f32 max_distance, u64 view_tick,
+    const BreakKernelCombatHitProvider *provider, BreakKernelCombatShot *out) {
+    if (!kernel || !provider || !provider->raycast || !out) return BREAK_KERNEL_INVALID;
+    if (!break_kernel_is_owner(kernel)) return BREAK_KERNEL_REJECTED;
+    if (!isfinite(max_distance) || max_distance < 0.0f) return BREAK_KERNEL_INVALID;
+    for (u32 i = 0u; i < 3u; ++i) {
+        if (!isfinite(origin.e[i]) || !isfinite(direction.e[i])) return BREAK_KERNEL_INVALID;
+    }
+    if (direction.e[0] == 0.0f && direction.e[1] == 0.0f && direction.e[2] == 0.0f) {
+        return BREAK_KERNEL_INVALID;
+    }
+
+    BreakKernelCombatShot shot;
+    memset(&shot, 0, sizeof(shot));
+    shot.hit_error = BREAK_KERNEL_OK;
+    BreakKernelError result = break_kernel_weapon_fire(kernel, shooter, &shot.fire);
+    if (result != BREAK_KERNEL_OK) return result;
+
+    shot.hit_error = provider->raycast(provider->user, shooter, origin, direction,
+                                       max_distance, view_tick, &shot.hit);
+    if (shot.hit_error == BREAK_KERNEL_OK && entity_valid(shot.hit.target)) {
+        shot.has_hit = true;
+        BreakKernelDamage damage = {shot.fire.shooter, shot.hit.target,
+                                    shot.fire.weapon_id, shot.fire.damage};
+        shot.hit_error = break_kernel_combat_apply_damage(kernel, &damage, &shot.damage);
+    }
+    *out = shot;
+    return BREAK_KERNEL_OK;
+}

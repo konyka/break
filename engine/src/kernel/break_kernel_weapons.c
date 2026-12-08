@@ -219,6 +219,9 @@ BreakKernelError break_kernel_weapon_fire(BreakKernel *kernel, Entity entity, Br
         return equipped;
     }
     BreakKernelActor *actor = &kernel->actors[slot];
+    if (actor->health <= 0) {
+        return BREAK_KERNEL_REJECTED;
+    }
     if (actor->reloading || actor->magazine == 0 || actor->now_tick < actor->next_fire_tick) {
         return BREAK_KERNEL_REJECTED;
     }
