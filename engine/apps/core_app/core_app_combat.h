@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core_app.h"
+
 #include <ecs/net_entity_map.h>
 #include <kernel/break_kernel_combat.h>
 #include <network/break_combat_session.h>
@@ -24,16 +26,6 @@ typedef struct CoreAppCombatTransport {
     BreakAspectReplication *aspects;
     const BreakOnlineHandle *aspect_objects;
 } CoreAppCombatTransport;
-
-typedef struct CoreAppCombatBinding {
-    BreakKernel *actors;
-    PhysicsWorld *physics;
-    Entity user;
-    Entity chaser;
-    u64 level_generation;
-    Vec3 user_position;
-    Vec3 chaser_position;
-} CoreAppCombatBinding;
 
 typedef struct CoreAppCombatStats {
     BreakCombatSessionStats session;

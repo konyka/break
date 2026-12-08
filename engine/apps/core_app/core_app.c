@@ -22,9 +22,6 @@
 #include <kernel/break_flow.h>
 #include <kernel/break_kernel_internal.h>
 #include <kernel/break_kernel_lua.h>
-#if defined(CORE_APP_NET_TRANSPORT) && CORE_APP_NET_TRANSPORT
-#include "core_app_combat.h"
-#endif
 #include <physics/physics.h>
 #include <physics/physics_sync.h>
 #include <physics/ragdoll.h>

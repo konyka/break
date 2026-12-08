@@ -1,6 +1,7 @@
 #pragma once
 
 #include <core/types.h>
+#include <kernel/break_kernel.h>
 #include <network/break_online_voice.h>
 #include <runtime/runtime_types.h>
 
@@ -11,9 +12,19 @@
 struct BreakRuntimeBus;
 struct BreakRuntimeCoordinator;
 struct BreakRuntimeWorldSession;
+typedef struct PhysicsWorld PhysicsWorld;
 typedef struct CoreAppConfig CoreAppConfig;
 typedef struct CoreApp CoreApp;
-struct CoreAppCombatBinding;
+
+typedef struct CoreAppCombatBinding {
+    BreakKernel *actors;
+    PhysicsWorld *physics;
+    Entity user;
+    Entity chaser;
+    u64 level_generation;
+    Vec3 user_position;
+    Vec3 chaser_position;
+} CoreAppCombatBinding;
 
 typedef enum CoreAppRenderMode {
     CORE_APP_RENDER_RECORD = 0,
