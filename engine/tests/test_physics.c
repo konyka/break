@@ -1869,6 +1869,49 @@ TEST(raycast_filtered_skips_layers)
     physics_world_destroy(pw);
 }
 
+TEST(raycast_filtered_ignore_skips_only_the_live_shooter)
+{
+    PhysicsWorld *pw = physics_world_create(8);
+    PhysicsBodyHandle shooter = physics_body_create(pw, vec3(0,0,0), vec3(0.5f,0.5f,0.5f), 1.0f, false, 0);
+    PhysicsBodyHandle near_body = physics_body_create(pw, vec3(0,0,2), vec3(0.5f,0.5f,0.5f), 1.0f, false, 0);
+    PhysicsBodyHandle far_body = physics_body_create(pw, vec3(0,0,6), vec3(0.5f,0.5f,0.5f), 1.0f, false, 0);
+    physics_body_set_collision_filter(pw, near_body, 4u, ~0u);
+    physics_body_set_collision_filter(pw, far_body, 2u, ~0u);
+
+    PhysicsBodyHandle hit_body = PHYSICS_BODY_HANDLE_INVALID;
+    f32 hit_t = -1.0f;
+    ASSERT_TRUE(physics_raycast_filtered_ignore(pw, vec3(0,0,-4), vec3(0,0,1),
+                                                100.0f, ~0u, shooter, &hit_body, &hit_t));
+    ASSERT_EQ(hit_body.index, near_body.index);
+    ASSERT_TRUE(hit_t > 5.0f && hit_t < 6.0f);
+
+    /* The layer mask still applies after ignoring the shooter. */
+    ASSERT_TRUE(physics_raycast_filtered_ignore(pw, vec3(0,0,-4), vec3(0,0,1),
+                                                100.0f, 2u, shooter, &hit_body, &hit_t));
+    ASSERT_EQ(hit_body.index, far_body.index);
+    ASSERT_FALSE(physics_raycast_filtered_ignore(pw, vec3(0,0,-4), vec3(0,0,1),
+                                                 100.0f, 0u, shooter, &hit_body, &hit_t));
+
+    /* A stale ignore handle must not exclude a later occupant of the slot. */
+    physics_body_park(pw, shooter);
+    PhysicsBodyHandle tombstone = {shooter.index, pw->bodies[shooter.index].generation};
+    PhysicsBodyHandle replacement = physics_body_revive(pw, tombstone, 1.0f, false, 0u);
+    ASSERT_TRUE(physics_body_handle_is_valid(replacement));
+    ASSERT_EQ(replacement.index, shooter.index);
+    ASSERT_NEQ(replacement.generation, shooter.generation);
+    pw->bodies[replacement.index].position = vec3(0,0,0);
+    pw->bvh_dirty = true;
+    ASSERT_TRUE(physics_raycast_filtered_ignore(pw, vec3(0,0,-4), vec3(0,0,1),
+                                                100.0f, ~0u, shooter, &hit_body, &hit_t));
+    ASSERT_EQ(hit_body.index, replacement.index);
+
+    /* The existing entry point retains its no-ignore behaviour. */
+    ASSERT_TRUE(physics_raycast_filtered(pw, vec3(0,0,-4), vec3(0,0,1),
+                                         100.0f, ~0u, &hit_body, &hit_t));
+    ASSERT_EQ(hit_body.index, replacement.index);
+    physics_world_destroy(pw);
+}
+
 /* The filter is part of the replay state: a restore that dropped it would
  * make a deterministic replay collide differently. */
 TEST(collision_filter_round_trips_through_snapshot)
@@ -1991,5 +2034,6 @@ TEST_MAIN_BEGIN()
     RUN_TEST(collision_filter_change_on_support_wakes_the_resting_body);
     RUN_TEST(collision_filter_survives_revive);
     RUN_TEST(raycast_filtered_skips_layers);
+    RUN_TEST(raycast_filtered_ignore_skips_only_the_live_shooter);
     RUN_TEST(collision_filter_round_trips_through_snapshot);
 TEST_MAIN_END()

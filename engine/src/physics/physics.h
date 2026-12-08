@@ -213,6 +213,11 @@ u32           physics_body_collision_mask(const PhysicsWorld *pw, PhysicsBodyHan
 bool          physics_raycast_filtered(const PhysicsWorld *pw, Vec3 origin, Vec3 dir,
                                        f32 max_dist, u32 mask, PhysicsBodyHandle *out_body,
                                        f32 *out_t);
+/* Same filtered query, additionally excluding the live generation of ignore. */
+bool          physics_raycast_filtered_ignore(const PhysicsWorld *pw, Vec3 origin, Vec3 dir,
+                                              f32 max_dist, u32 mask,
+                                              PhysicsBodyHandle ignore,
+                                              PhysicsBodyHandle *out_body, f32 *out_t);
 void          physics_body_apply_impulse(PhysicsWorld *pw, PhysicsBodyHandle body, Vec3 impulse);
 void          physics_body_wake(PhysicsWorld *pw, PhysicsBodyHandle body);
 void          physics_push_body(PhysicsWorld *pw, PhysicsBodyHandle body, Vec3 normal, f32 depth);

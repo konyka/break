@@ -108,4 +108,6 @@ ctest --test-dir build-application-tsan \
 
 `break_kernel_combat_fire()` 先校验射线并调用既有武器开火入口，再经 `BreakKernelCombatHitProvider` 解析命中。命中才进入伤害事务；未命中不扣目标生命；提供者失败由 `hit_error` 报告，同时保留已经提交的开火、弹药和序号，避免把已发生的射击伪装成未发生。死亡 Actor 的 `break_kernel_weapon_fire()` 返回 `REJECTED`，不消耗弹药。
 
-本机 `test_break_kernel_combat` 为 **11/11**，`test_break_kernel_weapons` 为 **17/17**。这些是库级行为，不代表生产 `core_app`、真实物理命中、网络复制或客户端表现已经完成；这些接线由后续任务交付。
+本机 `test_break_kernel_combat` 为 **11/11**，`test_break_kernel_weapons` 为 **17/17**。这些是库级行为，不代表生产 `core_app`、网络复制或客户端表现已经完成；这些接线由后续任务交付。
+
+随后交付的 `CoreAppCombatScene` 已把当前 tick 的真实物理 raycast 与较早 tick 的历史包围盒查询接到同一命中回调。`physics_raycast_filtered_ignore()` 负责按当前句柄排除射手，layer/mask 规则不变。当前 tick 命中真实 body，历史命中使用持久 id；未来和过老 view tick 拒绝。该项仍只是可复用适配器，不是生产关卡已接线。

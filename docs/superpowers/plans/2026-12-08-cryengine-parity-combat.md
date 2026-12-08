@@ -371,7 +371,7 @@ git commit -m "kernel: resolve authoritative hits after accepted weapon fire"
 - Consumes: Task 2 的 `BreakKernelCombatHitProvider`；既有 `BreakLagComp`、`PhysicsWorld`、`BreakNetEntityMap`。
 - Produces: `physics_raycast_filtered_ignore()` 和 `CoreAppCombatScene`，供 Task 6 绑定生产关卡。
 
-- [ ] **Step 1: 先写 ignore-handle 的物理 RED**
+- [x] **Step 1: 先写 ignore-handle 的物理 RED**
 
 新增公开签名：
 
@@ -384,7 +384,7 @@ bool physics_raycast_filtered_ignore(const PhysicsWorld *pw, Vec3 origin, Vec3 d
 
 测试场景在同一射线上依次放射手、近目标和远目标；要求忽略射手后命中近目标，layer/mask 仍能排除近目标，旧 ignore generation 不错误排除复用槽。现有 `physics_raycast_filtered()` 必须保持旧行为。
 
-- [ ] **Step 2: 实现单个物理扩展**
+- [x] **Step 2: 实现单个物理扩展**
 
 `PhysicsRayFilter` 增加 `PhysicsBodyHandle ignore`。接受器在对象槽等于 ignore.index 且当前 generation 等于 ignore.generation 时排除；旧 `physics_raycast_filtered()` 用 `PHYSICS_BODY_HANDLE_INVALID` 调用新入口。原 mask、有限值、BVH 和返回语义不变。
 
@@ -397,7 +397,7 @@ ctest --test-dir build-baseline --output-on-failure -R '^test_physics$'
 
 Expected: 新用例在旧实现上不忽略射手而失败，实现后全套通过。
 
-- [ ] **Step 3: 写生产场景适配 RED**
+- [x] **Step 3: 写生产场景适配 RED**
 
 `CoreAppCombatScene` 持有借用 `PhysicsWorld`、创建时分配的 `BreakLagComp`、固定两项的 `Entity`/body/persistent-id 映射和当前 tick。接口为：
 
@@ -420,7 +420,7 @@ BreakKernelError core_app_combat_scene_raycast(void *user, Entity shooter,
 
 RED 场景：射手与目标各有一个真实 capsule；当前 tick 命中经真实 BVH raycast；目标移动后旧 view tick 经 `BreakLagComp` 命中旧位置；未来 tick/过老 tick 返回 `REJECTED`；射手不能命中自己；未绑定 body、空场景和容量错误不改变输出。
 
-- [ ] **Step 4: 实现适配并验证**
+- [x] **Step 4: 实现适配并验证**
 
 当前 tick 用 `physics_raycast_filtered_ignore()`，把 body 映射回 Entity；早于当前 tick 用持久 id 调用 `break_lag_comp_raycast()`，再经绑定映射回 Entity。每次 record 对全部已绑定实体写入其真实 box；失败不推进当前 tick。scene 不拥有物理 body 或 Actor，destroy 只释放自己的历史和映射。
 

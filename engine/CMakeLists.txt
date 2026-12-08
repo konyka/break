@@ -5766,6 +5766,24 @@ endif()
         set_tests_properties(test_break_flow_${flow_test} PROPERTIES LABELS "headless;break_flow")
     endforeach()
 
+    add_executable(test_core_app_combat tests/test_core_app_combat.c
+        apps/core_app/core_app_combat.c
+        src/network/break_lag_compensation.c
+        src/physics/physics.c src/physics/bvh.c src/math/math.c src/core/log.c)
+    target_include_directories(test_core_app_combat PRIVATE
+        ${TEST_INCLUDE_DIRS} ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
+    if(ENGINE_PLATFORM STREQUAL "linux")
+        target_compile_definitions(test_core_app_combat PRIVATE
+            ENGINE_PLATFORM_LINUX=1 _POSIX_C_SOURCE=199309L)
+        target_link_libraries(test_core_app_combat PRIVATE pthread m)
+    elseif(ENGINE_PLATFORM STREQUAL "windows")
+        target_compile_definitions(test_core_app_combat PRIVATE ENGINE_PLATFORM_WINDOWS=1)
+        target_link_libraries(test_core_app_combat PRIVATE kernel32)
+    endif()
+    add_test(NAME test_core_app_combat COMMAND test_core_app_combat)
+    set_tests_properties(test_core_app_combat PROPERTIES
+        LABELS "headless;core_app;combat" TIMEOUT 30)
+
     add_test(NAME test_break_kernel_target_contract
         COMMAND ${CMAKE_COMMAND}
             -DENGINE_CMAKE=${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt

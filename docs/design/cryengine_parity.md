@@ -38,4 +38,12 @@ RED/GREEN 证据：缺少公共头时编译失败；失败桩下普通生命查�
 
 新增 `break_kernel_combat_fire()` 及窄命中回调后，`test_break_kernel_combat` 为 **11/11**，`test_break_kernel_weapons` 为 **17/17**。覆盖真实扣弹、命中扣血、未命中、提供者失败保留已提交开火、非法输入原子性和非 owner 拒绝。死亡门控在实现前单独失败，实现后通过。
 
-当前仍无生产网络/物理接线，本结果不关闭真实战斗回路缺口。
+当前仍无生产网络接线，本结果不关闭真实战斗回路缺口。
+
+## 2026-12-08 实测：当前物理与回溯命中
+
+新增 `physics_raycast_filtered_ignore()`，按 body slot 与当前 generation 忽略射手，不改变旧 filtered raycast 的掩码语义。`CoreAppCombatScene` 将当前 tick 的真实 BVH 命中和较早 tick 的 `BreakLagComp` 命中映射到 Actor/持久 id，并校验未来、过老、失效和非法查询。
+
+实际结果：`test_physics` **92/92**、`test_core_app_combat` **4/4**、`test_break_lag_compensation` **10/10**，联合 CTest **3/3**。删除射手过滤使物理用例判红；强制旧 view tick 走当前物理使回溯用例判红。恢复后联合测试通过。
+
+这是库级真实几何与历史证据，不是生产 `core_app` 接线、公网延迟或实体跨机验收。
