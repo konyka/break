@@ -2341,6 +2341,8 @@ u64 physics_state_hash(const PhysicsWorld *pw) {
         hash = physics_hash_bytes(hash, &b->orientation, sizeof(b->orientation));
         hash = physics_hash_bytes(hash, &b->angular_velocity, sizeof(b->angular_velocity));
         hash = physics_hash_bytes(hash, &sleeping, sizeof(sleeping));
+        hash = physics_hash_bytes(hash, &b->collision_layer, sizeof(b->collision_layer));
+        hash = physics_hash_bytes(hash, &b->collision_mask, sizeof(b->collision_mask));
     }
     return hash;
 }

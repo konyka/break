@@ -102,6 +102,20 @@ static bool parse_level(const char *text, usize length, i32 *out) {
     return true;
 }
 
+/* break_cvar's name rule (cvar_name_valid), used only to tell a malformed
+ * member name apart from a bad value in the error text. */
+static bool member_name_well_formed(const char *name) {
+    char c = name[0];
+    if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_')) return false;
+    for (const char *at = name + 1; *at; at++) {
+        c = *at;
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+              c == '_' || c == '.' || c == '-'))
+            return false;
+    }
+    return true;
+}
+
 static BreakCVarStatus parse_group(const BreakCVarRegistry *cvars, const char *name,
                                    const char *text, usize size, CVarGroup *group,
                                    i32 *out_initial, char *error, usize capacity) {
@@ -213,6 +227,10 @@ static BreakCVarStatus parse_group(const BreakCVarRegistry *cvars, const char *n
         if (check == BREAK_CVAR_FAILED) {
             set_error(error, capacity, "line %u: unknown cvar %s", line_number, member_name);
             return BREAK_CVAR_FAILED;
+        }
+        if (check != BREAK_CVAR_OK && !member_name_well_formed(member_name)) {
+            set_error(error, capacity, "line %u: bad cvar name %s", line_number, member_name);
+            return BREAK_CVAR_INVALID;
         }
         if (check != BREAK_CVAR_OK) {
             set_error(error, capacity, "line %u: bad value for %s", line_number, member_name);

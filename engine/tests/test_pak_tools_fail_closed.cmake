@@ -188,8 +188,20 @@ if(DEFINED PACKER_FAULT AND DEFINED VERIFY_FAULT)
     endif()
     assert_pack_refused("input changed during packing" "${WORK}/change.pak"
                         "input changed during packing: ${WORK}/src/a.txt")
+
+    # The input grows after its size was scanned: packing only the scanned
+    # prefix would silently drop the new tail, so the run must be refused.
+    file(WRITE "${WORK}/src/grow.txt" "grow")
+    file(WRITE "${WORK}/grow.pak" "OLD")
+    run_tool(${CMAKE_COMMAND} -E env "PAK_TOOL_FAULT_GROW_PATH=${WORK}/src/grow.txt"
+             "${PACKER_FAULT}" "${WORK}/grow.pak" "${WORK}/src/grow.txt")
+    if(NOT err MATCHES "PAK_TOOL_FAULT_INJECTED grow")
+        message(FATAL_ERROR "packer input-growth fault was not injected: ${err}")
+    endif()
+    assert_pack_refused("input grew during packing" "${WORK}/grow.pak" "grew since it was scanned")
+    file(REMOVE "${WORK}/src/grow.txt")
 else()
-    message(STATUS "readdir, size-query and input-change fault injection: NOT RUN (no fault shim)")
+    message(STATUS "readdir, size-query, input-change and input-growth fault injection: NOT RUN (no fault shim)")
 endif()
 
 # u32 limits, using sparse files so no payload is ever written: a single file

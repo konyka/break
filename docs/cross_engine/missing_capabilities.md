@@ -179,7 +179,7 @@
   - 测试 `test_physics*`、`test_ragdoll`、`test_vehicle`、`test_character`、`test_rope`、`test_cloth`、`test_soft_body`、`test_destructible`、`test_core_app_lifecycle_vehicle`、`test_core_app_lifecycle_ragdoll`。
 - **仍缺：**
   - 绳索、布料、软体、破坏在 `main.c` 与 `apps/` 中没有调用，只有测试。
-  - 碰撞过滤：已交付 layer/mask（`physics_body_set_collision_filter`，双向判定 `(a->layer & b->mask) && (b->layer & a->mask)`，默认 layer 1 / mask ~0 与旧行为一致；判定在窄相之前，被过滤的碰撞对不花窄相开销；`physics_raycast_filtered` 按同一位掩码过滤射线命中；CCD 的静态与动态两遍扫掠也按同一规则跳过被过滤的物体；修改某物体的 layer/mask 会唤醒该物体和所有动态物体；layer 为 0 的物体不被任何带过滤的射线或扫掠命中；角色控制器的胶囊按 `CharacterController.collision_layer/mask` 走同一规则；`physics_sweep_test_filtered` 提供带掩码的扫掠；layer/mask 随快照与 revive 保留）。`physics_state_hash` 不包含 layer/mask，车辆的扫掠仍是不过滤的版本。*group* 由“一位 + 排除该位的掩码”表达，没有单独的 group API。
+  - 碰撞过滤：已交付 layer/mask（`physics_body_set_collision_filter`，双向判定 `(a->layer & b->mask) && (b->layer & a->mask)`，默认 layer 1 / mask ~0 与旧行为一致；判定在窄相之前，被过滤的碰撞对不花窄相开销；`physics_raycast_filtered` 按同一位掩码过滤射线命中；CCD 的静态与动态两遍扫掠也按同一规则跳过被过滤的物体；修改某物体的 layer/mask 会唤醒该物体和所有动态物体；layer 为 0 的物体不被任何带过滤的射线或扫掠命中；角色控制器的胶囊按 `CharacterController.collision_layer/mask` 走同一规则；`physics_sweep_test_filtered` 提供带掩码的扫掠；layer/mask 随快照与 revive 保留，并计入 `physics_state_hash`）。车辆的扫掠仍是不过滤的版本。*group* 由“一位 + 排除该位的掩码”表达，没有单独的 group API。
   - 射线轮不模拟轮胎几何或 Pacejka；布娃娃最多 32 骨、没有自碰撞过滤组（`physics_extended.md:133`）。
   - 约束求解不并行；演示世界容量 256，达不到并行积分阈值（`physics_extended.md:215`）。
   - 客户端物理预测与校正：`core_app` 只在服务端编码修正（`physics_sync_encode_correction`），没有生产代码调用 `physics_sync_apply_received`。
@@ -206,7 +206,7 @@
   - 编辑器：场景、shader、图片/纹理、场景纹理热重载。
   - VFS 挂载管理（2026-12-06，CrySystem 补齐子项目 5，设计 `docs/superpowers/specs/2026-12-06-vfs-mounts-design.md`）：`vfs_mount_dir_priority`/`vfs_mount_pak_priority` 返回可卸载的 `VFSMountId`，查找顺序为优先级高者先、同优先级后挂载者先；`vfs_unmount` 释放 PAK 资源并压缩挂载表，旧 id 失效。`core_app` 换关卡根目录改用 `vfs_unmount`，不再直接改 `mount_count`（源码契约 `test_core_app_vfs_contract`）。
   - PAK v2：每条目 CRC-32（IEEE），`vfs_open` 读取时校验，不符返回 NULL 并计入 `vfs_crc_failures`；v1 仍可挂载读取（无校验）。`packer` 与 `vfs_pak_write` 写 v2，`verify_pak --self` 不需要源目录即可校验一个 pak，编辑器资源浏览器列出 pak 时显示格式版本与校验失败数。CRC-32 只用于发现损坏，不是安全校验；防篡改由 `break_update` 的签名 manifest 负责。
-  - 工具：`packer`/`verify_pak` 对打不开的目录、列举失败、无法分类的条目与大小查询失败都直接报错中止（fail-closed），4GiB 上限有动态测试（`docs/testing/resource_tools_pal.md`）。
+  - 工具：`packer`/`verify_pak` 对打不开的目录、列举失败、无法分类的条目、大小查询失败，以及输入在扫描大小之后变短、变长或内容改变都直接报错中止（fail-closed），4GiB 上限有动态测试（`docs/testing/resource_tools_pal.md`）。
   - 测试 `test_vfs`、`test_crc32`、`test_async_loader`、`test_hotreload`、`test_asset_graph`、`test_scene_manifest_graph`、`test_runtime_reload_deps`、`test_editor_scene_deps`、`test_packer_roundtrip`、`test_pak_tools_fail_closed`、`test_core_app_vfs_contract`。
 - **仍缺：**
   - 完整导入器、派生数据缓存（DDC）、cook/package 流水线（`runtime_asset_streaming.md:316`）。

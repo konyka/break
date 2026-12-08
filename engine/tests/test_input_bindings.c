@@ -246,6 +246,26 @@ TEST(single_character_code_only_applies_to_keys)
     ASSERT_TRUE(parse_fails("version 1\nforward pad_axis x 0 1\n", &reason));
 }
 
+/* "key W" would bind code 87, which no platform layer ever reports (letters
+ * arrive lowercase), and a NUL would silently cut a line short. Both are
+ * errors with their own reason. */
+TEST(uppercase_letters_and_nul_bytes_are_rejected)
+{
+    const char *reason = NULL;
+    ASSERT_TRUE(parse_fails("version 1\nforward key W 0 1\n", &reason));
+    ASSERT_STR_EQ(reason, "bad key/button code");
+    InputBindings bindings;
+    ASSERT_TRUE(parse_ok("version 1\nforward key 87 0 1\n", &bindings));
+    ASSERT_EQ(bindings.actions[0].bindings[0].binding.code, 87);
+
+    static const char k_nul[] = "version 1\nforward key w 0 1\0junk\njump key 32 0 1\n";
+    const char *err = NULL;
+    u32 line = 0u;
+    ASSERT_FALSE(input_bindings_parse(k_nul, sizeof(k_nul) - 1u, &bindings, &err, &line));
+    ASSERT_STR_EQ(err, "NUL byte in line");
+    ASSERT_EQ(line, 2u);
+}
+
 /* Every code/pad the parser accepts must also pass break_kernel_bind_actions,
  * and the first value past each kernel limit must be a parse error, so a file
  * that loads cannot fail later when core_app binds it. */
@@ -302,4 +322,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(load_file_reads_and_reports_a_missing_path);
     RUN_TEST(single_character_code_only_applies_to_keys);
     RUN_TEST(parse_limits_match_the_kernel_binder);
+    RUN_TEST(uppercase_letters_and_nul_bytes_are_rejected);
 TEST_MAIN_END()

@@ -7,7 +7,9 @@
  * reports the first step whose hash differs. The caller owns all storage.
  *
  * Encoded layout, little-endian:
- *   header  : "PRPL" magic (u32 0x4c505250), version u32 = 1, count u32
+ *   header  : "PRPL" magic (u32 0x4c505250), version u32 = 2, count u32
+ *             (version 2: hash_after also covers collision layer/mask;
+ *             version 1 recordings are rejected)
  *   record  : op u32, body index u32, body generation u32, 3 x f32 bits,
  *             hash_after u64 (STEP only; 0 for IMPULSE)          = 32 bytes */
 

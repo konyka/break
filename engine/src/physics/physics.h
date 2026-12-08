@@ -301,8 +301,9 @@ bool          physics_raycast(const PhysicsWorld *pw, Vec3 origin, Vec3 dir, f32
 usize         physics_snapshot_size(const PhysicsWorld *pw);
 bool          physics_snapshot_save(PhysicsWorld *pw, void *buffer, usize capacity, usize *out_size);
 bool          physics_snapshot_restore(PhysicsWorld *pw, const void *buffer, usize size);
-/* FNV-1a over each body's position, velocity, orientation, angular velocity
- * and sleep state. Equal states give equal hashes. */
+/* FNV-1a over each body's position, velocity, orientation, angular velocity,
+ * sleep state and collision layer/mask (a filter mismatch between peers would
+ * otherwise only show once positions drift). Equal states give equal hashes. */
 u64           physics_state_hash(const PhysicsWorld *pw);
 
 bool          physics_collide(const RigidBody *a, const RigidBody *b, Contact *out);

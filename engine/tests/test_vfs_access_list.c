@@ -1,3 +1,7 @@
+#if !defined(_WIN32)
+#define _DEFAULT_SOURCE
+#endif
+
 #include "test_framework.h"
 
 #include <asset/vfs.h>
@@ -108,6 +112,38 @@ TEST(write_produces_the_manifest_and_is_atomic) {
     vfs_access_list_destroy(list);
 }
 
+#if !defined(_WIN32)
+/* A failed rewrite of the same path leaves the previous manifest intact:
+ * the directory turns read-only so the atomic writer cannot create its tmp. */
+TEST(failed_rewrite_keeps_the_previous_manifest) {
+    char dir[256];
+    char path[300];
+    char *text;
+    int written;
+    VFSAccessList *list;
+    if (geteuid() == 0) return;
+    list = vfs_access_list_create();
+    ASSERT_TRUE(list != NULL);
+    test_tmp(dir, sizeof(dir), "vfs_access_ro");
+    (void)TEST_MKDIR(dir);
+    (void)snprintf(path, sizeof(path), "%s/out.txt", dir);
+    vfs_access_list_record("level.bscn", VFS_ACCESS_DIR, 120u, list);
+    ASSERT_TRUE(vfs_access_list_write(list, path));
+    vfs_access_list_record("lua/init.lua", VFS_ACCESS_PAK, 8u, list);
+    ASSERT_EQ(chmod(dir, 0555), 0);
+    written = vfs_access_list_write(list, path);
+    (void)chmod(dir, 0755);
+    ASSERT_TRUE(!written);
+    text = read_text(path);
+    ASSERT_TRUE(text != NULL);
+    ASSERT_STR_EQ(text, "break-vfs-access 1\n1 120 dir level.bscn\n");
+    free(text);
+    remove(path);
+    (void)TEST_RMDIR(dir);
+    vfs_access_list_destroy(list);
+}
+#endif
+
 typedef struct OpenWorker {
     VFS *vfs;
     u32 opens;
@@ -166,5 +202,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(records_distinct_paths_in_first_open_order);
     RUN_TEST(capacity_and_long_paths_count_as_dropped);
     RUN_TEST(write_produces_the_manifest_and_is_atomic);
+#if !defined(_WIN32)
+    RUN_TEST(failed_rewrite_keeps_the_previous_manifest);
+#endif
     RUN_TEST(concurrent_opens_through_a_vfs_are_all_counted);
 TEST_MAIN_END()

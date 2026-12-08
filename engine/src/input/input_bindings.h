@@ -21,8 +21,9 @@
  * bytes and must not contain '#' or bytes <= 0x20 (the kernel's name rule).
  * Blank lines and "#" comments are ignored; any line over 255 bytes, a comment
  * included, rejects the file. The first non-comment line must be "version 1".
- * Mouse buttons use their key slots (INPUT_MOUSE_LEFT == 300), and letters are
- * lowercase, as the platform layers report them. core_app additionally
+ * Mouse buttons use their key slots (INPUT_MOUSE_LEFT == 300). Letters must be
+ * lowercase, as the platform layers report them: "key W" is an error. A NUL
+ * byte anywhere in a line is an error. core_app additionally
  * rejects an action name it does not know.
  *
  * Parsing is all-or-nothing: a file with any bad line is rejected and the

@@ -15997,3 +15997,29 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
   - 绑定文件中大写字母（`key W`）被接受但永远不会触发；行内 NUL 之后的内容被忽略。
   - cvar group 成员名非法时报 "bad value"；`test_vfs_access_list` 原子性用例未在同一路径验证；packer 检测不到打包期间输入变长。
   - CI 的 `ilammy/msvc-dev-cmd@v1` 仍是 node20，上游最新 v1.13.0 也是 node20，没有可升级的版本。
+
+## 碰撞过滤哈希、输入绑定大写/NUL、cvar 成员名报错与 packer 输入变长（2026-12-08）
+
+- **同步**：远端无新提交（`853afc22` 已是 `origin/master`），上一提交的 CI、windows-d3d12、proton-d3d12 均为 success。本提交处理上一节列出的已知未修项。
+- **物理**：`physics_state_hash` 对每个物体追加哈希 `collision_layer` 与 `collision_mask`。两端过滤配置不一致时，哈希立刻不同，不必等到位置分叉。`test_physics` 的 `physics_state_hash_tracks_motion` 增加断言：只改 layer 或只改 mask 都必须改变哈希。
+  - 哈希定义变了，`test_physics_replay` 三个跨架构金标准场景（共 8 个固定值）在本机 arm64 上重新生成。新增的两个字段是固定的 u32，与浮点运算无关，所以不影响跨架构一致性；x86-64 以 CI 结果为准。
+  - 物理录像（`physics_replay`）每条 step 记录保存当时的哈希，旧录像在新哈希下会误报分歧。因此格式版本由 1 升到 2，版本 1 的录像在解码时被拒绝，`replay_round_trip_reproduces_the_recorded_run` 增加对应断言。网络同步报告只在同一版本的两端之间实时比较，不持久化，格式不变。
+- **输入绑定**（`engine/src/input/input_bindings.c`）：
+  - `key W` 这类单个大写字母原本被接受，但平台按小写字母报告按键，所以永远不会触发。现在以 "bad key/button code" 拒绝。
+  - 行内出现 NUL 字节时，原本 NUL 之后的内容被静默忽略。现在报 "NUL byte in line"。
+  - 新测试 `uppercase_letters_and_nul_bytes_are_rejected`；头文件的格式说明已同步。
+- **cvar group**（`engine/src/system/break_cvar_group.c`）：成员名不合法（例如含空格或以数字开头）时，原本报 "bad value"。新增 `member_name_well_formed`，规则与 `break_cvar.c` 的 `cvar_name_valid` 相同，这种情况改报 `line N: bad cvar name <name>`。`test_break_cvar_group` 的错误表增加 "view grid" 与 "9view"。
+- **vfs 访问清单**：新增 `failed_rewrite_keeps_the_previous_manifest`（仅非 root 的 POSIX）。它先成功写出清单，再把所在目录设为 0555，让第二次写同一路径失败，然后断言文件仍是第一次的内容。原来的 `write_produces_the_manifest_and_is_atomic` 只在另一个路径上制造失败。
+- **packer**（`engine/tools/packer.c`）：`stream_file_data` 只读扫描时记录的字节数，输入在扫描之后变长时会把旧长度的前缀打进包里，CRC 也一致，所以不会被发现。现在读完记录的字节后再试读一个字节，读到就报 `'<path>' grew since it was scanned` 并中止，旧目标不变。Windows mmap 路径用 `GetFileSizeEx` 做同样的检查。空文件原本直接跳过，现在也检查。`pak_tool_fault_shim.c` 新增 `PAK_TOOL_FAULT_GROW_PATH`：在输入第一次 `fopen` 之前向它追加一个字节。`test_pak_tools_fail_closed` 增加“打包期间输入变长”用例。
+- **变异验证**：
+  - 删除哈希中的 mask、取消大写字母拒绝、取消 NUL 检查、取消成员名检查，对应测试都判红。
+  - 在 `vfs_access_list_write` 的原子写入之前先截断目标文件，新用例判红。
+  - shim 只在 Linux GNU/Clang 下通过 `--wrap` 链接，本机无法直接运行。因此在 macOS 上用 `-Dfopen=` 宏把同样的增长注入接到 packer：改动前的 packer 成功打包（退出码 0），改动后拒绝且旧输出保持 `OLD`；空文件变长同样被拒绝。CMake 用例本身以 Linux CI 结果为准。
+- **MSVC**：改动过的 10 个 C 文件（含 `physics_replay.c` 与 `test_physics_replay.c`）展开后，在 Compiler Explorer MSVC x64 v19.latest `/W4 /WX` 下均为 0 警告。本机 `-Wshadow-all -Wconditional-uninitialized` 对新代码无告警；`math.h:264` 与 `physics.c:1093` 的 conditional-uninitialized 告警是既有的，不在本次改动范围内。
+- **macOS 本机验证**：Metal **518/518**，MoltenVK **523/523**。第一次全量运行时两套都只有 `test_physics_replay` 失败（金标准哈希未更新），更新金标准并升级录像版本后全部通过。
+- **已知但未修**：
+  - 车辆的悬挂与下车检测扫掠不过滤。
+  - 被过滤的碰撞对仍参与并行求解的岛划分，只影响并行度。
+  - CI 的 `ilammy/msvc-dev-cmd@v1` 仍是 node20，上游没有更新的版本。
+
+本提交自身的远端工作流结果不在此预写。
