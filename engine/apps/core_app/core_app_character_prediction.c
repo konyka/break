@@ -156,19 +156,19 @@ bool core_app_character_prediction_step_tick(void *user, u64 tick,
         az < -CORE_APP_PREDICTION_MAX_ACCEL || az > CORE_APP_PREDICTION_MAX_ACCEL) {
         return false;
     }
-    if (tick != 1u) {
+    if (physics_replay_context_history_select(context->history, context->level_generation,
+                                              tick, &view) != PHYSICS_REPLAY_CONTEXT_OK) {
+        return false;
+    }
+    if (next.collision_context_fingerprint != view.header.content_fingerprint) {
         PhysicsReplayContextView previous;
-        if (physics_replay_context_history_select(context->history, context->level_generation,
+        if (tick == 1u ||
+            physics_replay_context_history_select(context->history, context->level_generation,
                                                   tick - 1u, &previous) !=
                 PHYSICS_REPLAY_CONTEXT_OK ||
             next.collision_context_fingerprint != previous.header.content_fingerprint) {
             return false;
         }
-    }
-    if (physics_replay_context_history_select(context->history, context->level_generation,
-                                              tick, &view) != PHYSICS_REPLAY_CONTEXT_OK ||
-        (tick == 1u && next.collision_context_fingerprint != view.header.content_fingerprint)) {
-        return false;
     }
     if (physics_replay_context_world_reset(context->world, context->level_generation) !=
             PHYSICS_REPLAY_CONTEXT_OK ||

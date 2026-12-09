@@ -5,6 +5,8 @@
 #include "core_app_network.h"
 #include "core_app_simulation.h"
 
+#include <network/break_prediction.h>
+
 #include <string.h>
 
 static void reference_u32(u8 *out, usize offset, u32 value) {
@@ -365,10 +367,84 @@ TEST(character_step_rejects_wrong_context_and_input_without_output) {
     physics_world_destroy(authoritative);
 }
 
+TEST(character_replay_accepts_post_step_authoritative_fingerprint) {
+    PhysicsWorld *authoritative = physics_world_create(2u);
+    PhysicsReplayContextHistory *history = physics_replay_context_history_create(4u);
+    PhysicsReplayContextWorld *replay_world = physics_replay_context_world_create(2u);
+    ASSERT_NOT_NULL(authoritative);
+    ASSERT_NOT_NULL(history);
+    ASSERT_NOT_NULL(replay_world);
+    ASSERT_TRUE(physics_body_handle_is_valid(physics_body_create(
+        authoritative, vec3(0,-1,0), vec3(16,1,16), 0.0f, true, 0u)));
+    PhysicsBodyHandle wall = physics_body_create(
+        authoritative, vec3(0,0.5f,1), vec3(1,1,0.25f), 0.0f, true, 0u);
+    ASSERT_TRUE(physics_body_handle_is_valid(wall));
+    u64 initial_fingerprint = 0u;
+    ASSERT_TRUE(physics_replay_context_fingerprint(authoritative, &initial_fingerprint));
+    ASSERT_EQ(append_context(history, authoritative, 3u, 1u, 1u),
+              PHYSICS_REPLAY_CONTEXT_OK);
+    CharacterController initial_character = character_create(vec3(0,0.5f,0), 0.4f, 2.0f);
+    BreakKernelMoveInput move;
+    BreakKernelMoveOutput move_output;
+    memset(&move, 0, sizeof(move));
+    move.forward = 1.0f;
+    ASSERT_EQ(break_kernel_move_wish(&move, &move_output), BREAK_KERNEL_OK);
+    CharacterController expected = initial_character;
+    character_update(&expected, authoritative, CORE_APP_FIXED_DT, move_output.wish, false);
+
+    CoreAppCharacterPredictionState initial = {initial_character, initial_fingerprint};
+    u8 initial_encoded[CORE_APP_CHARACTER_PREDICTION_STATE_BYTES];
+    ASSERT_TRUE(core_app_character_prediction_encode(&initial, initial_encoded,
+                                                     sizeof(initial_encoded)));
+    CoreAppCharacterPredictionStepContext context = {history, replay_world, 3u};
+    BreakPredictionConfig config;
+    memset(&config, 0, sizeof(config));
+    config.state_size = CORE_APP_CHARACTER_PREDICTION_STATE_BYTES;
+    config.input_size = CORE_APP_PREDICTION_INPUT_BYTES;
+    config.capacity = 8u;
+    config.step_tick = core_app_character_prediction_step_tick;
+    config.user = &context;
+    config.initial_tick = 0u;
+    config.initial_state = initial_encoded;
+    BreakPrediction *prediction = NULL;
+    ASSERT_EQ(break_prediction_create(&config, &prediction), BREAK_PREDICTION_OK);
+    u8 input[CORE_APP_PREDICTION_INPUT_BYTES] = {0};
+    input[4] = 8u;
+    ASSERT_EQ(break_prediction_apply_input(prediction, 1u, input), BREAK_PREDICTION_OK);
+    CharacterController first = expected;
+    physics_body_park(authoritative, wall);
+    u64 changed_fingerprint = 0u;
+    ASSERT_TRUE(physics_replay_context_fingerprint(authoritative, &changed_fingerprint));
+    ASSERT_EQ(append_context(history, authoritative, 3u, 2u, 2u),
+              PHYSICS_REPLAY_CONTEXT_OK);
+    character_update(&expected, authoritative, CORE_APP_FIXED_DT, move_output.wish, false);
+    ASSERT_EQ(break_prediction_apply_input(prediction, 2u, input), BREAK_PREDICTION_OK);
+    CoreAppCharacterPredictionState snapshot = {first, changed_fingerprint};
+    u8 snapshot_encoded[CORE_APP_CHARACTER_PREDICTION_STATE_BYTES];
+    ASSERT_TRUE(core_app_character_prediction_encode(&snapshot, snapshot_encoded,
+                                                     sizeof(snapshot_encoded)));
+    BreakPredictionReconcile report;
+    ASSERT_EQ(break_prediction_reconcile(prediction, 1u, snapshot_encoded, &report),
+              BREAK_PREDICTION_OK);
+    ASSERT_TRUE(report.mispredicted);
+    ASSERT_EQ(report.replayed, 1u);
+    CoreAppCharacterPredictionState actual;
+    ASSERT_TRUE(core_app_character_prediction_decode(
+        break_prediction_predicted_state(prediction), CORE_APP_CHARACTER_PREDICTION_STATE_BYTES,
+        &actual));
+    ASSERT_EQ(actual.collision_context_fingerprint, changed_fingerprint);
+    assert_character_equal(&actual.character, &expected);
+    break_prediction_destroy(prediction);
+    physics_replay_context_world_destroy(replay_world);
+    physics_replay_context_history_destroy(history);
+    physics_world_destroy(authoritative);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(character_state_matches_independent_76_byte_golden);
     RUN_TEST(character_state_rejects_truncation_trailing_and_malformed_fields);
     RUN_TEST(character_state_encode_failures_preserve_caller_bytes);
     RUN_TEST(character_step_uses_the_context_of_the_actual_input_tick);
     RUN_TEST(character_step_rejects_wrong_context_and_input_without_output);
+    RUN_TEST(character_replay_accepts_post_step_authoritative_fingerprint);
 TEST_MAIN_END()

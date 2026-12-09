@@ -643,7 +643,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 -L fuzz
 
 在现有 `build-combat-asan` 重建新 codec/角色/通用 prediction/session/transport、真实 core_app 与客户端，运行全部新旧 focused 和真实场景，设置 `ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1`。在 `build-combat-tsan` 运行纯库/预测/历史/session/transport 集；真实 Lua/core_app 进程不写成 TSan 通过。记录实际数量，不预填 PASS。
 
-- [ ] **Step 3: 独立规格与代码评审**
+- [x] **Step 3: 独立规格与代码评审**
 
 调用 `superpowers:requesting-code-review`。至少检查：76 字节全部字段、step_tick 在 apply/replay 的实际 tick、历史选择、初始 tick 0 的受限基线、失败原子性、提交 tick、同 tick 状态更新、pending 重试、close/level/session、旧客户端迁移、真实 correction/replay 与默认回归。
 

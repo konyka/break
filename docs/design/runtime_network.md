@@ -609,4 +609,4 @@ fair outbound 的 `active_count` 仍按 `valid && key!=0 && !retired` 计算，�
 
 `PredictionContextPeer` 在独立测试客户端线程内拥有 BRCC history/world、76 字节 `BreakPrediction` 与一个有界 pending BRPS。World full 的认证 key identity 决定当前 slot；session/level 改变销毁旧 predictor 并清空 pending，不把旧输入带入新连接。BRCC 与 BRPS 在统一收包入口保留，World 等待与快照等待共享入口，不互相静默丢弃。
 
-状态指纹按产生该状态的输入步归属：回放步进用实际输入 tick 选上下文，快照校验用 `snapshot_tick+1` 的状态后上下文；未来 World 不因此提前用于步进。回放成功才更新 `presented`，最终还要与最新服务器 BRLC 逐字节相同。真实回路实测 `inputs=2 corrections=18 replayed=36 protocol_errors=0 converged=1`，适用平台仍仅限本机 Linux 独立客户端，生产客户端与共享 World 不在本项交付。
+状态指纹按产生该状态的输入步归属：回放步进用实际输入 tick 选上下文，快照校验用 `snapshot_tick+1` 的状态后上下文；未来 World 不因此提前用于步进。回放步进允许本地前驱指纹或已验证的当前权威基线指纹，其他值失败。回放成功才更新 `presented`，最终还要与最新服务器 BRLC 逐字节相同。每次成功创建/校正后按 confirmed tick 裁剪历史，保留必要前驱；失败不裁剪。70 个确认 tick 的本地真实 canonical 用例证明容量 64 不会永久填满。真实回路实测 `inputs=2 corrections=18 replayed=36 protocol_errors=0 converged=1`，适用平台仍仅限本机 Linux 独立客户端，生产客户端与共享 World 不在本项交付。

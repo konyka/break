@@ -16125,3 +16125,13 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **sanitizer**：Clang ASan+UBSan、leak 检测下 13 项相关单测和真实 core_app/客户端场景 **13/13 PASS**；GCC TSan 的纯库、预测、历史、Session、transport **7/7 PASS**，无报告。两棵树首轮均因漏建 `test_break_prediction_wire` 而有一项 Not Run；补建后完整重跑通过，没有删选或隐藏该问题。真实 Lua/core_app 进程没有计入 TSan 通过。
 - **普通全量**：完整构建后 645 项为 **639 PASS、2 FAIL、4 个既有条件 SKIP**，无意外 Not Run。两个失败是 `test_core_app_contract_compat` 和 `test_core_app_ctest_config_contract`，原因均为当时未提交的 fuzz 源不在 `git archive HEAD` 中；不是运行时失败。四个 skip 仍依次为 D3D12 依赖门和三个 nm 能力合同。no-tests `core_app` 再次构建通过。
 - **待完成**：独立评审尚在运行；上述 archive 失败必须在提交后按最终 HEAD 重跑 `crash_build_contract`、`contract_compat`、`ctest_config_contract`，随后才能推送。本记录不把任何进行中的验收写成 PASS，也不关闭完整 CryENGINE parity。
+
+## 角色预测独立评审的五项 Important 修复（2026-12-10）
+
+- **非法输入确认**：评审指出 level-users 原先跳过三轴范围校验，拒绝后的 idle respawn 还可能沿用 committed tick。现在任何一轴越界都在入队前 false，inbox 保持原 tick；新增三轴逐一失败后同 tick 合法重试、真实角色快照核对，旧实现实际 RED。
+- **level/inbox epoch**：level unbind 不能只清 FIFO 而让旧 inbox 把新 tick 1 当重复。采用明确重连：unbind 释放旧预测连接，新的 connection/session 从 tick 1 开始，避免无 level 字段的旧 BRPI 混入。新增旧输入已收未消费→unbind→新连接同 tick 输入的实际 RED/GREEN。既有同-key World 回收未被改写；测试用新 connection key 验证新 epoch。
+- **BRCC effective tick**：发布改为每连接实际 `committed_tick+1`，不再取 inbox-last-tick+1。两个输入只提交第一个时，变化后的上下文必须标 effective tick 2；旧实现实际报告 3 而 RED。关闭、溢出和未 ready 仍拒绝发布。
+- **后验指纹回放**：`step_tick` 先选当前输入 tick；本地前驱可匹配上一上下文，权威后验基线可匹配当前上下文，其他指纹仍失败。新增快照 1 携带 revision 2、pending 输入 2 的真实 `BreakPrediction` 回归，旧实现 FAILED，修复后角色逐字段等于直接第二 tick。没有忽略指纹或提前使用未来 World。
+- **历史裁剪**：成功创建/校正后调用 `history_discard_before(confirmed_tick)`，保留必要前驱与后续项；失败和 STALE 不裁剪。新增客户端本地真实 canonical 70-tick 用例，旧实现在第 65 项后停止接受，修复后 70 项均接受且历史不超过 64。没有修改服务器状态。
+- **复审与最终普通回归**：原 reviewer 已确认五项均为 Fixed，未留下 Critical/Important；当时等待全量验收，不把代码复审通过提前写成可交付。修复后的角色/历史/预测/Session/transport/runtime、三个真实角色回路、普通 prediction、combat 和 CI 语义共 **14/14 PASS**，transport 内部 **163/163**、角色内部 **6/6**。修复后 ASan+UBSan **13/13**、TSan **7/7** 已复验通过。完整普通回归现为 **645 项、0 失败**，其中 **641 PASS + 4 个既有条件 SKIP**，总耗时 348.29 秒；四个 skip 仍是 D3D12 依赖门和三个 nm 能力合同，不计为执行通过。
+- **仍待交付门禁**：上述 645 项包含全部 **35/35 fuzz PASS**。最终 HEAD 的三个 archive 合同须在提交后重跑；no-tests 构建、命名/编码/CI 语义合同和远端结果另行记录，尚未推送。本切片仍不关闭完整 CryENGINE parity。

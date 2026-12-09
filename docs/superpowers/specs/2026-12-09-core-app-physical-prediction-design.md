@@ -2,7 +2,7 @@
 
 日期：2026-12-09
 
-状态：实施中；Task 1–5 已交付并通过 focused 测试。Task 6 的 BRLC fuzz、三条 CI 构建门禁、完整普通回归和适用的 sanitizer 已实际执行；独立评审、最终 HEAD archive 与远端交付尚未完成。各阶段证据见 `Implementation_Status.md`，不包含远端验收结论。
+状态：本地实现与完整普通回归已完成；Task 1–5 已交付。Task 6 的 BRLC fuzz、三条 CI 构建门禁、适用的 sanitizer、独立评审及五项 Important 的 RED→GREEN 修复均已完成；复审无剩余 Critical/Important。修复后完整普通回归为 **645 项、0 失败（641 PASS + 4 个既有条件 SKIP）**。最终 HEAD archive、no-tests/合同复验与远端交付尚未完成。各阶段证据见 `Implementation_Status.md`，不包含远端验收结论。
 
 ## 1. 目标与范围
 
@@ -73,13 +73,13 @@ slot、session、level generation 和输入 tick 不放在客户端可写的角�
 
 客户端从同一 level 资产建立有界的本地碰撞上下文。步进前要求状态指纹与本地实际上下文一致；不同则步进失败，`BreakPrediction` 保持原状并报告可见错误。不得为了通过测试而忽略墙、地面、载具或过滤规则。
 
-本切片只承诺指纹一致时的回放。动态碰撞上下文传输、拓扑变化后的通用恢复留作后续切片；在上下文不一致时必须 fail-closed，而不是宣称已经支持。
+本切片只承诺指纹一致时的回放。动态碰撞上下文已由 BRCC canonical 传输覆盖；尚未收到匹配上下文或状态/历史不一致时保持 pending 或 fail-closed，不得用旧 World 冒充新状态。通用跨会话恢复、完整生产客户端和共享 live World 仍不在本切片。
 
 **计划复核修订（2026-12-09）：** 上述限制不能直接作为本切片的最终生产行为。现有关卡的动态墙与载具可在运行中改变碰撞上下文，永久 fail-closed 会使既有 `--level-users` 场景在变化后无法继续预测，不等于 CryENGINE 行为一致。为避免以不完整状态协议开始实现，先把“canonical 碰撞上下文同步”拆成独立前置规格与 TDD 计划：它必须传递角色实际查询所需的活动 body 状态、身份和生命周期，而不是 ABI dump。只有客户端能接收并应用合法上下文变化后，才实施本文件其余角色预测内容。在此之前本文件是后续目标设计，不是可直接执行的实施计划。
 
 角色步进适配器使用显式 codec 读取/生成状态，调用真实 `character_update()`，并重新计算输出指纹。所有字段都写入输出，满足 `BreakPrediction` 的逐字节比较约束。
 
-**实现时序修正（2026-12-10）**：BRLC 指纹描述产生该角色状态时的碰撞世界，属于当前状态所对应的上一输入 tick。对输入 tick>1，先用 `history_select(tick-1)` 校验该状态指纹，再用 `history_select(tick)` 选择执行环境；这样当前 tick 的合法墙、载具或过滤变化不会被上一状态误判为篡改。输入 tick 1 没有前驱 BRCC，只对当前 session/level 的首个 effective-tick-1 出生上下文执行该检查。选择后每步 reset/apply 回放 World，实际指纹在角色步进后重新计算；任何失败都不提交输出字节。
+**实现时序修正（2026-12-10）**：先按当前 level 和实际输入 tick 选择执行上下文。本地生成的前驱状态可用 `history_select(tick-1)` 的指纹；来自权威后验快照的基线则可用当前 `history_select(tick)` 的指纹。两者都不匹配才拒绝，tick 1 仍只接受当前首个出生上下文。这样快照 N 携带 revision N+1 时，pending 输入 N+1 仍能合法回放。选择后每步 reset/apply 回放 World，实际指纹在角色步进后重新计算；任何失败都不提交输出字节。
 
 ## 6. 服务端提交 tick 与状态流
 
@@ -95,6 +95,8 @@ slot、session、level generation 和输入 tick 不放在客户端可写的角�
 现有 World 组件 13..16 继续用于其他观察者，不改变其格式。完整 BRLC 状态只通过该连接自己的 prediction 快照发送，不向其他槽泄露额外内部状态。
 
 close、session 替换和 level 变化清空队列、已提交 tick、待重试状态及旧角色快照。新 session 从该 level 的新出生状态开始，不继承旧连接的回放历史。
+
+**评审修正（2026-12-10）**：三个编码轴都在入队前校验，非法 tick 不入队、不推进 inbox，可用同 tick 合法输入重试。BRCC 的 effective tick 使用该连接实际 `committed_tick+1`，不是 inbox-last-tick+1。由于 BRPI 不携带 level，level unbind 必须释放旧预测连接并要求新连接/session，从 tick 1 重建；不能只清队列却保留旧 inbox epoch。新连接必须重新认证，旧连接的未消费输入不得进入新 level。
 
 ## 7. 客户端校正与本地表现
 

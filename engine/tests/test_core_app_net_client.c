@@ -581,6 +581,13 @@ static bool character_prediction_flush(PredictionContextPeer *peer) {
             return false;
         }
     }
+    if (physics_replay_context_history_discard_before(
+            peer->history, peer->level_generation,
+            break_prediction_confirmed_tick(peer->predictor)) != PHYSICS_REPLAY_CONTEXT_OK) {
+        peer->character.protocol_errors++;
+        peer->pending_valid = false;
+        return false;
+    }
     peer->latest_snapshot_tick = peer->pending_tick;
     memcpy(peer->latest_snapshot_state, peer->pending_state,
            sizeof(peer->latest_snapshot_state));
@@ -4966,6 +4973,55 @@ static void scenario_prediction_context(void) {
     prediction_context_peer_dispose(&peer);
 }
 
+static bool character_prediction_history_pruning(const PredictionContextPeer *source) {
+    PredictionContextPeer probe;
+    if (!prediction_context_peer_init(&probe)) return false;
+    probe.session_id = source->session_id;
+    probe.level_generation = source->level_generation;
+    probe.step_context.level_generation = source->level_generation;
+    probe.slot_valid = true;
+    PhysicsReplayContextView initial;
+    bool ok = physics_replay_context_history_select(source->history, source->level_generation,
+                                                     1u, &initial) == PHYSICS_REPLAY_CONTEXT_OK &&
+              physics_replay_context_world_apply(probe.world, &initial) == PHYSICS_REPLAY_CONTEXT_OK;
+    u32 accepted = 0u;
+    for (u64 tick = 1u; ok && tick <= 70u; ++tick) {
+        PhysicsWorld *world = physics_replay_context_world_active(probe.world);
+        if (!world || world->count == 0u) {
+            ok = false;
+            break;
+        }
+        world->bodies[0].position.e[0] += 0.001f;
+        u8 encoded[PHYSICS_REPLAY_CONTEXT_MAX_BYTES];
+        usize size = physics_replay_context_encode(world, probe.level_generation, tick + 1u,
+                                                   tick, encoded, sizeof(encoded));
+        PhysicsReplayContextView selected;
+        ok = size != 0u && physics_replay_context_history_append(probe.history, encoded, size) ==
+                               PHYSICS_REPLAY_CONTEXT_OK &&
+             physics_replay_context_history_select(probe.history, probe.level_generation,
+                                                   tick + 1u, &selected) == PHYSICS_REPLAY_CONTEXT_OK;
+        if (ok) {
+            CoreAppCharacterPredictionState snapshot = source->presented;
+            snapshot.collision_context_fingerprint = selected.header.content_fingerprint;
+            probe.latest = selected.header;
+            ok = core_app_character_prediction_encode(&snapshot, probe.pending_state,
+                                                      sizeof(probe.pending_state));
+        }
+        if (ok) {
+            probe.pending_session = probe.session_id;
+            probe.pending_level = probe.level_generation;
+            probe.pending_tick = tick;
+            probe.pending_valid = true;
+            ok = character_prediction_flush(&probe);
+            if (ok) accepted++;
+        }
+    }
+    ok = ok && accepted == 70u && probe.character.protocol_errors == 0u &&
+         physics_replay_context_history_count(probe.history) <= 64u;
+    prediction_context_peer_dispose(&probe);
+    return ok;
+}
+
 static void require_real_character_replay(const CharacterPredictionReport *report) {
     check(report->mispredicted && report->corrections >= 1u && report->replayed >= 1u,
           "character_prediction_real_rollback_replayed_pending_inputs");
@@ -5047,6 +5103,8 @@ static void scenario_character_prediction(void) {
         check(rejected, "character_prediction_wrong_fingerprint_rejected_before_reconcile");
         ok = ok && rejected;
     }
+    if (ok) ok = character_prediction_history_pruning(&peer);
+    check(ok, "character_prediction_prunes_confirmed_history_beyond_64");
     check(peer.character.inputs == 2u && break_prediction_pending_count(peer.predictor) == 0u,
           "character_prediction_all_inputs_confirmed");
     if (ok) check_welcome(&client, "characterprediction");

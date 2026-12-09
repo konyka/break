@@ -9419,7 +9419,7 @@ endif()
         apps/core_app/core_app_character_prediction.c
         src/physics/character.c src/physics/physics_replay_context.c
         src/physics/physics.c src/physics/bvh.c src/kernel/break_kernel_move.c
-        src/math/math.c src/core/log.c)
+        src/network/break_prediction.c src/math/math.c src/core/log.c)
     target_include_directories(test_core_app_character_prediction PRIVATE
         ${TEST_INCLUDE_DIRS} ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
     target_link_libraries(test_core_app_character_prediction PRIVATE m)

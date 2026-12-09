@@ -4,9 +4,9 @@
 
 ## 角色预测的提交 tick 与生产生命周期（2026-12-10）
 
-- level-users 的 `net_prediction_apply()` 不再执行 24 字节整数步进，而是把输入字节和 prediction tick 同步存入既有 8 项 FIFO。满队列立即返回 false、增加 `queue_dropped`，prediction inbox 不推进，后续批次可以重试；`Session.apply_failed` 保持可见。普通 prediction 仍走原整数步进和 last-tick 发送路径。
+- level-users 的 `net_prediction_apply()` 不再执行 24 字节整数步进，而是先校验三个编码轴均在限制内，再把输入字节和 prediction tick 同步存入既有 8 项 FIFO。非法输入或满队列立即返回 false，inbox 不推进，后续批次可用同一 tick 重试；满队列增加 `queue_dropped`，`Session.apply_failed` 保持可见。普通 prediction 仍走原整数步进和 last-tick 发送路径。
 - `CoreAppNetworkHooks.character_prediction` 在真实 `core_app_level_users_apply()` 成功后、原 network tick 前运行，借用当前 `CoreLevel.level_users` 与 `physics`。transport 只保存弹出队列项的实际输入 tick，并从当前真实角色与物理 fingerprint 编码 76 字节 BRLC；仅入队但未执行的输入不得确认。
-- 初始真实出生状态允许 tick 0。相同 tick 若角色因后续 owner tick 改变，完整 76 字节比较不同则重发；发送失败不更新 last-sent，下一回调重试。close/reopen 清 tick 队列、committed tick、有效状态与 last-sent；旧 level 的 unbind 使该 generation 后续回调失效。
+- 初始真实出生状态允许 tick 0。相同 tick 若角色因后续 owner tick 改变，完整 76 字节比较不同则重发；发送失败不更新 last-sent，下一回调重试。close/reopen 清 tick 队列、committed tick、有效状态与 last-sent。旧 level 的 unbind 还释放其预测连接，要求新连接/session 从 tick 1 重建，防止不带 level 的旧 BRPI 被新 inbox 误收；新连接仍须经过认证与 welcome。
 - World 的组件 13..16 继续承载公开角色位置和 flags；旧整数位置/速度组件保持 0，不把 BRLC 前 24 字节错误解码。槽位占用和身份组件仍用于 World 过滤，不因角色协议切换而删除实体。
 - `core_app_character_prediction` 是正式独立静态库；只有实际网络消费者链接它，runtime 固定八源列表和离线链接边界不变。本步先验证服务端提交；独立客户端的真实 correction/replay 已在 2026-12-10 的 `test_core_app_network_character_prediction` 中补齐，完整生产客户端仍未接入。
 - 验证：Session 显式 tick、transport、runtime、普通 prediction 和 target 合同 **5/5 CTest PASS**，transport 内部 **160/160**；no-tests `core_app` 构建通过。把发送 tick 改成 inbox-last-tick 的变异在“已入队未执行”断言处 RED，恢复后通过。远端与其他平台未由此新增证据。
@@ -15,7 +15,7 @@
 
 - **范围与开关**：`core_app_prediction_context.{h,c}` 提供每连接的 canonical 碰撞上下文发布驱动。只有 `--level-users` 的既有 world+prediction 组合创建它并导出成对 hook；普通 network、world-only、普通 prediction 和 combat 不创建驱动，也不输出新的统计行。消息使用已注册的 `0x4022` BRCC/v1，不改变 `level_user_states` 格式。
 - **所有权与顺序**：`CoreAppNetworkHooks` 新增 `prediction_context` / `prediction_context_unbind`。`app_network_publish()` 在原 network tick 之后、网络事件 drain 之前，以当前 `CoreLevel.physics` 在 CoreAppThread 上调用发布回调，不向 network worker 借出关卡指针。`app_destroy_level()` 在旧 level 销毁前调用 unbind；运行时在创建 trace 前拒绝只配置半个 hook 对。
-- **每连接时序**：transport 从真实 prediction inbox 的最后输入 tick 计算下一 tick，初始为 1，并以 `net_slot_sendable()` 同时要求已认证、已欢迎且会话仍匹配。同一物理内容共享 revision，但每个连接写入自己的 `effective_input_tick`。首次发布 revision 为 1，canonical 内容变化才递增；溢出拒绝且计错，level 切换从 1 重新开始。
+- **每连接时序**：transport 使用该连接实际 `committed_tick+1` 计算下一适用输入 tick，初始为 1；不再把已收但尚未提交的 inbox-last-tick 当作已执行。以 `net_slot_sendable()` 同时要求已认证、已欢迎且会话仍匹配。同一物理内容共享 revision，但每个连接写入自己的 `effective_input_tick`。首次发布 revision 为 1，canonical 内容变化才递增；溢出拒绝且计错，新 level 要求新连接/session 并从 1 重建。
 - **有界重试**：每连接只有一个 5840 字节固定 pending 缓冲。OVERLOAD 保留原字节，下一回先重试，不能被之后的输入 tick 或物理变化改写；reactor 接受后才记 sent。连接关闭清该槽，level reset 清所有 pending/sent 状态。驱动只依赖物理 codec 和回调，`BreakNetSendResult` 到驱动结果的转换留在 transport，不把 Snowflake 类型泄漏进驱动库。
 - **观测与验证**：level-users 销毁时输出 `event=network_prediction_context_stats`，字段为 `published`、`sent`、`send_failed`、`rejected`、`pending`。本机 focused CTest **5/5 PASS**；其中 transport 为 **159/159**、驱动为 **5/5**、物理上下文为 **9/9**。target/naming 合同另 **2/2 PASS**。重写 pending tick、绕过未就绪门禁、允许 revision 溢出三个变异均实际判红并恢复。测试修正复用了带 world adapter 的 level-users fixture，没有为求绿启用无关的 aspect。no-tests 真实构建先复现驱动库缺失，将库移出 `ENGINE_BUILD_TESTS` 作用域后同一 `core_app` 目标构建通过。
 - **后续状态**：Task 4 已在真实 Snowflake 进程与独立测试客户端间验证 BRCC 收包、显式应用、重连和 stale 拒绝，详见 `online_session_network.md` 的 2026-12-09 闭环记录。Task 5 的 fuzz、sanitizer、评审与完整回归结果统一见 `Implementation_Status.md`；角色预测/回放与远端 CI 不由本步证据宣称完成。

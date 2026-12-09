@@ -2967,13 +2967,22 @@ static void net_sync_sessions(CoreAppNetTransport *t, u32 tick) {
 static bool net_prediction_apply(void *user, BreakConnectionKey connection, u64 tick,
                                  const void *input) {
     CoreAppNetTransport *t = (CoreAppNetTransport *)user;
+    const u8 *input_bytes = (const u8 *)input;
     int slot = net_slot_find(t, connection);
     /* the session only applies inputs for connections net_prediction_open
      * opened, so a known key always has prediction_open set */
     if (slot < 0 || !input) return false;
     if (t->level_users) {
+        const i32 ax = (i32)net_world_prediction_get_u32(input_bytes);
+        const i32 ay = (i32)net_world_prediction_get_u32(input_bytes + 4u);
+        const i32 az = (i32)net_world_prediction_get_u32(input_bytes + 8u);
         u32 *count = &t->level_user_count[slot];
         u32 index;
+        if (ax < -CORE_APP_PREDICTION_MAX_ACCEL || ax > CORE_APP_PREDICTION_MAX_ACCEL ||
+            ay < -CORE_APP_PREDICTION_MAX_ACCEL || ay > CORE_APP_PREDICTION_MAX_ACCEL ||
+            az < -CORE_APP_PREDICTION_MAX_ACCEL || az > CORE_APP_PREDICTION_MAX_ACCEL) {
+            return false;
+        }
         if (*count == CORE_APP_LEVEL_USERS_MAX) {
             t->level_user_queue_dropped++;
             return false;
@@ -3005,12 +3014,12 @@ static CoreAppPredictionContextSendResult net_prediction_context_send(
 
 static bool net_prediction_context_tick(void *user, u64 connection, u64 *out_next_tick) {
     CoreAppNetTransport *t = (CoreAppNetTransport *)user;
-    u64 last = 0u;
-    if (!out_next_tick || !break_prediction_session_last_tick(t->prediction_session, connection, &last) ||
-        last == UINT64_MAX) {
-        return false;
-    }
-    *out_next_tick = last + 1u;
+    int slot = net_slot_find(t, connection);
+    u64 committed;
+    if (!out_next_tick || slot < 0 || !net_slot_sendable(t, (u32)slot)) return false;
+    committed = t->level_user_committed_tick[slot];
+    if (committed == UINT64_MAX) return false;
+    *out_next_tick = committed + 1u;
     return true;
 }
 
@@ -3032,7 +3041,11 @@ static void net_prediction_context_publish(void *user, u32 tick, u64 level_gener
 
 static void net_prediction_context_unbind(void *user, u64 level_generation) {
     CoreAppNetTransport *t = (CoreAppNetTransport *)user;
+    if (!t) return;
     t->character_unbound_level = level_generation;
+    for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
+        if (t->keys[i] != 0u) net_release_slot(t, i, true);
+    }
     if (t->prediction_context_driver) {
         core_app_prediction_context_driver_reset(t->prediction_context_driver, level_generation);
     }

@@ -304,3 +304,9 @@ BRCE/v1 固定 80 字节：`magic[4] || version:u8 || kind:u8 || flags:u16le || 
 `world-level-users` 和 `prediction-context` 迁移到同一真实角色辅助层，旧 24 字节路径只服务普通 prediction。BRPS 在 slot、session、level、历史与指纹齐全后才 reconcile；初始 tick 0 只使用首个 effective-tick-1 出生上下文。输入步推动载具后，状态指纹由 `snapshot_tick+1` 的已收后验上下文验证，未到时保留 pending，不拿旧上下文强行校正。错误指纹在本地负向用例中于 reconcile 前拒绝。
 
 新旧真实回路、普通 prediction、combat 和 CI 执行语义共 **6/6 PASS**；macOS Snowflake 同一选择式本地注册 **27** 项。删除回放、直接覆盖预测器、忽略指纹均实际判红后恢复。该结果是独立测试客户端证据，不等于完整生产客户端、共享 World、跨机或实体平台验收。
+
+## 补充（2026-12-10）：评审后的时序与生命周期修正
+
+独立评审发现五项 Important，均有先 RED 后修复：非法三轴输入不得入队/确认；level unbind 必须关闭旧预测连接并以新 session 从 tick 1 重建；BRCC effective tick 必须来自 committed+1；权威后验快照指纹不得阻止合法 pending 回放；成功校正后必须裁剪已确认历史。新增真实 Session 背压/重连、双输入只提交一个后的 effective tick、revision 2 快照回放，以及 70-tick 历史容量测试。
+
+修复后的相关普通测试为 **14/14 PASS**，ASan+UBSan **13/13**、TSan **7/7**。原 reviewer 复审确认五项均为 Fixed，无剩余 Critical/Important。修复后的完整普通回归为 **645 项、0 失败（641 PASS + 4 个既有条件 SKIP）**。最终 HEAD archive 与远端结果另行记录，不用本段预写交付通过。
