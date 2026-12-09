@@ -10,6 +10,8 @@
 #include "core_app_net_transport.h"
 #include "core_app_combat.h"
 #include "core_app_prediction_context.h"
+#include "core_app_character_prediction.h"
+#include "core_app_simulation.h"
 
 #include "core_app_identity_remote.h"
 #include "core_app_identity_shared.h"
@@ -477,7 +479,8 @@ struct CoreAppNetTransport {
     BreakPredictionSession *prediction_session;
     CoreAppPredictionContextDriver *prediction_context_driver;
     bool prediction_open[CORE_APP_NET_MAX_CONNECTIONS];
-    u8 prediction_bodies[CORE_APP_NET_MAX_CONNECTIONS][CORE_APP_PREDICTION_STATE_BYTES];
+    u8 prediction_bodies[CORE_APP_NET_MAX_CONNECTIONS]
+                        [CORE_APP_CHARACTER_PREDICTION_STATE_BYTES];
     /* Level users: per-slot FIFO of accepted prediction inputs (oldest at
      * level_user_head), and the last state the runtime handed back. */
     bool level_users;
@@ -489,6 +492,13 @@ struct CoreAppNetTransport {
                         [CORE_APP_PREDICTION_INPUT_BYTES];
     u32 level_user_head[CORE_APP_NET_MAX_CONNECTIONS];
     u32 level_user_count[CORE_APP_NET_MAX_CONNECTIONS];
+    u64 level_user_input_ticks[CORE_APP_NET_MAX_CONNECTIONS][CORE_APP_LEVEL_USERS_MAX];
+    u64 level_user_committed_tick[CORE_APP_NET_MAX_CONNECTIONS];
+    bool character_state_valid[CORE_APP_NET_MAX_CONNECTIONS];
+    bool character_sent_valid[CORE_APP_NET_MAX_CONNECTIONS];
+    u64 character_unbound_level;
+    u8 character_sent_states[CORE_APP_NET_MAX_CONNECTIONS]
+                           [CORE_APP_CHARACTER_PREDICTION_STATE_BYTES];
     CoreAppLevelUserState level_user_states[CORE_APP_NET_MAX_CONNECTIONS];
     u64 level_user_accepted;
     u64 level_user_queue_dropped;
@@ -496,6 +506,18 @@ struct CoreAppNetTransport {
     CoreAppNetPredictionStats prediction_stats;
     CoreAppNetStats stats;
 };
+
+static void net_prediction_reset_character(CoreAppNetTransport *t, u32 slot) {
+    t->level_user_head[slot] = 0u;
+    t->level_user_count[slot] = 0u;
+    t->level_user_committed_tick[slot] = 0u;
+    t->character_state_valid[slot] = false;
+    t->character_sent_valid[slot] = false;
+    t->prediction_sent_tick[slot] = 0u;
+    memset(t->level_user_input_ticks[slot], 0, sizeof(t->level_user_input_ticks[slot]));
+    memset(t->prediction_bodies[slot], 0, sizeof(t->prediction_bodies[slot]));
+    memset(t->character_sent_states[slot], 0, sizeof(t->character_sent_states[slot]));
+}
 
 static void net_wipe(void *p, usize size) {
     volatile u8 *bytes = (volatile u8 *)p;
@@ -1887,8 +1909,7 @@ static void net_release_slot(CoreAppNetTransport *t, u32 slot, bool close_connec
     t->identity_shared_pending[slot] = false;
     t->identity_shared_candidate[slot] = 0u;
     t->reclaim_pending[slot] = false;
-    t->level_user_head[slot] = 0u;
-    t->level_user_count[slot] = 0u;
+    net_prediction_reset_character(t, slot);
     memset(&t->level_user_states[slot], 0, sizeof(t->level_user_states[slot]));
     net_slot_record_identity(t, slot);
     t->voice_mute_count[slot] = 0u;
@@ -1969,10 +1990,10 @@ static u64 net_world_prediction_identity(const u8 key_id[8]) {
 
 static bool net_world_write_level_user(CoreAppNetTransport *t, u32 slot, Entity handle);
 
-/* A slot is reported only while its prediction connection is open and
- * authenticated; any other slot is written 0 in components 7..12 and 17..18.
- * Prediction opens with the TLS connection, before AUTH, and inputs are
- * accepted only after it. */
+/* Ordinary prediction writes its integer body to components 7..12 and 17..18
+ * only while open and authenticated. Level-users keep the legacy position and
+ * velocity zero: BRLC is not an integer body, and components 13..16 carry its
+ * public character position and flags. Slot occupancy and identity stay intact. */
 static bool net_world_write_prediction_slot(CoreAppNetTransport *t, u32 slot) {
     bool open;
     u32 position;
@@ -1986,12 +2007,18 @@ static bool net_world_write_prediction_slot(CoreAppNetTransport *t, u32 slot) {
     Entity handle;
     if (!t->world_authoritative || !t->world_prediction_slots_created) return true;
     open = t->prediction_open[slot] && t->authenticated[slot];
-    position = open ? net_world_prediction_get_u32(t->prediction_bodies[slot]) : 0u;
-    velocity = open ? net_world_prediction_get_u32(t->prediction_bodies[slot] + 4) : 0u;
-    position_y = open ? net_world_prediction_get_u32(t->prediction_bodies[slot] + 8) : 0u;
-    velocity_y = open ? net_world_prediction_get_u32(t->prediction_bodies[slot] + 12) : 0u;
-    position_z = open ? net_world_prediction_get_u32(t->prediction_bodies[slot] + 16) : 0u;
-    velocity_z = open ? net_world_prediction_get_u32(t->prediction_bodies[slot] + 20) : 0u;
+    position = open && !t->level_users ?
+        net_world_prediction_get_u32(t->prediction_bodies[slot]) : 0u;
+    velocity = open && !t->level_users ?
+        net_world_prediction_get_u32(t->prediction_bodies[slot] + 4) : 0u;
+    position_y = open && !t->level_users ?
+        net_world_prediction_get_u32(t->prediction_bodies[slot] + 8) : 0u;
+    velocity_y = open && !t->level_users ?
+        net_world_prediction_get_u32(t->prediction_bodies[slot] + 12) : 0u;
+    position_z = open && !t->level_users ?
+        net_world_prediction_get_u32(t->prediction_bodies[slot] + 16) : 0u;
+    velocity_z = open && !t->level_users ?
+        net_world_prediction_get_u32(t->prediction_bodies[slot] + 20) : 0u;
     flags = open ? 1u : 0u;
     identity = open ? net_world_prediction_identity(t->slot_key_ids[slot]) : 0u;
     handle = t->world_prediction_slots[slot];
@@ -2469,6 +2496,11 @@ static void net_slot_move(CoreAppNetTransport *t, u32 from, u32 to) {
     NET_SLOT_MOVE(level_user_inputs);
     NET_SLOT_MOVE(level_user_head);
     NET_SLOT_MOVE(level_user_count);
+    NET_SLOT_MOVE(level_user_input_ticks);
+    NET_SLOT_MOVE(level_user_committed_tick);
+    NET_SLOT_MOVE(character_state_valid);
+    NET_SLOT_MOVE(character_sent_valid);
+    NET_SLOT_MOVE(character_sent_states);
     NET_SLOT_MOVE(level_user_states);
     /* the directory is not moved: the source slot keeps its own history */
     memset(&t->prediction_interest[from], 0, sizeof(t->prediction_interest[from]));
@@ -2929,34 +2961,32 @@ static void net_sync_sessions(CoreAppNetTransport *t, u32 tick) {
     net_reclaim_identity_slots(t);
 }
 
-/* Prediction channel: one body per connection, advanced only by inputs the
- * break_prediction_session inbox hands over in tick order. A step that
- * refuses an input (out of range) stops the batch; the body stays as it was. */
+/* Ordinary prediction advances one integer body per inbox input. Level-users
+ * only queue input bytes and their tick here; the CoreAppThread commits the
+ * character and emits its state after the real level step succeeds. */
 static bool net_prediction_apply(void *user, BreakConnectionKey connection, u64 tick,
                                  const void *input) {
     CoreAppNetTransport *t = (CoreAppNetTransport *)user;
     int slot = net_slot_find(t, connection);
-    (void)tick;
     /* the session only applies inputs for connections net_prediction_open
      * opened, so a known key always has prediction_open set */
-    if (slot < 0) return false;
-    if (!core_app_prediction_step(NULL, t->prediction_bodies[slot], input,
-                                  t->prediction_bodies[slot])) {
-        return false;
-    }
+    if (slot < 0 || !input) return false;
     if (t->level_users) {
         u32 *count = &t->level_user_count[slot];
+        u32 index;
         if (*count == CORE_APP_LEVEL_USERS_MAX) {
             t->level_user_queue_dropped++;
-        } else {
-            memcpy(t->level_user_inputs[slot][(t->level_user_head[slot] + *count) %
-                                             CORE_APP_LEVEL_USERS_MAX],
-                   input, CORE_APP_PREDICTION_INPUT_BYTES);
-            (*count)++;
+            return false;
         }
+        index = (t->level_user_head[slot] + *count) % CORE_APP_LEVEL_USERS_MAX;
+        t->level_user_input_ticks[slot][index] = tick;
+        memcpy(t->level_user_inputs[slot][index], input, CORE_APP_PREDICTION_INPUT_BYTES);
+        (*count)++;
         t->level_user_accepted++;
+        return true;
     }
-    return true;
+    return core_app_prediction_step(NULL, t->prediction_bodies[slot], input,
+                                    t->prediction_bodies[slot]);
 }
 
 static CoreAppPredictionContextSendResult net_prediction_context_send(
@@ -3002,8 +3032,56 @@ static void net_prediction_context_publish(void *user, u32 tick, u64 level_gener
 
 static void net_prediction_context_unbind(void *user, u64 level_generation) {
     CoreAppNetTransport *t = (CoreAppNetTransport *)user;
+    t->character_unbound_level = level_generation;
     if (t->prediction_context_driver) {
         core_app_prediction_context_driver_reset(t->prediction_context_driver, level_generation);
+    }
+    for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
+        net_prediction_reset_character(t, i);
+    }
+}
+
+static void net_character_prediction(void *user, u64 level_generation,
+                                     const CoreAppLevelUsers *users,
+                                     const PhysicsWorld *physics) {
+    CoreAppNetTransport *t = (CoreAppNetTransport *)user;
+    u64 fingerprint = 0u;
+    if (!t || !t->level_users || !users || !physics || level_generation == 0u ||
+        level_generation == t->character_unbound_level ||
+        !physics_replay_context_fingerprint(physics, &fingerprint)) {
+        return;
+    }
+    for (u32 i = 0u; i < CORE_APP_LEVEL_USERS_MAX; ++i) {
+        CoreAppCharacterPredictionState current;
+        u8 encoded[CORE_APP_CHARACTER_PREDICTION_STATE_BYTES];
+        BreakNetSendResult result;
+        if (!t->prediction_open[i] || !net_slot_sendable(t, i) ||
+            !users->slots[i].live || users->slots[i].session != t->session_ids[i]) {
+            continue;
+        }
+        current.character = users->slots[i].character;
+        current.collision_context_fingerprint = fingerprint;
+        if (!core_app_character_prediction_encode(&current, encoded, sizeof(encoded))) continue;
+        memcpy(t->prediction_bodies[i], encoded, sizeof(encoded));
+        t->character_state_valid[i] = true;
+
+        if (t->character_sent_valid[i] &&
+            t->prediction_sent_tick[i] == t->level_user_committed_tick[i] &&
+            memcmp(t->character_sent_states[i], encoded, sizeof(encoded)) == 0) {
+            continue;
+        }
+        result = break_prediction_session_send_snapshot_at(
+            t->prediction_session, t->keys[i], t->level_user_committed_tick[i],
+            t->prediction_bodies[i]);
+        if (result == BREAK_NET_SEND_OK) {
+            memcpy(t->character_sent_states[i], encoded, sizeof(encoded));
+            t->character_sent_valid[i] = true;
+            t->prediction_sent_tick[i] = t->level_user_committed_tick[i];
+        } else if (result == BREAK_NET_SEND_OVERLOAD) {
+            t->stats.send_overloads++;
+        } else if (result == BREAK_NET_SEND_CLOSED) {
+            t->stats.send_closed++;
+        }
     }
 }
 
@@ -3013,7 +3091,8 @@ static bool net_prediction_create(CoreAppNetTransport *t) {
     config.reactor = t->reactor;
     config.max_connections = CORE_APP_NET_MAX_CONNECTIONS;
     config.input_size = CORE_APP_PREDICTION_INPUT_BYTES;
-    config.state_size = CORE_APP_PREDICTION_STATE_BYTES;
+    config.state_size = t->level_users ? CORE_APP_CHARACTER_PREDICTION_STATE_BYTES
+                                       : CORE_APP_PREDICTION_STATE_BYTES;
     config.apply = net_prediction_apply;
     config.apply_user = t;
     t->prediction_session = break_prediction_session_create(&config);
@@ -3044,8 +3123,7 @@ static bool net_prediction_open(CoreAppNetTransport *t, u32 slot, BreakConnectio
         (void)break_prediction_session_close(t->prediction_session, key);
         return false;
     }
-    memset(t->prediction_bodies[slot], 0, sizeof(t->prediction_bodies[slot]));
-    t->prediction_sent_tick[slot] = 0u;
+    net_prediction_reset_character(t, slot);
     t->prediction_open[slot] = true;
     t->prediction_stats.opened++;
     return true;
@@ -3057,8 +3135,7 @@ static void net_prediction_close(CoreAppNetTransport *t, u32 slot) {
     (void)break_prediction_session_close(t->prediction_session, t->keys[slot]);
     t->prediction_open[slot] = false;
     t->prediction_stats.closed++;
-    t->level_user_head[slot] = 0u;
-    t->level_user_count[slot] = 0u;
+    net_prediction_reset_character(t, slot);
     memset(&t->level_user_states[slot], 0, sizeof(t->level_user_states[slot]));
     (void)net_world_write_prediction_slot(t, slot);
 }
@@ -3077,7 +3154,7 @@ static void net_prediction_destroy(CoreAppNetTransport *t) {
 /* Sends a snapshot when the body advanced since the last one. A refused
  * send (queue full) is retried on a later tick. */
 static void net_prediction_send(CoreAppNetTransport *t) {
-    if (!t->prediction) return;
+    if (!t->prediction || t->level_users) return;
     for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
         u64 last = 0u;
         if (!t->prediction_open[i] || !net_slot_sendable(t, i) ||
@@ -4791,6 +4868,28 @@ bool core_app_net_transport_prediction_apply_for_test(CoreAppNetTransport *trans
     return net_prediction_apply(transport, key, transport->current_tick, input);
 }
 
+bool core_app_net_transport_prediction_deliver_for_test(CoreAppNetTransport *transport,
+                                                        u64 key, const void *bytes, usize size,
+                                                        u64 sequence) {
+    BreakNetEvent event;
+    if (!transport || !transport->manager || !bytes) return false;
+    memset(&event, 0, sizeof(event));
+    event.type = BREAK_NET_EVENT_MESSAGE_RECEIVED;
+    event.connection_key = key;
+    event.message.message_id = BREAK_NET_MESSAGE_ID_PREDICTION_INPUT;
+    event.message.protocol_version = BREAK_PREDICTION_WIRE_VERSION;
+    event.message.sequence = sequence;
+    event.message.data = (void *)bytes;
+    event.message.size = size;
+    return break_session_manager_apply_adapter_event(transport->manager, &event);
+}
+
+bool core_app_net_transport_prediction_last_tick_for_test(CoreAppNetTransport *transport,
+                                                          u64 key, u64 *out_tick) {
+    if (!transport || !out_tick) return false;
+    return break_prediction_session_last_tick(transport->prediction_session, key, out_tick);
+}
+
 void core_app_net_transport_world_prediction_sync_for_test(CoreAppNetTransport *transport) {
     if (transport) net_world_update_prediction(transport);
 }
@@ -4958,6 +5057,8 @@ static u32 net_level_user_intents(void *user, u32 tick, CoreAppLevelUserIntent *
             intent->flags |= CORE_APP_LEVEL_USER_HAS_INPUT;
             intent->ax = (i32)net_world_prediction_get_u32(input);
             intent->ay = (i32)net_world_prediction_get_u32(input + 4);
+            t->level_user_committed_tick[i] =
+                t->level_user_input_ticks[i][t->level_user_head[i]];
             t->level_user_head[i] = (t->level_user_head[i] + 1u) % CORE_APP_LEVEL_USERS_MAX;
             t->level_user_count[i]--;
         }
@@ -5021,5 +5122,6 @@ void core_app_net_transport_hooks(CoreAppNetTransport *transport, CoreAppNetwork
         out->level_user_states = net_level_user_states;
         out->prediction_context = net_prediction_context_publish;
         out->prediction_context_unbind = net_prediction_context_unbind;
+        out->character_prediction = net_character_prediction;
     }
 }

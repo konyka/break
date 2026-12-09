@@ -2482,6 +2482,12 @@ typedef struct LevelUserProbe {
     u32 intent_calls;
     u32 states_calls;
     u32 last_states;
+    u32 character_calls;
+    u32 character_live_calls;
+    u32 character_physics_calls;
+    u32 first_character_intent_calls;
+    u64 character_generation;
+    f32 first_character_z;
 } LevelUserProbe;
 
 static BreakRuntimeError level_user_probe_start(void *user, FILE *trace) {
@@ -2542,10 +2548,26 @@ static void level_user_probe_states(void *user, u32 tick, u64 generation,
     probe->last_states = count;
 }
 
+static void level_user_probe_character_prediction(void *user, u64 generation,
+                                                  const CoreAppLevelUsers *users,
+                                                  const PhysicsWorld *physics) {
+    LevelUserProbe *probe = (LevelUserProbe *)user;
+    const CoreAppLevelUserSlot *slot = &users->slots[2];
+    probe->character_calls++;
+    probe->character_generation = generation;
+    if (probe->character_calls == 1u) {
+        probe->first_character_intent_calls = probe->intent_calls;
+        probe->first_character_z = slot->character.position.e[2];
+    }
+    if (slot->live && slot->session == 5u) probe->character_live_calls++;
+    if (physics && physics->count != 0u) probe->character_physics_calls++;
+}
+
 typedef struct LevelUserRunConfig {
     bool network;
     bool with_intents;
     bool with_states;
+    bool with_character_prediction;
     const char *record_path;
     const char *replay_path;
 } LevelUserRunConfig;
@@ -2577,6 +2599,8 @@ static void level_user_run(const LevelUserRunConfig *run, LevelUserProbe *probe,
     hooks.destroy = level_user_probe_destroy;
     if (run->with_intents) hooks.level_user_intents = level_user_probe_intents;
     if (run->with_states) hooks.level_user_states = level_user_probe_states;
+    if (run->with_character_prediction)
+        hooks.character_prediction = level_user_probe_character_prediction;
     config.render_mode = CORE_APP_RENDER_RECORD;
     config.audio_mode = CORE_APP_AUDIO_RECORD;
     config.fixed_step = true;
@@ -2686,6 +2710,29 @@ TEST(level_users_zero_intents_matches_the_plain_trace) {
     ASSERT_EQ(probe.states_calls, 5u);
     ASSERT_EQ(probe.last_states, 0u);
     ASSERT_TRUE(strstr(hooked, "event=level_user") == NULL);
+}
+
+TEST(level_users_character_callback_runs_after_real_apply) {
+    LevelUserProbe probe;
+    LevelUserRunConfig run;
+    BreakRuntimeError result;
+    int exit_code = 0;
+    memset(&probe, 0, sizeof(probe));
+    memset(&run, 0, sizeof(run));
+    run.network = true;
+    run.with_intents = true;
+    run.with_states = true;
+    run.with_character_prediction = true;
+    probe.mode = 1;
+    level_user_run(&run, &probe, &result, &exit_code, k_level_user_scenario);
+    ASSERT_EQ(result, BREAK_RUNTIME_OK);
+    ASSERT_EQ(exit_code, 0);
+    ASSERT_EQ(probe.character_calls, 5u);
+    ASSERT_EQ(probe.character_live_calls, 3u);
+    ASSERT_EQ(probe.character_physics_calls, 5u);
+    ASSERT_EQ(probe.first_character_intent_calls, 1u);
+    ASSERT_TRUE(probe.first_character_z > 0.0f);
+    ASSERT_EQ(probe.character_generation, 1u);
 }
 
 TEST(level_users_record_replays_to_the_same_trace) {
@@ -3107,6 +3154,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(level_user_intents_without_states_is_rejected);
     RUN_TEST(level_user_states_without_intents_is_rejected);
     RUN_TEST(level_users_zero_intents_matches_the_plain_trace);
+    RUN_TEST(level_users_character_callback_runs_after_real_apply);
     RUN_TEST(level_users_record_replays_to_the_same_trace);
     RUN_TEST(level_users_invalid_entries_are_dropped_and_not_recorded);
     RUN_TEST(level_users_replay_requires_network_off);

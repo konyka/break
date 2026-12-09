@@ -16101,3 +16101,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **规格修正与 RED**：计划示例最初把原生角色结构传给接收 BRLC 的回调，第一 tick 因此 RED；修正测试输入为真实 codec 字节，没有放宽解码。第二 tick 又暴露了“用当前上下文校验上一 tick 状态”的时序矛盾：tick>1 时改为校验 `history_select(tick-1)` 与状态指纹，再选 `history_select(tick)` 执行；tick 1 才校验首个出生上下文。规格和计划已同步。
 - **真实对照与生命周期**：真实地面、墙和 park 前后两 tick 的位置、速度、几何、grounded/jump、支撑句柄和过滤与直接物理步进逐字段一致。新用例还覆盖第二 tick 的错误指纹、无历史、旧 level、非法输入以及从 revision 2 回到 revision 1 的合法回放；后者不受活动 revision 游标限制。角色测试 **5/5**，角色/通用预测/物理上下文 focused CTest **3/3 PASS**。
 - **变异与边界**：始终选最新上下文、忽略状态指纹、每步不 reset 三个生产变异均实际判红并恢复。服务端提交 tick、真实客户端校正回放、fuzz、sanitizer、完整回归和远端验证留待后续任务；本步不宣称完整 CryENGINE parity。
+
+## 真实角色预测 Task 4：提交 tick 与服务端生命周期（2026-12-10）
+
+- **Session**：新增 `break_prediction_session_send_snapshot_at()`，允许初始 tick 0 和同 tick 内容更新，拒绝超过 inbox-last-tick 的确认、未知连接和 NULL；旧入口仍是 inbox-last-tick 包装。真实 reactor 出队逐字节验证 BRPS，公共 C++20 头测试纳入 Session。缺 API 编译 RED 后实现通过，Session 现有 8 例加新用例共 **9/9**。
+- **生产接线**：level-users 的输入字节与 tick 同索引入队；队列满时 apply false、inbox 不推进，消费后可重试。新增 CoreAppThread `character_prediction` 回调，在真实关卡应用成功后从 `CoreAppLevelUsers` 和当前 physics 生成 76 字节 BRLC，并用实际提交 tick 发送。普通 24 字节 prediction 不变，BRLC 不再误写入旧整数 World 位置/速度组件。
+- **生命周期**：真实出生 tick 0、同 tick 内容变化均可发送；未提交输入不确认。close/reopen 清队列和发送状态，unbind 使旧 generation 回调失效。正式 `core_app_character_prediction` 库只接入实际网络消费者，runtime 八源列表未改；no-tests `core_app` 构建通过。
+- **TDD 与修正**：runtime 先缺 hook RED，随后实际观察到 5 次回调、3 次 live slot 且首 tick 已移动。transport 先因 hook NULL RED；隔离执行旧 overflow 用例还实际观察到第 9 项被错误接受。调试确认过测试自身两类错误：原生 tick 2 造成 inbox GAP、排空后测试满队列不成立；均以真实 Session 证据修正，没有放宽生产门禁。
+- **验证与变异**：Session/transport/runtime/普通 prediction/target 合同 **5/5 CTest PASS**，transport **160/160**。使用 inbox-last-tick 代替 committed tick 的变异在入队未执行断言处 RED，恢复后通过。测试级联失败来自未清理 reactor，修复后无遗留失败。真实客户端 correction/replay、fuzz、sanitizer、完整回归、archive 和远端验收仍待后续任务，本步不关闭完整 CryENGINE parity。

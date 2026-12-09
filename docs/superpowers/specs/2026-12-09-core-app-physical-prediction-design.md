@@ -2,7 +2,7 @@
 
 日期：2026-12-09
 
-状态：实施中；Task 1 的 76 字节 BRLC codec、Task 2 的 tick-aware `BreakPrediction` 与 Task 3 的真实碰撞上下文角色步进已实现并通过 focused 测试。提交 tick、客户端回放和交付任务尚未完成。各阶段证据见 `Implementation_Status.md`，不包含远端验收结论。
+状态：实施中；Task 1–4 已交付 76 字节 BRLC、tick-aware 预测器、真实碰撞上下文步进、显式提交 tick 和生产端角色生命周期，并通过 focused 测试。独立客户端的真实校正回放、fuzz/评审和完整交付尚未完成。各阶段证据见 `Implementation_Status.md`，不包含远端验收结论。
 
 ## 1. 目标与范围
 

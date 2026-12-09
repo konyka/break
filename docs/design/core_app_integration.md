@@ -2,6 +2,15 @@
 
 日期：2026-11-06
 
+## 角色预测的提交 tick 与生产生命周期（2026-12-10）
+
+- level-users 的 `net_prediction_apply()` 不再执行 24 字节整数步进，而是把输入字节和 prediction tick 同步存入既有 8 项 FIFO。满队列立即返回 false、增加 `queue_dropped`，prediction inbox 不推进，后续批次可以重试；`Session.apply_failed` 保持可见。普通 prediction 仍走原整数步进和 last-tick 发送路径。
+- `CoreAppNetworkHooks.character_prediction` 在真实 `core_app_level_users_apply()` 成功后、原 network tick 前运行，借用当前 `CoreLevel.level_users` 与 `physics`。transport 只保存弹出队列项的实际输入 tick，并从当前真实角色与物理 fingerprint 编码 76 字节 BRLC；仅入队但未执行的输入不得确认。
+- 初始真实出生状态允许 tick 0。相同 tick 若角色因后续 owner tick 改变，完整 76 字节比较不同则重发；发送失败不更新 last-sent，下一回调重试。close/reopen 清 tick 队列、committed tick、有效状态与 last-sent；旧 level 的 unbind 使该 generation 后续回调失效。
+- World 的组件 13..16 继续承载公开角色位置和 flags；旧整数位置/速度组件保持 0，不把 BRLC 前 24 字节错误解码。槽位占用和身份组件仍用于 World 过滤，不因角色协议切换而删除实体。
+- `core_app_character_prediction` 是正式独立静态库；只有实际网络消费者链接它，runtime 固定八源列表和离线链接边界不变。独立测试客户端的真实 correction/replay 尚未接入，不能以服务端快照测试代替该验收。
+- 验证：Session 显式 tick、transport、runtime、普通 prediction 和 target 合同 **5/5 CTest PASS**，transport 内部 **160/160**；no-tests `core_app` 构建通过。把发送 tick 改成 inbox-last-tick 的变异在“已入队未执行”断言处 RED，恢复后通过。远端与其他平台未由此新增证据。
+
 ## 角色回放碰撞上下文的生产发布（2026-12-09）
 
 - **范围与开关**：`core_app_prediction_context.{h,c}` 提供每连接的 canonical 碰撞上下文发布驱动。只有 `--level-users` 的既有 world+prediction 组合创建它并导出成对 hook；普通 network、world-only、普通 prediction 和 combat 不创建驱动，也不输出新的统计行。消息使用已注册的 `0x4022` BRCC/v1，不改变 `level_user_states` 格式。

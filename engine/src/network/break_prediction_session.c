@@ -154,17 +154,18 @@ bool break_prediction_session_last_tick(const BreakPredictionSession *session,
     return true;
 }
 
-BreakNetSendResult break_prediction_session_send_snapshot(BreakPredictionSession *session,
-                                                          BreakConnectionKey connection,
-                                                          const void *state) {
+BreakNetSendResult break_prediction_session_send_snapshot_at(
+    BreakPredictionSession *session, BreakConnectionKey connection,
+    u64 committed_tick, const void *state) {
     const Slot *slot;
     usize len = 0u;
     BreakNetSendResult r;
     if (!session || !state || !session->reactor) return BREAK_NET_SEND_INVALID;
     slot = find(session, connection);
-    if (!slot) return BREAK_NET_SEND_INVALID;
+    if (!slot || committed_tick > break_prediction_inbox_last_tick(&slot->inbox))
+        return BREAK_NET_SEND_INVALID;
     if (break_prediction_wire_encode_snapshot(
-            break_prediction_inbox_last_tick(&slot->inbox), state, session->state_size,
+            committed_tick, state, session->state_size,
             session->snapshot_buf, BREAK_PREDICTION_WIRE_SNAPSHOT_SIZE(session->state_size),
             &len) != BREAK_PREDICTION_OK)
         return BREAK_NET_SEND_INVALID;
@@ -173,6 +174,15 @@ BreakNetSendResult break_prediction_session_send_snapshot(BreakPredictionSession
                                BREAK_PREDICTION_WIRE_VERSION, session->snapshot_buf, len);
     if (r == BREAK_NET_SEND_OK) session->stats.snapshots_sent++;
     return r;
+}
+
+BreakNetSendResult break_prediction_session_send_snapshot(BreakPredictionSession *session,
+                                                          BreakConnectionKey connection,
+                                                          const void *state) {
+    u64 tick = 0u;
+    if (!break_prediction_session_last_tick(session, connection, &tick))
+        return BREAK_NET_SEND_INVALID;
+    return break_prediction_session_send_snapshot_at(session, connection, tick, state);
 }
 
 u64 break_prediction_session_rejected(const BreakPredictionSession *session,

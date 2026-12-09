@@ -427,7 +427,7 @@ void (*character_prediction)(void *user, u64 level_generation,
                              const PhysicsWorld *physics);
 ```
 
-- [ ] **Step 1: 写 Session 显式 tick 与生产未提交不确认 RED**
+- [x] **Step 1: 写 Session 显式 tick 与生产未提交不确认 RED**
 
 Session 测试要求：旧 `send_snapshot()` 字节与之前完全一致；新入口可发送初始 tick 0、可重发同 tick 的不同状态，拒绝超过该连接 inbox-last-tick 的确认、未知连接和 NULL。真实 reactor 出队逐字节检查 BRPS tick/state。
 
@@ -482,7 +482,7 @@ Transport 测试在真实 level-users 配置下认证并打开连接：输入只
 
 `test_core_app_runtime` 用实际 level tick 验证回调收到当前 level 的 users/physics，且发生在 `core_app_level_users_apply()` 成功之后；不能用只入队事件伪造该回调。
 
-- [ ] **Step 2: 运行 RED**
+- [x] **Step 2: 运行 RED**
 
 ```bash
 cmake --build build-baseline --parallel 3 --target \
@@ -493,7 +493,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 缺显式 tick API/回调；失败桩下未提交确认、同 tick 更新或 close/reset 断言失败。
 
-- [ ] **Step 3: 实现提交 tick 跟踪和生产回调**
+- [x] **Step 3: 实现提交 tick 跟踪和生产回调**
 
 Session 新入口使用共享编码/send helper，旧入口只传 `break_prediction_inbox_last_tick()`。显式 tick 必须 `<= inbox last`，0 合法；不需要同 tick 去重，因为角色状态可能已改变。
 
@@ -503,7 +503,7 @@ Transport 给每个 slot 增加与输入字节队列严格同索引的 tick 队�
 
 `app_network_publish()` 在既有 `level_user_states` 之后、network tick 之前调用可选角色回调。close/reset 清 tick 队列、committed tick、有效标志与最后发送字节；旧 level/session 的字节不得复用。新正式库目标位于 `ENGINE_BUILD_TESTS` 之外，只有实际网络消费者链接它；离线 runtime 的固定八源列表不变。
 
-- [ ] **Step 4: 默认回归、no-tests 和提交**
+- [x] **Step 4: 默认回归、no-tests 和提交**
 
 ```bash
 cmake --build build-baseline --parallel 3 --target \

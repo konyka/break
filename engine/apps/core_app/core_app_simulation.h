@@ -89,10 +89,11 @@ typedef struct CoreAppLevelUserSlot {
     bool live;
 } CoreAppLevelUserSlot;
 
-typedef struct CoreAppLevelUsers {
+typedef struct CoreAppLevelUsers CoreAppLevelUsers;
+struct CoreAppLevelUsers {
     CoreAppLevelUserSlot slots[CORE_APP_LEVEL_USERS_MAX];
     Vec3 spawn;
-} CoreAppLevelUsers;
+};
 
 /* What one apply did, each list in ascending slot order. applied holds the
  * kept present intents as given, so states[i] steps by applied[i]; joins

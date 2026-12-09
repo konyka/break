@@ -335,6 +335,11 @@ void core_app_net_transport_prediction_close_for_test(CoreAppNetTransport *trans
 bool core_app_net_transport_prediction_apply_for_test(CoreAppNetTransport *transport, u64 key,
                                                       i32 accel_x, i32 accel_y,
                                                       i32 accel_z);
+bool core_app_net_transport_prediction_deliver_for_test(CoreAppNetTransport *transport,
+                                                        u64 key, const void *bytes, usize size,
+                                                        u64 sequence);
+bool core_app_net_transport_prediction_last_tick_for_test(CoreAppNetTransport *transport,
+                                                          u64 key, u64 *out_tick);
 bool core_app_net_transport_prediction_context_stats_for_test(
     CoreAppNetTransport *transport, CoreAppPredictionContextDriverStats *out);
 /* Copies every slot's prediction body into the authoritative World once, as

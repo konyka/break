@@ -83,6 +83,13 @@ BreakNetSendResult break_prediction_session_send_snapshot(BreakPredictionSession
                                                           BreakConnectionKey connection,
                                                           const void *state);
 
+/* Sends `state` at an explicit committed tick, including an initial tick 0 or
+ * a changed state at a previously sent tick. INVALID when it exceeds the
+ * connection's inbox last tick, the connection is unknown, or state is NULL. */
+BreakNetSendResult break_prediction_session_send_snapshot_at(
+    BreakPredictionSession *session, BreakConnectionKey connection,
+    u64 committed_tick, const void *state);
+
 /* Batches from `connection` that failed to decode since it was opened; 0
  * when the connection is not open. */
 u64 break_prediction_session_rejected(const BreakPredictionSession *session,

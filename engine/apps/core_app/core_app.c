@@ -2843,6 +2843,10 @@ static void app_network_publish(CoreApp *app, u32 tick, Vec3 user_position) {
                                  level->level_user_events.states,
                                  level->level_user_events.state_count);
     }
+    if (app->level_users_from_network && hooks->character_prediction) {
+        hooks->character_prediction(hooks->user, level->generation,
+                                    &level->level_users, level->physics);
+    }
     if (app->config.combat) {
         CoreAppCombatBinding binding = {level->actor_runtime, level->physics, level->user,
                                         level->chaser, level->generation,

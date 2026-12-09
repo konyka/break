@@ -152,10 +152,10 @@
 - **连接**：每个打开的连接占一个槽，槽里有一个 `break_prediction_inbox` 和一个拒绝计数。`open(conn, first_tick)` 从 `first_tick` 开始收输入；`first_tick` 为 0、连接已打开、槽已满都返回 false。`close` 释放槽，重新打开的连接从新的起点开始。槽数为 1..4096。
 - **接收**：`attach(session, manager)` 为 `0x400c` 注册 handler。handler 解码批次，把每个新输入按 tick 顺序交给调用方的 `apply` 一次，并附带连接号。重复和缺口计入统计。
 - **失败语义**：批次解码失败、或者来自没有打开的连接，handler 返回 false。会话管理器把它记为 HANDLER_FAILED，但对非认证消息不会关闭会话；本模块把它计入该连接的 `rejected()`。是否断开持续发坏批次的对端，由调用方根据 `rejected()` 决定。`apply` 返回 false 时批次停在该输入，handler 同样失败，下一个批次从同一 tick 继续。
-- **发送**：`send_snapshot(conn, state)` 用该连接收件箱的最后 tick 编码快照，经 `break_net_reactor_send` 以 `0x400d`、版本 `BREAK_PREDICTION_WIRE_VERSION` 发出。没有 reactor（只收模式）、连接没有打开、state 为 NULL 时返回 `BREAK_NET_SEND_INVALID`。
+- **发送**：`send_snapshot(conn, state)` 用该连接收件箱的最后 tick 编码快照，经 `break_net_reactor_send` 以 `0x400d`、版本 `BREAK_PREDICTION_WIRE_VERSION` 发出。`send_snapshot_at(conn, committed_tick, state)` 用于角色等入队后延迟执行的场景：允许初始 tick 0 和同 tick 的内容更新，但拒绝超过 inbox-last-tick 的确认、未知连接和 NULL。没有 reactor（只收模式）时两者都返回 `BREAK_NET_SEND_INVALID`。
 - **线程**：所有调用都在轮询会话管理器的逻辑线程上进行，本模块不加线程、锁或原子操作。
 
-**测试**：`test_break_prediction_session` 8 例，先以链接失败为 RED。测试用 Snowflake 的回环 reactor 和真实会话管理器，把会话推进到已认证状态后投递 `MESSAGE_RECEIVED` 事件；出站快照用 `break_net_reactor_poll_outbound_for_test` 取出后再解码比对。覆盖两个连接各自按序应用、重叠批次去重、缺口、坏批次和未打开连接的拒绝、apply 中途失败后续传、快照携带最后 tick、输入长度与配置不符时拒绝、只收模式不能发送、开关连接与上限、配置校验。
+**测试**：`test_break_prediction_session` 9 例，先以链接失败为 RED。测试用 Snowflake 的回环 reactor 和真实会话管理器，把会话推进到已认证状态后投递 `MESSAGE_RECEIVED` 事件；出站快照用 `break_net_reactor_poll_outbound_for_test` 取出后再解码比对。覆盖两个连接各自按序应用、重叠批次去重、缺口、坏批次和未打开连接的拒绝、apply 中途失败后续传、快照携带最后 tick、显式初始 tick 0、同 tick 状态更新、超过 inbox-last-tick 的拒绝、输入长度与配置不符时拒绝、只收模式不能发送、开关连接与上限、配置校验。
 
 **变异**：25 项。其中「`find` 不检查槽是否在用」一项起初存活，补上「新建会话对连接 0 查不到」的断言后判红。「`send_snapshot` 不检查 reactor 为 NULL」是等价变异：`break_net_reactor_send_correlated` 对 NULL reactor 同样返回 `BREAK_NET_SEND_INVALID`。这个检查仍然保留，让只收模式的语义不依赖下层实现。其余全部判红。
 

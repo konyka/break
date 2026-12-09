@@ -1984,6 +1984,12 @@ set_property(TARGET core_app_prediction_context PROPERTY C_STANDARD 11)
 target_include_directories(core_app_prediction_context PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
 target_link_libraries(core_app_prediction_context PUBLIC m)
+add_library(core_app_character_prediction STATIC
+    apps/core_app/core_app_character_prediction.c)
+set_property(TARGET core_app_character_prediction PROPERTY C_STANDARD 11)
+target_include_directories(core_app_character_prediction PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
+target_link_libraries(core_app_character_prediction PUBLIC break_kernel m)
 set_property(TARGET core_app_runtime PROPERTY C_STANDARD 11)
 target_include_directories(core_app_runtime PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(core_app_runtime PUBLIC
@@ -2028,7 +2034,8 @@ if(CORE_APP_ENABLE_NETWORK AND BREAK_ENABLE_SNOWFLAKE)
         apps/core_app/core_app_combat.c apps/core_app/core_app_identity_shared.c
         apps/core_app/core_app_identity_remote.c
         src/core/clock_offset.c src/platform/keyring_lock.c src/network/break_lag_compensation.c)
-    target_link_libraries(core_app PRIVATE break_combat break_net break_online break_ecs_replication)
+    target_link_libraries(core_app PRIVATE break_combat break_net break_online break_ecs_replication
+        core_app_character_prediction)
     target_compile_definitions(core_app PRIVATE CORE_APP_NET_TRANSPORT=1)
     target_compile_definitions(core_app_runtime PRIVATE CORE_APP_NET_TRANSPORT=1)
     set(_core_app_net_transport ON)
@@ -6864,8 +6871,8 @@ endif()
             src/platform/keyring_lock.c
             src/core/trace_core_app.c src/core/clock_offset.c
             src/platform/time.c src/physics/physics_sync.c src/physics/physics.c
-            src/physics/physics_replay_context.c
-            src/physics/bvh.c src/math/math.c src/core/log.c src/core/profiler.c)
+            src/physics/physics_replay_context.c apps/core_app/core_app_simulation.c
+            src/physics/character.c src/physics/bvh.c src/math/math.c src/core/log.c src/core/profiler.c)
         set_property(TARGET test_core_app_net_transport PROPERTY C_STANDARD 11)
         target_include_directories(test_core_app_net_transport PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app ${TEST_INCLUDE_DIRS})
@@ -6881,7 +6888,8 @@ endif()
         # runtime_core: the transport publishes reactor events on the bus,
         # and the bus records drops through the engine profiler.
         target_link_libraries(test_core_app_net_transport PRIVATE
-            core_app_network core_app_prediction_context break_combat break_net_test break_online break_ecs_replication
+            core_app_network core_app_prediction_context core_app_character_prediction
+            break_combat break_net_test break_online break_ecs_replication
             runtime_core runtime_world_session_test m Threads::Threads)
         add_test(NAME test_core_app_net_transport COMMAND test_core_app_net_transport)
         set_tests_properties(test_core_app_net_transport PROPERTIES

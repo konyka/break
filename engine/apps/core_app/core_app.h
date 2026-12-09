@@ -15,6 +15,7 @@ struct BreakRuntimeWorldSession;
 typedef struct PhysicsWorld PhysicsWorld;
 typedef struct CoreAppConfig CoreAppConfig;
 typedef struct CoreApp CoreApp;
+typedef struct CoreAppLevelUsers CoreAppLevelUsers;
 
 typedef struct CoreAppCombatBinding {
     BreakKernel *actors;
@@ -109,6 +110,11 @@ typedef struct CoreAppNetworkHooks {
     void (*prediction_context)(void *user, u32 tick, u64 level_generation,
                                const PhysicsWorld *physics);
     void (*prediction_context_unbind)(void *user, u64 level_generation);
+    /* Optional character snapshots after the level users actually step. The
+     * users and physics are borrowed for this CoreAppThread call only. */
+    void (*character_prediction)(void *user, u64 level_generation,
+                                 const CoreAppLevelUsers *users,
+                                 const PhysicsWorld *physics);
     /* Optional authoritative combat pair, enabled only by config.combat. Bind
      * receives the current level's owner-owned Actor/physics objects; unbind
      * runs before those objects are destroyed. Both run on CoreAppThread. */

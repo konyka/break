@@ -4,6 +4,8 @@
 #include "../apps/core_app/core_app_identity_remote.h"
 #include "../apps/core_app/core_app_identity_shared.h"
 #include "../apps/core_app/core_app_combat.h"
+#include "../apps/core_app/core_app_character_prediction.h"
+#include "../apps/core_app/core_app_simulation.h"
 
 #include <crypto/break_crypto.h>
 #include <ecs/world_session.h>
@@ -17,6 +19,7 @@
 #include <network/break_online_aspect_session.h>
 #include <network/break_online_voice.h>
 #include <network/break_replication_wire.h>
+#include <network/break_prediction_session.h>
 #include <network/break_session.h>
 #include <runtime/runtime_bus.h>
 #include <runtime/runtime_coordinator.h>
@@ -438,6 +441,7 @@ TEST(prediction_context_hooks_are_default_off) {
     ASSERT_TRUE(aspect_fixture_start(&fixture, "core_app_prediction_context_off.port", false));
     ASSERT_TRUE(fixture.hooks.prediction_context == NULL);
     ASSERT_TRUE(fixture.hooks.prediction_context_unbind == NULL);
+    ASSERT_TRUE(fixture.hooks.character_prediction == NULL);
     ASSERT_TRUE(transport_fixture_destroy(&fixture));
     aspect_fixture_dispose(&fixture);
 }
@@ -7699,6 +7703,18 @@ TEST(level_users_intents_follow_prediction_inputs) {
     ASSERT_TRUE(core_app_net_transport_prediction_apply_for_test(fixture.transport, key_a, 3, -2, 0));
     ASSERT_TRUE(core_app_net_transport_prediction_apply_for_test(fixture.transport, key_a, 4, 6, 0));
     ASSERT_TRUE(core_app_net_transport_prediction_apply_for_test(fixture.transport, key_b, -1, 5, 0));
+    {
+        CoreAppNetWorldTestView view;
+        ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
+        core_app_net_transport_world_prediction_sync_for_test(fixture.transport);
+        for (u32 i = 0u; i < 2u; ++i) {
+            int slot = i == 0u ? slot_a : slot_b;
+            const u32 *legacy_position = (const u32 *)world_get_component(
+                view.authoritative, view.prediction_slots[slot], 7u);
+            ASSERT_NOT_NULL(legacy_position);
+            ASSERT_EQ(*legacy_position, 0u);
+        }
+    }
     memset(intents, 0, sizeof(intents));
     count = fixture.hooks.level_user_intents(fixture.hooks.user, 1u, intents,
                                              CORE_APP_LEVEL_USERS_MAX);
@@ -7862,6 +7878,119 @@ TEST(level_users_disabled_keeps_the_slot_schema) {
 }
 
 
+static bool deliver_level_user_input(AspectTransportFixture *fixture, BreakConnectionKey key,
+                                     u64 tick, u64 sequence);
+
+static bool expect_character_snapshot(AspectTransportFixture *fixture, BreakConnectionKey key,
+                                      u64 expected_tick, u32 slot,
+                                      const CoreAppLevelUsers *users,
+                                      const PhysicsWorld *physics) {
+    BreakConnectionKey to = 0u;
+    BreakNetOwnedMessage message;
+    BreakPredictionSnapshot snapshot;
+    CoreAppCharacterPredictionState expected;
+    u8 expected_bytes[CORE_APP_CHARACTER_PREDICTION_STATE_BYTES];
+    bool ok = false;
+    memset(&message, 0, sizeof(message));
+    if (break_net_reactor_poll_outbound_for_test(fixture->reactor, &to, &message) !=
+        BREAK_NET_EVENT_OK) {
+        return false;
+    }
+    if (to == key && message.message_id == BREAK_NET_MESSAGE_ID_PREDICTION_SNAPSHOT &&
+        break_prediction_wire_decode_snapshot(message.data, message.size,
+                                              CORE_APP_CHARACTER_PREDICTION_STATE_BYTES,
+                                              &snapshot) == BREAK_PREDICTION_OK &&
+        snapshot.tick == expected_tick &&
+        physics_replay_context_fingerprint(physics, &expected.collision_context_fingerprint)) {
+        expected.character = users->slots[slot].character;
+        ok = core_app_character_prediction_encode(&expected, expected_bytes,
+                                                  sizeof(expected_bytes)) &&
+             memcmp(snapshot.state, expected_bytes, sizeof(expected_bytes)) == 0;
+    }
+    break_net_message_release(&message);
+    return ok;
+}
+
+TEST(level_users_character_snapshots_follow_committed_ticks) {
+    AspectTransportFixture fixture;
+    const BreakConnectionKey key = 0x6e81u;
+    PhysicsWorld *physics = physics_world_create(1u);
+    CoreAppLevelUsers users;
+    CoreAppLevelUserIntent intents[CORE_APP_LEVEL_USERS_MAX];
+    CoreAppLevelUserEvents events;
+    usize sent;
+    int slot = -1;
+    ASSERT_NOT_NULL(physics);
+    ASSERT_TRUE(physics_body_handle_is_valid(physics_body_create(
+        physics, vec3(0,-1,0), vec3(16,1,16), 0.0f, true, 0u)));
+    ASSERT_EQ(core_app_level_users_reset(&users, vec3(0,0.5f,0)), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(level_users_start(&fixture, "core_app_character_snapshot.port") &&
+                world_fixture_open(&fixture, key) && world_fixture_welcome(&fixture, key) &&
+                core_app_net_transport_prediction_open_for_test(fixture.transport, key));
+    slot = core_app_net_transport_world_slot_for_test(fixture.transport, key);
+    ASSERT_TRUE(slot >= 0);
+    ASSERT_NOT_NULL(fixture.hooks.character_prediction);
+    world_clear_outbound(&fixture);
+    fixture.hooks.character_prediction(fixture.hooks.user, 9u, &users, physics);
+    ASSERT_EQ(break_net_reactor_outbound_count(fixture.reactor), 0u);
+
+    ASSERT_EQ(fixture.hooks.level_user_intents(fixture.hooks.user, 1u, intents,
+                                               CORE_APP_LEVEL_USERS_MAX), 1u);
+    ASSERT_EQ(core_app_level_users_apply(&users, physics, intents, 1u, &events),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(users.slots[slot].live);
+    fixture.hooks.character_prediction(fixture.hooks.user, 9u, &users, physics);
+    ASSERT_TRUE(expect_character_snapshot(&fixture, key, 0u, (u32)slot, &users, physics));
+
+    ASSERT_TRUE(deliver_level_user_input(&fixture, key, 1u, 1u));
+    sent = break_net_reactor_outbound_count(fixture.reactor);
+    ASSERT_EQ(sent, 0u);
+    ASSERT_EQ(fixture.hooks.level_user_intents(fixture.hooks.user, 2u, intents,
+                                               CORE_APP_LEVEL_USERS_MAX), 1u);
+    ASSERT_EQ(core_app_level_users_apply(&users, physics, intents, 1u, &events),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(events.applied_count, 1u);
+    ASSERT_EQ(break_net_reactor_outbound_count(fixture.reactor), sent);
+    fixture.hooks.character_prediction(fixture.hooks.user, 9u, &users, physics);
+    ASSERT_TRUE(expect_character_snapshot(&fixture, key, 1u,
+                                          (u32)slot, &users, physics));
+
+    ASSERT_TRUE(deliver_level_user_input(&fixture, key, 2u, 2u));
+    fixture.hooks.character_prediction(fixture.hooks.user, 9u, &users, physics);
+    ASSERT_EQ(break_net_reactor_outbound_count(fixture.reactor), 0u);
+    ASSERT_EQ(fixture.hooks.level_user_intents(fixture.hooks.user, 3u, intents,
+                                               CORE_APP_LEVEL_USERS_MAX), 1u);
+    ASSERT_EQ(core_app_level_users_apply(&users, physics, intents, 1u, &events),
+              BREAK_RUNTIME_OK);
+    fixture.hooks.character_prediction(fixture.hooks.user, 9u, &users, physics);
+    ASSERT_TRUE(expect_character_snapshot(&fixture, key, 2u,
+                                          (u32)slot, &users, physics));
+    fixture.hooks.prediction_context_unbind(fixture.hooks.user, 9u);
+    fixture.hooks.character_prediction(fixture.hooks.user, 9u, &users, physics);
+    ASSERT_EQ(break_net_reactor_outbound_count(fixture.reactor), 0u);
+    core_app_net_transport_prediction_close_for_test(fixture.transport, key);
+    ASSERT_TRUE(core_app_net_transport_prediction_open_for_test(fixture.transport, key));
+    ASSERT_EQ(core_app_level_users_reset(&users, vec3(0,0.5f,0)), BREAK_RUNTIME_OK);
+    fixture.hooks.character_prediction(fixture.hooks.user, 9u, &users, physics);
+    ASSERT_EQ(break_net_reactor_outbound_count(fixture.reactor), 0u);
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    aspect_fixture_dispose(&fixture);
+    physics_world_destroy(physics);
+}
+
+static bool deliver_level_user_input(AspectTransportFixture *fixture, BreakConnectionKey key,
+                                     u64 tick, u64 sequence) {
+    u8 batch[BREAK_PREDICTION_WIRE_INPUT_HEADER + CORE_APP_PREDICTION_INPUT_BYTES] = {0};
+    memcpy(batch, "BRPI", 4u);
+    batch[4] = BREAK_PREDICTION_WIRE_VERSION;
+    batch[5] = 1u;
+    batch[6] = CORE_APP_PREDICTION_INPUT_BYTES;
+    world_put64(batch + 8u, tick);
+    batch[16] = 1u;
+    return core_app_net_transport_prediction_deliver_for_test(fixture->transport, key, batch,
+                                                              sizeof(batch), sequence);
+}
+
 TEST(level_users_queue_drops_the_newest_input) {
     AspectTransportFixture fixture;
     const BreakConnectionKey key_a = 0x6f01u;
@@ -7870,30 +7999,49 @@ TEST(level_users_queue_drops_the_newest_input) {
                  world_fixture_open(&fixture, key_a) &&
                  world_fixture_welcome(&fixture, key_a) &&
                  core_app_net_transport_prediction_open_for_test(fixture.transport, key_a);
+    u64 last = 0u;
     ASSERT_TRUE(ready);
-    for (u32 i = 0u; i < 10u; ++i) {
-        ASSERT_TRUE(core_app_net_transport_prediction_apply_for_test(fixture.transport, key_a,
-                                                                     1, 0, 0));
+    world_clear_outbound(&fixture);
+    for (u64 tick = 1u; tick <= 8u; ++tick) {
+        ASSERT_TRUE(deliver_level_user_input(&fixture, key_a, tick, tick));
     }
-    for (u32 i = 0u; i < 8u; ++i) {
+    ASSERT_TRUE(core_app_net_transport_prediction_last_tick_for_test(fixture.transport, key_a,
+                                                                     &last));
+    ASSERT_EQ(last, 8u);
+    ASSERT_FALSE(deliver_level_user_input(&fixture, key_a, 9u, 9u));
+    ASSERT_TRUE(core_app_net_transport_prediction_last_tick_for_test(fixture.transport, key_a,
+                                                                     &last));
+    ASSERT_EQ(last, 8u);
+    for (u64 tick = 1u; tick <= 9u; ++tick) {
         memset(intents, 0, sizeof(intents));
-        ASSERT_EQ(fixture.hooks.level_user_intents(fixture.hooks.user, i + 1u, intents,
+        ASSERT_EQ(fixture.hooks.level_user_intents(fixture.hooks.user, (u32)tick, intents,
                                                    CORE_APP_LEVEL_USERS_MAX), 1u);
         ASSERT_EQ(intents[0].flags,
                   CORE_APP_LEVEL_USER_PRESENT | CORE_APP_LEVEL_USER_HAS_INPUT);
         ASSERT_EQ(intents[0].ax, 1);
+        if (tick == 1u) {
+            ASSERT_TRUE(deliver_level_user_input(&fixture, key_a, 9u, 10u));
+            ASSERT_TRUE(core_app_net_transport_prediction_last_tick_for_test(
+                fixture.transport, key_a, &last));
+            ASSERT_EQ(last, 9u);
+            ASSERT_FALSE(deliver_level_user_input(&fixture, key_a, 10u, 11u));
+            ASSERT_TRUE(core_app_net_transport_prediction_last_tick_for_test(
+                fixture.transport, key_a, &last));
+            ASSERT_EQ(last, 9u);
+        }
     }
     memset(intents, 0, sizeof(intents));
-    ASSERT_EQ(fixture.hooks.level_user_intents(fixture.hooks.user, 9u, intents,
+    ASSERT_EQ(fixture.hooks.level_user_intents(fixture.hooks.user, 10u, intents,
                                                CORE_APP_LEVEL_USERS_MAX), 1u);
     ASSERT_EQ(intents[0].flags, CORE_APP_LEVEL_USER_PRESENT);
+    ASSERT_EQ(break_net_reactor_outbound_count(fixture.reactor), 0u);
     ASSERT_TRUE(transport_fixture_destroy(&fixture));
     {
         char line[512];
         bool found = false;
         rewind(fixture.trace);
         while (fgets(line, (int)sizeof(line), fixture.trace)) {
-            if (strstr(line, "event=network_level_user_stats accepted=10 queue_dropped=2")) {
+            if (strstr(line, "event=network_level_user_stats accepted=9 queue_dropped=2")) {
                 found = true;
             }
         }
@@ -11061,6 +11209,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(level_users_intents_absent_before_authentication);
     RUN_TEST(level_users_states_fill_the_slot_components);
     RUN_TEST(level_users_disabled_keeps_the_slot_schema);
+    RUN_TEST(level_users_character_snapshots_follow_committed_ticks);
     RUN_TEST(level_users_queue_drops_the_newest_input);
     RUN_TEST(level_users_two_slots_publish_and_close_clears_state);
     RUN_TEST(prediction_anonymous_omits_the_key_id_component);
