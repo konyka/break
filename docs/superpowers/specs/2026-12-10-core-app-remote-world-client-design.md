@@ -1,7 +1,7 @@
 # Core App 生产远端 World 客户端设计
 
 日期：2026-12-10
-状态：设计已审定，待实施；不包含实现或验收通过声明。
+状态：设计与实施计划已审定，尚未开始实现；不包含实现或验收通过声明。计划为 `docs/superpowers/plans/2026-12-10-core-app-remote-world-client.md`。
 
 ## 1. 目标与边界
 
@@ -113,7 +113,7 @@ void core_app_remote_destroy(CoreAppRemoteClient *client);
 
 1. 首个 CSNP 确定 level 后创建 schema registry、空 `World` 和有界 World Session，再 open 本地逻辑连接。容量沿用现有 World loopback 的单连接预算，不允许报文声明驱动无界分配。
 2. BRFG 通过真实 `break_replication_session_handle_message()` 进入 `break_world_session_bridge()`。收包/重组本身不得改变 World。
-3. 只有显式 `break_world_session_drain()` 能把 completion 应用到客户端 World。drain 后用 `break_world_session_baseline()` 和 `break_world_snapshot_build()` 核对 target id/tick/schema；不一致计错误，不把部分状态报告为成功。
+3. 组件分别持有 `presentation_world` 和每次 completion 使用的 `staging_world`。后者先深拷贝 presentation，再作为唯一参数传给显式 `break_world_session_drain()`；收包/重组不触碰任一 World。drain 后用 `break_world_session_baseline()` 和对 staging 的 `break_world_snapshot_build()` 核对 target id/tick/schema。全部成功后用现有内部事务 `world_replace_contents()` 原子替换 presentation，再更新 stats/trace。失败不替换 presentation、不发 ACK；若失败发生在 Session 已接收 target 之后，则该次运行 fail-closed，不能重发 ACK 或继续报告收敛。`core_app_remote_world()` 只借用 presentation。
 4. 每次 drain 后用 `break_world_session_poll_control()` 取本地 ACK/NEED_FULL。新增纯编码函数 `usize break_world_session_encode_control(const BreakWorldSession *, const BreakWorldSessionControl *, u8 *out, usize capacity)`，从同一 Session 的既有控制编码实现提取，供无 reactor 的客户端复用。首代仍按现有规则使用 BRWC v1/32 字节；换代后用 v2/40 字节并携带当前 level，消息均为 `0x400B`。容量、kind、level 或字段非法返回 0 且不修改输出。原服务端发送路径改用这个 helper，既有 golden 与线上字节不变。
 5. ACK 只在对应 target 已成功 drain 后发送。base mismatch 或需要恢复时发 NEED_FULL，旧 World 保持到最后一个合法 full 成功。控制发送失败使运行失败，不能继续假装已确认。
 6. 每个成功应用写一条稳定 trace：`event=network_client_world level=... tick=... snapshot=... entities=...`；结束时输出包含上述 stats 的单行 `event=network_client_stats`。默认离线/服务端 trace 不增加这些行。
@@ -139,10 +139,10 @@ CSNP 的 level 与 `accepted_level` 比较，只允许保持或严格增加：
 ```text
 core_app --network --connect HOST:PORT --world-replication \
   --client-ca PATH --psk-env NAME [--client-cert PATH --client-key PATH] \
-  [--client-key-id-hex 16_HEX_DIGITS] [--frames N] [--trace PATH]
+  [--client-key-id-hex 16_HEX_DIGITS] [--frames N] --trace PATH
 ```
 
-- `--connect` 与 `--network --world-replication` 同时使用；缺任何必需项在打开 socket 前退出 2。
+- `--connect` 与 `--network --world-replication` 同时使用，并要求显式 `--trace PATH`；缺任何必需项在打开 socket 前退出 2。
 - `--client-key-id-hex` 精确表示 8 字节；缺省为现有 PSK 身份 `coreapp1`。这不是逐设备 keyring 管理，只决定 AUTH-v2 key id。
 - `--frames N` 在客户端模式表示成功应用 N 个 World 包后主动结束；省略或配置默认 0 时持续到连接关闭。它与服务端 scenario 的帧预算语义分别写入帮助和文档。
 - `--connect` 与 `--bind`、`--port-file`、keyring/enroll/identity-directory、combat、prediction/level-users 等服务端专用组合冲突；不得静默退化成服务端。
@@ -154,14 +154,14 @@ core_app --network --connect HOST:PORT --world-replication \
 
 每个行为先取得真实 RED，再写最小实现：
 
-1. **配置与控制编码**：非法配置、cert/key 半对、全零 PSK、C/C++20 头兼容；BRWC 首代 v1 与换代 v2 的 ACK/NEED_FULL 独立 golden、容量和非法字段。提取前后现有 Session 发送字节完全一致。
+1. **配置与控制编码**：非法配置、cert/key 半对、全零 PSK、应用内部 C11 头自包含与既有公共 C++20 回归；BRWC 首代 v1 与换代 v2 的 ACK/NEED_FULL 独立 golden、容量和非法字段。提取前后现有 Session 发送字节完全一致。
 2. **真实连接**：使用生产 `core_app --network` 服务端与正式 `core_app_remote`，验证 CA、TLS、随机 AUTH nonce、唯一 welcome 和非法序列拒绝。错误 CA、错误 PSK、无 welcome 和超时均失败且不创建有效 World。
 3. **真实 World**：接收完整分片，drain 前 World 不变，drain 后 id/tick/schema/实体匹配，再发精确 ACK。覆盖 delta、重复/乱序片段和 NEED_FULL 恢复；畸形 envelope/BRWD 不修改已验证 World。
 4. **生产换级**：同一 TLS/AUTH 连接从 level 1 收到 full、同级 delta，再到 level 2 的 full；可见 World 在新 full 前保持旧 target，旧 level 包不能改写新代。不得另开连接或重置进程取得通过。
 5. **CLI 与构建**：缺参数/冲突/坏 key id/不可用构建均 fail-closed；无网络目标不包含 Snowflake；真实发布 `core_app --connect` 进程达到目标包数并以 0 退出。
 6. **回归与交付**：相关普通测试、现有 World/预测/战斗回路、全部 fuzz、适用 ASan+UBSan/LSan 与 TSan、完整普通 CTest、no-tests 构建及最终 HEAD archive 合同。真实 Lua/core_app 进程若未纳入 TSan，继续明确写 NOT RUN。
 
-新增真实 CTest `test_core_app_network_remote_world`，macOS Snowflake 选择式同步由 **27** 增至 **28**，但只以实际 `ctest -N` 和远端收据为准。空 Actions 列表不能写成 CI PASS。
+新增真实 CTest `test_core_app_network_remote_auth` 与 `test_core_app_network_remote_world`，分别保留生产组件认证和发布可执行文件 World/换代回路，不用后一个覆盖前一个有意的负向断言。macOS Snowflake 选择式同步由 **27** 增至 **29**，但只以实际 `ctest -N` 和远端收据为准。空 Actions 列表不能写成 CI PASS。
 
 ## 9. 文档与完成标准
 
