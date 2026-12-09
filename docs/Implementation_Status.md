@@ -16194,3 +16194,12 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **验证中间收据**：完整普通构建成功；第一次完整 647 项为 4 失败、4 个既有条件 SKIP，四项均由设计文档的两处禁用角色措辞引起。改为中性“完整客户端”后 naming/dangling 两项通过；contract/archive 两项仍须最终 HEAD 重跑。独立 fuzz 35/35、ASan+UBSan/LSan 9/9、库级 TSan 4/4 通过，no-tests core_app 构建通过。真实 Lua/core_app 全进程 TSan、实体平台和跨机保持 NOT RUN。
 - **最终本地验收**：实现提交 `7394606b` 的完整 647 项 CTest 为 **0 失败，643 PASS + 4 个既有条件 SKIP**（D3D12 dependency、nm missing、nm unsupported、nm symbol unsupported），耗时 354.26 秒。随后 crash build、contract/archive、CTest config 的最终 HEAD 合同 3/3 通过。no-tests core_app 已通过。文档 HEAD 再改后必须重跑合同，不把该提交前的 RED 历史改写为 PASS。
 - **远端记录规则**：本段只记录本地验收，不预写文档提交自身的 SHA、CI 或 PR。交付时以 `git ls-remote` 和 `gh run/pr list` 的实际输出为准；空 run/PR 列表明确不是 CI PASS。同步 DNS 不受 I/O 时限限制、close-notify 无独立 Snowflake 状态是当前 pin 的明确剩余边界；真实 Lua/core_app 全进程 TSan、实体平台和跨机保持 NOT RUN。
+
+## Animation 全关节逐层遮罩（2026-12-10，实施中）
+
+- **参考与范围**：CryENGINE v3.1.2 `SkeletonAnim.cpp:203-223` 默认每关节/层启用并允许显式清零；`CommandBuffer_Create.cpp:671-673` 把该位用于采样。Break 只关闭旧 64 位掩码不能选择 64–127 的缺口，不声称完整 virtual layers 或真实 GPU parity。
+- **Task 1（`77a5a840`）**：每层固定 `u8 joint_enabled[128]`，默认全 1；新增 bool setter/getter，非法 layer/joint/NULL 返回 false 且不写状态。缺 API 编译 RED 后，41/41 通过；全零初始化和删除 setter 写入分别实际判红，恢复后通过。
+- **Task 2（`630791f3`）**：最终包含条件为新启用位与旧掩码的逻辑与。高 64、最高 127、低 63、分层隔离和旧掩码负例均使用真实 clip/evaluate 与手算常量。修复前 3 个行为用例 RED；修复后 `test_animation` **45/45**、相关动画与公共 C++20 CTest **8/8**，三个 golden hash 不变。
+- **变异**：删除新位检查产生 3 个失败；仅对低关节检查产生 2 个失败；绕过旧掩码使旧负例和 golden 同时失败。全部精确恢复后重跑 GREEN。禁用场景从 bind pose 开始，避免把保留上一帧姿态误判成过滤失败。
+- **独立评审**：首次发现高关节配非零旧掩码未测；补测后把直通改为 `bone_mask==0` 的变异使 64/127 两项 RED，恢复后通过。另补齐全 128 项、小 bone_count、非法矩阵、重复写、可移植快照和 ABI/重编译文档。复审无剩余 Critical/Important；计划示例和第四项变异也已同步。
+- **当前边界**：全部 fuzz、ASan+UBSan/LSan、库级 TSan、完整普通 CTest、最终 HEAD archive 与实际远端状态仍待取得；本节不是切片完成收据。参考动态差分、实体平台和跨机保持 NOT RUN。

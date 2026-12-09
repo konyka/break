@@ -3,6 +3,14 @@
 日期：2026-11-02
 分支：`cry-wave1-animation`
 
+## 2026-12-10：全关节逐层启用与旧掩码兼容
+
+`AnimationLayer` 新增固定 `u8 joint_enabled[ANIM_BLEND_MAX_BONES]`，八层各覆盖 0–127，无动态分配。`anim_blend_state_init()` 将全部项置 1；`anim_layer_set_joint_enabled(state, layer, joint, enabled)` 对有效输入写入 0/1 并返回 true，NULL、非法层、超出当前 `bone_count` 或 128 的关节返回 false 且不写状态。`anim_layer_joint_enabled()` 对有效输入返回实际位，对非法输入及 destroy 后的零状态返回 false。
+
+最终混合包含条件是新启用位与旧 `bone_mask` 的逻辑与。显式 0 在旧掩码为 0 时仍禁用；旧掩码的 0=不筛选、0–63 位选择和 64–127 直通保持兼容。默认新位全 1，所以未使用新 API 的输出和跨架构 golden hash 不变。该入口对应 CryENGINE 每关节/层启用位的必要行为，不改变八层上限，也不宣称完整 virtual-layer 或真实 GPU parity。
+
+实际 TDD 证据：缺 API 编译 RED 后实现；高关节/分层/组合场景修复前 3 项 RED，修复后 `test_animation` **45/45**、相关动画与公共 C++20 CTest **8/8**。初始化全零、删除 setter 写入、跳过新位、仅对低关节启用新位和绕过旧掩码均分别判红后恢复。完整回归、sanitizer、远端和独立评审结果只在实际取得后记录。
+
 ## 1. 目标与边界
 
 本设计实现总设计 P4 中由动画代理负责的部分：

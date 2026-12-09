@@ -1626,3 +1626,5 @@ Tasks 1–10 已交付独立 mTLS 单写者目录、四消息协议、POSIX conf
 3. **文档、编译、focused、runtime 分开。** `docs/Architecture_Overview.md` 的架构定位、源码存在、编译成功、headless/focused 测试、native-surface/GPU runtime 和 benchmark-comparable 是不同证据等级，不能互换。
 4. **外部未知不补齐。** 对 CryENGINE、BW191、Unreal 未在现有参考资料中直接确认的模块、版本、平台、服务或安全性质，保持“资料不足”；本文件不根据产品声誉或名称推断实现。
 5. **范围限制。** 本阶段只创建缺口文档；不改变源码、CMake、测试或其他文档，也不把后续建议写成当前交付。
+
+- **动画遮罩追加（2026-12-10）**：`AnimationLayer` 新增八层各自的固定 128 项启用数组及 `anim_layer_set_joint_enabled`/`anim_layer_joint_enabled`，默认全 1，显式 0 可禁用 0–127 任意关节；与旧 64 位 `bone_mask` 的兼容组合已接入真实混合。`test_animation` 45/45、相关 CTest 8/8，实际变异均判红后恢复。只关闭原“0–63 之外不能逐骨选择”的缺口；完整 Cry virtual-layer 体系、参考动态差分、实体平台与真实 GPU 验收仍未完成。

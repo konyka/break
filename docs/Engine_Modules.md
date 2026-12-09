@@ -967,6 +967,7 @@ typedef struct {
     f32    time, speed, weight;
     bool   loop;
     u64    bone_mask;   /* 0 = 不过滤（包含所有骨骼），非 0 则按位过滤 */
+    u8     joint_enabled[ANIM_MAX_JOINTS]; /* 默认 1；按层显式禁用 0..127 */
     AnimLayerMode mode;
 } AnimationLayer;
 
@@ -979,11 +980,11 @@ typedef struct {
 } AnimBlendState;
 ```
 
-**重要语义：** `bone_mask = 0` 表示「不过滤」= 包含所有骨骼。多层混合时必须显式设置 `bone_mask`，否则上层会覆盖下层未动画化的骨骼为绑定姿态。
+**重要语义：** `bone_mask = 0` 表示「不过滤」= 包含所有骨骼。多层混合时必须显式设置 `bone_mask`，否则上层会覆盖下层未动画化的骨骼为绑定姿态。2026-12-10 新增的 `anim_layer_set_joint_enabled`/`anim_layer_joint_enabled` 提供每关节、每层的显式启用位；最终包含条件是该位与旧掩码的逻辑与，旧零值语义不变。每层增加 128 字节、整个 `AnimBlendState` 增加 1024 字节，后续字段偏移随布局改变；树内为静态链接，任何旧二进制调用方都必须重编译，不能把本项称为二进制 ABI 兼容。
 
 **IK 系统：** 内置 Two-Bone IK 解析求解器（余弦定理），支持 `weight` 渐变与 `pole_vector` 方向控制。
 
-**单元测试：** `tests/test_animation.c` (16 测试用例，覆盖 AnimBlendState 层级混合、bone_mask 过滤、交叉淡入淡出、Two-Bone IK 求解)
+**单元测试：** `tests/test_animation.c`（2026-12-10 为 45 个测试用例，覆盖 AnimBlendState 层级混合、bone_mask 兼容、全关节逐层启用、交叉淡入淡出、Two-Bone IK 求解与既有金标准）
 
 #### 模块关系
 - **被依赖**: Renderer（蒙皮渲染）
