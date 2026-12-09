@@ -76,4 +76,4 @@ macOS Snowflake CI 的既有选择式已加入 `test_core_app_network_combat`，
 
 终审发现非单位方向的距离分叉和回溯忽略墙，均以新测试先判红再修复。方向在战斗适配入口归一化，当前/回溯共享世界距离与包含式射程边界；同 tick 遮挡体历史覆盖墙存在、尚未存在和已 park，遮挡先于或等于 Actor 命中时不伤害。没有通过 actor-only 掩码隐藏世界遮挡。
 
-真实 fixture 原先依赖缺失的墙历史。改为左移并对真实 snapshot 加相同 0.25 高度偏移后，15 次伤害、唯一死亡、未认证拒绝、同连接换关卡仍全部通过；地面和载具遮挡没有被禁用。`test_core_app_combat` 为 13/13，另含近平行非零轴的 current/rewind 一致性；BVH 与回溯均只对精确零采用平行轴分支。ASan+UBSan 10/10，TSan 仍仅库/Session/transport 7/7；两者均在最后行为修正后重新执行通过。修复后的全量普通回归已实际取得 **638 项、0 失败**（四个既有条件 skip、无 Not Run）；远端 CI 尚未执行，不由本地结果推断。
+真实 fixture 原先依赖缺失的墙历史。改为左移并对真实 snapshot 加相同 0.25 高度偏移后，15 次伤害、唯一死亡、未认证拒绝、同连接换关卡仍全部通过；地面和载具遮挡没有被禁用。`test_core_app_combat` 为 13/13，另含近平行非零轴的 current/rewind 一致性；BVH 与回溯均只对精确零采用平行轴分支。ASan+UBSan 10/10，TSan 仍仅库/Session/transport 7/7；两者均在最后行为修正后重新执行通过。修复后的全量普通回归已实际取得 **638 项、0 失败**（四个既有条件 skip、无 Not Run）；远端 CI 不由本地结果推断：分支已推送，但 PR 创建和主 CI 手动 dispatch 均被当前 PAT 以 403 拒绝，实际 run 查询为空，故远端工作流为 NOT RUN。

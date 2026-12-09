@@ -955,7 +955,7 @@ git status --short --branch
 
 Expected: 构建成功；完整 CTest 0 未解释失败；条件 skip 逐项记录；没有意外 Not Run；工作树没有构建产物或未计划文件。任何失败先在 `853afc22` 干净基线复现并分类，不能通过扩大排除表达式隐藏。
 
-- [ ] **Step 4: 评审、提交和推送**
+- [x] **Step 4: 评审、提交和推送**
 
 按 `superpowers:requesting-code-review` 做规格符合性与代码质量评审。所有 Critical/Important 先添加回归测试再修复，随后重跑 Step 2–3。
 

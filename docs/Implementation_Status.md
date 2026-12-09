@@ -16023,3 +16023,9 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **实现边界**：适配入口归一化方向，当前查询用 `nextafterf` 包含精确射程；第二份同 tick `BreakLagComp` 记录非 Actor 代理的有效物理 AABB，容量取物理世界上限。layer 0、retired、parked 不遮挡，遮挡距离不大于 Actor 命中距离时 miss。Actor 持久 id 与遮挡 body 槽不混用，无每 tick 动态分配。
 - **真实回路发现与修正**：直接加入遮挡后，真实首枪被 tick 2 已创建的墙正确阻挡，说明旧 fixture 依赖穿墙。保持全部断言，改用左移并在首次/换关卡射击前等待真实 snapshot 推进；逐层诊断另确认地面 `y=[-1,0]` 与载具 `y=[0.475,1.175]`，因此使用真实 Actor 位置加 0.25 高度偏移，不关闭遮挡。临时诊断全部删除，探针文件清理。最终客户端 accepted=17、duplicates=1、damage_events=16、death_events=1、health=93、dead=0、last_event_id=34、protocol_errors=0、unauthenticated_sent=1、reloaded_level=2、stale_level_inert=1；服务端 accepted=17、rejected=1、duplicates=1、events_sent=34，其余战斗错误为零。
 - **验证**：修复后的真实 `core_app` 回路通过；ASan+UBSan **10/10**（含真实回路）与 TSan **7/7**（不含真实 Lua/core_app 进程）重新执行通过。最后行为修正后的完整普通构建/回归已重跑：**638 项、0 失败、4 个上述条件 skip、无 Not Run**；ASan/UBSan 与 TSan 也已在这轮行为修正后重跑。原评审者确认两个 Important 和随后两个边界均关闭，无新增 Critical/Important。远端 CI 尚未执行，不把本地证据写成远端通过。
+
+## 远端交付与权限边界（2026-12-09）
+
+- 分支 `cryengine-behavior-parity` 已推送至 `konyka/break`。最终代码提交 `890e351291f3cfdf9ad87944ca34c46681218be8` 上的 `test_core_app_crash_build_contract`、`test_core_app_contract_compat`、`test_core_app_ctest_config_contract` 重新执行为 **3/3 PASS**，因此 archive 合同包含全部最终命中修正，不是旧 HEAD。
+- 实际远端查询：`gh run list --repo konyka/break --branch cryengine-behavior-parity` 返回空数组；同分支 PR 查询也为空数组。PAT 创建 PR 被 `Resource not accessible by personal access token (createPullRequest)` 拒绝，主 CI 的 `workflow_dispatch` 同样 HTTP 403。没有绕过权限、没有直接推 master、没有自动合并。
+- **远端 CI、Windows D3D12、Proton：NOT RUN**。该分支不满足它们的 master push/PR 触发条件，而手动触发权限不可用；Snowflake macOS lane 连凭证检查也未运行。不是远端测试失败，更不是远端通过。真实 GPU、实体 Windows/macOS、跨机和参考引擎动态差分仍 NOT RUN。完整全模块 CryENGINE parity 目标不因本切片交付而关闭。
