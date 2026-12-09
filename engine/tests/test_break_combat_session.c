@@ -18,6 +18,9 @@ typedef struct {
     u32 nested_calls;
     u32 nested_processed;
     bool reenter_pump;
+    bool reenter_advance;
+    u32 nested_advance_count;
+    BreakKernelError nested_advance_results[2];
 } EmittedEvents;
 
 typedef struct {
@@ -59,10 +62,14 @@ typedef struct {
     BreakNetEntityMap *entities;
     BreakSessionManager *manager;
     BreakCombatSession *session;
+    BreakKernelProjectileSystem *projectiles;
     Entity shooter;
     Entity target;
     BreakNetEntityId shooter_id;
     BreakNetEntityId target_id;
+    Vec3 inherited_velocity;
+    bool velocity_fails;
+    bool block_hit;
     EmittedEvents emitted;
 } Fixture;
 
@@ -100,6 +107,19 @@ static BreakKernelError target_raycast(void *user, Entity shooter, Vec3 origin,
     return BREAK_KERNEL_OK;
 }
 
+static BreakKernelError projectile_scene_raycast(
+    void *user, Entity shooter, Vec3 origin, Vec3 direction, f32 max_distance,
+    u64 view_tick, BreakKernelCombatHit *out_hit) {
+    Fixture *fixture = (Fixture *)user;
+    if (fixture->block_hit) {
+        memset(out_hit, 0, sizeof(*out_hit));
+        out_hit->blocked = true;
+        return BREAK_KERNEL_OK;
+    }
+    return target_raycast(&fixture->target, shooter, origin, direction,
+                          max_distance, view_tick, out_hit);
+}
+
 static void record_event(void *user, const BreakCombatEvent *event) {
     EmittedEvents *events = (EmittedEvents *)user;
     if (events->count < sizeof(events->values) / sizeof(events->values[0])) {
@@ -109,6 +129,11 @@ static void record_event(void *user, const BreakCombatEvent *event) {
     if (events->reenter_pump) {
         events->nested_calls++;
         events->nested_processed += break_combat_session_pump(events->session, 8u);
+    }
+    if (events->reenter_advance && events->nested_advance_count < 2u) {
+        u32 index = events->nested_advance_count++;
+        events->nested_advance_results[index] = break_combat_session_advance(
+            events->session, 0.5f, 2u, 33333334u);
     }
 }
 
@@ -129,7 +154,17 @@ static BreakSessionManager *authenticated_manager(void) {
     return manager;
 }
 
-static bool fixture_init_with_reactor(Fixture *fixture, BreakNetReactor *reactor) {
+static BreakKernelError trusted_velocity(void *user, Entity shooter, Vec3 *out_velocity) {
+    Fixture *fixture = (Fixture *)user;
+    if (!fixture || !out_velocity || !entity_valid(shooter)) return BREAK_KERNEL_INVALID;
+    if (fixture->velocity_fails) return BREAK_KERNEL_FAILED;
+    *out_velocity = fixture->inherited_velocity;
+    return BREAK_KERNEL_OK;
+}
+
+static bool fixture_init_with_reactor(Fixture *fixture, BreakNetReactor *reactor,
+                                      const BreakCombatProjectileConfig *projectile,
+                                      u32 projectile_capacity, u32 damage) {
     memset(fixture, 0, sizeof(*fixture));
     fixture->world = world_create();
     if (!fixture->world) return false;
@@ -143,7 +178,7 @@ static bool fixture_init_with_reactor(Fixture *fixture, BreakNetReactor *reactor
     fixture->shooter = spawn_actor(fixture->kernel);
     fixture->target = spawn_actor(fixture->kernel);
     BreakKernelItemDesc ammo = {1u, 1000u};
-    BreakKernelWeaponDesc weapon = {1u, 1u, 7u, 32u, 0u, 1u};
+    BreakKernelWeaponDesc weapon = {1u, 1u, damage, 32u, 0u, 1u};
     if (!entity_valid(fixture->shooter) || !entity_valid(fixture->target) ||
         break_net_entity_map_bind_new(fixture->entities, WORLD_KEY, fixture->shooter,
                                       &fixture->shooter_id) != BREAK_NET_ENTITY_OK ||
@@ -157,19 +192,33 @@ static bool fixture_init_with_reactor(Fixture *fixture, BreakNetReactor *reactor
         break_kernel_weapon_tick(fixture->kernel, fixture->shooter, 1u) != BREAK_KERNEL_OK) {
         return false;
     }
+    if (projectile) {
+        BreakKernelProjectileConfig projectile_config = {fixture->kernel, projectile_capacity};
+        if (break_kernel_projectile_create(&projectile_config, &fixture->projectiles) !=
+            BREAK_KERNEL_OK) {
+            return false;
+        }
+    }
     fixture->manager = authenticated_manager();
     BreakCombatSessionConfig config;
     memset(&config, 0, sizeof(config));
     config.reactor = reactor;
     config.kernel = fixture->kernel;
-    config.hit_provider.user = &fixture->target;
-    config.hit_provider.raycast = target_raycast;
+    config.hit_provider.user = projectile ? (void *)fixture : (void *)&fixture->target;
+    config.hit_provider.raycast = projectile ? projectile_scene_raycast : target_raycast;
     config.entities = fixture->entities;
     config.world_key = WORLD_KEY;
     config.emit = record_event;
     config.emit_user = &fixture->emitted;
     config.max_connections = 2u;
     config.level_generation = LEVEL;
+    config.projectile = projectile;
+    BreakCombatProjectileConfig configured;
+    if (projectile) {
+        configured = *projectile;
+        configured.system = fixture->projectiles;
+        config.projectile = &configured;
+    }
     fixture->session = break_combat_session_create(&config);
     fixture->emitted.session = fixture->session;
     return fixture->manager && fixture->session &&
@@ -177,13 +226,31 @@ static bool fixture_init_with_reactor(Fixture *fixture, BreakNetReactor *reactor
 }
 
 static bool fixture_init(Fixture *fixture) {
-    return fixture_init_with_reactor(fixture, NULL);
+    return fixture_init_with_reactor(fixture, NULL, NULL, 0u, 7u);
+}
+
+static bool fixture_init_projectile_with_damage(Fixture *fixture, u32 capacity,
+                                                f32 speed, f32 lifetime, u32 damage) {
+    BreakCombatProjectileConfig projectile;
+    memset(&projectile, 0, sizeof(projectile));
+    projectile.speed = speed;
+    projectile.speed_scale = 1.0f;
+    projectile.lifetime = lifetime;
+    projectile.inherited_velocity = trusted_velocity;
+    projectile.velocity_user = fixture;
+    return fixture_init_with_reactor(fixture, NULL, &projectile, capacity, damage);
+}
+
+static bool fixture_init_projectile(Fixture *fixture, u32 capacity,
+                                    f32 speed, f32 lifetime) {
+    return fixture_init_projectile_with_damage(fixture, capacity, speed, lifetime, 7u);
 }
 
 static void fixture_destroy(Fixture *fixture) {
     break_session_manager_destroy(fixture->manager);
     break_combat_session_destroy(fixture->session);
     break_net_entity_map_destroy(fixture->entities);
+    break_kernel_projectile_destroy(fixture->projectiles);
     break_kernel_destroy(fixture->kernel);
     world_destroy(fixture->world);
 }
@@ -320,7 +387,7 @@ TEST(reactor_inbox_reaches_the_handler_without_executing_on_drain) {
     Transport transport;
     Fixture fixture;
     ASSERT_TRUE(transport_start(&transport));
-    if (!fixture_init_with_reactor(&fixture, transport.reactor)) {
+    if (!fixture_init_with_reactor(&fixture, transport.reactor, NULL, 0u, 7u)) {
         fixture_destroy(&fixture);
         transport_stop(&transport);
         ASSERT_TRUE(false);
@@ -581,7 +648,7 @@ TEST(publish_uses_real_reactor_recipients_and_counts_closed_failures) {
     BreakConnectionKey recipient = 0u;
     ASSERT_TRUE(transport_start(&transport));
     ASSERT_TRUE(break_net_reactor_add_identity_for_test(transport.reactor, CONNECTION, NULL));
-    if (!fixture_init_with_reactor(&fixture, transport.reactor)) {
+    if (!fixture_init_with_reactor(&fixture, transport.reactor, NULL, 0u, 7u)) {
         fixture_destroy(&fixture);
         transport_stop(&transport);
         ASSERT_TRUE(false);
@@ -653,7 +720,7 @@ TEST(outbound_overload_is_counted_and_does_not_block_other_recipients) {
     ASSERT_TRUE(transport_start(&transport));
     ASSERT_TRUE(break_net_reactor_add_identity_for_test(transport.reactor, CONNECTION, NULL));
     ASSERT_TRUE(break_net_reactor_add_identity_for_test(transport.reactor, 12u, NULL));
-    if (!fixture_init_with_reactor(&fixture, transport.reactor)) {
+    if (!fixture_init_with_reactor(&fixture, transport.reactor, NULL, 0u, 7u)) {
         fixture_destroy(&fixture);
         transport_stop(&transport);
         ASSERT_TRUE(false);
@@ -749,6 +816,356 @@ TEST(rebaseline_clears_old_level_queues_and_authorization_without_reusing_event_
     fixture_destroy(&fixture);
 }
 
+TEST(projectile_fire_emits_shot_then_delayed_damage) {
+    Fixture fixture;
+    if (!fixture_init_projectile(&fixture, 1u, 10.0f, 1.0f)) {
+        fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    ASSERT_TRUE(break_combat_session_open(fixture.session, CONNECTION, fixture.shooter));
+    ASSERT_TRUE(deliver(&fixture, CONNECTION, 1u, LEVEL, 1u));
+    ASSERT_EQ(break_combat_session_pump_at(fixture.session, 8u, 1u, 16666667u), 1u);
+    ASSERT_EQ(fixture.emitted.count, 1u);
+    ASSERT_EQ(fixture.emitted.values[0].kind, BREAK_COMBAT_EVENT_SHOT);
+    ASSERT_EQ(fixture.emitted.values[0].transaction, 1u);
+    ASSERT_EQ(target_health(&fixture), 100);
+    ASSERT_EQ(shooter_ammo(&fixture), 31u);
+    ASSERT_EQ(break_combat_session_advance(fixture.session, 0.5f, 2u, 33333334u),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(fixture.emitted.count, 2u);
+    ASSERT_EQ(fixture.emitted.values[1].kind, BREAK_COMBAT_EVENT_DAMAGE);
+    ASSERT_EQ(fixture.emitted.values[1].event_id, 2u);
+    ASSERT_EQ(fixture.emitted.values[1].source, fixture.shooter_id);
+    ASSERT_EQ(fixture.emitted.values[1].target, fixture.target_id);
+    ASSERT_EQ(fixture.emitted.values[1].health, 93);
+    ASSERT_EQ(fixture.emitted.values[1].prediction_handle, 23u);
+    ASSERT_EQ(fixture.emitted.values[1].hit_distance, 5.0f);
+    BreakCombatSessionStats stats;
+    break_combat_session_stats(fixture.session, &stats);
+    ASSERT_EQ(stats.projectiles_launched, 1u);
+    ASSERT_EQ(stats.projectile_impacts, 1u);
+    ASSERT_EQ(stats.projectile_errors, 0u);
+    ASSERT_EQ(break_combat_session_advance(fixture.session, 0.5f, 3u, 50000001u),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(fixture.emitted.count, 2u);
+    fixture_destroy(&fixture);
+}
+
+TEST(lethal_projectile_emits_damage_then_one_death) {
+    Fixture fixture;
+    if (!fixture_init_projectile_with_damage(&fixture, 1u, 10.0f, 1.0f, 100u)) {
+        fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    ASSERT_TRUE(break_combat_session_open(fixture.session, CONNECTION, fixture.shooter));
+    ASSERT_TRUE(deliver(&fixture, CONNECTION, 1u, LEVEL, 1u));
+    ASSERT_EQ(break_combat_session_pump_at(fixture.session, 8u, 1u, 16666667u), 1u);
+    ASSERT_EQ(break_combat_session_advance(fixture.session, 0.5f, 2u, 33333334u),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(fixture.emitted.count, 3u);
+    ASSERT_EQ(fixture.emitted.values[0].kind, BREAK_COMBAT_EVENT_SHOT);
+    ASSERT_EQ(fixture.emitted.values[1].kind, BREAK_COMBAT_EVENT_DAMAGE);
+    ASSERT_EQ(fixture.emitted.values[2].kind, BREAK_COMBAT_EVENT_DEATH);
+    ASSERT_EQ(fixture.emitted.values[1].transaction, 1u);
+    ASSERT_EQ(fixture.emitted.values[2].transaction, 1u);
+    ASSERT_EQ(fixture.emitted.values[1].event_id, 2u);
+    ASSERT_EQ(fixture.emitted.values[2].event_id, 3u);
+    ASSERT_EQ(target_health(&fixture), 0);
+    ASSERT_EQ(break_combat_session_advance(fixture.session, 0.5f, 3u, 50000001u),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(fixture.emitted.count, 3u);
+    fixture_destroy(&fixture);
+}
+
+TEST(projectile_capacity_duplicates_and_legacy_pump_are_bounded) {
+    Fixture fixture;
+    if (!fixture_init_projectile(&fixture, 1u, 10.0f, 1.0f)) {
+        fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    ASSERT_FALSE(deliver(&fixture, CONNECTION, 1u, LEVEL, 1u));
+    ASSERT_EQ(shooter_ammo(&fixture), 32u);
+    BreakCombatSessionStats stats;
+    break_combat_session_stats(fixture.session, &stats);
+    ASSERT_EQ(stats.rejected, 1u);
+    ASSERT_TRUE(break_combat_session_open(fixture.session, CONNECTION, fixture.shooter));
+    ASSERT_TRUE(deliver(&fixture, CONNECTION, 1u, LEVEL, 1u));
+    ASSERT_TRUE(deliver(&fixture, CONNECTION, 1u, LEVEL, 2u));
+    ASSERT_EQ(break_combat_session_pump(fixture.session, 8u), 0u);
+    ASSERT_EQ(shooter_ammo(&fixture), 32u);
+    ASSERT_EQ(break_combat_session_pump_at(fixture.session, 8u, 1u, 16666667u), 1u);
+    ASSERT_EQ(fixture.emitted.count, 1u);
+    ASSERT_TRUE(deliver(&fixture, CONNECTION, 2u, LEVEL, 3u));
+    ASSERT_EQ(break_combat_session_pump_at(fixture.session, 8u, 2u, 33333334u), 0u);
+    ASSERT_EQ(shooter_ammo(&fixture), 31u);
+    break_combat_session_stats(fixture.session, &stats);
+    ASSERT_EQ(stats.accepted, 1u);
+    ASSERT_EQ(stats.duplicates, 1u);
+    ASSERT_EQ(stats.rejected, 2u);
+    ASSERT_EQ(stats.projectiles_launched, 1u);
+    ASSERT_EQ(break_combat_session_advance(fixture.session, 0.5f, 2u, 33333334u),
+              BREAK_KERNEL_OK);
+    ASSERT_TRUE(deliver(&fixture, CONNECTION, 3u, LEVEL, 4u));
+    ASSERT_EQ(break_combat_session_pump_at(fixture.session, 8u, 3u, 50000001u), 1u);
+    ASSERT_EQ(shooter_ammo(&fixture), 30u);
+    break_combat_session_stats(fixture.session, &stats);
+    ASSERT_EQ(stats.accepted, 2u);
+    ASSERT_EQ(stats.projectiles_launched, 2u);
+    fixture_destroy(&fixture);
+}
+
+TEST(velocity_failure_and_pending_capacity_are_atomic) {
+    Fixture fixture;
+    if (!fixture_init_projectile(&fixture, 1u, 10.0f, 1.0f)) {
+        fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    ASSERT_TRUE(break_combat_session_open(fixture.session, CONNECTION, fixture.shooter));
+    fixture.velocity_fails = true;
+    ASSERT_TRUE(deliver(&fixture, CONNECTION, 1u, LEVEL, 1u));
+    ASSERT_EQ(break_combat_session_pump_at(fixture.session, 8u, 1u, 16666667u), 0u);
+    ASSERT_EQ(shooter_ammo(&fixture), 32u);
+    fixture.velocity_fails = false;
+    fixture.inherited_velocity = vec3(0, 0, -10.0f);
+    ASSERT_TRUE(deliver(&fixture, CONNECTION, 1u, LEVEL, 2u));
+    ASSERT_EQ(break_combat_session_pump_at(fixture.session, 8u, 1u, 16666667u), 0u);
+    ASSERT_EQ(shooter_ammo(&fixture), 32u);
+    fixture.inherited_velocity = vec3(0, 0, 0);
+    ASSERT_TRUE(deliver(&fixture, CONNECTION, 1u, LEVEL, 3u));
+    ASSERT_EQ(break_combat_session_pump_at(fixture.session, 8u, 1u, 16666667u), 1u);
+    ASSERT_EQ(shooter_ammo(&fixture), 31u);
+    ASSERT_EQ(break_kernel_projectile_clear(fixture.projectiles), BREAK_KERNEL_OK);
+    ASSERT_TRUE(deliver(&fixture, CONNECTION, 2u, LEVEL, 4u));
+    ASSERT_EQ(break_combat_session_pump_at(fixture.session, 8u, 2u, 33333334u), 0u);
+    ASSERT_EQ(shooter_ammo(&fixture), 31u);
+    ASSERT_EQ(fixture.emitted.count, 1u);
+    ASSERT_EQ(target_health(&fixture), 100);
+    BreakCombatSessionStats stats;
+    break_combat_session_stats(fixture.session, &stats);
+    ASSERT_EQ(stats.accepted, 1u);
+    ASSERT_EQ(stats.rejected, 3u);
+    ASSERT_EQ(stats.projectiles_launched, 1u);
+    fixture_destroy(&fixture);
+}
+
+TEST(close_and_key_reuse_keep_original_projectile_context) {
+    Fixture fixture;
+    if (!fixture_init_projectile(&fixture, 1u, 10.0f, 1.0f)) {
+        fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    ASSERT_TRUE(break_combat_session_open(fixture.session, CONNECTION, fixture.shooter));
+    ASSERT_TRUE(deliver(&fixture, CONNECTION, 1u, LEVEL, 1u));
+    ASSERT_EQ(break_combat_session_pump_at(fixture.session, 8u, 1u, 16666667u), 1u);
+    ASSERT_TRUE(break_combat_session_close(fixture.session, CONNECTION));
+    ASSERT_TRUE(break_combat_session_open(fixture.session, CONNECTION, fixture.target));
+    ASSERT_EQ(break_combat_session_advance(fixture.session, 0.5f, 2u, 33333334u),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(fixture.emitted.count, 2u);
+    ASSERT_EQ(fixture.emitted.values[1].source, fixture.shooter_id);
+    ASSERT_NEQ(fixture.emitted.values[1].source, fixture.target_id);
+    ASSERT_EQ(fixture.emitted.values[1].prediction_handle, 23u);
+    ASSERT_EQ(target_health(&fixture), 93);
+    fixture_destroy(&fixture);
+}
+
+TEST(projectile_events_cannot_reenter_owner_advance) {
+    Fixture fixture;
+    if (!fixture_init_projectile(&fixture, 1u, 10.0f, 1.0f)) {
+        fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    fixture.emitted.reenter_advance = true;
+    ASSERT_TRUE(break_combat_session_open(fixture.session, CONNECTION, fixture.shooter));
+    ASSERT_TRUE(deliver(&fixture, CONNECTION, 1u, LEVEL, 1u));
+    ASSERT_EQ(break_combat_session_pump_at(fixture.session, 8u, 1u, 16666667u), 1u);
+    ASSERT_EQ(break_combat_session_advance(fixture.session, 0.5f, 2u, 33333334u),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(fixture.emitted.nested_advance_count, 2u);
+    ASSERT_EQ(fixture.emitted.nested_advance_results[0], BREAK_KERNEL_REJECTED);
+    ASSERT_EQ(fixture.emitted.nested_advance_results[1], BREAK_KERNEL_REJECTED);
+    ASSERT_EQ(fixture.emitted.count, 2u);
+    ASSERT_EQ(target_health(&fixture), 93);
+    fixture_destroy(&fixture);
+}
+
+TEST(projectile_rebaseline_clears_old_domain_and_resizes_pending) {
+    Fixture fixture;
+    if (!fixture_init_projectile(&fixture, 1u, 10.0f, 1.0f)) {
+        fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    ASSERT_TRUE(break_combat_session_open(fixture.session, CONNECTION, fixture.shooter));
+    ASSERT_TRUE(deliver(&fixture, CONNECTION, 1u, LEVEL, 1u));
+    ASSERT_EQ(break_combat_session_pump_at(fixture.session, 8u, 1u, 16666667u), 1u);
+    ASSERT_EQ(fixture.emitted.count, 1u);
+    World *new_world = world_create();
+    ASSERT_NOT_NULL(new_world);
+    world_register_component(new_world, BREAK_KERNEL_POSITION_COMPONENT, sizeof(Vec3));
+    BreakKernel *new_kernel = break_kernel_create(new_world, NULL);
+    ASSERT_NOT_NULL(new_kernel);
+    Entity new_shooter = spawn_actor(new_kernel);
+    Entity new_target = spawn_actor(new_kernel);
+    BreakKernelItemDesc ammo = {1u, 1000u};
+    BreakKernelWeaponDesc weapon = {1u, 1u, 7u, 32u, 0u, 1u};
+    ASSERT_EQ(break_kernel_item_define(new_kernel, &ammo), BREAK_KERNEL_OK);
+    ASSERT_EQ(break_kernel_weapon_define(new_kernel, &weapon), BREAK_KERNEL_OK);
+    ASSERT_EQ(break_kernel_weapon_equip(new_kernel, new_shooter, 1u), BREAK_KERNEL_OK);
+    ASSERT_EQ(break_kernel_inventory_add(new_kernel, new_shooter, 1u, 32u), BREAK_KERNEL_OK);
+    ASSERT_EQ(break_kernel_weapon_begin_reload(new_kernel, new_shooter), BREAK_KERNEL_OK);
+    ASSERT_EQ(break_kernel_weapon_tick(new_kernel, new_shooter, 1u), BREAK_KERNEL_OK);
+    ASSERT_EQ(break_net_entity_map_rebind(fixture.entities, fixture.shooter_id, WORLD_KEY,
+                                          new_shooter), BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(break_net_entity_map_rebind(fixture.entities, fixture.target_id, WORLD_KEY,
+                                          new_target), BREAK_NET_ENTITY_OK);
+    BreakKernelProjectileSystem *new_projectiles = NULL;
+    BreakKernelProjectileConfig domain = {new_kernel, 2u};
+    ASSERT_EQ(break_kernel_projectile_create(&domain, &new_projectiles), BREAK_KERNEL_OK);
+    BreakCombatProjectileConfig projectile;
+    memset(&projectile, 0, sizeof(projectile));
+    projectile.system = new_projectiles;
+    projectile.speed = 10.0f;
+    projectile.speed_scale = 1.0f;
+    projectile.lifetime = 1.0f;
+    BreakCombatProjectileConfig wrong_domain = projectile;
+    wrong_domain.system = fixture.projectiles;
+    ASSERT_FALSE(break_combat_session_rebaseline_projectile(
+        fixture.session, new_kernel, LEVEL + 1u, &wrong_domain));
+    u32 active = 99u;
+    ASSERT_EQ(break_kernel_projectile_active_count(fixture.projectiles, &active), BREAK_KERNEL_OK);
+    ASSERT_EQ(active, 1u);
+    ASSERT_TRUE(break_combat_session_rebaseline_projectile(
+        fixture.session, new_kernel, LEVEL + 1u, &projectile));
+    ASSERT_EQ(break_kernel_projectile_active_count(fixture.projectiles, &active), BREAK_KERNEL_OK);
+    ASSERT_EQ(active, 0u);
+    ASSERT_EQ(break_kernel_projectile_active_count(new_projectiles, &active), BREAK_KERNEL_OK);
+    ASSERT_EQ(active, 0u);
+    ASSERT_TRUE(break_combat_session_open(fixture.session, CONNECTION, new_shooter));
+    ASSERT_FALSE(deliver(&fixture, CONNECTION, 1u, LEVEL, 2u));
+    ASSERT_TRUE(deliver(&fixture, CONNECTION, 1u, LEVEL + 1u, 3u));
+    ASSERT_EQ(break_combat_session_pump_at(fixture.session, 8u, 4u, 66666668u), 1u);
+    ASSERT_EQ(break_combat_session_advance(fixture.session, 0.5f, 5u, 83333335u),
+              BREAK_KERNEL_OK);
+    i32 health = 0;
+    ASSERT_EQ(break_kernel_combat_health(new_kernel, new_target, &health), BREAK_KERNEL_OK);
+    ASSERT_EQ(health, 93);
+    ASSERT_EQ(fixture.emitted.count, 3u);
+    ASSERT_EQ(fixture.emitted.values[1].event_id, 2u);
+    ASSERT_EQ(fixture.emitted.values[1].level_generation, LEVEL + 1u);
+    ASSERT_EQ(fixture.emitted.values[2].event_id, 3u);
+    BreakCombatSessionStats stats;
+    break_combat_session_stats(fixture.session, &stats);
+    ASSERT_EQ(stats.accepted, 2u);
+    ASSERT_EQ(stats.rejected, 1u);
+    ASSERT_EQ(stats.projectiles_launched, 2u);
+    ASSERT_EQ(stats.projectile_impacts, 1u);
+    break_kernel_projectile_destroy(fixture.projectiles);
+    break_kernel_destroy(fixture.kernel);
+    world_destroy(fixture.world);
+    fixture.kernel = new_kernel;
+    fixture.world = new_world;
+    fixture.shooter = new_shooter;
+    fixture.target = new_target;
+    fixture.projectiles = new_projectiles;
+    fixture_destroy(&fixture);
+}
+
+TEST(projectile_block_releases_notification_capacity_without_damage) {
+    Fixture fixture;
+    if (!fixture_init_projectile(&fixture, 1u, 10.0f, 1.0f)) {
+        fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    fixture.block_hit = true;
+    ASSERT_TRUE(break_combat_session_open(fixture.session, CONNECTION, fixture.shooter));
+    ASSERT_TRUE(deliver(&fixture, CONNECTION, 1u, LEVEL, 1u));
+    ASSERT_EQ(break_combat_session_pump_at(fixture.session, 8u, 1u, 16666667u), 1u);
+    ASSERT_EQ(break_combat_session_advance(fixture.session, 0.5f, 2u, 33333334u),
+              BREAK_KERNEL_OK);
+    BreakCombatSessionStats stats;
+    break_combat_session_stats(fixture.session, &stats);
+    ASSERT_EQ(stats.projectile_blocked, 1u);
+    ASSERT_EQ(stats.projectile_impacts, 0u);
+    ASSERT_EQ(fixture.emitted.count, 1u);
+    ASSERT_EQ(target_health(&fixture), 100);
+    fixture.block_hit = false;
+    ASSERT_TRUE(deliver(&fixture, CONNECTION, 2u, LEVEL, 2u));
+    ASSERT_EQ(break_combat_session_pump_at(fixture.session, 8u, 3u, 50000001u), 1u);
+    break_combat_session_stats(fixture.session, &stats);
+    ASSERT_EQ(stats.accepted, 2u);
+    ASSERT_EQ(stats.projectiles_launched, 2u);
+    ASSERT_EQ(fixture.emitted.count, 2u);
+    fixture_destroy(&fixture);
+}
+
+TEST(projectile_expiry_releases_notification_capacity_without_raycast) {
+    Fixture fixture;
+    if (!fixture_init_projectile(&fixture, 1u, 10.0f, 0.001f)) {
+        fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    ASSERT_TRUE(break_combat_session_open(fixture.session, CONNECTION, fixture.shooter));
+    ASSERT_TRUE(deliver(&fixture, CONNECTION, 1u, LEVEL, 1u));
+    ASSERT_EQ(break_combat_session_pump_at(fixture.session, 8u, 1u, 16666667u), 1u);
+    ASSERT_EQ(break_combat_session_advance(fixture.session, 0.5f, 2u, 33333334u),
+              BREAK_KERNEL_OK);
+    BreakCombatSessionStats stats;
+    break_combat_session_stats(fixture.session, &stats);
+    ASSERT_EQ(stats.projectile_expired, 1u);
+    ASSERT_EQ(stats.projectile_errors, 0u);
+    ASSERT_EQ(fixture.emitted.count, 1u);
+    ASSERT_EQ(target_health(&fixture), 100);
+    ASSERT_TRUE(deliver(&fixture, CONNECTION, 2u, LEVEL, 2u));
+    ASSERT_EQ(break_combat_session_pump_at(fixture.session, 8u, 3u, 50000001u), 1u);
+    break_combat_session_stats(fixture.session, &stats);
+    ASSERT_EQ(stats.accepted, 2u);
+    ASSERT_EQ(stats.projectiles_launched, 2u);
+    ASSERT_EQ(fixture.emitted.count, 2u);
+    fixture_destroy(&fixture);
+}
+
+TEST(projectile_configuration_rejects_invalid_parameters_and_kernel_mismatch) {
+    Fixture fixture;
+    if (!fixture_init(&fixture)) {
+        fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    BreakKernelProjectileSystem *projectiles = NULL;
+    BreakKernelProjectileConfig domain = {fixture.kernel, 1u};
+    ASSERT_EQ(break_kernel_projectile_create(&domain, &projectiles), BREAK_KERNEL_OK);
+    BreakCombatProjectileConfig projectile;
+    memset(&projectile, 0, sizeof(projectile));
+    projectile.system = projectiles;
+    projectile.speed = 0.0f;
+    projectile.speed_scale = 1.0f;
+    projectile.lifetime = 1.0f;
+    BreakCombatSessionConfig config;
+    memset(&config, 0, sizeof(config));
+    config.kernel = fixture.kernel;
+    config.hit_provider.user = &fixture.target;
+    config.hit_provider.raycast = target_raycast;
+    config.entities = fixture.entities;
+    config.world_key = WORLD_KEY;
+    config.max_connections = 1u;
+    config.level_generation = LEVEL;
+    config.projectile = &projectile;
+    ASSERT_TRUE(break_combat_session_create(&config) == NULL);
+    projectile.speed = 10.0f;
+    projectile.lifetime = 0.0009f;
+    ASSERT_TRUE(break_combat_session_create(&config) == NULL);
+    projectile.lifetime = 1.0f;
+    projectile.system = NULL;
+    ASSERT_TRUE(break_combat_session_create(&config) == NULL);
+    projectile.system = projectiles;
+    BreakKernel *other_kernel = break_kernel_create(fixture.world, NULL);
+    ASSERT_NOT_NULL(other_kernel);
+    config.kernel = other_kernel;
+    ASSERT_TRUE(break_combat_session_create(&config) == NULL);
+    break_kernel_destroy(other_kernel);
+    break_kernel_projectile_destroy(projectiles);
+    fixture_destroy(&fixture);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(authenticated_open_connection_queues_fire_for_the_owner_pump);
     RUN_TEST(unopened_unauthenticated_and_old_level_requests_are_inert);
@@ -764,4 +1181,14 @@ TEST_MAIN_BEGIN()
     RUN_TEST(publish_uses_real_reactor_recipients_and_counts_closed_failures);
     RUN_TEST(outbound_overload_is_counted_and_does_not_block_other_recipients);
     RUN_TEST(rebaseline_clears_old_level_queues_and_authorization_without_reusing_event_ids);
+    RUN_TEST(projectile_fire_emits_shot_then_delayed_damage);
+    RUN_TEST(lethal_projectile_emits_damage_then_one_death);
+    RUN_TEST(projectile_capacity_duplicates_and_legacy_pump_are_bounded);
+    RUN_TEST(velocity_failure_and_pending_capacity_are_atomic);
+    RUN_TEST(close_and_key_reuse_keep_original_projectile_context);
+    RUN_TEST(projectile_events_cannot_reenter_owner_advance);
+    RUN_TEST(projectile_rebaseline_clears_old_domain_and_resizes_pending);
+    RUN_TEST(projectile_block_releases_notification_capacity_without_damage);
+    RUN_TEST(projectile_expiry_releases_notification_capacity_without_raycast);
+    RUN_TEST(projectile_configuration_rejects_invalid_parameters_and_kernel_mismatch);
 TEST_MAIN_END()

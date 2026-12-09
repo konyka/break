@@ -1,6 +1,7 @@
 #include <network/break_combat_session.h>
 #include <network/break_replay_window.h>
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -18,6 +19,13 @@ typedef struct {
     u32 count;
 } BreakCombatSlot;
 
+typedef struct {
+    bool used;
+    u64 projectile_id;
+    BreakNetEntityId source_id;
+    BreakCombatFireRequest request;
+} PendingProjectile;
+
 struct BreakCombatSession {
     BreakNetReactor *reactor;
     BreakKernel *kernel;
@@ -33,7 +41,11 @@ struct BreakCombatSession {
     u64 next_event_id;
     BreakNetEntityId hit_target_id;
     BreakCombatSessionStats stats;
+    BreakCombatProjectileConfig projectile;
+    PendingProjectile *pending;
+    u32 pending_capacity;
     bool in_pump;
+    bool in_advance;
 };
 
 static BreakCombatSlot *find_slot(BreakCombatSession *session,
@@ -53,6 +65,45 @@ static bool entity_id(const BreakCombatSession *session, Entity entity,
     return session && out_id && entity_valid(entity) &&
            break_net_entity_map_id(session->entities, session->world_key, entity, out_id) ==
                BREAK_NET_ENTITY_OK && *out_id != 0u;
+}
+
+static bool projectile_config_valid(const BreakCombatProjectileConfig *config,
+                                    const BreakKernel *kernel, u32 *out_capacity) {
+    if (!config) {
+        *out_capacity = 0u;
+        return true;
+    }
+    if (!config->system || break_kernel_projectile_kernel(config->system) != kernel ||
+        !isfinite(config->speed) || config->speed <= 0.0f ||
+        !isfinite(config->speed_scale) || config->speed_scale <= 0.0f ||
+        !isfinite(config->lifetime) || config->lifetime <= 0.0f ||
+        !isfinite(config->lifetime * 1000.0f) || config->lifetime * 1000.0f < 1.0f) {
+        return false;
+    }
+    u32 capacity = break_kernel_projectile_capacity(config->system);
+    u32 active = 0u;
+    if (capacity == 0u || capacity > BREAK_KERNEL_PROJECTILE_MAX_CAPACITY ||
+        break_kernel_projectile_active_count(config->system, &active) != BREAK_KERNEL_OK) {
+        return false;
+    }
+    *out_capacity = capacity;
+    return true;
+}
+
+static PendingProjectile *find_pending(BreakCombatSession *session, u64 projectile_id) {
+    for (u32 i = 0u; i < session->pending_capacity; ++i) {
+        if (session->pending[i].used && session->pending[i].projectile_id == projectile_id) {
+            return &session->pending[i];
+        }
+    }
+    return NULL;
+}
+
+static PendingProjectile *find_pending_free(BreakCombatSession *session) {
+    for (u32 i = 0u; i < session->pending_capacity; ++i) {
+        if (!session->pending[i].used) return &session->pending[i];
+    }
+    return NULL;
 }
 
 static BreakKernelError raycast_with_identity(void *user, Entity shooter, Vec3 origin,
@@ -120,12 +171,24 @@ BreakCombatSession *break_combat_session_create(const BreakCombatSessionConfig *
     if (!config || !config->kernel || !config->hit_provider.raycast || !config->entities ||
         config->max_connections == 0u || config->max_connections > BREAK_COMBAT_MAX_CONNECTIONS ||
         config->level_generation == 0u) return NULL;
+    u32 pending_capacity = 0u;
+    if (!projectile_config_valid(config->projectile, config->kernel, &pending_capacity)) {
+        return NULL;
+    }
     BreakCombatSession *session = (BreakCombatSession *)calloc(1u, sizeof(*session));
     if (!session) return NULL;
     session->slots = (BreakCombatSlot *)calloc(config->max_connections, sizeof(*session->slots));
     if (!session->slots) {
         free(session);
         return NULL;
+    }
+    if (pending_capacity != 0u) {
+        session->pending = (PendingProjectile *)calloc(pending_capacity, sizeof(*session->pending));
+        if (!session->pending) {
+            free(session->slots);
+            free(session);
+            return NULL;
+        }
     }
     session->reactor = config->reactor;
     session->kernel = config->kernel;
@@ -136,11 +199,14 @@ BreakCombatSession *break_combat_session_create(const BreakCombatSessionConfig *
     session->emit_user = config->emit_user;
     session->max_connections = config->max_connections;
     session->level_generation = config->level_generation;
+    session->pending_capacity = pending_capacity;
+    if (config->projectile) session->projectile = *config->projectile;
     return session;
 }
 
 void break_combat_session_destroy(BreakCombatSession *session) {
     if (!session) return;
+    free(session->pending);
     free(session->slots);
     free(session);
 }
@@ -157,7 +223,7 @@ bool break_combat_session_attach(BreakCombatSession *session,
 bool break_combat_session_open(BreakCombatSession *session,
                                BreakConnectionKey connection, Entity shooter) {
     if (!session || !session->manager || connection == 0u || !entity_valid(shooter) ||
-        find_slot(session, connection) ||
+        find_slot(session, connection) || session->in_pump || session->in_advance ||
         break_session_manager_state(session->manager, connection) != BREAK_SESSION_AUTHENTICATED) {
         return false;
     }
@@ -184,13 +250,13 @@ bool break_combat_session_open(BreakCombatSession *session,
 bool break_combat_session_close(BreakCombatSession *session,
                                 BreakConnectionKey connection) {
     BreakCombatSlot *slot = find_slot(session, connection);
-    if (!slot) return false;
+    if (!slot || session->in_pump || session->in_advance) return false;
     memset(slot, 0, sizeof(*slot));
     return true;
 }
 
 static bool emit_event(BreakCombatSession *session, BreakCombatEventKind kind,
-                       const BreakCombatSlot *slot, const BreakCombatFireRequest *request,
+                       BreakNetEntityId source_id, const BreakCombatFireRequest *request,
                        const BreakKernelCombatShot *shot) {
     if (session->next_event_id == UINT64_MAX) return false;
     BreakCombatEvent event;
@@ -200,7 +266,7 @@ static bool emit_event(BreakCombatSession *session, BreakCombatEventKind kind,
     event.event_id = ++session->next_event_id;
     event.transaction = kind == BREAK_COMBAT_EVENT_SHOT ? shot->fire.sequence
                                                         : shot->damage.transaction;
-    event.source = slot->shooter_id;
+    event.source = source_id;
     event.target = shot->has_hit ? session->hit_target_id : 0u;
     event.weapon_id = shot->fire.weapon_id;
     event.health = shot->has_hit ? shot->damage.health : 0;
@@ -214,8 +280,42 @@ static bool emit_event(BreakCombatSession *session, BreakCombatEventKind kind,
     return true;
 }
 
-u32 break_combat_session_pump(BreakCombatSession *session, u32 budget) {
-    if (!session || budget == 0u || session->in_pump) return 0u;
+static void emit_impact(BreakCombatSession *session, BreakNetEntityId source_id,
+                        const BreakCombatFireRequest *request,
+                        const BreakKernelCombatShot *shot) {
+    if (!shot->has_hit || shot->hit_error != BREAK_KERNEL_OK ||
+        shot->damage.health == shot->damage.previous_health) {
+        return;
+    }
+    (void)emit_event(session, BREAK_COMBAT_EVENT_DAMAGE, source_id, request, shot);
+    if (shot->damage.died) {
+        (void)emit_event(session, BREAK_COMBAT_EVENT_DEATH, source_id, request, shot);
+    }
+}
+
+static void complete_projectile(void *user, u64 projectile_id,
+                                BreakKernelProjectileCompletion completion,
+                                const BreakKernelCombatShot *shot) {
+    BreakCombatSession *session = (BreakCombatSession *)user;
+    PendingProjectile *pending = find_pending(session, projectile_id);
+    if (!pending) {
+        session->stats.projectile_errors++;
+        return;
+    }
+    if (completion == BREAK_KERNEL_PROJECTILE_IMPACT) {
+        if (!shot || !shot->has_hit || shot->hit_error != BREAK_KERNEL_OK) {
+            session->stats.projectile_errors++;
+            return;
+        }
+        emit_impact(session, pending->source_id, &pending->request, shot);
+    }
+    memset(pending, 0, sizeof(*pending));
+}
+
+u32 break_combat_session_pump_at(BreakCombatSession *session, u32 budget,
+                                 u64 current_tick, u64 frame_start_ns) {
+    if (!session || budget == 0u || session->in_pump || session->in_advance) return 0u;
+    if (session->projectile.system && current_tick == 0u) return 0u;
     session->in_pump = true;
     u32 processed = 0u;
     for (usize i = 0u; i < session->max_connections && processed < budget; ++i) {
@@ -236,29 +336,86 @@ u32 break_combat_session_pump(BreakCombatSession *session, u32 budget) {
                 session->stats.rejected++;
                 continue;
             }
-            BreakKernelCombatHitProvider provider = {session, raycast_with_identity};
             BreakKernelCombatShot shot;
-            if (break_kernel_combat_fire(session->kernel, slot->shooter, request.origin,
-                                         request.direction, request.max_distance,
-                                         request.view_tick, &provider, &shot) != BREAK_KERNEL_OK) {
-                session->stats.rejected++;
-                continue;
+            BreakKernelError result;
+            if (session->projectile.system) {
+                PendingProjectile *pending = find_pending_free(session);
+                u32 active = 0u;
+                if (!pending ||
+                    break_kernel_projectile_active_count(session->projectile.system, &active) !=
+                        BREAK_KERNEL_OK ||
+                    active >= break_kernel_projectile_capacity(session->projectile.system)) {
+                    session->stats.rejected++;
+                    continue;
+                }
+                Vec3 inherited_velocity = vec3(0, 0, 0);
+                if (session->projectile.inherited_velocity) {
+                    result = session->projectile.inherited_velocity(
+                        session->projectile.velocity_user, slot->shooter, &inherited_velocity);
+                    if (result != BREAK_KERNEL_OK) {
+                        session->stats.rejected++;
+                        continue;
+                    }
+                }
+                BreakKernelProjectileLaunch launch = {
+                    slot->shooter, request.origin, request.direction, inherited_velocity,
+                    session->projectile.speed, session->projectile.speed_scale,
+                    session->projectile.lifetime, frame_start_ns
+                };
+                result = break_kernel_projectile_fire(session->projectile.system, &launch, &shot);
+                if (result != BREAK_KERNEL_OK) {
+                    session->stats.rejected++;
+                    continue;
+                }
+                pending->used = true;
+                pending->projectile_id = shot.fire.sequence;
+                pending->source_id = slot->shooter_id;
+                pending->request = request;
+                session->stats.projectiles_launched++;
+            } else {
+                BreakKernelCombatHitProvider provider = {session, raycast_with_identity};
+                result = break_kernel_combat_fire(session->kernel, slot->shooter, request.origin,
+                                                  request.direction, request.max_distance,
+                                                  request.view_tick, &provider, &shot);
+                if (result != BREAK_KERNEL_OK) {
+                    session->stats.rejected++;
+                    continue;
+                }
             }
             (void)break_replay_window_check_and_mark(&slot->replay, request.sequence);
             session->stats.accepted++;
             processed++;
-            (void)emit_event(session, BREAK_COMBAT_EVENT_SHOT, slot, &request, &shot);
-            if (shot.has_hit && shot.hit_error == BREAK_KERNEL_OK &&
-                shot.damage.health != shot.damage.previous_health) {
-                (void)emit_event(session, BREAK_COMBAT_EVENT_DAMAGE, slot, &request, &shot);
-                if (shot.damage.died) {
-                    (void)emit_event(session, BREAK_COMBAT_EVENT_DEATH, slot, &request, &shot);
-                }
-            }
+            (void)emit_event(session, BREAK_COMBAT_EVENT_SHOT, slot->shooter_id, &request, &shot);
+            emit_impact(session, slot->shooter_id, &request, &shot);
         }
     }
     session->in_pump = false;
     return processed;
+}
+
+u32 break_combat_session_pump(BreakCombatSession *session, u32 budget) {
+    return break_combat_session_pump_at(session, budget, 0u, 0u);
+}
+
+BreakKernelError break_combat_session_advance(
+    BreakCombatSession *session, f32 dt, u64 current_tick, u64 frame_start_ns) {
+    if (!session) return BREAK_KERNEL_INVALID;
+    if (!session->projectile.system || session->in_pump || session->in_advance) {
+        return BREAK_KERNEL_REJECTED;
+    }
+    session->in_advance = true;
+    BreakKernelCombatHitProvider provider = {session, raycast_with_identity};
+    BreakKernelProjectileTickResult result;
+    BreakKernelError status = break_kernel_projectile_advance(
+        session->projectile.system, dt, current_tick, frame_start_ns, &provider,
+        complete_projectile, session, &result);
+    session->in_advance = false;
+    if (status != BREAK_KERNEL_OK) return status;
+    session->stats.projectile_impacts += result.impacts;
+    session->stats.projectile_blocked += result.blocked;
+    session->stats.projectile_expired += result.expired;
+    session->stats.projectile_errors += result.errors;
+    return result.first_error;
 }
 
 BreakNetSendResult break_combat_session_publish(BreakCombatSession *session,
@@ -290,13 +447,56 @@ u32 break_combat_session_publish_all(BreakCombatSession *session,
     return sent;
 }
 
-bool break_combat_session_rebaseline(BreakCombatSession *session,
-                                     BreakKernel *kernel, u64 level_generation) {
-    if (!session || !kernel || level_generation == 0u || session->in_pump) return false;
+bool break_combat_session_rebaseline_projectile(
+    BreakCombatSession *session, BreakKernel *kernel, u64 level_generation,
+    const BreakCombatProjectileConfig *projectile) {
+    if (!session || !kernel || level_generation == 0u || session->in_pump || session->in_advance) {
+        return false;
+    }
+    u32 new_capacity = 0u;
+    if (!projectile_config_valid(projectile, kernel, &new_capacity)) return false;
+    if (session->projectile.system) {
+        u32 active = 0u;
+        if (break_kernel_projectile_active_count(session->projectile.system, &active) !=
+            BREAK_KERNEL_OK) {
+            return false;
+        }
+    }
+    PendingProjectile *new_pending = NULL;
+    bool resize = new_capacity != session->pending_capacity;
+    if (resize && new_capacity != 0u) {
+        new_pending = (PendingProjectile *)calloc(new_capacity, sizeof(*new_pending));
+        if (!new_pending) return false;
+    }
+    if (session->projectile.system &&
+        break_kernel_projectile_clear(session->projectile.system) != BREAK_KERNEL_OK) {
+        free(new_pending);
+        return false;
+    }
+    if (projectile && projectile->system != session->projectile.system &&
+        break_kernel_projectile_clear(projectile->system) != BREAK_KERNEL_OK) {
+        free(new_pending);
+        return false;
+    }
     memset(session->slots, 0, session->max_connections * sizeof(*session->slots));
+    if (resize) {
+        free(session->pending);
+        session->pending = new_pending;
+        session->pending_capacity = new_capacity;
+    } else if (session->pending) {
+        memset(session->pending, 0, session->pending_capacity * sizeof(*session->pending));
+    }
     session->kernel = kernel;
     session->level_generation = level_generation;
+    session->hit_target_id = 0u;
+    memset(&session->projectile, 0, sizeof(session->projectile));
+    if (projectile) session->projectile = *projectile;
     return true;
+}
+
+bool break_combat_session_rebaseline(BreakCombatSession *session,
+                                     BreakKernel *kernel, u64 level_generation) {
+    return break_combat_session_rebaseline_projectile(session, kernel, level_generation, NULL);
 }
 
 void break_combat_session_stats(const BreakCombatSession *session,

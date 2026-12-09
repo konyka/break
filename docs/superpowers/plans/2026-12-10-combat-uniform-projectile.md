@@ -478,7 +478,7 @@ bool break_combat_session_rebaseline_projectile(
 
 旧 `break_combat_session_rebaseline` 调用新函数时 projectile=NULL。Session stats 在旧字段后追加 `projectiles_launched`、`projectile_impacts`、`projectile_blocked`、`projectile_expired`、`projectile_errors`，旧计数含义不变。
 
-- [ ] **Step 1: 写发射/推进事件顺序 RED**
+- [x] **Step 1: 写发射/推进事件顺序 RED**
 
 扩展现有 Fixture 持有独立 projectile 对象和零速度 provider；原 `fixture_init` 不设置 `config.projectile`，确保既有测试不走新路径。新增：
 
@@ -512,7 +512,7 @@ TEST(projectile_fire_emits_shot_then_delayed_damage_and_death) {
 
 致命变体把武器 damage 配成 100，期望 SHOT、DAMAGE、DEATH 顺序及 damage/death 相同 transaction。再验证旧 `pump` 在 projectile 模式返回 0、不消费队列；旧 hits an 的 `pump` 输出不变。
 
-- [ ] **Step 2: 运行 Session RED**
+- [x] **Step 2: 运行 Session RED**
 
 Run:
 
@@ -523,7 +523,7 @@ cmake --build build-baseline --parallel 3 --target test_break_combat_session
 
 Expected: 缺配置/API 先编译 RED；最小兼容桩后 projectile 发射仍直接 DAMAGE 或没有延迟事件，行为 RED。
 
-- [ ] **Step 3: 实现显式配置、预留上下文与异步事件**
+- [x] **Step 3: 实现显式配置、预留上下文与异步事件**
 
 创建时 projectile 非 NULL 必须同时满足 system/kernel 相同、容量 1..4096、speed/scale/lifetime 合法。按域 capacity 分配：
 
@@ -542,7 +542,9 @@ completion 回调先按 id 找 pending，再用 `session->hit_target_id` 和 sho
 
 rebaseline_projectile 在任何状态写入前验证新配置并分配可能变化的新 pending 数组；成功才清旧域、新域、slots/pending，更新 kernel/level/config。旧包装保持 hits an。destroy 只释放 Session 拥有的 slots/pending，不销毁借用的 projectile 对象。
 
-- [ ] **Step 4: 对抗、兼容、变异与 GREEN**
+- [x] **Step 4: 对抗、兼容、变异与 GREEN**
+
+  实际记录：兼容桩下旧 14 项通过、新 7 项均 RED。实现初期两处 rejected/NULL 测试期望已按原语义修正；另补配置拒绝和 BLOCKED/EXPIRED 容量复用，缺释放时 22/24。pending 覆盖、错误 source、命中后未释放、忽略 projectile 配置、跳过无效配置拒绝分别产生 23/24、23/24、21/24、15/24、14/24。仅删除 Session 的 in_advance 检查仍为 24/24，因为域 busy 已拒绝嵌套，记录为等价变异。一次错误的 ==NULL 变异发生空解引用，经 gdb 定位后改成安全 no-op，未进入最终代码。恢复后 Session 24/24，联合 CTest 6/6。
 
 新增真实 manager/reactor 路径测试：未认证 BRCF 不发射；重复/乱序/过老序号不重复创建；域满与 pending 满均不扣弹；velocity provider 失败原子；close/reopen 后延迟事件仍使用原 source/prediction handle；BLOCKED/EXPIRED 释放 pending；rebaseline 后旧请求/旧弹丸无效果，新 level 正常发射；嵌套 pump/advance 返回 0/REJECTED。
 
@@ -561,7 +563,9 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 ```bash
 git add engine/src/network/break_combat_session.h \
   engine/src/network/break_combat_session.c \
-  engine/tests/test_break_combat_session.c
+  engine/tests/test_break_combat_session.c \
+  docs/superpowers/specs/2026-12-10-combat-uniform-projectile-design.md \
+  docs/superpowers/plans/2026-12-10-combat-uniform-projectile.md
 git commit -m "feat(network): schedule authoritative projectile impacts"
 ```
 

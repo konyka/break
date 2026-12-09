@@ -97,7 +97,7 @@
 
 ## 5. Session、事件与时间推进
 
-BRCF/BRCE v1 的字段、长度和既有编码不变。旧配置没有 projectile 对象时，`break_combat_session_pump()` 必须继续执行原有即时命中，事件数字和输出保持兼容。
+BRCF/BRCE v1 的字段、长度和既有编码不变。旧配置没有 projectile 对象时，`break_combat_session_pump()` 必须继续执行原有即时命中，事件数字和输出保持兼容。Session 配置结构在 create/rebaseline 时按值复制，域对象、kernel、场景和回调 user 仍为借用；新增配置指针与统计尾字段要求旧二进制调用方重编译，不声称二进制 ABI 兼容。
 
 显式 projectile 配置由服务端提供：域对象、speed、speed_scale、lifetime 以及可信 inherited-velocity provider。客户端不能通过 BRCF 选择这些参数。收到合法 BRCF 后仍先完成认证、连接 shooter、level、窗口和队列检查，再调用域发射入口；只有成功创建弹丸才把请求序号标记为 accepted。
 
