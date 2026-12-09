@@ -59,7 +59,7 @@ bool core_app_character_prediction_decode(
     const u8 *data, usize size, CoreAppCharacterPredictionState *out);
 ```
 
-- [ ] **Step 1: 写独立 golden 与失败原子性 RED**
+- [x] **Step 1: 写独立 golden 与失败原子性 RED**
 
 创建 `CharacterController`，覆盖位置、速度、半径、高度、slope/step、grounded/jump、支撑 index/generation、过滤和 fingerprint。预期数组由测试自己的 little-endian helper 填字段，不能调用生产 encode 生成 golden：
 
@@ -124,7 +124,7 @@ TEST(character_state_matches_independent_76_byte_golden) {
 
 同一文件覆盖每个截断长度、一个尾随字节、错误 magic/version、非 0/1 布尔、非零保留位、非有限浮点、非正半径/高度、无效支撑句柄和输出清零。编码短缓冲/非法输入不得修改调用方 sentinel。
 
-- [ ] **Step 2: 构建并取得缺接口 RED**
+- [x] **Step 2: 构建并取得缺接口 RED**
 
 ```bash
 cmake --build build-baseline --parallel 3 --target test_core_app_character_prediction
@@ -134,11 +134,11 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error \
 
 Expected: 首次缺头/目标；失败桩下 golden 和非法输入行为失败，不把“找不到目标”记作行为 RED。
 
-- [ ] **Step 3: 实现最小严格 codec**
+- [x] **Step 3: 实现最小严格 codec**
 
 按规格偏移逐字节读写，不复制结构体 padding。decode 先清零输出，在局部状态中完成全部检查后一次提交；encode 使用 76 字节 scratch，全部校验成功后 `memcpy()`。半径和高度必须有限且大于零，其余浮点必须有限；支撑只能精确为 `PHYSICS_BODY_HANDLE_INVALID`，或 index 不为 `UINT32_MAX` 且 generation 非零。布尔编码固定为 0/1，保留字节固定为零。
 
-- [ ] **Step 4: GREEN、回归和提交**
+- [x] **Step 4: GREEN、回归和提交**
 
 ```bash
 cmake --build build-baseline --parallel 3 --target \

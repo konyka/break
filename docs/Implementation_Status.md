@@ -16080,3 +16080,10 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - 新增 `docs/superpowers/plans/2026-12-10-core-app-physical-prediction.md`，把既有角色预测规格拆成六个 TDD 任务：76 字节 BRLC codec、tick-aware `BreakPrediction`、真实碰撞上下文步进、显式提交 tick 与生产生命周期、独立客户端真实校正回放、fuzz/评审/完整交付。
 - 计划自审修正了 apply/replay tick 序列、非末槽历史回放、queue-full 不得确认未执行输入、初始 tick 0 的受限碰撞基线和既有 level-users 客户端迁移；规格 `2026-12-09-core-app-physical-prediction-design.md` 已同步这些约束。
 - 当前仅完成设计与计划，没有新增角色预测实现或测试通过声明。`test_repo_naming_contract` 与 `test_source_encoding` 对计划/规格改动为 **2/2 PASS**。远端 CI 与其他平台不因计划文档而改变状态；完整 CryENGINE parity 目标保持 active。
+
+## 真实角色预测 Task 1：76 字节 BRLC 状态 codec（2026-12-10）
+
+- **交付范围**：新增 `core_app_character_prediction.{h,c}` 与独立测试，逐字段编码 `CharacterController` 的位置、速度、几何、grounded/jump、支撑 index/generation、过滤和碰撞 fingerprint。BRLC/v1 精确 76 字节，不复制 padding，不接网络或预测器。
+- **严格性**：独立手写偏移 golden 覆盖全部字段；全部截断、尾随、magic/version、保留位、非法 bool、非有限浮点、非正半径/高度、无效支撑均被拒绝且输出清零。encode 使用 scratch，非法输入和短缓冲保留调用方 sentinel；无效支撑哨兵精确保留。
+- **TDD 与变异**：先取得缺公共头 RED，再以失败桩取得 3 项行为 RED；实现后 3/3。接受尾随、拒绝时不清零两个生产变异均实际判红，恢复后 codec/公共 C++20/命名合同 **3/3 CTest PASS**。
+- **边界**：tick-aware 步进、真实碰撞上下文、提交 tick、客户端校正回放、fuzz、完整回归和远端新结果均未交付。本任务不改变普通 prediction 或 level-users 行为。

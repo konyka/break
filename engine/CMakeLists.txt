@@ -9392,6 +9392,18 @@ endif()
     add_test(NAME test_physics_replay_context COMMAND test_physics_replay_context)
     set_tests_properties(test_physics_replay_context PROPERTIES LABELS "headless;physics")
 
+    add_executable(test_core_app_character_prediction
+        tests/test_core_app_character_prediction.c
+        apps/core_app/core_app_character_prediction.c
+        src/physics/character.c src/physics/physics.c src/physics/bvh.c
+        src/math/math.c src/core/log.c)
+    target_include_directories(test_core_app_character_prediction PRIVATE
+        ${TEST_INCLUDE_DIRS} ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
+    target_link_libraries(test_core_app_character_prediction PRIVATE m)
+    add_test(NAME test_core_app_character_prediction COMMAND test_core_app_character_prediction)
+    set_tests_properties(test_core_app_character_prediction PROPERTIES
+        LABELS "headless;core_app;physics;prediction")
+
     add_executable(test_core_app_prediction_context
         tests/test_core_app_prediction_context.c
         src/physics/physics_replay_context.c src/physics/physics.c
