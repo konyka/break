@@ -9361,7 +9361,7 @@ endif()
 
     add_executable(test_physics_replay_context tests/test_physics_replay_context.c
         src/physics/physics_replay_context.c src/physics/physics.c
-        src/physics/bvh.c src/math/math.c src/core/log.c)
+        src/physics/bvh.c src/physics/character.c src/math/math.c src/core/log.c)
     target_include_directories(test_physics_replay_context PRIVATE ${TEST_INCLUDE_DIRS})
     target_link_libraries(test_physics_replay_context PRIVATE m)
     add_test(NAME test_physics_replay_context COMMAND test_physics_replay_context)

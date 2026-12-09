@@ -159,7 +159,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 3/3 PASS。分别恢复一次“接受尾随”和“不校验指纹”的临时变异，必须判红；恢复实现后再次通过。运行 `test_physics` 和 `test_break_net_registry`，不得有既有回归。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add engine/src/physics/physics_replay_context.{h,c} \
@@ -226,7 +226,7 @@ PhysicsWorld *physics_replay_context_world_active(PhysicsReplayContextWorld *con
 u64 physics_replay_context_world_revision(const PhysicsReplayContextWorld *context);
 ```
 
-- [ ] **Step 1: 先写历史选择、容量和原子性 RED**
+- [x] **Step 1: 先写历史选择、容量和原子性 RED**
 
 测试使用 Task 1 的真实 `physics_replay_context_encode()`，不手写只含指纹的假历史项。覆盖：
 
@@ -269,7 +269,7 @@ TEST(history_selects_the_context_for_each_input_tick) {
 
 `world_apply` 先在含地面的上下文上调用真实 `character_update()`，再加入/移除墙并选择对应历史，分别验证碰撞结果。非法 frame、超容量、旧 level 和错误 revision 不改变活动 world 或 revision。收包测试只 append，断言在 select/apply 前活动 world 不变。
 
-- [ ] **Step 2: 运行并确认缺失接口 RED**
+- [x] **Step 2: 运行并确认缺失接口 RED**
 
 ```bash
 cmake --build build-baseline --parallel 3 --target test_physics_replay_context
@@ -278,7 +278,7 @@ ctest --test-dir build-baseline --output-on-failure -R '^test_physics_replay_con
 
 Expected: 先链接失败；只有声明和返回错误的桩后，历史选择/有效应用行为失败。
 
-- [ ] **Step 3: 实现固定历史与活动/spare world**
+- [x] **Step 3: 实现固定历史与活动/spare world**
 
 History 在 create 时一次分配 `capacity * PHYSICS_REPLAY_CONTEXT_MAX_BYTES` 和固定 entry 数组。append 必须先完整 decode，再比较 level、tick、revision、指纹和完整 canonical 字节；不能只看指纹。相同 revision 的精确重复幂等；同 tick 高 revision 替换；FULL 不改变任何现有项。
 
@@ -296,7 +296,7 @@ context->spare->bvh_dirty = true;
 
 不得加入后台线程、网络锁或约束/全场景步进声明。
 
-- [ ] **Step 4: 验证并做定向变异**
+- [x] **Step 4: 验证并做定向变异**
 
 ```bash
 ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \

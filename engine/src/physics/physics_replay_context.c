@@ -1,6 +1,7 @@
 #include <physics/physics_replay_context.h>
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 static u32 replay_get_u32(const u8 *p) {
@@ -238,4 +239,311 @@ bool physics_replay_context_decode(const u8 *data, usize size,
     if (fingerprint != frame.header.content_fingerprint) return false;
     *out = frame;
     return true;
+}
+
+#define PHYSICS_REPLAY_CONTEXT_HISTORY_MAX 64u
+
+typedef struct {
+    PhysicsReplayContextHeader header;
+    usize encoded_size;
+} PhysicsReplayContextEntry;
+
+struct PhysicsReplayContextHistory {
+    u32 capacity;
+    u32 count;
+    u64 level_generation;
+    PhysicsReplayContextEntry *entries;
+    u8 *bytes;
+};
+
+static u8 *replay_history_bytes(PhysicsReplayContextHistory *history, u32 index) {
+    return history->bytes + (usize)index * PHYSICS_REPLAY_CONTEXT_MAX_BYTES;
+}
+
+PhysicsReplayContextHistory *physics_replay_context_history_create(u32 capacity) {
+    if (capacity == 0u || capacity > PHYSICS_REPLAY_CONTEXT_HISTORY_MAX) return NULL;
+    PhysicsReplayContextHistory *history =
+        (PhysicsReplayContextHistory *)calloc(1u, sizeof(*history));
+    if (!history) return NULL;
+    history->entries =
+        (PhysicsReplayContextEntry *)calloc(capacity, sizeof(*history->entries));
+    history->bytes = (u8 *)malloc((usize)capacity * PHYSICS_REPLAY_CONTEXT_MAX_BYTES);
+    if (!history->entries || !history->bytes) {
+        free(history->entries);
+        free(history->bytes);
+        free(history);
+        return NULL;
+    }
+    history->capacity = capacity;
+    return history;
+}
+
+void physics_replay_context_history_destroy(PhysicsReplayContextHistory *history) {
+    if (!history) return;
+    free(history->entries);
+    free(history->bytes);
+    free(history);
+}
+
+PhysicsReplayContextResult physics_replay_context_history_append(
+    PhysicsReplayContextHistory *history, const u8 *data, usize size) {
+    if (!history || !data) return PHYSICS_REPLAY_CONTEXT_INVALID;
+    PhysicsReplayContextFrame frame;
+    if (!physics_replay_context_decode(data, size, &frame)) return PHYSICS_REPLAY_CONTEXT_INVALID;
+    if (history->level_generation == 0u) {
+        history->level_generation = frame.header.level_generation;
+    } else if (history->level_generation != frame.header.level_generation) {
+        return PHYSICS_REPLAY_CONTEXT_STALE;
+    }
+    u32 index = history->count;
+    if (history->count != 0u) {
+        const PhysicsReplayContextEntry *latest = &history->entries[history->count - 1u];
+        if (frame.header.revision < latest->header.revision ||
+            frame.header.effective_input_tick < latest->header.effective_input_tick) {
+            if (frame.header.revision == latest->header.revision) {
+                return PHYSICS_REPLAY_CONTEXT_INVALID;
+            }
+            return PHYSICS_REPLAY_CONTEXT_STALE;
+        }
+        if (frame.header.revision == latest->header.revision) {
+            if (frame.header.effective_input_tick != latest->header.effective_input_tick ||
+                size != latest->encoded_size ||
+                memcmp(replay_history_bytes(history, history->count - 1u), data, size) != 0) {
+                return PHYSICS_REPLAY_CONTEXT_INVALID;
+            }
+            return PHYSICS_REPLAY_CONTEXT_OK;
+        }
+        if (frame.header.content_fingerprint == latest->header.content_fingerprint) {
+            return PHYSICS_REPLAY_CONTEXT_INVALID;
+        }
+        if (frame.header.effective_input_tick == latest->header.effective_input_tick) {
+            index = history->count - 1u;
+        } else if (history->count == history->capacity) {
+            return PHYSICS_REPLAY_CONTEXT_FULL;
+        }
+    } else if (history->count == history->capacity) {
+        return PHYSICS_REPLAY_CONTEXT_FULL;
+    }
+    memcpy(replay_history_bytes(history, index), data, size);
+    history->entries[index].header = frame.header;
+    history->entries[index].encoded_size = size;
+    if (index == history->count) history->count++;
+    return PHYSICS_REPLAY_CONTEXT_OK;
+}
+
+PhysicsReplayContextResult physics_replay_context_history_select(
+    const PhysicsReplayContextHistory *history, u64 level_generation, u64 input_tick,
+    PhysicsReplayContextView *out) {
+    if (out) memset(out, 0, sizeof(*out));
+    if (!history || !out) return PHYSICS_REPLAY_CONTEXT_INVALID;
+    if (level_generation == 0u || history->level_generation != level_generation) {
+        return PHYSICS_REPLAY_CONTEXT_STALE;
+    }
+    for (u32 i = history->count; i != 0u; --i) {
+        const PhysicsReplayContextEntry *entry = &history->entries[i - 1u];
+        if (entry->header.effective_input_tick <= input_tick) {
+            out->header = entry->header;
+            out->encoded = history->bytes +
+                           (usize)(i - 1u) * PHYSICS_REPLAY_CONTEXT_MAX_BYTES;
+            out->encoded_size = entry->encoded_size;
+            return PHYSICS_REPLAY_CONTEXT_OK;
+        }
+    }
+    return PHYSICS_REPLAY_CONTEXT_STALE;
+}
+
+PhysicsReplayContextResult physics_replay_context_history_discard_before(
+    PhysicsReplayContextHistory *history, u64 level_generation, u64 confirmed_tick) {
+    if (!history) return PHYSICS_REPLAY_CONTEXT_INVALID;
+    if (level_generation == 0u || history->level_generation != level_generation) {
+        return PHYSICS_REPLAY_CONTEXT_STALE;
+    }
+    u32 first = 0u;
+    bool found = false;
+    for (u32 i = 0u; i < history->count; ++i) {
+        if (history->entries[i].header.effective_input_tick <= confirmed_tick) {
+            first = i;
+            found = true;
+        }
+    }
+    if (!found || first == 0u) return PHYSICS_REPLAY_CONTEXT_OK;
+    u32 remaining = history->count - first;
+    memmove(history->entries, history->entries + first,
+            (usize)remaining * sizeof(*history->entries));
+    memmove(history->bytes, history->bytes + (usize)first * PHYSICS_REPLAY_CONTEXT_MAX_BYTES,
+            (usize)remaining * PHYSICS_REPLAY_CONTEXT_MAX_BYTES);
+    history->count = remaining;
+    return PHYSICS_REPLAY_CONTEXT_OK;
+}
+
+void physics_replay_context_history_reset(PhysicsReplayContextHistory *history,
+                                          u64 level_generation) {
+    if (!history || level_generation == 0u) return;
+    history->count = 0u;
+    history->level_generation = level_generation;
+}
+
+u32 physics_replay_context_history_count(const PhysicsReplayContextHistory *history) {
+    return history ? history->count : 0u;
+}
+
+struct PhysicsReplayContextWorld {
+    PhysicsWorld *active;
+    PhysicsWorld *spare;
+    u32 capacity;
+    u64 level_generation;
+    u64 revision;
+};
+
+static void replay_world_clear(PhysicsWorld *world) {
+    world->count = 0u;
+    world->collision_count = 0u;
+    world->respawn_count = 0u;
+    world->total_impulse_applied = 0.0f;
+    world->last_collision_pos = vec3(0,0,0);
+    world->hot_pair_a = 0u;
+    world->hot_pair_b = 0u;
+    world->hot_pair_count = 0u;
+    world->total_collision_speed = 0.0f;
+    world->collision_center = vec3(0,0,0);
+    world->collision_center_count = 0u;
+    world->total_impulse_axis = vec3(0,0,0);
+    world->bvh_dirty = true;
+    world->on_contact = NULL;
+    world->contact_user = NULL;
+    memset(world->constraints, 0, sizeof(world->constraints));
+    world->constraint_count = 0u;
+    memset(world->post_step_fn, 0, sizeof(world->post_step_fn));
+    memset(world->post_step_user, 0, sizeof(world->post_step_user));
+    world->post_step_count = 0u;
+    world->transaction_depth = 0u;
+    world->parallel_for = NULL;
+    world->parallel_user = NULL;
+    world->parallel_max_jobs = 0u;
+    world->parallel_min_pairs = 0u;
+    world->parallel_min_bodies = 0u;
+    world->_last_pair_count = 0u;
+    world->_pair_cap = 0u;
+    memset(world->_job_pair_cap, 0, sizeof(world->_job_pair_cap));
+}
+
+static void replay_world_refresh(PhysicsWorld *world) {
+    (void)physics_raycast(world, vec3(0,0,0), vec3(1,0,0), 0.0f, NULL, NULL);
+}
+
+PhysicsReplayContextWorld *physics_replay_context_world_create(u32 max_bodies) {
+    if (max_bodies == 0u || max_bodies > PHYSICS_REPLAY_CONTEXT_MAX_BODIES) return NULL;
+    PhysicsReplayContextWorld *context =
+        (PhysicsReplayContextWorld *)calloc(1u, sizeof(*context));
+    if (!context) return NULL;
+    context->active = physics_world_create(max_bodies);
+    context->spare = physics_world_create(max_bodies);
+    if (!context->active || !context->spare) {
+        physics_world_destroy(context->active);
+        physics_world_destroy(context->spare);
+        free(context);
+        return NULL;
+    }
+    context->capacity = max_bodies;
+    return context;
+}
+
+void physics_replay_context_world_destroy(PhysicsReplayContextWorld *context) {
+    if (!context) return;
+    physics_world_destroy(context->active);
+    physics_world_destroy(context->spare);
+    free(context);
+}
+
+PhysicsReplayContextResult physics_replay_context_world_reset(
+    PhysicsReplayContextWorld *context, u64 level_generation) {
+    if (!context || level_generation == 0u) return PHYSICS_REPLAY_CONTEXT_INVALID;
+    replay_world_clear(context->active);
+    replay_world_clear(context->spare);
+    replay_world_refresh(context->active);
+    replay_world_refresh(context->spare);
+    context->level_generation = level_generation;
+    context->revision = 0u;
+    return PHYSICS_REPLAY_CONTEXT_OK;
+}
+
+static bool replay_header_equal(const PhysicsReplayContextHeader *a,
+                                const PhysicsReplayContextHeader *b) {
+    return a->level_generation == b->level_generation &&
+           a->effective_input_tick == b->effective_input_tick && a->revision == b->revision &&
+           a->content_fingerprint == b->content_fingerprint && a->body_count == b->body_count;
+}
+
+static bool replay_world_replace_spare(PhysicsReplayContextWorld *context,
+                                       const PhysicsReplayContextFrame *frame) {
+    PhysicsWorld *world = context->spare;
+    replay_world_clear(world);
+    for (u32 i = 0u; i < frame->header.body_count; ++i) {
+        const RigidBody *source = &frame->bodies[i];
+        PhysicsBodyHandle handle;
+        if (source->shape == SHAPE_SPHERE) {
+            handle = physics_body_create_sphere(world, source->position, source->radius,
+                                                source->mass, source->is_static,
+                                                source->spawn_frame);
+        } else if (source->shape == SHAPE_CAPSULE) {
+            handle = physics_body_create_capsule(world, source->position, source->radius,
+                                                 source->half_height, source->mass,
+                                                 source->is_static, source->spawn_frame);
+        } else {
+            handle = physics_body_create(world, source->position, source->half_extent,
+                                         source->mass, source->is_static, source->spawn_frame);
+        }
+        if (!physics_body_handle_is_valid(handle) || handle.index != i) return false;
+        world->bodies[i] = *source;
+    }
+    world->bvh_dirty = true;
+    replay_world_refresh(world);
+    return true;
+}
+
+PhysicsReplayContextResult physics_replay_context_world_apply(
+    PhysicsReplayContextWorld *context, const PhysicsReplayContextView *view) {
+    if (!context || !view || !view->encoded) return PHYSICS_REPLAY_CONTEXT_INVALID;
+    if (context->level_generation != 0u &&
+        view->header.level_generation != context->level_generation) {
+        return PHYSICS_REPLAY_CONTEXT_STALE;
+    }
+    if (context->revision != 0u && view->header.revision < context->revision) {
+        return PHYSICS_REPLAY_CONTEXT_STALE;
+    }
+    PhysicsReplayContextFrame frame;
+    if (!physics_replay_context_decode(view->encoded, view->encoded_size, &frame) ||
+        !replay_header_equal(&frame.header, &view->header)) {
+        return PHYSICS_REPLAY_CONTEXT_INVALID;
+    }
+    if (frame.header.body_count > context->capacity) return PHYSICS_REPLAY_CONTEXT_FULL;
+    if (context->revision != 0u && frame.header.revision < context->revision) {
+        return PHYSICS_REPLAY_CONTEXT_STALE;
+    }
+    if (context->revision == frame.header.revision) {
+        u8 current[PHYSICS_REPLAY_CONTEXT_MAX_BYTES];
+        usize current_size = physics_replay_context_encode(
+            context->active, frame.header.level_generation, frame.header.effective_input_tick,
+            frame.header.revision, current, sizeof(current));
+        if (current_size != view->encoded_size ||
+            memcmp(current, view->encoded, view->encoded_size) != 0) {
+            return PHYSICS_REPLAY_CONTEXT_INVALID;
+        }
+        return PHYSICS_REPLAY_CONTEXT_OK;
+    }
+    if (!replay_world_replace_spare(context, &frame)) return PHYSICS_REPLAY_CONTEXT_INVALID;
+    PhysicsWorld *previous = context->active;
+    context->active = context->spare;
+    context->spare = previous;
+    context->level_generation = frame.header.level_generation;
+    context->revision = frame.header.revision;
+    return PHYSICS_REPLAY_CONTEXT_OK;
+}
+
+PhysicsWorld *physics_replay_context_world_active(PhysicsReplayContextWorld *context) {
+    return context ? context->active : NULL;
+}
+
+u64 physics_replay_context_world_revision(const PhysicsReplayContextWorld *context) {
+    return context ? context->revision : 0u;
 }

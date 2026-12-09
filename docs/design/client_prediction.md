@@ -216,3 +216,14 @@
 - 预测之外，表现 World 中其他远端实体的同步，由调用方结合 `break_snapshot_interp` 完成。
 
 本提交自身的远端工作流结果不在此预写。
+
+## 10. 角色回放的 canonical 碰撞上下文基础（2026-12-09）
+
+`physics_replay_context.{h,c}` 新增 BRCC/v1：48 字节头、每个刚体 181 字节、最多 32 个刚体，payload 上限 5840。所有字段按 little-endian 显式编码，包含 `spawn_pos`、过滤、shape、朝向和生命周期；不使用结构体 padding、进程指针或 `physics_snapshot_save()` 的 ABI 内容。registry 新项为 `0x4022`，crypto 开/关数量为 39/36。
+
+- **严格 codec**：截断、尾随、非法版本/bool/shape、非有限浮点、负几何尺寸、保留位和错误指纹均拒绝；输出失败原子。独立手写 golden 覆盖全部字段。
+- **历史**：按 level、effective input tick 和 revision 保存完整 canonical 内容。重复幂等，同 tick 高 revision 替换，旧 level/低 revision 不改历史；满容量不覆盖。裁剪保留确认 tick 所需的最新前驱，不能把所有旧项一概删除。
+- **本地应用**：活动与 spare `PhysicsWorld` 预先创建，完整构建并刷新 BVH 后才交换；非法内容、超容量、旧 level 和错误 revision 不改变活动 world。墙加入、存在和 park 后，真实 `character_update()` 与直接权威世界的结果一致。
+- **范围**：尚未接 core_app 生产发布或客户端收包，也未启用真实角色预测。后续规格是 `docs/superpowers/specs/2026-12-09-prediction-replay-context-design.md`；角色预测设计仍需该前置。tick-aware 回调属于后续角色切片，不在本项添加未使用接口。
+
+实测 `test_physics_replay_context` **9/9**。任务 1 的接受尾随/忽略指纹变异和任务 2 的错误前驱删除变异均判红后恢复。本项不宣称完整普通回归、远端 CI、跨机或全模块 CryENGINE parity。

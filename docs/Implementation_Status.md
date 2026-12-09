@@ -16036,3 +16036,10 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **TDD 证据**：先取得缺公共头的编译 RED；加入失败桩后 golden、真实 roundtrip、截断和空上下文共四项行为 RED。实现后新测试 **5/5 PASS**，含独立手写全字段 golden、真实 box/sphere/capsule、generation/parked、全部截断、尾随、非法 bool/shape/浮点、指纹及输出原子性。
 - **实现评审修正**：GDB 定位到规格曾在指纹 40..47 内重叠声明保留 u32，已删除重叠字段，保留全部指纹校验。真实原生比较另发现漏掉 `spawn_pos`，已将记录由 169 调整为 **181** 字节、payload 上限由 5456 调整为 **5840**，而不是放宽原生状态比较。64 个最大历史上限约 **365 KiB**。
 - **回归与变异**：新物理、registry、公共 C++20 头、既有 Session 和 physics 为 **5/5 CTest PASS**。允许尾随与跳过指纹校验两个独立变异均实际判红，恢复后通过。完整普通回归、sanitizer、真实 Snowflake 上下文回路和远端 CI 留待本前置后续任务，不预写通过。
+
+## Canonical 角色回放上下文 Task 2（2026-12-09）
+
+- **交付**：在 Task 1 的 codec 上新增固定容量历史、按 effective input tick 选择、同 tick revision 替换、完整字节去重、安全前驱裁剪和 level reset。`PhysicsReplayContextWorld` 以 active/spare 物理世界实现失败原子应用，不使用 ABI dump 或网络线程。
+- **真实对照**：地面、动态墙加入、墙存在和 park 后，选中的回放上下文均与直接 `character_update()` 的角色状态一致；重置后可应用新 level。畸形、旧 level、旧 revision 和同 revision 不同内容不能改写活动世界。
+- **TDD**：新增历史和 world API 先编译 RED，失败桩使新增四项行为 RED。实现中修正了两处测试输入语义（同 revision 不同 tick 为 INVALID；陈旧测试使用真正旧字节）以及活动指针采样位置，没有删除拒绝断言。最终 **9/9 PASS**。
+- **变异**：删除正确前驱保留使历史测试判红，恢复后通过。生产发布、真实 Snowflake 回路、完整普通回归、sanitizer 和远端 CI 留待后续任务，不预写通过。

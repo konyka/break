@@ -57,6 +57,7 @@ concept BreakSized = requires(T t) { sizeof(t) >= 1u; };
 
 static_assert(BreakSized<BreakNetEnvelope>);
 static_assert(BreakSized<PhysicsReplayContextHeader>);
+static_assert(BreakSized<PhysicsReplayContextView>);
 
 } // namespace
 

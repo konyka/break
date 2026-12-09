@@ -1,6 +1,7 @@
 #include "test_framework.h"
 
 #include <physics/physics_replay_context.h>
+#include <physics/character.h>
 
 #include <stdlib.h>
 #include <string.h>
@@ -278,10 +279,240 @@ TEST(empty_context_is_canonical_and_null_output_is_rejected) {
     physics_world_destroy(world);
 }
 
+static PhysicsWorld *floor_world(u32 capacity) {
+    PhysicsWorld *world = physics_world_create(capacity);
+    if (!world) return NULL;
+    PhysicsBodyHandle ground = physics_body_create(world, vec3(0,-1,0), vec3(16,1,16),
+                                                    0.0f, true, 0u);
+    if (!physics_body_handle_is_valid(ground)) {
+        physics_world_destroy(world);
+        return NULL;
+    }
+    return world;
+}
+
+static usize context_bytes(PhysicsWorld *world, u64 level, u64 tick, u64 revision, u8 *out) {
+    return physics_replay_context_encode(world, level, tick, revision, out,
+                                         PHYSICS_REPLAY_CONTEXT_MAX_BYTES);
+}
+
+static PhysicsReplayContextResult history_add(PhysicsReplayContextHistory *history,
+                                               PhysicsWorld *world, u64 level, u64 tick,
+                                               u64 revision) {
+    u8 bytes[PHYSICS_REPLAY_CONTEXT_MAX_BYTES];
+    usize size = context_bytes(world, level, tick, revision, bytes);
+    if (size == 0u) return PHYSICS_REPLAY_CONTEXT_INVALID;
+    return physics_replay_context_history_append(history, bytes, size);
+}
+
+TEST(history_selects_the_context_for_each_input_tick) {
+    PhysicsReplayContextHistory *history = physics_replay_context_history_create(4u);
+    ASSERT_NOT_NULL(history);
+    PhysicsWorld *world = floor_world(2u);
+    ASSERT_NOT_NULL(world);
+    ASSERT_EQ(history_add(history, world, 1u, 1u, 1u), PHYSICS_REPLAY_CONTEXT_OK);
+    ASSERT_TRUE(physics_body_handle_is_valid(
+        physics_body_create(world, vec3(2.5f,1,1.5f), vec3(1.5f,1,0.5f), 0.0f, true, 0u)));
+    ASSERT_EQ(history_add(history, world, 1u, 2u, 2u), PHYSICS_REPLAY_CONTEXT_OK);
+    PhysicsReplayContextView view;
+    ASSERT_EQ(physics_replay_context_history_select(history, 1u, 1u, &view),
+              PHYSICS_REPLAY_CONTEXT_OK);
+    ASSERT_EQ(view.header.revision, 1u);
+    ASSERT_EQ(physics_replay_context_history_select(history, 1u, 2u, &view),
+              PHYSICS_REPLAY_CONTEXT_OK);
+    ASSERT_EQ(view.header.revision, 2u);
+    ASSERT_EQ(physics_replay_context_history_select(history, 2u, 2u, &view),
+              PHYSICS_REPLAY_CONTEXT_STALE);
+    ASSERT_EQ(physics_replay_context_history_select(history, 1u, 0u, &view),
+              PHYSICS_REPLAY_CONTEXT_STALE);
+    physics_replay_context_history_destroy(history);
+    physics_world_destroy(world);
+}
+
+TEST(history_revision_duplicates_capacity_reset_and_safe_pruning) {
+    PhysicsReplayContextHistory *history = physics_replay_context_history_create(2u);
+    PhysicsWorld *world = floor_world(2u);
+    ASSERT_NOT_NULL(history);
+    ASSERT_NOT_NULL(world);
+    ASSERT_EQ(history_add(history, world, 1u, 1u, 1u), PHYSICS_REPLAY_CONTEXT_OK);
+    ASSERT_EQ(history_add(history, world, 1u, 1u, 1u), PHYSICS_REPLAY_CONTEXT_OK);
+    ASSERT_EQ(physics_replay_context_history_count(history), 1u);
+    world->bodies[0].position.e[0] = 1.0f;
+    ASSERT_EQ(history_add(history, world, 1u, 1u, 1u), PHYSICS_REPLAY_CONTEXT_INVALID);
+    ASSERT_EQ(physics_replay_context_history_count(history), 1u);
+    ASSERT_EQ(history_add(history, world, 1u, 2u, 2u), PHYSICS_REPLAY_CONTEXT_OK);
+    ASSERT_EQ(physics_replay_context_history_count(history), 2u);
+    ASSERT_EQ(history_add(history, world, 1u, 1u, 3u), PHYSICS_REPLAY_CONTEXT_STALE);
+    ASSERT_EQ(history_add(history, world, 1u, 3u, 2u), PHYSICS_REPLAY_CONTEXT_INVALID);
+    world->bodies[0].position.e[1] += 1.0f;
+    ASSERT_EQ(history_add(history, world, 1u, 4u, 3u), PHYSICS_REPLAY_CONTEXT_FULL);
+    ASSERT_EQ(physics_replay_context_history_count(history), 2u);
+    ASSERT_EQ(physics_replay_context_history_discard_before(history, 1u, 2u),
+              PHYSICS_REPLAY_CONTEXT_OK);
+    ASSERT_EQ(physics_replay_context_history_count(history), 1u);
+    PhysicsReplayContextView view;
+    ASSERT_EQ(physics_replay_context_history_select(history, 1u, 2u, &view),
+              PHYSICS_REPLAY_CONTEXT_OK);
+    ASSERT_EQ(view.header.revision, 2u);
+    ASSERT_EQ(history_add(history, world, 1u, 4u, 3u), PHYSICS_REPLAY_CONTEXT_OK);
+    ASSERT_EQ(physics_replay_context_history_count(history), 2u);
+    physics_replay_context_history_reset(history, 2u);
+    ASSERT_EQ(physics_replay_context_history_count(history), 0u);
+    ASSERT_EQ(physics_replay_context_history_select(history, 1u, 4u, &view),
+              PHYSICS_REPLAY_CONTEXT_STALE);
+    ASSERT_EQ(history_add(history, world, 2u, 1u, 1u), PHYSICS_REPLAY_CONTEXT_OK);
+    ASSERT_EQ(physics_replay_context_history_select(history, 2u, 1u, &view),
+              PHYSICS_REPLAY_CONTEXT_OK);
+    physics_replay_context_history_destroy(history);
+    physics_world_destroy(world);
+    ASSERT_TRUE(physics_replay_context_history_create(0u) == NULL);
+    physics_replay_context_history_destroy(NULL);
+}
+
+static void assert_character_equal(const CharacterController *actual,
+                                   const CharacterController *expected) {
+    ASSERT_TRUE(memcmp(&actual->position, &expected->position, sizeof(Vec3)) == 0);
+    ASSERT_TRUE(memcmp(&actual->velocity, &expected->velocity, sizeof(Vec3)) == 0);
+    ASSERT_FLOAT_EQ(actual->radius, expected->radius, 0.0f);
+    ASSERT_FLOAT_EQ(actual->height, expected->height, 0.0f);
+    ASSERT_FLOAT_EQ(actual->slope_limit, expected->slope_limit, 0.0f);
+    ASSERT_FLOAT_EQ(actual->step_height, expected->step_height, 0.0f);
+    ASSERT_EQ(actual->grounded, expected->grounded);
+    ASSERT_EQ(actual->jump_requested, expected->jump_requested);
+    ASSERT_EQ(actual->ground_body.index, expected->ground_body.index);
+    ASSERT_EQ(actual->ground_body.generation, expected->ground_body.generation);
+    ASSERT_EQ(actual->collision_layer, expected->collision_layer);
+    ASSERT_EQ(actual->collision_mask, expected->collision_mask);
+}
+
+TEST(world_applies_selected_history_to_real_character_steps) {
+    PhysicsWorld *authoritative = floor_world(2u);
+    PhysicsReplayContextHistory *history = physics_replay_context_history_create(4u);
+    PhysicsReplayContextWorld *context = physics_replay_context_world_create(2u);
+    ASSERT_NOT_NULL(authoritative);
+    ASSERT_NOT_NULL(history);
+    ASSERT_NOT_NULL(context);
+    ASSERT_EQ(history_add(history, authoritative, 1u, 1u, 1u), PHYSICS_REPLAY_CONTEXT_OK);
+    PhysicsReplayContextView view;
+    ASSERT_EQ(physics_replay_context_history_select(history, 1u, 1u, &view),
+              PHYSICS_REPLAY_CONTEXT_OK);
+    ASSERT_EQ(physics_replay_context_world_apply(context, &view), PHYSICS_REPLAY_CONTEXT_OK);
+    ASSERT_EQ(physics_replay_context_world_revision(context), 1u);
+    ASSERT_EQ(physics_replay_context_world_active(context)->count, 1u);
+
+    CharacterController expected = character_create(vec3(0,0.5f,0), 0.4f, 2.0f);
+    CharacterController actual = character_create(vec3(0,0.5f,0), 0.4f, 2.0f);
+    character_update(&expected, authoritative, 1.0f / 60.0f, vec3(0,0,1), false);
+    character_update(&actual, physics_replay_context_world_active(context),
+                     1.0f / 60.0f, vec3(0,0,1), false);
+    assert_character_equal(&actual, &expected);
+
+    PhysicsBodyHandle wall = physics_body_create(authoritative, vec3(0,0.5f,1),
+                                                  vec3(1,1,0.25f), 0.0f, true, 0u);
+    ASSERT_TRUE(physics_body_handle_is_valid(wall));
+    ASSERT_EQ(history_add(history, authoritative, 1u, 2u, 2u), PHYSICS_REPLAY_CONTEXT_OK);
+    ASSERT_EQ(physics_replay_context_world_revision(context), 1u);
+    ASSERT_EQ(physics_replay_context_history_select(history, 1u, 2u, &view),
+              PHYSICS_REPLAY_CONTEXT_OK);
+    ASSERT_EQ(physics_replay_context_world_apply(context, &view), PHYSICS_REPLAY_CONTEXT_OK);
+    ASSERT_EQ(physics_replay_context_world_revision(context), 2u);
+    expected = character_create(vec3(0,0.5f,0), 0.4f, 2.0f);
+    actual = character_create(vec3(0,0.5f,0), 0.4f, 2.0f);
+    character_update(&expected, authoritative, 1.0f / 60.0f, vec3(0,0,1), false);
+    character_update(&actual, physics_replay_context_world_active(context),
+                     1.0f / 60.0f, vec3(0,0,1), false);
+    assert_character_equal(&actual, &expected);
+
+    physics_body_park(authoritative, wall);
+    ASSERT_EQ(history_add(history, authoritative, 1u, 3u, 3u), PHYSICS_REPLAY_CONTEXT_OK);
+    ASSERT_EQ(physics_replay_context_history_select(history, 1u, 3u, &view),
+              PHYSICS_REPLAY_CONTEXT_OK);
+    ASSERT_EQ(physics_replay_context_world_apply(context, &view), PHYSICS_REPLAY_CONTEXT_OK);
+    expected = character_create(vec3(0,0.5f,0), 0.4f, 2.0f);
+    actual = character_create(vec3(0,0.5f,0), 0.4f, 2.0f);
+    character_update(&expected, authoritative, 1.0f / 60.0f, vec3(0,0,1), false);
+    character_update(&actual, physics_replay_context_world_active(context),
+                     1.0f / 60.0f, vec3(0,0,1), false);
+    assert_character_equal(&actual, &expected);
+    physics_replay_context_world_destroy(context);
+    physics_replay_context_history_destroy(history);
+    physics_world_destroy(authoritative);
+    physics_replay_context_world_destroy(NULL);
+    ASSERT_TRUE(physics_replay_context_world_active(NULL) == NULL);
+}
+
+TEST(world_invalid_updates_preserve_the_active_context) {
+    PhysicsWorld *authoritative = floor_world(2u);
+    PhysicsReplayContextHistory *history = physics_replay_context_history_create(4u);
+    PhysicsReplayContextWorld *context = physics_replay_context_world_create(2u);
+    ASSERT_NOT_NULL(authoritative);
+    ASSERT_NOT_NULL(history);
+    ASSERT_NOT_NULL(context);
+    ASSERT_EQ(history_add(history, authoritative, 1u, 1u, 1u), PHYSICS_REPLAY_CONTEXT_OK);
+    PhysicsReplayContextView view;
+    ASSERT_EQ(physics_replay_context_history_select(history, 1u, 1u, &view),
+              PHYSICS_REPLAY_CONTEXT_OK);
+    ASSERT_EQ(physics_replay_context_world_apply(context, &view), PHYSICS_REPLAY_CONTEXT_OK);
+    ASSERT_EQ(physics_replay_context_world_apply(context, &view), PHYSICS_REPLAY_CONTEXT_OK);
+    u8 initial_bytes[PHYSICS_REPLAY_CONTEXT_MAX_BYTES];
+    memcpy(initial_bytes, view.encoded, view.encoded_size);
+    usize initial_size = view.encoded_size;
+    PhysicsReplayContextHeader initial_header = view.header;
+    PhysicsBodyHandle wall = physics_body_create(authoritative, vec3(0,0.5f,1),
+                                                  vec3(1,1,0.25f), 0.0f, true, 0u);
+    ASSERT_TRUE(physics_body_handle_is_valid(wall));
+    ASSERT_EQ(history_add(history, authoritative, 1u, 2u, 2u), PHYSICS_REPLAY_CONTEXT_OK);
+    ASSERT_EQ(physics_replay_context_history_select(history, 1u, 2u, &view),
+              PHYSICS_REPLAY_CONTEXT_OK);
+    ASSERT_EQ(physics_replay_context_world_apply(context, &view), PHYSICS_REPLAY_CONTEXT_OK);
+    PhysicsWorld *before = physics_replay_context_world_active(context);
+    u64 fingerprint = 0u;
+    ASSERT_TRUE(physics_replay_context_fingerprint(before, &fingerprint));
+    view.header = initial_header;
+    view.encoded = initial_bytes;
+    view.encoded_size = initial_size;
+    ASSERT_EQ(physics_replay_context_history_append(history, view.encoded, view.encoded_size),
+              PHYSICS_REPLAY_CONTEXT_STALE);
+    ASSERT_EQ(physics_replay_context_world_apply(context, &view), PHYSICS_REPLAY_CONTEXT_STALE);
+    ASSERT_TRUE(physics_replay_context_world_active(context) == before);
+    u64 after = 0u;
+    ASSERT_TRUE(physics_replay_context_fingerprint(before, &after));
+    ASSERT_EQ(after, fingerprint);
+
+    u8 invalid[PHYSICS_REPLAY_CONTEXT_MAX_BYTES];
+    memcpy(invalid, view.encoded, view.encoded_size);
+    invalid[0] = 0u;
+    view.encoded = invalid;
+    view.header.revision = 2u;
+    ASSERT_EQ(physics_replay_context_world_apply(context, &view), PHYSICS_REPLAY_CONTEXT_INVALID);
+    ASSERT_TRUE(physics_replay_context_world_active(context) == before);
+    ASSERT_EQ(physics_replay_context_world_revision(context), 2u);
+    ASSERT_EQ(physics_replay_context_world_reset(context, 0u), PHYSICS_REPLAY_CONTEXT_INVALID);
+    ASSERT_EQ(physics_replay_context_world_reset(context, 2u), PHYSICS_REPLAY_CONTEXT_OK);
+    ASSERT_EQ(physics_replay_context_world_revision(context), 0u);
+    ASSERT_EQ(physics_replay_context_world_active(context)->count, 0u);
+    ASSERT_EQ(physics_replay_context_world_apply(context, &view), PHYSICS_REPLAY_CONTEXT_STALE);
+    physics_replay_context_history_reset(history, 2u);
+    ASSERT_EQ(history_add(history, authoritative, 2u, 1u, 1u), PHYSICS_REPLAY_CONTEXT_OK);
+    ASSERT_EQ(physics_replay_context_history_select(history, 2u, 1u, &view),
+              PHYSICS_REPLAY_CONTEXT_OK);
+    ASSERT_EQ(physics_replay_context_world_apply(context, &view), PHYSICS_REPLAY_CONTEXT_OK);
+    ASSERT_EQ(physics_replay_context_world_revision(context), 1u);
+    ASSERT_EQ(physics_replay_context_world_active(context)->count, 2u);
+    physics_replay_context_world_destroy(context);
+    physics_replay_context_history_destroy(history);
+    physics_world_destroy(authoritative);
+    ASSERT_TRUE(physics_replay_context_world_create(0u) == NULL);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(canonical_golden_matches_independent_layout);
     RUN_TEST(real_shapes_generation_and_parked_state_roundtrip);
     RUN_TEST(decode_rejects_every_truncation_trailing_and_malformed_field);
     RUN_TEST(encode_failures_preserve_the_caller_buffer);
     RUN_TEST(empty_context_is_canonical_and_null_output_is_rejected);
+    RUN_TEST(history_selects_the_context_for_each_input_tick);
+    RUN_TEST(history_revision_duplicates_capacity_reset_and_safe_pruning);
+    RUN_TEST(world_applies_selected_history_to_real_character_steps);
+    RUN_TEST(world_invalid_updates_preserve_the_active_context);
 TEST_MAIN_END()
