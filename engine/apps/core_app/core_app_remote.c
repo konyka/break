@@ -2,8 +2,13 @@
 
 #include "core_app_network.h"
 
+#include <core/trace_core_app.h>
 #include <crypto/break_crypto.h>
+#include <ecs/ecs_internal.h>
+#include <ecs/world_session.h>
+#include <ecs/world_snapshot.h>
 #include <network/break_net_envelope.h>
+#include <network/break_replication_wire.h>
 #include <snow/common.h>
 #include <snow/network_buffer.h>
 #include <snow/openssl.h>
@@ -23,10 +28,15 @@ struct CoreAppRemoteClient {
     SnowSsl *tls;
     SnowNetworkBuffer *plain;
     SnowNetworkBuffer *tls_out;
+    BreakComponentSchemaRegistry *world_schemas;
+    World *presentation_world;
+    BreakWorldSession *world_session;
+    u64 accepted_level;
     BreakNetEnvelopeContext decode_context;
     u32 next_sequence;
     u8 server_nonce[16];
     u8 frame[BREAK_NET_ENVELOPE_MAX_SIZE];
+    FILE *trace;
     bool connected;
     bool failed;
 };
@@ -409,6 +419,214 @@ static BreakRuntimeError remote_answer_clock(CoreAppRemoteClient *client,
                                 payload, size);
 }
 
+static u64 remote_world_clock(void *user) {
+    (void)user;
+    return SnowNowMonotonicMs();
+}
+
+static BreakRuntimeError remote_world_initialize(CoreAppRemoteClient *client,
+                                                 u64 level_generation) {
+    static const struct {
+        u32 id;
+        u32 size;
+        u32 alignment;
+    } schemas[] = {
+        {1u, (u32)sizeof(u32), (u32)_Alignof(u32)},
+        {2u, (u32)sizeof(u32), (u32)_Alignof(u32)},
+        {3u, (u32)sizeof(f32), (u32)_Alignof(f32)},
+        {4u, (u32)sizeof(f32), (u32)_Alignof(f32)},
+        {5u, (u32)sizeof(f32), (u32)_Alignof(f32)},
+        {6u, (u32)sizeof(u32), (u32)_Alignof(u32)},
+    };
+    BreakComponentSchemaRegistry *registry = NULL;
+    World *presentation = NULL;
+    BreakWorldSession *session = NULL;
+    BreakWorldSessionConfig config;
+    if (level_generation == 0u) return BREAK_RUNTIME_INVALID;
+    registry = break_schema_registry_create();
+    presentation = world_create();
+    if (!registry || !presentation) goto failed;
+    for (usize i = 0u; i < sizeof(schemas) / sizeof(schemas[0]); ++i) {
+        BreakComponentSchema schema;
+        memset(&schema, 0, sizeof(schema));
+        schema.component_id = schemas[i].id;
+        schema.version = 1u;
+        schema.size = schemas[i].size;
+        schema.alignment = schemas[i].alignment;
+        schema.flags = BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES;
+        if (break_schema_register(registry, &schema) != BREAK_SCHEMA_OK) goto failed;
+        world_register_component(presentation, schemas[i].id, schemas[i].size);
+    }
+    memset(&config, 0, sizeof(config));
+    config.schemas = registry;
+    config.protocol_version = 1u;
+    config.level_generation = 0u;
+    config.bridge.max_connections = 1u;
+    config.bridge.stream_capacity = 16u;
+    config.bridge.max_pending_bytes_per_connection = 16384u;
+    config.bridge.max_total_pending_bytes = 16384u;
+    config.bridge.max_metadata_bytes_per_connection = 16384u;
+    config.bridge.max_total_metadata_bytes = 16384u;
+    config.bridge.max_fragment_bytes = 64u;
+    config.bridge.max_fragment_count = 64u;
+    config.bridge.completion_capacity = 64u;
+    config.bridge.max_completion_packet_bytes = 16384u;
+    config.bridge.max_completion_queue_bytes = 64u * 16384u;
+    config.bridge.clock = remote_world_clock;
+    config.packet_byte_limit = 16384u;
+    config.need_full_tick_interval = 1u;
+    session = break_world_session_create(&config);
+    if (!session || !break_world_session_open(session, 1u) ||
+        !break_world_session_rebaseline(session, level_generation)) {
+        goto failed;
+    }
+    client->world_schemas = registry;
+    client->presentation_world = presentation;
+    client->world_session = session;
+    client->accepted_level = level_generation;
+    return BREAK_RUNTIME_OK;
+
+failed:
+    break_world_session_destroy(session);
+    world_destroy(presentation);
+    break_schema_registry_destroy(registry);
+    return BREAK_RUNTIME_OOM;
+}
+
+static BreakRuntimeError remote_send_world_controls(CoreAppRemoteClient *client) {
+    BreakWorldSessionControl control;
+    while (break_world_session_poll_control(client->world_session, 1u, &control)) {
+        u8 payload[BREAK_WORLD_SESSION_CONTROL_WIRE_SIZE_V2];
+        usize size = break_world_session_encode_control(client->world_session, &control,
+                                                        payload, sizeof(payload));
+        BreakRuntimeError result;
+        if (size == 0u) return BREAK_RUNTIME_INVALID;
+        result = remote_send_envelope(client, BREAK_NET_MESSAGE_ID_WORLD_CONTROL,
+                                      size == BREAK_WORLD_SESSION_CONTROL_WIRE_SIZE_V2 ? 2u : 1u,
+                                      payload, size);
+        if (result != BREAK_RUNTIME_OK) return result;
+        if (control.kind == BREAK_WORLD_SESSION_CONTROL_ACK) {
+            client->stats.acks_sent++;
+        } else {
+            client->stats.need_full_sent++;
+        }
+    }
+    return BREAK_RUNTIME_OK;
+}
+
+static BreakRuntimeError remote_drain_world(CoreAppRemoteClient *client) {
+    BreakWorldSessionStats before;
+    BreakWorldSessionStats after;
+    World *staging;
+    usize drained;
+    if (!client->world_session || !client->presentation_world) return BREAK_RUNTIME_INVALID;
+    break_world_session_stats(client->world_session, &before);
+    staging = world_clone_deep(client->presentation_world);
+    if (!staging) return BREAK_RUNTIME_OOM;
+    drained = break_world_session_drain(client->world_session, 1u, staging, 1u);
+    break_world_session_stats(client->world_session, &after);
+    if (drained == 0u) {
+        world_destroy(staging);
+        return BREAK_RUNTIME_OK;
+    }
+    if (after.applied_packets == before.applied_packets) {
+        world_destroy(staging);
+        if (after.rejected_packets != before.rejected_packets &&
+            after.need_full_packets == before.need_full_packets) {
+            client->stats.protocol_errors++;
+            return BREAK_RUNTIME_REJECTED;
+        }
+        return remote_send_world_controls(client);
+    }
+    if (after.applied_packets != before.applied_packets + 1u) {
+        world_destroy(staging);
+        return BREAK_RUNTIME_FAILED;
+    }
+    {
+        u64 snapshot_id = 0u;
+        u64 snapshot_tick = 0u;
+        BreakWorldSnapshot *snapshot = NULL;
+        BreakRuntimeError result = BREAK_RUNTIME_FAILED;
+        if (!break_world_session_baseline(client->world_session, 1u,
+                                          &snapshot_id, &snapshot_tick)) {
+            world_destroy(staging);
+            return BREAK_RUNTIME_FAILED;
+        }
+        snapshot = break_world_snapshot_build(staging, client->world_schemas, snapshot_tick);
+        if (!snapshot) {
+            world_destroy(staging);
+            return BREAK_RUNTIME_OOM;
+        }
+        if (break_world_snapshot_id(snapshot) != snapshot_id ||
+            break_world_snapshot_tick(snapshot) != snapshot_tick ||
+            break_world_snapshot_schema_hash(snapshot) !=
+                break_schema_hash(client->world_schemas)) {
+            goto committed;
+        }
+        if (!world_replace_contents(client->presentation_world, staging)) {
+            goto committed;
+        }
+        staging = NULL;
+        client->stats.level_generation = client->accepted_level;
+        client->stats.snapshot_id = snapshot_id;
+        client->stats.snapshot_tick = snapshot_tick;
+        client->stats.applied_packets = after.applied_packets;
+        client->stats.entity_count = break_world_snapshot_entity_count(snapshot);
+        if (client->trace &&
+            break_trace_core_app_fprintf(
+                client->trace,
+                "COREAPPTRACE version=1 event=network_client_world level=%llu tick=%llu"
+                " snapshot=%llu entities=%lu\n",
+                (unsigned long long)client->stats.level_generation,
+                (unsigned long long)snapshot_tick, (unsigned long long)snapshot_id,
+                (unsigned long)client->stats.entity_count) < 0) {
+            goto committed;
+        }
+        result = BREAK_RUNTIME_OK;
+
+committed:
+        world_destroy(staging);
+        break_world_snapshot_release(snapshot);
+        if (result != BREAK_RUNTIME_OK) return result;
+    }
+    return remote_send_world_controls(client);
+}
+
+static BreakRuntimeError remote_core_snapshot(CoreAppRemoteClient *client,
+                                              const CoreAppSnapshot *snapshot) {
+    if (!client->world_session) {
+        BreakRuntimeError result = remote_world_initialize(client, snapshot->level_generation);
+        if (result != BREAK_RUNTIME_OK) return result;
+    }
+    client->stats.core_snapshots++;
+    return BREAK_RUNTIME_OK;
+}
+
+static BreakRuntimeError remote_world_envelope(CoreAppRemoteClient *client,
+                                               const BreakNetEnvelope *envelope) {
+    BreakNetOwnedMessage message;
+    if (!client->world_session) {
+        client->stats.protocol_errors++;
+        return BREAK_RUNTIME_INVALID;
+    }
+    if (envelope->protocol_version != BREAK_REPLICATION_WIRE_VERSION) {
+        client->stats.protocol_errors++;
+        return BREAK_RUNTIME_INVALID;
+    }
+    memset(&message, 0, sizeof(message));
+    message.message_id = envelope->message_id;
+    message.protocol_version = envelope->protocol_version;
+    message.sequence = envelope->sequence;
+    message.data = (void *)envelope->payload;
+    message.size = envelope->payload_size;
+    if (!break_replication_session_handle_message(
+            1u, &message, break_world_session_bridge(client->world_session))) {
+        client->stats.protocol_errors++;
+        return BREAK_RUNTIME_REJECTED;
+    }
+    return remote_drain_world(client);
+}
+
 static BreakRuntimeError remote_dispatch(CoreAppRemoteClient *client,
                                          const BreakNetEnvelope *envelope) {
     if (envelope->message_id == CORE_APP_SESSION_WELCOME_MESSAGE_ID) {
@@ -423,8 +641,10 @@ static BreakRuntimeError remote_dispatch(CoreAppRemoteClient *client,
             client->stats.protocol_errors++;
             return BREAK_RUNTIME_INVALID;
         }
-        client->stats.core_snapshots++;
-        return BREAK_RUNTIME_OK;
+        return remote_core_snapshot(client, &snapshot);
+    }
+    if (envelope->message_id == BREAK_NET_MESSAGE_ID_WORLD_DELTA) {
+        return remote_world_envelope(client, envelope);
     }
     if (envelope->message_id == CORE_APP_CLOCK_PROBE_MESSAGE_ID) {
         CoreAppClockProbe probe;
@@ -543,9 +763,44 @@ BreakRuntimeError core_app_remote_step(CoreAppRemoteClient *client) {
     return result;
 }
 
+BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
+                                      u64 target_packets, FILE *trace) {
+    BreakRuntimeError result = BREAK_RUNTIME_OK;
+    if (!client) return BREAK_RUNTIME_INVALID;
+    client->trace = trace;
+    if (!client->connected) result = core_app_remote_connect(client);
+    while (result == BREAK_RUNTIME_OK &&
+           (target_packets == 0u || client->stats.applied_packets < target_packets)) {
+        result = core_app_remote_step(client);
+    }
+    if (result == BREAK_RUNTIME_CLOSED && target_packets == 0u &&
+        client->stats.applied_packets != 0u) {
+        result = BREAK_RUNTIME_OK;
+    }
+    if (trace &&
+        break_trace_core_app_fprintf(
+            trace,
+            "COREAPPTRACE version=1 event=network_client_stats session=%llu level=%llu"
+            " snapshot=%llu tick=%llu applied=%llu rebased=%llu acks=%llu"
+            " need_full=%llu errors=%llu entities=%lu\n",
+            (unsigned long long)client->stats.session_id,
+            (unsigned long long)client->stats.level_generation,
+            (unsigned long long)client->stats.snapshot_id,
+            (unsigned long long)client->stats.snapshot_tick,
+            (unsigned long long)client->stats.applied_packets,
+            (unsigned long long)client->stats.level_rebaselines,
+            (unsigned long long)client->stats.acks_sent,
+            (unsigned long long)client->stats.need_full_sent,
+            (unsigned long long)client->stats.protocol_errors,
+            (unsigned long)client->stats.entity_count) < 0 && result == BREAK_RUNTIME_OK) {
+        result = BREAK_RUNTIME_FAILED;
+    }
+    client->trace = NULL;
+    return result;
+}
+
 const World *core_app_remote_world(const CoreAppRemoteClient *client) {
-    (void)client;
-    return NULL;
+    return client ? client->presentation_world : NULL;
 }
 
 void core_app_remote_stats(const CoreAppRemoteClient *client, CoreAppRemoteStats *out) {
@@ -559,6 +814,9 @@ void core_app_remote_stats(const CoreAppRemoteClient *client, CoreAppRemoteStats
 
 void core_app_remote_destroy(CoreAppRemoteClient *client) {
     if (!client) return;
+    break_world_session_destroy(client->world_session);
+    world_destroy(client->presentation_world);
+    break_schema_registry_destroy(client->world_schemas);
     SnowNetworkBufferDestroy(client->plain);
     SnowNetworkBufferDestroy(client->tls_out);
     SnowSslFree(client->tls);

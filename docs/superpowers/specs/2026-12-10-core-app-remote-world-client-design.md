@@ -1,7 +1,7 @@
 # Core App 生产远端 World 客户端设计
 
 日期：2026-12-10
-状态：Task 1 的共享 BRWC 编码与 Task 2 的生产 Snowflake TLS/AUTH 连接已按 TDD 交付；World 重建、换代、CLI 和最终交付尚未实施。完整生产客户端、远端验收和 CryENGINE parity 均不在该中间状态中。计划为 `docs/superpowers/plans/2026-12-10-core-app-remote-world-client.md`，证据见 `Implementation_Status.md`。
+状态：Task 1–3 已按 TDD 交付，已有共享 BRWC、生产 TLS/AUTH 和真实 full/delta World 重建；同连接换代、CLI 和最终交付尚未实施。完整生产客户端、远端验收和 CryENGINE parity 均不在该中间状态中。计划为 `docs/superpowers/plans/2026-12-10-core-app-remote-world-client.md`，证据见 `Implementation_Status.md`。
 
 ## 1. 目标与边界
 
@@ -111,7 +111,7 @@ void core_app_remote_destroy(CoreAppRemoteClient *client);
 
 客户端只使用当前基本 World schema（组件 1..6，类型和 flags 与服务端一致）。本地 `BreakWorldSession` 只有一个内部逻辑连接 key；该 key 不是网络上的 Snowflake connection key。
 
-1. 首个 CSNP 确定 level 后创建 schema registry、空 `World` 和有界 World Session，再 open 本地逻辑连接。容量沿用现有 World loopback 的单连接预算，不允许报文声明驱动无界分配。
+1. 首个 CSNP 确定 level 后创建 schema registry、空 `World` 和有界 World Session。Session 先以 initial level 0 open 本地逻辑连接一次，再 rebaseline 到首个 level，使控制与生产服务端一样携带 level；这次初始化不计入后续换代。容量沿用现有 World loopback 的单连接预算，不允许报文声明驱动无界分配。
 2. BRFG 通过真实 `break_replication_session_handle_message()` 进入 `break_world_session_bridge()`。收包/重组本身不得改变 World。
 3. 组件分别持有 `presentation_world` 和每次 completion 使用的 `staging_world`。后者先深拷贝 presentation，再作为唯一参数传给显式 `break_world_session_drain()`；收包/重组不触碰任一 World。drain 后用 `break_world_session_baseline()` 和对 staging 的 `break_world_snapshot_build()` 核对 target id/tick/schema。全部成功后用现有内部事务 `world_replace_contents()` 原子替换 presentation，再更新 stats/trace。失败不替换 presentation、不发 ACK；若失败发生在 Session 已接收 target 之后，则该次运行 fail-closed，不能重发 ACK 或继续报告收敛。`core_app_remote_world()` 只借用 presentation。
 4. 每次 drain 后用 `break_world_session_poll_control()` 取本地 ACK/NEED_FULL。新增纯编码函数 `usize break_world_session_encode_control(const BreakWorldSession *, const BreakWorldSessionControl *, u8 *out, usize capacity)`，从同一 Session 的既有控制编码实现提取，供无 reactor 的客户端复用。首代仍按现有规则使用 BRWC v1/32 字节；换代后用 v2/40 字节并携带当前 level，消息均为 `0x400B`。容量、kind、level 或字段非法返回 0 且不修改输出。原服务端发送路径改用这个 helper，既有 golden 与线上字节不变。

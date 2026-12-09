@@ -43,6 +43,8 @@ bool core_app_remote_parse_endpoint(const char *text, char *host,
 CoreAppRemoteClient *core_app_remote_create(const CoreAppRemoteConfig *config);
 BreakRuntimeError core_app_remote_connect(CoreAppRemoteClient *client);
 BreakRuntimeError core_app_remote_step(CoreAppRemoteClient *client);
+BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
+                                      u64 target_packets, FILE *trace);
 const World *core_app_remote_world(const CoreAppRemoteClient *client);
 void core_app_remote_stats(const CoreAppRemoteClient *client, CoreAppRemoteStats *out);
 void core_app_remote_destroy(CoreAppRemoteClient *client);

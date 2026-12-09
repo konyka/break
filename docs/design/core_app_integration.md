@@ -2,6 +2,14 @@
 
 日期：2026-11-06
 
+## 生产远端客户端 Task 3：World 重建（2026-12-10）
+
+`core_app_remote` 在首个合法 CSNP 后创建基本组件 1..6 的 schema registry、空 presentation World 和单连接 World Session。Session 与服务端一致从 initial level 0 开始，open 内部 key 后对首个 CSNP level 执行 rebaseline，因此控制使用带 level 的 BRWC v2；这次初始化不计入后续 level_rebaselines。
+
+BRFG 经真实 `break_replication_session_handle_message()` 重组，收包本身不写 World。每个 completion 先深拷贝 presentation 为 staging，调用一次有界 `break_world_session_drain()`，再核对 baseline id/tick 与 staging snapshot 的 id/tick/schema。全部成功后用 `world_replace_contents()` 原子提交，更新 stats/trace，最后轮询并发送 ACK/NEED_FULL。失败不提交 presentation、不发 ACK；被拒且需要恢复的 completion 保留旧 World 并发送 NEED_FULL。
+
+`core_app_remote_run()` 支持按实际应用包数结束和 target=0 的持续接收，trace 使用现有 core_app writer。`core_app_remote_world()` 只读借用 presentation，不导出权威可写对象。当前尚未实现更高 CSNP 的换代和 CLI，完整游戏客户端仍未完成。
+
 ## 生产远端客户端 Task 2：配置与认证（2026-12-10）
 
 新增正式 `core_app_remote` 静态库，仅在 `CORE_APP_ENABLE_NETWORK && BREAK_ENABLE_SNOWFLAKE` 时生成。它直接使用固定 Snowflake 的 SnowSocket、SnowPoller、SnowNetworkBuffer 与 SnowSsl，支持 DNS、IPv4 和 `[IPv6]:port` 的 endpoint 解析；组件复制 host/CA/cert/key、key id 与 PSK，不拥有或修改服务端状态。

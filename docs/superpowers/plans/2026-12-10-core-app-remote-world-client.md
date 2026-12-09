@@ -260,7 +260,7 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
 
 `run` 在 CREATED 状态先调用 Task 2 的 connect，已连接时直接继续；target>0 达到真实成功应用数才返回 OK，提前关闭返回 CLOSED；target=0 在至少一个应用包后接受正常 CLOSED 为 OK，否则返回 CLOSED。step 的最长等待与空读语义按规格保持不变。
 
-- [ ] **Step 1: 写真实 full→delta、drain 顺序和 ACK RED**
+- [x] **Step 1: 写真实 full→delta、drain 顺序和 ACK RED**
 
 把 driver 的 world 模式接到正式 `core_app_remote_run(client, target, trace)`，默认 target=2。只有 run 返回 OK 且 stats 同时满足 `welcomes=1`、`core_snapshots>=1`、`applied_packets=2`、`acks_sent=2`、`protocol_errors=0`、level/snapshot/tick 非零、entity_count 与服务端 CSNP 非零才成功。把实际 stats 和每次 trace 行写入 report。
 
@@ -268,7 +268,7 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
 
 库级负例沿用并扩展 `test_world_session`：一个合法 full 后，base-mismatch delta 必须使 `need_full_packets` 增加、目标 World 不变且 poll 出 NEED_FULL；新 full 恢复后才出现 ACK。该断言直接使用现有 `encode_delta_at_level()` 和 `push_bytes_with_epoch()`，不新增服务器改写选项。
 
-- [ ] **Step 2: 运行真实 RED**
+- [x] **Step 2: 运行真实 RED**
 
 ```bash
 cmake --build build-baseline --parallel 3 --target test_core_app_remote_driver
@@ -278,11 +278,11 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error \
 
 Expected: 缺 `run` 接口或失败桩报告 applied=0；不得注册 SKIP 或删掉 target=2。
 
-- [ ] **Step 3: 实现 World schema、Session 与 presentation 提交**
+- [x] **Step 3: 实现 World schema、Session 与 presentation 提交**
 
 在 `core_app_remote.c` 内注册组件 1..6：1/2/6 为 u32，3/4/5 为 f32，均 version=1、count=1、alignment=`_Alignof` 对应类型、flags=`DETERMINISTIC_POD|RAW_BYTES`。World 与 registry 都注册相同组件尺寸。
 
-首个合法 CSNP 确定 level 后创建 presentation World、schema registry 和 World Session。配置使用 `protocol_version=1`、`max_connections=1`、`stream_capacity=16`、每连接与总 pending/metadata 均为 16384、`max_fragment_bytes=64`、`max_fragment_count=64`、`completion_capacity=64`、`max_completion_packet_bytes=16384`、总 completion 字节为 `64*16384`、`packet_byte_limit=16384`、`need_full_tick_interval=1`，clock 使用组件已有单调时钟。只 open 内部 key=1 一次。
+首个合法 CSNP 确定 level 后创建 presentation World、schema registry 和 World Session。配置使用 `protocol_version=1`、初始 `level_generation=0`、`max_connections=1`、`stream_capacity=16`、每连接与总 pending/metadata 均为 16384、`max_fragment_bytes=64`、`max_fragment_count=64`、`completion_capacity=64`、`max_completion_packet_bytes=16384`、总 completion 字节为 `64*16384`、`packet_byte_limit=16384`、`need_full_tick_interval=1`，clock 使用组件已有单调时钟。只 open 内部 key=1 一次，然后对该首个 level 调用 `break_world_session_rebaseline()`；这样与生产服务端的 initial=0→current=N 一致，共享控制编码自然产生带 level 的 BRWC v2，且初始化不计入后续换代统计。
 
 BRWD 消息必须 `protocol_version==BREAK_REPLICATION_WIRE_VERSION`，然后构造以收到的 envelope sequence 为序的 `BreakNetOwnedMessage`，调用真实 `break_replication_session_handle_message(1, &message, break_world_session_bridge(session))`。该借用不拥有 payload；禁止 free 借用帧或把它改成 owned 指针。
 
@@ -305,7 +305,7 @@ break_world_session_stats(client->session, &session_stats);
 
 `core_app_remote_world()` 始终只返回 presentation；create/connect 阶段尚无合法 CSNP 时返回 NULL。trace 使用 `break_trace_core_app_fprintf()` 以保留既有时间戳开关，TRACE 写失败返回 FAILED。
 
-- [ ] **Step 4: GREEN、CI 选择与旧 World 回归**
+- [x] **Step 4: GREEN、CI 选择与旧 World 回归**
 
 新增 world CTest labels=`network;snowflake;core_app;world`。macOS Snowflake 同一选择式加入 `test_core_app_network_remote_auth` 和 `test_core_app_network_remote_world`，执行语义合同逐项要求两个名字并把注册总数改为 **29**。先在合同保留 27/缺名字取得 RED，再修改 workflow；本地使用完全相同选择式 `ctest -N` 验证 29，不把注册写成远端执行。
 
@@ -317,7 +317,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 7/7 PASS。收包即改 presentation、不核对 target、drain 后不发送 ACK 的变异均须 RED 后恢复。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add engine/apps/core_app/core_app_remote.h engine/apps/core_app/core_app_remote.c \

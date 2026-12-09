@@ -2040,7 +2040,8 @@ if(CORE_APP_ENABLE_NETWORK AND BREAK_ENABLE_SNOWFLAKE)
     set_property(TARGET core_app_remote PROPERTY C_STANDARD 11)
     target_include_directories(core_app_remote PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
-    target_link_libraries(core_app_remote PUBLIC break_net break_ecs_replication core_app_network)
+    target_link_libraries(core_app_remote PUBLIC
+        break_net break_ecs_replication core_app_network engine)
     target_compile_definitions(core_app PRIVATE CORE_APP_NET_TRANSPORT=1)
     target_compile_definitions(core_app_runtime PRIVATE CORE_APP_NET_TRANSPORT=1)
     set(_core_app_net_transport ON)
@@ -6544,6 +6545,20 @@ endif()
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_remote.cmake)
         set_tests_properties(test_core_app_network_remote_auth PROPERTIES
             LABELS "network;snowflake;core_app;tls" TIMEOUT 180)
+        add_test(NAME test_core_app_network_remote_world
+            COMMAND ${CMAKE_COMMAND}
+                -DMODE=world
+                -DCORE_APP=$<TARGET_FILE:core_app>
+                -DREMOTE_CLIENT=$<TARGET_FILE:test_core_app_remote_driver>
+                -DASSET_DIR=${CMAKE_CURRENT_SOURCE_DIR}/assets/core_app
+                -DSCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_network_loopback.scenario
+                -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/core_app_network_remote_world
+                -DTLS_CERT=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_cert.pem
+                -DTLS_KEY=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_key.pem
+                -DOPENSSL_EXECUTABLE=${OPENSSL_EXECUTABLE}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_remote.cmake)
+        set_tests_properties(test_core_app_network_remote_world PROPERTIES
+            LABELS "network;snowflake;core_app;world" TIMEOUT 180)
         foreach(_identity_directory_mode IN ITEMS remote recovery concurrent)
             add_test(NAME test_core_app_network_identity_directory_${_identity_directory_mode}
                 COMMAND "${Python3_EXECUTABLE}"

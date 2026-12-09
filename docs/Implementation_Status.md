@@ -16156,3 +16156,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **io_uring 根因**：首次实现 TLS 超时。阶段日志、直接 socket 探测、工作 loopback 和 GDB 对照确认 ClientHello 已发送，但 io_uring 的兴趣切换会产生内部 cancellation CQE，一次公开事件为 0 的批次被错误当成 TIMEOUT。修复为按原 deadline 继续等待，未增大超时、未改 Snowflake、未保留阻塞实验或临时诊断；同一认证用例随后 GREEN。
 - **回归与变异**：remote auth、既有 loopback、target 合同 **3/3 CTest PASS**，no-tests `core_app` 构建通过。单独关闭 `verify_peer` 仍被 Snowflake 的非空 CA 自动启用验证覆盖，未冒充有效变异；移除 CA 注入后错误 CA 确实得到 welcome 并使测试 RED，恢复 CA+verify 后重跑通过。
 - **边界**：当前只完成配置、连接、认证和 step 的 CSNP/clock 基础分发；World 重建、ACK/NEED_FULL、同连接换代和 `core_app --connect` 尚未交付。测试仍是本机 Linux loopback，远端 CI、实体平台、跨机和全模块 parity 不变。
+
+## 生产远端 World 客户端 Task 3：真实 World 重建（2026-12-10）
+
+- **交付**：`core_app_remote` 新增基本 World schema、有界单连接 Session、BRFG 重组、completion drain、presentation/staging 分离、target 核对、原子提交、BRWC 控制发送与按包数运行的 `core_app_remote_run()`。`core_app_remote_world()` 现在返回真实只读 presentation，不再是空桩。
+- **真实证据**：缺 `run` 接口时先编译 RED。最终生产服务端/正式组件回路为 `welcomes=1 snapshots=40 applied=2 rebased=0 acks=2 need_full=0 errors=0 entities=2`，直接读取 World 也为 2；两次 target tick 为 14 和 53，最终 snapshot id=`8065215856167083419`，report 无失败。
+- **协议修正**：初版 full 成功但服务端拒绝首代 v1 ACK。临时入口和 Session 分支诊断确认服务端 initial=0/current=1，要求带 level 的 v2。客户端改为 initial=0、open 后对首个 CSNP 执行 rebaseline，复用 Task 1 编码器自然产生 v2；未添加第二套 wire encoder，所有临时诊断已删除。
+- **回归与变异**：remote auth/world、旧 World、Session/loopback/recovery、CI 语义共 **7/7 PASS**；CI 选择式本地实际注册 **29**。跳过 presentation 替换使直接 World 实体数为 0 并 RED；成功提交但不发 ACK 停在首个 full 并 RED。均恢复后重跑 GREEN。
+- **边界**：同连接更高 level 换代、`core_app --connect`、完整生产客户端、跨机/实体平台和远端 CI 仍未交付或运行。本项不关闭完整 CryENGINE parity。

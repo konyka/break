@@ -1,9 +1,15 @@
+#ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
+#endif
 
 #include "core_app_remote.h"
 #include "core_app_network.h"
 
+#include <ecs/world_delta.h>
+
+#include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -204,13 +210,87 @@ static int run_auth(const char *port_path, const char *report_path, const char *
     return ok ? 0 : 1;
 }
 
+static bool parse_target(const char *text, u64 *out) {
+    char *end = NULL;
+    unsigned long long value;
+    if (!text || text[0] == '\0') return false;
+    for (const char *p = text; *p != '\0'; ++p) {
+        if (*p < '0' || *p > '9') return false;
+    }
+    errno = 0;
+    value = strtoull(text, &end, 10);
+    if (errno != 0 || !end || *end != '\0' || value == 0u) return false;
+    *out = (u64)value;
+    return true;
+}
+
+static int run_world(const char *port_path, const char *report_path,
+                     const char *ca_file, u64 target) {
+    FILE *report = fopen(report_path, "wb");
+    if (!report) return 2;
+    u16 port = 0u;
+    if (!wait_port(port_path, &port)) {
+        fprintf(report, "remote_world error=port_timeout\n");
+        fclose(report);
+        return 1;
+    }
+    CoreAppRemoteConfig config = valid_config("127.0.0.1", port, ca_file);
+    if (!core_app_net_take_secret_env("CORE_APP_TEST_PSK", config.psk,
+                                      sizeof(config.psk))) {
+        fprintf(report, "remote_world error=missing_psk\n");
+        fclose(report);
+        return 2;
+    }
+    CoreAppRemoteClient *client = core_app_remote_create(&config);
+    BreakRuntimeError result = client ? core_app_remote_connect(client) : BREAK_RUNTIME_OOM;
+    if (result == BREAK_RUNTIME_OK) result = core_app_remote_run(client, target, report);
+    CoreAppRemoteStats stats;
+    memset(&stats, 0, sizeof(stats));
+    core_app_remote_stats(client, &stats);
+    const World *world = core_app_remote_world(client);
+    usize world_entities = world ? break_world_entity_count(world) : 0u;
+    bool ok = result == BREAK_RUNTIME_OK && stats.welcomes == 1u &&
+              stats.session_id != 0u && stats.core_snapshots >= 1u &&
+              stats.applied_packets == target && stats.acks_sent == target &&
+              stats.protocol_errors == 0u && stats.level_generation != 0u &&
+              stats.snapshot_id != 0u && stats.snapshot_tick != 0u &&
+              stats.entity_count != 0u && world && world_entities == stats.entity_count;
+    fprintf(report,
+            "remote_world result=%d welcomes=%llu session=%llu snapshots=%llu"
+            " applied=%llu rebased=%llu acks=%llu need_full=%llu errors=%llu"
+            " level=%llu snapshot=%llu tick=%llu entities=%llu world_entities=%lu\n",
+            (int)result, (unsigned long long)stats.welcomes,
+            (unsigned long long)stats.session_id,
+            (unsigned long long)stats.core_snapshots,
+            (unsigned long long)stats.applied_packets,
+            (unsigned long long)stats.level_rebaselines,
+            (unsigned long long)stats.acks_sent,
+            (unsigned long long)stats.need_full_sent,
+            (unsigned long long)stats.protocol_errors,
+            (unsigned long long)stats.level_generation,
+            (unsigned long long)stats.snapshot_id,
+            (unsigned long long)stats.snapshot_tick,
+            (unsigned long long)stats.entity_count, (unsigned long)world_entities);
+    fprintf(report, "client failures=%d\n", ok ? 0 : 1);
+    fclose(report);
+    core_app_remote_destroy(client);
+    return ok ? 0 : 1;
+}
+
 int main(int argc, char **argv) {
     if (argc == 3 && strcmp(argv[1], "--self-test") == 0) return self_test(argv[2]);
     if (argc == 6 && strcmp(argv[3], "auth") == 0 && strcmp(argv[4], "--ca") == 0) {
         return run_auth(argv[1], argv[2], argv[5]);
     }
+    if (argc == 8 && strcmp(argv[3], "world") == 0 && strcmp(argv[4], "--ca") == 0 &&
+        strcmp(argv[6], "--target") == 0) {
+        u64 target = 0u;
+        if (!parse_target(argv[7], &target)) return 2;
+        return run_world(argv[1], argv[2], argv[5], target);
+    }
     fprintf(stderr,
             "usage: test_core_app_remote_driver --self-test REPORT\n"
-            "       test_core_app_remote_driver PORT_FILE REPORT auth --ca PATH\n");
+            "       test_core_app_remote_driver PORT_FILE REPORT auth --ca PATH\n"
+            "       test_core_app_remote_driver PORT_FILE REPORT world --ca PATH --target N\n");
     return 2;
 }
