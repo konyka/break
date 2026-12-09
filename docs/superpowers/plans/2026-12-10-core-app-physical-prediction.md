@@ -649,7 +649,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 -L fuzz
 
 Critical/Important 必须先补 RED 再修，并重新运行本任务相关验证。Minor 的测试边界或已知行为差异必须记录，不能静默变成“完全一致”。
 
-- [ ] **Step 4: 完整普通回归与最终 HEAD archive**
+- [x] **Step 4: 完整普通回归与最终 HEAD archive**
 
 ```bash
 cmake --build build-baseline --parallel 3

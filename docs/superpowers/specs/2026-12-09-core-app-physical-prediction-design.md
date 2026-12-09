@@ -2,7 +2,7 @@
 
 日期：2026-12-09
 
-状态：本地实现与完整普通回归已完成；Task 1–5 已交付。Task 6 的 BRLC fuzz、三条 CI 构建门禁、适用的 sanitizer、独立评审及五项 Important 的 RED→GREEN 修复均已完成；复审无剩余 Critical/Important。修复后完整普通回归为 **645 项、0 失败（641 PASS + 4 个既有条件 SKIP）**。最终 HEAD archive、no-tests/合同复验与远端交付尚未完成。各阶段证据见 `Implementation_Status.md`，不包含远端验收结论。
+状态：实现提交 `b488012bc7beea21e1a013f0d9d56bd3c2fb5c42` 的本地验证已完成。Task 6 的 BRLC fuzz、三条 CI 构建门禁、适用的 sanitizer、独立评审及五项 Important 的 RED→GREEN 修复均已完成；复审无剩余 Critical/Important。修复后完整普通回归为 **645 项、0 失败（641 PASS + 4 个既有条件 SKIP）**，该实现提交的三个 archive 合同为 **3/3 PASS**，no-tests 与命名/编码/CI 语义检查通过。文档形成的新 HEAD 仍按 Task 6 重跑 archive；远端交付状态只以实际 push/gh 结果记录。各阶段证据见 `Implementation_Status.md`，不预写远端验收结论。
 
 ## 1. 目标与范围
 
