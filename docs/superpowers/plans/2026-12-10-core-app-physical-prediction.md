@@ -175,7 +175,7 @@ typedef bool (*BreakPredictionStepTickFn)(void *user, u64 tick,
 BreakPredictionStepTickFn step_tick;
 ```
 
-- [ ] **Step 1: 写实际 tick 传递与旧路径兼容 RED**
+- [x] **Step 1: 写实际 tick 传递与旧路径兼容 RED**
 
 ```c
 typedef struct TickLog {
@@ -227,7 +227,7 @@ TEST(tick_aware_step_receives_apply_and_replay_ticks) {
 
 `tick_log_step` 记录实际 tick，把当前 `u32 state` 与 `u32 input` 相加并完整写输出。另写 replay 失败用例：tick-aware 回调拒绝时必须返回 `BREAK_PREDICTION_FAILED`，confirmed/predicted 状态及 pending 均不变。现有全部旧 `step` 用例必须原样通过；`step` 与 `step_tick` 同时为 NULL 仍 INVALID。
 
-- [ ] **Step 2: 运行 RED**
+- [x] **Step 2: 运行 RED**
 
 ```bash
 cmake --build build-baseline --parallel 3 --target test_break_prediction
@@ -236,11 +236,11 @@ ctest --test-dir build-baseline --output-on-failure -R '^test_break_prediction$'
 
 Expected: 新字段/回调首次编译失败；失败桩下 tick 序列或失败原子性断言失败。
 
-- [ ] **Step 3: 实现统一内部 dispatch**
+- [x] **Step 3: 实现统一内部 dispatch**
 
 在 `BreakPrediction` 保存两个回调，用唯一内部 helper 选择 `step_tick` 或旧 `step`。`apply_input()` 传其显式 tick；reconcile 的第 `i` 个 pending 输入传 `confirmed_tick + i + 1`，不能传快照 tick 给每个输入。保留现有 scratch-ring 提交顺序和失败原子性，不改变 resync/stale 语义。
 
-- [ ] **Step 4: 验证兼容并提交**
+- [x] **Step 4: 验证兼容并提交**
 
 ```bash
 cmake --build build-baseline --parallel 3 --target \

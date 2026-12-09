@@ -13,6 +13,7 @@ struct BreakPrediction {
     u32 input_size;
     u32 capacity;
     BreakPredictionStepFn step;
+    BreakPredictionStepTickFn step_tick;
     void *user;
     u64 confirmed_tick;
     u32 head;
@@ -38,12 +39,19 @@ static const u8 *predicted(const BreakPrediction *p) {
     return p->count == 0u ? p->confirmed : state_at(p, p->count - 1u);
 }
 
+static bool step_at(const BreakPrediction *p, u64 tick, const void *state,
+                    const void *input, void *out_state) {
+    if (p->step_tick) return p->step_tick(p->user, tick, state, input, out_state);
+    return p->step(p->user, state, input, out_state);
+}
+
 BreakPredictionResult break_prediction_create(const BreakPredictionConfig *cfg,
                                               BreakPrediction **out) {
     BreakPrediction *p;
     usize ring_states;
     if (out) *out = NULL;
-    if (!cfg || !out || !cfg->step || !cfg->initial_state) return BREAK_PREDICTION_INVALID;
+    if (!cfg || !out || (!cfg->step && !cfg->step_tick) || !cfg->initial_state)
+        return BREAK_PREDICTION_INVALID;
     if (cfg->state_size == 0u || cfg->state_size > BREAK_PREDICTION_MAX_STATE_BYTES ||
         cfg->input_size == 0u || cfg->input_size > BREAK_PREDICTION_MAX_INPUT_BYTES ||
         cfg->capacity == 0u || cfg->capacity > BREAK_PREDICTION_MAX_CAPACITY)
@@ -63,6 +71,7 @@ BreakPredictionResult break_prediction_create(const BreakPredictionConfig *cfg,
     p->input_size = cfg->input_size;
     p->capacity = cfg->capacity;
     p->step = cfg->step;
+    p->step_tick = cfg->step_tick;
     p->user = cfg->user;
     p->confirmed_tick = cfg->initial_tick;
     memcpy(p->confirmed, cfg->initial_state, cfg->state_size);
@@ -87,7 +96,8 @@ BreakPredictionResult break_prediction_apply_input(BreakPrediction *p, u64 tick,
     if (p->count == p->capacity) return BREAK_PREDICTION_FULL;
     slot = slot_of(p, p->count);
     /* Step into the scratch slot so a failing step leaves everything as it was. */
-    if (!p->step(p->user, predicted(p), input, p->scratch + (usize)slot * p->state_size))
+    if (!step_at(p, tick, predicted(p), input,
+                 p->scratch + (usize)slot * p->state_size))
         return BREAK_PREDICTION_FAILED;
     memcpy(p->inputs + (usize)slot * p->input_size, input, p->input_size);
     memcpy(p->states + (usize)slot * p->state_size, p->scratch + (usize)slot * p->state_size,
@@ -134,7 +144,7 @@ BreakPredictionResult break_prediction_reconcile(BreakPrediction *p, u64 tick,
         const u8 *from = (const u8 *)state;
         for (u32 i = covered; i < p->count; ++i) {
             u8 *dst = p->scratch + (usize)slot_of(p, i) * p->state_size;
-            if (!p->step(p->user, from, input_at(p, i), dst)) {
+            if (!step_at(p, p->confirmed_tick + i + 1u, from, input_at(p, i), dst)) {
                 return BREAK_PREDICTION_FAILED;
             }
             from = dst;

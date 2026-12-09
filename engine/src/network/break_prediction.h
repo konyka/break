@@ -9,8 +9,9 @@
  * replays the inputs the server has not seen yet.
  *
  * State and input are caller-defined fixed-size byte blocks; the caller's
- * step function advances one tick: step(user, state, input, out_state). It
- * must be deterministic and must fill every byte of out_state (states are
+ * step function advances one tick: step(user, state, input, out_state), or
+ * step_tick(user, tick, state, input, out_state) when tick-aware stepping is
+ * needed. It must be deterministic and fill every byte of out_state (states are
  * compared with memcmp, so padding must be written too). A step that returns
  * false fails the call that ran it and leaves the predictor unchanged.
  *
@@ -49,6 +50,9 @@ typedef enum BreakPredictionResult {
 
 typedef bool (*BreakPredictionStepFn)(void *user, const void *state, const void *input,
                                       void *out_state);
+typedef bool (*BreakPredictionStepTickFn)(void *user, u64 tick,
+                                          const void *state, const void *input,
+                                          void *out_state);
 
 typedef struct BreakPredictionConfig {
     u32 state_size;            /* 1..BREAK_PREDICTION_MAX_STATE_BYTES */
@@ -58,6 +62,7 @@ typedef struct BreakPredictionConfig {
     void *user;
     u64 initial_tick;          /* confirmed tick the predictor starts from */
     const void *initial_state; /* state_size bytes, copied */
+    BreakPredictionStepTickFn step_tick; /* optional; takes precedence over step */
 } BreakPredictionConfig;
 
 typedef struct BreakPredictionReconcile {
@@ -78,8 +83,8 @@ typedef struct BreakPredictionStats {
 
 typedef struct BreakPrediction BreakPrediction;
 
-/* INVALID on a NULL argument, a size or capacity out of range, or a NULL
- * step or initial_state; *out is NULL then. */
+/* INVALID on a NULL argument, a size or capacity out of range, NULL step and
+ * step_tick, or a NULL initial_state; *out is NULL then. */
 BreakPredictionResult break_prediction_create(const BreakPredictionConfig *cfg,
                                               BreakPrediction **out);
 void break_prediction_destroy(BreakPrediction *p);

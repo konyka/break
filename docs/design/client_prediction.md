@@ -1,13 +1,13 @@
 # 客户端预测与服务端校正（`break_prediction`）
 
-状态：2026-11-27 交付第一块。`missing_capabilities.md` 对账列表把「预测与回滚」列为未实现。本文件交付其中与传输无关的核心：一个纯 C、确定性的预测器，负责在客户端立即应用本地输入，并在服务端快照到达时回滚和重放。不包含传输、序列化、确认协议，也没有接入 World 或 `core_app`。
+状态：2026-11-27 交付第一块；2026-12-10 增加可选的 tick-aware 回调。`missing_capabilities.md` 对账列表把「预测与回滚」列为未实现。本文件交付其中与传输无关的核心：一个纯 C、确定性的预测器，负责在客户端立即应用本地输入，并在服务端快照到达时回滚和重放。真实角色上下文步进与客户端接线仍未完成。
 
-源码：`engine/src/network/break_prediction.{h,c}`。测试：`engine/tests/test_break_prediction.c`（14 例）。
+源码：`engine/src/network/break_prediction.{h,c}`。测试：`engine/tests/test_break_prediction.c`（16 例）。
 
 ## 1. 模型
 
-- 状态和输入都是调用方定义的定长字节块。调用方提供 `step(user, state, input, out_state)`，推进一个 tick。它必须是确定性的，并且写满 `out_state` 的每个字节，因为状态比较用的是 `memcmp`，结构体的填充字节也要写。
-- 预测器从一个已确认的 `(tick, state)` 开始。`apply_input(tick, input)` 只接受下一个 tick（`predicted_tick + 1`），立即在预测状态上运行 `step`，并保留这个输入，直到某个快照覆盖它。
+- 状态和输入都是调用方定义的定长字节块。调用方提供 `step(user, state, input, out_state)`，推进一个 tick；需要碰撞历史等 tick 相关状态时，可改为提供 `step_tick(user, tick, state, input, out_state)`。后者优先，两者不能同时为 NULL。回调必须是确定性的，并且写满 `out_state` 的每个字节，因为状态比较用的是 `memcmp`，结构体的填充字节也要写。
+- 预测器从一个已确认的 `(tick, state)` 开始。`apply_input(tick, input)` 只接受下一个 tick（`predicted_tick + 1`），立即在预测状态上运行所配置的回调，并保留这个输入，直到某个快照覆盖它。tick-aware 回调在立即应用时收到该输入的显式 tick，在回放时收到每个 pending 输入自己的 tick，而不是统一收到快照 tick。
 - 服务端始终是权威。`reconcile(tick, state)` 收到服务端在某个 tick 之后的真实状态，按以下规则处理：
   - `tick` 小于已确认的 tick：返回 STALE，什么都不变。快照迟到或乱序都走这条路径。
   - `tick` 在已确认 tick 和最新预测 tick 之间（含两端）：丢掉该快照覆盖的输入，把快照和客户端当时对该 tick 的预测逐字节比较。相同就不重算；不同则回滚到快照，用客户端自己的 `step` 重放剩余输入。重复收到已确认 tick 的快照也按这条规则处理，因此服务端可以对同一 tick 再次纠正。
@@ -26,7 +26,7 @@
 
 ## 3. 测试与变异
 
-14 例，先以未定义函数链接失败为 RED：
+首批 14 例以未定义函数链接失败为 RED；2026-12-10 新增 2 例，覆盖 apply/replay 的实际 tick 序列与 tick-aware 回放失败原子性。当前共 16 例：
 - 输入立即生效；快照与预测一致时只丢弃已覆盖输入、不调用 `step`。
 - 预测错误时回滚并重放，重放使用客户端自己的规则；快照正好是最新 tick 时不重放、直接采用服务端状态。
 - 快照超过预测（含恰好多一个 tick）时 resync；旧快照 STALE 且不改变任何东西；重复的已确认 tick 作为纠正接受。

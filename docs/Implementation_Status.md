@@ -16087,3 +16087,10 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **严格性**：独立手写偏移 golden 覆盖全部字段；全部截断、尾随、magic/version、保留位、非法 bool、非有限浮点、非正半径/高度、无效支撑均被拒绝且输出清零。encode 使用 scratch，非法输入和短缓冲保留调用方 sentinel；无效支撑哨兵精确保留。
 - **TDD 与变异**：先取得缺公共头 RED，再以失败桩取得 3 项行为 RED；实现后 3/3。接受尾随、拒绝时不清零两个生产变异均实际判红，恢复后 codec/公共 C++20/命名合同 **3/3 CTest PASS**。
 - **边界**：tick-aware 步进、真实碰撞上下文、提交 tick、客户端校正回放、fuzz、完整回归和远端新结果均未交付。本任务不改变普通 prediction 或 level-users 行为。
+
+## 真实角色预测 Task 2：tick-aware BreakPrediction（2026-12-10）
+
+- **交付范围**：`BreakPredictionConfig` 末尾新增可选 `step_tick`，回调接收实际输入 tick；旧 `step` 保持兼容，两者皆空仍 INVALID，tick-aware 回调优先。`apply_input` 使用显式 tick，校正后的第 `i` 个 pending 输入使用 `confirmed_tick + i + 1`，不把所有回放错误地标成快照 tick。
+- **TDD 与失败语义**：缺字段时两个新用例编译 RED，随后通过；tick-aware replay 失败仍返回 FAILED，predicted/confirmed、pending 和统计均不变，故障清除后可用同一快照重试。公共 C++20 头测试已纳入 `break_prediction.h`。
+- **回归与变异**：`test_break_prediction` 现为 **16/16**；prediction、wire、world、session 与公共 C++20 合计 **5/5 CTest PASS**。把 replay tick 全部改为快照 tick 的变异使两个新用例均 RED，恢复后通过。
+- **边界**：真实角色步进、服务端提交 tick 与客户端回放尚未接线；fuzz、sanitizer、完整普通回归、最终 archive 与远端验证留待后续任务，本步不宣称 CryENGINE 完整行为一致。

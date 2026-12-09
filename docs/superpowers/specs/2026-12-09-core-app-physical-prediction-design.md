@@ -2,7 +2,7 @@
 
 日期：2026-12-09
 
-状态：实施中；Task 1 的 76 字节 BRLC codec 已实现并通过独立测试，其余角色步进、提交 tick、客户端回放和交付任务尚未完成。各阶段证据见 `Implementation_Status.md`，不包含远端验收结论。
+状态：实施中；Task 1 的 76 字节 BRLC codec 与 Task 2 的 tick-aware `BreakPrediction` 已实现并通过 focused 测试，其余角色步进、提交 tick、客户端回放和交付任务尚未完成。各阶段证据见 `Implementation_Status.md`，不包含远端验收结论。
 
 ## 1. 目标与范围
 

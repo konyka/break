@@ -58,6 +58,27 @@ static BreakPrediction *make(StepCtx *ctx, u32 capacity) {
     return break_prediction_create(&cfg, &p) == BREAK_PREDICTION_OK ? p : NULL;
 }
 
+typedef struct {
+    u64 ticks[8];
+    u32 count;
+    u64 fail_tick;
+} TickStepLog;
+
+static bool tick_log_step(void *user, u64 tick, const void *state,
+                          const void *input, void *out_state) {
+    TickStepLog *log = (TickStepLog *)user;
+    u32 current;
+    u32 value;
+    if (log->count >= 8u) return false;
+    log->ticks[log->count++] = tick;
+    if (tick == log->fail_tick) return false;
+    memcpy(&current, state, sizeof(current));
+    memcpy(&value, input, sizeof(value));
+    current += value;
+    memcpy(out_state, &current, sizeof(current));
+    return true;
+}
+
 static Body body_of(const void *state) {
     Body b;
     memcpy(&b, state, sizeof b);
@@ -77,6 +98,86 @@ static Body server_state(const i32 *accels, u32 count, i32 drag) {
         s = next;
     }
     return s;
+}
+
+TEST(tick_aware_step_receives_apply_and_replay_ticks) {
+    TickStepLog log;
+    u32 initial = 0u;
+    u32 input = 1u;
+    BreakPredictionConfig cfg;
+    BreakPrediction *prediction = NULL;
+    BreakPredictionReconcile report;
+    memset(&log, 0, sizeof(log));
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.state_size = (u32)sizeof(u32);
+    cfg.input_size = (u32)sizeof(u32);
+    cfg.capacity = 8u;
+    cfg.step_tick = tick_log_step;
+    cfg.user = &log;
+    cfg.initial_tick = 6u;
+    cfg.initial_state = &initial;
+    ASSERT_EQ(break_prediction_create(&cfg, &prediction), BREAK_PREDICTION_OK);
+    ASSERT_EQ(break_prediction_apply_input(prediction, 7u, &input), BREAK_PREDICTION_OK);
+    input = 2u;
+    ASSERT_EQ(break_prediction_apply_input(prediction, 8u, &input), BREAK_PREDICTION_OK);
+    ASSERT_EQ(break_prediction_reconcile(prediction, 7u, &initial, &report),
+              BREAK_PREDICTION_OK);
+    ASSERT_TRUE(report.mispredicted);
+    ASSERT_EQ(report.replayed, 1u);
+    ASSERT_EQ(log.count, 3u);
+    ASSERT_EQ(log.ticks[0], 7u);
+    ASSERT_EQ(log.ticks[1], 8u);
+    ASSERT_EQ(log.ticks[2], 8u);
+    memcpy(&input, break_prediction_predicted_state(prediction), sizeof(input));
+    ASSERT_EQ(input, 2u);
+    break_prediction_destroy(prediction);
+}
+
+TEST(a_failing_tick_aware_replay_leaves_the_predictor_unchanged) {
+    TickStepLog log;
+    u32 initial = 0u;
+    u32 input = 1u;
+    u32 state;
+    BreakPredictionConfig cfg;
+    BreakPrediction *prediction = NULL;
+    BreakPredictionReconcile report;
+    BreakPredictionStats before;
+    BreakPredictionStats after;
+    memset(&log, 0, sizeof(log));
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.state_size = (u32)sizeof(u32);
+    cfg.input_size = (u32)sizeof(u32);
+    cfg.capacity = 8u;
+    cfg.step_tick = tick_log_step;
+    cfg.user = &log;
+    cfg.initial_tick = 5u;
+    cfg.initial_state = &initial;
+    ASSERT_EQ(break_prediction_create(&cfg, &prediction), BREAK_PREDICTION_OK);
+    ASSERT_EQ(break_prediction_apply_input(prediction, 6u, &input), BREAK_PREDICTION_OK);
+    input = 2u;
+    ASSERT_EQ(break_prediction_apply_input(prediction, 7u, &input), BREAK_PREDICTION_OK);
+    break_prediction_stats(prediction, &before);
+    log.fail_tick = 7u;
+    ASSERT_EQ(break_prediction_reconcile(prediction, 6u, &initial, &report),
+              BREAK_PREDICTION_FAILED);
+    memcpy(&state, break_prediction_predicted_state(prediction), sizeof(state));
+    ASSERT_EQ(state, 3u);
+    ASSERT_EQ(break_prediction_pending_count(prediction), 2u);
+    ASSERT_EQ(break_prediction_confirmed_tick(prediction), 5u);
+    memcpy(&state, break_prediction_confirmed_state(prediction), sizeof(state));
+    ASSERT_EQ(state, 0u);
+    break_prediction_stats(prediction, &after);
+    ASSERT_EQ(memcmp(&before, &after, sizeof(before)), 0);
+    log.count = 0u;
+    log.fail_tick = 0u;
+    ASSERT_EQ(break_prediction_reconcile(prediction, 6u, &initial, &report),
+              BREAK_PREDICTION_OK);
+    ASSERT_EQ(report.replayed, 1u);
+    ASSERT_EQ(log.count, 1u);
+    ASSERT_EQ(log.ticks[0], 7u);
+    memcpy(&state, break_prediction_predicted_state(prediction), sizeof(state));
+    ASSERT_EQ(state, 2u);
+    break_prediction_destroy(prediction);
 }
 
 TEST(inputs_run_at_once_on_the_predicted_state) {
@@ -547,6 +648,8 @@ TEST(random_lossy_snapshots_keep_prediction_consistent_with_the_server) {
 }
 
 TEST_MAIN_BEGIN()
+    RUN_TEST(tick_aware_step_receives_apply_and_replay_ticks);
+    RUN_TEST(a_failing_tick_aware_replay_leaves_the_predictor_unchanged);
     RUN_TEST(inputs_run_at_once_on_the_predicted_state);
     RUN_TEST(a_matching_snapshot_drops_covered_inputs_without_replaying);
     RUN_TEST(a_mismatch_rolls_back_and_replays_unacknowledged_inputs);
