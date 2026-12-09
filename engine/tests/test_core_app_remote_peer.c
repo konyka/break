@@ -1,0 +1,430 @@
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+
+#include "core_app_network.h"
+
+#include <ecs/world_session.h>
+#include <network/break_net_adapter.h>
+#include <network/break_net_envelope.h>
+#include <network/break_replication_wire.h>
+#include <snow/acceptor.h>
+#include <snow/common.h>
+#include <snow/endpoint.h>
+#include <snow/network_buffer.h>
+#include <snow/openssl.h>
+#include <snow/socket.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+typedef struct RemoteTestPeer {
+    SnowSocket *listener;
+    SnowSocket *socket;
+    SnowSocketAddr *address;
+    SnowSslCtx *context;
+    SnowSsl *tls;
+    SnowNetworkBuffer *plain;
+    SnowNetworkBuffer *out;
+    BreakNetEnvelopeContext decode;
+    u32 next_sequence;
+    u8 frame[BREAK_NET_ENVELOPE_MAX_SIZE];
+    const char *port_path;
+    bool coalesced_flight;
+} RemoteTestPeer;
+
+static void peer_free(RemoteTestPeer *peer) {
+    SnowNetworkBufferDestroy(peer->plain);
+    SnowNetworkBufferDestroy(peer->out);
+    SnowSslFree(peer->tls);
+    SnowSslCtxFree(peer->context);
+    SnowSocketFree(peer->socket);
+    SnowSocketFree(peer->listener);
+    SnowSocketAddrFree(peer->address);
+    if (peer->port_path) remove(peer->port_path);
+    memset(peer, 0, sizeof(*peer));
+}
+
+static bool peer_flush(RemoteTestPeer *peer) {
+    usize size = SnowNetworkBufferLength(peer->out);
+    usize copied = 0u;
+    usize offset = 0u;
+    u8 *bytes = NULL;
+    if (size == 0u) return true;
+    bytes = (u8 *)malloc(size);
+    if (!bytes || SnowNetworkBufferCopyTo(peer->out, bytes, size, &copied) != SNOW_OK ||
+        copied != size) {
+        free(bytes);
+        return false;
+    }
+    while (offset < size) {
+        usize sent = 0u;
+        SnowStatus status = SnowSocketSend(peer->socket, bytes + offset, size - offset, 0, &sent);
+        if (status == SNOW_ERR_AGAIN) continue;
+        if (status != SNOW_OK || sent == 0u) {
+            free(bytes);
+            return false;
+        }
+        offset += sent;
+    }
+    free(bytes);
+    SnowNetworkBufferClear(peer->out);
+    return true;
+}
+
+static bool peer_send(RemoteTestPeer *peer, u16 id, u16 version,
+                      const void *payload, usize payload_size) {
+    BreakNetEnvelope envelope;
+    u8 wire[BREAK_NET_ENVELOPE_MAX_SIZE];
+    usize wire_size = 0u;
+    memset(&envelope, 0, sizeof(envelope));
+    envelope.protocol_version = version;
+    envelope.message_id = id;
+    envelope.sequence = peer->next_sequence++;
+    envelope.payload = payload;
+    envelope.payload_size = payload_size;
+    return break_net_envelope_encode(&envelope, wire, sizeof(wire), &wire_size) ==
+               BREAK_NET_ENVELOPE_OK &&
+           SnowSslWrite(peer->tls, (const char *)wire, wire_size, peer->out) == 0 &&
+           peer_flush(peer);
+}
+
+static bool peer_read_burst(RemoteTestPeer *peer) {
+    u8 bytes[4096];
+    usize received = 0u;
+    SnowStatus status;
+    do {
+        status = SnowSocketRecv(peer->socket, bytes, sizeof(bytes), 0, &received);
+    } while (status == SNOW_ERR_AGAIN);
+    if (status != SNOW_OK || received == 0u) return false;
+    if (SnowSslRead(peer->tls, bytes, received, peer->plain) != 0) return false;
+    SnowNetworkBufferClear(SnowSslRecvBuffer(peer->tls));
+    return true;
+}
+
+static bool peer_next(RemoteTestPeer *peer, BreakNetEnvelope *out) {
+    for (;;) {
+        usize have = SnowNetworkBufferLength(peer->plain);
+        usize copied = 0u;
+        if (have >= BREAK_NET_ENVELOPE_HEADER_SIZE) {
+            if (SnowNetworkBufferGetHeader(peer->plain, BREAK_NET_ENVELOPE_HEADER_SIZE,
+                                           peer->frame, sizeof(peer->frame), &copied) != SNOW_OK ||
+                copied != BREAK_NET_ENVELOPE_HEADER_SIZE) {
+                return false;
+            }
+            u32 body = (u32)peer->frame[14] | ((u32)peer->frame[15] << 8u) |
+                       ((u32)peer->frame[16] << 16u) | ((u32)peer->frame[17] << 24u);
+            if (body > BREAK_NET_ENVELOPE_MAX_BODY_SIZE) return false;
+            usize need = BREAK_NET_ENVELOPE_HEADER_SIZE + (usize)body;
+            if (have >= need) {
+                if (SnowNetworkBufferGetHeader(peer->plain, need, peer->frame,
+                                               sizeof(peer->frame), &copied) != SNOW_OK ||
+                    copied != need || SnowNetworkBufferMoveHeader(peer->plain, need) != SNOW_OK) {
+                    return false;
+                }
+                return break_net_envelope_decode_with_context(&peer->decode, peer->frame,
+                                                              need, out) == BREAK_NET_ENVELOPE_OK;
+            }
+        }
+        if (!peer_read_burst(peer)) return false;
+    }
+}
+
+static bool peer_accept(RemoteTestPeer *peer, const char *port_path,
+                        const char *cert_file, const char *key_file) {
+    memset(peer, 0, sizeof(*peer));
+    peer->port_path = port_path;
+    peer->next_sequence = 1u;
+    SnowSslCtxOpts options;
+    memset(&options, 0, sizeof(options));
+    options.cert_file = cert_file;
+    options.key_file = key_file;
+    if (SnowSocketAlloc(&peer->listener) != SNOW_OK ||
+        SnowSocketAlloc(&peer->socket) != SNOW_OK ||
+        SnowSocketAddrAlloc(&peer->address) != SNOW_OK ||
+        SnowSocketCreate(peer->listener, kSnowSocketTypeStream, kSnowSocketDomainInet) != SNOW_OK ||
+        SnowSocketAddrFromInet(peer->address, "127.0.0.1", 0u) != SNOW_OK ||
+        SnowSocketBind(peer->listener, peer->address) != SNOW_OK ||
+        SnowSocketListen(peer->listener, 1) != SNOW_OK ||
+        SnowSocketGetsockname(peer->listener, peer->address) != SNOW_OK) {
+        return false;
+    }
+    FILE *port = fopen(port_path, "wb");
+    if (!port) return false;
+    bool wrote = fprintf(port, "%u\n", (unsigned)SnowSocketAddrPort(peer->address)) > 0;
+    if (fclose(port) != 0) wrote = false;
+    if (!wrote || SnowSocketAccept(peer->listener, peer->socket, NULL) != SNOW_OK ||
+        SnowSocketSetBlocking(peer->socket, true) != SNOW_OK) {
+        return false;
+    }
+    peer->context = SnowSslCtxNew(&options, NULL);
+    peer->tls = peer->context ? SnowSslNew(peer->context) : NULL;
+    return peer->tls && SnowSslInit(peer->tls, true) == SNOW_OK &&
+           SnowNetworkBufferCreate(&peer->plain) == SNOW_OK &&
+           SnowNetworkBufferCreate(&peer->out) == SNOW_OK;
+}
+
+static bool peer_handshake_and_auth(RemoteTestPeer *peer, bool coalesce, u32 welcome_mode) {
+    if (SnowSslDoHandshake(peer->tls, peer->out, NULL, 0u) != 0) return false;
+    for (u32 round = 0u; !SnowSslIsHandshaked(peer->tls) && round < 100u; ++round) {
+        if (!SnowSslIsHandshaked(peer->tls) && !peer_flush(peer)) return false;
+        u8 bytes[4096];
+        usize received = 0u;
+        SnowStatus status;
+        do {
+            status = SnowSocketRecv(peer->socket, bytes, sizeof(bytes), 0, &received);
+        } while (status == SNOW_ERR_AGAIN);
+        if (status != SNOW_OK || received == 0u ||
+            SnowSslDoHandshake(peer->tls, peer->out, bytes, received) != 0) {
+            return false;
+        }
+    }
+    if (!SnowSslIsHandshaked(peer->tls)) return false;
+    peer->coalesced_flight = coalesce && SnowNetworkBufferLength(peer->out) != 0u;
+    u8 challenge[16];
+    for (u32 i = 0u; i < sizeof(challenge); ++i) challenge[i] = (u8)(0x40u + i);
+    if (!peer_send(peer, BREAK_NET_MESSAGE_ID_CHALLENGE, 1u,
+                   challenge, sizeof(challenge))) {
+        return false;
+    }
+    BreakNetEnvelope auth;
+    if (!peer_next(peer, &auth) || auth.message_id != BREAK_NET_MESSAGE_ID_AUTH ||
+        auth.protocol_version != 2u || auth.payload_size != 56u) {
+        return false;
+    }
+    if (welcome_mode == 1u) {
+        return peer_send(peer, CORE_APP_CLOCK_PROBE_MESSAGE_ID, 1u, NULL, 0u);
+    }
+    if (welcome_mode == 2u) {
+        u8 invalid = 0u;
+        return peer_send(peer, CORE_APP_SESSION_WELCOME_MESSAGE_ID, 1u, &invalid, 1u);
+    }
+    u8 welcome[16];
+    usize welcome_size = 0u;
+    return core_app_session_welcome_encode(1u, welcome, sizeof(welcome), &welcome_size) ==
+               CORE_APP_SNAPSHOT_OK &&
+           peer_send(peer, CORE_APP_SESSION_WELCOME_MESSAGE_ID, 1u,
+                     welcome, welcome_size);
+}
+
+static u64 peer_clock(void *user) {
+    (void)user;
+    return SnowNowMonotonicMs();
+}
+
+static bool peer_send_full(RemoteTestPeer *peer) {
+    bool ok = false;
+    bool reactor_started = false;
+    BreakNetReactor *reactor = NULL;
+    BreakWorldSession *session = NULL;
+    BreakComponentSchemaRegistry *schemas = NULL;
+    World *world = NULL;
+    SnowAcceptor *acceptor = NULL;
+    SnowEndpoint *endpoint = NULL;
+    BreakNetReactorConfig reactor_config;
+    BreakWorldSessionConfig session_config;
+    memset(&reactor_config, 0, sizeof(reactor_config));
+    reactor_config.drive_mode = BREAK_NET_DRIVE_STEP;
+    reactor_config.max_connections = 1u;
+    reactor = break_net_reactor_create(&reactor_config);
+    schemas = break_schema_registry_create();
+    world = world_create();
+    if (!reactor || !schemas || !world ||
+        SnowEndpointCreate(&endpoint) != SNOW_OK ||
+        SnowEndpointSetHost(endpoint, "127.0.0.1") != SNOW_OK ||
+        SnowEndpointSetPort(endpoint, 0u) != SNOW_OK ||
+        SnowAcceptorCreate(endpoint, &acceptor) != SNOW_OK ||
+        SnowAcceptorBind(acceptor, 1u) != SNOW_OK ||
+        !break_net_reactor_set_acceptor(reactor, acceptor) ||
+        !break_net_reactor_start(reactor)) {
+        goto done;
+    }
+    reactor_started = true;
+    if (!break_net_reactor_add_identity_for_test(reactor, 1u, NULL)) goto done;
+    static const u32 sizes[] = {
+        (u32)sizeof(u32), (u32)sizeof(u32), (u32)sizeof(f32),
+        (u32)sizeof(f32), (u32)sizeof(f32), (u32)sizeof(u32),
+    };
+    for (u32 i = 0u; i < 6u; ++i) {
+        BreakComponentSchema schema;
+        memset(&schema, 0, sizeof(schema));
+        schema.component_id = i + 1u;
+        schema.version = 1u;
+        schema.size = sizes[i];
+        schema.alignment = i == 2u || i == 3u || i == 4u ? _Alignof(f32) : _Alignof(u32);
+        schema.flags = BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES;
+        if (break_schema_register(schemas, &schema) != BREAK_SCHEMA_OK) goto done;
+        world_register_component(world, i + 1u, sizes[i]);
+    }
+    Entity entity = world_create_entity(world);
+    u32 *value = (u32 *)world_add_component(world, entity, 1u);
+    if (!value) goto done;
+    *value = 42u;
+    memset(&session_config, 0, sizeof(session_config));
+    session_config.schemas = schemas;
+    session_config.protocol_version = 1u;
+    session_config.level_generation = 1u;
+    session_config.bridge.reactor = reactor;
+    session_config.bridge.max_connections = 1u;
+    session_config.bridge.stream_capacity = 16u;
+    session_config.bridge.max_pending_bytes_per_connection = 16384u;
+    session_config.bridge.max_total_pending_bytes = 16384u;
+    session_config.bridge.max_metadata_bytes_per_connection = 16384u;
+    session_config.bridge.max_total_metadata_bytes = 16384u;
+    session_config.bridge.max_fragment_bytes = 64u;
+    session_config.bridge.max_fragment_count = 64u;
+    session_config.bridge.completion_capacity = 64u;
+    session_config.bridge.max_completion_packet_bytes = 16384u;
+    session_config.bridge.max_completion_queue_bytes = 64u * 16384u;
+    session_config.bridge.clock = peer_clock;
+    session_config.packet_byte_limit = 16384u;
+    session_config.need_full_tick_interval = 1u;
+    session = break_world_session_create(&session_config);
+    if (!session || !break_world_session_open(session, 1u) ||
+        break_world_session_publish(session, 1u, world, 1u) != BREAK_NET_SEND_OK) {
+        goto done;
+    }
+    ok = true;
+    for (;;) {
+        BreakConnectionKey key = 0u;
+        BreakNetOwnedMessage message;
+        memset(&message, 0, sizeof(message));
+        if (break_net_reactor_poll_outbound_for_test(reactor, &key, &message) !=
+            BREAK_NET_EVENT_OK) {
+            break;
+        }
+        if (key != 1u || message.message_id != BREAK_NET_MESSAGE_ID_WORLD_DELTA ||
+            !peer_send(peer, message.message_id, message.protocol_version,
+                       message.data, message.size)) {
+            ok = false;
+        }
+        break_net_message_release(&message);
+        if (!ok) break;
+    }
+
+done:
+    break_world_session_destroy(session);
+    world_destroy(world);
+    break_schema_registry_destroy(schemas);
+    if (reactor_started && !break_net_reactor_stop(reactor, 1000u)) ok = false;
+    break_net_reactor_destroy(reactor);
+    SnowAcceptorDestroy(acceptor);
+    SnowEndpointDestroy(endpoint);
+    return ok;
+}
+
+static bool peer_reset_after_ready(RemoteTestPeer *peer, const char *port_path) {
+    usize path_size = strlen(port_path) + sizeof(".ready");
+    char *path = (char *)malloc(path_size);
+    if (!path) return false;
+    snprintf(path, path_size, "%s.ready", port_path);
+    u64 deadline = SnowNowMonotonicMs() + 3000u;
+    bool ready = false;
+    while (SnowNowMonotonicMs() < deadline) {
+        FILE *file = fopen(path, "rb");
+        if (file) {
+            fclose(file);
+            ready = true;
+            break;
+        }
+        struct timespec pause = {0, 1000000L};
+        (void)nanosleep(&pause, NULL);
+    }
+    free(path);
+    return ready && SnowSocketSetLingerNone(peer->socket) == SNOW_OK &&
+           SnowSocketClose(peer->socket) == SNOW_OK;
+}
+
+static int peer_run(const char *port_path, const char *cert_file,
+                    const char *key_file, const char *mode) {
+    RemoteTestPeer peer;
+    bool coalesce = strcmp(mode, "coalesce") == 0;
+    bool partial = strcmp(mode, "partial") == 0;
+    bool welcome_rejected = strcmp(mode, "welcome_rejected") == 0;
+    bool welcome_invalid = strcmp(mode, "welcome_invalid") == 0;
+    bool trace_failure = strcmp(mode, "trace_failure") == 0;
+    bool send_reset = strcmp(mode, "send_reset") == 0;
+    bool poller_mod = strcmp(mode, "poller_mod") == 0;
+    bool stats_failure = strcmp(mode, "stats_failure") == 0;
+    if (!coalesce && !partial && !welcome_rejected && !welcome_invalid && !trace_failure &&
+        !send_reset && !poller_mod && !stats_failure) return 2;
+    if (!peer_accept(&peer, port_path, cert_file, key_file)) {
+        peer_free(&peer);
+        return 1;
+    }
+    if (poller_mod) {
+        u8 byte = 0u;
+        usize received = 0u;
+        SnowStatus status = SnowSocketRecv(peer.socket, &byte, 1u, 0, &received);
+        bool ok = status == SNOW_OK && received == 0u;
+        peer_free(&peer);
+        return ok ? 0 : 1;
+    }
+    if (!peer_handshake_and_auth(&peer, coalesce,
+                                 welcome_rejected ? 1u : (welcome_invalid ? 2u : 0u))) {
+        peer_free(&peer);
+        return 1;
+    }
+    bool ok = true;
+    if (coalesce) {
+        ok = peer.coalesced_flight;
+    } else if (partial || trace_failure || send_reset || stats_failure) {
+        CoreAppSnapshot snapshot;
+        u8 payload[CORE_APP_SNAPSHOT_HEADER_BYTES];
+        usize payload_size = 0u;
+        memset(&snapshot, 0, sizeof(snapshot));
+        snapshot.schema_hash = core_app_snapshot_schema_hash();
+        snapshot.frame_id = 1u;
+        snapshot.level_generation = 1u;
+        ok = core_app_snapshot_encode(&snapshot, payload, sizeof(payload), &payload_size) ==
+                 CORE_APP_SNAPSHOT_OK &&
+             peer_send(&peer, CORE_APP_SNAPSHOT_MESSAGE_ID, CORE_APP_SNAPSHOT_PROTOCOL_VERSION,
+                       payload, payload_size) &&
+             peer_send_full(&peer);
+        if (ok && trace_failure) {
+            BreakNetEnvelope ack;
+            ok = !peer_next(&peer, &ack) && SnowNetworkBufferLength(peer.plain) == 0u;
+        }
+        if (ok && send_reset) ok = peer_reset_after_ready(&peer, port_path);
+        if (ok && !trace_failure && !send_reset) {
+            BreakNetEnvelope ack;
+            ok = peer_next(&peer, &ack) &&
+                 ack.message_id == BREAK_NET_MESSAGE_ID_WORLD_CONTROL;
+        }
+        if (ok && stats_failure) {
+            BreakNetEnvelope extra;
+            ok = !peer_next(&peer, &extra) && SnowNetworkBufferLength(peer.plain) == 0u;
+        }
+        if (ok && partial) {
+            u8 payload[4] = {1u, 2u, 3u, 4u};
+            BreakNetEnvelope envelope;
+            u8 wire[BREAK_NET_ENVELOPE_MAX_SIZE];
+            usize wire_size = 0u;
+            memset(&envelope, 0, sizeof(envelope));
+            envelope.protocol_version = 1u;
+            envelope.message_id = CORE_APP_CLOCK_PROBE_MESSAGE_ID;
+            envelope.sequence = peer.next_sequence++;
+            envelope.payload = payload;
+            envelope.payload_size = sizeof(payload);
+            ok = break_net_envelope_encode(&envelope, wire, sizeof(wire), &wire_size) ==
+                     BREAK_NET_ENVELOPE_OK &&
+                 SnowSslWrite(peer.tls, (const char *)wire, wire_size - 2u, peer.out) == 0 &&
+                 peer_flush(&peer);
+        }
+    }
+    peer_free(&peer);
+    return ok ? 0 : 1;
+}
+
+int main(int argc, char **argv) {
+    if (argc != 5) {
+        fprintf(stderr,
+                "usage: test_core_app_remote_peer PORT_FILE CERT KEY "
+                "coalesce|partial|welcome_rejected|welcome_invalid|trace_failure|send_reset|"
+                "poller_mod|stats_failure\n");
+        return 2;
+    }
+    return peer_run(argv[1], argv[2], argv[3], argv[4]);
+}

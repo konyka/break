@@ -426,6 +426,7 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
     char remote_host[256];
     bool net_option_seen = false;
     bool remote_option_seen = false;
+    bool net_poll_option_seen = false;
     remote_config.io_timeout_ms = 3000u;
     memcpy(remote_config.key_id, "coreapp1", 8u);
 #endif
@@ -620,6 +621,7 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
                 return cli_error("--net-poll-ms requires 0..100");
             if (!set_int_cvar(cvars, "net.poll_ms", poll_ms))
                 return cli_error("could not set net.poll_ms");
+            net_poll_option_seen = true;
             net_option_seen = true;
         } else if (strcmp(argv[i], "--voice-relay") == 0) {
             net_config.voice_relay = true;
@@ -820,7 +822,8 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
             return cli_error("invalid --connect value");
         }
         remote_config.host = remote_host;
-        if (net_config.bind || net_config.tls_cert || net_config.tls_key ||
+        if (net_poll_option_seen || net_config.poll_ms != 0u ||
+            net_config.bind || net_config.tls_cert || net_config.tls_key ||
             net_config.keyring_file || net_config.enroll_codes_file ||
             net_config.port_file || net_config.voice_relay ||
             net_config.aspect_replication || net_config.combat ||

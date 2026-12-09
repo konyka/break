@@ -46,9 +46,52 @@ struct CoreAppRemoteClient {
     u8 server_nonce[16];
     u8 frame[BREAK_NET_ENVELOPE_MAX_SIZE];
     FILE *trace;
+    bool send_terminal;
     bool connected;
     bool failed;
 };
+
+#ifdef CORE_APP_REMOTE_TESTING
+static CoreAppRemoteSocketSendForTest remote_socket_send_for_test;
+static void *remote_socket_send_for_test_user;
+static CoreAppRemotePollerModForTest remote_poller_mod_for_test;
+static void *remote_poller_mod_for_test_user;
+#endif
+
+static SnowStatus remote_socket_send(SnowSocket *socket, const void *data, usize size,
+                                     int flags, usize *sent) {
+#ifdef CORE_APP_REMOTE_TESTING
+    if (remote_socket_send_for_test) {
+        return remote_socket_send_for_test(socket, data, size, flags, sent,
+                                           remote_socket_send_for_test_user);
+    }
+#endif
+    return SnowSocketSend(socket, data, size, flags, sent);
+}
+
+#ifdef CORE_APP_REMOTE_TESTING
+void core_app_remote_set_socket_send_for_test(CoreAppRemoteSocketSendForTest callback,
+                                              void *user) {
+    remote_socket_send_for_test = callback;
+    remote_socket_send_for_test_user = user;
+}
+void core_app_remote_set_poller_mod_for_test(CoreAppRemotePollerModForTest callback,
+                                             void *user) {
+    remote_poller_mod_for_test = callback;
+    remote_poller_mod_for_test_user = user;
+}
+#endif
+
+static SnowStatus remote_poller_mod(SnowPoller *poller, SnowSocketFd fd, u32 events,
+                                    u64 user_data) {
+#ifdef CORE_APP_REMOTE_TESTING
+    if (remote_poller_mod_for_test) {
+        return remote_poller_mod_for_test(poller, fd, events, user_data,
+                                          remote_poller_mod_for_test_user);
+    }
+#endif
+    return SnowPollerMod(poller, fd, events, user_data);
+}
 
 static u64 remote_deadline(u32 timeout_ms) {
     u64 now = SnowNowMonotonicMs();
@@ -197,10 +240,11 @@ static BreakRuntimeError remote_try_address(CoreAppRemoteClient *client,
     }
     if (!poller && SnowPollerCreate(&poller) != SNOW_OK) goto done;
     if ((status = SnowSocketIsValid(socket) ? SNOW_OK : SNOW_ERR_IO) != SNOW_OK) goto done;
-    if (SnowPollerMod(poller, SnowSocketGetFd(socket), kSnowPollRead, 0u) == SNOW_ERR_NOTFOUND &&
-        SnowPollerAdd(poller, SnowSocketGetFd(socket), kSnowPollRead, 0u) != SNOW_OK) {
-        goto done;
+    status = remote_poller_mod(poller, SnowSocketGetFd(socket), kSnowPollRead, 0u);
+    if (status == SNOW_ERR_NOTFOUND) {
+        status = SnowPollerAdd(poller, SnowSocketGetFd(socket), kSnowPollRead, 0u);
     }
+    if (status != SNOW_OK) goto done;
     client->socket = socket;
     client->poller = poller;
     socket = NULL;
@@ -252,6 +296,7 @@ static BreakRuntimeError remote_flush(CoreAppRemoteClient *client,
     usize offset = 0u;
     u8 *bytes = NULL;
     BreakRuntimeError result = BREAK_RUNTIME_FAILED;
+    client->send_terminal = false;
     if (size == 0u) return BREAK_RUNTIME_OK;
     bytes = (u8 *)malloc(size);
     if (!bytes) return BREAK_RUNTIME_OOM;
@@ -260,8 +305,8 @@ static BreakRuntimeError remote_flush(CoreAppRemoteClient *client,
     }
     while (offset < size) {
         usize sent = 0u;
-        SnowStatus status = SnowSocketSend(client->socket, bytes + offset, size - offset,
-                                           0, &sent);
+        SnowStatus status = remote_socket_send(client->socket, bytes + offset, size - offset,
+                                               0, &sent);
         if (status == SNOW_OK) {
             if (sent == 0u) goto done;
             offset += sent;
@@ -292,6 +337,10 @@ static BreakRuntimeError remote_flush(CoreAppRemoteClient *client,
 
 done:
     free(bytes);
+    if (result == BREAK_RUNTIME_CLOSED) {
+        client->send_terminal = true;
+        result = BREAK_RUNTIME_FAILED;
+    }
     return result;
 }
 
@@ -355,6 +404,7 @@ static BreakRuntimeError remote_read_packet(CoreAppRemoteClient *client,
             }
             return BREAK_RUNTIME_FAILED;
         }
+        SnowNetworkBufferClear(SnowSslRecvBuffer(client->tls));
         return BREAK_RUNTIME_OK;
     }
 }
@@ -398,6 +448,9 @@ static BreakRuntimeError remote_read_frame(CoreAppRemoteClient *client,
         if (result != BREAK_RUNTIME_OK || available) return result;
         if (remote_remaining_ms(deadline) == 0) return BREAK_RUNTIME_TIMEOUT;
         result = remote_read_packet(client, deadline, false);
+        if (result == BREAK_RUNTIME_CLOSED && SnowNetworkBufferLength(client->plain) != 0u) {
+            return BREAK_RUNTIME_INVALID;
+        }
         if (result != BREAK_RUNTIME_OK) return result;
     }
 }
@@ -423,7 +476,13 @@ static BreakRuntimeError remote_tls_handshake(CoreAppRemoteClient *client) {
     for (;;) {
         BreakRuntimeError result = remote_flush(client, client->tls_out, deadline);
         if (result != BREAK_RUNTIME_OK) return result;
-        if (SnowSslIsHandshaked(client->tls)) return BREAK_RUNTIME_OK;
+        if (SnowSslIsHandshaked(client->tls)) {
+            if (SnowSslRead(client->tls, NULL, 0u, client->plain) != 0) {
+                return BREAK_RUNTIME_FAILED;
+            }
+            SnowNetworkBufferClear(SnowSslRecvBuffer(client->tls));
+            return BREAK_RUNTIME_OK;
+        }
         if (remote_remaining_ms(deadline) == 0) return BREAK_RUNTIME_TIMEOUT;
         result = remote_read_packet(client, deadline, true);
         if (result != BREAK_RUNTIME_OK) return result;
@@ -458,8 +517,12 @@ static BreakRuntimeError remote_answer_clock(CoreAppRemoteClient *client,
             CORE_APP_SNAPSHOT_OK) {
         return BREAK_RUNTIME_INVALID;
     }
-    return remote_send_envelope(client, CORE_APP_CLOCK_PROBE_MESSAGE_ID, 1u,
-                                payload, size);
+    {
+        BreakRuntimeError result = remote_send_envelope(client, CORE_APP_CLOCK_PROBE_MESSAGE_ID,
+                                                        1u, payload, size);
+        if (result == BREAK_RUNTIME_FAILED && client->send_terminal) return BREAK_RUNTIME_OK;
+        return result;
+    }
 }
 
 static u64 remote_world_clock(void *user) {
@@ -871,9 +934,13 @@ BreakRuntimeError core_app_remote_connect(CoreAppRemoteClient *client) {
 
     deadline = remote_deadline(client->config.io_timeout_ms);
     result = remote_read_frame(client, &envelope, deadline);
+    if (result == BREAK_RUNTIME_INVALID || result == BREAK_RUNTIME_REJECTED) {
+        client->stats.protocol_errors++;
+    }
     if (result != BREAK_RUNTIME_OK) goto failed;
     if (envelope.message_id != BREAK_NET_MESSAGE_ID_CHALLENGE ||
         envelope.protocol_version != 1u || envelope.payload_size != 16u) {
+        client->stats.protocol_errors++;
         result = BREAK_RUNTIME_INVALID;
         goto failed;
     }
@@ -882,15 +949,20 @@ BreakRuntimeError core_app_remote_connect(CoreAppRemoteClient *client) {
     if (result != BREAK_RUNTIME_OK) goto failed;
 
     result = remote_read_frame(client, &envelope, deadline);
+    if (result == BREAK_RUNTIME_INVALID || result == BREAK_RUNTIME_REJECTED) {
+        client->stats.protocol_errors++;
+    }
     if (result != BREAK_RUNTIME_OK) goto failed;
     if (envelope.message_id != CORE_APP_SESSION_WELCOME_MESSAGE_ID ||
         envelope.protocol_version != 1u) {
+        client->stats.protocol_errors++;
         result = BREAK_RUNTIME_REJECTED;
         goto failed;
     }
     if (core_app_session_welcome_decode((const u8 *)envelope.payload,
                                         envelope.payload_size,
                                         &client->stats.session_id) != CORE_APP_SNAPSHOT_OK) {
+        client->stats.protocol_errors++;
         result = BREAK_RUNTIME_INVALID;
         goto failed;
     }
@@ -931,7 +1003,11 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
     BreakRuntimeError result = BREAK_RUNTIME_OK;
     if (!client) return BREAK_RUNTIME_INVALID;
     client->trace = trace;
-    if (!client->connected) result = core_app_remote_connect(client);
+    if (client->failed) {
+        result = BREAK_RUNTIME_FAILED;
+    } else if (!client->connected) {
+        result = core_app_remote_connect(client);
+    }
     while (result == BREAK_RUNTIME_OK &&
            (target_packets == 0u || client->stats.applied_packets < target_packets)) {
         result = core_app_remote_step(client);
@@ -957,6 +1033,7 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             (unsigned long long)client->stats.protocol_errors,
             (unsigned long)client->stats.entity_count) < 0 && result == BREAK_RUNTIME_OK) {
         result = BREAK_RUNTIME_FAILED;
+        client->failed = true;
     }
     client->trace = NULL;
     return result;
@@ -970,6 +1047,10 @@ void core_app_remote_stats(const CoreAppRemoteClient *client, CoreAppRemoteStats
     if (!out) return;
     if (client) {
         *out = client->stats;
+        out->tls_mirror_bytes = client->tls
+                                    ? SnowNetworkBufferLength(SnowSslRecvBuffer(client->tls))
+                                    : 0u;
+        out->plaintext_bytes = client->plain ? SnowNetworkBufferLength(client->plain) : 0u;
     } else {
         memset(out, 0, sizeof(*out));
     }

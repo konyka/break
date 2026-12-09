@@ -16180,3 +16180,16 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **真实端到端**：测试 launcher 只在测试侧等待 port 文件，再启动真实生产客户端，不增加生产等待参数。最终 `session=1 level=2 applied=46 rebased=1 acks=46 need_full=0 errors=0 entities=2`；中间 accepted=2/presented=1 的旧 snapshot 和实体数均实际匹配，新 full tick=500。
 - **验证**：新认证/World、旧 World、prediction-context、真实角色预测、combat、target、命名、编码、CI 语义和公共 C++20 回归共 **11/11 PASS**，no-tests `core_app` 构建通过。没有新增 wire 消息或修改 Snowflake。
 - **边界**：这是只读生产 World 接收器；BRPI、生产角色预测、完整多人客户端、跨机/公网、远端 CI、实体 Windows/macOS 和 CryENGINE 全模块 parity 仍未完成。下一项是 Task 6 的独立评审和完整交付。
+
+## 生产远端 World 客户端 Task 6：评审修复中间记录（2026-12-10）
+
+- **TLS/缓冲区**：真实统计暴露 Snowflake 内部明文镜像增长后，成功读取会清空内部镜像；TLS 1.2 可控对端让 Finished+CHALLENGE 同批到达，旧实现以 TIMEOUT RED，握手完成后排空 OpenSSL rbio 后 GREEN。不得把 TLS 1.3 session-ticket 合并误当作该状态转换的等价证据。
+- **严格失败**：合法 full 后接截断帧旧实现得到 `first=0 second=0 errors=0`；修正后实际为 `first=INVALID second=FAILED errors=1`，不完整明文仍保留供诊断。非 SESW 与非法 SESW 分别返回 REJECTED/INVALID，均只计一次协议错误，失败后 run 不恢复。
+- **trace 提交边界**：只读 `FILE*` 故障实测 `first=8 second=8 applied=1 acks=0 errors=0`，presentation 与 stats 保留最后验证提交。这是明确的 post-commit fatal，不是回滚；对端未收到对应 ACK。
+- **独立 World 验证**：驱动自建组件 1..6 registry，对 target 1/2/3 和最终 level 2 presentation 重建 snapshot，核对 id/tick/schema/实体数。auth/world focused 2/2 通过，最终快照补验后的 world 1/1 通过。
+- **CLI**：`--net-poll-ms 0` 和 `2` 先因进入运行期、报 PSK 错误而 RED；显式参数跟踪与非零 CVar 检查后，`test_core_app_target_contract` GREEN，冲突仍发生在 PSK/trace/socket 前。
+- **发送失败与正常关闭**：测试库专用最底层 send 接缝先通知对端在 full 应用后发真实 RST，观察到终态再调用真实 SnowSocketSend；旧实现为 `first=0 second=8 applied=1 acks=0`，修复后 `first=8 second=8`，peek/send 均为实际 `SNOW_ERR_IO`。发送边界 CLOSED 归为 FAILED；只有 clock 诊断回复可在已知终态丢弃并继续到读取关闭。最终 auth/world 2/2 通过，world 另连续 10/10 通过；临时诊断已删除。
+- **poller 错误**：仅测试库在地址切换的 Mod 注入一次 INVAL。旧实现忽略它并发出 ClientHello，报告 `connect=CLOSED` 且对端收到数据；修复后 `connect=FAILED rerun=FAILED calls=1 welcomes=0 applied=0 errors=0`，对端只观察到无数据关闭。只有 NOTFOUND 才回退 Add，其余错误不再忽略。生产库不编译 send/poller 接缝。
+- **末尾 stats 故障与复审**：独立评审发现该路径未置 failed；三次调用用例修复前为 `OK→FAILED→OK`，修复后为 `OK→FAILED→FAILED`，applied/ACK 保持 1、协议错误为 0。原 reviewer 复核确认 Fixed，未发现新的 Critical/Important；clock 与精确 welcome 的额外覆盖仅列为 Minor 建议。
+- **验证中间收据**：完整普通构建成功；第一次完整 647 项为 4 失败、4 个既有条件 SKIP，四项均由设计文档的两处禁用角色措辞引起。改为中性“完整客户端”后 naming/dangling 两项通过；contract/archive 两项仍须最终 HEAD 重跑。独立 fuzz 35/35、ASan+UBSan/LSan 9/9、库级 TSan 4/4 通过，no-tests core_app 构建通过。真实 Lua/core_app 全进程 TSan、实体平台和跨机保持 NOT RUN。
+- **尚未完成**：完整普通 CTest 的最终全绿重跑、最终 HEAD archive 与远端交付。本段不是 Task 6 完成收据。同步 DNS 不受 I/O 时限限制、close-notify 无独立 Snowflake 状态是当前 pin 的明确剩余边界。

@@ -511,6 +511,12 @@ if(NETWORK_ENABLED AND NETWORK_TRANSPORT)
         expect_last_error(remote_conflict_${remote_conflict}
             "--connect conflicts with server-only options")
     endforeach()
+    foreach(remote_poll_ms IN ITEMS 0 2)
+        expect_exit(remote_conflict_poll_${remote_poll_ms} 2 ${remote_cli_valid}
+            --net-poll-ms ${remote_poll_ms})
+        expect_last_error(remote_conflict_poll_${remote_poll_ms}
+            "--connect conflicts with server-only options")
+    endforeach()
     if(EXISTS "${CONTRACT_BUILD_ROOT}/remote.trace")
         record_error("remote CLI validation created a trace before opening a client")
     endif()

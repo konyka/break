@@ -516,13 +516,13 @@ git commit -m "core_app: add production remote World client"
 - Consumes: 前五任务全部提交。
 - Produces: 可复核的本地验收和真实远端状态；不产生全模块 parity 声明。
 
-- [ ] **Step 1: 独立规格与代码评审**
+- [x] **Step 1: 独立规格与代码评审**
 
 调用 `superpowers:requesting-code-review`，将规格、计划和 `origin/master..HEAD` 差异交给 reviewer。至少检查：Snowflake 未改、CA/证书/PSK 生命周期、connect/write deadline、非阻塞部分写、envelope sequence、welcome 准入、固定内存上限、借用的 payload、BRWC v1/v2 字节、drain/ACK 顺序、presentation 原子提交、accepted/presented 分离、重复 open、CLI 互斥、无网络链接和旧场景回归。
 
 Critical/Important 必须先增加能捕获原缺陷的 RED，再修并重跑相关测试。不得以删除断言、提高超时掩盖死锁或扩大排除列表取得通过。
 
-- [ ] **Step 2: focused、fuzz 与适用 sanitizer**
+- [x] **Step 2: focused、fuzz 与适用 sanitizer**
 
 ```bash
 ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 -L fuzz

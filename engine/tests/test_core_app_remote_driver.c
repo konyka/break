@@ -6,17 +6,65 @@
 #include "core_app_network.h"
 
 #include <ecs/world_delta.h>
+#include <ecs/world_snapshot.h>
+#include <network/break_net_envelope.h>
 
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <time.h>
 
 static u64 driver_now_ms(void) {
     struct timespec now;
     (void)clock_gettime(CLOCK_MONOTONIC, &now);
     return (u64)now.tv_sec * 1000u + (u64)now.tv_nsec / 1000000u;
+}
+
+typedef struct RemoteSendReset {
+    const char *ready_path;
+    u32 calls;
+    bool terminal;
+    SnowStatus peek_status;
+    SnowStatus send_status;
+} RemoteSendReset;
+
+static SnowStatus driver_send_after_reset(SnowSocket *socket, const void *data, usize size,
+                                          int flags, usize *sent, void *user) {
+    RemoteSendReset *state = (RemoteSendReset *)user;
+    state->calls++;
+    FILE *ready = fopen(state->ready_path, "wb");
+    if (!ready || fclose(ready) != 0) return SNOW_ERR_IO;
+    u64 deadline = driver_now_ms() + 3000u;
+    for (;;) {
+        u8 byte = 0u;
+        usize received = 0u;
+        state->peek_status = SnowSocketRecv(socket, &byte, 1u, MSG_PEEK, &received);
+        if (state->peek_status == SNOW_ERR_IO ||
+            state->peek_status == SNOW_ERR_CONN_CLOSED ||
+            (state->peek_status == SNOW_OK && received == 0u)) {
+            state->terminal = true;
+            break;
+        }
+        if (state->peek_status != SNOW_ERR_AGAIN || driver_now_ms() >= deadline) break;
+        struct timespec pause = {0, 1000000L};
+        (void)nanosleep(&pause, NULL);
+    }
+    if (!state->terminal) return SNOW_ERR_IO;
+    state->send_status = SnowSocketSend(socket, data, size, flags, sent);
+    return state->send_status;
+}
+
+static SnowStatus driver_fail_poller_mod(SnowPoller *poller, SnowSocketFd fd, u32 events,
+                                         u64 user_data, void *user) {
+    (void)poller;
+    (void)fd;
+    (void)events;
+    (void)user_data;
+    u32 *calls = (u32 *)user;
+    (*calls)++;
+    return SNOW_ERR_INVAL;
 }
 
 static int report_check(FILE *report, bool condition, const char *name) {
@@ -210,6 +258,43 @@ static int run_auth(const char *port_path, const char *report_path, const char *
     return ok ? 0 : 1;
 }
 
+static int run_handshake_failure(const char *port_path, const char *report_path,
+                                 const char *ca_file, BreakRuntimeError expected) {
+    FILE *report = fopen(report_path, "wb");
+    if (!report) return 2;
+    u16 port = 0u;
+    if (!wait_port(port_path, &port)) {
+        fprintf(report, "remote_handshake_failure error=port_timeout\n");
+        fclose(report);
+        return 1;
+    }
+    CoreAppRemoteConfig config = valid_config("127.0.0.1", port, ca_file);
+    if (!core_app_net_take_secret_env("CORE_APP_TEST_PSK", config.psk,
+                                      sizeof(config.psk))) {
+        fclose(report);
+        return 2;
+    }
+    CoreAppRemoteClient *client = core_app_remote_create(&config);
+    BreakRuntimeError connected = client ? core_app_remote_connect(client) : BREAK_RUNTIME_OOM;
+    BreakRuntimeError rerun = core_app_remote_run(client, 0u, report);
+    CoreAppRemoteStats stats;
+    memset(&stats, 0, sizeof(stats));
+    core_app_remote_stats(client, &stats);
+    bool ok = connected == expected && rerun == BREAK_RUNTIME_FAILED &&
+              stats.welcomes == 0u && stats.session_id == 0u &&
+              stats.applied_packets == 0u && stats.protocol_errors == 1u;
+    fprintf(report,
+            "remote_handshake_failure connect=%d rerun=%d welcomes=%llu"
+            " session=%llu applied=%llu errors=%llu\n",
+            (int)connected, (int)rerun, (unsigned long long)stats.welcomes,
+            (unsigned long long)stats.session_id,
+            (unsigned long long)stats.applied_packets,
+            (unsigned long long)stats.protocol_errors);
+    fclose(report);
+    core_app_remote_destroy(client);
+    return ok ? 0 : 1;
+}
+
 static bool parse_target(const char *text, u64 *out) {
     char *end = NULL;
     unsigned long long value;
@@ -222,6 +307,69 @@ static bool parse_target(const char *text, u64 *out) {
     if (errno != 0 || !end || *end != '\0' || value == 0u) return false;
     *out = (u64)value;
     return true;
+}
+
+static BreakComponentSchemaRegistry *driver_world_schemas(void) {
+    static const struct {
+        u32 id;
+        u32 size;
+        u32 alignment;
+    } definitions[] = {
+        {1u, (u32)sizeof(u32), (u32)_Alignof(u32)},
+        {2u, (u32)sizeof(u32), (u32)_Alignof(u32)},
+        {3u, (u32)sizeof(f32), (u32)_Alignof(f32)},
+        {4u, (u32)sizeof(f32), (u32)_Alignof(f32)},
+        {5u, (u32)sizeof(f32), (u32)_Alignof(f32)},
+        {6u, (u32)sizeof(u32), (u32)_Alignof(u32)},
+    };
+    BreakComponentSchemaRegistry *registry = break_schema_registry_create();
+    if (!registry) return NULL;
+    for (usize i = 0u; i < sizeof(definitions) / sizeof(definitions[0]); ++i) {
+        BreakComponentSchema schema;
+        memset(&schema, 0, sizeof(schema));
+        schema.component_id = definitions[i].id;
+        schema.version = 1u;
+        schema.size = definitions[i].size;
+        schema.alignment = definitions[i].alignment;
+        schema.flags = BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES;
+        if (break_schema_register(registry, &schema) != BREAK_SCHEMA_OK) {
+            break_schema_registry_destroy(registry);
+            return NULL;
+        }
+    }
+    return registry;
+}
+
+static bool driver_check_world_packet(CoreAppRemoteClient *client,
+                                      const BreakComponentSchemaRegistry *registry,
+                                      u64 target, FILE *report) {
+    CoreAppRemoteStats stats;
+    memset(&stats, 0, sizeof(stats));
+    core_app_remote_stats(client, &stats);
+    const World *world = core_app_remote_world(client);
+    BreakWorldSnapshot *snapshot = world && registry
+                                       ? break_world_snapshot_build((World *)world, registry,
+                                                                    stats.snapshot_tick)
+                                       : NULL;
+    bool ok = snapshot && stats.applied_packets == target &&
+              break_world_snapshot_id(snapshot) == stats.snapshot_id &&
+              break_world_snapshot_tick(snapshot) == stats.snapshot_tick &&
+              break_world_snapshot_schema_hash(snapshot) == break_schema_hash(registry) &&
+              break_world_snapshot_entity_count(snapshot) == stats.entity_count &&
+              break_world_entity_count(world) == stats.entity_count;
+    fprintf(report,
+            "remote_world_packet target=%llu snapshot_ok=%d applied=%llu"
+            " expected_id=%llu actual_id=%llu expected_tick=%llu actual_tick=%llu"
+            " entities=%llu\n",
+            (unsigned long long)target, ok ? 1 : 0,
+            (unsigned long long)stats.applied_packets,
+            (unsigned long long)stats.snapshot_id,
+            (unsigned long long)(snapshot ? break_world_snapshot_id(snapshot) : 0u),
+            (unsigned long long)stats.snapshot_tick,
+            (unsigned long long)(snapshot ? break_world_snapshot_tick(snapshot) : 0u),
+            (unsigned long long)stats.entity_count);
+    break_world_snapshot_release(snapshot);
+    return ok;
 }
 
 static int run_world(const char *port_path, const char *report_path,
@@ -241,32 +389,46 @@ static int run_world(const char *port_path, const char *report_path,
         fclose(report);
         return 2;
     }
+    BreakComponentSchemaRegistry *registry = driver_world_schemas();
     CoreAppRemoteClient *client = core_app_remote_create(&config);
-    BreakRuntimeError result = client ? core_app_remote_connect(client) : BREAK_RUNTIME_OOM;
+    BreakRuntimeError result = client && registry ? core_app_remote_connect(client)
+                                                  : BREAK_RUNTIME_OOM;
     CoreAppRemoteStats stats;
+    bool packets_ok = registry != NULL;
     memset(&stats, 0, sizeof(stats));
+    for (u64 next = 1u; result == BREAK_RUNTIME_OK && next <= target; ++next) {
+        result = core_app_remote_run(client, next, report);
+        if (result == BREAK_RUNTIME_OK &&
+            !driver_check_world_packet(client, registry, next, report)) {
+            packets_ok = false;
+        }
+    }
     if (result == BREAK_RUNTIME_OK && reload) {
-        result = core_app_remote_run(client, 2u, report);
-        if (result == BREAK_RUNTIME_OK) result = core_app_remote_run(client, 0u, report);
-    } else if (result == BREAK_RUNTIME_OK) {
-        result = core_app_remote_run(client, target, report);
+        result = core_app_remote_run(client, 0u, report);
     }
     core_app_remote_stats(client, &stats);
+    if (reload && result == BREAK_RUNTIME_OK &&
+        !driver_check_world_packet(client, registry, stats.applied_packets, report)) {
+        packets_ok = false;
+    }
     const World *world = core_app_remote_world(client);
     usize world_entities = world ? break_world_entity_count(world) : 0u;
-    bool ok = result == BREAK_RUNTIME_OK && stats.welcomes == 1u &&
+    bool ok = result == BREAK_RUNTIME_OK && packets_ok && stats.welcomes == 1u &&
               stats.session_id != 0u && stats.core_snapshots >= 1u &&
               stats.applied_packets >= target &&
               stats.acks_sent == stats.applied_packets &&
               stats.protocol_errors == 0u && stats.level_generation != 0u &&
               stats.snapshot_id != 0u && stats.snapshot_tick != 0u &&
               stats.entity_count != 0u && world && world_entities == stats.entity_count &&
+              stats.tls_mirror_bytes == 0u &&
+              stats.plaintext_bytes <= BREAK_NET_ENVELOPE_MAX_SIZE + 4096u &&
               (!reload || (target == 3u && stats.level_rebaselines == 1u &&
                            stats.level_generation == 2u));
     fprintf(report,
             "remote_world result=%d welcomes=%llu session=%llu snapshots=%llu"
             " applied=%llu rebased=%llu acks=%llu need_full=%llu errors=%llu"
-            " level=%llu snapshot=%llu tick=%llu entities=%llu world_entities=%lu\n",
+            " level=%llu snapshot=%llu tick=%llu entities=%llu world_entities=%lu"
+            " tls_mirror=%lu plain=%lu\n",
             (int)result, (unsigned long long)stats.welcomes,
             (unsigned long long)stats.session_id,
             (unsigned long long)stats.core_snapshots,
@@ -278,8 +440,253 @@ static int run_world(const char *port_path, const char *report_path,
             (unsigned long long)stats.level_generation,
             (unsigned long long)stats.snapshot_id,
             (unsigned long long)stats.snapshot_tick,
-            (unsigned long long)stats.entity_count, (unsigned long)world_entities);
+            (unsigned long long)stats.entity_count, (unsigned long)world_entities,
+            (unsigned long)stats.tls_mirror_bytes, (unsigned long)stats.plaintext_bytes);
     fprintf(report, "client failures=%d\n", ok ? 0 : 1);
+    fclose(report);
+    core_app_remote_destroy(client);
+    break_schema_registry_destroy(registry);
+    return ok ? 0 : 1;
+}
+
+static int run_failure(const char *port_path, const char *report_path,
+                       const char *ca_file) {
+    FILE *report = fopen(report_path, "wb");
+    if (!report) return 2;
+    u16 port = 0u;
+    if (!wait_port(port_path, &port)) {
+        fprintf(report, "remote_failure error=port_timeout\n");
+        fclose(report);
+        return 1;
+    }
+    CoreAppRemoteConfig config = valid_config("127.0.0.1", port, ca_file);
+    if (!core_app_net_take_secret_env("CORE_APP_TEST_PSK", config.psk,
+                                      sizeof(config.psk))) {
+        fclose(report);
+        return 2;
+    }
+    CoreAppRemoteClient *client = core_app_remote_create(&config);
+    BreakRuntimeError result = client ? core_app_remote_connect(client) : BREAK_RUNTIME_OOM;
+    BreakRuntimeError first = result;
+    BreakRuntimeError second = result;
+    if (result == BREAK_RUNTIME_OK) {
+        first = core_app_remote_run(client, 0u, report);
+        second = core_app_remote_run(client, 1u, report);
+    }
+    CoreAppRemoteStats stats;
+    memset(&stats, 0, sizeof(stats));
+    core_app_remote_stats(client, &stats);
+    bool ok = first == BREAK_RUNTIME_INVALID && second == BREAK_RUNTIME_FAILED &&
+              stats.applied_packets == 1u && stats.acks_sent == 1u &&
+              stats.protocol_errors == 1u && stats.tls_mirror_bytes == 0u &&
+              stats.plaintext_bytes == BREAK_NET_ENVELOPE_HEADER_SIZE + 2u;
+    fprintf(report,
+            "remote_failure first=%d second=%d applied=%llu acks=%llu errors=%llu"
+            " mirror=%lu plain=%lu\n",
+            (int)first, (int)second, (unsigned long long)stats.applied_packets,
+            (unsigned long long)stats.acks_sent,
+            (unsigned long long)stats.protocol_errors,
+            (unsigned long)stats.tls_mirror_bytes,
+            (unsigned long)stats.plaintext_bytes);
+    fclose(report);
+    core_app_remote_destroy(client);
+    return ok ? 0 : 1;
+}
+
+static int run_trace_failure(const char *port_path, const char *report_path,
+                             const char *ca_file) {
+    FILE *report = fopen(report_path, "wb");
+    if (!report) return 2;
+    u16 port = 0u;
+    if (!wait_port(port_path, &port)) {
+        fprintf(report, "remote_trace_failure error=port_timeout\n");
+        fclose(report);
+        return 1;
+    }
+    CoreAppRemoteConfig config = valid_config("127.0.0.1", port, ca_file);
+    if (!core_app_net_take_secret_env("CORE_APP_TEST_PSK", config.psk,
+                                      sizeof(config.psk))) {
+        fclose(report);
+        return 2;
+    }
+    FILE *bad_trace = fopen(ca_file, "rb");
+    CoreAppRemoteClient *client = core_app_remote_create(&config);
+    BreakRuntimeError result = client && bad_trace ? core_app_remote_connect(client)
+                                                   : BREAK_RUNTIME_OOM;
+    BreakRuntimeError first = result;
+    BreakRuntimeError second = result;
+    if (result == BREAK_RUNTIME_OK) {
+        first = core_app_remote_run(client, 0u, bad_trace);
+        second = core_app_remote_run(client, 1u, report);
+    }
+    CoreAppRemoteStats stats;
+    memset(&stats, 0, sizeof(stats));
+    core_app_remote_stats(client, &stats);
+    const World *world = core_app_remote_world(client);
+    usize world_entities = world ? break_world_entity_count(world) : 0u;
+    bool ok = first == BREAK_RUNTIME_FAILED && second == BREAK_RUNTIME_FAILED &&
+              stats.applied_packets == 1u && stats.acks_sent == 0u &&
+              stats.protocol_errors == 0u && stats.snapshot_id != 0u &&
+              stats.snapshot_tick == 1u && stats.entity_count == 1u &&
+              world_entities == 1u && stats.tls_mirror_bytes == 0u &&
+              stats.plaintext_bytes == 0u;
+    fprintf(report,
+            "remote_trace_failure first=%d second=%d applied=%llu acks=%llu errors=%llu"
+            " snapshot=%llu entities=%llu world_entities=%lu\n",
+            (int)first, (int)second, (unsigned long long)stats.applied_packets,
+            (unsigned long long)stats.acks_sent,
+            (unsigned long long)stats.protocol_errors,
+            (unsigned long long)stats.snapshot_id,
+            (unsigned long long)stats.entity_count, (unsigned long)world_entities);
+    if (bad_trace) fclose(bad_trace);
+    fclose(report);
+    core_app_remote_destroy(client);
+    return ok ? 0 : 1;
+}
+
+static int run_send_failure(const char *port_path, const char *report_path,
+                            const char *ca_file) {
+    FILE *report = fopen(report_path, "wb");
+    if (!report) return 2;
+    u16 port = 0u;
+    if (!wait_port(port_path, &port)) {
+        fprintf(report, "remote_send_failure error=port_timeout\n");
+        fclose(report);
+        return 1;
+    }
+    CoreAppRemoteConfig config = valid_config("127.0.0.1", port, ca_file);
+    if (!core_app_net_take_secret_env("CORE_APP_TEST_PSK", config.psk,
+                                      sizeof(config.psk))) {
+        fclose(report);
+        return 2;
+    }
+    usize ready_size = strlen(port_path) + sizeof(".ready");
+    char *ready_path = (char *)malloc(ready_size);
+    if (!ready_path) {
+        fclose(report);
+        return 2;
+    }
+    snprintf(ready_path, ready_size, "%s.ready", port_path);
+    RemoteSendReset reset;
+    memset(&reset, 0, sizeof(reset));
+    reset.ready_path = ready_path;
+    CoreAppRemoteClient *client = core_app_remote_create(&config);
+    BreakRuntimeError result = client ? core_app_remote_connect(client) : BREAK_RUNTIME_OOM;
+    BreakRuntimeError first = result;
+    BreakRuntimeError second = result;
+    if (result == BREAK_RUNTIME_OK) {
+        core_app_remote_set_socket_send_for_test(driver_send_after_reset, &reset);
+        first = core_app_remote_run(client, 0u, report);
+        second = core_app_remote_run(client, 1u, report);
+        core_app_remote_set_socket_send_for_test(NULL, NULL);
+    }
+    CoreAppRemoteStats stats;
+    memset(&stats, 0, sizeof(stats));
+    core_app_remote_stats(client, &stats);
+    bool ok = first == BREAK_RUNTIME_FAILED && second == BREAK_RUNTIME_FAILED &&
+              stats.applied_packets == 1u && stats.acks_sent == 0u &&
+              stats.protocol_errors == 0u && stats.tls_mirror_bytes == 0u &&
+              stats.plaintext_bytes == 0u && reset.calls == 1u && reset.terminal &&
+              reset.send_status != SNOW_OK && reset.send_status != SNOW_ERR_AGAIN;
+    fprintf(report,
+            "remote_send_failure first=%d second=%d applied=%llu acks=%llu errors=%llu"
+            " calls=%u terminal=%d peek=%d send=%d\n",
+            (int)first, (int)second, (unsigned long long)stats.applied_packets,
+            (unsigned long long)stats.acks_sent,
+            (unsigned long long)stats.protocol_errors, reset.calls, reset.terminal ? 1 : 0,
+            reset.peek_status, reset.send_status);
+    remove(ready_path);
+    free(ready_path);
+    fclose(report);
+    core_app_remote_destroy(client);
+    return ok ? 0 : 1;
+}
+
+static int run_poller_failure(const char *port_path, const char *report_path,
+                              const char *ca_file) {
+    FILE *report = fopen(report_path, "wb");
+    if (!report) return 2;
+    u16 port = 0u;
+    if (!wait_port(port_path, &port)) {
+        fprintf(report, "remote_poller_failure error=port_timeout\n");
+        fclose(report);
+        return 1;
+    }
+    CoreAppRemoteConfig config = valid_config("127.0.0.1", port, ca_file);
+    if (!core_app_net_take_secret_env("CORE_APP_TEST_PSK", config.psk,
+                                      sizeof(config.psk))) {
+        fclose(report);
+        return 2;
+    }
+    CoreAppRemoteClient *client = core_app_remote_create(&config);
+    u32 calls = 0u;
+    core_app_remote_set_poller_mod_for_test(driver_fail_poller_mod, &calls);
+    BreakRuntimeError connected = client ? core_app_remote_connect(client) : BREAK_RUNTIME_OOM;
+    core_app_remote_set_poller_mod_for_test(NULL, NULL);
+    BreakRuntimeError rerun = connected == BREAK_RUNTIME_OK
+                                  ? BREAK_RUNTIME_OK
+                                  : core_app_remote_run(client, 0u, NULL);
+    CoreAppRemoteStats stats;
+    memset(&stats, 0, sizeof(stats));
+    core_app_remote_stats(client, &stats);
+    bool ok = connected == BREAK_RUNTIME_FAILED && rerun == BREAK_RUNTIME_FAILED &&
+              calls == 1u && stats.welcomes == 0u && stats.session_id == 0u &&
+              stats.applied_packets == 0u && stats.protocol_errors == 0u;
+    fprintf(report,
+            "remote_poller_failure connect=%d rerun=%d calls=%u welcomes=%llu"
+            " applied=%llu errors=%llu\n",
+            (int)connected, (int)rerun, calls, (unsigned long long)stats.welcomes,
+            (unsigned long long)stats.applied_packets,
+            (unsigned long long)stats.protocol_errors);
+    fclose(report);
+    core_app_remote_destroy(client);
+    return ok ? 0 : 1;
+}
+
+static int run_stats_failure(const char *port_path, const char *report_path,
+                             const char *ca_file) {
+    FILE *report = fopen(report_path, "wb");
+    if (!report) return 2;
+    u16 port = 0u;
+    if (!wait_port(port_path, &port)) {
+        fprintf(report, "remote_stats_failure error=port_timeout\n");
+        fclose(report);
+        return 1;
+    }
+    CoreAppRemoteConfig config = valid_config("127.0.0.1", port, ca_file);
+    if (!core_app_net_take_secret_env("CORE_APP_TEST_PSK", config.psk,
+                                      sizeof(config.psk))) {
+        fclose(report);
+        return 2;
+    }
+    FILE *bad_trace = fopen(ca_file, "rb");
+    CoreAppRemoteClient *client = core_app_remote_create(&config);
+    BreakRuntimeError result = client && bad_trace ? core_app_remote_connect(client)
+                                                   : BREAK_RUNTIME_OOM;
+    BreakRuntimeError first = result;
+    BreakRuntimeError second = result;
+    BreakRuntimeError third = result;
+    if (result == BREAK_RUNTIME_OK) {
+        first = core_app_remote_run(client, 1u, NULL);
+        if (first == BREAK_RUNTIME_OK) second = core_app_remote_run(client, 1u, bad_trace);
+        third = core_app_remote_run(client, 1u, NULL);
+    }
+    CoreAppRemoteStats stats;
+    memset(&stats, 0, sizeof(stats));
+    core_app_remote_stats(client, &stats);
+    const World *world = core_app_remote_world(client);
+    bool ok = first == BREAK_RUNTIME_OK && second == BREAK_RUNTIME_FAILED &&
+              third == BREAK_RUNTIME_FAILED && stats.applied_packets == 1u &&
+              stats.acks_sent == 1u && stats.protocol_errors == 0u && world &&
+              break_world_entity_count(world) == 1u;
+    fprintf(report,
+            "remote_stats_failure first=%d second=%d third=%d applied=%llu"
+            " acks=%llu errors=%llu\n",
+            (int)first, (int)second, (int)third,
+            (unsigned long long)stats.applied_packets,
+            (unsigned long long)stats.acks_sent,
+            (unsigned long long)stats.protocol_errors);
+    if (bad_trace) fclose(bad_trace);
     fclose(report);
     core_app_remote_destroy(client);
     return ok ? 0 : 1;
@@ -289,6 +696,29 @@ int main(int argc, char **argv) {
     if (argc == 3 && strcmp(argv[1], "--self-test") == 0) return self_test(argv[2]);
     if (argc == 6 && strcmp(argv[3], "auth") == 0 && strcmp(argv[4], "--ca") == 0) {
         return run_auth(argv[1], argv[2], argv[5]);
+    }
+    if (argc == 6 && strcmp(argv[3], "failure") == 0 && strcmp(argv[4], "--ca") == 0) {
+        return run_failure(argv[1], argv[2], argv[5]);
+    }
+    if (argc == 6 && strcmp(argv[3], "trace_failure") == 0 && strcmp(argv[4], "--ca") == 0) {
+        return run_trace_failure(argv[1], argv[2], argv[5]);
+    }
+    if (argc == 6 && strcmp(argv[3], "send_failure") == 0 && strcmp(argv[4], "--ca") == 0) {
+        return run_send_failure(argv[1], argv[2], argv[5]);
+    }
+    if (argc == 6 && strcmp(argv[3], "poller_mod") == 0 && strcmp(argv[4], "--ca") == 0) {
+        return run_poller_failure(argv[1], argv[2], argv[5]);
+    }
+    if (argc == 6 && strcmp(argv[3], "stats_failure") == 0 && strcmp(argv[4], "--ca") == 0) {
+        return run_stats_failure(argv[1], argv[2], argv[5]);
+    }
+    if (argc == 6 && strcmp(argv[4], "--ca") == 0 &&
+        (strcmp(argv[3], "welcome_rejected") == 0 ||
+         strcmp(argv[3], "welcome_invalid") == 0)) {
+        return run_handshake_failure(argv[1], argv[2], argv[5],
+                                     strcmp(argv[3], "welcome_rejected") == 0
+                                         ? BREAK_RUNTIME_REJECTED
+                                         : BREAK_RUNTIME_INVALID);
     }
     if (argc == 8 && (strcmp(argv[3], "world") == 0 || strcmp(argv[3], "reload") == 0) &&
         strcmp(argv[4], "--ca") == 0 && strcmp(argv[6], "--target") == 0) {
@@ -300,6 +730,10 @@ int main(int argc, char **argv) {
     fprintf(stderr,
             "usage: test_core_app_remote_driver --self-test REPORT\n"
             "       test_core_app_remote_driver PORT_FILE REPORT auth --ca PATH\n"
-            "       test_core_app_remote_driver PORT_FILE REPORT world|reload --ca PATH --target N\n");
+            "       test_core_app_remote_driver PORT_FILE REPORT world|reload --ca PATH --target N\n"
+            "       test_core_app_remote_driver PORT_FILE REPORT failure --ca PATH\n"
+            "       test_core_app_remote_driver PORT_FILE REPORT trace_failure --ca PATH\n"
+            "       test_core_app_remote_driver PORT_FILE REPORT send_failure|poller_mod|stats_failure --ca PATH\n"
+            "       test_core_app_remote_driver PORT_FILE REPORT welcome_rejected|welcome_invalid --ca PATH\n");
     return 2;
 }

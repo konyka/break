@@ -36,6 +36,8 @@ typedef struct CoreAppRemoteStats {
     u64 need_full_sent;
     u64 protocol_errors;
     usize entity_count;
+    usize tls_mirror_bytes;
+    usize plaintext_bytes;
 } CoreAppRemoteStats;
 
 bool core_app_remote_parse_endpoint(const char *text, char *host,
@@ -48,6 +50,20 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
 const World *core_app_remote_world(const CoreAppRemoteClient *client);
 void core_app_remote_stats(const CoreAppRemoteClient *client, CoreAppRemoteStats *out);
 void core_app_remote_destroy(CoreAppRemoteClient *client);
+
+#ifdef CORE_APP_REMOTE_TESTING
+#include <snow/socket.h>
+#include <snow/socket_async.h>
+typedef SnowStatus (*CoreAppRemoteSocketSendForTest)(SnowSocket *socket, const void *data,
+                                                      usize size, int flags, usize *sent,
+                                                      void *user);
+void core_app_remote_set_socket_send_for_test(CoreAppRemoteSocketSendForTest callback,
+                                              void *user);
+typedef SnowStatus (*CoreAppRemotePollerModForTest)(SnowPoller *poller, SnowSocketFd fd,
+                                                     u32 events, u64 user_data, void *user);
+void core_app_remote_set_poller_mod_for_test(CoreAppRemotePollerModForTest callback,
+                                             void *user);
+#endif
 
 #ifdef __cplusplus
 }

@@ -2,6 +2,12 @@
 
 日期：2026-11-06
 
+## 生产远端客户端 Task 6：评审修复与验收边界（2026-12-10，进行中）
+
+可控 TLS 对端已覆盖 TLS 1.2 Finished+CHALLENGE 合并、非 SESW/非法 SESW、合法 full 后截断、full 后 ACK 发送时真实 RST、失败后重跑及只读 `FILE*` trace 故障。握手完成会排空 OpenSSL rbio；每次 `SnowSslRead()` 后清空 Snowflake 内部明文镜像。截断在 raw EOF 上返回 INVALID，失败后的 run 一律 FAILED，握手协议错误只计一次。发送边界的 CLOSED 归为 FAILED，ACK RST 用例确认应用 1 包、ACK 0 且两次运行失败；clock 诊断回复只在已知终态丢弃，正常结束仍由后续读取证明。trace 失败是 post-commit fatal：保留已验证的 presentation/stats、不发 ACK，不声称回滚。
+
+World 驱动用独立组件 1..6 registry 对 target 1/2/3 和最终 level 2 presentation 重建并核对 snapshot。当前 pin 的同步 DNS 不受 `io_timeout_ms` 限制，单独 close-notify 也不等同于 raw EOF/HUP/ERROR。独立复审确认末尾 stats 故障后的重跑缺陷已修复，且无剩余 Critical/Important；全部 fuzz 和适用 sanitizer 已通过，全量回归的最终全绿重跑及远端交付仍未完成。
+
 ## 生产远端客户端 Task 5：`core_app --connect`（2026-12-10）
 
 正式发布入口现在是：
@@ -12,11 +18,11 @@ core_app --network --connect HOST:PORT --world-replication \
   [--client-key-id-hex 16_HEX_DIGITS] [--frames N] --trace PATH
 ```
 
-endpoint 支持 DNS、IPv4 和 bracket IPv6。client cert/key 必须成对，key id 精确为 8 字节 hex，缺省 `coreapp1`。缺 network/world/CA/PSK/trace、非法 endpoint/key id 及 bind/port-file/prediction/level-users/combat 等 server-only 冲突均在打开 socket 前退出 2。无传输构建明确报 unavailable。
+endpoint 支持 DNS、IPv4 和 bracket IPv6。client cert/key 必须成对，key id 精确为 8 字节 hex，缺省 `coreapp1`。缺 network/world/CA/PSK/trace、非法 endpoint/key id 及 bind/port-file/prediction/level-users/combat 等 server-only 冲突均在打开 socket 前退出 2。`--net-poll-ms` 也属于 server-only，显式 0/2 的 RED→GREEN 合同均在读取 PSK 和创建 trace 前拒绝；非零 `net.poll_ms` CVar 同样拒绝。无传输构建明确报 unavailable。
 
 远程分支不创建 `CoreAppNetTransport`，不调用 `core_app_run()`，也不启动本地关卡、音频/GPU/物理。secret 经 `core_app_net_take_secret_env()` 读取并移除环境变量，随后 create/run/destroy 只有一条生命周期；`--frames N` 在实际应用 N 个 World 包后结束，省略则持续到对端正常关闭。trace/json 和日志仍走现有公共路径。
 
-`test_core_app_network_remote_world` 现在先跑库级换代，再由测试 launcher 等待 port 文件并启动真实生产 `core_app --connect`；等待参数只在测试脚本，生产 CLI 无此后门。实测生产客户端 level 2、applied=46、rebased=1、acks=46、errors=0，实体数为 2。联合回归 11/11，no-tests 构建通过。该结果是只读生产 World 接收器，不是完整游戏客户端、预测输入或伤害授权。
+`test_core_app_network_remote_world` 现在先跑库级换代，再由测试 launcher 等待 port 文件并启动真实生产 `core_app --connect`；等待参数只在测试脚本，生产 CLI 无此后门。实测生产客户端 level 2、applied=46、rebased=1、acks=46、errors=0，实体数为 2。联合回归 11/11，no-tests 构建通过。该结果是只读生产 World 接收器，不是完整客户端、预测输入或伤害授权。
 
 ## 生产远端客户端 Task 4：同连接换代（2026-12-10）
 
@@ -30,9 +36,9 @@ endpoint 支持 DNS、IPv4 和 bracket IPv6。client cert/key 必须成对，key
 
 `core_app_remote` 在首个合法 CSNP 后创建基本组件 1..6 的 schema registry、空 presentation World 和单连接 World Session。Session 与服务端一致从 initial level 0 开始，open 内部 key 后对首个 CSNP level 执行 rebaseline，因此控制使用带 level 的 BRWC v2；这次初始化不计入后续 level_rebaselines。
 
-BRFG 经真实 `break_replication_session_handle_message()` 重组，收包本身不写 World。每个 completion 先深拷贝 presentation 为 staging，调用一次有界 `break_world_session_drain()`，再核对 baseline id/tick 与 staging snapshot 的 id/tick/schema。全部成功后用 `world_replace_contents()` 原子提交，更新 stats/trace，最后轮询并发送 ACK/NEED_FULL。失败不提交 presentation、不发 ACK；被拒且需要恢复的 completion 保留旧 World 并发送 NEED_FULL。
+BRFG 经真实 `break_replication_session_handle_message()` 重组，收包本身不写 World。每个 completion 先深拷贝 presentation 为 staging，调用一次有界 `break_world_session_drain()`，再核对 baseline id/tick 与 staging snapshot 的 id/tick/schema。全部成功后用 `world_replace_contents()` 原子提交，更新 stats/trace，最后轮询并发送 ACK/NEED_FULL。提交前失败不提交 presentation、不发 ACK；被拒且需要恢复的 completion 保留旧 World 并发送 NEED_FULL。trace 的 post-commit fatal 例外见上方 Task 6，不回滚已可见提交。
 
-`core_app_remote_run()` 支持按实际应用包数结束和 target=0 的持续接收，trace 使用现有 core_app writer。`core_app_remote_world()` 只读借用 presentation，不导出权威可写对象。当前尚未实现更高 CSNP 的换代和 CLI，完整游戏客户端仍未完成。
+`core_app_remote_run()` 支持按实际应用包数结束和 target=0 的持续接收，trace 使用现有 core_app writer。`core_app_remote_world()` 只读借用 presentation，不导出权威可写对象。当前尚未实现更高 CSNP 的换代和 CLI，完整客户端仍未完成。
 
 ## 生产远端客户端 Task 2：配置与认证（2026-12-10）
 

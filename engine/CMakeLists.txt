@@ -6527,16 +6527,31 @@ endif()
         target_compile_definitions(test_core_app_net_client PRIVATE _POSIX_C_SOURCE=200809L)
         target_link_libraries(test_core_app_net_client PRIVATE core_app_network break_combat break_net
             core_app_character_prediction break_online m)
+        add_library(core_app_remote_test STATIC EXCLUDE_FROM_ALL apps/core_app/core_app_remote.c)
+        set_property(TARGET core_app_remote_test PROPERTY C_STANDARD 11)
+        target_include_directories(core_app_remote_test PUBLIC
+            ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
+        target_link_libraries(core_app_remote_test PUBLIC
+            break_net break_ecs_replication core_app_network engine)
+        target_compile_definitions(core_app_remote_test PUBLIC CORE_APP_REMOTE_TESTING=1)
         add_executable(test_core_app_remote_driver tests/test_core_app_remote_driver.c)
         set_property(TARGET test_core_app_remote_driver PROPERTY C_STANDARD 11)
         target_include_directories(test_core_app_remote_driver PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app ${CMAKE_CURRENT_SOURCE_DIR}/src)
-        target_link_libraries(test_core_app_remote_driver PRIVATE core_app_remote core_app_network break_net m)
+        target_link_libraries(test_core_app_remote_driver PRIVATE core_app_remote_test core_app_network break_net m)
+        add_executable(test_core_app_remote_peer tests/test_core_app_remote_peer.c)
+        set_property(TARGET test_core_app_remote_peer PROPERTY C_STANDARD 11)
+        target_include_directories(test_core_app_remote_peer PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app ${CMAKE_CURRENT_SOURCE_DIR}/src)
+        target_compile_definitions(test_core_app_remote_peer PRIVATE BREAK_NET_TESTING=1)
+        target_link_libraries(test_core_app_remote_peer PRIVATE
+            break_net_test core_app_network break_ecs_replication m)
         add_test(NAME test_core_app_network_remote_auth
             COMMAND ${CMAKE_COMMAND}
                 -DMODE=auth
                 -DCORE_APP=$<TARGET_FILE:core_app>
                 -DREMOTE_CLIENT=$<TARGET_FILE:test_core_app_remote_driver>
+                -DREMOTE_PEER=$<TARGET_FILE:test_core_app_remote_peer>
                 -DASSET_DIR=${CMAKE_CURRENT_SOURCE_DIR}/assets/core_app
                 -DSCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_network_loopback.scenario
                 -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/core_app_network_remote_auth
@@ -6551,6 +6566,7 @@ endif()
                 -DMODE=world
                 -DCORE_APP=$<TARGET_FILE:core_app>
                 -DREMOTE_CLIENT=$<TARGET_FILE:test_core_app_remote_driver>
+                -DREMOTE_PEER=$<TARGET_FILE:test_core_app_remote_peer>
                 -DASSET_DIR=${CMAKE_CURRENT_SOURCE_DIR}/assets/core_app
                 -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/core_app_network_remote_world
                 -DSCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_remote_reload.scenario

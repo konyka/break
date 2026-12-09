@@ -1480,6 +1480,7 @@ jobs:
             core_app \
             test_core_app_net_client \
             test_core_app_remote_driver \
+            test_core_app_remote_peer \
             test_core_app_net_transport \
             test_break_replication_session \
             test_break_online_aspect_session \

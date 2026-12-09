@@ -318,3 +318,9 @@ BRCE/v1 固定 80 字节：`magic[4] || version:u8 || kind:u8 || flags:u16le || 
 接收顺序为 TLS/CHALLENGE/AUTH/唯一 SESW→CSNP→BRFG 重组→staging drain→target id/tick/schema 核对→presentation 原子提交→BRWC ACK。换代 full 可先于 CSNP，固定 64 片暂存后由更高 CSNP 驱动 rebalance 和回放。旧 presentation 在新 full 前不变，I/O 只有在终态/raw EOF 证据下才归为关闭。
 
 生产服务端与生产客户端实际跑通 full/delta、level 1→2 和正常关闭，最终 `applied=46 rebased=1 acks=46 errors=0`。认证负例、CLI 合同、联合回归 11/11 和 no-tests 构建通过。macOS Snowflake 选择式新增 auth/world 两项，本地注册为 29；这只是注册证据，不是远端执行通过。跨机、公网、实体平台和完整 CryENGINE parity 保持未完成。
+
+Task 6 评审后的可控对端回归新增 TLS 1.2 Finished+CHALLENGE 合并、非 SESW/非法 SESW、合法 full 后截断、full 应用后的 ACK 发送时真实 RST、失败后重跑与只读 `FILE*` trace 故障。当前合同是：握手完成先排空 OpenSSL 内部残留；Snowflake 明文内部镜像每次读取后清空；协议失败计数恰好一次；截断在 raw EOF 上返回 INVALID；失败后重跑返回 FAILED。发送边界把 CLOSED 归为 FAILED，RST 用例实测 `first=FAILED second=FAILED applied=1 acks=0`；仅 clock 诊断回复可在已知终态丢弃，随后仍须由读取路径证明关闭。trace 失败属于 post-commit fatal，保留最后验证的 presentation/stats、对应 ACK 不发送，不能解释为回滚。上述用例已纳入 `test_core_app_network_remote_auth`；完整回归与 sanitizer 不在本段预写。
+
+World 验收驱动另建组件 1..6 schema registry，对 target 1/2/3 及最终 level 2 presentation 独立重建 snapshot，逐一核对 id/tick/schema/实体数；不再仅以最终统计数字作为重建证据。
+
+当前 Snowflake pin 仍有明确边界：`SnowSocketResolve()` 的同步 DNS 不受 `io_timeout_ms` 限制；`SSL_ERROR_ZERO_RETURN` 被 Snowflake 当作读取成功，单独 close-notify 不能替代 raw EOF/HUP/ERROR 的关闭证据。这两项没有通过计时器或文档措辞伪装成已解决。
