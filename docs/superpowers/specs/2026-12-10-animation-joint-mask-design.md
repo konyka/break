@@ -1,7 +1,7 @@
 # Animation 全关节逐层遮罩设计
 
 日期：2026-12-10
-状态：Task 1–2 已按 TDD 实现并提交；独立复审无剩余 Critical/Important，评审覆盖补强已落入测试与计划。Task 3 的 sanitizer、完整回归与远端交付仍在进行。长期 CryENGINE parity 目标保持进行中。
+状态：Task 1–2 已按 TDD 实现并提交；独立复审无剩余 Critical/Important，评审覆盖补强已落入测试与计划。全部 fuzz、适用 sanitizer、完整普通构建与 647 项 CTest（0 失败、4 项条件跳过）、no-tests 构建均已完成；最终 HEAD 合同与远端交付仍在进行。长期 CryENGINE parity 目标保持进行中。
 
 ## 1. 目标与参考证据
 

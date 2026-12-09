@@ -16202,4 +16202,5 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **Task 2（`630791f3`）**：最终包含条件为新启用位与旧掩码的逻辑与。高 64、最高 127、低 63、分层隔离和旧掩码负例均使用真实 clip/evaluate 与手算常量。修复前 3 个行为用例 RED；修复后 `test_animation` **45/45**、相关动画与公共 C++20 CTest **8/8**，三个 golden hash 不变。
 - **变异**：删除新位检查产生 3 个失败；仅对低关节检查产生 2 个失败；绕过旧掩码使旧负例和 golden 同时失败。全部精确恢复后重跑 GREEN。禁用场景从 bind pose 开始，避免把保留上一帧姿态误判成过滤失败。
 - **独立评审**：首次发现高关节配非零旧掩码未测；补测后把直通改为 `bone_mask==0` 的变异使 64/127 两项 RED，恢复后通过。另补齐全 128 项、小 bone_count、非法矩阵、重复写、可移植快照和 ABI/重编译文档。复审无剩余 Critical/Important；计划示例和第四项变异也已同步。
-- **当前边界**：全部 fuzz、ASan+UBSan/LSan、库级 TSan、完整普通 CTest、最终 HEAD archive 与实际远端状态仍待取得；本节不是切片完成收据。参考动态差分、实体平台和跨机保持 NOT RUN。
+- **完整验证**：focused CTest 8/8、全部 fuzz 35/35、ASan+UBSan/LSan 下 test_animation 45/45、库级 TSan 下 45/45，均实际退出 0。完整普通构建成功；647 项 CTest 中 643 通过、4 项条件跳过、0 失败。跳过项为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计为通过。无测试配置的 core_app 构建成功。
+- **当前边界**：最终 HEAD archive 与实际远端状态仍待取得；本节在二者完成前不是切片完成收据。完整 core_app/Lua 全进程 TSan、参考引擎动态差分、真实 GPU 截图、实体平台和跨机均为 NOT RUN，不由库级或 Linux 本地结果外推。

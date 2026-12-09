@@ -350,7 +350,7 @@ git commit -m "fix(animation): apply joint masks through all 128 bones"
 
 Critical/Important 必须先增加能捕获原缺陷的 RED，再修复并重跑。Minor 不得冒充阻断缺陷； reviewer 不运行时，主实现者必须另行执行验证。
 
-- [ ] **Step 3: 构建并运行 focused、fuzz 与 sanitizer**
+- [x] **Step 3: 构建并运行 focused、fuzz 与 sanitizer**
 
 ```bash
 cmake --build build-baseline --parallel 3 --target test_animation test_public_api_cpp20
@@ -367,6 +367,8 @@ cmake --build build-combat-tsan --parallel 3 --target test_animation
 Expected: 每个命令实际退出 0；新测试数量取可执行文件输出。TSan 这里只覆盖 `test_animation` 本身，不外推为完整 core_app/Lua 全进程结论。
 
 - [ ] **Step 4: 完整普通回归、no-tests 与最终 HEAD archive**
+
+  完整普通构建、647 项 CTest（643 通过、4 项条件跳过、0 失败）与 no-tests core_app 构建已取得退出 0；最终 HEAD archive 待剩余文档提交后执行。
 
 ```bash
 cmake --build build-baseline --parallel 3
