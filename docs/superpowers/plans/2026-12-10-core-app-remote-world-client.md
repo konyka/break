@@ -554,7 +554,7 @@ cmake --build build-baseline/task3-no-tests --parallel 3 --target core_app
 
 Expected: 3/3 PASS 和 no-tests 构建成功。文档再次改变 HEAD 时必须重跑，不能用父提交的 archive 结果冒充最终 HEAD。
 
-- [ ] **Step 4: 推送并核对真实远端状态**
+- [x] **Step 4: 推送并核对真实远端状态**
 
 ```bash
 git log --oneline origin/master..HEAD

@@ -1,7 +1,7 @@
 # Core App 生产远端 World 客户端设计
 
 日期：2026-12-10
-状态：Task 1–5 已按 TDD 交付，正式 `core_app --connect` 已在真实生产服务端间完成认证、World 重建、换代和关闭验收。Task 6 的独立复审已确认没有剩余 Critical/Important；全部 fuzz、适用 sanitizer 和完整本地回归已通过。647 项完整 CTest 在实现提交 `7394606b` 上为 0 失败（643 PASS + 4 个既有条件 SKIP）；最终文档 HEAD 合同和远端交付仍需按实际结果记录。完整生产客户端、跨机/实体平台和 CryENGINE parity 不在该中间状态中。计划为 `docs/superpowers/plans/2026-12-10-core-app-remote-world-client.md`，证据见 `Implementation_Status.md`。
+状态：Task 1–5 已按 TDD 交付，正式 `core_app --connect` 已在真实生产服务端间完成认证、World 重建、换代和关闭验收。Task 6 的独立复审已确认没有剩余 Critical/Important；全部 fuzz、适用 sanitizer 和完整本地回归已通过。647 项完整 CTest 在实现提交 `7394606b` 上为 0 失败（643 PASS + 4 个既有条件 SKIP）；最终文档 HEAD 合同按实际命令复核；远端 SHA、Actions 和 PR 只接受交付时的工具输出，空 run/PR 列表不写成 CI 通过，也不预写文档提交自身的远端收据。完整生产客户端、跨机/实体平台和 CryENGINE parity 不在该中间状态中。计划为 `docs/superpowers/plans/2026-12-10-core-app-remote-world-client.md`，证据见 `Implementation_Status.md`。
 
 ## 1. 目标与边界
 
