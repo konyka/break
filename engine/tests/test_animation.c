@@ -191,6 +191,91 @@ TEST(blend_evaluate_two_layers)
     anim_blend_state_destroy(&st);
 }
 
+TEST(joint_enable_filters_high_bones_and_respects_legacy_mask)
+{
+    AnimBlendState st;
+    anim_blend_state_init(&st, ANIM_BLEND_MAX_BONES);
+    init_translation_clip(&g_clips[0], 64u, 1.0f, 8, 0, 0, 8, 0, 0);
+    anim_layer_play(&st, 0u, 0u, 1.0f, false);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 1u);
+    ASSERT_FLOAT_EQ(st.local_positions[64].e[0], 8.0f, 1e-6f);
+
+    anim_blend_state_init(&st, ANIM_BLEND_MAX_BONES);
+    anim_layer_play(&st, 0u, 0u, 1.0f, false);
+    ASSERT_TRUE(anim_layer_set_joint_enabled(&st, 0u, 64u, false));
+    anim_blend_evaluate(&st, 0.0f, g_clips, 1u);
+    ASSERT_FLOAT_EQ(st.local_positions[64].e[0], 0.0f, 1e-6f);
+
+    anim_layer_set_bone_mask(&st, 0u, 0u);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 1u);
+    ASSERT_FLOAT_EQ(st.local_positions[64].e[0], 0.0f, 1e-6f);
+    ASSERT_TRUE(anim_layer_set_joint_enabled(&st, 0u, 64u, true));
+    anim_blend_evaluate(&st, 0.0f, g_clips, 1u);
+    ASSERT_FLOAT_EQ(st.local_positions[64].e[0], 8.0f, 1e-6f);
+    anim_blend_state_destroy(&st);
+}
+
+TEST(joint_enable_is_per_layer_through_last_bone)
+{
+    AnimBlendState st;
+    anim_blend_state_init(&st, ANIM_BLEND_MAX_BONES);
+    init_translation_clip(&g_clips[0], 127u, 1.0f, 6, 0, 0, 6, 0, 0);
+    init_translation_clip(&g_clips[1], 127u, 1.0f, 10, 0, 0, 10, 0, 0);
+    anim_layer_play(&st, 0u, 0u, 1.0f, false);
+    anim_layer_play(&st, 1u, 1u, 1.0f, false);
+
+    anim_blend_evaluate(&st, 0.0f, g_clips, 2u);
+    ASSERT_FLOAT_EQ(st.local_positions[127].e[0], 10.0f, 1e-6f);
+    ASSERT_TRUE(anim_layer_set_joint_enabled(&st, 1u, 127u, false));
+    anim_blend_evaluate(&st, 0.0f, g_clips, 2u);
+    ASSERT_FLOAT_EQ(st.local_positions[127].e[0], 6.0f, 1e-6f);
+    ASSERT_TRUE(anim_layer_joint_enabled(&st, 0u, 127u));
+    ASSERT_TRUE(anim_layer_set_joint_enabled(&st, 1u, 127u, true));
+    anim_blend_evaluate(&st, 0.0f, g_clips, 2u);
+    ASSERT_FLOAT_EQ(st.local_positions[127].e[0], 10.0f, 1e-6f);
+    anim_blend_state_destroy(&st);
+}
+
+TEST(joint_enable_composes_with_legacy_bit_63)
+{
+    AnimBlendState st;
+    init_translation_clip(&g_clips[0], 63u, 1.0f, 8, 0, 0, 8, 0, 0);
+    anim_blend_state_init(&st, ANIM_BLEND_MAX_BONES);
+    anim_layer_play(&st, 0u, 0u, 1.0f, false);
+    anim_layer_set_bone_mask(&st, 0u, 1ULL << 63);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 1u);
+    ASSERT_FLOAT_EQ(st.local_positions[63].e[0], 8.0f, 1e-6f);
+
+    anim_blend_state_init(&st, ANIM_BLEND_MAX_BONES);
+    anim_layer_play(&st, 0u, 0u, 1.0f, false);
+    anim_layer_set_bone_mask(&st, 0u, 1ULL << 63);
+    ASSERT_TRUE(anim_layer_set_joint_enabled(&st, 0u, 63u, false));
+    anim_blend_evaluate(&st, 0.0f, g_clips, 1u);
+    ASSERT_FLOAT_EQ(st.local_positions[63].e[0], 0.0f, 1e-6f);
+    anim_layer_set_bone_mask(&st, 0u, 0u);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 1u);
+    ASSERT_FLOAT_EQ(st.local_positions[63].e[0], 0.0f, 1e-6f);
+    ASSERT_TRUE(anim_layer_set_joint_enabled(&st, 0u, 63u, true));
+    anim_blend_evaluate(&st, 0.0f, g_clips, 1u);
+    ASSERT_FLOAT_EQ(st.local_positions[63].e[0], 8.0f, 1e-6f);
+    anim_blend_state_destroy(&st);
+}
+
+TEST(legacy_mask_still_excludes_unselected_low_bone)
+{
+    AnimBlendState st;
+    anim_blend_state_init(&st, ANIM_BLEND_MAX_BONES);
+    init_translation_clip(&g_clips[0], 63u, 1.0f, 8, 0, 0, 8, 0, 0);
+    anim_layer_play(&st, 0u, 0u, 1.0f, false);
+    anim_layer_set_bone_mask(&st, 0u, 1ULL << 0);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 1u);
+    ASSERT_FLOAT_EQ(st.local_positions[63].e[0], 0.0f, 1e-6f);
+    anim_layer_set_bone_mask(&st, 0u, 1ULL << 63);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 1u);
+    ASSERT_FLOAT_EQ(st.local_positions[63].e[0], 8.0f, 1e-6f);
+    anim_blend_state_destroy(&st);
+}
+
 TEST(additive_layer_leaves_unaddressed_bones_untouched)
 {
     /* R305: an additive layer must only affect the bones its clip animates.
@@ -1004,6 +1089,10 @@ TEST_MAIN_BEGIN()
     RUN_TEST(joint_enable_invalid_calls_are_atomic);
     RUN_TEST(blend_evaluate_translation);
     RUN_TEST(blend_evaluate_two_layers);
+    RUN_TEST(joint_enable_filters_high_bones_and_respects_legacy_mask);
+    RUN_TEST(joint_enable_is_per_layer_through_last_bone);
+    RUN_TEST(joint_enable_composes_with_legacy_bit_63);
+    RUN_TEST(legacy_mask_still_excludes_unselected_low_bone);
     RUN_TEST(additive_layer_leaves_unaddressed_bones_untouched);
     RUN_TEST(additive_crossfade_leaves_unaddressed_bones_untouched);
     RUN_TEST(crossfade_instant);

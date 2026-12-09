@@ -90,8 +90,9 @@ static void fill_bind_pose(Vec3 *pos, Quat *rot, Vec3 *scl, u32 count) {
 }
 
 static bool layer_includes_bone(const AnimationLayer *layer, u32 bone) {
+    if (bone >= ANIM_BLEND_MAX_BONES || !layer->joint_enabled[bone]) return false;
     if (layer->bone_mask == 0) return true;          /* 0 == no mask */
-    if (bone >= 64) return true;                     /* mask only spans 0..63 */
+    if (bone >= 64) return true;                     /* legacy mask spans 0..63 */
     return (layer->bone_mask & (1ULL << bone)) != 0;
 }
 
