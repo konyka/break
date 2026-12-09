@@ -16067,3 +16067,10 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **复审与 sanitizer**：原评审者确认两个 Important 关闭，无新增 Critical/Important。修复后 ASan+UBSan（含 leak 和真实 core_app/客户端）**12/12 PASS**；TSan 纯库 **6/6 PASS**，真实 Lua/core_app 进程未计入 TSan。全部 fuzz **34/34 PASS**，修复后的真实网络与 naming/CI focused **10/10 PASS**。
 - **完整回归中的问题**：首次 642 项有 4 个合同失败，旧命名合同未纳入 `core_app_prediction_context` 是共同根因，更新后命名/dangling **2/2 PASS**。第二次为 3 项失败：两个 archive 合同因 fuzz 源尚未提交而不存在于 HEAD；`test_core_app_network_identity_directory_concurrent` 另在既有 World slot 保持路径失败一次，第一轮曾通过，空载单独复跑 **1/1 PASS**。该波动没有被写成已修复，最终完整结果和最终 HEAD archive 不预写。
 - **剩余测试边界**：驱动 revision 溢出目前有 `next_revision` helper 的直接拒绝与输出不变断言，没有把真实驱动置到 UINT64_MAX 的专用 seam；复审保留为 Minor 测试增强，不新增生产测试后门。角色预测/回滚、完整生产客户端、跨机与全模块 CryENGINE parity 仍未完成。
+
+## Canonical 角色回放上下文的最终交付记录（2026-12-10）
+
+- **最终普通回归**：代码提交 `20b42f5379bfcf9008d583bc85fefcd3cd4cf1a4` 上完整 CTest 为 **642 项、0 失败**，其余 638 项通过，34/34 fuzz 无 Not Run。四个既有条件 skip 逐项为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计为设备执行通过。
+- **最终 HEAD archive**：同一提交上的 `test_core_app_crash_build_contract`、`test_core_app_contract_compat`、`test_core_app_ctest_config_contract` 为 **3/3 PASS**。此前未提交 fuzz 源导致的 archive RED 已由真实提交消除，没有用工作树旁路冒充最终源码。
+- **远端实际状态**：`git push origin cryengine-behavior-parity` 成功，远端分支已核对为 `20b42f5379bfcf9008d583bc85fefcd3cd4cf1a4`。`gh run list --repo konyka/break --branch cryengine-behavior-parity --limit 20` 与同分支 PR 查询均无结果。**远端 CI、Windows D3D12、Proton、实体 macOS/Windows、跨机与参考引擎动态差分仍 NOT RUN**。未直接推 master、未自动合并、未绕过已知 PAT 权限边界。
+- **目标边界**：此记录只关闭 canonical 碰撞上下文前置的本地与分支交付。真实角色预测/回滚、共享 CoreLevel.world、完整生产客户端和全模块 CryENGINE 行为一致仍未完成，长期目标保持 active。此前 identity-directory concurrent 的一次波动已在最终完整回归中通过，但没有将其描述为已修复的缺陷。

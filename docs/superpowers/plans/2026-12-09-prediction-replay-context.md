@@ -554,7 +554,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 -L fuzz
 
 调用 `superpowers:requesting-code-review`。评审必须覆盖全部字段、历史前驱保留、revision/tick 对应、原子替换、每连接 pending、生命周期、真实回路和默认回归。Critical/Important 先补 RED 再修复；修复后重跑本任务全部验证。Minor 的已知行为差异不得静默留成“完全一致”声明。
 
-- [ ] **Step 4: 最终完整回归与最终 HEAD archive**
+- [x] **Step 4: 最终完整回归与最终 HEAD archive**
 
 更新全部文档后执行：
 
@@ -576,7 +576,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 3/3 PASS。archive 使用 HEAD，不能以未提交文件冒充最终源码。
 
-- [ ] **Step 5: 推送并保存真实远端状态**
+- [x] **Step 5: 推送并保存真实远端状态**
 
 ```bash
 git log --oneline origin/master..HEAD
