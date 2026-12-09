@@ -1,7 +1,7 @@
 # Core App 生产远端 World 客户端设计
 
 日期：2026-12-10
-状态：Task 1–3 已按 TDD 交付，已有共享 BRWC、生产 TLS/AUTH 和真实 full/delta World 重建；同连接换代、CLI 和最终交付尚未实施。完整生产客户端、远端验收和 CryENGINE parity 均不在该中间状态中。计划为 `docs/superpowers/plans/2026-12-10-core-app-remote-world-client.md`，证据见 `Implementation_Status.md`。
+状态：Task 1–4 已按 TDD 交付，已有共享 BRWC、生产 TLS/AUTH、真实 full/delta World 和同连接换代；CLI 与最终交付尚未实施。完整生产客户端、远端验收和 CryENGINE parity 均不在该中间状态中。计划为 `docs/superpowers/plans/2026-12-10-core-app-remote-world-client.md`，证据见 `Implementation_Status.md`。
 
 ## 1. 目标与边界
 
@@ -129,6 +129,10 @@ CSNP 的 level 与 `accepted_level` 比较，只允许保持或严格增加：
 - 更高 level 调用真实 `break_world_session_rebaseline(new_level)`，更新 `accepted_level` 和 Session stream epoch；随后只接受新 level 的合法 full。现有本地连接在 rebaseline 后仍保持 open 并保留 key，只清接收状态；不得重复 `open` 导致失败。只有初次创建 Session 时 open 一次。
 - rebaseline 只清网络接收基线/history/completion，**不直接清空或替换调用方可见 World**。可见 World 保持上一已验证 target，直到新 level 的 full 在 drain 中成功提交；现有 `break_world_delta_apply()` 的 staging 语义用于保持该失败原子性。
 - 旧 level 的 BRWD、CSNP、控制或迟来 completion 均不得进入新代。失败路径不推进 `presented_level`、`CoreAppRemoteStats.snapshot_id/tick`，也不增加 applied count。
+
+实际生产路径允许换代 full 先于对应 CSNP 到达。组件为此只暂存一份未知 epoch/delta 的分片集，固定最多 64 片、每片最多 64 字节 fragment，校验片数/索引、相同 delta/epoch 与重复内容，并保存到达顺序；更高 CSNP 到达并 rebaseline 后才经真实 handler 回放。错误 epoch、混入另一 delta、重复内容变化或回放失败均 fail-closed，不改变 presentation。该有界等待不能扩展成通用乱序缓存。
+
+poller 的 HUP/ERROR 终态必须保留到 read/write 结果分类；raw EOF 也是对端关闭证据。只有这些证据存在时才返回 CLOSED，其他 I/O/TLS 错误仍 FAILED。`run(0)` 只有在至少一个 World 包已合法应用时才把正常对端结束映射为 OK。
 
 这复用现有服务端自动换代，而不是新增另一套换级策略。跨连接共享仍只是服务端 immutable publication；客户端 World 是本进程独立副本，不是共享 live `World *`。
 

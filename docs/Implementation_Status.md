@@ -16164,3 +16164,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **协议修正**：初版 full 成功但服务端拒绝首代 v1 ACK。临时入口和 Session 分支诊断确认服务端 initial=0/current=1，要求带 level 的 v2。客户端改为 initial=0、open 后对首个 CSNP 执行 rebaseline，复用 Task 1 编码器自然产生 v2；未添加第二套 wire encoder，所有临时诊断已删除。
 - **回归与变异**：remote auth/world、旧 World、Session/loopback/recovery、CI 语义共 **7/7 PASS**；CI 选择式本地实际注册 **29**。跳过 presentation 替换使直接 World 实体数为 0 并 RED；成功提交但不发 ACK 停在首个 full 并 RED。均恢复后重跑 GREEN。
 - **边界**：同连接更高 level 换代、`core_app --connect`、完整生产客户端、跨机/实体平台和远端 CI 仍未交付或运行。本项不关闭完整 CryENGINE parity。
+
+## 生产远端 World 客户端 Task 4：同连接换代与关闭（2026-12-10）
+
+- **换代**：新增 accepted/presented 分离，CSNP 更高代调用真实 rebalance，现有连接不重复 open；presentation 和 stats 在新 full 前保持。rebaseline trace 从实际 presentation 构建 snapshot 并报告实体数。新 full 可先于 CSNP，使用固定 64 片、64 字节 fragment 的有界暂存和去重，CSNP 后由真实 handler 回放并走原 staging/ACK 路径。
+- **实际结果**：最终 `welcomes=1 session=1 applied=42 rebased=1 acks=42 need_full=0 errors=0 entities=2`，直接 World 同样为 2。中间事件为 accepted=2、presented=1、snapshot=`13322223142202903411`、entities=2；随后 level 2 tick 500 的新 target 才提交。同一认证会话没有重连。
+- **测试时序修正**：固定 target=3 会在 reload 前提前完成，且不允许合法的额外 delta。测试改为先 `run(2)` 验证 full/delta，再 `run(0)` 持续接收至服务端结束；要求至少三次应用、ACK 等于实际应用数，并用第一条 level 2 记录核对顺序，没有过滤消息或删除断言。
+- **关闭与回归**：重复运行发现关闭时 clock 回复或 raw read 可能返回 I/O 错误。现在传播 poller HUP/ERROR，并只在终态/raw EOF 证据下映射 CLOSED，其他 I/O 仍 FAILED；`run(0)` 在已有合法应用后接受正常结束。最终 focused **4/4 PASS**，同一换代/关闭场景另连续 **10/10 PASS**。
+- **变异**：错误重复 open 会使最终 level 停留 1 并 RED；清空 presentation 会使中间实体证据不符并 RED，均恢复后通过。未把低代际 CSNP 的直接网络注入写成已覆盖。CLI、完整客户端、远端 CI、实体平台和全模块 parity 仍未完成。

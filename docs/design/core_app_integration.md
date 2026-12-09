@@ -2,6 +2,14 @@
 
 日期：2026-11-06
 
+## 生产远端客户端 Task 4：同连接换代（2026-12-10）
+
+`core_app_remote` 分离 accepted level 与 presentation level。更高 CSNP 调用真实 `break_world_session_rebaseline()`，现有内部连接 key 保持 open，不重复 open；只清接收基线/history/completion。可见 World、stats 的 snapshot id/tick 在新 full 验证前不前进。换代 trace 会从实际 presentation 构建 snapshot，包含 accepted、presented、snapshot 和实体数，而不是只回报预期状态。
+
+生产发送允许新 full 先于对应 CSNP。组件用固定 64 片、每片 64 字节 fragment 的预算暂存同一未知 epoch/delta 的分片，按到达顺序去重保存；更高 CSNP 到达并 rebaseline 后，经同一真实 BRFG handler 回放并走原 drain/验证/ACK 路径。不同 delta/epoch 混入、重复片内容改变、错误 epoch 或回放失败均 fail-closed，不改变已呈现 World。
+
+`run(0)` 持续到对端结束；只有 poller HUP/ERROR 或 raw EOF 证据才把 I/O 结果归为 CLOSED，至少已应用一个 World 包的正常结束才映射 OK。无证据的 TLS/socket 错误仍 FAILED。连续运行和真实换级记录见 `Implementation_Status.md`，CLI 仍未接入。
+
 ## 生产远端客户端 Task 3：World 重建（2026-12-10）
 
 `core_app_remote` 在首个合法 CSNP 后创建基本组件 1..6 的 schema registry、空 presentation World 和单连接 World Session。Session 与服务端一致从 initial level 0 开始，open 内部 key 后对首个 CSNP level 执行 rebaseline，因此控制使用带 level 的 BRWC v2；这次初始化不计入后续 level_rebaselines。

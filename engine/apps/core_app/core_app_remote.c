@@ -32,6 +32,15 @@ struct CoreAppRemoteClient {
     World *presentation_world;
     BreakWorldSession *world_session;
     u64 accepted_level;
+    u64 pending_world_epoch;
+    u64 pending_world_delta;
+    u32 pending_world_fragments;
+    u32 pending_world_present;
+    usize pending_world_sizes[64];
+    u8 pending_world_order[64];
+    u8 pending_world_data[64][BREAK_REPLICATION_WIRE_HEADER_SIZE + 64u];
+    bool pending_world_seen[64];
+    bool pending_world_valid;
     BreakNetEnvelopeContext decode_context;
     u32 next_sequence;
     u8 server_nonce[16];
@@ -126,11 +135,13 @@ bool core_app_remote_parse_endpoint(const char *text, char *host,
 }
 
 static BreakRuntimeError remote_wait_for(SnowSocket *socket, SnowPoller *poller,
-                                         bool write, int timeout_ms) {
+                                         bool write, int timeout_ms,
+                                         bool *out_terminal) {
     SnowPollEvent events[4];
     uint32_t wanted = write ? kSnowPollWrite : kSnowPollRead;
     u64 deadline = timeout_ms < 0 ? UINT64_MAX : remote_deadline((u32)timeout_ms);
     bool first = true;
+    if (out_terminal) *out_terminal = false;
     if (!socket || !poller ||
         SnowPollerMod(poller, SnowSocketGetFd(socket), wanted, 0u) != SNOW_OK) {
         return BREAK_RUNTIME_INVALID;
@@ -144,14 +155,15 @@ static BreakRuntimeError remote_wait_for(SnowSocket *socket, SnowPoller *poller,
             return BREAK_RUNTIME_FAILED;
         }
         for (usize i = 0u; i < count; ++i) {
+            bool terminal;
             if (events[i].fd != SnowSocketGetFd(socket)) continue;
+            terminal = SnowPollEventIsError(&events[i]) || SnowPollEventIsHup(&events[i]);
+            if (terminal && out_terminal) *out_terminal = true;
             if ((write && SnowPollEventIsWritable(&events[i])) ||
                 (!write && SnowPollEventIsReadable(&events[i]))) {
                 return BREAK_RUNTIME_OK;
             }
-            if (SnowPollEventIsError(&events[i]) || SnowPollEventIsHup(&events[i])) {
-                return BREAK_RUNTIME_CLOSED;
-            }
+            if (terminal) return BREAK_RUNTIME_CLOSED;
         }
         if (timeout_ms >= 0 && remote_remaining_ms(deadline) == 0) {
             return BREAK_RUNTIME_TIMEOUT;
@@ -175,7 +187,7 @@ static BreakRuntimeError remote_try_address(CoreAppRemoteClient *client,
             SnowPollerAdd(poller, SnowSocketGetFd(socket), kSnowPollWrite, 0u) != SNOW_OK) {
             goto done;
         }
-        result = remote_wait_for(socket, poller, true, remote_remaining_ms(deadline));
+        result = remote_wait_for(socket, poller, true, remote_remaining_ms(deadline), NULL);
         if (result != BREAK_RUNTIME_OK) goto done;
         status = SnowSocketConnectCheck(socket);
     }
@@ -255,9 +267,24 @@ static BreakRuntimeError remote_flush(CoreAppRemoteClient *client,
             offset += sent;
             continue;
         }
-        if (status != SNOW_ERR_AGAIN) goto done;
+        if (status != SNOW_ERR_AGAIN) {
+            bool terminal = false;
+            BreakRuntimeError probe = remote_wait_for(client->socket, client->poller,
+                                                      false, 0, &terminal);
+            if (status == SNOW_ERR_IO && (terminal || probe == BREAK_RUNTIME_CLOSED)) {
+                result = BREAK_RUNTIME_CLOSED;
+            } else if (status == SNOW_ERR_IO && probe == BREAK_RUNTIME_OK) {
+                u8 byte;
+                usize probe_size = 0u;
+                if (SnowSocketRecv(client->socket, &byte, 1u, 0, &probe_size) == SNOW_OK &&
+                    probe_size == 0u) {
+                    result = BREAK_RUNTIME_CLOSED;
+                }
+            }
+            goto done;
+        }
         result = remote_wait_for(client->socket, client->poller, true,
-                                 remote_remaining_ms(deadline));
+                                 remote_remaining_ms(deadline), NULL);
         if (result != BREAK_RUNTIME_OK) goto done;
     }
     SnowNetworkBufferClear(out);
@@ -298,22 +325,38 @@ static BreakRuntimeError remote_read_packet(CoreAppRemoteClient *client,
                                             u64 deadline, bool handshake) {
     u8 bytes[4096];
     usize received = 0u;
+    bool terminal = false;
     SnowStatus status;
     BreakRuntimeError result = remote_wait_for(client->socket, client->poller, false,
-                                               remote_remaining_ms(deadline));
+                                               remote_remaining_ms(deadline), &terminal);
     if (result != BREAK_RUNTIME_OK) return result;
     status = SnowSocketRecv(client->socket, bytes, sizeof(bytes), 0, &received);
     if (status == SNOW_ERR_AGAIN) return BREAK_RUNTIME_OK;
-    if (status != SNOW_OK) return BREAK_RUNTIME_FAILED;
+    if (status != SNOW_OK) {
+        return status == SNOW_ERR_IO && terminal ? BREAK_RUNTIME_CLOSED
+                                                 : BREAK_RUNTIME_FAILED;
+    }
     if (received == 0u) return BREAK_RUNTIME_CLOSED;
     if (handshake) {
         return SnowSslDoHandshake(client->tls, client->tls_out, bytes, received) == 0
                    ? BREAK_RUNTIME_OK
                    : BREAK_RUNTIME_FAILED;
     }
-    return SnowSslRead(client->tls, bytes, received, client->plain) == 0
-               ? BREAK_RUNTIME_OK
-               : BREAK_RUNTIME_FAILED;
+    {
+        int tls_result = SnowSslRead(client->tls, bytes, received, client->plain);
+        if (tls_result != 0) {
+            if (SnowNetworkBufferLength(client->plain) == 0u && terminal) {
+                return BREAK_RUNTIME_CLOSED;
+            }
+            if (SnowNetworkBufferLength(client->plain) == 0u) {
+                received = 0u;
+                status = SnowSocketRecv(client->socket, bytes, sizeof(bytes), 0, &received);
+                if (status == SNOW_OK && received == 0u) return BREAK_RUNTIME_CLOSED;
+            }
+            return BREAK_RUNTIME_FAILED;
+        }
+        return BREAK_RUNTIME_OK;
+    }
 }
 
 static BreakRuntimeError remote_pop_frame(CoreAppRemoteClient *client,
@@ -592,27 +635,52 @@ committed:
     return remote_send_world_controls(client);
 }
 
+static BreakRuntimeError remote_world_replay_pending(CoreAppRemoteClient *client);
+
 static BreakRuntimeError remote_core_snapshot(CoreAppRemoteClient *client,
                                               const CoreAppSnapshot *snapshot) {
     if (!client->world_session) {
         BreakRuntimeError result = remote_world_initialize(client, snapshot->level_generation);
         if (result != BREAK_RUNTIME_OK) return result;
+    } else if (snapshot->level_generation < client->accepted_level) {
+        client->stats.protocol_errors++;
+        return BREAK_RUNTIME_STALE;
+    } else if (snapshot->level_generation > client->accepted_level) {
+        if (!break_world_session_rebaseline(client->world_session,
+                                            snapshot->level_generation)) {
+            return BREAK_RUNTIME_FAILED;
+        }
+        client->accepted_level = snapshot->level_generation;
+        client->stats.level_rebaselines++;
+        if (client->trace) {
+            BreakWorldSnapshot *visible = break_world_snapshot_build(
+                client->presentation_world, client->world_schemas,
+                client->stats.snapshot_tick);
+            int written;
+            if (!visible) return BREAK_RUNTIME_OOM;
+            written = break_trace_core_app_fprintf(
+                client->trace,
+                "COREAPPTRACE version=1 event=network_client_rebaseline accepted=%llu"
+                " presented=%llu snapshot=%llu entities=%lu\n",
+                (unsigned long long)client->accepted_level,
+                (unsigned long long)client->stats.level_generation,
+                (unsigned long long)break_world_snapshot_id(visible),
+                (unsigned long)break_world_snapshot_entity_count(visible));
+            break_world_snapshot_release(visible);
+            if (written < 0) return BREAK_RUNTIME_FAILED;
+        }
+        if (client->pending_world_valid) {
+            BreakRuntimeError result = remote_world_replay_pending(client);
+            if (result != BREAK_RUNTIME_OK) return result;
+        }
     }
     client->stats.core_snapshots++;
     return BREAK_RUNTIME_OK;
 }
 
-static BreakRuntimeError remote_world_envelope(CoreAppRemoteClient *client,
-                                               const BreakNetEnvelope *envelope) {
+static BreakRuntimeError remote_world_accept(CoreAppRemoteClient *client,
+                                             const BreakNetEnvelope *envelope) {
     BreakNetOwnedMessage message;
-    if (!client->world_session) {
-        client->stats.protocol_errors++;
-        return BREAK_RUNTIME_INVALID;
-    }
-    if (envelope->protocol_version != BREAK_REPLICATION_WIRE_VERSION) {
-        client->stats.protocol_errors++;
-        return BREAK_RUNTIME_INVALID;
-    }
     memset(&message, 0, sizeof(message));
     message.message_id = envelope->message_id;
     message.protocol_version = envelope->protocol_version;
@@ -625,6 +693,101 @@ static BreakRuntimeError remote_world_envelope(CoreAppRemoteClient *client,
         return BREAK_RUNTIME_REJECTED;
     }
     return remote_drain_world(client);
+}
+
+static BreakRuntimeError remote_world_defer(CoreAppRemoteClient *client,
+                                            const BreakNetEnvelope *envelope,
+                                            const BreakReplicationFragment *fragment) {
+    usize index = fragment->fragment_index;
+    usize wire_bytes = BREAK_REPLICATION_WIRE_HEADER_SIZE + 64u;
+    if (fragment->fragment_count == 0u || fragment->fragment_count > 64u ||
+        index >= fragment->fragment_count || envelope->payload_size > wire_bytes) {
+        client->stats.protocol_errors++;
+        return BREAK_RUNTIME_INVALID;
+    }
+    if (!client->pending_world_valid) {
+        client->pending_world_epoch = fragment->base_id;
+        client->pending_world_delta = fragment->delta_id;
+        client->pending_world_fragments = fragment->fragment_count;
+        client->pending_world_present = 0u;
+        memset(client->pending_world_seen, 0, sizeof(client->pending_world_seen));
+        client->pending_world_valid = true;
+    } else if (client->pending_world_epoch != fragment->base_id ||
+               client->pending_world_delta != fragment->delta_id ||
+               client->pending_world_fragments != fragment->fragment_count) {
+        client->stats.protocol_errors++;
+        return BREAK_RUNTIME_REJECTED;
+    }
+    if (client->pending_world_seen[index]) {
+        if (client->pending_world_sizes[index] != envelope->payload_size ||
+            memcmp(client->pending_world_data[index], envelope->payload,
+                   envelope->payload_size) != 0) {
+            client->stats.protocol_errors++;
+            return BREAK_RUNTIME_REJECTED;
+        }
+        return BREAK_RUNTIME_OK;
+    }
+    if (client->pending_world_present >= fragment->fragment_count) {
+        client->stats.protocol_errors++;
+        return BREAK_RUNTIME_REJECTED;
+    }
+    memcpy(client->pending_world_data[index], envelope->payload, envelope->payload_size);
+    client->pending_world_sizes[index] = envelope->payload_size;
+    client->pending_world_order[client->pending_world_present] = (u8)index;
+    client->pending_world_seen[index] = true;
+    client->pending_world_present++;
+    return BREAK_RUNTIME_OK;
+}
+
+static BreakRuntimeError remote_world_replay_pending(CoreAppRemoteClient *client) {
+    u64 expected = break_world_session_stream_epoch(
+        1u, break_schema_hash(client->world_schemas),
+        break_world_session_level_generation(client->world_session));
+    if (!client->pending_world_valid) return BREAK_RUNTIME_OK;
+    if (client->pending_world_epoch != expected) {
+        client->stats.protocol_errors++;
+        return BREAK_RUNTIME_STALE;
+    }
+    for (u32 i = 0u; i < client->pending_world_present; ++i) {
+        u32 index = client->pending_world_order[i];
+        BreakNetOwnedMessage replay;
+        memset(&replay, 0, sizeof(replay));
+        replay.message_id = BREAK_NET_MESSAGE_ID_WORLD_DELTA;
+        replay.protocol_version = BREAK_REPLICATION_WIRE_VERSION;
+        replay.sequence = i + 1u;
+        replay.data = client->pending_world_data[index];
+        replay.size = client->pending_world_sizes[index];
+        if (!break_replication_session_handle_message(
+                1u, &replay, break_world_session_bridge(client->world_session))) {
+            client->stats.protocol_errors++;
+            return BREAK_RUNTIME_REJECTED;
+        }
+    }
+    client->pending_world_valid = false;
+    return remote_drain_world(client);
+}
+
+static BreakRuntimeError remote_world_envelope(CoreAppRemoteClient *client,
+                                               const BreakNetEnvelope *envelope) {
+    BreakReplicationFragment fragment;
+    u64 current_epoch;
+    if (!client->world_session) {
+        client->stats.protocol_errors++;
+        return BREAK_RUNTIME_INVALID;
+    }
+    if (envelope->protocol_version != BREAK_REPLICATION_WIRE_VERSION ||
+        break_replication_wire_decode(envelope->payload, envelope->payload_size,
+                                      &fragment) != BREAK_REPLICATION_FRAGMENT_OK) {
+        client->stats.protocol_errors++;
+        return BREAK_RUNTIME_INVALID;
+    }
+    current_epoch = break_world_session_stream_epoch(
+        1u, break_schema_hash(client->world_schemas),
+        break_world_session_level_generation(client->world_session));
+    if (fragment.base_id != current_epoch) {
+        return remote_world_defer(client, envelope, &fragment);
+    }
+    return remote_world_accept(client, envelope);
 }
 
 static BreakRuntimeError remote_dispatch(CoreAppRemoteClient *client,

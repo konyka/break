@@ -340,13 +340,13 @@ git commit -m "core_app: rebuild authoritative World snapshots remotely"
 - Consumes: Task 3 的 Session、CSNP、presentation/staging 与控制路径。
 - Produces: `accepted_level`/`presented_level` 分离的换代状态机，不增加 wire 消息。
 
-- [ ] **Step 1: 写 level 1 full/delta→level 2 full 的真实 RED**
+- [x] **Step 1: 写 level 1 full/delta→level 2 full 的真实 RED**
 
-driver 增加 `reload` 模式，target=3，报告必须实际包含 `level_rebaselines=1`、最终 `level_generation=2`、applied=3、errors=0，并输出每次应用的 level/id/tick。测试脚本改用现有 `tests/data/core_app_combat_reload.scenario` 的内容（level 1→500 tick 时 level→620 quit）作为新 `core_app_remote_reload.scenario`，不带 combat；level 1 的应用轨迹必须在新 level full 前至少有一次成功 full 和一次同级 delta。若输入时序只产生两个包，调整新 scenario 的 reload tick，而不是删除 delta 断言。
+driver 增加 `reload` 模式：先 `run(2)` 验证 level 1 full/delta，再 `run(0)` 持续接收到服务端正常结束，避免固定包数在 reload 前提前结束。报告必须实际包含 `level_rebaselines=1`、最终 `level_generation=2`、至少三次应用、ACK 等于实际应用数和 errors=0，并输出每次应用的 level/id/tick。测试使用新 `core_app_remote_reload.scenario`（level 1→500 tick 时 level→620 quit），不带 combat；level 1 的应用轨迹必须在新 level full 前至少有一次成功 full 和一次同级 delta。若输入时序只产生两个包，调整新 scenario 的 reload tick，而不是删除 delta 断言。
 
 在 driver 中为已接收的 World 计算独立快照：每次成功后用 `break_world_snapshot_build((World *)core_app_remote_world(client), ...)` 比较 stats id/tick 与实体数。为观察换代中间态，在 `run` 期间由组件 trace 写出 `event=network_client_rebaseline accepted=... presented=...`；该事件只能在 CSNP 已接受更高代时产生。CMake 必须看到 accepted=2/presented=1 的行出现在第一条 level=2 应用之前，且旧 level 的后续 CSNP/BRWD 被现有 Session 拒绝。
 
-- [ ] **Step 2: 运行换代 RED**
+- [x] **Step 2: 运行换代 RED**
 
 ```bash
 cmake --build build-baseline --parallel 3 --target test_core_app_remote_driver
@@ -356,7 +356,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error \
 
 Expected: 仍报 level 1/rebaselines=0，或把新代际 pending 错当成已应用；不能通过重连规避。
 
-- [ ] **Step 3: 实现 accepted/presented 分离与最小换代**
+- [x] **Step 3: 实现 accepted/presented 分离与最小换代**
 
 CSNP 严格 decode 后：
 
@@ -381,7 +381,7 @@ if (snapshot.level_generation > client->accepted_level) {
 
 同级 delta 仍依 Task 3 baseline；换代后 delta 没有新 baseline，必须由库发 NEED_FULL 并等待 full。低代际输入不修改 accepted、presentation 或 stats snapshot 字段。
 
-- [ ] **Step 4: GREEN 与换代变异**
+- [x] **Step 4: GREEN 与换代变异**
 
 ```bash
 cmake --build build-baseline --parallel 3 --target core_app test_core_app_remote_driver
@@ -391,7 +391,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 4/4 PASS，真实同一 session id 贯穿 level 1/2。rebaseline 后再 open、rebaseline 时清空 presentation、接受低代际 CSNP 三个变异均必须 RED 后恢复。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add engine/apps/core_app/core_app_remote.c \

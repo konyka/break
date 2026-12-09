@@ -225,7 +225,7 @@ static bool parse_target(const char *text, u64 *out) {
 }
 
 static int run_world(const char *port_path, const char *report_path,
-                     const char *ca_file, u64 target) {
+                     const char *ca_file, u64 target, bool reload) {
     FILE *report = fopen(report_path, "wb");
     if (!report) return 2;
     u16 port = 0u;
@@ -243,18 +243,26 @@ static int run_world(const char *port_path, const char *report_path,
     }
     CoreAppRemoteClient *client = core_app_remote_create(&config);
     BreakRuntimeError result = client ? core_app_remote_connect(client) : BREAK_RUNTIME_OOM;
-    if (result == BREAK_RUNTIME_OK) result = core_app_remote_run(client, target, report);
     CoreAppRemoteStats stats;
     memset(&stats, 0, sizeof(stats));
+    if (result == BREAK_RUNTIME_OK && reload) {
+        result = core_app_remote_run(client, 2u, report);
+        if (result == BREAK_RUNTIME_OK) result = core_app_remote_run(client, 0u, report);
+    } else if (result == BREAK_RUNTIME_OK) {
+        result = core_app_remote_run(client, target, report);
+    }
     core_app_remote_stats(client, &stats);
     const World *world = core_app_remote_world(client);
     usize world_entities = world ? break_world_entity_count(world) : 0u;
     bool ok = result == BREAK_RUNTIME_OK && stats.welcomes == 1u &&
               stats.session_id != 0u && stats.core_snapshots >= 1u &&
-              stats.applied_packets == target && stats.acks_sent == target &&
+              stats.applied_packets >= target &&
+              stats.acks_sent == stats.applied_packets &&
               stats.protocol_errors == 0u && stats.level_generation != 0u &&
               stats.snapshot_id != 0u && stats.snapshot_tick != 0u &&
-              stats.entity_count != 0u && world && world_entities == stats.entity_count;
+              stats.entity_count != 0u && world && world_entities == stats.entity_count &&
+              (!reload || (target == 3u && stats.level_rebaselines == 1u &&
+                           stats.level_generation == 2u));
     fprintf(report,
             "remote_world result=%d welcomes=%llu session=%llu snapshots=%llu"
             " applied=%llu rebased=%llu acks=%llu need_full=%llu errors=%llu"
@@ -282,15 +290,16 @@ int main(int argc, char **argv) {
     if (argc == 6 && strcmp(argv[3], "auth") == 0 && strcmp(argv[4], "--ca") == 0) {
         return run_auth(argv[1], argv[2], argv[5]);
     }
-    if (argc == 8 && strcmp(argv[3], "world") == 0 && strcmp(argv[4], "--ca") == 0 &&
-        strcmp(argv[6], "--target") == 0) {
+    if (argc == 8 && (strcmp(argv[3], "world") == 0 || strcmp(argv[3], "reload") == 0) &&
+        strcmp(argv[4], "--ca") == 0 && strcmp(argv[6], "--target") == 0) {
         u64 target = 0u;
         if (!parse_target(argv[7], &target)) return 2;
-        return run_world(argv[1], argv[2], argv[5], target);
+        return run_world(argv[1], argv[2], argv[5], target,
+                         strcmp(argv[3], "reload") == 0);
     }
     fprintf(stderr,
             "usage: test_core_app_remote_driver --self-test REPORT\n"
             "       test_core_app_remote_driver PORT_FILE REPORT auth --ca PATH\n"
-            "       test_core_app_remote_driver PORT_FILE REPORT world --ca PATH --target N\n");
+            "       test_core_app_remote_driver PORT_FILE REPORT world|reload --ca PATH --target N\n");
     return 2;
 }
