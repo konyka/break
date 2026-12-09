@@ -16148,3 +16148,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **TDD**：先新增独立 little-endian golden，覆盖首代 ACK、换代 ACK、NEED_FULL、错误 kind/delta/level、NULL、短缓冲和失败不修改 sentinel；生产接口缺失时测试实际编译 RED。实现后 World Session **17/17**，`test_world_session`、loopback、recovery **3/3 CTest PASS**。
 - **变异**：首代错用 v2、ACK 漏写 v2 level、校验前清输出三项分别使新增用例 RED，逐项恢复后 focused 再次 3/3。生产差异只有共享编码提取和测试，尚无远端客户端连接、World 应用或 CLI 新行为。
 - **边界**：本项不包含 `core_app_remote` 实现、完整生产客户端、远端 CI 或 CryENGINE 全模块 parity。规格与计划分别见 `docs/superpowers/specs/2026-12-10-core-app-remote-world-client-design.md` 和 `docs/superpowers/plans/2026-12-10-core-app-remote-world-client.md`。
+
+## 生产远端 World 客户端 Task 2：Snowflake TLS/AUTH（2026-12-10）
+
+- **实现**：新增正式 `core_app_remote.{h,c}` 和测试 driver/CMake 回路。配置复制并校验 host、port、CA、可选 cert/key、key id、非零 PSK 与 I/O 时限；endpoint 覆盖 DNS、IPv4、bracket IPv6 及失败原子性。组件使用 Snowflake 非阻塞 socket、poller、TLS buffer、严格 envelope、随机 AUTH-v2 nonce 和唯一 welcome；无网络构建不生成该库，也不新增离线 Snowflake 链接。
+- **TDD 与真实认证**：缺 `core_app_remote.h` 先编译 RED；配置/endpoint 自测先通过后，真实正常认证以 FAILED 桩 RED。实现后 self-test `failures=0`，真实正常连接得到 `welcomes=1 session=1 protocol_errors=0`；独立错误 CA 与“服务端正 PSK、客户端错 PSK”均无非零 welcome/应用状态。
+- **io_uring 根因**：首次实现 TLS 超时。阶段日志、直接 socket 探测、工作 loopback 和 GDB 对照确认 ClientHello 已发送，但 io_uring 的兴趣切换会产生内部 cancellation CQE，一次公开事件为 0 的批次被错误当成 TIMEOUT。修复为按原 deadline 继续等待，未增大超时、未改 Snowflake、未保留阻塞实验或临时诊断；同一认证用例随后 GREEN。
+- **回归与变异**：remote auth、既有 loopback、target 合同 **3/3 CTest PASS**，no-tests `core_app` 构建通过。单独关闭 `verify_peer` 仍被 Snowflake 的非空 CA 自动启用验证覆盖，未冒充有效变异；移除 CA 注入后错误 CA 确实得到 welcome 并使测试 RED，恢复 CA+verify 后重跑通过。
+- **边界**：当前只完成配置、连接、认证和 step 的 CSNP/clock 基础分发；World 重建、ACK/NEED_FULL、同连接换代和 `core_app --connect` 尚未交付。测试仍是本机 Linux loopback，远端 CI、实体平台、跨机和全模块 parity 不变。

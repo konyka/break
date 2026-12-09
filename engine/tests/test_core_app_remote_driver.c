@@ -1,0 +1,216 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include "core_app_remote.h"
+#include "core_app_network.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+
+static u64 driver_now_ms(void) {
+    struct timespec now;
+    (void)clock_gettime(CLOCK_MONOTONIC, &now);
+    return (u64)now.tv_sec * 1000u + (u64)now.tv_nsec / 1000000u;
+}
+
+static int report_check(FILE *report, bool condition, const char *name) {
+    fprintf(report, "check %s %s\n", name, condition ? "pass" : "FAIL");
+    return condition ? 0 : 1;
+}
+
+static CoreAppRemoteConfig valid_config(const char *host, u16 port, const char *ca_file) {
+    CoreAppRemoteConfig config;
+    memset(&config, 0, sizeof(config));
+    config.host = host;
+    config.port = port;
+    config.ca_file = ca_file;
+    config.io_timeout_ms = 3000u;
+    memcpy(config.key_id, "coreapp1", 8u);
+    config.psk[0] = 1u;
+    return config;
+}
+
+static int self_test(const char *report_path) {
+    FILE *report = fopen(report_path, "wb");
+    if (!report) return 2;
+    int failures = 0;
+    CoreAppRemoteConfig valid = valid_config("localhost", 1u, "ca.pem");
+    CoreAppRemoteConfig config;
+    CoreAppRemoteClient *client = NULL;
+    CoreAppRemoteStats stats;
+    char host[32];
+    u16 port;
+
+    failures += report_check(report, core_app_remote_create(NULL) == NULL,
+                             "create_null_config");
+    config = valid;
+    config.host = NULL;
+    failures += report_check(report, core_app_remote_create(&config) == NULL,
+                             "create_null_host");
+    config.host = "";
+    failures += report_check(report, core_app_remote_create(&config) == NULL,
+                             "create_empty_host");
+    config = valid;
+    config.port = 0u;
+    failures += report_check(report, core_app_remote_create(&config) == NULL,
+                             "create_zero_port");
+    config = valid;
+    config.ca_file = NULL;
+    failures += report_check(report, core_app_remote_create(&config) == NULL,
+                             "create_null_ca");
+    config.ca_file = "";
+    failures += report_check(report, core_app_remote_create(&config) == NULL,
+                             "create_empty_ca");
+    config = valid;
+    config.io_timeout_ms = 0u;
+    failures += report_check(report, core_app_remote_create(&config) == NULL,
+                             "create_zero_timeout");
+    config = valid;
+    config.cert_file = "client.pem";
+    failures += report_check(report, core_app_remote_create(&config) == NULL,
+                             "create_cert_without_key");
+    config = valid;
+    config.key_file = "client.key";
+    failures += report_check(report, core_app_remote_create(&config) == NULL,
+                             "create_key_without_cert");
+    config = valid;
+    memset(config.psk, 0, sizeof(config.psk));
+    failures += report_check(report, core_app_remote_create(&config) == NULL,
+                             "create_zero_psk");
+
+    client = core_app_remote_create(&valid);
+    failures += report_check(report, client != NULL, "create_valid_without_io");
+    memset(&stats, 0xa5, sizeof(stats));
+    core_app_remote_stats(client, &stats);
+    for (usize i = 0u; i < sizeof(stats); ++i) {
+        if (((const u8 *)&stats)[i] != 0u) {
+            failures++;
+            fprintf(report, "check initial_stats_zero FAIL\n");
+            break;
+        }
+    }
+    failures += report_check(report, core_app_remote_world(client) == NULL,
+                             "initial_world_absent");
+    failures += report_check(report, core_app_remote_connect(NULL) == BREAK_RUNTIME_INVALID,
+                             "connect_null");
+    failures += report_check(report, core_app_remote_step(NULL) == BREAK_RUNTIME_INVALID,
+                             "step_null");
+    core_app_remote_stats(client, NULL);
+    core_app_remote_destroy(client);
+    core_app_remote_destroy(NULL);
+
+    static const struct {
+        const char *text;
+        const char *host;
+        u16 port;
+    } valid_endpoints[] = {
+        {"localhost:1", "localhost", 1u},
+        {"127.0.0.1:65535", "127.0.0.1", 65535u},
+        {"[::1]:443", "::1", 443u},
+        {"[2001:db8::1]:65534", "2001:db8::1", 65534u},
+    };
+    for (usize i = 0u; i < sizeof(valid_endpoints) / sizeof(valid_endpoints[0]); ++i) {
+        memset(host, 0xa5, sizeof(host));
+        port = 0u;
+        bool ok = core_app_remote_parse_endpoint(valid_endpoints[i].text, host,
+                                                 sizeof(host), &port);
+        failures += report_check(report,
+                                 ok && strcmp(host, valid_endpoints[i].host) == 0 &&
+                                     port == valid_endpoints[i].port,
+                                 "endpoint_valid");
+    }
+    static const char *invalid_endpoints[] = {
+        "", "localhost", ":1", "localhost:", "localhost:0", "localhost:65536",
+        "localhost:x", "localhost:1x", "localhost:-1", "localhost: 1", "[::1:443",
+        "[::1]443", "[::1]:1:2", "::1:443", "[]:1", "[::1]:0", NULL,
+    };
+    for (usize i = 0u; i < sizeof(invalid_endpoints) / sizeof(invalid_endpoints[0]); ++i) {
+        memset(host, 0xa5, sizeof(host));
+        port = 77u;
+        bool ok = core_app_remote_parse_endpoint(invalid_endpoints[i], host,
+                                                 sizeof(host), &port);
+        failures += report_check(report, !ok && port == 77u &&
+                                     (u8)host[0] == 0xa5u,
+                                 "endpoint_invalid_atomic");
+    }
+    memset(host, 0xa5, sizeof(host));
+    port = 77u;
+    failures += report_check(report,
+                             !core_app_remote_parse_endpoint("localhost:1", host, 5u, &port) &&
+                                 port == 77u && (u8)host[0] == 0xa5u,
+                             "endpoint_short_output_atomic");
+    failures += report_check(report,
+                             !core_app_remote_parse_endpoint("localhost:1", NULL, 0u, &port) &&
+                                 port == 77u,
+                             "endpoint_null_host_atomic");
+    fprintf(report, "self_test failures=%d\n", failures);
+    fclose(report);
+    return failures == 0 ? 0 : 1;
+}
+
+static bool wait_port(const char *path, u16 *out_port) {
+    u64 deadline = driver_now_ms() + 30000u;
+    while (driver_now_ms() < deadline) {
+        FILE *file = fopen(path, "rb");
+        if (file) {
+            unsigned value = 0u;
+            int read = fscanf(file, "%u", &value);
+            fclose(file);
+            if (read == 1 && value > 0u && value <= 65535u) {
+                *out_port = (u16)value;
+                return true;
+            }
+        }
+        struct timespec pause = {0, 20000000L};
+        (void)nanosleep(&pause, NULL);
+    }
+    return false;
+}
+
+static int run_auth(const char *port_path, const char *report_path, const char *ca_file) {
+    FILE *report = fopen(report_path, "wb");
+    if (!report) return 2;
+    u16 port = 0u;
+    if (!wait_port(port_path, &port)) {
+        fprintf(report, "remote_auth error=port_timeout\n");
+        fclose(report);
+        return 1;
+    }
+    CoreAppRemoteConfig config = valid_config("127.0.0.1", port, ca_file);
+    if (!core_app_net_take_secret_env("CORE_APP_TEST_PSK", config.psk,
+                                      sizeof(config.psk))) {
+        fprintf(report, "remote_auth error=missing_psk\n");
+        fclose(report);
+        return 2;
+    }
+    CoreAppRemoteClient *client = core_app_remote_create(&config);
+    BreakRuntimeError result = client ? core_app_remote_connect(client) : BREAK_RUNTIME_OOM;
+    CoreAppRemoteStats stats;
+    memset(&stats, 0, sizeof(stats));
+    core_app_remote_stats(client, &stats);
+    bool ok = result == BREAK_RUNTIME_OK && stats.welcomes == 1u &&
+              stats.session_id != 0u && stats.protocol_errors == 0u &&
+              stats.applied_packets == 0u;
+    fprintf(report,
+            "remote_auth result=%d welcomes=%llu session=%llu protocol_errors=%llu"
+            " applied_packets=%llu\n",
+            (int)result, (unsigned long long)stats.welcomes,
+            (unsigned long long)stats.session_id,
+            (unsigned long long)stats.protocol_errors,
+            (unsigned long long)stats.applied_packets);
+    fprintf(report, "client failures=%d\n", ok ? 0 : 1);
+    fclose(report);
+    core_app_remote_destroy(client);
+    return ok ? 0 : 1;
+}
+
+int main(int argc, char **argv) {
+    if (argc == 3 && strcmp(argv[1], "--self-test") == 0) return self_test(argv[2]);
+    if (argc == 6 && strcmp(argv[3], "auth") == 0 && strcmp(argv[4], "--ca") == 0) {
+        return run_auth(argv[1], argv[2], argv[5]);
+    }
+    fprintf(stderr,
+            "usage: test_core_app_remote_driver --self-test REPORT\n"
+            "       test_core_app_remote_driver PORT_FILE REPORT auth --ca PATH\n");
+    return 2;
+}

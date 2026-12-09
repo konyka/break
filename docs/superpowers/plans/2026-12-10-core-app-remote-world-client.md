@@ -174,7 +174,7 @@ void core_app_remote_stats(const CoreAppRemoteClient *client, CoreAppRemoteStats
 void core_app_remote_destroy(CoreAppRemoteClient *client);
 ```
 
-- [ ] **Step 1: 写配置自测和真实认证 RED**
+- [x] **Step 1: 写配置自测和真实认证 RED**
 
 `test_core_app_remote_driver --self-test REPORT` 不需要服务端，覆盖：NULL 配置、空 host、port=0、无 CA、io_timeout=0、cert/key 半对、全零 PSK 均创建失败；合法配置成功但 create 无连接；NULL connect/step 为 INVALID，NULL client 的 stats 清零；destroy(NULL) 安全；create 后 stats 全零且 `core_app_remote_world()==NULL`。
 
@@ -192,7 +192,7 @@ driver 从 `CORE_APP_TEST_PSK` 用 `core_app_net_take_secret_env()` 取 32 字�
 
 另跑两个全新服务端进程：错误 CA 使用测试期间由 `${OPENSSL_EXECUTABLE} req -x509 -newkey rsa:2048 -nodes -subj /CN=BreakRemoteWrongCA` 生成的独立 CA；错误 PSK 改为另一组合法 64 位十六进制。两者 driver 必须非零、welcomes/applied=0、report 不含成功结果，服务端自身正常结束。错误 CA 文件仅作测试信任根，不读取任何私有凭证。
 
-- [ ] **Step 2: 构建并取得缺目标/接口 RED**
+- [x] **Step 2: 构建并取得缺目标/接口 RED**
 
 ```bash
 cmake --build build-baseline --parallel 3 --target test_core_app_remote_driver
@@ -202,7 +202,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error \
 
 Expected: 首次缺生产头/目标；失败桩下合法认证或错误 CA 拒绝至少一项行为失败。失败桩不得硬编码 stats。
 
-- [ ] **Step 3: 实现最小可维护的连接与认证组件**
+- [x] **Step 3: 实现最小可维护的连接与认证组件**
 
 正式 `core_app_remote` 目标放在 `ENGINE_BUILD_TESTS` 外且只在网络配置生成，链接 `break_net break_ecs_replication core_app_network`。对象拥有配置副本、SnowSocket、SnowSocketAddr、SnowPoller、SnowSslCtx、SnowSsl、SnowNetworkBuffer、envelope sequence/context 和组件自有帧数组；不得使用 Snowflake 之外的 POSIX socket API。
 
@@ -217,7 +217,7 @@ Expected: 首次缺生产头/目标；失败桩下合法认证或错误 CA 拒�
 7. `step` 在已连接状态做最长 `min(io_timeout_ms,10)` 的 read 等待，无数据返回 OK；处理 clock request 时用真实接收 t1/t2。重复 welcome、畸形 CSNP、重复 sequence 和未知消息均计 protocol_errors 并失败。
 8. `destroy` 按 World（后续任务）→Session→Snow SSL/buffer→socket/poller/address 的唯一所有权释放，所有指针可零初始化重复安全处理。
 
-- [ ] **Step 4: GREEN、无网络构建与负向复核**
+- [x] **Step 4: GREEN、无网络构建与负向复核**
 
 ```bash
 cmake --build build-baseline --parallel 3 --target core_app test_core_app_remote_driver
@@ -228,7 +228,7 @@ cmake --build build-baseline/task3-no-tests --parallel 3 --target core_app
 
 Expected: 3/3 CTest PASS，no-tests 构建不含新 Snowflake 依赖。把 `verify_peer` 改 false、welcome 前接受 CSNP，各自必须被真实错误 CA 或准入用例捕获。随机 nonce 的生成点和 `BRKAUTH2 || server_nonce || client_nonce` 的 40 字节上下文另由独立代码评审逐字段核对，不用概率性“两次随机不同”作为测试。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add engine/apps/core_app/core_app_remote.h engine/apps/core_app/core_app_remote.c \

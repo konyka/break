@@ -2,6 +2,14 @@
 
 日期：2026-11-06
 
+## 生产远端客户端 Task 2：配置与认证（2026-12-10）
+
+新增正式 `core_app_remote` 静态库，仅在 `CORE_APP_ENABLE_NETWORK && BREAK_ENABLE_SNOWFLAKE` 时生成。它直接使用固定 Snowflake 的 SnowSocket、SnowPoller、SnowNetworkBuffer 与 SnowSsl，支持 DNS、IPv4 和 `[IPv6]:port` 的 endpoint 解析；组件复制 host/CA/cert/key、key id 与 PSK，不拥有或修改服务端状态。
+
+连接使用非阻塞 socket 和有共同 deadline 的有限 I/O；TLS 强制显式 CA 与 `verify_peer=true`，可选客户端证书必须 cert/key 成对。CHALLENGE 的解码 payload 保存 server nonce，AUTH-v2 使用随机客户端 nonce 与 `BRKAUTH2 || server_nonce || client_nonce`，只有唯一合法 SESW 后才发布 connected/stats。错误 CA、错误 PSK、重复 sequence、welcome 前应用消息均失败，不能触发本地权威模拟。
+
+TDD 自测和真实进程回路见 `test_core_app_remote_driver.c`、`test_core_app_remote.cmake`。当前只交付配置、TLS/AUTH 和 welcome 准入；`core_app_remote_world()` 尚无 World 实例，BRWD 应用、换代、CLI 和完整生产客户端仍由后续任务实现。
+
 ## 角色预测的提交 tick 与生产生命周期（2026-12-10）
 
 - level-users 的 `net_prediction_apply()` 不再执行 24 字节整数步进，而是先校验三个编码轴均在限制内，再把输入字节和 prediction tick 同步存入既有 8 项 FIFO。非法输入或满队列立即返回 false，inbox 不推进，后续批次可用同一 tick 重试；满队列增加 `queue_dropped`，`Session.apply_failed` 保持可见。普通 prediction 仍走原整数步进和 last-tick 发送路径。

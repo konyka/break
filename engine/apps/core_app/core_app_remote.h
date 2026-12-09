@@ -1,0 +1,52 @@
+#pragma once
+
+#include <core/types.h>
+#include <ecs/ecs.h>
+#include <runtime/runtime_types.h>
+
+#include <stdio.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct CoreAppRemoteClient CoreAppRemoteClient;
+
+typedef struct CoreAppRemoteConfig {
+    const char *host;
+    u16 port;
+    const char *ca_file;
+    const char *cert_file;
+    const char *key_file;
+    u8 key_id[8];
+    u8 psk[32];
+    u32 io_timeout_ms;
+} CoreAppRemoteConfig;
+
+typedef struct CoreAppRemoteStats {
+    u64 session_id;
+    u64 level_generation;
+    u64 snapshot_id;
+    u64 snapshot_tick;
+    u64 welcomes;
+    u64 core_snapshots;
+    u64 applied_packets;
+    u64 level_rebaselines;
+    u64 acks_sent;
+    u64 need_full_sent;
+    u64 protocol_errors;
+    usize entity_count;
+} CoreAppRemoteStats;
+
+bool core_app_remote_parse_endpoint(const char *text, char *host,
+                                    usize host_capacity, u16 *out_port);
+CoreAppRemoteClient *core_app_remote_create(const CoreAppRemoteConfig *config);
+BreakRuntimeError core_app_remote_connect(CoreAppRemoteClient *client);
+BreakRuntimeError core_app_remote_step(CoreAppRemoteClient *client);
+const World *core_app_remote_world(const CoreAppRemoteClient *client);
+void core_app_remote_stats(const CoreAppRemoteClient *client, CoreAppRemoteStats *out);
+void core_app_remote_destroy(CoreAppRemoteClient *client);
+
+#ifdef __cplusplus
+}
+#endif

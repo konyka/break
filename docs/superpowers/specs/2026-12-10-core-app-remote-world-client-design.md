@@ -1,7 +1,7 @@
 # Core App 生产远端 World 客户端设计
 
 日期：2026-12-10
-状态：Task 1 的共享 BRWC 编码已按 TDD 交付；Task 2–6 尚未实施。完整生产客户端、远端验收和 CryENGINE parity 均不在该中间状态中。计划为 `docs/superpowers/plans/2026-12-10-core-app-remote-world-client.md`，证据见 `Implementation_Status.md`。
+状态：Task 1 的共享 BRWC 编码与 Task 2 的生产 Snowflake TLS/AUTH 连接已按 TDD 交付；World 重建、换代、CLI 和最终交付尚未实施。完整生产客户端、远端验收和 CryENGINE parity 均不在该中间状态中。计划为 `docs/superpowers/plans/2026-12-10-core-app-remote-world-client.md`，证据见 `Implementation_Status.md`。
 
 ## 1. 目标与边界
 
