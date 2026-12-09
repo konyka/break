@@ -92,6 +92,106 @@ TEST(rewound_raycast_uses_the_target_box_from_the_view_tick) {
     scene_fixture_destroy(&fixture);
 }
 
+TEST(scene_raycast_normalizes_direction_for_current_and_rewound_hits) {
+    SceneFixture fixture;
+    ASSERT_TRUE(scene_fixture_init(&fixture));
+    BreakLagCompBox boxes[] = {box_at_z(0.0f), box_at_z(3.0f)};
+    ASSERT_TRUE(core_app_combat_scene_record(fixture.scene, 10u, boxes, 2u));
+    BreakKernelCombatHit hit;
+    ASSERT_EQ(core_app_combat_scene_raycast(fixture.scene, fixture.shooter,
+                                            vec3(0,0,-2), vec3(0,0,2), 4.5f, 10u, &hit),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(hit.target.index, fixture.target.index);
+    ASSERT_FLOAT_EQ(hit.distance, 4.5f, 0.01f);
+    ASSERT_FLOAT_EQ(hit.point.e[2], 2.5f, 0.01f);
+    ASSERT_EQ(core_app_combat_scene_raycast(fixture.scene, fixture.shooter,
+                                            vec3(0,0,-2), vec3(0,0,2), 2.4f, 10u, &hit),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(hit.target.index, 0u);
+    ASSERT_EQ(core_app_combat_scene_raycast(fixture.scene, fixture.shooter,
+                                            vec3(0,0,-2), vec3(0,0,0.5f), 4.5f, 10u, &hit),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(hit.target.index, fixture.target.index);
+    ASSERT_FLOAT_EQ(hit.distance, 4.5f, 0.01f);
+
+    fixture.physics->bodies[fixture.target_body.index].position = vec3(0,0,6);
+    fixture.physics->bvh_dirty = true;
+    boxes[1] = box_at_z(6.0f);
+    ASSERT_TRUE(core_app_combat_scene_record(fixture.scene, 11u, boxes, 2u));
+    ASSERT_EQ(core_app_combat_scene_raycast(fixture.scene, fixture.shooter,
+                                            vec3(0,0,-2), vec3(0,0,2), 4.5f, 10u, &hit),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(hit.target.index, fixture.target.index);
+    ASSERT_FLOAT_EQ(hit.distance, 4.5f, 0.01f);
+    ASSERT_FLOAT_EQ(hit.point.e[2], 2.5f, 0.01f);
+    ASSERT_EQ(core_app_combat_scene_raycast(fixture.scene, fixture.shooter,
+                                            vec3(0,0,-2), vec3(0,0,2), 4.5f, 11u, &hit),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(hit.target.index, 0u);
+    scene_fixture_destroy(&fixture);
+}
+
+TEST(scene_raycast_near_parallel_axes_match_current_and_rewound) {
+    SceneFixture fixture;
+    ASSERT_TRUE(scene_fixture_init(&fixture));
+    fixture.physics->bodies[fixture.target_body.index].position = vec3(0.5f,0,3);
+    fixture.physics->bodies[fixture.target_body.index].shape = SHAPE_BOX;
+    fixture.physics->bodies[fixture.target_body.index].half_extent = vec3(0.5f,0.5f,0.5f);
+    fixture.physics->bvh_dirty = true;
+    BreakLagCompBox boxes[] = {
+        box_at_z(0.0f), {{0.0f,-0.5f,2.5f}, {1.0f,0.5f,3.5f}}
+    };
+    ASSERT_TRUE(core_app_combat_scene_record(fixture.scene, 10u, boxes, 2u));
+    ASSERT_TRUE(core_app_combat_scene_record(fixture.scene, 11u, boxes, 2u));
+    BreakKernelCombatHit hit;
+    for (u32 tick = 10u; tick <= 11u; ++tick) {
+        ASSERT_EQ(core_app_combat_scene_raycast(fixture.scene, fixture.shooter,
+                                                vec3(-1e-30f,0,-2), vec3(1e-9f,0,1),
+                                                10.0f, tick, &hit),
+                  BREAK_KERNEL_OK);
+        ASSERT_EQ(hit.target.index, fixture.target.index);
+        ASSERT_FLOAT_EQ(hit.distance, 4.5f, 0.01f);
+        ASSERT_FLOAT_EQ(hit.point.e[2], 2.5f, 0.01f);
+    }
+    scene_fixture_destroy(&fixture);
+}
+
+TEST(scene_rewound_raycast_uses_world_occluders_from_the_view_tick) {
+    SceneFixture fixture;
+    ASSERT_TRUE(scene_fixture_init(&fixture));
+    BreakLagCompBox boxes[] = {box_at_z(0.0f), box_at_z(3.0f)};
+    ASSERT_TRUE(core_app_combat_scene_record(fixture.scene, 10u, boxes, 2u));
+    PhysicsBodyHandle wall = physics_body_create(fixture.physics, vec3(0,0,1),
+                                                  vec3(1,1,0.1f), 0.0f, true, 0u);
+    ASSERT_TRUE(physics_body_handle_is_valid(wall));
+    ASSERT_TRUE(core_app_combat_scene_record(fixture.scene, 11u, boxes, 2u));
+    BreakKernelCombatHit hit;
+    ASSERT_EQ(core_app_combat_scene_raycast(fixture.scene, fixture.shooter,
+                                            vec3(0,0,-2), vec3(0,0,1), 10.0f, 11u, &hit),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(hit.target.index, 0u);
+    ASSERT_EQ(core_app_combat_scene_raycast(fixture.scene, fixture.shooter,
+                                            vec3(0,0,-2), vec3(0,0,1), 10.0f, 10u, &hit),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(hit.target.index, fixture.target.index);
+
+    physics_body_park(fixture.physics, wall);
+    ASSERT_TRUE(core_app_combat_scene_record(fixture.scene, 12u, boxes, 2u));
+    ASSERT_EQ(core_app_combat_scene_raycast(fixture.scene, fixture.shooter,
+                                            vec3(0,0,-2), vec3(0,0,1), 10.0f, 12u, &hit),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(hit.target.index, fixture.target.index);
+    ASSERT_EQ(core_app_combat_scene_raycast(fixture.scene, fixture.shooter,
+                                            vec3(0,0,-2), vec3(0,0,1), 10.0f, 11u, &hit),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(hit.target.index, 0u);
+    ASSERT_EQ(core_app_combat_scene_raycast(fixture.scene, fixture.shooter,
+                                            vec3(0,0,-2), vec3(0,0,1), 10.0f, 10u, &hit),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(hit.target.index, fixture.target.index);
+    scene_fixture_destroy(&fixture);
+}
+
 TEST(scene_miss_and_invalid_calls_have_explicit_results) {
     SceneFixture fixture;
     ASSERT_TRUE(scene_fixture_init(&fixture));
@@ -508,6 +608,9 @@ TEST(runtime_reports_aspect_failure_without_rolling_back_damage) {
 TEST_MAIN_BEGIN()
     RUN_TEST(current_tick_raycast_uses_real_bodies_and_ignores_the_shooter);
     RUN_TEST(rewound_raycast_uses_the_target_box_from_the_view_tick);
+    RUN_TEST(scene_raycast_normalizes_direction_for_current_and_rewound_hits);
+    RUN_TEST(scene_raycast_near_parallel_axes_match_current_and_rewound);
+    RUN_TEST(scene_rewound_raycast_uses_world_occluders_from_the_view_tick);
     RUN_TEST(scene_miss_and_invalid_calls_have_explicit_results);
     RUN_TEST(scene_binding_and_record_reject_ambiguous_or_invalid_state);
 #ifdef BREAK_ENABLE_SNOWFLAKE

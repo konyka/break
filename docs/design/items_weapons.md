@@ -4,7 +4,7 @@
 
 `break_kernel` 现已提供固定物品表、事务式背包和每 Actor 武器状态机。物品与武器 id 都是 1..64；表内嵌在 `BreakKernel`，运行中的物品和武器操作不动态分配内存。
 
-`break_kernel_weapon_fire()` 仍只生成开火意图；`break_kernel_combat_fire()` 现已在意图被接受后调用窄命中提供者，并在命中时执行权威生命/死亡事务。即时命中的库、通用 Snowflake Session 和 `core_app` 可选生产接线已经存在；独立客户端的完整进程回路、projectile 弹道和完整生产客户端仍未验收。`BreakKernelFireIntent.damage` 完全来自宿主定义的武器配置，客户端报文不能提供伤害值。
+`break_kernel_weapon_fire()` 仍只生成开火意图；`break_kernel_combat_fire()` 现已在意图被接受后调用窄命中提供者，并在命中时执行权威生命/死亡事务。即时命中的库、通用 Snowflake Session 和 `core_app` 可选生产接线已经存在；生产服务端与独立测试客户端的真实进程 loopback 已验收，projectile 弹道、完整生产客户端和跨机验收仍未完成。`BreakKernelFireIntent.damage` 完全来自宿主定义的武器配置，客户端报文不能提供伤害值。
 
 ## 公开 API
 
@@ -108,6 +108,16 @@ ctest --test-dir build-application-tsan \
 
 `break_kernel_combat_fire()` 先校验射线并调用既有武器开火入口，再经 `BreakKernelCombatHitProvider` 解析命中。命中才进入伤害事务；未命中不扣目标生命；提供者失败由 `hit_error` 报告，同时保留已经提交的开火、弹药和序号，避免把已发生的射击伪装成未发生。死亡 Actor 的 `break_kernel_weapon_fire()` 返回 `REJECTED`，不消耗弹药。
 
-本机 `test_break_kernel_combat` 为 **11/11**，`test_break_kernel_weapons` 为 **17/17**。这些是库级行为，不代表生产 `core_app`、网络复制或客户端表现已经完成；这些接线由后续任务交付。
+本机 `test_break_kernel_combat` 为 **11/11**，`test_break_kernel_weapons` 为 **17/17**。这些库级结果先取得；随后通用 Session、可选生产 `core_app` 接线和独立测试客户端 loopback 已交付。仍不代表完整生产客户端或全部 Cry 武器行为完成。
 
-随后交付的 `CoreAppCombatScene` 已把当前 tick 的真实物理 raycast 与较早 tick 的历史包围盒查询接到同一命中回调。`physics_raycast_filtered_ignore()` 负责按当前句柄排除射手，layer/mask 规则不变。当前 tick 命中真实 body，历史命中使用持久 id；未来和过老 view tick 拒绝。该项仍只是可复用适配器，不是生产关卡已接线。
+随后交付的 `CoreAppCombatScene` 已把当前 tick 的真实物理 raycast 与较早 tick 的历史包围盒查询接到同一命中回调，并接入可选生产关卡。`physics_raycast_filtered_ignore()` 负责按当前句柄排除射手，layer/mask 规则不变。当前 tick 命中真实 body，历史命中使用持久 id；未来和过老 view tick 拒绝。
+
+## 补充（2026-12-09）：方向、射程与历史遮挡一致性
+
+评审发现当前物理使用未归一化方向参数 `t`，而回溯使用世界距离。战斗适配入口现将非零有限方向归一化，并通过 `nextafterf` 让当前查询包含精确 `max_distance` 边界；非单位方向的当前/回溯命中点、距离及射程边界有直接回归。
+
+历史不再只含 Actor：另一个同 tick `BreakLagComp` 以物理容量为上限记录非 Actor 代理的有效遮挡 AABB。layer 0、retired、parked 不遮挡，遮挡距离不大于 Actor 命中距离时保守判为 miss。测试覆盖墙尚不存在、已存在和已 park 三个历史状态，不把回溯写成可穿墙。
+
+真实进程 fixture 原先依赖回溯没有墙的问题。现改为左移绕开墙，并从真实 snapshot 位置增加相同 0.25 高度偏移；临时诊断确认该偏移同时避开地面接触噪声和载具盒，未关闭任何世界遮挡。全部 15 次伤害、唯一死亡、未认证拒绝与同连接换关卡断言仍保留，最终客户端 `protocol_errors=0`。测试场景不是通用瞄准系统或完整生产客户端。
+
+复核补充近平行非零轴测试：旧 BVH 将 `|d|<=1e-8` 当平行轴而回溯只认精确零，可能产生不同 hit/miss。现两者统一为精确零；Actor 历史错误也在任何命中距离比较之前返回，不读取未初始化结果。最终 `test_core_app_combat` 为 **13/13**。

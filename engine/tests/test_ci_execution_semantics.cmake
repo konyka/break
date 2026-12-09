@@ -358,6 +358,13 @@ foreach(job IN ITEMS lane-headless-linux-gcc-asan lane-headless-windows-msvc lan
     endif()
 endforeach()
 
+extract_job("snowflake-replication-macos" snowflake_job)
+extract_step("${snowflake_job}" "- name: Test Snowflake replication and real socket loopback" snowflake_step)
+string(FIND "${snowflake_step}" "test_core_app_network_combat" snowflake_combat)
+if(snowflake_combat EQUAL -1)
+    fail("snowflake-replication-macos must execute the real combat client/server scenario")
+endif()
+
 get_property(failure_lines GLOBAL PROPERTY CI_EXECUTION_CONTRACT_FAILURES)
 if(failure_lines)
     string(REPLACE ";" "\n" failures "${failure_lines}")

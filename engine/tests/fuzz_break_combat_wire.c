@@ -56,10 +56,27 @@ static int check_fire(const u8 *data, usize size) {
     BreakCombatWireResult result = break_combat_fire_decode(data, size, &decoded);
     if (result == BREAK_COMBAT_WIRE_OK) {
         u8 encoded[BREAK_COMBAT_FIRE_BYTES];
-        if (size != BREAK_COMBAT_FIRE_BYTES ||
-            break_combat_fire_encode(&decoded, encoded, sizeof(encoded)) != BREAK_COMBAT_WIRE_OK ||
+        BreakCombatWireResult encoded_result =
+            break_combat_fire_encode(&decoded, encoded, sizeof(encoded));
+        if (size != BREAK_COMBAT_FIRE_BYTES || encoded_result != BREAK_COMBAT_WIRE_OK ||
             memcmp(encoded, data, sizeof(encoded)) != 0) {
-            fprintf(stderr, "fuzz_break_combat_wire: accepted fire is not canonical\n");
+            fprintf(stderr,
+                    "fuzz_break_combat_wire: accepted fire is not canonical: size=%lu encode=%d"
+                    " seq=%llu level=%llu view=%llu distance=%g direction=%g,%g,%g\n",
+                    (unsigned long)size, encoded_result,
+                    (unsigned long long)decoded.sequence,
+                    (unsigned long long)decoded.level_generation,
+                    (unsigned long long)decoded.view_tick, decoded.max_distance,
+                    decoded.direction.e[0], decoded.direction.e[1], decoded.direction.e[2]);
+            if (size == BREAK_COMBAT_FIRE_BYTES && encoded_result == BREAK_COMBAT_WIRE_OK) {
+                for (usize i = 0u; i < BREAK_COMBAT_FIRE_BYTES; ++i) {
+                    if (encoded[i] != data[i]) {
+                        fprintf(stderr, "first difference: offset=%lu encoded=%u input=%u\n",
+                                (unsigned long)i, encoded[i], data[i]);
+                        break;
+                    }
+                }
+            }
             return 1;
         }
         accepted_fire++;

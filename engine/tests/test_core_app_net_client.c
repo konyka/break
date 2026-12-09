@@ -1190,6 +1190,22 @@ static bool combat_expect(CombatClient *client, i32 health, u32 damage, u32 shot
            client->shots == shots && client->death_events == deaths;
 }
 
+static bool combat_wait_fixture_frames(CombatClient *client, u32 frames) {
+    if (!client->has_snapshot) return false;
+    u64 first_frame = client->snapshot.frame_id;
+    u64 level = client->snapshot.level_generation;
+    u64 deadline = now_ms() + 10000u;
+    while (client->snapshot.level_generation == level &&
+           client->snapshot.frame_id - first_frame < frames && now_ms() < deadline) {
+        BreakNetEnvelope env;
+        int got = client_recv(&client->connection, &env, 50u);
+        if (got < 0) return false;
+        if (got == 1) combat_process(client, &env);
+    }
+    return client->has_snapshot && client->snapshot.level_generation == level &&
+           client->snapshot.frame_id - first_frame >= frames && client->protocol_errors == 0u;
+}
+
 static bool combat_aim(const CombatClient *client, BreakCombatFireRequest *request,
                        u64 sequence) {
     if (!client->has_snapshot) return false;
@@ -1197,6 +1213,8 @@ static bool combat_aim(const CombatClient *client, BreakCombatFireRequest *reque
                        client->snapshot.entities[0].z);
     Vec3 target = vec3(client->snapshot.entities[1].x, client->snapshot.entities[1].y,
                        client->snapshot.entities[1].z);
+    origin.e[1] += 0.25f;
+    target.e[1] += 0.25f;
     Vec3 delta = vec3_sub(target, origin);
     Vec3 direction = vec3_normalize(delta);
     if (direction.e[0] == 0.0f && direction.e[1] == 0.0f && direction.e[2] == 0.0f) return false;
@@ -1251,6 +1269,7 @@ static void scenario_combat(void) {
     check(client.has_snapshot && client.protocol_errors == 0u, "combat_snapshot_received");
     check_welcome(&client.connection, "combat");
     if (!client.has_snapshot) goto done;
+    check(combat_wait_fixture_frames(&client, 25u), "combat_initial_fixture_frames");
     check(combat_send(&client, 1u, false), "combat_first_request");
     check(combat_expect(&client, 93, 1u, 1u, 0u), "combat_first_hit_health_93");
     check(combat_send(&client, 1u, false), "combat_duplicate_after_first_commit");
@@ -1348,6 +1367,7 @@ static void scenario_combat(void) {
                        client.damage_events == 15u && client.shots == 16u &&
                        client.death_events == 1u && client.protocol_errors == 0u;
     check(stale_inert, "combat_stale_level_request_is_inert");
+    check(combat_wait_fixture_frames(&client, 25u), "combat_reloaded_fixture_frames");
     check(combat_send(&client, 1u, false), "combat_new_level_request");
     check(combat_expect(&client, 93, 16u, 17u, 1u), "combat_new_level_authorized_hit");
     check(client.last_damage_transaction == 1u && client.death_transaction == 15u,

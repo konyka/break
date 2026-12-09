@@ -2543,7 +2543,8 @@ core_app 使用的目录客户端在 bootstrap 失败时不再空转（每次重
 
 - `CoreAppCombatRuntime` 复用当前关卡的 `actor_runtime`、physics、user 和 chaser，不另造一套战斗域。runtime 自己拥有两项持久 Entity 映射、命中历史和 Session；Aspect/manager/reactor 都是借用指针。持久 id 使用两个既有 Aspect 对象的 `break_aspect_aoi_id()`，不是把局部 Entity index 当作跨 World 身份。
 - 首次绑定时，为 user/chaser 配置本切片的武器 1：伤害 7、弹匣 32、间隔 0、装填 1 tick，并装填 32 发。这是测试场景配置，不是所有 Cry 武器的通用默认值。同代重复 bind 不重置弹药。失败路径回收已装备状态与库存变更，不把半初始化 Session 留给后续分派。
-- 两个同步 capsule 代理使用 collision layer=2、mask=0，可被 mask 2 的 raycast 命中但不参与普通碰撞对；真实位置每 tick 从 World 同步。历史保留 65 tick，允许最多 64 tick 的回溯；65 是必要的 `max_rewind_ticks < history_ticks` 约束。
+- 两个同步 capsule 代理使用 collision layer=2、mask=0，可被 mask 2 的 raycast 命中但不参与普通碰撞对；真实位置每 tick 从 World 同步。Actor 历史保留 65 tick，允许最多 64 tick 的回溯；65 是必要的 `max_rewind_ticks < history_ticks` 约束。
+- 射线入口统一归一化非零有限方向，当前与回溯的 `max_distance`/命中距离均为世界单位；当前查询用下一个可表示浮点上限包含精确边界，BVH 与回溯均只对精确零使用平行轴分支。另有同 tick 的遮挡体历史，容量等于物理世界上限且受 `BREAK_LAG_COMP_MAX_ENTITIES` 限制。它记录非 Actor 代理的有效 AABB，排除 layer 0、retired 和 parked body；回溯中遮挡距离不大于 Actor 命中距离时不产生伤害。墙在 view tick 尚未创建、存在和已 park 的状态分别有回归。
 - 认证后的第一个战斗连接绑定当前 user，chaser 为目标；第二个并发绑定被拒绝并关闭，不代表完整多人 Actor 分配已经完成。close/release、key 复用、换关卡都会清对应授权和待发请求。旧关卡销毁前调用 `combat_unbind`，新关卡重新绑定并重置历史；旧 level 队列不进入新 kernel。
 - owner 顺序为当前关卡 bind → 既有网络 drain/认证 → 代理与历史同步 → Session pump → emit 回调写 Aspect 并发送 BRCE → 既有 Aspect sync/drain。Aspect 7 为 I32 health，Aspect 8 为 U32 flags，bit0 表示死亡，其余位为零。Aspect 写失败计数且不回滚已提交伤害。停止顺序保持停止生产、drain、销毁 combat，再销毁 manager。
 - combat 模式输出 `event=network_combat_stats`，字段含 accepted/rejected/duplicates、events_sent/send_failed、aspect_errors 和 bind/tick_errors。`core_app_combat_stats()` 提供同一运行时只读快照。
@@ -2552,7 +2553,7 @@ core_app 使用的目录客户端在 bootstrap 失败时不再空转（每次重
 
 真实进程闭环随后以 `test_core_app_network_combat` 验收：生产 `core_app --network --aspect-replication --combat` 与独立 `test_core_app_net_client combat` 使用真实 TLS/AUTH-v2、snapshot、Aspect 重组、BRCF 与 BRCE。首枪后为 93，再重发已提交的应用序号不多扣血；前两枪为 86；第 15 次伤害后生命为 -5、dead=1，DEATH 恰好一次，死亡后的请求不新增伤害；未认证第二连接不改变状态。客户端报告 accepted=16、duplicates=1、damage=15、death=1、last_event_id=32、两个事务均为 15、protocol_errors=0；服务端同样为 accepted=16、duplicates=1、events_sent=32，其余战斗错误计数为零。重复窗口与跳过 Aspect 写回的变异分别判红，恢复后 combat、既有 Aspect、普通 loopback 联合 8/8。
 
-修复了一项单测未覆盖的生产差异：真实 chaser 位置由 `CoreLevel.chaser_position` 维护，未必有 World position 组件；`CoreAppCombatBinding` 现在随 owner tick 携带真实 user/chaser 位置，缺组件时使用该值，新增回归证明仍可命中。没有把测试坐标硬编码为关卡事实。
+修复了一项单测未覆盖的生产差异：真实 chaser 位置由 `CoreLevel.chaser_position` 维护，未必有 World position 组件；`CoreAppCombatBinding` 现在随 owner tick 携带真实 user/chaser 位置，缺组件时使用该值，新增回归证明仍可命中。没有把测试坐标硬编码为关卡事实。该 POD binding 定义位于公共 `core_app.h`，使通用 hook 在无 Snowflake 的构建中也有完整类型；Session 实现与依赖仍只进入真实传输目标。
 
 `core_app_combat_reload.scenario` 进一步让同一已认证连接实际换到 level 2：旧 level 请求无效果，新 level 合法请求经重新授权后 health=93，source/target 持久 id 不变，新 level 的伤害事务重新从 1 开始，而 event id 保持不复用。最终服务端为 accepted=17、rejected=1、duplicates=1、events_sent=34，phase_rejected=1，战斗错误计数为零。换关卡后不重开 Session 授权的评审变异在真实场景中判红。
 

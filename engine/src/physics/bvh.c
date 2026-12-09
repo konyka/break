@@ -562,12 +562,9 @@ void bvh_query_pairs_from(const BVH *bvh, BVHPairTask task, BVHPairCallback call
 }
 
 /* ---- Raycast ---- */
-/* Robust slab test. Axes with |dir| <= 1e-8 are treated as parallel: the ray
- * must then originate within that axis's slab, and the axis does not
- * constrain t. The old ±1e8 fake inv_dir admitted origins up to ~max_t*1e-8
- * OUTSIDE the slab (false positives); a ±INF inv_dir hits 0*INF = NaN when
- * the origin sits exactly on a slab bound. The parallel-axis branch is exact
- * in both cases. The SIMD path is kept for rays with no near-parallel axis. */
+/* Robust slab test. Only an exactly zero direction component is parallel:
+ * the ray must originate within that axis's slab, and the axis does not
+ * constrain t. The SIMD path is used when no component is parallel. */
 static bool ray_aabb_intersect(Vec3 origin, Vec3 inv_dir, const bool axis_parallel[3],
                                BVHAABB box, f32 max_t, f32 *out_t) {
 #if SIMD_SSE2
@@ -660,7 +657,7 @@ bool bvh_raycast_filtered(const BVH *bvh, Vec3 origin, Vec3 dir, f32 max_dist,
     Vec3 inv_dir;
     bool axis_parallel[3];
     for (int i = 0; i < 3; i++) {
-        axis_parallel[i] = fabsf(dir.e[i]) <= 1e-8f;
+        axis_parallel[i] = dir.e[i] == 0.0f;
         inv_dir.e[i] = axis_parallel[i] ? 0.0f : 1.0f / dir.e[i];
     }
 

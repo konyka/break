@@ -883,8 +883,12 @@ git commit -m "test(core_app): verify authoritative combat over Snowflake"
 
 **Files:**
 - Create: `engine/tests/fuzz_break_combat_wire.c`
+- Modify: `engine/apps/core_app/core_app_combat.c`（终审命中修正）
+- Modify: `engine/tests/test_core_app_combat.c`
+- Modify: `engine/tests/test_core_app_net_client.c` 与 `data/core_app_combat_reload.scenario`
 - Modify: `engine/CMakeLists.txt`
-- Modify: `.github/workflows/ci.yml` 的 fuzz 目标列表（仅加入新目标，不改依赖门）
+- Modify: `engine/tests/test_ci_execution_semantics.cmake`
+- Modify: `.github/workflows/ci.yml` 的 fuzz 目标列表与既有 macOS Snowflake 战斗场景（不改依赖门）
 - Modify: `docs/Implementation_Status.md`
 - Modify: `docs/design/cryengine_parity.md`
 
@@ -932,7 +936,13 @@ ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 \
 
 Expected: 全部通过且无 sanitizer/leak 报告。TSan 树运行纯库、Session 和 transport 适用测试；若真实 `core_app` 进程仍触发仓库已记录的 Lua longjmp 环境问题，保留该场景为未通过/未验证，不写成 TSan 全绿，并用 CI 的受支持环境补齐。
 
-- [ ] **Step 3: 完整普通回归与工作树检查**
+- [x] **Step 2a: 终审发现的命中语义修正**
+
+先为两个真实差异添加 RED：非单位方向的当前命中把 BVH 参数当成世界距离，回溯也忽略墙。方向在适配入口归一化；当前查询用 `nextafterf` 包含精确射程边界；回溯使用同 tick 的独立遮挡体历史，Actor id 不与 body 槽混用。墙新增、存在、park 移除均有真实物理回归。
+
+真实生产回路随后发现旧 fixture 实际依赖穿墙，临时诊断又定位到地面接触噪声和载具遮挡。保留全部战斗断言，场景改为左移且 aim 使用真实 snapshot 加 0.25 高度偏移，诊断已删除。近平行轴对照另发现 BVH 的 `1e-8` 阈值与回溯精确零不同，统一后通过；Actor 错误在比较距离前返回。最新 `test_core_app_combat` 为 13/13，真实回路通过，ASan+UBSan 10/10、TSan 7/7 已在最后行为修正后重跑通过。细节见 `docs/design/items_weapons.md`。
+
+- [x] **Step 3: 完整普通回归与工作树检查**
 
 Run:
 

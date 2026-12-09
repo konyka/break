@@ -21,6 +21,7 @@ typedef struct {
 struct CoreAppCombatScene {
     PhysicsWorld *physics;
     BreakLagComp *history;
+    BreakLagComp *occluder_history;
     CoreAppCombatSceneBinding bindings[CORE_APP_COMBAT_SCENE_CAPACITY];
     u64 current_tick;
     bool has_current_tick;
@@ -71,6 +72,12 @@ CoreAppCombatScene *core_app_combat_scene_create(PhysicsWorld *physics,
         free(scene);
         return NULL;
     }
+    config.max_entities = physics->capacity;
+    if (break_lag_comp_create(&config, &scene->occluder_history) != BREAK_LAG_COMP_OK) {
+        break_lag_comp_destroy(scene->history);
+        free(scene);
+        return NULL;
+    }
     scene->physics = physics;
     return scene;
 }
@@ -78,6 +85,7 @@ CoreAppCombatScene *core_app_combat_scene_create(PhysicsWorld *physics,
 void core_app_combat_scene_destroy(CoreAppCombatScene *scene) {
     if (!scene) return;
     break_lag_comp_destroy(scene->history);
+    break_lag_comp_destroy(scene->occluder_history);
     free(scene);
 }
 
@@ -113,6 +121,20 @@ static bool valid_box(const BreakLagCompBox *box) {
     return true;
 }
 
+static bool scene_occluder_box(CoreAppCombatScene *scene, u32 slot, BreakLagCompBox *out) {
+    for (u32 i = 0u; i < CORE_APP_COMBAT_SCENE_CAPACITY; ++i) {
+        if (scene->bindings[i].used && scene->bindings[i].body.index == slot) return false;
+    }
+    const RigidBody *body = &scene->physics->bodies[slot];
+    if (body->retired || physics_body_is_parked(body) || body->collision_layer == 0u) return false;
+    AABB bounds = aabb_from_body(body);
+    for (u32 axis = 0u; axis < 3u; ++axis) {
+        out->min[axis] = bounds.min.e[axis];
+        out->max[axis] = bounds.max.e[axis];
+    }
+    return true;
+}
+
 bool core_app_combat_scene_record(CoreAppCombatScene *scene, u64 tick,
                                   const BreakLagCompBox *boxes, u32 count) {
     if (!scene || count > CORE_APP_COMBAT_SCENE_CAPACITY || (count != 0u && !boxes)) return false;
@@ -122,12 +144,25 @@ bool core_app_combat_scene_record(CoreAppCombatScene *scene, u64 tick,
     for (u32 i = 0u; i < count; ++i) {
         if (!valid_box(&boxes[i])) return false;
     }
-    if (break_lag_comp_begin_tick(scene->history, tick) != BREAK_LAG_COMP_OK) return false;
+    for (u32 i = 0u; i < scene->physics->count; ++i) {
+        BreakLagCompBox box;
+        if (scene_occluder_box(scene, i, &box) && !valid_box(&box)) return false;
+    }
+    if (break_lag_comp_begin_tick(scene->history, tick) != BREAK_LAG_COMP_OK ||
+        break_lag_comp_begin_tick(scene->occluder_history, tick) != BREAK_LAG_COMP_OK) return false;
     for (u32 i = 0u; i < CORE_APP_COMBAT_SCENE_CAPACITY; ++i) {
         const CoreAppCombatSceneBinding *binding = &scene->bindings[i];
         if (!binding->used) continue;
         if (break_lag_comp_record(scene->history, binding->persistent_id, &boxes[i]) !=
             BREAK_LAG_COMP_OK) {
+            return false;
+        }
+    }
+    for (u32 i = 0u; i < scene->physics->count; ++i) {
+        BreakLagCompBox box;
+        if (scene_occluder_box(scene, i, &box) &&
+            break_lag_comp_record(scene->occluder_history, (u64)i + 1u, &box) !=
+                BREAK_LAG_COMP_OK) {
             return false;
         }
     }
@@ -156,9 +191,11 @@ BreakKernelError core_app_combat_scene_raycast(void *user, Entity shooter,
     for (u32 i = 0u; i < 3u; ++i) {
         if (!isfinite(origin.e[i]) || !isfinite(direction.e[i])) return BREAK_KERNEL_INVALID;
     }
-    if (direction.e[0] == 0.0f && direction.e[1] == 0.0f && direction.e[2] == 0.0f) {
-        return BREAK_KERNEL_INVALID;
-    }
+    f32 direction_length = sqrtf(direction.e[0] * direction.e[0] +
+                                 direction.e[1] * direction.e[1] +
+                                 direction.e[2] * direction.e[2]);
+    if (!(direction_length > 0.0f) || !isfinite(direction_length)) return BREAK_KERNEL_INVALID;
+    for (u32 i = 0u; i < 3u; ++i) direction.e[i] /= direction_length;
     CoreAppCombatSceneBinding *shooter_binding = binding_for_entity(scene, shooter);
     if (!shooter_binding) return BREAK_KERNEL_STALE;
     if (!scene->has_current_tick || view_tick > scene->current_tick) return BREAK_KERNEL_REJECTED;
@@ -166,7 +203,8 @@ BreakKernelError core_app_combat_scene_raycast(void *user, Entity shooter,
     if (view_tick == scene->current_tick) {
         PhysicsBodyHandle body = PHYSICS_BODY_HANDLE_INVALID;
         f32 distance = 0.0f;
-        if (!physics_raycast_filtered_ignore(scene->physics, origin, direction, max_distance,
+        if (!physics_raycast_filtered_ignore(scene->physics, origin, direction,
+                                             nextafterf(max_distance, INFINITY),
                                              ~0u, shooter_binding->body, &body, &distance)) {
             memset(out_hit, 0, sizeof(*out_hit));
             return BREAK_KERNEL_OK;
@@ -185,15 +223,22 @@ BreakKernelError core_app_combat_scene_raycast(void *user, Entity shooter,
         return BREAK_KERNEL_OK;
     }
 
+    BreakLagCompHit occluder;
+    BreakLagCompResult occluder_result = break_lag_comp_raycast(
+        scene->occluder_history, view_tick, origin.e, direction.e, max_distance, 0u, &occluder);
+    if (occluder_result != BREAK_LAG_COMP_OK && occluder_result != BREAK_LAG_COMP_MISS) {
+        return lag_error(occluder_result);
+    }
     BreakLagCompHit hit;
     BreakLagCompResult result = break_lag_comp_raycast(
         scene->history, view_tick, origin.e, direction.e, max_distance,
         shooter_binding->persistent_id, &hit);
-    if (result == BREAK_LAG_COMP_MISS) {
+    if (result != BREAK_LAG_COMP_OK && result != BREAK_LAG_COMP_MISS) return lag_error(result);
+    if (result == BREAK_LAG_COMP_MISS ||
+        (occluder_result == BREAK_LAG_COMP_OK && occluder.distance <= hit.distance)) {
         memset(out_hit, 0, sizeof(*out_hit));
         return BREAK_KERNEL_OK;
     }
-    if (result != BREAK_LAG_COMP_OK) return lag_error(result);
     CoreAppCombatSceneBinding *target = binding_for_id(scene, hit.entity_id);
     if (!target) return BREAK_KERNEL_STALE;
     memset(out_hit, 0, sizeof(*out_hit));

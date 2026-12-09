@@ -65,3 +65,15 @@ registry 旧自定义测试原先使用刚分配的 0x4010，已把测试专用 
 这些仍是本机 loopback 证据，不是参考引擎动态差分、公网、实体 Windows/macOS 或真实 GPU 验收。
 
 同连接换关卡也已实际执行：`core_app_combat_reload.scenario` 中旧 level 请求被拒绝，新 level 合法请求 health=93，持久 id 不变，新 level 的伤害事务从 1 开始。服务端最终 accepted=17、rejected=1、duplicates=1、events_sent=34、phase_rejected=1；缺换关卡重开授权的变异判红。普通非 combat 认证也有直接存活回归，避免可选功能破坏默认路径。
+
+## 2026-12-08 实测：验证矩阵与 CI 注册边界
+
+完整普通回归为 **638 项、0 失败**，四个既有条件 skip 逐项记录于 `docs/Implementation_Status.md`，33/33 fuzz 已显式构建并实际运行。修复后的 Clang ASan+UBSan（含真实战斗进程）为 **10/10**；GCC TSan 的库、Session 与 transport 为 **7/7**，不宣称真实 Lua/core_app 进程通过 TSan。无 Snowflake 构建合同发现公共 binding 类型错误后，类型已移到 `core_app.h`，三个独立/archive 构建合同在提交后的源码上通过。
+
+macOS Snowflake CI 的既有选择式已加入 `test_core_app_network_combat`，本机注册检查为 25 项；只有凭证可用且该 job 实际成功才能记为远端执行证据。真实 GPU、实体 Windows/macOS、公网/跨机和参考引擎动态差分仍不是本轮证据，本切片不关闭完整 CryENGINE 行为 parity 目标。
+
+## 2026-12-09 实测：终审命中语义修正
+
+终审发现非单位方向的距离分叉和回溯忽略墙，均以新测试先判红再修复。方向在战斗适配入口归一化，当前/回溯共享世界距离与包含式射程边界；同 tick 遮挡体历史覆盖墙存在、尚未存在和已 park，遮挡先于或等于 Actor 命中时不伤害。没有通过 actor-only 掩码隐藏世界遮挡。
+
+真实 fixture 原先依赖缺失的墙历史。改为左移并对真实 snapshot 加相同 0.25 高度偏移后，15 次伤害、唯一死亡、未认证拒绝、同连接换关卡仍全部通过；地面和载具遮挡没有被禁用。`test_core_app_combat` 为 13/13，另含近平行非零轴的 current/rewind 一致性；BVH 与回溯均只对精确零采用平行轴分支。ASan+UBSan 10/10，TSan 仍仅库/Session/transport 7/7；两者均在最后行为修正后重新执行通过。修复后的全量普通回归已实际取得 **638 项、0 失败**（四个既有条件 skip、无 Not Run）；远端 CI 尚未执行，不由本地结果推断。
