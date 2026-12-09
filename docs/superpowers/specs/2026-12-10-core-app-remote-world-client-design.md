@@ -84,8 +84,8 @@ void core_app_remote_destroy(CoreAppRemoteClient *client);
 - `create` 只复制配置并分配对象，不进行网络 I/O。host/CA/证书路径由组件复制，PSK 和 key id 按值复制。
 - `connect` 完成有限等待的地址解析、非阻塞连接、TLS、CHALLENGE、AUTH-v2 和唯一 SESW welcome；失败返回非 OK 且可由 `destroy` 完整回收。不是只发 AUTH 就报告已连接。
 - `step`、`run`、World 读取和 `destroy` 同属调用线程；组件不创建 worker，不导出可变 World。`core_app_remote_world()` 返回的借用指针在下次 `step/run/destroy` 前有效。
-- `step` 可处理零个或多个已到达的 envelope；空读不是协议错误。对端关闭、超时和畸形输入用既有 `BreakRuntimeError` 分类，不把 CLOSED 当成功应用一个 World 包。
-- `run(target_packets>0)` 只在成功 drain 的 World 包达到该数量后正常结束；`0` 表示持续到对端关闭。连接未完成目标就关闭时返回 CLOSED。CLI 将非 OK 映射为非零退出。
+- `step` 做一次最长 10 ms 且不超过 `io_timeout_ms` 的 readiness 等待，再处理零个或多个已到达的 envelope；本次空读返回 OK，不是协议错误。connect 所必需的握手/消息和单帧写超时才返回 TIMEOUT；对端关闭返回 CLOSED，畸形输入返回 INVALID/REJECTED。CLOSED 不增加 World 应用计数。
+- `run(target_packets>0)` 只在成功 drain 的 World 包达到该数量后正常结束，提前关闭返回 CLOSED；`0` 表示持续到对端关闭，此时至少成功应用一个包后的正常关闭返回 OK，否则返回 CLOSED。CLI 将非 OK 映射为非零退出。
 - 配置要求非空 host、非零 port、非空 CA、非零 `io_timeout_ms`。证书和私钥必须同时提供或同时为空。PSK 全零、非法路径或半成品配置 fail-closed。
 - Snowflake 的 `verify_peer=true` 与显式 CA 始终开启。当前 pin 没有客户端 SNI/hostname 钩子，本切片只承诺“由指定私有 CA 认证对端”，不冒充 hostname/WAN 身份验证。可选客户端证书只用于 mTLS，不替代 AUTH-v2。
 
@@ -114,19 +114,21 @@ void core_app_remote_destroy(CoreAppRemoteClient *client);
 1. 首个 CSNP 确定 level 后创建 schema registry、空 `World` 和有界 World Session，再 open 本地逻辑连接。容量沿用现有 World loopback 的单连接预算，不允许报文声明驱动无界分配。
 2. BRFG 通过真实 `break_replication_session_handle_message()` 进入 `break_world_session_bridge()`。收包/重组本身不得改变 World。
 3. 只有显式 `break_world_session_drain()` 能把 completion 应用到客户端 World。drain 后用 `break_world_session_baseline()` 和 `break_world_snapshot_build()` 核对 target id/tick/schema；不一致计错误，不把部分状态报告为成功。
-4. 每次 drain 后用 `break_world_session_poll_control()` 取本地 ACK/NEED_FULL。新增加工纯函数 `break_world_session_encode_control()`，从同一 Session 的既有控制编码实现提取，供无 reactor 的客户端复用；wire 仍精确为 BRWC v2、40 字节、消息 `0x400B`。原服务端发送路径和既有控制 golden 不变。
+4. 每次 drain 后用 `break_world_session_poll_control()` 取本地 ACK/NEED_FULL。新增纯编码函数 `usize break_world_session_encode_control(const BreakWorldSession *, const BreakWorldSessionControl *, u8 *out, usize capacity)`，从同一 Session 的既有控制编码实现提取，供无 reactor 的客户端复用。首代仍按现有规则使用 BRWC v1/32 字节；换代后用 v2/40 字节并携带当前 level，消息均为 `0x400B`。容量、kind、level 或字段非法返回 0 且不修改输出。原服务端发送路径改用这个 helper，既有 golden 与线上字节不变。
 5. ACK 只在对应 target 已成功 drain 后发送。base mismatch 或需要恢复时发 NEED_FULL，旧 World 保持到最后一个合法 full 成功。控制发送失败使运行失败，不能继续假装已确认。
 6. 每个成功应用写一条稳定 trace：`event=network_client_world level=... tick=... snapshot=... entities=...`；结束时输出包含上述 stats 的单行 `event=network_client_stats`。默认离线/服务端 trace 不增加这些行。
 
 ## 6. 关卡换代与失败原子性
 
-CSNP 的 level 只允许保持或严格增加：
+组件分别保存 `accepted_level`（已接收的最高 CSNP 代际）和可见 World 的 `presented_level`。`CoreAppRemoteStats.level_generation` 只报告 `presented_level`，不能在网络刚换代但尚未应用新 full 时提前变化。
+
+CSNP 的 level 与 `accepted_level` 比较，只允许保持或严格增加：
 
 - 同级只更新诊断计数，不重置 World Session。
 - 更低 level 计 stale/协议错误，不改变当前 World 或 Session。
-- 更高 level 先调用真实 `break_world_session_rebaseline(new_level)`，重新 open 本地连接并更新 stream epoch；随后只接受新 level 的合法 full。
-- rebaseline 只清网络接收基线/history/completion，**不直接清空或替换调用方可见 World**。可见 World 保持上一已验证 target，直到新 level 的 full 在 drain 中成功提交。
-- 旧 level 的 BRWD、CSNP、控制或迟来 completion 均不得进入新代。失败路径不推进 `CoreAppRemoteStats.level_generation/snapshot_id/tick`，也不增加 applied count。
+- 更高 level 调用真实 `break_world_session_rebaseline(new_level)`，更新 `accepted_level` 和 Session stream epoch；随后只接受新 level 的合法 full。现有本地连接在 rebaseline 后仍保持 open 并保留 key，只清接收状态；不得重复 `open` 导致失败。只有初次创建 Session 时 open 一次。
+- rebaseline 只清网络接收基线/history/completion，**不直接清空或替换调用方可见 World**。可见 World 保持上一已验证 target，直到新 level 的 full 在 drain 中成功提交；现有 `break_world_delta_apply()` 的 staging 语义用于保持该失败原子性。
+- 旧 level 的 BRWD、CSNP、控制或迟来 completion 均不得进入新代。失败路径不推进 `presented_level`、`CoreAppRemoteStats.snapshot_id/tick`，也不增加 applied count。
 
 这复用现有服务端自动换代，而不是新增另一套换级策略。跨连接共享仍只是服务端 immutable publication；客户端 World 是本进程独立副本，不是共享 live `World *`。
 
@@ -152,7 +154,7 @@ core_app --network --connect HOST:PORT --world-replication \
 
 每个行为先取得真实 RED，再写最小实现：
 
-1. **配置与控制编码**：非法配置、cert/key 半对、全零 PSK、C/C++20 头兼容；BRWC v2 的 ACK/NEED_FULL 独立 golden 与非法字段。提取前后现有 Session 发送字节完全一致。
+1. **配置与控制编码**：非法配置、cert/key 半对、全零 PSK、C/C++20 头兼容；BRWC 首代 v1 与换代 v2 的 ACK/NEED_FULL 独立 golden、容量和非法字段。提取前后现有 Session 发送字节完全一致。
 2. **真实连接**：使用生产 `core_app --network` 服务端与正式 `core_app_remote`，验证 CA、TLS、随机 AUTH nonce、唯一 welcome 和非法序列拒绝。错误 CA、错误 PSK、无 welcome 和超时均失败且不创建有效 World。
 3. **真实 World**：接收完整分片，drain 前 World 不变，drain 后 id/tick/schema/实体匹配，再发精确 ACK。覆盖 delta、重复/乱序片段和 NEED_FULL 恢复；畸形 envelope/BRWD 不修改已验证 World。
 4. **生产换级**：同一 TLS/AUTH 连接从 level 1 收到 full、同级 delta，再到 level 2 的 full；可见 World 在新 full 前保持旧 target，旧 level 包不能改写新代。不得另开连接或重置进程取得通过。
@@ -166,3 +168,10 @@ core_app --network --connect HOST:PORT --world-replication \
 实施同步更新 `client_prediction.md`、`core_app_integration.md`、`online_session_network.md`、`runtime_network.md`、`missing_capabilities.md` 和 `Implementation_Status.md`。历史段落保持原貌，当前状态段修正已交付的自动 rebaseline，新增“只读生产接收器”与“完整生产客户端”之间的区别。
 
 本切片完成必须同时有：正式目标链接、真实生产客户端到生产服务端的 TLS/AUTH/World/换级证据、严格失败与回归证据、文档、最终 HEAD archive 和实际远端状态。即使全部通过，也只关闭这个接收器切片，不关闭完整 CryENGINE 行为一致目标。
+
+## 10. 规格自审记录
+
+- 占位与范围扫描无未完成设计项；本规格只覆盖一个只读 World 接收器，没有把完整生产客户端、预测、战斗或权威合并混入完成条件。
+- 修正了初稿两处与源码不符的要求：`break_world_session_rebaseline()` 保留已打开连接，不能再次 open；首代 BRWC 仍须兼容既有 v1，不能统一写成 v2。
+- `accepted_level` 与 `presented_level` 分离，避免新 full 尚未提交时提前更新可见代际；`run(0)`、空 step、提前关闭和控制编码失败的行为均已明确。
+- 已核对 `break_world_delta_apply()` 使用 staging，支持本规格要求的失败原子性。Snowflake socket 自带 Winsock 初始化和 SIGPIPE 抑制，不新增 POSIX 专用网络实现。
