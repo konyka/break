@@ -30,6 +30,17 @@ static u64 test_clock(void *user)
     return *(const u64 *)user;
 }
 
+static void control_reference16(u8 *out, usize offset, u16 value)
+{
+    out[offset] = (u8)value;
+    out[offset + 1u] = (u8)(value >> 8u);
+}
+
+static void control_reference64(u8 *out, usize offset, u64 value)
+{
+    for (u32 i = 0u; i < 8u; ++i) out[offset + i] = (u8)(value >> (8u * i));
+}
+
 static BreakWorldSessionConfig test_config(Fixture *fixture)
 {
     BreakWorldSessionConfig config;
@@ -951,6 +962,113 @@ TEST(world_session_rebaseline_bad_full_recovers_and_reopen_keeps_level)
     fixture_dispose(&fixture);
 }
 
+TEST(world_session_control_encoding_preserves_v1_and_v2_wire)
+{
+    Fixture fixture;
+    BreakWorldSessionControl control;
+    u8 expected[40];
+    u8 actual[40];
+
+    ASSERT_TRUE(fixture_init(&fixture));
+    memset(&control, 0, sizeof(control));
+    control.kind = BREAK_WORLD_SESSION_CONTROL_ACK;
+    control.delta_id = 7u;
+    control.target_snapshot_id = 11u;
+    control.target_tick = 20u;
+    control.level_generation = TEST_LEVEL;
+    memset(expected, 0, sizeof(expected));
+    memcpy(expected, "BRWC", 4u);
+    control_reference16(expected, 4u, 1u);
+    control_reference16(expected, 6u, BREAK_WORLD_SESSION_CONTROL_ACK);
+    control_reference64(expected, 8u, 7u);
+    control_reference64(expected, 16u, 11u);
+    control_reference64(expected, 24u, 20u);
+    memset(actual, 0xa5, sizeof(actual));
+    ASSERT_EQ(break_world_session_encode_control(fixture.session, &control,
+                                                 actual, sizeof(actual)),
+              BREAK_WORLD_SESSION_CONTROL_WIRE_SIZE);
+    ASSERT_TRUE(memcmp(actual, expected, BREAK_WORLD_SESSION_CONTROL_WIRE_SIZE) == 0);
+
+    ASSERT_TRUE(break_world_session_rebaseline(fixture.session, 8u));
+    control.level_generation = 8u;
+    memset(expected, 0, sizeof(expected));
+    memcpy(expected, "BRWC", 4u);
+    control_reference16(expected, 4u, 2u);
+    control_reference16(expected, 6u, BREAK_WORLD_SESSION_CONTROL_ACK);
+    control_reference64(expected, 8u, 7u);
+    control_reference64(expected, 16u, 11u);
+    control_reference64(expected, 24u, 20u);
+    control_reference64(expected, 32u, 8u);
+    memset(actual, 0, sizeof(actual));
+    ASSERT_EQ(break_world_session_encode_control(fixture.session, &control,
+                                                 actual, sizeof(actual)),
+              BREAK_WORLD_SESSION_CONTROL_WIRE_SIZE_V2);
+    ASSERT_TRUE(memcmp(actual, expected, sizeof(expected)) == 0);
+
+    memset(&control, 0, sizeof(control));
+    control.kind = BREAK_WORLD_SESSION_CONTROL_NEED_FULL;
+    control.level_generation = 8u;
+    memset(expected, 0, sizeof(expected));
+    memcpy(expected, "BRWC", 4u);
+    control_reference16(expected, 4u, 2u);
+    control_reference16(expected, 6u, BREAK_WORLD_SESSION_CONTROL_NEED_FULL);
+    control_reference64(expected, 32u, 8u);
+    memset(actual, 0xa5, sizeof(actual));
+    ASSERT_EQ(break_world_session_encode_control(fixture.session, &control,
+                                                 actual, sizeof(actual)),
+              BREAK_WORLD_SESSION_CONTROL_WIRE_SIZE_V2);
+    ASSERT_TRUE(memcmp(actual, expected, sizeof(expected)) == 0);
+    fixture_dispose(&fixture);
+}
+
+TEST(world_session_control_encoding_failures_leave_output_untouched)
+{
+    Fixture fixture;
+    BreakWorldSessionControl control;
+    u8 sentinel[40];
+    u8 actual[40];
+
+    ASSERT_TRUE(fixture_init(&fixture));
+    memset(&control, 0, sizeof(control));
+    control.kind = BREAK_WORLD_SESSION_CONTROL_ACK;
+    control.delta_id = 7u;
+    control.target_snapshot_id = 11u;
+    control.target_tick = 20u;
+    control.level_generation = TEST_LEVEL;
+    memset(sentinel, 0xa5, sizeof(sentinel));
+    memset(actual, 0xa5, sizeof(actual));
+    ASSERT_EQ(break_world_session_encode_control(fixture.session, &control, actual, 31u), 0u);
+    ASSERT_TRUE(memcmp(actual, sentinel, sizeof(actual)) == 0);
+    control.delta_id = 0u;
+    ASSERT_EQ(break_world_session_encode_control(fixture.session, &control,
+                                                 actual, sizeof(actual)), 0u);
+    ASSERT_TRUE(memcmp(actual, sentinel, sizeof(actual)) == 0);
+    control.delta_id = 7u;
+    control.kind = 0u;
+    ASSERT_EQ(break_world_session_encode_control(fixture.session, &control,
+                                                 actual, sizeof(actual)), 0u);
+    ASSERT_TRUE(memcmp(actual, sentinel, sizeof(actual)) == 0);
+    control.kind = BREAK_WORLD_SESSION_CONTROL_ACK;
+    control.level_generation = TEST_LEVEL - 1u;
+    ASSERT_EQ(break_world_session_encode_control(fixture.session, &control,
+                                                 actual, sizeof(actual)), 0u);
+    ASSERT_TRUE(memcmp(actual, sentinel, sizeof(actual)) == 0);
+    control.level_generation = TEST_LEVEL;
+    ASSERT_EQ(break_world_session_encode_control(NULL, &control, actual, sizeof(actual)), 0u);
+    ASSERT_EQ(break_world_session_encode_control(fixture.session, NULL, actual, sizeof(actual)), 0u);
+    ASSERT_EQ(break_world_session_encode_control(fixture.session, &control, NULL,
+                                                 sizeof(actual)), 0u);
+    ASSERT_TRUE(memcmp(actual, sentinel, sizeof(actual)) == 0);
+
+    ASSERT_TRUE(break_world_session_rebaseline(fixture.session, 8u));
+    ASSERT_EQ(break_world_session_encode_control(fixture.session, &control, actual, 39u), 0u);
+    ASSERT_TRUE(memcmp(actual, sentinel, sizeof(actual)) == 0);
+    control.level_generation = 8u;
+    ASSERT_EQ(break_world_session_encode_control(fixture.session, &control, actual, 39u), 0u);
+    ASSERT_TRUE(memcmp(actual, sentinel, sizeof(actual)) == 0);
+    fixture_dispose(&fixture);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(world_session_epoch_open_close_and_empty_baseline);
     RUN_TEST(world_session_full_is_applied_only_by_drain_and_advances_baseline);
@@ -967,4 +1085,6 @@ TEST_MAIN_BEGIN()
     RUN_TEST(world_session_close_releases_confirmed_baseline);
     RUN_TEST(world_session_rebaseline_validates_level_and_resets_receiver);
     RUN_TEST(world_session_rebaseline_bad_full_recovers_and_reopen_keeps_level);
+    RUN_TEST(world_session_control_encoding_preserves_v1_and_v2_wire);
+    RUN_TEST(world_session_control_encoding_failures_leave_output_untouched);
 TEST_MAIN_END()

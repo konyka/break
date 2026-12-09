@@ -93,6 +93,11 @@ size_t break_world_session_drain(BreakWorldSession *session,
 bool break_world_session_poll_control(BreakWorldSession *session,
                                       BreakConnectionKey connection,
                                       BreakWorldSessionControl *out_control);
+/* Returns the exact BRWC size (32 for initial-level v1, 40 after rebaseline).
+ * Invalid fields or insufficient capacity return 0 without modifying out. */
+usize break_world_session_encode_control(const BreakWorldSession *session,
+                                         const BreakWorldSessionControl *control,
+                                         u8 *out, usize capacity);
 BreakNetSendResult break_world_session_send_control(
     BreakWorldSession *session, BreakConnectionKey connection,
     const BreakWorldSessionControl *control);

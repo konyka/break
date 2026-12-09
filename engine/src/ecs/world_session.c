@@ -488,6 +488,40 @@ static bool world_session_control_valid(const BreakWorldSessionControl *control)
     return false;
 }
 
+usize break_world_session_encode_control(const BreakWorldSession *session,
+                                         const BreakWorldSessionControl *control,
+                                         u8 *out, usize capacity)
+{
+    u16 version;
+    usize payload_size;
+    if (!session || !out || !world_session_control_valid(control)) return 0u;
+    if (session->level_generation == session->initial_level_generation) {
+        if (control->level_generation != 0u &&
+            control->level_generation != session->initial_level_generation) {
+            return 0u;
+        }
+        version = 1u;
+        payload_size = BREAK_WORLD_SESSION_CONTROL_WIRE_SIZE;
+    } else {
+        if (control->level_generation == 0u ||
+            control->level_generation != session->level_generation) {
+            return 0u;
+        }
+        version = 2u;
+        payload_size = BREAK_WORLD_SESSION_CONTROL_WIRE_SIZE_V2;
+    }
+    if (capacity < payload_size) return 0u;
+    memset(out, 0, payload_size);
+    memcpy(out, "BRWC", 4u);
+    put16(out + 4u, version);
+    put16(out + 6u, (u16)control->kind);
+    put64(out + 8u, control->delta_id);
+    put64(out + 16u, control->target_snapshot_id);
+    put64(out + 24u, control->target_tick);
+    if (version == 2u) put64(out + 32u, control->level_generation);
+    return payload_size;
+}
+
 BreakNetSendResult break_world_session_send_control(
     BreakWorldSession *session, BreakConnectionKey connection,
     const BreakWorldSessionControl *control)
@@ -500,38 +534,17 @@ BreakNetSendResult break_world_session_send_control_correlated(
     const BreakWorldSessionControl *control, u64 correlation_id)
 {
     u8 payload[BREAK_WORLD_SESSION_CONTROL_WIRE_SIZE_V2];
-    u16 version;
-    size_t payload_size;
+    usize payload_size;
     if (!session || !session->reactor) return BREAK_NET_SEND_CLOSED;
     if (world_session_connection_index(session, connection) == session->max_connections)
         return BREAK_NET_SEND_CLOSED;
-    if (!world_session_control_valid(control)) return BREAK_NET_SEND_INVALID;
-    if (session->level_generation == session->initial_level_generation) {
-        if (control->level_generation != 0u &&
-            control->level_generation != session->initial_level_generation) {
-            return BREAK_NET_SEND_INVALID;
-        }
-        version = 1u;
-        payload_size = BREAK_WORLD_SESSION_CONTROL_WIRE_SIZE;
-    } else {
-        if (control->level_generation == 0u ||
-            control->level_generation != session->level_generation) {
-            return BREAK_NET_SEND_INVALID;
-        }
-        version = 2u;
-        payload_size = BREAK_WORLD_SESSION_CONTROL_WIRE_SIZE_V2;
-    }
-    memset(payload, 0, sizeof(payload));
-    memcpy(payload, "BRWC", 4u);
-    put16(payload + 4u, version);
-    put16(payload + 6u, (u16)control->kind);
-    put64(payload + 8u, control->delta_id);
-    put64(payload + 16u, control->target_snapshot_id);
-    put64(payload + 24u, control->target_tick);
-    if (version == 2u) put64(payload + 32u, control->level_generation);
-    return break_net_reactor_send_correlated(session->reactor, connection,
-                                             BREAK_NET_MESSAGE_ID_WORLD_CONTROL, version,
-                                             correlation_id, payload, payload_size);
+    payload_size = break_world_session_encode_control(session, control, payload,
+                                                      sizeof(payload));
+    if (payload_size == 0u) return BREAK_NET_SEND_INVALID;
+    return break_net_reactor_send_correlated(
+        session->reactor, connection, BREAK_NET_MESSAGE_ID_WORLD_CONTROL,
+        payload_size == BREAK_WORLD_SESSION_CONTROL_WIRE_SIZE_V2 ? 2u : 1u,
+        correlation_id, payload, payload_size);
 }
 
 bool break_world_session_handle_control(BreakConnectionKey connection,

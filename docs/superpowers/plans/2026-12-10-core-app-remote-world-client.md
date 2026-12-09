@@ -52,7 +52,7 @@ usize break_world_session_encode_control(const BreakWorldSession *session,
                                          u8 *out, usize capacity);
 ```
 
-- [ ] **Step 1: 写独立 v1/v2 golden 与失败原子性 RED**
+- [x] **Step 1: 写独立 v1/v2 golden 与失败原子性 RED**
 
 在 `test_world_session.c` 增加不调用生产编码器的 `reference16/reference64`。构造 `Fixture`，首代 ACK 为 kind=2、delta=7、target=11、tick=20、level=7，期望 32 字节中 magic=`BRWC`、v1、字段按既有偏移且没有 level 尾部。随后 `break_world_session_rebaseline(session, 8)`，同字段 level=8 必须得到 40 字节、v2、offset 32 的 `u64le(8)`。NEED_FULL 的 delta=0 合法；kind=0、ACK delta=0、短缓冲、错误 level、NULL 均返回 0 且 `0xa5` sentinel 不变。
 
@@ -90,7 +90,7 @@ TEST(world_session_control_encoding_matches_existing_wire) {
 
 同一用例逐项恢复 expected 中 v1 未写字段为零；注册到 `TEST_MAIN_BEGIN()`，不替换既有控制用例。
 
-- [ ] **Step 2: 构建并取得缺接口 RED**
+- [x] **Step 2: 构建并取得缺接口 RED**
 
 ```bash
 cmake --build build-baseline --parallel 3 --target test_world_session
@@ -98,13 +98,13 @@ cmake --build build-baseline --parallel 3 --target test_world_session
 
 Expected: 新函数未声明/未定义的真实编译或链接失败；不把行为 RED 写成已运行。
 
-- [ ] **Step 3: 提取最小共享实现**
+- [x] **Step 3: 提取最小共享实现**
 
 把 `world_session_control_valid()` 与 `break_world_session_send_control_correlated()` 中的版本、level、payload 写入顺序原样放入新 helper。首代允许 level 为 0 或 initial，v1 为 32；换代要求 control.level 等于当前 level，v2 为 40。先完成全部校验，再向调用方缓冲写入。
 
 `send_control_correlated()` 保留 NULL session/reactor、未知 connection 的 CLOSED 优先级，再调用 helper；helper 返回 0 映射 INVALID，否则把原字节交给 `break_net_reactor_send_correlated()`。不改变 correlation、消息 id 或发送结果。
 
-- [ ] **Step 4: GREEN、既有收发和变异回归**
+- [x] **Step 4: GREEN、既有收发和变异回归**
 
 ```bash
 cmake --build build-baseline --parallel 3 --target \
@@ -115,7 +115,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 3/3 PASS。分别把首代改成 v2、省略 v2 level、失败时先清输出，新增 golden/原子性必须 RED；恢复后重跑。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add engine/src/ecs/world_session.h engine/src/ecs/world_session.c \

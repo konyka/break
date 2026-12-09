@@ -1,7 +1,7 @@
 # Core App 生产远端 World 客户端设计
 
 日期：2026-12-10
-状态：设计与实施计划已审定，尚未开始实现；不包含实现或验收通过声明。计划为 `docs/superpowers/plans/2026-12-10-core-app-remote-world-client.md`。
+状态：Task 1 的共享 BRWC 编码已按 TDD 交付；Task 2–6 尚未实施。完整生产客户端、远端验收和 CryENGINE parity 均不在该中间状态中。计划为 `docs/superpowers/plans/2026-12-10-core-app-remote-world-client.md`，证据见 `Implementation_Status.md`。
 
 ## 1. 目标与边界
 

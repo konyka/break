@@ -16141,3 +16141,10 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **文档 HEAD 复验**：`678607adfffb87acef0deeef618862aba26edeb0` 上三个 archive 合同再次 **3/3 PASS**（164.32 秒），no-tests `core_app` 构建及命名/编码/CI 语义 **3/3 PASS**，工作树干净。没有拿实现提交 `b488012b` 的 archive 结果代替最终文档 HEAD 复验。
 - **实际远端状态**：`git push origin cryengine-behavior-parity` 成功，`git ls-remote origin refs/heads/cryengine-behavior-parity` 确认为 `678607adfffb87acef0deeef618862aba26edeb0`。`gh run list --repo konyka/break --branch cryengine-behavior-parity --limit 20` 无输出，同分支 PR 查询为 `[]`；因此**远端 CI、Windows D3D12、Proton、实体 macOS/Windows、跨机与参考引擎动态差分均 NOT RUN**，不是 PASS。未直接推 master、未自动合并、未绕过 PAT 权限边界。
 - **长期目标边界**：这里只关闭 canonical 上下文、真实物理角色校正/回放与相应测试客户端的切片。完整生产客户端、共享 live World、通用多人战斗及全模块 CryENGINE 行为一致仍未完成，长期目标保持 active。工作树保留用于后续切片。
+
+## 生产远端 World 客户端 Task 1：共享 BRWC 编码（2026-12-10）
+
+- **范围**：新增 `break_world_session_encode_control()`，供后续无 reactor 的生产客户端复用 Session 的控制编码。首代仍为 BRWC v1/32 字节，换代后为 v2/40 字节并携带当前 level；旧 `send_control_correlated()` 的 CLOSED/INVALID 优先级、消息 id、correlation 和线上字节不变。
+- **TDD**：先新增独立 little-endian golden，覆盖首代 ACK、换代 ACK、NEED_FULL、错误 kind/delta/level、NULL、短缓冲和失败不修改 sentinel；生产接口缺失时测试实际编译 RED。实现后 World Session **17/17**，`test_world_session`、loopback、recovery **3/3 CTest PASS**。
+- **变异**：首代错用 v2、ACK 漏写 v2 level、校验前清输出三项分别使新增用例 RED，逐项恢复后 focused 再次 3/3。生产差异只有共享编码提取和测试，尚无远端客户端连接、World 应用或 CLI 新行为。
+- **边界**：本项不包含 `core_app_remote` 实现、完整生产客户端、远端 CI 或 CryENGINE 全模块 parity。规格与计划分别见 `docs/superpowers/specs/2026-12-10-core-app-remote-world-client-design.md` 和 `docs/superpowers/plans/2026-12-10-core-app-remote-world-client.md`。
