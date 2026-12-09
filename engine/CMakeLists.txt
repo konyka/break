@@ -9844,6 +9844,16 @@ endif()
     target_include_directories(fuzz_physics_replay_context PRIVATE ${TEST_INCLUDE_DIRS})
     target_link_libraries(fuzz_physics_replay_context PRIVATE m)
 
+    add_executable(fuzz_core_app_character_prediction EXCLUDE_FROM_ALL
+        tests/fuzz_core_app_character_prediction.c
+        src/physics/character.c src/physics/physics_replay_context.c
+        src/physics/physics.c src/physics/bvh.c src/math/math.c src/core/log.c)
+    set_property(TARGET fuzz_core_app_character_prediction PROPERTY C_STANDARD 11)
+    target_include_directories(fuzz_core_app_character_prediction PRIVATE
+        ${TEST_INCLUDE_DIRS} ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
+    target_link_libraries(fuzz_core_app_character_prediction PRIVATE
+        core_app_character_prediction m)
+
     if(BREAK_ENABLE_SNOWFLAKE AND BREAK_ENABLE_CRYPTO)
         add_executable(fuzz_break_identity_directory_wire EXCLUDE_FROM_ALL
             tests/fuzz_break_identity_directory_wire.c)
@@ -10019,6 +10029,10 @@ endif()
         add_test(NAME fuzz_physics_replay_context_smoke
                  COMMAND fuzz_physics_replay_context --seed 97 --iterations 2000)
         set_tests_properties(fuzz_physics_replay_context_smoke PROPERTIES LABELS "fuzz;physics")
+        add_test(NAME fuzz_core_app_character_prediction_smoke
+                 COMMAND fuzz_core_app_character_prediction --seed 97 --iterations 2000)
+        set_tests_properties(fuzz_core_app_character_prediction_smoke PROPERTIES
+            LABELS "fuzz;core_app;prediction")
         if(TARGET fuzz_break_identity_directory_wire)
             add_test(NAME fuzz_break_identity_directory_wire_smoke
                 COMMAND fuzz_break_identity_directory_wire --seed 97 --iterations 2000)

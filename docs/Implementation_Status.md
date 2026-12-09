@@ -16118,3 +16118,10 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **旧场景迁移**：`world-level-users` 与 `prediction-context` 均不再把 76 字节角色状态交给 24 字节整数预测器。先接受真实出生基线，再执行原八个输入；World 移动/落地、真实墙/载具、旧 revision 原子拒绝、重连与旧 session 拒绝均保留。等待 World 时同步处理 BRPS，避免初始位置被漏掉。`prediction-context` 本次为 `messages=3 applied=3 latest_revision=21 session_changes=1 protocol_errors=0 stale_rejected=2`，旧/新 tick 仍为 1/9、revision 2/3。
 - **断言语义**：旧整数路径的“零误预测”不再适用于真实角色：等待输入提交期间，同 tick 的合法 idle 状态更新与 pending 回放会产生真实 correction。旧场景保留输入全部确认、protocol_errors=0，并新增最终表现与最新服务器状态的逐字节比较；不把合法校正隐藏成 0。`world-level-users` 本次报告 `corrections=56 replayed=160`，仍正常收敛且 World moved/grounded 为真。
 - **验证**：新回路、prediction-context、world-level-users、普通 prediction、combat 和 CI 执行语义 **6/6 CTest PASS**。忽略指纹、直接替换预测器而不 replay 两个变异均实际 RED 后恢复。macOS Snowflake 选择式本地 `ctest -N` 为 **27**；远端 CI、实体平台、跨机、完整生产客户端、共享 live World 和全模块 CryENGINE parity 仍未验证或未交付。
+
+## 真实角色预测 Task 6：fuzz、sanitizer 与普通回归证据（2026-12-10）
+
+- **fuzz 与 CI**：新增 `fuzz_core_app_character_prediction`，从全字段合法 BRLC 做位翻转、截断、插入/删除、magic/version、布尔/保留位、支撑、过滤、fingerprint 和非有限浮点变异。接受时 decode→encode 必须逐字节相同，拒绝时输出全零。固定 seed 97、2000 次为 `accepted=340 rejected=1738`；接受尾随的解码变异实际 RED 并恢复。三条 CI fuzz 显式构建列表与执行语义均先 RED 后 GREEN，CTest smoke 已注册且显式构建。
+- **sanitizer**：Clang ASan+UBSan、leak 检测下 13 项相关单测和真实 core_app/客户端场景 **13/13 PASS**；GCC TSan 的纯库、预测、历史、Session、transport **7/7 PASS**，无报告。两棵树首轮均因漏建 `test_break_prediction_wire` 而有一项 Not Run；补建后完整重跑通过，没有删选或隐藏该问题。真实 Lua/core_app 进程没有计入 TSan 通过。
+- **普通全量**：完整构建后 645 项为 **639 PASS、2 FAIL、4 个既有条件 SKIP**，无意外 Not Run。两个失败是 `test_core_app_contract_compat` 和 `test_core_app_ctest_config_contract`，原因均为当时未提交的 fuzz 源不在 `git archive HEAD` 中；不是运行时失败。四个 skip 仍依次为 D3D12 依赖门和三个 nm 能力合同。no-tests `core_app` 再次构建通过。
+- **待完成**：独立评审尚在运行；上述 archive 失败必须在提交后按最终 HEAD 重跑 `crash_build_contract`、`contract_compat`、`ctest_config_contract`，随后才能推送。本记录不把任何进行中的验收写成 PASS，也不关闭完整 CryENGINE parity。

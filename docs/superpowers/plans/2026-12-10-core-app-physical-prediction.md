@@ -628,13 +628,13 @@ Expected: 文档记录真实 correction/replay 数值和仍未覆盖的平台，
 - Consumes: 前五任务全部产物。
 - Produces: 可重复 fuzz、评审、sanitizer、全量、最终 HEAD archive 与真实远端状态。
 
-- [ ] **Step 1: 建立 BRLC fuzz 和 CI 构建门禁**
+- [x] **Step 1: 建立 BRLC fuzz 和 CI 构建门禁**
 
 `fuzz_core_app_character_prediction --seed N --iterations N` 从全字段合法 76 字节状态做位翻转、截断、插入、删除、magic/version、布尔/保留位、支撑、过滤、fingerprint 和非有限浮点变异。接受时必须 decode 后重新 encode 逐字节相同；拒绝时输出清零。先以接受尾随的实现确认 fuzz RED，再恢复严格解码。
 
 加入三个现有 CI fuzz 显式构建列表与执行语义合同，先 RED 后 GREEN。CTest 注册 `fuzz_core_app_character_prediction_smoke`，目标 `EXCLUDE_FROM_ALL`，最终必须显式构建。
 
-- [ ] **Step 2: 运行 focused、fuzz 和 sanitizer**
+- [x] **Step 2: 运行 focused、fuzz 和 sanitizer**
 
 ```bash
 ./build-baseline/fuzz_core_app_character_prediction --seed 97 --iterations 2000

@@ -2,7 +2,7 @@
 
 日期：2026-12-09
 
-状态：实施中；Task 1–5 已交付 76 字节 BRLC、tick-aware 预测器、真实碰撞上下文步进、显式提交 tick、生产端角色生命周期及独立客户端真实校正回放，并通过 focused 测试。fuzz/评审和完整交付尚未完成。各阶段证据见 `Implementation_Status.md`，不包含远端验收结论。
+状态：实施中；Task 1–5 已交付并通过 focused 测试。Task 6 的 BRLC fuzz、三条 CI 构建门禁、完整普通回归和适用的 sanitizer 已实际执行；独立评审、最终 HEAD archive 与远端交付尚未完成。各阶段证据见 `Implementation_Status.md`，不包含远端验收结论。
 
 ## 1. 目标与范围
 
