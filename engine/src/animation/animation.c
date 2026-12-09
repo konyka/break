@@ -116,6 +116,8 @@ void anim_blend_state_init(AnimBlendState *state, u32 bone_count) {
         state->layers[i].weight  = 0.0f;
         state->layers[i].mode    = ANIM_BLEND_OVERRIDE;
         state->layers[i].looping = true;
+        memset(state->layers[i].joint_enabled, 1,
+               sizeof(state->layers[i].joint_enabled));
     }
 }
 
@@ -154,6 +156,21 @@ void anim_layer_set_weight(AnimBlendState *state, u32 layer, f32 weight) {
 void anim_layer_set_bone_mask(AnimBlendState *state, u32 layer, u64 mask) {
     if (!state || layer >= ANIM_MAX_LAYERS) return;
     state->layers[layer].bone_mask = mask;
+}
+
+bool anim_layer_set_joint_enabled(AnimBlendState *state, u32 layer,
+                                  u32 joint, bool enabled) {
+    if (!state || layer >= ANIM_MAX_LAYERS || joint >= state->bone_count ||
+        joint >= ANIM_BLEND_MAX_BONES) return false;
+    state->layers[layer].joint_enabled[joint] = enabled ? 1u : 0u;
+    return true;
+}
+
+bool anim_layer_joint_enabled(const AnimBlendState *state,
+                              u32 layer, u32 joint) {
+    if (!state || layer >= ANIM_MAX_LAYERS || joint >= state->bone_count ||
+        joint >= ANIM_BLEND_MAX_BONES) return false;
+    return state->layers[layer].joint_enabled[joint] != 0u;
 }
 
 void anim_layer_set_mode(AnimBlendState *state, u32 layer, AnimBlendMode mode) {

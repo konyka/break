@@ -109,6 +109,40 @@ TEST(bone_mask_filters)
     anim_blend_state_destroy(&st);
 }
 
+TEST(joint_enable_defaults_and_all_joints)
+{
+    AnimBlendState st;
+    anim_blend_state_init(&st, ANIM_BLEND_MAX_BONES);
+    for (u32 layer = 0; layer < ANIM_MAX_LAYERS; ++layer) {
+        const u32 joints[] = {0u, 63u, 64u, 127u};
+        for (u32 i = 0; i < 4u; ++i) {
+            ASSERT_TRUE(anim_layer_joint_enabled(&st, layer, joints[i]));
+            ASSERT_TRUE(anim_layer_set_joint_enabled(&st, layer, joints[i], false));
+            ASSERT_FALSE(anim_layer_joint_enabled(&st, layer, joints[i]));
+            ASSERT_TRUE(anim_layer_set_joint_enabled(&st, layer, joints[i], true));
+            ASSERT_TRUE(anim_layer_joint_enabled(&st, layer, joints[i]));
+        }
+    }
+    anim_blend_state_destroy(&st);
+    ASSERT_FALSE(anim_layer_joint_enabled(&st, 0u, 0u));
+}
+
+TEST(joint_enable_invalid_calls_are_atomic)
+{
+    AnimBlendState st;
+    anim_blend_state_init(&st, 4u);
+    AnimBlendState before = st;
+    ASSERT_FALSE(anim_layer_set_joint_enabled(NULL, 0u, 0u, false));
+    ASSERT_FALSE(anim_layer_set_joint_enabled(&st, ANIM_MAX_LAYERS, 0u, false));
+    ASSERT_FALSE(anim_layer_set_joint_enabled(&st, 0u, 4u, false));
+    ASSERT_FALSE(anim_layer_set_joint_enabled(&st, 0u, 128u, false));
+    ASSERT_TRUE(memcmp(&st, &before, sizeof(st)) == 0);
+    ASSERT_FALSE(anim_layer_joint_enabled(NULL, 0u, 0u));
+    ASSERT_FALSE(anim_layer_joint_enabled(&st, ANIM_MAX_LAYERS, 0u));
+    ASSERT_FALSE(anim_layer_joint_enabled(&st, 0u, 4u));
+    anim_blend_state_destroy(&st);
+}
+
 /* ----------------------------------------------------------------------- */
 /*  Blend evaluation with translation clip                                 */
 /* ----------------------------------------------------------------------- */
@@ -966,6 +1000,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(layer_weight_clamped);
     RUN_TEST(layer_stop);
     RUN_TEST(bone_mask_filters);
+    RUN_TEST(joint_enable_defaults_and_all_joints);
+    RUN_TEST(joint_enable_invalid_calls_are_atomic);
     RUN_TEST(blend_evaluate_translation);
     RUN_TEST(blend_evaluate_two_layers);
     RUN_TEST(additive_layer_leaves_unaddressed_bones_untouched);

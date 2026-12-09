@@ -8,8 +8,8 @@
  *
  * Constraints:
  *   - No dynamic memory allocation (all storage is fixed-size).
- *   - Bone mask is a 64-bit bitmask; bones with index < 64 can be masked
- *     individually. A mask value of 0 means "no filtering" (all bones).
+ *   - The legacy bone mask is a 64-bit bitmask; its zero value means no filtering.
+ *     A separate per-layer enable array covers every joint and defaults to enabled.
  *   - Backward compatible with existing skeleton/AnimClip API.
  */
 
@@ -33,6 +33,7 @@ typedef struct {
     f32           weight;
     AnimBlendMode mode;
     u64           bone_mask;
+    u8            joint_enabled[ANIM_BLEND_MAX_BONES];
     bool          looping;
     bool          active;
 } AnimationLayer;
@@ -89,6 +90,10 @@ void anim_blend_state_destroy(AnimBlendState *state);
 void anim_layer_play(AnimBlendState *state, u32 layer, u32 clip_index, f32 speed, bool loop);
 void anim_layer_set_weight(AnimBlendState *state, u32 layer, f32 weight);
 void anim_layer_set_bone_mask(AnimBlendState *state, u32 layer, u64 mask);
+bool anim_layer_set_joint_enabled(AnimBlendState *state, u32 layer,
+                                  u32 joint, bool enabled);
+bool anim_layer_joint_enabled(const AnimBlendState *state,
+                              u32 layer, u32 joint);
 void anim_layer_set_mode(AnimBlendState *state, u32 layer, AnimBlendMode mode);
 void anim_layer_stop(AnimBlendState *state, u32 layer);
 
