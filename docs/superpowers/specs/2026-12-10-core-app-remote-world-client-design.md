@@ -1,0 +1,168 @@
+# Core App 生产远端 World 客户端设计
+
+日期：2026-12-10
+状态：设计已审定，待实施；不包含实现或验收通过声明。
+
+## 1. 目标与边界
+
+长期目标仍是与 CryENGINE 行为一致。本切片只补一个现存生产缺口：`core_app` 目前只能做服务端，World 接收和角色预测只存在于 `test_core_app_net_client`。新增正式 `core_app_remote` 组件和 `core_app --connect` 入口，让发布二进制本身能通过固定 Snowflake、TLS、AUTH-v2、CSNP、BRFG/BRWD/BRWC 接收并重建服务端权威 World。
+
+本切片交付的是**单连接、单线程、只读的远端 World 接收器**。它有自己的客户端 `World`，可用于后续渲染和预测接线；它不是完整游戏客户端。
+
+明确不包含：
+
+- 不启动本地权威关卡、AI、物理或战斗，不运行服务端 scenario。
+- 不把收到的 World 合并进服务端权威 simulation，不授予客户端伤害裁决权。
+- 不发送 BRPI，不接 BRCC/BRLC 角色预测；现有独立客户端预测测试继续保留。
+- 不扩展服务端 `BreakNetReactor` 的 acceptor 模型，不修改 Snowflake。
+- 不做自动重连、多服务器、WAN、公网、跨机或实体 Windows/macOS 验收。
+- 不宣称完整 CryNetwork 或 CryENGINE parity。
+
+## 2. 现状与不可重复实施的能力
+
+源码核对结果：
+
+- `core_app_net_transport.c:1831` 的 `net_world_advance_level()` 已在生产服务端自动提交并确认 World REBASELINE；`net_tick()` 在 `core_app_net_transport.c:4068` 起调用它。
+- `test_core_app_net_transport.c:2961` 起已经覆盖换级 full、ACK 后 delta、低代际不回退、submit OVERLOAD 后重试及外部 drain 后的代际同步。
+- 因此“生产关卡自动重建基线”不是本切片的新工作。`docs/cross_engine/missing_capabilities.md` 当前状态段若仍把它列为缺口，应在实施时修正；历史收据不改写。
+- `engine/tests/test_core_app_net_client.c` 的 `NetClient` 只支持 POSIX loopback，默认构造未启用 CA 校验的 Snowflake TLS，并含测试报告、固定地址和静态接收缓冲。不能直接改名为生产模块。
+
+Snowflake pin 固定为 `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`。直接使用其中的 `SnowSocket`、`SnowSocketResolve`、`SnowPoller`、`SnowNetworkBuffer` 和 `SnowSsl*`；不重新实现 socket、TLS 记录层或缓冲协议。
+
+## 3. 方案比较
+
+1. **采用：新增生产 `core_app_remote`。** 组件独占客户端连接、TLS、envelope 和 World Session；`main.c` 只负责参数与运行入口。优点是不污染服务端 reactor、可独立单测并复用正式 World Session。代价是需要完整实现客户端 I/O 与生命周期，不能只包装测试函数。
+2. **给 `BreakNetReactor` 增加主动连接。** 长期可统一客户端和服务端事件模型，但当前实现、TLS 配置、身份 epoch、close 和测试都围绕 accepted connection。改动面远大于只读 World 接收，不在本切片。
+3. **把 `test_core_app_net_client` 编入生产。** 代码量最少，但会带入 POSIX、无 CA 验证、全局测试状态和报告后门，拒绝采用。
+
+## 4. 架构与公共接口
+
+新增 `engine/apps/core_app/core_app_remote.{h,c}`，正式静态库目标只在网络构建中生成并链入 `core_app`。无网络构建不链接 Snowflake，也不增加相关符号。
+
+```c
+typedef struct CoreAppRemoteClient CoreAppRemoteClient;
+
+typedef struct CoreAppRemoteConfig {
+    const char *host;
+    u16 port;
+    const char *ca_file;
+    const char *cert_file; /* 可选客户端证书；与 key_file 成对 */
+    const char *key_file;
+    u8 key_id[8];
+    u8 psk[32];
+    u32 io_timeout_ms;     /* 每次连接、读写及握手的有限等待 */
+} CoreAppRemoteConfig;
+
+typedef struct CoreAppRemoteStats {
+    u64 session_id;
+    u64 level_generation;
+    u64 snapshot_id;
+    u64 snapshot_tick;
+    u64 welcomes;
+    u64 core_snapshots;
+    u64 applied_packets;
+    u64 level_rebaselines;
+    u64 acks_sent;
+    u64 need_full_sent;
+    u64 protocol_errors;
+    usize entity_count;
+} CoreAppRemoteStats;
+
+CoreAppRemoteClient *core_app_remote_create(const CoreAppRemoteConfig *config);
+BreakRuntimeError core_app_remote_connect(CoreAppRemoteClient *client);
+BreakRuntimeError core_app_remote_step(CoreAppRemoteClient *client);
+BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
+                                      u64 target_packets, FILE *trace);
+const World *core_app_remote_world(const CoreAppRemoteClient *client);
+void core_app_remote_stats(const CoreAppRemoteClient *client,
+                           CoreAppRemoteStats *out);
+void core_app_remote_destroy(CoreAppRemoteClient *client);
+```
+
+约束：
+
+- `create` 只复制配置并分配对象，不进行网络 I/O。host/CA/证书路径由组件复制，PSK 和 key id 按值复制。
+- `connect` 完成有限等待的地址解析、非阻塞连接、TLS、CHALLENGE、AUTH-v2 和唯一 SESW welcome；失败返回非 OK 且可由 `destroy` 完整回收。不是只发 AUTH 就报告已连接。
+- `step`、`run`、World 读取和 `destroy` 同属调用线程；组件不创建 worker，不导出可变 World。`core_app_remote_world()` 返回的借用指针在下次 `step/run/destroy` 前有效。
+- `step` 可处理零个或多个已到达的 envelope；空读不是协议错误。对端关闭、超时和畸形输入用既有 `BreakRuntimeError` 分类，不把 CLOSED 当成功应用一个 World 包。
+- `run(target_packets>0)` 只在成功 drain 的 World 包达到该数量后正常结束；`0` 表示持续到对端关闭。连接未完成目标就关闭时返回 CLOSED。CLI 将非 OK 映射为非零退出。
+- 配置要求非空 host、非零 port、非空 CA、非零 `io_timeout_ms`。证书和私钥必须同时提供或同时为空。PSK 全零、非法路径或半成品配置 fail-closed。
+- Snowflake 的 `verify_peer=true` 与显式 CA 始终开启。当前 pin 没有客户端 SNI/hostname 钩子，本切片只承诺“由指定私有 CA 认证对端”，不冒充 hostname/WAN 身份验证。可选客户端证书只用于 mTLS，不替代 AUTH-v2。
+
+## 5. I/O 与协议数据流
+
+### 5.1 连接与收发
+
+1. `SnowSocketResolve` 同时允许 IPv4/IPv6；逐个地址建立非阻塞 `SnowSocket`，用 `SnowPoller` 和共同 deadline 等待连接结果，再以 `SnowSocketConnectCheck()` 确认。
+2. TLS 使用 `SnowSslCtxNew`，设置 `ca_file`、`verify_peer=true` 和可选 cert/key；`SnowSslInit(..., false)` 后通过 `SnowSslDoHandshake` 完成握手。禁止复制测试客户端的零配置 TLS。
+3. 密文读写使用 `SnowSocketRecv/Send`，plaintext/ciphertext 使用 `SnowNetworkBuffer`。读写分别由 `SnowPoller` 的 read/write readiness 驱动，EAGAIN 不是错误；EINTR 和平台差异留给 Snowflake。
+4. 每个 envelope 发送都经过现有 `break_net_envelope_encode()` 与默认 registry，sequence 从 1 单调增加。TLS write 后完整冲刷本次密文；部分写必须保留偏移继续，超时报错并关闭，不把部分帧当作已发送。
+5. 单帧上限为 `BREAK_NET_ENVELOPE_MAX_SIZE`；接收先验证 header 声明长度再等待完整帧。envelope 使用带上下文的 decoder，重复 sequence、非法 flags、未知 id、过大 payload 均拒绝。payload 仅在当次同步处理期间借用组件帧缓冲。
+
+### 5.2 认证与应用消息
+
+- 只接受 v1 CHALLENGE 的 16 字节 nonce，AUTH 使用现有 `BRKAUTH2` 上下文和 `break_crypto_hmac_sha256()`。客户端 nonce 由 `break_crypto_random()` 生成，不使用测试常量。
+- AUTH 后、任何 CSNP/BRWD 应用前必须收到恰好一个合法 SESW。重复 welcome、welcome 前应用消息、空 session id 都计协议错误并失败。
+- CSNP 使用现有严格 `core_app_snapshot_decode()`，用于发现当前 level 和诊断实体数；它不直接写入 World。
+- 服务端 clock request 用现有 `core_app_clock_probe_answer/encode()` 回应，接收时间取实际读取时刻。其他与本切片无关的已注册消息不改变 World。
+- 本切片不处理 BRPS/BRCC，不因收到它们创建预测器或修改本地表现。
+
+### 5.3 World 重建与控制
+
+客户端只使用当前基本 World schema（组件 1..6，类型和 flags 与服务端一致）。本地 `BreakWorldSession` 只有一个内部逻辑连接 key；该 key 不是网络上的 Snowflake connection key。
+
+1. 首个 CSNP 确定 level 后创建 schema registry、空 `World` 和有界 World Session，再 open 本地逻辑连接。容量沿用现有 World loopback 的单连接预算，不允许报文声明驱动无界分配。
+2. BRFG 通过真实 `break_replication_session_handle_message()` 进入 `break_world_session_bridge()`。收包/重组本身不得改变 World。
+3. 只有显式 `break_world_session_drain()` 能把 completion 应用到客户端 World。drain 后用 `break_world_session_baseline()` 和 `break_world_snapshot_build()` 核对 target id/tick/schema；不一致计错误，不把部分状态报告为成功。
+4. 每次 drain 后用 `break_world_session_poll_control()` 取本地 ACK/NEED_FULL。新增加工纯函数 `break_world_session_encode_control()`，从同一 Session 的既有控制编码实现提取，供无 reactor 的客户端复用；wire 仍精确为 BRWC v2、40 字节、消息 `0x400B`。原服务端发送路径和既有控制 golden 不变。
+5. ACK 只在对应 target 已成功 drain 后发送。base mismatch 或需要恢复时发 NEED_FULL，旧 World 保持到最后一个合法 full 成功。控制发送失败使运行失败，不能继续假装已确认。
+6. 每个成功应用写一条稳定 trace：`event=network_client_world level=... tick=... snapshot=... entities=...`；结束时输出包含上述 stats 的单行 `event=network_client_stats`。默认离线/服务端 trace 不增加这些行。
+
+## 6. 关卡换代与失败原子性
+
+CSNP 的 level 只允许保持或严格增加：
+
+- 同级只更新诊断计数，不重置 World Session。
+- 更低 level 计 stale/协议错误，不改变当前 World 或 Session。
+- 更高 level 先调用真实 `break_world_session_rebaseline(new_level)`，重新 open 本地连接并更新 stream epoch；随后只接受新 level 的合法 full。
+- rebaseline 只清网络接收基线/history/completion，**不直接清空或替换调用方可见 World**。可见 World 保持上一已验证 target，直到新 level 的 full 在 drain 中成功提交。
+- 旧 level 的 BRWD、CSNP、控制或迟来 completion 均不得进入新代。失败路径不推进 `CoreAppRemoteStats.level_generation/snapshot_id/tick`，也不增加 applied count。
+
+这复用现有服务端自动换代，而不是新增另一套换级策略。跨连接共享仍只是服务端 immutable publication；客户端 World 是本进程独立副本，不是共享 live `World *`。
+
+## 7. CLI 与生产生命周期
+
+新增：
+
+```text
+core_app --network --connect HOST:PORT --world-replication \
+  --client-ca PATH --psk-env NAME [--client-cert PATH --client-key PATH] \
+  [--client-key-id-hex 16_HEX_DIGITS] [--frames N] [--trace PATH]
+```
+
+- `--connect` 与 `--network --world-replication` 同时使用；缺任何必需项在打开 socket 前退出 2。
+- `--client-key-id-hex` 精确表示 8 字节；缺省为现有 PSK 身份 `coreapp1`。这不是逐设备 keyring 管理，只决定 AUTH-v2 key id。
+- `--frames N` 在客户端模式表示成功应用 N 个 World 包后主动结束；省略或配置默认 0 时持续到连接关闭。它与服务端 scenario 的帧预算语义分别写入帮助和文档。
+- `--connect` 与 `--bind`、`--port-file`、keyring/enroll/identity-directory、combat、prediction/level-users 等服务端专用组合冲突；不得静默退化成服务端。
+- `--psk-env` 仍通过现有 `core_app_net_take_secret_env()` 读取并移除环境变量。失败不会启动本地关卡作为回退。
+- 远程模式走独立接收循环，不创建 `CoreAppNetTransport`，不调用 `core_app_run()`，不初始化本地音频/GPU/物理。共享 console、日志和 trace 初始化保持现有行为。
+- 所有创建/连接/运行失败都进入唯一 destroy 路径；socket、poller、TLS 对象、World Session、schema 和 World 的释放顺序明确，重复清理不发生。
+
+## 8. TDD 与验收
+
+每个行为先取得真实 RED，再写最小实现：
+
+1. **配置与控制编码**：非法配置、cert/key 半对、全零 PSK、C/C++20 头兼容；BRWC v2 的 ACK/NEED_FULL 独立 golden 与非法字段。提取前后现有 Session 发送字节完全一致。
+2. **真实连接**：使用生产 `core_app --network` 服务端与正式 `core_app_remote`，验证 CA、TLS、随机 AUTH nonce、唯一 welcome 和非法序列拒绝。错误 CA、错误 PSK、无 welcome 和超时均失败且不创建有效 World。
+3. **真实 World**：接收完整分片，drain 前 World 不变，drain 后 id/tick/schema/实体匹配，再发精确 ACK。覆盖 delta、重复/乱序片段和 NEED_FULL 恢复；畸形 envelope/BRWD 不修改已验证 World。
+4. **生产换级**：同一 TLS/AUTH 连接从 level 1 收到 full、同级 delta，再到 level 2 的 full；可见 World 在新 full 前保持旧 target，旧 level 包不能改写新代。不得另开连接或重置进程取得通过。
+5. **CLI 与构建**：缺参数/冲突/坏 key id/不可用构建均 fail-closed；无网络目标不包含 Snowflake；真实发布 `core_app --connect` 进程达到目标包数并以 0 退出。
+6. **回归与交付**：相关普通测试、现有 World/预测/战斗回路、全部 fuzz、适用 ASan+UBSan/LSan 与 TSan、完整普通 CTest、no-tests 构建及最终 HEAD archive 合同。真实 Lua/core_app 进程若未纳入 TSan，继续明确写 NOT RUN。
+
+新增真实 CTest `test_core_app_network_remote_world`，macOS Snowflake 选择式同步由 **27** 增至 **28**，但只以实际 `ctest -N` 和远端收据为准。空 Actions 列表不能写成 CI PASS。
+
+## 9. 文档与完成标准
+
+实施同步更新 `client_prediction.md`、`core_app_integration.md`、`online_session_network.md`、`runtime_network.md`、`missing_capabilities.md` 和 `Implementation_Status.md`。历史段落保持原貌，当前状态段修正已交付的自动 rebaseline，新增“只读生产接收器”与“完整生产客户端”之间的区别。
+
+本切片完成必须同时有：正式目标链接、真实生产客户端到生产服务端的 TLS/AUTH/World/换级证据、严格失败与回归证据、文档、最终 HEAD archive 和实际远端状态。即使全部通过，也只关闭这个接收器切片，不关闭完整 CryENGINE 行为一致目标。
