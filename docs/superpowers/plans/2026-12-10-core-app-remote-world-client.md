@@ -535,7 +535,7 @@ ctest --test-dir build-combat-tsan --output-on-failure --no-tests=error -j3 \
 
 先构建各选中的目标，尤其是新 driver 和正式 core_app；任何 Not Run 都是失败，不缩小选择式。真实 Lua/core_app 进程若没有纳入 TSan，必须写 NOT RUN，不能由库级 TSan 推断服务端/客户端进程无 race。
 
-- [ ] **Step 3: 完整普通回归与最终 HEAD archive**
+- [x] **Step 3: 完整普通回归与最终 HEAD archive**
 
 ```bash
 cmake --build build-baseline --parallel 3

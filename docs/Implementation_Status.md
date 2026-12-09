@@ -16192,4 +16192,5 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **poller 错误**：仅测试库在地址切换的 Mod 注入一次 INVAL。旧实现忽略它并发出 ClientHello，报告 `connect=CLOSED` 且对端收到数据；修复后 `connect=FAILED rerun=FAILED calls=1 welcomes=0 applied=0 errors=0`，对端只观察到无数据关闭。只有 NOTFOUND 才回退 Add，其余错误不再忽略。生产库不编译 send/poller 接缝。
 - **末尾 stats 故障与复审**：独立评审发现该路径未置 failed；三次调用用例修复前为 `OK→FAILED→OK`，修复后为 `OK→FAILED→FAILED`，applied/ACK 保持 1、协议错误为 0。原 reviewer 复核确认 Fixed，未发现新的 Critical/Important；clock 与精确 welcome 的额外覆盖仅列为 Minor 建议。
 - **验证中间收据**：完整普通构建成功；第一次完整 647 项为 4 失败、4 个既有条件 SKIP，四项均由设计文档的两处禁用角色措辞引起。改为中性“完整客户端”后 naming/dangling 两项通过；contract/archive 两项仍须最终 HEAD 重跑。独立 fuzz 35/35、ASan+UBSan/LSan 9/9、库级 TSan 4/4 通过，no-tests core_app 构建通过。真实 Lua/core_app 全进程 TSan、实体平台和跨机保持 NOT RUN。
-- **尚未完成**：完整普通 CTest 的最终全绿重跑、最终 HEAD archive 与远端交付。本段不是 Task 6 完成收据。同步 DNS 不受 I/O 时限限制、close-notify 无独立 Snowflake 状态是当前 pin 的明确剩余边界。
+- **最终本地验收**：实现提交 `7394606b` 的完整 647 项 CTest 为 **0 失败，643 PASS + 4 个既有条件 SKIP**（D3D12 dependency、nm missing、nm unsupported、nm symbol unsupported），耗时 354.26 秒。随后 crash build、contract/archive、CTest config 的最终 HEAD 合同 3/3 通过。no-tests core_app 已通过。文档 HEAD 再改后必须重跑合同，不把该提交前的 RED 历史改写为 PASS。
+- **尚未完成**：实际推送、远端 SHA/run/PR 状态。本段只记录本地验收，不预写 CI 成功。同步 DNS 不受 I/O 时限限制、close-notify 无独立 Snowflake 状态是当前 pin 的明确剩余边界；真实 Lua/core_app 全进程 TSan、实体平台和跨机保持 NOT RUN。

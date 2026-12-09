@@ -6,7 +6,7 @@
 
 可控 TLS 对端已覆盖 TLS 1.2 Finished+CHALLENGE 合并、非 SESW/非法 SESW、合法 full 后截断、full 后 ACK 发送时真实 RST、失败后重跑及只读 `FILE*` trace 故障。握手完成会排空 OpenSSL rbio；每次 `SnowSslRead()` 后清空 Snowflake 内部明文镜像。截断在 raw EOF 上返回 INVALID，失败后的 run 一律 FAILED，握手协议错误只计一次。发送边界的 CLOSED 归为 FAILED，ACK RST 用例确认应用 1 包、ACK 0 且两次运行失败；clock 诊断回复只在已知终态丢弃，正常结束仍由后续读取证明。trace 失败是 post-commit fatal：保留已验证的 presentation/stats、不发 ACK，不声称回滚。
 
-World 驱动用独立组件 1..6 registry 对 target 1/2/3 和最终 level 2 presentation 重建并核对 snapshot。当前 pin 的同步 DNS 不受 `io_timeout_ms` 限制，单独 close-notify 也不等同于 raw EOF/HUP/ERROR。独立复审确认末尾 stats 故障后的重跑缺陷已修复，且无剩余 Critical/Important；全部 fuzz 和适用 sanitizer 已通过，全量回归的最终全绿重跑及远端交付仍未完成。
+World 驱动用独立组件 1..6 registry 对 target 1/2/3 和最终 level 2 presentation 重建并核对 snapshot。当前 pin 的同步 DNS 不受 `io_timeout_ms` 限制，单独 close-notify 也不等同于 raw EOF/HUP/ERROR。独立复审确认末尾 stats 故障后的重跑缺陷已修复，且无剩余 Critical/Important；全部 fuzz、适用 sanitizer 和完整本地回归已通过。实现提交 `7394606b` 的 647 项完整 CTest 为 0 失败（643 PASS + 4 个既有条件 SKIP）；最终文档 HEAD 合同与远端交付按实际结果另记。
 
 ## 生产远端客户端 Task 5：`core_app --connect`（2026-12-10）
 
