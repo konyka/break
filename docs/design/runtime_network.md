@@ -592,3 +592,15 @@ close/send-drained callback 只记录 identity 状态，所有 closing identity�
 fair outbound 的 `active_count` 仍按 `valid && key!=0 && !retired` 计算，但 closing identity 只在尚未被 post-step pass 释放时占份额；释放后即退出 active_count，剩余 key 可以恢复更大份额，无需等待另一次 retire。直接 adapter 契约现在覆盖关闭 identity 释放后第 129 条消息可以入队、后续 replacement 保留，以及 retired 旧 identity/recv 释放时同 key successor 与其 outbound 完整保留、旧 outbound 已删除。
 
 本节取代 2026-11-25「closing 未 retired 仍占份额」「退休后恢复」及对应旧测试模型的历史描述，不改写当时记录。全局 256 容量、late join 不驱逐旧消息、每 key FIFO、payload ownership 和默认 `fair_outbound_admission=false` 的兼容边界不变。本节不预写远端工作流结果。
+
+## 补充（2026-12-09）：回放碰撞上下文的客户端所有权与提交点
+
+`test_core_app_net_client prediction-context` 只在对应模式创建一个容量 64 的 `PhysicsReplayContextHistory` 和一个容量 32 body 的 `PhysicsReplayContextWorld`。测试客户端线程拥有两者；没有新增 worker，也没有把服务进程指针或 ABI 快照带入客户端。
+
+真实 welcome 后的 snapshot 提供 session 与 level。session/level 改变时同时复位 history 和活动/spare world，并从空活动 world 开始；同 session 的后续 snapshot 不复位历史。`client_recv()` 对每个 `0x4022` 做严格解码、session/level 准入和 `history_append()`，只保存 canonical 字节。它不会调用 `world_apply()`，因此任何等待循环都不能通过“顺手应用”改变预测状态。
+
+只有场景明确给出输入 tick 时才执行 `history_select()` 与 `world_apply()`。完整内容先在 spare world 构建、刷新 BVH，再原子交换；旧 revision 或畸形 view 不改变活动 world。实际运行先应用 tick 1/revision 2，再应用 tick 9/revision 3；随后旧 revision 被拒绝。重连后当前 revision 可重新从 1 开始，session 准入独立于 revision，防止旧连接字节因数值巧合进入新历史。
+
+本机新旧真实网络场景与 CI 执行语义为 **5/5 PASS**，最终客户端为 `applied=3`、`session_changes=1`、`protocol_errors=0`、`stale_rejected=2`。忽略内容变化、收包即应用和删除 session 比较的变异均实际判红；session 变异最初被较低 revision 掩盖，改成当前合法内容配旧 session 后才形成有效判红。
+
+这些是独立测试客户端证据，不是生产客户端预测器、共享 `CoreLevel.world` 或角色回滚完成证据。fuzz、sanitizer、完整回归、远端和其他实体平台仍按 Task 5 另行验证。

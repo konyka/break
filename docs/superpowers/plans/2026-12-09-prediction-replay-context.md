@@ -450,14 +450,18 @@ git commit -m "core_app: publish collision contexts per authenticated connection
 - Modify: `engine/CMakeLists.txt`
 - Modify: `engine/tests/test_ci_execution_semantics.cmake`
 - Modify: `.github/workflows/ci.yml`
+- Create: `engine/tests/data/core_app_prediction_context.scenario`
 - Modify: `docs/design/online_session_network.md`
 - Modify: `docs/design/runtime_network.md`
+- Modify: `docs/design/core_app_integration.md`
+- Modify: `docs/design/client_prediction.md`
+- Modify: `docs/Implementation_Status.md`
 
 **Interfaces:**
 - Consumes: Task 2 的 history/world 和 Task 3 的生产发布。
 - Produces: `test_core_app_network_prediction_context`；不改变旧场景语义。
 
-- [ ] **Step 1: 注册真实场景并写进程 RED**
+- [x] **Step 1: 注册真实场景并写进程 RED**
 
 新增客户端模式 `prediction-context`，服务器沿用真实 `--network --world-replication --prediction --level-users` 参数、既有证书/PSK 和 scenario，不增加测试专用服务器状态修改选项。
 
@@ -474,7 +478,7 @@ git commit -m "core_app: publish collision contexts per authenticated connection
 
 先在旧客户端运行，Expected: 不识别 0x4022 或没有上下文断言，真实 RED；不能因无该模式而 SKIP。
 
-- [ ] **Step 2: 实现接收、显式选择和生命周期复位**
+- [x] **Step 2: 实现接收、显式选择和生命周期复位**
 
 把 0x4022 处理放进现有客户端收包分发，所有等待循环不得因忽略它而丢消息。新增上下文状态只在该模式创建/销毁。处理 BRCC 时调用真实 `history_append()`，不直接改 `PhysicsWorld`。
 
@@ -482,7 +486,7 @@ git commit -m "core_app: publish collision contexts per authenticated connection
 
 CMake 给 `test_core_app_net_client` 的现有直接源码清单追加 `src/physics/physics_replay_context.c`，利用已有 `physics.c`、`bvh.c`、`math.c` 和日志，不新增 engine 主库链接。
 
-- [ ] **Step 3: 运行真实 GREEN 与负向变异**
+- [x] **Step 3: 运行真实 GREEN 与负向变异**
 
 ```bash
 cmake --build build-baseline --parallel 3 --target core_app test_core_app_net_client
@@ -494,7 +498,7 @@ Expected: 4/4 PASS，真实至少两个 revision、显式 apply、重连和 stal
 
 在 macOS Snowflake CI 的同一选择式加入新场景，注册/执行计数由 25 调为 **26**。`test_ci_execution_semantics` 先要求该场景存在并观察旧 workflow RED，再修改 workflow 取得 GREEN；不改变凭证 UNAVAILABLE 规则。
 
-- [ ] **Step 4: 文档和提交**
+- [x] **Step 4: 文档和提交**
 
 在 `online_session_network.md`、`runtime_network.md` 记录实际计数、时序和“预测尚未启用”的边界。提交：
 
@@ -502,7 +506,10 @@ Expected: 4/4 PASS，真实至少两个 revision、显式 apply、重连和 stal
 git add engine/tests/test_core_app_net_client.c \
   engine/tests/test_core_app_network.cmake engine/CMakeLists.txt \
   engine/tests/test_ci_execution_semantics.cmake .github/workflows/ci.yml \
-  docs/design/online_session_network.md docs/design/runtime_network.md
+  engine/tests/data/core_app_prediction_context.scenario \
+  docs/design/online_session_network.md docs/design/runtime_network.md \
+  docs/design/core_app_integration.md docs/design/client_prediction.md \
+  docs/Implementation_Status.md docs/superpowers/plans/2026-12-09-prediction-replay-context.md
 git commit -m "test(core_app): verify replay collision context over Snowflake"
 ```
 

@@ -16051,3 +16051,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **TDD 与修复**：新驱动先取得缺目标和行为 RED；最终驱动 **5/5**、物理上下文 **9/9**、transport **159/159**。初次 transport RED 的 fixture 缺少 world adapter，已复用真实 level-users fixture，未放宽生产连接检查；Task 1 新增协议后遗留的 registry 总数断言已从 38/35 更新为 39/36。
 - **验证**：构建真实 `core_app`、独立测试客户端和三个测试目标后，计划中的五项 focused CTest **5/5 PASS**，target/naming 合同另 **2/2 PASS**。重写 pending tick、向未就绪连接发布、允许 revision 溢出三个变异分别被原字节、接收计数和溢出拒绝断言判红，随后恢复并复跑通过。真实 `ENGINE_BUILD_TESTS=OFF` 构建先因 `-lcore_app_prediction_context` 缺失失败；把驱动库移到正式目标作用域后，同一 no-tests `core_app` 构建通过，测试注册仍留在测试作用域。
 - **边界**：本步没有真实 Snowflake 客户端上下文回路、角色预测/回放、fuzz、sanitizer、完整普通回归或远端 CI 新证据；这些仍由 Task 4/5 验证，不能据此宣称完整 CryENGINE parity。
+
+## Canonical 角色回放上下文 Task 4（2026-12-09）
+
+- **真实闭环**：新增 `test_core_app_network_prediction_context` 与正常按键驱动的载具 scenario。独立客户端经 TLS/AUTH-v2 接收 `0x4022`，统一收包入口只保存历史，显式选择 tick 才应用真实 `PhysicsWorld`；第二 session 复位历史/world 后接收当前上下文，旧 revision 与旧 session 均不能改写状态。
+- **实测内容**：首个可用 revision 2 包含地面、载具和真实墙；八个输入确认后，载具变化为 tick 9/revision 3，保留 tick 1/revision 2 前驱。客户端 `messages=3`、`applied=3`、`latest_revision=10`、`session_changes=1`、`protocol_errors=0`、`stale_rejected=2`；服务端 `published=49`、`sent=6`、错误/pending 为零，联网 trace 与 level-user 离线 replay 一致。
+- **TDD**：模式占位时真实进程报告零上下文并 RED；忽略内容变化与收包即应用均判红。首个 session 门禁变异一度因旧 revision 已被拒绝而存活，改用当前合法 BRCC 配旧 session 后明确判红；恢复后新场景通过。测试未新增服务端状态改写后门。
+- **回归与 CI 入口**：新场景、既有 prediction、world-level-users、combat 和 CI 执行语义 **5/5 PASS**。macOS Snowflake 选择式新增新场景，本地 `ctest -N` 为 **26**，合同先 RED 后 GREEN；没有预写远端执行结果。
+- **边界**：独立测试客户端不等于完整生产客户端，真实角色预测/回滚尚未启用。fuzz、sanitizer、完整普通回归、最终 archive 和远端/实体平台验证留待 Task 5。

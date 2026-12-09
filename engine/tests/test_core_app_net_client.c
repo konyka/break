@@ -26,14 +26,16 @@
  * "world-prediction-interest" checks
  * that a --prediction-interest-radius server shows one device's slot to
  * another only within the radius; "world-reliable-prediction-interest" checks
- * the same on the reliable path of a --world-reliable server; "enroll"
+ * the same on the reliable path of a --world-reliable server; "prediction-context"
+ * retains canonical BRCC contexts, applies them only at explicit input ticks and
+ * rejects stale sessions; "enroll"
  * redeems a code and authenticates the issued key; "issued-auth" repeats that
  * authentication against a restarted server.
  *
  * Usage: test_core_app_net_client PORT_FILE REPORT_FILE
  *        [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|
  *         world|prediction|world-reliable|world-prediction|world-reliable-prediction|
- *         world-prediction-interest|world-reliable-prediction-interest]
+ *         world-prediction-interest|world-reliable-prediction-interest|prediction-context]
  *        [--trace PATH]
  *        test_core_app_net_client PORT_FILE REPORT_FILE world-slot EXPECTED_SLOT HOLD_FILE
  *        test_core_app_net_client PORT_FILE REPORT_FILE directory-resolve
@@ -63,6 +65,7 @@
 #include <network/break_online_voice.h>
 #include <network/break_prediction_wire.h>
 #include <network/break_replication_wire.h>
+#include <physics/physics_replay_context.h>
 #include <physics/physics_sync.h>
 #include <snow/network_buffer.h>
 #include <snow/openssl.h>
@@ -106,6 +109,27 @@ typedef struct NetClient {
     u32 messages_before_welcome;
     u64 session_id;
 } NetClient;
+
+typedef struct PredictionContextPeer {
+    PhysicsReplayContextHistory *history;
+    PhysicsReplayContextWorld *world;
+    u64 session_id;
+    u64 level_generation;
+    u64 messages;
+    u64 applied;
+    u64 latest_revision;
+    u64 session_changes;
+    u64 protocol_errors;
+    u64 stale_rejected;
+    PhysicsReplayContextHeader latest;
+} PredictionContextPeer;
+
+static PredictionContextPeer *g_prediction_context;
+static void prediction_context_observe_snapshot(PredictionContextPeer *peer,
+                                                const NetClient *client,
+                                                const CoreAppSnapshot *snapshot);
+static void prediction_context_envelope(PredictionContextPeer *peer, const NetClient *client,
+                                        const BreakNetEnvelope *env);
 
 static u64 now_ms(void) {
     struct timespec ts;
@@ -341,6 +365,10 @@ static int client_recv(NetClient *c, BreakNetEnvelope *env, u32 timeout_ms) {
                     if (!client_answer_server_probe(c, &request, t1)) return -1;
                     continue;
                 }
+                if (g_prediction_context &&
+                    env->message_id == BREAK_NET_MESSAGE_ID_PREDICTION_CONTEXT) {
+                    prediction_context_envelope(g_prediction_context, c, env);
+                }
                 return 1;
             }
         }
@@ -429,6 +457,144 @@ static void check_welcome(const NetClient *c, const char *peer) {
             (unsigned long long)c->session_id, c->welcomes);
 }
 
+static bool prediction_context_peer_init(PredictionContextPeer *peer) {
+    memset(peer, 0, sizeof(*peer));
+    peer->history = physics_replay_context_history_create(64u);
+    peer->world = physics_replay_context_world_create(PHYSICS_REPLAY_CONTEXT_MAX_BODIES);
+    if (!peer->history || !peer->world) {
+        physics_replay_context_history_destroy(peer->history);
+        physics_replay_context_world_destroy(peer->world);
+        memset(peer, 0, sizeof(*peer));
+        return false;
+    }
+    g_prediction_context = peer;
+    return true;
+}
+
+static void prediction_context_peer_dispose(PredictionContextPeer *peer) {
+    if (g_prediction_context == peer) g_prediction_context = NULL;
+    physics_replay_context_history_destroy(peer->history);
+    physics_replay_context_world_destroy(peer->world);
+    memset(peer, 0, sizeof(*peer));
+}
+
+static void prediction_context_observe_snapshot(PredictionContextPeer *peer,
+                                                const NetClient *client,
+                                                const CoreAppSnapshot *snapshot) {
+    if (!peer || !client || !snapshot) return;
+    bool new_session = peer->session_id != client->session_id;
+    bool new_level = peer->level_generation != snapshot->level_generation;
+    if (!new_session && !new_level) return;
+    if (peer->session_id != 0u && new_session) peer->session_changes++;
+    peer->session_id = client->session_id;
+    peer->level_generation = snapshot->level_generation;
+    peer->latest_revision = 0u;
+    memset(&peer->latest, 0, sizeof(peer->latest));
+    physics_replay_context_history_reset(peer->history, peer->level_generation);
+    if (physics_replay_context_world_reset(peer->world, peer->level_generation) !=
+        PHYSICS_REPLAY_CONTEXT_OK) {
+        peer->protocol_errors++;
+    }
+}
+
+static void prediction_context_accept(PredictionContextPeer *peer, u64 session_id,
+                                      u16 version, const u8 *data, usize size) {
+    PhysicsReplayContextFrame frame;
+    if (version != PHYSICS_REPLAY_CONTEXT_VERSION ||
+        !physics_replay_context_decode(data, size, &frame)) {
+        peer->protocol_errors++;
+        return;
+    }
+    if (session_id == 0u || session_id != peer->session_id ||
+        frame.header.level_generation != peer->level_generation) {
+        peer->stale_rejected++;
+        return;
+    }
+    PhysicsReplayContextResult result =
+        physics_replay_context_history_append(peer->history, data, size);
+    if (result == PHYSICS_REPLAY_CONTEXT_STALE) {
+        peer->stale_rejected++;
+        return;
+    }
+    if (result != PHYSICS_REPLAY_CONTEXT_OK) {
+        peer->protocol_errors++;
+        return;
+    }
+    peer->messages++;
+    peer->latest = frame.header;
+    peer->latest_revision = frame.header.revision;
+}
+
+static void prediction_context_envelope(PredictionContextPeer *peer, const NetClient *client,
+                                        const BreakNetEnvelope *env) {
+    prediction_context_accept(peer, client->session_id, env->protocol_version,
+                              (const u8 *)env->payload, env->payload_size);
+}
+
+static PhysicsReplayContextResult prediction_context_apply_view(
+    PredictionContextPeer *peer, const PhysicsReplayContextView *view) {
+    PhysicsReplayContextResult result = physics_replay_context_world_apply(peer->world, view);
+    if (result == PHYSICS_REPLAY_CONTEXT_OK) {
+        peer->applied++;
+    } else if (result == PHYSICS_REPLAY_CONTEXT_STALE) {
+        peer->stale_rejected++;
+    } else {
+        peer->protocol_errors++;
+    }
+    return result;
+}
+
+static PhysicsReplayContextResult prediction_context_apply_tick(PredictionContextPeer *peer,
+                                                                u64 input_tick) {
+    PhysicsReplayContextView view;
+    PhysicsReplayContextResult result = physics_replay_context_history_select(
+        peer->history, peer->level_generation, input_tick, &view);
+    if (result == PHYSICS_REPLAY_CONTEXT_STALE) {
+        peer->stale_rejected++;
+        return result;
+    }
+    if (result != PHYSICS_REPLAY_CONTEXT_OK) {
+        peer->protocol_errors++;
+        return result;
+    }
+    return prediction_context_apply_view(peer, &view);
+}
+
+static bool prediction_context_wait_for(PredictionContextPeer *peer, NetClient *client,
+                                        u64 messages, u64 revision, u64 input_tick) {
+    u64 deadline = now_ms() + 15000u;
+    while (now_ms() < deadline) {
+        if (peer->messages >= messages && peer->latest_revision >= revision &&
+            peer->latest.effective_input_tick >= input_tick) {
+            return true;
+        }
+        BreakNetEnvelope env;
+        int got = client_recv(client, &env, (u32)(deadline - now_ms()) + 1u);
+        if (got < 0 || peer->protocol_errors != 0u) return false;
+    }
+    return false;
+}
+
+static bool prediction_context_select_frame(PredictionContextPeer *peer, u64 input_tick,
+                                            PhysicsReplayContextView *view,
+                                            PhysicsReplayContextFrame *frame) {
+    return physics_replay_context_history_select(peer->history, peer->level_generation,
+                                                 input_tick, view) == PHYSICS_REPLAY_CONTEXT_OK &&
+           physics_replay_context_decode(view->encoded, view->encoded_size, frame);
+}
+
+static bool prediction_context_world_matches(PredictionContextPeer *peer,
+                                             const PhysicsReplayContextFrame *frame) {
+    const PhysicsWorld *world = physics_replay_context_world_active(peer->world);
+    if (!world || world->count != frame->header.body_count) return false;
+    for (u32 i = 0u; i < frame->header.body_count; ++i) {
+        if (memcmp(&world->bodies[i], &frame->bodies[i], sizeof(frame->bodies[i])) != 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* Waits for the next snapshot; other envelope ids are skipped. */
 static int client_next_snapshot(NetClient *c, CoreAppSnapshot *out, u32 timeout_ms) {
     u64 deadline = now_ms() + timeout_ms;
@@ -438,10 +604,14 @@ static int client_next_snapshot(NetClient *c, CoreAppSnapshot *out, u32 timeout_
         if (got != 1) return got;
         if (env.message_id != CORE_APP_SNAPSHOT_MESSAGE_ID) continue;
         if (env.protocol_version != CORE_APP_SNAPSHOT_PROTOCOL_VERSION) return -1;
-        return core_app_snapshot_decode((const u8 *)env.payload, env.payload_size, out) ==
-                       CORE_APP_SNAPSHOT_OK
-                   ? 1
-                   : -1;
+        if (core_app_snapshot_decode((const u8 *)env.payload, env.payload_size, out) !=
+            CORE_APP_SNAPSHOT_OK) {
+            return -1;
+        }
+        if (g_prediction_context) {
+            prediction_context_observe_snapshot(g_prediction_context, c, out);
+        }
+        return 1;
     }
     return 0;
 }
@@ -4341,6 +4511,218 @@ static void scenario_world_prediction_anonymous(void) {
     scenario_world_prediction_impl(true);
 }
 
+static void scenario_prediction_context(void) {
+    PredictionContextPeer peer;
+    NetClient a;
+    NetClient b;
+    CoreAppSnapshot snapshot;
+    BreakPrediction *prediction = NULL;
+    BreakPredictionConfig config;
+    static const u8 zero[CORE_APP_PREDICTION_STATE_BYTES] = {0};
+    u8 prediction_history[NET_CLIENT_PREDICTION_TICKS + 1u][CORE_APP_PREDICTION_STATE_BYTES];
+    PhysicsReplayContextView old_view;
+    PhysicsReplayContextFrame old_frame;
+    PhysicsReplayContextFrame changed_frame;
+    PhysicsReplayContextFrame reconnected_frame;
+    PhysicsReplayContextView reconnected_view;
+    u8 old_wire[PHYSICS_REPLAY_CONTEXT_MAX_BYTES];
+    usize old_size = 0u;
+    u64 old_session = 0u;
+    u64 old_tick = 0u;
+    u64 old_revision = 0u;
+    u64 changed_tick = 0u;
+    u64 changed_revision = 0u;
+    u64 messages_before_reconnect = 0u;
+    bool vehicle_changed = false;
+    memset(&a, 0, sizeof(a));
+    memset(&b, 0, sizeof(b));
+    a.fd = -1;
+    b.fd = -1;
+    memset(&old_frame, 0, sizeof(old_frame));
+    memset(&changed_frame, 0, sizeof(changed_frame));
+    memset(&reconnected_frame, 0, sizeof(reconnected_frame));
+    memset(&config, 0, sizeof(config));
+    config.state_size = CORE_APP_PREDICTION_STATE_BYTES;
+    config.input_size = CORE_APP_PREDICTION_INPUT_BYTES;
+    config.capacity = 64u;
+    config.step = core_app_prediction_step;
+    config.initial_tick = 0u;
+    config.initial_state = zero;
+    memset(prediction_history, 0, sizeof(prediction_history));
+    bool ok = prediction_context_peer_init(&peer);
+    check(ok, "prediction_context_bounded_history_and_world");
+    if (ok) ok = break_prediction_create(&config, &prediction) == BREAK_PREDICTION_OK;
+    check(ok, "prediction_context_input_predictor");
+    if (ok) ok = client_open(&a);
+    check(ok, "prediction_context_tls_challenge");
+    if (ok) ok = client_auth(&a, g_psk);
+    check(ok, "prediction_context_auth_sent");
+    if (ok) ok = client_next_snapshot(&a, &snapshot, 15000u) == 1;
+    check(ok, "prediction_context_received_snapshot");
+
+    if (ok) ok = prediction_context_wait_for(&peer, &a, 1u, 2u, 1u);
+    check(ok, "prediction_context_received_initial_wall_and_vehicle");
+    if (ok) {
+        ok = prediction_context_select_frame(&peer, peer.latest.effective_input_tick,
+                                             &old_view, &old_frame);
+    }
+    if (ok) {
+        old_tick = old_view.header.effective_input_tick;
+        old_revision = old_view.header.revision;
+        old_session = a.session_id;
+        old_size = old_view.encoded_size;
+        memcpy(old_wire, old_view.encoded, old_size);
+        old_view.encoded = old_wire;
+        check(old_frame.header.body_count >= 3u, "prediction_context_real_body_count");
+        check(physics_replay_context_world_revision(peer.world) == 0u &&
+                  physics_replay_context_world_active(peer.world)->count == 0u,
+              "prediction_context_receive_does_not_apply");
+    }
+    if (ok && old_frame.header.body_count >= 3u) {
+        const RigidBody *ground = &old_frame.bodies[0];
+        const RigidBody *wall = &old_frame.bodies[2];
+        check(ground->shape == SHAPE_BOX && ground->is_static && ground->generation != 0u &&
+                  ground->collision_layer == 1u && ground->collision_mask == ~0u,
+              "prediction_context_ground_shape_filter_generation");
+        check(wall->shape == SHAPE_BOX && wall->is_static && wall->generation != 0u &&
+                  wall->position.e[0] == 2.5f && wall->position.e[1] == 1.0f &&
+                  wall->position.e[2] == 1.5f && wall->collision_layer == 1u &&
+                  wall->collision_mask == ~0u,
+              "prediction_context_real_wall_fields");
+    }
+
+    for (u32 tick = 1u; ok && tick <= NET_CLIENT_LEVEL_USER_INPUTS; ++tick) {
+        u8 input[CORE_APP_PREDICTION_INPUT_BYTES];
+        world_prediction_input(input, 8, 0);
+        ok = break_prediction_apply_input(prediction, tick, input) == BREAK_PREDICTION_OK;
+        if (ok) {
+            memcpy(prediction_history[tick], break_prediction_predicted_state(prediction),
+                   CORE_APP_PREDICTION_STATE_BYTES);
+        }
+    }
+    if (ok) {
+        u32 snapshots = 0u;
+        u32 matched = 0u;
+        u32 mispredicted = 0u;
+        u64 last_tick = 0u;
+        ok = prediction_send_batch(&a, prediction) &&
+             prediction_wait_tick(&a, prediction,
+                                  (const u8(*)[CORE_APP_PREDICTION_STATE_BYTES])prediction_history,
+                                  NET_CLIENT_LEVEL_USER_INPUTS, &snapshots, &matched,
+                                  &mispredicted, &last_tick, 10000u);
+        check(ok && break_prediction_pending_count(prediction) == 0u &&
+                  snapshots == matched && mispredicted == 0u,
+              "prediction_context_real_inputs_confirmed");
+    }
+    if (ok) {
+        ok = prediction_context_wait_for(&peer, &a, peer.messages + 1u,
+                                         old_revision + 1u, old_tick + 1u);
+    }
+    check(ok, "prediction_context_received_real_vehicle_revision");
+    if (ok) {
+        PhysicsReplayContextView selected;
+        ok = prediction_context_select_frame(&peer, peer.latest.effective_input_tick,
+                                             &selected, &changed_frame);
+        if (ok) {
+            changed_tick = selected.header.effective_input_tick;
+            changed_revision = selected.header.revision;
+        }
+    }
+    if (ok && old_frame.header.body_count >= 3u && changed_frame.header.body_count >= 3u) {
+        vehicle_changed = old_frame.bodies[1].position.e[0] != changed_frame.bodies[1].position.e[0] ||
+                          old_frame.bodies[1].position.e[2] != changed_frame.bodies[1].position.e[2];
+        check(vehicle_changed, "prediction_context_vehicle_position_actually_changed");
+        check(changed_tick > old_tick && changed_revision > old_revision,
+              "prediction_context_retains_distinct_tick_predecessor");
+    }
+    if (ok) {
+        ok = prediction_context_apply_tick(&peer, old_tick) == PHYSICS_REPLAY_CONTEXT_OK;
+        check(ok && prediction_context_world_matches(&peer, &old_frame),
+              "prediction_context_explicit_old_tick_apply");
+    }
+    if (ok) {
+        ok = prediction_context_apply_tick(&peer, changed_tick) == PHYSICS_REPLAY_CONTEXT_OK;
+        check(ok && prediction_context_world_matches(&peer, &changed_frame),
+              "prediction_context_explicit_changed_tick_apply");
+    }
+    if (ok) {
+        PhysicsWorld *active = physics_replay_context_world_active(peer.world);
+        u64 before = 0u;
+        u64 after = 0u;
+        u64 revision = physics_replay_context_world_revision(peer.world);
+        check(physics_replay_context_fingerprint(active, &before), "prediction_context_stale_before");
+        PhysicsReplayContextResult result = prediction_context_apply_view(&peer, &old_view);
+        check(result == PHYSICS_REPLAY_CONTEXT_STALE &&
+                  physics_replay_context_fingerprint(active, &after) && before == after &&
+                  physics_replay_context_world_revision(peer.world) == revision,
+              "prediction_context_stale_revision_is_atomic");
+    }
+    if (ok) check_welcome(&a, "predictioncontext");
+    messages_before_reconnect = peer.messages;
+    client_close(&a);
+
+    if (ok) ok = client_open(&b);
+    check(ok, "prediction_context_reconnect_tls_challenge");
+    if (ok) ok = client_auth(&b, g_psk);
+    check(ok, "prediction_context_reconnect_auth_sent");
+    if (ok) ok = client_next_snapshot(&b, &snapshot, 15000u) == 1;
+    check(ok, "prediction_context_reconnect_snapshot");
+    if (ok) {
+        check(b.session_id != old_session && peer.session_changes == 1u,
+              "prediction_context_new_session_resets_history");
+        check(physics_replay_context_world_revision(peer.world) == 0u &&
+                  physics_replay_context_world_active(peer.world)->count == 0u,
+              "prediction_context_reconnect_starts_unapplied");
+        ok = prediction_context_wait_for(&peer, &b, messages_before_reconnect + 1u, 1u, 1u);
+    }
+    check(ok, "prediction_context_reconnect_received_new_context");
+    if (ok) {
+        ok = prediction_context_select_frame(&peer, peer.latest.effective_input_tick,
+                                             &reconnected_view, &reconnected_frame) &&
+             prediction_context_apply_tick(&peer, reconnected_view.header.effective_input_tick) ==
+                 PHYSICS_REPLAY_CONTEXT_OK;
+        check(ok && prediction_context_world_matches(&peer, &reconnected_frame),
+              "prediction_context_reconnect_explicit_apply");
+    }
+    if (ok) {
+        PhysicsWorld *active = physics_replay_context_world_active(peer.world);
+        u64 before = 0u;
+        u64 after = 0u;
+        u64 revision = physics_replay_context_world_revision(peer.world);
+        u64 messages = peer.messages;
+        u32 history_count = physics_replay_context_history_count(peer.history);
+        check(physics_replay_context_fingerprint(active, &before),
+              "prediction_context_old_session_before");
+        prediction_context_accept(&peer, old_session, PHYSICS_REPLAY_CONTEXT_VERSION,
+                                  reconnected_view.encoded, reconnected_view.encoded_size);
+        check(physics_replay_context_fingerprint(active, &after) && before == after &&
+                  physics_replay_context_world_revision(peer.world) == revision &&
+                  physics_replay_context_history_count(peer.history) == history_count &&
+                  peer.messages == messages,
+              "prediction_context_old_session_cannot_overwrite");
+    }
+    if (ok) check_welcome(&b, "predictioncontextrestart");
+    check(peer.protocol_errors == 0u, "prediction_context_no_protocol_errors");
+    check(peer.stale_rejected >= 2u, "prediction_context_stale_revision_and_session_rejected");
+    fprintf(g_report,
+            "prediction_context messages=%llu applied=%llu latest_revision=%llu"
+            " session_changes=%llu protocol_errors=%llu stale_rejected=%llu\n",
+            (unsigned long long)peer.messages, (unsigned long long)peer.applied,
+            (unsigned long long)peer.latest_revision,
+            (unsigned long long)peer.session_changes,
+            (unsigned long long)peer.protocol_errors,
+            (unsigned long long)peer.stale_rejected);
+    fprintf(g_report,
+            "prediction_context_ticks old=%llu changed=%llu old_revision=%llu"
+            " changed_revision=%llu vehicle_changed=%u\n",
+            (unsigned long long)old_tick, (unsigned long long)changed_tick,
+            (unsigned long long)old_revision, (unsigned long long)changed_revision,
+            vehicle_changed ? 1u : 0u);
+    client_close(&b);
+    prediction_context_peer_dispose(&peer);
+    break_prediction_destroy(prediction);
+}
+
 static int directory_resolve_main(const char *port_path, const char *report_path,
                                   u32 expected_slot, u32 candidate_slot,
                                   const char *ca_path, const char *cert_path,
@@ -4452,6 +4834,7 @@ int main(int argc, char **argv) {
     bool world_reliable_prediction_interest =
         argc == 4 && strcmp(argv[3], "world-reliable-prediction-interest") == 0;
     bool world_level_users = argc == 4 && strcmp(argv[3], "world-level-users") == 0;
+    bool prediction_context = argc == 4 && strcmp(argv[3], "prediction-context") == 0;
     bool world_prediction_anonymous =
         argc == 4 && strcmp(argv[3], "world-prediction-anonymous") == 0;
     bool world_slot = argc == 6 && strcmp(argv[3], "world-slot") == 0;
@@ -4498,15 +4881,16 @@ int main(int argc, char **argv) {
         world_reliable_prediction_interest =
             argc > 4 && strcmp(argv[3], "world-reliable-prediction-interest") == 0;
         world_level_users = argc > 4 && strcmp(argv[3], "world-level-users") == 0;
+        prediction_context = argc > 4 && strcmp(argv[3], "prediction-context") == 0;
         world_prediction_anonymous =
             argc > 4 && strcmp(argv[3], "world-prediction-anonymous") == 0;
     } else if (argc != 3 && !enroll && !issued_auth && !late_auth && !voice && !voice_relay &&
                !voice_mute && !voice_flood && !single && !aspect && !combat && !world && !prediction &&
                !world_reliable && !world_prediction && !world_reliable_prediction &&
                !world_prediction_interest && !world_reliable_prediction_interest &&
-               !world_level_users && !world_prediction_anonymous && !world_slot) {
+               !world_level_users && !prediction_context && !world_prediction_anonymous && !world_slot) {
         fprintf(stderr, "usage: test_core_app_net_client PORT_FILE REPORT_FILE"
-                        " [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|world|prediction|world-reliable|world-prediction|world-reliable-prediction|world-prediction-interest|world-reliable-prediction-interest|world-level-users|world-prediction-anonymous]"
+                        " [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|world|prediction|world-reliable|world-prediction|world-reliable-prediction|world-prediction-interest|world-reliable-prediction-interest|world-level-users|world-prediction-anonymous|prediction-context]"
                         " [--trace PATH]\n"
                         "       test_core_app_net_client PORT_FILE REPORT_FILE world-slot"
                         " EXPECTED_SLOT HOLD_FILE\n");
@@ -4561,6 +4945,8 @@ int main(int argc, char **argv) {
         scenario_world_reliable_prediction_interest();
     } else if (g_failures == 0 && world_level_users) {
         scenario_world_level_users();
+    } else if (g_failures == 0 && prediction_context) {
+        scenario_prediction_context();
     } else if (g_failures == 0 && world_prediction_anonymous) {
         scenario_world_prediction_anonymous();
     } else if (g_failures == 0) {

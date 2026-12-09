@@ -281,3 +281,18 @@ BRCE/v1 固定 80 字节：`magic[4] || version:u8 || kind:u8 || flags:u16le || 
 通用战斗 Session、`core_app` 的可选 runtime/transport 绑定和 Aspect 写回均有直接测试；`test_core_app_network_combat` 已在生产服务端与独立客户端之间实际跑通 TLS/AUTH-v2、BRCF、BRCE 和 Aspect 闭环。实测为 accepted=16、duplicates=1、damage_events=15、death_events=1、health=-5、dead=1、events_sent=32，战斗错误计数为零。回放窗口接受已提交重复序号和跳过 Aspect 写回的变异分别判红，恢复后相关回归 8/8。完整 CryNetwork、完整生产客户端与 CryENGINE 行为一致性仍未完成；跨机和实体平台未运行。
 
 真实换关卡使用同一认证连接：旧 level 请求无效果，新 level 请求在重开授权后 health=93，持久 id 不变，伤害事务按 level 从 1 开始。最终 accepted=17、rejected=1、duplicates=1、events_sent=34、phase_rejected=1，战斗错误计数为零。认证阶段放宽的变异和缺少 level 重开授权的变异均分别判红。
+
+## 补充（2026-12-09）：BRCC 碰撞上下文的真实 Snowflake 闭环
+
+`test_core_app_network_prediction_context` 使用真实 `core_app --network --world-replication --prediction --level-users`、固定 Snowflake pin、TLS/AUTH-v2 和独立 `test_core_app_net_client prediction-context`。场景仅使用正常 scenario 的按键与关卡命令，没有测试专用的服务端物理改写选项；通过既有载具进入/驾驶/退出路径产生真实 canonical 内容变化。
+
+- 新消息是已注册的 `0x4022` BRCC/v1。统一 `client_recv()` 入口严格解码并追加到有界历史，所以等待 snapshot、prediction 或其他消息的循环都不会漏掉上下文；收包本身不应用 `PhysicsWorld`。
+- 第一连接首先看到认证时已存在的地面、载具和真实墙。首个可用 revision 是 2（墙可在认证前加入），不是伪造一条 revision 1 网络记录。八个真实输入得到确认后，后续载具变化使用下一输入 tick；实测旧前驱为 tick 1/revision 2，新上下文为 tick 9/revision 3，载具位置确实改变。
+- 客户端先显式选择旧 tick 并应用，再应用新 revision；逐刚体比较槽顺序、shape、generation、位置、过滤和其余解码字段，而非只比较指纹。旧 revision 再应用返回 STALE 且活动 world 不变。
+- 第二连接获得不同 session，历史和活动上下文先复位，再接收并显式应用当前上下文。为单独验证 session 隔离，负向注入使用当前合法 BRCC 字节和旧 session 标识；即使 revision/content 本身可重复接受，旧 session 也必须拒绝，且消息数、历史和活动 world 均不变。
+
+最终客户端报告为 `messages=3`、`applied=3`、`latest_revision=10`、`session_changes=1`、`protocol_errors=0`、`stale_rejected=2`。服务端报告 `published=49`、`sent=6`、`send_failed=0`、`rejected=0`、`pending=0`，两个认证连接均正常关闭，八个 level-user 输入进入真实模拟；联网 trace 与 `users.log` 的离线 replay 逐行一致，并与无 level-users 对照不同。
+
+新场景与既有 prediction、world-level-users、combat、CI 执行语义为 **5/5 PASS**。macOS Snowflake 工作流把新场景加入同一选择式，本地 `ctest -N` 恰好 **26** 项；执行语义合同先因旧工作流缺少场景而 RED，修改后 GREEN。远端 macOS 是否运行仍取实际收据，本机注册不构成远端通过。
+
+本项交付的是角色回放所需的碰撞上下文基础，不是完整生产客户端或真实角色预测/回滚。完整普通回归、fuzz、sanitizer、实体 Windows/macOS、跨机和全模块 CryENGINE parity 不由本项替代。

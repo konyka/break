@@ -1,0 +1,15 @@
+core-app-scenario 1
+seed 12648430
+fixed-dt-ns 16666667
+1 level
+1 key e 1
+2 key e 0
+3 key a 1
+33 key a 0
+40 key e 1
+42 key e 0
+43 key w 1
+73 key w 0
+76 key e 1
+78 key e 0
+90 quit

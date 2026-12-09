@@ -9,7 +9,7 @@
 - **每连接时序**：transport 从真实 prediction inbox 的最后输入 tick 计算下一 tick，初始为 1，并以 `net_slot_sendable()` 同时要求已认证、已欢迎且会话仍匹配。同一物理内容共享 revision，但每个连接写入自己的 `effective_input_tick`。首次发布 revision 为 1，canonical 内容变化才递增；溢出拒绝且计错，level 切换从 1 重新开始。
 - **有界重试**：每连接只有一个 5840 字节固定 pending 缓冲。OVERLOAD 保留原字节，下一回先重试，不能被之后的输入 tick 或物理变化改写；reactor 接受后才记 sent。连接关闭清该槽，level reset 清所有 pending/sent 状态。驱动只依赖物理 codec 和回调，`BreakNetSendResult` 到驱动结果的转换留在 transport，不把 Snowflake 类型泄漏进驱动库。
 - **观测与验证**：level-users 销毁时输出 `event=network_prediction_context_stats`，字段为 `published`、`sent`、`send_failed`、`rejected`、`pending`。本机 focused CTest **5/5 PASS**；其中 transport 为 **159/159**、驱动为 **5/5**、物理上下文为 **9/9**。target/naming 合同另 **2/2 PASS**。重写 pending tick、绕过未就绪门禁、允许 revision 溢出三个变异均实际判红并恢复。测试修正复用了带 world adapter 的 level-users fixture，没有为求绿启用无关的 aspect。no-tests 真实构建先复现驱动库缺失，将库移出 `ENGINE_BUILD_TESTS` 作用域后同一 `core_app` 目标构建通过。
-- **仍未交付**：真实 Snowflake 进程到独立客户端的 BRCC 收包/显式应用、重连和 stale 拒绝属于下一任务；角色预测/回放、完整普通回归、fuzz、sanitizer 与远端 CI 尚不能由本步证据宣称完成。
+- **后续状态**：Task 4 已在真实 Snowflake 进程与独立测试客户端间验证 BRCC 收包、显式应用、重连和 stale 拒绝，详见 `online_session_network.md` 的 2026-12-09 闭环记录。角色预测/回放、完整普通回归、fuzz、sanitizer 与远端 CI 仍须分别验证，不能由本步证据宣称完成。
 
 ## 语音处理链接线边界（2026-11-18）
 

@@ -6504,8 +6504,8 @@ endif()
         # Real TLS + AUTH-v2 loopback against the real core_app process.
         add_executable(test_core_app_net_client tests/test_core_app_net_client.c
             src/network/network.c src/core/clock_offset.c src/core/trace_core_app.c
-            src/physics/physics_sync.c src/physics/physics.c src/physics/bvh.c
-            src/math/math.c src/core/log.c src/platform/time.c)
+            src/physics/physics_replay_context.c src/physics/physics_sync.c
+            src/physics/physics.c src/physics/bvh.c src/math/math.c src/core/log.c src/platform/time.c)
         set_property(TARGET test_core_app_net_client PROPERTY C_STANDARD 11)
         target_include_directories(test_core_app_net_client PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -6655,6 +6655,19 @@ endif()
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_network.cmake)
         set_tests_properties(test_core_app_network_world_level_users PROPERTIES
             LABELS "network;snowflake;core_app;world" TIMEOUT 180)
+        add_test(NAME test_core_app_network_prediction_context
+            COMMAND ${CMAKE_COMMAND}
+                -DMODE=prediction_context
+                -DCORE_APP=$<TARGET_FILE:core_app>
+                -DNET_CLIENT=$<TARGET_FILE:test_core_app_net_client>
+                -DASSET_DIR=${CMAKE_CURRENT_SOURCE_DIR}/assets/core_app
+                -DSCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_prediction_context.scenario
+                -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/core_app_network_prediction_context
+                -DTLS_CERT=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_cert.pem
+                -DTLS_KEY=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_key.pem
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_network.cmake)
+        set_tests_properties(test_core_app_network_prediction_context PROPERTIES
+            LABELS "network;snowflake;core_app;prediction" TIMEOUT 180)
         add_test(NAME test_core_app_network_world_reliable_prediction
             COMMAND ${CMAKE_COMMAND}
                 -DMODE=world_reliable_prediction

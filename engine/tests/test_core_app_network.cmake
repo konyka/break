@@ -67,6 +67,12 @@
 # snapshot (0x400d) must equal the peer's own state for that tick, and the
 # networked trace must equal the offline one.
 #
+# MODE=prediction_context: --world-replication --prediction --level-users server.
+# The peer retains BRCC contexts without applying them on receipt, advances real
+# inputs, observes the vehicle changing, explicitly applies old/new contexts,
+# reconnects and rejects a stale revision and a stale session. The recorded
+# level-user inputs must replay to the same non-network trace.
+#
 # MODE=world_reliable: --world-replication --world-reliable server. The peer
 # ACKs each World packet and checks 60 consecutive target ticks: no tick may
 # be skipped and each delta builds on the previous target.
@@ -408,7 +414,7 @@ if(NOT MODE STREQUAL "loopback" AND NOT MODE STREQUAL "late_auth" AND NOT MODE S
    AND NOT MODE STREQUAL "world_prediction_interest"
    AND NOT MODE STREQUAL "world_reliable_prediction_interest" AND NOT MODE STREQUAL "keyring"
    AND NOT MODE STREQUAL "world_level_users" AND NOT MODE STREQUAL "world_prediction_anonymous"
-   AND NOT MODE STREQUAL "combat")
+   AND NOT MODE STREQUAL "prediction_context" AND NOT MODE STREQUAL "combat")
     message(FATAL_ERROR "unknown MODE=${MODE}")
 endif()
 foreach(var NET_CLIENT TLS_CERT TLS_KEY)
@@ -457,6 +463,8 @@ elseif(MODE STREQUAL "world_reliable_prediction_interest")
     set(client_mode world-reliable-prediction-interest)
 elseif(MODE STREQUAL "world_level_users")
     set(client_mode world-level-users)
+elseif(MODE STREQUAL "prediction_context")
+    set(client_mode prediction-context)
 endif()
 set(relay_args "")
 if(MODE STREQUAL "voice_relay" OR MODE STREQUAL "voice_mute" OR MODE STREQUAL "voice_flood")
@@ -470,7 +478,8 @@ elseif(MODE STREQUAL "combat")
 endif()
 set(world_args "")
 if(MODE STREQUAL "world" OR MODE STREQUAL "world_prediction" OR
-   MODE STREQUAL "world_level_users" OR MODE STREQUAL "world_prediction_anonymous")
+   MODE STREQUAL "world_level_users" OR MODE STREQUAL "world_prediction_anonymous" OR
+   MODE STREQUAL "prediction_context")
     set(world_args --world-replication)
 elseif(MODE STREQUAL "world_prediction_interest")
     set(world_args --world-replication --prediction-interest-radius 5)
@@ -489,7 +498,7 @@ set(level_users_args "")
 if(MODE STREQUAL "world_prediction_anonymous")
     set(prediction_args --prediction --prediction-anonymous)
 endif()
-if(MODE STREQUAL "world_level_users")
+if(MODE STREQUAL "world_level_users" OR MODE STREQUAL "prediction_context")
     set(prediction_args --prediction --level-users)
     set(level_users_args --level-users-record "${WORK_DIR}/users.log")
 endif()
@@ -780,6 +789,58 @@ if(MODE STREQUAL "world_prediction" OR MODE STREQUAL "world_prediction_anonymous
         message(FATAL_ERROR "World prediction input changed the non-network trace")
     endif()
     message(STATUS "core_app World prediction slot loopback contract passed")
+    return()
+endif()
+if(MODE STREQUAL "prediction_context")
+    stat_value("${stats}" authenticated authenticated)
+    if(NOT authenticated EQUAL 2)
+        message(FATAL_ERROR "the prediction-context peer must authenticate twice: ${stats}")
+    endif()
+    if(NOT report MATCHES "prediction_context messages=([0-9]+) applied=([0-9]+) latest_revision=([0-9]+) session_changes=([0-9]+) protocol_errors=([0-9]+) stale_rejected=([0-9]+)\n")
+        message(FATAL_ERROR "prediction-context peer did not finish its state sequence:\n${report}")
+    endif()
+    if(CMAKE_MATCH_1 LESS 3 OR NOT CMAKE_MATCH_2 EQUAL 3 OR CMAKE_MATCH_3 LESS 2 OR
+       NOT CMAKE_MATCH_4 EQUAL 1 OR NOT CMAKE_MATCH_5 EQUAL 0 OR CMAKE_MATCH_6 LESS 2)
+        message(FATAL_ERROR "prediction-context messages/apply/session/stale counts are wrong:\n${report}")
+    endif()
+    if(NOT report MATCHES "prediction_context_ticks old=([0-9]+) changed=([0-9]+) old_revision=([0-9]+) changed_revision=([0-9]+) vehicle_changed=1\n")
+        message(FATAL_ERROR "prediction-context peer did not observe a real vehicle change:\n${report}")
+    endif()
+    if(NOT CMAKE_MATCH_2 GREATER CMAKE_MATCH_1 OR NOT CMAKE_MATCH_4 GREATER CMAKE_MATCH_3)
+        message(FATAL_ERROR "prediction-context must retain distinct tick/revision predecessors:\n${report}")
+    endif()
+    if(NOT trace MATCHES "COREAPPTRACE version=1 event=network_prediction_context_stats[^\n]*")
+        message(FATAL_ERROR "the server did not report prediction-context stats")
+    endif()
+    set(context_stats "${CMAKE_MATCH_0}")
+    foreach(pair send_failed=0 rejected=0 pending=0)
+        if(NOT context_stats MATCHES " ${pair}( |$)")
+            message(FATAL_ERROR "expected ${pair}: ${context_stats}")
+        endif()
+    endforeach()
+    expect_at_least("${context_stats}" published 2)
+    expect_at_least("${context_stats}" sent 3)
+    if(NOT trace MATCHES "event=network_level_user_stats accepted=8 queue_dropped=0")
+        message(FATAL_ERROR "prediction-context inputs did not reach the real level simulation")
+    endif()
+    execute_process(
+        COMMAND ${CORE_APP_RUNNER} "${CORE_APP}" ${common_args}
+            --level-users-replay "${WORK_DIR}/users.log" --trace "${WORK_DIR}/replay.trace"
+        RESULT_VARIABLE replay_rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 120)
+    if(NOT replay_rc EQUAL 0)
+        message(FATAL_ERROR "prediction-context replay failed: rc=${replay_rc}\n${out}${err}")
+    endif()
+    read_core_lines("${WORK_DIR}/network.trace" networked)
+    read_core_lines("${WORK_DIR}/replay.trace" replayed)
+    if(NOT networked STREQUAL replayed)
+        message(FATAL_ERROR "prediction-context replay did not reproduce the networked trace")
+    endif()
+    run_offline(offline)
+    read_core_lines("${WORK_DIR}/offline.trace" offline)
+    if(networked STREQUAL offline)
+        message(FATAL_ERROR "prediction-context level users had no observable simulation effect")
+    endif()
+    message(STATUS "core_app replay collision context Snowflake contract passed")
     return()
 endif()
 if(MODE STREQUAL "world_level_users")
