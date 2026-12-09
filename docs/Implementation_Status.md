@@ -16135,3 +16135,9 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **历史裁剪**：成功创建/校正后调用 `history_discard_before(confirmed_tick)`，保留必要前驱与后续项；失败和 STALE 不裁剪。新增客户端本地真实 canonical 70-tick 用例，旧实现在第 65 项后停止接受，修复后 70 项均接受且历史不超过 64。没有修改服务器状态。
 - **复审与最终普通回归**：原 reviewer 已确认五项均为 Fixed，未留下 Critical/Important；当时等待全量验收，不把代码复审通过提前写成可交付。修复后的角色/历史/预测/Session/transport/runtime、三个真实角色回路、普通 prediction、combat 和 CI 语义共 **14/14 PASS**，transport 内部 **163/163**、角色内部 **6/6**。修复后 ASan+UBSan **13/13**、TSan **7/7** 已复验通过。完整普通回归现为 **645 项、0 失败**，其中 **641 PASS + 4 个既有条件 SKIP**，总耗时 348.29 秒；四个 skip 仍是 D3D12 依赖门和三个 nm 能力合同，不计为执行通过。
 - **实现提交验收**：上述 645 项包含全部 **35/35 fuzz PASS**。实现提交 `b488012bc7beea21e1a013f0d9d56bd3c2fb5c42` 上，`test_core_app_crash_build_contract`、`test_core_app_contract_compat`、`test_core_app_ctest_config_contract` 为 **3/3 PASS**（167.92 秒）；no-tests `core_app` 构建成功，命名/编码/CI 语义为 **3/3 PASS**，`git diff --check` 通过。文档与计划更新后的新 HEAD 仍须重跑同三个 archive 合同；远端 SHA 和 CI 状态只在实际 push/gh 查询后记录。本切片仍不关闭完整 CryENGINE parity。
+
+## 真实角色预测 Task 6：最终 HEAD 与远端交付（2026-12-10）
+
+- **文档 HEAD 复验**：`678607adfffb87acef0deeef618862aba26edeb0` 上三个 archive 合同再次 **3/3 PASS**（164.32 秒），no-tests `core_app` 构建及命名/编码/CI 语义 **3/3 PASS**，工作树干净。没有拿实现提交 `b488012b` 的 archive 结果代替最终文档 HEAD 复验。
+- **实际远端状态**：`git push origin cryengine-behavior-parity` 成功，`git ls-remote origin refs/heads/cryengine-behavior-parity` 确认为 `678607adfffb87acef0deeef618862aba26edeb0`。`gh run list --repo konyka/break --branch cryengine-behavior-parity --limit 20` 无输出，同分支 PR 查询为 `[]`；因此**远端 CI、Windows D3D12、Proton、实体 macOS/Windows、跨机与参考引擎动态差分均 NOT RUN**，不是 PASS。未直接推 master、未自动合并、未绕过 PAT 权限边界。
+- **长期目标边界**：这里只关闭 canonical 上下文、真实物理角色校正/回放与相应测试客户端的切片。完整生产客户端、共享 live World、通用多人战斗及全模块 CryENGINE 行为一致仍未完成，长期目标保持 active。工作树保留用于后续切片。

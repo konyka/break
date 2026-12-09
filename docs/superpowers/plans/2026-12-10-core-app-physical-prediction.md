@@ -669,7 +669,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 3/3 PASS。archive 必须使用提交后的 HEAD；文档再次改变 HEAD 时，对最终文档 HEAD 重跑这三个合同。
 
-- [ ] **Step 5: 推送并保存真实远端状态**
+- [x] **Step 5: 推送并保存真实远端状态**
 
 ```bash
 git log --oneline origin/master..HEAD

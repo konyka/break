@@ -2,7 +2,7 @@
 
 日期：2026-12-09
 
-状态：实现提交 `b488012bc7beea21e1a013f0d9d56bd3c2fb5c42` 的本地验证已完成。Task 6 的 BRLC fuzz、三条 CI 构建门禁、适用的 sanitizer、独立评审及五项 Important 的 RED→GREEN 修复均已完成；复审无剩余 Critical/Important。修复后完整普通回归为 **645 项、0 失败（641 PASS + 4 个既有条件 SKIP）**，该实现提交的三个 archive 合同为 **3/3 PASS**，no-tests 与命名/编码/CI 语义检查通过。文档形成的新 HEAD 仍按 Task 6 重跑 archive；远端交付状态只以实际 push/gh 结果记录。各阶段证据见 `Implementation_Status.md`，不预写远端验收结论。
+状态：本切片已交付到功能分支，完整 CryENGINE parity 仍未完成。Task 6 的 BRLC fuzz、三条 CI 构建门禁、适用的 sanitizer、独立评审及五项 Important 的 RED→GREEN 修复均已完成；复审无剩余 Critical/Important。修复后完整普通回归为 **645 项、0 失败（641 PASS + 4 个既有条件 SKIP）**。实现提交 `b488012bc7beea21e1a013f0d9d56bd3c2fb5c42` 与文档提交 `678607adfffb87acef0deeef618862aba26edeb0` 的三个 archive 合同均为 **3/3 PASS**，no-tests 与命名/编码/CI 语义检查通过。后者已实际推送并由 `git ls-remote` 核对；当时 `gh run list` 为空、同分支 PR 为 `[]`，所以远端 CI、Windows D3D12、Proton、实体 macOS/Windows、跨机和参考引擎动态差分均为 NOT RUN。后续交付记录只追加实际结果，不把本地 loopback 写成远端验收。
 
 ## 1. 目标与范围
 
