@@ -9384,6 +9384,11 @@ endif()
         src/physics/bvh.c src/physics/character.c src/math/math.c src/core/log.c)
     target_include_directories(test_physics_replay_context PRIVATE ${TEST_INCLUDE_DIRS})
     target_link_libraries(test_physics_replay_context PRIVATE m)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_definitions(test_physics_replay_context PRIVATE REPLAY_CONTEXT_WRAP_ALLOC=1)
+        target_link_options(test_physics_replay_context PRIVATE
+            -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc)
+    endif()
     add_test(NAME test_physics_replay_context COMMAND test_physics_replay_context)
     set_tests_properties(test_physics_replay_context PROPERTIES LABELS "headless;physics")
 
@@ -9796,6 +9801,14 @@ endif()
     target_include_directories(fuzz_break_combat_wire PRIVATE ${TEST_INCLUDE_DIRS})
     target_link_libraries(fuzz_break_combat_wire PRIVATE break_combat)
 
+    add_executable(fuzz_physics_replay_context EXCLUDE_FROM_ALL
+        tests/fuzz_physics_replay_context.c
+        src/physics/physics_replay_context.c src/physics/physics.c
+        src/physics/bvh.c src/math/math.c src/core/log.c)
+    set_property(TARGET fuzz_physics_replay_context PROPERTY C_STANDARD 11)
+    target_include_directories(fuzz_physics_replay_context PRIVATE ${TEST_INCLUDE_DIRS})
+    target_link_libraries(fuzz_physics_replay_context PRIVATE m)
+
     if(BREAK_ENABLE_SNOWFLAKE AND BREAK_ENABLE_CRYPTO)
         add_executable(fuzz_break_identity_directory_wire EXCLUDE_FROM_ALL
             tests/fuzz_break_identity_directory_wire.c)
@@ -9968,6 +9981,9 @@ endif()
         add_test(NAME fuzz_break_combat_wire_smoke
                  COMMAND fuzz_break_combat_wire --seed 97 --iterations 2000)
         set_tests_properties(fuzz_break_combat_wire_smoke PROPERTIES LABELS "fuzz;network;combat")
+        add_test(NAME fuzz_physics_replay_context_smoke
+                 COMMAND fuzz_physics_replay_context --seed 97 --iterations 2000)
+        set_tests_properties(fuzz_physics_replay_context_smoke PROPERTIES LABELS "fuzz;physics")
         if(TARGET fuzz_break_identity_directory_wire)
             add_test(NAME fuzz_break_identity_directory_wire_smoke
                 COMMAND fuzz_break_identity_directory_wire --seed 97 --iterations 2000)

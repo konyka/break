@@ -16059,3 +16059,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **TDD**：模式占位时真实进程报告零上下文并 RED；忽略内容变化与收包即应用均判红。首个 session 门禁变异一度因旧 revision 已被拒绝而存活，改用当前合法 BRCC 配旧 session 后明确判红；恢复后新场景通过。测试未新增服务端状态改写后门。
 - **回归与 CI 入口**：新场景、既有 prediction、world-level-users、combat 和 CI 执行语义 **5/5 PASS**。macOS Snowflake 选择式新增新场景，本地 `ctest -N` 为 **26**，合同先 RED 后 GREEN；没有预写远端执行结果。
 - **边界**：独立测试客户端不等于完整生产客户端，真实角色预测/回滚尚未启用。fuzz、sanitizer、完整普通回归、最终 archive 和远端/实体平台验证留待 Task 5。
+
+## Canonical 角色回放上下文 Task 5：评审修复与验证（2026-12-09）
+
+- **fuzz**：新增 `fuzz_physics_replay_context` 和 CTest smoke，覆盖地面、墙、sphere、capsule、非末槽 parked、位翻转、插入/删除/截断、保留位、shape、revision/tick/指纹和非有限浮点。固定 seed 97、2000 次变异最终为 `accepted=138 rejected=2818`；另跑全部截断和 FULL 前驱保留。接受尾随的解码变异实际在 canonical 重编码处 RED，恢复后通过。三条 CI fuzz 构建列表均纳入新目标，执行语义合同先 RED 后 GREEN。
+- **评审 Important 修复**：非末槽 parked 曾被后续 create 回收；现在用安全 create_frame 完成全部槽创建后统一覆盖 canonical 内容。BVH refresh 现在验证完整树，leaf map/索引分配失败返回 OOM，active 指针、内容和 revision 不变。两项先生成真实 RED；首版 parked 修复因未处理 `spawn_frame==UINT32_MAX` 仍 RED，修正后才 GREEN。新增超容量 FULL 原子性用例，删除门禁的变异也判红。Linux 当前物理上下文 **12/12**。
+- **复审与 sanitizer**：原评审者确认两个 Important 关闭，无新增 Critical/Important。修复后 ASan+UBSan（含 leak 和真实 core_app/客户端）**12/12 PASS**；TSan 纯库 **6/6 PASS**，真实 Lua/core_app 进程未计入 TSan。全部 fuzz **34/34 PASS**，修复后的真实网络与 naming/CI focused **10/10 PASS**。
+- **完整回归中的问题**：首次 642 项有 4 个合同失败，旧命名合同未纳入 `core_app_prediction_context` 是共同根因，更新后命名/dangling **2/2 PASS**。第二次为 3 项失败：两个 archive 合同因 fuzz 源尚未提交而不存在于 HEAD；`test_core_app_network_identity_directory_concurrent` 另在既有 World slot 保持路径失败一次，第一轮曾通过，空载单独复跑 **1/1 PASS**。该波动没有被写成已修复，最终完整结果和最终 HEAD archive 不预写。
+- **剩余测试边界**：驱动 revision 溢出目前有 `next_revision` helper 的直接拒绝与输出不变断言，没有把真实驱动置到 UINT64_MAX 的专用 seam；复审保留为 Minor 测试增强，不新增生产测试后门。角色预测/回滚、完整生产客户端、跨机与全模块 CryENGINE parity 仍未完成。

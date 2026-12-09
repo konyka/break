@@ -427,8 +427,15 @@ static void replay_world_clear(PhysicsWorld *world) {
     memset(world->_job_pair_cap, 0, sizeof(world->_job_pair_cap));
 }
 
-static void replay_world_refresh(PhysicsWorld *world) {
+static bool replay_world_refresh(PhysicsWorld *world) {
     (void)physics_raycast(world, vec3(0,0,0), vec3(1,0,0), 0.0f, NULL, NULL);
+    const BVH *bvh = &world->bvh;
+    if (world->count == 0u) {
+        return bvh->root == BVH_NULL && bvh->object_count == 0u && bvh->node_count == 0u;
+    }
+    return bvh->root != BVH_NULL && bvh->nodes != NULL && bvh->leaf_map != NULL &&
+           bvh->_build_indices != NULL && bvh->object_count == world->count &&
+           bvh->node_count == world->count * 2u - 1u;
 }
 
 PhysicsReplayContextWorld *physics_replay_context_world_create(u32 max_bodies) {
@@ -460,11 +467,11 @@ PhysicsReplayContextResult physics_replay_context_world_reset(
     if (!context || level_generation == 0u) return PHYSICS_REPLAY_CONTEXT_INVALID;
     replay_world_clear(context->active);
     replay_world_clear(context->spare);
-    replay_world_refresh(context->active);
-    replay_world_refresh(context->spare);
+    bool active_ready = replay_world_refresh(context->active);
+    bool spare_ready = replay_world_refresh(context->spare);
     context->level_generation = level_generation;
     context->revision = 0u;
-    return PHYSICS_REPLAY_CONTEXT_OK;
+    return active_ready && spare_ready ? PHYSICS_REPLAY_CONTEXT_OK : PHYSICS_REPLAY_CONTEXT_OOM;
 }
 
 static bool replay_header_equal(const PhysicsReplayContextHeader *a,
@@ -474,31 +481,34 @@ static bool replay_header_equal(const PhysicsReplayContextHeader *a,
            a->content_fingerprint == b->content_fingerprint && a->body_count == b->body_count;
 }
 
-static bool replay_world_replace_spare(PhysicsReplayContextWorld *context,
-                                       const PhysicsReplayContextFrame *frame) {
+static PhysicsReplayContextResult replay_world_replace_spare(
+    PhysicsReplayContextWorld *context, const PhysicsReplayContextFrame *frame) {
     PhysicsWorld *world = context->spare;
     replay_world_clear(world);
     for (u32 i = 0u; i < frame->header.body_count; ++i) {
         const RigidBody *source = &frame->bodies[i];
+        u32 create_frame = source->spawn_frame == UINT32_MAX ? 0u : source->spawn_frame;
         PhysicsBodyHandle handle;
         if (source->shape == SHAPE_SPHERE) {
             handle = physics_body_create_sphere(world, source->position, source->radius,
-                                                source->mass, source->is_static,
-                                                source->spawn_frame);
+                                                source->mass, source->is_static, create_frame);
         } else if (source->shape == SHAPE_CAPSULE) {
             handle = physics_body_create_capsule(world, source->position, source->radius,
                                                  source->half_height, source->mass,
-                                                 source->is_static, source->spawn_frame);
+                                                 source->is_static, create_frame);
         } else {
             handle = physics_body_create(world, source->position, source->half_extent,
-                                         source->mass, source->is_static, source->spawn_frame);
+                                         source->mass, source->is_static, create_frame);
         }
-        if (!physics_body_handle_is_valid(handle) || handle.index != i) return false;
-        world->bodies[i] = *source;
+        if (!physics_body_handle_is_valid(handle) || handle.index != i) {
+            return PHYSICS_REPLAY_CONTEXT_INVALID;
+        }
+    }
+    for (u32 i = 0u; i < frame->header.body_count; ++i) {
+        world->bodies[i] = frame->bodies[i];
     }
     world->bvh_dirty = true;
-    replay_world_refresh(world);
-    return true;
+    return replay_world_refresh(world) ? PHYSICS_REPLAY_CONTEXT_OK : PHYSICS_REPLAY_CONTEXT_OOM;
 }
 
 PhysicsReplayContextResult physics_replay_context_world_apply(
@@ -531,7 +541,8 @@ PhysicsReplayContextResult physics_replay_context_world_apply(
         }
         return PHYSICS_REPLAY_CONTEXT_OK;
     }
-    if (!replay_world_replace_spare(context, &frame)) return PHYSICS_REPLAY_CONTEXT_INVALID;
+    PhysicsReplayContextResult replaced = replay_world_replace_spare(context, &frame);
+    if (replaced != PHYSICS_REPLAY_CONTEXT_OK) return replaced;
     PhysicsWorld *previous = context->active;
     context->active = context->spare;
     context->spare = previous;

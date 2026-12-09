@@ -531,7 +531,7 @@ git commit -m "test(core_app): verify replay collision context over Snowflake"
 - Consumes: 前四项全部产物。
 - Produces: 可重复 fuzz、sanitizer、全量与远端状态证据；不是角色预测完成证明。
 
-- [ ] **Step 1: 先建立 fuzz 不变量并注册 RED**
+- [x] **Step 1: 先建立 fuzz 不变量并注册 RED**
 
 `fuzz_physics_replay_context --seed N --iterations N` 从地面、墙、sphere、capsule、parked body 的 canonical 上下文做位翻转、截断、插入、删除、保留位、shape、revision、tick、指纹和非有限浮点变异。
 
@@ -539,7 +539,7 @@ git commit -m "test(core_app): verify replay collision context over Snowflake"
 
 在三个现有 CI fuzz 构建列表和 `test_ci_execution_semantics` 的显式构建合同中加入 `fuzz_physics_replay_context`。先让合同因缺目标 RED，再加入 workflow。CTest 注册 `fuzz_physics_replay_context_smoke`，目标仍是 EXCLUDE_FROM_ALL，最终必须显式构建。
 
-- [ ] **Step 2: 运行普通、ASan+UBSan、TSan 和 fuzz**
+- [x] **Step 2: 运行普通、ASan+UBSan、TSan 和 fuzz**
 
 构建当前工作树全部目标及所有已注册 fuzz，至少显式包含新目标。运行新 focused、真实上下文、既有 prediction/level-users/combat/transport，再运行：
 
@@ -550,7 +550,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 -L fuzz
 
 在 `build-combat-asan` 中重建新物理/驱动目标、真实 `core_app`/客户端和 transport，运行新增 focused 与真实上下文场景，设置 `ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1`。在 `build-combat-tsan` 运行纯物理/历史和 transport 集，真实 Lua/core_app 进程仍不写成 TSan 通过。记录实际数量，不能预先填写 PASS。
 
-- [ ] **Step 3: 规格符合性与代码质量评审**
+- [x] **Step 3: 规格符合性与代码质量评审**
 
 调用 `superpowers:requesting-code-review`。评审必须覆盖全部字段、历史前驱保留、revision/tick 对应、原子替换、每连接 pending、生命周期、真实回路和默认回归。Critical/Important 先补 RED 再修复；修复后重跑本任务全部验证。Minor 的已知行为差异不得静默留成“完全一致”声明。
 

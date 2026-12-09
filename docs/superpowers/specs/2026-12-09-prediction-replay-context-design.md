@@ -2,7 +2,7 @@
 
 日期：2026-12-09
 
-状态：前置切片设计；尚未实施，不包含测试或远端通过结论。
+状态：前置切片已实现，并完成真实 Snowflake 闭环、确定性 fuzz、ASan+UBSan、适用 TSan 和独立评审；完整普通回归、最终 HEAD archive 与远端状态以 `Implementation_Status.md` 的实际记录为准。不包含角色预测或远端通过声明。
 
 ## 1. 目的与边界
 
@@ -100,6 +100,8 @@ registry 项为版本 1、`AUTHENTICATED`、`IDEMPOTENT`，payload 上限精确�
 - 不包含回调、worker pool、并行 solver 状态或进程指针。客户端 replay world 默认串行，不能复制服务进程地址。
 
 历史容量默认 64；body 上限为 32。64 个满上下文约为 365 KiB，另加固定封装状态，不允许随网络流量无限增长。
+
+实现复核修正（2026-12-09）： parked 记录可先于普通记录出现，因此应用时必须用非 parked 占位帧创建全部槽，再统一覆盖 canonical 内容，不能让后续 create 回收该槽。BVH refresh 必须验证完整树；分配失败返回 OOM，active 指针、内容和 revision 不变。Linux GNU/Clang 用例通过链接器分配包装实际覆盖 leaf map 和索引数组失败，另有非末槽 parked、超容量 FULL 和 fuzz 固定种子回归。
 
 ## 6. 服务端发布时序
 

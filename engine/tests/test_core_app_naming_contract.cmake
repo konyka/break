@@ -76,7 +76,7 @@ if(runtime_sources_index LESS 0)
 endif()
 foreach(required_cmake IN ITEMS
         "engine_link_rhi_backend(core_app)"
-        "target_link_libraries(core_app PRIVATE core_app_runtime core_app_network m)"
+        "target_link_libraries(core_app PRIVATE core_app_runtime core_app_network core_app_prediction_context m)"
         "target_link_libraries(core_app_asset_bake PRIVATE core_app_runtime m)")
     string(FIND "${cmake_text}" "${required_cmake}" required_cmake_index)
     if(required_cmake_index LESS 0)

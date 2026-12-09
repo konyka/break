@@ -6,6 +6,33 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef REPLAY_CONTEXT_WRAP_ALLOC
+static i32 allocation_budget = -1;
+
+static bool fail_wrapped_allocation(void) {
+    if (allocation_budget < 0) return false;
+    if (allocation_budget == 0) return true;
+    allocation_budget--;
+    return false;
+}
+
+void *__real_malloc(size_t size);
+void *__real_calloc(size_t count, size_t size);
+void *__real_realloc(void *ptr, size_t size);
+
+void *__wrap_malloc(size_t size) {
+    return fail_wrapped_allocation() ? NULL : __real_malloc(size);
+}
+
+void *__wrap_calloc(size_t count, size_t size) {
+    return fail_wrapped_allocation() ? NULL : __real_calloc(count, size);
+}
+
+void *__wrap_realloc(void *ptr, size_t size) {
+    return fail_wrapped_allocation() ? NULL : __real_realloc(ptr, size);
+}
+#endif
+
 static void reference_u32(u8 *out, usize offset, u32 value) {
     for (u32 i = 0u; i < 4u; ++i) out[offset + i] = (u8)(value >> (8u * i));
 }
@@ -441,6 +468,122 @@ TEST(world_applies_selected_history_to_real_character_steps) {
     ASSERT_TRUE(physics_replay_context_world_active(NULL) == NULL);
 }
 
+TEST(world_preserves_a_parked_slot_before_later_bodies) {
+    PhysicsWorld *authoritative = physics_world_create(3u);
+    ASSERT_NOT_NULL(authoritative);
+    PhysicsBodyHandle ground = physics_body_create(authoritative, vec3(0,-1,0),
+                                                   vec3(16,1,16), 0.0f, true, 0u);
+    PhysicsBodyHandle parked = physics_body_create(authoritative, vec3(2,1,2),
+                                                   vec3(1,2,1), 0.0f, true, 0u);
+    PhysicsBodyHandle later = physics_body_create(authoritative, vec3(-3,2,-4),
+                                                  vec3(0.5f,1,1.5f), 0.0f, true, 0u);
+    ASSERT_TRUE(physics_body_handle_is_valid(ground));
+    ASSERT_TRUE(physics_body_handle_is_valid(parked));
+    ASSERT_TRUE(physics_body_handle_is_valid(later));
+    physics_body_park(authoritative, parked);
+    u8 encoded[PHYSICS_REPLAY_CONTEXT_MAX_BYTES];
+    usize size = physics_replay_context_encode(authoritative, 4u, 2u, 7u,
+                                               encoded, sizeof(encoded));
+    ASSERT_TRUE(size != 0u);
+    PhysicsReplayContextFrame frame;
+    ASSERT_TRUE(physics_replay_context_decode(encoded, size, &frame));
+    PhysicsReplayContextView view = {frame.header, encoded, size};
+    PhysicsReplayContextWorld *context = physics_replay_context_world_create(3u);
+    ASSERT_NOT_NULL(context);
+    ASSERT_EQ(physics_replay_context_world_apply(context, &view), PHYSICS_REPLAY_CONTEXT_OK);
+    PhysicsWorld *active = physics_replay_context_world_active(context);
+    ASSERT_EQ(active->count, 3u);
+    for (u32 i = 0u; i < 3u; ++i) {
+        ASSERT_TRUE(memcmp(&active->bodies[i], &frame.bodies[i], sizeof(RigidBody)) == 0);
+    }
+    u8 roundtrip[PHYSICS_REPLAY_CONTEXT_MAX_BYTES];
+    ASSERT_EQ(physics_replay_context_encode(active, 4u, 2u, 7u, roundtrip, sizeof(roundtrip)),
+              size);
+    ASSERT_TRUE(memcmp(roundtrip, encoded, size) == 0);
+    physics_replay_context_world_destroy(context);
+    physics_world_destroy(authoritative);
+}
+
+TEST(world_over_capacity_update_preserves_the_empty_active_context) {
+    PhysicsWorld *authoritative = floor_world(2u);
+    ASSERT_NOT_NULL(authoritative);
+    ASSERT_TRUE(physics_body_handle_is_valid(
+        physics_body_create(authoritative, vec3(3,1,0), vec3(1,1,1), 0.0f, true, 0u)));
+    u8 encoded[PHYSICS_REPLAY_CONTEXT_MAX_BYTES];
+    usize size = physics_replay_context_encode(authoritative, 1u, 1u, 1u,
+                                               encoded, sizeof(encoded));
+    ASSERT_TRUE(size != 0u);
+    PhysicsReplayContextFrame frame;
+    ASSERT_TRUE(physics_replay_context_decode(encoded, size, &frame));
+    PhysicsReplayContextView view = {frame.header, encoded, size};
+    PhysicsReplayContextWorld *context = physics_replay_context_world_create(1u);
+    ASSERT_NOT_NULL(context);
+    PhysicsWorld *before = physics_replay_context_world_active(context);
+    u64 before_hash = 0u;
+    ASSERT_TRUE(physics_replay_context_fingerprint(before, &before_hash));
+    ASSERT_EQ(physics_replay_context_world_apply(context, &view), PHYSICS_REPLAY_CONTEXT_FULL);
+    ASSERT_TRUE(physics_replay_context_world_active(context) == before);
+    ASSERT_EQ(physics_replay_context_world_revision(context), 0u);
+    ASSERT_EQ(before->count, 0u);
+    u64 after_hash = 0u;
+    ASSERT_TRUE(physics_replay_context_fingerprint(before, &after_hash));
+    ASSERT_EQ(after_hash, before_hash);
+    physics_replay_context_world_destroy(context);
+    physics_world_destroy(authoritative);
+}
+
+#ifdef REPLAY_CONTEXT_WRAP_ALLOC
+TEST(world_bvh_allocation_failure_is_atomic) {
+    for (i32 budget = 0; budget <= 2; ++budget) {
+        PhysicsWorld *authoritative = floor_world(3u);
+        PhysicsReplayContextWorld *context = physics_replay_context_world_create(3u);
+        ASSERT_NOT_NULL(authoritative);
+        ASSERT_NOT_NULL(context);
+        u8 initial[PHYSICS_REPLAY_CONTEXT_MAX_BYTES];
+        usize initial_size = physics_replay_context_encode(authoritative, 1u, 1u, 1u,
+                                                           initial, sizeof(initial));
+        ASSERT_TRUE(initial_size != 0u);
+        PhysicsReplayContextFrame initial_frame;
+        ASSERT_TRUE(physics_replay_context_decode(initial, initial_size, &initial_frame));
+        PhysicsReplayContextView initial_view = {initial_frame.header, initial, initial_size};
+        ASSERT_EQ(physics_replay_context_world_apply(context, &initial_view),
+                  PHYSICS_REPLAY_CONTEXT_OK);
+        ASSERT_TRUE(physics_body_handle_is_valid(
+            physics_body_create(authoritative, vec3(3,1,0), vec3(1,1,1), 0.0f, true, 0u)));
+        ASSERT_TRUE(physics_body_handle_is_valid(
+            physics_body_create(authoritative, vec3(-3,2,0), vec3(1,2,1), 0.0f, true, 0u)));
+        u8 changed[PHYSICS_REPLAY_CONTEXT_MAX_BYTES];
+        usize changed_size = physics_replay_context_encode(authoritative, 1u, 2u, 2u,
+                                                           changed, sizeof(changed));
+        ASSERT_TRUE(changed_size != 0u);
+        PhysicsReplayContextFrame changed_frame;
+        ASSERT_TRUE(physics_replay_context_decode(changed, changed_size, &changed_frame));
+        PhysicsReplayContextView changed_view = {changed_frame.header, changed, changed_size};
+        PhysicsWorld *before = physics_replay_context_world_active(context);
+        u64 before_hash = 0u;
+        ASSERT_TRUE(physics_replay_context_fingerprint(before, &before_hash));
+        allocation_budget = budget;
+        PhysicsReplayContextResult result =
+            physics_replay_context_world_apply(context, &changed_view);
+        allocation_budget = -1;
+        if (budget < 2) {
+            ASSERT_EQ(result, PHYSICS_REPLAY_CONTEXT_OOM);
+            ASSERT_TRUE(physics_replay_context_world_active(context) == before);
+            ASSERT_EQ(physics_replay_context_world_revision(context), 1u);
+            u64 after_hash = 0u;
+            ASSERT_TRUE(physics_replay_context_fingerprint(before, &after_hash));
+            ASSERT_EQ(after_hash, before_hash);
+        } else {
+            ASSERT_EQ(result, PHYSICS_REPLAY_CONTEXT_OK);
+            ASSERT_EQ(physics_replay_context_world_revision(context), 2u);
+            ASSERT_EQ(physics_replay_context_world_active(context)->count, 3u);
+        }
+        physics_replay_context_world_destroy(context);
+        physics_world_destroy(authoritative);
+    }
+}
+#endif
+
 TEST(world_invalid_updates_preserve_the_active_context) {
     PhysicsWorld *authoritative = floor_world(2u);
     PhysicsReplayContextHistory *history = physics_replay_context_history_create(4u);
@@ -514,5 +657,10 @@ TEST_MAIN_BEGIN()
     RUN_TEST(history_selects_the_context_for_each_input_tick);
     RUN_TEST(history_revision_duplicates_capacity_reset_and_safe_pruning);
     RUN_TEST(world_applies_selected_history_to_real_character_steps);
+    RUN_TEST(world_preserves_a_parked_slot_before_later_bodies);
+    RUN_TEST(world_over_capacity_update_preserves_the_empty_active_context);
+#ifdef REPLAY_CONTEXT_WRAP_ALLOC
+    RUN_TEST(world_bvh_allocation_failure_is_atomic);
+#endif
     RUN_TEST(world_invalid_updates_preserve_the_active_context);
 TEST_MAIN_END()
