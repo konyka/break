@@ -9,6 +9,7 @@
 #endif
 #include "core_app_net_transport.h"
 #include "core_app_combat.h"
+#include "core_app_prediction_context.h"
 
 #include "core_app_identity_remote.h"
 #include "core_app_identity_shared.h"
@@ -474,6 +475,7 @@ struct CoreAppNetTransport {
     CoreAppNetPredictionInterest prediction_interest[CORE_APP_NET_MAX_CONNECTIONS];
     CoreAppNetPredictionInterest prediction_interest_unslotted;
     BreakPredictionSession *prediction_session;
+    CoreAppPredictionContextDriver *prediction_context_driver;
     bool prediction_open[CORE_APP_NET_MAX_CONNECTIONS];
     u8 prediction_bodies[CORE_APP_NET_MAX_CONNECTIONS][CORE_APP_PREDICTION_STATE_BYTES];
     /* Level users: per-slot FIFO of accepted prediction inputs (oldest at
@@ -2957,6 +2959,54 @@ static bool net_prediction_apply(void *user, BreakConnectionKey connection, u64 
     return true;
 }
 
+static CoreAppPredictionContextSendResult net_prediction_context_send(
+    void *user, u64 connection, const u8 *data, usize size) {
+    CoreAppNetTransport *t = (CoreAppNetTransport *)user;
+    BreakNetSendResult result = break_net_reactor_send(t->reactor, connection,
+                                                       BREAK_NET_MESSAGE_ID_PREDICTION_CONTEXT,
+                                                       1u, data, size);
+    switch (result) {
+        case BREAK_NET_SEND_OK: return CORE_APP_PREDICTION_CONTEXT_SEND_ACCEPTED;
+        case BREAK_NET_SEND_OVERLOAD: return CORE_APP_PREDICTION_CONTEXT_SEND_OVERLOAD;
+        case BREAK_NET_SEND_CLOSED: return CORE_APP_PREDICTION_CONTEXT_SEND_CLOSED;
+        default: return CORE_APP_PREDICTION_CONTEXT_SEND_INVALID;
+    }
+}
+
+static bool net_prediction_context_tick(void *user, u64 connection, u64 *out_next_tick) {
+    CoreAppNetTransport *t = (CoreAppNetTransport *)user;
+    u64 last = 0u;
+    if (!out_next_tick || !break_prediction_session_last_tick(t->prediction_session, connection, &last) ||
+        last == UINT64_MAX) {
+        return false;
+    }
+    *out_next_tick = last + 1u;
+    return true;
+}
+
+static bool net_prediction_context_ready(void *user, u64 connection) {
+    CoreAppNetTransport *t = (CoreAppNetTransport *)user;
+    int slot = net_slot_find(t, connection);
+    return slot >= 0 && net_slot_sendable(t, (u32)slot);
+}
+
+static void net_prediction_context_publish(void *user, u32 tick, u64 level_generation,
+                                           const PhysicsWorld *physics) {
+    CoreAppNetTransport *t = (CoreAppNetTransport *)user;
+    (void)tick;
+    if (t->prediction_context_driver) {
+        (void)core_app_prediction_context_driver_publish(t->prediction_context_driver, physics,
+                                                         level_generation);
+    }
+}
+
+static void net_prediction_context_unbind(void *user, u64 level_generation) {
+    CoreAppNetTransport *t = (CoreAppNetTransport *)user;
+    if (t->prediction_context_driver) {
+        core_app_prediction_context_driver_reset(t->prediction_context_driver, level_generation);
+    }
+}
+
 static bool net_prediction_create(CoreAppNetTransport *t) {
     BreakPredictionSessionConfig config;
     memset(&config, 0, sizeof(config));
@@ -2967,13 +3017,33 @@ static bool net_prediction_create(CoreAppNetTransport *t) {
     config.apply = net_prediction_apply;
     config.apply_user = t;
     t->prediction_session = break_prediction_session_create(&config);
-    return t->prediction_session != NULL &&
-           break_prediction_session_attach(t->prediction_session, t->manager);
+    if (!t->prediction_session ||
+        !break_prediction_session_attach(t->prediction_session, t->manager)) {
+        return false;
+    }
+    if (t->level_users) {
+        CoreAppPredictionContextDriverConfig context_config;
+        memset(&context_config, 0, sizeof(context_config));
+        context_config.max_connections = CORE_APP_NET_MAX_CONNECTIONS;
+        context_config.user = t;
+        context_config.send = net_prediction_context_send;
+        context_config.next_input_tick = net_prediction_context_tick;
+        context_config.ready = net_prediction_context_ready;
+        t->prediction_context_driver =
+            core_app_prediction_context_driver_create(&context_config);
+        if (!t->prediction_context_driver) return false;
+    }
+    return true;
 }
 
 static bool net_prediction_open(CoreAppNetTransport *t, u32 slot, BreakConnectionKey key) {
     if (!t->prediction) return true;
     if (!break_prediction_session_open(t->prediction_session, key, 1u)) return false;
+    if (t->level_users &&
+        !core_app_prediction_context_driver_open(t->prediction_context_driver, key)) {
+        (void)break_prediction_session_close(t->prediction_session, key);
+        return false;
+    }
     memset(t->prediction_bodies[slot], 0, sizeof(t->prediction_bodies[slot]));
     t->prediction_sent_tick[slot] = 0u;
     t->prediction_open[slot] = true;
@@ -2983,6 +3053,7 @@ static bool net_prediction_open(CoreAppNetTransport *t, u32 slot, BreakConnectio
 
 static void net_prediction_close(CoreAppNetTransport *t, u32 slot) {
     if (!t->prediction_open[slot]) return;
+    core_app_prediction_context_driver_close(t->prediction_context_driver, t->keys[slot]);
     (void)break_prediction_session_close(t->prediction_session, t->keys[slot]);
     t->prediction_open[slot] = false;
     t->prediction_stats.closed++;
@@ -2997,6 +3068,8 @@ static void net_prediction_close_all(CoreAppNetTransport *t) {
 }
 
 static void net_prediction_destroy(CoreAppNetTransport *t) {
+    core_app_prediction_context_driver_destroy(t->prediction_context_driver);
+    t->prediction_context_driver = NULL;
     break_prediction_session_destroy(t->prediction_session);
     t->prediction_session = NULL;
 }
@@ -4010,6 +4083,19 @@ static void net_trace_aspect_stats(CoreAppNetTransport *t) {
     net_trace(t, line);
 }
 
+static void net_trace_prediction_context_stats(CoreAppNetTransport *t) {
+    CoreAppPredictionContextDriverStats stats;
+    char line[256];
+    if (!t->level_users || !t->prediction_context_driver) return;
+    core_app_prediction_context_driver_stats(t->prediction_context_driver, &stats);
+    snprintf(line, sizeof(line),
+             "COREAPPTRACE version=1 event=network_prediction_context_stats published=%" PRIu64
+             " sent=%" PRIu64 " send_failed=%" PRIu64 " rejected=%" PRIu64
+             " pending=%" PRIu64 "\n",
+             stats.published, stats.sent, stats.send_failed, stats.rejected, stats.pending);
+    net_trace(t, line);
+}
+
 static void net_trace_prediction_stats(CoreAppNetTransport *t) {
     BreakPredictionSessionStats prediction;
     char line[512];
@@ -4024,6 +4110,7 @@ static void net_trace_prediction_stats(CoreAppNetTransport *t) {
              prediction.applied, prediction.rejected, prediction.apply_failed,
              prediction.duplicates, prediction.gaps, prediction.snapshots_sent);
     net_trace(t, line);
+    net_trace_prediction_context_stats(t);
 }
 
 static u64 net_world_reliable_evictions(const CoreAppNetTransport *t) {
@@ -4678,6 +4765,13 @@ bool core_app_net_transport_prediction_open_for_test(CoreAppNetTransport *transp
     return net_prediction_open(transport, (u32)slot, key);
 }
 
+bool core_app_net_transport_prediction_context_stats_for_test(
+    CoreAppNetTransport *transport, CoreAppPredictionContextDriverStats *out) {
+    if (!transport || !transport->prediction_context_driver || !out) return false;
+    core_app_prediction_context_driver_stats(transport->prediction_context_driver, out);
+    return true;
+}
+
 void core_app_net_transport_prediction_close_for_test(CoreAppNetTransport *transport, u64 key) {
     int slot = transport ? net_slot_find(transport, key) : -1;
     if (slot >= 0) net_prediction_close(transport, (u32)slot);
@@ -4925,5 +5019,7 @@ void core_app_net_transport_hooks(CoreAppNetTransport *transport, CoreAppNetwork
     if (transport->level_users) {
         out->level_user_intents = net_level_user_intents;
         out->level_user_states = net_level_user_states;
+        out->prediction_context = net_prediction_context_publish;
+        out->prediction_context_unbind = net_prediction_context_unbind;
     }
 }

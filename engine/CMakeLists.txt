@@ -1978,13 +1978,19 @@ add_library(core_app_runtime STATIC
 add_library(core_app_network STATIC apps/core_app/core_app_network.c)
 set_property(TARGET core_app_network PROPERTY C_STANDARD 11)
 target_include_directories(core_app_network PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+add_library(core_app_prediction_context STATIC
+    apps/core_app/core_app_prediction_context.c)
+set_property(TARGET core_app_prediction_context PROPERTY C_STANDARD 11)
+target_include_directories(core_app_prediction_context PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
+target_link_libraries(core_app_prediction_context PUBLIC m)
 set_property(TARGET core_app_runtime PROPERTY C_STANDARD 11)
 target_include_directories(core_app_runtime PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(core_app_runtime PUBLIC
     engine break_kernel break_ai break_flow break_lua break_kernel_lua runtime_core break_console)
 add_executable(core_app apps/core_app/main.c apps/core_app/core_app_gpu.c
     apps/core_app/core_app_mesh.c)
-target_link_libraries(core_app PRIVATE core_app_runtime core_app_network m)
+target_link_libraries(core_app PRIVATE core_app_runtime core_app_network core_app_prediction_context m)
 if(TARGET break_crash)
     target_link_libraries(core_app PRIVATE core_app_diagnostics)
     target_compile_definitions(core_app PRIVATE CORE_APP_CRASH_CONTEXT=1)
@@ -6845,6 +6851,7 @@ endif()
             src/platform/keyring_lock.c
             src/core/trace_core_app.c src/core/clock_offset.c
             src/platform/time.c src/physics/physics_sync.c src/physics/physics.c
+            src/physics/physics_replay_context.c
             src/physics/bvh.c src/math/math.c src/core/log.c src/core/profiler.c)
         set_property(TARGET test_core_app_net_transport PROPERTY C_STANDARD 11)
         target_include_directories(test_core_app_net_transport PRIVATE
@@ -6861,7 +6868,7 @@ endif()
         # runtime_core: the transport publishes reactor events on the bus,
         # and the bus records drops through the engine profiler.
         target_link_libraries(test_core_app_net_transport PRIVATE
-            core_app_network break_combat break_net_test break_online break_ecs_replication
+            core_app_network core_app_prediction_context break_combat break_net_test break_online break_ecs_replication
             runtime_core runtime_world_session_test m Threads::Threads)
         add_test(NAME test_core_app_net_transport COMMAND test_core_app_net_transport)
         set_tests_properties(test_core_app_net_transport PROPERTIES
@@ -9366,6 +9373,17 @@ endif()
     target_link_libraries(test_physics_replay_context PRIVATE m)
     add_test(NAME test_physics_replay_context COMMAND test_physics_replay_context)
     set_tests_properties(test_physics_replay_context PROPERTIES LABELS "headless;physics")
+
+    add_executable(test_core_app_prediction_context
+        tests/test_core_app_prediction_context.c
+        src/physics/physics_replay_context.c src/physics/physics.c
+        src/physics/bvh.c src/math/math.c src/core/log.c)
+    target_include_directories(test_core_app_prediction_context PRIVATE
+        ${TEST_INCLUDE_DIRS} ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
+    target_link_libraries(test_core_app_prediction_context PRIVATE core_app_prediction_context m)
+    add_test(NAME test_core_app_prediction_context COMMAND test_core_app_prediction_context)
+    set_tests_properties(test_core_app_prediction_context PROPERTIES
+        LABELS "headless;core_app;network;prediction")
     add_executable(test_physics_parallel tests/test_physics_parallel.c src/physics/physics_task.c
         src/physics/physics.c src/physics/bvh.c src/math/math.c src/task/task.c src/platform/platform_cpu.c src/core/log.c)
     target_include_directories(test_physics_parallel PRIVATE ${TEST_INCLUDE_DIRS})

@@ -312,6 +312,7 @@ typedef struct AspectTransportFixture {
 } AspectTransportFixture;
 
 static bool transport_fixture_destroy(AspectTransportFixture *fixture);
+static bool level_users_start(AspectTransportFixture *fixture, const char *name);
 
 static bool aspect_fixture_start_mode(AspectTransportFixture *fixture, const char *name,
                                       bool enabled, bool combat) {
@@ -430,6 +431,60 @@ TEST(noncombat_authenticated_connection_remains_live) {
     ASSERT_EQ(connection.session_state, BREAK_SESSION_AUTHENTICATED);
     ASSERT_TRUE(transport_fixture_destroy(&fixture));
     aspect_fixture_dispose(&fixture);
+}
+
+TEST(prediction_context_hooks_are_default_off) {
+    AspectTransportFixture fixture;
+    ASSERT_TRUE(aspect_fixture_start(&fixture, "core_app_prediction_context_off.port", false));
+    ASSERT_TRUE(fixture.hooks.prediction_context == NULL);
+    ASSERT_TRUE(fixture.hooks.prediction_context_unbind == NULL);
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    aspect_fixture_dispose(&fixture);
+}
+
+TEST(level_user_prediction_context_uses_real_physics_and_reactor) {
+    AspectTransportFixture fixture;
+    ASSERT_TRUE(level_users_start(&fixture, "core_app_prediction_context.port"));
+    ASSERT_TRUE(fixture.hooks.prediction_context != NULL);
+    ASSERT_TRUE(fixture.hooks.prediction_context_unbind != NULL);
+    PhysicsWorld *physics = physics_world_create(2u);
+    ASSERT_NOT_NULL(physics);
+    ASSERT_TRUE(physics_body_handle_is_valid(
+        physics_body_create(physics, vec3(0,-1,0), vec3(16,1,16), 0.0f, true, 0u)));
+    const BreakConnectionKey key = 0x73c1u;
+    ASSERT_TRUE(break_net_reactor_enqueue_opened_for_test(fixture.reactor, key));
+    aspect_fixture_tick(&fixture);
+    CoreAppNetAspectTestView view;
+    ASSERT_TRUE(core_app_net_transport_aspect_for_test(fixture.transport, &view));
+    ASSERT_FALSE(view.enabled);
+    ASSERT_EQ(view.open_count, 0u);
+    ASSERT_TRUE(core_app_net_transport_prediction_open_for_test(fixture.transport, key));
+    ASSERT_TRUE(core_app_net_transport_authenticate_for_test(fixture.transport, key));
+    aspect_fixture_tick(&fixture);
+    usize before = break_net_reactor_outbound_count(fixture.reactor);
+    fixture.hooks.prediction_context(fixture.hooks.user, fixture.tick, 9u, physics);
+    CoreAppPredictionContextDriverStats stats;
+    ASSERT_TRUE(core_app_net_transport_prediction_context_stats_for_test(fixture.transport,
+                                                                         &stats));
+    ASSERT_EQ(stats.published, 1u);
+    ASSERT_EQ(stats.sent, 1u);
+    ASSERT_EQ(stats.send_failed, 0u);
+    ASSERT_EQ(stats.rejected, 0u);
+    ASSERT_EQ(stats.pending, 0u);
+    ASSERT_EQ(break_net_reactor_outbound_count(fixture.reactor), before + 1u);
+    ASSERT_TRUE(physics_body_handle_is_valid(
+        physics_body_create(physics, vec3(2.5f,1,1.5f), vec3(1.5f,1,0.5f),
+                            0.0f, true, 0u)));
+    fixture.hooks.prediction_context(fixture.hooks.user, fixture.tick, 9u, physics);
+    ASSERT_TRUE(core_app_net_transport_prediction_context_stats_for_test(fixture.transport,
+                                                                         &stats));
+    ASSERT_EQ(stats.published, 2u);
+    ASSERT_EQ(stats.sent, 2u);
+    ASSERT_EQ(break_net_reactor_outbound_count(fixture.reactor), before + 2u);
+    fixture.hooks.prediction_context_unbind(fixture.hooks.user, 9u);
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    aspect_fixture_dispose(&fixture);
+    physics_world_destroy(physics);
 }
 
 TEST(combat_configuration_requires_aspect_replication) {
@@ -10366,9 +10421,9 @@ TEST(remote_directory_default_off_preserves_trace_and_lifecycle) {
         core_app_net_transport_reactor_for_test(fixture.transport));
     ASSERT_TRUE(registry == break_net_message_registry_default());
 #ifdef BREAK_ENABLE_CRYPTO
-    ASSERT_EQ(registry->count, 38u);
+    ASSERT_EQ(registry->count, 39u);
 #else
-    ASSERT_EQ(registry->count, 35u);
+    ASSERT_EQ(registry->count, 36u);
 #endif
     snapshot = break_net_message_registry_lookup(registry, BREAK_NET_MESSAGE_ID_CORE_SNAPSHOT);
     ASSERT_NOT_NULL(snapshot);
@@ -10899,6 +10954,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(reactor_events_are_published_on_the_bus);
     RUN_TEST(attach_bus_rejects_a_conflicting_kind);
     RUN_TEST(noncombat_authenticated_connection_remains_live);
+    RUN_TEST(prediction_context_hooks_are_default_off);
+    RUN_TEST(level_user_prediction_context_uses_real_physics_and_reactor);
     RUN_TEST(combat_configuration_requires_aspect_replication);
     RUN_TEST(combat_transport_authenticates_one_actor_and_emits_real_events);
     RUN_TEST(aspect_transport_default_off_creates_no_state_or_trace);

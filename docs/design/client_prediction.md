@@ -224,6 +224,7 @@
 - **严格 codec**：截断、尾随、非法版本/bool/shape、非有限浮点、负几何尺寸、保留位和错误指纹均拒绝；输出失败原子。独立手写 golden 覆盖全部字段。
 - **历史**：按 level、effective input tick 和 revision 保存完整 canonical 内容。重复幂等，同 tick 高 revision 替换，旧 level/低 revision 不改历史；满容量不覆盖。裁剪保留确认 tick 所需的最新前驱，不能把所有旧项一概删除。
 - **本地应用**：活动与 spare `PhysicsWorld` 预先创建，完整构建并刷新 BVH 后才交换；非法内容、超容量、旧 level 和错误 revision 不改变活动 world。墙加入、存在和 park 后，真实 `character_update()` 与直接权威世界的结果一致。
-- **范围**：尚未接 core_app 生产发布或客户端收包，也未启用真实角色预测。后续规格是 `docs/superpowers/specs/2026-12-09-prediction-replay-context-design.md`；角色预测设计仍需该前置。tick-aware 回调属于后续角色切片，不在本项添加未使用接口。
+- **生产发布（Task 3）**：`core_app_prediction_context` 已在 level-users 组合中接入真实 `CoreLevel.physics`、认证/欢迎门禁、prediction inbox 的每连接下一输入 tick 与 reactor。canonical 内容共享 revision，OVERLOAD 保留每连接原 pending 字节；close/reset 清理对应状态，旧 level 销毁前解绑。未启用该组合时没有驱动或新 trace。
+- **范围**：尚未接独立客户端收包和显式应用，也未启用真实角色预测。后续规格是 `docs/superpowers/specs/2026-12-09-prediction-replay-context-design.md`；角色预测设计仍需完整前置。tick-aware 回调属于后续角色切片，不在本项添加未使用接口。
 
-实测 `test_physics_replay_context` **9/9**。任务 1 的接受尾随/忽略指纹变异和任务 2 的错误前驱删除变异均判红后恢复。本项不宣称完整普通回归、远端 CI、跨机或全模块 CryENGINE parity。
+实测 `test_physics_replay_context` **9/9**、`test_core_app_prediction_context` **5/5**；Task 3 五项 focused CTest **5/5 PASS**，transport 为 **159/159**。任务 1 的接受尾随/忽略指纹变异、任务 2 的错误前驱删除变异，以及任务 3 的重写 pending tick、绕过未就绪门禁和允许 revision 溢出变异均判红后恢复。本项不宣称真实 Snowflake 上下文回路、完整普通回归、远端 CI、跨机或全模块 CryENGINE parity。

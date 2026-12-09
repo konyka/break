@@ -562,6 +562,10 @@ static void app_destroy_level(CoreApp *app, CoreLevel *level) {
         app->config.network_hooks->combat_unbind) {
         app->config.network_hooks->combat_unbind(app->config.network_hooks->user, generation);
     }
+    if (app->config.network_hooks && app->config.network_hooks->prediction_context_unbind) {
+        app->config.network_hooks->prediction_context_unbind(app->config.network_hooks->user,
+                                                              generation);
+    }
     core_app_level_destroy(level);
     app_event(app, BREAK_SYSTEM_EVENT_LEVEL_POST_UNLOAD, generation, 0u);
 }
@@ -2860,6 +2864,9 @@ static void app_network_publish(CoreApp *app, u32 tick, Vec3 user_position) {
     entities[1].flags = 2u;
     hooks->tick(hooks->user, tick, level->generation, entities, 2u,
                 physics_state_hash(level->physics));
+    if (app->level_users_from_network && hooks->prediction_context) {
+        hooks->prediction_context(hooks->user, tick, level->generation, level->physics);
+    }
     app_network_drain_events(app);
     if (!hooks->physics_correction_wanted || !hooks->physics_correction ||
         !hooks->physics_correction_wanted(hooks->user)) {
@@ -3417,6 +3424,9 @@ BreakRuntimeError core_app_run(const CoreAppConfig *config, int *out_exit_code) 
         (config->combat &&
          (!config->network || !config->network_hooks ||
           !config->network_hooks->combat_bind || !config->network_hooks->combat_unbind)) ||
+        (config->network_hooks &&
+         ((config->network_hooks->prediction_context == NULL) !=
+          (config->network_hooks->prediction_context_unbind == NULL))) ||
         !config->asset_root ||
         !config->scenario_path || !config->trace_path ||
         (config->screenshot_path && !gpu_lane) ||

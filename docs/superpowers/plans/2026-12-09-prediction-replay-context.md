@@ -305,7 +305,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 4/4 PASS。让“收到即应用”、历史满覆盖、错误 revision 被接受分别判红，恢复后通过。更新 `client_prediction.md`，明确该基础不等于角色预测已启用。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add engine/src/physics/physics_replay_context.{h,c} \
@@ -329,6 +329,8 @@ git commit -m "physics: retain and apply replay collision history"
 - Modify: `engine/tests/test_core_app_net_transport.c`
 - Modify: `engine/tests/test_core_app_runtime.c`
 - Modify: `docs/design/core_app_integration.md`
+- Modify: `docs/design/client_prediction.md`
+- Modify: `docs/Implementation_Status.md`
 
 **Interfaces:**
 - Consumes: Task 1/2 的真实编码、当前 `CoreLevel.physics`、认证连接和 reactor。
@@ -368,8 +370,10 @@ typedef struct CoreAppPredictionContextDriverStats {
 CoreAppPredictionContextDriver *core_app_prediction_context_driver_create(
     const CoreAppPredictionContextDriverConfig *config);
 void core_app_prediction_context_driver_destroy(CoreAppPredictionContextDriver *driver);
+bool core_app_prediction_context_driver_open(CoreAppPredictionContextDriver *driver,
+                                             u64 connection);
 bool core_app_prediction_context_driver_publish(
-    CoreAppPredictionContextDriver *driver, PhysicsWorld *physics, u64 level_generation);
+    CoreAppPredictionContextDriver *driver, const PhysicsWorld *physics, u64 level_generation);
 void core_app_prediction_context_driver_close(CoreAppPredictionContextDriver *driver,
                                               u64 connection);
 void core_app_prediction_context_driver_reset(CoreAppPredictionContextDriver *driver,
@@ -387,15 +391,15 @@ void (*prediction_context)(void *user, u32 tick, u64 level_generation,
 void (*prediction_context_unbind)(void *user, u64 level_generation);
 ```
 
-- [ ] **Step 1: 写每连接 tick、revision 和重试 RED**
+- [x] **Step 1: 写每连接 tick、revision 和重试 RED**
 
 测试驱动使用真实 `PhysicsWorld` 和记录回调，不用伪造网络成功。建立两个连接，A 的下一输入 tick 为 4，B 为 9；同一物理内容必须共享 revision，但两个 BRCC 的 effective tick 分别为 4/9。
 
 覆盖：未认证/未就绪不发送；初始 revision 1；相同内容不重复；真实墙变化递增 revision；A OVERLOAD 不阻断 B；A 的 pending 字节在成功前逐字节不变；另一连接推进输入 tick 不改写 A；close 清理；level 改变清旧 pending；revision 溢出停止并计错。
 
-`core_app_net_transport` 新增真实回调测试，确认 transport 使用当前 `PhysicsWorld`，而不是独立 fixture 中的另一份状态。`test_core_app_runtime` 验证 hooks 缺省时不产生调用，配对 level-user hooks 不变；新 publish/unbind 半对配置必须在创建 trace 前以 INVALID 拒绝。
+`core_app_net_transport` 新增真实回调测试，确认 transport 使用当前 `PhysicsWorld`，而不是独立 fixture 中的另一份状态。`test_core_app_runtime` 验证 hooks 缺省时不产生调用，配对 level-user hooks 不变；新 publish/unbind 半对配置必须在创建 trace 前按既有非法配置路径拒绝（`BREAK_RUNTIME_FAILED`、进程退出 2）。
 
-- [ ] **Step 2: 运行 RED**
+- [x] **Step 2: 运行 RED**
 
 ```bash
 cmake --build build-baseline --parallel 3 --target test_core_app_prediction_context
@@ -404,7 +408,7 @@ ctest --test-dir build-baseline --output-on-failure -R '^test_core_app_predictio
 
 Expected: 首次缺头/目标；桩实现下两连接 tick 与 OVERLOAD 原字节断言失败。
 
-- [ ] **Step 3: 实现驱动并接生产生命周期**
+- [x] **Step 3: 实现驱动并接生产生命周期**
 
 驱动为每连接保存 pending 标志、固定 `PHYSICS_REPLAY_CONTEXT_MAX_BYTES` 缓冲、实际尺寸、sent revision 和有效状态。先发 pending；OVERLOAD 保留原字节，OK 后才清 pending/记账。只有新 revision 才创建首发；首发保存该连接自己的 next_input_tick。未发送 pending 不得被新 tick 改写，close 才能取消。
 
@@ -412,9 +416,9 @@ Expected: 首次缺头/目标；桩实现下两连接 tick 与 OVERLOAD 原字�
 
 `app_network_publish()` 在 level-users 组合且回调非 NULL 时，以当前 `level->physics` 调用 `prediction_context`。transport 创建/销毁驱动，回调用真实 reactor send 和 prediction inbox 的下一 tick；只在 transport 适配器把 `BreakNetSendResult` 映射为驱动自己的 send result，驱动库不依赖网络类型。关闭时按 connection 清理。`app_destroy_level()` 在旧对象销毁前调用 `prediction_context_unbind`，执行 `core_app_prediction_context_driver_reset()`；publish/unbind 半对配置在 runtime 校验中拒绝。无 level-users 不创建驱动、不输出新 trace。
 
-CMake 创建 `core_app_prediction_context` 静态库，只链接 `m`，不把 engine 或 Snowflake 变成其公共依赖。`core_app` 经既有 engine 获得 Task 1 的 codec；`test_core_app_net_transport` 和驱动测试的现有直接源码清单补 `src/physics/physics_replay_context.c`，与新库一起解析引用。驱动测试同时直接使用现有 `physics.c`、`bvh.c`、`math.c` 和 `log.c`。新增测试 target 不需要 Snowflake，但使用真实物理与回调驱动。
+CMake 在 `ENGINE_BUILD_TESTS` 之外创建正式 `core_app_prediction_context` 静态库，只链接 `m`，不把 engine 或 Snowflake 变成其公共依赖；测试可执行目标仍只在测试作用域注册。`core_app` 经既有 engine 获得 Task 1 的 codec；`test_core_app_net_transport` 和驱动测试的现有直接源码清单补 `src/physics/physics_replay_context.c`，与新库一起解析引用。驱动测试同时直接使用现有 `physics.c`、`bvh.c`、`math.c` 和 `log.c`。新增测试 target 不需要 Snowflake，但使用真实物理与回调驱动。
 
-- [ ] **Step 4: 验证生产回调与默认回归**
+- [x] **Step 4: 验证生产回调与默认回归**
 
 ```bash
 ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
@@ -423,15 +427,16 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 5/5 PASS。临时改写 pending tick、让未认证连接发布或忽略 revision 溢出均须判红。更新 `core_app_integration.md` 的所有权与回调顺序。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add engine/apps/core_app/core_app_prediction_context.{h,c} \
   engine/tests/test_core_app_prediction_context.c \
   engine/apps/core_app/core_app.{h,c} \
-  engine/apps/core_app/core_app_net_transport.c engine/CMakeLists.txt \
+  engine/apps/core_app/core_app_net_transport.{c,h} engine/CMakeLists.txt \
   engine/tests/test_core_app_net_transport.c engine/tests/test_core_app_runtime.c \
-  docs/design/core_app_integration.md
+  docs/design/core_app_integration.md docs/design/client_prediction.md \
+  docs/Implementation_Status.md docs/superpowers/plans/2026-12-09-prediction-replay-context.md
 git commit -m "core_app: publish collision contexts per authenticated connection"
 ```
 

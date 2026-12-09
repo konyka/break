@@ -16043,3 +16043,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **真实对照**：地面、动态墙加入、墙存在和 park 后，选中的回放上下文均与直接 `character_update()` 的角色状态一致；重置后可应用新 level。畸形、旧 level、旧 revision 和同 revision 不同内容不能改写活动世界。
 - **TDD**：新增历史和 world API 先编译 RED，失败桩使新增四项行为 RED。实现中修正了两处测试输入语义（同 revision 不同 tick 为 INVALID；陈旧测试使用真正旧字节）以及活动指针采样位置，没有删除拒绝断言。最终 **9/9 PASS**。
 - **变异**：删除正确前驱保留使历史测试判红，恢复后通过。生产发布、真实 Snowflake 回路、完整普通回归、sanitizer 和远端 CI 留待后续任务，不预写通过。
+
+## Canonical 角色回放上下文 Task 3（2026-12-09）
+
+- **交付**：新增有界 `core_app_prediction_context` 驱动，并在 level-users 的 CoreAppThread 生产路径发布当前 `CoreLevel.physics`。每连接从真实 prediction inbox 计算下一输入 tick，只有认证、欢迎且会话匹配的连接可发送；共享物理 revision 不共享输入 tick。未启用组合不创建驱动、不输出新 trace。
+- **生命周期与重试**：OVERLOAD 保留该连接原始 5840 字节 pending 缓冲及实际长度，重试不受之后 tick/物理变化影响；接受后才记 sent。close 清连接状态，旧 level 销毁前的 unbind/reset 清 pending/sent，新 level 从 revision 1 开始。半对 hook 配置在创建 trace 前拒绝，transport 负责映射真实 `BreakNetSendResult`，驱动不依赖 Snowflake。
+- **TDD 与修复**：新驱动先取得缺目标和行为 RED；最终驱动 **5/5**、物理上下文 **9/9**、transport **159/159**。初次 transport RED 的 fixture 缺少 world adapter，已复用真实 level-users fixture，未放宽生产连接检查；Task 1 新增协议后遗留的 registry 总数断言已从 38/35 更新为 39/36。
+- **验证**：构建真实 `core_app`、独立测试客户端和三个测试目标后，计划中的五项 focused CTest **5/5 PASS**，target/naming 合同另 **2/2 PASS**。重写 pending tick、向未就绪连接发布、允许 revision 溢出三个变异分别被原字节、接收计数和溢出拒绝断言判红，随后恢复并复跑通过。真实 `ENGINE_BUILD_TESTS=OFF` 构建先因 `-lcore_app_prediction_context` 缺失失败；把驱动库移到正式目标作用域后，同一 no-tests `core_app` 构建通过，测试注册仍留在测试作用域。
+- **边界**：本步没有真实 Snowflake 客户端上下文回路、角色预测/回放、fuzz、sanitizer、完整普通回归或远端 CI 新证据；这些仍由 Task 4/5 验证，不能据此宣称完整 CryENGINE parity。

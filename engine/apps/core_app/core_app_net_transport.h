@@ -211,6 +211,7 @@ bool core_app_net_event_notice_decode(const void *data, usize size, CoreAppNetEv
 
 #ifdef CORE_APP_NET_TRANSPORT_TESTING
 #include "core_app_identity_remote.h"
+#include "core_app_prediction_context.h"
 
 #include <ecs/world_session.h>
 #include <network/break_online_types.h>
@@ -334,6 +335,8 @@ void core_app_net_transport_prediction_close_for_test(CoreAppNetTransport *trans
 bool core_app_net_transport_prediction_apply_for_test(CoreAppNetTransport *transport, u64 key,
                                                       i32 accel_x, i32 accel_y,
                                                       i32 accel_z);
+bool core_app_net_transport_prediction_context_stats_for_test(
+    CoreAppNetTransport *transport, CoreAppPredictionContextDriverStats *out);
 /* Copies every slot's prediction body into the authoritative World once, as
  * the tick does after the pump. */
 void core_app_net_transport_world_prediction_sync_for_test(CoreAppNetTransport *transport);

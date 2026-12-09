@@ -2,6 +2,15 @@
 
 日期：2026-11-06
 
+## 角色回放碰撞上下文的生产发布（2026-12-09）
+
+- **范围与开关**：`core_app_prediction_context.{h,c}` 提供每连接的 canonical 碰撞上下文发布驱动。只有 `--level-users` 的既有 world+prediction 组合创建它并导出成对 hook；普通 network、world-only、普通 prediction 和 combat 不创建驱动，也不输出新的统计行。消息使用已注册的 `0x4022` BRCC/v1，不改变 `level_user_states` 格式。
+- **所有权与顺序**：`CoreAppNetworkHooks` 新增 `prediction_context` / `prediction_context_unbind`。`app_network_publish()` 在原 network tick 之后、网络事件 drain 之前，以当前 `CoreLevel.physics` 在 CoreAppThread 上调用发布回调，不向 network worker 借出关卡指针。`app_destroy_level()` 在旧 level 销毁前调用 unbind；运行时在创建 trace 前拒绝只配置半个 hook 对。
+- **每连接时序**：transport 从真实 prediction inbox 的最后输入 tick 计算下一 tick，初始为 1，并以 `net_slot_sendable()` 同时要求已认证、已欢迎且会话仍匹配。同一物理内容共享 revision，但每个连接写入自己的 `effective_input_tick`。首次发布 revision 为 1，canonical 内容变化才递增；溢出拒绝且计错，level 切换从 1 重新开始。
+- **有界重试**：每连接只有一个 5840 字节固定 pending 缓冲。OVERLOAD 保留原字节，下一回先重试，不能被之后的输入 tick 或物理变化改写；reactor 接受后才记 sent。连接关闭清该槽，level reset 清所有 pending/sent 状态。驱动只依赖物理 codec 和回调，`BreakNetSendResult` 到驱动结果的转换留在 transport，不把 Snowflake 类型泄漏进驱动库。
+- **观测与验证**：level-users 销毁时输出 `event=network_prediction_context_stats`，字段为 `published`、`sent`、`send_failed`、`rejected`、`pending`。本机 focused CTest **5/5 PASS**；其中 transport 为 **159/159**、驱动为 **5/5**、物理上下文为 **9/9**。target/naming 合同另 **2/2 PASS**。重写 pending tick、绕过未就绪门禁、允许 revision 溢出三个变异均实际判红并恢复。测试修正复用了带 world adapter 的 level-users fixture，没有为求绿启用无关的 aspect。no-tests 真实构建先复现驱动库缺失，将库移出 `ENGINE_BUILD_TESTS` 作用域后同一 `core_app` 目标构建通过。
+- **仍未交付**：真实 Snowflake 进程到独立客户端的 BRCC 收包/显式应用、重连和 stale 拒绝属于下一任务；角色预测/回放、完整普通回归、fuzz、sanitizer 与远端 CI 尚不能由本步证据宣称完成。
+
 ## 语音处理链接线边界（2026-11-18）
 
 `audio_voice_processor` 已提供经过逐位参考验证的五级采集处理库，但 `core_app` 尚未创建或调用它。后续接入仍需单独完成：真实播放参考的延迟对齐、`AudioCapture` owner 生命周期、处理后 PCM 的分帧/编码和网络发送。库级测试不构成真实设备、生产管线或听感证据。设计见 `docs/superpowers/specs/2026-11-18-audio-voice-processor-design.md`。

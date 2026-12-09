@@ -104,6 +104,11 @@ typedef struct CoreAppNetworkHooks {
                               u32 capacity);
     void (*level_user_states)(void *user, u32 tick, u64 generation,
                               const CoreAppLevelUserState *states, u32 count);
+    /* Optional canonical collision context for the level-user path. Both hooks
+     * run on CoreAppThread; unbind precedes destruction of the old level. */
+    void (*prediction_context)(void *user, u32 tick, u64 level_generation,
+                               const PhysicsWorld *physics);
+    void (*prediction_context_unbind)(void *user, u64 level_generation);
     /* Optional authoritative combat pair, enabled only by config.combat. Bind
      * receives the current level's owner-owned Actor/physics objects; unbind
      * runs before those objects are destroyed. Both run on CoreAppThread. */
