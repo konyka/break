@@ -87,7 +87,7 @@ slot、session、level generation 和输入 tick 不放在客户端可写的角�
 2. 现有每槽每关卡 tick 最多消费一项的有界队列保持；不得为校正另开无界队列。
 3. `core_app_level_users_apply()` 成功后，CoreAppThread 才生成该槽的完整角色状态和当前碰撞指纹，并报告本次实际消费的 prediction tick。
 4. transport 保存该已提交 tick 与状态，再向对应认证连接发送 BRPS。未提交输入不得被确认。
-5. 为通用 Session 增加显式 tick 的发送入口，保留旧 `send_snapshot()` 的 inbox-last-tick 包装。显式 tick 不得超过该连接已接收的输入 tick；初始 tick 0 合法。
+5. 为通用 Session 增加显式 tick 的发送入口，保留旧 `send_snapshot()` 的 inbox-last-tick 包装。显式 tick 不得超过该连接已接收的输入 tick；初始 tick 0 合法。队列满时角色路径必须在 inbox 推进前返回失败，不能用后续快照隐式确认从未执行的输入；保留有界队列与 queue-dropped 诊断，下一批可重试同一 tick。
 6. 角色模式允许同 tick 的不同权威状态再次发送，因为物理状态可以在后续 owner tick 改变；不得用 last-tick 相等过滤掉真实校正。发送失败沿用既有有界重试。
 
 现有 World 组件 13..16 继续用于其他观察者，不改变其格式。完整 BRLC 状态只通过该连接自己的 prediction 快照发送，不向其他槽泄露额外内部状态。
@@ -103,6 +103,7 @@ close、session 替换和 level 变化清空队列、已提交 tick、待重试�
 - 快照与客户端预测不同且有未确认输入时，必须出现 `mispredicted=true` 和非零 `replayed`。
 - 回放成功后才把该槽的本地预测表现更新为最新预测状态；失败保持上一次有效状态并报告错误。
 - 同一 tick 的重复校正按既有 `BreakPrediction` 语义处理；STALE 不回滚，未来快照的 resync 不冒充本切片的 rollback 证据。
+- **计划自审补充（2026-12-10）**：初始 tick 0 是角色出生基线。它只允许使用当前 session/level 首个 effective tick 1 的初始碰撞上下文，因为该上下文正是输入 1 执行前的状态；非零 tick 仍严格按历史选择，不能借此借用未来项。初始上下文未到时 STALE 且不修改预测器。既有要求零误预测的 level-users 场景先接受该出生基线；真实校正场景则在本机已应用输入但尚未处理出生基线时验证真实 rollback。
 
 现有 `world-level-users` 测试仍保留，不能用删除旧断言的方式隐藏回归。
 

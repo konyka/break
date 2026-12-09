@@ -16074,3 +16074,9 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **最终 HEAD archive**：同一提交上的 `test_core_app_crash_build_contract`、`test_core_app_contract_compat`、`test_core_app_ctest_config_contract` 为 **3/3 PASS**。此前未提交 fuzz 源导致的 archive RED 已由真实提交消除，没有用工作树旁路冒充最终源码。
 - **远端实际状态**：`git push origin cryengine-behavior-parity` 成功，远端分支已核对为 `20b42f5379bfcf9008d583bc85fefcd3cd4cf1a4`。`gh run list --repo konyka/break --branch cryengine-behavior-parity --limit 20` 与同分支 PR 查询均无结果。**远端 CI、Windows D3D12、Proton、实体 macOS/Windows、跨机与参考引擎动态差分仍 NOT RUN**。未直接推 master、未自动合并、未绕过已知 PAT 权限边界。
 - **目标边界**：此记录只关闭 canonical 碰撞上下文前置的本地与分支交付。真实角色预测/回滚、共享 CoreLevel.world、完整生产客户端和全模块 CryENGINE 行为一致仍未完成，长期目标保持 active。此前 identity-directory concurrent 的一次波动已在最终完整回归中通过，但没有将其描述为已修复的缺陷。
+
+## 真实角色预测校正的独立实施计划（2026-12-10）
+
+- 新增 `docs/superpowers/plans/2026-12-10-core-app-physical-prediction.md`，把既有角色预测规格拆成六个 TDD 任务：76 字节 BRLC codec、tick-aware `BreakPrediction`、真实碰撞上下文步进、显式提交 tick 与生产生命周期、独立客户端真实校正回放、fuzz/评审/完整交付。
+- 计划自审修正了 apply/replay tick 序列、非末槽历史回放、queue-full 不得确认未执行输入、初始 tick 0 的受限碰撞基线和既有 level-users 客户端迁移；规格 `2026-12-09-core-app-physical-prediction-design.md` 已同步这些约束。
+- 当前仅完成设计与计划，没有新增角色预测实现或测试通过声明。`test_repo_naming_contract` 与 `test_source_encoding` 对计划/规格改动为 **2/2 PASS**。远端 CI 与其他平台不因计划文档而改变状态；完整 CryENGINE parity 目标保持 active。
