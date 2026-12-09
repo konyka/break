@@ -1,6 +1,6 @@
 # 客户端预测与服务端校正（`break_prediction`）
 
-状态：2026-11-27 交付第一块；2026-12-10 增加可选的 tick-aware 回调。`missing_capabilities.md` 对账列表把「预测与回滚」列为未实现。本文件交付其中与传输无关的核心：一个纯 C、确定性的预测器，负责在客户端立即应用本地输入，并在服务端快照到达时回滚和重放。真实角色上下文步进与客户端接线仍未完成。
+状态：2026-11-27 交付第一块；2026-12-10 增加可选的 tick-aware 回调与真实角色碰撞上下文步进适配。`missing_capabilities.md` 对账列表把「预测与回滚」列为未实现。本文件交付其中与传输无关的核心：一个纯 C、确定性的预测器，负责在客户端立即应用本地输入，并在服务端快照到达时回滚和重放。服务端角色提交 tick 与真实客户端接线仍未完成。
 
 源码：`engine/src/network/break_prediction.{h,c}`。测试：`engine/tests/test_break_prediction.c`（16 例）。
 
@@ -8,6 +8,7 @@
 
 - 状态和输入都是调用方定义的定长字节块。调用方提供 `step(user, state, input, out_state)`，推进一个 tick；需要碰撞历史等 tick 相关状态时，可改为提供 `step_tick(user, tick, state, input, out_state)`。后者优先，两者不能同时为 NULL。回调必须是确定性的，并且写满 `out_state` 的每个字节，因为状态比较用的是 `memcmp`，结构体的填充字节也要写。
 - 预测器从一个已确认的 `(tick, state)` 开始。`apply_input(tick, input)` 只接受下一个 tick（`predicted_tick + 1`），立即在预测状态上运行所配置的回调，并保留这个输入，直到某个快照覆盖它。tick-aware 回调在立即应用时收到该输入的显式 tick，在回放时收到每个 pending 输入自己的 tick，而不是统一收到快照 tick。
+- 角色适配器 `core_app_character_prediction_step_tick` 接收 76 字节 BRLC 与 12 字节输入，在真实 BRCC 回放 World 上调用 `break_kernel_move_wish()` 和 `character_update()`。状态指纹先与该状态所属的前一输入 tick 历史核对，再选择当前输入 tick 的执行上下文；tick 1 使用首个出生上下文。每步 reset/apply，失败不提交输出。
 - 服务端始终是权威。`reconcile(tick, state)` 收到服务端在某个 tick 之后的真实状态，按以下规则处理：
   - `tick` 小于已确认的 tick：返回 STALE，什么都不变。快照迟到或乱序都走这条路径。
   - `tick` 在已确认 tick 和最新预测 tick 之间（含两端）：丢掉该快照覆盖的输入，把快照和客户端当时对该 tick 的预测逐字节比较。相同就不重算；不同则回滚到快照，用客户端自己的 `step` 重放剩余输入。重复收到已确认 tick 的快照也按这条规则处理，因此服务端可以对同一 tick 再次纠正。

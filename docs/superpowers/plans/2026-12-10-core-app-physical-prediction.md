@@ -280,7 +280,7 @@ bool core_app_character_prediction_step_tick(void *user, u64 tick,
                                              void *out_state);
 ```
 
-- [ ] **Step 1: 写真实物理对照和错误上下文 RED**
+- [x] **Step 1: 写真实物理对照和错误上下文 RED**
 
 构造真实地面和墙，分别在 tick 1/revision 1 与 tick 2/revision 2 保存 BRCC；第二次保存前 park 墙。用相同初始角色和输入分别调用生产 `step_tick` 与直接 `break_kernel_move_wish()` + `character_update()`，比较位置、速度、几何、grounded/jump、ground body、过滤和输出 fingerprint。第二 tick 必须实际选择第二个碰撞上下文。
 
@@ -335,16 +335,19 @@ TEST(character_step_uses_the_context_of_the_actual_input_tick) {
     CoreAppCharacterPredictionState input_state = {initial_character, initial_fingerprint};
     CoreAppCharacterPredictionState first;
     CoreAppCharacterPredictionState second;
+    u8 initial_encoded[CORE_APP_CHARACTER_PREDICTION_STATE_BYTES];
     u8 encoded[CORE_APP_CHARACTER_PREDICTION_STATE_BYTES];
     u8 input[CORE_APP_PREDICTION_INPUT_BYTES] = {0};
     input[4] = 8u;
+    ASSERT_TRUE(core_app_character_prediction_encode(
+        &input_state, initial_encoded, sizeof(initial_encoded)));
     ASSERT_TRUE(core_app_character_prediction_step_tick(
-        &context, 1u, &input_state, input, encoded));
+        &context, 1u, initial_encoded, input, encoded));
     ASSERT_TRUE(core_app_character_prediction_decode(encoded, sizeof(encoded), &first));
     ASSERT_EQ(first.collision_context_fingerprint, initial_fingerprint);
     ASSERT_TRUE(memcmp(&first.character.position, &direct_first.position, sizeof(Vec3)) == 0);
     ASSERT_TRUE(core_app_character_prediction_step_tick(
-        &context, 2u, &first, input, encoded));
+        &context, 2u, encoded, input, encoded));
     ASSERT_TRUE(core_app_character_prediction_decode(encoded, sizeof(encoded), &second));
     ASSERT_EQ(second.collision_context_fingerprint, changed_fingerprint);
     ASSERT_TRUE(memcmp(&second.character.position,
@@ -365,7 +368,7 @@ TEST(character_step_uses_the_context_of_the_actual_input_tick) {
 
 另覆盖：错误 fingerprint、无历史、旧 level、非法输入/状态、未来 tick 均 false 且输出 sentinel 不变；回放从较新活动上下文回到旧 tick 仍必须使用正确历史，而不是被 world 的 revision 游标误拒绝。
 
-- [ ] **Step 2: 运行 RED**
+- [x] **Step 2: 运行 RED**
 
 ```bash
 cmake --build build-baseline --parallel 3 --target test_core_app_character_prediction
@@ -374,15 +377,15 @@ ctest --test-dir build-baseline --output-on-failure -R '^test_core_app_character
 
 Expected: 缺 `step_tick` 适配接口；失败桩下真实对照或错误上下文断言失败。
 
-- [ ] **Step 3: 实现最小步进适配**
+- [x] **Step 3: 实现最小步进适配**
 
-顺序固定为：严格 decode 状态与 12 字节输入；校验 ax/ay/az 均在 `+-CORE_APP_PREDICTION_MAX_ACCEL`；按当前 level 和实际 tick `history_select()`；比较状态 fingerprint 与所选项；在已有 active/spare world 上 reset 到该 level 后应用所选项，再重新计算实际 fingerprint。每个步进都重新选择并应用，因而回放旧 tick 不受上一次活动 revision 限制；失败不得提交 `out_state`。
+顺序固定为：严格 decode 状态与 12 字节输入；校验 ax/ay/az 均在 `+-CORE_APP_PREDICTION_MAX_ACCEL`；按当前 level 和实际 tick `history_select()`。实现时发现状态属于上一输入 tick，不能直接用可能刚变化的当前上下文拒绝它：tick>1 先用 `history_select(tick-1)` 校验状态 fingerprint，tick 1 与首个出生上下文比较；随后选择当前 tick，在已有 active/spare world 上 reset 到该 level 后应用所选项，并在角色步进后重新计算实际 fingerprint。每个步进都重新选择并应用，因而回放旧 tick 不受上一次活动 revision 限制；失败不得提交 `out_state`。
 
 输入仍经真实 `break_kernel_move_wish()`：`strafe=ax/8`、`forward=ay/8`、yaw=0、jump=false，再调用 `character_update(&state.character, physics_replay_context_world_active(context->world), CORE_APP_FIXED_DT, move_output.wish, false)`。输出包含全部更新后角色字段和实际 fingerprint，encode 成功才提交。reset/apply 失败只影响内部可重建 world，不得让 `BreakPrediction` 的 confirmed/predicted 字节或调用方表现状态改变。
 
 CMake 对真实模块与测试复用 `physics_replay_context.c`、`physics.c`、`character.c`、`bvh.c`、`math.c`、`log.c` 和 `break_kernel_move.c`；不链接 engine 主库，不新增第三方依赖。
 
-- [ ] **Step 4: GREEN、tick 回放联合回归和提交**
+- [x] **Step 4: GREEN、tick 回放联合回归和提交**
 
 ```bash
 cmake --build build-baseline --parallel 3 --target \

@@ -16094,3 +16094,10 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **TDD 与失败语义**：缺字段时两个新用例编译 RED，随后通过；tick-aware replay 失败仍返回 FAILED，predicted/confirmed、pending 和统计均不变，故障清除后可用同一快照重试。公共 C++20 头测试已纳入 `break_prediction.h`。
 - **回归与变异**：`test_break_prediction` 现为 **16/16**；prediction、wire、world、session 与公共 C++20 合计 **5/5 CTest PASS**。把 replay tick 全部改为快照 tick 的变异使两个新用例均 RED，恢复后通过。
 - **边界**：真实角色步进、服务端提交 tick 与客户端回放尚未接线；fuzz、sanitizer、完整普通回归、最终 archive 与远端验证留待后续任务，本步不宣称 CryENGINE 完整行为一致。
+
+## 真实角色预测 Task 3：真实碰撞上下文角色步进（2026-12-10）
+
+- **交付范围**：`core_app_character_prediction_step_tick` 现在严格解码 BRLC、校验三个加速度轴，按实际输入 tick 选择 BRCC，每步 reset/apply 回放 World，再调用真实 `break_kernel_move_wish()` 和 `character_update()`。输出重新计算实际碰撞指纹，76 字节编码全部成功后才提交；非法参数、错误上下文/指纹与步进失败保留调用方输出。非空支撑句柄必须能在所选 World 中按 index/generation 解析；复审新增的过期 ground body 用例先 RED 后 GREEN。
+- **规格修正与 RED**：计划示例最初把原生角色结构传给接收 BRLC 的回调，第一 tick 因此 RED；修正测试输入为真实 codec 字节，没有放宽解码。第二 tick 又暴露了“用当前上下文校验上一 tick 状态”的时序矛盾：tick>1 时改为校验 `history_select(tick-1)` 与状态指纹，再选 `history_select(tick)` 执行；tick 1 才校验首个出生上下文。规格和计划已同步。
+- **真实对照与生命周期**：真实地面、墙和 park 前后两 tick 的位置、速度、几何、grounded/jump、支撑句柄和过滤与直接物理步进逐字段一致。新用例还覆盖第二 tick 的错误指纹、无历史、旧 level、非法输入以及从 revision 2 回到 revision 1 的合法回放；后者不受活动 revision 游标限制。角色测试 **5/5**，角色/通用预测/物理上下文 focused CTest **3/3 PASS**。
+- **变异与边界**：始终选最新上下文、忽略状态指纹、每步不 reset 三个生产变异均实际判红并恢复。服务端提交 tick、真实客户端校正回放、fuzz、sanitizer、完整回归和远端验证留待后续任务；本步不宣称完整 CryENGINE parity。

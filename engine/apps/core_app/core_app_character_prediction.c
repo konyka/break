@@ -1,5 +1,8 @@
 #include "core_app_character_prediction.h"
 
+#include "core_app_network.h"
+#include "core_app_simulation.h"
+
 #include <math.h>
 #include <string.h>
 
@@ -121,5 +124,75 @@ bool core_app_character_prediction_decode(
     state.collision_context_fingerprint = character_get_u64(data + 68u);
     if (!character_state_valid(&state)) return false;
     *out = state;
+    return true;
+}
+
+bool core_app_character_prediction_step_tick(void *user, u64 tick,
+                                             const void *state, const void *input,
+                                             void *out_state) {
+    CoreAppCharacterPredictionStepContext *context =
+        (CoreAppCharacterPredictionStepContext *)user;
+    CoreAppCharacterPredictionState next;
+    const u8 *input_bytes = (const u8 *)input;
+    PhysicsReplayContextView view;
+    PhysicsWorld *world;
+    u64 fingerprint;
+    BreakKernelMoveInput move;
+    BreakKernelMoveOutput move_output;
+    u8 encoded[CORE_APP_CHARACTER_PREDICTION_STATE_BYTES];
+    if (!context || !context->history || !context->world || !state || !input || !out_state ||
+        tick == 0u) {
+        return false;
+    }
+    if (!core_app_character_prediction_decode(state, CORE_APP_CHARACTER_PREDICTION_STATE_BYTES,
+                                              &next)) {
+        return false;
+    }
+    const i32 ax = (i32)character_get_u32(input_bytes);
+    const i32 ay = (i32)character_get_u32(input_bytes + 4u);
+    const i32 az = (i32)character_get_u32(input_bytes + 8u);
+    if (ax < -CORE_APP_PREDICTION_MAX_ACCEL || ax > CORE_APP_PREDICTION_MAX_ACCEL ||
+        ay < -CORE_APP_PREDICTION_MAX_ACCEL || ay > CORE_APP_PREDICTION_MAX_ACCEL ||
+        az < -CORE_APP_PREDICTION_MAX_ACCEL || az > CORE_APP_PREDICTION_MAX_ACCEL) {
+        return false;
+    }
+    if (tick != 1u) {
+        PhysicsReplayContextView previous;
+        if (physics_replay_context_history_select(context->history, context->level_generation,
+                                                  tick - 1u, &previous) !=
+                PHYSICS_REPLAY_CONTEXT_OK ||
+            next.collision_context_fingerprint != previous.header.content_fingerprint) {
+            return false;
+        }
+    }
+    if (physics_replay_context_history_select(context->history, context->level_generation,
+                                              tick, &view) != PHYSICS_REPLAY_CONTEXT_OK ||
+        (tick == 1u && next.collision_context_fingerprint != view.header.content_fingerprint)) {
+        return false;
+    }
+    if (physics_replay_context_world_reset(context->world, context->level_generation) !=
+            PHYSICS_REPLAY_CONTEXT_OK ||
+        physics_replay_context_world_apply(context->world, &view) != PHYSICS_REPLAY_CONTEXT_OK) {
+        return false;
+    }
+    world = physics_replay_context_world_active(context->world);
+    if (!world || !physics_replay_context_fingerprint(world, &fingerprint) ||
+        fingerprint != view.header.content_fingerprint) {
+        return false;
+    }
+    if (next.character.ground_body.index != UINT32_MAX &&
+        !physics_body_resolve(world, next.character.ground_body)) {
+        return false;
+    }
+    memset(&move, 0, sizeof(move));
+    move.strafe = (f32)ax / 8.0f;
+    move.forward = (f32)ay / 8.0f;
+    if (break_kernel_move_wish(&move, &move_output) != BREAK_KERNEL_OK) return false;
+    character_update(&next.character, world, CORE_APP_FIXED_DT, move_output.wish, false);
+    if (!physics_replay_context_fingerprint(world, &next.collision_context_fingerprint) ||
+        !core_app_character_prediction_encode(&next, encoded, sizeof(encoded))) {
+        return false;
+    }
+    memcpy(out_state, encoded, sizeof(encoded));
     return true;
 }

@@ -2,7 +2,7 @@
 
 日期：2026-12-09
 
-状态：实施中；Task 1 的 76 字节 BRLC codec 与 Task 2 的 tick-aware `BreakPrediction` 已实现并通过 focused 测试，其余角色步进、提交 tick、客户端回放和交付任务尚未完成。各阶段证据见 `Implementation_Status.md`，不包含远端验收结论。
+状态：实施中；Task 1 的 76 字节 BRLC codec、Task 2 的 tick-aware `BreakPrediction` 与 Task 3 的真实碰撞上下文角色步进已实现并通过 focused 测试。提交 tick、客户端回放和交付任务尚未完成。各阶段证据见 `Implementation_Status.md`，不包含远端验收结论。
 
 ## 1. 目标与范围
 
@@ -78,6 +78,8 @@ slot、session、level generation 和输入 tick 不放在客户端可写的角�
 **计划复核修订（2026-12-09）：** 上述限制不能直接作为本切片的最终生产行为。现有关卡的动态墙与载具可在运行中改变碰撞上下文，永久 fail-closed 会使既有 `--level-users` 场景在变化后无法继续预测，不等于 CryENGINE 行为一致。为避免以不完整状态协议开始实现，先把“canonical 碰撞上下文同步”拆成独立前置规格与 TDD 计划：它必须传递角色实际查询所需的活动 body 状态、身份和生命周期，而不是 ABI dump。只有客户端能接收并应用合法上下文变化后，才实施本文件其余角色预测内容。在此之前本文件是后续目标设计，不是可直接执行的实施计划。
 
 角色步进适配器使用显式 codec 读取/生成状态，调用真实 `character_update()`，并重新计算输出指纹。所有字段都写入输出，满足 `BreakPrediction` 的逐字节比较约束。
+
+**实现时序修正（2026-12-10）**：BRLC 指纹描述产生该角色状态时的碰撞世界，属于当前状态所对应的上一输入 tick。对输入 tick>1，先用 `history_select(tick-1)` 校验该状态指纹，再用 `history_select(tick)` 选择执行环境；这样当前 tick 的合法墙、载具或过滤变化不会被上一状态误判为篡改。输入 tick 1 没有前驱 BRCC，只对当前 session/level 的首个 effective-tick-1 出生上下文执行该检查。选择后每步 reset/apply 回放 World，实际指纹在角色步进后重新计算；任何失败都不提交输出字节。
 
 ## 6. 服务端提交 tick 与状态流
 
