@@ -1,0 +1,30 @@
+foreach(var CORE_APP PORT_FILE CA_FILE TRACE_FILE)
+    if(NOT DEFINED ${var} OR "${${var}}" STREQUAL "")
+        message(FATAL_ERROR "${var} is required")
+    endif()
+endforeach()
+if(NOT DEFINED ENV{CORE_APP_TEST_PSK})
+    message(FATAL_ERROR "CORE_APP_TEST_PSK is required")
+endif()
+
+set(deadline 300)
+while(NOT EXISTS "${PORT_FILE}" AND deadline GREATER 0)
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 0.05)
+    math(EXPR deadline "${deadline}-1")
+endwhile()
+if(NOT EXISTS "${PORT_FILE}")
+    message(FATAL_ERROR "server port timeout")
+endif()
+file(READ "${PORT_FILE}" port)
+string(STRIP "${port}" port)
+execute_process(
+    COMMAND ${CORE_APP_RUNNER} "${CORE_APP}"
+        --network --connect "127.0.0.1:${port}"
+        --world-replication --client-ca "${CA_FILE}" --psk-env CORE_APP_TEST_PSK
+        --trace "${TRACE_FILE}"
+    RESULT_VARIABLE client_rc OUTPUT_VARIABLE client_out ERROR_VARIABLE client_err
+    TIMEOUT 60)
+if(NOT client_rc EQUAL 0)
+    message(FATAL_ERROR "production remote core_app failed: ${client_rc}\n${client_out}\n${client_err}")
+endif()
+message(STATUS "production core_app remote World run passed")

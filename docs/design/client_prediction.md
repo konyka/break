@@ -242,3 +242,9 @@
 `world-level-users` 与 `prediction-context` 已迁移到同一真实角色辅助层，不再把 76 字节状态交给旧 24 字节解码。World 移动/落地、真实墙/载具、旧 revision、重连与旧 session 拒绝仍验证。真实 idle 的同 tick 更新在 pending 输入存在时可产生合法 correction，因此旧整数路径的“零误预测”不再作为角色正确性的判据；改为要求全部确认、protocol_errors=0 和最终逐字节收敛，不隐藏实际 correction 数。
 
 新回路、两个迁移场景、普通 prediction、combat 和 CI 执行语义 **6/6 PASS**；macOS Snowflake 同一选择式本地注册 **27** 项。这里仍不是完整生产客户端、共享 live World 或全模块 CryENGINE parity；远端 CI、实体平台和跨机仍 NOT RUN。
+
+## 补充（2026-12-10）：生产只读 World 接收器与预测边界
+
+`core_app --connect` 现已让发布二进制直接接收权威 World：固定 Snowflake、显式 CA、TLS、AUTH-v2、SESW、CSNP、BRFG/BRWD/BRWC，支持同连接换代。正式组件拥有独立客户端 World，先 drain 到 staging、验证 target 后原子提交 presentation，再发控制；它不是共享 live World，也不接受对端写入服务端 simulation。
+
+该入口目前不发送 BRPI，也不把 BRCC/BRLC 接入生产角色预测。已有 `test_core_app_network_character_prediction` 仍证明独立测试客户端的真实校正与回放，但发布客户端的预测输入、生产角色表现和完整游戏循环仍是后续工作。新回路的生产进程实测为 level 2、applied=46、rebased=1、acks=46、errors=0；联合回归 11/11，无远端 CI 或跨机结论。

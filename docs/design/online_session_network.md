@@ -310,3 +310,11 @@ BRCE/v1 固定 80 字节：`magic[4] || version:u8 || kind:u8 || flags:u16le || 
 独立评审发现五项 Important，均有先 RED 后修复：非法三轴输入不得入队/确认；level unbind 必须关闭旧预测连接并以新 session 从 tick 1 重建；BRCC effective tick 必须来自 committed+1；权威后验快照指纹不得阻止合法 pending 回放；成功校正后必须裁剪已确认历史。新增真实 Session 背压/重连、双输入只提交一个后的 effective tick、revision 2 快照回放，以及 70-tick 历史容量测试。
 
 修复后的相关普通测试为 **14/14 PASS**，ASan+UBSan **13/13**、TSan **7/7**。原 reviewer 复审确认五项均为 Fixed，无剩余 Critical/Important。修复后的完整普通回归为 **645 项、0 失败（641 PASS + 4 个既有条件 SKIP）**。最终 HEAD archive 与远端结果另行记录，不用本段预写交付通过。
+
+## 补充（2026-12-10）：生产 `core_app --connect` World 回路
+
+新增正式 `core_app_remote`，直接复用 Snowflake socket/poller/TLS/buffer 和既有 envelope、AUTH-v2、World Session，不把 POSIX 测试客户端提升为生产实现。`core_app --network --connect HOST:PORT --world-replication --client-ca ... --psk-env ... --trace ...` 是单连接只读接收器；无本地权威模拟，无 BRPI、战斗授权或共享 live World。
+
+接收顺序为 TLS/CHALLENGE/AUTH/唯一 SESW→CSNP→BRFG 重组→staging drain→target id/tick/schema 核对→presentation 原子提交→BRWC ACK。换代 full 可先于 CSNP，固定 64 片暂存后由更高 CSNP 驱动 rebalance 和回放。旧 presentation 在新 full 前不变，I/O 只有在终态/raw EOF 证据下才归为关闭。
+
+生产服务端与生产客户端实际跑通 full/delta、level 1→2 和正常关闭，最终 `applied=46 rebased=1 acks=46 errors=0`。认证负例、CLI 合同、联合回归 11/11 和 no-tests 构建通过。macOS Snowflake 选择式新增 auth/world 两项，本地注册为 29；这只是注册证据，不是远端执行通过。跨机、公网、实体平台和完整 CryENGINE parity 保持未完成。

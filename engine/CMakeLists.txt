@@ -2042,6 +2042,7 @@ if(CORE_APP_ENABLE_NETWORK AND BREAK_ENABLE_SNOWFLAKE)
         ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
     target_link_libraries(core_app_remote PUBLIC
         break_net break_ecs_replication core_app_network engine)
+    target_link_libraries(core_app PRIVATE core_app_remote)
     target_compile_definitions(core_app PRIVATE CORE_APP_NET_TRANSPORT=1)
     target_compile_definitions(core_app_runtime PRIVATE CORE_APP_NET_TRANSPORT=1)
     set(_core_app_net_transport ON)

@@ -428,7 +428,7 @@ core_app --network --connect HOST:PORT --world-replication \
   [--client-key-id-hex 16_HEX_DIGITS] [--frames N] --trace PATH
 ```
 
-- [ ] **Step 1: 写 CLI fail-closed 与发布可执行文件 RED**
+- [x] **Step 1: 写 CLI fail-closed 与发布可执行文件 RED**
 
 在 `test_core_app_target_contract.cmake` 增加实际 `core_app` 调用：缺 `--network`、缺 world、缺 connect CA、缺 PSK、cert/key 半对、key id 非 16 位 hex、connect+bind、connect+port-file、connect+prediction/level-users/combat 均退出 2，且 stderr 指明对应原因。无传输构建中的 `--connect` 报 unavailable；不得先创建 trace/port/spool。
 
@@ -450,16 +450,16 @@ string(STRIP "${port}" port)
 execute_process(
     COMMAND "${CORE_APP}" --network --connect "127.0.0.1:${port}"
         --world-replication --client-ca "${CA_FILE}" --psk-env CORE_APP_TEST_PSK
-        --frames 3 --trace "${TRACE_FILE}"
+        --trace "${TRACE_FILE}"
     RESULT_VARIABLE client_rc TIMEOUT 60)
 if(NOT client_rc EQUAL 0) message(FATAL_ERROR "remote core_app failed: ${client_rc}") endif()
 ```
 
 外层 `test_core_app_remote.cmake` 沿用项目已验证的同一个 `execute_process()` 多 COMMAND 并发语义：第一条启动真实服务端，第二条执行 `${CMAKE_COMMAND} -DCORE_APP=... -DPORT_FILE=... -P test_core_app_remote_launch.cmake`。服务端由 reload scenario 自然退出，RESULTS_VARIABLE 两项都必须为 0。等待逻辑只存在测试脚本，不属于生产 CLI。
 
-生产客户端 `--frames 3` 必须在 level 1 full/delta 和 level 2 full 共三次真实应用后退出 0；trace 有唯一 session、rebaseline=1、errors=0。帮助列出所有新选项，现有服务端参数错误与离线 trace 不变。
+生产客户端实际省略 `--frames`，以 `run(0)` 持续接收到 reload 服务端正常关闭，避免合法 delta 提前达到固定包数。必须至少有 level 1 full/delta 和 level 2 full 共三次真实应用，最终 level=2、rebaseline=1、ACK 等于应用数、errors=0，退出 0。帮助列出所有新选项，现有服务端参数错误与离线 trace 不变。
 
-- [ ] **Step 2: 运行 CLI/生产回路 RED**
+- [x] **Step 2: 运行 CLI/生产回路 RED**
 
 ```bash
 cmake --build build-baseline --parallel 3 --target core_app
@@ -469,7 +469,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 缺选项的 usage 2 或真实连接未进入 remote 路径；不能把旧服务端的 bind 缺参错误记为远程模式 GREEN。
 
-- [ ] **Step 3: 实现最小 CLI 和唯一生命周期**
+- [x] **Step 3: 实现最小 CLI 和唯一生命周期**
 
 `main.c` 用 `CoreAppRemoteConfig remote_config={0}` 加 `bool connect_seen`；`--connect` 存入独立地址字符串，其他 client 选项写入 remote_config。用 Task 2 的 `core_app_remote_parse_endpoint()` 和 256 字节临时 host 缓冲解析地址，不调用只支持点分 IPv4 的 `core_app_net_parse_bind()`。新增严格的 8 字节 hex decoder，只接受 16 个 hex 字符。`takes_next_argument()` 和帮助同步。
 
@@ -479,7 +479,7 @@ Expected: 缺选项的 usage 2 或真实连接未进入 remote 路径；不能�
 
 构建合同检查正式 `core_app` 在网络配置链接 `core_app_remote`，无网络配置的链接和符号不变；`core_app_runtime` 的固定八源与依赖列表不得改变。
 
-- [ ] **Step 4: GREEN、no-tests、回归与文档**
+- [x] **Step 4: GREEN、no-tests、回归与文档**
 
 ```bash
 cmake --build build-baseline --parallel 3 --target core_app test_core_app_remote_driver
@@ -490,7 +490,7 @@ cmake --build build-baseline/task3-no-tests --parallel 3 --target core_app
 
 Expected: 11/11 PASS。文档明确：这是生产二进制中的只读 World 接收器，不是完整游戏客户端；修正当前汇总里已经过时的“生产自动 rebaseline 未完成”，历史段落不改。记录实测 stats、run0/frames 语义、CA 无 hostname 钩子的限制，以及 CI/实体平台/跨机真实状态。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add engine/apps/core_app/main.c engine/apps/core_app/core_app_remote.h \

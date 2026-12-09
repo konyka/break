@@ -2,6 +2,22 @@
 
 日期：2026-11-06
 
+## 生产远端客户端 Task 5：`core_app --connect`（2026-12-10）
+
+正式发布入口现在是：
+
+```text
+core_app --network --connect HOST:PORT --world-replication \
+  --client-ca PATH --psk-env NAME [--client-cert PATH --client-key PATH] \
+  [--client-key-id-hex 16_HEX_DIGITS] [--frames N] --trace PATH
+```
+
+endpoint 支持 DNS、IPv4 和 bracket IPv6。client cert/key 必须成对，key id 精确为 8 字节 hex，缺省 `coreapp1`。缺 network/world/CA/PSK/trace、非法 endpoint/key id 及 bind/port-file/prediction/level-users/combat 等 server-only 冲突均在打开 socket 前退出 2。无传输构建明确报 unavailable。
+
+远程分支不创建 `CoreAppNetTransport`，不调用 `core_app_run()`，也不启动本地关卡、音频/GPU/物理。secret 经 `core_app_net_take_secret_env()` 读取并移除环境变量，随后 create/run/destroy 只有一条生命周期；`--frames N` 在实际应用 N 个 World 包后结束，省略则持续到对端正常关闭。trace/json 和日志仍走现有公共路径。
+
+`test_core_app_network_remote_world` 现在先跑库级换代，再由测试 launcher 等待 port 文件并启动真实生产 `core_app --connect`；等待参数只在测试脚本，生产 CLI 无此后门。实测生产客户端 level 2、applied=46、rebased=1、acks=46、errors=0，实体数为 2。联合回归 11/11，no-tests 构建通过。该结果是只读生产 World 接收器，不是完整游戏客户端、预测输入或伤害授权。
+
 ## 生产远端客户端 Task 4：同连接换代（2026-12-10）
 
 `core_app_remote` 分离 accepted level 与 presentation level。更高 CSNP 调用真实 `break_world_session_rebaseline()`，现有内部连接 key 保持 open，不重复 open；只清接收基线/history/completion。可见 World、stats 的 snapshot id/tick 在新 full 验证前不前进。换代 trace 会从实际 presentation 构建 snapshot，包含 accepted、presented、snapshot 和实体数，而不是只回报预期状态。

@@ -12,6 +12,7 @@
 
 #if CORE_APP_NET_TRANSPORT
 #include "core_app_net_transport.h"
+#include "core_app_remote.h"
 
 #include <signal.h>
 #endif
@@ -57,6 +58,11 @@ static void print_help(void) {
          "  --network\n"
 #if CORE_APP_NET_TRANSPORT
          "  --bind HOST:PORT\n"
+         "  --connect HOST:PORT (read-only remote World client)\n"
+         "  --client-ca PATH\n"
+         "  --client-cert PATH\n"
+         "  --client-key PATH\n"
+         "  --client-key-id-hex 16_HEX_DIGITS\n"
          "  --tls-cert PATH\n"
          "  --tls-key PATH\n"
          "  --psk-env NAME\n"
@@ -238,6 +244,52 @@ static bool parse_poll_ms(const char *value, u32 *out) {
     *out = parsed;
     return true;
 }
+
+static bool parse_remote_key_id(const char *text, u8 out[8]) {
+    u8 decoded[8];
+    if (!text || strlen(text) != 16u) return false;
+    for (usize i = 0u; i < 8u; ++i) {
+        u32 value = 0u;
+        for (u32 nibble = 0u; nibble < 2u; ++nibble) {
+            char c = text[i * 2u + nibble];
+            u32 digit;
+            if (c >= '0' && c <= '9') digit = (u32)(c - '0');
+            else if (c >= 'a' && c <= 'f') digit = (u32)(c - 'a') + 10u;
+            else if (c >= 'A' && c <= 'F') digit = (u32)(c - 'A') + 10u;
+            else return false;
+            value = value * 16u + digit;
+        }
+        decoded[i] = (u8)value;
+    }
+    memcpy(out, decoded, 8u);
+    return true;
+}
+
+static BreakRuntimeError run_remote_client(CoreAppRemoteConfig *config,
+                                           const char *psk_env, u32 target_packets,
+                                           const char *trace_path, int *out_exit_code) {
+    CoreAppRemoteClient *client = NULL;
+    FILE *trace = NULL;
+    BreakRuntimeError result;
+    *out_exit_code = 2;
+    if (!core_app_net_take_secret_env(psk_env, config->psk, sizeof(config->psk))) {
+        fprintf(stderr, "core_app: could not read --psk-env\n");
+        return BREAK_RUNTIME_INVALID;
+    }
+    client = core_app_remote_create(config);
+    if (!client) return BREAK_RUNTIME_OOM;
+    trace = fopen(trace_path, "wb");
+    if (!trace) {
+        fprintf(stderr, "core_app: could not open remote trace %s\n", trace_path);
+        core_app_remote_destroy(client);
+        return BREAK_RUNTIME_FAILED;
+    }
+    result = core_app_remote_run(client, target_packets, trace);
+    if (fclose(trace) != 0 && result == BREAK_RUNTIME_OK) result = BREAK_RUNTIME_FAILED;
+    core_app_remote_destroy(client);
+    *out_exit_code = result == BREAK_RUNTIME_OK ? 0 : 2;
+    return result;
+}
 #endif
 
 static void console_output(const char *line, void *user) {
@@ -318,7 +370,8 @@ static const char *const kValueOptions[] = {
     "--trace", "--trace-json", "--vfs-access-log", "--input-bindings", "--screenshot", "--frames",
     "--log-level", "--log-file",
 #if CORE_APP_NET_TRANSPORT
-    "--bind", "--tls-cert", "--tls-key", "--psk-env", "--keyring-file",
+    "--bind", "--connect", "--client-ca", "--client-cert", "--client-key",
+    "--client-key-id-hex", "--tls-cert", "--tls-key", "--psk-env", "--keyring-file",
     "--enroll-codes-file", "--enroll-per-ip-per-minute", "--port-file", "--net-poll-ms",
     "--identity-directory-file", "--identity-directory-shared-file",
     "--identity-directory-address", "--identity-directory-port", "--identity-directory-ca",
@@ -364,11 +417,17 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
     CoreAppDiagnosticsHooks diagnostics_hooks = {0};
     bool diagnostics_started = false;
 #endif
+    const char *remote_endpoint = NULL;
 #if CORE_APP_NET_TRANSPORT
     CoreAppNetTransportConfig net_config = {0};
+    CoreAppRemoteConfig remote_config = {0};
     CoreAppNetTransport *transport = NULL;
     CoreAppNetworkHooks net_hooks;
+    char remote_host[256];
     bool net_option_seen = false;
+    bool remote_option_seen = false;
+    remote_config.io_timeout_ms = 3000u;
+    memcpy(remote_config.key_id, "coreapp1", 8u);
 #endif
 
     if (!register_cvars(cvars, &config)) return cli_error("could not register console variables");
@@ -495,7 +554,31 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
                 return cli_error("could not read log.file");
             (void)snprintf(log_file_snapshot, sizeof(log_file_snapshot), "%s", cvar_value.string);
             log_file_arg = value;
+        } else if ((matched = take_value(argc, argv, &i, "--connect", &value)) != 0) {
+            if (matched < 0) return cli_error("--connect requires HOST:PORT");
+            if (remote_endpoint) return cli_error("--connect may be given only once");
+            remote_endpoint = value;
 #if CORE_APP_NET_TRANSPORT
+        } else if ((matched = take_value(argc, argv, &i, "--client-ca", &value)) != 0) {
+            if (matched < 0) return cli_error("--client-ca requires a nonempty path");
+            remote_config.ca_file = value;
+            net_option_seen = true;
+            remote_option_seen = true;
+        } else if ((matched = take_value(argc, argv, &i, "--client-cert", &value)) != 0) {
+            if (matched < 0) return cli_error("--client-cert requires a nonempty path");
+            remote_config.cert_file = value;
+            net_option_seen = true;
+            remote_option_seen = true;
+        } else if ((matched = take_value(argc, argv, &i, "--client-key", &value)) != 0) {
+            if (matched < 0) return cli_error("--client-key requires a nonempty path");
+            remote_config.key_file = value;
+            net_option_seen = true;
+            remote_option_seen = true;
+        } else if ((matched = take_value(argc, argv, &i, "--client-key-id-hex", &value)) != 0) {
+            if (matched < 0 || !parse_remote_key_id(value, remote_config.key_id))
+                return cli_error("--client-key-id-hex requires exactly 16 hexadecimal digits");
+            net_option_seen = true;
+            remote_option_seen = true;
         } else if ((matched = take_value(argc, argv, &i, "--bind", &value)) != 0) {
             if (matched < 0) return cli_error("--bind requires HOST:PORT");
             net_config.bind = value;
@@ -718,7 +801,44 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
         break_trace_core_app_set_clock(time_microseconds);
     }
 
+#if !CORE_APP_NET_TRANSPORT
+    if (remote_endpoint) return cli_error("--connect is unavailable in this build");
+#endif
 #if CORE_APP_NET_TRANSPORT
+    if (remote_option_seen && !remote_endpoint)
+        return cli_error("client options require --connect");
+    if (remote_endpoint) {
+        if (!config.network || !net_config.world_replication)
+            return cli_error("--connect requires --network --world-replication");
+        if (!remote_config.ca_file || !net_config.psk_env || !config.trace_path) {
+            return cli_error("--connect requires --client-ca, --psk-env and --trace");
+        }
+        if ((!remote_config.cert_file) != (!remote_config.key_file))
+            return cli_error("--client-cert and --client-key must be provided together");
+        if (!core_app_remote_parse_endpoint(remote_endpoint, remote_host,
+                                            sizeof(remote_host), &remote_config.port)) {
+            return cli_error("invalid --connect value");
+        }
+        remote_config.host = remote_host;
+        if (net_config.bind || net_config.tls_cert || net_config.tls_key ||
+            net_config.keyring_file || net_config.enroll_codes_file ||
+            net_config.port_file || net_config.voice_relay ||
+            net_config.aspect_replication || net_config.combat ||
+            net_config.world_reliable_publish || net_config.prediction ||
+            net_config.level_users || net_config.prediction_anonymous ||
+            net_config.prediction_interest_same_group ||
+            net_config.interest_cull_fixed_objects ||
+            net_config.identity_directory_file || net_config.identity_directory_shared_file ||
+            net_config.identity_directory_address || net_config.identity_directory_ca ||
+            net_config.identity_directory_cert || net_config.identity_directory_key ||
+            net_config.identity_directory_server_name ||
+            net_config.identity_directory_port != 0u ||
+            net_config.level_user_interest_radius != 0u ||
+            net_config.prediction_interest_radius != 0u ||
+            config.level_users_record_path || config.require_device) {
+            return cli_error("--connect conflicts with server-only options");
+        }
+    }
     if (net_config.combat && (!config.network || !net_config.aspect_replication))
         return cli_error("--combat requires --network --aspect-replication");
     if (net_option_seen && !config.network)
@@ -776,7 +896,7 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
         return cli_error("--enroll-codes-file requires --keyring-file");
     if (net_config.enroll_per_ip_per_minute != 0u && !net_config.enroll_codes_file)
         return cli_error("--enroll-per-ip-per-minute requires --enroll-codes-file");
-    if (config.network) {
+    if (config.network && !remote_endpoint) {
         char host[64];
         u16 port = 0u;
         if (!net_config.bind || !net_config.tls_cert || !net_config.tls_key ||
@@ -816,7 +936,17 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
         core_app_diagnostics_publish(diagnostics_hooks.user, &initial_snapshot);
     }
 #endif
-    result = core_app_run(&config, &exit_code);
+    if (remote_endpoint) {
+#if CORE_APP_NET_TRANSPORT
+        result = run_remote_client(&remote_config, net_config.psk_env,
+                                   config.max_frames, config.trace_path, &exit_code);
+#else
+        result = BREAK_RUNTIME_UNAVAILABLE;
+        exit_code = 2;
+#endif
+    } else {
+        result = core_app_run(&config, &exit_code);
+    }
 #if CORE_APP_CRASH_CONTEXT
     if (diagnostics_started) core_app_diagnostics_stop();
 #endif

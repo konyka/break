@@ -610,3 +610,11 @@ fair outbound 的 `active_count` 仍按 `valid && key!=0 && !retired` 计算，�
 `PredictionContextPeer` 在独立测试客户端线程内拥有 BRCC history/world、76 字节 `BreakPrediction` 与一个有界 pending BRPS。World full 的认证 key identity 决定当前 slot；session/level 改变销毁旧 predictor 并清空 pending，不把旧输入带入新连接。BRCC 与 BRPS 在统一收包入口保留，World 等待与快照等待共享入口，不互相静默丢弃。
 
 状态指纹按产生该状态的输入步归属：回放步进用实际输入 tick 选上下文，快照校验用 `snapshot_tick+1` 的状态后上下文；未来 World 不因此提前用于步进。回放步进允许本地前驱指纹或已验证的当前权威基线指纹，其他值失败。回放成功才更新 `presented`，最终还要与最新服务器 BRLC 逐字节相同。每次成功创建/校正后按 confirmed tick 裁剪历史，保留必要前驱；失败不裁剪。70 个确认 tick 的本地真实 canonical 用例证明容量 64 不会永久填满。真实回路实测 `inputs=2 corrections=18 replayed=36 protocol_errors=0 converged=1`，适用平台仍仅限本机 Linux 独立客户端，生产客户端与共享 World 不在本项交付。
+
+## 补充（2026-12-10）：生产远端 World 接收器的所有权
+
+`core_app_remote` 在调用线程独占 SnowSocket/SnowPoller/TLS、envelope context、单连接 World Session 和客户端 World，不创建额外线程，也不使用 accepted-only 的服务端 `BreakNetReactor`。`core_app --connect` 在 main 中选择独立生命周期，不创建服务端 transport，不调用 `core_app_run()`，离线构建不生成或链接该组件。
+
+唯一 World 修改点是 owner 调用的 `break_world_session_drain()`，目标为 presentation 的 staging 副本；验证后 `world_replace_contents()` 才提交可见状态。CSNP accepted level 与 presentation level 分离，换代的未知 epoch 分片受固定预算约束。客户端只读，不做权威合并、生产预测或战斗授权。
+
+生产进程实测已完成 CA+AUTH、World full/delta、level 换代和正常关闭；Task 5 联合回归 11/11、no-tests 构建通过。该证据仍限本机 Linux loopback，不升级为远端 CI、实体平台或全模块 CryENGINE parity。

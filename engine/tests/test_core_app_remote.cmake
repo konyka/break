@@ -1,3 +1,4 @@
+set(REMOTE_TEST_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}")
 foreach(var CORE_APP REMOTE_CLIENT ASSET_DIR SCENARIO WORK_DIR TLS_CERT TLS_KEY)
     if(NOT DEFINED ${var} OR "${${var}}" STREQUAL "")
         message(FATAL_ERROR "${var} is required")
@@ -161,6 +162,47 @@ function(run_world_case)
     if(NOT server_session_count EQUAL 1 OR
        NOT server_trace MATCHES "session_welcomes_sent=1")
         message(FATAL_ERROR "world: level change did not retain one authenticated session")
+    endif()
+
+    set(ENV{CORE_APP_TEST_PSK} "${good_psk}")
+    execute_process(
+        COMMAND "${CORE_APP}" --render=record --audio=record --fixed-step
+            --assets "${ASSET_DIR}" --scenario "${SCENARIO}"
+            --trace "${WORK_DIR}/production.trace"
+            --network --bind 127.0.0.1:0 --tls-cert "${TLS_CERT}" --tls-key "${TLS_KEY}"
+            --psk-env CORE_APP_TEST_PSK --port-file "${WORK_DIR}/production.port"
+            --net-poll-ms 1 --world-replication
+        COMMAND "${CMAKE_COMMAND}"
+            -DCORE_APP=${CORE_APP}
+            -DPORT_FILE=${WORK_DIR}/production.port
+            -DCA_FILE=${TLS_CERT}
+            -DTRACE_FILE=${WORK_DIR}/production-client.trace
+            -P ${REMOTE_TEST_SOURCE_DIR}/test_core_app_remote_launch.cmake
+        RESULTS_VARIABLE production_results OUTPUT_VARIABLE production_out
+        ERROR_VARIABLE production_err TIMEOUT 120)
+    unset(ENV{CORE_APP_TEST_PSK})
+    list(GET production_results 0 production_server_rc)
+    list(GET production_results 1 production_client_rc)
+    if(NOT production_server_rc EQUAL 0 OR NOT production_client_rc EQUAL 0)
+        message(FATAL_ERROR
+            "production remote: server=${production_server_rc} client=${production_client_rc}\n"
+            "${production_out}\n${production_err}")
+    endif()
+    file(READ "${WORK_DIR}/production-client.trace" production_trace)
+    if(NOT production_trace MATCHES "event=network_client_rebaseline accepted=2 presented=1 snapshot=[1-9][0-9]* entities=2" OR
+       NOT production_trace MATCHES "event=network_client_world level=2")
+        message(FATAL_ERROR "production remote: no actual rebaseline or level 2 World")
+    endif()
+    if(NOT production_trace MATCHES "event=network_client_stats session=1 level=2 .*applied=([1-9][0-9]*) rebased=1 acks=([1-9][0-9]*) need_full=0 errors=0 entities=2")
+        message(FATAL_ERROR "production remote: invalid final stats")
+    endif()
+    set(production_applied "${CMAKE_MATCH_1}")
+    set(production_acks "${CMAKE_MATCH_2}")
+    if(production_applied LESS 3 OR NOT production_applied EQUAL production_acks)
+        message(FATAL_ERROR "production remote: applied/ack counts diverged")
+    endif()
+    if(EXISTS "${WORK_DIR}/production.port")
+        message(FATAL_ERROR "production remote: server left its port file")
     endif()
     if(EXISTS "${WORK_DIR}/world.port")
         message(FATAL_ERROR "world: server left its port file")

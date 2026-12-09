@@ -126,8 +126,8 @@
   - 证据：本机 loopback 与进程测试，如 `test_core_app_network_loopback`、`test_break_session`、`test_break_net_tls`、`test_break_prediction*`；新增 `test_core_app_network_prediction_context` 和 `fuzz_physics_replay_context_smoke`。CI 中唯一开启网络的 lane 无凭证，报告 UNAVAILABLE（见“跨模块的共同边界”）。
 - **仍缺：**
   - Session/bridge 的完整接线：BRWD message ID、registry、fragment 映射、认证 phase、completion drain（`session_protocol.md:332`）。
-  - 完整 sanitizer suite、aspect bridge、真实网络与远端验收（`online_session_network.md:139`）；`core_app` 默认启用、生产关卡重建基线、跨连接共享 World（`online_session_network.md:183`）。
-  - 2026-12-10 已有独立客户端真实角色预测、权威校正和 pending 回放证据（`test_core_app_network_character_prediction`），使用 76 字节 BRLC、真实 BRCC 和 `BreakPrediction`。仍缺完整生产客户端、预测器与生产 `break_ecs_replication` 快照流的完整接线、跨连接共享 World，以及跨机/远端验收；本项不再描述为真实角色回滚完全未实现。
+  - 完整 sanitizer suite 与远端验收仍未完成。`core_app` 网络默认 OFF；生产服务端的 World 自动 rebaseline 已由 `net_world_advance_level()` 交付。2026-12-10 新增正式 `core_app_remote` 和 `core_app --connect` 只读 World 接收器，已由生产进程间的 TLS/AUTH/full/delta/换代验证；它不是共享 live World 或完整游戏客户端。
+  - 2026-12-10 已有独立客户端真实角色预测、权威校正和 pending 回放证据（`test_core_app_network_character_prediction`），使用 76 字节 BRLC、真实 BRCC 和 `BreakPrediction`。仍缺完整生产客户端、预测器与生产 `break_ecs_replication` 快照流的完整接线、跨连接共享 live World，以及跨机/远端验收；本项不再描述为真实角色回滚或生产 World 接收完全未实现。
   - 认证后端、分布式 Cell、Lua logic callback、editor RPC（`runtime_network.md:19`）。
   - QUIC：Windows、IPv6、连接迁移上报、datagram 与 `break_replay_window` 接线（`quic_transport.md:248`）。
   - 让网络 lane 在 CI 中真正运行：需要 Snowflake 凭证，或不依赖私有仓库的构建方式。

@@ -1,7 +1,7 @@
 # Core App 生产远端 World 客户端设计
 
 日期：2026-12-10
-状态：Task 1–4 已按 TDD 交付，已有共享 BRWC、生产 TLS/AUTH、真实 full/delta World 和同连接换代；CLI 与最终交付尚未实施。完整生产客户端、远端验收和 CryENGINE parity 均不在该中间状态中。计划为 `docs/superpowers/plans/2026-12-10-core-app-remote-world-client.md`，证据见 `Implementation_Status.md`。
+状态：Task 1–5 已按 TDD 交付，正式 `core_app --connect` 已在真实生产服务端间完成认证、World 重建、换代和关闭验收。Task 6 的独立评审、sanitizer、完整回归与最终远端交付尚未完成。完整生产客户端、跨机/实体平台和 CryENGINE parity 不在该中间状态中。计划为 `docs/superpowers/plans/2026-12-10-core-app-remote-world-client.md`，证据见 `Implementation_Status.md`。
 
 ## 1. 目标与边界
 

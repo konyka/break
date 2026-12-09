@@ -16172,3 +16172,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **测试时序修正**：固定 target=3 会在 reload 前提前完成，且不允许合法的额外 delta。测试改为先 `run(2)` 验证 full/delta，再 `run(0)` 持续接收至服务端结束；要求至少三次应用、ACK 等于实际应用数，并用第一条 level 2 记录核对顺序，没有过滤消息或删除断言。
 - **关闭与回归**：重复运行发现关闭时 clock 回复或 raw read 可能返回 I/O 错误。现在传播 poller HUP/ERROR，并只在终态/raw EOF 证据下映射 CLOSED，其他 I/O 仍 FAILED；`run(0)` 在已有合法应用后接受正常结束。最终 focused **4/4 PASS**，同一换代/关闭场景另连续 **10/10 PASS**。
 - **变异**：错误重复 open 会使最终 level 停留 1 并 RED；清空 presentation 会使中间实体证据不符并 RED，均恢复后通过。未把低代际 CSNP 的直接网络注入写成已覆盖。CLI、完整客户端、远端 CI、实体平台和全模块 parity 仍未完成。
+
+## 生产远端 World 客户端 Task 5：发布 CLI 与真实进程（2026-12-10）
+
+- **发布入口**：网络构建的 `core_app` 链接正式 `core_app_remote`，支持 `--connect`、CA、可选客户端证书、8 字节 hex key id、PSK env、frames 和 trace。参数互斥、错误文本、帮助及无传输 unavailable 均由实际 `test_core_app_target_contract` 覆盖；失败不得创建 trace 或打开 socket。
+- **生产隔离**：远程路径不创建服务端 transport、不调用 `core_app_run()`，不启动本地权威模拟；secret 读取、有限 I/O、run/destroy、trace 关闭和退出码只有一条路径。既有 trace-json/log 收尾保持复用，runtime 固定八源不变。
+- **真实端到端**：测试 launcher 只在测试侧等待 port 文件，再启动真实生产客户端，不增加生产等待参数。最终 `session=1 level=2 applied=46 rebased=1 acks=46 need_full=0 errors=0 entities=2`；中间 accepted=2/presented=1 的旧 snapshot 和实体数均实际匹配，新 full tick=500。
+- **验证**：新认证/World、旧 World、prediction-context、真实角色预测、combat、target、命名、编码、CI 语义和公共 C++20 回归共 **11/11 PASS**，no-tests `core_app` 构建通过。没有新增 wire 消息或修改 Snowflake。
+- **边界**：这是只读生产 World 接收器；BRPI、生产角色预测、完整多人客户端、跨机/公网、远端 CI、实体 Windows/macOS 和 CryENGINE 全模块 parity 仍未完成。下一项是 Task 6 的独立评审和完整交付。
