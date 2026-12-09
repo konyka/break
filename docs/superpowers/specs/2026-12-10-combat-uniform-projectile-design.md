@@ -90,7 +90,7 @@
 
 - raycast 正常 miss：提交新 position，弹丸继续。
 - 命中有效 Actor：输出 hit point/distance，使用保存的 shooter/weapon/damage 调用 `break_kernel_combat_apply_damage()`；只有事务成功才输出带 `has_hit=true` 的 shot。随后销毁该弹丸。
-- 命中普通世界遮挡：不产生伤害，弹丸按首次碰撞销毁。Actor 身份解析由 provider 负责；未映射目标产生 STALE 错误而不是静默 miss，按下面的 provider 错误规则保留弹丸原状态。
+- `BreakKernelCombatHit` 新增 `blocked`，区分无碰撞 miss 与命中普通世界遮挡；provider 正常返回时必须初始化整个 hit。普通世界遮挡不产生伤害，弹丸按首次碰撞销毁。Actor 身份解析由 provider 负责；未映射目标产生 STALE 错误而不是静默 miss，按下面的 provider 错误规则保留弹丸原状态。该公共 C 结构及包含它的 shot 布局变化要求所有调用方重编译，不声称旧二进制 ABI 兼容；BRCF/BRCE 不含此字段。
 - provider 返回错误或伤害事务失败：弹丸 position 保持不变，错误显式报告；没有部分生命提交。后续可重试同一运动段。
 - 每步开始先检查 `frame_start_ns >= deadline_ns`：到期弹丸静默销毁，不 raycast、不生成伤害或爆炸；未到期弹丸即使本步结束时跨过 deadline，也先完成整个本步运动，下一步帧开始才到期。参考依据为 `EntitySystem.cpp:730-732` 的 timer-before-entity-update 和 `:1206-1242` 的 `upper_bound(frame_start)`。直接测试恰好在边界、超过边界及到期步潜在碰撞均不生效；Cry 物理步相对 EntitySystem timer 的完整帧顺序和动态差分仍未验证。
 - 已销毁或过期槽不再查询、推进或发射事件。clear/unbind/destroy 使本系统所有活跃弹丸失效，不能进入下一 level。

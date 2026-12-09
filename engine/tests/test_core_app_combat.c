@@ -192,6 +192,34 @@ TEST(scene_rewound_raycast_uses_world_occluders_from_the_view_tick) {
     scene_fixture_destroy(&fixture);
 }
 
+TEST(scene_raycast_distinguishes_miss_and_world_collision) {
+    SceneFixture fixture;
+    ASSERT_TRUE(scene_fixture_init(&fixture));
+    BreakLagCompBox boxes[] = {box_at_z(0.0f), box_at_z(3.0f)};
+    ASSERT_TRUE(core_app_combat_scene_record(fixture.scene, 7u, boxes, 2u));
+    PhysicsBodyHandle wall = physics_body_create(fixture.physics, vec3(0,0,1),
+                                                  vec3(1,1,0.1f), 0.0f, true, 0u);
+    ASSERT_TRUE(physics_body_handle_is_valid(wall));
+    ASSERT_TRUE(core_app_combat_scene_record(fixture.scene, 8u, boxes, 2u));
+    BreakKernelCombatHit hit;
+    ASSERT_EQ(core_app_combat_scene_raycast(fixture.scene, fixture.shooter,
+                                            vec3(0,0,-2), vec3(0,0,1), 10.0f, 8u, &hit),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(hit.target.index, 0u);
+    ASSERT_TRUE(hit.blocked);
+    ASSERT_EQ(core_app_combat_scene_raycast(fixture.scene, fixture.shooter,
+                                            vec3(0,0,-2), vec3(0,0,-1), 10.0f, 7u, &hit),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(hit.target.index, 0u);
+    ASSERT_FALSE(hit.blocked);
+    ASSERT_EQ(core_app_combat_scene_raycast(fixture.scene, fixture.shooter,
+                                            vec3(0,0,-2), vec3(0,0,-1), 10.0f, 8u, &hit),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(hit.target.index, 0u);
+    ASSERT_FALSE(hit.blocked);
+    scene_fixture_destroy(&fixture);
+}
+
 TEST(scene_miss_and_invalid_calls_have_explicit_results) {
     SceneFixture fixture;
     ASSERT_TRUE(scene_fixture_init(&fixture));
@@ -611,6 +639,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(scene_raycast_normalizes_direction_for_current_and_rewound_hits);
     RUN_TEST(scene_raycast_near_parallel_axes_match_current_and_rewound);
     RUN_TEST(scene_rewound_raycast_uses_world_occluders_from_the_view_tick);
+    RUN_TEST(scene_raycast_distinguishes_miss_and_world_collision);
     RUN_TEST(scene_miss_and_invalid_calls_have_explicit_results);
     RUN_TEST(scene_binding_and_record_reject_ambiguous_or_invalid_state);
 #ifdef BREAK_ENABLE_SNOWFLAKE

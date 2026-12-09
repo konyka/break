@@ -28,6 +28,7 @@ typedef struct BreakKernelCombatHit {
     Entity target;
     Vec3 point;
     f32 distance;
+    bool blocked;
 } BreakKernelCombatHit;
 
 typedef BreakKernelError (*BreakKernelCombatRaycastFn)(

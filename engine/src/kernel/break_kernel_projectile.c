@@ -14,6 +14,7 @@ struct BreakKernelProjectileSystem {
     BreakKernel *kernel;
     u32 capacity;
     ProjectileSlot *slots;
+    bool busy;
 };
 
 static bool projectile_vector_finite(Vec3 value) {
@@ -86,6 +87,7 @@ void break_kernel_projectile_destroy(BreakKernelProjectileSystem *system) {
 BreakKernelError break_kernel_projectile_clear(BreakKernelProjectileSystem *system) {
     if (!system) return BREAK_KERNEL_INVALID;
     if (!break_kernel_is_owner(system->kernel)) return BREAK_KERNEL_REJECTED;
+    if (system->busy) return BREAK_KERNEL_REJECTED;
     memset(system->slots, 0, system->capacity * sizeof(*system->slots));
     return BREAK_KERNEL_OK;
 }
@@ -95,6 +97,7 @@ BreakKernelError break_kernel_projectile_fire(
     BreakKernelCombatShot *out) {
     if (!system || !launch || !out) return BREAK_KERNEL_INVALID;
     if (!break_kernel_is_owner(system->kernel)) return BREAK_KERNEL_REJECTED;
+    if (system->busy) return BREAK_KERNEL_REJECTED;
     Vec3 velocity;
     u64 deadline_ns = 0u;
     BreakKernelError result = projectile_launch_values(launch, &velocity, &deadline_ns);
@@ -147,6 +150,106 @@ BreakKernelError break_kernel_projectile_active_count(
         if (system->slots[i].active) count++;
     }
     *out = count;
+    return BREAK_KERNEL_OK;
+}
+
+static void projectile_tick_error(BreakKernelProjectileTickResult *result,
+                                  BreakKernelError error) {
+    result->errors++;
+    if (result->first_error == BREAK_KERNEL_OK) result->first_error = error;
+}
+
+BreakKernelError break_kernel_projectile_advance(
+    BreakKernelProjectileSystem *system, f32 dt, u64 current_tick,
+    u64 frame_start_ns, const BreakKernelCombatHitProvider *provider,
+    BreakKernelProjectileCompletionFn completion, void *completion_user,
+    BreakKernelProjectileTickResult *out) {
+    if (!system || !provider || !provider->raycast || !out || current_tick == 0u ||
+        !isfinite(dt) || dt <= 0.0f) {
+        return BREAK_KERNEL_INVALID;
+    }
+    if (!break_kernel_is_owner(system->kernel) || system->busy) return BREAK_KERNEL_REJECTED;
+    system->busy = true;
+    BreakKernelProjectileTickResult result;
+    memset(&result, 0, sizeof(result));
+    result.first_error = BREAK_KERNEL_OK;
+    for (u32 i = 0u; i < system->capacity; ++i) {
+        ProjectileSlot *slot = &system->slots[i];
+        if (!slot->active) continue;
+        u64 projectile_id = slot->view.projectile_id;
+        if (frame_start_ns >= slot->view.deadline_ns) {
+            memset(slot, 0, sizeof(*slot));
+            result.expired++;
+            if (completion) {
+                completion(completion_user, projectile_id, BREAK_KERNEL_PROJECTILE_EXPIRED, NULL);
+            }
+            continue;
+        }
+        Vec3 delta = vec3(slot->view.velocity.e[0] * dt,
+                          slot->view.velocity.e[1] * dt,
+                          slot->view.velocity.e[2] * dt);
+        Vec3 candidate = vec3(slot->view.position.e[0] + delta.e[0],
+                              slot->view.position.e[1] + delta.e[1],
+                              slot->view.position.e[2] + delta.e[2]);
+        if (!projectile_vector_finite(delta) || !projectile_vector_finite(candidate)) {
+            projectile_tick_error(&result, BREAK_KERNEL_INVALID);
+            continue;
+        }
+        f32 length_squared = delta.e[0] * delta.e[0] + delta.e[1] * delta.e[1] +
+                             delta.e[2] * delta.e[2];
+        f32 length = sqrtf(length_squared);
+        if (!isfinite(length)) {
+            projectile_tick_error(&result, BREAK_KERNEL_INVALID);
+            continue;
+        }
+        if (length == 0.0f) continue;
+        Vec3 direction = vec3(delta.e[0] / length, delta.e[1] / length, delta.e[2] / length);
+        BreakKernelCombatHit hit;
+        BreakKernelError raycast_result = provider->raycast(
+            provider->user, slot->view.shooter, slot->view.position, direction, length,
+            current_tick, &hit);
+        if (raycast_result != BREAK_KERNEL_OK) {
+            projectile_tick_error(&result, raycast_result);
+            continue;
+        }
+        if (entity_valid(hit.target)) {
+            BreakKernelCombatShot shot;
+            memset(&shot, 0, sizeof(shot));
+            shot.fire.shooter = slot->view.shooter;
+            shot.fire.weapon_id = slot->view.weapon_id;
+            shot.fire.damage = slot->view.damage;
+            shot.fire.sequence = projectile_id;
+            shot.hit = hit;
+            shot.hit_error = BREAK_KERNEL_OK;
+            shot.has_hit = true;
+            BreakKernelDamage damage = {shot.fire.shooter, hit.target,
+                                        shot.fire.weapon_id, shot.fire.damage};
+            shot.hit_error = break_kernel_combat_apply_damage(system->kernel, &damage,
+                                                              &shot.damage);
+            if (shot.hit_error != BREAK_KERNEL_OK) {
+                projectile_tick_error(&result, shot.hit_error);
+                continue;
+            }
+            memset(slot, 0, sizeof(*slot));
+            result.impacts++;
+            if (completion) {
+                completion(completion_user, projectile_id, BREAK_KERNEL_PROJECTILE_IMPACT, &shot);
+            }
+            continue;
+        }
+        if (hit.blocked) {
+            memset(slot, 0, sizeof(*slot));
+            result.blocked++;
+            if (completion) {
+                completion(completion_user, projectile_id, BREAK_KERNEL_PROJECTILE_BLOCKED, NULL);
+            }
+            continue;
+        }
+        slot->view.position = candidate;
+        result.advanced++;
+    }
+    system->busy = false;
+    *out = result;
     return BREAK_KERNEL_OK;
 }
 

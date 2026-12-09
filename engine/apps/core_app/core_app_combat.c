@@ -212,6 +212,7 @@ BreakKernelError core_app_combat_scene_raycast(void *user, Entity shooter,
         CoreAppCombatSceneBinding *target = binding_for_body(scene, body);
         if (!target) {
             memset(out_hit, 0, sizeof(*out_hit));
+            out_hit->blocked = true;
             return BREAK_KERNEL_OK;
         }
         memset(out_hit, 0, sizeof(*out_hit));
@@ -237,6 +238,7 @@ BreakKernelError core_app_combat_scene_raycast(void *user, Entity shooter,
     if (result == BREAK_LAG_COMP_MISS ||
         (occluder_result == BREAK_LAG_COMP_OK && occluder.distance <= hit.distance)) {
         memset(out_hit, 0, sizeof(*out_hit));
+        out_hit->blocked = occluder_result == BREAK_LAG_COMP_OK;
         return BREAK_KERNEL_OK;
     }
     CoreAppCombatSceneBinding *target = binding_for_id(scene, hit.entity_id);

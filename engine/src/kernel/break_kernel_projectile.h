@@ -67,6 +67,11 @@ BreakKernelError break_kernel_projectile_get(
     BreakKernelProjectileView *out);
 BreakKernelError break_kernel_projectile_active_count(
     const BreakKernelProjectileSystem *system, u32 *out);
+BreakKernelError break_kernel_projectile_advance(
+    BreakKernelProjectileSystem *system, f32 dt, u64 current_tick,
+    u64 frame_start_ns, const BreakKernelCombatHitProvider *provider,
+    BreakKernelProjectileCompletionFn completion, void *completion_user,
+    BreakKernelProjectileTickResult *out);
 u32 break_kernel_projectile_capacity(const BreakKernelProjectileSystem *system);
 BreakKernel *break_kernel_projectile_kernel(const BreakKernelProjectileSystem *system);
 

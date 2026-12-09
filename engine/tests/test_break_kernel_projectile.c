@@ -6,7 +6,7 @@
 #include <float.h>
 #include <string.h>
 
-typedef enum { FAKE_HIT, FAKE_MISS, FAKE_FAIL } FakeHitMode;
+typedef enum { FAKE_HIT, FAKE_MISS, FAKE_FAIL, FAKE_BLOCK } FakeHitMode;
 
 typedef struct {
     FakeHitMode mode;
@@ -24,6 +24,15 @@ typedef struct {
     u64 last_id;
     BreakKernelProjectileCompletion last_kind;
     BreakKernelCombatShot last_shot;
+    bool reenter;
+    BreakKernelProjectileSystem *system;
+    BreakKernelCombatHitProvider *provider;
+    BreakKernelProjectileLaunch launch;
+    BreakKernelProjectileTickResult nested_tick;
+    BreakKernelCombatShot nested_shot;
+    BreakKernelError nested_advance_result;
+    BreakKernelError nested_fire_result;
+    BreakKernelError nested_clear_result;
 } ProjectileCompletions;
 
 typedef struct {
@@ -36,6 +45,10 @@ typedef struct {
     BreakKernelCombatHitProvider provider_interface;
     ProjectileCompletions completions;
 } ProjectileFixture;
+
+static BreakKernelError projectile_raycast(
+    void *user, Entity shooter, Vec3 origin, Vec3 direction,
+    f32 max_distance, u64 view_tick, BreakKernelCombatHit *out_hit);
 
 static Entity spawn_actor(BreakKernel *kernel) {
     ComponentType component = BREAK_KERNEL_POSITION_COMPONENT;
@@ -78,6 +91,7 @@ static bool projectile_fixture_init(ProjectileFixture *fixture, u32 capacity) {
     fixture->provider.mode = FAKE_MISS;
     fixture->provider.target = fixture->target;
     fixture->provider_interface.user = &fixture->provider;
+    fixture->provider_interface.raycast = projectile_raycast;
     BreakKernelProjectileConfig config = {fixture->kernel, capacity};
     return break_kernel_projectile_create(&config, &fixture->projectiles) == BREAK_KERNEL_OK;
 }
@@ -107,6 +121,49 @@ static u32 shooter_ammo(const ProjectileFixture *fixture) {
     u32 ammo = 0u;
     return break_kernel_weapon_ammo(fixture->kernel, fixture->shooter, &ammo) ==
            BREAK_KERNEL_OK ? ammo : 0u;
+}
+
+static void record_completion(void *user, u64 id,
+                              BreakKernelProjectileCompletion completion,
+                              const BreakKernelCombatShot *shot) {
+    ProjectileCompletions *out = (ProjectileCompletions *)user;
+    out->count++;
+    out->last_id = id;
+    out->last_kind = completion;
+    if (shot) out->last_shot = *shot;
+    if (out->reenter) {
+        out->nested_advance_result = break_kernel_projectile_advance(
+            out->system, 0.1f, 2u, 33333334u, out->provider,
+            record_completion, out, &out->nested_tick);
+        out->nested_fire_result = break_kernel_projectile_fire(
+            out->system, &out->launch, &out->nested_shot);
+        out->nested_clear_result = break_kernel_projectile_clear(out->system);
+    }
+}
+
+static BreakKernelError projectile_raycast(
+    void *user, Entity shooter, Vec3 origin, Vec3 direction,
+    f32 max_distance, u64 view_tick, BreakKernelCombatHit *out_hit) {
+    ProjectileProvider *provider = (ProjectileProvider *)user;
+    (void)shooter;
+    provider->calls++;
+    provider->last_origin = origin;
+    provider->last_direction = direction;
+    provider->last_distance = max_distance;
+    provider->last_view_tick = view_tick;
+    if (provider->mode == FAKE_FAIL) return BREAK_KERNEL_FAILED;
+    memset(out_hit, 0, sizeof(*out_hit));
+    if (provider->mode == FAKE_HIT) *out_hit = provider->hit;
+    if (provider->mode == FAKE_BLOCK) out_hit->blocked = true;
+    return BREAK_KERNEL_OK;
+}
+
+static BreakKernelError advance_fixture(ProjectileFixture *fixture, f32 dt,
+                                        u64 tick, u64 frame_start_ns,
+                                        BreakKernelProjectileTickResult *out) {
+    return break_kernel_projectile_advance(
+        fixture->projectiles, dt, tick, frame_start_ns, &fixture->provider_interface,
+        record_completion, &fixture->completions, out);
 }
 
 TEST(launch_uses_reference_velocity_without_immediate_damage) {
@@ -318,11 +375,14 @@ typedef struct {
     BreakKernelProjectileSystem *created;
     BreakKernelCombatShot shot;
     BreakKernelProjectileView view;
+    BreakKernelProjectileTickResult tick;
+    const BreakKernelCombatHitProvider *provider;
     u32 active;
     BreakKernelError create_result;
     BreakKernelError fire_result;
     BreakKernelError get_result;
     BreakKernelError count_result;
+    BreakKernelError advance_result;
     BreakKernelError clear_result;
 } OffThreadProjectileProbe;
 
@@ -332,6 +392,8 @@ static PLATFORM_THREAD_RET call_projectile_off_thread(PLATFORM_THREAD_ARG argume
     probe->fire_result = break_kernel_projectile_fire(probe->system, &probe->launch, &probe->shot);
     probe->get_result = break_kernel_projectile_get(probe->system, 1u, &probe->view);
     probe->count_result = break_kernel_projectile_active_count(probe->system, &probe->active);
+    probe->advance_result = break_kernel_projectile_advance(
+        probe->system, 1.0f, 1u, 0u, probe->provider, NULL, NULL, &probe->tick);
     probe->clear_result = break_kernel_projectile_clear(probe->system);
     return PLATFORM_THREAD_RETURN;
 }
@@ -349,10 +411,13 @@ TEST(all_projectile_mutations_reject_non_owner_threads) {
     probe.config.capacity = 1u;
     probe.launch = valid_launch(&fixture);
     probe.created = (BreakKernelProjectileSystem *)(uintptr_t)1u;
+    probe.provider = &fixture.provider_interface;
     memset(&probe.shot, 0xa5, sizeof(probe.shot));
     memset(&probe.view, 0xa5, sizeof(probe.view));
+    memset(&probe.tick, 0xa5, sizeof(probe.tick));
     BreakKernelCombatShot shot_before = probe.shot;
     BreakKernelProjectileView view_before = probe.view;
+    BreakKernelProjectileTickResult tick_before = probe.tick;
     probe.active = 77u;
     PlatformThread thread;
     ASSERT_TRUE(platform_thread_create(&thread, call_projectile_off_thread, &probe));
@@ -361,13 +426,343 @@ TEST(all_projectile_mutations_reject_non_owner_threads) {
     ASSERT_EQ(probe.fire_result, BREAK_KERNEL_REJECTED);
     ASSERT_EQ(probe.get_result, BREAK_KERNEL_REJECTED);
     ASSERT_EQ(probe.count_result, BREAK_KERNEL_REJECTED);
+    ASSERT_EQ(probe.advance_result, BREAK_KERNEL_REJECTED);
     ASSERT_EQ(probe.clear_result, BREAK_KERNEL_REJECTED);
+    ASSERT_TRUE(memcmp(&probe.tick, &tick_before, sizeof(probe.tick)) == 0);
     ASSERT_TRUE(probe.created == (BreakKernelProjectileSystem *)(uintptr_t)1u);
     ASSERT_EQ(probe.active, 77u);
     ASSERT_TRUE(memcmp(&probe.shot, &shot_before, sizeof(probe.shot)) == 0);
     ASSERT_TRUE(memcmp(&probe.view, &view_before, sizeof(probe.view)) == 0);
     ASSERT_EQ(shooter_ammo(&fixture), 32u);
     ASSERT_EQ(fixture.kernel->fire_sequence, 0u);
+    projectile_fixture_destroy(&fixture);
+}
+
+TEST(advance_moves_and_sweeps_the_whole_segment) {
+    ProjectileFixture fixture;
+    if (!projectile_fixture_init(&fixture, 2u)) {
+        projectile_fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    BreakKernelProjectileLaunch launch = valid_launch(&fixture);
+    BreakKernelCombatShot shot;
+    ASSERT_EQ(break_kernel_projectile_fire(fixture.projectiles, &launch, &shot), BREAK_KERNEL_OK);
+    fixture.provider.mode = FAKE_MISS;
+    BreakKernelProjectileTickResult tick;
+    ASSERT_EQ(advance_fixture(&fixture, 0.5f, 1u, 16666667u, &tick), BREAK_KERNEL_OK);
+    ASSERT_EQ(tick.advanced, 1u);
+    ASSERT_EQ(tick.first_error, BREAK_KERNEL_OK);
+    ASSERT_EQ(fixture.provider.calls, 1u);
+    ASSERT_FLOAT_EQ(fixture.provider.last_origin.e[2], 0.0f, 0.0f);
+    ASSERT_FLOAT_EQ(fixture.provider.last_direction.e[2], 1.0f, 0.0f);
+    ASSERT_FLOAT_EQ(fixture.provider.last_distance, 5.0f, 1e-6f);
+    ASSERT_EQ(fixture.provider.last_view_tick, 1u);
+    BreakKernelProjectileView view;
+    ASSERT_EQ(break_kernel_projectile_get(fixture.projectiles, 1u, &view), BREAK_KERNEL_OK);
+    ASSERT_FLOAT_EQ(view.position.e[2], 5.0f, 1e-6f);
+    ASSERT_EQ(target_health(&fixture), 100);
+    ASSERT_EQ(fixture.completions.count, 0u);
+    projectile_fixture_destroy(&fixture);
+}
+
+TEST(actor_impact_damages_once_and_releases_the_slot) {
+    ProjectileFixture fixture;
+    if (!projectile_fixture_init(&fixture, 1u)) {
+        projectile_fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    fixture.provider.mode = FAKE_HIT;
+    fixture.provider.hit.distance = 2.5f;
+    fixture.provider.hit.point = vec3(0, 0, 2.5f);
+    fixture.provider.hit.target = fixture.target;
+    BreakKernelProjectileLaunch launch = valid_launch(&fixture);
+    BreakKernelCombatShot shot;
+    ASSERT_EQ(break_kernel_projectile_fire(fixture.projectiles, &launch, &shot), BREAK_KERNEL_OK);
+    BreakKernelProjectileTickResult tick;
+    ASSERT_EQ(advance_fixture(&fixture, 0.5f, 1u, 16666667u, &tick), BREAK_KERNEL_OK);
+    ASSERT_EQ(tick.impacts, 1u);
+    ASSERT_EQ(target_health(&fixture), 93);
+    ASSERT_EQ(fixture.completions.count, 1u);
+    ASSERT_EQ(fixture.completions.last_id, 1u);
+    ASSERT_EQ(fixture.completions.last_kind, BREAK_KERNEL_PROJECTILE_IMPACT);
+    ASSERT_EQ(fixture.completions.last_shot.damage.health, 93);
+    ASSERT_EQ(fixture.completions.last_shot.damage.previous_health, 100);
+    ASSERT_FLOAT_EQ(fixture.completions.last_shot.hit.distance, 2.5f, 0.0f);
+    BreakKernelProjectileView view;
+    memset(&view, 0xa5, sizeof(view));
+    BreakKernelProjectileView before = view;
+    ASSERT_EQ(break_kernel_projectile_get(fixture.projectiles, 1u, &view), BREAK_KERNEL_STALE);
+    ASSERT_TRUE(memcmp(&view, &before, sizeof(view)) == 0);
+    ASSERT_EQ(shooter_ammo(&fixture), 31u);
+    ASSERT_EQ(fixture.kernel->fire_sequence, 1u);
+    ASSERT_EQ(advance_fixture(&fixture, 0.5f, 2u, 33333334u, &tick), BREAK_KERNEL_OK);
+    ASSERT_EQ(tick.impacts, 0u);
+    ASSERT_EQ(target_health(&fixture), 93);
+    ASSERT_EQ(fixture.completions.count, 1u);
+    projectile_fixture_destroy(&fixture);
+}
+
+TEST(lifetime_expires_at_frame_start_before_another_segment) {
+    ProjectileFixture fixture;
+    if (!projectile_fixture_init(&fixture, 1u)) {
+        projectile_fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    BreakKernelProjectileLaunch launch = valid_launch(&fixture);
+    launch.lifetime = 0.25f;
+    launch.frame_start_ns = 1000000u;
+    BreakKernelCombatShot shot;
+    ASSERT_EQ(break_kernel_projectile_fire(fixture.projectiles, &launch, &shot), BREAK_KERNEL_OK);
+    BreakKernelProjectileTickResult tick;
+    ASSERT_EQ(advance_fixture(&fixture, 1.0f, 1u, 250999999u, &tick), BREAK_KERNEL_OK);
+    ASSERT_EQ(tick.advanced, 1u);
+    ASSERT_EQ(tick.expired, 0u);
+    ASSERT_EQ(fixture.provider.calls, 1u);
+    ASSERT_EQ(advance_fixture(&fixture, 1.0f, 2u, 251000000u, &tick), BREAK_KERNEL_OK);
+    ASSERT_EQ(tick.advanced, 0u);
+    ASSERT_EQ(tick.expired, 1u);
+    ASSERT_EQ(fixture.provider.calls, 1u);
+    ASSERT_EQ(fixture.completions.count, 1u);
+    ASSERT_EQ(fixture.completions.last_kind, BREAK_KERNEL_PROJECTILE_EXPIRED);
+    ASSERT_EQ(fixture.completions.last_id, 1u);
+    ASSERT_EQ(target_health(&fixture), 100);
+    projectile_fixture_destroy(&fixture);
+}
+
+TEST(expiry_wins_over_a_collision_at_the_deadline) {
+    ProjectileFixture fixture;
+    if (!projectile_fixture_init(&fixture, 1u)) {
+        projectile_fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    fixture.provider.mode = FAKE_HIT;
+    fixture.provider.hit.target = fixture.target;
+    fixture.provider.hit.distance = 1.0f;
+    fixture.provider.hit.point = vec3(0, 0, 1);
+    BreakKernelProjectileLaunch launch = valid_launch(&fixture);
+    launch.lifetime = 0.25f;
+    launch.frame_start_ns = 1000000u;
+    BreakKernelCombatShot shot;
+    ASSERT_EQ(break_kernel_projectile_fire(fixture.projectiles, &launch, &shot), BREAK_KERNEL_OK);
+    BreakKernelProjectileTickResult tick;
+    ASSERT_EQ(advance_fixture(&fixture, 1.0f, 1u, 251000000u, &tick), BREAK_KERNEL_OK);
+    ASSERT_EQ(tick.expired, 1u);
+    ASSERT_EQ(tick.impacts, 0u);
+    ASSERT_EQ(fixture.provider.calls, 0u);
+    ASSERT_EQ(target_health(&fixture), 100);
+    ASSERT_EQ(fixture.completions.last_kind, BREAK_KERNEL_PROJECTILE_EXPIRED);
+    projectile_fixture_destroy(&fixture);
+}
+
+TEST(world_collision_blocks_without_actor_damage) {
+    ProjectileFixture fixture;
+    if (!projectile_fixture_init(&fixture, 1u)) {
+        projectile_fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    fixture.provider.mode = FAKE_BLOCK;
+    BreakKernelProjectileLaunch launch = valid_launch(&fixture);
+    BreakKernelCombatShot shot;
+    ASSERT_EQ(break_kernel_projectile_fire(fixture.projectiles, &launch, &shot), BREAK_KERNEL_OK);
+    BreakKernelProjectileTickResult tick;
+    ASSERT_EQ(advance_fixture(&fixture, 0.5f, 1u, 16666667u, &tick), BREAK_KERNEL_OK);
+    ASSERT_EQ(tick.blocked, 1u);
+    ASSERT_EQ(tick.impacts, 0u);
+    ASSERT_EQ(fixture.completions.count, 1u);
+    ASSERT_EQ(fixture.completions.last_kind, BREAK_KERNEL_PROJECTILE_BLOCKED);
+    ASSERT_EQ(target_health(&fixture), 100);
+    ASSERT_EQ(break_kernel_projectile_get(fixture.projectiles, 1u,
+                                          &(BreakKernelProjectileView){0}), BREAK_KERNEL_STALE);
+    projectile_fixture_destroy(&fixture);
+}
+
+TEST(provider_failure_can_retry_without_another_ammo_commit) {
+    ProjectileFixture fixture;
+    if (!projectile_fixture_init(&fixture, 1u)) {
+        projectile_fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    fixture.provider.mode = FAKE_FAIL;
+    BreakKernelProjectileLaunch launch = valid_launch(&fixture);
+    BreakKernelCombatShot shot;
+    ASSERT_EQ(break_kernel_projectile_fire(fixture.projectiles, &launch, &shot), BREAK_KERNEL_OK);
+    BreakKernelProjectileTickResult tick;
+    ASSERT_EQ(advance_fixture(&fixture, 0.5f, 1u, 16666667u, &tick), BREAK_KERNEL_OK);
+    ASSERT_EQ(tick.errors, 1u);
+    ASSERT_EQ(tick.first_error, BREAK_KERNEL_FAILED);
+    ASSERT_EQ(fixture.completions.count, 0u);
+    BreakKernelProjectileView view;
+    ASSERT_EQ(break_kernel_projectile_get(fixture.projectiles, 1u, &view), BREAK_KERNEL_OK);
+    ASSERT_FLOAT_EQ(view.position.e[2], 0.0f, 0.0f);
+    fixture.provider.mode = FAKE_HIT;
+    fixture.provider.hit.target = fixture.target;
+    fixture.provider.hit.distance = 1.0f;
+    fixture.provider.hit.point = vec3(0, 0, 1);
+    ASSERT_EQ(advance_fixture(&fixture, 0.5f, 1u, 16666667u, &tick), BREAK_KERNEL_OK);
+    ASSERT_EQ(tick.errors, 0u);
+    ASSERT_EQ(tick.first_error, BREAK_KERNEL_OK);
+    ASSERT_EQ(tick.impacts, 1u);
+    ASSERT_EQ(target_health(&fixture), 93);
+    ASSERT_EQ(shooter_ammo(&fixture), 31u);
+    ASSERT_EQ(fixture.kernel->fire_sequence, 1u);
+    projectile_fixture_destroy(&fixture);
+}
+
+TEST(nonfinite_movement_keeps_the_projectile_and_reports_an_error) {
+    ProjectileFixture fixture;
+    if (!projectile_fixture_init(&fixture, 1u)) {
+        projectile_fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    BreakKernelProjectileLaunch launch = valid_launch(&fixture);
+    launch.speed = FLT_MAX / 2.0f;
+    BreakKernelCombatShot shot;
+    ASSERT_EQ(break_kernel_projectile_fire(fixture.projectiles, &launch, &shot), BREAK_KERNEL_OK);
+    BreakKernelProjectileTickResult tick;
+    ASSERT_EQ(advance_fixture(&fixture, 2.0f, 1u, 16666667u, &tick), BREAK_KERNEL_OK);
+    ASSERT_EQ(tick.errors, 1u);
+    ASSERT_EQ(tick.first_error, BREAK_KERNEL_INVALID);
+    ASSERT_EQ(tick.advanced, 0u);
+    ASSERT_EQ(fixture.provider.calls, 0u);
+    BreakKernelProjectileView view;
+    ASSERT_EQ(break_kernel_projectile_get(fixture.projectiles, 1u, &view), BREAK_KERNEL_OK);
+    ASSERT_FLOAT_EQ(view.position.e[2], 0.0f, 0.0f);
+    projectile_fixture_destroy(&fixture);
+}
+
+TEST(dead_shooter_damage_failure_does_not_move_or_rekill) {
+    ProjectileFixture fixture;
+    if (!projectile_fixture_init(&fixture, 1u)) {
+        projectile_fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    BreakKernelProjectileLaunch launch = valid_launch(&fixture);
+    BreakKernelCombatShot shot;
+    ASSERT_EQ(break_kernel_projectile_fire(fixture.projectiles, &launch, &shot), BREAK_KERNEL_OK);
+    BreakKernelDamage fatal = {fixture.shooter, fixture.shooter, 1u, 100u};
+    BreakKernelDamageResult fatal_result;
+    ASSERT_EQ(break_kernel_combat_apply_damage(fixture.kernel, &fatal, &fatal_result),
+              BREAK_KERNEL_OK);
+    ASSERT_TRUE(fatal_result.died);
+    fixture.provider.mode = FAKE_HIT;
+    fixture.provider.hit.target = fixture.target;
+    fixture.provider.hit.distance = 1.0f;
+    BreakKernelProjectileTickResult tick;
+    ASSERT_EQ(advance_fixture(&fixture, 0.5f, 1u, 16666667u, &tick), BREAK_KERNEL_OK);
+    ASSERT_EQ(tick.first_error, BREAK_KERNEL_REJECTED);
+    ASSERT_EQ(tick.errors, 1u);
+    ASSERT_EQ(tick.impacts, 0u);
+    ASSERT_EQ(target_health(&fixture), 100);
+    BreakKernelProjectileView view;
+    ASSERT_EQ(break_kernel_projectile_get(fixture.projectiles, 1u, &view), BREAK_KERNEL_OK);
+    ASSERT_FLOAT_EQ(view.position.e[2], 0.0f, 0.0f);
+    ASSERT_EQ(advance_fixture(&fixture, 0.5f, 2u, 2000000000u, &tick), BREAK_KERNEL_OK);
+    ASSERT_EQ(tick.expired, 1u);
+    ASSERT_EQ(fixture.completions.last_kind, BREAK_KERNEL_PROJECTILE_EXPIRED);
+    projectile_fixture_destroy(&fixture);
+}
+
+TEST(dead_target_impact_does_not_generate_a_second_death) {
+    ProjectileFixture fixture;
+    if (!projectile_fixture_init(&fixture, 1u)) {
+        projectile_fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    BreakKernelDamage fatal = {fixture.shooter, fixture.target, 1u, 100u};
+    BreakKernelDamageResult fatal_result;
+    ASSERT_EQ(break_kernel_combat_apply_damage(fixture.kernel, &fatal, &fatal_result),
+              BREAK_KERNEL_OK);
+    BreakKernelProjectileLaunch launch = valid_launch(&fixture);
+    BreakKernelCombatShot shot;
+    ASSERT_EQ(break_kernel_projectile_fire(fixture.projectiles, &launch, &shot), BREAK_KERNEL_OK);
+    fixture.provider.mode = FAKE_HIT;
+    fixture.provider.hit.target = fixture.target;
+    fixture.provider.hit.distance = 1.0f;
+    BreakKernelProjectileTickResult tick;
+    ASSERT_EQ(advance_fixture(&fixture, 0.5f, 1u, 16666667u, &tick), BREAK_KERNEL_OK);
+    ASSERT_EQ(tick.impacts, 1u);
+    ASSERT_EQ(fixture.completions.last_shot.damage.previous_health, 0);
+    ASSERT_EQ(fixture.completions.last_shot.damage.health, 0);
+    ASSERT_FALSE(fixture.completions.last_shot.damage.died);
+    projectile_fixture_destroy(&fixture);
+}
+
+TEST(completion_cannot_reenter_advance_fire_or_clear) {
+    ProjectileFixture fixture;
+    if (!projectile_fixture_init(&fixture, 1u)) {
+        projectile_fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    fixture.provider.mode = FAKE_HIT;
+    fixture.provider.hit.target = fixture.target;
+    fixture.provider.hit.distance = 1.0f;
+    BreakKernelProjectileLaunch launch = valid_launch(&fixture);
+    BreakKernelCombatShot shot;
+    ASSERT_EQ(break_kernel_projectile_fire(fixture.projectiles, &launch, &shot), BREAK_KERNEL_OK);
+    fixture.completions.reenter = true;
+    fixture.completions.system = fixture.projectiles;
+    fixture.completions.provider = &fixture.provider_interface;
+    fixture.completions.launch = launch;
+    memset(&fixture.completions.nested_tick, 0xa5, sizeof(fixture.completions.nested_tick));
+    memset(&fixture.completions.nested_shot, 0xa5, sizeof(fixture.completions.nested_shot));
+    BreakKernelProjectileTickResult tick;
+    ASSERT_EQ(advance_fixture(&fixture, 0.5f, 1u, 16666667u, &tick), BREAK_KERNEL_OK);
+    ASSERT_EQ(tick.impacts, 1u);
+    ASSERT_EQ(fixture.completions.count, 1u);
+    ASSERT_EQ(fixture.completions.nested_advance_result, BREAK_KERNEL_REJECTED);
+    ASSERT_EQ(fixture.completions.nested_fire_result, BREAK_KERNEL_REJECTED);
+    ASSERT_EQ(fixture.completions.nested_clear_result, BREAK_KERNEL_REJECTED);
+    ASSERT_EQ(shooter_ammo(&fixture), 31u);
+    ASSERT_EQ(fixture.kernel->fire_sequence, 1u);
+    projectile_fixture_destroy(&fixture);
+}
+
+TEST(invalid_advance_arguments_leave_state_and_output_unchanged) {
+    ProjectileFixture fixture;
+    if (!projectile_fixture_init(&fixture, 1u)) {
+        projectile_fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    BreakKernelProjectileLaunch launch = valid_launch(&fixture);
+    BreakKernelCombatShot shot;
+    ASSERT_EQ(break_kernel_projectile_fire(fixture.projectiles, &launch, &shot), BREAK_KERNEL_OK);
+    BreakKernelProjectileTickResult tick;
+    memset(&tick, 0xa5, sizeof(tick));
+    BreakKernelProjectileTickResult before = tick;
+    ASSERT_EQ(break_kernel_projectile_advance(
+                  NULL, 1.0f, 1u, 0u, &fixture.provider_interface, NULL, NULL, &tick),
+              BREAK_KERNEL_INVALID);
+    ASSERT_EQ(break_kernel_projectile_advance(
+                  fixture.projectiles, 1.0f, 1u, 0u, NULL, NULL, NULL, &tick),
+              BREAK_KERNEL_INVALID);
+    ASSERT_EQ(break_kernel_projectile_advance(
+                  fixture.projectiles, 0.0f, 1u, 0u, &fixture.provider_interface,
+                  NULL, NULL, &tick), BREAK_KERNEL_INVALID);
+    ASSERT_EQ(break_kernel_projectile_advance(
+                  fixture.projectiles, NAN, 1u, 0u, &fixture.provider_interface,
+                  NULL, NULL, &tick), BREAK_KERNEL_INVALID);
+    ASSERT_EQ(break_kernel_projectile_advance(
+                  fixture.projectiles, INFINITY, 1u, 0u, &fixture.provider_interface,
+                  NULL, NULL, &tick), BREAK_KERNEL_INVALID);
+    ASSERT_EQ(break_kernel_projectile_advance(
+                  fixture.projectiles, 1.0f, 0u, 0u, &fixture.provider_interface,
+                  NULL, NULL, &tick), BREAK_KERNEL_INVALID);
+    ASSERT_EQ(break_kernel_projectile_advance(
+                  fixture.projectiles, 1.0f, 1u, 0u, &fixture.provider_interface,
+                  NULL, NULL, NULL), BREAK_KERNEL_INVALID);
+    ASSERT_TRUE(memcmp(&tick, &before, sizeof(tick)) == 0);
+    ASSERT_EQ(fixture.provider.calls, 0u);
+    BreakKernelProjectileView view;
+    ASSERT_EQ(break_kernel_projectile_get(fixture.projectiles, 1u, &view), BREAK_KERNEL_OK);
+    ASSERT_FLOAT_EQ(view.position.e[2], 0.0f, 0.0f);
+    ASSERT_EQ(shooter_ammo(&fixture), 31u);
+    ASSERT_EQ(fixture.kernel->fire_sequence, 1u);
+    ASSERT_EQ(break_kernel_projectile_advance(
+                  fixture.projectiles, 1.0f, 1u, 0u, &fixture.provider_interface,
+                  NULL, NULL, &tick), BREAK_KERNEL_OK);
+    ASSERT_EQ(tick.advanced, 1u);
+    ASSERT_EQ(tick.first_error, BREAK_KERNEL_OK);
+    ASSERT_EQ(fixture.completions.count, 0u);
     projectile_fixture_destroy(&fixture);
 }
 
@@ -379,4 +774,15 @@ RUN_TEST(invalid_launches_are_atomic);
 RUN_TEST(clear_retires_ids_without_reusing_fire_sequences);
 RUN_TEST(stale_shooter_does_not_create_a_projectile);
 RUN_TEST(all_projectile_mutations_reject_non_owner_threads);
+RUN_TEST(advance_moves_and_sweeps_the_whole_segment);
+RUN_TEST(actor_impact_damages_once_and_releases_the_slot);
+RUN_TEST(lifetime_expires_at_frame_start_before_another_segment);
+RUN_TEST(expiry_wins_over_a_collision_at_the_deadline);
+RUN_TEST(world_collision_blocks_without_actor_damage);
+RUN_TEST(provider_failure_can_retry_without_another_ammo_commit);
+RUN_TEST(nonfinite_movement_keeps_the_projectile_and_reports_an_error);
+RUN_TEST(dead_shooter_damage_failure_does_not_move_or_rekill);
+RUN_TEST(dead_target_impact_does_not_generate_a_second_death);
+RUN_TEST(completion_cannot_reenter_advance_fire_or_clear);
+RUN_TEST(invalid_advance_arguments_leave_state_and_output_unchanged);
 TEST_MAIN_END()

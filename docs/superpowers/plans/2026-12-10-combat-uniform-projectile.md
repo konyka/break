@@ -269,7 +269,10 @@ git commit -m "feat(kernel): add atomic uniform projectile launch"
 **Files:**
 - Modify: `engine/src/kernel/break_kernel_projectile.h`
 - Modify: `engine/src/kernel/break_kernel_projectile.c`
+- Modify: `engine/src/kernel/break_kernel_combat.h`
+- Modify: `engine/apps/core_app/core_app_combat.c`
 - Modify: `engine/tests/test_break_kernel_projectile.c`
+- Modify: `engine/tests/test_core_app_combat.c`
 
 **Interfaces:**
 - Consumes: Task 1 的 fire/get/clear、现有 `BreakKernelCombatHitProvider` 和 `break_kernel_combat_apply_damage`。
@@ -283,7 +286,7 @@ BreakKernelError break_kernel_projectile_advance(
     BreakKernelProjectileTickResult *out);
 ```
 
-- [ ] **Step 1: 写延迟运动、真实手算扫掠与寿命 RED**
+- [x] **Step 1: 写延迟运动、真实手算扫掠与寿命 RED**
 
 新增至少以下独立测试，期望不依赖生产代码反推：
 
@@ -376,7 +379,7 @@ static BreakKernelError projectile_raycast(
 
 初始化时 `provider_interface.user=&fixture.provider`、`provider_interface.raycast=projectile_raycast`。假 provider 必须记录整段 origin/direction/distance/tick；额外测试让目标只在 segment 中间，证明仅终点查询不足以通过。
 
-- [ ] **Step 2: 运行桩上的行为 RED**
+- [x] **Step 2: 运行桩上的行为 RED**
 
 Run:
 
@@ -387,7 +390,7 @@ cmake --build build-baseline --parallel 3 --target test_break_kernel_projectile
 
 Expected: 缺 advance 先编译 RED；最小桩后不运动/不扣血/没有 completion 的断言 RED。
 
-- [ ] **Step 3: 实现逐槽扫掠和完成通知**
+- [x] **Step 3: 实现逐槽扫掠和完成通知**
 
 推进入口先检查 system/provider/out、owner、`dt>0 && isfinite(dt)`、`current_tick!=0`、非 busy。用局部 `BreakKernelProjectileTickResult` 初始化 `first_error=BREAK_KERNEL_OK`，最后一次性写 out。busy 同时阻止 advance/fire/clear 重入；get/count 不写状态。
 
@@ -410,7 +413,9 @@ Vec3 candidate = vec3(slot->position.e[0] + delta.e[0],
 
 所有中间值有限才可查询。对 delta 长度、归一化方向、当前 tick 调 provider。miss 提交 candidate；无有效 target 的首次碰撞清槽并通知 BLOCKED；有效 target 通过局部 `BreakKernelCombatShot` 执行伤害，成功后清槽并通知 IMPACT。provider/damage 错误保留 position 和槽，增加 errors、设置 first_error，不产生完成通知。全局参数失败不改任何槽；逐槽错误不撤销其他已提交槽，out 明确报告。completion 回调在槽已退出后调用；重入 advance 返回 REJECTED，不重复积分。
 
-- [ ] **Step 4: 补齐错误、寿命与变异 GREEN**
+- [x] **Step 4: 补齐错误、寿命与变异 GREEN**
+
+  实际记录：advance 桩下旧 7 项通过、新 11 项 RED。实现中为区分 miss/墙体，先以场景测试取得缺 `blocked` 的 RED，再补领域标志；history 子例最初误把墙前命中当 miss，改为远离目标，未放宽遮挡断言。六个变异分别为 17/18、17/18、15/18、15/18、17/18、15/18。恢复后 projectile 18/18、scene 14/14、kernel 标签 13/13、含旧真实战斗回路联合 5/5。
 
 直接测试：deadline 前正常运动；恰好 deadline 不 raycast/不扣血；跨 deadline 的本步完成运动、下一帧才 EXPIRED；普通遮挡 BLOCKED；过期后 id STALE；provider 失败位置不变；stale/dead shooter 的伤害失败不提交；dead target 不重复 DEATH；`dt=0/NaN/Inf`、非 owner、NULL、重复完成回调和重入；clear 后旧弹丸不再推进。
 
@@ -421,14 +426,18 @@ Run:
 ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 -L break_kernel
 ```
 
-临时把查询距离改成 0、发射时立即调用伤害、命中后不清槽、把到期检查放在运动后、忽略 first_error，均必须 RED；每次恢复后重跑。
+临时把查询距离改成 0、命中后跳过伤害、命中后不清槽、把到期检查放在运动后、忽略 first_error，均必须 RED；每次恢复后重跑。
 
 - [ ] **Step 5: 提交运动切片**
 
 ```bash
 git add engine/src/kernel/break_kernel_projectile.h \
   engine/src/kernel/break_kernel_projectile.c \
-  engine/tests/test_break_kernel_projectile.c
+  engine/src/kernel/break_kernel_combat.h \
+  engine/apps/core_app/core_app_combat.c \
+  engine/tests/test_break_kernel_projectile.c engine/tests/test_core_app_combat.c \
+  docs/superpowers/specs/2026-12-10-combat-uniform-projectile-design.md \
+  docs/superpowers/plans/2026-12-10-combat-uniform-projectile.md
 git commit -m "feat(kernel): advance and resolve point projectiles"
 ```
 
