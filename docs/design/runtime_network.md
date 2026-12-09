@@ -16,7 +16,7 @@
 - **当前已有**：源码和当前文档明确描述，且有对应验证证据；不表示已完成产品级网络服务。
 - **focused/test-only**：代码存在并可由专门测试 target 编译/运行，但没有进入正式 `engine` 静态库，不能被 `engine_demo` 或 `dxx_break` 当作运行时能力。
 - **设计目标**：本文建议的正式化或新接口，尚未实现；后续实施必须先有 RED 测试、target 变更和证据。
-- **未实现/明确排除**：本文不假设其存在，也不以接口草图冒充交付，包括认证后端、加密认证、authority handoff、预测回滚、分布式 Cell、Lua logic callback、editor RPC 和在线更新。
+- **未实现/明确排除**：本文不假设其存在，也不以接口草图冒充交付，包括认证后端、加密认证、authority handoff、生产客户端预测回滚集成、分布式 Cell、Lua logic callback、editor RPC 和在线更新。独立测试客户端的真实角色校正证据见文末 2026-12-10 补充，不改变本节的生产集成边界。
 
 ### 1.2 当前 target 证据
 
@@ -604,3 +604,9 @@ fair outbound 的 `active_count` 仍按 `valid && key!=0 && !retired` 计算，�
 本机新旧真实网络场景与 CI 执行语义为 **5/5 PASS**，最终客户端为 `applied=3`、`session_changes=1`、`protocol_errors=0`、`stale_rejected=2`。忽略内容变化、收包即应用和删除 session 比较的变异均实际判红；session 变异最初被较低 revision 掩盖，改成当前合法内容配旧 session 后才形成有效判红。
 
 这些是独立测试客户端证据，不是生产客户端预测器、共享 `CoreLevel.world` 或角色回滚完成证据。Task 5 已执行 fuzz **34/34**、ASan+UBSan **12/12**、适用 TSan **6/6**；完整回归与最终 HEAD/远端结果见 `Implementation_Status.md`，其他实体平台仍 NOT RUN。
+
+## 补充（2026-12-10）：角色预测器的独立客户端所有权
+
+`PredictionContextPeer` 在独立测试客户端线程内拥有 BRCC history/world、76 字节 `BreakPrediction` 与一个有界 pending BRPS。World full 的认证 key identity 决定当前 slot；session/level 改变销毁旧 predictor 并清空 pending，不把旧输入带入新连接。BRCC 与 BRPS 在统一收包入口保留，World 等待与快照等待共享入口，不互相静默丢弃。
+
+状态指纹按产生该状态的输入步归属：回放步进用实际输入 tick 选上下文，快照校验用 `snapshot_tick+1` 的状态后上下文；未来 World 不因此提前用于步进。回放成功才更新 `presented`，最终还要与最新服务器 BRLC 逐字节相同。真实回路实测 `inputs=2 corrections=18 replayed=36 protocol_errors=0 converged=1`，适用平台仍仅限本机 Linux 独立客户端，生产客户端与共享 World 不在本项交付。

@@ -296,3 +296,11 @@ BRCE/v1 固定 80 字节：`magic[4] || version:u8 || kind:u8 || flags:u16le || 
 新场景与既有 prediction、world-level-users、combat、CI 执行语义为 **5/5 PASS**。macOS Snowflake 工作流把新场景加入同一选择式，本地 `ctest -N` 恰好 **26** 项；执行语义合同先因旧工作流缺少场景而 RED，修改后 GREEN。远端 macOS 是否运行仍取实际收据，本机注册不构成远端通过。
 
 本项交付的是角色回放所需的碰撞上下文基础，不是完整生产客户端或真实角色预测/回滚。完整普通回归、fuzz、sanitizer、实体 Windows/macOS、跨机和全模块 CryENGINE parity 不由本项替代。
+
+## 补充（2026-12-10）：真实角色预测校正与 pending 回放
+
+新增 `test_core_app_network_character_prediction`：真实 `core_app` 继续使用生产网络组合，独立客户端以不同本地出生位置预测两个输入，再接受服务器真实 tick 0 BRLC 基线并回放未确认输入。实测 `inputs=2 corrections=18 replayed=36 protocol_errors=0 mispredicted=1 converged=1`，最终表现与最新服务器 BRLC 逐字节一致；没有服务器篡改后门或硬编码校正计数。
+
+`world-level-users` 和 `prediction-context` 迁移到同一真实角色辅助层，旧 24 字节路径只服务普通 prediction。BRPS 在 slot、session、level、历史与指纹齐全后才 reconcile；初始 tick 0 只使用首个 effective-tick-1 出生上下文。输入步推动载具后，状态指纹由 `snapshot_tick+1` 的已收后验上下文验证，未到时保留 pending，不拿旧上下文强行校正。错误指纹在本地负向用例中于 reconcile 前拒绝。
+
+新旧真实回路、普通 prediction、combat 和 CI 执行语义共 **6/6 PASS**；macOS Snowflake 同一选择式本地注册 **27** 项。删除回放、直接覆盖预测器、忽略指纹均实际判红后恢复。该结果是独立测试客户端证据，不等于完整生产客户端、共享 World、跨机或实体平台验收。

@@ -51,6 +51,7 @@
  * it (design 2026-11-20-peer-client-trace). */
 #define _POSIX_C_SOURCE 200809L
 #include "core_app_network.h"
+#include "core_app_character_prediction.h"
 
 #include <core/clock_offset.h>
 #include <core/trace_core_app.h>
@@ -110,6 +111,17 @@ typedef struct NetClient {
     u64 session_id;
 } NetClient;
 
+typedef struct CharacterPredictionReport {
+    u64 inputs;
+    u64 corrections;
+    u64 replayed;
+    u64 protocol_errors;
+    u64 stale_rejected;
+    u64 session_changes;
+    bool mispredicted;
+    bool converged;
+} CharacterPredictionReport;
+
 typedef struct PredictionContextPeer {
     PhysicsReplayContextHistory *history;
     PhysicsReplayContextWorld *world;
@@ -118,10 +130,21 @@ typedef struct PredictionContextPeer {
     u64 messages;
     u64 applied;
     u64 latest_revision;
-    u64 session_changes;
-    u64 protocol_errors;
-    u64 stale_rejected;
     PhysicsReplayContextHeader latest;
+    CharacterPredictionReport character;
+    CoreAppCharacterPredictionStepContext step_context;
+    BreakPrediction *predictor;
+    u64 latest_snapshot_tick;
+    u8 latest_snapshot_state[CORE_APP_CHARACTER_PREDICTION_STATE_BYTES];
+    u64 pending_session;
+    u64 pending_level;
+    u64 pending_tick;
+    u8 pending_state[CORE_APP_CHARACTER_PREDICTION_STATE_BYTES];
+    bool pending_valid;
+    bool slot_valid;
+    u32 slot;
+    CoreAppCharacterPredictionState presented;
+    bool presented_valid;
 } PredictionContextPeer;
 
 static PredictionContextPeer *g_prediction_context;
@@ -130,6 +153,9 @@ static void prediction_context_observe_snapshot(PredictionContextPeer *peer,
                                                 const CoreAppSnapshot *snapshot);
 static void prediction_context_envelope(PredictionContextPeer *peer, const NetClient *client,
                                         const BreakNetEnvelope *env);
+static void character_prediction_envelope(PredictionContextPeer *peer, const NetClient *client,
+                                          const BreakNetEnvelope *env);
+static bool character_prediction_flush(PredictionContextPeer *peer);
 
 static u64 now_ms(void) {
     struct timespec ts;
@@ -368,6 +394,11 @@ static int client_recv(NetClient *c, BreakNetEnvelope *env, u32 timeout_ms) {
                 if (g_prediction_context &&
                     env->message_id == BREAK_NET_MESSAGE_ID_PREDICTION_CONTEXT) {
                     prediction_context_envelope(g_prediction_context, c, env);
+                    (void)character_prediction_flush(g_prediction_context);
+                }
+                if (g_prediction_context &&
+                    env->message_id == BREAK_NET_MESSAGE_ID_PREDICTION_SNAPSHOT) {
+                    character_prediction_envelope(g_prediction_context, c, env);
                 }
                 return 1;
             }
@@ -457,6 +488,213 @@ static void check_welcome(const NetClient *c, const char *peer) {
             (unsigned long long)c->session_id, c->welcomes);
 }
 
+static bool character_prediction_present(PredictionContextPeer *peer) {
+    peer->presented_valid = core_app_character_prediction_decode(
+        break_prediction_predicted_state(peer->predictor),
+        CORE_APP_CHARACTER_PREDICTION_STATE_BYTES, &peer->presented);
+    return peer->presented_valid;
+}
+
+static bool character_prediction_create(PredictionContextPeer *peer, u64 tick,
+                                        const u8 state[CORE_APP_CHARACTER_PREDICTION_STATE_BYTES]) {
+    BreakPredictionConfig config;
+    memset(&config, 0, sizeof(config));
+    config.state_size = CORE_APP_CHARACTER_PREDICTION_STATE_BYTES;
+    config.input_size = CORE_APP_PREDICTION_INPUT_BYTES;
+    config.capacity = 64u;
+    config.step_tick = core_app_character_prediction_step_tick;
+    config.user = &peer->step_context;
+    config.initial_tick = tick;
+    config.initial_state = state;
+    BreakPredictionResult result = break_prediction_create(&config, &peer->predictor);
+    if (result != BREAK_PREDICTION_OK) {
+        peer->character.protocol_errors++;
+        return false;
+    }
+    peer->character.converged = true;
+    return character_prediction_present(peer);
+}
+
+static bool character_prediction_flush(PredictionContextPeer *peer) {
+    PhysicsReplayContextView view;
+    BreakPredictionReconcile report;
+    if (!peer->pending_valid || !peer->slot_valid) return true;
+    if (peer->pending_session != peer->session_id ||
+        peer->pending_level != peer->level_generation) {
+        peer->character.stale_rejected++;
+        peer->pending_valid = false;
+        return true;
+    }
+    if (peer->pending_tick == UINT64_MAX) {
+        peer->character.protocol_errors++;
+        peer->pending_valid = false;
+        return false;
+    }
+    u64 context_tick = peer->pending_tick == 0u ? 1u : peer->pending_tick + 1u;
+    PhysicsReplayContextResult selected = physics_replay_context_history_select(
+        peer->history, peer->pending_level, context_tick, &view);
+    if (selected == PHYSICS_REPLAY_CONTEXT_STALE) return true;
+    if (selected != PHYSICS_REPLAY_CONTEXT_OK) {
+        peer->character.protocol_errors++;
+        peer->pending_valid = false;
+        return false;
+    }
+    CoreAppCharacterPredictionState authoritative;
+    if (!core_app_character_prediction_decode(peer->pending_state, sizeof(peer->pending_state),
+                                              &authoritative)) {
+        peer->character.protocol_errors++;
+        peer->pending_valid = false;
+        return false;
+    }
+    if (authoritative.collision_context_fingerprint != view.header.content_fingerprint) {
+        if (peer->latest.effective_input_tick < context_tick) return true;
+        peer->character.protocol_errors++;
+        peer->pending_valid = false;
+        return false;
+    }
+    if (!peer->predictor) {
+        if (!character_prediction_create(peer, peer->pending_tick, peer->pending_state)) {
+            peer->pending_valid = false;
+            return false;
+        }
+    } else {
+        BreakPredictionResult result = break_prediction_reconcile(
+            peer->predictor, peer->pending_tick, peer->pending_state, &report);
+        if (result == BREAK_PREDICTION_STALE) {
+            peer->character.stale_rejected++;
+            peer->pending_valid = false;
+            return true;
+        }
+        if (result != BREAK_PREDICTION_OK) {
+            peer->character.protocol_errors++;
+            peer->pending_valid = false;
+            return false;
+        }
+        peer->character.corrections += report.mispredicted ? 1u : 0u;
+        peer->character.replayed += report.replayed;
+        peer->character.mispredicted = peer->character.mispredicted || report.mispredicted;
+        peer->character.converged = !report.mispredicted ||
+                                    break_prediction_pending_count(peer->predictor) == 0u;
+        if (!character_prediction_present(peer)) {
+            peer->character.protocol_errors++;
+            peer->pending_valid = false;
+            return false;
+        }
+    }
+    peer->latest_snapshot_tick = peer->pending_tick;
+    memcpy(peer->latest_snapshot_state, peer->pending_state,
+           sizeof(peer->latest_snapshot_state));
+    peer->pending_valid = false;
+    return true;
+}
+
+static void character_prediction_envelope(PredictionContextPeer *peer, const NetClient *client,
+                                          const BreakNetEnvelope *env) {
+    BreakPredictionSnapshot snapshot;
+    if (!peer || !client || !env) return;
+    if (env->protocol_version != BREAK_PREDICTION_WIRE_VERSION ||
+        break_prediction_wire_decode_snapshot(env->payload, env->payload_size,
+                                              CORE_APP_CHARACTER_PREDICTION_STATE_BYTES,
+                                              &snapshot) != BREAK_PREDICTION_OK) {
+        peer->character.protocol_errors++;
+        return;
+    }
+    if (client->session_id == 0u || peer->session_id != client->session_id ||
+        peer->level_generation == 0u) {
+        peer->character.stale_rejected++;
+        return;
+    }
+    if (peer->predictor && snapshot.tick < break_prediction_confirmed_tick(peer->predictor)) {
+        peer->character.stale_rejected++;
+        return;
+    }
+    if (peer->pending_valid && snapshot.tick < peer->pending_tick) {
+        peer->character.stale_rejected++;
+        return;
+    }
+    peer->pending_session = client->session_id;
+    peer->pending_level = peer->level_generation;
+    peer->pending_tick = snapshot.tick;
+    memcpy(peer->pending_state, snapshot.state, sizeof(peer->pending_state));
+    peer->pending_valid = true;
+    (void)character_prediction_flush(peer);
+}
+
+static bool character_prediction_begin(PredictionContextPeer *peer, u32 slot,
+                                       bool local_initial_assumption) {
+    if (slot >= CORE_APP_LEVEL_USERS_MAX ||
+        (peer->slot_valid && peer->slot != slot)) {
+        peer->character.protocol_errors++;
+        return false;
+    }
+    peer->slot = slot;
+    peer->slot_valid = true;
+    if (!local_initial_assumption) return character_prediction_flush(peer);
+    PhysicsReplayContextView view;
+    if (physics_replay_context_history_select(peer->history, peer->level_generation, 1u, &view) !=
+        PHYSICS_REPLAY_CONTEXT_OK) {
+        return false;
+    }
+    CoreAppCharacterPredictionState initial;
+    memset(&initial, 0, sizeof(initial));
+    initial.character = character_create(vec3(0,0.5f,0), 0.4f, 2.0f);
+    initial.collision_context_fingerprint = view.header.content_fingerprint;
+    u8 encoded[CORE_APP_CHARACTER_PREDICTION_STATE_BYTES];
+    return core_app_character_prediction_encode(&initial, encoded, sizeof(encoded)) &&
+           character_prediction_create(peer, 0u, encoded);
+}
+
+static bool character_prediction_apply(PredictionContextPeer *peer, u64 tick,
+                                       const u8 input[CORE_APP_PREDICTION_INPUT_BYTES]) {
+    BreakPredictionResult result = peer->predictor ?
+        break_prediction_apply_input(peer->predictor, tick, input) : BREAK_PREDICTION_INVALID;
+    if (result != BREAK_PREDICTION_OK) {
+        peer->character.protocol_errors++;
+        return false;
+    }
+    peer->character.inputs++;
+    if (!character_prediction_present(peer)) {
+        peer->character.protocol_errors++;
+        return false;
+    }
+    peer->character.converged = false;
+    return true;
+}
+
+static bool character_prediction_wait_snapshot(PredictionContextPeer *peer, NetClient *client,
+                                               u32 timeout_ms) {
+    u64 deadline = now_ms() + timeout_ms;
+    while (now_ms() < deadline) {
+        if (peer->predictor && !peer->pending_valid) return true;
+        if (peer->character.protocol_errors != 0u) return false;
+        BreakNetEnvelope env;
+        int got = client_recv(client, &env, (u32)(deadline - now_ms()) + 1u);
+        if (got < 0) return false;
+    }
+    return false;
+}
+
+static bool character_prediction_wait_converged(PredictionContextPeer *peer, NetClient *client,
+                                                u64 confirmed_tick, u32 timeout_ms) {
+    u64 deadline = now_ms() + timeout_ms;
+    while (now_ms() < deadline) {
+        if (peer->latest_snapshot_tick >= confirmed_tick && peer->character.converged &&
+            peer->presented_valid && !peer->pending_valid &&
+            break_prediction_pending_count(peer->predictor) == 0u) {
+            u8 encoded[CORE_APP_CHARACTER_PREDICTION_STATE_BYTES];
+            if (core_app_character_prediction_encode(&peer->presented, encoded, sizeof(encoded)) &&
+                memcmp(encoded, peer->latest_snapshot_state, sizeof(encoded)) == 0) {
+                return true;
+            }
+        }
+        if (peer->character.protocol_errors != 0u) return false;
+        BreakNetEnvelope env;
+        int got = client_recv(client, &env, (u32)(deadline - now_ms()) + 1u);
+        if (got < 0) return false;
+    }
+    return false;
+}
+
 static bool prediction_context_peer_init(PredictionContextPeer *peer) {
     memset(peer, 0, sizeof(*peer));
     peer->history = physics_replay_context_history_create(64u);
@@ -467,6 +705,8 @@ static bool prediction_context_peer_init(PredictionContextPeer *peer) {
         memset(peer, 0, sizeof(*peer));
         return false;
     }
+    peer->step_context.history = peer->history;
+    peer->step_context.world = peer->world;
     g_prediction_context = peer;
     return true;
 }
@@ -475,6 +715,7 @@ static void prediction_context_peer_dispose(PredictionContextPeer *peer) {
     if (g_prediction_context == peer) g_prediction_context = NULL;
     physics_replay_context_history_destroy(peer->history);
     physics_replay_context_world_destroy(peer->world);
+    break_prediction_destroy(peer->predictor);
     memset(peer, 0, sizeof(*peer));
 }
 
@@ -485,15 +726,23 @@ static void prediction_context_observe_snapshot(PredictionContextPeer *peer,
     bool new_session = peer->session_id != client->session_id;
     bool new_level = peer->level_generation != snapshot->level_generation;
     if (!new_session && !new_level) return;
-    if (peer->session_id != 0u && new_session) peer->session_changes++;
+    if (peer->session_id != 0u && new_session) peer->character.session_changes++;
     peer->session_id = client->session_id;
     peer->level_generation = snapshot->level_generation;
+    peer->step_context.level_generation = peer->level_generation;
+    break_prediction_destroy(peer->predictor);
+    peer->predictor = NULL;
+    peer->pending_valid = false;
+    peer->slot_valid = false;
+    peer->presented_valid = false;
+    peer->latest_snapshot_tick = 0u;
+    peer->character.converged = false;
     peer->latest_revision = 0u;
     memset(&peer->latest, 0, sizeof(peer->latest));
     physics_replay_context_history_reset(peer->history, peer->level_generation);
     if (physics_replay_context_world_reset(peer->world, peer->level_generation) !=
         PHYSICS_REPLAY_CONTEXT_OK) {
-        peer->protocol_errors++;
+        peer->character.protocol_errors++;
     }
 }
 
@@ -502,22 +751,22 @@ static void prediction_context_accept(PredictionContextPeer *peer, u64 session_i
     PhysicsReplayContextFrame frame;
     if (version != PHYSICS_REPLAY_CONTEXT_VERSION ||
         !physics_replay_context_decode(data, size, &frame)) {
-        peer->protocol_errors++;
+        peer->character.protocol_errors++;
         return;
     }
     if (session_id == 0u || session_id != peer->session_id ||
         frame.header.level_generation != peer->level_generation) {
-        peer->stale_rejected++;
+        peer->character.stale_rejected++;
         return;
     }
     PhysicsReplayContextResult result =
         physics_replay_context_history_append(peer->history, data, size);
     if (result == PHYSICS_REPLAY_CONTEXT_STALE) {
-        peer->stale_rejected++;
+        peer->character.stale_rejected++;
         return;
     }
     if (result != PHYSICS_REPLAY_CONTEXT_OK) {
-        peer->protocol_errors++;
+        peer->character.protocol_errors++;
         return;
     }
     peer->messages++;
@@ -537,9 +786,9 @@ static PhysicsReplayContextResult prediction_context_apply_view(
     if (result == PHYSICS_REPLAY_CONTEXT_OK) {
         peer->applied++;
     } else if (result == PHYSICS_REPLAY_CONTEXT_STALE) {
-        peer->stale_rejected++;
+        peer->character.stale_rejected++;
     } else {
-        peer->protocol_errors++;
+        peer->character.protocol_errors++;
     }
     return result;
 }
@@ -550,11 +799,11 @@ static PhysicsReplayContextResult prediction_context_apply_tick(PredictionContex
     PhysicsReplayContextResult result = physics_replay_context_history_select(
         peer->history, peer->level_generation, input_tick, &view);
     if (result == PHYSICS_REPLAY_CONTEXT_STALE) {
-        peer->stale_rejected++;
+        peer->character.stale_rejected++;
         return result;
     }
     if (result != PHYSICS_REPLAY_CONTEXT_OK) {
-        peer->protocol_errors++;
+        peer->character.protocol_errors++;
         return result;
     }
     return prediction_context_apply_view(peer, &view);
@@ -570,7 +819,7 @@ static bool prediction_context_wait_for(PredictionContextPeer *peer, NetClient *
         }
         BreakNetEnvelope env;
         int got = client_recv(client, &env, (u32)(deadline - now_ms()) + 1u);
-        if (got < 0 || peer->protocol_errors != 0u) return false;
+        if (got < 0 || peer->character.protocol_errors != 0u) return false;
     }
     return false;
 }
@@ -610,6 +859,7 @@ static int client_next_snapshot(NetClient *c, CoreAppSnapshot *out, u32 timeout_
         }
         if (g_prediction_context) {
             prediction_context_observe_snapshot(g_prediction_context, c, out);
+            (void)character_prediction_flush(g_prediction_context);
         }
         return 1;
     }
@@ -4225,6 +4475,8 @@ static bool level_user_read_slot(const WorldPeer *peer, u32 slot, f32 *out_x, u3
     return true;
 }
 
+static bool world_slot_find_own(const WorldPeer *peer, const u8 key_id[8], u32 *out_slot);
+
 static void scenario_world_level_users(void) {
     NetClient a;
     WorldPeer peer;
@@ -4232,14 +4484,8 @@ static void scenario_world_level_users(void) {
     WorldAttempt full;
     WorldAttempt last;
     WorldPredictionSlots slots;
-    BreakPrediction *p = NULL;
-    BreakPredictionConfig cfg;
-    static const u8 zero[CORE_APP_PREDICTION_STATE_BYTES] = {0};
-    u8 history[NET_CLIENT_PREDICTION_TICKS + 1u][CORE_APP_PREDICTION_STATE_BYTES];
-    u32 snapshots = 0u;
-    u32 matched = 0u;
-    u32 mispredicted = 0u;
-    u64 last_tick = 0u;
+    PredictionContextPeer context;
+    u32 own_slot = 0u;
     u32 packets = 0u;
     f32 join_x = 0.0f;
     f32 last_x = 0.0f;
@@ -4252,15 +4498,8 @@ static void scenario_world_level_users(void) {
     memset(&full, 0, sizeof(full));
     memset(&slots, 0, sizeof(slots));
     a.fd = -1;
-    memset(&cfg, 0, sizeof(cfg));
-    cfg.state_size = CORE_APP_PREDICTION_STATE_BYTES;
-    cfg.input_size = CORE_APP_PREDICTION_INPUT_BYTES;
-    cfg.capacity = 64u;
-    cfg.step = core_app_prediction_step;
-    cfg.initial_tick = 0u;
-    cfg.initial_state = zero;
-    memset(history, 0, sizeof(history));
-    ok = break_prediction_create(&cfg, &p) == BREAK_PREDICTION_OK;
+    ok = prediction_context_peer_init(&context);
+    check(ok, "level_users_character_context");
     if (ok) ok = client_open(&a);
     check(ok, "level_users_tls_challenge");
     if (ok) ok = client_auth(&a, g_psk);
@@ -4277,25 +4516,19 @@ static void scenario_world_level_users(void) {
         world_prediction_read_slots(&peer, &slots);
         check(slots.complete && slots.occupied == 1u, "level_users_full_has_one_open_slot");
     }
+    if (ok) ok = prediction_context_wait_for(&context, &a, 1u, 1u, 1u);
+    if (ok) ok = world_slot_find_own(&peer, k_key_id, &own_slot);
+    check(ok, "level_users_character_slot_identity");
+    if (ok) ok = character_prediction_begin(&context, own_slot, false) &&
+                 character_prediction_wait_snapshot(&context, &a, 10000u);
+    check(ok, "level_users_accept_real_birth_baseline");
     for (u32 tick = 1u; ok && tick <= NET_CLIENT_LEVEL_USER_INPUTS; ++tick) {
         u8 in[CORE_APP_PREDICTION_INPUT_BYTES];
         world_prediction_input(in, 8, 0);
-        ok = break_prediction_apply_input(p, tick, in) == BREAK_PREDICTION_OK;
-        if (ok) {
-            memcpy(history[tick], break_prediction_predicted_state(p),
-                   CORE_APP_PREDICTION_STATE_BYTES);
-        }
+        ok = character_prediction_apply(&context, tick, in);
     }
-    if (ok) {
-        ok = prediction_send_batch(&a, p) &&
-             prediction_wait_tick(&a, p,
-                                  (const u8(*)[CORE_APP_PREDICTION_STATE_BYTES])history,
-                                  NET_CLIENT_LEVEL_USER_INPUTS, &snapshots, &matched,
-                                  &mispredicted, &last_tick, 10000u);
-        check(ok && break_prediction_pending_count(p) == 0u && snapshots == matched &&
-                  mispredicted == 0u,
-              "level_users_server_confirmed_all_inputs");
-    }
+    if (ok) ok = prediction_send_batch(&a, context.predictor);
+    check(ok, "level_users_inputs_sent");
     last = full;
     while (ok && !moved && packets < NET_CLIENT_LEVEL_USER_PACKETS) {
         WorldAttempt attempt;
@@ -4319,6 +4552,14 @@ static void scenario_world_level_users(void) {
             moved = true;
         }
     }
+    if (ok) {
+        ok = character_prediction_wait_converged(&context, &a, NET_CLIENT_LEVEL_USER_INPUTS,
+                                                 10000u);
+    }
+    check(ok && break_prediction_pending_count(context.predictor) == 0u &&
+              context.character.inputs == NET_CLIENT_LEVEL_USER_INPUTS &&
+              context.character.converged && context.character.protocol_errors == 0u,
+          "level_users_server_confirmed_all_inputs");
     check(ok, "level_users_acked_and_rebuilt_world_packets");
     check(live_seen, "level_user_state_is_published_live");
     check(moved, "level_user_character_moved_with_the_inputs");
@@ -4331,9 +4572,17 @@ static void scenario_world_level_users(void) {
             (unsigned long long)peer.delta_attempts, live_seen ? 1u : 0u,
             (last_flags & CORE_APP_LEVEL_USER_GROUNDED) != 0u ? 1u : 0u, moved ? 1u : 0u,
             (double)join_x, (double)last_x, NET_CLIENT_LEVEL_USER_INPUTS);
+    fprintf(g_report,
+            "level_user_prediction inputs=%llu corrections=%llu replayed=%llu"
+            " protocol_errors=%llu converged=%u\n",
+            (unsigned long long)context.character.inputs,
+            (unsigned long long)context.character.corrections,
+            (unsigned long long)context.character.replayed,
+            (unsigned long long)context.character.protocol_errors,
+            context.character.converged ? 1u : 0u);
     client_close(&a);
     world_peer_dispose(&peer);
-    break_prediction_destroy(p);
+    prediction_context_peer_dispose(&context);
 }
 
 static bool world_slot_find_own(const WorldPeer *peer, const u8 key_id[8], u32 *out_slot) {
@@ -4516,10 +4765,9 @@ static void scenario_prediction_context(void) {
     NetClient a;
     NetClient b;
     CoreAppSnapshot snapshot;
-    BreakPrediction *prediction = NULL;
-    BreakPredictionConfig config;
-    static const u8 zero[CORE_APP_PREDICTION_STATE_BYTES] = {0};
-    u8 prediction_history[NET_CLIENT_PREDICTION_TICKS + 1u][CORE_APP_PREDICTION_STATE_BYTES];
+    WorldPeer world;
+    WorldAttempt world_full;
+    u32 own_slot = 0u;
     PhysicsReplayContextView old_view;
     PhysicsReplayContextFrame old_frame;
     PhysicsReplayContextFrame changed_frame;
@@ -4541,24 +4789,25 @@ static void scenario_prediction_context(void) {
     memset(&old_frame, 0, sizeof(old_frame));
     memset(&changed_frame, 0, sizeof(changed_frame));
     memset(&reconnected_frame, 0, sizeof(reconnected_frame));
-    memset(&config, 0, sizeof(config));
-    config.state_size = CORE_APP_PREDICTION_STATE_BYTES;
-    config.input_size = CORE_APP_PREDICTION_INPUT_BYTES;
-    config.capacity = 64u;
-    config.step = core_app_prediction_step;
-    config.initial_tick = 0u;
-    config.initial_state = zero;
-    memset(prediction_history, 0, sizeof(prediction_history));
+    memset(&world, 0, sizeof(world));
+    memset(&world_full, 0, sizeof(world_full));
     bool ok = prediction_context_peer_init(&peer);
     check(ok, "prediction_context_bounded_history_and_world");
-    if (ok) ok = break_prediction_create(&config, &prediction) == BREAK_PREDICTION_OK;
-    check(ok, "prediction_context_input_predictor");
     if (ok) ok = client_open(&a);
     check(ok, "prediction_context_tls_challenge");
     if (ok) ok = client_auth(&a, g_psk);
     check(ok, "prediction_context_auth_sent");
     if (ok) ok = client_next_snapshot(&a, &snapshot, 15000u) == 1;
     check(ok, "prediction_context_received_snapshot");
+    if (ok) ok = world_peer_init_ex(&world, snapshot.level_generation, true, true, false);
+    check(ok, "prediction_context_world_slot_schema");
+    if (ok) {
+        ok = world_receive_attempt(&a, &world, &world_full) &&
+             world_full.kind == BREAK_WORLD_DELTA_WIRE_FULL;
+    }
+    check(ok, "prediction_context_received_world_full");
+    if (ok) ok = world_slot_find_own(&world, k_key_id, &own_slot);
+    check(ok, "prediction_context_character_slot_identity");
 
     if (ok) ok = prediction_context_wait_for(&peer, &a, 1u, 2u, 1u);
     check(ok, "prediction_context_received_initial_wall_and_vehicle");
@@ -4591,27 +4840,21 @@ static void scenario_prediction_context(void) {
               "prediction_context_real_wall_fields");
     }
 
+    if (ok) ok = character_prediction_begin(&peer, own_slot, false) &&
+                 character_prediction_wait_snapshot(&peer, &a, 10000u);
+    check(ok, "prediction_context_accept_real_birth_baseline");
     for (u32 tick = 1u; ok && tick <= NET_CLIENT_LEVEL_USER_INPUTS; ++tick) {
         u8 input[CORE_APP_PREDICTION_INPUT_BYTES];
         world_prediction_input(input, 8, 0);
-        ok = break_prediction_apply_input(prediction, tick, input) == BREAK_PREDICTION_OK;
-        if (ok) {
-            memcpy(prediction_history[tick], break_prediction_predicted_state(prediction),
-                   CORE_APP_PREDICTION_STATE_BYTES);
-        }
+        ok = character_prediction_apply(&peer, tick, input);
     }
     if (ok) {
-        u32 snapshots = 0u;
-        u32 matched = 0u;
-        u32 mispredicted = 0u;
-        u64 last_tick = 0u;
-        ok = prediction_send_batch(&a, prediction) &&
-             prediction_wait_tick(&a, prediction,
-                                  (const u8(*)[CORE_APP_PREDICTION_STATE_BYTES])prediction_history,
-                                  NET_CLIENT_LEVEL_USER_INPUTS, &snapshots, &matched,
-                                  &mispredicted, &last_tick, 10000u);
-        check(ok && break_prediction_pending_count(prediction) == 0u &&
-                  snapshots == matched && mispredicted == 0u,
+        ok = prediction_send_batch(&a, peer.predictor) &&
+             character_prediction_wait_converged(&peer, &a, NET_CLIENT_LEVEL_USER_INPUTS,
+                                                 10000u);
+        check(ok && break_prediction_pending_count(peer.predictor) == 0u &&
+                  peer.character.inputs == NET_CLIENT_LEVEL_USER_INPUTS &&
+                  peer.character.converged && peer.character.protocol_errors == 0u,
               "prediction_context_real_inputs_confirmed");
     }
     if (ok) {
@@ -4668,7 +4911,7 @@ static void scenario_prediction_context(void) {
     if (ok) ok = client_next_snapshot(&b, &snapshot, 15000u) == 1;
     check(ok, "prediction_context_reconnect_snapshot");
     if (ok) {
-        check(b.session_id != old_session && peer.session_changes == 1u,
+        check(b.session_id != old_session && peer.character.session_changes == 1u,
               "prediction_context_new_session_resets_history");
         check(physics_replay_context_world_revision(peer.world) == 0u &&
                   physics_replay_context_world_active(peer.world)->count == 0u,
@@ -4702,16 +4945,16 @@ static void scenario_prediction_context(void) {
               "prediction_context_old_session_cannot_overwrite");
     }
     if (ok) check_welcome(&b, "predictioncontextrestart");
-    check(peer.protocol_errors == 0u, "prediction_context_no_protocol_errors");
-    check(peer.stale_rejected >= 2u, "prediction_context_stale_revision_and_session_rejected");
+    check(peer.character.protocol_errors == 0u, "prediction_context_no_protocol_errors");
+    check(peer.character.stale_rejected >= 2u, "prediction_context_stale_revision_and_session_rejected");
     fprintf(g_report,
             "prediction_context messages=%llu applied=%llu latest_revision=%llu"
             " session_changes=%llu protocol_errors=%llu stale_rejected=%llu\n",
             (unsigned long long)peer.messages, (unsigned long long)peer.applied,
             (unsigned long long)peer.latest_revision,
-            (unsigned long long)peer.session_changes,
-            (unsigned long long)peer.protocol_errors,
-            (unsigned long long)peer.stale_rejected);
+            (unsigned long long)peer.character.session_changes,
+            (unsigned long long)peer.character.protocol_errors,
+            (unsigned long long)peer.character.stale_rejected);
     fprintf(g_report,
             "prediction_context_ticks old=%llu changed=%llu old_revision=%llu"
             " changed_revision=%llu vehicle_changed=%u\n",
@@ -4719,8 +4962,108 @@ static void scenario_prediction_context(void) {
             (unsigned long long)old_revision, (unsigned long long)changed_revision,
             vehicle_changed ? 1u : 0u);
     client_close(&b);
+    world_peer_dispose(&world);
     prediction_context_peer_dispose(&peer);
-    break_prediction_destroy(prediction);
+}
+
+static void require_real_character_replay(const CharacterPredictionReport *report) {
+    check(report->mispredicted && report->corrections >= 1u && report->replayed >= 1u,
+          "character_prediction_real_rollback_replayed_pending_inputs");
+    check(report->protocol_errors == 0u && report->converged,
+          "character_prediction_converged_without_server_fixtures");
+}
+
+static void scenario_character_prediction(void) {
+    PredictionContextPeer peer;
+    NetClient client;
+    CoreAppSnapshot snapshot;
+    WorldPeer world;
+    WorldAttempt full;
+    u32 own_slot = 0u;
+    memset(&client, 0, sizeof(client));
+    memset(&world, 0, sizeof(world));
+    memset(&full, 0, sizeof(full));
+    client.fd = -1;
+    bool ok = prediction_context_peer_init(&peer);
+    check(ok, "character_prediction_context_created");
+    if (ok) ok = client_open(&client);
+    check(ok, "character_prediction_tls_challenge");
+    if (ok) ok = client_auth(&client, g_psk);
+    check(ok, "character_prediction_auth_sent");
+    if (ok) ok = client_next_snapshot(&client, &snapshot, 15000u) == 1;
+    check(ok, "character_prediction_received_snapshot");
+    if (ok) ok = world_peer_init_ex(&world, snapshot.level_generation, true, true, false);
+    check(ok, "character_prediction_world_schema");
+    if (ok) {
+        ok = world_receive_attempt(&client, &world, &full) &&
+             full.kind == BREAK_WORLD_DELTA_WIRE_FULL;
+    }
+    check(ok, "character_prediction_received_world_full");
+    if (ok) ok = world_slot_find_own(&world, k_key_id, &own_slot);
+    check(ok, "character_prediction_own_slot");
+    if (ok) ok = prediction_context_wait_for(&peer, &client, 1u, 1u, 1u);
+    check(ok, "character_prediction_initial_context");
+    if (ok) ok = character_prediction_begin(&peer, own_slot, true);
+    check(ok, "character_prediction_local_initial_assumption");
+    for (u64 tick = 1u; ok && tick <= 2u; ++tick) {
+        u8 input[CORE_APP_PREDICTION_INPUT_BYTES];
+        world_prediction_input(input, 8, 0);
+        ok = character_prediction_apply(&peer, tick, input);
+    }
+    check(ok && break_prediction_pending_count(peer.predictor) == 2u,
+          "character_prediction_two_inputs_pending_before_baseline");
+    if (ok) ok = prediction_send_batch(&client, peer.predictor);
+    if (ok) ok = character_prediction_wait_converged(&peer, &client, 2u, 15000u);
+    check(ok, "character_prediction_latest_server_state_converged");
+    require_real_character_replay(&peer.character);
+    if (ok) {
+        PredictionContextPeer malformed;
+        PhysicsReplayContextView view;
+        CoreAppCharacterPredictionState invalid = peer.presented;
+        bool rejected = false;
+        if (physics_replay_context_history_select(peer.history, peer.level_generation, 1u,
+                                                  &view) == PHYSICS_REPLAY_CONTEXT_OK &&
+            prediction_context_peer_init(&malformed)) {
+            malformed.session_id = client.session_id;
+            malformed.level_generation = peer.level_generation;
+            malformed.step_context.level_generation = peer.level_generation;
+            malformed.latest = view.header;
+            malformed.slot_valid = true;
+            malformed.pending_session = client.session_id;
+            malformed.pending_level = peer.level_generation;
+            malformed.pending_valid = true;
+            invalid.collision_context_fingerprint ^= 1u;
+            if (physics_replay_context_history_append(malformed.history, view.encoded,
+                                                      view.encoded_size) ==
+                    PHYSICS_REPLAY_CONTEXT_OK &&
+                core_app_character_prediction_encode(&invalid, malformed.pending_state,
+                                                     sizeof(malformed.pending_state))) {
+                rejected = !character_prediction_flush(&malformed) &&
+                           malformed.predictor == NULL &&
+                           malformed.character.protocol_errors == 1u;
+            }
+            prediction_context_peer_dispose(&malformed);
+        }
+        check(rejected, "character_prediction_wrong_fingerprint_rejected_before_reconcile");
+        ok = ok && rejected;
+    }
+    check(peer.character.inputs == 2u && break_prediction_pending_count(peer.predictor) == 0u,
+          "character_prediction_all_inputs_confirmed");
+    if (ok) check_welcome(&client, "characterprediction");
+    fprintf(g_report,
+            "character_prediction inputs=%llu corrections=%llu replayed=%llu"
+            " protocol_errors=%llu stale_rejected=%llu session_changes=%llu"
+            " mispredicted=%u converged=%u\n",
+            (unsigned long long)peer.character.inputs,
+            (unsigned long long)peer.character.corrections,
+            (unsigned long long)peer.character.replayed,
+            (unsigned long long)peer.character.protocol_errors,
+            (unsigned long long)peer.character.stale_rejected,
+            (unsigned long long)peer.character.session_changes,
+            peer.character.mispredicted ? 1u : 0u, peer.character.converged ? 1u : 0u);
+    client_close(&client);
+    world_peer_dispose(&world);
+    prediction_context_peer_dispose(&peer);
 }
 
 static int directory_resolve_main(const char *port_path, const char *report_path,
@@ -4835,6 +5178,7 @@ int main(int argc, char **argv) {
         argc == 4 && strcmp(argv[3], "world-reliable-prediction-interest") == 0;
     bool world_level_users = argc == 4 && strcmp(argv[3], "world-level-users") == 0;
     bool prediction_context = argc == 4 && strcmp(argv[3], "prediction-context") == 0;
+    bool character_prediction = argc == 4 && strcmp(argv[3], "character-prediction") == 0;
     bool world_prediction_anonymous =
         argc == 4 && strcmp(argv[3], "world-prediction-anonymous") == 0;
     bool world_slot = argc == 6 && strcmp(argv[3], "world-slot") == 0;
@@ -4882,15 +5226,17 @@ int main(int argc, char **argv) {
             argc > 4 && strcmp(argv[3], "world-reliable-prediction-interest") == 0;
         world_level_users = argc > 4 && strcmp(argv[3], "world-level-users") == 0;
         prediction_context = argc > 4 && strcmp(argv[3], "prediction-context") == 0;
+        character_prediction = argc > 4 && strcmp(argv[3], "character-prediction") == 0;
         world_prediction_anonymous =
             argc > 4 && strcmp(argv[3], "world-prediction-anonymous") == 0;
     } else if (argc != 3 && !enroll && !issued_auth && !late_auth && !voice && !voice_relay &&
                !voice_mute && !voice_flood && !single && !aspect && !combat && !world && !prediction &&
                !world_reliable && !world_prediction && !world_reliable_prediction &&
                !world_prediction_interest && !world_reliable_prediction_interest &&
-               !world_level_users && !prediction_context && !world_prediction_anonymous && !world_slot) {
+               !world_level_users && !prediction_context && !character_prediction &&
+               !world_prediction_anonymous && !world_slot) {
         fprintf(stderr, "usage: test_core_app_net_client PORT_FILE REPORT_FILE"
-                        " [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|world|prediction|world-reliable|world-prediction|world-reliable-prediction|world-prediction-interest|world-reliable-prediction-interest|world-level-users|world-prediction-anonymous|prediction-context]"
+                        " [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|world|prediction|world-reliable|world-prediction|world-reliable-prediction|world-prediction-interest|world-reliable-prediction-interest|world-level-users|world-prediction-anonymous|prediction-context|character-prediction]"
                         " [--trace PATH]\n"
                         "       test_core_app_net_client PORT_FILE REPORT_FILE world-slot"
                         " EXPECTED_SLOT HOLD_FILE\n");
@@ -4947,6 +5293,8 @@ int main(int argc, char **argv) {
         scenario_world_level_users();
     } else if (g_failures == 0 && prediction_context) {
         scenario_prediction_context();
+    } else if (g_failures == 0 && character_prediction) {
+        scenario_character_prediction();
     } else if (g_failures == 0 && world_prediction_anonymous) {
         scenario_world_prediction_anonymous();
     } else if (g_failures == 0) {

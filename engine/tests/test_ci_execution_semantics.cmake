@@ -370,6 +370,10 @@ string(FIND "${snowflake_step}" "test_core_app_network_prediction_context" snowf
 if(snowflake_prediction_context EQUAL -1)
     fail("snowflake-replication-macos must execute the real replay collision context scenario")
 endif()
+string(FIND "${snowflake_step}" "test_core_app_network_character_prediction" snowflake_character_prediction)
+if(snowflake_character_prediction EQUAL -1)
+    fail("snowflake-replication-macos must execute real character correction and replay")
+endif()
 
 get_property(failure_lines GLOBAL PROPERTY CI_EXECUTION_CONTRACT_FAILURES)
 if(failure_lines)

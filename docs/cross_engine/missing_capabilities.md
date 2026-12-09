@@ -127,7 +127,7 @@
 - **仍缺：**
   - Session/bridge 的完整接线：BRWD message ID、registry、fragment 映射、认证 phase、completion drain（`session_protocol.md:332`）。
   - 完整 sanitizer suite、aspect bridge、真实网络与远端验收（`online_session_network.md:139`）；`core_app` 默认启用、生产关卡重建基线、跨连接共享 World（`online_session_network.md:183`）。
-  - 真实角色预测回滚，以及预测器接入 `break_ecs_replication` 快照流与 `core_app`（`client_prediction.md` §4）。BRCC 只补齐回放所需的真实碰撞上下文，不等于上述预测器、共享 World 或生产客户端已经完成。
+  - 2026-12-10 已有独立客户端真实角色预测、权威校正和 pending 回放证据（`test_core_app_network_character_prediction`），使用 76 字节 BRLC、真实 BRCC 和 `BreakPrediction`。仍缺完整生产客户端、预测器与生产 `break_ecs_replication` 快照流的完整接线、跨连接共享 World，以及跨机/远端验收；本项不再描述为真实角色回滚完全未实现。
   - 认证后端、分布式 Cell、Lua logic callback、editor RPC（`runtime_network.md:19`）。
   - QUIC：Windows、IPv6、连接迁移上报、datagram 与 `break_replay_window` 接线（`quic_transport.md:248`）。
   - 让网络 lane 在 CI 中真正运行：需要 Snowflake 凭证，或不依赖私有仓库的构建方式。
@@ -182,7 +182,7 @@
   - 碰撞过滤：已交付 layer/mask（`physics_body_set_collision_filter`，双向判定 `(a->layer & b->mask) && (b->layer & a->mask)`，默认 layer 1 / mask ~0 与旧行为一致；判定在窄相之前，被过滤的碰撞对不花窄相开销；`physics_raycast_filtered` 按同一位掩码过滤射线命中；CCD 的静态与动态两遍扫掠也按同一规则跳过被过滤的物体；修改某物体的 layer/mask 会唤醒该物体和所有动态物体；layer 为 0 的物体不被任何带过滤的射线或扫掠命中；角色控制器的胶囊按 `CharacterController.collision_layer/mask` 走同一规则；`physics_sweep_test_filtered` 提供带掩码的扫掠；layer/mask 随快照与 revive 保留）。`physics_state_hash` 不包含 layer/mask，车辆的扫掠仍是不过滤的版本。*group* 由“一位 + 排除该位的掩码”表达，没有单独的 group API。
   - 射线轮不模拟轮胎几何或 Pacejka；布娃娃最多 32 骨、没有自碰撞过滤组（`physics_extended.md:133`）。
   - 约束求解不并行；演示世界容量 256，达不到并行积分阈值（`physics_extended.md:215`）。
-  - 客户端物理预测与校正：`core_app` 只在服务端编码修正（`physics_sync_encode_correction`），没有生产代码调用 `physics_sync_apply_received`。2026-12-09 的 BRCC canonical 上下文已在生产服务端与独立测试客户端间闭环，包含历史、真实 body 应用和 session 隔离；它不提供生产角色预测，也不替代修正接收端。
+  - 客户端物理预测与校正：2026-12-10 独立测试客户端已完成真实角色 BRLC 校正与 pending 回放；`core_app` 仍只在服务端编码修正（`physics_sync_encode_correction`），没有生产代码调用 `physics_sync_apply_received`。独立客户端证据不等于完整生产角色客户端或通用修正接收端已经接入。
   - 跨平台确定性：金标准之外的场景，以及布料、绳索、软体、破坏、滑轨不在 arm64 选择中（`physics_extended.md:162`）；MSVC 若开 `/arch:AVX2` 需补 `/fp:contract-`。
 
 ### 10. 音频

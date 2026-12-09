@@ -1,6 +1,6 @@
 # 客户端预测与服务端校正（`break_prediction`）
 
-状态：2026-11-27 交付第一块；2026-12-10 增加可选的 tick-aware 回调与真实角色碰撞上下文步进适配。`missing_capabilities.md` 对账列表把「预测与回滚」列为未实现。本文件交付其中与传输无关的核心：一个纯 C、确定性的预测器，负责在客户端立即应用本地输入，并在服务端快照到达时回滚和重放。服务端角色提交 tick 与真实客户端接线仍未完成。
+状态：2026-11-27 交付第一块；2026-12-10 增加 tick-aware 回调、真实角色碰撞上下文步进与独立 Snowflake 客户端校正回放。`missing_capabilities.md` 对账列表把「预测与回滚」列为未实现。本文件交付其中与传输无关的核心：一个纯 C、确定性的预测器，负责在客户端立即应用本地输入，并在服务端快照到达时回滚和重放。服务端角色提交 tick 与独立客户端真实校正已交付；完整生产客户端接线仍未完成。
 
 源码：`engine/src/network/break_prediction.{h,c}`。测试：`engine/tests/test_break_prediction.c`（16 例）。
 
@@ -230,3 +230,15 @@
 - **范围**：这是独立测试客户端的碰撞上下文闭环，不是完整生产客户端，也未启用真实角色预测。后续规格是 `docs/superpowers/specs/2026-12-09-prediction-replay-context-design.md`；tick-aware 回调属于后续角色切片，不在本项添加未使用接口。
 
 实测 `test_physics_replay_context` **9/9**、`test_core_app_prediction_context` **5/5**；Task 3 五项 focused CTest **5/5 PASS**，transport 为 **159/159**。Task 4 新旧场景与 CI 语义 **5/5 PASS**，macOS Snowflake 选择式本地注册为 **26** 项。忽略内容变化、收包即应用、绕过旧 session 门禁及前述 codec/历史/发布变异均实际判红后恢复。本项不宣称完整普通回归、远端 CI、跨机或全模块 CryENGINE parity。
+
+## 11. 真实角色预测、校正与回放（2026-12-10）
+
+`core_app_character_prediction` 将完整 `CharacterController` 编为 76 字节 BRLC/v1，并经 `BreakPrediction.step_tick` 在实际输入 tick 的 BRCC 回放 World 上执行真实 `break_kernel_move_wish()` 与 `character_update()`。服务端只确认 CoreAppThread 实际消费的输入，支持真实出生 tick 0 和同 tick 内容变化。
+
+独立 `test_core_app_net_client character-prediction` 使用固定 Snowflake、TLS/AUTH-v2、真实 World full、BRCC 与 BRPS。slot 来自当前认证 key 的 World identity；快照严格解码，并在 session/level、历史和指纹匹配后才 reconcile。初始 tick 0 只允许当前 session/level 的首个 effective-tick-1 出生上下文；其他 tick 的执行环境仍按实际输入 tick 选择。快照指纹由 `snapshot_tick+1` 的已收状态后上下文验证，上下文未到时保留 pending，不把未来 World 提前用于角色步进。
+
+真实场景先以不同本地出生位置应用两个输入，再接受权威基线。实测 `inputs=2 corrections=18 replayed=36 protocol_errors=0 stale_rejected=0 session_changes=0 mispredicted=1 converged=1`；最终表现与最新服务器 BRLC 逐字节相同。错误指纹在 reconcile 前拒绝；忽略指纹或直接替换预测器而不回放均实际判红。
+
+`world-level-users` 与 `prediction-context` 已迁移到同一真实角色辅助层，不再把 76 字节状态交给旧 24 字节解码。World 移动/落地、真实墙/载具、旧 revision、重连与旧 session 拒绝仍验证。真实 idle 的同 tick 更新在 pending 输入存在时可产生合法 correction，因此旧整数路径的“零误预测”不再作为角色正确性的判据；改为要求全部确认、protocol_errors=0 和最终逐字节收敛，不隐藏实际 correction 数。
+
+新回路、两个迁移场景、普通 prediction、combat 和 CI 执行语义 **6/6 PASS**；macOS Snowflake 同一选择式本地注册 **27** 项。这里仍不是完整生产客户端、共享 live World 或全模块 CryENGINE parity；远端 CI、实体平台和跨机仍 NOT RUN。

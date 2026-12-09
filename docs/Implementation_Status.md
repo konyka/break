@@ -16109,3 +16109,12 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **生命周期**：真实出生 tick 0、同 tick 内容变化均可发送；未提交输入不确认。close/reopen 清队列和发送状态，unbind 使旧 generation 回调失效。正式 `core_app_character_prediction` 库只接入实际网络消费者，runtime 八源列表未改；no-tests `core_app` 构建通过。
 - **TDD 与修正**：runtime 先缺 hook RED，随后实际观察到 5 次回调、3 次 live slot 且首 tick 已移动。transport 先因 hook NULL RED；隔离执行旧 overflow 用例还实际观察到第 9 项被错误接受。调试确认过测试自身两类错误：原生 tick 2 造成 inbox GAP、排空后测试满队列不成立；均以真实 Session 证据修正，没有放宽生产门禁。
 - **验证与变异**：Session/transport/runtime/普通 prediction/target 合同 **5/5 CTest PASS**，transport **160/160**。使用 inbox-last-tick 代替 committed tick 的变异在入队未执行断言处 RED，恢复后通过。测试级联失败来自未清理 reactor，修复后无遗留失败。真实客户端 correction/replay、fuzz、sanitizer、完整回归、archive 和远端验收仍待后续任务，本步不关闭完整 CryENGINE parity。
+
+## 真实角色预测 Task 5：独立客户端真实校正与回放（2026-12-10）
+
+- **真实闭环**：新增 `test_core_app_net_client character-prediction` 与 CTest `test_core_app_network_character_prediction`。生产服务器使用既有 `--network --world-replication --prediction --level-users`、固定 Snowflake、TLS/AUTH-v2、BRCC/BRPS，不新增服务器状态篡改选项。客户端从真实 World full 和 key identity 确认自己的 slot，使用有界 BRCC 历史与真正的 `BreakPrediction.step_tick`。
+- **实测回放**：本地以不同出生位置预测两个输入，再处理真实 tick 0 基线。最终报告 `inputs=2 corrections=18 replayed=36 protocol_errors=0 stale_rejected=0 session_changes=0 mispredicted=1 converged=1`；18 次校正与 36 次回放均来自真实 `BreakPredictionReconcile`，不是硬编码计数。两个 pending 输入最终确认，表现状态与最新服务器 BRLC 逐字节一致。
+- **时序修正**：动态载具被角色推动后，快照指纹属于输入步之后的状态；客户端用 `snapshot_tick+1` 的已收上下文验证该状态，而不是拿执行前的旧指纹误拒。上下文未到时保留 pending，不进入 reconcile；错误指纹的本地负向用例在创建/校正预测器之前拒绝，服务器不变。初始 tick 0 只映射当前 session/level 的首个 effective-tick-1 初始上下文。
+- **旧场景迁移**：`world-level-users` 与 `prediction-context` 均不再把 76 字节角色状态交给 24 字节整数预测器。先接受真实出生基线，再执行原八个输入；World 移动/落地、真实墙/载具、旧 revision 原子拒绝、重连与旧 session 拒绝均保留。等待 World 时同步处理 BRPS，避免初始位置被漏掉。`prediction-context` 本次为 `messages=3 applied=3 latest_revision=21 session_changes=1 protocol_errors=0 stale_rejected=2`，旧/新 tick 仍为 1/9、revision 2/3。
+- **断言语义**：旧整数路径的“零误预测”不再适用于真实角色：等待输入提交期间，同 tick 的合法 idle 状态更新与 pending 回放会产生真实 correction。旧场景保留输入全部确认、protocol_errors=0，并新增最终表现与最新服务器状态的逐字节比较；不把合法校正隐藏成 0。`world-level-users` 本次报告 `corrections=56 replayed=160`，仍正常收敛且 World moved/grounded 为真。
+- **验证**：新回路、prediction-context、world-level-users、普通 prediction、combat 和 CI 执行语义 **6/6 CTest PASS**。忽略指纹、直接替换预测器而不 replay 两个变异均实际 RED 后恢复。macOS Snowflake 选择式本地 `ctest -N` 为 **27**；远端 CI、实体平台、跨机、完整生产客户端、共享 live World 和全模块 CryENGINE parity 仍未验证或未交付。

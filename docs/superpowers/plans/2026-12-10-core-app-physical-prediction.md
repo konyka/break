@@ -544,7 +544,7 @@ Expected: 5/5 PASS，no-tests 构建成功。仅入队就确认、所有回放�
 - Consumes: 前四任务和 BRCC 前置的全部真实接口。
 - Produces: `test_core_app_network_character_prediction`，以及迁移后的既有 level-users 客户端；不改变普通 prediction 场景。
 
-- [ ] **Step 1: 注册真实场景并写 RED**
+- [x] **Step 1: 注册真实场景并写 RED**
 
 新增客户端模式 `character-prediction`，服务端沿用真实 `--network --world-replication --prediction --level-users` 和既有证书/PSK，使用现有 `core_app_network_loopback.scenario`。客户端建立有界 BRCC history/world、Task 2 的 76 字节预测器和 Task 3 的 step 回调。
 
@@ -572,11 +572,11 @@ static void require_real_character_replay(const CharacterPredictionReport *repor
 
 报告至少含 `inputs`、`corrections`、`replayed`、`mispredicted`、`protocol_errors`、`stale_rejected`、`session_changes` 和 `converged`。重复校正遵守通用预测器语义；旧 session/level、错误 fingerprint、错误版本/尺寸和其他 slot 必须在调用 reconcile 前拒绝。重连后从该 level 的新出生状态重建预测器，不继承旧 pending。
 
-迁移 `world-level-users` 与既有 `prediction-context` 客户端到同一真实角色辅助层：保留原 World、真实墙/载具、输入确认、显式上下文应用和重连断言，不再把 24 字节整数状态当作这两个组合模式的角色状态。若既有场景要求 `mispredicted=0`，先接受真实 tick 0 出生基线再应用输入；新校正场景则用尚未处理出生状态前的本机初始假设产生真实差异。普通 `prediction` 客户端继续使用原 24 字节路径和 golden。
+迁移 `world-level-users` 与既有 `prediction-context` 客户端到同一真实角色辅助层：保留原 World、真实墙/载具、输入确认、显式上下文应用和重连断言，不再把 24 字节整数状态当作这两个组合模式的角色状态。先接受真实 tick 0 出生基线再应用输入；但同 tick 的合法 idle 更新在 pending 输入存在时仍可能产生真实校正，不能强求 corrections=0，必须检查最终与最新服务器状态逐字节一致且 protocol_errors=0。新校正场景用尚未处理出生状态前的本机初始假设产生真实差异。普通 `prediction` 客户端继续使用原 24 字节路径和 golden。
 
 CTest 注册 `test_core_app_network_character_prediction`，labels 为 `network;snowflake;core_app;prediction`。先在未接 BRLC 的客户端取得真实 RED，不得 SKIP。
 
-- [ ] **Step 2: 实现共享角色客户端和真实 GREEN**
+- [x] **Step 2: 实现共享角色客户端和真实 GREEN**
 
 统一收包分发同时保留 BRCC 与 BRPS，不让任何等待循环静默丢弃。BRPS 先严格 outer decode、BRLC decode、session/level/slot 与碰撞 fingerprint 校验，再调用真正的 `break_prediction_reconcile()`；回放失败保持上一次有效表现并计错误。
 
@@ -584,7 +584,7 @@ CTest 注册 `test_core_app_network_character_prediction`，labels 为 `network;
 
 只有 reconcile 成功后才更新本地表现。后续服务端状态必须与回放后的角色预测一致；另确认联网 trace 与同输入的离线 replay 一致，普通离线对照不被误当成有 level-users 的相同 trace。
 
-- [ ] **Step 3: 新旧真实回归与 CI 选择**
+- [x] **Step 3: 新旧真实回归与 CI 选择**
 
 ```bash
 cmake --build build-baseline --parallel 3 --target core_app test_core_app_net_client
@@ -596,7 +596,7 @@ Expected: 5/5 PASS，真实误预测和至少一次 pending 回放实际发生�
 
 macOS Snowflake CI 同一选择式加入新场景，注册/执行计数由 **26** 调为 **27**；`test_ci_execution_semantics` 先 RED 后 GREEN，凭证 UNAVAILABLE 规则不变。本地以相同选择式 `ctest -N` 核对实际数量。
 
-- [ ] **Step 4: 文档和提交**
+- [x] **Step 4: 文档和提交**
 
 ```bash
 git add engine/tests/test_core_app_net_client.c \
