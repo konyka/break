@@ -103,7 +103,7 @@ registry 项为版本 1、`AUTHENTICATED`、`IDEMPOTENT`，payload 上限精确�
 
 ## 6. 服务端发布时序
 
-`effective_input_tick` 使用该输入通道的**下一个可应用 tick**，不是把任意渲染帧号冒充输入 tick：
+`effective_input_tick` 使用该输入通道的**下一个可应用 tick**，不是把任意渲染帧号冒充输入 tick。每个连接独立计算该值：共享同一 body 内容和 revision 的不同连接可以处于不同输入 tick，但各自的首发/重试必须使用自己的 effective tick。待发送字节在 reactor 接受前不可改写；只有成功入队后才允许该连接推进到下一 revision。
 
 - 初始上下文为第一个输入 tick 1。
 - 已收到/登记输入 tick N 后发生的上下文变化，对 N+1 生效。
@@ -111,7 +111,7 @@ registry 项为版本 1、`AUTHENTICATED`、`IDEMPOTENT`，payload 上限精确�
 - revision 从每个 level 的 1 开始；canonical body 内容改变时递增，未改变时重复发布不增加 revision。revision 加法溢出时停止发布并计错，不回绕。
 - level 改变清空旧历史并从新 level 的初始上下文开始。旧 level 的包永远不能修改新 level 的上下文。
 
-`CoreAppNetworkHooks` 新增可选的真实物理上下文发布回调；CoreAppThread 在当前 `CoreLevel.physics` 上调用，禁止 network worker 取得 `World*` 或 `PhysicsWorld*`。换关卡/销毁顺序沿用现有 unbind，旧指针不得留在 transport。
+`CoreAppNetworkHooks` 新增可选的真实物理上下文发布回调；CoreAppThread 在当前 `CoreLevel.physics` 上调用，禁止 network worker 取得 `World*` 或 `PhysicsWorld*`。配对的 unbind 回调在旧 level 销毁前清掉 transport 的待发送与 revision 状态，旧指针不得留在 transport。
 
 只有显式 `--level-users` 组合启用该路径。默认 network、普通 prediction、world-only 和 combat 的 wire registry 数量之外，其运行时行为、trace 和快照均不变。
 
