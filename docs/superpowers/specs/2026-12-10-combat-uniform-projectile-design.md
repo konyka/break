@@ -112,7 +112,7 @@ BRCF/BRCE v1 的字段、长度和既有编码不变。旧配置没有 projectil
 
 复用 `CoreAppCombatScene` 的真实 `physics_raycast_filtered_ignore()`、Actor proxy、持久 id 和当前 tick 场景记录。弹丸每段都在当前场景扫掠，而不是把发射时的 view tick 回退用于整段未来运动。
 
-`core_app_combat_tick()` 的顺序保持：同步真实位置/历史 → 消费有界 BRCF 请求 → 以 `CORE_APP_FIXED_DT` 和当前 tick 恰好推进一次弹丸 → 既有 Aspect/事件发布。新增测试直接证明：目标不在出生点时不立即扣血；单步跨过目标仍命中；先撞墙不伤害后方 Actor；死亡/换关卡清理符合上述契约。
+`core_app_combat_tick()` 的顺序固定为：同步真实位置/历史与可信射手速度 → 以 `CORE_APP_FIXED_DT`、当前 tick 和帧开始时间恰好推进一次已有弹丸 → 消费有界 BRCF 请求并创建新弹丸 → 既有 Aspect/事件发布。新弹丸至少到下一 owner tick 才运动；advance 在 pump 之前避免同 tick 先出生再移动。新增测试直接证明：目标不在出生点时不立即扣血；单步跨过目标仍命中；先撞墙不伤害后方 Actor；死亡/换关卡清理符合上述契约。可信射手速度从同 owner 的相邻真实位置和 `CORE_APP_FIXED_DT` 得到，首次绑定为 0；不得从客户端报文获取。
 
 生产启用采用显式 opt-in，默认关闭的 combat 和已有即时命中回路不变。服务端 speed/lifetime 选择只用于本验收场景，不能写成 Cry 某把枪的通用参数。
 
