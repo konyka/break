@@ -33,7 +33,7 @@
 
 新增 `BREAK_NET_MESSAGE_ID_PREDICTION_CONTEXT = 0x4022u`。现有身份目录使用 0x4010..0x4013，战斗使用 0x4020/0x4021；0x4022 当前未注册。
 
-registry 项为版本 1、`AUTHENTICATED`、`IDEMPOTENT`，payload 上限精确为 **5456 字节**；默认 registry 在 crypto 开/关时由 38/35 调整为 **39/36**。`IDEMPOTENT` 只描述相同 revision 的重复上下文不重复提交；旧 revision、旧 level 和错误窗口仍必须拒绝，不得借此跳过状态校验。
+registry 项为版本 1、`AUTHENTICATED`、`IDEMPOTENT`，payload 上限精确为 **5840 字节**；默认 registry 在 crypto 开/关时由 38/35 调整为 **39/36**。`IDEMPOTENT` 只描述相同 revision 的重复上下文不重复提交；旧 revision、旧 level 和错误窗口仍必须拒绝，不得借此跳过状态校验。
 
 ### 4.1 固定头（48 字节）
 
@@ -46,13 +46,12 @@ registry 项为版本 1、`AUTHENTICATED`、`IDEMPOTENT`，payload 上限精确�
 | 16 | effective_input_tick，u64le，见 §6 |
 | 24 | revision，u64le，见 §6 |
 | 32 | body_count，u32le，0..32 |
-| 36 | record_bytes，u32le，必须等于 169 |
-| 40 | content_fingerprint，u64le |
-| 44 | 保留 u32le，全零 |
+| 36 | record_bytes，u32le，必须等于 181 |
+| 40..47 | content_fingerprint，u64le；该字段占满尾部，不再另有保留 u32 |
 
-`body_count` 是物理世界中需要保留槽身份的 body 数，包括 parked/retired 项；不得通过压缩删除旧槽后再复用身份。0 是合法空上下文。精确总长度为 `48 + body_count * 169`，上限 5456；任何截断、尾随、溢出、非法 count 或 record_bytes 均拒绝。
+`body_count` 是物理世界中需要保留槽身份的 body 数，包括 parked/retired 项；不得通过压缩删除旧槽后再复用身份。0 是合法空上下文。精确总长度为 `48 + body_count * 181`，上限 5840；任何截断、尾随、溢出、非法 count 或 record_bytes 均拒绝。
 
-### 4.2 刚体记录（每个 169 字节）
+### 4.2 刚体记录（每个 181 字节）
 
 以下偏移均相对记录起点。所有浮点以 IEEE-754 binary32 的位模式小端编码，整数显式逐字节读取；不对齐指针转换，不发送 padding。
 
@@ -82,6 +81,7 @@ registry 项为版本 1、`AUTHENTICATED`、`IDEMPOTENT`，payload 上限精确�
 | 149 | step_start_position，Vec3 |
 | 161 | collision_layer，u32le |
 | 165 | collision_mask，u32le |
+| 169..180 | spawn_pos，Vec3；首次实现曾漏掉该原生字段，实体的 parked/复位语义不得丢失 |
 
 所有浮点必须有限；radius、half_height 和 half_extent 各轴不得为负。布尔只接受 0/1，未知 shape 拒绝。其余数值保持权威内容，不在 decode 中擅自归一化四元数、限制质量或修正物理状态。有效 body 的语义由应用时的 `physics_body_resolve()` 和现有物理规则再次检查。
 
@@ -99,7 +99,7 @@ registry 项为版本 1、`AUTHENTICATED`、`IDEMPOTENT`，payload 上限精确�
 - 本地应用先在独立 spare `PhysicsWorld` 中构建全部 body，再原子切换活动上下文。失败不改变当前活动 world、历史或游标。活动/spare 各创建一次，不在每 tick 反复分配。
 - 不包含回调、worker pool、并行 solver 状态或进程指针。客户端 replay world 默认串行，不能复制服务进程地址。
 
-历史容量默认 64；body 上限为 32。64 个满上下文约为 341 KiB，另加固定封装状态，不允许随网络流量无限增长。
+历史容量默认 64；body 上限为 32。64 个满上下文约为 365 KiB，另加固定封装状态，不允许随网络流量无限增长。
 
 ## 6. 服务端发布时序
 
@@ -131,7 +131,7 @@ typedef bool (*BreakPredictionStepTickFn)(void *user, u64 tick,
 
 ## 8. TDD 验收
 
-1. **固定 golden**：48 字节头、169 字节记录和 5456 最大长度；偏移表中每个字段均有非零区分值。
+1. **固定 golden**：48 字节头、181 字节记录和 5840 最大长度；偏移表中每个字段均有非零区分值。
 2. **严格负例**：全部截断、尾随、非法 magic/version/count/record size、非法 bool/shape、非有限浮点、负几何尺寸、错误指纹、保留位和输出原子性。
 3. **真实物理 roundtrip**：地面、墙、载具 body、不同 shape、过滤、朝向、generation、retired/parked；编码后解码与直接状态一致。
 4. **历史选择**：同 tick 修订替换、不同 tick 的选择、重复幂等、旧 level/低 revision 拒绝、容量满、安全裁剪和未来上下文不提前应用。

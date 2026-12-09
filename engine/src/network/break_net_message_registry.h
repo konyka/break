@@ -81,6 +81,10 @@ extern "C" {
 #define BREAK_NET_MESSAGE_ID_COMBAT_EVENT 0x4021u
 #define BREAK_NET_COMBAT_FIRE_PAYLOAD 64u
 #define BREAK_NET_COMBAT_EVENT_PAYLOAD 80u
+/* Canonical physics context for later character replay (BRCC/v1), sent by the
+ * authenticated server; the effective input tick is scoped per connection. */
+#define BREAK_NET_MESSAGE_ID_PREDICTION_CONTEXT 0x4022u
+#define BREAK_NET_PREDICTION_CONTEXT_MAX_PAYLOAD 5840u
 #define BREAK_NET_MESSAGE_ID_MAX 65535u
 #define BREAK_NET_REGISTRY_MAX_MESSAGES 64u
 #define BREAK_NET_MAX_PAYLOAD_SIZE (64u * 1024u)

@@ -335,6 +335,25 @@ TEST(default_registry_accepts_exact_combat_payload_limits) {
     ASSERT_EQ(written, BREAK_NET_ENVELOPE_HEADER_SIZE + 64u);
 }
 
+TEST(default_registry_accepts_exact_prediction_context_payload_limit) {
+    const BreakNetMessageDefinition *definition = break_net_message_registry_lookup(
+        break_net_message_registry_default(), BREAK_NET_MESSAGE_ID_PREDICTION_CONTEXT);
+    ASSERT_NOT_NULL(definition);
+    ASSERT_EQ(definition->minimum_version, 1u);
+    ASSERT_EQ(definition->maximum_version, 1u);
+    ASSERT_EQ(definition->payload_limit, 5840u);
+    ASSERT_EQ(definition->phase, BREAK_NET_MESSAGE_PHASE_AUTHENTICATED);
+    ASSERT_EQ(definition->duplicate_policy, BREAK_NET_DUPLICATE_IDEMPOTENT);
+    uint8_t payload[5840] = {0};
+    BreakNetEnvelope input = {1u, BREAK_NET_MESSAGE_ID_PREDICTION_CONTEXT, 0u, 1u, 0u,
+                              payload, sizeof(payload)};
+    uint8_t wire[BREAK_NET_ENVELOPE_HEADER_SIZE + sizeof(payload)];
+    size_t written = 0u;
+    ASSERT_EQ(break_net_envelope_encode(&input, wire, sizeof(wire), &written),
+              BREAK_NET_ENVELOPE_OK);
+    ASSERT_EQ(written, sizeof(wire));
+}
+
 #ifdef BREAK_ENABLE_CRYPTO
 TEST(combat_and_identity_directory_registries_can_be_combined) {
     BreakNetMessageRegistry registry;
@@ -350,6 +369,7 @@ TEST(combat_and_identity_directory_registries_can_be_combined) {
 
 TEST_MAIN_BEGIN()
     RUN_TEST(default_registry_accepts_exact_combat_payload_limits);
+    RUN_TEST(default_registry_accepts_exact_prediction_context_payload_limit);
 #ifdef BREAK_ENABLE_CRYPTO
     RUN_TEST(combat_and_identity_directory_registries_can_be_combined);
 #endif

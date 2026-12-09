@@ -1255,9 +1255,9 @@ TEST(break_session_registry_has_physics_sync_messages)
     ASSERT_EQ(correction->phase, BREAK_NET_MESSAGE_PHASE_AUTHENTICATED);
     ASSERT_EQ(correction->duplicate_policy, BREAK_NET_DUPLICATE_IDEMPOTENT);
 #ifdef BREAK_ENABLE_CRYPTO
-    ASSERT_EQ(registry->count, 38u);
+    ASSERT_EQ(registry->count, 39u);
 #else
-    ASSERT_EQ(registry->count, 35u);
+    ASSERT_EQ(registry->count, 36u);
 #endif
     {
         const BreakNetMessageDefinition *replication = break_net_message_registry_lookup(

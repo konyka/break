@@ -43,6 +43,7 @@
 #include <network/break_online_aspect.h>
 #include <network/break_online_inbox.h>
 #include <network/break_online_lobby.h>
+#include <physics/physics_replay_context.h>
 #include <update/break_update.h>
 #include <update/break_update_client.h>
 
@@ -55,6 +56,7 @@ template <typename T>
 concept BreakSized = requires(T t) { sizeof(t) >= 1u; };
 
 static_assert(BreakSized<BreakNetEnvelope>);
+static_assert(BreakSized<PhysicsReplayContextHeader>);
 
 } // namespace
 

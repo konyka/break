@@ -12,12 +12,12 @@
 
 - 规格为 `docs/superpowers/specs/2026-12-09-prediction-replay-context-design.md`；本计划不实现角色预测或提前添加 tick-aware 回调。
 - Snowflake 使用 `/home/timeshift/opensource/snowflake`，pin `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`，不得修改其工作树。
-- 新消息为 `0x4022u`；BRCC/v1 固定头 48 字节、body 记录 169 字节、最多 32 个 body、payload 上限 5456 字节。registry 在 crypto 开/关时从 38/35 变为 39/36。
+- 新消息为 `0x4022u`；BRCC/v1 固定头 48 字节、body 记录 181 字节、最多 32 个 body、payload 上限 5840 字节。registry 在 crypto 开/关时从 38/35 变为 39/36。
 - 所有浮点、整数、bool、shape 和保留字段逐字节编码；不发送结构体 padding、指针或 `physics_snapshot_save()` 的 ABI 内容。
 - 只服务角色的直接碰撞查询/步进；不拿不完整上下文运行全场景 `physics_step()` 并宣称约束或布娃娃已同步。
 - 普通 prediction、World、level-users、combat 和默认关闭路径不得改变行为或删除既有断言。
 - 每项功能先写会失败的真实测试并保存 RED，再写最小实现。不得通过禁用墙/载具、只比较指纹或扩大排除表达式取得 GREEN。
-- 默认最多 64 个历史项，满载约为 341 KiB；不得无界增长或覆盖尚未确认的历史。
+- 默认最多 64 个历史项，满载约为 365 KiB；不得无界增长或覆盖尚未确认的历史。
 - 每连接独立计算 effective tick；reactor 接受前保留原 payload，不因另一连接的输入进度改写它。
 - 文档同步记录真实执行结果。真实 GPU、实体 Windows/macOS、跨机/公网及远端 CI 未运行时均为 NOT RUN；本切片不关闭完整 CryENGINE parity 目标。
 
@@ -43,6 +43,7 @@
 - Modify: `engine/src/network/break_net_message_registry.h`
 - Modify: `engine/src/network/break_net_message_registry.c`
 - Modify: `engine/tests/test_break_net_registry.c`
+- Modify: `engine/tests/test_break_session.c` 的既有 registry 数量断言
 - Modify: `engine/tests/test_public_api_cpp20.cpp`
 
 **Interfaces:**
@@ -52,9 +53,9 @@
 ```c
 #define PHYSICS_REPLAY_CONTEXT_VERSION 1u
 #define PHYSICS_REPLAY_CONTEXT_HEADER_BYTES 48u
-#define PHYSICS_REPLAY_CONTEXT_BODY_RECORD_BYTES 169u
+#define PHYSICS_REPLAY_CONTEXT_BODY_RECORD_BYTES 181u
 #define PHYSICS_REPLAY_CONTEXT_MAX_BODIES 32u
-#define PHYSICS_REPLAY_CONTEXT_MAX_BYTES 5456u
+#define PHYSICS_REPLAY_CONTEXT_MAX_BYTES 5840u
 
 typedef struct PhysicsReplayContextHeader {
     u64 level_generation;
@@ -77,9 +78,9 @@ bool physics_replay_context_decode(const u8 *data, usize size,
                                    PhysicsReplayContextFrame *out);
 ```
 
-- [ ] **Step 1: 写固定 golden、逐字段和严格失败测试**
+- [x] **Step 1: 写固定 golden、逐字段和严格失败测试**
 
-在 `test_physics_replay_context.c` 使用 `test_framework.h`。创建含 ground、box、sphere、capsule 的真实 `PhysicsWorld`，给每个 `RigidBody` 字段赋不同且可识别的值。用一份独立手写的 169 字节预期记录覆盖规格表每个偏移，不能用生产 encode 帮助函数生成预期。
+在 `test_physics_replay_context.c` 使用 `test_framework.h`。创建含 ground、box、sphere、capsule 的真实 `PhysicsWorld`，给每个 `RigidBody` 字段赋不同且可识别的值。用一份独立手写的 181 字节预期记录覆盖规格表每个偏移，不能用生产 encode 帮助函数生成预期。
 
 核心测试骨架必须实际调用生产入口：
 
@@ -112,13 +113,13 @@ TEST(canonical_frame_roundtrip_uses_every_body_field) {
 }
 ```
 
-另写 `canonical_distinctive_record_matches_handwritten_bytes`，用独立字节数组比对全部 169 字节，而非只抽查 magic。覆盖所有 shape、非零四元数、不同 generation/layer/mask、retired 和 parked。
+另写 `canonical_distinctive_record_matches_handwritten_bytes`，用独立字节数组比对全部 181 字节，而非只抽查 magic。覆盖所有 shape、非零四元数、不同 generation/layer/mask、retired 和 parked。
 
 负例覆盖：每个截断点各使用独立精确堆区域；尾随一字节；非法 magic/version/count/record_bytes；非零保留位；bool 非 0/1；未知 shape；非有限浮点；负几何尺寸；错误指纹；空 level；revision 0。decode 失败将 `out` 全清零，encode 失败保持调用方输入缓冲逐字节不变。
 
-在 `test_break_net_registry.c` 断言 `0x4022u` 的版本 1、AUTHENTICATED、IDEMPOTENT、上限 5456，以及 crypto 开/关数量 39/36。公共 C++20 测试包含新物理头并使用尺寸常量。
+在 `test_break_net_registry.c` 断言 `0x4022u` 的版本 1、AUTHENTICATED、IDEMPOTENT、上限 5840，以及 crypto 开/关数量 39/36。公共 C++20 测试包含新物理头并使用尺寸常量。首次实现经 GDB 发现规格曾在 40..47 的指纹内重复声明 44 的保留 u32；已删除该重叠字段，48 字节头与指纹校验不变。
 
-- [ ] **Step 2: 构建并取得真实 RED**
+- [x] **Step 2: 构建并取得真实 RED**
 
 Run:
 
@@ -128,9 +129,9 @@ cmake --build build-baseline --parallel 3 --target test_physics_replay_context
 
 Expected: 首次因缺少 `physics_replay_context.h` 或目标编译失败；加入声明和空实现后，golden/非法输入测试必须行为失败。保存两种输出，不把“未找到目标”当作完成。
 
-- [ ] **Step 3: 实现最小 codec、registry 和构建目标**
+- [x] **Step 3: 实现最小 codec、registry 和构建目标**
 
-实现显式 little-endian `get_u32/get_u64/put_u32/put_u64`、f32 位复制、bool/shape 校验。按规格偏移写全 48 字节头和 169 字节记录；先写固定 scratch，全部成功后才能复制到调用方输出。指纹为 body canonical 字节的 FNV-1a 64，初值 `14695981039346656037ull`，乘数 `1099511628211ull`。
+实现显式 little-endian `get_u32/get_u64/put_u32/put_u64`、f32 位复制、bool/shape 校验。按规格偏移写全 48 字节头和 181 字节记录；先写固定 scratch，全部成功后才能复制到调用方输出。指纹为 body canonical 字节的 FNV-1a 64，初值 `14695981039346656037ull`，乘数 `1099511628211ull`。
 
 在 `engine` 的物理源码清单加入实现，添加：
 
@@ -147,7 +148,7 @@ set_tests_properties(test_physics_replay_context PROPERTIES LABELS "headless;phy
 
 registry 只增加一个定义和常量，不给 `break_net` 增加 engine 链接依赖。
 
-- [ ] **Step 4: 验证 GREEN、负向变异与既有回归**
+- [x] **Step 4: 验证 GREEN、负向变异与既有回归**
 
 Run:
 
@@ -164,7 +165,8 @@ Expected: 3/3 PASS。分别恢复一次“接受尾随”和“不校验指纹�
 git add engine/src/physics/physics_replay_context.{h,c} \
   engine/tests/test_physics_replay_context.c engine/CMakeLists.txt \
   engine/src/network/break_net_message_registry.{h,c} \
-  engine/tests/test_break_net_registry.c engine/tests/test_public_api_cpp20.cpp
+  engine/tests/test_break_net_registry.c engine/tests/test_break_session.c \
+  engine/tests/test_public_api_cpp20.cpp
 git commit -m "physics: add canonical replay collision context codec"
 ```
 
@@ -577,7 +579,7 @@ gh run list --repo konyka/break --branch cryengine-behavior-parity --limit 20
 
 ## 计划自审记录
 
-- 规格 §4 的固定头、169 字节字段、5456 上限、指纹和 39/36 registry 由 Task 1 覆盖。
+- 规格 §4 的固定头、181 字节字段、5840 上限、指纹和 39/36 registry 由 Task 1 覆盖。
 - 规格 §5 的历史选择、同 tick 修订、重复、满容量、安全裁剪、活动/spare 原子性由 Task 2 覆盖。
 - 规格 §6 的每连接 effective tick、不可变重试、revision、level 与真实 CoreAppThread 由 Task 3/4 覆盖。
 - 后续 tick-aware 回调只在规格中保留要求，本计划不提前添加未使用 API。

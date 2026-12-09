@@ -1240,6 +1240,7 @@ src/renderer/lens_effects.c
     src/physics/physics.c
     src/physics/physics_task.c
     src/physics/physics_replay.c
+    src/physics/physics_replay_context.c
     src/physics/physics_sync.c
     src/physics/ragdoll.c
     src/physics/vehicle.c
@@ -9357,6 +9358,14 @@ endif()
     target_link_libraries(test_physics_replay PRIVATE m)
     add_test(NAME test_physics_replay COMMAND test_physics_replay)
     set_tests_properties(test_physics_replay PROPERTIES LABELS "headless;physics")
+
+    add_executable(test_physics_replay_context tests/test_physics_replay_context.c
+        src/physics/physics_replay_context.c src/physics/physics.c
+        src/physics/bvh.c src/math/math.c src/core/log.c)
+    target_include_directories(test_physics_replay_context PRIVATE ${TEST_INCLUDE_DIRS})
+    target_link_libraries(test_physics_replay_context PRIVATE m)
+    add_test(NAME test_physics_replay_context COMMAND test_physics_replay_context)
+    set_tests_properties(test_physics_replay_context PROPERTIES LABELS "headless;physics")
     add_executable(test_physics_parallel tests/test_physics_parallel.c src/physics/physics_task.c
         src/physics/physics.c src/physics/bvh.c src/math/math.c src/task/task.c src/platform/platform_cpu.c src/core/log.c)
     target_include_directories(test_physics_parallel PRIVATE ${TEST_INCLUDE_DIRS})

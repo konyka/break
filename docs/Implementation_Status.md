@@ -16029,3 +16029,10 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - 分支 `cryengine-behavior-parity` 已推送至 `konyka/break`。最终代码提交 `890e351291f3cfdf9ad87944ca34c46681218be8` 上的 `test_core_app_crash_build_contract`、`test_core_app_contract_compat`、`test_core_app_ctest_config_contract` 重新执行为 **3/3 PASS**，因此 archive 合同包含全部最终命中修正，不是旧 HEAD。
 - 实际远端查询：`gh run list --repo konyka/break --branch cryengine-behavior-parity` 返回空数组；同分支 PR 查询也为空数组。PAT 创建 PR 被 `Resource not accessible by personal access token (createPullRequest)` 拒绝，主 CI 的 `workflow_dispatch` 同样 HTTP 403。没有绕过权限、没有直接推 master、没有自动合并。
 - **远端 CI、Windows D3D12、Proton：NOT RUN**。该分支不满足它们的 master push/PR 触发条件，而手动触发权限不可用；Snowflake macOS lane 连凭证检查也未运行。不是远端测试失败，更不是远端通过。真实 GPU、实体 Windows/macOS、跨机和参考引擎动态差分仍 NOT RUN。完整全模块 CryENGINE parity 目标不因本切片交付而关闭。
+
+## Canonical 角色回放上下文 Task 1（2026-12-09）
+
+- **交付范围**：新增 `physics_replay_context.{h,c}`，提供 BRCC/v1 的 48 字节头、逐字段刚体记录和严格 encode/decode；新增认证且幂等的 `0x4022`，registry crypto 开/关为 **39/36**。该提交只含 codec，不包含历史、生产发布或角色预测启用。
+- **TDD 证据**：先取得缺公共头的编译 RED；加入失败桩后 golden、真实 roundtrip、截断和空上下文共四项行为 RED。实现后新测试 **5/5 PASS**，含独立手写全字段 golden、真实 box/sphere/capsule、generation/parked、全部截断、尾随、非法 bool/shape/浮点、指纹及输出原子性。
+- **实现评审修正**：GDB 定位到规格曾在指纹 40..47 内重叠声明保留 u32，已删除重叠字段，保留全部指纹校验。真实原生比较另发现漏掉 `spawn_pos`，已将记录由 169 调整为 **181** 字节、payload 上限由 5456 调整为 **5840**，而不是放宽原生状态比较。64 个最大历史上限约 **365 KiB**。
+- **回归与变异**：新物理、registry、公共 C++20 头、既有 Session 和 physics 为 **5/5 CTest PASS**。允许尾随与跳过指纹校验两个独立变异均实际判红，恢复后通过。完整普通回归、sanitizer、真实 Snowflake 上下文回路和远端 CI 留待本前置后续任务，不预写通过。
