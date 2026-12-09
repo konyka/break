@@ -21,6 +21,7 @@
 #include <crash/break_crash_symbolize.h>
 #include <crypto/break_crypto.h>
 #include <kernel/break_kernel.h>
+#include <kernel/break_kernel_projectile.h>
 #include <integrity/break_integrity.h>
 #include <network/break_aoi.h>
 #include <network/break_combat_session.h>

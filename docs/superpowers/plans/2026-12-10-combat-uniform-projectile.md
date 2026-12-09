@@ -127,7 +127,7 @@ u32 break_kernel_projectile_capacity(const BreakKernelProjectileSystem *system);
 BreakKernel *break_kernel_projectile_kernel(const BreakKernelProjectileSystem *system);
 ```
 
-- [ ] **Step 1: 添加公共 API、目标与发射失败测试**
+- [x] **Step 1: 添加公共 API、目标与发射失败测试**
 
 新测试沿用 `test_break_kernel_combat.c` 的 World/Actor/武器 fixture，复制所需小助手而不把测试专用入口加入生产库。注册 `kernel_test` 项 `projectile`，在 target contract 的源列表加入 `src/kernel/break_kernel_projectile.c`，C++20 公共头测试 include 新头。
 
@@ -168,6 +168,7 @@ TEST(capacity_and_invalid_launch_leave_weapon_and_output_unchanged) {
     BreakKernelCombatShot before = shot;
     ASSERT_EQ(break_kernel_projectile_fire(fixture.projectiles, &launch, &shot),
               BREAK_KERNEL_OK);
+    before = shot;
     ASSERT_EQ(break_kernel_projectile_fire(fixture.projectiles, &launch, &shot),
               BREAK_KERNEL_OVERLOAD);
     ASSERT_TRUE(memcmp(&shot, &before, sizeof(shot)) == 0);
@@ -207,7 +208,7 @@ static u32 shooter_ammo(const ProjectileFixture *fixture) {
 
 每个测试在初始化失败时先 `projectile_fixture_destroy` 再断言失败，不能因 ASSERT 提前返回泄漏已分配 fixture。
 
-- [ ] **Step 2: 构建并确认真实 RED**
+- [x] **Step 2: 构建并确认真实 RED**
 
 Run:
 
@@ -220,7 +221,7 @@ cmake --build build-baseline --parallel 3 --target test_break_kernel_projectile
 
 Expected: 缺头/缺符号 RED；随后加声明、target 和不提交状态的最小桩，测试必须在有效 fire 的 OK/位置/速度断言处 RED，而不是只因链接失败永远失败。
 
-- [ ] **Step 3: 实现创建、校验与最小原子发射**
+- [x] **Step 3: 实现创建、校验与最小原子发射**
 
 创建只在 `capacity=1..4096`、kernel/out 有效且 owner 正确时成功，先分配再写 out。fire 先找空槽并验证全部输入，归一化 direction，计算：
 
@@ -233,7 +234,9 @@ velocity = vec3(
 
 所有中间值必须有限且合成速度非零。以 `f64` 计算 lifetime 毫秒转换的边界，再显式执行与参考一致的向零截断；毫秒为 0、超过 `UINT64_MAX/1000000` 或 `frame_start_ns + lifetime_ns` 溢出均 INVALID。调用旧 `break_kernel_weapon_fire` 到局部 shot，成功后才把 position、velocity、weapon/damage、deadline 和 active 写入槽；`shot.fire.sequence` 就是 id。失败不写 out 或槽。清空用完整槽置零；查询与计数同样检查 NULL/owner。
 
-- [ ] **Step 4: GREEN、完整非法矩阵与变异**
+- [x] **Step 4: GREEN、完整非法矩阵与变异**
+
+  实际记录：最小桩下 7 项均 RED。实现初期容量用例的快照早于合法发射，产生 6/7 的测试夹具错误；已把快照移到合法发射之后，保留输出/弹药/序号不变断言。三个变异分别为 5/7、6/7、6/7；恢复后 7/7，focused CTest 5/5。
 
 Run:
 
@@ -254,7 +257,8 @@ git add engine/src/kernel/break_kernel_projectile.h \
   engine/src/kernel/break_kernel_projectile.c \
   engine/tests/test_break_kernel_projectile.c engine/CMakeLists.txt \
   engine/tests/test_break_kernel_target_contract.cmake \
-  engine/tests/test_public_api_cpp20.cpp
+  engine/tests/test_public_api_cpp20.cpp \
+  docs/superpowers/plans/2026-12-10-combat-uniform-projectile.md
 git commit -m "feat(kernel): add atomic uniform projectile launch"
 ```
 
