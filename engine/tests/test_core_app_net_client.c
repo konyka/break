@@ -13,6 +13,8 @@
  * BRFG/BRA1 packets with the optional aspect transport; "combat-projectile" and
  * "combat-projectile-drop" check delayed point-projectile events;
  * "combat-projectile-lifecycle" also checks generation and reconnect ownership;
+ * "combat-projectile-fire-only" fires once after the production receiver is ready,
+ * without creating a receiver of its own;
  * "combat" exchanges authenticated BRCF requests and BRCE/Aspect results with the combat server;
  * "world" exchanges
  * BRWD/BRWC packets with the optional World transport; "prediction" sends
@@ -40,6 +42,8 @@
  *         world-prediction-interest|world-reliable-prediction-interest|prediction-context]
  *        [--trace PATH]
  *        test_core_app_net_client PORT_FILE REPORT_FILE world-slot EXPECTED_SLOT HOLD_FILE
+ *        test_core_app_net_client PORT_FILE REPORT_FILE combat-projectile-fire-only
+ *        SERVER_TRACE RECEIVER_SESSION [--trace PATH]
  *        test_core_app_net_client PORT_FILE REPORT_FILE directory-resolve
  *        EXPECTED_SLOT CANDIDATE_SLOT CA CERT KEY
  * directory-resolve performs a direct mTLS first-commit-wins check for an existing key.
@@ -190,6 +194,20 @@ static bool decode_hex(const char *text, u8 *out, usize bytes) {
     return true;
 }
 
+static bool parse_nonzero_u64(const char *text, u64 *out) {
+    if (!text || !*text || !out) return false;
+    u64 value = 0u;
+    for (const unsigned char *p = (const unsigned char *)text; *p; ++p) {
+        if (*p < '0' || *p > '9') return false;
+        u32 digit = (u32)(*p - '0');
+        if (value > (UINT64_MAX - digit) / 10u) return false;
+        value = value * 10u + digit;
+    }
+    if (value == 0u) return false;
+    *out = value;
+    return true;
+}
+
 static bool read_psk(void) {
     return decode_hex(getenv("CORE_APP_TEST_PSK"), g_psk, sizeof(g_psk));
 }
@@ -206,6 +224,66 @@ static bool wait_port(const char *path) {
                 g_port = (u16)value;
                 return true;
             }
+        }
+        struct timespec pause = {0, 20000000L};
+        nanosleep(&pause, NULL);
+    }
+    return false;
+}
+
+static bool wait_receiver_clock_offset(const char *path, u64 session) {
+    char expected[96];
+    snprintf(expected, sizeof(expected), "event=network_clock_offset session=%llu ",
+             (unsigned long long)session);
+    u64 deadline = now_ms() + 30000u;
+    FILE *file = NULL;
+    char line[1024];
+    size_t used = 0u;
+    bool found = false;
+    while (!found && now_ms() < deadline) {
+        if (!file) file = fopen(path, "rb");
+        if (file) {
+            while (!found) {
+                char *got = fgets(line + used, (int)(sizeof(line) - used), file);
+                if (!got) {
+                    clearerr(file);
+                    break;
+                }
+                used += strlen(line + used);
+                bool complete = used > 0u && line[used - 1u] == '\n';
+                if (!complete && used < sizeof(line) - 1u) continue;
+                char *samples = strstr(line, " samples=4");
+                if (strstr(line, expected) && samples &&
+                    (samples[10] == '\n' || samples[10] == '\r' || samples[10] == '\0')) {
+                    found = true;
+                }
+                used = 0u;
+            }
+        }
+        if (!found) {
+            struct timespec pause = {0, 1000000L};
+            nanosleep(&pause, NULL);
+        }
+    }
+    if (file) fclose(file);
+    return found;
+}
+
+static bool wait_server_runtime_stopped(const char *path) {
+    u64 deadline = now_ms() + 30000u;
+    while (now_ms() < deadline) {
+        FILE *file = fopen(path, "rb");
+        if (file) {
+            char line[1024];
+            bool found = false;
+            while (fgets(line, sizeof(line), file)) {
+                if (strstr(line, "event=runtime_stopped")) {
+                    found = true;
+                    break;
+                }
+            }
+            fclose(file);
+            if (found) return true;
         }
         struct timespec pause = {0, 20000000L};
         nanosleep(&pause, NULL);
@@ -1913,6 +1991,97 @@ static bool combat_send(CombatClient *client, u64 sequence, bool duplicate) {
         client->duplicates_sent++;
     }
     return true;
+}
+
+static void combat_fire_only_process(CombatClient *client, const BreakNetEnvelope *env) {
+    if (env->message_id != CORE_APP_SNAPSHOT_MESSAGE_ID) return;
+    CoreAppSnapshot next;
+    if (env->protocol_version != CORE_APP_SNAPSHOT_PROTOCOL_VERSION ||
+        core_app_snapshot_decode((const u8 *)env->payload, env->payload_size, &next) !=
+            CORE_APP_SNAPSHOT_OK || !snapshot_shape_ok(&next)) {
+        client->protocol_errors++;
+        return;
+    }
+    client->snapshot = next;
+    client->has_snapshot = true;
+}
+
+static bool combat_fire_only_ready(CombatClient *client, bool *closed) {
+    u64 deadline = now_ms() + 30000u;
+    u64 first_frame = 0u;
+    u64 level = 0u;
+    while (client->protocol_errors == 0u && now_ms() < deadline) {
+        if (client->has_snapshot) {
+            if (first_frame == 0u) {
+                first_frame = client->snapshot.frame_id;
+                level = client->snapshot.level_generation;
+            } else if (client->snapshot.level_generation != level) {
+                client->protocol_errors++;
+                return false;
+            }
+            if (first_frame != 0u && client->snapshot.frame_id - first_frame >= 25u) {
+                return true;
+            }
+        }
+        BreakNetEnvelope env;
+        int got = client_recv(&client->connection, &env, 50u);
+        if (got < 0) {
+            *closed = true;
+            client->protocol_errors++;
+            return false;
+        }
+        if (got == 1) combat_fire_only_process(client, &env);
+    }
+    client->protocol_errors++;
+    return false;
+}
+
+static void scenario_combat_projectile_fire_only(const char *server_trace,
+                                                 u64 receiver_session) {
+    CombatClient client;
+    memset(&client, 0, sizeof(client));
+    client.connection.fd = -1;
+    u32 fire_sent = 0u;
+    bool closed = false;
+    bool ready = wait_receiver_clock_offset(server_trace, receiver_session);
+    check(ready, "fire_only_receiver_clock_offset");
+    if (!ready) goto report;
+    ready = client_open(&client.connection);
+    check(ready, "fire_only_tls_challenge");
+    if (!ready) goto report;
+    ready = client_auth(&client.connection, g_psk);
+    check(ready, "fire_only_auth_sent");
+    if (!ready) goto report;
+    ready = combat_fire_only_ready(&client, &closed);
+    check(ready, "fire_only_snapshot_and_fixture_frames");
+    if (!ready) goto report;
+    check_welcome(&client.connection, "fire-only");
+    fire_sent = combat_send(&client, 1u, false) ? 1u : 0u;
+    check(fire_sent == 1u, "fire_only_single_request");
+    if (fire_sent == 1u) {
+        u64 deadline = now_ms() + 60000u;
+        while (!closed && client.protocol_errors == 0u && now_ms() < deadline) {
+            BreakNetEnvelope env;
+            int got = client_recv(&client.connection, &env, 50u);
+            if (got < 0) {
+                closed = true;
+                break;
+            }
+            if (got == 1) combat_fire_only_process(&client, &env);
+        }
+        if (!closed) client.protocol_errors++;
+    }
+report:
+    if (closed) {
+        check(wait_server_runtime_stopped(server_trace), "fire_only_server_stopped");
+    }
+    if (closed && fire_sent != 1u && client.protocol_errors == 0u) client.protocol_errors++;
+    fprintf(g_report, "fire_only session=%llu fire_sent=%u closed=%u protocol_errors=%u\n",
+            (unsigned long long)client.connection.session_id, fire_sent, closed ? 1u : 0u,
+            client.protocol_errors);
+    check(closed && fire_sent == 1u, "fire_only_normal_close_after_fire");
+    check(client.protocol_errors == 0u, "fire_only_protocol_clean");
+    client_close(&client.connection);
 }
 
 static void scenario_combat(void) {
@@ -5663,6 +5832,9 @@ int main(int argc, char **argv) {
     bool combat_projectile_drop = argc == 4 && strcmp(argv[3], "combat-projectile-drop") == 0;
     bool combat_projectile_lifecycle =
         argc == 4 && strcmp(argv[3], "combat-projectile-lifecycle") == 0;
+    bool combat_projectile_fire_only =
+        argc == 6 && strcmp(argv[3], "combat-projectile-fire-only") == 0;
+    u64 fire_only_receiver_session = 0u;
     bool world = argc == 4 && strcmp(argv[3], "world") == 0;
     bool prediction = argc == 4 && strcmp(argv[3], "prediction") == 0;
     bool world_reliable = argc == 4 && strcmp(argv[3], "world-reliable") == 0;
@@ -5715,6 +5887,9 @@ int main(int argc, char **argv) {
         combat_projectile_drop = argc > 4 && strcmp(argv[3], "combat-projectile-drop") == 0;
         combat_projectile_lifecycle =
             argc > 4 && strcmp(argv[3], "combat-projectile-lifecycle") == 0;
+        combat_projectile_fire_only =
+            argc == 8 && strcmp(argv[3], "combat-projectile-fire-only") == 0 &&
+            strcmp(argv[6], "--trace") == 0 && argv[7][0] != '\0';
         world = argc > 4 && strcmp(argv[3], "world") == 0;
         prediction = argc > 4 && strcmp(argv[3], "prediction") == 0;
         world_reliable = argc > 4 && strcmp(argv[3], "world-reliable") == 0;
@@ -5731,7 +5906,7 @@ int main(int argc, char **argv) {
         world_prediction_anonymous =
             argc > 4 && strcmp(argv[3], "world-prediction-anonymous") == 0;
     } else if (argc != 3 && !enroll && !issued_auth && !late_auth && !voice && !voice_relay &&
-               !voice_mute && !voice_flood && !single && !aspect && !combat && !combat_projectile && !combat_projectile_drop && !combat_projectile_lifecycle && !world && !prediction &&
+               !voice_mute && !voice_flood && !single && !aspect && !combat && !combat_projectile && !combat_projectile_drop && !combat_projectile_lifecycle && !combat_projectile_fire_only && !world && !prediction &&
                !world_reliable && !world_prediction && !world_reliable_prediction &&
                !world_prediction_interest && !world_reliable_prediction_interest &&
                !world_level_users && !prediction_context && !character_prediction &&
@@ -5740,7 +5915,16 @@ int main(int argc, char **argv) {
                         " [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|combat-projectile|combat-projectile-drop|combat-projectile-lifecycle|world|prediction|world-reliable|world-prediction|world-reliable-prediction|world-prediction-interest|world-reliable-prediction-interest|world-level-users|world-prediction-anonymous|prediction-context|character-prediction]"
                         " [--trace PATH]\n"
                         "       test_core_app_net_client PORT_FILE REPORT_FILE world-slot"
-                        " EXPECTED_SLOT HOLD_FILE\n");
+                        " EXPECTED_SLOT HOLD_FILE\n"
+                        "       test_core_app_net_client PORT_FILE REPORT_FILE"
+                        " combat-projectile-fire-only SERVER_TRACE RECEIVER_SESSION"
+                        " [--trace PATH]\n");
+        return 2;
+    }
+    if (argc > 3 && strcmp(argv[3], "combat-projectile-fire-only") == 0 &&
+        (!combat_projectile_fire_only ||
+         !parse_nonzero_u64(argv[5], &fire_only_receiver_session))) {
+        fprintf(stderr, "fire-only requires SERVER_TRACE and a nonzero decimal RECEIVER_SESSION\n");
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);
@@ -5780,6 +5964,8 @@ int main(int argc, char **argv) {
         scenario_combat_projectile_drop();
     } else if (g_failures == 0 && combat_projectile_lifecycle) {
         scenario_combat_projectile_lifecycle();
+    } else if (g_failures == 0 && combat_projectile_fire_only) {
+        scenario_combat_projectile_fire_only(argv[4], fire_only_receiver_session);
     } else if (g_failures == 0 && world) {
         scenario_world();
     } else if (g_failures == 0 && prediction) {

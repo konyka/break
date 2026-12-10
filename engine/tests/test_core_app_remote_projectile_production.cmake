@@ -1,0 +1,123 @@
+set(REMOTE_TEST_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}")
+foreach(var CORE_APP NET_CLIENT ASSET_DIR SCENARIO WORK_DIR TLS_CERT TLS_KEY)
+    if(NOT DEFINED ${var} OR "${${var}}" STREQUAL "")
+        message(FATAL_ERROR "${var} is required")
+    endif()
+endforeach()
+file(REMOVE_RECURSE "${WORK_DIR}")
+file(MAKE_DIRECTORY "${WORK_DIR}")
+set(good_psk "0f1e2d3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeeff0")
+
+set(ENV{CORE_APP_TEST_PSK} "${good_psk}")
+execute_process(
+    COMMAND "${CORE_APP}" --render=record --audio=record --fixed-step
+        --assets "${ASSET_DIR}" --scenario "${SCENARIO}"
+        --trace "${WORK_DIR}/server.trace"
+        --network --bind 127.0.0.1:0 --tls-cert "${TLS_CERT}" --tls-key "${TLS_KEY}"
+        --psk-env CORE_APP_TEST_PSK --port-file "${WORK_DIR}/server.port"
+        --net-poll-ms 1 --world-replication --aspect-replication --combat --combat-projectile
+    COMMAND "${CMAKE_COMMAND}"
+        -DCORE_APP=${CORE_APP} -DPORT_FILE=${WORK_DIR}/server.port
+        -DCA_FILE=${TLS_CERT} -DTRACE_FILE=${WORK_DIR}/production.trace
+        -P ${REMOTE_TEST_SOURCE_DIR}/test_core_app_remote_launch.cmake
+    COMMAND "${CMAKE_COMMAND}" -E env "CORE_APP_TEST_PSK=${good_psk}"
+        "${NET_CLIENT}" "${WORK_DIR}/server.port" "${WORK_DIR}/fire.report"
+        combat-projectile-fire-only "${WORK_DIR}/server.trace" 1
+        --trace "${WORK_DIR}/fire.trace"
+    RESULTS_VARIABLE results OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 180)
+unset(ENV{CORE_APP_TEST_PSK})
+
+set(server_trace "")
+set(production_trace "")
+set(fire_trace "")
+set(fire_report "")
+foreach(item IN ITEMS server.trace production.trace fire.trace fire.report)
+    if(EXISTS "${WORK_DIR}/${item}")
+        file(READ "${WORK_DIR}/${item}" contents)
+        string(REPLACE "." "_" variable "${item}")
+        set(${variable} "${contents}")
+    endif()
+endforeach()
+list(LENGTH results result_count)
+if(result_count LESS 3)
+    message(FATAL_ERROR "production loopback did not return three results: ${results}\n${out}\n${err}")
+endif()
+list(GET results 0 server_rc)
+list(GET results 1 receiver_rc)
+list(GET results 2 fire_rc)
+if(NOT "${server_rc}" STREQUAL "0" OR NOT "${receiver_rc}" STREQUAL "0" OR
+   NOT "${fire_rc}" STREQUAL "0")
+    message(FATAL_ERROR
+        "production loopback: server=${server_rc} receiver=${receiver_rc} fire=${fire_rc}\n"
+        "${fire_report}\n${out}\n${err}")
+endif()
+if(EXISTS "${WORK_DIR}/server.port")
+    message(FATAL_ERROR "production loopback: server left its port file")
+endif()
+
+string(REGEX MATCH
+    "event=network_client_stats session=1 level=1 snapshot=[1-9][0-9]* tick=[0-9]+ applied=([1-9][0-9]*) rebased=0 acks=([1-9][0-9]*) need_full=0 errors=0 entities=[0-9]+ projectile_spawned=1 projectile_retired=1 projectile_stale=0 projectile_rejected=0 projectile_overloaded=0 projectile_active=0 projectile_level=1 projectile_initializations=1 projectile_rebaselines=0"
+    production_stats "${production_trace}")
+if("${production_stats}" STREQUAL "")
+    message(FATAL_ERROR "production receiver has incorrect final stats\n${production_trace}")
+endif()
+set(applied "${CMAKE_MATCH_1}")
+set(acks "${CMAKE_MATCH_2}")
+if(NOT applied EQUAL acks)
+    message(FATAL_ERROR "production receiver applied=${applied} but acks=${acks}\n${production_stats}")
+endif()
+set(expected_events
+    "event=network_client_projectile kind=spawn event_id=1 projectile=1 level=1 active=1"
+    "event=network_client_projectile kind=retire event_id=4 projectile=1 level=1 active=0")
+set(previous_event -1)
+foreach(expected_event IN LISTS expected_events)
+    string(FIND "${production_trace}" "${expected_event}" event_at)
+    if(event_at LESS 0 OR event_at LESS_EQUAL previous_event)
+        message(FATAL_ERROR
+            "production receiver missing or out-of-order event: ${expected_event}\n${production_trace}")
+    endif()
+    set(previous_event "${event_at}")
+endforeach()
+
+if(NOT fire_report MATCHES
+   "fire_only session=2 fire_sent=1 closed=1 protocol_errors=0(\n|$)")
+    message(FATAL_ERROR "fire-only endpoint has incorrect final report\n${fire_report}")
+endif()
+if(NOT fire_trace MATCHES "event=network_session_welcome session=2(\n|$)")
+    message(FATAL_ERROR "fire-only endpoint has no session=2 welcome\n${fire_trace}")
+endif()
+
+string(REGEX MATCHALL
+    "event=network_session result=authenticated session=[1-9][0-9]* tick=[0-9]+"
+    auth_lines "${server_trace}")
+list(LENGTH auth_lines auth_count)
+if(NOT auth_count EQUAL 2)
+    message(FATAL_ERROR "server did not authenticate exactly two sessions\n${server_trace}")
+endif()
+set(auth_sessions "")
+foreach(auth_line IN LISTS auth_lines)
+    string(REGEX REPLACE ".*session=([1-9][0-9]*) tick=[0-9]+" "\\1" session "${auth_line}")
+    if("${session}" IN_LIST auth_sessions)
+        message(FATAL_ERROR "server authenticated session ${session} twice\n${server_trace}")
+    endif()
+    list(APPEND auth_sessions "${session}")
+endforeach()
+if(NOT "1" IN_LIST auth_sessions OR NOT "2" IN_LIST auth_sessions)
+    message(FATAL_ERROR "authenticated sessions do not match receiver=1 and fire=2: ${auth_sessions}")
+endif()
+string(REGEX MATCH "event=network_stats[^\n]*" network_stats "${server_trace}")
+if("${network_stats}" STREQUAL "")
+    message(FATAL_ERROR "server did not report network_stats\n${server_trace}")
+endif()
+foreach(pair IN ITEMS opened=2 closed=2 authenticated=2 session_welcomes_sent=2)
+    if(NOT network_stats MATCHES " ${pair}( |$)")
+        message(FATAL_ERROR "network_stats lacks ${pair}\n${network_stats}")
+    endif()
+endforeach()
+set(expected_combat_stats
+    "event=network_combat_stats accepted=1 rejected=0 duplicates=0 events_sent=4 send_failed=0 aspect_errors=0 bind_errors=0 tick_errors=0 projectiles_launched=1 projectile_impacts=1 projectile_blocked=0 projectile_expired=0 projectile_errors=0 projectile_events_sent=4 projectile_send_failed=0")
+string(FIND "${server_trace}" "${expected_combat_stats}" combat_stats_at)
+if(combat_stats_at LESS 0)
+    message(FATAL_ERROR "server has incorrect combat/projectile stats\n${server_trace}")
+endif()
+message(STATUS "production core_app receiver and independent fire-only projectile loopback passed")

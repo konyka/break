@@ -1289,6 +1289,36 @@ TEST(close_and_key_reuse_keep_original_projectile_context) {
     fixture_destroy(&fixture);
 }
 
+TEST(two_connections_have_independent_replay_and_projectile_identity) {
+    Fixture fixture;
+    if (!fixture_init_projectile_replica(&fixture, 4u, 10.0f, 1.0f)) {
+        fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    ASSERT_TRUE(authenticate_connection(fixture.manager, 12u));
+    ASSERT_TRUE(break_combat_session_open(fixture.session, CONNECTION, fixture.shooter));
+    ASSERT_TRUE(break_combat_session_open(fixture.session, 12u, fixture.shooter));
+    ASSERT_TRUE(deliver(&fixture, CONNECTION, 1u, LEVEL, 1u));
+    ASSERT_TRUE(deliver(&fixture, 12u, 1u, LEVEL, 1u));
+    ASSERT_EQ(break_combat_session_pump_at(fixture.session, 8u, 1u, 16666667u), 2u);
+    ASSERT_EQ(target_health(&fixture), 100);
+    ASSERT_EQ(fixture.replicas.count, 2u);
+    ASSERT_EQ(fixture.replicas.values[0].projectile_id, 1u);
+    ASSERT_EQ(fixture.replicas.values[1].projectile_id, 2u);
+    ASSERT_EQ(fixture.replicas.values[0].owner_id, fixture.shooter_id);
+    ASSERT_EQ(fixture.replicas.values[1].owner_id, fixture.shooter_id);
+    BreakCombatSessionStats stats;
+    break_combat_session_stats(fixture.session, &stats);
+    ASSERT_EQ(stats.accepted, 2u);
+    ASSERT_EQ(stats.projectiles_launched, 2u);
+    ASSERT_TRUE(break_combat_session_close(fixture.session, CONNECTION));
+    ASSERT_TRUE(deliver(&fixture, 12u, 2u, LEVEL, 2u));
+    ASSERT_EQ(break_combat_session_pump_at(fixture.session, 8u, 2u, 33333334u), 1u);
+    ASSERT_EQ(fixture.replicas.count, 3u);
+    ASSERT_EQ(fixture.replicas.values[2].projectile_id, 3u);
+    fixture_destroy(&fixture);
+}
+
 TEST(projectile_events_cannot_reenter_owner_advance) {
     Fixture fixture;
     if (!fixture_init_projectile(&fixture, 1u, 10.0f, 1.0f)) {
@@ -1884,6 +1914,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(projectile_capacity_duplicates_and_legacy_pump_are_bounded);
     RUN_TEST(velocity_failure_and_pending_capacity_are_atomic);
     RUN_TEST(close_and_key_reuse_keep_original_projectile_context);
+    RUN_TEST(two_connections_have_independent_replay_and_projectile_identity);
     RUN_TEST(projectile_events_cannot_reenter_owner_advance);
     RUN_TEST(projectile_rebaseline_clears_old_domain_and_resizes_pending);
     RUN_TEST(projectile_block_releases_notification_capacity_without_damage);

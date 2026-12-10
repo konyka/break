@@ -478,9 +478,16 @@ TEST(runtime_binds_real_actors_proxies_and_aspect_health) {
     ASSERT_TRUE(break_session_manager_bind(fixture.manager, COMBAT_CONNECTION + 1u));
     ASSERT_TRUE(break_session_manager_begin_auth(fixture.manager, COMBAT_CONNECTION + 1u));
     ASSERT_TRUE(break_session_manager_auth_succeeded(fixture.manager, COMBAT_CONNECTION + 1u));
+    ASSERT_TRUE(core_app_combat_open(fixture.runtime, COMBAT_CONNECTION + 1u));
     ASSERT_FALSE(core_app_combat_open(fixture.runtime, COMBAT_CONNECTION + 1u));
+    ASSERT_TRUE(break_session_manager_bind(fixture.manager, COMBAT_CONNECTION + 2u));
+    ASSERT_TRUE(break_session_manager_begin_auth(fixture.manager, COMBAT_CONNECTION + 2u));
+    ASSERT_TRUE(break_session_manager_auth_succeeded(fixture.manager, COMBAT_CONNECTION + 2u));
+    ASSERT_FALSE(core_app_combat_open(fixture.runtime, COMBAT_CONNECTION + 2u));
     core_app_combat_close(fixture.runtime, COMBAT_CONNECTION);
+    ASSERT_FALSE(core_app_combat_open(fixture.runtime, COMBAT_CONNECTION + 1u));
     ASSERT_TRUE(core_app_combat_open(fixture.runtime, COMBAT_CONNECTION));
+    core_app_combat_close(fixture.runtime, COMBAT_CONNECTION + 1u);
     core_app_combat_close(fixture.runtime, COMBAT_CONNECTION);
     core_app_combat_unbind(fixture.runtime, COMBAT_LEVEL + 1u);
     ASSERT_TRUE(core_app_combat_open(fixture.runtime, COMBAT_CONNECTION));

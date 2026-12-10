@@ -280,7 +280,6 @@ struct CoreAppCombatRuntime {
     Vec3 user_position;
     Vec3 chaser_position;
     PhysicsBodyHandle proxies[2];
-    BreakConnectionKey connection;
     u64 level_generation;
     u64 aspect_errors;
     bool bound;
@@ -614,7 +613,7 @@ bool core_app_combat_bind(CoreAppCombatRuntime *runtime,
         config.world_key = CORE_APP_COMBAT_WORLD_KEY;
         config.emit = runtime_emit;
         config.emit_user = runtime;
-        config.max_connections = 1u;
+        config.max_connections = 2u;
         config.level_generation = binding->level_generation;
         config.projectile = runtime->transport.projectile ? &projectile_config : NULL;
         if (runtime->transport.projectile) {
@@ -649,16 +648,12 @@ bool core_app_combat_bind(CoreAppCombatRuntime *runtime,
 }
 
 bool core_app_combat_open(CoreAppCombatRuntime *runtime, BreakConnectionKey connection) {
-    if (!runtime || !runtime->bound || connection == 0u || runtime->connection != 0u) return false;
-    if (!break_combat_session_open(runtime->session, connection, runtime->user)) return false;
-    runtime->connection = connection;
-    return true;
+    return break_combat_session_open(runtime->session, connection, runtime->user);
 }
 
 void core_app_combat_close(CoreAppCombatRuntime *runtime, BreakConnectionKey connection) {
-    if (!runtime || connection == 0u || runtime->connection != connection) return;
+    if (!runtime || connection == 0u) return;
     (void)break_combat_session_close(runtime->session, connection);
-    runtime->connection = 0u;
 }
 
 bool core_app_combat_tick(CoreAppCombatRuntime *runtime, u64 tick) {
@@ -718,7 +713,6 @@ bool core_app_combat_tick(CoreAppCombatRuntime *runtime, u64 tick) {
 void core_app_combat_unbind(CoreAppCombatRuntime *runtime, u64 level_generation) {
     if (!runtime || !runtime->bound || runtime->level_generation != level_generation) return;
     (void)break_combat_session_rebaseline(runtime->session, runtime->kernel, level_generation);
-    runtime->connection = 0u;
     runtime->bound = false;
     runtime_proxy_clear(runtime);
     runtime->kernel = NULL;

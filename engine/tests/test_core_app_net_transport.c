@@ -740,7 +740,7 @@ TEST(combat_transport_authenticates_one_actor_and_emits_real_events) {
     CoreAppNetConnectionTestView second_view;
     ASSERT_TRUE(core_app_net_transport_connection_for_test(
         fixture.transport, (u32)second_slot, &second_view));
-    ASSERT_EQ(second_view.session_state, BREAK_SESSION_CLOSING);
+    ASSERT_EQ(second_view.session_state, BREAK_SESSION_AUTHENTICATED);
     ASSERT_EQ(break_aspect_get_i32(view.authoritative, view.objects[1], 7u, &health),
               BREAK_RUNTIME_OK);
     ASSERT_EQ(health, 93);
