@@ -473,7 +473,7 @@ u32 break_combat_session_publish_projectile_all(
 
 `BreakCombatSessionStats` 尾部追加 `u64 projectile_events_sent`、`u64 projectile_send_failed`。
 
-- [ ] **Step 1: 写真实 reactor canonical 单播/广播 RED**
+- [x] **Step 1: 写真实 reactor canonical 单播/广播 RED**
 
 在测试新增 `sample_projectile_event`，返回 SPAWN、event=41、projectile=2、level=LEVEL、owner=fixture.shooter_id、host=0、weapon=1、pos=(1,2,3)、dir=(0,0,1)、vel=(4,5,6)，其余为零。
 
@@ -519,7 +519,7 @@ u32 break_combat_session_publish_projectile_all(
 
 这些非法输入及 NULL 参数不得增加新旧发送统计或改变队列。
 
-- [ ] **Step 2: 缺 API 链接 RED 后，用返回 OK 的空 publisher 桩取得行为 RED**
+- [x] **Step 2: 缺 API 链接 RED 后，用返回 OK 的空 publisher 桩取得行为 RED**
 
 先只加测试并构建：
 
@@ -531,7 +531,7 @@ Expected: 缺 publisher 符号链接 RED。再加公共声明、统计字段和�
 
 Expected: outbound 为空、字段和统计断言行为 RED。
 
-- [ ] **Step 3: 实现 canonical 编码、真实发送与独立统计**
+- [x] **Step 3: 实现 canonical 编码、真实发送与独立统计**
 
 单播先检查 session/reactor/event/find_slot/recipient level，再编码局部 `u8 bytes[BREAK_PROJECTILE_WIRE_BYTES]`。编码失败返回 INVALID。成功编码后调用：
 
@@ -555,7 +555,7 @@ cmake --build build-baseline --parallel 3 --target test_break_combat_session
 
 Expected: canonical 字节、接收者、关闭和统计 GREEN。
 
-- [ ] **Step 4: 写 OVERLOAD 隔离 RED/GREEN 与变异**
+- [x] **Step 4: 写 OVERLOAD 隔离 RED/GREEN 与变异**
 
 新增 `projectile_publish_overload_does_not_block_other_recipients`：建立 11/12 两个真实 identity 和已打开 slot；对 11 连续发布同一合法 SPAWN，前 256 次 OK，第 257 次 OVERLOAD。此时 publish_all 返回 0；从 outbound 取出并释放一条后，对 12 单播必须 OK，再关闭 12 后单播必须 CLOSED。最终断言 `projectile_events_sent=257`、`projectile_send_failed=4`，分别对应 256+1 次成功，以及第 257 次单播、满队列广播的两个接收者、关闭后的单播共四次失败；旧 BRCE 统计仍为零。
 
@@ -570,7 +570,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 4/4 PASS。
 
-- [ ] **Step 5: 提交 publisher**
+- [x] **Step 5: 提交 publisher**
 
 ```bash
 git add engine/src/network/break_combat_session.h \
@@ -578,6 +578,8 @@ git add engine/src/network/break_combat_session.h \
   engine/tests/test_break_combat_session.c
 git commit -m "feat(network): publish projectile replica events"
 ```
+
+执行记录：实现提交为 `4692843623258dd62c5e35a0b672e4b418c3e2c1`。缺 API 链接 RED、空 publisher 行为 RED 和四种生产变异 RED 均已取得并恢复；主实现复验 Session **35/35**、focused CTest **4/4**（0.02 秒）。独立任务评审规格与质量通过。唯一 deferred Minor：广播 OVERLOAD 提前 break 尚无独立变异覆盖，因为该场景最后一个 slot 就是 OVERLOAD；生产循环当前正确，最终 whole-branch 评审必须分诊此项，不得静默丢弃。
 
 ---
 
