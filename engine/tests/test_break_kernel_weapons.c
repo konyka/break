@@ -556,7 +556,7 @@ TEST(all_public_calls_reject_non_owner_without_mutating_state) {
     u32 setup_reload_slot = break_kernel_actor_slot(kernel, reload_actor);
     ASSERT_NEQ(setup_reload_slot, UINT32_MAX);
     kernel->actors[setup_reload_slot].now_tick = 6u;
-    ThreadProbe probe;
+    ThreadProbe probe = {0};
     probe.kernel = kernel;
     probe.actor = actor;
     probe.equip_actor = equip_actor;
