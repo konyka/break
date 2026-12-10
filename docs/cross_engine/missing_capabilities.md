@@ -1670,4 +1670,4 @@ Tasks 1–10 已交付独立 mTLS 单写者目录、四消息协议、POSIX conf
 
 从生产接入分类看，接收库的生产源码已经存在，但没有 core_app/core_app_remote 宿主创建或管理它，因此不能写成 core_app 正式 runtime 已具备弹丸接收。仍开放：core_app 回调/接收/store 生命周期接线、BRPJ socket loopback、可靠跨机远端出生、远端实体与表现、位置/物理复制、共享可变权威 World、客户端预测和远端 Launch。动态 Cry、native/CI、跨机和实体平台证据均未取得，长期 CryENGINE parity 继续 active。
 
-本次只同步文档，没有执行该 receiver 的 sanitizer、全部 fuzz、完整 CTest、最终 HEAD 合同或远端交付；whole-branch 最终评审与这些门禁仍待 controller。既有 producer 切片的 sanitizer、652 项和远端收据不能转记成新 receiver 的对应证据。
+本 receiver 的 focused **11/11**、全部 fuzz **36/36**、库级 sanitizer 和 **653 项 = 649 PASS + 4 SKIP + 0 FAIL** 的完整本地回归已实测。whole-branch 终审及 `c57ed542` 的 NULL stats 修复复审已完成，无开放发现；最终 HEAD 合同与远端交付仍待完成。既有 producer 切片的 sanitizer、652 项和远端收据没有转记成新 receiver 的证据。

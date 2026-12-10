@@ -403,4 +403,4 @@ core_app 尚未配置 `emit_projectile`，不会自动产生或广播新 BRPJ �
 
 实现提交为 `67b2586b90d438d757f8967466671f73052062b2` 和 `636fad7125f59f0c0207d5a5241196f826bcfdfa`。最终任务报告记录 receiver **10/10**、既有 replica **10/10**、focused CTest **5/5（0.02 秒）**；接受错误连接、STALE 错计 SPAWN、满容量覆盖、换代清 event 高水位、非 owner 释放和 RETIRE 补 owner 六项变异均实际 RED，并在精确恢复后 GREEN。新契约为 `CRY-NETWORK-PROJECTILE-RECEIVE-001`，证据只含 **source-derived + unit + real Session/store handler**。
 
-core_app/core_app_remote 仍未创建或管理 receiver，也没有设置 `emit_projectile`；没有新增 BRPJ socket loopback、远端实体/表现、位置/物理状态复制、预测或远端 Launch。本文档同步未运行 sanitizer、全部 fuzz、完整 CTest 或最终 HEAD 合同，whole-branch 最终评审与远端交付仍待 controller；既有其它切片的 652 项结果不是本 receiver 的完整门禁收据。
+core_app/core_app_remote 仍未创建或管理 receiver，也没有设置 `emit_projectile`；没有新增 BRPJ socket loopback、远端实体/表现、位置/物理状态复制、预测或远端 Launch。whole-branch 终审及 `c57ed542` 的 NULL stats 修复复审已完成，无开放发现。本 receiver 的 focused **11/11**、全部 fuzz **36/36**、库级 sanitizer 和 **653 项 = 649 PASS + 4 SKIP + 0 FAIL** 的完整本地回归已实测；最终 HEAD 合同与远端交付仍待完成。既有其它切片的 652 项结果没有转记成本 receiver 的门禁收据。

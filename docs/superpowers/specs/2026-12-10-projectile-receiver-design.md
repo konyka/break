@@ -2,7 +2,7 @@
 
 日期：2026-12-10
 
-状态：Tasks 1–2 已实现并完成其限定验证；Task 3 文档已同步，whole-branch 独立终审、完整门禁与远端交付仍待 controller 完成。这不是 core_app、客户端实体、远端 Launch 或完整 CryENGINE 完成声明。
+状态：Tasks 1–2 实现、whole-branch 独立终审、NULL stats 修复复审及完整本地门禁均已完成，无开放发现。最终 HEAD 合同与远端交付仍待完成。这不是 core_app、客户端实体、远端 Launch 或完整 CryENGINE 完成声明。
 
 ## 1. 当前事实与目标
 
@@ -165,7 +165,7 @@ publisher 的 outbound queue 接受、receiver 的 handler true 和远端 World/
 
 六项要求的行为变异——接受错误连接、把 STALE 计成新 SPAWN、满容量覆盖 slot 0、换代清 event 高水位、非 owner destroy 仍释放、RETIRE decode 后补 owner——均实际 RED，并在精确恢复后回到 10/10；临时 store 变异未进入提交。88 种截断与七种非 canonical 变异共 95 次均得到 handler INVALID/rejected，且镜像不变；相同 transport sequence 的重放不到达 receiver，改换 sequence 的重复 event 才计 STALE。
 
-这些只是 Tasks 1–2 报告中的限定证据。Task 3 文档同步没有执行或新增 sanitizer、全部 fuzz、完整 CTest、最终 HEAD 合同、socket/core_app 或远端结果；653 总数仍是待实测推导，不是 PASS 记录。
+Task 3 实测补齐最终本地证据：focused **11/11**（23.25 秒）、全部 fuzz **36/36**（6.65 秒）、ASan+UBSan/LSan **6/6**（0.04 秒），无 sanitizer 诊断；TSan receiver **10/10**、Session **35/35**、BRPJ **10/10**。完整普通构建与显式 fuzz target 成功；未过滤 CTest 实测 **653 项 = 649 PASS + 4 个既有条件 SKIP + 0 FAIL**，总耗时 **372.79 秒**，门禁链退出码为 0。no-tests `core_app` 在全量前后均构建成功，仓库合同 **3/3**（3.56 秒）。这仍是 Linux 本机的库级/全量证据，不是 socket/core_app、动态参考、跨机或实体平台验收。最终 HEAD 合同和远端交付仍待完成。
 
 ## 8. 完整门禁与交付
 
