@@ -111,7 +111,13 @@ TEST(create_validates_arguments_and_exposes_empty_store) {
     break_projectile_session_stats(session, &stats);
     ASSERT_EQ(stats.spawned + stats.retired + stats.stale +
               stats.rejected + stats.overloaded, 0u);
+    memset(&stats, 0xa5, sizeof(stats));
     break_projectile_session_stats(NULL, &stats);
+    ASSERT_EQ(stats.spawned, 0u);
+    ASSERT_EQ(stats.retired, 0u);
+    ASSERT_EQ(stats.stale, 0u);
+    ASSERT_EQ(stats.rejected, 0u);
+    ASSERT_EQ(stats.overloaded, 0u);
     break_projectile_session_stats(session, NULL);
     ASSERT_EQ(break_projectile_session_destroy(session), BREAK_PROJECTILE_REPLICA_OK);
     ASSERT_EQ(break_projectile_session_destroy(NULL), BREAK_PROJECTILE_REPLICA_OK);

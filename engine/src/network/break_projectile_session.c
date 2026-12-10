@@ -126,5 +126,6 @@ BreakProjectileReplicaResult break_projectile_session_last_result(
 
 void break_projectile_session_stats(
     const BreakProjectileSession *session, BreakProjectileSessionStats *out) {
-    if (session && out) *out = session->stats;
+    if (!out) return;
+    *out = session ? session->stats : (BreakProjectileSessionStats){0};
 }
