@@ -53,6 +53,8 @@ typedef struct BreakCombatSessionStats {
     u64 projectile_blocked;
     u64 projectile_expired;
     u64 projectile_errors;
+    u64 projectile_events_sent;
+    u64 projectile_send_failed;
 } BreakCombatSessionStats;
 
 BreakCombatSession *break_combat_session_create(const BreakCombatSessionConfig *config);
@@ -73,6 +75,11 @@ BreakNetSendResult break_combat_session_publish(BreakCombatSession *session,
                                                 const BreakCombatEvent *event);
 u32 break_combat_session_publish_all(BreakCombatSession *session,
                                      const BreakCombatEvent *event);
+BreakNetSendResult break_combat_session_publish_projectile(
+    BreakCombatSession *session, BreakConnectionKey recipient,
+    const BreakProjectileReplicaEvent *event);
+u32 break_combat_session_publish_projectile_all(
+    BreakCombatSession *session, const BreakProjectileReplicaEvent *event);
 bool break_combat_session_rebaseline(BreakCombatSession *session,
                                      BreakKernel *kernel, u64 level_generation);
 bool break_combat_session_rebaseline_projectile(

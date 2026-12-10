@@ -500,6 +500,35 @@ u32 break_combat_session_publish_all(BreakCombatSession *session,
     return sent;
 }
 
+BreakNetSendResult break_combat_session_publish_projectile(
+    BreakCombatSession *session, BreakConnectionKey recipient,
+    const BreakProjectileReplicaEvent *event) {
+    if (!session || !session->reactor || !event || !find_slot(session, recipient) ||
+        event->level_generation != session->level_generation) return BREAK_NET_SEND_INVALID;
+    u8 bytes[BREAK_PROJECTILE_WIRE_BYTES];
+    if (break_projectile_replica_encode(event, bytes, sizeof(bytes)) != BREAK_PROJECTILE_WIRE_OK) {
+        return BREAK_NET_SEND_INVALID;
+    }
+    BreakNetSendResult result = break_net_reactor_send(
+        session->reactor, recipient, BREAK_NET_MESSAGE_ID_PROJECTILE_REPLICA,
+        BREAK_PROJECTILE_WIRE_VERSION, bytes, sizeof(bytes));
+    if (result == BREAK_NET_SEND_OK) session->stats.projectile_events_sent++;
+    else session->stats.projectile_send_failed++;
+    return result;
+}
+
+u32 break_combat_session_publish_projectile_all(
+    BreakCombatSession *session, const BreakProjectileReplicaEvent *event) {
+    if (!session || !event) return 0u;
+    u32 sent = 0u;
+    for (usize i = 0u; i < session->max_connections; ++i) {
+        if (session->slots[i].used &&
+            break_combat_session_publish_projectile(session, session->slots[i].connection, event) ==
+                BREAK_NET_SEND_OK) sent++;
+    }
+    return sent;
+}
+
 bool break_combat_session_rebaseline_projectile(
     BreakCombatSession *session, BreakKernel *kernel, u64 level_generation,
     const BreakCombatProjectileConfig *projectile) {

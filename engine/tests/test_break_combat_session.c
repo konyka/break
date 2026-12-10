@@ -740,6 +740,22 @@ static BreakCombatEvent sample_event(const Fixture *fixture) {
     return event;
 }
 
+static BreakProjectileReplicaEvent sample_projectile_event(const Fixture *fixture) {
+    BreakProjectileReplicaEvent event;
+    memset(&event, 0, sizeof(event));
+    event.kind = BREAK_PROJECTILE_REPLICA_SPAWN;
+    event.event_id = 41u;
+    event.projectile_id = 2u;
+    event.level_generation = LEVEL;
+    event.owner_id = fixture->shooter_id;
+    event.host_id = 0u;
+    event.weapon_id = 1u;
+    event.initial_position = vec3(1.0f, 2.0f, 3.0f);
+    event.initial_direction = vec3(0.0f, 0.0f, 1.0f);
+    event.inherited_velocity = vec3(4.0f, 5.0f, 6.0f);
+    return event;
+}
+
 TEST(publish_uses_real_reactor_recipients_and_counts_closed_failures) {
     Transport transport;
     Fixture fixture;
@@ -849,6 +865,172 @@ TEST(outbound_overload_is_counted_and_does_not_block_other_recipients) {
     break_combat_session_stats(fixture.session, &stats);
     ASSERT_EQ(stats.events_sent, BREAK_NET_OUTBOUND_QUEUE_CAPACITY + 1u);
     ASSERT_EQ(stats.send_failed, 4u);
+    (void)break_net_reactor_stop(transport.reactor, 1000u);
+    fixture_destroy(&fixture);
+    transport_stop(&transport);
+}
+
+TEST(projectile_publish_uses_snowflake_recipient_and_canonical_bytes) {
+    Transport transport;
+    Fixture fixture;
+    BreakCombatSessionStats stats;
+    BreakNetOwnedMessage outbound;
+    BreakConnectionKey recipient = 0u;
+    u8 canonical[BREAK_PROJECTILE_WIRE_BYTES];
+    ASSERT_TRUE(transport_start(&transport));
+    ASSERT_TRUE(break_net_reactor_add_identity_for_test(transport.reactor, CONNECTION, NULL));
+    if (!fixture_init_with_reactor(&fixture, transport.reactor, NULL, 0u, 7u, 0.0f, 0.0f, false)) {
+        fixture_destroy(&fixture);
+        transport_stop(&transport);
+        ASSERT_TRUE(false);
+    }
+    ASSERT_TRUE(break_combat_session_open(fixture.session, CONNECTION, fixture.shooter));
+    ASSERT_TRUE(authenticate_connection(fixture.manager, 12u));
+    ASSERT_TRUE(break_combat_session_open(fixture.session, 12u, fixture.target));
+    ASSERT_TRUE(break_net_reactor_add_identity_for_test(transport.reactor, 12u, NULL));
+    BreakProjectileReplicaEvent event = sample_projectile_event(&fixture);
+    ASSERT_EQ(break_combat_session_publish_projectile(fixture.session, CONNECTION, &event),
+              BREAK_NET_SEND_OK);
+    memset(&outbound, 0, sizeof(outbound));
+    ASSERT_EQ(break_net_reactor_poll_outbound_for_test(transport.reactor, &recipient, &outbound),
+              BREAK_NET_EVENT_OK);
+    ASSERT_EQ(recipient, CONNECTION);
+    ASSERT_EQ(outbound.message_id, BREAK_NET_MESSAGE_ID_PROJECTILE_REPLICA);
+    ASSERT_EQ(outbound.protocol_version, BREAK_PROJECTILE_WIRE_VERSION);
+    ASSERT_EQ(outbound.size, BREAK_PROJECTILE_WIRE_BYTES);
+    BreakProjectileReplicaEvent decoded;
+    ASSERT_EQ(break_projectile_replica_decode((const u8 *)outbound.data, outbound.size, &decoded),
+              BREAK_PROJECTILE_WIRE_OK);
+    ASSERT_EQ(decoded.event_id, 41u);
+    ASSERT_EQ(decoded.projectile_id, 2u);
+    ASSERT_EQ(decoded.owner_id, fixture.shooter_id);
+    ASSERT_EQ(decoded.initial_direction.e[2], 1.0f);
+    ASSERT_EQ(decoded.inherited_velocity.e[2], 6.0f);
+    memcpy(canonical, outbound.data, sizeof(canonical));
+    break_net_message_release(&outbound);
+    ASSERT_EQ(break_combat_session_publish_projectile_all(fixture.session, &event), 2u);
+    ASSERT_EQ(break_net_reactor_poll_outbound_for_test(transport.reactor, &recipient, &outbound),
+              BREAK_NET_EVENT_OK);
+    ASSERT_EQ(recipient, CONNECTION);
+    ASSERT_EQ(outbound.message_id, BREAK_NET_MESSAGE_ID_PROJECTILE_REPLICA);
+    ASSERT_EQ(outbound.protocol_version, BREAK_PROJECTILE_WIRE_VERSION);
+    ASSERT_EQ(outbound.size, BREAK_PROJECTILE_WIRE_BYTES);
+    ASSERT_TRUE(memcmp(outbound.data, canonical, sizeof(canonical)) == 0);
+    break_net_message_release(&outbound);
+    ASSERT_EQ(break_net_reactor_poll_outbound_for_test(transport.reactor, &recipient, &outbound),
+              BREAK_NET_EVENT_OK);
+    ASSERT_EQ(recipient, 12u);
+    ASSERT_EQ(outbound.message_id, BREAK_NET_MESSAGE_ID_PROJECTILE_REPLICA);
+    ASSERT_EQ(outbound.protocol_version, BREAK_PROJECTILE_WIRE_VERSION);
+    ASSERT_EQ(outbound.size, BREAK_PROJECTILE_WIRE_BYTES);
+    ASSERT_TRUE(memcmp(outbound.data, canonical, sizeof(canonical)) == 0);
+    break_net_message_release(&outbound);
+    ASSERT_EQ(break_net_reactor_poll_outbound_for_test(transport.reactor, &recipient, &outbound),
+              BREAK_NET_EVENT_EMPTY);
+    ASSERT_TRUE(break_net_reactor_close(transport.reactor, 12u));
+    ASSERT_EQ(break_combat_session_publish_projectile_all(fixture.session, &event), 1u);
+    ASSERT_EQ(break_net_reactor_poll_outbound_for_test(transport.reactor, &recipient, &outbound),
+              BREAK_NET_EVENT_OK);
+    ASSERT_EQ(recipient, CONNECTION);
+    ASSERT_EQ(outbound.size, BREAK_PROJECTILE_WIRE_BYTES);
+    ASSERT_TRUE(memcmp(outbound.data, canonical, sizeof(canonical)) == 0);
+    break_net_message_release(&outbound);
+    ASSERT_EQ(break_net_reactor_poll_outbound_for_test(transport.reactor, &recipient, &outbound),
+              BREAK_NET_EVENT_EMPTY);
+    break_combat_session_stats(fixture.session, &stats);
+    ASSERT_EQ(stats.projectile_events_sent, 4u);
+    ASSERT_EQ(stats.projectile_send_failed, 1u);
+    ASSERT_EQ(stats.events_sent, 0u);
+    ASSERT_EQ(stats.send_failed, 0u);
+    event.level_generation++;
+    ASSERT_EQ(break_combat_session_publish_projectile(fixture.session, CONNECTION, &event),
+              BREAK_NET_SEND_INVALID);
+    event.level_generation--;
+    ASSERT_EQ(break_combat_session_publish_projectile(fixture.session, 99u, &event),
+              BREAK_NET_SEND_INVALID);
+    event.kind = BREAK_PROJECTILE_REPLICA_RETIRE;
+    event.retirement = BREAK_PROJECTILE_RETIRE_IMPACT;
+    ASSERT_EQ(break_combat_session_publish_projectile(fixture.session, CONNECTION, &event),
+              BREAK_NET_SEND_INVALID);
+    ASSERT_EQ(break_combat_session_publish_projectile_all(fixture.session, &event), 0u);
+    ASSERT_EQ(break_combat_session_publish_projectile(NULL, CONNECTION, &event),
+              BREAK_NET_SEND_INVALID);
+    ASSERT_EQ(break_combat_session_publish_projectile(fixture.session, CONNECTION, NULL),
+              BREAK_NET_SEND_INVALID);
+    ASSERT_EQ(break_combat_session_publish_projectile_all(NULL, &event), 0u);
+    ASSERT_EQ(break_combat_session_publish_projectile_all(fixture.session, NULL), 0u);
+    ASSERT_EQ(break_net_reactor_poll_outbound_for_test(transport.reactor, &recipient, &outbound),
+              BREAK_NET_EVENT_EMPTY);
+    break_combat_session_stats(fixture.session, &stats);
+    ASSERT_EQ(stats.projectile_events_sent, 4u);
+    ASSERT_EQ(stats.projectile_send_failed, 1u);
+    ASSERT_EQ(stats.events_sent, 0u);
+    ASSERT_EQ(stats.send_failed, 0u);
+    Fixture without_reactor;
+    if (!fixture_init(&without_reactor)) {
+        fixture_destroy(&without_reactor);
+        (void)break_net_reactor_stop(transport.reactor, 1000u);
+        fixture_destroy(&fixture);
+        transport_stop(&transport);
+        ASSERT_TRUE(false);
+    }
+    ASSERT_TRUE(break_combat_session_open(without_reactor.session, CONNECTION,
+                                          without_reactor.shooter));
+    event = sample_projectile_event(&without_reactor);
+    ASSERT_EQ(break_combat_session_publish_projectile(without_reactor.session, CONNECTION, &event),
+              BREAK_NET_SEND_INVALID);
+    break_combat_session_stats(without_reactor.session, &stats);
+    ASSERT_EQ(stats.projectile_events_sent, 0u);
+    ASSERT_EQ(stats.projectile_send_failed, 0u);
+    ASSERT_EQ(stats.events_sent, 0u);
+    ASSERT_EQ(stats.send_failed, 0u);
+    fixture_destroy(&without_reactor);
+    (void)break_net_reactor_stop(transport.reactor, 1000u);
+    fixture_destroy(&fixture);
+    transport_stop(&transport);
+}
+
+TEST(projectile_publish_overload_does_not_block_other_recipients) {
+    Transport transport;
+    Fixture fixture;
+    BreakCombatSessionStats stats;
+    BreakNetOwnedMessage outbound;
+    BreakConnectionKey recipient = 0u;
+    ASSERT_TRUE(transport_start(&transport));
+    ASSERT_TRUE(break_net_reactor_add_identity_for_test(transport.reactor, CONNECTION, NULL));
+    ASSERT_TRUE(break_net_reactor_add_identity_for_test(transport.reactor, 12u, NULL));
+    if (!fixture_init_with_reactor(&fixture, transport.reactor, NULL, 0u, 7u, 0.0f, 0.0f, false)) {
+        fixture_destroy(&fixture);
+        transport_stop(&transport);
+        ASSERT_TRUE(false);
+    }
+    ASSERT_TRUE(break_combat_session_open(fixture.session, CONNECTION, fixture.shooter));
+    ASSERT_TRUE(authenticate_connection(fixture.manager, 12u));
+    ASSERT_TRUE(break_combat_session_open(fixture.session, 12u, fixture.target));
+    BreakProjectileReplicaEvent event = sample_projectile_event(&fixture);
+    for (u32 i = 0u; i < BREAK_NET_OUTBOUND_QUEUE_CAPACITY; ++i) {
+        ASSERT_EQ(break_combat_session_publish_projectile(fixture.session, CONNECTION, &event),
+                  BREAK_NET_SEND_OK);
+    }
+    ASSERT_EQ(break_combat_session_publish_projectile(fixture.session, CONNECTION, &event),
+              BREAK_NET_SEND_OVERLOAD);
+    ASSERT_TRUE(break_net_reactor_close(transport.reactor, CONNECTION));
+    ASSERT_EQ(break_combat_session_publish_projectile_all(fixture.session, &event), 0u);
+    memset(&outbound, 0, sizeof(outbound));
+    ASSERT_EQ(break_net_reactor_poll_outbound_for_test(transport.reactor, &recipient, &outbound),
+              BREAK_NET_EVENT_OK);
+    ASSERT_EQ(recipient, CONNECTION);
+    break_net_message_release(&outbound);
+    ASSERT_EQ(break_combat_session_publish_projectile(fixture.session, 12u, &event),
+              BREAK_NET_SEND_OK);
+    ASSERT_TRUE(break_net_reactor_close(transport.reactor, 12u));
+    ASSERT_EQ(break_combat_session_publish_projectile(fixture.session, 12u, &event),
+              BREAK_NET_SEND_CLOSED);
+    break_combat_session_stats(fixture.session, &stats);
+    ASSERT_EQ(stats.projectile_events_sent, BREAK_NET_OUTBOUND_QUEUE_CAPACITY + 1u);
+    ASSERT_EQ(stats.projectile_send_failed, 4u);
+    ASSERT_EQ(stats.events_sent, 0u);
+    ASSERT_EQ(stats.send_failed, 0u);
     (void)break_net_reactor_stop(transport.reactor, 1000u);
     fixture_destroy(&fixture);
     transport_stop(&transport);
@@ -1693,6 +1875,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(emitted_events_cannot_reenter_the_domain_pump);
     RUN_TEST(publish_uses_real_reactor_recipients_and_counts_closed_failures);
     RUN_TEST(outbound_overload_is_counted_and_does_not_block_other_recipients);
+    RUN_TEST(projectile_publish_uses_snowflake_recipient_and_canonical_bytes);
+    RUN_TEST(projectile_publish_overload_does_not_block_other_recipients);
     RUN_TEST(rebaseline_clears_old_level_queues_and_authorization_without_reusing_event_ids);
     RUN_TEST(projectile_fire_emits_shot_then_delayed_damage);
     RUN_TEST(projectile_damage_drop_reaches_delayed_event);
