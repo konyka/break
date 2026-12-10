@@ -1,5 +1,7 @@
 #include <kernel/break_kernel_internal.h>
 
+#include <math.h>
+
 static BreakKernelError weapon_error(const BreakKernel *kernel, u32 weapon_id) {
     if (weapon_id == 0 || weapon_id > BREAK_KERNEL_MAX_ITEMS) {
         return BREAK_KERNEL_INVALID;
@@ -68,6 +70,11 @@ BreakKernelError break_kernel_weapon_define(BreakKernel *kernel, const BreakKern
     }
     if (kernel->weapons[desc->weapon_id].weapon_id != 0) {
         return BREAK_KERNEL_REJECTED;
+    }
+    f32 minimum_squared = desc->damage_drop_min_distance * desc->damage_drop_min_distance;
+    if (!isfinite(desc->damage_drop_per_meter) ||
+        !isfinite(desc->damage_drop_min_distance) || !isfinite(minimum_squared)) {
+        return BREAK_KERNEL_INVALID;
     }
     kernel->weapons[desc->weapon_id] = *desc;
     return BREAK_KERNEL_OK;

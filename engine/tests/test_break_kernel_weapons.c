@@ -1,6 +1,7 @@
 #include "test_framework.h"
 #include <kernel/break_kernel_internal.h>
 #include <core/platform_thread.h>
+#include <math.h>
 #include <stdint.h>
 
 #define AMMO_ID   1u
@@ -45,7 +46,7 @@ static Entity spawn_pawn(BreakKernel *kernel) {
 
 static bool define_standard_weapon(BreakKernel *kernel) {
     BreakKernelItemDesc ammo = {AMMO_ID, 30u};
-    BreakKernelWeaponDesc weapon = {WEAPON_ID, AMMO_ID, 7u, 2u, 2u, 3u};
+    BreakKernelWeaponDesc weapon = {WEAPON_ID, AMMO_ID, 7u, 2u, 2u, 3u, 0.0f, 0.0f};
     return break_kernel_item_define(kernel, &ammo) == BREAK_KERNEL_OK &&
            break_kernel_weapon_define(kernel, &weapon) == BREAK_KERNEL_OK;
 }
@@ -351,7 +352,7 @@ TEST(definition_and_equipment_validate_descriptors_and_state) {
     ASSERT_NOT_NULL(kernel);
     Entity actor = spawn_pawn(kernel);
     ASSERT_TRUE(entity_valid(actor));
-    BreakKernelWeaponDesc desc = {WEAPON_ID, AMMO_ID, 7u, 2u, 2u, 3u};
+    BreakKernelWeaponDesc desc = {WEAPON_ID, AMMO_ID, 7u, 2u, 2u, 3u, 0.0f, 0.0f};
     ASSERT_EQ(break_kernel_weapon_define(kernel, &desc), BREAK_KERNEL_STALE);
     BreakKernelItemDesc ammo = {AMMO_ID, 30u};
     ASSERT_EQ(break_kernel_item_define(kernel, &ammo), BREAK_KERNEL_OK);
@@ -405,6 +406,52 @@ TEST(definition_and_equipment_validate_descriptors_and_state) {
     u32 magazine = 0;
     ASSERT_EQ(break_kernel_weapon_ammo(kernel, actor, &magazine), BREAK_KERNEL_OK);
     ASSERT_EQ(magazine, 0u);
+    destroy_kernel(kernel, world);
+}
+
+TEST(projectile_damage_drop_definition_validation) {
+    World *world = make_world();
+    BreakKernel *kernel = make_kernel(world, 1);
+    ASSERT_NOT_NULL(kernel);
+    BreakKernelItemDesc ammo = {AMMO_ID, 30u};
+    ASSERT_EQ(break_kernel_item_define(kernel, &ammo), BREAK_KERNEL_OK);
+    BreakKernelWeaponDesc desc = {WEAPON_ID, AMMO_ID, 7u, 2u, 2u, 3u, 0.0f, 0.0f};
+    desc.damage_drop_per_meter = -1.0f;
+    desc.damage_drop_min_distance = -4.0f;
+    ASSERT_EQ(break_kernel_weapon_define(kernel, &desc), BREAK_KERNEL_OK);
+    ASSERT_FLOAT_EQ(kernel->weapons[WEAPON_ID].damage_drop_per_meter, -1.0f, 0.0f);
+    ASSERT_FLOAT_EQ(kernel->weapons[WEAPON_ID].damage_drop_min_distance, -4.0f, 0.0f);
+
+    desc.weapon_id = 2u;
+    desc.damage_drop_per_meter = -1.0f;
+    desc.damage_drop_min_distance = -4.0f;
+    desc.damage_drop_per_meter = NAN;
+    ASSERT_EQ(break_kernel_weapon_define(kernel, &desc), BREAK_KERNEL_INVALID);
+    ASSERT_EQ(kernel->weapons[2].weapon_id, 0u);
+
+    desc.damage_drop_per_meter = -1.0f;
+    desc.damage_drop_min_distance = -4.0f;
+    desc.damage_drop_per_meter = INFINITY;
+    ASSERT_EQ(break_kernel_weapon_define(kernel, &desc), BREAK_KERNEL_INVALID);
+    ASSERT_EQ(kernel->weapons[2].weapon_id, 0u);
+
+    desc.damage_drop_per_meter = -1.0f;
+    desc.damage_drop_min_distance = -4.0f;
+    desc.damage_drop_min_distance = NAN;
+    ASSERT_EQ(break_kernel_weapon_define(kernel, &desc), BREAK_KERNEL_INVALID);
+    ASSERT_EQ(kernel->weapons[2].weapon_id, 0u);
+
+    desc.damage_drop_per_meter = -1.0f;
+    desc.damage_drop_min_distance = -4.0f;
+    desc.damage_drop_min_distance = INFINITY;
+    ASSERT_EQ(break_kernel_weapon_define(kernel, &desc), BREAK_KERNEL_INVALID);
+    ASSERT_EQ(kernel->weapons[2].weapon_id, 0u);
+
+    desc.damage_drop_per_meter = -1.0f;
+    desc.damage_drop_min_distance = -4.0f;
+    desc.damage_drop_min_distance = 1e30f;
+    ASSERT_EQ(break_kernel_weapon_define(kernel, &desc), BREAK_KERNEL_INVALID);
+    ASSERT_EQ(kernel->weapons[2].weapon_id, 0u);
     destroy_kernel(kernel, world);
 }
 
@@ -907,6 +954,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(unequip_returns_magazine_atomically_and_rolls_back_capacity_failure);
     RUN_TEST(unequip_capacity_failure_preserves_reload_and_cooldown);
     RUN_TEST(definition_and_equipment_validate_descriptors_and_state);
+    RUN_TEST(projectile_damage_drop_definition_validation);
     RUN_TEST(stale_handles_and_invalid_arguments_leave_weapon_state_unchanged);
     RUN_TEST(all_public_calls_reject_non_owner_without_mutating_state);
     RUN_TEST(tick_cooldown_reload_and_sequence_overflow_are_atomic);

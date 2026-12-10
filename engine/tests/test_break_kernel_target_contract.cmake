@@ -24,6 +24,7 @@ if(kernel_pos GREATER tests_pos)
     message(FATAL_ERROR "break_kernel must be defined at top level, not inside ENGINE_BUILD_TESTS")
 endif()
 
+string(SUBSTRING "${cmake_text}" ${kernel_pos} -1 after_kernel)
 foreach(src IN ITEMS
         src/kernel/break_kernel.c
         src/kernel/break_kernel_actor.c
@@ -35,8 +36,8 @@ foreach(src IN ITEMS
         src/kernel/break_kernel_move.c
         src/kernel/break_kernel_level.c
         src/kernel/break_kernel_area.c)
-    string(FIND "${cmake_text}" "${src}" src_pos)
-    if(src_pos LESS 0 OR src_pos LESS kernel_pos)
+    string(FIND "${after_kernel}" "${src}" src_pos)
+    if(src_pos LESS 0)
         message(FATAL_ERROR "${src} is not owned by break_kernel")
     endif()
 endforeach()

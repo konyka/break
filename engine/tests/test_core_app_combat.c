@@ -586,7 +586,7 @@ TEST(runtime_weapon_failure_restores_actor_state_and_allows_retry) {
         ASSERT_TRUE(false);
     }
     BreakKernelItemDesc ammo = {1u, 1000u};
-    BreakKernelWeaponDesc other = {2u, 1u, 1u, 1u, 0u, 1u};
+    BreakKernelWeaponDesc other = {2u, 1u, 1u, 1u, 0u, 1u, 0.0f, 0.0f};
     ASSERT_EQ(break_kernel_item_define(fixture.kernel, &ammo), BREAK_KERNEL_OK);
     ASSERT_EQ(break_kernel_weapon_define(fixture.kernel, &other), BREAK_KERNEL_OK);
     ASSERT_EQ(break_kernel_weapon_equip(fixture.kernel, fixture.user, 2u), BREAK_KERNEL_OK);

@@ -57,6 +57,8 @@ typedef struct BreakKernelWeaponDesc {
     u32 magazine_capacity; /* 1..1000 */
     u32 fire_interval_ticks;
     u32 reload_ticks;      /* >= 1 */
+    f32 damage_drop_per_meter;
+    f32 damage_drop_min_distance;
 } BreakKernelWeaponDesc;
 
 typedef struct BreakKernelFireIntent {

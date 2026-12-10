@@ -79,7 +79,7 @@ static bool projectile_fixture_init(ProjectileFixture *fixture, u32 capacity) {
     fixture->shooter = spawn_actor(fixture->kernel);
     fixture->target = spawn_actor(fixture->kernel);
     BreakKernelItemDesc ammo = {1u, 1000u};
-    BreakKernelWeaponDesc weapon = {1u, 1u, 7u, 32u, 0u, 1u};
+    BreakKernelWeaponDesc weapon = {1u, 1u, 7u, 32u, 0u, 1u, 0.0f, 0.0f};
     if (!entity_valid(fixture->shooter) || !entity_valid(fixture->target) ||
         break_kernel_item_define(fixture->kernel, &ammo) != BREAK_KERNEL_OK ||
         break_kernel_weapon_define(fixture->kernel, &weapon) != BREAK_KERNEL_OK ||

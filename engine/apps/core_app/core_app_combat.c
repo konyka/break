@@ -449,7 +449,8 @@ static bool runtime_weapon_prepare(BreakKernel *kernel, Entity user, Entity chas
         preparation->item_defined = true;
     }
     BreakKernelWeaponDesc weapon = {CORE_APP_COMBAT_WEAPON, CORE_APP_COMBAT_AMMO,
-                                    CORE_APP_COMBAT_DAMAGE, CORE_APP_COMBAT_MAGAZINE, 0u, 1u};
+                                    CORE_APP_COMBAT_DAMAGE, CORE_APP_COMBAT_MAGAZINE, 0u, 1u,
+                                    0.0f, 0.0f};
     if (break_kernel_weapon_define(kernel, &weapon) != BREAK_KERNEL_OK) goto fail;
     preparation->weapon_defined = true;
     if (!runtime_weapon_actor_prepare(kernel, user, preparation, 0u) ||

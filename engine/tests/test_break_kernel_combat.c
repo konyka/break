@@ -48,7 +48,7 @@ static void fixture_destroy(CombatFixture *fixture) {
 
 static bool equip_fixture_shooter(CombatFixture *fixture) {
     BreakKernelItemDesc ammo = {1u, 1000u};
-    BreakKernelWeaponDesc weapon = {1u, 1u, 7u, 32u, 0u, 1u};
+    BreakKernelWeaponDesc weapon = {1u, 1u, 7u, 32u, 0u, 1u, 0.0f, 0.0f};
     return break_kernel_item_define(fixture->kernel, &ammo) == BREAK_KERNEL_OK &&
            break_kernel_weapon_define(fixture->kernel, &weapon) == BREAK_KERNEL_OK &&
            break_kernel_weapon_equip(fixture->kernel, fixture->shooter, 1u) == BREAK_KERNEL_OK &&
