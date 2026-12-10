@@ -348,7 +348,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 3/3 PASS；文档再改变 HEAD 时重新执行，不使用父提交结果。
 
-- [ ] **Step 7: fast-forward 推送与远端核对**
+- [x] **Step 7: fast-forward 推送与远端核对**
 
 先确认远端仍等于本次本地祖先，再执行：
 
@@ -362,9 +362,11 @@ gh pr list --repo konyka/break --head cryengine-behavior-parity --state all \
 
 远端前进则停止并保留现场，不强推。空 Actions 列表不是 CI 通过；没有 PR 就如实记录。
 
-- [ ] **Step 8: 最终远端状态提交**
+- [x] **Step 8: 最终远端状态提交**
 
 实际推送后更新规格/计划/`Implementation_Status.md` 的首个交付 SHA、CI/PR 状态。最终文档提交不能自引用自身 SHA，最终 SHA 由最终 `ls-remote` 与交付回复记录。对该提交重跑 Step 6，fast-forward 推送并重新核对。保留两个 worktree，不合入 master，长期 CryENGINE parity 继续 active。
+
+实际首轮交付：验证记录提交 `95960be62d4fde61cfd82e0516179c58e5bf9521` 已从 `77d96d0328477be47745530312bf942371ff05b8` fast-forward 推送，`ls-remote` 返回同一 SHA。Actions 为空、PR 为 `[]`，主 CI 未触发，记为 NOT RUN。最终状态文档提交按上述事务验证并推送，不在文件内预写其自身 SHA。
 
 ## 计划自审记录
 

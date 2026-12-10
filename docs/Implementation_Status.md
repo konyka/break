@@ -16244,4 +16244,6 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **变异**：CLI 不写 drop 时首发回到 93 并 RED；删除 minimum 平方校验时 1e30 被接受并 RED；即时命中变体 quiet_frames=0 并 RED。恢复后新旧回路、CI/CLI、命名和编码联合 **7/7 PASS**。临时 hit/aim 诊断已删除。
 - **完整门禁**：focused CTest **10/10**、fuzz **35/35**；ASan+UBSan/LSan 同组 focused **10/10**，无 sanitizer/leak 诊断；库级 TSan 为 projectile 33、weapons 18、combat 11、Session 25、core_app combat 20，共 **107/107**，无 TSan 诊断。no-tests `core_app` 在门禁前后均构建通过。完整普通构建和 28 个显式 fuzz target 构建成功；实际 **650** 项 CTest 为 **646 PASS + 4 个既有条件 SKIP + 0 FAIL**，耗时 **372.56 秒**。skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计 PASS。`git diff --check` 通过。
 - **独立终审**：没有 Critical/Important。唯一 Minor 是计划 Goal 仍误称非钳制 loopback，已改为最小伤害钳制并保留手算领域/Session 的非钳制证据边界。评审未运行测试，以上数字来自主实现实际执行。
-- **当前边界**：远端交付尚未执行，不预写远端 SHA、CI 或 PR。衰减非钳制动态数值仍由手算领域/Session 覆盖，不声称完整生产客户端、跨机、实体平台或完整 CryENGINE parity。
+- **远端收据**：验证记录提交 `95960be62d4fde61cfd82e0516179c58e5bf9521` 已从 `77d96d0328477be47745530312bf942371ff05b8` fast-forward 推送到 `origin/cryengine-behavior-parity`，`git ls-remote` 返回同一完整 SHA。实际 `gh run list` 为空、`gh pr list` 为 `[]`；独立分支 push 不触发主 CI，因此 CI 为 **NOT RUN**、PR 为无，不声称远端测试通过。没有强推、PR 创建或 master 合并。
+- **最终文档事务**：最终状态提交不在文件内自引用其 SHA；其自身 HEAD 合同必须通过后再 fast-forward 推送，最终完整 SHA 由最终 `ls-remote` 和交付回复记录。原工作区和当前外部管理工作区均保留。
+- **当前边界**：衰减非钳制动态数值仍由手算领域/Session 覆盖，不声称完整生产客户端、跨机、实体平台或完整 CryENGINE parity。弹丸复制/预测、共享可变权威 World、动态参考差分和真实 GPU 仍未完成。
