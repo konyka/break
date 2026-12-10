@@ -9941,6 +9941,10 @@ endif()
     target_include_directories(fuzz_break_combat_wire PRIVATE ${TEST_INCLUDE_DIRS})
     target_link_libraries(fuzz_break_combat_wire PRIVATE break_combat)
 
+    add_executable(fuzz_projectile_replica EXCLUDE_FROM_ALL tests/fuzz_projectile_replica.c)
+    target_include_directories(fuzz_projectile_replica PRIVATE ${TEST_INCLUDE_DIRS})
+    target_link_libraries(fuzz_projectile_replica PRIVATE break_projectile_replica)
+
     add_executable(fuzz_physics_replay_context EXCLUDE_FROM_ALL
         tests/fuzz_physics_replay_context.c
         src/physics/physics_replay_context.c src/physics/physics.c
@@ -10131,6 +10135,10 @@ endif()
         add_test(NAME fuzz_break_combat_wire_smoke
                  COMMAND fuzz_break_combat_wire --seed 97 --iterations 2000)
         set_tests_properties(fuzz_break_combat_wire_smoke PROPERTIES LABELS "fuzz;network;combat")
+        add_test(NAME fuzz_projectile_replica_smoke
+                 COMMAND fuzz_projectile_replica --seed 97 --iterations 2000)
+        set_tests_properties(fuzz_projectile_replica_smoke PROPERTIES
+            LABELS "fuzz;network;combat")
         add_test(NAME fuzz_physics_replay_context_smoke
                  COMMAND fuzz_physics_replay_context --seed 97 --iterations 2000)
         set_tests_properties(fuzz_physics_replay_context_smoke PROPERTIES LABELS "fuzz;physics")

@@ -353,7 +353,7 @@ foreach(job IN ITEMS lane-headless-linux-gcc-asan lane-headless-windows-msvc lan
     endif()
     extract_step("${fuzz_job}" "${fuzz_step_marker}" fuzz_step)
     foreach(fuzz_target IN ITEMS fuzz_core_app_identity_shared fuzz_physics_replay_context
-            fuzz_core_app_character_prediction)
+            fuzz_core_app_character_prediction fuzz_projectile_replica)
         string(FIND "${fuzz_step}" "${fuzz_target}" fuzz_target_offset)
         if(fuzz_target_offset EQUAL -1)
             fail("${job}: explicit fuzz build list must include ${fuzz_target}")
