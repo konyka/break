@@ -4532,6 +4532,7 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
          !net_copy(t->identity_directory_server_name, sizeof(t->identity_directory_server_name),
                    config->identity_directory_server_name)) ||
         config->poll_ms > CORE_APP_NET_MAX_POLL_MS ||
+        (config->combat_projectile && !config->combat) ||
         (config->combat && !config->aspect_replication) ||
         (config->level_users && (!config->world_replication || !config->prediction)) ||
         (config->prediction_anonymous && (!config->world_replication || !config->prediction)) ||

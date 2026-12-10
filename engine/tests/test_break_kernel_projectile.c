@@ -33,6 +33,7 @@ typedef struct {
     BreakKernelError nested_advance_result;
     BreakKernelError nested_fire_result;
     BreakKernelError nested_clear_result;
+    BreakKernelError nested_destroy_result;
 } ProjectileCompletions;
 
 typedef struct {
@@ -138,6 +139,7 @@ static void record_completion(void *user, u64 id,
         out->nested_fire_result = break_kernel_projectile_fire(
             out->system, &out->launch, &out->nested_shot);
         out->nested_clear_result = break_kernel_projectile_clear(out->system);
+        out->nested_destroy_result = break_kernel_projectile_destroy(out->system);
     }
 }
 
@@ -245,8 +247,8 @@ TEST(create_rejects_invalid_capacity_and_kernel) {
     ASSERT_EQ(break_kernel_projectile_create(&config, &system), BREAK_KERNEL_OK);
     ASSERT_EQ(break_kernel_projectile_capacity(system), 1u);
     ASSERT_TRUE(break_kernel_projectile_kernel(system) == kernel);
-    break_kernel_projectile_destroy(system);
-    break_kernel_projectile_destroy(NULL);
+    ASSERT_EQ(break_kernel_projectile_destroy(system), BREAK_KERNEL_OK);
+    ASSERT_EQ(break_kernel_projectile_destroy(NULL), BREAK_KERNEL_OK);
     break_kernel_destroy(kernel);
     world_destroy(world);
 }
@@ -384,6 +386,9 @@ typedef struct {
     BreakKernelError count_result;
     BreakKernelError advance_result;
     BreakKernelError clear_result;
+    BreakKernelError destroy_result;
+    u32 capacity_result;
+    BreakKernel *kernel_result;
 } OffThreadProjectileProbe;
 
 static PLATFORM_THREAD_RET call_projectile_off_thread(PLATFORM_THREAD_ARG argument) {
@@ -395,6 +400,9 @@ static PLATFORM_THREAD_RET call_projectile_off_thread(PLATFORM_THREAD_ARG argume
     probe->advance_result = break_kernel_projectile_advance(
         probe->system, 1.0f, 1u, 0u, probe->provider, NULL, NULL, &probe->tick);
     probe->clear_result = break_kernel_projectile_clear(probe->system);
+    probe->capacity_result = break_kernel_projectile_capacity(probe->system);
+    probe->kernel_result = break_kernel_projectile_kernel(probe->system);
+    probe->destroy_result = break_kernel_projectile_destroy(probe->system);
     return PLATFORM_THREAD_RETURN;
 }
 
@@ -428,6 +436,13 @@ TEST(all_projectile_mutations_reject_non_owner_threads) {
     ASSERT_EQ(probe.count_result, BREAK_KERNEL_REJECTED);
     ASSERT_EQ(probe.advance_result, BREAK_KERNEL_REJECTED);
     ASSERT_EQ(probe.clear_result, BREAK_KERNEL_REJECTED);
+    ASSERT_EQ(probe.destroy_result, BREAK_KERNEL_REJECTED);
+    ASSERT_EQ(probe.capacity_result, 0u);
+    ASSERT_TRUE(probe.kernel_result == NULL);
+    u32 active_after_reject = 99u;
+    ASSERT_EQ(break_kernel_projectile_active_count(fixture.projectiles, &active_after_reject),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(active_after_reject, 0u);
     ASSERT_TRUE(memcmp(&probe.tick, &tick_before, sizeof(probe.tick)) == 0);
     ASSERT_TRUE(probe.created == (BreakKernelProjectileSystem *)(uintptr_t)1u);
     ASSERT_EQ(probe.active, 77u);
@@ -712,6 +727,7 @@ TEST(completion_cannot_reenter_advance_fire_or_clear) {
     ASSERT_EQ(fixture.completions.nested_advance_result, BREAK_KERNEL_REJECTED);
     ASSERT_EQ(fixture.completions.nested_fire_result, BREAK_KERNEL_REJECTED);
     ASSERT_EQ(fixture.completions.nested_clear_result, BREAK_KERNEL_REJECTED);
+    ASSERT_EQ(fixture.completions.nested_destroy_result, BREAK_KERNEL_REJECTED);
     ASSERT_EQ(shooter_ammo(&fixture), 31u);
     ASSERT_EQ(fixture.kernel->fire_sequence, 1u);
     projectile_fixture_destroy(&fixture);

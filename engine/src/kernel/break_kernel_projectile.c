@@ -78,10 +78,12 @@ BreakKernelError break_kernel_projectile_create(
     return BREAK_KERNEL_OK;
 }
 
-void break_kernel_projectile_destroy(BreakKernelProjectileSystem *system) {
-    if (!system) return;
+BreakKernelError break_kernel_projectile_destroy(BreakKernelProjectileSystem *system) {
+    if (!system) return BREAK_KERNEL_OK;
+    if (!break_kernel_is_owner(system->kernel) || system->busy) return BREAK_KERNEL_REJECTED;
     free(system->slots);
     free(system);
+    return BREAK_KERNEL_OK;
 }
 
 BreakKernelError break_kernel_projectile_clear(BreakKernelProjectileSystem *system) {
@@ -254,9 +256,11 @@ BreakKernelError break_kernel_projectile_advance(
 }
 
 u32 break_kernel_projectile_capacity(const BreakKernelProjectileSystem *system) {
-    return system ? system->capacity : 0u;
+    if (!system || !break_kernel_is_owner(system->kernel)) return 0u;
+    return system->capacity;
 }
 
 BreakKernel *break_kernel_projectile_kernel(const BreakKernelProjectileSystem *system) {
-    return system ? system->kernel : NULL;
+    if (!system || !break_kernel_is_owner(system->kernel)) return NULL;
+    return system->kernel;
 }

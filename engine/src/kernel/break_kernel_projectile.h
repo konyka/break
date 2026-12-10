@@ -57,7 +57,7 @@ typedef struct {
 
 BreakKernelError break_kernel_projectile_create(
     const BreakKernelProjectileConfig *config, BreakKernelProjectileSystem **out);
-void break_kernel_projectile_destroy(BreakKernelProjectileSystem *system);
+BreakKernelError break_kernel_projectile_destroy(BreakKernelProjectileSystem *system);
 BreakKernelError break_kernel_projectile_clear(BreakKernelProjectileSystem *system);
 BreakKernelError break_kernel_projectile_fire(
     BreakKernelProjectileSystem *system, const BreakKernelProjectileLaunch *launch,

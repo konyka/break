@@ -62,7 +62,7 @@
 - 发射者 Entity、武器 id、来自武器配置的 damage。
 - 当前 position、恒定 velocity，以及由发射时帧开始时间和 lifetime 得到的绝对 deadline_ns。
 
-提供按 id 的只读查询和活跃计数；不存在的 id 返回 STALE，不写查询输出。销毁只释放该系统自己的槽数组，不销毁借用 kernel 或场景。
+提供按 id 的只读查询和活跃计数；不存在的 id 返回 STALE，不写查询输出。`break_kernel_projectile_destroy` 返回 `BreakKernelError`：NULL 返回 OK，非 owner 或 advance 忙时返回 REJECTED 且不释放，只有合法 owner 的非 busy 调用才释放。capacity/kernel 查询在非 owner 时分别返回 0/NULL。销毁只释放该系统自己的槽数组，不销毁借用 kernel 或场景。
 
 ### 4.2 发射
 

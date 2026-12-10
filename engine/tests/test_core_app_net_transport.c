@@ -507,6 +507,23 @@ TEST(combat_configuration_requires_aspect_replication) {
     core_app_net_transport_free(transport);
 }
 
+TEST(combat_projectile_configuration_requires_combat) {
+    CoreAppNetTransportConfig config;
+    memset(&config, 0, sizeof(config));
+    config.bind = "127.0.0.1:0";
+    config.tls_cert = "c";
+    config.tls_key = "k";
+    config.psk_env = k_psk_env;
+    config.port_file = "p";
+    config.combat_projectile = true;
+    ASSERT_TRUE(core_app_net_transport_create(&config) == NULL);
+    config.combat = true;
+    config.aspect_replication = true;
+    CoreAppNetTransport *transport = core_app_net_transport_create(&config);
+    ASSERT_NOT_NULL(transport);
+    core_app_net_transport_free(transport);
+}
+
 TEST(combat_transport_authenticates_one_actor_and_emits_real_events) {
     AspectTransportFixture fixture;
     ASSERT_TRUE(aspect_fixture_start_mode(&fixture, "core_app_combat_transport.port", true, true));
@@ -11246,6 +11263,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(prediction_context_hooks_are_default_off);
     RUN_TEST(level_user_prediction_context_uses_real_physics_and_reactor);
     RUN_TEST(combat_configuration_requires_aspect_replication);
+    RUN_TEST(combat_projectile_configuration_requires_combat);
     RUN_TEST(combat_transport_authenticates_one_actor_and_emits_real_events);
     RUN_TEST(aspect_transport_default_off_creates_no_state_or_trace);
     RUN_TEST(aspect_transport_open_copies_fixed_pod_objects);

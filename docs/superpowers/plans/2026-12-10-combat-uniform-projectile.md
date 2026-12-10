@@ -794,7 +794,9 @@ git commit -m "test(core_app): verify delayed projectile combat loopback"
 
 `missing_capabilities.md` 只把“projectile 完全未交付”收窄到本切片，保留全部明确边界。`Implementation_Status.md` 写真实 RED、修复、测试数、变异和评审，不预写远端。计划复选框只在对应命令实际完成后勾选。
 
-- [ ] **Step 2: 独立评审并关闭 Critical/Important**
+- [x] **Step 2: 独立评审并关闭 Critical/Important**
+
+  实际评审发现 destroy 的非 owner/忙时 UAF 风险，另有 accessor owner 与直接 transport 配置前提问题。新增 RED 后，destroy 改为可报告错误并在非 owner/busy 时保留对象；accessor 非 owner 返回 0/NULL，直接 transport 拒绝 projectile 而无 combat。弹丸/场景各 18/18，transport 通过；原 reviewer 复审 Ready to merge: Yes，无剩余 Critical/Important。
 
 调用 `superpowers:requesting-code-review`，提交规格、计划与 `origin/master..HEAD` 的实际差异。至少检查：满容量/通知容量原子性、owner 与重入、fire.sequence 身份、非有限计算、到期边界、旧 hits an 兼容、旧 scene 指针、close/key 复用、换 level、网络失败不回滚、测试是否可能靠即时命中假通过。
 
