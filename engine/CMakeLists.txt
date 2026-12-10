@@ -912,6 +912,11 @@ target_link_libraries(break_projectile_replica PUBLIC Threads::Threads)
 if(BREAK_ENABLE_SNOWFLAKE)
     target_sources(break_combat PRIVATE src/network/break_combat_session.c)
     target_link_libraries(break_combat PUBLIC break_net break_projectile_replica)
+
+    add_library(break_projectile_session STATIC src/network/break_projectile_session.c)
+    set_property(TARGET break_projectile_session PROPERTY C_STANDARD 11)
+    target_include_directories(break_projectile_session PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(break_projectile_session PUBLIC break_projectile_replica break_net)
 endif()
 
 add_library(break_flow STATIC
@@ -8546,6 +8551,14 @@ endif()
         target_link_libraries(test_break_combat_session PRIVATE break_combat break_net_test)
         add_test(NAME test_break_combat_session COMMAND test_break_combat_session)
         set_tests_properties(test_break_combat_session PROPERTIES
+            TIMEOUT 30 LABELS "network;snowflake;session;combat")
+
+        add_executable(test_break_projectile_session tests/test_break_projectile_session.c)
+        target_include_directories(test_break_projectile_session PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/src ${TEST_INCLUDE_DIRS})
+        target_link_libraries(test_break_projectile_session PRIVATE break_projectile_session)
+        add_test(NAME test_break_projectile_session COMMAND test_break_projectile_session)
+        set_tests_properties(test_break_projectile_session PROPERTIES
             TIMEOUT 30 LABELS "network;snowflake;session;combat")
 
         add_executable(test_world_session tests/test_world_session.c)
