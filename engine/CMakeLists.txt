@@ -902,6 +902,11 @@ add_library(break_combat STATIC src/network/break_combat_wire.c)
 set_property(TARGET break_combat PROPERTY C_STANDARD 11)
 target_include_directories(break_combat PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(break_combat PUBLIC break_kernel)
+
+add_library(break_projectile_replica STATIC src/network/break_projectile_wire.c)
+set_property(TARGET break_projectile_replica PROPERTY C_STANDARD 11)
+target_include_directories(break_projectile_replica PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+
 if(BREAK_ENABLE_SNOWFLAKE)
     target_sources(break_combat PRIVATE src/network/break_combat_session.c)
     target_link_libraries(break_combat PUBLIC break_net)
@@ -5832,6 +5837,13 @@ endif()
     target_link_libraries(test_break_combat_wire PRIVATE break_combat)
     add_test(NAME test_break_combat_wire COMMAND test_break_combat_wire)
     set_tests_properties(test_break_combat_wire PROPERTIES
+        LABELS "headless;network;combat" TIMEOUT 30)
+
+    add_executable(test_break_projectile_replica tests/test_break_projectile_replica.c)
+    target_include_directories(test_break_projectile_replica PRIVATE ${TEST_INCLUDE_DIRS})
+    target_link_libraries(test_break_projectile_replica PRIVATE break_projectile_replica)
+    add_test(NAME test_break_projectile_replica COMMAND test_break_projectile_replica)
+    set_tests_properties(test_break_projectile_replica PROPERTIES
         LABELS "headless;network;combat" TIMEOUT 30)
 
     add_test(NAME test_break_kernel_target_contract

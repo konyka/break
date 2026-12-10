@@ -46,6 +46,7 @@
 #include <network/break_online_lobby.h>
 #include <network/break_prediction.h>
 #include <network/break_prediction_session.h>
+#include <network/break_projectile_replica.h>
 #include <physics/physics_replay_context.h>
 #include <update/break_update.h>
 #include <update/break_update_client.h>

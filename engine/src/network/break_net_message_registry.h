@@ -85,6 +85,8 @@ extern "C" {
  * authenticated server; the effective input tick is scoped per connection. */
 #define BREAK_NET_MESSAGE_ID_PREDICTION_CONTEXT 0x4022u
 #define BREAK_NET_PREDICTION_CONTEXT_MAX_PAYLOAD 5840u
+/* BRPJ/v1 carries read-only projectile spawn/retire records; no handler yet. */
+#define BREAK_NET_MESSAGE_ID_PROJECTILE_REPLICA 0x4023u
 #define BREAK_NET_MESSAGE_ID_MAX 65535u
 #define BREAK_NET_REGISTRY_MAX_MESSAGES 64u
 #define BREAK_NET_MAX_PAYLOAD_SIZE (64u * 1024u)
