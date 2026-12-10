@@ -2675,4 +2675,4 @@ CI 配置中的 macOS Snowflake 选择式加入新场景，注册/执行合同�
 
 `break_projectile_replica` 新增固定 BRPJ codec 与只读出生/退役镜像存储，但**没有进入 `core_app`、`core_app_remote`、engine 主库或其它生产目标**，也没有新增 CLI、网络 trace 或生产配置。当前直接测试和 fuzz 只证明 canonical 数据与本地状态边界。
 
-后续接入必须明确 Snowflake 可靠投递、BRCE 顺序、连接生命周期、跨代身份和只读 World/表现映射，不得把本 focused/test-only 库当作已经可用的生产弹丸复制。完整普通回归、sanitizer 和远端状态以收尾记录为准。
+后续接入必须明确 Snowflake 可靠投递、BRCE 顺序、连接生命周期、跨代身份和只读 World/表现映射，不得把本 focused/test-only 库当作已经可用的生产弹丸复制。实测完整本地门禁和首轮远端状态见 `Implementation_Status.md` 的本切片记录；这些证据不是远端 CI 通过或生产接入声明。

@@ -330,7 +330,7 @@ git status --short --branch
 
 本切片新增直接测试和 fuzz smoke 各一项；若基线无其它变化，总数由 650 变为 **652**，对应 **648 PASS + 4 个既有条件 SKIP + 0 FAIL**，fuzz 为 **36**。以实际输出为准，不隐藏失败或把 skip 计为 PASS。
 
-- [ ] **Step 5: 提交实际验证记录**
+- [x] **Step 5: 提交实际验证记录**
 
 ```bash
 git add docs/superpowers/specs/2026-12-10-projectile-replica-design.md \
@@ -341,7 +341,7 @@ git add docs/superpowers/specs/2026-12-10-projectile-replica-design.md \
 git commit -m "docs(network): record projectile replica verification"
 ```
 
-- [ ] **Step 6: 对验证提交运行最终 HEAD 合同**
+- [x] **Step 6: 对验证提交运行最终 HEAD 合同**
 
 ```bash
 ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
@@ -350,7 +350,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 3/3 PASS；文档再次改变 HEAD 时重新执行。
 
-- [ ] **Step 7: fast-forward 推送和真实远端核对**
+- [x] **Step 7: fast-forward 推送和真实远端核对**
 
 ```bash
 git ls-remote origin refs/heads/cryengine-behavior-parity
@@ -363,9 +363,11 @@ gh pr list --repo konyka/break --head cryengine-behavior-parity --state all \
 
 推送前远端必须仍是本地祖先；若前进则停止，不强推。空 Actions 不是 CI 通过，PR 为空就如实记录。
 
-- [ ] **Step 8: 最终远端状态文档事务**
+- [x] **Step 8: 最终远端状态文档事务**
 
 实际推送后记录首个交付 SHA、CI/PR。最终状态提交不在文件内自引用其 SHA；对该提交重跑 Step 6，fast-forward 推送并核对最终完整 SHA。保留两个 worktree，不合入 master，长期 CryENGINE parity 继续 active。
+
+执行记录：验证提交 `21134249933a5b946f1cb148cd356e2d59eabad3` 的 Step 6 实测 **3/3 PASS**（187.58 秒）。推送前后远端分别为 `7498dceed03fa6e6d1159966c7446611b3190d38` 和上述验证提交；首轮 `gh run list` 为空、`gh pr list --state all` 为 `[]`，因此 CI 为 NOT RUN，PR 为无。最终状态提交只记录这些既有事实，其完整 SHA 由最终 `ls-remote` 和交付回复提供。
 
 ## 计划自审记录
 

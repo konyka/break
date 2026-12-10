@@ -16248,7 +16248,7 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **最终文档事务**：最终状态提交不在文件内自引用其 SHA；其自身 HEAD 合同必须通过后再 fast-forward 推送，最终完整 SHA 由最终 `ls-remote` 和交付回复记录。原工作区和当前外部管理工作区均保留。
 - **当前边界**：衰减非钳制动态数值仍由手算领域/Session 覆盖，不声称完整生产客户端、跨机、实体平台或完整 CryENGINE parity。弹丸复制/预测、共享可变权威 World、动态参考差分和真实 GPU 仍未完成。
 
-## Projectile 远端出生/退役复制基础（2026-12-10，本地验证完成，远端待交付）
+## Projectile 远端出生/退役复制基础（2026-12-10，focused 切片已交付）
 
 - **实现提交**：`b6ad7651` 交付固定 88 字节 BRPJ/v1 codec、公共类型与唯一 message id `0x4023`；`884ea847` 交付容量 1..64 的单 owner 只读镜像、事件/id 高水位、退役与换代；`01a6b528` 交付结构化 fuzz、CTest 和三条既有 CI lane 的显式构建。没有生产 handler、core_app 链接或 Snowflake 修改。
 - **实际 TDD**：缺头/缺 store 编译 RED 后，codec 桩有 53 个行为断言失败；store 桩在容量、非法代和非 owner 用例上 RED。实现后 codec 6 项、store 与评审修正后的直接测试合计 **10/10** 均 GREEN。尾随、非 canonical retire、NaN、重复 event、同 id 重生、满容量覆盖、换代不清槽和非 owner destroy 变异均实际 RED 后恢复。
@@ -16256,4 +16256,7 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **独立终审与修正**：原 reviewer 的 Important 是 fuzz canonical oracle 依赖生产 codec。`4de7430d` 新增直接读取原始字节的独立参考解码器、确定性非法语料、直接 store 非法事件和容量高水位探针；共同模式 codec/store 变异均 RED 后恢复。复审确认所有发现 ADDRESSED，无新增 Critical/Important；直接测试现为 **10/10**，全部 fuzz **36/36**。
 - **修正后的本地门禁**：focused CTest **5/5**，总耗时 **0.02 秒**；全部 fuzz **36/36**，总耗时 **6.59 秒**。Clang ASan+UBSan 且 `detect_leaks=1` 的同组三项测试 **3/3**，无地址、未定义行为或泄漏诊断，总耗时 **0.02 秒**；GCC TSan 直接测试 **10/10**，无 TSan 诊断，不外推为全进程 Lua/core_app TSan。no-tests `core_app` 构建通过。
 - **完整普通回归**：完整普通构建及显式列出的 fuzz target 构建成功；未过滤 CTest 实际 **652 项 = 648 PASS + 4 个既有条件 SKIP + 0 FAIL**，总耗时 **372.72 秒**，整条门禁链退出码为 0。skip 逐项为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计为执行 PASS。no-tests `core_app` 在全量后再次构建通过；构建只有既有 Lua `tmpnam` 链接警告。
-- **当前边界**：本切片是 focused/test-only，不包含生产 Session/World/客户端、远端 Launch、位置复制或预测。完整本地门禁已完成，远端交付尚待完成，不预写远端 SHA、CI 或 PR；动态参考、跨机和实体平台仍未验收，长期 CryENGINE parity 继续 active。
+- **首轮远端收据**：验证提交 `21134249933a5b946f1cb148cd356e2d59eabad3` 上 crash build、contract compat、CTest config 三项最终 HEAD 合同 **3/3 PASS**，总耗时 **187.58 秒**。推送前 `ls-remote` 为 `7498dceed03fa6e6d1159966c7446611b3190d38`，仍是本地祖先且工作区干净；fast-forward 推送后远端完整 SHA 与验证提交一致。没有强推或 master 合并。
+- **真实 CI/PR 状态**：首轮推送后的 `gh run list --repo konyka/break --branch cryengine-behavior-parity --limit 20` 为空，`gh pr list --state all` 为 `[]`。该独立分支推送未触发主 CI，因此 CI 为 **NOT RUN**，不是 PASS；没有 PR。
+- **最终状态事务**：最终状态提交不在文件内自引用其 SHA；对该提交重新执行同一组三项合同后再 fast-forward 推送。最终完整 SHA 只由最终 `ls-remote` 和交付回复记录，两个 worktree 均保留。
+- **当前边界**：本切片是 focused/test-only，不包含生产 Session/World/客户端、远端 Launch、位置复制或预测。远端交付仅指这个基础库、测试和文档；动态参考、跨机和实体平台仍未验收，长期 CryENGINE parity 继续 active。

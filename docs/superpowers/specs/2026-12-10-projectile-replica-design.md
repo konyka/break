@@ -2,7 +2,7 @@
 
 日期：2026-12-10
 
-状态：实现、focused 测试、独立终审和完整本地门禁已完成；远端交付仍待收尾。本文只定义严格事件编解码和有界只读镜像存储，不是完整弹丸复制、生产客户端或 CryENGINE 完成声明。
+状态：BRPJ focused/test-only 基础切片已完成本地门禁并首轮推送到指定远端分支；最终状态提交不预写其自身 SHA。本文只定义严格事件编解码和有界只读镜像存储，不是完整弹丸复制、生产客户端或 CryENGINE 完成声明。
 
 ## 1. 当前事实与目标
 
@@ -178,6 +178,8 @@ fuzz 使用固定 seed、有界状态和独立参考 canonical 校验，混合�
 - 全部通过后 fast-forward 推送 `cryengine-behavior-parity`，核对完整 SHA、Actions 和 PR；不强推、不合入 master。
 
 修正提交 `4de7430d` 的实际门禁输出为：focused **5/5**（0.02 秒），全部 fuzz **36/36**（6.59 秒）；ASan+UBSan/LSan **3/3**（0.02 秒），无 sanitizer/leak 诊断；TSan 直接测试 **10/10**，无 TSan 诊断。no-tests `core_app` 在完整回归前后均构建通过。完整普通构建和显式 fuzz target 构建成功；未过滤 CTest **652 项 = 648 PASS + 4 个既有条件 SKIP + 0 FAIL**，总耗时 **372.72 秒**，整条命令链退出码为 0。skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计为执行 PASS。
+
+首轮验证提交 `21134249933a5b946f1cb148cd356e2d59eabad3` 的最终 HEAD 合同实测 **3/3 PASS**（187.58 秒）。推送前远端为 `7498dceed03fa6e6d1159966c7446611b3190d38`，推送后 `ls-remote` 返回上述验证提交；没有强推或 master 合并。首轮 Actions 查询为空、PR 查询为 `[]`，所以该分支 CI 是 **NOT RUN**，不是 PASS。最终状态提交不自引用其 SHA；最终完整 SHA 由提交后的合同、fast-forward 推送及最终 `ls-remote` 输出确认。
 
 ## 8. 后续明确分解
 
