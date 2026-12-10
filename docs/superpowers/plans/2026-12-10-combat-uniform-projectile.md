@@ -11,7 +11,7 @@
 ## Global Constraints
 
 - 唯一规格：`docs/superpowers/specs/2026-12-10-combat-uniform-projectile-design.md`；参考固定为 CryENGINE v3.1.2 Build 1742，当前证据是 source-derived，不是动态 differential。
-- 工作区固定为 `.worktrees/cryengine-behavior-parity`，分支 `cryengine-behavior-parity`；不直接推 master、不自动合并。
+- 原工作区固定为 `.worktrees/cryengine-behavior-parity`，分支 `cryengine-behavior-parity`；远端新增 `00827d53` 后，在 `.worktrees/cryengine-projectile-remote` 的 detached HEAD 保留该远端提交并重新应用本切片，实际推送使用 `HEAD:refs/heads/cryengine-behavior-parity`。不直接推 master、不自动合并、不强推。
 - Snowflake 只使用 `/home/timeshift/opensource/snowflake` 的 pin `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`；不修改或复制其源码。
 - 旧 `break_kernel_combat_fire`、BRCF/BRCE v1、默认 hits an、武器装填与伤害事务不改变。客户端不能提供 damage、speed、speed_scale、lifetime 或 inherited velocity。
 - 弹丸采用匀速点、首次碰撞销毁、帧开始到期静默销毁；不做重力、阻力、穿透、水面、反弹、爆炸、弹丸实体复制或客户端弹道预测。
@@ -250,7 +250,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 全部实际 PASS，源码 contract 与公共 C++20 同时通过。
 
-- [ ] **Step 5: 提交域发射切片**
+- [x] **Step 5: 提交域发射切片**
 
 ```bash
 git add engine/src/kernel/break_kernel_projectile.h \
@@ -428,7 +428,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 -L brea
 
 临时把查询距离改成 0、命中后跳过伤害、命中后不清槽、把到期检查放在运动后、忽略 first_error，均必须 RED；每次恢复后重跑。
 
-- [ ] **Step 5: 提交运动切片**
+- [x] **Step 5: 提交运动切片**
 
 ```bash
 git add engine/src/kernel/break_kernel_projectile.h \
@@ -558,7 +558,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 删除 pending 容量预留、延迟事件改从当前 slot 取 source、advance 不清 pending、旧配置默认启用 projectile，均必须 RED；恢复后重跑。
 
-- [ ] **Step 5: 提交 Session 切片**
+- [x] **Step 5: 提交 Session 切片**
 
 ```bash
 git add engine/src/network/break_combat_session.h \
@@ -666,7 +666,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 临时把 advance 放在 pump 后、重复调用 advance、unbind 不清域、跳过速度继承，必须分别 RED；恢复后重跑。
 
-- [ ] **Step 5: 提交生产接线**
+- [x] **Step 5: 提交生产接线**
 
 ```bash
 git add engine/apps/core_app/core_app_combat.h \
@@ -759,7 +759,7 @@ Expected: 新旧真实回路均 PASS，35 项既有 wire fuzz 全部 PASS。没�
 
 临时删除去重、把 projectile 发射改回即时伤害、跳过 Aspect 写回、忽略真实墙，各自必须使相应场景 RED；恢复后重跑。
 
-- [ ] **Step 4: 只记录实际证据并提交**
+- [x] **Step 4: 只记录实际证据并提交**
 
 三份设计文档分别追加当前域行为、真实网络证据和生产调用顺序。明确这是生产服务端 + 独立测试客户端，不是完整生产客户端；弹丸位置/实体复制、动态参考差分、跨机与其他平台仍 NOT RUN。尚未运行的完整回归/远端不得预写。
 
@@ -831,13 +831,25 @@ cmake --build build-baseline/task3-no-tests --parallel 3 --target core_app
 
 Expected: 所有命令实际退出 0，无 sanitizer/leak 报告。库级 TSan 不外推为真实 core_app/Lua 进程 TSan；若 ASan 真实进程回路纳入执行，必须记录实际结果而不是省略后宣称已覆盖。
 
-- [ ] **Step 4: 完整普通回归与最终 HEAD archive**
+- [x] **Step 4: 完整普通回归与最终 HEAD archive**
 
-  实际结果：修复后的完整普通构建成功；649 项 CTest 为 645 PASS + 4 个既有条件 SKIP、0 失败，耗时 362.17 秒。no-tests core_app 构建成功；最后 CLI 修复后的 ASan+UBSan/LSan 新旧真实回路与 CLI 合同为 3/3。最终 HEAD 合同待剩余文档提交后执行。
+  实际结果：原工作区修复后的完整普通构建成功；649 项 CTest 为 645 PASS + 4 个既有条件 SKIP、0 失败，耗时 362.17 秒。包含远端编译器修复的组合树首次回归为 611 PASS + 4 SKIP + 34 个 fuzz 失败/Not Run，耗时 362.62 秒；根因是 `ENGINE_BUILD_FUZZ_SMOKE=ON` 只注册测试，而 fuzzer 均为 `EXCLUDE_FROM_ALL`，默认构建没有生成可执行文件。按 CI 显式构建 28 个 fuzz target 后，完整未过滤重跑为 **645 PASS + 4 SKIP + 0 失败**，耗时 **363.56 秒**。四个 skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计入 PASS。组合树 no-tests core_app 构建成功；最后 CLI 修复后的 ASan+UBSan/LSan 新旧真实回路与 CLI 合同为 3/3。最终 HEAD 合同待本验证记录提交后执行。
 
 ```bash
 cmake --build build-baseline --parallel 3
+cmake --build build-baseline --parallel 3 --target \
+  fuzz_scene_serial fuzz_net_packet fuzz_decode_image fuzz_vfs_pak \
+  fuzz_asset_gltf fuzz_mycompose_tree fuzz_mycompose_intent \
+  fuzz_core_app_checkpoint fuzz_core_app_scenario fuzz_core_app_network \
+  fuzz_core_app_identity_shared fuzz_world_delta_wire \
+  fuzz_runtime_metrics_decode fuzz_runtime_metrics_retry_load \
+  fuzz_runtime_metrics_decompress fuzz_prediction_wire fuzz_break_combat_wire \
+  fuzz_physics_replay_context fuzz_core_app_character_prediction \
+  fuzz_break_identity_directory_wire fuzz_break_identity_directory_cache \
+  fuzz_break_online_voice fuzz_crash_symbols fuzz_crash_record \
+  fuzz_crash_cluster fuzz_update_manifest fuzz_http_head fuzz_editor_remote
 ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3
+cmake --build build-baseline/task3-no-tests --parallel 3 --target core_app
 git diff --check
 git status --short --branch
 ```
@@ -861,14 +873,14 @@ git add docs/superpowers/specs/2026-12-10-combat-uniform-projectile-design.md \
   docs/design/cryengine_parity.md docs/cross_engine/missing_capabilities.md \
   docs/Implementation_Status.md
 git commit -m "docs(combat): record uniform projectile delivery"
-git push origin cryengine-behavior-parity
+git push origin HEAD:refs/heads/cryengine-behavior-parity
 git ls-remote origin refs/heads/cryengine-behavior-parity
 gh run list --repo konyka/break --branch cryengine-behavior-parity --limit 20
 gh pr list --repo konyka/break --head cryengine-behavior-parity --state all \
   --json number,title,state,url,headRefOid
 ```
 
-记录最终 SHA 和真实 run/job/PR。空 Actions 列表不是 CI 通过，私有依赖 lane 未执行是 UNAVAILABLE；不绕过权限，不合入 master，保留 worktree。长期 CryENGINE parity 目标继续 active。
+记录最终 SHA 和真实 run/job/PR。空 Actions 列表不是 CI 通过，私有依赖 lane 未执行是 UNAVAILABLE；不绕过权限，不合入 master，保留原 worktree 和外部管理的临时 worktree，除非另有明确要求不删除。长期 CryENGINE parity 目标继续 active。
 
 ## 计划自审记录
 
