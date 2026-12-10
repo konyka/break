@@ -1,6 +1,7 @@
 #include "core_app_combat.h"
 #include "core_app_simulation.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -426,6 +427,7 @@ static bool runtime_weapon_actor_prepare(BreakKernel *kernel, Entity entity,
 }
 
 static bool runtime_weapon_prepare(BreakKernel *kernel, Entity user, Entity chaser,
+                                   const CoreAppCombatTransport *transport,
                                    WeaponPreparation *preparation) {
     memset(preparation, 0, sizeof(*preparation));
     preparation->slots[0] = break_kernel_actor_slot(kernel, user);
@@ -451,6 +453,8 @@ static bool runtime_weapon_prepare(BreakKernel *kernel, Entity user, Entity chas
     BreakKernelWeaponDesc weapon = {CORE_APP_COMBAT_WEAPON, CORE_APP_COMBAT_AMMO,
                                     CORE_APP_COMBAT_DAMAGE, CORE_APP_COMBAT_MAGAZINE, 0u, 1u,
                                     0.0f, 0.0f};
+    weapon.damage_drop_per_meter = transport->projectile_damage_drop_per_meter;
+    weapon.damage_drop_min_distance = transport->projectile_damage_drop_min_distance;
     if (break_kernel_weapon_define(kernel, &weapon) != BREAK_KERNEL_OK) goto fail;
     preparation->weapon_defined = true;
     if (!runtime_weapon_actor_prepare(kernel, user, preparation, 0u) ||
@@ -513,7 +517,16 @@ bool core_app_combat_stats(const CoreAppCombatRuntime *runtime, CoreAppCombatSta
 }
 
 CoreAppCombatRuntime *core_app_combat_create(const CoreAppCombatTransport *transport) {
-    if (!transport || !transport->sessions || !transport->aspects || !transport->aspect_objects ||
+    if (!transport) return NULL;
+    f32 minimum_squared = transport->projectile_damage_drop_min_distance *
+                          transport->projectile_damage_drop_min_distance;
+    if (!isfinite(transport->projectile_damage_drop_per_meter) ||
+        !isfinite(transport->projectile_damage_drop_min_distance) || !isfinite(minimum_squared) ||
+        (!transport->projectile && (transport->projectile_damage_drop_per_meter != 0.0f ||
+                                   transport->projectile_damage_drop_min_distance != 0.0f))) {
+        return NULL;
+    }
+    if (!transport->sessions || !transport->aspects || !transport->aspect_objects ||
         !break_online_handle_valid(transport->aspect_objects[0]) ||
         !break_online_handle_valid(transport->aspect_objects[1])) return NULL;
     CoreAppCombatRuntime *runtime = (CoreAppCombatRuntime *)calloc(1u, sizeof(*runtime));
@@ -566,7 +579,8 @@ bool core_app_combat_bind(CoreAppCombatRuntime *runtime,
     runtime->chaser_position = binding->chaser_position;
     runtime->level_generation = binding->level_generation;
     WeaponPreparation preparation;
-    if (!runtime_weapon_prepare(binding->actors, binding->user, binding->chaser, &preparation)) {
+    if (!runtime_weapon_prepare(binding->actors, binding->user, binding->chaser,
+                                &runtime->transport, &preparation)) {
         runtime_proxy_clear(runtime);
         return false;
     }

@@ -317,8 +317,9 @@ typedef struct AspectTransportFixture {
 static bool transport_fixture_destroy(AspectTransportFixture *fixture);
 static bool level_users_start(AspectTransportFixture *fixture, const char *name);
 
-static bool aspect_fixture_start_mode(AspectTransportFixture *fixture, const char *name,
-                                      bool enabled, bool combat) {
+static bool aspect_fixture_start_combat_mode(AspectTransportFixture *fixture, const char *name,
+                                             bool enabled, bool combat, bool projectile,
+                                             f32 damage_drop, f32 minimum_distance) {
     const char *fixtures = CORE_APP_TEST_STR(CORE_APP_TEST_SSL_FIXTURE_DIR);
     memset(fixture, 0, sizeof(*fixture));
     snprintf(fixture->cert, sizeof(fixture->cert), "%s/snow_test_cert.pem", fixtures);
@@ -334,12 +335,26 @@ static bool aspect_fixture_start_mode(AspectTransportFixture *fixture, const cha
     fixture->config.port_file = fixture->port_file;
     fixture->config.aspect_replication = enabled;
     fixture->config.combat = combat;
+    fixture->config.combat_projectile = projectile;
+    fixture->config.projectile_damage_drop_per_meter = damage_drop;
+    fixture->config.projectile_damage_drop_min_distance = minimum_distance;
     fixture->transport = core_app_net_transport_create(&fixture->config);
     if (!fixture->transport) return false;
     core_app_net_transport_hooks(fixture->transport, &fixture->hooks);
     if (fixture->hooks.start(fixture->hooks.user, fixture->trace) != BREAK_RUNTIME_OK) return false;
     fixture->reactor = core_app_net_transport_reactor_for_test(fixture->transport);
     return fixture->reactor != NULL;
+}
+
+static bool aspect_fixture_start_mode(AspectTransportFixture *fixture, const char *name,
+                                      bool enabled, bool combat) {
+    return aspect_fixture_start_combat_mode(fixture, name, enabled, combat, false, 0.0f, 0.0f);
+}
+
+static bool aspect_fixture_start_projectile_drop(AspectTransportFixture *fixture, const char *name,
+                                                 f32 damage_drop, f32 minimum_distance) {
+    return aspect_fixture_start_combat_mode(fixture, name, true, true, true,
+                                            damage_drop, minimum_distance);
 }
 
 static bool aspect_fixture_start(AspectTransportFixture *fixture, const char *name,
@@ -522,6 +537,111 @@ TEST(combat_projectile_configuration_requires_combat) {
     CoreAppNetTransport *transport = core_app_net_transport_create(&config);
     ASSERT_NOT_NULL(transport);
     core_app_net_transport_free(transport);
+}
+
+TEST(combat_projectile_damage_drop_configuration) {
+    CoreAppNetTransportConfig config;
+    memset(&config, 0, sizeof(config));
+    config.bind = "127.0.0.1:0";
+    config.tls_cert = "c";
+    config.tls_key = "k";
+    config.psk_env = k_psk_env;
+    config.port_file = "p";
+    config.projectile_damage_drop_per_meter = 1.0f;
+    CoreAppNetTransport *transport = core_app_net_transport_create(&config);
+    core_app_net_transport_free(transport);
+    ASSERT_TRUE(transport == NULL);
+    config.combat_projectile = true;
+    transport = core_app_net_transport_create(&config);
+    core_app_net_transport_free(transport);
+    ASSERT_TRUE(transport == NULL);
+    config.combat = true;
+    transport = core_app_net_transport_create(&config);
+    core_app_net_transport_free(transport);
+    ASSERT_TRUE(transport == NULL);
+    config.aspect_replication = true;
+    config.projectile_damage_drop_per_meter = NAN;
+    transport = core_app_net_transport_create(&config);
+    core_app_net_transport_free(transport);
+    ASSERT_TRUE(transport == NULL);
+    config.projectile_damage_drop_per_meter = 1.0f;
+    config.projectile_damage_drop_min_distance = INFINITY;
+    transport = core_app_net_transport_create(&config);
+    core_app_net_transport_free(transport);
+    ASSERT_TRUE(transport == NULL);
+    config.projectile_damage_drop_min_distance = 1.0e30f;
+    transport = core_app_net_transport_create(&config);
+    core_app_net_transport_free(transport);
+    ASSERT_TRUE(transport == NULL);
+    config.projectile_damage_drop_min_distance = -4.0f;
+    transport = core_app_net_transport_create(&config);
+    ASSERT_NOT_NULL(transport);
+    core_app_net_transport_free(transport);
+}
+
+TEST(combat_projectile_damage_drop_reaches_weapon) {
+    AspectTransportFixture fixture;
+    ASSERT_TRUE(aspect_fixture_start_projectile_drop(
+        &fixture, "core_app_combat_projectile_drop.port", 1000.0f, 0.0f));
+    CoreAppNetAspectTestView view;
+    ASSERT_TRUE(core_app_net_transport_aspect_for_test(fixture.transport, &view));
+    World *world = world_create();
+    ASSERT_NOT_NULL(world);
+    world_register_component(world, BREAK_KERNEL_POSITION_COMPONENT, sizeof(Vec3));
+    BreakKernel *kernel = break_kernel_create(world, NULL);
+    PhysicsWorld *physics = physics_world_create(8u);
+    ASSERT_NOT_NULL(kernel);
+    ASSERT_NOT_NULL(physics);
+    ComponentType position_component = BREAK_KERNEL_POSITION_COMPONENT;
+    BreakKernelClassDesc actor_class = {"pawn", &position_component, 1u, NULL};
+    u32 class_id = 0u;
+    ASSERT_EQ(break_kernel_register_class(kernel, &actor_class, &class_id), BREAK_KERNEL_OK);
+    BreakKernelSpawn spawn = {0};
+    spawn.class_id = class_id;
+    Entity user = ENTITY_NULL;
+    Entity chaser = ENTITY_NULL;
+    ASSERT_EQ(break_kernel_spawn(kernel, &spawn, &user), BREAK_KERNEL_OK);
+    spawn.position = vec3(0.0f, 0.0f, 3.0f);
+    ASSERT_EQ(break_kernel_spawn(kernel, &spawn, &chaser), BREAK_KERNEL_OK);
+    CoreAppCombatBinding binding = {
+        .actors = kernel, .physics = physics, .user = user, .chaser = chaser,
+        .level_generation = 9u
+    };
+    ASSERT_TRUE(fixture.hooks.combat_bind(fixture.hooks.user, &binding));
+    const BreakConnectionKey key = 0x740bu;
+    ASSERT_TRUE(break_net_reactor_enqueue_opened_for_test(fixture.reactor, key));
+    aspect_fixture_tick(&fixture);
+    ASSERT_TRUE(core_app_net_transport_authenticate_for_test(fixture.transport, key));
+    aspect_fixture_tick(&fixture);
+    BreakCombatFireRequest request;
+    memset(&request, 0, sizeof(request));
+    request.sequence = 1u;
+    request.level_generation = 9u;
+    request.view_tick = 1u;
+    request.direction = vec3(0.0f, 0.0f, 1.0f);
+    request.max_distance = 100.0f;
+    u8 bytes[BREAK_COMBAT_FIRE_BYTES];
+    ASSERT_EQ(break_combat_fire_encode(&request, bytes, sizeof(bytes)), BREAK_COMBAT_WIRE_OK);
+    ASSERT_TRUE(break_net_reactor_enqueue_message_for_test(
+        fixture.reactor, key, BREAK_NET_MESSAGE_ID_COMBAT_FIRE, 1u, bytes, sizeof(bytes)));
+    aspect_fixture_tick(&fixture);
+    i32 health = -1;
+    ASSERT_EQ(break_aspect_get_i32(view.authoritative, view.objects[1], 7u, &health),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 100);
+    aspect_fixture_tick(&fixture);
+    ASSERT_EQ(break_aspect_get_i32(view.authoritative, view.objects[1], 7u, &health),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 100);
+    aspect_fixture_tick(&fixture);
+    ASSERT_EQ(break_aspect_get_i32(view.authoritative, view.objects[1], 7u, &health),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    aspect_fixture_dispose(&fixture);
+    physics_world_destroy(physics);
+    break_kernel_destroy(kernel);
+    world_destroy(world);
+    ASSERT_EQ(health, 95);
 }
 
 TEST(combat_transport_authenticates_one_actor_and_emits_real_events) {
@@ -11264,6 +11384,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(level_user_prediction_context_uses_real_physics_and_reactor);
     RUN_TEST(combat_configuration_requires_aspect_replication);
     RUN_TEST(combat_projectile_configuration_requires_combat);
+    RUN_TEST(combat_projectile_damage_drop_configuration);
+    RUN_TEST(combat_projectile_damage_drop_reaches_weapon);
     RUN_TEST(combat_transport_authenticates_one_actor_and_emits_real_events);
     RUN_TEST(aspect_transport_default_off_creates_no_state_or_trace);
     RUN_TEST(aspect_transport_open_copies_fixed_pod_objects);

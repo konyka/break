@@ -26,6 +26,8 @@ typedef struct CoreAppCombatTransport {
     BreakAspectReplication *aspects;
     const BreakOnlineHandle *aspect_objects;
     bool projectile;
+    f32 projectile_damage_drop_per_meter;
+    f32 projectile_damage_drop_min_distance;
 } CoreAppCombatTransport;
 
 typedef struct CoreAppCombatStats {

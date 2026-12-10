@@ -41,6 +41,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -425,6 +426,8 @@ struct CoreAppNetTransport {
     bool aspect_replication;
     bool combat;
     bool combat_projectile;
+    f32 projectile_damage_drop_per_meter;
+    f32 projectile_damage_drop_min_distance;
     CoreAppCombatRuntime *combat_runtime;
     BreakConnectionKey combat_keys[CORE_APP_NET_MAX_CONNECTIONS];
     u64 combat_level_generation;
@@ -3961,7 +3964,9 @@ static BreakRuntimeError net_start(void *user, FILE *trace) {
     if (t->combat) {
         CoreAppCombatTransport combat_transport = {t->manager, t->reactor,
                                                    t->aspect_replication_state, t->aspect_objects,
-                                                   t->combat_projectile};
+                                                   t->combat_projectile,
+                                                   t->projectile_damage_drop_per_meter,
+                                                   t->projectile_damage_drop_min_distance};
         t->combat_runtime = core_app_combat_create(&combat_transport);
         if (!t->combat_runtime) goto fail;
     }
@@ -4481,6 +4486,14 @@ static BreakRuntimeError net_destroy(void *user) {
 CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConfig *config) {
     bool remote_identity;
     if (!config) return NULL;
+    f32 minimum_squared = config->projectile_damage_drop_min_distance *
+                          config->projectile_damage_drop_min_distance;
+    if (!isfinite(config->projectile_damage_drop_per_meter) ||
+        !isfinite(config->projectile_damage_drop_min_distance) || !isfinite(minimum_squared) ||
+        (!config->combat_projectile && (config->projectile_damage_drop_per_meter != 0.0f ||
+                                       config->projectile_damage_drop_min_distance != 0.0f))) {
+        return NULL;
+    }
     remote_identity = config->identity_directory_address != NULL ||
                       config->identity_directory_ca != NULL ||
                       config->identity_directory_cert != NULL ||
@@ -4562,6 +4575,8 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
     t->aspect_replication = config->aspect_replication;
     t->combat = config->combat;
     t->combat_projectile = config->combat_projectile;
+    t->projectile_damage_drop_per_meter = config->projectile_damage_drop_per_meter;
+    t->projectile_damage_drop_min_distance = config->projectile_damage_drop_min_distance;
     t->world_replication = config->world_replication;
     t->world_use_legacy_publish = config->world_use_legacy_publish;
     t->world_reliable = config->world_replication && config->world_reliable_publish;
