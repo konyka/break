@@ -37,7 +37,7 @@
 - Consumes: 现有 `peer_handshake_and_auth()`、`peer_send_full()`、`peer_send()`、canonical `break_projectile_replica_encode()` 和生产 remote launcher。
 - Produces: peer `projectile`/`projectile_before_snapshot` 模式、`test_core_app_network_remote_projectile` 和可供 Task 2 变绿的真实生产 CLI 验收。
 
-- [ ] **Step 1: 给测试 peer 加 canonical BRPJ 与 snapshot/barrier helper**
+- [x] **Step 1: 给测试 peer 加 canonical BRPJ 与 snapshot/barrier helper**
 
 新增内部 helper，所有事件用真实 encoder，不手工拼 88 字节：
 
@@ -102,7 +102,7 @@ ok = ok && peer_send_projectile(&peer, BREAK_PROJECTILE_REPLICA_RETIRE, 4u, 1u, 
 
 在两个新模式的 CLI 布尔识别、合法性、usage 和 dispatch 中注册，不改变既有八个 peer mode。`test_core_app_remote_peer` 追加链接 `break_projectile_replica`。
 
-- [ ] **Step 2: 写专用双用例 CMake driver**
+- [x] **Step 2: 写专用双用例 CMake driver**
 
 `test_core_app_remote_projectile.cmake` 要求 `CORE_APP REMOTE_PEER WORK_DIR TLS_CERT TLS_KEY`。复用既有 launcher，并发现 peer 与实际生产 CLI：
 
@@ -145,12 +145,14 @@ event=network_client_projectile kind=retire event_id=4 projectile=1 level=2 acti
 最终 stats 必须精确包含：
 
 ```text
-event=network_client_stats session=1 level=1 snapshot=1 tick=1 applied=1 rebased=1 acks=1 need_full=0 errors=0 entities=1 projectile_spawned=2 projectile_retired=2 projectile_stale=0 projectile_rejected=0 projectile_overloaded=0 projectile_active=0 projectile_level=2 projectile_initializations=1 projectile_rebaselines=1
+event=network_client_stats session=1 level=1 snapshot=[1-9][0-9]* tick=1 applied=1 rebased=1 acks=1 need_full=0 errors=0 entities=1 projectile_spawned=2 projectile_retired=2 projectile_stale=0 projectile_rejected=0 projectile_overloaded=0 projectile_active=0 projectile_level=2 projectile_initializations=1 projectile_rebaselines=1
 ```
+
+实测夹具修正：既有 `peer_send_full()` 的 World snapshot ID 是非零内容 hash，本次实际为 `9089082597983675954`。因此只把该无关字段改为上面的非零 matcher；所有 BRPJ 事件、九项 projectile 统计及其它原 stats 值仍逐字精确匹配，不修改生产 snapshot 语义。
 
 另跑 `projectile_before_snapshot`，向 launcher 传 `EXPECTED_RC=2`（`run_remote_client()` 对运行失败的实际退出码）。要求 peer=0、生产 CLI=2，最终 stats 必须包含 `applied=0`、`errors=1`，且所有 projectile 计数、active、level、initializations、rebaselines 为 0；不得把当前旧实现的 CLOSED 当作正确错误。两个用例的 port 文件均须清理。
 
-- [ ] **Step 3: 注册 CTest，并先让 CI 注册合同 RED**
+- [x] **Step 3: 注册 CTest，并先让 CI 注册合同 RED**
 
 在 `engine/CMakeLists.txt` 的 remote auth/world 附近新增唯一 `test_core_app_network_remote_projectile`，传入新 driver 需要的参数，标签为 `network;snowflake;core_app;combat`，TIMEOUT 180。
 
@@ -163,7 +165,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error \
 
 Expected: 因 workflow 尚无 remote projectile 而 RED。随后把它加入 `.github/workflows/ci.yml` 既有 Snowflake 正则，并将两个 32 计数改为 33，重跑 GREEN。这里只证明 CI 注册覆盖。
 
-- [ ] **Step 4: 构建测试夹具并取得真实生产行为 RED**
+- [x] **Step 4: 构建测试夹具并取得真实生产行为 RED**
 
 ```bash
 cmake --build build-baseline --parallel 3 --target \
@@ -188,7 +190,7 @@ Expected: 夹具构建成功、真实 TLS/AUTH-v2 和 World full 正常完成；
 - Consumes: Task 1 的真实 RED、既有 receiver/manager API 和 canonical 测试序列。
 - Produces: 生产 receiver 所有权、dispatch/rebaseline、只读 stats/trace 和正确销毁；不增加生产 CLI 选项或公共 receiver API。
 
-- [ ] **Step 1: 加入生产状态与内部统计刷新**
+- [x] **Step 1: 加入生产状态与内部统计刷新**
 
 在 `CoreAppRemoteStats` 尾部追加九个 `u64` 字段，顺序为 spawned、retired、stale、rejected、overloaded、active、level、initializations、rebaselines。在 `CoreAppRemoteClient` 追加：
 
@@ -201,7 +203,7 @@ Expected: 夹具构建成功、真实 TLS/AUTH-v2 和 World full 正常完成；
 
 每次 dispatch/rebaseline 后（包括失败结果）以及 run 收尾都刷新；公开 `core_app_remote_stats()` 仍只复制 stats 和既有 buffer 长度，不在 void getter 隐藏查询失败。
 
-- [ ] **Step 2: 实现惰性单上游初始化与真实 dispatch**
+- [x] **Step 2: 实现惰性单上游初始化与真实 dispatch**
 
 新增 `remote_projectile_initialize()`，完整路径为：
 
@@ -248,7 +250,7 @@ COREAPPTRACE version=1 event=network_client_projectile kind=spawn|retire event_i
 
 decode、active 查询或 trace 写失败返回对应错误。最后把该分支接入 `remote_dispatch()`，不能改变其它消息 fallthrough。
 
-- [ ] **Step 3: 接入严格更高 CSNP 的 rebaseline 与销毁**
+- [x] **Step 3: 接入严格更高 CSNP 的 rebaseline 与销毁**
 
 在 `remote_core_snapshot()` 的既有 `snapshot->level_generation > accepted_level` 分支中，World rebaseline 成功后、更新 `accepted_level` 和 pending replay 前：
 
@@ -284,7 +286,7 @@ decode、active 查询或 trace 写失败返回对应错误。最后把该分支
 
 生产 `core_app_remote` 和 `core_app_remote_test` 都链接 `break_projectile_session`；test peer 链接 `break_projectile_replica`。
 
-- [ ] **Step 4: 跑真实 GREEN 与两项生产变异**
+- [x] **Step 4: 跑真实 GREEN 与两项生产变异**
 
 ```bash
 cmake --build build-baseline --parallel 3 --target \
@@ -302,7 +304,7 @@ Expected: 正常与早期负向用例均满足 Task 1，CTest 1/1 PASS。
 
 每项保存原始 RED 输出，精确恢复并重跑，不删除断言，不留下变异或日志到 git。
 
-- [ ] **Step 5: focused 回归并提交**
+- [x] **Step 5: focused 回归并提交**
 
 ```bash
 ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
@@ -324,6 +326,14 @@ git commit -m "feat(core_app): receive projectile replicas in production client"
 
 Tasks 1–2 共用一个 TDD 闭环，不创建已知 RED 的中间提交。
 
+**Tasks 1–2 实际完成记录（2026-12-11）：** 实现提交为 `f69bbbfa820c97c108abdbe3fbb451a3e7038658`。真实生产 `core_app --connect --world-replication` 由 canonical `test_core_app_remote_peer` 驱动，拓扑只记为 real production-client/canonical-test-peer Linux loopback；不是生产服务端/生产客户端组合。receiver 在 welcome+非零 CSNP 后惰性初始化，本地 manager 仅作单上游 dispatch 适配，一次性 open 不在换代时重用。严格更高 CSNP 在 World rebaseline 后、accepted level/pending replay 更新前 rebaseline projectile；target-limited run 不 close/reset，destroy 在 World/TLS/socket 前按 manager→receiver 清理。九个统计字段来自真实 Session/active 查询和宿主 level/init/rebaseline 状态，dispatch/rebaseline 失败与 run 收尾均刷新。
+
+实际验收为专用 CTest **1/1 PASS**，含正常与 CSNP 前早期拒绝两个用例。正常顺序精确为 spawn 1/1/1/active=1、retire 2/1/1/active=0、rebaseline level=2/active=0、spawn 3/1/2/active=1、retire 4/1/2/active=0；最终 spawned/retired=2/2，stale/rejected/overloaded/active=0，projectile_level=2，initializations/rebaselines=1/1，而 World `level=1 applied=1 rebased=1 acks=1 errors=0 entities=1`。早期用例 CLI=2、peer=0、`applied=0 errors=1` 且九个 projectile 字段全零；两个 port 文件均清理。clock reply 只是有序处理屏障，不是 BRPJ ACK。
+
+实际 TDD 为 CI selection 0/1→1/1、生产初始缺 BRPJ 行为 0/1→实现后 1/1；两项生产变异分别删除 dispatch 和 rebaseline，都取得真实 RED，SHA-256 精确恢复后均 1/1 GREEN。16 项 focused 实测 **16/16 PASS（28.27 秒）**。macOS Snowflake 选择式为 **33** 项注册配置，没有远端 macOS 运行证据。新增 parity id 为 `CRY-NETWORK-REMOTE-PROJECTILE-001`，证据只为 **source-derived + unit/focused + real production-client/canonical-test-peer Linux loopback**，不回溯升级旧条目。
+
+Tasks 1–2 规格/质量评审已通过。Task 3 whole-branch 独立评审已返回：无 Critical/Important，唯一原 **Deferred Minor** 已由修复提交 `ffe48ee984f54689f1ff86f1543d50a974be5404` 关闭；`test_core_app_remote_launch.cmake` 的无条件 `World run passed` 已改为中性 `production core_app remote exited with expected rc=${client_rc}`，不改变 EXPECTED_RC 行为或任何测试断言。修复波复跑真实 `test_core_app_network_remote_projectile` 与既有 `test_core_app_network_remote_world`，各 **1/1 PASS**；随后 parent 已完成 Task 3 Steps 1–2。完整全量和仓库合同已完成；最终 HEAD 合同、文档提交、push、Actions/PR 和最终 SHA 仍为 **PENDING**。
+
 ---
 
 ### Task 3: 文档、独立评审、完整门禁与远端交付
@@ -341,13 +351,13 @@ Tasks 1–2 共用一个 TDD 闭环，不创建已知 RED 的中间提交。
 **Interfaces:**
 - Produces: `CRY-NETWORK-REMOTE-PROJECTILE-001` 的生产客户端/canonical 对端证据，不回溯升级旧条目。
 
-- [ ] **Step 1: 同步事实并做 whole-branch 独立评审**
+- [x] **Step 1: 同步事实并做 whole-branch 独立评审**
 
 记录真实生产 CLI、惰性初始化、本地 manager 适配、一次性 open、严格更高 CSNP rebaseline、诊断刷新、销毁、双用例和精确计数。明确真实生产服务端组合仍受单 combat slot 前置约束，不能把 canonical peer 写成它。
 
 调用 `superpowers:requesting-code-review`，评审 `4637da7f27e953f15216ad0b133229d70daf494c..HEAD` 的完整实际差异及文档。Critical/Important 必须先 RED 再修复并 scoped 复审；Minor 记录并由终审分诊，不静默丢弃。
 
-- [ ] **Step 2: focused、全部 fuzz、no-tests 与 sanitizer**
+- [x] **Step 2: focused、全部 fuzz、no-tests 与 sanitizer**
 
 运行 Task 2 的精确 16 项 focused，再执行：
 
@@ -372,7 +382,7 @@ TSAN_OPTIONS=halt_on_error=1 ctest --test-dir build-combat-tsan \
   -R '^test_core_app_network_remote_projectile$'
 ```
 
-预期 ASan 选择为 **12 项**，TSan 新增真实生产 remote projectile 为 **1 项**；都以实际输出为准。再构建默认 no-tests 和带真实 remote 的 no-tests：
+实际结果为 focused **16/16 PASS（28.31 秒）**、全部 fuzz **36/36 PASS（6.70 秒）**、ASan+UBSan/LSan **12/12 PASS（24.28 秒）**；TSan 直接 receiver/Session/replica **10/10、35/35、10/10**，真实生产 remote projectile TSan **1/1 PASS（0.28 秒）**，均无诊断。默认与 Snowflake-enabled no-tests `core_app` 构建均通过。原始日志在本机 `build-baseline/remote-projectile-final/`、`build-combat-asan/remote-projectile-final/` 和 `build-combat-tsan/remote-projectile-final/`。再构建默认 no-tests 和带真实 remote 的 no-tests：
 
 ```bash
 cmake --build build-baseline/task3-no-tests --parallel 3 --target core_app
@@ -385,7 +395,7 @@ cmake --build build-baseline/remote-projectile-no-tests --parallel 3 --target co
 
 不新增私有脚本。ASan/TSan 的特定 remote 回路不得外推为全进程 Lua/core_app、实体平台或所有配置通过。
 
-- [ ] **Step 3: 完整构建、全量与仓库合同**
+- [x] **Step 3: 完整构建、全量与仓库合同**
 
 ```bash
 cmake --build build-baseline --parallel 3
@@ -409,7 +419,7 @@ git diff --check
 git status --short --branch
 ```
 
-新增一个 CTest，推导全量 **655 = 651 PASS + 4 个既有 SKIP + 0 FAIL**，fuzz 仍为 36；以实际输出为准，skip 不计 PASS。macOS Snowflake 配置为 33 项，不把配置当成远端通过。
+实际未过滤 CTest 为 **655 项 = 651 PASS + 4 个既有 SKIP + 0 FAIL（372.49 秒）**，fuzz 已独立实测 **36/36 PASS（6.70 秒）**。四个 skip 为 D3D12 dependency gate 与三个 core_app NM 能力合同，不计 PASS。完整普通构建、显式 fuzz targets 和全量后 no-tests 复建均成功；命名、源码编码、CI 执行语义合同 **3/3 PASS（3.62 秒）**，`git diff --check` 通过。macOS Snowflake 配置为 33 项，不把配置当成远端通过，远端执行仍是 PENDING。
 
 - [ ] **Step 4: 验证提交和最终 HEAD 合同**
 

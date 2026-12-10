@@ -439,3 +439,24 @@ snapshot 只有 decode/shape 成功且 level 变化时，才在覆盖旧值前 r
 TDD 的首次真实新代 STALE RED 由 implementer 观察到，但原始 STALE 行未保留。parent 的受控 CI selection、no-rebaseline、retained-old-receiver 变异均另有原始 RED/恢复 GREEN 日志，位于未提交的 `build-baseline/projectile-lifecycle-tdd/`。implementer 报告计划精确 regex **11/11 PASS**；parent 另有生命周期 **1/1 PASS**。规格/质量评审在 Minor 修正后分别为 **SPEC PASS**、**QUALITY PASS**。
 
 新 parity 条目为 `CRY-NETWORK-PROJECTILE-LIFECYCLE-001`，只含 **source-derived + unit/focused CTest + real production-server/independent-client Linux loopback**，不回溯提升 SPAWN/SESSION/RECEIVE/LOOPBACK。macOS Snowflake 选择式只配置 **32** 项注册覆盖，远端 macOS 未运行；parent 已实测 focused **13/13 PASS（24.00 秒）**、全部 fuzz **36/36 PASS（6.61 秒）**、ASan+UBSan/LSan **9/9 PASS（23.78 秒）**、TSan 直接 receiver/Session/replica **10/10、35/35、10/10**，no-tests `core_app` 构建通过；未过滤 CTest 实测 **654 项 = 650 PASS + 4 SKIP + 0 FAIL（375.29 秒）**，仓库合同 **3/3 PASS（3.51 秒）**；验证提交 `7193ac3d60c4010b819ccca791da3de99ce40f65` 的最终 HEAD 合同 **3/3 PASS（176.39 秒）**，已 fast-forward 推送；CI **NOT RUN**（Actions 为空），PR 为 `[]`。最终状态提交不预写自身 SHA。在飞取消、跨连接旧包重放注入、完整生产客户端、远端实体/表现、位置/物理复制、预测、远端 Launch、动态 Cry 差分、跨机、实体平台/GPU 和全进程 Lua/core_app TSan 仍未交付或未验证，长期精确 CryENGINE v3.1.2 Build 1742 parity 继续 active。
+
+
+## 补充（2026-12-11）：生产 remote client 的 canonical BRPJ 接收
+
+实现提交 `f69bbbfa820c97c108abdbe3fbb451a3e7038658` 让正式 `core_app --connect --world-replication` 拥有并应用 `BreakProjectileSession`。对端是扩展后的 `test_core_app_remote_peer projectile` / `projectile_before_snapshot`，使用真实 TLS、CHALLENGE/AUTH-v2、SESW、CSNP、World full/ACK 和 canonical BRPJ。该拓扑是 **real production-client/canonical-test-peer Linux loopback**，不是 real production-server/production-client；生产 combat 服务端仍只有供开火端占用的一个连接 slot，完整生产组合留待双连接和独立开火端设计。
+
+生产宿主在 welcome session 非零且已接受非零 CSNP level 后，才按当前 `accepted_level` 惰性创建单上游 manager/receiver。本地 bind/begin_auth/auth_succeeded 只把已完成的真实认证适配到 dispatch manager，不是第二次网络认证。成功 attach/bind/auth 后终身只 open 一次；CSNP 前输入明确 `protocol_errors++` 并 REJECTED。实际 socket envelope 的 message id/version/sequence/payload/size 形成同步 borrowed `BreakNetEvent`，经 manager adapter 调用真实 decoder/store；adapter false 或 last_result 非 OK 都进入拒绝/失败路径，decoder 重读只产生诊断 trace。
+
+更高 CSNP 只有严格递增才进入换代：先完成既有 World rebaseline，再对存在的 projectile receiver rebaseline，随后才更新 accepted level 并回放 pending World。projectile store 清活跃槽、重置代内 projectile id 高水位但保留 event 高水位，active 必须为 0；同代不调用，receiver 不存在时不预创建，也不重开一次性对象。World/projectile 无跨资源回滚。target-limited run 不 close/reset receiver；销毁在 World/TLS/socket 清理前按 manager→receiver 顺序执行。无 receiver 的早期失败也走同一安全销毁边界。
+
+九个新 stats 字段依次为 spawned、retired、stale、rejected、overloaded、active、level、initializations、rebaselines。前五个来自 Session stats，active 来自真实 store 查询，后三个由宿主维护；dispatch/rebaseline 后包括失败以及 run 收尾都刷新，公开 void getter 只复制已验证状态。最终 trace 在原 `entities` 后追加这九项，不改原 remote auth/world 字段或顺序。
+
+专用 CTest `test_core_app_network_remote_projectile` 实测 **1/1 PASS**，双用例的实际结果为：
+
+- 正常：peer/client 均 0；trace 顺序是 spawn(event=1,id=1,level=1,active=1) → retire(event=2,id=1,level=1,active=0) → projectile rebaseline(level=2,active=0) → spawn(event=3,id=1,level=2,active=1) → retire(event=4,id=1,level=2,active=0)。最终 `session=1 level=1 tick=1 applied=1 rebased=1 acks=1 need_full=0 errors=0 entities=1`，以及 `projectile_spawned=2 projectile_retired=2 projectile_stale=0 projectile_rejected=0 projectile_overloaded=0 projectile_active=0 projectile_level=2 projectile_initializations=1 projectile_rebaselines=1`。World 可见 level=1 与 projectile level=2 分离。
+- 早期：peer=0、生产 CLI=2，最终 `applied=0 errors=1`，所有 projectile 计数、active、level、initializations、rebaselines 都为 0；旧实现的 CLOSED/errors=0 没有被当成正确拒绝。
+- 两个用例都删除 port 文件。最后 clock request/reply 是 TLS/TCP 有序处理屏障，不是 BRPJ 应用层 ACK、重传或跨机证据。
+
+夹具仅修正无关 World snapshot matcher：现有 `peer_send_full()` 使用内容 hash，本次实际 `snapshot=9089082597983675954`，故从字面量 1 改为 `[1-9][0-9]*` 非零匹配。所有 projectile 事件和统计以及其它原 stats 断言仍精确。TDD 证据为 CI registration 0/1→1/1、真实生产缺 dispatch 的 0/1 行为 RED→1/1 GREEN；省略 dispatch 与跳过 projectile rebaseline 两项生产变异分别因缺事件/统计、第二代 id=1 STALE 而 RED，SHA-256 恢复后均 1/1 GREEN。Tasks 1–2 focused 为 **16/16 PASS（28.27 秒）**。
+
+新增 `CRY-NETWORK-REMOTE-PROJECTILE-001`，只允许 **source-derived + unit/focused + real production-client/canonical-test-peer Linux loopback**，不回溯提升任何旧条目。macOS Snowflake **33** 项只是选择式注册配置，远端未运行。whole-branch 评审无 Critical/Important，唯一 launcher Minor 已由 `ffe48ee984f54689f1ff86f1543d50a974be5404` 修复并复审关闭。parent 实测 focused **16/16（28.31 秒）**、fuzz **36/36（6.70 秒）**、ASan+UBSan/LSan **12/12（24.28 秒）**、TSan 直接库 **10/10 + 35/35 + 10/10** 和真实 remote projectile TSan **1/1**；两种 no-tests 及完整普通/显式 fuzz 构建通过。未过滤全量实测 **655 项 = 651 PASS + 4 SKIP + 0 FAIL（372.49 秒）**，全量后 no-tests 复建与仓库合同 **3/3 PASS（3.62 秒）** 通过；最终 HEAD 合同、提交/push、Actions/PR 和最终 SHA 仍为 **PENDING**；不得沿用前序切片的完整回归或远端数字。远端实体/表现、位置/物理状态复制、预测、应用层 ACK/重试、远端 Launch、动态 Cry、跨机、实体平台/GPU 和全进程 Lua/core_app TSan 仍未交付或未验证。

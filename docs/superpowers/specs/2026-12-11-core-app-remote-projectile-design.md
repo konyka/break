@@ -2,17 +2,17 @@
 
 日期：2026-12-11
 
-状态：设计待 TDD 实现。范围是真实生产 `core_app --connect` 接收并应用 canonical BRPJ，不是生产服务端到生产客户端的完整组合，也不是远端实体、表现或 Launch。
+状态：Tasks 1–2 已实现并取得真实生产 CLI 的 focused/TDD 证据；Task 3 的 whole-branch 评审及 focused/fuzz/sanitizer/no-tests 门禁已完成。范围是真实生产 `core_app --connect` 接收并应用 canonical BRPJ，不是生产服务端到生产客户端的完整组合，也不是远端实体、表现或 Launch。完整全量已完成；最终 HEAD 合同、提交/推送和远端结果仍为 PENDING。
 
 ## 1. 当前事实与目标
 
-当前基线为 `4637da7f27e953f15216ad0b133229d70daf494c`。已有独立 `test_core_app_net_client` 的真实 core_app 服务端回路、换代和重连证据，但正式生产远程客户端仍没有 `BreakProjectileSession` 字段、链接或消息分支。
+设计时基线为 `4637da7f27e953f15216ad0b133229d70daf494c`。已有独立 `test_core_app_net_client` 的真实 core_app 服务端回路、换代和重连证据，但当时正式生产远程客户端仍没有 `BreakProjectileSession` 字段、链接或消息分支。实现后的当前事实和证据见 §8。
 
-当前事实：
+设计时事实：
 
 - `core_app --connect` 由 `engine/apps/core_app/main.c` 创建并运行 `CoreAppRemoteClient`，不创建本地权威 `CoreApp`、物理或 combat runtime。
 - `CoreAppRemoteClient` 已完成真实 socket、TLS、CHALLENGE/AUTH-v2 和唯一 SESW welcome；`stats.session_id` 来自 welcome。
-- `remote_dispatch()` 当前没有 `BREAK_NET_MESSAGE_ID_PROJECTILE_REPLICA` 分支。合法 BRPJ 能通过 envelope registry 校验，却被静默忽略。
+- 设计时 `remote_dispatch()` 没有 `BREAK_NET_MESSAGE_ID_PROJECTILE_REPLICA` 分支。合法 BRPJ 能通过 envelope registry 校验，却被静默忽略；这一缺口已由 §8 记录的实现关闭。
 - 首个合法 CSNP 初始化 World；更高 level 经既有严格递增分支 rebaseline。welcome 本身没有 level，receiver 创建需要非零 level。
 - `BreakProjectileSession` 已提供 canonical decode/apply、单上游一次性 open、统计和显式 rebaseline，不需要新 codec、store 或 Snowflake 传输实现。
 
@@ -157,9 +157,9 @@ driver 必须验证：
    每项精确恢复并重跑 GREEN，不留变异或日志到 git。
 5. 回归 remote auth、remote world、现有普通/drop/lifecycle 独立回路、receiver/Session/replica、公共 C++20、CI 执行语义、全部 fuzz、no-tests 和适用 sanitizer。
 
-新增一个 CTest 后，当前 654 项推导为 **655 = 651 PASS + 4 个既有 SKIP + 0 FAIL**；fuzz 仍为 36，macOS Snowflake 选择为 33。全部以实际输出为准，skip 不计 PASS。
+新增一个 CTest 后实测 **655 项 = 651 PASS + 4 个既有 SKIP + 0 FAIL（372.49 秒）**；fuzz 为 **36/36 PASS（6.70 秒）**，macOS Snowflake 选择配置为 33。四个 skip 不计 PASS；命名、源码编码、CI 执行语义合同 **3/3 PASS（3.62 秒）**。远端 macOS 执行仍为 PENDING。
 
-独立 whole-branch 评审检查真实 CLI 拓扑、初始化/一次性 open、换代顺序、失败与销毁、统计真实性、World/projectile level 区分和证据边界。最终 HEAD 重跑 crash/compat/CTest 配置合同；远端仍为祖先时才 fast-forward，核对完整 SHA、Actions 和 PR。
+独立 whole-branch 评审已检查真实 CLI 拓扑、初始化/一次性 open、换代顺序、失败与销毁、统计真实性、World/projectile level 区分和证据边界；无 Critical/Important，唯一 launcher Minor 已由 `ffe48ee984f54689f1ff86f1543d50a974be5404` 修复并经 scoped 复审 ADDRESSED。最终 HEAD 重跑 crash/compat/CTest 配置合同；远端仍为祖先时才 fast-forward，核对完整 SHA、Actions 和 PR。这些最终 HEAD 与远端步骤仍为 PENDING。
 
 ## 7. 明确剩余边界
 
@@ -173,3 +173,25 @@ driver 必须验证：
 - 自动重连、多服务器、动态 Cry 差分、跨机、实体平台/GPU、全进程 Lua/core_app TSan。
 
 长期 CryENGINE v3.1.2 Build 1742 精确行为 parity 继续 active。
+
+## 8. Tasks 1–2 实现与实测记录（2026-12-11）
+
+实现提交为 `f69bbbfa820c97c108abdbe3fbb451a3e7038658`。实际接收宿主是生产 `core_app --connect --world-replication`，由 `test_core_app_remote_peer projectile|projectile_before_snapshot` 提供 canonical TLS/AUTH-v2 测试对端；没有新增生产 CLI 后门、公共 receiver API、wire 格式或 Snowflake 修改。证据拓扑严格为 **real production-client/canonical-test-peer Linux loopback**，不是 real production-server/production-client。真实生产服务端组合仍受唯一 combat slot 必须留给开火端的前置约束。
+
+`CoreAppRemoteClient` 现拥有本地单上游 manager/receiver。首个 BRPJ 只有在 welcome session 非零且已接受非零 CSNP level 后才按 `accepted_level` 惰性创建，依次 attach、bind、本地 begin_auth/auth_succeeded 适配并完成终身一次 open；本地认证推进不是对服务端的第二次密码学认证。BRPJ 早于首个 CSNP 时增加 `protocol_errors` 并返回 REJECTED。实际 envelope 以同步 borrowed payload 经 manager adapter 进入真实 receiver/store；只有 adapter 成功且 `last_result=OK` 才接受，canonical decoder 的重读只用于 trace，不做第二次 apply。
+
+严格更高 CSNP 在既有 World rebaseline 成功后、更新 `accepted_level` 和 pending replay 前对既有 projectile receiver 执行 rebaseline，不重开一次性对象。它清活跃槽和代内 projectile 高水位、保留 event 高水位及 Session 统计，并要求刷新后的 active=0；World/projectile 没有跨资源回滚。九个 `u64` 字段按 §4 顺序追加到原 stats 尾部，五个 Session 计数和 active 来自真实查询，level/init/rebaseline 由宿主维护；dispatch/rebaseline（含失败）及 run 收尾刷新，void getter 不隐藏查询失败。target-limited World run 不 close/reset receiver；destroy 在 World/TLS/socket 清理前按 manager→receiver 顺序执行，早期用例覆盖没有 receiver 的销毁路径。
+
+专用 `test_core_app_network_remote_projectile` 实测 **1/1 PASS**，内部包含正常和早期拒绝两个真实 CLI 用例。正常用例的 peer/client 均退出 0，严格事件顺序为 spawn(event=1,id=1,level=1,active=1) → retire(event=2,id=1,level=1,active=0) → rebaseline(level=2,active=0) → spawn(event=3,id=1,level=2,active=1) → retire(event=4,id=1,level=2,active=0)。最终原字段精确为 `session=1 level=1 tick=1 applied=1 rebased=1 acks=1 need_full=0 errors=0 entities=1`，projectile 字段精确为：
+
+```text
+projectile_spawned=2 projectile_retired=2 projectile_stale=0 projectile_rejected=0 projectile_overloaded=0 projectile_active=0 projectile_level=2 projectile_initializations=1 projectile_rebaselines=1
+```
+
+早期用例的实际生产 CLI 退出 2、peer 退出 0，最终 `applied=0 errors=1`，九个 projectile 字段全为 0；两个用例的 port 文件均删除。clock reply 只是有序 TLS/TCP 处理屏障，不是 BRPJ ACK。World 可见 level=1 与 projectile level=2 保持分离。
+
+夹具修正有明确事实边界：既有 `peer_send_full()` 的 World snapshot ID 是内容 hash，本次正常 trace 的实际值为 `snapshot=9089082597983675954`，不是字面量 1。因此只把该无关 matcher 从 `snapshot=1` 改为 `snapshot=[1-9][0-9]*`；所有 BRPJ 事件、全部 projectile 统计和其它原 stats 断言继续保持精确，没有修改生产 snapshot 语义或删除断言。
+
+TDD 原始证据包括：CI 注册在 workflow 修正前 **0/1 PASS**、修正后 **1/1 PASS**；生产初始行为因 BRPJ 被忽略而 **0/1 PASS**，不是构建失败冒充 RED。省略 BRPJ dispatch 的变异因缺 spawn/统计而 RED，跳过 projectile rebaseline 的变异使第二代 id=1 STALE、生产 CLI 退出 2；两项均按 SHA-256 精确恢复并重跑 **1/1 PASS**。Tasks 1–2 的 16 项 focused 实测 **16/16 PASS（28.27 秒）**，包含新生产回路、既有 remote auth/world、combat/projectile、receiver/wire/registry、公共 C++20 和 CI 执行语义。macOS Snowflake 的 **33** 项仅为注册/执行配置合同，不是远端运行。
+
+新增 `CRY-NETWORK-REMOTE-PROJECTILE-001` 的证据仅为 **source-derived + unit/focused + real production-client/canonical-test-peer Linux loopback**，不回溯升级 SPAWN、SESSION、RECEIVE、LOOPBACK 或 LIFECYCLE。Tasks 1–2 的规格/质量评审已通过；Task 3 whole-branch 无 Critical/Important，唯一 launcher Minor 已由 `ffe48ee984f54689f1ff86f1543d50a974be5404` 改为中性退出码诊断并经 scoped 复审 ADDRESSED。parent 实测 focused **16/16（28.31 秒）**、fuzz **36/36（6.70 秒）**、ASan+UBSan/LSan **12/12（24.28 秒）**、直接 TSan **10/10 + 35/35 + 10/10** 和真实 remote projectile TSan **1/1（0.28 秒）**，两种 no-tests 构建及完整普通/显式 fuzz 构建通过。未过滤全量实测 **655 项 = 651 PASS + 4 SKIP + 0 FAIL（372.49 秒）**，全量后 no-tests 复建及仓库合同 **3/3（3.62 秒）** 通过；最终 HEAD 合同、文档提交、push、Actions/PR 和最终 SHA 仍为 **PENDING**；不得把前序切片的 654/653 项或远端收据转记为本切片结果。
