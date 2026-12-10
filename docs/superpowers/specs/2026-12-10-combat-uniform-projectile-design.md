@@ -2,7 +2,7 @@
 
 日期：2026-12-10
 
-状态：设计已依据既定 CryENGINE 行为对齐目标定稿。实现、真实 loopback 与独立复审已完成；focused、fuzz、ASan+UBSan/LSan、适用库级 TSan、no-tests 和完整 649 项普通 CTest 均已通过。最终 HEAD 合同与远端交付待执行。本文只定义一个可验收的小切片，不是完整 projectile、CryAction 或 CryENGINE 的完成声明。
+状态：设计已依据既定 CryENGINE 行为对齐目标定稿。实现、真实 loopback 与独立复审已完成；focused、fuzz、ASan+UBSan/LSan、适用库级 TSan、no-tests 和组合树完整 649 项普通 CTest 均已通过。实现/验证提交 `24a95e46` 的三项最终 HEAD 合同为 3/3，并已推送到 `origin/cryengine-behavior-parity`；独立分支 push 不触发主 CI，实际 Actions 为空、PR 为无，CI 保持 NOT RUN。最终状态文档提交自身也必须重跑同一合同并 fast-forward 推送。本文只定义一个可验收的小切片，不是完整 projectile、CryAction 或 CryENGINE 的完成声明。
 
 ## 1. 当前事实与目标
 

@@ -16206,7 +16206,7 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **当前边界**：最终 HEAD archive 与实际远端状态仍待取得；本节在二者完成前不是切片完成收据。完整 core_app/Lua 全进程 TSan、参考引擎动态差分、真实 GPU 截图、实体平台和跨机均为 NOT RUN，不由库级或 Linux 本地结果外推。
 
 
-## 权威匀速点弹丸（2026-12-10，交付收尾中）
+## 权威匀速点弹丸（2026-12-10，已交付独立分支）
 
 - **实现分解**：`931014f6` 原子发射，`b75b28f2` 扫掠/寿命/首次碰撞，`f0e51c61` Session 延迟事件与上下文，`024ee2cb` 真实物理/生产 tick，`cbc32c54` 独立客户端真实回路，`f2377139` 评审生命周期修复，`c186e231` CLI/命名修复。这些提交在保留远端 `00827d53` 编译器修复后重新应用，未改写远端历史。参考为固定 CryENGINE v3.1.2；网络继续使用既有 Snowflake pin，未复制或修改传输源码。
 - **TDD 与覆盖**：每个域、Session、runtime 行为先取得缺 API 或行为 RED。初速度、容量原子性、扫掠距离、命中后释放、到期顺序、provider/伤害错误、通知容量、close/key 复用、换代、重复 advance 与继承速度均有直接断言。实际变异均 RED 后精确恢复；测试夹具错误与等价变异没有冒充产品缺陷。
@@ -16214,5 +16214,6 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **独立评审**：发现 destroy 的非 owner/忙时释放风险。修复后 NULL 返回 OK，非 owner/busy 返回 REJECTED 且不释放，合法 owner 才能销毁；accessor 与直接 transport 配置也补齐边界。复审 Ready to merge: Yes，无剩余 Critical/Important。评审本身未运行测试，验证由主实现另行执行。
 - **已执行验证**：focused CTest 8/8；全部 fuzz 35/35；ASan+UBSan/LSan 下库、公共头、新旧真实进程与 wire fuzz 8/8，无 sanitizer/leak 诊断；库级 TSan 的 projectile/combat/Session/core_app combat 为 18/18、11/11、24/24、18/18，共 71/71；no-tests core_app 构建通过。
 - **完整回归中间记录**：首轮 649 项仅有 `test_repo_naming_contract`、`test_core_app_contract_compat`、`test_core_app_ctest_config_contract` 三项失败。根因是无 transport 条件排除了新 CLI，以及精确参考路径 `Game/GameDll` 未被外部文档白名单覆盖。`c186e231` 补齐无 transport 的明确 unavailable、保留联网校验并仅放行该精确路径；命名、联网 CLI 和无 transport 嵌套合同 3/3 通过，独立复核无新增 Critical/Important。修复后的完整回归与最终 HEAD 合同另行记录，不改写首轮 RED。
-- **最终本地回归**：`c186e231` 修复后的原工作区完整普通构建成功，649 项 CTest 为 **645 PASS + 4 个既有条件 SKIP、0 失败**，耗时 362.17 秒。包含远端 `00827d53` 的组合树首次回归为 611 PASS + 4 SKIP + 34 个 fuzz 失败/Not Run；根因是 fuzzer 的 `EXCLUDE_FROM_ALL` 需要按 CI 显式构建，而非产品断言失败。补齐 28 个 fuzz target 后，未过滤的完整重跑为 **645 PASS + 4 SKIP + 0 失败**，耗时 **363.56 秒**；skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`。组合树 no-tests core_app 构建通过；最后 CLI 修复后的 ASan+UBSan/LSan 新旧真实回路与 CLI 合同另为 3/3。最终 HEAD 合同在本验证记录提交后重跑，不使用父提交结果。
-- **当前边界**：实际远端收据尚待本切片收尾，不能提前称为远端交付完成。完整 projectile 参数/物理/表现、弹丸复制与预测、完整生产客户端、全进程 Lua/core_app TSan、参考动态差分、实体平台、真实 GPU 和跨机均为 NOT RUN。长期 CryENGINE parity 继续 active。
+- **最终本地回归**：`c186e231` 修复后的原工作区完整普通构建成功，649 项 CTest 为 **645 PASS + 4 个既有条件 SKIP、0 失败**，耗时 362.17 秒。包含远端 `00827d53` 的组合树首次回归为 611 PASS + 4 SKIP + 34 个 fuzz 失败/Not Run；根因是 fuzzer 的 `EXCLUDE_FROM_ALL` 需要按 CI 显式构建，而非产品断言失败。补齐 28 个 fuzz target 后，未过滤的完整重跑为 **645 PASS + 4 SKIP + 0 失败**，耗时 **363.56 秒**；skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`。组合树 no-tests core_app 构建通过；最后 CLI 修复后的 ASan+UBSan/LSan 新旧真实回路与 CLI 合同另为 3/3。验证记录提交 `24a95e46c1b8bb6864b0d3f11d0afa6aa206fd9e` 的 crash/compat/CTest 配置三项最终 HEAD 合同为 **3/3 PASS、0 失败**，耗时 **186.06 秒**。最终状态文档提交自身也按同一命令验证，不使用父提交结果。
+- **远端收据**：`24a95e46c1b8bb6864b0d3f11d0afa6aa206fd9e` 已 fast-forward 推送到 `origin/cryengine-behavior-parity`，`git ls-remote` 返回同一 SHA。主 CI 只由 master push/PR、周计划或手动 dispatch 触发，本独立分支 push 不触发；实际 `gh run list` 为空、`gh pr list` 为 `[]`，所以 CI 为 **NOT RUN**、PR 为无，不声称远端测试通过。最终状态文档提交以自身 HEAD 重验后 fast-forward；其完整 SHA 由最终 `ls-remote` 和交付回复记录，不在文件内自引用。原工作区和外部管理的临时 worktree 均保留，不合入 master。
+- **当前边界**：完整 projectile 参数/物理/表现、弹丸复制与预测、完整生产客户端、全进程 Lua/core_app TSan、参考动态差分、实体平台、真实 GPU 和跨机均为 NOT RUN。长期 CryENGINE parity 继续 active。

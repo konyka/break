@@ -833,7 +833,7 @@ Expected: 所有命令实际退出 0，无 sanitizer/leak 报告。库级 TSan �
 
 - [x] **Step 4: 完整普通回归与最终 HEAD archive**
 
-  实际结果：原工作区修复后的完整普通构建成功；649 项 CTest 为 645 PASS + 4 个既有条件 SKIP、0 失败，耗时 362.17 秒。包含远端编译器修复的组合树首次回归为 611 PASS + 4 SKIP + 34 个 fuzz 失败/Not Run，耗时 362.62 秒；根因是 `ENGINE_BUILD_FUZZ_SMOKE=ON` 只注册测试，而 fuzzer 均为 `EXCLUDE_FROM_ALL`，默认构建没有生成可执行文件。按 CI 显式构建 28 个 fuzz target 后，完整未过滤重跑为 **645 PASS + 4 SKIP + 0 失败**，耗时 **363.56 秒**。四个 skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计入 PASS。组合树 no-tests core_app 构建成功；最后 CLI 修复后的 ASan+UBSan/LSan 新旧真实回路与 CLI 合同为 3/3。最终 HEAD 合同待本验证记录提交后执行。
+  实际结果：原工作区修复后的完整普通构建成功；649 项 CTest 为 645 PASS + 4 个既有条件 SKIP、0 失败，耗时 362.17 秒。包含远端编译器修复的组合树首次回归为 611 PASS + 4 SKIP + 34 个 fuzz 失败/Not Run，耗时 362.62 秒；根因是 `ENGINE_BUILD_FUZZ_SMOKE=ON` 只注册测试，而 fuzzer 均为 `EXCLUDE_FROM_ALL`，默认构建没有生成可执行文件。按 CI 显式构建 28 个 fuzz target 后，完整未过滤重跑为 **645 PASS + 4 SKIP + 0 失败**，耗时 **363.56 秒**。四个 skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计入 PASS。组合树 no-tests core_app 构建成功；最后 CLI 修复后的 ASan+UBSan/LSan 新旧真实回路与 CLI 合同为 3/3。验证记录提交 `24a95e46c1b8bb6864b0d3f11d0afa6aa206fd9e` 的三项最终 HEAD 合同为 **3/3 PASS、0 失败**，耗时 **186.06 秒**。最终状态文档提交自身仍按同一命令重跑，不沿用父提交结果。
 
 ```bash
 cmake --build build-baseline --parallel 3
@@ -865,7 +865,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 3/3 PASS；文档再改变 HEAD 时重新执行，不使用父提交结果。
 
-- [ ] **Step 5: 提交、推送并核对真实远端状态**
+- [x] **Step 5: 提交、推送并核对真实远端状态**
 
 ```bash
 git add docs/superpowers/specs/2026-12-10-combat-uniform-projectile-design.md \
@@ -880,7 +880,9 @@ gh pr list --repo konyka/break --head cryengine-behavior-parity --state all \
   --json number,title,state,url,headRefOid
 ```
 
-记录最终 SHA 和真实 run/job/PR。空 Actions 列表不是 CI 通过，私有依赖 lane 未执行是 UNAVAILABLE；不绕过权限，不合入 master，保留原 worktree 和外部管理的临时 worktree，除非另有明确要求不删除。长期 CryENGINE parity 目标继续 active。
+实际交付：验证记录提交 `24a95e46c1b8bb6864b0d3f11d0afa6aa206fd9e` 已从 `00827d53` fast-forward 推送到 `origin/cryengine-behavior-parity`，`git ls-remote` 返回同一完整 SHA。`gh run list` 为空、`gh pr list` 为 `[]`；主 CI 只对 master push/PR、周计划和手动 dispatch 触发，所以本分支 CI 是 NOT RUN，不是 PASS。最终状态文档提交必须在自身 HEAD 重跑三项合同并再次 fast-forward 推送；其自身完整 SHA 不在文件内自引用，由最终 `ls-remote` 和交付回复记录。
+
+记录真实 run/job/PR。空 Actions 列表不是 CI 通过，私有依赖 lane 未执行是 UNAVAILABLE；不绕过权限，不合入 master，保留原 worktree 和外部管理的临时 worktree，除非另有明确要求不删除。长期 CryENGINE parity 目标继续 active。
 
 ## 计划自审记录
 
