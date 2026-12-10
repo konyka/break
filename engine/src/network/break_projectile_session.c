@@ -15,11 +15,41 @@ struct BreakProjectileSession {
 static bool receive_projectile(BreakConnectionKey connection,
                                const BreakNetOwnedMessage *message, void *user_data) {
     BreakProjectileSession *session = (BreakProjectileSession *)user_data;
-    (void)connection;
-    (void)message;
-    session->last_result = BREAK_PROJECTILE_REPLICA_REJECTED;
-    session->stats.rejected++;
-    return false;
+    if (!session) return false;
+    if (!session->open || session->connection != connection || !message) {
+        session->last_result = BREAK_PROJECTILE_REPLICA_REJECTED;
+        session->stats.rejected++;
+        return false;
+    }
+    if (message->message_id != BREAK_NET_MESSAGE_ID_PROJECTILE_REPLICA ||
+        message->protocol_version != BREAK_PROJECTILE_WIRE_VERSION) {
+        session->last_result = BREAK_PROJECTILE_REPLICA_INVALID;
+        session->stats.rejected++;
+        return false;
+    }
+    BreakProjectileReplicaEvent event;
+    if (break_projectile_replica_decode((const u8 *)message->data, message->size, &event) !=
+        BREAK_PROJECTILE_WIRE_OK) {
+        session->last_result = BREAK_PROJECTILE_REPLICA_INVALID;
+        session->stats.rejected++;
+        return false;
+    }
+    session->last_result = break_projectile_replica_apply(session->store, &event);
+    switch (session->last_result) {
+        case BREAK_PROJECTILE_REPLICA_OK:
+            if (event.kind == BREAK_PROJECTILE_REPLICA_SPAWN) session->stats.spawned++;
+            else session->stats.retired++;
+            return true;
+        case BREAK_PROJECTILE_REPLICA_STALE:
+            session->stats.stale++;
+            return true;
+        case BREAK_PROJECTILE_REPLICA_OVERLOAD:
+            session->stats.overloaded++;
+            return false;
+        default:
+            session->stats.rejected++;
+            return false;
+    }
 }
 
 BreakProjectileSession *break_projectile_session_create(
