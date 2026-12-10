@@ -264,13 +264,13 @@ TEST(projectile_replica_spawn_precedes_shot_and_preserves_launch_fields) {
     ASSERT_EQ(spawn->owner_id, fixture.shooter_id);
     ASSERT_EQ(spawn->host_id, 0u);
     ASSERT_EQ(spawn->weapon_id, 1u);
-    ASSERT_EQ(spawn->initial_position.x, 1.0f);
-    ASSERT_EQ(spawn->initial_position.y, 2.0f);
-    ASSERT_EQ(spawn->initial_position.z, 3.0f);
-    ASSERT_EQ(spawn->initial_direction.z, 2.0f);
-    ASSERT_EQ(spawn->inherited_velocity.x, 4.0f);
-    ASSERT_EQ(spawn->inherited_velocity.y, 5.0f);
-    ASSERT_EQ(spawn->inherited_velocity.z, 6.0f);
+    ASSERT_EQ(spawn->initial_position.e[0], 1.0f);
+    ASSERT_EQ(spawn->initial_position.e[1], 2.0f);
+    ASSERT_EQ(spawn->initial_position.e[2], 3.0f);
+    ASSERT_EQ(spawn->initial_direction.e[2], 2.0f);
+    ASSERT_EQ(spawn->inherited_velocity.e[0], 4.0f);
+    ASSERT_EQ(spawn->inherited_velocity.e[1], 5.0f);
+    ASSERT_EQ(spawn->inherited_velocity.e[2], 6.0f);
     ASSERT_EQ(fixture.emitted.values[0].event_id, 2u);
     u8 wire[BREAK_PROJECTILE_WIRE_BYTES];
     ASSERT_EQ(break_projectile_replica_encode(spawn, wire, sizeof(wire)),
@@ -382,7 +382,7 @@ Expected: SPAWN/失败/默认兼容测试 GREEN，既有 25 项编号不变。
 
 新增 `projectile_replica_callbacks_cannot_reenter_session`：设置 `replica_reenter=true`，经历 SPAWN 和 EXPIRED；两次回调中的 nested pump 合计处理 0，`replica_nested_advance_count=2` 且 `replica_nested_advance[0]`、`[1]` 均为 `BREAK_KERNEL_REJECTED`，外层权威完成及 trace 保持正常。
 
-把既有 `close_and_key_reuse_keep_original_projectile_context` 改用 replica fixture，增加 SPAWN/RETIRE 的 owner 都等于原 `shooter_id`、新连接不会改写 pending owner 的断言。
+把既有 `close_and_key_reuse_keep_original_projectile_context` 改用 replica fixture，增加以下断言：SPAWN `owner_id` 等于原 `shooter_id`；RETIRE `owner_id` 按 canonical 规则保持 `0`；延迟 BRCE DAMAGE 的 `source` 仍等于原 `shooter_id`。新连接不得改写 pending 中的原始伤害来源，不得把 owner 塞进 RETIRE 的非 canonical 负载。
 
 Run:
 
@@ -491,8 +491,8 @@ u32 break_combat_session_publish_projectile_all(
     ASSERT_EQ(decoded.event_id, 41u);
     ASSERT_EQ(decoded.projectile_id, 2u);
     ASSERT_EQ(decoded.owner_id, fixture.shooter_id);
-    ASSERT_EQ(decoded.initial_direction.z, 1.0f);
-    ASSERT_EQ(decoded.inherited_velocity.z, 6.0f);
+    ASSERT_EQ(decoded.initial_direction.e[2], 1.0f);
+    ASSERT_EQ(decoded.inherited_velocity.e[2], 6.0f);
     break_net_message_release(&outbound);
 ```
 
@@ -693,3 +693,4 @@ gh pr list --repo konyka/break --head cryengine-behavior-parity --state all \
 - 规格 §8 的文档、独立评审、sanitizer、全量和远端事务由 Task 4 执行。
 - 类型一致：typed 回调使用 `BreakProjectileReplicaEvent`；publisher 使用 `BreakNetSendResult`；projectile/event id 为 u64，owner/host 为 `BreakNetEntityId`；统计新增字段为 u64。
 - 首次 Task 1 RED 证实计划误把 registry 的 `payload_limit` 当成精确长度。实际 `break_net_envelope.c:27-40` 只执行上限检查，因此计划已改为 envelope 接受 87、拒绝 89/错误版本，BRPJ 精确长度仍由既有 decoder 的 0..87 全截断测试负责；不扩大全局 envelope 改动。两个既有默认 registry 数量断言和 CTest-only 的 CI 语义测试也已纳入正确范围。
+- Task 2 的 SPAWN 27/27 GREEN 后发现 close/key-reuse 文字误要求 RETIRE owner=shooter。`break_projectile_wire.c:64-69` 明确要求 RETIRE owner 为零；计划已修正为 SPAWN 保留原 owner、RETIRE 零负载、BRCE DAMAGE 保留原 source。测试示例的 Vec3 访问也统一为项目实际的 `.e[0..2]`，不改变任何期望值。
