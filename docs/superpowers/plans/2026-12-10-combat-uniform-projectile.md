@@ -698,7 +698,7 @@ git commit -m "feat(core_app): drive projectiles on the authoritative tick"
 - Consumes: 生产 `--combat --combat-projectile`、独立客户端已有 TLS/AUTH-v2、BRCF/BRCE/Aspect 辅助函数。
 - Produces: 新 `combat-projectile` 客户端模式和 `test_core_app_network_combat_projectile` CTest。
 
-- [ ] **Step 1: 写真实进程场景与执行合同 RED**
+- [x] **Step 1: 写真实进程场景与执行合同 RED**
 
 新增 `scenario_combat_projectile`，复用 `CombatClient`、`client_open/client_auth/check_welcome`、`combat_wait_fixture_frames`、真实 snapshot 位置和 `combat_send` 的请求构造，不硬编码关卡坐标。客户端必须：
 
@@ -706,8 +706,8 @@ git commit -m "feat(core_app): drive projectiles on the authoritative tick"
 2. 先收到 SHOT；在至少一个后续服务端 tick 边界内确认 DAMAGE 尚未到达、Aspect health 仍 100，再等待真实延迟命中 93。
 3. 重发 sequence 1，不能再发射、扣弹或扣血。
 4. 连续创建足够弹丸完成一次死亡，逐一等待，不依赖同时瞬时伤害；dead=1、唯一 DEATH，死亡后新请求不产生新伤害。
-5. 发一个被现有真实墙遮挡的请求，只收到 SHOT/BLOCKED 统计，health 不变。
-6. 输出 `accepted`、`duplicates`、`damage_events`、`death_events`、`health`、`dead`、`protocol_errors`、`delayed_hits`、`blocked`，驱动逐项精确断言。
+5. 墙体位置不在当前网络观察面中，不猜坐标；真实墙的 miss/blocked/槽位复用由 Task 4 的真实 runtime 用例验收，本客户端不虚构该证据。
+6. 输出 `accepted`、`duplicates`、`damage_events`、`death_events`、`health`、`dead`、`protocol_errors`、`delayed_hits`、`quiet_frames`，驱动逐项精确断言。
 
 驱动 `MODE=combat_projectile` 映射客户端 `combat-projectile`，服务端参数精确为 `--aspect-replication --combat --combat-projectile`。断言 SHOT 的 event id 早于相应 DAMAGE，且报告 `delayed_hits>=1`、`protocol_errors=0`。离线/联网的非 network trace 仍逐行相同。
 
@@ -721,7 +721,7 @@ add_test(NAME test_core_app_network_combat_projectile
         -DNET_CLIENT=$<TARGET_FILE:test_core_app_net_client>
         -DASSET_DIR=${CMAKE_CURRENT_SOURCE_DIR}/assets/core_app
         -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/core_app_network_combat_projectile
-        -DSCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_combat_reload.scenario
+        -DSCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_network_loopback.scenario
         -DTLS_CERT=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_cert.pem
         -DTLS_KEY=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_key.pem
         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_network.cmake)
@@ -731,7 +731,7 @@ set_tests_properties(test_core_app_network_combat_projectile PROPERTIES
 
 先修改 CI 合同让 macOS Snowflake 选择式包含新测试且注册/执行数为 30，workflow 同步修改。在 workflow 未改时该合同必须 RED；不要只改数字。
 
-- [ ] **Step 2: 运行旧服务端取得真实行为 RED**
+- [x] **Step 2: 运行旧服务端取得真实行为 RED**
 
 Run:
 
@@ -741,9 +741,11 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error \
   -R '^(test_core_app_network_combat_projectile|test_ci_execution_semantics)$'
 ```
 
-Expected: 缺注册/模式先合同 RED；接入驱动但未启用生产能力时因即时命中、缺延迟证据或缺 stats 而 RED，不能用错误二进制/缺客户端充当 RED。
+Expected: 缺注册/模式先合同 RED。Task 4 已在生产实现前取得 14/18 的真实 RED；本步另用即时命中变体确认真实客户端得到 quiet_frames=0，不把测试驱动或旧二进制错误当作产品行为 RED。
 
-- [ ] **Step 3: 完成闭环并验证协议未改**
+- [x] **Step 3: 完成闭环并验证协议未改**
+
+  实际记录：CI 合同先在旧 workflow 上 RED，修改后 GREEN。真实回路客户端 accepted=16、damage=15、death=1、delayed_hits=15、quiet_frames=1、protocol_errors=0；服务端 impacts=16 包含死亡目标上的无新增伤害碰撞。驱动依次修正连字符 welcome、显式新模式分类及 impacts 期望，均保留战斗断言。即时命中、重复去重、Aspect 写回、真实 blocked 变异均 RED，恢复后联合 6/6、fuzz 35/35。真实墙由 runtime 覆盖，网络不虚构墙体观察面。
 
 Run:
 
@@ -766,7 +768,8 @@ git add engine/tests/test_core_app_net_client.c engine/CMakeLists.txt \
   engine/tests/test_core_app_network.cmake \
   engine/tests/test_ci_execution_semantics.cmake .github/workflows/ci.yml \
   docs/design/items_weapons.md docs/design/online_session_network.md \
-  docs/design/core_app_integration.md
+  docs/design/core_app_integration.md \
+  docs/superpowers/plans/2026-12-10-combat-uniform-projectile.md
 git commit -m "test(core_app): verify delayed projectile combat loopback"
 ```
 

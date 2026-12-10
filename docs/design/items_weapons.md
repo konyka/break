@@ -4,7 +4,7 @@
 
 `break_kernel` 现已提供固定物品表、事务式背包和每 Actor 武器状态机。物品与武器 id 都是 1..64；表内嵌在 `BreakKernel`，运行中的物品和武器操作不动态分配内存。
 
-`break_kernel_weapon_fire()` 仍只生成开火意图；`break_kernel_combat_fire()` 现已在意图被接受后调用窄命中提供者，并在命中时执行权威生命/死亡事务。即时命中的库、通用 Snowflake Session 和 `core_app` 可选生产接线已经存在；生产服务端与独立测试客户端的真实进程 loopback 已验收，projectile 弹道、完整生产客户端和跨机验收仍未完成。`BreakKernelFireIntent.damage` 完全来自宿主定义的武器配置，客户端报文不能提供伤害值。
+`break_kernel_weapon_fire()` 仍只生成开火意图；`break_kernel_combat_fire()` 现已在意图被接受后调用窄命中提供者，并在命中时执行权威生命/死亡事务。即时命中的库、通用 Snowflake Session 和 `core_app` 可选生产接线已经存在；生产服务端与独立测试客户端的真实进程 loopback 已验收。匀速、单点、首次碰撞销毁的 projectile 及其延迟伤害回路也已交付；完整 projectile 类型/表现、完整生产客户端和跨机验收仍未完成。`BreakKernelFireIntent.damage` 完全来自宿主定义的武器配置，客户端报文不能提供伤害值。
 
 ## 公开 API
 
@@ -121,3 +121,14 @@ ctest --test-dir build-application-tsan \
 真实进程 fixture 原先依赖回溯没有墙的问题。现改为左移绕开墙，并从真实 snapshot 位置增加相同 0.25 高度偏移；临时诊断确认该偏移同时避开地面接触噪声和载具盒，未关闭任何世界遮挡。全部 15 次伤害、唯一死亡、未认证拒绝与同连接换关卡断言仍保留，最终客户端 `protocol_errors=0`。测试场景不是通用瞄准系统或完整生产客户端。
 
 复核补充近平行非零轴测试：旧 BVH 将 `|d|<=1e-8` 当平行轴而回溯只认精确零，可能产生不同 hit/miss。现两者统一为精确零；Actor 历史错误也在任何命中距离比较之前返回，不读取未初始化结果。最终 `test_core_app_combat` 为 **13/13**。
+
+
+## 补充（2026-12-10）：权威匀速点弹丸
+
+新增 `break_kernel_projectile.{h,c}`，固定容量创建，不引入网络或资源依赖。`break_kernel_projectile_fire` 先校验有限输入、归一化方向、deadline 和空槽，再调用既有武器开火；只有旧开火成功才提交弹丸。合成速度为 `normalize(direction) * speed * speed_scale + inherited_velocity`，发射时不 raycast、不扣目标生命。
+
+`break_kernel_projectile_advance` 由 owner 以显式 dt/current tick/frame start 调用，对 `position -> position + velocity*dt` 整段扫掠。命中 Actor 后复用 `break_kernel_combat_apply_damage`，随后销毁；普通 miss 继续，明确 `blocked` 的世界碰撞销毁但不扣血。`TickResult.first_error` 报告 provider/伤害错误，失败段不提交位置。完成回调中禁止重入 advance/fire/clear；clear/destroy/换代退役旧弹丸且不重用其 id。
+
+`BreakKernelCombatHit` 新增 `blocked`，使“没有碰撞”和“撞到普通世界”不再共用空 target。这个公共 C 结构及包含它的 shot 需要树内调用方重编译，不承诺旧二进制 ABI；BRCF/BRCE 不含该字段。Session 配置和统计新增尾字段同样要求重编译。
+
+直接测试为 `test_break_kernel_projectile` **18/18**、真实 `test_core_app_combat` **18/18**、Session **24/24**；生产相关回归 **8/8**。真实生产服务端与独立客户端的匀速点弹丸回路见 `online_session_network.md` 同日记录。完整 projectile 物理类型、重力/阻力、距离衰减、穿透、水面、反弹、爆炸、散弹、弹丸实体/位置复制、客户端弹道预测和完整生产客户端仍未交付。

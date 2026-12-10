@@ -10,7 +10,7 @@
  * peer;
  * "voice-relay" runs the two relay peers; "voice-mute" runs the two mute
  * peers; "voice-flood" runs the two rate-limit peers; "aspect" exchanges
- * BRFG/BRA1 packets with the optional aspect transport; "combat" exchanges
+ * BRFG/BRA1 packets with the optional aspect transport; "combat-projectile" checks delayed point-projectile events; "combat" exchanges
  * authenticated BRCF requests and BRCE/Aspect results with the combat server;
  * "world" exchanges
  * BRWD/BRWC packets with the optional World transport; "prediction" sends
@@ -1505,6 +1505,9 @@ typedef struct CombatClient {
     u64 last_damage_transaction;
     u64 death_transaction;
     u64 death_level;
+    u64 last_shot_event_id;
+    u64 last_shot_transaction;
+    u32 delayed_hits;
 } CombatClient;
 
 static void combat_read_health(CombatClient *client) {
@@ -1563,8 +1566,15 @@ static void combat_process(CombatClient *client, const BreakNetEnvelope *env) {
     client->last_event_id = event.event_id;
     if (event.kind == BREAK_COMBAT_EVENT_SHOT) {
         client->shots++;
+        client->last_shot_event_id = event.event_id;
+        client->last_shot_transaction = event.transaction;
     } else if (event.kind == BREAK_COMBAT_EVENT_DAMAGE) {
         client->damage_events++;
+        if (client->last_shot_transaction == event.transaction &&
+            client->last_shot_event_id < event.event_id) {
+            client->delayed_hits++;
+        }
+        client->last_shot_transaction = 0u;
         if (client->damage_level != event.level_generation) {
             client->damage_level = event.level_generation;
             client->last_damage_transaction = 0u;
@@ -1631,6 +1641,17 @@ static bool combat_wait_fixture_frames(CombatClient *client, u32 frames) {
     }
     return client->has_snapshot && client->snapshot.level_generation == level &&
            client->snapshot.frame_id - first_frame >= frames && client->protocol_errors == 0u;
+}
+
+static bool combat_wait_shot(CombatClient *client, u32 shots) {
+    u64 deadline = now_ms() + 10000u;
+    while (client->shots < shots && client->protocol_errors == 0u && now_ms() < deadline) {
+        BreakNetEnvelope env;
+        int got = client_recv(&client->connection, &env, 50u);
+        if (got < 0) return false;
+        if (got == 1) combat_process(client, &env);
+    }
+    return client->shots == shots && client->protocol_errors == 0u;
 }
 
 static bool combat_aim(const CombatClient *client, BreakCombatFireRequest *request,
@@ -1812,6 +1833,62 @@ static void scenario_combat(void) {
             (unsigned long long)client.snapshot.level_generation, stale_inert ? 1 : 0);
 done:
     client_close(&unauthenticated);
+    client_close(&client.connection);
+    aspect_peer_dispose(&client.peer);
+}
+
+static void scenario_combat_projectile(void) {
+    CombatClient client;
+    memset(&client, 0, sizeof(client));
+    bool started = aspect_peer_init_mode(&client.peer, true);
+    check(started, "projectile_aspect_schema");
+    if (!started) goto done;
+    check(client_open(&client.connection), "projectile_tls_challenge");
+    check(client_auth(&client.connection, g_psk), "projectile_auth_sent");
+    check(combat_expect(&client, BREAK_KERNEL_DEFAULT_HEALTH, 0u, 0u, 0u),
+          "projectile_initial_health");
+    check_welcome(&client.connection, "combat-projectile");
+    if (!client.has_snapshot) goto done;
+    check(combat_wait_fixture_frames(&client, 25u), "projectile_initial_fixture_frames");
+    check(combat_send(&client, 1u, false), "projectile_first_request");
+    check(combat_wait_shot(&client, 1u), "projectile_first_shot");
+    u32 quiet_frames = 0u;
+    if (combat_wait_fixture_frames(&client, 1u) && client.health == 100 &&
+        client.damage_events == 0u && client.shots == 1u) {
+        quiet_frames = 1u;
+    }
+    check(quiet_frames == 1u, "projectile_no_damage_on_launch_frame");
+    check(combat_expect(&client, 93, 1u, 1u, 0u), "projectile_first_delayed_hit");
+    check(client.delayed_hits == 1u, "projectile_damage_follows_matching_shot");
+    check(combat_send(&client, 1u, false), "projectile_duplicate_request");
+    client.duplicates_sent++;
+    check(combat_wait_fixture_frames(&client, 1u), "projectile_duplicate_frame");
+    check(combat_done(&client, 93, 1u, 1u, 0u),
+          "projectile_duplicate_does_not_fire_or_damage");
+    bool progression = true;
+    for (u64 sequence = 2u; sequence <= 15u; ++sequence) {
+        i32 expected = BREAK_KERNEL_DEFAULT_HEALTH - 7 * (i32)sequence;
+        if (!combat_send(&client, sequence, false) ||
+            !combat_expect(&client, expected, (u32)sequence, (u32)sequence,
+                           sequence == 15u ? 1u : 0u)) {
+            progression = false;
+            break;
+        }
+    }
+    check(progression, "projectile_delayed_damage_progression");
+    check(combat_expect(&client, -5, 15u, 15u, 1u), "projectile_exactly_one_death");
+    check(client.last_damage_transaction == 15u && client.death_transaction == 15u,
+          "projectile_death_transaction");
+    check(combat_send(&client, 16u, false), "projectile_post_death_request");
+    check(combat_expect(&client, -5, 15u, 16u, 1u),
+          "projectile_dead_target_no_new_damage");
+    fprintf(g_report,
+            "combat-projectile accepted=%u duplicates=%u damage_events=%u death_events=%u"
+            " health=%d dead=%u delayed_hits=%u quiet_frames=%u protocol_errors=%u\n",
+            client.shots, client.duplicates_sent, client.damage_events, client.death_events,
+            client.health, client.dead, client.delayed_hits, quiet_frames,
+            client.protocol_errors);
+done:
     client_close(&client.connection);
     aspect_peer_dispose(&client.peer);
 }
@@ -5224,6 +5301,7 @@ int main(int argc, char **argv) {
     bool single = argc == 4 && strcmp(argv[3], "single") == 0;
     bool aspect = argc == 4 && strcmp(argv[3], "aspect") == 0;
     bool combat = argc == 4 && strcmp(argv[3], "combat") == 0;
+    bool combat_projectile = argc == 4 && strcmp(argv[3], "combat-projectile") == 0;
     bool world = argc == 4 && strcmp(argv[3], "world") == 0;
     bool prediction = argc == 4 && strcmp(argv[3], "prediction") == 0;
     bool world_reliable = argc == 4 && strcmp(argv[3], "world-reliable") == 0;
@@ -5272,6 +5350,7 @@ int main(int argc, char **argv) {
         single = argc > 4 && strcmp(argv[3], "single") == 0;
         aspect = argc > 4 && strcmp(argv[3], "aspect") == 0;
         combat = argc > 4 && strcmp(argv[3], "combat") == 0;
+        combat_projectile = argc > 4 && strcmp(argv[3], "combat-projectile") == 0;
         world = argc > 4 && strcmp(argv[3], "world") == 0;
         prediction = argc > 4 && strcmp(argv[3], "prediction") == 0;
         world_reliable = argc > 4 && strcmp(argv[3], "world-reliable") == 0;
@@ -5288,13 +5367,13 @@ int main(int argc, char **argv) {
         world_prediction_anonymous =
             argc > 4 && strcmp(argv[3], "world-prediction-anonymous") == 0;
     } else if (argc != 3 && !enroll && !issued_auth && !late_auth && !voice && !voice_relay &&
-               !voice_mute && !voice_flood && !single && !aspect && !combat && !world && !prediction &&
+               !voice_mute && !voice_flood && !single && !aspect && !combat && !combat_projectile && !world && !prediction &&
                !world_reliable && !world_prediction && !world_reliable_prediction &&
                !world_prediction_interest && !world_reliable_prediction_interest &&
                !world_level_users && !prediction_context && !character_prediction &&
                !world_prediction_anonymous && !world_slot) {
         fprintf(stderr, "usage: test_core_app_net_client PORT_FILE REPORT_FILE"
-                        " [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|world|prediction|world-reliable|world-prediction|world-reliable-prediction|world-prediction-interest|world-reliable-prediction-interest|world-level-users|world-prediction-anonymous|prediction-context|character-prediction]"
+                        " [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|combat-projectile|world|prediction|world-reliable|world-prediction|world-reliable-prediction|world-prediction-interest|world-reliable-prediction-interest|world-level-users|world-prediction-anonymous|prediction-context|character-prediction]"
                         " [--trace PATH]\n"
                         "       test_core_app_net_client PORT_FILE REPORT_FILE world-slot"
                         " EXPECTED_SLOT HOLD_FILE\n");
@@ -5331,6 +5410,8 @@ int main(int argc, char **argv) {
         scenario_aspect();
     } else if (g_failures == 0 && combat) {
         scenario_combat();
+    } else if (g_failures == 0 && combat_projectile) {
+        scenario_combat_projectile();
     } else if (g_failures == 0 && world) {
         scenario_world();
     } else if (g_failures == 0 && prediction) {

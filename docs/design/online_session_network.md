@@ -324,3 +324,18 @@ Task 6 评审后的可控对端回归新增 TLS 1.2 Finished+CHALLENGE 合并、
 World 验收驱动另建组件 1..6 schema registry，对 target 1/2/3 及最终 level 2 presentation 独立重建 snapshot，逐一核对 id/tick/schema/实体数；不再仅以最终统计数字作为重建证据。
 
 当前 Snowflake pin 仍有明确边界：`SnowSocketResolve()` 的同步 DNS 不受 `io_timeout_ms` 限制；`SSL_ERROR_ZERO_RETURN` 被 Snowflake 当作读取成功，单独 close-notify 不能替代 raw EOF/HUP/ERROR 的关闭证据。这两项没有通过计时器或文档措辞伪装成已解决。
+
+
+## 补充（2026-12-10）：匀速点弹丸的认证 Session 与真实回路
+
+BRCF/BRCE v1 的字段、长度、认证 phase 和 registry 均未改变。`BreakCombatSession` 新增显式 `BreakCombatProjectileConfig`，只由服务端提供域对象、speed、speed_scale、lifetime 与可信 inherited-velocity provider；配置按值复制，域和场景仍为借用。旧配置不创建弹丸，原 `pump()` 的即时命中与事件计数不变；弹丸模式使用带 current tick/frame start 的 `pump_at()`，另以 owner-only advance 推进。
+
+弹丸与通知上下文都在扣弹前预留容量。首发只产生 SHOT；命中后才按原顺序产生 DAMAGE/DEATH。通知按 projectile id 保存原 shooter 持久 id、原 prediction handle 和请求，不持有可在 close/reopen 后改写的 slot 指针。命中、普通遮挡、到期和 rebaseline 都释放通知槽；provider/伤害错误由 `TickResult.first_error` 返回，不能伪装为成功。网络发送失败不回滚已提交的开火或伤害。
+
+新增 `test_core_app_network_combat_projectile` 走真实生产 `core_app --network --aspect-replication --combat --combat-projectile`、独立 `test_core_app_net_client combat-projectile`、固定 Snowflake socket/poller/TLS 和 AUTH-v2。瞄准来自真实 snapshot，不是硬编码关卡目标。
+
+实测客户端为 `accepted=16 duplicates=1 damage_events=15 death_events=1 health=-5 dead=1 delayed_hits=15 quiet_frames=1 protocol_errors=0`。首枪收到 SHOT 后等待一个实际 snapshot 帧仍 health=100、DAMAGE=0，再收到对应 DAMAGE。服务端为 `accepted=16 rejected=0 duplicates=1 events_sent=32 send_failed=0 aspect_errors=0 bind_errors=0 tick_errors=0 projectiles_launched=16 projectile_impacts=16 projectile_blocked=0 projectile_expired=0 projectile_errors=0`。第 16 次物理命中发生在死亡目标上，因此不增加 DAMAGE，这是 impacts=16 而 damage=15 的明确语义。
+
+新旧真实战斗、场景、codec、registry 和 CI 执行语义联合 CTest **6/6**，全部 fuzz **35/35**。即时命中变体使真实客户端得到 `quiet_frames=0`；放开重复序号造成额外伤害/协议错误；跳过 Aspect 写回使客户端无法收敛；清除真实 blocked 使场景测试 **16/18**。全部恢复后重跑通过。
+
+驱动补强包括欢迎名允许连字符、显式新模式分类，以及区分 impacts 与生命变化。macOS Snowflake 选择式本地注册由 29 增至 **30** 项；这里只记录配置和执行合同，不声称远端 CI 已运行。真实墙体由 runtime 物理用例覆盖，当前网络协议不提供墙体位置观察面。跨机、公网、实体平台、完整生产客户端、弹丸实体/位置复制和客户端弹道预测仍未交付。

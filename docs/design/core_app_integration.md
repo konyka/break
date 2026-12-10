@@ -2637,3 +2637,14 @@ core_app 使用的目录客户端在 bootstrap 失败时不再空转（每次重
 实际验证：缺配置字段与旧 CLI 均先 RED；保留旧即时命中时新增 runtime 用例 RED。恢复后 `test_core_app_combat` **18/18**、`test_break_combat_session` **24/24**，包含 transport/runtime/CLI/lifecycle/旧真实战斗回路的 focused CTest **8/8**。顺序、重复 advance、继承速度与换代清理变异均实际 RED 后恢复。
 
 本条目不是完整 projectile 或完整生产客户端收据。新的真实进程 projectile 回路、完整普通回归、sanitizer、远端 CI、实体平台、跨机、参考引擎动态差分、弹丸实体/位置复制、客户端弹道预测和真实 GPU 表现仍为后续验收，不在本节预写通过。
+
+
+## 补充（2026-12-10）：真实 projectile 客户端回路
+
+紧接上一条生产 tick 接线，新增独立 `test_core_app_network_combat_projectile`。生产服务端使用 `--combat-projectile`，独立客户端复用真实 TLS/AUTH-v2、BRCF/BRCE、Aspect 与 snapshot 位置。首枪 SHOT 后经过一个实际 snapshot 帧仍无伤害，再收到后续命中；重复序号不新增弹丸或伤害，15 次生命变化后只产生一个 DEATH，死亡目标的后续命中不重复扣血。
+
+实际报告为 accepted=16、duplicates=1、damage=15、death=1、health=-5、dead=1、delayed_hits=15、quiet_frames=1、protocol_errors=0；服务端 projectiles_launched=16、impacts=16、blocked=0、expired=0、errors=0。`impacts` 包含死亡目标上的最后一次碰撞，不要求它等于 DAMAGE 数。联网与离线的非 network trace 逐行一致。
+
+即时命中、去重绕过、Aspect 跳过和真实 blocked 清除均取得实际 RED，恢复后新旧回路/场景/协议/registry/CI 合同为 **6/6**，fuzz 为 **35/35**。CI 配置中的 macOS Snowflake 选择式增加本场景，合同计数为 30；没有远端执行记录时不声称 CI PASS。
+
+完整回归、sanitizer 和最终远端收据由收尾任务另行记录。弹丸模型/位置复制、预测、完整生产客户端、跨机与实体平台仍未完成。
