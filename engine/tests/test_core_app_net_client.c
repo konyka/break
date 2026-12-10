@@ -36,7 +36,7 @@
  *
  * Usage: test_core_app_net_client PORT_FILE REPORT_FILE
  *        [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|
- *         world|prediction|world-reliable|world-prediction|world-reliable-prediction|
+ *         combat-projectile-lifecycle|world|prediction|world-reliable|world-prediction|world-reliable-prediction|
  *         world-prediction-interest|world-reliable-prediction-interest|prediction-context]
  *        [--trace PATH]
  *        test_core_app_net_client PORT_FILE REPORT_FILE world-slot EXPECTED_SLOT HOLD_FILE
@@ -2051,20 +2051,22 @@ done:
     aspect_peer_dispose(&client.peer);
 }
 
-static void projectile_report_stats(CombatClient *client,
+static bool projectile_report_stats(CombatClient *client,
                                     BreakProjectileSessionStats *stats, u32 *active) {
     memset(stats, 0xff, sizeof(*stats));
     *active = UINT32_MAX;
     if (!client->replica_session) {
         client->protocol_errors++;
-        return;
+        return false;
     }
     break_projectile_session_stats(client->replica_session, stats);
     if (break_projectile_replica_active_count(
             break_projectile_session_store(client->replica_session), active) !=
         BREAK_PROJECTILE_REPLICA_OK) {
         client->protocol_errors++;
+        return false;
     }
+    return true;
 }
 
 static void scenario_combat_projectile_mode(u32 damage, u64 lethal_sequence,
@@ -2175,8 +2177,8 @@ static void scenario_combat_projectile_mode(u32 damage, u64 lethal_sequence,
         if (receiver_ready) {
             BreakProjectileSessionStats fresh_stats;
             u32 fresh_active = UINT32_MAX;
-            projectile_report_stats(&client, &fresh_stats, &fresh_active);
-            fresh_empty = fresh_active == 0u && fresh_stats.spawned == 0u &&
+            bool fresh_stats_valid = projectile_report_stats(&client, &fresh_stats, &fresh_active);
+            fresh_empty = fresh_stats_valid && fresh_active == 0u && fresh_stats.spawned == 0u &&
                           fresh_stats.retired == 0u && fresh_stats.stale == 0u &&
                           fresh_stats.rejected == 0u && fresh_stats.overloaded == 0u;
         }
@@ -2204,7 +2206,14 @@ static void scenario_combat_projectile_mode(u32 damage, u64 lethal_sequence,
     }
     BreakProjectileSessionStats projectile_stats;
     u32 projectile_active;
-    projectile_report_stats(&client, &projectile_stats, &projectile_active);
+    bool projectile_stats_valid = projectile_report_stats(&client, &projectile_stats,
+                                                          &projectile_active);
+    u64 reported_spawned = client.replica_spawned_base;
+    u64 reported_retired = client.replica_retired_base;
+    if (projectile_stats_valid) {
+        reported_spawned += projectile_stats.spawned;
+        reported_retired += projectile_stats.retired;
+    }
     fprintf(g_report,
             "%s accepted=%u duplicates=%u damage_events=%u death_events=%u"
             " health=%d dead=%u delayed_hits=%u quiet_frames=%u protocol_errors=%u"
@@ -2213,8 +2222,8 @@ static void scenario_combat_projectile_mode(u32 damage, u64 lethal_sequence,
             report_mode, client.shots, client.duplicates_sent, client.damage_events,
             client.death_events, client.health, client.dead, client.delayed_hits,
             quiet_frames, client.protocol_errors,
-            (unsigned long long)(client.replica_spawned_base + projectile_stats.spawned),
-            (unsigned long long)(client.replica_retired_base + projectile_stats.retired),
+            (unsigned long long)reported_spawned,
+            (unsigned long long)reported_retired,
             (unsigned long long)projectile_stats.stale,
             (unsigned long long)projectile_stats.rejected,
             (unsigned long long)projectile_stats.overloaded, projectile_active);
