@@ -159,3 +159,9 @@ parity 契约新增稳定 id `CRY-ACTION-PROJECTILE-DAMAGE-DROP-001`，证据限
 - 首轮推送前远端为 `d4e98b87330e81770e32f311c23f4e1e8df0a224`；`git push origin HEAD:refs/heads/cryengine-behavior-parity` 后，`ls-remote` 实际返回 `9e87b5f0744bd8385bfa058e62ff1e4f87f73ecc`。没有强推、创建 PR 或合入 master。
 - 首轮分支 run list 为空，PR 查询为 `[]`。主 CI 的 master push/PR、schedule、workflow_dispatch 触发条件均未由该分支 push 满足，故 CI **NOT RUN**、PR 不存在。最终状态文档提交仍须以自身 HEAD 通过三项合同后再 fast-forward；其 SHA 由最终 `ls-remote` 和交付回复记录。
 - 衰减专用 loopback、CLI、MSVC fast-sqrt、动态参考差分、真实硬件、跨机和完整 CryENGINE parity 继续未交付或 NOT RUN；长期目标保持 active。
+
+## 后续交付补充（2026-12-10）
+
+后续切片 `docs/superpowers/specs/2026-12-10-projectile-damage-drop-loopback-design.md` 已在同一分支补齐正式 CLI 与衰减专用本机 Snowflake loopback。新场景以 drop=1000、minimum=0 将每发有效伤害钳到 5，实测 accepted=21、DAMAGE=20、DEATH=1、health=0、delayed_hits=20、quiet_frames=1、protocol_errors=0；旧 projectile 数值与 BRCF/BRCE 未改变。
+
+该后续证据只扩展 CLI 和 loopback 验收，不改变本文的首次碰撞算法、领域边界或原设计历史。动态参考差分、真实 GPU、跨机、实体平台、弹丸复制/预测及完整 CryENGINE parity 仍未完成。

@@ -16235,3 +16235,13 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **真实 CI/PR 状态**：首轮推送后的 `gh run list --repo konyka/break --branch cryengine-behavior-parity --limit 20` 为空，`gh pr list --state all --json number,title,state,url,headRefOid` 为 `[]`。主 CI 仅在 master push/PR、schedule 或 workflow_dispatch 时触发，因此本分支推送后的 CI 是 **NOT RUN**，不是 PASS；没有 PR。
 - **最终状态文档事务**：本文档提交不自包含其 SHA。其自身 HEAD 合同必须通过，然后以同一 HEAD refspec fast-forward 推送；最终完整 SHA 只由最终 `ls-remote` 和交付回复记录。若合同或推送失败，必须重开并完成修复，不能留下虚假完成记录。
 - **持续边界**：衰减专用 loopback、CLI、MSVC fast-sqrt、动态参考差分、真实硬件、跨机、完整生产客户端及完整 CryENGINE parity 仍未交付或 NOT RUN。Snowflake 未修改，长期 CryENGINE parity 继续 active。
+
+## Projectile 衰减 CLI 与专用真实回路（2026-12-10，本地验证收尾中）
+
+- **实现提交**：`8186f5d8` 增加两个正式 CLI、严格 f32 解析、帮助、预扫描和构建前提；`d647e02c` 参数化既有真实 projectile 客户端并新增独立 CTest、driver 与 macOS Snowflake 选择式。`0ead1a40` 记录移动几何诊断后的稳定钳制场景与变异边界。没有新增 Snowflake/BRCF/BRCE 改动。
+- **实际 RED/GREEN**：旧二进制的帮助与新选项先因 unknown 而 RED；首次实现暴露无 transport 未使用解析器和 `take_value` 源码格式合同，修正后 CLI/嵌套/crash-build/命名 **4/4**。NaN 与缺 projectile 前提变异均 RED 后恢复。CI 合同先因缺新场景和 31 计数 RED，接入后通过。
+- **真实结果**：drop=1000、minimum=0 的新场景实测 accepted=21、duplicates=1、DAMAGE=20、DEATH=1、health=0、dead=1、delayed_hits=20、quiet_frames=1、protocol_errors=0；服务端 events_sent=42、launched=21、impacts=21，所有战斗/发送错误为 0。旧 combat 与旧 projectile 原断言保持通过。
+- **变异**：CLI 不写 drop 时首发回到 93 并 RED；删除 minimum 平方校验时 1e30 被接受并 RED；即时命中变体 quiet_frames=0 并 RED。恢复后新旧回路、CI/CLI、命名和编码联合 **7/7 PASS**。临时 hit/aim 诊断已删除。
+- **完整门禁**：focused CTest **10/10**、fuzz **35/35**；ASan+UBSan/LSan 同组 focused **10/10**，无 sanitizer/leak 诊断；库级 TSan 为 projectile 33、weapons 18、combat 11、Session 25、core_app combat 20，共 **107/107**，无 TSan 诊断。no-tests `core_app` 在门禁前后均构建通过。完整普通构建和 28 个显式 fuzz target 构建成功；实际 **650** 项 CTest 为 **646 PASS + 4 个既有条件 SKIP + 0 FAIL**，耗时 **372.56 秒**。skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计 PASS。`git diff --check` 通过。
+- **独立终审**：没有 Critical/Important。唯一 Minor 是计划 Goal 仍误称非钳制 loopback，已改为最小伤害钳制并保留手算领域/Session 的非钳制证据边界。评审未运行测试，以上数字来自主实现实际执行。
+- **当前边界**：远端交付尚未执行，不预写远端 SHA、CI 或 PR。衰减非钳制动态数值仍由手算领域/Session 覆盖，不声称完整生产客户端、跨机、实体平台或完整 CryENGINE parity。

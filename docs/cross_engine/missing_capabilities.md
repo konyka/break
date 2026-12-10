@@ -1637,3 +1637,9 @@ Tasks 1–10 已交付独立 mTLS 单写者目录、四消息协议、POSIX conf
 本次进一步只收窄“距离衰减未交付”：可信武器配置和 core_app 两层生产配置已支持首次 Actor 碰撞的可移植 `sqrtf` 距离衰减、严格阈值、原始方向、`floorf`、最小伤害 5 及 Session 一致性，稳定契约为 `CRY-ACTION-PROJECTILE-DAMAGE-DROP-001`。衰减专用 loopback、CLI、MSVC fast-sqrt 和动态参考差分没有执行。
 
 仍开放：完整 Cry 弹药/物理类型、重力/阻力、穿透、水面、反弹、爆炸、近战/散弹、弹丸实体及位置复制、客户端弹道预测、完整多人 Actor 分配、完整生产客户端、参考引擎动态差分、真实 GPU、实体平台和跨机验收。本项不关闭完整 CryENGINE parity。
+
+## 补充（2026-12-10）：收窄衰减生产入口与专用回路缺口
+
+`CRY-ACTION-PROJECTILE-DAMAGE-DROP-001` 现在除 source-derived、unit、Session 和真实 physics 外，还具有正式 CLI 与本机生产服务端/独立测试客户端的专用 Snowflake loopback。两个 CLI 严格解析并进入既有生产配置；drop=1000、minimum=0 的实测得到 accepted=21、DAMAGE=20、DEATH=1、health=0、delayed_hits=20、quiet_frames=1、protocol_errors=0，旧 projectile 报告未改。
+
+这只关闭“衰减没有正式 CLI/专用 loopback 证据”的缺口，不把独立测试客户端称为完整生产客户端。弹丸实体/位置复制、客户端弹道预测、共享可变权威 World、完整弹药/物理类型、动态参考差分、真实 GPU、跨机和实体平台仍未完成，长期 CryENGINE parity 继续 active。

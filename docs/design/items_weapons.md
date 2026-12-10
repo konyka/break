@@ -137,4 +137,4 @@ ctest --test-dir build-application-tsan \
 
 随后交付的 `CRY-ACTION-PROJECTILE-DAMAGE-DROP-001` 只在首次 Actor 碰撞前应用距离衰减：drop 必须大于 `0.0001f`，命中距离平方必须严格大于最小距离平方；衰减原点为 `initial_position + initial_direction * sqrtf(minimum_squared)`，保留原始未归一化方向，伤害减去 `floorf(drop * length(hit_point - drop_origin))` 后至少为 5。默认零保持旧行为，非有限中间值在伤害/通知/槽提交前失败。当前 projectile **33/33**、Session **25/25**、真实 `test_core_app_combat` **20/20**、net transport **167/167**；Task 3 生产 focused 为 **8/8**。
 
-完整 projectile 物理类型、重力/阻力、穿透、水面、反弹、爆炸、散弹、弹丸实体/位置复制、客户端弹道预测和完整生产客户端仍未交付。衰减专用 loopback、CLI、MSVC fast-sqrt、动态参考差分、真实硬件和跨机验收均为 NOT RUN；上述 source-derived/unit/physics 证据不构成完整 CryENGINE parity。
+完整 projectile 物理类型、重力/阻力、穿透、水面、反弹、爆炸、散弹、弹丸实体/位置复制、客户端弹道预测和完整生产客户端仍未交付。衰减生产 CLI 与本机专用 loopback 已由后续切片交付，见 `online_session_network.md` 的精确 21 次接受/20 次伤害记录；MSVC fast-sqrt、动态参考差分、真实硬件和跨机验收仍为 NOT RUN。上述 source-derived/unit/physics/loopback 证据不构成完整 CryENGINE parity。

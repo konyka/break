@@ -347,3 +347,15 @@ BRCF/BRCE v1 的字段、长度、认证 phase 和 registry 均未改变。`Brea
 `test_break_kernel_projectile` 当前为 **33/33**，`test_break_combat_session` 为 **25/25**。Session 用例以 damage=20、drop=0.5、minimum=1、碰撞点 z=5 得到有效伤害 18：`pump_at` 后只有 SHOT 且 health=100，推进后 health=82、DAMAGE health=82，事件顺序正确，再次推进不重复伤害或通知。既有唯一 DEATH 用例保持通过。`test_core_app_net_transport` 当前为 **167/167**，覆盖两层配置校验和 net→combat→weapon 的真实物理传递。
 
 既有 `test_core_app_network_combat` 与 `test_core_app_network_combat_projectile` 只验证默认零配置的协议和数值兼容；**衰减专用跨进程 loopback NOT RUN**。衰减 CLI、跨机、公网、实体平台、完整生产客户端、动态参考差分和完整 CryENGINE parity 均未由此交付。
+
+## 补充（2026-12-10）：距离衰减的专用真实 Snowflake 回路
+
+正式服务端新增 `--combat-projectile-damage-drop-per-meter` 与 `--combat-projectile-damage-drop-min-distance`，直接写入既有生产配置；客户端报文仍不含衰减参数，BRCF/BRCE、registry 和 Snowflake pin 未改变。
+
+新增 `test_core_app_network_combat_projectile_drop`，服务端使用 drop=1000、minimum=0，使每个真实 capsule 命中都钳到最小伤害 5。共享场景函数保留旧 `combat-projectile` 的 damage=7/lethal=15；新 `combat-projectile-drop` 使用 damage=5/lethal=20，继续逐发等待而不是一次施加总伤害。
+
+实测客户端为 `accepted=21 duplicates=1 damage_events=20 death_events=1 health=0 dead=1 delayed_hits=20 quiet_frames=1 protocol_errors=0`；首发 SHOT 后一个实际 snapshot quiet frame 不扣血，随后 health=95，第 20 发唯一死亡，第 21 发死亡后请求没有新 DAMAGE/DEATH。服务端精确为 `accepted=21 rejected=0 duplicates=1 events_sent=42`，且 `send_failed=0 aspect_errors=0 bind_errors=0 tick_errors=0 projectiles_launched=21 projectile_impacts=21 projectile_blocked=0 projectile_expired=0 projectile_errors=0`。
+
+drop 未写入的变异退回首发 93 并 RED；即时命中变体得到 quiet_frames=0 并 RED；minimum 平方校验删除使 CLI 的 1e30 输入被接受并 RED。全部恢复后，旧 combat、旧 projectile、新 drop、CI 执行语义、CLI、命名与源码编码联合 **7/7 PASS**。联网与离线非 network trace 逐行一致。
+
+macOS Snowflake 选择式本地注册由 30 增至 **31**；这只是配置/合同证据，不是远端执行。本回路是生产服务端 + 独立测试客户端，不是完整生产客户端。跨机、公网、实体平台、动态参考差分、弹丸实体/位置复制和客户端弹道预测仍未完成。

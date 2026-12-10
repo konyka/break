@@ -2658,3 +2658,15 @@ core_app 使用的目录客户端在 bootstrap 失败时不再空转（每次重
 真实 `test_core_app_combat` 以 drop=1000、minimum=0 使用原有 capsule、binding/open/deliver 和 raycast provider：tick 1/2 health=100，tick 3 health=95、ammo=31、impacts=1、errors=0，tick 4 仍为 95 且只有一次 impact。当前直接测试为 combat **20/20**、net transport **167/167**；Task 3 的 focused CTest 为 **8/8**，三组生产变异均先 RED、精确恢复后 GREEN。
 
 这里只证明公共 C 配置到达真实物理命中并产生最小伤害 5。**衰减专用 loopback、CLI、动态参考差分、实体硬件和跨机验收均 NOT RUN**；默认旧回路通过不能替代这些证据，完整 projectile 与完整 CryENGINE 仍未完成。
+
+## 补充（2026-12-10）：距离衰减的生产 CLI 与真实回路
+
+正式 `core_app` 新增 `--combat-projectile-damage-drop-per-meter F` 和 `--combat-projectile-damage-drop-min-distance F`，支持分离值和 `=F`，写入既有 `CoreAppNetTransportConfig` 尾字段，不改变公共结构布局。两个选项要求 `--combat-projectile`，并继承 combat 的 network/Aspect 前提；无 transport 构建明确返回 `--combat-projectile-damage-drop is unavailable in this build`，帮助仍在所有构建中列出。
+
+`parse_finite_f32` 使用 `strtof`，只在完整消费、无 ERANGE 且结果有限时写输出；minimum 另要求平方有限。缺值、NaN、Inf、尾随字符和平方溢出均退出 2。有限负 drop 由既有比较禁用，有限负 minimum 继续按平方语义处理。
+
+新增 `test_core_app_network_combat_projectile_drop` 使用独立工作目录。服务端 drop=1000、minimum=0，使每发有效伤害为 5；独立客户端实测 accepted=21、duplicates=1、DAMAGE=20、DEATH=1、health=0、dead=1、delayed_hits=20、quiet_frames=1、protocol_errors=0。服务端 events_sent=42、launched=21、impacts=21，其余战斗/发送错误均为 0。旧 projectile 的 accepted=16、DAMAGE=15、health=-5 等报告未改。
+
+参数化前的移动场景诊断证明不能把静态 runtime 的命中距离当成逐发固定非钳制伤害；因此专用进程场景选择最小值钳制，非钳制公式仍由手算领域/Session 用例承担。临时命中点/方向诊断已删除。
+
+CI 配置中的 macOS Snowflake 选择式加入新场景，注册/执行合同为 **31** 项；本地合同通过不代表远端 CI 已运行。完整门禁与远端状态在收尾完成后记录，不在此预写。

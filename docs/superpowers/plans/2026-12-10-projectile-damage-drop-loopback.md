@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 为既有弹丸距离衰减增加正式 core_app CLI，并以独立 Snowflake 客户端验证非钳制衰减、延迟事件、去重和死亡，同时保持旧回路逐字兼容。
+**Goal:** 为既有弹丸距离衰减增加正式 core_app CLI，并以独立 Snowflake 客户端验证最小伤害钳制、延迟事件、去重和死亡，同时保持旧回路逐字兼容；非钳制公式由既有手算领域/Session 用例覆盖。
 
 **Architecture:** 严格解析直接写入已有 `CoreAppNetTransportConfig` 尾字段，不新增领域配置或网络消息。测试客户端参数化现有 projectile 场景，新模式复用同一 TLS/AUTH/BRCF/BRCE/Aspect 数据流，以可信服务端 drop=1000/minimum=0 将每次有效伤害钳到 5。
 
@@ -36,7 +36,7 @@
 --combat-projectile-damage-drop-min-distance F
 ```
 
-- [ ] **Step 1: 先写帮助、非法值、前提与无 transport RED**
+- [x] **Step 1: 先写帮助、非法值、前提与无 transport RED**
 
 在 target contract 的帮助检查中加入两个完整选项名。联网分支加入：
 
@@ -73,7 +73,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 旧二进制的帮助/新选项用例 RED；记录实际 unknown/missing 输出，不把它当成缺失功能以外的其它根因。
 
-- [ ] **Step 2: 实现完整成功的有限浮点解析**
+- [x] **Step 2: 实现完整成功的有限浮点解析**
 
 在 `main.c` 显式添加 `<errno.h>` 与 `<math.h>`。在 `parse_frames` 附近加入：
 
@@ -92,7 +92,7 @@ static bool parse_finite_f32(const char *value, f32 *out) {
 
 在两个解析分支中，缺值、解析失败或最小距离平方非有限均使用上述精确 `invalid --... value` 错误。只有成功后才写 `net_config.projectile_damage_drop_*`，并设 `net_option_seen=true`。drop 的有限负值保持原值；minimum 的有限负值在平方有限时接受。
 
-- [ ] **Step 3: 接入帮助、预扫描和构建前提**
+- [x] **Step 3: 接入帮助、预扫描和构建前提**
 
 把两个完整名称加入 transport 的 `kValueOptions`，让 `--config` 预扫描跳过分离值。帮助在所有构建中列出二者。
 
@@ -114,11 +114,11 @@ if (projectile_drop_option_seen && !net_config.combat_projectile) {
 
 保留 `projectile_option_seen`、combat 的 network/aspect 前提和既有错误优先级，不把无 transport 选项变成 unknown。
 
-- [ ] **Step 4: GREEN 与三个 CLI 变异**
+- [x] **Step 4: GREEN 与三个 CLI 变异**
 
 重跑 Step 1 的同一 CTest 命令。分别临时：接受 NaN；删除 drop 字段赋值；删除 drop→projectile 前提。NaN 与前提必须由 CLI 合同 RED；字段赋值删除由 Task 2 的真实回路在后续联合执行时 RED，不能宣称 Task 1 单独覆盖了它。每次精确恢复并重跑相应测试。
 
-- [ ] **Step 5: 提交 CLI 切片**
+- [x] **Step 5: 提交 CLI 切片**
 
 ```bash
 git add engine/apps/core_app/main.c engine/tests/test_core_app_target_contract.cmake
@@ -145,7 +145,7 @@ static void scenario_combat_projectile_mode(u32 damage, u64 lethal_sequence,
                                             const char *report_mode);
 ```
 
-- [ ] **Step 1: 先让 CI 执行合同 RED**
+- [x] **Step 1: 先让 CI 执行合同 RED**
 
 在 `test_ci_execution_semantics.cmake` 的 macOS Snowflake step 中新增对新完整测试名的 `string(FIND ...)` 必需检查，并把 `Total Tests: 30` 与 `0 tests failed out of 30` 改为 31。先不改 workflow。
 
@@ -158,7 +158,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error \
 
 Expected: 旧 workflow 缺 `test_core_app_network_combat_projectile_drop` 且计数仍为 30，合同 RED。
 
-- [ ] **Step 2: 参数化现有客户端而不改变旧输出**
+- [x] **Step 2: 参数化现有客户端而不改变旧输出**
 
 把现有 `scenario_combat_projectile` 主体迁入 `scenario_combat_projectile_mode`。所有伤害、致死序号和报告模式只从下述原参数派生：
 
@@ -181,7 +181,7 @@ combat-projectile-drop accepted=21 duplicates=1 damage_events=20 death_events=1 
 
 在两种参数分派处识别新客户端模式，usage 同时列出它，并在 `main` 中调用新包装。不要修改 CombatClient 的 BRCE/Aspect 解码或事件计数。
 
-- [ ] **Step 3: 注册独立 CTest、driver 和 workflow**
+- [x] **Step 3: 注册独立 CTest、driver 和 workflow**
 
 在既有 projectile 注册后加入：
 
@@ -217,7 +217,7 @@ event=network_combat_stats accepted=21 rejected=0 duplicates=1 events_sent=42 se
 
 非 network trace 与离线继续逐行一致。旧分支的正则/数字不改。workflow 的同一选择式加入新测试，两个计数都改为 31，然后重跑 Step 1 合同至 GREEN。
 
-- [ ] **Step 4: 取得真实回路 RED 并完成 GREEN**
+- [x] **Step 4: 取得真实回路 RED 并完成 GREEN**
 
 先构建 `core_app test_core_app_net_client`，再运行：
 
@@ -228,7 +228,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 在缺新客户端模式/注册/接线的阶段保留实际 RED。完整接线后，新模式必须逐项得到上述数字；旧 combat/projectile 保持原报告。若移动几何使非钳制伤害逐发变化，先记录实际 hit 证据并使用当前明确的钳制场景，不得为求绿删除 quiet/去重/死亡断言。
 
-- [ ] **Step 5: 配置与时序变异及恢复**
+- [x] **Step 5: 配置与时序变异及恢复**
 
 分别临时：
 
@@ -238,7 +238,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 每次精确恢复后，重跑新旧 projectile 与相应 CLI 合同；不能删除旧断言或只运行变异后的新模式来宣称兼容。
 
-- [ ] **Step 6: 提交真实回路**
+- [x] **Step 6: 提交真实回路**
 
 ```bash
 git add engine/tests/test_core_app_net_client.c \
@@ -266,19 +266,19 @@ git commit -m "test(core_app): verify projectile damage drop loopback"
 - Consumes: Task 1–2 的已提交实现、实际 RED/GREEN、变异与真实报告。
 - Produces: 既有 `CRY-ACTION-PROJECTILE-DAMAGE-DROP-001` 的 CLI 与 drop-specific loopback 证据；不新增无限定 parity 声明。
 
-- [ ] **Step 1: 同步实际行为、数字与边界**
+- [x] **Step 1: 同步实际行为、数字与边界**
 
 记录两个 CLI、严格解析、无 transport 行为、新旧客户端/服务端精确数字、650 项注册预期（以实际 `ctest -N` 为准）和 macOS 选择式 31。更新既有 parity 行，明确 drop=1000/minimum=0、每发钳到 5；source-derived 与 loopback 证据分离，非钳制公式仍由手算领域/Session 证据承担。
 
 在前一切片规格末尾追加本次后续交付，保留原设计决策历史。`missing_capabilities.md` 只收窄本 CLI/验收缺口，保留弹丸复制/预测、共享可变权威 World、其它弹药、动态参考、跨机和实体平台。
 
-- [ ] **Step 2: 独立评审并关闭 Critical/Important**
+- [x] **Step 2: 独立评审并关闭 Critical/Important**
 
 调用 `superpowers:requesting-code-review`，提供两份规格、计划和从 `77d96d0328477be47745530312bf942371ff05b8` 到当前 HEAD 的实际差异。重点检查严格解析、ERANGE/尾随/平方溢出、无 transport、配置字段不位移、参数化旧输出不变、新场景无假通过、CI 注册/计数和文档边界。
 
 评审发现必须先以能捕获缺陷的测试取得 RED，再修复并重跑；评审不运行测试时由主实现执行。
 
-- [ ] **Step 3: focused、fuzz、no-tests 与 sanitizer**
+- [x] **Step 3: focused、fuzz、no-tests 与 sanitizer**
 
 ```bash
 ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
@@ -304,7 +304,7 @@ cmake --build build-baseline/task3-no-tests --parallel 3 --target core_app
 
 记录实际数字与诊断。既有库级 TSan 不扩展为全进程 Lua/core_app TSan；no-tests 必须覆盖无 transport 的 CLI 编译路径。
 
-- [ ] **Step 4: 显式 fuzzer 构建与完整普通回归**
+- [x] **Step 4: 显式 fuzzer 构建与完整普通回归**
 
 ```bash
 cmake --build build-baseline --parallel 3
@@ -327,7 +327,7 @@ git status --short --branch
 
 本切片新增一个 CTest；若无其它变化总数为 650，期望 **646 PASS + 4 个既有条件 SKIP + 0 FAIL**。以实际输出为准，逐项记录 skip，不把 skip 计入 PASS，不用过滤隐藏失败。
 
-- [ ] **Step 5: 提交验证记录**
+- [x] **Step 5: 提交验证记录**
 
 ```bash
 git add docs/superpowers/specs/2026-12-10-projectile-damage-drop-loopback-design.md \
@@ -339,7 +339,7 @@ git add docs/superpowers/specs/2026-12-10-projectile-damage-drop-loopback-design
 git commit -m "docs(combat): record damage drop loopback verification"
 ```
 
-- [ ] **Step 6: 对验证提交运行最终 HEAD 合同**
+- [x] **Step 6: 对验证提交运行最终 HEAD 合同**
 
 ```bash
 ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
