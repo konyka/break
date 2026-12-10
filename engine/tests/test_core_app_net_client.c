@@ -10,8 +10,10 @@
  * peer;
  * "voice-relay" runs the two relay peers; "voice-mute" runs the two mute
  * peers; "voice-flood" runs the two rate-limit peers; "aspect" exchanges
- * BRFG/BRA1 packets with the optional aspect transport; "combat-projectile" and "combat-projectile-drop" check delayed point-projectile events; "combat" exchanges
- * authenticated BRCF requests and BRCE/Aspect results with the combat server;
+ * BRFG/BRA1 packets with the optional aspect transport; "combat-projectile" and
+ * "combat-projectile-drop" check delayed point-projectile events;
+ * "combat-projectile-lifecycle" also checks generation and reconnect ownership;
+ * "combat" exchanges authenticated BRCF requests and BRCE/Aspect results with the combat server;
  * "world" exchanges
  * BRWD/BRWC packets with the optional World transport; "prediction" sends
  * prediction input batches and checks the server's snapshots; "world-reliable"
@@ -1517,6 +1519,10 @@ typedef struct CombatClient {
     u64 last_spawn_event_id;
     u64 last_spawn_projectile_id;
     bool has_last_spawn;
+    u64 replica_spawned_base;
+    u64 replica_retired_base;
+    u64 replica_rebaselines;
+    u64 replica_initializations;
     u64 expected_lethal_transaction;
     u64 allowed_post_death_transaction;
 } CombatClient;
@@ -1555,6 +1561,9 @@ static bool projectile_receiver_init(CombatClient *client) {
                  break_projectile_session_open(client->replica_session, key);
     if (!ready) return false;
     client->expect_replicas = true;
+    client->has_last_spawn = false;
+    client->has_last_request = false;
+    client->replica_initializations++;
     return true;
 }
 
@@ -1570,6 +1579,17 @@ static bool projectile_receiver_destroy(CombatClient *client) {
     }
     client->expect_replicas = false;
     return destroyed;
+}
+
+static bool projectile_receiver_disconnect(CombatClient *client) {
+    if (!client->replica_session) return true;
+    BreakProjectileSessionStats stats;
+    break_projectile_session_stats(client->replica_session, &stats);
+    client->replica_spawned_base += stats.spawned;
+    client->replica_retired_base += stats.retired;
+    client->has_last_spawn = false;
+    client->has_last_request = false;
+    return projectile_receiver_destroy(client);
 }
 
 static void projectile_process(CombatClient *client, const BreakNetEnvelope *env) {
@@ -1663,6 +1683,17 @@ static void combat_process(CombatClient *client, const BreakNetEnvelope *env) {
             client->protocol_errors++;
             return;
         }
+        if (client->expect_replicas && client->replica_session &&
+            next.level_generation != client->snapshot.level_generation) {
+            if (!break_projectile_session_rebaseline(
+                    client->replica_session, next.level_generation)) {
+                client->protocol_errors++;
+                return;
+            }
+            client->replica_rebaselines++;
+            client->has_last_spawn = false;
+            client->has_last_request = false;
+        }
         if (!client->has_snapshot) {
             fprintf(g_report,
                     "combat_snapshot level=%llu frame=%llu user=%g,%g,%g target=%g,%g,%g\n",
@@ -1749,7 +1780,9 @@ static bool projectile_replicas_done(const CombatClient *client, u32 shots) {
     if (break_projectile_replica_active_count(
             break_projectile_session_store(client->replica_session), &active) !=
         BREAK_PROJECTILE_REPLICA_OK) return false;
-    return stats.spawned == shots && stats.retired == shots &&
+    u64 total_spawned = client->replica_spawned_base + stats.spawned;
+    u64 total_retired = client->replica_retired_base + stats.retired;
+    return total_spawned == shots && total_retired == shots &&
            stats.stale == 0u && stats.rejected == 0u && stats.overloaded == 0u &&
            active == 0u;
 }
@@ -1801,6 +1834,19 @@ static bool combat_wait_fixture_frames(CombatClient *client, u32 frames) {
            client->snapshot.frame_id - first_frame >= frames && client->protocol_errors == 0u;
 }
 
+static bool combat_wait_level(CombatClient *client, u64 target_level) {
+    u64 deadline = now_ms() + 30000u;
+    while ((!client->has_snapshot || client->snapshot.level_generation != target_level) &&
+           client->protocol_errors == 0u && now_ms() < deadline) {
+        BreakNetEnvelope env;
+        int got = client_recv(&client->connection, &env, 50u);
+        if (got < 0) return false;
+        if (got == 1) combat_process(client, &env);
+    }
+    return client->has_snapshot && client->snapshot.level_generation == target_level &&
+           client->protocol_errors == 0u;
+}
+
 static bool combat_wait_shot(CombatClient *client, u32 shots) {
     u64 deadline = now_ms() + 10000u;
     while (client->shots < shots && client->protocol_errors == 0u && now_ms() < deadline) {
@@ -1814,7 +1860,8 @@ static bool combat_wait_shot(CombatClient *client, u32 shots) {
         if (!client->replica_session) return false;
         BreakProjectileSessionStats stats;
         break_projectile_session_stats(client->replica_session, &stats);
-        replica_ready = stats.spawned == shots && client->has_last_spawn;
+        replica_ready = client->replica_spawned_base + stats.spawned == shots &&
+                        client->has_last_spawn;
     }
     return client->shots == shots && client->protocol_errors == 0u && replica_ready;
 }
@@ -2021,7 +2068,7 @@ static void projectile_report_stats(CombatClient *client,
 }
 
 static void scenario_combat_projectile_mode(u32 damage, u64 lethal_sequence,
-                                            const char *report_mode) {
+                                            const char *report_mode, bool lifecycle) {
     CombatClient client;
     memset(&client, 0, sizeof(client));
     client.expected_lethal_transaction = lethal_sequence;
@@ -2077,6 +2124,84 @@ static void scenario_combat_projectile_mode(u32 damage, u64 lethal_sequence,
     check(combat_expect(&client, dead_health, (u32)lethal_sequence,
                         (u32)(lethal_sequence + 1u), 1u),
           "projectile_dead_target_no_new_damage");
+    if (lifecycle) {
+        check(client.replica_initializations == 1u,
+              "projectile_lifecycle_initial_receiver_initialized");
+        check(projectile_replicas_done(&client, (u32)(lethal_sequence + 1u)),
+              "projectile_lifecycle_original_sequence_quiescent");
+        check(combat_wait_level(&client, 2u), "projectile_lifecycle_level_rebound");
+        check(combat_wait_fixture_frames(&client, 25u),
+              "projectile_lifecycle_reloaded_fixture_frames");
+        check(client.replica_rebaselines == 1u, "projectile_lifecycle_receiver_rebaselined");
+        check(combat_send(&client, lethal_sequence + 2u, false),
+              "projectile_lifecycle_new_generation_request");
+        check(combat_expect(&client, first_health, (u32)lethal_sequence + 1u,
+                            (u32)(lethal_sequence + 2u), 1u),
+              "projectile_lifecycle_new_generation_hit");
+        check(client.last_spawn_projectile_id == 1u && client.last_damage_transaction == 1u &&
+                  client.last_request.sequence == lethal_sequence + 2u &&
+                  client.death_transaction == lethal_sequence && client.dead == 0u,
+              "projectile_lifecycle_new_generation_transaction_scope");
+        check(projectile_replicas_done(&client, (u32)(lethal_sequence + 2u)),
+              "projectile_lifecycle_new_generation_quiescent");
+
+        u64 old_session = client.connection.session_id;
+        u64 old_event_id = client.last_event_id;
+        client_close(&client.connection);
+        check(projectile_receiver_disconnect(&client), "projectile_lifecycle_disconnect_receiver");
+        check(client.replica_spawned_base == lethal_sequence + 2u &&
+                  client.replica_retired_base == lethal_sequence + 2u &&
+                  !client.replica_manager && !client.replica_session && !client.expect_replicas,
+              "projectile_lifecycle_disconnect_accumulates_and_destroys_once");
+        client.has_snapshot = false;
+        client.health_valid = false;
+
+        bool reopened = client_open(&client.connection);
+        check(reopened, "projectile_lifecycle_reconnect_tls_challenge");
+        if (reopened) reopened = client_auth(&client.connection, g_psk);
+        check(reopened, "projectile_lifecycle_reconnect_auth_sent");
+        if (reopened) {
+            reopened = combat_expect(&client, first_health, (u32)lethal_sequence + 1u,
+                                     (u32)(lethal_sequence + 2u), 1u);
+        }
+        check(reopened, "projectile_lifecycle_reconnect_initial_state");
+        if (reopened) check_welcome(&client.connection, report_mode);
+        bool new_session = reopened && client.connection.session_id != 0u &&
+                           client.connection.session_id != old_session;
+        check(new_session, "projectile_lifecycle_reconnect_new_welcome_session");
+        bool receiver_ready = new_session && projectile_receiver_init(&client);
+        check(receiver_ready, "projectile_lifecycle_reconnect_receiver_init");
+        bool fresh_empty = false;
+        if (receiver_ready) {
+            BreakProjectileSessionStats fresh_stats;
+            u32 fresh_active = UINT32_MAX;
+            projectile_report_stats(&client, &fresh_stats, &fresh_active);
+            fresh_empty = fresh_active == 0u && fresh_stats.spawned == 0u &&
+                          fresh_stats.retired == 0u && fresh_stats.stale == 0u &&
+                          fresh_stats.rejected == 0u && fresh_stats.overloaded == 0u;
+        }
+        check(fresh_empty && client.replica_initializations == 2u &&
+                  client.last_event_id == old_event_id,
+              "projectile_lifecycle_reconnect_fresh_receiver");
+        check(receiver_ready && projectile_replicas_done(&client, (u32)(lethal_sequence + 2u)),
+              "projectile_lifecycle_reconnect_preserves_stats_base");
+
+        bool final_sent = receiver_ready && combat_send(&client, lethal_sequence + 3u, false);
+        check(final_sent, "projectile_lifecycle_reconnect_request");
+        check(final_sent && combat_expect(&client, first_health - (i32)damage,
+                                         (u32)(lethal_sequence + 2u),
+                                         (u32)(lethal_sequence + 3u), 1u),
+              "projectile_lifecycle_reconnect_hit");
+        check(client.last_spawn_projectile_id == 2u && client.last_damage_transaction == 2u &&
+                  client.last_request.sequence == lethal_sequence + 3u &&
+                  client.death_transaction == lethal_sequence && client.dead == 0u,
+              "projectile_lifecycle_reconnect_transaction_scope");
+        check(projectile_replicas_done(&client, (u32)(lethal_sequence + 3u)) &&
+                  client.replica_spawned_base == lethal_sequence + 2u &&
+                  client.replica_retired_base == lethal_sequence + 2u &&
+                  client.replica_rebaselines == 1u && client.replica_initializations == 2u,
+              "projectile_lifecycle_final_quiescent");
+    }
     BreakProjectileSessionStats projectile_stats;
     u32 projectile_active;
     projectile_report_stats(&client, &projectile_stats, &projectile_active);
@@ -2084,15 +2209,21 @@ static void scenario_combat_projectile_mode(u32 damage, u64 lethal_sequence,
             "%s accepted=%u duplicates=%u damage_events=%u death_events=%u"
             " health=%d dead=%u delayed_hits=%u quiet_frames=%u protocol_errors=%u"
             " projectile_spawned=%llu projectile_retired=%llu projectile_stale=%llu"
-            " projectile_rejected=%llu projectile_overloaded=%llu projectile_active=%u\n",
+            " projectile_rejected=%llu projectile_overloaded=%llu projectile_active=%u",
             report_mode, client.shots, client.duplicates_sent, client.damage_events,
             client.death_events, client.health, client.dead, client.delayed_hits,
             quiet_frames, client.protocol_errors,
-            (unsigned long long)projectile_stats.spawned,
-            (unsigned long long)projectile_stats.retired,
+            (unsigned long long)(client.replica_spawned_base + projectile_stats.spawned),
+            (unsigned long long)(client.replica_retired_base + projectile_stats.retired),
             (unsigned long long)projectile_stats.stale,
             (unsigned long long)projectile_stats.rejected,
             (unsigned long long)projectile_stats.overloaded, projectile_active);
+    if (lifecycle) {
+        fprintf(g_report, " projectile_rebaselines=%llu projectile_initializations=%llu",
+                (unsigned long long)client.replica_rebaselines,
+                (unsigned long long)client.replica_initializations);
+    }
+    fputc('\n', g_report);
 done:
     client_close(&client.connection);
     check(projectile_receiver_destroy(&client), "projectile_receiver_destroy");
@@ -2100,11 +2231,15 @@ done:
 }
 
 static void scenario_combat_projectile(void) {
-    scenario_combat_projectile_mode(7u, 15u, "combat-projectile");
+    scenario_combat_projectile_mode(7u, 15u, "combat-projectile", false);
 }
 
 static void scenario_combat_projectile_drop(void) {
-    scenario_combat_projectile_mode(5u, 20u, "combat-projectile-drop");
+    scenario_combat_projectile_mode(5u, 20u, "combat-projectile-drop", false);
+}
+
+static void scenario_combat_projectile_lifecycle(void) {
+    scenario_combat_projectile_mode(7u, 15u, "combat-projectile-lifecycle", true);
 }
 
 #define NET_CLIENT_WORLD_PACKET_BYTES 16384u
@@ -5517,6 +5652,8 @@ int main(int argc, char **argv) {
     bool combat = argc == 4 && strcmp(argv[3], "combat") == 0;
     bool combat_projectile = argc == 4 && strcmp(argv[3], "combat-projectile") == 0;
     bool combat_projectile_drop = argc == 4 && strcmp(argv[3], "combat-projectile-drop") == 0;
+    bool combat_projectile_lifecycle =
+        argc == 4 && strcmp(argv[3], "combat-projectile-lifecycle") == 0;
     bool world = argc == 4 && strcmp(argv[3], "world") == 0;
     bool prediction = argc == 4 && strcmp(argv[3], "prediction") == 0;
     bool world_reliable = argc == 4 && strcmp(argv[3], "world-reliable") == 0;
@@ -5567,6 +5704,8 @@ int main(int argc, char **argv) {
         combat = argc > 4 && strcmp(argv[3], "combat") == 0;
         combat_projectile = argc > 4 && strcmp(argv[3], "combat-projectile") == 0;
         combat_projectile_drop = argc > 4 && strcmp(argv[3], "combat-projectile-drop") == 0;
+        combat_projectile_lifecycle =
+            argc > 4 && strcmp(argv[3], "combat-projectile-lifecycle") == 0;
         world = argc > 4 && strcmp(argv[3], "world") == 0;
         prediction = argc > 4 && strcmp(argv[3], "prediction") == 0;
         world_reliable = argc > 4 && strcmp(argv[3], "world-reliable") == 0;
@@ -5583,13 +5722,13 @@ int main(int argc, char **argv) {
         world_prediction_anonymous =
             argc > 4 && strcmp(argv[3], "world-prediction-anonymous") == 0;
     } else if (argc != 3 && !enroll && !issued_auth && !late_auth && !voice && !voice_relay &&
-               !voice_mute && !voice_flood && !single && !aspect && !combat && !combat_projectile && !combat_projectile_drop && !world && !prediction &&
+               !voice_mute && !voice_flood && !single && !aspect && !combat && !combat_projectile && !combat_projectile_drop && !combat_projectile_lifecycle && !world && !prediction &&
                !world_reliable && !world_prediction && !world_reliable_prediction &&
                !world_prediction_interest && !world_reliable_prediction_interest &&
                !world_level_users && !prediction_context && !character_prediction &&
                !world_prediction_anonymous && !world_slot) {
         fprintf(stderr, "usage: test_core_app_net_client PORT_FILE REPORT_FILE"
-                        " [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|combat-projectile|combat-projectile-drop|world|prediction|world-reliable|world-prediction|world-reliable-prediction|world-prediction-interest|world-reliable-prediction-interest|world-level-users|world-prediction-anonymous|prediction-context|character-prediction]"
+                        " [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|combat-projectile|combat-projectile-drop|combat-projectile-lifecycle|world|prediction|world-reliable|world-prediction|world-reliable-prediction|world-prediction-interest|world-reliable-prediction-interest|world-level-users|world-prediction-anonymous|prediction-context|character-prediction]"
                         " [--trace PATH]\n"
                         "       test_core_app_net_client PORT_FILE REPORT_FILE world-slot"
                         " EXPECTED_SLOT HOLD_FILE\n");
@@ -5630,6 +5769,8 @@ int main(int argc, char **argv) {
         scenario_combat_projectile();
     } else if (g_failures == 0 && combat_projectile_drop) {
         scenario_combat_projectile_drop();
+    } else if (g_failures == 0 && combat_projectile_lifecycle) {
+        scenario_combat_projectile_lifecycle();
     } else if (g_failures == 0 && world) {
         scenario_world();
     } else if (g_failures == 0 && prediction) {
