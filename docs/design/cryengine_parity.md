@@ -14,6 +14,7 @@
 | `CRY-HIT-SERVER-001` | `GameRulesClientServer.cpp::ServerHit` | 重入 hit 进入 FIFO，随后按序处理 | `unit`：Session FIFO 与禁止重入 pump 已覆盖；参考可执行差分 NOT RUN |
 | `CRY-ACTOR-DEATH-001` | `Actor.cpp::NetKill`、`GameRules.cpp::KillPlayer` | 死亡通知驱动客户端状态和表现；客户端不授予伤害 | `loopback`：`test_core_app_network_combat` 验证唯一 DEATH、Aspect dead bit 与事务；完整生产客户端 NOT RUN |
 | `CRY-ANIM-JOINT-MASK-001` | `SkeletonAnim.cpp:203-223`、`CommandBuffer_Create.cpp:671-673` | 每关节/层默认启用，显式 0 禁用；Break 新 API 覆盖 0–127，并与旧 64 位掩码兼容组合 | `source-derived` + `unit`：`test_animation` 45/45，相关 CTest 8/8；参考引擎动态差分、完整 virtual layers 与真实 GPU NOT RUN |
+| `CRY-ACTION-UNIFORM-PROJECTILE-001` | `Single.cpp:1491-1512`、`Projectile.cpp:557-579,625-653`、`EntitySystem.cpp:730-732,1206-1242`、`Bullet.cpp:43-68,147-176` | 匀速点弹丸按方向/弹速/继承速度出生，后续整段扫掠，Actor 命中进入权威伤害/死亡，普通遮挡或帧开始到期退出 | `source-derived` + `unit` + `physics` + `loopback`：domain 18/18、scene 18/18、Session 24/24、真实生产服务端/独立客户端通过；完整 projectile 类型、动态参考差分、实体平台、跨机与真实 GPU NOT RUN |
 
 ## 参考安全发现
 

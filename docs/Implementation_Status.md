@@ -16204,3 +16204,15 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **独立评审**：首次发现高关节配非零旧掩码未测；补测后把直通改为 `bone_mask==0` 的变异使 64/127 两项 RED，恢复后通过。另补齐全 128 项、小 bone_count、非法矩阵、重复写、可移植快照和 ABI/重编译文档。复审无剩余 Critical/Important；计划示例和第四项变异也已同步。
 - **完整验证**：focused CTest 8/8、全部 fuzz 35/35、ASan+UBSan/LSan 下 test_animation 45/45、库级 TSan 下 45/45，均实际退出 0。完整普通构建成功；647 项 CTest 中 643 通过、4 项条件跳过、0 失败。跳过项为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计为通过。无测试配置的 core_app 构建成功。
 - **当前边界**：最终 HEAD archive 与实际远端状态仍待取得；本节在二者完成前不是切片完成收据。完整 core_app/Lua 全进程 TSan、参考引擎动态差分、真实 GPU 截图、实体平台和跨机均为 NOT RUN，不由库级或 Linux 本地结果外推。
+
+
+## 权威匀速点弹丸（2026-12-10，交付收尾中）
+
+- **实现分解**：`8343c098` 原子发射，`e760941d` 扫掠/寿命/首次碰撞，`3e710f28` Session 延迟事件与上下文，`8eb7ac6b` 真实物理/生产 tick，`af8107f4` 独立客户端真实回路，`c9f69b9a` 评审生命周期修复。参考为固定 CryENGINE v3.1.2；网络继续使用既有 Snowflake pin，未复制或修改传输源码。
+- **TDD 与覆盖**：每个域、Session、runtime 行为先取得缺 API 或行为 RED。初速度、容量原子性、扫掠距离、命中后释放、到期顺序、provider/伤害错误、通知容量、close/key 复用、换代、重复 advance 与继承速度均有直接断言。实际变异均 RED 后精确恢复；测试夹具错误与等价变异没有冒充产品缺陷。
+- **真实回路**：`test_core_app_network_combat_projectile` 实际得到 accepted=16、duplicates=1、物理 impacts=16、DAMAGE=15、DEATH=1、health=-5、dead=1、delayed_hits=15、quiet_frames=1、protocol_errors=0。首发等待一个真实 snapshot 帧不扣血，后续命中才改变 Aspect；死亡目标上的最后碰撞不重复扣血。联网与离线非 network trace 一致。即时命中、去重、Aspect 与 blocked 变异均使相应测试 RED。
+- **独立评审**：发现 destroy 的非 owner/忙时释放风险。修复后 NULL 返回 OK，非 owner/busy 返回 REJECTED 且不释放，合法 owner 才能销毁；accessor 与直接 transport 配置也补齐边界。复审 Ready to merge: Yes，无剩余 Critical/Important。评审本身未运行测试，验证由主实现另行执行。
+- **已执行验证**：focused CTest 8/8；全部 fuzz 35/35；ASan+UBSan/LSan 下库、公共头、新旧真实进程与 wire fuzz 8/8，无 sanitizer/leak 诊断；库级 TSan 的 projectile/combat/Session/core_app combat 为 18/18、11/11、24/24、18/18，共 71/71；no-tests core_app 构建通过。
+- **完整回归中间记录**：首轮 649 项仅有 `test_repo_naming_contract`、`test_core_app_contract_compat`、`test_core_app_ctest_config_contract` 三项失败。根因是无 transport 条件排除了新 CLI，以及精确参考路径 `Game/GameDll` 未被外部文档白名单覆盖。`443c07d8` 补齐无 transport 的明确 unavailable、保留联网校验并仅放行该精确路径；命名、联网 CLI 和无 transport 嵌套合同 3/3 通过，独立复核无新增 Critical/Important。修复后的完整回归与最终 HEAD 合同另行记录，不改写首轮 RED。
+- **最终本地回归**：`443c07d8` 修复后的完整普通构建成功，649 项 CTest 为 **645 PASS + 4 个既有条件 SKIP、0 失败**，耗时 362.17 秒；skip 为 D3D12 dependency、nm missing、nm unsupported 和 nm symbol unsupported。no-tests core_app 构建通过；最后 CLI 修复后的 ASan+UBSan/LSan 新旧真实回路与 CLI 合同另为 3/3。最终 HEAD 合同在剩余文档提交后重跑，不使用父提交结果。
+- **当前边界**：实际远端收据尚待本切片收尾，不能提前称为远端交付完成。完整 projectile 参数/物理/表现、弹丸复制与预测、完整生产客户端、全进程 Lua/core_app TSan、参考动态差分、实体平台、真实 GPU 和跨机均为 NOT RUN。长期 CryENGINE parity 继续 active。

@@ -2,7 +2,7 @@
 
 日期：2026-12-10
 
-状态：设计已依据既定 CryENGINE 行为对齐目标定稿，尚未实现。本文只定义一个可验收的小切片，不是完整 projectile、CryAction 或 CryENGINE 的完成声明。
+状态：设计已依据既定 CryENGINE 行为对齐目标定稿。实现、真实 loopback 与独立复审已完成；focused、fuzz、ASan+UBSan/LSan、适用库级 TSan、no-tests 和完整 649 项普通 CTest 均已通过。最终 HEAD 合同与远端交付待执行。本文只定义一个可验收的小切片，不是完整 projectile、CryAction 或 CryENGINE 的完成声明。
 
 ## 1. 当前事实与目标
 

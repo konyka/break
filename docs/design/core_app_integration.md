@@ -2648,3 +2648,5 @@ core_app 使用的目录客户端在 bootstrap 失败时不再空转（每次重
 即时命中、去重绕过、Aspect 跳过和真实 blocked 清除均取得实际 RED，恢复后新旧回路/场景/协议/registry/CI 合同为 **6/6**，fuzz 为 **35/35**。CI 配置中的 macOS Snowflake 选择式增加本场景，合同计数为 30；没有远端执行记录时不声称 CI PASS。
 
 完整回归、sanitizer 和最终远端收据由收尾任务另行记录。弹丸模型/位置复制、预测、完整生产客户端、跨机与实体平台仍未完成。
+
+合同补强：`--combat-projectile` 的帮助在所有构建中列出；无 transport 构建明确返回 `--combat-projectile is unavailable in this build`，而不是 unknown。联网构建仍执行原 combat/network/Aspect 校验，直接 `core_app_net_transport_create` 也拒绝 projectile=true 而 combat=false。无 transport 嵌套、联网 CLI 和命名合同均实际通过；命名白名单只增加参考源码的精确 `Game/GameDll` 路径，不放行通用命名。

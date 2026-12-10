@@ -788,7 +788,7 @@ git commit -m "test(core_app): verify delayed projectile combat loopback"
 - Consumes: Task 1–5 的已提交代码、实际 RED/GREEN、变异与真实 loopback 输出。
 - Produces: 可审计的有限切片收据；不产生全引擎 parity 声明。
 
-- [ ] **Step 1: 同步规格、契约矩阵与当前状态**
+- [x] **Step 1: 同步规格、契约矩阵与当前状态**
 
 `cryengine_parity.md` 新增稳定 id `CRY-ACTION-UNIFORM-PROJECTILE-001`，逐项链接参考 `Single.cpp:1491-1512`、`Projectile.cpp:557-579,625-653`、`EntitySystem.cpp:730-732,1206-1242`、`Bullet.cpp:43-68,147-176`。记录 source-derived 与实际 unit/physics/loopback，不声称已覆盖其它 ammo。
 
@@ -802,7 +802,9 @@ git commit -m "test(core_app): verify delayed projectile combat loopback"
 
 Critical/Important 必须先增加能捕获原缺陷的 RED，再修复并重跑；reviewer 不运行测试时主实现者必须另行执行。Minor 与超出切片的完整 projectile 功能分别记录，不能冒充当前阻断问题或悄悄扩大范围。
 
-- [ ] **Step 3: focused、fuzz、no-tests 与 sanitizer**
+- [x] **Step 3: focused、fuzz、no-tests 与 sanitizer**
+
+  实际结果：focused 8/8、全部 fuzz 35/35；ASan+UBSan/LSan 下库、公共头、新旧真实进程和 wire fuzz 共 8/8，无诊断。库级 TSan 的 projectile/combat/Session/core_app combat 分别 18/18、11/11、24/24、18/18，共 71/71。no-tests core_app 构建成功。全进程 Lua/core_app TSan 未运行。
 
 Run:
 
@@ -830,6 +832,8 @@ cmake --build build-baseline/task3-no-tests --parallel 3 --target core_app
 Expected: 所有命令实际退出 0，无 sanitizer/leak 报告。库级 TSan 不外推为真实 core_app/Lua 进程 TSan；若 ASan 真实进程回路纳入执行，必须记录实际结果而不是省略后宣称已覆盖。
 
 - [ ] **Step 4: 完整普通回归与最终 HEAD archive**
+
+  实际结果：修复后的完整普通构建成功；649 项 CTest 为 645 PASS + 4 个既有条件 SKIP、0 失败，耗时 362.17 秒。no-tests core_app 构建成功；最后 CLI 修复后的 ASan+UBSan/LSan 新旧真实回路与 CLI 合同为 3/3。最终 HEAD 合同待剩余文档提交后执行。
 
 ```bash
 cmake --build build-baseline --parallel 3

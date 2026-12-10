@@ -290,7 +290,7 @@
   - 服务器权威产品：没有服务端产品、网络前端和持久化，未接到 `break_session`（`server_authority.md:3`、`:55`）。
   - 客户端反篡改：没有任何目标链接 `break_integrity`，Windows/macOS 未实现（`client_integrity.md:39-40`）。
   - 凭证：硬件证明、托管/HSM、分布式吊销、Windows 权限保证、生产/WAN 验证（`transport_security.md:185`）；Windows 原生客户端 NOT RUN（`security_threat_model.md:216`）。
-  - 战斗裁决：权威即时命中、生命扣减、死亡、认证连接去重和 Aspect 发布已交付，生产 `core_app` 服务端 + 独立 `test_core_app_net_client` 的真实 Snowflake loopback 已验收；见 `docs/design/core_app_integration.md` 的 2026-12-08 战斗条目。仍缺 projectile 弹道、近战/爆炸、完整多人 Actor 分配、完整生产客户端和公网/跨机验收；客户端只消费权威事件/状态，不是伤害授权方。
+  - 战斗裁决：权威即时命中、生命扣减、死亡、认证连接去重和 Aspect 发布已交付，生产 `core_app` 服务端 + 独立 `test_core_app_net_client` 的真实 Snowflake loopback 已验收；匀速点弹丸的初速度继承、后续扫掠、帧开始到期和延迟伤害也已交付，见 `docs/design/items_weapons.md`、`online_session_network.md` 的 2026-12-10 条目。仍缺完整 projectile 物理/参数与表现、近战/爆炸、完整多人 Actor 分配、完整生产客户端和公网/跨机验收；客户端只消费权威事件/状态，不是伤害授权方。
 
 ### 17. 大世界 / 流式
 
@@ -1628,3 +1628,10 @@ Tasks 1–10 已交付独立 mTLS 单写者目录、四消息协议、POSIX conf
 5. **范围限制。** 本阶段只创建缺口文档；不改变源码、CMake、测试或其他文档，也不把后续建议写成当前交付。
 
 - **动画遮罩追加（2026-12-10）**：`AnimationLayer` 新增八层各自的固定 128 项启用数组及 `anim_layer_set_joint_enabled`/`anim_layer_joint_enabled`，默认全 1，显式 0 可禁用 0–127 任意关节；与旧 64 位 `bone_mask` 的兼容组合已接入真实混合。`test_animation` 45/45、相关 CTest 8/8，实际变异均判红后恢复。只关闭原“0–63 之外不能逐骨选择”的缺口；完整 Cry virtual-layer 体系、参考动态差分、实体平台与真实 GPU 验收仍未完成。
+
+
+## 补充（2026-12-10）：只关闭匀速点弹丸这一缺口
+
+原“projectile 弹道未交付”不再无限定成立。`break_kernel_projectile`、认证 Session 的延迟事件、`core_app --combat-projectile` 和真实独立客户端回路已覆盖匀速单点弹丸的速度继承、整段扫掠、Actor 伤害/死亡、普通遮挡、寿命及容量/换代清理。证据与数字见 `docs/design/items_weapons.md`、`online_session_network.md`、`core_app_integration.md`。
+
+仍开放：完整 Cry 弹药/物理类型、重力/阻力、距离衰减、穿透、水面、反弹、爆炸、近战/散弹、弹丸实体及位置复制、客户端弹道预测、完整多人 Actor 分配、完整生产客户端、参考引擎动态差分、真实 GPU、实体平台和跨机验收。本项不关闭完整 CryENGINE parity。
