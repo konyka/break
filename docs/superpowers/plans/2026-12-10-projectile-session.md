@@ -36,7 +36,7 @@
 - Consumes: `BREAK_PROJECTILE_WIRE_VERSION`、`BREAK_PROJECTILE_WIRE_BYTES` 和 `BREAK_NET_MESSAGE_ID_PROJECTILE_REPLICA`。
 - Produces: 默认 registry 的 BRPJ v1 定义，limit=88、AUTHENTICATED、IDEMPOTENT。
 
-- [ ] **Step 1: 先写默认 registry/envelope RED**
+- [x] **Step 1: 先写默认 registry/envelope RED**
 
 在 registry 测试包含 `<network/break_projectile_replica.h>` 并加入：
 
@@ -76,7 +76,7 @@ TEST(default_registry_bounds_projectile_replica_to_canonical_size) {
 
 在 `TEST_MAIN_BEGIN` 的其它 default registry 测试后运行该测试。既有 combat/prediction 断言保持不变。
 
-- [ ] **Step 2: 构建并观察缺定义 RED**
+- [x] **Step 2: 构建并观察缺定义 RED**
 
 Run:
 
@@ -87,13 +87,13 @@ cmake --build build-baseline --parallel 3 --target test_break_net_registry
 
 Expected: 编译成功，新增测试因默认 registry 查不到 `0x4023` 而行为 RED；既有测试保持通过。
 
-- [ ] **Step 3: 用错误 limit 桩再次取得行为 RED**
+- [x] **Step 3: 用错误 limit 桩再次取得行为 RED**
 
 在默认 registry 的 prediction context 后临时注册 `{0x4023,1,1,BREAK_NET_MAX_PAYLOAD_SIZE,AUTHENTICATED,IDEMPOTENT}`，非 crypto/crypto count 暂改 37/40。重跑 Step 2。
 
 Expected: lookup/version/phase 通过，但 88 limit 和 89 字节拒绝失败，证明不是链接或空调用造成的假 RED。`payload_limit` 是上限，87 字节 envelope 成功是既有分层行为；精确长度由既有 BRPJ decoder 的 0..87 全截断测试保证。
 
-- [ ] **Step 4: 使用公共 codec 常量实现 GREEN**
+- [x] **Step 4: 使用公共 codec 常量实现 GREEN**
 
 `break_net_message_registry.c` 包含 `network/break_projectile_replica.h`，把桩的 limit 改为 `BREAK_PROJECTILE_WIRE_BYTES`。更新 registry 头注释为“已注册、AUTHENTICATED、88 字节；本切片没有内置接收 handler”。不改其它定义。
 
@@ -109,7 +109,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 5/5 PASS；registry 内部测试新增一项，87 字节 envelope 成功、89/version=2 拒绝，BRPJ codec 的既有全截断测试继续通过。`test_ci_execution_semantics` 只有 CTest 注册，没有同名构建 target，不得把它传给 `cmake --build`。两个既有数量断言同步为 40/37。
 
-- [ ] **Step 5: 变异并提交**
+- [x] **Step 5: 变异并提交**
 
 分别临时把 limit 改回全局最大值、phase 改成 ANY，新增测试必须 RED；精确恢复后重跑。提交：
 
@@ -119,6 +119,8 @@ git add engine/src/network/break_net_message_registry.c \
   engine/tests/test_break_session.c engine/tests/test_core_app_net_transport.c
 git commit -m "feat(network): register projectile replica messages"
 ```
+
+执行记录：实现提交为 `584c0b22659e7fe3f8ee37dac234cd4db3d6b675`。缺注册和错误 limit 桩均实际 RED，limit/phase 变异均 RED 后恢复；主实现从该提交复验 focused **5/5**（7.08 秒）。独立任务评审的规格与质量均通过，无 Critical/Important/Minor。首次发现的 envelope 精确长度误解已由 `403bc3914c9a8cd75a22141a5e11f7377340fcd0` 修正为分层职责，未修改全局 envelope。
 
 ---
 
