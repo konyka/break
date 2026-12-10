@@ -382,7 +382,7 @@ git status --short --branch
 
 执行记录：focused **12/12**（23.14 秒），全部 fuzz **36/36**（6.70 秒）；ASan+UBSan/LSan **8/8**（24.30 秒），包括两条真实 BRPJ 回路，无 sanitizer/leak 诊断。TSan 直接 receiver **10/10**、Session **35/35**、BRPJ **10/10**，无 TSan 诊断。no-tests `core_app` 在全量前后构建成功。完整普通构建及显式 fuzz target 成功；未过滤 CTest 实测 **653 项 = 649 PASS + 4 个既有条件 SKIP + 0 FAIL**（365.80 秒），门禁链退出码为 0。skip 为 D3D12 dependency gate 和三个 core_app NM 能力合同，不计执行 PASS。命名/编码/CI 执行语义 **3/3 PASS**（3.55 秒），`git diff --check` 通过；只有既有 Lua `tmpnam` 链接警告。
 
-- [ ] **Step 4: 验证提交和最终 HEAD 合同**
+- [x] **Step 4: 验证提交和最终 HEAD 合同**
 
 ```bash
 git add docs/superpowers/specs/2026-12-11-projectile-loopback-design.md \
@@ -397,7 +397,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 3/3 PASS；文档再次改变 HEAD 时重跑同一命令。
 
-- [ ] **Step 5: fast-forward 推送和远端核对**
+- [x] **Step 5: fast-forward 推送和远端核对**
 
 推送前远端必须仍是本地祖先、工作区干净；若远端前进则停止，不强推。
 
@@ -412,9 +412,11 @@ gh pr list --repo konyka/break --head cryengine-behavior-parity --state all \
 
 空 Actions 为 NOT RUN，不是 PASS；不自动创建 PR。
 
-- [ ] **Step 6: 最终状态文档事务**
+- [x] **Step 6: 最终状态文档事务**
 
 记录首轮完整 SHA、CI/PR。最终状态提交不自引用其 SHA；对该提交重跑最终 HEAD 合同并 fast-forward 推送，最终 SHA 由 `ls-remote` 和交付回复记录。保留两个 worktree，不合入 master，长期 CryENGINE parity 继续 active。
+
+执行记录：验证提交 `aafc1ba113495a783349663e978b49e0938c8c1e` 的最终 HEAD 合同 **3/3 PASS**（175.63 秒）。推送前远端为 `b4054a1a886561f731bc710dcfab3ac483726140`，推送后 `ls-remote` 返回验证提交；首轮 Actions 为空、PR 为 `[]`，所以 CI 为 NOT RUN，不是 PASS。最终状态提交不自引用 SHA，其完整值由最终 `ls-remote` 与交付回复提供。
 
 ## 计划自审记录
 

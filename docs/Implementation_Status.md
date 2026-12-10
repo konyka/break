@@ -16296,7 +16296,7 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **持续边界（该 receiver 切片）**：没有新增 core_app/core_app_remote 创建、配置或销毁 receiver 的接线；在该切片时点 core_app 仍未设置 `emit_projectile`，也没有 BRPJ socket loopback。当前 core_app producer 与独立测试客户端真实回路见下条 2026-12-11 记录，不回溯提升本 receiver 条目的证据。远端实体/表现、位置/物理复制、预测和远端 Launch 仍未交付。该 receiver 最终状态提交的合同与完整 SHA 按上述事务核对，不在文档内预写。动态 Cry、跨机、native/CI 和实体平台证据不存在，长期 CryENGINE parity 继续 active。
 
 
-## Projectile core_app producer 与独立客户端真实 loopback（2026-12-11，本地门禁完成，远端待交付）
+## Projectile core_app producer 与独立客户端真实 loopback（2026-12-11，首轮远端已交付）
 
 - **实现提交**：`a74da4b0a72ec5652987f12d3177037c1e056010` 将 Tasks 1–2 作为一个 TDD 闭环交付；修改既有 `core_app_combat.c`、`core_app_net_transport.c`、独立网络客户端、对应 CMake driver 和测试链接，没有修改 Snowflake，没有新增 CTest。中间已知 RED 未提交。
 - **生产行为**：core_app 只有 `transport.projectile=true` 才设置 `emit_projectile/emit_projectile_user`，typed 回调显式调用 `break_combat_session_publish_projectile_all`，不修改 World 或回滚权威弹丸。hitscan/default-off 的回调保持 NULL，不产生 BRPJ 或其 event id，新增生产计数均为零。`network_combat_stats` 在旧字段后追加来自真实 Session 的 `projectile_events_sent/projectile_send_failed`，既有字段顺序和 BRCE 统计不变。
@@ -16309,5 +16309,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **生产变异**：临时反转 projectile 回调配置守卫以省略 producer，两条回路均因缺 BRPJ 而 RED，恢复后 **2/2 PASS（23.23 秒）**。临时在回调中跳过 RETIRE，两条回路均报告 `retired=0 active=1` 并 RED，移除变异后 **2/2 PASS（23.08 秒）**。两项均通过保存的 SHA-256 校验精确恢复，没有改动断言求绿。
 - **parity 与评审**：新增 `CRY-NETWORK-PROJECTILE-LOOPBACK-001`，证据仅为 **source-derived + unit + real production-server/independent-client loopback**；旧 SPAWN/SESSION/RECEIVE 条目不升级。Tasks 1–2 的任务级评审通过；whole-branch 终审发现 RETIRE 可能在 DAMAGE/DEATH 前被错误接受的 Important 测试漏洞，以及 hitscan 新计数未锁定的 Minor。`bd6ba271cbcf9df4e141d37c7a229be74b6eb38a` 增加普通 DAMAGE、致死 DEATH 和唯一 post-death 例外断言，并用真实 RETIRE 重排变异使两条回路 RED；hitscan 零计数尾部也已锁定。scoped 复审确认两项 ADDRESSED，无新破坏或开放发现；controller 复验 focused **9/9**（23.03 秒）。
 - **完整本地门禁实测**：focused CTest **12/12 PASS**（23.14 秒），全部 fuzz **36/36 PASS**（6.70 秒）。ASan+UBSan 且 `detect_leaks=1` 的八项测试（含两条真实 BRPJ 回路）**8/8 PASS**（24.30 秒），无地址、未定义行为或泄漏诊断。TSan 直接 receiver **10/10**、Session **35/35**、BRPJ **10/10**，无 TSan 诊断，不外推为全进程 Lua/core_app TSan。no-tests `core_app` 在全量前后构建成功。完整普通构建和显式 fuzz target 成功；未过滤 CTest 实测 **653 项 = 649 PASS + 4 个既有条件 SKIP + 0 FAIL**，耗时 **365.80 秒**，门禁链退出码为 0。四个 skip 为 D3D12 dependency gate 和三个 core_app NM 能力合同，不计执行 PASS。仓库合同 **3/3 PASS**（3.55 秒），`git diff --check` 通过；只有既有 Lua `tmpnam` 链接警告。
-- **待收尾**：验证记录提交、最终 HEAD 合同、推送、Actions/PR 和最终远端核对仍待完成。前序 receiver 的 653 项结果没有转记为本切片证据，本段只记录本切片实际执行结果。
+- **首轮验证与远端收据**：验证提交 `aafc1ba113495a783349663e978b49e0938c8c1e` 的 crash build、contract compat、CTest config 三项最终 HEAD 合同 **3/3 PASS**，耗时 **175.63 秒**。推送前远端为 `b4054a1a886561f731bc710dcfab3ac483726140`，仍是本地祖先且工作区干净；fast-forward 后远端完整 SHA 与验证提交一致，没有强推或 master 合并。
+- **真实 CI/PR**：首轮推送后的 `gh run list --repo konyka/break --branch cryengine-behavior-parity --limit 20` 为空，`gh pr list --state all` 为 `[]`。独立分支推送未触发主 CI，因此 CI 为 **NOT RUN**，不是 PASS；没有 PR。
+- **最终状态事务**：最终状态提交不在文件内自引用其 SHA；对该提交重新执行同一组三项合同后再 fast-forward 推送，最终完整 SHA 只由最终 `ls-remote` 和交付回复记录，两个 worktree 均保留。
+- **验证归属**：前序 receiver 的 653 项结果没有转记为本切片证据，本段只记录本切片实际执行结果。
 - **持续边界**：没有完整生产客户端、远端实体/表现、位置/物理状态复制、预测、应用层 ACK/重试、远端 Launch、动态 Cry、跨机或实体平台结果。正式 core_app/core_app_remote 的 receiver/store 生命周期仍未接入；独立客户端证据不关闭这些缺口，长期 CryENGINE parity 继续 active。
