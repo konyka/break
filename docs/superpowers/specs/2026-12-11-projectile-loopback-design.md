@@ -2,7 +2,7 @@
 
 日期：2026-12-11
 
-状态：Tasks 1–2 已由 `a74da4b0a72ec5652987f12d3177037c1e056010` 实现，任务级独立规格/质量评审通过且无 Critical/Important/Minor；Task 3 的 whole-branch 最终评审、完整门禁、最终 HEAD 合同与远端交付仍待完成。只针对生产 core_app 服务端与独立测试客户端，不是完整生产客户端、远端实体或完整 CryENGINE 完成声明。
+状态：Tasks 1–2 已由 `a74da4b0a72ec5652987f12d3177037c1e056010` 实现，任务级评审及 whole-branch 终审均完成。终审发现的 RETIRE 前置顺序与 hitscan 计数断言已由 `bd6ba271cbcf9df4e141d37c7a229be74b6eb38a` 修复并通过 scoped 复审，无开放发现。完整本地门禁已完成，最终 HEAD 合同与远端交付仍待完成。只针对生产 core_app 服务端与独立测试客户端，不是完整生产客户端、远端实体或完整 CryENGINE 完成声明。
 
 ## 1. 当前事实与目标
 
@@ -173,7 +173,7 @@ Tasks 1–2 的实际证据为：
 - 省略 core_app 回调与跳过 RETIRE 两项生产变异均使两条真实回路 RED；精确恢复后分别为 **2/2 PASS（23.23 秒）** 和 **2/2 PASS（23.08 秒）**。
 - 新 parity id 为 `CRY-NETWORK-PROJECTILE-LOOPBACK-001`，证据仅为 **source-derived + unit + real production-server/independent-client loopback**。旧 SPAWN/SESSION/RECEIVE 条目的证据等级不回溯提升。
 
-Task 3 的 whole-branch 最终评审和下列完整门禁仍未执行；本切片没有新增 CTest。既有 **653** 总数属于前序 receiver 切片的完整回归记录，不是本切片 fresh final-gate 结果。本切片也不预写 sanitizer、全部 fuzz、no-tests、最终 HEAD 或远端结果。
+Task 3 的 whole-branch 最终评审已完成，RETIRE 前置顺序与 hitscan 计数发现由 `bd6ba271cbcf9df4e141d37c7a229be74b6eb38a` 修复并通过 scoped 复审，无开放发现。实际门禁为 focused **12/12**（23.14 秒）、全部 fuzz **36/36**（6.70 秒）、ASan+UBSan/LSan **8/8**（24.30 秒，含两条真实回路），无 sanitizer/leak 诊断；TSan receiver **10/10**、Session **35/35**、BRPJ **10/10**。完整普通构建和显式 fuzz target 成功；未过滤 CTest 实测 **653 项 = 649 PASS + 4 个既有条件 SKIP + 0 FAIL**（365.80 秒），门禁链退出码为 0。no-tests `core_app` 在全量前后构建成功，仓库合同 **3/3**（3.55 秒）。本切片没有新增 CTest；这些是本切片的实际 Linux 本机结果，不是动态 Cry、跨机或实体平台证据。最终 HEAD 合同和远端交付仍待完成。
 
 完整验证包括：
 

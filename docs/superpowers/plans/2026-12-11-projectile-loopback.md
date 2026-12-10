@@ -323,13 +323,15 @@ git commit -m "feat(core_app): replicate projectile events over Snowflake"
 **Interfaces:**
 - Produces: `CRY-NETWORK-PROJECTILE-LOOPBACK-001`，证据为 source-derived + unit + real production-server/independent-client loopback；不声称完整生产客户端。
 
-- [ ] **Step 1: 同步事实并做 whole-branch 独立评审**
+- [x] **Step 1: 同步事实并做 whole-branch 独立评审**
 
 记录 core_app 的可选 producer、真实 trace 新字段、独立客户端的 manager 适配、字段/跨流高水位、最终镜像和两条实际报告。明确本地 manager 认证适配不是生产客户端 transport，receiver 换代没有在此新增场景，无远端实体或 Launch。
 
 调用 `superpowers:requesting-code-review`，评审 `b4054a1a886561f731bc710dcfab3ac483726140..HEAD` 的完整实际差异。Critical/Important 必须先 RED 再修复并 scoped 复审；Minor 记录并由终审分诊，不静默丢弃。
 
-- [ ] **Step 2: focused、全部 fuzz、no-tests 与 sanitizer**
+执行记录：whole-branch 终审发现 RETIRE 前置顺序漏洞和 hitscan 新计数未锁定；`bd6ba271cbcf9df4e141d37c7a229be74b6eb38a` 增加匹配 DAMAGE/DEATH 与唯一 post-death 例外，并加入真实重排变异。两条回路在 RETIRE 重排时均 RED，精确恢复后 GREEN；hitscan 零计数尾部已由 driver 锁定。scoped 复审两项均 ADDRESSED，无开放发现；controller focused **9/9**（23.03 秒）。没有 deferred 缺陷。
+
+- [x] **Step 2: focused、全部 fuzz、no-tests 与 sanitizer**
 
 ```bash
 ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
@@ -352,7 +354,7 @@ cmake --build build-baseline/task3-no-tests --parallel 3 --target core_app
 
 记录实际选择数量、时间和诊断。ASan 真实回路不外推为实体平台；TSan 直接库测试不外推为全进程 Lua/core_app TSan。若既有树缺 target，先普通 `cmake -S engine -B <tree>`，不新增私有脚本。
 
-- [ ] **Step 3: 完整构建、全量和仓库合同**
+- [x] **Step 3: 完整构建、全量和仓库合同**
 
 ```bash
 cmake --build build-baseline --parallel 3
@@ -377,6 +379,8 @@ git status --short --branch
 ```
 
 没有新增 CTest 时推导仍为 **653 = 649 PASS + 4 个既有 SKIP + 0 FAIL**，fuzz 为 36；以实际输出为准，不把 skip 计为 PASS。
+
+执行记录：focused **12/12**（23.14 秒），全部 fuzz **36/36**（6.70 秒）；ASan+UBSan/LSan **8/8**（24.30 秒），包括两条真实 BRPJ 回路，无 sanitizer/leak 诊断。TSan 直接 receiver **10/10**、Session **35/35**、BRPJ **10/10**，无 TSan 诊断。no-tests `core_app` 在全量前后构建成功。完整普通构建及显式 fuzz target 成功；未过滤 CTest 实测 **653 项 = 649 PASS + 4 个既有条件 SKIP + 0 FAIL**（365.80 秒），门禁链退出码为 0。skip 为 D3D12 dependency gate 和三个 core_app NM 能力合同，不计执行 PASS。命名/编码/CI 执行语义 **3/3 PASS**（3.55 秒），`git diff --check` 通过；只有既有 Lua `tmpnam` 链接警告。
 
 - [ ] **Step 4: 验证提交和最终 HEAD 合同**
 
