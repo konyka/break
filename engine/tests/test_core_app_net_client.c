@@ -1517,6 +1517,8 @@ typedef struct CombatClient {
     u64 last_spawn_event_id;
     u64 last_spawn_projectile_id;
     bool has_last_spawn;
+    u64 expected_lethal_transaction;
+    u64 allowed_post_death_transaction;
 } CombatClient;
 
 static void combat_read_health(CombatClient *client) {
@@ -1621,9 +1623,29 @@ static void projectile_process(CombatClient *client, const BreakNetEnvelope *env
         client->last_spawn_event_id = event.event_id;
         client->has_last_spawn = true;
     } else if (event.kind == BREAK_PROJECTILE_REPLICA_RETIRE) {
-        if (!client->has_last_spawn ||
-            event.projectile_id != client->last_spawn_projectile_id ||
-            event.retirement != BREAK_PROJECTILE_RETIRE_IMPACT) {
+        bool matches_spawn = client->has_last_spawn &&
+                             event.projectile_id == client->last_spawn_projectile_id;
+        bool post_death = matches_spawn &&
+                          client->last_spawn_projectile_id == client->allowed_post_death_transaction;
+        bool predecessors_ok;
+        if (post_death) {
+            predecessors_ok =
+                client->last_damage_transaction == client->expected_lethal_transaction &&
+                client->death_transaction == client->expected_lethal_transaction &&
+                client->death_events == 1u;
+        } else {
+            predecessors_ok = matches_spawn &&
+                client->last_damage_transaction == client->last_spawn_projectile_id;
+            if (matches_spawn &&
+                client->last_spawn_projectile_id == client->expected_lethal_transaction) {
+                predecessors_ok = predecessors_ok &&
+                    client->death_transaction == client->last_spawn_projectile_id &&
+                    client->has_snapshot &&
+                    client->death_level == client->snapshot.level_generation;
+            }
+        }
+        if (!matches_spawn || event.retirement != BREAK_PROJECTILE_RETIRE_IMPACT ||
+            !predecessors_ok) {
             client->protocol_errors++;
         }
         client->has_last_spawn = false;
@@ -2002,6 +2024,8 @@ static void scenario_combat_projectile_mode(u32 damage, u64 lethal_sequence,
                                             const char *report_mode) {
     CombatClient client;
     memset(&client, 0, sizeof(client));
+    client.expected_lethal_transaction = lethal_sequence;
+    client.allowed_post_death_transaction = lethal_sequence + 1u;
     bool started = aspect_peer_init_mode(&client.peer, true);
     check(started, "projectile_aspect_schema");
     if (!started) goto done;

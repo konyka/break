@@ -47,9 +47,11 @@
     u64 last_spawn_event_id;
     u64 last_spawn_projectile_id;
     bool has_last_spawn;
+    u64 expected_lethal_transaction;
+    u64 allowed_post_death_transaction;
 ```
 
-在 `combat_send` 中，成功 `combat_aim` 后、第一次 `client_send` 前保存完整 request 并设置 `has_last_request=true`。重复 request 不创建第二份预期弹丸。
+在 projectile 场景的任何请求前，分别用 `lethal_sequence` 和 `lethal_sequence + 1u` 设置 `expected_lethal_transaction` 与 `allowed_post_death_transaction`。在 `combat_send` 中，成功 `combat_aim` 后、第一次 `client_send` 前保存完整 request 并设置 `has_last_request=true`。重复 request 不创建第二份预期弹丸。
 
 - [x] **Step 2: 实现真实 manager/receiver 的测试客户端初始化和销毁**
 
@@ -142,9 +144,9 @@ static void projectile_process(CombatClient *client, const BreakNetEnvelope *env
 
 SPAWN 必须检查：owner 等于 `break_aspect_aoi_id(client->peer.handles[0])`、host=0、weapon=1、level 等于 snapshot level、projectile/event 非零、position/direction 与 `last_request` 的原始 Vec3 分量一致。随后记录 `last_spawn_projectile_id/event_id` 并设置 `has_last_spawn=true`。
 
-RETIRE 必须检查 `has_last_spawn`、匹配 projectile id，且当前两场景 retirement=IMPACT；处理后清除 `has_last_spawn`。不得补填 RETIRE 的 owner 或其它出生负载。
+RETIRE 必须检查 `has_last_spawn`、匹配 projectile id，且当前两场景 retirement=IMPACT；处理后清除 `has_last_spawn`。不得补填 RETIRE 的 owner 或其它出生负载。普通弹丸在 RETIRE 前必须满足 `last_damage_transaction == last_spawn_projectile_id`；预期致死弹丸还必须满足 `death_transaction == last_spawn_projectile_id` 且 `death_level == snapshot.level_generation`。只有明确的 post-death 请求可以在没有新匹配 DAMAGE 时退役：projectile id 必须等于 `allowed_post_death_transaction`，last damage/death transaction 必须保持为 `expected_lethal_transaction`，且 `death_events == 1u`。不得加入通用无伤害例外，任何违例都增加 protocol_errors。
 
-BRCE SHOT 在 `expect_replicas` 时必须额外满足：存在最近 SPAWN、其 projectile id 等于 SHOT transaction、其 event id 小于 SHOT event id。现有 BRCE 的严格 event 高水位检查保留，BRPJ 与 BRCE 共享该观察高水位。
+BRCE SHOT 在 `expect_replicas` 时必须额外满足：存在最近 SPAWN、其 projectile id 等于 SHOT transaction、其 event id 小于 SHOT event id。现有 BRCE 的严格 event 高水位检查保留，BRPJ 与 BRCE 共享该观察高水位。高水位本身不证明 RETIRE 的 DAMAGE/DEATH 前置顺序，必须保留上述 transaction/level 检查。
 
 - [x] **Step 4: 让完成条件真正等待 BRPJ 退役**
 
@@ -282,14 +284,15 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 9/9 PASS；hitscan/default-off 没有 BRPJ 前提，原有 receiver/Session 测试不回归。
 
-- [x] **Step 5: 两项真实生产变异**
+- [x] **Step 5: 三项真实生产变异**
 
 分别临时：
 
 1. 不设置 core_app 的 `emit_projectile`，真实 projectile 回路必须因缺 BRPJ 而 RED。
 2. 在 `runtime_emit_projectile` 中跳过 RETIRE，真实回路必须因 retired 不足或 active 非零而 RED。
+3. 在 `BreakCombatSession::complete_projectile` 中把 `emit_projectile_retire` 移到 `emit_impact` 前，真实回路必须因 RETIRE 先于匹配 DAMAGE/可选 DEATH 而 RED。不得改变最终生产顺序。
 
-每项精确恢复后重跑两条回路 GREEN。不得把旧的库级变异报告冒充这两项真实回路证据。
+每项精确恢复后重跑两条回路 GREEN。不得把旧的库级变异报告冒充这三项真实回路证据。
 
 - [x] **Step 6: 提交生产接线**
 
@@ -413,8 +416,8 @@ gh pr list --repo konyka/break --head cryengine-behavior-parity --state all \
 
 - 规格 §1–3 的真实 core_app/独立客户端方案由 Global Constraints、Task 1 和 Task 2 落实，没有第二套 transport 或直接 store 写入。
 - 规格 §4 的可选 producer 和真实统计由 Task 2 落实；非 projectile 不产生 BRPJ。
-- 规格 §5 的 welcome/session id、真实 socket 到 manager/receiver、字段、跨流高水位和销毁顺序由 Task 1 的实际 helper 与断言落实。
+- 规格 §5 的 welcome/session id、真实 socket 到 manager/receiver、字段、跨流高水位、RETIRE 前置检查和销毁顺序由 Task 1 的实际 helper 与断言落实。
 - 规格 §6 的完成条件、重复请求、报告和两条精确场景由 Task 1/2 落实；hitscan 不要求 BRPJ。
-- 规格 §7 的真实 RED、两项生产变异、sanitizer、全量和远端事务由 Task 1–3 覆盖。
+- 规格 §7 的真实 RED、三项生产变异、sanitizer、全量和远端事务由 Task 1–3 覆盖。
 - 类型一致：Vec3 使用 `.e[]`；Session id 转为既有 `BreakConnectionKey`；payload 仅在同步调用中借用；receiver 统计为 u64，active 为 u32。
 - `test_ci_execution_semantics` 只有 CTest 注册，没有同名构建 target；不得传给 `cmake --build`。

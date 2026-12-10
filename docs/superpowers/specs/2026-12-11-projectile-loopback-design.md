@@ -117,9 +117,9 @@ receiver 初始化必须发生在真实初始快照、健康和 session welcome 
 - initial position/direction 与该次请求的原始值逐分量一致，不做归一化替换。
 - 记录 projectile id 和 event id，供后续 SHOT/RETIRE 对照。
 
-BRPJ 与 BRCE 共用一个客户端观察高水位：成功接收的 BRPJ event id 必须大于之前两类消息的最大 event id，并更新该高水位。现有 BRCE 的严格递增检查不得删除。这样真实网络顺序必须保持 SPAWN 在对应 SHOT 前，RETIRE 不得排在 DAMAGE/可选 DEATH 前。
+BRPJ 与 BRCE 共用一个客户端观察高水位：成功接收的 BRPJ event id 必须大于之前两类消息的最大 event id，并更新该高水位。现有 BRCE 的严格递增检查不得删除。高水位只证明已观察 id 严格递增，不能单独证明 RETIRE 排在对应 DAMAGE/可选 DEATH 后；跨类型前置关系必须由以下 transaction 状态检查保证。
 
-对应 SHOT 的 transaction 必须等于最近 SPAWN 的 projectile id，且 SPAWN event id 更小。RETIRE 的 projectile id 必须匹配，当前两个场景的完成原因均为 IMPACT。任何不匹配都计入 protocol_errors。
+对应 SHOT 的 transaction 必须等于最近 SPAWN 的 projectile id，且 SPAWN event id 更小。RETIRE 的 projectile id 必须匹配，当前两个场景的完成原因均为 IMPACT。普通弹丸在 RETIRE 前必须已有 `last_damage_transaction == last_spawn_projectile_id`；预期致死弹丸还必须有匹配的 `death_transaction`，且 `death_level` 等于当前 snapshot level。唯一无新 DAMAGE 的例外是明确的 post-death 请求：其 projectile id 必须等于 `allowed_post_death_transaction`，同时 last damage/death transaction 均保持为 `expected_lethal_transaction` 且 `death_events == 1`。不允许通用的无伤害例外；任何不匹配或前置顺序违例都计入 protocol_errors。
 
 本切片没有新代场景；receiver 的换代仍由既有直接测试负责。没有动态 Cry 数值参考或完整远端表现断言。
 
@@ -158,10 +158,11 @@ projectile_rejected=<u64> projectile_overloaded=<u64> projectile_active=<u32>
 
 然后实现 core_app 回调和 trace 字段，重跑两条真实回路至 GREEN。保留实际日志中的战斗值和新增计数。
 
-至少执行两项生产变异：
+至少执行三项生产变异：
 
 1. core_app 不设置 `emit_projectile`：真实回路无 BRPJ，必须 RED。
 2. core_app 回调跳过 RETIRE：客户端最终 active 非零/retired 不足，必须 RED。
+3. 在 `BreakCombatSession::complete_projectile` 中把 `emit_projectile_retire` 移到 `emit_impact` 前：RETIRE 先于匹配 DAMAGE/可选 DEATH，真实回路必须 RED；最终生产顺序保持不变。
 
 每项精确恢复后重跑 GREEN。已有 codec、store、Session producer/publisher 和 receiver 变异记录不回溯冒充本真实回路变异。
 
