@@ -68,7 +68,7 @@ void break_projectile_session_stats(
     const BreakProjectileSession *session, BreakProjectileSessionStats *out);
 ```
 
-- [ ] **Step 1: 先写真实 manager/store 生命周期测试与缺头 RED**
+- [x] **Step 1: 先写真实 manager/store 生命周期测试与缺头 RED**
 
 测试包含 `<network/break_projectile_session.h>`、`core/platform_thread.h` 和 `network/break_net_message.h`。建立以下实际夹具，不 mock codec/store/manager：
 
@@ -200,7 +200,7 @@ cmake --build build-baseline --parallel 3 --target test_break_projectile_session
 
 Expected: 因公共头不存在而编译 RED，不是测试逻辑错误。
 
-- [ ] **Step 2: 加公共头和兼容桩，取得行为 RED**
+- [x] **Step 2: 加公共头和兼容桩，取得行为 RED**
 
 创建规格中的公共头；`break_projectile_session.c` 桩只提供符号：create 返回 NULL、destroy 返回 OK、attach/open/close/rebaseline 返回 false、store 返回 NULL、last_result 返回 INVALID、stats 输出零。创建 Snowflake 条件的 `break_projectile_session` 静态库，链接 `break_projectile_replica break_net`，把测试改为链接新库，并在 C++20 公共头测试中加入新头。
 
@@ -214,7 +214,7 @@ cmake --build build-baseline --parallel 3 --target \
 
 Expected: 编译链接成功；create/open/store/生命周期断言因桩行为 RED。
 
-- [ ] **Step 3: 实现真实所有权和单上游状态**
+- [x] **Step 3: 实现真实所有权和单上游状态**
 
 对象只包含以下自有状态，不增加锁或队列：
 
@@ -246,7 +246,7 @@ cmake --build build-baseline --parallel 3 --target \
 
 Expected: 四项生命周期测试 GREEN；合法 BRPJ 尚未声明完成。
 
-- [ ] **Step 4: 检查生命周期变异并提交**
+- [x] **Step 4: 检查生命周期变异并提交**
 
 分别临时允许 close 后重开、忽略 store destroy 的 REJECTED 并释放对象、在同代 rebaseline 返回 true。每项必须被对应测试 RED，恢复后 GREEN。非 owner 释放变异一旦返回错误结果就停止该测试路径，不继续访问已释放对象。
 
@@ -267,6 +267,8 @@ git add engine/src/network/break_projectile_session.h \
   engine/tests/test_public_api_cpp20.cpp
 git commit -m "feat(network): add projectile receiver lifecycle"
 ```
+
+执行记录：实现提交为 `67b2586b`。缺公共头编译 RED 和四项兼容桩行为 RED 已取得；三种生命周期变异均实际 RED 后恢复。主实现复验 receiver **4/4**、focused CTest **3/3**（0.01 秒）。独立任务评审规格与质量通过，无 Critical/Important/Minor；manager handler 的 unchanged-code 警告已按规格的 manager 先销毁、receiver 后销毁约束解决。合法 BRPJ decode/apply 仍由 Task 2 实现，不在本步声称完成。
 
 ---
 
