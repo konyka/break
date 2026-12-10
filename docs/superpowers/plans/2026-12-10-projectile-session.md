@@ -378,7 +378,9 @@ Expected: SPAWN/失败/默认兼容测试 GREEN，既有 25 项编号不变。
 
 新增 BLOCKED 和 EXPIRED 测试，分别复用 `fixture.block_hit=true` 与 lifetime=.001；两者的轨迹均为 SPAWN/SHOT/RETIRE，retire event=3，DAMAGE/DEATH 数量为零，retirement 分别为 BLOCKED/EXPIRED，重复 advance 不再产生事件。
 
-新增 `projectile_replica_rebaseline_preserves_event_highwater`：旧代 SPAWN event=1、SHOT event=2、projectile=1；使用相同 kernel/system 和新 level=LEVEL+1 调用既有 `break_combat_session_rebaseline_projectile`，断言没有旧代 RETIRE。重新 open/deliver 后新 SPAWN projectile=1、event=3、level=LEVEL+1，随后 SHOT event=4。
+把当前 `projectile_replica_rebaseline_preserves_event_highwater` 的同 kernel/system 场景改为：旧代 SPAWN event=1、SHOT event=2、projectile=1；换代到 LEVEL+1 不产生旧代 RETIRE；重新 open/deliver 后新 SPAWN event=3、level=LEVEL+1、**projectile=2**，随后 SHOT event=4。`break_kernel_projectile_clear` 只清槽，`break_kernel_weapon_fire` 的既有 `kernel->fire_sequence` 不在 Session 换代时重置，不得为了测试把它清零。
+
+另加 `projectile_replica_new_kernel_can_restart_projectile_ids`：沿用既有 `projectile_rebaseline_clears_old_domain_and_resizes_pending` 中已经验证的 new_world/new_kernel/new_projectiles 构建、两个新 Actor/武器准备、持久 identity rebind 和所有权交换清理代码。以新 kernel/system 换代到 LEVEL+1，确认旧/新 system 活跃数为零、没有旧代 RETIRE；重新 open/deliver 后新 SPAWN event=3、projectile=1、level=LEVEL+1，随后 SHOT event=4。这个场景证明允许重开 id，但不得改变同 kernel 场景的 1->2 序列。
 
 新增 `projectile_replica_callbacks_cannot_reenter_session`：设置 `replica_reenter=true`，经历 SPAWN 和 EXPIRED；两次回调中的 nested pump 合计处理 0，`replica_nested_advance_count=2` 且 `replica_nested_advance[0]`、`[1]` 均为 `BREAK_KERNEL_REJECTED`，外层权威完成及 trace 保持正常。
 
@@ -694,3 +696,4 @@ gh pr list --repo konyka/break --head cryengine-behavior-parity --state all \
 - 类型一致：typed 回调使用 `BreakProjectileReplicaEvent`；publisher 使用 `BreakNetSendResult`；projectile/event id 为 u64，owner/host 为 `BreakNetEntityId`；统计新增字段为 u64。
 - 首次 Task 1 RED 证实计划误把 registry 的 `payload_limit` 当成精确长度。实际 `break_net_envelope.c:27-40` 只执行上限检查，因此计划已改为 envelope 接受 87、拒绝 89/错误版本，BRPJ 精确长度仍由既有 decoder 的 0..87 全截断测试负责；不扩大全局 envelope 改动。两个既有默认 registry 数量断言和 CTest-only 的 CI 语义测试也已纳入正确范围。
 - Task 2 的 SPAWN 27/27 GREEN 后发现 close/key-reuse 文字误要求 RETIRE owner=shooter。`break_projectile_wire.c:64-69` 明确要求 RETIRE owner 为零；计划已修正为 SPAWN 保留原 owner、RETIRE 零负载、BRCE DAMAGE 保留原 source。测试示例的 Vec3 访问也统一为项目实际的 `.e[0..2]`，不改变任何期望值。
+- Task 2 的 RETIRE 前 RED 还证实同 kernel 的 `fire_sequence` 不因 projectile clear/rebaseline 重置。计划分别验证同 kernel 的 projectile id 1->2 和替换新 kernel/system 后的 1->1；两种场景的 Session event 高水位都继续 3/4，不向 kernel 增加重置接口。

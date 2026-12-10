@@ -124,7 +124,7 @@ BRPJ SPAWN -> BRCE SHOT -> BRCE DAMAGE -> [BRCE DEATH] -> BRPJ RETIRE
 
 BLOCKED/EXPIRED 不伪造伤害，RETIRE 是该次完成新增的最后一个事件。无效 IMPACT 数据继续走既有 `projectile_errors` 路径，不伪造一个看似正常的 RETIRE，也不顺手改变既有 pending 错误语义。
 
-回调保持 pump/advance 的重入拒绝。连接 close 不会取消权威弹丸或其原始 owner 上下文；publish_all 只发送给当时仍打开的 slot。rebaseline 清除旧代 pending/domain，但不制造一批 RETIRE，共享 event 高水位保留，新代 projectile id 可从 1 重新开始；接收方换代需要后续显式接线。
+回调保持 pump/advance 的重入拒绝。连接 close 不会取消权威弹丸或其原始 owner 上下文；publish_all 只发送给当时仍打开的 slot。rebaseline 清除旧代 pending/domain，但不制造一批 RETIRE，共享 event 高水位保留。Session 的 projectile id 仍来自 `shot.fire.sequence`：同一 kernel 换代继续递增，只有实际替换新 kernel/system 时才可从 1 开始，不得清零既有 `fire_sequence`。接收 store 的显式 rebaseline 允许新代 id 从 1 开始；接收方换代需要后续显式接线。
 
 ## 6. Registry 与 Snowflake 发布
 
