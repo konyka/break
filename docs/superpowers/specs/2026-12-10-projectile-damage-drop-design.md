@@ -2,11 +2,11 @@
 
 日期：2026-12-10
 
-状态：依据持续 CryENGINE 行为对齐目标完成设计，尚未实施。本文只覆盖首次碰撞前的距离伤害衰减，不是完整 projectile、CryAction 或 CryENGINE 的完成声明。
+状态：Task 1–3 的可信配置、领域/Session 衰减和 core_app 生产接线已提交并通过各自独立评审；Task 4 本 dispatch 只执行本地文档与验证。Task 4 整体独立评审及远端交付尚未执行。本文只覆盖首次碰撞前的距离伤害衰减，不是完整 projectile、CryAction 或 CryENGINE 的完成声明。
 
 ## 1. 当前事实与目标
 
-最终远端基线为 `origin/cryengine-behavior-parity` 的 `d4e98b87330e81770e32f311c23f4e1e8df0a224`。现有 `break_kernel_projectile` 已提供固定容量、初速度继承、后续整段扫掠、首次碰撞销毁、帧开始到期、权威生命/死亡和真实 Snowflake 回路；每次命中始终使用开火时的原始伤害，尚未实现距离衰减。
+切片基线为 `d4e98b87330e81770e32f311c23f4e1e8df0a224`。该基线的 `break_kernel_projectile` 已提供固定容量、初速度继承、后续整段扫掠、首次碰撞销毁、帧开始到期、权威生命/死亡和真实 Snowflake 回路，但每次命中始终使用开火时的原始伤害。当前实现由 `5fdda4eae19e6f70fcf8f85ccbbae607dfd588b5`、`b0d5d2037daedab2db0696e60bce2e09c2e53874` 和 `94d26c00c297ed65a378ab24010f93aef0d248d3` 补齐下述有限切片。
 
 本切片只补齐：**可信武器配置驱动弹丸在首次 Actor 碰撞时按 Cry 参考计算距离衰减，使用衰减后的伤害进入既有生命/死亡事务，并让 Session/Aspect 观察到同一结果。**
 
@@ -58,7 +58,7 @@ f32 damage_drop_per_meter;
 f32 damage_drop_min_distance;
 ```
 
-旧六字段初始化自然得到两个 0，旧即时命中不读取它们。弹丸在武器开火成功后，按返回的 weapon id 快照这两个参数及发射原点、原始方向。碰撞时先得到有效伤害，再用同一个值填写 `BreakKernelCombatShot.fire.damage` 和 `BreakKernelDamage.damage`。
+树内旧六字段初始化均显式补入两个 0，成员式旧夹具通过完整零初始化保持默认；旧即时命中不读取它们。弹丸在武器开火成功后，按返回的 weapon id 快照这两个参数及发射原点、原始方向。碰撞时先得到有效伤害，再用同一个值填写 `BreakKernelCombatShot.fire.damage` 和 `BreakKernelDamage.damage`。
 
 优点是与 Cry 的 fireparams 来源一致，不复制 Session 配置，不让客户端控制参数，也不改变旧开火意图的字段或既有网络协议。
 

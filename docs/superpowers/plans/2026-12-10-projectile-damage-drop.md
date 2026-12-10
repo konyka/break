@@ -47,7 +47,7 @@ typedef struct BreakKernelWeaponDesc {
 } BreakKernelWeaponDesc;
 ```
 
-- [ ] **Step 1: 先写有效值、阈值和非法浮点 RED**
+- [x] **Step 1: 先写有效值、阈值和非法浮点 RED**
 
 在 `test_break_kernel_weapons.c` 增加 `TEST(projectile_damage_drop_definition_validation)`。使用现有 `make_world`、`make_kernel`、`AMMO_ID`、`WEAPON_ID`，先定义 ammo，再以旧六字段初始化描述并追加两个字段：
 
@@ -62,7 +62,7 @@ ASSERT_FLOAT_EQ(kernel->weapons[WEAPON_ID].damage_drop_min_distance, -4.0f, 0.0f
 
 在同一测试中用 `weapon_id=2` 分别尝试 `NAN`、`INFINITY`、最小距离 `NAN`、`INFINITY` 和 `1e30f`；每次期望 INVALID 且 `kernel->weapons[2].weapon_id==0`。每次恢复 `desc.damage_drop_per_meter=-1.0f`、`desc.damage_drop_min_distance=-4.0f` 后再设置单个非法字段。测试结束使用现有 `destroy_kernel(kernel, world)`。
 
-- [ ] **Step 2: 取得编译 RED 与行为 RED**
+- [x] **Step 2: 取得编译 RED 与行为 RED**
 
 Run:
 
@@ -73,7 +73,7 @@ cmake --build build-baseline --parallel 3 --target test_break_kernel_weapons
 
 Expected: 缺字段先编译 RED。只追加字段但不校验后，负值合法用例 GREEN，NaN/Inf/平方溢出用例必须行为 RED。
 
-- [ ] **Step 3: 最小实现有限性和平方校验**
+- [x] **Step 3: 最小实现有限性和平方校验**
 
 在 `break_kernel_weapons.c` 显式 include `<math.h>`。在复制描述前计算一次：
 
@@ -89,7 +89,7 @@ if (!isfinite(desc->damage_drop_per_meter) ||
 
 在 `engine/CMakeLists.txt` 的 `_break_fp_exact_sources` 追加 `src/kernel/break_kernel_projectile.c` 和 `tests/test_break_kernel_projectile.c`，并更新该列表上方注释，使其同时说明弹丸阈值/长度计算，不仍只描述 physics/animation。
 
-- [ ] **Step 4: GREEN、旧矩阵与变异**
+- [x] **Step 4: GREEN、旧矩阵与变异**
 
 Run:
 
@@ -102,7 +102,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 临时删除 `isfinite(damage_drop_per_meter)`、删除最小距离平方检查，新增测试必须分别 RED；精确恢复后重跑。旧武器定义和 projectile 18 项不得改变。
 
-- [ ] **Step 5: 提交配置与校验**
+- [x] **Step 5: 提交配置与校验**
 
 ```bash
 git add engine/src/kernel/break_kernel.h engine/src/kernel/break_kernel_weapons.c \
@@ -124,7 +124,7 @@ git commit -m "feat(kernel): configure projectile damage drop"
 - Consumes: Task 1 的 `BreakKernelWeaponDesc.damage_drop_per_meter` 和 `.damage_drop_min_distance`。
 - Produces: 命中完成时 `BreakKernelCombatShot.fire.damage == BreakKernelDamage.damage` 的最终有效伤害；不改变公共函数签名或 wire 类型。
 
-- [ ] **Step 1: 扩展测试夹具但不改变旧默认**
+- [x] **Step 1: 扩展测试夹具但不改变旧默认**
 
 把 projectile fixture 的现有初始化体迁入：
 
@@ -144,7 +144,7 @@ static bool fixture_init_projectile_with_drop(Fixture *fixture, u32 damage,
 
 该包装可用内部初始化函数的显式 drop/minimum 参数实现；若给内部函数加参数，必须更新所有调用方。旧 `fixture_init_projectile_with_damage` 和 `fixture_init_projectile` 继续传零，不改变原 24 项。
 
-- [ ] **Step 2: 写手算领域与 Session 行为 RED**
+- [x] **Step 2: 写手算领域与 Session 行为 RED**
 
 新增以下断言辅助函数；它先保存结果再销毁 fixture，避免 ASSERT 提前返回泄漏：
 
@@ -214,7 +214,7 @@ static void assert_projectile_hit_damage(u32 damage, f32 drop, f32 minimum,
 
 Session 新增 `TEST(projectile_damage_drop_reaches_delayed_event)`：damage=20、drop=0.5、minimum=1，既有 `target_raycast` 的 H=(0,0,5)，所以 L=4、floor(2)=2、effective damage=18。合法 BRCF 经 `pump_at` 后只有 SHOT 且 health=100；`advance(0.5,tick=2,33333334)` 后 health=82，DAMAGE 的 health=82、event id 晚于 SHOT，再次 advance 不重复事件。既有 lethal projectile 继续证明唯一 DEATH。
 
-- [ ] **Step 3: 运行最小桩上的真实 RED**
+- [x] **Step 3: 运行最小桩上的真实 RED**
 
 Run:
 
@@ -227,7 +227,7 @@ cmake --build build-baseline --parallel 3 --target \
 
 Expected: 新断言在旧“始终使用基础伤害”实现上 RED；普通衰减必须显示 health=80 而不是 83，原始方向用例和 Session health=82 也必须 RED。若测试因夹具错误失败，先修夹具并重新取得产品行为 RED。
 
-- [ ] **Step 4: 实现内部快照与原子有效伤害计算**
+- [x] **Step 4: 实现内部快照与原子有效伤害计算**
 
 `ProjectileSlot` 增加：
 
@@ -270,7 +270,7 @@ if (!(distance_squared > slot->damage_drop_min_distance_squared)) {
 
 在 Actor 分支中先得到局部 `effective_damage`，把它同时写入 `shot.fire.damage` 和 `BreakKernelDamage.damage`。辅助返回非 OK 时走既有逐槽错误路径，保留位置与槽，不调用 `break_kernel_combat_apply_damage`、不清槽、不发通知。miss/blocked 分支不调用该辅助。
 
-- [ ] **Step 5: GREEN、兼容与六类变异**
+- [x] **Step 5: GREEN、兼容与六类变异**
 
 Run:
 
@@ -283,7 +283,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 分别临时实施：严格 `>` 改 `>=`；删除 Pdrop 平移；使用归一化方向；`floorf` 改 `roundf`；删除最小值钳制；shot.fire 改回基础伤害而事务仍用有效伤害。每项必须 RED，精确恢复后重跑。另删除 `fire.damage` 与事务使用同一局部值中的一处，必须被对应断言捕获。
 
-- [ ] **Step 6: 提交领域与 Session**
+- [x] **Step 6: 提交领域与 Session**
 
 ```bash
 git add engine/src/kernel/break_kernel_projectile.c \
@@ -309,7 +309,7 @@ git commit -m "feat(kernel): apply projectile distance damage drop"
 - Consumes: Task 1–2 的武器字段与最终命中 shot。
 - Produces: `CoreAppCombatTransport` 和 `CoreAppNetTransportConfig` 中同名 `f32 projectile_damage_drop_per_meter`、`f32 projectile_damage_drop_min_distance`；默认零，非 projectile 模式下非零拒绝。
 
-- [ ] **Step 1: 写配置前提、非法输入和真实钳制 RED**
+- [x] **Step 1: 写配置前提、非法输入和真实钳制 RED**
 
 在 runtime fixture 中新增 `runtime_fixture_init_projectile_drop(fixture,drop,minimum)`。把 `runtime_fixture_init_mode` 改为内部接收两个浮点的实现，在 `core_app_combat_create` 前设置 transport 字段；旧 runtime/projectile 包装继续传零。
 
@@ -319,7 +319,7 @@ git commit -m "feat(kernel): apply projectile distance damage drop"
 
 net transport 新增 `TEST(combat_projectile_damage_drop_configuration)`：使用现有 `combat_projectile_configuration_requires_combat` 的 config 初始化。非 projectile 而 drop=1 拒绝；projectile=true 但缺 combat/aspect 继续拒绝；补全后 NaN/Inf/平方溢出拒绝；drop=1、minimum=-4 合法创建并释放。旧默认配置用例不修改。
 
-- [ ] **Step 2: 构建并确认 RED**
+- [x] **Step 2: 构建并确认 RED**
 
 Run:
 
@@ -332,7 +332,7 @@ cmake --build build-baseline --parallel 3 --target \
 
 Expected: 缺字段先编译 RED；只加字段但不校验/不传武器时，非法配置仍创建成功或真实 tick 3 仍为旧 health=93，形成行为 RED。
 
-- [ ] **Step 3: 实现两层校验、复制和武器接线**
+- [x] **Step 3: 实现两层校验、复制和武器接线**
 
 在两个生产文件中分别使用显式有限性检查，并在任一文件缺少数学声明时显式 include `<math.h>`：
 
@@ -352,7 +352,7 @@ weapon.damage_drop_min_distance = transport->projectile_damage_drop_min_distance
 
 weapon define 失败继续走现有 preparation 回滚。没有 projectile 时字段必为零，旧 hits an 不变。更新所有位置初始化器和必要注释，不能只改结构导致字段错位。
 
-- [ ] **Step 4: GREEN、旧真实回路与变异**
+- [x] **Step 4: GREEN、旧真实回路与变异**
 
 Run:
 
@@ -363,7 +363,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 临时把 weapon 的两个字段恢复为零、省略非 projectile 非零拒绝、net transport 不传字段，必须分别 RED；恢复后重跑。旧 hits an health=93、默认 projectile health=93、真实 loopback 的原 accepted/damage/death/delayed_hits/protocol_errors 断言不得放宽。
 
-- [ ] **Step 5: 提交生产接线**
+- [x] **Step 5: 提交生产接线**
 
 ```bash
 git add engine/apps/core_app/core_app_combat.h \
@@ -396,7 +396,7 @@ git commit -m "feat(core_app): configure projectile damage drop"
 - Consumes: Task 1–3 的已提交代码与真实 RED/GREEN/变异输出。
 - Produces: `CRY-ACTION-PROJECTILE-DAMAGE-DROP-001` 的可审计有限收据，不产生全引擎 parity 声明。
 
-- [ ] **Step 1: 同步当前事实与证据边界**
+- [x] **Step 1: 同步当前事实与证据边界**
 
 parity 行引用 `Single.cpp:1499-1503`、`Projectile.cpp:405-488,582-590,625-653`、`Projectile.h:31`、`Bullet.cpp:35-68`、`Cry_Math.h:370-375,399-403,425,462,477`。记录 source-derived、实际 domain/Session/physics 数字；明确衰减专用 loopback、CLI、MSVC fast-sqrt 和动态参考差分 NOT RUN。
 
@@ -408,7 +408,7 @@ parity 行引用 `Single.cpp:1499-1503`、`Projectile.cpp:405-488,582-590,625-65
 
 Critical/Important 必须先增加能捕获原缺陷的 RED，再修复并由主实现运行测试。评审未运行动态参考引擎时不得声称动态 parity。
 
-- [ ] **Step 3: focused、fuzz、no-tests 与 sanitizer**
+- [x] **Step 3: focused、fuzz、no-tests 与 sanitizer**
 
 Run:
 
@@ -436,7 +436,7 @@ cmake --build build-baseline/task3-no-tests --parallel 3 --target core_app
 
 若目标因源码变化过期，先按原配置构建对应 target；不能用过滤排除失败。记录实际数量和 sanitizer 诊断。库级 TSan 不外推为真实 core_app/Lua 进程 TSan。
 
-- [ ] **Step 4: 显式构建 fuzzer 并完整普通回归**
+- [x] **Step 4: 显式构建 fuzzer 并完整普通回归**
 
 Run:
 
@@ -461,7 +461,7 @@ git status --short --branch
 
 本切片不注册新 CTest，若基线没有其它变化总数仍为 649；以 `ctest -N` 和真实汇总为准。逐项记录四个既有条件 skip，不把它们计入 PASS。任何失败先定位，不能用过滤表达式隐藏。
 
-- [ ] **Step 5: 提交实际验证记录**
+- [x] **Step 5: 提交实际验证记录**
 
 ```bash
 git add docs/superpowers/specs/2026-12-10-projectile-damage-drop-design.md \
@@ -472,7 +472,7 @@ git add docs/superpowers/specs/2026-12-10-projectile-damage-drop-design.md \
 git commit -m "docs(combat): record projectile damage drop verification"
 ```
 
-- [ ] **Step 6: 对验证提交重跑最终 HEAD 合同**
+- [x] **Step 6: 对验证提交重跑最终 HEAD 合同**
 
 ```bash
 ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \

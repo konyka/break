@@ -2650,3 +2650,11 @@ core_app 使用的目录客户端在 bootstrap 失败时不再空转（每次重
 完整回归、sanitizer 和最终远端收据由收尾任务另行记录。弹丸模型/位置复制、预测、完整生产客户端、跨机与实体平台仍未完成。
 
 合同补强：`--combat-projectile` 的帮助在所有构建中列出；无 transport 构建明确返回 `--combat-projectile is unavailable in this build`，而不是 unknown。联网构建仍执行原 combat/network/Aspect 校验，直接 `core_app_net_transport_create` 也拒绝 projectile=true 而 combat=false。无 transport 嵌套、联网 CLI 和命名合同均实际通过；命名白名单只增加参考源码的精确 `Game/GameDll` 路径，不放行通用命名。
+
+## 补充（2026-12-10）：projectile 距离衰减生产配置
+
+`CoreAppCombatTransport` 与 `CoreAppNetTransportConfig` 末尾依次追加 `f32 projectile_damage_drop_per_meter`、`f32 projectile_damage_drop_min_distance`，默认均为 0。两个 create 入口分别在任何分配或状态提交前拒绝非有限值、最小距离平方溢出，以及非 projectile 模式下任一非零值；既有 combat、Aspect、network 前提不变。net transport 按值保存并转发给 combat transport，runtime 的 weapon prepare 再把两项写入可信 `BreakKernelWeaponDesc`；没有新增客户端控制面、wire 字段或 CLI 参数。
+
+真实 `test_core_app_combat` 以 drop=1000、minimum=0 使用原有 capsule、binding/open/deliver 和 raycast provider：tick 1/2 health=100，tick 3 health=95、ammo=31、impacts=1、errors=0，tick 4 仍为 95 且只有一次 impact。当前直接测试为 combat **20/20**、net transport **166/166**；Task 3 的 focused CTest 为 **8/8**，三组生产变异均先 RED、精确恢复后 GREEN。
+
+这里只证明公共 C 配置到达真实物理命中并产生最小伤害 5。**衰减专用 loopback、CLI、动态参考差分、实体硬件和跨机验收均 NOT RUN**；默认旧回路通过不能替代这些证据，完整 projectile 与完整 CryENGINE 仍未完成。

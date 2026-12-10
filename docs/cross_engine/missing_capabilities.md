@@ -290,7 +290,7 @@
   - 服务器权威产品：没有服务端产品、网络前端和持久化，未接到 `break_session`（`server_authority.md:3`、`:55`）。
   - 客户端反篡改：没有任何目标链接 `break_integrity`，Windows/macOS 未实现（`client_integrity.md:39-40`）。
   - 凭证：硬件证明、托管/HSM、分布式吊销、Windows 权限保证、生产/WAN 验证（`transport_security.md:185`）；Windows 原生客户端 NOT RUN（`security_threat_model.md:216`）。
-  - 战斗裁决：权威即时命中、生命扣减、死亡、认证连接去重和 Aspect 发布已交付，生产 `core_app` 服务端 + 独立 `test_core_app_net_client` 的真实 Snowflake loopback 已验收；匀速点弹丸的初速度继承、后续扫掠、帧开始到期和延迟伤害也已交付，见 `docs/design/items_weapons.md`、`online_session_network.md` 的 2026-12-10 条目。仍缺完整 projectile 物理/参数与表现、近战/爆炸、完整多人 Actor 分配、完整生产客户端和公网/跨机验收；客户端只消费权威事件/状态，不是伤害授权方。
+  - 战斗裁决：权威即时命中、生命扣减、死亡、认证连接去重和 Aspect 发布已交付，生产 `core_app` 服务端 + 独立 `test_core_app_net_client` 的真实 Snowflake loopback 已验收；匀速点弹丸的初速度继承、后续扫掠、帧开始到期和延迟伤害也已交付。首次 Actor 碰撞的可移植距离衰减、最小伤害 5、可信 core_app 配置和 Session 一致性现已交付，见 `CRY-ACTION-PROJECTILE-DAMAGE-DROP-001` 及 `docs/design/items_weapons.md`、`online_session_network.md` 的 2026-12-10 条目。仍缺完整 projectile 物理/其它参数与表现、近战/爆炸、完整多人 Actor 分配、完整生产客户端和公网/跨机验收；衰减专用 loopback、CLI、动态参考差分、实体硬件和跨机仍未执行。客户端只消费权威事件/状态，不是伤害授权方。
 
 ### 17. 大世界 / 流式
 
@@ -1634,4 +1634,6 @@ Tasks 1–10 已交付独立 mTLS 单写者目录、四消息协议、POSIX conf
 
 原“projectile 弹道未交付”不再无限定成立。`break_kernel_projectile`、认证 Session 的延迟事件、`core_app --combat-projectile` 和真实独立客户端回路已覆盖匀速单点弹丸的速度继承、整段扫掠、Actor 伤害/死亡、普通遮挡、寿命及容量/换代清理。证据与数字见 `docs/design/items_weapons.md`、`online_session_network.md`、`core_app_integration.md`。
 
-仍开放：完整 Cry 弹药/物理类型、重力/阻力、距离衰减、穿透、水面、反弹、爆炸、近战/散弹、弹丸实体及位置复制、客户端弹道预测、完整多人 Actor 分配、完整生产客户端、参考引擎动态差分、真实 GPU、实体平台和跨机验收。本项不关闭完整 CryENGINE parity。
+本次进一步只收窄“距离衰减未交付”：可信武器配置和 core_app 两层生产配置已支持首次 Actor 碰撞的可移植 `sqrtf` 距离衰减、严格阈值、原始方向、`floorf`、最小伤害 5 及 Session 一致性，稳定契约为 `CRY-ACTION-PROJECTILE-DAMAGE-DROP-001`。衰减专用 loopback、CLI、MSVC fast-sqrt 和动态参考差分没有执行。
+
+仍开放：完整 Cry 弹药/物理类型、重力/阻力、穿透、水面、反弹、爆炸、近战/散弹、弹丸实体及位置复制、客户端弹道预测、完整多人 Actor 分配、完整生产客户端、参考引擎动态差分、真实 GPU、实体平台和跨机验收。本项不关闭完整 CryENGINE parity。

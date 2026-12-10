@@ -16,6 +16,8 @@ typedef struct BreakKernelWeaponDesc {
     u32 magazine_capacity;
     u32 fire_interval_ticks;
     u32 reload_ticks;
+    f32 damage_drop_per_meter;
+    f32 damage_drop_min_distance;
 } BreakKernelWeaponDesc;
 
 typedef struct BreakKernelFireIntent {
@@ -39,7 +41,7 @@ BreakKernelError break_kernel_weapon_ammo(const BreakKernel *application, Entity
                                       u32 *out_magazine);
 ```
 
-定义约束：`weapon_id` 与 `ammo_item_id` 为 1..64，弹药物品必须已经定义；`damage` 为 1..10000，`magazine_capacity` 为 1..1000，`reload_ticks >= 1`。射速间隔允许为 0。重复定义返回 `REJECTED`，未知定义返回 `STALE`，越界参数返回 `INVALID`。
+定义约束：`weapon_id` 与 `ammo_item_id` 为 1..64，弹药物品必须已经定义；`damage` 为 1..10000，`magazine_capacity` 为 1..1000，`reload_ticks >= 1`。射速间隔允许为 0。两个距离衰减字段必须为有限值，最小距离平方也必须有限；有限负 drop 合法但禁用，有限负最小距离按平方生效。重复定义返回 `REJECTED`，未知定义返回 `STALE`，越界参数或非法衰减配置返回 `INVALID`，失败不覆盖原武器状态。
 
 所有公开调用只允许 `BreakKernel` 创建线程。Actor 调用通过 `break_kernel_actor_slot` 同时检查 index 和 generation；despawn 后的旧句柄返回 `STALE`。失败不会写出部分 intent 或弹药查询结果。
 
@@ -131,4 +133,8 @@ ctest --test-dir build-application-tsan \
 
 `BreakKernelCombatHit` 新增 `blocked`，使“没有碰撞”和“撞到普通世界”不再共用空 target。这个公共 C 结构及包含它的 shot 需要树内调用方重编译，不承诺旧二进制 ABI；BRCF/BRCE 不含该字段。Session 配置和统计新增尾字段同样要求重编译。
 
-直接测试为 `test_break_kernel_projectile` **18/18**、真实 `test_core_app_combat` **18/18**、Session **24/24**；生产相关回归 **8/8**。真实生产服务端与独立客户端的匀速点弹丸回路见 `online_session_network.md` 同日记录。完整 projectile 物理类型、重力/阻力、距离衰减、穿透、水面、反弹、爆炸、散弹、弹丸实体/位置复制、客户端弹道预测和完整生产客户端仍未交付。
+该阶段直接测试为 `test_break_kernel_projectile` **18/18**、真实 `test_core_app_combat` **18/18**、Session **24/24**；生产相关回归 **8/8**。真实生产服务端与独立客户端的匀速点弹丸回路见 `online_session_network.md` 同日记录。
+
+随后交付的 `CRY-ACTION-PROJECTILE-DAMAGE-DROP-001` 只在首次 Actor 碰撞前应用距离衰减：drop 必须大于 `0.0001f`，命中距离平方必须严格大于最小距离平方；衰减原点为 `initial_position + initial_direction * sqrtf(minimum_squared)`，保留原始未归一化方向，伤害减去 `floorf(drop * length(hit_point - drop_origin))` 后至少为 5。默认零保持旧行为，非有限中间值在伤害/通知/槽提交前失败。当前 projectile **33/33**、Session **25/25**、真实 `test_core_app_combat` **20/20**、net transport **166/166**；Task 3 生产 focused 为 **8/8**。
+
+完整 projectile 物理类型、重力/阻力、穿透、水面、反弹、爆炸、散弹、弹丸实体/位置复制、客户端弹道预测和完整生产客户端仍未交付。衰减专用 loopback、CLI、MSVC fast-sqrt、动态参考差分、真实硬件和跨机验收均为 NOT RUN；上述 source-derived/unit/physics 证据不构成完整 CryENGINE parity。
