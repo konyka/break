@@ -60,7 +60,7 @@ set(self_exempt
     "${root}/engine/tests/test_core_app_naming_contract.cmake"
     "${root}/docs/superpowers/plans/2026-11-14-neutral-naming.md")
 # Names that belong to the engines and books the reference docs describe.
-set(external_doc_regex "Cry[A-Z][A-Za-z0-9]*|GameEngineFromScratch|IGameLogic|BilliardGame[A-Za-z]*|GameObjects|GameTokens|GameRules|GameplayRecorder|IEditorGame|GameSkeleton|TIMEOUT_GAME_TICK|SmallGroupGameDev|WebGamesOnAShoeString|opensource/game_engine|15_ai_gameplay_mass|Games/")
+set(external_doc_regex "Cry[A-Z][A-Za-z0-9]*|GameEngineFromScratch|IGameLogic|BilliardGame[A-Za-z]*|GameObjects|GameTokens|GameRules|Game/GameDll|GameplayRecorder|IEditorGame|GameSkeleton|TIMEOUT_GAME_TICK|SmallGroupGameDev|WebGamesOnAShoeString|opensource/game_engine|15_ai_gameplay_mass|Games/")
 # Controller input keeps its old names until stage 3.
 set(pad_regex "(gamepad|Gamepad|GAMEPAD)")
 

@@ -74,7 +74,6 @@ static void print_help(void) {
          "  --voice-relay\n"
          "  --aspect-replication\n"
          "  --combat (requires --network --aspect-replication)\n"
-         "  --combat-projectile (requires --combat; uniform point projectiles)\n"
          "  --world-replication\n"
          "  --world-reliable\n"
          "  --prediction\n"
@@ -94,6 +93,7 @@ static void print_help(void) {
          "  --prediction-interest-radius N (1..1000000)\n"
          "  --level-users-record PATH (requires the level user hooks)\n"
 #endif
+         "  --combat-projectile (requires --combat; uniform point projectiles)\n"
          "  --help");
 }
 
@@ -419,6 +419,7 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
     bool diagnostics_started = false;
 #endif
     const char *remote_endpoint = NULL;
+    bool projectile_option_seen = false;
 #if CORE_APP_NET_TRANSPORT
     CoreAppNetTransportConfig net_config = {0};
     CoreAppRemoteConfig remote_config = {0};
@@ -560,6 +561,12 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
             if (matched < 0) return cli_error("--connect requires HOST:PORT");
             if (remote_endpoint) return cli_error("--connect may be given only once");
             remote_endpoint = value;
+        } else if (strcmp(argv[i], "--combat-projectile") == 0) {
+            projectile_option_seen = true;
+#if CORE_APP_NET_TRANSPORT
+            net_config.combat_projectile = true;
+            net_option_seen = true;
+#endif
 #if CORE_APP_NET_TRANSPORT
         } else if ((matched = take_value(argc, argv, &i, "--client-ca", &value)) != 0) {
             if (matched < 0) return cli_error("--client-ca requires a nonempty path");
@@ -633,9 +640,6 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
         } else if (strcmp(argv[i], "--combat") == 0) {
             config.combat = true;
             net_config.combat = true;
-            net_option_seen = true;
-        } else if (strcmp(argv[i], "--combat-projectile") == 0) {
-            net_config.combat_projectile = true;
             net_option_seen = true;
         } else if (strcmp(argv[i], "--world-replication") == 0) {
             net_config.world_replication = true;
@@ -809,6 +813,8 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
 
 #if !CORE_APP_NET_TRANSPORT
     if (remote_endpoint) return cli_error("--connect is unavailable in this build");
+    if (projectile_option_seen)
+        return cli_error("--combat-projectile is unavailable in this build");
 #endif
 #if CORE_APP_NET_TRANSPORT
     if (remote_option_seen && !remote_endpoint)
@@ -846,7 +852,7 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
             return cli_error("--connect conflicts with server-only options");
         }
     }
-    if (net_config.combat_projectile && !net_config.combat)
+    if (projectile_option_seen && !net_config.combat)
         return cli_error("--combat-projectile requires --combat");
     if (net_config.combat && (!config.network || !net_config.aspect_replication))
         return cli_error("--combat requires --network --aspect-replication");
