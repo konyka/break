@@ -291,6 +291,27 @@ static bool wait_server_runtime_stopped(const char *path) {
     return false;
 }
 
+static bool wait_launcher_eof(void) {
+    u64 deadline = now_ms() + 30000u;
+    u8 buffer[1024];
+    while (now_ms() < deadline) {
+        struct pollfd pfd = {STDIN_FILENO, POLLIN, 0};
+        int ready = poll(&pfd, 1, 50);
+        if (ready < 0) {
+            if (errno == EINTR) continue;
+            return false;
+        }
+        if (ready == 0) continue;
+        ssize_t got = read(STDIN_FILENO, buffer, sizeof(buffer));
+        if (got == 0) return true;
+        if (got < 0) {
+            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
+            return false;
+        }
+    }
+    return false;
+}
+
 static bool client_flush(NetClient *c, SnowNetworkBuffer *out) {
     size_t size = SnowNetworkBufferLength(out);
     size_t copied = 0u, off = 0u;
@@ -2006,6 +2027,10 @@ static void combat_fire_only_process(CombatClient *client, const BreakNetEnvelop
     client->has_snapshot = true;
 }
 
+static bool combat_fire_only_frame_ready(u64 first_frame, u64 frame_id) {
+    return frame_id >= first_frame && frame_id - first_frame >= 25u;
+}
+
 static bool combat_fire_only_ready(CombatClient *client, bool *closed) {
     u64 deadline = now_ms() + 30000u;
     u64 first_frame = 0u;
@@ -2019,7 +2044,8 @@ static bool combat_fire_only_ready(CombatClient *client, bool *closed) {
                 client->protocol_errors++;
                 return false;
             }
-            if (first_frame != 0u && client->snapshot.frame_id - first_frame >= 25u) {
+            if (first_frame != 0u &&
+                combat_fire_only_frame_ready(first_frame, client->snapshot.frame_id)) {
                 return true;
             }
         }
@@ -2043,6 +2069,9 @@ static void scenario_combat_projectile_fire_only(const char *server_trace,
     client.connection.fd = -1;
     u32 fire_sent = 0u;
     bool closed = false;
+    bool launcher_eof = false;
+    check(!combat_fire_only_frame_ready(100u, 99u), "fire_only_frame_regression_rejected");
+    check(combat_fire_only_frame_ready(100u, 125u), "fire_only_frame_boundary_accepted");
     bool ready = wait_receiver_clock_offset(server_trace, receiver_session);
     check(ready, "fire_only_receiver_clock_offset");
     if (!ready) goto report;
@@ -2073,13 +2102,17 @@ static void scenario_combat_projectile_fire_only(const char *server_trace,
     }
 report:
     if (closed) {
-        check(wait_server_runtime_stopped(server_trace), "fire_only_server_stopped");
+        bool server_stopped = wait_server_runtime_stopped(server_trace);
+        check(server_stopped, "fire_only_server_stopped");
+        if (server_stopped) launcher_eof = wait_launcher_eof();
     }
     if (closed && fire_sent != 1u && client.protocol_errors == 0u) client.protocol_errors++;
-    fprintf(g_report, "fire_only session=%llu fire_sent=%u closed=%u protocol_errors=%u\n",
+    fprintf(g_report,
+            "fire_only session=%llu fire_sent=%u closed=%u protocol_errors=%u launcher_eof=%u\n",
             (unsigned long long)client.connection.session_id, fire_sent, closed ? 1u : 0u,
-            client.protocol_errors);
+            client.protocol_errors, launcher_eof ? 1u : 0u);
     check(closed && fire_sent == 1u, "fire_only_normal_close_after_fire");
+    check(!closed || launcher_eof, "fire_only_launcher_eof");
     check(client.protocol_errors == 0u, "fire_only_protocol_clean");
     client_close(&client.connection);
 }
@@ -5922,7 +5955,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     if (argc > 3 && strcmp(argv[3], "combat-projectile-fire-only") == 0 &&
-        (!combat_projectile_fire_only ||
+        (!combat_projectile_fire_only || argv[4][0] == '\0' ||
          !parse_nonzero_u64(argv[5], &fire_only_receiver_session))) {
         fprintf(stderr, "fire-only requires SERVER_TRACE and a nonzero decimal RECEIVER_SESSION\n");
         return 2;

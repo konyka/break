@@ -80,7 +80,7 @@ foreach(expected_event IN LISTS expected_events)
 endforeach()
 
 if(NOT fire_report MATCHES
-   "fire_only session=2 fire_sent=1 closed=1 protocol_errors=0(\n|$)")
+   "fire_only session=2 fire_sent=1 closed=1 protocol_errors=0 launcher_eof=1(\n|$)")
     message(FATAL_ERROR "fire-only endpoint has incorrect final report\n${fire_report}")
 endif()
 if(NOT fire_trace MATCHES "event=network_session_welcome session=2(\n|$)")
