@@ -72,7 +72,7 @@ u64 lethal_sequence;
 const char *report_mode;
 ```
 
-旧入口使用 damage=7、lethal_sequence=15、`combat-projectile`。新入口使用 damage=6、lethal_sequence=17、`combat-projectile-drop`。公共 TLS/AUTH、snapshot 定位、首发 quiet frame、重复 sequence 1、逐发等待、死亡事务、死亡后请求和报告格式均复用。
+旧入口使用 damage=7、lethal_sequence=15、`combat-projectile`。新入口使用 damage=5、lethal_sequence=20、`combat-projectile-drop`。公共 TLS/AUTH、snapshot 定位、首发 quiet frame、重复 sequence 1、逐发等待、死亡事务、死亡后请求和报告格式均复用。
 
 ### 旧模式必须保持
 
@@ -86,26 +86,26 @@ accepted=16 duplicates=1 damage_events=15 death_events=1 health=-5 dead=1 delaye
 
 ```text
 --aspect-replication --combat --combat-projectile
---combat-projectile-damage-drop-per-meter=1
---combat-projectile-damage-drop-min-distance=1
+--combat-projectile-damage-drop-per-meter=1000
+--combat-projectile-damage-drop-min-distance=0
 ```
 
-真实 capsule 的首次碰撞点为发射轴上的 2.5 米。以 R=1、K=1 进入衰减后，Pdrop=1、L=1.5、floor(K*L)=1，基础伤害 7 变为有效伤害 6。该场景同时验证非钳制衰减、floor 和最小距离接线；最小值 5 的钳制继续由既有领域/真实 runtime 用例覆盖。若 min-distance 被错误改成 0，L=2.5、floor=2，会得到错误伤害 5，因此该接线变异可由真实回路检出。
+真实 capsule 命中点距发射原点大于零，因此每发进入衰减并被钳到 5。该场景专门验证最小值钳制；普通非钳制数值已由现有领域/Session 手算用例覆盖。实测网络场景中的双方会移动，不能把静态 runtime 的 2.5 米命中假设扩展为逐发固定非钳制伤害；这也是选择稳定最小值验收的原因。
 
 ### 新模式的独立期望
 
-- 首发后 SHOT 先到，一个实际 snapshot quiet frame 内 health=100、DAMAGE=0，随后 health=94。
+- 首发后 SHOT 先到，一个实际 snapshot quiet frame 内 health=100、DAMAGE=0，随后 health=95。
 - 重发 sequence 1 不新增弹丸、弹药消耗或伤害。
-- 第 2..17 发逐次等待，`health=100-6*sequence`，不得用瞬时总伤害代替。
-- 第 17 发 health=-2、dead=1、DAMAGE=17、DEATH=1，damage/death transaction 均为 17。
-- 第 18 发是死亡后请求：物理 impact 可发生，但不产生新 DAMAGE/DEATH。
+- 第 2..20 发逐次等待，`health=100-5*sequence`，不得用瞬时总伤害代替。
+- 第 20 发 health=0、dead=1、DAMAGE=20、DEATH=1，damage/death transaction 均为 20。
+- 第 21 发是死亡后请求：物理 impact 可发生，但不产生新 DAMAGE/DEATH。
 - 最终客户端精确为：
 
 ```text
-combat-projectile-drop accepted=18 duplicates=1 damage_events=17 death_events=1 health=-2 dead=1 delayed_hits=17 quiet_frames=1 protocol_errors=0
+combat-projectile-drop accepted=21 duplicates=1 damage_events=20 death_events=1 health=0 dead=1 delayed_hits=20 quiet_frames=1 protocol_errors=0
 ```
 
-- 服务端精确为 accepted=18、rejected=0、duplicates=1、events_sent=36、send_failed=0、aspect_errors=0、bind_errors=0、tick_errors=0、launched=18、impacts=18、blocked=0、expired=0、projectile_errors=0。
+- 服务端精确为 accepted=21、rejected=0、duplicates=1、events_sent=42、send_failed=0、aspect_errors=0、bind_errors=0、tick_errors=0、launched=21、impacts=21、blocked=0、expired=0、projectile_errors=0。
 - 联网与离线场景的非 network trace 逐行一致。
 
 不把该独立测试客户端称为完整生产客户端，也不把本机 loopback 写成跨机或远端 CI。

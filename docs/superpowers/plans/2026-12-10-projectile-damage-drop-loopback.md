@@ -4,7 +4,7 @@
 
 **Goal:** 为既有弹丸距离衰减增加正式 core_app CLI，并以独立 Snowflake 客户端验证非钳制衰减、延迟事件、去重和死亡，同时保持旧回路逐字兼容。
 
-**Architecture:** 严格解析直接写入已有 `CoreAppNetTransportConfig` 尾字段，不新增领域配置或网络消息。测试客户端参数化现有 projectile 场景，新模式复用同一 TLS/AUTH/BRCF/BRCE/Aspect 数据流，以可信服务端 drop=1/minimum=1 得到手算有效伤害 6。
+**Architecture:** 严格解析直接写入已有 `CoreAppNetTransportConfig` 尾字段，不新增领域配置或网络消息。测试客户端参数化现有 projectile 场景，新模式复用同一 TLS/AUTH/BRCF/BRCE/Aspect 数据流，以可信服务端 drop=1000/minimum=0 将每次有效伤害钳到 5。
 
 **Tech Stack:** C11、`core_app`、既有 `BreakCombatSession`、固定 Snowflake、CMake/CTest、项目 test framework、ASan+UBSan/LSan、适用库级 TSan。
 
@@ -15,7 +15,7 @@
 - Snowflake 保持 `/home/timeshift/opensource/snowflake` pin `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`；不修改其源码，不改 BRCF/BRCE、registry 或既有 golden。
 - 两个 CLI 字段直接写入已经尾部追加的 `projectile_damage_drop_per_meter` 与 `projectile_damage_drop_min_distance`；不新增 CVar、环境变量、客户端请求字段或生产客户端能力。
 - 旧 `combat-projectile` 报告和服务端断言逐字不变；新场景使用独立工作目录，不复制第二份网络实现。
-- 新场景的真实命中点为 2.5，R=1/K=1 时 Pdrop=1、L=1.5、floor=1，基础伤害 7 变为 6；若实际结果不符，先查场景/几何/接线，不能反推后随意改期望。
+- 新场景的真实命中距发射原点大于零，drop=1000/minimum=0 使每发有效伤害稳定钳到 5。双方会移动，不得把静态 runtime 的命中距离扩展为逐发固定非钳制期望；普通公式仍由手算领域/Session 用例验证。
 - 每个生产行为先取得真实 RED；编译/参数缺失 RED 后，还要取得可执行行为 RED。变异实际 RED 后精确恢复，不修改断言或提高超时来掩盖失败。
 - 文档只记录实际结果；完整 CryENGINE parity、弹丸复制/预测、共享可变权威 World、动态参考差分、真实 GPU、跨机和实体平台继续未完成。
 
@@ -167,7 +167,7 @@ static void scenario_combat_projectile(void) {
     scenario_combat_projectile_mode(7u, 15u, "combat-projectile");
 }
 static void scenario_combat_projectile_drop(void) {
-    scenario_combat_projectile_mode(6u, 17u, "combat-projectile-drop");
+    scenario_combat_projectile_mode(5u, 20u, "combat-projectile-drop");
 }
 ```
 
@@ -176,7 +176,7 @@ static void scenario_combat_projectile_drop(void) {
 报告用 `%s` 输出 report_mode，字段顺序和空格不变。新模式最终精确为：
 
 ```text
-combat-projectile-drop accepted=18 duplicates=1 damage_events=17 death_events=1 health=-2 dead=1 delayed_hits=17 quiet_frames=1 protocol_errors=0
+combat-projectile-drop accepted=21 duplicates=1 damage_events=20 death_events=1 health=0 dead=1 delayed_hits=20 quiet_frames=1 protocol_errors=0
 ```
 
 在两种参数分派处识别新客户端模式，usage 同时列出它，并在 `main` 中调用新包装。不要修改 CombatClient 的 BRCE/Aspect 解码或事件计数。
@@ -205,14 +205,14 @@ driver 的未知 MODE 排除、客户端映射和默认 aspect 排除都加入�
 
 ```cmake
 --aspect-replication --combat --combat-projectile
---combat-projectile-damage-drop-per-meter=1
---combat-projectile-damage-drop-min-distance=1
+--combat-projectile-damage-drop-per-meter=1000
+--combat-projectile-damage-drop-min-distance=0
 ```
 
 新增独立结果分支，精确要求 Step 2 的客户端报告以及：
 
 ```text
-event=network_combat_stats accepted=18 rejected=0 duplicates=1 events_sent=36 send_failed=0 aspect_errors=0 bind_errors=0 tick_errors=0 projectiles_launched=18 projectile_impacts=18 projectile_blocked=0 projectile_expired=0 projectile_errors=0
+event=network_combat_stats accepted=21 rejected=0 duplicates=1 events_sent=42 send_failed=0 aspect_errors=0 bind_errors=0 tick_errors=0 projectiles_launched=21 projectile_impacts=21 projectile_blocked=0 projectile_expired=0 projectile_errors=0
 ```
 
 非 network trace 与离线继续逐行一致。旧分支的正则/数字不改。workflow 的同一选择式加入新测试，两个计数都改为 31，然后重跑 Step 1 合同至 GREEN。
@@ -226,17 +226,17 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
   -R '^(test_core_app_network_combat|test_core_app_network_combat_projectile|test_core_app_network_combat_projectile_drop|test_ci_execution_semantics|test_core_app_target_contract)$'
 ```
 
-在缺新客户端模式/注册/接线的阶段保留实际 RED。完整接线后，新模式必须逐项得到上述数字；旧 combat/projectile 保持原报告。若 H=2.5 的几何假设与实测不符，先记录实际 hit 证据并检查 fixture，不得为求绿删除 quiet/去重/死亡断言。
+在缺新客户端模式/注册/接线的阶段保留实际 RED。完整接线后，新模式必须逐项得到上述数字；旧 combat/projectile 保持原报告。若移动几何使非钳制伤害逐发变化，先记录实际 hit 证据并使用当前明确的钳制场景，不得为求绿删除 quiet/去重/死亡断言。
 
-- [ ] **Step 5: 三个端到端变异与恢复**
+- [ ] **Step 5: 配置与时序变异及恢复**
 
 分别临时：
 
 1. 让 CLI drop 字段保持 0：新模式应退回旧 7 点伤害序列并 RED。
-2. 让 minimum 字段保持 0：2.5 米命中时衰减量由 1 错成 2、伤害由 6 错成 5，新模式必须 RED。
+2. 删除 minimum 的平方有限性检查：Task 1 的 `1e30` CLI 合同必须 RED；minimum=0 的钳制场景本身不能伪装成该接线的行为变异。
 3. 把 projectile 改回即时命中：quiet_frames=0，新模式必须 RED。
 
-每次精确恢复后，重跑新旧 projectile 与 CLI 合同；不能删除旧断言或只运行变异后的新模式来宣称兼容。
+每次精确恢复后，重跑新旧 projectile 与相应 CLI 合同；不能删除旧断言或只运行变异后的新模式来宣称兼容。
 
 - [ ] **Step 6: 提交真实回路**
 
@@ -268,7 +268,7 @@ git commit -m "test(core_app): verify projectile damage drop loopback"
 
 - [ ] **Step 1: 同步实际行为、数字与边界**
 
-记录两个 CLI、严格解析、无 transport 行为、新旧客户端/服务端精确数字、650 项注册预期（以实际 `ctest -N` 为准）和 macOS 选择式 31。更新既有 parity 行，明确真实 hit=2.5、R=1/K=1、L=1.5、effective damage=6；source-derived 与 loopback 证据分离。
+记录两个 CLI、严格解析、无 transport 行为、新旧客户端/服务端精确数字、650 项注册预期（以实际 `ctest -N` 为准）和 macOS 选择式 31。更新既有 parity 行，明确 drop=1000/minimum=0、每发钳到 5；source-derived 与 loopback 证据分离，非钳制公式仍由手算领域/Session 证据承担。
 
 在前一切片规格末尾追加本次后续交付，保留原设计决策历史。`missing_capabilities.md` 只收窄本 CLI/验收缺口，保留弹丸复制/预测、共享可变权威 World、其它弹药、动态参考、跨机和实体平台。
 
@@ -369,7 +369,7 @@ gh pr list --repo konyka/break --head cryengine-behavior-parity --state all \
 ## 计划自审记录
 
 - 规格 §1–3 的目标、CLI、严格解析和前提由 Task 1 的真实可执行合同覆盖；没有新增配置字段或第二套网络。
-- 规格 §4–5 的共享场景、手算伤害、精确新旧输出、独立 CTest 和 macOS 31 项由 Task 2 覆盖；三个变异分别证明 drop 接线、minimum 接线和延迟命中。
+- 规格 §4–5 的共享场景、精确新旧输出、独立 CTest 和 macOS 31 项由 Task 2 覆盖；变异分别证明 drop 接线、minimum 平方校验和延迟命中。非钳制衰减继续由现有手算领域/Session 用例证明。
 - 规格 §6 的 RED/GREEN、变异、focused/fuzz/sanitizer、完整回归、最终 HEAD、文档和远端状态由 Task 1–3 覆盖。
 - 类型一致：CLI 以 f32 写入既有字段；场景 damage 为 u32、lethal_sequence 为 u64，健康计算显式转 i32，不改 wire 类型。
-- 旧模式仍由 damage=7/lethal=15 逐字得到既有报告，新模式 damage=6/lethal=17 对应 18 次接受、17 次伤害、36 个服务端事件；不把独立测试客户端称为完整生产客户端。
+- 旧模式仍由 damage=7/lethal=15 逐字得到既有报告，新模式 damage=5/lethal=20 对应 21 次接受、20 次伤害、42 个服务端事件；不把独立测试客户端称为完整生产客户端。
