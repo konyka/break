@@ -2,7 +2,7 @@
 
 日期：2026-12-10
 
-状态：依据持续 CryENGINE 行为对齐目标完成设计，尚未实施。本文只定义严格事件编解码和有界只读镜像存储，不是完整弹丸复制、生产客户端或 CryENGINE 完成声明。
+状态：实现、focused 测试、独立终审和完整本地门禁已完成；远端交付仍待收尾。本文只定义严格事件编解码和有界只读镜像存储，不是完整弹丸复制、生产客户端或 CryENGINE 完成声明。
 
 ## 1. 当前事实与目标
 
@@ -176,6 +176,8 @@ fuzz 使用固定 seed、有界状态和独立参考 canonical 校验，混合�
 - 更新 `items_weapons.md`、`online_session_network.md`、`core_app_integration.md`、`cryengine_parity.md`、`missing_capabilities.md`、`Implementation_Status.md` 和本切片规格/计划。
 - 新 parity 条目为 `CRY-NETWORK-PROJECTILE-SPAWN-001`，只允许 source-derived + unit/fuzz；Session、生产 core_app、完整客户端、动态参考差分、跨机和实体平台不得提前声称。
 - 全部通过后 fast-forward 推送 `cryengine-behavior-parity`，核对完整 SHA、Actions 和 PR；不强推、不合入 master。
+
+修正提交 `4de7430d` 的实际门禁输出为：focused **5/5**（0.02 秒），全部 fuzz **36/36**（6.59 秒）；ASan+UBSan/LSan **3/3**（0.02 秒），无 sanitizer/leak 诊断；TSan 直接测试 **10/10**，无 TSan 诊断。no-tests `core_app` 在完整回归前后均构建通过。完整普通构建和显式 fuzz target 构建成功；未过滤 CTest **652 项 = 648 PASS + 4 个既有条件 SKIP + 0 FAIL**，总耗时 **372.72 秒**，整条命令链退出码为 0。skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计为执行 PASS。
 
 ## 8. 后续明确分解
 

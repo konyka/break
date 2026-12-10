@@ -2670,3 +2670,9 @@ core_app 使用的目录客户端在 bootstrap 失败时不再空转（每次重
 参数化前的移动场景诊断证明不能把静态 runtime 的命中距离当成逐发固定非钳制伤害；因此专用进程场景选择最小值钳制，非钳制公式仍由手算领域/Session 用例承担。临时命中点/方向诊断已删除。
 
 CI 配置中的 macOS Snowflake 选择式加入新场景，注册/执行合同为 **31** 项；本地合同通过不代表远端 CI 已运行。完整门禁与远端状态在收尾完成后记录，不在此预写。
+
+## 补充（2026-12-10）：弹丸复制库尚未接入 core_app
+
+`break_projectile_replica` 新增固定 BRPJ codec 与只读出生/退役镜像存储，但**没有进入 `core_app`、`core_app_remote`、engine 主库或其它生产目标**，也没有新增 CLI、网络 trace 或生产配置。当前直接测试和 fuzz 只证明 canonical 数据与本地状态边界。
+
+后续接入必须明确 Snowflake 可靠投递、BRCE 顺序、连接生命周期、跨代身份和只读 World/表现映射，不得把本 focused/test-only 库当作已经可用的生产弹丸复制。完整普通回归、sanitizer 和远端状态以收尾记录为准。

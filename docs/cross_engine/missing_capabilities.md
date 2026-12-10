@@ -1643,3 +1643,9 @@ Tasks 1–10 已交付独立 mTLS 单写者目录、四消息协议、POSIX conf
 `CRY-ACTION-PROJECTILE-DAMAGE-DROP-001` 现在除 source-derived、unit、Session 和真实 physics 外，还具有正式 CLI 与本机生产服务端/独立测试客户端的专用 Snowflake loopback。两个 CLI 严格解析并进入既有生产配置；drop=1000、minimum=0 的实测得到 accepted=21、DAMAGE=20、DEATH=1、health=0、delayed_hits=20、quiet_frames=1、protocol_errors=0，旧 projectile 报告未改。
 
 这只关闭“衰减没有正式 CLI/专用 loopback 证据”的缺口，不把独立测试客户端称为完整生产客户端。弹丸实体/位置复制、客户端弹道预测、共享可变权威 World、完整弹药/物理类型、动态参考差分、真实 GPU、跨机和实体平台仍未完成，长期 CryENGINE parity 继续 active。
+
+## 补充（2026-12-10）：弹丸复制仅有 focused 基础，不关闭生产缺口
+
+新增 `CRY-NETWORK-PROJECTILE-SPAWN-001` 记录 BRPJ/v1 的 source-derived 字段与严格 codec/只读镜像。直接测试 10/10、全部 fuzz 36/36；独立 fuzz 参考模型直接解析原始字节并检查 canonical，容量/生命周期不变量另有确定性满槽探针。
+
+该库当前没有生产链接方，也没有 Session、core_app 或生产客户端接线。因此它不关闭远端弹丸实体、可靠 spawn、位置/状态复制、共享可变权威 World 或客户端预测缺口。真实 loopback、动态参考、远端 CI、跨机和实体平台均不得预写。完整 CryENGINE parity 继续 active。

@@ -41,7 +41,7 @@ BreakProjectileWireResult break_projectile_replica_decode(
     const u8 *data, usize size, BreakProjectileReplicaEvent *out);
 ```
 
-- [ ] **Step 1: 添加公共类型、固定 golden 和严格失败测试**
+- [x] **Step 1: 添加公共类型、固定 golden 和严格失败测试**
 
 创建测试夹具，SPAWN 使用 kind=1、retirement=0、flags=0、weapon=1、event=1、projectile=2、level=3、owner=4、host=5、pos=(1,2,3)、dir=(0,0,1)、vel=(4,5,6)。固定 golden 为：
 
@@ -63,7 +63,7 @@ static const u8 k_spawn_golden[BREAK_PROJECTILE_WIRE_BYTES] = {
 
 编码非法输入或 capacity<88 时输出保持调用前的 0xA5；解码失败输出为全零。测试 `data=NULL`、`out=NULL` 和编码 `event=NULL`，不得崩溃。
 
-- [ ] **Step 2: 构建并取得缺 API RED，再用桩取得行为 RED**
+- [x] **Step 2: 构建并取得缺 API RED，再用桩取得行为 RED**
 
 添加 `break_projectile_replica` 静态库、`test_break_projectile_replica` 和公共头 include；使用项目已有 `Threads::Threads` 传递 owner 测试所需的真实线程链接，不新增依赖。Run:
 
@@ -75,7 +75,7 @@ cmake --build build-baseline --parallel 3 --target \
 
 Expected: 缺头/符号先 RED。加入声明、目标与只返回 OK/写零的最小 codec 桩后，golden、roundtrip 和非法输入测试必须行为 RED，而非只因链接失败。
 
-- [ ] **Step 3: 实现固定布局与 canonical 校验**
+- [x] **Step 3: 实现固定布局与 canonical 校验**
 
 `break_projectile_wire.c` 使用局部 put/get 小端 helper 和 memcpy 传 f32 位模式，不做主机浮点算术。编码先校验事件，再写临时 88 字节零缓冲，最后 memcpy 到输出；容量不足返回 FULL。
 
@@ -83,7 +83,7 @@ Expected: 缺头/符号先 RED。加入声明、目标与只返回 OK/写零的�
 
 `break_net_message_registry.h` 只追加 `#define BREAK_NET_MESSAGE_ID_PROJECTILE_REPLICA 0x4023u` 与注释，不注册 handler、不改变既有条目。
 
-- [ ] **Step 4: GREEN、C++20 与变异**
+- [x] **Step 4: GREEN、C++20 与变异**
 
 Run:
 
@@ -95,7 +95,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 分别临时接受尾随、忽略退役非零字段、接受 spawn NaN，必须 RED；精确恢复后重跑。确认既有 BRCE golden 没有改动。
 
-- [ ] **Step 5: 提交 codec**
+- [x] **Step 5: 提交 codec**
 
 ```bash
 git add engine/src/network/break_projectile_replica.h \
@@ -135,7 +135,7 @@ BreakProjectileReplicaResult break_projectile_replica_rebaseline(
     BreakProjectileReplicaStore *store, u64 new_level_generation);
 ```
 
-- [ ] **Step 1: 写容量、生命周期、回放与 owner RED**
+- [x] **Step 1: 写容量、生命周期、回放与 owner RED**
 
 用两个容量槽写主行为测试：
 
@@ -149,7 +149,7 @@ BreakProjectileReplicaResult break_projectile_replica_rebaseline(
 
 新增 create 的 capacity=0/65、level=0、NULL 参数和失败时输出不变检查；不伪称已有分配故障注入覆盖 OOM。用真实 `PlatformThread` 调用 apply/get/count/rebaseline/destroy，全部必须 REJECTED；随后主线程仍可读并成功 destroy，证明非 owner destroy 没有释放。
 
-- [ ] **Step 2: 构建并观察缺 store 与最小桩 RED**
+- [x] **Step 2: 构建并观察缺 store 与最小桩 RED**
 
 Run:
 
@@ -160,7 +160,7 @@ cmake --build build-baseline --parallel 3 --target test_break_projectile_replica
 
 Expected: 缺入口先链接 RED；加入只返回 OK 的兼容桩后，状态/count/owner/回放断言必须行为 RED。
 
-- [ ] **Step 3: 实现固定槽与高水位事务**
+- [x] **Step 3: 实现固定槽与高水位事务**
 
 store 拥有 capacity、level、owner、`last_event_id`、`largest_projectile_id` 和固定数组。每个槽包含 active 与完整 spawn event，不保存外部指针。
 
@@ -168,7 +168,7 @@ apply 先检查指针/owner，再调用真实 `break_projectile_replica_encode` 
 
 `rebaseline` 只在非零且不同代时清槽、更新 level、重置 projectile 高水位；保留 event 高水位。destroy(NULL)=OK；非 owner destroy=REJECTED 且不释放。get/count 不在失败时写输出。
 
-- [ ] **Step 4: GREEN、并发边界与变异**
+- [x] **Step 4: GREEN、并发边界与变异**
 
 Run:
 
@@ -180,7 +180,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 分别临时：接受重复 event、允许退役后同 id 重生、满容量覆盖已有槽、换代不清槽、非 owner destroy 仍释放。每项必须 RED 后精确恢复并重跑。owner 测试不得依赖调度时序或查看损坏报告来制造 RED。
 
-- [ ] **Step 5: 提交镜像存储**
+- [x] **Step 5: 提交镜像存储**
 
 ```bash
 git add engine/src/network/break_projectile_replica.h \
@@ -203,7 +203,7 @@ git commit -m "feat(network): add bounded projectile replica store"
 - Consumes: Task 1–2 的公共 codec/store API。
 - Produces: `fuzz_projectile_replica` 和 `fuzz_projectile_replica_smoke`，标签 `fuzz;network;combat`。
 
-- [ ] **Step 1: 先让 CI 显式目标合同 RED**
+- [x] **Step 1: 先让 CI 显式目标合同 RED**
 
 在 `test_ci_execution_semantics.cmake` 对现有显式 fuzz target 的循环列表加入 `fuzz_projectile_replica`，先不改 workflow。Run:
 
@@ -214,7 +214,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error \
 
 Expected: 相关 Linux/Windows 显式构建步骤缺新 target，合同 RED。
 
-- [ ] **Step 2: 实现有界结构化 fuzz**
+- [x] **Step 2: 实现有界结构化 fuzz**
 
 fuzzer 固定 seed 支持 `--seed N --iterations N`，默认 2000。种子包含合法 spawn/retire、全部短截断、尾随、非有限向量和非 canonical retire。变异包括 bit flip、插入、删除、截断、kind/retirement/flags 改变、id/event 高低位置零/置一。
 
@@ -227,7 +227,7 @@ fuzzer 固定 seed 支持 `--seed N --iterations N`，默认 2000。种子包含
 
 main 至少实际接受一个合法 spawn 和一个合法 retire，防止所有输入都被拒绝的假 fuzz；错误诊断打印 seed/iteration/offset。
 
-- [ ] **Step 3: 注册、CI 列表与 GREEN**
+- [x] **Step 3: 注册、CI 列表与 GREEN**
 
 加入 `add_executable(fuzz_projectile_replica EXCLUDE_FROM_ALL ...)`、链接新库和：
 
@@ -250,7 +250,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 -L fuzz
 
 Expected: 新 fuzz 和全部既有 fuzz 均 PASS；fuzz 标签实际总数由 35 增至 36。
 
-- [ ] **Step 4: 变异与提交**
+- [x] **Step 4: 变异与提交**
 
 临时让 fuzz 接受尾随或让 store 满容量覆盖，驱动/模型必须 RED；精确恢复后重跑。提交：
 
@@ -278,17 +278,17 @@ git commit -m "test(network): fuzz projectile replica events"
 - Consumes: Task 1–3 的提交与实际 RED/GREEN/fuzz 结果。
 - Produces: `CRY-NETWORK-PROJECTILE-SPAWN-001` 的 source-derived + unit/fuzz 有限证据，不产生生产集成声明。
 
-- [ ] **Step 1: 同步当前事实和严格边界**
+- [x] **Step 1: 同步当前事实和严格边界**
 
 记录 88 字节布局、字段来源、owner/容量/回放/换代规则、实际测试数量和 fuzz 结果。parity 新条目不写 loopback/native/CI；只写 source-derived + unit/fuzz。`missing_capabilities.md` 只承认 focused/test-only 基础，不关闭生产复制缺口。`online_session_network.md` 与 `core_app_integration.md` 明确尚未接入生产路径，避免读者从 message id 推断已可用。
 
-- [ ] **Step 2: 独立评审并修复阻断问题**
+- [x] **Step 2: 独立评审并修复阻断问题**
 
 调用 `superpowers:requesting-code-review`，提供规格、计划与 `7498dceed03fa6e6d1159966c7446611b3190d38..HEAD` 的实际差异。检查 canonical 字节、输出原子性、owner/生命周期、event/id 高水位、容量失败、换代、测试/fuzz 是否假绿，以及文档是否把 focused 基础误写为生产完成。
 
 Critical/Important 必须先增加能捕获缺陷的 RED，再修复并由主实现重跑。Minor 记录但不扩大范围。
 
-- [ ] **Step 3: focused、全部 fuzz、no-tests 与 sanitizer**
+- [x] **Step 3: focused、全部 fuzz、no-tests 与 sanitizer**
 
 ```bash
 ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
@@ -306,7 +306,7 @@ cmake --build build-baseline/task3-no-tests --parallel 3 --target core_app
 
 记录实际数量、退出码和诊断；不外推为全进程 Lua/core_app TSan。
 
-- [ ] **Step 4: 完整普通构建和未过滤全量回归**
+- [x] **Step 4: 完整普通构建和未过滤全量回归**
 
 ```bash
 cmake --build build-baseline --parallel 3

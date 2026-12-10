@@ -359,3 +359,11 @@ BRCF/BRCE v1 的字段、长度、认证 phase 和 registry 均未改变。`Brea
 drop 未写入的变异退回首发 93 并 RED；即时命中变体得到 quiet_frames=0 并 RED；minimum 平方校验删除使 CLI 的 1e30 输入被接受并 RED。全部恢复后，旧 combat、旧 projectile、新 drop、CI 执行语义、CLI、命名与源码编码联合 **7/7 PASS**。联网与离线非 network trace 逐行一致。
 
 macOS Snowflake 选择式本地注册由 30 增至 **31**；这只是配置/合同证据，不是远端执行。本回路是生产服务端 + 独立测试客户端，不是完整生产客户端。跨机、公网、实体平台、动态参考差分、弹丸实体/位置复制和客户端弹道预测仍未完成。
+
+## 补充（2026-12-10）：BRPJ 弹丸复制基础的未接入边界
+
+新增 `BREAK_NET_MESSAGE_ID_PROJECTILE_REPLICA=0x4023` 只作唯一 id 保留，**没有生产 handler、Session 注册或 core_app 调用**。BRPJ/v1 固定 88 字节，严格表达远端弹丸 SPAWN/RETIRE 的参考出生字段和退役原因；既有 BRCF/BRCE、AUTH phase、registry 已有条目和 Snowflake pin 未修改。
+
+独立 `break_projectile_replica` 库提供严格 codec 与固定容量单 owner 只读存储，直接测试 **10/10**、全部 fuzz **36/36**。这只是 source-derived + unit/fuzz 证据，不是真实 Session/网络 loopback 证据。可靠 spawn/BRCE 排序、背压、连接关闭/换代清理、生产 World/表现映射和客户端预测均需后续独立交付。
+
+完整 CryNetwork/CryENGINE、生产弹丸复制、跨机和实体平台仍未完成；不得以本条目推断已经接入在线回路。
