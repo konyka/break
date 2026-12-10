@@ -142,7 +142,7 @@ typedef void (*BreakCombatSessionProjectileEmitFn)(
 
 `BreakCombatSessionConfig` 尾部追加 `emit_projectile` 与 `emit_projectile_user`。回调仅在 pump/advance 内同步执行，事件 borrowed；没有新接收 API。
 
-- [ ] **Step 1: 写跨流轨迹夹具和 SPAWN 字段/顺序 RED**
+- [x] **Step 1: 写跨流轨迹夹具和 SPAWN 字段/顺序 RED**
 
 在测试中给 Fixture 命名并追加：
 
@@ -281,7 +281,7 @@ TEST(projectile_replica_spawn_precedes_shot_and_preserves_launch_fields) {
 
 再加入 `projectile_replica_is_absent_for_legacy_and_failed_launches`：旧 `fixture_init_projectile` 路径断言 `replicas.count=0` 且 SHOT event=1；replica 路径依次注入可信速度失败、重复请求和满容量第二发，断言每次 `replicas.count`、`trace_count` 与 `stats.projectiles_launched` 不增加。无弹丸但 `emit_replicas=true` 的 hitscan 初始化和发射也断言没有 BRPJ。
 
-- [ ] **Step 2: 取得缺字段 RED，再取得配置兼容桩行为 RED**
+- [x] **Step 2: 取得缺字段 RED，再取得配置兼容桩行为 RED**
 
 Run:
 
@@ -304,7 +304,7 @@ cmake --build build-baseline --parallel 3 --target test_break_combat_session
 
 Expected: 编译链接成功；SPAWN count、trace、字段断言行为 RED，旧测试仍通过。
 
-- [ ] **Step 3: 实现共享编号和成功发射后的 SPAWN**
+- [x] **Step 3: 实现共享编号和成功发射后的 SPAWN**
 
 在 Session 内使用同一分配 helper，BRCE `emit_event` 也改用它，避免两个计数器：
 
@@ -354,7 +354,7 @@ cmake --build build-baseline --parallel 3 --target \
 
 Expected: SPAWN/失败/默认兼容测试 GREEN，既有 25 项编号不变。
 
-- [ ] **Step 4: 写 RETIRE 顺序、三种原因、换代和重入 RED**
+- [x] **Step 4: 写 RETIRE 顺序、三种原因、换代和重入 RED**
 
 新增 lethal 测试，初始化 damage=100 的 replica fixture，执行 pump(tick=1) 和 advance(dt=.5,tick=2)，断言：
 
@@ -395,7 +395,7 @@ cmake --build build-baseline --parallel 3 --target test_break_combat_session
 
 Expected: 新 RETIRE 数量/轨迹/换代/重入断言行为 RED；SPAWN 和旧测试仍 GREEN。
 
-- [ ] **Step 5: 实现完成后的单次 canonical RETIRE**
+- [x] **Step 5: 实现完成后的单次 canonical RETIRE**
 
 在 `complete_projectile` 中保留原 pending 查找和无效 IMPACT 错误路径。有效 IMPACT 仍先调用 `emit_impact`；之后、清 pending 之前调用：
 
@@ -435,7 +435,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 全部 GREEN，CTest 3/3 PASS。
 
-- [ ] **Step 6: 生产变异和提交**
+- [x] **Step 6: 生产变异和提交**
 
 分别临时：交换 SPAWN dir/vel、把 SPAWN 移到 SHOT 后、把 RETIRE 移到 DEATH 前、对同一完成重复 RETIRE、换代清零 `next_event_id`、取消 typed 回调的 pump/advance 重入保护。每项必须由新增测试 RED，精确恢复后重跑。
 
@@ -447,6 +447,8 @@ git add engine/src/network/break_combat_session.h \
   engine/tests/test_break_combat_session.c engine/CMakeLists.txt
 git commit -m "feat(network): emit projectile replica session events"
 ```
+
+执行记录：实现提交为 `4eed466b4605f01f53233951e72795f57f2ed052`。缺 config 编译 RED、无生产回调行为 RED、RETIRE 前五项行为 RED 均已取得；主实现复验 Session **33/33**、focused CTest **3/3**（0.02 秒）。六种生产变异均实际 RED 后精确恢复。独立任务评审的规格与质量均通过，无 Critical/Important/Minor。RETIRE owner 和换代 id 的两个计划前提已分别由 `251220f7`、`53a6a60f` 修正，没有放宽 canonical 或重置 kernel `fire_sequence`。
 
 ---
 
