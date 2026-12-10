@@ -175,4 +175,4 @@ handler 使用既有 `break_projectile_replica_decode` 和 `break_projectile_rep
 
 实现提交为 `67b2586b90d438d757f8967466671f73052062b2`（生命周期）和 `636fad7125f59f0c0207d5a5241196f826bcfdfa`（真实接收/应用）。任务报告中的最终证据为 receiver **10/10**、既有 replica **10/10**、focused CTest **5/5（0.02 秒）**；六种行为变异均实际 RED，精确恢复后回到 10/10。`CRY-NETWORK-PROJECTILE-RECEIVE-001` 仅使用 **source-derived + unit + real Session/store handler** 证据。
 
-本项没有新增 core_app 接线、BRPJ socket loopback、远端实体/表现、位置/物理复制、预测或远端 Launch。whole-branch 评审及 NULL stats 修复复审已完成，无开放发现；focused **11/11**、全部 fuzz **36/36**、库级 sanitizer 与 **653 项 = 649 PASS + 4 SKIP + 0 FAIL** 的完整本地回归已实测。最终 HEAD 合同和远端交付仍待完成，focused 数字没有被外推为外部平台证据。
+本项没有新增 core_app 接线、BRPJ socket loopback、远端实体/表现、位置/物理复制、预测或远端 Launch。whole-branch 评审及 NULL stats 修复复审已完成，无开放发现；focused **11/11**、全部 fuzz **36/36**、库级 sanitizer 与 **653 项 = 649 PASS + 4 SKIP + 0 FAIL** 的完整本地回归已实测。首轮验证提交 `ec8b0b650ab91fbea260fdf99e14e30d74463522` 的三项最终 HEAD 合同已通过并 fast-forward 推送；最终状态提交不预写自身 SHA，focused 数字没有被外推为外部平台证据。

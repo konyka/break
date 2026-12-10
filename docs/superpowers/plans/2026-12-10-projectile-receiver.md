@@ -448,7 +448,7 @@ git commit -m "feat(network): apply projectile replica session events"
 
 调用 `superpowers:requesting-code-review`，评审 `bb63ac25a10ffe705687b7cc02d8c372173497aa..HEAD` 的实际完整差异，覆盖规格、计划、实现和文档。Critical/Important 必须先 RED 再修复并 scoped 复审；Minor 记录且由终审分诊，不静默丢弃。
 
-文档部分执行记录：已依据 Tasks 1–2 报告同步八个指定文档，记录实现提交 `67b2586b90d438d757f8967466671f73052062b2`、`636fad7125f59f0c0207d5a5241196f826bcfdfa`，receiver **10/10**、focused CTest **5/5** 及六项实际行为变异 RED/精确恢复证据。新 parity id 为 `CRY-NETWORK-PROJECTILE-RECEIVE-001`，证据仅含 source-derived、unit 和真实 Session/store handler。此记录不代替 whole-branch 独立评审；最终评审、focused/fuzz/no-tests/sanitizer、完整构建/CTest、最终 HEAD 合同、提交、推送与远端核对均仍待 controller 执行。本任务不改变任何 checkbox。
+文档部分执行记录：已依据 Tasks 1–2 报告同步八个指定文档，记录实现提交 `67b2586b90d438d757f8967466671f73052062b2`、`636fad7125f59f0c0207d5a5241196f826bcfdfa`，receiver **10/10**、focused CTest **5/5** 及六项实际行为变异 RED/精确恢复证据。新 parity id 为 `CRY-NETWORK-PROJECTILE-RECEIVE-001`，证据仅含 source-derived、unit 和真实 Session/store handler。后续 whole-branch 评审、`c57ed542` 的 NULL stats 修复复审和完整本地门禁均已完成，无开放发现；验证提交 `ec8b0b650ab91fbea260fdf99e14e30d74463522` 的三项最终 HEAD 合同通过并已首轮 fast-forward 推送，CI=NOT RUN、PR=[]。最终状态提交不自引用 SHA。checkbox 由 controller 按实际进度维护。
 
 执行记录：whole-branch 评审覆盖 `bb63ac25..33f61c01`，发现 NULL session stats 未清零及测试未断言。`c57ed5428604d2bdd311601547d5794c46da0d71` 先污染输出取得 RED，再最小修复并逐项断言；scoped 复审为 ADDRESSED，无新破坏或开放发现。主实现复验 receiver **10/10**、focused **5/5**（0.02 秒）。populated-store malformed-input 仅作为非阻断后续测试建议，不留 deferred 缺陷。
 
@@ -502,7 +502,7 @@ git status --short --branch
 
 执行记录：focused **11/11**（23.25 秒）、全部 fuzz **36/36**（6.65 秒）；ASan+UBSan/LSan **6/6**（0.04 秒），无诊断；TSan 直接 receiver **10/10**、Session **35/35**、BRPJ **10/10**，无 TSan 诊断。no-tests `core_app` 在全量前后构建成功。完整普通构建和显式 fuzz target 成功；未过滤 CTest 实测 **653 项 = 649 PASS + 4 个既有条件 SKIP + 0 FAIL**（372.79 秒），门禁链退出码为 0。skip 为 D3D12 dependency gate 与三个 core_app NM 能力合同，不计执行 PASS。命名/编码/CI 执行语义 **3/3 PASS**（3.56 秒），`git diff --check` 通过；只有既有 Lua `tmpnam` 链接警告。
 
-- [ ] **Step 4: 验证提交与最终 HEAD 合同**
+- [x] **Step 4: 验证提交与最终 HEAD 合同**
 
 ```bash
 git add docs/superpowers/specs/2026-12-10-projectile-receiver-design.md \
@@ -517,7 +517,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 3/3 PASS；文档再次改变 HEAD 时重跑同一命令。
 
-- [ ] **Step 5: fast-forward 推送和远端核对**
+- [x] **Step 5: fast-forward 推送和远端核对**
 
 推送前远端必须仍是本地祖先，工作区干净；若远端前进则停止，不强推。
 
@@ -532,9 +532,11 @@ gh pr list --repo konyka/break --head cryengine-behavior-parity --state all \
 
 空 Actions 为 NOT RUN，不是 PASS；不自动创建 PR。
 
-- [ ] **Step 6: 最终状态文档事务**
+- [x] **Step 6: 最终状态文档事务**
 
 记录首轮完整 SHA、CI/PR。最终状态提交不自引用其 SHA；对该提交重跑最终 HEAD 合同并 fast-forward 推送，最终 SHA 由 `ls-remote` 和交付回复记录。保留两个 worktree，不合入 master，长期 CryENGINE parity 继续 active。
+
+执行记录：验证提交 `ec8b0b650ab91fbea260fdf99e14e30d74463522` 的最终 HEAD 合同 **3/3 PASS**（176.77 秒）。推送前远端为 `bb63ac25a10ffe705687b7cc02d8c372173497aa`，推送后 `ls-remote` 返回验证提交；首轮 Actions 为空、PR 为 `[]`，所以 CI 为 NOT RUN，不是 PASS。最终状态提交不自引用 SHA，其完整值由最终 `ls-remote` 与交付回复提供。
 
 ## 计划自审记录
 

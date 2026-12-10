@@ -16279,7 +16279,7 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **持续边界（该 producer/registry/显式 publisher 切片）**：远端交付仅指这个既有切片。动态 Cry、跨机、native/CI 和实体平台证据均不存在；生产 core_app 回调与 core_app 接收/客户端应用、位置复制、预测和远端 Launch 仍未交付。后续独立库的 BRPJ 接收与 store 应用见下节，不回溯改写本切片的证据等级，长期 CryENGINE parity 继续 active。
 
 
-## Projectile 单上游接收与真实 store 应用（2026-12-10，本地门禁完成，远端待交付）
+## Projectile 单上游接收与真实 store 应用（2026-12-10，首轮远端已交付）
 
 - **实现提交**：`67b2586b90d438d757f8967466671f73052062b2` 交付公共 `BreakProjectileSession` API、真实 store 所有权和单上游生命周期；`636fad7125f59f0c0207d5a5241196f826bcfdfa` 交付真实 BRPJ decode/apply、结果映射与对抗测试。`break_projectile_session` 是 Snowflake 条件的独立生产源码库，复用既有 `break_projectile_replica` 和 `break_net`，没有第二套 codec/store、socket 或 inbound 队列。Snowflake pin/源码未改。
 - **单上游与销毁顺序**：attach 只注册一个 BRPJ handler；open 要求非零 connection 在 manager 中为 AUTHENTICATED，并且对象终身只能成功 open 一次。close 只接受当前匹配 key，成功后停止接收但保留 store、绑定、统计和 event/projectile 高水位；同 key 或新 key 均不可 reopen。未 open、已 close 或错误 connection 的输入为 REJECTED/rejected，不能改镜像。manager/handler 为 borrowed，必须先销毁 manager 或保证永久停止 dispatch，再由原 owner destroy receiver；非 owner destroy 返回 REJECTED 且不释放。
@@ -16290,4 +16290,7 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **新 parity 合同**：新增 `CRY-NETWORK-PROJECTILE-RECEIVE-001`，只声明 **source-derived + unit + real Session/store handler**。既有 `CRY-NETWORK-PROJECTILE-SPAWN-001` 与 `CRY-NETWORK-PROJECTILE-SESSION-001` 保留。publisher outbound queue 接受、receiver handler true 和 remote presentation 是不同事实；本切片没有最后一层，adapter-event 测试不是 BRPJ socket loopback。
 - **最终独立评审与修正**：whole-branch 评审覆盖 `bb63ac25..33f61c01`，发现 NULL session 的 stats 未按规格清零且旧测试没有断言。`c57ed5428604d2bdd311601547d5794c46da0d71` 先用 0xa5 污染测试取得真实 RED，再最小修复并对五项字段逐一断言；scoped 复审确认 ADDRESSED、无新破坏或开放发现。主实现复验 receiver **10/10**、focused CTest **5/5**。可选项只有非阻断的 populated-store malformed-input 测试补强，没有 deferred 缺陷。
 - **完整本地门禁实测**：focused CTest **11/11 PASS**（23.25 秒），全部 fuzz **36/36 PASS**（6.65 秒）；ASan+UBSan 且 `detect_leaks=1` 的六项测试 **6/6 PASS**（0.04 秒），无 sanitizer/leak 诊断。GCC TSan 直接 receiver **10/10**、Session **35/35**、BRPJ **10/10**，无 TSan 诊断，不外推为全进程 Lua/core_app TSan。no-tests `core_app` 在全量前后构建成功。完整普通构建及显式 fuzz target 成功；未过滤 CTest **653 项 = 649 PASS + 4 个既有条件 SKIP + 0 FAIL**，耗时 **372.79 秒**，门禁链退出码为 0。skip 为 D3D12 dependency gate 与三个 core_app NM 能力合同，不计执行 PASS。仓库合同 **3/3 PASS**（3.56 秒），`git diff --check` 通过；只有既有 Lua `tmpnam` 链接警告。
-- **未接线与待收尾**：没有新增 core_app/core_app_remote 创建、配置或销毁 receiver 的接线，core_app 仍未设置 `emit_projectile`；没有 BRPJ socket loopback、远端实体/表现、位置/物理复制、预测或远端 Launch。验证记录提交、最终 HEAD 合同、推送、Actions/PR 与最终远端核对仍待完成。动态 Cry、跨机、native/CI 和实体平台证据不存在，长期 CryENGINE parity 继续 active。
+- **首轮验证与远端收据**：验证提交 `ec8b0b650ab91fbea260fdf99e14e30d74463522` 的 crash build、contract compat、CTest config 三项最终 HEAD 合同 **3/3 PASS**，耗时 **176.77 秒**。推送前 `ls-remote` 为 `bb63ac25a10ffe705687b7cc02d8c372173497aa`，仍是本地祖先且工作区干净；fast-forward 后远端完整 SHA 与验证提交一致，没有强推或 master 合并。
+- **真实 CI/PR**：首轮推送后的 `gh run list --repo konyka/break --branch cryengine-behavior-parity --limit 20` 为空，`gh pr list --state all` 为 `[]`。独立分支推送未触发主 CI，因此 CI 是 **NOT RUN**，不是 PASS；没有 PR。
+- **最终状态事务**：最终状态提交不在文件内自引用其 SHA；对该提交重新执行同一组三项合同后再 fast-forward 推送。最终完整 SHA 只由最终 `ls-remote` 和交付回复记录，两个 worktree 均保留。
+- **持续边界**：没有新增 core_app/core_app_remote 创建、配置或销毁 receiver 的接线，core_app 仍未设置 `emit_projectile`；没有 BRPJ socket loopback、远端实体/表现、位置/物理复制、预测或远端 Launch。最终状态提交的合同与完整 SHA 按上述事务核对，不在文档内预写。动态 Cry、跨机、native/CI 和实体平台证据不存在，长期 CryENGINE parity 继续 active。
