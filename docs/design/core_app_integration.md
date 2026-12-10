@@ -2622,3 +2622,18 @@ core_app 使用的目录客户端在 bootstrap 失败时不再空转（每次重
 `core_app_combat_reload.scenario` 进一步让同一已认证连接实际换到 level 2：旧 level 请求无效果，新 level 合法请求经重新授权后 health=93，source/target 持久 id 不变，新 level 的伤害事务重新从 1 开始，而 event id 保持不复用。最终服务端为 accepted=17、rejected=1、duplicates=1、events_sent=34，phase_rejected=1，战斗错误计数为零。换关卡后不重开 Session 授权的评审变异在真实场景中判红。
 
 **仍缺**：完整生产客户端、projectile/近战/爆炸、完整多人 Actor 分配、公网/跨机、真实 GPU 和其他实体平台。当前证据不能记为完整 CryENGINE 或 CryNetwork parity。
+
+
+## 补充（2026-12-10）：匀速点弹丸的真实物理与生产 tick
+
+`--combat-projectile` 是 `--combat` 之外的显式开关，缺 combat 时以 usage/2 拒绝；原 `--combat --aspect-replication --network` 前提不变。不开启新开关时仍走原即时命中。`CoreAppCombatTransport.projectile` 与 `CoreAppNetTransportConfig.combat_projectile` 默认 false。
+
+- `CoreAppCombatRuntime` 为本验收场景配置固定容量 64、speed=120、speed_scale=1、lifetime=1 秒；这些是宿主场景参数，不是 Cry 某武器的通用默认值。客户端不能提供伤害、弹速、寿命或继承速度。
+- 复用 `BreakKernelProjectileSystem` 和 `BreakCombatSession`，不为网络回调新增第二套传输。真实位置/遮挡 history 同步后，先以 `CORE_APP_FIXED_DT` 和 `tick * CORE_APP_FIXED_DT_NS` 推进已有弹丸，再消费新 BRCF；新弹丸不在同一 tick 先出生再运动。tick 乘法溢出在场景变更前拒绝，空队列的 pump 返回 0 不是 tick 错误。
+- 射手继承速度由同 owner 的相邻真实 user 位置除以固定 dt 得到，首次绑定为 0。非有限结果使 tick 失败；不从报文继承速度。Scene 的当前物理命中、shooter 排除、持久身份和历史遮挡规则保持不变，新增 `blocked` 区分普通世界碰撞与无碰撞 miss。
+- 同代重复 bind 不重置弹丸、弹药或计时。换代先清 Session 的请求、通知上下文和旧域，再销毁域/场景并绑定新 kernel/physics，旧弹丸不能进入新关卡。
+- `network_combat_stats` 在旧字段后追加 `projectiles_launched/projectile_impacts/projectile_blocked/projectile_expired/projectile_errors`，原计数语义不变。
+
+实际验证：缺配置字段与旧 CLI 均先 RED；保留旧即时命中时新增 runtime 用例 RED。恢复后 `test_core_app_combat` **18/18**、`test_break_combat_session` **24/24**，包含 transport/runtime/CLI/lifecycle/旧真实战斗回路的 focused CTest **8/8**。顺序、重复 advance、继承速度与换代清理变异均实际 RED 后恢复。
+
+本条目不是完整 projectile 或完整生产客户端收据。新的真实进程 projectile 回路、完整普通回归、sanitizer、远端 CI、实体平台、跨机、参考引擎动态差分、弹丸实体/位置复制、客户端弹道预测和真实 GPU 表现仍为后续验收，不在本节预写通过。

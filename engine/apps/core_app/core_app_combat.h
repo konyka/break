@@ -25,6 +25,7 @@ typedef struct CoreAppCombatTransport {
     BreakNetReactor *reactor;
     BreakAspectReplication *aspects;
     const BreakOnlineHandle *aspect_objects;
+    bool projectile;
 } CoreAppCombatTransport;
 
 typedef struct CoreAppCombatStats {

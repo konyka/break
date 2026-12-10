@@ -319,7 +319,7 @@ static BreakRuntimeError ignore_fragment(void *user, u64 connection_id,
     return BREAK_RUNTIME_OK;
 }
 
-static bool runtime_fixture_init(RuntimeFixture *fixture) {
+static bool runtime_fixture_init_mode(RuntimeFixture *fixture, bool projectile) {
     memset(fixture, 0, sizeof(*fixture));
     fixture->world = world_create();
     if (!fixture->world) return false;
@@ -368,9 +368,18 @@ static bool runtime_fixture_init(RuntimeFixture *fixture) {
     fixture->transport.reactor = NULL;
     fixture->transport.aspects = fixture->aspects;
     fixture->transport.aspect_objects = fixture->objects;
+    fixture->transport.projectile = projectile;
     fixture->runtime = core_app_combat_create(&fixture->transport);
     fixture->level = COMBAT_LEVEL;
     return entity_valid(fixture->user) && entity_valid(fixture->chaser) && fixture->runtime;
+}
+
+static bool runtime_fixture_init(RuntimeFixture *fixture) {
+    return runtime_fixture_init_mode(fixture, false);
+}
+
+static bool runtime_fixture_init_projectile(RuntimeFixture *fixture) {
+    return runtime_fixture_init_mode(fixture, true);
 }
 
 static void runtime_fixture_destroy(RuntimeFixture *fixture) {
@@ -631,6 +640,170 @@ TEST(runtime_reports_aspect_failure_without_rolling_back_damage) {
     ASSERT_EQ(stats.session.accepted, 1u);
     runtime_fixture_destroy(&fixture);
 }
+
+TEST(runtime_projectile_delays_hit_and_preserves_pending_state) {
+    RuntimeFixture fixture;
+    if (!runtime_fixture_init_projectile(&fixture)) {
+        runtime_fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    CoreAppCombatBinding binding = {
+        .actors = fixture.kernel, .physics = fixture.physics, .user = fixture.user,
+        .chaser = fixture.chaser, .level_generation = COMBAT_LEVEL
+    };
+    ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &binding));
+    ASSERT_TRUE(core_app_combat_open(fixture.runtime, COMBAT_CONNECTION));
+    ASSERT_TRUE(runtime_deliver(&fixture, 1u, 1u, 1u));
+    ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 1u));
+    ASSERT_EQ(runtime_health(&fixture, 1u), 100);
+    CoreAppCombatStats stats;
+    ASSERT_TRUE(core_app_combat_stats(fixture.runtime, &stats));
+    ASSERT_EQ(stats.session.projectiles_launched, 1u);
+    ASSERT_EQ(stats.session.projectile_impacts, 0u);
+    ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &binding));
+    ASSERT_EQ(stats.session.projectiles_launched, 1u);
+    ASSERT_FALSE(core_app_combat_tick(fixture.runtime, UINT64_MAX));
+    ASSERT_EQ(runtime_health(&fixture, 1u), 100);
+    ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 2u));
+    ASSERT_EQ(runtime_health(&fixture, 1u), 100);
+    ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 3u));
+    ASSERT_EQ(runtime_health(&fixture, 1u), 93);
+    ASSERT_TRUE(core_app_combat_stats(fixture.runtime, &stats));
+    ASSERT_EQ(stats.session.projectile_impacts, 1u);
+    ASSERT_EQ(stats.session.projectile_errors, 0u);
+    u32 ammo = 0u;
+    ASSERT_EQ(break_kernel_weapon_ammo(fixture.kernel, fixture.user, &ammo), BREAK_KERNEL_OK);
+    ASSERT_EQ(ammo, 31u);
+    ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 4u));
+    ASSERT_EQ(runtime_health(&fixture, 1u), 93);
+    ASSERT_TRUE(core_app_combat_stats(fixture.runtime, &stats));
+    ASSERT_EQ(stats.session.projectile_impacts, 1u);
+    runtime_fixture_destroy(&fixture);
+}
+
+TEST(runtime_projectile_world_wall_blocks_then_reuses_capacity) {
+    RuntimeFixture fixture;
+    if (!runtime_fixture_init_projectile(&fixture)) {
+        runtime_fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    CoreAppCombatBinding binding = {
+        .actors = fixture.kernel, .physics = fixture.physics, .user = fixture.user,
+        .chaser = fixture.chaser, .level_generation = COMBAT_LEVEL
+    };
+    ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &binding));
+    ASSERT_TRUE(core_app_combat_open(fixture.runtime, COMBAT_CONNECTION));
+    PhysicsBodyHandle wall = physics_body_create(fixture.physics, vec3(0,0,1),
+                                                  vec3(1,1,0.1f), 0.0f, true, 0u);
+    ASSERT_TRUE(physics_body_handle_is_valid(wall));
+    ASSERT_TRUE(runtime_deliver(&fixture, 1u, 1u, 1u));
+    ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 1u));
+    ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 2u));
+    ASSERT_EQ(runtime_health(&fixture, 1u), 100);
+    CoreAppCombatStats stats;
+    ASSERT_TRUE(core_app_combat_stats(fixture.runtime, &stats));
+    ASSERT_EQ(stats.session.projectile_blocked, 1u);
+    ASSERT_EQ(stats.session.projectile_impacts, 0u);
+    physics_body_park(fixture.physics, wall);
+    ASSERT_TRUE(runtime_deliver(&fixture, 2u, 3u, 2u));
+    ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 3u));
+    ASSERT_EQ(runtime_health(&fixture, 1u), 100);
+    ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 4u));
+    ASSERT_EQ(runtime_health(&fixture, 1u), 100);
+    ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 5u));
+    ASSERT_EQ(runtime_health(&fixture, 1u), 93);
+    ASSERT_TRUE(core_app_combat_stats(fixture.runtime, &stats));
+    ASSERT_EQ(stats.session.projectiles_launched, 2u);
+    ASSERT_EQ(stats.session.projectile_blocked, 1u);
+    ASSERT_EQ(stats.session.projectile_impacts, 1u);
+    runtime_fixture_destroy(&fixture);
+}
+
+TEST(runtime_projectile_inherits_authoritative_shooter_velocity) {
+    RuntimeFixture fixture;
+    if (!runtime_fixture_init_projectile(&fixture)) {
+        runtime_fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    CoreAppCombatBinding binding = {
+        .actors = fixture.kernel, .physics = fixture.physics, .user = fixture.user,
+        .chaser = fixture.chaser, .level_generation = COMBAT_LEVEL
+    };
+    ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &binding));
+    ASSERT_TRUE(core_app_combat_open(fixture.runtime, COMBAT_CONNECTION));
+    ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 1u));
+    Vec3 *user_position = world_get_component(fixture.world, fixture.user,
+                                              BREAK_KERNEL_POSITION_COMPONENT);
+    ASSERT_NOT_NULL(user_position);
+    user_position->e[2] = 1.0f;
+    ASSERT_TRUE(runtime_deliver(&fixture, 1u, 2u, 1u));
+    ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 2u));
+    ASSERT_EQ(runtime_health(&fixture, 1u), 100);
+    ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 3u));
+    ASSERT_EQ(runtime_health(&fixture, 1u), 93);
+    CoreAppCombatStats stats;
+    ASSERT_TRUE(core_app_combat_stats(fixture.runtime, &stats));
+    ASSERT_EQ(stats.session.projectiles_launched, 1u);
+    ASSERT_EQ(stats.session.projectile_impacts, 1u);
+    runtime_fixture_destroy(&fixture);
+}
+
+TEST(runtime_projectile_level_rebind_discards_old_pending_domain) {
+    RuntimeFixture fixture;
+    if (!runtime_fixture_init_projectile(&fixture)) {
+        runtime_fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    CoreAppCombatBinding binding = {
+        .actors = fixture.kernel, .physics = fixture.physics, .user = fixture.user,
+        .chaser = fixture.chaser, .level_generation = COMBAT_LEVEL
+    };
+    ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &binding));
+    ASSERT_TRUE(core_app_combat_open(fixture.runtime, COMBAT_CONNECTION));
+    ASSERT_TRUE(runtime_deliver(&fixture, 1u, 1u, 1u));
+    ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 1u));
+    World *new_world = world_create();
+    ASSERT_NOT_NULL(new_world);
+    world_register_component(new_world, BREAK_KERNEL_POSITION_COMPONENT, sizeof(Vec3));
+    BreakKernel *new_kernel = break_kernel_create(new_world, NULL);
+    PhysicsWorld *new_physics = physics_world_create(8u);
+    ASSERT_NOT_NULL(new_kernel);
+    ASSERT_NOT_NULL(new_physics);
+    Entity new_user = runtime_actor(new_kernel, vec3(0, 0, 0));
+    Entity new_target = runtime_actor(new_kernel, vec3(0, 0, 6));
+    CoreAppCombatBinding replacement = {
+        .actors = new_kernel, .physics = new_physics, .user = new_user,
+        .chaser = new_target, .level_generation = COMBAT_LEVEL + 1u
+    };
+    ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &replacement));
+    ASSERT_EQ(break_kernel_combat_health(fixture.kernel, fixture.chaser,
+                                         &(i32){0}), BREAK_KERNEL_OK);
+    break_kernel_destroy(fixture.kernel);
+    world_destroy(fixture.world);
+    physics_world_destroy(fixture.physics);
+    fixture.world = new_world;
+    fixture.kernel = new_kernel;
+    fixture.physics = new_physics;
+    fixture.user = new_user;
+    fixture.chaser = new_target;
+    fixture.level = COMBAT_LEVEL + 1u;
+    ASSERT_TRUE(core_app_combat_open(fixture.runtime, COMBAT_CONNECTION));
+    ASSERT_TRUE(runtime_deliver(&fixture, 1u, 1u, 2u));
+    ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 1u));
+    ASSERT_EQ(runtime_health(&fixture, 1u), 100);
+    ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 2u));
+    ASSERT_EQ(runtime_health(&fixture, 1u), 100);
+    ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 3u));
+    ASSERT_EQ(runtime_health(&fixture, 1u), 100);
+    ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 4u));
+    ASSERT_EQ(runtime_health(&fixture, 1u), 93);
+    CoreAppCombatStats stats;
+    ASSERT_TRUE(core_app_combat_stats(fixture.runtime, &stats));
+    ASSERT_EQ(stats.session.accepted, 2u);
+    ASSERT_EQ(stats.session.projectiles_launched, 2u);
+    ASSERT_EQ(stats.session.projectile_impacts, 1u);
+    runtime_fixture_destroy(&fixture);
+}
 #endif
 
 TEST_MAIN_BEGIN()
@@ -649,5 +822,9 @@ TEST_MAIN_BEGIN()
     RUN_TEST(runtime_binding_failure_parks_partial_proxies_before_retry);
     RUN_TEST(runtime_weapon_failure_restores_actor_state_and_allows_retry);
     RUN_TEST(runtime_reports_aspect_failure_without_rolling_back_damage);
+    RUN_TEST(runtime_projectile_delays_hit_and_preserves_pending_state);
+    RUN_TEST(runtime_projectile_world_wall_blocks_then_reuses_capacity);
+    RUN_TEST(runtime_projectile_inherits_authoritative_shooter_velocity);
+    RUN_TEST(runtime_projectile_level_rebind_discards_old_pending_domain);
 #endif
 TEST_MAIN_END()

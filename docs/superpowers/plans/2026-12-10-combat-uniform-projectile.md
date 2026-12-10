@@ -580,14 +580,15 @@ git commit -m "feat(network): schedule authoritative projectile impacts"
 - Modify: `engine/apps/core_app/core_app_net_transport.c` 的 combat create/bind/tick/stats
 - Modify: `engine/apps/core_app/main.c:76,629-635,843-848`
 - Modify: `engine/tests/test_core_app_combat.c`
-- Modify: `engine/tests/test_core_app_net_transport.c`
-- Modify: `engine/tests/test_core_app_runtime.c`
+- Test: `engine/tests/test_core_app_net_transport.c`
+- Test: `engine/tests/test_core_app_runtime.c`
+- Modify: `engine/tests/test_core_app_target_contract.cmake`
 
 **Interfaces:**
 - Consumes: `CoreAppCombatScene`、`physics_raycast_filtered_ignore`、Task 3 的 `pump_at/advance/rebaseline_projectile`。
 - Produces: `CoreAppCombatTransport.projectile` 与 `CoreAppNetTransportConfig.combat_projectile` 两个默认 false 的布尔配置；生产场景 capacity=64、speed=120、speed_scale=1、lifetime=1 秒，仅用于本切片验收。
 
-- [ ] **Step 1: 写真实 capsule/墙与默认关闭 RED**
+- [x] **Step 1: 写真实 capsule/墙与默认关闭 RED**
 
 在 `test_core_app_combat` 的 RuntimeFixture 上使用 `fixture.transport.projectile=true` 显式启用。新增测试先 bind/open、发 BRCF，第一 tick 生命仍 100，后续 tick 93；同一发只产生一次命中。墙位于 shooter/target 之间时弹药扣一、health=100、弹丸 BLOCKED 后 active_count=0。目标远离出生位置，不能用原点覆盖目标的假 provider 代替真实物理。
 
@@ -597,6 +598,8 @@ git commit -m "feat(network): schedule authoritative projectile impacts"
 ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 1u));
 ASSERT_EQ(runtime_health(&fixture, 1u), 100);
 ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 2u));
+ASSERT_EQ(runtime_health(&fixture, 1u), 100);
+ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 3u));
 ASSERT_EQ(runtime_health(&fixture, 1u), 93);
 CoreAppCombatStats stats;
 ASSERT_TRUE(core_app_combat_stats(fixture.runtime, &stats));
@@ -606,7 +609,7 @@ ASSERT_EQ(stats.session.projectile_impacts, 1u);
 
 新增测试只使用公共统计，不新增测试专用生产字段。既有默认 RuntimeFixture 测试仍断言首 tick 93，证明默认 hits an 不变。
 
-- [ ] **Step 2: 构建并运行真实 RED**
+- [x] **Step 2: 构建并运行真实 RED**
 
 Run:
 
@@ -618,7 +621,7 @@ cmake --build build-baseline --parallel 3 --target \
 
 Expected: 缺配置先编译 RED；桩后仍即时扣血或不推进，新增第一/第二 tick 断言 RED。
 
-- [ ] **Step 3: 实现 runtime 生命周期、可信速度与固定时间**
+- [x] **Step 3: 实现 runtime 生命周期、可信速度与固定时间**
 
 `CoreAppCombatRuntime` 持有可选 projectile 对象、上一真实 user position 和有效位。bind 创建域对象，并将 projectile config 交给 Session create/rebaseline_projectile；失败沿现有 WeaponPreparation 回滚路径清理。unbind 先清 Session/域，再销毁域和 scene，不能留下旧 provider。
 
@@ -648,7 +651,9 @@ if (runtime->tick_ok &&
 
 CLI 增加 `--combat-projectile`，要求已有 `--combat`，再检查 `--combat` 自身 network/aspect 前提；不传时两个新配置均为 false。stats trace 在旧字段之后追加 projectile 计数，旧解析仍匹配原前缀。
 
-- [ ] **Step 4: GREEN、生命周期和变异**
+- [x] **Step 4: GREEN、生命周期和变异**
+
+  实际记录：缺配置字段时编译 RED，真实 CLI 因缺选项/错误文本 RED。仅接配置且保留旧 hits an 时为 14/18。实现初期普通弹丸碰撞时刻少算一步；根据现有 capsule 近端 z=2.5 修正为第二运动 tick 命中，继承速度用例证明首步 3 可命中。换代用例最初同 tick 重复记录 history，已去掉多余空 tick。恢复后 runtime 18/18、Session 24/24、生产相关 8/8。advance/pump 顺序、重复 advance、清零继承速度、换代不清域分别产生 14/18、15/18、17/18、23/24，全部恢复。
 
 新增 transport/runtime/CLI 测试覆盖默认 false、显式 true、缺 combat 拒绝、同代重复 bind 不重置弹丸/弹药、换 level 清旧弹丸、pending 发射后 close/reopen 不误归、新位置驱动继承速度、tick 乘法溢出。测试实际物理 step 顺序中弹丸必须每 tick 只 advance 一次；增加第二个 pump 不得让同一弹丸多走。
 
@@ -668,8 +673,10 @@ git add engine/apps/core_app/core_app_combat.h \
   engine/apps/core_app/core_app_combat.c \
   engine/apps/core_app/core_app_net_transport.h \
   engine/apps/core_app/core_app_net_transport.c engine/apps/core_app/main.c \
-  engine/tests/test_core_app_combat.c engine/tests/test_core_app_net_transport.c \
-  engine/tests/test_core_app_runtime.c
+  engine/tests/test_core_app_combat.c \
+  engine/tests/test_core_app_target_contract.cmake \
+  docs/design/core_app_integration.md \
+  docs/superpowers/plans/2026-12-10-combat-uniform-projectile.md
 git commit -m "feat(core_app): drive projectiles on the authoritative tick"
 ```
 

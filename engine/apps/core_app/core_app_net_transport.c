@@ -424,6 +424,7 @@ struct CoreAppNetTransport {
     bool physics_desync_traced;
     bool aspect_replication;
     bool combat;
+    bool combat_projectile;
     CoreAppCombatRuntime *combat_runtime;
     BreakConnectionKey combat_keys[CORE_APP_NET_MAX_CONNECTIONS];
     u64 combat_level_generation;
@@ -3959,7 +3960,8 @@ static BreakRuntimeError net_start(void *user, FILE *trace) {
     stage = "combat";
     if (t->combat) {
         CoreAppCombatTransport combat_transport = {t->manager, t->reactor,
-                                                   t->aspect_replication_state, t->aspect_objects};
+                                                   t->aspect_replication_state, t->aspect_objects,
+                                                   t->combat_projectile};
         t->combat_runtime = core_app_combat_create(&combat_transport);
         if (!t->combat_runtime) goto fail;
     }
@@ -4325,10 +4327,16 @@ static void net_trace_stats(CoreAppNetTransport *t) {
                      "COREAPPTRACE version=1 event=network_combat_stats accepted=%" PRIu64
                      " rejected=%" PRIu64 " duplicates=%" PRIu64 " events_sent=%" PRIu64
                      " send_failed=%" PRIu64 " aspect_errors=%" PRIu64
-                     " bind_errors=%" PRIu64 " tick_errors=%" PRIu64 "\n",
+                     " bind_errors=%" PRIu64 " tick_errors=%" PRIu64
+                     " projectiles_launched=%" PRIu64 " projectile_impacts=%" PRIu64
+                     " projectile_blocked=%" PRIu64 " projectile_expired=%" PRIu64
+                     " projectile_errors=%" PRIu64 "\n",
                      combat.session.accepted, combat.session.rejected, combat.session.duplicates,
                      combat.session.events_sent, combat.session.send_failed,
-                     combat.aspect_errors, t->combat_bind_errors, t->combat_tick_errors);
+                     combat.aspect_errors, t->combat_bind_errors, t->combat_tick_errors,
+                     combat.session.projectiles_launched, combat.session.projectile_impacts,
+                     combat.session.projectile_blocked, combat.session.projectile_expired,
+                     combat.session.projectile_errors);
             net_trace(t, line);
         }
     }
@@ -4552,6 +4560,7 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
     t->voice_relay = config->voice_relay;
     t->aspect_replication = config->aspect_replication;
     t->combat = config->combat;
+    t->combat_projectile = config->combat_projectile;
     t->world_replication = config->world_replication;
     t->world_use_legacy_publish = config->world_use_legacy_publish;
     t->world_reliable = config->world_replication && config->world_reliable_publish;

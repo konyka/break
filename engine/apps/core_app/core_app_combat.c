@@ -1,4 +1,5 @@
 #include "core_app_combat.h"
+#include "core_app_simulation.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -259,14 +260,20 @@ BreakKernelError core_app_combat_scene_raycast(void *user, Entity shooter,
 #define CORE_APP_COMBAT_HEALTH_ASPECT 7u
 #define CORE_APP_COMBAT_FLAGS_ASPECT 8u
 #define CORE_APP_COMBAT_DEAD_FLAG 1u
+#define CORE_APP_COMBAT_PROJECTILE_CAPACITY 64u
+#define CORE_APP_COMBAT_PROJECTILE_SPEED 120.0f
+#define CORE_APP_COMBAT_PROJECTILE_LIFETIME 1.0f
 
 struct CoreAppCombatRuntime {
     CoreAppCombatTransport transport;
     BreakNetEntityMap *entities;
     BreakCombatSession *session;
     CoreAppCombatScene *scene;
+    BreakKernelProjectileSystem *projectiles;
     BreakKernel *kernel;
     PhysicsWorld *physics;
+    Vec3 inherited_velocity;
+    Vec3 previous_user_position;
     Entity user;
     Entity chaser;
     Vec3 user_position;
@@ -277,6 +284,7 @@ struct CoreAppCombatRuntime {
     u64 aspect_errors;
     bool bound;
     bool tick_ok;
+    bool has_previous_user_position;
 };
 
 typedef struct {
@@ -294,6 +302,28 @@ static BreakKernelError runtime_raycast(void *user, Entity shooter, Vec3 origin,
     CoreAppCombatRuntime *runtime = (CoreAppCombatRuntime *)user;
     return core_app_combat_scene_raycast(runtime->scene, shooter, origin, direction,
                                          max_distance, view_tick, out_hit);
+}
+
+static BreakKernelError runtime_projectile_velocity(void *user, Entity shooter,
+                                                     Vec3 *out_velocity) {
+    CoreAppCombatRuntime *runtime = (CoreAppCombatRuntime *)user;
+    if (!runtime || !out_velocity || shooter.index != runtime->user.index ||
+        shooter.generation != runtime->user.generation) {
+        return BREAK_KERNEL_INVALID;
+    }
+    *out_velocity = runtime->inherited_velocity;
+    return BREAK_KERNEL_OK;
+}
+
+static void runtime_projectile_config(CoreAppCombatRuntime *runtime,
+                                      BreakCombatProjectileConfig *out) {
+    memset(out, 0, sizeof(*out));
+    out->system = runtime->projectiles;
+    out->speed = CORE_APP_COMBAT_PROJECTILE_SPEED;
+    out->speed_scale = 1.0f;
+    out->lifetime = CORE_APP_COMBAT_PROJECTILE_LIFETIME;
+    out->inherited_velocity = runtime_projectile_velocity;
+    out->velocity_user = runtime;
 }
 
 static bool runtime_identity_bind(BreakNetEntityMap *entities, BreakNetEntityId id,
@@ -319,6 +349,8 @@ static void runtime_proxy_clear(CoreAppCombatRuntime *runtime) {
     }
     core_app_combat_scene_destroy(runtime->scene);
     runtime->scene = NULL;
+    break_kernel_projectile_destroy(runtime->projectiles);
+    runtime->projectiles = NULL;
 }
 
 static bool runtime_position(const CoreAppCombatBinding *binding, Entity entity, Vec3 *out) {
@@ -537,6 +569,19 @@ bool core_app_combat_bind(CoreAppCombatRuntime *runtime,
         runtime_proxy_clear(runtime);
         return false;
     }
+    if (runtime->transport.projectile) {
+        BreakKernelProjectileConfig projectile_domain = {
+            binding->actors, CORE_APP_COMBAT_PROJECTILE_CAPACITY
+        };
+        if (break_kernel_projectile_create(&projectile_domain, &runtime->projectiles) !=
+            BREAK_KERNEL_OK) {
+            runtime_weapon_rollback(binding->actors, &preparation);
+            runtime_proxy_clear(runtime);
+            return false;
+        }
+    }
+    BreakCombatProjectileConfig projectile_config;
+    runtime_projectile_config(runtime, &projectile_config);
     bool created = false;
     if (!runtime->session) {
         BreakCombatSessionConfig config;
@@ -551,13 +596,18 @@ bool core_app_combat_bind(CoreAppCombatRuntime *runtime,
         config.emit_user = runtime;
         config.max_connections = 1u;
         config.level_generation = binding->level_generation;
+        config.projectile = runtime->transport.projectile ? &projectile_config : NULL;
         runtime->session = break_combat_session_create(&config);
         created = runtime->session != NULL;
     }
     if (!runtime->session || (created && !break_combat_session_attach(runtime->session,
                                                                      runtime->transport.sessions)) ||
-        (!created && !break_combat_session_rebaseline(runtime->session, binding->actors,
-                                                     binding->level_generation))) {
+        (!created && (runtime->transport.projectile
+                          ? !break_combat_session_rebaseline_projectile(
+                                runtime->session, binding->actors, binding->level_generation,
+                                &projectile_config)
+                          : !break_combat_session_rebaseline(runtime->session, binding->actors,
+                                                            binding->level_generation)))) {
         break_combat_session_destroy(created ? runtime->session : NULL);
         if (created) runtime->session = NULL;
         runtime_weapon_rollback(binding->actors, &preparation);
@@ -589,12 +639,15 @@ void core_app_combat_close(CoreAppCombatRuntime *runtime, BreakConnectionKey con
 
 bool core_app_combat_tick(CoreAppCombatRuntime *runtime, u64 tick) {
     if (!runtime || !runtime->bound || tick == 0u) return false;
+    if (runtime->projectiles && tick > UINT64_MAX / CORE_APP_FIXED_DT_NS) return false;
+    u64 frame_start_ns = runtime->projectiles ? tick * CORE_APP_FIXED_DT_NS : 0u;
     runtime->tick_ok = true;
     BreakLagCompBox boxes[2];
     Entity entities[2] = {runtime->user, runtime->chaser};
     CoreAppCombatBinding binding = {runtime->kernel, runtime->physics, runtime->user,
                                     runtime->chaser, runtime->level_generation,
                                     runtime->user_position, runtime->chaser_position};
+    Vec3 current_user_position = vec3(0, 0, 0);
     for (u32 i = 0u; i < 2u; ++i) {
         Vec3 position;
         RigidBody *body = physics_body_resolve(runtime->physics, runtime->proxies[i]);
@@ -602,6 +655,7 @@ bool core_app_combat_tick(CoreAppCombatRuntime *runtime, u64 tick) {
             runtime->tick_ok = false;
             break;
         }
+        if (i == 0u) current_user_position = position;
         body->position = position;
         runtime->physics->bvh_dirty = true;
         AABB box = aabb_from_body(body);
@@ -612,7 +666,28 @@ bool core_app_combat_tick(CoreAppCombatRuntime *runtime, u64 tick) {
     }
     if (runtime->tick_ok &&
         !core_app_combat_scene_record(runtime->scene, tick, boxes, 2u)) runtime->tick_ok = false;
-    if (runtime->tick_ok) (void)break_combat_session_pump(runtime->session, 8u);
+    if (runtime->tick_ok && runtime->projectiles) {
+        Vec3 inherited = vec3(0, 0, 0);
+        if (runtime->has_previous_user_position) {
+            for (u32 axis = 0u; axis < 3u; ++axis) {
+                inherited.e[axis] = (current_user_position.e[axis] -
+                                     runtime->previous_user_position.e[axis]) /
+                                    CORE_APP_FIXED_DT;
+                if (!isfinite(inherited.e[axis])) runtime->tick_ok = false;
+            }
+        }
+        runtime->inherited_velocity = inherited;
+        runtime->previous_user_position = current_user_position;
+        runtime->has_previous_user_position = true;
+        if (runtime->tick_ok &&
+            break_combat_session_advance(runtime->session, CORE_APP_FIXED_DT,
+                                         tick, frame_start_ns) != BREAK_KERNEL_OK) {
+            runtime->tick_ok = false;
+        }
+    }
+    if (runtime->tick_ok) {
+        (void)break_combat_session_pump_at(runtime->session, 8u, tick, frame_start_ns);
+    }
     return runtime->tick_ok;
 }
 
@@ -626,5 +701,8 @@ void core_app_combat_unbind(CoreAppCombatRuntime *runtime, u64 level_generation)
     runtime->physics = NULL;
     runtime->user = ENTITY_NULL;
     runtime->chaser = ENTITY_NULL;
+    runtime->inherited_velocity = vec3(0, 0, 0);
+    runtime->previous_user_position = vec3(0, 0, 0);
+    runtime->has_previous_user_position = false;
 }
 #endif

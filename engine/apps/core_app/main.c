@@ -74,6 +74,7 @@ static void print_help(void) {
          "  --voice-relay\n"
          "  --aspect-replication\n"
          "  --combat (requires --network --aspect-replication)\n"
+         "  --combat-projectile (requires --combat; uniform point projectiles)\n"
          "  --world-replication\n"
          "  --world-reliable\n"
          "  --prediction\n"
@@ -633,6 +634,9 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
             config.combat = true;
             net_config.combat = true;
             net_option_seen = true;
+        } else if (strcmp(argv[i], "--combat-projectile") == 0) {
+            net_config.combat_projectile = true;
+            net_option_seen = true;
         } else if (strcmp(argv[i], "--world-replication") == 0) {
             net_config.world_replication = true;
             net_option_seen = true;
@@ -842,6 +846,8 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
             return cli_error("--connect conflicts with server-only options");
         }
     }
+    if (net_config.combat_projectile && !net_config.combat)
+        return cli_error("--combat-projectile requires --combat");
     if (net_config.combat && (!config.network || !net_config.aspect_replication))
         return cli_error("--combat requires --network --aspect-replication");
     if (net_option_seen && !config.network)

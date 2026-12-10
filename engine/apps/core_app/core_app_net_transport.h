@@ -56,6 +56,7 @@ typedef struct CoreAppNetTransportConfig {
     bool voice_relay;      /* forward accepted peer voice to every other peer */
     bool aspect_replication;
     bool combat;
+    bool combat_projectile;
     bool world_replication;
     /* World replication publishes through the Runtime adapter by default; true
      * restores the per-slot legacy publish for fallback diagnosis. */
