@@ -282,7 +282,7 @@ git commit -m "feat(network): add projectile receiver lifecycle"
 - Consumes: Task 1 的公共 API、真实 manager/store 和静态 BRPJ handler。
 - Produces: 规格 §6 的完整接收结果与统计，不改变公共签名。
 
-- [ ] **Step 1: 加入固定事件与真实 adapter-event 注入 helper**
+- [x] **Step 1: 加入固定事件与真实 adapter-event 注入 helper**
 
 使用 Vec3 的实际 `.e[]` 表示。固定 SPAWN 使用 owner=1、host=2、weapon=1、pos=(1,2,3)、dir=(0,0,2)、vel=(4,5,6)，参数分别指定 event/projectile/level：
 
@@ -338,7 +338,7 @@ static bool deliver_event(Fixture *fixture, BreakConnectionKey connection,
 }
 ```
 
-- [ ] **Step 2: 写合法出生/退役与失败原子性 RED**
+- [x] **Step 2: 写合法出生/退役与失败原子性 RED**
 
 新增 `canonical_spawn_and_retire_reach_owned_store`：capacity=2、level=7，认证打开 11；SPAWN event=41、projectile=2 经 transport sequence=1 后返回 true，last_result=OK、spawned=1、count=1，get 与固定事件逐字段/struct 一致。RETIRE event=42、projectile=2 经 sequence=2 后 retired=1、count=0；get 返回 STALE 且调用前输出不变。
 
@@ -353,7 +353,7 @@ cmake --build build-baseline --parallel 3 --target test_break_projectile_session
 
 Expected: Task 1 的 handler 兼容桩使合法 SPAWN/RETIRE 断言行为 RED；不能修改测试来接受空镜像。
 
-- [ ] **Step 3: 实现严格 decode/apply 和结果映射**
+- [x] **Step 3: 实现严格 decode/apply 和结果映射**
 
 把 handler 兼容桩替换为规格中的真实流程：open/key/message/id/envelope version 校验，真实 decoder，真实 store apply，last_result 始终记录本次接收结果。
 
@@ -369,7 +369,7 @@ cmake --build build-baseline --parallel 3 --target \
 
 Expected: 合法事件和错误连接测试 GREEN，既有生命周期测试不回归。
 
-- [ ] **Step 4: 写 replay、全截断、非 canonical 和 registry 分层测试**
+- [x] **Step 4: 写 replay、全截断、非 canonical 和 registry 分层测试**
 
 新增 `duplicate_and_stale_events_are_idempotent_without_new_state`：
 
@@ -385,7 +385,7 @@ Expected: 合法事件和错误连接测试 GREEN，既有生命周期测试不�
 
 Run 同一测试二进制。Expected: 当前真实实现已通过合法路径；若这些新测试因实现遗漏而 RED，先记录再修复，不能跳过全截断或内部版本断言。
 
-- [ ] **Step 5: 写容量释放和显式换代测试**
+- [x] **Step 5: 写容量释放和显式换代测试**
 
 新增 `overload_rebaseline_and_generation_replay_preserve_store`：
 
@@ -405,7 +405,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 直接全 GREEN，CTest 5/5 PASS。
 
-- [ ] **Step 6: 变异并提交真实接收**
+- [x] **Step 6: 变异并提交真实接收**
 
 分别临时：接受错误 connection；把 STALE 当成新 SPAWN 计数；满容量覆盖 slot 0；store rebaseline 清零 `last_event_id`；非 owner destroy 仍释放；在 RETIRE decode 后补填 owner。每项必须由本测试二进制实际 RED，精确恢复并重跑。store 临时变异只能用于验证后精确恢复，不纳入提交。
 
@@ -416,6 +416,8 @@ git add engine/src/network/break_projectile_session.c \
   engine/tests/test_break_projectile_session.c
 git commit -m "feat(network): apply projectile replica session events"
 ```
+
+执行记录：实现提交为 `636fad7125f59f0c0207d5a5241196f826bcfdfa`。合法 SPAWN/RETIRE 在 Task 1 拒绝桩上取得行为 RED；真实实现后，回放、错误分层、容量和换代均通过。六种生产/既有 store 变异均实际 RED，hash 确认精确恢复。主实现复验 receiver **10/10**、focused CTest **5/5**（0.02 秒）。独立任务评审规格与质量通过，无 Critical/Important/Minor。
 
 ---
 
