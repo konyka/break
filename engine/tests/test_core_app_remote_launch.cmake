@@ -6,6 +6,9 @@ endforeach()
 if(NOT DEFINED ENV{CORE_APP_TEST_PSK})
     message(FATAL_ERROR "CORE_APP_TEST_PSK is required")
 endif()
+if(NOT DEFINED EXPECTED_RC)
+    set(EXPECTED_RC 0)
+endif()
 
 set(deadline 300)
 while(NOT EXISTS "${PORT_FILE}" AND deadline GREATER 0)
@@ -24,7 +27,8 @@ execute_process(
         --trace "${TRACE_FILE}"
     RESULT_VARIABLE client_rc OUTPUT_VARIABLE client_out ERROR_VARIABLE client_err
     TIMEOUT 60)
-if(NOT client_rc EQUAL 0)
-    message(FATAL_ERROR "production remote core_app failed: ${client_rc}\n${client_out}\n${client_err}")
+if(NOT client_rc EQUAL EXPECTED_RC)
+    message(FATAL_ERROR
+        "production remote core_app: rc=${client_rc} expected=${EXPECTED_RC}\n${client_out}\n${client_err}")
 endif()
 message(STATUS "production core_app remote World run passed")

@@ -7,6 +7,7 @@
 #include <ecs/world_session.h>
 #include <network/break_net_adapter.h>
 #include <network/break_net_envelope.h>
+#include <network/break_projectile_replica.h>
 #include <network/break_replication_wire.h>
 #include <snow/acceptor.h>
 #include <snow/common.h>
@@ -315,6 +316,45 @@ done:
     return ok;
 }
 
+static bool peer_send_snapshot(RemoteTestPeer *peer, u64 level, u64 frame) {
+    CoreAppSnapshot snapshot;
+    u8 payload[CORE_APP_SNAPSHOT_HEADER_BYTES];
+    usize payload_size = 0u;
+    memset(&snapshot, 0, sizeof(snapshot));
+    snapshot.schema_hash = core_app_snapshot_schema_hash();
+    snapshot.level_generation = level;
+    snapshot.frame_id = frame;
+    return core_app_snapshot_encode(&snapshot, payload, sizeof(payload), &payload_size) ==
+               CORE_APP_SNAPSHOT_OK &&
+           peer_send(peer, CORE_APP_SNAPSHOT_MESSAGE_ID,
+                     CORE_APP_SNAPSHOT_PROTOCOL_VERSION, payload, payload_size);
+}
+
+static bool peer_send_projectile(RemoteTestPeer *peer, u8 kind, u64 event_id,
+                                 u64 projectile_id, u64 level) {
+    BreakProjectileReplicaEvent event;
+    u8 payload[BREAK_PROJECTILE_WIRE_BYTES];
+    memset(&event, 0, sizeof(event));
+    event.kind = kind;
+    event.event_id = event_id;
+    event.projectile_id = projectile_id;
+    event.level_generation = level;
+    if (kind == BREAK_PROJECTILE_REPLICA_SPAWN) {
+        event.owner_id = 1u;
+        event.weapon_id = 1u;
+        event.initial_position.e[0] = 1.0f;
+        event.initial_position.e[1] = 2.0f;
+        event.initial_position.e[2] = 3.0f;
+        event.initial_direction.e[0] = 1.0f;
+    } else {
+        event.retirement = BREAK_PROJECTILE_RETIRE_IMPACT;
+    }
+    return break_projectile_replica_encode(&event, payload, sizeof(payload)) ==
+               BREAK_PROJECTILE_WIRE_OK &&
+           peer_send(peer, BREAK_NET_MESSAGE_ID_PROJECTILE_REPLICA,
+                     BREAK_PROJECTILE_WIRE_VERSION, payload, sizeof(payload));
+}
+
 static bool peer_reset_after_ready(RemoteTestPeer *peer, const char *port_path) {
     usize path_size = strlen(port_path) + sizeof(".ready");
     char *path = (char *)malloc(path_size);
@@ -348,8 +388,11 @@ static int peer_run(const char *port_path, const char *cert_file,
     bool send_reset = strcmp(mode, "send_reset") == 0;
     bool poller_mod = strcmp(mode, "poller_mod") == 0;
     bool stats_failure = strcmp(mode, "stats_failure") == 0;
+    bool projectile = strcmp(mode, "projectile") == 0;
+    bool projectile_before_snapshot = strcmp(mode, "projectile_before_snapshot") == 0;
     if (!coalesce && !partial && !welcome_rejected && !welcome_invalid && !trace_failure &&
-        !send_reset && !poller_mod && !stats_failure) return 2;
+        !send_reset && !poller_mod && !stats_failure && !projectile &&
+        !projectile_before_snapshot) return 2;
     if (!peer_accept(&peer, port_path, cert_file, key_file)) {
         peer_free(&peer);
         return 1;
@@ -368,7 +411,44 @@ static int peer_run(const char *port_path, const char *cert_file,
         return 1;
     }
     bool ok = true;
-    if (coalesce) {
+    if (projectile_before_snapshot) {
+        ok = peer_send_projectile(&peer, BREAK_PROJECTILE_REPLICA_SPAWN, 1u, 1u, 1u);
+    } else if (projectile) {
+        ok = peer_send_snapshot(&peer, 1u, 1u) && peer_send_full(&peer);
+        BreakNetEnvelope ack;
+        if (ok) {
+            ok = peer_next(&peer, &ack) &&
+                 ack.message_id == BREAK_NET_MESSAGE_ID_WORLD_CONTROL;
+        }
+        ok = ok && peer_send_projectile(&peer, BREAK_PROJECTILE_REPLICA_SPAWN, 1u, 1u, 1u);
+        ok = ok && peer_send_projectile(&peer, BREAK_PROJECTILE_REPLICA_RETIRE, 2u, 1u, 1u);
+        ok = ok && peer_send_snapshot(&peer, 2u, 2u);
+        ok = ok && peer_send_projectile(&peer, BREAK_PROJECTILE_REPLICA_SPAWN, 3u, 1u, 2u);
+        ok = ok && peer_send_projectile(&peer, BREAK_PROJECTILE_REPLICA_RETIRE, 4u, 1u, 2u);
+        if (ok) {
+            CoreAppClockProbe request;
+            u8 payload[CORE_APP_CLOCK_PROBE_BYTES];
+            usize payload_size = 0u;
+            memset(&request, 0, sizeof(request));
+            request.kind = CORE_APP_CLOCK_PROBE_REQUEST;
+            request.t0 = SnowNowMonotonicUs();
+            ok = core_app_clock_probe_encode(&request, payload, sizeof(payload),
+                                             &payload_size) == CORE_APP_SNAPSHOT_OK &&
+                 peer_send(&peer, CORE_APP_CLOCK_PROBE_MESSAGE_ID, 1u,
+                           payload, payload_size);
+            if (ok) {
+                BreakNetEnvelope envelope;
+                CoreAppClockProbe reply;
+                ok = peer_next(&peer, &envelope) &&
+                     envelope.message_id == CORE_APP_CLOCK_PROBE_MESSAGE_ID &&
+                     envelope.protocol_version == 1u &&
+                     core_app_clock_probe_decode((const u8 *)envelope.payload,
+                                                 envelope.payload_size,
+                                                 &reply) == CORE_APP_SNAPSHOT_OK &&
+                     reply.kind == CORE_APP_CLOCK_PROBE_REPLY && reply.t0 == request.t0;
+            }
+        }
+    } else if (coalesce) {
         ok = peer.coalesced_flight;
     } else if (partial || trace_failure || send_reset || stats_failure) {
         CoreAppSnapshot snapshot;
@@ -423,7 +503,7 @@ int main(int argc, char **argv) {
         fprintf(stderr,
                 "usage: test_core_app_remote_peer PORT_FILE CERT KEY "
                 "coalesce|partial|welcome_rejected|welcome_invalid|trace_failure|send_reset|"
-                "poller_mod|stats_failure\n");
+                "poller_mod|stats_failure|projectile|projectile_before_snapshot\n");
         return 2;
     }
     return peer_run(argv[1], argv[2], argv[3], argv[4]);

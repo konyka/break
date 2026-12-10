@@ -1513,14 +1513,14 @@ jobs:
         if: steps.snow_access.outputs.available == 'true'
         run: |
           set -o pipefail
-          tests='^(test_break_replication_session|test_break_online_aspect_session|test_break_online_aspect_session_link|test_break_session|test_break_replication_wire|test_break_replication_fragment|test_public_api_cpp20|test_core_app_net_transport|test_core_app_network_remote_auth|test_core_app_network_remote_world|test_core_app_network_combat|test_core_app_network_combat_projectile|test_core_app_network_combat_projectile_drop|test_core_app_network_combat_projectile_lifecycle|test_core_app_network_prediction_context|test_core_app_network_character_prediction|test_core_app_network_aspect|test_world_session|test_world_session_loopback|test_world_session_recovery|test_runtime_world_session|test_core_app_network_world|test_break_identity_directory_wire|test_break_identity_directory_cache|test_break_identity_directory_client|test_core_app_identity_directory_store|test_core_app_identity_directory_store_process|test_core_app_identity_directory_server|test_core_app_identity_remote|test_break_net_registry|test_break_net_adapter|test_break_net_tls)$'
+          tests='^(test_break_replication_session|test_break_online_aspect_session|test_break_online_aspect_session_link|test_break_session|test_break_replication_wire|test_break_replication_fragment|test_public_api_cpp20|test_core_app_net_transport|test_core_app_network_remote_auth|test_core_app_network_remote_world|test_core_app_network_remote_projectile|test_core_app_network_combat|test_core_app_network_combat_projectile|test_core_app_network_combat_projectile_drop|test_core_app_network_combat_projectile_lifecycle|test_core_app_network_prediction_context|test_core_app_network_character_prediction|test_core_app_network_aspect|test_world_session|test_world_session_loopback|test_world_session_recovery|test_runtime_world_session|test_core_app_network_world|test_break_identity_directory_wire|test_break_identity_directory_cache|test_break_identity_directory_client|test_core_app_identity_directory_store|test_core_app_identity_directory_store_process|test_core_app_identity_directory_server|test_core_app_identity_remote|test_break_net_registry|test_break_net_adapter|test_break_net_tls)$'
           ctest --test-dir build-snowflake -N --no-tests=error -R "$tests" \
             | tee snowflake-replication-registration.log
-          grep -Fqx 'Total Tests: 32' snowflake-replication-registration.log
+          grep -Fqx 'Total Tests: 33' snowflake-replication-registration.log
           ctest --test-dir build-snowflake --output-on-failure --no-tests=error \
             -R "$tests" \
             | tee snowflake-replication.log
-          grep -Fqx '100% tests passed, 0 tests failed out of 32' snowflake-replication.log
+          grep -Fqx '100% tests passed, 0 tests failed out of 33' snowflake-replication.log
 
       - name: Test remote identity directory real processes
         if: steps.snow_access.outputs.available == 'true'

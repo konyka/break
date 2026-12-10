@@ -2062,7 +2062,7 @@ if(CORE_APP_ENABLE_NETWORK AND BREAK_ENABLE_SNOWFLAKE)
     target_include_directories(core_app_remote PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
     target_link_libraries(core_app_remote PUBLIC
-        break_net break_ecs_replication core_app_network engine)
+        break_net break_ecs_replication break_projectile_session core_app_network engine)
     target_link_libraries(core_app PRIVATE core_app_remote)
     target_compile_definitions(core_app PRIVATE CORE_APP_NET_TRANSPORT=1)
     target_compile_definitions(core_app_runtime PRIVATE CORE_APP_NET_TRANSPORT=1)
@@ -6560,7 +6560,7 @@ endif()
         target_include_directories(core_app_remote_test PUBLIC
             ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
         target_link_libraries(core_app_remote_test PUBLIC
-            break_net break_ecs_replication core_app_network engine)
+            break_net break_ecs_replication break_projectile_session core_app_network engine)
         target_compile_definitions(core_app_remote_test PUBLIC CORE_APP_REMOTE_TESTING=1)
         add_executable(test_core_app_remote_driver tests/test_core_app_remote_driver.c)
         set_property(TARGET test_core_app_remote_driver PROPERTY C_STANDARD 11)
@@ -6573,7 +6573,7 @@ endif()
             ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app ${CMAKE_CURRENT_SOURCE_DIR}/src)
         target_compile_definitions(test_core_app_remote_peer PRIVATE BREAK_NET_TESTING=1)
         target_link_libraries(test_core_app_remote_peer PRIVATE
-            break_net_test core_app_network break_ecs_replication m)
+            break_net_test core_app_network break_ecs_replication break_projectile_replica m)
         add_test(NAME test_core_app_network_remote_auth
             COMMAND ${CMAKE_COMMAND}
                 -DMODE=auth
@@ -6604,6 +6604,16 @@ endif()
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_remote.cmake)
         set_tests_properties(test_core_app_network_remote_world PROPERTIES
             LABELS "network;snowflake;core_app;world" TIMEOUT 180)
+        add_test(NAME test_core_app_network_remote_projectile
+            COMMAND ${CMAKE_COMMAND}
+                -DCORE_APP=$<TARGET_FILE:core_app>
+                -DREMOTE_PEER=$<TARGET_FILE:test_core_app_remote_peer>
+                -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/core_app_network_remote_projectile
+                -DTLS_CERT=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_cert.pem
+                -DTLS_KEY=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_key.pem
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_remote_projectile.cmake)
+        set_tests_properties(test_core_app_network_remote_projectile PROPERTIES
+            LABELS "network;snowflake;core_app;combat" TIMEOUT 180)
         foreach(_identity_directory_mode IN ITEMS remote recovery concurrent)
             add_test(NAME test_core_app_network_identity_directory_${_identity_directory_mode}
                 COMMAND "${Python3_EXECUTABLE}"

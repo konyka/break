@@ -38,6 +38,15 @@ typedef struct CoreAppRemoteStats {
     usize entity_count;
     usize tls_mirror_bytes;
     usize plaintext_bytes;
+    u64 projectile_spawned;
+    u64 projectile_retired;
+    u64 projectile_stale;
+    u64 projectile_rejected;
+    u64 projectile_overloaded;
+    u64 projectile_active;
+    u64 projectile_level;
+    u64 projectile_initializations;
+    u64 projectile_rebaselines;
 } CoreAppRemoteStats;
 
 bool core_app_remote_parse_endpoint(const char *text, char *host,

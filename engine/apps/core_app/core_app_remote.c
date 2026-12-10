@@ -8,6 +8,7 @@
 #include <ecs/world_session.h>
 #include <ecs/world_snapshot.h>
 #include <network/break_net_envelope.h>
+#include <network/break_projectile_session.h>
 #include <network/break_replication_wire.h>
 #include <snow/common.h>
 #include <snow/network_buffer.h>
@@ -31,6 +32,8 @@ struct CoreAppRemoteClient {
     BreakComponentSchemaRegistry *world_schemas;
     World *presentation_world;
     BreakWorldSession *world_session;
+    BreakSessionManager *projectile_manager;
+    BreakProjectileSession *projectile_receiver;
     u64 accepted_level;
     u64 pending_world_epoch;
     u64 pending_world_delta;
@@ -525,6 +528,128 @@ static BreakRuntimeError remote_answer_clock(CoreAppRemoteClient *client,
     }
 }
 
+static BreakRuntimeError remote_projectile_refresh(CoreAppRemoteClient *client) {
+    BreakProjectileSessionStats current;
+    u32 active = 0u;
+    if (!client->projectile_receiver) {
+        client->stats.projectile_spawned = 0u;
+        client->stats.projectile_retired = 0u;
+        client->stats.projectile_stale = 0u;
+        client->stats.projectile_rejected = 0u;
+        client->stats.projectile_overloaded = 0u;
+        client->stats.projectile_active = 0u;
+        return BREAK_RUNTIME_OK;
+    }
+    break_projectile_session_stats(client->projectile_receiver, &current);
+    if (break_projectile_replica_active_count(
+            break_projectile_session_store(client->projectile_receiver), &active) !=
+        BREAK_PROJECTILE_REPLICA_OK) {
+        return BREAK_RUNTIME_FAILED;
+    }
+    client->stats.projectile_spawned = current.spawned;
+    client->stats.projectile_retired = current.retired;
+    client->stats.projectile_stale = current.stale;
+    client->stats.projectile_rejected = current.rejected;
+    client->stats.projectile_overloaded = current.overloaded;
+    client->stats.projectile_active = (u64)active;
+    return BREAK_RUNTIME_OK;
+}
+
+static BreakRuntimeError remote_projectile_initialize(CoreAppRemoteClient *client) {
+    BreakProjectileSessionConfig receiver_config = {
+        BREAK_PROJECTILE_REPLICA_MAX_CAPACITY, client->accepted_level
+    };
+    BreakSessionConfig manager_config = {0};
+    BreakConnectionKey key;
+    bool ready;
+    BreakRuntimeError result;
+    if (client->projectile_manager || client->projectile_receiver ||
+        client->stats.session_id == 0u || client->accepted_level == 0u) {
+        return BREAK_RUNTIME_INVALID;
+    }
+    client->projectile_receiver = break_projectile_session_create(&receiver_config);
+    client->projectile_manager = break_session_manager_create(&manager_config);
+    key = client->stats.session_id;
+    ready = client->projectile_receiver && client->projectile_manager &&
+            break_projectile_session_attach(client->projectile_receiver,
+                                            client->projectile_manager) &&
+            break_session_manager_bind(client->projectile_manager, key) &&
+            break_session_manager_begin_auth(client->projectile_manager, key) &&
+            break_session_manager_auth_succeeded(client->projectile_manager, key) &&
+            break_projectile_session_open(client->projectile_receiver, key);
+    if (ready) {
+        client->stats.projectile_level = client->accepted_level;
+        client->stats.projectile_initializations++;
+        return BREAK_RUNTIME_OK;
+    }
+    result = !client->projectile_receiver || !client->projectile_manager
+                 ? BREAK_RUNTIME_OOM
+                 : BREAK_RUNTIME_FAILED;
+    break_session_manager_destroy(client->projectile_manager);
+    client->projectile_manager = NULL;
+    if (break_projectile_session_destroy(client->projectile_receiver) !=
+        BREAK_PROJECTILE_REPLICA_OK) {
+        client->failed = true;
+    }
+    client->projectile_receiver = NULL;
+    return result;
+}
+
+static BreakRuntimeError remote_projectile_envelope(CoreAppRemoteClient *client,
+                                                    const BreakNetEnvelope *envelope) {
+    BreakNetEvent inbound;
+    BreakProjectileReplicaResult replica_result;
+    BreakRuntimeError refresh_result;
+    bool applied;
+    if (client->accepted_level == 0u) {
+        client->stats.protocol_errors++;
+        refresh_result = remote_projectile_refresh(client);
+        return refresh_result == BREAK_RUNTIME_OK ? BREAK_RUNTIME_REJECTED : refresh_result;
+    }
+    if (!client->projectile_receiver) {
+        BreakRuntimeError result = remote_projectile_initialize(client);
+        if (result != BREAK_RUNTIME_OK) return result;
+    }
+    memset(&inbound, 0, sizeof(inbound));
+    inbound.type = BREAK_NET_EVENT_MESSAGE_RECEIVED;
+    inbound.connection_key = client->stats.session_id;
+    inbound.message.message_id = envelope->message_id;
+    inbound.message.protocol_version = envelope->protocol_version;
+    inbound.message.sequence = envelope->sequence;
+    inbound.message.data = (void *)envelope->payload;
+    inbound.message.size = envelope->payload_size;
+    applied = break_session_manager_apply_adapter_event(client->projectile_manager, &inbound);
+    replica_result = break_projectile_session_last_result(client->projectile_receiver);
+    refresh_result = remote_projectile_refresh(client);
+    if (refresh_result != BREAK_RUNTIME_OK) return refresh_result;
+    if (!applied || replica_result != BREAK_PROJECTILE_REPLICA_OK) {
+        client->stats.protocol_errors++;
+        return BREAK_RUNTIME_REJECTED;
+    }
+    {
+        BreakProjectileReplicaEvent event;
+        const char *kind;
+        if (break_projectile_replica_decode((const u8 *)envelope->payload,
+                                            envelope->payload_size,
+                                            &event) != BREAK_PROJECTILE_WIRE_OK) {
+            return BREAK_RUNTIME_INVALID;
+        }
+        kind = event.kind == BREAK_PROJECTILE_REPLICA_SPAWN ? "spawn" : "retire";
+        if (client->trace &&
+            break_trace_core_app_fprintf(
+                client->trace,
+                "COREAPPTRACE version=1 event=network_client_projectile kind=%s"
+                " event_id=%llu projectile=%llu level=%llu active=%llu\n",
+                kind, (unsigned long long)event.event_id,
+                (unsigned long long)event.projectile_id,
+                (unsigned long long)event.level_generation,
+                (unsigned long long)client->stats.projectile_active) < 0) {
+            return BREAK_RUNTIME_FAILED;
+        }
+    }
+    return BREAK_RUNTIME_OK;
+}
+
 static u64 remote_world_clock(void *user) {
     (void)user;
     return SnowNowMonotonicMs();
@@ -713,6 +838,27 @@ static BreakRuntimeError remote_core_snapshot(CoreAppRemoteClient *client,
                                             snapshot->level_generation)) {
             return BREAK_RUNTIME_FAILED;
         }
+        if (client->projectile_receiver) {
+            if (!break_projectile_session_rebaseline(
+                    client->projectile_receiver, snapshot->level_generation)) {
+                return BREAK_RUNTIME_FAILED;
+            }
+            client->stats.projectile_rebaselines++;
+            client->stats.projectile_level = snapshot->level_generation;
+            if (remote_projectile_refresh(client) != BREAK_RUNTIME_OK ||
+                client->stats.projectile_active != 0u) {
+                return BREAK_RUNTIME_FAILED;
+            }
+            if (client->trace &&
+                break_trace_core_app_fprintf(
+                    client->trace,
+                    "COREAPPTRACE version=1 event=network_client_projectile_rebaseline"
+                    " level=%llu active=%llu\n",
+                    (unsigned long long)snapshot->level_generation,
+                    (unsigned long long)client->stats.projectile_active) < 0) {
+                return BREAK_RUNTIME_FAILED;
+            }
+        }
         client->accepted_level = snapshot->level_generation;
         client->stats.level_rebaselines++;
         if (client->trace) {
@@ -869,6 +1015,9 @@ static BreakRuntimeError remote_dispatch(CoreAppRemoteClient *client,
         }
         return remote_core_snapshot(client, &snapshot);
     }
+    if (envelope->message_id == BREAK_NET_MESSAGE_ID_PROJECTILE_REPLICA) {
+        return remote_projectile_envelope(client, envelope);
+    }
     if (envelope->message_id == BREAK_NET_MESSAGE_ID_WORLD_DELTA) {
         return remote_world_envelope(client, envelope);
     }
@@ -994,6 +1143,10 @@ BreakRuntimeError core_app_remote_step(CoreAppRemoteClient *client) {
         return result;
     }
     result = remote_dispatch(client, &envelope);
+    {
+        BreakRuntimeError refresh_result = remote_projectile_refresh(client);
+        if (refresh_result != BREAK_RUNTIME_OK) result = refresh_result;
+    }
     if (result != BREAK_RUNTIME_OK) client->failed = true;
     return result;
 }
@@ -1016,12 +1169,22 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
         client->stats.applied_packets != 0u) {
         result = BREAK_RUNTIME_OK;
     }
+    {
+        BreakRuntimeError refresh_result = remote_projectile_refresh(client);
+        if (refresh_result != BREAK_RUNTIME_OK && result == BREAK_RUNTIME_OK) {
+            result = refresh_result;
+            client->failed = true;
+        }
+    }
     if (trace &&
         break_trace_core_app_fprintf(
             trace,
             "COREAPPTRACE version=1 event=network_client_stats session=%llu level=%llu"
             " snapshot=%llu tick=%llu applied=%llu rebased=%llu acks=%llu"
-            " need_full=%llu errors=%llu entities=%lu\n",
+            " need_full=%llu errors=%llu entities=%lu projectile_spawned=%llu"
+            " projectile_retired=%llu projectile_stale=%llu projectile_rejected=%llu"
+            " projectile_overloaded=%llu projectile_active=%llu projectile_level=%llu"
+            " projectile_initializations=%llu projectile_rebaselines=%llu\n",
             (unsigned long long)client->stats.session_id,
             (unsigned long long)client->stats.level_generation,
             (unsigned long long)client->stats.snapshot_id,
@@ -1031,7 +1194,17 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             (unsigned long long)client->stats.acks_sent,
             (unsigned long long)client->stats.need_full_sent,
             (unsigned long long)client->stats.protocol_errors,
-            (unsigned long)client->stats.entity_count) < 0 && result == BREAK_RUNTIME_OK) {
+            (unsigned long)client->stats.entity_count,
+            (unsigned long long)client->stats.projectile_spawned,
+            (unsigned long long)client->stats.projectile_retired,
+            (unsigned long long)client->stats.projectile_stale,
+            (unsigned long long)client->stats.projectile_rejected,
+            (unsigned long long)client->stats.projectile_overloaded,
+            (unsigned long long)client->stats.projectile_active,
+            (unsigned long long)client->stats.projectile_level,
+            (unsigned long long)client->stats.projectile_initializations,
+            (unsigned long long)client->stats.projectile_rebaselines) < 0 &&
+        result == BREAK_RUNTIME_OK) {
         result = BREAK_RUNTIME_FAILED;
         client->failed = true;
     }
@@ -1058,6 +1231,13 @@ void core_app_remote_stats(const CoreAppRemoteClient *client, CoreAppRemoteStats
 
 void core_app_remote_destroy(CoreAppRemoteClient *client) {
     if (!client) return;
+    break_session_manager_destroy(client->projectile_manager);
+    client->projectile_manager = NULL;
+    if (break_projectile_session_destroy(client->projectile_receiver) !=
+        BREAK_PROJECTILE_REPLICA_OK) {
+        client->failed = true;
+    }
+    client->projectile_receiver = NULL;
     break_world_session_destroy(client->world_session);
     world_destroy(client->presentation_world);
     break_schema_registry_destroy(client->world_schemas);
