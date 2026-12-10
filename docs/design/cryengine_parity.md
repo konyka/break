@@ -16,8 +16,9 @@
 | `CRY-ANIM-JOINT-MASK-001` | `SkeletonAnim.cpp:203-223`、`CommandBuffer_Create.cpp:671-673` | 每关节/层默认启用，显式 0 禁用；Break 新 API 覆盖 0–127，并与旧 64 位掩码兼容组合 | `source-derived` + `unit`：`test_animation` 45/45，相关 CTest 8/8；参考引擎动态差分、完整 virtual layers 与真实 GPU NOT RUN |
 | `CRY-ACTION-UNIFORM-PROJECTILE-001` | `Single.cpp:1491-1512`、`Projectile.cpp:557-579,625-653`、`EntitySystem.cpp:730-732,1206-1242`、`Bullet.cpp:43-68,147-176` | 匀速点弹丸按方向/弹速/继承速度出生，后续整段扫掠，Actor 命中进入权威伤害/死亡，普通遮挡或帧开始到期退出 | `source-derived` + `unit` + `physics` + `loopback`：domain 18/18、scene 18/18、Session 24/24、真实生产服务端/独立客户端通过；完整 projectile 类型、动态参考差分、实体平台、跨机与真实 GPU NOT RUN |
 | `CRY-ACTION-PROJECTILE-DAMAGE-DROP-001` | `Single.cpp:1499-1503`、`Projectile.cpp:405-488,582-590,625-653`、`Projectile.h:31`、`Bullet.cpp:35-81`、`Cry_Math.h:370-375,399-403,425,462,477` | 可信武器配置每米衰减和最小距离；严格越过平方阈值后，以原始未归一化方向平移衰减原点，`floorf` 后把有效伤害钳到至少 5，并让 shot、权威事务和 Session 通知使用同一值 | `source-derived` + `unit` + `physics` + `loopback`：domain **33/33**、Session **25/25**、真实 capsule core_app combat **20/20**、net transport **167/167**；采用可移植 `sqrtf` 分支。正式 CLI 已接入；`test_core_app_network_combat_projectile_drop` 实测 accepted=21、DAMAGE=20、DEATH=1、health=0、delayed_hits=20、quiet_frames=1、protocol_errors=0。MSVC fast-sqrt、动态参考差分、实体硬件、跨机与完整 CryENGINE parity **NOT RUN / 未交付** |
-| `CRY-NETWORK-PROJECTILE-SPAWN-001` | `Projectile.cpp:1286-1289,1292-1335,242-245`、`WeaponSystem.cpp:346-405` | BRPJ/v1 保存远端弹丸出生的 owner/host、武器配置 id、初始位置、原始方向和继承速度，并以严格事件/弹丸高水位管理只读退役与换代 | `source-derived` + `unit` + `fuzz`：固定 88 字节 canonical codec、固定 64 上限、单 owner store；直接测试与独立参考模型。Session/生产 core_app/完整客户端未接入；无 loopback、动态参考、跨机或实体平台证据 |
-| `CRY-NETWORK-PROJECTILE-SESSION-001` | `Projectile.cpp:625-653,1286-1289,1292-1335`、`WeaponSystem.cpp:346-405` | 可选 Session 回调在权威弹丸接受后生成 BRPJ SPAWN、在正常完成后生成 canonical RETIRE；BRPJ/BRCE 共用事件高水位，显式 publisher 经既有 Snowflake reactor 单播/广播 88 字节 BRPJ/v1 | `source-derived` + `unit` + `Snowflake outbound queue`：Session **35/35**、focused CTest **4/4**；真实 reactor 观察接收者、消息/版本、canonical 字节、广播顺序与背压。queue 接受不等于对端应用；core_app 回调配置、接收 handler、远端实体/Launch、BRPJ socket loopback、动态参考、跨机与 native/CI 均未交付或 NOT RUN；本地完整回归已实测；首轮验证提交 `1d2bb0b9` 的三项最终 HEAD 合同通过并已 fast-forward 推送，最终状态提交不预写自身 SHA |
+| `CRY-NETWORK-PROJECTILE-SPAWN-001` | `Projectile.cpp:1286-1289,1292-1335,242-245`、`WeaponSystem.cpp:346-405` | BRPJ/v1 保存远端弹丸出生的 owner/host、武器配置 id、初始位置、原始方向和继承速度，并以严格事件/弹丸高水位管理只读退役与换代 | `source-derived` + `unit` + `fuzz`：固定 88 字节 canonical codec、固定 64 上限、单 owner store；直接测试与独立参考模型。该 focused-library 条目证据时点不含 Session，后续独立接收见 `CRY-NETWORK-PROJECTILE-RECEIVE-001`；生产 core_app/完整客户端仍未接入，无 loopback、动态参考、跨机或实体平台证据 |
+| `CRY-NETWORK-PROJECTILE-SESSION-001` | `Projectile.cpp:625-653,1286-1289,1292-1335`、`WeaponSystem.cpp:346-405` | 可选 Session 回调在权威弹丸接受后生成 BRPJ SPAWN、在正常完成后生成 canonical RETIRE；BRPJ/BRCE 共用事件高水位，显式 publisher 经既有 Snowflake reactor 单播/广播 88 字节 BRPJ/v1 | `source-derived` + `unit` + `Snowflake outbound queue`：Session **35/35**、focused CTest **4/4**；真实 reactor 观察接收者、消息/版本、canonical 字节、广播顺序与背压。queue 接受不等于对端应用；该条目证据时点不含接收 handler，后续独立库见 `CRY-NETWORK-PROJECTILE-RECEIVE-001`。core_app 回调配置/接收接线、远端实体/Launch、BRPJ socket loopback、动态参考、跨机与 native/CI 均未交付或 NOT RUN；本地完整回归已实测；首轮验证提交 `1d2bb0b9` 的三项最终 HEAD 合同通过并已 fast-forward 推送，最终状态提交不预写自身 SHA |
+| `CRY-NETWORK-PROJECTILE-RECEIVE-001` | `Projectile.cpp:242-245,1286-1289,1292-1335`、`WeaponSystem.cpp:346-405` | 独立 `BreakProjectileSession` 只绑定一个已认证上游，把 canonical BRPJ SPAWN/RETIRE 同步 decode/apply 到自己拥有的真实 store；以一次性 open、close 不重置且不可重开、显式换代和事件高水位保护只读镜像 | `source-derived` + `unit` + `real Session/store handler`：receiver **10/10**、focused CTest **5/5**；真实 manager/codec/store 覆盖 OK、STALE、OVERLOAD、decode/registry/phase 分层、失败原子性、容量释放和换代。仅 adapter-event 直接注入，不是 socket loopback；core_app、远端实体/表现、位置/物理复制、预测、远端 Launch、动态参考、跨机与 native/CI 未交付或 NOT RUN；最终评审/完整门禁/远端交付待完成 |
 
 ## 参考安全发现
 
@@ -27,6 +28,7 @@
 
 - `source-derived`：参考源码中的可读行为。
 - `unit`：直接调用真实 Break 生产实现。
+- `real Session/store handler`：经真实 `BreakSessionManager` adapter-event 分派、认证/registry/phase、BRPJ decoder 和真实 store 验证接收语义；不经过 socket，不创建远端实体或表现。
 - `loopback`：真实 Snowflake socket、认证 Session 和独立对端。
 - `native/CI/hardware`：对应环境实际执行的结果。
 - `NOT RUN`：没有执行证据，不推断通过。
@@ -88,8 +90,23 @@ macOS Snowflake CI 的既有选择式已加入 `test_core_app_network_combat`，
 
 `CRY-NETWORK-PROJECTILE-SESSION-001` 是新增条目，不改写或关闭 `CRY-NETWORK-PROJECTILE-SPAWN-001` 的 focused-library 记录。实现提交 `584c0b22`、`4eed466b`、`46928436` 分别提供 registry、Session producer 和显式 publisher。可选回调与 BRCE 共用 event 高水位；SPAWN 先于 SHOT，有效 IMPACT 的 DAMAGE（以及致死时的 DEATH）先于 RETIRE，BLOCKED/EXPIRED 也产生各自的 canonical RETIRE。close 不改写原 owner/source，rebaseline 保留事件高水位；同 kernel projectile id 继续递增，新 kernel/system 才可重启。
 
-默认 registry 的 0x4023/v1 已注册为 AUTHENTICATED、IDEMPOTENT、88 字节上限，但没有内置接收 handler。单播/广播经真实 `BreakNetReactor` 和既有 Snowflake 路径提交 canonical 88 字节；直接 queue 观察覆盖 recipient、顺序、消息/版本、解码字段、CLOSED/OVERLOAD 与独立 BRPJ 统计。已有最终任务结果为 Session **35/35**、focused CTest **4/4（0.02 秒）**；此前 Task 1/2 focused 分别为 **5/5（7.11 秒）**、**3/3（0.02 秒）**。
+默认 registry 的 0x4023/v1 已注册为 AUTHENTICATED、IDEMPOTENT、88 字节上限，但该 producer 切片当时没有内置接收 handler；后续独立接收库见下节。单播/广播经真实 `BreakNetReactor` 和既有 Snowflake 路径提交 canonical 88 字节；直接 queue 观察覆盖 recipient、顺序、消息/版本、解码字段、CLOSED/OVERLOAD 与独立 BRPJ 统计。已有最终任务结果为 Session **35/35**、focused CTest **4/4（0.02 秒）**；此前 Task 1/2 focused 分别为 **5/5（7.11 秒）**、**3/3（0.02 秒）**。
 
-这些证据只支持 **source-derived + unit + Snowflake outbound queue**。core_app 未配置 `emit_projectile`；`break_combat` 对 replica 库的生产链接不表示 core_app 自动接线。没有 peer application、客户端 store 生命周期、远端实体/表现、位置/物理复制、预测、远端 Launch 或 BRPJ socket loopback 证据。库级 sanitizer 和 **652 项 = 648 PASS + 4 SKIP + 0 FAIL** 的完整本地回归已实测；native/CI、跨机和实体平台仍 NOT RUN。首轮验证提交 `1d2bb0b9` 的三项最终 HEAD 合同已通过并 fast-forward 推送；最终状态提交不预写自身 SHA，最终 SHA 由 `ls-remote` 和交付回复记录。
+这些证据只支持 **source-derived + unit + Snowflake outbound queue**。core_app 未配置 `emit_projectile`；`break_combat` 对 replica 库的生产链接不表示 core_app 自动接线。该 producer 切片没有 socket peer application 或 core_app 客户端 store 生命周期；当前独立 receiver 的真实 handler/store application 不等于远端表现。远端实体/表现、位置/物理复制、预测、远端 Launch 和 BRPJ socket loopback 证据仍未取得。该切片库级 sanitizer 和 **652 项 = 648 PASS + 4 SKIP + 0 FAIL** 的完整本地回归已实测；native/CI、跨机和实体平台仍 NOT RUN。首轮验证提交 `1d2bb0b9` 的三项最终 HEAD 合同已通过并 fast-forward 推送；最终状态提交不预写自身 SHA，最终 SHA 由 `ls-remote` 和交付回复记录。
 
 参考 `Projectile.cpp:1286-1289` 的 `PostRemoteSpawn()` 实际文本是 `Launch(m_initial_pos, m_initial_vel, m_initial_dir)`。第二、第三实参的顺序不得在后续实现中按字段名自行“修正”；本切片只复制 spawn 字段并记录该约束，没有执行参考引擎或 Break 的远端 Launch。
+
+
+## 2026-12-10 实测：Projectile 单上游接收与真实 store 应用
+
+`CRY-NETWORK-PROJECTILE-RECEIVE-001` 是追加条目，保留而不是替换 `CRY-NETWORK-PROJECTILE-SPAWN-001` 的 codec/store 证据和 `CRY-NETWORK-PROJECTILE-SESSION-001` 的 producer/outbound queue 证据。实现提交 `67b2586b90d438d757f8967466671f73052062b2` 交付生命周期，`636fad7125f59f0c0207d5a5241196f826bcfdfa` 交付真实 receive/apply。参考源码只支持弹丸绑定网络、出生字段与远端职责划分；单上游一次性 open、STALE 幂等、统计和换代规则是 Break 设计，不冒充 Cry 原始协议或动态 parity。
+
+独立 `BreakProjectileSession` 拥有真实 store，只接受一个 AUTHENTICATED 非零 connection 的一次成功 open。close 只关闭接收，不清镜像、统计或高水位，之后同/异 key 均不可 reopen。manager/handler 为 borrowed，manager 必须先销毁或永久停止 dispatch，再由原 owner destroy receiver；非 owner destroy 不释放。调用方通过 const borrowed store 做 `get`/`active_count`，通过 last_result 和 spawned/retired/stale/rejected/overloaded 统计观察结果。
+
+真实 handler 同步调用既有 BRPJ decoder 和 store apply。OK SPAWN/RETIRE 才增加 spawned/retired；STALE 返回 true 但只增加 stale，不伪造新效果；OVERLOAD 返回 false、只增加 overloaded 且不覆盖旧槽；其它失败为 rejected。decode、store 和 rebaseline 失败均保持镜像原子性，RETIRE 释放容量，显式换代清活跃槽/代内 projectile 高水位而保留 event 高水位。
+
+证据分层为：相同 transport sequence 由 manager 在 handler 前吞掉；新 sequence 的重复/旧 event 才由 store 判 STALE；通过 registry/phase 的畸形 payload 由 handler decoder 判 INVALID/rejected；over-limit、错误 envelope version 和未认证 phase 在 handler 前拒绝，不改变 receiver 统计。outbound queue 接受、handler OK/STALE 接受和远端表现提交是不同概念，本项没有最后一层。
+
+任务最终报告记录 receiver **10/10**、既有 replica **10/10**、focused CTest **5/5（0.02 秒）**。错误连接接受、STALE 错计 SPAWN、满容量覆盖、换代清 event 高水位、非 owner 释放、RETIRE 补 owner 六项实际行为变异均 RED，精确恢复后回到 10/10。该条目只允许 **source-derived + unit + real Session/store handler**；没有 BRPJ socket loopback、core_app、远端实体/表现、位置/物理复制、预测、远端 Launch、动态 Cry、跨机或 native/CI 证据。
+
+Task 3 文档同步没有运行 sanitizer、全部 fuzz、完整 CTest、最终 HEAD 合同或远端命令；whole-branch 独立终审、这些门禁和远端交付仍待 controller。上述数字不是完整 CryENGINE parity 或全仓库通过声明。

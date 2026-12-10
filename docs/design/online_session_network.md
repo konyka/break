@@ -362,7 +362,7 @@ macOS Snowflake 选择式本地注册由 30 增至 **31**；这只是配置/合�
 
 ## 补充（2026-12-10）：BRPJ 弹丸复制基础的未接入边界
 
-新增 `BREAK_NET_MESSAGE_ID_PROJECTILE_REPLICA=0x4023` 只作唯一 id 保留，**没有生产 handler、Session 注册或 core_app 调用**。BRPJ/v1 固定 88 字节，严格表达远端弹丸 SPAWN/RETIRE 的参考出生字段和退役原因；既有 BRCF/BRCE、AUTH phase、registry 已有条目和 Snowflake pin 未修改。
+新增 `BREAK_NET_MESSAGE_ID_PROJECTILE_REPLICA=0x4023` 在该基础库切片时点只作唯一 id 保留，**当时没有生产 handler、Session 注册或 core_app 调用**。BRPJ/v1 固定 88 字节，严格表达远端弹丸 SPAWN/RETIRE 的参考出生字段和退役原因；既有 BRCF/BRCE、AUTH phase、registry 已有条目和 Snowflake pin 未修改。后续 producer 与独立 receiver 分别见以下各节。
 
 独立 `break_projectile_replica` 库提供严格 codec 与固定容量单 owner 只读存储，直接测试 **10/10**、全部 fuzz **36/36**。这只是 source-derived + unit/fuzz 证据，不是真实 Session/网络 loopback 证据。可靠 spawn/BRCE 排序、背压、连接关闭/换代清理、生产 World/表现映射和客户端预测均需后续独立交付。
 
@@ -371,7 +371,7 @@ macOS Snowflake 选择式本地注册由 30 增至 **31**；这只是配置/合�
 
 ## 补充（2026-12-10）：BRPJ Session producer 与显式 outbound publisher
 
-上节“没有 Session 注册”是 focused 基础库的历史边界。当前默认 registry 已定义 `BREAK_NET_MESSAGE_ID_PROJECTILE_REPLICA=0x4023`：BRPJ/v1 的 minimum/maximum 均为 1，`payload_limit=BREAK_PROJECTILE_WIRE_BYTES=88`，phase 为 `AUTHENTICATED`，duplicate policy 为 `IDEMPOTENT`；crypto 开/关的默认定义数为 **40/37**。`payload_limit` 只是 envelope 上限：87 字节 envelope 可接受，89 字节或错误版本拒绝；精确 88 字节和 canonical 语义仍由既有 BRPJ decoder 负责，没有对全局 envelope 加特例。registry 定义不等于存在接收 handler，本切片仍没有内置 BRPJ receive handler。
+上节“没有 Session 注册”是 focused 基础库的历史边界。当前默认 registry 已定义 `BREAK_NET_MESSAGE_ID_PROJECTILE_REPLICA=0x4023`：BRPJ/v1 的 minimum/maximum 均为 1，`payload_limit=BREAK_PROJECTILE_WIRE_BYTES=88`，phase 为 `AUTHENTICATED`，duplicate policy 为 `IDEMPOTENT`；crypto 开/关的默认定义数为 **40/37**。`payload_limit` 只是 envelope 上限：87 字节 envelope 可接受，89 字节或错误版本拒绝；精确 88 字节和 canonical 语义仍由既有 BRPJ decoder 负责，没有对全局 envelope 加特例。registry 定义本身不等于存在接收 handler；该 producer 切片当时没有内置 BRPJ receive handler，后续独立 `break_projectile_session` 已提供真实接收 handler，见下节。
 
 `BreakCombatSession` 现在提供显式 `break_combat_session_publish_projectile` 与 `break_combat_session_publish_projectile_all`。单播先校验 Session/reactor/event、已打开 recipient 和 level，再用真实 canonical encoder 生成局部 88 字节缓冲，经既有 `break_net_reactor_send` 以 0x4023/v1 发送。广播按 slot 顺序遍历调用时仍打开的接收者，返回 `BREAK_NET_SEND_OK` 的数量；单连接 CLOSED/OVERLOAD 不阻止后续接收者。参数、代、接收者或 canonical 校验失败返回 INVALID，不进入发送统计。
 
@@ -379,4 +379,28 @@ macOS Snowflake 选择式本地注册由 30 增至 **31**；这只是配置/合�
 
 真实 `BreakNetReactor` 测试直接轮询 outbound queue，覆盖单播/广播 recipient、slot 顺序、message id、v1、88 字节 canonical payload、解码字段、关闭接收者、256 项队列 OVERLOAD 和失败隔离。Task 1 最终 focused CTest **5/5（7.11 秒）**；Task 2 Session **33/33**、focused **3/3（0.02 秒）**；Task 3 Session **35/35**、focused **4/4（0.02 秒）**。这些是实现报告的既有 focused 结果，不是本切片的全量或 sanitizer 结果。
 
-core_app 尚未配置 `emit_projectile`，不会自动产生或广播新 BRPJ 流量；`break_combat` 在 Snowflake 构建中对 `break_projectile_replica` 的生产链接也不等于 core_app 接线。BRPJ 接收、客户端 store 生命周期、远端实体/表现、位置/物理状态复制、预测与远端 Launch 均未交付。本切片没有 BRPJ socket loopback、动态 Cry、跨机、实体平台、native/CI 通过证据；Task 4 完整本地门禁已实测 **652 项 = 648 PASS + 4 SKIP + 0 FAIL**。首轮验证提交 `1d2bb0b9b518ca434eb3315d160ab09500f050eb` 的三项最终 HEAD 合同通过并已 fast-forward 推送；首轮 CI 为 NOT RUN、PR 为无，最终完整 SHA 由最终远端核对记录。
+core_app 尚未配置 `emit_projectile`，不会自动产生或广播新 BRPJ 流量；`break_combat` 在 Snowflake 构建中对 `break_projectile_replica` 的生产链接也不等于 core_app 接线。该 producer 切片未交付 BRPJ 接收或客户端 store 生命周期；后续独立 receiver 已交付这两项库级能力，见下节。远端实体/表现、位置/物理状态复制、预测与远端 Launch 仍未交付。本切片没有 BRPJ socket loopback、动态 Cry、跨机、实体平台、native/CI 通过证据；Task 4 完整本地门禁已实测 **652 项 = 648 PASS + 4 SKIP + 0 FAIL**。首轮验证提交 `1d2bb0b9b518ca434eb3315d160ab09500f050eb` 的三项最终 HEAD 合同通过并已 fast-forward 推送；首轮 CI 为 NOT RUN、PR 为无，最终完整 SHA 由最终远端核对记录。
+
+
+## 补充（2026-12-10）：BRPJ 单上游 Session receiver 的真实接收语义
+
+`break_projectile_session` 现为独立的 Snowflake-gated 生产源码库，公共 API 位于 `network/break_projectile_session.h`。每个 `BreakProjectileSession` 拥有一个真实 `BreakProjectileReplicaStore`，通过 `attach` 在 borrowed `BreakSessionManager` 上注册 0x4023 handler；一个 receiver 只服务一个认证上游，不引入多连接共享 store 或额外 inbound 队列。该库存在不代表 core_app 已集成。
+
+`open` 只在已 attach、connection 非零且 manager 状态为 AUTHENTICATED 时成功，并且对象终身只能成功一次。close 要求当前匹配 key，成功后仅停止接收：store、绑定 key、事件/projectile 高水位和统计均保留，同 key 或不同 key 都不能 reopen。错误 key、未 open 和 close 后的消息由 receiver 记 REJECTED/rejected 并返回 false，不能修改镜像。manager 必须先于 receiver 销毁，或调用方必须保证永不再次 dispatch；随后由原 owner destroy receiver。非 owner destroy 为 REJECTED，不释放对象或 store。
+
+真实 handler 在 Session logic/owner 路径同步执行 canonical decode 和 store apply。结果映射为：OK SPAWN/RETIRE 分别 spawned++/retired++ 并返回 true；STALE 仅 stale++ 并返回 true，表示无新效果的幂等处理；OVERLOAD 仅 overloaded++ 并返回 false，不覆盖旧槽；其它错误 rejected++ 并返回 false。`last_result` 记录 handler/rebaseline 结果，stats 提供五项 `u64` 计数。`break_projectile_session_store` 只返回 const borrowed store，调用方以既有 `get`/`active_count` 只读查询。
+
+接收与拒绝必须按层解释：
+
+- **transport replay**：相同 adapter/transport sequence 的重发由真实 manager 的 IDEMPOTENT 路径吞掉，receiver handler 不运行，stale 不增加。
+- **event STALE**：同一事件改用新 sequence 后会到达 handler/store；重复或较低 event、旧/错误 level、未知或重复 RETIRE、退役后同 id SPAWN 均为 STALE，不推进镜像或 spawned/retired。
+- **handler decode rejection**：通过 registry/phase 的截断和非 canonical 内容由真实 decoder 拒绝，记 INVALID/rejected、handler false、manager HANDLER_FAILED；已认证连接保持 AUTHENTICATED。测试覆盖全部 0..87 字节截断和七种字段变异，共 95 次，store 始终不变。
+- **registry/phase rejection**：89 字节 over-limit 和 envelope version 2 在 handler 前使 manager INVALID/CLOSING；NEW phase 输入为 PHASE_REJECTED。它们不改变 receiver last_result/stats，fresh fixture 的 last_result 因而仍为初始 OK，不能计成 handler decode rejection。
+
+容量与换代沿用真实 store：满容量 OVERLOAD 不覆盖旧记录，RETIRE 释放槽后允许新 projectile id。显式 rebaseline 只接受非零且不同的新 level，清活跃槽并重置代内 projectile 高水位，保留 event 高水位；新代仍须使用递增 event，旧代更高 event 也无效。同代/零代 rebaseline 分别 REJECTED/INVALID 且原子失败；成功不改变上游绑定或统计。
+
+本项也收紧证据措辞：publisher 的 `BREAK_NET_SEND_OK` 只表示 outbound queue 接受并拥有消息副本；receiver handler true 只表示 OK 新效果或 STALE 幂等处理；remote presentation 需要另外的 World/实体/表现提交，当前完全没有实现。三者不能互相替代，handler adapter-event 注入尤其不是 BRPJ socket loopback。
+
+实现提交为 `67b2586b90d438d757f8967466671f73052062b2` 和 `636fad7125f59f0c0207d5a5241196f826bcfdfa`。最终任务报告记录 receiver **10/10**、既有 replica **10/10**、focused CTest **5/5（0.02 秒）**；接受错误连接、STALE 错计 SPAWN、满容量覆盖、换代清 event 高水位、非 owner 释放和 RETIRE 补 owner 六项变异均实际 RED，并在精确恢复后 GREEN。新契约为 `CRY-NETWORK-PROJECTILE-RECEIVE-001`，证据只含 **source-derived + unit + real Session/store handler**。
+
+core_app/core_app_remote 仍未创建或管理 receiver，也没有设置 `emit_projectile`；没有新增 BRPJ socket loopback、远端实体/表现、位置/物理状态复制、预测或远端 Launch。本文档同步未运行 sanitizer、全部 fuzz、完整 CTest 或最终 HEAD 合同，whole-branch 最终评审与远端交付仍待 controller；既有其它切片的 652 项结果不是本 receiver 的完整门禁收据。

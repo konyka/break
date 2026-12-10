@@ -143,11 +143,11 @@ ctest --test-dir build-application-tsan \
 
 新增 `break_projectile_replica` 静态库和公共 `break_projectile_replica.h`。BRPJ/v1 是固定 **88 字节**的小端 canonical 格式，保留参考 spawn info 的 owner、host、武器配置 id、初始位置、原始方向和继承速度；weapon id 不冒充 Cry 的武器实体 id，缺失 host 不伪造身份。
 
-`break_projectile_wire.c` 只负责严格编解码；`break_projectile_replica.c` 只拥有固定槽（1..64）、owner、事件/id 高水位、退役和显式换代。应用事件不调用武器、伤害、World、物理或 Snowflake，非 owner destroy 不释放。store 当前没有生产链接方，是 focused/test-only，不是远端 Launch 或完整弹丸复制。
+`break_projectile_wire.c` 只负责严格编解码；`break_projectile_replica.c` 只拥有固定槽（1..64）、owner、事件/id 高水位、退役和显式换代。应用事件不调用武器、伤害、World、物理或 Snowflake，非 owner destroy 不释放。该基础库切片当时没有生产链接方，是 focused/test-only；后续 Session producer/publisher 和独立 receiver 已复用此库，但都不等于远端 Launch 或完整弹丸复制。
 
-直接 `test_break_projectile_replica` 当前为 **10/10**，包含固定 golden、全截断/尾随、非有限值、非 canonical retire、容量原子性、回放、换代、直接 API 非法输入和真实非 owner 线程。`fuzz_projectile_replica_smoke` 使用独立参考模型，实际 seed=97/2000 轮接受 spawn=249、retire=15、成功应用=44；全部 fuzz **36/36**。容量变异最初在随机序列中存活，加入确定性满槽探针后按预期 RED；恢复后通过。
+该基础库切片的直接 `test_break_projectile_replica` 为 **10/10**，包含固定 golden、全截断/尾随、非有限值、非 canonical retire、容量原子性、回放、换代、直接 API 非法输入和真实非 owner 线程。`fuzz_projectile_replica_smoke` 使用独立参考模型，实际 seed=97/2000 轮接受 spawn=249、retire=15、成功应用=44；全部 fuzz **36/36**。容量变异最初在随机序列中存活，加入确定性满槽探针后按预期 RED；恢复后通过。
 
-Session 可靠投递、core_app/生产客户端、位置/物理状态复制和客户端预测仍未接入，完整 CryENGINE parity 不因此关闭。
+该基础库切片时点的 Session 可靠投递、core_app/生产客户端、位置/物理状态复制和客户端预测仍未接入；当前独立 Session receiver 只补齐库级接收与镜像应用，不关闭其余缺口，完整 CryENGINE parity 不因此关闭。
 
 
 ## 补充（2026-12-10）：Session 的可选 BRPJ 生产事件
@@ -158,4 +158,21 @@ Session 可靠投递、core_app/生产客户端、位置/物理状态复制和�
 
 close/key reuse 不取消权威弹丸，也不改写 SPAWN 的原 owner 或延迟 BRCE DAMAGE 的原 source；close 本身不产生 RETIRE。rebaseline 清旧代 pending/domain 而不补发旧代 RETIRE，并保留共享 event 高水位。同一 kernel 的 projectile id 在换代后继续递增（直接轨迹为 1→2）；实际替换新 kernel/system 时可以从 1 重启，两种场景的 Session event id 都继续为 3/4，没有新增 `fire_sequence` 重置接口。
 
-实现任务已有记录为 Task 2 Session **33/33**、focused CTest **3/3（0.02 秒）**，加入 publisher 后 Task 3 Session **35/35**、focused CTest **4/4（0.02 秒）**。稳定契约为 `CRY-NETWORK-PROJECTILE-SESSION-001`，证据仅限 **source-derived + unit + Snowflake outbound queue**。core_app 没有设置 `emit_projectile`；没有内置 BRPJ 接收 handler、客户端 store 生命周期、远端实体/表现、位置/物理复制、预测或远端 Launch。Cry `PostRemoteSpawn()` 源码仍以 `Launch(m_initial_pos, m_initial_vel, m_initial_dir)` 的实际顺序调用，这一观察仅是后续 Launch 约束，不是本切片已执行远端 Launch。动态 Cry、BRPJ socket loopback、跨机和实体平台仍未取得；Task 4 完整本地门禁已实测 **652 项、0 FAIL**；首轮验证提交 `1d2bb0b9` 的三项最终 HEAD 合同通过并已 fast-forward 推送，CI/PR 和最终 SHA 以实际远端收据为准。
+实现任务已有记录为 Task 2 Session **33/33**、focused CTest **3/3（0.02 秒）**，加入 publisher 后 Task 3 Session **35/35**、focused CTest **4/4（0.02 秒）**。稳定契约为 `CRY-NETWORK-PROJECTILE-SESSION-001`，证据仅限 **source-derived + unit + Snowflake outbound queue**。core_app 没有设置 `emit_projectile`；该 producer 切片当时没有内置 BRPJ 接收 handler 或客户端 store 生命周期，当前独立 `break_projectile_session` 已补齐这两项库级能力，见下节。远端实体/表现、位置/物理复制、预测和远端 Launch 仍未交付。Cry `PostRemoteSpawn()` 源码仍以 `Launch(m_initial_pos, m_initial_vel, m_initial_dir)` 的实际顺序调用，这一观察仅是后续 Launch 约束，不是本切片已执行远端 Launch。动态 Cry、BRPJ socket loopback、跨机和实体平台仍未取得；Task 4 完整本地门禁已实测 **652 项、0 FAIL**；首轮验证提交 `1d2bb0b9` 的三项最终 HEAD 合同通过并已 fast-forward 推送，CI/PR 和最终 SHA 以实际远端收据为准。
+
+
+## 补充（2026-12-10）：BRPJ 单上游接收与真实镜像应用
+
+新增 Snowflake 条件的独立生产源码库 `break_projectile_session` 和公共头 `network/break_projectile_session.h`。`BreakProjectileSession` 创建并拥有真实 `BreakProjectileReplicaStore`，`attach` 只向调用方提供的 `BreakSessionManager` 注册一个 BRPJ handler；它不创建 socket，不与其它连接共享 store，也没有额外 inbound 队列。生产库已经存在不等于 core_app 已接线：当前没有任何 core_app/core_app_remote 创建、配置或销毁该对象的代码。
+
+生命周期是终身单上游：`open` 要求已 attach、非零 connection 且该 key 在 manager 中为 AUTHENTICATED；一个对象只允许一次成功 open。匹配 key 的 `close` 只停止接收，不清槽、不清统计、不重置 event/projectile 高水位，也不允许同 key 或新 key 再次 open。未 open、已 close 或错误 connection 的输入均为 REJECTED/rejected，handler 返回 false。manager 是 borrowed，必须先销毁 manager 或永久停止 dispatch，再由原 owner 销毁 receiver；非 owner destroy 返回 REJECTED 且不释放 receiver/store。
+
+handler 使用既有 `break_projectile_replica_decode` 和 `break_projectile_replica_apply`，没有重写 codec 或第二套镜像。OK 的 SPAWN/RETIRE 分别增加 spawned/retired；STALE 只增加 stale 并幂等返回 true，不产生新状态；OVERLOAD 只增加 overloaded 并返回 false，不覆盖旧槽，也不混计 rejected；其它失败增加 rejected 并返回 false。`last_result` 保存本次 handler 或显式 rebaseline 的真实结果，stats 另提供 stale/rejected/overloaded 等计数。调用方只能经 const borrowed store 使用既有 `get`/`active_count` 查询，没有绕过连接校验的公开写入口。
+
+错误层次不能混写：相同 transport sequence 的重发由 manager 在 handler 前幂等吞掉，不增加 receiver stale；新 sequence 携带的重复/旧 event 到达 store 后才是 STALE。通过 registry/phase 后的 0..87 字节截断、内部 magic/version/kind/flags、非有限向量或非 canonical RETIRE 由 handler decoder 判 INVALID/rejected。89 字节 over-limit、错误 envelope version 和认证前 phase 输入在 handler 前由 registry/manager 拒绝，不改变 receiver 的 last_result/stats。outbound queue 接受、handler true 和远端实体/表现提交互不蕴含；本项只有前两层各自的既有/新增库级证据，没有 remote presentation。
+
+失败保持镜像原子性，RETIRE 不补填 owner/host/weapon/向量。capacity=1 时第二个不同弹丸为 OVERLOAD，首条记录逐字段不变；合法 RETIRE 释放容量后新 projectile id 可接受。显式 `rebaseline` 要求非零且不同的新 level，清活跃槽并重置代内 projectile 高水位，但保留跨代 event 高水位；同代/零代失败不清状态，成功也不改 open/connection 或统计。旧代事件以及不超过既有 event 高水位的新代事件均为 STALE。
+
+实现提交为 `67b2586b90d438d757f8967466671f73052062b2`（生命周期）和 `636fad7125f59f0c0207d5a5241196f826bcfdfa`（真实接收/应用）。任务报告中的最终证据为 receiver **10/10**、既有 replica **10/10**、focused CTest **5/5（0.02 秒）**；六种行为变异均实际 RED，精确恢复后回到 10/10。`CRY-NETWORK-PROJECTILE-RECEIVE-001` 仅使用 **source-derived + unit + real Session/store handler** 证据。
+
+本项没有新增 core_app 接线、BRPJ socket loopback、远端实体/表现、位置/物理复制、预测或远端 Launch。whole-branch 最终评审、sanitizer、全部 fuzz、完整 CTest、最终 HEAD 合同和远端交付仍待 Task 3 controller 完成；上述 focused 数字不能外推为这些门禁已通过。

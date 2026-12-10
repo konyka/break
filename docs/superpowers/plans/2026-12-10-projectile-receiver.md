@@ -442,6 +442,8 @@ git commit -m "feat(network): apply projectile replica session events"
 
 调用 `superpowers:requesting-code-review`，评审 `bb63ac25a10ffe705687b7cc02d8c372173497aa..HEAD` 的实际完整差异，覆盖规格、计划、实现和文档。Critical/Important 必须先 RED 再修复并 scoped 复审；Minor 记录且由终审分诊，不静默丢弃。
 
+文档部分执行记录：已依据 Tasks 1–2 报告同步八个指定文档，记录实现提交 `67b2586b90d438d757f8967466671f73052062b2`、`636fad7125f59f0c0207d5a5241196f826bcfdfa`，receiver **10/10**、focused CTest **5/5** 及六项实际行为变异 RED/精确恢复证据。新 parity id 为 `CRY-NETWORK-PROJECTILE-RECEIVE-001`，证据仅含 source-derived、unit 和真实 Session/store handler。此记录不代替 whole-branch 独立评审；最终评审、focused/fuzz/no-tests/sanitizer、完整构建/CTest、最终 HEAD 合同、提交、推送与远端核对均仍待 controller 执行。本任务不改变任何 checkbox。
+
 - [ ] **Step 2: focused、全部 fuzz、no-tests 与 sanitizer**
 
 ```bash

@@ -2684,4 +2684,17 @@ CI 配置中的 macOS Snowflake 选择式加入新场景，注册/执行合同�
 
 尤其是，core_app 的 `BreakCombatSessionConfig` 仍未设置 `emit_projectile`/`emit_projectile_user`。因此即使 `--combat-projectile` 继续产生权威弹丸与既有 BRCE/Aspect 流量，也不会因新 Session API 自动产生或广播 BRPJ。未来宿主若要把 Session 生产事件送到网络，必须显式配置回调并把事件交给 `break_combat_session_publish_projectile[_all]`；publisher 本身仍是独立显式入口，`BREAK_NET_SEND_OK` 只表示 Snowflake-backed queue 接受，不是对端接收或应用。
 
-本切片没有向 `core_app` 或 `core_app_remote` 交付 BRPJ 接收、客户端 store 生命周期、远端实体/表现、位置/物理状态复制、预测或远端 Launch，也没有新增 BRPJ socket loopback、动态 Cry、跨机或实体平台证据。现有证据为 Session unit、真实 reactor outbound queue、全部 fuzz、库级 sanitizer 和实测 **652 项 0 FAIL** 的本地完整回归。首轮验证提交 `1d2bb0b9b518ca434eb3315d160ab09500f050eb` 的三项最终 HEAD 合同已通过并 fast-forward 推送；最终状态提交的完整 SHA 由最终 `ls-remote` 与交付回复记录。
+该 Session producer 切片没有向 `core_app` 或 `core_app_remote` 交付 BRPJ 接收、客户端 store 生命周期、远端实体/表现、位置/物理状态复制、预测或远端 Launch，也没有新增 BRPJ socket loopback、动态 Cry、跨机或实体平台证据。该切片的现有证据为 Session unit、真实 reactor outbound queue、全部 fuzz、库级 sanitizer 和实测 **652 项 0 FAIL** 的本地完整回归。首轮验证提交 `1d2bb0b9b518ca434eb3315d160ab09500f050eb` 的三项最终 HEAD 合同已通过并 fast-forward 推送；最终状态提交的完整 SHA 由最终 `ls-remote` 与交付回复记录。后续独立 receiver 库不改变本节的 core_app 未接线结论，见下节。
+
+
+## 补充（2026-12-10）：独立 BRPJ 接收库仍不等于 core_app 集成
+
+后续 Tasks 1–2 已新增 Snowflake 条件的 `break_projectile_session` 生产源码库。它拥有真实 `BreakProjectileReplicaStore`，能把单个已认证上游的 canonical BRPJ SPAWN/RETIRE 经真实 `BreakSessionManager` handler 同步 decode/apply 到镜像。因此“仓库完全没有 BRPJ 接收 handler 或客户端 store 生命周期”已过时；但“core_app/core_app_remote 已接入接收”仍是错误推论。
+
+当前 core_app 没有创建、attach、open、close、rebaseline、查询或销毁 `BreakProjectileSession`，没有新增 BRPJ CLI、配置或 trace，也仍未设置 `BreakCombatSessionConfig.emit_projectile/emit_projectile_user`。新库没有进入 core_app/core_app_remote 的运行生命周期；上层若未来接入，必须显式拥有 receiver/store，并保证 manager 先销毁或永久停止 dispatch，再由 receiver 的原 owner destroy。
+
+库级合同为：一个对象终身只能成功 open 一个 AUTHENTICATED 非零 connection；close 不清槽、不重置高水位/统计且不可 reopen；错误、未开或已关闭上游不能改状态。handler 使用既有 codec/store，OK 计 spawned/retired，STALE 幂等返回 true 且只计 stale，OVERLOAD 返回 false、只计 overloaded 且不覆盖旧槽。const store 仅支持 `get`/`active_count`，last_result/stats 暴露接收与 rebaseline 结果。失败原子性、RETIRE 容量释放及显式换代保留 event 高水位均由真实 store 测试覆盖。
+
+这些结果来自真实 manager 的 adapter-event 注入，不是 socket。相同 transport sequence 的 manager 重放抑制、换 sequence 后的 event STALE、handler decoder 的 INVALID/rejected，以及 handler 前的 registry/phase 拒绝分别验证；receiver 统计不会把四者混算。publisher outbound queue 接受、receiver handler true 与 core_app remote presentation 是三个不同阶段，最后一阶段没有新增实现。
+
+实现提交为 `67b2586b90d438d757f8967466671f73052062b2`、`636fad7125f59f0c0207d5a5241196f826bcfdfa`。实际任务证据仅为 receiver **10/10**、既有 replica **10/10**、focused CTest **5/5** 和六项行为变异 RED/精确恢复。`CRY-NETWORK-PROJECTILE-RECEIVE-001` 仅使用 **source-derived + unit + real Session/store handler** 证据。没有新增 core_app 接线、BRPJ socket loopback、远端实体/表现、位置/物理复制、预测或远端 Launch，也没有本 receiver 的 sanitizer、完整套件或远端通过声明；这些最终评审/门禁/交付事项仍待 controller。

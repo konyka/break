@@ -2,20 +2,20 @@
 
 日期：2026-12-10
 
-状态：设计待 TDD 实现；不是 core_app、客户端实体、远端 Launch 或完整 CryENGINE 完成声明。
+状态：Tasks 1–2 已实现并完成其限定验证；Task 3 文档已同步，whole-branch 独立终审、完整门禁与远端交付仍待 controller 完成。这不是 core_app、客户端实体、远端 Launch 或完整 CryENGINE 完成声明。
 
 ## 1. 当前事实与目标
 
-当前已交付基线为 `bb63ac25a10ffe705687b7cc02d8c372173497aa`。已有：
+设计基线为 `bb63ac25a10ffe705687b7cc02d8c372173497aa`。已有：
 
 - BRPJ/v1 固定 88 字节 canonical codec 和容量 1..64 的单 owner `BreakProjectileReplicaStore`。
 - 默认 registry 的 `0x4023`、v1、88 字节上限、AUTHENTICATED、IDEMPOTENT 定义。
 - `BreakCombatSession` 的可选 SPAWN/RETIRE 生产回调和经现有 Snowflake reactor 的显式 publisher。
 - `BreakSessionManager` 的 logic-thread handler、认证 phase、registry 校验与 handler-failed 语义。
 
-缺口是收到 BRPJ 后没有专用 handler 把它应用到 store；显式发送和本地镜像仍是两个未连接的部分。
+设计时缺口是收到 BRPJ 后没有专用 handler 把它应用到 store，显式发送和本地镜像互不相连；该缺口现由实现提交 `67b2586b90d438d757f8967466671f73052062b2` 与 `636fad7125f59f0c0207d5a5241196f826bcfdfa` 补齐。
 
-本切片只交付一个独立、单上游、单 owner 的 `BreakProjectileSession` 接收库：绑定已认证连接，decode 后调用真实 store，保留 replay/乱序/换代保护，提供只读查询、统计和显式 rebaseline。
+本切片交付一个独立、单上游、单 owner 的 `BreakProjectileSession` 接收库：绑定已认证连接，decode 后调用真实 store，保留 replay/乱序/换代保护，提供只读查询、统计和显式 rebaseline。它是 Snowflake 条件下的生产源码库，但没有生产宿主接线。
 
 不包含 core_app 自动接线、socket loopback、应用层 ACK/重试、客户端预测、远端实体/表现、位置或物理复制、远端 Launch、跨机或实体平台验收。
 
@@ -125,18 +125,22 @@ manager 和 handler 是 borrowed。使用方必须先销毁 manager（或保证�
 
 handler 的顺序固定为：
 
-1. 校验对象处于 open、connection 与绑定一致、message 非 NULL。
-2. 要求 `message_id=0x4023` 且 envelope `protocol_version=1`。版本不符合时记 INVALID/rejected 并返回 false。
+1. 校验对象处于 open、connection 与绑定一致、message 非 NULL；失败记 REJECTED/rejected 并返回 false。
+2. 防御性要求 `message_id=0x4023` 且 envelope `protocol_version=1`；若此检查实际执行，失败记 INVALID/rejected 并返回 false。默认 registry 的真实 manager 路径会先拒绝错误 envelope version 和 over-limit payload，这些输入不会进入 handler。
 3. 用既有 `break_projectile_replica_decode` 解码；任何长度、内部 magic/version、kind、retirement、非有限向量或非 canonical 字段错误均记 INVALID/rejected 并返回 false。
 4. 调用真实 `break_projectile_replica_apply`，把结果写入 `last_result`。
 5. OK：按 kind 增加 spawned/retired 并返回 true。
 6. STALE：增加 stale 并返回 true，视为不重复生效的幂等结果；不能推进 store 或伪造 spawned/retired。
-7. OVERLOAD：增加 overloaded 并返回 false；不得覆盖旧槽。
+7. OVERLOAD：增加 overloaded 并返回 false；不得覆盖旧槽，也不增加 rejected。
 8. 其它 store 失败：增加 rejected 并返回 false。
 
-stale 包含重复 event、乱序/旧 event、错误/旧 level、退役未知 id 或已退役 id；本切片不把它们虚报成精确传输重复计数。返回 true 只表示接收层已安全处理一个无新效果的事件，不表示它刚写入状态。
+必须区分四层结果。相同 transport sequence 的重发由 manager 的 IDEMPOTENT 机制在 handler 前吞掉，不增加 receiver stale；新 sequence 携带重复/旧 event 才进入真实 store 并得到 STALE。已通过 registry 和 phase 的畸形 canonical payload 在 handler decoder 处 INVALID/rejected；registry 的 89 字节 over-limit、错误 envelope version 以及 NEW phase 的输入则在 handler 前拒绝，receiver 的 last_result/stats 均不变。实测后两类 registry 输入令 manager 为 INVALID/CLOSING，phase 输入为 PHASE_REJECTED。
 
-`BreakSessionManager` 对非 AUTH handler false 记录 HANDLER_FAILED 且保持连接打开；调用方可根据 rejected/overloaded 统计决定是否断开。registry/phase 在 handler 之前拒绝的消息不会增加本对象统计。没有新增自动 close、ACK 或重试。
+stale 包含重复 event、乱序/旧 event、错误/旧 level、退役未知 id 或已退役 id；本切片不把它们虚报成精确传输重复计数。返回 true 只表示接收层已接受新效果，或已安全处理一个无新效果的 STALE 事件，不表示 STALE 刚写入状态。
+
+`BreakSessionManager` 对已认证连接上的 handler false 记录 HANDLER_FAILED 且保持连接打开；调用方可根据 rejected/overloaded 统计决定是否断开。registry/phase 在 handler 之前拒绝的消息不会增加本对象统计。没有新增自动 close、ACK 或重试。
+
+publisher 的 outbound queue 接受、receiver 的 handler true 和远端 World/实体/表现提交是三个不同概念：第一个不代表对端收到，第二个只代表上述 OK/STALE 接收语义，第三个并未实现。不得把 adapter-event handler 测试写成 socket loopback 或 remote presentation。
 
 合法 RETIRE 的 owner/host/weapon/向量保持零，不能因为接收方知道 shooter 就补填。只有实际 OK 的 SPAWN 才可由 `get` 查询；RETIRE OK 后该 id 查询为 STALE，失败不改变查询结果。
 
@@ -156,6 +160,12 @@ stale 包含重复 event、乱序/旧 event、错误/旧 level、退役未知 id
 缺公共 API 时先编译/链接 RED；加入只返回 OK/空状态的兼容桩后必须再产生行为 RED。生产实现后，至少临时验证：错误连接被接受、STALE 重复写入、满容量覆盖、换代重置 event 高水位、非 owner destroy 仍释放、RETIRE 被补 owner。每项实际 RED，精确恢复并重跑。
 
 既有 Session 35/35、BRPJ 10/10、全部 fuzz 和 core_app 回路必须保持通过。新增一个 CTest 时，若其它注册不变，推导总数为 **653 = 649 PASS + 4 SKIP + 0 FAIL**；以实际输出为准，skip 不计 PASS。不得把 handler 单测写成 socket loopback 或 peer 实体已创建。
+
+实际实现证据：Task 1 提交 `67b2586b90d438d757f8967466671f73052062b2` 交付公共 API、真实 store 所有权和单上游生命周期；Task 2 提交 `636fad7125f59f0c0207d5a5241196f826bcfdfa` 交付真实 decode/apply。Task 2 最终直接 receiver 套件为 **10/10**，既有 replica 为 **10/10**，指定 focused CTest 为 **5/5（0.02 秒）**；`test_public_api_cpp20` 是一个 compile/link/run CTest，不另计内部 case 数。
+
+六项要求的行为变异——接受错误连接、把 STALE 计成新 SPAWN、满容量覆盖 slot 0、换代清 event 高水位、非 owner destroy 仍释放、RETIRE decode 后补 owner——均实际 RED，并在精确恢复后回到 10/10；临时 store 变异未进入提交。88 种截断与七种非 canonical 变异共 95 次均得到 handler INVALID/rejected，且镜像不变；相同 transport sequence 的重放不到达 receiver，改换 sequence 的重复 event 才计 STALE。
+
+这些只是 Tasks 1–2 报告中的限定证据。Task 3 文档同步没有执行或新增 sanitizer、全部 fuzz、完整 CTest、最终 HEAD 合同、socket/core_app 或远端结果；653 总数仍是待实测推导，不是 PASS 记录。
 
 ## 8. 完整门禁与交付
 
