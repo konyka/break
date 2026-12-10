@@ -4,6 +4,7 @@
 #include <kernel/break_kernel_projectile.h>
 #include <network/break_combat_wire.h>
 #include <network/break_net_adapter.h>
+#include <network/break_projectile_replica.h>
 #include <network/break_session.h>
 
 #ifdef __cplusplus
@@ -12,6 +13,8 @@ extern "C" {
 
 typedef struct BreakCombatSession BreakCombatSession;
 typedef void (*BreakCombatSessionEmitFn)(void *user, const BreakCombatEvent *event);
+typedef void (*BreakCombatSessionProjectileEmitFn)(
+    void *user, const BreakProjectileReplicaEvent *event);
 typedef BreakKernelError (*BreakCombatSessionVelocityFn)(
     void *user, Entity shooter, Vec3 *out_velocity);
 
@@ -35,6 +38,8 @@ typedef struct BreakCombatSessionConfig {
     usize max_connections;
     u64 level_generation;
     const BreakCombatProjectileConfig *projectile;
+    BreakCombatSessionProjectileEmitFn emit_projectile;
+    void *emit_projectile_user;
 } BreakCombatSessionConfig;
 
 typedef struct BreakCombatSessionStats {

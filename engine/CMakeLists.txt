@@ -911,7 +911,7 @@ target_link_libraries(break_projectile_replica PUBLIC Threads::Threads)
 
 if(BREAK_ENABLE_SNOWFLAKE)
     target_sources(break_combat PRIVATE src/network/break_combat_session.c)
-    target_link_libraries(break_combat PUBLIC break_net)
+    target_link_libraries(break_combat PUBLIC break_net break_projectile_replica)
 endif()
 
 add_library(break_flow STATIC

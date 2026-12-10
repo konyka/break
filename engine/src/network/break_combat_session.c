@@ -34,6 +34,8 @@ struct BreakCombatSession {
     u32 world_key;
     BreakCombatSessionEmitFn emit;
     void *emit_user;
+    BreakCombatSessionProjectileEmitFn emit_projectile;
+    void *emit_projectile_user;
     BreakSessionManager *manager;
     BreakCombatSlot *slots;
     usize max_connections;
@@ -197,6 +199,8 @@ BreakCombatSession *break_combat_session_create(const BreakCombatSessionConfig *
     session->world_key = config->world_key;
     session->emit = config->emit;
     session->emit_user = config->emit_user;
+    session->emit_projectile = config->emit_projectile;
+    session->emit_projectile_user = config->emit_projectile_user;
     session->max_connections = config->max_connections;
     session->level_generation = config->level_generation;
     session->pending_capacity = pending_capacity;
@@ -255,15 +259,20 @@ bool break_combat_session_close(BreakCombatSession *session,
     return true;
 }
 
+static bool allocate_event_id(BreakCombatSession *session, u64 *out) {
+    if (!session || !out || session->next_event_id == UINT64_MAX) return false;
+    *out = ++session->next_event_id;
+    return true;
+}
+
 static bool emit_event(BreakCombatSession *session, BreakCombatEventKind kind,
                        BreakNetEntityId source_id, const BreakCombatFireRequest *request,
                        const BreakKernelCombatShot *shot) {
-    if (session->next_event_id == UINT64_MAX) return false;
     BreakCombatEvent event;
     memset(&event, 0, sizeof(event));
+    if (!allocate_event_id(session, &event.event_id)) return false;
     event.kind = kind;
     event.level_generation = session->level_generation;
-    event.event_id = ++session->next_event_id;
     event.transaction = kind == BREAK_COMBAT_EVENT_SHOT ? shot->fire.sequence
                                                         : shot->damage.transaction;
     event.source = source_id;
@@ -280,6 +289,26 @@ static bool emit_event(BreakCombatSession *session, BreakCombatEventKind kind,
     return true;
 }
 
+static void emit_projectile_spawn(
+    BreakCombatSession *session, BreakNetEntityId source_id,
+    const BreakCombatFireRequest *request, const BreakKernelCombatShot *shot,
+    Vec3 inherited_velocity) {
+    if (!session->emit_projectile || !session->projectile.system) return;
+    BreakProjectileReplicaEvent event;
+    memset(&event, 0, sizeof(event));
+    event.kind = BREAK_PROJECTILE_REPLICA_SPAWN;
+    event.retirement = BREAK_PROJECTILE_RETIRE_NONE;
+    event.weapon_id = shot->fire.weapon_id;
+    event.projectile_id = shot->fire.sequence;
+    event.level_generation = session->level_generation;
+    event.owner_id = source_id;
+    event.initial_position = request->origin;
+    event.initial_direction = request->direction;
+    event.inherited_velocity = inherited_velocity;
+    if (!allocate_event_id(session, &event.event_id)) return;
+    session->emit_projectile(session->emit_projectile_user, &event);
+}
+
 static void emit_impact(BreakCombatSession *session, BreakNetEntityId source_id,
                         const BreakCombatFireRequest *request,
                         const BreakKernelCombatShot *shot) {
@@ -291,6 +320,28 @@ static void emit_impact(BreakCombatSession *session, BreakNetEntityId source_id,
     if (shot->damage.died) {
         (void)emit_event(session, BREAK_COMBAT_EVENT_DEATH, source_id, request, shot);
     }
+}
+
+static void emit_projectile_retire(
+    BreakCombatSession *session, u64 projectile_id,
+    BreakKernelProjectileCompletion completion) {
+    if (!session->emit_projectile) return;
+    BreakProjectileReplicaEvent event;
+    memset(&event, 0, sizeof(event));
+    event.kind = BREAK_PROJECTILE_REPLICA_RETIRE;
+    event.projectile_id = projectile_id;
+    event.level_generation = session->level_generation;
+    if (completion == BREAK_KERNEL_PROJECTILE_IMPACT) {
+        event.retirement = BREAK_PROJECTILE_RETIRE_IMPACT;
+    } else if (completion == BREAK_KERNEL_PROJECTILE_BLOCKED) {
+        event.retirement = BREAK_PROJECTILE_RETIRE_BLOCKED;
+    } else if (completion == BREAK_KERNEL_PROJECTILE_EXPIRED) {
+        event.retirement = BREAK_PROJECTILE_RETIRE_EXPIRED;
+    } else {
+        return;
+    }
+    if (!allocate_event_id(session, &event.event_id)) return;
+    session->emit_projectile(session->emit_projectile_user, &event);
 }
 
 static void complete_projectile(void *user, u64 projectile_id,
@@ -309,6 +360,7 @@ static void complete_projectile(void *user, u64 projectile_id,
         }
         emit_impact(session, pending->source_id, &pending->request, shot);
     }
+    emit_projectile_retire(session, projectile_id, completion);
     memset(pending, 0, sizeof(*pending));
 }
 
@@ -338,6 +390,7 @@ u32 break_combat_session_pump_at(BreakCombatSession *session, u32 budget,
             }
             BreakKernelCombatShot shot;
             BreakKernelError result;
+            Vec3 inherited_velocity = vec3(0, 0, 0);
             if (session->projectile.system) {
                 PendingProjectile *pending = find_pending_free(session);
                 u32 active = 0u;
@@ -348,7 +401,6 @@ u32 break_combat_session_pump_at(BreakCombatSession *session, u32 budget,
                     session->stats.rejected++;
                     continue;
                 }
-                Vec3 inherited_velocity = vec3(0, 0, 0);
                 if (session->projectile.inherited_velocity) {
                     result = session->projectile.inherited_velocity(
                         session->projectile.velocity_user, slot->shooter, &inherited_velocity);
@@ -385,6 +437,7 @@ u32 break_combat_session_pump_at(BreakCombatSession *session, u32 budget,
             (void)break_replay_window_check_and_mark(&slot->replay, request.sequence);
             session->stats.accepted++;
             processed++;
+            emit_projectile_spawn(session, slot->shooter_id, &request, &shot, inherited_velocity);
             (void)emit_event(session, BREAK_COMBAT_EVENT_SHOT, slot->shooter_id, &request, &shot);
             emit_impact(session, slot->shooter_id, &request, &shot);
         }
