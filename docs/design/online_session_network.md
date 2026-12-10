@@ -367,3 +367,16 @@ macOS Snowflake 选择式本地注册由 30 增至 **31**；这只是配置/合�
 独立 `break_projectile_replica` 库提供严格 codec 与固定容量单 owner 只读存储，直接测试 **10/10**、全部 fuzz **36/36**。这只是 source-derived + unit/fuzz 证据，不是真实 Session/网络 loopback 证据。可靠 spawn/BRCE 排序、背压、连接关闭/换代清理、生产 World/表现映射和客户端预测均需后续独立交付。
 
 完整 CryNetwork/CryENGINE、生产弹丸复制、跨机和实体平台仍未完成；不得以本条目推断已经接入在线回路。
+
+
+## 补充（2026-12-10）：BRPJ Session producer 与显式 outbound publisher
+
+上节“没有 Session 注册”是 focused 基础库的历史边界。当前默认 registry 已定义 `BREAK_NET_MESSAGE_ID_PROJECTILE_REPLICA=0x4023`：BRPJ/v1 的 minimum/maximum 均为 1，`payload_limit=BREAK_PROJECTILE_WIRE_BYTES=88`，phase 为 `AUTHENTICATED`，duplicate policy 为 `IDEMPOTENT`；crypto 开/关的默认定义数为 **40/37**。`payload_limit` 只是 envelope 上限：87 字节 envelope 可接受，89 字节或错误版本拒绝；精确 88 字节和 canonical 语义仍由既有 BRPJ decoder 负责，没有对全局 envelope 加特例。registry 定义不等于存在接收 handler，本切片仍没有内置 BRPJ receive handler。
+
+`BreakCombatSession` 现在提供显式 `break_combat_session_publish_projectile` 与 `break_combat_session_publish_projectile_all`。单播先校验 Session/reactor/event、已打开 recipient 和 level，再用真实 canonical encoder 生成局部 88 字节缓冲，经既有 `break_net_reactor_send` 以 0x4023/v1 发送。广播按 slot 顺序遍历调用时仍打开的接收者，返回 `BREAK_NET_SEND_OK` 的数量；单连接 CLOSED/OVERLOAD 不阻止后续接收者。参数、代、接收者或 canonical 校验失败返回 INVALID，不进入发送统计。
+
+统计尾部新增独立的 `projectile_events_sent` 与 `projectile_send_failed`：前者只计 reactor 成功接受，后者只计实际 reactor 发送失败；既有 BRCE `events_sent/send_failed` 不混算。**`BREAK_NET_SEND_OK` 只表示 Snowflake-backed outbound queue 接受并拥有消息副本，不表示 socket 已写、对端确认或远端 store 已应用。**
+
+真实 `BreakNetReactor` 测试直接轮询 outbound queue，覆盖单播/广播 recipient、slot 顺序、message id、v1、88 字节 canonical payload、解码字段、关闭接收者、256 项队列 OVERLOAD 和失败隔离。Task 1 最终 focused CTest **5/5（7.11 秒）**；Task 2 Session **33/33**、focused **3/3（0.02 秒）**；Task 3 Session **35/35**、focused **4/4（0.02 秒）**。这些是实现报告的既有 focused 结果，不是本切片的全量或 sanitizer 结果。
+
+core_app 尚未配置 `emit_projectile`，不会自动产生或广播新 BRPJ 流量；`break_combat` 在 Snowflake 构建中对 `break_projectile_replica` 的生产链接也不等于 core_app 接线。BRPJ 接收、客户端 store 生命周期、远端实体/表现、位置/物理状态复制、预测与远端 Launch 均未交付。本切片没有 socket loopback、动态 Cry、跨机、实体平台、native/CI 通过证据；Task 4 完整门禁和远端状态均为 PENDING。

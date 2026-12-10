@@ -1649,3 +1649,12 @@ Tasks 1–10 已交付独立 mTLS 单写者目录、四消息协议、POSIX conf
 新增 `CRY-NETWORK-PROJECTILE-SPAWN-001` 记录 BRPJ/v1 的 source-derived 字段与严格 codec/只读镜像。直接测试 10/10、全部 fuzz 36/36；独立 fuzz 参考模型直接解析原始字节并检查 canonical，容量/生命周期不变量另有确定性满槽探针。
 
 该库当前没有生产链接方，也没有 Session、core_app 或生产客户端接线。因此它不关闭远端弹丸实体、可靠 spawn、位置/状态复制、共享可变权威 World 或客户端预测缺口。真实 loopback、动态参考、远端 CI、跨机和实体平台均不得预写。完整 CryENGINE parity 继续 active。
+
+
+## 补充（2026-12-10）：只收窄 Session 生产与显式 outbound 缺口
+
+新增 `CRY-NETWORK-PROJECTILE-SESSION-001`，保留而不是关闭上一节的 `CRY-NETWORK-PROJECTILE-SPAWN-001` focused-library 条目。当前 Session 可通过可选 typed 回调产生与 BRCE 共享事件高水位的 SPAWN/RETIRE，保证 SPAWN 先于 SHOT、有效 IMPACT 的 DAMAGE（以及致死时的 DEATH）先于 RETIRE，并以零扩展负载表达 IMPACT/BLOCKED/EXPIRED 退役；显式 publisher 可把 canonical BRPJ/v1 单播或广播到既有 Snowflake outbound queue，独立统计成功接受与发送失败。证据仅限 **source-derived + unit + Snowflake outbound queue**。
+
+上节“没有生产链接方”已被当前 `BREAK_ENABLE_SNOWFLAKE=ON` 时 `break_combat` 链接 `break_projectile_replica` 的事实收窄；这只是 Session 编解码依赖。core_app 仍未设置 `emit_projectile`，不会自动产生新流量，也没有因此获得 BRPJ 接收或客户端应用能力。
+
+仍开放：内置或 core_app 的 BRPJ receive handler、客户端 store 所有权和代切换、对端去重/应用、远端实体与表现、位置/物理复制、客户端预测及远端 Launch。queue 接受不是可靠送达或 peer application，不能据此关闭可靠远端出生缺口。Cry `PostRemoteSpawn()` 的 `Launch(m_initial_pos, m_initial_vel, m_initial_dir)` 实参顺序仍是后续 Launch 必须单独验证的约束。socket loopback、动态 Cry 参考、跨机、实体平台和 native/CI 证据均未取得；本切片的 sanitizer、全量回归、最终 HEAD 合同与远端交付为 PENDING，长期 CryENGINE parity 继续 active。

@@ -599,7 +599,7 @@ git commit -m "feat(network): publish projectile replica events"
 - Consumes: Task 1–3 的实际 RED/GREEN、测试数量、Snowflake queue 与评审证据。
 - Produces: `CRY-NETWORK-PROJECTILE-SESSION-001` 的有限 source-derived + unit + Snowflake outbound queue 条目。
 
-- [ ] **Step 1: 同步实现事实和严格边界**
+- [x] **Step 1: 同步实现事实和严格边界**
 
 记录可选回调、共享编号、SPAWN/SHOT 与 DAMAGE/DEATH/RETIRE 顺序、三种 retirement、close/rebaseline 和独立统计。明确 registry 已定义但没有内置 BRPJ 接收 handler；core_app 尚未设置 `emit_projectile`，不会自动产生新流量。记录 Cry `PostRemoteSpawn()` 的实际实参顺序是后续 Launch 约束，不把字段复制称为远端 Launch。
 
@@ -701,3 +701,13 @@ gh pr list --repo konyka/break --head cryengine-behavior-parity --state all \
 - 首次 Task 1 RED 证实计划误把 registry 的 `payload_limit` 当成精确长度。实际 `break_net_envelope.c:27-40` 只执行上限检查，因此计划已改为 envelope 接受 87、拒绝 89/错误版本，BRPJ 精确长度仍由既有 decoder 的 0..87 全截断测试负责；不扩大全局 envelope 改动。两个既有默认 registry 数量断言和 CTest-only 的 CI 语义测试也已纳入正确范围。
 - Task 2 的 SPAWN 27/27 GREEN 后发现 close/key-reuse 文字误要求 RETIRE owner=shooter。`break_projectile_wire.c:64-69` 明确要求 RETIRE owner 为零；计划已修正为 SPAWN 保留原 owner、RETIRE 零负载、BRCE DAMAGE 保留原 source。测试示例的 Vec3 访问也统一为项目实际的 `.e[0..2]`，不改变任何期望值。
 - Task 2 的 RETIRE 前 RED 还证实同 kernel 的 `fire_sequence` 不因 projectile clear/rebaseline 重置。计划分别验证同 kernel 的 projectile id 1->2 和替换新 kernel/system 后的 1->1；两种场景的 Session event 高水位都继续 3/4，不向 kernel 增加重置接口。
+
+
+## Task 4 Step 1 文档同步记录（2026-12-10）
+
+本追加只记录文档同步，不改变任何计划 checkbox；Task 4 的勾选状态留给 controller。
+
+- 同步基线为 `6ee45e20ffac881276b2e0f9b138ab2824819607`，实现提交依次为 `584c0b22`、`4eed466b`、`46928436`。Tasks 1–3 的可选 typed 回调、共享 event 高水位、SPAWN/SHOT 与 DAMAGE/DEATH/RETIRE 顺序、三种 canonical RETIRE、close/rebaseline、显式 Snowflake unicast/broadcast 和独立 BRPJ 统计均已写入项目文档。
+- 已保留严格边界：core_app 不配置 `emit_projectile`；`break_combat` 的生产链接不等于 core_app 自动接线；没有内置 BRPJ receive handler、客户端 store 生命周期、远端实体/表现、socket loopback、位置/物理复制、预测或远端 Launch。queue 接受不写成 peer application，`PostRemoteSpawn()` 的实际实参顺序只作为后续 Launch 约束。
+- 新条目 `CRY-NETWORK-PROJECTILE-SESSION-001` 仅使用 **source-derived + unit + Snowflake outbound queue**。已有数字按任务最终报告复制：Task 1 focused **5/5（7.11 秒）**；Task 2 Session **33/33**、focused **3/3（0.02 秒）**；Task 3 Session **35/35**、focused **4/4（0.02 秒）**。本次没有重跑这些测试。
+- Task 3 的 OVERLOAD-specific 广播提前 break 变异覆盖仍是 deferred Minor，由 Step 2 整分支评审分诊。Steps 2–7、sanitizer、完整回归、最终 HEAD 合同和远端状态均为 PENDING；本步未运行最终门禁、未提交或推送。

@@ -2673,6 +2673,15 @@ CI 配置中的 macOS Snowflake 选择式加入新场景，注册/执行合同�
 
 ## 补充（2026-12-10）：弹丸复制库尚未接入 core_app
 
-`break_projectile_replica` 新增固定 BRPJ codec 与只读出生/退役镜像存储，但**没有进入 `core_app`、`core_app_remote`、engine 主库或其它生产目标**，也没有新增 CLI、网络 trace 或生产配置。当前直接测试和 fuzz 只证明 canonical 数据与本地状态边界。
+`break_projectile_replica` 新增固定 BRPJ codec 与只读出生/退役镜像存储。该基础库切片没有进入 `core_app`、`core_app_remote` 或 engine 主库，也没有新增 CLI、网络 trace 或生产配置；当前后续 Session 切片已在 `BREAK_ENABLE_SNOWFLAKE=ON` 时让生产 `break_combat` 目标链接该库，因此“没有任何生产目标链接”已不再成立。这个链接只提供 Session producer/publisher 使用的 canonical codec，不等于 `core_app` 自动接线；基础库当时的直接测试和 fuzz 只证明 canonical 数据与本地状态边界。
 
 后续接入必须明确 Snowflake 可靠投递、BRCE 顺序、连接生命周期、跨代身份和只读 World/表现映射，不得把本 focused/test-only 库当作已经可用的生产弹丸复制。实测完整本地门禁和首轮远端状态见 `Implementation_Status.md` 的本切片记录；这些证据不是远端 CI 通过或生产接入声明。
+
+
+## 补充（2026-12-10）：BRPJ Session 能力不等于 core_app 自动接线
+
+当前 `BREAK_ENABLE_SNOWFLAKE=ON` 的 `break_combat` 目标通过 PUBLIC 链接使用既有 `break_projectile_replica`，以支持 Session 的 typed 事件和 canonical publisher；这修正了上节可能被理解为“仍无任何生产链接方”的旧状态。除这个库级生产依赖外，core_app 没有新增 BRPJ CLI、配置、trace、receive handler 或 store 所有权。
+
+尤其是，core_app 的 `BreakCombatSessionConfig` 仍未设置 `emit_projectile`/`emit_projectile_user`。因此即使 `--combat-projectile` 继续产生权威弹丸与既有 BRCE/Aspect 流量，也不会因新 Session API 自动产生或广播 BRPJ。未来宿主若要把 Session 生产事件送到网络，必须显式配置回调并把事件交给 `break_combat_session_publish_projectile[_all]`；publisher 本身仍是独立显式入口，`BREAK_NET_SEND_OK` 只表示 Snowflake-backed queue 接受，不是对端接收或应用。
+
+本切片没有向 `core_app` 或 `core_app_remote` 交付 BRPJ 接收、客户端 store 生命周期、远端实体/表现、位置/物理状态复制、预测或远端 Launch，也没有新增 socket loopback、动态 Cry、跨机或实体平台证据。现有证据仅为 Session unit 与真实 reactor 的 outbound queue 观察；完整门禁、sanitizer 和远端结果均为 PENDING。

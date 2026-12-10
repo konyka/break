@@ -17,6 +17,7 @@
 | `CRY-ACTION-UNIFORM-PROJECTILE-001` | `Single.cpp:1491-1512`、`Projectile.cpp:557-579,625-653`、`EntitySystem.cpp:730-732,1206-1242`、`Bullet.cpp:43-68,147-176` | 匀速点弹丸按方向/弹速/继承速度出生，后续整段扫掠，Actor 命中进入权威伤害/死亡，普通遮挡或帧开始到期退出 | `source-derived` + `unit` + `physics` + `loopback`：domain 18/18、scene 18/18、Session 24/24、真实生产服务端/独立客户端通过；完整 projectile 类型、动态参考差分、实体平台、跨机与真实 GPU NOT RUN |
 | `CRY-ACTION-PROJECTILE-DAMAGE-DROP-001` | `Single.cpp:1499-1503`、`Projectile.cpp:405-488,582-590,625-653`、`Projectile.h:31`、`Bullet.cpp:35-81`、`Cry_Math.h:370-375,399-403,425,462,477` | 可信武器配置每米衰减和最小距离；严格越过平方阈值后，以原始未归一化方向平移衰减原点，`floorf` 后把有效伤害钳到至少 5，并让 shot、权威事务和 Session 通知使用同一值 | `source-derived` + `unit` + `physics` + `loopback`：domain **33/33**、Session **25/25**、真实 capsule core_app combat **20/20**、net transport **167/167**；采用可移植 `sqrtf` 分支。正式 CLI 已接入；`test_core_app_network_combat_projectile_drop` 实测 accepted=21、DAMAGE=20、DEATH=1、health=0、delayed_hits=20、quiet_frames=1、protocol_errors=0。MSVC fast-sqrt、动态参考差分、实体硬件、跨机与完整 CryENGINE parity **NOT RUN / 未交付** |
 | `CRY-NETWORK-PROJECTILE-SPAWN-001` | `Projectile.cpp:1286-1289,1292-1335,242-245`、`WeaponSystem.cpp:346-405` | BRPJ/v1 保存远端弹丸出生的 owner/host、武器配置 id、初始位置、原始方向和继承速度，并以严格事件/弹丸高水位管理只读退役与换代 | `source-derived` + `unit` + `fuzz`：固定 88 字节 canonical codec、固定 64 上限、单 owner store；直接测试与独立参考模型。Session/生产 core_app/完整客户端未接入；无 loopback、动态参考、跨机或实体平台证据 |
+| `CRY-NETWORK-PROJECTILE-SESSION-001` | `Projectile.cpp:625-653,1286-1289,1292-1335`、`WeaponSystem.cpp:346-405` | 可选 Session 回调在权威弹丸接受后生成 BRPJ SPAWN、在正常完成后生成 canonical RETIRE；BRPJ/BRCE 共用事件高水位，显式 publisher 经既有 Snowflake reactor 单播/广播 88 字节 BRPJ/v1 | `source-derived` + `unit` + `Snowflake outbound queue`：Session **35/35**、focused CTest **4/4**；真实 reactor 观察接收者、消息/版本、canonical 字节、广播顺序与背压。queue 接受不等于对端应用；core_app 回调配置、接收 handler、远端实体/Launch、socket loopback、动态参考、跨机、native/CI 与最终门禁均未交付或 PENDING |
 
 ## 参考安全发现
 
@@ -81,3 +82,14 @@ macOS Snowflake CI 的既有选择式已加入 `test_core_app_network_combat`，
 终审发现非单位方向的距离分叉和回溯忽略墙，均以新测试先判红再修复。方向在战斗适配入口归一化，当前/回溯共享世界距离与包含式射程边界；同 tick 遮挡体历史覆盖墙存在、尚未存在和已 park，遮挡先于或等于 Actor 命中时不伤害。没有通过 actor-only 掩码隐藏世界遮挡。
 
 真实 fixture 原先依赖缺失的墙历史。改为左移并对真实 snapshot 加相同 0.25 高度偏移后，15 次伤害、唯一死亡、未认证拒绝、同连接换关卡仍全部通过；地面和载具遮挡没有被禁用。`test_core_app_combat` 为 13/13，另含近平行非零轴的 current/rewind 一致性；BVH 与回溯均只对精确零采用平行轴分支。ASan+UBSan 10/10，TSan 仍仅库/Session/transport 7/7；两者均在最后行为修正后重新执行通过。修复后的全量普通回归已实际取得 **638 项、0 失败**（四个既有条件 skip、无 Not Run）；远端 CI 不由本地结果推断：分支已推送，但 PR 创建和主 CI 手动 dispatch 均被当前 PAT 以 403 拒绝，实际 run 查询为空，故远端工作流为 NOT RUN。
+
+
+## 2026-12-10 实测：Projectile Session 的有限生产/发布证据
+
+`CRY-NETWORK-PROJECTILE-SESSION-001` 是新增条目，不改写或关闭 `CRY-NETWORK-PROJECTILE-SPAWN-001` 的 focused-library 记录。实现提交 `584c0b22`、`4eed466b`、`46928436` 分别提供 registry、Session producer 和显式 publisher。可选回调与 BRCE 共用 event 高水位；SPAWN 先于 SHOT，有效 IMPACT 的 DAMAGE（以及致死时的 DEATH）先于 RETIRE，BLOCKED/EXPIRED 也产生各自的 canonical RETIRE。close 不改写原 owner/source，rebaseline 保留事件高水位；同 kernel projectile id 继续递增，新 kernel/system 才可重启。
+
+默认 registry 的 0x4023/v1 已注册为 AUTHENTICATED、IDEMPOTENT、88 字节上限，但没有内置接收 handler。单播/广播经真实 `BreakNetReactor` 和既有 Snowflake 路径提交 canonical 88 字节；直接 queue 观察覆盖 recipient、顺序、消息/版本、解码字段、CLOSED/OVERLOAD 与独立 BRPJ 统计。已有最终任务结果为 Session **35/35**、focused CTest **4/4（0.02 秒）**；此前 Task 1/2 focused 分别为 **5/5（7.11 秒）**、**3/3（0.02 秒）**。
+
+这些证据只支持 **source-derived + unit + Snowflake outbound queue**。core_app 未配置 `emit_projectile`；`break_combat` 对 replica 库的生产链接不表示 core_app 自动接线。没有 peer application、客户端 store 生命周期、远端实体/表现、位置/物理复制、预测、远端 Launch 或 socket loopback 证据，完整门禁、sanitizer、native/CI、跨机和实体平台结果均为 PENDING 或不存在。
+
+参考 `Projectile.cpp:1286-1289` 的 `PostRemoteSpawn()` 实际文本是 `Launch(m_initial_pos, m_initial_vel, m_initial_dir)`。第二、第三实参的顺序不得在后续实现中按字段名自行“修正”；本切片只复制 spawn 字段并记录该约束，没有执行参考引擎或 Break 的远端 Launch。

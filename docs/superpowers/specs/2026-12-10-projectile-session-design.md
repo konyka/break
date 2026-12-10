@@ -2,7 +2,7 @@
 
 日期：2026-12-10
 
-状态：设计待 TDD 实现；只允许 source-derived、unit 与 Snowflake outbound queue 证据，不是客户端、远端 Launch 或完整 CryENGINE 完成声明。
+状态：Tasks 1–3 已完成实现及各自 focused 验证；Task 4 Step 1 只同步文档。整分支独立评审、完整门禁、sanitizer、最终 HEAD 合同与远端交付均为 PENDING。当前只允许 source-derived、unit 与 Snowflake outbound queue 证据，不是客户端、远端 Launch 或完整 CryENGINE 完成声明。
 
 ## 1. 当前事实与目标
 
@@ -201,3 +201,17 @@ NULL、未知/未打开 recipient、错误 level、非法或非 canonical 事件
 - 选择独立回调/显式 publisher，是因为它能先取得真实 Session 与 Snowflake 队列证据，同时不让现有无 BRPJ handler 的客户端受到隐式流量影响。
 - 无需视觉辅助；本设计是协议、状态与测试约束，没有需要浏览器展示的选择。
 - 继续在现有外部管理 `.worktrees/cryengine-projectile-remote` detached HEAD 上提交小步 TDD 记录，不移动原 worktree 或改写已推送历史。
+
+
+## 11. Tasks 1–3 实现同步（2026-12-10）
+
+实现已经由 `584c0b22659e7fe3f8ee37dac234cd4db3d6b675`、`4eed466b4605f01f53233951e72795f57f2ed052`、`4692843623258dd62c5e35a0b672e4b418c3e2c1` 落地；本节把 §4–6 从待实现设计更新为当前行为记录，不扩大交付范围。
+
+- 可选 typed 回调及 borrowed 生命周期、共享 event 高水位、成功发射后的 SPAWN→SHOT、有效 IMPACT 的 DAMAGE→可选 DEATH→RETIRE、BLOCKED/EXPIRED 的无伤害 RETIRE、零扩展负载和单次完成均已由统一轨迹覆盖。未配置回调时不消耗 BRPJ event id，既有 BRCE 编号/统计保持兼容；typed 回调中的 nested pump/advance 被拒绝。
+- close/key reuse 保留 SPAWN 原 owner 与延迟 BRCE DAMAGE 原 source，不产生额外 RETIRE。rebaseline 清旧 pending/domain、保留 Session event 高水位且不补发旧代 RETIRE。同 kernel 的 projectile id 继续 1→2；替换新 kernel/system 可从 1 重启，两种场景的后续 SPAWN/SHOT event id 均为 3/4。
+- 默认 registry 已有 0x4023/v1、88 字节上限、AUTHENTICATED、IDEMPOTENT 定义，crypto 开/关数量为 40/37；没有内置 BRPJ receive handler。显式 publisher 使用真实 canonical encoder 和既有 Snowflake reactor，广播只遍历当前已打开 slot，并隔离 CLOSED/OVERLOAD。独立 `projectile_events_sent/projectile_send_failed` 不与 BRCE 统计混算，queue OK 不代表 peer application。
+- `break_combat` 在 Snowflake 构建中已链接 `break_projectile_replica`，但 core_app 尚未设置 `emit_projectile`，不会自动产生新流量。这一生产链接不等于 core_app 自动接线，也不交付接收、store 生命周期、远端实体/表现、位置/物理复制、预测或远端 Launch。
+
+任务报告中的最终 focused 结果为：Task 1 CTest **5/5（7.11 秒）**；Task 2 Session **33/33**、CTest **3/3（0.02 秒）**；Task 3 Session **35/35**、CTest **4/4（0.02 秒）**。这些不是 Task 4 全量结果。`CRY-NETWORK-PROJECTILE-SESSION-001` 只具有 **source-derived + unit + Snowflake outbound queue** 证据；没有 socket loopback、动态 Cry、跨机、实体平台或 native/CI 通过结论。
+
+Task 4 的整分支独立评审、完整 focused/全部 fuzz/no-tests、sanitizer、完整普通构建与未过滤回归、最终 HEAD 合同及远端交付均为 **PENDING**。Cry `PostRemoteSpawn()` 仍按源码实际顺序 `Launch(m_initial_pos, m_initial_vel, m_initial_dir)` 记录；该观察是未来远端 Launch 的约束，不是字段复制已经等于 Launch 的证据。

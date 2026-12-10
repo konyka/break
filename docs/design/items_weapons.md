@@ -148,3 +148,14 @@ ctest --test-dir build-application-tsan \
 直接 `test_break_projectile_replica` 当前为 **10/10**，包含固定 golden、全截断/尾随、非有限值、非 canonical retire、容量原子性、回放、换代、直接 API 非法输入和真实非 owner 线程。`fuzz_projectile_replica_smoke` 使用独立参考模型，实际 seed=97/2000 轮接受 spawn=249、retire=15、成功应用=44；全部 fuzz **36/36**。容量变异最初在随机序列中存活，加入确定性满槽探针后按预期 RED；恢复后通过。
 
 Session 可靠投递、core_app/生产客户端、位置/物理状态复制和客户端预测仍未接入，完整 CryENGINE parity 不因此关闭。
+
+
+## 补充（2026-12-10）：Session 的可选 BRPJ 生产事件
+
+上节“Session 未接入”只描述 focused 基础库时点。当前 `BreakCombatSessionConfig` 尾部新增可选的 `BreakCombatSessionProjectileEmitFn` 与 borrowed user 指针；回调使用既有 `BreakProjectileReplicaEvent`，只在 Session 的 pump/advance 内同步执行，事件指针仅在回调期间有效。未配置 `emit_projectile` 时不产生 BRPJ、不为其分配 event id，既有 BRCE 编号和统计保持原语义；回调内的 nested pump/advance 仍被拒绝。
+
+启用后，BRPJ 与 BRCE 共用 Session 的单调 event 高水位。只有权威弹丸成功接受后才发出 SPAWN，字段来自该次发射的原始方向、实际继承速度、原 shooter 持久身份、weapon/level 与 `shot.fire.sequence`，顺序为 **BRPJ SPAWN → BRCE SHOT**。有效 IMPACT 先产生 DAMAGE，若致死再产生 DEATH，最后才产生 RETIRE；BLOCKED/EXPIRED 不伪造 DAMAGE/DEATH。三种正常完成分别映射为 IMPACT/BLOCKED/EXPIRED retirement，同一完成不重复 RETIRE。RETIRE 只填 event id、projectile id、level、kind 和 retirement，owner/host/weapon/flags/position/direction/inherited velocity 全为零；无效 IMPACT 仍走原错误路径。
+
+close/key reuse 不取消权威弹丸，也不改写 SPAWN 的原 owner 或延迟 BRCE DAMAGE 的原 source；close 本身不产生 RETIRE。rebaseline 清旧代 pending/domain 而不补发旧代 RETIRE，并保留共享 event 高水位。同一 kernel 的 projectile id 在换代后继续递增（直接轨迹为 1→2）；实际替换新 kernel/system 时可以从 1 重启，两种场景的 Session event id 都继续为 3/4，没有新增 `fire_sequence` 重置接口。
+
+实现任务已有记录为 Task 2 Session **33/33**、focused CTest **3/3（0.02 秒）**，加入 publisher 后 Task 3 Session **35/35**、focused CTest **4/4（0.02 秒）**。稳定契约为 `CRY-NETWORK-PROJECTILE-SESSION-001`，证据仅限 **source-derived + unit + Snowflake outbound queue**。core_app 没有设置 `emit_projectile`；没有内置 BRPJ 接收 handler、客户端 store 生命周期、远端实体/表现、位置/物理复制、预测或远端 Launch。Cry `PostRemoteSpawn()` 源码仍以 `Launch(m_initial_pos, m_initial_vel, m_initial_dir)` 的实际顺序调用，这一观察仅是后续 Launch 约束，不是本切片已执行远端 Launch。动态 Cry、socket loopback、跨机、实体平台、完整门禁与远端结果均不因本条而取得。
