@@ -22,7 +22,7 @@
 
 直接核对的源码：
 
-- `Game/GameDll/Single.cpp:1499-1503`：武器伤害和 `fireparams.damage_drop_per_meter`、`damage_drop_min_distance` 进入 `CProjectile::SetParams`；玩家/AI 的分流不在本切片自动推断。
+- `Game/GameDll/Single.cpp:1499-1503`：武器伤害和 `fireparams.damage_drop_per_meter`、`damage_drop_min_distance` 进入 `CProjectile::SetParams`；player/AI 的分流不在本切片自动推断。
 - `Game/GameDll/Projectile.cpp:582-590`：保存基础伤害、每米衰减和最小距离平方。
 - 同文件 `:625-653`：发射时保存 `m_initial_pos=pos`、`m_initial_dir=dir`；初始方向不是由含继承速度的总速度反推。
 - 同文件 `:405-488`：碰撞处理中，仅当 `drop>0.0001f` 且首次碰撞点相对发射原点的距离平方严格大于最小距离平方时，更新伤害。
@@ -143,7 +143,7 @@ parity 契约新增稳定 id `CRY-ACTION-PROJECTILE-DAMAGE-DROP-001`，证据限
 
 ## 7. 明确不交付
 
-穿透及连续碰撞衰减、水面、反弹、重力、阻力、爆炸、近战、散弹、弹丸实体/位置复制、客户端预测、完整生产客户端、玩家/AI 自动选择衰减、CLI 参数、衰减专用跨进程场景、MSVC fast-sqrt 实测、参考动态差分、真实 GPU、跨机和实体平台均不在本切片完成范围内。长期 CryENGINE parity 目标继续 active。
+穿透及连续碰撞衰减、水面、反弹、重力、阻力、爆炸、近战、散弹、弹丸实体/位置复制、客户端预测、完整生产客户端、player/AI 自动选择衰减、CLI 参数、衰减专用跨进程场景、MSVC fast-sqrt 实测、参考动态差分、真实 GPU、跨机和实体平台均不在本切片完成范围内。长期 CryENGINE parity 目标继续 active。
 
 ## 8. 自动模式决策记录
 

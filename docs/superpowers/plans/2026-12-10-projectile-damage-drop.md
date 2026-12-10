@@ -13,7 +13,7 @@
 - 唯一规格：`docs/superpowers/specs/2026-12-10-projectile-damage-drop-design.md`；参考固定为 CryENGINE v3.1.2 Build 1742，本切片采用可移植 `sqrt_fast_tpl == sqrtf` 分支，证据仍是 source-derived。
 - 工作区为外部管理的 `.worktrees/cryengine-projectile-remote` detached HEAD；保留原 `.worktrees/cryengine-behavior-parity`，不 reset/rebase 已推送提交，不强推、不合入 master。
 - Snowflake 只使用 `/home/timeshift/opensource/snowflake` 的 pin `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`；不修改或复制其源码，不改 BRCF/BRCE 字段、长度或 golden。
-- 只实现首次碰撞衰减；不加入穿透、连续衰减、重力、阻力、水面、反弹、爆炸、弹丸复制/预测、玩家/AI 自动分流或 CLI。
+- 只实现首次碰撞衰减；不加入穿透、连续衰减、重力、阻力、水面、反弹、爆炸、弹丸复制/预测、player/AI 自动分流或 CLI。
 - `damage_drop_per_meter > 0.0001f` 才启用；最小距离比较严格为 `>`；进入分支后 `floorf` 并钳到 5。原始方向不能替换成归一化方向或总速度方向。
 - 新公共结构字段必须追加，旧六字段武器初始化得到零默认值；不承诺旧二进制 ABI，所有树内调用方重新编译。
 - 每个生产行为先取得实际 RED；编译/链接 RED 之后，最小兼容桩仍须产生行为 RED。变异必须实际 RED 后精确恢复，不能修改断言来掩盖失败。
