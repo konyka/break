@@ -17,6 +17,8 @@
 #include <signal.h>
 #endif
 
+#include <errno.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -94,6 +96,8 @@ static void print_help(void) {
          "  --level-users-record PATH (requires the level user hooks)\n"
 #endif
          "  --combat-projectile (requires --combat; uniform point projectiles)\n"
+         "  --combat-projectile-damage-drop-per-meter F (requires --combat-projectile)\n"
+         "  --combat-projectile-damage-drop-min-distance F (requires --combat-projectile)\n"
          "  --help");
 }
 
@@ -200,6 +204,19 @@ static bool parse_frames(const char *value, u32 *out) {
     *out = (u32)parsed;
     return true;
 }
+
+#if CORE_APP_NET_TRANSPORT
+static bool parse_finite_f32(const char *value, f32 *out) {
+    char *end = NULL;
+    errno = 0;
+    f32 parsed = strtof(value, &end);
+    if (end == value || *end != '\0' || errno == ERANGE || !isfinite(parsed)) {
+        return false;
+    }
+    *out = parsed;
+    return true;
+}
+#endif
 
 /* Rewrites the finished text trace as a break.trace Chrome JSON document. */
 static bool write_trace_json(const char *trace_path, const char *json_path) {
@@ -378,7 +395,8 @@ static const char *const kValueOptions[] = {
     "--identity-directory-address", "--identity-directory-port", "--identity-directory-ca",
     "--identity-directory-cert", "--identity-directory-key",
     "--identity-directory-server-name", "--level-user-interest-radius",
-    "--prediction-interest-radius",
+    "--prediction-interest-radius", "--combat-projectile-damage-drop-per-meter",
+    "--combat-projectile-damage-drop-min-distance",
 #endif
 };
 
@@ -420,6 +438,7 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
 #endif
     const char *remote_endpoint = NULL;
     bool projectile_option_seen = false;
+    bool projectile_drop_option_seen = false;
 #if CORE_APP_NET_TRANSPORT
     CoreAppNetTransportConfig net_config = {0};
     CoreAppRemoteConfig remote_config = {0};
@@ -565,6 +584,27 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
             projectile_option_seen = true;
 #if CORE_APP_NET_TRANSPORT
             net_config.combat_projectile = true;
+            net_option_seen = true;
+#endif
+        } else if ((matched = take_value(argc, argv, &i, "--combat-projectile-damage-drop-per-meter",
+                                         &value)) != 0) {
+            projectile_drop_option_seen = true;
+#if CORE_APP_NET_TRANSPORT
+            f32 parsed;
+            if (matched < 0 || !parse_finite_f32(value, &parsed))
+                return cli_error("invalid --combat-projectile-damage-drop-per-meter value");
+            net_config.projectile_damage_drop_per_meter = parsed;
+            net_option_seen = true;
+#endif
+        } else if ((matched = take_value(argc, argv, &i, "--combat-projectile-damage-drop-min-distance",
+                                         &value)) != 0) {
+            projectile_drop_option_seen = true;
+#if CORE_APP_NET_TRANSPORT
+            f32 parsed;
+            if (matched < 0 || !parse_finite_f32(value, &parsed) ||
+                !isfinite(parsed * parsed))
+                return cli_error("invalid --combat-projectile-damage-drop-min-distance value");
+            net_config.projectile_damage_drop_min_distance = parsed;
             net_option_seen = true;
 #endif
 #if CORE_APP_NET_TRANSPORT
@@ -815,6 +855,8 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
     if (remote_endpoint) return cli_error("--connect is unavailable in this build");
     if (projectile_option_seen)
         return cli_error("--combat-projectile is unavailable in this build");
+    if (projectile_drop_option_seen)
+        return cli_error("--combat-projectile-damage-drop is unavailable in this build");
 #endif
 #if CORE_APP_NET_TRANSPORT
     if (remote_option_seen && !remote_endpoint)
@@ -852,6 +894,8 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
             return cli_error("--connect conflicts with server-only options");
         }
     }
+    if (projectile_drop_option_seen && !net_config.combat_projectile)
+        return cli_error("--combat-projectile-damage-drop requires --combat-projectile");
     if (projectile_option_seen && !net_config.combat)
         return cli_error("--combat-projectile requires --combat");
     if (net_config.combat && (!config.network || !net_config.aspect_replication))
