@@ -2,7 +2,7 @@
 
 日期：2026-12-10
 
-状态：Task 1–3 的可信配置、领域/Session 衰减和 core_app 生产接线已提交并通过各自独立评审；Task 4 的本地文档/验证和最终评审修复已执行，最终复审及远端交付尚未执行。本文只覆盖首次碰撞前的距离伤害衰减，不是完整 projectile、CryAction 或 CryENGINE 的完成声明。
+状态：Task 1–3 的可信配置、领域/Session 衰减和 core_app 生产接线已提交并通过各自独立评审；Task 4 最终评审的两项发现均已 ADDRESSED，复审无新增 Critical/Important 或 deferred/parked 发现。修复提交 `9e87b5f0744bd8385bfa058e62ff1e4f87f73ecc` 已完成首轮 fast-forward 交付；最终状态文档 HEAD 的完整 SHA 由最终 `ls-remote` 与交付回复确定，不在文档内自引用。本文仍不是完整 projectile、CryAction 或 CryENGINE 的完成声明。
 
 ## 1. 当前事实与目标
 
@@ -151,3 +151,11 @@ parity 契约新增稳定 id `CRY-ACTION-PROJECTILE-DAMAGE-DROP-001`，证据限
 - 无需视觉辅助；本设计没有布局、图形或视觉方案选择。
 - 网络只复用 `/home/timeshift/opensource/snowflake` 的既有 pin `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`，不修改、不复制其源码。
 - 在现有外部管理的 `.worktrees/cryengine-projectile-remote` 工作区继续，保留原 `.worktrees/cryengine-behavior-parity`，不重写已推送历史。
+
+## 9. 最终评审与实际交付状态
+
+- 最终评审的字段布局 Important 与引用 Minor 均已修复并获 reviewer 确认 **ADDRESSED**；复审无新增 Critical/Important，也没有 deferred/parked 发现。修复提交为 `9e87b5f0744bd8385bfa058e62ff1e4f87f73ecc`。
+- 修复后 focused **9/9**、fuzz **35/35**、完整普通 CTest **645 PASS + 4 个既有条件 SKIP + 0 FAIL/649**，修复提交上的三项最终 HEAD 合同 **3/3 PASS**。早期 sanitizer 证据仍只覆盖报告列出的 focused/库级范围，不是全进程 TSan 或本次布局/文本修复的新 sanitizer 运行。
+- 首轮推送前远端为 `d4e98b87330e81770e32f311c23f4e1e8df0a224`；`git push origin HEAD:refs/heads/cryengine-behavior-parity` 后，`ls-remote` 实际返回 `9e87b5f0744bd8385bfa058e62ff1e4f87f73ecc`。没有强推、创建 PR 或合入 master。
+- 首轮分支 run list 为空，PR 查询为 `[]`。主 CI 的 master push/PR、schedule、workflow_dispatch 触发条件均未由该分支 push 满足，故 CI **NOT RUN**、PR 不存在。最终状态文档提交仍须以自身 HEAD 通过三项合同后再 fast-forward；其 SHA 由最终 `ls-remote` 和交付回复记录。
+- 衰减专用 loopback、CLI、MSVC fast-sqrt、动态参考差分、真实硬件、跨机和完整 CryENGINE parity 继续未交付或 NOT RUN；长期目标保持 active。

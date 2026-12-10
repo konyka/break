@@ -402,7 +402,7 @@ parity 行引用 `Single.cpp:1499-1503`、`Projectile.cpp:405-488,582-590,625-65
 
 `missing_capabilities.md` 只收窄“距离衰减未交付”，保留所有其它缺口。设计状态从“尚未实施”改为实际完成阶段；计划复选框只在对应步骤执行后勾选。
 
-- [ ] **Step 2: 独立评审并先 RED 修复阻断问题**
+- [x] **Step 2: 独立评审并先 RED 修复阻断问题**
 
 调用 `superpowers:requesting-code-review`，提供规格、计划与 `d4e98b87330e81770e32f311c23f4e1e8df0a224..HEAD` 的实际差异。至少检查：严格阈值、原始方向、floor、最小值、小基础伤害、有限性、整数转换、伤害/通知一致性、默认兼容、结构字段错位、非 projectile 配置、换代和失败原子性。
 
@@ -481,7 +481,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 3/3 PASS；不使用父提交结果。
 
-- [ ] **Step 7: fast-forward 推送并核对真实远端**
+- [x] **Step 7: fast-forward 推送并核对真实远端**
 
 先 `git ls-remote origin refs/heads/cryengine-behavior-parity`，确认远端仍等于本次本地祖先；不覆盖新远端提交。再执行：
 
@@ -493,11 +493,13 @@ gh pr list --repo konyka/break --head cryengine-behavior-parity --state all \
   --json number,title,state,url,headRefOid
 ```
 
-- [ ] **Step 8: 写入实际远端状态并验证最终文档 HEAD**
+- [x] **Step 8: 写入实际远端状态并验证最终文档 HEAD**
 
 只在真实推送后记录 SHA、run/job/PR。空 Actions 不是 CI 通过；主 CI 的分支触发条件未满足就是 NOT RUN。提交最终状态文档后，再运行 Step 6 的同一三项合同，fast-forward 推送并重新核对完整 SHA。文档提交不能自引用自身 SHA，最终 SHA 由 `ls-remote` 与交付回复记录。
 
 保留两个 worktree，不合入 master；长期 CryENGINE parity 继续 active。
+
+实际交付记录：最终 reviewer 确认两项发现均 ADDRESSED，复审无新增 Critical/Important 或 deferred/parked。修复提交 `9e87b5f0744bd8385bfa058e62ff1e4f87f73ecc` 已从已核对的远端祖先 `d4e98b87330e81770e32f311c23f4e1e8df0a224` fast-forward 推送，首次 `ls-remote` 核对为同一完整 SHA。首轮 `gh run list` 为空、PR 查询为 `[]`，所以 CI **NOT RUN**、无 PR。Step 8 的勾选以本状态文档自身三项 HEAD 合同通过并随后 fast-forward 推送为事务条件；最终 SHA 不自引用，由最终 `ls-remote` 与交付回复给出。
 
 ## 计划自审记录
 
