@@ -361,6 +361,15 @@ foreach(job IN ITEMS lane-headless-linux-gcc-asan lane-headless-windows-msvc lan
     endforeach()
 endforeach()
 
+string(REGEX MATCHALL "add_test\\(NAME fuzz_projectile_replica_smoke" replica_smoke_registration "${engine_cmake}")
+list(LENGTH replica_smoke_registration replica_smoke_count)
+if(NOT replica_smoke_count EQUAL 1)
+    fail("fuzz_projectile_replica_smoke must have exactly one registration")
+endif()
+if(NOT engine_cmake MATCHES "set_tests_properties\\(fuzz_projectile_replica_smoke[^)]*fuzz;network;combat")
+    fail("fuzz_projectile_replica_smoke must retain fuzz;network;combat labels")
+endif()
+
 extract_job("snowflake-replication-macos" snowflake_job)
 extract_step("${snowflake_job}" "- name: Test Snowflake replication and real socket loopback" snowflake_step)
 string(FIND "${snowflake_step}" "test_core_app_network_combat" snowflake_combat)

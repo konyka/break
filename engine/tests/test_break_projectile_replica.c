@@ -338,6 +338,48 @@ TEST(store_create_and_access_validate_arguments_and_maximum_capacity) {
     ASSERT_EQ(break_projectile_replica_destroy(NULL), BREAK_PROJECTILE_REPLICA_OK);
 }
 
+TEST(store_rejects_noncanonical_direct_events_and_lower_event_ids) {
+    BreakProjectileReplicaStore *store = NULL;
+    ASSERT_EQ(break_projectile_replica_create(2u, 12u, &store), BREAK_PROJECTILE_REPLICA_OK);
+    ASSERT_NOT_NULL(store);
+    for (u32 kind = 0u; kind < 10u; ++kind) {
+        BreakProjectileReplicaEvent invalid = spawn_with_ids(1u, 1u, 12u);
+        switch (kind) {
+            case 0u: invalid.event_id = 0u; break;
+            case 1u: invalid.owner_id = 0u; break;
+            case 2u: invalid.weapon_id = 0u; break;
+            case 3u: invalid.initial_position.e[0] = (f32)NAN; break;
+            case 4u: invalid.initial_direction = vec3(0.0f, 0.0f, 0.0f); break;
+            case 5u: invalid.flags = 1u; break;
+            case 6u: invalid.projectile_id = 0u; break;
+            case 7u: invalid.level_generation = 0u; break;
+            case 8u:
+                invalid = retire_with_ids(1u, 1u, 12u);
+                invalid.owner_id = 1u;
+                break;
+            default: invalid.kind = 0xffu; break;
+        }
+        ASSERT_EQ(break_projectile_replica_apply(store, &invalid), BREAK_PROJECTILE_REPLICA_INVALID);
+        u32 count = 99u;
+        ASSERT_EQ(break_projectile_replica_active_count(store, &count), BREAK_PROJECTILE_REPLICA_OK);
+        ASSERT_EQ(count, 0u);
+    }
+    BreakProjectileReplicaEvent first = spawn_with_ids(1u, 1u, 12u);
+    ASSERT_EQ(break_projectile_replica_apply(store, &first), BREAK_PROJECTILE_REPLICA_OK);
+    BreakProjectileReplicaEvent without_host = spawn_with_ids(2u, 2u, 12u);
+    without_host.host_id = 0u;
+    ASSERT_EQ(break_projectile_replica_apply(store, &without_host), BREAK_PROJECTILE_REPLICA_OK);
+    BreakProjectileReplicaEvent fetched;
+    ASSERT_EQ(break_projectile_replica_get(store, 2u, &fetched), BREAK_PROJECTILE_REPLICA_OK);
+    ASSERT_EQ(fetched.host_id, 0u);
+    BreakProjectileReplicaEvent lower = spawn_with_ids(3u, 1u, 12u);
+    ASSERT_EQ(break_projectile_replica_apply(store, &lower), BREAK_PROJECTILE_REPLICA_STALE);
+    u32 count = 0u;
+    ASSERT_EQ(break_projectile_replica_active_count(store, &count), BREAK_PROJECTILE_REPLICA_OK);
+    ASSERT_EQ(count, 2u);
+    ASSERT_EQ(break_projectile_replica_destroy(store), BREAK_PROJECTILE_REPLICA_OK);
+}
+
 typedef struct {
     BreakProjectileReplicaStore *store;
     BreakProjectileReplicaEvent event;
@@ -385,4 +427,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(store_preserves_spawn_fields_and_bounds_capacity_atomically);
     RUN_TEST(store_create_and_access_validate_arguments_and_maximum_capacity);
     RUN_TEST(store_rejects_every_nonowner_call_without_freeing);
+    RUN_TEST(store_rejects_noncanonical_direct_events_and_lower_event_ids);
 TEST_MAIN_END()
