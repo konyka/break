@@ -603,13 +603,15 @@ git commit -m "feat(network): publish projectile replica events"
 
 记录可选回调、共享编号、SPAWN/SHOT 与 DAMAGE/DEATH/RETIRE 顺序、三种 retirement、close/rebaseline 和独立统计。明确 registry 已定义但没有内置 BRPJ 接收 handler；core_app 尚未设置 `emit_projectile`，不会自动产生新流量。记录 Cry `PostRemoteSpawn()` 的实际实参顺序是后续 Launch 约束，不把字段复制称为远端 Launch。
 
-- [ ] **Step 2: 独立评审并修复阻断发现**
+- [x] **Step 2: 独立评审并修复阻断发现**
 
 调用 `superpowers:requesting-code-review`，提供规格、计划与 `934f6e510fdadaf82e50193e1dffd03b8a62cbe1..HEAD` 的实际 diff。检查可选路径兼容性、跨流编号、dir/vel 来源、完成顺序、无效 IMPACT、close/key reuse、rebaseline、重入、registry 版本/limit、发送失败与文档夸大。
 
 Critical/Important 必须先增加能捕获缺陷的 RED，再修复并由主实现重跑；Minor 记录但不扩大范围。无未解决发现才能进入完整门禁。
 
-- [ ] **Step 3: focused、全部 fuzz、no-tests 与 sanitizer**
+执行记录：whole-branch 评审范围为 `934f6e51..c0bb35f9`，无 Critical/Important 或新增缺陷。Task 3 的 OVERLOAD-only 变异缺口经终审为 **ACCEPTABLY DEFERRED**：它属于测试敏感性而非当前生产错误，生产 broadcast 循环没有结果相关退出；后续可用 fair outbound admission 构造独立补强。本切片不因此修改生产代码。
+
+- [x] **Step 3: focused、全部 fuzz、no-tests 与 sanitizer**
 
 ```bash
 ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
@@ -630,7 +632,9 @@ cmake --build build-baseline/task3-no-tests --parallel 3 --target core_app
 
 若 sanitizer 树缺少既有 target，先对该既有 build tree 运行普通 `cmake -S engine -B <tree>` 再构建，不新增私有脚本。记录真实数量、退出码和诊断，不外推为全进程 Lua/core_app TSan。
 
-- [ ] **Step 4: 完整普通构建、未过滤回归与仓库合同**
+执行记录：focused 实际选择并通过 **10/10**（23.28 秒），全部 fuzz **36/36**（6.58 秒）；ASan+UBSan/LSan **5/5**（0.04 秒），无 sanitizer/leak 诊断。TSan 直接 Session **35/35**、BRPJ **10/10**，无 TSan 诊断；no-tests `core_app` 构建通过。两个既有 combat 网络回路也通过，但因本切片没有 BRPJ 接收 handler，不记作 BRPJ socket loopback/peer application。
+
+- [x] **Step 4: 完整普通构建、未过滤回归与仓库合同**
 
 ```bash
 cmake --build build-baseline --parallel 3
@@ -655,6 +659,8 @@ git status --short --branch
 ```
 
 本切片复用现有 CTest，推导注册总数仍为 652，fuzz 仍为 36；不得把内部测试数量增加冒充 CTest 增加，最终以实际输出为准，skip 不计 PASS。
+
+执行记录：完整普通构建和全部显式 fuzz target 构建成功；未过滤回归实测 **652 项 = 648 PASS + 4 个既有条件 SKIP + 0 FAIL**，总耗时 **371.19 秒**。skip 逐项为 D3D12 dependency gate 和三个 core_app NM 能力合同，不计执行 PASS。no-tests `core_app` 在全量后再次构建成功。命名/编码/CI 执行语义 **3/3 PASS**（3.50 秒），`git diff --check` 通过，整条门禁链退出码为 0；只有既有 Lua `tmpnam` 链接警告。
 
 - [ ] **Step 5: 提交实际验证记录并运行最终 HEAD 合同**
 
@@ -710,4 +716,4 @@ gh pr list --repo konyka/break --head cryengine-behavior-parity --state all \
 - 同步基线为 `6ee45e20ffac881276b2e0f9b138ab2824819607`，实现提交依次为 `584c0b22`、`4eed466b`、`46928436`。Tasks 1–3 的可选 typed 回调、共享 event 高水位、SPAWN/SHOT 与 DAMAGE/DEATH/RETIRE 顺序、三种 canonical RETIRE、close/rebaseline、显式 Snowflake unicast/broadcast 和独立 BRPJ 统计均已写入项目文档。
 - 已保留严格边界：core_app 不配置 `emit_projectile`；`break_combat` 的生产链接不等于 core_app 自动接线；没有内置 BRPJ receive handler、客户端 store 生命周期、远端实体/表现、socket loopback、位置/物理复制、预测或远端 Launch。queue 接受不写成 peer application，`PostRemoteSpawn()` 的实际实参顺序只作为后续 Launch 约束。
 - 新条目 `CRY-NETWORK-PROJECTILE-SESSION-001` 仅使用 **source-derived + unit + Snowflake outbound queue**。已有数字按任务最终报告复制：Task 1 focused **5/5（7.11 秒）**；Task 2 Session **33/33**、focused **3/3（0.02 秒）**；Task 3 Session **35/35**、focused **4/4（0.02 秒）**。本次没有重跑这些测试。
-- Task 3 的 OVERLOAD-specific 广播提前 break 变异覆盖仍是 deferred Minor，由 Step 2 整分支评审分诊。Steps 2–7、sanitizer、完整回归、最终 HEAD 合同和远端状态均为 PENDING；本步未运行最终门禁、未提交或推送。
+- Step 1 文档已提交为 `c0bb35f95e314e82adfd97652d846dcc06719c10`。Step 2 整分支评审已通过，无 Critical/Important；OVERLOAD-specific Minor 判定为 ACCEPTABLY DEFERRED。Step 3 的 focused/fuzz/no-tests/sanitizer 与 Step 4 的完整普通回归均已完成，实际数字见各步执行记录。Steps 5–7 的验证提交、最终 HEAD 合同和远端状态仍为 PENDING；文档同步步本身未运行最终门禁或推送。

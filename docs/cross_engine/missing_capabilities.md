@@ -1657,4 +1657,4 @@ Tasks 1–10 已交付独立 mTLS 单写者目录、四消息协议、POSIX conf
 
 上节“没有生产链接方”已被当前 `BREAK_ENABLE_SNOWFLAKE=ON` 时 `break_combat` 链接 `break_projectile_replica` 的事实收窄；这只是 Session 编解码依赖。core_app 仍未设置 `emit_projectile`，不会自动产生新流量，也没有因此获得 BRPJ 接收或客户端应用能力。
 
-仍开放：内置或 core_app 的 BRPJ receive handler、客户端 store 所有权和代切换、对端去重/应用、远端实体与表现、位置/物理复制、客户端预测及远端 Launch。queue 接受不是可靠送达或 peer application，不能据此关闭可靠远端出生缺口。Cry `PostRemoteSpawn()` 的 `Launch(m_initial_pos, m_initial_vel, m_initial_dir)` 实参顺序仍是后续 Launch 必须单独验证的约束。socket loopback、动态 Cry 参考、跨机、实体平台和 native/CI 证据均未取得；本切片的 sanitizer、全量回归、最终 HEAD 合同与远端交付为 PENDING，长期 CryENGINE parity 继续 active。
+仍开放：内置或 core_app 的 BRPJ receive handler、客户端 store 所有权和代切换、对端去重/应用、远端实体与表现、位置/物理复制、客户端预测及远端 Launch。queue 接受不是可靠送达或 peer application，不能据此关闭可靠远端出生缺口。Cry `PostRemoteSpawn()` 的 `Launch(m_initial_pos, m_initial_vel, m_initial_dir)` 实参顺序仍是后续 Launch 必须单独验证的约束。BRPJ socket loopback、动态 Cry 参考、跨机、实体平台和 native/CI 证据均未取得；库级 sanitizer 与 **652 项 0 FAIL** 的完整本地回归已实测，最终 HEAD 合同与远端交付为 PENDING，长期 CryENGINE parity 继续 active。
