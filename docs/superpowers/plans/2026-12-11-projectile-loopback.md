@@ -301,7 +301,7 @@ git add engine/apps/core_app/core_app_combat.c \
 git commit -m "feat(core_app): replicate projectile events over Snowflake"
 ```
 
-执行记录：Tasks 1–2 作为一个 TDD 闭环由 `a74da4b0a72ec5652987f12d3177037c1e056010` 交付，没有提交中间 RED。未接线 core_app 上两条真实回路均因缺 BRPJ 而 RED；生产接入后普通回路为 16 次 SPAWN/RETIRE、服务端 sent=32，drop 为 21/21、sent=42，stale/rejected/overloaded/active 均为 0。省略回调与跳过 RETIRE 两项生产变异均 RED，hash 校验精确恢复后 GREEN。主实现复验 focused **9/9**（22.89 秒），独立任务评审规格与质量通过，无 Critical/Important/Minor。
+执行记录：Tasks 1–2 作为一个 TDD 闭环由 `a74da4b0a72ec5652987f12d3177037c1e056010` 交付，没有提交中间 RED。未接线 core_app 上两条真实回路均因缺 BRPJ 而 RED；生产接入后普通回路为 accepted=16、16 次 SPAWN/RETIRE、服务端 sent=32，drop 为 accepted=21、21/21、sent=42，两者 failed=0，stale/rejected/overloaded/active/protocol_errors 均为 0。省略回调与跳过 RETIRE 两项生产变异均 RED，hash 校验精确恢复后 GREEN。主实现复验 focused **9/9**（23.22 秒），controller 独立复验同为 **9/9**（22.89 秒）；任务级独立规格与质量评审通过，无 Critical/Important/Minor。whole-branch 最终评审、完整门禁、最终 HEAD 合同和远端交付仍由 Task 3 后续步骤完成；本切片未新增 CTest，既有 653 总数不是本切片 fresh final-gate 结果。
 
 ---
 

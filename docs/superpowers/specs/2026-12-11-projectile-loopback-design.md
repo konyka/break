@@ -2,20 +2,20 @@
 
 日期：2026-12-11
 
-状态：设计待 TDD 实现；只针对生产 core_app 服务端与独立测试客户端，不是完整生产客户端、远端实体或完整 CryENGINE 完成声明。
+状态：Tasks 1–2 已由 `a74da4b0a72ec5652987f12d3177037c1e056010` 实现，任务级独立规格/质量评审通过且无 Critical/Important/Minor；Task 3 的 whole-branch 最终评审、完整门禁、最终 HEAD 合同与远端交付仍待完成。只针对生产 core_app 服务端与独立测试客户端，不是完整生产客户端、远端实体或完整 CryENGINE 完成声明。
 
 ## 1. 当前事实与目标
 
-当前已交付基线为 `b4054a1a886561f731bc710dcfab3ac483726140`。已有：
+本设计起点为 `b4054a1a886561f731bc710dcfab3ac483726140`。已有：
 
 - `BreakCombatSession` 的可选 SPAWN/RETIRE 回调和显式 BRPJ publisher。
 - `BreakProjectileSession` 的单认证上游、真实 decode/store apply、统计与生命周期。
 - core_app 的真实 Snowflake TLS + AUTH-v2 弹丸服务端，以及 `test_core_app_net_client` 的独立 raw-socket 客户端。
 - 两条现有 CTest：`test_core_app_network_combat_projectile` 和 `..._drop`。
 
-尚未把这些部分接起来：core_app 没有设置 `emit_projectile`，独立客户端没有 receiver，现有测试只验证 BRCE/Aspect 战斗结果。
+设计起点尚未把这些部分接起来：core_app 没有设置 `emit_projectile`，独立客户端没有 receiver，当时测试只验证 BRCE/Aspect 战斗结果。Tasks 1–2 现已完成下述接线，实际结果见 §6–7。
 
-本切片交付：
+本切片已交付：
 
 1. core_app 在 projectile 模式下实际产生并显式发布 BRPJ，hitscan/default-off 不新增 BRPJ。
 2. 生产 trace 暴露 BRPJ 实际出站接受/失败计数。
@@ -143,14 +143,14 @@ projectile_spawned=<u64> projectile_retired=<u64> projectile_stale=<u64>
 projectile_rejected=<u64> projectile_overloaded=<u64> projectile_active=<u32>
 ```
 
-所有值来自真实 receiver stats 和 store active_count。预期：
+所有值来自真实 receiver stats 和 store active_count。最终实测：
 
-| 场景 | spawned | retired | stale/rejected/overloaded | active | 服务端 BRPJ sent/failed |
-|---|---:|---:|---:|---:|---:|
-| combat-projectile | 16 | 16 | 0 | 0 | 32 / 0 |
-| combat-projectile-drop | 21 | 21 | 0 | 0 | 42 / 0 |
+| 场景 | accepted | spawned | retired | stale/rejected/overloaded | active | 服务端 BRPJ sent/failed |
+|---|---:|---:|---:|---:|---:|---:|
+| combat-projectile | 16 | 16 | 16 | 0 | 0 | 32 / 0 |
+| combat-projectile-drop | 21 | 21 | 21 | 0 | 0 | 42 / 0 |
 
-原报告前缀、服务端既有统计和离线 non-network trace 断言保持。CTest driver 必须同时检查客户端新字段与服务端新计数，不能仅凭进程退出或旧字段判 GREEN。
+两者 `protocol_errors=0`。原报告前缀、服务端既有统计和战斗/伤害/死亡、重复请求、离线 non-network trace 断言均保持并通过。CTest driver 同时检查客户端新字段与服务端新计数，不仅凭进程退出或旧字段判 GREEN。
 
 ## 7. TDD、故障注入与完整门禁
 
@@ -164,6 +164,15 @@ projectile_rejected=<u64> projectile_overloaded=<u64> projectile_active=<u32>
 2. core_app 回调跳过 RETIRE：客户端最终 active 非零/retired 不足，必须 RED。
 
 每项精确恢复后重跑 GREEN。已有 codec、store、Session producer/publisher 和 receiver 变异记录不回溯冒充本真实回路变异。
+
+Tasks 1–2 的实际证据为：
+
+- 未接线 core_app 上两条真实回路均因缺 BRPJ 在首 SHOT 关联处 RED，2/2 FAILED（24.10 秒）；实现后两条均 GREEN（23.24 秒）。
+- 主实现 focused 复验为 **9/9 PASS（23.22 秒）**；controller 独立观察同一 focused 集合为 **9/9 PASS（22.89 秒）**。hitscan/default-off 不配置 producer、不初始化 receiver、不产生 BRPJ，两个新生产计数均为零。
+- 省略 core_app 回调与跳过 RETIRE 两项生产变异均使两条真实回路 RED；精确恢复后分别为 **2/2 PASS（23.23 秒）** 和 **2/2 PASS（23.08 秒）**。
+- 新 parity id 为 `CRY-NETWORK-PROJECTILE-LOOPBACK-001`，证据仅为 **source-derived + unit + real production-server/independent-client loopback**。旧 SPAWN/SESSION/RECEIVE 条目的证据等级不回溯提升。
+
+Task 3 的 whole-branch 最终评审和下列完整门禁仍未执行；本切片没有新增 CTest。既有 **653** 总数属于前序 receiver 切片的完整回归记录，不是本切片 fresh final-gate 结果。本切片也不预写 sanitizer、全部 fuzz、no-tests、最终 HEAD 或远端结果。
 
 完整验证包括：
 

@@ -379,7 +379,7 @@ macOS Snowflake 选择式本地注册由 30 增至 **31**；这只是配置/合�
 
 真实 `BreakNetReactor` 测试直接轮询 outbound queue，覆盖单播/广播 recipient、slot 顺序、message id、v1、88 字节 canonical payload、解码字段、关闭接收者、256 项队列 OVERLOAD 和失败隔离。Task 1 最终 focused CTest **5/5（7.11 秒）**；Task 2 Session **33/33**、focused **3/3（0.02 秒）**；Task 3 Session **35/35**、focused **4/4（0.02 秒）**。这些是实现报告的既有 focused 结果，不是本切片的全量或 sanitizer 结果。
 
-core_app 尚未配置 `emit_projectile`，不会自动产生或广播新 BRPJ 流量；`break_combat` 在 Snowflake 构建中对 `break_projectile_replica` 的生产链接也不等于 core_app 接线。该 producer 切片未交付 BRPJ 接收或客户端 store 生命周期；后续独立 receiver 已交付这两项库级能力，见下节。远端实体/表现、位置/物理状态复制、预测与远端 Launch 仍未交付。本切片没有 BRPJ socket loopback、动态 Cry、跨机、实体平台、native/CI 通过证据；Task 4 完整本地门禁已实测 **652 项 = 648 PASS + 4 SKIP + 0 FAIL**。首轮验证提交 `1d2bb0b9b518ca434eb3315d160ab09500f050eb` 的三项最终 HEAD 合同通过并已 fast-forward 推送；首轮 CI 为 NOT RUN、PR 为无，最终完整 SHA 由最终远端核对记录。
+该 producer 切片时点的 core_app 尚未配置 `emit_projectile`，不会自动产生或广播新 BRPJ 流量；`break_combat` 在 Snowflake 构建中对 `break_projectile_replica` 的生产链接也不等于当时的 core_app 已接线。该 producer 切片未交付 BRPJ 接收或客户端 store 生命周期；后续独立 receiver 已交付这两项库级能力，见下节。远端实体/表现、位置/物理状态复制、预测与远端 Launch 仍未交付。该 producer 切片当时没有 BRPJ socket loopback、动态 Cry、跨机、实体平台、native/CI 通过证据；当前真实 BRPJ 回路见文末 2026-12-11 记录，不回溯提升本节证据等级。Task 4 完整本地门禁已实测 **652 项 = 648 PASS + 4 SKIP + 0 FAIL**。首轮验证提交 `1d2bb0b9b518ca434eb3315d160ab09500f050eb` 的三项最终 HEAD 合同通过并已 fast-forward 推送；首轮 CI 为 NOT RUN、PR 为无，最终完整 SHA 由最终远端核对记录。
 
 
 ## 补充（2026-12-10）：BRPJ 单上游 Session receiver 的真实接收语义
@@ -403,4 +403,22 @@ core_app 尚未配置 `emit_projectile`，不会自动产生或广播新 BRPJ �
 
 实现提交为 `67b2586b90d438d757f8967466671f73052062b2` 和 `636fad7125f59f0c0207d5a5241196f826bcfdfa`。最终任务报告记录 receiver **10/10**、既有 replica **10/10**、focused CTest **5/5（0.02 秒）**；接受错误连接、STALE 错计 SPAWN、满容量覆盖、换代清 event 高水位、非 owner 释放和 RETIRE 补 owner 六项变异均实际 RED，并在精确恢复后 GREEN。新契约为 `CRY-NETWORK-PROJECTILE-RECEIVE-001`，证据只含 **source-derived + unit + real Session/store handler**。
 
-core_app/core_app_remote 仍未创建或管理 receiver，也没有设置 `emit_projectile`；没有新增 BRPJ socket loopback、远端实体/表现、位置/物理状态复制、预测或远端 Launch。whole-branch 终审及 `c57ed542` 的 NULL stats 修复复审已完成，无开放发现。本 receiver 的 focused **11/11**、全部 fuzz **36/36**、库级 sanitizer 和 **653 项 = 649 PASS + 4 SKIP + 0 FAIL** 的完整本地回归已实测；首轮验证提交 `ec8b0b650ab91fbea260fdf99e14e30d74463522` 的三项最终 HEAD 合同已通过并 fast-forward 推送；首轮 CI=NOT RUN、PR=[]，最终状态提交不预写自身 SHA。既有其它切片的 652 项结果没有转记成本 receiver 的门禁收据。
+截至该 receiver 切片，core_app/core_app_remote 仍未创建或管理 receiver，core_app 也没有设置 `emit_projectile`，且尚无 BRPJ socket loopback；这些当时边界由文末 2026-12-11 的真实回路记录收窄，但本节 `CRY-NETWORK-PROJECTILE-RECEIVE-001` 仍只保留原证据等级。远端实体/表现、位置/物理状态复制、预测和远端 Launch 仍未交付。该 receiver 切片的 whole-branch 终审及 `c57ed542` 的 NULL stats 修复复审已完成，无开放发现。本 receiver 的 focused **11/11**、全部 fuzz **36/36**、库级 sanitizer 和 **653 项 = 649 PASS + 4 SKIP + 0 FAIL** 的完整本地回归已实测；首轮验证提交 `ec8b0b650ab91fbea260fdf99e14e30d74463522` 的三项最终 HEAD 合同已通过并 fast-forward 推送；首轮 CI=NOT RUN、PR=[]，最终状态提交不预写自身 SHA。既有其它切片的 652 项结果没有转记成本 receiver 的门禁收据。
+
+
+## 补充（2026-12-11）：BRPJ 真实 socket 接收回路
+
+`a74da4b0a72ec5652987f12d3177037c1e056010` 在不修改 Snowflake、不新增 CTest 的前提下接通既有生产服务端与独立测试客户端。core_app 仅在 projectile 模式设置 `emit_projectile/emit_projectile_user`，typed 回调使用显式 `break_combat_session_publish_projectile_all`；hitscan/default-off 不产生 BRPJ，`projectile_events_sent/projectile_send_failed` 均为零。生产 `network_combat_stats` 尾部现追加这两个真实 Session 计数，原字段和顺序不变。
+
+独立客户端仍使用实际 TLS/AUTH-v2 socket、初始快照/健康和真实 welcome。它在首发现场请求前，以 welcome 的非零 session id 绑定真实 `BreakSessionManager` 与 `BreakProjectileSession`，open receiver 后才期待 BRPJ。每个实际 `0x4023` socket envelope 被转换为借用 payload 的 `BreakNetEvent`，同步交给 `break_session_manager_apply_adapter_event`，由真实 handler decoder/store apply 更新镜像；测试客户端不直接调用 store apply。manager 的本地认证推进只是独立测试适配，不是生产客户端 Session transport。
+
+SPAWN 校验 owner、host=0、weapon=1、snapshot level、非零 projectile/event id 和保存请求的原始位置/方向分量；RETIRE 校验同一 projectile id 与 IMPACT。BRPJ 与 BRCE 共用严格递增的观察高水位，SHOT 还须匹配最近 SPAWN 的 transaction 且其 event id 更大。完成条件要求精确 spawned/retired、零 stale/rejected/overloaded 和真实 store active=0；raw socket close 后按 manager→receiver 顺序销毁。本切片没有新增 receiver 换代场景。
+
+实际最终报告为：
+
+- `combat-projectile`：`accepted=16`、`projectile_spawned=16`、`projectile_retired=16`、`projectile_active=0`、`protocol_errors=0`；服务端 `projectile_events_sent=32 projectile_send_failed=0`。
+- `combat-projectile-drop`：`accepted=21`、`projectile_spawned=21`、`projectile_retired=21`、`projectile_active=0`、`protocol_errors=0`；服务端 `projectile_events_sent=42 projectile_send_failed=0`。
+
+两者 stale/rejected/overloaded 均为零，既有伤害、唯一死亡、delayed hits、quiet frames、重复请求和离线 non-network trace 对比均保留。两条回路实现后为 **2/2 PASS（23.24 秒）**；主实现 focused **9/9 PASS（23.22 秒）**，controller 独立复验 **9/9 PASS（22.89 秒）**。省略 core_app 回调使两条回路因缺 BRPJ 而 RED，跳过 RETIRE 使两者 retired=0、active=1 而 RED；精确恢复后分别 **2/2 PASS（23.23/23.08 秒）**。
+
+新 parity 条目为 `CRY-NETWORK-PROJECTILE-LOOPBACK-001`，证据是 **source-derived + unit + real production-server/independent-client loopback**；旧 SPAWN/SESSION/RECEIVE 条目的证据不因此升级。任务级独立评审无 Critical/Important/Minor，但 whole-branch 最终评审、完整门禁、最终 HEAD 合同和远端交付仍待完成。既有 **653** 项是前序 receiver 的完整回归，不是本切片 fresh final-gate；本切片未新增 sanitizer/full-suite/remote 结果。它仍不是完整生产客户端，不包含远端实体/表现、位置/物理复制、预测、应用层 ACK/重试、远端 Launch、动态 Cry、跨机或实体平台验收。

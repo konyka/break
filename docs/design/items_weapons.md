@@ -147,7 +147,7 @@ ctest --test-dir build-application-tsan \
 
 该基础库切片的直接 `test_break_projectile_replica` 为 **10/10**，包含固定 golden、全截断/尾随、非有限值、非 canonical retire、容量原子性、回放、换代、直接 API 非法输入和真实非 owner 线程。`fuzz_projectile_replica_smoke` 使用独立参考模型，实际 seed=97/2000 轮接受 spawn=249、retire=15、成功应用=44；全部 fuzz **36/36**。容量变异最初在随机序列中存活，加入确定性满槽探针后按预期 RED；恢复后通过。
 
-该基础库切片时点的 Session 可靠投递、core_app/生产客户端、位置/物理状态复制和客户端预测仍未接入；当前独立 Session receiver 只补齐库级接收与镜像应用，不关闭其余缺口，完整 CryENGINE parity 不因此关闭。
+该基础库切片时点没有 Session、core_app 或生产客户端接线。后续独立 Session receiver 先补齐库级接收与镜像应用，现又由独立测试客户端在真实 BRPJ socket loopback 中实际使用，见文末 2026-12-11 记录；这不等于完整生产客户端、远端实体/表现、位置/物理状态复制、预测或远端 Launch 已交付，完整 CryENGINE parity 不因此关闭。
 
 
 ## 补充（2026-12-10）：Session 的可选 BRPJ 生产事件
@@ -158,12 +158,12 @@ ctest --test-dir build-application-tsan \
 
 close/key reuse 不取消权威弹丸，也不改写 SPAWN 的原 owner 或延迟 BRCE DAMAGE 的原 source；close 本身不产生 RETIRE。rebaseline 清旧代 pending/domain 而不补发旧代 RETIRE，并保留共享 event 高水位。同一 kernel 的 projectile id 在换代后继续递增（直接轨迹为 1→2）；实际替换新 kernel/system 时可以从 1 重启，两种场景的 Session event id 都继续为 3/4，没有新增 `fire_sequence` 重置接口。
 
-实现任务已有记录为 Task 2 Session **33/33**、focused CTest **3/3（0.02 秒）**，加入 publisher 后 Task 3 Session **35/35**、focused CTest **4/4（0.02 秒）**。稳定契约为 `CRY-NETWORK-PROJECTILE-SESSION-001`，证据仅限 **source-derived + unit + Snowflake outbound queue**。core_app 没有设置 `emit_projectile`；该 producer 切片当时没有内置 BRPJ 接收 handler 或客户端 store 生命周期，当前独立 `break_projectile_session` 已补齐这两项库级能力，见下节。远端实体/表现、位置/物理复制、预测和远端 Launch 仍未交付。Cry `PostRemoteSpawn()` 源码仍以 `Launch(m_initial_pos, m_initial_vel, m_initial_dir)` 的实际顺序调用，这一观察仅是后续 Launch 约束，不是本切片已执行远端 Launch。动态 Cry、BRPJ socket loopback、跨机和实体平台仍未取得；Task 4 完整本地门禁已实测 **652 项、0 FAIL**；首轮验证提交 `1d2bb0b9` 的三项最终 HEAD 合同通过并已 fast-forward 推送，CI/PR 和最终 SHA 以实际远端收据为准。
+实现任务已有记录为 Task 2 Session **33/33**、focused CTest **3/3（0.02 秒）**，加入 publisher 后 Task 3 Session **35/35**、focused CTest **4/4（0.02 秒）**。稳定契约为 `CRY-NETWORK-PROJECTILE-SESSION-001`，证据仅限 **source-derived + unit + Snowflake outbound queue**。该 producer 切片时点的 core_app 没有设置 `emit_projectile`；该 producer 切片当时没有内置 BRPJ 接收 handler 或客户端 store 生命周期，当前独立 `break_projectile_session` 已补齐这两项库级能力，见下节。远端实体/表现、位置/物理复制、预测和远端 Launch 仍未交付。Cry `PostRemoteSpawn()` 源码仍以 `Launch(m_initial_pos, m_initial_vel, m_initial_dir)` 的实际顺序调用，这一观察仅是后续 Launch 约束，不是本切片已执行远端 Launch。动态 Cry、BRPJ socket loopback、跨机和实体平台在该时点均未取得；后续真实 loopback 见文末 2026-12-11 记录，不回溯提升本项证据；Task 4 完整本地门禁已实测 **652 项、0 FAIL**；首轮验证提交 `1d2bb0b9` 的三项最终 HEAD 合同通过并已 fast-forward 推送，CI/PR 和最终 SHA 以实际远端收据为准。
 
 
 ## 补充（2026-12-10）：BRPJ 单上游接收与真实镜像应用
 
-新增 Snowflake 条件的独立生产源码库 `break_projectile_session` 和公共头 `network/break_projectile_session.h`。`BreakProjectileSession` 创建并拥有真实 `BreakProjectileReplicaStore`，`attach` 只向调用方提供的 `BreakSessionManager` 注册一个 BRPJ handler；它不创建 socket，不与其它连接共享 store，也没有额外 inbound 队列。生产库已经存在不等于 core_app 已接线：当前没有任何 core_app/core_app_remote 创建、配置或销毁该对象的代码。
+新增 Snowflake 条件的独立生产源码库 `break_projectile_session` 和公共头 `network/break_projectile_session.h`。`BreakProjectileSession` 创建并拥有真实 `BreakProjectileReplicaStore`，`attach` 只向调用方提供的 `BreakSessionManager` 注册一个 BRPJ handler；它不创建 socket，不与其它连接共享 store，也没有额外 inbound 队列。生产库存在不等于 core_app/core_app_remote 已拥有 receiver：截至该 receiver 切片，二者均没有创建、配置或销毁 `BreakProjectileSession` 的代码，这一宿主生命周期缺口仍存在；后续真实接收接线位于独立测试客户端，生产 core_app 服务端的 producer 接线见文末 2026-12-11 记录。
 
 生命周期是终身单上游：`open` 要求已 attach、非零 connection 且该 key 在 manager 中为 AUTHENTICATED；一个对象只允许一次成功 open。匹配 key 的 `close` 只停止接收，不清槽、不清统计、不重置 event/projectile 高水位，也不允许同 key 或新 key 再次 open。未 open、已 close 或错误 connection 的输入均为 REJECTED/rejected，handler 返回 false。manager 是 borrowed，必须先销毁 manager 或永久停止 dispatch，再由原 owner 销毁 receiver；非 owner destroy 返回 REJECTED 且不释放 receiver/store。
 
@@ -175,4 +175,17 @@ handler 使用既有 `break_projectile_replica_decode` 和 `break_projectile_rep
 
 实现提交为 `67b2586b90d438d757f8967466671f73052062b2`（生命周期）和 `636fad7125f59f0c0207d5a5241196f826bcfdfa`（真实接收/应用）。任务报告中的最终证据为 receiver **10/10**、既有 replica **10/10**、focused CTest **5/5（0.02 秒）**；六种行为变异均实际 RED，精确恢复后回到 10/10。`CRY-NETWORK-PROJECTILE-RECEIVE-001` 仅使用 **source-derived + unit + real Session/store handler** 证据。
 
-本项没有新增 core_app 接线、BRPJ socket loopback、远端实体/表现、位置/物理复制、预测或远端 Launch。whole-branch 评审及 NULL stats 修复复审已完成，无开放发现；focused **11/11**、全部 fuzz **36/36**、库级 sanitizer 与 **653 项 = 649 PASS + 4 SKIP + 0 FAIL** 的完整本地回归已实测。首轮验证提交 `ec8b0b650ab91fbea260fdf99e14e30d74463522` 的三项最终 HEAD 合同已通过并 fast-forward 推送；最终状态提交不预写自身 SHA，focused 数字没有被外推为外部平台证据。
+本 receiver 切片当时没有新增 core_app 接线或 BRPJ socket loopback；后续真实回路见文末 2026-12-11 记录，不回溯改变 `CRY-NETWORK-PROJECTILE-RECEIVE-001` 的证据等级。远端实体/表现、位置/物理复制、预测和远端 Launch 仍未交付。whole-branch 评审及 NULL stats 修复复审已完成，无开放发现；focused **11/11**、全部 fuzz **36/36**、库级 sanitizer 与 **653 项 = 649 PASS + 4 SKIP + 0 FAIL** 的完整本地回归已实测。首轮验证提交 `ec8b0b650ab91fbea260fdf99e14e30d74463522` 的三项最终 HEAD 合同已通过并 fast-forward 推送；最终状态提交不预写自身 SHA，focused 数字没有被外推为外部平台证据。
+
+
+## 补充（2026-12-11）：生产服务端与独立客户端的真实 BRPJ loopback
+
+实现提交 `a74da4b0a72ec5652987f12d3177037c1e056010` 将既有部分接成真实回路。core_app 只有 `transport.projectile=true` 才配置 `emit_projectile/emit_projectile_user`，回调仍显式调用 `break_combat_session_publish_projectile_all`；hitscan/default-off 保持回调为 NULL，不产生 BRPJ、不分配其 event id，新增生产计数均为零。生产 `network_combat_stats` 在旧字段后追加来自真实 Session 的 `projectile_events_sent/projectile_send_failed`，不把 BRCE 计数混入。
+
+两条既有 projectile CTest 的独立客户端现在于真实初始快照、健康和 session welcome 之后，以 welcome 的实际 session id 建立真实 manager/receiver/store。后续真实 TLS/AUTH-v2 socket envelope 经 `break_session_manager_apply_adapter_event` 进入 receiver；客户端不直接 apply store。本地 manager 的认证状态只是测试客户端 dispatch 适配，不是生产客户端 transport，更不是完整生产客户端。
+
+客户端核对 SPAWN 的 owner、host=0、weapon=1、level、非零 id 以及与保存请求逐分量一致的初始位置/原始方向；BRPJ/BRCE 共用严格事件高水位，SHOT 对照 SPAWN transaction，RETIRE 核对 projectile id 与 IMPACT，并要求最终镜像 active=0。manager 先于 receiver 销毁，raw socket 已先关闭。本切片没有新增 receiver 换代场景。
+
+最终实测：普通回路 `accepted=16`、`spawned=16`、`retired=16`、BRPJ `sent=32 failed=0`；drop 回路 `accepted=21`、`spawned=21`、`retired=21`、BRPJ `sent=42 failed=0`。两者 `stale/rejected/overloaded/protocol_errors=0`、`active=0`，旧战斗/伤害/死亡、重复请求和离线 non-network trace 断言均保留并通过。主实现 focused 为 **9/9 PASS（23.22 秒）**，controller 独立复验为 **9/9 PASS（22.89 秒）**；省略 producer 回调和跳过 RETIRE 两项生产变异均实际 RED，精确恢复后均 GREEN。
+
+新合同 `CRY-NETWORK-PROJECTILE-LOOPBACK-001` 的证据仅为 **source-derived + unit + real production-server/independent-client loopback**，不回溯升级旧 SPAWN/SESSION/RECEIVE 条目。没有新增 CTest；前序 **653** 项完整回归不是本切片 fresh final-gate 结果。完整生产客户端、远端实体/表现、位置/物理复制、预测、应用层 ACK/重试、远端 Launch、动态 Cry、跨机和实体平台仍未交付，whole-branch 最终评审、完整门禁与远端结果另待完成。
