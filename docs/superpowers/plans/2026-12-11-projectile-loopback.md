@@ -34,7 +34,7 @@
 - Consumes: 既有 `BreakProjectileSession`、`BreakSessionManager`、`BreakNetEnvelope`、`BreakNetEvent` 和真实 raw socket。
 - Produces: 两个现有 CTest 对真实 BRPJ 的新验收，不增加 CTest 数量。
 
-- [ ] **Step 1: 在 CombatClient 中加入真实 receiver 所有权和请求/spawn 对照状态**
+- [x] **Step 1: 在 CombatClient 中加入真实 receiver 所有权和请求/spawn 对照状态**
 
 追加以下字段，保持现有字段可用：
 
@@ -51,7 +51,7 @@
 
 在 `combat_send` 中，成功 `combat_aim` 后、第一次 `client_send` 前保存完整 request 并设置 `has_last_request=true`。重复 request 不创建第二份预期弹丸。
 
-- [ ] **Step 2: 实现真实 manager/receiver 的测试客户端初始化和销毁**
+- [x] **Step 2: 实现真实 manager/receiver 的测试客户端初始化和销毁**
 
 加入以下 helper；不得用固定伪 connection 或 mock 替代真实 welcome 的 session id：
 
@@ -98,7 +98,7 @@ static bool projectile_receiver_destroy(CombatClient *client) {
 
 在两个 projectile 场景中，初始健康/session welcome/有效 snapshot 成功后、首帧等待和首发请求前调用 initializer。hitscan/default-off 不调用。
 
-- [ ] **Step 3: 将真实 socket envelope 注入真实 manager/receiver**
+- [x] **Step 3: 将真实 socket envelope 注入真实 manager/receiver**
 
 新增 `projectile_process`，由 `combat_process` 在 message id 为 `BREAK_NET_MESSAGE_ID_PROJECTILE_REPLICA` 时调用，然后立即返回。核心路径为：
 
@@ -146,7 +146,7 @@ RETIRE 必须检查 `has_last_spawn`、匹配 projectile id，且当前两场景
 
 BRCE SHOT 在 `expect_replicas` 时必须额外满足：存在最近 SPAWN、其 projectile id 等于 SHOT transaction、其 event id 小于 SHOT event id。现有 BRCE 的严格 event 高水位检查保留，BRPJ 与 BRCE 共享该观察高水位。
 
-- [ ] **Step 4: 让完成条件真正等待 BRPJ 退役**
+- [x] **Step 4: 让完成条件真正等待 BRPJ 退役**
 
 新增：
 
@@ -170,7 +170,7 @@ static bool projectile_replicas_done(const CombatClient *client, u32 shots) {
 
 重复请求不得增加 spawned/retired；最终 RETIRE 未收到时不能提前完成。hitscan 的 `expect_replicas=false` 保持原完成条件。
 
-- [ ] **Step 5: 写入真实报告与 driver 新断言**
+- [x] **Step 5: 写入真实报告与 driver 新断言**
 
 在两个 projectile 场景的现有报告行尾追加真实 receiver/store 值：
 
@@ -193,7 +193,7 @@ projectile_rejected=<u64> projectile_overloaded=<u64> projectile_active=<u32>
 
 CMake 给现有 `test_core_app_net_client` 链接 `break_projectile_session`；不创建新测试目标、不修改 CI fuzz 列表。
 
-- [ ] **Step 6: 在未接线 core_app 上取得真实 RED**
+- [x] **Step 6: 在未接线 core_app 上取得真实 RED**
 
 Run:
 
@@ -206,7 +206,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 编译链接成功，但生产 core_app 尚未配置 `emit_projectile`；真实回路因没有 SPAWN/RETIRE、receiver 计数不足或新报告字段不满足而 RED。保存实际失败日志，不把旧 BRCE 通过当成新测试通过。
 
-- [ ] **Step 7: 自审测试适配，不提交误导性 GREEN**
+- [x] **Step 7: 自审测试适配，不提交误导性 GREEN**
 
 检查真实 socket、真实 manager/receiver/store 都在路径上，初始化和销毁顺序正确，hitscan 没有 BRPJ 前提。此步保持 RED 现场可供 Task 2 修复，不提交或推送。
 
@@ -224,7 +224,7 @@ Expected: 编译链接成功，但生产 core_app 尚未配置 `emit_projectile`
 - Consumes: Task 1 的真实 RED。
 - Produces: 生产 projectile 回调和 `network_combat_stats` 尾部 `projectile_events_sent/projectile_send_failed`。
 
-- [ ] **Step 1: 接入 core_app 的可选 typed producer**
+- [x] **Step 1: 接入 core_app 的可选 typed producer**
 
 在 `core_app_combat.c` 增加：
 
@@ -237,7 +237,7 @@ static void runtime_emit_projectile(void *user, const BreakProjectileReplicaEven
 
 创建 Session config 时，只有 `runtime->transport.projectile` 才设置该回调及 user；其它模式保持 NULL。既有 BRCE `runtime_emit` 不变，不在回调中修改 World 或回滚权威状态。
 
-- [ ] **Step 2: 追加真实生产统计**
+- [x] **Step 2: 追加真实生产统计**
 
 在 `network_combat_stats` 的既有 `projectile_errors` 后、换行前追加：
 
@@ -256,7 +256,7 @@ combat_projectile_drop：projectile_events_sent=42 projectile_send_failed=0
 
 这些值不得由客户端预期或硬编码生产 trace 伪造；必须来自真实 Session 统计。
 
-- [ ] **Step 3: 重跑真实回路至 GREEN**
+- [x] **Step 3: 重跑真实回路至 GREEN**
 
 Run:
 
@@ -271,7 +271,7 @@ Expected: 两条现有真实 TLS/AUTH-v2 回路 GREEN；普通场景 accepted=16
 
 若失败，先定位是 producer、socket、manager 适配、字段/顺序还是完成条件，不用删除断言获得 GREEN。
 
-- [ ] **Step 4: 回归 hitscan、receiver 和既有 Session**
+- [x] **Step 4: 回归 hitscan、receiver 和既有 Session**
 
 Run:
 
@@ -282,7 +282,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 9/9 PASS；hitscan/default-off 没有 BRPJ 前提，原有 receiver/Session 测试不回归。
 
-- [ ] **Step 5: 两项真实生产变异**
+- [x] **Step 5: 两项真实生产变异**
 
 分别临时：
 
@@ -291,7 +291,7 @@ Expected: 9/9 PASS；hitscan/default-off 没有 BRPJ 前提，原有 receiver/Se
 
 每项精确恢复后重跑两条回路 GREEN。不得把旧的库级变异报告冒充这两项真实回路证据。
 
-- [ ] **Step 6: 提交生产接线**
+- [x] **Step 6: 提交生产接线**
 
 ```bash
 git add engine/apps/core_app/core_app_combat.c \
@@ -300,6 +300,8 @@ git add engine/apps/core_app/core_app_combat.c \
   engine/tests/test_core_app_network.cmake engine/CMakeLists.txt
 git commit -m "feat(core_app): replicate projectile events over Snowflake"
 ```
+
+执行记录：Tasks 1–2 作为一个 TDD 闭环由 `a74da4b0a72ec5652987f12d3177037c1e056010` 交付，没有提交中间 RED。未接线 core_app 上两条真实回路均因缺 BRPJ 而 RED；生产接入后普通回路为 16 次 SPAWN/RETIRE、服务端 sent=32，drop 为 21/21、sent=42，stale/rejected/overloaded/active 均为 0。省略回调与跳过 RETIRE 两项生产变异均 RED，hash 校验精确恢复后 GREEN。主实现复验 focused **9/9**（22.89 秒），独立任务评审规格与质量通过，无 Critical/Important/Minor。
 
 ---
 
