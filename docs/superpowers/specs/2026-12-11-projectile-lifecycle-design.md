@@ -2,13 +2,13 @@
 
 日期：2026-12-11
 
-状态：设计待 TDD 实现；只覆盖独立测试客户端中的真实 core_app 换关卡与重连，不是完整生产客户端、远端实体或完整 CryENGINE 完成声明。
+状态：Tasks 1–2 已实现并取得真实 Linux loopback/focused 证据；Task 3 的本地完整门禁已完成，验证提交、最终 HEAD 合同与远端交付仍待完成。只覆盖独立测试客户端中的真实 core_app 换关卡与重连，不是完整生产客户端、远端实体或完整 CryENGINE 完成声明。
 
 ## 1. 当前事实与目标
 
-当前已交付基线为 `8e46db1165c85f7505e0124ccbf1513258e4268b`。core_app 已在 projectile 模式实际发布 BRPJ，独立 `test_core_app_net_client` 已把真实 TLS/AUTH-v2 socket envelope 经真实 manager/receiver/store 应用。普通和 drop 回路分别验证 16/16 与 21/21 次 SPAWN/RETIRE。
+实现前基线为 `8e46db1165c85f7505e0124ccbf1513258e4268b`。core_app 已在 projectile 模式实际发布 BRPJ，独立 `test_core_app_net_client` 已把真实 TLS/AUTH-v2 socket envelope 经真实 manager/receiver/store 应用。普通和 drop 回路分别验证 16/16 与 21/21 次 SPAWN/RETIRE。
 
-当前真实客户端仍缺两项接线：
+该基线的真实测试客户端仍缺两项接线：
 
 - 新 level 快照只替换本地 snapshot，没有调用 receiver 的显式 rebaseline。
 - 重连没有真实 projectile 场景证明旧 manager/receiver 被销毁、新 welcome 得到新对象。
@@ -65,15 +65,15 @@ Snowflake 保持 `/home/timeshift/opensource/snowflake` pin `c72c6285fac34bd0e0f
 
 ## 5. 真实重连与新 receiver
 
-重连必须按以下顺序：
+实际重连按以下顺序执行：
 
-1. 完成当前弹丸并确认 active=0。
-2. 读取旧 receiver 的真实 stats，把 spawned/retired 加入 `replica_spawned_base` 和 `replica_retired_base`，只累计一次。
-3. 关闭 raw socket，销毁旧 manager，再由原 owner 销毁旧 receiver；结果经 `check` 影响测试退出。
-4. 清空当前 request/spawn 有效标志，但保留全局 event 高水位、战斗累计值和统计 base。
-5. 用真实 `client_open`/`client_auth` 建立新 TLS/AUTH-v2 连接，取得新初始快照/健康和新 session welcome。
-6. 使用该新 welcome 的非零 session id 创建并打开新的 manager/receiver，使用当前 level 和容量 64。
-7. 只有全部成功才重新设置 `expect_replicas=true`；增加实际 receiver 初始化计数。
+1. 完成当前弹丸并确认 active=0，保存旧 session id 和 event 高水位。
+2. 先关闭实际 raw socket。
+3. `projectile_receiver_disconnect` 读取旧 receiver 的真实 stats，把 spawned/retired 加入 `replica_spawned_base` 和 `replica_retired_base`，只累计一次；随后先清 request/spawn 有效标志，再销毁旧 manager，最后由原 owner 销毁旧 receiver。销毁结果经 `check` 影响测试退出。
+4. 清 `has_snapshot` 和 `health_valid`，使旧快照/旧健康不能满足新连接的等待；保留全局 event 高水位、战斗累计值和统计 base。
+5. 用真实 `client_open`/`client_auth` 建立新 TLS/AUTH-v2 连接，必须重新取得新初始快照/健康和新 session welcome。
+6. 确认新 welcome 的 session id 非零且不同于旧 id，用它创建并打开新的 manager/receiver，使用当前 level 和容量 64。
+7. 只有 attach、bind、AUTHENTICATED 和一次性 open 全部成功才重新设置 `expect_replicas=true`，清 request/spawn 有效标志并增加实际 receiver 初始化计数。
 
 不得在旧对象 close 后重开，不得复用旧 manager 的 connection key，也不得把旧 store 的活跃状态带入新 receiver。新连接的 store 初始 active=0。
 
@@ -104,12 +104,14 @@ fixed-dt-ns 16666667
 
 CTest `test_core_app_network_combat_projectile_lifecycle` 使用真实 core_app projectile 参数、TLS fixture 和该 scenario。客户端使用原普通 projectile 的 7 点伤害/15 次致死序列，之后追加：
 
-1. 等待 level=2 并完成 rebaseline。
-2. 新代第一发 projectile id=1，健康 100→93，无新增 DEATH；receiver 累计总数为 17/17，active=0。
+1. 在原序列完成且 active=0 后等待 level=2 并完成 rebaseline；scenario 保留 tick 500 换级，随后再等待 25 个实际 fixture frames。
+2. 以全局唯一 request sequence=17 发射新代第一发；其 projectile id/BRCE shot transaction=1，健康 100→93，无新增 DEATH；receiver 累计总数为 17/17，active=0。
 3. 真实重连并创建新 receiver，初始 active=0。
-4. 重连后再发射一发，健康 93→86，无新增 DEATH；累计总数为 18/18，active=0。
+4. 以全局唯一 request sequence=18 再发射一发；新 kernel 的 projectile id/BRCE shot transaction=2，健康 93→86，无新增 DEATH；累计总数为 18/18，active=0。
 
-最终预期：
+request sequence 只用于全局请求去重；projectile id 与 BRCE SHOT transaction 来自新 kernel 的 `shot.fire.sequence`，换代后为 1→2，不能与 request sequence 混为同一编号。
+
+实际 Linux loopback 最终报告：
 
 ```text
 accepted=18
@@ -118,6 +120,8 @@ damage_events=17
 death_events=1
 health=86
 dead=0
+delayed_hits=17
+quiet_frames=1
 protocol_errors=0
 projectile_spawned=18
 projectile_retired=18
@@ -129,7 +133,7 @@ projectile_rebaselines=1
 projectile_initializations=2
 ```
 
-生产服务端预期 accepted=18、events_sent=36、projectiles_launched=18、projectile_impacts=18、projectile_events_sent=36，rejected/send_failed/tick/projectile 等既有错误计数均为零。原普通/drop 测试的 16/21 计数不变。
+生产服务端实际为 `accepted=18 rejected=0 duplicates=1 events_sent=36 send_failed=0 aspect_errors=0 bind_errors=0 tick_errors=0 projectiles_launched=18 projectile_impacts=18 projectile_blocked=0 projectile_expired=0 projectile_errors=0 projectile_events_sent=36 projectile_send_failed=0`。两个真实 welcome 对应两个不同的非零 session。原普通/drop 测试的 16/21 计数不变。
 
 新报告字段必须来自真实 rebaseline/初始化计数，不能在 client 或 driver 中硬编码伪造。driver 同时核对客户端和服务端字段，并保留真实双进程退出、TLS/AUTH-v2、session welcome 和离线 non-network trace 比较。
 
@@ -149,20 +153,29 @@ projectile_initializations=2
 - 新生命周期回路、原普通/drop、hitscan、receiver、Session、registry、core_app combat/net transport、公共 C++20 与 CI 执行语义。
 - 全部 fuzz、no-tests `core_app`、适用 ASan+UBSan/LSan（含新真实回路）和 TSan 直接库测试。
 - 完整普通构建、显式 fuzz target、未过滤 CTest、仓库合同与 `git diff --check`。
-- 新增一个 CTest 后，推导总数为 **654 = 650 PASS + 4 个既有 SKIP + 0 FAIL**，fuzz 为 36；以实际输出为准，skip 不计 PASS。
+- 新增一个 CTest 后实测 **654 = 650 PASS + 4 个既有 SKIP + 0 FAIL（375.29 秒）**，fuzz 为 **36/36 PASS（6.61 秒）**；skip 不计 PASS。命名、源码编码和 CI 执行语义合同 **3/3 PASS（3.51 秒）**。
 
 独立 whole-branch 评审检查换代调用时机、event 高水位、一次性 open、统计基数、重连所有权、报告是否真实，以及是否把本切片误写为在飞取消、跨连接反重放或完整生产客户端。
 
 最终 HEAD 重跑 crash/compat/CTest 配置合同；远端仍是祖先时才 fast-forward 推送，核对完整 SHA、Actions 和 PR，不强推、不合入 master。
+
+### 当前实现与证据（2026-12-11）
+
+计划提交为 `44de7936`；实现提交为 `949f408f3870cfefa07ecad950f3bb9a846e5077` 和 `07057c8ae93d0c2247280784d46aaa2db5b50567`。后者让统计查询失败直接形成失败诊断，不再把 base 与无效 sentinel 包装成正常总数；成功报告仍严格使用 base+current。
+
+实现者最初观察到真实新代 STALE RED，但未保留原始 STALE 行，不能补写为现存日志证据。parent 随后以受控变异重新取得并保存原始日志：CI selection、跳过 rebaseline、保留旧 receiver 三项均 RED，精确恢复后均 GREEN；日志位于本机 `build-baseline/projectile-lifecycle-tdd/`，是未提交的构建产物，不是新增测试。任务阶段 focused 证据为 implementer 报告的计划精确 regex **11/11 PASS**，以及 parent 的生命周期 **1/1 PASS** 和上述受控恢复；最终 parent focused 为 **13/13 PASS（24.00 秒）**。
+
+规格评审在 Minor 修正后为 **SPEC PASS**，质量评审在 Minor 修正后为 **QUALITY PASS**；whole-branch 独立评审为 **WHOLE-BRANCH PASS**，无 Critical/Important，唯一 Minor 的 event 高水位归属措辞已修正并确认 ADDRESSED。macOS Snowflake workflow 选择式现配置 **32** 项，只有注册覆盖证据，没有远端 macOS 执行。parent 已实测 focused **13/13 PASS（24.00 秒）**、全部 **36/36** fuzz（6.61 秒）、ASan+UBSan/LSan **9/9 PASS（23.78 秒）** 和直接库 TSan receiver/Session/replica **10/10、35/35、10/10**，no-tests `core_app` 构建通过。完整未过滤 CTest 实测 **654 项 = 650 PASS + 4 SKIP + 0 FAIL（375.29 秒）**，完整普通构建、显式 fuzz targets、全量前后的 no-tests 构建与仓库合同 **3/3（3.51 秒）** 均通过；最终 HEAD **3/3** 合同、推送和远端核对仍为 **PENDING**。直接 TSan 不外推为全进程 Lua/core_app TSan。
 
 ## 8. 后续分解
 
 1. 在飞弹丸中途换级、连接中断与资源/实体类清理。
 2. 正式生产客户端的 receiver/store 生命周期与只读远端实体/表现。
 3. 位置/物理状态复制、校正、预测与完整远端 Launch。
-4. 动态 Cry 差分、跨机和实体平台验收。
+4. 动态 Cry 差分、跨机、实体平台与真实 GPU 验收。
+5. 跨连接旧包重放注入与全进程 Lua/core_app TSan。
 
-这些后续不属于本切片完成范围，长期 CryENGINE parity 继续 active。
+这些后续不属于本切片完成范围；长期精确 CryENGINE v3.1.2 Build 1742 parity 仍未完成并继续 active。
 
 ## 9. 自动模式决策记录
 

@@ -2713,3 +2713,20 @@ CI 配置中的 macOS Snowflake 选择式加入新场景，注册/执行合同�
 最终普通报告为 `accepted=16 spawned=16 retired=16 active=0 protocol_errors=0`，服务端 BRPJ `sent=32 failed=0`；drop 报告为 `accepted=21 spawned=21 retired=21 active=0 protocol_errors=0`，服务端 BRPJ `sent=42 failed=0`。两者 stale/rejected/overloaded 均为零，旧战斗/伤害/死亡/duplicate/offline 断言均保留。主实现 focused **9/9 PASS（23.22 秒）**，controller 独立复验 **9/9 PASS（22.89 秒）**；省略回调与跳过 RETIRE 的生产变异均 RED，精确恢复后 GREEN。
 
 新 parity id 为 `CRY-NETWORK-PROJECTILE-LOOPBACK-001`，证据仅限 **source-derived + unit + real production-server/independent-client loopback**；旧 SPAWN/SESSION/RECEIVE 证据不回溯升级。whole-branch 终审发现 RETIRE 前置顺序与 hitscan 计数漏洞，已由 `bd6ba271` 修复并通过 scoped 复审，无开放发现。本切片的 focused **12/12**、全部 fuzz **36/36**、真实回路 ASan+UBSan/LSan **8/8** 与 **653 项 = 649 PASS + 4 SKIP + 0 FAIL** 的完整本地回归均已实测。没有新增 CTest；首轮验证提交 `aafc1ba113495a783349663e978b49e0938c8c1e` 的三项最终 HEAD 合同已通过并 fast-forward 推送；最终状态提交不预写自身 SHA。远端实体/表现、位置/物理复制、预测、应用层 ACK/重试、远端 Launch、动态 Cry、跨机和实体平台仍未交付。
+
+
+## 补充（2026-12-11）：独立 projectile 客户端的换代与重连验收
+
+计划 `44de7936` 的 Tasks 1–2 已由 `949f408f3870cfefa07ecad950f3bb9a846e5077` 和 `07057c8ae93d0c2247280784d46aaa2db5b50567` 实现。新增 CTest `test_core_app_network_combat_projectile_lifecycle`、scenario `engine/tests/data/core_app_projectile_lifecycle.scenario` 和测试客户端模式 `combat-projectile-lifecycle`。它启动真实 core_app projectile 服务端并使用 TLS/AUTH-v2，但接收端仍是独立测试客户端；没有向正式 `core_app --connect`、`core_app_remote` 或完整生产客户端接入 projectile receiver。
+
+`combat_process` 在新 snapshot 的协议/decode/shape 全部成功且 level 变化时，于替换旧 snapshot 前执行真实 receiver rebaseline；同 level 不调用，失败只增加 protocol error 并返回。store 清活跃槽与代内 projectile 高水位而保留 event 高水位。scenario 保留 tick 500 换级，原弹丸序列完成且 active=0 后才进入 level 2，再等待 25 个实际 fixture frames；没有宣称在飞取消。
+
+生命周期重连先 `client_close` 实际 socket，再调用断开 helper：旧 spawned/retired 恰好一次加入 base，清 request/spawn 有效标志，manager 先于 receiver 销毁。`has_snapshot=false`、`health_valid=false` 强制等待新连接自己的初始状态；新 TLS/AUTH-v2 必须取得 fresh snapshot/health 和不同非零 welcome session，再以新实际 session id 创建新 manager/receiver。没有重用一次性 open 对象。最终统计成功时使用 base+current，普通换级和最终 destroy 不重复累计；查询失败不再包装为正常报告。
+
+新代与重连后的 request sequence 分别为 **17、18**，只负责全局请求去重。对应新 kernel 的 projectile id/BRCE SHOT transaction 为 **1、2**，来自 `shot.fire.sequence`；driver 分别断言两种编号，未把它们错误等同。
+
+真实 Linux loopback 报告为 `accepted=18 duplicates=1 damage_events=17 death_events=1 health=86 dead=0 delayed_hits=17 quiet_frames=1 protocol_errors=0 projectile_spawned=18 projectile_retired=18 projectile_stale=0 projectile_rejected=0 projectile_overloaded=0 projectile_active=0 projectile_rebaselines=1 projectile_initializations=2`。服务端 `accepted=18 rejected=0 duplicates=1 events_sent=36 send_failed=0 aspect_errors=0 bind_errors=0 tick_errors=0 projectiles_launched=18 projectile_impacts=18 projectile_blocked=0 projectile_expired=0 projectile_errors=0 projectile_events_sent=36 projectile_send_failed=0`。实际有两个不同非零 welcome/session；旧 projectile/drop 计数、双进程退出和离线 non-network trace 比较未弱化。
+
+implementer 最初观察到真实新代 STALE RED，但原始 STALE 行未保留；parent 后续在本机 `build-baseline/projectile-lifecycle-tdd/` 留存 CI selection、no-rebaseline、retained-old-receiver 的受控 RED/恢复 GREEN 日志。它们是构建产物而非提交内测试。当前证据是 implementer 报告的计划精确 regex **11/11 PASS**、parent 生命周期 **1/1 PASS** 及恢复结果；规格/质量评审在 Minor 修正后为 **SPEC PASS**/**QUALITY PASS**。
+
+新增 `CRY-NETWORK-PROJECTILE-LIFECYCLE-001`，只声明 source-derived、unit/focused 和真实生产服务端/独立客户端 Linux loopback，不回溯升级旧 parity 行。macOS Snowflake workflow 的 **32** 项仅为注册配置，远端未运行；parent 已实测 focused **13/13 PASS（24.00 秒）**、全部 fuzz **36/36 PASS（6.61 秒）**、ASan+UBSan/LSan **9/9 PASS（23.78 秒）**、TSan 直接 receiver/Session/replica **10/10、35/35、10/10**，no-tests `core_app` 构建通过；未过滤 CTest 实测 **654 项 = 650 PASS + 4 SKIP + 0 FAIL（375.29 秒）**，仓库合同 **3/3 PASS（3.51 秒）**；最终 HEAD 3/3 合同待验证提交后执行。在飞取消、跨连接旧包重放注入、完整生产客户端、远端实体/表现、位置/物理复制、预测、远端 Launch、动态 Cry 差分、跨机、实体平台/GPU 与全进程 Lua/core_app TSan 仍是剩余边界，长期精确 CryENGINE v3.1.2 Build 1742 parity 未完成。

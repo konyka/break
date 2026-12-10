@@ -36,7 +36,7 @@
 - Consumes: 现有 receiver、manager、raw socket 和 core_app projectile 回路。
 - Produces: `test_core_app_network_combat_projectile_lifecycle`、客户端 `combat-projectile-lifecycle` 模式和真实换代/重连验收。
 
-- [ ] **Step 1: 加入跨重连统计与真实生命周期计数**
+- [x] **Step 1: 加入跨重连统计与真实生命周期计数**
 
 给 `CombatClient` 追加：
 
@@ -69,7 +69,7 @@ projectile_rebaselines=<u64> projectile_initializations=<u64>
 
 这两个值来自实际状态计数，不能用常量伪造。已有 receiver stats/active 字段保持真实查询；`lifecycle=false` 的普通/drop 报告格式和值逐字不变。
 
-- [ ] **Step 2: 加入专用 scenario、client mode 和 CTest**
+- [x] **Step 2: 加入专用 scenario、client mode 和 CTest**
 
 创建精确场景：
 
@@ -97,7 +97,7 @@ static void scenario_combat_projectile_lifecycle(void) {
 
 driver 注册 `combat_projectile_lifecycle`，映射到上述 client mode 和 projectile 服务端参数，并使用专用 scenario。原普通/drop 分支不改期望。
 
-- [ ] **Step 3: 先让 CI 注册合同 RED，再补选择式**
+- [x] **Step 3: 先让 CI 注册合同 RED，再补选择式**
 
 在 `test_ci_execution_semantics.cmake` 对 Snowflake 真实 socket step 增加 `test_core_app_network_combat_projectile_lifecycle` 的存在检查，并把注册/执行总数从 31 改为 32。先运行：
 
@@ -108,7 +108,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error \
 
 Expected: 因 workflow 尚无新生命周期测试而 RED。随后把新 CTest 名加入 `.github/workflows/ci.yml` 的既有 Snowflake 正则，并把两个 31 计数改为 32，再重跑 GREEN。CI 配置只证明注册覆盖，不写远端通过。
 
-- [ ] **Step 4: 写入真实 driver 的新生命周期断言**
+- [x] **Step 4: 写入真实 driver 的新生命周期断言**
 
 新 MODE 分支要求客户端实际报告：
 
@@ -132,7 +132,7 @@ projectile_events_sent=36 projectile_send_failed=0
 
 保留双进程退出、TLS/AUTH-v2 和离线 non-network trace 比较。新 MODE 分支还必须断言 `peer_welcome_count == 2`、`server_auth_count == 2`，并沿用公共的不同非零 session 校验；不得强制重用 id。原普通/drop 仍只应有一个 welcome。
 
-- [ ] **Step 5: 取得真实换代 RED**
+- [x] **Step 5: 取得真实换代 RED**
 
 此时尚未修改 snapshot 的 receiver rebaseline。构建并运行：
 
@@ -161,7 +161,7 @@ Expected: 新场景完成原弹丸序列并到达 level=2；由于没有 receive
 - Consumes: Task 1 的真实新代 STALE RED。
 - Produces: 公共 snapshot rebaseline 和真实重连生命周期；不改 core_app 生产协议。
 
-- [ ] **Step 1: 在覆盖新 snapshot 前执行真实 rebaseline**
+- [x] **Step 1: 在覆盖新 snapshot 前执行真实 rebaseline**
 
 在 `combat_process` 的 snapshot decode/shape 成功后、写入 `client->snapshot=next` 前加入：
 
@@ -200,7 +200,7 @@ static bool combat_wait_level(CombatClient *client, u64 target_level) {
 
 保留 `SHOT.transaction == last_spawn_projectile_id` 及 RETIRE 前置 transaction 检查。生产 `BRCE.transaction` 来自 `shot.fire.sequence`，与新 kernel 的 projectile id 同步从 1 开始；它不是 `BreakCombatFireRequest.sequence`。后者只用于请求去重，不得为了换代把两种序号错误地改成相等。
 
-- [ ] **Step 2: 实现断开时统计累计和对象销毁**
+- [x] **Step 2: 实现断开时统计累计和对象销毁**
 
 新增：
 
@@ -221,7 +221,7 @@ static bool projectile_receiver_disconnect(CombatClient *client) {
 
 `projectile_receiver_init` 在新 welcome 后使用新实际 session id 和当前 snapshot level 创建新 manager/receiver。只有 attach、bind、AUTHENTICATED 和一次性 open 全部成功后才设置 `expect_replicas=true` 并递增 `replica_initializations`；清 request/spawn 有效标志，但不重置 `last_event_id` 或统计 base。初次初始化也由同一真实成功路径计数，最终应为 2。
 
-- [ ] **Step 3: 加入真实换代和重连阶段**
+- [x] **Step 3: 加入真实换代和重连阶段**
 
 在原 projectile 序列完成后、lifecycle=true 时：
 
@@ -244,7 +244,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error \
 
 Expected: 新回路 GREEN，实际报告和 server stats 满足 Task 1 的精确断言。若 timing/驱动暴露问题，先定位再修，不删除换代或重连断言。
 
-- [ ] **Step 4: 两项真实生命周期变异与原回路回归**
+- [x] **Step 4: 两项真实生命周期变异与原回路回归**
 
 分别临时：
 
@@ -260,7 +260,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 11/11 PASS；原普通/drop/hitscan 不回归，CI 注册合同为 32 项配置证据。
 
-- [ ] **Step 5: 自审并提交**
+- [x] **Step 5: 自审并提交**
 
 确认换关卡在覆盖 snapshot 前 rebaseline、event 高水位不重置、统计 base 只累计一次、重连使用新 welcome id 和新对象，且报告不是硬编码。检查 `git diff --check`，不得留下临时变异或日志到 git。
 
@@ -291,13 +291,20 @@ Tasks 1–2 共用这个 TDD 闭环，不创建已知 RED 的中间提交。
 **Interfaces:**
 - Produces: `CRY-NETWORK-PROJECTILE-LIFECYCLE-001` 的真实换代/重连 loopback 证据；不升级为完整生产客户端。
 
-- [ ] **Step 1: 同步事实并做 whole-branch 独立评审**
+**Implementation/review note（2026-12-11，非最终门禁收据）：**
+- 计划提交 `44de7936`；Tasks 1–2 的实现提交为 `949f408f3870cfefa07ecad950f3bb9a846e5077` 和 `07057c8ae93d0c2247280784d46aaa2db5b50567`。实际顺序为 raw socket close → 单次 base 累计并清 request/spawn 有效性 → manager/receiver 销毁；重连要求 fresh snapshot/health 和不同非零 welcome session。成功报告使用 base+current，统计失败诊断不再包装。
+- implementer 最初观察到真实新代 STALE RED，但原始 STALE 行未保留。parent 后来在 `build-baseline/projectile-lifecycle-tdd/` 保存 CI selection、no-rebaseline、retained-old-receiver 的受控 RED 及精确恢复 GREEN 原始日志；它们是本地构建产物，不是提交内测试。
+- 真实 Linux loopback 为 accepted=18、duplicates=1、damage/death=17/1、health=86、dead=0、delayed/quiet=17/1、spawned/retired=18/18、active/stale/rejected/overloaded/protocol_errors=0、rebaselines/initializations=1/2；服务端 accepted/launched/impacted=18/18/18、BRCE/BRPJ sent=36/36，指定失败计数均为 0，并有两个不同非零 welcome session。
+- 任务阶段 focused 证据为 implementer 报告的计划精确 regex **11/11 PASS**、parent 生命周期 **1/1 PASS** 与受控恢复；最终 parent focused 为 **13/13 PASS（24.00 秒）**。规格评审和质量评审在 Minor 修正后分别为 **SPEC PASS**、**QUALITY PASS**。
+- macOS Snowflake workflow 选择式配置为 **32** 项，仅证明注册覆盖，远端 macOS 未运行。Task 3 Step 1 的 whole-branch 独立评审为 **WHOLE-BRANCH PASS**，无 Critical/Important；唯一 Minor 已修正为“新 store 自身 event 高水位为 0，客户端全局高水位保留”。Steps 2–3 已按下方实测结果完成，Steps 4–6 仍待完成。最终 HEAD **3/3** 合同、验证提交、推送和远端核对仍 **PENDING**，不得借用前序切片结果或预写最终耗时。
+
+- [x] **Step 1: 同步事实并做 whole-branch 独立评审**
 
 记录真实 snapshot rebaseline、event 高水位、一次性 open、重连新对象、统计 base、两个 welcome、实际报告与服务端计数、CI 32 项配置覆盖。明确在飞取消、跨连接反重放、完整生产客户端、远端实体和 Launch 仍未覆盖。
 
 调用 `superpowers:requesting-code-review`，评审 `8e46db1165c85f7505e0124ccbf1513258e4268b..HEAD` 的完整实际差异。Critical/Important 必须先 RED 再修复并 scoped 复审；Minor 记录并由终审分诊，不静默丢弃。
 
-- [ ] **Step 2: focused、全部 fuzz、no-tests 与 sanitizer**
+- [x] **Step 2: focused、全部 fuzz、no-tests 与 sanitizer**
 
 ```bash
 ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
@@ -320,7 +327,9 @@ cmake --build build-baseline/task3-no-tests --parallel 3 --target core_app
 
 记录实际选择数量、时间和诊断。若既有树缺 target，先普通 `cmake -S engine -B <tree>`，不新增私有脚本。ASan 不外推为实体平台，直接 TSan 不外推为全进程 Lua/core_app。
 
-- [ ] **Step 3: 完整构建、全量与仓库合同**
+实际结果（2026-12-11）：focused **13/13 PASS（24.00 秒）**，全部 fuzz **36/36 PASS（6.61 秒）**；ASan+UBSan/LSan **9/9 PASS（23.78 秒）**，含新真实回路且无 sanitizer/leak 诊断；TSan 直接 receiver **10/10**、Session **35/35**、replica **10/10**，无 TSan 诊断。no-tests `core_app` 构建通过。上述日志分别在本机 `build-baseline/projectile-lifecycle-final/`、`build-combat-asan/projectile-lifecycle-final/` 和 `build-combat-tsan/projectile-lifecycle-final/`；不把直接 TSan 外推为全进程结果。
+
+- [x] **Step 3: 完整构建、全量与仓库合同**
 
 ```bash
 cmake --build build-baseline --parallel 3
@@ -344,7 +353,7 @@ git diff --check
 git status --short --branch
 ```
 
-新增一个 CTest，推导总数 **654 = 650 PASS + 4 个既有 SKIP + 0 FAIL**，fuzz 仍为 36；以实际输出为准，skip 不计 PASS。macOS Snowflake 注册/执行配置为 32 项，不把配置当成远端通过。
+实际未过滤 CTest 为 **654 项 = 650 PASS + 4 个既有 SKIP + 0 FAIL（375.29 秒）**，fuzz 已独立实测 **36/36 PASS（6.61 秒）**；四个 skip 为 D3D12 dependency gate 与三个 core_app NM 能力合同，不计 PASS。完整普通构建、显式 fuzz targets、全量前后的 no-tests `core_app` 构建均成功；命名、源码编码、CI 执行语义合同 **3/3 PASS（3.51 秒）**，`git diff --check` 通过。macOS Snowflake 注册/执行配置为 32 项，不把配置当成远端通过。
 
 - [ ] **Step 4: 验证提交和最终 HEAD 合同**
 

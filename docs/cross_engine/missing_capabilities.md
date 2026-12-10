@@ -1683,3 +1683,16 @@ Tasks 1–10 已交付独立 mTLS 单写者目录、四消息协议、POSIX conf
 真实断言覆盖 SPAWN 字段与保存请求、BRPJ/BRCE 共享高水位、SHOT transaction、RETIRE IMPACT、重复请求和最终空镜像。普通回路实测 accepted=16、spawned=16、retired=16、BRPJ sent=32、failed=0、active=0；drop 为 accepted=21、spawned=21、retired=21、BRPJ sent=42、failed=0、active=0。两者 stale/rejected/overloaded/protocol_errors 均为零，旧 combat/damage/death/duplicate/offline 断言保持。主实现 focused **9/9 PASS（23.22 秒）**，controller 独立复验 **9/9 PASS（22.89 秒）**；省略回调和跳过 RETIRE 的生产变异均 RED，精确恢复后 GREEN。本切片没有新增 receiver 换代场景。
 
 因此只关闭“core_app 没有显式 BRPJ producer、独立客户端没有真实 socket→manager→receiver/store 证据”这一限定缺口，证据为 **source-derived + unit + real production-server/independent-client loopback**。仍缺完整生产客户端、远端实体/表现、位置/物理复制、预测、应用层 ACK/重试、远端 Launch、动态 Cry、跨机和实体平台。没有新增 CTest。whole-branch 终审发现的 RETIRE 前置顺序与 hitscan 计数漏洞已由 `bd6ba271` 修复并通过 scoped 复审，无开放发现。本切片 focused **12/12**、全部 fuzz **36/36**、真实回路 ASan+UBSan/LSan **8/8**、完整本地回归 **653 项 = 649 PASS + 4 SKIP + 0 FAIL** 均已实测；首轮验证提交 `aafc1ba113495a783349663e978b49e0938c8c1e` 的三项最终 HEAD 合同已通过并 fast-forward 推送；最终状态提交不预写自身 SHA。前序 receiver 的 653 项没有转记为本切片证据。
+
+
+## 补充（2026-12-11）：只收窄独立 BRPJ 客户端的换代/重连生命周期缺口
+
+新增 `CRY-NETWORK-PROJECTILE-LIFECYCLE-001`，保留 SPAWN、SESSION、RECEIVE、LOOPBACK 的原始证据等级。实现提交 `949f408f3870cfefa07ecad950f3bb9a846e5077` 和 `07057c8ae93d0c2247280784d46aaa2db5b50567` 新增 `test_core_app_network_combat_projectile_lifecycle`、专用 scenario 与 `combat-projectile-lifecycle` 独立客户端模式；真实 core_app TLS/AUTH-v2 回路不变，正式 core_app/core_app_remote 仍没有 projectile receiver 宿主生命周期。
+
+snapshot 在 decode/shape 成功且 level 变化时于替换前 rebaseline，同 level 不调用；store 清活跃槽与代内 projectile 高水位而保留 event 高水位。scenario 保留 tick 500，只有原序列完成/active=0 后才换级并等待 25 个 fixture frames。实际重连先关闭 socket，再恰好一次累计 spawned/retired base、清 request/spawn 有效标志并按 manager→receiver 销毁；fresh snapshot/health 与不同非零 welcome session 是创建新对象的必要条件。一次性 open 对象不复用，成功总数使用 base+current，失败诊断不再包装。
+
+request sequence 在新代/重连后为 **17→18**；代内 projectile id 和 BRCE SHOT transaction 源自新 kernel 的 `shot.fire.sequence`，为 **1→2**，不能视为请求去重序号。真实 Linux loopback 得到 accepted=18、duplicates=1、damage/death=17/1、health=86、dead=0、delayed/quiet=17/1、spawned/retired=18/18、active/stale/rejected/overloaded/protocol_errors=0、rebaselines/initializations=1/2；服务端 accepted/launched/impacted=18/18/18、BRCE/BRPJ sent=36/36，指定失败计数全为 0，两个真实 welcome/session 不同且非零。
+
+首次真实新代 STALE RED 仅由 implementer 观察到，原始 STALE 行未保留。parent 另以 CI selection、no-rebaseline、retained-old-receiver 受控变异取得 RED 并恢复 GREEN，原始日志仅在 `build-baseline/projectile-lifecycle-tdd/` 本机构建目录。implementer 报告计划精确 regex **11/11 PASS**，parent 生命周期 **1/1 PASS**；规格/质量评审在 Minor 修正后为 **SPEC PASS**/**QUALITY PASS**。这些不是完整门禁收据。
+
+因此只关闭“独立真实 socket 客户端没有换级 rebaseline 与新连接新 receiver 证据”的限定缺口，证据为 **source-derived + unit/focused CTest + real production-server/independent-client Linux loopback**。macOS Snowflake 的 **32** 项只是 workflow 注册配置，远端未运行；parent 已实测 focused **13/13 PASS（24.00 秒）**、全部 fuzz **36/36 PASS（6.61 秒）**、ASan+UBSan/LSan **9/9 PASS（23.78 秒）**、TSan 直接 receiver/Session/replica **10/10、35/35、10/10**，no-tests `core_app` 构建通过；未过滤 CTest 实测 **654 项 = 650 PASS + 4 SKIP + 0 FAIL（375.29 秒）**，仓库合同 **3/3 PASS（3.51 秒）**；最终 HEAD 3/3 合同待验证提交后执行。在飞取消、跨连接旧包重放注入、完整生产客户端、远端实体/表现、位置/物理复制、预测、远端 Launch、动态 Cry 差分、跨机、实体平台/GPU 与全进程 Lua/core_app TSan 仍未交付或未验证，长期精确 CryENGINE v3.1.2 Build 1742 parity 继续 active。
