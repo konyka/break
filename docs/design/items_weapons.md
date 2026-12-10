@@ -135,6 +135,6 @@ ctest --test-dir build-application-tsan \
 
 该阶段直接测试为 `test_break_kernel_projectile` **18/18**、真实 `test_core_app_combat` **18/18**、Session **24/24**；生产相关回归 **8/8**。真实生产服务端与独立客户端的匀速点弹丸回路见 `online_session_network.md` 同日记录。
 
-随后交付的 `CRY-ACTION-PROJECTILE-DAMAGE-DROP-001` 只在首次 Actor 碰撞前应用距离衰减：drop 必须大于 `0.0001f`，命中距离平方必须严格大于最小距离平方；衰减原点为 `initial_position + initial_direction * sqrtf(minimum_squared)`，保留原始未归一化方向，伤害减去 `floorf(drop * length(hit_point - drop_origin))` 后至少为 5。默认零保持旧行为，非有限中间值在伤害/通知/槽提交前失败。当前 projectile **33/33**、Session **25/25**、真实 `test_core_app_combat` **20/20**、net transport **166/166**；Task 3 生产 focused 为 **8/8**。
+随后交付的 `CRY-ACTION-PROJECTILE-DAMAGE-DROP-001` 只在首次 Actor 碰撞前应用距离衰减：drop 必须大于 `0.0001f`，命中距离平方必须严格大于最小距离平方；衰减原点为 `initial_position + initial_direction * sqrtf(minimum_squared)`，保留原始未归一化方向，伤害减去 `floorf(drop * length(hit_point - drop_origin))` 后至少为 5。默认零保持旧行为，非有限中间值在伤害/通知/槽提交前失败。当前 projectile **33/33**、Session **25/25**、真实 `test_core_app_combat` **20/20**、net transport **167/167**；Task 3 生产 focused 为 **8/8**。
 
 完整 projectile 物理类型、重力/阻力、穿透、水面、反弹、爆炸、散弹、弹丸实体/位置复制、客户端弹道预测和完整生产客户端仍未交付。衰减专用 loopback、CLI、MSVC fast-sqrt、动态参考差分、真实硬件和跨机验收均为 NOT RUN；上述 source-derived/unit/physics 证据不构成完整 CryENGINE parity。

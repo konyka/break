@@ -344,6 +344,6 @@ BRCF/BRCE v1 的字段、长度、认证 phase 和 registry 均未改变。`Brea
 
 可信 `BreakKernelWeaponDesc` 追加 `damage_drop_per_meter` 与 `damage_drop_min_distance`；BRCF/BRCE 字段、长度、认证 phase、registry 和 Snowflake pin 均未改变。Session 不增加第二套衰减配置，也不接受客户端提供参数。弹丸命中时，同一局部有效伤害同时进入 `BreakKernelCombatShot.fire.damage` 与权威 `BreakKernelDamage.damage`，随后沿用既有 SHOT→DAMAGE/DEATH 和 Aspect 写回顺序。
 
-`test_break_kernel_projectile` 当前为 **33/33**，`test_break_combat_session` 为 **25/25**。Session 用例以 damage=20、drop=0.5、minimum=1、碰撞点 z=5 得到有效伤害 18：`pump_at` 后只有 SHOT 且 health=100，推进后 health=82、DAMAGE health=82，事件顺序正确，再次推进不重复伤害或通知。既有唯一 DEATH 用例保持通过。`test_core_app_net_transport` 当前为 **166/166**，覆盖两层配置校验和 net→combat→weapon 的真实物理传递。
+`test_break_kernel_projectile` 当前为 **33/33**，`test_break_combat_session` 为 **25/25**。Session 用例以 damage=20、drop=0.5、minimum=1、碰撞点 z=5 得到有效伤害 18：`pump_at` 后只有 SHOT 且 health=100，推进后 health=82、DAMAGE health=82，事件顺序正确，再次推进不重复伤害或通知。既有唯一 DEATH 用例保持通过。`test_core_app_net_transport` 当前为 **167/167**，覆盖两层配置校验和 net→combat→weapon 的真实物理传递。
 
 既有 `test_core_app_network_combat` 与 `test_core_app_network_combat_projectile` 只验证默认零配置的协议和数值兼容；**衰减专用跨进程 loopback NOT RUN**。衰减 CLI、跨机、公网、实体平台、完整生产客户端、动态参考差分和完整 CryENGINE parity 均未由此交付。

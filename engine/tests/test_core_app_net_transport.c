@@ -36,6 +36,7 @@
 #include <signal.h>
 #include <stdatomic.h>
 #include <fcntl.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -537,6 +538,15 @@ TEST(combat_projectile_configuration_requires_combat) {
     CoreAppNetTransport *transport = core_app_net_transport_create(&config);
     ASSERT_NOT_NULL(transport);
     core_app_net_transport_free(transport);
+}
+
+TEST(combat_projectile_damage_drop_fields_append_to_net_transport_config) {
+    ASSERT_EQ(offsetof(CoreAppNetTransportConfig, projectile_damage_drop_per_meter),
+              offsetof(CoreAppNetTransportConfig, identity_directory_port) +
+                  sizeof(((CoreAppNetTransportConfig *)0)->identity_directory_port));
+    ASSERT_EQ(offsetof(CoreAppNetTransportConfig, projectile_damage_drop_min_distance),
+              offsetof(CoreAppNetTransportConfig, projectile_damage_drop_per_meter) +
+                  sizeof(((CoreAppNetTransportConfig *)0)->projectile_damage_drop_per_meter));
 }
 
 TEST(combat_projectile_damage_drop_configuration) {
@@ -11384,6 +11394,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(level_user_prediction_context_uses_real_physics_and_reactor);
     RUN_TEST(combat_configuration_requires_aspect_replication);
     RUN_TEST(combat_projectile_configuration_requires_combat);
+    RUN_TEST(combat_projectile_damage_drop_fields_append_to_net_transport_config);
     RUN_TEST(combat_projectile_damage_drop_configuration);
     RUN_TEST(combat_projectile_damage_drop_reaches_weapon);
     RUN_TEST(combat_transport_authenticates_one_actor_and_emits_real_events);

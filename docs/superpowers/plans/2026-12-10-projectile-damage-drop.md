@@ -398,7 +398,7 @@ git commit -m "feat(core_app): configure projectile damage drop"
 
 - [x] **Step 1: 同步当前事实与证据边界**
 
-parity 行引用 `Single.cpp:1499-1503`、`Projectile.cpp:405-488,582-590,625-653`、`Projectile.h:31`、`Bullet.cpp:35-68`、`Cry_Math.h:370-375,399-403,425,462,477`。记录 source-derived、实际 domain/Session/physics 数字；明确衰减专用 loopback、CLI、MSVC fast-sqrt 和动态参考差分 NOT RUN。
+parity 行引用 `Single.cpp:1499-1503`、`Projectile.cpp:405-488,582-590,625-653`、`Projectile.h:31`、`Bullet.cpp:35-81`、`Cry_Math.h:370-375,399-403,425,462,477`。记录 source-derived、实际 domain/Session/physics 数字；明确衰减专用 loopback、CLI、MSVC fast-sqrt 和动态参考差分 NOT RUN。
 
 `missing_capabilities.md` 只收窄“距离衰减未交付”，保留所有其它缺口。设计状态从“尚未实施”改为实际完成阶段；计划复选框只在对应步骤执行后勾选。
 

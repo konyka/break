@@ -57,8 +57,6 @@ typedef struct CoreAppNetTransportConfig {
     bool aspect_replication;
     bool combat;
     bool combat_projectile;
-    f32 projectile_damage_drop_per_meter;
-    f32 projectile_damage_drop_min_distance;
     bool world_replication;
     /* World replication publishes through the Runtime adapter by default; true
      * restores the per-slot legacy publish for fallback diagnosis. */
@@ -144,6 +142,8 @@ typedef struct CoreAppNetTransportConfig {
     const char *identity_directory_key;
     const char *identity_directory_server_name;
     u32 identity_directory_port;
+    f32 projectile_damage_drop_per_meter;
+    f32 projectile_damage_drop_min_distance;
 } CoreAppNetTransportConfig;
 
 /* Validates the configuration shape (every field present, exactly one of

@@ -2,7 +2,7 @@
 
 日期：2026-12-10
 
-状态：Task 1–3 的可信配置、领域/Session 衰减和 core_app 生产接线已提交并通过各自独立评审；Task 4 本 dispatch 只执行本地文档与验证。Task 4 整体独立评审及远端交付尚未执行。本文只覆盖首次碰撞前的距离伤害衰减，不是完整 projectile、CryAction 或 CryENGINE 的完成声明。
+状态：Task 1–3 的可信配置、领域/Session 衰减和 core_app 生产接线已提交并通过各自独立评审；Task 4 的本地文档/验证和最终评审修复已执行，最终复审及远端交付尚未执行。本文只覆盖首次碰撞前的距离伤害衰减，不是完整 projectile、CryAction 或 CryENGINE 的完成声明。
 
 ## 1. 当前事实与目标
 
@@ -28,7 +28,7 @@
 - 同文件 `:405-488`：碰撞处理中，仅当 `drop>0.0001f` 且首次碰撞点相对发射原点的距离平方严格大于最小距离平方时，更新伤害。
 - 首次满足条件时，先把衰减原点改为 `initial_pos + initial_dir * sqrt_fast_tpl(min_distance_squared)`；再计算碰撞点到该原点的浮点距离，执行 `damage -= (int)floor_tpl(drop * distance)`，最后钳到 `MIN_DAMAGE=5`。
 - `Game/GameDll/Projectile.h:31`：`MIN_DAMAGE` 为 5。
-- `Game/GameDll/Bullet.cpp:35-68`：`CBullet` 先调用基类碰撞处理，再用更新后的 `m_damage` 构造 HitInfo。
+- `Game/GameDll/Bullet.cpp:35-81`：`CBullet` 先调用基类碰撞处理，再用更新后的 `m_damage` 构造 HitInfo。
 - `CryEngine/CryCommon/Cry_Math.h:370-375,399-403,462`：MSVC x86 的 fast sqrt 是 `rcp(rsqrt(x))`，可移植分支是 `sqrtf`；`:425,477` 的可移植 floor 是 `floorf`。
 - `CryEngine/CryCommon/Cry_Vector3.h:305-309,811-824`：长度和长度平方使用 f32 分量运算。
 
