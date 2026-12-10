@@ -332,7 +332,7 @@ Tasks 1–2 共用一个 TDD 闭环，不创建已知 RED 的中间提交。
 
 实际 TDD 为 CI selection 0/1→1/1、生产初始缺 BRPJ 行为 0/1→实现后 1/1；两项生产变异分别删除 dispatch 和 rebaseline，都取得真实 RED，SHA-256 精确恢复后均 1/1 GREEN。16 项 focused 实测 **16/16 PASS（28.27 秒）**。macOS Snowflake 选择式为 **33** 项注册配置，没有远端 macOS 运行证据。新增 parity id 为 `CRY-NETWORK-REMOTE-PROJECTILE-001`，证据只为 **source-derived + unit/focused + real production-client/canonical-test-peer Linux loopback**，不回溯升级旧条目。
 
-Tasks 1–2 规格/质量评审已通过。Task 3 whole-branch 独立评审已返回：无 Critical/Important，唯一原 **Deferred Minor** 已由修复提交 `ffe48ee984f54689f1ff86f1543d50a974be5404` 关闭；`test_core_app_remote_launch.cmake` 的无条件 `World run passed` 已改为中性 `production core_app remote exited with expected rc=${client_rc}`，不改变 EXPECTED_RC 行为或任何测试断言。修复波复跑真实 `test_core_app_network_remote_projectile` 与既有 `test_core_app_network_remote_world`，各 **1/1 PASS**；随后 parent 已完成 Task 3 Steps 1–2。完整全量和仓库合同已完成；最终 HEAD 合同、文档提交、push、Actions/PR 和最终 SHA 仍为 **PENDING**。
+Tasks 1–2 规格/质量评审已通过。Task 3 whole-branch 独立评审已返回：无 Critical/Important，唯一原 **Deferred Minor** 已由修复提交 `ffe48ee984f54689f1ff86f1543d50a974be5404` 关闭；`test_core_app_remote_launch.cmake` 的无条件 `World run passed` 已改为中性 `production core_app remote exited with expected rc=${client_rc}`，不改变 EXPECTED_RC 行为或任何测试断言。修复波复跑真实 `test_core_app_network_remote_projectile` 与既有 `test_core_app_network_remote_world`，各 **1/1 PASS**；随后 parent 已完成 Task 3 Steps 1–2。Steps 1–5 已完成：验证提交 `230d0461eed48135204e4f3c2388c2991f061a2b` 的最终 HEAD **3/3** 合同通过（166.62 秒）并已 fast-forward；CI **NOT RUN**、PR 为 `[]`。Step 6 执行最终状态事务；最终状态提交不自引用自身 SHA，须重跑同一合同后再 fast-forward，最终 SHA 由最终远端输出和交付回复记录。
 
 ---
 
@@ -421,7 +421,7 @@ git status --short --branch
 
 实际未过滤 CTest 为 **655 项 = 651 PASS + 4 个既有 SKIP + 0 FAIL（372.49 秒）**，fuzz 已独立实测 **36/36 PASS（6.70 秒）**。四个 skip 为 D3D12 dependency gate 与三个 core_app NM 能力合同，不计 PASS。完整普通构建、显式 fuzz targets 和全量后 no-tests 复建均成功；命名、源码编码、CI 执行语义合同 **3/3 PASS（3.62 秒）**，`git diff --check` 通过。macOS Snowflake 配置为 33 项，不把配置当成远端通过，远端执行仍是 PENDING。
 
-- [ ] **Step 4: 验证提交和最终 HEAD 合同**
+- [x] **Step 4: 验证提交和最终 HEAD 合同**
 
 提交八份文档：
 
@@ -438,7 +438,9 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 3/3 PASS；文档再次改变 HEAD 时重跑同一命令。
 
-- [ ] **Step 5: fast-forward 推送和远端核对**
+实际：验证提交 `230d0461eed48135204e4f3c2388c2991f061a2b` 的最终 HEAD 合同 **3/3 PASS（166.62 秒）**。
+
+- [x] **Step 5: fast-forward 推送和远端核对**
 
 推送前远端必须仍是本地祖先、工作区干净；若远端前进则停止，不强推。
 
@@ -453,7 +455,9 @@ gh pr list --repo konyka/break --head cryengine-behavior-parity --state all \
 
 空 Actions 为 NOT RUN，不是 PASS；不自动创建 PR。
 
-- [ ] **Step 6: 最终状态文档事务**
+实际：推送前远端为 `4637da7f27e953f15216ad0b133229d70daf494c`，仍是本地祖先且工作区干净；fast-forward 后远端为 `230d0461eed48135204e4f3c2388c2991f061a2b`。Actions 为空，CI **NOT RUN**；PR 为 `[]`。没有强推、master 合并或自动建 PR。
+
+- [x] **Step 6: 最终状态文档事务**
 
 记录首轮完整 SHA、CI/PR。最终状态提交不自引用其 SHA；对该提交重跑最终 HEAD 合同并 fast-forward 推送，最终 SHA 由 `ls-remote` 和交付回复记录。保留两个 worktree，不合入 master，长期 CryENGINE parity 继续 active。
 

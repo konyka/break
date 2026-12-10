@@ -2,7 +2,7 @@
 
 日期：2026-12-11
 
-状态：Tasks 1–2 已实现并取得真实生产 CLI 的 focused/TDD 证据；Task 3 的 whole-branch 评审及 focused/fuzz/sanitizer/no-tests 门禁已完成。范围是真实生产 `core_app --connect` 接收并应用 canonical BRPJ，不是生产服务端到生产客户端的完整组合，也不是远端实体、表现或 Launch。完整全量已完成；最终 HEAD 合同、提交/推送和远端结果仍为 PENDING。
+状态：Tasks 1–2 已实现并取得真实生产 CLI 的 focused/TDD 证据；Task 3 的 whole-branch 评审及 focused/fuzz/sanitizer/no-tests 门禁已完成。范围是真实生产 `core_app --connect` 接收并应用 canonical BRPJ，不是生产服务端到生产客户端的完整组合，也不是远端实体、表现或 Launch。完整全量已完成；首轮验证提交的最终 HEAD 合同和 fast-forward 交付均已有实际收据。最终状态事务须对最终状态提交重跑合同后再推送，不在文档内自引用其 SHA。
 
 ## 1. 当前事实与目标
 
@@ -159,7 +159,7 @@ driver 必须验证：
 
 新增一个 CTest 后实测 **655 项 = 651 PASS + 4 个既有 SKIP + 0 FAIL（372.49 秒）**；fuzz 为 **36/36 PASS（6.70 秒）**，macOS Snowflake 选择配置为 33。四个 skip 不计 PASS；命名、源码编码、CI 执行语义合同 **3/3 PASS（3.62 秒）**。远端 macOS 执行仍为 PENDING。
 
-独立 whole-branch 评审已检查真实 CLI 拓扑、初始化/一次性 open、换代顺序、失败与销毁、统计真实性、World/projectile level 区分和证据边界；无 Critical/Important，唯一 launcher Minor 已由 `ffe48ee984f54689f1ff86f1543d50a974be5404` 修复并经 scoped 复审 ADDRESSED。最终 HEAD 重跑 crash/compat/CTest 配置合同；远端仍为祖先时才 fast-forward，核对完整 SHA、Actions 和 PR。这些最终 HEAD 与远端步骤仍为 PENDING。
+独立 whole-branch 评审已检查真实 CLI 拓扑、初始化/一次性 open、换代顺序、失败与销毁、统计真实性、World/projectile level 区分和证据边界；无 Critical/Important，唯一 launcher Minor 已由 `ffe48ee984f54689f1ff86f1543d50a974be5404` 修复并经 scoped 复审 ADDRESSED。最终 HEAD 重跑 crash/compat/CTest 配置合同；远端仍为祖先时才 fast-forward，核对完整 SHA、Actions 和 PR。首轮验证提交 `230d0461eed48135204e4f3c2388c2991f061a2b` 的最终 HEAD 合同 **3/3 PASS（166.62 秒）**，已 fast-forward；Actions 为空、CI **NOT RUN**，PR 为 `[]`。最终状态提交须重跑同一合同后再推送。
 
 ## 7. 明确剩余边界
 
@@ -194,4 +194,4 @@ projectile_spawned=2 projectile_retired=2 projectile_stale=0 projectile_rejected
 
 TDD 原始证据包括：CI 注册在 workflow 修正前 **0/1 PASS**、修正后 **1/1 PASS**；生产初始行为因 BRPJ 被忽略而 **0/1 PASS**，不是构建失败冒充 RED。省略 BRPJ dispatch 的变异因缺 spawn/统计而 RED，跳过 projectile rebaseline 的变异使第二代 id=1 STALE、生产 CLI 退出 2；两项均按 SHA-256 精确恢复并重跑 **1/1 PASS**。Tasks 1–2 的 16 项 focused 实测 **16/16 PASS（28.27 秒）**，包含新生产回路、既有 remote auth/world、combat/projectile、receiver/wire/registry、公共 C++20 和 CI 执行语义。macOS Snowflake 的 **33** 项仅为注册/执行配置合同，不是远端运行。
 
-新增 `CRY-NETWORK-REMOTE-PROJECTILE-001` 的证据仅为 **source-derived + unit/focused + real production-client/canonical-test-peer Linux loopback**，不回溯升级 SPAWN、SESSION、RECEIVE、LOOPBACK 或 LIFECYCLE。Tasks 1–2 的规格/质量评审已通过；Task 3 whole-branch 无 Critical/Important，唯一 launcher Minor 已由 `ffe48ee984f54689f1ff86f1543d50a974be5404` 改为中性退出码诊断并经 scoped 复审 ADDRESSED。parent 实测 focused **16/16（28.31 秒）**、fuzz **36/36（6.70 秒）**、ASan+UBSan/LSan **12/12（24.28 秒）**、直接 TSan **10/10 + 35/35 + 10/10** 和真实 remote projectile TSan **1/1（0.28 秒）**，两种 no-tests 构建及完整普通/显式 fuzz 构建通过。未过滤全量实测 **655 项 = 651 PASS + 4 SKIP + 0 FAIL（372.49 秒）**，全量后 no-tests 复建及仓库合同 **3/3（3.62 秒）** 通过；最终 HEAD 合同、文档提交、push、Actions/PR 和最终 SHA 仍为 **PENDING**；不得把前序切片的 654/653 项或远端收据转记为本切片结果。
+新增 `CRY-NETWORK-REMOTE-PROJECTILE-001` 的证据仅为 **source-derived + unit/focused + real production-client/canonical-test-peer Linux loopback**，不回溯升级 SPAWN、SESSION、RECEIVE、LOOPBACK 或 LIFECYCLE。Tasks 1–2 的规格/质量评审已通过；Task 3 whole-branch 无 Critical/Important，唯一 launcher Minor 已由 `ffe48ee984f54689f1ff86f1543d50a974be5404` 改为中性退出码诊断并经 scoped 复审 ADDRESSED。parent 实测 focused **16/16（28.31 秒）**、fuzz **36/36（6.70 秒）**、ASan+UBSan/LSan **12/12（24.28 秒）**、直接 TSan **10/10 + 35/35 + 10/10** 和真实 remote projectile TSan **1/1（0.28 秒）**，两种 no-tests 构建及完整普通/显式 fuzz 构建通过。未过滤全量实测 **655 项 = 651 PASS + 4 SKIP + 0 FAIL（372.49 秒）**，全量后 no-tests 复建及仓库合同 **3/3（3.62 秒）** 通过；首轮验证提交 `230d0461eed48135204e4f3c2388c2991f061a2b` 的最终 HEAD **3/3** 合同实测通过（166.62 秒）并已 fast-forward；CI **NOT RUN**、PR 为 `[]`。最终状态提交不预写自身 SHA，其合同与最终推送由事务末尾实际输出确认；不得把前序切片的 654/653 项或远端收据转记为本切片结果。
