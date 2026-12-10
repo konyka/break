@@ -16262,7 +16262,7 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **当前边界**：本切片是 focused/test-only，不包含生产 Session/World/客户端、远端 Launch、位置复制或预测。远端交付仅指这个基础库、测试和文档；动态参考、跨机和实体平台仍未验收，长期 CryENGINE parity 继续 active。
 
 
-## Projectile Session 生产事件与显式发布（2026-12-10，本地门禁完成，远端待交付）
+## Projectile Session 生产事件与显式发布（2026-12-10，首轮远端已交付）
 
 - **实现提交**：`584c0b22659e7fe3f8ee37dac234cd4db3d6b675` 注册默认 BRPJ/v1 定义；`4eed466b4605f01f53233951e72795f57f2ed052` 增加可选 typed Session 回调、共享编号和 SPAWN/RETIRE；`4692843623258dd62c5e35a0b672e4b418c3e2c1` 增加显式单播/广播及独立统计。当前同步基线为 `6ee45e20ffac881276b2e0f9b138ab2824819607`。Snowflake pin 与源码未改。
 - **生产行为**：未配置 `emit_projectile` 时不产生 BRPJ 或消耗其 event id，既有 BRCE 行为保持不变。启用后两种消息共用 Session event 高水位；成功接受的发射按 **BRPJ SPAWN → BRCE SHOT** 回调，有效 IMPACT 按 DAMAGE→可选 DEATH→RETIRE，BLOCKED/EXPIRED 只追加对应 RETIRE。RETIRE 仅含 kind、retirement、event/projectile id 和 level，其余负载为零；同一完成不重复，invalid IMPACT 不伪装正常退役，typed 回调的 nested pump/advance 被拒绝。
@@ -16273,4 +16273,7 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **生产与证据边界**：Snowflake 构建的生产 `break_combat` 现链接 `break_projectile_replica`，但 core_app 没有配置 `emit_projectile`，不会自动产生新 BRPJ 流量；该链接不是 core_app 自动接线。没有内置 BRPJ receive handler、客户端 store 生命周期、远端实体/表现、socket loopback、位置/物理复制、预测或远端 Launch。`CRY-NETWORK-PROJECTILE-SESSION-001` 的证据只有 **source-derived + unit + Snowflake outbound queue**；旧 `CRY-NETWORK-PROJECTILE-SPAWN-001` 条目保留。Cry `PostRemoteSpawn()` 的 `Launch(m_initial_pos, m_initial_vel, m_initial_dir)` 顺序仍是后续 Launch 约束，不是本切片动态参考证据。
 - **Task 4 第一阶段实测**：focused CTest **10/10 PASS**（23.28 秒），全部 fuzz **36/36 PASS**（6.58 秒）；ASan+UBSan 且 `detect_leaks=1` 的五项测试 **5/5 PASS**（0.04 秒），无地址、未定义行为或泄漏诊断。GCC TSan 直接 Session **35/35**、BRPJ **10/10**，无 TSan 诊断，不外推为全进程 Lua/core_app TSan。no-tests `core_app` 在完整回归前构建通过。focused 中的两个既有 combat 回路同时通过，但本切片没有 BRPJ 接收 handler，因此不把它们写成 BRPJ socket loopback 或 peer application 证据。
 - **完整本地门禁**：完整普通构建及显式 fuzz target 构建成功；未过滤 CTest 实测 **652 项 = 648 PASS + 4 个既有条件 SKIP + 0 FAIL**，总耗时 **371.19 秒**，整条门禁链退出码为 0。四个 skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计为执行 PASS。no-tests `core_app` 在全量后再次构建通过；命名、源码编码、CI 执行语义合同 **3/3 PASS**（3.50 秒），`git diff --check` 通过。构建只有既有 Lua `tmpnam` 链接警告。
-- **PENDING**：验证记录提交、最终 HEAD 三项合同、推送、Actions/PR 和其他远端状态仍待实际执行。动态 Cry、跨机、native/CI 和实体平台证据均不存在，长期 CryENGINE parity 继续 active。
+- **首轮验证与远端收据**：验证提交 `1d2bb0b9b518ca434eb3315d160ab09500f050eb` 的 crash build、contract compat、CTest config 三项最终 HEAD 合同 **3/3 PASS**，总耗时 **188.26 秒**。推送前 `ls-remote` 仍为 `934f6e510fdadaf82e50193e1dffd03b8a62cbe1`、是本地祖先且工作区干净；fast-forward 后远端完整 SHA 与验证提交一致，没有强推或 master 合并。
+- **真实 CI/PR**：首轮推送后的 `gh run list --repo konyka/break --branch cryengine-behavior-parity --limit 20` 为空，`gh pr list --state all` 为 `[]`。该独立分支推送未触发主 CI，因此 CI 是 **NOT RUN**，不是 PASS；没有 PR。
+- **最终状态事务**：最终状态提交不在文件内自引用其 SHA；对该提交重新执行同一组三项合同后再 fast-forward 推送，最终完整 SHA 只由最终 `ls-remote` 和交付回复记录，两个 worktree 均保留。
+- **持续边界**：远端交付仅指这个 Session producer/registry/显式 publisher 切片。动态 Cry、跨机、native/CI 和实体平台证据均不存在；生产 core_app 回调、BRPJ 接收、客户端应用、位置复制、预测和远端 Launch 仍未交付，长期 CryENGINE parity 继续 active。

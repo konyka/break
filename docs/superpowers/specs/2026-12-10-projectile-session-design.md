@@ -2,7 +2,7 @@
 
 日期：2026-12-10
 
-状态：Tasks 1–3 实现、整分支独立评审及 Task 4 完整本地门禁均已完成；一个 OVERLOAD-only 测试敏感性 Minor 被明确判为可延后。最终 HEAD 合同与远端交付仍为 PENDING。当前只允许 source-derived、unit 与 Snowflake outbound queue 证据，不是客户端、远端 Launch 或完整 CryENGINE 完成声明。
+状态：Tasks 1–3 实现、整分支独立评审及 Task 4 完整本地门禁均已完成；一个 OVERLOAD-only 测试敏感性 Minor 被明确判为可延后。首轮验证提交已 fast-forward 到指定远端分支；最终状态提交不预写其自身 SHA。当前只允许 source-derived、unit 与 Snowflake outbound queue 证据，不是客户端、远端 Launch 或完整 CryENGINE 完成声明。
 
 ## 1. 当前事实与目标
 
@@ -214,4 +214,4 @@ NULL、未知/未打开 recipient、错误 level、非法或非 canonical 事件
 
 任务报告中的最终 focused 结果为：Task 1 CTest **5/5（7.11 秒）**；Task 2 Session **33/33**、CTest **3/3（0.02 秒）**；Task 3 Session **35/35**、CTest **4/4（0.02 秒）**。这些不是 Task 4 全量结果。`CRY-NETWORK-PROJECTILE-SESSION-001` 只具有 **source-derived + unit + Snowflake outbound queue** 证据；没有 socket loopback、动态 Cry、跨机、实体平台或 native/CI 通过结论。
 
-Task 4 的整分支独立评审已通过，无 Critical/Important；唯一 OVERLOAD-only 测试敏感性 Minor 被明确判为可延后。第一阶段实测为 focused **10/10**（23.28 秒）、全部 fuzz **36/36**（6.58 秒）、ASan+UBSan/LSan **5/5**（0.04 秒）、TSan Session **35/35** 与 BRPJ **10/10**，no-tests `core_app` 构建成功且无 sanitizer 诊断。完整普通构建和未过滤回归已实测 **652 项 = 648 PASS + 4 个既有条件 SKIP + 0 FAIL**（371.19 秒）；no-tests 在全量后再次构建成功，仓库合同 **3/3**。最终 HEAD 合同及远端交付仍为 **PENDING**。Cry `PostRemoteSpawn()` 仍按源码实际顺序 `Launch(m_initial_pos, m_initial_vel, m_initial_dir)` 记录；该观察是未来远端 Launch 的约束，不是字段复制已经等于 Launch 的证据。
+Task 4 的整分支独立评审已通过，无 Critical/Important；唯一 OVERLOAD-only 测试敏感性 Minor 被明确判为可延后。第一阶段实测为 focused **10/10**（23.28 秒）、全部 fuzz **36/36**（6.58 秒）、ASan+UBSan/LSan **5/5**（0.04 秒）、TSan Session **35/35** 与 BRPJ **10/10**，no-tests `core_app` 构建成功且无 sanitizer 诊断。完整普通构建和未过滤回归已实测 **652 项 = 648 PASS + 4 个既有条件 SKIP + 0 FAIL**（371.19 秒）；no-tests 在全量后再次构建成功，仓库合同 **3/3**。首轮验证提交 `1d2bb0b9b518ca434eb3315d160ab09500f050eb` 的三项最终 HEAD 合同实测 **3/3 PASS**（188.26 秒），远端由 `934f6e510fdadaf82e50193e1dffd03b8a62cbe1` fast-forward 到该提交。首轮 Actions 查询为空、PR 为 `[]`，CI 为 **NOT RUN** 而非 PASS。最终状态提交不自引用其 SHA；其合同、fast-forward 和最终完整 SHA 由实际命令输出及交付回复确认。Cry `PostRemoteSpawn()` 仍按源码实际顺序 `Launch(m_initial_pos, m_initial_vel, m_initial_dir)` 记录；该观察是未来远端 Launch 的约束，不是字段复制已经等于 Launch 的证据。

@@ -662,7 +662,7 @@ git status --short --branch
 
 执行记录：完整普通构建和全部显式 fuzz target 构建成功；未过滤回归实测 **652 项 = 648 PASS + 4 个既有条件 SKIP + 0 FAIL**，总耗时 **371.19 秒**。skip 逐项为 D3D12 dependency gate 和三个 core_app NM 能力合同，不计执行 PASS。no-tests `core_app` 在全量后再次构建成功。命名/编码/CI 执行语义 **3/3 PASS**（3.50 秒），`git diff --check` 通过，整条门禁链退出码为 0；只有既有 Lua `tmpnam` 链接警告。
 
-- [ ] **Step 5: 提交实际验证记录并运行最终 HEAD 合同**
+- [x] **Step 5: 提交实际验证记录并运行最终 HEAD 合同**
 
 ```bash
 git add docs/superpowers/specs/2026-12-10-projectile-session-design.md \
@@ -677,7 +677,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 3/3 PASS；之后每次文档改变 HEAD 都重跑同一命令。
 
-- [ ] **Step 6: fast-forward 推送与真实远端状态**
+- [x] **Step 6: fast-forward 推送与真实远端状态**
 
 推送前 `git ls-remote origin refs/heads/cryengine-behavior-parity` 必须仍返回本地祖先；工作区必须干净。若远端前进，停止并调查，不强推。
 
@@ -691,9 +691,11 @@ gh pr list --repo konyka/break --head cryengine-behavior-parity --state all \
 
 空 Actions 是 NOT RUN，不是 PASS；PR 为空就如实记录，不自动创建 PR。
 
-- [ ] **Step 7: 最终状态文档事务**
+- [x] **Step 7: 最终状态文档事务**
 
 首轮推送后记录首个交付 SHA、CI/PR。最终状态提交不在文件内自引用其 SHA；对该提交重跑 Step 5 合同，fast-forward 推送并用最终 `ls-remote` 核对完整 SHA。保留两个 worktree，不合入 master，长期 CryENGINE parity 继续 active。
+
+执行记录：验证提交 `1d2bb0b9b518ca434eb3315d160ab09500f050eb` 的最终 HEAD 合同 **3/3 PASS**（188.26 秒）。推送前远端为 `934f6e510fdadaf82e50193e1dffd03b8a62cbe1`，推送后 `ls-remote` 返回验证提交；首轮 `gh run list` 为空、`gh pr list --state all` 为 `[]`，所以 CI 是 NOT RUN、PR 为无。最终状态提交只记录这些既有事实，其完整 SHA 由最终 `ls-remote` 与交付回复提供。
 
 ## 计划自审记录
 
@@ -716,4 +718,4 @@ gh pr list --repo konyka/break --head cryengine-behavior-parity --state all \
 - 同步基线为 `6ee45e20ffac881276b2e0f9b138ab2824819607`，实现提交依次为 `584c0b22`、`4eed466b`、`46928436`。Tasks 1–3 的可选 typed 回调、共享 event 高水位、SPAWN/SHOT 与 DAMAGE/DEATH/RETIRE 顺序、三种 canonical RETIRE、close/rebaseline、显式 Snowflake unicast/broadcast 和独立 BRPJ 统计均已写入项目文档。
 - 已保留严格边界：core_app 不配置 `emit_projectile`；`break_combat` 的生产链接不等于 core_app 自动接线；没有内置 BRPJ receive handler、客户端 store 生命周期、远端实体/表现、socket loopback、位置/物理复制、预测或远端 Launch。queue 接受不写成 peer application，`PostRemoteSpawn()` 的实际实参顺序只作为后续 Launch 约束。
 - 新条目 `CRY-NETWORK-PROJECTILE-SESSION-001` 仅使用 **source-derived + unit + Snowflake outbound queue**。已有数字按任务最终报告复制：Task 1 focused **5/5（7.11 秒）**；Task 2 Session **33/33**、focused **3/3（0.02 秒）**；Task 3 Session **35/35**、focused **4/4（0.02 秒）**。本次没有重跑这些测试。
-- Step 1 文档已提交为 `c0bb35f95e314e82adfd97652d846dcc06719c10`。Step 2 整分支评审已通过，无 Critical/Important；OVERLOAD-specific Minor 判定为 ACCEPTABLY DEFERRED。Step 3 的 focused/fuzz/no-tests/sanitizer 与 Step 4 的完整普通回归均已完成，实际数字见各步执行记录。Steps 5–7 的验证提交、最终 HEAD 合同和远端状态仍为 PENDING；文档同步步本身未运行最终门禁或推送。
+- Step 1 文档已提交为 `c0bb35f95e314e82adfd97652d846dcc06719c10`。Step 2 整分支评审已通过，无 Critical/Important；OVERLOAD-specific Minor 判定为 ACCEPTABLY DEFERRED。Steps 3–4 的本地门禁已完成。Steps 5–6 已在验证提交 `1d2bb0b9b518ca434eb3315d160ab09500f050eb` 上取得 3/3 合同和首轮 fast-forward 收据，CI=NOT RUN、PR=[]；Step 7 的最终状态提交不自引用 SHA，最终值由最终 `ls-remote` 与交付回复提供。

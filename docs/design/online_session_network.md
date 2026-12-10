@@ -379,4 +379,4 @@ macOS Snowflake 选择式本地注册由 30 增至 **31**；这只是配置/合�
 
 真实 `BreakNetReactor` 测试直接轮询 outbound queue，覆盖单播/广播 recipient、slot 顺序、message id、v1、88 字节 canonical payload、解码字段、关闭接收者、256 项队列 OVERLOAD 和失败隔离。Task 1 最终 focused CTest **5/5（7.11 秒）**；Task 2 Session **33/33**、focused **3/3（0.02 秒）**；Task 3 Session **35/35**、focused **4/4（0.02 秒）**。这些是实现报告的既有 focused 结果，不是本切片的全量或 sanitizer 结果。
 
-core_app 尚未配置 `emit_projectile`，不会自动产生或广播新 BRPJ 流量；`break_combat` 在 Snowflake 构建中对 `break_projectile_replica` 的生产链接也不等于 core_app 接线。BRPJ 接收、客户端 store 生命周期、远端实体/表现、位置/物理状态复制、预测与远端 Launch 均未交付。本切片没有 BRPJ socket loopback、动态 Cry、跨机、实体平台、native/CI 通过证据；Task 4 完整本地门禁已实测 **652 项 = 648 PASS + 4 SKIP + 0 FAIL**，最终 HEAD 合同和远端状态仍为 PENDING。
+core_app 尚未配置 `emit_projectile`，不会自动产生或广播新 BRPJ 流量；`break_combat` 在 Snowflake 构建中对 `break_projectile_replica` 的生产链接也不等于 core_app 接线。BRPJ 接收、客户端 store 生命周期、远端实体/表现、位置/物理状态复制、预测与远端 Launch 均未交付。本切片没有 BRPJ socket loopback、动态 Cry、跨机、实体平台、native/CI 通过证据；Task 4 完整本地门禁已实测 **652 项 = 648 PASS + 4 SKIP + 0 FAIL**。首轮验证提交 `1d2bb0b9b518ca434eb3315d160ab09500f050eb` 的三项最终 HEAD 合同通过并已 fast-forward 推送；首轮 CI 为 NOT RUN、PR 为无，最终完整 SHA 由最终远端核对记录。

@@ -2684,4 +2684,4 @@ CI 配置中的 macOS Snowflake 选择式加入新场景，注册/执行合同�
 
 尤其是，core_app 的 `BreakCombatSessionConfig` 仍未设置 `emit_projectile`/`emit_projectile_user`。因此即使 `--combat-projectile` 继续产生权威弹丸与既有 BRCE/Aspect 流量，也不会因新 Session API 自动产生或广播 BRPJ。未来宿主若要把 Session 生产事件送到网络，必须显式配置回调并把事件交给 `break_combat_session_publish_projectile[_all]`；publisher 本身仍是独立显式入口，`BREAK_NET_SEND_OK` 只表示 Snowflake-backed queue 接受，不是对端接收或应用。
 
-本切片没有向 `core_app` 或 `core_app_remote` 交付 BRPJ 接收、客户端 store 生命周期、远端实体/表现、位置/物理状态复制、预测或远端 Launch，也没有新增 BRPJ socket loopback、动态 Cry、跨机或实体平台证据。现有证据为 Session unit、真实 reactor outbound queue、全部 fuzz、库级 sanitizer 和实测 **652 项 0 FAIL** 的本地完整回归；最终 HEAD 合同和远端结果仍为 PENDING。
+本切片没有向 `core_app` 或 `core_app_remote` 交付 BRPJ 接收、客户端 store 生命周期、远端实体/表现、位置/物理状态复制、预测或远端 Launch，也没有新增 BRPJ socket loopback、动态 Cry、跨机或实体平台证据。现有证据为 Session unit、真实 reactor outbound queue、全部 fuzz、库级 sanitizer 和实测 **652 项 0 FAIL** 的本地完整回归。首轮验证提交 `1d2bb0b9b518ca434eb3315d160ab09500f050eb` 的三项最终 HEAD 合同已通过并 fast-forward 推送；最终状态提交的完整 SHA 由最终 `ls-remote` 与交付回复记录。
