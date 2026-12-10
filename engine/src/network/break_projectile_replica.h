@@ -52,6 +52,31 @@ BreakProjectileWireResult break_projectile_replica_encode(
 BreakProjectileWireResult break_projectile_replica_decode(
     const u8 *data, usize size, BreakProjectileReplicaEvent *out);
 
+#define BREAK_PROJECTILE_REPLICA_MAX_CAPACITY 64u
+
+typedef enum BreakProjectileReplicaResult {
+    BREAK_PROJECTILE_REPLICA_OK = 0,
+    BREAK_PROJECTILE_REPLICA_INVALID,
+    BREAK_PROJECTILE_REPLICA_REJECTED,
+    BREAK_PROJECTILE_REPLICA_STALE,
+    BREAK_PROJECTILE_REPLICA_OVERLOAD,
+    BREAK_PROJECTILE_REPLICA_OOM
+} BreakProjectileReplicaResult;
+
+BreakProjectileReplicaResult break_projectile_replica_create(
+    u32 capacity, u64 level_generation, BreakProjectileReplicaStore **out);
+BreakProjectileReplicaResult break_projectile_replica_destroy(
+    BreakProjectileReplicaStore *store);
+BreakProjectileReplicaResult break_projectile_replica_apply(
+    BreakProjectileReplicaStore *store, const BreakProjectileReplicaEvent *event);
+BreakProjectileReplicaResult break_projectile_replica_get(
+    const BreakProjectileReplicaStore *store, u64 projectile_id,
+    BreakProjectileReplicaEvent *out);
+BreakProjectileReplicaResult break_projectile_replica_active_count(
+    const BreakProjectileReplicaStore *store, u32 *out);
+BreakProjectileReplicaResult break_projectile_replica_rebaseline(
+    BreakProjectileReplicaStore *store, u64 new_level_generation);
+
 #ifdef __cplusplus
 }
 #endif

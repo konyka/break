@@ -903,9 +903,11 @@ set_property(TARGET break_combat PROPERTY C_STANDARD 11)
 target_include_directories(break_combat PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(break_combat PUBLIC break_kernel)
 
-add_library(break_projectile_replica STATIC src/network/break_projectile_wire.c)
+add_library(break_projectile_replica STATIC src/network/break_projectile_wire.c
+    src/network/break_projectile_replica.c)
 set_property(TARGET break_projectile_replica PROPERTY C_STANDARD 11)
 target_include_directories(break_projectile_replica PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(break_projectile_replica PUBLIC Threads::Threads)
 
 if(BREAK_ENABLE_SNOWFLAKE)
     target_sources(break_combat PRIVATE src/network/break_combat_session.c)

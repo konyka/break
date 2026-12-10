@@ -2,6 +2,7 @@
 
 #include <network/break_projectile_replica.h>
 
+#include <core/platform_thread.h>
 #include <string.h>
 
 static const u8 k_spawn_golden[BREAK_PROJECTILE_WIRE_BYTES] = {
@@ -217,6 +218,163 @@ TEST(encoder_failures_preserve_output_and_null_is_safe) {
     ASSERT_TRUE(memcmp(&decoded, &zero, sizeof(zero)) == 0);
 }
 
+static BreakProjectileReplicaEvent spawn_with_ids(u64 projectile_id, u64 event_id,
+                                                   u64 level_generation) {
+    BreakProjectileReplicaEvent event = spawn_event();
+    event.projectile_id = projectile_id;
+    event.event_id = event_id;
+    event.level_generation = level_generation;
+    return event;
+}
+
+static BreakProjectileReplicaEvent retire_with_ids(u64 projectile_id, u64 event_id,
+                                                    u64 level_generation) {
+    BreakProjectileReplicaEvent event = retire_event();
+    event.projectile_id = projectile_id;
+    event.event_id = event_id;
+    event.level_generation = level_generation;
+    return event;
+}
+
+TEST(store_preserves_spawn_fields_and_bounds_capacity_atomically) {
+    BreakProjectileReplicaStore *store = NULL;
+    ASSERT_EQ(break_projectile_replica_create(2u, 7u, &store), BREAK_PROJECTILE_REPLICA_OK);
+    ASSERT_NOT_NULL(store);
+    BreakProjectileReplicaEvent first = spawn_with_ids(1u, 1u, 7u);
+    ASSERT_EQ(break_projectile_replica_apply(store, &first), BREAK_PROJECTILE_REPLICA_OK);
+    u32 count = 99u;
+    ASSERT_EQ(break_projectile_replica_active_count(store, &count), BREAK_PROJECTILE_REPLICA_OK);
+    ASSERT_EQ(count, 1u);
+    BreakProjectileReplicaEvent fetched;
+    memset(&fetched, 0xa5, sizeof(fetched));
+    ASSERT_EQ(break_projectile_replica_get(store, 1u, &fetched), BREAK_PROJECTILE_REPLICA_OK);
+    ASSERT_TRUE(memcmp(&fetched, &first, sizeof(first)) == 0);
+    ASSERT_EQ(break_projectile_replica_apply(store, &first), BREAK_PROJECTILE_REPLICA_STALE);
+    BreakProjectileReplicaEvent reused_event = spawn_with_ids(2u, 1u, 7u);
+    ASSERT_EQ(break_projectile_replica_apply(store, &reused_event), BREAK_PROJECTILE_REPLICA_STALE);
+    BreakProjectileReplicaEvent duplicate_id = spawn_with_ids(1u, 2u, 7u);
+    ASSERT_EQ(break_projectile_replica_apply(store, &duplicate_id), BREAK_PROJECTILE_REPLICA_STALE);
+
+    BreakProjectileReplicaEvent second = spawn_with_ids(2u, 2u, 7u);
+    second.owner_id = 8u;
+    second.host_id = 9u;
+    second.weapon_id = 2u;
+    second.initial_position = vec3(9.0f, 8.0f, 7.0f);
+    ASSERT_EQ(break_projectile_replica_apply(store, &second), BREAK_PROJECTILE_REPLICA_OK);
+    ASSERT_EQ(break_projectile_replica_active_count(store, &count), BREAK_PROJECTILE_REPLICA_OK);
+    ASSERT_EQ(count, 2u);
+    ASSERT_EQ(break_projectile_replica_get(store, 2u, &fetched), BREAK_PROJECTILE_REPLICA_OK);
+    ASSERT_TRUE(memcmp(&fetched, &second, sizeof(second)) == 0);
+    ASSERT_EQ(break_projectile_replica_get(store, 1u, &fetched), BREAK_PROJECTILE_REPLICA_OK);
+    ASSERT_TRUE(memcmp(&fetched, &first, sizeof(first)) == 0);
+
+    BreakProjectileReplicaEvent third = spawn_with_ids(3u, 3u, 7u);
+    ASSERT_EQ(break_projectile_replica_apply(store, &third), BREAK_PROJECTILE_REPLICA_OVERLOAD);
+    ASSERT_EQ(break_projectile_replica_active_count(store, &count), BREAK_PROJECTILE_REPLICA_OK);
+    ASSERT_EQ(count, 2u);
+    BreakProjectileReplicaEvent retire_second = retire_with_ids(2u, 3u, 7u);
+    ASSERT_EQ(break_projectile_replica_apply(store, &retire_second), BREAK_PROJECTILE_REPLICA_OK);
+    ASSERT_EQ(break_projectile_replica_apply(store, &retire_second), BREAK_PROJECTILE_REPLICA_STALE);
+    ASSERT_EQ(break_projectile_replica_active_count(store, &count), BREAK_PROJECTILE_REPLICA_OK);
+    ASSERT_EQ(count, 1u);
+    third = spawn_with_ids(3u, 4u, 7u);
+    ASSERT_EQ(break_projectile_replica_apply(store, &third), BREAK_PROJECTILE_REPLICA_OK);
+    ASSERT_EQ(break_projectile_replica_get(store, 3u, &fetched), BREAK_PROJECTILE_REPLICA_OK);
+    ASSERT_TRUE(memcmp(&fetched, &third, sizeof(third)) == 0);
+
+    BreakProjectileReplicaEvent retire_first = retire_with_ids(1u, 5u, 7u);
+    ASSERT_EQ(break_projectile_replica_apply(store, &retire_first), BREAK_PROJECTILE_REPLICA_OK);
+    BreakProjectileReplicaEvent replay_first = spawn_with_ids(1u, 6u, 7u);
+    ASSERT_EQ(break_projectile_replica_apply(store, &replay_first), BREAK_PROJECTILE_REPLICA_STALE);
+    ASSERT_EQ(break_projectile_replica_active_count(store, &count), BREAK_PROJECTILE_REPLICA_OK);
+    ASSERT_EQ(count, 1u);
+
+    ASSERT_EQ(break_projectile_replica_rebaseline(store, 7u), BREAK_PROJECTILE_REPLICA_REJECTED);
+    ASSERT_EQ(break_projectile_replica_rebaseline(store, 0u), BREAK_PROJECTILE_REPLICA_INVALID);
+    ASSERT_EQ(break_projectile_replica_active_count(store, &count), BREAK_PROJECTILE_REPLICA_OK);
+    ASSERT_EQ(count, 1u);
+    ASSERT_EQ(break_projectile_replica_rebaseline(store, 8u), BREAK_PROJECTILE_REPLICA_OK);
+    ASSERT_EQ(break_projectile_replica_active_count(store, &count), BREAK_PROJECTILE_REPLICA_OK);
+    ASSERT_EQ(count, 0u);
+    BreakProjectileReplicaEvent new_generation = spawn_with_ids(1u, 6u, 8u);
+    ASSERT_EQ(break_projectile_replica_apply(store, &new_generation), BREAK_PROJECTILE_REPLICA_OK);
+    BreakProjectileReplicaEvent old_generation = spawn_with_ids(2u, 7u, 7u);
+    ASSERT_EQ(break_projectile_replica_apply(store, &old_generation), BREAK_PROJECTILE_REPLICA_STALE);
+    BreakProjectileReplicaEvent next_generation = spawn_with_ids(2u, 7u, 8u);
+    ASSERT_EQ(break_projectile_replica_apply(store, &next_generation), BREAK_PROJECTILE_REPLICA_OK);
+    ASSERT_EQ(break_projectile_replica_active_count(store, &count), BREAK_PROJECTILE_REPLICA_OK);
+    ASSERT_EQ(count, 2u);
+    memset(&fetched, 0xa5, sizeof(fetched));
+    BreakProjectileReplicaEvent before = fetched;
+    ASSERT_EQ(break_projectile_replica_get(store, 99u, &fetched), BREAK_PROJECTILE_REPLICA_STALE);
+    ASSERT_TRUE(memcmp(&fetched, &before, sizeof(fetched)) == 0);
+    ASSERT_EQ(break_projectile_replica_destroy(store), BREAK_PROJECTILE_REPLICA_OK);
+}
+
+TEST(store_create_and_access_validate_arguments_and_maximum_capacity) {
+    BreakProjectileReplicaStore *store = (BreakProjectileReplicaStore *)(uintptr_t)1u;
+    ASSERT_EQ(break_projectile_replica_create(0u, 1u, &store), BREAK_PROJECTILE_REPLICA_INVALID);
+    ASSERT_TRUE(store == (BreakProjectileReplicaStore *)(uintptr_t)1u);
+    ASSERT_EQ(break_projectile_replica_create(65u, 1u, &store), BREAK_PROJECTILE_REPLICA_INVALID);
+    ASSERT_EQ(break_projectile_replica_create(1u, 0u, &store), BREAK_PROJECTILE_REPLICA_INVALID);
+    ASSERT_EQ(break_projectile_replica_create(1u, 1u, NULL), BREAK_PROJECTILE_REPLICA_INVALID);
+    ASSERT_EQ(break_projectile_replica_create(BREAK_PROJECTILE_REPLICA_MAX_CAPACITY, 9u, &store),
+              BREAK_PROJECTILE_REPLICA_OK);
+    ASSERT_NOT_NULL(store);
+    for (u64 id = 1u; id <= BREAK_PROJECTILE_REPLICA_MAX_CAPACITY; ++id) {
+        BreakProjectileReplicaEvent event = spawn_with_ids(id, id, 9u);
+        ASSERT_EQ(break_projectile_replica_apply(store, &event), BREAK_PROJECTILE_REPLICA_OK);
+    }
+    u32 count = 0u;
+    ASSERT_EQ(break_projectile_replica_active_count(store, &count), BREAK_PROJECTILE_REPLICA_OK);
+    ASSERT_EQ(count, BREAK_PROJECTILE_REPLICA_MAX_CAPACITY);
+    BreakProjectileReplicaEvent extra = spawn_with_ids(65u, 65u, 9u);
+    ASSERT_EQ(break_projectile_replica_apply(store, &extra), BREAK_PROJECTILE_REPLICA_OVERLOAD);
+    ASSERT_EQ(break_projectile_replica_active_count(store, NULL), BREAK_PROJECTILE_REPLICA_INVALID);
+    ASSERT_EQ(break_projectile_replica_active_count(NULL, &count), BREAK_PROJECTILE_REPLICA_INVALID);
+    ASSERT_EQ(break_projectile_replica_apply(store, NULL), BREAK_PROJECTILE_REPLICA_INVALID);
+    ASSERT_EQ(break_projectile_replica_get(store, 0u, &extra), BREAK_PROJECTILE_REPLICA_INVALID);
+    ASSERT_EQ(break_projectile_replica_destroy(store), BREAK_PROJECTILE_REPLICA_OK);
+    ASSERT_EQ(break_projectile_replica_destroy(NULL), BREAK_PROJECTILE_REPLICA_OK);
+}
+
+typedef struct {
+    BreakProjectileReplicaStore *store;
+    BreakProjectileReplicaEvent event;
+    BreakProjectileReplicaResult results[5];
+    BreakProjectileReplicaEvent fetched;
+    u32 count;
+} StoreThreadProbe;
+
+static PLATFORM_THREAD_RET store_calls_off_thread(PLATFORM_THREAD_ARG arg) {
+    StoreThreadProbe *probe = (StoreThreadProbe *)arg;
+    memset(&probe->fetched, 0xa5, sizeof(probe->fetched));
+    probe->results[0] = break_projectile_replica_apply(probe->store, &probe->event);
+    probe->results[1] = break_projectile_replica_get(probe->store, 1u, &probe->fetched);
+    probe->results[2] = break_projectile_replica_active_count(probe->store, &probe->count);
+    probe->results[3] = break_projectile_replica_rebaseline(probe->store, 11u);
+    probe->results[4] = break_projectile_replica_destroy(probe->store);
+    return PLATFORM_THREAD_RETURN;
+}
+
+TEST(store_rejects_every_nonowner_call_without_freeing) {
+    BreakProjectileReplicaStore *store = NULL;
+    ASSERT_EQ(break_projectile_replica_create(1u, 10u, &store), BREAK_PROJECTILE_REPLICA_OK);
+    ASSERT_NOT_NULL(store);
+    StoreThreadProbe probe;
+    memset(&probe, 0, sizeof(probe));
+    probe.store = store;
+    probe.event = spawn_with_ids(1u, 1u, 10u);
+    PlatformThread thread;
+    ASSERT_TRUE(platform_thread_create(&thread, store_calls_off_thread, &probe));
+    platform_thread_join(thread);
+    for (u32 i = 0u; i < 5u; ++i) ASSERT_EQ(probe.results[i], BREAK_PROJECTILE_REPLICA_REJECTED);
+    u32 count = 99u;
+    ASSERT_EQ(break_projectile_replica_active_count(store, &count), BREAK_PROJECTILE_REPLICA_OK);
+    ASSERT_EQ(count, 0u);
+    ASSERT_EQ(break_projectile_replica_destroy(store), BREAK_PROJECTILE_REPLICA_OK);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(spawn_matches_fixed_golden_and_roundtrips);
     RUN_TEST(retire_roundtrips_with_canonical_empty_payload);
@@ -224,4 +382,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(rejects_invalid_spawn_identity_and_nonfinite_vectors);
     RUN_TEST(rejects_every_noncanonical_retire_field);
     RUN_TEST(encoder_failures_preserve_output_and_null_is_safe);
+    RUN_TEST(store_preserves_spawn_fields_and_bounds_capacity_atomically);
+    RUN_TEST(store_create_and_access_validate_arguments_and_maximum_capacity);
+    RUN_TEST(store_rejects_every_nonowner_call_without_freeing);
 TEST_MAIN_END()
