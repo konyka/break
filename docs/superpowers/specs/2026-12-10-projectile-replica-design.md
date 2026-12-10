@@ -86,6 +86,16 @@ typedef struct {
 } BreakProjectileReplicaEvent;
 ```
 
+编解码使用独立返回域：
+
+```c
+typedef enum {
+    BREAK_PROJECTILE_WIRE_OK = 0,
+    BREAK_PROJECTILE_WIRE_INVALID,
+    BREAK_PROJECTILE_WIRE_FULL
+} BreakProjectileWireResult;
+```
+
 88 字节的小端布局：
 
 | 偏移 | 长度 | 内容 |
@@ -160,7 +170,7 @@ fuzz 使用固定 seed、有界状态和独立参考 canonical 校验，混合�
 ## 7. 完整门禁与文档
 
 - 新静态库、直接测试、公共 C++20 头和 fuzz smoke 纳入 CMake/CTest； fuzzer 显式加入相关 CI 构建列表。
-- 新直接测试与 fuzz smoke 各新增一个 CTest；若无其它变化，总数由 650 增至 651，fuzz 由 35 增至 36。以实际 `ctest -N` 为准。
+- 新直接测试与 fuzz smoke 各新增一个 CTest；若无其它变化，总数由 650 增至 652，正常终端结果为 648 PASS + 4 个既有条件 SKIP + 0 FAIL，fuzz 由 35 增至 36。以实际 `ctest -N` 和输出为准。
 - 运行新 focused、全部 fuzz、no-tests、ASan+UBSan/LSan、适用 TSan、完整普通构建和未过滤全量 CTest。
 - 独立评审 Critical/Important 必须先 RED 再修复；最终 HEAD 重跑 crash/compat/CTest 配置合同。
 - 更新 `items_weapons.md`、`online_session_network.md`、`core_app_integration.md`、`cryengine_parity.md`、`missing_capabilities.md`、`Implementation_Status.md` 和本切片规格/计划。
