@@ -6,6 +6,7 @@
 
 #include "test_framework.h"
 #include <network/break_net_envelope.h>
+#include <network/break_projectile_replica.h>
 #include <network/break_net_adapter.h>
 #ifdef BREAK_ENABLE_CRYPTO
 #include <network/break_identity_directory_wire.h>
@@ -354,6 +355,38 @@ TEST(default_registry_accepts_exact_prediction_context_payload_limit) {
     ASSERT_EQ(written, sizeof(wire));
 }
 
+TEST(default_registry_bounds_projectile_replica_to_canonical_size) {
+    const BreakNetMessageDefinition *definition = break_net_message_registry_lookup(
+        break_net_message_registry_default(), BREAK_NET_MESSAGE_ID_PROJECTILE_REPLICA);
+    ASSERT_NOT_NULL(definition);
+    ASSERT_EQ(definition->minimum_version, BREAK_PROJECTILE_WIRE_VERSION);
+    ASSERT_EQ(definition->maximum_version, BREAK_PROJECTILE_WIRE_VERSION);
+    ASSERT_EQ(definition->payload_limit, BREAK_PROJECTILE_WIRE_BYTES);
+    ASSERT_EQ(definition->phase, BREAK_NET_MESSAGE_PHASE_AUTHENTICATED);
+    ASSERT_EQ(definition->duplicate_policy, BREAK_NET_DUPLICATE_IDEMPOTENT);
+
+    uint8_t payload[BREAK_PROJECTILE_WIRE_BYTES + 1u] = {0};
+    BreakNetEnvelope input = {1u, BREAK_NET_MESSAGE_ID_PROJECTILE_REPLICA, 0u,
+                              BREAK_PROJECTILE_WIRE_VERSION, 0u, payload,
+                              BREAK_PROJECTILE_WIRE_BYTES};
+    uint8_t wire[BREAK_NET_ENVELOPE_HEADER_SIZE + sizeof(payload)];
+    size_t written = 0u;
+    ASSERT_EQ(break_net_envelope_encode(&input, wire, sizeof(wire), &written),
+              BREAK_NET_ENVELOPE_OK);
+    ASSERT_EQ(written, BREAK_NET_ENVELOPE_HEADER_SIZE + BREAK_PROJECTILE_WIRE_BYTES);
+    input.payload_size = BREAK_PROJECTILE_WIRE_BYTES - 1u;
+    ASSERT_EQ(break_net_envelope_encode(&input, wire, sizeof(wire), &written),
+              BREAK_NET_ENVELOPE_OK);
+    ASSERT_EQ(written, BREAK_NET_ENVELOPE_HEADER_SIZE + BREAK_PROJECTILE_WIRE_BYTES - 1u);
+    input.payload_size = BREAK_PROJECTILE_WIRE_BYTES + 1u;
+    ASSERT_NEQ(break_net_envelope_encode(&input, wire, sizeof(wire), &written),
+               BREAK_NET_ENVELOPE_OK);
+    input.payload_size = BREAK_PROJECTILE_WIRE_BYTES;
+    input.protocol_version = BREAK_PROJECTILE_WIRE_VERSION + 1u;
+    ASSERT_NEQ(break_net_envelope_encode(&input, wire, sizeof(wire), &written),
+               BREAK_NET_ENVELOPE_OK);
+}
+
 #ifdef BREAK_ENABLE_CRYPTO
 TEST(combat_and_identity_directory_registries_can_be_combined) {
     BreakNetMessageRegistry registry;
@@ -370,6 +403,7 @@ TEST(combat_and_identity_directory_registries_can_be_combined) {
 TEST_MAIN_BEGIN()
     RUN_TEST(default_registry_accepts_exact_combat_payload_limits);
     RUN_TEST(default_registry_accepts_exact_prediction_context_payload_limit);
+    RUN_TEST(default_registry_bounds_projectile_replica_to_canonical_size);
 #ifdef BREAK_ENABLE_CRYPTO
     RUN_TEST(combat_and_identity_directory_registries_can_be_combined);
 #endif

@@ -1,4 +1,5 @@
 #include "network/break_net_message_registry.h"
+#include "network/break_projectile_replica.h"
 
 #include <string.h>
 
@@ -153,11 +154,14 @@ const BreakNetMessageRegistry *break_net_message_registry_default(void)
             {BREAK_NET_MESSAGE_ID_PREDICTION_CONTEXT, 1u, 1u,
              BREAK_NET_PREDICTION_CONTEXT_MAX_PAYLOAD,
              BREAK_NET_MESSAGE_PHASE_AUTHENTICATED, BREAK_NET_DUPLICATE_IDEMPOTENT},
+            {BREAK_NET_MESSAGE_ID_PROJECTILE_REPLICA, 1u, 1u,
+             BREAK_PROJECTILE_WIRE_BYTES,
+             BREAK_NET_MESSAGE_PHASE_AUTHENTICATED, BREAK_NET_DUPLICATE_IDEMPOTENT},
         },
 #ifdef BREAK_ENABLE_CRYPTO
-        39u
+        40u
 #else
-        36u
+        37u
 #endif
     };
 #undef BREAK_EDITOR_DEF

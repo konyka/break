@@ -10857,9 +10857,9 @@ TEST(remote_directory_default_off_preserves_trace_and_lifecycle) {
         core_app_net_transport_reactor_for_test(fixture.transport));
     ASSERT_TRUE(registry == break_net_message_registry_default());
 #ifdef BREAK_ENABLE_CRYPTO
-    ASSERT_EQ(registry->count, 39u);
+    ASSERT_EQ(registry->count, 40u);
 #else
-    ASSERT_EQ(registry->count, 36u);
+    ASSERT_EQ(registry->count, 37u);
 #endif
     snapshot = break_net_message_registry_lookup(registry, BREAK_NET_MESSAGE_ID_CORE_SNAPSHOT);
     ASSERT_NOT_NULL(snapshot);
