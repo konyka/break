@@ -507,6 +507,11 @@ static void runtime_emit(void *user, const BreakCombatEvent *event) {
     (void)break_combat_session_publish_all(runtime->session, event);
 }
 
+static void runtime_emit_projectile(void *user, const BreakProjectileReplicaEvent *event) {
+    CoreAppCombatRuntime *runtime = (CoreAppCombatRuntime *)user;
+    (void)break_combat_session_publish_projectile_all(runtime->session, event);
+}
+
 bool core_app_combat_stats(const CoreAppCombatRuntime *runtime, CoreAppCombatStats *out) {
     if (!out) return false;
     memset(out, 0, sizeof(*out));
@@ -612,6 +617,10 @@ bool core_app_combat_bind(CoreAppCombatRuntime *runtime,
         config.max_connections = 1u;
         config.level_generation = binding->level_generation;
         config.projectile = runtime->transport.projectile ? &projectile_config : NULL;
+        if (runtime->transport.projectile) {
+            config.emit_projectile = runtime_emit_projectile;
+            config.emit_projectile_user = runtime;
+        }
         runtime->session = break_combat_session_create(&config);
         created = runtime->session != NULL;
     }

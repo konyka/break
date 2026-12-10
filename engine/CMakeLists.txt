@@ -6553,8 +6553,8 @@ endif()
         target_include_directories(test_core_app_net_client PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app ${CMAKE_CURRENT_SOURCE_DIR}/src)
         target_compile_definitions(test_core_app_net_client PRIVATE _POSIX_C_SOURCE=200809L)
-        target_link_libraries(test_core_app_net_client PRIVATE core_app_network break_combat break_net
-            core_app_character_prediction break_online m)
+        target_link_libraries(test_core_app_net_client PRIVATE core_app_network break_combat
+            break_projectile_session break_net core_app_character_prediction break_online m)
         add_library(core_app_remote_test STATIC EXCLUDE_FROM_ALL apps/core_app/core_app_remote.c)
         set_property(TARGET core_app_remote_test PROPERTY C_STANDARD 11)
         target_include_directories(core_app_remote_test PUBLIC

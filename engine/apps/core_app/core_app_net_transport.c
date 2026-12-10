@@ -4335,13 +4335,15 @@ static void net_trace_stats(CoreAppNetTransport *t) {
                      " bind_errors=%" PRIu64 " tick_errors=%" PRIu64
                      " projectiles_launched=%" PRIu64 " projectile_impacts=%" PRIu64
                      " projectile_blocked=%" PRIu64 " projectile_expired=%" PRIu64
-                     " projectile_errors=%" PRIu64 "\n",
+                     " projectile_errors=%" PRIu64 " projectile_events_sent=%" PRIu64
+                     " projectile_send_failed=%" PRIu64 "\n",
                      combat.session.accepted, combat.session.rejected, combat.session.duplicates,
                      combat.session.events_sent, combat.session.send_failed,
                      combat.aspect_errors, t->combat_bind_errors, t->combat_tick_errors,
                      combat.session.projectiles_launched, combat.session.projectile_impacts,
                      combat.session.projectile_blocked, combat.session.projectile_expired,
-                     combat.session.projectile_errors);
+                     combat.session.projectile_errors, combat.session.projectile_events_sent,
+                     combat.session.projectile_send_failed);
             net_trace(t, line);
         }
     }

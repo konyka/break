@@ -65,6 +65,7 @@
 #include <network/break_online_aspect.h>
 #include <network/break_online_voice.h>
 #include <network/break_prediction_wire.h>
+#include <network/break_projectile_session.h>
 #include <network/break_replication_wire.h>
 #include <physics/physics_replay_context.h>
 #include <physics/physics_sync.h>
@@ -1508,6 +1509,14 @@ typedef struct CombatClient {
     u64 last_shot_event_id;
     u64 last_shot_transaction;
     u32 delayed_hits;
+    BreakSessionManager *replica_manager;
+    BreakProjectileSession *replica_session;
+    bool expect_replicas;
+    BreakCombatFireRequest last_request;
+    bool has_last_request;
+    u64 last_spawn_event_id;
+    u64 last_spawn_projectile_id;
+    bool has_last_spawn;
 } CombatClient;
 
 static void combat_read_health(CombatClient *client) {
@@ -1521,6 +1530,105 @@ static void combat_read_health(CombatClient *client) {
         client->dead = flags;
         client->health_valid = true;
         if ((flags & ~1u) != 0u) client->protocol_errors++;
+    }
+}
+
+static bool projectile_receiver_init(CombatClient *client) {
+    if (!client->has_snapshot || client->connection.session_id == 0u || client->expect_replicas) {
+        return false;
+    }
+    BreakProjectileSessionConfig receiver_config = {
+        BREAK_PROJECTILE_REPLICA_MAX_CAPACITY, client->snapshot.level_generation
+    };
+    client->replica_session = break_projectile_session_create(&receiver_config);
+    BreakSessionConfig manager_config = {0};
+    client->replica_manager = break_session_manager_create(&manager_config);
+    BreakConnectionKey key = client->connection.session_id;
+    bool ready = client->replica_session && client->replica_manager &&
+                 break_projectile_session_attach(client->replica_session,
+                                                 client->replica_manager) &&
+                 break_session_manager_bind(client->replica_manager, key) &&
+                 break_session_manager_begin_auth(client->replica_manager, key) &&
+                 break_session_manager_auth_succeeded(client->replica_manager, key) &&
+                 break_projectile_session_open(client->replica_session, key);
+    if (!ready) return false;
+    client->expect_replicas = true;
+    return true;
+}
+
+static bool projectile_receiver_destroy(CombatClient *client) {
+    break_session_manager_destroy(client->replica_manager);
+    client->replica_manager = NULL;
+    bool destroyed = true;
+    if (client->replica_session) {
+        destroyed = break_projectile_session_destroy(client->replica_session) ==
+                    BREAK_PROJECTILE_REPLICA_OK;
+        if (!destroyed) client->protocol_errors++;
+        client->replica_session = NULL;
+    }
+    client->expect_replicas = false;
+    return destroyed;
+}
+
+static void projectile_process(CombatClient *client, const BreakNetEnvelope *env) {
+    if (!client->expect_replicas || !client->replica_manager) {
+        client->protocol_errors++;
+        return;
+    }
+    BreakProjectileReplicaEvent event;
+    if (env->protocol_version != BREAK_PROJECTILE_WIRE_VERSION ||
+        break_projectile_replica_decode((const u8 *)env->payload,
+                                        env->payload_size, &event) != BREAK_PROJECTILE_WIRE_OK) {
+        client->protocol_errors++;
+        return;
+    }
+    BreakNetEvent inbound;
+    memset(&inbound, 0, sizeof(inbound));
+    inbound.type = BREAK_NET_EVENT_MESSAGE_RECEIVED;
+    inbound.connection_key = client->connection.session_id;
+    inbound.message.message_id = env->message_id;
+    inbound.message.protocol_version = env->protocol_version;
+    inbound.message.sequence = env->sequence;
+    inbound.message.data = (void *)env->payload;
+    inbound.message.size = env->payload_size;
+    if (!break_session_manager_apply_adapter_event(client->replica_manager, &inbound) ||
+        break_projectile_session_last_result(client->replica_session) !=
+            BREAK_PROJECTILE_REPLICA_OK) {
+        client->protocol_errors++;
+        return;
+    }
+    if (client->last_event_id != 0u && event.event_id <= client->last_event_id) {
+        client->protocol_errors++;
+        return;
+    }
+    client->last_event_id = event.event_id;
+    if (event.kind == BREAK_PROJECTILE_REPLICA_SPAWN) {
+        if (!client->has_snapshot || !client->has_last_request ||
+            event.owner_id != break_aspect_aoi_id(client->peer.handles[0]) ||
+            event.host_id != 0u || event.weapon_id != 1u ||
+            event.level_generation != client->snapshot.level_generation ||
+            event.projectile_id == 0u || event.event_id == 0u ||
+            event.initial_position.e[0] != client->last_request.origin.e[0] ||
+            event.initial_position.e[1] != client->last_request.origin.e[1] ||
+            event.initial_position.e[2] != client->last_request.origin.e[2] ||
+            event.initial_direction.e[0] != client->last_request.direction.e[0] ||
+            event.initial_direction.e[1] != client->last_request.direction.e[1] ||
+            event.initial_direction.e[2] != client->last_request.direction.e[2]) {
+            client->protocol_errors++;
+            return;
+        }
+        client->last_spawn_projectile_id = event.projectile_id;
+        client->last_spawn_event_id = event.event_id;
+        client->has_last_spawn = true;
+    } else if (event.kind == BREAK_PROJECTILE_REPLICA_RETIRE) {
+        if (!client->has_last_spawn ||
+            event.projectile_id != client->last_spawn_projectile_id ||
+            event.retirement != BREAK_PROJECTILE_RETIRE_IMPACT) {
+            client->protocol_errors++;
+        }
+        client->has_last_spawn = false;
+    } else {
+        client->protocol_errors++;
     }
 }
 
@@ -1550,6 +1658,10 @@ static void combat_process(CombatClient *client, const BreakNetEnvelope *env) {
         combat_read_health(client);
         return;
     }
+    if (env->message_id == BREAK_NET_MESSAGE_ID_PROJECTILE_REPLICA) {
+        projectile_process(client, env);
+        return;
+    }
     if (env->message_id != BREAK_NET_MESSAGE_ID_COMBAT_EVENT) return;
     BreakCombatEvent event;
     if (env->protocol_version != BREAK_COMBAT_WIRE_VERSION ||
@@ -1566,6 +1678,12 @@ static void combat_process(CombatClient *client, const BreakNetEnvelope *env) {
     client->last_event_id = event.event_id;
     if (event.kind == BREAK_COMBAT_EVENT_SHOT) {
         client->shots++;
+        if (client->expect_replicas &&
+            (!client->has_last_spawn ||
+             client->last_spawn_projectile_id != event.transaction ||
+             client->last_spawn_event_id >= event.event_id)) {
+            client->protocol_errors++;
+        }
         client->last_shot_event_id = event.event_id;
         client->last_shot_transaction = event.transaction;
     } else if (event.kind == BREAK_COMBAT_EVENT_DAMAGE) {
@@ -1600,19 +1718,36 @@ static void combat_process(CombatClient *client, const BreakNetEnvelope *env) {
     }
 }
 
+static bool projectile_replicas_done(const CombatClient *client, u32 shots) {
+    if (!client->expect_replicas) return true;
+    if (!client->replica_session) return false;
+    BreakProjectileSessionStats stats;
+    break_projectile_session_stats(client->replica_session, &stats);
+    u32 active = UINT32_MAX;
+    if (break_projectile_replica_active_count(
+            break_projectile_session_store(client->replica_session), &active) !=
+        BREAK_PROJECTILE_REPLICA_OK) return false;
+    return stats.spawned == shots && stats.retired == shots &&
+           stats.stale == 0u && stats.rejected == 0u && stats.overloaded == 0u &&
+           active == 0u;
+}
+
 static bool combat_done(const CombatClient *client, i32 health, u32 damage, u32 shots,
                         u32 deaths) {
+    bool replicas_done = projectile_replicas_done(client, shots);
     if (client->protocol_errors != 0u || client->damage_events > damage ||
-        client->shots > shots || client->death_events > deaths) return true;
+        client->shots > shots || client->death_events > deaths) return replicas_done;
     return client->has_snapshot && client->health_valid && client->health == health &&
            client->damage_events == damage && client->shots == shots &&
-           client->death_events == deaths;
+           client->death_events == deaths && replicas_done;
 }
 
 static bool combat_expect(CombatClient *client, i32 health, u32 damage, u32 shots,
                           u32 deaths) {
     u64 deadline = now_ms() + 10000u;
-    while (!combat_done(client, health, damage, shots, deaths) && now_ms() < deadline) {
+    while (!combat_done(client, health, damage, shots, deaths) &&
+           client->protocol_errors == 0u && client->damage_events <= damage &&
+           client->shots <= shots && client->death_events <= deaths && now_ms() < deadline) {
         BreakNetEnvelope env;
         int got = client_recv(&client->connection, &env, 50u);
         if (got < 0) {
@@ -1622,6 +1757,7 @@ static bool combat_expect(CombatClient *client, i32 health, u32 damage, u32 shot
         if (got == 1) combat_process(client, &env);
     }
     return combat_done(client, health, damage, shots, deaths) &&
+           projectile_replicas_done(client, shots) &&
            client->protocol_errors == 0u && client->health_valid &&
            client->health == health && client->damage_events == damage &&
            client->shots == shots && client->death_events == deaths;
@@ -1651,7 +1787,14 @@ static bool combat_wait_shot(CombatClient *client, u32 shots) {
         if (got < 0) return false;
         if (got == 1) combat_process(client, &env);
     }
-    return client->shots == shots && client->protocol_errors == 0u;
+    bool replica_ready = true;
+    if (client->expect_replicas) {
+        if (!client->replica_session) return false;
+        BreakProjectileSessionStats stats;
+        break_projectile_session_stats(client->replica_session, &stats);
+        replica_ready = stats.spawned == shots && client->has_last_spawn;
+    }
+    return client->shots == shots && client->protocol_errors == 0u && replica_ready;
 }
 
 static bool combat_aim(const CombatClient *client, BreakCombatFireRequest *request,
@@ -1688,6 +1831,8 @@ static bool combat_send(CombatClient *client, u64 sequence, bool duplicate) {
                 (unsigned long long)sequence, request.max_distance);
         return false;
     }
+    client->last_request = request;
+    client->has_last_request = true;
     if (!client_send(&client->connection, BREAK_NET_MESSAGE_ID_COMBAT_FIRE,
                      BREAK_COMBAT_WIRE_VERSION, bytes, sizeof(bytes))) {
         fprintf(g_report, "combat_send sequence=%llu stage=wire\n", (unsigned long long)sequence);
@@ -1837,6 +1982,22 @@ done:
     aspect_peer_dispose(&client.peer);
 }
 
+static void projectile_report_stats(CombatClient *client,
+                                    BreakProjectileSessionStats *stats, u32 *active) {
+    memset(stats, 0xff, sizeof(*stats));
+    *active = UINT32_MAX;
+    if (!client->replica_session) {
+        client->protocol_errors++;
+        return;
+    }
+    break_projectile_session_stats(client->replica_session, stats);
+    if (break_projectile_replica_active_count(
+            break_projectile_session_store(client->replica_session), active) !=
+        BREAK_PROJECTILE_REPLICA_OK) {
+        client->protocol_errors++;
+    }
+}
+
 static void scenario_combat_projectile_mode(u32 damage, u64 lethal_sequence,
                                             const char *report_mode) {
     CombatClient client;
@@ -1850,6 +2011,10 @@ static void scenario_combat_projectile_mode(u32 damage, u64 lethal_sequence,
           "projectile_initial_health");
     check_welcome(&client.connection, report_mode);
     if (!client.has_snapshot) goto done;
+    if (!projectile_receiver_init(&client)) {
+        check(false, "projectile_receiver_init");
+        goto done;
+    }
     check(combat_wait_fixture_frames(&client, 25u), "projectile_initial_fixture_frames");
     check(combat_send(&client, 1u, false), "projectile_first_request");
     check(combat_wait_shot(&client, 1u), "projectile_first_shot");
@@ -1888,14 +2053,25 @@ static void scenario_combat_projectile_mode(u32 damage, u64 lethal_sequence,
     check(combat_expect(&client, dead_health, (u32)lethal_sequence,
                         (u32)(lethal_sequence + 1u), 1u),
           "projectile_dead_target_no_new_damage");
+    BreakProjectileSessionStats projectile_stats;
+    u32 projectile_active;
+    projectile_report_stats(&client, &projectile_stats, &projectile_active);
     fprintf(g_report,
             "%s accepted=%u duplicates=%u damage_events=%u death_events=%u"
-            " health=%d dead=%u delayed_hits=%u quiet_frames=%u protocol_errors=%u\n",
+            " health=%d dead=%u delayed_hits=%u quiet_frames=%u protocol_errors=%u"
+            " projectile_spawned=%llu projectile_retired=%llu projectile_stale=%llu"
+            " projectile_rejected=%llu projectile_overloaded=%llu projectile_active=%u\n",
             report_mode, client.shots, client.duplicates_sent, client.damage_events,
             client.death_events, client.health, client.dead, client.delayed_hits,
-            quiet_frames, client.protocol_errors);
+            quiet_frames, client.protocol_errors,
+            (unsigned long long)projectile_stats.spawned,
+            (unsigned long long)projectile_stats.retired,
+            (unsigned long long)projectile_stats.stale,
+            (unsigned long long)projectile_stats.rejected,
+            (unsigned long long)projectile_stats.overloaded, projectile_active);
 done:
     client_close(&client.connection);
+    check(projectile_receiver_destroy(&client), "projectile_receiver_destroy");
     aspect_peer_dispose(&client.peer);
 }
 
