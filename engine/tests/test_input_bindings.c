@@ -310,6 +310,31 @@ TEST(parse_limits_match_the_kernel_binder)
     world_destroy(world);
 }
 
+/* The 255-byte line limit counts visible bytes, whatever the line ending. */
+TEST(line_limit_is_the_same_for_lf_and_crlf)
+{
+    static const char *const k_endings[] = {"\n", "\r\n"};
+    for (usize e = 0; e < 2u; e++) {
+        char text[700];
+        char comment[300];
+        const char *reason = NULL;
+        InputBindings bindings;
+        memset(comment, 'x', sizeof(comment));
+        comment[0] = '#';
+        comment[255] = '\0';
+        snprintf(text, sizeof(text), "version 1%s%s%sjump key 32 0 1%s", k_endings[e], comment,
+                 k_endings[e], k_endings[e]);
+        ASSERT_TRUE(parse_ok(text, &bindings));
+        ASSERT_EQ(bindings.action_count, 1u);
+        comment[255] = 'x';
+        comment[256] = '\0';
+        snprintf(text, sizeof(text), "version 1%s%s%sjump key 32 0 1%s", k_endings[e], comment,
+                 k_endings[e], k_endings[e]);
+        ASSERT_TRUE(parse_fails(text, &reason));
+        ASSERT_STR_EQ(reason, "line too long");
+    }
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(parse_reads_actions_bindings_and_order);
     RUN_TEST(parse_rejects_each_malformed_shape);
@@ -323,4 +348,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(single_character_code_only_applies_to_keys);
     RUN_TEST(parse_limits_match_the_kernel_binder);
     RUN_TEST(uppercase_letters_and_nul_bytes_are_rejected);
+    RUN_TEST(line_limit_is_the_same_for_lf_and_crlf);
 TEST_MAIN_END()

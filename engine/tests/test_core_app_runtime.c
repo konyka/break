@@ -924,7 +924,7 @@ typedef struct SimFixture {
     CoreAppInput *input;
 } SimFixture;
 
-static bool sim_fixture_init(SimFixture *fixture) {
+static bool sim_fixture_init_bound(SimFixture *fixture, const InputBindings *bindings) {
     CoreAppSimulationDesc desc;
     Vec3 *position;
     memset(fixture, 0, sizeof(*fixture));
@@ -948,9 +948,14 @@ static bool sim_fixture_init(SimFixture *fixture) {
     desc.physics = fixture->physics;
     desc.user = fixture->user;
     desc.spawn = *position;
+    desc.bindings = bindings;
     fixture->simulation = core_app_simulation_create(&desc);
     fixture->input = core_app_input_create();
     return fixture->simulation && fixture->input;
+}
+
+static bool sim_fixture_init(SimFixture *fixture) {
+    return sim_fixture_init_bound(fixture, NULL);
 }
 
 static void sim_fixture_dispose(SimFixture *fixture) {
@@ -959,6 +964,50 @@ static void sim_fixture_dispose(SimFixture *fixture) {
     if (fixture->physics) physics_world_destroy(fixture->physics);
     if (fixture->actor_runtime) break_kernel_destroy(fixture->actor_runtime);
     if (fixture->world) world_destroy(fixture->world);
+}
+
+/* Forward intent on the first tick after `key` goes down. */
+static bool sim_forward_for_key(SimFixture *fixture, i32 key, f32 *out_forward) {
+    CoreAppScenarioEvent down = event_key(1u, key, 1);
+    CoreAppInputFrame frame;
+    CoreAppMoveIntent intent;
+    if (core_app_input_begin_tick(fixture->input, 1u, 16u) != BREAK_RUNTIME_OK ||
+        core_app_input_apply(fixture->input, &down) != BREAK_RUNTIME_OK ||
+        core_app_input_frame(fixture->input, &frame) != BREAK_RUNTIME_OK ||
+        core_app_simulation_intent(fixture->simulation, &frame, &intent) != BREAK_RUNTIME_OK) {
+        return false;
+    }
+    *out_forward = intent.forward;
+    return true;
+}
+
+/* A loaded asset replaces the bindings of the actions it names and leaves
+ * the others on their defaults. */
+TEST(simulation_bindings_asset_replaces_the_named_action) {
+    static const char k_text[] = "version 1\nforward key i 0 1\n";
+    InputBindings bindings;
+    SimFixture sim;
+    f32 forward = 0.0f;
+    const char *err = NULL;
+    u32 line = 0u;
+    ASSERT_TRUE(input_bindings_parse(k_text, sizeof(k_text) - 1u, &bindings, &err, &line));
+    ASSERT_TRUE(sim_fixture_init_bound(&sim, &bindings));
+    ASSERT_TRUE(sim_forward_for_key(&sim, (i32)'i', &forward));
+    ASSERT_FLOAT_EQ(forward, 1.0f, 1e-6f);
+    sim_fixture_dispose(&sim);
+    ASSERT_TRUE(sim_fixture_init_bound(&sim, &bindings));
+    ASSERT_TRUE(sim_forward_for_key(&sim, (i32)'w', &forward));
+    ASSERT_FLOAT_EQ(forward, 0.0f, 1e-6f);
+    sim_fixture_dispose(&sim);
+    /* back keeps its default 's' */
+    ASSERT_TRUE(sim_fixture_init_bound(&sim, &bindings));
+    ASSERT_TRUE(sim_forward_for_key(&sim, (i32)'s', &forward));
+    ASSERT_FLOAT_EQ(forward, -1.0f, 1e-6f);
+    sim_fixture_dispose(&sim);
+    ASSERT_TRUE(sim_fixture_init(&sim));
+    ASSERT_TRUE(sim_forward_for_key(&sim, (i32)'w', &forward));
+    ASSERT_FLOAT_EQ(forward, 1.0f, 1e-6f);
+    sim_fixture_dispose(&sim);
 }
 
 static u64 g_sim_ms_per_tick = 16u;
@@ -2491,6 +2540,7 @@ typedef struct LevelUserRunConfig {
     bool with_states;
     const char *record_path;
     const char *replay_path;
+    const char *input_bindings_path;
 } LevelUserRunConfig;
 
 static void level_user_run(const LevelUserRunConfig *run, LevelUserProbe *probe,
@@ -2530,6 +2580,7 @@ static void level_user_run(const LevelUserRunConfig *run, LevelUserProbe *probe,
     config.trace_path = trace_path;
     config.level_users_record_path = run->record_path;
     config.level_users_replay_path = run->replay_path;
+    config.input_bindings_path = run->input_bindings_path;
     *out_result = core_app_run(&config, out_exit_code);
     (void)remove(scenario_path);
 }
@@ -2747,6 +2798,45 @@ TEST(level_users_record_requires_the_hook_pair) {
     (void)remove(record_path);
 }
 
+/* A rejected bindings file stops the run before the level-user record is
+ * opened, so an existing record survives the typo. */
+TEST(bad_input_bindings_keep_an_existing_level_user_record) {
+    char record_path[512];
+    char bindings_path[512];
+    char line[64];
+    FILE *f;
+    LevelUserProbe probe;
+    LevelUserRunConfig run;
+    BreakRuntimeError result;
+    int exit_code = 0;
+    memset(&probe, 0, sizeof(probe));
+    memset(&run, 0, sizeof(run));
+    test_tmp(record_path, sizeof(record_path), "core_app_level_users_record");
+    test_tmp(bindings_path, sizeof(bindings_path), "core_app_bad_bindings");
+    f = fopen(record_path, "wb");
+    ASSERT_NOT_NULL(f);
+    ASSERT_TRUE(fputs("previous record\n", f) >= 0);
+    ASSERT_EQ(fclose(f), 0);
+    f = fopen(bindings_path, "wb");
+    ASSERT_NOT_NULL(f);
+    ASSERT_TRUE(fputs("version 1\nfrowrad key w 0 1\n", f) >= 0);
+    ASSERT_EQ(fclose(f), 0);
+    run.network = true;
+    run.with_intents = true;
+    run.with_states = true;
+    run.record_path = record_path;
+    run.input_bindings_path = bindings_path;
+    level_user_run(&run, &probe, &result, &exit_code, k_level_user_scenario);
+    ASSERT_EQ(result, BREAK_RUNTIME_FAILED);
+    ASSERT_EQ(exit_code, 2);
+    f = fopen(record_path, "rb");
+    ASSERT_NOT_NULL(f);
+    ASSERT_NOT_NULL(fgets(line, (int)sizeof(line), f));
+    fclose(f);
+    ASSERT_STR_EQ(line, "previous record\n");
+    (void)remove(record_path);
+    (void)remove(bindings_path);
+}
 
 TEST(level_users_replay_rejects_stale_entries) {
     static const char scenario_text[] =
@@ -3056,4 +3146,6 @@ TEST_MAIN_BEGIN()
     RUN_TEST(level_users_replay_rejects_unconsumed_entries);
     RUN_TEST(level_users_replay_streams_beyond_the_whole_file_cap);
     RUN_TEST(level_user_log_stream_validates_lines_and_latches_failures);
+    RUN_TEST(bad_input_bindings_keep_an_existing_level_user_record);
+    RUN_TEST(simulation_bindings_asset_replaces_the_named_action);
 TEST_MAIN_END()

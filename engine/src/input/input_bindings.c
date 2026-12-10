@@ -155,7 +155,8 @@ bool input_bindings_parse(const char *text, usize length, InputBindings *out, co
     InputBindings parsed;
     memset(&parsed, 0, sizeof(parsed));
     Parser p = {&parsed, NULL, 0u};
-    char line[256];
+    /* 255 visible bytes, a CR of a CRLF ending and the terminator */
+    char line[257];
     u32 line_number = 0u;
     bool saw_version = false;
     usize at = 0u;
@@ -177,6 +178,7 @@ bool input_bindings_parse(const char *text, usize length, InputBindings *out, co
         line[used] = '\0';
         line_number++;
         if (used && line[used - 1u] == '\r') line[--used] = '\0';
+        if (used > 255u) too_long = true;
         if (too_long) {
             fail(&p, line_number, "line too long");
             goto reject;

@@ -1,5 +1,6 @@
 #include "test_framework.h"
 #include <physics/vehicle.h>
+#include <physics/character.h>
 
 TEST(vehicle_suspends_drives_and_blocks_exit) {
     PhysicsWorld *air = physics_world_create(8);
@@ -202,6 +203,55 @@ TEST(vehicle_zero_effective_yaw_inertia_locks_steering) {
     physics_world_destroy(pw);
 }
 
+TEST(vehicle_suspension_honours_the_chassis_collision_filter) {
+    PhysicsWorld *pw = physics_world_create(8);
+    PhysicsBodyHandle floor = physics_body_create(pw, vec3(0, -0.5f, 0), vec3(20, 0.5f, 20), 0, true, 0);
+    PhysicsBodyHandle ghost = physics_body_create(pw, vec3(0, 0.1f, 0), vec3(20, 0.05f, 20), 0, true, 0);
+    Vehicle car;
+    VehicleInput none = {0, 0, 0};
+    ASSERT_TRUE(vehicle_create(&car, pw, vec3(0, 0.5f, 0)));
+    vehicle_step(&car, pw, &none, 1.0f / 60.0f);
+    for (u32 i = 0; i < 4; i++) ASSERT_TRUE(physics_body_handle_equal(car.wheels[i].ground_body, ghost));
+
+    /* The chassis does not collide with the ghost layer, so the wheels must
+     * see through it to the floor; the solver would let the chassis fall
+     * through it as well. */
+    physics_body_set_collision_filter(pw, ghost, 2u, ~0u);
+    physics_body_set_collision_filter(pw, car.chassis, 1u, ~2u);
+    vehicle_step(&car, pw, &none, 1.0f / 60.0f);
+    for (u32 i = 0; i < 4; i++) {
+        ASSERT_TRUE(car.wheels[i].grounded);
+        ASSERT_TRUE(physics_body_handle_equal(car.wheels[i].ground_body, floor));
+    }
+
+    /* The rule is two-way: the ghost's own mask excluding the chassis hides it too. */
+    physics_body_set_collision_filter(pw, car.chassis, 1u, ~0u);
+    physics_body_set_collision_filter(pw, ghost, 2u, ~1u);
+    vehicle_step(&car, pw, &none, 1.0f / 60.0f);
+    for (u32 i = 0; i < 4; i++) ASSERT_TRUE(physics_body_handle_equal(car.wheels[i].ground_body, floor));
+    physics_world_destroy(pw);
+}
+
+TEST(sweep_for_body_ignores_itself_and_rejects_stale_handles) {
+    PhysicsWorld *pw = physics_world_create(8);
+    PhysicsBodyHandle wall = physics_body_create(pw, vec3(3, 0, 0), vec3(0.5f, 1, 1), 0, true, 0);
+    PhysicsBodyHandle self = physics_body_create(pw, vec3(0, 0, 0), vec3(0.5f, 0.5f, 0.5f), 1, false, 0);
+    PhysicsBodyHandle hit_body = PHYSICS_BODY_HANDLE_INVALID;
+    f32 t = 1.0f;
+    ASSERT_TRUE(physics_sweep_test_for_body(pw, vec3(0, 0, 0), vec3(5, 0, 0), self, NULL, &t,
+                                            &hit_body, NULL));
+    ASSERT_TRUE(physics_body_handle_equal(hit_body, wall));
+    ASSERT_FALSE(physics_sweep_test_for_body(pw, vec3(0, 0, 0), vec3(5, 0, 0),
+                                             PHYSICS_BODY_HANDLE_INVALID, NULL, &t, NULL, NULL));
+    PhysicsBodyHandle stale = self;
+    stale.generation += 1u;
+    ASSERT_FALSE(physics_sweep_test_for_body(pw, vec3(0, 0, 0), vec3(5, 0, 0), stale, NULL, &t,
+                                             NULL, NULL));
+    ASSERT_FALSE(physics_sweep_test_for_body(NULL, vec3(0, 0, 0), vec3(5, 0, 0), self, NULL, &t,
+                                             NULL, NULL));
+    physics_world_destroy(pw);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(vehicle_suspends_drives_and_blocks_exit);
     RUN_TEST(vehicle_records_independent_wheel_contacts);
@@ -212,4 +262,6 @@ TEST_MAIN_BEGIN()
     RUN_TEST(vehicle_create_rejects_nonfinite_position_atomically);
     RUN_TEST(vehicle_steering_brake_and_grip_follow_chassis_frame);
     RUN_TEST(vehicle_zero_effective_yaw_inertia_locks_steering);
+    RUN_TEST(vehicle_suspension_honours_the_chassis_collision_filter);
+    RUN_TEST(sweep_for_body_ignores_itself_and_rejects_stale_handles);
 TEST_MAIN_END()

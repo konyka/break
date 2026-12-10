@@ -16023,3 +16023,22 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
   - CI 的 `ilammy/msvc-dev-cmd@v1` 仍是 node20，上游没有更新的版本。
 
 本提交自身的远端工作流结果不在此预写。
+
+## 车辆扫掠过滤、并行求解岛与 core_app 绑定文件检查顺序（2026-12-10）
+
+- **同步**：远端无新提交（`5f02306f` 已是 `origin/master`），该提交的 CI、windows-d3d12、proton-d3d12 均为 success。
+- **车辆悬挂**：`vehicle_step` 的车轮扫掠原本用不过滤的 `physics_sweep_test_ex`，底盘与某层不碰撞时，车轮仍然"站"在该层的物体上。新增 `physics_sweep_test_for_body(pw, origin, delta, body, ...)`（`engine/src/physics/character.c`），忽略 `body` 自身，并只命中与它通过 `physics_pair_passes_filter` 的物体，即求解器使用的双向 layer/mask 规则；`body` 无效或过期时什么都不命中。车轮扫掠改用它。下车检测的扫掠有意保持不过滤：它检查的是乘员的落脚空间，与底盘的过滤设置无关，源码中已写明。新测试 `vehicle_suspension_honours_the_chassis_collision_filter`（底盘排除幽灵层、幽灵层排除底盘两个方向）与 `sweep_for_body_ignores_itself_and_rejects_stale_handles`。
+- **并行求解岛**：被过滤的碰撞对不接触任何一个物体，却仍在并查集里把两个物体并入同一岛，限制了并行度。现在这类碰撞对既不合并岛，也不分配岛（标记为 `PHYSICS_NO_ISLAND`，在串行回放中由回调直接跳过）。新测试 `filtered_pairs_do_not_merge_islands`：一排相邻重叠、彼此过滤的箱子，求解必须拆成多个作业，且逐步与串行结果逐字节一致。
+- **core_app `--input-bindings` 的检查顺序**：绑定文件原本在打开 `--level-users-record` 之后才检查，写错的绑定文件会先把已有的 record 文件截断，再以退出码 2 结束。检查现已移到打开 replay/record 之前。新测试 `bad_input_bindings_keep_an_existing_level_user_record`（`test_core_app_runtime`）。
+- **绑定覆盖生效**：此前没有测试证明绑定文件真的改变了输入。新测试 `simulation_bindings_asset_replaces_the_named_action`：`forward key i` 之后，按 `i` 前进、按 `w` 不动，未列出的 `back` 仍是 `s`。
+- **输入绑定行长**：CRLF 文件的行长上限实际是 254 个可见字节，比 LF 少 1。行缓冲区加 1 字节，在去掉 `\r` 之后再判断是否超过 255。新测试 `line_limit_is_the_same_for_lf_and_crlf`。
+- **文档**：`docs/design/core_app_integration.md` 的命令行合同补充说明 `--input-bindings` 的行为与检查顺序，并注明概要之后新增的选项以 `--help` 为准。
+- **变异验证**：删除扫掠的双向过滤、只保留单向过滤、去掉岛划分中的过滤、把绑定检查放回 record 之后、让 `bind_actions` 忽略覆盖、去掉 CRLF 修复或去掉去 `\r` 之后的长度判断，对应测试都判红；恢复后通过。
+- **MSVC**：改动过的 9 个 C 文件展开后，在 Compiler Explorer MSVC x64 v19.latest `/W4 /WX` 下均为 0 警告（`test_core_app_runtime.c` 需要在源码中补上 CMake 传入的 `CORE_APP_SOURCE_ASSET_DIR` 与 `CORE_APP_NET_TRANSPORT`）。本机 `-Wshadow-all -Wconditional-uninitialized` 对新代码无告警。
+- **macOS 本机验证**：Metal **518/518**，MoltenVK **523/523**。
+- **已知但未修**：
+  - core_app 的 `fire`、`save`、`load` 三个动作只被绑定，没有被读取；存档与读档由 scenario 驱动。
+  - 绑定文件不接受 UTF-8 BOM 与行尾注释（头文件已说明只支持整行注释）。
+  - CI 的 `ilammy/msvc-dev-cmd@v1` 仍是 node20，上游没有更新的版本。
+
+本提交自身的远端工作流结果不在此预写。

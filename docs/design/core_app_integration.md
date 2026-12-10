@@ -1249,6 +1249,8 @@ core_app [--render record|auto|vulkan|opengl]
 
 带值选项同时接受 `--name value` 和 `--name=value`。默认资产目录为 `assets/core_app`，渲染为 `auto`，音频为 `device`。`--frames` 的精确词法是先满足 `[0-9]+`，再检查数值范围 1..4294967295；前导空白、`+`、负数、0、非数字、空值和溢出均退出 2，并报告 `--frames requires a positive 32-bit integer`。未知参数、非法枚举、缺值和 `--help` 后额外参数也退出 2，并使用各自的 CLI 错误诊断。
 
+上面的概要是本任务交付时的选项集合；后续任务增加的选项（`--config`、`--log-*`、`--vfs-access-log`、`--input-bindings`、网络与 level user 相关选项等）以 `core_app --help` 的输出为准。`--input-bindings PATH` 读取 `engine/src/input/input_bindings.h` 描述的文本绑定资产：文件解析失败、不可读或含有 core_app 不认识的动作名时退出 2，并且这一检查发生在打开 `--level-users-replay` / `--level-users-record` 之前，所以已有的 record 文件不会因为绑定文件写错而被截断；文件中出现的动作替换内置绑定，未出现的保留默认。注意 `fire`、`save`、`load` 三个动作目前只被绑定、没有被 core_app 读取（存档与读档由 scenario 驱动），重绑定它们不改变运行结果。
+
 `--help` 单独使用退出 0 并输出 `Usage: core_app` 及全部选项。合法默认配置、完整 record 配置和合法 `--frames 4294967295` 都必须到达运行时并报告 `runtime returned FAILED`；不得提前落入 CLI 错误或 `BREAK_RUNTIME_INVALID`。后续真实设备不可用证据码 77 将在对应图形/音频任务接入，本任务不伪造该证据。
 
 ## 验证

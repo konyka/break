@@ -1377,7 +1377,8 @@ static void physics_collision_callback(u32 i, u32 j, void *ctx) {
  * The serial solve resolves pairs in BVH traversal order, and each pair
  * reads and writes its two bodies. Bodies with mass are linked into islands
  * by the pairs between them; a body without mass is never moved by a
- * contact, so it does not link islands. Each island's pairs run on one job
+ * contact, so it does not link islands; neither does a pair the collision
+ * filter rejects, which touches neither body. Each island's pairs run on one job
  * in traversal order, which gives every body with mass the same sequence of
  * operations as the serial solve. Writes to bodies without mass (contact
  * bookkeeping and collision counts) and the world statistics depend on the
@@ -1652,6 +1653,7 @@ static void physics_solve_contacts(PhysicsWorld *pw) {
     for (u32 k = 0; k < pairs; k++) {
         u32 a = records[k].a;
         u32 b = records[k].b;
+        if (!physics_pair_passes_filter(&pw->bodies[a], &pw->bodies[b])) continue;
         if (pw->bodies[a].inv_mass > 0.0f && pw->bodies[b].inv_mass > 0.0f) {
             u32 ra = physics_island_find(parent, a);
             u32 rb = physics_island_find(parent, b);
@@ -1665,7 +1667,7 @@ static void physics_solve_contacts(PhysicsWorld *pw) {
         u32 a = records[k].a;
         u32 b = records[k].b;
         u32 body = pw->bodies[a].inv_mass > 0.0f ? a : (pw->bodies[b].inv_mass > 0.0f ? b : UINT32_MAX);
-        if (body == UINT32_MAX) {
+        if (body == UINT32_MAX || !physics_pair_passes_filter(&pw->bodies[a], &pw->bodies[b])) {
             records[k].island = PHYSICS_NO_ISLAND;
             continue;
         }

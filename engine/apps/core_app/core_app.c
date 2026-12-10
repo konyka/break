@@ -3443,30 +3443,8 @@ BreakRuntimeError core_app_run(const CoreAppConfig *config, int *out_exit_code) 
         result = BREAK_RUNTIME_OOM;
         goto finished;
     }
-    if (config->level_users_replay_path) {
-        stage = "level_users_replay";
-        if (core_app_level_user_log_stream_open(config->level_users_replay_path,
-                                                &app->level_users_replay) != CORE_APP_SCENARIO_OK) {
-            (void)app_trace(app,
-                "COREAPPTRACE version=1 event=level_users result=rejected stage=replay\n");
-            result = BREAK_RUNTIME_FAILED;
-            goto finished;
-        }
-        app->level_users_replaying = true;
-    }
-    if (config->level_users_record_path) {
-        stage = "level_users_record";
-        app->level_users_record = fopen(config->level_users_record_path, "wb");
-        if (!app->level_users_record ||
-            fputs("core-app-level-users 1\n", app->level_users_record) < 0 ||
-            fflush(app->level_users_record) != 0) {
-            (void)app_trace(app,
-                "COREAPPTRACE version=1 event=level_users result=rejected stage=record\n");
-            result = BREAK_RUNTIME_FAILED;
-            goto finished;
-        }
-    }
-
+    /* Before the level-user record is opened: a bad bindings file must not
+     * truncate an existing record. */
     stage = "input_bindings";
     if (config->input_bindings_path) {
         app->input_bindings = (InputBindings *)calloc(1u, sizeof(*app->input_bindings));
@@ -3490,6 +3468,30 @@ BreakRuntimeError core_app_run(const CoreAppConfig *config, int *out_exit_code) 
         if (unknown_action) {
             fprintf(stderr, "core_app: --input-bindings %s: unknown action '%s'\n",
                     config->input_bindings_path, unknown_action);
+            result = BREAK_RUNTIME_FAILED;
+            goto finished;
+        }
+    }
+
+    if (config->level_users_replay_path) {
+        stage = "level_users_replay";
+        if (core_app_level_user_log_stream_open(config->level_users_replay_path,
+                                                &app->level_users_replay) != CORE_APP_SCENARIO_OK) {
+            (void)app_trace(app,
+                "COREAPPTRACE version=1 event=level_users result=rejected stage=replay\n");
+            result = BREAK_RUNTIME_FAILED;
+            goto finished;
+        }
+        app->level_users_replaying = true;
+    }
+    if (config->level_users_record_path) {
+        stage = "level_users_record";
+        app->level_users_record = fopen(config->level_users_record_path, "wb");
+        if (!app->level_users_record ||
+            fputs("core-app-level-users 1\n", app->level_users_record) < 0 ||
+            fflush(app->level_users_record) != 0) {
+            (void)app_trace(app,
+                "COREAPPTRACE version=1 event=level_users result=rejected stage=record\n");
             result = BREAK_RUNTIME_FAILED;
             goto finished;
         }

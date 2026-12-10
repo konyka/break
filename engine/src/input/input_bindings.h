@@ -19,8 +19,8 @@
  * "key 49". <pad> is 0 for non-pad sources and < INPUT_MAX_PADS for pad
  * sources. <scale> is a decimal number, default 1. <action> is at most 31
  * bytes and must not contain '#' or bytes <= 0x20 (the kernel's name rule).
- * Blank lines and "#" comments are ignored; any line over 255 bytes, a comment
- * included, rejects the file. The first non-comment line must be "version 1".
+ * Blank lines and "#" comments are ignored; any line over 255 bytes (not
+ * counting a CRLF or LF ending), a comment included, rejects the file. The first non-comment line must be "version 1".
  * Mouse buttons use their key slots (INPUT_MOUSE_LEFT == 300). Letters must be
  * lowercase, as the platform layers report them: "key W" is an error. A NUL
  * byte anywhere in a line is an error. core_app additionally
