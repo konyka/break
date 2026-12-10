@@ -138,7 +138,9 @@ phase             = AUTHENTICATED
 duplicate policy  = IDEMPOTENT
 ```
 
-registry 实现直接使用 projectile 公共头的字节常量，避免第二份漂移的数值。定义计数在非 crypto/crypto 构建分别由 36/39 增至 37/40。既有 AUTH、BRCE 和其它消息定义不变。
+registry 实现直接使用 projectile 公共头的字节常量，避免第二份漂移的数值。定义计数在非 crypto/crypto 构建分别由 36/39 增至 37/40，并同步既有 `test_break_session` 与 `test_core_app_net_transport` 数量断言。既有 AUTH、BRCE 和其它消息定义不变。
+
+`payload_limit` 是 envelope 的**上限**，不是精确长度或最小长度。既有 envelope 对 87 字节的接受不代表接受一个有效 BRPJ；`break_projectile_replica_decode` 仍对固定 golden 的每个 0..87 截断和 89 字节尾随返回失败。不得为了 registry 测试给全局 envelope 增加 BRPJ 特例或改变其它消息的上限语义。
 
 registry 的 IDEMPOTENT 只保留 Session 既有的 transport replay 策略；真正的 BRPJ 事件去重仍由后续接收方 store 的 event/projectile 高水位负责。本切片不在 `BreakCombatSession` 安装 BRPJ 接收 handler；已认证但无 handler 的入站消息仍服从现有 Session 失败语义。
 
@@ -166,7 +168,7 @@ NULL、未知/未打开 recipient、错误 level、非法或非 canonical 事件
 4. 非法、重复、满容量、速度失败及无弹丸路径不产生 BRPJ；连接关闭/重用不改变原弹丸 owner。
 5. rebaseline 清旧 pending、保留共享 event 高水位并允许新代 projectile id；不伪造旧代 RETIRE。
 6. BRPJ emit 回调中的 pump/advance 重入被拒绝。
-7. 默认 registry 的 id、v1、88 字节、AUTHENTICATED、IDEMPOTENT；codec 拒绝错误长度/版本，既有 BRCE golden 不变。
+7. 默认 registry 的 id、v1、88 字节上限、AUTHENTICATED、IDEMPOTENT；envelope 只负责版本和上限，既有 BRPJ codec 继续拒绝全部 0..87 截断、89 尾随及错误内部版本，既有 BRCE golden 不变。
 8. 真实 `BreakNetReactor` 的 outbound queue 中，单播/广播的接收者、message id、version、88 字节 canonical payload 和 decode 后逐字段一致。
 9. 未知接收者、错误代、非法事件、CLOSED 和 OVERLOAD；新发送/失败统计与既有 BRCE 统计互不混算。
 

@@ -29,6 +29,8 @@
 - Modify: `engine/src/network/break_net_message_registry.c:50-165`
 - Modify: `engine/src/network/break_net_message_registry.h:88-90`
 - Modify: `engine/tests/test_break_net_registry.c:304-380`
+- Modify: `engine/tests/test_break_session.c:1257-1261`（默认 registry 数量 39/36 改为 40/37）
+- Modify: `engine/tests/test_core_app_net_transport.c:10856-10863`（同样同步数量）
 
 **Interfaces:**
 - Consumes: `BREAK_PROJECTILE_WIRE_VERSION`、`BREAK_PROJECTILE_WIRE_BYTES` 和 `BREAK_NET_MESSAGE_ID_PROJECTILE_REPLICA`。
@@ -39,7 +41,7 @@
 在 registry 测试包含 `<network/break_projectile_replica.h>` 并加入：
 
 ```c
-TEST(default_registry_accepts_exact_projectile_replica_payload_limit) {
+TEST(default_registry_bounds_projectile_replica_to_canonical_size) {
     const BreakNetMessageDefinition *definition = break_net_message_registry_lookup(
         break_net_message_registry_default(), BREAK_NET_MESSAGE_ID_PROJECTILE_REPLICA);
     ASSERT_NOT_NULL(definition);
@@ -59,8 +61,9 @@ TEST(default_registry_accepts_exact_projectile_replica_payload_limit) {
               BREAK_NET_ENVELOPE_OK);
     ASSERT_EQ(written, BREAK_NET_ENVELOPE_HEADER_SIZE + BREAK_PROJECTILE_WIRE_BYTES);
     input.payload_size = BREAK_PROJECTILE_WIRE_BYTES - 1u;
-    ASSERT_NEQ(break_net_envelope_encode(&input, wire, sizeof(wire), &written),
-               BREAK_NET_ENVELOPE_OK);
+    ASSERT_EQ(break_net_envelope_encode(&input, wire, sizeof(wire), &written),
+              BREAK_NET_ENVELOPE_OK);
+    ASSERT_EQ(written, BREAK_NET_ENVELOPE_HEADER_SIZE + BREAK_PROJECTILE_WIRE_BYTES - 1u);
     input.payload_size = BREAK_PROJECTILE_WIRE_BYTES + 1u;
     ASSERT_NEQ(break_net_envelope_encode(&input, wire, sizeof(wire), &written),
                BREAK_NET_ENVELOPE_OK);
@@ -88,7 +91,7 @@ Expected: 编译成功，新增测试因默认 registry 查不到 `0x4023` 而�
 
 在默认 registry 的 prediction context 后临时注册 `{0x4023,1,1,BREAK_NET_MAX_PAYLOAD_SIZE,AUTHENTICATED,IDEMPOTENT}`，非 crypto/crypto count 暂改 37/40。重跑 Step 2。
 
-Expected: lookup/version/phase 通过，但 88 limit 和 89 字节拒绝失败，证明不是链接或空调用造成的假 RED。
+Expected: lookup/version/phase 通过，但 88 limit 和 89 字节拒绝失败，证明不是链接或空调用造成的假 RED。`payload_limit` 是上限，87 字节 envelope 成功是既有分层行为；精确长度由既有 BRPJ decoder 的 0..87 全截断测试保证。
 
 - [ ] **Step 4: 使用公共 codec 常量实现 GREEN**
 
@@ -98,12 +101,13 @@ Run:
 
 ```bash
 cmake --build build-baseline --parallel 3 --target \
-  test_break_net_registry test_break_projectile_replica test_ci_execution_semantics
+  test_break_net_registry test_break_projectile_replica test_break_session \
+  test_core_app_net_transport
 ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
-  -R '^(test_break_net_registry|test_break_projectile_replica|test_ci_execution_semantics)$'
+  -R '^(test_break_net_registry|test_break_projectile_replica|test_break_session|test_core_app_net_transport|test_ci_execution_semantics)$'
 ```
 
-Expected: 3/3 PASS；registry 内部测试新增一项且 87/89/version=2 均拒绝。
+Expected: 5/5 PASS；registry 内部测试新增一项，87 字节 envelope 成功、89/version=2 拒绝，BRPJ codec 的既有全截断测试继续通过。`test_ci_execution_semantics` 只有 CTest 注册，没有同名构建 target，不得把它传给 `cmake --build`。两个既有数量断言同步为 40/37。
 
 - [ ] **Step 5: 变异并提交**
 
@@ -111,7 +115,8 @@ Expected: 3/3 PASS；registry 内部测试新增一项且 87/89/version=2 均拒
 
 ```bash
 git add engine/src/network/break_net_message_registry.c \
-  engine/src/network/break_net_message_registry.h engine/tests/test_break_net_registry.c
+  engine/src/network/break_net_message_registry.h engine/tests/test_break_net_registry.c \
+  engine/tests/test_break_session.c engine/tests/test_core_app_net_transport.c
 git commit -m "feat(network): register projectile replica messages"
 ```
 
@@ -685,3 +690,4 @@ gh pr list --repo konyka/break --head cryengine-behavior-parity --state all \
 - 规格 §7 的默认兼容、TDD RED/GREEN、真实 reactor 和变异由 Task 1–3 逐项执行。
 - 规格 §8 的文档、独立评审、sanitizer、全量和远端事务由 Task 4 执行。
 - 类型一致：typed 回调使用 `BreakProjectileReplicaEvent`；publisher 使用 `BreakNetSendResult`；projectile/event id 为 u64，owner/host 为 `BreakNetEntityId`；统计新增字段为 u64。
+- 首次 Task 1 RED 证实计划误把 registry 的 `payload_limit` 当成精确长度。实际 `break_net_envelope.c:27-40` 只执行上限检查，因此计划已改为 envelope 接受 87、拒绝 89/错误版本，BRPJ 精确长度仍由既有 decoder 的 0..87 全截断测试负责；不扩大全局 envelope 改动。两个既有默认 registry 数量断言和 CTest-only 的 CI 语义测试也已纳入正确范围。
