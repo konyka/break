@@ -69,7 +69,8 @@ static Entity spawn_actor(BreakKernel *kernel) {
     return entity;
 }
 
-static bool projectile_fixture_init(ProjectileFixture *fixture, u32 capacity) {
+static bool projectile_fixture_init_drop(ProjectileFixture *fixture, u32 capacity,
+                                         u32 damage, f32 drop, f32 minimum) {
     memset(fixture, 0, sizeof(*fixture));
     fixture->world = world_create();
     if (!fixture->world) return false;
@@ -79,7 +80,9 @@ static bool projectile_fixture_init(ProjectileFixture *fixture, u32 capacity) {
     fixture->shooter = spawn_actor(fixture->kernel);
     fixture->target = spawn_actor(fixture->kernel);
     BreakKernelItemDesc ammo = {1u, 1000u};
-    BreakKernelWeaponDesc weapon = {1u, 1u, 7u, 32u, 0u, 1u, 0.0f, 0.0f};
+    BreakKernelWeaponDesc weapon = {1u, 1u, damage, 32u, 0u, 1u, 0.0f, 0.0f};
+    weapon.damage_drop_per_meter = drop;
+    weapon.damage_drop_min_distance = minimum;
     if (!entity_valid(fixture->shooter) || !entity_valid(fixture->target) ||
         break_kernel_item_define(fixture->kernel, &ammo) != BREAK_KERNEL_OK ||
         break_kernel_weapon_define(fixture->kernel, &weapon) != BREAK_KERNEL_OK ||
@@ -95,6 +98,10 @@ static bool projectile_fixture_init(ProjectileFixture *fixture, u32 capacity) {
     fixture->provider_interface.raycast = projectile_raycast;
     BreakKernelProjectileConfig config = {fixture->kernel, capacity};
     return break_kernel_projectile_create(&config, &fixture->projectiles) == BREAK_KERNEL_OK;
+}
+
+static bool projectile_fixture_init(ProjectileFixture *fixture, u32 capacity) {
+    return projectile_fixture_init_drop(fixture, capacity, 7u, 0.0f, 0.0f);
 }
 
 static void projectile_fixture_destroy(ProjectileFixture *fixture) {
@@ -166,6 +173,47 @@ static BreakKernelError advance_fixture(ProjectileFixture *fixture, f32 dt,
     return break_kernel_projectile_advance(
         fixture->projectiles, dt, tick, frame_start_ns, &fixture->provider_interface,
         record_completion, &fixture->completions, out);
+}
+
+static void assert_projectile_hit_damage(u32 damage, f32 drop, f32 minimum,
+                                         Vec3 origin, Vec3 direction,
+                                         Vec3 inherited, f32 speed, f32 dt,
+                                         Vec3 hit_point, u32 expected_damage) {
+    ProjectileFixture fixture;
+    if (!projectile_fixture_init_drop(&fixture, 1u, damage, drop, minimum)) {
+        projectile_fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    BreakKernelProjectileLaunch launch = valid_launch(&fixture);
+    launch.origin = origin;
+    launch.direction = direction;
+    launch.inherited_velocity = inherited;
+    launch.speed = speed;
+    BreakKernelCombatShot shot;
+    memset(&shot, 0, sizeof(shot));
+    BreakKernelError fired = break_kernel_projectile_fire(fixture.projectiles, &launch, &shot);
+    fixture.provider.mode = FAKE_HIT;
+    fixture.provider.hit.target = fixture.target;
+    fixture.provider.hit.point = hit_point;
+    fixture.provider.hit.distance = dt * speed;
+    BreakKernelProjectileTickResult tick;
+    memset(&tick, 0, sizeof(tick));
+    BreakKernelError advanced = advance_fixture(&fixture, dt, 1u, 16666667u, &tick);
+    i32 health = target_health(&fixture);
+    u32 actual_damage = fixture.completions.last_shot.fire.damage;
+    i32 previous_health = fixture.completions.last_shot.damage.previous_health;
+    i32 result_health = fixture.completions.last_shot.damage.health;
+    u32 completions = fixture.completions.count;
+    BreakKernelProjectileCompletion kind = fixture.completions.last_kind;
+    projectile_fixture_destroy(&fixture);
+    ASSERT_EQ(fired, BREAK_KERNEL_OK);
+    ASSERT_EQ(advanced, BREAK_KERNEL_OK);
+    ASSERT_EQ(health, 100 - (i32)expected_damage);
+    ASSERT_EQ(actual_damage, expected_damage);
+    ASSERT_EQ(previous_health, 100);
+    ASSERT_EQ(result_health, 100 - (i32)expected_damage);
+    ASSERT_EQ(completions, 1u);
+    ASSERT_EQ(kind, BREAK_KERNEL_PROJECTILE_IMPACT);
 }
 
 TEST(launch_uses_reference_velocity_without_immediate_damage) {
@@ -517,6 +565,165 @@ TEST(actor_impact_damages_once_and_releases_the_slot) {
     projectile_fixture_destroy(&fixture);
 }
 
+TEST(projectile_damage_drop_threshold_equality_keeps_base_damage) {
+    assert_projectile_hit_damage(20u, 0.5f, 4.0f, vec3(0, 0, 0), vec3(0, 0, 1),
+                                 vec3(0, 0, 0), 10.0f, 0.5f, vec3(0, 0, 4), 20u);
+}
+
+TEST(projectile_damage_drop_uses_distance_beyond_drop_origin) {
+    assert_projectile_hit_damage(20u, 0.5f, 4.0f, vec3(0, 0, 0), vec3(0, 0, 1),
+                                 vec3(0, 0, 0), 10.0f, 0.5f, vec3(0, 0, 10), 17u);
+}
+
+TEST(projectile_damage_drop_preserves_original_direction_with_inherited_velocity) {
+    assert_projectile_hit_damage(20u, 2.0f, 2.0f, vec3(1, 2, 3), vec3(0, 0, 2),
+                                 vec3(4, 0, 0), 20.0f, 0.25f, vec3(2, 2, 8), 18u);
+}
+
+TEST(projectile_damage_drop_floors_fractional_damage) {
+    assert_projectile_hit_damage(20u, 0.75f, 1.0f, vec3(0, 0, 0), vec3(0, 0, 1),
+                                 vec3(0, 0, 0), 10.0f, 0.5f, vec3(0, 0, 4), 18u);
+}
+
+TEST(projectile_damage_drop_has_five_damage_minimum) {
+    assert_projectile_hit_damage(7u, 100.0f, 0.0f, vec3(0, 0, 0), vec3(0, 0, 1),
+                                 vec3(0, 0, 0), 10.0f, 0.5f, vec3(0, 0, 5), 5u);
+}
+
+TEST(projectile_damage_drop_clamps_small_positive_remaining_damage) {
+    assert_projectile_hit_damage(20u, 1.0f, 0.0f, vec3(0, 0, 0), vec3(0, 0, 1),
+                                 vec3(0, 0, 0), 10.0f, 0.5f, vec3(0, 0, 17), 5u);
+}
+
+TEST(projectile_damage_drop_small_base_damage_stays_unchanged_at_threshold) {
+    assert_projectile_hit_damage(1u, 1.0f, 4.0f, vec3(0, 0, 0), vec3(0, 0, 1),
+                                 vec3(0, 0, 0), 10.0f, 0.5f, vec3(0, 0, 4), 1u);
+}
+
+TEST(projectile_damage_drop_small_base_damage_still_has_five_damage_minimum) {
+    assert_projectile_hit_damage(1u, 1.0f, 4.0f, vec3(0, 0, 0), vec3(0, 0, 1),
+                                 vec3(0, 0, 0), 10.0f, 0.5f, vec3(0, 0, 5), 5u);
+}
+
+TEST(projectile_damage_drop_threshold_short_circuits_nonunit_direction) {
+    assert_projectile_hit_damage(20u, 0.5f, 4.0f, vec3(0, 0, 0), vec3(0, 0, 2),
+                                 vec3(0, 0, 0), 10.0f, 0.5f, vec3(0, 0, 4), 20u);
+}
+
+TEST(projectile_damage_drop_threshold_rate_disables_drop) {
+    assert_projectile_hit_damage(7u, 0.0001f, 0.0f, vec3(0, 0, 0), vec3(0, 0, 1),
+                                 vec3(0, 0, 0), 10.0f, 0.5f, vec3(0, 0, 100), 7u);
+}
+
+TEST(projectile_damage_drop_negative_rate_disables_drop) {
+    assert_projectile_hit_damage(7u, -1.0f, 0.0f, vec3(0, 0, 0), vec3(0, 0, 1),
+                                 vec3(0, 0, 0), 10.0f, 0.5f, vec3(0, 0, 100), 7u);
+}
+
+TEST(projectile_damage_drop_zero_rate_disables_drop) {
+    assert_projectile_hit_damage(7u, 0.0f, 0.0f, vec3(0, 0, 0), vec3(0, 0, 1),
+                                 vec3(0, 0, 0), 10.0f, 0.5f, vec3(0, 0, 100), 7u);
+}
+
+TEST(projectile_damage_drop_rejects_every_nonfinite_hit_component_atomically) {
+    for (u32 axis = 0u; axis < 3u; ++axis) {
+        for (u32 kind = 0u; kind < 2u; ++kind) {
+            ProjectileFixture fixture;
+            if (!projectile_fixture_init_drop(&fixture, 1u, 20u, 0.5f, 1.0f)) {
+                projectile_fixture_destroy(&fixture);
+                ASSERT_TRUE(false);
+            }
+            BreakKernelProjectileLaunch launch = valid_launch(&fixture);
+            BreakKernelCombatShot shot;
+            memset(&shot, 0, sizeof(shot));
+            BreakKernelError fired = break_kernel_projectile_fire(
+                fixture.projectiles, &launch, &shot);
+            fixture.provider.mode = FAKE_HIT;
+            fixture.provider.hit.target = fixture.target;
+            fixture.provider.hit.point = vec3(0, 0, 5);
+            fixture.provider.hit.point.e[axis] = kind == 0u ? NAN : INFINITY;
+            fixture.provider.hit.distance = 5.0f;
+            BreakKernelProjectileTickResult tick;
+            memset(&tick, 0, sizeof(tick));
+            BreakKernelError advanced = advance_fixture(
+                &fixture, 0.5f, 1u, 16666667u, &tick);
+            i32 health = target_health(&fixture);
+            u32 active = 0u;
+            BreakKernelError counted = break_kernel_projectile_active_count(
+                fixture.projectiles, &active);
+            BreakKernelProjectileView view;
+            memset(&view, 0, sizeof(view));
+            BreakKernelError fetched = break_kernel_projectile_get(
+                fixture.projectiles, 1u, &view);
+            u32 completions = fixture.completions.count;
+            projectile_fixture_destroy(&fixture);
+            ASSERT_EQ(fired, BREAK_KERNEL_OK);
+            ASSERT_EQ(advanced, BREAK_KERNEL_OK);
+            ASSERT_EQ(tick.errors, 1u);
+            ASSERT_EQ(tick.first_error, BREAK_KERNEL_INVALID);
+            ASSERT_EQ(tick.impacts, 0u);
+            ASSERT_EQ(health, 100);
+            ASSERT_EQ(counted, BREAK_KERNEL_OK);
+            ASSERT_EQ(active, 1u);
+            ASSERT_EQ(fetched, BREAK_KERNEL_OK);
+            ASSERT_FLOAT_EQ(view.position.e[2], 0.0f, 0.0f);
+            ASSERT_EQ(completions, 0u);
+        }
+    }
+}
+
+TEST(projectile_damage_drop_miss_advances_without_damage_or_completion) {
+    ProjectileFixture fixture;
+    if (!projectile_fixture_init_drop(&fixture, 1u, 20u, 0.5f, 1.0f)) {
+        projectile_fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    BreakKernelProjectileLaunch launch = valid_launch(&fixture);
+    BreakKernelCombatShot shot;
+    ASSERT_EQ(break_kernel_projectile_fire(fixture.projectiles, &launch, &shot),
+              BREAK_KERNEL_OK);
+    fixture.provider.mode = FAKE_MISS;
+    BreakKernelProjectileTickResult tick;
+    ASSERT_EQ(advance_fixture(&fixture, 0.5f, 1u, 16666667u, &tick), BREAK_KERNEL_OK);
+    ASSERT_EQ(tick.advanced, 1u);
+    ASSERT_EQ(tick.errors, 0u);
+    ASSERT_EQ(tick.impacts, 0u);
+    ASSERT_EQ(tick.blocked, 0u);
+    ASSERT_EQ(target_health(&fixture), 100);
+    ASSERT_EQ(fixture.completions.count, 0u);
+    u32 active = 0u;
+    ASSERT_EQ(break_kernel_projectile_active_count(fixture.projectiles, &active),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(active, 1u);
+    projectile_fixture_destroy(&fixture);
+}
+
+TEST(projectile_damage_drop_block_only_emits_blocked) {
+    ProjectileFixture fixture;
+    if (!projectile_fixture_init_drop(&fixture, 1u, 20u, 0.5f, 1.0f)) {
+        projectile_fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    BreakKernelProjectileLaunch launch = valid_launch(&fixture);
+    BreakKernelCombatShot shot;
+    ASSERT_EQ(break_kernel_projectile_fire(fixture.projectiles, &launch, &shot),
+              BREAK_KERNEL_OK);
+    fixture.provider.mode = FAKE_BLOCK;
+    BreakKernelProjectileTickResult tick;
+    ASSERT_EQ(advance_fixture(&fixture, 0.5f, 1u, 16666667u, &tick), BREAK_KERNEL_OK);
+    ASSERT_EQ(tick.blocked, 1u);
+    ASSERT_EQ(tick.errors, 0u);
+    ASSERT_EQ(tick.impacts, 0u);
+    ASSERT_EQ(target_health(&fixture), 100);
+    ASSERT_EQ(fixture.completions.count, 1u);
+    ASSERT_EQ(fixture.completions.last_kind, BREAK_KERNEL_PROJECTILE_BLOCKED);
+    u32 active = 0u;
+    ASSERT_EQ(break_kernel_projectile_active_count(fixture.projectiles, &active),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(active, 0u);
+    projectile_fixture_destroy(&fixture);
+}
+
 TEST(lifetime_expires_at_frame_start_before_another_segment) {
     ProjectileFixture fixture;
     if (!projectile_fixture_init(&fixture, 1u)) {
@@ -792,6 +999,21 @@ RUN_TEST(stale_shooter_does_not_create_a_projectile);
 RUN_TEST(all_projectile_mutations_reject_non_owner_threads);
 RUN_TEST(advance_moves_and_sweeps_the_whole_segment);
 RUN_TEST(actor_impact_damages_once_and_releases_the_slot);
+RUN_TEST(projectile_damage_drop_threshold_equality_keeps_base_damage);
+RUN_TEST(projectile_damage_drop_uses_distance_beyond_drop_origin);
+RUN_TEST(projectile_damage_drop_preserves_original_direction_with_inherited_velocity);
+RUN_TEST(projectile_damage_drop_floors_fractional_damage);
+RUN_TEST(projectile_damage_drop_has_five_damage_minimum);
+RUN_TEST(projectile_damage_drop_clamps_small_positive_remaining_damage);
+RUN_TEST(projectile_damage_drop_small_base_damage_stays_unchanged_at_threshold);
+RUN_TEST(projectile_damage_drop_small_base_damage_still_has_five_damage_minimum);
+RUN_TEST(projectile_damage_drop_threshold_short_circuits_nonunit_direction);
+RUN_TEST(projectile_damage_drop_threshold_rate_disables_drop);
+RUN_TEST(projectile_damage_drop_negative_rate_disables_drop);
+RUN_TEST(projectile_damage_drop_zero_rate_disables_drop);
+RUN_TEST(projectile_damage_drop_rejects_every_nonfinite_hit_component_atomically);
+RUN_TEST(projectile_damage_drop_miss_advances_without_damage_or_completion);
+RUN_TEST(projectile_damage_drop_block_only_emits_blocked);
 RUN_TEST(lifetime_expires_at_frame_start_before_another_segment);
 RUN_TEST(expiry_wins_over_a_collision_at_the_deadline);
 RUN_TEST(world_collision_blocks_without_actor_damage);

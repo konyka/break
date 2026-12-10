@@ -68,6 +68,8 @@ typedef struct {
     BreakNetEntityId shooter_id;
     BreakNetEntityId target_id;
     Vec3 inherited_velocity;
+    f32 damage_drop_per_meter;
+    f32 damage_drop_min_distance;
     bool velocity_fails;
     bool block_hit;
     EmittedEvents emitted;
@@ -164,8 +166,11 @@ static BreakKernelError trusted_velocity(void *user, Entity shooter, Vec3 *out_v
 
 static bool fixture_init_with_reactor(Fixture *fixture, BreakNetReactor *reactor,
                                       const BreakCombatProjectileConfig *projectile,
-                                      u32 projectile_capacity, u32 damage) {
+                                      u32 projectile_capacity, u32 damage,
+                                      f32 drop, f32 minimum) {
     memset(fixture, 0, sizeof(*fixture));
+    fixture->damage_drop_per_meter = drop;
+    fixture->damage_drop_min_distance = minimum;
     fixture->world = world_create();
     if (!fixture->world) return false;
     world_register_component(fixture->world, BREAK_KERNEL_POSITION_COMPONENT, sizeof(Vec3));
@@ -179,6 +184,8 @@ static bool fixture_init_with_reactor(Fixture *fixture, BreakNetReactor *reactor
     fixture->target = spawn_actor(fixture->kernel);
     BreakKernelItemDesc ammo = {1u, 1000u};
     BreakKernelWeaponDesc weapon = {1u, 1u, damage, 32u, 0u, 1u, 0.0f, 0.0f};
+    weapon.damage_drop_per_meter = fixture->damage_drop_per_meter;
+    weapon.damage_drop_min_distance = fixture->damage_drop_min_distance;
     if (!entity_valid(fixture->shooter) || !entity_valid(fixture->target) ||
         break_net_entity_map_bind_new(fixture->entities, WORLD_KEY, fixture->shooter,
                                       &fixture->shooter_id) != BREAK_NET_ENTITY_OK ||
@@ -226,11 +233,12 @@ static bool fixture_init_with_reactor(Fixture *fixture, BreakNetReactor *reactor
 }
 
 static bool fixture_init(Fixture *fixture) {
-    return fixture_init_with_reactor(fixture, NULL, NULL, 0u, 7u);
+    return fixture_init_with_reactor(fixture, NULL, NULL, 0u, 7u, 0.0f, 0.0f);
 }
 
-static bool fixture_init_projectile_with_damage(Fixture *fixture, u32 capacity,
-                                                f32 speed, f32 lifetime, u32 damage) {
+static bool fixture_init_projectile_with_damage_and_drop(
+    Fixture *fixture, u32 capacity, f32 speed, f32 lifetime, u32 damage,
+    f32 drop, f32 minimum) {
     BreakCombatProjectileConfig projectile;
     memset(&projectile, 0, sizeof(projectile));
     projectile.speed = speed;
@@ -238,7 +246,20 @@ static bool fixture_init_projectile_with_damage(Fixture *fixture, u32 capacity,
     projectile.lifetime = lifetime;
     projectile.inherited_velocity = trusted_velocity;
     projectile.velocity_user = fixture;
-    return fixture_init_with_reactor(fixture, NULL, &projectile, capacity, damage);
+    return fixture_init_with_reactor(fixture, NULL, &projectile, capacity, damage,
+                                     drop, minimum);
+}
+
+static bool fixture_init_projectile_with_damage(Fixture *fixture, u32 capacity,
+                                                f32 speed, f32 lifetime, u32 damage) {
+    return fixture_init_projectile_with_damage_and_drop(
+        fixture, capacity, speed, lifetime, damage, 0.0f, 0.0f);
+}
+
+static bool fixture_init_projectile_with_drop(Fixture *fixture, u32 damage,
+                                              f32 drop, f32 minimum) {
+    return fixture_init_projectile_with_damage_and_drop(
+        fixture, 1u, 10.0f, 1.0f, damage, drop, minimum);
 }
 
 static bool fixture_init_projectile(Fixture *fixture, u32 capacity,
@@ -387,7 +408,7 @@ TEST(reactor_inbox_reaches_the_handler_without_executing_on_drain) {
     Transport transport;
     Fixture fixture;
     ASSERT_TRUE(transport_start(&transport));
-    if (!fixture_init_with_reactor(&fixture, transport.reactor, NULL, 0u, 7u)) {
+    if (!fixture_init_with_reactor(&fixture, transport.reactor, NULL, 0u, 7u, 0.0f, 0.0f)) {
         fixture_destroy(&fixture);
         transport_stop(&transport);
         ASSERT_TRUE(false);
@@ -648,7 +669,7 @@ TEST(publish_uses_real_reactor_recipients_and_counts_closed_failures) {
     BreakConnectionKey recipient = 0u;
     ASSERT_TRUE(transport_start(&transport));
     ASSERT_TRUE(break_net_reactor_add_identity_for_test(transport.reactor, CONNECTION, NULL));
-    if (!fixture_init_with_reactor(&fixture, transport.reactor, NULL, 0u, 7u)) {
+    if (!fixture_init_with_reactor(&fixture, transport.reactor, NULL, 0u, 7u, 0.0f, 0.0f)) {
         fixture_destroy(&fixture);
         transport_stop(&transport);
         ASSERT_TRUE(false);
@@ -720,7 +741,7 @@ TEST(outbound_overload_is_counted_and_does_not_block_other_recipients) {
     ASSERT_TRUE(transport_start(&transport));
     ASSERT_TRUE(break_net_reactor_add_identity_for_test(transport.reactor, CONNECTION, NULL));
     ASSERT_TRUE(break_net_reactor_add_identity_for_test(transport.reactor, 12u, NULL));
-    if (!fixture_init_with_reactor(&fixture, transport.reactor, NULL, 0u, 7u)) {
+    if (!fixture_init_with_reactor(&fixture, transport.reactor, NULL, 0u, 7u, 0.0f, 0.0f)) {
         fixture_destroy(&fixture);
         transport_stop(&transport);
         ASSERT_TRUE(false);
@@ -848,6 +869,40 @@ TEST(projectile_fire_emits_shot_then_delayed_damage) {
     ASSERT_EQ(break_combat_session_advance(fixture.session, 0.5f, 3u, 50000001u),
               BREAK_KERNEL_OK);
     ASSERT_EQ(fixture.emitted.count, 2u);
+    fixture_destroy(&fixture);
+}
+
+TEST(projectile_damage_drop_reaches_delayed_event) {
+    Fixture fixture;
+    if (!fixture_init_projectile_with_drop(&fixture, 20u, 0.5f, 1.0f)) {
+        fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    ASSERT_TRUE(break_combat_session_open(fixture.session, CONNECTION, fixture.shooter));
+    ASSERT_TRUE(deliver(&fixture, CONNECTION, 1u, LEVEL, 1u));
+    ASSERT_EQ(break_combat_session_pump_at(fixture.session, 8u, 1u, 16666667u), 1u);
+    ASSERT_EQ(fixture.emitted.count, 1u);
+    ASSERT_EQ(fixture.emitted.values[0].kind, BREAK_COMBAT_EVENT_SHOT);
+    ASSERT_EQ(fixture.emitted.values[0].event_id, 1u);
+    ASSERT_EQ(fixture.emitted.values[0].transaction, 1u);
+    ASSERT_EQ(target_health(&fixture), 100);
+    ASSERT_EQ(shooter_ammo(&fixture), 31u);
+    ASSERT_EQ(break_combat_session_advance(fixture.session, 0.5f, 2u, 33333334u),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(target_health(&fixture), 82);
+    ASSERT_EQ(fixture.emitted.count, 2u);
+    ASSERT_EQ(fixture.emitted.values[1].kind, BREAK_COMBAT_EVENT_DAMAGE);
+    ASSERT_EQ(fixture.emitted.values[1].health, 82);
+    ASSERT_EQ(fixture.emitted.values[1].transaction, 1u);
+    ASSERT_TRUE(fixture.emitted.values[1].event_id > fixture.emitted.values[0].event_id);
+    ASSERT_EQ(fixture.emitted.values[1].event_id, 2u);
+    ASSERT_EQ(fixture.emitted.values[1].source, fixture.shooter_id);
+    ASSERT_EQ(fixture.emitted.values[1].target, fixture.target_id);
+    ASSERT_EQ(fixture.emitted.values[1].hit_distance, 5.0f);
+    ASSERT_EQ(break_combat_session_advance(fixture.session, 0.5f, 3u, 50000001u),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(fixture.emitted.count, 2u);
+    ASSERT_EQ(target_health(&fixture), 82);
     fixture_destroy(&fixture);
 }
 
@@ -1182,6 +1237,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(outbound_overload_is_counted_and_does_not_block_other_recipients);
     RUN_TEST(rebaseline_clears_old_level_queues_and_authorization_without_reusing_event_ids);
     RUN_TEST(projectile_fire_emits_shot_then_delayed_damage);
+    RUN_TEST(projectile_damage_drop_reaches_delayed_event);
     RUN_TEST(lethal_projectile_emits_damage_then_one_death);
     RUN_TEST(projectile_capacity_duplicates_and_legacy_pump_are_bounded);
     RUN_TEST(velocity_failure_and_pending_capacity_are_atomic);

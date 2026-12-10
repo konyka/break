@@ -8,6 +8,10 @@
 typedef struct {
     bool active;
     BreakKernelProjectileView view;
+    Vec3 initial_position;
+    Vec3 initial_direction;
+    f32 damage_drop_per_meter;
+    f32 damage_drop_min_distance_squared;
 } ProjectileSlot;
 
 struct BreakKernelProjectileSystem {
@@ -54,6 +58,54 @@ static BreakKernelError projectile_launch_values(
     u64 lifetime_ns = (u64)lifetime_ms * 1000000u;
     if (launch->frame_start_ns > UINT64_MAX - lifetime_ns) return BREAK_KERNEL_INVALID;
     *out_deadline_ns = launch->frame_start_ns + lifetime_ns;
+    return BREAK_KERNEL_OK;
+}
+
+static BreakKernelError projectile_effective_damage(
+    const ProjectileSlot *slot, Vec3 hit_point, u32 *out_damage) {
+    u32 base = slot->view.damage;
+    *out_damage = base;
+    if (!(slot->damage_drop_per_meter > 0.0001f)) return BREAK_KERNEL_OK;
+    Vec3 offset = vec3(hit_point.e[0] - slot->initial_position.e[0],
+                       hit_point.e[1] - slot->initial_position.e[1],
+                       hit_point.e[2] - slot->initial_position.e[2]);
+    f32 distance_squared = offset.e[0] * offset.e[0] +
+                           offset.e[1] * offset.e[1] + offset.e[2] * offset.e[2];
+    if (!projectile_vector_finite(offset) || !isfinite(distance_squared)) {
+        return BREAK_KERNEL_INVALID;
+    }
+    if (!(distance_squared > slot->damage_drop_min_distance_squared)) {
+        return BREAK_KERNEL_OK;
+    }
+    f32 minimum = sqrtf(slot->damage_drop_min_distance_squared);
+    if (!isfinite(minimum)) return BREAK_KERNEL_INVALID;
+    Vec3 drop_origin = vec3(
+        slot->initial_position.e[0] + slot->initial_direction.e[0] * minimum,
+        slot->initial_position.e[1] + slot->initial_direction.e[1] * minimum,
+        slot->initial_position.e[2] + slot->initial_direction.e[2] * minimum);
+    if (!projectile_vector_finite(drop_origin)) return BREAK_KERNEL_INVALID;
+    Vec3 drop_offset = vec3(hit_point.e[0] - drop_origin.e[0],
+                            hit_point.e[1] - drop_origin.e[1],
+                            hit_point.e[2] - drop_origin.e[2]);
+    f32 drop_distance_squared = drop_offset.e[0] * drop_offset.e[0] +
+                                drop_offset.e[1] * drop_offset.e[1] +
+                                drop_offset.e[2] * drop_offset.e[2];
+    if (!projectile_vector_finite(drop_offset) || !isfinite(drop_distance_squared)) {
+        return BREAK_KERNEL_INVALID;
+    }
+    f32 drop_distance = sqrtf(drop_distance_squared);
+    if (!isfinite(drop_distance)) return BREAK_KERNEL_INVALID;
+    f32 damage_drop = slot->damage_drop_per_meter * drop_distance;
+    if (!isfinite(damage_drop)) return BREAK_KERNEL_INVALID;
+    f32 floor_value = floorf(damage_drop);
+    if (!isfinite(floor_value)) return BREAK_KERNEL_INVALID;
+    if (floor_value >= (f32)base) {
+        *out_damage = 5u;
+        return BREAK_KERNEL_OK;
+    }
+    u32 drop = (u32)floor_value;
+    u32 adjusted = base - drop;
+    *out_damage = adjusted < 5u ? 5u : adjusted;
     return BREAK_KERNEL_OK;
 }
 
@@ -125,6 +177,12 @@ BreakKernelError break_kernel_projectile_fire(
     available->view.weapon_id = shot.fire.weapon_id;
     available->view.damage = shot.fire.damage;
     available->view.deadline_ns = deadline_ns;
+    available->initial_position = launch->origin;
+    available->initial_direction = launch->direction;
+    const BreakKernelWeaponDesc *weapon = &system->kernel->weapons[shot.fire.weapon_id];
+    available->damage_drop_per_meter = weapon->damage_drop_per_meter;
+    available->damage_drop_min_distance_squared =
+        weapon->damage_drop_min_distance * weapon->damage_drop_min_distance;
     *out = shot;
     return BREAK_KERNEL_OK;
 }
@@ -215,17 +273,24 @@ BreakKernelError break_kernel_projectile_advance(
             continue;
         }
         if (entity_valid(hit.target)) {
+            u32 effective_damage = 0u;
+            BreakKernelError damage_error = projectile_effective_damage(
+                slot, hit.point, &effective_damage);
+            if (damage_error != BREAK_KERNEL_OK) {
+                projectile_tick_error(&result, damage_error);
+                continue;
+            }
             BreakKernelCombatShot shot;
             memset(&shot, 0, sizeof(shot));
             shot.fire.shooter = slot->view.shooter;
             shot.fire.weapon_id = slot->view.weapon_id;
-            shot.fire.damage = slot->view.damage;
+            shot.fire.damage = effective_damage;
             shot.fire.sequence = projectile_id;
             shot.hit = hit;
             shot.hit_error = BREAK_KERNEL_OK;
             shot.has_hit = true;
             BreakKernelDamage damage = {shot.fire.shooter, hit.target,
-                                        shot.fire.weapon_id, shot.fire.damage};
+                                        shot.fire.weapon_id, effective_damage};
             shot.hit_error = break_kernel_combat_apply_damage(system->kernel, &damage,
                                                               &shot.damage);
             if (shot.hit_error != BREAK_KERNEL_OK) {
