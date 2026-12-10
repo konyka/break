@@ -296,7 +296,7 @@ Tasks 1–2 共用这个 TDD 闭环，不创建已知 RED 的中间提交。
 - implementer 最初观察到真实新代 STALE RED，但原始 STALE 行未保留。parent 后来在 `build-baseline/projectile-lifecycle-tdd/` 保存 CI selection、no-rebaseline、retained-old-receiver 的受控 RED 及精确恢复 GREEN 原始日志；它们是本地构建产物，不是提交内测试。
 - 真实 Linux loopback 为 accepted=18、duplicates=1、damage/death=17/1、health=86、dead=0、delayed/quiet=17/1、spawned/retired=18/18、active/stale/rejected/overloaded/protocol_errors=0、rebaselines/initializations=1/2；服务端 accepted/launched/impacted=18/18/18、BRCE/BRPJ sent=36/36，指定失败计数均为 0，并有两个不同非零 welcome session。
 - 任务阶段 focused 证据为 implementer 报告的计划精确 regex **11/11 PASS**、parent 生命周期 **1/1 PASS** 与受控恢复；最终 parent focused 为 **13/13 PASS（24.00 秒）**。规格评审和质量评审在 Minor 修正后分别为 **SPEC PASS**、**QUALITY PASS**。
-- macOS Snowflake workflow 选择式配置为 **32** 项，仅证明注册覆盖，远端 macOS 未运行。Task 3 Step 1 的 whole-branch 独立评审为 **WHOLE-BRANCH PASS**，无 Critical/Important；唯一 Minor 已修正为“新 store 自身 event 高水位为 0，客户端全局高水位保留”。Steps 2–3 已按下方实测结果完成，Steps 4–6 仍待完成。最终 HEAD **3/3** 合同、验证提交、推送和远端核对仍 **PENDING**，不得借用前序切片结果或预写最终耗时。
+- macOS Snowflake workflow 选择式配置为 **32** 项，仅证明注册覆盖，远端 macOS 未运行。Task 3 Step 1 的 whole-branch 独立评审为 **WHOLE-BRANCH PASS**，无 Critical/Important；唯一 Minor 已修正为“新 store 自身 event 高水位为 0，客户端全局高水位保留”。Steps 2–5 已按下方实测与远端收据完成，Step 6 执行最终状态事务。验证提交 `7193ac3d60c4010b819ccca791da3de99ce40f65` 的最终 HEAD **3/3** 合同通过并已 fast-forward；最终状态提交不自引用自身 SHA，须对该提交重跑同一合同后再 fast-forward，最终 SHA 由最终远端输出和交付回复记录。
 
 - [x] **Step 1: 同步事实并做 whole-branch 独立评审**
 
@@ -355,7 +355,7 @@ git status --short --branch
 
 实际未过滤 CTest 为 **654 项 = 650 PASS + 4 个既有 SKIP + 0 FAIL（375.29 秒）**，fuzz 已独立实测 **36/36 PASS（6.61 秒）**；四个 skip 为 D3D12 dependency gate 与三个 core_app NM 能力合同，不计 PASS。完整普通构建、显式 fuzz targets、全量前后的 no-tests `core_app` 构建均成功；命名、源码编码、CI 执行语义合同 **3/3 PASS（3.51 秒）**，`git diff --check` 通过。macOS Snowflake 注册/执行配置为 32 项，不把配置当成远端通过。
 
-- [ ] **Step 4: 验证提交和最终 HEAD 合同**
+- [x] **Step 4: 验证提交和最终 HEAD 合同**
 
 ```bash
 git add docs/superpowers/specs/2026-12-11-projectile-lifecycle-design.md \
@@ -370,7 +370,9 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 3/3 PASS；文档再次改变 HEAD 时重跑同一命令。
 
-- [ ] **Step 5: fast-forward 推送和远端核对**
+实际：验证提交 `7193ac3d60c4010b819ccca791da3de99ce40f65` 的三项最终 HEAD 合同 **3/3 PASS（176.39 秒）**。
+
+- [x] **Step 5: fast-forward 推送和远端核对**
 
 推送前远端必须仍是本地祖先、工作区干净；若远端前进则停止，不强推。
 
@@ -385,7 +387,9 @@ gh pr list --repo konyka/break --head cryengine-behavior-parity --state all \
 
 空 Actions 为 NOT RUN，不是 PASS；不自动创建 PR。
 
-- [ ] **Step 6: 最终状态文档事务**
+实际：推送前远端为 `8e46db1165c85f7505e0124ccbf1513258e4268b`，仍是本地祖先且工作区干净；fast-forward 后远端为 `7193ac3d60c4010b819ccca791da3de99ce40f65`。Actions 列表为空，CI **NOT RUN**；PR 查询为 `[]`。没有强推、master 合并或自动建 PR。
+
+- [x] **Step 6: 最终状态文档事务**
 
 记录首轮完整 SHA、CI/PR。最终状态提交不自引用其 SHA；对该提交重跑最终 HEAD 合同并 fast-forward 推送，最终 SHA 由 `ls-remote` 和交付回复记录。保留两个 worktree，不合入 master，长期 CryENGINE parity 继续 active。
 

@@ -2,7 +2,7 @@
 
 日期：2026-12-11
 
-状态：Tasks 1–2 已实现并取得真实 Linux loopback/focused 证据；Task 3 的本地完整门禁已完成，验证提交、最终 HEAD 合同与远端交付仍待完成。只覆盖独立测试客户端中的真实 core_app 换关卡与重连，不是完整生产客户端、远端实体或完整 CryENGINE 完成声明。
+状态：Tasks 1–3 已实现并取得真实 Linux loopback/focused 与本地完整门禁证据；首轮验证提交已 fast-forward 交付。最终状态提交按事务重跑最终 HEAD 合同后再推送，不在文档内自引用自身 SHA。只覆盖独立测试客户端中的真实 core_app 换关卡与重连，不是完整生产客户端、远端实体或完整 CryENGINE 完成声明。
 
 ## 1. 当前事实与目标
 
@@ -165,7 +165,7 @@ projectile_initializations=2
 
 实现者最初观察到真实新代 STALE RED，但未保留原始 STALE 行，不能补写为现存日志证据。parent 随后以受控变异重新取得并保存原始日志：CI selection、跳过 rebaseline、保留旧 receiver 三项均 RED，精确恢复后均 GREEN；日志位于本机 `build-baseline/projectile-lifecycle-tdd/`，是未提交的构建产物，不是新增测试。任务阶段 focused 证据为 implementer 报告的计划精确 regex **11/11 PASS**，以及 parent 的生命周期 **1/1 PASS** 和上述受控恢复；最终 parent focused 为 **13/13 PASS（24.00 秒）**。
 
-规格评审在 Minor 修正后为 **SPEC PASS**，质量评审在 Minor 修正后为 **QUALITY PASS**；whole-branch 独立评审为 **WHOLE-BRANCH PASS**，无 Critical/Important，唯一 Minor 的 event 高水位归属措辞已修正并确认 ADDRESSED。macOS Snowflake workflow 选择式现配置 **32** 项，只有注册覆盖证据，没有远端 macOS 执行。parent 已实测 focused **13/13 PASS（24.00 秒）**、全部 **36/36** fuzz（6.61 秒）、ASan+UBSan/LSan **9/9 PASS（23.78 秒）** 和直接库 TSan receiver/Session/replica **10/10、35/35、10/10**，no-tests `core_app` 构建通过。完整未过滤 CTest 实测 **654 项 = 650 PASS + 4 SKIP + 0 FAIL（375.29 秒）**，完整普通构建、显式 fuzz targets、全量前后的 no-tests 构建与仓库合同 **3/3（3.51 秒）** 均通过；最终 HEAD **3/3** 合同、推送和远端核对仍为 **PENDING**。直接 TSan 不外推为全进程 Lua/core_app TSan。
+规格评审在 Minor 修正后为 **SPEC PASS**，质量评审在 Minor 修正后为 **QUALITY PASS**；whole-branch 独立评审为 **WHOLE-BRANCH PASS**，无 Critical/Important，唯一 Minor 的 event 高水位归属措辞已修正并确认 ADDRESSED。macOS Snowflake workflow 选择式现配置 **32** 项，只有注册覆盖证据，没有远端 macOS 执行。parent 已实测 focused **13/13 PASS（24.00 秒）**、全部 **36/36** fuzz（6.61 秒）、ASan+UBSan/LSan **9/9 PASS（23.78 秒）** 和直接库 TSan receiver/Session/replica **10/10、35/35、10/10**，no-tests `core_app` 构建通过。完整未过滤 CTest 实测 **654 项 = 650 PASS + 4 SKIP + 0 FAIL（375.29 秒）**，完整普通构建、显式 fuzz targets、全量前后的 no-tests 构建与仓库合同 **3/3（3.51 秒）** 均通过；首轮验证提交 `7193ac3d60c4010b819ccca791da3de99ce40f65` 的最终 HEAD **3/3** 合同实测通过（176.39 秒），推送前远端仍是祖先且工作区干净，随后已 fast-forward 到该完整 SHA。Actions 为空，CI **NOT RUN**；PR 为 `[]`。最终状态提交不预写自身 SHA，其合同和最终推送由事务末尾的实际输出确认。直接 TSan 不外推为全进程 Lua/core_app TSan。
 
 ## 8. 后续分解
 
