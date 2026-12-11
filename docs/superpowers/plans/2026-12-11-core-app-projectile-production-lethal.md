@@ -294,9 +294,9 @@ git status --short --branch
 
 记录新的实际 total/PASS/SKIP/FAIL 和时间，SKIP 不计 PASS；不得转记前序 662。若出现失败，使用 systematic-debugging 定位并保留 RED，不过滤、不删除断言。日志保留在未提交 build 目录，不加入 git。
 
-- [ ] **Step 5: 提交验证文档并验证该 HEAD**
+- [x] **Step 5: 提交验证文档并验证该 HEAD**
 
-本轮验证文档按下列命令提交；文档不预写自身 SHA 或合同结果。提交后在精确新 HEAD 运行三项合同，实际完整 SHA、结果、时间和 worktree 状态写入排除的 Task 2 report。若 tracked 文档随后改变，必须在新 HEAD 重跑，不转移旧 SHA 的结果；Step 6 不在本轮执行。
+Step 5 已完成：验证提交 `526a5b04dc74c4b912501edb50eaedfb9097b533` 的精确 HEAD 三项合同为 **3/3 PASS（168.93 秒）**。最终状态文档仍不预写自身 SHA 或声称自身已推送；若 tracked 文档随后改变，必须在新 HEAD 重跑，不转移旧 SHA 的结果。Step 6 仅完成首轮交付和本地最终状态提交，controller 最终 push 保持 PENDING。
 
 ```bash
 git add docs/superpowers/specs/2026-12-11-core-app-projectile-production-lethal-design.md \
@@ -361,4 +361,4 @@ whole-branch 实现评审无开放发现；agent-797 已在执行前将 TSan 计
 - 未过滤 **663 = 659 PASS + 4 SKIP + 0 FAIL（375.63 秒）**。四个 SKIP 为 D3D12 dependency gate 与三个既有 core_app NM 合同，不计 PASS。
 - 全量后 no-tests **0.20 秒**；仓库合同 **3/3（3.75 秒）**。
 
-证据根为 `build-baseline/projectile-lethal-final-20261211-230516/`、`build-combat-asan/projectile-lethal-final-20261211-230516/` 和 `build-combat-tsan/projectile-lethal-final-20261211-230516/`。Step 5 的验证提交、精确 HEAD 合同、文档后覆盖复跑及最终 worktree 状态由 Task 2 report 记录，不预写自身 SHA。Step 6 与 CI/远端交付继续 PENDING。
+证据根为 `build-baseline/projectile-lethal-final-20261211-230516/`、`build-combat-asan/projectile-lethal-final-20261211-230516/` 和 `build-combat-tsan/projectile-lethal-final-20261211-230516/`。Step 5 的验证提交、精确 HEAD 合同、文档后覆盖复跑及最终 worktree 状态由 Task 2 report 记录，不预写自身 SHA。Step 5 已完成：验证提交 `526a5b04dc74c4b912501edb50eaedfb9097b533` 的三项合同 **3/3 PASS（168.93 秒）**。首轮交付已将 `origin/cryengine-behavior-parity` 从 `f5ca92f34c992f43bf010e435b9a385fce24f280` 普通 fast-forward 到该 SHA，post-push `ls-remote` 一致；Actions 无行，CI **NOT RUN**，PR=`[]` 且未创建，无强推或 master 合并。本次最终状态提交不包含自身 SHA、不声称已推送；其精确 HEAD 须 fresh 三项合同，再由 controller fast-forward，最终 SHA 由 controller 的 `ls-remote`/最终回复给出，Step 6 在此之前 PENDING。

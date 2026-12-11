@@ -2,7 +2,7 @@
 
 日期：2026-12-11
 
-状态：Task 1、三项评审合同修复、Task 2 定向变异、clean whole-branch/scoped 评审及 Steps 3–4 fresh 门禁已完成；Step 5 验证提交和精确 HEAD 合同由 Task 2 report 记录，Step 6 与 CI/远端交付仍 PENDING。本文记录实际证据，不是长期 parity 完成声明。唯一范围是新增真实 core_app 生产服务端→正式生产客户端的 projectile 致死验收，证明 15 次权威伤害、唯一死亡、死亡后第 16 发不新增伤害，以及 BRCE/Aspect 的逐次收敛。生产 BRCF 输入、REVIVE 生产回路和远端死亡表现不在本切片内。
+状态：Task 1、三项评审合同修复、Task 2 定向变异、clean whole-branch/scoped 评审、Steps 3–4 fresh 门禁及 Step 5 均已完成；验证提交 `526a5b04dc74c4b912501edb50eaedfb9097b533` 已普通 fast-forward 首轮交付，CI NOT RUN、PR=`[]`。本地最终状态 HEAD 须 fresh 合同并由 controller 最终 fast-forward，Step 6 在此之前 PENDING。本文记录实际证据，不是长期 parity 完成声明。唯一范围是新增真实 core_app 生产服务端→正式生产客户端的 projectile 致死验收，证明 15 次权威伤害、唯一死亡、死亡后第 16 发不新增伤害，以及 BRCE/Aspect 的逐次收敛。生产 BRCF 输入、REVIVE 生产回路和远端死亡表现不在本切片内。
 
 ## 1. 基线与目标
 
@@ -225,4 +225,4 @@ LETHAL 在既有 READY、TLS/AUTH-v2/welcome 和初始 25 帧后以 sequence/pro
 - 未过滤 CTest 实测 **663 total = 659 PASS + 4 SKIP + 0 FAIL（375.63 秒）**。SKIP 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计 PASS。
 - 全量后默认 no-tests **PASS（0.20 秒）**；naming/source-encoding/CI semantics **3/3 PASS（3.75 秒）**。文档更新后的覆盖复跑与 `git diff --check` 另记 Task 2 report。
 
-原始证据根为 `build-baseline/projectile-lethal-final-20261211-230516/`、`build-combat-asan/projectile-lethal-final-20261211-230516/`、`build-combat-tsan/projectile-lethal-final-20261211-230516/`。验证提交完整 SHA、该精确 HEAD 的三项合同及状态由 Task 2 report 记录，不在本提交预写。Step 6、CI/远端交付 PENDING，长期非目标和完整 CryENGINE parity 不因此关闭。
+原始证据根为 `build-baseline/projectile-lethal-final-20261211-230516/`、`build-combat-asan/projectile-lethal-final-20261211-230516/`、`build-combat-tsan/projectile-lethal-final-20261211-230516/`。验证提交完整 SHA、该精确 HEAD 的三项合同及状态由 Task 2 report 记录，Step 5 已完成：验证提交 `526a5b04dc74c4b912501edb50eaedfb9097b533` 的三项合同 **3/3 PASS（168.93 秒）**。首轮实际交付已将 `origin/cryengine-behavior-parity` 从 `f5ca92f34c992f43bf010e435b9a385fce24f280` 普通 fast-forward 到该验证 SHA，post-push `ls-remote` 一致；Actions 无行，CI **NOT RUN**，不是 PASS；PR=`[]`，未创建，无强推或 master 合并。本次最终状态提交不包含自身 SHA、不声称已推送；其精确 HEAD 须重新通过三项合同，再由 controller 普通 fast-forward，最终 SHA 由 controller 的 `ls-remote`/最终回复给出，Step 6 在此之前 PENDING。长期非目标和完整 CryENGINE parity 不因此关闭。

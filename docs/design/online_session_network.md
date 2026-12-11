@@ -4,7 +4,7 @@
 
 ## 1. 目标与边界
 
-**当前增量（2026-12-11）：** 正式 `core_app --connect` 已接收并应用 canonical BRCE 到固定 User/Chaser 的只读战斗镜像，也已通过独立 receiver 接收当前 combat 8-schema 的 BRFG/BRA1，并维护只读健康/flags 投影及 BRCE/Aspect 有序收敛。证据分为直接库/receiver、canonical test peer→生产客户端的全部 kind/分片/重放/换代，以及真实 core_app 生产服务端→生产客户端的三进程回路。最新独立 LETHAL 条目只新增同一生产拓扑的 16 发、15 次伤害、唯一 DEATH、死亡后无新伤害和 15 个实际收敛边沿证据；旧条目不升级，canonical REVIVE 仍不是生产 REVIVE。LETHAL 的 whole-branch/scoped 评审零开放发现且 fresh 本地门禁已通过；Step 5 精确 HEAD 合同见 Task 2 report，Step 6/CI/远端交付仍 PENDING；不包括生产 BRCF、通用 Aspect/身份、真实远端 Actor 表现或动态 Cry。详见文末对应记录。
+**当前增量（2026-12-11）：** 正式 `core_app --connect` 已接收并应用 canonical BRCE 到固定 User/Chaser 的只读战斗镜像，也已通过独立 receiver 接收当前 combat 8-schema 的 BRFG/BRA1，并维护只读健康/flags 投影及 BRCE/Aspect 有序收敛。证据分为直接库/receiver、canonical test peer→生产客户端的全部 kind/分片/重放/换代，以及真实 core_app 生产服务端→生产客户端的三进程回路。最新独立 LETHAL 条目只新增同一生产拓扑的 16 发、15 次伤害、唯一 DEATH、死亡后无新伤害和 15 个实际收敛边沿证据；旧条目不升级，canonical REVIVE 仍不是生产 REVIVE。LETHAL 的 whole-branch/scoped 评审零开放发现且 fresh 本地门禁已通过；Step 5 已完成且首轮已普通 fast-forward 至 `526a5b04dc74c4b912501edb50eaedfb9097b533`；本地最终状态 HEAD 须 fresh 合同并由 controller 最终 fast-forward，Step 6 在此之前 PENDING，CI NOT RUN、PR=`[]`；不包括生产 BRCF、通用 Aspect/身份、真实远端 Actor 表现或动态 Cry。详见文末对应记录。
 
 P8 的正式可选静态库是 `break_online`，源码位于 `engine/src/network/break_online_*`。它不链入 `engine`、`engine_demo`、`dxx_break` 或编辑器，消费方显式选择该库。库 PUBLIC 依赖 `Threads::Threads` 与既有 `break_replication_core`；UDP 的 `net_*` 符号继续由既有 `network.c` 在最终消费链接中提供，没有第二套 socket、可靠传输、认证、安全分片或 AOI 实现。
 
@@ -758,4 +758,4 @@ agent-797 已在执行前将唯一 TSan 计划发现复审为 **ADDRESSED、无�
 
 默认/Snowflake no-tests **4.67/5.26 秒**，完整构建 **4.66 秒**，29 个 fuzz target 构建 **3.99 秒**。未过滤全量为 **663 total = 659 PASS + 4 SKIP + 0 FAIL（375.63 秒）**，SKIP 为 D3D12 dependency gate 与三个 NM 合同。全量后 no-tests **0.20 秒**；naming/source-encoding/CI semantics **3/3（3.75 秒）**。
 
-原始日志在 `build-baseline/projectile-lethal-final-20261211-230516/`、`build-combat-asan/projectile-lethal-final-20261211-230516/`、`build-combat-tsan/projectile-lethal-final-20261211-230516/`。Step 5 的验证提交和精确 HEAD 合同由 Task 2 report 记录；Step 6/CI/远端交付 PENDING。direct/component TSan 不是生产全进程证据；production-lethal TSan CTest 及 full three-process Lua/core_app TSan 均 NOT RUN。证据等级、63/15、14+coalesced-1 与剩余网络非目标不变。
+原始日志在 `build-baseline/projectile-lethal-final-20261211-230516/`、`build-combat-asan/projectile-lethal-final-20261211-230516/`、`build-combat-tsan/projectile-lethal-final-20261211-230516/`。Step 5 已完成：验证提交 `526a5b04dc74c4b912501edb50eaedfb9097b533` 的三项合同 **3/3 PASS（168.93 秒）**。首轮交付已将 `origin/cryengine-behavior-parity` 从 `f5ca92f34c992f43bf010e435b9a385fce24f280` 普通 fast-forward 到该 SHA，post-push `ls-remote` 一致；Actions 无行，CI **NOT RUN**，PR=`[]` 且未创建，无强推或 master 合并。本次最终状态提交不包含自身 SHA、不声称已推送；其精确 HEAD 须 fresh 三项合同，再由 controller fast-forward，最终 SHA 由 controller 的 `ls-remote`/最终回复给出，Step 6 在此之前 PENDING。direct/component TSan 不是生产全进程证据；production-lethal TSan CTest 及 full three-process Lua/core_app TSan 均 NOT RUN。证据等级、63/15、14+coalesced-1 与剩余网络非目标不变。
