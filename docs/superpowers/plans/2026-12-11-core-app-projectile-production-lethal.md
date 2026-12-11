@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 在真实 core_app 生产服务端、正式生产客户端和独立 fire-only 端的同一 level 回路中，实际证明 16 次接受、15 次伤害、唯一死亡、死亡后第 16 发不新增伤害，以及 BRCE/Aspect 的 16 次逐次收敛。
+**Goal:** 在真实 core_app 生产服务端、正式生产客户端和独立 fire-only 端的同一 level 回路中，实际证明 16 次接受、15 次伤害、唯一死亡、死亡后第 16 发不新增伤害，以及 BRCE/Aspect 的 15 个实际 false→true 收敛边沿（致死 DAMAGE/DEATH 可 coalesce）。
 
 **Architecture:** 复用现有三进程 production driver，新增互斥 LETHAL 模式和 `combat-projectile-fire-only-lethal` 状态机 sibling。fire-only 依次发送 16 个 canonical BRCF、逐发等待匹配 projectile 的实际 RETIRE，并在第 16 发前等待生产接收端的致死 BRCE/Aspect 收敛；它不创建或应用 receiver。最终证据只来自正式生产客户端、服务端和 driver 断言。
 
@@ -80,11 +80,11 @@ session=1 level=1 rebased=0 need_full=0 errors=0
 projectile_spawned=16 projectile_retired=16 projectile_stale=0 projectile_rejected=0 projectile_overloaded=0 projectile_active=0
 projectile_level=1 projectile_initializations=1 projectile_rebaselines=0
 combat_shots=16 combat_damage_events=15 combat_death_events=1 combat_revive_events=0
-combat_duplicates=0 combat_event_highwater=64
+combat_duplicates=0 combat_event_highwater=63
 combat_target=4294967298 combat_health_level=1 combat_health=-5 combat_dead=1 combat_health_valid=1
 aspect_initializations=1 aspect_rejected_packets=0 aspect_pending_bytes=0 aspect_pending_completions=0
 aspect_target=4294967298 aspect_health=-5 aspect_flags=1 aspect_health_valid=1
-combat_aspect_converged=1 combat_aspect_convergences=16
+combat_aspect_converged=1 combat_aspect_convergences=15
 ```
 
 Aspect applied/drained 必须相等且为正，observed sequence 必须严格大于最新 BRCE 健康 sequence；record epoch、World applied/acks 和其它时间相关计数不硬编码，applied==acks 且为正。
@@ -104,7 +104,7 @@ SHOT event=63/level=1/transaction=16/target=0/health=-5/dead=1/valid=1
 RETIRE event=64/projectile=16/level=1/active=0
 ```
 
-`DAMAGE 59 → DEATH 60 → RETIRE 61 → SPAWN 62 → SHOT 63 → RETIRE 64` 必须按 trace 文本位置严格递增。另行统计全部业务 trace：shot/damage/death/spawn/retire 分别恰为 16/15/1/16/16；death 60 之后不得再出现 damage 或 death。最终收敛行必须为 level=1、BRCE/Aspect health=-5、converged=1，完整 trace 的 true 收敛边沿恰为 16。
+`DAMAGE 59 → DEATH 60 → RETIRE 61 → SPAWN 62 → SHOT 63 → RETIRE 64` 必须按 trace 文本位置严格递增。另行统计全部业务 trace：shot/damage/death/spawn/retire 分别恰为 16/15/1/16/16；death 60 之后不得再出现 damage 或 death。最终收敛行必须为 level=1、BRCE/Aspect health=-5、converged=1，完整 trace 的 true 收敛边沿恰为 15：14 个普通 DAMAGE 各一个，致死 DAMAGE 59 与 DEATH 60 在下一次目标 Aspect 前 coalesce 为一个；第 16 发无健康事件，不新增边沿。BRCE-only `combat_event_highwater=63` 与 projectile RETIRE 64 分开断言，不把 BRPJ 写入 BRCE 镜像。
 
 服务端精确断言：
 
@@ -159,6 +159,21 @@ for (u64 sequence = 1u; sequence <= 16u; ++sequence) {
         if (!ready) goto report;
     }
 }
+```
+
+LETHAL 的真实路径调查已证明持续按 W 会在后续下落/墙体处产生 BLOCKED。driver 只对 LETHAL 读取原 scenario 的副本，在 `1 key w 1\n` 后插入 `150 key w 0\n`，验证替换恰好一次，并写到独立 WORK_DIR 的 `lethal.scenario`；实际运行使用该派生文件。原 scenario 文件和其它模式不变，不改变命中规则或生产源码：
+
+```cmake
+if(LETHAL)
+    file(READ "${SCENARIO}" lethal_scenario)
+    string(REPLACE "1 key w 1\n" "1 key w 1\n150 key w 0\n"
+           lethal_scenario "${lethal_scenario}")
+    if(NOT lethal_scenario MATCHES "150 key w 0")
+        message(FATAL_ERROR "lethal scenario key-up insertion failed")
+    endif()
+    file(WRITE "${WORK_DIR}/lethal.scenario" "${lethal_scenario}")
+    set(SCENARIO "${WORK_DIR}/lethal.scenario")
+endif()
 ```
 
 `combat_fire_only_wait_retire_id()` 复用现有 `client_recv()`、canonical `break_projectile_replica_decode()`、closed/receive_errno 分类，只接受 level=1、RETIRE、IMPACT 和 `projectile_id==sequence`。可以将现有 helper 扩展一个 expected projectile 参数并更新 ONCE/RELOAD/INFLIGHT 的调用都为实际 id=1；不得复制一套更弱的 socket 错误处理。所有等待最多 30 秒，任何错误均进入现有 report/关闭路径。
@@ -218,14 +233,14 @@ git commit -m "test(core_app): cover production projectile death"
 每次只改一处，保存前后 SHA-256，实际 RED 后反向 Edit 恢复并重跑对应 GREEN；禁止 git checkout/reset，不保留变异：
 
 1. **漏发 DEATH**：临时移除 `break_combat_session.c::emit_impact` 中 `shot->damage.died` 的 DEATH emit，保留伤害和 Aspect 写回。运行 lethal，Expected：death=0，BRCE dead 与 Aspect flags=1 不收敛，驱动 RED；恢复后 GREEN。
-2. **死亡目标继续扣血**：临时移除 `break_kernel_combat.c::break_kernel_combat_apply_damage` 对 `target->health <= 0` 的早返回。第 16 发会新增 DAMAGE、health 从 -5 降为 -12，最终 damage/highwater 等不再满足 15/64，驱动 RED；恢复后 GREEN。
-3. **漏发第 16 发**：临时把 fire-only LETHAL 循环上限从 16 改为 15。三进程可完成唯一死亡，但 fire_sent/shots/highwater=15/15/61，缺 SPAWN 62/SHOT 63/RETIRE 64，驱动 RED；恢复后 GREEN。
+2. **死亡目标继续扣血**：临时移除 `break_kernel_combat.c::break_kernel_combat_apply_damage` 对 `target->health <= 0` 的早返回。第 16 发会新增 DAMAGE、health 从 -5 降为 -12，最终 damage/BRCE highwater 等不再满足 15/63，驱动 RED；恢复后 GREEN。
+3. **漏发第 16 发**：临时把 fire-only LETHAL 循环上限从 16 改为 15。三进程可完成唯一死亡，但 fire_sent/shots/BRCE highwater=15/15/60，缺 SPAWN 62/SHOT 63/RETIRE 64，驱动 RED；恢复后 GREEN。RETIRE 61 仍属于全局 Session/projectile，不写入 BRCE 镜像。
 
 每项记录原始输出和恢复哈希，不把编译失败或测试未运行算作变异杀伤。最终确认相关生产/测试文件无变异残留，再跑原三模式证明无回归。
 
 - [ ] **Step 2: 文档同步和 whole-branch 独立评审**
 
-更新规格、计划、战斗/网络/core_app/parity/状态/缺口文档。记录实际 LETHAL 状态机、逐发 id、致死屏障、事件 59/60/61→62/63/64、15 次伤害、唯一死亡、16 次收敛、双份服务端发送和实际关闭收据。新增 parity id 只使用 **source-derived + unit/focused + real core_app production-server/production-client Linux loopback**，不回溯升级旧条目。
+更新规格、计划、战斗/网络/core_app/parity/状态/缺口文档。记录实际 LETHAL 状态机、逐发 id、致死屏障、事件 59/60/61→62/63/64、15 次伤害、唯一死亡、15 个实际收敛边沿（含致死对 coalescing）、双份服务端发送和实际关闭收据。新增 parity id 只使用 **source-derived + unit/focused + real core_app production-server/production-client Linux loopback**，不回溯升级旧条目。
 
 调用 `superpowers:requesting-code-review`，评审从代码基线 `f5ca92f34c992f43bf010e435b9a385fce24f280` 到当前 HEAD 的完整规格、实现、测试和文档。任务级规格/质量与 whole-branch 均须零开放 findings；Critical/Important 先 RED 后修复并 scoped 复审，Minor 不静默丢弃。重点审查事件算术、死亡后第 16 发、屏障只读性、fire-only 角色和原模式回归。
 
@@ -325,7 +340,7 @@ gh pr list --repo konyka/break --head cryengine-behavior-parity --state all \
 
 - 规格 §1–4 的基线、Snowflake、拓扑、LETHAL sibling 和非目标由 Global Constraints 与 Task 1 文件范围覆盖。
 - 规格 §5 的逐发 canonical send、匹配 projectile id、第 15 发致死屏障、第 16 发和有界关闭由 Task 1 Step 4 覆盖；DAMAGE/DEATH 不错移到 RETIRE 后。
-- 规格 §6 的事件算术为 15 发前高水位 56、致死 59/60/61、第 16 发 62/63/64、最终 64；16/15/1/0、16 次收敛、双份 64/64 和 fire=16 均有精确断言。
+- 规格 §6 的事件算术为 15 发前高水位 56、致死 59/60/61、第 16 发 62/63/64、全局 Session 最终 64；BRCE-only 镜像最终为 63。16/15/1/0、15 个实际收敛边沿（致死对 coalesce）、双份 64/64 和 fire=16 均有精确断言。
 - 规格 §7 的单发旧行为 RED、漏 DEATH、死亡后扣血和漏第 16 发三类变异均有实际 RED/恢复/GREEN 步骤，不假定需要永久生产改动。
 - 规格 §8 的文档、任务/whole-branch 评审、focused/fuzz/sanitizer/no-tests/全量、最终 HEAD 合同和 fast-forward 事务均由 Task 2 覆盖。
 - 类型一致：sequence/projectile id 使用 u64，health 使用 i32，fire/count 为 u32；trace 统计不把双份 server 发送当生产客户端重复应用。

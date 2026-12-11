@@ -89,7 +89,7 @@ BRPJ 和 BRCE 共用 Session event 高水位，编号不能按 BRCE-only 连续�
 - 首发为 SPAWN event=1/projectile=1 → SHOT event=2/transaction=1 → DAMAGE event=3/transaction=1/health=93 → RETIRE event=4。
 - 第 15 发在该发之前的高水位为 56，因此为 SPAWN 57 → SHOT 58 → DAMAGE 59/transaction=15/health=-5 → DEATH 60/transaction=15/health=-5 → RETIRE 61。
 - 第 16 发不再有 DAMAGE，为 SPAWN 62/projectile=16 → SHOT 63/transaction=16 → RETIRE 64。
-- 最终 event 高水位=64。死亡事件 60 和第 16 发 SHOT 63 之间不得存在任何新 DAMAGE/DEATH；第 16 发只有 62/63/64 三个事件。测试只接受上述精确编号，不使用含混 matcher。
+- 最终 Session 全局 event 高水位=64，但正式接收端的 `combat_event_highwater=63`，因为最后的 BRPJ RETIRE 64 只由 projectile receiver 应用，不能写入 BRCE-only 镜像。死亡事件 60 和第 16 发 SHOT 63 之间不得存在任何新 DAMAGE/DEATH；第 16 发只有 62/63/64 三个事件。测试分别接受 BRCE 镜像 63 和 projectile RETIRE 64，不把两个存储的高水位混写。
 
 ### 6.2 正式生产接收端最终状态
 
@@ -100,18 +100,18 @@ session=1 level=1 rebased=0 errors=0
 projectile_spawned=16 projectile_retired=16 projectile_active=0
 projectile_level=1 projectile_initializations=1 projectile_rebaselines=0
 combat_shots=16 combat_damage_events=15 combat_death_events=1 combat_revive_events=0
-combat_duplicates=0 combat_event_highwater=64
+combat_duplicates=0 combat_event_highwater=63
 combat_target=4294967298 combat_health_level=1 combat_health=-5 combat_dead=1 combat_health_valid=1
 aspect_initializations=1 aspect_rejected_packets=0 aspect_pending_bytes=0 aspect_pending_completions=0
 aspect_target=4294967298 aspect_health=-5 aspect_flags=1 aspect_health_valid=1
-combat_aspect_converged=1 combat_aspect_convergences=16
+combat_aspect_converged=1 combat_aspect_convergences=15
 ```
 
 其它要求：
 
 - projectile stale/rejected/overloaded=0，active=0；Aspect applied==drained、均为正且 rejected/pending=0。
 - Aspect observed sequence 必须严格大于最新 BRCE 健康 sequence；record epoch 和实际调度计数不硬编码。
-- 16 次健康事件各产生一次 false→true 收敛边沿；没有换关卡边沿。若实现不能在每发后及时收敛，逐发屏障/顺序断言必须失败，而不是降低 convergences 预期。
+- 14 个普通 DAMAGE 各产生一个 false→true 收敛边沿；致死 DAMAGE 59 与 DEATH 60 在下一次目标 Aspect 记录前连续提交，保持同一未收敛区间并合并为一个边沿，因此总边沿为 **15**。第 16 发没有健康事件，不新增边沿。逐发健康/死亡事件仍全部精确验证，最终收敛和顺序不得减弱。
 - World applied==acks 且为正，不把时间相关值固定为某次观察数字。
 
 ### 6.3 服务端和 fire-only
@@ -144,11 +144,17 @@ fire-only 精确为 `session=2 fire_sent=16 closed=1 protocol_errors=0 launcher_
 
 - 在服务端临时漏发 DEATH：生产最终 death=0，Aspect dead 与 BRCE 不再收敛，驱动 RED；
 - 临时允许死亡目标继续扣血：第 16 发出现额外 DAMAGE/health 下降，生产统计和事件断言 RED；
-- 在 fire-only 临时停在第 15 发：最终 shots=15、event 高水位=61，缺第 16 发，驱动 RED。
+- 在 fire-only 临时停在第 15 发：最终 shots=15、BRCE 镜像 event 高水位=60，缺第 16 发，驱动 RED；全局 Session 仍另有 RETIRE 61，不写入 BRCE 镜像。
 
 每项保存修改前后 SHA-256，以反向 Edit 精确恢复并重跑 GREEN，不使用 git checkout/reset，不留下生产或测试变异。
 
-随后完成任务级规格/质量评审和 whole-branch 独立评审；所有 Critical/Important/Minor 均关闭。重点检查事件算术、死亡后第 16 发、16 次收敛、trace 屏障只读性、原三回路无回归和证据归属。
+随后完成任务级规格/质量评审和 whole-branch 独立评审；所有 Critical/Important/Minor 均关闭。重点检查事件算术、死亡后第 16 发、15 次实际收敛边沿及致死对 coalescing、trace 屏障只读性、原三回路无回归和证据归属。
+
+### 实施中 oracle 与夹具调查记录
+
+真实 16 发运行最初因持续移动/下落和静态遮挡在第 4/5 发附近出现 BLOCKED。实现者逐发记录真实 snapshot/RETIRE，未修改权威命中；最终只在 LETHAL driver 中读取原 scenario 的副本，于 `1 key w 1` 后插入确定的 `150 key w 0`，写入独立 WORK_DIR 的 `lethal.scenario`，其它模式仍使用原 scenario。该夹具只让角色停在已验证的无遮挡通道，不改生产源码、武器、协议或原 scenario 文件。
+
+首次完整 LETHAL 实现随后真实完成 16 发、15 次伤害和唯一死亡，但 focused 为 **4/5 PASS**，因为原 oracle 错写为 BRCE highwater=64/收敛=16。真实 trace 证明最后 BRCE 是 SHOT 63、BRPJ RETIRE 64 属于另一 receiver；致死 DAMAGE 59 和 DEATH 60 在 Aspect 更新前连续提交，合并为一个收敛边沿。该 RED 保留为 oracle 调查证据，不能写成产品缺陷或通过；修正后的预期仍需在同一真实回路上重跑验证。
 
 ## 8. 验证、文档和远端交付
 
