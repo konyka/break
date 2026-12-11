@@ -5844,6 +5844,19 @@ endif()
     add_test(NAME test_core_app_actions COMMAND test_core_app_actions)
     set_tests_properties(test_core_app_actions PROPERTIES LABELS "headless;core_app;input")
 
+    add_executable(test_core_app_remote_input tests/test_core_app_remote_input.c
+        apps/core_app/core_app_remote_input.c)
+    set_property(TARGET test_core_app_remote_input PROPERTY C_STANDARD 11)
+    target_include_directories(test_core_app_remote_input PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
+    target_compile_definitions(test_core_app_remote_input PRIVATE
+        CORE_APP_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+    target_link_libraries(test_core_app_remote_input PRIVATE
+        core_app_input break_combat core_app_network m)
+    add_test(NAME test_core_app_remote_input COMMAND test_core_app_remote_input)
+    set_tests_properties(test_core_app_remote_input PROPERTIES
+        LABELS "headless;core_app;network")
+
     foreach(flow_test IN ITEMS graph serial runtime)
         add_executable(test_break_flow_${flow_test} tests/test_break_flow_${flow_test}.c)
         target_include_directories(test_break_flow_${flow_test} PRIVATE ${TEST_INCLUDE_DIRS})

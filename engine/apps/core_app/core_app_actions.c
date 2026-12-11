@@ -30,10 +30,10 @@ static BreakKernelBinding pad_binding(BreakKernelBindSource source, i32 code, f3
     return binding;
 }
 
-static void describe_actions(BreakKernelActionDesc actions[CORE_APP_ACTION_COUNT],
-                             BreakKernelBinding bindings[CORE_APP_ACTION_COUNT]
-                                                        [BREAK_KERNEL_HARD_MAX_BINDINGS],
-                             const InputBindings *override) {
+static BreakKernelError describe_actions(BreakKernelActionDesc actions[CORE_APP_ACTION_COUNT],
+                                         BreakKernelBinding bindings[CORE_APP_ACTION_COUNT]
+                                                                    [BREAK_KERNEL_HARD_MAX_BINDINGS],
+                                         const InputBindings *override) {
     u32 counts[CORE_APP_ACTION_COUNT];
     u32 i;
     bindings[CORE_APP_ACTION_FORWARD][0] = key_binding('w', 1.0f);
@@ -79,15 +79,18 @@ static void describe_actions(BreakKernelActionDesc actions[CORE_APP_ACTION_COUNT
                 actions[i].binding_count = replacement->binding_count;
                 break;
             }
+            if (i == CORE_APP_ACTION_COUNT) return BREAK_KERNEL_REJECTED;
         }
     }
+    return BREAK_KERNEL_OK;
 }
 
 BreakKernelError core_app_actions_bind(BreakKernelActionMap *map,
                                        const InputBindings *override) {
     BreakKernelBinding bindings[CORE_APP_ACTION_COUNT][BREAK_KERNEL_HARD_MAX_BINDINGS];
     BreakKernelActionDesc actions[CORE_APP_ACTION_COUNT];
-    describe_actions(actions, bindings, override);
+    BreakKernelError result = describe_actions(actions, bindings, override);
+    if (result != BREAK_KERNEL_OK) return result;
     return break_kernel_action_map_bind(map, actions, CORE_APP_ACTION_COUNT);
 }
 
@@ -95,6 +98,39 @@ BreakKernelError core_app_actions_bind_kernel(BreakKernel *kernel,
                                               const InputBindings *override) {
     BreakKernelBinding bindings[CORE_APP_ACTION_COUNT][BREAK_KERNEL_HARD_MAX_BINDINGS];
     BreakKernelActionDesc actions[CORE_APP_ACTION_COUNT];
-    describe_actions(actions, bindings, override);
+    BreakKernelError result = describe_actions(actions, bindings, override);
+    if (result != BREAK_KERNEL_OK) return result;
     return break_kernel_bind_actions(kernel, actions, CORE_APP_ACTION_COUNT);
+}
+
+BreakRuntimeError core_app_actions_fire_pressed(
+    const BreakKernelActionMap *map, const CoreAppScenarioEvent *event,
+    const InputState *before, const InputState *after, bool *out_pressed) {
+    BreakKernelBindSource source;
+    i32 pad = 0;
+    BreakKernelError result;
+    if (out_pressed) *out_pressed = false;
+    if (!map || !event || !before || !after || !out_pressed) return BREAK_RUNTIME_INVALID;
+    switch (event->kind) {
+    case CORE_APP_SCENARIO_KEY:
+        if (event->key_source == CORE_APP_SCENARIO_KEYBOARD) {
+            source = BREAK_KERNEL_BIND_KEY;
+        } else if (event->key_source == CORE_APP_SCENARIO_MOUSE_BUTTON) {
+            source = BREAK_KERNEL_BIND_MOUSE_BUTTON;
+        } else {
+            return BREAK_RUNTIME_INVALID;
+        }
+        break;
+    case CORE_APP_SCENARIO_PAD_BUTTON:
+        if (event->pad > (u32)INT32_MAX) return BREAK_RUNTIME_INVALID;
+        source = BREAK_KERNEL_BIND_PAD_BUTTON;
+        pad = (i32)event->pad;
+        break;
+    default:
+        return BREAK_RUNTIME_OK;
+    }
+    result = break_kernel_action_map_event_pressed(map, CORE_APP_ACTION_FIRE,
+                                                   source, event->key_code, pad,
+                                                   before, after, out_pressed);
+    return result == BREAK_KERNEL_OK ? BREAK_RUNTIME_OK : BREAK_RUNTIME_INVALID;
 }

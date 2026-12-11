@@ -1,0 +1,346 @@
+#include "core_app_remote_input.h"
+
+#include "core_app_actions.h"
+#include "core_app_input.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct RemoteFireSlot {
+    BreakCombatFireRequest request;
+    bool sent;
+    bool acknowledged;
+} RemoteFireSlot;
+
+struct CoreAppRemoteInput {
+    CoreAppScenario scenario;
+    CoreAppInput *replay;
+    BreakKernelActionMap *actions;
+    CoreAppSnapshot latest;
+    RemoteFireSlot fire[CORE_APP_SCENARIO_MAX_EVENTS];
+    CoreAppRemoteInputStats stats;
+    u32 fire_count;
+    u32 cursor;
+    u64 next_sequence;
+    bool enabled;
+    bool has_snapshot;
+    bool sequence_exhausted;
+};
+
+static bool remote_command_supported(CoreAppScenarioKind kind) {
+    switch (kind) {
+    case CORE_APP_SCENARIO_KEY:
+    case CORE_APP_SCENARIO_TOUCH:
+    case CORE_APP_SCENARIO_PAD:
+    case CORE_APP_SCENARIO_PAD_BUTTON:
+    case CORE_APP_SCENARIO_QUIT:
+        return true;
+    default:
+        return false;
+    }
+}
+
+CoreAppRemoteInput *core_app_remote_input_create(
+    const char *scenario_path, const char *bindings_path) {
+    CoreAppRemoteInput *input;
+    InputBindings bindings;
+    const InputBindings *override = NULL;
+    if (!scenario_path && !bindings_path) return NULL;
+    input = (CoreAppRemoteInput *)calloc(1u, sizeof(*input));
+    if (!input) return NULL;
+    input->next_sequence = 1u;
+    input->enabled = scenario_path != NULL;
+    if (bindings_path) {
+        memset(&bindings, 0, sizeof(bindings));
+        if (!input_bindings_load_file(bindings_path, &bindings, NULL, NULL)) {
+            core_app_remote_input_destroy(input);
+            return NULL;
+        }
+        override = &bindings;
+    }
+    if (scenario_path) {
+        u32 i;
+        if (core_app_scenario_load(scenario_path, &input->scenario) != CORE_APP_SCENARIO_OK) {
+            core_app_remote_input_destroy(input);
+            return NULL;
+        }
+        for (i = 0u; i < input->scenario.event_count; ++i) {
+            if (!remote_command_supported(input->scenario.events[i].kind)) {
+                core_app_remote_input_destroy(input);
+                return NULL;
+            }
+        }
+    }
+    input->replay = core_app_input_create();
+    input->actions = break_kernel_action_map_create();
+    if (!input->replay || !input->actions ||
+        core_app_actions_bind(input->actions, override) != BREAK_KERNEL_OK) {
+        core_app_remote_input_destroy(input);
+        return NULL;
+    }
+    return input;
+}
+
+void core_app_remote_input_destroy(CoreAppRemoteInput *input) {
+    if (!input) return;
+    free(input->scenario.events);
+    core_app_input_destroy(input->replay);
+    break_kernel_action_map_destroy(input->actions);
+    free(input);
+}
+
+static BreakRuntimeError append_fire(CoreAppRemoteInput *input) {
+    RemoteFireSlot *slot;
+    if (input->fire_count == CORE_APP_SCENARIO_MAX_EVENTS) {
+        return BREAK_RUNTIME_OVERLOAD;
+    }
+    slot = &input->fire[input->fire_count++];
+    memset(slot, 0, sizeof(*slot));
+    input->stats.fire_edges++;
+    input->stats.fire_pending++;
+    return BREAK_RUNTIME_OK;
+}
+
+static BreakRuntimeError apply_event(CoreAppRemoteInput *input,
+                                     const CoreAppScenarioEvent *event,
+                                     bool *tick_started, u64 time_ms) {
+    CoreAppInputFrame before_frame;
+    CoreAppInputFrame after_frame;
+    BreakRuntimeError result;
+    if (event->kind == CORE_APP_SCENARIO_QUIT) {
+        input->stats.quit_requested = 1u;
+        return BREAK_RUNTIME_OK;
+    }
+    if (!*tick_started) {
+        result = core_app_input_begin_tick(input->replay, event->tick, time_ms);
+        if (result != BREAK_RUNTIME_OK) return result;
+        *tick_started = true;
+    }
+    if (event->kind == CORE_APP_SCENARIO_KEY ||
+        event->kind == CORE_APP_SCENARIO_PAD_BUTTON) {
+        bool pressed = false;
+        result = core_app_input_frame(input->replay, &before_frame);
+        if (result != BREAK_RUNTIME_OK) return result;
+        result = core_app_input_apply(input->replay, event);
+        if (result != BREAK_RUNTIME_OK) return result;
+        result = core_app_input_frame(input->replay, &after_frame);
+        if (result != BREAK_RUNTIME_OK) return result;
+        result = core_app_actions_fire_pressed(input->actions, event,
+                                               &before_frame.state, &after_frame.state,
+                                               &pressed);
+        if (result != BREAK_RUNTIME_OK) return result;
+        return pressed ? append_fire(input) : BREAK_RUNTIME_OK;
+    }
+    return core_app_input_apply(input->replay, event);
+}
+
+BreakRuntimeError core_app_remote_input_accept_snapshot(
+    CoreAppRemoteInput *input, const CoreAppSnapshot *snapshot) {
+    bool tick_started = false;
+    u64 time_ms;
+    if (!input || !snapshot) return BREAK_RUNTIME_INVALID;
+    if (!input->enabled) return BREAK_RUNTIME_OK;
+    if (snapshot->frame_id == 0u) return BREAK_RUNTIME_INVALID;
+    if (input->has_snapshot && snapshot->frame_id <= input->latest.frame_id) {
+        return BREAK_RUNTIME_STALE;
+    }
+    time_ms = snapshot->frame_id * input->scenario.fixed_dt_ns / 1000000u;
+    while (input->cursor < input->scenario.event_count &&
+           input->scenario.events[input->cursor].tick < snapshot->frame_id) {
+        const CoreAppScenarioEvent *event = &input->scenario.events[input->cursor++];
+        if (event->kind == CORE_APP_SCENARIO_QUIT) input->stats.quit_requested = 1u;
+    }
+    while (input->cursor < input->scenario.event_count &&
+           input->scenario.events[input->cursor].tick == snapshot->frame_id) {
+        const CoreAppScenarioEvent *event = &input->scenario.events[input->cursor];
+        BreakRuntimeError result = apply_event(input, event, &tick_started, time_ms);
+        if (result != BREAK_RUNTIME_OK) return result;
+        input->cursor++;
+    }
+    input->latest = *snapshot;
+    input->has_snapshot = true;
+    return BREAK_RUNTIME_OK;
+}
+
+static bool finite_vec3(Vec3 value) {
+    return isfinite(value.e[0]) && isfinite(value.e[1]) && isfinite(value.e[2]);
+}
+
+static bool snapshot_entity(const CoreAppSnapshot *snapshot, u32 index, u32 flags,
+                            CoreAppSnapshotEntity *out) {
+    u32 i;
+    u32 matches = 0u;
+    for (i = 0u; i < snapshot->entity_count; ++i) {
+        const CoreAppSnapshotEntity *entity = &snapshot->entities[i];
+        if (entity->index == index && entity->generation == 1u &&
+            entity->flags == flags) {
+            *out = *entity;
+            matches++;
+        }
+    }
+    return matches == 1u;
+}
+
+static bool build_request(const CoreAppRemoteInput *input, u64 sequence,
+                          BreakCombatFireRequest *out) {
+    CoreAppSnapshotEntity user;
+    CoreAppSnapshotEntity chaser;
+    Vec3 origin;
+    Vec3 target;
+    Vec3 delta;
+    Vec3 direction;
+    f32 distance;
+    u8 encoded[BREAK_COMBAT_FIRE_BYTES];
+    if (input->latest.schema_hash != core_app_snapshot_schema_hash() ||
+        input->latest.entity_count != 2u ||
+        !snapshot_entity(&input->latest, 1u, 1u, &user) ||
+        !snapshot_entity(&input->latest, 2u, 2u, &chaser)) {
+        return false;
+    }
+    origin = vec3(user.x, user.y + 0.25f, user.z);
+    target = vec3(chaser.x, chaser.y + 0.25f, chaser.z);
+    delta = vec3_sub(target, origin);
+    if (!finite_vec3(origin) || !finite_vec3(target) || !finite_vec3(delta)) {
+        return false;
+    }
+    distance = vec3_len(delta);
+    direction = vec3_normalize(delta);
+    if (!isfinite(distance) || distance <= 0.0f || !finite_vec3(direction) ||
+        (direction.e[0] == 0.0f && direction.e[1] == 0.0f &&
+         direction.e[2] == 0.0f) ||
+        !isfinite(distance + 1.0f)) {
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+    out->sequence = sequence;
+    out->level_generation = input->latest.level_generation;
+    out->view_tick = input->latest.frame_id;
+    out->origin = origin;
+    out->direction = direction;
+    out->max_distance = distance + 1.0f;
+    out->prediction_handle = 0u;
+    return break_combat_fire_encode(out, encoded, sizeof(encoded)) == BREAK_COMBAT_WIRE_OK;
+}
+
+BreakRuntimeError core_app_remote_input_prepare(
+    CoreAppRemoteInput *input, u64 accepted_level,
+    u64 presented_level, u64 presented_tick,
+    BreakCombatFireRequest *out_request, bool *out_ready) {
+    RemoteFireSlot *slot = NULL;
+    BreakCombatFireRequest staged;
+    u32 i;
+    if (out_request) memset(out_request, 0, sizeof(*out_request));
+    if (out_ready) *out_ready = false;
+    if (!input || !out_request || !out_ready) return BREAK_RUNTIME_INVALID;
+    if (!input->enabled) return BREAK_RUNTIME_OK;
+    for (i = 0u; i < input->fire_count; ++i) {
+        if (!input->fire[i].sent) {
+            slot = &input->fire[i];
+            break;
+        }
+    }
+    if (!slot) return BREAK_RUNTIME_OK;
+    if (input->sequence_exhausted) return BREAK_RUNTIME_OVERLOAD;
+    if (!input->has_snapshot || input->latest.level_generation == 0u ||
+        input->latest.level_generation != accepted_level ||
+        accepted_level != presented_level || presented_tick != input->latest.frame_id ||
+        !build_request(input, input->next_sequence, &staged)) {
+        input->stats.fire_view_waits++;
+        return BREAK_RUNTIME_OK;
+    }
+    slot->request = staged;
+    *out_request = staged;
+    *out_ready = true;
+    return BREAK_RUNTIME_OK;
+}
+
+static bool requests_equal(const BreakCombatFireRequest *a,
+                           const BreakCombatFireRequest *b) {
+    u32 i;
+    if (a->sequence != b->sequence || a->level_generation != b->level_generation ||
+        a->view_tick != b->view_tick || a->max_distance != b->max_distance ||
+        a->prediction_handle != b->prediction_handle) {
+        return false;
+    }
+    for (i = 0u; i < 3u; ++i) {
+        if (a->origin.e[i] != b->origin.e[i] ||
+            a->direction.e[i] != b->direction.e[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+BreakRuntimeError core_app_remote_input_mark_sent(
+    CoreAppRemoteInput *input, const BreakCombatFireRequest *request) {
+    u32 i;
+    if (!input || !request) return BREAK_RUNTIME_INVALID;
+    for (i = 0u; i < input->fire_count; ++i) {
+        RemoteFireSlot *slot = &input->fire[i];
+        if (slot->sent || slot->request.sequence == 0u ||
+            !requests_equal(&slot->request, request)) {
+            continue;
+        }
+        if (request->sequence != input->next_sequence) return BREAK_RUNTIME_INVALID;
+        slot->sent = true;
+        input->stats.fire_requests_sent++;
+        if (request->sequence == UINT64_MAX) {
+            input->sequence_exhausted = true;
+        } else {
+            input->next_sequence++;
+        }
+        return BREAK_RUNTIME_OK;
+    }
+    return BREAK_RUNTIME_INVALID;
+}
+
+static void compact_fire_prefix(CoreAppRemoteInput *input) {
+    u32 prefix = 0u;
+    u32 remaining;
+    while (prefix < input->fire_count && input->fire[prefix].sent &&
+           input->fire[prefix].acknowledged) {
+        prefix++;
+    }
+    if (prefix == 0u) return;
+    remaining = input->fire_count - prefix;
+    if (remaining != 0u) {
+        memmove(input->fire, input->fire + prefix, remaining * sizeof(input->fire[0]));
+    }
+    input->fire_count = remaining;
+    memset(input->fire + remaining, 0, prefix * sizeof(input->fire[0]));
+}
+
+void core_app_remote_input_acknowledge(
+    CoreAppRemoteInput *input, const BreakCombatEvent *event) {
+    u32 i;
+    if (!input || !event || event->kind != BREAK_COMBAT_EVENT_SHOT ||
+        event->source != 4294967297u) {
+        return;
+    }
+    for (i = 0u; i < input->fire_count; ++i) {
+        RemoteFireSlot *slot = &input->fire[i];
+        if (!slot->sent || slot->acknowledged ||
+            event->level_generation != slot->request.level_generation ||
+            event->transaction != slot->request.sequence) {
+            continue;
+        }
+        slot->acknowledged = true;
+        input->stats.fire_shot_acks++;
+        input->stats.fire_pending--;
+        compact_fire_prefix(input);
+        return;
+    }
+}
+
+bool core_app_remote_input_done(const CoreAppRemoteInput *input) {
+    return input && input->enabled && input->stats.quit_requested != 0u &&
+           input->cursor == input->scenario.event_count && input->stats.fire_pending == 0u;
+}
+
+void core_app_remote_input_stats(
+    const CoreAppRemoteInput *input, CoreAppRemoteInputStats *out) {
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    if (input) *out = input->stats;
+}

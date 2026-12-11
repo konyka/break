@@ -23,3 +23,6 @@ BreakKernelError core_app_actions_bind(
     BreakKernelActionMap *map, const InputBindings *override);
 BreakKernelError core_app_actions_bind_kernel(
     BreakKernel *kernel, const InputBindings *override);
+BreakRuntimeError core_app_actions_fire_pressed(
+    const BreakKernelActionMap *map, const CoreAppScenarioEvent *event,
+    const InputState *before, const InputState *after, bool *out_pressed);

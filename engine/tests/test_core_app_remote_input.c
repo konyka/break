@@ -1,0 +1,690 @@
+#include "test_framework.h"
+#include "core_app_remote_input.h"
+#include "core_app_actions.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+static CoreAppSnapshot snapshot_two_actors(u64 level, u64 frame) {
+    CoreAppSnapshot snapshot;
+    memset(&snapshot, 0, sizeof(snapshot));
+    snapshot.schema_hash = core_app_snapshot_schema_hash();
+    snapshot.frame_id = frame;
+    snapshot.level_generation = level;
+    snapshot.entity_count = 2u;
+    snapshot.entities[0] = (CoreAppSnapshotEntity){1u, 1u, 0.0f, 1.0f, 0.0f, 1u};
+    snapshot.entities[1] = (CoreAppSnapshotEntity){2u, 1u, 0.0f, 1.0f, 4.0f, 2u};
+    return snapshot;
+}
+
+static BreakCombatEvent shot_event(u64 id, u64 level, u64 transaction) {
+    BreakCombatEvent event;
+    memset(&event, 0, sizeof(event));
+    event.kind = BREAK_COMBAT_EVENT_SHOT;
+    event.event_id = id;
+    event.level_generation = level;
+    event.transaction = transaction;
+    event.source = 4294967297u;
+    event.weapon_id = 1u;
+    return event;
+}
+
+static bool request_is_zero(const BreakCombatFireRequest *request) {
+    BreakCombatFireRequest zero;
+    memset(&zero, 0, sizeof(zero));
+    return memcmp(request, &zero, sizeof(zero)) == 0;
+}
+
+static bool write_text(const char *path, const char *text) {
+    FILE *file = fopen(path, "wb");
+    usize length = strlen(text);
+    bool ok = file != NULL;
+    if (ok) ok = fwrite(text, 1u, length, file) == length;
+    if (file && fclose(file) != 0) ok = false;
+    return ok;
+}
+
+TEST(mouse_edge_prepare_send_and_exact_shot_ack) {
+    CoreAppRemoteInput *input = core_app_remote_input_create(
+        CORE_APP_TEST_DATA_DIR "/core_app_remote_fire_single.scenario", NULL);
+    ASSERT_NOT_NULL(input);
+    CoreAppSnapshot snapshot = snapshot_two_actors(1u, 1u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    BreakCombatFireRequest request;
+    bool ready = true;
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 0u, &request, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_FALSE(ready);
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 1u, &request, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(ready);
+    ASSERT_EQ(request.sequence, 1u);
+    ASSERT_EQ(request.level_generation, 1u);
+    ASSERT_EQ(request.view_tick, 1u);
+    ASSERT_EQ(request.prediction_handle, 0u);
+    ASSERT_EQ(core_app_remote_input_mark_sent(input, &request), BREAK_RUNTIME_OK);
+    snapshot = snapshot_two_actors(1u, 2u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    BreakCombatEvent wrong = shot_event(1u, 1u, 2u);
+    core_app_remote_input_acknowledge(input, &wrong);
+    ASSERT_FALSE(core_app_remote_input_done(input));
+    BreakCombatEvent right = shot_event(2u, 1u, 1u);
+    core_app_remote_input_acknowledge(input, &right);
+    ASSERT_TRUE(core_app_remote_input_done(input));
+    core_app_remote_input_acknowledge(input, &right);
+    CoreAppRemoteInputStats stats;
+    core_app_remote_input_stats(input, &stats);
+    ASSERT_EQ(stats.fire_edges, 1u);
+    ASSERT_EQ(stats.fire_requests_sent, 1u);
+    ASSERT_EQ(stats.fire_shot_acks, 1u);
+    core_app_remote_input_destroy(input);
+}
+
+TEST(edges_sequences_and_ack_prefix_compaction) {
+    CoreAppRemoteInput *input = core_app_remote_input_create(
+        CORE_APP_TEST_DATA_DIR "/core_app_remote_fire_edges.scenario", NULL);
+    ASSERT_NOT_NULL(input);
+    BreakCombatFireRequest first;
+    BreakCombatFireRequest second;
+    BreakCombatFireRequest repeated;
+    BreakCombatFireRequest third;
+    bool ready = true;
+    memset(&first, 0xa5, sizeof(first));
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 1u, &first, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_FALSE(ready);
+    ASSERT_TRUE(request_is_zero(&first));
+
+    CoreAppSnapshot snapshot = snapshot_two_actors(1u, 1u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 1u, &first, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(ready);
+    ASSERT_EQ(first.sequence, 1u);
+    ASSERT_EQ(first.view_tick, 1u);
+    ASSERT_EQ(core_app_remote_input_mark_sent(input, &first), BREAK_RUNTIME_OK);
+
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 1u, &second, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(ready);
+    ASSERT_EQ(second.sequence, 2u);
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 1u, &repeated, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(ready);
+    ASSERT_TRUE(memcmp(&second, &repeated, sizeof(second)) == 0);
+
+    snapshot = snapshot_two_actors(1u, 2u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 2u, &second, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(ready);
+    ASSERT_EQ(second.sequence, 2u);
+    ASSERT_EQ(second.view_tick, 2u);
+    ASSERT_EQ(core_app_remote_input_mark_sent(input, &second), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 2u, &third, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(ready);
+    ASSERT_EQ(third.sequence, 3u);
+    ASSERT_EQ(third.view_tick, 2u);
+    ASSERT_EQ(core_app_remote_input_mark_sent(input, &third), BREAK_RUNTIME_OK);
+
+    snapshot = snapshot_two_actors(1u, 3u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    snapshot = snapshot_two_actors(1u, 4u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    CoreAppRemoteInputStats stats;
+    core_app_remote_input_stats(input, &stats);
+    ASSERT_EQ(stats.fire_edges, 3u);
+    ASSERT_EQ(stats.fire_requests_sent, 3u);
+    ASSERT_EQ(stats.fire_pending, 3u);
+    ASSERT_EQ(stats.quit_requested, 1u);
+    ASSERT_FALSE(core_app_remote_input_done(input));
+
+    BreakCombatEvent event = shot_event(10u, 1u, 1u);
+    core_app_remote_input_acknowledge(input, &event);
+    core_app_remote_input_stats(input, &stats);
+    ASSERT_EQ(stats.fire_shot_acks, 1u);
+    ASSERT_EQ(stats.fire_pending, 2u);
+    core_app_remote_input_acknowledge(input, &event);
+    core_app_remote_input_stats(input, &stats);
+    ASSERT_EQ(stats.fire_shot_acks, 1u);
+    ASSERT_EQ(stats.fire_pending, 2u);
+
+    event = shot_event(12u, 1u, 3u);
+    core_app_remote_input_acknowledge(input, &event);
+    core_app_remote_input_stats(input, &stats);
+    ASSERT_EQ(stats.fire_shot_acks, 2u);
+    ASSERT_EQ(stats.fire_pending, 1u);
+    ASSERT_FALSE(core_app_remote_input_done(input));
+    event = shot_event(11u, 1u, 2u);
+    core_app_remote_input_acknowledge(input, &event);
+    core_app_remote_input_stats(input, &stats);
+    ASSERT_EQ(stats.fire_shot_acks, 3u);
+    ASSERT_EQ(stats.fire_pending, 0u);
+    ASSERT_TRUE(core_app_remote_input_done(input));
+    core_app_remote_input_destroy(input);
+}
+
+TEST(reload_keeps_sequence_and_matches_level) {
+    CoreAppRemoteInput *input = core_app_remote_input_create(
+        CORE_APP_TEST_DATA_DIR "/core_app_remote_fire_reload.scenario", NULL);
+    ASSERT_NOT_NULL(input);
+    CoreAppSnapshot snapshot = snapshot_two_actors(1u, 1u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    BreakCombatFireRequest first;
+    BreakCombatFireRequest second;
+    bool ready = false;
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 1u, &first, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(ready);
+    ASSERT_EQ(first.sequence, 1u);
+    ASSERT_EQ(first.level_generation, 1u);
+    ASSERT_EQ(core_app_remote_input_mark_sent(input, &first), BREAK_RUNTIME_OK);
+
+    snapshot = snapshot_two_actors(2u, 2u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_prepare(input, 2u, 2u, 2u, &second, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(ready);
+    ASSERT_EQ(second.sequence, 2u);
+    ASSERT_EQ(second.level_generation, 2u);
+    ASSERT_EQ(second.view_tick, 2u);
+    ASSERT_EQ(core_app_remote_input_mark_sent(input, &second), BREAK_RUNTIME_OK);
+    snapshot = snapshot_two_actors(2u, 4u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+
+    BreakCombatEvent event = shot_event(20u, 2u, 2u);
+    core_app_remote_input_acknowledge(input, &event);
+    ASSERT_FALSE(core_app_remote_input_done(input));
+    event = shot_event(21u, 1u, 1u);
+    core_app_remote_input_acknowledge(input, &event);
+    ASSERT_TRUE(core_app_remote_input_done(input));
+    CoreAppRemoteInputStats stats;
+    core_app_remote_input_stats(input, &stats);
+    ASSERT_EQ(stats.fire_edges, 2u);
+    ASSERT_EQ(stats.fire_requests_sent, 2u);
+    ASSERT_EQ(stats.fire_shot_acks, 2u);
+    ASSERT_EQ(stats.fire_pending, 0u);
+    core_app_remote_input_destroy(input);
+}
+
+TEST(first_snapshot_skips_old_fire_but_retains_quit) {
+    CoreAppRemoteInput *input = core_app_remote_input_create(
+        CORE_APP_TEST_DATA_DIR "/core_app_remote_fire.scenario", NULL);
+    ASSERT_NOT_NULL(input);
+    CoreAppSnapshot snapshot = snapshot_two_actors(1u, 80u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(core_app_remote_input_done(input));
+    CoreAppRemoteInputStats stats;
+    core_app_remote_input_stats(input, &stats);
+    ASSERT_EQ(stats.fire_edges, 0u);
+    ASSERT_EQ(stats.fire_pending, 0u);
+    ASSERT_EQ(stats.quit_requested, 1u);
+    core_app_remote_input_destroy(input);
+
+    input = core_app_remote_input_create(
+        CORE_APP_TEST_DATA_DIR "/core_app_remote_fire.scenario", NULL);
+    ASSERT_NOT_NULL(input);
+    snapshot = snapshot_two_actors(1u, 81u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(core_app_remote_input_done(input));
+    core_app_remote_input_stats(input, &stats);
+    ASSERT_EQ(stats.fire_edges, 0u);
+    ASSERT_EQ(stats.quit_requested, 1u);
+    core_app_remote_input_destroy(input);
+}
+
+TEST(snapshot_frames_are_nonzero_strictly_increasing_and_transactional) {
+    CoreAppRemoteInput *input = core_app_remote_input_create(
+        CORE_APP_TEST_DATA_DIR "/core_app_remote_fire_edges.scenario", NULL);
+    ASSERT_NOT_NULL(input);
+    CoreAppSnapshot snapshot = snapshot_two_actors(1u, 0u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_INVALID);
+    snapshot = snapshot_two_actors(1u, 1u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_STALE);
+    snapshot.frame_id = 0u;
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_INVALID);
+
+    BreakCombatFireRequest request;
+    bool ready = false;
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 1u, &request, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(ready);
+    ASSERT_EQ(request.sequence, 1u);
+    ASSERT_EQ(request.view_tick, 1u);
+    snapshot = snapshot_two_actors(1u, 2u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    snapshot = snapshot_two_actors(1u, 1u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_STALE);
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 2u, &request, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(ready);
+    ASSERT_EQ(request.sequence, 1u);
+    ASSERT_EQ(request.view_tick, 2u);
+    CoreAppRemoteInputStats stats;
+    core_app_remote_input_stats(input, &stats);
+    ASSERT_EQ(stats.fire_edges, 3u);
+    ASSERT_EQ(stats.fire_requests_sent, 0u);
+    core_app_remote_input_destroy(input);
+}
+
+TEST(view_uses_identity_finite_direction_and_presentation_gates) {
+    CoreAppRemoteInput *input = core_app_remote_input_create(
+        CORE_APP_TEST_DATA_DIR "/core_app_remote_fire_single.scenario", NULL);
+    ASSERT_NOT_NULL(input);
+    CoreAppSnapshot snapshot = snapshot_two_actors(1u, 1u);
+    CoreAppSnapshotEntity swap = snapshot.entities[0];
+    snapshot.entities[0] = snapshot.entities[1];
+    snapshot.entities[1] = swap;
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    BreakCombatFireRequest request;
+    bool ready = false;
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 1u, &request, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(ready);
+    ASSERT_FLOAT_EQ(request.origin.e[0], 0.0f, 1e-6);
+    ASSERT_FLOAT_EQ(request.origin.e[1], 1.25f, 1e-6);
+    ASSERT_FLOAT_EQ(request.origin.e[2], 0.0f, 1e-6);
+    ASSERT_FLOAT_EQ(request.direction.e[0], 0.0f, 1e-6);
+    ASSERT_FLOAT_EQ(request.direction.e[1], 0.0f, 1e-6);
+    ASSERT_FLOAT_EQ(request.direction.e[2], 1.0f, 1e-6);
+    ASSERT_FLOAT_EQ(request.max_distance, 5.0f, 1e-6);
+
+    ASSERT_EQ(core_app_remote_input_prepare(input, 2u, 1u, 1u, &request, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_FALSE(ready);
+    ASSERT_TRUE(request_is_zero(&request));
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 2u, 1u, &request, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_FALSE(ready);
+    ASSERT_EQ(core_app_remote_input_prepare(input, 0u, 0u, 1u, &request, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_FALSE(ready);
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 0u, &request, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_FALSE(ready);
+
+    snapshot = snapshot_two_actors(1u, 2u);
+    snapshot.schema_hash ^= 1u;
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 2u, &request, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_FALSE(ready);
+    ASSERT_TRUE(request_is_zero(&request));
+
+    snapshot = snapshot_two_actors(1u, 3u);
+    snapshot.entity_count = 1u;
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 3u, &request, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_FALSE(ready);
+
+    snapshot = snapshot_two_actors(1u, 4u);
+    snapshot.entities[1] = snapshot.entities[0];
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 4u, &request, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_FALSE(ready);
+
+    snapshot = snapshot_two_actors(1u, 5u);
+    snapshot.entities[0].x = NAN;
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 5u, &request, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_FALSE(ready);
+    ASSERT_TRUE(request_is_zero(&request));
+
+    snapshot = snapshot_two_actors(1u, 6u);
+    snapshot.entities[1].z = INFINITY;
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 6u, &request, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_FALSE(ready);
+
+    snapshot = snapshot_two_actors(1u, 7u);
+    snapshot.entities[1].x = snapshot.entities[0].x;
+    snapshot.entities[1].y = snapshot.entities[0].y;
+    snapshot.entities[1].z = snapshot.entities[0].z;
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 7u, &request, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_FALSE(ready);
+
+    snapshot = snapshot_two_actors(1u, 8u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 8u, &request, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(ready);
+    ASSERT_EQ(request.sequence, 1u);
+    ASSERT_EQ(core_app_remote_input_mark_sent(input, &request), BREAK_RUNTIME_OK);
+    CoreAppRemoteInputStats stats;
+    core_app_remote_input_stats(input, &stats);
+    ASSERT_EQ(stats.fire_view_waits, 10u);
+    ASSERT_EQ(stats.fire_requests_sent, 1u);
+    BreakCombatEvent event = shot_event(30u, 1u, 1u);
+    core_app_remote_input_acknowledge(input, &event);
+    ASSERT_TRUE(core_app_remote_input_done(input));
+    core_app_remote_input_destroy(input);
+}
+
+TEST(mark_sent_requires_every_field_and_ack_requires_exact_sent_shot) {
+    CoreAppRemoteInput *input = core_app_remote_input_create(
+        CORE_APP_TEST_DATA_DIR "/core_app_remote_fire_single.scenario", NULL);
+    ASSERT_NOT_NULL(input);
+    CoreAppSnapshot snapshot = snapshot_two_actors(1u, 1u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    BreakCombatFireRequest request;
+    BreakCombatFireRequest changed;
+    bool ready = false;
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 1u, &request, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(ready);
+    BreakCombatEvent event = shot_event(40u, 1u, 1u);
+    core_app_remote_input_acknowledge(input, &event);
+    CoreAppRemoteInputStats stats;
+    core_app_remote_input_stats(input, &stats);
+    ASSERT_EQ(stats.fire_shot_acks, 0u);
+    ASSERT_EQ(stats.fire_pending, 1u);
+
+    changed = request;
+    changed.sequence++;
+    ASSERT_EQ(core_app_remote_input_mark_sent(input, &changed), BREAK_RUNTIME_INVALID);
+    changed = request;
+    changed.level_generation++;
+    ASSERT_EQ(core_app_remote_input_mark_sent(input, &changed), BREAK_RUNTIME_INVALID);
+    changed = request;
+    changed.view_tick++;
+    ASSERT_EQ(core_app_remote_input_mark_sent(input, &changed), BREAK_RUNTIME_INVALID);
+    changed = request;
+    changed.origin.e[0] += 1.0f;
+    ASSERT_EQ(core_app_remote_input_mark_sent(input, &changed), BREAK_RUNTIME_INVALID);
+    changed = request;
+    changed.direction.e[2] += 1.0f;
+    ASSERT_EQ(core_app_remote_input_mark_sent(input, &changed), BREAK_RUNTIME_INVALID);
+    changed = request;
+    changed.max_distance += 1.0f;
+    ASSERT_EQ(core_app_remote_input_mark_sent(input, &changed), BREAK_RUNTIME_INVALID);
+    changed = request;
+    changed.prediction_handle = 1u;
+    ASSERT_EQ(core_app_remote_input_mark_sent(input, &changed), BREAK_RUNTIME_INVALID);
+    ASSERT_EQ(core_app_remote_input_mark_sent(input, &request), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_mark_sent(input, &request), BREAK_RUNTIME_INVALID);
+
+    snapshot = snapshot_two_actors(1u, 2u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    event.kind = BREAK_COMBAT_EVENT_DAMAGE;
+    core_app_remote_input_acknowledge(input, &event);
+    event = shot_event(40u, 1u, 1u);
+    event.source++;
+    core_app_remote_input_acknowledge(input, &event);
+    event = shot_event(40u, 2u, 1u);
+    core_app_remote_input_acknowledge(input, &event);
+    event = shot_event(40u, 1u, 2u);
+    core_app_remote_input_acknowledge(input, &event);
+    core_app_remote_input_acknowledge(input, NULL);
+    ASSERT_FALSE(core_app_remote_input_done(input));
+    core_app_remote_input_stats(input, &stats);
+    ASSERT_EQ(stats.fire_shot_acks, 0u);
+    ASSERT_EQ(stats.fire_pending, 1u);
+    event = shot_event(40u, 1u, 1u);
+    core_app_remote_input_acknowledge(input, &event);
+    ASSERT_TRUE(core_app_remote_input_done(input));
+    core_app_remote_input_stats(input, &stats);
+    ASSERT_EQ(stats.fire_edges, 1u);
+    ASSERT_EQ(stats.fire_requests_sent, 1u);
+    ASSERT_EQ(stats.fire_shot_acks, 1u);
+    ASSERT_EQ(stats.fire_pending, 0u);
+    core_app_remote_input_destroy(input);
+}
+
+TEST(invalid_arguments_clear_outputs_and_null_stats_are_zero) {
+    ASSERT_FALSE(core_app_remote_input_done(NULL));
+    core_app_remote_input_destroy(NULL);
+    core_app_remote_input_acknowledge(NULL, NULL);
+    BreakCombatFireRequest request;
+    bool ready = true;
+    memset(&request, 0xa5, sizeof(request));
+    ASSERT_EQ(core_app_remote_input_prepare(NULL, 1u, 1u, 1u, &request, &ready),
+              BREAK_RUNTIME_INVALID);
+    ASSERT_TRUE(request_is_zero(&request));
+    ASSERT_FALSE(ready);
+
+    CoreAppRemoteInput *input = core_app_remote_input_create(
+        CORE_APP_TEST_DATA_DIR "/core_app_remote_fire_single.scenario", NULL);
+    ASSERT_NOT_NULL(input);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, NULL), BREAK_RUNTIME_INVALID);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(NULL, &(CoreAppSnapshot){0}),
+              BREAK_RUNTIME_INVALID);
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 1u, NULL, &ready),
+              BREAK_RUNTIME_INVALID);
+    ASSERT_FALSE(ready);
+    memset(&request, 0xa5, sizeof(request));
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 1u, &request, NULL),
+              BREAK_RUNTIME_INVALID);
+    ASSERT_TRUE(request_is_zero(&request));
+    ASSERT_EQ(core_app_remote_input_mark_sent(input, NULL), BREAK_RUNTIME_INVALID);
+    ASSERT_EQ(core_app_remote_input_mark_sent(NULL, &request), BREAK_RUNTIME_INVALID);
+
+    CoreAppRemoteInputStats stats;
+    CoreAppRemoteInputStats zero;
+    memset(&stats, 0xa5, sizeof(stats));
+    memset(&zero, 0, sizeof(zero));
+    core_app_remote_input_stats(NULL, &stats);
+    ASSERT_TRUE(memcmp(&stats, &zero, sizeof(stats)) == 0);
+    memset(&stats, 0xa5, sizeof(stats));
+    core_app_remote_input_stats(input, &stats);
+    ASSERT_TRUE(memcmp(&stats, &zero, sizeof(stats)) == 0);
+    core_app_remote_input_stats(input, NULL);
+    core_app_remote_input_destroy(input);
+}
+
+TEST(create_validates_commands_and_bindings_and_disabled_never_fires) {
+    ASSERT_EQ(core_app_remote_input_create(NULL, NULL), NULL);
+    CoreAppRemoteInput *disabled = core_app_remote_input_create(
+        NULL, CORE_APP_TEST_DATA_DIR "/core_app_remote_fire.bindings");
+    ASSERT_NOT_NULL(disabled);
+    CoreAppSnapshot snapshot = snapshot_two_actors(1u, 1u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(disabled, &snapshot), BREAK_RUNTIME_OK);
+    BreakCombatFireRequest request;
+    bool ready = true;
+    ASSERT_EQ(core_app_remote_input_prepare(disabled, 1u, 1u, 1u, &request, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_FALSE(ready);
+    ASSERT_TRUE(request_is_zero(&request));
+    ASSERT_FALSE(core_app_remote_input_done(disabled));
+    CoreAppRemoteInputStats stats;
+    CoreAppRemoteInputStats zero;
+    memset(&zero, 0, sizeof(zero));
+    core_app_remote_input_stats(disabled, &stats);
+    ASSERT_TRUE(memcmp(&stats, &zero, sizeof(stats)) == 0);
+    core_app_remote_input_destroy(disabled);
+
+    ASSERT_EQ(core_app_remote_input_create(
+                  CORE_APP_TEST_DATA_DIR "/core_app_remote_fire_single.scenario",
+                  CORE_APP_TEST_DATA_DIR "/missing.bindings"), NULL);
+    ASSERT_EQ(core_app_remote_input_create(
+                  CORE_APP_TEST_DATA_DIR "/missing.scenario", NULL), NULL);
+
+    char bindings_path[512];
+    char scenario_path[512];
+    ASSERT_STR_EQ(test_tmp(bindings_path, sizeof(bindings_path), "remote_unknown.bindings"),
+                  bindings_path);
+    ASSERT_STR_EQ(test_tmp(scenario_path, sizeof(scenario_path), "remote_unsupported.scenario"),
+                  scenario_path);
+    ASSERT_TRUE(write_text(bindings_path, "version 1\nfrowrad key w 0 1\n"));
+    ASSERT_EQ(core_app_remote_input_create(
+                  CORE_APP_TEST_DATA_DIR "/core_app_remote_fire_single.scenario",
+                  bindings_path), NULL);
+    ASSERT_EQ(core_app_remote_input_create(NULL, bindings_path), NULL);
+
+    static const char *const commands[] = {
+        "level", "save", "save-to state.bin", "load", "load-from state.bin",
+        "unload", "screenshot", "flow 7 0.5", "audio-device",
+        "voice-capture-device"
+    };
+    for (u32 i = 0u; i < sizeof(commands) / sizeof(commands[0]); ++i) {
+        char text[512];
+        int written = snprintf(text, sizeof(text),
+                               "core-app-scenario 1\nseed 1\nfixed-dt-ns 16666667\n"
+                               "1 %s\n2 quit\n", commands[i]);
+        ASSERT_TRUE(written > 0 && (usize)written < sizeof(text));
+        ASSERT_TRUE(write_text(scenario_path, text));
+        ASSERT_EQ(core_app_remote_input_create(scenario_path, NULL), NULL);
+    }
+    remove(bindings_path);
+    remove(scenario_path);
+}
+
+TEST(binding_override_changes_movement_and_cancels_mouse_fire) {
+    const char *text = "version 1\nforward key x 0 1\nfire key f 0 1\n";
+    InputBindings bindings;
+    ASSERT_TRUE(input_bindings_parse(text, strlen(text), &bindings, NULL, NULL));
+    BreakKernelActionMap *map = break_kernel_action_map_create();
+    ASSERT_NOT_NULL(map);
+    ASSERT_EQ(core_app_actions_bind(map, &bindings), BREAK_KERNEL_OK);
+    InputState state;
+    BreakKernelActionValue values[CORE_APP_ACTION_COUNT];
+    memset(&state, 0, sizeof(state));
+    input_set_key(&state, 'w', true);
+    ASSERT_EQ(break_kernel_action_map_eval(map, &state, values, CORE_APP_ACTION_COUNT),
+              BREAK_KERNEL_OK);
+    ASSERT_FALSE(values[CORE_APP_ACTION_FORWARD].down);
+    memset(&state, 0, sizeof(state));
+    input_set_key(&state, 'x', true);
+    ASSERT_EQ(break_kernel_action_map_eval(map, &state, values, CORE_APP_ACTION_COUNT),
+              BREAK_KERNEL_OK);
+    ASSERT_TRUE(values[CORE_APP_ACTION_FORWARD].down);
+    memset(&state, 0, sizeof(state));
+    input_set_key(&state, INPUT_MOUSE_LEFT, true);
+    ASSERT_EQ(break_kernel_action_map_eval(map, &state, values, CORE_APP_ACTION_COUNT),
+              BREAK_KERNEL_OK);
+    ASSERT_FALSE(values[CORE_APP_ACTION_FIRE].down);
+    break_kernel_action_map_destroy(map);
+
+    char path[512];
+    ASSERT_STR_EQ(test_tmp(path, sizeof(path), "remote_override.bindings"), path);
+    ASSERT_TRUE(write_text(path, text));
+    CoreAppRemoteInput *input = core_app_remote_input_create(
+        CORE_APP_TEST_DATA_DIR "/core_app_remote_fire_single.scenario", path);
+    ASSERT_NOT_NULL(input);
+    CoreAppSnapshot snapshot = snapshot_two_actors(1u, 1u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    snapshot = snapshot_two_actors(1u, 2u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(core_app_remote_input_done(input));
+    CoreAppRemoteInputStats stats;
+    core_app_remote_input_stats(input, &stats);
+    ASSERT_EQ(stats.fire_edges, 0u);
+    ASSERT_EQ(stats.fire_pending, 0u);
+    ASSERT_EQ(stats.quit_requested, 1u);
+    core_app_remote_input_destroy(input);
+    remove(path);
+}
+
+TEST(fire_pressed_maps_exact_key_mouse_pad_and_ignores_other_kinds) {
+    BreakKernelActionMap *map = break_kernel_action_map_create();
+    ASSERT_NOT_NULL(map);
+    ASSERT_EQ(core_app_actions_bind(map, NULL), BREAK_KERNEL_OK);
+    InputState before;
+    InputState after;
+    CoreAppScenarioEvent event;
+    memset(&before, 0, sizeof(before));
+    memset(&event, 0, sizeof(event));
+    after = before;
+    input_set_key(&after, INPUT_MOUSE_LEFT, true);
+    event.kind = CORE_APP_SCENARIO_KEY;
+    event.key_code = INPUT_MOUSE_LEFT;
+    event.key_source = CORE_APP_SCENARIO_MOUSE_BUTTON;
+    bool pressed = false;
+    ASSERT_EQ(core_app_actions_fire_pressed(map, &event, &before, &after, &pressed),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(pressed);
+    before = after;
+    ASSERT_EQ(core_app_actions_fire_pressed(map, &event, &before, &after, &pressed),
+              BREAK_RUNTIME_OK);
+    ASSERT_FALSE(pressed);
+    memset(&before, 0, sizeof(before));
+    event.key_source = CORE_APP_SCENARIO_KEYBOARD;
+    ASSERT_EQ(core_app_actions_fire_pressed(map, &event, &before, &after, &pressed),
+              BREAK_RUNTIME_OK);
+    ASSERT_FALSE(pressed);
+
+    memset(&before, 0, sizeof(before));
+    memset(&after, 0, sizeof(after));
+    before.pads[0].connected = true;
+    after.pads[0].connected = true;
+    input_set_pad_button(&after, 0, PAD_BTN_RB, true);
+    memset(&event, 0, sizeof(event));
+    event.kind = CORE_APP_SCENARIO_PAD_BUTTON;
+    event.pad = 0u;
+    event.key_code = PAD_BTN_RB;
+    ASSERT_EQ(core_app_actions_fire_pressed(map, &event, &before, &after, &pressed),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(pressed);
+    before = after;
+    ASSERT_EQ(core_app_actions_fire_pressed(map, &event, &before, &after, &pressed),
+              BREAK_RUNTIME_OK);
+    ASSERT_FALSE(pressed);
+    event.kind = CORE_APP_SCENARIO_PAD;
+    ASSERT_EQ(core_app_actions_fire_pressed(map, &event, &before, &after, &pressed),
+              BREAK_RUNTIME_OK);
+    ASSERT_FALSE(pressed);
+    event.kind = CORE_APP_SCENARIO_QUIT;
+    ASSERT_EQ(core_app_actions_fire_pressed(map, &event, &before, &after, &pressed),
+              BREAK_RUNTIME_OK);
+    ASSERT_FALSE(pressed);
+    pressed = true;
+    ASSERT_EQ(core_app_actions_fire_pressed(map, NULL, &before, &after, &pressed),
+              BREAK_RUNTIME_INVALID);
+    ASSERT_FALSE(pressed);
+    ASSERT_EQ(core_app_actions_fire_pressed(map, &event, &before, &after, NULL),
+              BREAK_RUNTIME_INVALID);
+    break_kernel_action_map_destroy(map);
+}
+
+TEST(production_fixture_and_explicit_binding_complete_one_fire) {
+    CoreAppRemoteInput *input = core_app_remote_input_create(
+        CORE_APP_TEST_DATA_DIR "/core_app_remote_fire.scenario",
+        CORE_APP_TEST_DATA_DIR "/core_app_remote_fire.bindings");
+    ASSERT_NOT_NULL(input);
+    CoreAppSnapshot snapshot = snapshot_two_actors(1u, 25u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    BreakCombatFireRequest request;
+    bool ready = false;
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 25u, &request, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(ready);
+    ASSERT_EQ(request.sequence, 1u);
+    ASSERT_EQ(request.view_tick, 25u);
+    ASSERT_EQ(core_app_remote_input_mark_sent(input, &request), BREAK_RUNTIME_OK);
+    snapshot = snapshot_two_actors(1u, 80u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    BreakCombatEvent event = shot_event(50u, 1u, 1u);
+    core_app_remote_input_acknowledge(input, &event);
+    ASSERT_TRUE(core_app_remote_input_done(input));
+    CoreAppRemoteInputStats stats;
+    core_app_remote_input_stats(input, &stats);
+    ASSERT_EQ(stats.fire_edges, 1u);
+    ASSERT_EQ(stats.fire_requests_sent, 1u);
+    ASSERT_EQ(stats.fire_shot_acks, 1u);
+    ASSERT_EQ(stats.fire_pending, 0u);
+    ASSERT_EQ(stats.quit_requested, 1u);
+    core_app_remote_input_destroy(input);
+}
+
+TEST_MAIN_BEGIN()
+    RUN_TEST(mouse_edge_prepare_send_and_exact_shot_ack);
+    RUN_TEST(edges_sequences_and_ack_prefix_compaction);
+    RUN_TEST(reload_keeps_sequence_and_matches_level);
+    RUN_TEST(first_snapshot_skips_old_fire_but_retains_quit);
+    RUN_TEST(snapshot_frames_are_nonzero_strictly_increasing_and_transactional);
+    RUN_TEST(view_uses_identity_finite_direction_and_presentation_gates);
+    RUN_TEST(mark_sent_requires_every_field_and_ack_requires_exact_sent_shot);
+    RUN_TEST(invalid_arguments_clear_outputs_and_null_stats_are_zero);
+    RUN_TEST(create_validates_commands_and_bindings_and_disabled_never_fires);
+    RUN_TEST(binding_override_changes_movement_and_cancels_mouse_fire);
+    RUN_TEST(fire_pressed_maps_exact_key_mouse_pad_and_ignores_other_kinds);
+    RUN_TEST(production_fixture_and_explicit_binding_complete_one_fire);
+TEST_MAIN_END()
