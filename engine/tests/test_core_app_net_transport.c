@@ -951,6 +951,170 @@ TEST(aspect_transport_sync_counts_sends_and_close_releases_connection) {
     aspect_fixture_dispose(&fixture);
 }
 
+typedef struct AspectOutboundObservation {
+    u32 welcomes;
+    u32 snapshots;
+    u32 fragments;
+    bool snapshot_seen;
+    bool fragment_before_snapshot;
+} AspectOutboundObservation;
+
+static void aspect_observe_outbound(AspectTransportFixture *fixture, BreakConnectionKey key,
+                                    AspectOutboundObservation *observation,
+                                    BreakConnectionKey other_key,
+                                    AspectOutboundObservation *other_observation) {
+    if (observation) memset(observation, 0, sizeof(*observation));
+    if (other_observation) memset(other_observation, 0, sizeof(*other_observation));
+    for (;;) {
+        BreakConnectionKey outbound_key = 0u;
+        BreakNetOwnedMessage outbound;
+        AspectOutboundObservation *selected = NULL;
+        if (break_net_reactor_poll_outbound_for_test(fixture->reactor, &outbound_key, &outbound) !=
+            BREAK_NET_EVENT_OK) {
+            break;
+        }
+        if (observation && outbound_key == key) selected = observation;
+        if (other_observation && outbound_key == other_key) selected = other_observation;
+        if (selected) {
+            if (outbound.message_id == CORE_APP_SESSION_WELCOME_MESSAGE_ID) {
+                selected->welcomes++;
+            } else if (outbound.message_id == CORE_APP_SNAPSHOT_MESSAGE_ID) {
+                selected->snapshots++;
+                selected->snapshot_seen = true;
+            } else if (outbound.message_id == BREAK_NET_MESSAGE_ID_REPLICATION_FRAGMENT) {
+                selected->fragments++;
+                if (!selected->snapshot_seen) selected->fragment_before_snapshot = true;
+            }
+        }
+        break_net_message_release(&outbound);
+    }
+}
+
+#define ASPECT_CASE_CHECK(condition) \
+    do { \
+        if (!(condition)) { \
+            printf("  aspect fixture check failed: %s\n", #condition); \
+            ok = false; \
+            goto done; \
+        } \
+    } while (0)
+
+static bool aspect_initial_snapshot_failure_case(const char *name, bool encode_failure) {
+    AspectTransportFixture fixture;
+    AspectOutboundObservation failed;
+    AspectOutboundObservation recovered;
+    AspectOutboundObservation opened;
+    const BreakConnectionKey key = encode_failure ? 0x4511u : 0x4509u;
+    usize queue_before = 0u;
+    usize queue_after = 0u;
+    bool ok = true;
+    memset(&fixture, 0, sizeof(fixture));
+    ASPECT_CASE_CHECK(aspect_fixture_start(&fixture, name, true));
+    ASPECT_CASE_CHECK(aspect_fixture_open(&fixture, key));
+    ASPECT_CASE_CHECK(core_app_net_transport_authenticate_for_test(fixture.transport, key));
+    if (encode_failure) {
+        core_app_net_transport_snapshot_fail_next_encode_for_test(fixture.transport);
+    } else {
+        core_app_net_transport_snapshot_overload_next_send_for_test(fixture.transport);
+    }
+    queue_before = break_net_reactor_outbound_count(fixture.reactor);
+    aspect_fixture_tick(&fixture);
+    queue_after = break_net_reactor_outbound_count(fixture.reactor);
+    aspect_observe_outbound(&fixture, key, &failed, 0u, NULL);
+    printf("  initial failure mode=%d queue=%zu->%zu welcome=%u snapshot=%u brfg=%u\n",
+           encode_failure ? 1 : 0, queue_before, queue_after, failed.welcomes,
+           failed.snapshots, failed.fragments);
+    ASPECT_CASE_CHECK(failed.welcomes == 1u);
+    ASPECT_CASE_CHECK(failed.snapshots == 0u);
+    ASPECT_CASE_CHECK(failed.fragments == 0u);
+
+    aspect_fixture_tick(&fixture);
+    aspect_observe_outbound(&fixture, key, &recovered, 0u, NULL);
+    printf("  initial recovery mode=%d snapshot=%u brfg=%u brfg_before_snapshot=%d\n",
+           encode_failure ? 1 : 0, recovered.snapshots, recovered.fragments,
+           recovered.fragment_before_snapshot ? 1 : 0);
+    ASPECT_CASE_CHECK(recovered.snapshots == 1u);
+    ASPECT_CASE_CHECK(!recovered.fragment_before_snapshot);
+    ASPECT_CASE_CHECK(recovered.fragments == 0u);
+
+    aspect_fixture_tick(&fixture);
+    aspect_observe_outbound(&fixture, key, &opened, 0u, NULL);
+    ASPECT_CASE_CHECK(opened.fragments == 2u);
+
+done:
+    if (fixture.reactor && !transport_fixture_destroy(&fixture)) ok = false;
+    aspect_fixture_dispose(&fixture);
+    return ok;
+}
+
+TEST(aspect_transport_initial_snapshot_overload_blocks_brfg_until_success) {
+    ASSERT_TRUE(aspect_initial_snapshot_failure_case("core_app_aspect_initial_overload.port",
+                                                     false));
+}
+
+TEST(aspect_transport_initial_snapshot_encode_failure_blocks_brfg_until_success) {
+    ASSERT_TRUE(aspect_initial_snapshot_failure_case("core_app_aspect_initial_encode_failure.port",
+                                                     true));
+}
+
+static bool aspect_second_welcome_case(void) {
+    AspectTransportFixture fixture;
+    CoreAppNetAspectTestView view;
+    AspectOutboundObservation first;
+    AspectOutboundObservation second;
+    const BreakConnectionKey first_key = 0x4521u;
+    const BreakConnectionKey second_key = 0x4522u;
+    u64 fragments_before = 0u;
+    bool ok = true;
+    memset(&fixture, 0, sizeof(fixture));
+    ASPECT_CASE_CHECK(aspect_fixture_start(&fixture, "core_app_aspect_second_welcome.port", true));
+    ASPECT_CASE_CHECK(aspect_fixture_open(&fixture, first_key));
+    ASPECT_CASE_CHECK(core_app_net_transport_authenticate_for_test(fixture.transport, first_key));
+    aspect_fixture_tick(&fixture);
+    aspect_observe_outbound(&fixture, first_key, &first, 0u, NULL);
+    ASPECT_CASE_CHECK(first.welcomes == 1u);
+    ASPECT_CASE_CHECK(first.snapshots == 1u);
+    ASPECT_CASE_CHECK(first.fragments == 0u);
+    aspect_fixture_tick(&fixture);
+    aspect_observe_outbound(&fixture, first_key, &first, 0u, NULL);
+    ASPECT_CASE_CHECK(first.fragments == 2u);
+
+    ASPECT_CASE_CHECK(break_net_reactor_enqueue_opened_for_test(fixture.reactor, second_key));
+    aspect_fixture_tick(&fixture);
+    aspect_observe_outbound(&fixture, first_key, &first, second_key, &second);
+    ASPECT_CASE_CHECK(core_app_net_transport_authenticate_for_test(fixture.transport, second_key));
+    ASPECT_CASE_CHECK(core_app_net_transport_aspect_for_test(fixture.transport, &view));
+    fragments_before = view.sent_fragments;
+    ASPECT_CASE_CHECK(break_aspect_set_u32(view.authoritative, view.objects[0], 1u, 99u) ==
+                      BREAK_RUNTIME_OK);
+
+    aspect_fixture_tick(&fixture);
+    aspect_observe_outbound(&fixture, first_key, &first, second_key, &second);
+    printf("  second welcome first_brfg=%u second_brfg=%u second_welcome=%u\n",
+           first.fragments, second.fragments, second.welcomes);
+    ASPECT_CASE_CHECK(second.welcomes == 1u);
+    ASPECT_CASE_CHECK(second.snapshots == 1u);
+    ASPECT_CASE_CHECK(first.fragments == 1u);
+    ASPECT_CASE_CHECK(second.fragments == 0u);
+    ASPECT_CASE_CHECK(core_app_net_transport_aspect_for_test(fixture.transport, &view));
+    ASPECT_CASE_CHECK(view.sent_fragments == fragments_before + 1u);
+
+    aspect_fixture_tick(&fixture);
+    aspect_observe_outbound(&fixture, first_key, &first, second_key, &second);
+    ASPECT_CASE_CHECK(second.fragments == 2u);
+
+done:
+    if (fixture.reactor && !transport_fixture_destroy(&fixture)) ok = false;
+    aspect_fixture_dispose(&fixture);
+    return ok;
+}
+
+TEST(aspect_transport_second_welcome_does_not_delay_established_peer) {
+    ASSERT_TRUE(aspect_second_welcome_case());
+}
+
+#undef ASPECT_CASE_CHECK
+
 TEST(aspect_transport_open_failure_rolls_back_session) {
     AspectTransportFixture fixture;
     CoreAppNetAspectTestView view;
@@ -11403,6 +11567,9 @@ TEST_MAIN_BEGIN()
     RUN_TEST(aspect_transport_tick_and_shutdown_drain_only_fill_diagnostic_store);
     RUN_TEST(aspect_transport_tick_expires_partial_inbound);
     RUN_TEST(aspect_transport_sync_counts_sends_and_close_releases_connection);
+    RUN_TEST(aspect_transport_initial_snapshot_overload_blocks_brfg_until_success);
+    RUN_TEST(aspect_transport_initial_snapshot_encode_failure_blocks_brfg_until_success);
+    RUN_TEST(aspect_transport_second_welcome_does_not_delay_established_peer);
     RUN_TEST(aspect_transport_open_failure_rolls_back_session);
     RUN_TEST(aspect_transport_destroy_releases_enabled_state);
     RUN_TEST(world_transport_default_off_creates_no_state_or_trace);

@@ -305,6 +305,10 @@ bool core_app_net_transport_connection_for_test(CoreAppNetTransport *transport, 
 bool core_app_net_transport_authenticate_for_test(CoreAppNetTransport *transport, u64 key);
 bool core_app_net_transport_seed_physics_for_test(CoreAppNetTransport *transport, u64 key);
 void core_app_net_transport_pump_for_test(CoreAppNetTransport *transport);
+/* Runs the next real CSNP encode with zero capacity in net_send_pending. */
+void core_app_net_transport_snapshot_fail_next_encode_for_test(CoreAppNetTransport *transport);
+/* Fills the real reactor immediately before the next CSNP send. */
+void core_app_net_transport_snapshot_overload_next_send_for_test(CoreAppNetTransport *transport);
 
 bool core_app_net_transport_world_for_test(CoreAppNetTransport *transport,
                                            CoreAppNetWorldTestView *out);

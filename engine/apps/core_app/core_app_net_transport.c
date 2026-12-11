@@ -440,6 +440,7 @@ struct CoreAppNetTransport {
     BreakAspectSession *aspect_session;
     BreakOnlineHandle aspect_objects[CORE_APP_ASPECT_OBJECT_COUNT];
     bool aspect_open[CORE_APP_NET_MAX_CONNECTIONS];
+    bool aspect_initial_csnp_sent[CORE_APP_NET_MAX_CONNECTIONS];
     BreakAoIScope aspect_scopes[CORE_APP_NET_MAX_CONNECTIONS];
     BreakAoIResult aspect_aoi[CORE_APP_NET_MAX_CONNECTIONS];
     CoreAppNetAspectStats aspect_stats;
@@ -452,6 +453,10 @@ struct CoreAppNetTransport {
     BreakWorldSnapshotPublication *world_publication;
     bool world_use_legacy_publish;
     bool world_fail_next_build;
+#ifdef CORE_APP_NET_TRANSPORT_TESTING
+    bool snapshot_fail_next_encode;
+    bool snapshot_overload_next_send;
+#endif
     bool world_reliable;
     BreakWorldSnapshotLog *world_log;
     u64 world_publish_tick;
@@ -1908,6 +1913,7 @@ static void net_release_slot(CoreAppNetTransport *t, u32 slot, bool close_connec
     t->keys[slot] = 0u;
     t->authenticated[slot] = false;
     t->welcomed[slot] = false;
+    t->aspect_initial_csnp_sent[slot] = false;
     t->closing[slot] = false;
     t->session_ids[slot] = 0u;
     t->identity_shared_pending[slot] = false;
@@ -2367,6 +2373,7 @@ static int net_slot_add(CoreAppNetTransport *t, BreakConnectionKey key) {
             t->keys[i] = key;
             t->authenticated[i] = false;
             t->welcomed[i] = false;
+            t->aspect_initial_csnp_sent[i] = false;
             t->closing[i] = false;
             t->correction_pending[i] = false;
             physics_sync_baseline_release(&t->physics_baselines[i]);
@@ -2477,6 +2484,7 @@ static void net_slot_move(CoreAppNetTransport *t, u32 from, u32 to) {
     NET_SLOT_MOVE(voice_mutes);
     NET_SLOT_MOVE(voice_mute_count);
     NET_SLOT_MOVE(aspect_open);
+    NET_SLOT_MOVE(aspect_initial_csnp_sent);
     NET_SLOT_MOVE(aspect_scopes);
     NET_SLOT_MOVE(aspect_aoi);
     NET_SLOT_MOVE(combat_keys);
@@ -3304,7 +3312,9 @@ static BreakRuntimeError net_aspect_sync_slot(CoreAppNetTransport *t, u32 slot) 
 static void net_aspect_sync_sendable(CoreAppNetTransport *t) {
     if (!t->aspect_replication_state) return;
     for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
-        if (t->aspect_open[i] && net_slot_sendable(t, i)) (void)net_aspect_sync_slot(t, i);
+        if (t->aspect_open[i] && t->aspect_initial_csnp_sent[i] && net_slot_sendable(t, i)) {
+            (void)net_aspect_sync_slot(t, i);
+        }
     }
 }
 
@@ -3459,8 +3469,7 @@ static bool net_on_voice(BreakConnectionKey connection, const BreakNetOwnedMessa
 
 /* Tells each newly authenticated peer the session number this server's
  * trace names it by. A send that fails is retried on the next pump. */
-static bool net_send_welcomes(CoreAppNetTransport *t) {
-    bool sent_any = false;
+static void net_send_welcomes(CoreAppNetTransport *t) {
     for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
         if (t->welcomed[i] || !net_slot_live(t, i)) continue;
         u8 wire[CORE_APP_SESSION_WELCOME_BYTES];
@@ -3474,14 +3483,12 @@ static bool net_send_welcomes(CoreAppNetTransport *t) {
         if (sent == BREAK_NET_SEND_OK) {
             t->welcomed[i] = true;
             t->stats.session_welcomes_sent++;
-            sent_any = true;
         } else if (sent == BREAK_NET_SEND_OVERLOAD) {
             t->stats.send_overloads++;
         } else {
             t->stats.send_closed++;
         }
     }
-    return sent_any;
 }
 
 static void net_send_clock_replies(CoreAppNetTransport *t) {
@@ -3555,24 +3562,45 @@ static void net_send_pending(CoreAppNetTransport *t) {
     /* Unprocessed events may include a close for a key that a new
      * connection already reuses; hold snapshots until the queue is empty. */
     if (!break_net_reactor_event_queue_empty(t->reactor)) return;
-    bool newly_welcomed = net_send_welcomes(t);
-    if (!newly_welcomed) net_aspect_sync_sendable(t);
+    net_send_welcomes(t);
+    net_aspect_sync_sendable(t);
     net_send_voice_relay(t);
     net_send_clock_replies(t);
     if (t->producing) net_send_clock_requests(t);
     while (core_app_snapshot_outbox_pop(&t->outbox, snapshot)) {
         usize size = 0u;
-        if (core_app_snapshot_encode(snapshot, wire, CORE_APP_SNAPSHOT_MAX_BYTES, &size) !=
-            CORE_APP_SNAPSHOT_OK) {
+        usize capacity = CORE_APP_SNAPSHOT_MAX_BYTES;
+#ifdef CORE_APP_NET_TRANSPORT_TESTING
+        if (t->snapshot_fail_next_encode) {
+            t->snapshot_fail_next_encode = false;
+            capacity = 0u;
+        }
+#endif
+        if (core_app_snapshot_encode(snapshot, wire, capacity, &size) != CORE_APP_SNAPSHOT_OK) {
             continue;
         }
         for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
             if (!net_slot_sendable(t, i)) continue;
+#ifdef CORE_APP_NET_TRANSPORT_TESTING
+            if (t->snapshot_overload_next_send) {
+                t->snapshot_overload_next_send = false;
+                while (break_net_reactor_outbound_count(t->reactor) <
+                       BREAK_NET_OUTBOUND_QUEUE_CAPACITY) {
+                    if (break_net_reactor_send(t->reactor, t->keys[i],
+                                               BREAK_NET_MESSAGE_ID_PING, 1u, "x", 1u) !=
+                        BREAK_NET_SEND_OK) {
+                        break;
+                    }
+                }
+            }
+#endif
             BreakNetSendResult sent = break_net_reactor_send(
                 t->reactor, t->keys[i], CORE_APP_SNAPSHOT_MESSAGE_ID,
                 CORE_APP_SNAPSHOT_PROTOCOL_VERSION, wire, size);
-            if (sent == BREAK_NET_SEND_OK) t->stats.snapshots_sent++;
-            else if (sent == BREAK_NET_SEND_OVERLOAD) t->stats.send_overloads++;
+            if (sent == BREAK_NET_SEND_OK) {
+                t->stats.snapshots_sent++;
+                t->aspect_initial_csnp_sent[i] = true;
+            } else if (sent == BREAK_NET_SEND_OVERLOAD) t->stats.send_overloads++;
             else t->stats.send_closed++;
         }
     }
@@ -4763,6 +4791,14 @@ bool core_app_net_transport_enroll_cancel_for_test(CoreAppNetTransport *transpor
 void core_app_net_transport_pump_for_test(CoreAppNetTransport *transport) {
     u32 budget = CORE_APP_NET_EVENTS_PER_TICK;
     if (transport) net_pump(transport, 0, &budget, transport->current_tick);
+}
+
+void core_app_net_transport_snapshot_fail_next_encode_for_test(CoreAppNetTransport *transport) {
+    if (transport) transport->snapshot_fail_next_encode = true;
+}
+
+void core_app_net_transport_snapshot_overload_next_send_for_test(CoreAppNetTransport *transport) {
+    if (transport) transport->snapshot_overload_next_send = true;
 }
 
 bool core_app_net_transport_world_for_test(CoreAppNetTransport *transport,
