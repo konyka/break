@@ -1,6 +1,7 @@
 #include "core_app_remote.h"
 
 #include "core_app_network.h"
+#include "core_app_remote_combat.h"
 
 #include <core/trace_core_app.h>
 #include <crypto/break_crypto.h>
@@ -8,6 +9,7 @@
 #include <ecs/world_session.h>
 #include <ecs/world_snapshot.h>
 #include <network/break_net_envelope.h>
+#include <network/break_online_aspect.h>
 #include <network/break_projectile_session.h>
 #include <network/break_replication_wire.h>
 #include <snow/common.h>
@@ -34,6 +36,7 @@ struct CoreAppRemoteClient {
     BreakWorldSession *world_session;
     BreakSessionManager *projectile_manager;
     BreakProjectileSession *projectile_receiver;
+    CoreAppRemoteCombatMirror combat;
     u64 accepted_level;
     u64 pending_world_epoch;
     u64 pending_world_delta;
@@ -1064,6 +1067,16 @@ CoreAppRemoteClient *core_app_remote_create(const CoreAppRemoteConfig *config) {
         core_app_remote_destroy(client);
         return NULL;
     }
+    {
+        BreakOnlineHandle source_handle = {1u, 1u};
+        BreakOnlineHandle target_handle = {2u, 1u};
+        if (!core_app_remote_combat_mirror_init(
+                &client->combat, break_aspect_aoi_id(source_handle),
+                break_aspect_aoi_id(target_handle))) {
+            core_app_remote_destroy(client);
+            return NULL;
+        }
+    }
     return client;
 }
 
@@ -1214,6 +1227,16 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
 
 const World *core_app_remote_world(const CoreAppRemoteClient *client) {
     return client ? client->presentation_world : NULL;
+}
+
+bool core_app_remote_combat_state(const CoreAppRemoteClient *client,
+                                  BreakNetEntityId target,
+                                  CoreAppRemoteCombatState *out) {
+    if (!client) {
+        if (out) memset(out, 0, sizeof(*out));
+        return false;
+    }
+    return core_app_remote_combat_mirror_state(&client->combat, target, out);
 }
 
 void core_app_remote_stats(const CoreAppRemoteClient *client, CoreAppRemoteStats *out) {

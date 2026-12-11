@@ -903,6 +903,12 @@ set_property(TARGET break_combat PROPERTY C_STANDARD 11)
 target_include_directories(break_combat PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(break_combat PUBLIC break_kernel)
 
+add_library(core_app_remote_combat STATIC apps/core_app/core_app_remote_combat.c)
+set_property(TARGET core_app_remote_combat PROPERTY C_STANDARD 11)
+target_include_directories(core_app_remote_combat PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
+target_link_libraries(core_app_remote_combat PUBLIC break_combat)
+
 add_library(break_projectile_replica STATIC src/network/break_projectile_wire.c
     src/network/break_projectile_replica.c)
 set_property(TARGET break_projectile_replica PROPERTY C_STANDARD 11)
@@ -2062,7 +2068,8 @@ if(CORE_APP_ENABLE_NETWORK AND BREAK_ENABLE_SNOWFLAKE)
     target_include_directories(core_app_remote PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
     target_link_libraries(core_app_remote PUBLIC
-        break_net break_ecs_replication break_projectile_session core_app_network engine)
+        break_net break_ecs_replication break_projectile_session core_app_network engine
+        core_app_remote_combat break_online)
     target_link_libraries(core_app PRIVATE core_app_remote)
     target_compile_definitions(core_app PRIVATE CORE_APP_NET_TRANSPORT=1)
     target_compile_definitions(core_app_runtime PRIVATE CORE_APP_NET_TRANSPORT=1)
@@ -5846,6 +5853,14 @@ endif()
     set_tests_properties(test_break_combat_wire PROPERTIES
         LABELS "headless;network;combat" TIMEOUT 30)
 
+    add_executable(test_core_app_remote_combat tests/test_core_app_remote_combat.c)
+    target_include_directories(test_core_app_remote_combat PRIVATE
+        ${TEST_INCLUDE_DIRS} ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
+    target_link_libraries(test_core_app_remote_combat PRIVATE core_app_remote_combat)
+    add_test(NAME test_core_app_remote_combat COMMAND test_core_app_remote_combat)
+    set_tests_properties(test_core_app_remote_combat PROPERTIES
+        LABELS "headless;core_app;combat" TIMEOUT 30)
+
     add_executable(test_break_projectile_replica tests/test_break_projectile_replica.c)
     target_include_directories(test_break_projectile_replica PRIVATE ${TEST_INCLUDE_DIRS})
     target_link_libraries(test_break_projectile_replica PRIVATE break_projectile_replica)
@@ -6560,7 +6575,8 @@ endif()
         target_include_directories(core_app_remote_test PUBLIC
             ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
         target_link_libraries(core_app_remote_test PUBLIC
-            break_net break_ecs_replication break_projectile_session core_app_network engine)
+            break_net break_ecs_replication break_projectile_session core_app_network engine
+            core_app_remote_combat break_online)
         target_compile_definitions(core_app_remote_test PUBLIC CORE_APP_REMOTE_TESTING=1)
         add_executable(test_core_app_remote_driver tests/test_core_app_remote_driver.c)
         set_property(TARGET test_core_app_remote_driver PROPERTY C_STANDARD 11)

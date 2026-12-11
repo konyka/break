@@ -8,6 +8,7 @@
 #include <ecs/world_delta.h>
 #include <ecs/world_snapshot.h>
 #include <network/break_net_envelope.h>
+#include <network/break_online_aspect.h>
 
 #include <errno.h>
 #include <stdio.h>
@@ -92,6 +93,10 @@ static int self_test(const char *report_path) {
     CoreAppRemoteConfig config;
     CoreAppRemoteClient *client = NULL;
     CoreAppRemoteStats stats;
+    CoreAppRemoteCombatState state;
+    CoreAppRemoteCombatState zero_state;
+    BreakOnlineHandle target_handle = {2u, 1u};
+    BreakNetEntityId target = break_aspect_aoi_id(target_handle);
     char host[32];
     u16 port;
 
@@ -145,6 +150,28 @@ static int self_test(const char *report_path) {
     }
     failures += report_check(report, core_app_remote_world(client) == NULL,
                              "initial_world_absent");
+    memset(&zero_state, 0, sizeof(zero_state));
+    memset(&state, 0xa5, sizeof(state));
+    failures += report_check(report,
+                             !core_app_remote_combat_state(NULL, target, &state) &&
+                                 memcmp(&state, &zero_state, sizeof(state)) == 0,
+                             "combat_state_null_client_atomic");
+    failures += report_check(report,
+                             !core_app_remote_combat_state(client, target, NULL) &&
+                                 !core_app_remote_combat_state(NULL, target, NULL),
+                             "combat_state_null_output");
+    memset(&state, 0xa5, sizeof(state));
+    failures += report_check(report,
+                             !core_app_remote_combat_state(client, target + 1u, &state) &&
+                                 memcmp(&state, &zero_state, sizeof(state)) == 0,
+                             "combat_state_unknown_target_atomic");
+    memset(&state, 0xa5, sizeof(state));
+    failures += report_check(report,
+                             core_app_remote_combat_state(client, target, &state) &&
+                                 state.target == target && state.level == 0u &&
+                                 state.transaction == 0u && state.health == 0 &&
+                                 state.dead == 0u && state.valid == 0u,
+                             "combat_state_known_target_invalid");
     failures += report_check(report, core_app_remote_connect(NULL) == BREAK_RUNTIME_INVALID,
                              "connect_null");
     failures += report_check(report, core_app_remote_step(NULL) == BREAK_RUNTIME_INVALID,

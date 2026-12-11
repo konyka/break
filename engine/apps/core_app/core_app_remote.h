@@ -2,6 +2,7 @@
 
 #include <core/types.h>
 #include <ecs/ecs.h>
+#include <ecs/net_entity_map.h>
 #include <runtime/runtime_types.h>
 
 #include <stdio.h>
@@ -47,7 +48,27 @@ typedef struct CoreAppRemoteStats {
     u64 projectile_level;
     u64 projectile_initializations;
     u64 projectile_rebaselines;
+    u64 combat_shots;
+    u64 combat_damage_events;
+    u64 combat_death_events;
+    u64 combat_revive_events;
+    u64 combat_duplicates;
+    u64 combat_event_highwater;
+    u64 combat_target;
+    u64 combat_health_level;
+    i32 combat_health;
+    u32 combat_dead;
+    u32 combat_health_valid;
 } CoreAppRemoteStats;
+
+typedef struct CoreAppRemoteCombatState {
+    u64 target;
+    u64 level;
+    u64 transaction;
+    i32 health;
+    u32 dead;
+    u32 valid;
+} CoreAppRemoteCombatState;
 
 bool core_app_remote_parse_endpoint(const char *text, char *host,
                                     usize host_capacity, u16 *out_port);
@@ -57,6 +78,9 @@ BreakRuntimeError core_app_remote_step(CoreAppRemoteClient *client);
 BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
                                       u64 target_packets, FILE *trace);
 const World *core_app_remote_world(const CoreAppRemoteClient *client);
+bool core_app_remote_combat_state(const CoreAppRemoteClient *client,
+                                  BreakNetEntityId target,
+                                  CoreAppRemoteCombatState *out);
 void core_app_remote_stats(const CoreAppRemoteClient *client, CoreAppRemoteStats *out);
 void core_app_remote_destroy(CoreAppRemoteClient *client);
 
