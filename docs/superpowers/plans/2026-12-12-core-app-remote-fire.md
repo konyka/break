@@ -386,8 +386,8 @@ static CoreAppSnapshot snapshot_two_actors(u64 level, u64 frame) {
     snapshot.frame_id = frame;
     snapshot.level_generation = level;
     snapshot.entity_count = 2u;
-    snapshot.entities[0] = (CoreAppSnapshotEntity){1u, 1u, 0.0f, 1.0f, 0.0f, 1u};
-    snapshot.entities[1] = (CoreAppSnapshotEntity){2u, 1u, 0.0f, 1.0f, 4.0f, 2u};
+    snapshot.entities[0] = (CoreAppSnapshotEntity){2u, 1u, 0.0f, 1.0f, 0.0f, 1u};
+    snapshot.entities[1] = (CoreAppSnapshotEntity){3u, 1u, 0.0f, 1.0f, 4.0f, 2u};
     return snapshot;
 }
 
@@ -506,7 +506,7 @@ typedef struct RemoteFireSlot {
 
 使用 `bool sequence_exhausted` 表示 UINT64_MAX 已成功发送，不能再生成新序号。prepare 在 exhausted 且仍有未发送项时返回 OVERLOAD，不能先发后报错；mark_sent 对普通序号递增，对 UINT64_MAX 只置 exhausted。这样发送成功后的处理不会因递增溢出而把已上网请求留成未发送。
 
-视图身份固定为 `(index=1,generation=1,flags=1)` 和 `(index=2,generation=1,flags=2)`。要求 entity_count=2、schema_hash=`core_app_snapshot_schema_hash()`，按身份而非数组位置各找恰好一项。User/Chaser y 均加 0.25f，direction 用既有 `vec3_normalize`，零向量及任何非 finite 拒绝，max distance 加 1.0f。
+视图身份固定为 `(index=2,generation=1,flags=1)` 和 `(index=3,generation=1,flags=2)`。它们来自 `core_app.c` 的 User/Chaser ECS 下标常量；BRCE 持久 handle 1/2 不是 CSNP index。要求 entity_count=2、schema_hash=`core_app_snapshot_schema_hash()`，按身份而非数组位置各找恰好一项。User/Chaser y 均加 0.25f，direction 用既有 `vec3_normalize`，零向量及任何非 finite 拒绝，max distance 加 1.0f。
 
 `prepare` 要求 latest.level==accepted_level==presented_level 且非零、presented_tick==latest.frame_id；视图未就绪时增加 view_waits、out_ready=false、request 清零，不消耗 slot/sequence。mark_sent 对每个数值字段逐项比较，找到相同且未发送 slot 才标 sent、增加 sent 并检查 next sequence 溢出；重复调用 INVALID。
 
@@ -534,6 +534,8 @@ git commit -m "feat(core_app): schedule remote fire from real input"
 - Modify: `engine/apps/core_app/core_app_remote.h`
 - Modify: `engine/apps/core_app/core_app_remote.c`
 - Modify: `engine/apps/core_app/main.c:43-101,286-310,998-1002`
+- Modify: `engine/apps/core_app/core_app_remote_input.c`（真实生产身份修正）
+- Modify: `engine/tests/test_core_app_remote_input.c`（真实生产身份回归）
 - Modify: `engine/tests/test_core_app_remote_driver.c`
 - Modify: `engine/tests/test_core_app_remote_peer.c`
 - Modify: `engine/tests/test_core_app_remote_launch.cmake`
@@ -597,6 +599,8 @@ driver 新增 `run_fire(port,report,ca,scenario,bindings,reload)`，把文件传
 
 - [ ] **Step 3: 实现配置、接收分发和唯一发送边界**
 
+实际生产 RED 已证明旧计划误用 User/Chaser index 1/2；正式 `core_app.c:47-48,1091-1121,2857-2868` 和真实 CSNP trace 均给出 `(2,1,1)/(3,1,2)`。本步骤先将 Task 3 helper/纯组件/peer 的身份统一为这两个 ECS 身份，保留 BRCE source=持久 handle 1 不变，并添加旧 1/2 不得匹配的负断言。此修复不得同时改变 presentation gate、时序或权威规则；若生产仍 RED，保留新证据并单独定位。
+
 `remote_create` 深拷贝两个新路径，调用 `core_app_remote_input_create()`；任何失败经统一 destroy 清理，不联网。`main` 在 remote 分支前令：
 
 ```c
@@ -652,7 +656,7 @@ ctest --test-dir build-baseline --output-on-failure -R '^(test_core_app_remote_i
 独立 spec/quality 评审后修复并复审，提交：
 
 ```bash
-git add engine/apps/core_app/core_app_remote.h engine/apps/core_app/core_app_remote.c engine/apps/core_app/main.c engine/tests/test_core_app_remote_driver.c engine/tests/test_core_app_remote_peer.c engine/tests/test_core_app_remote_launch.cmake engine/tests/test_core_app_remote_input_fire.cmake engine/CMakeLists.txt
+git add engine/apps/core_app/core_app_remote.h engine/apps/core_app/core_app_remote.c engine/apps/core_app/core_app_remote_input.c engine/apps/core_app/main.c engine/tests/test_core_app_remote_input.c engine/tests/test_core_app_remote_driver.c engine/tests/test_core_app_remote_peer.c engine/tests/test_core_app_remote_launch.cmake engine/tests/test_core_app_remote_input_fire.cmake engine/CMakeLists.txt
 git commit -m "feat(network): send authoritative fire requests from core_app"
 ```
 

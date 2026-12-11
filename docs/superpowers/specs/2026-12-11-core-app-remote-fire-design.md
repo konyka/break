@@ -141,7 +141,7 @@ TOUCH 和 PAD-axis 仍更新既有输入状态，但本切片不增加触摸/轴
 4. 快照严格包含当前受控 User/Chaser 的唯一身份/flags，且 schema/entity 数量与当前生产 fixture 合同一致；
 5. 位置均 finite，眼位到目标的方向可安全归一化。
 
-当前游戏拓扑的 origin 为 User 位置加既有 `0.25f` 眼高，target 为 Chaser 位置加同一偏移；direction 为二者差值归一化，`max_distance = |target-origin| + 1.0f`。身份匹配必须使用 entity index/generation 和 flags，不能仅假定数组前两项。视图不可用、实体暂缺、重复身份或数值非法时保留队首，不发送、不消耗序号，等待后续快照；协议 decode 本身失败仍走现有 fatal 路径。
+当前游戏拓扑的 origin 为 User 位置加既有 `0.25f` 眼高，target 为 Chaser 位置加同一偏移；direction 为二者差值归一化，`max_distance = |target-origin| + 1.0f`。身份匹配必须使用 entity index/generation 和 flags，不能仅假定数组前两项。当前正式 CSNP 的 ECS 身份为 User `(2,1,flags=1)`、Chaser `(3,1,flags=2)`，来自 `core_app.c` 的 `CORE_APP_USER_ENTITY_INDEX=2`、`CORE_APP_CHASER_ENTITY_INDEX=3`；它们与 BRCE source/target 的持久 handle 1/2（AOI id 4294967297/4294967298）是不同编号域，不得混用。视图不可用、实体暂缺、重复身份或数值非法时保留队首，不发送、不消耗序号，等待后续快照；协议 decode 本身失败仍走现有 fatal 路径。
 
 BRCF 字段：
 
