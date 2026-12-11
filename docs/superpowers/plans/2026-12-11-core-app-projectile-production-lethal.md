@@ -262,9 +262,6 @@ TSAN_OPTIONS=halt_on_error=1 ./build-combat-tsan/test_break_online_aspect_sessio
 TSAN_OPTIONS=halt_on_error=1 ./build-combat-tsan/test_break_projectile_session
 TSAN_OPTIONS=halt_on_error=1 ./build-combat-tsan/test_break_combat_session
 TSAN_OPTIONS=halt_on_error=1 ./build-combat-tsan/test_break_projectile_replica
-TSAN_OPTIONS=halt_on_error=1 ctest --test-dir build-combat-tsan \
-  --output-on-failure --no-tests=error \
-  -R '^test_core_app_network_remote_projectile_production_lethal$'
 cmake --build build-baseline/task3-no-tests --parallel 3 --target core_app
 cmake --build build-baseline/remote-projectile-no-tests --parallel 3 --target core_app
 ```
@@ -338,6 +335,7 @@ gh pr list --repo konyka/break --head cryengine-behavior-parity --state all \
 - 规格 §8 的文档、任务/whole-branch 评审、focused/fuzz/sanitizer/no-tests/全量、最终 HEAD 合同和 fast-forward 事务均由 Task 2 覆盖。
 - 类型一致：sequence/projectile id 使用 u64，health 使用 i32，fire/count 为 u32；trace 统计不把双份 server 发送当生产客户端重复应用。
 - 新 CTest 恰好一个，macOS Snowflake 配置 39→40；完整数量和远端结果只以实际执行/收据为准。
+- 最终评审计划修正：在任何此类执行前删除了 production-lethal TSan CTest 命令；direct/component TSan 命令保留，生产 lethal full-process Lua/core_app TSan 继续 NOT RUN。
 
 
 ## 执行快照（2026-12-11，仅 Task 2 前半）
