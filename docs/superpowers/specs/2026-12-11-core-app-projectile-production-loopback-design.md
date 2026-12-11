@@ -2,7 +2,7 @@
 
 日期：2026-12-11
 
-状态：设计待 TDD 实现。只覆盖一个受控双连接场景中的一发非致死弹丸，不构成通用多人身份、完整战斗客户端或完整 CryENGINE parity 声明。
+状态：Tasks 1–2 与最终 whole-branch 评审修复已完成；Task 3 的 focused、fuzz、ASan+UBSan/LSan、直接/canonical TSan、no-tests、普通/显式 fuzz 构建、完整 656 项和仓库合同已有最终代码证据。真实生产组合 TSan 因既有 server Lua longjmp 环境边界为 NOT RUN，不能算作通过。仅验证提交、最终 HEAD 合同、最终状态事务和推送/远端交付仍 PENDING。只覆盖一个受控双连接场景中的一发非致死弹丸，不构成通用多人身份、完整战斗客户端或完整 CryENGINE parity 声明。
 
 ## 1. 当前事实与目标
 
@@ -43,7 +43,8 @@
 ### core_app_combat
 
 - `max_connections` 从 1 改为 2。
-- 删除 `runtime->connection` 字段及 open/close/unbind 中所有单连接匹配、赋值和清零；close 直接委托 `break_combat_session_close()`。
+- 删除 `runtime->connection` 字段及 open/close/unbind 中所有 scalar 单连接匹配、赋值和清零；open 直接委托 `break_combat_session_open()`，合法 close 委托 `break_combat_session_close()`。
+- `core_app_combat_close()` 保留基础 null/zero guard：既有非 combat transport 会以 null combat runtime 调用该 wrapper；这不是恢复 scalar 单连接状态。
 - 不改变 `core_app_combat_open/close` 的公共签名，不改变其它 runtime 所有权。
 - 两个代理、两个 Aspect 对象和 entity/lag-compensation 映射仍是 User 与 Chaser，不按连接复制。
 - 已有 `CoreAppNetTransport` 的八个传输槽、`combat_keys` 移动、两个 close 路径和 level rebind 遍历保持不变。
@@ -75,7 +76,8 @@
 3. 使用 snapshot-only 接收循环等待首个 CSNP，再从该帧起等待既有 25 个 fixture frames；不得调用需要 AspectPeer 的 `combat_process()`。
 4. 复用既有 `combat_aim()`、canonical BRCF encoder 和 `combat_send()` 只发一次请求。不得初始化 projectile receiver，也不得断言自己收到/应用 BRPJ。
 5. 发射后继续 `client_recv()`，让现有公共路径处理 welcome/clock probe；其它应用消息只丢弃，不交给 `combat_process()`。
-6. 只有在成功发出请求后，才把服务端正常关闭视为成功退出。报告实际 welcome session、fire_sent、closed 和 protocol_errors。
+6. 只有在成功发出请求后，才把服务端正常关闭视为成功退出。报告实际 welcome session、fire_sent、closed、protocol_errors 和 launcher_eof。
+7. 正常与拒绝路径都先观察到 fire-only socket 的对端关闭/EOF，再等待服务端 `runtime_stopped`，再以 30 秒 deadline 直接 drain 既有 launcher 的 stdin 到真实 EOF；这证明中间 launcher 已写完最终状态并退出，不能只用服务端停止事件代替。
 
 READY 屏障只证明生产接收端在有序 TLS 流上已处理足够多的早期消息，满足“CSNP 先于 BRPJ”的要求。它不是 BRPJ ACK、严格 World-full 屏障或通用生产 readiness API。不得读取生产客户端尚未 flush 的 trace 作为同步信号，不用固定 sleep 猜测。
 
@@ -119,7 +121,7 @@ fire-only 自身等待 READY，因此 CTest 启动调度不决定正确性。真
 
 fire-only：
 
-- welcome session=2，fire_sent=1、closed=1、protocol_errors=0；
+- 评审修复后的报告为 welcome session=2，fire_sent=1、closed=1、protocol_errors=0、launcher_eof=1；
 - 不报告伪造的 receiver stats。
 
 双份 events_sent=4/4 是必需断言，可检出只向第一接收者发布或漏发 BRPJ 的变异。生产 trace 中 event 1→4 的间隔来自真实共享 Session：BRPJ SPAWN=1、BRCE SHOT=2、BRCE DAMAGE=3、BRPJ RETIRE=4。
@@ -139,7 +141,7 @@ fire-only：
 5. 回归现有 remote auth/world/projectile、普通/drop/lifecycle、hitscan、core_app combat/net transport、combat Session/receiver/replica、registry、公共 C++20 和 CI 执行语义。
 6. 执行全部 fuzz、适用 ASan+UBSan/LSan 与 TSan、默认和 Snowflake-enabled no-tests、完整普通构建、显式 fuzz targets、未过滤 CTest 和仓库合同。
 
-新增一个 CTest 后，当前 655 项推导为 **656 = 652 PASS + 4 个既有 SKIP + 0 FAIL**；fuzz 仍为 36，macOS Snowflake 为 34。全部以实际输出为准，skip 不计 PASS。
+新增一个 CTest 后，未过滤 CTest 最终实测 **656 项 = 652 个执行 PASS + 4 个既有 SKIP + 0 FAIL（372.63 秒）**。四个 SKIP 为 `test_d3d12_dependency_gate` 和三个 core_app NM 能力合同（`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`），skip 不计 PASS。36 个 fuzz 已在最终代码实测 **36/36 PASS（6.71 秒）**。macOS Snowflake 选择配置为 34，配置不等于远端运行。
 
 独立 whole-branch 评审必须检查共享 User 的安全边界、每连接 replay/close、READY 是否可造成假绿、双发布计数、旧合同是否有意修改、以及证据是否被扩大。最终 HEAD 重跑 crash/compat/CTest 配置合同；远端仍是祖先时才 fast-forward，核对完整 SHA、Actions 和 PR。
 
@@ -155,3 +157,70 @@ fire-only：
 - 任意多客户端 admission 加固、动态 Cry 差分、跨机、实体平台/GPU 或全进程 Lua/core_app TSan。
 
 长期 CryENGINE v3.1.2 Build 1742 精确行为 parity 继续 active。
+
+
+## 8. Tasks 1–2 实际实现、评审修复与证据（2026-12-11）
+
+实现提交为 `7b7661900861912e6099ef26fb64a12f3f33c34a`，Tasks 1–2 评审修复提交为 `d18439fa52e8a43a67706595632912c1940c7867`，最终 whole-branch 修复提交为 `adf6f2a778d1fdd725b0b251876f96b4c3f4a404`。本节同步任务报告和 `production-loopback-final/` 原始日志；本次文档修改没有重跑这些测试。
+
+### 实际生产拓扑与共享 User 边界
+
+`core_app_combat.c` 实际配置两个 Session 连接并删除 scalar `runtime->connection`；open/close/unbind 不再保存、匹配或清理单连接 key。两个连接受控地共享 `runtime->user`、弹匣、共享 kernel 的 fire/projectile id 和继承速度，但各自拥有 connection key、request replay window、FIFO 和 close 生命周期。这不是通用多人身份或按账号分配 Actor。`BreakCombatSession` 生产实现未改，既有 fan-out 按打开 slot 发布。
+
+`core_app_combat_close()` 保留基础 null/zero guard，因为非 combat transport 的真实释放路径会传入 null combat runtime。该 guard 不保存连接状态，也不恢复第二连接拒绝。
+
+直接表征 `two_connections_have_independent_replay_and_projectile_identity` 使用既有真实 fixture、认证、deliver、pump、replica 和 close：两个连接可以提交相同的 request sequence，一次 pump 接受两份请求并得到不同 projectile/fire id；关闭一个 key 不影响另一个。最终直接 Session 为 **36/36 PASS**。计划示例的两处转录问题只在测试中修正：pump 参数改为 `fixture.session`；launch/pump 时健康保持 **100**，伤害在后续 `advance()` 才发生，因此没有沿用不一致的 86 断言或修改库实现。
+
+两个旧生产合同被有意更新：`test_core_app_combat` 的第二连接由预期 open 失败改为成功，并保留重复 open 拒绝、第三连接容量拒绝和独立 close/reopen；`test_core_app_net_transport` 的第二连接由 `BREAK_SESSION_CLOSING` 改为 `BREAK_SESSION_AUTHENTICATED`。普通/drop/lifecycle、remote 早期拒绝及其它单连接精确断言没有因此改写。
+
+### fire-only、READY 与直接 EOF
+
+实际 `combat-projectile-fire-only` 先以 1 KiB 追加读取缓冲和 30 秒 deadline 等待指定生产接收 session 的服务端 `network_clock_offset` 且 `samples=4`，再打开并认证独立第二连接。随后只通过 `client_recv()` 解码/校验 CSNP，等待首个 snapshot 后的 25 个实际 fixture frames，复用 `combat_aim()`/canonical BRCF/`combat_send()` 恰好发射一次。它不调用 `combat_process()`，不创建 AspectPeer 或 projectile receiver，BRPJ/BRCE/Aspect/World 等非 CSNP 流量只丢弃，因而不是接收端证据。
+
+评审修复后，25 帧计算先拒绝 `frame_id < first_frame`，避免无符号回绕；字面回归 `100→99` 必须拒绝，边界 `100→125` 必须接受。receiver session 仍须严格非零十进制并拒绝溢出；空 `SERVER_TRACE`、零、负数、非数字和溢出参数均实际退出 2。
+
+关闭同步不能停在服务端 `runtime_stopped`：观察到 fire-only socket 的对端关闭/EOF且服务端停止后，helper 以既有 `poll()`/`read()`、EINTR 重试和 30 秒 deadline 直接 drain launcher stdin 到 EOF。成功报告新增实际 `launcher_eof=1`，driver 保留原 socket/server-stop 断言并新增 EOF 断言；没有 sleep、无界读取或放宽旧字段。
+
+真实 CTest 并发三个测试角色：生产 `core_app` 服务端、由既有 remote launcher 启动的正式 `core_app --connect --world-replication` 生产接收端，以及独立 fire-only 端。driver 检查三者返回码、port 文件删除、两个不同 authenticated/welcomed session、生产接收端事件与统计以及 fire-only 报告。只有这个拓扑支持 **real core_app production-server/production-client Linux loopback**；fire-only 只是开火触发器。
+
+### 初始 RED、GREEN 调试与三项生产变异
+
+旧合同先取得 deliberate focused RED：Session 表征通过，但 combat 第二 `core_app_combat_open()` 为 false，transport 第二 session 为 CLOSING 而非 AUTHENTICATED，总体 **1/3 PASS**。transport 断言宏提前返回导致后续清理级联/segfault；这些级联不算独立生产失败，恢复后的套件完整通过。
+
+CI 执行语义先因 workflow 缺少新 production 测试和两项 34 计数而 RED，仅更新选择配置后 **1/1 PASS**。macOS Snowflake **34** 项仅是选择配置，不是远端执行。
+
+第一次旧生产尝试虽无 fire，但 fire-only 提前退出令 pipelined receiver 得到 SIGPIPE；只增加等待服务端完成的测试同步，没有放宽行为断言。有效旧生产 RED 的实际结果为：server=0、生产 receiver=0、fire-only=1；接收端四样本 clock-offset 已存在，两个 session 均 authenticated，但第二连接未获 welcome，报告 `fire_only session=0 fire_sent=0 closed=1 protocol_errors=1`。服务端 `opened=2 closed=2 authenticated=2`、`session_welcomes_sent=1`，accepted/events_sent/launched/impacts/projectile_events_sent 全为 0；生产接收端 spawned/retired/initializations 全为 0 且无 BRPJ 事件。这是实际行为 RED，不是构建或未知 CLI 失败。
+
+GREEN 调试没有删除断言：fire-only trace 轮询暂停只从 20 ms 调为 1 ms，使受控 shooter 在有效区域及时开火并保留 event 4/impact 断言；真实非 combat close 崩溃通过恢复上述基础 null/zero guard 修复；后续并行 launcher SIGPIPE 风险先由 server-stop 等待暴露，最终由直接 EOF 同步关闭。
+
+三项必需生产变异均实际执行并以 SHA-256 精确恢复：
+
+1. 仅把 `config.max_connections` 从 2 改回 1：直接第二 open、transport 第二 session 和真实 production fire-only 均 RED，Session 表征保持 GREEN，总体 **3/4 FAILED**；恢复后 **4/4 PASS**。
+2. 容量保持 2，仅临时恢复 scalar 字段及旧 open guard/assignment/close check/cleanup，unbind 不变：同类直接和真实生产断言 RED，含 `fire_sent=0`，总体 **3/4 FAILED**；精确移除后 **4/4 PASS**。
+3. 仅让 `break_combat_session_publish_projectile_all()` 在首次成功发送后 break：生产 CTest 因 `projectile_events_sent=2` 而非 4  RED，driver 未改；恢复后 production+Session **2/2 PASS**。
+
+### 最终精确事件、统计与证据分层
+
+最终生产接收端为 session 1，fire-only 为 session 2，两个不同 session 均 authenticated/welcomed。生产接收端依次应用 `SPAWN event_id=1 projectile=1 level=1 active=1` 与 `RETIRE event_id=4 projectile=1 level=1 active=0`；共享 Session 的中间事件为 BRCE SHOT=2、DAMAGE=3。
+
+- 服务端：`opened=2 closed=2 authenticated=2 session_welcomes_sent=2`，`accepted=1 rejected=0 duplicates=0 events_sent=4 send_failed=0`，`projectiles_launched=1 projectile_impacts=1 projectile_events_sent=4 projectile_send_failed=0`；aspect/bind/tick、blocked/expired/projectile errors 全为 0。
+- 生产接收端：`errors=0`，World `applied=acks` 且均大于 0；`spawned=1 retired=1 active=0 stale=0 rejected=0 overloaded=0 level=1 initializations=1 rebaselines=0`。
+- fire-only：`session=2 fire_sent=1 closed=1 protocol_errors=0 launcher_eof=1`，不生成 receiver 统计。
+
+BRCE `events_sent=4` 与 BRPJ `projectile_events_sent=4` 是两个接收者各一份的精确双份计数，不是四条不同弹丸。
+
+Tasks 1–2 初始精确 focused 命令在评审修复前实测 **17/17 PASS、0 FAIL（29.28 秒）**。评审随后确认一项 Important 的 launcher EOF 竞态和两项 Minor 的 frame 下溢、空 `SERVER_TRACE` 验证；新增检查先 RED，修复后 production **1/1 PASS**，skip-EOF 变异也因 `launcher_eof=0` RED、恢复后 1/1 GREEN。错误 PSK 的临时拒绝路径另实测 server=0、receiver=0、fire-only=1，且 `closed=1 fire_sent=0 protocol_errors=1 launcher_eof=1`。覆盖这些评审修复的后续精确回归为 **8/8 PASS、0 FAIL（22.75 秒）**；它不是另一个 17 项结果，也不是 Task 3 focused 复跑。
+
+`CRY-NETWORK-PROJECTILE-PRODUCTION-LOOPBACK-001` 只继承本切片实际取得的 **source-derived + unit/focused + real core_app production-server/production-client Linux loopback** 证据，不回溯升级 SPAWN、SESSION、RECEIVE、LOOPBACK、LIFECYCLE 或 REMOTE-PROJECTILE。长期 CryENGINE parity 继续 active。
+
+### Task 3 whole-branch 与最终代码门禁证据
+
+最终 whole-branch 独立评审没有 Critical/Important。三项 Minor——null-open、非 EOF 接收错误分类和 peer-close 顺序措辞——均由 `adf6f2a778d1fdd725b0b251876f96b4c3f4a404` 修复，scoped reviewer 全部标记 **ADDRESSED**，无残余发现。null-open 在旧实现实际 SIGSEGV，最小 `!runtime` guard 后通过；非 EOF poll/read/TLS/协议失败现在增加 `protocol_errors` 且不得冒充正常关闭，真实 EOF 仍保持 `protocol_errors=0`；文档顺序统一为先观察 peer close/EOF，再等待 server stop/launcher EOF，最后才 local `client_close()`。没有改变共享 User、容量或精确计数语义。
+
+最终代码的 direct/production/remote 集合实测 **6/6 PASS（7.17 秒）**，精确 17 项 focused 复跑为 **17/17 PASS、0 FAIL（29.57 秒）**。此前 **17/17（29.28 秒）** 与 fix-only **8/8（22.75 秒）** 仍是各自独立的历史证据，不被本次数字覆盖或混写。
+
+全部 fuzz/fuzz-final 实测 **36/36 PASS（6.71 秒）**。ASan+UBSan 且 `detect_leaks=1` 的 13 项为 **13/13 PASS（23.95 秒）**，没有 sanitizer/leak 诊断。
+
+TSan 直接 receiver **10/10**、Session **36/36**、replica **10/10**；canonical production-client/canonical-peer `test_core_app_network_remote_projectile` 为 **1/1 PASS（0.27 秒）**。真实 production-server/production-client TSan **NOT RUN（无通过证据）**：既有 GCC 16 树和新 Clang 23.1.6 树都在 server Lua `longjmp` 处以 `can't find longjmp buf` 中止，server exit 66 且尚未达到 receiver READY。原始日志为 `build-combat-tsan/production-loopback-final/05-remote-ctest.log` 与 `build-baseline/production-loopback-final/06-clang-tsan-production.log`。这是既有 Fedora/glibc 全进程环境边界，不是 BRPJ 断言失败、SKIP 或 PASS；不得据此宣称所有本地 sanitizer 或全进程 Lua/core_app 已通过。
+
+默认与 Snowflake-enabled no-tests、完整普通构建和显式 fuzz targets 均通过，仅有既有 Lua `tmpnam` 警告；默认 no-tests `core_app` 在全量后再次构建成功。未过滤 CTest 实测 **656 = 652 PASS + 4 个既有 SKIP + 0 FAIL（372.63 秒）**，skip 不计 PASS；仓库命名、源码编码和 CI 执行语义 **3/3 PASS（3.60 秒）**，`git diff --check` 通过。仅验证提交、最终 HEAD 合同、最终状态事务、fast-forward 推送、完整远端 SHA、Actions/CI 和 PR 查询仍 **PENDING**；macOS Snowflake 34 项仍只是选择配置，不是远端执行。

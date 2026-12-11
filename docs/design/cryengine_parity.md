@@ -23,6 +23,7 @@
 | `CRY-NETWORK-PROJECTILE-LIFECYCLE-001` | `Projectile.cpp:242-245,625-653,1286-1289,1292-1335`、`WeaponSystem.cpp:346-405` | 独立测试客户端在真实 core_app TLS/AUTH-v2 回路中于 level 变化的 snapshot 覆盖前 rebaseline receiver，并在实际 socket 重连后以不同非零 welcome session 创建全新 manager/receiver；保留 event 高水位并累计跨连接 spawned/retired | `source-derived` + `unit/focused CTest` + `real production-server/independent-client Linux loopback`：新 CTest 实测 accepted/spawned/retired=18/18/18、active/stale/rejected/overloaded/protocol_errors=0、rebaselines/initializations=1/2，BRCE/BRPJ sent=36/36，两个不同非零 session。implementer 报告计划精确 regex **11/11 PASS**，parent 生命周期 **1/1 PASS** 及受控变异恢复 GREEN；Minor 修正后 SPEC/QUALITY PASS。不是生产客户端或动态 Cry parity；远端 macOS、跨机、实体平台/GPU 和全进程 Lua/core_app TSan 未执行或未交付，旧条目不升级 |
 
 | `CRY-NETWORK-REMOTE-PROJECTILE-001` | `Projectile.cpp:242-245,625-653,1286-1289,1292-1335`、`WeaponSystem.cpp:346-405` | 正式 `core_app --connect` 在 welcome+非零 CSNP 后惰性拥有单上游 manager/receiver，经真实 envelope adapter 应用 canonical BRPJ；CSNP 前拒绝，严格更高 CSNP 只 rebaseline 既有的一次性-open receiver，并分离 World/projectile level | **source-derived + unit/focused + real production-client/canonical-test-peer Linux loopback**：实现 `f69bbbfa820c97c108abdbe3fbb451a3e7038658`；专用双用例 CTest **1/1 PASS**，正常 spawned/retired=2/2、active/stale/rejected/overloaded=0、projectile level=2、init/rebaseline=1/1，World level=1/applied=1/rebased=1/errors=0；早期 CLI=2、errors=1 且 projectile 字段全零。16 项 focused **16/16 PASS（28.27 秒）**，两项生产变异 RED 后精确恢复 GREEN。canonical peer 不是生产服务端；旧条目不升级。macOS 33 项仅注册配置，whole-branch 已评审且 Minor 修复复审通过，focused/fuzz-final/sanitizer/no-tests 已实测；完整全量实测 655 项 = 651 PASS + 4 SKIP + 0 FAIL；首轮验证提交已 fast-forward 交付，远端 macOS 未运行 |
+| `CRY-NETWORK-PROJECTILE-PRODUCTION-LOOPBACK-001` | `Projectile.cpp:242-245,625-653,1286-1289,1292-1335`、`WeaponSystem.cpp:346-405` | 受控共享 User 的生产 core_app 双连接：正式生产客户端被动接收，独立 fire-only 端在接收端 clock-offset READY 后发一次 BRCF；既有 Session fan-out 向两个接收者发布同一 BRPJ/BRCE 序列 | **source-derived + unit/focused + real core_app production-server/production-client Linux loopback**：实现 `7b766190`、评审修复 `d18439fa`/`adf6f2a778d1fdd725b0b251876f96b4c3f4a404`；生产 session=1、fire-only session=2，SPAWN event=1→RETIRE event=4，BRCE/BRPJ sent=4/4，生产 receiver spawned/retired=1/1、active/errors=0，fire=`fire_sent=1 closed=1 protocol_errors=0 launcher_eof=1`。whole-branch 无 Critical/Important，三个 Minor 均 ADDRESSED。最终 direct/production/remote **6/6（7.17 秒）**、focused **17/17（29.57 秒）**；旧 17/17（29.28 秒）和 8/8（22.75 秒）保留历史。fuzz **36/36（6.71 秒）**、ASan+UBSan/LSan **13/13（23.95 秒）**；TSan 直接 10/10 + 36/36 + 10/10、canonical 1/1（0.27 秒），真实生产组合 TSan 因 server Lua longjmp/exit 66 在 READY 前中止，**NOT RUN（无通过证据）**。不是通用多人身份或完整客户端；旧条目不升级。未过滤全量 **656 = 652 执行 PASS + 4 既有 SKIP + 0 FAIL（372.63 秒）**，skip 不计 PASS；仓库合同 **3/3（3.60 秒）**，两种 no-tests 及全量后默认复建通过。仅验证提交、最终 HEAD 合同、最终状态事务和提交/推送/远端结果 PENDING；macOS 34 仅配置 |
 
 ## 参考安全发现
 
@@ -36,6 +37,7 @@
 - `loopback`：真实 Snowflake socket、认证 Session 和独立对端。
 - `real production-server/independent-client loopback`：生产 core_app 服务端与独立 `test_core_app_net_client` 经真实 TLS/AUTH-v2 socket 通信，BRPJ envelope 再经真实 manager/receiver/store；独立客户端的本地 manager 认证适配不等于完整生产客户端 transport。
 - `real production-client/canonical-test-peer Linux loopback`：正式 `core_app --connect` 作为生产接收宿主，与使用真实 canonical encoder 的 `test_core_app_remote_peer` 经 Linux TLS/AUTH-v2 socket 通信；测试 peer 不是生产 core_app 服务端，不能据此声称生产服务端/生产客户端组合。
+- `real core_app production-server/production-client Linux loopback`：真实生产 core_app 服务端与正式 `core_app --connect` 生产接收端同时参与 Linux TLS/AUTH-v2 回路；独立 fire-only 测试端只触发 BRCF，不计为接收端。受控共享 User 不等于通用多人身份，生产客户端应用 BRPJ 不等于已应用 BRCE/Aspect 或远端表现。
 - `native/CI/hardware`：对应环境实际执行的结果。
 - `NOT RUN`：没有执行证据，不推断通过。
 
@@ -161,3 +163,56 @@ stats 尾部依次追加 spawned、retired、stale、rejected、overloaded、act
 既有 World full 的 snapshot ID 是非零内容 hash，本次实际 `9089082597983675954`。首轮接受仅因 `snapshot=1` 夹具期望失败，故只将该无关 matcher 改为 `[1-9][0-9]*`；所有 BRPJ 事件、九项 projectile 统计及其它原 stats 断言均保持精确，没有删除断言或改变生产 snapshot 语义。
 
 Tasks 1–2 规格/质量评审已通过；whole-branch 独立评审无 Critical/Important，唯一 launcher Minor 已由 `ffe48ee984f54689f1ff86f1543d50a974be5404` 修复并经 scoped 复审 ADDRESSED。parent 实测 focused **16/16（28.31 秒）**、fuzz **36/36（6.70 秒）**、ASan+UBSan/LSan **12/12（24.28 秒）**、TSan 直接库 **10/10 + 35/35 + 10/10** 和真实 remote projectile TSan **1/1（0.28 秒）**，两种 no-tests 及完整普通/显式 fuzz 构建通过。macOS Snowflake **33** 项只是注册配置，没有远端 macOS 运行。未过滤全量实测 **655 项 = 651 PASS + 4 SKIP + 0 FAIL（372.49 秒）**，全量后 no-tests 复建与仓库合同 **3/3 PASS（3.62 秒）** 通过；验证提交 `230d0461eed48135204e4f3c2388c2991f061a2b` 的最终 HEAD 合同 **3/3 PASS（166.62 秒）**，已 fast-forward 推送；CI **NOT RUN**（Actions 为空），PR 为 `[]`。最终状态提交不预写自身 SHA；前序切片的 654 项或远端结果没有转记到本切片。完整生产客户端、远端实体/表现、位置/物理复制、预测、在飞取消、远端 Launch、动态 Cry、跨机、实体平台/GPU 和全进程 Lua/core_app TSan 仍未交付或未验证，长期 CryENGINE parity 继续 active。
+
+
+## 2026-12-11 实测：受控生产服务端/生产客户端 BRPJ loopback
+
+`CRY-NETWORK-PROJECTILE-PRODUCTION-LOOPBACK-001` 是追加条目，不替换或回溯升级 SPAWN、SESSION、RECEIVE、LOOPBACK、LIFECYCLE、REMOTE-PROJECTILE。实现提交为 `7b7661900861912e6099ef26fb64a12f3f33c34a`，Tasks 1–2 评审修复为 `d18439fa52e8a43a67706595632912c1940c7867`，最终 whole-branch 修复为 `adf6f2a778d1fdd725b0b251876f96b4c3f4a404`。参考源码只支持弹丸出生字段、网络绑定和远端职责划分；共享 User 双连接、READY、精确计数与关闭合同是 Break 的受控验证设计，不是 Cry 原始协议或动态差分结果。本节数字来自任务报告和 final 原始日志，本次文档同步未重跑。
+
+### 拓扑与生产语义
+
+专用 CTest 同时运行生产 core_app 服务端、经既有 launcher 启动的正式 `core_app --connect --world-replication` 生产接收端，以及独立 fire-only 测试端。生产 combat `max_connections=2`，scalar `runtime->connection` 及其 open/close/unbind 单连接行为删除；基础 null/zero close guard 因真实非 combat transport 路径保留。`BreakCombatSession` 生产实现不变，既有每连接 replay/FIFO/close 和 fan-out 被复用。
+
+两个连接有意共享同一 `runtime->user`、弹匣、共享 kernel 的 fire/projectile id 与继承速度；request sequence/replay 和 FIFO 是每连接状态。这不是通用多人身份或按账号分配 Actor。直接 Session 表征证明相同 request sequence 可分别接受、两次 projectile/fire id 不同、单连接 close 不影响另一个，最终 **36/36 PASS**。测试转录只修正 pump 参数为 `fixture.session` 和 launch health=100；damage 在后续 advance 才发生，没有修改库去迁就 86 示例。
+
+旧 `test_core_app_combat` 现在要求第二 open 成功，并继续拒绝重复 open/第三连接、验证独立 close/reopen；旧 `test_core_app_net_transport` 第二 session 从 CLOSING 改为 AUTHENTICATED。其它普通/drop/lifecycle、remote 早期拒绝和单连接精确断言不改。
+
+### READY、fire-only 和关闭证据
+
+fire-only 在连接前等待指定生产接收 session 的服务端 `network_clock_offset` trace 达到 `samples=4`，使用 1 KiB 追加读取缓冲与 30 秒 deadline。READY 仅说明有序 TLS 流已处理足够的早期消息，让 CSNP 先于 BRPJ；不是 BRPJ ACK、World-full 或通用 readiness API。
+
+第二连接经真实 TLS/AUTH-v2/welcome 后，只解码/校验 CSNP 并等待首帧后的 25 个实际 fixture frames，再以既有 `combat_aim()`/canonical BRCF/`combat_send()` 发射一次。它不调用 `combat_process()`，不创建 AspectPeer/projectile receiver，BRPJ/BRCE/Aspect/World 只丢弃；生产 `core_app --connect` 才是唯一接收证据。
+
+评审修复后，frame 比较先拒绝回退，`100→99` 必须拒绝而 `100→125` 接受；空 `SERVER_TRACE` 与零、负数、非数字、溢出 session 均退出 2。关闭时先观察到 fire socket 对端关闭/EOF并等待 server `runtime_stopped`，再以有界 `poll()`/`read()` 直接 drain launcher stdin 到真实 EOF。server stop 不等于 launcher 最后状态已写完，成功报告必须 `launcher_eof=1`；没有固定 sleep 或无界 read。
+
+### 初始 RED、变异和精确结果
+
+旧合同 deliberate focused RED 为 **1/3 PASS**：Session GREEN、combat 第二 open=false、transport 第二 session=CLOSING。断言宏提前返回造成的清理级联不算独立生产失败。CI 执行语义先因缺新 CTest 和 34 计数 RED，配置后 GREEN；macOS Snowflake **34** 项只是选择配置，不是远端运行。
+
+有效旧生产 RED 的 server/receiver 均 0、fire-only=1；接收端四样本 clock-offset 已出现，两个 session authenticated 但第二连接无 welcome，`fire_only session=0 fire_sent=0 closed=1 protocol_errors=1`。server welcomes=1，accepted/events/launched/impacts/BRPJ sent 全为 0，生产 receiver 无 BRPJ。首次尝试的 receiver SIGPIPE 只促使测试等待修正；GREEN 前 fire-only poll 从 20 ms 调为 1 ms，保留 event 4/impact 断言，null close 修复也有真实回归。
+
+三项生产变异均实际 RED 并 SHA-256 精确恢复：
+
+1. 仅 max connections=1：直接第二 open、transport 第二 session 和 production RED，Session GREEN，整体 3/4 failed；恢复后 4/4 PASS。
+2. 仅恢复 scalar guard（容量仍为 2，unbind 不改）：同类 RED 且 `fire_sent=0`，整体 3/4 failed；恢复后 4/4 PASS。
+3. 仅 BRPJ 广播在首个成功发送后 break：production 以 `projectile_events_sent=2` 而非 4 RED；恢复后 production+Session 2/2 PASS。
+
+最终生产 receiver=session 1、fire-only=session 2，两个不同 session 均 authenticated/welcomed。生产 receiver 依次得到 `SPAWN event_id=1 projectile=1 level=1 active=1` 与 `RETIRE event_id=4 projectile=1 level=1 active=0`，中间为 BRCE SHOT=2、DAMAGE=3。
+
+服务端为 `opened=2 closed=2 authenticated=2 session_welcomes_sent=2 accepted=1 rejected=0 duplicates=0 events_sent=4 send_failed=0 projectiles_launched=1 projectile_impacts=1 projectile_events_sent=4 projectile_send_failed=0`，aspect/bind/tick、blocked/expired/projectile errors 全为 0。生产 receiver 为 `errors=0 applied=acks>0 spawned=1 retired=1 active=0 stale=0 rejected=0 overloaded=0 level=1 initializations=1 rebaselines=0`。fire-only 为 `session=2 fire_sent=1 closed=1 protocol_errors=0 launcher_eof=1`。BRCE/BRPJ 的 4/4 是两个接收者各一份的双份发送计数。
+
+### 验证归属与未完成门禁
+
+初始精确 17 项 focused 在评审修复前实测 **17/17 PASS、0 FAIL（29.28 秒）**。Tasks 1–2 评审随后确认 launcher EOF Important 和 frame 下溢、空路径两个 Minor；新增检查先 RED，修复后 production 1/1 GREEN，scoped 复审 clean。skip-EOF 变异以 `launcher_eof=0` RED，恢复后 1/1 GREEN；错误 PSK 拒绝路径实测 server/receiver 正常退出，fire-only=1 且 `closed=1 fire_sent=0 protocol_errors=1 launcher_eof=1`。覆盖评审修复的后续回归为 **8/8 PASS、0 FAIL（22.75 秒）**，它是另一个较小集合，不是初始 17/17 或 Task 3 focused 复跑。
+
+本条目证据严格限于 **source-derived + unit/focused + real core_app production-server/production-client Linux loopback**。
+
+最终 whole-branch 评审无 Critical/Important；null-open、非 EOF 分类和 peer-close 措辞三个 Minor 由 `adf6f2a778d1fdd725b0b251876f96b4c3f4a404` 修复，scoped reviewer 全部 **ADDRESSED**，无残余发现。null-open 先以真实 SIGSEGV RED，再由最小 null guard 修复；非 EOF 接收失败现在计 protocol error 且不冒充正常关闭，真实 EOF 保持原有精确报告；peer close/EOF observed → server stop → launcher EOF → local `client_close()` 的顺序措辞已统一。共享 User、双份计数和生产拓扑不变。
+
+最终代码 direct/production/remote 为 **6/6 PASS（7.17 秒）**，精确 focused 为 **17/17 PASS、0 FAIL（29.57 秒）**。上述初始 17/17（29.28 秒）和 fix-only 8/8（22.75 秒）不被覆盖或合并。fuzz-final **36/36 PASS（6.71 秒）**；ASan+UBSan/LSan **13/13 PASS（23.95 秒）**，无 sanitizer/leak 诊断。
+
+TSan 直接 receiver/Session/replica 为 **10/10、36/36、10/10**，canonical production-client/canonical-peer CTest **1/1 PASS（0.27 秒）**。真实 production-server/production-client TSan **NOT RUN（无通过证据）**：GCC 16 与新 Clang 23.1.6 均在 server Lua `longjmp` 以 `can't find longjmp buf`、exit 66 中止于 receiver READY 前，见 `build-combat-tsan/production-loopback-final/05-remote-ctest.log` 和 `build-baseline/production-loopback-final/06-clang-tsan-production.log`。这是既有 Fedora/glibc 全进程边界，不是 BRPJ 断言失败、SKIP 或 PASS；不得宣称所有本地 sanitizer 或全进程 Lua/core_app 通过。
+
+两种 no-tests、完整普通构建与显式 fuzz targets 通过，仅有既有 Lua `tmpnam` 警告；默认 no-tests 在全量后复建成功。未过滤 CTest 实测 **656 = 652 个执行 PASS + 4 个既有 SKIP + 0 FAIL（372.63 秒）**；四个 SKIP 为 D3D12 dependency gate 和三个 core_app NM 能力合同，不计 PASS。仓库命名/源码编码/CI 语义 **3/3 PASS（3.60 秒）**，`git diff --check` 通过。仅验证提交、最终 HEAD 合同、最终状态事务、fast-forward 推送、完整远端 SHA、Actions/CI 和 PR 查询仍 **PENDING**；macOS Snowflake 34 项仅配置。既有切片的 655 项、36 fuzz、sanitizer 或远端收据不转记为本切片结果。
+
+本切片仍不交付通用多人身份、生产客户端 BRCF/BRCE/Aspect/伤害/死亡、远端实体/资源/表现、Cry `PostRemoteSpawn()` 或远端 Launch、位置/物理复制、预测/回滚、共享可变权威 World、在飞取消、自动重连、跨连接旧包注入、BRPJ ACK/重试或 late-join 历史。动态 Cry、跨机、实体平台/GPU 与全进程 Lua/core_app TSan 未交付或未验证，长期精确 CryENGINE v3.1.2 Build 1742 parity 继续 active。
