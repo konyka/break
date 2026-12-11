@@ -2,7 +2,7 @@
 
 日期：2026-12-11
 
-状态：设计待 TDD 实现。范围是同一真实生产服务端、生产接收端和独立 fire-only 端之间的两代两发回路；不覆盖在飞取消、重连、远端表现或完整 CryENGINE 完成。
+状态：Tasks 1–2 已按 TDD 实现，任务级评审为 spec compliant + quality Approved 且无 findings；Task 3 Steps 1–3 已完成，whole-branch 独立评审 **Ready=Yes** 且 zero Critical/Important/Minor，focused/fuzz/适用 sanitizer/no-tests、657 项全量与仓库合同已有 final-code 实测。Steps 4–6 的验证提交、最终 HEAD 合同、最终状态事务与远端交付仍 PENDING。范围是同一真实生产服务端、生产接收端和独立 fire-only 端之间的两代两发回路；不覆盖在飞取消、重连、远端表现或完整 CryENGINE 完成。
 
 ## 1. 当前事实与目标
 
@@ -145,3 +145,63 @@ fire-only session=2、fire_sent=2、closed=1、protocol_errors=0、launcher_eof=
 - 动态 Cry 差分、跨机、实体平台/GPU 或全进程 Lua/core_app TSan 通过证据。
 
 长期 CryENGINE v3.1.2 Build 1742 精确行为 parity 继续 active。
+
+## 7. Tasks 1–2 实测同步与 Task 3 当前状态
+
+实现提交为 `75c9bb3291e17d5f9ef34c8768afd0cadae84320`，Tasks 1–2 评审 BASE 为 `9c0d4124b12cdb46eac26b0e2b80d3b04ba3e0c1`。任务级评审结果为 **spec compliant + quality Approved，无 findings**；controller 已核对当时 HEAD、ancestry、规格与 Snowflake 状态。这个结果不是 Task 3 whole-branch 评审。
+
+### 实际拓扑与生产差异
+
+实际 CTest 同时运行生产 core_app 服务端、经既有 remote launcher 启动的正式 `core_app --connect --world-replication` 接收端、独立 `test_core_app_net_client combat-projectile-fire-only-reload`。新 CTest 复用既有 driver 和 lifecycle scenario，使用独立 WORK_DIR；原单发 CTest 的名称、WORK_DIR、scenario 与断言均保留。共享 User 仍是两个连接的受控安排，不是通用多人身份。
+
+提交只含 `engine/tests/test_core_app_net_client.c`、`engine/tests/test_core_app_remote_projectile_production.cmake`、`engine/CMakeLists.txt`、`engine/tests/test_ci_execution_semantics.cmake`、`.github/workflows/ci.yml`。**没有生产代码修改**；wire、公共 API、生产 CLI、receiver、prediction、damage、reconnect、在飞取消和 remote presentation 均无最终变化。
+
+### 实际双发状态机
+
+1. 在既有接收端 clock-offset READY、TLS/AUTH-v2/welcome 和 level-1 初始 25 帧后，发送 request sequence=1。
+2. 以 30 秒有界 `combat_fire_only_wait_retire()` 复用 `client_recv()` 和 snapshot processor，只解码等待 level-1 RETIRE(projectile=1)。fire-only 不创建 manager/store/receiver、不调用 `projectile_process()`、不应用事件、不生成 receiver stats，因此 RETIRE 仅是调度屏障，生产接收端 trace/stats 才是接收证明。
+3. 若 level 2 先于首发 RETIRE 到达则失败；否则在 RETIRE 后用 snapshot-only 循环接受 level 2。从该代首个 snapshot 建立新的 `first_frame`，再等待该代 25 个实际 fixture frames，不跨代复用 frame 基线。
+4. 发送 request sequence=2，等待 level-2 RETIRE，随后才执行既有 peer EOF → server stop → launcher EOF。新 kernel 每代 fire/projectile/BRCE transaction 从 1 开始，与每连接 request sequence=1→2 不混用。
+
+### 实际事件和精确统计
+
+原 production 单发与 reload integration 实测 **2/2 PASS**。生产接收端严格观察到：
+
+```text
+spawn event_id=1 projectile=1 level=1 active=1
+retire event_id=4 projectile=1 level=1 active=0
+projectile_rebaseline level=2 active=0
+spawn event_id=5 projectile=1 level=2 active=1
+retire event_id=8 projectile=1 level=2 active=0
+```
+
+最终生产 stats 包含 `session=1 level=2`、该次实际观察到 `applied=203 acks=203`、`rebased=1 need_full=0 errors=0`、spawned/retired=2/2、stale/rejected/overloaded/active=0、projectile level=2、initializations/rebaselines=1/1。**203 只是观测值**；断言捕获 applied/acks，要求二者相等且至少为 2，不固定成 203。
+
+服务端精确为 `opened=2 closed=2 authenticated=2 session_welcomes_sent=2 accepted=2 rejected=0 duplicates=0 events_sent=8 send_failed=0 aspect_errors=0 bind_errors=0 tick_errors=0 projectiles_launched=2 projectile_impacts=2 projectile_blocked=0 projectile_expired=0 projectile_errors=0 projectile_events_sent=8 projectile_send_failed=0`。BRCE/BRPJ 的 8/8 是两代、每代两个接收者各一份的双份发送统计。fire trace 有真实 session-2 welcome，报告精确为 `fire_only session=2 fire_sent=2 closed=1 protocol_errors=0 launcher_eof=1`；三进程均返回 0。
+
+### qualifying 初始 RED 与四项变异
+
+初始行为 RED 暂让 reload 调用既有单发模式。该次单发正常完成并关闭，`fire_only session=2 fire_sent=1 closed=1 protocol_errors=0 launcher_eof=1`，server、生产 receiver、fire-only 均先返回 0；server 仅 accepted/events/launched/impacts=1/4/1/1，生产只有 level-1 event 1/4，rebaseline 后无 event 5/8，最终 spawned/retired=1/1，新最终生产 receiver stats 断言因此 RED。两个更早 `protocol_errors=1` 的初步尝试没有正常关闭基线，未用作 qualifying RED。原始输出为 `build-baseline/task-2-evidence/diagnostic-one-shot-red.log`。
+
+CI 执行语义另因 workflow 缺新选择及两个 34 计数先 RED，加入选择并改为 35 后 GREEN；macOS Snowflake **35** 项只是配置，不是远端通过。
+
+四项要求变异均实际 RED、SHA-256 精确恢复，并在下一项前重跑 reload **1/1 GREEN**：
+
+1. 只跳过第二次 `combat_send()`：`fire_only_two_requests` 与正常关闭检查失败，`fire_sent=1`；server accepted/events/launched/impacts=1/4/1/1，生产无 event 5/8、spawned/retired=1/1。
+2. 只删除 unbind 与 generation-change bind 两处 `combat_keys` reset：第二请求实际发送（`fire_sent=2`）但第二 RETIRE 失败；server `accepted=1 rejected=1`、events=4、launch/impact=1/1，生产无 event 5/8。只删 bind-time `memset` 的校准因 unbind 已清 key 而 GREEN，不计入四项。
+3. 只跳过 `core_app_remote.c` 的生产 projectile rebaseline：fire-only 两发及两个 RETIRE 完成，生产 receiver 将 level-2 id=1 判 STALE，`projectile_stale=1 errors=1`、退出 REJECTED，无已应用 event 5/8、最终 1/1。
+4. 只在 `break_projectile_replica_rebaseline()` 保留 `largest_projectile_id`：server accepted=2、launches/impacts=2/2，生产 receiver 仍以 `projectile_stale=1 errors=1` 拒绝第二代 id=1 并退出 REJECTED，证明 restart-at-1 断言有效。最终无临时生产变异残留。
+
+Task 2 当时精确 focused 实测 **18/18 PASS**，直接空 trace、零 session 和 usage 参数检查均退出 2；这些不是 Task 3 focused 复跑。新增 `CRY-NETWORK-PROJECTILE-PRODUCTION-RELOAD-001` 只含本切片 **source-derived + unit/focused + real core_app production-server/production-client Linux loopback** 证据，不回溯升级任何旧条目。
+
+### Task 3 Steps 1–3 final-code 实测与 Steps 4–6 PENDING
+
+Task 3 Step 1 的 whole-branch 独立评审已返回 **Ready=Yes，zero Critical/Important/Minor**。Step 2 的精确 18 项 focused 复跑为 **18/18 PASS（28.44 秒）**，原始输出为 `build-baseline/production-reload-final/01-focused.log`；fuzz-final 为 **36/36 PASS（6.58 秒）**，原始输出为 `build-baseline/production-reload-final/02-fuzz.log`。
+
+ASan+UBSan/LSan 为 **14/14 PASS（25.13 秒）**，无 sanitizer/leak 诊断，原始输出为 `build-combat-asan/production-reload-final/02-asan-ubsan-lsan.log`。直接 TSan receiver、Session、replica 分别为 **10/10、36/36、10/10**；canonical remote TSan CTest 为 **1/1 PASS（0.28 秒）**。直接和 canonical 的原始日志位于 `build-combat-tsan/production-reload-final/`。
+
+默认与 Snowflake-enabled no-tests、完整普通构建和显式 fuzz targets 均通过，仅有既有 Lua `tmpnam` 警告。Step 3 现已完成：未过滤 CTest 实测 **657 total = 653 executed PASS + 4 个既有 SKIP + 0 FAIL（371.83 秒）**，原始输出为 `build-baseline/production-reload-final/07-full-ctest.log`。四个 SKIP 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计 PASS。
+
+仓库 naming/source-encoding/CI semantics 实测 **3/3 PASS（3.58 秒）**，原始输出为 `build-baseline/production-reload-final/08-repo-contracts.log`。默认 no-tests `core_app` 在全量后复建成功，见 `build-baseline/production-reload-final/09-no-tests-after-full.log`；Snowflake-enabled no-tests 此前已通过。
+
+Steps 4–6 的验证提交、最终 HEAD 合同、最终状态事务和远端交付均 **PENDING**；macOS Snowflake 35 项仅为配置。新增 production reload 的 full-process TSan 因已知 Lua `longjmp` 边界保持 **NOT RUN（无通过证据）**，未为制造失败而重跑，永不记作 PASS，也不外推为全进程 Lua/core_app TSan。
