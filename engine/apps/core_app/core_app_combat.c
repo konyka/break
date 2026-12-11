@@ -648,6 +648,7 @@ bool core_app_combat_bind(CoreAppCombatRuntime *runtime,
 }
 
 bool core_app_combat_open(CoreAppCombatRuntime *runtime, BreakConnectionKey connection) {
+    if (!runtime) return false;
     return break_combat_session_open(runtime->session, connection, runtime->user);
 }
 

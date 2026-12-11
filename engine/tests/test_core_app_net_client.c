@@ -112,6 +112,7 @@ typedef struct NetClient {
     u8 server_nonce[16];
     bool skip_server_probe;
     bool auth_sent;
+    bool receive_failed;
     u32 welcomes;
     u32 bad_welcomes;
     u32 messages_before_welcome;
@@ -335,15 +336,26 @@ static bool client_flush(NetClient *c, SnowNetworkBuffer *out) {
     return true;
 }
 
-/* 1 = bytes consumed, 0 = nothing within 5 ms, -1 = closed or TLS error. */
+/* 1 = bytes consumed, 0 = nothing within 5 ms, -1 = EOF or receive failure. */
 static int client_read_burst(NetClient *c, SnowNetworkBuffer *out, bool handshake) {
     u8 buf[4096];
     struct pollfd pfd = {c->fd, POLLIN, 0};
-    if (poll(&pfd, 1, 5) <= 0) return 0;
+    int ready = poll(&pfd, 1, 5);
+    if (ready < 0) {
+        c->receive_failed = true;
+        return -1;
+    }
+    if (ready == 0) return 0;
     ssize_t got = read(c->fd, buf, sizeof(buf));
-    if (got <= 0) return -1;
-    if (handshake) return SnowSslDoHandshake(c->ssl, out, buf, (size_t)got) == 0 ? 1 : -1;
-    return SnowSslRead(c->ssl, buf, (size_t)got, c->plain) == 0 ? 1 : -1;
+    if (got == 0) return -1;
+    if (got < 0) {
+        c->receive_failed = true;
+        return -1;
+    }
+    int result = handshake ? SnowSslDoHandshake(c->ssl, out, buf, (size_t)got)
+                           : SnowSslRead(c->ssl, buf, (size_t)got, c->plain);
+    if (result != 0) c->receive_failed = true;
+    return result == 0 ? 1 : -1;
 }
 
 static bool client_send_wire(NetClient *c, const u8 *wire, size_t size) {
@@ -427,30 +439,37 @@ static bool client_answer_server_probe(NetClient *c, const CoreAppClockProbe *re
 }
 
 /* Reads one envelope into a static frame. Returns 1 on a frame, 0 on
- * timeout, -1 when the server closed the connection. */
+ * timeout, -1 on EOF or receive failure. */
 static int client_recv(NetClient *c, BreakNetEnvelope *env, u32 timeout_ms) {
     static u8 frame[NET_CLIENT_FRAME_CAPACITY];
     u64 deadline = now_ms() + timeout_ms;
+    c->receive_failed = false;
     while (now_ms() < deadline) {
         size_t have = SnowNetworkBufferLength(c->plain);
         if (have >= BREAK_NET_ENVELOPE_HEADER_SIZE) {
             size_t n = 0u;
             if (SnowNetworkBufferGetHeader(c->plain, BREAK_NET_ENVELOPE_HEADER_SIZE, frame,
                                            sizeof(frame), &n) != SNOW_OK) {
+                c->receive_failed = true;
                 return -1;
             }
             u32 payload = (u32)frame[14] | ((u32)frame[15] << 8u) | ((u32)frame[16] << 16u) |
                           ((u32)frame[17] << 24u);
             size_t need = BREAK_NET_ENVELOPE_HEADER_SIZE + (size_t)payload;
-            if (need > sizeof(frame)) return -1;
+            if (need > sizeof(frame)) {
+                c->receive_failed = true;
+                return -1;
+            }
             if (have >= need) {
                 if (SnowNetworkBufferGetHeader(c->plain, need, frame, sizeof(frame), &n) !=
                         SNOW_OK ||
                     n != need || SnowNetworkBufferMoveHeader(c->plain, need) != SNOW_OK) {
+                    c->receive_failed = true;
                     return -1;
                 }
                 u64 t1 = now_us();
                 if (break_net_envelope_decode(frame, need, env) != BREAK_NET_ENVELOPE_OK) {
+                    c->receive_failed = true;
                     return -1;
                 }
                 /* The session welcome is consumed here, whatever the caller
@@ -490,7 +509,10 @@ static int client_recv(NetClient *c, BreakNetEnvelope *env, u32 timeout_ms) {
                     core_app_clock_probe_decode((const u8 *)env->payload, env->payload_size,
                                                 &request) == CORE_APP_SNAPSHOT_OK &&
                     request.kind == CORE_APP_CLOCK_PROBE_REQUEST) {
-                    if (!client_answer_server_probe(c, &request, t1)) return -1;
+                    if (!client_answer_server_probe(c, &request, t1)) {
+                        c->receive_failed = true;
+                        return -1;
+                    }
                     continue;
                 }
                 if (g_prediction_context &&
@@ -2062,6 +2084,25 @@ static bool combat_fire_only_ready(CombatClient *client, bool *closed) {
     return false;
 }
 
+static void check_fire_only_receive_failure(void) {
+    NetClient client;
+    memset(&client, 0, sizeof(client));
+    client.fd = dup(STDIN_FILENO);
+    bool created = client.fd >= 0 && SnowNetworkBufferCreate(&client.plain) == SNOW_OK;
+    if (client.fd >= 0) {
+        int closed = close(client.fd);
+        if (created) created = closed == 0;
+    }
+    check(created, "fire_only_non_eof_fixture");
+    if (created) {
+        BreakNetEnvelope env;
+        int got = client_recv(&client, &env, 50u);
+        check(got < 0 && client.receive_failed, "fire_only_non_eof_receive_failure");
+    }
+    client.fd = -1;
+    client_close(&client);
+}
+
 static void scenario_combat_projectile_fire_only(const char *server_trace,
                                                  u64 receiver_session) {
     CombatClient client;
@@ -2093,13 +2134,15 @@ static void scenario_combat_projectile_fire_only(const char *server_trace,
             BreakNetEnvelope env;
             int got = client_recv(&client.connection, &env, 50u);
             if (got < 0) {
-                closed = true;
+                if (client.connection.receive_failed) client.protocol_errors++;
+                else closed = true;
                 break;
             }
             if (got == 1) combat_fire_only_process(&client, &env);
         }
-        if (!closed) client.protocol_errors++;
+        if (!closed && client.protocol_errors == 0u) client.protocol_errors++;
     }
+    if (fire_sent == 1u && closed) check_fire_only_receive_failure();
 report:
     if (closed) {
         bool server_stopped = wait_server_runtime_stopped(server_trace);

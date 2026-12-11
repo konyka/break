@@ -434,6 +434,7 @@ static i32 runtime_health(RuntimeFixture *fixture, u32 object) {
 }
 
 TEST(runtime_binds_real_actors_proxies_and_aspect_health) {
+    ASSERT_FALSE(core_app_combat_open(NULL, COMBAT_CONNECTION));
     RuntimeFixture fixture;
     if (!runtime_fixture_init(&fixture)) {
         runtime_fixture_destroy(&fixture);
