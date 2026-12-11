@@ -397,7 +397,8 @@ if(snowflake_character_prediction EQUAL -1)
     fail("snowflake-replication-macos must execute real character correction and replay")
 endif()
 foreach(remote_test IN ITEMS test_core_app_network_remote_auth test_core_app_network_remote_world
-        test_core_app_network_remote_projectile test_core_app_network_remote_projectile_production
+        test_core_app_network_remote_projectile test_core_app_network_remote_combat
+        test_core_app_network_remote_projectile_production
         test_core_app_network_remote_projectile_production_reload
         test_core_app_network_remote_projectile_production_inflight)
     string(FIND "${snowflake_step}" "${remote_test}" remote_offset)
@@ -405,10 +406,10 @@ foreach(remote_test IN ITEMS test_core_app_network_remote_auth test_core_app_net
         fail("snowflake-replication-macos must execute ${remote_test}")
     endif()
 endforeach()
-foreach(remote_count IN ITEMS "Total Tests: 36" "0 tests failed out of 36")
+foreach(remote_count IN ITEMS "Total Tests: 37" "0 tests failed out of 37")
     string(FIND "${snowflake_step}" "${remote_count}" remote_count_offset)
     if(remote_count_offset EQUAL -1)
-        fail("snowflake-replication-macos registration/execution count must be 36")
+        fail("snowflake-replication-macos registration/execution count must be 37")
     endif()
 endforeach()
 

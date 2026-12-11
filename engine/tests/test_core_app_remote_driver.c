@@ -571,6 +571,64 @@ static int run_trace_failure(const char *port_path, const char *report_path,
     return ok ? 0 : 1;
 }
 
+static int run_combat_trace_failure(const char *port_path, const char *report_path,
+                                    const char *ca_file) {
+    FILE *report = fopen(report_path, "wb");
+    if (!report) return 2;
+    u16 port = 0u;
+    if (!wait_port(port_path, &port)) {
+        fprintf(report, "remote_combat_trace_failure error=port_timeout\n");
+        fclose(report);
+        return 1;
+    }
+    CoreAppRemoteConfig config = valid_config("127.0.0.1", port, ca_file);
+    if (!core_app_net_take_secret_env("CORE_APP_TEST_PSK", config.psk,
+                                      sizeof(config.psk))) {
+        fclose(report);
+        return 2;
+    }
+    FILE *bad_trace = fopen(ca_file, "rb");
+    CoreAppRemoteClient *client = core_app_remote_create(&config);
+    BreakRuntimeError connected = client && bad_trace ? core_app_remote_connect(client)
+                                                      : BREAK_RUNTIME_OOM;
+    BreakRuntimeError first = connected;
+    BreakRuntimeError second = connected;
+    if (connected == BREAK_RUNTIME_OK) {
+        first = core_app_remote_run(client, 0u, bad_trace);
+        second = core_app_remote_run(client, 0u, bad_trace);
+    }
+    CoreAppRemoteStats stats;
+    memset(&stats, 0, sizeof(stats));
+    core_app_remote_stats(client, &stats);
+    BreakOnlineHandle target_handle = {2u, 1u};
+    BreakNetEntityId target = break_aspect_aoi_id(target_handle);
+    CoreAppRemoteCombatState state;
+    bool state_ok = core_app_remote_combat_state(client, target, &state);
+    bool ok = first == BREAK_RUNTIME_FAILED && second == BREAK_RUNTIME_FAILED &&
+              stats.applied_packets == 0u && stats.protocol_errors == 0u &&
+              stats.combat_damage_events == 1u && stats.combat_event_highwater == 1u &&
+              stats.combat_target == target && stats.combat_health == 93 &&
+              stats.combat_health_valid == 1u && state_ok && state.valid == 1u &&
+              state.level == 1u && state.transaction == 1u && state.health == 93 &&
+              state.dead == 0u;
+    fprintf(report,
+            "remote_combat_trace_failure first=%d second=%d applied=%llu errors=%llu"
+            " damage=%llu highwater=%llu target=%llu health=%d valid=%u state_ok=%d"
+            " state_level=%llu state_transaction=%llu state_health=%d state_dead=%u\n",
+            (int)first, (int)second, (unsigned long long)stats.applied_packets,
+            (unsigned long long)stats.protocol_errors,
+            (unsigned long long)stats.combat_damage_events,
+            (unsigned long long)stats.combat_event_highwater,
+            (unsigned long long)stats.combat_target, stats.combat_health,
+            stats.combat_health_valid, state_ok ? 1 : 0,
+            (unsigned long long)state.level, (unsigned long long)state.transaction,
+            state.health, state.dead);
+    if (bad_trace) fclose(bad_trace);
+    fclose(report);
+    core_app_remote_destroy(client);
+    return ok ? 0 : 1;
+}
+
 static int run_send_failure(const char *port_path, const char *report_path,
                             const char *ca_file) {
     FILE *report = fopen(report_path, "wb");
@@ -730,6 +788,10 @@ int main(int argc, char **argv) {
     if (argc == 6 && strcmp(argv[3], "trace_failure") == 0 && strcmp(argv[4], "--ca") == 0) {
         return run_trace_failure(argv[1], argv[2], argv[5]);
     }
+    if (argc == 6 && strcmp(argv[3], "combat_trace_failure") == 0 &&
+        strcmp(argv[4], "--ca") == 0) {
+        return run_combat_trace_failure(argv[1], argv[2], argv[5]);
+    }
     if (argc == 6 && strcmp(argv[3], "send_failure") == 0 && strcmp(argv[4], "--ca") == 0) {
         return run_send_failure(argv[1], argv[2], argv[5]);
     }
@@ -760,6 +822,7 @@ int main(int argc, char **argv) {
             "       test_core_app_remote_driver PORT_FILE REPORT world|reload --ca PATH --target N\n"
             "       test_core_app_remote_driver PORT_FILE REPORT failure --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT trace_failure --ca PATH\n"
+            "       test_core_app_remote_driver PORT_FILE REPORT combat_trace_failure --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT send_failure|poller_mod|stats_failure --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT welcome_rejected|welcome_invalid --ca PATH\n");
     return 2;

@@ -6589,7 +6589,8 @@ endif()
             ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app ${CMAKE_CURRENT_SOURCE_DIR}/src)
         target_compile_definitions(test_core_app_remote_peer PRIVATE BREAK_NET_TESTING=1)
         target_link_libraries(test_core_app_remote_peer PRIVATE
-            break_net_test core_app_network break_ecs_replication break_projectile_replica m)
+            break_net_test core_app_network break_ecs_replication break_projectile_replica
+            break_combat break_online m)
         add_test(NAME test_core_app_network_remote_auth
             COMMAND ${CMAKE_COMMAND}
                 -DMODE=auth
@@ -6629,6 +6630,17 @@ endif()
                 -DTLS_KEY=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_key.pem
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_remote_projectile.cmake)
         set_tests_properties(test_core_app_network_remote_projectile PROPERTIES
+            LABELS "network;snowflake;core_app;combat" TIMEOUT 180)
+        add_test(NAME test_core_app_network_remote_combat
+            COMMAND ${CMAKE_COMMAND}
+                -DCORE_APP=$<TARGET_FILE:core_app>
+                -DREMOTE_PEER=$<TARGET_FILE:test_core_app_remote_peer>
+                -DREMOTE_CLIENT=$<TARGET_FILE:test_core_app_remote_driver>
+                -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/core_app_network_remote_combat
+                -DTLS_CERT=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_cert.pem
+                -DTLS_KEY=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_key.pem
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_remote_combat.cmake)
+        set_tests_properties(test_core_app_network_remote_combat PROPERTIES
             LABELS "network;snowflake;core_app;combat" TIMEOUT 180)
         add_test(NAME test_core_app_network_remote_projectile_production
             COMMAND ${CMAKE_COMMAND}

@@ -74,15 +74,15 @@ endif()
 
 if(INFLIGHT)
     string(REGEX MATCH
-        "event=network_client_stats session=1 level=2 snapshot=[1-9][0-9]* tick=[1-9][0-9]* applied=([1-9][0-9]*) rebased=1 acks=([1-9][0-9]*) need_full=0 errors=0 entities=[0-9]+ projectile_spawned=2 projectile_retired=1 projectile_stale=0 projectile_rejected=0 projectile_overloaded=0 projectile_active=0 projectile_level=2 projectile_initializations=1 projectile_rebaselines=1"
+        "event=network_client_stats session=1 level=2 snapshot=[1-9][0-9]* tick=[1-9][0-9]* applied=([1-9][0-9]*) rebased=1 acks=([1-9][0-9]*) need_full=0 errors=0 entities=[0-9]+ projectile_spawned=2 projectile_retired=1 projectile_stale=0 projectile_rejected=0 projectile_overloaded=0 projectile_active=0 projectile_level=2 projectile_initializations=1 projectile_rebaselines=1 combat_shots=2 combat_damage_events=1 combat_death_events=0 combat_revive_events=0 combat_duplicates=0 combat_event_highwater=5 combat_target=4294967298 combat_health_level=2 combat_health=93 combat_dead=0 combat_health_valid=1"
         production_stats "${production_trace}")
 elseif(RELOAD)
     string(REGEX MATCH
-        "event=network_client_stats session=1 level=2 snapshot=[1-9][0-9]* tick=[1-9][0-9]* applied=([1-9][0-9]*) rebased=1 acks=([1-9][0-9]*) need_full=0 errors=0 entities=[0-9]+ projectile_spawned=2 projectile_retired=2 projectile_stale=0 projectile_rejected=0 projectile_overloaded=0 projectile_active=0 projectile_level=2 projectile_initializations=1 projectile_rebaselines=1"
+        "event=network_client_stats session=1 level=2 snapshot=[1-9][0-9]* tick=[1-9][0-9]* applied=([1-9][0-9]*) rebased=1 acks=([1-9][0-9]*) need_full=0 errors=0 entities=[0-9]+ projectile_spawned=2 projectile_retired=2 projectile_stale=0 projectile_rejected=0 projectile_overloaded=0 projectile_active=0 projectile_level=2 projectile_initializations=1 projectile_rebaselines=1 combat_shots=2 combat_damage_events=2 combat_death_events=0 combat_revive_events=0 combat_duplicates=0 combat_event_highwater=7 combat_target=4294967298 combat_health_level=2 combat_health=93 combat_dead=0 combat_health_valid=1"
         production_stats "${production_trace}")
 else()
     string(REGEX MATCH
-        "event=network_client_stats session=1 level=1 snapshot=[1-9][0-9]* tick=[0-9]+ applied=([1-9][0-9]*) rebased=0 acks=([1-9][0-9]*) need_full=0 errors=0 entities=[0-9]+ projectile_spawned=1 projectile_retired=1 projectile_stale=0 projectile_rejected=0 projectile_overloaded=0 projectile_active=0 projectile_level=1 projectile_initializations=1 projectile_rebaselines=0"
+        "event=network_client_stats session=1 level=1 snapshot=[1-9][0-9]* tick=[0-9]+ applied=([1-9][0-9]*) rebased=0 acks=([1-9][0-9]*) need_full=0 errors=0 entities=[0-9]+ projectile_spawned=1 projectile_retired=1 projectile_stale=0 projectile_rejected=0 projectile_overloaded=0 projectile_active=0 projectile_level=1 projectile_initializations=1 projectile_rebaselines=0 combat_shots=1 combat_damage_events=1 combat_death_events=0 combat_revive_events=0 combat_duplicates=0 combat_event_highwater=3 combat_target=4294967298 combat_health_level=1 combat_health=93 combat_dead=0 combat_health_valid=1"
         production_stats "${production_trace}")
 endif()
 if("${production_stats}" STREQUAL "")
@@ -101,19 +101,30 @@ endif()
 if(INFLIGHT)
     set(expected_events
         "event=network_client_projectile kind=spawn event_id=1 projectile=1 level=1 active=1"
+        "event=network_client_combat kind=shot event_id=2 level=1 transaction=1 source=4294967297 target=0 weapon=1 health=0 dead=0 valid=0"
         "event=network_client_projectile_rebaseline level=2 active=0"
+        "event=network_client_combat_rebaseline level=2 health_valid=0"
         "event=network_client_projectile kind=spawn event_id=3 projectile=1 level=2 active=1"
+        "event=network_client_combat kind=shot event_id=4 level=2 transaction=1 source=4294967297 target=0 weapon=1 health=0 dead=0 valid=0"
+        "event=network_client_combat kind=damage event_id=5 level=2 transaction=1 source=4294967297 target=4294967298 weapon=1 health=93 dead=0 valid=1"
         "event=network_client_projectile kind=retire event_id=6 projectile=1 level=2 active=0")
 elseif(RELOAD)
     set(expected_events
         "event=network_client_projectile kind=spawn event_id=1 projectile=1 level=1 active=1"
+        "event=network_client_combat kind=shot event_id=2 level=1 transaction=1 source=4294967297 target=0 weapon=1 health=0 dead=0 valid=0"
+        "event=network_client_combat kind=damage event_id=3 level=1 transaction=1 source=4294967297 target=4294967298 weapon=1 health=93 dead=0 valid=1"
         "event=network_client_projectile kind=retire event_id=4 projectile=1 level=1 active=0"
         "event=network_client_projectile_rebaseline level=2 active=0"
+        "event=network_client_combat_rebaseline level=2 health_valid=0"
         "event=network_client_projectile kind=spawn event_id=5 projectile=1 level=2 active=1"
+        "event=network_client_combat kind=shot event_id=6 level=2 transaction=1 source=4294967297 target=0 weapon=1 health=0 dead=0 valid=0"
+        "event=network_client_combat kind=damage event_id=7 level=2 transaction=1 source=4294967297 target=4294967298 weapon=1 health=93 dead=0 valid=1"
         "event=network_client_projectile kind=retire event_id=8 projectile=1 level=2 active=0")
 else()
     set(expected_events
         "event=network_client_projectile kind=spawn event_id=1 projectile=1 level=1 active=1"
+        "event=network_client_combat kind=shot event_id=2 level=1 transaction=1 source=4294967297 target=0 weapon=1 health=0 dead=0 valid=0"
+        "event=network_client_combat kind=damage event_id=3 level=1 transaction=1 source=4294967297 target=4294967298 weapon=1 health=93 dead=0 valid=1"
         "event=network_client_projectile kind=retire event_id=4 projectile=1 level=1 active=0")
 endif()
 set(previous_event -1)

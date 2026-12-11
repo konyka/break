@@ -653,6 +653,50 @@ static BreakRuntimeError remote_projectile_envelope(CoreAppRemoteClient *client,
     return BREAK_RUNTIME_OK;
 }
 
+static BreakRuntimeError remote_combat_envelope(CoreAppRemoteClient *client,
+                                                const BreakNetEnvelope *envelope) {
+    BreakCombatEvent event;
+    BreakRuntimeError result;
+    u64 duplicates;
+    if (client->accepted_level == 0u) {
+        client->stats.protocol_errors++;
+        return BREAK_RUNTIME_REJECTED;
+    }
+    if (envelope->protocol_version != BREAK_COMBAT_WIRE_VERSION ||
+        break_combat_event_decode((const u8 *)envelope->payload,
+                                  envelope->payload_size, &event) != BREAK_COMBAT_WIRE_OK) {
+        client->stats.protocol_errors++;
+        return BREAK_RUNTIME_INVALID;
+    }
+    duplicates = client->combat.duplicates;
+    result = core_app_remote_combat_mirror_apply(&client->combat, &event);
+    core_app_remote_combat_mirror_write_stats(&client->combat, &client->stats);
+    if (result != BREAK_RUNTIME_OK) {
+        client->stats.protocol_errors++;
+        return result;
+    }
+    if (client->combat.duplicates != duplicates) return BREAK_RUNTIME_OK;
+    if (client->trace) {
+        const CoreAppRemoteCombatState *state = &client->combat.target;
+        const char *kind = event.kind == BREAK_COMBAT_EVENT_SHOT ? "shot" :
+                           event.kind == BREAK_COMBAT_EVENT_DAMAGE ? "damage" :
+                           event.kind == BREAK_COMBAT_EVENT_DEATH ? "death" : "revive";
+        if (break_trace_core_app_fprintf(
+                client->trace,
+                "COREAPPTRACE version=1 event=network_client_combat kind=%s"
+                " event_id=%llu level=%llu transaction=%llu source=%llu target=%llu"
+                " weapon=%u health=%d dead=%u valid=%u\n",
+                kind, (unsigned long long)event.event_id,
+                (unsigned long long)event.level_generation,
+                (unsigned long long)event.transaction,
+                (unsigned long long)event.source, (unsigned long long)event.target,
+                event.weapon_id, state->health, state->dead, state->valid) < 0) {
+            return BREAK_RUNTIME_FAILED;
+        }
+    }
+    return BREAK_RUNTIME_OK;
+}
+
 static u64 remote_world_clock(void *user) {
     (void)user;
     return SnowNowMonotonicMs();
@@ -833,6 +877,10 @@ static BreakRuntimeError remote_core_snapshot(CoreAppRemoteClient *client,
     if (!client->world_session) {
         BreakRuntimeError result = remote_world_initialize(client, snapshot->level_generation);
         if (result != BREAK_RUNTIME_OK) return result;
+        result = core_app_remote_combat_mirror_accept_level(&client->combat,
+                                                            snapshot->level_generation);
+        core_app_remote_combat_mirror_write_stats(&client->combat, &client->stats);
+        if (result != BREAK_RUNTIME_OK) return result;
     } else if (snapshot->level_generation < client->accepted_level) {
         client->stats.protocol_errors++;
         return BREAK_RUNTIME_STALE;
@@ -859,6 +907,21 @@ static BreakRuntimeError remote_core_snapshot(CoreAppRemoteClient *client,
                     " level=%llu active=%llu\n",
                     (unsigned long long)snapshot->level_generation,
                     (unsigned long long)client->stats.projectile_active) < 0) {
+                return BREAK_RUNTIME_FAILED;
+            }
+        }
+        {
+            BreakRuntimeError result = core_app_remote_combat_mirror_accept_level(
+                &client->combat, snapshot->level_generation);
+            core_app_remote_combat_mirror_write_stats(&client->combat, &client->stats);
+            if (result != BREAK_RUNTIME_OK) return result;
+            if (client->trace &&
+                break_trace_core_app_fprintf(
+                    client->trace,
+                    "COREAPPTRACE version=1 event=network_client_combat_rebaseline"
+                    " level=%llu health_valid=%u\n",
+                    (unsigned long long)snapshot->level_generation,
+                    client->stats.combat_health_valid) < 0) {
                 return BREAK_RUNTIME_FAILED;
             }
         }
@@ -1017,6 +1080,9 @@ static BreakRuntimeError remote_dispatch(CoreAppRemoteClient *client,
             return BREAK_RUNTIME_INVALID;
         }
         return remote_core_snapshot(client, &snapshot);
+    }
+    if (envelope->message_id == BREAK_NET_MESSAGE_ID_COMBAT_EVENT) {
+        return remote_combat_envelope(client, envelope);
     }
     if (envelope->message_id == BREAK_NET_MESSAGE_ID_PROJECTILE_REPLICA) {
         return remote_projectile_envelope(client, envelope);
@@ -1197,7 +1263,11 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             " need_full=%llu errors=%llu entities=%lu projectile_spawned=%llu"
             " projectile_retired=%llu projectile_stale=%llu projectile_rejected=%llu"
             " projectile_overloaded=%llu projectile_active=%llu projectile_level=%llu"
-            " projectile_initializations=%llu projectile_rebaselines=%llu\n",
+            " projectile_initializations=%llu projectile_rebaselines=%llu"
+            " combat_shots=%llu combat_damage_events=%llu combat_death_events=%llu"
+            " combat_revive_events=%llu combat_duplicates=%llu combat_event_highwater=%llu"
+            " combat_target=%llu combat_health_level=%llu combat_health=%d combat_dead=%u"
+            " combat_health_valid=%u\n",
             (unsigned long long)client->stats.session_id,
             (unsigned long long)client->stats.level_generation,
             (unsigned long long)client->stats.snapshot_id,
@@ -1216,7 +1286,17 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             (unsigned long long)client->stats.projectile_active,
             (unsigned long long)client->stats.projectile_level,
             (unsigned long long)client->stats.projectile_initializations,
-            (unsigned long long)client->stats.projectile_rebaselines) < 0 &&
+            (unsigned long long)client->stats.projectile_rebaselines,
+            (unsigned long long)client->stats.combat_shots,
+            (unsigned long long)client->stats.combat_damage_events,
+            (unsigned long long)client->stats.combat_death_events,
+            (unsigned long long)client->stats.combat_revive_events,
+            (unsigned long long)client->stats.combat_duplicates,
+            (unsigned long long)client->stats.combat_event_highwater,
+            (unsigned long long)client->stats.combat_target,
+            (unsigned long long)client->stats.combat_health_level,
+            client->stats.combat_health, client->stats.combat_dead,
+            client->stats.combat_health_valid) < 0 &&
         result == BREAK_RUNTIME_OK) {
         result = BREAK_RUNTIME_FAILED;
         client->failed = true;
