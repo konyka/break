@@ -59,6 +59,22 @@ typedef struct CoreAppRemoteStats {
     i32 combat_health;
     u32 combat_dead;
     u32 combat_health_valid;
+    u64 aspect_initializations;
+    u64 aspect_applied_packets;
+    u64 aspect_rejected_packets;
+    u64 aspect_drained_packets;
+    u64 aspect_duplicate_fragments;
+    u64 aspect_pending_bytes;
+    u64 aspect_pending_completions;
+    u64 aspect_target;
+    u64 aspect_record_epoch;
+    u64 aspect_observed_sequence;
+    i32 aspect_health;
+    u32 aspect_flags;
+    u32 aspect_health_valid;
+    u64 combat_health_sequence;
+    u64 combat_aspect_converged;
+    u64 combat_aspect_convergences;
 } CoreAppRemoteStats;
 
 typedef struct CoreAppRemoteCombatState {
@@ -69,6 +85,15 @@ typedef struct CoreAppRemoteCombatState {
     u32 dead;
     u32 valid;
 } CoreAppRemoteCombatState;
+
+typedef struct CoreAppRemoteAspectState {
+    u64 target;
+    u64 record_epoch;
+    u64 observed_sequence;
+    i32 health;
+    u32 flags;
+    u32 valid;
+} CoreAppRemoteAspectState;
 
 bool core_app_remote_parse_endpoint(const char *text, char *host,
                                     usize host_capacity, u16 *out_port);
@@ -81,6 +106,9 @@ const World *core_app_remote_world(const CoreAppRemoteClient *client);
 bool core_app_remote_combat_state(const CoreAppRemoteClient *client,
                                   BreakNetEntityId target,
                                   CoreAppRemoteCombatState *out);
+bool core_app_remote_aspect_state(const CoreAppRemoteClient *client,
+                                  BreakNetEntityId target,
+                                  CoreAppRemoteAspectState *out);
 void core_app_remote_stats(const CoreAppRemoteClient *client, CoreAppRemoteStats *out);
 void core_app_remote_destroy(CoreAppRemoteClient *client);
 

@@ -41,6 +41,10 @@ bool core_app_remote_combat_mirror_state(
     CoreAppRemoteCombatState *out);
 void core_app_remote_combat_mirror_write_stats(
     const CoreAppRemoteCombatMirror *mirror, CoreAppRemoteStats *stats);
+bool core_app_remote_combat_aspect_converged(
+    const CoreAppRemoteCombatMirror *mirror,
+    const CoreAppRemoteAspectState *aspect,
+    u64 combat_health_sequence);
 
 #ifdef __cplusplus
 }

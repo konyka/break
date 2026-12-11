@@ -6570,6 +6570,21 @@ endif()
         target_compile_definitions(test_core_app_net_client PRIVATE _POSIX_C_SOURCE=200809L)
         target_link_libraries(test_core_app_net_client PRIVATE core_app_network break_combat
             break_projectile_session break_net core_app_character_prediction break_online m)
+        add_library(core_app_remote_aspect STATIC EXCLUDE_FROM_ALL
+            apps/core_app/core_app_remote_aspect.c)
+        set_property(TARGET core_app_remote_aspect PROPERTY C_STANDARD 11)
+        target_include_directories(core_app_remote_aspect PUBLIC
+            ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
+        target_link_libraries(core_app_remote_aspect PUBLIC break_net break_online)
+        add_executable(test_core_app_remote_aspect tests/test_core_app_remote_aspect.c)
+        set_property(TARGET test_core_app_remote_aspect PROPERTY C_STANDARD 11)
+        target_include_directories(test_core_app_remote_aspect PRIVATE
+            ${TEST_INCLUDE_DIRS} ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
+        target_link_libraries(test_core_app_remote_aspect PRIVATE
+            core_app_remote_aspect core_app_remote_combat m)
+        add_test(NAME test_core_app_remote_aspect COMMAND test_core_app_remote_aspect)
+        set_tests_properties(test_core_app_remote_aspect PROPERTIES
+            LABELS "headless;core_app;combat;aspect" TIMEOUT 30)
         add_library(core_app_remote_test STATIC EXCLUDE_FROM_ALL apps/core_app/core_app_remote.c)
         set_property(TARGET core_app_remote_test PROPERTY C_STANDARD 11)
         target_include_directories(core_app_remote_test PUBLIC

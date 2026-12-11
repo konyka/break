@@ -510,6 +510,71 @@ TEST(aspect_smaller_epoch_is_rejected_without_revision_writeback)
     break_aspect_store_destroy(store);
 }
 
+TEST(aspect_record_epoch_tracks_remote_records_not_local_revision)
+{
+    AspectPair pair;
+    BreakOnlineHandle unknown = {0u, 99u};
+    u8 baseline[256];
+    u8 dirty[256];
+    u8 conflict[256];
+    u8 dormant[64];
+    usize baseline_size = 0u;
+    usize dirty_size = 0u;
+    usize conflict_size = 0u;
+    usize dormant_size = 0u;
+    ASSERT_TRUE(make_pair(&pair));
+    ASSERT_EQ(break_aspect_object_record_epoch(NULL, pair.object), 0u);
+    ASSERT_EQ(break_aspect_object_record_epoch(pair.remote, unknown), 0u);
+    ASSERT_EQ(break_aspect_object_record_epoch(pair.remote, pair.object), 0u);
+    ASSERT_EQ(break_aspect_set_u32(pair.authoritative, pair.object, 2u, 93u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_revision(pair.authoritative, pair.object), 1u);
+    ASSERT_EQ(break_aspect_encode_with_epoch(
+                  pair.authoritative, pair.object,
+                  break_aspect_active_mask(pair.authoritative, pair.object),
+                  BREAK_ASPECT_BASELINE, 1u, baseline, sizeof(baseline), &baseline_size),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_apply(pair.remote, baseline, baseline_size), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_record_epoch(pair.remote, pair.object), 1u);
+    ASSERT_EQ(break_aspect_object_revision(pair.remote, pair.object), 0u);
+    ASSERT_EQ(break_aspect_apply(pair.remote, baseline, baseline_size), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_record_epoch(pair.remote, pair.object), 1u);
+
+    ASSERT_EQ(break_aspect_set_u32(pair.authoritative, pair.object, 2u, 92u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_revision(pair.authoritative, pair.object), 2u);
+    ASSERT_EQ(break_aspect_encode_with_epoch(
+                  pair.authoritative, pair.object, UINT64_C(1) << 1u,
+                  BREAK_ASPECT_DIRTY, 2u, dirty, sizeof(dirty), &dirty_size),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_apply(pair.remote, dirty, dirty_size), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_record_epoch(pair.remote, pair.object), 2u);
+    ASSERT_EQ(break_aspect_object_revision(pair.remote, pair.object), 0u);
+    ASSERT_EQ(break_aspect_apply(pair.remote, baseline, baseline_size), BREAK_RUNTIME_STALE);
+    ASSERT_EQ(break_aspect_object_record_epoch(pair.remote, pair.object), 2u);
+
+    ASSERT_EQ(break_aspect_set_u32(pair.authoritative, pair.object, 2u, 91u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_encode_with_epoch(
+                  pair.authoritative, pair.object, UINT64_C(1) << 1u,
+                  BREAK_ASPECT_DIRTY, 2u, conflict, sizeof(conflict), &conflict_size),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_apply(pair.remote, conflict, conflict_size), BREAK_RUNTIME_STALE);
+    ASSERT_EQ(break_aspect_object_record_epoch(pair.remote, pair.object), 2u);
+    ASSERT_EQ(break_aspect_object_revision(pair.remote, pair.object), 0u);
+
+    ASSERT_EQ(break_aspect_encode_with_epoch(
+                  pair.authoritative, pair.object, 0u, BREAK_ASPECT_DORMANT, 3u,
+                  dormant, sizeof(dormant), &dormant_size),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_apply(pair.remote, dormant, dormant_size), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_record_epoch(pair.remote, pair.object), 3u);
+    ASSERT_EQ(break_aspect_object_revision(pair.remote, pair.object), 0u);
+    ASSERT_EQ(break_aspect_object_destroy(pair.remote, pair.object), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_record_epoch(pair.remote, pair.object), 0u);
+    destroy_pair(&pair);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(aspect_health_delta_has_hand_derived_mask_and_varint);
     RUN_TEST(aspect_malformed_delta_never_partially_mutates_remote);
@@ -523,4 +588,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(aspect_revision_overflow_preserves_previous_value);
     RUN_TEST(aspect_automatic_epoch_exhaustion_is_atomic);
     RUN_TEST(aspect_smaller_epoch_is_rejected_without_revision_writeback);
+    RUN_TEST(aspect_record_epoch_tracks_remote_records_not_local_revision);
 TEST_MAIN_END()

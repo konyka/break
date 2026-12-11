@@ -150,3 +150,16 @@ void core_app_remote_combat_mirror_write_stats(
     stats->combat_dead = mirror->target.valid ? mirror->target.dead : 0u;
     stats->combat_health_valid = mirror->target.valid;
 }
+
+bool core_app_remote_combat_aspect_converged(
+    const CoreAppRemoteCombatMirror *mirror,
+    const CoreAppRemoteAspectState *aspect,
+    u64 combat_health_sequence) {
+    return mirror && aspect && mirror->target.valid && aspect->valid &&
+           mirror->target.target == aspect->target &&
+           mirror->target.health == aspect->health &&
+           (aspect->flags & ~1u) == 0u &&
+           mirror->target.dead == (aspect->flags & 1u) &&
+           combat_health_sequence != 0u && aspect->observed_sequence != 0u &&
+           aspect->observed_sequence > combat_health_sequence;
+}

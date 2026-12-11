@@ -53,6 +53,8 @@ BreakRuntimeError break_aspect_object_destroy(BreakAspectStore *store,
                                               BreakOnlineHandle object);
 u64 break_aspect_object_revision(const BreakAspectStore *store,
                                  BreakOnlineHandle object);
+u64 break_aspect_object_record_epoch(const BreakAspectStore *store,
+                                     BreakOnlineHandle object);
 u64 break_aspect_active_mask(const BreakAspectStore *store,
                              BreakOnlineHandle object);
 u64 break_aspect_schema_hash(const BreakAspectStore *store);
