@@ -1295,8 +1295,8 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             (unsigned long long)client->stats.combat_event_highwater,
             (unsigned long long)client->stats.combat_target,
             (unsigned long long)client->stats.combat_health_level,
-            client->stats.combat_health, client->stats.combat_dead,
-            client->stats.combat_health_valid) < 0 &&
+            (int)client->stats.combat_health, (unsigned int)client->stats.combat_dead,
+            (unsigned int)client->stats.combat_health_valid) < 0 &&
         result == BREAK_RUNTIME_OK) {
         result = BREAK_RUNTIME_FAILED;
         client->failed = true;
