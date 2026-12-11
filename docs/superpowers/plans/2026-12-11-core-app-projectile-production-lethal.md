@@ -43,7 +43,7 @@
 - Consumes: 现有 `combat_aim()`、`combat_send()`、`combat_fire_only_ready()`、`combat_fire_only_wait_retire()`、canonical BRPJ decoder、`wait_remote_aspect_converged()` 和完整 fire-only 关闭路径。
 - Produces: `COMBAT_FIRE_ONLY_LETHAL`、`combat-projectile-fire-only-lethal` 和唯一新生产 CTest，供 Task 2 变异/终审。
 
-- [ ] **Step 1: 先注册 LETHAL 合同和精确断言，并保留单发旧行为用于 RED**
+- [x] **Step 1: 先注册 LETHAL 合同和精确断言，并保留单发旧行为用于 RED**
 
 在现有 RELOAD/INFLIGHT 默认值后增加 LETHAL 默认值和三者两两互斥检查：
 
@@ -119,7 +119,7 @@ projectile_errors=0 projectile_events_sent=64 projectile_send_failed=0
 
 在 `engine/CMakeLists.txt` 的原三种生产模式后注册唯一 `test_core_app_network_remote_projectile_production_lethal`，传 `LETHAL=1` 和独立 WORK_DIR，标签/超时与原生产测试一致。
 
-- [ ] **Step 2: 让 CI 配置合同先 RED 后 GREEN**
+- [x] **Step 2: 让 CI 配置合同先 RED 后 GREEN**
 
 先把新测试加入 `test_ci_execution_semantics.cmake` 的 remote Snowflake 检查，并将两处 39 改成 40。运行：
 
@@ -130,7 +130,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error \
 
 Expected: 因 workflow 尚无 lethal 而 RED。随后将新测试加入 `.github/workflows/ci.yml` 的同一 Snowflake 正则，两个计数改 40，重跑 GREEN。只是本地配置证据，不是远端 macOS 执行。
 
-- [ ] **Step 3: 取得单发旧行为的真实生产 RED**
+- [x] **Step 3: 取得单发旧行为的真实生产 RED**
 
 ```bash
 cmake --build build-baseline --parallel 3 --target \
@@ -141,7 +141,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error \
 
 Expected: 三进程真实完成既有单发且正常关闭，生产端只有 shots/damage/death/highwater=`1/1/0/3`，最终由 lethal stats/事件断言 RED。不得把 unknown mode、编译失败或缺测试注册当成该 RED。保留原始日志，此 RED 不单独提交。
 
-- [ ] **Step 4: 实现 16 发状态机和真实致死屏障**
+- [x] **Step 4: 实现 16 发状态机和真实致死屏障**
 
 在 net client 添加 `COMBAT_FIRE_ONLY_LETHAL`，最终 `expected_fires=16`。将现有 ONCE/RELOAD/INFLIGHT 的首发逻辑保留在非 LETHAL 分支；LETHAL 从同一 READY/welcome/初始 25 帧后执行：
 
@@ -161,20 +161,7 @@ for (u64 sequence = 1u; sequence <= 16u; ++sequence) {
 }
 ```
 
-LETHAL 的真实路径调查已证明持续按 W 会在后续下落/墙体处产生 BLOCKED。driver 只对 LETHAL 读取原 scenario 的副本，在 `1 key w 1\n` 后插入 `150 key w 0\n`，验证替换恰好一次，并写到独立 WORK_DIR 的 `lethal.scenario`；实际运行使用该派生文件。原 scenario 文件和其它模式不变，不改变命中规则或生产源码：
-
-```cmake
-if(LETHAL)
-    file(READ "${SCENARIO}" lethal_scenario)
-    string(REPLACE "1 key w 1\n" "1 key w 1\n150 key w 0\n"
-           lethal_scenario "${lethal_scenario}")
-    if(NOT lethal_scenario MATCHES "150 key w 0")
-        message(FATAL_ERROR "lethal scenario key-up insertion failed")
-    endif()
-    file(WRITE "${WORK_DIR}/lethal.scenario" "${lethal_scenario}")
-    set(SCENARIO "${WORK_DIR}/lethal.scenario")
-endif()
-```
+LETHAL 的真实路径调查已证明持续按 W 会在后续下落/墙体处产生 BLOCKED。实际 `prepare_lethal_scenario()` 只对 LETHAL 读取原 scenario 的副本，要求行锚定 `1 key w 1\n` 恰好一处且既有 `150 key w 0\n` 为零，在该唯一位置后有界插入一次 key-up。它还要求结果 key-up 恰好一处、长度恰为原长加插入长、插入位置字节精确，并验证移除该插入后与原文逐字节相同。重复插入点和预存 key-up 两个负夹具必须在生产启动前拒绝。driver 将结果写到独立 WORK_DIR 的 `lethal.scenario` 并只对 LETHAL 使用该派生文件；原 scenario 文件和其它模式不变，不改变命中规则或生产源码。
 
 `combat_fire_only_wait_retire_id()` 复用现有 `client_recv()`、canonical `break_projectile_replica_decode()`、closed/receive_errno 分类，只接受 level=1、RETIRE、IMPACT 和 `projectile_id==sequence`。可以将现有 helper 扩展一个 expected projectile 参数并更新 ONCE/RELOAD/INFLIGHT 的调用都为实际 id=1；不得复制一套更弱的 socket 错误处理。所有等待最多 30 秒，任何错误均进入现有 report/关闭路径。
 
@@ -189,7 +176,7 @@ DAMAGE/DEATH 必须位于 RETIRE 61 前；Aspect 可在 RETIRE 后完成。只�
 
 最后将该 mode 注册到 usage、参数识别和 main 分发；remote_trace 缺失/为空是测试错误。fire-only 不得创建 projectile/Aspect receiver、调用 apply 或输出 receiver stats。
 
-- [ ] **Step 5: 重跑新回路和全部原生产组合**
+- [x] **Step 5: 重跑新回路和全部原生产组合**
 
 ```bash
 cmake --build build-baseline --parallel 3 --target \
@@ -200,7 +187,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 5/5 PASS；所有精确统计、关键事件、逐发屏障、三进程关闭和原模式断言成立。若真实时序暴露产品问题，先保存 RED 并定位根因，不改权威语义或降低断言。
 
-- [ ] **Step 6: 提交 Task 1 的 GREEN 切片**
+- [x] **Step 6: 提交 Task 1 的 GREEN 切片**
 
 ```bash
 git add engine/tests/test_core_app_net_client.c \
@@ -228,12 +215,12 @@ git commit -m "test(core_app): cover production projectile death"
 - Consumes: Task 1 的提交、真实 RED/GREEN、生产 trace 和现有 fire-only/server/remote 统计。
 - Produces: `CRY-NETWORK-PROJECTILE-PRODUCTION-LETHAL-001`、全部实际门禁和最终远端收据。
 
-- [ ] **Step 1: 三项独立变异和精确恢复**
+- [x] **Step 1: 三项独立变异和精确恢复**
 
 每次只改一处，保存前后 SHA-256，实际 RED 后反向 Edit 恢复并重跑对应 GREEN；禁止 git checkout/reset，不保留变异：
 
 1. **漏发 DEATH**：临时移除 `break_combat_session.c::emit_impact` 中 `shot->damage.died` 的 DEATH emit，保留伤害和 Aspect 写回。运行 lethal，Expected：death=0，BRCE dead 与 Aspect flags=1 不收敛，驱动 RED；恢复后 GREEN。
-2. **死亡目标继续扣血**：临时移除 `break_kernel_combat.c::break_kernel_combat_apply_damage` 对 `target->health <= 0` 的早返回。第 16 发会新增 DAMAGE、health 从 -5 降为 -12，最终 damage/BRCE highwater 等不再满足 15/63，驱动 RED；恢复后 GREEN。
+2. **死亡目标继续扣血**：临时移除 `break_kernel_combat.c::break_kernel_combat_apply_damage` 对 `target->health <= 0` 的早返回。实际第 16 发使 server `events_sent=66`，但生产 receiver 按 already-dead DAMAGE 规则在提交前 REJECTED，driver RED；没有观察到客户端 health=-12，也不把它写成事实。恢复后 GREEN。
 3. **漏发第 16 发**：临时把 fire-only LETHAL 循环上限从 16 改为 15。三进程可完成唯一死亡，但 fire_sent/shots/BRCE highwater=15/15/60，缺 SPAWN 62/SHOT 63/RETIRE 64，驱动 RED；恢复后 GREEN。RETIRE 61 仍属于全局 Session/projectile，不写入 BRCE 镜像。
 
 每项记录原始输出和恢复哈希，不把编译失败或测试未运行算作变异杀伤。最终确认相关生产/测试文件无变异残留，再跑原三模式证明无回归。
@@ -242,9 +229,13 @@ git commit -m "test(core_app): cover production projectile death"
 
 更新规格、计划、战斗/网络/core_app/parity/状态/缺口文档。记录实际 LETHAL 状态机、逐发 id、致死屏障、事件 59/60/61→62/63/64、15 次伤害、唯一死亡、15 个实际收敛边沿（含致死对 coalescing）、双份服务端发送和实际关闭收据。新增 parity id 只使用 **source-derived + unit/focused + real core_app production-server/production-client Linux loopback**，不回溯升级旧条目。
 
+当前前半快照已完成上述八份文档同步，并以 `docs(network): record production projectile lethal implementation` 提交文档快照；该提交不表示 whole-branch 或最终门禁通过。Step 2 的总复选框保持未完成，因为下述 whole-branch 独立评审仍由 controller 执行。
+
 调用 `superpowers:requesting-code-review`，评审从代码基线 `f5ca92f34c992f43bf010e435b9a385fce24f280` 到当前 HEAD 的完整规格、实现、测试和文档。任务级规格/质量与 whole-branch 均须零开放 findings；Critical/Important 先 RED 后修复并 scoped 复审，Minor 不静默丢弃。重点审查事件算术、死亡后第 16 发、屏障只读性、fire-only 角色和原模式回归。
 
 - [ ] **Step 3: focused、全部 fuzz、no-tests 和 sanitizer**
+
+前半快照只实际运行四目标构建、lethal/single/reload/inflight/CI semantics 五项 focused（最终 **5/5 PASS，0.56 秒**）及 verbose lethal（**1/1 PASS，0.27 秒**）。下方完整 focused 选择、全部 fuzz、no-tests 和 sanitizer 均未运行，保持 PENDING；生产 full-process Lua/core_app TSan 继续 NOT RUN。
 
 ```bash
 ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
@@ -308,6 +299,8 @@ git status --short --branch
 
 - [ ] **Step 5: 提交验证文档并验证该 HEAD**
 
+Task 2 前半的 implementation 文档快照提交不属于本 Step，不预写其自身 SHA，也没有运行下列最终 HEAD 合同。后续最终验证文档及三项合同仍为 PENDING，HEAD 变化时不得转移其它 SHA 的结果。
+
 ```bash
 git add docs/superpowers/specs/2026-12-11-core-app-projectile-production-lethal-design.md \
   docs/superpowers/plans/2026-12-11-core-app-projectile-production-lethal.md \
@@ -345,3 +338,15 @@ gh pr list --repo konyka/break --head cryengine-behavior-parity --state all \
 - 规格 §8 的文档、任务/whole-branch 评审、focused/fuzz/sanitizer/no-tests/全量、最终 HEAD 合同和 fast-forward 事务均由 Task 2 覆盖。
 - 类型一致：sequence/projectile id 使用 u64，health 使用 i32，fire/count 为 u32；trace 统计不把双份 server 发送当生产客户端重复应用。
 - 新 CTest 恰好一个，macOS Snowflake 配置 39→40；完整数量和远端结果只以实际执行/收据为准。
+
+
+## 执行快照（2026-12-11，仅 Task 2 前半）
+
+- Task 1 Steps 1–6 已完成：实现 `7f6afba85ec39f1ea0db8ef33ea0f3d0328d8199`，三项评审合同修复 `83ea4b7062f03fbaa078856948a32cb71c9c3317`；独立 scoped 评审清洁。Task 2 BASE 是后者。
+- Task 2 Step 1 已完成：漏 DEATH、死亡目标继续扣血、LETHAL 上限 15 三项都先构建成功并取得真实 lethal RED，再反向 Edit、`sha256sum -c` 精确恢复并分别 lethal GREEN。没有使用 checkout/reset，没有提交 RED 或保留变异。
+- 漏 DEATH 的实际 RED 为 death=0、BRCE dead=0/highwater=59、Aspect flags=1/converged=0，30 秒 pre-16 屏障失败。继续扣血的实际 RED 为 server events_sent=66、生产 receiver 对 already-dead DAMAGE REJECTED；没有观察到 -12 客户端提交。停在 15 的实际 RED 为 fire/shots/highwater=15/15/60，缺 62/63/64，RETIRE 61 保留；receiver SIGPIPE 仅为次级症状。
+- 恢复后 lethal 三次分别为 **1/1 PASS（0.27/0.28/0.28 秒）**。最终三份原文件 SHA-256 全部匹配，lethal+single+reload+inflight+CI semantics 为 **5/5 PASS（0.56 秒）**，verbose lethal **1/1 PASS（0.27 秒）**；源 scenario、Snowflake pin、旧模式与永久生产行为均未改变。
+- 真实 trace 为 59/60/61→62/63/64，BRCE highwater=63 与 projectile RETIRE 64 分开成立。加强后的 validator 要求 14 个 pre-59 普通 true 边沿和 1 个 coalesced 致死边沿，总数 15；目标 Aspect 插入致死对中间、或将一个 pre-59 边沿移到尾部而总数不变，均被 validator-only 负副本拒绝。
+- 派生 scenario 的 exactly-once/原文恢复检查及两个 pre-launch 负夹具通过；pre-16 trace 屏障的共同 30 秒 deadline 同时约束外循环和内读取循环。fire-only 不创建/应用 receiver，最终生产接收证据不归于它。
+- 新 parity id `CRY-NETWORK-PROJECTILE-PRODUCTION-LETHAL-001` 仅含 **source-derived + unit/focused + real core_app production-server/production-client Linux loopback**，不升级旧条目。canonical REVIVE 仍无关；无 BRCF、remote presentation 或动态 Cry 声明。
+- Step 2 仅文档子步骤完成，whole-branch 独立评审由 controller 继续，当前 PENDING。Steps 3–6 的完整 focused/fuzz/no-tests/sanitizer、完整构建/全量/仓库合同、后续最终 HEAD 合同、最终状态事务和 push 全为 PENDING。macOS **40** 仅配置；生产 full-process Lua/core_app TSan NOT RUN。原始日志只存于排除的 `build-baseline/projectile-lethal-task2-*`，详见 Task 2 report。

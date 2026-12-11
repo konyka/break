@@ -1881,3 +1881,16 @@ Task 2 评审另以真实 CSNP send OVERLOAD、真实 encode failure 和 two-ses
 Step 6 本地状态提交只记录该首轮事实，不包含自身 SHA、不声称自身已推送。其精确 HEAD 须 fresh 通过三项合同，再由 controller 最终 fast-forward 并以 `ls-remote` 核对；最终 SHA 仅由 controller 的最终远端输出/回复记录。Step 6 在此之前保持 PENDING。
 
 这不改变组件本地结果注入、canonical/production 拓扑分离、macOS 39 仅配置或生产 full-process Lua/core_app TSan NOT RUN。BRCF、通用身份/schema、远端表现、动态 Cry 和长期缺口均保持开放。
+
+
+## 补充（2026-12-11）：只收窄真实生产组合的 projectile DEATH 缺口
+
+新增 **`CRY-NETWORK-PROJECTILE-PRODUCTION-LETHAL-001`**，不回溯升级旧条目。实现 `7f6afba85ec39f1ea0db8ef33ea0f3d0328d8199` 与三项评审合同修复 `83ea4b7062f03fbaa078856948a32cb71c9c3317` 只关闭“真实 core_app 生产服务端到正式生产客户端尚缺 projectile DEATH/死亡后请求证据”的窄缺口。证据仅为 **source-derived + unit/focused + real core_app production-server/production-client Linux loopback**，不是完整生产客户端或 CryENGINE parity。
+
+同一 level 实际完成 16 个逐 id canonical 请求、16 次 SPAWN/RETIRE、16 个 SHOT、15 次 DAMAGE 和唯一 DEATH；第 15 发致死屏障后才发第 16 发，死亡后不再产生 DAMAGE/DEATH。最终 health=-5/dead=1、Aspect health=-5/flags=1/converged=1，BRCE-only highwater=63 与 projectile RETIRE 64 分离。收敛证明为 **14 个普通边沿 + 1 个 coalesced 致死对边沿 = 15**，并由位置敏感 validator 与两个 validator-only 负副本加固。
+
+LETHAL-only 派生 scenario 使用 exactly-once key-up 插入，验证零预存 key-up、长度/位置和移除插入后的原文逐字节恢复；重复点/预存 key-up 在生产启动前拒绝。fire-only 的完整行致死读取以共同 30 秒 deadline 约束内外循环，只用于调度，不是接收证据。永久生产源码、Snowflake pin、源 scenario 和原 single/reload/inflight 合同均未改变。
+
+漏 DEATH、允许死亡目标继续扣血、停在 15 三项均实际 RED、SHA-256 精确恢复并 GREEN。实际 RED 分别体现为 death=0 与 BRCE/Aspect 不收敛；server events_sent=66 且生产 receiver 拒绝 already-dead DAMAGE（没有客户端 -12 提交记录）；fire/shots/highwater=15/15/60 且缺 62/63/64。最终 focused **5/5 PASS（0.56 秒）** 和 verbose lethal **1/1 PASS（0.27 秒）** 已实测，raw 证据在未提交 build 目录。
+
+**仍缺或 PENDING：** 生产 BRCF 输入、生产 REVIVE、通用多人/NPC/跨 World 身份、远端 Actor 实体/资源/动画/布娃娃/音频/死亡表现、位置/预测、动态 Cry、跨机和实体平台/GPU。canonical REVIVE 与本项无关。当前 whole-branch 评审、完整 focused/fuzz/no-tests/sanitizer、完整全量、最终 HEAD 合同、最终状态和 push 均 PENDING；macOS **40** 仅配置，生产 full-process Lua/core_app TSan NOT RUN。长期精确 CryENGINE v3.1.2 Build 1742 parity 继续 active。

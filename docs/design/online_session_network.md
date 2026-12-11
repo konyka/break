@@ -4,7 +4,7 @@
 
 ## 1. 目标与边界
 
-**当前增量（2026-12-11）：** 正式 `core_app --connect` 已接收并应用 canonical BRCE 到固定 User/Chaser 的只读战斗镜像，也已通过独立 receiver 接收当前 combat 8-schema 的 BRFG/BRA1，并维护只读健康/flags 投影及 BRCE/Aspect 有序收敛。证据分为直接库/receiver、canonical test peer→生产客户端的全部 kind/分片/重放/换代，以及真实 core_app 生产服务端→生产客户端的 SHOT/DAMAGE+Aspect 三进程回路；canonical DEATH/REVIVE 不是生产服务端证据。当前 combat Aspect 缺口已由 focused 与 fresh 最终门禁证实，whole-branch 最终评审无开放发现；仅 CI/远端交付仍待完成；不包括生产 BRCF、通用 Aspect/身份、真实远端 Actor 表现或动态 Cry。详见文末对应记录。
+**当前增量（2026-12-11）：** 正式 `core_app --connect` 已接收并应用 canonical BRCE 到固定 User/Chaser 的只读战斗镜像，也已通过独立 receiver 接收当前 combat 8-schema 的 BRFG/BRA1，并维护只读健康/flags 投影及 BRCE/Aspect 有序收敛。证据分为直接库/receiver、canonical test peer→生产客户端的全部 kind/分片/重放/换代，以及真实 core_app 生产服务端→生产客户端的三进程回路。最新独立 LETHAL 条目只新增同一生产拓扑的 16 发、15 次伤害、唯一 DEATH、死亡后无新伤害和 15 个实际收敛边沿证据；旧条目不升级，canonical REVIVE 仍不是生产 REVIVE。当前 LETHAL 的 whole-branch 评审、完整门禁与远端交付均 PENDING；不包括生产 BRCF、通用 Aspect/身份、真实远端 Actor 表现或动态 Cry。详见文末对应记录。
 
 P8 的正式可选静态库是 `break_online`，源码位于 `engine/src/network/break_online_*`。它不链入 `engine`、`engine_demo`、`dxx_break` 或编辑器，消费方显式选择该库。库 PUBLIC 依赖 `Threads::Threads` 与既有 `break_replication_core`；UDP 的 `net_*` 符号继续由既有 `network.c` 在最终消费链接中提供，没有第二套 socket、可靠传输、认证、安全分片或 AOI 实现。
 
@@ -725,3 +725,28 @@ Step 5 首轮已普通 fast-forward：`origin/cryengine-behavior-parity` 从 `9c
 Step 6 本地状态提交记录这一首轮收据，不包含自身 SHA、不声称自身已推送。该新 HEAD 须 fresh 运行三项合同，再由 controller 最终 fast-forward 并以 `ls-remote` 确认；最终 SHA 只由 controller 的最终远端输出/回复记录。Step 6 在此之前 PENDING。
 
 该状态不升级 canonical/production 证据，不改变 host 本地结果注入的组件边界。macOS 39 仅配置，生产 full-process Lua/core_app TSan NOT RUN，长期非目标不变。
+
+
+## 补充（2026-12-11）：生产 projectile 的致死、死亡后请求与收敛证据
+
+`CRY-NETWORK-PROJECTILE-PRODUCTION-LETHAL-001` 是独立追加，不回溯升级任何旧 BRCE、Aspect 或 projectile 条目。实现 `7f6afba85ec39f1ea0db8ef33ea0f3d0328d8199` 与三项合同修复 `83ea4b7062f03fbaa078856948a32cb71c9c3317` 已独立 scoped 评审清洁；只增加测试 sibling、CTest 和 CI 配置，没有永久生产源码变化。
+
+### 拓扑和逐发屏障
+
+实际 Linux loopback 同时运行生产 core_app 服务端、正式 `core_app --connect --world-replication` 生产接收端和独立 `test_core_app_net_client combat-projectile-fire-only-lethal`。两个认证连接继续共享同一受控 User，不是通用多人身份。fire-only 在 READY/welcome/初始 25 帧后对 sequence/projectile id 1..16 逐发 canonical send，并只接受同 level、同 id 的 IMPACT RETIRE；它不创建/应用 receiver，不输出 receiver stats。
+
+第 15 发 RETIRE 后、第 16 发前，fire-only 只读生产 trace 的完整行，要求 DAMAGE 59、DEATH 60、RETIRE 61 及目标 Aspect health=-5/flags=1/valid=1/converged=1，对应 observed sequence 严格大于 BRCE health sequence。共同 30 秒 deadline 同时约束外循环和内读取；Aspect 可位于 RETIRE 61 前后。派生 scenario 只在唯一 `1 key w 1` 后插入一次 `150 key w 0`，并验证零预存 key-up、精确长度/位置及移除插入后的原文逐字节恢复；两个负夹具在生产启动前拒绝，源 scenario 和其它模式不变。
+
+### 事件算术和双份统计
+
+最终生产事件严格为 DAMAGE 59/transaction=15/health=-5 → DEATH 60/health=-5/dead=1 → RETIRE 61/projectile=15 → SPAWN 62/projectile=16 → SHOT 63/transaction=16 → RETIRE 64/projectile=16。第 16 发没有 DAMAGE/DEATH。最终 shots/damage/death/revive=`16/15/1/0`，spawned/retired/active=`16/16/0`，BRCE-only highwater=**63**；共享 Session 编号与 projectile RETIRE **64** 另行成立，不把 BRPJ RETIRE 写入 BRCE 镜像。
+
+BRCE health sequence 只由新 DAMAGE/DEATH/REVIVE 推进，SHOT 63 不推进。14 个普通 DAMAGE 各产生一个 false→true 边沿；致死 DAMAGE 59 和 DEATH 60 在下一次目标 Aspect 前连续提交，共享一个未收敛区间并合并为一个边沿，所以总数精确为 **15**。validator 分别拒绝致死对之间的目标 Aspect 和“13 个 pre-59 + 总数仍 15”的位置错误；这些是 validator-only 负证据，真实 trace 自身另计 15 个 true 边沿。
+
+服务端精确 accepted=16、rejected/duplicates=0、events_sent=64、send_failed=0、launched/impacts=16/16、blocked/expired/errors=0、projectile_events_sent=64、projectile_send_failed=0。64/64 是两个真实接收者各一份的**双份发送**，不是生产客户端重复应用。fire-only 为 `session=2 fire_sent=16 closed=1 protocol_errors=0 launcher_eof=1`，三进程均 0，保持 peer EOF→server runtime_stopped→launcher EOF 并清理 port 文件。
+
+### 实际变异和当前门禁边界
+
+漏 DEATH、放开死亡目标扣血、LETHAL 停在 15 三项都先成功构建再实际 RED，随后反向 Edit、`sha256sum -c` 恢复并 lethal GREEN。实际分别为：death=0/BRCE dead=0/Aspect flags=1/converged=0；server events_sent=66 且生产 receiver 拒绝 already-dead DAMAGE（没有虚构 -12 客户端提交）；fire/shots/highwater=15/15/60、缺 62/63/64（receiver SIGPIPE 只是次级症状）。最终三份 before hash 全匹配，lethal+single+reload/inflight+CI semantics **5/5 PASS（0.56 秒）**，verbose lethal **1/1 PASS（0.27 秒）**。
+
+当前只完成 Task 2 前半。whole-branch 评审、完整 focused/fuzz/no-tests/sanitizer、完整全量、最终 HEAD 合同、最终状态和 push 均 PENDING。macOS **40** 仅配置，生产 full-process Lua/core_app TSan NOT RUN。canonical REVIVE 不是本项证据；生产 BRCF、生产 REVIVE、远端 Actor 表现、动态 Cry、跨机与实体平台仍开放。命令、hash 和日志路径见 Task 2 report。

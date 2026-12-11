@@ -2993,3 +2993,24 @@ Task 1 的 getter 与 receiver/predicate 分别先 RED（**12/13 passed**；**0/
 Step 6 本地状态提交仅记录这一首轮事实，不包含自身 SHA、不声称自身已推送。其精确 HEAD 须重新通过三项合同，再由 controller 普通 fast-forward 并以 `ls-remote` 确认；最终完整 SHA 仅由 controller 的最终远端输出/回复记录，Step 6 在此之前 PENDING。
 
 这不改变本地 OOM/FAILED 用例的一次性组件本地结果注入性质，不合并 canonical 与生产拓扑。macOS 39 仅配置，生产 full-process Lua/core_app TSan NOT RUN，所有长期非目标保持开放。
+
+
+## 补充（2026-12-11）：正式生产客户端的 projectile 致死组合验收
+
+实现提交 `7f6afba85ec39f1ea0db8ef33ea0f3d0328d8199` 和三项评审合同修复 `83ea4b7062f03fbaa078856948a32cb71c9c3317` 在既有生产 core_app 服务端、正式 `core_app --connect` 与独立 fire-only 端上新增 LETHAL 验收。Task 1 与合同修复的独立 scoped 评审清洁。永久差异只在测试、CTest 注册和 CI 选择；`core_app` 权威伤害、remote receiver、wire/id/registry、CLI、Snowflake pin 和源 scenario 没有永久改动。
+
+### 实际宿主行为与屏障
+
+fire-only 以 sequence/projectile id 1..16 逐发触发，等待同 level/id 的 IMPACT RETIRE。第 15 发后必须读到生产 receiver 的 DAMAGE 59、DEATH 60、RETIRE 61 和 Chaser Aspect health=-5/flags=1/valid=1/converged=1，且 observed sequence 严格大于 BRCE health sequence，才允许第 16 发。完整行读取的共同 30 秒 deadline 覆盖外循环与内循环；fire-only 不创建或应用 receiver，证据归于正式生产宿主。
+
+最终 receiver 应用 16 个 SHOT、15 个 DAMAGE、唯一 DEATH、零 REVIVE，health=-5/dead=1，Aspect health=-5/flags=1/converged=1，projectile spawned/retired/active=16/16/0。关键顺序为 59/60/61→62/63/64，DEATH 后无新伤害；BRCE-only highwater=63 与 projectile RETIRE 64 分开断言。14 个普通 true 收敛边沿加 1 个 coalesced 致死对边沿精确为 15，而不是把 SHOT 16 错算为第 16 个健康边沿。
+
+加强后的 driver 对真实 trace 同时检查 14 个 pre-59 边沿、15 个总边沿、致死对之间无目标 Aspect/true 收敛以及之后的严格有序致死收敛。两个 validator-only 负副本覆盖中间 Aspect 和 pre-59 计数位置错误。`prepare_lethal_scenario()` 另验证唯一插入点、零预存 key-up、结果唯一性、长度/位置及移除插入后逐字节还原；两个负夹具在生产启动前执行并通过。
+
+### 变异收据与未关闭事项
+
+三项变异都实际 RED、反向 Edit 后以 SHA-256 恢复并 GREEN：漏 DEATH 使 BRCE dead=0 而 Aspect flags=1、converged=0，pre-16 屏障在界内失败；删除 dead-target early return 使 server events_sent=66，但正式 receiver 的 `(next.valid && next.dead)` DAMAGE 准入规则在提交前 REJECTED，driver RED，未观察到 health=-12 的客户端提交；fire-only 上限改 15 使 fire/shots/BRCE highwater=15/15/60，缺 SPAWN 62/SHOT 63/RETIRE 64，RETIRE 61 仍存在，后续 SIGPIPE 只是次级进程症状。
+
+最终 lethal+single+reload+inflight+CI semantics 为 **5/5 PASS（0.56 秒）**，verbose lethal **1/1 PASS（0.27 秒）**。server BRCE/BRPJ 64/64 为双份发送，fire-only `fire_sent=16 closed=1 protocol_errors=0 launcher_eof=1`，三进程正常关闭且 port 文件清理。原始证据仅在排除目录 `build-baseline/projectile-lethal-task2-*`。
+
+新增 **`CRY-NETWORK-PROJECTILE-PRODUCTION-LETHAL-001`** 仅含 **source-derived + unit/focused + real core_app production-server/production-client Linux loopback**，不回溯升级旧条目。canonical REVIVE 与本切片无关；生产 BRCF、生产 REVIVE、remote presentation、动态 Cry 和通用身份不因此交付。whole-branch 评审、完整 full/fuzz/sanitizer/final-HEAD/push 全为 PENDING；macOS **40** 仅配置，生产 full-process Lua/core_app TSan NOT RUN。

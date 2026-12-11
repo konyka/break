@@ -2,7 +2,7 @@
 
 日期：2026-12-11
 
-状态：书面规格待复核；不是实现或完成声明。唯一范围是新增真实 core_app 生产服务端→正式生产客户端的 projectile 致死验收，证明 15 次权威伤害、唯一死亡、死亡后第 16 发不新增伤害，以及 BRCE/Aspect 的逐次收敛。生产 BRCF 输入、REVIVE 生产回路和远端死亡表现不在本切片内。
+状态：Task 1 实现、三项评审合同修复及 Task 2 三项定向变异和 focused 文档快照已完成；controller whole-branch 评审与完整交付仍为 PENDING。本文记录实际证据，不是完整分支或长期 parity 完成声明。唯一范围是新增真实 core_app 生产服务端→正式生产客户端的 projectile 致死验收，证明 15 次权威伤害、唯一死亡、死亡后第 16 发不新增伤害，以及 BRCE/Aspect 的逐次收敛。生产 BRCF 输入、REVIVE 生产回路和远端死亡表现不在本切片内。
 
 ## 1. 基线与目标
 
@@ -143,12 +143,12 @@ fire-only 精确为 `session=2 fire_sent=16 closed=1 protocol_errors=0 launcher_
 至少实际执行并精确恢复：
 
 - 在服务端临时漏发 DEATH：生产最终 death=0，Aspect dead 与 BRCE 不再收敛，驱动 RED；
-- 临时允许死亡目标继续扣血：第 16 发出现额外 DAMAGE/health 下降，生产统计和事件断言 RED；
+- 临时允许死亡目标继续扣血：第 16 发在权威侧出现额外 DAMAGE 发送；实际生产 receiver 对 already-dead DAMAGE fail-closed，driver 在最终统计断言前即 RED。没有观察到也不得虚构生产客户端提交 health=-12；
 - 在 fire-only 临时停在第 15 发：最终 shots=15、BRCE 镜像 event 高水位=60，缺第 16 发，驱动 RED；全局 Session 仍另有 RETIRE 61，不写入 BRCE 镜像。
 
 每项保存修改前后 SHA-256，以反向 Edit 精确恢复并重跑 GREEN，不使用 git checkout/reset，不留下生产或测试变异。
 
-随后完成任务级规格/质量评审和 whole-branch 独立评审；所有 Critical/Important/Minor 均关闭。重点检查事件算术、死亡后第 16 发、15 次实际收敛边沿及致死对 coalescing、trace 屏障只读性、原三回路无回归和证据归属。
+Task 1 与三项合同修复的独立 scoped 评审已清洁；Task 2 whole-branch 独立评审由 controller 后续执行，当前 PENDING。最终交付仍要求所有 Critical/Important/Minor 关闭，重点检查事件算术、死亡后第 16 发、15 次实际收敛边沿及致死对 coalescing、trace 屏障只读性、原三回路无回归和证据归属。
 
 ### 实施中 oracle 与夹具调查记录
 
@@ -177,3 +177,36 @@ fire-only 精确为 `session=2 fire_sent=16 closed=1 protocol_errors=0 launcher_
 - 远端 Actor 实体/资源/动画/布娃娃/音频和真实死亡画面；
 - 动态 Cry 差分、跨机、公网、实体 Windows/macOS、真实 GPU 或全进程 Lua/core_app TSan；
 - 完整 CryENGINE v3.1.2 Build 1742 parity。长期目标继续 active。
+
+
+## 10. 实际实现与 Task 2 前半证据快照
+
+### 10.1 提交、评审和永久差异
+
+Task 1 实现提交为 `7f6afba85ec39f1ea0db8ef33ea0f3d0328d8199`；oracle 修正提交 `4446899e4676681922c69200897262d752b7832c` 是其祖先，三项评审合同修复提交为 `83ea4b7062f03fbaa078856948a32cb71c9c3317`。Task 2 从最后一个 SHA 开始；Task 1 与三项合同修复已独立 scoped 评审清洁。最终实现只改测试、CTest 和 CI 选择；临时生产变异全部反向 Edit 并按 SHA-256 恢复，永久生产行为差异为零。Snowflake pin `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`、wire/id/registry、生产 CLI、武器规则、源 scenario 和 single/reload/inflight 断言均未改变。
+
+当前快照只完成 Task 2 Step 1、八份文档同步和限定 focused 证据。controller 的 whole-branch 评审尚未调用；最终 focused 全选、全部 fuzz、no-tests、sanitizer、完整构建、未过滤全量、最终 HEAD 合同、最终状态事务和 push 全部 PENDING。macOS Snowflake **40** 只有本地配置合同，远端 macOS NOT RUN；生产 full-process Lua/core_app TSan 继续 NOT RUN。
+
+### 10.2 实际状态机、事件与加强后的证明
+
+LETHAL 在既有 READY、TLS/AUTH-v2/welcome 和初始 25 帧后以 sequence/projectile id 1..16 逐发发送 canonical BRCF；每发只接受同 level、同 projectile id 的 IMPACT RETIRE。第 15 发 RETIRE 后、第 16 发前的屏障以 30 秒共同 deadline 读取生产接收端完整 trace 行，内外读取循环都检查 deadline。它要求 DAMAGE 59、DEATH 60、RETIRE 61 的既定顺序以及目标 Aspect `health=-5 flags=1 valid=1 converged=1`，且对应 Aspect observed sequence 严格大于 BRCE health sequence；Aspect 可在 RETIRE 61 前后完成。fire-only 只读 trace 作调度，不创建/应用 receiver，最终接收证据仍属于正式生产客户端。
+
+真实 GREEN trace 严格含 DAMAGE 59/transaction=15/health=-5、DEATH 60、RETIRE 61/projectile=15，然后是 SPAWN 62/projectile=16、SHOT 63/transaction=16、RETIRE 64/projectile=16；DEATH 60 后没有新 DAMAGE/DEATH。最终 BRCE-only highwater 为 **63**，共享 Session 编号和 projectile RETIRE **64** 另行验证，二者不混写。最终 shots/damage/death/revive=`16/15/1/0`，spawn/retire/active=`16/16/0`，health/dead=`-5/1`，Aspect health/flags=`-5/1`，converged/convergences=`1/15`。
+
+`validate_lethal_convergence_arithmetic()` 不只检查总数：它要求 DAMAGE 59 前恰好 **14** 个 level-1 true 收敛边沿、全 trace 恰好 **15** 个；DAMAGE 59 与 DEATH 60 之间没有目标 Chaser Aspect 记录或 true 收敛；DEATH 后另有一个健康为 -5 且 sequence 严格有序的致死收敛边沿。因此证明为 **14 个普通边沿 + 1 个 coalesced 致死对边沿**，不是 16 个。两个真实 trace 的内存负副本分别插入致死对中间的目标 Aspect、以及把一个 pre-59 边沿移到尾部而保持总数 15，均被拒绝；这些明确只是 validator-only 负证据。
+
+`prepare_lethal_scenario()` 要求源中恰好一个行锚定 `1 key w 1\n`、零个既有 `150 key w 0\n`，只在计算位置插入一次，并核对结果 key-up 恰好一个、长度恰为原长加插入长、插入字节位置正确且移除插入后逐字节还原原文。重复插入点和预存 key-up 两个负夹具在三进程启动前均被拒绝。实际派生 scenario 仅依次含原 header/level、`1 key w 1`、`150 key w 0` 和 `1500 quit`；仓库源 scenario 不变。
+
+### 10.3 三项实际变异 RED、恢复和 GREEN
+
+每项均先成功构建，再运行唯一 lethal CTest 取得行为 RED；随后用相反 Edit 恢复同一处，`sha256sum -c` 对照变异前文件成功，再重跑 lethal GREEN。原始 `.diff`、before/mutated/restored SHA-256、build/CTest 日志及三进程证据均只存于排除目录 `build-baseline/projectile-lethal-task2-*`。
+
+1. **漏发 DEATH**：before/mutated SHA-256 为 `45559009f494c1146de2d5602fd6921ad1def572c3b981cb8174621b698f6a72` / `98ad67da1edc747b534b85734ff3002bca7ef8ded4f9bb11e5c475b6f5976d41`。RED 实际为 15 次 DAMAGE、0 次 DEATH，BRCE `health=-5 dead=0 highwater=59`，Aspect `health=-5 flags=1`，`combat_aspect_converged=0 convergences=14`；RETIRE 变为 60，pre-16 屏障在 30 秒界内失败。恢复后 1/1 GREEN（0.27 秒），事件与统计回到 59/60/61→62/63/64 和 63/15。
+2. **死亡目标继续扣血**：before/mutated 为 `4aeadb88c5bbe523b183efaf97ad98f5e2a27e543365116704d574a4650ce76e` / `c18d8b9b055b9a18b1d1971c82689940c73dc36c8942da479c932fa1a82d4109`。第 16 发和 fire-only 关闭仍完成，但 server `events_sent=66`（额外 DAMAGE 向两个连接各一份），生产 receiver 按 already-dead DAMAGE 规则 REJECTED，`errors=1`，所以没有客户端 health=-12 提交或最终 stats GREEN。恢复后 1/1 GREEN（0.28 秒）。
+3. **fire-only 停在 15**：before/mutated 为 `dd4994ffb555d2d3d91fa8f4f35d2ca50125684460e9257c59038ef03dd1f04d` / `5615929f72485bfcb90a084108421d4d1db9713d48afc44dcb080846619445bd`。实际生产 stats 为 fire/shots/BRCE highwater=`15/15/60`，damage/death=`15/1`，RETIRE 61 存在而 SPAWN 62/SHOT 63/RETIRE 64 均不存在；fire-only 正常关闭断言 RED。receiver SIGPIPE 是随后进程症状，不代替上述行为证据。恢复后 1/1 GREEN（0.28 秒）。
+
+### 10.4 focused 收据和交付边界
+
+干净基线的四目标构建通过，lethal+single+reload+inflight+CI semantics 为 **5/5 PASS（0.55 秒）**。三次恢复后 lethal 均单独 GREEN；最终三份 before SHA-256 再检查全部通过且 tracked diff 为空，最终同一 focused 选择为 **5/5 PASS（0.56 秒）**，verbose lethal 为 **1/1 PASS（0.27 秒）**。最终生产 receiver/server/fire-only 三进程均返回 0，server BRCE/BRPJ `events_sent/projectile_events_sent=64/64` 是两个接收者各一份，fire-only 精确为 `session=2 fire_sent=16 closed=1 protocol_errors=0 launcher_eof=1`，port 文件清理。
+
+新增 `CRY-NETWORK-PROJECTILE-PRODUCTION-LETHAL-001`，证据仅为 **source-derived + unit/focused + real core_app production-server/production-client Linux loopback**，不回溯升级旧条目。canonical REVIVE 与本切片无关；没有生产 BRCF、remote presentation、动态 Cry、跨机、实体平台或完整 CryENGINE parity 声明。逐命令、退出码和完整日志路径见 Task 2 report。

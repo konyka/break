@@ -4,7 +4,7 @@
 
 `break_kernel` 现已提供固定物品表、事务式背包和每 Actor 武器状态机。物品与武器 id 都是 1..64；表内嵌在 `BreakKernel`，运行中的物品和武器操作不动态分配内存。
 
-`break_kernel_weapon_fire()` 仍只生成开火意图；`break_kernel_combat_fire()` 现已在意图被接受后调用窄命中提供者，并在命中时执行权威生命/死亡事务。即时命中的库、通用 Snowflake Session 和 `core_app` 可选生产接线已经存在；生产服务端与独立测试客户端的真实进程 loopback 已验收。匀速、单点、首次碰撞销毁的 projectile 及其延迟伤害回路也已交付；完整 projectile 类型/表现、完整生产客户端和跨机验收仍未完成。正式 `core_app --connect` 现已在固定 User/Chaser 身份边界内接收 canonical BRCE，并维护独立只读 combat Aspect 健康/flags 投影及 BRCE/Aspect 有序收敛；当前 combat Aspect 接收缺口已由 focused 与 fresh 最终门禁证实，whole-branch 最终评审无开放发现；仅 CI/远端交付仍待完成。这不等于生产 BRCF、通用 Aspect/身份或远端 Actor 表现已交付，详见文末 2026-12-11 BRCE 与 combat Aspect 记录。`BreakKernelFireIntent.damage` 完全来自宿主定义的武器配置，客户端报文不能提供伤害值。
+`break_kernel_weapon_fire()` 仍只生成开火意图；`break_kernel_combat_fire()` 现已在意图被接受后调用窄命中提供者，并在命中时执行权威生命/死亡事务。即时命中的库、通用 Snowflake Session 和 `core_app` 可选生产接线已经存在；生产服务端与独立测试客户端的真实进程 loopback 已验收。匀速、单点、首次碰撞销毁的 projectile 及其延迟伤害回路也已交付；完整 projectile 类型/表现、完整生产客户端和跨机验收仍未完成。正式 `core_app --connect` 现已在固定 User/Chaser 身份边界内接收 canonical BRCE，并维护独立只读 combat Aspect 健康/flags 投影及 BRCE/Aspect 有序收敛。后续独立 LETHAL 切片已在真实生产服务端/生产客户端回路实测 16 发、15 次伤害、唯一 DEATH 和死亡后第 16 发无新伤害；Task 1/合同修复及三项变异恢复后的 focused 为 GREEN，但当前 whole-branch 评审与完整交付仍 PENDING。这不等于生产 BRCF、生产 REVIVE、通用 Aspect/身份或远端 Actor 表现已交付，详见文末 2026-12-11 BRCE、combat Aspect 与 LETHAL 记录。`BreakKernelFireIntent.damage` 完全来自宿主定义的武器配置，客户端报文不能提供伤害值。
 
 ## 公开 API
 
@@ -371,3 +371,18 @@ Task 2 评审另以真实 CSNP send OVERLOAD、真实 CSNP encode failure 和第
 本次 Step 6 本地状态提交只记录上述已完成首轮推送，不包含自身 SHA，也不声称自身已推送。其精确 HEAD 必须重新通过 crash-build/contract-compat/CTest-config，再由 controller 普通 fast-forward 并以 `ls-remote` 核对；最终 SHA 仅由 controller 的最终远端输出/回复给出。Step 6 在 controller 最终推送前保持 PENDING，避免自引用递归。
 
 这不改变本地结果注入不是 allocator exhaustion/CLI 注入、canonical DEATH/REVIVE 不是生产服务端证据、macOS 39 仅配置和生产 full-process Lua/core_app TSan NOT RUN 的边界；长期缺口继续开放。
+
+
+## 补充（2026-12-11）：真实生产组合的 projectile 致死回路
+
+实现提交 `7f6afba85ec39f1ea0db8ef33ea0f3d0328d8199` 和三项评审合同修复 `83ea4b7062f03fbaa078856948a32cb71c9c3317` 新增唯一 `test_core_app_network_remote_projectile_production_lethal` 与 `combat-projectile-fire-only-lethal`。Task 1 和合同修复已独立 scoped 评审清洁；Task 2 当前 BASE 为后者。永久提交只改测试/CTest/CI 选择，不改权威生产行为、wire/id/registry、生产 CLI、Snowflake pin 或源 scenario。
+
+LETHAL 在同一 level 对 sequence/projectile id 1..16 逐发发送 canonical BRCF 并等待匹配 IMPACT RETIRE。第 15 发后、第 16 发前的 30 秒有界完整行 trace 屏障要求 DAMAGE 59、DEATH 60、RETIRE 61 以及目标 Aspect health=-5/flags=1/valid=1/converged=1，且 Aspect observed sequence 严格晚于 BRCE health sequence；内外读取循环均受共同 deadline 约束。fire-only 不创建或应用 receiver，只作调度。
+
+最终真实顺序为 **DAMAGE 59 → DEATH 60 → RETIRE 61 → SPAWN 62 → SHOT 63 → RETIRE 64**，DEATH 后没有新 DAMAGE/DEATH。生产端 shots/damage/death/revive=`16/15/1/0`，spawned/retired/active=`16/16/0`，health=-5、dead=1，Aspect health=-5/flags=1，converged=1。BRCE-only highwater 是 **63**；共享 Session 编号/ projectile RETIRE **64** 单独断言，不能写成 BRCE 64。
+
+真实收敛是 **14 个普通 DAMAGE 边沿 + 1 个 coalesced 致死 DAMAGE/DEATH 对边沿 = 15**。共享 validator 精确要求 14 个 pre-59 边沿、15 个总边沿、致死对之间无目标 Aspect/true 收敛及之后的严格有序致死边沿；两个 validator-only 负副本分别验证插入中间 Aspect、移动 pre-59 边沿而保持总数都会被拒绝。派生 scenario 另有 exactly-once 插入、长度/位置/移除后原文逐字节恢复验证，以及重复插入点和预存 key-up 两个 pre-launch 负夹具。
+
+三项独立变异均构建成功后取得实际 lethal RED，再反向 Edit、SHA-256 精确恢复并 GREEN：漏 DEATH 得 death=0、BRCE dead=0/Aspect flags=1/converged=0 和有界屏障失败；允许死亡目标扣血使 server events_sent=66，生产 receiver 对 already-dead DAMAGE REJECTED，未观察到客户端 health=-12 提交；循环停在 15 得 fire/shots/highwater=15/15/60，缺 62/63/64，后续 receiver SIGPIPE 仅为次级症状。最终 focused **5/5 PASS（0.56 秒）** 覆盖 lethal、原 single/reload/inflight 和 CI 配置；verbose lethal **1/1 PASS（0.27 秒）**。
+
+新增 **`CRY-NETWORK-PROJECTILE-PRODUCTION-LETHAL-001`**，证据仅为 **source-derived + unit/focused + real core_app production-server/production-client Linux loopback**，不回溯升级旧条目。canonical REVIVE 与本项无关；生产 BRCF、生产 REVIVE、通用身份、远端实体/表现、动态 Cry、跨机和实体平台仍未交付。当前 whole-branch 评审、完整 focused/fuzz/no-tests/sanitizer、完整全量、最终 HEAD 合同和 push 均 PENDING；macOS **40** 仅配置，生产 full-process Lua/core_app TSan NOT RUN。详细命令和原始日志见 Task 2 report 的 `build-baseline/projectile-lethal-task2-*` 引用。
