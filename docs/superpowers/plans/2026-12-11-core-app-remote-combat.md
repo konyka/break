@@ -532,7 +532,7 @@ git commit -m "feat(core_app): receive authoritative combat events"
 
 调用 `superpowers:requesting-code-review`，以规格提交 `2409c2f0055563e1df6fc2b0c205f8e9cf0190b6` 为明确 BASE 审查到当前 HEAD 的计划、实现、测试和文档，并提供真实测试输出。Critical/Important 必须先有具体 RED 再修复并 scoped 复审；Minor 逐项分诊。最终需 Ready=Yes，零未关闭 Critical/Important/Minor，否则不得推送。
 
-文档事实同步、whole-branch 独立评审和一轮修复均已完成。agent-787 首轮为零 Critical/Important、三个 delivery-blocking Minor；修复提交 `750b1d321b810f8b89e9162b847fc1eb33055986` 后，同一 reviewer 的 scoped 复审确认三项全部 **ADDRESSED**、无新破坏，原 deferred Minor（wrong-outer-version/malformed production CLI branches and absence of early rejected business trace）已通过真实生产 CLI+组件负例、显式无业务 trace 断言及 decode-guard RED/恢复 GREEN 解决，零未关闭 Critical/Important/Minor。BRCF、生产战斗 Aspect、通用身份、真实远端 Actor 表现与动态 Cry 保持开放；macOS Snowflake **37** 仅为选择配置。CI/PR、Steps 5–6 和远端交付保持 PENDING/NOT RUN。
+文档事实同步、whole-branch 独立评审和一轮修复均已完成。agent-787 首轮为零 Critical/Important、三个 delivery-blocking Minor；修复提交 `750b1d321b810f8b89e9162b847fc1eb33055986` 后，同一 reviewer 的 scoped 复审确认三项全部 **ADDRESSED**、无新破坏，原 deferred Minor（wrong-outer-version/malformed production CLI branches and absence of early rejected business trace）已通过真实生产 CLI+组件负例、显式无业务 trace 断言及 decode-guard RED/恢复 GREEN 解决，零未关闭 Critical/Important/Minor。BRCF、生产战斗 Aspect、通用身份、真实远端 Actor 表现与动态 Cry 保持开放；macOS Snowflake **37** 仅为选择配置。首轮 Step 5 已完成：远端由 `43de64387f87d25472bc015b1fc468e9df2ad92d` 普通 fast-forward 到 `201271a53977d30eab8b2783689c8d4ec8f166d8`，post-push `ls-remote` 一致；CI NOT RUN（无 Actions 行，不是 PASS），PR=`[]` 且未创建。Step 6 的最终状态 HEAD 仍须重新通过三项合同，再由 controller 普通 fast-forward 并核对最终 SHA；该后续交付 PENDING。
 
 - [x] **Step 2: focused、全部 fuzz、no-tests 和 sanitizer**
 
@@ -609,7 +609,9 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 3/3 PASS。文档再次改变 HEAD 时必须重跑；不把旧 SHA 的合同结果转移给新 HEAD。
 
-- [ ] **Step 5: 普通 fast-forward 推送和远端核对**
+- [x] **Step 5: 普通 fast-forward 推送和远端核对**
+
+首轮实际收据：推送前远端为 `43de64387f87d25472bc015b1fc468e9df2ad92d`，普通 fast-forward 后 `origin/cryengine-behavior-parity` 为 `201271a53977d30eab8b2783689c8d4ec8f166d8`；post-push `ls-remote` 精确匹配该 SHA。没有强推或 master 合并。`gh run list --repo konyka/break --branch cryengine-behavior-parity --limit 20` 无返回行，CI **NOT RUN**，不是 PASS；PR 查询为 `[]`，未创建 PR。这只关闭首轮推送，不代表后续最终状态 HEAD 已交付。
 
 推送前远端必须仍是本地祖先且工作树干净；远端前进则停止并重新核实，不强推。
 
@@ -626,7 +628,7 @@ Actions 为空记 CI NOT RUN，不是 PASS；不自动创建 PR。记录完整�
 
 - [ ] **Step 6: 最终状态文档事务**
 
-记录首轮验证提交 SHA、实际 CI/PR 和剩余边界。最终状态提交不得预写自身 SHA；在该提交上重跑 Step 4 的三项合同，再按 Step 5 做普通 fast-forward 和 `ls-remote` 核对。最终完整 SHA 只由实际提交/远端输出写入交付回复。长期 CryENGINE parity 继续 active，不调用长期目标完成。
+记录首轮验证提交 SHA、实际 CI/PR 和剩余边界。本轮只完成本地最终状态文档、正常提交及该新 HEAD 上的三项合同；复选框保持未勾选，直到 controller 完成后续普通 fast-forward 和 `ls-remote` 核对。最终状态提交不得预写自身 SHA，也不得声称该提交已推送。最终完整 SHA 只由实际提交/远端输出写入交付回复。长期 CryENGINE parity 继续 active，不调用长期目标完成。
 
 ## 计划自审记录
 
@@ -652,4 +654,4 @@ Actions 为空记 CI NOT RUN，不是 PASS；不自动创建 PR。记录完整�
 - [x] 首轮未过滤 **660** 项实际 **655 PASS + 4 SKIP + 1 FAIL（377.74 秒）**，唯一失败为规格中性命名合同（`07-full-ctest.log`）。仅将原规格“受限角色称谓”改为“角色生命”，覆盖合同 1/1 GREEN（3.48 秒）；随后完整重跑为 **660 total = 656 执行 PASS + 4 个既有 SKIP + 0 FAIL（378.59 秒）**（`08-full-ctest-after-naming-fix.log`）。SKIP 为 D3D12 dependency gate 和三个 core_app NM 能力合同，不计 PASS；两次运行不合并。
 - [x] 全量后默认 no-tests 复建通过（`09-no-tests-after-full.log`），naming/source-encoding/CI semantics **3/3 PASS（3.54 秒）**（`10-repo-contracts.log`）；`git diff --check` 通过（`11-diff-and-status.log`）。
 
-Step 4 仍按上方事务执行：先提交八个验证文档，再在该确切提交上运行三项合同。完整提交 SHA、实际输出和退出状态只在产生后写入 excluded Task 3 report；不在待提交文档里预写自身 SHA 或合同结果。Step 5/6、CI/PR 与远端交付不得由此标记完成。
+Step 4 已按上方事务执行，两个实际验证 HEAD 及各自合同输出均写入 excluded Task 3 report。首轮 Step 5 的远端 SHA、CI NOT RUN 和 PR=[] 见上文；Step 6 的最终状态提交只记录这些既有首轮收据，不预写自身 SHA 或声称自身已推送。最终状态 HEAD 须重跑三项合同，再由 controller 完成普通 fast-forward 和 `ls-remote`；此前不得标记 Step 6 或最终交付完成。

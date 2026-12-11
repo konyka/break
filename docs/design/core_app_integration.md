@@ -2922,7 +2922,7 @@ Task 1 的合法 DAMAGE 在 apply 桩上取得直接行为 RED（1/10 PASS），
 
 canonical peer 到真实生产 CLI 的正常、早期/冲突拒绝、四类无效输入和 level 2 换代证明全部四种 kind、完全相同重放及 INVALID 错误矩阵；四类无效输入均为实际 CLI=2、errors=1、业务镜像全零且无业务 trace。`combat_trace_failure` 明确只是 `test_core_app_remote_driver` 的组件证据：两次 run 都 FAILED、errors=0、已提交 health=93/valid=1 保留，不属于上述生产 CLI 证据。真实 core_app 生产服务端到生产客户端的三个三进程组合只证明 SHOT/DAMAGE，单发/reload/inflight 的 shots/damage/highwater 为 `1/1/3`、`2/2/7`、`2/1/5`。不得把 canonical DEATH/REVIVE 写成生产服务端证据。
 
-`CRY-NETWORK-REMOTE-COMBAT-001` 不回溯升级旧条目。生产 BRCF、战斗 Aspect、通用身份、真实远端 Actor 实体/资源/动画/布娃娃/音频/死亡表现及动态 Cry 仍开放；macOS Snowflake **37** 仅配置。Task 3 whole-branch 最终评审与 final-code 门禁见下文；验证提交的最终 HEAD 合同由 Task 3 report 记录。CI/PR、Steps 5–6 与远端交付均 PENDING/NOT RUN；生产三进程 full-process Lua/core_app TSan 继续 NOT RUN，长期精确 CryENGINE parity 继续 active。
+`CRY-NETWORK-REMOTE-COMBAT-001` 不回溯升级旧条目。生产 BRCF、战斗 Aspect、通用身份、真实远端 Actor 实体/资源/动画/布娃娃/音频/死亡表现及动态 Cry 仍开放；macOS Snowflake **37** 仅配置。Task 3 whole-branch 最终评审与 final-code 门禁见下文；验证提交的最终 HEAD 合同由 Task 3 report 记录。首轮 Step 5 已普通 fast-forward 至 `201271a53977d30eab8b2783689c8d4ec8f166d8` 并经 post-push `ls-remote` 确认；CI NOT RUN（无 Actions 行，不是 PASS），PR=`[]` 且未创建。最终状态 HEAD 不预写自身 SHA，须重跑三项合同后再由 controller fast-forward，后续 Step 6 交付 PENDING。生产三进程 full-process Lua/core_app TSan 继续 NOT RUN，长期精确 CryENGINE parity 继续 active。
 
 
 ### BRCE remote 宿主的最终评审和验证（2026-12-11）
@@ -2933,4 +2933,4 @@ Task 3 新鲜结果为 focused **10/10（5.60 秒）**、fuzz **36/36（6.64 秒
 
 首轮完整 **660 = 655 执行 PASS + 4 SKIP + 1 FAIL（377.74 秒）**，唯一失败是规格中性命名合同。仅把“受限角色称谓”改为“角色生命”，1/1 覆盖 GREEN 后完整复跑为 **660 = 656 执行 PASS + 4 个既有 SKIP + 0 FAIL（378.59 秒）**；SKIP 不计 PASS。全量后 no-tests 和 naming/source-encoding/CI semantics **3/3（3.54 秒）**通过。两次 sanitizer 构建的初次 exit 2 均已定位为自动 regeneration 前的陈旧 Makefile 目标规则，单项 probe 与原完整构建留档通过，没有生产或测试改动。
 
-证据根为 `build-baseline/task3-final-20261211-163524/`、`build-combat-asan/task3-final-20261211-163524/`、`build-combat-tsan/task3-final-20261211-163524/`。完整命令/时间、验证提交 SHA 和该 HEAD 的最终合同输出见 Task 3 report；不预写自身提交结果。CI/PR、Steps 5–6 和远端交付仍 PENDING/NOT RUN，长期 CryENGINE parity 继续 active。
+证据根为 `build-baseline/task3-final-20261211-163524/`、`build-combat-asan/task3-final-20261211-163524/`、`build-combat-tsan/task3-final-20261211-163524/`。完整命令/时间、验证提交 SHA 和该 HEAD 的最终合同输出见 Task 3 report；不预写自身提交结果。首轮 Step 5 已到 `201271a53977d30eab8b2783689c8d4ec8f166d8` 并经 `ls-remote` 确认，CI NOT RUN、PR=`[]`；Step 6 最终状态 HEAD 不预写自身 SHA 或声称已推送，其合同和后续 fast-forward 按实际结果记录，长期 CryENGINE parity 继续 active。

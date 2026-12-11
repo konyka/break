@@ -324,7 +324,7 @@ Task 1 直接测试从桩行为 **1/10 PASS（9 FAIL）** 转为 **10/10 PASS**�
 
 canonical test peer→正式生产 CLI 实际顺序为 SHOT=1、DAMAGE=2/health=93、相同 DAMAGE 重放、致死 DAMAGE=3、DEATH=4、REVIVE=5、level 2 换代、DAMAGE=6/health=93，最终 shots/damage/death/revive/duplicates/highwater=`1/3/1/1/1/6`。真实生产服务端→正式生产客户端证据分开：单发 shots/damage/highwater=`1/1/3`，reload=`2/2/7`，inflight=`2/1/5`；三者最终均为 target=4294967298、新代 health=93、dead=0、valid=1，death/revive/duplicates=0。**DEATH/REVIVE 只有直接和 canonical-peer 证据，不是真实生产服务端证据。**
 
-新增独立 parity 条目 `CRY-NETWORK-REMOTE-COMBAT-001`，证据分开限定为 **source-derived + unit/focused + real production-client/canonical-test-peer Linux loopback** 与 **real core_app production-server/production-client Linux loopback**，不回溯升级旧条目。BRCF、生产战斗 Aspect、通用身份、远端 Actor 实体/资源/动画/布娃娃/音频/死亡表现和动态 Cry 继续开放。macOS Snowflake **37** 仅为选择配置；最终评审及 Task 3 final-code 门禁见下文实测记录，验证提交的最终 HEAD 合同由 Task 3 report 记录。CI/PR、Steps 5–6 和远端交付均 PENDING/NOT RUN，长期精确 CryENGINE parity 继续 active。
+新增独立 parity 条目 `CRY-NETWORK-REMOTE-COMBAT-001`，证据分开限定为 **source-derived + unit/focused + real production-client/canonical-test-peer Linux loopback** 与 **real core_app production-server/production-client Linux loopback**，不回溯升级旧条目。BRCF、生产战斗 Aspect、通用身份、远端 Actor 实体/资源/动画/布娃娃/音频/死亡表现和动态 Cry 继续开放。macOS Snowflake **37** 仅为选择配置；最终评审及 Task 3 final-code 门禁见下文实测记录，验证提交的最终 HEAD 合同由 Task 3 report 记录。首轮 Step 5 已普通 fast-forward 至 `201271a53977d30eab8b2783689c8d4ec8f166d8`，post-push `ls-remote` 一致；CI NOT RUN（无 Actions 行，不是 PASS），PR=`[]` 且未创建。最终状态提交不预写自身 SHA，须在最新 HEAD 重跑三项合同后再由 controller fast-forward；该后续交付 PENDING，长期精确 CryENGINE parity 继续 active。
 
 
 ### BRCE 切片的最终评审与本地门禁（2026-12-11）
@@ -335,4 +335,4 @@ canonical test peer→正式生产 CLI 实际顺序为 SHOT=1、DAMAGE=2/health=
 
 两种 no-tests、完整普通构建和全部显式 fuzz targets 均通过。首轮未过滤 660 项为 **655 PASS + 4 SKIP + 1 FAIL（377.74 秒）**，唯一失败来自规格“受限角色称谓”触发中性命名合同；只改为“角色生命”，覆盖合同 1/1 GREEN 后，完整复跑为 **660 total = 656 执行 PASS + 4 个既有 SKIP + 0 FAIL（378.59 秒）**。SKIP 为 D3D12 dependency gate 和三个 core_app NM 能力合同，不计 PASS。全量后 no-tests 与 naming/source-encoding/CI semantics **3/3（3.54 秒）**通过。详见规格 §11 和 Task 3 report 的逐命令记录。
 
-验证文档提交和最终 HEAD 三项合同的完整 SHA/输出只在实际产生后写入 Task 3 report；CI/PR、Steps 5–6 和远端交付保持 PENDING/NOT RUN。上述结果不关闭完整武器/生产客户端或长期 CryENGINE parity。
+验证文档提交和最终 HEAD 三项合同的完整 SHA/输出只在实际产生后写入 Task 3 report。首轮 Step 5 已到 `201271a53977d30eab8b2783689c8d4ec8f166d8` 并经 `ls-remote` 确认，CI NOT RUN、PR=`[]`；Step 6 最终状态 HEAD 不预写自身 SHA 或声称已推送，其合同和后续 fast-forward 由实际执行决定。上述结果不关闭完整武器/生产客户端或长期 CryENGINE parity。

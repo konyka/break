@@ -2,7 +2,7 @@
 
 日期：2026-12-11
 
-状态：Tasks 1–2、最终评审修复和 Task 3 本地 final-code 门禁已有实际记录，见 §10–11；验证提交后的最终 HEAD 合同、完整 SHA 和实际输出由 Task 3 report 在该 HEAD 上记录，不在文档提交中预写自身结果。本文件只覆盖正式生产客户端对 canonical BRCE 的接收、幂等、只读战斗镜像和换代。生产客户端 BRCF 开火、战斗 Aspect 接收、远端 Actor 画面及完整 CryENGINE parity 不在本切片内。CI、Steps 5–6 与远端交付仍为 PENDING/NOT RUN；本文件不是远端交付声明。
+状态：Tasks 1–2、最终评审修复和 Task 3 本地 final-code 门禁已有实际记录，见 §10–11；验证提交后的最终 HEAD 合同、完整 SHA 和实际输出由 Task 3 report 在该 HEAD 上记录，不在文档提交中预写自身结果。本文件只覆盖正式生产客户端对 canonical BRCE 的接收、幂等、只读战斗镜像和换代。生产客户端 BRCF 开火、战斗 Aspect 接收、远端 Actor 画面及完整 CryENGINE parity 不在本切片内。首轮 Step 5 已完成：远端从 `43de64387f87d25472bc015b1fc468e9df2ad92d` 普通 fast-forward 到 `201271a53977d30eab8b2783689c8d4ec8f166d8`，post-push `ls-remote` 一致；CI NOT RUN（无 Actions 行）、PR=`[]`，无强推或 master 合并。Step 6 的最终状态提交不预写自身 SHA，须在其实际 HEAD 重跑三项合同后再由 controller fast-forward；该后续交付 PENDING，本文件不是最终远端交付声明。
 
 ## 1. 目标、基线与证据边界
 
@@ -287,7 +287,7 @@ canonical 正常 CLI 用例实际覆盖 level 1 SHOT event=1、DAMAGE event=2 he
 
 - 原 deferred Minor（wrong-outer-version/malformed production CLI branches and absence of early rejected business trace lack focused coverage）已由 `750b1d321b810f8b89e9162b847fc1eb33055986` 的 focused 覆盖和受控 decode-guard RED/恢复 GREEN 关闭；四类无效输入均经过真实生产 CLI 与组件 driver，早期/无效用例显式断言无业务 trace。agent-787 的 scoped 复审确认三项发现全部 ADDRESSED、无新破坏，deferred Minor 已解决。
 - BRCF 生产客户端开火、生产战斗 Aspect、通用多人/NPC/跨 World 身份、真实远端 Actor 实体/资源/动画/布娃娃/音频/死亡画面、Cry `PostRemoteSpawn()`/远端 Launch 与动态 Cry 差分继续开放。
-- macOS Snowflake 仅配置为 **37** 项，远端 macOS NOT RUN。Task 3 whole-branch 评审和 final-code focused/fuzz/no-tests/适用 sanitizer/完整构建/未过滤全量/仓库合同已有 §11 的新鲜结果；验证提交上的最终 HEAD 合同只在实际运行后写入 Task 3 report。CI/PR、Steps 5–6 和 fast-forward 远端交付均 PENDING/NOT RUN；生产三进程 full-process Lua/core_app TSan 继续 NOT RUN。不得从 Tasks 1–2 或前序切片推断结果，长期精确 CryENGINE parity 继续 active。
+- macOS Snowflake 仅配置为 **37** 项，远端 macOS NOT RUN。Task 3 whole-branch 评审和 final-code focused/fuzz/no-tests/适用 sanitizer/完整构建/未过滤全量/仓库合同已有 §11 的新鲜结果；验证提交上的最终 HEAD 合同只在实际运行后写入 Task 3 report。首轮普通 fast-forward 已到 `201271a53977d30eab8b2783689c8d4ec8f166d8` 并经 `ls-remote` 核对；CI NOT RUN（无 Actions 行，不是 PASS），PR=`[]`。最终状态 HEAD 的三项合同与后续 fast-forward 仍须按 Step 6 执行，最终 SHA 不预写；生产三进程 full-process Lua/core_app TSan 继续 NOT RUN。不得从 Tasks 1–2 或前序切片推断结果，长期精确 CryENGINE parity 继续 active。
 
 
 ## 11. Task 3 final-code 门禁实测（2026-12-11）
@@ -306,4 +306,4 @@ canonical 正常 CLI 用例实际覆盖 level 1 SHOT event=1、DAMAGE event=2 he
 - **未过滤全量最终 GREEN**：修复后重新运行完整 660 项，实测 **660 total = 656 个执行 PASS + 4 个既有 SKIP + 0 FAIL（378.59 秒）**，见 `08-full-ctest-after-naming-fix.log`。四个 SKIP 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计 PASS。首轮 RED 和最终 GREEN 不合并，也没有沿用前序切片的 658 项。
 - **全量后构建与仓库合同**：默认 no-tests `core_app` 再次通过（0.221 秒，`09-no-tests-after-full.log`）；naming/source-encoding/CI semantics **3/3 PASS（3.54 秒）**，见 `10-repo-contracts.log`。`git diff --check` 通过，Step 3 时只有上述规格 naming 修复尚未提交（`11-diff-and-status.log`）。
 
-Step 4 的验证文档提交 SHA、该确切 HEAD 上 crash-build/contract-compat/CTest-config 的实际命令和结果只在执行后写入 `.superpowers/sdd/2026-12-11-core-app-remote-combat/task-3-report.md`，不在待提交文档中预写。CI/PR、push/`ls-remote`、Steps 5–6 和远端交付继续 PENDING/NOT RUN。BRCF、生产战斗 Aspect、通用身份、真实远端 Actor 表现、动态 Cry 和长期完整 CryENGINE parity 的既有边界不变。
+Step 4 的验证文档提交 SHA、该确切 HEAD 上 crash-build/contract-compat/CTest-config 的实际命令和结果只在执行后写入 `.superpowers/sdd/2026-12-11-core-app-remote-combat/task-3-report.md`，不在待提交文档中预写。首轮 Step 5 已普通 fast-forward 到 `201271a53977d30eab8b2783689c8d4ec8f166d8` 并经 post-push `ls-remote` 确认，旧远端为 `43de64387f87d25472bc015b1fc468e9df2ad92d`；CI NOT RUN、PR=`[]`，无强推/master 合并。Step 6 最终状态提交不预写自身 SHA 或声称自身已推送；其实际合同和后续 controller fast-forward 另行记录。BRCF、生产战斗 Aspect、通用身份、真实远端 Actor 表现、动态 Cry 和长期完整 CryENGINE parity 的既有边界不变。
