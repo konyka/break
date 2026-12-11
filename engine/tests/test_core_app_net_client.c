@@ -17,6 +17,7 @@
  * without creating a receiver of its own; "combat-projectile-fire-only-reload"
  * completes one shot in each of two generations over the same connection;
  * "combat-projectile-fire-only-inflight" changes level with the first shot active;
+ * "combat-projectile-fire-only-lethal" drives the production target through death;
  * fire-only modes use CORE_APP_TEST_REMOTE_COMBAT_TRACE as a bounded convergence barrier;
  * "combat" exchanges authenticated BRCF requests and BRCE/Aspect results with the combat server;
  * "world" exchanges
@@ -50,6 +51,8 @@
  *        test_core_app_net_client PORT_FILE REPORT_FILE combat-projectile-fire-only-reload
  *        SERVER_TRACE RECEIVER_SESSION [--trace PATH]
  *        test_core_app_net_client PORT_FILE REPORT_FILE combat-projectile-fire-only-inflight
+ *        SERVER_TRACE RECEIVER_SESSION [--trace PATH]
+ *        test_core_app_net_client PORT_FILE REPORT_FILE combat-projectile-fire-only-lethal
  *        SERVER_TRACE RECEIVER_SESSION [--trace PATH]
  *        test_core_app_net_client PORT_FILE REPORT_FILE directory-resolve
  *        EXPECTED_SLOT CANDIDATE_SLOT CA CERT KEY
@@ -311,6 +314,90 @@ static bool wait_remote_aspect_converged(const char *path, u64 expected_level) {
                     strcmp(line + used - suffix_size, suffix) == 0) {
                     found = true;
                 }
+                used = 0u;
+            }
+        }
+        if (!found) {
+            struct timespec pause = {0, 1000000L};
+            nanosleep(&pause, NULL);
+        }
+    }
+    if (file) fclose(file);
+    return found;
+}
+
+static bool wait_remote_lethal_converged(const char *path, u64 expected_level) {
+    u64 deadline;
+    FILE *file = NULL;
+    char line[2048];
+    size_t used = 0u;
+    bool damage_seen = false;
+    bool death_seen = false;
+    bool retire_seen = false;
+    bool aspect_seen = false;
+    bool aspect_converged = false;
+    bool found = false;
+    u64 lethal_aspect_sequence = 0u;
+    if (!path || path[0] == '\0' || expected_level != 1u) return false;
+    deadline = now_ms() + 30000u;
+    while (!found && now_ms() < deadline) {
+        if (!file) file = fopen(path, "rb");
+        if (file) {
+            while (!found) {
+                char *got = fgets(line + used, (int)(sizeof(line) - used), file);
+                if (!got) {
+                    clearerr(file);
+                    break;
+                }
+                used += strlen(line + used);
+                if (used == 0u || line[used - 1u] != '\n') {
+                    if (used < sizeof(line) - 1u) continue;
+                    used = 0u;
+                    continue;
+                }
+                if (!damage_seen &&
+                    strstr(line,
+                           "event=network_client_combat kind=damage event_id=59 level=1 transaction=15 source=4294967297 target=4294967298 weapon=1 health=-5 dead=0 valid=1\n")) {
+                    damage_seen = true;
+                }
+                if (damage_seen && !death_seen &&
+                    strstr(line,
+                           "event=network_client_combat kind=death event_id=60 level=1 transaction=15 source=4294967297 target=4294967298 weapon=1 health=-5 dead=1 valid=1\n")) {
+                    death_seen = true;
+                }
+                if (death_seen && !retire_seen &&
+                    strstr(line,
+                           "event=network_client_projectile kind=retire event_id=61 projectile=15 level=1 active=0\n")) {
+                    retire_seen = true;
+                }
+                if (death_seen && !aspect_seen &&
+                    strstr(line, "event=network_client_aspect target=4294967298 epoch=") &&
+                    strstr(line, " health=-5 flags=1 valid=1 converged=1\n")) {
+                    const char *field = strstr(line, " sequence=");
+                    unsigned long long sequence = 0u;
+                    if (field && sscanf(field, " sequence=%llu", &sequence) == 1) {
+                        aspect_seen = true;
+                        lethal_aspect_sequence = (u64)sequence;
+                    }
+                }
+                if (aspect_seen &&
+                    strstr(line,
+                           "event=network_client_combat_convergence level=1 combat_health=-5 combat_sequence=") &&
+                    strstr(line, " aspect_health=-5 aspect_sequence=") &&
+                    strstr(line, " converged=1\n")) {
+                    const char *combat_field = strstr(line, " combat_sequence=");
+                    const char *aspect_field = strstr(line, " aspect_sequence=");
+                    unsigned long long combat_sequence = 0u;
+                    unsigned long long aspect_sequence = 0u;
+                    if (combat_field && aspect_field &&
+                        sscanf(combat_field, " combat_sequence=%llu", &combat_sequence) == 1 &&
+                        sscanf(aspect_field, " aspect_sequence=%llu", &aspect_sequence) == 1 &&
+                        (u64)aspect_sequence == lethal_aspect_sequence &&
+                        (u64)aspect_sequence > (u64)combat_sequence) {
+                        aspect_converged = true;
+                    }
+                }
+                found = retire_seen && aspect_converged;
                 used = 0u;
             }
         }
@@ -2139,7 +2226,8 @@ static void combat_fire_only_process(CombatClient *client, const BreakNetEnvelop
 typedef enum CombatFireOnlyMode {
     COMBAT_FIRE_ONLY_ONCE,
     COMBAT_FIRE_ONLY_RELOAD,
-    COMBAT_FIRE_ONLY_INFLIGHT
+    COMBAT_FIRE_ONLY_INFLIGHT,
+    COMBAT_FIRE_ONLY_LETHAL
 } CombatFireOnlyMode;
 
 static bool combat_fire_only_wait_frame(CombatClient *client, u64 level,
@@ -2242,7 +2330,8 @@ static bool combat_fire_only_wait_second_level(CombatClient *client, bool *close
     return false;
 }
 
-static bool combat_fire_only_wait_retire(CombatClient *client, u64 level, bool *closed) {
+static bool combat_fire_only_wait_retire_id(CombatClient *client, u64 level,
+                                            u64 projectile_id, bool *closed) {
     u64 deadline = now_ms() + 30000u;
     while (client->protocol_errors == 0u && now_ms() < deadline) {
         BreakNetEnvelope env;
@@ -2269,7 +2358,8 @@ static bool combat_fire_only_wait_retire(CombatClient *client, u64 level, bool *
             return false;
         }
         if (event.kind == BREAK_PROJECTILE_REPLICA_RETIRE &&
-            event.projectile_id == 1u && event.level_generation == level) {
+            event.retirement == BREAK_PROJECTILE_RETIRE_IMPACT &&
+            event.projectile_id == projectile_id && event.level_generation == level) {
             return true;
         }
     }
@@ -2401,7 +2491,8 @@ static void scenario_combat_projectile_fire_only_mode(const char *server_trace,
     CombatClient client;
     memset(&client, 0, sizeof(client));
     client.connection.fd = -1;
-    u32 expected_fires = mode == COMBAT_FIRE_ONLY_ONCE ? 1u : 2u;
+    u32 expected_fires = mode == COMBAT_FIRE_ONLY_LETHAL ? 16u :
+                         mode == COMBAT_FIRE_ONLY_ONCE ? 1u : 2u;
     u32 fire_sent = 0u;
     bool closed = false;
     bool launcher_eof = false;
@@ -2425,85 +2516,102 @@ static void scenario_combat_projectile_fire_only_mode(const char *server_trace,
     check(ready, "fire_only_snapshot_and_fixture_frames");
     if (!ready) goto report;
     check_welcome(&client.connection, "fire-only");
-    if (mode != COMBAT_FIRE_ONLY_ONCE) {
-        ready = client.has_snapshot && client.snapshot.level_generation == 1u;
-        check(ready, mode == COMBAT_FIRE_ONLY_INFLIGHT ? "fire_only_inflight_initial_level"
-                                                       : "fire_only_reload_initial_level");
-        if (!ready) goto report;
-    }
-    if (mode == COMBAT_FIRE_ONLY_INFLIGHT) {
-        ready = combat_fire_only_wait_frame(&client, 1u, 450u, &closed);
-        check(ready, "fire_only_inflight_frame_450");
-        if (!ready) goto report;
-    }
-    if (combat_send(&client, 1u, false)) fire_sent = 1u;
-    check(fire_sent == 1u, "fire_only_single_request");
-    if (mode == COMBAT_FIRE_ONLY_INFLIGHT && fire_sent == 1u) {
-        ready = combat_fire_only_wait_first_spawn(&client, &closed);
-        check(ready, "fire_only_inflight_first_spawn");
-        if (!ready) goto report;
-        ready = combat_fire_only_wait_second_level(&client, &closed);
-        check(ready, "fire_only_inflight_second_level_without_first_retire");
-        if (!ready) goto report;
-        ready = combat_fire_only_ready(&client, &closed);
-        check(ready, "fire_only_inflight_second_snapshot_and_fixture_frames");
-        if (!ready) goto report;
-        if (combat_send(&client, 2u, false)) fire_sent = 2u;
-        check(fire_sent == 2u, "fire_only_inflight_two_requests");
-        if (fire_sent == 2u) {
-            ready = combat_fire_only_wait_retire(&client, 2u, &closed);
-            check(ready, "fire_only_inflight_second_retire");
+    if (mode == COMBAT_FIRE_ONLY_LETHAL) {
+        for (u64 sequence = 1u; sequence <= 16u; ++sequence) {
+            if (combat_send(&client, sequence, false)) fire_sent++;
+            check(fire_sent == sequence, "fire_only_lethal_request");
+            if (fire_sent != sequence) goto report;
+            ready = combat_fire_only_wait_retire_id(&client, 1u, sequence, &closed);
+            check(ready, "fire_only_lethal_matching_retire");
+            if (!ready) goto report;
+            if (sequence == 15u) {
+                ready = wait_remote_lethal_converged(remote_trace, 1u);
+                check(ready, "fire_only_lethal_remote_death_converged");
+                if (!ready) goto report;
+            }
+        }
+    } else {
+        if (mode != COMBAT_FIRE_ONLY_ONCE) {
+            ready = client.has_snapshot && client.snapshot.level_generation == 1u;
+            check(ready, mode == COMBAT_FIRE_ONLY_INFLIGHT ? "fire_only_inflight_initial_level"
+                                                           : "fire_only_reload_initial_level");
             if (!ready) goto report;
         }
-    } else if (mode == COMBAT_FIRE_ONLY_RELOAD && fire_sent == 1u) {
-        ready = combat_fire_only_wait_retire(&client, 1u, &closed);
-        check(ready, "fire_only_first_retire");
-        if (!ready) goto report;
+        if (mode == COMBAT_FIRE_ONLY_INFLIGHT) {
+            ready = combat_fire_only_wait_frame(&client, 1u, 450u, &closed);
+            check(ready, "fire_only_inflight_frame_450");
+            if (!ready) goto report;
+        }
+        if (combat_send(&client, 1u, false)) fire_sent = 1u;
+        check(fire_sent == 1u, "fire_only_single_request");
+        if (mode == COMBAT_FIRE_ONLY_INFLIGHT && fire_sent == 1u) {
+            ready = combat_fire_only_wait_first_spawn(&client, &closed);
+            check(ready, "fire_only_inflight_first_spawn");
+            if (!ready) goto report;
+            ready = combat_fire_only_wait_second_level(&client, &closed);
+            check(ready, "fire_only_inflight_second_level_without_first_retire");
+            if (!ready) goto report;
+            ready = combat_fire_only_ready(&client, &closed);
+            check(ready, "fire_only_inflight_second_snapshot_and_fixture_frames");
+            if (!ready) goto report;
+            if (combat_send(&client, 2u, false)) fire_sent = 2u;
+            check(fire_sent == 2u, "fire_only_inflight_two_requests");
+            if (fire_sent == 2u) {
+                ready = combat_fire_only_wait_retire_id(&client, 2u, 1u, &closed);
+                check(ready, "fire_only_inflight_second_retire");
+                if (!ready) goto report;
+            }
+        } else if (mode == COMBAT_FIRE_ONLY_RELOAD && fire_sent == 1u) {
+            ready = combat_fire_only_wait_retire_id(&client, 1u, 1u, &closed);
+            check(ready, "fire_only_first_retire");
+            if (!ready) goto report;
 
-        u64 deadline = now_ms() + 30000u;
-        ready = false;
-        while (client.protocol_errors == 0u && now_ms() < deadline) {
-            if (client.has_snapshot && client.snapshot.level_generation == 2u) {
-                ready = true;
-                break;
+            u64 deadline = now_ms() + 30000u;
+            ready = false;
+            while (client.protocol_errors == 0u && now_ms() < deadline) {
+                if (client.has_snapshot && client.snapshot.level_generation == 2u) {
+                    ready = true;
+                    break;
+                }
+                if (client.has_snapshot && client.snapshot.level_generation > 2u) {
+                    client.protocol_errors++;
+                    break;
+                }
+                BreakNetEnvelope env;
+                int got = client_recv(&client.connection, &env, 50u);
+                if (got < 0) {
+                    if (client.connection.receive_failed) client.protocol_errors++;
+                    else closed = true;
+                    break;
+                }
+                if (got == 1 && env.message_id == CORE_APP_SNAPSHOT_MESSAGE_ID) {
+                    combat_fire_only_process(&client, &env);
+                }
             }
-            if (client.has_snapshot && client.snapshot.level_generation > 2u) {
-                client.protocol_errors++;
-                break;
-            }
-            BreakNetEnvelope env;
-            int got = client_recv(&client.connection, &env, 50u);
-            if (got < 0) {
-                if (client.connection.receive_failed) client.protocol_errors++;
-                else closed = true;
-                break;
-            }
-            if (got == 1 && env.message_id == CORE_APP_SNAPSHOT_MESSAGE_ID) {
-                combat_fire_only_process(&client, &env);
+            if (!ready && !closed && client.protocol_errors == 0u) client.protocol_errors++;
+            check(ready, "fire_only_second_level");
+            if (!ready) goto report;
+            ready = combat_fire_only_ready(&client, &closed);
+            check(ready, "fire_only_second_snapshot_and_fixture_frames");
+            if (!ready) goto report;
+            if (combat_send(&client, 2u, false)) fire_sent = 2u;
+            check(fire_sent == 2u, "fire_only_two_requests");
+            if (fire_sent == 2u) {
+                ready = combat_fire_only_wait_retire_id(&client, 2u, 1u, &closed);
+                check(ready, "fire_only_second_retire");
+                if (!ready) goto report;
             }
         }
-        if (!ready && !closed && client.protocol_errors == 0u) client.protocol_errors++;
-        check(ready, "fire_only_second_level");
-        if (!ready) goto report;
-        ready = combat_fire_only_ready(&client, &closed);
-        check(ready, "fire_only_second_snapshot_and_fixture_frames");
-        if (!ready) goto report;
-        if (combat_send(&client, 2u, false)) fire_sent = 2u;
-        check(fire_sent == 2u, "fire_only_two_requests");
-        if (fire_sent == 2u) {
-            ready = combat_fire_only_wait_retire(&client, 2u, &closed);
-            check(ready, "fire_only_second_retire");
+        if (mode == COMBAT_FIRE_ONLY_ONCE && fire_sent == 1u) {
+            ready = combat_fire_only_wait_retire_id(&client, 1u, 1u, &closed);
+            check(ready, "fire_only_single_retire");
             if (!ready) goto report;
         }
-    }
-    if (mode == COMBAT_FIRE_ONLY_ONCE && fire_sent == 1u) {
-        ready = combat_fire_only_wait_retire(&client, 1u, &closed);
-        check(ready, "fire_only_single_retire");
-        if (!ready) goto report;
     }
     if (fire_sent == expected_fires) {
         ready = wait_remote_aspect_converged(
-            remote_trace, mode == COMBAT_FIRE_ONLY_ONCE ? 1u : 2u);
+            remote_trace,
+            mode == COMBAT_FIRE_ONLY_ONCE || mode == COMBAT_FIRE_ONLY_LETHAL ? 1u : 2u);
         check(ready, "fire_only_remote_aspect_converged");
         if (!ready) goto report;
     }
@@ -2566,6 +2674,12 @@ static void scenario_combat_projectile_fire_only_inflight(const char *server_tra
                                                           u64 receiver_session) {
     scenario_combat_projectile_fire_only_mode(server_trace, receiver_session,
                                                COMBAT_FIRE_ONLY_INFLIGHT);
+}
+
+static void scenario_combat_projectile_fire_only_lethal(const char *server_trace,
+                                                        u64 receiver_session) {
+    scenario_combat_projectile_fire_only_mode(server_trace, receiver_session,
+                                               COMBAT_FIRE_ONLY_LETHAL);
 }
 
 static void scenario_combat(void) {
@@ -6448,6 +6562,8 @@ int main(int argc, char **argv) {
         argc == 6 && strcmp(argv[3], "combat-projectile-fire-only-reload") == 0;
     bool combat_projectile_fire_only_inflight =
         argc == 6 && strcmp(argv[3], "combat-projectile-fire-only-inflight") == 0;
+    bool combat_projectile_fire_only_lethal =
+        argc == 6 && strcmp(argv[3], "combat-projectile-fire-only-lethal") == 0;
     u64 fire_only_receiver_session = 0u;
     bool world = argc == 4 && strcmp(argv[3], "world") == 0;
     bool prediction = argc == 4 && strcmp(argv[3], "prediction") == 0;
@@ -6510,6 +6626,9 @@ int main(int argc, char **argv) {
         combat_projectile_fire_only_inflight =
             argc == 8 && strcmp(argv[3], "combat-projectile-fire-only-inflight") == 0 &&
             strcmp(argv[6], "--trace") == 0 && argv[7][0] != '\0';
+        combat_projectile_fire_only_lethal =
+            argc == 8 && strcmp(argv[3], "combat-projectile-fire-only-lethal") == 0 &&
+            strcmp(argv[6], "--trace") == 0 && argv[7][0] != '\0';
         world = argc > 4 && strcmp(argv[3], "world") == 0;
         prediction = argc > 4 && strcmp(argv[3], "prediction") == 0;
         world_reliable = argc > 4 && strcmp(argv[3], "world-reliable") == 0;
@@ -6526,7 +6645,7 @@ int main(int argc, char **argv) {
         world_prediction_anonymous =
             argc > 4 && strcmp(argv[3], "world-prediction-anonymous") == 0;
     } else if (argc != 3 && !enroll && !issued_auth && !late_auth && !voice && !voice_relay &&
-               !voice_mute && !voice_flood && !single && !aspect && !combat && !combat_projectile && !combat_projectile_drop && !combat_projectile_lifecycle && !combat_projectile_fire_only && !combat_projectile_fire_only_reload && !combat_projectile_fire_only_inflight && !world && !prediction &&
+               !voice_mute && !voice_flood && !single && !aspect && !combat && !combat_projectile && !combat_projectile_drop && !combat_projectile_lifecycle && !combat_projectile_fire_only && !combat_projectile_fire_only_reload && !combat_projectile_fire_only_inflight && !combat_projectile_fire_only_lethal && !world && !prediction &&
                !world_reliable && !world_prediction && !world_reliable_prediction &&
                !world_prediction_interest && !world_reliable_prediction_interest &&
                !world_level_users && !prediction_context && !character_prediction &&
@@ -6544,15 +6663,19 @@ int main(int argc, char **argv) {
                         " [--trace PATH]\n"
                         "       test_core_app_net_client PORT_FILE REPORT_FILE"
                         " combat-projectile-fire-only-inflight SERVER_TRACE RECEIVER_SESSION"
+                        " [--trace PATH]\n"
+                        "       test_core_app_net_client PORT_FILE REPORT_FILE"
+                        " combat-projectile-fire-only-lethal SERVER_TRACE RECEIVER_SESSION"
                         " [--trace PATH]\n");
         return 2;
     }
     if (argc > 3 &&
         (strcmp(argv[3], "combat-projectile-fire-only") == 0 ||
          strcmp(argv[3], "combat-projectile-fire-only-reload") == 0 ||
-         strcmp(argv[3], "combat-projectile-fire-only-inflight") == 0) &&
+         strcmp(argv[3], "combat-projectile-fire-only-inflight") == 0 ||
+         strcmp(argv[3], "combat-projectile-fire-only-lethal") == 0) &&
         ((!combat_projectile_fire_only && !combat_projectile_fire_only_reload &&
-          !combat_projectile_fire_only_inflight) ||
+          !combat_projectile_fire_only_inflight && !combat_projectile_fire_only_lethal) ||
          argv[4][0] == '\0' ||
          !parse_nonzero_u64(argv[5], &fire_only_receiver_session))) {
         fprintf(stderr, "fire-only requires SERVER_TRACE and a nonzero decimal RECEIVER_SESSION\n");
@@ -6601,6 +6724,8 @@ int main(int argc, char **argv) {
         scenario_combat_projectile_fire_only_reload(argv[4], fire_only_receiver_session);
     } else if (g_failures == 0 && combat_projectile_fire_only_inflight) {
         scenario_combat_projectile_fire_only_inflight(argv[4], fire_only_receiver_session);
+    } else if (g_failures == 0 && combat_projectile_fire_only_lethal) {
+        scenario_combat_projectile_fire_only_lethal(argv[4], fire_only_receiver_session);
     } else if (g_failures == 0 && world) {
         scenario_world();
     } else if (g_failures == 0 && prediction) {

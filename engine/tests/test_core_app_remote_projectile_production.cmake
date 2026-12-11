@@ -14,21 +14,47 @@ endif()
 if(NOT DEFINED INFLIGHT)
     set(INFLIGHT 0)
 endif()
-if(RELOAD AND INFLIGHT)
-    message(FATAL_ERROR "RELOAD and INFLIGHT are mutually exclusive")
+if(NOT DEFINED LETHAL)
+    set(LETHAL 0)
 endif()
-if(INFLIGHT)
+set(mode_count 0)
+foreach(mode RELOAD INFLIGHT LETHAL)
+    if(${mode})
+        math(EXPR mode_count "${mode_count}+1")
+    endif()
+endforeach()
+if(mode_count GREATER 1)
+    message(FATAL_ERROR "RELOAD, INFLIGHT and LETHAL are mutually exclusive")
+endif()
+if(LETHAL)
+    set(fire_mode combat-projectile-fire-only-lethal)
+elseif(INFLIGHT)
     set(fire_mode combat-projectile-fire-only-inflight)
 elseif(RELOAD)
     set(fire_mode combat-projectile-fire-only-reload)
 else()
     set(fire_mode combat-projectile-fire-only)
 endif()
+set(fire_scenario "${SCENARIO}")
+if(LETHAL)
+    file(READ "${SCENARIO}" lethal_scenario)
+    string(FIND "${lethal_scenario}" "1 key w 1\n150 key w 0\n" lethal_key_up)
+    if(lethal_key_up EQUAL -1)
+        string(REPLACE "1 key w 1\n" "1 key w 1\n150 key w 0\n"
+            lethal_scenario "${lethal_scenario}")
+    endif()
+    string(FIND "${lethal_scenario}" "1 key w 1\n150 key w 0\n" lethal_key_up)
+    if(lethal_key_up EQUAL -1)
+        message(FATAL_ERROR "LETHAL requires the ordinary scenario movement input")
+    endif()
+    set(fire_scenario "${WORK_DIR}/lethal.scenario")
+    file(WRITE "${fire_scenario}" "${lethal_scenario}")
+endif()
 
 set(ENV{CORE_APP_TEST_PSK} "${good_psk}")
 execute_process(
     COMMAND "${CORE_APP}" --render=record --audio=record --fixed-step
-        --assets "${ASSET_DIR}" --scenario "${SCENARIO}"
+        --assets "${ASSET_DIR}" --scenario "${fire_scenario}"
         --trace "${WORK_DIR}/server.trace"
         --network --bind 127.0.0.1:0 --tls-cert "${TLS_CERT}" --tls-key "${TLS_KEY}"
         --psk-env CORE_APP_TEST_PSK --port-file "${WORK_DIR}/server.port"
@@ -73,7 +99,11 @@ if(EXISTS "${WORK_DIR}/server.port")
     message(FATAL_ERROR "production loopback: server left its port file")
 endif()
 
-if(INFLIGHT)
+if(LETHAL)
+    string(REGEX MATCH
+        "event=network_client_stats session=1 level=1 snapshot=[1-9][0-9]* tick=[0-9]+ applied=([1-9][0-9]*) rebased=0 acks=([1-9][0-9]*) need_full=0 errors=0 entities=[0-9]+ projectile_spawned=16 projectile_retired=16 projectile_stale=0 projectile_rejected=0 projectile_overloaded=0 projectile_active=0 projectile_level=1 projectile_initializations=1 projectile_rebaselines=0 combat_shots=16 combat_damage_events=15 combat_death_events=1 combat_revive_events=0 combat_duplicates=0 combat_event_highwater=63 combat_target=4294967298 combat_health_level=1 combat_health=-5 combat_dead=1 combat_health_valid=1 aspect_initializations=1 aspect_applied_packets=[1-9][0-9]* aspect_rejected_packets=0 aspect_drained_packets=[1-9][0-9]* aspect_duplicate_fragments=[0-9]+ aspect_pending_bytes=0 aspect_pending_completions=0 aspect_target=4294967298 aspect_record_epoch=[1-9][0-9]* aspect_observed_sequence=[1-9][0-9]* aspect_health=-5 aspect_flags=1 aspect_health_valid=1 combat_health_sequence=[1-9][0-9]* combat_aspect_converged=1 combat_aspect_convergences=15"
+        production_stats "${production_trace}")
+elseif(INFLIGHT)
     string(REGEX MATCH
         "event=network_client_stats session=1 level=2 snapshot=[1-9][0-9]* tick=[1-9][0-9]* applied=([1-9][0-9]*) rebased=1 acks=([1-9][0-9]*) need_full=0 errors=0 entities=[0-9]+ projectile_spawned=2 projectile_retired=1 projectile_stale=0 projectile_rejected=0 projectile_overloaded=0 projectile_active=0 projectile_level=2 projectile_initializations=1 projectile_rebaselines=1 combat_shots=2 combat_damage_events=1 combat_death_events=0 combat_revive_events=0 combat_duplicates=0 combat_event_highwater=5 combat_target=4294967298 combat_health_level=2 combat_health=93 combat_dead=0 combat_health_valid=1 aspect_initializations=1 aspect_applied_packets=[1-9][0-9]* aspect_rejected_packets=0 aspect_drained_packets=[1-9][0-9]* aspect_duplicate_fragments=[0-9]+ aspect_pending_bytes=0 aspect_pending_completions=0 aspect_target=4294967298 aspect_record_epoch=[1-9][0-9]* aspect_observed_sequence=[1-9][0-9]* aspect_health=93 aspect_flags=0 aspect_health_valid=1 combat_health_sequence=[1-9][0-9]* combat_aspect_converged=1 combat_aspect_convergences=[1-9][0-9]*"
         production_stats "${production_trace}")
@@ -111,9 +141,14 @@ if(NOT aspect_applied EQUAL aspect_drained)
     message(FATAL_ERROR
         "production receiver Aspect applied=${aspect_applied} but drained=${aspect_drained}\n${production_stats}")
 endif()
-string(REGEX MATCH
-    "aspect_observed_sequence=([1-9][0-9]*) aspect_health=93 aspect_flags=0 aspect_health_valid=1 combat_health_sequence=([1-9][0-9]*)"
-    aspect_sequences "${production_stats}")
+if(LETHAL)
+    set(expected_aspect_sequences
+        "aspect_observed_sequence=([1-9][0-9]*) aspect_health=-5 aspect_flags=1 aspect_health_valid=1 combat_health_sequence=([1-9][0-9]*)")
+else()
+    set(expected_aspect_sequences
+        "aspect_observed_sequence=([1-9][0-9]*) aspect_health=93 aspect_flags=0 aspect_health_valid=1 combat_health_sequence=([1-9][0-9]*)")
+endif()
+string(REGEX MATCH "${expected_aspect_sequences}" aspect_sequences "${production_stats}")
 if("${aspect_sequences}" STREQUAL "")
     message(FATAL_ERROR "production receiver lacks final Aspect/BRCE sequences\n${production_stats}")
 endif()
@@ -128,13 +163,38 @@ if(RELOAD OR INFLIGHT)
 else()
     set(expected_convergence_level 1)
 endif()
-string(REGEX MATCH
-    "event=network_client_combat_convergence level=${expected_convergence_level} combat_health=93 combat_sequence=[1-9][0-9]* aspect_health=93 aspect_sequence=[1-9][0-9]* converged=1\n"
-    final_convergence "${production_trace}")
+if(LETHAL)
+    set(expected_final_convergence
+        "event=network_client_combat_convergence level=1 combat_health=-5 combat_sequence=[1-9][0-9]* aspect_health=-5 aspect_sequence=[1-9][0-9]* converged=1\n")
+else()
+    set(expected_final_convergence
+        "event=network_client_combat_convergence level=${expected_convergence_level} combat_health=93 combat_sequence=[1-9][0-9]* aspect_health=93 aspect_sequence=[1-9][0-9]* converged=1\n")
+endif()
+string(REGEX MATCH "${expected_final_convergence}" final_convergence "${production_trace}")
 if("${final_convergence}" STREQUAL "")
     message(FATAL_ERROR "production receiver lacks its final-level convergence edge\n${production_trace}")
 endif()
-if(INFLIGHT)
+if(LETHAL)
+    string(REGEX MATCHALL
+        "event=network_client_combat_convergence level=1 combat_health=-?[0-9]+ combat_sequence=[1-9][0-9]* aspect_health=-?[0-9]+ aspect_sequence=[1-9][0-9]* converged=1\n"
+        convergence_edges "${production_trace}")
+    list(LENGTH convergence_edges convergence_edge_count)
+    if(NOT convergence_edge_count EQUAL 15)
+        message(FATAL_ERROR
+            "production receiver expected 15 convergence edges, got ${convergence_edge_count}\n${production_trace}")
+    endif()
+    set(expected_events
+        "event=network_client_projectile kind=spawn event_id=1 projectile=1 level=1 active=1"
+        "event=network_client_combat kind=shot event_id=2 level=1 transaction=1 source=4294967297 target=0 weapon=1 health=0 dead=0 valid=0"
+        "event=network_client_combat kind=damage event_id=3 level=1 transaction=1 source=4294967297 target=4294967298 weapon=1 health=93 dead=0 valid=1"
+        "event=network_client_projectile kind=retire event_id=4 projectile=1 level=1 active=0"
+        "event=network_client_combat kind=damage event_id=59 level=1 transaction=15 source=4294967297 target=4294967298 weapon=1 health=-5 dead=0 valid=1"
+        "event=network_client_combat kind=death event_id=60 level=1 transaction=15 source=4294967297 target=4294967298 weapon=1 health=-5 dead=1 valid=1"
+        "event=network_client_projectile kind=retire event_id=61 projectile=15 level=1 active=0"
+        "event=network_client_projectile kind=spawn event_id=62 projectile=16 level=1 active=1"
+        "event=network_client_combat kind=shot event_id=63 level=1 transaction=16 source=4294967297 target=0 weapon=1 health=-5 dead=1 valid=1"
+        "event=network_client_projectile kind=retire event_id=64 projectile=16 level=1 active=0")
+elseif(INFLIGHT)
     set(expected_events
         "event=network_client_projectile kind=spawn event_id=1 projectile=1 level=1 active=1"
         "event=network_client_combat kind=shot event_id=2 level=1 transaction=1 source=4294967297 target=0 weapon=1 health=0 dead=0 valid=0"
@@ -175,6 +235,44 @@ foreach(expected_event IN LISTS expected_events)
     set(previous_event "${event_at}")
 endforeach()
 
+if(LETHAL)
+    foreach(kind IN ITEMS shot damage death)
+        string(REGEX MATCHALL "event=network_client_combat kind=${kind} "
+            combat_kind_lines "${production_trace}")
+        list(LENGTH combat_kind_lines combat_kind_count)
+        if(kind STREQUAL "shot")
+            set(expected_kind_count 16)
+        elseif(kind STREQUAL "damage")
+            set(expected_kind_count 15)
+        else()
+            set(expected_kind_count 1)
+        endif()
+        if(NOT combat_kind_count EQUAL expected_kind_count)
+            message(FATAL_ERROR
+                "production receiver expected ${expected_kind_count} ${kind} events, got ${combat_kind_count}\n${production_trace}")
+        endif()
+    endforeach()
+    foreach(kind IN ITEMS spawn retire)
+        string(REGEX MATCHALL "event=network_client_projectile kind=${kind} "
+            projectile_kind_lines "${production_trace}")
+        list(LENGTH projectile_kind_lines projectile_kind_count)
+        if(NOT projectile_kind_count EQUAL 16)
+            message(FATAL_ERROR
+                "production receiver expected 16 projectile ${kind} events, got ${projectile_kind_count}\n${production_trace}")
+        endif()
+    endforeach()
+    set(death_event
+        "event=network_client_combat kind=death event_id=60 level=1 transaction=15 source=4294967297 target=4294967298 weapon=1 health=-5 dead=1 valid=1")
+    string(FIND "${production_trace}" "${death_event}" death_event_at)
+    string(LENGTH "${death_event}" death_event_length)
+    math(EXPR death_tail_at "${death_event_at}+${death_event_length}")
+    string(SUBSTRING "${production_trace}" ${death_tail_at} -1 death_tail)
+    if(death_event_at LESS 0 OR death_tail MATCHES "event=network_client_combat kind=(damage|death) ")
+        message(FATAL_ERROR
+            "production receiver emitted damage/death after event 60\n${production_trace}")
+    endif()
+endif()
+
 if(RELOAD OR INFLIGHT)
     string(FIND "${production_trace}"
         "event=network_client_combat_aspect_rebaseline level=2 valid=0 converged=0"
@@ -195,7 +293,12 @@ if(RELOAD OR INFLIGHT)
     endif()
 endif()
 
-if(RELOAD OR INFLIGHT)
+if(LETHAL)
+    if(NOT fire_report MATCHES
+       "fire_only session=2 fire_sent=16 closed=1 protocol_errors=0 launcher_eof=1(\n|$)")
+        message(FATAL_ERROR "fire-only endpoint has incorrect final report\n${fire_report}")
+    endif()
+elseif(RELOAD OR INFLIGHT)
     if(NOT fire_report MATCHES
        "fire_only session=2 fire_sent=2 closed=1 protocol_errors=0 launcher_eof=1(\n|$)")
         message(FATAL_ERROR "fire-only endpoint has incorrect final report\n${fire_report}")
@@ -240,7 +343,10 @@ foreach(pair IN ITEMS opened=2 closed=2 authenticated=2 session_welcomes_sent=2)
         message(FATAL_ERROR "network_stats lacks ${pair}\n${network_stats}")
     endif()
 endforeach()
-if(INFLIGHT)
+if(LETHAL)
+    set(expected_combat_stats
+        "event=network_combat_stats accepted=16 rejected=0 duplicates=0 events_sent=64 send_failed=0 aspect_errors=0 bind_errors=0 tick_errors=0 projectiles_launched=16 projectile_impacts=16 projectile_blocked=0 projectile_expired=0 projectile_errors=0 projectile_events_sent=64 projectile_send_failed=0")
+elseif(INFLIGHT)
     set(expected_combat_stats
         "event=network_combat_stats accepted=2 rejected=0 duplicates=0 events_sent=6 send_failed=0 aspect_errors=0 bind_errors=0 tick_errors=0 projectiles_launched=2 projectile_impacts=1 projectile_blocked=0 projectile_expired=0 projectile_errors=0 projectile_events_sent=6 projectile_send_failed=0")
 elseif(RELOAD)
