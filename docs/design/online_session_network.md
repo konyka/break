@@ -652,4 +652,15 @@ remote 在 welcome session 非零且已接受非零 CSNP 后才处理 BRCE；pre
 
 Task 1 直接 RED 为 1/10 PASS、GREEN 为 10/10；Task 2 旧生产 canonical 与真实单发均行为 RED。五项变异（不 apply、换代保留 valid、删除最新重放分支、允许重复 DEATH、放宽 DAMAGE transaction）均 RED、精确恢复并 GREEN。首次 combined 8/10 的 reload/inflight 失败来自测试 oracle 把新代 transaction=1 错写为 2，仅改四个 fixture 字符串后定向 2/2 GREEN。最终 Task 2 focused **10/10 PASS（5.67 秒）**，原始日志为 `build-baseline/task-2-evidence/final-green.log`；评审 varargs 修复后 canonical+auth **2/2 PASS（5.73 秒）**，见同目录 `fix-round1-tests.log`。Task 1 日志在 `build-baseline/remote-combat-task1-*`，五项变异日志/hash 在同目录 `mutation1-*` 至 `mutation5-*`。本次文档同步未重跑。
 
-新合同为 `CRY-NETWORK-REMOTE-COMBAT-001`，不回溯升级旧 parity 条目。macOS Snowflake 选择式配置为 **37**，不是远端执行。生产 BRCF、战斗 Aspect、通用身份、真实远端 Actor 表现和动态 Cry 仍开放；whole-branch 独立评审、Task 3 focused/fuzz/no-tests/sanitizer、完整构建与未过滤全量、最终 HEAD 合同、CI/PR 和远端交付均 PENDING/NOT RUN。生产三进程 full-process Lua/core_app TSan 继续 NOT RUN，长期精确 CryENGINE parity 继续 active。
+新合同为 `CRY-NETWORK-REMOTE-COMBAT-001`，不回溯升级旧 parity 条目。macOS Snowflake 选择式配置为 **37**，不是远端执行。生产 BRCF、战斗 Aspect、通用身份、真实远端 Actor 表现和动态 Cry 仍开放；whole-branch 最终评审与 Task 3 final-code 门禁见下文新鲜记录，验证提交的最终 HEAD 合同由 Task 3 report 记录。CI/PR、Steps 5–6 和远端交付均 PENDING/NOT RUN。生产三进程 full-process Lua/core_app TSan 继续 NOT RUN，长期精确 CryENGINE parity 继续 active。
+
+
+### BRCE 最终评审与 final-code 网络门禁（2026-12-11）
+
+agent-787 的 scoped 复审确认三项发现全部 **ADDRESSED**、无新破坏，deferred Minor 已解决。wrong outer version、79 字节截断、尾随零字节和非法 canonical 字段均由真实生产 `core_app --connect` 与组件 driver 覆盖；尾随零字节由既有 envelope/registry 上限提前拒绝，未改 registry。早期/无效用例显式禁止业务 trace，受控 decode-guard 变异取得 RED、SHA-256 恢复并 GREEN。`combat_trace_failure` 仍仅为组件证据，不冒充生产 CLI 证据。
+
+在代码 HEAD `750b1d321b810f8b89e9162b847fc1eb33055986` 上重新实测：精确 focused **10/10 PASS（5.60 秒）**、全部 fuzz **36/36 PASS（6.64 秒）**、ASan+UBSan/LSan **19/19 PASS（26.75 秒）**且无诊断；直接 TSan mirror/projectile Session/combat Session/replica 为 **10/10、10/10、36/36、10/10**，canonical remote-combat TSan **1/1 PASS（1.06 秒）**且无诊断。生产三进程 full-process Lua/core_app TSan 为 NOT RUN，未为制造失败而运行。
+
+默认和 Snowflake-enabled no-tests、完整普通构建、全部显式 fuzz targets 均通过。首轮完整 660 项只有命名合同因原规格用词失败（655 PASS+4 SKIP+1 FAIL，377.74 秒）；一词文档修正及 1/1 覆盖 GREEN 后，未过滤复跑为 **660 total = 656 执行 PASS + 4 个既有 SKIP + 0 FAIL（378.59 秒）**。全量后 no-tests 通过，仓库 naming/source-encoding/CI semantics **3/3 PASS（3.54 秒）**。
+
+原始日志根为 `build-baseline/task3-final-20261211-163524/`、`build-combat-asan/task3-final-20261211-163524/`、`build-combat-tsan/task3-final-20261211-163524/`；逐命令、首轮/复跑区别和构建规则陈旧诊断见规格 §11 与 Task 3 report。验证提交 SHA 和最终 HEAD 合同结果只在实际产生后写入该 report；CI/PR、Steps 5–6 和远端交付继续 PENDING/NOT RUN。

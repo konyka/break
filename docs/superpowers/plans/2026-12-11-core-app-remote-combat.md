@@ -526,15 +526,15 @@ git commit -m "feat(core_app): receive authoritative combat events"
 - Consumes: Tasks 1–2 的提交、原始 RED/GREEN/变异日志和真实 trace。
 - Produces: 独立 parity 合同 `CRY-NETWORK-REMOTE-COMBAT-001`、实际验证记录、最终 HEAD 合同和普通 fast-forward 远端收据。
 
-- [ ] **Step 1: 同步文档并做 whole-branch 独立评审**
+- [x] **Step 1: 同步文档并做 whole-branch 独立评审**
 
 记录真实 API、身份、幂等、状态迁移、错误矩阵、三进程与 canonical 拓扑、精确计数及全部 NOT RUN。只关闭正式生产客户端 BRCE 接收这一缺口；BRCF、Aspect、实际远端画面和通用身份继续开放。新 parity 条目证据分开写 `source-derived + unit/focused + real production-client/canonical-test-peer Linux loopback` 与 `real core_app production-server/production-client Linux loopback`，不回溯升级旧条目。
 
 调用 `superpowers:requesting-code-review`，以规格提交 `2409c2f0055563e1df6fc2b0c205f8e9cf0190b6` 为明确 BASE 审查到当前 HEAD 的计划、实现、测试和文档，并提供真实测试输出。Critical/Important 必须先有具体 RED 再修复并 scoped 复审；Minor 逐项分诊。最终需 Ready=Yes，零未关闭 Critical/Important/Minor，否则不得推送。
 
-当前只完成本步骤的文档事实同步，whole-branch 独立评审仍 PENDING，因此 Step 1 保持未勾选。**Pending final-review triage (Minor): wrong-outer-version/malformed production CLI branches and absence of early rejected business trace lack focused coverage.** 不得把该 deferred Minor 写成已关闭，也不得由直接 decoder 覆盖推断生产 CLI 覆盖。BRCF、生产战斗 Aspect、通用身份、真实远端 Actor 表现与动态 Cry 保持开放；macOS Snowflake **37** 仅为选择配置。Steps 2–6、最终合同、CI/PR 和远端交付均保持 PENDING/NOT RUN。
+文档事实同步、whole-branch 独立评审和一轮修复均已完成。agent-787 首轮为零 Critical/Important、三个 delivery-blocking Minor；修复提交 `750b1d321b810f8b89e9162b847fc1eb33055986` 后，同一 reviewer 的 scoped 复审确认三项全部 **ADDRESSED**、无新破坏，原 deferred Minor（wrong-outer-version/malformed production CLI branches and absence of early rejected business trace）已通过真实生产 CLI+组件负例、显式无业务 trace 断言及 decode-guard RED/恢复 GREEN 解决，零未关闭 Critical/Important/Minor。BRCF、生产战斗 Aspect、通用身份、真实远端 Actor 表现与动态 Cry 保持开放；macOS Snowflake **37** 仅为选择配置。CI/PR、Steps 5–6 和远端交付保持 PENDING/NOT RUN。
 
-- [ ] **Step 2: focused、全部 fuzz、no-tests 和 sanitizer**
+- [x] **Step 2: focused、全部 fuzz、no-tests 和 sanitizer**
 
 重跑 Task 2 Step 6 的精确 focused 集合，再执行：
 
@@ -566,7 +566,7 @@ cmake --build build-baseline/remote-projectile-no-tests --parallel 3 --target co
 
 Expected: 所有实际选择的测试 PASS，无 sanitizer/leak 诊断。记录各自真实数量和时间，不把不同 lane 合并冒充一次运行。生产三进程 full-process TSan 因既有 Lua `longjmp` 边界保持 NOT RUN，不为制造失败而运行。
 
-- [ ] **Step 3: 完整构建、未过滤全量和仓库合同**
+- [x] **Step 3: 完整构建、未过滤全量和仓库合同**
 
 ```bash
 cmake --build build-baseline --parallel 3
@@ -636,3 +636,18 @@ Actions 为空记 CI NOT RUN，不是 PASS；不自动创建 PR。记录完整�
 - 规格 §8 的文档、独立评审、focused/fuzz/sanitizer/no-tests/全量、最终 HEAD 合同和普通 fast-forward 均由 Task 3 覆盖。
 - 类型一致：公开 DTO 使用 u64/i32/u32；镜像以值嵌入；`BreakCombatEvent` 只在同步调用内借用；canonical 比较使用 80 字节编码而不是 padding；trace 的 signed/unsigned 格式与字段类型一致。
 - 新网络 CTest 恰好一个，macOS Snowflake 36→37 仅为选择配置；新直接测试独立计数。没有新 wire、Aspect receiver、BRCF 客户端或 Snowflake 修改。
+
+
+## Task 3 final-code 实际门禁记录（2026-12-11）
+
+执行时代码 HEAD 为 `750b1d321b810f8b89e9162b847fc1eb33055986`，工作树初始干净。新原始日志根为 `build-baseline/task3-final-20261211-163524/`、`build-combat-asan/task3-final-20261211-163524/`、`build-combat-tsan/task3-final-20261211-163524/`；每条命令、退出码和时间由 Task 3 report 逐项保存。
+
+- [x] Step 2 精确 focused **10/10 PASS（5.60 秒）**，`01-focused.log`；全部 fuzz **36/36 PASS（6.64 秒）**，`02-fuzz.log`。
+- [x] ASan+UBSan/LSan **19/19 PASS（26.75 秒）**，显式 leak 检测且无诊断，`04-asan-ubsan-lsan.log`。初次构建的旧 Makefile 缺 direct target 而 exit 2；自动 regeneration 后单项 probe 和原完整目标构建通过，证据为 `01-build.log`、`02-target-probe.log`、`03-build-green.log`，没有源码修复或行为 RED。
+- [x] TSan 直接 mirror/projectile Session/combat Session/replica 分别为 **10/10、10/10、36/36、10/10**（0.009/0.015/0.110/0.009 秒），canonical remote-combat **1/1 PASS（1.06 秒）**；无诊断。TSan 陈旧规则的初次 exit 2、probe 与恢复构建同样分别留档。生产三进程 full-process Lua/core_app TSan 保持 NOT RUN。
+- [x] 默认和 Snowflake-enabled no-tests `core_app` 均通过，缓存分别确认 tests/network/Snowflake 的 OFF/OFF/OFF 与 OFF/ON/ON 组合；日志为 `03-no-tests-default.log`、`04-no-tests-snowflake.log`。
+- [x] 完整普通构建和全部显式 fuzz targets 通过，分别见 `05-full-build.log`、`06-fuzz-targets-build.log`。
+- [x] 首轮未过滤 **660** 项实际 **655 PASS + 4 SKIP + 1 FAIL（377.74 秒）**，唯一失败为规格中性命名合同（`07-full-ctest.log`）。仅将原规格“受限角色称谓”改为“角色生命”，覆盖合同 1/1 GREEN（3.48 秒）；随后完整重跑为 **660 total = 656 执行 PASS + 4 个既有 SKIP + 0 FAIL（378.59 秒）**（`08-full-ctest-after-naming-fix.log`）。SKIP 为 D3D12 dependency gate 和三个 core_app NM 能力合同，不计 PASS；两次运行不合并。
+- [x] 全量后默认 no-tests 复建通过（`09-no-tests-after-full.log`），naming/source-encoding/CI semantics **3/3 PASS（3.54 秒）**（`10-repo-contracts.log`）；`git diff --check` 通过（`11-diff-and-status.log`）。
+
+Step 4 仍按上方事务执行：先提交八个验证文档，再在该确切提交上运行三项合同。完整提交 SHA、实际输出和退出状态只在产生后写入 excluded Task 3 report；不在待提交文档里预写自身 SHA 或合同结果。Step 5/6、CI/PR 与远端交付不得由此标记完成。

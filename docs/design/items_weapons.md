@@ -324,4 +324,15 @@ Task 1 直接测试从桩行为 **1/10 PASS（9 FAIL）** 转为 **10/10 PASS**�
 
 canonical test peer→正式生产 CLI 实际顺序为 SHOT=1、DAMAGE=2/health=93、相同 DAMAGE 重放、致死 DAMAGE=3、DEATH=4、REVIVE=5、level 2 换代、DAMAGE=6/health=93，最终 shots/damage/death/revive/duplicates/highwater=`1/3/1/1/1/6`。真实生产服务端→正式生产客户端证据分开：单发 shots/damage/highwater=`1/1/3`，reload=`2/2/7`，inflight=`2/1/5`；三者最终均为 target=4294967298、新代 health=93、dead=0、valid=1，death/revive/duplicates=0。**DEATH/REVIVE 只有直接和 canonical-peer 证据，不是真实生产服务端证据。**
 
-新增独立 parity 条目 `CRY-NETWORK-REMOTE-COMBAT-001`，证据分开限定为 **source-derived + unit/focused + real production-client/canonical-test-peer Linux loopback** 与 **real core_app production-server/production-client Linux loopback**，不回溯升级旧条目。BRCF、生产战斗 Aspect、通用身份、远端 Actor 实体/资源/动画/布娃娃/音频/死亡表现和动态 Cry 继续开放。macOS Snowflake **37** 仅为选择配置；whole-branch 独立评审、Task 3 focused 复跑、全部 fuzz、no-tests、sanitizer、完整构建/未过滤全量、最终 HEAD 合同、CI/PR 和远端交付均 PENDING/NOT RUN，不能由本段 Tasks 1–2 结果推断。长期精确 CryENGINE parity 继续 active。
+新增独立 parity 条目 `CRY-NETWORK-REMOTE-COMBAT-001`，证据分开限定为 **source-derived + unit/focused + real production-client/canonical-test-peer Linux loopback** 与 **real core_app production-server/production-client Linux loopback**，不回溯升级旧条目。BRCF、生产战斗 Aspect、通用身份、远端 Actor 实体/资源/动画/布娃娃/音频/死亡表现和动态 Cry 继续开放。macOS Snowflake **37** 仅为选择配置；最终评审及 Task 3 final-code 门禁见下文实测记录，验证提交的最终 HEAD 合同由 Task 3 report 记录。CI/PR、Steps 5–6 和远端交付均 PENDING/NOT RUN，长期精确 CryENGINE parity 继续 active。
+
+
+### BRCE 切片的最终评审与本地门禁（2026-12-11）
+
+最终 scoped 复审（agent-787）确认三项评审发现全部 **ADDRESSED**、无新破坏，deferred Minor 已由真实生产 CLI/组件负例、无业务 trace 断言和 decode-guard RED/恢复 GREEN 解决，零未关闭 Critical/Important/Minor。最终代码 HEAD 为 `750b1d321b810f8b89e9162b847fc1eb33055986`；这不是远端交付收据。
+
+新鲜证据位于 `build-baseline/task3-final-20261211-163524/`、`build-combat-asan/task3-final-20261211-163524/`、`build-combat-tsan/task3-final-20261211-163524/`：focused **10/10（5.60 秒）**、全部 fuzz **36/36（6.64 秒）**、ASan+UBSan/LSan **19/19（26.75 秒）**；直接 TSan mirror/projectile Session/combat Session/replica 为 **10/10、10/10、36/36、10/10**，canonical remote-combat TSan **1/1（1.06 秒）**，均无 sanitizer/leak/race 诊断。生产三进程 full-process Lua/core_app TSan 保持 NOT RUN。
+
+两种 no-tests、完整普通构建和全部显式 fuzz targets 均通过。首轮未过滤 660 项为 **655 PASS + 4 SKIP + 1 FAIL（377.74 秒）**，唯一失败来自规格“受限角色称谓”触发中性命名合同；只改为“角色生命”，覆盖合同 1/1 GREEN 后，完整复跑为 **660 total = 656 执行 PASS + 4 个既有 SKIP + 0 FAIL（378.59 秒）**。SKIP 为 D3D12 dependency gate 和三个 core_app NM 能力合同，不计 PASS。全量后 no-tests 与 naming/source-encoding/CI semantics **3/3（3.54 秒）**通过。详见规格 §11 和 Task 3 report 的逐命令记录。
+
+验证文档提交和最终 HEAD 三项合同的完整 SHA/输出只在实际产生后写入 Task 3 report；CI/PR、Steps 5–6 和远端交付保持 PENDING/NOT RUN。上述结果不关闭完整武器/生产客户端或长期 CryENGINE parity。

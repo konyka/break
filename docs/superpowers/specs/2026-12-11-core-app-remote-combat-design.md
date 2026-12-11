@@ -2,7 +2,7 @@
 
 日期：2026-12-11
 
-状态：Tasks 1–2 已实现并按各自报告验证；Task 3 目前只完成文档事实同步。本文件只覆盖正式生产客户端对 canonical BRCE 的接收、幂等、只读战斗镜像和换代。生产客户端 BRCF 开火、战斗 Aspect 接收、远端 Actor 画面及完整 CryENGINE parity 不在本切片内。whole-branch 独立评审、Task 3 focused 复跑、全部 fuzz、no-tests、sanitizer、完整构建/未过滤全量、最终 HEAD 合同、CI 与远端交付均为 PENDING/NOT RUN；本文件不是最终完成声明。
+状态：Tasks 1–2、最终评审修复和 Task 3 本地 final-code 门禁已有实际记录，见 §10–11；验证提交后的最终 HEAD 合同、完整 SHA 和实际输出由 Task 3 report 在该 HEAD 上记录，不在文档提交中预写自身结果。本文件只覆盖正式生产客户端对 canonical BRCE 的接收、幂等、只读战斗镜像和换代。生产客户端 BRCF 开火、战斗 Aspect 接收、远端 Actor 画面及完整 CryENGINE parity 不在本切片内。CI、Steps 5–6 与远端交付仍为 PENDING/NOT RUN；本文件不是远端交付声明。
 
 ## 1. 目标、基线与证据边界
 
@@ -39,7 +39,7 @@
 - `Game/GameDll/WeaponClientServer.cpp:134-164,499-504`：本地客户端向服务端请求射击；远端客户端的 `ClShoot` 调用 `NetShoot` 消费射击表现，而不是由远端客户端授予伤害。
 - `Game/GameDll/Actor.cpp:3416-3430,3474-3480`：`NetKill`/`NetSimpleKill` 在客户端驱动死亡状态与相关表现；参考 `ClKill`/`ClSimpleKill` 是 reliable-ordered 客户端 RMI。
 - `Game/GameDll/Player.cpp:3411-3513,3853-3864`：`SetHealth` 后标记 `ASPECT_HEALTH`；`CPlayer::NetSerialize` 在该 aspect 中序列化生命。
-- `Game/GameDll/Actor.cpp:1554-1560` 的通用 `FullSerialize` 明确排除网络 target，不能误引为玩家生命的网络序列化实现。
+- `Game/GameDll/Actor.cpp:1554-1560` 的通用 `FullSerialize` 明确排除网络 target，不能误引为角色生命的网络序列化实现。
 
 这些源码只支持权威职责、事件用途及状态复制的方向。BRCE 字段、固定两 Actor 绑定、事件高水位、本地只读 DTO、trace 和测试拓扑都是 Break 的设计，不是 Cry 原始协议或动态 differential 证据。参考引擎动态运行仍为 NOT RUN。
 
@@ -285,6 +285,25 @@ canonical 正常 CLI 用例实际覆盖 level 1 SHOT event=1、DAMAGE event=2 he
 
 ### 10.3 当前开放项
 
-- **Pending final-review triage (Minor): wrong-outer-version/malformed production CLI branches and absence of early rejected business trace lack focused coverage.** 此项保持 deferred，不由既有直接 decoder 测试或早期 CLI 非零退出推断为已覆盖。
+- 原 deferred Minor（wrong-outer-version/malformed production CLI branches and absence of early rejected business trace lack focused coverage）已由 `750b1d321b810f8b89e9162b847fc1eb33055986` 的 focused 覆盖和受控 decode-guard RED/恢复 GREEN 关闭；四类无效输入均经过真实生产 CLI 与组件 driver，早期/无效用例显式断言无业务 trace。agent-787 的 scoped 复审确认三项发现全部 ADDRESSED、无新破坏，deferred Minor 已解决。
 - BRCF 生产客户端开火、生产战斗 Aspect、通用多人/NPC/跨 World 身份、真实远端 Actor 实体/资源/动画/布娃娃/音频/死亡画面、Cry `PostRemoteSpawn()`/远端 Launch 与动态 Cry 差分继续开放。
-- macOS Snowflake 仅配置为 **37** 项，远端 macOS NOT RUN。Task 3 whole-branch 独立评审、focused 复跑、全部 fuzz、no-tests、ASan+UBSan/LSan、TSan、完整普通/显式 fuzz 构建、未过滤全量、仓库及最终 HEAD 合同、CI/PR 和 fast-forward 远端交付均 PENDING/NOT RUN；生产三进程 full-process Lua/core_app TSan 继续 NOT RUN。不得从 Tasks 1–2 或前序切片推断这些结果，长期精确 CryENGINE parity 继续 active。
+- macOS Snowflake 仅配置为 **37** 项，远端 macOS NOT RUN。Task 3 whole-branch 评审和 final-code focused/fuzz/no-tests/适用 sanitizer/完整构建/未过滤全量/仓库合同已有 §11 的新鲜结果；验证提交上的最终 HEAD 合同只在实际运行后写入 Task 3 report。CI/PR、Steps 5–6 和 fast-forward 远端交付均 PENDING/NOT RUN；生产三进程 full-process Lua/core_app TSan 继续 NOT RUN。不得从 Tasks 1–2 或前序切片推断结果，长期精确 CryENGINE parity 继续 active。
+
+
+## 11. Task 3 final-code 门禁实测（2026-12-11）
+
+本节的实际代码 HEAD 是 `750b1d321b810f8b89e9162b847fc1eb33055986`。最终 scoped 复审（agent-787）确认 whole-branch 首轮的三项 Minor 全部 **ADDRESSED**、无新破坏，原 deferred Minor 已解决，零未关闭 Critical/Important/Minor。三项分别是生产错误矩阵/早期业务 trace 覆盖、完整 varargs cast、parity/integration 中生产 CLI 与组件 trace-failure 的证据归属。该结论与下面重新执行的门禁分开记录。
+
+所有原始日志使用新目录 `build-baseline/task3-final-20261211-163524/`、`build-combat-asan/task3-final-20261211-163524/`、`build-combat-tsan/task3-final-20261211-163524/`。每个测试/构建命令的实际输出均由 `tee` 保留，并附 shell `real/user/sys` 时间；完整命令和退出状态见 Task 3 report。
+
+- **focused**：Task 2 Step 6 的精确十项选择实测 **10/10 PASS、0 FAIL（5.60 秒）**，见 `01-focused.log`。fix-wave 报告中的 10/10（5.51 秒）和 Task 2 的 10/10（5.67 秒）均保留为不同历史运行。
+- **全部 fuzz**：`ctest -L fuzz` 实测 **36/36 PASS、0 FAIL（6.64 秒）**，见 `02-fuzz.log`。
+- **ASan+UBSan/LSan**：指定目标构建最终通过，19 项选择实测 **19/19 PASS、0 FAIL（26.75 秒）**，`ASAN_OPTIONS=detect_leaks=1`、`UBSAN_OPTIONS=halt_on_error=1`，无 sanitizer/leak 诊断，见 `04-asan-ubsan-lsan.log`。第一次构建因自动重新生成前已读入的旧 Makefile 不含新 direct target 而 exit 2（`01-build.log`）；缓存确认 tests=ON，重新生成后的 Makefile/CTest 含该 target，单项 probe 通过（`02-target-probe.log`），原精确构建随后通过（`03-build-green.log`）。这是构建规则陈旧，不是行为 RED，未修改源码或测试。
+- **TSan**：直接 remote mirror **10/10（0.009 秒）**、projectile Session **10/10（0.015 秒）**、combat Session **36/36（0.110 秒）**、projectile replica **10/10（0.009 秒）**，均使用 `TSAN_OPTIONS=halt_on_error=1` 且无诊断；canonical remote-combat CTest **1/1 PASS（1.06 秒）**，见 `04`–`08` 日志。TSan 初次构建也留下同类陈旧规则 exit 2（`01-build.log`），单项 probe 和原精确构建随后通过（`02-target-probe.log`、`03-build-green.log`）。生产三进程 full-process Lua/core_app TSan **NOT RUN**，没有为制造失败而运行。
+- **Step 2 no-tests**：默认配置（`ENGINE_BUILD_TESTS=OFF`、Snowflake/network OFF）和 Snowflake-enabled 配置（tests OFF、Snowflake/network ON）的 `core_app` 构建分别通过，见 `03-no-tests-default.log`、`04-no-tests-snowflake.log`。仅有既有 Lua `tmpnam` 链接警告。
+- **Step 3 构建**：完整普通 `cmake --build build-baseline --parallel 3` 通过（4.089 秒，`05-full-build.log`）；brief 列出的全部 fuzz targets 显式构建通过（3.759 秒，`06-fuzz-targets-build.log`）。
+- **未过滤全量首轮 RED**：660 项首轮实际为 **655 个执行 PASS + 4 个既有 SKIP + 1 FAIL（377.74 秒）**，见 `07-full-ctest.log`。唯一失败是 `test_repo_naming_contract`：原规格“受限角色称谓”触发 stage-4 的中性命名规则。只把该词改为“角色生命”，不改生产行为或测试断言；覆盖合同随即 **1/1 PASS（3.48 秒）**，见 `07a-naming-fix-green.log`。
+- **未过滤全量最终 GREEN**：修复后重新运行完整 660 项，实测 **660 total = 656 个执行 PASS + 4 个既有 SKIP + 0 FAIL（378.59 秒）**，见 `08-full-ctest-after-naming-fix.log`。四个 SKIP 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计 PASS。首轮 RED 和最终 GREEN 不合并，也没有沿用前序切片的 658 项。
+- **全量后构建与仓库合同**：默认 no-tests `core_app` 再次通过（0.221 秒，`09-no-tests-after-full.log`）；naming/source-encoding/CI semantics **3/3 PASS（3.54 秒）**，见 `10-repo-contracts.log`。`git diff --check` 通过，Step 3 时只有上述规格 naming 修复尚未提交（`11-diff-and-status.log`）。
+
+Step 4 的验证文档提交 SHA、该确切 HEAD 上 crash-build/contract-compat/CTest-config 的实际命令和结果只在执行后写入 `.superpowers/sdd/2026-12-11-core-app-remote-combat/task-3-report.md`，不在待提交文档中预写。CI/PR、push/`ls-remote`、Steps 5–6 和远端交付继续 PENDING/NOT RUN。BRCF、生产战斗 Aspect、通用身份、真实远端 Actor 表现、动态 Cry 和长期完整 CryENGINE parity 的既有边界不变。
