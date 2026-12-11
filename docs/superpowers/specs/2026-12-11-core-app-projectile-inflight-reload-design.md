@@ -2,7 +2,7 @@
 
 日期：2026-12-11
 
-状态：Tasks 1–2 已完成并通过任务级评审；Task 3 首轮全量 3 FAIL、第二轮 1 FAIL，后续同 tick/旧 tick 修正和最终门禁见文末。最终全量已通过（654 PASS + 4 个既有 SKIP + 0 FAIL，377.02 秒），Steps 4–6 的文档提交、最终 HEAD 合同与远端交付仍为 PENDING。范围是真实生产服务端/生产客户端中，首发弹丸仍在飞行时换级，清理旧代镜像且不伪造完成，再由新代完成一发。不是通用取消、自动重连、远端表现或完整 CryENGINE parity 声明。
+状态：Tasks 1–2 已完成并通过任务级评审；Task 3 首轮全量 3 FAIL、第二轮 1 FAIL，后续同 tick/旧 tick 修正和最终门禁见文末。最终全量已通过（654 PASS + 4 个既有 SKIP + 0 FAIL，377.02 秒），首轮最终 HEAD 合同及 fast-forward 已完成；最终状态提交须在其自身 HEAD 重跑同一合同。范围是真实生产服务端/生产客户端中，首发弹丸仍在飞行时换级，清理旧代镜像且不伪造完成，再由新代完成一发。不是通用取消、自动重连、远端表现或完整 CryENGINE parity 声明。
 
 ## 1. 当前事实与目标
 
@@ -212,4 +212,4 @@ Task 3 Step 1 final whole-branch 独立评审为 **Ready=Yes，zero Critical/Imp
 
 ### 最终实测与代码提交定位
 
-追加修正的代码提交为 `d6f96c74eceff505a466939f5fb1e6e3637578fa`，只含 `test_core_app_net_client.c`、`test_core_app_network.cmake`、`core_app_prediction_context.scenario`。最终普通完整构建与未过滤 CTest 实测 **658 = 654 PASS + 4 个既有 SKIP + 0 FAIL（377.02 秒）**，原始日志为 `build-baseline/inflight-final/20-full-final-code.log`。四个 SKIP 仍是 D3D12 依赖门和三个 core_app NM 能力合同，不计 PASS。最终独立 scoped 复审 **Ready=Yes，零 Critical/Important/Minor**。文档提交、最终 HEAD 三项合同与远端收据尚待实际执行，不预写其 SHA 或 CI 结果。
+追加修正的代码提交为 `d6f96c74eceff505a466939f5fb1e6e3637578fa`，只含 `test_core_app_net_client.c`、`test_core_app_network.cmake`、`core_app_prediction_context.scenario`。最终普通完整构建与未过滤 CTest 实测 **658 = 654 PASS + 4 个既有 SKIP + 0 FAIL（377.02 秒）**，原始日志为 `build-baseline/inflight-final/20-full-final-code.log`。四个 SKIP 仍是 D3D12 依赖门和三个 core_app NM 能力合同，不计 PASS。最终独立 scoped 复审 **Ready=Yes，零 Critical/Important/Minor**。首轮验证提交 `1523f33649054c2918113fad1d56277909e44304` 的三项最终 HEAD 合同 **3/3 PASS（185.70 秒）**，日志为 `21-final-head-contract-1523f336.log`；已普通 fast-forward 到该完整 SHA，Actions **NOT RUN**、PR=`[]`，没有强推、master 合并或创建 PR。最终状态提交不预写自身 SHA，仍需在其自身 HEAD 重跑同一合同。

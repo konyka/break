@@ -16445,8 +16445,12 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **生产 TSan 永久保持证据边界**：新增 production INFLIGHT 的 full-process TSan 因已知 Lua `longjmp` 边界为 **NOT RUN（无通过证据）**，未为制造失败而重跑，永不记作 PASS；也不能外推为全进程 Lua/core_app TSan。长期精确 CryENGINE v3.1.2 Build 1742 parity 继续 active。
 
 
-## 网络生产组合门禁修正（2026-12-11，最终全量已通过；交付合同待完成）
+## 网络生产组合门禁修正（2026-12-11，最终全量与首轮合同已通过；最终状态事务见下节）
 
 - **实际失败而非推测**：首轮完整 658 项 **3 FAIL**，第二轮 **1 FAIL**。修正只落在测试客户端/夹具：停止后 `ECONNRESET` 的限定分类、预测旧 90-tick 终点、同 tick 等待匹配指纹、实际保留旧 tick 与 fresh World。错误容量方案已撤回；生产源码、wire、公共 API 和 Snowflake 均未改。
 - **修正后实测**：60/60 轮并行压力（114.52 秒）、19/19 focused（24.60 秒）、36/36 fuzz（6.55 秒）、16/16 ASan+UBSan/LSan（26.58 秒）；最新 scoped 独立评审 **Ready=Yes，零 Critical/Important/Minor**。原始日志与 RED/撤回证据见 `docs/superpowers/specs/2026-12-11-core-app-projectile-inflight-reload-design.md` 末节及 `docs/design/client_prediction.md` §12。
-- **交付边界**：最终未过滤全量已实测 **658 = 654 PASS + 4 个既有 SKIP + 0 FAIL（377.02 秒）**，见 `build-baseline/inflight-final/20-full-final-code.log`。追加修正代码提交为 `d6f96c74eceff505a466939f5fb1e6e3637578fa`。文档提交、最终 HEAD 合同与远端收据仍为 PENDING。生产 INFLIGHT full-process TSan 继续 **NOT RUN**，长期完整 CryENGINE parity 继续 active。
+- **交付边界**：最终未过滤全量已实测 **658 = 654 PASS + 4 个既有 SKIP + 0 FAIL（377.02 秒）**，见 `build-baseline/inflight-final/20-full-final-code.log`。追加修正代码提交为 `d6f96c74eceff505a466939f5fb1e6e3637578fa`。首轮文档提交 `1523f33649054c2918113fad1d56277909e44304` 上，crash-build/contract-compat/CTest-config **3/3 PASS（185.70 秒）**，原始日志为 `build-baseline/inflight-final/21-final-head-contract-1523f336.log`。推送前远端 `7377329062f4b47af18e6cd9d6392d0065a64e50` 是本地祖先且工作区干净；普通 fast-forward 后远端为该完整 SHA，无强推或 master 合并。Actions 为空，CI **NOT RUN**，PR=`[]`，未创建 PR。生产 INFLIGHT full-process TSan 继续 **NOT RUN**，长期完整 CryENGINE parity 继续 active。
+
+### 最终状态事务
+
+最终状态提交不预写自身 SHA；必须在该提交上重跑同一三项合同后再 fast-forward。最终完整 SHA 由最终 `ls-remote` 与交付回复记录，不以父提交代替。

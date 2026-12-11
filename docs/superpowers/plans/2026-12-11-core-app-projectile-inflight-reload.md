@@ -374,7 +374,9 @@ git status --short --branch
 
 新增一个 CTest，推导全量 **658 = 654 PASS + 4 个既有 SKIP + 0 FAIL**，fuzz 仍为 36；以实际输出为准，skip 不计 PASS。macOS Snowflake 配置为 36 项，不把配置当成远端通过。
 
-- [ ] **Step 4: 验证提交和最终 HEAD 合同**
+- [x] **Step 4: 验证提交和最终 HEAD 合同**
+
+实际文档提交 `1523f33649054c2918113fad1d56277909e44304` 上，crash-build/contract-compat/CTest-config **3/3 PASS（185.70 秒）**，日志为 `build-baseline/inflight-final/21-final-head-contract-1523f336.log`。
 
 ```bash
 git add docs/superpowers/specs/2026-12-11-core-app-projectile-inflight-reload-design.md \
@@ -389,7 +391,9 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 3/3 PASS；文档再次改变 HEAD 时重跑同一命令。
 
-- [ ] **Step 5: fast-forward 推送和远端核对**
+- [x] **Step 5: fast-forward 推送和远端核对**
+
+实际推送前远端 `7377329062f4b47af18e6cd9d6392d0065a64e50` 是本地祖先且工作区干净；普通 fast-forward 后 `ls-remote` 为 `1523f33649054c2918113fad1d56277909e44304`。Actions 为空，CI **NOT RUN**，不是 PASS；PR 查询为 `[]`，未创建 PR。
 
 推送前远端必须仍是本地祖先、工作区干净；若远端前进则停止，不强推。
 
@@ -436,8 +440,8 @@ gh pr list --repo konyka/break --head cryengine-behavior-parity --state all \
 - **Step 2 focused/fuzz**：精确 19 项 focused 复跑 **19/19 PASS、0 FAIL（28.61 秒）**，原始日志为 `build-baseline/inflight-final/01-focused.log`；fuzz-final **36/36 PASS、0 FAIL（6.60 秒）**，原始日志为 `build-baseline/inflight-final/02-fuzz.log`。Task 2 的 19/19 历史记录不覆盖此次复跑。
 - **Step 2 ASan/TSan**：ASan+UBSan/LSan **15/15 PASS、0 FAIL（24.71 秒）**，无 sanitizer/leak 诊断，见 `build-combat-asan/inflight-final/02-asan-ubsan-lsan.log`。直接 TSan receiver/Session/replica 为 **10/10、36/36、10/10**，canonical remote TSan **1/1 PASS（0.28 秒）**；原始日志在 `build-combat-tsan/inflight-final/`。
 - **Step 2/3 构建**：默认和 Snowflake-enabled no-tests、完整普通构建及显式 fuzz targets 均通过，只有既有 Lua `tmpnam` 警告。
-- **Step 3 首轮失败**：完整 **658** 项实际 **3 FAIL**；追加 TDD 修正和复跑见文末。**658 = 654 PASS + 4 个既有 SKIP + 0 FAIL** 仍为 projection，不是实测完成结果，SKIP 不计 PASS。仓库 naming/source-encoding/CI semantics 合同为 **PENDING**。
-- **Steps 4–6 PENDING**：文档 commits、最终 HEAD crash-build/contract-compat/CTest-config 合同、push/`ls-remote`/Actions/PR 及最终状态事务均为 **PENDING**。不得把上述计划预期数或前序 reload 的数字写成实际结果。macOS Snowflake **36** 项仅为配置，不是远端执行。
+- **Step 3 首轮失败**：完整 **658** 项实际 **3 FAIL**；追加 TDD 修正和复跑见文末。该式仅为首轮计划预期；最终实测 **658 = 654 PASS + 4 个既有 SKIP + 0 FAIL（377.02 秒）**，见 `20-full-final-code.log`。SKIP 不计 PASS；naming/source-encoding/CI semantics 均已实际通过。
+- **首轮 Steps 4–5 已完成**：文档提交与最终 HEAD 三项合同 **3/3 PASS（185.70 秒）**，远端 fast-forward 为 `1523f33649054c2918113fad1d56277909e44304`，Actions **NOT RUN**、PR=`[]`。Step 6 的最终状态提交仍须在其自身 HEAD 重跑合同，最终 SHA 不预写。不得把计划预期或前序 reload 的数字混为实际结果。macOS Snowflake **36** 项仅为配置，不是远端执行。
 
 生产 INFLIGHT full-process TSan 因已知 Lua `longjmp` 边界保持 **NOT RUN（无通过证据）**，未为制造失败而重跑，永不写成 PASS，也不外推为全进程 Lua/core_app TSan。长期精确 CryENGINE parity 继续 active。
 
