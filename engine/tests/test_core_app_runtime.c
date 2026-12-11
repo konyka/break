@@ -367,6 +367,122 @@ TEST(formal_scenarios_parse) {
     }
 }
 
+TEST(scenario_mouse_and_pad_button_reach_input_state) {
+    static const char text[] =
+        "core-app-scenario 1\nseed 1\nfixed-dt-ns 16666667\n"
+        "1 key mouse-left 1\n"
+        "1 key mouse-left 0\n"
+        "2 pad 0 0 0\n"
+        "2 pad-button 0 5 1\n"
+        "2 pad-button 0 5 0\n"
+        "3 quit\n";
+    CoreAppScenario scenario = {0};
+    CoreAppInput *input;
+    CoreAppInputFrame frame;
+    CoreAppScenarioEvent disconnected;
+    ASSERT_EQ(core_app_scenario_parse(text, strlen(text), &scenario), CORE_APP_SCENARIO_OK);
+    ASSERT_EQ(scenario.event_count, 6u);
+    ASSERT_EQ(scenario.events[0].key_code, INPUT_MOUSE_LEFT);
+    ASSERT_EQ(scenario.events[0].key_source, CORE_APP_SCENARIO_MOUSE_BUTTON);
+    ASSERT_EQ(scenario.events[1].key_source, CORE_APP_SCENARIO_MOUSE_BUTTON);
+    ASSERT_EQ(scenario.events[3].kind, CORE_APP_SCENARIO_PAD_BUTTON);
+    ASSERT_EQ(scenario.events[3].pad, 0u);
+    ASSERT_EQ(scenario.events[3].key_code, PAD_BTN_RB);
+    ASSERT_EQ(scenario.events[3].key_down, 1);
+    ASSERT_EQ(scenario.events[3].axis, 0u);
+
+    input = core_app_input_create();
+    ASSERT_NOT_NULL(input);
+    ASSERT_EQ(core_app_input_begin_tick(input, 1u, 16u), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_input_frame(input, &frame), BREAK_RUNTIME_OK);
+    ASSERT_EQ(frame.state.keys[INPUT_MOUSE_LEFT], 0u);
+    ASSERT_EQ(core_app_input_apply(input, &scenario.events[0]), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_input_frame(input, &frame), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(input_key_pressed(&frame.state, INPUT_MOUSE_LEFT));
+    ASSERT_EQ(core_app_input_apply(input, &scenario.events[1]), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_input_frame(input, &frame), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(input_key_released(&frame.state, INPUT_MOUSE_LEFT));
+    ASSERT_FALSE(input_key_down(&frame.state, INPUT_MOUSE_LEFT));
+
+    ASSERT_EQ(core_app_input_begin_tick(input, 2u, 33u), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_input_apply(input, &scenario.events[2]), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_input_frame(input, &frame), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(frame.state.pads[0].connected);
+    ASSERT_EQ(core_app_input_apply(input, &scenario.events[3]), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_input_frame(input, &frame), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(input_pad_button_pressed(&frame.state, 0, PAD_BTN_RB));
+    ASSERT_EQ(core_app_input_apply(input, &scenario.events[4]), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_input_frame(input, &frame), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(input_pad_button_released(&frame.state, 0, PAD_BTN_RB));
+    ASSERT_FALSE(input_pad_button_down(&frame.state, 0, PAD_BTN_RB));
+
+    disconnected = scenario.events[3];
+    disconnected.pad = 1u;
+    ASSERT_EQ(core_app_input_apply(input, &disconnected), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_input_frame(input, &frame), BREAK_RUNTIME_OK);
+    ASSERT_FALSE(frame.state.pads[1].connected);
+    ASSERT_TRUE(input_pad_button_pressed(&frame.state, 1, PAD_BTN_RB));
+    disconnected.pad = INPUT_MAX_PADS;
+    ASSERT_EQ(core_app_input_apply(input, &disconnected), BREAK_RUNTIME_INVALID);
+    disconnected.pad = 1u;
+    disconnected.key_code = -1;
+    ASSERT_EQ(core_app_input_apply(input, &disconnected), BREAK_RUNTIME_INVALID);
+    disconnected.key_code = INPUT_MAX_PAD_BUTTONS;
+    ASSERT_EQ(core_app_input_apply(input, &disconnected), BREAK_RUNTIME_INVALID);
+
+    core_app_input_destroy(input);
+    free(scenario.events);
+}
+
+TEST(scenario_rejects_invalid_mouse_and_pad_button_fields) {
+    static const char *const events[] = {
+        "1 pad-button 4 0 1\n",
+        "1 pad-button 0 32 1\n",
+        "1 pad-button 0 16 1\n",
+        "1 pad-button -1 0 1\n",
+        "1 pad-button 0 -1 1\n",
+        "1 pad-button 0 5 2\n",
+        "1 pad-button 0 5\n",
+        "1 pad-button 0 5 1 0\n",
+        "1 key mouse-right 1\n",
+        "1 key mouse-leftx 1\n",
+        "1 key Mouse-left 1\n",
+        "1 key mouse-left 2\n"
+    };
+    CoreAppScenario scenario = {0};
+    for (u32 i = 0u; i < sizeof(events) / sizeof(events[0]); ++i) {
+        char text[256];
+        int written = snprintf(text, sizeof(text),
+                               "core-app-scenario 1\nseed 1\nfixed-dt-ns 16666667\n%s2 quit\n",
+                               events[i]);
+        ASSERT_TRUE(written > 0 && (usize)written < sizeof(text));
+        ASSERT_EQ(parse(text, &scenario), CORE_APP_SCENARIO_INVALID);
+        ASSERT_EQ(scenario.event_count, 0u);
+        ASSERT_EQ(scenario.events, NULL);
+        ASSERT_FALSE(scenario.has_quit);
+    }
+}
+
+TEST(scenario_preserves_legacy_key_names_and_digits) {
+    static const char *const names[] = {"w", "space", "7"};
+    static const i32 codes[] = {(i32)'w', 32, (i32)'7'};
+    CoreAppScenario scenario = {0};
+    for (u32 i = 0u; i < sizeof(names) / sizeof(names[0]); ++i) {
+        char text[256];
+        int written = snprintf(text, sizeof(text),
+                               "core-app-scenario 1\nseed 1\nfixed-dt-ns 16666667\n"
+                               "1 key %s 1\n2 quit\n", names[i]);
+        ASSERT_TRUE(written > 0 && (usize)written < sizeof(text));
+        ASSERT_EQ(parse(text, &scenario), CORE_APP_SCENARIO_OK);
+        ASSERT_EQ(scenario.event_count, 2u);
+        ASSERT_EQ(scenario.events[0].kind, CORE_APP_SCENARIO_KEY);
+        ASSERT_EQ(scenario.events[0].key_code, codes[i]);
+        ASSERT_EQ(scenario.events[0].key_source, CORE_APP_SCENARIO_KEYBOARD);
+        free(scenario.events);
+        memset(&scenario, 0, sizeof(scenario));
+    }
+}
+
 static CoreAppScenarioEvent event_key(u32 tick, i32 code, i32 down) {
     CoreAppScenarioEvent event;
     memset(&event, 0, sizeof(event));
@@ -3087,6 +3203,9 @@ TEST_MAIN_BEGIN()
     RUN_TEST(scenario_rejects_tick_beyond_limit_without_partial_events);
     RUN_TEST(scenario_parses_level_with_and_without_asset_root);
     RUN_TEST(formal_scenarios_parse);
+    RUN_TEST(scenario_mouse_and_pad_button_reach_input_state);
+    RUN_TEST(scenario_rejects_invalid_mouse_and_pad_button_fields);
+    RUN_TEST(scenario_preserves_legacy_key_names_and_digits);
     RUN_TEST(input_diagnostics_reduces_real_frame_to_counts_and_status);
     RUN_TEST(invalid_diagnostics_hooks_fail_before_io);
     RUN_TEST(invalid_diagnostics_hooks_rejected_before_trace_creation);

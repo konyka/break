@@ -17,11 +17,13 @@
  * instead exports LLVMFuzzerTestOneInput: each input is one scenario text,
  * copied to a buffer of exactly its size (no trailing NUL) and checked like a
  * mutation-run document. An accepted text must also pass the replay accept
- * checks (final quit, tick range and order). A failed check aborts. */
+ * checks (final quit, tick range and order, input fields and ranges). A failed
+ * check aborts. */
 
 #include "../apps/core_app/scenario.h"
 
 #include <math.h>
+#include <platform/input.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,9 +42,13 @@ static const char k_base[] =
     "fixed-dt-ns 16666667\n"
     "1 level\n"
     "2 key w 1\n"
+    "2 key mouse-left 1\n"
+    "2 key mouse-left 0\n"
     "3 key w 0\n"
     "4 touch 0 down 0.5 0.25\n"
     "5 pad 0 0 0.5\n"
+    "5 pad-button 0 5 1\n"
+    "5 pad-button 0 5 0\n"
     "6 flow 7 1.0\n"
     "7 quit\n";
 
@@ -52,6 +58,10 @@ static const char *k_substitutions[] = {
     "fixed-dt-ns 0\n", "fixed-dt-ns -5\n", "fixed-dt-ns\n",
     "0 level\n", "1 level /../../etc/passwd\n", "1048577 level\n",
     "2 key\n", "2 key w 2\n", "2 key unknown 1\n",
+    "2 key mouse-right 1\n", "2 key mouse-leftx 1\n", "2 key mouse-left 2\n",
+    "5 pad-button 4 0 1\n", "5 pad-button 0 32 1\n",
+    "5 pad-button -1 0 1\n", "5 pad-button 0 -1 1\n",
+    "5 pad-button 0 5 2\n", "5 pad-button 0 5\n", "5 pad-button 0 5 1 0\n",
     "4 touch 0 bogus 1.0 1.0\n", "4 touch 0 move nan 1.0\n", "4 touch 0 move 1e999 1.0\n",
     "4 touch 0 move 1.5 -2.25\n",
     "5 pad 0 99 0.5\n", "5 pad 4294967296 0 0.5\n",
@@ -70,8 +80,8 @@ static void copy_scenario(char *out, size_t capacity, const char *text) {
 }
 
 /* An accepted scenario ends in exactly one quit, stays within the event
-   limit, and has ticks in 1..MAX_TICK that never decrease. Returns 0 when it
-   holds and prints the first violation otherwise. */
+   limit, has ticks in 1..MAX_TICK that never decrease, and keeps input source
+   and range invariants. Returns 0 when it holds and prints the first violation. */
 static int check_accepted(const CoreAppScenario *scenario, const char *label) {
     if (scenario->event_count == 0u ||
         scenario->event_count > CORE_APP_SCENARIO_MAX_EVENTS || !scenario->has_quit ||
@@ -83,11 +93,35 @@ static int check_accepted(const CoreAppScenario *scenario, const char *label) {
     }
     u32 last = 0u;
     for (u32 i = 0u; i < scenario->event_count; ++i) {
-        u32 tick = scenario->events[i].tick;
+        const CoreAppScenarioEvent *event = &scenario->events[i];
+        u32 tick = event->tick;
         if (tick == 0u || tick > CORE_APP_SCENARIO_MAX_TICK || tick < last) {
             fprintf(stderr, "fuzz_core_app_scenario: %s: event %u has tick %u\n", label, i,
                     tick);
             return 1;
+        }
+        if (event->kind == CORE_APP_SCENARIO_KEY) {
+            if ((event->key_source != CORE_APP_SCENARIO_KEYBOARD &&
+                 event->key_source != CORE_APP_SCENARIO_MOUSE_BUTTON) ||
+                event->key_down < 0 || event->key_down > 1) {
+                fprintf(stderr, "fuzz_core_app_scenario: %s: event %u has key source/state "
+                        "%d/%d\n", label, i, (int)event->key_source, event->key_down);
+                return 1;
+            }
+            if ((event->key_source == CORE_APP_SCENARIO_MOUSE_BUTTON) !=
+                (event->key_code == INPUT_MOUSE_LEFT)) {
+                fprintf(stderr, "fuzz_core_app_scenario: %s: event %u has mouse source/code "
+                        "%d/%d\n", label, i, (int)event->key_source, event->key_code);
+                return 1;
+            }
+        } else if (event->kind == CORE_APP_SCENARIO_PAD_BUTTON) {
+            if (event->pad >= INPUT_MAX_PADS || event->key_code < 0 ||
+                event->key_code >= INPUT_MAX_PAD_BUTTONS || event->key_down < 0 ||
+                event->key_down > 1 || event->axis != 0u) {
+                fprintf(stderr, "fuzz_core_app_scenario: %s: event %u has pad button "
+                        "%u/%d/%d\n", label, i, event->pad, event->key_code, event->key_down);
+                return 1;
+            }
         }
         last = tick;
     }
@@ -227,12 +261,17 @@ static int emit_corpus(const char *dir) {
                     "2 key w 1\n"
                     "2 key space 0\n"
                     "2 key Z 1\n"
+                    "2 key mouse-left 1\n"
+                    "2 key mouse-left 0\n"
                     "3 touch 0 down 0.5 0.25\n"
                     "3 touch -9223372036854775808 move 0 1\n"
                     "3 touch 7 up 1 0\n"
                     "3 touch 7 cancel 0.0 0.0\n"
                     "4 pad 3 5 -1\n"
+                    "4 pad-button 3 15 1\n"
+                    "4 pad-button 3 15 0\n"
                     "4 pad 0 0 1.0\n"
+                    "4 pad-button 0 5 1\n"
                     "5 flow 4294967295 1000000\n"
                     "5 flow 0 -1e6\n"
                     "6 save\n"
@@ -249,7 +288,15 @@ static int emit_corpus(const char *dir) {
                     "fixed-dt-ns 16666667\n# between events\n1 key w 1\n\n2 quit\n");
     rc |= emit_text(dir, "accept-no_trailing_newline", CORPUS_HEADER "1 quit");
     rc |= emit_text(dir, "accept-max_tick", CORPUS_HEADER "1048576 quit\n");
-    rc |= emit_text(dir, "accept-same_tick", CORPUS_HEADER "5 key w 1\n5 key w 0\n5 quit\n");
+    rc |= emit_text(dir, "accept-same_tick", CORPUS_HEADER
+                    "5 key w 1\n"
+                    "5 key w 0\n"
+                    "5 key mouse-left 1\n"
+                    "5 key mouse-left 0\n"
+                    "5 pad 0 0 0\n"
+                    "5 pad-button 0 5 1\n"
+                    "5 pad-button 0 5 0\n"
+                    "5 quit\n");
     rc |= emit_text(dir, "accept-max_seed",
                     "core-app-scenario 1\nseed 18446744073709551615\n"
                     "fixed-dt-ns 18446744073709551615\n1 quit\n");
@@ -281,10 +328,28 @@ static int emit_corpus(const char *dir) {
     rc |= emit_text(dir, "reject-touch_phase", CORPUS_HEADER "1 touch 0 hover 0.5 0.5\n2 quit\n");
     rc |= emit_text(dir, "reject-pad_axis", CORPUS_HEADER "1 pad 0 6 0.5\n2 quit\n");
     rc |= emit_text(dir, "reject-pad_index", CORPUS_HEADER "1 pad 4 0 0.5\n2 quit\n");
+    rc |= emit_text(dir, "reject-pad_button_pad", CORPUS_HEADER
+                    "1 pad-button 4 0 1\n2 quit\n");
+    rc |= emit_text(dir, "reject-pad_button_button", CORPUS_HEADER
+                    "1 pad-button 0 32 1\n2 quit\n");
+    rc |= emit_text(dir, "reject-pad_button_negative_pad", CORPUS_HEADER
+                    "1 pad-button -1 0 1\n2 quit\n");
+    rc |= emit_text(dir, "reject-pad_button_negative_button", CORPUS_HEADER
+                    "1 pad-button 0 -1 1\n2 quit\n");
+    rc |= emit_text(dir, "reject-pad_button_state", CORPUS_HEADER
+                    "1 pad-button 0 5 2\n2 quit\n");
+    rc |= emit_text(dir, "reject-pad_button_missing_field", CORPUS_HEADER
+                    "1 pad-button 0 5\n2 quit\n");
+    rc |= emit_text(dir, "reject-pad_button_extra_field", CORPUS_HEADER
+                    "1 pad-button 0 5 1 0\n2 quit\n");
     rc |= emit_text(dir, "reject-flow_overflow", CORPUS_HEADER "1 flow 4294967296 1\n2 quit\n");
     rc |= emit_text(dir, "reject-flow_value", CORPUS_HEADER "1 flow 1 1.0e9\n2 quit\n");
     rc |= emit_text(dir, "reject-key_state", CORPUS_HEADER "1 key w 2\n2 quit\n");
     rc |= emit_text(dir, "reject-key_name", CORPUS_HEADER "1 key ww 1\n2 quit\n");
+    rc |= emit_text(dir, "reject-mouse_name", CORPUS_HEADER "1 key mouse-right 1\n2 quit\n");
+    rc |= emit_text(dir, "reject-mouse_name_prefix", CORPUS_HEADER
+                    "1 key mouse-leftx 1\n2 quit\n");
+    rc |= emit_text(dir, "reject-mouse_state", CORPUS_HEADER "1 key mouse-left 2\n2 quit\n");
     rc |= emit_text(dir, "reject-extra_field", CORPUS_HEADER "1 save now\n2 quit\n");
     rc |= emit_text(dir, "reject-unknown_command", CORPUS_HEADER "1 teleport\n2 quit\n");
     rc |= emit_text(dir, "reject-control_byte", CORPUS_HEADER "1 qu\x01it\n");

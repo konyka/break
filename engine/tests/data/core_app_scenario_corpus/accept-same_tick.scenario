@@ -3,4 +3,9 @@ seed 1
 fixed-dt-ns 16666667
 5 key w 1
 5 key w 0
+5 key mouse-left 1
+5 key mouse-left 0
+5 pad 0 0 0
+5 pad-button 0 5 1
+5 pad-button 0 5 0
 5 quit

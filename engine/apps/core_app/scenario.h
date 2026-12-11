@@ -28,8 +28,14 @@ typedef enum CoreAppScenarioKind {
     CORE_APP_SCENARIO_AUDIO_DEVICE,
     /* Switch the voice capture device: path holds the name, "" for the
      * default. */
-    CORE_APP_SCENARIO_VOICE_CAPTURE_DEVICE
+    CORE_APP_SCENARIO_VOICE_CAPTURE_DEVICE,
+    CORE_APP_SCENARIO_PAD_BUTTON
 } CoreAppScenarioKind;
+
+typedef enum CoreAppScenarioKeySource {
+    CORE_APP_SCENARIO_KEYBOARD = 0,
+    CORE_APP_SCENARIO_MOUSE_BUTTON = 1
+} CoreAppScenarioKeySource;
 
 /* The audio layer refuses names of 128 bytes or more. */
 #define CORE_APP_SCENARIO_DEVICE_NAME_MAX 127u
@@ -46,6 +52,7 @@ typedef struct CoreAppScenarioEvent {
     CoreAppScenarioKind kind;
     i32 key_code;
     i32 key_down;
+    CoreAppScenarioKeySource key_source;
     i64 touch_source;
     CoreAppScenarioTouchPhase touch_phase;
     f32 x;

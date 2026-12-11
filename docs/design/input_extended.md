@@ -77,6 +77,21 @@ When XInput2 2.2 or newer is available, select `XI_TouchBegin`, `XI_TouchUpdate`
 
 The sidecar uses `INPUT_EXT_OK`, `INVALID`, `OVERLOAD`, `STALE`, `DISCONNECTED`, `UNSUPPORTED`, `FAILED`, `PENDING`, and `REJECTED`. Touch state and platform-private device fields are platform-thread confined. The haptic lock protects only POD queue/status fields and is never held across an OS call. No callback writes another thread's device state. Platform destruction requires the owner to have stopped external producers before freeing the sidecar.
 
+## Scenario replay input (2026-12-12)
+
+`core-app-scenario 1` adds two input event forms:
+
+```text
+<tick> key mouse-left <0|1>
+<tick> pad-button <pad> <button> <0|1>
+```
+
+`mouse-left` is exact and maps to `INPUT_MOUSE_LEFT` (300); other mouse names remain invalid. Existing single-letter/digit keys and `space` keep their original codes and use `CORE_APP_SCENARIO_KEYBOARD`. A mouse-left event instead has `key_source = CORE_APP_SCENARIO_MOUSE_BUTTON`. Pad and button are unsigned decimals below `INPUT_MAX_PADS` and `INPUT_MAX_PAD_BUTTONS` respectively (currently 0..3 and 0..15), and down is 0 or 1. Missing or extra fields, negative values, overflow, and out-of-range values invalidate the whole scenario with no partial output, just like the existing tick, NUL, line-length, and post-quit checks.
+
+A pad-button event has kind `CORE_APP_SCENARIO_PAD_BUTTON`; its pad is in `pad`, its button is in `key_code` (not `axis`), and its down state is in `key_down`. `core_app_input_apply()` passes mouse and pad-button events to the existing `input_set_key()` and `input_set_pad_button()` state machines after range checks. A `pad` axis event still establishes the pad connection; `pad-button` does not set `connected`, including when the button state changes on a disconnected pad.
+
+No pressed edge is synthesized. A down/up pair in one input tick ends in the released state, while snapshots taken before and after each apply retain the real intermediate press for an edge consumer. This slice adds local scenario parsing and `InputState` application only; it does not add remote scheduling or network sending.
+
 ## Verification
 
 Tests use `test_framework.h` and deterministic timestamps. They cover press/move/release/cancel, same-frame id reuse and generations, normalized/pixel range rejection, active/event/gesture capacities, tap/long-press/swipe/pinch/rotation, stale ids, no-feedback and disconnect degradation, stale commands after reconnect, result-slot reuse, and multithreaded producers with a deterministic fake executor. Producer waits yield only while a result is pending or the queue is full; the consumer waits yield only when a pump executes no new commands. The existing bounded guard and all 256 command/result assertions remain mandatory. A Linux `test_input_extended_single_cpu` target pins the process to its first available CPU (and fails affinity setup explicitly), reproducing Release scheduling starvation deterministically instead of relying on multi-core timing.

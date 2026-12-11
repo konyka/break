@@ -102,6 +102,14 @@ BreakRuntimeError core_app_input_apply(CoreAppInput *input,
         pad->axes[event->axis] = event->value;
         return BREAK_RUNTIME_OK;
     }
+    case CORE_APP_SCENARIO_PAD_BUTTON:
+        if (event->pad >= INPUT_MAX_PADS || event->key_code < 0 ||
+            event->key_code >= INPUT_MAX_PAD_BUTTONS) {
+            return BREAK_RUNTIME_INVALID;
+        }
+        input_set_pad_button(&input->state, (i32)event->pad,
+                             event->key_code, event->key_down != 0);
+        return BREAK_RUNTIME_OK;
     default:
         return BREAK_RUNTIME_INVALID;
     }

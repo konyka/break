@@ -3023,3 +3023,27 @@ whole-branch 无实现侧缺陷；agent-797 对 TSan 计划修复为 **ADDRESSED
 两种 no-tests **4.67/5.26 秒**，完整普通构建 **4.66 秒**，29 个 fuzz targets **3.99 秒**。未过滤 **663 = 659 PASS + 4 SKIP + 0 FAIL（375.63 秒）**；四个 SKIP 不计 PASS。全量后 no-tests **0.20 秒**，仓库合同 **3/3（3.75 秒）**。
 
 证据根为 `build-baseline/projectile-lethal-final-20261211-230516/`、`build-combat-asan/projectile-lethal-final-20261211-230516/`、`build-combat-tsan/projectile-lethal-final-20261211-230516/`。Step 5 已完成：验证提交 `526a5b04dc74c4b912501edb50eaedfb9097b533` 的三项合同 **3/3 PASS（168.93 秒）**。首轮交付已将 `origin/cryengine-behavior-parity` 从 `f5ca92f34c992f43bf010e435b9a385fce24f280` 普通 fast-forward 到该 SHA，post-push `ls-remote` 一致；Actions 无行，CI **NOT RUN**，PR=`[]` 且未创建，无强推或 master 合并。本次最终状态提交不包含自身 SHA、不声称已推送；其精确 HEAD 须 fresh 三项合同，再由 controller fast-forward，最终 SHA 由 controller 的 `ls-remote`/最终回复给出，Step 6 在此之前 PENDING。production-lethal TSan CTest 和 full three-process Lua/core_app TSan 未执行，继续 NOT RUN；direct/component 结果不外推。63/15、14+coalesced-1、正式宿主与 fire-only 的证据边界不变。
+
+
+## 补充（2026-12-12）：scenario 鼠标左键、pad-button 与可重建 corpus
+
+scenario 文法新增：
+
+```text
+<tick> key mouse-left <0|1>
+<tick> pad-button <pad 0-3> <button 0-15> <0|1>
+```
+
+`mouse-left` 只接受这个精确名称，对应 `INPUT_MOUSE_LEFT`（300）与 `CORE_APP_SCENARIO_MOUSE_BUTTON`；原有 `key w`、`space`、单数字键仍使用 `CORE_APP_SCENARIO_KEYBOARD`。`pad-button` 使用 `CORE_APP_SCENARIO_PAD_BUTTON`，pad/button/down 分别存入 `pad`、`key_code`、`key_down`，不把 button 写入 `axis`。负数、越界、down 非 0/1、缺字段或多字段均使整份 scenario 为 INVALID，并保持无部分事件的失败原子性。
+
+`core_app_input_apply()` 对鼠标左键调用既有 `input_set_key()`，对 pad-button 调用既有 `input_set_pad_button()`。pad 轴事件仍会令对应 pad connected；单独的 pad-button 不改变 connected，即使它更新了 disconnected pad 的按钮槽。状态机没有新增伪造 pressed 的行为：同 tick down/up 的最终状态是 released，逐事件 apply 前后的快照仍能观察中间按下，供后续真实边沿消费。这里只交付本地语法和 InputState 应用，不表示远端 BRCF 调度或网络发送已经接入。
+
+`fuzz_core_app_scenario` 的合法基准、`accept-every_command` 和 `accept-same_tick` 覆盖新语法；接受检查逐事件验证 KEY source/鼠标 300 对应关系以及 PAD_BUTTON 的 pad、button、down 和未复用 axis 约束。敌意替换和固定 reject 样本覆盖非法 pad/button/down、负值、缺/多字段及未知 mouse 名。corpus 现为 50 份（10 accept、40 reject），只能由同一生成器重建并回放：
+
+```bash
+cmake --build build-baseline --target fuzz_core_app_scenario -j3
+build-baseline/fuzz_core_app_scenario --emit-corpus engine/tests/data/core_app_scenario_corpus
+build-baseline/fuzz_core_app_scenario --replay engine/tests/data/core_app_scenario_corpus/*
+```
+
+生成器仍以二进制模式写全部样例；既有 CRLF、NUL、控制字节和边界样本不能用文本转换或手工重写。

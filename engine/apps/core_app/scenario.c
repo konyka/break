@@ -2,6 +2,7 @@
 
 #include <ctype.h>
 #include <math.h>
+#include <platform/input.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -228,9 +229,17 @@ CoreAppScenarioStatus core_app_scenario_parse(const char *text, usize size,
         }
         memset(&event, 0, sizeof(event));
         event.tick = (u32)tick;
-        if (strcmp(command, "key") == 0 && count == 3 &&
-            (strcmp(fields[1], "0") == 0 || strcmp(fields[1], "1") == 0) &&
-            key_code(fields[0], &event.key_code)) {
+        if (strcmp(command, "key") == 0 && count == 3) {
+            if (strcmp(fields[1], "0") != 0 && strcmp(fields[1], "1") != 0) {
+                goto invalid;
+            }
+            if (strcmp(fields[0], "mouse-left") == 0) {
+                event.key_code = INPUT_MOUSE_LEFT;
+                event.key_source = CORE_APP_SCENARIO_MOUSE_BUTTON;
+            } else {
+                if (!key_code(fields[0], &event.key_code)) goto invalid;
+                event.key_source = CORE_APP_SCENARIO_KEYBOARD;
+            }
             event.kind = CORE_APP_SCENARIO_KEY;
             event.key_down = fields[1][0] == '1';
         } else if (strcmp(command, "touch") == 0 && count == 5 &&
@@ -250,6 +259,19 @@ CoreAppScenarioStatus core_app_scenario_parse(const char *text, usize size,
             event.kind = CORE_APP_SCENARIO_PAD;
             event.pad = (u32)pad;
             event.axis = (u32)axis;
+        } else if (strcmp(command, "pad-button") == 0 && count == 4) {
+            u64 pad = 0u;
+            u64 button = 0u;
+            u64 down = 0u;
+            if (!decimal_u64(fields[0], INPUT_MAX_PADS - 1u, &pad) ||
+                !decimal_u64(fields[1], INPUT_MAX_PAD_BUTTONS - 1u, &button) ||
+                !decimal_u64(fields[2], 1u, &down)) {
+                goto invalid;
+            }
+            event.kind = CORE_APP_SCENARIO_PAD_BUTTON;
+            event.pad = (u32)pad;
+            event.key_code = (i32)button;
+            event.key_down = (i32)down;
         } else if (strcmp(command, "flow") == 0 && count == 3) {
             u64 key = 0u;
             if (!decimal_u64(fields[0], UINT32_MAX, &key) ||
