@@ -76,7 +76,7 @@ Break 的 `fire` 名称、绑定文本、scenario、BRCF/BRCE 字节和固定 Us
 
 - 绑定 action 描述，保持原名称、数量、来源、pad、scale 校验及事务式失败；
 - 对 `InputState` 求值，保持原 axis 累加、数字 down 和 clamp 规则；
-- 对“刚处理的数字输入事件 + 当前 InputState”查询指定 action 的精确匹配绑定是否处于 just-pressed；只匹配该事件的 source/code/pad，不扫描其它仍处于 pressed 的源；轴绑定不伪造 pressed，未连接手柄不触发；
+- 对“刚处理的数字输入事件 + 事件前/后 InputState”查询指定 action 的精确匹配绑定是否产生真实按下边沿；只匹配该事件的 source/code/pad，要求事件前不是 down、事件后是 just-pressed，不扫描其它仍处于 pressed 的源；轴绑定不伪造 pressed，未连接手柄不触发；
 - 返回动作索引/值所需的有界只读信息，不导出可写内部存储。
 
 `break_kernel_bind_actions()`/`break_kernel_eval_actions()` 保留现有签名、owner 规则和错误映射，内部复用上述实现。现有 kernel action 测试是迁移回归门禁。
@@ -125,7 +125,7 @@ Break 的 `fire` 名称、绑定文本、scenario、BRCF/BRCE 字节和固定 Us
 
 ### 6.2 fire 边沿队列
 
-每应用一个 KEY 或 PAD-button 事件，立即把该事件的精确 source/code/pad 和当前状态交给共享 ActionMap，只检查与它匹配的 `CORE_APP_ACTION_FIRE` 绑定。KEY 的键盘来源和 `mouse-left` 的鼠标来源必须保留区分，不能仅按相同槽位宽松匹配。每个真实 pressed 边沿按事件顺序追加一条待发意图；重复 down、held、release、纯轴变化和不相关 action 不追加。
+每应用一个 KEY 或 PAD-button 事件，都保留事件前状态，并在应用后把该事件的精确 source/code/pad 及事件前/后状态交给共享 ActionMap，只检查与它匹配的 `CORE_APP_ACTION_FIRE` 绑定。KEY 的键盘来源和 `mouse-left` 的鼠标来源必须保留区分，不能仅按相同槽位宽松匹配。只有匹配绑定在事件前不是 down、事件后是 just-pressed 时才追加待发意图；因此同 tick 重复 down 即使前后都显示 pressed 也不会重复入队。release、纯轴变化和不相关 action 不追加。
 
 同 tick 的按下→松开仍保留一个意图。同 tick 后续无关事件不能因先前 fire 源仍处于 pressed 而再次入队。两个不同绑定源的同 tick pressed 按事件顺序保留两个意图；武器是否接受第二发完全由服务端决定。队列满属于内部不变量违反，返回 OVERLOAD，不覆盖旧项或重用 sequence。
 
@@ -181,7 +181,7 @@ trace/stats 至少区分 fire 边沿、成功发送、匹配 SHOT 回执和等�
 
 - 原 kernel 默认/绑定校验/owner/cap/axis/clamp 回归；
 - 默认 `fire` 与离线/远端描述一致，局部覆盖不丢其它默认，未知 action 拒绝；
-- 鼠标、键盘、已连接手柄数字求值与事件精确匹配 pressed 查询；
+- 鼠标、键盘、已连接手柄数字求值与事件前/后状态结合的精确匹配 pressed 查询；
 - held、重复 down、release、未连接手柄和轴绑定不触发 pressed；同 tick 先前 fire pressed 后再处理无关键不得重复触发；
 - 原 `core_app_simulation_intent` 和输入生命周期不变。
 
