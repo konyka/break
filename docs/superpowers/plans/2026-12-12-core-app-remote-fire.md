@@ -57,6 +57,7 @@
 - Modify: `engine/tests/test_break_kernel_actions.c`
 - Modify: `engine/CMakeLists.txt:878-910,1992-2024,5800-5820,11070-11090`
 - Modify: `engine/tests/test_break_kernel_target_contract.cmake`
+- Modify: `engine/tests/test_core_app_naming_contract.cmake:63-88`
 
 **Interfaces:**
 - Produces，供 Tasks 2–4 使用：
@@ -184,7 +185,7 @@ if (core_app_actions_bind_kernel(desc->actor_runtime, desc->bindings) != BREAK_K
 
 - [ ] **Step 5: 更新构建所有权并跑聚焦 GREEN**
 
-`break_kernel` 加入 `src/kernel/break_kernel_action_map.c`；目标合同 foreach 同步加入该源。建立 `core_app_input` 并调整 runtime/remote 依赖，注册 `test_core_app_actions`。更新 CMake 中 pinned runtime source 列表及命名/CI 合同，不能靠从目标移除合同绕过检查。
+`break_kernel` 加入 `src/kernel/break_kernel_action_map.c`；目标合同 foreach 同步加入该源。建立 `core_app_input` 并调整 runtime/remote 依赖，注册 `test_core_app_actions`（include 目录显式含 `engine/src` 和 `engine/apps/core_app`）。`test_core_app_naming_contract.cmake` 必须把旧 runtime 八源精确块改成六源：`core_app.c/core_app_audio.c/core_app_voice.c/core_app_render.c/core_app_checkpoint.c/core_app_simulation.c`，另加 `core_app_input` 三源精确块：`scenario.c/core_app_input.c/core_app_actions.c`，并要求 runtime PUBLIC 链接 `core_app_input`。更新 CMake 中其它 pinned runtime source 列表及命名/CI 合同，不能靠从目标移除合同绕过检查。
 
 ```bash
 cmake --build build-baseline --target test_break_kernel_actions test_core_app_actions test_core_app_runtime test_input_bindings -j3 &&
@@ -198,7 +199,7 @@ Expected：全部 PASS；旧 kernel 的 invalid replacement 保持旧绑定，ow
 派遣一个未参与实现的 coder 做只读 spec/quality 两阶段检查，重点看 World 依赖、失败原子性、owner 顺序、重复 down 和共享默认漂移。修复发现后 scoped 复审；仅提交本任务文件：
 
 ```bash
-git add engine/src/kernel/break_kernel.h engine/src/kernel/break_kernel_internal.h engine/src/kernel/break_kernel.c engine/src/kernel/break_kernel_actions.c engine/src/kernel/break_kernel_action_map.c engine/apps/core_app/core_app_actions.h engine/apps/core_app/core_app_actions.c engine/apps/core_app/core_app_simulation.h engine/apps/core_app/core_app_simulation.c engine/tests/test_break_kernel_actions.c engine/tests/test_core_app_actions.c engine/tests/test_break_kernel_target_contract.cmake engine/CMakeLists.txt
+git add engine/src/kernel/break_kernel.h engine/src/kernel/break_kernel_internal.h engine/src/kernel/break_kernel.c engine/src/kernel/break_kernel_actions.c engine/src/kernel/break_kernel_action_map.c engine/apps/core_app/core_app_actions.h engine/apps/core_app/core_app_actions.c engine/apps/core_app/core_app_simulation.h engine/apps/core_app/core_app_simulation.c engine/tests/test_break_kernel_actions.c engine/tests/test_core_app_actions.c engine/tests/test_break_kernel_target_contract.cmake engine/tests/test_core_app_naming_contract.cmake engine/CMakeLists.txt
 git commit -m "refactor(input): share standalone action maps"
 ```
 
