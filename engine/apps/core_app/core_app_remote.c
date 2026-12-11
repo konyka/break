@@ -65,6 +65,7 @@ static CoreAppRemoteSocketSendForTest remote_socket_send_for_test;
 static void *remote_socket_send_for_test_user;
 static CoreAppRemotePollerModForTest remote_poller_mod_for_test;
 static void *remote_poller_mod_for_test_user;
+static BreakRuntimeError remote_aspect_open_local_result = BREAK_RUNTIME_OK;
 #endif
 
 static SnowStatus remote_socket_send(SnowSocket *socket, const void *data, usize size,
@@ -88,6 +89,10 @@ void core_app_remote_set_poller_mod_for_test(CoreAppRemotePollerModForTest callb
                                              void *user) {
     remote_poller_mod_for_test = callback;
     remote_poller_mod_for_test_user = user;
+}
+void core_app_remote_aspect_open_local_result_for_test(BreakRuntimeError result) {
+    remote_aspect_open_local_result =
+        result == BREAK_RUNTIME_OOM || result == BREAK_RUNTIME_FAILED ? result : BREAK_RUNTIME_OK;
 }
 #endif
 
@@ -711,15 +716,28 @@ static BreakRuntimeError remote_aspect_envelope(CoreAppRemoteClient *client,
         (void)core_app_remote_aspect_receiver_state(client->aspect, &before);
     }
     if (!client->aspect) {
+#ifdef CORE_APP_REMOTE_TESTING
+        if (remote_aspect_open_local_result != BREAK_RUNTIME_OK) {
+            result = remote_aspect_open_local_result;
+            remote_aspect_open_local_result = BREAK_RUNTIME_OK;
+        } else {
+            result = core_app_remote_aspect_open(&client->aspect, client->stats.session_id,
+                                                 client->combat.source_id,
+                                                 client->combat.target.target, envelope);
+        }
+#else
         result = core_app_remote_aspect_open(&client->aspect, client->stats.session_id,
                                              client->combat.source_id,
                                              client->combat.target.target, envelope);
+#endif
     } else {
         result = core_app_remote_aspect_accept(client->aspect, envelope);
     }
     core_app_remote_aspect_write_stats(client->aspect, &client->stats);
     if (result != BREAK_RUNTIME_OK) {
-        client->stats.protocol_errors++;
+        if (result == BREAK_RUNTIME_INVALID || result == BREAK_RUNTIME_REJECTED) {
+            client->stats.protocol_errors++;
+        }
         return result;
     }
     if (!core_app_remote_aspect_receiver_state(client->aspect, &after)) {

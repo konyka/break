@@ -1,4 +1,5 @@
 #include "test_framework.h"
+#include <core/platform_thread.h>
 #include <network/break_online_aspect.h>
 
 #include <math.h>
@@ -510,10 +511,26 @@ TEST(aspect_smaller_epoch_is_rejected_without_revision_writeback)
     break_aspect_store_destroy(store);
 }
 
+typedef struct AspectEpochThreadProbe {
+    const BreakAspectStore *store;
+    BreakOnlineHandle object;
+    u64 observed;
+} AspectEpochThreadProbe;
+
+static PLATFORM_THREAD_RET aspect_record_epoch_off_owner(PLATFORM_THREAD_ARG user)
+{
+    AspectEpochThreadProbe *probe = (AspectEpochThreadProbe *)user;
+    probe->observed = break_aspect_object_record_epoch(probe->store, probe->object);
+    return PLATFORM_THREAD_RETURN;
+}
+
 TEST(aspect_record_epoch_tracks_remote_records_not_local_revision)
 {
     AspectPair pair;
+    AspectEpochThreadProbe probe;
+    PlatformThread thread;
     BreakOnlineHandle unknown = {0u, 99u};
+    u32 health = 0u;
     u8 baseline[256];
     u8 dirty[256];
     u8 conflict[256];
@@ -537,6 +554,16 @@ TEST(aspect_record_epoch_tracks_remote_records_not_local_revision)
     ASSERT_EQ(break_aspect_apply(pair.remote, baseline, baseline_size), BREAK_RUNTIME_OK);
     ASSERT_EQ(break_aspect_object_record_epoch(pair.remote, pair.object), 1u);
     ASSERT_EQ(break_aspect_object_revision(pair.remote, pair.object), 0u);
+    probe.store = pair.remote;
+    probe.object = pair.object;
+    probe.observed = UINT64_MAX;
+    ASSERT_TRUE(platform_thread_create(&thread, aspect_record_epoch_off_owner, &probe));
+    platform_thread_join(thread);
+    ASSERT_EQ(probe.observed, 0u);
+    ASSERT_EQ(break_aspect_object_record_epoch(pair.remote, pair.object), 1u);
+    ASSERT_EQ(break_aspect_object_revision(pair.remote, pair.object), 0u);
+    ASSERT_EQ(break_aspect_get_u32(pair.remote, pair.object, 2u, &health), BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 93u);
     ASSERT_EQ(break_aspect_apply(pair.remote, baseline, baseline_size), BREAK_RUNTIME_OK);
     ASSERT_EQ(break_aspect_object_record_epoch(pair.remote, pair.object), 1u);
 

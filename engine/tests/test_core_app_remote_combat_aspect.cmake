@@ -266,4 +266,49 @@ string(REGEX MATCH
 if("${expected_trace_report}" STREQUAL "")
     message(FATAL_ERROR "aspect_trace_failure: committed state was not retained\n${trace_report}")
 endif()
+
+foreach(local_case IN ITEMS oom failed)
+    if(local_case STREQUAL "oom")
+        set(driver_mode aspect_open_oom)
+        set(first_result 4)
+    else()
+        set(driver_mode aspect_open_failed)
+        set(first_result 8)
+    endif()
+    set(local_port "${WORK_DIR}/open-${local_case}.port")
+    set(local_report "${WORK_DIR}/open-${local_case}.report")
+    set(ENV{CORE_APP_TEST_PSK} "${good_psk}")
+    execute_process(
+        COMMAND "${REMOTE_PEER}" "${local_port}" "${TLS_CERT}" "${TLS_KEY}"
+                combat_aspect_trace_failure
+        COMMAND "${REMOTE_CLIENT}" "${local_port}" "${local_report}"
+                "${driver_mode}" --ca "${TLS_CERT}"
+        RESULTS_VARIABLE local_results OUTPUT_VARIABLE local_out
+        ERROR_VARIABLE local_err TIMEOUT 120)
+    unset(ENV{CORE_APP_TEST_PSK})
+    list(LENGTH local_results local_result_count)
+    if(NOT local_result_count EQUAL 2)
+        message(FATAL_ERROR "${driver_mode}: missing component results: ${local_results}")
+    endif()
+    list(GET local_results 0 local_peer_rc)
+    list(GET local_results 1 local_client_rc)
+    set(local_text "")
+    if(EXISTS "${local_report}")
+        file(READ "${local_report}" local_text)
+    endif()
+    if(NOT local_peer_rc EQUAL 0 OR NOT local_client_rc EQUAL 0)
+        message(FATAL_ERROR
+            "${driver_mode}: component peer=${local_peer_rc} client=${local_client_rc}\n"
+            "${local_out}\n${local_err}\n${local_text}")
+    endif()
+    if(EXISTS "${local_port}")
+        message(FATAL_ERROR "${driver_mode}: component peer left its port file")
+    endif()
+    set(expected_local
+        "remote_aspect_open_local mode=${driver_mode} first=${first_result} rerun=8 errors=0 snapshots=1 applied=0 aspect_initializations=0 aspect_applied=0 aspect_rejected=0 aspect_drained=0 aspect_target=0 aspect_record_epoch=0 aspect_observed_sequence=0 aspect_health=0 aspect_flags=0 aspect_valid=0 combat_health_sequence=0 converged=0 convergences=0 state_ok=0 trace_clear=1")
+    string(FIND "${local_text}" "${expected_local}" local_at)
+    if(local_at LESS 0)
+        message(FATAL_ERROR "${driver_mode}: local failure changed protocol/business state\n${local_text}")
+    endif()
+endforeach()
 message(STATUS "core_app production BRFG/BRA1 combat Aspect convergence checks passed")

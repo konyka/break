@@ -836,6 +836,81 @@ static int run_aspect_protocol(const char *port_path, const char *report_path,
     return ok ? 0 : 1;
 }
 
+static int run_aspect_open_local(const char *port_path, const char *report_path,
+                                 const char *ca_file, BreakRuntimeError injected) {
+    FILE *report = fopen(report_path, "wb");
+    if (!report) return 2;
+    u16 port = 0u;
+    if (!wait_port(port_path, &port)) {
+        fprintf(report, "remote_aspect_open_local error=port_timeout\n");
+        fclose(report);
+        return 1;
+    }
+    CoreAppRemoteConfig config = valid_config("127.0.0.1", port, ca_file);
+    if (!core_app_net_take_secret_env("CORE_APP_TEST_PSK", config.psk,
+                                      sizeof(config.psk))) {
+        fclose(report);
+        return 2;
+    }
+    CoreAppRemoteClient *client = core_app_remote_create(&config);
+    BreakRuntimeError connected = client ? core_app_remote_connect(client) : BREAK_RUNTIME_OOM;
+    BreakRuntimeError first = connected;
+    BreakRuntimeError rerun = connected;
+    if (connected == BREAK_RUNTIME_OK) {
+        core_app_remote_aspect_open_local_result_for_test(injected);
+        first = core_app_remote_run(client, 0u, report);
+        rerun = core_app_remote_run(client, 0u, report);
+        core_app_remote_aspect_open_local_result_for_test(BREAK_RUNTIME_OK);
+    }
+    CoreAppRemoteStats stats;
+    memset(&stats, 0, sizeof(stats));
+    core_app_remote_stats(client, &stats);
+    CoreAppRemoteAspectState state;
+    CoreAppRemoteAspectState zero_state;
+    memset(&state, 0xa5, sizeof(state));
+    memset(&zero_state, 0, sizeof(zero_state));
+    bool state_ok = core_app_remote_aspect_state(client, 4294967298u, &state);
+    bool trace_clear = report_lacks_combat_business(report, report_path) &&
+                       report_lacks_aspect_business(report, report_path);
+    bool ok = connected == BREAK_RUNTIME_OK && first == injected &&
+              rerun == BREAK_RUNTIME_FAILED && stats.welcomes == 1u &&
+              stats.core_snapshots == 1u && stats.applied_packets == 0u &&
+              stats.protocol_errors == 0u && stats.combat_shots == 0u &&
+              stats.combat_damage_events == 0u && stats.combat_death_events == 0u &&
+              stats.combat_revive_events == 0u && stats.combat_event_highwater == 0u &&
+              stats.combat_target == 0u && stats.combat_health_valid == 0u &&
+              driver_aspect_stats_zero(&stats) && !state_ok &&
+              memcmp(&state, &zero_state, sizeof(state)) == 0 && trace_clear;
+    fprintf(report,
+            "remote_aspect_open_local mode=%s first=%d rerun=%d errors=%llu snapshots=%llu"
+            " applied=%llu aspect_initializations=%llu aspect_applied=%llu aspect_rejected=%llu"
+            " aspect_drained=%llu aspect_target=%llu aspect_record_epoch=%llu"
+            " aspect_observed_sequence=%llu aspect_health=%d aspect_flags=%u aspect_valid=%u"
+            " combat_health_sequence=%llu converged=%llu convergences=%llu state_ok=%d"
+            " trace_clear=%d\n",
+            injected == BREAK_RUNTIME_OOM ? "aspect_open_oom" : "aspect_open_failed",
+            (int)first, (int)rerun, (unsigned long long)stats.protocol_errors,
+            (unsigned long long)stats.core_snapshots,
+            (unsigned long long)stats.applied_packets,
+            (unsigned long long)stats.aspect_initializations,
+            (unsigned long long)stats.aspect_applied_packets,
+            (unsigned long long)stats.aspect_rejected_packets,
+            (unsigned long long)stats.aspect_drained_packets,
+            (unsigned long long)stats.aspect_target,
+            (unsigned long long)stats.aspect_record_epoch,
+            (unsigned long long)stats.aspect_observed_sequence,
+            (int)stats.aspect_health, (unsigned int)stats.aspect_flags,
+            (unsigned int)stats.aspect_health_valid,
+            (unsigned long long)stats.combat_health_sequence,
+            (unsigned long long)stats.combat_aspect_converged,
+            (unsigned long long)stats.combat_aspect_convergences, state_ok ? 1 : 0,
+            trace_clear ? 1 : 0);
+    fprintf(report, "client failures=%d\n", ok ? 0 : 1);
+    fclose(report);
+    core_app_remote_destroy(client);
+    return ok ? 0 : 1;
+}
+
 static int run_aspect_trace_failure(const char *port_path, const char *report_path,
                                     const char *ca_file) {
     FILE *report = fopen(report_path, "wb");
@@ -1090,6 +1165,14 @@ int main(int argc, char **argv) {
         return run_aspect_protocol(argv[1], argv[2], argv[5],
                                    strcmp(argv[3], "aspect_early") == 0);
     }
+    if (argc == 6 && (strcmp(argv[3], "aspect_open_oom") == 0 ||
+                      strcmp(argv[3], "aspect_open_failed") == 0) &&
+        strcmp(argv[4], "--ca") == 0) {
+        return run_aspect_open_local(argv[1], argv[2], argv[5],
+                                     strcmp(argv[3], "aspect_open_oom") == 0
+                                         ? BREAK_RUNTIME_OOM
+                                         : BREAK_RUNTIME_FAILED);
+    }
     if (argc == 6 && strcmp(argv[3], "aspect_trace_failure") == 0 &&
         strcmp(argv[4], "--ca") == 0) {
         return run_aspect_trace_failure(argv[1], argv[2], argv[5]);
@@ -1127,6 +1210,7 @@ int main(int argc, char **argv) {
             "       test_core_app_remote_driver PORT_FILE REPORT combat_invalid --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT combat_trace_failure --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT aspect_early|aspect_schema --ca PATH\n"
+            "       test_core_app_remote_driver PORT_FILE REPORT aspect_open_oom|aspect_open_failed --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT aspect_trace_failure --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT send_failure|poller_mod|stats_failure --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT welcome_rejected|welcome_invalid --ca PATH\n");

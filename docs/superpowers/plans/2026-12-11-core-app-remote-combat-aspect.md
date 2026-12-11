@@ -67,7 +67,7 @@ u64 break_aspect_object_record_epoch(const BreakAspectStore *store,
                                      BreakOnlineHandle object);
 ```
 
-NULL、非 owner、未知/退休身份返回 0；不得返回 `object->revision`。在 `test_break_online_aspect.c` 新增 `aspect_record_epoch_tracks_remote_records_not_local_revision`：用现有 `AspectPair` 依次应用 epoch 1 baseline、同 epoch 相同包、epoch 2 dirty、旧/conflict 包、epoch 3 dormant，分别断言 getter 为 1/1/2/2/3，本地 `break_aspect_object_revision()` 不被误用；NULL/未知 handle 为 0。先让 getter 桩返回 0，确认 baseline 后预期 1 的行为 RED。
+NULL、非 owner、未知/退休身份返回 0；不得返回 `object->revision`。在 `test_break_online_aspect.c` 新增 `aspect_record_epoch_tracks_remote_records_not_local_revision`：用现有 `AspectPair` 依次应用 epoch 1 baseline、同 epoch 相同包、epoch 2 dirty、旧/conflict 包、epoch 3 dormant，分别断言 getter 为 1/1/2/2/3，本地 `break_aspect_object_revision()` 不被误用；NULL/未知 handle 为 0。epoch 1 非零应用后，用 `core/platform_thread.h` 的 `PlatformThread` 在真实非 owner 线程调用 `break_aspect_object_record_epoch()`，断言观察到 0；join 后 owner 再查仍为 1，并核对 revision 与对象值不变。该新覆盖针对已有 owner guard，直接 PASS，不伪造 bug-fix RED。先让 getter 桩返回 0，确认 baseline 后预期 1 的行为 RED。
 
 公开 `core_app_remote.h` 增加值 DTO、查询以及追加 stats；字段顺序固定如下：
 
@@ -268,7 +268,7 @@ break_replication_fragment_payload(delta_id,
 - 最终 BRCE shots/damage/death/revive=`1/3/1/1`，highwater=6；Aspect applied/rejected/drained=`6/0/6`，duplicate fragments=1，pending=0，record epoch=6，health=93/flags=0/valid=1，converged=1，convergences=5；
 - 所有 Aspect observed sequence 都严格大于其对应最新 BRCE 健康 sequence；重复片不新增 applied 或收敛边沿。
 
-early 组件 first=REJECTED、schema 组件 first=INVALID；两者 rerun=FAILED、protocol errors=1、Aspect 业务字段/initializations/convergence 全零且无业务 trace。实际 CLI 必须退出 2。组件 driver 增加 `aspect_early`/`aspect_schema` 两个显式模式来区分结果，不用一个只接受任意失败的断言。
+early 组件 first=REJECTED、schema 组件 first=INVALID；两者 rerun=FAILED、protocol errors=1、Aspect 业务字段/initializations/convergence 全零且无业务 trace。实际 CLI 必须退出 2。组件 driver 增加 `aspect_early`/`aspect_schema` 两个显式模式来区分结果，不用一个只接受任意失败的断言。另以 `CORE_APP_REMOTE_TESTING` 的 Aspect-open 一次性本地结果拦截分别运行 `aspect_open_oom`/`aspect_open_failed`：真实 TLS/AUTH-v2 和合法首记录到达边界，first 分别为 OOM/FAILED、rerun sticky FAILED、protocol errors=0、业务投影/convergence 为零且无业务 trace。这是本地结果注入，不是实际 allocator exhaustion，也不是生产 CLI fault injection。
 
 `aspect_trace_failure` 组件 first/rerun 都 FAILED，errors=0，Aspect applied=1、health=93/flags=0/valid=1、converged=0；`core_app_remote_aspect_state()` 返回同一已提交值。它是组件证据，不是生产 CLI trace-failure 证据。
 
@@ -312,7 +312,7 @@ if (!client->aspect) {
 core_app_remote_aspect_write_stats(client->aspect, &client->stats);
 ```
 
-每次 accept 后读取前后 Aspect state；只有目标 record epoch/valid 实际变化才写 `network_client_aspect`，字段含 target/epoch/sequence/health/flags/valid/converged。非 OK 只增加一次协议错误；trace 失败返回 FAILED 而不增加协议错误。
+每次 accept 后读取前后 Aspect state；只有目标 record epoch/valid 实际变化才写 `network_client_aspect`，字段含 target/epoch/sequence/health/flags/valid/converged。非 OK 中仅 peer 输入导致的 INVALID/REJECTED 增加一次协议错误；store/receiver/session/manager 的本地 OOM/FAILED 原样返回并终止，协议错误保持 0；trace 失败返回 FAILED 而不增加协议错误。
 
 宿主收敛 helper 调用 Task 1 predicate，并只在 false→true 时增加 `combat_aspect_convergences`。每次实际 BRCE DAMAGE/DEATH/REVIVE 新提交后把 `combat_health_sequence=envelope->sequence`；SHOT/相同重放不推进。状态变化时写 `network_client_combat_convergence`，包含当前 level、converged、BRCE/Aspect health 和 sequence。helper 的 trace 错误向调用者返回 FAILED。
 

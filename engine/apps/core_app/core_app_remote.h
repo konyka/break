@@ -124,6 +124,8 @@ typedef SnowStatus (*CoreAppRemotePollerModForTest)(SnowPoller *poller, SnowSock
                                                      u32 events, u64 user_data, void *user);
 void core_app_remote_set_poller_mod_for_test(CoreAppRemotePollerModForTest callback,
                                              void *user);
+/* One-shot local OOM/FAILED result at Aspect open; this is not allocator injection. */
+void core_app_remote_aspect_open_local_result_for_test(BreakRuntimeError result);
 #endif
 
 #ifdef __cplusplus
