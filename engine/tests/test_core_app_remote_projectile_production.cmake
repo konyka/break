@@ -11,7 +11,15 @@ set(good_psk "0f1e2d3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeeff0")
 if(NOT DEFINED RELOAD)
     set(RELOAD 0)
 endif()
-if(RELOAD)
+if(NOT DEFINED INFLIGHT)
+    set(INFLIGHT 0)
+endif()
+if(RELOAD AND INFLIGHT)
+    message(FATAL_ERROR "RELOAD and INFLIGHT are mutually exclusive")
+endif()
+if(INFLIGHT)
+    set(fire_mode combat-projectile-fire-only-inflight)
+elseif(RELOAD)
     set(fire_mode combat-projectile-fire-only-reload)
 else()
     set(fire_mode combat-projectile-fire-only)
@@ -64,13 +72,17 @@ if(EXISTS "${WORK_DIR}/server.port")
     message(FATAL_ERROR "production loopback: server left its port file")
 endif()
 
-if(NOT RELOAD)
+if(INFLIGHT)
     string(REGEX MATCH
-        "event=network_client_stats session=1 level=1 snapshot=[1-9][0-9]* tick=[0-9]+ applied=([1-9][0-9]*) rebased=0 acks=([1-9][0-9]*) need_full=0 errors=0 entities=[0-9]+ projectile_spawned=1 projectile_retired=1 projectile_stale=0 projectile_rejected=0 projectile_overloaded=0 projectile_active=0 projectile_level=1 projectile_initializations=1 projectile_rebaselines=0"
+        "event=network_client_stats session=1 level=2 snapshot=[1-9][0-9]* tick=[1-9][0-9]* applied=([1-9][0-9]*) rebased=1 acks=([1-9][0-9]*) need_full=0 errors=0 entities=[0-9]+ projectile_spawned=2 projectile_retired=1 projectile_stale=0 projectile_rejected=0 projectile_overloaded=0 projectile_active=0 projectile_level=2 projectile_initializations=1 projectile_rebaselines=1"
+        production_stats "${production_trace}")
+elseif(RELOAD)
+    string(REGEX MATCH
+        "event=network_client_stats session=1 level=2 snapshot=[1-9][0-9]* tick=[1-9][0-9]* applied=([1-9][0-9]*) rebased=1 acks=([1-9][0-9]*) need_full=0 errors=0 entities=[0-9]+ projectile_spawned=2 projectile_retired=2 projectile_stale=0 projectile_rejected=0 projectile_overloaded=0 projectile_active=0 projectile_level=2 projectile_initializations=1 projectile_rebaselines=1"
         production_stats "${production_trace}")
 else()
     string(REGEX MATCH
-        "event=network_client_stats session=1 level=2 snapshot=[1-9][0-9]* tick=[1-9][0-9]* applied=([1-9][0-9]*) rebased=1 acks=([1-9][0-9]*) need_full=0 errors=0 entities=[0-9]+ projectile_spawned=2 projectile_retired=2 projectile_stale=0 projectile_rejected=0 projectile_overloaded=0 projectile_active=0 projectile_level=2 projectile_initializations=1 projectile_rebaselines=1"
+        "event=network_client_stats session=1 level=1 snapshot=[1-9][0-9]* tick=[0-9]+ applied=([1-9][0-9]*) rebased=0 acks=([1-9][0-9]*) need_full=0 errors=0 entities=[0-9]+ projectile_spawned=1 projectile_retired=1 projectile_stale=0 projectile_rejected=0 projectile_overloaded=0 projectile_active=0 projectile_level=1 projectile_initializations=1 projectile_rebaselines=0"
         production_stats "${production_trace}")
 endif()
 if("${production_stats}" STREQUAL "")
@@ -81,22 +93,28 @@ set(acks "${CMAKE_MATCH_2}")
 if(NOT applied EQUAL acks)
     message(FATAL_ERROR "production receiver applied=${applied} but acks=${acks}\n${production_stats}")
 endif()
-if(RELOAD)
+if(RELOAD OR INFLIGHT)
     if(applied LESS 2 OR acks LESS 2)
         message(FATAL_ERROR "production receiver applied=${applied} acks=${acks}, expected at least 2\n${production_stats}")
     endif()
 endif()
-if(NOT RELOAD)
+if(INFLIGHT)
     set(expected_events
         "event=network_client_projectile kind=spawn event_id=1 projectile=1 level=1 active=1"
-        "event=network_client_projectile kind=retire event_id=4 projectile=1 level=1 active=0")
-else()
+        "event=network_client_projectile_rebaseline level=2 active=0"
+        "event=network_client_projectile kind=spawn event_id=3 projectile=1 level=2 active=1"
+        "event=network_client_projectile kind=retire event_id=6 projectile=1 level=2 active=0")
+elseif(RELOAD)
     set(expected_events
         "event=network_client_projectile kind=spawn event_id=1 projectile=1 level=1 active=1"
         "event=network_client_projectile kind=retire event_id=4 projectile=1 level=1 active=0"
         "event=network_client_projectile_rebaseline level=2 active=0"
         "event=network_client_projectile kind=spawn event_id=5 projectile=1 level=2 active=1"
         "event=network_client_projectile kind=retire event_id=8 projectile=1 level=2 active=0")
+else()
+    set(expected_events
+        "event=network_client_projectile kind=spawn event_id=1 projectile=1 level=1 active=1"
+        "event=network_client_projectile kind=retire event_id=4 projectile=1 level=1 active=0")
 endif()
 set(previous_event -1)
 foreach(expected_event IN LISTS expected_events)
@@ -108,7 +126,7 @@ foreach(expected_event IN LISTS expected_events)
     set(previous_event "${event_at}")
 endforeach()
 
-if(RELOAD)
+if(RELOAD OR INFLIGHT)
     if(NOT fire_report MATCHES
        "fire_only session=2 fire_sent=2 closed=1 protocol_errors=0 launcher_eof=1(\n|$)")
         message(FATAL_ERROR "fire-only endpoint has incorrect final report\n${fire_report}")
@@ -121,6 +139,9 @@ else()
 endif()
 if(NOT fire_trace MATCHES "event=network_session_welcome session=2(\n|$)")
     message(FATAL_ERROR "fire-only endpoint has no session=2 welcome\n${fire_trace}")
+endif()
+if(fire_trace MATCHES "event=network_client_stats")
+    message(FATAL_ERROR "fire-only endpoint emitted receiver stats\n${fire_trace}")
 endif()
 
 string(REGEX MATCHALL
@@ -150,7 +171,10 @@ foreach(pair IN ITEMS opened=2 closed=2 authenticated=2 session_welcomes_sent=2)
         message(FATAL_ERROR "network_stats lacks ${pair}\n${network_stats}")
     endif()
 endforeach()
-if(RELOAD)
+if(INFLIGHT)
+    set(expected_combat_stats
+        "event=network_combat_stats accepted=2 rejected=0 duplicates=0 events_sent=6 send_failed=0 aspect_errors=0 bind_errors=0 tick_errors=0 projectiles_launched=2 projectile_impacts=1 projectile_blocked=0 projectile_expired=0 projectile_errors=0 projectile_events_sent=6 projectile_send_failed=0")
+elseif(RELOAD)
     set(expected_combat_stats
         "event=network_combat_stats accepted=2 rejected=0 duplicates=0 events_sent=8 send_failed=0 aspect_errors=0 bind_errors=0 tick_errors=0 projectiles_launched=2 projectile_impacts=2 projectile_blocked=0 projectile_expired=0 projectile_errors=0 projectile_events_sent=8 projectile_send_failed=0")
 else()

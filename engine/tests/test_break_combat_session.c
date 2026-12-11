@@ -1818,7 +1818,7 @@ TEST(projectile_replica_new_kernel_can_restart_projectile_ids) {
     ASSERT_EQ(break_net_entity_map_rebind(fixture.entities, fixture.target_id, WORLD_KEY,
                                           new_target), BREAK_NET_ENTITY_OK);
     BreakKernelProjectileSystem *new_projectiles = NULL;
-    BreakKernelProjectileConfig domain = {new_kernel, 2u};
+    BreakKernelProjectileConfig domain = {new_kernel, 1u};
     ASSERT_EQ(break_kernel_projectile_create(&domain, &new_projectiles), BREAK_KERNEL_OK);
     BreakCombatProjectileConfig projectile;
     memset(&projectile, 0, sizeof(projectile));
