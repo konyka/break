@@ -248,3 +248,18 @@
 `core_app --connect` 现已让发布二进制直接接收权威 World：固定 Snowflake、显式 CA、TLS、AUTH-v2、SESW、CSNP、BRFG/BRWD/BRWC，支持同连接换代。正式组件拥有独立客户端 World，先 drain 到 staging、验证 target 后原子提交 presentation，再发控制；它不是共享 live World，也不接受对端写入服务端 simulation。
 
 该入口目前不发送 BRPI，也不把 BRCC/BRLC 接入生产角色预测。已有 `test_core_app_network_character_prediction` 仍证明独立测试客户端的真实校正与回放，但发布客户端的预测输入、生产角色表现和完整游戏循环仍是后续工作。新回路的生产进程实测为 level 2、applied=46、rebased=1、acks=46、errors=0；联合回归 11/11，无远端 CI 或跨机结论。
+
+## 12. 预测重连测试的旧关卡终点竞态（2026-12-11）
+
+`test_core_app_network_prediction_context` 的旧 `core_app_prediction_context.scenario` 在 90 tick 退出；并行运行曾让第二个 TCP/TLS 连接打开后尚未认证就遇到关卡停止，客户端在 CHALLENGE 前收到 EOF。保留现场为 `build-baseline/inflight-final/prediction-registered-28.log` 及其 `prediction/network.trace`，其中 `opened=2 authenticated=1`，最后输出 frame=89。这是测试场景终点与重连步骤的竞态，不据此宣称生产预测算法已修复。
+
+回归现在通过 `CORE_APP_TEST_RECONNECT_SERVER_TRACE` 指向真实 server trace，在关闭首连接前等待实际 level-1 frame=90；发现 `runtime_stopped` 立即失败，不使用固定 sleep。旧短场景在 `prediction-boundary-red.log` 中实际失败于 `prediction_context_reconnect_fixture_boundary`。修正后 scenario 保留全部输入/载具事件和 revision/session 断言，只把 quit 延至 1500，并将该用例的 network poll 改为 1 ms，避免结束后空转。环境变量在 driver 的 `execute_process` 后清除，不泄漏给其它模式。
+
+修正后的串行/并行证据为 `bounded-close-green.log`（3/3）与 `bounded-close-stress.log`（60 轮并行全通过）；含本项的 focused 为 19/19，ASan+UBSan/LSan 包含本项共 16/16。生产 TSan 的 Lua `longjmp` 边界不变，仍不把生产全进程 TSan 记为已运行。首轮全量另一个 `protocol_errors=1` 形态在新边界下未复现，不把未复现等同于独立根因已证明。
+
+后续第二轮全量仍有本项一次失败（`13-full-ctest-after-fix.log`），定向压力随后复现。定位为已确认同 tick 的内容更新需要等待匹配 revision，不能在旧同 tick 上下文指纹不匹配时立即校正或丢 pending。真实 canonical 同 tick 回归先 RED 后 GREEN，见 `prediction-same-tick-{red,green}.log`。
+
+旧 tick 应用的后续失败不是单一历史丢失：`16-old-tick-diagnostic.log` 同时证明 history_select=OK、old/selected revision 都为 2、指纹相同，而活动 World 已是 revision 4。测试先 reset 到 fresh World，再验证旧 tick、变化 tick和旧 revision 原子拒绝，未放宽 STALE 规则。固定 tick 1 还可能已被合法裁剪，因此显式应用前会选择实际仍保留、早于变化点的历史项，深拷贝 canonical 内容并验证其 revision 更旧；初始 body/vehicle 检查不删除。曾假设的历史容量修正及其重写夹具已完整撤回，不是交付内容。`prediction-fresh-world-green.log` 与 `prediction-retained-old-green.log` 为相应修正后的预测回路 **2/2 PASS**。这些只修改独立测试客户端，不代表生产预测已接线或完整 CryENGINE parity。
+
+
+最终代码提交 `d6f96c74eceff505a466939f5fb1e6e3637578fa` 仍只含测试客户端、测试驱动和场景。完整普通构建及未过滤全量实测 **658 = 654 PASS + 4 个既有 SKIP + 0 FAIL（377.02 秒）**，见 `build-baseline/inflight-final/20-full-final-code.log`；最新独立 scoped 复审 **Ready=Yes，零 findings**。生产预测接线和生产 full-process TSan 不在本项交付范围。最终 HEAD 合同及远端结果在实际执行前不预写。
