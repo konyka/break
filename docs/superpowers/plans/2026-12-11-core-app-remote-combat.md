@@ -592,7 +592,9 @@ git status --short --branch
 
 Expected: 完整构建和未过滤全量成功；记录新的实际 total/PASS/SKIP/FAIL，SKIP 不计 PASS。若出现失败，按 systematic-debugging 定位并保留 RED，不用过滤、重试或删除断言掩盖。清理本任务创建且不需要的临时日志/变异备份，保留文档引用的实际验证日志于未提交 build 目录，不把 build 产物加入 git。
 
-- [ ] **Step 4: 提交验证文档并验证该 HEAD**
+- [x] **Step 4: 提交验证文档并验证该 HEAD**
+
+首轮验证文档提交 `ef33b9bbc2badaf498c3b7ac296966d919cbd7cc` 上，crash-build/contract-compat/CTest-config 实测 **3/3 PASS、0 FAIL（185.74 秒）**，原始日志为 `build-baseline/task3-final-20261211-163524/13-final-head-contract-ef33b9bbc2badaf498c3b7ac296966d919cbd7cc.log`。勾选本步和记录该结果会再次改变文档 HEAD，因此后续文档提交必须重跑同一选择；最新完整 SHA 与其实际结果由 Task 3 report 记录，不预写。
 
 ```bash
 git add docs/superpowers/specs/2026-12-11-core-app-remote-combat-design.md \
