@@ -4,7 +4,7 @@
 
 ## 1. 目标与边界
 
-**当前增量（2026-12-11）：** 正式 `core_app --connect` 已接收并应用 canonical BRCE 到固定 User/Chaser 的只读战斗镜像，不再被描述为完全缺少 BRCE receive。证据分为 canonical test peer→生产客户端的全部 kind/重放/换代，以及真实 core_app 生产服务端→生产客户端的 SHOT/DAMAGE 三进程回路；不包括生产 BRCF、战斗 Aspect、通用身份、真实远端 Actor 表现或动态 Cry。详见文末对应记录。
+**当前增量（2026-12-11）：** 正式 `core_app --connect` 已接收并应用 canonical BRCE 到固定 User/Chaser 的只读战斗镜像，也已通过独立 receiver 接收当前 combat 8-schema 的 BRFG/BRA1，并维护只读健康/flags 投影及 BRCE/Aspect 有序收敛。证据分为直接库/receiver、canonical test peer→生产客户端的全部 kind/分片/重放/换代，以及真实 core_app 生产服务端→生产客户端的 SHOT/DAMAGE+Aspect 三进程回路；canonical DEATH/REVIVE 不是生产服务端证据。当前 combat Aspect 缺口仅按 focused 证据标为已实现，Task 3 完整评审/门禁和远端交付仍待完成；不包括生产 BRCF、通用 Aspect/身份、真实远端 Actor 表现或动态 Cry。详见文末对应记录。
 
 P8 的正式可选静态库是 `break_online`，源码位于 `engine/src/network/break_online_*`。它不链入 `engine`、`engine_demo`、`dxx_break` 或编辑器，消费方显式选择该库。库 PUBLIC 依赖 `Threads::Threads` 与既有 `break_replication_core`；UDP 的 `net_*` 符号继续由既有 `network.c` 在最终消费链接中提供，没有第二套 socket、可靠传输、认证、安全分片或 AOI 实现。
 
@@ -80,6 +80,8 @@ kind 为 BASELINE、DIRTY、DESTROY 或 DORMANT。baseline 携带当前全部 ac
 `break_aspect_encode_with_epoch` 对 record 和 encoder 状态都只读；epoch 小于任一 high-water，或等于任一 high-water 但 packet hash 不同，均返回 STALE，相同字节可重复编码。**同一对象必须明确 epoch owner：** 自动转显式时，从大于最后自动 epoch 的值开始并继续使用显式 API；显式较大 epoch 不推进自动 high-water，之后不能切回自动包装器。scheduler 始终使用自己的显式 per-attempt high-water。自动 encoder 或 apply record epoch 达到 `UINT64_MAX` 后，自动编码返回 OVERLOAD 且保持输出和状态不变；跨进程恢复或需要自行持久排序的调用方必须全程使用显式 epoch。
 
 apply 要求相同 schema hash、live generation 和递增的每对象 record epoch，成功时只更新 record epoch/hash，不把 record epoch 写回公共 value revision；公共 value revision 只表示本地值变更，不再兼任控制顺序。全部 mask、varint、类型、长度及精确包结束先验证，再在 staging 暂存，最后一次性提交。DORMANT/DESTROY 都只是去激活并清 active mask，后续更高 epoch 的 baseline 可用同一 handle 唤醒；永久销毁仍由显式 `break_aspect_object_destroy` 退休 generation。相同包的重复 apply 可幂等，旧 control 或同 epoch 不同 hash 返回 STALE。任何失败都保留原对象值、value revision 和 record epoch；相同值 setter 不增加 value revision，value revision 或 record epoch 达到 `UINT64_MAX` 后 setter 返回 OVERLOAD 且值不变。测试 12/12 包含手工 `health=300` 的字节证据、直接兼容 API 连续控制/同值唤醒、短输出预算重试、自动/显式冲突、epoch 耗尽、baseline/dirty 往返、gen2 重建、负值/浮点/字节、stale handle、较小 epoch 及 malformed 无部分提交。
+
+2026-12-11 新增只读 `break_aspect_object_record_epoch()`，直接暴露当前已应用 BRA1 的 record epoch，绝不以本地 `break_aspect_object_revision()` 代替。新增直接覆盖初始 0、epoch 1 幂等、epoch 2、stale/conflict 不变、epoch 3 dormant、NULL/unknown/retired 为 0，以及与本地 revision 的分离；Task 1 实测该直接套件为 **13/13 PASS**。保留一个 final-review deferred Minor：尚无显式“非 owner store”调用断言；这不被上述 NULL/unknown/retired 覆盖或源码 owner guard 冒充为已测试。
 
 ## 6. AOI 驱动复制与复用边界
 
@@ -664,3 +666,42 @@ agent-787 的 scoped 复审确认三项发现全部 **ADDRESSED**、无新破坏
 默认和 Snowflake-enabled no-tests、完整普通构建、全部显式 fuzz targets 均通过。首轮完整 660 项只有命名合同因原规格用词失败（655 PASS+4 SKIP+1 FAIL，377.74 秒）；一词文档修正及 1/1 覆盖 GREEN 后，未过滤复跑为 **660 total = 656 执行 PASS + 4 个既有 SKIP + 0 FAIL（378.59 秒）**。全量后 no-tests 通过，仓库 naming/source-encoding/CI semantics **3/3 PASS（3.54 秒）**。
 
 原始日志根为 `build-baseline/task3-final-20261211-163524/`、`build-combat-asan/task3-final-20261211-163524/`、`build-combat-tsan/task3-final-20261211-163524/`；逐命令、首轮/复跑区别和构建规则陈旧诊断见规格 §11 与 Task 3 report。验证提交 SHA 和最终 HEAD 合同结果只在实际产生后写入该 report。首轮 Step 5 已到 `201271a53977d30eab8b2783689c8d4ec8f166d8` 并经 `ls-remote` 确认，CI NOT RUN、PR=`[]`；Step 6 最终状态 HEAD 不预写自身 SHA 或声称已推送，其合同和后续 fast-forward 按实际结果记录。
+
+
+## 补充（2026-12-11）：生产 remote client 的 combat Aspect 接收与 BRCE 收敛
+
+实现提交为 `48ab8edd3238e59a2e372012d25f7c250ee88d02`、`796b1ece81a9766d018857b5e706c43281c88059`，计划容量校正为 `8108073ec288a4415a1c780f3818253a5d020123`，Task 2 评审修复为 `b0db0936b4d6aad5eb7cd7d9643bedcd66f418ce`。BRFG/BRA1/BRCE wire、消息 id、registry phase 和 Snowflake pin 未改变。本节转录任务报告和现有日志，本次文档同步未重跑。
+
+### receiver、schema 与 drain
+
+正式 `CoreAppRemoteClient` 拥有独立、惰性的 `CoreAppRemoteAspectReceiver`。它集中拥有固定 8-schema `BreakAspectStore`、receive-only `BreakAspectSession`/bridge 和独立 `BreakSessionManager`；没有额外 socket 或第二次密码学认证。store 为 **3 slots**（保留 index 0）而非错误的两槽，逻辑对象仍只有 User `{1,1}` 和 Chaser `{2,1}`。schema 1/2/6=U32、3/4/5=F32、7=I32、8=U32；首片 base 必须等于其 canonical hash，非当前 combat 8-schema 明确拒绝。
+
+首个合法非零 CSNP 前 BRFG 为 REJECTED 且一个协议错误，不创建 receiver；World-only 不分配。初始化严格 decode BRFG、校验 base、创建 store/session/manager 并完成本地认证适配/open，失败反向清理。实际 envelope 以同步 borrowed payload 经 manager 和 bridge 重组，owner 用 `break_aspect_session_drain(session,1)` 逐条 drain 至当前输入 completion 排空；生产代码不直接 apply store。adapter/bridge 错误为 INVALID，BRA1 apply rejected 增量为 REJECTED，公开投影不提交失败记录。
+
+`break_aspect_object_record_epoch()` 返回已应用记录的 epoch，与本地 value revision 不同。只有 Chaser record epoch 严格前进才读取 Aspect 7/8、更新 health/flags/valid 并把完成本次输入的 envelope sequence 记为 observed sequence；User-only、同记录和 duplicate 不移动目标投影。缺 7/8、typed get 失败、DORMANT/DESTROY 使当前投影 invalid。公开只读 `core_app_remote_aspect_state()` 和 `CoreAppRemoteStats` 尾部十六项反映真实接收状态；无 receiver/BRCE-only 的新字段保持零。
+
+### BRCE/Aspect 收敛与换代
+
+两条通道不互相写入。只有新提交 DAMAGE/DEATH/REVIVE 记录 BRCE health sequence，SHOT 和最新完全相同事件重放不记录。converged 的充分条件是：BRCE 当前代健康有效、Aspect valid、target/health 相同、flags 只有 bit0 且等于 dead、两个 sequence 非零、**observed sequence 严格大于 health sequence**。暂时 health 不相等或含未知 flags 只表示未收敛，不是 malformed；`combat_aspect_convergences` 仅在 false→true 时递增。
+
+严格更高 CSNP 在 World/projectile/combat rebaseline 成功后清 Aspect health/flags/valid、BRCE health sequence 和 converged，随后才更新 accepted level/pending replay。bridge/store 与 record/delta 高水位、目标 record-epoch/observed-sequence 诊断和连接生命周期累计计数保留；不调用 Aspect bridge rebaseline。同代不失效，旧代 STALE。target-limited run 不 reset receiver；destroy 按 manager→session→store，且早于 projectile/World/TLS/socket 清理。
+
+### 生产服务端 initial-CSNP per-slot 门控
+
+初版 `796b1ece` 的 transport-wide one-pump skip 经真实生产回路暴露 pre-CSNP BRFG 后暂时收窄调度，但评审证明它不能覆盖初始 CSNP encode/send 失败，并会跨 session 抑制更新。三个回归在旧实现上取得真实 RED：send OVERLOAD 和 encode failure 的恢复 pump 都出现 `snapshot=1 brfg=2 brfg_before_snapshot=1`，第二 session welcome 时第一 peer 应有的一次 BRFG 被抑制；汇总 **167 passed / 3 failed / 170 total**。
+
+`b0db0936` 使用每连接 `aspect_initial_csnp_sent[]`，只有该槽实际 CSNP encode 成功且 reactor send 返回 OK 才置位，任何失败均保持 false；release/add 清零，move 转移，level advancement 不清。`net_aspect_sync_sendable()` 要求同一槽的 open/live/welcome 和该 flag，不再使用全局 `sent_any/newly_welcomed`。修复后 transport **1/1 PASS（7.22 秒）**，原精确 12 项加三个回归所属测试为 **15/15 PASS（24.56 秒）**；旧 Aspect 精确两初始记录/value 和 combat reload 断言保持。
+
+### 实际 RED/GREEN、变异和拓扑证据
+
+Task 1 record getter RED 为 **12 passed / 1 failed / 13 total**，receiver/predicate RED 为 **0 passed / 12 failed assertions / 8 cases**；实现后 **13/13、8/8**，focused **6/6（0.02 秒）**。两槽 fixture、头/指针/DTO、wire buffer 和 borrowed packet 生命周期修正均不计为产品行为 RED。Task 2 CI 选择先 RED 后 **1/1 GREEN（0.02 秒）**；旧 canonical 零目标投影、旧真实单发缺 Aspect stats 均为 qualifying RED。宿主 GREEN 前的 health=92 regex 和 rebaseline 实际 valid 是夹具修正。
+
+五项变异均独立 RED、精确恢复并 GREEN：跳过 dispatch（0/2→2/2）、epoch `>`→`>=`（直接 RED→1/1）、sequence `>`→`<=`（0/2→2/2）、invalidate 保留有效状态（0/3→3/3）、忽略 rejected delta（直接 RED→1/1）。Task 2 实现后的精确 focused **12/12（5.61 秒）** 与修复后的 **15/15（24.56 秒）** 分开保留。
+
+证据不跨拓扑升级：
+
+1. **source-derived + unit/focused**：真实 store/session/manager 和 canonical encoder 覆盖 epoch、失败原子性、User/duplicate、DORMANT/DESTROY、invalidate/reproject、严格 predicate 和公共查询边界。
+2. **real production-client/canonical-test-peer Linux loopback**：真实分片乱序/incomplete duplicate、health 92→93、DEATH/REVIVE flags/health、level 2 失效与再收敛。最终 applied/rejected/drained=`6/0/6`、duplicate=1、epoch=6、observed=25、BRCE health sequence=23、convergences=5。early/schema CLI=2；trace failure 仅为组件证据。**canonical DEATH/REVIVE 不是生产服务端 DEATH/REVIVE。**
+3. **real core_app production-server/production-client Linux loopback**：single/reload/inflight 的 applied/drained 为 `2920/2920`、`2900/2900`、`2910/2910`，epoch 为 `2828/2810/2819`，Aspect/BRCE sequence 为 `6535>552`、`6551>2183`、`6515>2190`，最终均 health=93/flags=0/valid=1/converged=1。reload/inflight 另有 level-2 invalid→BRCE→converged 顺序；fire-only 的 30 秒完整行 trace barrier 不是接收证据。
+
+新增 **`CRY-NETWORK-REMOTE-COMBAT-ASPECT-001`**，不回溯升级旧条目。当前 combat Aspect 缺口按上述 focused 证据标为已实现；Task 3 whole-branch 评审、全部 fuzz/no-tests/sanitizer/完整构建/未过滤全量/final HEAD 合同和远端交付仍 PENDING。macOS Snowflake **39** 仅为选择配置，远端 macOS NOT RUN；生产三进程 full-process Lua/core_app TSan NOT RUN。保留一个 final-review deferred Minor：record-epoch getter 缺显式非 owner-store 断言，NULL/unknown/retired 已覆盖。生产 BRCF、通用 schema/身份、远端表现和动态 Cry 继续开放。

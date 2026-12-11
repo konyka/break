@@ -8,6 +8,8 @@
 
 **Tech Stack:** C11、现有 `break_online`/`break_net`/Aspect Session/BRCE mirror、Snowflake TLS/AUTH-v2、CMake/CTest、Clang ASan+UBSan/LSan、GCC TSan；无新第三方依赖。
 
+**实际状态（2026-12-11 文档快照）：** Tasks 1–2 的复选框按实际提交和 focused 证据标记完成；Task 3 仅同步文档事实，whole-branch 评审、完整门禁、最终 HEAD 合同和远端交付全部保持未完成。实现证据详见规格 §10 与 Tasks 1–2 实际报告。
+
 ## Global Constraints
 
 - 唯一规格：`docs/superpowers/specs/2026-12-11-core-app-remote-combat-aspect-design.md`；Cry 参考固定 **v3.1.2 Build 1742**。
@@ -56,7 +58,7 @@
 - Consumes: 既有 `BreakAspectStore`、`BreakAspectSession`、`BreakSessionManager`、`BreakNetEnvelope`、`CoreAppRemoteCombatMirror` 和 canonical encoder/fragmenter。
 - Produces: Task 2 使用的 receiver open/accept/invalidate/state/write_stats/destroy 和纯收敛 predicate。
 
-- [ ] **Step 1: 写 record-epoch 和 receiver 的 RED 测试**
+- [x] **Step 1: 写 record-epoch 和 receiver 的 RED 测试**
 
 在 `break_online_aspect.h` 声明并在实现中只读返回既有 `record_epoch`：
 
@@ -149,7 +151,7 @@ bool core_app_remote_combat_aspect_converged(
 
 测试 helper 必须用 `break_aspect_encode_with_epoch()` 和 `break_replication_fragment_payload()` 生成记录与片段，不手写 BRA1 业务字节。RED 使用能编译的最小 receiver/predicate 桩，首个合法 baseline 或合法收敛必须实际失败；缺符号/构建错误不算 qualifying RED。
 
-- [ ] **Step 2: 构建并运行 RED**
+- [x] **Step 2: 构建并运行 RED**
 
 ```bash
 cmake --build build-baseline --parallel 3 --target \
@@ -160,7 +162,7 @@ cmake --build build-baseline --parallel 3 --target \
 
 Expected: 构建成功；record-epoch 桩在合法 baseline 后仍为 0，receiver/predicate 桩无法产生合法状态/收敛，测试 RED。保存实际输出，随后才实现。
 
-- [ ] **Step 3: 最小实现 receiver、投影和 predicate**
+- [x] **Step 3: 最小实现 receiver、投影和 predicate**
 
 receiver 固定配置：store **3 slots**（既有生产布局保留 index 0，再容纳 User index 1 和 Chaser index 2；逻辑复制对象仍为 2）、16-byte values、2048-byte packets；bridge 1 connection、8 streams、每连接/总 pending 8192、metadata 8192、fragment 1024、64 fragments、16 completions、单包 2048、queue 32768、receive-only reactor=NULL、clock 使用宿主单调毫秒。receiver 库和直接测试与 `core_app_remote_test` 一样只在 `_core_app_net_transport AND NOT WIN32` 下构建；record-epoch getter 和无网络 Aspect 既有测试不受该 gate 影响。不得修改 Snowflake 或全局默认配置。
 
@@ -180,7 +182,7 @@ return mirror && aspect && mirror->target.valid && aspect->valid &&
        aspect->observed_sequence > combat_health_sequence;
 ```
 
-- [ ] **Step 4: 重跑 GREEN 和既有回归**
+- [x] **Step 4: 重跑 GREEN 和既有回归**
 
 ```bash
 ./build-baseline/test_break_online_aspect
@@ -191,7 +193,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error \
 
 Expected: 全 PASS；原 Aspect/BRCE 语义不变，C++20 公共头可用。记录实际测试数，不把新内部 case 数当 CTest 数。
 
-- [ ] **Step 5: 提交 Task 1**
+- [x] **Step 5: 提交 Task 1**
 
 ```bash
 git add engine/src/network/break_online_aspect.h \
@@ -205,6 +207,13 @@ git add engine/src/network/break_online_aspect.h \
   engine/tests/test_core_app_remote_aspect.c engine/CMakeLists.txt
 git commit -m "feat(core_app): add remote combat aspect receiver"
 ```
+
+**Task 1 实际完成记录：**
+
+- 实现提交 `48ab8edd3238e59a2e372012d25f7c250ee88d02`。随后 `8108073ec288a4415a1c780f3818253a5d020123` 把计划从两槽校正为实际 **3 slots / 2 logical objects**：保留 index 0，adopt User index 1 和 Chaser index 2。
+- 可编译桩的 record-epoch RED 为 **12 passed / 1 failed / 13 total**；receiver/predicate RED 为 **0 passed / 12 failed assertions / 8 cases**。最终直接 GREEN 为 **13/13、8/8**，focused CTest **6/6（0.02 秒）**，原 focused 基线 **3/3（0.38 秒）**。
+- 夹具修正均保留历史：两槽 source store 改三槽；补直接头、修指针调用和未使用变量；不复用 wrong-base buffer；stats 比较改用正确 DTO；让 `encoded_packet` 覆盖 borrowed fragment descriptors 的完整生命周期。构建/夹具错误未算作 qualifying RED。
+- 实际 receiver 使用独立 manager/session/store、固定 combat 8-schema、逐条 drain 和 manager→session→store 销毁；record epoch 与本地 revision 分离。完整门禁和 Task 2 socket 证据不在 Task 1 中预写。
 
 ---
 
@@ -225,7 +234,7 @@ git commit -m "feat(core_app): add remote combat aspect receiver"
 - Consumes: Task 1 的 receiver API、`core_app_remote_combat_aspect_converged()`、既有 canonical combat helper、fragmenter 和 remote launcher。
 - Produces: `test_core_app_remote_aspect` 的生产链接、`test_core_app_network_remote_combat_aspect`、三项生产组合的真实 BRCE/Aspect 收敛证据。
 
-- [ ] **Step 1: 写 canonical Aspect source 和生产序列**
+- [x] **Step 1: 写 canonical Aspect source 和生产序列**
 
 peer 新增真实 source store，注册与服务端完全相同的 8 个 schema，adopt User `{1,1}` 和 Chaser `{2,1}`。每个 Aspect 值用 `break_aspect_set_i32(...,7,health)` 和 `break_aspect_set_u32(...,8,flags)` 写入 source，再以显式递增 record epoch 和 delta id 调用：
 
@@ -249,7 +258,7 @@ break_replication_fragment_payload(delta_id,
 
 所有发送、ACK、fragment 和 barrier 返回值必须进入 `ok = ok && ...` 链；任何失败 peer 非零退出。
 
-- [ ] **Step 2: 写 CLI/组件精确断言**
+- [x] **Step 2: 写 CLI/组件精确断言**
 
 新增 `test_core_app_remote_combat_aspect.cmake`，使用既有 launcher；正常 peer/client 都为 0，early/schema 的 CLI `EXPECTED_RC=2`，port 文件全部清理。正常用例至少断言：
 
@@ -263,13 +272,13 @@ early 组件 first=REJECTED、schema 组件 first=INVALID；两者 rerun=FAILED�
 
 `aspect_trace_failure` 组件 first/rerun 都 FAILED，errors=0，Aspect applied=1、health=93/flags=0/valid=1、converged=0；`core_app_remote_aspect_state()` 返回同一已提交值。它是组件证据，不是生产 CLI trace-failure 证据。
 
-- [ ] **Step 3: 注册两个新 CTest 并做 CI 配置 RED→GREEN**
+- [x] **Step 3: 注册两个新 CTest 并做 CI 配置 RED→GREEN**
 
 `test_core_app_remote_aspect` 是直接 receiver 测试；`test_core_app_network_remote_combat_aspect` 是唯一新 socket CTest，传 `CORE_APP REMOTE_PEER REMOTE_CLIENT WORK_DIR TLS_CERT TLS_KEY`，标签 `network;snowflake;core_app;combat;aspect`，TIMEOUT 180。
 
 先把二者加入 `test_ci_execution_semantics.cmake` 的 Snowflake 检查，并把当前 37 的注册/执行计数改为 39；运行 `ctest --test-dir build-baseline -R '^test_ci_execution_semantics$' --output-on-failure --no-tests=error`，必须因 workflow 缺项 RED。随后将两个测试加入 workflow 的 target 列表和同一正则，两个 37 改 39，重跑 GREEN。该结果不是远端 macOS 运行。
 
-- [ ] **Step 4: 在尚未接线的生产宿主上取得 RED**
+- [x] **Step 4: 在尚未接线的生产宿主上取得 RED**
 
 构建 peer、driver、生产 core_app 和 net client，运行新 canonical CTest 与现有生产单发：
 
@@ -284,7 +293,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error \
 
 Expected: 真实 TLS/AUTH-v2、CSNP、World/BRCE 旧路径成功，但旧宿主忽略 BRFG；新用例因没有 Aspect state/convergence 而 RED，生产单发新增 Aspect 断言也 RED。构建/注册问题先修夹具，不能作为行为 RED；此 RED 不单独提交。
 
-- [ ] **Step 5: 接入 remote dispatch、顺序和换代**
+- [x] **Step 5: 接入 remote dispatch、顺序和换代**
 
 `CoreAppRemoteClient` 增加 `CoreAppRemoteAspectReceiver *aspect` 和 `u64 combat_health_sequence`。在 `remote_dispatch()` 增加 `BREAK_NET_MESSAGE_ID_REPLICATION_FRAGMENT`：
 
@@ -311,7 +320,7 @@ core_app_remote_aspect_write_stats(client->aspect, &client->stats);
 
 最终 `network_client_stats` 按 Task 1 十六字段顺序追加文本；所有 i32/u32/bool 对 `%d/%u` 显式转 int/unsigned int，u64/usize 按既有格式转换。无 receiver/BRCE-only 的新字段全零。公开 `core_app_remote_aspect_state(client,target,out)` 调用私有 `core_app_remote_aspect_receiver_state(client->aspect,out)`，两者不得共用同名实现；NULL/未知目标清零失败。destroy 在任何 TLS/socket/World 清理前调用 receiver destroy，无 receiver 为 no-op。
 
-- [ ] **Step 6: 加强三项真实生产组合并取得 GREEN**
+- [x] **Step 6: 加强三项真实生产组合并取得 GREEN**
 
 生产 driver 继续以 `--world-replication --aspect-replication --combat --combat-projectile` 启动真实服务端，不改权威行为。三种模式最终均要求：
 
@@ -337,7 +346,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 全 PASS；原 BRCE-only 回路新 Aspect 字段为零，真实生产服务端只证明 SHOT/DAMAGE，canonical DEATH/REVIVE 单独记录。
 
-- [ ] **Step 7: 定向变异、精确恢复和提交**
+- [x] **Step 7: 定向变异、精确恢复和提交**
 
 每项只改一处，保存哈希，实际 RED 后反向 Edit 恢复并重跑 GREEN：
 
@@ -360,6 +369,15 @@ git add engine/apps/core_app/core_app_remote.c \
   .github/workflows/ci.yml
 git commit -m "feat(core_app): converge combat aspect replication"
 ```
+
+**Task 2 实际完成记录：**
+
+- 实现提交 `796b1ece81a9766d018857b5e706c43281c88059`。除计划文件外，实际还修改 `core_app_net_transport.c` 处理真实服务端 pre-CSNP BRFG；该额外范围未被隐藏，后续评审修复见下。
+- CI 选择先因 workflow 缺两个新测试和计数非 39 而 RED，修正后 **1/1 GREEN（0.02 秒）**。旧生产 canonical 因 `expected six target projections, got 0` RED，真实单发因缺新 Aspect stats RED；公共 query 的 link RED 另记，不混作行为 RED。
+- 夹具修正：故意的 epoch-2 health=92 mismatch 改用独立 Aspect/BRCE 精确列表；rebaseline trace 改读实际 valid；真实生产 pre-CSNP 问题先由 one-pump skip 收窄，未削弱旧 Aspect 两初始记录和 combat reload 断言。三项生产组合均 GREEN，fire-only 使用有界 30 秒 trace 屏障且不成为 receiver。
+- 五项独立变异均 RED、SHA-256 精确恢复并 GREEN：跳过 Aspect dispatch（0/2→2/2）；epoch `>`→`>=`（直接 RED→1/1）；sequence `>`→`<=`（0/2→2/2）；invalidate 保留有效状态（0/3→3/3）；忽略 BRA1 rejected delta（直接 RED→1/1）。
+- Task 2 实现后的精确 focused 为 **12/12 PASS（5.61 秒）**。canonical DEATH/REVIVE 与真实生产服务端 SHOT/DAMAGE 分开；直接/canonical/production 的精确统计见规格 §10.4。
+- Task 2 评审对 `796b1ece` 发现初始 CSNP encode/send 失败后仍可发 BRFG，以及第二 session welcome 抑制既有 peer 两项回归。三个新 transport 用例在旧实现上取得 **167 passed / 3 failed / 170 total**：真实 send OVERLOAD、真实 snapshot encode failure、two-session isolation。修复提交 `b0db0936b4d6aad5eb7cd7d9643bedcd66f418ce` 改为 per-slot `aspect_initial_csnp_sent[]`，只在实际 CSNP encode+send OK 后置位，并覆盖 release/add/move。transport **1/1 GREEN（7.22 秒）**，最终 15 项 **15/15 PASS（24.56 秒）**。先前 one-pump/global-skip concern 由此取代，不保留为第二个开放 concern。
 
 ---
 
@@ -384,6 +402,8 @@ git commit -m "feat(core_app): converge combat aspect replication"
 记录真实所有权、8-schema 限制、record epoch 与本地 revision 的区别、逐条 drain、sequence 严格大于、健康/flags 收敛、未知 flags、换代高水位保留和销毁顺序。只关闭正式生产客户端当前 combat Aspect 接收/收敛缺口，BRCF、通用身份、远端表现继续开放。
 
 调用 `superpowers:requesting-code-review`，完整评审代码基线 `9cf0398b407e5418d73554e0d36a35edfffa915f` 到当前 HEAD 的规格、计划、实现、测试和文档，提供实际日志。任务级规格/质量评审和 whole-branch 均须无开放 findings；Critical/Important 先 RED 再修复并 scoped 复审，Minor 不静默丢弃。canonical DEATH/REVIVE 与生产服务端 SHOT/DAMAGE 分开。
+
+**当前文档快照状态：** 事实同步子集已执行，但 whole-branch 独立评审尚未调用，因此 Step 1 保持未勾选。为 final-review triage 保留一个 deferred Minor：`break_aspect_object_record_epoch()` 缺少显式非 owner-store 直接断言；NULL/unknown/retired 已覆盖。该 Minor 未静默关闭。新 `CRY-NETWORK-REMOTE-COMBAT-ASPECT-001` 不回溯升级旧条目，当前 combat Aspect 缺口只按 focused 证据标为已实现。
 
 - [ ] **Step 2: focused、全部 fuzz、no-tests 和 sanitizer**
 

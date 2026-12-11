@@ -4,7 +4,7 @@
 
 `break_kernel` 现已提供固定物品表、事务式背包和每 Actor 武器状态机。物品与武器 id 都是 1..64；表内嵌在 `BreakKernel`，运行中的物品和武器操作不动态分配内存。
 
-`break_kernel_weapon_fire()` 仍只生成开火意图；`break_kernel_combat_fire()` 现已在意图被接受后调用窄命中提供者，并在命中时执行权威生命/死亡事务。即时命中的库、通用 Snowflake Session 和 `core_app` 可选生产接线已经存在；生产服务端与独立测试客户端的真实进程 loopback 已验收。匀速、单点、首次碰撞销毁的 projectile 及其延迟伤害回路也已交付；完整 projectile 类型/表现、完整生产客户端和跨机验收仍未完成。正式 `core_app --connect` 现已在固定 User/Chaser 身份边界内接收 canonical BRCE 并维护只读 SHOT/DAMAGE/DEATH/REVIVE 镜像；这不等于生产 BRCF、战斗 Aspect 或远端 Actor 表现已交付，详见文末 2026-12-11 BRCE 记录。`BreakKernelFireIntent.damage` 完全来自宿主定义的武器配置，客户端报文不能提供伤害值。
+`break_kernel_weapon_fire()` 仍只生成开火意图；`break_kernel_combat_fire()` 现已在意图被接受后调用窄命中提供者，并在命中时执行权威生命/死亡事务。即时命中的库、通用 Snowflake Session 和 `core_app` 可选生产接线已经存在；生产服务端与独立测试客户端的真实进程 loopback 已验收。匀速、单点、首次碰撞销毁的 projectile 及其延迟伤害回路也已交付；完整 projectile 类型/表现、完整生产客户端和跨机验收仍未完成。正式 `core_app --connect` 现已在固定 User/Chaser 身份边界内接收 canonical BRCE，并维护独立只读 combat Aspect 健康/flags 投影及 BRCE/Aspect 有序收敛；当前 combat Aspect 接收缺口仅按 focused 证据标为已实现，完整评审/门禁和远端交付仍待完成。这不等于生产 BRCF、通用 Aspect/身份或远端 Actor 表现已交付，详见文末 2026-12-11 BRCE 与 combat Aspect 记录。`BreakKernelFireIntent.damage` 完全来自宿主定义的武器配置，客户端报文不能提供伤害值。
 
 ## 公开 API
 
@@ -336,3 +336,20 @@ canonical test peer→正式生产 CLI 实际顺序为 SHOT=1、DAMAGE=2/health=
 两种 no-tests、完整普通构建和全部显式 fuzz targets 均通过。首轮未过滤 660 项为 **655 PASS + 4 SKIP + 1 FAIL（377.74 秒）**，唯一失败来自规格“受限角色称谓”触发中性命名合同；只改为“角色生命”，覆盖合同 1/1 GREEN 后，完整复跑为 **660 total = 656 执行 PASS + 4 个既有 SKIP + 0 FAIL（378.59 秒）**。SKIP 为 D3D12 dependency gate 和三个 core_app NM 能力合同，不计 PASS。全量后 no-tests 与 naming/source-encoding/CI semantics **3/3（3.54 秒）**通过。详见规格 §11 和 Task 3 report 的逐命令记录。
 
 验证文档提交和最终 HEAD 三项合同的完整 SHA/输出只在实际产生后写入 Task 3 report。首轮 Step 5 已到 `201271a53977d30eab8b2783689c8d4ec8f166d8` 并经 `ls-remote` 确认，CI NOT RUN、PR=`[]`；Step 6 最终状态 HEAD 不预写自身 SHA 或声称已推送，其合同和后续 fast-forward 由实际执行决定。上述结果不关闭完整武器/生产客户端或长期 CryENGINE parity。
+
+
+## 补充（2026-12-11）：正式生产客户端的 combat Aspect 与 BRCE 收敛
+
+Task 1 `48ab8edd3238e59a2e372012d25f7c250ee88d02`、容量计划校正 `8108073ec288a4415a1c780f3818253a5d020123`、Task 2 `796b1ece81a9766d018857b5e706c43281c88059` 和评审修复 `b0db0936b4d6aad5eb7cd7d9643bedcd66f418ce` 只关闭正式 `core_app --connect` 的当前 combat Aspect 接收/收敛缺口。Aspect 仍只是第二条只读权威观察通道，不授予客户端伤害、死亡或复活权力，也不覆盖 BRCE 镜像。
+
+独立 `CoreAppRemoteAspectReceiver` 拥有 manager、receive-only session/bridge 和固定 8-schema store。store 使用 **3 slots / 2 logical objects**，保留 index 0 并 adopt User `{1,1}`、Chaser `{2,1}`；Aspect 7=I32 health、8=U32 flags，其它 schema 与生产端一致。首片 base 必须等于该 schema hash；CSNP 前输入和 schema mismatch 拒绝，World-only 不分配。真实 envelope 经本地认证适配和 manager 进入 bridge，逐条 drain；只有目标 **record epoch** 前进才更新投影，不能把本地 value revision 当作网络记录顺序。
+
+收敛要求当前 BRCE 健康和 Aspect 均有效、target/health 相同、flags 只有 bit0 且与 dead 一致、两个 sequence 非零并且 **Aspect observed sequence > 最新 BRCE DAMAGE/DEATH/REVIVE sequence**。SHOT/duplicate 不推进 BRCE 健康顺序；未知 flags 和暂时 mismatch 只令 converged=0，不是协议错误。只统计 false→true 边沿。更高 CSNP 清当前健康/flags/valid、BRCE health sequence 和 converged，但保留 bridge/store 高水位、record/observed 诊断与累计统计；不重开或 rebaseline Aspect bridge。销毁顺序为 manager→session→store，并先于 projectile/World/TLS/socket。
+
+Task 1 的合法 epoch baseline 和合法收敛分别取得行为 RED，最终直接 **13/13、8/8 PASS**，focused **6/6（0.02 秒）**。夹具修正包括三槽容量、正确 include/指针/DTO、wire buffer 隔离和 borrowed packet 生命周期。Task 2 的旧 canonical/真实单发均因无 Aspect 投影 RED；故意 health=92 mismatch 的独立精确列表和实际 valid rebaseline trace 是夹具修正，不是削弱断言。五项变异分别覆盖 dispatch、严格 epoch、严格 sequence、invalidate 和 rejected-packet delta，全部 RED、SHA-256 恢复并 GREEN。
+
+Task 2 评审另以真实 CSNP send OVERLOAD、真实 CSNP encode failure 和第二 session welcome 三个用例证明旧 transport-wide one-pump skip 可在恢复时发 pre-CSNP BRFG、或抑制既有 peer，RED 为 **167 passed / 3 failed / 170 total**。`b0db0936` 改为 per-slot `aspect_initial_csnp_sent[]`，只在真实 CSNP encode+send OK 后置位；修复后 transport **1/1（7.22 秒）**，完整 focused 集合 **15/15（24.56 秒）**。Task 2 实现后的较早集合为 **12/12（5.61 秒）**，两次运行不合并。
+
+新增 **`CRY-NETWORK-REMOTE-COMBAT-ASPECT-001`**，不回溯升级 `CRY-NETWORK-REMOTE-COMBAT-001` 或任何旧条目。直接证据不是 socket 证据；canonical peer→生产 CLI 的 DEATH/REVIVE 不是生产服务端 DEATH/REVIVE；真实生产服务端/生产客户端 single/reload/inflight 分别取得 Aspect applied/drained=`2920/2920`、`2900/2900`、`2910/2910`，epoch=`2828/2810/2819`，Aspect/BRCE sequence=`6535>552`、`6551>2183`、`6515>2190`，最终均 health=93/flags=0/valid=1/converged=1。fire-only 只作有界 trace 屏障。
+
+以上是 Tasks 1–2 focused 证据，本次文档同步未重跑。whole-branch 独立评审、全部 fuzz/no-tests/sanitizer/完整构建/未过滤全量/final HEAD 合同和远端交付均 PENDING；macOS Snowflake **39** 仅配置，生产三进程 full-process Lua/core_app TSan **NOT RUN**。为最终评审保留一个 deferred Minor：record-epoch getter 缺显式非 owner-store 断言，NULL/unknown/retired 已覆盖。生产 BRCF、通用 Aspect schema/身份、远端 Actor 表现和动态 Cry 继续开放，长期精确 CryENGINE parity 保持 active。

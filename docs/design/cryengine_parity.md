@@ -27,6 +27,7 @@
 | `CRY-NETWORK-PROJECTILE-PRODUCTION-RELOAD-001` | `Projectile.cpp:242-245,625-653,1286-1289,1292-1335`、`WeaponSystem.cpp:346-405` | 同一受控共享 User 生产组合在 level-1 RETIRE 后换级，以 level-2 新 frame 基线再发一次；两代 projectile id=1、event 高水位连续，fire-only 的 RETIRE 读取只作调度屏障 | **source-derived + unit/focused + real core_app production-server/production-client Linux loopback**：实现 `75c9bb3291e17d5f9ef34c8768afd0cadae84320`，无生产代码变化；原单发+reload **2/2 PASS**，生产事件 1/4→rebaseline→5/8，spawned/retired=2/2、level=2、init/rebaseline=1/1，该次 observed `applied=203 acks=203`（合同为 applied==acks>=2，不固定 203）；server accepted/events/BRPJ sent=2/8/8、launched/impacted=2/2，fire=`fire_sent=2 closed=1 protocol_errors=0 launcher_eof=1`。正常关闭单发初始 RED 与四项变异 RED/精确恢复 GREEN 有证据；Tasks 1–2 spec compliant + quality Approved、无 findings，当时 focused 18/18。Task 3 whole-branch **Ready=Yes，zero Critical/Important/Minor**；focused 复跑 **18/18（28.44 秒）**（`build-baseline/production-reload-final/01-focused.log`），fuzz **36/36（6.58 秒）**（同目录 `02-fuzz.log`），ASan+UBSan/LSan **14/14（25.13 秒）**、无诊断（`build-combat-asan/production-reload-final/02-asan-ubsan-lsan.log`）；TSan 直接 10/10 + 36/36 + 10/10、canonical **1/1（0.28 秒）**（`build-combat-tsan/production-reload-final/`）。两种 no-tests、完整普通/显式 fuzz 构建通过，仅既有 Lua tmpnam 警告。未过滤全量实测 **657 total = 653 executed PASS + 4 既有 SKIP + 0 FAIL（371.83 秒）**（`build-baseline/production-reload-final/07-full-ctest.log`），SKIP 为 D3D12 dependency gate 和三个 core_app NM 能力合同，不计 PASS；仓库 naming/source-encoding/CI semantics **3/3（3.58 秒）**（`build-baseline/production-reload-final/08-repo-contracts.log`），默认 no-tests 全量后复建通过（同目录 `09-no-tests-after-full.log`），Snowflake-enabled no-tests 此前已通过。首轮验证提交 `218d50f9ef17af340819df8b5fcfb43e7a1dcaa4` 的三项最终 HEAD 合同 **3/3 PASS（173.26 秒）**（`build-baseline/production-reload-final/10-final-head-contract-218d50f9.log`）；远端由本地祖先 `f8f6a823049c3f3ac4db72c84c78ab3199e3bc4f` 在干净工作区 fast-forward 至该 SHA，无强推或 master 合并，CI NOT RUN（Actions 为空，不是 PASS）、PR=[]。Step 6 最终状态事务执行中，提交不预写自身 SHA，须在该提交重跑同三项合同后 fast-forward，最终 SHA 由最终 ls-remote/交付回复记录。macOS 35 仅配置，生产 full-process TSan 因已知 Lua longjmp 边界 **NOT RUN（无通过证据）**，未为制造失败而重跑。不回溯升级旧条目，不是通用多人身份或完整 CryENGINE parity |
 | `CRY-NETWORK-PROJECTILE-INFLIGHT-RELOAD-001` | `Projectile.cpp:242-245,625-653,1286-1289,1292-1335`、`WeaponSystem.cpp:346-405` | 同一受控共享 User 生产组合在 level-1 CSNP `frame_id>=450` 后发首发，以真实 SPAWN event=1/id=1/level=1 证明存在，拒绝早到 level 2 或旧代 RETIRE；换级清 active/pending 而不伪造完成，level-2 新 frame 基线后再发并完成新代 | **source-derived + unit/focused + real core_app production-server/production-client Linux loopback**：实现 `49c106b17e1ede1f2ee319d0c8bca79a13585ae1`，无生产代码变化；生产事件 1 spawn→rebaseline(active=0、无旧 RETIRE)→3 spawn→6 retire，spawned/retired=2/1、active/stale/rejected/overloaded=0、level=2、init/rebaseline=1/1，该次 observed `applied=219 acks=219`（合同为 applied==acks>=2，不固定 219）；server accepted/events/launched/impacts/BRCE sent/BRPJ sent=2/6/2/1/6/6，fire=`session=2 fire_sent=2 closed=1 protocol_errors=0 launcher_eof=1`。fire-only 只 decode 调度，不是接收证据。replacement capacity=1 的直接第二发证明 pending 释放；有效正常退出旧 RELOAD RED 与四项变异 RED/精确恢复 GREEN 有证据，暂存 receive-failure attempt 根因未确立且不作 qualifying RED/修复声明。Tasks 1–2 integration/direct **4/4**、当时 focused **19/19**，任务级 **spec compliant + quality Approved，无 findings**。Task 3 whole-branch **Ready=Yes，zero Critical/Important/Minor**；focused 复跑 **19/19（28.61 秒）**，fuzz **36/36（6.60 秒）**，ASan+UBSan/LSan **15/15（24.71 秒）**且无诊断；直接 TSan **10/10 + 36/36 + 10/10**、canonical **1/1（0.28 秒）**。两种 no-tests、完整普通/显式 fuzz 构建通过，仅既有 Lua tmpnam 警告。修正后完整 **658** 项实测 **654 PASS + 4 个既有 SKIP + 0 FAIL（377.02 秒）**，skip 不计 PASS；追加修正提交 `d6f96c74eceff505a466939f5fb1e6e3637578fa`，最新 scoped 复审 **Ready=Yes、零 findings**。最终 HEAD 合同与远端交付见末节，未实际执行前不写结果。macOS 36 仅配置，生产 full-process TSan 因已知 Lua longjmp **NOT RUN（无通过证据）**，未为制造失败而重跑，永不写成 PASS。不回溯升级旧条目，不是通用取消、通用多人身份或完整 CryENGINE parity |
 | `CRY-NETWORK-REMOTE-COMBAT-001` | `WeaponClientServer.cpp:134-164,499-504`、`Actor.cpp:3416-3430,3474-3480`、`Player.cpp:3411-3513,3853-3864` | 正式 `core_app --connect` 在 welcome+非零 CSNP 后 decode/apply canonical BRCE 到固定 User/Chaser 的只读镜像；严格处理 event 高水位、最新完全相同重放、SHOT/DAMAGE/DEATH/REVIVE 状态和更高代健康失效，客户端不裁决伤害/复活 | **source-derived + unit/focused + real production-client/canonical-test-peer Linux loopback**：实现 `22131d34289b30d6014192ca03441c33416de4c0`、`723444ce1497fd3fa152c9ae75bd7f183cb35d10`，评审修复 `64ff9290f68243310d740c35061bb6fa8f3a34b1`；直接 10/10，canonical 生产 CLI 覆盖全部 kind、duplicate、早期/冲突、四类无效输入与 level 2，`combat_trace_failure` 另由 `test_core_app_remote_driver` 组件证据覆盖，最终 shots/damage/death/revive/duplicates/highwater=`1/3/1/1/1/6`、health=93。**另有 real core_app production-server/production-client Linux loopback**：单发/reload/inflight 的 shots/damage/highwater=`1/1/3`、`2/2/7`、`2/1/5`，只证明生产 SHOT/DAMAGE，不证明生产 DEATH/REVIVE。Task 2 focused 10/10，五项变异 RED/恢复 GREEN；macOS 37 仅配置。agent-787 scoped 复审三项 ADDRESSED、deferred Minor 已解决；Task 3 focused 10/10、fuzz 36/36、ASan 19/19、直接/canonical TSan 通过，最终未过滤 660=656 执行 PASS+4 SKIP+0 FAIL；最终 HEAD 合同见 Task 3 report；首轮 Step 5 已 fast-forward 到 `201271a53977d30eab8b2783689c8d4ec8f166d8` 且 ls-remote 一致，CI NOT RUN（无 Actions 行）、PR=[]；最终状态 HEAD 不预写自身 SHA，后续合同/fast-forward PENDING；BRCF、Aspect、通用身份、远端表现和动态 Cry 未交付，旧条目不升级 |
+| `CRY-NETWORK-REMOTE-COMBAT-ASPECT-001` | `Player.cpp:3411-3513,3853-3864`、`Player.h:350-357`、`Actor.cpp:3416-3430,3474-3480`、`WeaponClientServer.cpp:134-164,499-504` | 正式 `core_app --connect` 以独立 manager/session/store 接收当前 combat 8-schema BRFG/BRA1；只在目标 record epoch 前进时投影健康/flags，并要求 Aspect 完成 sequence 严格晚于最新 BRCE 健康事件、health/dead 相符且未知 flags 为零；更高 CSNP 使当前投影失效而保留接收高水位 | **source-derived + unit/focused**：实现 `48ab8edd3238e59a2e372012d25f7c250ee88d02`、`796b1ece81a9766d018857b5e706c43281c88059`，评审修复 `b0db0936b4d6aad5eb7cd7d9643bedcd66f418ce`；直接 **13/13 + 8/8**，五项变异 RED/精确恢复 GREEN。**real production-client/canonical-test-peer Linux loopback**：分片/duplicate、暂时 mismatch、DEATH/REVIVE、level 2 和五次 false→true，最终 epoch=6、converged=1；canonical DEATH/REVIVE **不是**生产服务端证据。**real core_app production-server/production-client Linux loopback**：single/reload/inflight 均最终 health=93/flags=0/converged=1，reload/inflight 证明 level-2 失效与再收敛，仅证明生产 SHOT/DAMAGE+Aspect。Task 2 **12/12（5.61 秒）**，修复后 **15/15（24.56 秒）**。Task 3 whole-branch、完整/sanitizer/final 门禁及远端交付 PENDING；macOS 39 仅配置，生产 full-process Lua/core_app TSan NOT RUN。不回溯升级旧条目；BRCF、通用身份/schema、远端表现和动态 Cry 仍开放 |
 
 ## 参考安全发现
 
@@ -361,3 +362,52 @@ Task 2 最终精确 focused 为 **10/10 PASS、0 FAIL（5.67 秒）**，见 `bui
 - 全量后默认 no-tests 复建通过；naming/source-encoding/CI semantics **3/3 PASS（3.54 秒）**，`git diff --check` 通过。
 
 所有新日志位于 `build-baseline/task3-final-20261211-163524/`、`build-combat-asan/task3-final-20261211-163524/`、`build-combat-tsan/task3-final-20261211-163524/`；逐命令与 RED/GREEN 证据见规格 §11 和 Task 3 report。验证文档提交和该确切 HEAD 的 crash-build/contract-compat/CTest-config 结果只在实际产生后写入 report，不预写自身 SHA。首轮 Step 5 已到 `201271a53977d30eab8b2783689c8d4ec8f166d8` 并经 `ls-remote` 确认，CI NOT RUN、PR=`[]`；Step 6 最终状态 HEAD 不预写自身 SHA 或声称已推送，其合同和后续 fast-forward 按实际结果记录，长期精确 CryENGINE parity 继续 active。
+
+
+## 2026-12-11 实测：正式生产客户端的 combat Aspect/BRCE 收敛
+
+`CRY-NETWORK-REMOTE-COMBAT-ASPECT-001` 是独立追加条目，不替换或回溯升级 `CRY-NETWORK-REMOTE-COMBAT-001`、`CRY-ACTOR-DEATH-001` 或任何 projectile/production 条目。本节转录 Tasks 1–2 报告和原始日志，本次文档同步未重跑。
+
+参考源码只支持职责方向：`Player.cpp::SetHealth/NetSerialize` 标记并序列化健康，`Actor.cpp::NetKill/NetSimpleKill` 驱动远端死亡，`WeaponClientServer.cpp::ClShoot` 消费射击而非授予伤害。Break 的 Aspect 7/8、BRCE、schema hash、record epoch、envelope sequence、DTO、统计和收敛 predicate 都不是 Cry 原始协议；动态 Cry 差分 NOT RUN。
+
+### 实现与生命周期事实
+
+实现提交为 Task 1 `48ab8edd3238e59a2e372012d25f7c250ee88d02`、Task 2 `796b1ece81a9766d018857b5e706c43281c88059`；计划容量校正为 `8108073ec288a4415a1c780f3818253a5d020123`，Task 2 评审修复为 `b0db0936b4d6aad5eb7cd7d9643bedcd66f418ce`。Snowflake 固定 `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`，wire/id/registry/CLI 未改。
+
+独立 receiver 拥有 manager、receive-only session/bridge 和固定 combat 8-schema store；三槽保留 index 0，两个逻辑对象为 User `{1,1}`、Chaser `{2,1}`。首片 schema hash 和 CSNP 前置严格检查，World-only 不分配。每个真实 envelope 经 manager/bridge 并逐条 drain；只有目标 record epoch 前进才更新健康/flags 和 observed sequence，不能用本地 value revision 代替。
+
+收敛要求 health 相同、flags 只有 bit0 且等于 BRCE dead、当前代状态有效、sequence 非零且 **Aspect observed sequence 严格大于最新 BRCE DAMAGE/DEATH/REVIVE sequence**。SHOT/duplicate 不推进健康顺序，未知 flags/暂时 mismatch 不是协议错误，边沿统计只计 false→true。更高 CSNP 使当前健康/flags/converged 失效而保留接收高水位、record/observed 诊断和累计计数；同代不清，旧代拒绝，不做 Aspect bridge rebaseline。destroy 为 manager→session→store，并先于 projectile/World/TLS/socket。
+
+评审发现的 transport-wide one-pump skip 缺陷由 per-slot `aspect_initial_csnp_sent[]` 修复：只有同槽真实初始 CSNP encode+send OK 才允许 Aspect sync，失败保持关闭，slot release/add/move 有明确生命周期。真实 send OVERLOAD、真实 encode failure 和 two-session 隔离三个回归在旧实现 RED（**167 passed / 3 failed / 170 total**），修复后 transport **1/1（7.22 秒）**、focused **15/15（24.56 秒）**。
+
+### 证据一：source-derived + unit/focused
+
+Task 1 的可编译 getter 桩在合法 epoch-1 baseline 后仍为 0（**12 passed / 1 failed / 13 total**）；receiver/predicate 桩不能产生合法投影/收敛（**0 passed、12 failed assertions、8 cases**）。最终实现直接 **13/13、8/8 PASS**，focused **6/6（0.02 秒）**。覆盖 epoch/本地 revision 分离、幂等/stale/conflict、DORMANT/DESTROY、User/duplicate 隔离、缺字段、严格 sequence/health/dead/flags、invalidate/reproject、失败原子性和查询边界。
+
+两槽 fixture 改三槽、头/指针/DTO 修正、wire buffer 隔离和 borrowed `encoded_packet` 生命周期均保留为夹具历史，未冒充产品 RED。公共 C++20 头合同通过。保留一个 final-review **deferred Minor**：getter 尚无显式非 owner-store 直接断言；NULL/unknown/retired 已覆盖，源码 owner guard 不等于该测试。
+
+### 证据二：real production-client/canonical-test-peer Linux loopback
+
+canonical peer 使用真实三槽/8-schema source、显式 epoch 的 canonical encoder 和 17-byte BRFG fragmenter，正式 `core_app --connect` 是唯一生产接收宿主。覆盖 CSNP 前/schema 拒绝、真实乱序/incomplete duplicate、DAMAGE 后收敛、health=92 暂时未收敛再 93 收敛、DEATH/REVIVE 的 health/flags、level 2 invalid→新 BRCE→Aspect 再收敛和 clock 有序处理屏障。
+
+六个精确投影的 health/flags/converged 为 `93/0/1`、`92/0/0`、`93/0/1`、`0/1/1`、`100/0/1`、`93/0/1`；最终 applied/rejected/drained=`6/0/6`、duplicate=1、pending=0、epoch=6、observed=25、BRCE health sequence=23、false→true=5。early/schema 的真实 CLI=2，组件另区分 REJECTED/INVALID；post-commit trace failure 只属组件，保留 health=93/valid=1、errors=0。**canonical DEATH/REVIVE 不是生产服务端 DEATH/REVIVE。**
+
+Task 2 CI 配置先 RED 后 GREEN，旧 canonical 因零目标投影 RED；故意 mismatch 的独立 Aspect/BRCE 精确列表是夹具修正。上述证据不属于真实生产服务端。
+
+### 证据三：real core_app production-server/production-client Linux loopback
+
+既有 single、quiescent reload、inflight 三进程组合同时运行真实生产 core_app 服务端、正式生产接收端和独立 fire-only 端。fire-only 仅以 30 秒有界完整行 trace 读取作调度屏障，不创建/应用 receiver。最终三者均 target=4294967298、health=93、flags=0、valid=1、converged=1，rejected/pending=0：
+
+| 模式 | applied/drained | record epoch | Aspect seq > BRCE seq | false→true |
+|---|---:|---:|---:|---:|
+| single | 2920 / 2920 | 2828 | 6535 > 552 | 1 |
+| reload | 2900 / 2900 | 2810 | 6551 > 2183 | 2 |
+| inflight | 2910 / 2910 | 2819 | 6515 > 2190 | 1 |
+
+reload/inflight 分别观察 level-2 valid=0/converged=0、新代 BRCE、随后再收敛。这里只证明真实生产服务端 SHOT/DAMAGE 与 Aspect 收敛，不证明生产服务端 DEATH/REVIVE。
+
+### RED/GREEN、变异与当前状态
+
+Task 2 旧真实单发因缺新 Aspect stats RED，最终三项生产组合 GREEN。五项定向变异均 RED、SHA-256 精确恢复并 GREEN：跳过 dispatch（0/2→2/2）、epoch `>`→`>=`（直接 RED→1/1）、sequence `>`→`<=`（0/2→2/2）、invalidate 保留有效状态（0/3→3/3）、忽略 rejected delta（直接 RED→1/1）。Task 2 实现后的精确 focused **12/12（5.61 秒）** 与评审修复后的 **15/15（24.56 秒）** 是不同运行。
+
+当前正式客户端 combat Aspect 接收/收敛缺口只按这些 focused 结果标为已实现。Task 3 whole-branch 独立评审、全部 fuzz/no-tests/sanitizer/完整构建/未过滤全量/final HEAD 合同和远端交付均 PENDING，不继承旧 660 项或远端收据。macOS Snowflake **39** 仅配置、远端 NOT RUN；生产三进程 full-process Lua/core_app TSan **NOT RUN**。BRCF、通用 Aspect schema/身份、自动重连、远端表现和动态 Cry 继续开放，长期精确 CryENGINE parity 保持 active。
