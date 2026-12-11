@@ -288,8 +288,8 @@ case CORE_APP_SCENARIO_PAD_BUTTON:
 在 `fuzz_core_app_scenario.c` 的合法文本加入 mouse-left、连接后 pad-button；敌意替换加入上述非法值。`check_accepted()` 除了现有 quit/tick 约束，逐事件检查 KEY source 合法、mouse-left code=300，PAD_BUTTON 的 pad/button/down 范围。`accept-every_command` 和 `accept-same_tick` 覆盖新语法，新增 reject 样本。用同一生成器重建：
 
 ```bash
-cmake --build build-baseline --target fuzz_core_app_scenario -j3
-build-baseline/fuzz_core_app_scenario --emit-corpus engine/tests/data/core_app_scenario_corpus
+cmake --build build-baseline --target fuzz_core_app_scenario -j3 &&
+build-baseline/fuzz_core_app_scenario --emit-corpus engine/tests/data/core_app_scenario_corpus &&
 build-baseline/fuzz_core_app_scenario --replay engine/tests/data/core_app_scenario_corpus/*
 ```
 
@@ -298,7 +298,7 @@ build-baseline/fuzz_core_app_scenario --replay engine/tests/data/core_app_scenar
 - [ ] **Step 5: 回归、文档和评审提交**
 
 ```bash
-cmake --build build-baseline --target test_core_app_runtime fuzz_core_app_scenario test_core_app_network_offline -j3 &&
+cmake --build build-baseline --target test_core_app_runtime fuzz_core_app_scenario core_app -j3 &&
 ctest --test-dir build-baseline --output-on-failure -R '^(test_core_app_runtime|test_core_app_network_offline|fuzz_core_app_scenario_smoke|fuzz_core_app_scenario_corpus)$'
 ```
 
@@ -376,7 +376,7 @@ BreakRuntimeError core_app_actions_fire_pressed(
 
 - [ ] **Step 1: 写纯组件 RED 和正式 fixture**
 
-创建 `test_core_app_remote_input.c`，通过 CMake 注入 `CORE_APP_TEST_DATA_DIR`。先定义测试 helper，后续测试都使用这两个确切定义：
+创建 `test_core_app_remote_input.c`，通过 CMake 注入 `CORE_APP_TEST_DATA_DIR`。创建含上述 API 声明的 `core_app_remote_input.h`，并立即在 CMake 注册 `test_core_app_remote_input`：先只编译测试源，include 为 `engine/src` 和 `engine/apps/core_app`，链接 `core_app_input break_combat m`，使下一步得到真实未定义引用 RED；实现后把 `core_app_remote_input.c` 加入该测试源列表。先定义测试 helper，后续测试都使用这两个确切定义：
 
 ```c
 static CoreAppSnapshot snapshot_two_actors(u64 level, u64 frame) {
@@ -488,7 +488,7 @@ cmake --build build-baseline --target test_core_app_remote_input -j3 &&
 ctest --test-dir build-baseline --output-on-failure -R '^test_core_app_remote_input$'
 ```
 
-Expected：先缺少目标/接口，再在实际可执行后得到 prepare/edge/ack 行为 RED。保存 `task3-red.log`，修正所有测试自身夹具错误后再进入实现。
+Expected：已注册的测试目标完成编译后，在链接时因 remote input 实现尚未提供而出现未定义引用；实现后加入真实源并得到 prepare/edge/ack GREEN。保存 `task3-red.log`，修正所有测试自身夹具错误后再进入实现。
 
 - [ ] **Step 3: 实现有限生命周期**
 
