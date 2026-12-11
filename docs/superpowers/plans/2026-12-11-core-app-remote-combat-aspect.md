@@ -162,7 +162,7 @@ Expected: 构建成功；record-epoch 桩在合法 baseline 后仍为 0，receiv
 
 - [ ] **Step 3: 最小实现 receiver、投影和 predicate**
 
-receiver 固定配置：store 2 objects、16-byte values、2048-byte packets；bridge 1 connection、8 streams、每连接/总 pending 8192、metadata 8192、fragment 1024、64 fragments、16 completions、单包 2048、queue 32768、receive-only reactor=NULL、clock 使用宿主单调毫秒。receiver 库和直接测试与 `core_app_remote_test` 一样只在 `_core_app_net_transport AND NOT WIN32` 下构建；record-epoch getter 和无网络 Aspect 既有测试不受该 gate 影响。不得修改 Snowflake 或全局默认配置。
+receiver 固定配置：store **3 slots**（既有生产布局保留 index 0，再容纳 User index 1 和 Chaser index 2；逻辑复制对象仍为 2）、16-byte values、2048-byte packets；bridge 1 connection、8 streams、每连接/总 pending 8192、metadata 8192、fragment 1024、64 fragments、16 completions、单包 2048、queue 32768、receive-only reactor=NULL、clock 使用宿主单调毫秒。receiver 库和直接测试与 `core_app_remote_test` 一样只在 `_core_app_net_transport AND NOT WIN32` 下构建；record-epoch getter 和无网络 Aspect 既有测试不受该 gate 影响。不得修改 Snowflake 或全局默认配置。
 
 `accept` 的顺序是：构造同步 borrowed `BreakNetEvent` → manager adapter → 每次 `break_aspect_session_drain(session,1)` 并检查 applied/rejected/目标 record epoch 的差值 → 当前输入产生的 completion 排空后才返回。adapter 前后同时读取 `stats.bridge.rejected_fragments`；该计数增长或 adapter 返回 false 都为 INVALID，防止 manager 包装 handler false 后漏错。`rejected_packets` 增长返回 REJECTED。只有目标 record epoch 前进才读取 Aspect 7/8、更新 health/flags/valid/record_epoch/observed_sequence；User 或相同旧记录只更新通用统计。缺 7/8 或 DORMANT/DESTROY 令 valid=0，不保留旧 health/flags。
 
