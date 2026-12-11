@@ -8,6 +8,118 @@ file(REMOVE_RECURSE "${WORK_DIR}")
 file(MAKE_DIRECTORY "${WORK_DIR}")
 set(good_psk "0f1e2d3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeeff0")
 
+function(validate_lethal_convergence_arithmetic trace out_var)
+    set(${out_var} FALSE PARENT_SCOPE)
+    set(edge_pattern
+        "event=network_client_combat_convergence level=1 combat_health=-?[0-9]+ combat_sequence=[1-9][0-9]* aspect_health=-?[0-9]+ aspect_sequence=[1-9][0-9]* converged=1\n")
+    set(damage_event
+        "event=network_client_combat kind=damage event_id=59 level=1 transaction=15 source=4294967297 target=4294967298 weapon=1 health=-5 dead=0 valid=1")
+    set(death_event
+        "event=network_client_combat kind=death event_id=60 level=1 transaction=15 source=4294967297 target=4294967298 weapon=1 health=-5 dead=1 valid=1")
+    string(FIND "${trace}" "${damage_event}" damage_at)
+    string(FIND "${trace}" "${death_event}" death_at)
+    if(damage_at LESS 0 OR death_at LESS_EQUAL damage_at)
+        return()
+    endif()
+
+    string(SUBSTRING "${trace}" 0 ${damage_at} before_damage)
+    string(REGEX MATCHALL "${edge_pattern}" before_edges "${before_damage}")
+    list(LENGTH before_edges before_edge_count)
+    if(NOT before_edge_count EQUAL 14)
+        return()
+    endif()
+    string(REGEX MATCHALL "${edge_pattern}" all_edges "${trace}")
+    list(LENGTH all_edges all_edge_count)
+    if(NOT all_edge_count EQUAL 15)
+        return()
+    endif()
+
+    string(LENGTH "${damage_event}" damage_length)
+    math(EXPR pair_start "${damage_at}+${damage_length}")
+    math(EXPR pair_length "${death_at}-${pair_start}")
+    if(pair_length LESS 0)
+        return()
+    endif()
+    string(SUBSTRING "${trace}" ${pair_start} ${pair_length} lethal_pair)
+    if(lethal_pair MATCHES "event=network_client_aspect target=4294967298 ")
+        return()
+    endif()
+    string(REGEX MATCH "event=network_client_combat_convergence[^\n]*converged=1"
+        pair_true_edge "${lethal_pair}")
+    if(NOT "${pair_true_edge}" STREQUAL "")
+        return()
+    endif()
+
+    string(REGEX MATCH
+        "event=network_client_combat_convergence level=1 combat_health=-5 combat_sequence=([1-9][0-9]*) aspect_health=-5 aspect_sequence=([1-9][0-9]*) converged=1\n"
+        lethal_edge "${trace}")
+    if("${lethal_edge}" STREQUAL "")
+        return()
+    endif()
+    set(combat_sequence "${CMAKE_MATCH_1}")
+    set(aspect_sequence "${CMAKE_MATCH_2}")
+    if(NOT aspect_sequence GREATER combat_sequence)
+        return()
+    endif()
+    string(FIND "${trace}" "${lethal_edge}" lethal_edge_at)
+    if(lethal_edge_at LESS_EQUAL death_at)
+        return()
+    endif()
+    set(${out_var} TRUE PARENT_SCOPE)
+endfunction()
+
+function(prepare_lethal_scenario input out_var valid_var)
+    set(${out_var} "" PARENT_SCOPE)
+    set(${valid_var} FALSE PARENT_SCOPE)
+    set(key_down "1 key w 1\n")
+    set(key_up "150 key w 0\n")
+    string(REGEX MATCHALL "(^|\n)1 key w 1\n" key_down_sites "${input}")
+    list(LENGTH key_down_sites key_down_count)
+    string(REGEX MATCHALL "(^|\n)150 key w 0\n" existing_key_ups "${input}")
+    list(LENGTH existing_key_ups existing_key_up_count)
+    if(NOT key_down_count EQUAL 1 OR NOT existing_key_up_count EQUAL 0)
+        return()
+    endif()
+
+    string(REGEX MATCH "(^|\n)1 key w 1\n" key_down_match "${input}")
+    string(FIND "${input}" "${key_down_match}" key_down_match_at)
+    string(LENGTH "${key_down_match}" key_down_match_length)
+    if(key_down_match_at LESS 0 OR key_down_match_length EQUAL 0)
+        return()
+    endif()
+    math(EXPR insertion_at "${key_down_match_at}+${key_down_match_length}")
+    string(SUBSTRING "${input}" 0 ${insertion_at} before_insertion)
+    string(SUBSTRING "${input}" ${insertion_at} -1 after_insertion)
+    set(prepared "${before_insertion}${key_up}${after_insertion}")
+
+    string(REGEX MATCHALL "(^|\n)150 key w 0\n" resulting_key_ups "${prepared}")
+    list(LENGTH resulting_key_ups resulting_key_up_count)
+    if(NOT resulting_key_up_count EQUAL 1)
+        return()
+    endif()
+    string(LENGTH "${input}" input_length)
+    string(LENGTH "${key_up}" key_up_length)
+    string(LENGTH "${prepared}" prepared_length)
+    math(EXPR expected_length "${input_length}+${key_up_length}")
+    if(NOT prepared_length EQUAL expected_length)
+        return()
+    endif()
+    string(SUBSTRING "${prepared}" ${insertion_at} ${key_up_length} inserted_key_up)
+    if(NOT "${inserted_key_up}" STREQUAL "${key_up}")
+        return()
+    endif()
+    math(EXPR restored_tail_at "${insertion_at}+${key_up_length}")
+    string(SUBSTRING "${prepared}" 0 ${insertion_at} restored_head)
+    string(SUBSTRING "${prepared}" ${restored_tail_at} -1 restored_tail)
+    set(restored "${restored_head}${restored_tail}")
+    if(NOT "${restored}" STREQUAL "${input}")
+        return()
+    endif()
+
+    set(${out_var} "${prepared}" PARENT_SCOPE)
+    set(${valid_var} TRUE PARENT_SCOPE)
+endfunction()
+
 if(NOT DEFINED RELOAD)
     set(RELOAD 0)
 endif()
@@ -37,16 +149,36 @@ else()
 endif()
 set(fire_scenario "${SCENARIO}")
 if(LETHAL)
-    file(READ "${SCENARIO}" lethal_scenario)
-    string(FIND "${lethal_scenario}" "1 key w 1\n150 key w 0\n" lethal_key_up)
-    if(lethal_key_up EQUAL -1)
-        string(REPLACE "1 key w 1\n" "1 key w 1\n150 key w 0\n"
-            lethal_scenario "${lethal_scenario}")
+    file(READ "${SCENARIO}" lethal_source)
+    prepare_lethal_scenario("${lethal_source}" lethal_scenario lethal_scenario_valid)
+    if(NOT lethal_scenario_valid)
+        message(FATAL_ERROR
+            "LETHAL requires exactly one original key-down site, zero existing key-ups, and exact content preservation")
     endif()
-    string(FIND "${lethal_scenario}" "1 key w 1\n150 key w 0\n" lethal_key_up)
-    if(lethal_key_up EQUAL -1)
-        message(FATAL_ERROR "LETHAL requires the ordinary scenario movement input")
+
+    string(REPLACE "1500 quit\n" "1 key w 1\n1500 quit\n"
+        duplicate_site_source "${lethal_source}")
+    if("${duplicate_site_source}" STREQUAL "${lethal_source}")
+        message(FATAL_ERROR "LETHAL duplicate-site fixture setup failed")
     endif()
+    prepare_lethal_scenario("${duplicate_site_source}" duplicate_site_output duplicate_site_valid)
+    if(duplicate_site_valid)
+        message(FATAL_ERROR "LETHAL scenario validator accepted duplicate insertion sites")
+    endif()
+
+    string(REPLACE "1500 quit\n" "150 key w 0\n1500 quit\n"
+        preexisting_key_up_source "${lethal_source}")
+    if("${preexisting_key_up_source}" STREQUAL "${lethal_source}")
+        message(FATAL_ERROR "LETHAL preexisting-key-up fixture setup failed")
+    endif()
+    prepare_lethal_scenario("${preexisting_key_up_source}"
+        preexisting_key_up_output preexisting_key_up_valid)
+    if(preexisting_key_up_valid)
+        message(FATAL_ERROR "LETHAL scenario validator accepted a preexisting key-up")
+    endif()
+    message(STATUS
+        "LETHAL scenario validator negative coverage passed before production launch (fixture-only)")
+
     set(fire_scenario "${WORK_DIR}/lethal.scenario")
     file(WRITE "${fire_scenario}" "${lethal_scenario}")
 endif()
@@ -175,14 +307,62 @@ if("${final_convergence}" STREQUAL "")
     message(FATAL_ERROR "production receiver lacks its final-level convergence edge\n${production_trace}")
 endif()
 if(LETHAL)
-    string(REGEX MATCHALL
-        "event=network_client_combat_convergence level=1 combat_health=-?[0-9]+ combat_sequence=[1-9][0-9]* aspect_health=-?[0-9]+ aspect_sequence=[1-9][0-9]* converged=1\n"
-        convergence_edges "${production_trace}")
-    list(LENGTH convergence_edges convergence_edge_count)
-    if(NOT convergence_edge_count EQUAL 15)
+    validate_lethal_convergence_arithmetic("${production_trace}" convergence_arithmetic_valid)
+    if(NOT convergence_arithmetic_valid)
         message(FATAL_ERROR
-            "production receiver expected 15 convergence edges, got ${convergence_edge_count}\n${production_trace}")
+            "production receiver violates 14 ordinary + one coalesced lethal convergence arithmetic\n${production_trace}")
     endif()
+
+    set(validator_damage_line
+        "COREAPPTRACE version=1 event=network_client_combat kind=damage event_id=59 level=1 transaction=15 source=4294967297 target=4294967298 weapon=1 health=-5 dead=0 valid=1")
+    set(validator_death_line
+        "COREAPPTRACE version=1 event=network_client_combat kind=death event_id=60 level=1 transaction=15 source=4294967297 target=4294967298 weapon=1 health=-5 dead=1 valid=1")
+    set(validator_aspect_line
+        "COREAPPTRACE version=1 event=network_client_aspect target=4294967298 epoch=999 sequence=999999 health=2 flags=0 valid=1 converged=0\n")
+    string(REPLACE "${validator_death_line}"
+        "${validator_aspect_line}${validator_death_line}"
+        validator_intervening_aspect "${production_trace}")
+    if("${validator_intervening_aspect}" STREQUAL "${production_trace}")
+        message(FATAL_ERROR "LETHAL validator intervening-Aspect setup failed")
+    endif()
+    validate_lethal_convergence_arithmetic("${validator_intervening_aspect}"
+        validator_intervening_valid)
+    if(validator_intervening_valid)
+        message(FATAL_ERROR
+            "LETHAL validator accepted a target Aspect between DAMAGE 59 and DEATH 60")
+    endif()
+
+    string(REGEX MATCH
+        "COREAPPTRACE version=1 event=network_client_combat_convergence[^\n]*converged=1\n"
+        validator_first_edge "${production_trace}")
+    if("${validator_first_edge}" STREQUAL "")
+        message(FATAL_ERROR "LETHAL validator pre-59 setup lacks an ordinary edge")
+    endif()
+    string(FIND "${production_trace}" "${validator_first_edge}" validator_first_edge_at)
+    string(FIND "${production_trace}" "${validator_damage_line}" validator_damage_at)
+    string(LENGTH "${validator_first_edge}" validator_first_edge_length)
+    if(validator_first_edge_at LESS 0 OR validator_first_edge_at GREATER_EQUAL validator_damage_at)
+        message(FATAL_ERROR "LETHAL validator pre-59 relocation setup failed")
+    endif()
+    string(SUBSTRING "${production_trace}" 0 ${validator_first_edge_at}
+        validator_before_first_edge)
+    math(EXPR validator_after_first_edge_at
+        "${validator_first_edge_at}+${validator_first_edge_length}")
+    string(SUBSTRING "${production_trace}" ${validator_after_first_edge_at} -1
+        validator_after_first_edge)
+    set(validator_moved_pre_damage_edge
+        "${validator_before_first_edge}${validator_after_first_edge}${validator_first_edge}")
+    if("${validator_moved_pre_damage_edge}" STREQUAL "${production_trace}")
+        message(FATAL_ERROR "LETHAL validator pre-59 relocation did not change the trace")
+    endif()
+    validate_lethal_convergence_arithmetic("${validator_moved_pre_damage_edge}"
+        validator_pre_count_valid)
+    if(validator_pre_count_valid)
+        message(FATAL_ERROR
+            "LETHAL validator accepted 13 pre-59 edges with the total still at 15")
+    endif()
+    message(STATUS
+        "LETHAL convergence validator negative coverage passed (validator-only, not production evidence)")
     set(expected_events
         "event=network_client_projectile kind=spawn event_id=1 projectile=1 level=1 active=1"
         "event=network_client_combat kind=shot event_id=2 level=1 transaction=1 source=4294967297 target=0 weapon=1 health=0 dead=0 valid=0"

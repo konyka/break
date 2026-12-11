@@ -343,7 +343,7 @@ static bool wait_remote_lethal_converged(const char *path, u64 expected_level) {
     while (!found && now_ms() < deadline) {
         if (!file) file = fopen(path, "rb");
         if (file) {
-            while (!found) {
+            while (!found && now_ms() < deadline) {
                 char *got = fgets(line + used, (int)(sizeof(line) - used), file);
                 if (!got) {
                     clearerr(file);
