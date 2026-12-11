@@ -469,7 +469,9 @@ Expected: 全量实际 total/PASS/SKIP/FAIL 均成功或明确诊断，SKIP 不�
 
 实际结果：完整普通构建和全部 **29 个显式 fuzz targets** 构建通过。首轮未过滤 **662 = 657 PASS + 4 SKIP + 1 FAIL（373.20 秒）**，唯一失败为 `test_repo_naming_contract` 对规格中外部枚举字面量的中性命名检查；保留 `10-full-ctest.log`。仅把该引用改写为“服务端静态 Aspect 类型”，不改生产/测试/断言，覆盖合同 **1/1 GREEN（3.56 秒）** 后，未过滤复跑为 **662 total = 658 执行 PASS + 4 个既有 SKIP + 0 FAIL（370.31 秒）**，见 `12-full-ctest-after-naming-fix.log`。SKIP 为 D3D12 dependency gate 和三个 core_app NM 能力合同，不计 PASS。全量后默认 no-tests 复建通过；naming/source-encoding/CI semantics **3/3 PASS（3.56 秒）**；`git diff --check` 通过。证据根为 `build-baseline/task3-final-b7fe438-20261211-202816/`。
 
-- [ ] **Step 4: 提交验证文档并验证该 HEAD**
+- [x] **Step 4: 提交验证文档并验证该 HEAD**
+
+首轮验证文档提交 `92c55f69f07a1421f336178c9cf1501e54210678` 上，crash-build/contract-compat/CTest-config 实测 **3/3 PASS、0 FAIL（172.05 秒）**，原始日志为 `build-baseline/task3-final-b7fe438-20261211-202816/18-final-head-contract-92c55f69f07a1421f336178c9cf1501e54210678.log`。勾选本步和记录该结果会再次改变文档 HEAD，因此后续文档提交必须重跑同一选择；最新完整 SHA 与其实际结果由 Task 3 report 记录，不预写。
 
 ```bash
 git add docs/superpowers/specs/2026-12-11-core-app-remote-combat-aspect-design.md \
