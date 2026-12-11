@@ -16386,7 +16386,7 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **Step 6 最终状态事务执行中**：当前八份文档记录上述首轮收据，但最终状态提交不得包含自身 SHA。必须在该最终状态提交自身 HEAD 上重跑同一 crash-build/contract-compat/CTest-config 三项合同，再进行 fast-forward；最终完整 SHA 只由最终 `ls-remote` 和交付回复记录。保留所有 worktree，不合入 master。前序切片的 655 项或其它门禁/远端数字不得转记为本切片结果；真实生产 server Lua longjmp 的 TSan NOT RUN 边界保持不变，不能转为 PASS。
 
 
-## Projectile 生产组合 quiescent reload（2026-12-11，本地普通/ASan 门禁完成，交付 PENDING；生产 full-process TSan NOT RUN）
+## Projectile 生产组合 quiescent reload（2026-12-11，本地普通/ASan 门禁完成，首轮远端已交付；最终状态事务执行中，生产 full-process TSan NOT RUN）
 
 - **提交、评审与范围**：Tasks 1–2 实现提交为 `75c9bb3291e17d5f9ef34c8768afd0cadae84320`，评审 BASE 为 `9c0d4124b12cdb46eac26b0e2b80d3b04ba3e0c1`；任务级评审为 **spec compliant + quality Approved，无 findings**，controller 已核对当时 HEAD/ancestry/spec 与 Snowflake 状态。该任务级批准与下述 Task 3 whole-branch 独立 **Ready=Yes** 结果分开记录。本次只同步八份文档，未运行测试、提交或推送；初始实现证据来自同切片 `task-2-report.md` 与其引用的原始日志，final-code 门禁采用 controller 提供的实际结果及 `production-reload-final/` 原始日志。
 - **真实生产拓扑**：新增 `test_core_app_network_remote_projectile_production_reload`，共享既有三进程 driver 和 `core_app_projectile_lifecycle.scenario`，使用独立 WORK_DIR。三个角色是生产 core_app 服务端、经 remote launcher 启动的正式 `core_app --connect --world-replication` 生产接收端、独立 `test_core_app_net_client combat-projectile-fire-only-reload`。原 production 单发测试、scenario、WORK_DIR 和断言保留；两个连接继续共享同一 User，不是通用多人身份。旧 canonical/independent 拓扑不回溯升级或拼接为本项证据。
@@ -16408,5 +16408,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **ASan 与 TSan 实测**：ASan+UBSan/LSan **14/14 PASS、0 FAIL（25.13 秒）**，无 sanitizer/leak 诊断，原始日志为 `build-combat-asan/production-reload-final/02-asan-ubsan-lsan.log`。直接 TSan receiver **10/10**、Session **36/36**、replica **10/10**；canonical remote TSan CTest **1/1 PASS（0.28 秒）**。直接/canonical 原始日志位于 `build-combat-tsan/production-reload-final/`。
 - **no-tests 与构建实测**：默认和 Snowflake-enabled no-tests `core_app`、完整普通构建及全部显式 fuzz targets 均通过，只有既有 Lua `tmpnam` 警告。默认 no-tests `core_app` 在全量后复建成功，原始日志为 `build-baseline/production-reload-final/09-no-tests-after-full.log`；Snowflake-enabled no-tests 此前已通过。
 - **Task 3 Step 3 全量与仓库合同实测**：未过滤 CTest **657 total = 653 executed PASS + 4 个既有 SKIP + 0 FAIL（371.83 秒）**，原始日志为 `build-baseline/production-reload-final/07-full-ctest.log`。四个 SKIP 逐项为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计 PASS。仓库 naming/source-encoding/CI semantics **3/3 PASS、0 FAIL（3.58 秒）**，原始日志为 `build-baseline/production-reload-final/08-repo-contracts.log`。
-- **Steps 4–6 仍 PENDING**：仅验证提交、最终 HEAD 合同、最终状态事务和远端交付保持 **PENDING**；macOS Snowflake **35** 项仅为配置，不是远端执行。
+- **Task 3 Steps 4–5 与首轮远端交付**：首轮验证提交为 `218d50f9ef17af340819df8b5fcfb43e7a1dcaa4`，其 crash-build/contract-compat/CTest-config 三项最终 HEAD 合同 **3/3 PASS、0 FAIL（173.26 秒）**，原始日志为 `build-baseline/production-reload-final/10-final-head-contract-218d50f9.log`。
+- **首轮远端收据**：推送前远端为 `f8f6a823049c3f3ac4db72c84c78ab3199e3bc4f`，是本地祖先且工作区干净；fast-forward 后远端为 `218d50f9ef17af340819df8b5fcfb43e7a1dcaa4`。没有强推或 master 合并。
+- **真实 CI/PR**：Actions 列表为空，CI **NOT RUN**，不是 PASS；PR 查询为 `[]`，没有创建 PR。macOS Snowflake **35** 项仅为配置，不是远端执行。
+- **Step 6 最终状态事务执行中**：最终状态提交不得包含自身 SHA。必须在该提交自身 HEAD 上重跑同一 crash-build/contract-compat/CTest-config 三项合同后再 fast-forward；最终完整 SHA 只由最终 `ls-remote` 和交付回复记录。保留所有 worktree，不合入 master。
 - **生产 TSan 永久保持证据边界**：新增 production reload 的 full-process TSan 因已知 Lua `longjmp` 边界为 **NOT RUN（无通过证据）**，未为制造失败而重跑，永不记作 PASS；也不能外推为全进程 Lua/core_app TSan。长期精确 CryENGINE v3.1.2 Build 1742 parity 继续 active。

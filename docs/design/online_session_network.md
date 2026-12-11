@@ -558,6 +558,10 @@ Task 3 Steps 1–3 已完成：final whole-branch 独立评审 **Ready=Yes，zer
 
 直接 TSan receiver/Session/replica 为 **10/10、36/36、10/10**，canonical remote TSan CTest **1/1 PASS（0.28 秒）**，原始日志位于 `build-combat-tsan/production-reload-final/`。默认与 Snowflake-enabled no-tests、完整普通构建和显式 fuzz targets 均通过，仅有既有 Lua `tmpnam` 警告。默认 no-tests `core_app` 在全量后复建成功，见 `build-baseline/production-reload-final/09-no-tests-after-full.log`；Snowflake-enabled no-tests 此前已通过。
 
-未过滤 CTest 实测 **657 total = 653 executed PASS + 4 个既有 SKIP + 0 FAIL（371.83 秒）**，见 `build-baseline/production-reload-final/07-full-ctest.log`。SKIP 为 `test_d3d12_dependency_gate` 与 `test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported` 三个 core_app NM 能力合同，不计 PASS。仓库 naming/source-encoding/CI semantics **3/3 PASS（3.58 秒）**，见 `build-baseline/production-reload-final/08-repo-contracts.log`。仅验证提交、最终 HEAD 合同、最终状态事务和远端交付保持 **PENDING**；macOS 35 只是配置。
+未过滤 CTest 实测 **657 total = 653 executed PASS + 4 个既有 SKIP + 0 FAIL（371.83 秒）**，见 `build-baseline/production-reload-final/07-full-ctest.log`。SKIP 为 `test_d3d12_dependency_gate` 与 `test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported` 三个 core_app NM 能力合同，不计 PASS。仓库 naming/source-encoding/CI semantics **3/3 PASS（3.58 秒）**，见 `build-baseline/production-reload-final/08-repo-contracts.log`。
+
+首轮验证提交 `218d50f9ef17af340819df8b5fcfb43e7a1dcaa4` 的 crash-build/contract-compat/CTest-config **3/3 PASS（173.26 秒）**，原始日志为 `build-baseline/production-reload-final/10-final-head-contract-218d50f9.log`。推送前远端 `f8f6a823049c3f3ac4db72c84c78ab3199e3bc4f` 是本地祖先且工作区干净；fast-forward 后远端为 `218d50f9ef17af340819df8b5fcfb43e7a1dcaa4`，无强推或 master 合并。Actions 为空，CI **NOT RUN**，不是 PASS；PR 查询为 `[]`，未创建 PR。
+
+Step 6 正在执行最终状态事务：最终状态提交不预写自身 SHA，必须在该提交重跑同一 crash-build/contract-compat/CTest-config 三项合同后再 fast-forward；最终 SHA 只由最终 `ls-remote` 和交付回复记录。macOS 35 只是配置。
 
 真实 production reload 的 full-process TSan 为 **NOT RUN（无通过证据）**：已知 Lua `longjmp` 边界仍存在，未为制造失败而重跑，绝不记成 PASS 或外推为全进程 Lua/core_app TSan。共享 User、生产客户端 BRCF/BRCE/Aspect/伤害/死亡、远端实体/资源/表现、远端 Launch、位置/物理复制、预测、在飞取消、自动重连、跨连接旧包注入、BRPJ ACK/重试、late-join、动态 Cry、跨机和实体平台/GPU 的既有边界均不变，长期 CryENGINE parity 继续 active。

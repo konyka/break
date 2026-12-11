@@ -2,7 +2,7 @@
 
 日期：2026-12-11
 
-状态：Tasks 1–2 已按 TDD 实现，任务级评审为 spec compliant + quality Approved 且无 findings；Task 3 Steps 1–3 已完成，whole-branch 独立评审 **Ready=Yes** 且 zero Critical/Important/Minor，focused/fuzz/适用 sanitizer/no-tests、657 项全量与仓库合同已有 final-code 实测。Steps 4–6 的验证提交、最终 HEAD 合同、最终状态事务与远端交付仍 PENDING。范围是同一真实生产服务端、生产接收端和独立 fire-only 端之间的两代两发回路；不覆盖在飞取消、重连、远端表现或完整 CryENGINE 完成。
+状态：Tasks 1–2 已按 TDD 实现，任务级评审为 spec compliant + quality Approved 且无 findings；Task 3 Steps 1–5 已完成，whole-branch 独立评审 **Ready=Yes** 且 zero Critical/Important/Minor，本地完整门禁和首轮 fast-forward 远端交付已有实际收据。Step 6 正在执行最终状态事务。范围是同一真实生产服务端、生产接收端和独立 fire-only 端之间的两代两发回路；不覆盖在飞取消、重连、远端表现或完整 CryENGINE 完成。
 
 ## 1. 当前事实与目标
 
@@ -194,7 +194,7 @@ CI 执行语义另因 workflow 缺新选择及两个 34 计数先 RED，加入�
 
 Task 2 当时精确 focused 实测 **18/18 PASS**，直接空 trace、零 session 和 usage 参数检查均退出 2；这些不是 Task 3 focused 复跑。新增 `CRY-NETWORK-PROJECTILE-PRODUCTION-RELOAD-001` 只含本切片 **source-derived + unit/focused + real core_app production-server/production-client Linux loopback** 证据，不回溯升级任何旧条目。
 
-### Task 3 Steps 1–3 final-code 实测与 Steps 4–6 PENDING
+### Task 3 Steps 1–5 final-code/首轮交付实测与 Step 6 执行中
 
 Task 3 Step 1 的 whole-branch 独立评审已返回 **Ready=Yes，zero Critical/Important/Minor**。Step 2 的精确 18 项 focused 复跑为 **18/18 PASS（28.44 秒）**，原始输出为 `build-baseline/production-reload-final/01-focused.log`；fuzz-final 为 **36/36 PASS（6.58 秒）**，原始输出为 `build-baseline/production-reload-final/02-fuzz.log`。
 
@@ -204,4 +204,6 @@ ASan+UBSan/LSan 为 **14/14 PASS（25.13 秒）**，无 sanitizer/leak 诊断，
 
 仓库 naming/source-encoding/CI semantics 实测 **3/3 PASS（3.58 秒）**，原始输出为 `build-baseline/production-reload-final/08-repo-contracts.log`。默认 no-tests `core_app` 在全量后复建成功，见 `build-baseline/production-reload-final/09-no-tests-after-full.log`；Snowflake-enabled no-tests 此前已通过。
 
-Steps 4–6 的验证提交、最终 HEAD 合同、最终状态事务和远端交付均 **PENDING**；macOS Snowflake 35 项仅为配置。新增 production reload 的 full-process TSan 因已知 Lua `longjmp` 边界保持 **NOT RUN（无通过证据）**，未为制造失败而重跑，永不记作 PASS，也不外推为全进程 Lua/core_app TSan。
+Steps 4–5 已完成。首轮验证提交 `218d50f9ef17af340819df8b5fcfb43e7a1dcaa4` 的 crash-build/contract-compat/CTest-config **3/3 PASS（173.26 秒）**，原始输出为 `build-baseline/production-reload-final/10-final-head-contract-218d50f9.log`。推送前远端 `f8f6a823049c3f3ac4db72c84c78ab3199e3bc4f` 为本地祖先且工作区干净；fast-forward 后远端为 `218d50f9ef17af340819df8b5fcfb43e7a1dcaa4`，无强推或 master 合并。Actions 为空，CI **NOT RUN**，不是 PASS；PR=`[]`，未创建 PR。
+
+Step 6 正在执行最终状态事务：最终状态提交不包含自身 SHA，必须在该提交重跑同一三项合同后才 fast-forward；最终完整 SHA 仅由最终 `ls-remote` 和交付回复记录。macOS Snowflake 35 项仅为配置。新增 production reload 的 full-process TSan 因已知 Lua `longjmp` 边界保持 **NOT RUN（无通过证据）**，未为制造失败而重跑，永不记作 PASS，也不外推为全进程 Lua/core_app TSan。

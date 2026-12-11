@@ -334,7 +334,7 @@ git status --short --branch
 
 新增一个 CTest，推导全量 **657 = 653 PASS + 4 个既有 SKIP + 0 FAIL**，fuzz 仍为 36；以实际输出为准，skip 不计 PASS。macOS Snowflake 配置为 35 项，不把配置当成远端通过。
 
-- [ ] **Step 4: 验证提交和最终 HEAD 合同**
+- [x] **Step 4: 验证提交和最终 HEAD 合同**
 
 ```bash
 git add docs/superpowers/specs/2026-12-11-core-app-projectile-production-reload-design.md \
@@ -349,7 +349,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 3/3 PASS；文档再次改变 HEAD 时重跑同一命令。
 
-- [ ] **Step 5: fast-forward 推送和远端核对**
+- [x] **Step 5: fast-forward 推送和远端核对**
 
 推送前远端必须仍是本地祖先、工作区干净；若远端前进则停止，不强推。
 
@@ -366,7 +366,7 @@ gh pr list --repo konyka/break --head cryengine-behavior-parity --state all \
 
 - [ ] **Step 6: 最终状态文档事务**
 
-记录首轮完整 SHA、CI/PR。最终状态提交不自引用其 SHA；对该提交重跑最终 HEAD 合同并 fast-forward 推送，最终 SHA 由 `ls-remote` 和交付回复记录。保留所有 worktree，不合入 master，长期 CryENGINE parity 继续 active。
+记录首轮完整 SHA、CI/PR。**当前 Step 6 正在执行最终状态事务。**最终状态提交不自引用其 SHA；对该提交重跑同一 crash-build/contract-compat/CTest-config 三项合同并 fast-forward 推送，最终 SHA 由最终 `ls-remote` 和交付回复记录。保留所有 worktree，不合入 master，长期 CryENGINE parity 继续 active。
 
 ## 计划自审记录
 
@@ -414,4 +414,6 @@ ASan+UBSan/LSan **14/14 PASS（25.13 秒）**，无 sanitizer/leak 诊断，见 
 
 默认与 Snowflake-enabled no-tests、完整普通构建和显式 fuzz targets 均通过，仅有既有 Lua `tmpnam` 警告。Step 3 的未过滤 CTest 实测 **657 total = 653 executed PASS + 4 个既有 SKIP + 0 FAIL（371.83 秒）**，见 `build-baseline/production-reload-final/07-full-ctest.log`。四个 SKIP 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计 PASS。仓库 naming/source-encoding/CI semantics **3/3 PASS（3.58 秒）**，见 `build-baseline/production-reload-final/08-repo-contracts.log`。默认 no-tests `core_app` 在全量后复建成功，见 `build-baseline/production-reload-final/09-no-tests-after-full.log`；Snowflake-enabled no-tests 此前已通过。
 
-Steps 4–6 的验证提交、最终 HEAD 合同、最终状态事务和远端交付均 **PENDING**。macOS 35 仅为配置。新增 production reload 的 full-process TSan 保持 **NOT RUN（无通过证据）**，原因是已知 Lua `longjmp` 边界；未为制造失败而重跑，不得记为 PASS，也不得外推为全进程 Lua/core_app TSan。新增 `CRY-NETWORK-PROJECTILE-PRODUCTION-RELOAD-001` 只承载本节所述真实生产拓扑证据，不回溯升级任何旧 parity 条目。
+Steps 4–5 已完成。首轮验证提交 `218d50f9ef17af340819df8b5fcfb43e7a1dcaa4` 的 crash-build/contract-compat/CTest-config **3/3 PASS（173.26 秒）**，原始输出为 `build-baseline/production-reload-final/10-final-head-contract-218d50f9.log`。推送前远端 `f8f6a823049c3f3ac4db72c84c78ab3199e3bc4f` 是本地祖先且工作区干净；fast-forward 后远端为 `218d50f9ef17af340819df8b5fcfb43e7a1dcaa4`，无强推或 master 合并。Actions 为空，CI **NOT RUN**，不是 PASS；PR 查询为 `[]`，未创建 PR。
+
+Step 6 正在执行最终状态事务：最终状态提交不自引用其 SHA；必须在该提交重跑同一三项合同后再 fast-forward，最终 SHA 由最终 `ls-remote` 和交付回复记录。macOS 35 仅为配置。新增 production reload 的 full-process TSan 保持 **NOT RUN（无通过证据）**，原因是已知 Lua `longjmp` 边界；未为制造失败而重跑，不得记为 PASS，也不得外推为全进程 Lua/core_app TSan。新增 `CRY-NETWORK-PROJECTILE-PRODUCTION-RELOAD-001` 只承载本节所述真实生产拓扑证据，不回溯升级任何旧 parity 条目。
