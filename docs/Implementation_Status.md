@@ -16528,7 +16528,7 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **不变边界**：不升级旧条目；组件 host 故障仍是本地结果注入而非 allocator exhaustion/CLI 注入；canonical DEATH/REVIVE 仍不是生产服务端证据。macOS Snowflake **39** 仅配置，生产 full-process Lua/core_app TSan NOT RUN。BRCF、通用身份/schema、远端表现、动态 Cry 和长期精确 CryENGINE parity 继续开放。
 
 
-## Projectile 生产组合致死回路（2026-12-11，Task 1 与 Task 2 前半完成；whole-branch 和最终交付 PENDING）
+## Projectile 生产组合致死回路（2026-12-11，前半快照；最终评审与门禁见末节，Step 6/远端交付 PENDING）
 
 - **提交与范围**：oracle 修正为 `4446899e4676681922c69200897262d752b7832c`；Task 1 实现为 `7f6afba85ec39f1ea0db8ef33ea0f3d0328d8199`；三项评审合同修复为 `83ea4b7062f03fbaa078856948a32cb71c9c3317`，也是 Task 2 BASE。Task 1 与合同修复已独立 scoped 评审清洁。最终代码只改测试、CTest 和 CI 选择；临时生产变异全部恢复，无永久生产行为差异。
 - **不变边界**：Snowflake pin 固定 `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`，BRCF/BRCE/BRPJ/BRFG/BRA1、消息 id、registry phase、生产 CLI、武器规则、源 scenario 和 single/reload/inflight 的名称、WORK_DIR、参数、事件与统计断言均未改变。
@@ -16544,4 +16544,17 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **server/关闭收据**：最终 server accepted=16、rejected/duplicates=0、events_sent=64、send_failed=0、launched/impacts=16/16、blocked/expired/errors=0、projectile_events_sent=64、projectile_send_failed=0；64/64 是两个接收者各一份的双份发送。fire-only 精确为 `session=2 fire_sent=16 closed=1 protocol_errors=0 launcher_eof=1`，三进程均 0，peer EOF→server runtime_stopped→launcher EOF 和 port 文件清理均通过。
 - **新增 parity**：`CRY-NETWORK-PROJECTILE-PRODUCTION-LETHAL-001` 仅含 **source-derived + unit/focused + real core_app production-server/production-client Linux loopback**，不回溯升级旧条目。canonical REVIVE 与本项无关；没有生产 BRCF、生产 REVIVE、remote presentation、动态 Cry 或完整 CryENGINE parity 声明。
 - **原始证据**：所有 before/mutated/restored hash、mutation diff、build/RED/GREEN 日志、退出码与三进程 trace 都在排除目录 `build-baseline/projectile-lethal-task2-*`，未加入 git。逐命令、退出码和每个证据目录见 Task 2 report。
-- **仍 PENDING / NOT RUN**：controller whole-branch 评审尚未执行；完整 focused 全选、全部 fuzz、no-tests、ASan+UBSan/LSan、TSan、完整构建、未过滤全量、仓库/最终 HEAD 合同、最终状态事务和 push 均 PENDING。macOS Snowflake **40** 仅为本地配置合同，远端 macOS NOT RUN；生产 full-process Lua/core_app TSan NOT RUN。长期精确 CryENGINE parity 继续 active。
+- **前半时点与后续记录**：该条为前半快照边界。随后 clean whole-branch/scoped 评审和 Steps 3–4 fresh 门禁已完成，见末节；Step 5 验证提交与精确 HEAD 合同由 Task 2 report 记录。最终状态事务、Step 6、CI 和 push 均 PENDING。macOS Snowflake **40** 仅为本地配置合同，远端 macOS NOT RUN；生产 full-process Lua/core_app TSan NOT RUN。长期精确 CryENGINE parity 继续 active。
+
+
+### Projectile LETHAL 最终评审与 fresh 门禁（2026-12-11）
+
+- **最终评审**：whole-branch 未发现实现侧缺陷。agent-797 的唯一计划 Important 是 pending production-lethal TSan CTest 违反 mandatory full-process NOT RUN；修复 `157ad49079d7179105e33bb7a9e086dc9cc4faa2` 在任何此类执行前移除该命令，scoped 复审为 **ADDRESSED、无新破坏**，零开放发现。
+- **Step 3 focused/fuzz**：精确 focused **22/22 PASS、0 FAIL（38.10 秒）**；全部 fuzz-label **36/36 PASS、0 FAIL（6.86 秒）**。
+- **ASan+UBSan+LSan**：指定构建 **PASS（11.74 秒）**；选择 **21/21 PASS、0 FAIL（50.82 秒）**，`ASAN_OPTIONS=detect_leaks=1`、`UBSAN_OPTIONS=halt_on_error=1`，无 sanitizer/leak 诊断。
+- **TSan direct/component**：构建 **PASS（10.04 秒）**。remote combat **10/10（0.01 秒）**、remote Aspect **8/8（0.02 秒）**、online Aspect **13/13（0.01 秒）**、Aspect Session **12/12（0.03 秒）**、projectile Session **10/10（0.01 秒）**、combat Session **36/36（0.11 秒）**、replica **10/10（0.00 秒）**，合计 **99/99**，无 TSan 诊断。生产 lethal/full three-process Lua/core_app TSan 未运行，继续 **NOT RUN**，不外推。
+- **构建与 no-tests**：默认 no-tests **PASS（4.67 秒）**，Snowflake-enabled no-tests **PASS（5.26 秒）**，完整普通构建 **PASS（4.66 秒）**，全部 29 个列出的 fuzz targets 构建 **PASS（3.99 秒）**；只有既有 Lua `tmpnam` 链接警告。
+- **Step 4 未过滤全量**：**663 total = 659 PASS + 4 SKIP + 0 FAIL（375.63 秒）**。SKIP 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计 PASS。没有继承前序 662 数字。
+- **全量后与合同**：默认 no-tests 复建 **PASS（0.20 秒）**；naming/source-encoding/CI semantics **3/3 PASS、0 FAIL（3.75 秒）**。文档变更后的覆盖复跑、`git diff --check` 和状态见 Task 2 report。
+- **证据与 Step 5/6**：原始日志根为 `build-baseline/projectile-lethal-final-20261211-230516/`、`build-combat-asan/projectile-lethal-final-20261211-230516/`、`build-combat-tsan/projectile-lethal-final-20261211-230516/`。验证提交完整 SHA、精确 HEAD 合同结果/时间和 worktree 状态由排除的 Task 2 report 记录，不预写自身 SHA。Step 6、CI 与远端交付 PENDING。
+- **不变边界**：63/15、14+coalesced-1、真实本地拓扑、component-vs-production 归属及全部长期非目标保持不变；macOS **40** 仅配置，完整 CryENGINE parity 继续 active。

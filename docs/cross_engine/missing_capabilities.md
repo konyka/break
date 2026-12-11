@@ -1893,4 +1893,13 @@ LETHAL-only 派生 scenario 使用 exactly-once key-up 插入，验证零预存 
 
 漏 DEATH、允许死亡目标继续扣血、停在 15 三项均实际 RED、SHA-256 精确恢复并 GREEN。实际 RED 分别体现为 death=0 与 BRCE/Aspect 不收敛；server events_sent=66 且生产 receiver 拒绝 already-dead DAMAGE（没有客户端 -12 提交记录）；fire/shots/highwater=15/15/60 且缺 62/63/64。最终 focused **5/5 PASS（0.56 秒）** 和 verbose lethal **1/1 PASS（0.27 秒）** 已实测，raw 证据在未提交 build 目录。
 
-**仍缺或 PENDING：** 生产 BRCF 输入、生产 REVIVE、通用多人/NPC/跨 World 身份、远端 Actor 实体/资源/动画/布娃娃/音频/死亡表现、位置/预测、动态 Cry、跨机和实体平台/GPU。canonical REVIVE 与本项无关。当前 whole-branch 评审、完整 focused/fuzz/no-tests/sanitizer、完整全量、最终 HEAD 合同、最终状态和 push 均 PENDING；macOS **40** 仅配置，生产 full-process Lua/core_app TSan NOT RUN。长期精确 CryENGINE v3.1.2 Build 1742 parity 继续 active。
+**仍缺或 PENDING：** 生产 BRCF 输入、生产 REVIVE、通用多人/NPC/跨 World 身份、远端 Actor 实体/资源/动画/布娃娃/音频/死亡表现、位置/预测、动态 Cry、跨机和实体平台/GPU。canonical REVIVE 与本项无关。该段为前半快照时点；clean whole-branch/scoped 评审与 fresh 本地门禁见末节，精确 HEAD 合同见 Task 2 report。最终状态、Step 6 和 push 均 PENDING；macOS **40** 仅配置，生产 full-process Lua/core_app TSan NOT RUN。长期精确 CryENGINE v3.1.2 Build 1742 parity 继续 active。
+
+
+### projectile DEATH 切片的最终评审与门禁边界（2026-12-11）
+
+whole-branch 无实现侧缺陷；agent-797 已在任何禁止运行前将 TSan 计划修复复审为 **ADDRESSED、无新破坏**。fresh focused **22/22（38.10 秒）**、fuzz-label **36/36（6.86 秒）**、ASan+UBSan+LSan **21/21（50.82 秒）**、direct/component TSan **99/99**，均无诊断。两种 no-tests、完整构建和全部 29 个 fuzz target 构建通过。
+
+未过滤 CTest 实测 **663 total = 659 PASS + 4 SKIP + 0 FAIL（375.63 秒）**，SKIP 不计 PASS；全量后 no-tests 与仓库合同 **3/3** 通过。证据在 `build-baseline/projectile-lethal-final-20261211-230516/`、`build-combat-asan/projectile-lethal-final-20261211-230516/`、`build-combat-tsan/projectile-lethal-final-20261211-230516/`。精确验证提交/HEAD 合同见 Task 2 report。
+
+这些结果只收窄本切片缺口。Step 6、CI/远端交付仍 PENDING；生产 BRCF、生产 REVIVE、通用身份、remote presentation、动态 Cry、跨机和实体平台仍开放。production-lethal TSan CTest 与 full three-process Lua/core_app TSan 未运行，继续 NOT RUN，长期 CryENGINE parity 继续 active。

@@ -2,7 +2,7 @@
 
 日期：2026-12-11
 
-状态：Task 1 实现、三项评审合同修复及 Task 2 三项定向变异和 focused 文档快照已完成；controller whole-branch 评审与完整交付仍为 PENDING。本文记录实际证据，不是完整分支或长期 parity 完成声明。唯一范围是新增真实 core_app 生产服务端→正式生产客户端的 projectile 致死验收，证明 15 次权威伤害、唯一死亡、死亡后第 16 发不新增伤害，以及 BRCE/Aspect 的逐次收敛。生产 BRCF 输入、REVIVE 生产回路和远端死亡表现不在本切片内。
+状态：Task 1、三项评审合同修复、Task 2 定向变异、clean whole-branch/scoped 评审及 Steps 3–4 fresh 门禁已完成；Step 5 验证提交和精确 HEAD 合同由 Task 2 report 记录，Step 6 与 CI/远端交付仍 PENDING。本文记录实际证据，不是长期 parity 完成声明。唯一范围是新增真实 core_app 生产服务端→正式生产客户端的 projectile 致死验收，证明 15 次权威伤害、唯一死亡、死亡后第 16 发不新增伤害，以及 BRCE/Aspect 的逐次收敛。生产 BRCF 输入、REVIVE 生产回路和远端死亡表现不在本切片内。
 
 ## 1. 基线与目标
 
@@ -148,7 +148,7 @@ fire-only 精确为 `session=2 fire_sent=16 closed=1 protocol_errors=0 launcher_
 
 每项保存修改前后 SHA-256，以反向 Edit 精确恢复并重跑 GREEN，不使用 git checkout/reset，不留下生产或测试变异。
 
-Task 1 与三项合同修复的独立 scoped 评审已清洁；Task 2 whole-branch 独立评审由 controller 后续执行，当前 PENDING。最终交付仍要求所有 Critical/Important/Minor 关闭，重点检查事件算术、死亡后第 16 发、15 次实际收敛边沿及致死对 coalescing、trace 屏障只读性、原三回路无回归和证据归属。
+Task 1 与三项合同修复的独立 scoped 评审已清洁。Task 2 whole-branch 确认实现侧无缺陷；agent-797 的唯一计划 Important 是 pending production-lethal TSan CTest 与 mandatory full-process NOT RUN 冲突。该命令在 `157ad49079d7179105e33bb7a9e086dc9cc4faa2` 中于执行前删除，agent-797 scoped 复审为 **ADDRESSED、无新破坏**，whole-branch 零开放发现。事件算术、死亡后第 16 发、15 次收敛及 coalescing、trace 屏障只读性、原三回路和证据归属均保持。
 
 ### 实施中 oracle 与夹具调查记录
 
@@ -185,7 +185,7 @@ Task 1 与三项合同修复的独立 scoped 评审已清洁；Task 2 whole-bran
 
 Task 1 实现提交为 `7f6afba85ec39f1ea0db8ef33ea0f3d0328d8199`；oracle 修正提交 `4446899e4676681922c69200897262d752b7832c` 是其祖先，三项评审合同修复提交为 `83ea4b7062f03fbaa078856948a32cb71c9c3317`。Task 2 从最后一个 SHA 开始；Task 1 与三项合同修复已独立 scoped 评审清洁。最终实现只改测试、CTest 和 CI 选择；临时生产变异全部反向 Edit 并按 SHA-256 恢复，永久生产行为差异为零。Snowflake pin `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`、wire/id/registry、生产 CLI、武器规则、源 scenario 和 single/reload/inflight 断言均未改变。
 
-当前快照只完成 Task 2 Step 1、八份文档同步和限定 focused 证据。controller 的 whole-branch 评审尚未调用；最终 focused 全选、全部 fuzz、no-tests、sanitizer、完整构建、未过滤全量、最终 HEAD 合同、最终状态事务和 push 全部 PENDING。macOS Snowflake **40** 只有本地配置合同，远端 macOS NOT RUN；生产 full-process Lua/core_app TSan 继续 NOT RUN。
+该段记录前半快照时点。随后已完成 clean whole-branch/scoped 评审和 Steps 3–4 fresh 门禁，实际矩阵见 §11。Step 5 的验证提交与精确 HEAD 合同只由 Task 2 report 记录，避免自引用；最终状态事务、CI 和 push 继续 PENDING。macOS Snowflake **40** 只有本地配置合同，远端 macOS NOT RUN；生产 full-process Lua/core_app TSan 继续 NOT RUN。
 
 ### 10.2 实际状态机、事件与加强后的证明
 
@@ -210,3 +210,19 @@ LETHAL 在既有 READY、TLS/AUTH-v2/welcome 和初始 25 帧后以 sequence/pro
 干净基线的四目标构建通过，lethal+single+reload+inflight+CI semantics 为 **5/5 PASS（0.55 秒）**。三次恢复后 lethal 均单独 GREEN；最终三份 before SHA-256 再检查全部通过且 tracked diff 为空，最终同一 focused 选择为 **5/5 PASS（0.56 秒）**，verbose lethal 为 **1/1 PASS（0.27 秒）**。最终生产 receiver/server/fire-only 三进程均返回 0，server BRCE/BRPJ `events_sent/projectile_events_sent=64/64` 是两个接收者各一份，fire-only 精确为 `session=2 fire_sent=16 closed=1 protocol_errors=0 launcher_eof=1`，port 文件清理。
 
 新增 `CRY-NETWORK-PROJECTILE-PRODUCTION-LETHAL-001`，证据仅为 **source-derived + unit/focused + real core_app production-server/production-client Linux loopback**，不回溯升级旧条目。canonical REVIVE 与本切片无关；没有生产 BRCF、remote presentation、动态 Cry、跨机、实体平台或完整 CryENGINE parity 声明。逐命令、退出码和完整日志路径见 Task 2 report。
+
+
+## 11. 最终评审与 fresh 本地门禁（2026-12-11）
+
+代码 HEAD `157ad49079d7179105e33bb7a9e086dc9cc4faa2` 上，whole-branch 实现评审无缺陷；agent-797 对 TSan 计划修复的 scoped 复审为 **ADDRESSED、无新破坏**，零开放发现。未运行 production-lethal TSan CTest 或任何 full three-process Lua/core_app TSan，该项继续 **NOT RUN**。
+
+本轮 fresh 结果：
+
+- 精确 focused **22/22 PASS（38.10 秒）**；全部 fuzz-label **36/36 PASS（6.86 秒）**。
+- ASan+UBSan+LSan 指定构建 **PASS（11.74 秒）**，选择 **21/21 PASS（50.82 秒）**，显式 `detect_leaks=1`，无 sanitizer/leak 诊断。
+- TSan 构建 **PASS（10.04 秒）**；direct/component 七个二进制依次 **10/10、8/8、13/13、12/12、10/10、36/36、10/10**，合计 **99/99**，无 TSan 诊断。这些结果不外推为生产全进程证据。
+- 默认和 Snowflake-enabled no-tests `core_app` 分别 **PASS（4.67/5.26 秒）**；完整普通构建 **PASS（4.66 秒）**，全部 29 个列出的 fuzz targets 构建 **PASS（3.99 秒）**。
+- 未过滤 CTest 实测 **663 total = 659 PASS + 4 SKIP + 0 FAIL（375.63 秒）**。SKIP 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计 PASS。
+- 全量后默认 no-tests **PASS（0.20 秒）**；naming/source-encoding/CI semantics **3/3 PASS（3.75 秒）**。文档更新后的覆盖复跑与 `git diff --check` 另记 Task 2 report。
+
+原始证据根为 `build-baseline/projectile-lethal-final-20261211-230516/`、`build-combat-asan/projectile-lethal-final-20261211-230516/`、`build-combat-tsan/projectile-lethal-final-20261211-230516/`。验证提交完整 SHA、该精确 HEAD 的三项合同及状态由 Task 2 report 记录，不在本提交预写。Step 6、CI/远端交付 PENDING，长期非目标和完整 CryENGINE parity 不因此关闭。

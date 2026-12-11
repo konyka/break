@@ -4,7 +4,7 @@
 
 ## 1. 目标与边界
 
-**当前增量（2026-12-11）：** 正式 `core_app --connect` 已接收并应用 canonical BRCE 到固定 User/Chaser 的只读战斗镜像，也已通过独立 receiver 接收当前 combat 8-schema 的 BRFG/BRA1，并维护只读健康/flags 投影及 BRCE/Aspect 有序收敛。证据分为直接库/receiver、canonical test peer→生产客户端的全部 kind/分片/重放/换代，以及真实 core_app 生产服务端→生产客户端的三进程回路。最新独立 LETHAL 条目只新增同一生产拓扑的 16 发、15 次伤害、唯一 DEATH、死亡后无新伤害和 15 个实际收敛边沿证据；旧条目不升级，canonical REVIVE 仍不是生产 REVIVE。当前 LETHAL 的 whole-branch 评审、完整门禁与远端交付均 PENDING；不包括生产 BRCF、通用 Aspect/身份、真实远端 Actor 表现或动态 Cry。详见文末对应记录。
+**当前增量（2026-12-11）：** 正式 `core_app --connect` 已接收并应用 canonical BRCE 到固定 User/Chaser 的只读战斗镜像，也已通过独立 receiver 接收当前 combat 8-schema 的 BRFG/BRA1，并维护只读健康/flags 投影及 BRCE/Aspect 有序收敛。证据分为直接库/receiver、canonical test peer→生产客户端的全部 kind/分片/重放/换代，以及真实 core_app 生产服务端→生产客户端的三进程回路。最新独立 LETHAL 条目只新增同一生产拓扑的 16 发、15 次伤害、唯一 DEATH、死亡后无新伤害和 15 个实际收敛边沿证据；旧条目不升级，canonical REVIVE 仍不是生产 REVIVE。LETHAL 的 whole-branch/scoped 评审零开放发现且 fresh 本地门禁已通过；Step 5 精确 HEAD 合同见 Task 2 report，Step 6/CI/远端交付仍 PENDING；不包括生产 BRCF、通用 Aspect/身份、真实远端 Actor 表现或动态 Cry。详见文末对应记录。
 
 P8 的正式可选静态库是 `break_online`，源码位于 `engine/src/network/break_online_*`。它不链入 `engine`、`engine_demo`、`dxx_break` 或编辑器，消费方显式选择该库。库 PUBLIC 依赖 `Threads::Threads` 与既有 `break_replication_core`；UDP 的 `net_*` 符号继续由既有 `network.c` 在最终消费链接中提供，没有第二套 socket、可靠传输、认证、安全分片或 AOI 实现。
 
@@ -749,4 +749,13 @@ BRCE health sequence 只由新 DAMAGE/DEATH/REVIVE 推进，SHOT 63 不推进。
 
 漏 DEATH、放开死亡目标扣血、LETHAL 停在 15 三项都先成功构建再实际 RED，随后反向 Edit、`sha256sum -c` 恢复并 lethal GREEN。实际分别为：death=0/BRCE dead=0/Aspect flags=1/converged=0；server events_sent=66 且生产 receiver 拒绝 already-dead DAMAGE（没有虚构 -12 客户端提交）；fire/shots/highwater=15/15/60、缺 62/63/64（receiver SIGPIPE 只是次级症状）。最终三份 before hash 全匹配，lethal+single+reload/inflight+CI semantics **5/5 PASS（0.56 秒）**，verbose lethal **1/1 PASS（0.27 秒）**。
 
-当前只完成 Task 2 前半。whole-branch 评审、完整 focused/fuzz/no-tests/sanitizer、完整全量、最终 HEAD 合同、最终状态和 push 均 PENDING。macOS **40** 仅配置，生产 full-process Lua/core_app TSan NOT RUN。canonical REVIVE 不是本项证据；生产 BRCF、生产 REVIVE、远端 Actor 表现、动态 Cry、跨机与实体平台仍开放。命令、hash 和日志路径见 Task 2 report。
+该段为前半快照时点；clean whole-branch/scoped 评审和 Steps 3–4 fresh 门禁见末节，Step 5 精确 HEAD 合同见 Task 2 report。最终状态、Step 6 和 push 均 PENDING。macOS **40** 仅配置，生产 full-process Lua/core_app TSan NOT RUN。canonical REVIVE 不是本项证据；生产 BRCF、生产 REVIVE、远端 Actor 表现、动态 Cry、跨机与实体平台仍开放。命令、hash 和日志路径见 Task 2 report。
+
+
+### LETHAL 最终评审与本地门禁（2026-12-11）
+
+agent-797 已在执行前将唯一 TSan 计划发现复审为 **ADDRESSED、无新破坏**；whole-branch 无 implementation-side defect 或开放发现。fresh focused **22/22（38.10 秒）**、fuzz-label **36/36（6.86 秒）**、ASan+UBSan+LSan **21/21（50.82 秒）**、direct/component TSan **99/99**，均无诊断；ASan/TSan 构建分别 **11.74/10.04 秒**。
+
+默认/Snowflake no-tests **4.67/5.26 秒**，完整构建 **4.66 秒**，29 个 fuzz target 构建 **3.99 秒**。未过滤全量为 **663 total = 659 PASS + 4 SKIP + 0 FAIL（375.63 秒）**，SKIP 为 D3D12 dependency gate 与三个 NM 合同。全量后 no-tests **0.20 秒**；naming/source-encoding/CI semantics **3/3（3.75 秒）**。
+
+原始日志在 `build-baseline/projectile-lethal-final-20261211-230516/`、`build-combat-asan/projectile-lethal-final-20261211-230516/`、`build-combat-tsan/projectile-lethal-final-20261211-230516/`。Step 5 的验证提交和精确 HEAD 合同由 Task 2 report 记录；Step 6/CI/远端交付 PENDING。direct/component TSan 不是生产全进程证据；production-lethal TSan CTest 及 full three-process Lua/core_app TSan 均 NOT RUN。证据等级、63/15、14+coalesced-1 与剩余网络非目标不变。

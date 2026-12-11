@@ -225,17 +225,17 @@ git commit -m "test(core_app): cover production projectile death"
 
 每项记录原始输出和恢复哈希，不把编译失败或测试未运行算作变异杀伤。最终确认相关生产/测试文件无变异残留，再跑原三模式证明无回归。
 
-- [ ] **Step 2: 文档同步和 whole-branch 独立评审**
+- [x] **Step 2: 文档同步和 whole-branch 独立评审**
 
 更新规格、计划、战斗/网络/core_app/parity/状态/缺口文档。记录实际 LETHAL 状态机、逐发 id、致死屏障、事件 59/60/61→62/63/64、15 次伤害、唯一死亡、15 个实际收敛边沿（含致死对 coalescing）、双份服务端发送和实际关闭收据。新增 parity id 只使用 **source-derived + unit/focused + real core_app production-server/production-client Linux loopback**，不回溯升级旧条目。
 
-当前前半快照已完成上述八份文档同步，并以 `docs(network): record production projectile lethal implementation` 提交文档快照；该提交不表示 whole-branch 或最终门禁通过。Step 2 的总复选框保持未完成，因为下述 whole-branch 独立评审仍由 controller 执行。
+前半快照以 `docs(network): record production projectile lethal implementation` 提交。随后 whole-branch 评审确认实现侧无缺陷，agent-797 发现唯一计划 Important：pending TSan 命令会违反生产 full-process NOT RUN 边界。该命令在 `157ad49079d7179105e33bb7a9e086dc9cc4faa2` 中于任何此类执行前删除；agent-797 scoped 复审为 **ADDRESSED、无新破坏**，whole-branch 现零开放发现，Step 2 完成。
 
 调用 `superpowers:requesting-code-review`，评审从代码基线 `f5ca92f34c992f43bf010e435b9a385fce24f280` 到当前 HEAD 的完整规格、实现、测试和文档。任务级规格/质量与 whole-branch 均须零开放 findings；Critical/Important 先 RED 后修复并 scoped 复审，Minor 不静默丢弃。重点审查事件算术、死亡后第 16 发、屏障只读性、fire-only 角色和原模式回归。
 
-- [ ] **Step 3: focused、全部 fuzz、no-tests 和 sanitizer**
+- [x] **Step 3: focused、全部 fuzz、no-tests 和 sanitizer**
 
-前半快照只实际运行四目标构建、lethal/single/reload/inflight/CI semantics 五项 focused（最终 **5/5 PASS，0.56 秒**）及 verbose lethal（**1/1 PASS，0.27 秒**）。下方完整 focused 选择、全部 fuzz、no-tests 和 sanitizer 均未运行，保持 PENDING；生产 full-process Lua/core_app TSan 继续 NOT RUN。
+前半快照的五项 focused 与 verbose lethal 证据保持独立历史。本轮已实际执行修正后的 Step 3：精确 focused **22/22（38.10 秒）**、fuzz-label **36/36（6.86 秒）**、ASan+UBSan/LSan **21/21（50.82 秒）**、七个 direct/component TSan 二进制合计 **99/99**，两种 no-tests 构建通过。生产 full-process Lua/core_app TSan 继续 NOT RUN；没有执行 production-lethal TSan CTest。
 
 ```bash
 ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
@@ -268,7 +268,7 @@ cmake --build build-baseline/remote-projectile-no-tests --parallel 3 --target co
 
 Expected: 实际选择均 PASS，无 sanitizer/leak 诊断，分别记录数字和时间。生产全进程 Lua/core_app TSan 因既有 longjmp 边界保持 NOT RUN，不为制造失败而执行；canonical/direct TSan 不外推为所有进程。
 
-- [ ] **Step 4: 完整构建、未过滤全量和仓库合同**
+- [x] **Step 4: 完整构建、未过滤全量和仓库合同**
 
 ```bash
 cmake --build build-baseline --parallel 3
@@ -296,7 +296,7 @@ git status --short --branch
 
 - [ ] **Step 5: 提交验证文档并验证该 HEAD**
 
-Task 2 前半的 implementation 文档快照提交不属于本 Step，不预写其自身 SHA，也没有运行下列最终 HEAD 合同。后续最终验证文档及三项合同仍为 PENDING，HEAD 变化时不得转移其它 SHA 的结果。
+本轮验证文档按下列命令提交；文档不预写自身 SHA 或合同结果。提交后在精确新 HEAD 运行三项合同，实际完整 SHA、结果、时间和 worktree 状态写入排除的 Task 2 report。若 tracked 文档随后改变，必须在新 HEAD 重跑，不转移旧 SHA 的结果；Step 6 不在本轮执行。
 
 ```bash
 git add docs/superpowers/specs/2026-12-11-core-app-projectile-production-lethal-design.md \
@@ -347,4 +347,18 @@ gh pr list --repo konyka/break --head cryengine-behavior-parity --state all \
 - 真实 trace 为 59/60/61→62/63/64，BRCE highwater=63 与 projectile RETIRE 64 分开成立。加强后的 validator 要求 14 个 pre-59 普通 true 边沿和 1 个 coalesced 致死边沿，总数 15；目标 Aspect 插入致死对中间、或将一个 pre-59 边沿移到尾部而总数不变，均被 validator-only 负副本拒绝。
 - 派生 scenario 的 exactly-once/原文恢复检查及两个 pre-launch 负夹具通过；pre-16 trace 屏障的共同 30 秒 deadline 同时约束外循环和内读取循环。fire-only 不创建/应用 receiver，最终生产接收证据不归于它。
 - 新 parity id `CRY-NETWORK-PROJECTILE-PRODUCTION-LETHAL-001` 仅含 **source-derived + unit/focused + real core_app production-server/production-client Linux loopback**，不升级旧条目。canonical REVIVE 仍无关；无 BRCF、remote presentation 或动态 Cry 声明。
-- Step 2 仅文档子步骤完成，whole-branch 独立评审由 controller 继续，当前 PENDING。Steps 3–6 的完整 focused/fuzz/no-tests/sanitizer、完整构建/全量/仓库合同、后续最终 HEAD 合同、最终状态事务和 push 全为 PENDING。macOS **40** 仅配置；生产 full-process Lua/core_app TSan NOT RUN。原始日志只存于排除的 `build-baseline/projectile-lethal-task2-*`，详见 Task 2 report。
+- Step 2 已由 clean whole-branch 与 agent-797 scoped ADDRESSED 完成；Steps 3–4 的 fresh 门禁全部通过。Step 5 的验证提交、精确 HEAD 合同和状态由 Task 2 report 记录，不在 tracked 文档中预写自身 SHA。Step 6、CI/远端交付保持 PENDING。macOS **40** 仅配置；生产 full-process Lua/core_app TSan NOT RUN。原始日志只存于排除的 `build*/projectile-lethal-final-20261211-230516/`，详见 Task 2 report。
+
+
+## 最终门禁执行记录（2026-12-11）
+
+whole-branch 实现评审无开放发现；agent-797 已在执行前将 TSan 计划修复复审为 **ADDRESSED、无新破坏**，无 implementation-side defect。Steps 2–4 完成。production-lethal TSan CTest 和 full three-process Lua/core_app TSan 均未运行，继续 NOT RUN。
+
+- focused **22/22（38.10 秒）**，fuzz-label **36/36（6.86 秒）**。
+- ASan+UBSan+LSan 构建 **11.74 秒**，选择 **21/21（50.82 秒）**，无诊断。
+- TSan 构建 **10.04 秒**；direct/component 七项为 **10/10、8/8、13/13、12/12、10/10、36/36、10/10（合计 99/99）**，无诊断，不能外推到生产全进程。
+- 两种 no-tests **4.67/5.26 秒**；完整构建 **4.66 秒**；29 个 fuzz target 构建 **3.99 秒**。
+- 未过滤 **663 = 659 PASS + 4 SKIP + 0 FAIL（375.63 秒）**。四个 SKIP 为 D3D12 dependency gate 与三个既有 core_app NM 合同，不计 PASS。
+- 全量后 no-tests **0.20 秒**；仓库合同 **3/3（3.75 秒）**。
+
+证据根为 `build-baseline/projectile-lethal-final-20261211-230516/`、`build-combat-asan/projectile-lethal-final-20261211-230516/` 和 `build-combat-tsan/projectile-lethal-final-20261211-230516/`。Step 5 的验证提交、精确 HEAD 合同、文档后覆盖复跑及最终 worktree 状态由 Task 2 report 记录，不预写自身 SHA。Step 6 与 CI/远端交付继续 PENDING。

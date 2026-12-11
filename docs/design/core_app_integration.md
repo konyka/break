@@ -3013,4 +3013,13 @@ fire-only 以 sequence/projectile id 1..16 逐发触发，等待同 level/id 的
 
 最终 lethal+single+reload+inflight+CI semantics 为 **5/5 PASS（0.56 秒）**，verbose lethal **1/1 PASS（0.27 秒）**。server BRCE/BRPJ 64/64 为双份发送，fire-only `fire_sent=16 closed=1 protocol_errors=0 launcher_eof=1`，三进程正常关闭且 port 文件清理。原始证据仅在排除目录 `build-baseline/projectile-lethal-task2-*`。
 
-新增 **`CRY-NETWORK-PROJECTILE-PRODUCTION-LETHAL-001`** 仅含 **source-derived + unit/focused + real core_app production-server/production-client Linux loopback**，不回溯升级旧条目。canonical REVIVE 与本切片无关；生产 BRCF、生产 REVIVE、remote presentation、动态 Cry 和通用身份不因此交付。whole-branch 评审、完整 full/fuzz/sanitizer/final-HEAD/push 全为 PENDING；macOS **40** 仅配置，生产 full-process Lua/core_app TSan NOT RUN。
+新增 **`CRY-NETWORK-PROJECTILE-PRODUCTION-LETHAL-001`** 仅含 **source-derived + unit/focused + real core_app production-server/production-client Linux loopback**，不回溯升级旧条目。canonical REVIVE 与本切片无关；生产 BRCF、生产 REVIVE、remote presentation、动态 Cry 和通用身份不因此交付。该段为前半快照时点；clean whole-branch/scoped 评审与 fresh 本地门禁见末节，精确 HEAD 合同见 Task 2 report。Step 6/CI/远端交付 PENDING；macOS **40** 仅配置，生产 full-process Lua/core_app TSan NOT RUN。
+
+
+### LETHAL 最终评审和 fresh 集成门禁（2026-12-11）
+
+whole-branch 无实现侧缺陷；agent-797 对 TSan 计划修复为 **ADDRESSED、无新破坏**。本轮 focused **22/22（38.10 秒）**、fuzz-label **36/36（6.86 秒）**、ASan+UBSan+LSan **21/21（50.82 秒）**、direct/component TSan 七项 **99/99**，无 sanitizer/leak/race 诊断；构建分别 **11.74/10.04 秒**。
+
+两种 no-tests **4.67/5.26 秒**，完整普通构建 **4.66 秒**，29 个 fuzz targets **3.99 秒**。未过滤 **663 = 659 PASS + 4 SKIP + 0 FAIL（375.63 秒）**；四个 SKIP 不计 PASS。全量后 no-tests **0.20 秒**，仓库合同 **3/3（3.75 秒）**。
+
+证据根为 `build-baseline/projectile-lethal-final-20261211-230516/`、`build-combat-asan/projectile-lethal-final-20261211-230516/`、`build-combat-tsan/projectile-lethal-final-20261211-230516/`。验证提交与精确 HEAD 合同由 Task 2 report 记录，Step 6/CI/远端交付 PENDING。production-lethal TSan CTest 和 full three-process Lua/core_app TSan 未执行，继续 NOT RUN；direct/component 结果不外推。63/15、14+coalesced-1、正式宿主与 fire-only 的证据边界不变。
