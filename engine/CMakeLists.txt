@@ -6626,6 +6626,19 @@ endif()
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_remote_projectile_production.cmake)
         set_tests_properties(test_core_app_network_remote_projectile_production PROPERTIES
             LABELS "network;snowflake;core_app;combat" TIMEOUT 180)
+        add_test(NAME test_core_app_network_remote_projectile_production_reload
+            COMMAND ${CMAKE_COMMAND}
+                -DCORE_APP=$<TARGET_FILE:core_app>
+                -DNET_CLIENT=$<TARGET_FILE:test_core_app_net_client>
+                -DASSET_DIR=${CMAKE_CURRENT_SOURCE_DIR}/assets/core_app
+                -DSCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_projectile_lifecycle.scenario
+                -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/core_app_network_remote_projectile_production_reload
+                -DTLS_CERT=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_cert.pem
+                -DTLS_KEY=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_key.pem
+                -DRELOAD=1
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_remote_projectile_production.cmake)
+        set_tests_properties(test_core_app_network_remote_projectile_production_reload PROPERTIES
+            LABELS "network;snowflake;core_app;combat" TIMEOUT 180)
         foreach(_identity_directory_mode IN ITEMS remote recovery concurrent)
             add_test(NAME test_core_app_network_identity_directory_${_identity_directory_mode}
                 COMMAND "${Python3_EXECUTABLE}"

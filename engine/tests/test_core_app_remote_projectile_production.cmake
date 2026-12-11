@@ -8,6 +8,15 @@ file(REMOVE_RECURSE "${WORK_DIR}")
 file(MAKE_DIRECTORY "${WORK_DIR}")
 set(good_psk "0f1e2d3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeeff0")
 
+if(NOT DEFINED RELOAD)
+    set(RELOAD 0)
+endif()
+if(RELOAD)
+    set(fire_mode combat-projectile-fire-only-reload)
+else()
+    set(fire_mode combat-projectile-fire-only)
+endif()
+
 set(ENV{CORE_APP_TEST_PSK} "${good_psk}")
 execute_process(
     COMMAND "${CORE_APP}" --render=record --audio=record --fixed-step
@@ -22,7 +31,7 @@ execute_process(
         -P ${REMOTE_TEST_SOURCE_DIR}/test_core_app_remote_launch.cmake
     COMMAND "${CMAKE_COMMAND}" -E env "CORE_APP_TEST_PSK=${good_psk}"
         "${NET_CLIENT}" "${WORK_DIR}/server.port" "${WORK_DIR}/fire.report"
-        combat-projectile-fire-only "${WORK_DIR}/server.trace" 1
+        "${fire_mode}" "${WORK_DIR}/server.trace" 1
         --trace "${WORK_DIR}/fire.trace"
     RESULTS_VARIABLE results OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 180)
 unset(ENV{CORE_APP_TEST_PSK})
@@ -55,9 +64,15 @@ if(EXISTS "${WORK_DIR}/server.port")
     message(FATAL_ERROR "production loopback: server left its port file")
 endif()
 
-string(REGEX MATCH
-    "event=network_client_stats session=1 level=1 snapshot=[1-9][0-9]* tick=[0-9]+ applied=([1-9][0-9]*) rebased=0 acks=([1-9][0-9]*) need_full=0 errors=0 entities=[0-9]+ projectile_spawned=1 projectile_retired=1 projectile_stale=0 projectile_rejected=0 projectile_overloaded=0 projectile_active=0 projectile_level=1 projectile_initializations=1 projectile_rebaselines=0"
-    production_stats "${production_trace}")
+if(NOT RELOAD)
+    string(REGEX MATCH
+        "event=network_client_stats session=1 level=1 snapshot=[1-9][0-9]* tick=[0-9]+ applied=([1-9][0-9]*) rebased=0 acks=([1-9][0-9]*) need_full=0 errors=0 entities=[0-9]+ projectile_spawned=1 projectile_retired=1 projectile_stale=0 projectile_rejected=0 projectile_overloaded=0 projectile_active=0 projectile_level=1 projectile_initializations=1 projectile_rebaselines=0"
+        production_stats "${production_trace}")
+else()
+    string(REGEX MATCH
+        "event=network_client_stats session=1 level=2 snapshot=[1-9][0-9]* tick=[1-9][0-9]* applied=([1-9][0-9]*) rebased=1 acks=([1-9][0-9]*) need_full=0 errors=0 entities=[0-9]+ projectile_spawned=2 projectile_retired=2 projectile_stale=0 projectile_rejected=0 projectile_overloaded=0 projectile_active=0 projectile_level=2 projectile_initializations=1 projectile_rebaselines=1"
+        production_stats "${production_trace}")
+endif()
 if("${production_stats}" STREQUAL "")
     message(FATAL_ERROR "production receiver has incorrect final stats\n${production_trace}")
 endif()
@@ -66,9 +81,23 @@ set(acks "${CMAKE_MATCH_2}")
 if(NOT applied EQUAL acks)
     message(FATAL_ERROR "production receiver applied=${applied} but acks=${acks}\n${production_stats}")
 endif()
-set(expected_events
-    "event=network_client_projectile kind=spawn event_id=1 projectile=1 level=1 active=1"
-    "event=network_client_projectile kind=retire event_id=4 projectile=1 level=1 active=0")
+if(RELOAD)
+    if(applied LESS 2 OR acks LESS 2)
+        message(FATAL_ERROR "production receiver applied=${applied} acks=${acks}, expected at least 2\n${production_stats}")
+    endif()
+endif()
+if(NOT RELOAD)
+    set(expected_events
+        "event=network_client_projectile kind=spawn event_id=1 projectile=1 level=1 active=1"
+        "event=network_client_projectile kind=retire event_id=4 projectile=1 level=1 active=0")
+else()
+    set(expected_events
+        "event=network_client_projectile kind=spawn event_id=1 projectile=1 level=1 active=1"
+        "event=network_client_projectile kind=retire event_id=4 projectile=1 level=1 active=0"
+        "event=network_client_projectile_rebaseline level=2 active=0"
+        "event=network_client_projectile kind=spawn event_id=5 projectile=1 level=2 active=1"
+        "event=network_client_projectile kind=retire event_id=8 projectile=1 level=2 active=0")
+endif()
 set(previous_event -1)
 foreach(expected_event IN LISTS expected_events)
     string(FIND "${production_trace}" "${expected_event}" event_at)
@@ -79,9 +108,16 @@ foreach(expected_event IN LISTS expected_events)
     set(previous_event "${event_at}")
 endforeach()
 
-if(NOT fire_report MATCHES
-   "fire_only session=2 fire_sent=1 closed=1 protocol_errors=0 launcher_eof=1(\n|$)")
-    message(FATAL_ERROR "fire-only endpoint has incorrect final report\n${fire_report}")
+if(RELOAD)
+    if(NOT fire_report MATCHES
+       "fire_only session=2 fire_sent=2 closed=1 protocol_errors=0 launcher_eof=1(\n|$)")
+        message(FATAL_ERROR "fire-only endpoint has incorrect final report\n${fire_report}")
+    endif()
+else()
+    if(NOT fire_report MATCHES
+       "fire_only session=2 fire_sent=1 closed=1 protocol_errors=0 launcher_eof=1(\n|$)")
+        message(FATAL_ERROR "fire-only endpoint has incorrect final report\n${fire_report}")
+    endif()
 endif()
 if(NOT fire_trace MATCHES "event=network_session_welcome session=2(\n|$)")
     message(FATAL_ERROR "fire-only endpoint has no session=2 welcome\n${fire_trace}")
@@ -114,8 +150,13 @@ foreach(pair IN ITEMS opened=2 closed=2 authenticated=2 session_welcomes_sent=2)
         message(FATAL_ERROR "network_stats lacks ${pair}\n${network_stats}")
     endif()
 endforeach()
-set(expected_combat_stats
-    "event=network_combat_stats accepted=1 rejected=0 duplicates=0 events_sent=4 send_failed=0 aspect_errors=0 bind_errors=0 tick_errors=0 projectiles_launched=1 projectile_impacts=1 projectile_blocked=0 projectile_expired=0 projectile_errors=0 projectile_events_sent=4 projectile_send_failed=0")
+if(RELOAD)
+    set(expected_combat_stats
+        "event=network_combat_stats accepted=2 rejected=0 duplicates=0 events_sent=8 send_failed=0 aspect_errors=0 bind_errors=0 tick_errors=0 projectiles_launched=2 projectile_impacts=2 projectile_blocked=0 projectile_expired=0 projectile_errors=0 projectile_events_sent=8 projectile_send_failed=0")
+else()
+    set(expected_combat_stats
+        "event=network_combat_stats accepted=1 rejected=0 duplicates=0 events_sent=4 send_failed=0 aspect_errors=0 bind_errors=0 tick_errors=0 projectiles_launched=1 projectile_impacts=1 projectile_blocked=0 projectile_expired=0 projectile_errors=0 projectile_events_sent=4 projectile_send_failed=0")
+endif()
 string(FIND "${server_trace}" "${expected_combat_stats}" combat_stats_at)
 if(combat_stats_at LESS 0)
     message(FATAL_ERROR "server has incorrect combat/projectile stats\n${server_trace}")
