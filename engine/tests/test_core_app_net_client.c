@@ -119,6 +119,7 @@ typedef struct NetClient {
     bool skip_server_probe;
     bool auth_sent;
     bool receive_failed;
+    int receive_errno;
     u32 welcomes;
     u32 bad_welcomes;
     u32 messages_before_welcome;
@@ -276,6 +277,33 @@ static bool wait_receiver_clock_offset(const char *path, u64 session) {
     return found;
 }
 
+static bool wait_server_frame(const char *path, u64 target) {
+    char expected[96];
+    snprintf(expected, sizeof(expected), " event=frame frame=%llu generation=1\n",
+             (unsigned long long)target);
+    u64 deadline = now_ms() + 30000u;
+    while (now_ms() < deadline) {
+        FILE *file = fopen(path, "rb");
+        if (file) {
+            char line[1024];
+            while (fgets(line, sizeof(line), file)) {
+                if (strstr(line, " event=runtime_stopped")) {
+                    fclose(file);
+                    return false;
+                }
+                if (strstr(line, expected)) {
+                    fclose(file);
+                    return true;
+                }
+            }
+            fclose(file);
+        }
+        struct timespec pause = {0, 1000000L};
+        nanosleep(&pause, NULL);
+    }
+    return false;
+}
+
 static bool wait_server_runtime_stopped(const char *path) {
     u64 deadline = now_ms() + 30000u;
     while (now_ms() < deadline) {
@@ -348,6 +376,7 @@ static int client_read_burst(NetClient *c, SnowNetworkBuffer *out, bool handshak
     struct pollfd pfd = {c->fd, POLLIN, 0};
     int ready = poll(&pfd, 1, 5);
     if (ready < 0) {
+        c->receive_errno = errno;
         c->receive_failed = true;
         return -1;
     }
@@ -355,6 +384,7 @@ static int client_read_burst(NetClient *c, SnowNetworkBuffer *out, bool handshak
     ssize_t got = read(c->fd, buf, sizeof(buf));
     if (got == 0) return -1;
     if (got < 0) {
+        c->receive_errno = errno;
         c->receive_failed = true;
         return -1;
     }
@@ -450,6 +480,7 @@ static int client_recv(NetClient *c, BreakNetEnvelope *env, u32 timeout_ms) {
     static u8 frame[NET_CLIENT_FRAME_CAPACITY];
     u64 deadline = now_ms() + timeout_ms;
     c->receive_failed = false;
+    c->receive_errno = 0;
     while (now_ms() < deadline) {
         size_t have = SnowNetworkBufferLength(c->plain);
         if (have >= BREAK_NET_ENVELOPE_HEADER_SIZE) {
@@ -678,6 +709,10 @@ static bool character_prediction_flush(PredictionContextPeer *peer) {
     }
     if (authoritative.collision_context_fingerprint != view.header.content_fingerprint) {
         if (peer->latest.effective_input_tick < context_tick) return true;
+        if (peer->predictor &&
+            peer->pending_tick == break_prediction_confirmed_tick(peer->predictor)) {
+            return true;
+        }
         peer->character.protocol_errors++;
         peer->pending_valid = false;
         return false;
@@ -2231,6 +2266,19 @@ static bool combat_fire_only_ready(CombatClient *client, bool *closed) {
     return false;
 }
 
+static bool combat_fire_only_shutdown_complete(const NetClient *client, bool server_stopped) {
+    if (!client) return false;
+    if (!client->receive_failed) return true;
+    return server_stopped && client->receive_errno == ECONNRESET;
+}
+
+static bool fire_only_abortive_close(int server, const struct linger *config) {
+    bool configured = setsockopt(server, SOL_SOCKET, SO_LINGER, config,
+                                sizeof(*config)) == 0;
+    int closed = close(server);
+    return configured && closed == 0;
+}
+
 static void check_fire_only_receive_failure(void) {
     NetClient client;
     memset(&client, 0, sizeof(client));
@@ -2245,9 +2293,60 @@ static void check_fire_only_receive_failure(void) {
         BreakNetEnvelope env;
         int got = client_recv(&client, &env, 50u);
         check(got < 0 && client.receive_failed, "fire_only_non_eof_receive_failure");
+        check(client.receive_errno == EBADF &&
+                  !combat_fire_only_shutdown_complete(&client, false) &&
+                  !combat_fire_only_shutdown_complete(&client, true),
+              "fire_only_non_eof_is_never_expected_shutdown");
     }
     client.fd = -1;
     client_close(&client);
+
+    int listener = socket(AF_INET, SOCK_STREAM, 0);
+    int server = -1;
+    struct sockaddr_in address;
+    memset(&address, 0, sizeof(address));
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t address_size = sizeof(address);
+    memset(&client, 0, sizeof(client));
+    client.fd = socket(AF_INET, SOCK_STREAM, 0);
+    created = listener >= 0 && client.fd >= 0 &&
+              bind(listener, (const struct sockaddr *)&address, sizeof(address)) == 0 &&
+              listen(listener, 1) == 0 &&
+              getsockname(listener, (struct sockaddr *)&address, &address_size) == 0 &&
+              connect(client.fd, (const struct sockaddr *)&address, sizeof(address)) == 0;
+    if (created) server = accept(listener, NULL, NULL);
+    created = created && server >= 0;
+    if (listener >= 0) close(listener);
+    if (created) created = SnowNetworkBufferCreate(&client.plain) == SNOW_OK;
+    if (created) {
+        struct linger abortive = {1, 0};
+        bool sent = write(client.fd, "x", 1u) == 1;
+        created = fire_only_abortive_close(server, &abortive) && sent;
+        server = -1;
+    }
+    check(created, "fire_only_reset_fixture");
+    if (created) {
+        BreakNetEnvelope env;
+        int got = client_recv(&client, &env, 50u);
+        check(got < 0 && client.receive_failed && client.receive_errno == ECONNRESET,
+              "fire_only_reset_observed");
+        check(!combat_fire_only_shutdown_complete(&client, false) &&
+                  combat_fire_only_shutdown_complete(&client, true),
+              "fire_only_reset_requires_stopped_server");
+    }
+    if (server >= 0) close(server);
+    client_close(&client);
+
+    int close_probe = socket(AF_INET, SOCK_STREAM, 0);
+    check(close_probe >= 0, "fire_only_close_probe");
+    if (close_probe >= 0) {
+        const struct linger *invalid_config = NULL;
+        bool configured = fire_only_abortive_close(close_probe, invalid_config);
+        int close_again = close(close_probe);
+        check(!configured && close_again < 0 && errno == EBADF,
+              "fire_only_failed_setup_still_closes_socket");
+    }
 }
 
 static void scenario_combat_projectile_fire_only_mode(const char *server_trace,
@@ -2260,8 +2359,10 @@ static void scenario_combat_projectile_fire_only_mode(const char *server_trace,
     u32 fire_sent = 0u;
     bool closed = false;
     bool launcher_eof = false;
+    bool reset_after_stop = false;
     check(!combat_fire_only_frame_ready(100u, 99u), "fire_only_frame_regression_rejected");
     check(combat_fire_only_frame_ready(100u, 125u), "fire_only_frame_boundary_accepted");
+    check_fire_only_receive_failure();
     bool ready = wait_receiver_clock_offset(server_trace, receiver_session);
     check(ready, "fire_only_receiver_clock_offset");
     if (!ready) goto report;
@@ -2352,15 +2453,21 @@ static void scenario_combat_projectile_fire_only_mode(const char *server_trace,
             BreakNetEnvelope env;
             int got = client_recv(&client.connection, &env, 50u);
             if (got < 0) {
-                if (client.connection.receive_failed) client.protocol_errors++;
-                else closed = true;
+                bool server_stopped = client.connection.receive_errno == ECONNRESET &&
+                                      wait_server_runtime_stopped(server_trace);
+                if (combat_fire_only_shutdown_complete(&client.connection, server_stopped)) {
+                    closed = true;
+                    reset_after_stop = client.connection.receive_failed &&
+                                       client.connection.receive_errno == ECONNRESET;
+                } else {
+                    client.protocol_errors++;
+                }
                 break;
             }
             if (got == 1) combat_fire_only_process(&client, &env);
         }
         if (!closed && client.protocol_errors == 0u) client.protocol_errors++;
     }
-    if (fire_sent == expected_fires && closed) check_fire_only_receive_failure();
 report:
     if (closed) {
         bool server_stopped = wait_server_runtime_stopped(server_trace);
@@ -2374,6 +2481,9 @@ report:
             "fire_only session=%llu fire_sent=%u closed=%u protocol_errors=%u launcher_eof=%u\n",
             (unsigned long long)client.connection.session_id, fire_sent, closed ? 1u : 0u,
             client.protocol_errors, launcher_eof ? 1u : 0u);
+    if (reset_after_stop) {
+        fprintf(g_report, "fire_only_close result=reset_after_runtime_stopped\n");
+    }
     check(closed && fire_sent == expected_fires, "fire_only_normal_close_after_fire");
     check(!closed || launcher_eof, "fire_only_launcher_eof");
     check(client.protocol_errors == 0u, "fire_only_protocol_clean");
@@ -5803,6 +5913,28 @@ static void scenario_prediction_context(void) {
         check(changed_tick > old_tick && changed_revision > old_revision,
               "prediction_context_retains_distinct_tick_predecessor");
     }
+    bool retained_old = false;
+    for (u64 tick = 1u; ok && tick < changed_tick; ++tick) {
+        PhysicsReplayContextView selected;
+        if (physics_replay_context_history_select(peer.history, peer.level_generation, tick,
+                                                  &selected) == PHYSICS_REPLAY_CONTEXT_OK) {
+            old_tick = selected.header.effective_input_tick;
+            old_revision = selected.header.revision;
+            old_size = selected.encoded_size;
+            memcpy(old_wire, selected.encoded, old_size);
+            old_view = selected;
+            old_view.encoded = old_wire;
+            retained_old = physics_replay_context_decode(old_wire, old_size, &old_frame);
+            break;
+        }
+    }
+    ok = ok && retained_old && old_revision < changed_revision;
+    check(ok, "prediction_context_retained_old_tick_available");
+    if (ok) {
+        ok = physics_replay_context_world_reset(peer.world, peer.level_generation) ==
+             PHYSICS_REPLAY_CONTEXT_OK;
+        check(ok, "prediction_context_old_tick_starts_from_fresh_world");
+    }
     if (ok) {
         ok = prediction_context_apply_tick(&peer, old_tick) == PHYSICS_REPLAY_CONTEXT_OK;
         check(ok && prediction_context_world_matches(&peer, &old_frame),
@@ -5826,6 +5958,9 @@ static void scenario_prediction_context(void) {
               "prediction_context_stale_revision_is_atomic");
     }
     if (ok) check_welcome(&a, "predictioncontext");
+    const char *reconnect_trace = getenv("CORE_APP_TEST_RECONNECT_SERVER_TRACE");
+    if (ok && reconnect_trace) ok = wait_server_frame(reconnect_trace, 90u);
+    if (reconnect_trace) check(ok, "prediction_context_reconnect_fixture_boundary");
     messages_before_reconnect = peer.messages;
     client_close(&a);
 
@@ -5947,6 +6082,105 @@ static void require_real_character_replay(const CharacterPredictionReport *repor
           "character_prediction_converged_without_server_fixtures");
 }
 
+static bool character_prediction_same_tick_revision(const PredictionContextPeer *source) {
+    PredictionContextPeer probe;
+    PhysicsWorld *changed_world = NULL;
+    PhysicsReplayContextView base;
+    PhysicsReplayContextFrame current_frame;
+    PhysicsReplayContextFrame changed_frame;
+    u8 current_bytes[PHYSICS_REPLAY_CONTEXT_MAX_BYTES];
+    u8 changed_bytes[PHYSICS_REPLAY_CONTEXT_MAX_BYTES];
+    usize changed_size = 0u;
+    memset(&probe, 0, sizeof(probe));
+    bool ok = source && source->predictor && source->level_generation != 0u;
+    if (ok) {
+        probe.history = physics_replay_context_history_create(64u);
+        probe.world = physics_replay_context_world_create(PHYSICS_REPLAY_CONTEXT_MAX_BODIES);
+        ok = probe.history && probe.world;
+    }
+    if (ok) {
+        probe.step_context.history = probe.history;
+        probe.step_context.world = probe.world;
+        probe.session_id = source->session_id;
+        probe.level_generation = source->level_generation;
+        probe.step_context.level_generation = probe.level_generation;
+        probe.slot_valid = true;
+        ok = physics_replay_context_history_select(
+                 source->history, source->level_generation,
+                 break_prediction_confirmed_tick(source->predictor) + 1u, &base) ==
+                 PHYSICS_REPLAY_CONTEXT_OK &&
+             physics_replay_context_world_apply(probe.world, &base) == PHYSICS_REPLAY_CONTEXT_OK;
+    }
+    if (ok) {
+        u64 tick = break_prediction_confirmed_tick(source->predictor) + 1u;
+        usize size = physics_replay_context_encode(
+            physics_replay_context_world_active(probe.world), probe.level_generation, tick,
+            base.header.revision + 1u, current_bytes, sizeof(current_bytes));
+        ok = size != 0u &&
+             physics_replay_context_decode(current_bytes, size, &current_frame) &&
+             physics_replay_context_history_append(probe.history, current_bytes, size) ==
+                 PHYSICS_REPLAY_CONTEXT_OK;
+        if (ok) {
+            probe.latest = current_frame.header;
+            probe.latest_revision = current_frame.header.revision;
+            ok = character_prediction_create(
+                &probe, break_prediction_confirmed_tick(source->predictor),
+                break_prediction_confirmed_state(source->predictor));
+        }
+    }
+    if (ok) {
+        changed_world = physics_world_create(1u);
+        ok = changed_world != NULL;
+    }
+    if (ok) {
+        changed_size = physics_replay_context_encode(
+            changed_world, probe.level_generation, current_frame.header.effective_input_tick,
+            current_frame.header.revision + 1u, changed_bytes, sizeof(changed_bytes));
+        ok = changed_size != 0u &&
+             physics_replay_context_decode(changed_bytes, changed_size, &changed_frame) &&
+             changed_frame.header.content_fingerprint !=
+                 current_frame.header.content_fingerprint;
+    }
+    if (ok) {
+        CoreAppCharacterPredictionState changed;
+        ok = core_app_character_prediction_decode(
+            break_prediction_confirmed_state(source->predictor),
+            CORE_APP_CHARACTER_PREDICTION_STATE_BYTES, &changed);
+        if (ok) {
+            changed.collision_context_fingerprint = changed_frame.header.content_fingerprint;
+            ok = core_app_character_prediction_encode(&changed, probe.pending_state,
+                                                      sizeof(probe.pending_state));
+        }
+        probe.pending_session = probe.session_id;
+        probe.pending_level = probe.level_generation;
+        probe.pending_tick = break_prediction_confirmed_tick(source->predictor);
+        probe.pending_valid = ok;
+    }
+    bool deferred = ok && character_prediction_flush(&probe) && probe.pending_valid &&
+                    probe.character.protocol_errors == 0u &&
+                    break_prediction_confirmed_tick(probe.predictor) == probe.pending_tick;
+    check(deferred, "character_prediction_same_tick_waits_for_matching_revision");
+    bool accepted = false;
+    if (deferred) {
+        accepted = physics_replay_context_history_append(probe.history, changed_bytes,
+                                                         changed_size) == PHYSICS_REPLAY_CONTEXT_OK;
+        if (accepted) {
+            probe.latest = changed_frame.header;
+            probe.latest_revision = changed_frame.header.revision;
+            accepted = character_prediction_flush(&probe) && !probe.pending_valid &&
+                       probe.character.protocol_errors == 0u &&
+                       memcmp(break_prediction_confirmed_state(probe.predictor),
+                              probe.pending_state, sizeof(probe.pending_state)) == 0;
+        }
+    }
+    check(accepted, "character_prediction_same_tick_applies_matching_revision");
+    break_prediction_destroy(probe.predictor);
+    physics_replay_context_history_destroy(probe.history);
+    physics_replay_context_world_destroy(probe.world);
+    physics_world_destroy(changed_world);
+    return deferred && accepted;
+}
+
 static void scenario_character_prediction(void) {
     PredictionContextPeer peer;
     NetClient client;
@@ -5990,6 +6224,8 @@ static void scenario_character_prediction(void) {
     if (ok) ok = character_prediction_wait_converged(&peer, &client, 2u, 15000u);
     check(ok, "character_prediction_latest_server_state_converged");
     require_real_character_replay(&peer.character);
+    if (ok) ok = character_prediction_same_tick_revision(&peer);
+    check(ok, "character_prediction_same_tick_revision_order");
     if (ok) {
         PredictionContextPeer malformed;
         PhysicsReplayContextView view;
