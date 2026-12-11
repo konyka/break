@@ -361,4 +361,13 @@ Task 2 评审另以真实 CSNP send OVERLOAD、真实 CSNP encode failure 和第
 
 最终代码 fresh 实测：focused **15/15（24.58 秒）**、全部 fuzz **36/36（6.55 秒）**、两种 no-tests 构建通过；ASan+UBSan/LSan **22/22（26.49 秒）**，直接 TSan **8/8、13/13、12/12、10/10、36/36、10/10**，canonical remote-combat-Aspect TSan **1/1（0.54 秒）**，无 sanitizer 诊断。完整普通/29 个 fuzz target 构建通过。首轮全量 **662 = 657 PASS + 4 SKIP + 1 FAIL（373.20 秒）** 只含规格中性命名失败；单行文档修正并取得覆盖 GREEN 后，复跑 **662 = 658 PASS + 4 SKIP + 0 FAIL（370.31 秒）**。全量后 no-tests 和仓库合同 **3/3（3.56 秒）**通过。逐命令与原始日志见规格 §11 和 Task 3 report。
 
-验证文档提交及每个精确 HEAD 的三项合同由 Task 3 report 记录；若文档 HEAD 改变则重跑。CI、推送和 Step 5–6 远端交付仍 PENDING，未执行。macOS Snowflake **39** 仅配置，生产 full-process Lua/core_app TSan NOT RUN。生产 BRCF、通用身份/schema、远端 Actor 表现、动态 Cry 和长期 CryENGINE parity 继续开放。
+验证文档提交及每个精确 HEAD 的三项合同由 Task 3 report 记录；若文档 HEAD 改变则重跑。首轮 Step 5 推送与 CI/PR 实际收据见末节；Step 6 最终状态提交须 fresh 合同并由 controller 最终推送，此前仍 PENDING。macOS Snowflake **39** 仅配置，生产 full-process Lua/core_app TSan NOT RUN。生产 BRCF、通用身份/schema、远端 Actor 表现、动态 Cry 和长期 CryENGINE parity 继续开放。
+
+
+### combat Aspect 首轮 Step 5 交付与 Step 6 本地状态（2026-12-11）
+
+首轮远端实际从 `9cf0398b407e5418d73554e0d36a35edfffa915f` 普通 fast-forward 到 `00ec0ebfcde816ac0d4825e2215abbb95d17f969`；post-push `ls-remote origin refs/heads/cryengine-behavior-parity` 精确一致。Actions 查询无行，CI **NOT RUN**，不是 PASS；PR=`[]`，未创建。没有强推或 master 合并，Step 5 已完成，但功能证据等级不变。
+
+本次 Step 6 本地状态提交只记录上述已完成首轮推送，不包含自身 SHA，也不声称自身已推送。其精确 HEAD 必须重新通过 crash-build/contract-compat/CTest-config，再由 controller 普通 fast-forward 并以 `ls-remote` 核对；最终 SHA 仅由 controller 的最终远端输出/回复给出。Step 6 在 controller 最终推送前保持 PENDING，避免自引用递归。
+
+这不改变本地结果注入不是 allocator exhaustion/CLI 注入、canonical DEATH/REVIVE 不是生产服务端证据、macOS 39 仅配置和生产 full-process Lua/core_app TSan NOT RUN 的边界；长期缺口继续开放。

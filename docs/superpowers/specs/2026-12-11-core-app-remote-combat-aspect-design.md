@@ -2,7 +2,7 @@
 
 日期：2026-12-11
 
-状态：whole-branch 最终评审及一轮修复已完成，Task 3 Steps 2–3 的 fresh focused/fuzz/no-tests/sanitizer/完整构建与未过滤全量门禁已取得实际结果；首轮命名合同 RED 经单行文档修正和覆盖 GREEN 后，完整复跑通过。Step 4 的验证提交、逐 HEAD 合同和必要复跑由 Task 3 report 按实际执行记录；Step 5–6 的 CI/远端交付仍待完成。本切片只关闭正式 `core_app --connect` 对当前 core_app combat Aspect 的接收、只读健康/flags 投影及其与既有 BRCE 镜像的有序收敛缺口。生产 BRCF、通用 Aspect/身份、远端 Actor 实际表现和完整 CryENGINE parity 不在本切片内。
+状态：whole-branch 最终评审及一轮修复已完成，Task 3 Steps 2–3 的 fresh focused/fuzz/no-tests/sanitizer/完整构建与未过滤全量门禁已取得实际结果；首轮命名合同 RED 经单行文档修正和覆盖 GREEN 后，完整复跑通过。Step 4 的验证提交、逐 HEAD 合同和必要复跑由 Task 3 report 按实际执行记录；Step 5 首轮普通 fast-forward 已完成，Step 6 的最终状态提交仍须 fresh 合同并由 controller 完成最终推送。本切片只关闭正式 `core_app --connect` 对当前 core_app combat Aspect 的接收、只读健康/flags 投影及其与既有 BRCE 镜像的有序收敛缺口。生产 BRCF、通用 Aspect/身份、远端 Actor 实际表现和完整 CryENGINE parity 不在本切片内。
 
 ## 1. 基线、目标和证据边界
 
@@ -361,4 +361,6 @@ fresh 证据根为 `build-baseline/task3-final-b7fe438-20261211-202816/`、`buil
 - 完整普通构建与全部 **29 个显式 fuzz targets** 构建通过。首轮未过滤 **662 = 657 执行 PASS + 4 SKIP + 1 FAIL（373.20 秒）**，唯一失败为规格中外部枚举字面量触发中性命名合同。只改该文档措辞后，覆盖 **1/1 GREEN（3.56 秒）**，完整复跑 **662 = 658 执行 PASS + 4 个既有 SKIP + 0 FAIL（370.31 秒）**。两轮不合并，SKIP 不计 PASS。
 - 全量后默认 no-tests 复建通过；仓库 naming/source-encoding/CI semantics **3/3 PASS（3.56 秒）**。逐项命令、输出和日志路径见 Task 3 report。
 
-Step 4 采用实际提交→该精确 HEAD 三项合同→若记录结果改变文档 HEAD 则重跑的事务；每个完整 SHA 和实际输出写入 Task 3 report，不预写。Step 5–6 的 fast-forward、CI/PR 和最终状态交付仍 PENDING，未 push。macOS Snowflake **39** 仅配置，远端 macOS NOT RUN；生产三进程 full-process Lua/core_app TSan NOT RUN。BRCF、通用身份/schema、远端表现、动态 Cry 和其它 §9 非目标保持开放，长期精确 CryENGINE parity 继续 active。
+Step 4 采用实际提交→该精确 HEAD 三项合同→若记录结果改变文档 HEAD 则重跑的事务；每个完整 SHA 和实际输出写入 Task 3 report，不预写。首轮 Step 5 已普通 fast-forward：远端 `origin/cryengine-behavior-parity` 从 `9cf0398b407e5418d73554e0d36a35edfffa915f` 到 `00ec0ebfcde816ac0d4825e2215abbb95d17f969`，post-push `ls-remote` 精确一致；Actions 无行，CI **NOT RUN**，不是 PASS；PR=`[]`，未创建。无强推或 master 合并。
+
+Step 6 的本地最终状态文件只记录上述首轮收据，不包含本提交自身 SHA，也不声称该提交已推送。该精确新 HEAD 必须重新通过三项合同，再由 controller 普通 fast-forward 并以 `ls-remote` 确认；最终完整 SHA 只由 controller 的最终远端输出/回复记录，Step 6 在此之前保持 PENDING。macOS Snowflake **39** 仅配置，远端 macOS NOT RUN；生产三进程 full-process Lua/core_app TSan NOT RUN。BRCF、通用身份/schema、远端表现、动态 Cry 和其它 §9 非目标保持开放，长期精确 CryENGINE parity 继续 active。

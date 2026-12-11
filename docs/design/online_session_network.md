@@ -715,4 +715,13 @@ fresh 结果为 focused **15/15（24.58 秒）**、fuzz-label **36/36（6.55 秒
 
 首轮未过滤 **662 = 657 PASS + 4 SKIP + 1 FAIL（373.20 秒）** 仅因规格外部枚举字面量触发命名合同；单行文档修正和覆盖 **1/1 GREEN（3.56 秒）** 后，复跑 **662 = 658 PASS + 4 SKIP + 0 FAIL（370.31 秒）**。SKIP 不计 PASS。全量后 no-tests 复建通过，naming/source-encoding/CI semantics **3/3（3.56 秒）**。sanitizer 初次旧 Makefile target 失败及标准重配置恢复也分别留档，没有当成行为 RED。
 
-最终验证提交及逐 HEAD 合同输出由 Task 3 report 按实际结果记录。CI/推送/Step 5–6 未执行，远端交付 PENDING；macOS **39** 仅配置，生产 full-process Lua/core_app TSan NOT RUN。canonical DEATH/REVIVE 仍不是生产服务端证据，BRCF、通用身份/schema、远端表现和动态 Cry 继续开放。
+最终验证提交及逐 HEAD 合同输出由 Task 3 report 按实际结果记录。首轮 Step 5 推送与 CI/PR 实际收据见末节；Step 6 最终状态提交须 fresh 合同并由 controller 最终推送，此前 PENDING。macOS **39** 仅配置，生产 full-process Lua/core_app TSan NOT RUN。canonical DEATH/REVIVE 仍不是生产服务端证据，BRCF、通用身份/schema、远端表现和动态 Cry 继续开放。
+
+
+### combat Aspect 首轮远端收据与最终状态边界（2026-12-11）
+
+Step 5 首轮已普通 fast-forward：`origin/cryengine-behavior-parity` 从 `9cf0398b407e5418d73554e0d36a35edfffa915f` 到 `00ec0ebfcde816ac0d4825e2215abbb95d17f969`，post-push `ls-remote` 一致。`gh run list --repo konyka/break --branch cryengine-behavior-parity --limit 20` 无行，CI **NOT RUN**，不是 PASS；PR 查询为 `[]`，未创建。无强推或 master 合并。
+
+Step 6 本地状态提交记录这一首轮收据，不包含自身 SHA、不声称自身已推送。该新 HEAD 须 fresh 运行三项合同，再由 controller 最终 fast-forward 并以 `ls-remote` 确认；最终 SHA 只由 controller 的最终远端输出/回复记录。Step 6 在此之前 PENDING。
+
+该状态不升级 canonical/production 证据，不改变 host 本地结果注入的组件边界。macOS 39 仅配置，生产 full-process Lua/core_app TSan NOT RUN，长期非目标不变。

@@ -8,7 +8,7 @@
 
 **Tech Stack:** C11、现有 `break_online`/`break_net`/Aspect Session/BRCE mirror、Snowflake TLS/AUTH-v2、CMake/CTest、Clang ASan+UBSan/LSan、GCC TSan；无新第三方依赖。
 
-**实际状态（2026-12-11 最终验证）：** Tasks 1–2 的复选框按实际提交和 focused 证据标记完成；Task 3 的复选框按最终评审、fresh 门禁和实际验证 HEAD 分别标记。最终评审及 Steps 2–3 已完成；Step 4 的首轮和后续文档 HEAD 合同均须实际运行，完整 SHA/输出记入 Task 3 report。Steps 5–6 的推送、CI/PR 和最终状态交付保持未完成。实现证据详见规格 §10–11 与实际报告。
+**实际状态（2026-12-11 最终验证）：** Tasks 1–2 的复选框按实际提交和 focused 证据标记完成；Task 3 的复选框按最终评审、fresh 门禁和实际验证 HEAD 分别标记。最终评审及 Steps 2–3 已完成；Step 4 的首轮和后续文档 HEAD 合同均须实际运行，完整 SHA/输出记入 Task 3 report。Step 5 首轮推送和远端核对已完成；Step 6 仅完成本地状态文档事务，其精确 HEAD 须重跑合同并由 controller 最终推送，最终状态交付保持未完成。实现证据详见规格 §10–11 与实际报告。
 
 ## Global Constraints
 
@@ -486,7 +486,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 3/3 PASS。HEAD 再变时重跑，不转移旧 SHA 结果。
 
-- [ ] **Step 5: 普通 fast-forward 推送和远端核对**
+- [x] **Step 5: 普通 fast-forward 推送和远端核对**
 
 ```bash
 git ls-remote origin refs/heads/cryengine-behavior-parity
@@ -499,9 +499,11 @@ gh pr list --repo konyka/break --head cryengine-behavior-parity --state all \
 
 推送前远端必须为本地祖先且工作树干净；不强推、不合入 master、不自动建 PR。空 Actions 是 CI NOT RUN，不是 PASS。记录完整远端 SHA。
 
+**首轮实际收据：** `origin/cryengine-behavior-parity` 从 `9cf0398b407e5418d73554e0d36a35edfffa915f` 普通 fast-forward 到 `00ec0ebfcde816ac0d4825e2215abbb95d17f969`，post-push `ls-remote` 精确一致。`gh run list --repo konyka/break --branch cryengine-behavior-parity --limit 20` 无行，CI **NOT RUN**，不是 PASS；PR 查询为 `[]`，未创建 PR。没有强推或 master 合并。Step 5 因此完成，但不升级任何功能证据等级。
+
 - [ ] **Step 6: 最终状态文档事务**
 
-记录首轮验证 SHA 和实际 CI/PR，不预写最终状态提交自身 SHA。对最终状态提交重跑 Step 4 三项合同后，再普通 fast-forward 并以 `ls-remote` 确认最终 SHA。长期 CryENGINE parity 继续 active，不调用长期目标完成。
+记录首轮验证/推送 SHA 和实际 CI/PR，不预写最终状态提交自身 SHA。本地最终状态提交只记录已完成的首轮 fast-forward，不声称自身已推送；对其精确 HEAD 重跑 Step 4 三项合同后，再由 controller 普通 fast-forward 并以 `ls-remote` 确认最终 SHA。Step 6 复选框在 controller 最终推送前保持未勾选，避免把本地文件提交递归写成已交付。长期 CryENGINE parity 继续 active，不调用长期目标完成。
 
 ## 计划自审记录
 
@@ -520,4 +522,4 @@ gh pr list --repo konyka/break --head cryengine-behavior-parity --state all \
 - 最终评审由 agent-793 完成；`b7fe43812181f6bca0ae60ad797724b4335a5222` 的本地结果分类与非 owner 覆盖修复在 scoped 复审中均 **ADDRESSED**，无新破坏，deferred Minor 关闭。host OOM/FAILED 是组件本地结果注入，不是实际 allocator exhaustion 或 CLI 注入。
 - fresh focused **15/15（24.58 秒）**、fuzz **36/36（6.55 秒）**、两种 no-tests 构建、ASan+UBSan/LSan **22/22（26.49 秒）**、六项直接 TSan **8/8 + 13/13 + 12/12 + 10/10 + 36/36 + 10/10** 和 canonical TSan **1/1（0.54 秒）**均实际通过，无 sanitizer 诊断。
 - 完整普通构建和全部 29 个显式 fuzz targets 通过。首轮全量 **662 = 657 PASS + 4 SKIP + 1 FAIL（373.20 秒）** 的命名合同 RED 经单行文档修正、覆盖 **1/1（3.56 秒）** 后，复跑 **662 = 658 PASS + 4 SKIP + 0 FAIL（370.31 秒）**。全量后 no-tests 与仓库合同 **3/3（3.56 秒）**通过。所有原始日志保留在 `task3-final-b7fe438-20261211-202816/` 三个既有构建树中。
-- Step 4 的首轮验证提交合同及记录该结果后新 HEAD 的必要复跑均按实际执行写入 excluded Task 3 report；不预写自身 SHA。Steps 5–6 未执行，CI/远端交付 PENDING。macOS 39 仅配置；生产 full-process Lua/core_app TSan NOT RUN；长期非目标不变。
+- Step 4 的首轮验证提交合同及记录该结果后新 HEAD 的必要复跑均按实际执行写入 excluded Task 3 report；不预写自身 SHA。Step 5 已从 `9cf0398b407e5418d73554e0d36a35edfffa915f` 普通 fast-forward 到 `00ec0ebfcde816ac0d4825e2215abbb95d17f969` 并经 `ls-remote` 确认；CI NOT RUN（Actions 无行），PR=`[]`。Step 6 的本地状态提交不包含自身 SHA、不声称自身已推送，须在精确 HEAD 重跑合同后由 controller 最终 fast-forward；此前 Step 6 和最终交付 PENDING。macOS 39 仅配置；生产 full-process Lua/core_app TSan NOT RUN；长期非目标不变。

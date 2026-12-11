@@ -2983,4 +2983,13 @@ Task 1 的 getter 与 receiver/predicate 分别先 RED（**12/13 passed**；**0/
 
 首轮未过滤 **662 = 657 PASS + 4 SKIP + 1 FAIL（373.20 秒）** 唯一失败是规格中性命名；仅改一行文档措辞，覆盖 **1/1 GREEN（3.56 秒）** 后完整复跑 **662 = 658 PASS + 4 SKIP + 0 FAIL（370.31 秒）**。全量后默认 no-tests 和仓库合同 **3/3（3.56 秒）**通过。原始失败、修正、复跑及 sanitizer 重配置日志均保留在 `task3-final-b7fe438-20261211-202816/` 证据根。
 
-验证文档提交后的 crash-build/contract-compat/CTest-config 在精确 HEAD 上执行，完整 SHA/输出及任何文档 HEAD 改变后的复跑由 Task 3 report 记录。Step 5–6、CI 和远端交付 PENDING，未 push；macOS 39 仅配置，生产 full-process Lua/core_app TSan NOT RUN。长期非目标和完整 CryENGINE parity 不因此关闭。
+验证文档提交后的 crash-build/contract-compat/CTest-config 在精确 HEAD 上执行，完整 SHA/输出及任何文档 HEAD 改变后的复跑由 Task 3 report 记录。首轮 Step 5 推送与 CI/PR 实际收据见末节；Step 6 最终状态提交须 fresh 合同并由 controller 最终推送，此前 PENDING。macOS 39 仅配置，生产 full-process Lua/core_app TSan NOT RUN。长期非目标和完整 CryENGINE parity 不因此关闭。
+
+
+### combat Aspect 首轮 Step 5 收据与 Step 6 本地事务（2026-12-11）
+
+实际首轮推送将 `origin/cryengine-behavior-parity` 从 `9cf0398b407e5418d73554e0d36a35edfffa915f` 普通 fast-forward 到 `00ec0ebfcde816ac0d4825e2215abbb95d17f969`，post-push `ls-remote` 精确一致。Actions 无行，CI **NOT RUN**，不是 PASS；PR=`[]`，未创建。没有强推或 master 合并，Step 5 已完成。
+
+Step 6 本地状态提交仅记录这一首轮事实，不包含自身 SHA、不声称自身已推送。其精确 HEAD 须重新通过三项合同，再由 controller 普通 fast-forward 并以 `ls-remote` 确认；最终完整 SHA 仅由 controller 的最终远端输出/回复记录，Step 6 在此之前 PENDING。
+
+这不改变本地 OOM/FAILED 用例的一次性组件本地结果注入性质，不合并 canonical 与生产拓扑。macOS 39 仅配置，生产 full-process Lua/core_app TSan NOT RUN，所有长期非目标保持开放。

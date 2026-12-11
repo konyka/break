@@ -16486,7 +16486,7 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **Step 4 事务与交付边界**：验证文档提交、其完整 SHA 和该确切 HEAD 上 crash-build/contract-compat/CTest-config 的实际输出只在执行后写入 Task 3 report，不在待提交文档中预写。首轮 Step 5 已到 `201271a53977d30eab8b2783689c8d4ec8f166d8` 并经 `ls-remote` 确认，CI NOT RUN、PR=`[]`；Step 6 最终状态 HEAD 不预写自身 SHA 或声称已推送，其合同和后续 fast-forward 按实际结果记录，长期精确 CryENGINE parity 继续 active。
 
 
-## 生产 `core_app --connect` 的 combat Aspect/BRCE 收敛（2026-12-11，Tasks 1–2、最终评审和本地门禁完成；Step 4 逐 HEAD 结果见验证矩阵；远端交付 PENDING）
+## 生产 `core_app --connect` 的 combat Aspect/BRCE 收敛（2026-12-11，Tasks 1–2、最终评审、本地门禁和首轮 Step 5 已完成；Step 6 最终推送 PENDING）
 
 - **提交与范围**：Task 1 为 `48ab8edd3238e59a2e372012d25f7c250ee88d02`；计划容量校正为 `8108073ec288a4415a1c780f3818253a5d020123`；Task 2 为 `796b1ece81a9766d018857b5e706c43281c88059`；Task 2 评审修复为 `b0db0936b4d6aad5eb7cd7d9643bedcd66f418ce`。本快照 BASE/代码 HEAD 为最后一个 SHA。Snowflake 固定 `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`，未修改；没有新 wire/id/registry/CLI、BRCF、通用身份或远端表现实现。
 - **当前能力**：正式 remote 宿主拥有独立、惰性的 `CoreAppRemoteAspectReceiver`，不再静默忽略当前 combat Aspect。它集中拥有独立 manager、receive-only session/bridge 和固定 8-schema store，不创建 socket 或重复认证。store 为 **3 slots / 2 logical objects**，保留 index 0 并 adopt User `{1,1}`、Chaser `{2,1}`；Aspect 7=I32 health、8=U32 flags，首片 base 必须等于 canonical hash。CSNP 前 REJECTED，schema/base mismatch INVALID，World-only 不分配，失败不保留半初始化业务状态。
@@ -16502,7 +16502,7 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **直接/canonical 证据**：直接证据覆盖真实 store/session/manager/canonical encoder、epoch/revision 分离、失败原子性、严格 predicate、invalidate/reproject 和查询边界，不是 socket 证据。canonical test peer→真实生产 CLI 覆盖乱序/incomplete duplicate、暂时 health=92、DEATH/REVIVE、level 2 失效和再收敛；六个投影为 `93/0/1`、`92/0/0`、`93/0/1`、`0/1/1`、`100/0/1`、`93/0/1`（health/flags/converged）。最终 applied/rejected/drained=`6/0/6`、duplicate=1、pending=0、epoch=6、observed=25、BRCE health sequence=23、convergences=5。early/schema 真实 CLI=2，trace failure 仅属组件。**canonical DEATH/REVIVE 不是生产服务端 DEATH/REVIVE。**
 - **真实生产拓扑**：single/reload/inflight 三进程组合的 applied/drained 为 `2920/2920`、`2900/2900`、`2910/2910`，epoch=`2828/2810/2819`，Aspect/BRCE sequence=`6535>552`、`6551>2183`、`6515>2190`，边沿=`1/2/1`；最终均 target=4294967298、health=93、flags=0、valid=1、converged=1，rejected/pending=0。reload/inflight 另证明 level-2 invalid→新 BRCE→再收敛。fire-only 仅以 30 秒有界完整行 trace 作屏障，不是接收端；真实生产服务端只证明 SHOT/DAMAGE+Aspect。
 - **新 parity 与原 deferred Minor**：新增 **`CRY-NETWORK-REMOTE-COMBAT-ASPECT-001`**，证据严格分为 **source-derived + unit/focused**、**real production-client/canonical-test-peer Linux loopback**、**real core_app production-server/production-client Linux loopback**；不回溯升级旧条目。首版 deferred Minor 已由 `b7fe43812181f6bca0ae60ad797724b4335a5222` 的真实 `PlatformThread` 非 owner 断言覆盖，agent-793 复审标为 ADDRESSED，无新破坏，Minor 已关闭。
-- **首版快照边界与后续实测**：本段最初仅同步文档事实；后续 whole-branch 最终评审、deferred Minor 关闭、fresh focused/fuzz/no-tests/sanitizer/完整构建/未过滤 CTest 和仓库合同结果见下一节。精确验证 HEAD 的三项合同由 Task 3 report 逐次记录。fast-forward/CI/PR 与 Step 5–6 仍 PENDING，不继承旧切片 660 项或远端收据。macOS Snowflake **39** 仅为选择配置，远端 macOS NOT RUN。生产三进程 full-process Lua/core_app TSan **NOT RUN**，未为制造失败而运行。生产 BRCF、通用 Aspect schema/身份、自动重连、远端 Actor 表现和动态 Cry 继续开放，长期精确 CryENGINE parity 保持 active。
+- **首版快照边界与后续实测**：本段最初仅同步文档事实；后续 whole-branch 最终评审、deferred Minor 关闭、fresh focused/fuzz/no-tests/sanitizer/完整构建/未过滤 CTest 和仓库合同结果见下一节。精确验证 HEAD 的三项合同由 Task 3 report 逐次记录。在该首版时点，fast-forward/CI/PR 与 Step 5–6 均 PENDING；首轮实际收据和 Step 6 当前边界见后续章节。不继承旧切片 660 项或远端收据。macOS Snowflake **39** 仅为选择配置，远端 macOS NOT RUN。生产三进程 full-process Lua/core_app TSan **NOT RUN**，未为制造失败而运行。生产 BRCF、通用 Aspect schema/身份、自动重连、远端 Actor 表现和动态 Cry 继续开放，长期精确 CryENGINE parity 保持 active。
 
 
 ### combat Aspect Task 3 最终评审与 fresh 验证矩阵（2026-12-11）
@@ -16517,4 +16517,12 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **最终全量 GREEN**：同一未过滤命令复跑为 **662 total = 658 执行 PASS + 4 个既有 SKIP + 0 FAIL（370.31 秒）**，见 `12-full-ctest-after-naming-fix.log`。SKIP 逐项为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计 PASS。首轮与复跑不合并，不继承旧 660 项。
 - **全量后与仓库合同**：默认 no-tests 复建通过（0.234 秒，`13-no-tests-after-full.log`）；naming/source-encoding/CI semantics **3/3 PASS、0 FAIL（3.56 秒）**，见 `14-repo-contracts.log`；`git diff --check` 通过，见 `15-step3-diff-and-status.log`。
 - **证据根与 Step 4**：所有原始日志位于既有排除目录 `build-baseline/task3-final-b7fe438-20261211-202816/`、`build-combat-asan/task3-final-b7fe438-20261211-202816/`、`build-combat-tsan/task3-final-b7fe438-20261211-202816/`。验证文档提交后，crash-build/contract-compat/CTest-config 在该精确 HEAD 实际运行；完整 SHA、输出和文档改变后的必要复跑均写入 Task 3 report，不预写。
-- **持续边界**：CI、push、Step 5–6 和远端交付 PENDING，未执行。macOS Snowflake **39** 仅为选择配置，远端 macOS NOT RUN。canonical DEATH/REVIVE 不是生产服务端 DEATH/REVIVE；BRCF、通用身份/schema、远端表现、动态 Cry 和其它长期非目标保持开放，长期精确 CryENGINE parity 继续 active。
+- **持续边界与首轮交付**：首轮 Step 5 推送与 CI/PR 实际收据见下节；Step 6 最终状态提交须 fresh 合同并由 controller 最终推送，此前 PENDING。macOS Snowflake **39** 仅为选择配置，远端 macOS NOT RUN。canonical DEATH/REVIVE 不是生产服务端 DEATH/REVIVE；BRCF、通用身份/schema、远端表现、动态 Cry 和其它长期非目标保持开放，长期精确 CryENGINE parity 继续 active。
+
+
+### combat Aspect 首轮 Step 5 交付与 Step 6 本地状态事务（2026-12-11）
+
+- **首轮实际推送**：`origin/cryengine-behavior-parity` 从 `9cf0398b407e5418d73554e0d36a35edfffa915f` 普通 fast-forward 到 `00ec0ebfcde816ac0d4825e2215abbb95d17f969`；post-push `ls-remote` 精确一致。无强推或 master 合并，Step 5 已完成。
+- **实际 CI/PR**：`gh run list --repo konyka/break --branch cryengine-behavior-parity --limit 20` 无行，CI **NOT RUN**，不是 PASS；PR 查询为 `[]`，未创建 PR。
+- **Step 6 非自引用规则**：本地状态提交只记录上述首轮推送，不包含自身 SHA、不声称自身已推送。该精确新 HEAD 须重新通过 crash-build/contract-compat/CTest-config，再由 controller 普通 fast-forward 并以 `ls-remote` 确认；最终 SHA 仅由 controller 的最终远端输出/回复记录。Step 6 在 controller 最终推送前保持 PENDING，不把本地提交递归描述成已交付。
+- **不变边界**：不升级旧条目；组件 host 故障仍是本地结果注入而非 allocator exhaustion/CLI 注入；canonical DEATH/REVIVE 仍不是生产服务端证据。macOS Snowflake **39** 仅配置，生产 full-process Lua/core_app TSan NOT RUN。BRCF、通用身份/schema、远端表现、动态 Cry 和长期精确 CryENGINE parity 继续开放。
