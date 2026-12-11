@@ -690,7 +690,8 @@ static BreakRuntimeError remote_combat_envelope(CoreAppRemoteClient *client,
                 (unsigned long long)event.level_generation,
                 (unsigned long long)event.transaction,
                 (unsigned long long)event.source, (unsigned long long)event.target,
-                event.weapon_id, state->health, state->dead, state->valid) < 0) {
+                (unsigned int)event.weapon_id, (int)state->health,
+                (unsigned int)state->dead, (unsigned int)state->valid) < 0) {
             return BREAK_RUNTIME_FAILED;
         }
     }
@@ -921,7 +922,7 @@ static BreakRuntimeError remote_core_snapshot(CoreAppRemoteClient *client,
                     "COREAPPTRACE version=1 event=network_client_combat_rebaseline"
                     " level=%llu health_valid=%u\n",
                     (unsigned long long)snapshot->level_generation,
-                    client->stats.combat_health_valid) < 0) {
+                    (unsigned int)client->stats.combat_health_valid) < 0) {
                 return BREAK_RUNTIME_FAILED;
             }
         }

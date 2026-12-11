@@ -2920,6 +2920,6 @@ SHOT 不写健康或健康 transaction；DAMAGE 采用权威健康但不自行�
 
 Task 1 的合法 DAMAGE 在 apply 桩上取得直接行为 RED（1/10 PASS），实现后 10/10；Task 2 的旧生产 canonical 和真实单发回路分别因没有 BRCE trace/stats 而 RED。五项变异覆盖 apply 省略、换代保留 valid、最新重放分支删除、重复 DEATH 接受和 DAMAGE transaction 放宽，均 RED 后按 SHA-256 恢复 GREEN。reload/inflight 的四个 transaction=2 oracle 字符串按真实 trace 修正为 1，未改生产代码。Task 2 最终 focused **10/10 PASS（5.67 秒）** 见 `build-baseline/task-2-evidence/final-green.log`；评审修复的 canonical+auth **2/2 PASS（5.73 秒）** 见 `fix-round1-tests.log`。完整 RED/GREEN、fixture 和 mutation 路径见规格 §10 及 Tasks 1–2 报告，本次文档同步未重跑。
 
-canonical peer 到真实生产 CLI 证明全部四种 kind、完全相同重放、早期/冲突拒绝、trace failure 和 level 2 换代；真实 core_app 生产服务端到生产客户端的三个三进程组合只证明 SHOT/DAMAGE，单发/reload/inflight 的 shots/damage/highwater 为 `1/1/3`、`2/2/7`、`2/1/5`。不得把 canonical DEATH/REVIVE 写成生产服务端证据。
+canonical peer 到真实生产 CLI 的正常、早期/冲突拒绝、四类无效输入和 level 2 换代证明全部四种 kind、完全相同重放及 INVALID 错误矩阵；四类无效输入均为实际 CLI=2、errors=1、业务镜像全零且无业务 trace。`combat_trace_failure` 明确只是 `test_core_app_remote_driver` 的组件证据：两次 run 都 FAILED、errors=0、已提交 health=93/valid=1 保留，不属于上述生产 CLI 证据。真实 core_app 生产服务端到生产客户端的三个三进程组合只证明 SHOT/DAMAGE，单发/reload/inflight 的 shots/damage/highwater 为 `1/1/3`、`2/2/7`、`2/1/5`。不得把 canonical DEATH/REVIVE 写成生产服务端证据。
 
 `CRY-NETWORK-REMOTE-COMBAT-001` 不回溯升级旧条目。生产 BRCF、战斗 Aspect、通用身份、真实远端 Actor 实体/资源/动画/布娃娃/音频/死亡表现及动态 Cry 仍开放；macOS Snowflake **37** 仅配置。Task 3 whole-branch 独立评审、focused 复跑、全部 fuzz、no-tests、sanitizer、完整构建/未过滤全量、最终 HEAD 合同、CI/PR 与远端交付均 PENDING/NOT RUN；生产三进程 full-process Lua/core_app TSan 继续 NOT RUN，长期精确 CryENGINE parity 继续 active。

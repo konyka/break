@@ -77,6 +77,11 @@ static bool peer_flush(RemoteTestPeer *peer) {
     return true;
 }
 
+static bool peer_send_wire(RemoteTestPeer *peer, const u8 *wire, usize wire_size) {
+    return SnowSslWrite(peer->tls, (const char *)wire, wire_size, peer->out) == 0 &&
+           peer_flush(peer);
+}
+
 static bool peer_send(RemoteTestPeer *peer, u16 id, u16 version,
                       const void *payload, usize payload_size) {
     BreakNetEnvelope envelope;
@@ -90,8 +95,7 @@ static bool peer_send(RemoteTestPeer *peer, u16 id, u16 version,
     envelope.payload_size = payload_size;
     return break_net_envelope_encode(&envelope, wire, sizeof(wire), &wire_size) ==
                BREAK_NET_ENVELOPE_OK &&
-           SnowSslWrite(peer->tls, (const char *)wire, wire_size, peer->out) == 0 &&
-           peer_flush(peer);
+           peer_send_wire(peer, wire, wire_size);
 }
 
 static bool peer_read_burst(RemoteTestPeer *peer) {
@@ -337,10 +341,9 @@ static BreakNetEntityId peer_actor_id(u32 index) {
     return break_aspect_aoi_id(handle);
 }
 
-static bool peer_send_combat(RemoteTestPeer *peer, BreakCombatEventKind kind,
-                             u64 id, u64 level, u64 transaction, i32 health) {
+static bool peer_encode_combat(BreakCombatEventKind kind, u64 id, u64 level,
+                               u64 transaction, i32 health, u8 *payload, usize capacity) {
     BreakCombatEvent event;
-    u8 payload[BREAK_COMBAT_EVENT_BYTES];
     memset(&event, 0, sizeof(event));
     event.kind = kind;
     event.flags = kind == BREAK_COMBAT_EVENT_SHOT ? 0u : BREAK_COMBAT_EVENT_FLAG_HIT;
@@ -352,9 +355,57 @@ static bool peer_send_combat(RemoteTestPeer *peer, BreakCombatEventKind kind,
     event.weapon_id = kind == BREAK_COMBAT_EVENT_REVIVE ? 0u : 1u;
     event.health = health;
     event.hit_distance = 1.0f;
-    return break_combat_event_encode(&event, payload, sizeof(payload)) == BREAK_COMBAT_WIRE_OK &&
+    return break_combat_event_encode(&event, payload, capacity) == BREAK_COMBAT_WIRE_OK;
+}
+
+static bool peer_send_combat(RemoteTestPeer *peer, BreakCombatEventKind kind,
+                             u64 id, u64 level, u64 transaction, i32 health) {
+    u8 payload[BREAK_COMBAT_EVENT_BYTES];
+    return peer_encode_combat(kind, id, level, transaction, health, payload, sizeof(payload)) &&
            peer_send(peer, BREAK_NET_MESSAGE_ID_COMBAT_EVENT,
                      BREAK_COMBAT_WIRE_VERSION, payload, sizeof(payload));
+}
+
+static bool peer_send_combat_invalid(RemoteTestPeer *peer, const char *mode) {
+    bool wrong_version = strcmp(mode, "combat_wrong_outer_version") == 0;
+    bool truncated = strcmp(mode, "combat_truncated") == 0;
+    bool trailing_zero = strcmp(mode, "combat_trailing_zero") == 0;
+    bool illegal_field = strcmp(mode, "combat_illegal_field") == 0;
+    BreakNetEnvelope envelope;
+    u8 payload[BREAK_COMBAT_EVENT_BYTES];
+    u8 wire[BREAK_NET_ENVELOPE_MAX_SIZE];
+    usize wire_size = 0u;
+    if (!wrong_version && !truncated && !trailing_zero && !illegal_field) return false;
+    if (!peer_encode_combat(BREAK_COMBAT_EVENT_DAMAGE, 1u, 1u, 1u, 93,
+                            payload, sizeof(payload))) {
+        return false;
+    }
+    if (truncated) {
+        return peer_send(peer, BREAK_NET_MESSAGE_ID_COMBAT_EVENT,
+                         BREAK_COMBAT_WIRE_VERSION, payload, sizeof(payload) - 1u);
+    }
+    if (illegal_field) {
+        payload[76] = 1u;
+        return peer_send(peer, BREAK_NET_MESSAGE_ID_COMBAT_EVENT,
+                         BREAK_COMBAT_WIRE_VERSION, payload, sizeof(payload));
+    }
+    memset(&envelope, 0, sizeof(envelope));
+    envelope.protocol_version = BREAK_COMBAT_WIRE_VERSION;
+    envelope.message_id = BREAK_NET_MESSAGE_ID_COMBAT_EVENT;
+    envelope.sequence = peer->next_sequence++;
+    envelope.payload = payload;
+    envelope.payload_size = sizeof(payload);
+    if (break_net_envelope_encode(&envelope, wire, sizeof(wire), &wire_size) !=
+        BREAK_NET_ENVELOPE_OK) {
+        return false;
+    }
+    if (wrong_version) {
+        wire[4] = (u8)(BREAK_COMBAT_WIRE_VERSION + 1u);
+    } else {
+        wire[wire_size++] = 0u;
+        wire[14] = (u8)(BREAK_COMBAT_EVENT_BYTES + 1u);
+    }
+    return peer_send_wire(peer, wire, wire_size);
 }
 
 static bool peer_send_projectile(RemoteTestPeer *peer, u8 kind, u64 event_id,
@@ -421,10 +472,16 @@ static int peer_run(const char *port_path, const char *cert_file,
     bool combat_before_snapshot = strcmp(mode, "combat_before_snapshot") == 0;
     bool combat_conflicting_replay = strcmp(mode, "combat_conflicting_replay") == 0;
     bool combat_trace_failure = strcmp(mode, "combat_trace_failure") == 0;
+    bool combat_wrong_outer_version = strcmp(mode, "combat_wrong_outer_version") == 0;
+    bool combat_truncated = strcmp(mode, "combat_truncated") == 0;
+    bool combat_trailing_zero = strcmp(mode, "combat_trailing_zero") == 0;
+    bool combat_illegal_field = strcmp(mode, "combat_illegal_field") == 0;
+    bool combat_invalid = combat_wrong_outer_version || combat_truncated ||
+                          combat_trailing_zero || combat_illegal_field;
     if (!coalesce && !partial && !welcome_rejected && !welcome_invalid && !trace_failure &&
         !send_reset && !poller_mod && !stats_failure && !projectile &&
         !projectile_before_snapshot && !combat && !combat_before_snapshot &&
-        !combat_conflicting_replay && !combat_trace_failure) return 2;
+        !combat_conflicting_replay && !combat_trace_failure && !combat_invalid) return 2;
     if (!peer_accept(&peer, port_path, cert_file, key_file)) {
         peer_free(&peer);
         return 1;
@@ -443,7 +500,9 @@ static int peer_run(const char *port_path, const char *cert_file,
         return 1;
     }
     bool ok = true;
-    if (combat_before_snapshot) {
+    if (combat_invalid) {
+        ok = peer_send_snapshot(&peer, 1u, 1u) && peer_send_combat_invalid(&peer, mode);
+    } else if (combat_before_snapshot) {
         ok = peer_send_combat(&peer, BREAK_COMBAT_EVENT_DAMAGE, 1u, 1u, 1u, 93);
     } else if (combat_trace_failure) {
         ok = peer_send_snapshot(&peer, 1u, 1u) &&
@@ -584,7 +643,9 @@ int main(int argc, char **argv) {
                 "usage: test_core_app_remote_peer PORT_FILE CERT KEY "
                 "coalesce|partial|welcome_rejected|welcome_invalid|trace_failure|send_reset|"
                 "poller_mod|stats_failure|projectile|projectile_before_snapshot|"
-                "combat|combat_before_snapshot|combat_conflicting_replay|combat_trace_failure\n");
+                "combat|combat_before_snapshot|combat_conflicting_replay|combat_trace_failure|"
+                "combat_wrong_outer_version|combat_truncated|combat_trailing_zero|"
+                "combat_illegal_field\n");
         return 2;
     }
     return peer_run(argv[1], argv[2], argv[3], argv[4]);

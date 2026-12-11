@@ -87,6 +87,10 @@ if(early_stats_at LESS 0)
     message(FATAL_ERROR
         "combat_before_snapshot: BRCE before CSNP was not rejected with zero combat state\n${early_trace}")
 endif()
+if(early_trace MATCHES "event=network_client_combat ")
+    message(FATAL_ERROR
+        "combat_before_snapshot: rejected BRCE emitted a business trace\n${early_trace}")
+endif()
 
 set(ENV{CORE_APP_TEST_PSK} "${good_psk}")
 execute_process(
@@ -128,6 +132,81 @@ if(conflict_trace MATCHES
         "combat_conflicting_replay: conflicting health=92 was traced as committed\n${conflict_trace}")
 endif()
 
+set(expected_invalid_report
+    "remote_combat_invalid first=1 second=8 applied=0 errors=1 shots=0 damage=0 death=0 revive=0 duplicates=0 highwater=0 target=0 health_level=0 health=0 dead=0 valid=0 state_ok=1 state_target=4294967298 state_level=0 state_transaction=0 state_health=0 state_valid=0 state_dead=0 trace_clear=1")
+foreach(invalid_case IN ITEMS combat_wrong_outer_version combat_truncated
+        combat_trailing_zero combat_illegal_field)
+    set(invalid_port "${WORK_DIR}/${invalid_case}.port")
+    set(invalid_trace "${WORK_DIR}/production-${invalid_case}.trace")
+    set(ENV{CORE_APP_TEST_PSK} "${good_psk}")
+    execute_process(
+        COMMAND "${REMOTE_PEER}" "${invalid_port}" "${TLS_CERT}" "${TLS_KEY}" "${invalid_case}"
+        COMMAND "${CMAKE_COMMAND}"
+                -DCORE_APP=${CORE_APP}
+                -DPORT_FILE=${invalid_port}
+                -DCA_FILE=${TLS_CERT}
+                -DTRACE_FILE=${invalid_trace}
+                -DEXPECTED_RC=2
+                -P ${REMOTE_TEST_SOURCE_DIR}/test_core_app_remote_launch.cmake
+        RESULTS_VARIABLE invalid_results OUTPUT_VARIABLE invalid_out ERROR_VARIABLE invalid_err
+        TIMEOUT 120)
+    unset(ENV{CORE_APP_TEST_PSK})
+    list(GET invalid_results 0 invalid_peer_rc)
+    list(GET invalid_results 1 invalid_client_rc)
+    set(invalid_trace_text "")
+    if(EXISTS "${invalid_trace}")
+        file(READ "${invalid_trace}" invalid_trace_text)
+    endif()
+    if(NOT invalid_peer_rc EQUAL 0 OR NOT invalid_client_rc EQUAL 0)
+        message(FATAL_ERROR
+            "${invalid_case}: production peer=${invalid_peer_rc} launcher=${invalid_client_rc}\n"
+            "${invalid_out}\n${invalid_err}\n${invalid_trace_text}")
+    endif()
+    if(EXISTS "${invalid_port}")
+        message(FATAL_ERROR "${invalid_case}: production peer left its port file")
+    endif()
+    string(FIND "${invalid_trace_text}" "${expected_early_stats}" invalid_stats_at)
+    if(invalid_stats_at LESS 0)
+        message(FATAL_ERROR
+            "${invalid_case}: invalid BRCE did not preserve zero combat state\n${invalid_trace_text}")
+    endif()
+    if(invalid_trace_text MATCHES "event=network_client_combat ")
+        message(FATAL_ERROR
+            "${invalid_case}: invalid BRCE emitted a production business trace\n${invalid_trace_text}")
+    endif()
+
+    set(component_port "${WORK_DIR}/${invalid_case}-component.port")
+    set(component_report "${WORK_DIR}/${invalid_case}-component.report")
+    set(ENV{CORE_APP_TEST_PSK} "${good_psk}")
+    execute_process(
+        COMMAND "${REMOTE_PEER}" "${component_port}" "${TLS_CERT}" "${TLS_KEY}" "${invalid_case}"
+        COMMAND "${REMOTE_CLIENT}" "${component_port}" "${component_report}"
+                combat_invalid --ca "${TLS_CERT}"
+        RESULTS_VARIABLE component_results OUTPUT_VARIABLE component_out
+        ERROR_VARIABLE component_err TIMEOUT 120)
+    unset(ENV{CORE_APP_TEST_PSK})
+    list(GET component_results 0 component_peer_rc)
+    list(GET component_results 1 component_client_rc)
+    set(component_report_text "")
+    if(EXISTS "${component_report}")
+        file(READ "${component_report}" component_report_text)
+    endif()
+    if(NOT component_peer_rc EQUAL 0 OR NOT component_client_rc EQUAL 0)
+        message(FATAL_ERROR
+            "${invalid_case}: component peer=${component_peer_rc} client=${component_client_rc}\n"
+            "${component_out}\n${component_err}\n${component_report_text}")
+    endif()
+    if(EXISTS "${component_port}")
+        message(FATAL_ERROR "${invalid_case}: component peer left its port file")
+    endif()
+    string(FIND "${component_report_text}" "${expected_invalid_report}" component_report_at)
+    if(component_report_at LESS 0)
+        message(FATAL_ERROR
+            "${invalid_case}: component report did not prove INVALID/sticky-FAILED/zero state\n"
+            "${component_report_text}")
+    endif()
+endforeach()
+
 set(ENV{CORE_APP_TEST_PSK} "${good_psk}")
 execute_process(
     COMMAND "${REMOTE_PEER}" "${WORK_DIR}/combat_trace_failure.port"
@@ -151,4 +230,4 @@ endif()
 if(EXISTS "${WORK_DIR}/combat_trace_failure.port")
     message(FATAL_ERROR "combat_trace_failure: peer left its port file")
 endif()
-message(STATUS "production core_app BRCE receive, rejection, rebaseline, and trace failure passed")
+message(STATUS "core_app BRCE production CLI and component trace-failure checks passed")

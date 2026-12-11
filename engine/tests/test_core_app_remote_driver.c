@@ -248,6 +248,23 @@ static bool wait_port(const char *path, u16 *out_port) {
     return false;
 }
 
+static bool report_lacks_combat_business(FILE *report, const char *report_path) {
+    if (fflush(report) != 0) return false;
+    FILE *input = fopen(report_path, "rb");
+    if (!input) return false;
+    bool clear = true;
+    char line[2048];
+    while (fgets(line, sizeof(line), input)) {
+        if (strstr(line, "event=network_client_combat ")) {
+            clear = false;
+            break;
+        }
+    }
+    if (ferror(input) != 0) clear = false;
+    if (fclose(input) != 0) clear = false;
+    return clear;
+}
+
 static int run_auth(const char *port_path, const char *report_path, const char *ca_file) {
     FILE *report = fopen(report_path, "wb");
     if (!report) return 2;
@@ -571,6 +588,75 @@ static int run_trace_failure(const char *port_path, const char *report_path,
     return ok ? 0 : 1;
 }
 
+static int run_combat_invalid(const char *port_path, const char *report_path,
+                              const char *ca_file) {
+    FILE *report = fopen(report_path, "wb");
+    if (!report) return 2;
+    u16 port = 0u;
+    if (!wait_port(port_path, &port)) {
+        fprintf(report, "remote_combat_invalid error=port_timeout\n");
+        fclose(report);
+        return 1;
+    }
+    CoreAppRemoteConfig config = valid_config("127.0.0.1", port, ca_file);
+    if (!core_app_net_take_secret_env("CORE_APP_TEST_PSK", config.psk,
+                                      sizeof(config.psk))) {
+        fclose(report);
+        return 2;
+    }
+    CoreAppRemoteClient *client = core_app_remote_create(&config);
+    BreakRuntimeError connected = client ? core_app_remote_connect(client) : BREAK_RUNTIME_OOM;
+    BreakRuntimeError first = connected;
+    BreakRuntimeError second = connected;
+    if (connected == BREAK_RUNTIME_OK) {
+        first = core_app_remote_run(client, 0u, report);
+        second = core_app_remote_run(client, 0u, report);
+    }
+    CoreAppRemoteStats stats;
+    memset(&stats, 0, sizeof(stats));
+    core_app_remote_stats(client, &stats);
+    BreakOnlineHandle target_handle = {2u, 1u};
+    BreakNetEntityId target = break_aspect_aoi_id(target_handle);
+    CoreAppRemoteCombatState state;
+    bool state_ok = core_app_remote_combat_state(client, target, &state);
+    bool trace_clear = report_lacks_combat_business(report, report_path);
+    bool ok = connected == BREAK_RUNTIME_OK && first == BREAK_RUNTIME_INVALID &&
+              second == BREAK_RUNTIME_FAILED && stats.welcomes == 1u &&
+              stats.core_snapshots == 1u && stats.applied_packets == 0u &&
+              stats.protocol_errors == 1u && stats.combat_shots == 0u &&
+              stats.combat_damage_events == 0u && stats.combat_death_events == 0u &&
+              stats.combat_revive_events == 0u && stats.combat_duplicates == 0u &&
+              stats.combat_event_highwater == 0u && stats.combat_target == 0u &&
+              stats.combat_health_level == 0u && stats.combat_health == 0 &&
+              stats.combat_dead == 0u && stats.combat_health_valid == 0u && state_ok &&
+              state.target == target && state.level == 0u && state.transaction == 0u &&
+              state.health == 0 && state.valid == 0u && state.dead == 0u && trace_clear;
+    fprintf(report,
+            "remote_combat_invalid first=%d second=%d applied=%llu errors=%llu"
+            " shots=%llu damage=%llu death=%llu revive=%llu duplicates=%llu highwater=%llu"
+            " target=%llu health_level=%llu health=%d dead=%u valid=%u state_ok=%d"
+            " state_target=%llu state_level=%llu state_transaction=%llu state_health=%d"
+            " state_valid=%u state_dead=%u trace_clear=%d\n",
+            (int)first, (int)second, (unsigned long long)stats.applied_packets,
+            (unsigned long long)stats.protocol_errors,
+            (unsigned long long)stats.combat_shots,
+            (unsigned long long)stats.combat_damage_events,
+            (unsigned long long)stats.combat_death_events,
+            (unsigned long long)stats.combat_revive_events,
+            (unsigned long long)stats.combat_duplicates,
+            (unsigned long long)stats.combat_event_highwater,
+            (unsigned long long)stats.combat_target,
+            (unsigned long long)stats.combat_health_level, (int)stats.combat_health,
+            (unsigned int)stats.combat_dead, (unsigned int)stats.combat_health_valid,
+            (int)state_ok, (unsigned long long)state.target,
+            (unsigned long long)state.level, (unsigned long long)state.transaction,
+            (int)state.health, (unsigned int)state.valid, (unsigned int)state.dead,
+            (int)trace_clear);
+    fclose(report);
+    core_app_remote_destroy(client);
+    return ok ? 0 : 1;
+}
+
 static int run_combat_trace_failure(const char *port_path, const char *report_path,
                                     const char *ca_file) {
     FILE *report = fopen(report_path, "wb");
@@ -619,10 +705,10 @@ static int run_combat_trace_failure(const char *port_path, const char *report_pa
             (unsigned long long)stats.protocol_errors,
             (unsigned long long)stats.combat_damage_events,
             (unsigned long long)stats.combat_event_highwater,
-            (unsigned long long)stats.combat_target, stats.combat_health,
-            stats.combat_health_valid, state_ok ? 1 : 0,
+            (unsigned long long)stats.combat_target, (int)stats.combat_health,
+            (unsigned int)stats.combat_health_valid, (int)(state_ok ? 1 : 0),
             (unsigned long long)state.level, (unsigned long long)state.transaction,
-            state.health, state.dead);
+            (int)state.health, (unsigned int)state.dead);
     if (bad_trace) fclose(bad_trace);
     fclose(report);
     core_app_remote_destroy(client);
@@ -788,6 +874,9 @@ int main(int argc, char **argv) {
     if (argc == 6 && strcmp(argv[3], "trace_failure") == 0 && strcmp(argv[4], "--ca") == 0) {
         return run_trace_failure(argv[1], argv[2], argv[5]);
     }
+    if (argc == 6 && strcmp(argv[3], "combat_invalid") == 0 && strcmp(argv[4], "--ca") == 0) {
+        return run_combat_invalid(argv[1], argv[2], argv[5]);
+    }
     if (argc == 6 && strcmp(argv[3], "combat_trace_failure") == 0 &&
         strcmp(argv[4], "--ca") == 0) {
         return run_combat_trace_failure(argv[1], argv[2], argv[5]);
@@ -822,6 +911,7 @@ int main(int argc, char **argv) {
             "       test_core_app_remote_driver PORT_FILE REPORT world|reload --ca PATH --target N\n"
             "       test_core_app_remote_driver PORT_FILE REPORT failure --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT trace_failure --ca PATH\n"
+            "       test_core_app_remote_driver PORT_FILE REPORT combat_invalid --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT combat_trace_failure --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT send_failure|poller_mod|stats_failure --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT welcome_rejected|welcome_invalid --ca PATH\n");
