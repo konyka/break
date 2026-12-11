@@ -3459,7 +3459,8 @@ static bool net_on_voice(BreakConnectionKey connection, const BreakNetOwnedMessa
 
 /* Tells each newly authenticated peer the session number this server's
  * trace names it by. A send that fails is retried on the next pump. */
-static void net_send_welcomes(CoreAppNetTransport *t) {
+static bool net_send_welcomes(CoreAppNetTransport *t) {
+    bool sent_any = false;
     for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
         if (t->welcomed[i] || !net_slot_live(t, i)) continue;
         u8 wire[CORE_APP_SESSION_WELCOME_BYTES];
@@ -3473,12 +3474,14 @@ static void net_send_welcomes(CoreAppNetTransport *t) {
         if (sent == BREAK_NET_SEND_OK) {
             t->welcomed[i] = true;
             t->stats.session_welcomes_sent++;
+            sent_any = true;
         } else if (sent == BREAK_NET_SEND_OVERLOAD) {
             t->stats.send_overloads++;
         } else {
             t->stats.send_closed++;
         }
     }
+    return sent_any;
 }
 
 static void net_send_clock_replies(CoreAppNetTransport *t) {
@@ -3552,8 +3555,8 @@ static void net_send_pending(CoreAppNetTransport *t) {
     /* Unprocessed events may include a close for a key that a new
      * connection already reuses; hold snapshots until the queue is empty. */
     if (!break_net_reactor_event_queue_empty(t->reactor)) return;
-    net_send_welcomes(t);
-    net_aspect_sync_sendable(t);
+    bool newly_welcomed = net_send_welcomes(t);
+    if (!newly_welcomed) net_aspect_sync_sendable(t);
     net_send_voice_relay(t);
     net_send_clock_replies(t);
     if (t->producing) net_send_clock_requests(t);

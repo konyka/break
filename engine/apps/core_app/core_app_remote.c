@@ -1,6 +1,7 @@
 #include "core_app_remote.h"
 
 #include "core_app_network.h"
+#include "core_app_remote_aspect.h"
 #include "core_app_remote_combat.h"
 
 #include <core/trace_core_app.h>
@@ -37,6 +38,8 @@ struct CoreAppRemoteClient {
     BreakSessionManager *projectile_manager;
     BreakProjectileSession *projectile_receiver;
     CoreAppRemoteCombatMirror combat;
+    CoreAppRemoteAspectReceiver *aspect;
+    u64 combat_health_sequence;
     u64 accepted_level;
     u64 pending_world_epoch;
     u64 pending_world_delta;
@@ -653,6 +656,94 @@ static BreakRuntimeError remote_projectile_envelope(CoreAppRemoteClient *client,
     return BREAK_RUNTIME_OK;
 }
 
+static void remote_combat_convergence_update(CoreAppRemoteClient *client) {
+    CoreAppRemoteAspectState aspect;
+    u64 previous = client->stats.combat_aspect_converged;
+    memset(&aspect, 0, sizeof(aspect));
+    if (client->aspect) {
+        (void)core_app_remote_aspect_receiver_state(client->aspect, &aspect);
+    }
+    client->stats.combat_health_sequence = client->aspect ? client->combat_health_sequence : 0u;
+    client->stats.combat_aspect_converged = core_app_remote_combat_aspect_converged(
+        &client->combat, &aspect, client->combat_health_sequence);
+    if (client->stats.combat_aspect_converged && !previous) {
+        client->stats.combat_aspect_convergences++;
+    }
+}
+
+static BreakRuntimeError remote_combat_convergence_trace(CoreAppRemoteClient *client,
+                                                         u64 previous) {
+    CoreAppRemoteAspectState aspect;
+    if (!client->trace || previous == client->stats.combat_aspect_converged) {
+        return BREAK_RUNTIME_OK;
+    }
+    memset(&aspect, 0, sizeof(aspect));
+    if (client->aspect) {
+        (void)core_app_remote_aspect_receiver_state(client->aspect, &aspect);
+    }
+    if (break_trace_core_app_fprintf(
+            client->trace,
+            "COREAPPTRACE version=1 event=network_client_combat_convergence level=%llu"
+            " combat_health=%d combat_sequence=%llu aspect_health=%d aspect_sequence=%llu"
+            " converged=%u\n",
+            (unsigned long long)client->accepted_level, (int)client->combat.target.health,
+            (unsigned long long)client->combat_health_sequence, (int)aspect.health,
+            (unsigned long long)aspect.observed_sequence,
+            (unsigned int)client->stats.combat_aspect_converged) < 0) {
+        return BREAK_RUNTIME_FAILED;
+    }
+    return BREAK_RUNTIME_OK;
+}
+
+static BreakRuntimeError remote_aspect_envelope(CoreAppRemoteClient *client,
+                                                const BreakNetEnvelope *envelope) {
+    CoreAppRemoteAspectState before;
+    CoreAppRemoteAspectState after;
+    BreakRuntimeError result;
+    u64 previous;
+    memset(&before, 0, sizeof(before));
+    memset(&after, 0, sizeof(after));
+    if (client->accepted_level == 0u) {
+        client->stats.protocol_errors++;
+        return BREAK_RUNTIME_REJECTED;
+    }
+    if (client->aspect) {
+        (void)core_app_remote_aspect_receiver_state(client->aspect, &before);
+    }
+    if (!client->aspect) {
+        result = core_app_remote_aspect_open(&client->aspect, client->stats.session_id,
+                                             client->combat.source_id,
+                                             client->combat.target.target, envelope);
+    } else {
+        result = core_app_remote_aspect_accept(client->aspect, envelope);
+    }
+    core_app_remote_aspect_write_stats(client->aspect, &client->stats);
+    if (result != BREAK_RUNTIME_OK) {
+        client->stats.protocol_errors++;
+        return result;
+    }
+    if (!core_app_remote_aspect_receiver_state(client->aspect, &after)) {
+        return BREAK_RUNTIME_FAILED;
+    }
+    previous = client->stats.combat_aspect_converged;
+    remote_combat_convergence_update(client);
+    if (before.record_epoch != after.record_epoch || before.valid != after.valid) {
+        if (client->trace &&
+            break_trace_core_app_fprintf(
+                client->trace,
+                "COREAPPTRACE version=1 event=network_client_aspect target=%llu epoch=%llu"
+                " sequence=%llu health=%d flags=%u valid=%u converged=%u\n",
+                (unsigned long long)after.target,
+                (unsigned long long)after.record_epoch,
+                (unsigned long long)after.observed_sequence, (int)after.health,
+                (unsigned int)after.flags, (unsigned int)after.valid,
+                (unsigned int)client->stats.combat_aspect_converged) < 0) {
+            return BREAK_RUNTIME_FAILED;
+        }
+    }
+    return remote_combat_convergence_trace(client, previous);
+}
+
 static BreakRuntimeError remote_combat_envelope(CoreAppRemoteClient *client,
                                                 const BreakNetEnvelope *envelope) {
     BreakCombatEvent event;
@@ -676,6 +767,13 @@ static BreakRuntimeError remote_combat_envelope(CoreAppRemoteClient *client,
         return result;
     }
     if (client->combat.duplicates != duplicates) return BREAK_RUNTIME_OK;
+    if (event.kind != BREAK_COMBAT_EVENT_SHOT) {
+        u64 previous = client->stats.combat_aspect_converged;
+        client->combat_health_sequence = envelope->sequence;
+        remote_combat_convergence_update(client);
+        result = remote_combat_convergence_trace(client, previous);
+        if (result != BREAK_RUNTIME_OK) return result;
+    }
     if (client->trace) {
         const CoreAppRemoteCombatState *state = &client->combat.target;
         const char *kind = event.kind == BREAK_COMBAT_EVENT_SHOT ? "shot" :
@@ -882,6 +980,9 @@ static BreakRuntimeError remote_core_snapshot(CoreAppRemoteClient *client,
                                                             snapshot->level_generation);
         core_app_remote_combat_mirror_write_stats(&client->combat, &client->stats);
         if (result != BREAK_RUNTIME_OK) return result;
+        client->combat_health_sequence = 0u;
+        client->stats.combat_health_sequence = 0u;
+        client->stats.combat_aspect_converged = 0u;
     } else if (snapshot->level_generation < client->accepted_level) {
         client->stats.protocol_errors++;
         return BREAK_RUNTIME_STALE;
@@ -923,6 +1024,25 @@ static BreakRuntimeError remote_core_snapshot(CoreAppRemoteClient *client,
                     " level=%llu health_valid=%u\n",
                     (unsigned long long)snapshot->level_generation,
                     (unsigned int)client->stats.combat_health_valid) < 0) {
+                return BREAK_RUNTIME_FAILED;
+            }
+        }
+        client->combat_health_sequence = 0u;
+        client->stats.combat_health_sequence = 0u;
+        client->stats.combat_aspect_converged = 0u;
+        core_app_remote_aspect_invalidate(client->aspect);
+        core_app_remote_aspect_write_stats(client->aspect, &client->stats);
+        if (client->aspect && client->trace) {
+            CoreAppRemoteAspectState invalidated;
+            memset(&invalidated, 0, sizeof(invalidated));
+            (void)core_app_remote_aspect_receiver_state(client->aspect, &invalidated);
+            if (break_trace_core_app_fprintf(
+                    client->trace,
+                    "COREAPPTRACE version=1 event=network_client_combat_aspect_rebaseline"
+                    " level=%llu valid=%u converged=%u\n",
+                    (unsigned long long)snapshot->level_generation,
+                    (unsigned int)invalidated.valid,
+                    (unsigned int)client->stats.combat_aspect_converged) < 0) {
                 return BREAK_RUNTIME_FAILED;
             }
         }
@@ -1081,6 +1201,9 @@ static BreakRuntimeError remote_dispatch(CoreAppRemoteClient *client,
             return BREAK_RUNTIME_INVALID;
         }
         return remote_core_snapshot(client, &snapshot);
+    }
+    if (envelope->message_id == BREAK_NET_MESSAGE_ID_REPLICATION_FRAGMENT) {
+        return remote_aspect_envelope(client, envelope);
     }
     if (envelope->message_id == BREAK_NET_MESSAGE_ID_COMBAT_EVENT) {
         return remote_combat_envelope(client, envelope);
@@ -1256,6 +1379,8 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             client->failed = true;
         }
     }
+    core_app_remote_aspect_write_stats(client->aspect, &client->stats);
+    client->stats.combat_health_sequence = client->aspect ? client->combat_health_sequence : 0u;
     if (trace &&
         break_trace_core_app_fprintf(
             trace,
@@ -1268,7 +1393,13 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             " combat_shots=%llu combat_damage_events=%llu combat_death_events=%llu"
             " combat_revive_events=%llu combat_duplicates=%llu combat_event_highwater=%llu"
             " combat_target=%llu combat_health_level=%llu combat_health=%d combat_dead=%u"
-            " combat_health_valid=%u\n",
+            " combat_health_valid=%u aspect_initializations=%llu aspect_applied_packets=%llu"
+            " aspect_rejected_packets=%llu aspect_drained_packets=%llu"
+            " aspect_duplicate_fragments=%llu aspect_pending_bytes=%llu"
+            " aspect_pending_completions=%llu aspect_target=%llu aspect_record_epoch=%llu"
+            " aspect_observed_sequence=%llu aspect_health=%d aspect_flags=%u"
+            " aspect_health_valid=%u combat_health_sequence=%llu combat_aspect_converged=%llu"
+            " combat_aspect_convergences=%llu\n",
             (unsigned long long)client->stats.session_id,
             (unsigned long long)client->stats.level_generation,
             (unsigned long long)client->stats.snapshot_id,
@@ -1297,7 +1428,22 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             (unsigned long long)client->stats.combat_target,
             (unsigned long long)client->stats.combat_health_level,
             (int)client->stats.combat_health, (unsigned int)client->stats.combat_dead,
-            (unsigned int)client->stats.combat_health_valid) < 0 &&
+            (unsigned int)client->stats.combat_health_valid,
+            (unsigned long long)client->stats.aspect_initializations,
+            (unsigned long long)client->stats.aspect_applied_packets,
+            (unsigned long long)client->stats.aspect_rejected_packets,
+            (unsigned long long)client->stats.aspect_drained_packets,
+            (unsigned long long)client->stats.aspect_duplicate_fragments,
+            (unsigned long long)client->stats.aspect_pending_bytes,
+            (unsigned long long)client->stats.aspect_pending_completions,
+            (unsigned long long)client->stats.aspect_target,
+            (unsigned long long)client->stats.aspect_record_epoch,
+            (unsigned long long)client->stats.aspect_observed_sequence,
+            (int)client->stats.aspect_health, (unsigned int)client->stats.aspect_flags,
+            (unsigned int)client->stats.aspect_health_valid,
+            (unsigned long long)client->stats.combat_health_sequence,
+            (unsigned long long)client->stats.combat_aspect_converged,
+            (unsigned long long)client->stats.combat_aspect_convergences) < 0 &&
         result == BREAK_RUNTIME_OK) {
         result = BREAK_RUNTIME_FAILED;
         client->failed = true;
@@ -1320,6 +1466,14 @@ bool core_app_remote_combat_state(const CoreAppRemoteClient *client,
     return core_app_remote_combat_mirror_state(&client->combat, target, out);
 }
 
+bool core_app_remote_aspect_state(const CoreAppRemoteClient *client,
+                                  BreakNetEntityId target,
+                                  CoreAppRemoteAspectState *out) {
+    if (out) memset(out, 0, sizeof(*out));
+    if (!client || !out || target != client->combat.target.target) return false;
+    return core_app_remote_aspect_receiver_state(client->aspect, out);
+}
+
 void core_app_remote_stats(const CoreAppRemoteClient *client, CoreAppRemoteStats *out) {
     if (!out) return;
     if (client) {
@@ -1335,6 +1489,8 @@ void core_app_remote_stats(const CoreAppRemoteClient *client, CoreAppRemoteStats
 
 void core_app_remote_destroy(CoreAppRemoteClient *client) {
     if (!client) return;
+    core_app_remote_aspect_destroy(client->aspect);
+    client->aspect = NULL;
     break_session_manager_destroy(client->projectile_manager);
     client->projectile_manager = NULL;
     if (break_projectile_session_destroy(client->projectile_receiver) !=

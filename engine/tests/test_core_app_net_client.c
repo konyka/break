@@ -17,6 +17,7 @@
  * without creating a receiver of its own; "combat-projectile-fire-only-reload"
  * completes one shot in each of two generations over the same connection;
  * "combat-projectile-fire-only-inflight" changes level with the first shot active;
+ * fire-only modes use CORE_APP_TEST_REMOTE_COMBAT_TRACE as a bounded convergence barrier;
  * "combat" exchanges authenticated BRCF requests and BRCE/Aspect results with the combat server;
  * "world" exchanges
  * BRWD/BRWC packets with the optional World transport; "prediction" sends
@@ -263,6 +264,51 @@ static bool wait_receiver_clock_offset(const char *path, u64 session) {
                 char *samples = strstr(line, " samples=4");
                 if (strstr(line, expected) && samples &&
                     (samples[10] == '\n' || samples[10] == '\r' || samples[10] == '\0')) {
+                    found = true;
+                }
+                used = 0u;
+            }
+        }
+        if (!found) {
+            struct timespec pause = {0, 1000000L};
+            nanosleep(&pause, NULL);
+        }
+    }
+    if (file) fclose(file);
+    return found;
+}
+
+static bool wait_remote_aspect_converged(const char *path, u64 expected_level) {
+    char expected[128];
+    const char *suffix = " converged=1\n";
+    size_t suffix_size = strlen(suffix);
+    u64 deadline;
+    FILE *file = NULL;
+    char line[2048];
+    size_t used = 0u;
+    bool found = false;
+    if (!path || path[0] == '\0' || expected_level == 0u) return false;
+    snprintf(expected, sizeof(expected),
+             "event=network_client_combat_convergence level=%llu ",
+             (unsigned long long)expected_level);
+    deadline = now_ms() + 30000u;
+    while (!found && now_ms() < deadline) {
+        if (!file) file = fopen(path, "rb");
+        if (file) {
+            while (!found) {
+                char *got = fgets(line + used, (int)(sizeof(line) - used), file);
+                if (!got) {
+                    clearerr(file);
+                    break;
+                }
+                used += strlen(line + used);
+                if (used == 0u || line[used - 1u] != '\n') {
+                    if (used < sizeof(line) - 1u) continue;
+                    used = 0u;
+                    continue;
+                }
+                if (strstr(line, expected) && used >= suffix_size &&
+                    strcmp(line + used - suffix_size, suffix) == 0) {
                     found = true;
                 }
                 used = 0u;
@@ -2360,6 +2406,9 @@ static void scenario_combat_projectile_fire_only_mode(const char *server_trace,
     bool closed = false;
     bool launcher_eof = false;
     bool reset_after_stop = false;
+    const char *remote_trace = getenv("CORE_APP_TEST_REMOTE_COMBAT_TRACE");
+    check(remote_trace && remote_trace[0] != '\0', "fire_only_remote_trace_config");
+    if (!remote_trace || remote_trace[0] == '\0') goto report;
     check(!combat_fire_only_frame_ready(100u, 99u), "fire_only_frame_regression_rejected");
     check(combat_fire_only_frame_ready(100u, 125u), "fire_only_frame_boundary_accepted");
     check_fire_only_receive_failure();
@@ -2446,6 +2495,17 @@ static void scenario_combat_projectile_fire_only_mode(const char *server_trace,
             check(ready, "fire_only_second_retire");
             if (!ready) goto report;
         }
+    }
+    if (mode == COMBAT_FIRE_ONLY_ONCE && fire_sent == 1u) {
+        ready = combat_fire_only_wait_retire(&client, 1u, &closed);
+        check(ready, "fire_only_single_retire");
+        if (!ready) goto report;
+    }
+    if (fire_sent == expected_fires) {
+        ready = wait_remote_aspect_converged(
+            remote_trace, mode == COMBAT_FIRE_ONLY_ONCE ? 1u : 2u);
+        check(ready, "fire_only_remote_aspect_converged");
+        if (!ready) goto report;
     }
     if (fire_sent == expected_fires) {
         u64 deadline = now_ms() + 60000u;

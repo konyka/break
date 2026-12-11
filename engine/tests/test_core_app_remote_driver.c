@@ -95,6 +95,8 @@ static int self_test(const char *report_path) {
     CoreAppRemoteStats stats;
     CoreAppRemoteCombatState state;
     CoreAppRemoteCombatState zero_state;
+    CoreAppRemoteAspectState aspect_state;
+    CoreAppRemoteAspectState zero_aspect_state;
     BreakOnlineHandle target_handle = {2u, 1u};
     BreakNetEntityId target = break_aspect_aoi_id(target_handle);
     char host[32];
@@ -172,6 +174,29 @@ static int self_test(const char *report_path) {
                                  state.transaction == 0u && state.health == 0 &&
                                  state.dead == 0u && state.valid == 0u,
                              "combat_state_known_target_invalid");
+    memset(&zero_aspect_state, 0, sizeof(zero_aspect_state));
+    memset(&aspect_state, 0xa5, sizeof(aspect_state));
+    failures += report_check(report,
+                             !core_app_remote_aspect_state(NULL, target, &aspect_state) &&
+                                 memcmp(&aspect_state, &zero_aspect_state,
+                                        sizeof(aspect_state)) == 0,
+                             "aspect_state_null_client_atomic");
+    failures += report_check(report,
+                             !core_app_remote_aspect_state(client, target, NULL) &&
+                                 !core_app_remote_aspect_state(NULL, target, NULL),
+                             "aspect_state_null_output");
+    memset(&aspect_state, 0xa5, sizeof(aspect_state));
+    failures += report_check(report,
+                             !core_app_remote_aspect_state(client, target + 1u, &aspect_state) &&
+                                 memcmp(&aspect_state, &zero_aspect_state,
+                                        sizeof(aspect_state)) == 0,
+                             "aspect_state_unknown_target_atomic");
+    memset(&aspect_state, 0xa5, sizeof(aspect_state));
+    failures += report_check(report,
+                             !core_app_remote_aspect_state(client, target, &aspect_state) &&
+                                 memcmp(&aspect_state, &zero_aspect_state,
+                                        sizeof(aspect_state)) == 0,
+                             "aspect_state_without_receiver");
     failures += report_check(report, core_app_remote_connect(NULL) == BREAK_RUNTIME_INVALID,
                              "connect_null");
     failures += report_check(report, core_app_remote_step(NULL) == BREAK_RUNTIME_INVALID,
@@ -256,6 +281,25 @@ static bool report_lacks_combat_business(FILE *report, const char *report_path) 
     char line[2048];
     while (fgets(line, sizeof(line), input)) {
         if (strstr(line, "event=network_client_combat ")) {
+            clear = false;
+            break;
+        }
+    }
+    if (ferror(input) != 0) clear = false;
+    if (fclose(input) != 0) clear = false;
+    return clear;
+}
+
+static bool report_lacks_aspect_business(FILE *report, const char *report_path) {
+    if (fflush(report) != 0) return false;
+    FILE *input = fopen(report_path, "rb");
+    if (!input) return false;
+    bool clear = true;
+    char line[2048];
+    while (fgets(line, sizeof(line), input)) {
+        if (strstr(line, "event=network_client_aspect ") ||
+            strstr(line, "event=network_client_combat_convergence ") ||
+            strstr(line, "event=network_client_combat_aspect_rebaseline ")) {
             clear = false;
             break;
         }
@@ -715,6 +759,165 @@ static int run_combat_trace_failure(const char *port_path, const char *report_pa
     return ok ? 0 : 1;
 }
 
+static bool driver_aspect_stats_zero(const CoreAppRemoteStats *stats) {
+    return stats->aspect_initializations == 0u && stats->aspect_applied_packets == 0u &&
+           stats->aspect_rejected_packets == 0u && stats->aspect_drained_packets == 0u &&
+           stats->aspect_duplicate_fragments == 0u && stats->aspect_pending_bytes == 0u &&
+           stats->aspect_pending_completions == 0u && stats->aspect_target == 0u &&
+           stats->aspect_record_epoch == 0u && stats->aspect_observed_sequence == 0u &&
+           stats->aspect_health == 0 && stats->aspect_flags == 0u &&
+           stats->aspect_health_valid == 0u && stats->combat_health_sequence == 0u &&
+           stats->combat_aspect_converged == 0u && stats->combat_aspect_convergences == 0u;
+}
+
+static int run_aspect_protocol(const char *port_path, const char *report_path,
+                               const char *ca_file, bool early) {
+    FILE *report = fopen(report_path, "wb");
+    if (!report) return 2;
+    u16 port = 0u;
+    if (!wait_port(port_path, &port)) {
+        fprintf(report, "remote_aspect_protocol error=port_timeout\n");
+        fclose(report);
+        return 1;
+    }
+    CoreAppRemoteConfig config = valid_config("127.0.0.1", port, ca_file);
+    if (!core_app_net_take_secret_env("CORE_APP_TEST_PSK", config.psk,
+                                      sizeof(config.psk))) {
+        fclose(report);
+        return 2;
+    }
+    CoreAppRemoteClient *client = core_app_remote_create(&config);
+    BreakRuntimeError connected = client ? core_app_remote_connect(client) : BREAK_RUNTIME_OOM;
+    BreakRuntimeError first = connected;
+    BreakRuntimeError rerun = connected;
+    if (connected == BREAK_RUNTIME_OK) {
+        first = core_app_remote_run(client, 0u, report);
+        rerun = core_app_remote_run(client, 0u, report);
+    }
+    CoreAppRemoteStats stats;
+    memset(&stats, 0, sizeof(stats));
+    core_app_remote_stats(client, &stats);
+    bool trace_clear = report_lacks_combat_business(report, report_path) &&
+                       report_lacks_aspect_business(report, report_path);
+    bool ok = connected == BREAK_RUNTIME_OK &&
+              first == (early ? BREAK_RUNTIME_REJECTED : BREAK_RUNTIME_INVALID) &&
+              rerun == BREAK_RUNTIME_FAILED && stats.welcomes == 1u &&
+              stats.core_snapshots == (early ? 0u : 1u) && stats.applied_packets == 0u &&
+              stats.protocol_errors == 1u && stats.combat_shots == 0u &&
+              stats.combat_damage_events == 0u && stats.combat_death_events == 0u &&
+              stats.combat_revive_events == 0u && stats.combat_event_highwater == 0u &&
+              stats.combat_target == 0u && stats.combat_health_valid == 0u &&
+              driver_aspect_stats_zero(&stats) && trace_clear;
+    fprintf(report,
+            "remote_aspect_protocol mode=%s first=%d rerun=%d errors=%llu snapshots=%llu"
+            " applied=%llu aspect_initializations=%llu aspect_applied=%llu aspect_rejected=%llu"
+            " aspect_drained=%llu aspect_target=%llu aspect_record_epoch=%llu"
+            " aspect_observed_sequence=%llu aspect_health=%d aspect_flags=%u aspect_valid=%u"
+            " combat_health_sequence=%llu converged=%llu convergences=%llu trace_clear=%d\n",
+            early ? "aspect_early" : "aspect_schema", (int)first, (int)rerun,
+            (unsigned long long)stats.protocol_errors,
+            (unsigned long long)stats.core_snapshots,
+            (unsigned long long)stats.applied_packets,
+            (unsigned long long)stats.aspect_initializations,
+            (unsigned long long)stats.aspect_applied_packets,
+            (unsigned long long)stats.aspect_rejected_packets,
+            (unsigned long long)stats.aspect_drained_packets,
+            (unsigned long long)stats.aspect_target,
+            (unsigned long long)stats.aspect_record_epoch,
+            (unsigned long long)stats.aspect_observed_sequence,
+            (int)stats.aspect_health, (unsigned int)stats.aspect_flags,
+            (unsigned int)stats.aspect_health_valid,
+            (unsigned long long)stats.combat_health_sequence,
+            (unsigned long long)stats.combat_aspect_converged,
+            (unsigned long long)stats.combat_aspect_convergences, trace_clear ? 1 : 0);
+    fprintf(report, "client failures=%d\n", ok ? 0 : 1);
+    fclose(report);
+    core_app_remote_destroy(client);
+    return ok ? 0 : 1;
+}
+
+static int run_aspect_trace_failure(const char *port_path, const char *report_path,
+                                    const char *ca_file) {
+    FILE *report = fopen(report_path, "wb");
+    if (!report) return 2;
+    u16 port = 0u;
+    if (!wait_port(port_path, &port)) {
+        fprintf(report, "remote_aspect_trace_failure error=port_timeout\n");
+        fclose(report);
+        return 1;
+    }
+    CoreAppRemoteConfig config = valid_config("127.0.0.1", port, ca_file);
+    if (!core_app_net_take_secret_env("CORE_APP_TEST_PSK", config.psk,
+                                      sizeof(config.psk))) {
+        fclose(report);
+        return 2;
+    }
+    FILE *bad_trace = fopen(ca_file, "rb");
+    CoreAppRemoteClient *client = core_app_remote_create(&config);
+    BreakRuntimeError connected = client && bad_trace ? core_app_remote_connect(client)
+                                                      : BREAK_RUNTIME_OOM;
+    BreakRuntimeError first = connected;
+    BreakRuntimeError rerun = connected;
+    if (connected == BREAK_RUNTIME_OK) {
+        first = core_app_remote_run(client, 0u, bad_trace);
+        rerun = core_app_remote_run(client, 0u, bad_trace);
+    }
+    CoreAppRemoteStats stats;
+    memset(&stats, 0, sizeof(stats));
+    core_app_remote_stats(client, &stats);
+    CoreAppRemoteAspectState aspect_state;
+    memset(&aspect_state, 0, sizeof(aspect_state));
+    bool aspect_state_ok = core_app_remote_aspect_state(client, 4294967298u, &aspect_state);
+    bool ok = connected == BREAK_RUNTIME_OK && first == BREAK_RUNTIME_FAILED &&
+              rerun == BREAK_RUNTIME_FAILED && stats.welcomes == 1u &&
+              stats.core_snapshots == 1u && stats.applied_packets == 0u &&
+              stats.protocol_errors == 0u && stats.combat_health_valid == 0u &&
+              stats.aspect_initializations == 1u && stats.aspect_applied_packets == 1u &&
+              stats.aspect_rejected_packets == 0u && stats.aspect_drained_packets == 1u &&
+              stats.aspect_pending_bytes == 0u && stats.aspect_pending_completions == 0u &&
+              stats.aspect_target == 4294967298u && stats.aspect_record_epoch == 1u &&
+              stats.aspect_observed_sequence != 0u && stats.aspect_health == 93 &&
+              stats.aspect_flags == 0u && stats.aspect_health_valid == 1u &&
+              stats.combat_health_sequence == 0u && stats.combat_aspect_converged == 0u &&
+              stats.combat_aspect_convergences == 0u && aspect_state_ok &&
+              aspect_state.target == 4294967298u && aspect_state.record_epoch == 1u &&
+              aspect_state.observed_sequence == stats.aspect_observed_sequence &&
+              aspect_state.health == 93 && aspect_state.flags == 0u &&
+              aspect_state.valid == 1u;
+    fprintf(report,
+            "remote_aspect_trace_failure first=%d rerun=%d errors=%llu applied=%llu"
+            " aspect_initializations=%llu aspect_applied=%llu aspect_rejected=%llu"
+            " aspect_drained=%llu aspect_target=%llu aspect_record_epoch=%llu"
+            " aspect_observed_sequence=%llu aspect_health=%d aspect_flags=%u aspect_valid=%u"
+            " combat_health_sequence=%llu converged=%llu convergences=%llu state_ok=%d"
+            " state_target=%llu state_epoch=%llu state_sequence=%llu state_health=%d"
+            " state_flags=%u state_valid=%u\n",
+            (int)first, (int)rerun, (unsigned long long)stats.protocol_errors,
+            (unsigned long long)stats.applied_packets,
+            (unsigned long long)stats.aspect_initializations,
+            (unsigned long long)stats.aspect_applied_packets,
+            (unsigned long long)stats.aspect_rejected_packets,
+            (unsigned long long)stats.aspect_drained_packets,
+            (unsigned long long)stats.aspect_target,
+            (unsigned long long)stats.aspect_record_epoch,
+            (unsigned long long)stats.aspect_observed_sequence,
+            (int)stats.aspect_health, (unsigned int)stats.aspect_flags,
+            (unsigned int)stats.aspect_health_valid,
+            (unsigned long long)stats.combat_health_sequence,
+            (unsigned long long)stats.combat_aspect_converged,
+            (unsigned long long)stats.combat_aspect_convergences, aspect_state_ok ? 1 : 0,
+            (unsigned long long)aspect_state.target,
+            (unsigned long long)aspect_state.record_epoch,
+            (unsigned long long)aspect_state.observed_sequence,
+            (int)aspect_state.health, (unsigned int)aspect_state.flags,
+            (unsigned int)aspect_state.valid);
+    fprintf(report, "client failures=%d\n", ok ? 0 : 1);
+    if (bad_trace) fclose(bad_trace);
+    fclose(report);
+    core_app_remote_destroy(client);
+    return ok ? 0 : 1;
+}
+
 static int run_send_failure(const char *port_path, const char *report_path,
                             const char *ca_file) {
     FILE *report = fopen(report_path, "wb");
@@ -881,6 +1084,16 @@ int main(int argc, char **argv) {
         strcmp(argv[4], "--ca") == 0) {
         return run_combat_trace_failure(argv[1], argv[2], argv[5]);
     }
+    if (argc == 6 && (strcmp(argv[3], "aspect_early") == 0 ||
+                      strcmp(argv[3], "aspect_schema") == 0) &&
+        strcmp(argv[4], "--ca") == 0) {
+        return run_aspect_protocol(argv[1], argv[2], argv[5],
+                                   strcmp(argv[3], "aspect_early") == 0);
+    }
+    if (argc == 6 && strcmp(argv[3], "aspect_trace_failure") == 0 &&
+        strcmp(argv[4], "--ca") == 0) {
+        return run_aspect_trace_failure(argv[1], argv[2], argv[5]);
+    }
     if (argc == 6 && strcmp(argv[3], "send_failure") == 0 && strcmp(argv[4], "--ca") == 0) {
         return run_send_failure(argv[1], argv[2], argv[5]);
     }
@@ -913,6 +1126,8 @@ int main(int argc, char **argv) {
             "       test_core_app_remote_driver PORT_FILE REPORT trace_failure --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT combat_invalid --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT combat_trace_failure --ca PATH\n"
+            "       test_core_app_remote_driver PORT_FILE REPORT aspect_early|aspect_schema --ca PATH\n"
+            "       test_core_app_remote_driver PORT_FILE REPORT aspect_trace_failure --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT send_failure|poller_mod|stats_failure --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT welcome_rejected|welcome_invalid --ca PATH\n");
     return 2;

@@ -2063,13 +2063,18 @@ if(CORE_APP_ENABLE_NETWORK AND BREAK_ENABLE_SNOWFLAKE)
         src/core/clock_offset.c src/platform/keyring_lock.c src/network/break_lag_compensation.c)
     target_link_libraries(core_app PRIVATE break_combat break_net break_online break_ecs_replication
         core_app_character_prediction)
+    add_library(core_app_remote_aspect STATIC apps/core_app/core_app_remote_aspect.c)
+    set_property(TARGET core_app_remote_aspect PROPERTY C_STANDARD 11)
+    target_include_directories(core_app_remote_aspect PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
+    target_link_libraries(core_app_remote_aspect PUBLIC break_net break_online)
     add_library(core_app_remote STATIC apps/core_app/core_app_remote.c)
     set_property(TARGET core_app_remote PROPERTY C_STANDARD 11)
     target_include_directories(core_app_remote PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
     target_link_libraries(core_app_remote PUBLIC
         break_net break_ecs_replication break_projectile_session core_app_network engine
-        core_app_remote_combat break_online)
+        core_app_remote_combat core_app_remote_aspect break_online)
     target_link_libraries(core_app PRIVATE core_app_remote)
     target_compile_definitions(core_app PRIVATE CORE_APP_NET_TRANSPORT=1)
     target_compile_definitions(core_app_runtime PRIVATE CORE_APP_NET_TRANSPORT=1)
@@ -6570,12 +6575,6 @@ endif()
         target_compile_definitions(test_core_app_net_client PRIVATE _POSIX_C_SOURCE=200809L)
         target_link_libraries(test_core_app_net_client PRIVATE core_app_network break_combat
             break_projectile_session break_net core_app_character_prediction break_online m)
-        add_library(core_app_remote_aspect STATIC EXCLUDE_FROM_ALL
-            apps/core_app/core_app_remote_aspect.c)
-        set_property(TARGET core_app_remote_aspect PROPERTY C_STANDARD 11)
-        target_include_directories(core_app_remote_aspect PUBLIC
-            ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
-        target_link_libraries(core_app_remote_aspect PUBLIC break_net break_online)
         add_executable(test_core_app_remote_aspect tests/test_core_app_remote_aspect.c)
         set_property(TARGET test_core_app_remote_aspect PROPERTY C_STANDARD 11)
         target_include_directories(test_core_app_remote_aspect PRIVATE
@@ -6591,7 +6590,7 @@ endif()
             ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
         target_link_libraries(core_app_remote_test PUBLIC
             break_net break_ecs_replication break_projectile_session core_app_network engine
-            core_app_remote_combat break_online)
+            core_app_remote_combat core_app_remote_aspect break_online)
         target_compile_definitions(core_app_remote_test PUBLIC CORE_APP_REMOTE_TESTING=1)
         add_executable(test_core_app_remote_driver tests/test_core_app_remote_driver.c)
         set_property(TARGET test_core_app_remote_driver PROPERTY C_STANDARD 11)
@@ -6657,6 +6656,17 @@ endif()
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_remote_combat.cmake)
         set_tests_properties(test_core_app_network_remote_combat PROPERTIES
             LABELS "network;snowflake;core_app;combat" TIMEOUT 180)
+        add_test(NAME test_core_app_network_remote_combat_aspect
+            COMMAND ${CMAKE_COMMAND}
+                -DCORE_APP=$<TARGET_FILE:core_app>
+                -DREMOTE_PEER=$<TARGET_FILE:test_core_app_remote_peer>
+                -DREMOTE_CLIENT=$<TARGET_FILE:test_core_app_remote_driver>
+                -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/core_app_network_remote_combat_aspect
+                -DTLS_CERT=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_cert.pem
+                -DTLS_KEY=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_key.pem
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_remote_combat_aspect.cmake)
+        set_tests_properties(test_core_app_network_remote_combat_aspect PROPERTIES
+            LABELS "network;snowflake;core_app;combat;aspect" TIMEOUT 180)
         add_test(NAME test_core_app_network_remote_projectile_production
             COMMAND ${CMAKE_COMMAND}
                 -DCORE_APP=$<TARGET_FILE:core_app>
