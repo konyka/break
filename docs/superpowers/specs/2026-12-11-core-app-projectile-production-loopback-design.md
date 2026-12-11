@@ -2,7 +2,7 @@
 
 日期：2026-12-11
 
-状态：Tasks 1–2 与最终 whole-branch 评审修复已完成；Task 3 的 focused、fuzz、ASan+UBSan/LSan、直接/canonical TSan、no-tests、普通/显式 fuzz 构建、完整 656 项和仓库合同已有最终代码证据。真实生产组合 TSan 因既有 server Lua longjmp 环境边界为 NOT RUN，不能算作通过。仅验证提交、最终 HEAD 合同、最终状态事务和推送/远端交付仍 PENDING。只覆盖一个受控双连接场景中的一发非致死弹丸，不构成通用多人身份、完整战斗客户端或完整 CryENGINE parity 声明。
+状态：Tasks 1–2 与最终 whole-branch 评审修复已完成；Task 3 的 focused、fuzz、ASan+UBSan/LSan、直接/canonical TSan、no-tests、普通/显式 fuzz 构建、完整 656 项和仓库合同已有最终代码证据。真实生产组合 TSan 因既有 server Lua longjmp 环境边界为 NOT RUN，不能算作通过。首轮验证提交 `11883279c728c92a3b2703b8da8bbc2d9f6cfd8b` 的三项最终 HEAD 合同及 fast-forward 远端交付已完成；当前执行 Step 6 最终状态事务。只覆盖一个受控双连接场景中的一发非致死弹丸，不构成通用多人身份、完整战斗客户端或完整 CryENGINE parity 声明。
 
 ## 1. 当前事实与目标
 
@@ -223,4 +223,8 @@ Tasks 1–2 初始精确 focused 命令在评审修复前实测 **17/17 PASS、0
 
 TSan 直接 receiver **10/10**、Session **36/36**、replica **10/10**；canonical production-client/canonical-peer `test_core_app_network_remote_projectile` 为 **1/1 PASS（0.27 秒）**。真实 production-server/production-client TSan **NOT RUN（无通过证据）**：既有 GCC 16 树和新 Clang 23.1.6 树都在 server Lua `longjmp` 处以 `can't find longjmp buf` 中止，server exit 66 且尚未达到 receiver READY。原始日志为 `build-combat-tsan/production-loopback-final/05-remote-ctest.log` 与 `build-baseline/production-loopback-final/06-clang-tsan-production.log`。这是既有 Fedora/glibc 全进程环境边界，不是 BRPJ 断言失败、SKIP 或 PASS；不得据此宣称所有本地 sanitizer 或全进程 Lua/core_app 已通过。
 
-默认与 Snowflake-enabled no-tests、完整普通构建和显式 fuzz targets 均通过，仅有既有 Lua `tmpnam` 警告；默认 no-tests `core_app` 在全量后再次构建成功。未过滤 CTest 实测 **656 = 652 PASS + 4 个既有 SKIP + 0 FAIL（372.63 秒）**，skip 不计 PASS；仓库命名、源码编码和 CI 执行语义 **3/3 PASS（3.60 秒）**，`git diff --check` 通过。仅验证提交、最终 HEAD 合同、最终状态事务、fast-forward 推送、完整远端 SHA、Actions/CI 和 PR 查询仍 **PENDING**；macOS Snowflake 34 项仍只是选择配置，不是远端执行。
+默认与 Snowflake-enabled no-tests、完整普通构建和显式 fuzz targets 均通过，仅有既有 Lua `tmpnam` 警告；默认 no-tests `core_app` 在全量后再次构建成功。未过滤 CTest 实测 **656 = 652 PASS + 4 个既有 SKIP + 0 FAIL（372.63 秒）**，skip 不计 PASS；仓库命名、源码编码和 CI 执行语义 **3/3 PASS（3.60 秒）**，`git diff --check` 通过。
+
+首轮验证提交 `11883279c728c92a3b2703b8da8bbc2d9f6cfd8b` 的 crash-build/contract-compat/CTest-config 为 **3/3 PASS（166.44 秒）**，原始日志为 `build-baseline/production-loopback-final/14-final-head-contract-11883279.log`。推送前远端 `f8fc69a8ae8a61ef1da2a1319bc1026a889dc20a` 是本地祖先且工作区干净；fast-forward 后远端为 `11883279c728c92a3b2703b8da8bbc2d9f6cfd8b`，没有强推或 master 合并。Actions 为空，CI **NOT RUN**，不是 PASS；PR 查询为 `[]`，未创建 PR。macOS Snowflake 34 项仍只是选择配置，不是远端执行。
+
+当前八份文档执行最终状态事务：最终状态提交不得包含自身 SHA；必须在该提交上重跑同一 crash-build/contract-compat/CTest-config 三项合同，再进行 fast-forward。最终完整 SHA 只由最终 `ls-remote` 和交付回复记录。

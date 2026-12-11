@@ -506,4 +506,8 @@ CI 执行语义在 workflow 缺新测试和 34 计数时先 RED，配置后 GREE
 
 直接 TSan receiver/Session/replica 为 **10/10、36/36、10/10**；canonical production-client/canonical-peer `test_core_app_network_remote_projectile` **1/1 PASS（0.27 秒）**。真实 production-server/production-client TSan **NOT RUN（无通过证据）**：既有 GCC 16 树和新 Clang 23.1.6 树均在 server Lua `longjmp` 报 `can't find longjmp buf`、exit 66，receiver READY 尚未达到。证据为 `build-combat-tsan/production-loopback-final/05-remote-ctest.log` 和 `build-baseline/production-loopback-final/06-clang-tsan-production.log`。这是已知 Fedora/glibc 全进程边界，不是 BRPJ 断言失败、SKIP 或 PASS；不能宣称所有本地 sanitizer 或全进程 Lua/core_app 通过。
 
-两种 no-tests、完整普通构建和显式 fuzz targets 通过，仅有既有 Lua `tmpnam` 警告；默认 no-tests 在全量后复建成功。未过滤 CTest 实测 **656 = 652 个执行 PASS + 4 个既有 SKIP + 0 FAIL（372.63 秒）**；SKIP 为 D3D12 dependency gate 和三个 core_app NM 能力合同，不计 PASS。仓库命名/源码编码/CI 语义 **3/3 PASS（3.60 秒）**，`git diff --check` 通过。仅验证提交、最终 HEAD 合同、最终状态事务、fast-forward 推送、远端 SHA、Actions/CI 和 PR 仍 **PENDING**；macOS Snowflake 34 项只是选择配置。
+两种 no-tests、完整普通构建和显式 fuzz targets 通过，仅有既有 Lua `tmpnam` 警告；默认 no-tests 在全量后复建成功。未过滤 CTest 实测 **656 = 652 个执行 PASS + 4 个既有 SKIP + 0 FAIL（372.63 秒）**；SKIP 为 D3D12 dependency gate 和三个 core_app NM 能力合同，不计 PASS。仓库命名/源码编码/CI 语义 **3/3 PASS（3.60 秒）**，`git diff --check` 通过。
+
+首轮验证提交 `11883279c728c92a3b2703b8da8bbc2d9f6cfd8b` 的 crash-build/contract-compat/CTest-config **3/3 PASS（166.44 秒）**，原始日志为 `build-baseline/production-loopback-final/14-final-head-contract-11883279.log`。推送前远端 `f8fc69a8ae8a61ef1da2a1319bc1026a889dc20a` 是本地祖先且工作区干净；fast-forward 后远端为 `11883279c728c92a3b2703b8da8bbc2d9f6cfd8b`，无强推或 master 合并。Actions 为空，CI **NOT RUN**，不是 PASS；PR 查询为 `[]`，未创建 PR。macOS Snowflake 34 项只是选择配置。
+
+最终状态事务正在执行：最终状态提交不预写自身 SHA，必须在该提交重跑同一 crash-build/contract-compat/CTest-config 三项合同后再 fast-forward；最终 SHA 只由最终 `ls-remote` 和交付回复记录。

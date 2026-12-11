@@ -347,7 +347,7 @@ git status --short --branch
 
 新增一个 CTest 后，未过滤 CTest 实测 **656 = 652 个执行 PASS + 4 个既有 SKIP + 0 FAIL（372.63 秒）**，skip 不计 PASS。四个 SKIP 为 D3D12 dependency gate 和三个 core_app NM 能力合同。36 个 fuzz 已在 Step 2 实测 **36/36 PASS（6.71 秒）**；仓库命名/源码编码/CI 执行语义 **3/3 PASS（3.60 秒）**。macOS Snowflake 配置为 34 项，不把配置当成远端通过。
 
-- [ ] **Step 4: 验证提交和最终 HEAD 合同**
+- [x] **Step 4: 验证提交和最终 HEAD 合同**
 
 ```bash
 git add docs/superpowers/specs/2026-12-11-core-app-projectile-production-loopback-design.md \
@@ -362,7 +362,9 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 3/3 PASS；文档再次改变 HEAD 时重跑同一命令。
 
-- [ ] **Step 5: fast-forward 推送和远端核对**
+实际首轮验证提交为 `11883279c728c92a3b2703b8da8bbc2d9f6cfd8b`，crash-build/contract-compat/CTest-config **3/3 PASS（166.44 秒）**，见 `build-baseline/production-loopback-final/14-final-head-contract-11883279.log`。
+
+- [x] **Step 5: fast-forward 推送和远端核对**
 
 推送前远端必须仍是本地祖先、工作区干净；若远端前进则停止，不强推。
 
@@ -377,9 +379,11 @@ gh pr list --repo konyka/break --head cryengine-behavior-parity --state all \
 
 空 Actions 为 NOT RUN，不是 PASS；不自动创建 PR。
 
-- [ ] **Step 6: 最终状态文档事务**
+实际推送前远端为 `f8fc69a8ae8a61ef1da2a1319bc1026a889dc20a`，仍是本地祖先且工作区干净；fast-forward 后 `origin/cryengine-behavior-parity` 为 `11883279c728c92a3b2703b8da8bbc2d9f6cfd8b`，没有强推或 master 合并。Actions 列表为空，CI **NOT RUN**；PR 查询为 `[]`，没有创建 PR。macOS Snowflake 34 项仅为配置。
 
-记录首轮完整 SHA、CI/PR。最终状态提交不自引用其 SHA；对该提交重跑最终 HEAD 合同并 fast-forward 推送，最终 SHA 由 `ls-remote` 和交付回复记录。保留所有 worktree，不合入 master，长期 CryENGINE parity 继续 active。
+- [ ] **Step 6: 最终状态文档事务（执行中）**
+
+已记录首轮完整 SHA `11883279c728c92a3b2703b8da8bbc2d9f6cfd8b`、3/3（166.44 秒）合同、fast-forward 远端收据以及 CI NOT RUN/PR `[]`。当前八份文档正在执行最终状态事务；最终状态提交不自引用其 SHA，必须对该提交重跑同一 crash-build/contract-compat/CTest-config 三项合同后再 fast-forward 推送，最终完整 SHA 由最终 `ls-remote` 和交付回复记录。保留所有 worktree，不合入 master，长期 CryENGINE parity 继续 active。
 
 ## 计划自审记录
 
@@ -426,4 +430,4 @@ Tasks 1–2 已作为一个 TDD 闭环完成，实现提交为 `7b7661900861912e
 - **Step 2 已执行**：fuzz-final **36/36 PASS（6.71 秒）**；ASan+UBSan/LSan **13/13 PASS（23.95 秒）**，无 sanitizer/leak 诊断；两种 no-tests 构建通过。
 - **TSan 边界**：直接 receiver/Session/replica 为 **10/10、36/36、10/10**，canonical production-client/canonical-peer CTest 为 **1/1 PASS（0.27 秒）**。真实 production-server/production-client TSan 为 **NOT RUN（无通过证据）**：GCC 16 与新 Clang 23.1.6 树均在 server Lua `longjmp` 以 `can't find longjmp buf`、exit 66 中止于 receiver READY 前；不是 BRPJ 断言失败、SKIP 或 PASS，不宣称所有本地 sanitizer/全进程 Lua/core_app 通过。
 - **Step 3 已完成**：完整普通构建和显式 fuzz targets 通过，仅有既有 Lua `tmpnam` 警告；未过滤 CTest **656 = 652 个执行 PASS + 4 个既有 SKIP + 0 FAIL（372.63 秒）**，四个 SKIP 为 D3D12 dependency gate 与三个 core_app NM 能力合同，skip 不计 PASS。仓库命名/源码编码/CI 语义 **3/3 PASS（3.60 秒）**，默认 no-tests `core_app` 在全量后复建成功，Snowflake-enabled no-tests 已通过，`git diff --check` 通过，因此 Step 3 已勾选。
-- **Steps 4–6 PENDING**：验证/最终状态提交、最终 HEAD crash/compat/CTest 配置合同、fast-forward 推送、完整远端 SHA、Actions/CI 和 PR 查询均未完成。本次文档更新未创建提交、未推送、未合入 master；macOS Snowflake 34 项仅为选择配置。
+- **Steps 4–5 已完成，Step 6 执行中**：首轮验证提交 `11883279c728c92a3b2703b8da8bbc2d9f6cfd8b` 的三项合同 **3/3 PASS（166.44 秒）**；远端由祖先 `f8fc69a8ae8a61ef1da2a1319bc1026a889dc20a` fast-forward 到该 SHA，推送前工作区干净，无强推/master 合并。Actions 为空、CI NOT RUN，PR=`[]`。当前最终状态文档提交不预写自身 SHA，须在其自身 HEAD 重跑同三项合同后再 fast-forward；最终 SHA 仅由最终 `ls-remote` 和交付回复记录。macOS Snowflake 34 项仅为选择配置。
