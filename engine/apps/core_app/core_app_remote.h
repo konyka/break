@@ -22,6 +22,8 @@ typedef struct CoreAppRemoteConfig {
     u8 key_id[8];
     u8 psk[32];
     u32 io_timeout_ms;
+    const char *scenario_path;
+    const char *input_bindings_path;
 } CoreAppRemoteConfig;
 
 typedef struct CoreAppRemoteStats {
@@ -75,6 +77,13 @@ typedef struct CoreAppRemoteStats {
     u64 combat_health_sequence;
     u64 combat_aspect_converged;
     u64 combat_aspect_convergences;
+    u64 fire_edges;
+    u64 fire_requests_sent;
+    u64 fire_shot_acks;
+    u64 fire_view_waits;
+    u64 fire_timeouts;
+    u64 fire_pending;
+    u32 fire_quit_requested;
 } CoreAppRemoteStats;
 
 typedef struct CoreAppRemoteCombatState {

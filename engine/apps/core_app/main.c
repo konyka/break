@@ -60,7 +60,8 @@ static void print_help(void) {
          "  --network\n"
 #if CORE_APP_NET_TRANSPORT
          "  --bind HOST:PORT\n"
-         "  --connect HOST:PORT (read-only remote World client)\n"
+         "  --connect HOST:PORT (remote World/combat client; optional scenario fire input;"
+         " received mirrors remain read-only)\n"
          "  --client-ca PATH\n"
          "  --client-cert PATH\n"
          "  --client-key PATH\n"
@@ -997,6 +998,8 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
 #endif
     if (remote_endpoint) {
 #if CORE_APP_NET_TRANSPORT
+        remote_config.scenario_path = config.scenario_path;
+        remote_config.input_bindings_path = config.input_bindings_path;
         result = run_remote_client(&remote_config, net_config.psk_env,
                                    config.max_frames, config.trace_path, &exit_code);
 #else

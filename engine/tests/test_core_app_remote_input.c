@@ -13,8 +13,8 @@ static CoreAppSnapshot snapshot_two_actors(u64 level, u64 frame) {
     snapshot.frame_id = frame;
     snapshot.level_generation = level;
     snapshot.entity_count = 2u;
-    snapshot.entities[0] = (CoreAppSnapshotEntity){1u, 1u, 0.0f, 1.0f, 0.0f, 1u};
-    snapshot.entities[1] = (CoreAppSnapshotEntity){2u, 1u, 0.0f, 1.0f, 4.0f, 2u};
+    snapshot.entities[0] = (CoreAppSnapshotEntity){2u, 1u, 0.0f, 1.0f, 0.0f, 1u};
+    snapshot.entities[1] = (CoreAppSnapshotEntity){3u, 1u, 0.0f, 1.0f, 4.0f, 2u};
     return snapshot;
 }
 
@@ -267,6 +267,28 @@ TEST(snapshot_frames_are_nonzero_strictly_increasing_and_transactional) {
     core_app_remote_input_stats(input, &stats);
     ASSERT_EQ(stats.fire_edges, 3u);
     ASSERT_EQ(stats.fire_requests_sent, 0u);
+    core_app_remote_input_destroy(input);
+}
+
+TEST(legacy_entity_ids_do_not_match_production_identities) {
+    CoreAppRemoteInput *input = core_app_remote_input_create(
+        CORE_APP_TEST_DATA_DIR "/core_app_remote_fire_single.scenario", NULL);
+    ASSERT_NOT_NULL(input);
+    CoreAppSnapshot snapshot = snapshot_two_actors(1u, 1u);
+    snapshot.entities[0].index = 1u;
+    snapshot.entities[1].index = 2u;
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    BreakCombatFireRequest request;
+    bool ready = true;
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 1u, &request, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_FALSE(ready);
+    ASSERT_TRUE(request_is_zero(&request));
+    CoreAppRemoteInputStats stats;
+    core_app_remote_input_stats(input, &stats);
+    ASSERT_EQ(stats.fire_view_waits, 1u);
+    ASSERT_EQ(stats.fire_requests_sent, 0u);
+    ASSERT_EQ(stats.fire_pending, 1u);
     core_app_remote_input_destroy(input);
 }
 
@@ -680,6 +702,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(reload_keeps_sequence_and_matches_level);
     RUN_TEST(first_snapshot_skips_old_fire_but_retains_quit);
     RUN_TEST(snapshot_frames_are_nonzero_strictly_increasing_and_transactional);
+    RUN_TEST(legacy_entity_ids_do_not_match_production_identities);
     RUN_TEST(view_uses_identity_finite_direction_and_presentation_gates);
     RUN_TEST(mark_sent_requires_every_field_and_ack_requires_exact_sent_shot);
     RUN_TEST(invalid_arguments_clear_outputs_and_null_stats_are_zero);

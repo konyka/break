@@ -3,6 +3,7 @@
 #include "core_app_network.h"
 #include "core_app_remote_aspect.h"
 #include "core_app_remote_combat.h"
+#include "core_app_remote_input.h"
 
 #include <core/trace_core_app.h>
 #include <crypto/break_crypto.h>
@@ -39,6 +40,7 @@ struct CoreAppRemoteClient {
     BreakProjectileSession *projectile_receiver;
     CoreAppRemoteCombatMirror combat;
     CoreAppRemoteAspectReceiver *aspect;
+    CoreAppRemoteInput *input;
     u64 combat_health_sequence;
     u64 accepted_level;
     u64 pending_world_epoch;
@@ -382,6 +384,60 @@ static BreakRuntimeError remote_send_envelope(CoreAppRemoteClient *client, u16 i
     }
     SnowNetworkBufferDestroy(out);
     return result;
+}
+
+static void remote_input_refresh_stats(CoreAppRemoteClient *client) {
+    CoreAppRemoteInputStats stats;
+    core_app_remote_input_stats(client->input, &stats);
+    client->stats.fire_edges = stats.fire_edges;
+    client->stats.fire_requests_sent = stats.fire_requests_sent;
+    client->stats.fire_shot_acks = stats.fire_shot_acks;
+    client->stats.fire_view_waits = stats.fire_view_waits;
+    client->stats.fire_pending = stats.fire_pending;
+    client->stats.fire_quit_requested = stats.quit_requested;
+}
+
+static BreakRuntimeError remote_pump_input(CoreAppRemoteClient *client) {
+    if (!client->input) return BREAK_RUNTIME_OK;
+    for (;;) {
+        BreakCombatFireRequest request;
+        bool ready = false;
+        BreakRuntimeError result = core_app_remote_input_prepare(
+            client->input, client->accepted_level,
+            client->stats.level_generation, client->stats.snapshot_tick,
+            &request, &ready);
+        u8 payload[BREAK_COMBAT_FIRE_BYTES];
+        if (result != BREAK_RUNTIME_OK || !ready) return result;
+        if (break_combat_fire_encode(&request, payload, sizeof(payload)) !=
+            BREAK_COMBAT_WIRE_OK) {
+            return BREAK_RUNTIME_INVALID;
+        }
+        if (client->trace &&
+            break_trace_core_app_fprintf(
+                client->trace,
+                "COREAPPTRACE version=1 event=network_client_fire phase=send"
+                " sequence=%llu level=%llu view_tick=%llu\n",
+                (unsigned long long)request.sequence,
+                (unsigned long long)request.level_generation,
+                (unsigned long long)request.view_tick) < 0) {
+            return BREAK_RUNTIME_FAILED;
+        }
+        result = remote_send_envelope(client, BREAK_NET_MESSAGE_ID_COMBAT_FIRE,
+                                      BREAK_COMBAT_WIRE_VERSION, payload, sizeof(payload));
+        if (result != BREAK_RUNTIME_OK) return result;
+        if (client->trace &&
+            break_trace_core_app_fprintf(
+                client->trace,
+                "COREAPPTRACE version=1 event=network_client_fire phase=sent"
+                " sequence=%llu level=%llu view_tick=%llu\n",
+                (unsigned long long)request.sequence,
+                (unsigned long long)request.level_generation,
+                (unsigned long long)request.view_tick) < 0) {
+            return BREAK_RUNTIME_FAILED;
+        }
+        result = core_app_remote_input_mark_sent(client->input, &request);
+        if (result != BREAK_RUNTIME_OK) return result;
+    }
 }
 
 static BreakRuntimeError remote_read_packet(CoreAppRemoteClient *client,
@@ -785,6 +841,7 @@ static BreakRuntimeError remote_combat_envelope(CoreAppRemoteClient *client,
         return result;
     }
     if (client->combat.duplicates != duplicates) return BREAK_RUNTIME_OK;
+    core_app_remote_input_acknowledge(client->input, &client->combat.last_event);
     if (event.kind != BREAK_COMBAT_EVENT_SHOT) {
         u64 previous = client->stats.combat_aspect_converged;
         client->combat_health_sequence = envelope->sequence;
@@ -1218,7 +1275,9 @@ static BreakRuntimeError remote_dispatch(CoreAppRemoteClient *client,
             client->stats.protocol_errors++;
             return BREAK_RUNTIME_INVALID;
         }
-        return remote_core_snapshot(client, &snapshot);
+        BreakRuntimeError result = remote_core_snapshot(client, &snapshot);
+        if (result != BREAK_RUNTIME_OK || !client->input) return result;
+        return core_app_remote_input_accept_snapshot(client->input, &snapshot);
     }
     if (envelope->message_id == BREAK_NET_MESSAGE_ID_REPLICATION_FRAGMENT) {
         return remote_aspect_envelope(client, envelope);
@@ -1267,11 +1326,21 @@ CoreAppRemoteClient *core_app_remote_create(const CoreAppRemoteConfig *config) {
     client->config.ca_file = NULL;
     client->config.cert_file = NULL;
     client->config.key_file = NULL;
+    client->config.scenario_path = NULL;
+    client->config.input_bindings_path = NULL;
     client->next_sequence = 1u;
     if (!remote_copy_string(&client->config.host, config->host) ||
         !remote_copy_string(&client->config.ca_file, config->ca_file) ||
         !remote_copy_string(&client->config.cert_file, config->cert_file) ||
-        !remote_copy_string(&client->config.key_file, config->key_file)) {
+        !remote_copy_string(&client->config.key_file, config->key_file) ||
+        !remote_copy_string(&client->config.scenario_path, config->scenario_path) ||
+        !remote_copy_string(&client->config.input_bindings_path, config->input_bindings_path)) {
+        core_app_remote_destroy(client);
+        return NULL;
+    }
+    client->input = core_app_remote_input_create(client->config.scenario_path,
+                                                 client->config.input_bindings_path);
+    if ((client->config.scenario_path || client->config.input_bindings_path) && !client->input) {
         core_app_remote_destroy(client);
         return NULL;
     }
@@ -1351,23 +1420,26 @@ BreakRuntimeError core_app_remote_step(CoreAppRemoteClient *client) {
     u32 timeout = client && client->config.io_timeout_ms < 10u
                       ? client->config.io_timeout_ms
                       : 10u;
+    bool dispatch;
     if (!client) return BREAK_RUNTIME_INVALID;
     if (client->failed) return BREAK_RUNTIME_FAILED;
     if (!client->connected) return BREAK_RUNTIME_INVALID;
     result = remote_read_frame(client, &envelope, remote_deadline(timeout));
-    if (result == BREAK_RUNTIME_TIMEOUT) return BREAK_RUNTIME_OK;
-    if (result != BREAK_RUNTIME_OK) {
+    dispatch = result == BREAK_RUNTIME_OK;
+    if (result == BREAK_RUNTIME_TIMEOUT) {
+        result = BREAK_RUNTIME_OK;
+    } else if (result != BREAK_RUNTIME_OK) {
         if (result == BREAK_RUNTIME_INVALID || result == BREAK_RUNTIME_REJECTED) {
             client->stats.protocol_errors++;
         }
-        client->failed = true;
-        return result;
     }
-    result = remote_dispatch(client, &envelope);
-    {
+    if (dispatch) {
+        result = remote_dispatch(client, &envelope);
         BreakRuntimeError refresh_result = remote_projectile_refresh(client);
         if (refresh_result != BREAK_RUNTIME_OK) result = refresh_result;
     }
+    if (result == BREAK_RUNTIME_OK) result = remote_pump_input(client);
+    remote_input_refresh_stats(client);
     if (result != BREAK_RUNTIME_OK) client->failed = true;
     return result;
 }
@@ -1375,6 +1447,7 @@ BreakRuntimeError core_app_remote_step(CoreAppRemoteClient *client) {
 BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
                                       u64 target_packets, FILE *trace) {
     BreakRuntimeError result = BREAK_RUNTIME_OK;
+    u64 quit_deadline = 0u;
     if (!client) return BREAK_RUNTIME_INVALID;
     client->trace = trace;
     if (client->failed) {
@@ -1384,10 +1457,24 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
     }
     while (result == BREAK_RUNTIME_OK &&
            (target_packets == 0u || client->stats.applied_packets < target_packets)) {
+        if (target_packets == 0u && client->config.scenario_path) {
+            if (core_app_remote_input_done(client->input)) break;
+            if (client->stats.fire_quit_requested != 0u) {
+                if (quit_deadline == 0u) {
+                    quit_deadline = remote_deadline(client->config.io_timeout_ms);
+                } else if (SnowNowMonotonicMs() >= quit_deadline) {
+                    client->stats.fire_timeouts++;
+                    client->failed = true;
+                    result = BREAK_RUNTIME_TIMEOUT;
+                    break;
+                }
+            }
+        }
         result = core_app_remote_step(client);
     }
     if (result == BREAK_RUNTIME_CLOSED && target_packets == 0u &&
-        client->stats.applied_packets != 0u) {
+        client->stats.applied_packets != 0u &&
+        (!client->config.scenario_path || core_app_remote_input_done(client->input))) {
         result = BREAK_RUNTIME_OK;
     }
     {
@@ -1399,6 +1486,7 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
     }
     core_app_remote_aspect_write_stats(client->aspect, &client->stats);
     client->stats.combat_health_sequence = client->aspect ? client->combat_health_sequence : 0u;
+    remote_input_refresh_stats(client);
     if (trace &&
         break_trace_core_app_fprintf(
             trace,
@@ -1417,7 +1505,9 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             " aspect_pending_completions=%llu aspect_target=%llu aspect_record_epoch=%llu"
             " aspect_observed_sequence=%llu aspect_health=%d aspect_flags=%u"
             " aspect_health_valid=%u combat_health_sequence=%llu combat_aspect_converged=%llu"
-            " combat_aspect_convergences=%llu\n",
+            " combat_aspect_convergences=%llu fire_edges=%llu fire_requests_sent=%llu"
+            " fire_shot_acks=%llu fire_view_waits=%llu fire_timeouts=%llu fire_pending=%llu"
+            " fire_quit_requested=%u\n",
             (unsigned long long)client->stats.session_id,
             (unsigned long long)client->stats.level_generation,
             (unsigned long long)client->stats.snapshot_id,
@@ -1461,7 +1551,14 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             (unsigned int)client->stats.aspect_health_valid,
             (unsigned long long)client->stats.combat_health_sequence,
             (unsigned long long)client->stats.combat_aspect_converged,
-            (unsigned long long)client->stats.combat_aspect_convergences) < 0 &&
+            (unsigned long long)client->stats.combat_aspect_convergences,
+            (unsigned long long)client->stats.fire_edges,
+            (unsigned long long)client->stats.fire_requests_sent,
+            (unsigned long long)client->stats.fire_shot_acks,
+            (unsigned long long)client->stats.fire_view_waits,
+            (unsigned long long)client->stats.fire_timeouts,
+            (unsigned long long)client->stats.fire_pending,
+            (unsigned int)client->stats.fire_quit_requested) < 0 &&
         result == BREAK_RUNTIME_OK) {
         result = BREAK_RUNTIME_FAILED;
         client->failed = true;
@@ -1507,6 +1604,8 @@ void core_app_remote_stats(const CoreAppRemoteClient *client, CoreAppRemoteStats
 
 void core_app_remote_destroy(CoreAppRemoteClient *client) {
     if (!client) return;
+    core_app_remote_input_destroy(client->input);
+    client->input = NULL;
     core_app_remote_aspect_destroy(client->aspect);
     client->aspect = NULL;
     break_session_manager_destroy(client->projectile_manager);
@@ -1529,6 +1628,8 @@ void core_app_remote_destroy(CoreAppRemoteClient *client) {
     free((void *)client->config.ca_file);
     free((void *)client->config.cert_file);
     free((void *)client->config.key_file);
+    free((void *)client->config.scenario_path);
+    free((void *)client->config.input_bindings_path);
     memset(client, 0, sizeof(*client));
     free(client);
 }

@@ -73,6 +73,15 @@ static int report_check(FILE *report, bool condition, const char *name) {
     return condition ? 0 : 1;
 }
 
+static bool driver_write_text(const char *path, const char *text) {
+    FILE *file = fopen(path, "wb");
+    usize length = strlen(text);
+    bool ok = file != NULL;
+    if (ok) ok = fwrite(text, 1u, length, file) == length;
+    if (file && fclose(file) != 0) ok = false;
+    return ok;
+}
+
 static CoreAppRemoteConfig valid_config(const char *host, u16 port, const char *ca_file) {
     CoreAppRemoteConfig config;
     memset(&config, 0, sizeof(config));
@@ -100,6 +109,8 @@ static int self_test(const char *report_path) {
     BreakOnlineHandle target_handle = {2u, 1u};
     BreakNetEntityId target = break_aspect_aoi_id(target_handle);
     char host[32];
+    char unknown_bindings[1024];
+    char level_scenario[1024];
     u16 port;
 
     failures += report_check(report, core_app_remote_create(NULL) == NULL,
@@ -138,6 +149,37 @@ static int self_test(const char *report_path) {
     memset(config.psk, 0, sizeof(config.psk));
     failures += report_check(report, core_app_remote_create(&config) == NULL,
                              "create_zero_psk");
+    config = valid;
+    config.scenario_path = CORE_APP_TEST_DATA_DIR "/missing-remote.scenario";
+    failures += report_check(report, core_app_remote_create(&config) == NULL,
+                             "create_missing_scenario_without_io");
+    int unknown_path_size = snprintf(unknown_bindings, sizeof(unknown_bindings),
+                                     "%s.unknown.bindings", report_path);
+    int level_path_size = snprintf(level_scenario, sizeof(level_scenario),
+                                   "%s.level.scenario", report_path);
+    bool input_fixtures_ok = unknown_path_size > 0 &&
+                             (usize)unknown_path_size < sizeof(unknown_bindings) &&
+                             level_path_size > 0 &&
+                             (usize)level_path_size < sizeof(level_scenario) &&
+                             driver_write_text(unknown_bindings,
+                                               "version 1\nfrowrad key w 0 1\n") &&
+                             driver_write_text(level_scenario,
+                                               "core-app-scenario 1\nseed 1\n"
+                                               "fixed-dt-ns 16666667\n1 level\n2 quit\n");
+    failures += report_check(report, input_fixtures_ok, "create_input_negative_fixtures");
+    if (input_fixtures_ok) {
+        config = valid;
+        config.scenario_path = CORE_APP_TEST_DATA_DIR "/core_app_remote_fire_single.scenario";
+        config.input_bindings_path = unknown_bindings;
+        failures += report_check(report, core_app_remote_create(&config) == NULL,
+                                 "create_unknown_bindings_without_io");
+        config.input_bindings_path = NULL;
+        config.scenario_path = level_scenario;
+        failures += report_check(report, core_app_remote_create(&config) == NULL,
+                                 "create_remote_level_without_io");
+    }
+    remove(unknown_bindings);
+    remove(level_scenario);
 
     client = core_app_remote_create(&valid);
     failures += report_check(report, client != NULL, "create_valid_without_io");
@@ -534,6 +576,74 @@ static int run_world(const char *port_path, const char *report_path,
     fclose(report);
     core_app_remote_destroy(client);
     break_schema_registry_destroy(registry);
+    return ok ? 0 : 1;
+}
+
+static int run_fire(const char *port_path, const char *report_path,
+                    const char *ca_file, const char *scenario,
+                    const char *bindings, bool reload) {
+    FILE *report = fopen(report_path, "wb");
+    if (!report) return 2;
+    u16 port = 0u;
+    if (!wait_port(port_path, &port)) {
+        fprintf(report, "remote_fire error=port_timeout\n");
+        fclose(report);
+        return 1;
+    }
+    CoreAppRemoteConfig config = valid_config("127.0.0.1", port, ca_file);
+    config.scenario_path = scenario;
+    config.input_bindings_path = bindings;
+    if (!core_app_net_take_secret_env("CORE_APP_TEST_PSK", config.psk,
+                                      sizeof(config.psk))) {
+        fprintf(report, "remote_fire error=missing_psk\n");
+        fclose(report);
+        return 2;
+    }
+    CoreAppRemoteClient *client = core_app_remote_create(&config);
+    BreakRuntimeError result = client ? core_app_remote_run(client, 0u, report)
+                                      : BREAK_RUNTIME_OOM;
+    CoreAppRemoteStats stats;
+    memset(&stats, 0, sizeof(stats));
+    core_app_remote_stats(client, &stats);
+    u64 expected = reload ? 2u : 1u;
+    bool ok = result == BREAK_RUNTIME_OK && stats.welcomes == 1u &&
+              stats.session_id != 0u && stats.protocol_errors == 0u &&
+              stats.core_snapshots == expected + 1u &&
+              stats.level_generation == expected && stats.snapshot_tick == expected &&
+              stats.applied_packets == expected && stats.acks_sent == expected &&
+              stats.level_rebaselines == (reload ? 1u : 0u) &&
+              stats.fire_edges == expected && stats.fire_requests_sent == expected &&
+              stats.fire_shot_acks == expected && stats.fire_pending == 0u &&
+              stats.fire_quit_requested == 1u && stats.fire_timeouts == 0u &&
+              stats.combat_duplicates == (reload ? 0u : 1u) &&
+              stats.combat_shots == 2u && stats.combat_event_highwater == 2u;
+    fprintf(report,
+            "remote_fire mode=%s result=%d welcomes=%llu snapshots=%llu level=%llu"
+            " tick=%llu applied=%llu rebased=%llu acks=%llu errors=%llu edges=%llu"
+            " sent=%llu shot_acks=%llu view_waits=%llu timeouts=%llu pending=%llu quit=%u"
+            " duplicates=%llu shots=%llu highwater=%llu\n",
+            reload ? "fire_reload" : "fire", (int)result,
+            (unsigned long long)stats.welcomes,
+            (unsigned long long)stats.core_snapshots,
+            (unsigned long long)stats.level_generation,
+            (unsigned long long)stats.snapshot_tick,
+            (unsigned long long)stats.applied_packets,
+            (unsigned long long)stats.level_rebaselines,
+            (unsigned long long)stats.acks_sent,
+            (unsigned long long)stats.protocol_errors,
+            (unsigned long long)stats.fire_edges,
+            (unsigned long long)stats.fire_requests_sent,
+            (unsigned long long)stats.fire_shot_acks,
+            (unsigned long long)stats.fire_view_waits,
+            (unsigned long long)stats.fire_timeouts,
+            (unsigned long long)stats.fire_pending,
+            (unsigned int)stats.fire_quit_requested,
+            (unsigned long long)stats.combat_duplicates,
+            (unsigned long long)stats.combat_shots,
+            (unsigned long long)stats.combat_event_highwater);
+    fprintf(report, "client failures=%d\n", ok ? 0 : 1);
+    fclose(report);
+    core_app_remote_destroy(client);
     return ok ? 0 : 1;
 }
 
@@ -1194,6 +1304,13 @@ int main(int argc, char **argv) {
                                          ? BREAK_RUNTIME_REJECTED
                                          : BREAK_RUNTIME_INVALID);
     }
+    if (argc == 10 && (strcmp(argv[3], "fire") == 0 ||
+                       strcmp(argv[3], "fire_reload") == 0) &&
+        strcmp(argv[4], "--ca") == 0 && strcmp(argv[6], "--scenario") == 0 &&
+        strcmp(argv[8], "--input-bindings") == 0) {
+        return run_fire(argv[1], argv[2], argv[5], argv[7], argv[9],
+                        strcmp(argv[3], "fire_reload") == 0);
+    }
     if (argc == 8 && (strcmp(argv[3], "world") == 0 || strcmp(argv[3], "reload") == 0) &&
         strcmp(argv[4], "--ca") == 0 && strcmp(argv[6], "--target") == 0) {
         u64 target = 0u;
@@ -1205,6 +1322,8 @@ int main(int argc, char **argv) {
             "usage: test_core_app_remote_driver --self-test REPORT\n"
             "       test_core_app_remote_driver PORT_FILE REPORT auth --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT world|reload --ca PATH --target N\n"
+            "       test_core_app_remote_driver PORT_FILE REPORT fire|fire_reload --ca PATH"
+            " --scenario PATH --input-bindings PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT failure --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT trace_failure --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT combat_invalid --ca PATH\n"

@@ -194,8 +194,8 @@ static bool build_request(const CoreAppRemoteInput *input, u64 sequence,
     u8 encoded[BREAK_COMBAT_FIRE_BYTES];
     if (input->latest.schema_hash != core_app_snapshot_schema_hash() ||
         input->latest.entity_count != 2u ||
-        !snapshot_entity(&input->latest, 1u, 1u, &user) ||
-        !snapshot_entity(&input->latest, 2u, 2u, &chaser)) {
+        !snapshot_entity(&input->latest, 2u, 1u, &user) ||
+        !snapshot_entity(&input->latest, 3u, 2u, &chaser)) {
         return false;
     }
     origin = vec3(user.x, user.y + 0.25f, user.z);
