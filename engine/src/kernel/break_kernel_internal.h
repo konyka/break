@@ -34,6 +34,11 @@ typedef struct BreakKernelAction {
     u32 binding_count;
 } BreakKernelAction;
 
+struct BreakKernelActionMap {
+    BreakKernelAction actions[BREAK_KERNEL_HARD_MAX_ACTIONS];
+    u32 action_count;
+};
+
 typedef struct BreakKernelArea {
     BreakKernelAreaDesc desc;
     bool aabb;
@@ -63,8 +68,7 @@ struct BreakKernel {
     u32 live_count;
     u32 *slot_of; /* ECS_MAX_ENTITIES, UINT32_MAX = empty */
     u32 *tick_snapshot;
-    BreakKernelAction actions[BREAK_KERNEL_HARD_MAX_ACTIONS];
-    u32 action_count;
+    BreakKernelActionMap *action_map;
     bool level_open;
     BreakKernelLevelHooks level_hooks;
     BreakKernelArea areas[BREAK_KERNEL_HARD_MAX_AREAS];

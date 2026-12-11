@@ -54,6 +54,7 @@ static void break_kernel_free(BreakKernel *kernel) {
     free(kernel->slot_of);
     free(kernel->tick_snapshot);
     free(kernel->inside);
+    break_kernel_action_map_destroy(kernel->action_map);
     free(kernel);
 }
 
@@ -93,6 +94,7 @@ BreakKernel *break_kernel_create(World *world, const BreakKernelConfig *config) 
     kernel->owner = platform_thread_current_id();
     kernel->max_classes = max_classes;
     kernel->max_actors = max_actors;
+    kernel->action_map = break_kernel_action_map_create();
     kernel->classes = (BreakKernelClass *)calloc((size_t)max_classes + 1u, sizeof(BreakKernelClass));
     kernel->actors = (BreakKernelActor *)calloc(max_actors, sizeof(BreakKernelActor));
     kernel->inventories = (u32 *)calloc(inventory_count, sizeof(u32));
@@ -100,8 +102,8 @@ BreakKernel *break_kernel_create(World *world, const BreakKernelConfig *config) 
     kernel->slot_of = (u32 *)malloc(sizeof(u32) * ECS_MAX_ENTITIES);
     kernel->tick_snapshot = (u32 *)calloc(max_actors, sizeof(u32));
     kernel->inside = (u8 *)calloc((size_t)BREAK_KERNEL_HARD_MAX_AREAS * (size_t)max_actors, 1);
-    if (!kernel->classes || !kernel->actors || !kernel->inventories || !kernel->free_stack ||
-        !kernel->slot_of || !kernel->tick_snapshot || !kernel->inside) {
+    if (!kernel->action_map || !kernel->classes || !kernel->actors || !kernel->inventories ||
+        !kernel->free_stack || !kernel->slot_of || !kernel->tick_snapshot || !kernel->inside) {
         break_kernel_free(kernel);
         return NULL;
     }

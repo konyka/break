@@ -1,11 +1,10 @@
 #pragma once
 
 #include "core_app_input.h"
+#include "core_app_actions.h"
 #include "core_app_network.h"
 
 #include <ecs/ecs.h>
-#include <input/input_bindings.h>
-#include <kernel/break_kernel.h>
 #include <physics/character.h>
 #include <physics/physics.h>
 #include <runtime/runtime_types.h>
@@ -14,19 +13,6 @@
 #define CORE_APP_FIXED_DT_NS 16666667ull
 #define CORE_APP_MAX_SUBSTEPS 8u
 #define CORE_APP_TOUCH_STICK_RADIUS 0.1f
-
-typedef enum CoreAppAction {
-    CORE_APP_ACTION_FORWARD = 0,
-    CORE_APP_ACTION_BACK,
-    CORE_APP_ACTION_LEFT,
-    CORE_APP_ACTION_RIGHT,
-    CORE_APP_ACTION_JUMP,
-    CORE_APP_ACTION_INTERACT,
-    CORE_APP_ACTION_FIRE,
-    CORE_APP_ACTION_SAVE,
-    CORE_APP_ACTION_LOAD,
-    CORE_APP_ACTION_COUNT
-} CoreAppAction;
 
 typedef struct CoreAppSimulationDesc {
     World *world;

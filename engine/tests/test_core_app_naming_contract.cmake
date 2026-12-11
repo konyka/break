@@ -67,12 +67,24 @@ set(runtime_sources [=[add_library(core_app_runtime STATIC
     apps/core_app/core_app_voice.c
     apps/core_app/core_app_render.c
     apps/core_app/core_app_checkpoint.c
-    apps/core_app/scenario.c
-    apps/core_app/core_app_input.c
     apps/core_app/core_app_simulation.c)]=])
 string(FIND "${cmake_text}" "${runtime_sources}" runtime_sources_index)
 if(runtime_sources_index LESS 0)
-    message(FATAL_ERROR "core_app_runtime must use exactly the eight core_app runtime sources")
+    message(FATAL_ERROR "core_app_runtime must use exactly the six core_app runtime sources")
+endif()
+set(input_sources [=[add_library(core_app_input STATIC
+    apps/core_app/scenario.c
+    apps/core_app/core_app_input.c
+    apps/core_app/core_app_actions.c)]=])
+string(FIND "${cmake_text}" "${input_sources}" input_sources_index)
+if(input_sources_index LESS 0)
+    message(FATAL_ERROR "core_app_input must use exactly scenario, input and actions sources")
+endif()
+set(runtime_input_link [=[target_link_libraries(core_app_runtime PUBLIC
+    engine break_kernel core_app_input break_ai break_flow break_lua break_kernel_lua runtime_core break_console)]=])
+string(FIND "${cmake_text}" "${runtime_input_link}" runtime_input_link_index)
+if(runtime_input_link_index LESS 0)
+    message(FATAL_ERROR "core_app_runtime must PUBLIC link core_app_input")
 endif()
 foreach(required_cmake IN ITEMS
         "engine_link_rhi_backend(core_app)"

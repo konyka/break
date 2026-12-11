@@ -39,6 +39,7 @@ typedef enum BreakKernelError {
 } BreakKernelError;
 
 typedef struct BreakKernel BreakKernel;
+typedef struct BreakKernelActionMap BreakKernelActionMap;
 
 typedef struct BreakKernelConfig {
     u32 max_classes; /* 0 => 64, hard cap 64 */
@@ -204,6 +205,18 @@ BreakKernelError break_kernel_weapon_fire(BreakKernel *kernel, Entity entity,
                                       BreakKernelFireIntent *out_intent);
 BreakKernelError break_kernel_weapon_ammo(const BreakKernel *kernel, Entity entity,
                                       u32 *out_magazine);
+
+BreakKernelActionMap *break_kernel_action_map_create(void);
+void break_kernel_action_map_destroy(BreakKernelActionMap *map);
+BreakKernelError break_kernel_action_map_bind(
+    BreakKernelActionMap *map, const BreakKernelActionDesc *actions, u32 count);
+BreakKernelError break_kernel_action_map_eval(
+    const BreakKernelActionMap *map, const InputState *input,
+    BreakKernelActionValue *out, u32 cap);
+BreakKernelError break_kernel_action_map_event_pressed(
+    const BreakKernelActionMap *map, u32 action_index,
+    BreakKernelBindSource source, i32 code, i32 pad,
+    const InputState *before, const InputState *after, bool *out_pressed);
 
 BreakKernelError break_kernel_bind_actions(BreakKernel *kernel,
                                        const BreakKernelActionDesc *actions,

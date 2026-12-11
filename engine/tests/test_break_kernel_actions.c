@@ -250,9 +250,115 @@ TEST(bad_bindings_keep_the_previous_set) {
     fixture_close(&f);
 }
 
+TEST(standalone_action_map_requires_a_real_edge) {
+    BreakKernelActionMap *map = break_kernel_action_map_create();
+    ASSERT_NOT_NULL(map);
+    BreakKernelBinding fire_bindings[] = {
+        binding(BREAK_KERNEL_BIND_MOUSE_BUTTON, INPUT_MOUSE_LEFT, 0, 1.0f),
+        binding(BREAK_KERNEL_BIND_PAD_BUTTON, PAD_BTN_RB, 0, 1.0f)
+    };
+    BreakKernelActionDesc desc = {"fire", fire_bindings, 2u};
+    ASSERT_EQ(break_kernel_action_map_bind(map, &desc, 1u), BREAK_KERNEL_OK);
+
+    InputState before, after;
+    memset(&before, 0, sizeof(before));
+    after = before;
+    input_set_key(&after, INPUT_MOUSE_LEFT, true);
+    bool pressed = false;
+    ASSERT_EQ(break_kernel_action_map_event_pressed(
+                  map, 0u, BREAK_KERNEL_BIND_MOUSE_BUTTON, INPUT_MOUSE_LEFT, 0,
+                  &before, &after, &pressed), BREAK_KERNEL_OK);
+    ASSERT_TRUE(pressed);
+
+    before = after;
+    input_set_key(&after, INPUT_MOUSE_LEFT, true);
+    ASSERT_EQ(break_kernel_action_map_event_pressed(
+                  map, 0u, BREAK_KERNEL_BIND_MOUSE_BUTTON, INPUT_MOUSE_LEFT, 0,
+                  &before, &after, &pressed), BREAK_KERNEL_OK);
+    ASSERT_FALSE(pressed);
+
+    ASSERT_EQ(break_kernel_action_map_event_pressed(
+                  map, 0u, BREAK_KERNEL_BIND_KEY, 'w', 0,
+                  &before, &after, &pressed), BREAK_KERNEL_OK);
+    ASSERT_FALSE(pressed);
+
+    input_set_key(&after, INPUT_MOUSE_LEFT, false);
+    ASSERT_EQ(break_kernel_action_map_event_pressed(
+                  map, 0u, BREAK_KERNEL_BIND_MOUSE_BUTTON, INPUT_MOUSE_LEFT, 0,
+                  &before, &after, &pressed), BREAK_KERNEL_OK);
+    ASSERT_FALSE(pressed);
+    before = after;
+    input_set_key(&after, INPUT_MOUSE_LEFT, true);
+    ASSERT_EQ(break_kernel_action_map_event_pressed(
+                  map, 0u, BREAK_KERNEL_BIND_MOUSE_BUTTON, INPUT_MOUSE_LEFT, 0,
+                  &before, &after, &pressed), BREAK_KERNEL_OK);
+    ASSERT_TRUE(pressed);
+
+    memset(&before, 0, sizeof(before));
+    after = before;
+    input_set_pad_button(&after, 0, PAD_BTN_RB, true);
+    ASSERT_EQ(break_kernel_action_map_event_pressed(
+                  map, 0u, BREAK_KERNEL_BIND_PAD_BUTTON, PAD_BTN_RB, 0,
+                  &before, &after, &pressed), BREAK_KERNEL_OK);
+    ASSERT_FALSE(pressed);
+
+    before.pads[0].connected = true;
+    after = before;
+    input_set_pad_button(&after, 0, PAD_BTN_RB, true);
+    ASSERT_EQ(break_kernel_action_map_event_pressed(
+                  map, 0u, BREAK_KERNEL_BIND_PAD_BUTTON, PAD_BTN_RB, 0,
+                  &before, &after, &pressed), BREAK_KERNEL_OK);
+    ASSERT_TRUE(pressed);
+    before = after;
+    input_set_pad_button(&after, 0, PAD_BTN_RB, true);
+    ASSERT_EQ(break_kernel_action_map_event_pressed(
+                  map, 0u, BREAK_KERNEL_BIND_PAD_BUTTON, PAD_BTN_RB, 0,
+                  &before, &after, &pressed), BREAK_KERNEL_OK);
+    ASSERT_FALSE(pressed);
+
+    ASSERT_EQ(break_kernel_action_map_event_pressed(
+                  map, 0u, BREAK_KERNEL_BIND_PAD_BUTTON, PAD_BTN_RB, 1,
+                  &before, &after, &pressed), BREAK_KERNEL_OK);
+    ASSERT_FALSE(pressed);
+    ASSERT_EQ(break_kernel_action_map_event_pressed(
+                  map, 0u, BREAK_KERNEL_BIND_PAD_BUTTON, PAD_BTN_LB, 0,
+                  &before, &after, &pressed), BREAK_KERNEL_OK);
+    ASSERT_FALSE(pressed);
+    ASSERT_EQ(break_kernel_action_map_event_pressed(
+                  map, 0u, BREAK_KERNEL_BIND_MOUSE_AXIS, 0, 0,
+                  &before, &after, &pressed), BREAK_KERNEL_OK);
+    ASSERT_FALSE(pressed);
+
+    pressed = true;
+    ASSERT_EQ(break_kernel_action_map_event_pressed(
+                  NULL, 0u, BREAK_KERNEL_BIND_PAD_BUTTON, PAD_BTN_RB, 0,
+                  &before, &after, &pressed), BREAK_KERNEL_INVALID);
+    ASSERT_FALSE(pressed);
+    pressed = true;
+    ASSERT_EQ(break_kernel_action_map_event_pressed(
+                  map, 1u, BREAK_KERNEL_BIND_PAD_BUTTON, PAD_BTN_RB, 0,
+                  &before, &after, &pressed), BREAK_KERNEL_INVALID);
+    ASSERT_FALSE(pressed);
+    pressed = true;
+    ASSERT_EQ(break_kernel_action_map_event_pressed(
+                  map, 0u, BREAK_KERNEL_BIND_PAD_BUTTON, PAD_BTN_RB, 0,
+                  NULL, &after, &pressed), BREAK_KERNEL_INVALID);
+    ASSERT_FALSE(pressed);
+    pressed = true;
+    ASSERT_EQ(break_kernel_action_map_event_pressed(
+                  map, 0u, BREAK_KERNEL_BIND_PAD_BUTTON, PAD_BTN_RB, 0,
+                  &before, NULL, &pressed), BREAK_KERNEL_INVALID);
+    ASSERT_FALSE(pressed);
+    ASSERT_EQ(break_kernel_action_map_event_pressed(
+                  map, 0u, BREAK_KERNEL_BIND_PAD_BUTTON, PAD_BTN_RB, 0,
+                  &before, &after, NULL), BREAK_KERNEL_INVALID);
+    break_kernel_action_map_destroy(map);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(bind_and_eval_keys_axes_and_replace);
     RUN_TEST(mouse_and_pad_sources);
     RUN_TEST(bindings_sum_and_clamp);
     RUN_TEST(bad_bindings_keep_the_previous_set);
+    RUN_TEST(standalone_action_map_requires_a_real_edge);
 TEST_MAIN_END()

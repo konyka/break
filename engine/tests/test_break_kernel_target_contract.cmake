@@ -32,6 +32,7 @@ foreach(src IN ITEMS
         src/kernel/break_kernel_combat.c
         src/kernel/break_kernel_projectile.c
         src/kernel/break_kernel_weapons.c
+        src/kernel/break_kernel_action_map.c
         src/kernel/break_kernel_actions.c
         src/kernel/break_kernel_move.c
         src/kernel/break_kernel_level.c

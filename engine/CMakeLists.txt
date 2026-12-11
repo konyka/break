@@ -886,6 +886,7 @@ add_library(break_kernel STATIC
     src/kernel/break_kernel_combat.c
     src/kernel/break_kernel_projectile.c
     src/kernel/break_kernel_weapons.c
+    src/kernel/break_kernel_action_map.c
     src/kernel/break_kernel_actions.c
     src/kernel/break_kernel_move.c
     src/kernel/break_kernel_level.c
@@ -1990,14 +1991,21 @@ target_include_directories(break_kernel_lua PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/s
 target_link_libraries(break_kernel_lua PUBLIC break_kernel break_lua)
 
 option(CORE_APP_ENABLE_NETWORK "Enable the optional authenticated Snowflake channel" OFF)
+add_library(core_app_input STATIC
+    apps/core_app/scenario.c
+    apps/core_app/core_app_input.c
+    apps/core_app/core_app_actions.c)
+set_property(TARGET core_app_input PROPERTY C_STANDARD 11)
+target_include_directories(core_app_input PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
+target_link_libraries(core_app_input PUBLIC engine break_kernel)
+
 add_library(core_app_runtime STATIC
     apps/core_app/core_app.c
     apps/core_app/core_app_audio.c
     apps/core_app/core_app_voice.c
     apps/core_app/core_app_render.c
     apps/core_app/core_app_checkpoint.c
-    apps/core_app/scenario.c
-    apps/core_app/core_app_input.c
     apps/core_app/core_app_simulation.c)
 # The snapshot channel is a separate bounded library: the runtime source list
 # above is a pinned contract, and this module is present in every build
@@ -2020,7 +2028,7 @@ target_link_libraries(core_app_character_prediction PUBLIC break_kernel m)
 set_property(TARGET core_app_runtime PROPERTY C_STANDARD 11)
 target_include_directories(core_app_runtime PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(core_app_runtime PUBLIC
-    engine break_kernel break_ai break_flow break_lua break_kernel_lua runtime_core break_console)
+    engine break_kernel core_app_input break_ai break_flow break_lua break_kernel_lua runtime_core break_console)
 add_executable(core_app apps/core_app/main.c apps/core_app/core_app_gpu.c
     apps/core_app/core_app_mesh.c)
 target_link_libraries(core_app PRIVATE core_app_runtime core_app_network core_app_prediction_context m)
@@ -2074,7 +2082,7 @@ if(CORE_APP_ENABLE_NETWORK AND BREAK_ENABLE_SNOWFLAKE)
         ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
     target_link_libraries(core_app_remote PUBLIC
         break_net break_ecs_replication break_projectile_session core_app_network engine
-        core_app_remote_combat core_app_remote_aspect break_online)
+        core_app_input core_app_remote_combat core_app_remote_aspect break_online)
     target_link_libraries(core_app PRIVATE core_app_remote)
     target_compile_definitions(core_app PRIVATE CORE_APP_NET_TRANSPORT=1)
     target_compile_definitions(core_app_runtime PRIVATE CORE_APP_NET_TRANSPORT=1)
@@ -5802,6 +5810,9 @@ endif()
 
     foreach(kernel_test IN ITEMS actor items weapons actions move level area flow combat projectile)
         add_executable(test_break_kernel_${kernel_test} tests/test_break_kernel_${kernel_test}.c)
+        if(kernel_test STREQUAL "actions")
+            target_sources(test_break_kernel_${kernel_test} PRIVATE src/platform/input.c)
+        endif()
         target_include_directories(test_break_kernel_${kernel_test} PRIVATE ${TEST_INCLUDE_DIRS})
         target_link_libraries(test_break_kernel_${kernel_test} PRIVATE break_kernel)
         if(ENGINE_PLATFORM STREQUAL "linux")
@@ -5815,6 +5826,23 @@ endif()
         add_test(NAME test_break_kernel_${kernel_test} COMMAND test_break_kernel_${kernel_test})
         set_tests_properties(test_break_kernel_${kernel_test} PROPERTIES LABELS "headless;break_kernel")
     endforeach()
+
+    add_executable(test_core_app_actions tests/test_core_app_actions.c
+        apps/core_app/core_app_actions.c src/input/input_bindings.c src/platform/input.c)
+    target_include_directories(test_core_app_actions PRIVATE
+        ${TEST_INCLUDE_DIRS} ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
+    target_link_libraries(test_core_app_actions PRIVATE break_kernel)
+    if(ENGINE_PLATFORM STREQUAL "linux")
+        target_compile_definitions(test_core_app_actions PRIVATE
+            ENGINE_PLATFORM_LINUX=1 _POSIX_C_SOURCE=199309L)
+        target_link_libraries(test_core_app_actions PRIVATE pthread m)
+    elseif(ENGINE_PLATFORM STREQUAL "windows")
+        target_compile_definitions(test_core_app_actions PRIVATE ENGINE_PLATFORM_WINDOWS=1)
+        target_link_libraries(test_core_app_actions PRIVATE kernel32)
+    endif()
+    add_test(NAME test_core_app_actions COMMAND test_core_app_actions)
+    set_tests_properties(test_core_app_actions PROPERTIES LABELS "headless;core_app;input")
 
     foreach(flow_test IN ITEMS graph serial runtime)
         add_executable(test_break_flow_${flow_test} tests/test_break_flow_${flow_test}.c)
@@ -6590,7 +6618,7 @@ endif()
             ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
         target_link_libraries(core_app_remote_test PUBLIC
             break_net break_ecs_replication break_projectile_session core_app_network engine
-            core_app_remote_combat core_app_remote_aspect break_online)
+            core_app_input core_app_remote_combat core_app_remote_aspect break_online)
         target_compile_definitions(core_app_remote_test PUBLIC CORE_APP_REMOTE_TESTING=1)
         add_executable(test_core_app_remote_driver tests/test_core_app_remote_driver.c)
         set_property(TARGET test_core_app_remote_driver PROPERTY C_STANDARD 11)
@@ -11071,20 +11099,26 @@ endif()
         LABELS "platform_contract")
 endif()
 
-foreach(_core_app_required_target IN ITEMS core_app_runtime core_app core_app_asset_bake)
+foreach(_core_app_required_target IN ITEMS core_app_input core_app_runtime core_app core_app_asset_bake)
     if(NOT TARGET ${_core_app_required_target})
         message(FATAL_ERROR "${_core_app_required_target} must be defined outside ENGINE_BUILD_TESTS")
     endif()
 endforeach()
+get_target_property(_core_app_input_sources core_app_input SOURCES)
+set(_core_app_input_expected_sources
+    "apps/core_app/scenario.c;apps/core_app/core_app_input.c;apps/core_app/core_app_actions.c")
+if(NOT "${_core_app_input_sources}" STREQUAL "${_core_app_input_expected_sources}")
+    message(FATAL_ERROR "core_app_input SOURCES changed: ${_core_app_input_sources}")
+endif()
 get_target_property(_core_app_runtime_sources core_app_runtime SOURCES)
 set(_core_app_runtime_expected_sources
-    "apps/core_app/core_app.c;apps/core_app/core_app_audio.c;apps/core_app/core_app_voice.c;apps/core_app/core_app_render.c;apps/core_app/core_app_checkpoint.c;apps/core_app/scenario.c;apps/core_app/core_app_input.c;apps/core_app/core_app_simulation.c")
+    "apps/core_app/core_app.c;apps/core_app/core_app_audio.c;apps/core_app/core_app_voice.c;apps/core_app/core_app_render.c;apps/core_app/core_app_checkpoint.c;apps/core_app/core_app_simulation.c")
 if(NOT "${_core_app_runtime_sources}" STREQUAL "${_core_app_runtime_expected_sources}")
     message(FATAL_ERROR "core_app_runtime SOURCES changed: ${_core_app_runtime_sources}")
 endif()
 get_target_property(_core_app_runtime_links core_app_runtime LINK_LIBRARIES)
 set(_core_app_runtime_expected
-    "engine;break_kernel;break_ai;break_flow;break_lua;break_kernel_lua;runtime_core;break_console")
+    "engine;break_kernel;core_app_input;break_ai;break_flow;break_lua;break_kernel_lua;runtime_core;break_console")
 if(NOT "${_core_app_runtime_links}" STREQUAL "${_core_app_runtime_expected}")
     message(FATAL_ERROR "core_app_runtime LINK_LIBRARIES changed: ${_core_app_runtime_links}")
 endif()
