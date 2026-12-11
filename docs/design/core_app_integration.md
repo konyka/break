@@ -2785,7 +2785,7 @@ fire-only 必须先看到服务端 trace 中生产接收 session 的精确 `netw
 
 初始精确 focused 为评审修复前 **17/17 PASS（29.28 秒）**。评审随后确认 launcher EOF Important 和 frame 下溢、空 `SERVER_TRACE` 两个 Minor；新检查先 RED，修复后 production 1/1 GREEN。skip-EOF 变异使 `launcher_eof=0` 并 RED，恢复后 1/1 GREEN；错误 PSK 路径实测 `closed=1 fire_sent=0 protocol_errors=1 launcher_eof=1`，server/receiver 正常退出。覆盖修复的后续回归为 **8/8 PASS（22.75 秒）**，不与初始 17/17 混写。
 
-新增 `CRY-NETWORK-PROJECTILE-PRODUCTION-LOOPBACK-001`，证据仅为 **source-derived + unit/focused + real core_app production-server/production-client Linux loopback**，不回溯升级旧 parity 行。本切片不交付生产客户端 BRCF/BRCE/Aspect 战斗处理、通用多人身份、远端实体/表现、位置/物理复制、预测或远端 Launch，长期 CryENGINE parity 继续 active。
+新增 `CRY-NETWORK-PROJECTILE-PRODUCTION-LOOPBACK-001`，证据仅为 **source-derived + unit/focused + real core_app production-server/production-client Linux loopback**，不回溯升级旧 parity 行。该 BRPJ 组合切片不交付当时的生产客户端 BRCF/BRCE/Aspect 战斗处理、通用多人身份、远端实体/表现、位置/物理复制、预测或远端 Launch；后续窄 BRCE 接收不回溯改变本条目，当前事实见文末，长期 CryENGINE parity 继续 active。
 
 ### Task 3 最终评审与集成门禁
 
@@ -2881,7 +2881,7 @@ Task 3 Step 1 final whole-branch 独立评审为 **Ready=Yes，zero Critical/Imp
 
 默认和 Snowflake-enabled no-tests、完整普通构建及显式 fuzz targets 均通过，仅有既有 Lua `tmpnam` 警告。Step 3 首轮完整 **658** 项实际 **3 FAIL**；修正后的复跑以最终记录为准。**658 = 654 PASS + 4 个既有 SKIP + 0 FAIL** 仍为 projection，不是实测完成结果，SKIP 不计 PASS。仓库合同、文档 commits、最终 HEAD 合同和远端交付均为 **PENDING**，Steps 3–6 未完成；不转记上一 reload 切片的数字。macOS Snowflake 36 项仅为选择配置。
 
-生产 INFLIGHT full-process TSan 因已知 Lua `longjmp` 边界 **NOT RUN（无通过证据）**；未为制造失败而重跑，永不写成 PASS，也不构成全进程 Lua/core_app TSan 证据。通用取消协议、自动重连、通用多人身份、生产客户端 BRCF/BRCE/Aspect/伤害/死亡、远端实体/资源/表现、远端 Launch、位置/物理复制、预测、动态 Cry、跨机和实体平台/GPU 仍未交付或未验证，长期 CryENGINE parity 继续 active。
+生产 INFLIGHT full-process TSan 因已知 Lua `longjmp` 边界 **NOT RUN（无通过证据）**；未为制造失败而重跑，永不写成 PASS，也不构成全进程 Lua/core_app TSan 证据。该 INFLIGHT 切片当时的通用取消协议、自动重连、通用多人身份、生产客户端 BRCF/BRCE/Aspect/伤害/死亡、远端实体/资源/表现、远端 Launch、位置/物理复制、预测、动态 Cry、跨机和实体平台/GPU 仍未交付或未验证；后续窄 BRCE 接收不回溯改变该历史边界，当前事实见下文，长期 CryENGINE parity 继续 active。
 
 
 ## 追加：网络生产组合门禁修正（2026-12-11）
@@ -2889,3 +2889,37 @@ Task 3 Step 1 final whole-branch 独立评审为 **Ready=Yes，zero Critical/Imp
 首轮完整 658 项为 **3 FAIL**，第二轮为 **1 FAIL**；没有把串行重试当作通过。随后定位并修正测试客户端的停止后 `ECONNRESET` 分类、预测旧 90-tick 终点竞态、同 tick 等待匹配指纹，以及旧 tick 的实际保留前驱/fresh-World 前提。真实 RST、错误指纹和旧 revision 仍按边界拒绝；没有生产源码或 Snowflake 改动。错误的容量/FULL-retry 方案已撤回。
 
 修正后并行压力 **60/60 轮 PASS（114.52 秒）**，focused **19/19 PASS（24.60 秒）**，fuzz **36/36 PASS（6.55 秒）**，ASan+UBSan/LSan **16/16 PASS（26.58 秒）**。最新 scoped 独立评审 **Ready=Yes，零 Critical/Important/Minor**。完整日志与 RED/撤回证据见 `docs/superpowers/specs/2026-12-11-core-app-projectile-inflight-reload-design.md` 末节及 `docs/design/client_prediction.md` §12。最终未过滤全量实测 **658 = 654 PASS + 4 个既有 SKIP + 0 FAIL（377.02 秒）**（`20-full-final-code.log`），修正提交为 `d6f96c74eceff505a466939f5fb1e6e3637578fa`；首轮文档提交与最终 HEAD 合同 **3/3 PASS（185.70 秒）**；fast-forward 远端为 `1523f33649054c2918113fad1d56277909e44304`，Actions **NOT RUN**、PR=`[]`，最终状态事务见状态页；生产 INFLIGHT full-process TSan 继续 NOT RUN。
+
+## 补充（2026-12-11）：`core_app --connect` 的 BRCE 镜像与换代生命周期
+
+实际提交为 Task 1 `22131d34289b30d6014192ca03441c33416de4c0`、Task 2 `723444ce1497fd3fa152c9ae75bd7f183cb35d10` 和评审修复 `64ff9290f68243310d740c35061bb6fa8f3a34b1`。这收窄了此前“正式生产客户端没有 BRCE receive”的历史边界，但不把独立 `test_core_app_net_client combat_process()` 的手写状态冒充为生产实现；现在实际生产宿主是 `core_app_remote`。
+
+### 值所有权、固定身份与只读 API
+
+`CoreAppRemoteClient` 直接以值嵌入 `CoreAppRemoteCombatMirror combat`，事件热路径不分配堆内存，mirror 不拥有 socket、World 或权威 kernel。source/target 只覆盖既有 core_app combat fixture：分别由 `BreakOnlineHandle {1,1}`、`{2,1}` 经 `break_aspect_aoi_id()` 得到持久网络 id，不使用 ECS 局部 Entity index，也不提供通用多人/NPC/跨 World 路由。
+
+公开查询保持同步只读：
+
+```c
+bool core_app_remote_combat_state(const CoreAppRemoteClient *client,
+                                  BreakNetEntityId target,
+                                  CoreAppRemoteCombatState *out);
+```
+
+`CoreAppRemoteCombatState` 是 target、level、transaction、health、dead、valid 的值拷贝。NULL client/out 或未知 target 返回 false 并清零非 NULL out；已知固定 target 在无健康时返回 true、保留 target 且 valid=0。`CoreAppRemoteStats` 尾部依次追加 shots、damage/death/revive、duplicates、event highwater、target、health level、health、dead、valid 共十一项；前六项是连接生命周期诊断，无效健康时 target/level/health/dead/valid 全零而真实计数保留。最终 `network_client_stats` 在原 projectile 字段后追加这些值，既有字段和顺序不变。
+
+### dispatch、原子状态与 CSNP 顺序
+
+`remote_dispatch()` 的 `BREAK_NET_MESSAGE_ID_COMBAT_EVENT` 分支要求已接受非零 CSNP，再检查 outer `BREAK_COMBAT_WIRE_VERSION` 并调用既有 80 字节 canonical decoder。pre-CSNP、version/decode、level/身份/事务/状态、低 id 和同号异内容错误均不提交镜像并沿 terminal failed 传播；宿主只计一次 protocol error。最新完全相同 canonical 事件只增加 duplicates，不写第二条业务 trace。
+
+SHOT 不写健康或健康 transaction；DAMAGE 采用权威健康但不自行设置 dead；DEATH 检查已观察 DAMAGE 前驱或独立死亡事务规则；REVIVE 要求已死亡、weapon=0、正健康和更大 transaction。所有 kind 先完整预检，再一次性提交 last_event/highwater、对应计数与可选 target 状态。业务 trace 包含 kind/event/level/transaction/source/target/weapon 及应用后 health/dead/valid；trace 写失败是 post-commit FAILED，保留镜像且不加 protocol error。`core_app_remote_combat_state()` 与缓存 stats 在该失败后保持一致。
+
+首个合法 CSNP 的 World 初始化成功后接受 combat level 1。严格更高 CSNP 的顺序是：既有 World rebaseline → 既有 projectile receiver rebaseline → combat `accept_level` → 刷新 stats/写 `network_client_combat_rebaseline level=N health_valid=0` → 更新 remote accepted level 并 replay pending World。combat 只清当前代 level/health/dead/transaction/valid/origin，保留固定身份、累计 kind/duplicate 计数、event 高水位和最近事件；同代不清，旧代事件先被 level 门槛拒绝。不存在 World/BRPJ/BRCE 跨资源回滚。target-limited run 不 reset combat；destroy 对值镜像无额外释放，不改变既有 TLS/socket/World/projectile 销毁顺序。
+
+### 实际证据与未完成事项
+
+Task 1 的合法 DAMAGE 在 apply 桩上取得直接行为 RED（1/10 PASS），实现后 10/10；Task 2 的旧生产 canonical 和真实单发回路分别因没有 BRCE trace/stats 而 RED。五项变异覆盖 apply 省略、换代保留 valid、最新重放分支删除、重复 DEATH 接受和 DAMAGE transaction 放宽，均 RED 后按 SHA-256 恢复 GREEN。reload/inflight 的四个 transaction=2 oracle 字符串按真实 trace 修正为 1，未改生产代码。Task 2 最终 focused **10/10 PASS（5.67 秒）** 见 `build-baseline/task-2-evidence/final-green.log`；评审修复的 canonical+auth **2/2 PASS（5.73 秒）** 见 `fix-round1-tests.log`。完整 RED/GREEN、fixture 和 mutation 路径见规格 §10 及 Tasks 1–2 报告，本次文档同步未重跑。
+
+canonical peer 到真实生产 CLI 证明全部四种 kind、完全相同重放、早期/冲突拒绝、trace failure 和 level 2 换代；真实 core_app 生产服务端到生产客户端的三个三进程组合只证明 SHOT/DAMAGE，单发/reload/inflight 的 shots/damage/highwater 为 `1/1/3`、`2/2/7`、`2/1/5`。不得把 canonical DEATH/REVIVE 写成生产服务端证据。
+
+`CRY-NETWORK-REMOTE-COMBAT-001` 不回溯升级旧条目。生产 BRCF、战斗 Aspect、通用身份、真实远端 Actor 实体/资源/动画/布娃娃/音频/死亡表现及动态 Cry 仍开放；macOS Snowflake **37** 仅配置。Task 3 whole-branch 独立评审、focused 复跑、全部 fuzz、no-tests、sanitizer、完整构建/未过滤全量、最终 HEAD 合同、CI/PR 与远端交付均 PENDING/NOT RUN；生产三进程 full-process Lua/core_app TSan 继续 NOT RUN，长期精确 CryENGINE parity 继续 active。

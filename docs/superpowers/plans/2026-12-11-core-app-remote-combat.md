@@ -52,7 +52,7 @@
 - Consumes: `BreakCombatEvent`、`break_combat_event_encode()`、`BreakRuntimeError`、既有 `CoreAppRemoteClient` 创建/销毁和 `break_aspect_aoi_id()`。
 - Produces: Task 2 使用的 `CoreAppRemoteCombatMirror` 值字段、`*_accept_level`、`*_apply`、`*_write_stats` 和公开 `core_app_remote_combat_state()`。
 
-- [ ] **Step 1: 定义精确类型、最小桩和失败测试**
+- [x] **Step 1: 定义精确类型、最小桩和失败测试**
 
 `core_app_remote.h` 增加 `ecs/net_entity_map.h` 包含、下列公开值类型和函数；在 `CoreAppRemoteStats` 尾部逐字追加规格中的十一个字段：
 
@@ -166,7 +166,7 @@ TEST(damage_applies_authoritative_health) {
 
 CMake 新增 `core_app_remote_combat` 静态库，链接 `break_combat`；直接测试链接该库并包含 `apps/core_app`。正常和测试 `core_app_remote` 都显式链接 `core_app_remote_combat break_online`，不依赖 `break_net` 的传递链接碰巧满足符号。
 
-- [ ] **Step 2: 构建桩并取得行为 RED**
+- [x] **Step 2: 构建桩并取得行为 RED**
 
 ```bash
 cmake --build build-baseline --parallel 3 --target \
@@ -178,7 +178,7 @@ cmake --build build-baseline --parallel 3 --target \
 
 Expected: 构建成功；直接测试因 apply 桩没有提交 health=93 而 RED。初始查询/全零 stats 应通过。保存实际输出；不把编译错误当作该 RED。
 
-- [ ] **Step 3: 实现原子镜像状态机**
+- [x] **Step 3: 实现原子镜像状态机**
 
 初始化将完整 mirror 清零，验证 source/target 非零且不同，再保存 `target.target=target`。`accept_level` 必须精确实现：
 
@@ -221,7 +221,7 @@ DAMAGE/DEATH/REVIVE 的局部状态统一设置 `next.valid=1`、`next.level=eve
 
 `mirror_state` 对已知 target 返回值拷贝，包括 invalid 时的固定 target；未知目标清零 out 并返回 false。`write_stats` 只写新增字段，绝不清除旧 stats；无有效健康时显式清零 target/level/health/dead/valid，有效时复制当前 target。所有计数和高水位直接来自 mirror。
 
-- [ ] **Step 4: 重跑直接测试与初始宿主合同**
+- [x] **Step 4: 重跑直接测试与初始宿主合同**
 
 重跑 Step 2 两条命令，再运行：
 
@@ -232,7 +232,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error \
 
 Expected: 全部 PASS；没有 sanitizer 输出或初始 stats 非零。若测试没有杀死某个事务/重放分支，先补具体断言再进入 Task 2。
 
-- [ ] **Step 5: 提交 Task 1 的 GREEN 切片**
+- [x] **Step 5: 提交 Task 1 的 GREEN 切片**
 
 ```bash
 git add engine/apps/core_app/core_app_remote_combat.h \
@@ -262,7 +262,7 @@ git commit -m "feat(core_app): add authoritative combat event mirror"
 - Consumes: Task 1 全部 mirror 接口、现有 `peer_send_full()`、`peer_send_snapshot()`、`peer_send()`、`peer_next()` 和 `test_core_app_remote_launch.cmake` 的 `EXPECTED_RC`。
 - Produces: `test_core_app_network_remote_combat`、peer `combat*` 模式、生产 remote BRCE dispatch/换代/trace，以及既有三个生产 projectile 回路的新 BRCE 证据。
 
-- [ ] **Step 1: 写 canonical BRCE peer 和真实生产断言**
+- [x] **Step 1: 写 canonical BRCE peer 和真实生产断言**
 
 peer 新增 `break_combat_wire.h`/`break_online_aspect.h` 包含和 `break_online` 显式链接。helper 不手工拼 payload：
 
@@ -320,7 +320,7 @@ ok = ok && peer_send_combat(&peer, BREAK_COMBAT_EVENT_DAMAGE, 6u, 2u, 1u, 93);
 
 在 peer mode 识别、usage 和分发中注册四个完整字符串，不改变既有模式。
 
-- [ ] **Step 2: 写生产 CLI/组件 driver 和精确结果**
+- [x] **Step 2: 写生产 CLI/组件 driver 和精确结果**
 
 创建 `test_core_app_remote_combat.cmake`，复用 launcher 的 `CORE_APP/PORT_FILE/CA_FILE/TRACE_FILE/EXPECTED_RC` 参数协议。正常用例 peer/client 都必须 0；早期和冲突用例 launcher `EXPECTED_RC=2` 且 peer=0；所有 port 文件必须清理。
 
@@ -367,7 +367,7 @@ bool ok = first == BREAK_RUNTIME_FAILED && second == BREAK_RUNTIME_FAILED &&
 
 报告至少包含 `first/second/applied/errors/damage/highwater/health/valid/state_ok`。这证明 trace 失败是 post-commit fatal，不增加协议错误、不清空已提交健康。将该模式加入 main 和 usage；它是组件合同，不代替正式 CLI 正常/负例。
 
-- [ ] **Step 3: 注册唯一新 CTest，并做 CI 配置 RED→GREEN**
+- [x] **Step 3: 注册唯一新 CTest，并做 CI 配置 RED→GREEN**
 
 在 remote projectile 测试附近注册 `test_core_app_network_remote_combat`，传入 `CORE_APP REMOTE_PEER REMOTE_CLIENT WORK_DIR TLS_CERT TLS_KEY`，调用新 driver，标签 `network;snowflake;core_app;combat`，TIMEOUT 180。
 
@@ -380,7 +380,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error \
 
 Expected: 因 workflow 尚无新测试而 RED。随后把新测试加入 `.github/workflows/ci.yml` 的同一 Snowflake 正则，并把注册/执行的 36 都改成 37，重跑 GREEN。此结果只证明 macOS 选择配置，不是远端执行。
 
-- [ ] **Step 4: 在尚未接线的生产宿主上取得真实 RED**
+- [x] **Step 4: 在尚未接线的生产宿主上取得真实 RED**
 
 ```bash
 cmake --build build-baseline --parallel 3 --target \
@@ -393,7 +393,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error \
 
 Expected: 夹具构建成功。旧生产 remote 可完成 welcome/CSNP/World，但 BRCE 被忽略；新 canonical 正常用例因战斗事件/统计为零而 RED，早期用例也没有要求的 protocol error。既有生产 projectile 回路在加入 BRCE 断言后因 shots/damage=0 而 RED。仅编译失败不算该证据，此 RED 不单独提交。
 
-- [ ] **Step 5: 最小接入 remote decode、apply、换代和诊断**
+- [x] **Step 5: 最小接入 remote decode、apply、换代和诊断**
 
 新增 `remote_combat_envelope()`：首个非零 CSNP 前直接 REJECTED；outer version/decode 失败 INVALID；随后调用 Task 1 apply。写 stats 后，非 OK 增加一次 `protocol_errors` 并返回原错误；最新完全相同重放通过 duplicates 差值识别并直接 OK，不写业务 trace。新事件 trace 用现有 `break_trace_core_app_fprintf` 输出 Step 2 的精确字段，写失败返回 FAILED 而不增加协议错误。
 
@@ -453,7 +453,7 @@ combat_shots=%llu combat_damage_events=%llu combat_death_events=%llu combat_revi
 
 所有参数按 `CoreAppRemoteStats` 同名字段顺序传递，整数显式 cast 到对应 printf 类型。既有字段、格式和参数不删改；无战斗流量时新增字段全零。target-limited run 不 reset；destroy 对值镜像无需额外释放。
 
-- [ ] **Step 6: 加强三个真实生产组合并运行 GREEN**
+- [x] **Step 6: 加强三个真实生产组合并运行 GREEN**
 
 `test_core_app_remote_projectile_production.cmake` 保留全部旧 stats/event/fire/EOF 断言，并把以下战斗行插入实际事件顺序：
 
@@ -473,7 +473,7 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 Expected: 全 PASS；正常/负例/组件 driver 的所有精确断言和旧 World/BRPJ/EOF 断言同时成立。canonical DEATH/REVIVE 与真实生产 SHOT/DAMAGE 分开记录。
 
-- [ ] **Step 7: 做定向生产变异、精确恢复并提交**
+- [x] **Step 7: 做定向生产变异、精确恢复并提交**
 
 每次只改一个条件，保存修改前后 SHA-256；运行能观察该行为的真实测试，Expected RED 后用精确原内容恢复并重跑 GREEN：
 
@@ -495,6 +495,17 @@ git add engine/apps/core_app/core_app_remote.c \
   .github/workflows/ci.yml
 git commit -m "feat(core_app): receive authoritative combat events"
 ```
+
+### Tasks 1–2 实际完成记录（2026-12-11）
+
+- 实际提交：Task 1 `22131d34289b30d6014192ca03441c33416de4c0`（`feat(core_app): add authoritative combat event mirror`）；Task 2 `723444ce1497fd3fa152c9ae75bd7f183cb35d10`（`feat(core_app): receive authoritative combat events`）；Task 2 评审修复 `64ff9290f68243310d740c35061bb6fa8f3a34b1`（`fix(core_app): cast combat stats trace arguments`）。Task 3 文档同步 BASE 为最后一个 SHA。Snowflake 仍固定 `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`，未修改。
+- Task 1 的 apply 桩先取得行为 RED：**1 passed / 9 failed / 10 total**；实现后直接测试 **10/10 PASS**，初始 stats/查询 self-test `failures=0`，指定 CTest **2/2 PASS**，加入既有 remote projectile 的回归 **3/3 PASS**。证据在 `build-baseline/remote-combat-task1-red-test.log`、`remote-combat-task1-green-test.log`、`remote-combat-task1-self-test.report`、`remote-combat-task1-green-ctest.log`、`remote-combat-task1-regression-ctest.log`。缺 target 配置和测试标识符编译错误不计为行为 RED。
+- Task 2 CI 选择先因 workflow 缺新测试和 37 计数 RED，修改后 GREEN；旧生产 canonical combat 与真实 production 单发分别因 BRCE trace/stats 缺失 RED。证据在 `build-baseline/task-2-evidence/ci-contract-{red,green}.log`、`old-production-combat-red.log`、`old-production-projectile-red.log`。
+- 五项变异恢复后的 Task 2 精确 focused 实测 **10/10 PASS、0 FAIL（5.67 秒）**，见 `build-baseline/task-2-evidence/final-green.log`；这是 Task 2 结果，不是 Task 3 复跑。评审修复后 `core_app` 构建通过，canonical combat + remote auth 另行 **2/2 PASS（5.73 秒）**，见 `fix-round1-build.log`、`fix-round1-tests.log`。
+- 夹具修正与生产行为 RED 分开：第一次 combined 为 **8/10 PASS**，只有 reload/inflight 因 oracle 错设新代 transaction=2 而失败；真实 trace 为 transaction=1。只修正 `test_core_app_remote_projectile_production.cmake` 中 reload/inflight SHOT/DAMAGE 共四处字符串，定向 **2/2 PASS（0.29 秒）**，随后 10/10。见 `green-combined-initial.log`、`fixture-transaction-correction-green.log`、`green-combined.log`。
+- 五项实际变异均被杀死并精确恢复：①BRCE dispatch 不 apply，canonical+真实单发 2/2 RED→2/2 GREEN；②换代保留 `target.valid`，直接+canonical 2/2 RED→2/2 GREEN；③删除最新 canonical replay 分支，直接+canonical 2/2 RED→2/2 GREEN；④DEATH 不拒绝 already-dead，直接 1/1 RED→1/1 GREEN；⑤DAMAGE transaction `<=`→`<`，直接 1/1 RED→1/1 GREEN。每项的 before/mutated SHA-256、build/RED/recovery/GREEN 均保存在 `build-baseline/task-2-evidence/mutation1-*` 至 `mutation5-*`；恢复后 `final-build.log` 和 `final-green.log` 通过，无最终代码残留。
+- 证据拓扑严格分开：canonical test peer→正式生产 CLI 覆盖 SHOT/DAMAGE/DEATH/REVIVE、最新完全相同重放、早期/同号冲突拒绝、post-commit trace failure 与换代；真实 core_app 生产服务端→正式生产客户端的三种三进程组合只证明 SHOT/DAMAGE，单发/reload/inflight 的 shots/damage/highwater 分别为 `1/1/3`、`2/2/7`、`2/1/5`。canonical DEATH/REVIVE 不是生产服务端 DEATH/REVIVE 证据。
+- 完整事实和路径另见 `.superpowers/sdd/2026-12-11-core-app-remote-combat/task-1-report.md`、`task-2-report.md` 与规格 §10。本次文档同步没有重跑上述测试。
 
 ---
 
@@ -519,6 +530,8 @@ git commit -m "feat(core_app): receive authoritative combat events"
 记录真实 API、身份、幂等、状态迁移、错误矩阵、三进程与 canonical 拓扑、精确计数及全部 NOT RUN。只关闭正式生产客户端 BRCE 接收这一缺口；BRCF、Aspect、实际远端画面和通用身份继续开放。新 parity 条目证据分开写 `source-derived + unit/focused + real production-client/canonical-test-peer Linux loopback` 与 `real core_app production-server/production-client Linux loopback`，不回溯升级旧条目。
 
 调用 `superpowers:requesting-code-review`，以规格提交 `2409c2f0055563e1df6fc2b0c205f8e9cf0190b6` 为明确 BASE 审查到当前 HEAD 的计划、实现、测试和文档，并提供真实测试输出。Critical/Important 必须先有具体 RED 再修复并 scoped 复审；Minor 逐项分诊。最终需 Ready=Yes，零未关闭 Critical/Important/Minor，否则不得推送。
+
+当前只完成本步骤的文档事实同步，whole-branch 独立评审仍 PENDING，因此 Step 1 保持未勾选。**Pending final-review triage (Minor): wrong-outer-version/malformed production CLI branches and absence of early rejected business trace lack focused coverage.** 不得把该 deferred Minor 写成已关闭，也不得由直接 decoder 覆盖推断生产 CLI 覆盖。BRCF、生产战斗 Aspect、通用身份、真实远端 Actor 表现与动态 Cry 保持开放；macOS Snowflake **37** 仅为选择配置。Steps 2–6、最终合同、CI/PR 和远端交付均保持 PENDING/NOT RUN。
 
 - [ ] **Step 2: focused、全部 fuzz、no-tests 和 sanitizer**
 

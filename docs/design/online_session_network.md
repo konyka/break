@@ -4,6 +4,8 @@
 
 ## 1. 目标与边界
 
+**当前增量（2026-12-11）：** 正式 `core_app --connect` 已接收并应用 canonical BRCE 到固定 User/Chaser 的只读战斗镜像，不再被描述为完全缺少 BRCE receive。证据分为 canonical test peer→生产客户端的全部 kind/重放/换代，以及真实 core_app 生产服务端→生产客户端的 SHOT/DAMAGE 三进程回路；不包括生产 BRCF、战斗 Aspect、通用身份、真实远端 Actor 表现或动态 Cry。详见文末对应记录。
+
 P8 的正式可选静态库是 `break_online`，源码位于 `engine/src/network/break_online_*`。它不链入 `engine`、`engine_demo`、`dxx_break` 或编辑器，消费方显式选择该库。库 PUBLIC 依赖 `Threads::Threads` 与既有 `break_replication_core`；UDP 的 `net_*` 符号继续由既有 `network.c` 在最终消费链接中提供，没有第二套 socket、可靠传输、认证、安全分片或 AOI 实现。
 
 可变大厅、NAT 协议、语音播放和 aspect 状态均由创建线程（接入时为 LogicThread）拥有，错误线程返回 `BREAK_RUNTIME_REJECTED`。所有容器在 create 时分配并固定容量；运行路径没有 `malloc/calloc/realloc`。外部身份使用 `{index,generation}` 句柄，失效句柄返回 `STALE`，容量耗尽返回 `OVERLOAD`，非法输入返回 `INVALID`。用户认证回调只在 LogicThread 执行，网络接收路径只验证数据报界限、复制并入有界队列。
@@ -496,7 +498,7 @@ BRCE `events_sent=4` 与 BRPJ `projectile_events_sent=4` 是两个当前接收�
 
 CI 执行语义在 workflow 缺新测试和 34 计数时先 RED，配置后 GREEN；macOS Snowflake **34** 项只表示选择配置。初始精确 focused **17/17 PASS（29.28 秒）** 属于评审修复前；后续评审的 launcher EOF Important、frame 下溢和空路径 Minor 均先 RED 后修复，skip-EOF 变异以 `launcher_eof=0` RED，恢复后 1/1 GREEN。错误 PSK 路径实测 server/receiver 正常退出、fire-only=1 且 `launcher_eof=1`。覆盖评审修复的后续回归为 **8/8 PASS（22.75 秒）**，不是初始 17/17 的替代数字或 Task 3 复跑。
 
-新增 `CRY-NETWORK-PROJECTILE-PRODUCTION-LOOPBACK-001`，只含 **source-derived + unit/focused + real core_app production-server/production-client Linux loopback**，不回溯升级 SPAWN、SESSION、RECEIVE、LOOPBACK、LIFECYCLE 或 REMOTE-PROJECTILE。共享 User 不是通用多人身份，fire-only 不是接收端，生产客户端仍未接入 BRCF/BRCE/Aspect 战斗处理。远端实体/表现、位置/物理复制、预测、应用层 ACK/重试、远端 Launch、动态 Cry、跨机和实体平台/GPU 仍未交付或未验证，长期 CryENGINE parity 继续 active。
+新增 `CRY-NETWORK-PROJECTILE-PRODUCTION-LOOPBACK-001`，只含 **source-derived + unit/focused + real core_app production-server/production-client Linux loopback**，不回溯升级 SPAWN、SESSION、RECEIVE、LOOPBACK、LIFECYCLE 或 REMOTE-PROJECTILE。共享 User 不是通用多人身份，fire-only 不是接收端；该 BRPJ 生产组合切片时点的生产客户端仍未接入 BRCF/BRCE/Aspect 战斗处理。后续窄 BRCE 接收只改变其中的 BRCE 历史边界，见文末记录；远端实体/表现、位置/物理复制、预测、应用层 ACK/重试、远端 Launch、动态 Cry、跨机和实体平台/GPU 仍未交付或未验证，长期 CryENGINE parity 继续 active。
 
 ### Task 3 最终评审与网络门禁
 
@@ -564,7 +566,7 @@ Task 3 Steps 1–3 已完成：final whole-branch 独立评审 **Ready=Yes，zer
 
 Step 6 正在执行最终状态事务：最终状态提交不预写自身 SHA，必须在该提交重跑同一 crash-build/contract-compat/CTest-config 三项合同后再 fast-forward；最终 SHA 只由最终 `ls-remote` 和交付回复记录。macOS 35 只是配置。
 
-真实 production reload 的 full-process TSan 为 **NOT RUN（无通过证据）**：已知 Lua `longjmp` 边界仍存在，未为制造失败而重跑，绝不记成 PASS 或外推为全进程 Lua/core_app TSan。共享 User、生产客户端 BRCF/BRCE/Aspect/伤害/死亡、远端实体/资源/表现、远端 Launch、位置/物理复制、预测、在飞取消、自动重连、跨连接旧包注入、BRPJ ACK/重试、late-join、动态 Cry、跨机和实体平台/GPU 的既有边界均不变，长期 CryENGINE parity 继续 active。
+真实 production reload 的 full-process TSan 为 **NOT RUN（无通过证据）**：已知 Lua `longjmp` 边界仍存在，未为制造失败而重跑，绝不记成 PASS 或外推为全进程 Lua/core_app TSan。共享 User、该 reload 切片当时的生产客户端 BRCF/BRCE/Aspect/伤害/死亡、远端实体/资源/表现、远端 Launch、位置/物理复制、预测、在飞取消、自动重连、跨连接旧包注入、BRPJ ACK/重试、late-join、动态 Cry、跨机和实体平台/GPU 的历史边界不因本段改变；后续窄 BRCE 接收另见文末，不回溯升级本条目的证据，长期 CryENGINE parity 继续 active。
 
 
 ## 补充（2026-12-11）：真实生产 BRPJ 组合的首发在飞换级
@@ -621,7 +623,7 @@ Step 3 首轮完整 **658** 项实际 **3 FAIL**；修正后的复跑以最终�
 
 生产 INFLIGHT full-process TSan 因已知 Lua `longjmp` 边界为 **NOT RUN（无通过证据）**，未为制造失败而重跑，永不记作 PASS 或外推为全进程 Lua/core_app TSan。
 
-本切片不交付通用取消协议、自动重连、通用多人身份、生产客户端 BRCF/BRCE/Aspect/伤害/死亡、远端实体/资源/表现、远端 Launch、位置/物理复制、预测、跨连接旧包注入、BRPJ ACK/重试、late-join、动态 Cry、跨机或实体平台/GPU；长期 CryENGINE parity 继续 active。
+该 INFLIGHT 切片不交付通用取消协议、自动重连、通用多人身份、当时的生产客户端 BRCF/BRCE/Aspect/伤害/死亡、远端实体/资源/表现、远端 Launch、位置/物理复制、预测、跨连接旧包注入、BRPJ ACK/重试、late-join、动态 Cry、跨机或实体平台/GPU；后续窄 BRCE 接收不回溯改变这一切片边界，当前状态见下文，长期 CryENGINE parity 继续 active。
 
 
 ## 追加：网络生产组合门禁修正（2026-12-11）
@@ -629,3 +631,25 @@ Step 3 首轮完整 **658** 项实际 **3 FAIL**；修正后的复跑以最终�
 首轮完整 658 项为 **3 FAIL**，第二轮为 **1 FAIL**；没有把串行重试当作通过。随后定位并修正测试客户端的停止后 `ECONNRESET` 分类、预测旧 90-tick 终点竞态、同 tick 等待匹配指纹，以及旧 tick 的实际保留前驱/fresh-World 前提。真实 RST、错误指纹和旧 revision 仍按边界拒绝；没有生产源码或 Snowflake 改动。错误的容量/FULL-retry 方案已撤回。
 
 修正后并行压力 **60/60 轮 PASS（114.52 秒）**，focused **19/19 PASS（24.60 秒）**，fuzz **36/36 PASS（6.55 秒）**，ASan+UBSan/LSan **16/16 PASS（26.58 秒）**。最新 scoped 独立评审 **Ready=Yes，零 Critical/Important/Minor**。完整日志与 RED/撤回证据见 `docs/superpowers/specs/2026-12-11-core-app-projectile-inflight-reload-design.md` 末节及 `docs/design/client_prediction.md` §12。最终未过滤全量实测 **658 = 654 PASS + 4 个既有 SKIP + 0 FAIL（377.02 秒）**（`20-full-final-code.log`），修正提交为 `d6f96c74eceff505a466939f5fb1e6e3637578fa`；首轮文档提交与最终 HEAD 合同 **3/3 PASS（185.70 秒）**；fast-forward 远端为 `1523f33649054c2918113fad1d56277909e44304`，Actions **NOT RUN**、PR=`[]`，最终状态事务见状态页；生产 INFLIGHT full-process TSan 继续 NOT RUN。
+
+## 补充（2026-12-11）：生产 remote client 的 canonical BRCE 接收
+
+实现提交为 `22131d34289b30d6014192ca03441c33416de4c0`、`723444ce1497fd3fa152c9ae75bd7f183cb35d10`，评审修复为 `64ff9290f68243310d740c35061bb6fa8f3a34b1`。BRCF/BRCE/BRPJ wire、消息 id、registry phase 和 Snowflake pin 均未改变；正式 `core_app --connect --world-replication` 继续使用既有 Snowflake socket/poller/TLS/buffer。`test_core_app_net_client` 仍只是生产组合里的 fire-only 触发端，不是生产接收端。
+
+### 协议、幂等与错误边界
+
+remote 在 welcome session 非零且已接受非零 CSNP 后才处理 BRCE；pre-CSNP 为 REJECTED 并计一次 protocol error，错误 outer version 或 canonical decode 失败为 INVALID 并计一次 protocol error。旧 level 为 STALE，其它 level/身份/事务/状态或同号异内容失败为 REJECTED；低 event id 拒绝，BRCE 自身跳号允许。只有最新 event id 且 80 字节 canonical 内容完全相同的重放返回 OK、duplicate+1，不重复 kind 计数、健康迁移或业务 trace。所有失败在业务镜像提交前发生；提交后的 trace 写失败返回 FAILED、不增加 protocol error，也不回滚健康。
+
+固定 source/target 来自既有 handle `{1,1}`/`{2,1}` 的 `break_aspect_aoi_id`。SHOT 只累计通知，DAMAGE 采用严格事务/健康进度，DEATH 与 REVIVE 分别提交权威 dead 状态；客户端不重新计算伤害或自行复活。更高 CSNP 先完成 World 与 projectile rebaseline，再使 combat 当前代健康无效，最后更新 accepted level/replay pending World；累计计数和 event 高水位保留。公开 `CoreAppRemoteStats` 尾部十一项和只读 `core_app_remote_combat_state()` 暴露实际观察结果，初始状态没有伪造 target=100 健康。
+
+### 两种真实拓扑不得混写
+
+**real production-client/canonical-test-peer Linux loopback：** `test_core_app_network_remote_combat` 驱动 canonical `test_core_app_remote_peer` 和真实生产 CLI。正常顺序为 SHOT event=1、DAMAGE=2 health=93、最新 DAMAGE 完全相同重放、致死 DAMAGE=3、DEATH=4、REVIVE=5、level 2 rebaseline、DAMAGE=6 health=93；最终 shots/damage/death/revive/duplicates/highwater=`1/3/1/1/1/6`，target=4294967298、level=2、health=93、dead=0、valid=1，BRPJ 统计全零。早期用例 CLI=2、applied=0/errors=1、战斗字段全零；同号冲突 CLI=2、applied=1/errors=1、damage=1/highwater=1、health=93，不存在已提交 health=92。组件 trace-failure 用例两次 run 都 FAILED，stats 与公开查询均保留 health=93、valid=1 且 errors=0。
+
+**real core_app production-server/production-client Linux loopback：** 既有三进程 production、quiescent reload 和 inflight 驱动真实生产 core_app 服务端、正式 `core_app --connect` 接收端及独立 fire-only 端。单发实际接收 SHOT=2/DAMAGE=3，shots/damage/highwater=`1/1/3`；reload 两代均接收 SHOT/DAMAGE，为 `2/2/7`；inflight 拒绝旧代 DAMAGE，为 `2/1/5`。三者 target=4294967298、最终新代 health=93/valid=1，death/revive/duplicates=0。这里只有真实生产服务端 SHOT/DAMAGE 证据；DEATH/REVIVE 仅属于上面的直接/canonical 证据。
+
+### 实测记录与剩余边界
+
+Task 1 直接 RED 为 1/10 PASS、GREEN 为 10/10；Task 2 旧生产 canonical 与真实单发均行为 RED。五项变异（不 apply、换代保留 valid、删除最新重放分支、允许重复 DEATH、放宽 DAMAGE transaction）均 RED、精确恢复并 GREEN。首次 combined 8/10 的 reload/inflight 失败来自测试 oracle 把新代 transaction=1 错写为 2，仅改四个 fixture 字符串后定向 2/2 GREEN。最终 Task 2 focused **10/10 PASS（5.67 秒）**，原始日志为 `build-baseline/task-2-evidence/final-green.log`；评审 varargs 修复后 canonical+auth **2/2 PASS（5.73 秒）**，见同目录 `fix-round1-tests.log`。Task 1 日志在 `build-baseline/remote-combat-task1-*`，五项变异日志/hash 在同目录 `mutation1-*` 至 `mutation5-*`。本次文档同步未重跑。
+
+新合同为 `CRY-NETWORK-REMOTE-COMBAT-001`，不回溯升级旧 parity 条目。macOS Snowflake 选择式配置为 **37**，不是远端执行。生产 BRCF、战斗 Aspect、通用身份、真实远端 Actor 表现和动态 Cry 仍开放；whole-branch 独立评审、Task 3 focused/fuzz/no-tests/sanitizer、完整构建与未过滤全量、最终 HEAD 合同、CI/PR 和远端交付均 PENDING/NOT RUN。生产三进程 full-process Lua/core_app TSan 继续 NOT RUN，长期精确 CryENGINE parity 继续 active。
