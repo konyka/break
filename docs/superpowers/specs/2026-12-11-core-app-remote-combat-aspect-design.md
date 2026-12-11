@@ -2,7 +2,7 @@
 
 日期：2026-12-11
 
-状态：Tasks 1–2 已实现并取得直接、canonical 与真实生产组合的 focused 证据；Task 3 的 whole-branch 独立评审、完整/final 门禁和远端交付仍待完成。本快照只把正式 `core_app --connect` 对当前 core_app combat Aspect 的接收、只读健康/flags 投影及其与既有 BRCE 镜像的有序收敛缺口标为已实现，不把 focused 证据写成最终验收。生产 BRCF、通用 Aspect/身份、远端 Actor 实际表现和完整 CryENGINE parity 不在本切片内。
+状态：whole-branch 最终评审及一轮修复已完成，Task 3 Steps 2–3 的 fresh focused/fuzz/no-tests/sanitizer/完整构建与未过滤全量门禁已取得实际结果；首轮命名合同 RED 经单行文档修正和覆盖 GREEN 后，完整复跑通过。Step 4 的验证提交、逐 HEAD 合同和必要复跑由 Task 3 report 按实际执行记录；Step 5–6 的 CI/远端交付仍待完成。本切片只关闭正式 `core_app --connect` 对当前 core_app combat Aspect 的接收、只读健康/flags 投影及其与既有 BRCE 镜像的有序收敛缺口。生产 BRCF、通用 Aspect/身份、远端 Actor 实际表现和完整 CryENGINE parity 不在本切片内。
 
 ## 1. 基线、目标和证据边界
 
@@ -42,7 +42,7 @@
 参考根目录为 `/home/timeshift/opensource/game_engine/CryENGINE_FullCode_PC_v3_1_2_1742/Code`。
 
 - `Game/GameDll/Player.cpp:3411-3513,3853-3864`：`SetHealth` 标记 `ASPECT_HEALTH`，`CPlayer::NetSerialize` 序列化健康。
-- `Game/GameDll/Player.h:350-357`：`ASPECT_HEALTH` 使用 `eEA_GameServerStatic`。
+- `Game/GameDll/Player.h:350-357`：`ASPECT_HEALTH` 使用服务端静态 Aspect 类型。
 - `Game/GameDll/Actor.cpp:3416-3430,3474-3480`：远端死亡由 `ClKill`/`ClSimpleKill` 进入 `NetKill`/`NetSimpleKill`。
 - `Game/GameDll/WeaponClientServer.cpp:134-164,499-504`：远端 `ClShoot` 消费射击表现，客户端不授予伤害。
 
@@ -287,7 +287,7 @@ World/projectile/combat/Aspect 不声称跨资源原子事务；中途失败进�
 - 设计提交为 `dc3bdf1cf63332f5e8cfbdc6facb77348b175a81`，计划提交为 `3eee894fb9f0bdb6534623c7dc05b1d8a6d319a4`。
 - Task 1 实现为 `48ab8edd3238e59a2e372012d25f7c250ee88d02`（`feat(core_app): add remote combat aspect receiver`）。计划容量校正为 `8108073ec288a4415a1c780f3818253a5d020123`（`docs(network): correct aspect store slot capacity`）。
 - Task 2 实现为 `796b1ece81a9766d018857b5e706c43281c88059`（`feat(core_app): converge combat aspect replication`）；其评审回归修复为 `b0db0936b4d6aad5eb7cd7d9643bedcd66f418ce`（`fix(core_app): gate aspect on initial snapshot delivery`），没有 amend 前一个提交。
-- 正式生产客户端“当前 combat Aspect 完全不接收/不能与 BRCE 收敛”的缺口可据以下 focused 证据标为已实现。Task 3 whole-branch 评审、全部 fuzz、两种 no-tests、适用 sanitizer、完整构建/未过滤 CTest、最终 HEAD 三项合同、推送/CI/PR 核对均保持 PENDING/NOT RUN，不继承旧切片的 660 项或远端结果。
+- 在首版文档快照时点，正式生产客户端“当前 combat Aspect 完全不接收/不能与 BRCE 收敛”的缺口据以下 focused 证据标为已实现，Task 3 评审和门禁尚待执行。最终评审、fresh 门禁和验证提交事务见 §11；不继承旧切片的 660 项或远端结果。
 
 ### 10.2 独立 receiver 的实际所有权与状态关系
 
@@ -342,6 +342,23 @@ Task 2 实现提交后的精确 12 项 focused 为 **12/12 PASS（5.61 秒）**�
 
 新增独立 **`CRY-NETWORK-REMOTE-COMBAT-ASPECT-001`**，不回溯升级；旧 BRCE、BRPJ 和其它条目证据保持原状。canonical DEATH/REVIVE、生产 SHOT/DAMAGE、组件 trace-failure 的证据归属不得合并。
 
-为最终 whole-branch 评审保留且只保留一个明确 **deferred Minor**：`break_aspect_object_record_epoch()` 尚无“以非 owner store 调用”的显式直接断言；NULL、未知 handle 和 retired handle 已覆盖，实现中的 owner guard 也可源码核对，但不能由此冒充测试存在。该 Minor 留待 Task 3 final-review triage，不在此静默关闭。
+首版快照保留的 **deferred Minor** 已由 `b7fe43812181f6bca0ae60ad797724b4335a5222` 的真实 `PlatformThread` 非 owner 查询覆盖关闭：epoch 1 后 worker 读到 0，join 后 owner 的 epoch=1、本地 revision=0、值=93 均不变。该新增覆盖针对既有 guard，直接 PASS，不伪造 bug-fix RED。agent-793 的 scoped 复审将此项与本地 OOM/FAILED 误分类修复均标为 **ADDRESSED**，无新破坏，原 Minor 已关闭。
 
-当前 combat Aspect 接收/收敛实现不等于完整门禁或交付完成。完整/全部 fuzz/no-tests/sanitizer/final HEAD 合同、whole-branch 独立评审和远端交付均待 Task 3；macOS Snowflake 选择配置为 **39**，远端 macOS **NOT RUN**。生产三进程 full-process Lua/core_app TSan **NOT RUN**，未为制造失败而运行。生产 BRCF、通用 Aspect schema/身份、自动重连、远端 Actor 实体/资源/动画/布娃娃/音频/死亡表现和动态 Cry 继续开放，长期精确 CryENGINE parity 保持 active。
+当前 combat Aspect 接收/收敛的最终评审与本地门禁实测见 §11；这些结果不等于远端交付。macOS Snowflake 选择配置为 **39**，远端 macOS **NOT RUN**。生产三进程 full-process Lua/core_app TSan **NOT RUN**，未为制造失败而运行。生产 BRCF、通用 Aspect schema/身份、自动重连、远端 Actor 实体/资源/动画/布娃娃/音频/死亡表现和动态 Cry 继续开放，长期精确 CryENGINE parity 保持 active。
+
+
+## 11. 最终评审、修复与 fresh 门禁（2026-12-11）
+
+最终代码为 `b7fe43812181f6bca0ae60ad797724b4335a5222`。agent-793 首轮发现本地 OOM/FAILED 被误计为 peer protocol error（Important）及非 owner record-epoch 直接覆盖缺失（delivery-blocking Minor）。修复把协议错误计数限定为 peer INVALID/REJECTED，本地 OOM/FAILED 原样传播并保持 sticky FAILED；真实 `PlatformThread` 覆盖既有非 owner guard。scoped 复审将两项均标为 **ADDRESSED**，无新破坏，deferred Minor 关闭，无开放 findings。
+
+`aspect_open_oom`/`aspect_open_failed` 是真实 TLS/AUTH-v2 组件 driver 在 receiver-open 边界执行的一次性**本地结果注入**，分别得到 first=OOM/FAILED、rerun=FAILED、protocol_errors=0、零业务状态和零业务 trace。它们不是实际 allocator exhaustion，也不是生产 CLI fault injection。非 owner 覆盖是既有正确语义的直接 PASS，不是伪造的 bug-fix RED。
+
+fresh 证据根为 `build-baseline/task3-final-b7fe438-20261211-202816/`、`build-combat-asan/task3-final-b7fe438-20261211-202816/`、`build-combat-tsan/task3-final-b7fe438-20261211-202816/`。实际结果：
+
+- 精确 focused **15/15 PASS（24.58 秒）**；全部 fuzz-label **36/36 PASS（6.55 秒）**；默认和 Snowflake-enabled no-tests `core_app` 均构建通过。
+- ASan+UBSan/LSan **22/22 PASS（26.49 秒）**，显式 `detect_leaks=1`，无 sanitizer/leak 诊断。TSan 直接 receiver/online Aspect/Aspect Session/projectile Session/combat Session/replica 为 **8/8、13/13、12/12、10/10、36/36、10/10**，canonical remote-combat-Aspect **1/1 PASS（0.54 秒）**，无 TSan 诊断。
+- 两个 sanitizer 初次多目标构建均在自动 regeneration 后因旧调用尚无新 direct target 规则而 exit 2；target/CTest 注册检查、标准重配置和未改目标列表的恢复构建均留档。它们是配置转换，不是行为 RED，未修改源码或测试。
+- 完整普通构建与全部 **29 个显式 fuzz targets** 构建通过。首轮未过滤 **662 = 657 执行 PASS + 4 SKIP + 1 FAIL（373.20 秒）**，唯一失败为规格中外部枚举字面量触发中性命名合同。只改该文档措辞后，覆盖 **1/1 GREEN（3.56 秒）**，完整复跑 **662 = 658 执行 PASS + 4 个既有 SKIP + 0 FAIL（370.31 秒）**。两轮不合并，SKIP 不计 PASS。
+- 全量后默认 no-tests 复建通过；仓库 naming/source-encoding/CI semantics **3/3 PASS（3.56 秒）**。逐项命令、输出和日志路径见 Task 3 report。
+
+Step 4 采用实际提交→该精确 HEAD 三项合同→若记录结果改变文档 HEAD 则重跑的事务；每个完整 SHA 和实际输出写入 Task 3 report，不预写。Step 5–6 的 fast-forward、CI/PR 和最终状态交付仍 PENDING，未 push。macOS Snowflake **39** 仅配置，远端 macOS NOT RUN；生产三进程 full-process Lua/core_app TSan NOT RUN。BRCF、通用身份/schema、远端表现、动态 Cry 和其它 §9 非目标保持开放，长期精确 CryENGINE parity 继续 active。

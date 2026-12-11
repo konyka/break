@@ -4,7 +4,7 @@
 
 ## 1. 目标与边界
 
-**当前增量（2026-12-11）：** 正式 `core_app --connect` 已接收并应用 canonical BRCE 到固定 User/Chaser 的只读战斗镜像，也已通过独立 receiver 接收当前 combat 8-schema 的 BRFG/BRA1，并维护只读健康/flags 投影及 BRCE/Aspect 有序收敛。证据分为直接库/receiver、canonical test peer→生产客户端的全部 kind/分片/重放/换代，以及真实 core_app 生产服务端→生产客户端的 SHOT/DAMAGE+Aspect 三进程回路；canonical DEATH/REVIVE 不是生产服务端证据。当前 combat Aspect 缺口仅按 focused 证据标为已实现，Task 3 完整评审/门禁和远端交付仍待完成；不包括生产 BRCF、通用 Aspect/身份、真实远端 Actor 表现或动态 Cry。详见文末对应记录。
+**当前增量（2026-12-11）：** 正式 `core_app --connect` 已接收并应用 canonical BRCE 到固定 User/Chaser 的只读战斗镜像，也已通过独立 receiver 接收当前 combat 8-schema 的 BRFG/BRA1，并维护只读健康/flags 投影及 BRCE/Aspect 有序收敛。证据分为直接库/receiver、canonical test peer→生产客户端的全部 kind/分片/重放/换代，以及真实 core_app 生产服务端→生产客户端的 SHOT/DAMAGE+Aspect 三进程回路；canonical DEATH/REVIVE 不是生产服务端证据。当前 combat Aspect 缺口已由 focused 与 fresh 最终门禁证实，whole-branch 最终评审无开放发现；仅 CI/远端交付仍待完成；不包括生产 BRCF、通用 Aspect/身份、真实远端 Actor 表现或动态 Cry。详见文末对应记录。
 
 P8 的正式可选静态库是 `break_online`，源码位于 `engine/src/network/break_online_*`。它不链入 `engine`、`engine_demo`、`dxx_break` 或编辑器，消费方显式选择该库。库 PUBLIC 依赖 `Threads::Threads` 与既有 `break_replication_core`；UDP 的 `net_*` 符号继续由既有 `network.c` 在最终消费链接中提供，没有第二套 socket、可靠传输、认证、安全分片或 AOI 实现。
 
@@ -81,7 +81,7 @@ kind 为 BASELINE、DIRTY、DESTROY 或 DORMANT。baseline 携带当前全部 ac
 
 apply 要求相同 schema hash、live generation 和递增的每对象 record epoch，成功时只更新 record epoch/hash，不把 record epoch 写回公共 value revision；公共 value revision 只表示本地值变更，不再兼任控制顺序。全部 mask、varint、类型、长度及精确包结束先验证，再在 staging 暂存，最后一次性提交。DORMANT/DESTROY 都只是去激活并清 active mask，后续更高 epoch 的 baseline 可用同一 handle 唤醒；永久销毁仍由显式 `break_aspect_object_destroy` 退休 generation。相同包的重复 apply 可幂等，旧 control 或同 epoch 不同 hash 返回 STALE。任何失败都保留原对象值、value revision 和 record epoch；相同值 setter 不增加 value revision，value revision 或 record epoch 达到 `UINT64_MAX` 后 setter 返回 OVERLOAD 且值不变。测试 12/12 包含手工 `health=300` 的字节证据、直接兼容 API 连续控制/同值唤醒、短输出预算重试、自动/显式冲突、epoch 耗尽、baseline/dirty 往返、gen2 重建、负值/浮点/字节、stale handle、较小 epoch 及 malformed 无部分提交。
 
-2026-12-11 新增只读 `break_aspect_object_record_epoch()`，直接暴露当前已应用 BRA1 的 record epoch，绝不以本地 `break_aspect_object_revision()` 代替。新增直接覆盖初始 0、epoch 1 幂等、epoch 2、stale/conflict 不变、epoch 3 dormant、NULL/unknown/retired 为 0，以及与本地 revision 的分离；Task 1 实测该直接套件为 **13/13 PASS**。保留一个 final-review deferred Minor：尚无显式“非 owner store”调用断言；这不被上述 NULL/unknown/retired 覆盖或源码 owner guard 冒充为已测试。
+2026-12-11 新增只读 `break_aspect_object_record_epoch()`，直接暴露当前已应用 BRA1 的 record epoch，绝不以本地 `break_aspect_object_revision()` 代替。直接覆盖初始 0、epoch 1 幂等、epoch 2、stale/conflict 不变、epoch 3 dormant、NULL/unknown/retired 为 0，以及与本地 revision 的分离；`b7fe43812181f6bca0ae60ad797724b4335a5222` 又以真实 `PlatformThread` 证明非 owner worker 读到 0，join 后 owner epoch=1、revision=0、值=93 不变。该新增覆盖直接 PASS，agent-793 复审关闭原 deferred Minor；当前直接套件保持 **13/13 PASS**。
 
 ## 6. AOI 驱动复制与复用边界
 
@@ -704,4 +704,15 @@ Task 1 record getter RED 为 **12 passed / 1 failed / 13 total**，receiver/pred
 2. **real production-client/canonical-test-peer Linux loopback**：真实分片乱序/incomplete duplicate、health 92→93、DEATH/REVIVE flags/health、level 2 失效与再收敛。最终 applied/rejected/drained=`6/0/6`、duplicate=1、epoch=6、observed=25、BRCE health sequence=23、convergences=5。early/schema CLI=2；trace failure 仅为组件证据。**canonical DEATH/REVIVE 不是生产服务端 DEATH/REVIVE。**
 3. **real core_app production-server/production-client Linux loopback**：single/reload/inflight 的 applied/drained 为 `2920/2920`、`2900/2900`、`2910/2910`，epoch 为 `2828/2810/2819`，Aspect/BRCE sequence 为 `6535>552`、`6551>2183`、`6515>2190`，最终均 health=93/flags=0/valid=1/converged=1。reload/inflight 另有 level-2 invalid→BRCE→converged 顺序；fire-only 的 30 秒完整行 trace barrier 不是接收证据。
 
-新增 **`CRY-NETWORK-REMOTE-COMBAT-ASPECT-001`**，不回溯升级旧条目。当前 combat Aspect 缺口按上述 focused 证据标为已实现；Task 3 whole-branch 评审、全部 fuzz/no-tests/sanitizer/完整构建/未过滤全量/final HEAD 合同和远端交付仍 PENDING。macOS Snowflake **39** 仅为选择配置，远端 macOS NOT RUN；生产三进程 full-process Lua/core_app TSan NOT RUN。保留一个 final-review deferred Minor：record-epoch getter 缺显式非 owner-store 断言，NULL/unknown/retired 已覆盖。生产 BRCF、通用 schema/身份、远端表现和动态 Cry 继续开放。
+新增 **`CRY-NETWORK-REMOTE-COMBAT-ASPECT-001`**，不回溯升级旧条目。本段首版以 focused 证据收窄缺口；后续最终评审、deferred Minor 关闭和 fresh 本地门禁见末节。macOS Snowflake **39** 仅为选择配置，远端 macOS NOT RUN；生产三进程 full-process Lua/core_app TSan NOT RUN。生产 BRCF、通用 schema/身份、远端表现和动态 Cry 继续开放，CI/远端交付 PENDING。
+
+
+### combat Aspect 最终评审与本地门禁（2026-12-11）
+
+`b7fe43812181f6bca0ae60ad797724b4335a5222` 关闭最终评审的本地 OOM/FAILED 误分类和非 owner record-epoch 覆盖发现。agent-793 scoped 复审两项均 **ADDRESSED**、无新破坏，deferred Minor 关闭。host OOM/FAILED 用例是真实 TLS 组件 driver 的一次性本地结果注入，不是真实 allocator exhaustion，也不是生产 CLI fault injection；非 owner 查询在真实 worker 上返回 0，owner epoch/revision/value 不变。
+
+fresh 结果为 focused **15/15（24.58 秒）**、fuzz-label **36/36（6.55 秒）**、两种 no-tests 构建通过；ASan+UBSan/LSan **22/22（26.49 秒）**；TSan 直接 receiver/Aspect/Aspect Session/projectile Session/combat Session/replica **8/8、13/13、12/12、10/10、36/36、10/10**，canonical remote-combat-Aspect **1/1（0.54 秒）**，无诊断。完整构建与全部 29 个显式 fuzz targets 通过。
+
+首轮未过滤 **662 = 657 PASS + 4 SKIP + 1 FAIL（373.20 秒）** 仅因规格外部枚举字面量触发命名合同；单行文档修正和覆盖 **1/1 GREEN（3.56 秒）** 后，复跑 **662 = 658 PASS + 4 SKIP + 0 FAIL（370.31 秒）**。SKIP 不计 PASS。全量后 no-tests 复建通过，naming/source-encoding/CI semantics **3/3（3.56 秒）**。sanitizer 初次旧 Makefile target 失败及标准重配置恢复也分别留档，没有当成行为 RED。
+
+最终验证提交及逐 HEAD 合同输出由 Task 3 report 按实际结果记录。CI/推送/Step 5–6 未执行，远端交付 PENDING；macOS **39** 仅配置，生产 full-process Lua/core_app TSan NOT RUN。canonical DEATH/REVIVE 仍不是生产服务端证据，BRCF、通用身份/schema、远端表现和动态 Cry 继续开放。

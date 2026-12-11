@@ -8,7 +8,7 @@
 
 **Tech Stack:** C11、现有 `break_online`/`break_net`/Aspect Session/BRCE mirror、Snowflake TLS/AUTH-v2、CMake/CTest、Clang ASan+UBSan/LSan、GCC TSan；无新第三方依赖。
 
-**实际状态（2026-12-11 文档快照）：** Tasks 1–2 的复选框按实际提交和 focused 证据标记完成；Task 3 仅同步文档事实，whole-branch 评审、完整门禁、最终 HEAD 合同和远端交付全部保持未完成。实现证据详见规格 §10 与 Tasks 1–2 实际报告。
+**实际状态（2026-12-11 最终验证）：** Tasks 1–2 的复选框按实际提交和 focused 证据标记完成；Task 3 的复选框按最终评审、fresh 门禁和实际验证 HEAD 分别标记。最终评审及 Steps 2–3 已完成；Step 4 的首轮和后续文档 HEAD 合同均须实际运行，完整 SHA/输出记入 Task 3 report。Steps 5–6 的推送、CI/PR 和最终状态交付保持未完成。实现证据详见规格 §10–11 与实际报告。
 
 ## Global Constraints
 
@@ -397,15 +397,15 @@ git commit -m "feat(core_app): converge combat aspect replication"
 - Consumes: Tasks 1–2 的提交、真实 RED/GREEN/变异日志和 trace。
 - Produces: `CRY-NETWORK-REMOTE-COMBAT-ASPECT-001`、实际验证记录、最终 HEAD 合同和普通 fast-forward 收据。
 
-- [ ] **Step 1: 同步事实并做 whole-branch 独立评审**
+- [x] **Step 1: 同步事实并做 whole-branch 独立评审**
 
 记录真实所有权、8-schema 限制、record epoch 与本地 revision 的区别、逐条 drain、sequence 严格大于、健康/flags 收敛、未知 flags、换代高水位保留和销毁顺序。只关闭正式生产客户端当前 combat Aspect 接收/收敛缺口，BRCF、通用身份、远端表现继续开放。
 
 调用 `superpowers:requesting-code-review`，完整评审代码基线 `9cf0398b407e5418d73554e0d36a35edfffa915f` 到当前 HEAD 的规格、计划、实现、测试和文档，提供实际日志。任务级规格/质量评审和 whole-branch 均须无开放 findings；Critical/Important 先 RED 再修复并 scoped 复审，Minor 不静默丢弃。canonical DEATH/REVIVE 与生产服务端 SHOT/DAMAGE 分开。
 
-**当前文档快照状态：** 事实同步子集已执行，但 whole-branch 独立评审尚未调用，因此 Step 1 保持未勾选。为 final-review triage 保留一个 deferred Minor：`break_aspect_object_record_epoch()` 缺少显式非 owner-store 直接断言；NULL/unknown/retired 已覆盖。该 Minor 未静默关闭。新 `CRY-NETWORK-REMOTE-COMBAT-ASPECT-001` 不回溯升级旧条目，当前 combat Aspect 缺口只按 focused 证据标为已实现。
+**最终评审实际结果：** agent-793 首轮为零 Critical、一个本地 OOM/FAILED 误分类 Important 和一个非 owner 覆盖 delivery-blocking Minor。`b7fe43812181f6bca0ae60ad797724b4335a5222` 先以本地 OOM/FAILED 行为 RED 证明误计数，再限制为仅 peer INVALID/REJECTED 增加协议错误；真实 `PlatformThread` 非 owner 查询作为既有 guard 的新增 PASS 覆盖，不伪造 RED。scoped 复审将两项均标为 **ADDRESSED**，无新破坏，deferred Minor 已关闭，无开放 findings。两个 host fault 用例是真实 TLS 组件 driver 中的一次性**本地结果注入**，不是实际 allocator exhaustion，也不是生产 CLI fault injection。新 `CRY-NETWORK-REMOTE-COMBAT-ASPECT-001` 不回溯升级旧条目。
 
-- [ ] **Step 2: focused、全部 fuzz、no-tests 和 sanitizer**
+- [x] **Step 2: focused、全部 fuzz、no-tests 和 sanitizer**
 
 重跑 Task 2 Step 6 的精确 focused 集合，再执行：
 
@@ -439,7 +439,9 @@ cmake --build build-baseline/remote-projectile-no-tests --parallel 3 --target co
 
 Expected: 实际选择全部 PASS，无 sanitizer/leak 诊断；分别记录数量和时间。生产三进程 full-process TSan 继续 NOT RUN，不为制造失败而运行。若新生成 Makefile 尚无新 target，先让标准 CMake 重配置成功再执行原命令，不把配置问题写成行为 RED。
 
-- [ ] **Step 3: 完整构建、未过滤全量和仓库合同**
+实际结果（最终代码 `b7fe43812181f6bca0ae60ad797724b4335a5222`）：精确 focused **15/15 PASS（24.58 秒）**；全部 fuzz-label **36/36 PASS（6.55 秒）**；默认与 Snowflake-enabled no-tests `core_app` 均构建通过。ASan+UBSan/LSan **22/22 PASS（26.49 秒）**，无诊断。TSan 直接 receiver/online Aspect/Aspect Session/projectile Session/combat Session/replica 分别为 **8/8、13/13、12/12、10/10、36/36、10/10**，canonical remote-combat-Aspect **1/1 PASS（0.54 秒）**，无诊断。两个 sanitizer 初次构建均因自动 regeneration 前的旧 Makefile 缺新 direct target 而 exit 2；标准 `cmake -S engine -B ...` 重配置后，未改目标列表的构建通过，原始失败与恢复日志均保留，未作为行为 RED。完整命令和日志见 Task 3 report。
+
+- [x] **Step 3: 完整构建、未过滤全量和仓库合同**
 
 ```bash
 cmake --build build-baseline --parallel 3
@@ -464,6 +466,8 @@ git status --short --branch
 ```
 
 Expected: 全量实际 total/PASS/SKIP/FAIL 均成功或明确诊断，SKIP 不计 PASS。不得过滤意外失败、删除断言或转记上一 660 结果。构建/测试日志保留在未提交 build 目录，不加入 git。
+
+实际结果：完整普通构建和全部 **29 个显式 fuzz targets** 构建通过。首轮未过滤 **662 = 657 PASS + 4 SKIP + 1 FAIL（373.20 秒）**，唯一失败为 `test_repo_naming_contract` 对规格中外部枚举字面量的中性命名检查；保留 `10-full-ctest.log`。仅把该引用改写为“服务端静态 Aspect 类型”，不改生产/测试/断言，覆盖合同 **1/1 GREEN（3.56 秒）** 后，未过滤复跑为 **662 total = 658 执行 PASS + 4 个既有 SKIP + 0 FAIL（370.31 秒）**，见 `12-full-ctest-after-naming-fix.log`。SKIP 为 D3D12 dependency gate 和三个 core_app NM 能力合同，不计 PASS。全量后默认 no-tests 复建通过；naming/source-encoding/CI semantics **3/3 PASS（3.56 秒）**；`git diff --check` 通过。证据根为 `build-baseline/task3-final-b7fe438-20261211-202816/`。
 
 - [ ] **Step 4: 提交验证文档并验证该 HEAD**
 
@@ -507,3 +511,11 @@ gh pr list --repo konyka/break --head cryengine-behavior-parity --state all \
 - 规格 §9 的非目标没有暗含完成；新 parity id 不回溯升级 BRCE。Task 3 才允许完整门禁、最终 HEAD 合同和 fast-forward。
 - 类型一致：DTO 使用 u64/i32/u32；sequence 为同一连接的 envelope sequence；predicate 不修改输入；新增 stats 字段和 trace 参数顺序一致，printf 使用显式类型转换。
 - 两个新 CTest 均进入 macOS Snowflake 选择，实际配置从 37 到 39；配置不是远端执行。完整总数以实际 `ctest -N`/运行结果为准。
+
+
+## Task 3 实际最终评审与门禁索引（2026-12-11）
+
+- 最终评审由 agent-793 完成；`b7fe43812181f6bca0ae60ad797724b4335a5222` 的本地结果分类与非 owner 覆盖修复在 scoped 复审中均 **ADDRESSED**，无新破坏，deferred Minor 关闭。host OOM/FAILED 是组件本地结果注入，不是实际 allocator exhaustion 或 CLI 注入。
+- fresh focused **15/15（24.58 秒）**、fuzz **36/36（6.55 秒）**、两种 no-tests 构建、ASan+UBSan/LSan **22/22（26.49 秒）**、六项直接 TSan **8/8 + 13/13 + 12/12 + 10/10 + 36/36 + 10/10** 和 canonical TSan **1/1（0.54 秒）**均实际通过，无 sanitizer 诊断。
+- 完整普通构建和全部 29 个显式 fuzz targets 通过。首轮全量 **662 = 657 PASS + 4 SKIP + 1 FAIL（373.20 秒）** 的命名合同 RED 经单行文档修正、覆盖 **1/1（3.56 秒）** 后，复跑 **662 = 658 PASS + 4 SKIP + 0 FAIL（370.31 秒）**。全量后 no-tests 与仓库合同 **3/3（3.56 秒）**通过。所有原始日志保留在 `task3-final-b7fe438-20261211-202816/` 三个既有构建树中。
+- Step 4 的首轮验证提交合同及记录该结果后新 HEAD 的必要复跑均按实际执行写入 excluded Task 3 report；不预写自身 SHA。Steps 5–6 未执行，CI/远端交付 PENDING。macOS 39 仅配置；生产 full-process Lua/core_app TSan NOT RUN；长期非目标不变。

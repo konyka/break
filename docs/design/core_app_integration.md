@@ -2972,4 +2972,15 @@ Task 1 的 getter 与 receiver/predicate 分别先 RED（**12/13 passed**；**0/
 - **real production-client/canonical-test-peer Linux loopback**：六次目标投影、五次 false→true，覆盖乱序/duplicate、92 暂时不匹配、DEATH/REVIVE 和 level 2；最终 epoch=6、observed=25、health sequence=23、health=93/flags=0/valid=1/converged=1。early/schema 由真实 CLI=2，trace failure 只属组件。**canonical DEATH/REVIVE 不是生产服务端 DEATH/REVIVE。**
 - **real core_app production-server/production-client Linux loopback**：single/reload/inflight 的 applied/drained=`2920/2920`、`2900/2900`、`2910/2910`，epoch=`2828/2810/2819`，严格 sequence=`6535>552`、`6551>2183`、`6515>2190`，最终均 health=93/flags=0/converged=1；reload/inflight 证明 level-2 invalid→新 BRCE→再收敛。fire-only 只读有界 trace，不是接收端。
 
-本次 Task 3 仅同步事实，没有重跑测试。whole-branch 独立评审、全部 fuzz/no-tests/sanitizer/完整构建/未过滤全量/final HEAD 合同及远端交付 PENDING；macOS Snowflake **39** 仅配置，生产 full-process Lua/core_app TSan NOT RUN。保留一个 final-review deferred Minor：record-epoch getter 没有显式非 owner-store 断言，NULL/unknown/retired 已覆盖。生产 BRCF、通用 Aspect schema/身份、远端 Actor 表现和动态 Cry 仍开放，长期精确 CryENGINE parity 保持 active。
+本段首版只同步 Tasks 1–2 事实；后续 whole-branch 最终评审、fresh 门禁及 deferred Minor 关闭结果见末节。macOS Snowflake **39** 仅配置，生产 full-process Lua/core_app TSan NOT RUN。生产 BRCF、通用 Aspect schema/身份、远端 Actor 表现和动态 Cry 仍开放，CI/远端交付 PENDING，长期精确 CryENGINE parity 保持 active。
+
+
+### combat Aspect 宿主最终评审与验证（2026-12-11）
+
+最终修复提交 `b7fe43812181f6bca0ae60ad797724b4335a5222` 仅把 peer INVALID/REJECTED 计入 `protocol_errors`，本地 OOM/FAILED 原样进入既有 terminal/sticky 路径；真实 `PlatformThread` 非 owner getter 查询证明 epoch 不泄漏且 owner 状态不变。agent-793 scoped 复审将两项发现标为 **ADDRESSED**，无新破坏，deferred Minor 关闭。host 故障用例是组件 driver 的一次性本地结果注入，不是实际 allocator exhaustion 或生产 CLI 注入。
+
+最终代码 fresh 门禁：focused **15/15（24.58 秒）**、全部 fuzz **36/36（6.55 秒）**、默认/Snowflake no-tests 构建通过；ASan+UBSan/LSan **22/22（26.49 秒）**；TSan 直接 **8/8、13/13、12/12、10/10、36/36、10/10** 和 canonical socket **1/1（0.54 秒）**，无 sanitizer 诊断。完整普通构建和全部 29 个显式 fuzz targets 通过。
+
+首轮未过滤 **662 = 657 PASS + 4 SKIP + 1 FAIL（373.20 秒）** 唯一失败是规格中性命名；仅改一行文档措辞，覆盖 **1/1 GREEN（3.56 秒）** 后完整复跑 **662 = 658 PASS + 4 SKIP + 0 FAIL（370.31 秒）**。全量后默认 no-tests 和仓库合同 **3/3（3.56 秒）**通过。原始失败、修正、复跑及 sanitizer 重配置日志均保留在 `task3-final-b7fe438-20261211-202816/` 证据根。
+
+验证文档提交后的 crash-build/contract-compat/CTest-config 在精确 HEAD 上执行，完整 SHA/输出及任何文档 HEAD 改变后的复跑由 Task 3 report 记录。Step 5–6、CI 和远端交付 PENDING，未 push；macOS 39 仅配置，生产 full-process Lua/core_app TSan NOT RUN。长期非目标和完整 CryENGINE parity 不因此关闭。

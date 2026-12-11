@@ -4,7 +4,7 @@
 
 `break_kernel` 现已提供固定物品表、事务式背包和每 Actor 武器状态机。物品与武器 id 都是 1..64；表内嵌在 `BreakKernel`，运行中的物品和武器操作不动态分配内存。
 
-`break_kernel_weapon_fire()` 仍只生成开火意图；`break_kernel_combat_fire()` 现已在意图被接受后调用窄命中提供者，并在命中时执行权威生命/死亡事务。即时命中的库、通用 Snowflake Session 和 `core_app` 可选生产接线已经存在；生产服务端与独立测试客户端的真实进程 loopback 已验收。匀速、单点、首次碰撞销毁的 projectile 及其延迟伤害回路也已交付；完整 projectile 类型/表现、完整生产客户端和跨机验收仍未完成。正式 `core_app --connect` 现已在固定 User/Chaser 身份边界内接收 canonical BRCE，并维护独立只读 combat Aspect 健康/flags 投影及 BRCE/Aspect 有序收敛；当前 combat Aspect 接收缺口仅按 focused 证据标为已实现，完整评审/门禁和远端交付仍待完成。这不等于生产 BRCF、通用 Aspect/身份或远端 Actor 表现已交付，详见文末 2026-12-11 BRCE 与 combat Aspect 记录。`BreakKernelFireIntent.damage` 完全来自宿主定义的武器配置，客户端报文不能提供伤害值。
+`break_kernel_weapon_fire()` 仍只生成开火意图；`break_kernel_combat_fire()` 现已在意图被接受后调用窄命中提供者，并在命中时执行权威生命/死亡事务。即时命中的库、通用 Snowflake Session 和 `core_app` 可选生产接线已经存在；生产服务端与独立测试客户端的真实进程 loopback 已验收。匀速、单点、首次碰撞销毁的 projectile 及其延迟伤害回路也已交付；完整 projectile 类型/表现、完整生产客户端和跨机验收仍未完成。正式 `core_app --connect` 现已在固定 User/Chaser 身份边界内接收 canonical BRCE，并维护独立只读 combat Aspect 健康/flags 投影及 BRCE/Aspect 有序收敛；当前 combat Aspect 接收缺口已由 focused 与 fresh 最终门禁证实，whole-branch 最终评审无开放发现；仅 CI/远端交付仍待完成。这不等于生产 BRCF、通用 Aspect/身份或远端 Actor 表现已交付，详见文末 2026-12-11 BRCE 与 combat Aspect 记录。`BreakKernelFireIntent.damage` 完全来自宿主定义的武器配置，客户端报文不能提供伤害值。
 
 ## 公开 API
 
@@ -352,4 +352,13 @@ Task 2 评审另以真实 CSNP send OVERLOAD、真实 CSNP encode failure 和第
 
 新增 **`CRY-NETWORK-REMOTE-COMBAT-ASPECT-001`**，不回溯升级 `CRY-NETWORK-REMOTE-COMBAT-001` 或任何旧条目。直接证据不是 socket 证据；canonical peer→生产 CLI 的 DEATH/REVIVE 不是生产服务端 DEATH/REVIVE；真实生产服务端/生产客户端 single/reload/inflight 分别取得 Aspect applied/drained=`2920/2920`、`2900/2900`、`2910/2910`，epoch=`2828/2810/2819`，Aspect/BRCE sequence=`6535>552`、`6551>2183`、`6515>2190`，最终均 health=93/flags=0/valid=1/converged=1。fire-only 只作有界 trace 屏障。
 
-以上是 Tasks 1–2 focused 证据，本次文档同步未重跑。whole-branch 独立评审、全部 fuzz/no-tests/sanitizer/完整构建/未过滤全量/final HEAD 合同和远端交付均 PENDING；macOS Snowflake **39** 仅配置，生产三进程 full-process Lua/core_app TSan **NOT RUN**。为最终评审保留一个 deferred Minor：record-epoch getter 缺显式非 owner-store 断言，NULL/unknown/retired 已覆盖。生产 BRCF、通用 Aspect schema/身份、远端 Actor 表现和动态 Cry 继续开放，长期精确 CryENGINE parity 保持 active。
+以上是首版快照的 Tasks 1–2 focused 证据；后续 whole-branch 最终评审、fresh 门禁及原 deferred Minor 的关闭见末节。macOS Snowflake **39** 仅配置，生产三进程 full-process Lua/core_app TSan **NOT RUN**。生产 BRCF、通用 Aspect schema/身份、远端 Actor 表现和动态 Cry 继续开放，CI/远端交付 PENDING，长期精确 CryENGINE parity 保持 active。
+
+
+### combat Aspect 切片的最终评审与 fresh 门禁（2026-12-11）
+
+最终修复 `b7fe43812181f6bca0ae60ad797724b4335a5222` 将仅 peer INVALID/REJECTED 计入协议错误，本地 OOM/FAILED 原样传播；真实 `PlatformThread` 非 owner 查询覆盖 record-epoch getter。agent-793 scoped 复审将本地误分类和非 owner 覆盖均标为 **ADDRESSED**，无新破坏，原 deferred Minor 关闭。两个 host fault 用例只是真实 TLS 组件 driver 的一次性本地结果注入，不是实际 allocator exhaustion 或生产 CLI 注入；非 owner 覆盖为直接 PASS，不伪造 RED。
+
+最终代码 fresh 实测：focused **15/15（24.58 秒）**、全部 fuzz **36/36（6.55 秒）**、两种 no-tests 构建通过；ASan+UBSan/LSan **22/22（26.49 秒）**，直接 TSan **8/8、13/13、12/12、10/10、36/36、10/10**，canonical remote-combat-Aspect TSan **1/1（0.54 秒）**，无 sanitizer 诊断。完整普通/29 个 fuzz target 构建通过。首轮全量 **662 = 657 PASS + 4 SKIP + 1 FAIL（373.20 秒）** 只含规格中性命名失败；单行文档修正并取得覆盖 GREEN 后，复跑 **662 = 658 PASS + 4 SKIP + 0 FAIL（370.31 秒）**。全量后 no-tests 和仓库合同 **3/3（3.56 秒）**通过。逐命令与原始日志见规格 §11 和 Task 3 report。
+
+验证文档提交及每个精确 HEAD 的三项合同由 Task 3 report 记录；若文档 HEAD 改变则重跑。CI、推送和 Step 5–6 远端交付仍 PENDING，未执行。macOS Snowflake **39** 仅配置，生产 full-process Lua/core_app TSan NOT RUN。生产 BRCF、通用身份/schema、远端 Actor 表现、动态 Cry 和长期 CryENGINE parity 继续开放。
