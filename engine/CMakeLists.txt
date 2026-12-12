@@ -7261,13 +7261,14 @@ endif()
             ENGINE_PLATFORM_LINUX=1 _POSIX_C_SOURCE=200809L
             CORE_APP_TEST_SSL_FIXTURE_DIR=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl)
         add_dependencies(test_core_app_net_transport core_app_identity_directory_test_certs
-            core_app_identity_directory)
+            core_app_identity_directory core_app_input)
         # runtime_core: the transport publishes reactor events on the bus,
         # and the bus records drops through the engine profiler.
         target_link_libraries(test_core_app_net_transport PRIVATE
             core_app_network core_app_prediction_context core_app_character_prediction
             break_combat break_net_test break_online break_ecs_replication
-            runtime_core runtime_world_session_test m Threads::Threads)
+            runtime_core runtime_world_session_test $<TARGET_FILE:core_app_input>
+            m Threads::Threads)
         add_test(NAME test_core_app_net_transport COMMAND test_core_app_net_transport)
         set_tests_properties(test_core_app_net_transport PROPERTIES
             LABELS "network;snowflake;core_app" TIMEOUT 30)
