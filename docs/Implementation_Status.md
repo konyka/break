@@ -16664,7 +16664,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **TDD**：测试先因 trace 缺几何 RED；“projectile 分支不施加散布”变异 RED（偏差 0）。CI Snowflake 选择 54→55（合同先改实际 RED）。相关 CTest 28/28 通过。
 - **fresh 门禁**（代码 HEAD `e0edc0f0`）：未过滤 **679 = 675 PASS + 4 SKIP + 0 FAIL（412.1 秒，-j3）**，新增项为 `test_core_app_network_remote_input_fire_spread`，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **36/36**；ASan+UBSan/LSan `test_core_app_network_remote_input_fire` 与 `_spread` **2/2**。TSan **NOT RUN**；CI **NOT RUN**。
 
-## 散布空中倍率（2026-12-13，实现与本地验证完成；fresh 门禁与推送 PENDING）
+## 散布空中倍率（2026-12-13，实现、本地验证与 fresh 门禁完成）
 
 - **内容**：kernel `spread_jump_m` 与 `break_kernel_weapon_spread_in_air`，Session 可选 `shooter_in_air` 回调，core_app 累计 User 离地时间并启用（倍率 1.5，参考 `CSingle::GetSpread`）。新真实两进程测试 `test_core_app_network_remote_input_fire_spread_jump`：服务端 User 起跳后开火，偏差约 1.72°（期望含倍率 1.5，误差约 0.0024°）。
 - **TDD**：kernel、Session、component、runtime 新用例均先编译失败 RED；Session 与 core_app 两项变异 RED 后恢复 GREEN。CI Snowflake 选择 55→56（合同先改实际 RED）。
+- **fresh 门禁**（代码 HEAD `6d4ca1ee`）：未过滤 **680 = 676 PASS + 4 SKIP + 0 FAIL（414.6 秒，-j3）**，新增项为 `test_core_app_network_remote_input_fire_spread_jump`，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **36/36**；ASan+UBSan/LSan kernel weapons、combat Session、core_app combat、core_app runtime 与三个 remote input fire 回路 **7/7**。TSan **NOT RUN**；CI **NOT RUN**。
