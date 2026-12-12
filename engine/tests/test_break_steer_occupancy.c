@@ -557,6 +557,43 @@ TEST(occupancy_step_inside_vehicle_rectangle_blocks_half_plane) {
               BREAK_NAV_INVALID);
 }
 
+/* CPuppet::GetNavInteraction with GetObjectType: a puppet maps to small
+ * agent, a vehicle to medium; a navigator controlled outside the AI (reference AIOBJECT_PLAYER) or
+ * unknown ignores everything; a small agent steers around every obstacle;
+ * medium/big agents ignore smaller enemies. An obstacle linked to a vehicle
+ * or without a proxy is ignored. */
+TEST(occupancy_nav_interaction_follows_reference_table) {
+    typedef struct {
+        BreakSteerObjectKind navigator;
+        BreakSteerObjectKind obstacle;
+        bool hostile;
+        bool expected;
+    } Row;
+    const Row rows[] = {
+        {BREAK_STEER_OBJECT_PUPPET, BREAK_STEER_OBJECT_PUPPET, false, true},
+        {BREAK_STEER_OBJECT_PUPPET, BREAK_STEER_OBJECT_PUPPET, true, true},
+        {BREAK_STEER_OBJECT_PUPPET, BREAK_STEER_OBJECT_CONTROLLED, true, true},
+        {BREAK_STEER_OBJECT_PUPPET, BREAK_STEER_OBJECT_VEHICLE, false, true},
+        {BREAK_STEER_OBJECT_PUPPET, BREAK_STEER_OBJECT_OTHER, false, true},
+        {BREAK_STEER_OBJECT_CONTROLLED, BREAK_STEER_OBJECT_PUPPET, false, false},
+        {BREAK_STEER_OBJECT_OTHER, BREAK_STEER_OBJECT_PUPPET, false, false},
+        {BREAK_STEER_OBJECT_VEHICLE, BREAK_STEER_OBJECT_PUPPET, false, true},
+        {BREAK_STEER_OBJECT_VEHICLE, BREAK_STEER_OBJECT_PUPPET, true, false},
+        {BREAK_STEER_OBJECT_VEHICLE, BREAK_STEER_OBJECT_CONTROLLED, true, false},
+        {BREAK_STEER_OBJECT_VEHICLE, BREAK_STEER_OBJECT_VEHICLE, true, true},
+        {BREAK_STEER_OBJECT_VEHICLE, BREAK_STEER_OBJECT_OTHER, true, false},
+    };
+    for (u32 i = 0u; i < sizeof(rows) / sizeof(rows[0]); ++i) {
+        BreakSteerObstacleInfo info = {rows[i].obstacle, rows[i].hostile, true, false};
+        ASSERT_EQ(break_steer_nav_interaction(rows[i].navigator, &info), rows[i].expected);
+    }
+    BreakSteerObstacleInfo linked = {BREAK_STEER_OBJECT_PUPPET, false, true, true};
+    ASSERT_FALSE(break_steer_nav_interaction(BREAK_STEER_OBJECT_PUPPET, &linked));
+    BreakSteerObstacleInfo no_proxy = {BREAK_STEER_OBJECT_PUPPET, false, false, false};
+    ASSERT_FALSE(break_steer_nav_interaction(BREAK_STEER_OBJECT_PUPPET, &no_proxy));
+    ASSERT_FALSE(break_steer_nav_interaction(BREAK_STEER_OBJECT_PUPPET, NULL));
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(occupancy_reset_builds_horizontal_axes);
     RUN_TEST(occupancy_free_direction_is_unchanged);
@@ -579,4 +616,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(occupancy_step_vehicle_rectangle_grows_with_velocity);
     RUN_TEST(occupancy_step_vehicle_rectangle_side_axis_orientation);
     RUN_TEST(occupancy_step_inside_vehicle_rectangle_blocks_half_plane);
+    RUN_TEST(occupancy_nav_interaction_follows_reference_table);
 TEST_MAIN_END()

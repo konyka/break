@@ -301,6 +301,28 @@ BreakNavError break_steer_occupancy_gather(BreakSteerOccupancyGather *gather, bo
                                            const BreakSteerOccupancyCandidate *candidates,
                                            u32 count, bool *out_gathered);
 
+/* CPuppet::GetNavInteraction with GetObjectType: whether a navigator steers
+ * around an obstacle. Kinds map to the reference object types: PUPPET
+ * (AIOBJECT_PUPPET, small agent), VEHICLE (AIOBJECT_VEHICLE, medium agent),
+ * CONTROLLED (AIOBJECT_PLAYER, an actor not driven by the AI) and OTHER
+ * (unknown). */
+typedef enum BreakSteerObjectKind {
+    BREAK_STEER_OBJECT_OTHER = 0,
+    BREAK_STEER_OBJECT_PUPPET,
+    BREAK_STEER_OBJECT_VEHICLE,
+    BREAK_STEER_OBJECT_CONTROLLED
+} BreakSteerObjectKind;
+
+typedef struct BreakSteerObstacleInfo {
+    BreakSteerObjectKind kind;
+    bool hostile;          /* navigator->IsHostile(obstacle) */
+    bool has_proxy;        /* the obstacle has an AI actor proxy */
+    bool linked_vehicle;   /* the obstacle is inside a vehicle */
+} BreakSteerObstacleInfo;
+
+bool break_steer_nav_interaction(BreakSteerObjectKind navigator,
+                                 const BreakSteerObstacleInfo *obstacle);
+
 typedef struct BreakSteerAgent {
     Vec3 position;
     Vec3 velocity;

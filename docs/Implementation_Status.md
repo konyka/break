@@ -16693,3 +16693,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **内容**：转向步骤加入参考载具分支与地面矩形计算。
 - **TDD**：载具用例先编译失败 RED，实现后 `test_break_steer_occupancy` 21/21；三项变异 RED 后恢复，第四项（v 轴取反）经分析为等价变异。
 - **fresh 门禁**（代码 HEAD `7d12da3b`）：未过滤 **681 = 677 PASS + 4 SKIP + 0 FAIL（420.3 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **36/36**；ASan+UBSan/LSan `test_break_steer_occupancy` **1/1**。TSan **NOT RUN**；CI **NOT RUN**。
+
+## 绕行判定表（2026-12-13，实现与本地验证完成；fresh 门禁与推送 PENDING）
+
+- **内容**：`break_steer_nav_interaction`，参考 `GetNavInteraction`/`GetObjectType`。
+- **TDD**：判定表用例先编译失败 RED，实现后 22/22；三项变异 RED 后恢复。

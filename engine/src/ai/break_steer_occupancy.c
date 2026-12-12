@@ -402,3 +402,34 @@ BreakNavError break_steer_occupancy_gather(BreakSteerOccupancyGather *gather, bo
     gather->last_enabled = enabled;
     return BREAK_NAV_OK;
 }
+
+typedef enum {
+    OCC_OT_UNKNOWN = 0,
+    OCC_OT_CONTROLLED,
+    OCC_OT_AGENTSMALL,
+    OCC_OT_AGENTMED
+} OccObjectType;
+
+static OccObjectType occ_object_type(BreakSteerObjectKind kind) {
+    switch (kind) {
+    case BREAK_STEER_OBJECT_CONTROLLED: return OCC_OT_CONTROLLED;
+    case BREAK_STEER_OBJECT_PUPPET: return OCC_OT_AGENTSMALL;
+    case BREAK_STEER_OBJECT_VEHICLE: return OCC_OT_AGENTMED;
+    default: return OCC_OT_UNKNOWN;
+    }
+}
+
+bool break_steer_nav_interaction(BreakSteerObjectKind navigator,
+                                 const BreakSteerObstacleInfo *obstacle) {
+    if (!obstacle || !obstacle->has_proxy || obstacle->linked_vehicle) return false;
+    OccObjectType navigator_ot = occ_object_type(navigator);
+    OccObjectType obstacle_ot = occ_object_type(obstacle->kind);
+    switch (navigator_ot) {
+    case OCC_OT_AGENTSMALL:
+        return true;
+    case OCC_OT_AGENTMED:
+        return obstacle->hostile ? obstacle_ot >= navigator_ot : true;
+    default:
+        return false;
+    }
+}

@@ -736,3 +736,7 @@ Break 的 projectile 路径同样由速度和寿命决定射程，与此一致�
 ### 后续：载具矩形障碍
 
 `break_steer_occupancy_step` 支持载具邻居：按 `GetFloorRectangleFromOrientedBox` 求地面矩形，按速度 1/4 外扩并加自身半径，0.1 容差内登记半平面、否则登记四边。证据为 **source-derived + unit**（21/21，三项变异 RED 后恢复，v 轴取反为等价变异）。core_app 未接入；无动态 Cry 差分。
+
+### 后续：绕行判定表
+
+`break_steer_nav_interaction` 移植 `GetNavInteraction`/`GetObjectType` 的判定表。证据为 **source-derived + unit**（22/22，三项变异 RED 后恢复）。实体 active/enabled 判断（`NavigateAroundObjectsBasicCheck`）与敌对关系的来源仍由调用方提供；core_app 未接入；无动态 Cry 差分。

@@ -204,3 +204,7 @@ core_app 的 Chaser 在 Actor 生命 ≤ 0 后不再感知、寻路或转向，�
 `BreakSteerOccupancyNeighbor` 新增 `vehicle` 与朝向包围盒字段（局部 x/y/z 轴与局部包围盒，参考约定 y 为前、z 为上）。`break_steer_occupancy_step` 对载具邻居执行 `NavigateAroundObjects` 的载具分支（`Puppet.cpp:2703-2765`）与 `GetFloorRectangleFromOrientedBox`（`AICollision.cpp:840-874`）：u 轴为前向压平归一化，v 为参考的 `(u.y, -u.x)`；8 个角点投影得到地面矩形；沿 u、v 按速度的 1/4 向运动方向外扩，再四边各加自身半径；agent 在矩形 0.1 容差内时登记朝向载具中心的半平面，否则登记四条边。
 
 验证：`test_break_steer_occupancy` 21/21（边缘角 ±atan(3)、速度外扩后 atan2(-2.5, 0.5)、0.1 容差内外、非对称包围盒、非法包围盒与竖直前向拒绝）。变异：不做 v 向速度外扩、不加自身半径、容差改为 0，均 RED 后恢复。v 轴取反是等价变异：v 同时用于角点投影和矩形重建，取反后几何不变，所以不构成缺口。参考在登记前还会用高度重叠过滤和 `GetNavInteraction` 判定载具是否绕行，这些由调用方负责；core_app 仍未接入。
+
+## 补充（2026-12-13）：绕行判定表
+
+`break_steer_nav_interaction` 移植 `CPuppet::GetNavInteraction` 与 `GetObjectType`（`Puppet.cpp:2442-2523`，枚举顺序见 `Puppet.h:248`）：障碍没有 AI 代理或坐在载具里时忽略；导航者为未知类型或参考的 `AIOBJECT_PLAYER`（Break 记为 `BREAK_STEER_OBJECT_CONTROLLED`，即不由 AI 驱动的 Actor）时忽略一切；小型 agent（puppet）绕开所有障碍（参考里“敌人更大才绕”的分支已注释掉）；中型 agent（载具）对敌对且类型更小的障碍不绕行，其余绕行。参考的 `NI_SLOW` 在该函数里不会返回，Break 用 bool 表示 STEER/IGNORE。`test_break_steer_occupancy` 22/22（12 行判定表加代理、载具内、NULL）；三项变异（`>=` 改 `>`、去掉载具内判断、受控类型当小型 agent）RED 后恢复。
