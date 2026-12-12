@@ -16633,5 +16633,5 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 ## core_app 启用武器散布（2026-12-12，实现与本地验证完成；评审、fresh 门禁与推送 PENDING）
 
 - **提交**：`2cd278d9`。新增 `--combat-weapon-spread` 与 `--combat-weapon-spread-seed N`，User/Chaser 武器取 SCAR 散布参数，每个 combat tick 推进 User 散布；默认关闭。
-- **测试**：`test_core_app_combat` 25/25；`test_core_app_target_contract`；真实两进程 `test_core_app_network_combat_spread`（seed 710，两发 hitscan 偏离 1.0468°/1.1376°，在参考上界内）连续 3 次通过；两项变异 RED 后恢复 GREEN。
+- **测试**：`test_core_app_combat` 25/25；`test_core_app_target_contract`；真实两进程 `test_core_app_network_combat_spread`（seed 710，两发 hitscan 均命中，首发偏离 1.0468° 固定，第二发随开火 tick 略变，均在参考上界内）评审 8/8 通过；两项变异 RED 后恢复 GREEN。
 - **CI**：Snowflake 选择 51→52（`test_ci_execution_semantics` 先改合同实际 RED）。macOS 52 仅配置。

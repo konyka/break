@@ -549,6 +549,31 @@ TEST(combat_projectile_damage_drop_fields_append_to_net_transport_config) {
                   sizeof(((CoreAppNetTransportConfig *)0)->projectile_damage_drop_per_meter));
 }
 
+TEST(combat_weapon_spread_configuration_requires_combat_and_spread) {
+    CoreAppNetTransportConfig config;
+    memset(&config, 0, sizeof(config));
+    config.bind = "127.0.0.1:0";
+    config.tls_cert = "c";
+    config.tls_key = "k";
+    config.psk_env = k_psk_env;
+    config.port_file = "p";
+    config.combat_weapon_spread = true;
+    CoreAppNetTransport *transport = core_app_net_transport_create(&config);
+    core_app_net_transport_free(transport);
+    ASSERT_TRUE(transport == NULL);
+    config.combat_weapon_spread = false;
+    config.combat_spread_seed = 7u;
+    config.combat = true;
+    config.aspect_replication = true;
+    transport = core_app_net_transport_create(&config);
+    core_app_net_transport_free(transport);
+    ASSERT_TRUE(transport == NULL);
+    config.combat_weapon_spread = true;
+    transport = core_app_net_transport_create(&config);
+    ASSERT_NOT_NULL(transport);
+    core_app_net_transport_free(transport);
+}
+
 TEST(combat_projectile_damage_drop_configuration) {
     CoreAppNetTransportConfig config;
     memset(&config, 0, sizeof(config));
@@ -11560,6 +11585,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(combat_projectile_configuration_requires_combat);
     RUN_TEST(combat_projectile_damage_drop_fields_append_to_net_transport_config);
     RUN_TEST(combat_projectile_damage_drop_configuration);
+    RUN_TEST(combat_weapon_spread_configuration_requires_combat_and_spread);
     RUN_TEST(combat_projectile_damage_drop_reaches_weapon);
     RUN_TEST(combat_transport_authenticates_one_actor_and_emits_real_events);
     RUN_TEST(aspect_transport_default_off_creates_no_state_or_trace);

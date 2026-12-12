@@ -1413,8 +1413,8 @@ if(MODE STREQUAL "combat_spread")
     if(NOT peer_welcome_count EQUAL 1 OR NOT server_auth_count EQUAL 1)
         message(FATAL_ERROR "spread peer must authenticate once")
     endif()
-    if(NOT report MATCHES "combat_spread hits=[12] deviation=" OR
-       NOT report MATCHES "combat-spread shots=2 hits=[12] protocol_errors=0")
+    if(NOT report MATCHES "combat_spread hits=2 deviation=" OR
+       NOT report MATCHES "combat-spread shots=2 hits=2 protocol_errors=0")
         message(FATAL_ERROR "spread peer did not observe a bounded spread deviation:\n${report}")
     endif()
     if(NOT trace MATCHES "event=network_combat_stats accepted=2 rejected=0 duplicates=0 [^\n]* projectiles_launched=0")

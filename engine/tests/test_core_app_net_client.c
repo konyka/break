@@ -3074,6 +3074,7 @@ static void scenario_combat_spread(void) {
     f32 deviation[2] = {0.0f, 0.0f};
     f32 bound[2] = {0.0f, 0.0f};
     u32 hits = 0u;
+    bool first_hit = false;
     for (u64 sequence = 1u; sequence <= 2u; ++sequence) {
         BreakCombatFireRequest aim;
         bool aimed = combat_aim(&client, &aim, sequence);
@@ -3106,6 +3107,7 @@ static void scenario_combat_spread(void) {
         bool hit = (client.last_shot_flags & BREAK_COMBAT_EVENT_FLAG_HIT) != 0u;
         if (!hit) continue;
         hits++;
+        if (sequence == 1u) first_hit = true;
         Vec3 claimed = vec3_add(aim.origin, vec3_scale(aim.direction, aim.max_distance));
         u32 recorded = client.user_history_count < CORE_APP_COMBAT_USER_HISTORY
                            ? client.user_history_count : CORE_APP_COMBAT_USER_HISTORY;
@@ -3136,11 +3138,12 @@ static void scenario_combat_spread(void) {
     }
     fprintf(g_report, "combat_spread hits=%u deviation=%g,%g bound=%g,%g\n", hits,
             deviation[0], deviation[1], bound[0], bound[1]);
-    check(hits >= 1u, "combat_spread_at_least_one_hit");
+    check(hits == 2u && first_hit, "combat_spread_both_shots_hit");
     check(deviation[0] > 0.05f || deviation[1] > 0.05f, "combat_spread_direction_deviates");
     /* seed 710 gives the first offsets rx=-0.49107, rz=0.49586; at the 1.5
      * deg minimum spread the first shot leaves the aim line by 1.04679 deg */
-    check(fabsf(deviation[0] - 1.04679f) <= 0.01f, "combat_spread_first_shot_matches_seed");
+    check(first_hit && fabsf(deviation[0] - 1.04679f) <= 0.01f,
+          "combat_spread_first_shot_matches_seed");
     check(deviation[0] <= bound[0] + 0.01f && deviation[1] <= bound[1] + 0.01f,
           "combat_spread_deviation_within_reference_bound");
     fprintf(g_report, "combat-spread shots=%u hits=%u protocol_errors=%u\n", client.shots, hits,
