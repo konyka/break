@@ -221,7 +221,9 @@ BreakNavError break_steer_occupancy_nearest(const BreakSteerOccupancy *occupancy
  * built from its neighbours, and the desired speed slows towards min_speed
  * by 1 - (dot(old, new) + 1) / 2. The caller gathers the neighbours (the
  * reference takes up to 10 living entities within 2.5 m every 0.5 s and
- * filters by height); vehicles and 3D navigation are not covered. */
+ * filters by height). Vehicle neighbours block their floor rectangle,
+ * grown by a quarter of their velocity and by the agent radius; 3D
+ * navigation is not covered. */
 #define BREAK_STEER_OCCUPANCY_MAX_NEIGHBORS 10u
 
 typedef struct BreakSteerOccupancyState {
@@ -239,11 +241,21 @@ typedef struct BreakSteerOccupancyAgent {
     f32 avoidance_radius;
 } BreakSteerOccupancyAgent;
 
+/* A vehicle neighbour is an oriented box: axis_right/forward/up are its
+ * local x/y/z axes (reference convention: y forward, z up) in Break world
+ * coordinates, local_min/max its local bounds; body_dir and path_radius are
+ * not used for it. */
 typedef struct BreakSteerOccupancyNeighbor {
     Vec3 position;
     Vec3 body_dir;
     Vec3 velocity;
     f32 path_radius;
+    bool vehicle;
+    Vec3 axis_right;
+    Vec3 axis_forward;
+    Vec3 axis_up;
+    Vec3 local_min;
+    Vec3 local_max;
 } BreakSteerOccupancyNeighbor;
 
 typedef struct BreakSteerOccupancyResult {

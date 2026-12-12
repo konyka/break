@@ -1,5 +1,6 @@
 #include "break_ai.h"
 
+#include <float.h>
 #include <math.h>
 #include <string.h>
 
@@ -202,6 +203,77 @@ static f32 occ_len3(Vec3 v) {
     return sqrtf(v.e[0] * v.e[0] + v.e[1] * v.e[1] + v.e[2] * v.e[2]);
 }
 
+static bool occ_vehicle_valid(const BreakSteerOccupancyNeighbor *n) {
+    if (!finite3(n->axis_right) || !finite3(n->axis_forward) || !finite3(n->axis_up) ||
+        !finite3(n->local_min) || !finite3(n->local_max)) {
+        return false;
+    }
+    for (u32 a = 0u; a < 3u; ++a) {
+        if (n->local_min.e[a] > n->local_max.e[a]) return false;
+    }
+    f32 h = n->axis_forward.e[0] * n->axis_forward.e[0] +
+            n->axis_forward.e[2] * n->axis_forward.e[2];
+    return h > 0.0f && isfinite(h);
+}
+
+/* GetFloorRectangleFromOrientedBox, then the NavigateAroundObjects vehicle
+ * branch: extend by velocity*0.25 along each axis, grow by self_rad, and
+ * either block the half plane towards the centre (agent within 0.1 of the
+ * rectangle) or block its four edges. */
+static BreakNavError occ_add_vehicle(BreakSteerOccupancy *o, const BreakSteerOccupancyNeighbor *n,
+                                     f32 self_rad) {
+    f32 inv = 1.0f / sqrtf(n->axis_forward.e[0] * n->axis_forward.e[0] +
+                           n->axis_forward.e[2] * n->axis_forward.e[2]);
+    Vec3 u = vec3(n->axis_forward.e[0] * inv, 0.0f, n->axis_forward.e[2] * inv);
+    /* reference axisv = (u.y, -u.x) with reference (x, y) = Break (x, -z) */
+    Vec3 v = vec3(-u.e[2], 0.0f, u.e[0]);
+    f32 umin = FLT_MAX, umax = -FLT_MAX, vmin = FLT_MAX, vmax = -FLT_MAX;
+    for (u32 i = 0u; i < 8u; ++i) {
+        f32 lx = (i & 1u) ? n->local_max.e[0] : n->local_min.e[0];
+        f32 ly = (i & 2u) ? n->local_max.e[1] : n->local_min.e[1];
+        f32 lz = (i & 4u) ? n->local_max.e[2] : n->local_min.e[2];
+        Vec3 c = vec3_add(vec3_add(vec3_scale(n->axis_right, lx), vec3_scale(n->axis_forward, ly)),
+                          vec3_scale(n->axis_up, lz));
+        f32 du = u.e[0] * c.e[0] + u.e[2] * c.e[2];
+        f32 dv = v.e[0] * c.e[0] + v.e[2] * c.e[2];
+        umin = du < umin ? du : umin;
+        umax = du > umax ? du : umax;
+        vmin = dv < vmin ? dv : vmin;
+        vmax = dv > vmax ? dv : vmax;
+    }
+    f32 speedu = (u.e[0] * n->velocity.e[0] + u.e[2] * n->velocity.e[2]) * 0.25f;
+    f32 speedv = (v.e[0] * n->velocity.e[0] + v.e[2] * n->velocity.e[2]) * 0.25f;
+    if (speedu > 0.0f) umax += speedu; else umin += speedu;
+    if (speedv > 0.0f) vmax += speedv; else vmin += speedv;
+    umin -= self_rad;
+    vmin -= self_rad;
+    umax += self_rad;
+    vmax += self_rad;
+    Vec3 rect[4];
+    f32 us[4] = {umin, umax, umax, umin};
+    f32 vs[4] = {vmin, vmin, vmax, vmax};
+    for (u32 i = 0u; i < 4u; ++i) {
+        rect[i] = vec3_add(vec3_add(n->position, vec3_scale(u, us[i])), vec3_scale(v, vs[i]));
+        rect[i].e[1] = o->center.e[1];
+    }
+    Vec3 rel = vec3_sub(o->center, n->position);
+    f32 x = u.e[0] * rel.e[0] + u.e[2] * rel.e[2];
+    f32 y = v.e[0] * rel.e[0] + v.e[2] * rel.e[2];
+    const f32 eps = 0.1f;
+    if (x >= umin - eps && x <= umax + eps && y >= vmin - eps && y <= vmax + eps) {
+        return break_steer_occupancy_add_direction(o, vec3_sub(n->position, o->center));
+    }
+    u32 last = 3u;
+    for (u32 j = 0u; j < 4u; ++j) {
+        if (rect[last].e[0] != rect[j].e[0] || rect[last].e[2] != rect[j].e[2]) {
+            BreakNavError e = break_steer_occupancy_add_line(o, rect[last], rect[j]);
+            if (e != BREAK_NAV_OK) return e;
+        }
+        last = j;
+    }
+    return BREAK_NAV_OK;
+}
+
 BreakNavError break_steer_occupancy_step(BreakSteerOccupancyState *state,
                                          const BreakSteerOccupancyAgent *agent,
                                          const BreakSteerOccupancyNeighbor *neighbors,
@@ -218,7 +290,8 @@ BreakNavError break_steer_occupancy_step(BreakSteerOccupancyState *state,
     for (u32 i = 0u; i < count; ++i) {
         const BreakSteerOccupancyNeighbor *n = &neighbors[i];
         if (!finite3(n->position) || !finite3(n->body_dir) || !finite3(n->velocity) ||
-            !isfinite(n->path_radius) || n->path_radius < 0.0f) {
+            !isfinite(n->path_radius) || n->path_radius < 0.0f ||
+            (n->vehicle && !occ_vehicle_valid(n))) {
             return BREAK_NAV_INVALID;
         }
     }
@@ -237,6 +310,11 @@ BreakNavError break_steer_occupancy_step(BreakSteerOccupancyState *state,
     f32 self_rad = agent->path_radius * rad_scale;
     for (u32 i = 0u; i < count; ++i) {
         const BreakSteerOccupancyNeighbor *n = &neighbors[i];
+        if (n->vehicle) {
+            BreakNavError e = occ_add_vehicle(&occupancy, n, self_rad);
+            if (e != BREAK_NAV_OK) return e;
+            continue;
+        }
         f32 combined = self_rad + n->path_radius;
         if (!(combined > 0.0f)) continue;
         /* right = normalize(bodyDir.y, -bodyDir.x) in the reference frame;

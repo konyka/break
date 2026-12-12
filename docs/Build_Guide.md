@@ -1827,7 +1827,7 @@ editor-manifest-cli 切片前的选择为二百六十项：在上述二百五十
 
 steer-occupancy 切片前的选择为二百六十一项：在上述二百六十项之外加入 `test_editor_plugin_manifest_cli`。它由宿主 `cmake -P engine/tests/test_editor_plugin_manifest_cli.cmake` 驱动，清除 `DISPLAY` 与 `WAYLAND_DISPLAY` 后经 `EDITOR_RUNNER`（即 `CMAKE_CROSSCOMPILING_EMULATOR`，原生为空）运行 arm64 `editor`：非法哈希、缺失文件、缺少参数值及多次给出时以最后一次为准的清单都以退出码 2 在开窗前拒绝并给出对应诊断；合法清单在 stderr 报告条目数与插件路径，随后裸 `--remote` 以失败即关闭在开窗前退出。lane 未开启 `BREAK_EDITOR_PLUGINS`，插件按“未加载”报告。构建列表加入 `editor`，QEMU 下约 0.2 秒。新增一个平铺精确 alternative，完整表达式仍为 31 个捕获组。
 
-选择当前恰好二百六十二项：在上述二百六十一项之外加入只链接 `break_ai` 的 `test_break_steer_occupancy`（17 例，参考 `CAIRadialOccypancy` 径向占用避障及 `NavigateAroundObjects` 收集与转向步骤），构建列表同步加入该目标；`steer(_velocity)?` 扩为 `steer(_velocity|_occupancy)?`，捕获组数不变。
+选择当前恰好二百六十二项：在上述二百六十一项之外加入只链接 `break_ai` 的 `test_break_steer_occupancy`（21 例，参考 `CAIRadialOccypancy` 径向占用避障及 `NavigateAroundObjects` 收集、转向与载具矩形），构建列表同步加入该目标；`steer(_velocity)?` 扩为 `steer(_velocity|_occupancy)?`，捕获组数不变。
 
 2026-11-20 起外层守护由 `timeout 300` 放宽为 `timeout 600`：一百五十二项串行 CTest 远端实测 171 秒（占 300 秒的 57%，`test_break_http` 在 QEMU 下单项 66 秒），而一百五十二项中 135 项未设 CTest `TIMEOUT`，只受外层守护约束。不改为 `-j` 并行，因为并行宿主负载正是 `test_runtime_io` 在 qemu-user 下偶发 fork 后建线程挂起的复现条件；job 级 `timeout-minutes: 25` 不变。
 

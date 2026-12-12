@@ -732,3 +732,7 @@ Break 的 projectile 路径同样由速度和寿命决定射程，与此一致�
 ### 后续：转向邻居收集
 
 `break_steer_occupancy_gather` 移植 `NavigateAroundObjects` 的邻居收集周期（0.5 s 或刚启用）、圆柱半径 `min(2.5, 到终点距离)`、2.5 m 高度、跳过自身与 10 个上限。证据为 **source-derived + unit**（17/17，四项变异 RED 后恢复）。圆柱与实体几何的物理求交改为“竖直范围重叠 + XZ 距离 ≤ 半径和”的近似，敌我/体型过滤由调用方负责；core_app 未接入；无动态 Cry 差分。
+
+### 后续：载具矩形障碍
+
+`break_steer_occupancy_step` 支持载具邻居：按 `GetFloorRectangleFromOrientedBox` 求地面矩形，按速度 1/4 外扩并加自身半径，0.1 容差内登记半平面、否则登记四边。证据为 **source-derived + unit**（21/21，三项变异 RED 后恢复，v 轴取反为等价变异）。core_app 未接入；无动态 Cry 差分。

@@ -450,6 +450,113 @@ TEST(occupancy_gather_height_self_and_cap) {
     ASSERT_EQ(memcmp(&before, &gather, sizeof(gather)), 0);
 }
 
+/* A vehicle facing +x at (3, 0, 0): reference local x (right) maps to Break
+ * +z, local y (forward) to +x. Its floor rectangle u in [-2, 2], v in
+ * [-1, 1], grown by the agent radius 0.5, has a near edge at x = 0.5 for
+ * z in [-1.5, 1.5]; clipped to the radius-4 map the edges block
+ * +-atan(1.5 / 0.5) = +-atan(3). */
+static BreakSteerOccupancyNeighbor vehicle_at(f32 x, f32 z) {
+    BreakSteerOccupancyNeighbor v;
+    memset(&v, 0, sizeof(v));
+    v.vehicle = true;
+    v.position = vec3(x, 0, z);
+    v.body_dir = vec3(1, 0, 0);
+    v.axis_right = vec3(0, 0, 1);
+    v.axis_forward = vec3(1, 0, 0);
+    v.axis_up = vec3(0, 1, 0);
+    v.local_min = vec3(-1.0f, -2.0f, 0.0f);
+    v.local_max = vec3(1.0f, 2.0f, 1.5f);
+    return v;
+}
+
+TEST(occupancy_step_vehicle_rectangle_edges) {
+    BreakSteerOccupancyState state = {0.0f, 0.0f};
+    BreakSteerOccupancyAgent agent = step_agent();
+    agent.avoidance_radius = 2.0f;
+    BreakSteerOccupancyNeighbor vehicle = vehicle_at(3.0f, 0.0f);
+    BreakSteerOccupancyResult result;
+    ASSERT_EQ(break_steer_occupancy_step(&state, &agent, &vehicle, 1u, 0.1f, &result),
+              BREAK_NAV_OK);
+    f32 edge = atanf(3.0f);
+    ASSERT_TRUE(result.steering);
+    ASSERT_EQ(state.bias, 1.0f);
+    ASSERT_FLOAT_EQ(result.move_dir.e[0], cosf(edge), 1e-5f);
+    ASSERT_FLOAT_EQ(result.move_dir.e[2], sinf(edge), 1e-5f);
+}
+
+/* The rectangle grows by a quarter of the vehicle velocity along each axis:
+ * moving towards -z (axis v) by 4 m/s lowers v min by 1, so the left edge
+ * reaches atan2(-2.5, 0.5); bias -1 keeps that side. */
+TEST(occupancy_step_vehicle_rectangle_grows_with_velocity) {
+    BreakSteerOccupancyState state = {-1.0f, 0.0f};
+    BreakSteerOccupancyAgent agent = step_agent();
+    agent.avoidance_radius = 2.0f;
+    BreakSteerOccupancyNeighbor vehicle = vehicle_at(3.0f, 0.0f);
+    BreakSteerOccupancyResult result;
+    ASSERT_EQ(break_steer_occupancy_step(&state, &agent, &vehicle, 1u, 0.1f, &result),
+              BREAK_NAV_OK);
+    ASSERT_FLOAT_EQ(result.move_dir.e[2], -sinf(atanf(3.0f)), 1e-5f);
+    state.bias = -1.0f;
+    vehicle.velocity = vec3(0, 0, -4.0f);
+    ASSERT_EQ(break_steer_occupancy_step(&state, &agent, &vehicle, 1u, 0.1f, &result),
+              BREAK_NAV_OK);
+    f32 edge = atan2f(-2.5f, 0.5f);
+    ASSERT_EQ(state.bias, -1.0f);
+    ASSERT_FLOAT_EQ(result.move_dir.e[0], cosf(edge), 1e-5f);
+    ASSERT_FLOAT_EQ(result.move_dir.e[2], sinf(edge), 1e-5f);
+}
+
+/* Asymmetric local bounds: local x (right, Break +z here) in [-3, 1].
+ * Reference axisv = (u.y, -u.x) is Break +z for a +x heading, so v spans
+ * [-3, 1]; grown by 0.5 the near edge covers z in [-3.5, 1.5] and bias 0
+ * turns to the +z edge at atan(1.5 / 0.5), bias -1 to the -z edge. */
+TEST(occupancy_step_vehicle_rectangle_side_axis_orientation) {
+    BreakSteerOccupancyState state = {0.0f, 0.0f};
+    BreakSteerOccupancyAgent agent = step_agent();
+    agent.avoidance_radius = 4.0f;
+    BreakSteerOccupancyNeighbor vehicle = vehicle_at(3.0f, 0.0f);
+    vehicle.local_min = vec3(-3.0f, -2.0f, 0.0f);
+    BreakSteerOccupancyResult result;
+    ASSERT_EQ(break_steer_occupancy_step(&state, &agent, &vehicle, 1u, 0.1f, &result),
+              BREAK_NAV_OK);
+    /* the -z edge reaches atan2(-3.5, 0.5); widths w0 = 1.429, w1 = 1.249*0.75 */
+    ASSERT_EQ(state.bias, 1.0f);
+    ASSERT_FLOAT_EQ(result.move_dir.e[0], cosf(atanf(3.0f)), 1e-5f);
+    ASSERT_FLOAT_EQ(result.move_dir.e[2], sinf(atanf(3.0f)), 1e-5f);
+    state.bias = -1.0f;
+    ASSERT_EQ(break_steer_occupancy_step(&state, &agent, &vehicle, 1u, 0.1f, &result),
+              BREAK_NAV_OK);
+    f32 left = atan2f(-3.5f, 0.5f);
+    ASSERT_FLOAT_EQ(result.move_dir.e[2], sinf(left), 1e-5f);
+}
+
+/* An agent within 0.1 of the grown rectangle blocks the half plane towards
+ * the vehicle centre instead of the edges; invalid vehicle data fails. */
+TEST(occupancy_step_inside_vehicle_rectangle_blocks_half_plane) {
+    BreakSteerOccupancyState state = {0.0f, 0.0f};
+    BreakSteerOccupancyAgent agent = step_agent();
+    agent.avoidance_radius = 2.0f;
+    BreakSteerOccupancyNeighbor vehicle = vehicle_at(2.55f, 0.0f);
+    BreakSteerOccupancyResult result;
+    ASSERT_EQ(break_steer_occupancy_step(&state, &agent, &vehicle, 1u, 0.1f, &result),
+              BREAK_NAV_OK);
+    ASSERT_EQ(state.bias, 1.0f);
+    ASSERT_FLOAT_EQ(result.move_dir.e[0], 0.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(result.move_dir.e[2], 1.0f, 1e-6f);
+    state.bias = 0.0f;
+    vehicle = vehicle_at(2.65f, 0.0f);
+    ASSERT_EQ(break_steer_occupancy_step(&state, &agent, &vehicle, 1u, 0.1f, &result),
+              BREAK_NAV_OK);
+    ASSERT_TRUE(fabsf(result.move_dir.e[2] - 1.0f) > 1e-3f);
+    vehicle.local_min = vec3(2.0f, -2.0f, 0.0f);
+    ASSERT_EQ(break_steer_occupancy_step(&state, &agent, &vehicle, 1u, 0.1f, &result),
+              BREAK_NAV_INVALID);
+    vehicle = vehicle_at(3.0f, 0.0f);
+    vehicle.axis_forward = vec3(0, 1, 0);
+    ASSERT_EQ(break_steer_occupancy_step(&state, &agent, &vehicle, 1u, 0.1f, &result),
+              BREAK_NAV_INVALID);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(occupancy_reset_builds_horizontal_axes);
     RUN_TEST(occupancy_free_direction_is_unchanged);
@@ -468,4 +575,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(occupancy_step_requires_motion_and_valid_input);
     RUN_TEST(occupancy_gather_period_and_radius);
     RUN_TEST(occupancy_gather_height_self_and_cap);
+    RUN_TEST(occupancy_step_vehicle_rectangle_edges);
+    RUN_TEST(occupancy_step_vehicle_rectangle_grows_with_velocity);
+    RUN_TEST(occupancy_step_vehicle_rectangle_side_axis_orientation);
+    RUN_TEST(occupancy_step_inside_vehicle_rectangle_blocks_half_plane);
 TEST_MAIN_END()

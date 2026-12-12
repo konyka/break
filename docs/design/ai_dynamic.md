@@ -198,3 +198,9 @@ core_app 的 Chaser 在 Actor 生命 ≤ 0 后不再感知、寻路或转向，�
 ## 补充（2026-12-13）：转向邻居收集
 
 `break_steer_occupancy_gather` 移植 `NavigateAroundObjects`（`Puppet.cpp:2620-2662`）的收集部分：转向启用时，距上次收集超过 0.5 s 或刚从未启用变为启用才重建列表；圆柱从 agent 位置向上 2.5 m，半径为 `min(2.5, 到路径终点的距离)`；跳过自身，最多保留 10 个，按候选顺序。参考用物理 `PrimitiveWorldIntersection` 让圆柱与实体几何求交，Break 改为“候选竖直范围与圆柱重叠，且 XZ 距离不超过圆柱半径加候选半径”，所以收集到的集合在几何细节上与参考不同；实体是否 active/enabled、`GetNavInteraction` 的敌我与体型规则（参考类型 AIOBJECT_PLAYER 的导航者忽略一切、小型 agent 绕开所有 agent 等）由调用方决定。转向未启用时不收集，保留旧列表。`test_break_steer_occupancy` 17/17；四项变异（去掉“刚启用”条件、不限 2.5 m、高度条件改为“与”、不加候选半径）RED 后恢复，其中高度变异第一次因未使用变量编译失败，结果无效未计入。
+
+## 补充（2026-12-13）：载具矩形障碍
+
+`BreakSteerOccupancyNeighbor` 新增 `vehicle` 与朝向包围盒字段（局部 x/y/z 轴与局部包围盒，参考约定 y 为前、z 为上）。`break_steer_occupancy_step` 对载具邻居执行 `NavigateAroundObjects` 的载具分支（`Puppet.cpp:2703-2765`）与 `GetFloorRectangleFromOrientedBox`（`AICollision.cpp:840-874`）：u 轴为前向压平归一化，v 为参考的 `(u.y, -u.x)`；8 个角点投影得到地面矩形；沿 u、v 按速度的 1/4 向运动方向外扩，再四边各加自身半径；agent 在矩形 0.1 容差内时登记朝向载具中心的半平面，否则登记四条边。
+
+验证：`test_break_steer_occupancy` 21/21（边缘角 ±atan(3)、速度外扩后 atan2(-2.5, 0.5)、0.1 容差内外、非对称包围盒、非法包围盒与竖直前向拒绝）。变异：不做 v 向速度外扩、不加自身半径、容差改为 0，均 RED 后恢复。v 轴取反是等价变异：v 同时用于角点投影和矩形重建，取反后几何不变，所以不构成缺口。参考在登记前还会用高度重叠过滤和 `GetNavInteraction` 判定载具是否绕行，这些由调用方负责；core_app 仍未接入。
