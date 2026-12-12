@@ -3160,8 +3160,8 @@ static void scenario_combat_spread(void) {
     /* seed 394 gives the first offsets rx=0.118484, rz=0.040987; with the
      * measured speed the first shot's spread is 1.5 + 1.5*speed, and without
      * the speed term it would leave the aim line by only 0.188 deg.
-     * acos(cos ax * cos az) is exact for a level aim and within 0.002 deg for
-     * the few degrees of pitch this aim has. */
+     * acos(cos ax * cos az) is exact for a level aim and within 0.003 deg up
+     * to 12 deg of pitch, far inside the 0.02 deg tolerance. */
     f32 first_spread = 1.5f + 1.5f * user_speed[0];
     f32 ax = 0.118484f * first_spread * (3.14159265f / 180.0f);
     f32 az = 0.040987f * first_spread * (3.14159265f / 180.0f);
