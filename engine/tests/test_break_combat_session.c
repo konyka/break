@@ -2078,6 +2078,48 @@ TEST(origin_failure_nan_or_coincident_claim_rejects_without_firing) {
         ASSERT_EQ(fixture.emitted.count, 0u);
         ASSERT_EQ(shooter_ammo(&fixture), 32u);
         ASSERT_EQ(target_health(&fixture), 100);
+        fixture.origin_fails = false;
+        fixture.origin_nan = false;
+        fixture.server_origin = vec3(0.0f, 0.0f, 0.0f);
+        ASSERT_TRUE(deliver_ray(&fixture, CONNECTION, 1u, LEVEL, 2u, vec3(0.0f, 0.0f, 4.0f),
+                                vec3(0.0f, 0.0f, 2.0f), 100.0f));
+        ASSERT_EQ(break_combat_session_pump(fixture.session, 8u), 1u);
+        break_combat_session_stats(fixture.session, &stats);
+        ASSERT_EQ(stats.accepted, 1u);
+        ASSERT_EQ(stats.duplicates, 0u);
+        ASSERT_EQ(target_health(&fixture), 93);
+        fixture_destroy(&fixture);
+    }
+}
+
+TEST(degenerate_direction_with_server_origin_rejects_without_firing) {
+    const Vec3 directions[2] = {vec3(1e-7f, 0.0f, 0.0f), vec3(1e20f, 0.0f, 0.0f)};
+    for (u32 mode = 0u; mode < 2u; ++mode) {
+        Fixture fixture;
+        if (!fixture_init_origin(&fixture, true)) {
+            fixture_destroy(&fixture);
+            ASSERT_TRUE(false);
+        }
+        fixture.server_origin = vec3(0.0f, 0.0f, 0.0f);
+        ASSERT_TRUE(break_combat_session_open(fixture.session, CONNECTION, fixture.shooter));
+        ASSERT_TRUE(deliver_ray(&fixture, CONNECTION, 1u, LEVEL, 1u, vec3(0.0f, 0.0f, 4.0f),
+                                directions[mode], 100.0f));
+        ASSERT_EQ(break_combat_session_pump(fixture.session, 8u), 0u);
+        BreakCombatSessionStats stats;
+        break_combat_session_stats(fixture.session, &stats);
+        ASSERT_EQ(fixture.ray_calls, 0u);
+        ASSERT_EQ(stats.rejected, 1u);
+        ASSERT_EQ(stats.accepted, 0u);
+        ASSERT_EQ(fixture.emitted.count, 0u);
+        ASSERT_EQ(shooter_ammo(&fixture), 32u);
+        ASSERT_EQ(target_health(&fixture), 100);
+        ASSERT_TRUE(deliver_ray(&fixture, CONNECTION, 1u, LEVEL, 2u, vec3(0.0f, 0.0f, 4.0f),
+                                vec3(0.0f, 0.0f, 2.0f), 100.0f));
+        ASSERT_EQ(break_combat_session_pump(fixture.session, 8u), 1u);
+        break_combat_session_stats(fixture.session, &stats);
+        ASSERT_EQ(stats.accepted, 1u);
+        ASSERT_EQ(stats.duplicates, 0u);
+        ASSERT_EQ(target_health(&fixture), 93);
         fixture_destroy(&fixture);
     }
 }
@@ -2147,5 +2189,6 @@ TEST_MAIN_BEGIN()
     RUN_TEST(tampered_client_origin_cannot_bypass_server_occlusion);
     RUN_TEST(unregistered_origin_keeps_client_ray_unchanged);
     RUN_TEST(origin_failure_nan_or_coincident_claim_rejects_without_firing);
+    RUN_TEST(degenerate_direction_with_server_origin_rejects_without_firing);
     RUN_TEST(projectile_path_ignores_server_origin);
 TEST_MAIN_END()
