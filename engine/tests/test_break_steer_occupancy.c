@@ -372,6 +372,84 @@ TEST(occupancy_step_requires_motion_and_valid_input) {
     ASSERT_EQ(state.adjust_time, 1.0f);
 }
 
+static BreakSteerOccupancyCandidate candidate_at(f32 x, f32 z, f32 radius) {
+    BreakSteerOccupancyCandidate c;
+    memset(&c, 0, sizeof(c));
+    c.neighbor.position = vec3(x, 0, z);
+    c.neighbor.body_dir = vec3(1, 0, 0);
+    c.neighbor.path_radius = radius;
+    c.radius = radius;
+    c.bottom = 0.0f;
+    c.top = 1.8f;
+    return c;
+}
+
+/* NavigateAroundObjects gathers when steering is enabled and either 0.5 s
+ * passed since the last gather or steering was just enabled; the cylinder
+ * radius is min(2.5, distance to the path end) and 2.5 m high. */
+TEST(occupancy_gather_period_and_radius) {
+    BreakSteerOccupancyGather gather;
+    memset(&gather, 0, sizeof(gather));
+    BreakSteerOccupancyCandidate candidates[3] = {
+        candidate_at(1.0f, 0.0f, 0.4f),
+        candidate_at(2.8f, 0.0f, 0.4f),
+        candidate_at(0.0f, 3.5f, 0.4f),
+    };
+    bool gathered = false;
+    ASSERT_EQ(break_steer_occupancy_gather(&gather, true, 0.0, vec3(0, 0, 0), vec3(10, 0, 0),
+                                           candidates, 3u, &gathered), BREAK_NAV_OK);
+    ASSERT_TRUE(gathered);
+    ASSERT_EQ(gather.count, 2u);
+    ASSERT_EQ(gather.neighbors[0].position.e[0], 1.0f);
+    ASSERT_EQ(gather.neighbors[1].position.e[0], 2.8f);
+    candidates[0].neighbor.position = vec3(0.5f, 0, 0);
+    ASSERT_EQ(break_steer_occupancy_gather(&gather, true, 0.5, vec3(0, 0, 0), vec3(10, 0, 0),
+                                           candidates, 3u, &gathered), BREAK_NAV_OK);
+    ASSERT_FALSE(gathered);
+    ASSERT_EQ(gather.neighbors[0].position.e[0], 1.0f);
+    ASSERT_EQ(break_steer_occupancy_gather(&gather, true, 0.51, vec3(0, 0, 0), vec3(1.5f, 0, 0),
+                                           candidates, 3u, &gathered), BREAK_NAV_OK);
+    ASSERT_TRUE(gathered);
+    ASSERT_EQ(gather.count, 1u);
+    ASSERT_EQ(gather.neighbors[0].position.e[0], 0.5f);
+    /* steering off: nothing gathered, list kept; turning it on regathers at once */
+    ASSERT_EQ(break_steer_occupancy_gather(&gather, false, 0.6, vec3(0, 0, 0), vec3(10, 0, 0),
+                                           candidates, 3u, &gathered), BREAK_NAV_OK);
+    ASSERT_FALSE(gathered);
+    ASSERT_EQ(gather.count, 1u);
+    ASSERT_EQ(break_steer_occupancy_gather(&gather, true, 0.62, vec3(0, 0, 0), vec3(10, 0, 0),
+                                           candidates, 3u, &gathered), BREAK_NAV_OK);
+    ASSERT_TRUE(gathered);
+    ASSERT_EQ(gather.count, 2u);
+}
+
+/* The cylinder spans the agent position to 2.5 m above it; a candidate
+ * whose vertical extent misses it, or that is the agent itself, is skipped,
+ * and at most 10 are kept in candidate order. */
+TEST(occupancy_gather_height_self_and_cap) {
+    BreakSteerOccupancyGather gather;
+    memset(&gather, 0, sizeof(gather));
+    BreakSteerOccupancyCandidate candidates[13];
+    for (u32 i = 0u; i < 13u; ++i) candidates[i] = candidate_at(0.1f * (f32)(i + 1u), 0, 0.3f);
+    candidates[0].bottom = 2.6f;
+    candidates[0].top = 4.0f;
+    candidates[1].bottom = -2.0f;
+    candidates[1].top = -0.1f;
+    candidates[2].is_self = true;
+    bool gathered = false;
+    ASSERT_EQ(break_steer_occupancy_gather(&gather, true, 1.0, vec3(0, 0, 0), vec3(10, 0, 0),
+                                           candidates, 13u, &gathered), BREAK_NAV_OK);
+    ASSERT_TRUE(gathered);
+    ASSERT_EQ(gather.count, BREAK_STEER_OCCUPANCY_MAX_NEIGHBORS);
+    ASSERT_FLOAT_EQ(gather.neighbors[0].position.e[0], 0.4f, 1e-6f);
+    ASSERT_FLOAT_EQ(gather.neighbors[9].position.e[0], 1.3f, 1e-6f);
+    candidates[3].neighbor.position = vec3(NAN, 0, 0);
+    BreakSteerOccupancyGather before = gather;
+    ASSERT_EQ(break_steer_occupancy_gather(&gather, true, 5.0, vec3(0, 0, 0), vec3(10, 0, 0),
+                                           candidates, 13u, &gathered), BREAK_NAV_INVALID);
+    ASSERT_EQ(memcmp(&before, &gather, sizeof(gather)), 0);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(occupancy_reset_builds_horizontal_axes);
     RUN_TEST(occupancy_free_direction_is_unchanged);
@@ -388,4 +466,6 @@ TEST_MAIN_BEGIN()
     RUN_TEST(occupancy_step_adjust_time_grows_and_shrinks_radius);
     RUN_TEST(occupancy_step_moving_neighbour_adds_predicted_circle);
     RUN_TEST(occupancy_step_requires_motion_and_valid_input);
+    RUN_TEST(occupancy_gather_period_and_radius);
+    RUN_TEST(occupancy_gather_height_self_and_cap);
 TEST_MAIN_END()

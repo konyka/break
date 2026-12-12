@@ -728,3 +728,7 @@ Break 的 projectile 路径同样由速度和寿命决定射程，与此一致�
 ### 后续：占用图转向步骤
 
 `break_steer_occupancy_step` 移植 `NavigateAroundObjects` 地面 puppet 分支的占用图使用部分（自身半径随 `m_steeringAdjustTime` 缩放、邻居圆与速度预测圆、bias 记忆、减速与调整时间）。证据为 **source-derived + unit**：`test_break_steer_occupancy` 15/15，期望值按参考公式手算；六项定向变异 RED 后恢复。邻居收集、载具、路径前移和 core_app 接入未交付；无动态 Cry 差分。
+
+### 后续：转向邻居收集
+
+`break_steer_occupancy_gather` 移植 `NavigateAroundObjects` 的邻居收集周期（0.5 s 或刚启用）、圆柱半径 `min(2.5, 到终点距离)`、2.5 m 高度、跳过自身与 10 个上限。证据为 **source-derived + unit**（17/17，四项变异 RED 后恢复）。圆柱与实体几何的物理求交改为“竖直范围重叠 + XZ 距离 ≤ 半径和”的近似，敌我/体型过滤由调用方负责；core_app 未接入；无动态 Cry 差分。

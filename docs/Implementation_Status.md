@@ -16681,3 +16681,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **内容**：`break_steer_occupancy_step` 移植 `CPuppet::NavigateAroundObjects` 地面分支的占用图转向、减速与 `m_steeringAdjustTime`。邻居收集由调用方负责；载具、路径前移与 core_app 接入未做。
 - **TDD**：新用例先编译失败 RED；初版测试把“转向且减速 < 0.1 时调整时间衰减”写错，按参考（只有不转向时衰减）改正测试，实现未改。`test_break_steer_occupancy` 15/15，六项变异 RED 后恢复。
 - **fresh 门禁**（代码 HEAD `a53cc6f9`）：未过滤 **681 = 677 PASS + 4 SKIP + 0 FAIL（410.5 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **36/36**；ASan+UBSan/LSan `test_break_steer_occupancy` **1/1**。TSan **NOT RUN**；CI **NOT RUN**。
+
+## 转向邻居收集（2026-12-13，实现与本地验证完成；fresh 门禁与推送 PENDING）
+
+- **内容**：`break_steer_occupancy_gather`，参考 `NavigateAroundObjects` 的收集周期、圆柱尺寸、自身跳过与 10 个上限；物理求交以几何近似代替。
+- **TDD**：新用例先编译失败 RED，实现后 `test_break_steer_occupancy` 17/17；四项有效变异 RED 后恢复。

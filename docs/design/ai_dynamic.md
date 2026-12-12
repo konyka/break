@@ -194,3 +194,7 @@ core_app 的 Chaser 在 Actor 生命 ≤ 0 后不再感知、寻路或转向，�
 `break_steer_occupancy_step` 移植 `CPuppet::NavigateAroundObjects`（`Puppet.cpp:2665-2832`）地面 puppet 分支中使用占用图的部分：以 `avoidance_radius * 2` 建图；自身半径为 `path_radius * (1 - clamp(adjust_time - 1, 0, 1))`；每个邻居登记半径为两者之和的圆，邻居速度超过 0.1 m/s 时再在 `pos + v*0.25 + right*r*0.3` 登记一个预测圆（`right` 为参考的 `(bodyDir.y, -bodyDir.x)`，映射到 Break 为 `(-dir.z, 0, dir.x)`）；转向后 `|bias| > 0.1` 视为在转向，按 `1 - (dot(old,new)+1)/2` 向 `min_speed` 减速，减速量超过 0.1 时 `adjust_time += dt`，不转向时 `adjust_time -= dt`，最后限制在 [0, 3]。`|move_dir| <= 0.01` 或期望速度 `<= 0.01` 时不转向、不改状态。
 
 由调用方负责：邻居收集（参考为 2.5 m 圆柱内最多 10 个活体/动态实体，每 0.5 s 重新收集，并做高度重叠过滤），因此邻居上限为 10。未覆盖：载具矩形障碍与按速度外扩、3D 导航和非 puppet 的旧式转向、路径跟随点前移（`m_pPathFollower->Advance`）以及 `GetMovementSpeedRange` 对最小速度的计算（由调用方传入 `min_speed`）。`test_break_steer_occupancy` 15/15，六项变异（不衰减、阈值去掉、预测时间 0.5、半径不缩放、不减速、right 取反）均 RED 后恢复。core_app 仍未接入。
+
+## 补充（2026-12-13）：转向邻居收集
+
+`break_steer_occupancy_gather` 移植 `NavigateAroundObjects`（`Puppet.cpp:2620-2662`）的收集部分：转向启用时，距上次收集超过 0.5 s 或刚从未启用变为启用才重建列表；圆柱从 agent 位置向上 2.5 m，半径为 `min(2.5, 到路径终点的距离)`；跳过自身，最多保留 10 个，按候选顺序。参考用物理 `PrimitiveWorldIntersection` 让圆柱与实体几何求交，Break 改为“候选竖直范围与圆柱重叠，且 XZ 距离不超过圆柱半径加候选半径”，所以收集到的集合在几何细节上与参考不同；实体是否 active/enabled、`GetNavInteraction` 的敌我与体型规则（玩家导航者忽略一切、小型 agent 绕开所有 agent 等）由调用方决定。转向未启用时不收集，保留旧列表。`test_break_steer_occupancy` 17/17；四项变异（去掉“刚启用”条件、不限 2.5 m、高度条件改为“与”、不加候选半径）RED 后恢复，其中高度变异第一次因未使用变量编译失败，结果无效未计入。

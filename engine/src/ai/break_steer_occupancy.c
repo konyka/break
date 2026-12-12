@@ -281,3 +281,46 @@ BreakNavError break_steer_occupancy_step(BreakSteerOccupancyState *state,
     out->steering = steering;
     return BREAK_NAV_OK;
 }
+
+BreakNavError break_steer_occupancy_gather(BreakSteerOccupancyGather *gather, bool enabled,
+                                           f64 now, Vec3 position, Vec3 path_end,
+                                           const BreakSteerOccupancyCandidate *candidates,
+                                           u32 count, bool *out_gathered) {
+    if (!gather || !out_gathered || (count > 0u && !candidates) || !isfinite(now) ||
+        !finite3(position) || !finite3(path_end)) {
+        return BREAK_NAV_INVALID;
+    }
+    for (u32 i = 0u; i < count; ++i) {
+        const BreakSteerOccupancyCandidate *c = &candidates[i];
+        if (!finite3(c->neighbor.position) || !finite3(c->neighbor.body_dir) ||
+            !finite3(c->neighbor.velocity) || !isfinite(c->neighbor.path_radius) ||
+            c->neighbor.path_radius < 0.0f || !isfinite(c->radius) || c->radius < 0.0f ||
+            !isfinite(c->bottom) || !isfinite(c->top)) {
+            return BREAK_NAV_INVALID;
+        }
+    }
+    bool due = enabled && (now - gather->last_time > 0.5 || !gather->last_enabled);
+    *out_gathered = false;
+    if (due) {
+        Vec3 to_end = vec3_sub(path_end, position);
+        f32 radius = occ_len3(to_end);
+        if (radius > 2.5f) radius = 2.5f;
+        f32 bottom = position.e[1];
+        f32 top = position.e[1] + 2.5f;
+        u32 kept = 0u;
+        for (u32 i = 0u; i < count && kept < BREAK_STEER_OCCUPANCY_MAX_NEIGHBORS; ++i) {
+            const BreakSteerOccupancyCandidate *c = &candidates[i];
+            if (c->is_self || c->top < bottom || c->bottom > top) continue;
+            f32 dx = c->neighbor.position.e[0] - position.e[0];
+            f32 dz = c->neighbor.position.e[2] - position.e[2];
+            f32 reach = radius + c->radius;
+            if (dx * dx + dz * dz > reach * reach) continue;
+            gather->neighbors[kept++] = c->neighbor;
+        }
+        gather->count = kept;
+        gather->last_time = now;
+        *out_gathered = true;
+    }
+    gather->last_enabled = enabled;
+    return BREAK_NAV_OK;
+}

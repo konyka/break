@@ -261,6 +261,34 @@ BreakNavError break_steer_occupancy_step(BreakSteerOccupancyState *state,
                                          const BreakSteerOccupancyNeighbor *neighbors,
                                          u32 count, f32 dt, BreakSteerOccupancyResult *out);
 
+/* The gather half of NavigateAroundObjects: while steering is enabled the
+ * neighbour list is rebuilt when more than 0.5 s passed since the last
+ * gather or steering was just enabled. A candidate is kept when its
+ * vertical extent overlaps [agent.y, agent.y + 2.5] and its centre is within
+ * min(2.5, distance to the path end) plus its own radius on XZ (the
+ * reference intersects a physics cylinder with entity geometry); the agent
+ * itself is skipped and at most BREAK_STEER_OCCUPANCY_MAX_NEIGHBORS are kept
+ * in candidate order. Enabled/hostility checks are the caller's. */
+typedef struct BreakSteerOccupancyCandidate {
+    BreakSteerOccupancyNeighbor neighbor;
+    f32 radius;
+    f32 bottom;
+    f32 top;
+    bool is_self;
+} BreakSteerOccupancyCandidate;
+
+typedef struct BreakSteerOccupancyGather {
+    f64 last_time;
+    bool last_enabled;
+    u32 count;
+    BreakSteerOccupancyNeighbor neighbors[BREAK_STEER_OCCUPANCY_MAX_NEIGHBORS];
+} BreakSteerOccupancyGather;
+
+BreakNavError break_steer_occupancy_gather(BreakSteerOccupancyGather *gather, bool enabled,
+                                           f64 now, Vec3 position, Vec3 path_end,
+                                           const BreakSteerOccupancyCandidate *candidates,
+                                           u32 count, bool *out_gathered);
+
 typedef struct BreakSteerAgent {
     Vec3 position;
     Vec3 velocity;
