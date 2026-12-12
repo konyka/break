@@ -2489,6 +2489,15 @@ TEST(hitscan_spread_speed_term_uses_trusted_shooter_velocity) {
     ASSERT_TRUE(deliver_ray(&fixture, CONNECTION, 2u, LEVEL, 4u, vec3(0.0f, 0.0f, 4.0f),
                             vec3(0.0f, 0.0f, 1.0f), 100.0f));
     ASSERT_EQ(break_combat_session_pump(fixture.session, 8u), 1u);
+    /* the two rejected requests drew nothing: this shot takes the stream's
+     * second pair, at the spread after one shot's update (attack 0 here) */
+    rx = spread_test_offset(&state);
+    rz = spread_test_offset(&state);
+    ASSERT_EQ(break_kernel_apply_spread(vec3(0.0f, 0.0f, 1.0f), 1.0f, rx, rz, &expected),
+              BREAK_KERNEL_OK);
+    for (u32 axis = 0u; axis < 3u; ++axis) {
+        ASSERT_FLOAT_EQ(fixture.ray_direction.e[axis], expected.e[axis], 1e-6f);
+    }
     fixture_destroy(&fixture);
 }
 

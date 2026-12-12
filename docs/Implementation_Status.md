@@ -16626,7 +16626,7 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **提交**：`e928161d`（kernel 散布状态与 `ApplySpread`）、`a1099090`（Session 施加散布）。证据条目 `CRY-ACTION-WEAPON-SPREAD-001`。
 - **测试**：`test_break_kernel_weapons` 22/22，`test_break_combat_session` 53/53；kernel 5 项、Session 4 项定向变异 RED 后恢复 GREEN。
 - **评审**：独立评审 With fixes（Important：无散布武器在速度溢出时被拒绝；参考 recoil max≤0 的 ResetRecoil 与按需更新未写入边界），已修复并补测试与文档。
-- **保留**：随机序列不同于参考引擎随机函数；无 stance/角速度/双持/zoom；hitscan 与未注册继承速度回调时速度项按 0；recoil max≤0 的 ResetRecoil 与按需更新未建模；core_app 未启用与未每帧推进散布，生产回路无散布证据。
+- **保留**：随机序列不同于参考引擎随机函数；无 stance/角速度/双持/zoom；hitscan 与未注册继承速度回调时速度项按 0（hitscan 部分已由后续“hitscan 散布速度项”收窄）；recoil max≤0 的 ResetRecoil 与按需更新未建模；core_app 未启用与未每帧推进散布，生产回路无散布证据。
 - **复审**：修复后 scoped 复审 Ready（另修正规格中两处随机函数措辞）。
 - **fresh 门禁**（代码 HEAD `322168a3`）：未过滤 **675 = 671 PASS + 4 SKIP + 0 FAIL（390.0 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同，不计 PASS；fuzz **36/36**；ASan+UBSan/LSan `test_break_kernel_weapons`、`test_break_combat_session`、`test_break_kernel_projectile`、`test_break_kernel_combat`、`test_core_app_combat`、两个 combat loopback 与 lethal **8/8**；Snowflake no-tests `core_app` 构建通过。TSan **NOT RUN**；CI **NOT RUN**；macOS/Windows 实体机 NOT RUN。
 
@@ -16641,4 +16641,4 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 ## hitscan 散布速度项（2026-12-12，实现与本地验证完成；评审、fresh 门禁与推送 PENDING）
 
 - **提交**：`1fe118a7`。hitscan 分支经可选 `shooter_velocity` 回调取可信射手速度，core_app 启用散布时注册它；回调失败或非 finite 时拒绝且无副作用。
-- **测试**：`test_break_combat_session` 54/54，`test_core_app_combat` 26/26；`test_core_app_network_combat_spread`（种子 394）首发偏离 1.14722°，含速度项理论值 1.14705°，连续 3 次相同；两项变异 RED 后恢复 GREEN。
+- **测试**：`test_break_combat_session` 54/54，`test_core_app_combat` 26/26；`test_core_app_network_combat_spread`（种子 394）首发偏离 1.14722°，含速度项的小角度近似期望值 1.14705°，连续 3 次相同；两项变异 RED 后恢复 GREEN。

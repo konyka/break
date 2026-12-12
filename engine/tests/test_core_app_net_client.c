@@ -3082,7 +3082,14 @@ static void scenario_combat_spread(void) {
         check(aimed, "combat_spread_aim");
         if (!aimed) goto done;
         u64 send_frame = client.snapshot.frame_id;
-        client.user_history_count = 0u;
+        /* keep the send-frame snapshot as the first entry so a shot settled
+         * on the very next frame still has a predecessor for the speed */
+        client.user_history_frame[0] = client.snapshot.frame_id;
+        client.user_history_level[0] = client.snapshot.level_generation;
+        client.user_history[0] = vec3(client.snapshot.entities[0].x,
+                                      client.snapshot.entities[0].y,
+                                      client.snapshot.entities[0].z);
+        client.user_history_count = 1u;
         client.record_user_history = true;
         u8 bytes[BREAK_COMBAT_FIRE_BYTES];
         bool sent = break_combat_fire_encode(&aim, bytes, sizeof(bytes)) ==
@@ -3152,7 +3159,9 @@ static void scenario_combat_spread(void) {
     check(deviation[0] > 0.05f || deviation[1] > 0.05f, "combat_spread_direction_deviates");
     /* seed 394 gives the first offsets rx=0.118484, rz=0.040987; with the
      * measured speed the first shot's spread is 1.5 + 1.5*speed, and without
-     * the speed term it would leave the aim line by only 0.188 deg */
+     * the speed term it would leave the aim line by only 0.188 deg.
+     * acos(cos ax * cos az) is exact for a level aim and within 0.002 deg for
+     * the few degrees of pitch this aim has. */
     f32 first_spread = 1.5f + 1.5f * user_speed[0];
     f32 ax = 0.118484f * first_spread * (3.14159265f / 180.0f);
     f32 az = 0.040987f * first_spread * (3.14159265f / 180.0f);
