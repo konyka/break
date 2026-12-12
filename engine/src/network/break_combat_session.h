@@ -44,6 +44,9 @@ typedef struct BreakCombatSessionConfig {
     void *emit_projectile_user;
     BreakCombatSessionOriginFn shooter_origin;
     void *origin_user;
+    /* Seed of the deterministic stream that draws the two spread offsets of
+     * every shot whose weapon spread is non-zero. */
+    u64 spread_seed;
 } BreakCombatSessionConfig;
 
 typedef struct BreakCombatSessionStats {

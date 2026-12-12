@@ -50,10 +50,36 @@ struct BreakCombatSession {
     u32 pending_capacity;
     bool in_pump;
     bool in_advance;
+    u64 spread_state;
 };
 
 static bool finite_vec3_local(Vec3 v) {
     return isfinite(v.e[0]) && isfinite(v.e[1]) && isfinite(v.e[2]);
+}
+
+/* splitmix64; the top 24 bits map to the closed interval [0,1] like the
+ * reference Random(). */
+static f32 spread_random(BreakCombatSession *session) {
+    u64 z = (session->spread_state += 0x9E3779B97F4A7C15ull);
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+    z ^= z >> 31;
+    return (f32)(z >> 40) / 16777215.0f;
+}
+
+/* CSingle::NetShoot: dir = ApplySpread(dir, GetSpread()). Zero spread
+ * draws nothing and keeps the direction. */
+static bool apply_weapon_spread(BreakCombatSession *session, Entity shooter,
+                                Vec3 shooter_velocity, Vec3 *direction) {
+    f32 spread = 0.0f;
+    if (break_kernel_weapon_spread(session->kernel, shooter, shooter_velocity, &spread) !=
+        BREAK_KERNEL_OK) {
+        return false;
+    }
+    if (spread == 0.0f) return true;
+    f32 rx = spread_random(session) - 0.5f;
+    f32 rz = spread_random(session) - 0.5f;
+    return break_kernel_apply_spread(*direction, spread, rx, rz, direction) == BREAK_KERNEL_OK;
 }
 
 /* Only the part of the shooter's velocity along the firing direction is
@@ -241,6 +267,7 @@ BreakCombatSession *break_combat_session_create(const BreakCombatSessionConfig *
     session->emit_projectile_user = config->emit_projectile_user;
     session->shooter_origin = config->shooter_origin;
     session->origin_user = config->origin_user;
+    session->spread_state = config->spread_seed;
     session->max_connections = config->max_connections;
     session->level_generation = config->level_generation;
     session->pending_capacity = pending_capacity;
@@ -453,16 +480,21 @@ u32 break_combat_session_pump_at(BreakCombatSession *session, u32 budget,
                     session->stats.rejected++;
                     continue;
                 }
+                Vec3 shooter_velocity = vec3(0, 0, 0);
                 if (session->projectile.inherited_velocity) {
-                    Vec3 shooter_velocity = vec3(0, 0, 0);
                     result = session->projectile.inherited_velocity(
                         session->projectile.velocity_user, slot->shooter, &shooter_velocity);
                     if (result != BREAK_KERNEL_OK || !finite_vec3_local(shooter_velocity)) {
                         session->stats.rejected++;
                         continue;
                     }
-                    inherited_velocity = firing_velocity(shooter_velocity, request.direction);
                 }
+                if (!apply_weapon_spread(session, slot->shooter, shooter_velocity,
+                                         &request.direction)) {
+                    session->stats.rejected++;
+                    continue;
+                }
+                inherited_velocity = firing_velocity(shooter_velocity, request.direction);
                 BreakKernelProjectileLaunch launch = {
                     slot->shooter, request.origin, request.direction, inherited_velocity,
                     session->projectile.speed, session->projectile.speed_scale,
@@ -488,6 +520,10 @@ u32 break_combat_session_pump_at(BreakCombatSession *session, u32 budget,
                         session->stats.rejected++;
                         continue;
                     }
+                }
+                if (!apply_weapon_spread(session, slot->shooter, vec3(0, 0, 0), &direction)) {
+                    session->stats.rejected++;
+                    continue;
                 }
                 BreakKernelCombatHitProvider provider = {session, raycast_with_identity};
                 result = break_kernel_combat_fire(session->kernel, slot->shooter, origin,
