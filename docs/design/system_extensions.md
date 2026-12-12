@@ -371,3 +371,12 @@ PAL：`engine/src/platform/platform_dynamic.{h,c}`。管理器：`engine/src/sys
 - `test_packer_roundtrip` 新增 `--list` 用例：只写入两个列出的条目、顺序与清单一致、`verify_pak --self` 通过；缺失、`..`、绝对路径、格式错误、缺少头部、重复名字 6 种清单都被拒绝且旧目标不变；`--list` 缺值与清单不存在。实现前失败。
 - ASan+UBSan 下 packer 处理 `\r\n` 清单与含空格路径无报告；zig `x86_64-windows-gnu -Werror` 编译 `vfs.c`、`vfs_access_list.c`、`packer.c` 通过；命名契约通过。
 - 端到端用清单打出的 pak 作为关卡根运行 `core_app` 不在本项：`core_app` 的关卡根只能是目录。
+
+## 补充（2026-12-13）：UTF-8 BOM 与参考 XML 语料
+
+参考 CrySystem 的 XML 读取经 Expat（`CrySystem/XML/Expat`），Expat 把开头的 UTF-8 BOM（EF BB BF）当作编码签名。`break_xml_parse` 现在跳过输入开头的一个 BOM；BOM 出现在其它位置仍是字符数据（根外即拒绝，元素内作为文本保留），连续两个 BOM 拒绝。
+
+用一次性程序以硬上限（输入 1 MiB、节点 1024、属性 2048、深度 64、文本 1 MiB）解析参考包中全部 56 个 `.xml`：修复前 46 个 OK、4 个 INVALID、6 个 OVERLOAD；修复后 48 个 OK。仍拒绝的 8 个：
+- OVERLOAD 6 个：`Scripts/Network/wrld.xml`（453 KB）、`Scripts/Entities/Vehicles/def_vehicle.xml`、`HMMWV.xml`、`SCARTutorial.xml` 与两个 `Cover3.xml` 行为树，元素数 460–600，加上空白文本节点后超过 1024 节点硬上限。这是 Break 有意设定的有界资源上限，不是解析规则差异；需要读这类资源时应提高硬上限。
+- INVALID 2 个：Max 导出工具的 `AnimManager_export.xml`/`AnimManager_import.xml` 使用 `&#xA;`、`&#xD;` 数值字符引用，Break 不支持数值实体。它们是编辑器工具数据，不是运行时资源。
+以上路径相对参考包 `Code/` 同级的脚本目录与工具目录。

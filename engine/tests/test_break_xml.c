@@ -56,6 +56,29 @@ TEST(xml_parses_tree_entities_utf8_and_roundtrips) {
     break_xml_destroy(doc);
 }
 
+/* The reference system reader parses through Expat, which takes a
+ * leading UTF-8 byte order mark as the encoding signature; reference
+ * level-name XML starts with one. Only the
+ * first three bytes may be a BOM: one after whitespace or a second one is
+ * character data outside the root and is rejected. */
+TEST(xml_accepts_a_leading_utf8_bom_only) {
+    const char *bom = "\xEF\xBB\xBF<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n<LevelNames a=\"b\"/>";
+    const char *late = " \xEF\xBB\xBF<root/>";
+    const char *twice = "\xEF\xBB\xBF\xEF\xBB\xBF<root/>";
+    const char *inside = "<root>\xEF\xBB\xBF</root>";
+    BreakXmlDocument *doc = create_default();
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(break_xml_parse(doc, bom, strlen(bom)), BREAK_XML_OK);
+    ASSERT_STR_EQ(break_xml_name(doc, break_xml_root(doc)), "LevelNames");
+    ASSERT_EQ(break_xml_parse(doc, late, strlen(late)), BREAK_XML_INVALID);
+    ASSERT_STR_EQ(break_xml_name(doc, break_xml_root(doc)), "LevelNames");
+    ASSERT_EQ(break_xml_parse(doc, twice, strlen(twice)), BREAK_XML_INVALID);
+    ASSERT_EQ(break_xml_parse(doc, inside, strlen(inside)), BREAK_XML_OK);
+    ASSERT_STR_EQ(break_xml_text(doc, break_xml_first_child(doc, break_xml_root(doc))),
+                  "\xEF\xBB\xBF");
+    break_xml_destroy(doc);
+}
+
 TEST(xml_rejects_dtd_and_entity_expansion) {
     const char *documents[] = {
         "<!DOCTYPE root [<!ENTITY x \"boom\">]><root>&x;</root>",
@@ -316,6 +339,7 @@ TEST(scene_writer_matches_global_attribute_closure) {
 
 TEST_MAIN_BEGIN()
     RUN_TEST(xml_parses_tree_entities_utf8_and_roundtrips);
+    RUN_TEST(xml_accepts_a_leading_utf8_bom_only);
     RUN_TEST(xml_rejects_dtd_and_entity_expansion);
     RUN_TEST(xml_rejects_invalid_utf8_and_forbidden_characters);
     RUN_TEST(xml_serializes_max_depth_without_changing_structure);

@@ -449,6 +449,13 @@ BreakXmlStatus break_xml_parse(BreakXmlDocument *document,
     parser.limits = &document->limits;
     parser.cursor = (const u8 *)data;
     parser.end = parser.cursor + size;
+    /* A leading UTF-8 byte order mark is the encoding signature (Expat,
+     * which the reference reader uses, accepts it); anywhere else it is
+     * character data. */
+    if (size >= 3u && parser.cursor[0] == 0xEFu && parser.cursor[1] == 0xBBu &&
+        parser.cursor[2] == 0xBFu) {
+        parser.cursor += 3u;
+    }
     while (parser.cursor < parser.end && status == BREAK_XML_OK) {
         if (xml_starts(&parser, "<!--", 4u))
             status = xml_parse_comment(&parser);

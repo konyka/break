@@ -744,3 +744,7 @@ Break 的 projectile 路径同样由速度和寿命决定射程，与此一致�
 ### 后续：core_app Chaser 接入
 
 `core_app --ai-occupancy-steering` 让 Chaser 用占用图绕开 User。证据为 **source-derived + unit + core_app runtime + 真实 CLI**：默认最近距离 0.1995 m，开启后 0.400009 m（与参考的 `m_steeringAdjustTime` 半径收缩一致）；三项变异 RED 后恢复。默认关闭；只有 User 一个邻居；无动态 Cry 差分。
+
+## 2026-12-13 实测：XML 开头 UTF-8 BOM
+
+`CRY-SYSTEM-XML-BOM-001`：参考 XML 读取经 Expat，接受开头 UTF-8 BOM；Break 修复前拒绝，导致参考 `LevelNames.xml` 与 Sandbox `manifest.xml` 解析失败。现在跳过开头一个 BOM。证据为 **source-derived + unit + 参考 XML 语料解析**（56 个文件中 OK 由 46 增至 48）；`test_break_xml` 新用例先 RED，两项变异（不跳过、跳过多个）RED 后恢复。仍有 6 个因节点硬上限 OVERLOAD、2 个工具文件因数值实体 INVALID，见 `system_extensions.md` 2026-12-13 补充。
