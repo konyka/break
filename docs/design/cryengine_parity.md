@@ -636,3 +636,14 @@ Step 5 已完成：验证提交 `526a5b04dc74c4b912501edb50eaedfb9097b533` 的�
   - 按客户端方向缩放：`projectile_inherited_velocity_uses_server_direction` RED。
   - 继承速度恒为零：三个 loopback RED（`checked=0 zero_checked=0`）。
 - 评审发现第一版的 N ≥ 1 断言被误插到 `world_reliable` 模式，导致该测试确定性失败；已移到三个 projectile 模式并实测。
+
+## 2026-12-12 核实：服务端射程上限不是 Cry 行为
+
+此前多处把“射程上限（`max_distance` 来自客户端）”列为与 Cry 的保留缺口。核对参考源码后，这一条不是 parity 缺口：
+
+- `WeaponClientServer.cpp:418-467`（`SvRequestShoot`）只检查开火者存活，随后 `NetShoot(params.hit, ph)`，不检查声称命中点的距离；`:434-437` 的 4096 m 射线只用于向其他客户端广播命中实体的表现。
+- `Single.cpp:2773-2780`（`NetShoot`）直接用 `params.hit` 求方向，也不限制距离。
+- `Single.h:31` 的 `WEAPON_HIT_RANGE`（2000）只是客户端 `GetProbableHit`（`Single.cpp:1437`）的探测长度，服务端不复核。
+- 子弹实际能飞多远由弹药速度和寿命决定（`Projectile.cpp:257-259,279-281` 的寿命计时器）。
+
+Break 的 projectile 路径同样由速度和寿命决定射程，与此一致。hitscan 路径在声称点截断射线，这是 Break 自身的设计（Cry 普通子弹没有 hitscan 结算），声称距离没有服务端上限。若要加服务端上限，应作为 Break 的防作弊加固单独设计，不能记为 Cry parity。后文各条目“未交付”中的“射程上限”应按本节理解。

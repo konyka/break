@@ -808,3 +808,7 @@ BRCF 的 origin/direction/max_distance 由客户端提供，服务端从认证�
 ## 补充（2026-12-12）：projectile 继承速度按开火方向缩放
 
 projectile Session 现在只继承射手速度在开火方向上的分量，`v * max(0, dot(normalize(v), dir))`，速度平方不超过 0.01 时为零，与 Cry `CSingle::GetFiringVelocity` 一致；回调输出非 finite 时在发射前拒绝。上文“继承速度按开火方向点积缩放”的保留缺口由此关闭。射手速度仍是 core_app 相邻 tick 的 User 位置差。证据见 `docs/design/cryengine_parity.md` 的 `CRY-NETWORK-PROJECTILE-INHERITED-VELOCITY-001`。
+
+## 补充（2026-12-12）：射程上限不是 Cry parity 缺口
+
+Cry 服务端 `SvRequestShoot`/`NetShoot` 不校验声称命中点距离，`WEAPON_HIT_RANGE`（2000）只用于客户端探测，子弹射程由速度和寿命决定。上文列出的“射程上限”缺口因此不属于 Cry 行为对齐；如需服务端上限，应作为 Break 自身加固另行设计。详见 `docs/design/cryengine_parity.md` 的“服务端射程上限不是 Cry 行为”一节。
