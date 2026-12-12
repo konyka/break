@@ -724,3 +724,7 @@ Break 的 projectile 路径同样由速度和寿命决定射程，与此一致�
 ## 2026-12-13 实测：参考径向占用避障（库级）
 
 `CRY-AI-RADIAL-OCCUPANCY-001` 是独立追加条目。参考 `CPuppet::NavigateAroundObjects`（`Puppet.cpp:2614-2850`）用 `CAIRadialOccypancy`（`AIRadialOcclusion.cpp:159-388`）做局部避障，不是 RVO。Break 在 `break_ai` 中逐行移植了占用图（reset、圆/线段/方向登记、区间合并、最近未占方向与 bias），证据为 **source-derived + unit + 与参考代码 Python 转写的 400 组随机对比**（区间数与 bias 全同，最大差 5.1e-6）。四项定向变异 RED 后恢复。邻居收集、更新周期、载具外扩、半径缩放、减速与 core_app 接入均未交付；无动态 Cry 差分。详见 `docs/design/ai_dynamic.md` 2026-12-13 补充。arm64 lane 选择 261→262 项，只是配置。
+
+### 后续：占用图转向步骤
+
+`break_steer_occupancy_step` 移植 `NavigateAroundObjects` 地面 puppet 分支的占用图使用部分（自身半径随 `m_steeringAdjustTime` 缩放、邻居圆与速度预测圆、bias 记忆、减速与调整时间）。证据为 **source-derived + unit**：`test_break_steer_occupancy` 15/15，期望值按参考公式手算；六项定向变异 RED 后恢复。邻居收集、载具、路径前移和 core_app 接入未交付；无动态 Cry 差分。

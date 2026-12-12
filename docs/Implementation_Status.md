@@ -16675,3 +16675,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **内容**：`break_ai` 新增 `break_steer_occupancy.c`，逐行移植 `CAIRadialOccypancy`；核对后确认参考局部避障不是 RVO，原缺口表述据此更正。core_app 未接入。
 - **TDD**：`test_break_steer_occupancy` 先编译失败 RED，实现后 10/10；与参考 Python 转写 400 组随机对比一致；四项变异 RED 后恢复。`break_ai` 标签 CTest 16/16。arm64 lane 选择 261→262（构建目标与正则同步）。
 - **fresh 门禁**（代码 HEAD `54deb711`）：未过滤 **681 = 677 PASS + 4 SKIP + 0 FAIL（414.9 秒，-j3）**，新增项为 `test_break_steer_occupancy`，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **36/36**；ASan+UBSan/LSan `test_break_steer`、`_velocity`、`_occupancy` **3/3**。TSan **NOT RUN**；CI **NOT RUN**；arm64 lane 262 项仅配置。
+
+## 占用图转向步骤（2026-12-13，实现与本地验证完成；fresh 门禁与推送 PENDING）
+
+- **内容**：`break_steer_occupancy_step` 移植 `CPuppet::NavigateAroundObjects` 地面分支的占用图转向、减速与 `m_steeringAdjustTime`。邻居收集由调用方负责；载具、路径前移与 core_app 接入未做。
+- **TDD**：新用例先编译失败 RED；初版测试把“转向且减速 < 0.1 时调整时间衰减”写错，按参考（只有不转向时衰减）改正测试，实现未改。`test_break_steer_occupancy` 15/15，六项变异 RED 后恢复。

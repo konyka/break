@@ -216,6 +216,51 @@ BreakNavError break_steer_occupancy_add_direction(BreakSteerOccupancy *occupancy
 BreakNavError break_steer_occupancy_nearest(const BreakSteerOccupancy *occupancy, Vec3 direction,
                                             f32 *bias, Vec3 *out_direction);
 
+/* CPuppet::NavigateAroundObjects, ground puppet branch: the agent's move
+ * direction is steered on an occupancy map of radius 2*avoidance_radius
+ * built from its neighbours, and the desired speed slows towards min_speed
+ * by 1 - (dot(old, new) + 1) / 2. The caller gathers the neighbours (the
+ * reference takes up to 10 living entities within 2.5 m every 0.5 s and
+ * filters by height); vehicles and 3D navigation are not covered. */
+#define BREAK_STEER_OCCUPANCY_MAX_NEIGHBORS 10u
+
+typedef struct BreakSteerOccupancyState {
+    f32 bias;        /* m_steeringOccupancyBias */
+    f32 adjust_time; /* m_steeringAdjustTime, in [0, 3] */
+} BreakSteerOccupancyState;
+
+typedef struct BreakSteerOccupancyAgent {
+    Vec3 position;
+    Vec3 body_dir;
+    Vec3 move_dir;
+    f32 desired_speed;
+    f32 min_speed;
+    f32 path_radius;
+    f32 avoidance_radius;
+} BreakSteerOccupancyAgent;
+
+typedef struct BreakSteerOccupancyNeighbor {
+    Vec3 position;
+    Vec3 body_dir;
+    Vec3 velocity;
+    f32 path_radius;
+} BreakSteerOccupancyNeighbor;
+
+typedef struct BreakSteerOccupancyResult {
+    Vec3 move_dir;
+    f32 desired_speed;
+    bool steering;
+} BreakSteerOccupancyResult;
+
+/* Without motion (|move_dir| <= 0.01 or desired_speed <= 0.01) nothing is
+ * steered and the state is kept. Invalid input or more than
+ * BREAK_STEER_OCCUPANCY_MAX_NEIGHBORS neighbours is INVALID and changes
+ * nothing. */
+BreakNavError break_steer_occupancy_step(BreakSteerOccupancyState *state,
+                                         const BreakSteerOccupancyAgent *agent,
+                                         const BreakSteerOccupancyNeighbor *neighbors,
+                                         u32 count, f32 dt, BreakSteerOccupancyResult *out);
+
 typedef struct BreakSteerAgent {
     Vec3 position;
     Vec3 velocity;

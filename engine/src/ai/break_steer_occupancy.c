@@ -197,3 +197,87 @@ BreakNavError break_steer_occupancy_add_line(BreakSteerOccupancy *occupancy, Vec
     }
     return occ_add_span(occupancy, a, b);
 }
+
+static f32 occ_len3(Vec3 v) {
+    return sqrtf(v.e[0] * v.e[0] + v.e[1] * v.e[1] + v.e[2] * v.e[2]);
+}
+
+BreakNavError break_steer_occupancy_step(BreakSteerOccupancyState *state,
+                                         const BreakSteerOccupancyAgent *agent,
+                                         const BreakSteerOccupancyNeighbor *neighbors,
+                                         u32 count, f32 dt, BreakSteerOccupancyResult *out) {
+    if (!state || !agent || !out || (count > 0u && !neighbors) ||
+        count > BREAK_STEER_OCCUPANCY_MAX_NEIGHBORS || !isfinite(dt) || dt < 0.0f ||
+        !isfinite(state->bias) || !isfinite(state->adjust_time) ||
+        !finite3(agent->position) || !finite3(agent->body_dir) || !finite3(agent->move_dir) ||
+        !isfinite(agent->desired_speed) || !isfinite(agent->min_speed) ||
+        !isfinite(agent->path_radius) || agent->path_radius < 0.0f ||
+        !isfinite(agent->avoidance_radius) || !(agent->avoidance_radius > 0.0f)) {
+        return BREAK_NAV_INVALID;
+    }
+    for (u32 i = 0u; i < count; ++i) {
+        const BreakSteerOccupancyNeighbor *n = &neighbors[i];
+        if (!finite3(n->position) || !finite3(n->body_dir) || !finite3(n->velocity) ||
+            !isfinite(n->path_radius) || n->path_radius < 0.0f) {
+            return BREAK_NAV_INVALID;
+        }
+    }
+    out->move_dir = agent->move_dir;
+    out->desired_speed = agent->desired_speed;
+    out->steering = false;
+    if (!(occ_len3(agent->move_dir) > 0.01f) || !(agent->desired_speed > 0.01f)) {
+        return BREAK_NAV_OK;
+    }
+    BreakSteerOccupancy occupancy;
+    if (break_steer_occupancy_reset(&occupancy, agent->position, agent->body_dir,
+                                    agent->avoidance_radius * 2.0f) != BREAK_NAV_OK) {
+        return BREAK_NAV_INVALID;
+    }
+    f32 rad_scale = 1.0f - occ_clamp(state->adjust_time - 1.0f, 0.0f, 1.0f);
+    f32 self_rad = agent->path_radius * rad_scale;
+    for (u32 i = 0u; i < count; ++i) {
+        const BreakSteerOccupancyNeighbor *n = &neighbors[i];
+        f32 combined = self_rad + n->path_radius;
+        if (!(combined > 0.0f)) continue;
+        /* right = normalize(bodyDir.y, -bodyDir.x) in the reference frame;
+         * with reference (x, y) = Break (x, -z) this is (-dir.z, 0, dir.x). */
+        f32 rx = -n->body_dir.e[2];
+        f32 rz = n->body_dir.e[0];
+        f32 rl2 = rx * rx + rz * rz;
+        f32 inv = rl2 > 0.0f ? 1.0f / sqrtf(rl2) : 0.0f;
+        Vec3 right = vec3(rx * inv, 0.0f, rz * inv);
+        BreakNavError e = break_steer_occupancy_add_circle(&occupancy, n->position, combined);
+        if (e != BREAK_NAV_OK) return e;
+        Vec3 v = n->velocity;
+        if (v.e[0] * v.e[0] + v.e[1] * v.e[1] + v.e[2] * v.e[2] > 0.1f * 0.1f) {
+            Vec3 predicted = vec3_add(vec3_add(n->position, vec3_scale(v, 0.25f)),
+                                      vec3_scale(right, n->path_radius * 0.3f));
+            e = break_steer_occupancy_add_circle(&occupancy, predicted, combined);
+            if (e != BREAK_NAV_OK) return e;
+        }
+    }
+    f32 bias = state->bias;
+    Vec3 old_dir = agent->move_dir;
+    Vec3 new_dir;
+    if (break_steer_occupancy_nearest(&occupancy, old_dir, &bias, &new_dir) != BREAK_NAV_OK) {
+        return BREAK_NAV_INVALID;
+    }
+    f32 adjust = state->adjust_time;
+    f32 speed = agent->desired_speed;
+    bool steering = fabsf(bias) > 0.1f;
+    if (steering) {
+        f32 d = old_dir.e[0] * new_dir.e[0] + old_dir.e[1] * new_dir.e[1] +
+                old_dir.e[2] * new_dir.e[2];
+        f32 slowdown = 1.0f - (d + 1.0f) * 0.5f;
+        speed += (agent->min_speed - speed) * slowdown;
+        if (slowdown > 0.1f) adjust += dt;
+    } else {
+        adjust -= dt;
+    }
+    state->bias = bias;
+    state->adjust_time = occ_clamp(adjust, 0.0f, 3.0f);
+    out->move_dir = new_dir;
+    out->desired_speed = speed;
+    out->steering = steering;
+    return BREAK_NAV_OK;
+}

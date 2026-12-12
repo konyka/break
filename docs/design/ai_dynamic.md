@@ -188,3 +188,9 @@ core_app 的 Chaser 在 Actor 生命 ≤ 0 后不再感知、寻路或转向，�
 验证：`test_break_steer_occupancy` 10/10，用例的期望值按参考公式手算（如圆距 2、半径 1 的区间 ±π/6，线段 x=1 穿过半径 2 地图得 ±π/3）。另用一次性程序对 400 组随机输入，把 C 结果与参考代码的 Python 双精度转写逐项对比：区间数量与 bias 全部相同，最大数值差 5.1e-6（f32 舍入）；该脚本未入库。四项定向变异均 RED 后恢复：bias 0 时右侧权重改为 1、衰减由三次方改为二次方、去掉 `< -π` 回绕、容量判断放宽。前两项和回绕最初未被抓到，补了 `occupancy_zero_bias_prefers_the_right_edge` 与 `occupancy_span_below_minus_pi_wraps` 后才 RED。
 
 未接入：本切片只交付库函数，core_app Chaser 仍走既有避障；`NavigateAroundObjects` 中的邻居收集（2.5 m 圆柱、最多 10 个）、0.5 s 收集周期、载具矩形按速度外扩、`m_steeringAdjustTime` 半径缩放、减速 `slowdown` 与路径跟随前移都未移植。无动态 Cry 差分。
+
+## 补充（2026-12-13）：占用图转向步骤
+
+`break_steer_occupancy_step` 移植 `CPuppet::NavigateAroundObjects`（`Puppet.cpp:2665-2832`）地面 puppet 分支中使用占用图的部分：以 `avoidance_radius * 2` 建图；自身半径为 `path_radius * (1 - clamp(adjust_time - 1, 0, 1))`；每个邻居登记半径为两者之和的圆，邻居速度超过 0.1 m/s 时再在 `pos + v*0.25 + right*r*0.3` 登记一个预测圆（`right` 为参考的 `(bodyDir.y, -bodyDir.x)`，映射到 Break 为 `(-dir.z, 0, dir.x)`）；转向后 `|bias| > 0.1` 视为在转向，按 `1 - (dot(old,new)+1)/2` 向 `min_speed` 减速，减速量超过 0.1 时 `adjust_time += dt`，不转向时 `adjust_time -= dt`，最后限制在 [0, 3]。`|move_dir| <= 0.01` 或期望速度 `<= 0.01` 时不转向、不改状态。
+
+由调用方负责：邻居收集（参考为 2.5 m 圆柱内最多 10 个活体/动态实体，每 0.5 s 重新收集，并做高度重叠过滤），因此邻居上限为 10。未覆盖：载具矩形障碍与按速度外扩、3D 导航和非 puppet 的旧式转向、路径跟随点前移（`m_pPathFollower->Advance`）以及 `GetMovementSpeedRange` 对最小速度的计算（由调用方传入 `min_speed`）。`test_break_steer_occupancy` 15/15，六项变异（不衰减、阈值去掉、预测时间 0.5、半径不缩放、不减速、right 取反）均 RED 后恢复。core_app 仍未接入。

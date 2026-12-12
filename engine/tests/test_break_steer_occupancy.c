@@ -207,6 +207,171 @@ TEST(occupancy_capacity_is_transactional) {
     ASSERT_EQ(memcmp(&before, &occupancy, sizeof(occupancy)), 0);
 }
 
+static BreakSteerOccupancyAgent step_agent(void) {
+    BreakSteerOccupancyAgent agent;
+    memset(&agent, 0, sizeof(agent));
+    agent.position = vec3(0, 0, 0);
+    agent.body_dir = vec3(1, 0, 0);
+    agent.move_dir = vec3(1, 0, 0);
+    agent.desired_speed = 4.0f;
+    agent.min_speed = 1.0f;
+    agent.path_radius = 0.5f;
+    agent.avoidance_radius = 1.5f;
+    return agent;
+}
+
+/* CPuppet::NavigateAroundObjects with a free path: the move direction and
+ * speed are unchanged, bias stays 0 and the adjust time decays. */
+TEST(occupancy_step_free_path_keeps_direction) {
+    BreakSteerOccupancyState state = {0.0f, 0.5f};
+    BreakSteerOccupancyAgent agent = step_agent();
+    BreakSteerOccupancyResult result;
+    ASSERT_EQ(break_steer_occupancy_step(&state, &agent, NULL, 0u, 0.1f, &result),
+              BREAK_NAV_OK);
+    ASSERT_FALSE(result.steering);
+    ASSERT_EQ(result.move_dir.e[0], 1.0f);
+    ASSERT_EQ(result.move_dir.e[2], 0.0f);
+    ASSERT_EQ(result.desired_speed, 4.0f);
+    ASSERT_EQ(state.bias, 0.0f);
+    ASSERT_FLOAT_EQ(state.adjust_time, 0.4f, 1e-6f);
+}
+
+/* A static neighbour ahead blocks asin((r+r)/d) on each side: path radius
+ * 0.5 each, distance 2 gives +-pi/6. With bias 0 the agent turns to smax
+ * (+pi/6), bias becomes +1, the speed slows by (1 - (cos(pi/6)+1)/2)
+ * towards the minimum and, since that slowdown is under 0.1, the adjust
+ * time is kept (only a free path decays it). */
+TEST(occupancy_step_static_neighbour_turns_and_slows) {
+    BreakSteerOccupancyState state = {0.0f, 0.0f};
+    BreakSteerOccupancyAgent agent = step_agent();
+    BreakSteerOccupancyNeighbor neighbour;
+    memset(&neighbour, 0, sizeof(neighbour));
+    neighbour.position = vec3(2, 0, 0);
+    neighbour.body_dir = vec3(-1, 0, 0);
+    neighbour.path_radius = 0.5f;
+    BreakSteerOccupancyResult result;
+    ASSERT_EQ(break_steer_occupancy_step(&state, &agent, &neighbour, 1u, 0.1f, &result),
+              BREAK_NAV_OK);
+    ASSERT_TRUE(result.steering);
+    ASSERT_EQ(state.bias, 1.0f);
+    ASSERT_FLOAT_EQ(result.move_dir.e[0], cosf(PI_F / 6.0f), 1e-6f);
+    ASSERT_FLOAT_EQ(result.move_dir.e[2], 0.5f, 1e-6f);
+    f32 slowdown = 1.0f - (cosf(PI_F / 6.0f) + 1.0f) * 0.5f;
+    ASSERT_FLOAT_EQ(result.desired_speed, 4.0f + (1.0f - 4.0f) * slowdown, 1e-5f);
+    ASSERT_EQ(state.adjust_time, 0.0f);
+}
+
+/* Past 1 s the agent's own radius shrinks by 1 - clamp(t - 1, 0, 1); a
+ * slowdown over 0.1 grows the adjust time by dt, clamped to 3. */
+TEST(occupancy_step_adjust_time_grows_and_shrinks_radius) {
+    BreakSteerOccupancyState state = {0.0f, 2.95f};
+    BreakSteerOccupancyAgent agent = step_agent();
+    BreakSteerOccupancyNeighbor neighbour;
+    memset(&neighbour, 0, sizeof(neighbour));
+    neighbour.position = vec3(1.2f, 0, 0);
+    neighbour.body_dir = vec3(-1, 0, 0);
+    neighbour.path_radius = 0.5f;
+    BreakSteerOccupancyResult result;
+    ASSERT_EQ(break_steer_occupancy_step(&state, &agent, &neighbour, 1u, 0.1f, &result),
+              BREAK_NAV_OK);
+    /* adjust 2.95 gives radScale 0, so only the neighbour's 0.5 counts:
+     * asin(0.5/1.2) */
+    f32 ra = asinf(0.5f / 1.2f);
+    ASSERT_FLOAT_EQ(result.move_dir.e[2], sinf(ra), 1e-5f);
+    f32 slowdown = 1.0f - (cosf(ra) + 1.0f) * 0.5f;
+    ASSERT_TRUE(slowdown < 0.1f);
+    /* steering with a slowdown under 0.1 keeps the adjust time */
+    ASSERT_FLOAT_EQ(state.adjust_time, 2.95f, 0.0f);
+
+    state.adjust_time = 0.0f;
+    state.bias = 0.0f;
+    neighbour.position = vec3(0.9f, 0, 0);
+    ASSERT_EQ(break_steer_occupancy_step(&state, &agent, &neighbour, 1u, 0.5f, &result),
+              BREAK_NAV_OK);
+    /* distance 0.9 < 1.0: the neighbour holds the centre, a half circle
+     * turns the agent by pi/2 and the slowdown is 0.5 */
+    ASSERT_FLOAT_EQ(result.move_dir.e[2], 1.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(result.desired_speed, 4.0f + (1.0f - 4.0f) * 0.5f, 1e-5f);
+    ASSERT_FLOAT_EQ(state.adjust_time, 0.5f, 1e-6f);
+    state.adjust_time = 2.9f;
+    neighbour.position = vec3(0.4f, 0, 0);
+    ASSERT_EQ(break_steer_occupancy_step(&state, &agent, &neighbour, 1u, 0.5f, &result),
+              BREAK_NAV_OK);
+    ASSERT_EQ(state.adjust_time, 3.0f);
+}
+
+/* A neighbour moving faster than 0.1 m/s adds a second circle at
+ * pos + v*0.25 + right*r*0.3, right = (bodyDir.y, -bodyDir.x) in the
+ * reference frame. */
+TEST(occupancy_step_moving_neighbour_adds_predicted_circle) {
+    BreakSteerOccupancyState state = {0.0f, 0.0f};
+    BreakSteerOccupancyAgent agent = step_agent();
+    agent.move_dir = vec3(0, 0, 1);
+    BreakSteerOccupancyNeighbor neighbour;
+    memset(&neighbour, 0, sizeof(neighbour));
+    neighbour.position = vec3(2, 0, 0);
+    neighbour.body_dir = vec3(1, 0, 0);
+    neighbour.path_radius = 0.5f;
+    BreakSteerOccupancyResult result;
+    ASSERT_EQ(break_steer_occupancy_step(&state, &agent, &neighbour, 1u, 0.1f, &result),
+              BREAK_NAV_OK);
+    ASSERT_FALSE(result.steering);
+    neighbour.velocity = vec3(-8.0f, 0, 8.0f);
+    ASSERT_EQ(break_steer_occupancy_step(&state, &agent, &neighbour, 1u, 0.1f, &result),
+              BREAK_NAV_OK);
+    /* the second circle sits at pos + v*0.25 = (0, 0, 2) plus right*0.15,
+     * where right = (bodyDir.y, -bodyDir.x) in the reference frame is
+     * (0, 0, 1) here: (0, 0, 2.15), which blocks the +z move direction */
+    BreakSteerOccupancy expected;
+    ASSERT_EQ(break_steer_occupancy_reset(&expected, vec3(0, 0, 0), vec3(1, 0, 0), 3.0f),
+              BREAK_NAV_OK);
+    ASSERT_EQ(break_steer_occupancy_add_circle(&expected, vec3(2, 0, 0), 1.0f), BREAK_NAV_OK);
+    ASSERT_EQ(break_steer_occupancy_add_circle(&expected, vec3(0, 0, 2.15f), 1.0f), BREAK_NAV_OK);
+    f32 bias = 0.0f;
+    Vec3 dir;
+    ASSERT_EQ(break_steer_occupancy_nearest(&expected, vec3(0, 0, 1), &bias, &dir), BREAK_NAV_OK);
+    ASSERT_FLOAT_EQ(result.move_dir.e[0], dir.e[0], 1e-6f);
+    ASSERT_FLOAT_EQ(result.move_dir.e[2], dir.e[2], 1e-6f);
+    ASSERT_EQ(state.bias, bias);
+    ASSERT_TRUE(result.steering);
+}
+
+/* NavigateAroundObjects only steers while moving (|moveDir| > 0.01 and
+ * desired speed > 0.01); invalid input fails without touching the state. */
+TEST(occupancy_step_requires_motion_and_valid_input) {
+    BreakSteerOccupancyState state = {1.0f, 1.0f};
+    BreakSteerOccupancyAgent agent = step_agent();
+    agent.desired_speed = 0.0f;
+    BreakSteerOccupancyNeighbor neighbour;
+    memset(&neighbour, 0, sizeof(neighbour));
+    neighbour.position = vec3(0.5f, 0, 0);
+    neighbour.body_dir = vec3(1, 0, 0);
+    neighbour.path_radius = 0.5f;
+    BreakSteerOccupancyResult result;
+    ASSERT_EQ(break_steer_occupancy_step(&state, &agent, &neighbour, 1u, 0.1f, &result),
+              BREAK_NAV_OK);
+    ASSERT_FALSE(result.steering);
+    ASSERT_EQ(result.move_dir.e[0], 1.0f);
+    ASSERT_EQ(state.bias, 1.0f);
+    ASSERT_EQ(state.adjust_time, 1.0f);
+    agent = step_agent();
+    agent.position = vec3(NAN, 0, 0);
+    ASSERT_EQ(break_steer_occupancy_step(&state, &agent, &neighbour, 1u, 0.1f, &result),
+              BREAK_NAV_INVALID);
+    agent = step_agent();
+    ASSERT_EQ(break_steer_occupancy_step(&state, &agent, NULL, 1u, 0.1f, &result),
+              BREAK_NAV_INVALID);
+    ASSERT_EQ(break_steer_occupancy_step(&state, &agent, &neighbour, 1u, -1.0f, &result),
+              BREAK_NAV_INVALID);
+    BreakSteerOccupancyNeighbor many[BREAK_STEER_OCCUPANCY_MAX_NEIGHBORS + 1u];
+    for (u32 i = 0u; i <= BREAK_STEER_OCCUPANCY_MAX_NEIGHBORS; ++i) many[i] = neighbour;
+    ASSERT_EQ(break_steer_occupancy_step(&state, &agent, many,
+                                         BREAK_STEER_OCCUPANCY_MAX_NEIGHBORS + 1u, 0.1f, &result),
+              BREAK_NAV_INVALID);
+    ASSERT_EQ(state.bias, 1.0f);
+    ASSERT_EQ(state.adjust_time, 1.0f);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(occupancy_reset_builds_horizontal_axes);
     RUN_TEST(occupancy_free_direction_is_unchanged);
@@ -218,4 +383,9 @@ TEST_MAIN_BEGIN()
     RUN_TEST(occupancy_spans_merge_and_stay_sorted);
     RUN_TEST(occupancy_line_is_clipped_to_the_map);
     RUN_TEST(occupancy_capacity_is_transactional);
+    RUN_TEST(occupancy_step_free_path_keeps_direction);
+    RUN_TEST(occupancy_step_static_neighbour_turns_and_slows);
+    RUN_TEST(occupancy_step_adjust_time_grows_and_shrinks_radius);
+    RUN_TEST(occupancy_step_moving_neighbour_adds_predicted_circle);
+    RUN_TEST(occupancy_step_requires_motion_and_valid_input);
 TEST_MAIN_END()
