@@ -56,6 +56,27 @@ static bool finite_vec3_local(Vec3 v) {
     return isfinite(v.e[0]) && isfinite(v.e[1]) && isfinite(v.e[2]);
 }
 
+static bool resolve_server_aim(BreakCombatSession *session, Entity shooter,
+                               const BreakCombatFireRequest *request,
+                               Vec3 *out_origin, Vec3 *out_direction, f32 *out_length) {
+    Vec3 server_origin;
+    if (session->shooter_origin(session->origin_user, shooter, &server_origin) !=
+            BREAK_KERNEL_OK ||
+        !finite_vec3_local(server_origin)) {
+        return false;
+    }
+    Vec3 unit = vec3_normalize(request->direction);
+    if (unit.e[0] == 0.0f && unit.e[1] == 0.0f && unit.e[2] == 0.0f) return false;
+    Vec3 claimed = vec3_add(request->origin, vec3_scale(unit, request->max_distance));
+    Vec3 delta = vec3_sub(claimed, server_origin);
+    f32 length = vec3_len(delta);
+    if (!finite_vec3_local(claimed) || !isfinite(length) || length <= 0.0f) return false;
+    *out_origin = server_origin;
+    *out_direction = vec3_scale(delta, 1.0f / length);
+    *out_length = length;
+    return true;
+}
+
 static BreakCombatSlot *find_slot(BreakCombatSession *session,
                                   BreakConnectionKey connection) {
     if (!session || connection == 0u) return NULL;
@@ -400,6 +421,18 @@ u32 break_combat_session_pump_at(BreakCombatSession *session, u32 budget,
             BreakKernelError result;
             Vec3 inherited_velocity = vec3(0, 0, 0);
             if (session->projectile.system) {
+                if (session->shooter_origin) {
+                    Vec3 server_origin;
+                    Vec3 server_direction;
+                    f32 claimed_length = 0.0f;
+                    if (!resolve_server_aim(session, slot->shooter, &request, &server_origin,
+                                            &server_direction, &claimed_length)) {
+                        session->stats.rejected++;
+                        continue;
+                    }
+                    request.origin = server_origin;
+                    request.direction = server_direction;
+                }
                 PendingProjectile *pending = find_pending_free(session);
                 u32 active = 0u;
                 if (!pending ||
@@ -437,28 +470,11 @@ u32 break_combat_session_pump_at(BreakCombatSession *session, u32 budget,
                 Vec3 direction = request.direction;
                 f32 max_distance = request.max_distance;
                 if (session->shooter_origin) {
-                    Vec3 server_origin;
-                    if (session->shooter_origin(session->origin_user, slot->shooter,
-                                                &server_origin) != BREAK_KERNEL_OK ||
-                        !finite_vec3_local(server_origin)) {
+                    if (!resolve_server_aim(session, slot->shooter, &request, &origin,
+                                            &direction, &max_distance)) {
                         session->stats.rejected++;
                         continue;
                     }
-                    Vec3 unit = vec3_normalize(request.direction);
-                    if (unit.e[0] == 0.0f && unit.e[1] == 0.0f && unit.e[2] == 0.0f) {
-                        session->stats.rejected++;
-                        continue;
-                    }
-                    Vec3 claimed = vec3_add(request.origin, vec3_scale(unit, request.max_distance));
-                    Vec3 delta = vec3_sub(claimed, server_origin);
-                    f32 length = vec3_len(delta);
-                    if (!finite_vec3_local(claimed) || !isfinite(length) || length <= 0.0f) {
-                        session->stats.rejected++;
-                        continue;
-                    }
-                    origin = server_origin;
-                    direction = vec3_scale(delta, 1.0f / length);
-                    max_distance = length;
                 }
                 BreakKernelCombatHitProvider provider = {session, raycast_with_identity};
                 result = break_kernel_combat_fire(session->kernel, slot->shooter, origin,
