@@ -398,3 +398,7 @@ Expat 解码 XML 1.0 的 CharRef。`break_xml_parse` 现在在文本与属性值
 参考包中最大的 XML 资源：网络对象表 `Scripts/Network/wrld.xml` 有 7441 个元素、14881 个文本节点（共 22322 节点，443 KB）；载具定义 `def_vehicle.xml` 有 3112 个属性；行为树、教程武器与 HMMWV 在 1135–1336 节点之间。节点硬上限由 1024 提到 32768，属性由 2048 提到 8192，输入、深度与文本上限不变。存储仍按调用方给定的 limits 在 create 时分配，硬上限只限定可接受的配置，既有调用方内存不变。`BREAK_SCENE_XML_HARD_MAX_ENTITIES` 原由属性上限推导（(2048-1)/3 = 682），现写成字面量 682，场景侧车边界不变。
 
 参考 XML 语料 56 个文件按硬上限全部解析成功（此前 50）。`test_break_xml` 新用例 `xml_hard_caps_fit_reference_resources`（22001 节点、8190 属性的文档可解析；32769 节点或 8193 属性的 limits 在 create 时拒绝；场景实体上限仍为 682）先 RED，16/16；两项变异（节点上限 32767、属性上限 8193）RED 后恢复。
+
+## 补充（2026-12-13）：插件加载与参考的对照
+
+参考 `CSystem::LoadDynamiclibrary`/`LoadDLL`（`CrySystem/SystemInit.cpp:366-395`）经 `CryLoadLibrary`（`CryCommon/CryLibrary.h:44`，Windows 上即 `::LoadLibrary`）按名字直接加载模块，可选切换到二进制目录；没有签名校验，也没有哈希校验（`CrySystem` 中没有 `WinVerifyTrust` 或其它验签调用）。Break 的插件加载要求清单中的 SHA-256 与文件内容一致、对已校验的副本加载（Linux 上为 memfd），并在不支持的平台上 fail-closed。所以“只做哈希白名单，不是签名认证”不是对参考行为的缺口，而是比参考更严格的安全加固；为了对齐参考而去掉校验会降低安全性，不做。签名认证（证书链、吊销）是 Break 自身可选的后续加固，与 Cry parity 无关。

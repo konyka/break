@@ -772,3 +772,7 @@ Break 的 projectile 路径同样由速度和寿命决定射程，与此一致�
 ### 后续：core_app 接入载具座位
 
 core_app 启用散布时注册 `shooter_spread_state`：`CoreAppCombatBinding.user_in_vehicle` 取 `level->vehicle.occupied`，User 坐在载具里时散布不按空中计（参考 `inAir` 要求没有 linked vehicle）。core_app 没有姿态、角速度与零重力，这三项固定为站立、0、否。证据为 **unit + component**：`runtime_spread_state_reports_bound_vehicle_seat`（在空 0.25 s 但在载具中散布为 1.5 而非 2.25）先编译失败 RED，`test_core_app_combat` 28/28；两项变异（恒报不在载具、同 level 重绑不更新）RED 后恢复；相关 41 项 CTest 通过。真实两进程回路中 User 不上载具，没有覆盖载具内开火。
+
+## 2026-12-13 核实：插件加载不是 parity 缺口
+
+参考 `CSystem::LoadDynamiclibrary`（`SystemInit.cpp:366-395`）直接 `LoadLibrary`，既不验签也不验哈希。Break 的 SHA-256 白名单加载比参考严格，属于有意的安全边界（与 `CHECK_OWNER_REQUEST` 一节同理），不为对齐参考而放宽。详见 `system_extensions.md` 2026-12-13 补充。

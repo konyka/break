@@ -16756,3 +16756,7 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **内容**：binding 新增 `user_in_vehicle`，runtime 注册 `shooter_spread_state`（只填载具座位）。
 - **TDD**：component 用例先 RED，`test_core_app_combat` 28/28；两项变异 RED 后恢复；相关 41 项 CTest 通过。
 - **fresh 门禁**（代码 HEAD `6eab4ccd`）：未过滤 **682 = 678 PASS + 4 SKIP + 0 FAIL（412.8 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **37/37**；ASan+UBSan/LSan `test_core_app_combat` **28/28**。TSan **NOT RUN**；CI **NOT RUN**。
+
+## CrySystem 插件加载核实（2026-12-13，仅文档）
+
+- 参考直接 `LoadLibrary`，没有签名或哈希校验；Break 的哈希白名单是更严格的安全边界，不是缺口。结论写入 `system_extensions.md` 与 `cryengine_parity.md`。
