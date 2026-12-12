@@ -604,7 +604,6 @@ TEST(remote_aspect_invalidate_preserves_highwater_and_allows_reprojection)
     CoreAppRemoteAspectState zero;
     CoreAppRemoteStats stats;
     CoreAppRemoteStats before;
-    CoreAppRemoteStats zero_stats;
     BreakRuntimeError result;
     u32 last_sequence;
     ASSERT_TRUE(test_fixture_init(&fixture));
@@ -649,13 +648,28 @@ TEST(remote_aspect_invalidate_preserves_highwater_and_allows_reprojection)
     core_app_remote_aspect_write_stats(NULL, &stats);
     ASSERT_TRUE(memcmp(&stats, &before, offsetof(CoreAppRemoteStats,
                                                  aspect_initializations)) == 0);
-    memset(&zero_stats, 0, sizeof(zero_stats));
+    ASSERT_EQ(stats.aspect_initializations, 0u);
+    ASSERT_EQ(stats.aspect_applied_packets, 0u);
+    ASSERT_EQ(stats.aspect_rejected_packets, 0u);
+    ASSERT_EQ(stats.aspect_drained_packets, 0u);
+    ASSERT_EQ(stats.aspect_duplicate_fragments, 0u);
+    ASSERT_EQ(stats.aspect_pending_bytes, 0u);
+    ASSERT_EQ(stats.aspect_pending_completions, 0u);
+    ASSERT_EQ(stats.aspect_target, 0u);
+    ASSERT_EQ(stats.aspect_record_epoch, 0u);
+    ASSERT_EQ(stats.aspect_observed_sequence, 0u);
+    ASSERT_EQ(stats.aspect_health, 0);
+    ASSERT_EQ(stats.aspect_flags, 0u);
+    ASSERT_EQ(stats.aspect_health_valid, 0u);
     ASSERT_TRUE(memcmp((const u8 *)&stats + offsetof(CoreAppRemoteStats,
-                                                     aspect_initializations),
-                       (const u8 *)&zero_stats + offsetof(CoreAppRemoteStats,
-                                                          aspect_initializations),
+                                                     combat_health_sequence),
+                       (const u8 *)&before + offsetof(CoreAppRemoteStats,
+                                                      combat_health_sequence),
                        sizeof(stats) - offsetof(CoreAppRemoteStats,
-                                                aspect_initializations)) == 0);
+                                                combat_health_sequence)) == 0);
+    ASSERT_EQ(stats.fire_requests_sent, before.fire_requests_sent);
+    ASSERT_EQ(stats.fire_timeouts, before.fire_timeouts);
+    ASSERT_EQ(stats.combat_aspect_convergences, before.combat_aspect_convergences);
     core_app_remote_aspect_write_stats(fixture.receiver, NULL);
     test_fixture_destroy(&fixture);
 }

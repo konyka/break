@@ -5,7 +5,6 @@
 #include <network/break_replication_wire.h>
 #include <snow/common.h>
 
-#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -253,8 +252,19 @@ void core_app_remote_aspect_write_stats(
     BreakAspectSessionStats session_stats;
     if (!stats) return;
     if (!receiver) {
-        memset((u8 *)stats + offsetof(CoreAppRemoteStats, aspect_initializations), 0,
-               sizeof(*stats) - offsetof(CoreAppRemoteStats, aspect_initializations));
+        stats->aspect_initializations = 0u;
+        stats->aspect_applied_packets = 0u;
+        stats->aspect_rejected_packets = 0u;
+        stats->aspect_drained_packets = 0u;
+        stats->aspect_duplicate_fragments = 0u;
+        stats->aspect_pending_bytes = 0u;
+        stats->aspect_pending_completions = 0u;
+        stats->aspect_target = 0u;
+        stats->aspect_record_epoch = 0u;
+        stats->aspect_observed_sequence = 0u;
+        stats->aspect_health = 0;
+        stats->aspect_flags = 0u;
+        stats->aspect_health_valid = 0u;
         return;
     }
     break_aspect_session_stats(receiver->session, &session_stats);
