@@ -16620,3 +16620,9 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **保留**：射手速度来自位置差而非物理体速度；无 firing locator；射程上限、散布、准星辅助、helper 起点、serverSpawn 弹药仍未交付。
 - **评审**：独立评审 With fixes（Critical：N≥1 断言误插到 `world_reliable`；Important：零值未核对、kernel 发射失败分支失去覆盖），修复后 scoped 复审 Ready；随后按复审 Minor 把 loopback 容差收紧到 0.1%+1e-5 并更正报错文字（`ed358149`），三个 projectile loopback 连续 3 轮通过。
 - **fresh 门禁**（代码 HEAD `ed358149`）：未过滤 **675 = 671 PASS + 4 SKIP + 0 FAIL（389.9 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同，不计 PASS；fuzz **36/36**；ASan+UBSan/LSan `test_break_combat_session`、`test_break_kernel_projectile`、四个 projectile loopback 与 lethal **7/7**。TSan 未重跑，**NOT RUN**；CI **NOT RUN**；macOS/Windows 实体机 NOT RUN。
+
+## 武器散布（2026-12-12，kernel 与 Session 实现并本地验证；评审、fresh 门禁与推送 PENDING）
+
+- **提交**：`e928161d`（kernel 散布状态与 `ApplySpread`）、`a1099090`（Session 施加散布）。证据条目 `CRY-ACTION-WEAPON-SPREAD-001`。
+- **测试**：`test_break_kernel_weapons` 22/22，`test_break_combat_session` 52/52；kernel 4 项、Session 3 项定向变异 RED 后恢复 GREEN。
+- **保留**：随机序列不同于参考 `frand`；无 stance/角速度/双持/zoom；hitscan 速度项按 0；core_app 未启用与未每帧推进散布，生产回路无散布证据。

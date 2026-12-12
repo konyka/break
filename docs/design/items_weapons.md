@@ -423,3 +423,7 @@ projectile Session 现在只继承射手速度在开火方向上的分量，`v *
 ## 补充（2026-12-12）：射程上限不是 Cry parity 缺口
 
 Cry 服务端 `SvRequestShoot`/`NetShoot` 不校验声称命中点距离，`WEAPON_HIT_RANGE`（2000）只用于客户端探测，子弹射程由速度和寿命决定。上文列出的“射程上限”缺口因此不属于 Cry 行为对齐；如需服务端上限，应作为 Break 自身加固另行设计。详见 `docs/design/cryengine_parity.md` 的“服务端射程上限不是 Cry 行为”一节。
+
+## 补充（2026-12-12）：武器散布
+
+`BreakKernelWeaponDesc` 新增可选散布参数，kernel 维护每个 Actor 当前武器的散布状态并提供 `CSingle::ApplySpread` 同式旋转；`BreakCombatSession` 在服务端方向确定后、继承速度之前施加散布，随机数来自 `spread_seed` 种子的确定性流。参数全为 0 时行为与之前逐位相同。core_app 尚未启用散布，也未每帧推进散布状态。证据与边界见 `docs/design/cryengine_parity.md` 的 `CRY-ACTION-WEAPON-SPREAD-001`。

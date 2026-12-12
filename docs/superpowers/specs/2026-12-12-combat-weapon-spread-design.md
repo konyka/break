@@ -2,7 +2,7 @@
 
 日期：2026-12-12
 
-状态：设计；实现与验证记录在 `docs/design/cryengine_parity.md` 的 `CRY-ACTION-WEAPON-SPREAD-001`。不是长期 CryENGINE parity 完成声明。
+状态：kernel（`e928161d`）与 Session（`a1099090`）已实现并本地验证；评审、fresh 门禁与推送见 `docs/Implementation_Status.md`。实现与验证记录在 `docs/design/cryengine_parity.md` 的 `CRY-ACTION-WEAPON-SPREAD-001`。不是长期 CryENGINE parity 完成声明。
 
 ## 1. 参考源码
 
@@ -30,7 +30,8 @@
 - `break_kernel_weapon_spread_update(kernel, entity, frame_seconds)`：执行一次 `UpdateRecoil` 散布部分并清除 fired 标记。
 - `break_kernel_weapon_spread(kernel, entity, shooter_velocity, &out)`：返回 `m_spread + |v| * speed_m`。
 - `break_kernel_apply_spread(direction, spread_degrees, rx, rz, &out)`：纯函数，`rx`、`rz` 已减去 0.5。
-- `BreakCombatSessionConfig` 尾部新增 `spread_seed`。hitscan 与 projectile 分支在方向确定后、继承速度之前施加散布；散布为 0 时不消耗随机数。
+- `BreakCombatSessionConfig` 尾部新增 `spread_seed`。hitscan 与 projectile 分支在方向确定后、继承速度之前施加散布；散布为 0 时不消耗随机数。速度项在 projectile 分支使用可信继承速度回调的射手速度；hitscan 分支没有速度回调，速度项按 0 计（已知偏差）。
+- 散布状态的推进（`break_kernel_weapon_spread_update`）由宿主每帧调用；Session 不调用它。
 
 core_app 本切片不启用散布（武器参数保持 0），生产 loopback 行为不变。
 
