@@ -16613,8 +16613,10 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **fresh 门禁**（代码 HEAD `ff8f013d`）：未过滤 **675 = 671 PASS + 4 SKIP + 0 FAIL（444.8 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同，不计 PASS；fuzz **36/36**；ASan+UBSan/LSan 针对 `test_core_app_runtime`、`test_core_app_combat` 及四个 combat loopback 与 lethal **7/7**，lethal 单独 20/20；普通树 lethal **0/1000**（此前同一树一次 1/100 失败未能复现，现场被覆盖，原因未知，如实记录）；no-tests `core_app` 构建通过。全量 TSan、完整 ASan 套件本轮未重跑（本改动只在 core_app 单线程 tick），**NOT RUN**。
 - **CI**：Actions 无行，**NOT RUN**；macOS/Windows 实体机 NOT RUN。
 
-## Projectile 继承速度按开火方向缩放（2026-12-12，实现、评审修复与本地验证完成；fresh 门禁与推送 PENDING）
+## Projectile 继承速度按开火方向缩放（2026-12-12，实现、评审与 fresh 本地门禁完成；最终状态 fast-forward PENDING）
 
 - **提交与范围**：`222fbfe2` 与评审修复提交。Session 只继承 `v * max(0, dot(normalize(v), dir))`，`|v|² <= 0.01` 时为零，非 finite 回调值在发射前拒绝（`CRY-NETWORK-PROJECTILE-INHERITED-VELOCITY-001`）。
 - **测试**：`test_break_combat_session` 49/49；独立客户端用两帧 User 快照独立测速，对每个 SPAWN（含零值）核对，`combat_projectile`/`_drop`/`_lifecycle` 非零 3/3/5、零值 13/18/13；“不缩放”“按客户端方向缩放”“恒为零”三项变异 RED，恢复后 GREEN。
 - **保留**：射手速度来自位置差而非物理体速度；无 firing locator；射程上限、散布、准星辅助、helper 起点、serverSpawn 弹药仍未交付。
+- **评审**：独立评审 With fixes（Critical：N≥1 断言误插到 `world_reliable`；Important：零值未核对、kernel 发射失败分支失去覆盖），修复后 scoped 复审 Ready；随后按复审 Minor 把 loopback 容差收紧到 0.1%+1e-5 并更正报错文字（`ed358149`），三个 projectile loopback 连续 3 轮通过。
+- **fresh 门禁**（代码 HEAD `ed358149`）：未过滤 **675 = 671 PASS + 4 SKIP + 0 FAIL（389.9 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同，不计 PASS；fuzz **36/36**；ASan+UBSan/LSan `test_break_combat_session`、`test_break_kernel_projectile`、四个 projectile loopback 与 lethal **7/7**。TSan 未重跑，**NOT RUN**；CI **NOT RUN**；macOS/Windows 实体机 NOT RUN。
