@@ -645,6 +645,10 @@ bool core_app_combat_bind(CoreAppCombatRuntime *runtime,
         config.max_connections = 2u;
         config.level_generation = binding->level_generation;
         config.spread_seed = runtime->transport.spread_seed;
+        if (runtime->transport.weapon_spread) {
+            config.shooter_velocity = runtime_projectile_velocity;
+            config.shooter_velocity_user = runtime;
+        }
         config.projectile = runtime->transport.projectile ? &projectile_config : NULL;
         if (runtime->transport.projectile) {
             config.emit_projectile = runtime_emit_projectile;
@@ -716,7 +720,7 @@ bool core_app_combat_tick(CoreAppCombatRuntime *runtime, u64 tick) {
     }
     if (runtime->tick_ok &&
         !core_app_combat_scene_record(runtime->scene, tick, boxes, 2u)) runtime->tick_ok = false;
-    if (runtime->tick_ok && runtime->projectiles) {
+    if (runtime->tick_ok && (runtime->projectiles || runtime->transport.weapon_spread)) {
         Vec3 inherited = vec3(0, 0, 0);
         if (runtime->has_previous_user_position) {
             for (u32 axis = 0u; axis < 3u; ++axis) {
@@ -729,11 +733,11 @@ bool core_app_combat_tick(CoreAppCombatRuntime *runtime, u64 tick) {
         runtime->inherited_velocity = inherited;
         runtime->previous_user_position = current_user_position;
         runtime->has_previous_user_position = true;
-        if (runtime->tick_ok &&
-            break_combat_session_advance(runtime->session, CORE_APP_FIXED_DT,
-                                         tick, frame_start_ns) != BREAK_KERNEL_OK) {
-            runtime->tick_ok = false;
-        }
+    }
+    if (runtime->tick_ok && runtime->projectiles &&
+        break_combat_session_advance(runtime->session, CORE_APP_FIXED_DT,
+                                     tick, frame_start_ns) != BREAK_KERNEL_OK) {
+        runtime->tick_ok = false;
     }
     if (runtime->tick_ok) {
         (void)break_combat_session_pump_at(runtime->session, 8u, tick, frame_start_ns);
@@ -744,6 +748,12 @@ bool core_app_combat_tick(CoreAppCombatRuntime *runtime, u64 tick) {
         runtime->tick_ok = false;
     }
     return runtime->tick_ok;
+}
+
+bool core_app_combat_user_velocity(const CoreAppCombatRuntime *runtime, Vec3 *out) {
+    if (!runtime || !out || !runtime->bound) return false;
+    *out = runtime->inherited_velocity;
+    return true;
 }
 
 void core_app_combat_unbind(CoreAppCombatRuntime *runtime, u64 level_generation) {

@@ -47,6 +47,10 @@ typedef struct BreakCombatSessionConfig {
     /* Seed of the deterministic stream that draws the two spread offsets of
      * every shot whose weapon spread is non-zero. */
     u64 spread_seed;
+    /* Optional trusted shooter velocity for the hitscan spread speed term;
+     * projectiles use BreakCombatProjectileConfig.inherited_velocity. */
+    BreakCombatSessionVelocityFn shooter_velocity;
+    void *shooter_velocity_user;
 } BreakCombatSessionConfig;
 
 typedef struct BreakCombatSessionStats {

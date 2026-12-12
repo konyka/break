@@ -3051,13 +3051,13 @@ done:
     aspect_peer_dispose(&client.peer);
 }
 
-/* "combat-spread": the server runs --combat-weapon-spread with seed 710.
+/* "combat-spread": the server runs --combat-weapon-spread with seed 394.
  * Two hitscan requests aim exactly at the Chaser centre from the User eye;
- * the server fires from its own eye along a spread direction. The reported
- * hit point must leave the claimed line by an angle that is positive and
- * within the reference bound (each Euler offset at most half the spread:
- * 1.5 deg for the first shot, at most 1.5 + 0.8 after the first shot's
- * attack for the second). */
+ * the server fires from its own eye along a spread direction. The spread is
+ * min (1.5) plus speed_m (1.5) times the User speed, which the client
+ * measures from the matched snapshot and the one before it; the second shot
+ * also carries the first shot's attack (0.8). Each Euler offset is at most
+ * half the spread, which bounds the deviation from the claimed line. */
 static void scenario_combat_spread(void) {
     CombatClient client;
     memset(&client, 0, sizeof(client));
@@ -3075,6 +3075,7 @@ static void scenario_combat_spread(void) {
     f32 bound[2] = {0.0f, 0.0f};
     u32 hits = 0u;
     bool first_hit = false;
+    f32 user_speed[2] = {0.0f, 0.0f};
     for (u64 sequence = 1u; sequence <= 2u; ++sequence) {
         BreakCombatFireRequest aim;
         bool aimed = combat_aim(&client, &aim, sequence);
@@ -3113,6 +3114,7 @@ static void scenario_combat_spread(void) {
                            ? client.user_history_count : CORE_APP_COMBAT_USER_HISTORY;
         f32 best_error = INFINITY;
         Vec3 eye = vec3(0.0f, 0.0f, 0.0f);
+        u32 matched = UINT32_MAX;
         for (u32 i = 0u; i < recorded; ++i) {
             if (client.user_history_frame[i] < send_frame) continue;
             Vec3 candidate = client.user_history[i];
@@ -3122,28 +3124,42 @@ static void scenario_combat_spread(void) {
             if (error < best_error) {
                 best_error = error;
                 eye = candidate;
+                matched = i;
             }
         }
+        f32 speed = -1.0f;
+        for (u32 i = 0u; matched != UINT32_MAX && i < recorded; ++i) {
+            if (client.user_history_frame[i] + 1u == client.user_history_frame[matched]) {
+                speed = vec3_distance(client.user_history[matched], client.user_history[i]) /
+                        COMBAT_CLIENT_FRAME_SECONDS;
+            }
+        }
+        check(speed >= 0.0f, "combat_spread_user_speed_measured");
+        user_speed[sequence - 1u] = speed;
         check(best_error <= 0.01f, "combat_spread_hit_distance_from_server_eye");
         Vec3 toward_claim = vec3_normalize(vec3_sub(claimed, eye));
         Vec3 toward_hit = vec3_normalize(vec3_sub(client.last_shot_hit_point, eye));
         f32 dot = vec3_dot(toward_claim, toward_hit);
         if (dot > 1.0f) dot = 1.0f;
         deviation[sequence - 1u] = acosf(dot) * (180.0f / 3.14159265f);
-        /* hitscan has no shooter velocity, so the spread is min for the
-         * first shot and at most min + attack for the second */
-        f32 spread = 1.5f + (sequence == 2u ? 0.8f : 0.0f);
+        f32 spread = 1.5f + (sequence == 2u ? 0.8f : 0.0f) + 1.5f * speed;
         f32 half = spread * 0.5f * (3.14159265f / 180.0f);
         bound[sequence - 1u] = acosf(cosf(half) * cosf(half)) * (180.0f / 3.14159265f);
     }
-    fprintf(g_report, "combat_spread hits=%u deviation=%g,%g bound=%g,%g\n", hits,
-            deviation[0], deviation[1], bound[0], bound[1]);
+    fprintf(g_report, "combat_spread hits=%u deviation=%g,%g bound=%g,%g speed=%g,%g\n", hits,
+            deviation[0], deviation[1], bound[0], bound[1], user_speed[0], user_speed[1]);
     check(hits == 2u && first_hit, "combat_spread_both_shots_hit");
     check(deviation[0] > 0.05f || deviation[1] > 0.05f, "combat_spread_direction_deviates");
-    /* seed 710 gives the first offsets rx=-0.49107, rz=0.49586; at the 1.5
-     * deg minimum spread the first shot leaves the aim line by 1.04679 deg */
-    check(first_hit && fabsf(deviation[0] - 1.04679f) <= 0.01f,
-          "combat_spread_first_shot_matches_seed");
+    /* seed 394 gives the first offsets rx=0.118484, rz=0.040987; with the
+     * measured speed the first shot's spread is 1.5 + 1.5*speed, and without
+     * the speed term it would leave the aim line by only 0.188 deg */
+    f32 first_spread = 1.5f + 1.5f * user_speed[0];
+    f32 ax = 0.118484f * first_spread * (3.14159265f / 180.0f);
+    f32 az = 0.040987f * first_spread * (3.14159265f / 180.0f);
+    f32 expected_first = acosf(cosf(ax) * cosf(az)) * (180.0f / 3.14159265f);
+    fprintf(g_report, "combat_spread expected_first=%g\n", expected_first);
+    check(first_hit && user_speed[0] > 1.0f && fabsf(deviation[0] - expected_first) <= 0.02f,
+          "combat_spread_first_shot_matches_seed_and_speed");
     check(deviation[0] <= bound[0] + 0.01f && deviation[1] <= bound[1] + 0.01f,
           "combat_spread_deviation_within_reference_bound");
     fprintf(g_report, "combat-spread shots=%u hits=%u protocol_errors=%u\n", client.shots, hits,

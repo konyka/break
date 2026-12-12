@@ -114,6 +114,7 @@ static struct {
     f32 attack;
     f32 speed_m;
     u64 seed;
+    bool hitscan_velocity;
 } g_spread;
 
 static Entity spawn_actor(BreakKernel *kernel) {
@@ -342,6 +343,10 @@ static bool fixture_init_configured(Fixture *fixture, BreakNetReactor *reactor,
     config.max_connections = 2u;
     config.level_generation = LEVEL;
     config.spread_seed = fixture->spread_seed;
+    if (g_spread.hitscan_velocity) {
+        config.shooter_velocity = trusted_velocity;
+        config.shooter_velocity_user = fixture;
+    }
     config.projectile = projectile;
     BreakCombatProjectileConfig configured;
     if (projectile) {
@@ -2433,6 +2438,60 @@ TEST(projectile_applies_weapon_spread_before_inherited_velocity) {
     fixture_destroy(&fixture);
 }
 
+/* CSingle::GetSpread adds |v| * speed_m for every shot; with a registered
+ * shooter velocity callback the hitscan path uses the trusted velocity too,
+ * and a failing or non-finite callback rejects the shot before it fires. */
+TEST(hitscan_spread_speed_term_uses_trusted_shooter_velocity) {
+    Fixture fixture;
+    g_spread.minimum = 1.0f;
+    g_spread.speed_m = 0.5f;
+    g_spread.seed = 41u;
+    g_spread.hitscan_velocity = true;
+    bool ready = fixture_init_origin(&fixture, true);
+    spread_reset();
+    if (!ready) {
+        fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    fixture.server_origin = vec3(0.0f, 0.0f, 0.0f);
+    fixture.inherited_velocity = vec3(3.0f, 0.0f, 4.0f);
+    ASSERT_TRUE(break_combat_session_open(fixture.session, CONNECTION, fixture.shooter));
+    ASSERT_TRUE(deliver_ray(&fixture, CONNECTION, 1u, LEVEL, 1u, vec3(0.0f, 0.0f, 4.0f),
+                            vec3(0.0f, 0.0f, 1.0f), 100.0f));
+    ASSERT_EQ(break_combat_session_pump(fixture.session, 8u), 1u);
+    ASSERT_EQ(fixture.velocity_calls, 1u);
+    u64 state = 41u;
+    f32 rx = spread_test_offset(&state);
+    f32 rz = spread_test_offset(&state);
+    Vec3 expected;
+    ASSERT_EQ(break_kernel_apply_spread(vec3(0.0f, 0.0f, 1.0f), 1.0f + 0.5f * 5.0f, rx, rz,
+                                        &expected), BREAK_KERNEL_OK);
+    for (u32 axis = 0u; axis < 3u; ++axis) {
+        ASSERT_FLOAT_EQ(fixture.ray_direction.e[axis], expected.e[axis], 1e-6f);
+    }
+    u32 ammo = shooter_ammo(&fixture);
+    fixture.velocity_fails = true;
+    ASSERT_EQ(break_kernel_weapon_tick(fixture.kernel, fixture.shooter, 1u), BREAK_KERNEL_OK);
+    ASSERT_TRUE(deliver_ray(&fixture, CONNECTION, 2u, LEVEL, 2u, vec3(0.0f, 0.0f, 4.0f),
+                            vec3(0.0f, 0.0f, 1.0f), 100.0f));
+    ASSERT_EQ(break_combat_session_pump(fixture.session, 8u), 0u);
+    fixture.velocity_fails = false;
+    fixture.inherited_velocity = vec3(NAN, 0.0f, 0.0f);
+    ASSERT_TRUE(deliver_ray(&fixture, CONNECTION, 2u, LEVEL, 3u, vec3(0.0f, 0.0f, 4.0f),
+                            vec3(0.0f, 0.0f, 1.0f), 100.0f));
+    ASSERT_EQ(break_combat_session_pump(fixture.session, 8u), 0u);
+    ASSERT_EQ(shooter_ammo(&fixture), ammo);
+    BreakCombatSessionStats stats;
+    break_combat_session_stats(fixture.session, &stats);
+    ASSERT_EQ(stats.accepted, 1u);
+    ASSERT_EQ(stats.rejected, 2u);
+    fixture.inherited_velocity = vec3(0.0f, 0.0f, 0.0f);
+    ASSERT_TRUE(deliver_ray(&fixture, CONNECTION, 2u, LEVEL, 4u, vec3(0.0f, 0.0f, 4.0f),
+                            vec3(0.0f, 0.0f, 1.0f), 100.0f));
+    ASSERT_EQ(break_combat_session_pump(fixture.session, 8u), 1u);
+    fixture_destroy(&fixture);
+}
+
 /* Zero spread draws no random numbers and leaves the direction bit-exact. */
 TEST(zero_spread_leaves_direction_unchanged) {
     Fixture fixture;
@@ -2654,6 +2713,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(projectile_inherited_velocity_scales_by_firing_direction);
     RUN_TEST(hitscan_applies_weapon_spread_to_server_direction);
     RUN_TEST(projectile_applies_weapon_spread_before_inherited_velocity);
+    RUN_TEST(hitscan_spread_speed_term_uses_trusted_shooter_velocity);
     RUN_TEST(zero_spread_leaves_direction_unchanged);
     RUN_TEST(zero_spread_shot_draws_no_random_numbers);
     RUN_TEST(projectile_inherited_velocity_uses_server_direction);

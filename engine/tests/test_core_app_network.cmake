@@ -591,7 +591,7 @@ elseif(MODE STREQUAL "combat" OR MODE STREQUAL "combat_origin_tamper")
     set(aspect_args --aspect-replication --combat)
 elseif(MODE STREQUAL "combat_spread")
     set(aspect_args --aspect-replication --combat --combat-weapon-spread
-        --combat-weapon-spread-seed=710)
+        --combat-weapon-spread-seed=394)
 elseif(MODE STREQUAL "combat_projectile" OR MODE STREQUAL "combat_projectile_lifecycle" OR
        MODE STREQUAL "combat_projectile_origin_tamper")
     set(aspect_args --aspect-replication --combat --combat-projectile)

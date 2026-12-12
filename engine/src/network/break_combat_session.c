@@ -51,6 +51,8 @@ struct BreakCombatSession {
     bool in_pump;
     bool in_advance;
     u64 spread_state;
+    BreakCombatSessionVelocityFn shooter_velocity;
+    void *shooter_velocity_user;
 };
 
 static bool finite_vec3_local(Vec3 v) {
@@ -268,6 +270,8 @@ BreakCombatSession *break_combat_session_create(const BreakCombatSessionConfig *
     session->shooter_origin = config->shooter_origin;
     session->origin_user = config->origin_user;
     session->spread_state = config->spread_seed;
+    session->shooter_velocity = config->shooter_velocity;
+    session->shooter_velocity_user = config->shooter_velocity_user;
     session->max_connections = config->max_connections;
     session->level_generation = config->level_generation;
     session->pending_capacity = pending_capacity;
@@ -521,7 +525,15 @@ u32 break_combat_session_pump_at(BreakCombatSession *session, u32 budget,
                         continue;
                     }
                 }
-                if (!apply_weapon_spread(session, slot->shooter, vec3(0, 0, 0), &direction)) {
+                Vec3 shooter_velocity = vec3(0, 0, 0);
+                if (session->shooter_velocity &&
+                    (session->shooter_velocity(session->shooter_velocity_user, slot->shooter,
+                                               &shooter_velocity) != BREAK_KERNEL_OK ||
+                     !finite_vec3_local(shooter_velocity))) {
+                    session->stats.rejected++;
+                    continue;
+                }
+                if (!apply_weapon_spread(session, slot->shooter, shooter_velocity, &direction)) {
                     session->stats.rejected++;
                     continue;
                 }

@@ -48,6 +48,10 @@ bool core_app_combat_open(CoreAppCombatRuntime *runtime, BreakConnectionKey conn
 void core_app_combat_close(CoreAppCombatRuntime *runtime, BreakConnectionKey connection);
 bool core_app_combat_tick(CoreAppCombatRuntime *runtime, u64 tick);
 void core_app_combat_unbind(CoreAppCombatRuntime *runtime, u64 level_generation);
+/* The User velocity the runtime measured from its last two combat ticks
+ * (zero before the second tick); used for projectile inheritance and the
+ * spread speed term. */
+bool core_app_combat_user_velocity(const CoreAppCombatRuntime *runtime, Vec3 *out);
 
 CoreAppCombatScene *core_app_combat_scene_create(PhysicsWorld *physics,
                                                   u32 history_ticks,

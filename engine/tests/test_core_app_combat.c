@@ -951,6 +951,38 @@ TEST(runtime_weapon_spread_uses_scar_parameters_and_advances_per_tick) {
     runtime_fixture_destroy(&fixture);
 }
 
+/* Hitscan spread includes the User speed term: the runtime measures the
+ * User velocity from consecutive combat ticks whenever spread is enabled,
+ * not only for projectiles, and hands it to the Session. */
+TEST(runtime_hitscan_spread_uses_measured_user_velocity) {
+    RuntimeFixture fixture;
+    if (!runtime_fixture_init(&fixture)) {
+        runtime_fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    core_app_combat_destroy(fixture.runtime);
+    fixture.transport.weapon_spread = true;
+    fixture.runtime = core_app_combat_create(&fixture.transport);
+    ASSERT_NOT_NULL(fixture.runtime);
+    CoreAppCombatBinding binding = {
+        .actors = fixture.kernel, .physics = fixture.physics, .user = fixture.user,
+        .chaser = fixture.chaser, .level_generation = COMBAT_LEVEL
+    };
+    ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &binding));
+    ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 1u));
+    Vec3 *user_position = world_get_component(fixture.world, fixture.user,
+                                              BREAK_KERNEL_POSITION_COMPONENT);
+    ASSERT_NOT_NULL(user_position);
+    user_position->e[0] = 0.1f;
+    ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 2u));
+    Vec3 velocity = vec3(-1, -1, -1);
+    ASSERT_TRUE(core_app_combat_user_velocity(fixture.runtime, &velocity));
+    ASSERT_FLOAT_EQ(velocity.e[0], 0.1f * 60.0f, 1e-3f);
+    ASSERT_EQ(velocity.e[1], 0.0f);
+    ASSERT_EQ(velocity.e[2], 0.0f);
+    runtime_fixture_destroy(&fixture);
+}
+
 /* Without the option the weapon keeps zero spread, so existing loopbacks
  * stay bit-identical. */
 TEST(runtime_weapon_spread_is_off_by_default) {
@@ -1052,6 +1084,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(runtime_projectile_damage_drop_configuration);
     RUN_TEST(runtime_weapon_spread_uses_scar_parameters_and_advances_per_tick);
     RUN_TEST(runtime_weapon_spread_is_off_by_default);
+    RUN_TEST(runtime_hitscan_spread_uses_measured_user_velocity);
     RUN_TEST(runtime_projectile_delays_hit_and_preserves_pending_state);
     RUN_TEST(runtime_projectile_damage_drop_clamps_real_capsule_damage);
     RUN_TEST(runtime_projectile_world_wall_blocks_then_reuses_capacity);
