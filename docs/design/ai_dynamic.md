@@ -208,3 +208,7 @@ core_app 的 Chaser 在 Actor 生命 ≤ 0 后不再感知、寻路或转向，�
 ## 补充（2026-12-13）：绕行判定表
 
 `break_steer_nav_interaction` 移植 `CPuppet::GetNavInteraction` 与 `GetObjectType`（`Puppet.cpp:2442-2523`，枚举顺序见 `Puppet.h:248`）：障碍没有 AI 代理或坐在载具里时忽略；导航者为未知类型或参考的 `AIOBJECT_PLAYER`（Break 记为 `BREAK_STEER_OBJECT_CONTROLLED`，即不由 AI 驱动的 Actor）时忽略一切；小型 agent（puppet）绕开所有障碍（参考里“敌对方更大才绕”的分支已注释掉）；中型 agent（载具）对敌对且类型更小的障碍不绕行，其余绕行。参考的 `NI_SLOW` 在该函数里不会返回，Break 用 bool 表示 STEER/IGNORE。`test_break_steer_occupancy` 22/22（12 行判定表加代理、载具内、NULL）；三项变异（`>=` 改 `>`、去掉载具内判断、受控类型当小型 agent）RED 后恢复。
+
+## 补充（2026-12-13）：转向时的路径前移不移植
+
+`NavigateAroundObjects` 在转向时，若路径前方点离 agent 不到 `avoidanceRadius`，会让路径跟随器前移 `pathRadius * 0.3`（`Puppet.cpp:2793-2812`）。核对后不移植这一步：参考的人形 AI 脚本（`Grunt_x.lua:45`、`Civilian_x.lua:34`，参考包 `Code/` 同级脚本目录下的 `Scripts/Entities/AI/`）开启 `usePredictiveFollowing`，`CPipeUser::GetPathFollower`（`PipeUser.cpp:3312-3326`）因此创建跟随器；控制台变量 `ai_UseSmartPathFollower` 默认 1（`AIConsoleVariables.cpp:612`），`CPuppet::CreatePathFollower`（`Puppet.cpp:2460-2475`）于是创建 `CSmartPathFollower`，而它的 `Advance` 是空函数（`SmartPathFollower.h:157`）。默认配置下该前移对人形 AI 不产生效果。只有关闭预测跟随的 agent 才走 `m_Path.GetPosAlongPath`/`UpdatePathPosition` 分支；Break 的 core_app Chaser 未对应到这一类，不实现。
