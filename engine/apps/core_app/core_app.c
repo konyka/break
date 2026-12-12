@@ -1234,6 +1234,21 @@ static BreakRuntimeError app_trace_chaser(CoreApp *app, u32 tick) {
         break_ai_path_is_current(level->ai, &level->chase_path) ? 1u : 0u);
 }
 
+/* The dynamic wall appears once the User has entered the sight area. It is
+ * level logic, so it does not depend on the Chaser being alive. */
+static BreakRuntimeError app_add_sight_wall(CoreLevel *level) {
+    if (level->wall_added || !level->target_in_sight) return BREAK_RUNTIME_OK;
+    BreakAiObstacleDesc wall = {1.0f, 1.0f, 4.0f, 2.0f};
+    if (break_ai_obstacle_add(level->ai, &wall, &level->wall) != BREAK_NAV_OK) {
+        return BREAK_RUNTIME_FAILED;
+    }
+    level->wall_body = physics_body_create(level->physics,
+        vec3(2.5f, 1.0f, 1.5f), vec3(1.5f, 1.0f, 0.5f), 0.0f, true, 0u);
+    if (!physics_body_handle_is_valid(level->wall_body)) return BREAK_RUNTIME_FAILED;
+    level->wall_added = true;
+    return BREAK_RUNTIME_OK;
+}
+
 /* A dead Chaser is a disabled AI agent: it keeps its last position and no
  * longer perceives, plans or steers. */
 static BreakRuntimeError app_tick_chaser(CoreApp *app, u32 tick) {
@@ -1243,7 +1258,11 @@ static BreakRuntimeError app_tick_chaser(CoreApp *app, u32 tick) {
         BREAK_KERNEL_OK) {
         return BREAK_RUNTIME_STALE;
     }
-    if (chaser_health <= 0) return app_trace_chaser(app, tick);
+    if (chaser_health <= 0) {
+        BreakRuntimeError wall_result = app_add_sight_wall(level);
+        if (wall_result != BREAK_RUNTIME_OK) return wall_result;
+        return app_trace_chaser(app, tick);
+    }
     Vec3 user_position;
     BreakRuntimeError result = core_app_simulation_user_position(level->simulation,
                                                                    &user_position);
@@ -1289,16 +1308,8 @@ static BreakRuntimeError app_tick_chaser(CoreApp *app, u32 tick) {
         level->chase_nav_version = nav_version;
     }
 
-    if (!level->wall_added && level->target_in_sight) {
-        BreakAiObstacleDesc wall = {1.0f, 1.0f, 4.0f, 2.0f};
-        if (break_ai_obstacle_add(level->ai, &wall, &level->wall) != BREAK_NAV_OK) {
-            return BREAK_RUNTIME_FAILED;
-        }
-        level->wall_body = physics_body_create(level->physics,
-            vec3(2.5f, 1.0f, 1.5f), vec3(1.5f, 1.0f, 0.5f), 0.0f, true, 0u);
-        if (!physics_body_handle_is_valid(level->wall_body)) return BREAK_RUNTIME_FAILED;
-        level->wall_added = true;
-    }
+    result = app_add_sight_wall(level);
+    if (result != BREAK_RUNTIME_OK) return result;
     BreakNode nodes[2];
     memset(nodes, 0, sizeof(nodes));
     nodes[0].kind = BREAK_NODE_SELECTOR;

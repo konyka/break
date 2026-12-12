@@ -2993,6 +2993,7 @@ TEST(level_users_invalid_entries_are_dropped_and_not_recorded) {
 
 typedef struct ChaserDeathProbe {
     bool kill;
+    u32 damage;
     bool killed;
     BreakKernelError kill_result;
     bool died;
@@ -3004,8 +3005,7 @@ static bool chaser_death_bind(void *user, const CoreAppCombatBinding *binding) {
     ChaserDeathProbe *probe = (ChaserDeathProbe *)user;
     probe->bind_calls++;
     if (probe->kill && !probe->killed) {
-        BreakKernelDamage damage = {binding->user, binding->chaser, 1u,
-                                    (u32)BREAK_KERNEL_DEFAULT_HEALTH};
+        BreakKernelDamage damage = {binding->user, binding->chaser, 1u, probe->damage};
         BreakKernelDamageResult outcome;
         memset(&outcome, 0, sizeof(outcome));
         probe->kill_result = break_kernel_combat_apply_damage(binding->actors, &damage, &outcome);
@@ -3096,22 +3096,28 @@ static void chaser_death_run(ChaserDeathProbe *probe, f64 *xs, f64 *zs, u32 cap,
 
 /* A dead AI agent is disabled, so the Chaser stops chasing once its Actor
  * health reaches zero. The living control run proves the same window does
- * move. */
+ * move, and a wounded Chaser one point short of death keeps chasing. */
 TEST(dead_chaser_stops_chasing) {
     f64 alive_x[64];
     f64 alive_z[64];
+    f64 wounded_x[64];
+    f64 wounded_z[64];
     f64 dead_x[64];
     f64 dead_z[64];
     ChaserDeathProbe alive;
+    ChaserDeathProbe wounded;
     ChaserDeathProbe dead;
     BreakRuntimeError result;
     int exit_code = 0;
     u32 last = 0u;
     memset(alive_x, 0, sizeof(alive_x));
     memset(alive_z, 0, sizeof(alive_z));
+    memset(wounded_x, 0, sizeof(wounded_x));
+    memset(wounded_z, 0, sizeof(wounded_z));
     memset(dead_x, 0, sizeof(dead_x));
     memset(dead_z, 0, sizeof(dead_z));
     memset(&alive, 0, sizeof(alive));
+    memset(&wounded, 0, sizeof(wounded));
     memset(&dead, 0, sizeof(dead));
     chaser_death_run(&alive, alive_x, alive_z, 64u, &last, &result, &exit_code);
     ASSERT_EQ(result, BREAK_RUNTIME_OK);
@@ -3120,7 +3126,22 @@ TEST(dead_chaser_stops_chasing) {
     ASSERT_TRUE(alive.bind_calls >= 39u);
     ASSERT_TRUE(alive_x[39] != alive_x[1] || alive_z[39] != alive_z[1]);
 
+    wounded.kill = true;
+    wounded.damage = (u32)BREAK_KERNEL_DEFAULT_HEALTH - 1u;
+    chaser_death_run(&wounded, wounded_x, wounded_z, 64u, &last, &result, &exit_code);
+    ASSERT_EQ(result, BREAK_RUNTIME_OK);
+    ASSERT_EQ(exit_code, 0);
+    ASSERT_EQ(last, 39u);
+    ASSERT_TRUE(wounded.killed);
+    ASSERT_EQ(wounded.kill_result, BREAK_KERNEL_OK);
+    ASSERT_FALSE(wounded.died);
+    for (u32 tick = 1u; tick <= 39u; ++tick) {
+        ASSERT_TRUE(wounded_x[tick] == alive_x[tick]);
+        ASSERT_TRUE(wounded_z[tick] == alive_z[tick]);
+    }
+
     dead.kill = true;
+    dead.damage = (u32)BREAK_KERNEL_DEFAULT_HEALTH;
     chaser_death_run(&dead, dead_x, dead_z, 64u, &last, &result, &exit_code);
     ASSERT_EQ(result, BREAK_RUNTIME_OK);
     ASSERT_EQ(exit_code, 0);

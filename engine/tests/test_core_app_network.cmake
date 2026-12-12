@@ -157,64 +157,97 @@ function(read_core_lines path out_var)
     set(${out_var} "${lines}" PARENT_SCOPE)
 endfunction()
 
-# Splits a core trace into the generation-1 Chaser sim payloads, their ticks
-# and everything else. The rest drops what a frozen Chaser legitimately
-# changes: its skin reload completions (slot 1, generation 1), its skinned
-# render version and the shared request numbering.
-function(split_dead_chaser_lines lines out_rest out_sim out_ticks)
+# Generation-1 Chaser sim payloads and their ticks, in trace order.
+function(dead_chaser_sim lines out_sim out_ticks)
     set(sim "${lines}")
     list(FILTER sim INCLUDE REGEX "event=sim tick=[0-9]+ generation=1 ")
     set(ticks "${sim}")
     list(TRANSFORM ticks REPLACE "^.*event=sim tick=([0-9]+) generation=1 .*$" "\\1")
     list(TRANSFORM sim REPLACE "^.*event=sim tick=[0-9]+ generation=1 " "")
-    set(rest "${lines}")
-    list(FILTER rest EXCLUDE REGEX "event=sim tick=[0-9]+ generation=1 ")
-    list(FILTER rest EXCLUDE REGEX
-        "event=resource kind=complete tick=[0-9]+ slot=1 request=[0-9]+ generation=1 ")
-    list(TRANSFORM rest REPLACE " request=[0-9]+" "")
-    list(TRANSFORM rest REPLACE
-        "^(.*event=render kind=skinned frame=[0-9]+ generation=1 object=1 .*) version=[0-9]+$"
-        "\\1")
-    set(${out_rest} "${rest}" PARENT_SCOPE)
     set(${out_sim} "${sim}" PARENT_SCOPE)
     set(${out_ticks} "${ticks}" PARENT_SCOPE)
 endfunction()
 
+# Index of the generation-1 sim line for tick, or -1.
+function(dead_chaser_line_index lines tick out_index)
+    set(index 0)
+    foreach(line IN LISTS lines)
+        if(line MATCHES "event=sim tick=${tick} generation=1 ")
+            set(${out_index} ${index} PARENT_SCOPE)
+            return()
+        endif()
+        math(EXPR index "${index}+1")
+    endforeach()
+    set(${out_index} -1 PARENT_SCOPE)
+endfunction()
+
+# The trace after the Chaser died, without what a frozen Chaser legitimately
+# changes: its own sim lines, its skin reload completions (slot 1,
+# generation 1), its skinned render version and the resource request
+# numbering those reloads shift.
+function(dead_chaser_tail lines out_tail)
+    set(tail "${lines}")
+    list(FILTER tail EXCLUDE REGEX "event=sim tick=[0-9]+ generation=1 ")
+    list(FILTER tail EXCLUDE REGEX
+        "event=resource kind=complete tick=[0-9]+ slot=1 request=[0-9]+ generation=1 ")
+    list(TRANSFORM tail REPLACE "^(.*event=resource kind=complete .*) request=[0-9]+ (.*)$"
+        "\\1 \\2")
+    list(TRANSFORM tail REPLACE
+        "^(.*event=render kind=skinned frame=[0-9]+ generation=1 object=1 .*) version=[0-9]+$"
+        "\\1")
+    set(${out_tail} "${tail}" PARENT_SCOPE)
+endfunction()
+
 # Combat that kills the Chaser must leave the non-network trace unchanged
-# except that the dead Chaser stops: the generation-1 sim lines match the
-# offline run up to the first divergence, and every later line repeats the
-# last living one.
+# except that the dead Chaser stops. Everything before the tick it first
+# stays put is byte-identical to the offline run; from then on its position
+# never changes and the rest matches offline apart from the Chaser's own
+# skin reloads.
 function(expect_dead_chaser_trace network_path offline_path label)
     read_core_lines("${network_path}" networked)
     read_core_lines("${offline_path}" offline)
-    split_dead_chaser_lines("${networked}" networked_rest networked_sim networked_ticks)
-    split_dead_chaser_lines("${offline}" offline_rest offline_sim offline_ticks)
-    if(NOT networked_rest STREQUAL offline_rest)
-        message(FATAL_ERROR "${label} changed the non-network trace beyond the dead Chaser")
-    endif()
+    dead_chaser_sim("${networked}" networked_sim networked_ticks)
+    dead_chaser_sim("${offline}" offline_sim offline_ticks)
     list(LENGTH networked_sim networked_count)
     if(NOT networked_ticks STREQUAL offline_ticks OR networked_count LESS 2)
         message(FATAL_ERROR "${label} generation-1 sim ticks differ from offline (${networked_count} lines)")
     endif()
-    set(diverged FALSE)
+    set(death_tick "")
     set(previous "")
     set(frozen "")
     foreach(tick networked_line offline_line
             IN ZIP_LISTS networked_ticks networked_sim offline_sim)
-        if(NOT diverged AND NOT networked_line STREQUAL offline_line)
+        if(death_tick STREQUAL "" AND NOT networked_line STREQUAL offline_line)
             if(previous STREQUAL "")
                 message(FATAL_ERROR "${label} diverged before the Chaser moved at tick ${tick}")
             endif()
-            set(diverged TRUE)
+            set(death_tick ${tick})
             set(frozen "${previous}")
         endif()
-        if(diverged AND NOT networked_line STREQUAL frozen)
+        if(NOT death_tick STREQUAL "" AND NOT networked_line STREQUAL frozen)
             message(FATAL_ERROR "${label} moved the dead Chaser at tick ${tick}: ${networked_line}")
         endif()
         set(previous "${networked_line}")
     endforeach()
-    if(NOT diverged)
+    if(death_tick STREQUAL "")
         message(FATAL_ERROR "${label} did not stop the dead Chaser")
+    endif()
+    dead_chaser_line_index("${networked}" ${death_tick} networked_at)
+    dead_chaser_line_index("${offline}" ${death_tick} offline_at)
+    if(networked_at LESS 0 OR NOT networked_at EQUAL offline_at)
+        message(FATAL_ERROR "${label} trace before tick ${death_tick} differs from offline")
+    endif()
+    list(SUBLIST networked 0 ${networked_at} networked_head)
+    list(SUBLIST offline 0 ${offline_at} offline_head)
+    if(NOT networked_head STREQUAL offline_head)
+        message(FATAL_ERROR "${label} changed the non-network trace before the Chaser died")
+    endif()
+    list(SUBLIST networked ${networked_at} -1 networked_rest)
+    list(SUBLIST offline ${offline_at} -1 offline_rest)
+    dead_chaser_tail("${networked_rest}" networked_tail)
+    dead_chaser_tail("${offline_rest}" offline_tail)
+    if(NOT networked_tail STREQUAL offline_tail)
+        message(FATAL_ERROR "${label} changed the non-network trace beyond the dead Chaser")
     endif()
 endfunction()
 

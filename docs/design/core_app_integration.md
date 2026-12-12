@@ -3069,8 +3069,8 @@ core_app --network --connect 127.0.0.1:PORT --world-replication \
 
 ## 补充（2026-12-12）：死亡 Chaser 停止追逐
 
-`app_tick_chaser` 每 tick 先读 Chaser 的 Actor 生命；生命 ≤ 0 时不再执行视线查询、寻路、行为树、转向和 `character_update`，只按原格式写本 tick 的 `event=sim`（位置保持最后一个活着的值）。读取生命失败返回 `BREAK_RUNTIME_STALE`。活着时 trace 与之前逐字节相同；离线运行不开 combat，Chaser 不会死亡，离线 trace 不变。
+`app_tick_chaser` 每 tick 先读 Chaser 的 Actor 生命；生命 ≤ 0 时不再执行视线查询、寻路、行为树、转向和 `character_update`，只按原格式写本 tick 的 `event=sim`（位置保持最后一个活着的值）。读取生命失败返回 `BREAK_RUNTIME_STALE`。动态墙（User 进入视线区后出现）抽成 `app_add_sight_wall`，死亡分支也会调用，所以墙的出现不依赖 Chaser 存活。活着时 trace 与之前逐字节相同；离线运行不开 combat，Chaser 不会死亡，离线 trace 不变。
 
-Chaser 位置同时是 object 1 皮肤资源的内容，冻结后不再触发 reload，因此 combat 模式下死亡 tick 之后的 slot 1 reload 完成行、skinned `version` 和共享 `request` 编号会与离线运行不同。`test_core_app_network.cmake` 的 `combat`、`combat_projectile`、`combat_projectile_drop`、`combat_projectile_lifecycle` 四种模式原先要求联网与离线 trace 完全相同，现改用 `expect_dead_chaser_trace`：去掉上述差异后其余行必须相同，generation-1 sim tick 序列相同，第一次分歧前位置与离线一致，之后每行都等于最后一个活着的位置。其它 MODE 的“联网与离线 trace 相同”断言不变。
+Chaser 位置同时是 object 1 皮肤资源的内容，冻结后不再触发 reload，因此 combat 模式下死亡 tick 之后的 slot 1 reload 完成行、skinned `version` 和共享 `request` 编号会与离线运行不同。`test_core_app_network.cmake` 的 `combat`、`combat_projectile`、`combat_projectile_drop`、`combat_projectile_lifecycle` 四种模式原先要求联网与离线 trace 完全相同，现改用 `expect_dead_chaser_trace`：generation-1 sim tick 序列相同；Chaser 冻结 tick 之前的全部行与离线逐字节相同；之后 Chaser 位置每行都等于最后一个活着的值，去掉上述差异（只对 resource 完成行去掉 `request`）后其余行必须相同。其它 MODE 的“联网与离线 trace 相同”断言不变。
 
 这同时修复了 `test_core_app_network_remote_projectile_production_lethal` 的偶发失败：之前死亡 Chaser 继续移动，偶尔离开第 16 发的路径，弹丸撞动态墙后 RETIRE 为 BLOCKED。证据和 Cry 参考见 `docs/design/cryengine_parity.md` 的 `CRY-AI-DEAD-AGENT-001`。
