@@ -1827,7 +1827,9 @@ editor-manifest-cli 切片前的选择为二百六十项：在上述二百五十
 
 steer-occupancy 切片前的选择为二百六十一项：在上述二百六十项之外加入 `test_editor_plugin_manifest_cli`。它由宿主 `cmake -P engine/tests/test_editor_plugin_manifest_cli.cmake` 驱动，清除 `DISPLAY` 与 `WAYLAND_DISPLAY` 后经 `EDITOR_RUNNER`（即 `CMAKE_CROSSCOMPILING_EMULATOR`，原生为空）运行 arm64 `editor`：非法哈希、缺失文件、缺少参数值及多次给出时以最后一次为准的清单都以退出码 2 在开窗前拒绝并给出对应诊断；合法清单在 stderr 报告条目数与插件路径，随后裸 `--remote` 以失败即关闭在开窗前退出。lane 未开启 `BREAK_EDITOR_PLUGINS`，插件按“未加载”报告。构建列表加入 `editor`，QEMU 下约 0.2 秒。新增一个平铺精确 alternative，完整表达式仍为 31 个捕获组。
 
-选择当前恰好二百六十二项：在上述二百六十一项之外加入只链接 `break_ai` 的 `test_break_steer_occupancy`（22 例，参考 `CAIRadialOccypancy` 径向占用避障及 `NavigateAroundObjects` 收集、转向、载具矩形与绕行判定），构建列表同步加入该目标；`steer(_velocity)?` 扩为 `steer(_velocity|_occupancy)?`，捕获组数不变。
+steer-occupancy 之后的选择为二百六十二项：在上述二百六十一项之外加入只链接 `break_ai` 的 `test_break_steer_occupancy`（22 例，参考 `CAIRadialOccypancy` 径向占用避障及 `NavigateAroundObjects` 收集、转向、载具矩形与绕行判定），构建列表同步加入该目标；`steer(_velocity)?` 扩为 `steer(_velocity|_occupancy)?`，捕获组数不变。
+
+选择当前恰好二百六十三项：在上述二百六十二项之外加入 `test_physics_replay_context`（物理回放碰撞上下文，纯 CPU，用 `--wrap=malloc/calloc/realloc` 注入分配失败），构建列表同步加入该目标，`physics(...)` 可选组加入 `_replay_context`。其余未纳入 arm64 的物理相关注册项为 `test_main_physics_dispatch_contract`（宿主契约）、`test_core_app_character_prediction`（需要网络 core_app 装置）与 fuzz 冒烟，均不属于纯 CPU 物理单测。
 
 2026-11-20 起外层守护由 `timeout 300` 放宽为 `timeout 600`：一百五十二项串行 CTest 远端实测 171 秒（占 300 秒的 57%，`test_break_http` 在 QEMU 下单项 66 秒），而一百五十二项中 135 项未设 CTest `TIMEOUT`，只受外层守护约束。不改为 `-j` 并行，因为并行宿主负载正是 `test_runtime_io` 在 qemu-user 下偶发 fork 后建线程挂起的复现条件；job 级 `timeout-minutes: 25` 不变。
 

@@ -16764,3 +16764,9 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 ## CryInput 平台范围核实（2026-12-13，仅文档）
 
 - 参考 PC 版只有 Windows DirectInput/XInput 与 Linux SDL 键鼠两条后端；Break 的范围相同，Linux 手柄与触摸超出参考。结论写入 `input_extended.md` 与 `cryengine_parity.md`。
+
+## arm64 lane 补入物理回放上下文测试（2026-12-13，配置 + 本地交叉验证）
+
+- **缺口**：本机 `physics` 标签下的纯 CPU 物理单测中，只有 `test_physics_replay_context` 不在 arm64 lane。其余未纳入项是宿主契约 `test_main_physics_dispatch_contract`、需要网络 core_app 装置的 `test_core_app_character_prediction` 和 fuzz 冒烟。
+- **改动**：`.github/workflows/ci.yml` arm64 构建列表加入该目标，选择正则 `physics(...)` 加 `_replay_context`；`Build_Guide.md` 选择 262→263。
+- **验证**：Ubuntu 24.04 容器中以 `aarch64-linux-gnu-gcc`（含 `--wrap=malloc/calloc/realloc` 分配失败注入）交叉编译，`qemu-aarch64` 运行 **12/12**。远端 arm64 lane 仍 NOT RUN（Actions 为空）。CI/命名合同 11/11 通过。
