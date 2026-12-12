@@ -10396,6 +10396,16 @@ endif()
         target_link_libraries(fuzz_update_manifest PRIVATE break_update)
     endif()
 
+    # Mutation fuzzer for break_xml_parse, which reads untrusted resource
+    # text; it checks memory safety, rejected-parse atomicity and
+    # serialize/parse round trips.
+    if(TARGET break_system)
+        add_executable(fuzz_break_xml EXCLUDE_FROM_ALL tests/fuzz_break_xml.c)
+        set_property(TARGET fuzz_break_xml PROPERTY C_STANDARD 11)
+        target_include_directories(fuzz_break_xml PRIVATE ${TEST_INCLUDE_DIRS})
+        target_link_libraries(fuzz_break_xml PRIVATE break_system)
+    endif()
+
     # Mutation fuzzer for break_http's static response-head parser
     # (parse_head), which reads untrusted server bytes on every update,
     # crash-upload and metrics response. It includes break_http.c directly to
@@ -10531,6 +10541,10 @@ endif()
         if(TARGET fuzz_crash_cluster)
             add_test(NAME fuzz_crash_cluster_smoke COMMAND fuzz_crash_cluster 2000 67)
             set_tests_properties(fuzz_crash_cluster_smoke PROPERTIES LABELS "fuzz")
+        endif()
+        if(TARGET fuzz_break_xml)
+            add_test(NAME fuzz_break_xml_smoke COMMAND fuzz_break_xml 4000 79)
+            set_tests_properties(fuzz_break_xml_smoke PROPERTIES LABELS "fuzz;system")
         endif()
         if(TARGET fuzz_update_manifest)
             add_test(NAME fuzz_update_manifest_smoke COMMAND fuzz_update_manifest 2000 71)

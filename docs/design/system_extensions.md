@@ -386,3 +386,9 @@ PAL：`engine/src/platform/platform_dynamic.{h,c}`。管理器：`engine/src/sys
 Expat 解码 XML 1.0 的 CharRef。`break_xml_parse` 现在在文本与属性值中解码 `&#` 十进制 `;` 和 `&#x` 十六进制 `;`（标记必须是小写 `x`，十六进制数字大小写均可），以 UTF-8 写出。码点必须满足与输入相同的 XML 字符闭包（TAB/LF/CR、U+0020..U+D7FF、U+E000..U+FFFD、U+10000..U+10FFFF）；空数字、非数字字符、缺少 `;`、`&#X`、超过 U+10FFFF（逐位累加时检查，避免 u32 回绕后误判为合法码点）均拒绝且保留旧文档。UTF-8 编码最多 4 字节，而最短的引用 `&#9;` 也是 4 字节，所以原地解码不会越过源长度。序列化不重建引用：解码后的 LF/CR 作为原字节写出，Break 解析时不做属性值空白规范化，往返保持字节相同（Expat 解析序列化结果时会把属性中的原始换行规范化为空格，这是 Break 序列化与参考读取之间的已知差异）。
 
 参考 XML 语料 56 个文件：OK 由 48 增至 50，两个 Max 导出工具文件（`AnimManager_*.xml`）现在可解析；只剩 6 个因 1024 节点硬上限 OVERLOAD。`test_break_xml` 新用例 `xml_decodes_character_references` 先 RED，15/15；四项变异（不检查码点闭包、不检查范围、接受大写 X、UTF-8 三/四字节边界错位）RED 后恢复，其中范围检查最初未被抓到，补了回绕到合法码点的 `&#4294967361;`、`&#x100000041;` 后 RED。
+
+## 补充（2026-12-13）：XML 解析 fuzz
+
+新增 `fuzz_break_xml`（`engine/tests/fuzz_break_xml.c`，`ENGINE_BUILD_FUZZ_SMOKE` 下注册 `fuzz_break_xml_smoke`，4000 次、种子 79；定义 `BREAK_XML_LIBFUZZER` 时导出 libFuzzer 入口）。种子含 BOM、注释、预定义实体与数值字符引用；变异含字节翻转/插入/删除、插入 XML 记号（`<![CDATA[`、`&#xD800;`、`&#4294967361;` 等）和复制片段。不变式：解析不改输入；拒绝时旧文档的序列化不变；接受时遍历全部访问器，并且序列化结果再解析后序列化相同。普通树 4000 次 476 接受/3524 拒绝，ASan+UBSan 下 20000 次无诊断。
+
+变异：解析失败后仍交换文档时 fuzz 第 1 次迭代即报“rejected parse changed the document”。字符引用扫描去掉长度边界时 fuzz 没有抓到（变异输入里 `;` 总在缓冲内），于是在 `xml_decodes_character_references` 中补了截断在输入末尾的 `&#65`（从精确大小的堆拷贝解析），ASan 报 heap-buffer-overflow。三个 CI fuzz 构建列表（Linux ASan、Windows MSVC、MinGW）加入该目标，`test_ci_execution_semantics` 先改并实际 RED。

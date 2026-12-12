@@ -2,6 +2,7 @@
 
 #include <system/break_xml.h>
 
+#include <stdlib.h>
 #include <string.h>
 
 static BreakXmlLimits limits(void) {
@@ -102,8 +103,16 @@ TEST(xml_decodes_character_references) {
         "<root>&#x41</root>",
         "<root>&# 65;</root>",
         "<root>&#-65;</root>",
-        "<root>&#X41;</root>"
+        "<root>&#X41;</root>",
+        "<root a=\"&#65\">;</root>",
+        "<root>&#65<a/>;</root>"
     };
+    /* a reference cut off at the end of the input: parsed from an exact-size
+     * heap copy so an over-read past the digits is visible to ASan */
+    static const char truncated[] = "<root>&#65";
+    char *exact = (char *)malloc(sizeof(truncated) - 1u);
+    ASSERT_NOT_NULL(exact);
+    memcpy(exact, truncated, sizeof(truncated) - 1u);
     const char *name;
     const char *value;
     BreakXmlDocument *doc = create_default();
@@ -128,6 +137,8 @@ TEST(xml_decodes_character_references) {
         ASSERT_STR_EQ(break_xml_text(doc, break_xml_first_child(doc, break_xml_root(doc))),
                       "\xE4\xB8\xAD\xF0\x9F\x98\x80\t");
     }
+    ASSERT_EQ(break_xml_parse(doc, exact, sizeof(truncated) - 1u), BREAK_XML_INVALID);
+    free(exact);
     break_xml_destroy(doc);
 }
 

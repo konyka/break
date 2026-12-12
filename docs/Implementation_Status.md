@@ -16722,3 +16722,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **内容**：`break_xml_parse` 解码 `&#N;`/`&#xH;`。参考 XML 语料 OK 48→50，剩余 6 个仅为节点硬上限 OVERLOAD。
 - **TDD**：新用例先 RED，`test_break_xml` 15/15；四项有效变异 RED 后恢复。
 - **fresh 门禁**（代码 HEAD `e53f060a`）：未过滤 **681 = 677 PASS + 4 SKIP + 0 FAIL（419.3 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **36/36**（无 XML 专用 fuzz 目标）；ASan+UBSan/LSan `test_break_xml` **1/1**。TSan **NOT RUN**；CI **NOT RUN**。
+
+## XML 解析 fuzz（2026-12-13，实现与本地验证完成；fresh 门禁与推送 PENDING）
+
+- **内容**：`fuzz_break_xml` 与 `fuzz_break_xml_smoke`；三个 CI fuzz 构建列表加入（合同先 RED）。`test_break_xml` 补截断字符引用用例。
+- **验证**：普通 4000 次、ASan+UBSan 20000 次通过；“失败仍交换”变异被 fuzz 抓到，“去掉长度边界”变异由新单元用例在 ASan 下抓到。
