@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** hitscan 开火由服务端权威起点结算，方向指向客户端声称命中点，与 Cry `SvRequestShoot`/`NetShoot` 一致；projectile 路径保持客户端发射参数。
+**Goal:** hitscan 开火由服务端权威起点结算，方向指向客户端声称命中点，对齐 Cry `SvRequestShoot`/`NetShoot` 的起点与方向约定；projectile 路径保持客户端发射参数（对 Cry 普通子弹是保留缺口，见规格 §8）。
 
 **Architecture:** `BreakCombatSessionConfig` 尾部新增可选 `shooter_origin` 回调；Session hitscan 出队时替换起点与方向/距离后再调用 `break_kernel_combat_fire()`。core_app 注册回调返回服务端 User 位置 + 0.25 眼高。未注册时行为完全不变。
 
@@ -15,7 +15,7 @@
 - 基线 `2b10771de8ff2b38e31f9bba0cd6bdb454d553cc`；detached worktree；不合入 master、不改写历史、不强推、不建 PR。
 - Snowflake 固定 `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`，不修改。BRCF/BRCE/BRPJ wire、消息 id、registry 不变。
 - 新字段只追加到 `BreakCombatSessionConfig` 尾部；`shooter_origin == NULL` 时 hitscan 行为与基线逐位一致。
-- 偏差大小不作为拒绝条件；只有回调失败、输出非 finite、声称命中点与服务端起点重合时拒绝，且不退回客户端起点、不扣弹、不发 SHOT。
+- 偏差大小不作为拒绝条件；只有回调失败、输出非 finite、声称命中点与服务端起点重合时拒绝，且不退回客户端起点、不扣弹、不发 SHOT。方向退化（normalize 为零向量）亦拒绝，见规格 §4。
 - projectile 路径不调用回调。
 - 每个任务先取得实际编译/行为 RED 再 GREEN；不得以未运行测试或故意写错的期望作 RED。
 - 文档证据层级只写实际取得结果；未运行项写 NOT RUN/PENDING。
@@ -219,5 +219,5 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 - Task 1：`9affae05`，Session 42 前为 41/41。详细记录见规格 §9。
 - Task 2：`a30b8d41`（退化方向拒绝 + 重投断言，Session 42/42）、`40e2fb53`（core_app 回调，组件 21/21；两进程 `test_core_app_network_combat_origin_tamper` RED 0.399 → GREEN 6.98566）。
-- Task 3：`test(combat): lock hitscan server origin geometry`。origin_tamper 容差改为 0.01 并加共线检查，连续 5 次 PASS；组件新增眼高几何与 INVALID 分支用例（23/23）；删除未读字段。计划内三项变异与追加的“眼高 0”“客户端方向”两项都实际 RED，恢复散列后 GREEN。CI Snowflake 49→50，`test_ci_execution_semantics` 先 RED 后 GREEN。文档提交 `docs(combat): record hitscan server origin evidence`。
+- Task 3：`cf5e3736`（`test(combat): lock hitscan server origin geometry`）。origin_tamper 容差改为 0.01 并加共线检查，连续 5 次 PASS；组件新增眼高几何与 INVALID 分支用例（23/23）；删除未读字段。计划内三项变异与追加的“眼高 0”“客户端方向”两项都实际 RED，恢复散列后 GREEN。CI Snowflake 49→50，`test_ci_execution_semantics` 先 RED 后 GREEN。文档提交 `docs(combat): record hitscan server origin evidence`。
 - Task 4：PENDING。

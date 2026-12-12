@@ -22,14 +22,14 @@
 
 参考根 `/home/timeshift/opensource/game_engine/CryENGINE_FullCode_PC_v3_1_2_1742/Code/Game/GameDll`。
 
-- `WeaponClientServer.cpp:134-164`（`RequestShoot`）：hitscan 走 `SvRequestShoot(pos, dir, hit, ph)`；服务端生成弹丸走 `SvRequestShootEx(pos, dir, vel, hit, ...)`。
+- `WeaponClientServer.cpp:134-164`（`RequestShoot`）：`:143,151` 按 `IsServerSpawn(pAmmoType) || forceExtended` 选择 RMI；`WeaponSystem.cpp:409-416` 读弹药 `serverspawn`；`Single.cpp:1632` 传 `forceExtended=false`。`Bullet.xml` 无 `serverspawn`，设为 1 的是 Rocket、ExplosiveGrenade、SCARGrenade、C4Explosive、HomingMissile 等。普通子弹因此走 `SvRequestShoot(pos, dir, hit, ph)`，只有 serverSpawn 弹药走 `SvRequestShootEx(pos, dir, vel, hit, ...)`。
 - `WeaponClientServer.cpp:418-466`（`SvRequestShoot`）：检查开火者存活；客户端 pos/dir 只用于给其他客户端做表现射线；本地非 listen 时调用 `NetShoot(params.hit, ph)`。
-- `Single.cpp:2773-2780`（`NetShoot`）：`pos = NetGetFiringPos(hit)`、`dir = ApplySpread(NetGetFiringDir(hit, pos))`，即服务端起点 + 指向客户端声称命中点的方向。
+- `Single.cpp:2773-2780`（`NetShoot`）：`pos = NetGetFiringPos(hit)`、`dir = ApplySpread(NetGetFiringDir(hit, pos))`，即服务端起点 + 指向客户端声称命中点的方向。随后 `NetShootEx`（`:2783`）`SpawnAmmo` 并 `Launch`（`:2804,2818`），Bullet 注册为 `CBullet`（`WeaponSystem.cpp:124`）：Cry 的 hitscan 与子弹同走弹丸路径，弹丸会飞过客户端 `GetProbableHit`（`Single.cpp:1437`）命中点。
 - `Single.cpp:2058-2105`：`NetGetFiringPos` 取服务端角色移动状态的 `weaponPosition`（或武器 helper）；`NetGetFiringDir` 为 `(probableHit - firingPos).normalized()`。
-- `WeaponClientServer.cpp:470-495`（`SvRequestShootEx`）：服务端生成弹丸直接使用客户端 pos/dir/vel，不校验。
+- `WeaponClientServer.cpp:470-495`（`SvRequestShootEx`）：仅 serverSpawn 弹药走这里，直接使用客户端 pos/dir/vel，不校验。
 - Cry 不因起点偏差拒绝请求，只是不使用客户端起点结算。
 
-Break 的 BRCF 字节、固定 User/Chaser 与 0.25 眼高是本地设计。本切片对齐“hitscan 由服务端起点结算、方向指向客户端声称命中点、弹丸沿用客户端发射参数、偏差不拒绝”的职责方向；不实现散布、`weaponPosition` 动画/helper、准星辅助，没有动态 Cry 差分。
+Break 的 BRCF 字节、固定 User/Chaser 与 0.25 眼高是本地设计。本切片的 hitscan 只对齐“服务端起点 + 指向客户端声称命中点的方向、偏差不拒绝”；把射线截断在声称点 `origin + dir * max_distance` 是 Break 自身限制。Break projectile 建模的是 CBullet（见 `CRY-ACTION-UNIFORM-PROJECTILE-001`），Cry 普通子弹从服务端起点发射，Break projectile 仍用客户端起点，是保留缺口（生产 remote fire 恰走该路径）；不实现散布、`weaponPosition` 动画/helper、准星辅助，没有动态 Cry 差分。
 
 ## 4. 方案
 
@@ -55,7 +55,7 @@ hitscan 出队通过既有校验后：
 
 上述拒绝路径与既有 kernel 拒绝一致，都发生在 replay 窗口 `check_and_mark` 之前：不标记 replay、不扣弹、不发 SHOT/DAMAGE 事件；同一 sequence 在失败条件消除后重投会被正常接受（duplicates 不增加）。
 
-projectile 路径不调用该回调，保持客户端 origin/direction（与 `SvRequestShootEx` 一致）。起点偏差大小不作为拒绝条件。
+projectile 路径不调用该回调，保持客户端 origin/direction。这不是 Cry 行为：Cry 只对 serverSpawn 弹药沿用客户端参数，普通子弹（CBullet）经 `NetShoot` 从服务端起点发射；本切片把它留作缺口（§8）。起点偏差大小不作为拒绝条件。
 
 ### 不采用
 
@@ -97,7 +97,7 @@ projectile 路径不调用该回调，保持客户端 origin/direction（与 `Sv
 - 射程上限：`max_distance` 仍来自客户端，服务端武器射程约束未实现。
 - 散布、准星辅助、`weaponPosition`/武器 helper 起点、动画驱动的枪口。
 - 回溯起点、预测/回滚、通用多人身份。
-- projectile 的服务端发射校验（Cry 亦未做）。
+- Break projectile 服务端起点：Cry 普通子弹从服务端 `NetGetFiringPos` 发射，Break projectile 仍用客户端起点，生产 remote fire 走该路径；列为后续切片。
 - 完整 CryENGINE v3.1.2 Build 1742 parity；长期目标继续 active。
 
 ## 9. 执行记录
@@ -105,9 +105,9 @@ projectile 路径不调用该回调，保持客户端 origin/direction（与 `Sv
 - Task 1 `9affae05`：Session 回调与 hitscan 替换。新增 5 个 Session 用例，RED：编译 RED，然后行为 RED 38/41；GREEN 41/41。
 - Task 2 `a30b8d41`：退化方向（`normalize` 返回零向量，含溢出）拒绝。拒绝用例补“同 sequence 重投被接受、duplicates=0”，RED 41/42，GREEN 42/42。
 - Task 2 `40e2fb53`：core_app `runtime_shooter_origin`，常量 `CORE_APP_COMBAT_EYE_HEIGHT 0.25f`。组件用例 RED 20/21，GREEN 21/21。rebind 后的 hitscan 断言由变异“rebaseline 清除回调”实际打红。新增两进程 CTest `test_core_app_network_combat_origin_tamper`：篡改起点为 Chaser 前 1 m、`max_distance=2`；未接线时 hit_distance=0.399 RED，接线后为 6.98566，误差 4.8e-7。§6 中“回退 0.5 / max 1.5”的构造未采用，因为该起点落在半径 0.5 的胶囊表面。
-- Task 3 `test(combat): lock hitscan server origin geometry`：
-  - origin_tamper 匹配容差 0.05→0.01，并新增共线检查：命中点须在匹配帧眼位→声称点线段上，along∈(0,1]，偏离 ≤0.01。实测 along=0.815、偏离 0，连续 5 次 PASS。
-  - 组件新增两个用例。其一是非零 user_position 的眼高几何：眼位射线距胶囊轴 0.40 而命中，脚底线距离 0.60 而擦过。其二验证回调只接受绑定 User，Chaser、generation 不匹配、空参数均返回 INVALID 且不写输出；`test_core_app_combat` 改为直接包含 `core_app_combat.c` 来调用 static 回调，不新增生产接口。组件测试 23/23。
+- Task 3 `cf5e3736`（`test(combat): lock hitscan server origin geometry`）：
+  - origin_tamper 匹配容差 0.05→0.01，并新增共线检查：命中点须在匹配帧眼位→声称点线段上，along∈(0,1]，偏离 ≤0.01。实测 along=0.815、偏离 0，连续 5 次 PASS。该检查依赖结算帧 CSNP 到达客户端，8 槽 outbox 溢出会误报 FAIL；Task 4 将在 ASan 下重复运行验证。
+  - 组件新增两个用例。其一是非零 user_position 的眼高几何：场景 raycast 为 BVH AABB 判定，Chaser 代理 AABB y∈[2.15,4.15]；眼位 y=2.25 在盒内而命中，脚底 y=2.0 在盒外而擦过。其二验证回调只接受绑定 User，Chaser、generation 不匹配、空参数均返回 INVALID 且不写输出；`test_core_app_combat` 改为直接包含 `core_app_combat.c` 来调用 static 回调，不新增生产接口。组件测试 23/23。
   - 删除未读测试字段 `use_server_origin`/`record_ray`。
 - Task 3 定向变异，均实际 RED 且精确恢复 GREEN：
   - 删除替换：Session 2 例、组件 3 例、origin_tamper 3 项检查 RED。
