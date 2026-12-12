@@ -1,6 +1,7 @@
 #include <kernel/break_kernel_internal.h>
 
 #include <math.h>
+#include <string.h>
 
 static BreakKernelError weapon_error(const BreakKernel *kernel, u32 weapon_id) {
     if (weapon_id == 0 || weapon_id > BREAK_KERNEL_MAX_ITEMS) {
@@ -80,10 +81,12 @@ BreakKernelError break_kernel_weapon_define(BreakKernel *kernel, const BreakKern
         !isfinite(desc->damage_drop_min_distance) || !isfinite(minimum_squared)) {
         return BREAK_KERNEL_INVALID;
     }
-    const f32 spread_values[6] = {desc->spread_min, desc->spread_max, desc->spread_attack,
-                                  desc->spread_speed_m, desc->recoil_decay,
-                                  desc->spread_jump_m};
-    for (u32 i = 0; i < 6u; ++i) {
+    const f32 spread_values[10] = {desc->spread_min, desc->spread_max, desc->spread_attack,
+                                   desc->spread_speed_m, desc->recoil_decay,
+                                   desc->spread_jump_m, desc->spread_rotation_m,
+                                   desc->spread_crouch_m, desc->spread_prone_m,
+                                   desc->spread_zero_g_m};
+    for (u32 i = 0; i < 10u; ++i) {
         if (!isfinite(spread_values[i]) || spread_values[i] < 0.0f) {
             return BREAK_KERNEL_INVALID;
         }
@@ -351,24 +354,60 @@ BreakKernelError break_kernel_weapon_spread(const BreakKernel *kernel, Entity en
     return BREAK_KERNEL_OK;
 }
 
-BreakKernelError break_kernel_weapon_spread_in_air(const BreakKernel *kernel, Entity entity,
-                                                   Vec3 shooter_velocity, f32 in_air_seconds,
-                                                   f32 *out_degrees) {
-    if (!out_degrees || !isfinite(in_air_seconds) || in_air_seconds < 0.0f) {
+static f32 spread_scale(f32 m) {
+    return m != 0.0f ? m : 1.0f;
+}
+
+BreakKernelError break_kernel_weapon_spread_full(const BreakKernel *kernel, Entity entity,
+                                                 const BreakKernelSpreadInput *input,
+                                                 f32 *out_degrees) {
+    if (!out_degrees || !input || !isfinite(input->in_air_seconds) ||
+        input->in_air_seconds < 0.0f || !isfinite(input->angular_velocity.e[0]) ||
+        !isfinite(input->angular_velocity.e[1]) || !isfinite(input->angular_velocity.e[2]) ||
+        (input->stance != BREAK_KERNEL_STANCE_STAND &&
+         input->stance != BREAK_KERNEL_STANCE_CROUCH &&
+         input->stance != BREAK_KERNEL_STANCE_PRONE)) {
         return BREAK_KERNEL_INVALID;
     }
     f32 spread = 0.0f;
-    BreakKernelError result =
-        break_kernel_weapon_spread(kernel, entity, shooter_velocity, &spread);
+    BreakKernelError result = break_kernel_weapon_spread(kernel, entity, input->velocity, &spread);
     if (result != BREAK_KERNEL_OK) return result;
     u32 slot = 0;
     result = equipped_slot(kernel, entity, &slot);
     if (result != BREAK_KERNEL_OK) return result;
-    f32 jump_m = kernel->weapons[kernel->actors[slot].weapon_id].spread_jump_m;
-    if (in_air_seconds >= 0.05f && jump_m != 0.0f) spread *= jump_m;
+    const BreakKernelWeaponDesc *weapon = &kernel->weapons[kernel->actors[slot].weapon_id];
+    if (weapon->spread_rotation_m != 0.0f) {
+        Vec3 w = input->angular_velocity;
+        f32 rotation = sqrtf(w.e[0] * w.e[0] + w.e[1] * w.e[1] + w.e[2] * w.e[2]) *
+                       weapon->spread_rotation_m;
+        if (rotation < 0.0f) rotation = 0.0f;
+        if (rotation > 3.0f) rotation = 3.0f;
+        spread += rotation;
+    }
+    bool in_air = input->in_air_seconds >= 0.05f && !input->in_vehicle;
+    f32 stance_scale = 1.0f;
+    if (input->stance == BREAK_KERNEL_STANCE_CROUCH && !in_air)
+        stance_scale = spread_scale(weapon->spread_crouch_m);
+    else if (input->stance == BREAK_KERNEL_STANCE_PRONE && !in_air)
+        stance_scale = spread_scale(weapon->spread_prone_m);
+    else if (in_air && !input->zero_g)
+        stance_scale = spread_scale(weapon->spread_jump_m);
+    else if (input->zero_g)
+        stance_scale = spread_scale(weapon->spread_zero_g_m);
+    spread *= stance_scale;
     if (!isfinite(spread)) return BREAK_KERNEL_INVALID;
     *out_degrees = spread;
     return BREAK_KERNEL_OK;
+}
+
+BreakKernelError break_kernel_weapon_spread_in_air(const BreakKernel *kernel, Entity entity,
+                                                   Vec3 shooter_velocity, f32 in_air_seconds,
+                                                   f32 *out_degrees) {
+    BreakKernelSpreadInput input;
+    memset(&input, 0, sizeof(input));
+    input.velocity = shooter_velocity;
+    input.in_air_seconds = in_air_seconds;
+    return break_kernel_weapon_spread_full(kernel, entity, &input, out_degrees);
 }
 
 BreakKernelError break_kernel_apply_spread(Vec3 direction, f32 spread_degrees,

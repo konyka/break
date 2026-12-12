@@ -67,6 +67,13 @@ typedef struct BreakKernelWeaponDesc {
     f32 spread_speed_m;  /* degrees per m/s of shooter speed */
     f32 recoil_decay;    /* seconds; the spread decay uses the recoil decay */
     f32 spread_jump_m;   /* in-air multiplier; 0 leaves the spread unscaled */
+    /* CSingle spread modifiers: degrees per rad/s of shooter angular speed
+     * (the term is clamped to [0, 3]); stance multipliers. 0 disables a
+     * term or leaves the spread unscaled. */
+    f32 spread_rotation_m;
+    f32 spread_crouch_m;
+    f32 spread_prone_m;
+    f32 spread_zero_g_m;
 } BreakKernelWeaponDesc;
 
 typedef struct BreakKernelFireIntent {
@@ -222,6 +229,29 @@ BreakKernelError break_kernel_weapon_spread_update(BreakKernel *kernel, Entity e
  * speed_m 0 ignores the velocity. */
 BreakKernelError break_kernel_weapon_spread(const BreakKernel *kernel, Entity entity,
                                             Vec3 shooter_velocity, f32 *out_degrees);
+typedef enum BreakKernelStance {
+    BREAK_KERNEL_STANCE_STAND = 0,
+    BREAK_KERNEL_STANCE_CROUCH,
+    BREAK_KERNEL_STANCE_PRONE
+} BreakKernelStance;
+
+typedef struct BreakKernelSpreadInput {
+    Vec3 velocity;
+    Vec3 angular_velocity;
+    f32 in_air_seconds;
+    BreakKernelStance stance;
+    bool in_vehicle;
+    bool zero_g;
+} BreakKernelSpreadInput;
+
+/* CSingle::GetSpread: (|v|*speed_m + clamp(|w|*rotation_m, 0, 3) + spread)
+ * * stanceScale. In the air means in_air_seconds >= 0.05 and not in a
+ * vehicle; stanceScale is crouch_m / prone_m when not in the air, else
+ * jump_m outside zero-g, else zero_g_m in zero-g, else 1. A zero
+ * multiplier counts as 1. */
+BreakKernelError break_kernel_weapon_spread_full(const BreakKernel *kernel, Entity entity,
+                                                 const BreakKernelSpreadInput *input,
+                                                 f32 *out_degrees);
 /* As break_kernel_weapon_spread, then multiplied by spread_jump_m when the
  * owner has been in the air for at least 0.05 s (CSingle::GetSpread inAir).
  * in_air_seconds must be finite and non-negative. */

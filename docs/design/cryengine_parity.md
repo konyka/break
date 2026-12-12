@@ -756,3 +756,11 @@ Break 的 projectile 路径同样由速度和寿命决定射程，与此一致�
 ### 后续：XML 硬上限
 
 参考 XML 资源最多 22322 节点、3112 属性；Break 硬上限放宽到 32768/8192 后，参考包 56 个 XML 全部可解析（BOM、数值字符引用与上限三项合计由 46 增至 56）。证据为 **unit + 参考 XML 语料**；场景侧车实体上限保持 682。
+
+### 后续：散布的角速度与姿态倍率（kernel）
+
+参考 `CSingle::GetSpread`（`Single.cpp:2461-2506`）完整公式为 `(|v|*speed_m + clamp(|w|*rotation_m, 0, 3) + m_spread) * stanceScale`；`inAir = inAir >= 0.05 && !GetLinkedVehicle()`；stanceScale 依次取：蹲伏且不在空中 `spread_crouch_m`、卧倒且不在空中 `spread_prone_m`、在空中且非零重力 `spread_jump_m`、零重力 `spread_zeroG_m`，否则 1。默认值见 `Single.h:300-310`（rotation 0.35、crouch 0.85、prone 0.75、jump 1.5、zeroG 1.0）。
+
+实现：`BreakKernelWeaponDesc` 尾部新增 `spread_rotation_m/crouch_m/prone_m/zero_g_m`（0 表示该项不生效或不缩放，负值/非 finite 定义失败）；新增 `BreakKernelStance`、`BreakKernelSpreadInput` 与 `break_kernel_weapon_spread_full`，`break_kernel_weapon_spread_in_air` 改为它的包装（行为不变）。证据为 **source-derived + unit**：`weapon_spread_full_matches_reference_get_spread`（站立 9.7、角速度项钳到 3、蹲伏 ×0.85、卧倒 ×0.75、空中蹲伏用 jump、载具内取消空中、零重力在地面和空中都用 zeroG、零重力下蹲伏优先、包装与完整形式一致、非法输入不写输出）先编译失败 RED，`test_break_kernel_weapons` 24/24；四项变异（不钳制、忽略载具、空中仍用蹲伏、空中忽略零重力）RED 后恢复。相关 43 项 CTest（含散布真实回路）通过，新字段默认 0 不改变既有行为。
+
+未接入：Session 仍只传速度与离地时间；core_app 没有姿态、角速度、载具射击和零重力输入。参考 AI 持有者不使用这些修正（`GetSpread` 对非 player AI 直接返回 `m_spread`），Break 的 Chaser 不经 Session 开火，不受影响。

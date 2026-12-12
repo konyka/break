@@ -16738,3 +16738,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 ## CryScriptSystem 类型转换核实（2026-12-13，仅文档）
 
 - 核对参考 `ToAny`/`MoveNext`：参考对 thread 等类型同样返回失败；差异是参考接受 function 值、把普通 userdata 当表、number 截为 float、遍历取值失败时提前结束而非整体失败。结论写入 `lua_debug_binding.md`，未改代码。
+
+## 散布角速度与姿态倍率（2026-12-13，kernel 实现与本地验证完成；fresh 门禁与推送 PENDING）
+
+- **内容**：`break_kernel_weapon_spread_full` 按参考 `GetSpread` 完整公式（角速度项、蹲伏/卧倒/空中/零重力倍率、载具内取消空中）。Session 与 core_app 未接入。
+- **TDD**：新用例先编译失败 RED，`test_break_kernel_weapons` 24/24；四项变异 RED 后恢复；相关 43 项 CTest 通过。
