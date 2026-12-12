@@ -16602,3 +16602,10 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **既有测试稳定性问题**：`test_core_app_network_remote_projectile_production_lethal` 门禁内 1/10 失败；在本切片基线 `576b8392` 上 8/120、HEAD 上 3/190 失败（含门禁内 1/10）。失败时第 16 发（Chaser 死后）RETIRE 为 BLOCKED 而非 IMPACT（服务端 `projectile_impacts=15 projectile_blocked=1`），测试只等待 IMPACT；变量为第 16 发发射 tick（受墙钟影响），几何遮挡原因为未证实假设。不是本切片引入，本切片未修改该测试，列为下一切片待修复。
 - **首轮交付**：首轮交付已将 `origin/cryengine-behavior-parity` 从 `576b839200a8df83eda17a9066988a53b456755f` 普通 fast-forward 到验证提交 `7a80023bf262f56e8e41f0ad01a1a7b833fdceee`，post-push `ls-remote` 一致；Actions 无行，CI **NOT RUN**（不是 PASS）；PR=`[]` 且未创建；无强推或 master 合并。验证提交精确 HEAD 三项合同 **3/3 PASS（179.01 秒）**。本最终状态提交不包含自身 SHA、不声称自身已推送，其精确 HEAD 须重跑三项合同后由主代理 fast-forward，此前 **PENDING**。
 - **NOT RUN**：CI NOT RUN；生产 full-process Lua/core_app TSan 与真实两进程 TSan NOT RUN；macOS 51 仅配置。证据条目 `CRY-NETWORK-PROJECTILE-SERVER-ORIGIN-001`；长期 CryENGINE parity 继续 active。
+
+## 死亡 Chaser 停止 AI 更新（2026-12-12，实现与本地验证完成；评审、fresh 门禁与推送 PENDING）
+
+- **提交与范围**：`5214bed0`。core_app `app_tick_chaser` 在 Chaser Actor 生命 ≤ 0 时不再感知、寻路、转向或移动，只写本 tick 的 `event=sim`。对应 Cry `AIEVENT_AGENTDIED` 禁用 puppet（`CRY-AI-DEAD-AGENT-001`）。
+- **修复的既有偶发失败**：`test_core_app_network_remote_projectile_production_lethal` 的第 16 发偶为 BLOCKED。根因是死亡 Chaser 仍在追逐，偏离弹道约 0.52 m（胶囊半径 0.4 m），弹丸撞动态墙。修复前普通树 2/300 失败、注入 5–20 ms 客户端延迟 4/5 失败；修复后普通树 **0/200**、同样延迟 **0/30**。
+- **测试**：`test_core_app_runtime` 新增 `dead_chaser_stops_chasing`（先 RED，后 97/97）；`combat`、`combat_projectile`、`combat_projectile_drop`、`combat_projectile_lifecycle` 四个 loopback 的离线 trace 对比改为 `expect_dead_chaser_trace`（只放宽冻结 Chaser 的 sim、皮肤 reload 和 skinned version，并断言死亡后位置不变）。
+- **未处理**：第 15 发后人为忙等 ≥100 ms 时测试客户端出现 `receive_failed`（服务端 16/16 IMPACT），只在人为阻塞客户端时出现。尸体登记、组/编队释放、复活后重新启用未实现。

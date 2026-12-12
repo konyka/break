@@ -3066,3 +3066,11 @@ core_app --network --connect 127.0.0.1:PORT --world-replication \
 - `network_client_stats` 只在行尾追加 `fire_edges fire_requests_sent fire_shot_acks fire_view_waits fire_timeouts fire_pending fire_quit_requested`；每次发送前后各写一条 `event=network_client_fire phase=send|sent sequence level view_tick`。旧字段和顺序不变。
 
 测试：`test_core_app_remote_input`（组件）、`test_core_app_network_remote_input_fire_{peer,reload,timeout,eof}`（canonical TLS/AUTH 对端驱动 `core_app_remote_run`）和 `test_core_app_network_remote_input_fire`（生产 core_app 服务端 + 正式 `core_app --connect` 两进程，不启动 fire-only）。生产 fixture `core_app_remote_fire_production.scenario` 为 `120 key mouse-left 1`、`120 key mouse-left 0`、`400 quit`；选 tick 120 是因为服务端 User 约在 tick 185 后下坠，tick 300 开火会被阻挡，而 launcher 的 50 ms 轮询下认证约在 server tick 37–55。某次运行观测到真实回路 BRCF view_tick=122（随认证时点变化，测试不断言），edges/sent/acks=1/1/1、health=93。旧 single/reload/inflight/lethal 三进程 fire-only 测试保持原拓扑和断言。Task 6 fresh 门禁通过，验证提交 `d20f6febe51f061e8213e017da60b96390a032cb` 已首轮 fast-forward 推送（自 `1b8a23f34fb6887be9f406f5f65ba9fda235c2bf`，`ls-remote` 一致）；CI NOT RUN（Actions 无行），PR=`[]`；最终状态提交不含自身 SHA，须重跑三项合同后由主代理 fast-forward，此前 PENDING。证据见 `CRY-NETWORK-REMOTE-INPUT-FIRE-001`。
+
+## 补充（2026-12-12）：死亡 Chaser 停止追逐
+
+`app_tick_chaser` 每 tick 先读 Chaser 的 Actor 生命；生命 ≤ 0 时不再执行视线查询、寻路、行为树、转向和 `character_update`，只按原格式写本 tick 的 `event=sim`（位置保持最后一个活着的值）。读取生命失败返回 `BREAK_RUNTIME_STALE`。活着时 trace 与之前逐字节相同；离线运行不开 combat，Chaser 不会死亡，离线 trace 不变。
+
+Chaser 位置同时是 object 1 皮肤资源的内容，冻结后不再触发 reload，因此 combat 模式下死亡 tick 之后的 slot 1 reload 完成行、skinned `version` 和共享 `request` 编号会与离线运行不同。`test_core_app_network.cmake` 的 `combat`、`combat_projectile`、`combat_projectile_drop`、`combat_projectile_lifecycle` 四种模式原先要求联网与离线 trace 完全相同，现改用 `expect_dead_chaser_trace`：去掉上述差异后其余行必须相同，generation-1 sim tick 序列相同，第一次分歧前位置与离线一致，之后每行都等于最后一个活着的位置。其它 MODE 的“联网与离线 trace 相同”断言不变。
+
+这同时修复了 `test_core_app_network_remote_projectile_production_lethal` 的偶发失败：之前死亡 Chaser 继续移动，偶尔离开第 16 发的路径，弹丸撞动态墙后 RETIRE 为 BLOCKED。证据和 Cry 参考见 `docs/design/cryengine_parity.md` 的 `CRY-AI-DEAD-AGENT-001`。
