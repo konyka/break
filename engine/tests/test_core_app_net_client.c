@@ -3454,6 +3454,88 @@ done:
     aspect_peer_dispose(&client.peer);
 }
 
+/* "combat-projectile-spread-tamper": as combat-projectile-spread, but the
+ * BRCF origin is moved 2 m sideways and its direction re-aimed so the
+ * claimed point is still the Chaser centre. The client direction then
+ * differs from the server eye-to-claim direction by several degrees, so a
+ * spread rotation of the client direction would not reproduce the seeded
+ * deviation from the server line. */
+static void scenario_combat_projectile_spread_tamper(void) {
+    CombatClient client;
+    memset(&client, 0, sizeof(client));
+    client.spawn_spread_bound_deg = 7.0f;
+    client.spawn_measured_speed = -1.0f;
+    bool started = aspect_peer_init_mode(&client.peer, true);
+    check(started, "projectile_spread_tamper_aspect_schema");
+    if (!started) goto done;
+    check(client_open(&client.connection), "projectile_spread_tamper_tls_challenge");
+    check(client_auth(&client.connection, g_psk), "projectile_spread_tamper_auth_sent");
+    check(combat_expect(&client, BREAK_KERNEL_DEFAULT_HEALTH, 0u, 0u, 0u),
+          "projectile_spread_tamper_initial_health");
+    check_welcome(&client.connection, "combat-projectile-spread-tamper");
+    if (!client.has_snapshot) goto done;
+    if (!projectile_receiver_init(&client)) {
+        check(false, "projectile_spread_tamper_receiver_init");
+        goto done;
+    }
+    check(combat_wait_fixture_frames(&client, 25u), "projectile_spread_tamper_fixture_frames");
+    BreakCombatFireRequest honest;
+    bool aimed = combat_aim(&client, &honest, 1u);
+    check(aimed, "projectile_spread_tamper_aim");
+    if (!aimed) goto done;
+    Vec3 claimed = vec3_add(honest.origin, vec3_scale(honest.direction, honest.max_distance));
+    Vec3 side = vec3_normalize(vec3(-honest.direction.e[2], 0.0f, honest.direction.e[0]));
+    BreakCombatFireRequest tampered = honest;
+    tampered.origin = vec3_add(honest.origin, vec3_scale(side, 2.0f));
+    Vec3 to_claim = vec3_sub(claimed, tampered.origin);
+    tampered.max_distance = vec3_len(to_claim);
+    tampered.direction = vec3_scale(to_claim, 1.0f / tampered.max_distance);
+    u8 bytes[BREAK_COMBAT_FIRE_BYTES];
+    client.last_request = tampered;
+    client.last_request_frame = client.snapshot.frame_id;
+    client.has_last_request = true;
+    bool sent = break_combat_fire_encode(&tampered, bytes, sizeof(bytes)) ==
+                    BREAK_COMBAT_WIRE_OK &&
+                client_send(&client.connection, BREAK_NET_MESSAGE_ID_COMBAT_FIRE,
+                            BREAK_COMBAT_WIRE_VERSION, bytes, sizeof(bytes));
+    check(sent, "projectile_spread_tamper_request_sent");
+    check(combat_expect(&client, 93, 1u, 1u, 0u), "projectile_spread_tamper_hit_and_retire");
+    check(client.spawn_verified, "projectile_spread_tamper_spawn_verified");
+    f32 speed = client.spawn_verified ? client.spawn_measured_speed : -1.0f;
+    Vec3 server_line = vec3_normalize(vec3_sub(claimed, client.spawn_matched_eye));
+    f32 server_dot = vec3_dot(client.last_spawn_direction, server_line);
+    f32 client_dot = vec3_dot(client.last_spawn_direction, tampered.direction);
+    f32 lines_dot = vec3_dot(server_line, tampered.direction);
+    if (server_dot > 1.0f) server_dot = 1.0f;
+    if (client_dot > 1.0f) client_dot = 1.0f;
+    if (lines_dot > 1.0f) lines_dot = 1.0f;
+    f32 to_deg = 180.0f / 3.14159265f;
+    f32 server_deviation = acosf(server_dot) * to_deg;
+    f32 client_deviation = acosf(client_dot) * to_deg;
+    f32 lines_angle = acosf(lines_dot) * to_deg;
+    f32 spread = 1.5f + 1.5f * speed;
+    f32 ax = 0.118484f * spread / to_deg;
+    f32 az = 0.040987f * spread / to_deg;
+    f32 expected = acosf(cosf(ax) * cosf(az)) * to_deg;
+    fprintf(g_report,
+            "projectile_spread_tamper speed=%g lines_angle=%g server_deviation=%g"
+            " client_deviation=%g expected=%g\n",
+            speed, lines_angle, server_deviation, client_deviation, expected);
+    check(lines_angle > 5.0f, "projectile_spread_tamper_client_direction_differs");
+    check(fabsf(server_deviation - expected) <= 0.02f,
+          "projectile_spread_tamper_spread_from_server_direction");
+    check(fabsf(client_deviation - expected) > 1.0f,
+          "projectile_spread_tamper_not_spread_from_client_direction");
+    fprintf(g_report,
+            "combat-projectile-spread-tamper accepted=%u damage_events=%u health=%d"
+            " protocol_errors=%u\n",
+            client.shots, client.damage_events, client.health, client.protocol_errors);
+done:
+    client_close(&client.connection);
+    check(projectile_receiver_destroy(&client), "projectile_spread_tamper_receiver_destroy");
+    aspect_peer_dispose(&client.peer);
+}
+
 static void scenario_combat_projectile_origin_tamper(void) {
     CombatClient client;
     memset(&client, 0, sizeof(client));
@@ -7083,6 +7165,8 @@ int main(int argc, char **argv) {
     bool combat_spread = argc == 4 && strcmp(argv[3], "combat-spread") == 0;
     bool combat_projectile_spread =
         argc == 4 && strcmp(argv[3], "combat-projectile-spread") == 0;
+    bool combat_projectile_spread_tamper =
+        argc == 4 && strcmp(argv[3], "combat-projectile-spread-tamper") == 0;
     bool combat_projectile_lifecycle =
         argc == 4 && strcmp(argv[3], "combat-projectile-lifecycle") == 0;
     bool combat_projectile_fire_only =
@@ -7150,6 +7234,8 @@ int main(int argc, char **argv) {
         combat_spread = argc > 4 && strcmp(argv[3], "combat-spread") == 0;
         combat_projectile_spread =
             argc > 4 && strcmp(argv[3], "combat-projectile-spread") == 0;
+        combat_projectile_spread_tamper =
+            argc > 4 && strcmp(argv[3], "combat-projectile-spread-tamper") == 0;
         combat_projectile_lifecycle =
             argc > 4 && strcmp(argv[3], "combat-projectile-lifecycle") == 0;
         combat_projectile_fire_only =
@@ -7180,13 +7266,13 @@ int main(int argc, char **argv) {
         world_prediction_anonymous =
             argc > 4 && strcmp(argv[3], "world-prediction-anonymous") == 0;
     } else if (argc != 3 && !enroll && !issued_auth && !late_auth && !voice && !voice_relay &&
-               !voice_mute && !voice_flood && !single && !aspect && !combat && !combat_origin_tamper && !combat_projectile && !combat_projectile_origin_tamper && !combat_projectile_drop && !combat_spread && !combat_projectile_spread && !combat_projectile_lifecycle && !combat_projectile_fire_only && !combat_projectile_fire_only_reload && !combat_projectile_fire_only_inflight && !combat_projectile_fire_only_lethal && !world && !prediction &&
+               !voice_mute && !voice_flood && !single && !aspect && !combat && !combat_origin_tamper && !combat_projectile && !combat_projectile_origin_tamper && !combat_projectile_drop && !combat_spread && !combat_projectile_spread && !combat_projectile_spread_tamper && !combat_projectile_lifecycle && !combat_projectile_fire_only && !combat_projectile_fire_only_reload && !combat_projectile_fire_only_inflight && !combat_projectile_fire_only_lethal && !world && !prediction &&
                !world_reliable && !world_prediction && !world_reliable_prediction &&
                !world_prediction_interest && !world_reliable_prediction_interest &&
                !world_level_users && !prediction_context && !character_prediction &&
                !world_prediction_anonymous && !world_slot) {
         fprintf(stderr, "usage: test_core_app_net_client PORT_FILE REPORT_FILE"
-                        " [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|combat-origin-tamper|combat-projectile|combat-projectile-origin-tamper|combat-projectile-drop|combat-spread|combat-projectile-spread|combat-projectile-lifecycle|world|prediction|world-reliable|world-prediction|world-reliable-prediction|world-prediction-interest|world-reliable-prediction-interest|world-level-users|world-prediction-anonymous|prediction-context|character-prediction]"
+                        " [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|combat-origin-tamper|combat-projectile|combat-projectile-origin-tamper|combat-projectile-drop|combat-spread|combat-projectile-spread|combat-projectile-spread-tamper|combat-projectile-lifecycle|world|prediction|world-reliable|world-prediction|world-reliable-prediction|world-prediction-interest|world-reliable-prediction-interest|world-level-users|world-prediction-anonymous|prediction-context|character-prediction]"
                         " [--trace PATH]\n"
                         "       test_core_app_net_client PORT_FILE REPORT_FILE world-slot"
                         " EXPECTED_SLOT HOLD_FILE\n"
@@ -7259,6 +7345,8 @@ int main(int argc, char **argv) {
         scenario_combat_spread();
     } else if (g_failures == 0 && combat_projectile_spread) {
         scenario_combat_projectile_spread();
+    } else if (g_failures == 0 && combat_projectile_spread_tamper) {
+        scenario_combat_projectile_spread_tamper();
     } else if (g_failures == 0 && combat_projectile_lifecycle) {
         scenario_combat_projectile_lifecycle();
     } else if (g_failures == 0 && combat_projectile_fire_only) {

@@ -512,7 +512,8 @@ if(NOT MODE STREQUAL "loopback" AND NOT MODE STREQUAL "late_auth" AND NOT MODE S
    AND NOT MODE STREQUAL "combat" AND NOT MODE STREQUAL "combat_origin_tamper"
    AND NOT MODE STREQUAL "combat_projectile" AND NOT MODE STREQUAL "combat_projectile_origin_tamper"
    AND NOT MODE STREQUAL "combat_projectile_drop" AND NOT MODE STREQUAL "combat_projectile_lifecycle"
-   AND NOT MODE STREQUAL "combat_spread" AND NOT MODE STREQUAL "combat_projectile_spread")
+   AND NOT MODE STREQUAL "combat_spread" AND NOT MODE STREQUAL "combat_projectile_spread"
+   AND NOT MODE STREQUAL "combat_projectile_spread_tamper")
     message(FATAL_ERROR "unknown MODE=${MODE}")
 endif()
 foreach(var NET_CLIENT TLS_CERT TLS_KEY)
@@ -553,6 +554,8 @@ elseif(MODE STREQUAL "combat_spread")
     set(client_mode combat-spread)
 elseif(MODE STREQUAL "combat_projectile_spread")
     set(client_mode combat-projectile-spread)
+elseif(MODE STREQUAL "combat_projectile_spread_tamper")
+    set(client_mode combat-projectile-spread-tamper)
 elseif(MODE STREQUAL "combat_projectile_lifecycle")
     set(client_mode combat-projectile-lifecycle)
 elseif(MODE STREQUAL "aspect")
@@ -594,7 +597,7 @@ elseif(MODE STREQUAL "combat" OR MODE STREQUAL "combat_origin_tamper")
 elseif(MODE STREQUAL "combat_spread")
     set(aspect_args --aspect-replication --combat --combat-weapon-spread
         --combat-weapon-spread-seed=394)
-elseif(MODE STREQUAL "combat_projectile_spread")
+elseif(MODE STREQUAL "combat_projectile_spread" OR MODE STREQUAL "combat_projectile_spread_tamper")
     set(aspect_args --aspect-replication --combat --combat-projectile --combat-weapon-spread
         --combat-weapon-spread-seed=394)
 elseif(MODE STREQUAL "combat_projectile" OR MODE STREQUAL "combat_projectile_lifecycle" OR
@@ -814,7 +817,8 @@ if(NOT MODE STREQUAL "aspect" AND NOT MODE STREQUAL "combat" AND
    NOT MODE STREQUAL "combat_projectile" AND NOT MODE STREQUAL "combat_projectile_drop" AND
    NOT MODE STREQUAL "combat_projectile_origin_tamper" AND
    NOT MODE STREQUAL "combat_projectile_lifecycle" AND NOT MODE STREQUAL "combat_spread" AND
-   NOT MODE STREQUAL "combat_projectile_spread" AND trace MATCHES "event=network_aspect_stats")
+   NOT MODE STREQUAL "combat_projectile_spread" AND
+   NOT MODE STREQUAL "combat_projectile_spread_tamper" AND trace MATCHES "event=network_aspect_stats")
     message(FATAL_ERROR "default-off run emitted aspect statistics")
 endif()
 if(MODE STREQUAL "world_reliable")
@@ -1412,6 +1416,20 @@ if(MODE STREQUAL "combat_projectile_origin_tamper")
         message(FATAL_ERROR "projectile origin tamper server did not report one accepted projectile:\n${trace}")
     endif()
     message(STATUS "core_app projectile server firing origin loopback contract passed")
+    return()
+endif()
+if(MODE STREQUAL "combat_projectile_spread_tamper")
+    if(NOT peer_welcome_count EQUAL 1 OR NOT server_auth_count EQUAL 1)
+        message(FATAL_ERROR "projectile spread tamper peer must authenticate once")
+    endif()
+    if(NOT report MATCHES "projectile_spread_tamper speed=[0-9.]+ lines_angle=" OR
+       NOT report MATCHES "combat-projectile-spread-tamper accepted=1 damage_events=1 health=93 protocol_errors=0")
+        message(FATAL_ERROR "projectile spread tamper peer did not observe spread from the server direction:\n${report}")
+    endif()
+    if(NOT trace MATCHES "event=network_combat_stats accepted=1 rejected=0 duplicates=0 [^\n]* projectiles_launched=1 projectile_impacts=1")
+        message(FATAL_ERROR "projectile spread tamper server did not launch and impact one projectile:\n${trace}")
+    endif()
+    message(STATUS "core_app projectile spread server-direction loopback contract passed")
     return()
 endif()
 if(MODE STREQUAL "combat_projectile_spread")

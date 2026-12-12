@@ -3082,3 +3082,5 @@ Chaser 位置同时是 object 1 皮肤资源的内容，冻结后不再触发 re
 验证：`test_core_app_combat` 新增 SCAR 参数与每 tick 推进、默认关闭两例（25/25），后续又加 User 速度测量一例（26/26）；`test_core_app_target_contract` 覆盖帮助与参数错误；真实两进程 `test_core_app_network_combat_spread`（服务端 `--combat-weapon-spread`）发两发瞄准 Chaser 中心的 hitscan，要求两发都命中。当前版本用种子 394，客户端从匹配快照与前一帧测得 User 速度 5.1 m/s，首发偏离 1.14722°，与按“最小散布 + speed_m × 速度”和种子前两个偏移的小角度近似值 1.14705° 相差不超过 0.02°；第二发只检查参考上界。（历史：hitscan 速度项接入前该测试用种子 710，首发 1.0468°，速度项不计入。）Session 只创建一次，换关卡不重置随机流（与参考全局随机流一致）。去掉 SCAR 参数或每 tick 推进的变异分别使 loopback 与 component 用例 RED。CI Snowflake 选择由 51 增至 52，只是配置。证据见 `docs/design/cryengine_parity.md` 的 `CRY-ACTION-WEAPON-SPREAD-001` 后续小节。
 
 另有真实两进程 `test_core_app_network_combat_projectile_spread`（`--combat-projectile` 加散布，种子 394）：SPAWN 方向偏离服务端眼位→声称点 1.14705°，与期望值一致；继承速度沿散布后方向；弹丸命中。CI Snowflake 选择增至 53。
+
+`test_core_app_network_combat_projectile_spread_tamper` 把 BRCF 起点侧移 2 m 并重新指向同一声称点，客户端方向与服务端方向相差约 20°；SPAWN 仍按服务端方向散布（偏离服务端线 1.14722°，与期望一致）。CI Snowflake 选择增至 54。
