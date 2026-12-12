@@ -93,6 +93,16 @@ struct Fixture {
     u32 replica_nested_processed;
     u32 replica_nested_advance_count;
     BreakKernelError replica_nested_advance[2];
+    bool use_server_origin;
+    Vec3 server_origin;
+    bool origin_fails;
+    bool origin_nan;
+    u32 origin_calls;
+    bool record_ray;
+    Vec3 ray_origin;
+    Vec3 ray_direction;
+    f32 ray_max_distance;
+    u32 ray_calls;
 };
 
 static Entity spawn_actor(BreakKernel *kernel) {
@@ -134,6 +144,32 @@ static BreakKernelError projectile_scene_raycast(
     u64 view_tick, BreakKernelCombatHit *out_hit) {
     Fixture *fixture = (Fixture *)user;
     if (fixture->block_hit) {
+        memset(out_hit, 0, sizeof(*out_hit));
+        out_hit->blocked = true;
+        return BREAK_KERNEL_OK;
+    }
+    return target_raycast(&fixture->target, shooter, origin, direction,
+                          max_distance, view_tick, out_hit);
+}
+
+static BreakKernelError fixture_origin(void *user, Entity shooter, Vec3 *out_origin) {
+    Fixture *fixture = (Fixture *)user;
+    fixture->origin_calls++;
+    if (!out_origin || !entity_valid(shooter)) return BREAK_KERNEL_INVALID;
+    if (fixture->origin_fails) return BREAK_KERNEL_FAILED;
+    *out_origin = fixture->origin_nan ? vec3(NAN, 0.0f, 0.0f) : fixture->server_origin;
+    return BREAK_KERNEL_OK;
+}
+
+static BreakKernelError recording_raycast(void *user, Entity shooter, Vec3 origin,
+                                          Vec3 direction, f32 max_distance, u64 view_tick,
+                                          BreakKernelCombatHit *out_hit) {
+    Fixture *fixture = (Fixture *)user;
+    fixture->ray_calls++;
+    fixture->ray_origin = origin;
+    fixture->ray_direction = direction;
+    fixture->ray_max_distance = max_distance;
+    if (origin.e[2] < 0.0f) {
         memset(out_hit, 0, sizeof(*out_hit));
         out_hit->blocked = true;
         return BREAK_KERNEL_OK;
@@ -212,11 +248,14 @@ static BreakKernelError trusted_velocity(void *user, Entity shooter, Vec3 *out_v
     return BREAK_KERNEL_OK;
 }
 
-static bool fixture_init_with_reactor(Fixture *fixture, BreakNetReactor *reactor,
-                                      const BreakCombatProjectileConfig *projectile,
-                                      u32 projectile_capacity, u32 damage,
-                                      f32 drop, f32 minimum, bool emit_replicas) {
+static bool fixture_init_configured(Fixture *fixture, BreakNetReactor *reactor,
+                                    const BreakCombatProjectileConfig *projectile,
+                                    u32 projectile_capacity, u32 damage,
+                                    f32 drop, f32 minimum, bool emit_replicas,
+                                    bool record_ray, bool register_origin) {
     memset(fixture, 0, sizeof(*fixture));
+    fixture->record_ray = record_ray;
+    fixture->use_server_origin = register_origin;
     fixture->damage_drop_per_meter = drop;
     fixture->damage_drop_min_distance = minimum;
     fixture->world = world_create();
@@ -261,6 +300,14 @@ static bool fixture_init_with_reactor(Fixture *fixture, BreakNetReactor *reactor
     config.kernel = fixture->kernel;
     config.hit_provider.user = projectile ? (void *)fixture : (void *)&fixture->target;
     config.hit_provider.raycast = projectile ? projectile_scene_raycast : target_raycast;
+    if (!projectile && record_ray) {
+        config.hit_provider.user = fixture;
+        config.hit_provider.raycast = recording_raycast;
+    }
+    if (register_origin) {
+        config.shooter_origin = fixture_origin;
+        config.origin_user = fixture;
+    }
     config.entities = fixture->entities;
     config.world_key = WORLD_KEY;
     config.emit = record_event;
@@ -282,6 +329,31 @@ static bool fixture_init_with_reactor(Fixture *fixture, BreakNetReactor *reactor
     fixture->emitted.session = fixture->session;
     return fixture->manager && fixture->session &&
            break_combat_session_attach(fixture->session, fixture->manager);
+}
+
+static bool fixture_init_with_reactor(Fixture *fixture, BreakNetReactor *reactor,
+                                      const BreakCombatProjectileConfig *projectile,
+                                      u32 projectile_capacity, u32 damage,
+                                      f32 drop, f32 minimum, bool emit_replicas) {
+    return fixture_init_configured(fixture, reactor, projectile, projectile_capacity, damage,
+                                   drop, minimum, emit_replicas, false, false);
+}
+
+static bool fixture_init_origin(Fixture *fixture, bool register_origin) {
+    return fixture_init_configured(fixture, NULL, NULL, 0u, 7u, 0.0f, 0.0f, false,
+                                   true, register_origin);
+}
+
+static bool fixture_init_projectile_replica_origin(Fixture *fixture) {
+    BreakCombatProjectileConfig projectile;
+    memset(&projectile, 0, sizeof(projectile));
+    projectile.speed = 10.0f;
+    projectile.speed_scale = 1.0f;
+    projectile.lifetime = 1.0f;
+    projectile.inherited_velocity = trusted_velocity;
+    projectile.velocity_user = fixture;
+    return fixture_init_configured(fixture, NULL, &projectile, 1u, 7u, 0.0f, 0.0f, true,
+                                   false, true);
 }
 
 static bool fixture_init(Fixture *fixture) {
@@ -361,9 +433,9 @@ static bool deliver_bytes(Fixture *fixture, BreakConnectionKey connection,
     return break_session_manager_apply_adapter_event(fixture->manager, &event);
 }
 
-static bool deliver_pose(Fixture *fixture, BreakConnectionKey connection, u64 sequence,
-                         u64 level_generation, u32 adapter_sequence, Vec3 origin,
-                         Vec3 direction) {
+static bool deliver_ray(Fixture *fixture, BreakConnectionKey connection, u64 sequence,
+                        u64 level_generation, u32 adapter_sequence, Vec3 origin,
+                        Vec3 direction, f32 max_distance) {
     BreakCombatFireRequest request;
     memset(&request, 0, sizeof(request));
     request.sequence = sequence;
@@ -371,13 +443,20 @@ static bool deliver_pose(Fixture *fixture, BreakConnectionKey connection, u64 se
     request.view_tick = 10u;
     request.origin = origin;
     request.direction = direction;
-    request.max_distance = 100.0f;
+    request.max_distance = max_distance;
     request.prediction_handle = 23u;
     u8 bytes[BREAK_COMBAT_FIRE_BYTES];
     if (break_combat_fire_encode(&request, bytes, sizeof(bytes)) != BREAK_COMBAT_WIRE_OK) {
         return false;
     }
     return deliver_bytes(fixture, connection, bytes, sizeof(bytes), adapter_sequence);
+}
+
+static bool deliver_pose(Fixture *fixture, BreakConnectionKey connection, u64 sequence,
+                         u64 level_generation, u32 adapter_sequence, Vec3 origin,
+                         Vec3 direction) {
+    return deliver_ray(fixture, connection, sequence, level_generation, adapter_sequence,
+                       origin, direction, 100.0f);
 }
 
 static bool deliver(Fixture *fixture, BreakConnectionKey connection, u64 sequence,
@@ -1891,6 +1970,142 @@ TEST(projectile_replica_callbacks_cannot_reenter_session) {
     fixture_destroy(&fixture);
 }
 
+TEST(server_origin_replaces_client_origin_and_aims_at_claimed_hit) {
+    Fixture fixture;
+    if (!fixture_init_origin(&fixture, true)) {
+        fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    fixture.server_origin = vec3(0.0f, 0.0f, 0.0f);
+    ASSERT_TRUE(break_combat_session_open(fixture.session, CONNECTION, fixture.shooter));
+    ASSERT_TRUE(deliver_ray(&fixture, CONNECTION, 1u, LEVEL, 1u, vec3(0.0f, 0.0f, 4.0f),
+                            vec3(0.0f, 0.0f, 2.0f), 100.0f));
+    ASSERT_EQ(break_combat_session_pump(fixture.session, 8u), 1u);
+    ASSERT_EQ(fixture.origin_calls, 1u);
+    ASSERT_EQ(fixture.ray_calls, 1u);
+    ASSERT_EQ(fixture.ray_origin.e[0], 0.0f);
+    ASSERT_EQ(fixture.ray_origin.e[1], 0.0f);
+    ASSERT_EQ(fixture.ray_origin.e[2], 0.0f);
+    ASSERT_FLOAT_EQ(fixture.ray_direction.e[0], 0.0f, 1e-6);
+    ASSERT_FLOAT_EQ(fixture.ray_direction.e[1], 0.0f, 1e-6);
+    ASSERT_FLOAT_EQ(fixture.ray_direction.e[2], 1.0f, 1e-6);
+    ASSERT_FLOAT_EQ(fixture.ray_max_distance, 104.0f, 1e-4);
+    ASSERT_EQ(target_health(&fixture), 93);
+    ASSERT_EQ(shooter_ammo(&fixture), 31u);
+    ASSERT_EQ(fixture.emitted.count, 2u);
+    ASSERT_EQ(fixture.emitted.values[0].kind, BREAK_COMBAT_EVENT_SHOT);
+    ASSERT_EQ(fixture.emitted.values[1].kind, BREAK_COMBAT_EVENT_DAMAGE);
+    BreakCombatSessionStats stats;
+    break_combat_session_stats(fixture.session, &stats);
+    ASSERT_EQ(stats.accepted, 1u);
+    ASSERT_EQ(stats.rejected, 0u);
+    fixture_destroy(&fixture);
+}
+
+TEST(tampered_client_origin_cannot_bypass_server_occlusion) {
+    Fixture fixture;
+    if (!fixture_init_origin(&fixture, true)) {
+        fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    fixture.server_origin = vec3(0.0f, 0.0f, -1.0f);
+    ASSERT_TRUE(break_combat_session_open(fixture.session, CONNECTION, fixture.shooter));
+    ASSERT_TRUE(deliver_ray(&fixture, CONNECTION, 1u, LEVEL, 1u, vec3(0.0f, 0.0f, 4.5f),
+                            vec3(0.0f, 0.0f, 1.0f), 1.0f));
+    ASSERT_EQ(break_combat_session_pump(fixture.session, 8u), 1u);
+    ASSERT_EQ(fixture.origin_calls, 1u);
+    ASSERT_EQ(fixture.ray_calls, 1u);
+    ASSERT_EQ(fixture.ray_origin.e[2], -1.0f);
+    ASSERT_FLOAT_EQ(fixture.ray_direction.e[2], 1.0f, 1e-6);
+    ASSERT_FLOAT_EQ(fixture.ray_max_distance, 6.5f, 1e-5);
+    ASSERT_EQ(target_health(&fixture), 100);
+    ASSERT_EQ(shooter_ammo(&fixture), 31u);
+    ASSERT_EQ(fixture.emitted.count, 1u);
+    ASSERT_EQ(fixture.emitted.values[0].kind, BREAK_COMBAT_EVENT_SHOT);
+    ASSERT_EQ(fixture.emitted.values[0].flags & BREAK_COMBAT_EVENT_FLAG_HIT, 0u);
+    ASSERT_EQ(fixture.emitted.values[0].target, 0u);
+    BreakCombatSessionStats stats;
+    break_combat_session_stats(fixture.session, &stats);
+    ASSERT_EQ(stats.accepted, 1u);
+    fixture_destroy(&fixture);
+}
+
+TEST(unregistered_origin_keeps_client_ray_unchanged) {
+    Fixture fixture;
+    if (!fixture_init_origin(&fixture, false)) {
+        fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    fixture.server_origin = vec3(0.0f, 0.0f, -1.0f);
+    ASSERT_TRUE(break_combat_session_open(fixture.session, CONNECTION, fixture.shooter));
+    ASSERT_TRUE(deliver_ray(&fixture, CONNECTION, 1u, LEVEL, 1u, vec3(1.0f, 2.0f, 3.0f),
+                            vec3(0.0f, 0.0f, 1.0f), 100.0f));
+    ASSERT_EQ(break_combat_session_pump(fixture.session, 8u), 1u);
+    ASSERT_EQ(fixture.origin_calls, 0u);
+    ASSERT_EQ(fixture.ray_calls, 1u);
+    ASSERT_EQ(fixture.ray_origin.e[0], 1.0f);
+    ASSERT_EQ(fixture.ray_origin.e[1], 2.0f);
+    ASSERT_EQ(fixture.ray_origin.e[2], 3.0f);
+    ASSERT_EQ(fixture.ray_direction.e[0], 0.0f);
+    ASSERT_EQ(fixture.ray_direction.e[1], 0.0f);
+    ASSERT_EQ(fixture.ray_direction.e[2], 1.0f);
+    ASSERT_EQ(fixture.ray_max_distance, 100.0f);
+    ASSERT_EQ(target_health(&fixture), 93);
+    fixture_destroy(&fixture);
+}
+
+TEST(origin_failure_nan_or_coincident_claim_rejects_without_firing) {
+    for (u32 mode = 0u; mode < 3u; ++mode) {
+        Fixture fixture;
+        if (!fixture_init_origin(&fixture, true)) {
+            fixture_destroy(&fixture);
+            ASSERT_TRUE(false);
+        }
+        fixture.server_origin = vec3(0.0f, 0.0f, 0.0f);
+        if (mode == 0u) fixture.origin_fails = true;
+        if (mode == 1u) fixture.origin_nan = true;
+        if (mode == 2u) fixture.server_origin = vec3(0.0f, 0.0f, 104.0f);
+        ASSERT_TRUE(break_combat_session_open(fixture.session, CONNECTION, fixture.shooter));
+        ASSERT_TRUE(deliver_ray(&fixture, CONNECTION, 1u, LEVEL, 1u, vec3(0.0f, 0.0f, 4.0f),
+                                vec3(0.0f, 0.0f, 2.0f), 100.0f));
+        ASSERT_EQ(break_combat_session_pump(fixture.session, 8u), 0u);
+        BreakCombatSessionStats stats;
+        break_combat_session_stats(fixture.session, &stats);
+        ASSERT_EQ(fixture.origin_calls, 1u);
+        ASSERT_EQ(fixture.ray_calls, 0u);
+        ASSERT_EQ(stats.rejected, 1u);
+        ASSERT_EQ(stats.accepted, 0u);
+        ASSERT_EQ(fixture.emitted.count, 0u);
+        ASSERT_EQ(shooter_ammo(&fixture), 32u);
+        ASSERT_EQ(target_health(&fixture), 100);
+        fixture_destroy(&fixture);
+    }
+}
+
+TEST(projectile_path_ignores_server_origin) {
+    Fixture fixture;
+    if (!fixture_init_projectile_replica_origin(&fixture)) {
+        fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    fixture.server_origin = vec3(9.0f, 9.0f, 9.0f);
+    ASSERT_TRUE(break_combat_session_open(fixture.session, CONNECTION, fixture.shooter));
+    ASSERT_TRUE(deliver_pose(&fixture, CONNECTION, 1u, LEVEL, 1u,
+                             vec3(1.0f, 2.0f, 3.0f), vec3(0.0f, 0.0f, 2.0f)));
+    ASSERT_EQ(break_combat_session_pump_at(fixture.session, 8u, 1u, 16666667u), 1u);
+    ASSERT_EQ(fixture.origin_calls, 0u);
+    ASSERT_EQ(fixture.replicas.count, 1u);
+    const BreakProjectileReplicaEvent *spawn = &fixture.replicas.values[0];
+    ASSERT_EQ(spawn->kind, BREAK_PROJECTILE_REPLICA_SPAWN);
+    ASSERT_EQ(spawn->initial_position.e[0], 1.0f);
+    ASSERT_EQ(spawn->initial_position.e[1], 2.0f);
+    ASSERT_EQ(spawn->initial_position.e[2], 3.0f);
+    ASSERT_EQ(spawn->initial_direction.e[0], 0.0f);
+    ASSERT_EQ(spawn->initial_direction.e[1], 0.0f);
+    ASSERT_EQ(spawn->initial_direction.e[2], 2.0f);
+    fixture_destroy(&fixture);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(authenticated_open_connection_queues_fire_for_the_owner_pump);
     RUN_TEST(unopened_unauthenticated_and_old_level_requests_are_inert);
@@ -1928,4 +2143,9 @@ TEST_MAIN_BEGIN()
     RUN_TEST(projectile_replica_rebaseline_preserves_event_highwater);
     RUN_TEST(projectile_replica_new_kernel_can_restart_projectile_ids);
     RUN_TEST(projectile_replica_callbacks_cannot_reenter_session);
+    RUN_TEST(server_origin_replaces_client_origin_and_aims_at_claimed_hit);
+    RUN_TEST(tampered_client_origin_cannot_bypass_server_occlusion);
+    RUN_TEST(unregistered_origin_keeps_client_ray_unchanged);
+    RUN_TEST(origin_failure_nan_or_coincident_claim_rejects_without_firing);
+    RUN_TEST(projectile_path_ignores_server_origin);
 TEST_MAIN_END()

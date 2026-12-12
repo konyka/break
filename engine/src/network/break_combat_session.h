@@ -17,6 +17,8 @@ typedef void (*BreakCombatSessionProjectileEmitFn)(
     void *user, const BreakProjectileReplicaEvent *event);
 typedef BreakKernelError (*BreakCombatSessionVelocityFn)(
     void *user, Entity shooter, Vec3 *out_velocity);
+typedef BreakKernelError (*BreakCombatSessionOriginFn)(
+    void *user, Entity shooter, Vec3 *out_origin);
 
 typedef struct {
     BreakKernelProjectileSystem *system;
@@ -40,6 +42,8 @@ typedef struct BreakCombatSessionConfig {
     const BreakCombatProjectileConfig *projectile;
     BreakCombatSessionProjectileEmitFn emit_projectile;
     void *emit_projectile_user;
+    BreakCombatSessionOriginFn shooter_origin;
+    void *origin_user;
 } BreakCombatSessionConfig;
 
 typedef struct BreakCombatSessionStats {

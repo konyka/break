@@ -36,6 +36,8 @@ struct BreakCombatSession {
     void *emit_user;
     BreakCombatSessionProjectileEmitFn emit_projectile;
     void *emit_projectile_user;
+    BreakCombatSessionOriginFn shooter_origin;
+    void *origin_user;
     BreakSessionManager *manager;
     BreakCombatSlot *slots;
     usize max_connections;
@@ -49,6 +51,10 @@ struct BreakCombatSession {
     bool in_pump;
     bool in_advance;
 };
+
+static bool finite_vec3_local(Vec3 v) {
+    return isfinite(v.e[0]) && isfinite(v.e[1]) && isfinite(v.e[2]);
+}
 
 static BreakCombatSlot *find_slot(BreakCombatSession *session,
                                   BreakConnectionKey connection) {
@@ -201,6 +207,8 @@ BreakCombatSession *break_combat_session_create(const BreakCombatSessionConfig *
     session->emit_user = config->emit_user;
     session->emit_projectile = config->emit_projectile;
     session->emit_projectile_user = config->emit_projectile_user;
+    session->shooter_origin = config->shooter_origin;
+    session->origin_user = config->origin_user;
     session->max_connections = config->max_connections;
     session->level_generation = config->level_generation;
     session->pending_capacity = pending_capacity;
@@ -425,9 +433,32 @@ u32 break_combat_session_pump_at(BreakCombatSession *session, u32 budget,
                 pending->request = request;
                 session->stats.projectiles_launched++;
             } else {
+                Vec3 origin = request.origin;
+                Vec3 direction = request.direction;
+                f32 max_distance = request.max_distance;
+                if (session->shooter_origin) {
+                    Vec3 server_origin;
+                    if (session->shooter_origin(session->origin_user, slot->shooter,
+                                                &server_origin) != BREAK_KERNEL_OK ||
+                        !finite_vec3_local(server_origin)) {
+                        session->stats.rejected++;
+                        continue;
+                    }
+                    Vec3 unit = vec3_normalize(request.direction);
+                    Vec3 claimed = vec3_add(request.origin, vec3_scale(unit, request.max_distance));
+                    Vec3 delta = vec3_sub(claimed, server_origin);
+                    f32 length = vec3_len(delta);
+                    if (!finite_vec3_local(claimed) || !isfinite(length) || length <= 0.0f) {
+                        session->stats.rejected++;
+                        continue;
+                    }
+                    origin = server_origin;
+                    direction = vec3_scale(delta, 1.0f / length);
+                    max_distance = length;
+                }
                 BreakKernelCombatHitProvider provider = {session, raycast_with_identity};
-                result = break_kernel_combat_fire(session->kernel, slot->shooter, request.origin,
-                                                  request.direction, request.max_distance,
+                result = break_kernel_combat_fire(session->kernel, slot->shooter, origin,
+                                                  direction, max_distance,
                                                   request.view_tick, &provider, &shot);
                 if (result != BREAK_KERNEL_OK) {
                     session->stats.rejected++;
