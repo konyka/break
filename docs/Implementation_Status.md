@@ -16652,7 +16652,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **结果**：SPAWN 偏角 1.14705°（期望 1.14705°），继承速度核对 1 个，弹丸命中，连续 3 次相同；“projectile 不散布”“先继承后散布”两项变异 RED 后恢复 GREEN。CI Snowflake 选择 52→53（合同先改实际 RED）。
 - **fresh 门禁**（代码 HEAD `cb7598a0`）：未过滤 **677 = 673 PASS + 4 SKIP + 0 FAIL（408.3 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同，不计 PASS；fuzz **36/36**；ASan+UBSan/LSan 四个 spread/projectile loopback **4/4**。TSan **NOT RUN**；CI **NOT RUN**；macOS 53 仅配置。
 
-## 散布作用于服务端方向的真实回路（2026-12-12，测试与本地验证完成；fresh 门禁与推送 PENDING）
+## 散布作用于服务端方向的真实回路（2026-12-12，测试、本地验证与 fresh 门禁完成）
 
 - **内容**：仅测试与 CI 配置。新增 `test_core_app_network_combat_projectile_spread_tamper`：客户端起点侧移 2 m、方向重新指向同一声称点，与服务端方向差 20.1°；SPAWN 偏离服务端线 1.14722°（期望 1.14705°），偏离客户端方向 19.75°；弹丸命中。连续 2 次数值相同。
 - **变异**：散布施加在客户端方向时 RED；把客户端方向上的偏移平移到服务端方向的等效实现仍通过（0.006° 差），已在 parity 文档中说明。CI Snowflake 选择 53→54（合同先改实际 RED）。
+- **fresh 门禁**（代码 HEAD `c919155e`）：未过滤 **678 = 674 PASS + 4 SKIP + 0 FAIL（409.1 秒，-j3）**，新增项为 `test_core_app_network_combat_projectile_spread_tamper`，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **36/36**；ASan+UBSan/LSan 弹丸 spread_tamper、spread、origin_tamper、lifecycle 四个 loopback **4/4**。TSan **NOT RUN**；CI **NOT RUN**。
