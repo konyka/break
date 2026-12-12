@@ -2,7 +2,7 @@
 
 日期：2026-12-12
 
-状态：Tasks 1–3（Session、core_app 接线与真实回路、测试加固/变异/文档/CI）已实现，整分支终审修复后 Ready to merge，Task 4 fresh 全量/sanitizer 门禁已在代码 HEAD `4b07f149` 实测通过，见 §9；本验证提交不含自身 SHA，其精确 HEAD 的三项合同在提交后运行、结果不写入本提交，此前 PENDING；CI NOT RUN，推送 PENDING（主代理执行）。不是长期 CryENGINE parity 完成声明。
+状态：Tasks 1–3（Session、core_app 接线与真实回路、测试加固/变异/文档/CI）已实现，整分支终审修复后 Ready to merge，Task 4 fresh 全量/sanitizer 门禁已在代码 HEAD `4b07f149` 实测通过，见 §9；首轮交付已将 `origin/cryengine-behavior-parity` 从 `2b10771de8ff2b38e31f9bba0cd6bdb454d553cc` 普通 fast-forward 到验证提交 `c898552b68c699fcc51e0f698f527768caeaf908`，post-push `ls-remote` 一致；Actions 无行，CI **NOT RUN**（不是 PASS）；PR=`[]` 且未创建；无强推或 master 合并。验证提交精确 HEAD 三项合同 **3/3 PASS（173.20 秒）**。本最终状态提交不包含自身 SHA、不声称自身已推送，其精确 HEAD 须重跑三项合同后由主代理 fast-forward，此前 **PENDING**。不是长期 CryENGINE parity 完成声明。
 
 ## 1. 基线与范围
 
@@ -132,4 +132,9 @@ projectile 路径不调用该回调，保持客户端 origin/direction。这不�
 - 普通树重复：origin_tamper **0/20 失败**（每次 9.47–9.68 秒，几何数值与 ASan 相同）；`test_core_app_network_remote_projectile_production_lethal` **0/10 失败**（共 2.82 秒）。
 - no-tests：`build-remote-input-default-notests`（`ENGINE_BUILD_TESTS=OFF`，Snowflake OFF）重新配置并构建 `core_app` rc=0（3.77 秒）；`build-remote-input-snowflake-notests`（Debug，Snowflake/网络/加密 ON）rc=0（4.54 秒）；全量后默认 no-tests 复建 rc=0（0.23 秒）。
 - 仓库合同 `test_repo_naming_contract|test_source_encoding|test_ci_execution_semantics|test_core_app_naming_contract|test_break_kernel_target_contract|test_remote_ci_windows_contract`：**6/6（3.87 秒）**。
-- NOT RUN：生产全进程 Lua/core_app TSan 与真实两进程 TSan（已知 longjmp 边界）；CI（GitHub Actions）。macOS Snowflake 选择 50 项只是配置，未运行。验证提交精确 HEAD 的三项合同（`test_core_app_(crash_build_contract|contract_compat|ctest_config_contract)`）在提交后运行，此处 PENDING。推送 PENDING（主代理执行）。
+- NOT RUN：生产全进程 Lua/core_app TSan 与真实两进程 TSan（已知 longjmp 边界）；CI（GitHub Actions）。macOS Snowflake 选择 50 项只是配置，未运行。验证提交 `c898552b68c699fcc51e0f698f527768caeaf908` 精确 HEAD 的三项合同（`test_core_app_(crash_build_contract|contract_compat|ctest_config_contract)`）**3/3 PASS（173.20 秒）**。
+
+### 9.2 首轮交付
+
+- 首轮交付已将 `origin/cryengine-behavior-parity` 从 `2b10771de8ff2b38e31f9bba0cd6bdb454d553cc` 普通 fast-forward 到验证提交 `c898552b68c699fcc51e0f698f527768caeaf908`，post-push `ls-remote` 一致；Actions 无行，CI **NOT RUN**（不是 PASS）；PR=`[]` 且未创建；无强推或 master 合并。
+- 本最终状态提交不包含自身 SHA、不声称自身已推送，其精确 HEAD 须重跑三项合同后由主代理 fast-forward，此前 **PENDING**。
