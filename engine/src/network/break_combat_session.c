@@ -392,6 +392,26 @@ static bool emit_event(BreakCombatSession *session, BreakCombatEventKind kind,
     return true;
 }
 
+BreakKernelError break_combat_session_revive(BreakCombatSession *session, Entity target) {
+    if (!session) return BREAK_KERNEL_INVALID;
+    BreakNetEntityId target_id = 0u;
+    if (!entity_id(session, target, &target_id)) return BREAK_KERNEL_STALE;
+    if (session->next_event_id == UINT64_MAX) return BREAK_KERNEL_OVERLOAD;
+    BreakKernelDamageResult revived;
+    BreakKernelError result = break_kernel_combat_revive(session->kernel, target, &revived);
+    if (result != BREAK_KERNEL_OK) return result;
+    BreakCombatEvent event;
+    memset(&event, 0, sizeof(event));
+    (void)allocate_event_id(session, &event.event_id);
+    event.kind = BREAK_COMBAT_EVENT_REVIVE;
+    event.level_generation = session->level_generation;
+    event.transaction = revived.transaction;
+    event.target = target_id;
+    event.health = revived.health;
+    if (session->emit) session->emit(session->emit_user, &event);
+    return BREAK_KERNEL_OK;
+}
+
 static void emit_projectile_spawn(
     BreakCombatSession *session, BreakNetEntityId source_id,
     const BreakCombatFireRequest *request, const BreakKernelCombatShot *shot,

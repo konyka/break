@@ -95,6 +95,11 @@ bool break_combat_session_attach(BreakCombatSession *session,
                                  BreakSessionManager *manager);
 bool break_combat_session_open(BreakCombatSession *session,
                                BreakConnectionKey connection, Entity shooter);
+/* CGameRules::RevivePlayer, server side: revive a dead Actor in the kernel
+ * (max health, next combat transaction) and emit a REVIVE event to every
+ * client. A living Actor is REJECTED; an Actor the entity map does not know
+ * is rejected before the kernel changes; neither emits anything. */
+BreakKernelError break_combat_session_revive(BreakCombatSession *session, Entity target);
 bool break_combat_session_close(BreakCombatSession *session,
                                 BreakConnectionKey connection);
 u32 break_combat_session_pump(BreakCombatSession *session, u32 budget);

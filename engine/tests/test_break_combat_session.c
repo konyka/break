@@ -772,6 +772,63 @@ TEST(empty_magazine_and_dead_shooter_reject_without_mutating_fire_state) {
     fixture_destroy(&fixture);
 }
 
+/* CGameRules::RevivePlayer on the server: restore max health and tell every
+ * client with ClRevive. The Session revives a dead Actor in the kernel and
+ * emits a REVIVE event (weapon 0, the target's id, full health, the next
+ * combat transaction). A living or unknown Actor is rejected without an
+ * event, and the event id keeps rising after the DEATH. */
+TEST(revive_restores_a_dead_target_and_emits_revive) {
+    Fixture fixture;
+    if (!fixture_init(&fixture)) {
+        fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    ASSERT_EQ(break_combat_session_revive(fixture.session, fixture.target),
+              BREAK_KERNEL_REJECTED);
+    ASSERT_EQ(fixture.emitted.count, 0u);
+    BreakKernelDamage almost_lethal = {fixture.shooter, fixture.target, 1u, 93u};
+    BreakKernelDamageResult damage;
+    ASSERT_EQ(break_kernel_combat_apply_damage(fixture.kernel, &almost_lethal, &damage),
+              BREAK_KERNEL_OK);
+    ASSERT_TRUE(break_combat_session_open(fixture.session, CONNECTION, fixture.shooter));
+    ASSERT_TRUE(deliver(&fixture, CONNECTION, 1u, LEVEL, 1u));
+    ASSERT_EQ(break_combat_session_pump(fixture.session, 1u), 1u);
+    ASSERT_EQ(fixture.emitted.count, 3u);
+    ASSERT_EQ(fixture.emitted.values[2].kind, BREAK_COMBAT_EVENT_DEATH);
+    ASSERT_EQ(break_combat_session_revive(fixture.session, fixture.target), BREAK_KERNEL_OK);
+    ASSERT_EQ(fixture.emitted.count, 4u);
+    const BreakCombatEvent *revive = &fixture.emitted.values[3];
+    ASSERT_EQ(revive->kind, BREAK_COMBAT_EVENT_REVIVE);
+    ASSERT_EQ(revive->weapon_id, 0u);
+    ASSERT_EQ(revive->target, fixture.target_id);
+    ASSERT_EQ(revive->source, 0u);
+    ASSERT_EQ(revive->health, BREAK_KERNEL_DEFAULT_HEALTH);
+    ASSERT_EQ(revive->transaction, 3u);
+    ASSERT_EQ(revive->level_generation, LEVEL);
+    ASSERT_TRUE(revive->event_id > fixture.emitted.values[2].event_id);
+    ASSERT_EQ(revive->flags, 0u);
+    ASSERT_EQ(target_health(&fixture), BREAK_KERNEL_DEFAULT_HEALTH);
+    ASSERT_EQ(break_combat_session_revive(fixture.session, fixture.target),
+              BREAK_KERNEL_REJECTED);
+    ASSERT_EQ(fixture.emitted.count, 4u);
+    Entity unknown = {77u, 1u};
+    ASSERT_TRUE(break_combat_session_revive(fixture.session, unknown) != BREAK_KERNEL_OK);
+    /* an Actor the kernel knows but the entity map does not: rejected before
+     * the kernel revives it */
+    Entity unmapped = spawn_actor(fixture.kernel);
+    ASSERT_TRUE(entity_valid(unmapped));
+    BreakKernelDamage kill = {fixture.shooter, unmapped, 1u, 1000u};
+    ASSERT_EQ(break_kernel_combat_apply_damage(fixture.kernel, &kill, &damage), BREAK_KERNEL_OK);
+    ASSERT_EQ(break_combat_session_revive(fixture.session, unmapped), BREAK_KERNEL_STALE);
+    i32 unmapped_health = 1;
+    ASSERT_EQ(break_kernel_combat_health(fixture.kernel, unmapped, &unmapped_health),
+              BREAK_KERNEL_OK);
+    ASSERT_TRUE(unmapped_health <= 0);
+    ASSERT_EQ(break_combat_session_revive(NULL, fixture.target), BREAK_KERNEL_INVALID);
+    ASSERT_EQ(fixture.emitted.count, 4u);
+    fixture_destroy(&fixture);
+}
+
 TEST(lethal_hit_emits_shot_damage_then_exactly_one_death) {
     Fixture fixture;
     if (!fixture_init(&fixture)) {
@@ -2893,6 +2950,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(full_inboxes_drop_new_requests_but_allow_pending_duplicates);
     RUN_TEST(empty_magazine_and_dead_shooter_reject_without_mutating_fire_state);
     RUN_TEST(lethal_hit_emits_shot_damage_then_exactly_one_death);
+    RUN_TEST(revive_restores_a_dead_target_and_emits_revive);
     RUN_TEST(an_unmapped_hit_target_never_receives_damage);
     RUN_TEST(close_reopen_capacity_and_key_reuse_reset_authorization_and_replay);
     RUN_TEST(emitted_events_cannot_reenter_the_domain_pump);

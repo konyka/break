@@ -16780,3 +16780,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 ## Windows 物理 golden 尝试（2026-12-13，NOT RUN）
 
 - MinGW 交叉编译两项物理 golden 测试成功；wine 10.20 在无显示容器中 `wineboot --init` 超时、测试挂起，两次均无结果。Windows 逐位一致记为 NOT RUN。
+
+## 服务端复活事件（2026-12-13，Session 实现与本地验证完成；fresh 门禁与推送 PENDING）
+
+- **内容**：`break_combat_session_revive` 复活死亡 Actor 并发出 REVIVE。core_app 规则与生产回路未做。
+- **TDD**：新用例先 RED，`test_break_combat_session` 57/57；三项有效变异 RED 后恢复。

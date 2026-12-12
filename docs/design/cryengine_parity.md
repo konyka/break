@@ -790,3 +790,11 @@ core_app 启用散布时注册 `shooter_spread_state`：`CoreAppCombatBinding.us
 ### 后续：Windows 跨平台尝试（NOT RUN）
 
 在 Fedora 42 MinGW 容器中，`x86_64-w64-mingw32-gcc` 14.2（-O2、`-ffp-contract=off`）成功编译 `test_physics_extended_golden` 与 `test_physics_replay`（分别 215543 与 199057 字节）。用容器内安装的 wine 10.20 运行时，无显示环境下 `wineboot --init` 300 秒超时（rc 124），测试进程随后挂起，两次尝试都没有输出结果。因此 Windows（MinGW/wine、MSVC、实体机）的逐位一致仍为 **NOT RUN**，不从编译成功推断通过。CI 的 Windows MSVC/MinGW lane 会运行这些测试，但远端 Actions 至今为空。
+
+## 2026-12-13 实测：服务端复活事件（Session）
+
+`CRY-NETWORK-REVIVE-SESSION-001`：参考 `CGameRules::RevivePlayer`（`GameRules.cpp:849-899`）在服务端退出载具、停用架设武器、恢复满血（多人 100）、设置位置朝向、可选清空库存，然后 `NetReviveAt` 并以 `ClRevive` RMI 通知所有客户端；触发者是规则脚本（如 `InstantAction.Server:RequestRevive` 要求死亡超过 2.5 s，参考包 `Code/` 同级脚本目录下的 `Scripts/GameRules/InstantAction.lua:1084-1092`）。
+
+Break 新增 `break_combat_session_revive(session, target)`：目标必须在实体映射中（否则 STALE，kernel 不变），kernel `break_kernel_combat_revive` 恢复满血并推进 combat transaction（活着返回 REJECTED），随后发出 REVIVE 事件（weapon 0、source 0、target 为目标 id、health 为满血、事件 id 继续递增）。客户端镜像早已能接收 REVIVE（`core_app_remote_combat.c`），此前只有 canonical 测试对端会发。证据为 **source-derived + unit**：`revive_restores_a_dead_target_and_emits_revive` 先编译失败 RED，`test_break_combat_session` 57/57；三项变异（target 置 0、transaction 置 0、跳过映射检查）RED 后恢复，第三项最初未被抓到，补了“kernel 中存在但映射中没有的死亡 Actor”用例后 RED。
+
+未交付：core_app 没有复活规则（谁、何时触发，参考的 2.5 s 与重生点选择）、位置与朝向重置、库存清空、退出载具；生产服务端到生产客户端的 REVIVE 回路 NOT RUN。
