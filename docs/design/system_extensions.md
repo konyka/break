@@ -33,7 +33,7 @@ save 使用现有 `PlatformAtomicWriter`，int 用十进制、double 用 `%.17g`
 create 接收 `max_input_bytes`、`max_nodes`、`max_attributes`、`max_depth`、`max_text_bytes`，为主/暂存存储一次分配。根深度为 1。每轴都有调用方上限及硬上限：输入 1 MiB、节点 1024、属性 2048、深度 64、字符 arena 1 MiB。任何超限返回 `OVERLOAD`，不截断。
 
 - 支持单根 element、单/双引号属性、文本节点、注释和 `<?...?>`。mixed content 以有序 element/text 子节点保留。
-- 只解码 `amp`、`lt`、`gt`、`quot`、`apos` 五个预定义实体。DTD、`<!ENTITY`、自定义实体、数值实体、CDATA 和其它声明均拒绝；没有实体展开器。
+- 解码 `amp`、`lt`、`gt`、`quot`、`apos` 五个预定义实体和数值字符引用 `&#N;`/`&#xH;`（2026-12-13 起，见文末补充）。DTD、`<!ENTITY`、自定义实体、CDATA 和其它声明均拒绝；没有实体展开器。
 - 整个输入先做严格 UTF-8 校验，再按 XML 1.0 字符闭包检查解码后的码点：只接受 TAB/LF/CR、U+0020..U+D7FF、U+E000..U+FFFD、U+10000..U+10FFFF。overlong、surrogate、超出 Unicode、截断序列、NUL、C0 非法字符以及 U+FFFE/U+FFFF 均拒绝。
 - 拒绝重复属性、多根、根外非空白、未闭合/错配标签、非法名字和畸形注释。解析使用当前 element 的父索引，不递归、不分配临时栈。
 - 解析写入暂存树，只有完整成功才交换；失败保留旧文档。serialize 以父索引迭代遍历树，不递归；对五个特殊字符重新转义，容量不足时 `out_size=0`，失败后的输出缓冲内容不可作为文档使用。
@@ -380,3 +380,9 @@ PAL：`engine/src/platform/platform_dynamic.{h,c}`。管理器：`engine/src/sys
 - OVERLOAD 6 个：`Scripts/Network/wrld.xml`（453 KB）、`Scripts/Entities/Vehicles/def_vehicle.xml`、`HMMWV.xml`、`SCARTutorial.xml` 与两个 `Cover3.xml` 行为树，元素数 460–600，加上空白文本节点后超过 1024 节点硬上限。这是 Break 有意设定的有界资源上限，不是解析规则差异；需要读这类资源时应提高硬上限。
 - INVALID 2 个：Max 导出工具的 `AnimManager_export.xml`/`AnimManager_import.xml` 使用 `&#xA;`、`&#xD;` 数值字符引用，Break 不支持数值实体。它们是编辑器工具数据，不是运行时资源。
 以上路径相对参考包 `Code/` 同级的脚本目录与工具目录。
+
+## 补充（2026-12-13）：数值字符引用
+
+Expat 解码 XML 1.0 的 CharRef。`break_xml_parse` 现在在文本与属性值中解码 `&#` 十进制 `;` 和 `&#x` 十六进制 `;`（标记必须是小写 `x`，十六进制数字大小写均可），以 UTF-8 写出。码点必须满足与输入相同的 XML 字符闭包（TAB/LF/CR、U+0020..U+D7FF、U+E000..U+FFFD、U+10000..U+10FFFF）；空数字、非数字字符、缺少 `;`、`&#X`、超过 U+10FFFF（逐位累加时检查，避免 u32 回绕后误判为合法码点）均拒绝且保留旧文档。UTF-8 编码最多 4 字节，而最短的引用 `&#9;` 也是 4 字节，所以原地解码不会越过源长度。序列化不重建引用：解码后的 LF/CR 作为原字节写出，Break 解析时不做属性值空白规范化，往返保持字节相同（Expat 解析序列化结果时会把属性中的原始换行规范化为空格，这是 Break 序列化与参考读取之间的已知差异）。
+
+参考 XML 语料 56 个文件：OK 由 48 增至 50，两个 Max 导出工具文件（`AnimManager_*.xml`）现在可解析；只剩 6 个因 1024 节点硬上限 OVERLOAD。`test_break_xml` 新用例 `xml_decodes_character_references` 先 RED，15/15；四项变异（不检查码点闭包、不检查范围、接受大写 X、UTF-8 三/四字节边界错位）RED 后恢复，其中范围检查最初未被抓到，补了回绕到合法码点的 `&#4294967361;`、`&#x100000041;` 后 RED。

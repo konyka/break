@@ -748,3 +748,7 @@ Break 的 projectile 路径同样由速度和寿命决定射程，与此一致�
 ## 2026-12-13 实测：XML 开头 UTF-8 BOM
 
 `CRY-SYSTEM-XML-BOM-001`：参考 XML 读取经 Expat，接受开头 UTF-8 BOM；Break 修复前拒绝，导致参考 `LevelNames.xml` 与 Sandbox `manifest.xml` 解析失败。现在跳过开头一个 BOM。证据为 **source-derived + unit + 参考 XML 语料解析**（56 个文件中 OK 由 46 增至 48）；`test_break_xml` 新用例先 RED，两项变异（不跳过、跳过多个）RED 后恢复。仍有 6 个因节点硬上限 OVERLOAD、2 个工具文件因数值实体 INVALID，见 `system_extensions.md` 2026-12-13 补充。
+
+### 后续：XML 数值字符引用
+
+`CRY-SYSTEM-XML-CHARREF-001`：参考 Expat 解码 `&#N;`/`&#xH;`；Break 现在同样解码并按 XML 字符闭包校验。证据为 **source-derived + unit + 参考 XML 语料**（OK 48→50，剩余 6 个仅为节点硬上限）。四项变异 RED 后恢复。序列化写原字节、不重建引用，见 `system_extensions.md`。

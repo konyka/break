@@ -131,17 +131,20 @@ static u32 xml_utf8_codepoint(const u8 *data, usize *out_length) {
            ((u32)(data[2] & 0x3Fu) << 6u) | (u32)(data[3] & 0x3Fu);
 }
 
+static bool xml_codepoint_allowed(u32 codepoint) {
+    return (codepoint >= 0x20u && codepoint <= 0xD7FFu) ||
+           (codepoint >= 0xE000u && codepoint <= 0xFFFDu) ||
+           (codepoint >= 0x10000u && codepoint <= 0x10FFFFu) ||
+           codepoint == 0x09u || codepoint == 0x0Au || codepoint == 0x0Du;
+}
+
 static bool xml_input_characters_valid(const u8 *data, usize size) {
     usize offset = 0u;
     if (!break_system_utf8_valid((const char *)data, size)) return false;
     while (offset < size) {
         usize length;
         u32 codepoint = xml_utf8_codepoint(data + offset, &length);
-        if (!((codepoint >= 0x20u && codepoint <= 0xD7FFu) ||
-              (codepoint >= 0xE000u && codepoint <= 0xFFFDu) ||
-              (codepoint >= 0x10000u && codepoint <= 0x10FFFFu) ||
-              codepoint == 0x09u || codepoint == 0x0Au || codepoint == 0x0Du))
-            return false;
+        if (!xml_codepoint_allowed(codepoint)) return false;
         offset += length;
     }
     return true;
@@ -203,6 +206,56 @@ static BreakXmlStatus xml_store_raw(BreakXmlStorage *storage,
     return BREAK_XML_OK;
 }
 
+/* A character reference &#N; or &#xH; at data[0]; on success writes the
+ * UTF-8 bytes (at most 4, never more than the reference length) and sets
+ * the consumed length. */
+static bool xml_char_reference(const u8 *data, usize length, char *out,
+                               usize *out_written, usize *out_consumed) {
+    usize at = 2u;
+    u32 value = 0u;
+    bool hex = false;
+    usize digits = 0u;
+    if (length < 4u || data[0] != '&' || data[1] != '#') return false;
+    if (data[2] == 'x') {
+        hex = true;
+        at = 3u;
+    }
+    while (at < length && data[at] != ';') {
+        u8 c = data[at];
+        u32 digit;
+        if (c >= '0' && c <= '9') digit = (u32)(c - '0');
+        else if (hex && c >= 'a' && c <= 'f') digit = (u32)(c - 'a' + 10);
+        else if (hex && c >= 'A' && c <= 'F') digit = (u32)(c - 'A' + 10);
+        else return false;
+        value = value * (hex ? 16u : 10u) + digit;
+        if (value > 0x10FFFFu) return false;
+        digits++;
+        at++;
+    }
+    if (at >= length || digits == 0u || !xml_codepoint_allowed(value)) return false;
+    if (value < 0x80u) {
+        out[0] = (char)value;
+        *out_written = 1u;
+    } else if (value < 0x800u) {
+        out[0] = (char)(0xC0u | (value >> 6u));
+        out[1] = (char)(0x80u | (value & 0x3Fu));
+        *out_written = 2u;
+    } else if (value < 0x10000u) {
+        out[0] = (char)(0xE0u | (value >> 12u));
+        out[1] = (char)(0x80u | ((value >> 6u) & 0x3Fu));
+        out[2] = (char)(0x80u | (value & 0x3Fu));
+        *out_written = 3u;
+    } else {
+        out[0] = (char)(0xF0u | (value >> 18u));
+        out[1] = (char)(0x80u | ((value >> 12u) & 0x3Fu));
+        out[2] = (char)(0x80u | ((value >> 6u) & 0x3Fu));
+        out[3] = (char)(0x80u | (value & 0x3Fu));
+        *out_written = 4u;
+    }
+    *out_consumed = at + 1u;
+    return true;
+}
+
 static BreakXmlStatus xml_store_decoded(BreakXmlStorage *storage,
                                         const BreakXmlLimits *limits,
                                         const u8 *data, usize length,
@@ -233,7 +286,14 @@ static BreakXmlStatus xml_store_decoded(BreakXmlStorage *storage,
             text[written++] = '\'';
             source += 6u;
         } else {
-            return BREAK_XML_INVALID;
+            usize produced = 0u;
+            usize consumed = 0u;
+            if (!xml_char_reference(data + source, length - source, text + written, &produced,
+                                    &consumed)) {
+                return BREAK_XML_INVALID;
+            }
+            written += produced;
+            source += consumed;
         }
     }
     text[written] = '\0';

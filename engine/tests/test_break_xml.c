@@ -79,11 +79,62 @@ TEST(xml_accepts_a_leading_utf8_bom_only) {
     break_xml_destroy(doc);
 }
 
+/* Expat decodes decimal and hexadecimal character references; the
+ * reference animation tool XML stores line breaks as &#xA; and &#xD;. The
+ * referenced code point must be an XML character, the digits well formed,
+ * and the hexadecimal marker a lowercase x (XML 1.0 CharRef). */
+TEST(xml_decodes_character_references) {
+    const char *input = "<root a=\"x&#xA;y&#xd;z\" b=\"&#60;&#x3E;&#x41;\">&#20013;&#x1F600;&#9;</root>";
+    const char *bad[] = {
+        "<root>&#0;</root>",
+        "<root>&#x0;</root>",
+        "<root>&#xD800;</root>",
+        "<root>&#xFFFE;</root>",
+        "<root>&#x110000;</root>",
+        "<root>&#1;</root>",
+        "<root>&#;</root>",
+        "<root>&#x;</root>",
+        "<root>&#12a;</root>",
+        "<root>&#x12g;</root>",
+        "<root>&#99999999999;</root>",
+        "<root>&#4294967361;</root>",
+        "<root>&#x100000041;</root>",
+        "<root>&#x41</root>",
+        "<root>&# 65;</root>",
+        "<root>&#-65;</root>",
+        "<root>&#X41;</root>"
+    };
+    const char *name;
+    const char *value;
+    BreakXmlDocument *doc = create_default();
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(break_xml_parse(doc, input, strlen(input)), BREAK_XML_OK);
+    u32 root = break_xml_root(doc);
+    ASSERT_TRUE(break_xml_attribute(doc, root, 0u, &name, &value));
+    ASSERT_STR_EQ(value, "x\ny\rz");
+    ASSERT_TRUE(break_xml_attribute(doc, root, 1u, &name, &value));
+    ASSERT_STR_EQ(value, "<>A");
+    ASSERT_STR_EQ(break_xml_text(doc, break_xml_first_child(doc, root)),
+                  "\xE4\xB8\xAD\xF0\x9F\x98\x80\t");
+    char encoded[512];
+    usize written = 0u;
+    ASSERT_EQ(break_xml_serialize(doc, encoded, sizeof(encoded), &written), BREAK_XML_OK);
+    ASSERT_EQ(break_xml_parse(doc, encoded, written), BREAK_XML_OK);
+    root = break_xml_root(doc);
+    ASSERT_TRUE(break_xml_attribute(doc, root, 0u, &name, &value));
+    ASSERT_STR_EQ(value, "x\ny\rz");
+    for (u32 i = 0u; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        ASSERT_EQ(break_xml_parse(doc, bad[i], strlen(bad[i])), BREAK_XML_INVALID);
+        ASSERT_STR_EQ(break_xml_text(doc, break_xml_first_child(doc, break_xml_root(doc))),
+                      "\xE4\xB8\xAD\xF0\x9F\x98\x80\t");
+    }
+    break_xml_destroy(doc);
+}
+
 TEST(xml_rejects_dtd_and_entity_expansion) {
     const char *documents[] = {
         "<!DOCTYPE root [<!ENTITY x \"boom\">]><root>&x;</root>",
         "<root>&unknown;</root>",
-        "<root>&#60;</root>",
         "<root><![CDATA[text]]></root>",
         "<!DOCTYPE root><root/>"
     };
@@ -340,6 +391,7 @@ TEST(scene_writer_matches_global_attribute_closure) {
 TEST_MAIN_BEGIN()
     RUN_TEST(xml_parses_tree_entities_utf8_and_roundtrips);
     RUN_TEST(xml_accepts_a_leading_utf8_bom_only);
+    RUN_TEST(xml_decodes_character_references);
     RUN_TEST(xml_rejects_dtd_and_entity_expansion);
     RUN_TEST(xml_rejects_invalid_utf8_and_forbidden_characters);
     RUN_TEST(xml_serializes_max_depth_without_changing_structure);
