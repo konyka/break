@@ -776,3 +776,7 @@ core_app 启用散布时注册 `shooter_spread_state`：`CoreAppCombatBinding.us
 ## 2026-12-13 核实：插件加载不是 parity 缺口
 
 参考 `CSystem::LoadDynamiclibrary`（`SystemInit.cpp:366-395`）直接 `LoadLibrary`，既不验签也不验哈希。Break 的 SHA-256 白名单加载比参考严格，属于有意的安全边界（与 `CHECK_OWNER_REQUEST` 一节同理），不为对齐参考而放宽。详见 `system_extensions.md` 2026-12-13 补充。
+
+## 2026-12-13 核实：CryInput 平台范围
+
+参考 PC 版 CryInput 只有 Windows（DirectInput + XInput）和 Linux（SDL 键鼠，无手柄）两条后端（`CryInput.cpp:36-56`），另有 PS3/Xenon 主机后端。Break 的 Linux/Windows 范围与参考 PC 版相同，Linux 手柄和触摸超出参考；不是 parity 缺口。详见 `input_extended.md` 2026-12-13 补充。

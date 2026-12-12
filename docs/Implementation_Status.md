@@ -16760,3 +16760,7 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 ## CrySystem 插件加载核实（2026-12-13，仅文档）
 
 - 参考直接 `LoadLibrary`，没有签名或哈希校验；Break 的哈希白名单是更严格的安全边界，不是缺口。结论写入 `system_extensions.md` 与 `cryengine_parity.md`。
+
+## CryInput 平台范围核实（2026-12-13，仅文档）
+
+- 参考 PC 版只有 Windows DirectInput/XInput 与 Linux SDL 键鼠两条后端；Break 的范围相同，Linux 手柄与触摸超出参考。结论写入 `input_extended.md` 与 `cryengine_parity.md`。

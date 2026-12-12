@@ -113,3 +113,9 @@ Mutation checks deliberately break cancel, id generation, coordinate range check
 Native `XIDeviceEvent` fixtures injected down/move/up/cancel, out-of-window positions, id reuse, rejected batches, two XI2 devices, and wrapping OS timestamps into the same production XI2 handlers then called by the X11 event loop. XI2 source-identity mutations were also made to fail the focused suite for the intended reason. These tests and mutations are historical evidence only; the X11/XI2 production handlers and their dedicated tests were removed in 2.0.0 and are not claimed to execute now.
 
 Completion evidence distinguishes real implementation and fake/device tests from physical touchscreen, vibration feel, and Windows runtime validation, none of which is implied by unit-test success.
+
+## 补充（2026-12-13）：平台后端与参考的对照
+
+参考 `CryInput.cpp:36-56` 只有两条 PC 后端：`USE_DXINPUT` 时创建 `CDXInput`（Windows，DirectInput 键鼠加 `XInputDevice.cpp` 的 XInput 手柄与 `PS3PadWin.cpp`），`USE_LINUXINPUT` 时创建 `CLinuxInput`（`LinuxInput.cpp`，基于 SDL 1.x，只注册 `CLinuxKeyboardMouse`，没有手柄）；专用服务器用不处理输入的 `CBaseInput`。其余是 PS3 与 Xenon 主机后端。参考没有 macOS 或移动端输入后端，也没有触摸。
+
+因此“只实现 Linux 和 Windows 后端能支持的部分”与参考 PC 版的平台范围相同，不是 parity 缺口；Break 在 Linux 上另有 evdev 手柄与振动、Wayland/Win32 触摸，超出参考。主机后端（PS3/Xenon）不在 Break 目标平台内。
