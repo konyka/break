@@ -608,5 +608,5 @@ Step 5 已完成：验证提交 `526a5b04dc74c4b912501edb50eaedfb9097b533` 的�
 
 - TDD：`dead_chaser_stops_chasing` 先跑活着的对照（tick 1 到 39 位置有变化），再跑受伤对照（第一次 combat bind 时造成 99 点伤害，未死亡，每 tick 位置与活着时相同），最后造成 100 点伤害；实现前在“死亡后位置不变”的断言 RED，实现后 `test_core_app_runtime` **97/97**。受伤对照在评审后加入：把条件改成“生命低于上限即冻结”时它实际 RED。
 - 四个 combat loopback 在实现后、改合同前 RED（“changed the non-network trace”），改合同后 PASS；差异全部集中在死亡 tick 之后的 Chaser sim、皮肤 reload 和 skinned version。
-- lethal：普通树修复前同一循环 2/300 失败，修复后 **0/200**，服务端 `projectile_impacts=16 projectile_blocked=0`；注入 5/10/20 ms 延迟各 **0/10**（修复前 4/5）。
+- lethal：普通树修复前同一循环 2/300 失败，修复后 **0/200**（终版 `ff8f013d` 上 **0/1000**，另有一次 1/100 失败未能复现、现场被覆盖，原因未知），服务端 `projectile_impacts=16 projectile_blocked=0`；注入 5/10/20 ms 延迟各 **0/10**（修复前 4/5）。
 - 未覆盖：在第 15 发后人为加入 ≥100 ms 忙等时，测试仍以另一种形态失败（`closed=0 protocol_errors=1`、服务端 16/16 IMPACT），诊断显示等待第 16 发 RETIRE 时 `client_recv` 返回 −1、`receive_failed=1`、`errno=0`，具体失败点（TLS 读或时钟探测应答）未查明。它只在人为阻塞测试客户端时出现，普通树 200 次运行未出现，本切片未处理。
