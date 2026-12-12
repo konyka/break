@@ -412,6 +412,6 @@ whole-branch 评审未发现实现侧缺陷；agent-797 对计划 TSan 修复给
 
 ## 补充（2026-12-12）：projectile 发射起点由服务端结算
 
-注册 `shooter_origin` 回调后，projectile 分支与 hitscan 共用同一 helper：弹丸从服务端起点（User 位置 + `CORE_APP_COMBAT_EYE_HEIGHT`）发射，方向指向客户端声称命中点；速度、继承速度、寿命不变，飞行不在声称点截断，与 Cry `NetShootEx` 的 `Launch(pos, dir, vel)` 一致。BRPJ SPAWN 的初始位置与方向为服务端值。拒绝条件与 hitscan 相同，拒绝发生在占用 pending、继承速度和发射之前，不扣弹、不发事件、不标记 replay。未注册回调时行为不变。
+注册 `shooter_origin` 回调后，projectile 分支与 hitscan 共用同一 helper：弹丸从服务端起点（User 位置 + `CORE_APP_COMBAT_EYE_HEIGHT`）发射，方向指向客户端声称命中点；速度、继承速度、寿命不变，飞行不在声称点截断（仅此一点与 Cry `NetShootEx` 的 `Launch(pos, dir, vel)` 一致；继承速度使用射手完整速度，未按开火方向点积缩放，见保留缺口）。BRPJ SPAWN 的初始位置与方向为服务端值。拒绝条件与 hitscan 相同，拒绝发生在占用 pending、继承速度和发射之前，不扣弹、不发事件、不标记 replay。未注册回调时行为不变。
 
-保留缺口：射程上限、散布、准星辅助、`weaponPosition`/helper/动画枪口、回溯起点；Cry serverSpawn 弹药（Rocket、ExplosiveGrenade 等）经 `SvRequestShootEx` 沿用客户端参数，Break 尚无对应弹药类型。证据见 `cryengine_parity.md` 的 `CRY-NETWORK-PROJECTILE-SERVER-ORIGIN-001`（source-derived + Session unit + 测试客户端/真实 core_app 服务端两进程 Linux loopback）。生产 fire-only/remote fire 路径不检查起点，只靠既有数值回归。全量、sanitizer、HEAD 合同、CI 和推送 **PENDING**。
+保留缺口：射程上限、散布、准星辅助、`weaponPosition`/helper/动画枪口、回溯起点、继承速度按 `max(0, dot(v̂, dir))` 缩放（Cry `GetFiringVelocity`，`Single.cpp:2020-2055`）；Cry serverSpawn 弹药（Rocket、ExplosiveGrenade 等）经 `SvRequestShootEx` 沿用客户端参数，Break 尚无对应弹药类型。证据见 `cryengine_parity.md` 的 `CRY-NETWORK-PROJECTILE-SERVER-ORIGIN-001`（source-derived + Session unit + 测试客户端/真实 core_app 服务端两进程 Linux loopback）。生产 fire-only/remote fire 路径不检查起点，只靠既有数值回归。全量、sanitizer、HEAD 合同、CI 和推送 **PENDING**。

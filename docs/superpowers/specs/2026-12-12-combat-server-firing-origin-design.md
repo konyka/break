@@ -23,7 +23,7 @@
 参考根 `/home/timeshift/opensource/game_engine/CryENGINE_FullCode_PC_v3_1_2_1742/Code/Game/GameDll`。
 
 - `WeaponClientServer.cpp:134-164`（`RequestShoot`）：`:143,151` 按 `IsServerSpawn(pAmmoType) || forceExtended` 选择 RMI；`WeaponSystem.cpp:409-416` 读弹药 `serverspawn`；`Single.cpp:1632` 传 `forceExtended=false`。`Bullet.xml` 无 `serverspawn`，设为 1 的是 Rocket、ExplosiveGrenade、SCARGrenade、C4Explosive、HomingMissile 等。普通子弹因此走 `SvRequestShoot(pos, dir, hit, ph)`，只有 serverSpawn 弹药走 `SvRequestShootEx(pos, dir, vel, hit, ...)`。
-- `WeaponClientServer.cpp:418-466`（`SvRequestShoot`）：检查开火者存活；客户端 pos/dir 只用于给其他客户端做表现射线；本地非 listen 时调用 `NetShoot(params.hit, ph)`。
+- `WeaponClientServer.cpp:418-467`（`SvRequestShoot`）：检查开火者存活；客户端 pos/dir 只用于给其他客户端做表现射线；本地非 listen 时调用 `NetShoot(params.hit, ph)`。
 - `Single.cpp:2773-2780`（`NetShoot`）：`pos = NetGetFiringPos(hit)`、`dir = ApplySpread(NetGetFiringDir(hit, pos))`，即服务端起点 + 指向客户端声称命中点的方向。随后 `NetShootEx`（`:2783`）`SpawnAmmo` 并 `Launch`（`:2804,2818`），Bullet 注册为 `CBullet`（`WeaponSystem.cpp:124`）：Cry 的 hitscan 与子弹同走弹丸路径，弹丸会飞过客户端 `GetProbableHit`（`Single.cpp:1437`）命中点。
 - `Single.cpp:2058-2105`：`NetGetFiringPos` 取服务端角色移动状态的 `weaponPosition`（或武器 helper）；`NetGetFiringDir` 为 `(probableHit - firingPos).normalized()`。
 - `WeaponClientServer.cpp:470-495`（`SvRequestShootEx`）：仅 serverSpawn 弹药走这里，直接使用客户端 pos/dir/vel，不校验。

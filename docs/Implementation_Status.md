@@ -16591,9 +16591,9 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 ## Projectile 服务端发射起点（2026-12-12，Tasks 1–3 完成，终审与 fresh 门禁 PENDING）
 
 - **提交与范围**：`19d22cda`（Session 提取 `resolve_server_aim()`，hitscan 与 projectile 共用；注册回调时弹丸从服务端起点射向客户端声称命中点）、`f3ae4e21`（独立客户端 SPAWN 改为服务端规则校验，新增真实两进程 `test_core_app_network_combat_projectile_origin_tamper`），以及 Task 3 的测试改名与本文档提交。BRCF/BRCE/BRPJ wire、消息 id、registry、Snowflake pin 不变；core_app 无新接线（上一切片已注册回调）。
-- **行为**：BRPJ SPAWN `initial_position/initial_direction`、kernel launch 与 `pending->request` 均使用服务端值；速度、继承速度、寿命不变，飞行不在声称点截断（与 Cry `Launch` 一致）。回调失败、非 finite、方向退化、声称点非 finite 或与起点重合时，在占用 pending、继承速度和发射之前拒绝，不扣弹、不发事件、不标记 replay。未注册回调时行为逐位不变。
-- **测试**：`test_break_combat_session` 45/45（`projectile_completion_uses_server_launch_origin` 由服务端起点决定衰减，health 90 而非 98；`pending->request` 的 origin/direction 当前没有读取者）；tamper 篡改起点距服务端 SPAWN 2.906、匹配第 32 帧眼位误差 0、方向点积 1，Task 2 中连续 5 次相同。诚实模式无法区分起点来源；独立客户端按“一次一发”配对，同帧发射命中会误报失败。
+- **行为**：BRPJ SPAWN `initial_position/initial_direction`、kernel launch 与 `pending->request` 均使用服务端值；速度、继承速度、寿命不变，飞行不在声称点截断（仅此一点与 Cry `Launch` 一致；继承速度使用射手完整速度，未按开火方向点积缩放）。回调失败、非 finite、方向退化、声称点非 finite 或与起点重合时，在占用 pending、继承速度和发射之前拒绝，不扣弹、不发事件、不标记 replay。未注册回调时行为逐位不变。
+- **测试**：`test_break_combat_session` 46/46（新增不共线用例固定 SPAWN 方向来源；`projectile_completion_uses_server_launch_origin` 由服务端起点决定衰减，health 90 而非 98；`pending->request` 的 origin/direction 当前没有读取者）；tamper 篡改起点距服务端 SPAWN 2.906、匹配第 32 帧眼位误差 0、方向点积 1，Task 2 中连续 5 次相同。诚实模式无法区分起点来源；独立客户端按“一次一发”配对，要求发射帧 CSNP 先于 RETIRE 到达；服务端在 reactor 事件队列非空时暂缓 snapshot、8 槽 outbox 溢出会丢帧，二者都会让 RETIRE 时的校验误报失败，该校验同时覆盖 `combat_projectile`、`_drop`、`_lifecycle`（每次 16–21 发）；core_app 每 tick 先 advance 后 pump，不存在同帧发射并命中。
 - **定向变异**：删除弹丸替换、失败退回客户端起点、只替换 hitscan 三项实际 RED（第一、三项含 tamper 捕获），精确恢复 SHA-256 后 GREEN；`pending->request` 保存客户端副本实际全绿，记为不可观测（日志 `build-baseline/projectile-origin/`，未提交）。
 - **CI**：Snowflake 选择追加 `test_core_app_network_combat_projectile_origin_tamper`（50→51），`test_ci_execution_semantics` 同步名称与 51 计数（先改合同对旧 ci.yml 实际 RED）。macOS 51 仅配置。
-- **保留缺口**：射程上限、散布、准星辅助、`weaponPosition`/helper、回溯起点、serverSpawn 弹药类型。生产 fire-only/remote fire 路径不检查起点，只靠既有数值回归。
+- **保留缺口**：射程上限、散布、准星辅助、`weaponPosition`/helper、回溯起点、继承速度按开火方向点积缩放（Cry `GetFiringVelocity`）、serverSpawn 弹药类型。生产 fire-only/remote fire 路径不检查起点，只靠既有数值回归。
 - **PENDING**：整分支终审、未过滤全量、fuzz、ASan+UBSan/LSan、TSan、两种 no-tests、验证提交 HEAD 三项合同、CI、推送。证据条目 `CRY-NETWORK-PROJECTILE-SERVER-ORIGIN-001`；长期 CryENGINE parity 继续 active。
