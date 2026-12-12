@@ -821,4 +821,5 @@ git ls-remote origin refs/heads/cryengine-behavior-parity
 - 名称修正：实际 CTest 为 `test_core_app_remote_input`、`test_core_app_network_remote_input_fire`、`_fire_peer`、`_fire_reload`、`_fire_timeout`、`_fire_eof`；仓库合同实际名为 `test_core_app_naming_contract`、`test_repo_naming_contract`、`test_source_encoding`、`test_ci_execution_semantics`、`test_break_kernel_target_contract`（以 `ctest -N` 为准）。
 - fixture 修正：真实生产 fixture 为 `engine/tests/data/core_app_remote_fire_production.scenario`（tick 120 开火，原因见规格第 11.2 节）；Task 3 的 `core_app_remote_fire.scenario` 保持组件用途。
 - Task 5：四项变异全部实际 RED、SHA-256 精确恢复后 GREEN，详见规格第 11.3 节；CI Snowflake 选择 40→46 并同步 `test_ci_execution_semantics`；Step 6 focused+合同 19/19 PASS；文档已维护。Task 5 提交不预写自身 SHA。
+- 输入游标修复：`fix(core_app): replay remote input across skipped frames` 使首个 CSNP 之后的快照处理全部未处理的 `tick <= frame_id` 事件（规格 6.1、11.2）；组件 15/15，canonical/真实 remote input fire、actions、runtime 共 8/8 PASS。
 - Task 6：PENDING。

@@ -138,24 +138,27 @@ static BreakRuntimeError apply_event(CoreAppRemoteInput *input,
 BreakRuntimeError core_app_remote_input_accept_snapshot(
     CoreAppRemoteInput *input, const CoreAppSnapshot *snapshot) {
     bool tick_started = false;
-    u64 time_ms;
+    u32 started_tick = 0u;
     if (!input || !snapshot) return BREAK_RUNTIME_INVALID;
     if (!input->enabled) return BREAK_RUNTIME_OK;
     if (snapshot->frame_id == 0u) return BREAK_RUNTIME_INVALID;
     if (input->has_snapshot && snapshot->frame_id <= input->latest.frame_id) {
         return BREAK_RUNTIME_STALE;
     }
-    time_ms = snapshot->frame_id * input->scenario.fixed_dt_ns / 1000000u;
-    while (input->cursor < input->scenario.event_count &&
+    while (!input->has_snapshot && input->cursor < input->scenario.event_count &&
            input->scenario.events[input->cursor].tick < snapshot->frame_id) {
         const CoreAppScenarioEvent *event = &input->scenario.events[input->cursor++];
         if (event->kind == CORE_APP_SCENARIO_QUIT) input->stats.quit_requested = 1u;
     }
     while (input->cursor < input->scenario.event_count &&
-           input->scenario.events[input->cursor].tick == snapshot->frame_id) {
+           input->scenario.events[input->cursor].tick <= snapshot->frame_id) {
         const CoreAppScenarioEvent *event = &input->scenario.events[input->cursor];
-        BreakRuntimeError result = apply_event(input, event, &tick_started, time_ms);
+        u64 time_ms = (u64)event->tick * input->scenario.fixed_dt_ns / 1000000u;
+        BreakRuntimeError result;
+        if (tick_started && event->tick != started_tick) tick_started = false;
+        result = apply_event(input, event, &tick_started, time_ms);
         if (result != BREAK_RUNTIME_OK) return result;
+        if (tick_started) started_tick = event->tick;
         input->cursor++;
     }
     input->latest = *snapshot;

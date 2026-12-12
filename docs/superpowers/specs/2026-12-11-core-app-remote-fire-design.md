@@ -270,7 +270,7 @@ trace/stats 至少区分 fire 边沿、成功发送、匹配 SHOT 回执和等�
 
 - 身份：第 6.3 节最初设想的 User/Chaser index 1/2 与真实生产 CSNP 不符；实测正式服务端发送 ECS User `(2,1,1)`、Chaser `(3,1,2)`，实现和测试已按此修正，并加入旧 1/2 不得匹配的负回归。BRCE SHOT source 仍为持久 handle 1 的 AOI `4294967297`。
 - 生产 fixture：`engine/tests/data/core_app_remote_fire_production.scenario` 在 tick 120 开火，而非最初计划的 tick 25/300。tick 25 早于 50 ms launcher 轮询下的认证点（server tick 37–55）；tick 300 时 User 已下坠，弹道 blocked。Task 4 扫描 tick 90/120/150/170/180 命中，185/190/200/300 blocked。
-- 输入游标：`core_app_remote_input_accept_snapshot()` 对每个已接受 CSNP 都跳过 `tick < frame_id` 的未处理事件（只保留 quit），只应用 `tick == frame_id` 的事件；与 6.1 的“处理所有 `tick <= frame_id`”不同。若某输入 tick 恰好没有对应的已接受 CSNP，该输入被丢弃。当前生产回路实测未受影响，但这是开放跟进项，Task 5 未改代码。
+- 输入游标（已修复）：Task 5 时 `core_app_remote_input_accept_snapshot()` 对每个已接受 CSNP 都跳过 `tick < frame_id` 的未处理事件（只保留 quit），只应用 `tick == frame_id` 的事件，因此服务端帧跳跃时没有对应 CSNP 的输入 tick 会被丢弃。后续提交 `fix(core_app): replay remote input across skipped frames` 已按 6.1 修正：只有首个已接受 CSNP 跳过 `tick < frame_id`（quit 仍保留）；之后每个新 CSNP 按文件顺序应用全部未处理的 `tick <= frame_id` 事件，每个不同 tick 只调用一次 `core_app_input_begin_tick()`，`time_ms` 按事件自身 tick 计算，before/after 边沿逻辑不变。新增组件回归 `later_snapshots_replay_input_ticks_skipped_by_server_frames`（frame 1→5→9，tick 3/6 两发 seq 1/2、view_tick 5/9，tick 8 quit 后 ack 完成）与 `one_snapshot_replays_each_skipped_tick_in_order_with_own_edges`（tick 3 down、tick 4 重复 down+up 不多发，tick 5 新边沿），修复前实际 RED（fire_edges 0≠1、1≠2），修复后 `test_core_app_remote_input` 15/15。
 - `fire_timeouts`：Task 4 fix round 发现 `core_app_remote_aspect_write_stats(NULL, ...)` 清零 fire 尾部字段，改为 client 私有计数后写回；公开结构布局与 trace 未变。
 
 ### 11.3 Task 5 定向变异（实际构建运行）
