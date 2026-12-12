@@ -3093,4 +3093,4 @@ Chaser 位置同时是 object 1 皮肤资源的内容，冻结后不再触发 re
 
 散布载具座位：启用散布时，combat runtime 经 `CoreAppCombatBinding.user_in_vehicle`（`level->vehicle.occupied`）向 Session 报告 User 是否在载具中，在载具中时散布不按空中计。
 
-`--combat-auto-revive`（需 `--combat`，默认关）：Chaser 死亡超过 150 tick 后由服务端复活并广播 REVIVE，见 `cryengine_parity.md`“core_app 自动复活规则”。
+`--combat-auto-revive`（需 `--combat`，默认关）：Chaser 死亡超过 150 tick 后由服务端复活并广播 REVIVE，见 `cryengine_parity.md`“core_app 自动复活规则”。复活后 Chaser 回到关卡出生点并清空路径与避障状态，见“复活回到出生点”。

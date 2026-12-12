@@ -124,6 +124,8 @@ typedef struct CoreLevel {
     bool item_sound_live;
     f32 nav_heights[64];
     Vec3 chaser_position;
+    Vec3 chaser_spawn;
+    bool chaser_was_dead;
     BreakAiPath chase_path;
     BreakNavFollower follower;
     BreakSteerOccupancyState occupancy_state;
@@ -1315,7 +1317,8 @@ static BreakRuntimeError app_chaser_occupancy_steer(CoreLevel *level, u32 tick,
 }
 
 /* A dead Chaser is a disabled AI agent: it keeps its last position and no
- * longer perceives, plans or steers. */
+ * longer perceives, plans or steers. Once revived it restarts from its level
+ * spawn. */
 static BreakRuntimeError app_tick_chaser(CoreApp *app, u32 tick) {
     CoreLevel *level = app->level;
     i32 chaser_health = 0;
@@ -1324,9 +1327,20 @@ static BreakRuntimeError app_tick_chaser(CoreApp *app, u32 tick) {
         return BREAK_RUNTIME_STALE;
     }
     if (chaser_health <= 0) {
+        level->chaser_was_dead = true;
         BreakRuntimeError wall_result = app_add_sight_wall(level);
         if (wall_result != BREAK_RUNTIME_OK) return wall_result;
         return app_trace_chaser(app, tick);
+    }
+    if (level->chaser_was_dead) {
+        /* revived: back to the level spawn with a fresh chase */
+        level->chaser_was_dead = false;
+        level->chaser_position = level->chaser_spawn;
+        level->chaser_character = character_create(level->chaser_spawn, 0.4f, 1.0f);
+        memset(&level->chase_path, 0, sizeof(level->chase_path));
+        memset(&level->follower, 0, sizeof(level->follower));
+        memset(&level->occupancy_state, 0, sizeof(level->occupancy_state));
+        memset(&level->occupancy_gather, 0, sizeof(level->occupancy_gather));
     }
     Vec3 user_position;
     BreakRuntimeError result = core_app_simulation_user_position(level->simulation,
@@ -1445,6 +1459,7 @@ static BreakRuntimeError stage_ai(CoreLevel *candidate) {
         return BREAK_RUNTIME_FAILED;
     }
     candidate->chaser_position = agent.position;
+    candidate->chaser_spawn = agent.position;
     candidate->chaser_character = character_create(agent.position, 0.4f, 1.0f);
     candidate->chase_nav_version = break_ai_nav_version(candidate->ai);
     return BREAK_RUNTIME_OK;

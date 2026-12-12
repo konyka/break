@@ -3026,18 +3026,26 @@ typedef struct ChaserDeathProbe {
     bool died;
     u32 bind_calls;
     u32 unbind_calls;
+    u32 kill_at_bind;
+    u32 revive_at_bind;
+    bool revived;
 } ChaserDeathProbe;
 
 static bool chaser_death_bind(void *user, const CoreAppCombatBinding *binding) {
     ChaserDeathProbe *probe = (ChaserDeathProbe *)user;
     probe->bind_calls++;
-    if (probe->kill && !probe->killed) {
+    if (probe->kill && !probe->killed && probe->bind_calls >= probe->kill_at_bind) {
         BreakKernelDamage damage = {binding->user, binding->chaser, 1u, probe->damage};
         BreakKernelDamageResult outcome;
         memset(&outcome, 0, sizeof(outcome));
         probe->kill_result = break_kernel_combat_apply_damage(binding->actors, &damage, &outcome);
         probe->died = outcome.died;
         probe->killed = true;
+    }
+    if (probe->revive_at_bind != 0u && probe->bind_calls == probe->revive_at_bind) {
+        BreakKernelDamageResult outcome;
+        probe->revived = break_kernel_combat_revive(binding->actors, binding->chaser, &outcome) ==
+                         BREAK_KERNEL_OK;
     }
     return true;
 }
@@ -3256,6 +3264,64 @@ TEST(occupancy_steering_keeps_the_chaser_off_the_user) {
     ASSERT_TRUE(steer_min >= 0.4 - 0.01);
     ASSERT_TRUE(steer_min < 0.8);
     ASSERT_TRUE(steer_x[1] == base_x[1] && steer_z[1] == base_z[1]);
+}
+
+/* The reference rules revive moves the actor to a spawn point. A Chaser that
+ * comes back to life returns to its level spawn on the next tick and
+ * starts chasing again from there. */
+TEST(revived_chaser_returns_to_its_spawn) {
+    f64 alive_x[64];
+    f64 alive_z[64];
+    f64 x[64];
+    f64 z[64];
+    ChaserDeathProbe alive;
+    ChaserDeathProbe probe;
+    BreakRuntimeError result;
+    int exit_code = 0;
+    u32 last = 0u;
+    memset(&alive, 0, sizeof(alive));
+    memset(&probe, 0, sizeof(probe));
+    memset(alive_x, 0, sizeof(alive_x));
+    memset(alive_z, 0, sizeof(alive_z));
+    memset(x, 0, sizeof(x));
+    memset(z, 0, sizeof(z));
+    chaser_death_run(&alive, alive_x, alive_z, 64u, &last, &result, &exit_code);
+    ASSERT_EQ(result, BREAK_RUNTIME_OK);
+    probe.kill = true;
+    probe.damage = (u32)BREAK_KERNEL_DEFAULT_HEALTH;
+    probe.kill_at_bind = 15u;
+    probe.revive_at_bind = 25u;
+    chaser_death_run(&probe, x, z, 64u, &last, &result, &exit_code);
+    ASSERT_EQ(result, BREAK_RUNTIME_OK);
+    ASSERT_EQ(exit_code, 0);
+    ASSERT_EQ(last, 39u);
+    ASSERT_TRUE(probe.died);
+    ASSERT_TRUE(probe.revived);
+    /* alive until the kill, so the frozen position is away from the spawn */
+    u32 frozen = 0u;
+    for (u32 tick = 2u; tick <= 39u; ++tick) {
+        if (x[tick] == x[tick - 1u] && z[tick] == z[tick - 1u]) {
+            frozen = tick - 1u;
+            break;
+        }
+    }
+    ASSERT_TRUE(frozen >= 10u);
+    u32 moved = 0u;
+    for (u32 tick = frozen + 1u; tick <= 39u; ++tick) {
+        if (x[tick] != x[frozen] || z[tick] != z[frozen]) {
+            moved = tick;
+            break;
+        }
+    }
+    ASSERT_TRUE(moved > frozen + 5u);
+    ASSERT_TRUE(moved < 39u);
+    /* the first tick after the revive takes the living run's first step from
+     * the spawn, away from the frozen position */
+    ASSERT_TRUE(x[moved] == alive_x[1] && z[moved] == alive_z[1]);
+    ASSERT_TRUE(x[moved + 1u] == alive_x[2] && z[moved + 1u] == alive_z[2]);
+    f64 dx = x[moved] - x[frozen];
+    f64 dz = z[moved] - z[frozen];
+    ASSERT_TRUE(sqrt(dx * dx + dz * dz) > 0.1);
 }
 
 TEST(level_users_replay_requires_network_off) {
@@ -3610,6 +3676,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(level_users_record_replays_to_the_same_trace);
     RUN_TEST(dead_chaser_stops_chasing);
     RUN_TEST(occupancy_steering_keeps_the_chaser_off_the_user);
+    RUN_TEST(revived_chaser_returns_to_its_spawn);
     RUN_TEST(level_users_invalid_entries_are_dropped_and_not_recorded);
     RUN_TEST(level_users_replay_requires_network_off);
     RUN_TEST(level_users_record_requires_the_hook_pair);

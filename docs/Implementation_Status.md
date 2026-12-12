@@ -16798,3 +16798,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **内容**：`test_core_app_network_combat_revive`（生产服务端 + 独立客户端），REVIVE 在死亡后 151 帧到达，Aspect 满血；修复 REVIVE source 为 0 导致线格式编码失败的缺陷（`break_combat_session_revive` 增加 source 参数）。CI Snowflake 56→57。
 - **验证**：回路 3/3；阈值变异 RED 后恢复；Session 单元测试补编码断言，57/57。
 - **fresh 门禁**（代码 HEAD `0c72f148`）：未过滤 **684 = 680 PASS + 4 SKIP + 0 FAIL（416.8 秒，-j3）**，新增项为 `test_core_app_network_combat_revive`，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **37/37**；ASan+UBSan/LSan 回路与 `test_break_combat_session` **2/2**。TSan **NOT RUN**；CI **NOT RUN**。
+
+## 复活回到出生点（2026-12-13，实现与本地验证完成，fresh 门禁与推送 PENDING）
+
+- **内容**：Chaser 复活后回到关卡出生点，清空路径与避障状态后重新追击。重生点选择、朝向、库存、载具未做。
+- **验证**：`revived_chaser_returns_to_its_spawn`，`test_core_app_runtime` 100/100；去掉位置重置的变异 RED 后恢复。

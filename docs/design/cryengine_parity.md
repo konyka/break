@@ -801,7 +801,7 @@ Break 新增 `break_combat_session_revive(session, target)`：目标必须在实
 
 ### 后续：core_app 自动复活规则
 
-`core_app --combat-auto-revive`（需 `--combat`，默认关）：combat runtime 在 DEATH 事件指向 Chaser 时记下当前 tick，此后第一个距死亡超过 150 tick（60 Hz 下 2.5 s，对应参考 `InstantAction.Server:RequestRevive` 的 `_time - death_time > 2.5`）的 combat tick 调用 `break_combat_session_revive`，恢复满血、写回 Aspect 并广播 REVIVE；换关卡（unbind）清除死亡状态。参考的复活由客户端请求或旁观模式切换触发，Break 由服务端计时直接触发，这一点不同；重生点选择、位置朝向重置、清空库存、退出载具都未实现，Chaser 复活后留在死亡位置。
+`core_app --combat-auto-revive`（需 `--combat`，默认关）：combat runtime 在 DEATH 事件指向 Chaser 时记下当前 tick，此后第一个距死亡超过 150 tick（60 Hz 下 2.5 s，对应参考 `InstantAction.Server:RequestRevive` 的 `_time - death_time > 2.5`）的 combat tick 调用 `break_combat_session_revive`，恢复满血、写回 Aspect 并广播 REVIVE；换关卡（unbind）清除死亡状态。参考的复活由客户端请求或旁观模式切换触发，Break 由服务端计时直接触发，这一点不同；重生点选择、位置朝向重置、清空库存、退出载具都未实现，Chaser 复活后留在死亡位置（位置重置后来由“复活回到出生点”补上）。
 
 证据为 **unit + component**：`runtime_auto_revive_revives_the_chaser_after_two_and_a_half_seconds`（第 150 tick 仍为 -5，第 151 tick 为满血且 Aspect 一致；关闭时保持 -5）先编译失败 RED，`test_core_app_combat` 29/29；两项变异（`>` 改 `>=`、忽略开关）RED 后恢复；help 合同先 RED 后 GREEN。生产服务端到生产客户端的 REVIVE 真实回路仍 NOT RUN。
 
@@ -812,3 +812,9 @@ Break 新增 `break_combat_session_revive(session, target)`：目标必须在实
 做真实回路时发现 Session 的第一版 REVIVE 事件 source 为 0，而 BRCE 线格式要求 source 非零，`break_combat_session_publish` 编码失败，客户端什么都收不到（单元测试只检查了回调里的事件，没有走编码）。修复：`break_combat_session_revive` 增加 `source` 参数（core_app 传唯一的射手 User），并在单元测试里对 REVIVE 事件调用 `break_combat_event_encode` 断言成功。变异：把复活阈值乘 100 时真实回路 RED，恢复后 GREEN。CI Snowflake 选择 56→57（合同先改实际 RED）。
 
 仍未交付：重生点选择与位置朝向重置、库存清空、退出载具；正式 `core_app --connect` 客户端的 REVIVE 回路（此处是独立测试客户端）。
+
+### 后续：复活回到出生点
+
+参考 `CGameRules::RevivePlayer` 复活时设置位置与朝向（重生点）。core_app 的 Chaser 复活后，第一个存活的 AI tick 把位置和角色控制器放回关卡出生点（`stage_ai` 记下的 agent 初始位置），并清空旧路径、路径跟随器和占用避障状态，从出生点重新追击；感知黑板保留。Break 只有一个固定出生点，没有参考的重生点选择（队伍、距离敌对者的打分）。
+
+证据为 **component**：`revived_chaser_returns_to_its_spawn` 在第 15 次 bind 击杀、第 25 次 bind 复活，断言死亡期间位置冻结、复活后第一帧与存活对照的第 1 帧逐位相同（同为出生点起步），第二帧也与对照第 2 帧相同，且离冻结位置超过 0.1 m。实现先写、测试第一版因为设计错误（第一帧就击杀，冻结点与出生点无法区分）失败，改为延后击杀后通过；变异（去掉位置重置）RED 后恢复 GREEN。仍未交付：重生点选择、朝向、库存清空、退出载具。
