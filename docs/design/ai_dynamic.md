@@ -197,4 +197,4 @@ core_app 的 Chaser 在 Actor 生命 ≤ 0 后不再感知、寻路或转向，�
 
 ## 补充（2026-12-13）：转向邻居收集
 
-`break_steer_occupancy_gather` 移植 `NavigateAroundObjects`（`Puppet.cpp:2620-2662`）的收集部分：转向启用时，距上次收集超过 0.5 s 或刚从未启用变为启用才重建列表；圆柱从 agent 位置向上 2.5 m，半径为 `min(2.5, 到路径终点的距离)`；跳过自身，最多保留 10 个，按候选顺序。参考用物理 `PrimitiveWorldIntersection` 让圆柱与实体几何求交，Break 改为“候选竖直范围与圆柱重叠，且 XZ 距离不超过圆柱半径加候选半径”，所以收集到的集合在几何细节上与参考不同；实体是否 active/enabled、`GetNavInteraction` 的敌我与体型规则（玩家导航者忽略一切、小型 agent 绕开所有 agent 等）由调用方决定。转向未启用时不收集，保留旧列表。`test_break_steer_occupancy` 17/17；四项变异（去掉“刚启用”条件、不限 2.5 m、高度条件改为“与”、不加候选半径）RED 后恢复，其中高度变异第一次因未使用变量编译失败，结果无效未计入。
+`break_steer_occupancy_gather` 移植 `NavigateAroundObjects`（`Puppet.cpp:2620-2662`）的收集部分：转向启用时，距上次收集超过 0.5 s 或刚从未启用变为启用才重建列表；圆柱从 agent 位置向上 2.5 m，半径为 `min(2.5, 到路径终点的距离)`；跳过自身，最多保留 10 个，按候选顺序。参考用物理 `PrimitiveWorldIntersection` 让圆柱与实体几何求交，Break 改为“候选竖直范围与圆柱重叠，且 XZ 距离不超过圆柱半径加候选半径”，所以收集到的集合在几何细节上与参考不同；实体是否 active/enabled、`GetNavInteraction` 的敌我与体型规则（参考类型 AIOBJECT_PLAYER 的导航者忽略一切、小型 agent 绕开所有 agent 等）由调用方决定。转向未启用时不收集，保留旧列表。`test_break_steer_occupancy` 17/17；四项变异（去掉“刚启用”条件、不限 2.5 m、高度条件改为“与”、不加候选半径）RED 后恢复，其中高度变异第一次因未使用变量编译失败，结果无效未计入。
