@@ -60,6 +60,12 @@ typedef struct BreakKernelWeaponDesc {
     u32 reload_ticks;      /* >= 1 */
     f32 damage_drop_per_meter;
     f32 damage_drop_min_distance;
+    /* CSingle spread, in degrees; all zero disables spread. */
+    f32 spread_min;
+    f32 spread_max;
+    f32 spread_attack;
+    f32 spread_speed_m;  /* degrees per m/s of shooter speed */
+    f32 recoil_decay;    /* seconds; the spread decay uses the recoil decay */
 } BreakKernelWeaponDesc;
 
 typedef struct BreakKernelFireIntent {
@@ -205,6 +211,19 @@ BreakKernelError break_kernel_weapon_fire(BreakKernel *kernel, Entity entity,
                                       BreakKernelFireIntent *out_intent);
 BreakKernelError break_kernel_weapon_ammo(const BreakKernel *kernel, Entity entity,
                                       u32 *out_magazine);
+/* One CSingle::UpdateRecoil spread step: adds attack if the weapon fired
+ * since the last step, subtracts frame_seconds*(max-min)/recoil_decay and
+ * clamps to [min,max]; attack 0 keeps min. Then clears the fired flag. */
+BreakKernelError break_kernel_weapon_spread_update(BreakKernel *kernel, Entity entity,
+                                                   f32 frame_seconds);
+/* CSingle::GetSpread without stance/rotation: spread + |velocity|*speed_m. */
+BreakKernelError break_kernel_weapon_spread(const BreakKernel *kernel, Entity entity,
+                                            Vec3 shooter_velocity, f32 *out_degrees);
+/* CSingle::ApplySpread on a unit Y-up direction. rx and rz are the random
+ * offsets already shifted by -0.5, each in [-0.5,0.5]. Spread 0 returns the
+ * direction unchanged. */
+BreakKernelError break_kernel_apply_spread(Vec3 direction, f32 spread_degrees,
+                                           f32 rx, f32 rz, Vec3 *out_direction);
 
 BreakKernelActionMap *break_kernel_action_map_create(void);
 void break_kernel_action_map_destroy(BreakKernelActionMap *map);

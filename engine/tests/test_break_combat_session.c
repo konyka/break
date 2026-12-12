@@ -272,7 +272,7 @@ static bool fixture_init_configured(Fixture *fixture, BreakNetReactor *reactor,
     fixture->shooter = spawn_actor(fixture->kernel);
     fixture->target = spawn_actor(fixture->kernel);
     BreakKernelItemDesc ammo = {1u, 1000u};
-    BreakKernelWeaponDesc weapon = {1u, 1u, damage, 32u, 0u, 1u, 0.0f, 0.0f};
+    BreakKernelWeaponDesc weapon = {1u, 1u, damage, 32u, 0u, 1u, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     weapon.damage_drop_per_meter = fixture->damage_drop_per_meter;
     weapon.damage_drop_min_distance = fixture->damage_drop_min_distance;
     if (!entity_valid(fixture->shooter) || !entity_valid(fixture->target) ||
@@ -1136,7 +1136,7 @@ TEST(rebaseline_clears_old_level_queues_and_authorization_without_reusing_event_
     Entity new_shooter = spawn_actor(new_kernel);
     Entity new_target = spawn_actor(new_kernel);
     BreakKernelItemDesc ammo = {1u, 1000u};
-    BreakKernelWeaponDesc weapon = {1u, 1u, 7u, 32u, 0u, 1u, 0.0f, 0.0f};
+    BreakKernelWeaponDesc weapon = {1u, 1u, 7u, 32u, 0u, 1u, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     ASSERT_EQ(break_kernel_item_define(new_kernel, &ammo), BREAK_KERNEL_OK);
     ASSERT_EQ(break_kernel_weapon_define(new_kernel, &weapon), BREAK_KERNEL_OK);
     ASSERT_EQ(break_kernel_weapon_equip(new_kernel, new_shooter, 1u), BREAK_KERNEL_OK);
@@ -1439,7 +1439,7 @@ TEST(projectile_rebaseline_clears_old_domain_and_resizes_pending) {
     Entity new_shooter = spawn_actor(new_kernel);
     Entity new_target = spawn_actor(new_kernel);
     BreakKernelItemDesc ammo = {1u, 1000u};
-    BreakKernelWeaponDesc weapon = {1u, 1u, 7u, 32u, 0u, 1u, 0.0f, 0.0f};
+    BreakKernelWeaponDesc weapon = {1u, 1u, 7u, 32u, 0u, 1u, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     ASSERT_EQ(break_kernel_item_define(new_kernel, &ammo), BREAK_KERNEL_OK);
     ASSERT_EQ(break_kernel_weapon_define(new_kernel, &weapon), BREAK_KERNEL_OK);
     ASSERT_EQ(break_kernel_weapon_equip(new_kernel, new_shooter, 1u), BREAK_KERNEL_OK);
@@ -1934,7 +1934,7 @@ TEST(projectile_replica_new_kernel_can_restart_projectile_ids) {
     Entity new_shooter = spawn_actor(new_kernel);
     Entity new_target = spawn_actor(new_kernel);
     BreakKernelItemDesc ammo = {1u, 1000u};
-    BreakKernelWeaponDesc weapon = {1u, 1u, 7u, 32u, 0u, 1u, 0.0f, 0.0f};
+    BreakKernelWeaponDesc weapon = {1u, 1u, 7u, 32u, 0u, 1u, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     ASSERT_EQ(break_kernel_item_define(new_kernel, &ammo), BREAK_KERNEL_OK);
     ASSERT_EQ(break_kernel_weapon_define(new_kernel, &weapon), BREAK_KERNEL_OK);
     ASSERT_EQ(break_kernel_weapon_equip(new_kernel, new_shooter, 1u), BREAK_KERNEL_OK);

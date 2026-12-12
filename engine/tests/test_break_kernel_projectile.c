@@ -80,7 +80,7 @@ static bool projectile_fixture_init_drop(ProjectileFixture *fixture, u32 capacit
     fixture->shooter = spawn_actor(fixture->kernel);
     fixture->target = spawn_actor(fixture->kernel);
     BreakKernelItemDesc ammo = {1u, 1000u};
-    BreakKernelWeaponDesc weapon = {1u, 1u, damage, 32u, 0u, 1u, 0.0f, 0.0f};
+    BreakKernelWeaponDesc weapon = {1u, 1u, damage, 32u, 0u, 1u, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     weapon.damage_drop_per_meter = drop;
     weapon.damage_drop_min_distance = minimum;
     if (!entity_valid(fixture->shooter) || !entity_valid(fixture->target) ||

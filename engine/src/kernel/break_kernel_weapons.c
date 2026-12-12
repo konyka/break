@@ -35,6 +35,8 @@ static void clear_weapon(BreakKernelActor *actor) {
     actor->next_fire_tick = 0;
     actor->reload_finish_tick = 0;
     actor->reloading = false;
+    actor->spread = 0.0f;
+    actor->fired = false;
 }
 
 static void clear_equipment(BreakKernelActor *actor) {
@@ -42,6 +44,8 @@ static void clear_equipment(BreakKernelActor *actor) {
     actor->magazine = 0;
     actor->reload_finish_tick = 0;
     actor->reloading = false;
+    actor->spread = 0.0f;
+    actor->fired = false;
 }
 
 void break_kernel_weapons_on_despawn(BreakKernel *kernel, u32 slot) {
@@ -76,6 +80,16 @@ BreakKernelError break_kernel_weapon_define(BreakKernel *kernel, const BreakKern
         !isfinite(desc->damage_drop_min_distance) || !isfinite(minimum_squared)) {
         return BREAK_KERNEL_INVALID;
     }
+    const f32 spread_values[5] = {desc->spread_min, desc->spread_max, desc->spread_attack,
+                                  desc->spread_speed_m, desc->recoil_decay};
+    for (u32 i = 0; i < 5u; ++i) {
+        if (!isfinite(spread_values[i]) || spread_values[i] < 0.0f) {
+            return BREAK_KERNEL_INVALID;
+        }
+    }
+    if (desc->spread_attack > 0.0f && !(desc->recoil_decay > 0.0f)) {
+        return BREAK_KERNEL_INVALID;
+    }
     kernel->weapons[desc->weapon_id] = *desc;
     return BREAK_KERNEL_OK;
 }
@@ -102,6 +116,7 @@ BreakKernelError break_kernel_weapon_equip(BreakKernel *kernel, Entity entity, u
     clear_equipment(actor);
     actor->weapon_id = weapon_id;
     actor->magazine = 0;
+    actor->spread = kernel->weapons[weapon_id].spread_min;
     return BREAK_KERNEL_OK;
 }
 
@@ -243,6 +258,7 @@ BreakKernelError break_kernel_weapon_fire(BreakKernel *kernel, Entity entity, Br
     u64 sequence = kernel->fire_sequence + 1u;
     actor->magazine--;
     actor->next_fire_tick = next_fire_tick;
+    actor->fired = true;
     kernel->fire_sequence = sequence;
     out_intent->shooter = entity;
     out_intent->weapon_id = actor->weapon_id;
@@ -264,5 +280,133 @@ BreakKernelError break_kernel_weapon_ammo(const BreakKernel *kernel, Entity enti
         return equipped;
     }
     *out_magazine = kernel->actors[slot].magazine;
+    return BREAK_KERNEL_OK;
+}
+
+/* CLAMP from the reference TArray.h: below mn gives mn, otherwise below mx
+ * keeps x, otherwise mx (so mn > mx yields mx). */
+static f32 spread_clamp(f32 x, f32 mn, f32 mx) {
+    return x < mn ? mn : (x < mx ? x : mx);
+}
+
+BreakKernelError break_kernel_weapon_spread_update(BreakKernel *kernel, Entity entity,
+                                                   f32 frame_seconds) {
+    if (!kernel || !isfinite(frame_seconds) || frame_seconds < 0.0f) {
+        return BREAK_KERNEL_INVALID;
+    }
+    if (!break_kernel_is_owner(kernel)) {
+        return BREAK_KERNEL_REJECTED;
+    }
+    u32 slot = 0;
+    BreakKernelError equipped = equipped_slot(kernel, entity, &slot);
+    if (equipped != BREAK_KERNEL_OK) {
+        return equipped;
+    }
+    BreakKernelActor *actor = &kernel->actors[slot];
+    const BreakKernelWeaponDesc *weapon = &kernel->weapons[actor->weapon_id];
+    f32 next = weapon->spread_min;
+    if (weapon->spread_attack > 0.0f) {
+        f32 add = actor->fired ? weapon->spread_attack : 0.0f;
+        f32 sub = frame_seconds * (weapon->spread_max - weapon->spread_min) /
+                  weapon->recoil_decay;
+        next = spread_clamp(actor->spread + (add - sub), weapon->spread_min,
+                            weapon->spread_max);
+        if (!isfinite(next)) {
+            return BREAK_KERNEL_INVALID;
+        }
+    }
+    actor->spread = next;
+    actor->fired = false;
+    return BREAK_KERNEL_OK;
+}
+
+BreakKernelError break_kernel_weapon_spread(const BreakKernel *kernel, Entity entity,
+                                            Vec3 shooter_velocity, f32 *out_degrees) {
+    if (!kernel || !out_degrees || !isfinite(shooter_velocity.e[0]) ||
+        !isfinite(shooter_velocity.e[1]) || !isfinite(shooter_velocity.e[2])) {
+        return BREAK_KERNEL_INVALID;
+    }
+    if (!break_kernel_is_owner(kernel)) {
+        return BREAK_KERNEL_REJECTED;
+    }
+    u32 slot = 0;
+    BreakKernelError equipped = equipped_slot(kernel, entity, &slot);
+    if (equipped != BREAK_KERNEL_OK) {
+        return equipped;
+    }
+    const BreakKernelActor *actor = &kernel->actors[slot];
+    const BreakKernelWeaponDesc *weapon = &kernel->weapons[actor->weapon_id];
+    f32 speed = sqrtf(shooter_velocity.e[0] * shooter_velocity.e[0] +
+                      shooter_velocity.e[1] * shooter_velocity.e[1] +
+                      shooter_velocity.e[2] * shooter_velocity.e[2]);
+    f32 spread = speed * weapon->spread_speed_m + actor->spread;
+    if (!isfinite(spread)) {
+        return BREAK_KERNEL_INVALID;
+    }
+    *out_degrees = spread;
+    return BREAK_KERNEL_OK;
+}
+
+BreakKernelError break_kernel_apply_spread(Vec3 direction, f32 spread_degrees,
+                                           f32 rx, f32 rz, Vec3 *out_direction) {
+    if (!out_direction || !isfinite(spread_degrees) || spread_degrees < 0.0f ||
+        !(rx >= -0.5f && rx <= 0.5f) || !(rz >= -0.5f && rz <= 0.5f) ||
+        !isfinite(direction.e[0]) || !isfinite(direction.e[1]) || !isfinite(direction.e[2])) {
+        return BREAK_KERNEL_INVALID;
+    }
+    f32 length = sqrtf(direction.e[0] * direction.e[0] + direction.e[1] * direction.e[1] +
+                       direction.e[2] * direction.e[2]);
+    if (!(length > 0.0f) || !isfinite(length)) {
+        return BREAK_KERNEL_INVALID;
+    }
+    if (spread_degrees == 0.0f) {
+        *out_direction = direction;
+        return BREAK_KERNEL_OK;
+    }
+    /* Break (x, y-up, z) as the reference Z-up frame: (x, -z, y). */
+    f32 vx = direction.e[0] / length;
+    f32 vy = -direction.e[2] / length;
+    f32 vz = direction.e[1] / length;
+    /* Matrix33::SetRotationVDir */
+    f32 m00 = 1.0f, m01 = 0.0f, m10 = 0.0f, m11 = 0.0f, m20 = 0.0f, m21 = vz, m22 = 0.0f;
+    f64 l = sqrt((f64)vx * vx + (f64)vy * vy);
+    if (l > 0.0001) {
+        f64 xl = -vx / l;
+        f64 yl = vy / l;
+        m00 = (f32)yl;
+        m01 = vx;
+        m10 = (f32)xl;
+        m11 = vy;
+        m20 = 0.0f;
+        m21 = vz;
+        m22 = (f32)l;
+    }
+    /* Ang3(Matrix33) */
+    f32 m20_clamped = -m20 > 1.0f ? 1.0f : (-m20 < -1.0f ? -1.0f : -m20);
+    f32 ay = asinf(m20_clamped);
+    f32 ax;
+    f32 az;
+    if (fabsf(fabsf(ay) - 3.14159265358979323846f * 0.5f) < 0.01f) {
+        ax = 0.0f;
+        az = atan2f(-m01, m11);
+    } else {
+        ax = atan2f(m21, m22);
+        az = atan2f(m10, m00);
+    }
+    f32 radians = spread_degrees * (3.14159265358979323846f / 180.0f);
+    ax += rx * radians;
+    az += rz * radians;
+    /* Matrix33::SetRotationXYZ, column 1 */
+    f32 sx = sinf(ax), cx = cosf(ax);
+    f32 sy = sinf(ay), cy = cosf(ay);
+    f32 sz = sinf(az), cz = cosf(az);
+    f32 c0 = sy * cz * sx - cx * sz;
+    f32 c1 = sy * sz * sx + cx * cz;
+    f32 c2 = cy * sx;
+    f32 n = sqrtf(c0 * c0 + c1 * c1 + c2 * c2);
+    if (!(n > 0.0f) || !isfinite(n)) {
+        return BREAK_KERNEL_INVALID;
+    }
+    *out_direction = vec3(c0 / n, c2 / n, -c1 / n);
     return BREAK_KERNEL_OK;
 }

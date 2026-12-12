@@ -464,7 +464,7 @@ static bool runtime_weapon_prepare(BreakKernel *kernel, Entity user, Entity chas
     }
     BreakKernelWeaponDesc weapon = {CORE_APP_COMBAT_WEAPON, CORE_APP_COMBAT_AMMO,
                                     CORE_APP_COMBAT_DAMAGE, CORE_APP_COMBAT_MAGAZINE, 0u, 1u,
-                                    0.0f, 0.0f};
+                                    0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     weapon.damage_drop_per_meter = transport->projectile_damage_drop_per_meter;
     weapon.damage_drop_min_distance = transport->projectile_damage_drop_min_distance;
     if (break_kernel_weapon_define(kernel, &weapon) != BREAK_KERNEL_OK) goto fail;
