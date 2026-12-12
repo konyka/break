@@ -93,12 +93,10 @@ struct Fixture {
     u32 replica_nested_processed;
     u32 replica_nested_advance_count;
     BreakKernelError replica_nested_advance[2];
-    bool use_server_origin;
     Vec3 server_origin;
     bool origin_fails;
     bool origin_nan;
     u32 origin_calls;
-    bool record_ray;
     Vec3 ray_origin;
     Vec3 ray_direction;
     f32 ray_max_distance;
@@ -254,8 +252,6 @@ static bool fixture_init_configured(Fixture *fixture, BreakNetReactor *reactor,
                                     f32 drop, f32 minimum, bool emit_replicas,
                                     bool record_ray, bool register_origin) {
     memset(fixture, 0, sizeof(*fixture));
-    fixture->record_ray = record_ray;
-    fixture->use_server_origin = register_origin;
     fixture->damage_drop_per_meter = drop;
     fixture->damage_drop_min_distance = minimum;
     fixture->world = world_create();

@@ -2879,8 +2879,11 @@ static void scenario_combat_origin_tamper(void) {
     f32 tampered_to_point = vec3_distance(client.last_shot_hit_point, tampered.origin);
     u32 recorded = client.user_history_count < CORE_APP_COMBAT_USER_HISTORY
                        ? client.user_history_count : CORE_APP_COMBAT_USER_HISTORY;
+    Vec3 claimed = vec3_add(tampered.origin,
+                            vec3_scale(tampered.direction, tampered.max_distance));
     bool matched = false;
     u64 matched_frame = 0u;
+    Vec3 matched_eye = vec3(0.0f, 0.0f, 0.0f);
     f32 matched_eye_to_point = 0.0f;
     f32 best_error = INFINITY;
     for (u32 i = 0u; i < recorded; ++i) {
@@ -2892,24 +2895,37 @@ static void scenario_combat_origin_tamper(void) {
         if (error < best_error) {
             best_error = error;
             matched_frame = client.user_history_frame[i];
+            matched_eye = eye;
             matched_eye_to_point = distance;
         }
     }
-    matched = best_error <= 0.05f;
+    matched = best_error <= 0.01f;
+    Vec3 segment = vec3_sub(claimed, matched_eye);
+    f32 segment_length_sq = vec3_dot(segment, segment);
+    f32 along = segment_length_sq > 0.0f
+                    ? vec3_dot(vec3_sub(client.last_shot_hit_point, matched_eye), segment) /
+                          segment_length_sq
+                    : -1.0f;
+    f32 off_segment = vec3_distance(client.last_shot_hit_point,
+                                    vec3_add(matched_eye, vec3_scale(segment, along)));
+    bool collinear = matched && along > 0.0f && along <= 1.0f && off_segment <= 0.01f;
     fprintf(g_report,
             "combat_origin aim_frame=%llu user_eye=%g,%g,%g chaser_eye=%g,%g,%g"
             " tampered_origin=%g,%g,%g tampered_max=%g hit=%d hit_distance=%g"
             " hit_point=%g,%g,%g aim_eye_to_point=%g tampered_to_point=%g"
-            " server_frame=%llu server_eye_to_point=%g error=%g frames=%u\n",
+            " server_frame=%llu server_eye_to_point=%g error=%g frames=%u"
+            " claimed=%g,%g,%g along=%g off_segment=%g\n",
             (unsigned long long)send_frame, user_eye.e[0], user_eye.e[1], user_eye.e[2],
             chaser_eye.e[0], chaser_eye.e[1], chaser_eye.e[2],
             tampered.origin.e[0], tampered.origin.e[1], tampered.origin.e[2],
             tampered.max_distance, hit ? 1 : 0, client.last_shot_hit_distance,
             client.last_shot_hit_point.e[0], client.last_shot_hit_point.e[1],
             client.last_shot_hit_point.e[2], aim_eye_to_point, tampered_to_point,
-            (unsigned long long)matched_frame, matched_eye_to_point, best_error, recorded);
+            (unsigned long long)matched_frame, matched_eye_to_point, best_error, recorded,
+            claimed.e[0], claimed.e[1], claimed.e[2], along, off_segment);
     check(hit, "combat_origin_shot_reports_hit");
     check(matched, "combat_origin_hit_distance_from_server_eye");
+    check(collinear, "combat_origin_hit_point_on_server_eye_to_claim_segment");
     check(client.last_shot_hit_distance > tampered.max_distance,
           "combat_origin_hit_distance_beyond_client_ray");
     fprintf(g_report,

@@ -1,5 +1,5 @@
 #include "test_framework.h"
-#include "core_app_combat.h"
+#include "../apps/core_app/core_app_combat.c"
 #include <kernel/break_kernel_internal.h>
 
 static BreakLagCompBox box_at_z(f32 z) {
@@ -609,6 +609,65 @@ TEST(runtime_hitscan_fires_from_the_authoritative_user_eye) {
     runtime_fixture_destroy(&fixture);
 }
 
+TEST(runtime_hitscan_eye_height_reaches_a_target_the_feet_line_misses) {
+    RuntimeFixture fixture;
+    if (!runtime_fixture_init(&fixture)) {
+        runtime_fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    world_remove_component(fixture.world, fixture.user, BREAK_KERNEL_POSITION_COMPONENT);
+    world_remove_component(fixture.world, fixture.chaser, BREAK_KERNEL_POSITION_COMPONENT);
+    CoreAppCombatBinding binding = {
+        .actors = fixture.kernel, .physics = fixture.physics, .user = fixture.user,
+        .chaser = fixture.chaser, .level_generation = COMBAT_LEVEL
+    };
+    binding.user_position = vec3(3.0f, 2.0f, -4.0f);
+    binding.chaser_position = vec3(3.0f, 3.15f, -2.0f);
+    ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &binding));
+    ASSERT_TRUE(core_app_combat_open(fixture.runtime, COMBAT_CONNECTION));
+    ASSERT_TRUE(runtime_deliver_ray(&fixture, 1u, 1u, 1u, vec3(3.0f, 2.25f, 5.0f), 1.0f));
+    ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 1u));
+    i32 health = 0;
+    ASSERT_EQ(break_kernel_combat_health(fixture.kernel, fixture.chaser, &health), BREAK_KERNEL_OK);
+    ASSERT_EQ(health, 93);
+    ASSERT_EQ(runtime_health(&fixture, 1u), 93);
+    CoreAppCombatStats stats;
+    ASSERT_TRUE(core_app_combat_stats(fixture.runtime, &stats));
+    ASSERT_EQ(stats.session.accepted, 1u);
+    ASSERT_EQ(stats.session.rejected, 0u);
+    runtime_fixture_destroy(&fixture);
+}
+
+TEST(runtime_shooter_origin_accepts_only_the_bound_user) {
+    RuntimeFixture fixture;
+    if (!runtime_fixture_init(&fixture)) {
+        runtime_fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    CoreAppCombatBinding binding = {
+        .actors = fixture.kernel, .physics = fixture.physics, .user = fixture.user,
+        .chaser = fixture.chaser, .level_generation = COMBAT_LEVEL
+    };
+    binding.user_position = vec3(-1.5f, 2.0f, 4.0f);
+    binding.chaser_position = vec3(0.0f, 0.0f, 3.0f);
+    ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &binding));
+    Vec3 origin = vec3(9.0f, 9.0f, 9.0f);
+    ASSERT_EQ(runtime_shooter_origin(fixture.runtime, fixture.user, &origin), BREAK_KERNEL_OK);
+    ASSERT_TRUE(origin.e[0] == -1.5f && origin.e[1] == 2.25f && origin.e[2] == 4.0f);
+    Entity stale = fixture.user;
+    stale.generation += 1u;
+    origin = vec3(9.0f, 9.0f, 9.0f);
+    ASSERT_EQ(runtime_shooter_origin(fixture.runtime, fixture.chaser, &origin),
+              BREAK_KERNEL_INVALID);
+    ASSERT_EQ(runtime_shooter_origin(fixture.runtime, stale, &origin), BREAK_KERNEL_INVALID);
+    ASSERT_EQ(runtime_shooter_origin(fixture.runtime, ENTITY_NULL, &origin),
+              BREAK_KERNEL_INVALID);
+    ASSERT_EQ(runtime_shooter_origin(NULL, fixture.user, &origin), BREAK_KERNEL_INVALID);
+    ASSERT_EQ(runtime_shooter_origin(fixture.runtime, fixture.user, NULL), BREAK_KERNEL_INVALID);
+    ASSERT_TRUE(origin.e[0] == 9.0f && origin.e[1] == 9.0f && origin.e[2] == 9.0f);
+    runtime_fixture_destroy(&fixture);
+}
+
 TEST(runtime_binding_failure_parks_partial_proxies_before_retry) {
     RuntimeFixture fixture;
     if (!runtime_fixture_init(&fixture)) {
@@ -923,6 +982,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(runtime_level_rebinding_drops_old_requests_and_uses_new_positions);
     RUN_TEST(runtime_binding_uses_authoritative_position_when_component_is_absent);
     RUN_TEST(runtime_hitscan_fires_from_the_authoritative_user_eye);
+    RUN_TEST(runtime_hitscan_eye_height_reaches_a_target_the_feet_line_misses);
+    RUN_TEST(runtime_shooter_origin_accepts_only_the_bound_user);
     RUN_TEST(runtime_binding_failure_parks_partial_proxies_before_retry);
     RUN_TEST(runtime_weapon_failure_restores_actor_state_and_allows_retry);
     RUN_TEST(runtime_reports_aspect_failure_without_rolling_back_damage);

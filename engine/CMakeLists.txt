@@ -5875,7 +5875,6 @@ endif()
     endforeach()
 
     add_executable(test_core_app_combat tests/test_core_app_combat.c
-        apps/core_app/core_app_combat.c
         src/network/break_lag_compensation.c
         src/physics/physics.c src/physics/bvh.c src/math/math.c src/core/log.c)
     target_include_directories(test_core_app_combat PRIVATE
