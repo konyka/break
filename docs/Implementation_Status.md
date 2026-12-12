@@ -16776,3 +16776,7 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **内容**：`test_physics_extended_golden`（布料、绳索、软体、破坏、载具、角色 6 例），arm64 lane 选择 263→264。
 - **验证**：x86-64 GCC/Clang 与 arm64 GCC（QEMU，-O0/-O2）逐位相同；arm64 `-ffp-contract=fast` 时 6/6 失败。远端 CI NOT RUN。
 - **fresh 门禁**（代码 HEAD `a4842a1c`）：未过滤 **683 = 679 PASS + 4 SKIP + 0 FAIL（407.6 秒，-j3）**，新增项为 `test_physics_extended_golden`，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **37/37**；ASan+UBSan/LSan 新测试 **6/6**。TSan **NOT RUN**；CI **NOT RUN**。
+
+## Windows 物理 golden 尝试（2026-12-13，NOT RUN）
+
+- MinGW 交叉编译两项物理 golden 测试成功；wine 10.20 在无显示容器中 `wineboot --init` 超时、测试挂起，两次均无结果。Windows 逐位一致记为 NOT RUN。
