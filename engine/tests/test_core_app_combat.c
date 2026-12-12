@@ -1015,6 +1015,46 @@ TEST(runtime_spread_uses_bound_user_in_air_time) {
     runtime_fixture_destroy(&fixture);
 }
 
+/* A User seated in the vehicle is not in the air for the spread
+ * (CSingle::GetSpread: inAir requires no linked vehicle). The binding
+ * carries the vehicle flag and the runtime reports it to the Session. */
+TEST(runtime_spread_state_reports_bound_vehicle_seat) {
+    RuntimeFixture fixture;
+    if (!runtime_fixture_init(&fixture)) {
+        runtime_fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    core_app_combat_destroy(fixture.runtime);
+    fixture.transport.weapon_spread = true;
+    fixture.runtime = core_app_combat_create(&fixture.transport);
+    ASSERT_NOT_NULL(fixture.runtime);
+    CoreAppCombatBinding binding = {
+        .actors = fixture.kernel, .physics = fixture.physics, .user = fixture.user,
+        .chaser = fixture.chaser, .level_generation = COMBAT_LEVEL, .user_in_air = 0.25f,
+        .user_in_vehicle = true
+    };
+    ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &binding));
+    BreakCombatSpreadState state;
+    memset(&state, 0, sizeof(state));
+    ASSERT_TRUE(core_app_combat_user_spread_state(fixture.runtime, &state));
+    ASSERT_TRUE(state.in_vehicle);
+    ASSERT_EQ(state.stance, BREAK_KERNEL_STANCE_STAND);
+    ASSERT_FALSE(state.zero_g);
+    BreakKernelSpreadInput input;
+    memset(&input, 0, sizeof(input));
+    input.in_air_seconds = 0.25f;
+    input.in_vehicle = state.in_vehicle;
+    f32 spread = -1.0f;
+    ASSERT_EQ(break_kernel_weapon_spread_full(fixture.kernel, fixture.user, &input, &spread),
+              BREAK_KERNEL_OK);
+    ASSERT_FLOAT_EQ(spread, 1.5f, 1e-6f);
+    binding.user_in_vehicle = false;
+    ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &binding));
+    ASSERT_TRUE(core_app_combat_user_spread_state(fixture.runtime, &state));
+    ASSERT_FALSE(state.in_vehicle);
+    runtime_fixture_destroy(&fixture);
+}
+
 /* Without the option the weapon keeps zero spread, so existing loopbacks
  * stay bit-identical. */
 TEST(runtime_weapon_spread_is_off_by_default) {
@@ -1118,6 +1158,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(runtime_weapon_spread_is_off_by_default);
     RUN_TEST(runtime_hitscan_spread_uses_measured_user_velocity);
     RUN_TEST(runtime_spread_uses_bound_user_in_air_time);
+    RUN_TEST(runtime_spread_state_reports_bound_vehicle_seat);
     RUN_TEST(runtime_projectile_delays_hit_and_preserves_pending_state);
     RUN_TEST(runtime_projectile_damage_drop_clamps_real_capsule_damage);
     RUN_TEST(runtime_projectile_world_wall_blocks_then_reuses_capacity);

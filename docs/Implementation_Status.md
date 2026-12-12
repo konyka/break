@@ -16750,3 +16750,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **内容**：可选 `shooter_spread_state` 回调，Session 改用 `break_kernel_weapon_spread_full`。core_app 未注册。
 - **TDD**：新用例先 RED，`test_break_combat_session` 56/56；三项变异 RED 后恢复；相关 41 项 CTest 通过。
 - **fresh 门禁**（代码 HEAD `c60ce323`）：未过滤 **682 = 678 PASS + 4 SKIP + 0 FAIL（413.9 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **37/37**；ASan+UBSan/LSan `test_break_combat_session` **56/56**。TSan **NOT RUN**；CI **NOT RUN**。
+
+## core_app 散布载具座位（2026-12-13，实现与本地验证完成；fresh 门禁与推送 PENDING）
+
+- **内容**：binding 新增 `user_in_vehicle`，runtime 注册 `shooter_spread_state`（只填载具座位）。
+- **TDD**：component 用例先 RED，`test_core_app_combat` 28/28；两项变异 RED 后恢复；相关 41 项 CTest 通过。

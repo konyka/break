@@ -768,3 +768,7 @@ Break 的 projectile 路径同样由速度和寿命决定射程，与此一致�
 ### 后续：Session 接入完整散布输入
 
 `BreakCombatSessionConfig` 尾部新增可选 `shooter_spread_state` 回调，返回可信的 `BreakCombatSpreadState`（角速度、姿态、是否在载具内、是否零重力）。Session 的散布改用 `break_kernel_weapon_spread_full`，hitscan 与 projectile 共用；回调失败或姿态非法时拒绝，不扣弹、不抽随机数；未注册时为站立、无角速度、步行、正常重力，与之前逐位相同。证据为 **unit**：`spread_state_callback_feeds_rotation_and_stance`（蹲伏 + |w|=2、rotation_m 0.5 得 (1+1)×0.85；失败与非法姿态各拒绝一次；之后站立一发取随机流第二对）先编译失败 RED，`test_break_combat_session` 56/56；三项变异（丢姿态、丢角速度、忽略回调失败）RED 后恢复；相关 41 项 CTest 通过。core_app 没有这些输入，未注册回调。
+
+### 后续：core_app 接入载具座位
+
+core_app 启用散布时注册 `shooter_spread_state`：`CoreAppCombatBinding.user_in_vehicle` 取 `level->vehicle.occupied`，User 坐在载具里时散布不按空中计（参考 `inAir` 要求没有 linked vehicle）。core_app 没有姿态、角速度与零重力，这三项固定为站立、0、否。证据为 **unit + component**：`runtime_spread_state_reports_bound_vehicle_seat`（在空 0.25 s 但在载具中散布为 1.5 而非 2.25）先编译失败 RED，`test_core_app_combat` 28/28；两项变异（恒报不在载具、同 level 重绑不更新）RED 后恢复；相关 41 项 CTest 通过。真实两进程回路中 User 不上载具，没有覆盖载具内开火。

@@ -26,6 +26,7 @@ typedef struct CoreAppCombatBinding {
     Vec3 user_position;
     Vec3 chaser_position;
     f32 user_in_air; /* seconds the User has been off the ground */
+    bool user_in_vehicle; /* the User is seated in the vehicle */
 } CoreAppCombatBinding;
 
 typedef enum CoreAppRenderMode {

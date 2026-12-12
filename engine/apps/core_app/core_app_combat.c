@@ -289,6 +289,7 @@ struct CoreAppCombatRuntime {
     Vec3 user_position;
     Vec3 chaser_position;
     f32 user_in_air;
+    bool user_in_vehicle;
     PhysicsBodyHandle proxies[2];
     u64 level_generation;
     u64 aspect_errors;
@@ -332,6 +333,21 @@ static BreakKernelError runtime_user_in_air(void *user, Entity shooter, f32 *out
         return BREAK_KERNEL_INVALID;
     }
     *out_seconds = runtime->user_in_air;
+    return BREAK_KERNEL_OK;
+}
+
+/* core_app has no stance, angular velocity or zero-g; only the vehicle seat
+ * is known. */
+static BreakKernelError runtime_user_spread_state(void *user, Entity shooter,
+                                                  BreakCombatSpreadState *out) {
+    CoreAppCombatRuntime *runtime = (CoreAppCombatRuntime *)user;
+    if (!runtime || !out || shooter.index != runtime->user.index ||
+        shooter.generation != runtime->user.generation) {
+        return BREAK_KERNEL_INVALID;
+    }
+    memset(out, 0, sizeof(*out));
+    out->stance = BREAK_KERNEL_STANCE_STAND;
+    out->in_vehicle = runtime->user_in_vehicle;
     return BREAK_KERNEL_OK;
 }
 
@@ -607,6 +623,7 @@ bool core_app_combat_bind(CoreAppCombatRuntime *runtime,
                 runtime->user_position = binding->user_position;
                 runtime->chaser_position = binding->chaser_position;
                 runtime->user_in_air = binding->user_in_air;
+                runtime->user_in_vehicle = binding->user_in_vehicle;
             }
             return same;
         }
@@ -623,6 +640,7 @@ bool core_app_combat_bind(CoreAppCombatRuntime *runtime,
     runtime->user_position = binding->user_position;
     runtime->chaser_position = binding->chaser_position;
     runtime->user_in_air = binding->user_in_air;
+    runtime->user_in_vehicle = binding->user_in_vehicle;
     runtime->level_generation = binding->level_generation;
     WeaponPreparation preparation;
     if (!runtime_weapon_prepare(binding->actors, binding->user, binding->chaser,
@@ -665,6 +683,8 @@ bool core_app_combat_bind(CoreAppCombatRuntime *runtime,
             config.shooter_velocity_user = runtime;
             config.shooter_in_air = runtime_user_in_air;
             config.shooter_in_air_user = runtime;
+            config.shooter_spread_state = runtime_user_spread_state;
+            config.shooter_spread_state_user = runtime;
         }
         config.projectile = runtime->transport.projectile ? &projectile_config : NULL;
         if (runtime->transport.projectile) {
@@ -718,7 +738,7 @@ bool core_app_combat_tick(CoreAppCombatRuntime *runtime, u64 tick) {
     CoreAppCombatBinding binding = {runtime->kernel, runtime->physics, runtime->user,
                                     runtime->chaser, runtime->level_generation,
                                     runtime->user_position, runtime->chaser_position,
-                                    runtime->user_in_air};
+                                    runtime->user_in_air, runtime->user_in_vehicle};
     Vec3 current_user_position = vec3(0, 0, 0);
     for (u32 i = 0u; i < 2u; ++i) {
         Vec3 position;
@@ -768,6 +788,12 @@ bool core_app_combat_tick(CoreAppCombatRuntime *runtime, u64 tick) {
     return runtime->tick_ok;
 }
 
+bool core_app_combat_user_spread_state(const CoreAppCombatRuntime *runtime,
+                                       BreakCombatSpreadState *out) {
+    if (!runtime || !runtime->bound || !out) return false;
+    return runtime_user_spread_state((void *)runtime, runtime->user, out) == BREAK_KERNEL_OK;
+}
+
 bool core_app_combat_user_in_air(const CoreAppCombatRuntime *runtime, f32 *out) {
     if (!runtime || !out || !runtime->bound) return false;
     *out = runtime->user_in_air;
@@ -791,6 +817,7 @@ void core_app_combat_unbind(CoreAppCombatRuntime *runtime, u64 level_generation)
     runtime->chaser = ENTITY_NULL;
     runtime->inherited_velocity = vec3(0, 0, 0);
     runtime->user_in_air = 0.0f;
+    runtime->user_in_vehicle = false;
     runtime->previous_user_position = vec3(0, 0, 0);
     runtime->has_previous_user_position = false;
 }
