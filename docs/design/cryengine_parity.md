@@ -695,6 +695,6 @@ Break 的 projectile 路径同样由速度和寿命决定射程，与此一致�
 
 ### 后续：projectile 散布的真实回路
 
-- `test_core_app_network_combat_projectile_spread`：服务端 `--combat --combat-projectile --combat-weapon-spread --combat-weapon-spread-seed=394`，独立测试客户端发一发瞄准 Chaser 中心的 projectile BRCF。客户端的 SPAWN 校验在散布模式下把方向容差放宽到 10°（其余仍要求起点为服务端眼位、继承速度按 `v·max(0, dot(v̂, dir))` 沿 SPAWN 方向与测得速度一致），再单独计算 SPAWN 方向与“服务端眼位→声称点”的夹角：实测 1.14705°，与由测得 User 速度 5.1 m/s 和种子前两个偏移算出的期望值 1.14705° 一致（容差 0.02°），连续 3 次相同；弹丸随后命中，health 93。
+- `test_core_app_network_combat_projectile_spread`：服务端 `--combat --combat-projectile --combat-weapon-spread --combat-weapon-spread-seed=394`，独立测试客户端发一发瞄准 Chaser 中心的 projectile BRCF。客户端的 SPAWN 校验在散布模式下把方向容差放宽到 7°（本场景理论最大偏角 6.47°）（其余仍要求起点为服务端眼位、继承速度按 `v·max(0, dot(v̂, dir))` 沿 SPAWN 方向与测得速度一致），再单独计算 SPAWN 方向与“服务端眼位→声称点”的夹角：实测 1.14705°，与由测得 User 速度 5.1 m/s 和种子前两个偏移算出的期望值 1.14705° 一致（容差 0.02°），连续 3 次相同；弹丸随后命中，health 93。
 - 变异：projectile 分支不施加散布时偏角为 0，用例 RED；先取继承速度再散布时继承速度与 SPAWN 方向不一致，SPAWN 校验失败、RETIRE 记协议错误，用例 RED；均恢复后 GREEN。
 - CI Snowflake 选择由 52 增至 53，只是配置。生产 remote fire 回路仍未开启散布。

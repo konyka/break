@@ -16648,4 +16648,5 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 ## projectile 散布真实回路（2026-12-12，实现与本地验证完成；评审、fresh 门禁与推送 PENDING）
 
 - **内容**：仅测试与 CI 配置。新增 `test_core_app_network_combat_projectile_spread`；独立客户端 SPAWN 校验支持散布模式的方向容差，并单独核对偏角与种子/测得速度一致。
+- **评审**：独立评审 Ready；按 Minor 建议把方向容差从 10° 收紧到 7° 并在 SPAWN 校验时记录测得速度。
 - **结果**：SPAWN 偏角 1.14705°（期望 1.14705°），继承速度核对 1 个，弹丸命中，连续 3 次相同；“projectile 不散布”“先继承后散布”两项变异 RED 后恢复 GREEN。CI Snowflake 选择 52→53（合同先改实际 RED）。

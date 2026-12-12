@@ -1840,6 +1840,9 @@ typedef struct CombatClient {
     /* > 0 when the server applies weapon spread: the SPAWN direction may
      * leave the eye-to-claim line by up to this many degrees */
     f32 spawn_spread_bound_deg;
+    /* the shooter speed projectile_inherited_verify measured for the last
+     * verified SPAWN, or -1 */
+    f32 spawn_measured_speed;
     u64 spawn_matched_frame;
     Vec3 spawn_matched_eye;
     f32 spawn_eye_error;
@@ -1957,6 +1960,7 @@ static bool projectile_inherited_verify(CombatClient *client, u64 frame, u64 lev
                                1.0f / ((f32)(frame - before_frame) *
                                        COMBAT_CLIENT_FRAME_SECONDS));
     f32 measured_speed = vec3_len(measured);
+    client->spawn_measured_speed = measured_speed;
     Vec3 expected = vec3(0.0f, 0.0f, 0.0f);
     if (measured_speed * measured_speed > 0.01f) {
         f32 along = vec3_dot(vec3_scale(measured, 1.0f / measured_speed),
@@ -3396,7 +3400,11 @@ static void scenario_combat_projectile_lifecycle(void) {
 static void scenario_combat_projectile_spread(void) {
     CombatClient client;
     memset(&client, 0, sizeof(client));
-    client.spawn_spread_bound_deg = 10.0f;
+    /* min 1.5 + speed_m 1.5 * 5.1 m/s = 9.15 deg total spread; with each
+     * Euler offset at most half of it the deviation is at most
+     * acos(cos^2(4.575 deg)) = 6.47 deg, so 7 deg only admits real spread */
+    client.spawn_spread_bound_deg = 7.0f;
+    client.spawn_measured_speed = -1.0f;
     bool started = aspect_peer_init_mode(&client.peer, true);
     check(started, "projectile_spread_aspect_schema");
     if (!started) goto done;
@@ -3414,20 +3422,7 @@ static void scenario_combat_projectile_spread(void) {
     check(combat_send(&client, 1u, false), "projectile_spread_request_sent");
     check(combat_expect(&client, 93, 1u, 1u, 0u), "projectile_spread_hit_and_retire");
     check(client.spawn_verified, "projectile_spread_spawn_verified");
-    f32 speed = -1.0f;
-    u32 recorded = client.user_history_count < CORE_APP_COMBAT_USER_HISTORY
-                       ? client.user_history_count : CORE_APP_COMBAT_USER_HISTORY;
-    const Vec3 *at = NULL;
-    const Vec3 *before = NULL;
-    for (u32 i = 0u; i < recorded; ++i) {
-        if (client.user_history_frame[i] == client.spawn_matched_frame) {
-            at = &client.user_history[i];
-        }
-        if (client.user_history_frame[i] + 1u == client.spawn_matched_frame) {
-            before = &client.user_history[i];
-        }
-    }
-    if (at && before) speed = vec3_distance(*at, *before) / COMBAT_CLIENT_FRAME_SECONDS;
+    f32 speed = client.spawn_verified ? client.spawn_measured_speed : -1.0f;
     f32 dot = client.spawn_direction_dot > 1.0f ? 1.0f : client.spawn_direction_dot;
     f32 deviation = acosf(dot) * (180.0f / 3.14159265f);
     f32 spread = 1.5f + 1.5f * speed;
