@@ -418,10 +418,15 @@ static BreakRuntimeError remote_pump_input(CoreAppRemoteClient *client) {
             break_trace_core_app_fprintf(
                 client->trace,
                 "COREAPPTRACE version=1 event=network_client_fire phase=send"
-                " sequence=%llu level=%llu view_tick=%llu\n",
+                " sequence=%llu level=%llu view_tick=%llu origin=%.9g,%.9g,%.9g"
+                " direction=%.9g,%.9g,%.9g max_distance=%.9g\n",
                 (unsigned long long)request.sequence,
                 (unsigned long long)request.level_generation,
-                (unsigned long long)request.view_tick) < 0) {
+                (unsigned long long)request.view_tick,
+                (double)request.origin.e[0], (double)request.origin.e[1],
+                (double)request.origin.e[2], (double)request.direction.e[0],
+                (double)request.direction.e[1], (double)request.direction.e[2],
+                (double)request.max_distance) < 0) {
             return BREAK_RUNTIME_FAILED;
         }
         result = remote_send_envelope(client, BREAK_NET_MESSAGE_ID_COMBAT_FIRE,
@@ -713,6 +718,22 @@ static BreakRuntimeError remote_projectile_envelope(CoreAppRemoteClient *client,
                 (unsigned long long)event.projectile_id,
                 (unsigned long long)event.level_generation,
                 (unsigned long long)client->stats.projectile_active) < 0) {
+            return BREAK_RUNTIME_FAILED;
+        }
+        if (event.kind == BREAK_PROJECTILE_REPLICA_SPAWN && client->trace &&
+            break_trace_core_app_fprintf(
+                client->trace,
+                "COREAPPTRACE version=1 event=network_client_projectile_geometry"
+                " event_id=%llu projectile=%llu level=%llu position=%.9g,%.9g,%.9g"
+                " direction=%.9g,%.9g,%.9g inherited=%.9g,%.9g,%.9g\n",
+                (unsigned long long)event.event_id,
+                (unsigned long long)event.projectile_id,
+                (unsigned long long)event.level_generation,
+                (double)event.initial_position.e[0], (double)event.initial_position.e[1],
+                (double)event.initial_position.e[2], (double)event.initial_direction.e[0],
+                (double)event.initial_direction.e[1], (double)event.initial_direction.e[2],
+                (double)event.inherited_velocity.e[0], (double)event.inherited_velocity.e[1],
+                (double)event.inherited_velocity.e[2]) < 0) {
             return BREAK_RUNTIME_FAILED;
         }
     }

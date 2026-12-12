@@ -102,6 +102,13 @@ endforeach()
 file(REMOVE_RECURSE "${WORK_DIR}")
 file(MAKE_DIRECTORY "${WORK_DIR}")
 set(good_psk "0f1e2d3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeeff0")
+set(server_spread_args)
+if(SERVER_SPREAD)
+    if(NOT DEFINED PYTHON OR "${PYTHON}" STREQUAL "")
+        message(FATAL_ERROR "PYTHON is required with SERVER_SPREAD")
+    endif()
+    set(server_spread_args --combat-weapon-spread --combat-weapon-spread-seed=394)
+endif()
 
 set(ENV{CORE_APP_TEST_PSK} "${good_psk}")
 execute_process(
@@ -111,6 +118,7 @@ execute_process(
         --network --bind 127.0.0.1:0 --tls-cert "${TLS_CERT}" --tls-key "${TLS_KEY}"
         --psk-env CORE_APP_TEST_PSK --port-file "${WORK_DIR}/server.port"
         --net-poll-ms 1 --world-replication --aspect-replication --combat --combat-projectile
+        ${server_spread_args}
     COMMAND "${CMAKE_COMMAND}"
         -DCORE_APP=${CORE_APP} -DPORT_FILE=${WORK_DIR}/server.port
         -DCA_FILE=${TLS_CERT} -DTRACE_FILE=${WORK_DIR}/production.trace
@@ -182,4 +190,14 @@ foreach(pair IN ITEMS opened=1 closed=1 authenticated=1 session_welcomes_sent=1)
         message(FATAL_ERROR "remote input fire: network_stats lacks ${pair}\n${network_stats}")
     endif()
 endforeach()
+if(SERVER_SPREAD)
+    execute_process(
+        COMMAND "${PYTHON}" "${REMOTE_TEST_SOURCE_DIR}/test_core_app_remote_fire_spread.py"
+            "${WORK_DIR}/server.trace" "${WORK_DIR}/production.trace"
+        RESULT_VARIABLE spread_rc OUTPUT_VARIABLE spread_out ERROR_VARIABLE spread_err)
+    message(STATUS "${spread_out}")
+    if(NOT spread_rc EQUAL 0)
+        message(FATAL_ERROR "remote input fire: spread check failed\n${spread_out}\n${spread_err}")
+    endif()
+endif()
 message(STATUS "production core_app server/client authoritative fire loopback passed")

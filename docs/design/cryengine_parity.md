@@ -704,3 +704,11 @@ Break 的 projectile 路径同样由速度和寿命决定射程，与此一致�
 - `test_core_app_network_combat_projectile_spread_tamper`：与上一场景相同的服务端参数，但客户端把 BRCF 起点沿水平垂直方向侧移 2 m，并把方向重新指向同一个声称点（Chaser 中心），因此客户端方向与“服务端眼位→声称点”方向相差 20.0959°。服务端 SPAWN 方向偏离服务端线 1.14722°，与由测得 User 速度 5.1 m/s 和种子 394 前两个偏移算出的期望值 1.14705° 一致（容差 0.02°）；偏离客户端方向 19.7495°。弹丸命中，health 93。
 - 变异：把散布施加在客户端方向上时，SPAWN 方向偏离客户端方向 1.14688°、偏离服务端线 45.25°，SPAWN 校验失败、RETIRE 记协议错误，用例 RED；恢复后 GREEN。另一次变异先在客户端方向上做散布旋转，再把得到的偏移向量加到服务端方向上，结果仍通过：偏离服务端线 1.14107°，与期望值相差 0.006°，在 0.02° 容差之内。原因是同一组欧拉角偏移在两个相近方向上产生的偏转量几乎相同。所以本场景能区分“以客户端方向为基准旋转”，不能区分这种把偏移平移到服务端方向的等效实现；后者给出的结果近似等于在服务端方向施加散布，不视为缺口。
 - CI Snowflake 选择由 53 增至 54，只是配置。
+
+### 后续：生产 remote fire 回路的散布
+
+- `test_core_app_network_remote_input_fire_spread`：生产 core_app 服务端（`--combat --combat-projectile --combat-weapon-spread --combat-weapon-spread-seed=394`）与正式 `core_app --connect --scenario --input-bindings` 客户端两进程，客户端第 120 帧按下鼠标左键，由 ActionMap 产生一次开火意图并发出 BRCF。不启动独立测试客户端。
+- 为了在生产客户端一侧拿到几何，`core_app_remote.c` 的 `network_client_fire phase=send` 行尾追加 BRCF 的 origin、direction、max_distance，并为每个 SPAWN 追加一行 `network_client_projectile_geometry`（起点、方向、继承速度）。只增加 trace，不改变收发行为。
+- 校验脚本 `engine/tests/test_core_app_remote_fire_spread.py`：在服务端 trace 中找到与 SPAWN 起点重合的唯一 User 眼位 tick，用该 tick 与前一 tick 的位置差得到 User 速度 5.1 m/s；实测 SPAWN 偏离“服务端眼位→声称点” 1.14715°，期望 1.14716°（容差 0.02°）；继承速度与 `v·max(0, dot(v̂, dir))` 的误差为 0（本场景 User 速度与开火方向夹角大于 90°，结果为零向量）。服务端开火 tick 依赖墙钟，所以起点与速度每次从 trace 读取，不写死。
+- 变异：projectile 分支不施加散布时偏差为 0，用例 RED；按 SHA-256 恢复后 GREEN。
+- 该场景的继承速度恒为零，非零继承速度只由独立测试客户端的 projectile 回路覆盖。CI Snowflake 选择由 54 增至 55（合同先改实际 RED），只是配置。

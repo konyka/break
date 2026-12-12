@@ -3063,7 +3063,7 @@ core_app --network --connect 127.0.0.1:PORT --world-replication \
 - `CoreAppRemoteInput` 拥有 `CoreAppInput`、`BreakKernelActionMap`、scenario 游标和固定上限（`CORE_APP_SCENARIO_MAX_EVENTS`）的 fire 队列，不拥有 socket、World、权威 kernel 或 combat runtime。`core_app_remote.c` 仍是唯一 Snowflake 发送点。
 - 只有通过既有 `remote_core_snapshot()` 的 CSNP 才进入输入适配器；非零 frame 必须严格递增。BRCE 只在 mirror 接受且 duplicates 未增长时以 `last_event` 做 SHOT 回执。
 - 视图门控、身份（CSNP ECS User `(2,1,1)`/Chaser `(3,1,2)` 与 BRCE AOI `4294967297` 分域）、quit/EOF/timeout 和 origin 信任边界见 `online_session_network.md` 2026-12-12 节。
-- `network_client_stats` 只在行尾追加 `fire_edges fire_requests_sent fire_shot_acks fire_view_waits fire_timeouts fire_pending fire_quit_requested`；每次发送前后各写一条 `event=network_client_fire phase=send|sent sequence level view_tick`。旧字段和顺序不变。
+- `network_client_stats` 只在行尾追加 `fire_edges fire_requests_sent fire_shot_acks fire_view_waits fire_timeouts fire_pending fire_quit_requested`；每次发送前后各写一条 `event=network_client_fire phase=send|sent sequence level view_tick`；`phase=send` 行尾另有 BRCF 的 `origin direction max_distance`。每个收到的 SPAWN 在 `network_client_projectile` 之后另写一条 `event=network_client_projectile_geometry event_id projectile level position direction inherited`。旧字段和顺序不变。
 
 测试：`test_core_app_remote_input`（组件）、`test_core_app_network_remote_input_fire_{peer,reload,timeout,eof}`（canonical TLS/AUTH 对端驱动 `core_app_remote_run`）和 `test_core_app_network_remote_input_fire`（生产 core_app 服务端 + 正式 `core_app --connect` 两进程，不启动 fire-only）。生产 fixture `core_app_remote_fire_production.scenario` 为 `120 key mouse-left 1`、`120 key mouse-left 0`、`400 quit`；选 tick 120 是因为服务端 User 约在 tick 185 后下坠，tick 300 开火会被阻挡，而 launcher 的 50 ms 轮询下认证约在 server tick 37–55。某次运行观测到真实回路 BRCF view_tick=122（随认证时点变化，测试不断言），edges/sent/acks=1/1/1、health=93。旧 single/reload/inflight/lethal 三进程 fire-only 测试保持原拓扑和断言。Task 6 fresh 门禁通过，验证提交 `d20f6febe51f061e8213e017da60b96390a032cb` 已首轮 fast-forward 推送（自 `1b8a23f34fb6887be9f406f5f65ba9fda235c2bf`，`ls-remote` 一致）；CI NOT RUN（Actions 无行），PR=`[]`；最终状态提交不含自身 SHA，须重跑三项合同后由主代理 fast-forward，此前 PENDING。证据见 `CRY-NETWORK-REMOTE-INPUT-FIRE-001`。
 
@@ -3084,3 +3084,5 @@ Chaser 位置同时是 object 1 皮肤资源的内容，冻结后不再触发 re
 另有真实两进程 `test_core_app_network_combat_projectile_spread`（`--combat-projectile` 加散布，种子 394）：SPAWN 方向偏离服务端眼位→声称点 1.14705°，与期望值一致；继承速度沿散布后方向；弹丸命中。CI Snowflake 选择增至 53。
 
 `test_core_app_network_combat_projectile_spread_tamper` 把 BRCF 起点侧移 2 m 并重新指向同一声称点，客户端方向与服务端方向相差约 20°；SPAWN 仍按服务端方向散布（偏离服务端线 1.14722°，与期望一致）。CI Snowflake 选择增至 54。
+
+`test_core_app_network_remote_input_fire_spread` 是生产回路的散布证据：生产 core_app 服务端加 `--combat-weapon-spread --combat-weapon-spread-seed=394`，正式 `core_app --connect --input-bindings` 客户端按键开火。`test_core_app_remote_fire_spread.py` 读取客户端 trace 中的 BRCF 几何与 SPAWN 几何、服务端 trace 中的 User 位置，找到 SPAWN 起点对应的服务端 tick，由该 tick 与前一 tick 的位置差算出 User 速度，要求 SPAWN 方向偏离“服务端眼位→声称点”与种子 394 的期望偏角相差 ≤0.02°，继承速度符合 `v·max(0, dot(v̂, dir))`。CI Snowflake 选择增至 55。
