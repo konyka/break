@@ -772,7 +772,7 @@ TEST(empty_magazine_and_dead_shooter_reject_without_mutating_fire_state) {
     fixture_destroy(&fixture);
 }
 
-/* CGameRules::RevivePlayer on the server: restore max health and tell every
+/* The reference rules revive on the server: restore max health and tell every
  * client with ClRevive. The Session revives a dead Actor in the kernel and
  * emits a REVIVE event (weapon 0, the target's id, full health, the next
  * combat transaction). A living or unknown Actor is rejected without an
