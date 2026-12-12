@@ -16817,7 +16817,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **验证**：新用例先编译失败 RED，`test_break_lua_table` 7/7（含逐次分配失败注入），lua/命名合同 15/15；三项变异 RED 后恢复；ASan+UBSan/LSan `test_break_lua_table` 7/7、`test_break_lua_binding` 33/33。
 - **fresh 门禁**（代码 HEAD `27a6c45a`）：未过滤 **684 = 680 PASS + 4 SKIP + 0 FAIL（428.9 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **37/37**。TSan **NOT RUN**；CI **NOT RUN**。
 
-## 生产客户端移动输入（2026-12-13，第一步：输入推导，fresh 门禁与推送 PENDING）
+## 生产客户端移动输入（2026-12-13，第一步：输入推导，fresh 门禁完成）
 
 - **内容**：`core_app_remote_input_move` 按 scenario 已应用的状态推导 level-user 移动输入（预测线格式 ax/ay/az，八分之一量化，与本地 `core_app_simulation_intent` 同一公式）。生产客户端尚未发送 BRPI、尚未做本地角色预测。
 - **验证**：两项新用例先链接失败 RED，`test_core_app_remote_input` 19/19；三项变异（截断代替四舍五入、轴互换、去掉后退）RED 后恢复。
+- **fresh 门禁**（代码 HEAD `1201a3a0`）：未过滤 **684 = 680 PASS + 4 SKIP + 0 FAIL（414.7 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **37/37**；ASan+UBSan/LSan `test_core_app_remote_input` **19/19**。首版提交的测试注释含命名合同禁止的子串，推送前已修正并 amend。TSan **NOT RUN**；CI **NOT RUN**。
