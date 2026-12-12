@@ -220,4 +220,6 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 - Task 1：`9affae05`，Session 42 前为 41/41。详细记录见规格 §9。
 - Task 2：`a30b8d41`（退化方向拒绝 + 重投断言，Session 42/42）、`40e2fb53`（core_app 回调，组件 21/21；两进程 `test_core_app_network_combat_origin_tamper` RED 0.399 → GREEN 6.98566）。
 - Task 3：`cf5e3736`（`test(combat): lock hitscan server origin geometry`）。origin_tamper 容差改为 0.01 并加共线检查，连续 5 次 PASS；组件新增眼高几何与 INVALID 分支用例（23/23）；删除未读字段。计划内三项变异与追加的“眼高 0”“客户端方向”两项都实际 RED，恢复散列后 GREEN。CI Snowflake 49→50，`test_ci_execution_semantics` 先 RED 后 GREEN。文档提交 `docs(combat): record hitscan server origin evidence`。
-- Task 4：PENDING。
+- Task 4 终审：整分支终审（BASE `2b10771d`）With fixes，仅文档；修复 `4b07f149` 后 scoped 复审全部 ADDRESSED，Ready to merge。可选 M-5/M-6 未做。
+- Task 4 fresh 门禁（代码 HEAD `4b07f149`，详见规格 §9.1）：完整构建与 31 个 fuzz target rc=0；未过滤 **674 = 670 PASS + 4 SKIP + 0 FAIL（383.48 秒）**，SKIP 不计 PASS；`-L fuzz` **36/36（6.68 秒）**；ASan+UBSan/LSan 选择集 **36/36（43.47 秒）**，0 诊断；origin_tamper ASan 重复 **10/10**（匹配帧 32，误差 4.76837e-07，along 0.814622，偏离 0）；TSan 直接 **153/153**、canonical fire 7/7，0 警告；普通树 origin_tamper **0/20** 失败、lethal **0/10** 失败；两种 no-tests 与全量后默认复建 rc=0；仓库合同 **6/6**。
+- Task 4 未完成项：验证提交不含自身 SHA，其精确 HEAD 三项合同提交后运行，结果不写入本提交；推送 PENDING（主代理执行）；CI NOT RUN；生产全进程 Lua/core_app TSan NOT RUN；macOS 50 仅配置。

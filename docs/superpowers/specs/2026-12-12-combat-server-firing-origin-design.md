@@ -2,7 +2,7 @@
 
 日期：2026-12-12
 
-状态：Tasks 1–3（Session、core_app 接线与真实回路、测试加固/变异/文档/CI）已实现，见 §9；整分支终审、fresh 全量/sanitizer 门禁、HEAD 合同、CI 与推送 PENDING。不是长期 CryENGINE parity 完成声明。
+状态：Tasks 1–3（Session、core_app 接线与真实回路、测试加固/变异/文档/CI）已实现，整分支终审修复后 Ready to merge，Task 4 fresh 全量/sanitizer 门禁已在代码 HEAD `4b07f149` 实测通过，见 §9；本验证提交不含自身 SHA，其精确 HEAD 的三项合同在提交后运行、结果不写入本提交，此前 PENDING；CI NOT RUN，推送 PENDING（主代理执行）。不是长期 CryENGINE parity 完成声明。
 
 ## 1. 基线与范围
 
@@ -106,7 +106,7 @@ projectile 路径不调用该回调，保持客户端 origin/direction。这不�
 - Task 2 `a30b8d41`：退化方向（`normalize` 返回零向量，含溢出）拒绝。拒绝用例补“同 sequence 重投被接受、duplicates=0”，RED 41/42，GREEN 42/42。
 - Task 2 `40e2fb53`：core_app `runtime_shooter_origin`，常量 `CORE_APP_COMBAT_EYE_HEIGHT 0.25f`。组件用例 RED 20/21，GREEN 21/21。rebind 后的 hitscan 断言由变异“rebaseline 清除回调”实际打红。新增两进程 CTest `test_core_app_network_combat_origin_tamper`：篡改起点为 Chaser 前 1 m、`max_distance=2`；未接线时 hit_distance=0.399 RED，接线后为 6.98566，误差 4.8e-7。§6 中“回退 0.5 / max 1.5”的构造未采用，因为该起点落在半径 0.5 的胶囊表面。
 - Task 3 `cf5e3736`（`test(combat): lock hitscan server origin geometry`）：
-  - origin_tamper 匹配容差 0.05→0.01，并新增共线检查：命中点须在匹配帧眼位→声称点线段上，along∈(0,1]，偏离 ≤0.01。实测 along=0.815、偏离 0，连续 5 次 PASS。该检查依赖结算帧 CSNP 到达客户端，8 槽 outbox 溢出会误报 FAIL；Task 4 将在 ASan 下重复运行验证。
+  - origin_tamper 匹配容差 0.05→0.01，并新增共线检查：命中点须在匹配帧眼位→声称点线段上，along∈(0,1]，偏离 ≤0.01。实测 along=0.815、偏离 0，连续 5 次 PASS。该检查依赖结算帧 CSNP 到达客户端，8 槽 outbox 溢出会误报 FAIL；Task 4 在 ASan 下重复 10 次、普通树重复 20 次，均未失败（§9.1）。
   - 组件新增两个用例。其一是非零 user_position 的眼高几何：场景 raycast 为 BVH AABB 判定，Chaser 代理 AABB y∈[2.15,4.15]；眼位 y=2.25 在盒内而命中，脚底 y=2.0 在盒外而擦过。其二验证回调只接受绑定 User，Chaser、generation 不匹配、空参数均返回 INVALID 且不写输出；`test_core_app_combat` 改为直接包含 `core_app_combat.c` 来调用 static 回调，不新增生产接口。组件测试 23/23。
   - 删除未读测试字段 `use_server_origin`/`record_ray`。
 - Task 3 定向变异，均实际 RED 且精确恢复 GREEN：
@@ -116,4 +116,20 @@ projectile 路径不调用该回调，保持客户端 origin/direction。这不�
   - 眼高 0：两个新组件用例 RED。
   - 方向改用客户端方向：只有共线检查 RED。
 - Task 3 CI：Snowflake 选择 49→50，`test_ci_execution_semantics` 先改合同时实际 RED，同步后 GREEN。文档新增 `CRY-NETWORK-HITSCAN-SERVER-ORIGIN-001`，并同步 §7 所列文档。
-- PENDING：整分支终审、未过滤全量、fuzz、ASan+UBSan/LSan、TSan、no-tests、HEAD 三项合同、CI、推送。生产 remote fire 走 projectile 路径，生产客户端 + hitscan 服务端组合没有 CTest。
+- 整分支终审（BASE `2b10771d`）结论 With fixes，仅文档问题；修复 `4b07f149`（`docs(combat): correct Cry projectile origin mapping`）后 scoped 复审全部 ADDRESSED，Ready to merge。M-5（共享眼高常量）、M-6（`finite_vec3_local` 命名）为可选代码整理，未做。
+- 生产 remote fire 走 projectile 路径，生产客户端 + hitscan 服务端组合没有 CTest。
+
+### 9.1 Task 4 fresh 门禁（代码 HEAD `4b07f149`）
+
+日志在被忽略目录 `build-baseline/server-origin-final/`、`build-combat-asan/server-origin-final/`、`build-combat-tsan/server-origin-final/`，未提交。
+
+- 工作树干净，`git diff --check 2b10771d..HEAD` rc=0；Snowflake `c72c6285fac34bd0e0f5c5086a1eb0468156d53d` 未改动。
+- 普通树 `build-baseline`（gcc Debug，Snowflake ON）：完整构建 rc=0（4.28 秒，增量）；31 个 `fuzz_*` target 构建 rc=0（4.67 秒）。
+- 未过滤 `ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3`：**674 = 670 PASS + 4 SKIP + 0 FAIL（383.48 秒）**。SKIP 不计 PASS：`test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`。`-L fuzz`：**36/36（6.68 秒）**，0 SKIP。
+- ASan+UBSan/LSan（`build-combat-asan`，clang，`ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1`）：选择集 **36/36（43.47 秒）**，0 条 sanitizer/泄漏/runtime error。选择集为上一切片的 33 项加 `test_core_app_combat`、`test_break_kernel_combat`、`test_core_app_network_combat_origin_tamper`，包含 `test_core_app_network_combat*`（含 origin_tamper 与 projectile 三项）、8 项 remote_input_fire 与 4 项 remote_projectile_production。直接运行：`test_break_combat_session` 42/42、`test_core_app_combat` 23/23、`test_break_kernel_combat` 11/11。
+- origin_tamper ASan 重复 **10/10 PASS**，每次 9.63–10.22 秒；每次结果相同：发送帧 30、匹配帧 32、hit=1、hit_distance=6.98566、误差 4.76837e-07、along=0.814622、偏离 0、health=93、sanitizer 0。
+- TSan（`build-combat-tsan`，gcc，`TSAN_OPTIONS=halt_on_error=1`）：直接运行 **153/153**，0 条 TSan 警告：`test_break_combat_session` 42、`test_core_app_combat` 23，以及上一切片直接集合 88（actions 3、remote_input 17、kernel_actions 5、remote_combat 10、remote_aspect 8、online_aspect 13、online_aspect_session 12、projectile_session 10、projectile_replica 10）。canonical fire（driver/peer 无 `lua_` 符号）7/7（1.14 秒），0 警告。
+- 普通树重复：origin_tamper **0/20 失败**（每次 9.47–9.68 秒，几何数值与 ASan 相同）；`test_core_app_network_remote_projectile_production_lethal` **0/10 失败**（共 2.82 秒）。
+- no-tests：`build-remote-input-default-notests`（`ENGINE_BUILD_TESTS=OFF`，Snowflake OFF）重新配置并构建 `core_app` rc=0（3.77 秒）；`build-remote-input-snowflake-notests`（Debug，Snowflake/网络/加密 ON）rc=0（4.54 秒）；全量后默认 no-tests 复建 rc=0（0.23 秒）。
+- 仓库合同 `test_repo_naming_contract|test_source_encoding|test_ci_execution_semantics|test_core_app_naming_contract|test_break_kernel_target_contract|test_remote_ci_windows_contract`：**6/6（3.87 秒）**。
+- NOT RUN：生产全进程 Lua/core_app TSan 与真实两进程 TSan（已知 longjmp 边界）；CI（GitHub Actions）。macOS Snowflake 选择 50 项只是配置，未运行。验证提交精确 HEAD 的三项合同（`test_core_app_(crash_build_contract|contract_compat|ctest_config_contract)`）在提交后运行，此处 PENDING。推送 PENDING（主代理执行）。
