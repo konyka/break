@@ -16670,7 +16670,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **TDD**：kernel、Session、component、runtime 新用例均先编译失败 RED；Session 与 core_app 两项变异 RED 后恢复 GREEN。CI Snowflake 选择 55→56（合同先改实际 RED）。
 - **fresh 门禁**（代码 HEAD `6d4ca1ee`）：未过滤 **680 = 676 PASS + 4 SKIP + 0 FAIL（414.6 秒，-j3）**，新增项为 `test_core_app_network_remote_input_fire_spread_jump`，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **36/36**；ASan+UBSan/LSan kernel weapons、combat Session、core_app combat、core_app runtime 与三个 remote input fire 回路 **7/7**。TSan **NOT RUN**；CI **NOT RUN**。
 
-## 参考径向占用避障（2026-12-13，实现与本地验证完成；fresh 门禁与推送 PENDING）
+## 参考径向占用避障（2026-12-13，实现、本地验证与 fresh 门禁完成）
 
 - **内容**：`break_ai` 新增 `break_steer_occupancy.c`，逐行移植 `CAIRadialOccypancy`；核对后确认参考局部避障不是 RVO，原缺口表述据此更正。core_app 未接入。
 - **TDD**：`test_break_steer_occupancy` 先编译失败 RED，实现后 10/10；与参考 Python 转写 400 组随机对比一致；四项变异 RED 后恢复。`break_ai` 标签 CTest 16/16。arm64 lane 选择 261→262（构建目标与正则同步）。
+- **fresh 门禁**（代码 HEAD `54deb711`）：未过滤 **681 = 677 PASS + 4 SKIP + 0 FAIL（414.9 秒，-j3）**，新增项为 `test_break_steer_occupancy`，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **36/36**；ASan+UBSan/LSan `test_break_steer`、`_velocity`、`_occupancy` **3/3**。TSan **NOT RUN**；CI **NOT RUN**；arm64 lane 262 项仅配置。
