@@ -178,3 +178,13 @@ arm64 lane 新增 `break_ai` 块注册的十四项（十二个可执行目标共
 ## 补充（2026-12-12）：死亡 Chaser 停止更新
 
 core_app 的 Chaser 在 Actor 生命 ≤ 0 后不再感知、寻路或转向，保持最后位置，每 tick 仍写 `event=sim`。这对应 Cry `CPuppet` 收到 `AIEVENT_AGENTDIED` 后禁用、只有 enabled puppet 才完整更新（`CRY-AI-DEAD-AGENT-001`，`docs/design/cryengine_parity.md`）。`break_ai` 库本身没有改动；尸体登记、组/编队释放和复活后重新启用未实现。
+
+## 补充（2026-12-13）：参考径向占用避障
+
+参考引擎的局部避障不是 RVO/ORCA，而是 `CPuppet::NavigateAroundObjects`（`CryEngine/CryAISystem/Puppet.cpp:2614-2850`）每次更新重建的 `CAIRadialOccypancy`（`AIRadialOcclusion.cpp:159-388`）：以 agent 为中心、`avoidanceRadius * 2` 为半径，把邻居圆、载具矩形边和“已在矩形内”的方向登记为被占角度区间，再把移动方向转到最近的未占边缘，并用 `bias` 记住上次转向的一侧。所以原表中“不做 RVO 避障”不是对参考行为的缺口；缺的是这套占用图。
+
+`break_ai` 新增 `BreakSteerOccupancy` 与五个函数（`break_steer_occupancy_reset/add_circle/add_line/add_direction/nearest`，`engine/src/ai/break_steer_occupancy.c`），按参考逐行移植：区间合并的 0.0001 容差、跨 ±π 拆分、圆超出地图半径时半角乘 `1 - ((d-R)/r)^3`、圆包含中心时登记半圆、线段先与地图圆求交并裁剪到 [0,1]、`nearest` 中 bias 的 0.4/0.75 权重。坐标从参考 Z-up 的 (x, y) 映射为 Break 的 (x, -z)。区间表固定容量 32（参考为 `std::vector`），合并后超过容量时返回 `BREAK_NAV_OVERLOAD` 且不改动；输入非 finite、前向无水平分量、半径非正时返回 `BREAK_NAV_INVALID`。
+
+验证：`test_break_steer_occupancy` 10/10，用例的期望值按参考公式手算（如圆距 2、半径 1 的区间 ±π/6，线段 x=1 穿过半径 2 地图得 ±π/3）。另用一次性程序对 400 组随机输入，把 C 结果与参考代码的 Python 双精度转写逐项对比：区间数量与 bias 全部相同，最大数值差 5.1e-6（f32 舍入）；该脚本未入库。四项定向变异均 RED 后恢复：bias 0 时右侧权重改为 1、衰减由三次方改为二次方、去掉 `< -π` 回绕、容量判断放宽。前两项和回绕最初未被抓到，补了 `occupancy_zero_bias_prefers_the_right_edge` 与 `occupancy_span_below_minus_pi_wraps` 后才 RED。
+
+未接入：本切片只交付库函数，core_app Chaser 仍走既有避障；`NavigateAroundObjects` 中的邻居收集（2.5 m 圆柱、最多 10 个）、0.5 s 收集周期、载具矩形按速度外扩、`m_steeringAdjustTime` 半径缩放、减速 `slowdown` 与路径跟随前移都未移植。无动态 Cry 差分。

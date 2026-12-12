@@ -180,6 +180,42 @@ typedef struct BreakSteerNeighbor {
 Vec3 break_steer_avoid(Vec3 self, f32 self_radius, Vec3 wish,
                        const BreakSteerNeighbor *neighbors, u32 count);
 
+/* CAIRadialOccypancy: blocked angular spans around an agent on the XZ
+ * plane, measured from axis_x towards axis_y, each within [-pi, pi]. */
+#define BREAK_STEER_OCCUPANCY_MAX_SPANS 32u
+
+typedef struct BreakSteerOccupancySpan {
+    f32 smin;
+    f32 smax;
+} BreakSteerOccupancySpan;
+
+typedef struct BreakSteerOccupancy {
+    Vec3 center;
+    Vec3 axis_x;
+    Vec3 axis_y;
+    f32 radius;
+    u32 span_count;
+    BreakSteerOccupancySpan spans[BREAK_STEER_OCCUPANCY_MAX_SPANS];
+} BreakSteerOccupancy;
+
+/* Reset: axis_x is forward flattened to XZ and normalized; a forward with no
+ * horizontal part or a non-finite/non-positive radius is INVALID. */
+BreakNavError break_steer_occupancy_reset(BreakSteerOccupancy *occupancy, Vec3 center,
+                                          Vec3 forward, f32 radius);
+/* The add calls return OVERLOAD and leave the spans unchanged when the merged
+ * table would exceed BREAK_STEER_OCCUPANCY_MAX_SPANS. */
+BreakNavError break_steer_occupancy_add_circle(BreakSteerOccupancy *occupancy, Vec3 position,
+                                               f32 radius);
+BreakNavError break_steer_occupancy_add_line(BreakSteerOccupancy *occupancy, Vec3 p0, Vec3 p1);
+BreakNavError break_steer_occupancy_add_direction(BreakSteerOccupancy *occupancy,
+                                                  Vec3 direction);
+/* GetNearestUnoccupiedDirection: a direction inside a span turns to the
+ * nearer edge, weighted by *bias (left 0.4 when bias < -0.1, right 0.4 when
+ * bias > 0.1, otherwise right 0.75), and *bias becomes -1 or +1; a free
+ * direction is returned unchanged and *bias becomes 0. */
+BreakNavError break_steer_occupancy_nearest(const BreakSteerOccupancy *occupancy, Vec3 direction,
+                                            f32 *bias, Vec3 *out_direction);
+
 typedef struct BreakSteerAgent {
     Vec3 position;
     Vec3 velocity;

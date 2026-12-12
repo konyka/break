@@ -951,6 +951,7 @@ add_library(break_ai STATIC
     src/ai/break_ai_formation.c
     src/ai/break_ai_smart_object.c
     src/ai/break_steer_velocity.c
+    src/ai/break_steer_occupancy.c
     src/ai/break_nav_follow.c
     src/ai/break_perception.c
     src/ai/break_behavior.c
@@ -7506,7 +7507,7 @@ endif()
             "TSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tests/core_app_gpu_tsan.supp")
     endif()
 
-    foreach(ai_test IN ITEMS nav_bake nav_query nav_query_concurrent nav_follow perception behavior steer ai_dynamic steer_velocity ai_agents ai_formation ai_smart_object)
+    foreach(ai_test IN ITEMS nav_bake nav_query nav_query_concurrent nav_follow perception behavior steer ai_dynamic steer_velocity steer_occupancy ai_agents ai_formation ai_smart_object)
         add_executable(test_break_${ai_test} tests/test_break_${ai_test}.c)
         target_include_directories(test_break_${ai_test} PRIVATE ${TEST_INCLUDE_DIRS})
         target_link_libraries(test_break_${ai_test} PRIVATE break_ai)

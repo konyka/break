@@ -720,3 +720,7 @@ Break 的 projectile 路径同样由速度和寿命决定射程，与此一致�
 - 验证：kernel `weapon_spread_in_air_scales_by_jump_multiplier`（0.049 s 不缩放、0.05 s 缩放、倍率 0 不缩放、非法输入不写输出），`test_break_kernel_weapons` **23/23**；Session `spread_in_air_scales_hitscan_and_projectile`（两条路径各一发，失败与 NaN 各拒绝一次且不消耗随机流），**55/55**；core_app component `runtime_spread_uses_bound_user_in_air_time` **27/27**；runtime `simulation_user_in_air_accumulates_and_resets_on_landing` **98/98**。真实两进程 `test_core_app_network_remote_input_fire_spread_jump`：服务端 User 在开火前起跳，SPAWN 帧及之前 3 帧离地，3 次实测偏差 1.71836°/1.73071°/1.71837°，期望 1.72072°/1.73296°/1.72072°（含倍率 1.5，误差约 0.0024°，容差 0.02°）；地面场景 `_spread` 仍为 1.14715°。
 - 变异：Session 忽略离地时间时新单元用例 RED；core_app 回调恒返回 0 时真实回路偏差 1.21689°、期望 1.82738°，RED；均按 SHA-256 恢复后 GREEN。第一次 core_app 变异（不注册回调）因 `-Werror=unused-function` 未编译成功，结果无效，未计入。
 - 差异：空中时 Break 的垂直速度来自相邻 tick 位置差，起跳瞬间与参考物理体速度不同，校验脚本按 trace 位置差计算，所以误差约 0.0024°；Break 没有载具内射击、零重力、蹲伏/卧倒姿态与角速度项（`rotation_m`），这些修正仍未实现。CI Snowflake 选择由 55 增至 56（合同先改实际 RED）。
+
+## 2026-12-13 实测：参考径向占用避障（库级）
+
+`CRY-AI-RADIAL-OCCUPANCY-001` 是独立追加条目。参考 `CPuppet::NavigateAroundObjects`（`Puppet.cpp:2614-2850`）用 `CAIRadialOccypancy`（`AIRadialOcclusion.cpp:159-388`）做局部避障，不是 RVO。Break 在 `break_ai` 中逐行移植了占用图（reset、圆/线段/方向登记、区间合并、最近未占方向与 bias），证据为 **source-derived + unit + 与参考代码 Python 转写的 400 组随机对比**（区间数与 bias 全同，最大差 5.1e-6）。四项定向变异 RED 后恢复。邻居收集、更新周期、载具外扩、半径缩放、减速与 core_app 接入均未交付；无动态 Cry 差分。详见 `docs/design/ai_dynamic.md` 2026-12-13 补充。arm64 lane 选择 261→262 项，只是配置。
