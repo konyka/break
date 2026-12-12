@@ -100,7 +100,21 @@ TEST(default_text_and_shared_defaults_evaluate_identically) {
     break_kernel_action_map_destroy(shared);
 }
 
+TEST(unknown_action_reports_first_name_outside_core_app_table) {
+    static const char known_text[] =
+        "version 1\nforward key w 0 1\nfire key f 0 1\nload key l 0 1\n";
+    static const char unknown_text[] =
+        "version 1\nfire key f 0 1\nfrowrad key w 0 1\nreload key r 0 1\n";
+    InputBindings bindings;
+    ASSERT_EQ(core_app_actions_unknown_action(NULL), NULL);
+    ASSERT_TRUE(input_bindings_parse(known_text, strlen(known_text), &bindings, NULL, NULL));
+    ASSERT_EQ(core_app_actions_unknown_action(&bindings), NULL);
+    ASSERT_TRUE(input_bindings_parse(unknown_text, strlen(unknown_text), &bindings, NULL, NULL));
+    ASSERT_STR_EQ(core_app_actions_unknown_action(&bindings), "frowrad");
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(core_app_defaults_and_partial_override);
     RUN_TEST(default_text_and_shared_defaults_evaluate_identically);
+    RUN_TEST(unknown_action_reports_first_name_outside_core_app_table);
 TEST_MAIN_END()

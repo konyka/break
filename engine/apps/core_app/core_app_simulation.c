@@ -13,21 +13,8 @@ struct CoreAppSimulation {
     u64 tick_count;
 };
 
-static const char *const k_action_names[CORE_APP_ACTION_COUNT] = {
-    "forward", "back", "left", "right", "jump",
-    "interact", "fire", "save", "load"
-};
-
 const char *core_app_simulation_unknown_action(const InputBindings *bindings) {
-    if (!bindings) return NULL;
-    for (u32 o = 0u; o < bindings->action_count; o++) {
-        bool known = false;
-        for (u32 i = 0u; i < CORE_APP_ACTION_COUNT; ++i) {
-            if (strcmp(k_action_names[i], bindings->actions[o].name) == 0) known = true;
-        }
-        if (!known) return bindings->actions[o].name;
-    }
-    return NULL;
+    return core_app_actions_unknown_action(bindings);
 }
 
 static f32 clamp_unit(f32 value) {

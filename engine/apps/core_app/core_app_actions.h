@@ -19,6 +19,7 @@ typedef enum CoreAppAction {
     CORE_APP_ACTION_COUNT
 } CoreAppAction;
 
+const char *core_app_actions_unknown_action(const InputBindings *bindings);
 BreakKernelError core_app_actions_bind(
     BreakKernelActionMap *map, const InputBindings *override);
 BreakKernelError core_app_actions_bind_kernel(
