@@ -16558,6 +16558,7 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **全量后与合同**：默认 no-tests 复建 **PASS（0.20 秒）**；naming/source-encoding/CI semantics **3/3 PASS、0 FAIL（3.75 秒）**。文档变更后的覆盖复跑、`git diff --check` 和状态见 Task 2 report。
 - **证据与 Step 5/6**：原始日志根为 `build-baseline/projectile-lethal-final-20261211-230516/`、`build-combat-asan/projectile-lethal-final-20261211-230516/`、`build-combat-tsan/projectile-lethal-final-20261211-230516/`。验证提交完整 SHA、精确 HEAD 合同结果/时间和 worktree 状态由排除的 Task 2 report 记录，Step 5 已完成：验证提交 `526a5b04dc74c4b912501edb50eaedfb9097b533` 的三项合同 **3/3 PASS（168.93 秒）**。首轮实际交付已将 `origin/cryengine-behavior-parity` 从 `f5ca92f34c992f43bf010e435b9a385fce24f280` 普通 fast-forward 到该验证 SHA，post-push `ls-remote` 一致；Actions 无行，CI **NOT RUN**，不是 PASS；PR=`[]`，未创建，无强推或 master 合并。本次最终状态提交不包含自身 SHA、不声称已推送；其精确 HEAD 须重新通过三项合同，再由 controller 普通 fast-forward，最终 SHA 由 controller 的 `ls-remote`/最终回复给出，Step 6 在此之前 PENDING。
 - **不变边界**：63/15、14+coalesced-1、真实本地拓扑、component-vs-production 归属及全部长期非目标保持不变；macOS **40** 仅配置，完整 CryENGINE parity 继续 active。
+- **2026-12-12 追加限定**（不改写上述历史证据）：上述 lethal PASS 是单次或少量运行，不代表确定性稳定。`test_core_app_network_remote_projectile_production_lethal` 在 `576b8392` 上 8/120 失败、`34b91b38` 上 3/190 失败：第 16 发（死亡后）RETIRE 偶为 BLOCKED 而非 IMPACT（服务端 `projectile_impacts=15 projectile_blocked=1`），测试只等待 IMPACT；变量为第 16 发发射 tick（受墙钟影响），遮挡原因未证实。列为待修复的既有测试稳定性问题，见下文“Projectile 服务端发射起点”节。
 
 
 ## 正式 `core_app --connect` 远端输入发送 BRCF（2026-12-12，Tasks 1–5 与 Task 6 fresh 门禁完成，首轮已推送；最终状态 fast-forward PENDING）
@@ -16588,7 +16589,7 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **首轮交付**：已将 `origin/cryengine-behavior-parity` 从 `2b10771de8ff2b38e31f9bba0cd6bdb454d553cc` 普通 fast-forward 到验证提交 `c898552b68c699fcc51e0f698f527768caeaf908`，post-push `ls-remote` 一致；Actions 无行，CI **NOT RUN**（不是 PASS）；PR=`[]` 且未创建；无强推或 master 合并。验证提交精确 HEAD 三项合同 **3/3 PASS（173.20 秒）**。本最终状态提交不包含自身 SHA、不声称自身已推送，其精确 HEAD 须重跑三项合同后由主代理 fast-forward，此前 **PENDING**。
 - **NOT RUN**：CI NOT RUN；生产 full-process Lua/core_app TSan 与真实两进程 TSan NOT RUN；macOS 50 仅配置。证据条目 `CRY-NETWORK-HITSCAN-SERVER-ORIGIN-001`；生产 remote fire 走 projectile 路径，不覆盖 hitscan 分支；长期 CryENGINE parity 继续 active。
 
-## Projectile 服务端发射起点（2026-12-12，Tasks 1–3 完成，终审与 fresh 门禁 PENDING）
+## Projectile 服务端发射起点（2026-12-12，Tasks 1–3 完成，终审 Ready to merge，fresh 门禁已实测；HEAD 合同与推送 PENDING）
 
 - **提交与范围**：`19d22cda`（Session 提取 `resolve_server_aim()`，hitscan 与 projectile 共用；注册回调时弹丸从服务端起点射向客户端声称命中点）、`f3ae4e21`（独立客户端 SPAWN 改为服务端规则校验，新增真实两进程 `test_core_app_network_combat_projectile_origin_tamper`），以及 Task 3 的测试改名与本文档提交。BRCF/BRCE/BRPJ wire、消息 id、registry、Snowflake pin 不变；core_app 无新接线（上一切片已注册回调）。
 - **行为**：BRPJ SPAWN `initial_position/initial_direction`、kernel launch 与 `pending->request` 均使用服务端值；速度、继承速度、寿命不变，飞行不在声称点截断（仅此一点与 Cry `Launch` 一致；继承速度使用射手完整速度，未按开火方向点积缩放）。回调失败、非 finite、方向退化、声称点非 finite 或与起点重合时，在占用 pending、继承速度和发射之前拒绝，不扣弹、不发事件、不标记 replay。未注册回调时行为逐位不变。
@@ -16596,4 +16597,7 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **定向变异**：删除弹丸替换、失败退回客户端起点、只替换 hitscan 三项实际 RED（第一、三项含 tamper 捕获），精确恢复 SHA-256 后 GREEN；`pending->request` 保存客户端副本实际全绿，记为不可观测（日志 `build-baseline/projectile-origin/`，未提交）。
 - **CI**：Snowflake 选择追加 `test_core_app_network_combat_projectile_origin_tamper`（50→51），`test_ci_execution_semantics` 同步名称与 51 计数（先改合同对旧 ci.yml 实际 RED）。macOS 51 仅配置。
 - **保留缺口**：射程上限、散布、准星辅助、`weaponPosition`/helper、回溯起点、继承速度按开火方向点积缩放（Cry `GetFiringVelocity`）、serverSpawn 弹药类型。生产 fire-only/remote fire 路径不检查起点，只靠既有数值回归。
-- **PENDING**：整分支终审、未过滤全量、fuzz、ASan+UBSan/LSan、TSan、两种 no-tests、验证提交 HEAD 三项合同、CI、推送。证据条目 `CRY-NETWORK-PROJECTILE-SERVER-ORIGIN-001`；长期 CryENGINE parity 继续 active。
+- **终审**：整分支终审（BASE `576b8392`）With fixes，无 Critical/Important；修复波后 scoped 复审全部 ADDRESSED，Ready to merge。
+- **Task 4 fresh 门禁**（代码 HEAD `34b91b38`，规格 §9）：完整构建与 31 个 fuzz target rc=0；未过滤 **675 = 671 PASS + 4 SKIP + 0 FAIL（385.10 秒）**（SKIP：D3D12 dependency gate 与三个 core_app NM 合同，不计 PASS）；fuzz-label **36/36（6.74 秒）**；ASan+UBSan/LSan **37/37（63.48 秒）**，0 诊断；ASan 重复 `projectile_origin_tamper` 10/10（每次 SPAWN 匹配第 32 帧眼位、误差 0、距篡改起点 2.90581）、`origin_tamper` 10/10、`combat_projectile`/`_drop`/`_lifecycle` 各 5/5；TSan 直接 **157/157**（含 Session 46、core_app combat 23）、canonical fire 7/7；普通树 `projectile_origin_tamper` 0/20 失败；默认与 Snowflake no-tests 构建及全量后复建通过；仓库合同 6/6。
+- **既有测试稳定性问题**：`test_core_app_network_remote_projectile_production_lethal` 门禁内 1/10 失败；在本切片基线 `576b8392` 上 8/120、HEAD 上 3/190 失败（含门禁内 1/10）。失败时第 16 发（Chaser 死后）RETIRE 为 BLOCKED 而非 IMPACT（服务端 `projectile_impacts=15 projectile_blocked=1`），测试只等待 IMPACT；变量为第 16 发发射 tick（受墙钟影响），几何遮挡原因为未证实假设。不是本切片引入，本切片未修改该测试，列为下一切片待修复。
+- **PENDING / NOT RUN**：验证提交 HEAD 三项合同与推送 PENDING（推送由主代理执行）；CI NOT RUN；生产 full-process Lua/core_app TSan 与真实两进程 TSan NOT RUN；macOS 51 仅配置。证据条目 `CRY-NETWORK-PROJECTILE-SERVER-ORIGIN-001`；长期 CryENGINE parity 继续 active。
