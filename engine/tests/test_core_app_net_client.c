@@ -1833,6 +1833,8 @@ typedef struct CombatClient {
     u64 spawn_request_frame;
     Vec3 last_spawn_position;
     Vec3 last_spawn_direction;
+    Vec3 last_spawn_inherited;
+    u32 inherited_checked;
     bool spawn_verified;
     u64 spawn_matched_frame;
     Vec3 spawn_matched_eye;
@@ -1917,6 +1919,41 @@ static bool projectile_receiver_disconnect(CombatClient *client) {
  * sent request. The launch-frame CSNP must reach the client before RETIRE: the server defers
  * snapshots while reactor events are queued and drops frames when its 8-slot outbox
  * overflows, and either case makes the check fail falsely at RETIRE. */
+/* The server inherits only the shooter velocity along the firing direction,
+ * v * max(0, dot(normalize(v), dir)), so a non-zero inherited velocity I
+ * points along v and |I| / dot(normalize(I), dir) is the shooter's speed.
+ * That speed is measured independently from two snapshots of the User. */
+static bool projectile_inherited_verify(CombatClient *client, u64 frame, u64 level) {
+    Vec3 inherited = client->last_spawn_inherited;
+    f32 inherited_length = vec3_len(inherited);
+    if (!isfinite(inherited_length)) return false;
+    if (inherited_length == 0.0f) return true;
+    f32 along = vec3_dot(vec3_scale(inherited, 1.0f / inherited_length),
+                         client->last_spawn_direction);
+    if (!(along > 0.0f)) return false;
+    f32 implied_speed = inherited_length / along;
+    u32 recorded = client->user_history_count < CORE_APP_COMBAT_USER_HISTORY
+                       ? client->user_history_count : CORE_APP_COMBAT_USER_HISTORY;
+    const Vec3 *at = NULL;
+    const Vec3 *before = NULL;
+    u64 before_frame = 0u;
+    for (u32 i = 0u; i < recorded; ++i) {
+        if (client->user_history_level[i] != level) continue;
+        if (client->user_history_frame[i] == frame) at = &client->user_history[i];
+        if (client->user_history_frame[i] < frame &&
+            client->user_history_frame[i] > before_frame) {
+            before_frame = client->user_history_frame[i];
+            before = &client->user_history[i];
+        }
+    }
+    if (!at || !before) return false;
+    f32 measured_speed = vec3_distance(*at, *before) /
+                         ((f32)(frame - before_frame) * (1.0f / 60.0f));
+    if (!(fabsf(implied_speed - measured_speed) <= 0.02f * measured_speed)) return false;
+    client->inherited_checked++;
+    return true;
+}
+
 static bool projectile_spawn_verify(CombatClient *client) {
     if (client->spawn_verified) return true;
     if (!client->has_last_spawn) return false;
@@ -1947,6 +1984,7 @@ static bool projectile_spawn_verify(CombatClient *client) {
     f32 dot = vec3_dot(client->last_spawn_direction, vec3_scale(toward, 1.0f / toward_length));
     f32 direction_length = vec3_len(client->last_spawn_direction);
     if (!(fabsf(direction_length - 1.0f) <= 1e-4f && dot >= 1.0f - 1e-4f)) return false;
+    if (!projectile_inherited_verify(client, best_frame, request->level_generation)) return false;
     client->spawn_matched_frame = best_frame;
     client->spawn_matched_eye = best_eye;
     client->spawn_eye_error = best_error;
@@ -2002,6 +2040,7 @@ static void projectile_process(CombatClient *client, const BreakNetEnvelope *env
         client->spawn_request = client->last_request;
         client->spawn_request_frame = client->last_request_frame;
         client->last_spawn_position = event.initial_position;
+        client->last_spawn_inherited = event.inherited_velocity;
         client->last_spawn_direction = event.initial_direction;
         client->spawn_verified = false;
         (void)projectile_spawn_verify(client);
@@ -3181,6 +3220,7 @@ static void scenario_combat_projectile_mode(u32 damage, u64 lethal_sequence,
                 (unsigned long long)client.replica_initializations);
     }
     fputc('\n', g_report);
+    fprintf(g_report, "projectile_inherited checked=%u\n", client.inherited_checked);
 done:
     client_close(&client.connection);
     check(projectile_receiver_destroy(&client), "projectile_receiver_destroy");

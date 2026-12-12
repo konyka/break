@@ -1324,7 +1324,7 @@ TEST(velocity_failure_and_pending_capacity_are_atomic) {
     ASSERT_EQ(break_combat_session_pump_at(fixture.session, 8u, 1u, 16666667u), 0u);
     ASSERT_EQ(shooter_ammo(&fixture), 32u);
     fixture.velocity_fails = false;
-    fixture.inherited_velocity = vec3(0, 0, -10.0f);
+    fixture.inherited_velocity = vec3(0, 0, NAN);
     ASSERT_TRUE(deliver(&fixture, CONNECTION, 1u, LEVEL, 2u));
     ASSERT_EQ(break_combat_session_pump_at(fixture.session, 8u, 1u, 16666667u), 0u);
     ASSERT_EQ(shooter_ammo(&fixture), 32u);
@@ -1628,14 +1628,60 @@ TEST(projectile_replica_spawn_precedes_shot_and_preserves_launch_fields) {
     ASSERT_EQ(spawn->initial_position.e[1], 2.0f);
     ASSERT_EQ(spawn->initial_position.e[2], 3.0f);
     ASSERT_EQ(spawn->initial_direction.e[2], 2.0f);
-    ASSERT_EQ(spawn->inherited_velocity.e[0], 4.0f);
-    ASSERT_EQ(spawn->inherited_velocity.e[1], 5.0f);
-    ASSERT_EQ(spawn->inherited_velocity.e[2], 6.0f);
+    f32 along = 6.0f / sqrtf(77.0f);
+    ASSERT_FLOAT_EQ(spawn->inherited_velocity.e[0], 4.0f * along, 1e-5f);
+    ASSERT_FLOAT_EQ(spawn->inherited_velocity.e[1], 5.0f * along, 1e-5f);
+    ASSERT_FLOAT_EQ(spawn->inherited_velocity.e[2], 6.0f * along, 1e-5f);
     ASSERT_EQ(fixture.emitted.values[0].event_id, 2u);
     u8 wire[BREAK_PROJECTILE_WIRE_BYTES];
     ASSERT_EQ(break_projectile_replica_encode(spawn, wire, sizeof(wire)),
               BREAK_PROJECTILE_WIRE_OK);
     fixture_destroy(&fixture);
+}
+
+static bool spawn_inherited_for(Vec3 shooter_velocity, Vec3 direction, Vec3 *out) {
+    Fixture fixture;
+    bool ok = fixture_init_projectile_replica(&fixture, 1u, 10.0f, 1.0f);
+    if (ok) {
+        fixture.inherited_velocity = shooter_velocity;
+        ok = break_combat_session_open(fixture.session, CONNECTION, fixture.shooter) &&
+             deliver_pose(&fixture, CONNECTION, 1u, LEVEL, 1u, vec3(0.0f, 0.0f, 0.0f),
+                          direction) &&
+             break_combat_session_pump_at(fixture.session, 8u, 1u, 16666667u) == 1u &&
+             fixture.replicas.count == 1u &&
+             fixture.replicas.values[0].kind == BREAK_PROJECTILE_REPLICA_SPAWN;
+        if (ok) *out = fixture.replicas.values[0].inherited_velocity;
+    }
+    fixture_destroy(&fixture);
+    return ok;
+}
+
+/* CSingle::GetFiringVelocity: the shooter velocity counts only along the
+ * firing direction, sv.v * max(0, dot(normalize(sv.v), dir)), and a speed
+ * with len2 <= 0.01 contributes nothing. A non-finite callback value is
+ * rejected before launch. */
+TEST(projectile_inherited_velocity_scales_by_firing_direction) {
+    Vec3 inherited;
+    ASSERT_TRUE(spawn_inherited_for(vec3(3.0f, 0.0f, 4.0f), vec3(0.0f, 0.0f, 2.0f),
+                                    &inherited));
+    ASSERT_FLOAT_EQ(inherited.e[0], 2.4f, 1e-5f);
+    ASSERT_FLOAT_EQ(inherited.e[1], 0.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(inherited.e[2], 3.2f, 1e-5f);
+    ASSERT_TRUE(spawn_inherited_for(vec3(0.0f, 0.0f, -10.0f), vec3(0.0f, 0.0f, 1.0f),
+                                    &inherited));
+    ASSERT_EQ(inherited.e[0], 0.0f);
+    ASSERT_EQ(inherited.e[1], 0.0f);
+    ASSERT_EQ(inherited.e[2], 0.0f);
+    ASSERT_TRUE(spawn_inherited_for(vec3(5.0f, 0.0f, 0.0f), vec3(0.0f, 0.0f, 1.0f),
+                                    &inherited));
+    ASSERT_EQ(inherited.e[0], 0.0f);
+    ASSERT_EQ(inherited.e[2], 0.0f);
+    ASSERT_TRUE(spawn_inherited_for(vec3(0.0f, 0.0f, 0.09f), vec3(0.0f, 0.0f, 1.0f),
+                                    &inherited));
+    ASSERT_EQ(inherited.e[2], 0.0f);
+    ASSERT_TRUE(spawn_inherited_for(vec3(0.0f, 0.0f, 0.11f), vec3(0.0f, 0.0f, 1.0f),
+                                    &inherited));
+    ASSERT_FLOAT_EQ(inherited.e[2], 0.11f, 1e-6f);
 }
 
 TEST(projectile_replica_is_absent_for_legacy_and_failed_launches) {
@@ -2363,6 +2409,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(projectile_expiry_releases_notification_capacity_without_raycast);
     RUN_TEST(projectile_configuration_rejects_invalid_parameters_and_kernel_mismatch);
     RUN_TEST(projectile_replica_spawn_precedes_shot_and_preserves_launch_fields);
+    RUN_TEST(projectile_inherited_velocity_scales_by_firing_direction);
     RUN_TEST(projectile_replica_is_absent_for_legacy_and_failed_launches);
     RUN_TEST(projectile_replica_retire_follows_lethal_damage_and_death);
     RUN_TEST(projectile_replica_retire_blocked_emits_no_damage);

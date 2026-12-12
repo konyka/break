@@ -56,6 +56,17 @@ static bool finite_vec3_local(Vec3 v) {
     return isfinite(v.e[0]) && isfinite(v.e[1]) && isfinite(v.e[2]);
 }
 
+/* Only the part of the shooter's velocity along the firing direction is
+ * inherited, and never backwards: v * max(0, dot(normalize(v), dir)). A
+ * shooter slower than 0.1 m/s inherits nothing. */
+static Vec3 firing_velocity(Vec3 shooter_velocity, Vec3 direction) {
+    if (vec3_dot(shooter_velocity, shooter_velocity) <= 0.01f) return vec3(0, 0, 0);
+    Vec3 unit = vec3_normalize(direction);
+    f32 dot = vec3_dot(vec3_normalize(shooter_velocity), unit);
+    if (!(dot > 0.0f)) return vec3(0, 0, 0);
+    return vec3_scale(shooter_velocity, dot);
+}
+
 static bool resolve_server_aim(BreakCombatSession *session, Entity shooter,
                                const BreakCombatFireRequest *request,
                                Vec3 *out_origin, Vec3 *out_direction, f32 *out_length) {
@@ -443,12 +454,14 @@ u32 break_combat_session_pump_at(BreakCombatSession *session, u32 budget,
                     continue;
                 }
                 if (session->projectile.inherited_velocity) {
+                    Vec3 shooter_velocity = vec3(0, 0, 0);
                     result = session->projectile.inherited_velocity(
-                        session->projectile.velocity_user, slot->shooter, &inherited_velocity);
-                    if (result != BREAK_KERNEL_OK) {
+                        session->projectile.velocity_user, slot->shooter, &shooter_velocity);
+                    if (result != BREAK_KERNEL_OK || !finite_vec3_local(shooter_velocity)) {
                         session->stats.rejected++;
                         continue;
                     }
+                    inherited_velocity = firing_velocity(shooter_velocity, request.direction);
                 }
                 BreakKernelProjectileLaunch launch = {
                     slot->shooter, request.origin, request.direction, inherited_velocity,
