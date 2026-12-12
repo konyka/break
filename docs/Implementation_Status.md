@@ -16637,3 +16637,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **CI**：Snowflake 选择 51→52（`test_ci_execution_semantics` 先改合同实际 RED）。macOS 52 仅配置。
 - **评审**：独立评审 Ready with fixes（文档把第二发偏角写成固定值属过度声明；首发未命中时报错不清；transport 校验与种子溢出缺测试），修复后 scoped 复审 Ready。
 - **fresh 门禁**（代码 HEAD `6d96c458`）：未过滤 **676 = 672 PASS + 4 SKIP + 0 FAIL（396.3 秒，-j3）**，新增项为 `test_core_app_network_combat_spread`，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同，不计 PASS；fuzz **36/36**；ASan+UBSan/LSan `test_core_app_combat`、`test_core_app_net_transport`、`test_break_combat_session`、`test_break_kernel_weapons`、spread/combat/projectile 三个 loopback **7/7**；默认与 Snowflake 两种 no-tests `core_app` 构建通过。TSan **NOT RUN**；CI **NOT RUN**；macOS 52 仅配置。
+
+## hitscan 散布速度项（2026-12-12，实现与本地验证完成；评审、fresh 门禁与推送 PENDING）
+
+- **提交**：`1fe118a7`。hitscan 分支经可选 `shooter_velocity` 回调取可信射手速度，core_app 启用散布时注册它；回调失败或非 finite 时拒绝且无副作用。
+- **测试**：`test_break_combat_session` 54/54，`test_core_app_combat` 26/26；`test_core_app_network_combat_spread`（种子 394）首发偏离 1.14722°，含速度项理论值 1.14705°，连续 3 次相同；两项变异 RED 后恢复 GREEN。
