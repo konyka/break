@@ -1837,6 +1837,9 @@ typedef struct CombatClient {
     u32 inherited_checked;
     u32 inherited_zero_checked;
     bool spawn_verified;
+    /* > 0 when the server applies weapon spread: the SPAWN direction may
+     * leave the eye-to-claim line by up to this many degrees */
+    f32 spawn_spread_bound_deg;
     u64 spawn_matched_frame;
     Vec3 spawn_matched_eye;
     f32 spawn_eye_error;
@@ -1996,7 +1999,10 @@ static bool projectile_spawn_verify(CombatClient *client) {
     if (!(toward_length > 0.0f)) return false;
     f32 dot = vec3_dot(client->last_spawn_direction, vec3_scale(toward, 1.0f / toward_length));
     f32 direction_length = vec3_len(client->last_spawn_direction);
-    if (!(fabsf(direction_length - 1.0f) <= 1e-4f && dot >= 1.0f - 1e-4f)) return false;
+    f32 min_dot = client->spawn_spread_bound_deg > 0.0f
+                      ? cosf(client->spawn_spread_bound_deg * (3.14159265f / 180.0f))
+                      : 1.0f - 1e-4f;
+    if (!(fabsf(direction_length - 1.0f) <= 1e-4f && dot >= min_dot)) return false;
     if (!projectile_inherited_verify(client, best_frame, request->level_generation)) return false;
     client->spawn_matched_frame = best_frame;
     client->spawn_matched_eye = best_eye;
@@ -3378,6 +3384,79 @@ static void scenario_combat_projectile_drop(void) {
 
 static void scenario_combat_projectile_lifecycle(void) {
     scenario_combat_projectile_mode(7u, 15u, "combat-projectile-lifecycle", true);
+}
+
+/* "combat-projectile-spread": the server runs --combat-projectile with
+ * --combat-weapon-spread seed 394. One projectile request aims at the Chaser
+ * centre; the SPAWN direction leaves the server-eye-to-claim line by the
+ * spread rotation of the seed's first offsets (rx 0.118484, rz 0.040987) at
+ * min 1.5 plus speed_m 1.5 times the User speed, which the client measures
+ * from the matched snapshot and the one before it. The inherited velocity
+ * is checked along the spread direction and the projectile still hits. */
+static void scenario_combat_projectile_spread(void) {
+    CombatClient client;
+    memset(&client, 0, sizeof(client));
+    client.spawn_spread_bound_deg = 10.0f;
+    bool started = aspect_peer_init_mode(&client.peer, true);
+    check(started, "projectile_spread_aspect_schema");
+    if (!started) goto done;
+    check(client_open(&client.connection), "projectile_spread_tls_challenge");
+    check(client_auth(&client.connection, g_psk), "projectile_spread_auth_sent");
+    check(combat_expect(&client, BREAK_KERNEL_DEFAULT_HEALTH, 0u, 0u, 0u),
+          "projectile_spread_initial_health");
+    check_welcome(&client.connection, "combat-projectile-spread");
+    if (!client.has_snapshot) goto done;
+    if (!projectile_receiver_init(&client)) {
+        check(false, "projectile_spread_receiver_init");
+        goto done;
+    }
+    check(combat_wait_fixture_frames(&client, 25u), "projectile_spread_fixture_frames");
+    check(combat_send(&client, 1u, false), "projectile_spread_request_sent");
+    check(combat_expect(&client, 93, 1u, 1u, 0u), "projectile_spread_hit_and_retire");
+    check(client.spawn_verified, "projectile_spread_spawn_verified");
+    f32 speed = -1.0f;
+    u32 recorded = client.user_history_count < CORE_APP_COMBAT_USER_HISTORY
+                       ? client.user_history_count : CORE_APP_COMBAT_USER_HISTORY;
+    const Vec3 *at = NULL;
+    const Vec3 *before = NULL;
+    for (u32 i = 0u; i < recorded; ++i) {
+        if (client.user_history_frame[i] == client.spawn_matched_frame) {
+            at = &client.user_history[i];
+        }
+        if (client.user_history_frame[i] + 1u == client.spawn_matched_frame) {
+            before = &client.user_history[i];
+        }
+    }
+    if (at && before) speed = vec3_distance(*at, *before) / COMBAT_CLIENT_FRAME_SECONDS;
+    f32 dot = client.spawn_direction_dot > 1.0f ? 1.0f : client.spawn_direction_dot;
+    f32 deviation = acosf(dot) * (180.0f / 3.14159265f);
+    f32 spread = 1.5f + 1.5f * speed;
+    f32 ax = 0.118484f * spread * (3.14159265f / 180.0f);
+    f32 az = 0.040987f * spread * (3.14159265f / 180.0f);
+    f32 expected = acosf(cosf(ax) * cosf(az)) * (180.0f / 3.14159265f);
+    fprintf(g_report,
+            "projectile_spread speed=%g deviation=%g expected=%g inherited_checked=%u"
+            " zero_checked=%u\n",
+            speed, deviation, expected, client.inherited_checked,
+            client.inherited_zero_checked);
+    check(speed > 1.0f, "projectile_spread_user_speed_measured");
+    check(fabsf(deviation - expected) <= 0.02f, "projectile_spread_spawn_matches_seed_and_speed");
+    check(client.inherited_checked == 1u, "projectile_spread_inherited_along_spread_direction");
+    BreakProjectileSessionStats projectile_stats;
+    u32 projectile_active;
+    bool projectile_stats_valid = projectile_report_stats(&client, &projectile_stats,
+                                                          &projectile_active);
+    check(projectile_stats_valid, "projectile_spread_receiver_stats");
+    fprintf(g_report,
+            "combat-projectile-spread accepted=%u damage_events=%u health=%d protocol_errors=%u"
+            " projectile_spawned=%llu projectile_retired=%llu projectile_active=%u\n",
+            client.shots, client.damage_events, client.health, client.protocol_errors,
+            (unsigned long long)projectile_stats.spawned,
+            (unsigned long long)projectile_stats.retired, projectile_active);
+done:
+    client_close(&client.connection);
+    check(projectile_receiver_destroy(&client), "projectile_spread_receiver_destroy");
+    aspect_peer_dispose(&client.peer);
 }
 
 static void scenario_combat_projectile_origin_tamper(void) {
@@ -7007,6 +7086,8 @@ int main(int argc, char **argv) {
         argc == 4 && strcmp(argv[3], "combat-projectile-origin-tamper") == 0;
     bool combat_projectile_drop = argc == 4 && strcmp(argv[3], "combat-projectile-drop") == 0;
     bool combat_spread = argc == 4 && strcmp(argv[3], "combat-spread") == 0;
+    bool combat_projectile_spread =
+        argc == 4 && strcmp(argv[3], "combat-projectile-spread") == 0;
     bool combat_projectile_lifecycle =
         argc == 4 && strcmp(argv[3], "combat-projectile-lifecycle") == 0;
     bool combat_projectile_fire_only =
@@ -7072,6 +7153,8 @@ int main(int argc, char **argv) {
             argc > 4 && strcmp(argv[3], "combat-projectile-origin-tamper") == 0;
         combat_projectile_drop = argc > 4 && strcmp(argv[3], "combat-projectile-drop") == 0;
         combat_spread = argc > 4 && strcmp(argv[3], "combat-spread") == 0;
+        combat_projectile_spread =
+            argc > 4 && strcmp(argv[3], "combat-projectile-spread") == 0;
         combat_projectile_lifecycle =
             argc > 4 && strcmp(argv[3], "combat-projectile-lifecycle") == 0;
         combat_projectile_fire_only =
@@ -7102,13 +7185,13 @@ int main(int argc, char **argv) {
         world_prediction_anonymous =
             argc > 4 && strcmp(argv[3], "world-prediction-anonymous") == 0;
     } else if (argc != 3 && !enroll && !issued_auth && !late_auth && !voice && !voice_relay &&
-               !voice_mute && !voice_flood && !single && !aspect && !combat && !combat_origin_tamper && !combat_projectile && !combat_projectile_origin_tamper && !combat_projectile_drop && !combat_spread && !combat_projectile_lifecycle && !combat_projectile_fire_only && !combat_projectile_fire_only_reload && !combat_projectile_fire_only_inflight && !combat_projectile_fire_only_lethal && !world && !prediction &&
+               !voice_mute && !voice_flood && !single && !aspect && !combat && !combat_origin_tamper && !combat_projectile && !combat_projectile_origin_tamper && !combat_projectile_drop && !combat_spread && !combat_projectile_spread && !combat_projectile_lifecycle && !combat_projectile_fire_only && !combat_projectile_fire_only_reload && !combat_projectile_fire_only_inflight && !combat_projectile_fire_only_lethal && !world && !prediction &&
                !world_reliable && !world_prediction && !world_reliable_prediction &&
                !world_prediction_interest && !world_reliable_prediction_interest &&
                !world_level_users && !prediction_context && !character_prediction &&
                !world_prediction_anonymous && !world_slot) {
         fprintf(stderr, "usage: test_core_app_net_client PORT_FILE REPORT_FILE"
-                        " [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|combat-origin-tamper|combat-projectile|combat-projectile-origin-tamper|combat-projectile-drop|combat-spread|combat-projectile-lifecycle|world|prediction|world-reliable|world-prediction|world-reliable-prediction|world-prediction-interest|world-reliable-prediction-interest|world-level-users|world-prediction-anonymous|prediction-context|character-prediction]"
+                        " [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|combat-origin-tamper|combat-projectile|combat-projectile-origin-tamper|combat-projectile-drop|combat-spread|combat-projectile-spread|combat-projectile-lifecycle|world|prediction|world-reliable|world-prediction|world-reliable-prediction|world-prediction-interest|world-reliable-prediction-interest|world-level-users|world-prediction-anonymous|prediction-context|character-prediction]"
                         " [--trace PATH]\n"
                         "       test_core_app_net_client PORT_FILE REPORT_FILE world-slot"
                         " EXPECTED_SLOT HOLD_FILE\n"
@@ -7179,6 +7262,8 @@ int main(int argc, char **argv) {
         scenario_combat_projectile_drop();
     } else if (g_failures == 0 && combat_spread) {
         scenario_combat_spread();
+    } else if (g_failures == 0 && combat_projectile_spread) {
+        scenario_combat_projectile_spread();
     } else if (g_failures == 0 && combat_projectile_lifecycle) {
         scenario_combat_projectile_lifecycle();
     } else if (g_failures == 0 && combat_projectile_fire_only) {

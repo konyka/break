@@ -16644,3 +16644,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **测试**：`test_break_combat_session` 54/54，`test_core_app_combat` 26/26；`test_core_app_network_combat_spread`（种子 394）首发偏离 1.14722°，含速度项的小角度近似期望值 1.14705°，连续 3 次相同；两项变异 RED 后恢复 GREEN。
 - **评审**：独立评审 With fixes（Important：`core_app_integration.md` 验证段仍按旧种子 710 叙述；Minor：期望值是小角度近似、拒绝路径不抽随机数未测、loopback 历史缺前驱的潜在误报），修复后 scoped 复审 Ready。
 - **fresh 门禁**（代码 HEAD `f07e112e`）：未过滤 **676 = 672 PASS + 4 SKIP + 0 FAIL（400.2 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同，不计 PASS；fuzz **36/36**；ASan+UBSan/LSan `test_core_app_combat`、`test_break_combat_session`、spread/combat/projectile loopback 与 lethal **6/6**；两种 no-tests `core_app` 构建通过。TSan **NOT RUN**；CI **NOT RUN**。
+
+## projectile 散布真实回路（2026-12-12，实现与本地验证完成；评审、fresh 门禁与推送 PENDING）
+
+- **内容**：仅测试与 CI 配置。新增 `test_core_app_network_combat_projectile_spread`；独立客户端 SPAWN 校验支持散布模式的方向容差，并单独核对偏角与种子/测得速度一致。
+- **结果**：SPAWN 偏角 1.14705°（期望 1.14705°），继承速度核对 1 个，弹丸命中，连续 3 次相同；“projectile 不散布”“先继承后散布”两项变异 RED 后恢复 GREEN。CI Snowflake 选择 52→53（合同先改实际 RED）。
