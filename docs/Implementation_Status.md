@@ -16688,7 +16688,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **TDD**：新用例先编译失败 RED，实现后 `test_break_steer_occupancy` 17/17；四项有效变异 RED 后恢复。
 - **fresh 门禁**（代码 HEAD `7e5aed4c`）：未过滤 **681 = 677 PASS + 4 SKIP + 0 FAIL（417.8 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **36/36**；ASan+UBSan/LSan `test_break_steer_occupancy` **1/1**。首次提交的文档用了命名合同禁止的词，`test_repo_naming_contract` 失败，已在 `7e5aed4c` 改正。TSan **NOT RUN**；CI **NOT RUN**。
 
-## 载具矩形障碍（2026-12-13，实现与本地验证完成；fresh 门禁与推送 PENDING）
+## 载具矩形障碍（2026-12-13，实现、本地验证与 fresh 门禁完成）
 
 - **内容**：转向步骤加入参考载具分支与地面矩形计算。
 - **TDD**：载具用例先编译失败 RED，实现后 `test_break_steer_occupancy` 21/21；三项变异 RED 后恢复，第四项（v 轴取反）经分析为等价变异。
+- **fresh 门禁**（代码 HEAD `7d12da3b`）：未过滤 **681 = 677 PASS + 4 SKIP + 0 FAIL（420.3 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **36/36**；ASan+UBSan/LSan `test_break_steer_occupancy` **1/1**。TSan **NOT RUN**；CI **NOT RUN**。
