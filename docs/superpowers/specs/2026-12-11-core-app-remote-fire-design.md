@@ -2,7 +2,7 @@
 
 日期：2026-12-11
 
-状态：推荐设计已在对话中展示，连续继续指令确认进入书面规格。2026-12-12 已按计划完成 Tasks 1–5 的实现、定向变异、文档与 CI 注册（见第 11 节）；Task 6 的全量/sanitizer/最终 HEAD 合同、whole-branch 评审结论和远端交付仍 PENDING。本文件不是长期 CryENGINE parity 完成声明。
+状态：推荐设计已在对话中展示，连续继续指令确认进入书面规格。2026-12-12 已按计划完成 Tasks 1–5 的实现、定向变异、文档与 CI 注册（见第 11 节）；Task 6 的 fresh 全量/fuzz/sanitizer/no-tests/仓库合同已实测（见 11.5）；验证提交的 HEAD 合同见 Task 6 report，CI NOT RUN，远端交付 PENDING。本文件不是长期 CryENGINE parity 完成声明。
 
 ## 1. 基线、目标和范围
 
@@ -294,6 +294,17 @@ trace/stats 至少区分 fire 边沿、成功发送、匹配 SHOT 回执和等�
 - 终审修复轮：按 Task 5 Step 5“所有 canonical fire 用例纳入 Snowflake CI 选择”，追加 `test_core_app_network_remote_input_fire_{trace_sent,stale,zero_frame}`，选择与两处计数 46→49；`test_ci_execution_semantics` 同步检查三个新名称与 49 计数（先改合同时对旧 ci.yml 实际 RED：缺三项、计数须 49）。本地 `ctest -N -R <ci 正则>` 为 `Total Tests: 49`。macOS 仍只配置，未运行。
 - Step 6 focused+合同：19/19 PASS。
 
-### 11.5 PENDING（Task 6）
+### 11.5 Task 6 fresh 最终门禁（2026-12-12）
 
-未过滤全量、全部 fuzz、ASan/UBSan/LSan、直接/canonical TSan、两种 no-tests、crash-build/contract-compat/CTest-config 最终 HEAD 合同、whole-branch 规格/质量评审结论、推送、Actions 与 PR 均未执行。生产 full-process Lua/core_app TSan 继续 NOT RUN。
+验证代码 HEAD 为 `de0bb8f3c073910095069e7992ef8d3568956e49`（`fix(build): link core_app_input into transport tests`）。首轮 fresh 验证在 `9532bde4` 发现完整普通构建中 `test_core_app_net_transport` 缺 `core_app_actions_*` 符号而链接失败（该目标直接编译 `core_app_simulation.c`，未链接 `core_app_input`），由该提交修复后从 Step 2 重跑。Snowflake 为 `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`。
+
+- Step 1：工作树干净、`git diff --check` 通过。Task 5 的 `restored.sha256` 对当前文件 2/2 不匹配：记录值与 `6fca95c9`/`a5cabfc4` 的提交内容完全一致（恢复精确），之后两文件在 `1cd7ee13`、`c737207c`、`257bc188` 中合法修改，不是遗留变异。
+- 完整普通构建 rc=0（2.60 秒，增量）；`engine/CMakeLists.txt` 全部 31 个 `fuzz_*` target 构建 rc=0（3.87 秒）。
+- 未过滤 `ctest --no-tests=error -j3`：**673 = 669 PASS + 4 SKIP + 0 FAIL（374.84 秒）**。SKIP 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计 PASS。`-L fuzz` **36/36（6.63 秒）**。
+- ASan+UBSan/LSan（`build-combat-asan` 重新 configure 后构建选择目标 7.84 秒；`ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1`）：新组件、全部 8 个 `test_core_app_network_remote_input_fire*`、既有 remote combat/aspect/projectile production（含 lethal）回路共 **33/33（40.54 秒）**，无 sanitizer/leak 诊断。真实两进程 `test_core_app_network_remote_input_fire` 在 ASan 下另跑 **5/5 PASS**：首个 `network_client_world` tick 为 37/39/36/34/37，BRCF `view_tick` 为 128/127/130/132/123，每次 `fire_shot_acks=1`、health=93，距 tick-120 开火点有 81–86 tick 余量。
+- TSan（`TSAN_OPTIONS=halt_on_error=1`，构建 9.99 秒）：直接二进制 `test_core_app_actions` 3/3、`test_core_app_remote_input` 17/17、`test_break_kernel_actions` 5/5、`test_core_app_remote_combat` 10/10、`test_core_app_remote_aspect` 8/8、`test_break_online_aspect` 13/13、`test_break_online_aspect_session` 12/12、`test_break_projectile_session` 10/10、`test_break_combat_session` 36/36、`test_break_projectile_replica` 10/10（合计 124/124）；canonical fire（driver+peer，不链接 Lua）7/7（1.14 秒）。无 TSan 报告。真实两进程 `_fire` 与生产 full-process Lua/core_app TSan **NOT RUN**（已知 longjmp 边界）。
+- `test_core_app_network_remote_projectile_production_lethal` 在 HEAD 普通树重复 20 次：**0/20 失败**（合计 5.74 秒），未需 BASE 对照。
+- no-tests：`build-remote-input-default-notests` 8.71 秒、`build-remote-input-snowflake-notests` 14.29 秒（configure+build core_app），全量后默认 no-tests 再构建 0.22 秒，均 rc=0。
+- 仓库合同 `test_repo_naming_contract|test_source_encoding|test_ci_execution_semantics|test_core_app_naming_contract|test_break_kernel_target_contract|test_remote_ci_windows_contract` **6/6（3.75 秒）**；计划 Step 4 正则另含 `test_core_app_contract_compat`，实跑 6/6（50.85 秒）；其中 `test_core_app_contract_main`、`test_core_app_checkout_dangling` 不是已注册 CTest 名（仅为其他合同的工作目录），未匹配。
+- 验证文档提交的精确 HEAD 三项合同（crash-build/contract-compat/CTest-config）由 Task 6 report 记录，不在此预写自身 SHA。
+- CI **NOT RUN**（未运行 Actions）；远端推送 **PENDING**（由主代理执行）；macOS Snowflake 49 项仅配置，未运行。whole-branch 评审结论不在本门禁范围内。
