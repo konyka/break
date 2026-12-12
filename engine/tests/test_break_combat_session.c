@@ -2263,7 +2263,7 @@ TEST(projectile_without_origin_callback_keeps_client_launch) {
     fixture_destroy(&fixture);
 }
 
-TEST(projectile_completion_uses_server_launch_request) {
+TEST(projectile_completion_uses_server_launch_origin) {
     Fixture fixture;
     if (!fixture_init_projectile_origin(&fixture, true, 20u, 2.0f)) {
         fixture_destroy(&fixture);
@@ -2352,5 +2352,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(projectile_launches_from_server_origin_toward_claimed_hit);
     RUN_TEST(projectile_server_origin_rejections_have_no_side_effects);
     RUN_TEST(projectile_without_origin_callback_keeps_client_launch);
-    RUN_TEST(projectile_completion_uses_server_launch_request);
+    RUN_TEST(projectile_completion_uses_server_launch_origin);
 TEST_MAIN_END()
