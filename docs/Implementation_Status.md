@@ -16745,7 +16745,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **TDD**：新用例先编译失败 RED，`test_break_kernel_weapons` 24/24；四项变异 RED 后恢复；相关 43 项 CTest 通过。
 - **fresh 门禁**（代码 HEAD `34672b0e`）：未过滤 **682 = 678 PASS + 4 SKIP + 0 FAIL（418.1 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **37/37**；ASan+UBSan/LSan `test_break_kernel_weapons` **24/24**。TSan **NOT RUN**；CI **NOT RUN**。
 
-## Session 完整散布输入（2026-12-13，实现与本地验证完成；fresh 门禁与推送 PENDING）
+## Session 完整散布输入（2026-12-13，实现、本地验证与 fresh 门禁完成）
 
 - **内容**：可选 `shooter_spread_state` 回调，Session 改用 `break_kernel_weapon_spread_full`。core_app 未注册。
 - **TDD**：新用例先 RED，`test_break_combat_session` 56/56；三项变异 RED 后恢复；相关 41 项 CTest 通过。
+- **fresh 门禁**（代码 HEAD `c60ce323`）：未过滤 **682 = 678 PASS + 4 SKIP + 0 FAIL（413.9 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **37/37**；ASan+UBSan/LSan `test_break_combat_session` **56/56**。TSan **NOT RUN**；CI **NOT RUN**。
