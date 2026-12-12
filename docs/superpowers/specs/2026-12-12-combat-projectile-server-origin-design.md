@@ -2,7 +2,7 @@
 
 日期：2026-12-12
 
-状态：Tasks 1–3（Session 弹丸替换、独立客户端服务端规则校验与 tamper 真实回路、变异/CI/文档）已实现并记录于 §8；整分支终审修复后 Ready to merge；Task 4 fresh 门禁已实测（§9，含既有 lethal 偶发失败的如实记录）；验证提交 HEAD 三项合同、CI 和推送 **PENDING**。不是长期 CryENGINE parity 完成声明。
+状态：Tasks 1–3（Session 弹丸替换、独立客户端服务端规则校验与 tamper 真实回路、变异/CI/文档）已实现并记录于 §8；整分支终审修复后 Ready to merge；Task 4 fresh 门禁已实测（§9，含既有 lethal 偶发失败的如实记录）；首轮交付完成（§9.1）；最终状态提交的 HEAD 合同与 fast-forward **PENDING**。不是长期 CryENGINE parity 完成声明。
 
 ## 1. 基线与范围
 
@@ -88,7 +88,7 @@ static bool resolve_server_aim(BreakCombatSession *session, Entity shooter,
   - 文档：新增 `CRY-NETWORK-PROJECTILE-SERVER-ORIGIN-001`，§6 所列文档改为“注册回调时已收窄”，保留缺口见 §7。
 - 终审修复波（本节不预写自身 SHA，见 `git log`）：F1 校正 CSNP/outbox 依赖表述；F2 hitscan 条目改为“不覆盖 hitscan 分支（弹丸路径自 `19d22cda` 起调用同一回调）”；F3 新增 `projectile_direction_points_from_server_origin_to_claimed_hit`（server_origin=(1,0,0)、客户端 origin=(0,0,4)/direction=(0,0,1)/max=100，声称点 (0,0,104)），变异“服务端起点+客户端方向”仅该用例在 Session 中 RED、两进程 honest/tamper 也 RED，sha256 恢复后 46/46；SPAWN 方向来源除该单元用例外亦由 tamper 区分；F4 记录继承速度缺口并把“与 Cry Launch 一致”限定为飞行不截断；F5 引用 `418-467` 与 `WeaponSystem.cpp:409-416`。
 - 整分支终审（BASE `576b8392`）With fixes，无 Critical/Important；修复波后 scoped 复审全部 ADDRESSED，Ready to merge。
-- Task 4：fresh 门禁见 §9；验证提交 HEAD 三项合同、CI、推送 **PENDING**。
+- Task 4：fresh 门禁见 §9；首轮交付见 §9.1。
 
 ## 9. Task 4 fresh 门禁（代码 HEAD `34b91b38`）
 
@@ -104,4 +104,9 @@ static bool resolve_server_aim(BreakCombatSession *session, Entity shooter,
 - 既有 lethal 偶发失败（不是本切片引入，本切片未修改该测试）：`test_core_app_network_remote_projectile_production_lethal` 在本切片基线 `576b8392`（`git archive` 后以同样缓存选项在树外构建）上 **8/120 失败**，在 HEAD 上 **3/190 失败**（含门禁内 1/10）。失败形态一致：第 16 发（Chaser 死后）RETIRE 为 BLOCKED 而非 IMPACT（服务端 `projectile_impacts=15 projectile_blocked=1`，通过时为 16/0），而测试只等待 IMPACT，因此 `fire_only_lethal_matching_retire` 失败（随服务端退出时机，另见 `closed=0 protocol_errors=1` 形态）。失败与通过运行的服务端 Chaser/User 逐 tick 位置相同，变量是第 16 发的发射 tick（客户端在第 15 发 RETIRE 与远端死亡收敛后才发送，受墙钟影响）；几何遮挡是未证实假设。列为下一切片待修复的既有测试稳定性问题。
 - no-tests：`build-remote-input-default-notests`（`ENGINE_BUILD_TESTS=OFF`，Snowflake OFF）重新配置并构建 `core_app` rc=0（5.79 秒）；`build-remote-input-snowflake-notests`（Debug，Snowflake/网络/加密 ON）rc=0（6.47 秒）；全量后默认 no-tests 复建 rc=0（0.26 秒）。
 - 仓库合同 `test_repo_naming_contract|test_source_encoding|test_ci_execution_semantics|test_core_app_naming_contract|test_break_kernel_target_contract|test_remote_ci_windows_contract`：**6/6（3.84 秒）**。
-- NOT RUN：生产全进程 Lua/core_app TSan 与真实两进程 TSan；CI（GitHub Actions）。macOS Snowflake 选择 51 项只是配置，未运行。验证提交精确 HEAD 的三项合同 **PENDING**；推送 **PENDING**（主代理执行）。
+- NOT RUN：生产全进程 Lua/core_app TSan 与真实两进程 TSan；CI（GitHub Actions）。macOS Snowflake 选择 51 项只是配置，未运行。验证提交 `7a80023bf262f56e8e41f0ad01a1a7b833fdceee` 精确 HEAD 的三项合同 **3/3 PASS（179.01 秒）**，naming/encoding/CI semantics 3/3（3.86 秒）。
+
+### 9.1 首轮交付
+
+- 首轮交付已将 `origin/cryengine-behavior-parity` 从 `576b839200a8df83eda17a9066988a53b456755f` 普通 fast-forward 到验证提交 `7a80023bf262f56e8e41f0ad01a1a7b833fdceee`，post-push `ls-remote` 一致；Actions 无行，CI **NOT RUN**（不是 PASS）；PR=`[]` 且未创建；无强推或 master 合并。
+- 本最终状态提交不包含自身 SHA、不声称自身已推送，其精确 HEAD 须重跑三项合同后由主代理 fast-forward，此前 **PENDING**。

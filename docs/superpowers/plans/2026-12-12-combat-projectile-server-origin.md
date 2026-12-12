@@ -76,4 +76,6 @@ ctest --test-dir build-baseline --output-on-failure -R '^(test_core_app_network_
 - 终审：整分支终审（BASE `576b8392`）With fixes，无 Critical/Important；修复波后 scoped 复审全部 ADDRESSED，Ready to merge。
 - Task 4 fresh 门禁（代码 HEAD `34b91b38`，详见规格 §9）：完整构建与 31 个 fuzz target rc=0；未过滤 **675 = 671 PASS + 4 SKIP + 0 FAIL（385.10 秒）**；fuzz **36/36**；ASan+UBSan/LSan **37/37（63.48 秒）**，0 诊断，`projectile_origin_tamper`/`origin_tamper` 各 10/10、`combat_projectile`/`_drop`/`_lifecycle` 各 5/5；TSan 直接 **157/157**、canonical fire 7/7；普通树 `projectile_origin_tamper` 0/20 失败；两种 no-tests 与复建通过；仓库合同 6/6。
 - 既有测试稳定性问题：`test_core_app_network_remote_projectile_production_lethal` 门禁内 1/10 失败；基线 `576b8392` 上 8/120、HEAD 上 3/190 失败，均为第 16 发（Chaser 死后）RETIRE 为 BLOCKED 而非 IMPACT，测试只等待 IMPACT；不是本切片引入，本切片未改该测试，留给下一切片修复（规格 §9）。
-- 剩余：验证提交 HEAD 三项合同、CI（NOT RUN）、推送（主代理执行）**PENDING**；生产全进程 Lua/core_app TSan NOT RUN；macOS 51 仅配置。
+- 验证提交 `7a80023bf262f56e8e41f0ad01a1a7b833fdceee`：验证提交精确 HEAD 三项合同 **3/3 PASS（179.01 秒）**。
+- 首轮交付：首轮交付已将 `origin/cryengine-behavior-parity` 从 `576b839200a8df83eda17a9066988a53b456755f` 普通 fast-forward 到验证提交 `7a80023bf262f56e8e41f0ad01a1a7b833fdceee`，post-push `ls-remote` 一致；Actions 无行，CI **NOT RUN**（不是 PASS）；PR=`[]` 且未创建；无强推或 master 合并。
+- 剩余：本最终状态提交不包含自身 SHA、不声称自身已推送，其精确 HEAD 须重跑三项合同后由主代理 fast-forward，此前 **PENDING**。生产全进程 Lua/core_app TSan NOT RUN；macOS 51 仅配置。
