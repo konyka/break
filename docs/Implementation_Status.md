@@ -16700,7 +16700,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **TDD**：判定表用例先编译失败 RED，实现后 22/22；三项变异 RED 后恢复。
 - **fresh 门禁**（代码 HEAD `71be9828`）：未过滤 **681 = 677 PASS + 4 SKIP + 0 FAIL（421.0 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **36/36**；ASan+UBSan/LSan `test_break_steer_occupancy` **1/1**。首次文档提交含命名合同禁止的词，已在 `71be9828` 改正。TSan **NOT RUN**；CI **NOT RUN**。
 
-## core_app Chaser 接入占用图转向（2026-12-13，实现与本地验证完成；fresh 门禁与推送 PENDING）
+## core_app Chaser 接入占用图转向（2026-12-13，实现、本地验证与 fresh 门禁完成）
 
 - **内容**：`--ai-occupancy-steering` / `CoreAppConfig.ai_occupancy_steering`，默认关。另记录路径前移不移植的原因（参考默认 `CSmartPathFollower::Advance` 为空）。
 - **TDD**：runtime 用例先编译失败 RED；最近距离 0.1995 m → 0.400009 m；三项变异 RED 后恢复；help 合同先 RED 后 GREEN。
+- **fresh 门禁**（代码 HEAD `ece4ff9d`）：未过滤 **681 = 677 PASS + 4 SKIP + 0 FAIL（412.5 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；默认关闭时既有 trace 合同全部通过；fuzz **36/36**；ASan+UBSan/LSan `test_core_app_runtime`、`test_break_steer_occupancy` **2/2**。TSan **NOT RUN**；CI **NOT RUN**。
