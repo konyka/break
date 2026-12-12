@@ -30,7 +30,7 @@ save 使用现有 `PlatformAtomicWriter`，int 用十进制、double 用 `%.17g`
 
 ### 有界 XML 子集
 
-create 接收 `max_input_bytes`、`max_nodes`、`max_attributes`、`max_depth`、`max_text_bytes`，为主/暂存存储一次分配。根深度为 1。每轴都有调用方上限及硬上限：输入 1 MiB、节点 1024、属性 2048、深度 64、字符 arena 1 MiB。任何超限返回 `OVERLOAD`，不截断。
+create 接收 `max_input_bytes`、`max_nodes`、`max_attributes`、`max_depth`、`max_text_bytes`，为主/暂存存储一次分配。根深度为 1。每轴都有调用方上限及硬上限：输入 1 MiB、节点 32768、属性 8192（2026-12-13 起，原为 1024、2048）、深度 64、字符 arena 1 MiB。任何超限返回 `OVERLOAD`，不截断。
 
 - 支持单根 element、单/双引号属性、文本节点、注释和 `<?...?>`。mixed content 以有序 element/text 子节点保留。
 - 解码 `amp`、`lt`、`gt`、`quot`、`apos` 五个预定义实体和数值字符引用 `&#N;`/`&#xH;`（2026-12-13 起，见文末补充）。DTD、`<!ENTITY`、自定义实体、CDATA 和其它声明均拒绝；没有实体展开器。
@@ -392,3 +392,9 @@ Expat 解码 XML 1.0 的 CharRef。`break_xml_parse` 现在在文本与属性值
 新增 `fuzz_break_xml`（`engine/tests/fuzz_break_xml.c`，`ENGINE_BUILD_FUZZ_SMOKE` 下注册 `fuzz_break_xml_smoke`，4000 次、种子 79；定义 `BREAK_XML_LIBFUZZER` 时导出 libFuzzer 入口）。种子含 BOM、注释、预定义实体与数值字符引用；变异含字节翻转/插入/删除、插入 XML 记号（`<![CDATA[`、`&#xD800;`、`&#4294967361;` 等）和复制片段。不变式：解析不改输入；拒绝时旧文档的序列化不变；接受时遍历全部访问器，并且序列化结果再解析后序列化相同。普通树 4000 次 476 接受/3524 拒绝，ASan+UBSan 下 20000 次无诊断。
 
 变异：解析失败后仍交换文档时 fuzz 第 1 次迭代即报“rejected parse changed the document”。字符引用扫描去掉长度边界时 fuzz 没有抓到（变异输入里 `;` 总在缓冲内），于是在 `xml_decodes_character_references` 中补了截断在输入末尾的 `&#65`（从精确大小的堆拷贝解析），ASan 报 heap-buffer-overflow。三个 CI fuzz 构建列表（Linux ASan、Windows MSVC、MinGW）加入该目标，`test_ci_execution_semantics` 先改并实际 RED。
+
+## 补充（2026-12-13）：硬上限按参考资源放宽
+
+参考包中最大的 XML 资源：网络对象表 `Scripts/Network/wrld.xml` 有 7441 个元素、14881 个文本节点（共 22322 节点，443 KB）；载具定义 `def_vehicle.xml` 有 3112 个属性；行为树、教程武器与 HMMWV 在 1135–1336 节点之间。节点硬上限由 1024 提到 32768，属性由 2048 提到 8192，输入、深度与文本上限不变。存储仍按调用方给定的 limits 在 create 时分配，硬上限只限定可接受的配置，既有调用方内存不变。`BREAK_SCENE_XML_HARD_MAX_ENTITIES` 原由属性上限推导（(2048-1)/3 = 682），现写成字面量 682，场景侧车边界不变。
+
+参考 XML 语料 56 个文件按硬上限全部解析成功（此前 50）。`test_break_xml` 新用例 `xml_hard_caps_fit_reference_resources`（22001 节点、8190 属性的文档可解析；32769 节点或 8193 属性的 limits 在 create 时拒绝；场景实体上限仍为 682）先 RED，16/16；两项变异（节点上限 32767、属性上限 8193）RED 后恢复。

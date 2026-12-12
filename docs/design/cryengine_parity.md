@@ -752,3 +752,7 @@ Break 的 projectile 路径同样由速度和寿命决定射程，与此一致�
 ### 后续：XML 数值字符引用
 
 `CRY-SYSTEM-XML-CHARREF-001`：参考 Expat 解码 `&#N;`/`&#xH;`；Break 现在同样解码并按 XML 字符闭包校验。证据为 **source-derived + unit + 参考 XML 语料**（OK 48→50，剩余 6 个仅为节点硬上限）。四项变异 RED 后恢复。序列化写原字节、不重建引用，见 `system_extensions.md`。
+
+### 后续：XML 硬上限
+
+参考 XML 资源最多 22322 节点、3112 属性；Break 硬上限放宽到 32768/8192 后，参考包 56 个 XML 全部可解析（BOM、数值字符引用与上限三项合计由 46 增至 56）。证据为 **unit + 参考 XML 语料**；场景侧车实体上限保持 682。

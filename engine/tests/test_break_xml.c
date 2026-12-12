@@ -2,6 +2,7 @@
 
 #include <system/break_xml.h>
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -231,6 +232,44 @@ TEST(xml_enforces_every_configured_bound) {
     ASSERT_TRUE(break_xml_create(&base) == NULL);
 }
 
+/* Reference resources reach 22322 nodes (a network object table) and 3112
+ * attributes (the vehicle definition), so the hard caps admit 32768 nodes
+ * and 8192 attributes; one past either cap is still rejected at create. */
+TEST(xml_hard_caps_fit_reference_resources) {
+    BreakXmlLimits big;
+    big.max_input_bytes = BREAK_XML_HARD_MAX_INPUT_BYTES;
+    big.max_nodes = 32768u;
+    big.max_attributes = 8192u;
+    big.max_depth = 16u;
+    big.max_text_bytes = BREAK_XML_HARD_MAX_TEXT_BYTES;
+    BreakXmlDocument *doc = break_xml_create(&big);
+    ASSERT_NOT_NULL(doc);
+    const u32 rows = 11000u;
+    char *xml = (char *)malloc(600000u);
+    ASSERT_NOT_NULL(xml);
+    usize at = (usize)sprintf(xml, "<t>");
+    for (u32 i = 0u; i < rows; ++i) {
+        if (i < 2730u) at += (usize)sprintf(xml + at, "\n<r a=\"%u\" b=\"x\" c=\"y\"/>", i);
+        else at += (usize)sprintf(xml + at, "\n<r/>");
+    }
+    at += (usize)sprintf(xml + at, "\n</t>");
+    ASSERT_EQ(break_xml_parse(doc, xml, at), BREAK_XML_OK);
+    u32 count = 0u;
+    for (u32 child = break_xml_first_child(doc, break_xml_root(doc)); child != BREAK_XML_NONE;
+         child = break_xml_next_sibling(doc, child)) {
+        count++;
+    }
+    ASSERT_EQ(count, 2u * rows + 1u);
+    free(xml);
+    break_xml_destroy(doc);
+    big.max_nodes = 32769u;
+    ASSERT_TRUE(break_xml_create(&big) == NULL);
+    big.max_nodes = 32768u;
+    big.max_attributes = 8193u;
+    ASSERT_TRUE(break_xml_create(&big) == NULL);
+    ASSERT_EQ(BREAK_SCENE_XML_HARD_MAX_ENTITIES, 682u);
+}
+
 TEST(failed_parse_preserves_previous_document) {
     BreakXmlDocument *doc = create_default();
     const char *bad = "<new>";
@@ -409,6 +448,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(xml_rejects_noncharacters_without_replacing_old_document);
     RUN_TEST(xml_rejects_malformed_markup);
     RUN_TEST(xml_enforces_every_configured_bound);
+    RUN_TEST(xml_hard_caps_fit_reference_resources);
     RUN_TEST(failed_parse_preserves_previous_document);
     RUN_TEST(serializer_reports_output_capacity_without_length);
     RUN_TEST(scene_sidecar_roundtrip_uses_versioned_schema);
