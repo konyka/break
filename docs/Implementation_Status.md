@@ -16734,3 +16734,7 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **内容**：节点硬上限 1024→32768、属性 2048→8192；场景侧车实体上限固定为 682。参考 XML 语料 56/56 可解析。
 - **TDD**：新用例先 RED，`test_break_xml` 16/16；两项变异 RED 后恢复；`fuzz_break_xml` 4000 次通过。
 - **fresh 门禁**（代码 HEAD `1723c4ab`）：未过滤 **682 = 678 PASS + 4 SKIP + 0 FAIL（418.1 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz 标签 **37/37**；ASan+UBSan/LSan `test_break_xml` 16/16、`fuzz_break_xml` 20000 次无诊断。TSan **NOT RUN**；CI **NOT RUN**。
+
+## CryScriptSystem 类型转换核实（2026-12-13，仅文档）
+
+- 核对参考 `ToAny`/`MoveNext`：参考对 thread 等类型同样返回失败；差异是参考接受 function 值、把普通 userdata 当表、number 截为 float、遍历取值失败时提前结束而非整体失败。结论写入 `lua_debug_binding.md`，未改代码。

@@ -86,3 +86,14 @@
 必须分别变异并确认测试变红后恢复：断点命中、三种步进深度、调用栈内容、局部变量值、表深度、表节点数、表字符串长度、stale generation、Actor 单脚本失败隔离，以及预算与调试 hook 共存。normal、ASan+UBSan、TSan 三棵独立构建树运行 focused CTest；TSan 下不新增跨线程 VM 使用。生产 no-tests 树确认可选库可独立构建且核心应用没有新增链接。
 
 本机测试不证明 Windows、真机编辑器或远程调试授权流程；本轮没有远程调试实现，因此也不声称其已验证。
+
+## 补充（2026-12-13）：“不支持的类型返回失败”与参考的对照
+
+参考 `CScriptSystem::ToAny`（`CryScriptSystem/ScriptSystem.cpp:1539-1595`）把 Lua 值转成 `ScriptAnyValue`：nil/boolean/number/string 直接转换（number 截成 float），lightuserdata 转成 `ANY_THANDLE`，table 与 userdata 都转成 `ANY_TTABLE` 并附着为表对象，function 经 `lua_ref` 转成 `ANY_TFUNCTION` 引用；`LUA_TTHREAD` 和其它类型返回 false。表遍历 `CScriptTable::MoveNext`（`ScriptTable.cpp:427-470`）用 `PopAny` 取值，取值失败时把结果当作遍历结束并 `EndIteration`。
+
+因此“遇到不支持的类型就失败”本身与参考一致（coroutine/thread 在参考里同样转换失败）。差异在支持的范围：
+- 参考接受 function 值（成为可调用引用）；Break 的 `break_lua_runtime_call_table` 遇到 function 值返回 `FAILED`，只有按模块名/函数名的 `break_lua_runtime_ref_function` 能固定函数引用。
+- 参考把非 host 的 userdata 当表；Break 只接受自己的 host 句柄 userdata，其它 userdata 返回 `FAILED`。
+- 参考 number 存为 float；Break 存 f64，精度更高，大于 2^24 的整数在参考里会丢精度。
+- 参考遍历中途取值失败只是提前结束遍历（已取得的项保留）；Break 整个调用失败且输出表保持调用前内容。
+这些是已核实的行为差异，尚未对齐：对齐 function 值需要新增表值类型与引用生命周期，单独设计。
