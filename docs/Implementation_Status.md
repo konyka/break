@@ -16711,7 +16711,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - 11-01 的“没有光照材质”已过时：`d3e4f374` 起世界网格使用昼夜光照（漫反射 + Blinn-Phong）与纹理 UV。
 - 本机真实 GPU 重跑：`test_world_presentation_vk`（NVIDIA RTX A5000）与 `test_world_presentation_gl`（Mesa Intel UHD）均 PASS，像素统计一致（day_luma 462000、night_luma 18200、VisArea 排除项 0）。其它平台与 D3D12/Metal 仍 NOT RUN。
 
-## XML 开头 UTF-8 BOM（2026-12-13，实现与本地验证完成；fresh 门禁与推送 PENDING）
+## XML 开头 UTF-8 BOM（2026-12-13，实现、本地验证与 fresh 门禁完成）
 
 - **内容**：`break_xml_parse` 跳过开头一个 UTF-8 BOM，对齐参考 Expat。参考 XML 语料 56 个文件 OK 46→48；剩余 6 个节点超限、2 个工具文件用数值实体，已在 `system_extensions.md` 列明。
 - **TDD**：`test_break_xml` 新用例先 RED，实现后 14/14；两项变异 RED 后恢复。
+- **fresh 门禁**（代码 HEAD `cb0681ca`）：未过滤 **681 = 677 PASS + 4 SKIP + 0 FAIL（413.0 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **36/36**；ASan+UBSan/LSan `test_break_xml` **1/1**。TSan **NOT RUN**；CI **NOT RUN**。
