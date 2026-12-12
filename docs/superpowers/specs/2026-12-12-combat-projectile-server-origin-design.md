@@ -2,7 +2,7 @@
 
 日期：2026-12-12
 
-状态：设计已在对话中展示，连续继续指令确认进入书面规格；实现、评审、验证和推送尚未执行。不是长期 CryENGINE parity 完成声明。
+状态：Tasks 1–3（Session 弹丸替换、独立客户端服务端规则校验与 tamper 真实回路、变异/CI/文档）已实现并记录于 §8；整分支终审、fresh 全量/sanitizer 门禁、HEAD 合同、CI 和推送 **PENDING**。不是长期 CryENGINE parity 完成声明。
 
 ## 1. 基线与范围
 
@@ -71,3 +71,16 @@ static bool resolve_server_aim(BreakCombatSession *session, Entity shooter,
 - 回溯起点、预测/回滚、通用多人身份。
 - serverSpawn 弹药类型（火箭、榴弹等）及其客户端发射参数语义。
 - 完整 CryENGINE v3.1.2 Build 1742 parity；长期目标继续 active。
+
+## 8. 执行记录
+
+- Task 1 `19d22cda`：`resolve_server_aim()` 由 hitscan 与弹丸共用；弹丸在 `find_pending_free`、继承速度与发射前替换本地 request 的 origin/direction，launch、`pending->request`、SPAWN 同用服务端值，声称距离丢弃（飞行不截断）。Session 45/45。
+- Task 2 `f3ae4e21`：独立客户端 SPAWN 校验按 §5 实现（眼位容差 0.01、方向点积 ≥ 1−1e-4，RETIRE 时强制）；`test_core_app_network_combat_projectile_origin_tamper` 实测 SPAWN `0,0.25,2.72` 匹配第 32 帧眼位（误差 0），距篡改起点 2.90581，连续 5 次相同；回归 22/22，数值断言未放宽。
+- Task 3：
+  - 完成用例改名为 `projectile_completion_uses_server_launch_origin`。它证明的是发射起点（衰减由服务端起点决定）；`pending->request` 的 origin/direction 当前无读取者，“保存客户端副本”变异实际全绿，记为不可观测。
+  - 独立客户端按“一次一发”把 SPAWN 与最后发送的请求配对；同一服务端帧内发射并命中会让 RETIRE 先于该帧快照到达而误报失败，已写入 `projectile_spawn_verify` 注释。
+  - §5 三项变异实际 RED，精确恢复 SHA-256 后 GREEN：删除弹丸替换与只替换 hitscan 都被 Session 用例和 tamper 捕获；失败退回客户端起点被拒绝用例捕获。诚实模式 `test_core_app_network_combat_projectile` 在三项中均 PASS，起点来源只由 tamper 区分。
+  - 生产 fire-only/remote fire 路径不检查起点，证据只是既有数值断言不变。
+  - CI Snowflake 选择 50→51，`test_ci_execution_semantics` 同步（先 RED 后 GREEN）；macOS 51 仅配置。
+  - 文档：新增 `CRY-NETWORK-PROJECTILE-SERVER-ORIGIN-001`，§6 所列文档改为“注册回调时已收窄”，保留缺口见 §7。
+- Task 4：整分支终审、未过滤全量、fuzz、ASan+UBSan/LSan（含新 tamper 重复）、TSan、两种 no-tests、验证提交 HEAD 三项合同、CI、推送 **PENDING**。

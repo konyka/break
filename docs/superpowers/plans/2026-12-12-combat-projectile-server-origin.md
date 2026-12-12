@@ -30,7 +30,7 @@
 - [ ] **Step 1: RED。** 反转 `projectile_path_ignores_server_origin`（改名 `projectile_launches_from_server_origin_toward_claimed_hit`）：projectile fixture 注册回调，server_origin=(0,0,0)，客户端 origin=(0,0,4)、direction=(0,0,2)、max=100；断言 origin_calls=1，SPAWN initial_position=(0,0,0)、initial_direction≈(0,0,1)，飞行后正常 IMPACT/DAMAGE。新增：
   - `projectile_server_origin_rejections_have_no_side_effects`：四种拒绝子情形，断言 rejected++、projectiles_launched 不变、无 SPAWN/SHOT、弹匣不变、pending 未占用（随后同 sequence 合法重投被接受）。
   - `projectile_without_origin_callback_keeps_client_launch`：未注册回调，SPAWN 等于客户端值。
-  - `projectile_completion_uses_server_launch_request`：IMPACT 完成时 DAMAGE/RETIRE 关联正确（pending 保存服务端版本，可通过 SPAWN 与后续事件一致性或已有 seam 断言）。
+  - `projectile_completion_uses_server_launch_origin`（Task 3 由 `_launch_request` 改名）：IMPACT 完成时 DAMAGE/RETIRE 关联正确（pending 保存服务端版本，可通过 SPAWN 与后续事件一致性或已有 seam 断言）。
   运行 `cmake --build build-baseline --target test_break_combat_session -j3 && ctest --test-dir build-baseline --output-on-failure -R '^test_break_combat_session$'`，保存 `build-baseline/projectile-origin/task1-red.log`。
 - [ ] **Step 2: 实现。** 提取 `resolve_server_aim()`，hitscan 改为调用它（行为不变）；弹丸分支在 `find_pending_free` 之前调用（回调为 NULL 跳过），用结果构造 launch，并令 `pending->request` 为 origin/direction 替换后的副本；`emit_projectile_spawn` 使用 `pending->request` 或显式传入的服务端值。
 - [ ] **Step 3: GREEN 与回归。** `ctest -R '^(test_break_combat_session|test_break_kernel_combat|test_core_app_combat)$'` 全过；`git diff --check`。
@@ -64,3 +64,12 @@ ctest --test-dir build-baseline --output-on-failure -R '^(test_core_app_network_
 - [ ] fresh：完整构建 + 全部 fuzz targets、未过滤 CTest、`-L fuzz`、ASan+UBSan/LSan（新 tamper ≥10 次）、TSan、两种 no-tests、仓库合同；生产全进程 Lua/core_app TSan NOT RUN。
 - [ ] 验证提交 + 该 HEAD 三项合同（`test_core_app_(crash_build_contract|contract_compat|ctest_config_contract)`）。
 - [ ] fetch + ancestor 检查 + 普通 push + `ls-remote`；记录 `gh run list`/`gh pr list`；最终状态文档提交（不含自身 SHA），重跑三项合同后再 fast-forward。
+
+---
+
+## 执行记录
+
+- Task 1：`19d22cda`（`feat(combat): launch projectiles from the server firing origin`）。提取 `resolve_server_aim()`，弹丸在占用 pending 前替换起点/方向；Session RED 42/45 → GREEN 45/45。`network_combat_projectile` 按预期因旧逐位 SPAWN 校验 RED（protocol_errors=2），留给 Task 2。
+- Task 2：`f3ae4e21`（`test(network): verify projectile server origin end to end`）。独立客户端 SPAWN 改为服务端规则校验，新增 `test_core_app_network_combat_projectile_origin_tamper`（spawn_to_tampered 2.906，连续 5 次相同）；禁用 core_app 回调时 tamper RED；回归 22/22。
+- Task 3：测试提交 `test(combat): name projectile origin evidence precisely`（完成用例改名为 `projectile_completion_uses_server_launch_origin`；`projectile_spawn_verify` 注释写明“一次一发”配对前提与同帧发射命中误报限制）。三项计划变异均实际 RED 并精确恢复 GREEN：删除弹丸替换（Session 3 例 + tamper 3 项）、失败退回客户端起点（拒绝用例）、只替换 hitscan（Session 3 例 + tamper 3 项）；诚实模式三项中均 PASS。追加“`pending->request` 保存客户端副本”实际全绿，记为不可观测。CI Snowflake 50→51，`test_ci_execution_semantics` 先 RED 后 GREEN。文档提交 `docs(combat): record projectile server origin evidence`。
+- Task 4：整分支终审、未过滤全量、fuzz、ASan+UBSan/LSan、TSan、两种 no-tests、验证提交 HEAD 三项合同、CI、推送 **PENDING**。
