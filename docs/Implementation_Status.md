@@ -16717,7 +16717,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **TDD**：`test_break_xml` 新用例先 RED，实现后 14/14；两项变异 RED 后恢复。
 - **fresh 门禁**（代码 HEAD `cb0681ca`）：未过滤 **681 = 677 PASS + 4 SKIP + 0 FAIL（413.0 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **36/36**；ASan+UBSan/LSan `test_break_xml` **1/1**。TSan **NOT RUN**；CI **NOT RUN**。
 
-## XML 数值字符引用（2026-12-13，实现与本地验证完成；fresh 门禁与推送 PENDING）
+## XML 数值字符引用（2026-12-13，实现、本地验证与 fresh 门禁完成）
 
 - **内容**：`break_xml_parse` 解码 `&#N;`/`&#xH;`。参考 XML 语料 OK 48→50，剩余 6 个仅为节点硬上限 OVERLOAD。
 - **TDD**：新用例先 RED，`test_break_xml` 15/15；四项有效变异 RED 后恢复。
+- **fresh 门禁**（代码 HEAD `e53f060a`）：未过滤 **681 = 677 PASS + 4 SKIP + 0 FAIL（419.3 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **36/36**（无 XML 专用 fuzz 目标）；ASan+UBSan/LSan `test_break_xml` **1/1**。TSan **NOT RUN**；CI **NOT RUN**。
