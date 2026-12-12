@@ -57,6 +57,37 @@ static SnowStatus driver_send_after_reset(SnowSocket *socket, const void *data, 
     return state->send_status;
 }
 
+typedef struct RemoteTraceAfterFire {
+    FILE *trace;
+    const char *path;
+    bool switched;
+} RemoteTraceAfterFire;
+
+static bool driver_trace_contains(RemoteTraceAfterFire *state, const char *needle) {
+    char text[65536];
+    usize size;
+    FILE *file;
+    if (fflush(state->trace) != 0) return false;
+    file = fopen(state->path, "rb");
+    if (!file) return false;
+    size = fread(text, 1u, sizeof(text) - 1u, file);
+    fclose(file);
+    text[size] = '\0';
+    return strstr(text, needle) != NULL;
+}
+
+static SnowStatus driver_send_then_fail_trace(SnowSocket *socket, const void *data,
+                                              usize size, int flags, usize *sent,
+                                              void *user) {
+    RemoteTraceAfterFire *state = (RemoteTraceAfterFire *)user;
+    SnowStatus status = SnowSocketSend(socket, data, size, flags, sent);
+    if (status == SNOW_OK && !state->switched &&
+        driver_trace_contains(state, "event=network_client_fire phase=send")) {
+        state->switched = freopen(state->path, "rb", state->trace) != NULL;
+    }
+    return status;
+}
+
 static SnowStatus driver_fail_poller_mod(SnowPoller *poller, SnowSocketFd fd, u32 events,
                                          u64 user_data, void *user) {
     (void)poller;
@@ -628,6 +659,9 @@ static int run_fire(const char *port_path, const char *report_path,
     bool reload = strcmp(mode, "fire_reload") == 0;
     bool timeout = strcmp(mode, "fire_timeout") == 0;
     bool eof = strcmp(mode, "fire_eof") == 0;
+    bool trace_sent = strcmp(mode, "fire_trace_sent") == 0;
+    bool stale = strcmp(mode, "fire_stale") == 0;
+    bool zero_frame = strcmp(mode, "fire_zero_frame") == 0;
     FILE *report = fopen(report_path, "wb");
     if (!report) return 2;
     u16 port = 0u;
@@ -639,22 +673,53 @@ static int run_fire(const char *port_path, const char *report_path,
     CoreAppRemoteConfig config = valid_config("127.0.0.1", port, ca_file);
     config.scenario_path = scenario;
     config.input_bindings_path = bindings;
-    if (timeout || eof) config.io_timeout_ms = 1000u;
+    if (timeout || eof || trace_sent || stale || zero_frame) config.io_timeout_ms = 1000u;
     if (!core_app_net_take_secret_env("CORE_APP_TEST_PSK", config.psk,
                                       sizeof(config.psk))) {
         fprintf(report, "remote_fire error=missing_psk\n");
         fclose(report);
         return 2;
     }
-    CoreAppRemoteClient *client = core_app_remote_create(&config);
-    BreakRuntimeError result = client ? core_app_remote_run(client, 0u, report)
+    char trace_path[1024];
+    RemoteTraceAfterFire trace_state;
+    memset(&trace_state, 0, sizeof(trace_state));
+    FILE *trace = report;
+    if (trace_sent) {
+        int written = snprintf(trace_path, sizeof(trace_path), "%s.trace", report_path);
+        trace = written > 0 && (usize)written < sizeof(trace_path)
+                    ? fopen(trace_path, "wb")
+                    : NULL;
+        trace_state.trace = trace;
+        trace_state.path = trace_path;
+    }
+    CoreAppRemoteClient *client = trace ? core_app_remote_create(&config) : NULL;
+    if (trace_sent && client) {
+        core_app_remote_set_socket_send_for_test(driver_send_then_fail_trace, &trace_state);
+    }
+    BreakRuntimeError result = client ? core_app_remote_run(client, 0u, trace)
                                       : BREAK_RUNTIME_OOM;
+    if (trace_sent) {
+        core_app_remote_set_socket_send_for_test(NULL, NULL);
+        if (trace) fclose(trace);
+        remove(trace_path);
+    }
     CoreAppRemoteStats stats;
     memset(&stats, 0, sizeof(stats));
     core_app_remote_stats(client, &stats);
     u64 expected = reload ? 2u : 1u;
     bool ok;
-    if (timeout || eof) {
+    if (trace_sent || stale || zero_frame) {
+        ok = (trace_sent ? result == BREAK_RUNTIME_FAILED && trace_state.switched
+                         : result == (stale ? BREAK_RUNTIME_STALE : BREAK_RUNTIME_INVALID)) &&
+             stats.welcomes == 1u && stats.session_id != 0u &&
+             stats.protocol_errors == (trace_sent ? 0u : 1u) &&
+             stats.core_snapshots == (trace_sent ? 1u : 2u) &&
+             stats.level_generation == 1u && stats.snapshot_tick == 1u &&
+             stats.applied_packets == 1u && stats.acks_sent == 1u &&
+             stats.fire_edges == 1u && stats.fire_requests_sent == 1u &&
+             stats.fire_shot_acks == 0u && stats.fire_pending == 1u &&
+             stats.fire_timeouts == 0u && stats.combat_shots == 0u;
+    } else if (timeout || eof) {
         ok = (timeout ? result == BREAK_RUNTIME_TIMEOUT
                       : (result == BREAK_RUNTIME_CLOSED || result == BREAK_RUNTIME_FAILED)) &&
              stats.welcomes == 1u && stats.session_id != 0u &&
@@ -1369,7 +1434,10 @@ int main(int argc, char **argv) {
     if (argc == 10 && (strcmp(argv[3], "fire") == 0 ||
                        strcmp(argv[3], "fire_reload") == 0 ||
                        strcmp(argv[3], "fire_timeout") == 0 ||
-                       strcmp(argv[3], "fire_eof") == 0) &&
+                       strcmp(argv[3], "fire_eof") == 0 ||
+                       strcmp(argv[3], "fire_trace_sent") == 0 ||
+                       strcmp(argv[3], "fire_stale") == 0 ||
+                       strcmp(argv[3], "fire_zero_frame") == 0) &&
         strcmp(argv[4], "--ca") == 0 && strcmp(argv[6], "--scenario") == 0 &&
         strcmp(argv[8], "--input-bindings") == 0) {
         return run_fire(argv[1], argv[2], argv[5], argv[7], argv[9], argv[3]);
@@ -1385,7 +1453,8 @@ int main(int argc, char **argv) {
             "usage: test_core_app_remote_driver --self-test REPORT\n"
             "       test_core_app_remote_driver PORT_FILE REPORT auth --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT world|reload --ca PATH --target N\n"
-            "       test_core_app_remote_driver PORT_FILE REPORT fire|fire_reload|fire_timeout|fire_eof"
+            "       test_core_app_remote_driver PORT_FILE REPORT"
+            " fire|fire_reload|fire_timeout|fire_eof|fire_trace_sent|fire_stale|fire_zero_frame"
             " --ca PATH"
             " --scenario PATH --input-bindings PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT failure --ca PATH\n"

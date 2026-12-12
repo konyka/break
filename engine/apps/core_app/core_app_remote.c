@@ -427,6 +427,8 @@ static BreakRuntimeError remote_pump_input(CoreAppRemoteClient *client) {
         result = remote_send_envelope(client, BREAK_NET_MESSAGE_ID_COMBAT_FIRE,
                                       BREAK_COMBAT_WIRE_VERSION, payload, sizeof(payload));
         if (result != BREAK_RUNTIME_OK) return result;
+        result = core_app_remote_input_mark_sent(client->input, &request);
+        if (result != BREAK_RUNTIME_OK) return result;
         if (client->trace &&
             break_trace_core_app_fprintf(
                 client->trace,
@@ -437,8 +439,6 @@ static BreakRuntimeError remote_pump_input(CoreAppRemoteClient *client) {
                 (unsigned long long)request.view_tick) < 0) {
             return BREAK_RUNTIME_FAILED;
         }
-        result = core_app_remote_input_mark_sent(client->input, &request);
-        if (result != BREAK_RUNTIME_OK) return result;
     }
 }
 
@@ -1279,7 +1279,11 @@ static BreakRuntimeError remote_dispatch(CoreAppRemoteClient *client,
         }
         BreakRuntimeError result = remote_core_snapshot(client, &snapshot);
         if (result != BREAK_RUNTIME_OK || !client->input) return result;
-        return core_app_remote_input_accept_snapshot(client->input, &snapshot);
+        result = core_app_remote_input_accept_snapshot(client->input, &snapshot);
+        if (result == BREAK_RUNTIME_STALE || result == BREAK_RUNTIME_INVALID) {
+            client->stats.protocol_errors++;
+        }
+        return result;
     }
     if (envelope->message_id == BREAK_NET_MESSAGE_ID_REPLICATION_FRAGMENT) {
         return remote_aspect_envelope(client, envelope);
