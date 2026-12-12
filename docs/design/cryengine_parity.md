@@ -764,3 +764,7 @@ Break 的 projectile 路径同样由速度和寿命决定射程，与此一致�
 实现：`BreakKernelWeaponDesc` 尾部新增 `spread_rotation_m/crouch_m/prone_m/zero_g_m`（0 表示该项不生效或不缩放，负值/非 finite 定义失败）；新增 `BreakKernelStance`、`BreakKernelSpreadInput` 与 `break_kernel_weapon_spread_full`，`break_kernel_weapon_spread_in_air` 改为它的包装（行为不变）。证据为 **source-derived + unit**：`weapon_spread_full_matches_reference_get_spread`（站立 9.7、角速度项钳到 3、蹲伏 ×0.85、卧倒 ×0.75、空中蹲伏用 jump、载具内取消空中、零重力在地面和空中都用 zeroG、零重力下蹲伏优先、包装与完整形式一致、非法输入不写输出）先编译失败 RED，`test_break_kernel_weapons` 24/24；四项变异（不钳制、忽略载具、空中仍用蹲伏、空中忽略零重力）RED 后恢复。相关 43 项 CTest（含散布真实回路）通过，新字段默认 0 不改变既有行为。
 
 未接入：Session 仍只传速度与离地时间；core_app 没有姿态、角速度、载具射击和零重力输入。参考 AI 持有者不使用这些修正（`GetSpread` 对非 player AI 直接返回 `m_spread`），Break 的 Chaser 不经 Session 开火，不受影响。
+
+### 后续：Session 接入完整散布输入
+
+`BreakCombatSessionConfig` 尾部新增可选 `shooter_spread_state` 回调，返回可信的 `BreakCombatSpreadState`（角速度、姿态、是否在载具内、是否零重力）。Session 的散布改用 `break_kernel_weapon_spread_full`，hitscan 与 projectile 共用；回调失败或姿态非法时拒绝，不扣弹、不抽随机数；未注册时为站立、无角速度、步行、正常重力，与之前逐位相同。证据为 **unit**：`spread_state_callback_feeds_rotation_and_stance`（蹲伏 + |w|=2、rotation_m 0.5 得 (1+1)×0.85；失败与非法姿态各拒绝一次；之后站立一发取随机流第二对）先编译失败 RED，`test_break_combat_session` 56/56；三项变异（丢姿态、丢角速度、忽略回调失败）RED 后恢复；相关 41 项 CTest 通过。core_app 没有这些输入，未注册回调。

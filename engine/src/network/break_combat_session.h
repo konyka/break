@@ -22,6 +22,17 @@ typedef BreakKernelError (*BreakCombatSessionOriginFn)(
 typedef BreakKernelError (*BreakCombatSessionInAirFn)(
     void *user, Entity shooter, f32 *out_seconds);
 
+/* The trusted shooter state CSingle::GetSpread reads besides velocity and
+ * in-air time: angular velocity, stance, a linked vehicle and zero-g. */
+typedef struct BreakCombatSpreadState {
+    Vec3 angular_velocity;
+    BreakKernelStance stance;
+    bool in_vehicle;
+    bool zero_g;
+} BreakCombatSpreadState;
+typedef BreakKernelError (*BreakCombatSessionSpreadStateFn)(
+    void *user, Entity shooter, BreakCombatSpreadState *out);
+
 typedef struct {
     BreakKernelProjectileSystem *system;
     f32 speed;
@@ -57,6 +68,10 @@ typedef struct BreakCombatSessionConfig {
      * in-air multiplier of both paths; unregistered means on the ground. */
     BreakCombatSessionInAirFn shooter_in_air;
     void *shooter_in_air_user;
+    /* Optional; unregistered means standing, not rotating, on foot, normal
+     * gravity. A failing callback or invalid state rejects the shot. */
+    BreakCombatSessionSpreadStateFn shooter_spread_state;
+    void *shooter_spread_state_user;
 } BreakCombatSessionConfig;
 
 typedef struct BreakCombatSessionStats {

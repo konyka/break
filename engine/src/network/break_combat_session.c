@@ -55,6 +55,8 @@ struct BreakCombatSession {
     void *shooter_velocity_user;
     BreakCombatSessionInAirFn shooter_in_air;
     void *shooter_in_air_user;
+    BreakCombatSessionSpreadStateFn shooter_spread_state;
+    void *shooter_spread_state_user;
 };
 
 static bool finite_vec3_local(Vec3 v) {
@@ -84,8 +86,24 @@ static bool apply_weapon_spread(BreakCombatSession *session, Entity shooter,
          !isfinite(in_air) || in_air < 0.0f)) {
         return false;
     }
-    if (break_kernel_weapon_spread_in_air(session->kernel, shooter, shooter_velocity, in_air,
-                                          &spread) != BREAK_KERNEL_OK) {
+    BreakKernelSpreadInput input;
+    memset(&input, 0, sizeof(input));
+    input.velocity = shooter_velocity;
+    input.in_air_seconds = in_air;
+    if (session->shooter_spread_state) {
+        BreakCombatSpreadState state;
+        memset(&state, 0, sizeof(state));
+        if (session->shooter_spread_state(session->shooter_spread_state_user, shooter, &state) !=
+            BREAK_KERNEL_OK) {
+            return false;
+        }
+        input.angular_velocity = state.angular_velocity;
+        input.stance = state.stance;
+        input.in_vehicle = state.in_vehicle;
+        input.zero_g = state.zero_g;
+    }
+    if (break_kernel_weapon_spread_full(session->kernel, shooter, &input, &spread) !=
+        BREAK_KERNEL_OK) {
         return false;
     }
     if (spread == 0.0f) return true;
@@ -284,6 +302,8 @@ BreakCombatSession *break_combat_session_create(const BreakCombatSessionConfig *
     session->shooter_velocity_user = config->shooter_velocity_user;
     session->shooter_in_air = config->shooter_in_air;
     session->shooter_in_air_user = config->shooter_in_air_user;
+    session->shooter_spread_state = config->shooter_spread_state;
+    session->shooter_spread_state_user = config->shooter_spread_state_user;
     session->max_connections = config->max_connections;
     session->level_generation = config->level_generation;
     session->pending_capacity = pending_capacity;

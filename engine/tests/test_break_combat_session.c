@@ -110,6 +110,9 @@ struct Fixture {
     f32 in_air_seconds;
     bool in_air_fails;
     u32 in_air_calls;
+    BreakCombatSpreadState spread_state;
+    bool spread_state_fails;
+    u32 spread_state_calls;
 };
 
 /* Spread weapon settings for the next fixture init; all zero by default. */
@@ -121,6 +124,9 @@ static struct {
     bool hitscan_velocity;
     f32 jump_m;
     bool in_air;
+    f32 rotation_m;
+    f32 crouch_m;
+    bool state;
 } g_spread;
 
 static Entity spawn_actor(BreakKernel *kernel) {
@@ -280,6 +286,16 @@ static BreakKernelError trusted_in_air(void *user, Entity shooter, f32 *out_seco
     return BREAK_KERNEL_OK;
 }
 
+static BreakKernelError trusted_spread_state(void *user, Entity shooter,
+                                             BreakCombatSpreadState *out) {
+    Fixture *fixture = (Fixture *)user;
+    if (!fixture || !out || !entity_valid(shooter)) return BREAK_KERNEL_INVALID;
+    fixture->spread_state_calls++;
+    if (fixture->spread_state_fails) return BREAK_KERNEL_FAILED;
+    *out = fixture->spread_state;
+    return BREAK_KERNEL_OK;
+}
+
 static bool fixture_init_configured(Fixture *fixture, BreakNetReactor *reactor,
                                     const BreakCombatProjectileConfig *projectile,
                                     u32 projectile_capacity, u32 damage,
@@ -311,6 +327,8 @@ static bool fixture_init_configured(Fixture *fixture, BreakNetReactor *reactor,
     weapon.spread_attack = fixture->spread_attack;
     weapon.spread_speed_m = fixture->spread_speed_m;
     weapon.spread_jump_m = fixture->spread_jump_m;
+    weapon.spread_rotation_m = g_spread.rotation_m;
+    weapon.spread_crouch_m = g_spread.crouch_m;
     weapon.recoil_decay = fixture->spread_attack > 0.0f ? 1.0f : 0.0f;
     weapon.damage_drop_per_meter = fixture->damage_drop_per_meter;
     weapon.damage_drop_min_distance = fixture->damage_drop_min_distance;
@@ -367,6 +385,10 @@ static bool fixture_init_configured(Fixture *fixture, BreakNetReactor *reactor,
     if (g_spread.in_air) {
         config.shooter_in_air = trusted_in_air;
         config.shooter_in_air_user = fixture;
+    }
+    if (g_spread.state) {
+        config.shooter_spread_state = trusted_spread_state;
+        config.shooter_spread_state_user = fixture;
     }
     config.projectile = projectile;
     BreakCombatProjectileConfig configured;
@@ -2612,6 +2634,68 @@ TEST(spread_in_air_scales_hitscan_and_projectile) {
     fixture_destroy(&fixture);
 }
 
+/* The optional spread state callback supplies the rest of CSingle::GetSpread:
+ * angular speed, stance, vehicle and zero-g. Crouching with |w| = 2 and
+ * rotation_m 0.5 gives (1 + 1) * 0.85; a failing callback or an invalid
+ * stance rejects the shot before anything is drawn. */
+TEST(spread_state_callback_feeds_rotation_and_stance) {
+    Fixture fixture;
+    g_spread.minimum = 1.0f;
+    g_spread.seed = 31u;
+    g_spread.rotation_m = 0.5f;
+    g_spread.crouch_m = 0.85f;
+    g_spread.state = true;
+    bool ready = fixture_init_origin(&fixture, true);
+    spread_reset();
+    if (!ready) {
+        fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    fixture.server_origin = vec3(0.0f, 0.0f, 0.0f);
+    fixture.spread_state.angular_velocity = vec3(0.0f, 2.0f, 0.0f);
+    fixture.spread_state.stance = BREAK_KERNEL_STANCE_CROUCH;
+    ASSERT_TRUE(break_combat_session_open(fixture.session, CONNECTION, fixture.shooter));
+    ASSERT_TRUE(deliver_ray(&fixture, CONNECTION, 1u, LEVEL, 1u, vec3(0.0f, 0.0f, 4.0f),
+                            vec3(0.0f, 0.0f, 1.0f), 100.0f));
+    ASSERT_EQ(break_combat_session_pump(fixture.session, 8u), 1u);
+    ASSERT_EQ(fixture.spread_state_calls, 1u);
+    u64 state = 31u;
+    f32 rx = spread_test_offset(&state);
+    f32 rz = spread_test_offset(&state);
+    Vec3 expected;
+    ASSERT_EQ(break_kernel_apply_spread(vec3(0.0f, 0.0f, 1.0f), 2.0f * 0.85f, rx, rz, &expected),
+              BREAK_KERNEL_OK);
+    for (u32 axis = 0u; axis < 3u; ++axis) {
+        ASSERT_FLOAT_EQ(fixture.ray_direction.e[axis], expected.e[axis], 1e-6f);
+    }
+    u32 ammo = shooter_ammo(&fixture);
+    fixture.spread_state_fails = true;
+    ASSERT_EQ(break_kernel_weapon_tick(fixture.kernel, fixture.shooter, 1u), BREAK_KERNEL_OK);
+    ASSERT_TRUE(deliver_ray(&fixture, CONNECTION, 2u, LEVEL, 2u, vec3(0.0f, 0.0f, 4.0f),
+                            vec3(0.0f, 0.0f, 1.0f), 100.0f));
+    ASSERT_EQ(break_combat_session_pump(fixture.session, 8u), 0u);
+    fixture.spread_state_fails = false;
+    fixture.spread_state.stance = (BreakKernelStance)9;
+    ASSERT_TRUE(deliver_ray(&fixture, CONNECTION, 2u, LEVEL, 3u, vec3(0.0f, 0.0f, 4.0f),
+                            vec3(0.0f, 0.0f, 1.0f), 100.0f));
+    ASSERT_EQ(break_combat_session_pump(fixture.session, 8u), 0u);
+    ASSERT_EQ(shooter_ammo(&fixture), ammo);
+    /* standing, no rotation: the next shot takes the second pair at spread 1 */
+    fixture.spread_state.stance = BREAK_KERNEL_STANCE_STAND;
+    fixture.spread_state.angular_velocity = vec3(0.0f, 0.0f, 0.0f);
+    ASSERT_TRUE(deliver_ray(&fixture, CONNECTION, 2u, LEVEL, 4u, vec3(0.0f, 0.0f, 4.0f),
+                            vec3(0.0f, 0.0f, 1.0f), 100.0f));
+    ASSERT_EQ(break_combat_session_pump(fixture.session, 8u), 1u);
+    rx = spread_test_offset(&state);
+    rz = spread_test_offset(&state);
+    ASSERT_EQ(break_kernel_apply_spread(vec3(0.0f, 0.0f, 1.0f), 1.0f, rx, rz, &expected),
+              BREAK_KERNEL_OK);
+    for (u32 axis = 0u; axis < 3u; ++axis) {
+        ASSERT_FLOAT_EQ(fixture.ray_direction.e[axis], expected.e[axis], 1e-6f);
+    }
+    fixture_destroy(&fixture);
+}
+
 /* Zero spread draws no random numbers and leaves the direction bit-exact. */
 TEST(zero_spread_leaves_direction_unchanged) {
     Fixture fixture;
@@ -2835,6 +2919,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(projectile_applies_weapon_spread_before_inherited_velocity);
     RUN_TEST(hitscan_spread_speed_term_uses_trusted_shooter_velocity);
     RUN_TEST(spread_in_air_scales_hitscan_and_projectile);
+    RUN_TEST(spread_state_callback_feeds_rotation_and_stance);
     RUN_TEST(zero_spread_leaves_direction_unchanged);
     RUN_TEST(zero_spread_shot_draws_no_random_numbers);
     RUN_TEST(projectile_inherited_velocity_uses_server_direction);
