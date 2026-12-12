@@ -405,3 +405,45 @@ void core_app_remote_input_stats(
     memset(out, 0, sizeof(*out));
     if (input) *out = input->stats;
 }
+
+static i32 move_eighths(f32 value) {
+    if (value > 1.0f) value = 1.0f;
+    if (value < -1.0f) value = -1.0f;
+    return (i32)lroundf(value * 8.0f);
+}
+
+static void put_i32(u8 *out, i32 value) {
+    u32 bits = (u32)value;
+    for (u32 i = 0u; i < 4u; ++i) out[i] = (u8)(bits >> (8u * i));
+}
+
+BreakRuntimeError core_app_remote_input_move(
+    const CoreAppRemoteInput *input, u8 out[CORE_APP_PREDICTION_INPUT_BYTES]) {
+    CoreAppInputFrame frame;
+    BreakKernelActionValue values[CORE_APP_ACTION_COUNT];
+    f32 forward;
+    f32 strafe;
+    if (out) memset(out, 0, CORE_APP_PREDICTION_INPUT_BYTES);
+    if (!input || !out) return BREAK_RUNTIME_INVALID;
+    if (core_app_input_frame(input->replay, &frame) != BREAK_RUNTIME_OK) {
+        return BREAK_RUNTIME_OK;
+    }
+    if (break_kernel_action_map_eval(input->actions, &frame.state, values,
+                                     CORE_APP_ACTION_COUNT) != BREAK_KERNEL_OK) {
+        return BREAK_RUNTIME_FAILED;
+    }
+    forward = values[CORE_APP_ACTION_FORWARD].axis - values[CORE_APP_ACTION_BACK].axis;
+    strafe = values[CORE_APP_ACTION_RIGHT].axis - values[CORE_APP_ACTION_LEFT].axis;
+    for (u32 i = 0u; i < frame.touch_count; ++i) {
+        const InputTouch *touch = &frame.touches[i];
+        if (touch->phase == INPUT_TOUCH_RELEASE || touch->phase == INPUT_TOUCH_CANCEL) {
+            continue;
+        }
+        forward += (touch->start_y - touch->y) / CORE_APP_TOUCH_STICK_RADIUS;
+        strafe += (touch->x - touch->start_x) / CORE_APP_TOUCH_STICK_RADIUS;
+        break;
+    }
+    put_i32(out, move_eighths(strafe));
+    put_i32(out + 4u, move_eighths(forward));
+    return BREAK_RUNTIME_OK;
+}

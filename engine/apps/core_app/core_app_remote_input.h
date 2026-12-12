@@ -30,5 +30,14 @@ BreakRuntimeError core_app_remote_input_mark_sent(
 void core_app_remote_input_acknowledge(
     CoreAppRemoteInput *input, const BreakCombatEvent *event);
 bool core_app_remote_input_done(const CoreAppRemoteInput *input);
+/* The level-user movement input for the scenario state the snapshots have
+ * applied so far, in the prediction wire layout: little-endian i32 ax, ay,
+ * az, where the server moves with strafe = ax / 8 and forward = ay / 8.
+ * The held actions and the first active touch stick give the same
+ * forward/strafe intent as core_app_simulation_intent, clamped to [-1, 1]
+ * and rounded to the nearest eighth; az is 0. INVALID (and
+ * zeroed output) on NULL. */
+BreakRuntimeError core_app_remote_input_move(
+    const CoreAppRemoteInput *input, u8 out[CORE_APP_PREDICTION_INPUT_BYTES]);
 void core_app_remote_input_stats(
     const CoreAppRemoteInput *input, CoreAppRemoteInputStats *out);

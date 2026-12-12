@@ -841,6 +841,93 @@ TEST(production_fixture_and_explicit_binding_complete_one_fire) {
     core_app_remote_input_destroy(input);
 }
 
+static void decode_move(const u8 bytes[CORE_APP_PREDICTION_INPUT_BYTES], i32 out[3]) {
+    for (u32 axis = 0u; axis < 3u; ++axis) {
+        u32 bits = 0u;
+        for (u32 i = 0u; i < 4u; ++i) bits |= (u32)bytes[4u * axis + i] << (8u * i);
+        out[axis] = (i32)bits;
+    }
+}
+
+/* The level-user input the server applies is strafe = ax / 8 and
+ * forward = ay / 8 (az unused). The remote client derives it from the held
+ * actions exactly as the local simulation derives its intent, quantised to
+ * eighths: W is forward 8, A+D cancel, S+D is back-right, and a released
+ * key returns to 0. It follows the scenario ticks the snapshots applied. */
+TEST(move_input_quantises_the_held_movement_intent) {
+    char path[512];
+    u8 bytes[CORE_APP_PREDICTION_INPUT_BYTES];
+    i32 axes[3];
+    ASSERT_STR_EQ(test_tmp(path, sizeof(path), "remote_move.scenario"), path);
+    ASSERT_TRUE(write_text(path,
+                           "core-app-scenario 1\nseed 1\nfixed-dt-ns 16666667\n"
+                           "2 key w 1\n4 key a 1\n4 key d 1\n6 key w 0\n6 key a 0\n"
+                           "6 key s 1\n8 key s 0\n8 key d 0\n9 quit\n"));
+    CoreAppRemoteInput *input = core_app_remote_input_create(path, NULL);
+    ASSERT_NOT_NULL(input);
+    memset(bytes, 0xAB, sizeof(bytes));
+    ASSERT_EQ(core_app_remote_input_move(input, bytes), BREAK_RUNTIME_OK);
+    decode_move(bytes, axes);
+    ASSERT_EQ(axes[0], 0);
+    ASSERT_EQ(axes[1], 0);
+    ASSERT_EQ(axes[2], 0);
+    CoreAppSnapshot snapshot = snapshot_two_actors(1u, 1u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    snapshot = snapshot_two_actors(1u, 2u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_move(input, bytes), BREAK_RUNTIME_OK);
+    decode_move(bytes, axes);
+    ASSERT_EQ(axes[0], 0);
+    ASSERT_EQ(axes[1], 8);
+    ASSERT_EQ(axes[2], 0);
+    snapshot = snapshot_two_actors(1u, 4u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_move(input, bytes), BREAK_RUNTIME_OK);
+    decode_move(bytes, axes);
+    ASSERT_EQ(axes[0], 0);
+    ASSERT_EQ(axes[1], 8);
+    snapshot = snapshot_two_actors(1u, 6u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_move(input, bytes), BREAK_RUNTIME_OK);
+    decode_move(bytes, axes);
+    ASSERT_EQ(axes[0], 8);
+    ASSERT_EQ(axes[1], -8);
+    snapshot = snapshot_two_actors(1u, 8u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_move(input, bytes), BREAK_RUNTIME_OK);
+    decode_move(bytes, axes);
+    ASSERT_EQ(axes[0], 0);
+    ASSERT_EQ(axes[1], 0);
+    memset(bytes, 0xAB, sizeof(bytes));
+    ASSERT_EQ(core_app_remote_input_move(NULL, bytes), BREAK_RUNTIME_INVALID);
+    for (u32 i = 0u; i < sizeof(bytes); ++i) ASSERT_EQ(bytes[i], 0u);
+    ASSERT_EQ(core_app_remote_input_move(input, NULL), BREAK_RUNTIME_INVALID);
+    core_app_remote_input_destroy(input);
+    remove(path);
+}
+
+/* A pad stick is a fractional axis: the intent rounds to the nearest
+ * eighth, so 0.35 forward (2.8 eighths) is 3 and -0.5 strafe is -4. */
+TEST(move_input_rounds_a_pad_axis_to_eighths) {
+    char path[512];
+    u8 bytes[CORE_APP_PREDICTION_INPUT_BYTES];
+    i32 axes[3];
+    ASSERT_STR_EQ(test_tmp(path, sizeof(path), "remote_move_pad.scenario"), path);
+    ASSERT_TRUE(write_text(path,
+                           "core-app-scenario 1\nseed 1\nfixed-dt-ns 16666667\n"
+                           "2 pad 0 1 -0.35\n2 pad 0 0 -0.5\n3 quit\n"));
+    CoreAppRemoteInput *input = core_app_remote_input_create(path, NULL);
+    ASSERT_NOT_NULL(input);
+    CoreAppSnapshot snapshot = snapshot_two_actors(1u, 2u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_move(input, bytes), BREAK_RUNTIME_OK);
+    decode_move(bytes, axes);
+    ASSERT_EQ(axes[0], -4);
+    ASSERT_EQ(axes[1], 3);
+    core_app_remote_input_destroy(input);
+    remove(path);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(mouse_edge_prepare_send_and_exact_shot_ack);
     RUN_TEST(edges_sequences_and_ack_prefix_compaction);
@@ -859,4 +946,6 @@ TEST_MAIN_BEGIN()
     RUN_TEST(binding_override_changes_movement_and_cancels_mouse_fire);
     RUN_TEST(fire_pressed_maps_exact_key_mouse_pad_and_ignores_other_kinds);
     RUN_TEST(production_fixture_and_explicit_binding_complete_one_fire);
+    RUN_TEST(move_input_quantises_the_held_movement_intent);
+    RUN_TEST(move_input_rounds_a_pad_axis_to_eighths);
 TEST_MAIN_END()
