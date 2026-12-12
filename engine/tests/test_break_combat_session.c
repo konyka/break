@@ -2179,6 +2179,32 @@ TEST(projectile_launches_from_server_origin_toward_claimed_hit) {
     fixture_destroy(&fixture);
 }
 
+TEST(projectile_direction_points_from_server_origin_to_claimed_hit) {
+    Fixture fixture;
+    if (!fixture_init_projectile_origin(&fixture, true, 7u, 0.0f)) {
+        fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    fixture.server_origin = vec3(1.0f, 0.0f, 0.0f);
+    ASSERT_TRUE(break_combat_session_open(fixture.session, CONNECTION, fixture.shooter));
+    ASSERT_TRUE(deliver_ray(&fixture, CONNECTION, 1u, LEVEL, 1u, vec3(0.0f, 0.0f, 4.0f),
+                            vec3(0.0f, 0.0f, 1.0f), 100.0f));
+    ASSERT_EQ(break_combat_session_pump_at(fixture.session, 8u, 1u, 16666667u), 1u);
+    ASSERT_EQ(fixture.origin_calls, 1u);
+    ASSERT_EQ(fixture.replicas.count, 1u);
+    const BreakProjectileReplicaEvent *spawn = &fixture.replicas.values[0];
+    ASSERT_EQ(spawn->kind, BREAK_PROJECTILE_REPLICA_SPAWN);
+    ASSERT_EQ(spawn->initial_position.e[0], 1.0f);
+    ASSERT_EQ(spawn->initial_position.e[1], 0.0f);
+    ASSERT_EQ(spawn->initial_position.e[2], 0.0f);
+    Vec3 expected = vec3_normalize(vec3(-1.0f, 0.0f, 104.0f));
+    Vec3 got = spawn->initial_direction;
+    ASSERT_TRUE(vec3_dot(got, expected) >= 1.0f - 1e-6f);
+    ASSERT_TRUE(fabsf(got.e[0]) > 1e-3f);
+    ASSERT_TRUE(vec3_dot(got, vec3(0.0f, 0.0f, 1.0f)) < 1.0f - 1e-5f);
+    fixture_destroy(&fixture);
+}
+
 TEST(projectile_server_origin_rejections_have_no_side_effects) {
     for (u32 mode = 0u; mode < 4u; ++mode) {
         Fixture fixture;
@@ -2350,6 +2376,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(origin_failure_nan_or_coincident_claim_rejects_without_firing);
     RUN_TEST(degenerate_direction_with_server_origin_rejects_without_firing);
     RUN_TEST(projectile_launches_from_server_origin_toward_claimed_hit);
+    RUN_TEST(projectile_direction_points_from_server_origin_to_claimed_hit);
     RUN_TEST(projectile_server_origin_rejections_have_no_side_effects);
     RUN_TEST(projectile_without_origin_callback_keeps_client_launch);
     RUN_TEST(projectile_completion_uses_server_launch_origin);

@@ -1914,8 +1914,9 @@ static bool projectile_receiver_disconnect(CombatClient *client) {
 /* The server launches from the User eye of the frame that processes the request and aims at
  * the point the client claimed: request origin + normalize(direction) * max_distance.
  * Pairing assumes one projectile in flight at a time: a SPAWN is matched against the last
- * sent request. A projectile that launches and impacts within the same server frame would
- * deliver RETIRE before any snapshot of that frame, so verification would fail falsely. */
+ * sent request. The launch-frame CSNP must reach the client before RETIRE: the server defers
+ * snapshots while reactor events are queued and drops frames when its 8-slot outbox
+ * overflows, and either case makes the check fail falsely at RETIRE. */
 static bool projectile_spawn_verify(CombatClient *client) {
     if (client->spawn_verified) return true;
     if (!client->has_last_spawn) return false;
