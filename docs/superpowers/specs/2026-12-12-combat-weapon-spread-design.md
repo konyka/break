@@ -8,7 +8,7 @@
 
 参考根 `/home/timeshift/opensource/game_engine/CryENGINE_FullCode_PC_v3_1_2_1742/Code`，cp1252，用 `iconv -f cp1252 -t utf-8` 读取。
 
-- `Game/GameDll/Single.cpp:2115-2126`（`ApplySpread`）：`angles = Ang3::GetAnglesXYZ(Matrix33::CreateRotationVDir(dir))`；`angles.x += (Random()-0.5)*DEG2RAD(spread)`，`angles.z += (Random()-0.5)*DEG2RAD(spread)`；返回 `CreateRotationXYZ(angles).GetColumn(1).normalized()`。`Random()` 是 `Random()` 底层的引擎随机函数，闭区间 [0,1]（`CryEngine/CryCommon/Cry_Math.h:918-926`）。
+- `Game/GameDll/Single.cpp:2115-2126`（`ApplySpread`）：`angles = Ang3::GetAnglesXYZ(Matrix33::CreateRotationVDir(dir))`；`angles.x += (Random()-0.5)*DEG2RAD(spread)`，`angles.z += (Random()-0.5)*DEG2RAD(spread)`；返回 `CreateRotationXYZ(angles).GetColumn(1).normalized()`。`Random()` 调用引擎的 [0,1] 闭区间随机函数（`CryEngine/CryCommon/Cry_Math.h:918-926`）。
 - `CryEngine/CryCommon/Cry_Matrix.h:405-415,487-506`（`SetRotationXYZ`、`SetRotationVDir`）与 `CryEngine/CryCommon/Cry_Vector3.h:1502-1516`（`Ang3(Matrix33)`）：上述旋转的精确公式，其中 `SetRotationVDir` 把 `l`、`xl`、`yl` 存为 f64（平方和按 f32 计算）。
 - `Game/GameDll/Single.cpp:2461-2506`（`GetSpread`）：`(speedSpread + rotationSpread + m_spread) * stanceScale`，`speedSpread = |v| * speed_m`；AI 持有者直接返回 `m_spread`。
 - `Game/GameDll/Single.cpp:2606-2646`（`UpdateRecoil` 散布部分）：`attack > 0` 时 `m_spread += (fired ? attack : 0) - frameTime*(max-min)/m_recoilparams.decay`，再 `CLAMP(m_spread, min, max)`（`CryCommon/TArray.h:8` 的宏，`min > max` 时结果为 `max`）；否则 `m_spread = min`。注意减量用的是 **recoil** 的 `decay`，spread 自己的 `decay` 只出现在调试显示里。
@@ -20,7 +20,7 @@
 
 对齐：每把武器的 `m_spread` 状态（attack、按 recoil decay 衰减、`CLAMP` 宏语义、装备时重置为 min、开火后下一次更新才累加）、`speed_m` 速度项、`ApplySpread` 的旋转公式，以及服务端 `NetShoot` 中“方向 → 散布 → 继承速度”的顺序。
 
-不对齐：recoil `maxx`、`maxy` 都不大于 0 时每次更新末尾的 `ResetRecoil()`（`Single.cpp:2691,2742-2743`）；`CSingle::Update` 只在 fire-mode 更新被要求期间运行（`:2893`），Break 假定宿主每帧推进；stance 倍率（Break 没有 stance，按站立 1.0）、角速度项 `rotation_m`、双持、`m_recoilMultiplier`（固定 1）、zoom 修正、AI 持有者例外、后坐力视角偏移。随机数不是 参考随机函数 `frand`，而是 Session 内可配置种子的确定性 splitmix64，取高 24 位映射到闭区间 [0,1]。散布为 0 时不做旋转往返，方向逐位不变（Cry 会有浮点舍入级差异）。
+不对齐：recoil `maxx`、`maxy` 都不大于 0 时每次更新末尾的 `ResetRecoil()`（`Single.cpp:2691,2742-2743`）；`CSingle::Update` 只在 fire-mode 更新被要求期间运行（`:2893`），Break 假定宿主每帧推进；stance 倍率（Break 没有 stance，按站立 1.0）、角速度项 `rotation_m`、双持、`m_recoilMultiplier`（固定 1）、zoom 修正、AI 持有者例外、后坐力视角偏移。随机数不是参考 `Random()` 的引擎随机流，而是 Session 内可配置种子的确定性 splitmix64，取高 24 位映射到闭区间 [0,1]。散布为 0 时不做旋转往返，方向逐位不变（Cry 会有浮点舍入级差异）。
 
 坐标：Cry Z 向上、前向 +Y；Break Y 向上。映射 `cry = (bx, -bz, by)` 是行列式为 1 的旋转，上方向映射到上方向，所以 pitch/yaw 含义不变。
 
