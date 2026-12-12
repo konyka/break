@@ -758,25 +758,68 @@ TEST(diagnostics_max_frames_excludes_unfinished_tick) {
     ASSERT_EQ(capture.snapshots[capture.count - 1u].key_down_count, 1u);
 }
 
-TEST(offline_run_accepts_pad_button_scenario) {
-    const char *scenario_text =
-        "core-app-scenario 1\n"
-        "seed 1\n"
-        "fixed-dt-ns 16666667\n"
-        "1 pad 0 0 0\n"
-        "2 pad-button 0 5 1\n"
-        "3 pad-button 0 5 0\n"
-        "4 quit\n";
-    RuntimeDiagnosticsCapture capture;
-    BreakRuntimeError result;
-    int exit_code;
+static bool offline_pad_button_user_y(const char *trace_path, u32 tick, double *out_y) {
+    char line[1024];
+    char prefix[64];
+    FILE *trace = fopen(trace_path, "rb");
+    bool found = false;
+    if (!trace) return false;
+    (void)snprintf(prefix, sizeof(prefix), "event=user tick=%u generation=1 ", tick);
+    while (!found && fgets(line, (int)sizeof(line), trace)) {
+        const char *at = strstr(line, prefix);
+        const char *y = at ? strstr(at, " y=") : NULL;
+        if (y) found = sscanf(y, " y=%lf", out_y) == 1;
+    }
+    fclose(trace);
+    return found;
+}
 
-    run_diagnostics_capture(scenario_text, 0u, &capture, &result, &exit_code);
+static void offline_pad_button_run(const char *down, BreakRuntimeError *result,
+                                   int *exit_code, bool *found, double *jump_y) {
+    char scenario_path[512];
+    char trace_path[512];
+    char text[256];
+    FILE *file;
+    CoreAppConfig config;
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_offline_pad_button");
+    test_tmp(trace_path, sizeof(trace_path), "core_app_offline_pad_button_trace");
+    (void)remove(trace_path);
+    (void)snprintf(text, sizeof(text),
+                   "core-app-scenario 1\nseed 1\nfixed-dt-ns 16666667\n"
+                   "1 level\n2 pad 0 0 0\n60 pad-button 0 0 %s\n90 quit\n", down);
+    file = fopen(scenario_path, "wb");
+    ASSERT_NOT_NULL(file);
+    ASSERT_TRUE(fputs(text, file) >= 0);
+    ASSERT_EQ(fclose(file), 0);
+    memset(&config, 0, sizeof(config));
+    config.render_mode = CORE_APP_RENDER_RECORD;
+    config.audio_mode = CORE_APP_AUDIO_RECORD;
+    config.fixed_step = true;
+    config.asset_root = CORE_APP_SOURCE_ASSET_DIR;
+    config.scenario_path = scenario_path;
+    config.trace_path = trace_path;
+    *result = core_app_run(&config, exit_code);
+    *found = offline_pad_button_user_y(trace_path, 62u, jump_y);
+    (void)remove(scenario_path);
+    (void)remove(trace_path);
+}
+
+TEST(offline_run_applies_pad_button_to_jump) {
+    BreakRuntimeError result;
+    int exit_code = -1;
+    bool found = false;
+    double pressed_y = 0.0;
+    double released_y = 0.0;
+    offline_pad_button_run("1", &result, &exit_code, &found, &pressed_y);
     ASSERT_EQ(result, BREAK_RUNTIME_OK);
     ASSERT_EQ(exit_code, 0);
-    ASSERT_EQ(capture.count, 4u);
-    ASSERT_EQ(capture.snapshots[3].tick, 3u);
-    ASSERT_EQ(capture.snapshots[3].pad_connected_count, 1u);
+    ASSERT_TRUE(found);
+    offline_pad_button_run("0", &result, &exit_code, &found, &released_y);
+    ASSERT_EQ(result, BREAK_RUNTIME_OK);
+    ASSERT_EQ(exit_code, 0);
+    ASSERT_TRUE(found);
+    ASSERT_TRUE(released_y < 0.01 && released_y > -0.01);
+    ASSERT_TRUE(pressed_y > 0.3);
 }
 
 typedef struct HalfWorldAdapterHooksProbe {
@@ -3234,7 +3277,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(prediction_context_hooks_require_paired_unbind);
     RUN_TEST(diagnostics_capture_runtime_tick_zero_and_completed_tick);
     RUN_TEST(diagnostics_max_frames_excludes_unfinished_tick);
-    RUN_TEST(offline_run_accepts_pad_button_scenario);
+    RUN_TEST(offline_run_applies_pad_button_to_jump);
     RUN_TEST(world_adapter_query_without_register_is_rejected);
     RUN_TEST(world_adapter_register_without_query_is_rejected);
     RUN_TEST(world_adapter_complete_pair_follows_transport_support);

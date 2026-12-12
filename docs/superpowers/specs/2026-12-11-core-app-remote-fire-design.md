@@ -274,7 +274,7 @@ trace/stats 至少区分 fire 边沿、成功发送、匹配 SHOT 回执和等�
 - 生产 fixture：`engine/tests/data/core_app_remote_fire_production.scenario` 在 tick 120 开火，而非最初计划的 tick 25/300。tick 25 早于 50 ms launcher 轮询下的认证点（server tick 37–55）；tick 300 时 User 已下坠，弹道 blocked。Task 4 扫描 tick 90/120/150/170/180 命中，185/190/200/300 blocked。
 - 输入游标（已修复）：Task 5 时 `core_app_remote_input_accept_snapshot()` 对每个已接受 CSNP 都跳过 `tick < frame_id` 的未处理事件（只保留 quit），只应用 `tick == frame_id` 的事件，因此服务端帧跳跃时没有对应 CSNP 的输入 tick 会被丢弃。后续提交 `fix(core_app): replay remote input across skipped frames` 已按 6.1 修正：只有首个已接受 CSNP 跳过 `tick < frame_id`（quit 仍保留）；之后每个新 CSNP 按文件顺序应用全部未处理的 `tick <= frame_id` 事件，每个不同 tick 只调用一次 `core_app_input_begin_tick()`，`time_ms` 按事件自身 tick 计算，before/after 边沿逻辑不变。新增组件回归 `later_snapshots_replay_input_ticks_skipped_by_server_frames`（frame 1→5→9，tick 3/6 两发 seq 1/2、view_tick 5/9，tick 8 quit 后 ack 完成）与 `one_snapshot_replays_each_skipped_tick_in_order_with_own_edges`（tick 3 down、tick 4 重复 down+up 不多发，tick 5 新边沿），修复前实际 RED（fire_edges 0≠1、1≠2），修复后 `test_core_app_remote_input` 15/15。
 - `fire_timeouts`：Task 4 fix round 发现 `core_app_remote_aspect_write_stats(NULL, ...)` 清零 fire 尾部字段，改为 client 私有计数后写回；公开结构布局与 trace 未变。终审修复轮把 `write_stats(NULL, ...)` 本身也改为只清零 `aspect_initializations`…`aspect_health_valid` 这 13 个 aspect 字段，`combat_health_sequence` 起的字段（含全部 `fire_*`）不再被改写；`fire_timeouts` 私有计数仍保留，由 `remote_input_refresh_stats()` 写回，语义不变。
-- 离线 `pad-button`：Task 2 只交付了语法和 `core_app_input_apply()`，离线 `core_app` 的 `app_scenario_supported()` 与 tick 循环未接入 `CORE_APP_SCENARIO_PAD_BUTTON`，`pad-button` scenario 离线运行会在 stage=scenario 失败（rc=2）。终审修复轮两处都已加入，`test_core_app_runtime` 用例 `offline_run_accepts_pad_button_scenario` 覆盖。
+- 离线 `pad-button`：Task 2 只交付了语法和 `core_app_input_apply()`，离线 `core_app` 的 `app_scenario_supported()` 与 tick 循环未接入 `CORE_APP_SCENARIO_PAD_BUTTON`，`pad-button` scenario 离线运行会在 stage=scenario 失败（rc=2）。终审修复轮两处都已加入，`test_core_app_runtime` 用例 `offline_run_applies_pad_button_to_jump` 覆盖。
 - fire 发送统计：`phase=sent` trace 写失败时原先 BRCF 已发出但 `fire_requests_sent` 未计；现先 `mark_sent` 再写 trace。CSNP 通过 `remote_core_snapshot()` 但被输入适配器以 STALE（frame 不递增）或 INVALID（frame 0）拒绝时，现计入 `protocol_errors`。canonical `test_core_app_network_remote_input_fire_{trace_sent,stale,zero_frame}` 覆盖。
 
 ### 11.3 Task 5 定向变异（实际构建运行）
@@ -291,6 +291,7 @@ trace/stats 至少区分 fire 边沿、成功发送、匹配 SHOT 回执和等�
 ### 11.4 Task 5 CI 与 focused
 
 - `.github/workflows/ci.yml` Snowflake 选择 40→46，构建目标加入 `test_core_app_remote_input`；`test_ci_execution_semantics` 检查六个新名称与 46 计数（以临时 ci.yml 删去一项或改回 40 均使合同失败）。macOS 仅配置，未运行。
+- 终审修复轮：按 Task 5 Step 5“所有 canonical fire 用例纳入 Snowflake CI 选择”，追加 `test_core_app_network_remote_input_fire_{trace_sent,stale,zero_frame}`，选择与两处计数 46→49；`test_ci_execution_semantics` 同步检查三个新名称与 49 计数（先改合同时对旧 ci.yml 实际 RED：缺三项、计数须 49）。本地 `ctest -N -R <ci 正则>` 为 `Total Tests: 49`。macOS 仍只配置，未运行。
 - Step 6 focused+合同：19/19 PASS。
 
 ### 11.5 PENDING（Task 6）

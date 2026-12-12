@@ -764,7 +764,7 @@ agent-797 已在执行前将唯一 TSan 计划发现复审为 **ADDRESSED、无�
 
 ## 补充（2026-12-12）：正式 `core_app --connect` 发送 BRCF 输入请求
 
-实现提交为 `552b5b1c`（共享 ActionMap）、`876d52d3`（scenario 输入）、`0c381d17`（`CoreAppRemoteInput`）、`827be58f`（CLI/socket 接线与 CSNP 身份）和 `6fca95c9`（timeout/EOF 回归与 timeout 统计修复）。BRCF/BRCE 的字段、长度、消息 id、registry phase 和 Snowflake pin `c72c6285fac34bd0e0f5c5086a1eb0468156d53d` 均未改变。
+实现提交为 `552b5b1c`（共享 ActionMap）、`876d52d3`（scenario 输入）、`0c381d17`（`CoreAppRemoteInput`）、`827be58f`（CLI/socket 接线与 CSNP 身份）、`6fca95c9`（timeout/EOF 回归与 timeout 统计修复）和 `1cd7ee13`（服务端跳帧时的输入游标修复），以及终审后修复轮的 `fix(core_app):`/`ci(network):` 提交。BRCF/BRCE 的字段、长度、消息 id、registry phase 和 Snowflake pin `c72c6285fac34bd0e0f5c5086a1eb0468156d53d` 均未改变。
 
 ### 发送与只读边界
 
@@ -784,4 +784,4 @@ scenario `quit` 后客户端继续泵送，直到全部 fire 项被确认才以 
 
 origin/direction/max_distance 仍由客户端提供，服务端从认证连接选择 shooter 并裁决武器、命中、伤害和死亡；服务端 origin 约束仍未实现，本切片不扩大也不声称修复该边界。当前相关性只适用于单一正式 sender 的受控共享 User 拓扑，不是通用多人请求关联。
 
-证据见 `docs/design/cryengine_parity.md` 的 `CRY-NETWORK-REMOTE-INPUT-FIRE-001`：组件 13/13（输入游标修复后 15/15）、canonical fire/reload/timeout/EOF 和真实生产服务端/正式生产客户端两进程 Linux loopback 均 PASS，四项定向变异实际 RED 并恢复 GREEN。输入游标修复（`fix(core_app): replay remote input across skipped frames`）后，首个 CSNP 之后的快照会应用全部未处理的 `tick <= frame_id` 事件，服务端跳帧不再丢开火，语义见 `input_extended.md` 的 Remote fire edges 节。生产 fixture `core_app_remote_fire_production.scenario` 在 tick 120 开火，因为 tick 300 时 User 已下坠、弹道 blocked。全量、sanitizer、最终 HEAD 合同、推送和 CI 均为 Task 6 PENDING；macOS Snowflake 选择 46 项仅配置。
+证据见 `docs/design/cryengine_parity.md` 的 `CRY-NETWORK-REMOTE-INPUT-FIRE-001`：组件 13/13（输入游标修复后 15/15）、canonical fire/reload/timeout/EOF 和真实生产服务端/正式生产客户端两进程 Linux loopback 均 PASS，四项定向变异实际 RED 并恢复 GREEN。输入游标修复（`fix(core_app): replay remote input across skipped frames`）后，首个 CSNP 之后的快照会应用全部未处理的 `tick <= frame_id` 事件，服务端跳帧不再丢开火，语义见 `input_extended.md` 的 Remote fire edges 节。生产 fixture `core_app_remote_fire_production.scenario` 在 tick 120 开火，因为 tick 300 时 User 已下坠、弹道 blocked。全量、sanitizer、最终 HEAD 合同、推送和 CI 均为 Task 6 PENDING；macOS Snowflake 选择 49 项（含终审修复轮新增的 `_trace_sent`/`_stale`/`_zero_frame`）仅配置。
