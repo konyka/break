@@ -427,3 +427,7 @@ Cry 服务端 `SvRequestShoot`/`NetShoot` 不校验声称命中点距离，`WEAP
 ## 补充（2026-12-12）：武器散布
 
 `BreakKernelWeaponDesc` 新增可选散布参数，kernel 维护每个 Actor 当前武器的散布状态并提供 `CSingle::ApplySpread` 同式旋转；`BreakCombatSession` 在服务端方向确定后、继承速度之前施加散布，随机数来自 `spread_seed` 种子的确定性流。参数全为 0 时行为与之前逐位相同。core_app 尚未启用散布，也未每帧推进散布状态。证据与边界见 `docs/design/cryengine_parity.md` 的 `CRY-ACTION-WEAPON-SPREAD-001`。
+
+## 补充（2026-12-13）：散布空中倍率
+
+后续切片已让 core_app 启用散布（`--combat-weapon-spread`）并每 tick 推进。本次新增 `BreakKernelWeaponDesc.spread_jump_m` 与 `break_kernel_weapon_spread_in_air`：射手离地至少 0.05 s 时散布乘该倍率，对应 `CSingle::GetSpread` 的 `inAir` 分支。Session 经可选 `shooter_in_air` 回调取得离地时间，core_app 由 `CoreAppSimulation` 累计并以 1.5 的倍率启用。姿态（蹲伏/卧倒）、零重力、载具与角速度项仍未实现。证据见 `docs/design/cryengine_parity.md` 的“后续：散布空中倍率”。

@@ -53,6 +53,8 @@ struct BreakCombatSession {
     u64 spread_state;
     BreakCombatSessionVelocityFn shooter_velocity;
     void *shooter_velocity_user;
+    BreakCombatSessionInAirFn shooter_in_air;
+    void *shooter_in_air_user;
 };
 
 static bool finite_vec3_local(Vec3 v) {
@@ -70,12 +72,20 @@ static f32 spread_random(BreakCombatSession *session) {
 }
 
 /* CSingle::NetShoot: dir = ApplySpread(dir, GetSpread()). Zero spread
- * draws nothing and keeps the direction. */
+ * draws nothing and keeps the direction. A failing or non-finite in-air
+ * callback fails before anything is drawn. */
 static bool apply_weapon_spread(BreakCombatSession *session, Entity shooter,
                                 Vec3 shooter_velocity, Vec3 *direction) {
     f32 spread = 0.0f;
-    if (break_kernel_weapon_spread(session->kernel, shooter, shooter_velocity, &spread) !=
-        BREAK_KERNEL_OK) {
+    f32 in_air = 0.0f;
+    if (session->shooter_in_air &&
+        (session->shooter_in_air(session->shooter_in_air_user, shooter, &in_air) !=
+             BREAK_KERNEL_OK ||
+         !isfinite(in_air) || in_air < 0.0f)) {
+        return false;
+    }
+    if (break_kernel_weapon_spread_in_air(session->kernel, shooter, shooter_velocity, in_air,
+                                          &spread) != BREAK_KERNEL_OK) {
         return false;
     }
     if (spread == 0.0f) return true;
@@ -272,6 +282,8 @@ BreakCombatSession *break_combat_session_create(const BreakCombatSessionConfig *
     session->spread_state = config->spread_seed;
     session->shooter_velocity = config->shooter_velocity;
     session->shooter_velocity_user = config->shooter_velocity_user;
+    session->shooter_in_air = config->shooter_in_air;
+    session->shooter_in_air_user = config->shooter_in_air_user;
     session->max_connections = config->max_connections;
     session->level_generation = config->level_generation;
     session->pending_capacity = pending_capacity;

@@ -25,6 +25,7 @@ typedef struct CoreAppCombatBinding {
     u64 level_generation;
     Vec3 user_position;
     Vec3 chaser_position;
+    f32 user_in_air; /* seconds the User has been off the ground */
 } CoreAppCombatBinding;
 
 typedef enum CoreAppRenderMode {

@@ -105,7 +105,11 @@ struct Fixture {
     f32 spread_min;
     f32 spread_attack;
     f32 spread_speed_m;
+    f32 spread_jump_m;
     u64 spread_seed;
+    f32 in_air_seconds;
+    bool in_air_fails;
+    u32 in_air_calls;
 };
 
 /* Spread weapon settings for the next fixture init; all zero by default. */
@@ -115,6 +119,8 @@ static struct {
     f32 speed_m;
     u64 seed;
     bool hitscan_velocity;
+    f32 jump_m;
+    bool in_air;
 } g_spread;
 
 static Entity spawn_actor(BreakKernel *kernel) {
@@ -265,6 +271,15 @@ static BreakKernelError trusted_velocity(void *user, Entity shooter, Vec3 *out_v
     return BREAK_KERNEL_OK;
 }
 
+static BreakKernelError trusted_in_air(void *user, Entity shooter, f32 *out_seconds) {
+    Fixture *fixture = (Fixture *)user;
+    if (!fixture || !out_seconds || !entity_valid(shooter)) return BREAK_KERNEL_INVALID;
+    fixture->in_air_calls++;
+    if (fixture->in_air_fails) return BREAK_KERNEL_FAILED;
+    *out_seconds = fixture->in_air_seconds;
+    return BREAK_KERNEL_OK;
+}
+
 static bool fixture_init_configured(Fixture *fixture, BreakNetReactor *reactor,
                                     const BreakCombatProjectileConfig *projectile,
                                     u32 projectile_capacity, u32 damage,
@@ -275,6 +290,7 @@ static bool fixture_init_configured(Fixture *fixture, BreakNetReactor *reactor,
     fixture->spread_attack = g_spread.attack;
     fixture->spread_speed_m = g_spread.speed_m;
     fixture->spread_seed = g_spread.seed;
+    fixture->spread_jump_m = g_spread.jump_m;
     fixture->damage_drop_per_meter = drop;
     fixture->damage_drop_min_distance = minimum;
     fixture->world = world_create();
@@ -289,11 +305,12 @@ static bool fixture_init_configured(Fixture *fixture, BreakNetReactor *reactor,
     fixture->shooter = spawn_actor(fixture->kernel);
     fixture->target = spawn_actor(fixture->kernel);
     BreakKernelItemDesc ammo = {1u, 1000u};
-    BreakKernelWeaponDesc weapon = {1u, 1u, damage, 32u, 0u, 1u, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    BreakKernelWeaponDesc weapon = {1u, 1u, damage, 32u, 0u, 1u, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     weapon.spread_min = fixture->spread_min;
     weapon.spread_max = fixture->spread_min + 4.0f;
     weapon.spread_attack = fixture->spread_attack;
     weapon.spread_speed_m = fixture->spread_speed_m;
+    weapon.spread_jump_m = fixture->spread_jump_m;
     weapon.recoil_decay = fixture->spread_attack > 0.0f ? 1.0f : 0.0f;
     weapon.damage_drop_per_meter = fixture->damage_drop_per_meter;
     weapon.damage_drop_min_distance = fixture->damage_drop_min_distance;
@@ -346,6 +363,10 @@ static bool fixture_init_configured(Fixture *fixture, BreakNetReactor *reactor,
     if (g_spread.hitscan_velocity) {
         config.shooter_velocity = trusted_velocity;
         config.shooter_velocity_user = fixture;
+    }
+    if (g_spread.in_air) {
+        config.shooter_in_air = trusted_in_air;
+        config.shooter_in_air_user = fixture;
     }
     config.projectile = projectile;
     BreakCombatProjectileConfig configured;
@@ -1163,7 +1184,7 @@ TEST(rebaseline_clears_old_level_queues_and_authorization_without_reusing_event_
     Entity new_shooter = spawn_actor(new_kernel);
     Entity new_target = spawn_actor(new_kernel);
     BreakKernelItemDesc ammo = {1u, 1000u};
-    BreakKernelWeaponDesc weapon = {1u, 1u, 7u, 32u, 0u, 1u, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    BreakKernelWeaponDesc weapon = {1u, 1u, 7u, 32u, 0u, 1u, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     ASSERT_EQ(break_kernel_item_define(new_kernel, &ammo), BREAK_KERNEL_OK);
     ASSERT_EQ(break_kernel_weapon_define(new_kernel, &weapon), BREAK_KERNEL_OK);
     ASSERT_EQ(break_kernel_weapon_equip(new_kernel, new_shooter, 1u), BREAK_KERNEL_OK);
@@ -1466,7 +1487,7 @@ TEST(projectile_rebaseline_clears_old_domain_and_resizes_pending) {
     Entity new_shooter = spawn_actor(new_kernel);
     Entity new_target = spawn_actor(new_kernel);
     BreakKernelItemDesc ammo = {1u, 1000u};
-    BreakKernelWeaponDesc weapon = {1u, 1u, 7u, 32u, 0u, 1u, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    BreakKernelWeaponDesc weapon = {1u, 1u, 7u, 32u, 0u, 1u, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     ASSERT_EQ(break_kernel_item_define(new_kernel, &ammo), BREAK_KERNEL_OK);
     ASSERT_EQ(break_kernel_weapon_define(new_kernel, &weapon), BREAK_KERNEL_OK);
     ASSERT_EQ(break_kernel_weapon_equip(new_kernel, new_shooter, 1u), BREAK_KERNEL_OK);
@@ -1961,7 +1982,7 @@ TEST(projectile_replica_new_kernel_can_restart_projectile_ids) {
     Entity new_shooter = spawn_actor(new_kernel);
     Entity new_target = spawn_actor(new_kernel);
     BreakKernelItemDesc ammo = {1u, 1000u};
-    BreakKernelWeaponDesc weapon = {1u, 1u, 7u, 32u, 0u, 1u, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    BreakKernelWeaponDesc weapon = {1u, 1u, 7u, 32u, 0u, 1u, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     ASSERT_EQ(break_kernel_item_define(new_kernel, &ammo), BREAK_KERNEL_OK);
     ASSERT_EQ(break_kernel_weapon_define(new_kernel, &weapon), BREAK_KERNEL_OK);
     ASSERT_EQ(break_kernel_weapon_equip(new_kernel, new_shooter, 1u), BREAK_KERNEL_OK);
@@ -2501,6 +2522,96 @@ TEST(hitscan_spread_speed_term_uses_trusted_shooter_velocity) {
     fixture_destroy(&fixture);
 }
 
+/* CSingle::GetSpread multiplies by spread_jump_m once the owner has been in
+ * the air for 0.05 s. With a registered in-air callback the hitscan and
+ * projectile paths both scale; a failing or non-finite callback rejects the
+ * shot before it fires and draws nothing. */
+TEST(spread_in_air_scales_hitscan_and_projectile) {
+    Fixture fixture;
+    g_spread.minimum = 1.0f;
+    g_spread.jump_m = 1.5f;
+    g_spread.seed = 23u;
+    g_spread.in_air = true;
+    bool ready = fixture_init_origin(&fixture, true);
+    spread_reset();
+    if (!ready) {
+        fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    fixture.server_origin = vec3(0.0f, 0.0f, 0.0f);
+    fixture.in_air_seconds = 0.2f;
+    ASSERT_TRUE(break_combat_session_open(fixture.session, CONNECTION, fixture.shooter));
+    ASSERT_TRUE(deliver_ray(&fixture, CONNECTION, 1u, LEVEL, 1u, vec3(0.0f, 0.0f, 4.0f),
+                            vec3(0.0f, 0.0f, 1.0f), 100.0f));
+    ASSERT_EQ(break_combat_session_pump(fixture.session, 8u), 1u);
+    ASSERT_EQ(fixture.in_air_calls, 1u);
+    u64 state = 23u;
+    f32 rx = spread_test_offset(&state);
+    f32 rz = spread_test_offset(&state);
+    Vec3 expected;
+    ASSERT_EQ(break_kernel_apply_spread(vec3(0.0f, 0.0f, 1.0f), 1.5f, rx, rz, &expected),
+              BREAK_KERNEL_OK);
+    for (u32 axis = 0u; axis < 3u; ++axis) {
+        ASSERT_FLOAT_EQ(fixture.ray_direction.e[axis], expected.e[axis], 1e-6f);
+    }
+    u32 ammo = shooter_ammo(&fixture);
+    fixture.in_air_fails = true;
+    ASSERT_EQ(break_kernel_weapon_tick(fixture.kernel, fixture.shooter, 1u), BREAK_KERNEL_OK);
+    ASSERT_TRUE(deliver_ray(&fixture, CONNECTION, 2u, LEVEL, 2u, vec3(0.0f, 0.0f, 4.0f),
+                            vec3(0.0f, 0.0f, 1.0f), 100.0f));
+    ASSERT_EQ(break_combat_session_pump(fixture.session, 8u), 0u);
+    fixture.in_air_fails = false;
+    fixture.in_air_seconds = NAN;
+    ASSERT_TRUE(deliver_ray(&fixture, CONNECTION, 2u, LEVEL, 3u, vec3(0.0f, 0.0f, 4.0f),
+                            vec3(0.0f, 0.0f, 1.0f), 100.0f));
+    ASSERT_EQ(break_combat_session_pump(fixture.session, 8u), 0u);
+    ASSERT_EQ(shooter_ammo(&fixture), ammo);
+    fixture.in_air_seconds = 0.0f;
+    ASSERT_TRUE(deliver_ray(&fixture, CONNECTION, 2u, LEVEL, 4u, vec3(0.0f, 0.0f, 4.0f),
+                            vec3(0.0f, 0.0f, 1.0f), 100.0f));
+    ASSERT_EQ(break_combat_session_pump(fixture.session, 8u), 1u);
+    rx = spread_test_offset(&state);
+    rz = spread_test_offset(&state);
+    ASSERT_EQ(break_kernel_apply_spread(vec3(0.0f, 0.0f, 1.0f), 1.0f, rx, rz, &expected),
+              BREAK_KERNEL_OK);
+    for (u32 axis = 0u; axis < 3u; ++axis) {
+        ASSERT_FLOAT_EQ(fixture.ray_direction.e[axis], expected.e[axis], 1e-6f);
+    }
+    BreakCombatSessionStats stats;
+    break_combat_session_stats(fixture.session, &stats);
+    ASSERT_EQ(stats.accepted, 2u);
+    ASSERT_EQ(stats.rejected, 2u);
+    fixture_destroy(&fixture);
+
+    g_spread.minimum = 1.0f;
+    g_spread.jump_m = 1.5f;
+    g_spread.seed = 29u;
+    g_spread.in_air = true;
+    ready = fixture_init_projectile_origin(&fixture, true, 7u, 0.0f);
+    spread_reset();
+    if (!ready) {
+        fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    fixture.server_origin = vec3(0.0f, 0.0f, 0.0f);
+    fixture.in_air_seconds = 0.05f;
+    ASSERT_TRUE(break_combat_session_open(fixture.session, CONNECTION, fixture.shooter));
+    ASSERT_TRUE(deliver_ray(&fixture, CONNECTION, 1u, LEVEL, 1u, vec3(0.0f, 0.0f, 0.0f),
+                            vec3(0.0f, 0.0f, 1.0f), 10.0f));
+    ASSERT_EQ(break_combat_session_pump_at(fixture.session, 8u, 1u, 16666667u), 1u);
+    ASSERT_EQ(fixture.replicas.count, 1u);
+    state = 29u;
+    rx = spread_test_offset(&state);
+    rz = spread_test_offset(&state);
+    ASSERT_EQ(break_kernel_apply_spread(vec3(0.0f, 0.0f, 1.0f), 1.5f, rx, rz, &expected),
+              BREAK_KERNEL_OK);
+    for (u32 axis = 0u; axis < 3u; ++axis) {
+        ASSERT_FLOAT_EQ(fixture.replicas.values[0].initial_direction.e[axis], expected.e[axis],
+                        1e-6f);
+    }
+    fixture_destroy(&fixture);
+}
+
 /* Zero spread draws no random numbers and leaves the direction bit-exact. */
 TEST(zero_spread_leaves_direction_unchanged) {
     Fixture fixture;
@@ -2723,6 +2834,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(hitscan_applies_weapon_spread_to_server_direction);
     RUN_TEST(projectile_applies_weapon_spread_before_inherited_velocity);
     RUN_TEST(hitscan_spread_speed_term_uses_trusted_shooter_velocity);
+    RUN_TEST(spread_in_air_scales_hitscan_and_projectile);
     RUN_TEST(zero_spread_leaves_direction_unchanged);
     RUN_TEST(zero_spread_shot_draws_no_random_numbers);
     RUN_TEST(projectile_inherited_velocity_uses_server_direction);

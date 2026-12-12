@@ -3086,3 +3086,5 @@ Chaser 位置同时是 object 1 皮肤资源的内容，冻结后不再触发 re
 `test_core_app_network_combat_projectile_spread_tamper` 把 BRCF 起点侧移 2 m 并重新指向同一声称点，客户端方向与服务端方向相差约 20°；SPAWN 仍按服务端方向散布（偏离服务端线 1.14722°，与期望一致）。CI Snowflake 选择增至 54。
 
 `test_core_app_network_remote_input_fire_spread` 是生产回路的散布证据：生产 core_app 服务端加 `--combat-weapon-spread --combat-weapon-spread-seed=394`，正式 `core_app --connect --input-bindings` 客户端按键开火。`test_core_app_remote_fire_spread.py` 读取客户端 trace 中的 BRCF 几何与 SPAWN 几何、服务端 trace 中的 User 位置，找到 SPAWN 起点对应的服务端 tick，由该 tick 与前一 tick 的位置差算出 User 速度，要求 SPAWN 方向偏离“服务端眼位→声称点”与种子 394 的期望偏角相差 ≤0.02°，继承速度符合 `v·max(0, dot(v̂, dir))`。CI Snowflake 选择增至 55。
+
+散布空中倍率：`CoreAppSimulation` 记录 User 离地时间（未着地的每个 tick 加固定步长，着地或 `place_user` 时清零），`app_network_publish` 经 `CoreAppCombatBinding.user_in_air` 交给 combat runtime；启用散布时 runtime 向 Session 注册 `shooter_in_air`，武器 `spread_jump_m` 为 1.5。`test_core_app_network_remote_input_fire_spread_jump` 用 `core_app_remote_fire_jump_server.scenario`（第 112 帧按空格起跳）让服务端 User 在开火窗口内离地，校验脚本以 `--in-air` 要求 SPAWN 帧及之前 3 帧都离地、散布乘 1.5。CI Snowflake 选择增至 56。

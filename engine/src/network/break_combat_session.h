@@ -19,6 +19,8 @@ typedef BreakKernelError (*BreakCombatSessionVelocityFn)(
     void *user, Entity shooter, Vec3 *out_velocity);
 typedef BreakKernelError (*BreakCombatSessionOriginFn)(
     void *user, Entity shooter, Vec3 *out_origin);
+typedef BreakKernelError (*BreakCombatSessionInAirFn)(
+    void *user, Entity shooter, f32 *out_seconds);
 
 typedef struct {
     BreakKernelProjectileSystem *system;
@@ -51,6 +53,10 @@ typedef struct BreakCombatSessionConfig {
      * projectiles use BreakCombatProjectileConfig.inherited_velocity. */
     BreakCombatSessionVelocityFn shooter_velocity;
     void *shooter_velocity_user;
+    /* Optional trusted time the shooter has been in the air, for the spread
+     * in-air multiplier of both paths; unregistered means on the ground. */
+    BreakCombatSessionInAirFn shooter_in_air;
+    void *shooter_in_air_user;
 } BreakCombatSessionConfig;
 
 typedef struct BreakCombatSessionStats {

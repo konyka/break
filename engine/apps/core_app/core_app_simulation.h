@@ -55,6 +55,10 @@ BreakRuntimeError core_app_simulation_user_position(
     const CoreAppSimulation *simulation, Vec3 *out);
 BreakRuntimeError core_app_simulation_user_velocity(
     const CoreAppSimulation *simulation, Vec3 *out);
+/* Seconds the User has been off the ground: each tick adds the fixed step
+ * while ungrounded and resets to 0 when grounded (reference inAir stat). */
+BreakRuntimeError core_app_simulation_user_in_air(
+    const CoreAppSimulation *simulation, f32 *out);
 /* Restores a saved position and velocity. Grounding is recomputed on the
  * next tick. */
 BreakRuntimeError core_app_simulation_restore_user(CoreAppSimulation *simulation,

@@ -11,6 +11,7 @@ struct CoreAppSimulation {
     CoreAppSimulationDesc desc;
     CharacterController character;
     u64 tick_count;
+    f32 in_air;
 };
 
 const char *core_app_simulation_unknown_action(const InputBindings *bindings) {
@@ -101,6 +102,8 @@ BreakRuntimeError core_app_simulation_tick(CoreAppSimulation *simulation,
     }
     character_update(&simulation->character, simulation->desc.physics,
                      CORE_APP_FIXED_DT, move_output.wish, move_output.jump);
+    simulation->in_air =
+        simulation->character.grounded ? 0.0f : simulation->in_air + CORE_APP_FIXED_DT;
     *position = simulation->character.position;
     simulation->tick_count++;
     return BREAK_RUNTIME_OK;
@@ -127,6 +130,7 @@ BreakRuntimeError core_app_simulation_place_user(CoreAppSimulation *simulation,
     simulation->character.velocity = vec3(0.0f, 0.0f, 0.0f);
     simulation->character.grounded = false;
     simulation->character.ground_body = PHYSICS_BODY_HANDLE_INVALID;
+    simulation->in_air = 0.0f;
     *component = position;
     return BREAK_RUNTIME_OK;
 }
@@ -135,6 +139,13 @@ BreakRuntimeError core_app_simulation_user_velocity(
     const CoreAppSimulation *simulation, Vec3 *out) {
     if (!simulation || !out) return BREAK_RUNTIME_INVALID;
     *out = simulation->character.velocity;
+    return BREAK_RUNTIME_OK;
+}
+
+BreakRuntimeError core_app_simulation_user_in_air(
+    const CoreAppSimulation *simulation, f32 *out) {
+    if (!simulation || !out) return BREAK_RUNTIME_INVALID;
+    *out = simulation->in_air;
     return BREAK_RUNTIME_OK;
 }
 

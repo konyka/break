@@ -271,6 +271,7 @@ BreakKernelError core_app_combat_scene_raycast(void *user, Entity shooter,
 #define CORE_APP_COMBAT_SPREAD_MAX 3.0f
 #define CORE_APP_COMBAT_SPREAD_ATTACK 0.8f
 #define CORE_APP_COMBAT_SPREAD_SPEED_M 1.5f
+#define CORE_APP_COMBAT_SPREAD_JUMP_M 1.5f
 #define CORE_APP_COMBAT_RECOIL_DECAY 1.25f
 
 struct CoreAppCombatRuntime {
@@ -287,6 +288,7 @@ struct CoreAppCombatRuntime {
     Entity chaser;
     Vec3 user_position;
     Vec3 chaser_position;
+    f32 user_in_air;
     PhysicsBodyHandle proxies[2];
     u64 level_generation;
     u64 aspect_errors;
@@ -320,6 +322,16 @@ static BreakKernelError runtime_projectile_velocity(void *user, Entity shooter,
         return BREAK_KERNEL_INVALID;
     }
     *out_velocity = runtime->inherited_velocity;
+    return BREAK_KERNEL_OK;
+}
+
+static BreakKernelError runtime_user_in_air(void *user, Entity shooter, f32 *out_seconds) {
+    CoreAppCombatRuntime *runtime = (CoreAppCombatRuntime *)user;
+    if (!runtime || !out_seconds || shooter.index != runtime->user.index ||
+        shooter.generation != runtime->user.generation) {
+        return BREAK_KERNEL_INVALID;
+    }
+    *out_seconds = runtime->user_in_air;
     return BREAK_KERNEL_OK;
 }
 
@@ -471,7 +483,7 @@ static bool runtime_weapon_prepare(BreakKernel *kernel, Entity user, Entity chas
     }
     BreakKernelWeaponDesc weapon = {CORE_APP_COMBAT_WEAPON, CORE_APP_COMBAT_AMMO,
                                     CORE_APP_COMBAT_DAMAGE, CORE_APP_COMBAT_MAGAZINE, 0u, 1u,
-                                    0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+                                    0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     weapon.damage_drop_per_meter = transport->projectile_damage_drop_per_meter;
     weapon.damage_drop_min_distance = transport->projectile_damage_drop_min_distance;
     if (transport->weapon_spread) {
@@ -479,6 +491,7 @@ static bool runtime_weapon_prepare(BreakKernel *kernel, Entity user, Entity chas
         weapon.spread_max = CORE_APP_COMBAT_SPREAD_MAX;
         weapon.spread_attack = CORE_APP_COMBAT_SPREAD_ATTACK;
         weapon.spread_speed_m = CORE_APP_COMBAT_SPREAD_SPEED_M;
+        weapon.spread_jump_m = CORE_APP_COMBAT_SPREAD_JUMP_M;
         weapon.recoil_decay = CORE_APP_COMBAT_RECOIL_DECAY;
     }
     if (break_kernel_weapon_define(kernel, &weapon) != BREAK_KERNEL_OK) goto fail;
@@ -593,6 +606,7 @@ bool core_app_combat_bind(CoreAppCombatRuntime *runtime,
             if (same) {
                 runtime->user_position = binding->user_position;
                 runtime->chaser_position = binding->chaser_position;
+                runtime->user_in_air = binding->user_in_air;
             }
             return same;
         }
@@ -608,6 +622,7 @@ bool core_app_combat_bind(CoreAppCombatRuntime *runtime,
     runtime->chaser = binding->chaser;
     runtime->user_position = binding->user_position;
     runtime->chaser_position = binding->chaser_position;
+    runtime->user_in_air = binding->user_in_air;
     runtime->level_generation = binding->level_generation;
     WeaponPreparation preparation;
     if (!runtime_weapon_prepare(binding->actors, binding->user, binding->chaser,
@@ -648,6 +663,8 @@ bool core_app_combat_bind(CoreAppCombatRuntime *runtime,
         if (runtime->transport.weapon_spread) {
             config.shooter_velocity = runtime_projectile_velocity;
             config.shooter_velocity_user = runtime;
+            config.shooter_in_air = runtime_user_in_air;
+            config.shooter_in_air_user = runtime;
         }
         config.projectile = runtime->transport.projectile ? &projectile_config : NULL;
         if (runtime->transport.projectile) {
@@ -700,7 +717,8 @@ bool core_app_combat_tick(CoreAppCombatRuntime *runtime, u64 tick) {
     Entity entities[2] = {runtime->user, runtime->chaser};
     CoreAppCombatBinding binding = {runtime->kernel, runtime->physics, runtime->user,
                                     runtime->chaser, runtime->level_generation,
-                                    runtime->user_position, runtime->chaser_position};
+                                    runtime->user_position, runtime->chaser_position,
+                                    runtime->user_in_air};
     Vec3 current_user_position = vec3(0, 0, 0);
     for (u32 i = 0u; i < 2u; ++i) {
         Vec3 position;
@@ -750,6 +768,12 @@ bool core_app_combat_tick(CoreAppCombatRuntime *runtime, u64 tick) {
     return runtime->tick_ok;
 }
 
+bool core_app_combat_user_in_air(const CoreAppCombatRuntime *runtime, f32 *out) {
+    if (!runtime || !out || !runtime->bound) return false;
+    *out = runtime->user_in_air;
+    return true;
+}
+
 bool core_app_combat_user_velocity(const CoreAppCombatRuntime *runtime, Vec3 *out) {
     if (!runtime || !out || !runtime->bound) return false;
     *out = runtime->inherited_velocity;
@@ -766,6 +790,7 @@ void core_app_combat_unbind(CoreAppCombatRuntime *runtime, u64 level_generation)
     runtime->user = ENTITY_NULL;
     runtime->chaser = ENTITY_NULL;
     runtime->inherited_velocity = vec3(0, 0, 0);
+    runtime->user_in_air = 0.0f;
     runtime->previous_user_position = vec3(0, 0, 0);
     runtime->has_previous_user_position = false;
 }

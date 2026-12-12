@@ -46,7 +46,7 @@ static Entity spawn_pawn(BreakKernel *kernel) {
 
 static bool define_standard_weapon(BreakKernel *kernel) {
     BreakKernelItemDesc ammo = {AMMO_ID, 30u};
-    BreakKernelWeaponDesc weapon = {WEAPON_ID, AMMO_ID, 7u, 2u, 2u, 3u, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    BreakKernelWeaponDesc weapon = {WEAPON_ID, AMMO_ID, 7u, 2u, 2u, 3u, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     return break_kernel_item_define(kernel, &ammo) == BREAK_KERNEL_OK &&
            break_kernel_weapon_define(kernel, &weapon) == BREAK_KERNEL_OK;
 }
@@ -74,7 +74,7 @@ static void destroy_kernel(BreakKernel *kernel, World *world) {
 static bool define_spread_weapon(BreakKernel *kernel, f32 minimum, f32 maximum, f32 attack,
                                  f32 speed_m, f32 recoil_decay) {
     BreakKernelItemDesc ammo = {AMMO_ID, 30u};
-    BreakKernelWeaponDesc weapon = {WEAPON_ID, AMMO_ID, 7u, 10u, 0u, 1u, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    BreakKernelWeaponDesc weapon = {WEAPON_ID, AMMO_ID, 7u, 10u, 0u, 1u, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     weapon.spread_min = minimum;
     weapon.spread_max = maximum;
     weapon.spread_attack = attack;
@@ -172,14 +172,66 @@ TEST(weapon_spread_attack_zero_and_inverted_clamp) {
     destroy_kernel(kernel, world);
 }
 
+/* CSingle::GetSpread: (spread + |v|*speed_m) * stanceScale, where
+ * stanceScale is spread_jump_m once the owner has been in the air for at
+ * least 0.05 s. spread_jump_m 0 leaves the spread unscaled. */
+TEST(weapon_spread_in_air_scales_by_jump_multiplier) {
+    World *world = make_world();
+    BreakKernel *kernel = make_kernel(world, 4u);
+    ASSERT_NOT_NULL(kernel);
+    BreakKernelItemDesc ammo = {AMMO_ID, 30u};
+    ASSERT_EQ(break_kernel_item_define(kernel, &ammo), BREAK_KERNEL_OK);
+    BreakKernelWeaponDesc weapon = {WEAPON_ID, AMMO_ID, 7u, 10u, 0u, 1u, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    weapon.spread_min = 1.5f;
+    weapon.spread_max = 3.0f;
+    weapon.spread_speed_m = 1.5f;
+    weapon.spread_jump_m = 1.5f;
+    ASSERT_EQ(break_kernel_weapon_define(kernel, &weapon), BREAK_KERNEL_OK);
+    Entity actor = spawn_pawn(kernel);
+    ASSERT_EQ(break_kernel_weapon_equip(kernel, actor, WEAPON_ID), BREAK_KERNEL_OK);
+    f32 spread = -1.0f;
+    Vec3 v = vec3(3.0f, 0.0f, 4.0f);
+    ASSERT_EQ(break_kernel_weapon_spread_in_air(kernel, actor, v, 0.0f, &spread), BREAK_KERNEL_OK);
+    ASSERT_FLOAT_EQ(spread, 9.0f, 1e-6f);
+    ASSERT_EQ(break_kernel_weapon_spread_in_air(kernel, actor, v, 0.049f, &spread),
+              BREAK_KERNEL_OK);
+    ASSERT_FLOAT_EQ(spread, 9.0f, 1e-6f);
+    ASSERT_EQ(break_kernel_weapon_spread_in_air(kernel, actor, v, 0.05f, &spread),
+              BREAK_KERNEL_OK);
+    ASSERT_FLOAT_EQ(spread, 13.5f, 1e-5f);
+    ASSERT_EQ(break_kernel_weapon_spread_in_air(kernel, actor, vec3(0, 0, 0), 2.0f, &spread),
+              BREAK_KERNEL_OK);
+    ASSERT_FLOAT_EQ(spread, 2.25f, 1e-6f);
+    ASSERT_EQ(break_kernel_weapon_spread(kernel, actor, v, &spread), BREAK_KERNEL_OK);
+    ASSERT_FLOAT_EQ(spread, 9.0f, 1e-6f);
+    spread = 7.0f;
+    ASSERT_EQ(break_kernel_weapon_spread_in_air(kernel, actor, v, NAN, &spread),
+              BREAK_KERNEL_INVALID);
+    ASSERT_EQ(break_kernel_weapon_spread_in_air(kernel, actor, v, -0.1f, &spread),
+              BREAK_KERNEL_INVALID);
+    ASSERT_EQ(spread, 7.0f);
+    destroy_kernel(kernel, world);
+
+    world = make_world();
+    kernel = make_kernel(world, 4u);
+    ASSERT_NOT_NULL(kernel);
+    ASSERT_TRUE(define_spread_weapon(kernel, 1.5f, 3.0f, 0.0f, 0.0f, 0.0f));
+    actor = spawn_pawn(kernel);
+    ASSERT_EQ(break_kernel_weapon_equip(kernel, actor, WEAPON_ID), BREAK_KERNEL_OK);
+    ASSERT_EQ(break_kernel_weapon_spread_in_air(kernel, actor, vec3(0, 0, 0), 1.0f, &spread),
+              BREAK_KERNEL_OK);
+    ASSERT_FLOAT_EQ(spread, 1.5f, 0.0f);
+    destroy_kernel(kernel, world);
+}
+
 TEST(weapon_spread_definition_and_argument_validation) {
     World *world = make_world();
     BreakKernel *kernel = make_kernel(world, 4u);
     ASSERT_NOT_NULL(kernel);
     BreakKernelItemDesc ammo = {AMMO_ID, 30u};
     ASSERT_EQ(break_kernel_item_define(kernel, &ammo), BREAK_KERNEL_OK);
-    BreakKernelWeaponDesc weapon = {WEAPON_ID, AMMO_ID, 7u, 10u, 0u, 1u, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
-    for (u32 mode = 0u; mode < 7u; ++mode) {
+    BreakKernelWeaponDesc weapon = {WEAPON_ID, AMMO_ID, 7u, 10u, 0u, 1u, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    for (u32 mode = 0u; mode < 9u; ++mode) {
         BreakKernelWeaponDesc bad = weapon;
         if (mode == 0u) bad.spread_min = -0.1f;
         if (mode == 1u) bad.spread_max = NAN;
@@ -188,6 +240,8 @@ TEST(weapon_spread_definition_and_argument_validation) {
         if (mode == 4u) bad.recoil_decay = -1.0f;
         if (mode == 5u) bad.spread_attack = 0.5f;
         if (mode == 6u) bad.spread_max = -1.0f;
+        if (mode == 7u) bad.spread_jump_m = -1.0f;
+        if (mode == 8u) bad.spread_jump_m = INFINITY;
         ASSERT_EQ(break_kernel_weapon_define(kernel, &bad), BREAK_KERNEL_INVALID);
     }
     ASSERT_EQ(break_kernel_weapon_define(kernel, &weapon), BREAK_KERNEL_OK);
@@ -540,7 +594,7 @@ TEST(definition_and_equipment_validate_descriptors_and_state) {
     ASSERT_NOT_NULL(kernel);
     Entity actor = spawn_pawn(kernel);
     ASSERT_TRUE(entity_valid(actor));
-    BreakKernelWeaponDesc desc = {WEAPON_ID, AMMO_ID, 7u, 2u, 2u, 3u, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    BreakKernelWeaponDesc desc = {WEAPON_ID, AMMO_ID, 7u, 2u, 2u, 3u, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     ASSERT_EQ(break_kernel_weapon_define(kernel, &desc), BREAK_KERNEL_STALE);
     BreakKernelItemDesc ammo = {AMMO_ID, 30u};
     ASSERT_EQ(break_kernel_item_define(kernel, &ammo), BREAK_KERNEL_OK);
@@ -603,7 +657,7 @@ TEST(projectile_damage_drop_definition_validation) {
     ASSERT_NOT_NULL(kernel);
     BreakKernelItemDesc ammo = {AMMO_ID, 30u};
     ASSERT_EQ(break_kernel_item_define(kernel, &ammo), BREAK_KERNEL_OK);
-    BreakKernelWeaponDesc desc = {WEAPON_ID, AMMO_ID, 7u, 2u, 2u, 3u, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    BreakKernelWeaponDesc desc = {WEAPON_ID, AMMO_ID, 7u, 2u, 2u, 3u, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     desc.damage_drop_per_meter = -1.0f;
     desc.damage_drop_min_distance = -4.0f;
     ASSERT_EQ(break_kernel_weapon_define(kernel, &desc), BREAK_KERNEL_OK);
@@ -1154,6 +1208,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(despawn_clears_weapon_state_and_generation_reuse_starts_clean);
     RUN_TEST(weapon_spread_follows_attack_decay_and_clamp);
     RUN_TEST(weapon_spread_attack_zero_and_inverted_clamp);
+    RUN_TEST(weapon_spread_in_air_scales_by_jump_multiplier);
     RUN_TEST(weapon_spread_definition_and_argument_validation);
     RUN_TEST(apply_spread_matches_reference_rotation);
 TEST_MAIN_END()

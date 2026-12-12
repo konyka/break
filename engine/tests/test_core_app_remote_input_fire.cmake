@@ -109,6 +109,10 @@ if(SERVER_SPREAD)
     endif()
     set(server_spread_args --combat-weapon-spread --combat-weapon-spread-seed=394)
 endif()
+set(spread_check_args)
+if(SPREAD_IN_AIR)
+    set(spread_check_args --in-air)
+endif()
 
 set(ENV{CORE_APP_TEST_PSK} "${good_psk}")
 execute_process(
@@ -193,7 +197,7 @@ endforeach()
 if(SERVER_SPREAD)
     execute_process(
         COMMAND "${PYTHON}" "${REMOTE_TEST_SOURCE_DIR}/test_core_app_remote_fire_spread.py"
-            "${WORK_DIR}/server.trace" "${WORK_DIR}/production.trace"
+            "${WORK_DIR}/server.trace" "${WORK_DIR}/production.trace" ${spread_check_args}
         RESULT_VARIABLE spread_rc OUTPUT_VARIABLE spread_out ERROR_VARIABLE spread_err)
     message(STATUS "${spread_out}")
     if(NOT spread_rc EQUAL 0)

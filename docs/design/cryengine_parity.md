@@ -712,3 +712,11 @@ Break 的 projectile 路径同样由速度和寿命决定射程，与此一致�
 - 校验脚本 `engine/tests/test_core_app_remote_fire_spread.py`：在服务端 trace 中找到与 SPAWN 起点重合的唯一 User 眼位 tick，用该 tick 与前一 tick 的位置差得到 User 速度 5.1 m/s；实测 SPAWN 偏离“服务端眼位→声称点” 1.14715°，期望 1.14716°（容差 0.02°）；继承速度与 `v·max(0, dot(v̂, dir))` 的误差为 0（本场景 User 速度与开火方向夹角大于 90°，结果为零向量）。服务端开火 tick 依赖墙钟，所以起点与速度每次从 trace 读取，不写死。
 - 变异：projectile 分支不施加散布时偏差为 0，用例 RED；按 SHA-256 恢复后 GREEN。
 - 该场景的继承速度恒为零，非零继承速度只由独立测试客户端的 projectile 回路覆盖。CI Snowflake 选择由 54 增至 55（合同先改实际 RED），只是配置。
+
+### 后续：散布空中倍率
+
+- 参考 `CSingle::GetSpread`（`Single.cpp:2461-2506`）：射手 `inAir >= 0.05` 且不在载具上时，`(speedSpread + rotationSpread + m_spread) * spread_jump_m`；`SSpreadParams` 默认 `spread_jump_m = 1.5`（`Single.h:309`），参考武器脚本 `SCAR.xml:199-206`（参考包 `Code/` 同级脚本目录下的 `Scripts/Entities/Items/XML/Weapons/`）没有覆盖它。`CPlayer::UpdateStats`（`Player.cpp:2633,2684`）离地时 `inAir += frameTime`，着地时清零。
+- 实现：`BreakKernelWeaponDesc` 尾部新增 `spread_jump_m`（0 表示不缩放，负值或非 finite 定义失败）；新增 `break_kernel_weapon_spread_in_air(kernel, entity, v, in_air_seconds, out)`，在原散布上按 `in_air_seconds >= 0.05` 乘倍率。`BreakCombatSessionConfig` 尾部新增可选 `shooter_in_air` 回调，hitscan 与 projectile 两条路径在散布前调用；回调失败、非 finite 或负值时拒绝，不扣弹、不抽随机数。core_app 的 `CoreAppSimulation` 按参考规则累计 User 离地时间，经 `CoreAppCombatBinding.user_in_air` 传给 combat runtime，启用散布时注册回调，武器 `spread_jump_m` 取 1.5。
+- 验证：kernel `weapon_spread_in_air_scales_by_jump_multiplier`（0.049 s 不缩放、0.05 s 缩放、倍率 0 不缩放、非法输入不写输出），`test_break_kernel_weapons` **23/23**；Session `spread_in_air_scales_hitscan_and_projectile`（两条路径各一发，失败与 NaN 各拒绝一次且不消耗随机流），**55/55**；core_app component `runtime_spread_uses_bound_user_in_air_time` **27/27**；runtime `simulation_user_in_air_accumulates_and_resets_on_landing` **98/98**。真实两进程 `test_core_app_network_remote_input_fire_spread_jump`：服务端 User 在开火前起跳，SPAWN 帧及之前 3 帧离地，3 次实测偏差 1.71836°/1.73071°/1.71837°，期望 1.72072°/1.73296°/1.72072°（含倍率 1.5，误差约 0.0024°，容差 0.02°）；地面场景 `_spread` 仍为 1.14715°。
+- 变异：Session 忽略离地时间时新单元用例 RED；core_app 回调恒返回 0 时真实回路偏差 1.21689°、期望 1.82738°，RED；均按 SHA-256 恢复后 GREEN。第一次 core_app 变异（不注册回调）因 `-Werror=unused-function` 未编译成功，结果无效，未计入。
+- 差异：空中时 Break 的垂直速度来自相邻 tick 位置差，起跳瞬间与参考物理体速度不同，校验脚本按 trace 位置差计算，所以误差约 0.0024°；Break 没有载具内射击、零重力、蹲伏/卧倒姿态与角速度项（`rotation_m`），这些修正仍未实现。CI Snowflake 选择由 55 增至 56（合同先改实际 RED）。

@@ -697,7 +697,7 @@ TEST(runtime_weapon_failure_restores_actor_state_and_allows_retry) {
         ASSERT_TRUE(false);
     }
     BreakKernelItemDesc ammo = {1u, 1000u};
-    BreakKernelWeaponDesc other = {2u, 1u, 1u, 1u, 0u, 1u, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    BreakKernelWeaponDesc other = {2u, 1u, 1u, 1u, 0u, 1u, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     ASSERT_EQ(break_kernel_item_define(fixture.kernel, &ammo), BREAK_KERNEL_OK);
     ASSERT_EQ(break_kernel_weapon_define(fixture.kernel, &other), BREAK_KERNEL_OK);
     ASSERT_EQ(break_kernel_weapon_equip(fixture.kernel, fixture.user, 2u), BREAK_KERNEL_OK);
@@ -983,6 +983,38 @@ TEST(runtime_hitscan_spread_uses_measured_user_velocity) {
     runtime_fixture_destroy(&fixture);
 }
 
+/* The binding carries the User's in-air time; with spread enabled the
+ * runtime reports it to the Session and the rifle uses the CSingle default
+ * spread_jump_m 1.5 (SCAR.xml does not override it). */
+TEST(runtime_spread_uses_bound_user_in_air_time) {
+    RuntimeFixture fixture;
+    if (!runtime_fixture_init(&fixture)) {
+        runtime_fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    core_app_combat_destroy(fixture.runtime);
+    fixture.transport.weapon_spread = true;
+    fixture.runtime = core_app_combat_create(&fixture.transport);
+    ASSERT_NOT_NULL(fixture.runtime);
+    CoreAppCombatBinding binding = {
+        .actors = fixture.kernel, .physics = fixture.physics, .user = fixture.user,
+        .chaser = fixture.chaser, .level_generation = COMBAT_LEVEL, .user_in_air = 0.25f
+    };
+    ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &binding));
+    f32 in_air = -1.0f;
+    ASSERT_TRUE(core_app_combat_user_in_air(fixture.runtime, &in_air));
+    ASSERT_EQ(in_air, 0.25f);
+    f32 spread = -1.0f;
+    ASSERT_EQ(break_kernel_weapon_spread_in_air(fixture.kernel, fixture.user, vec3(0, 0, 0),
+                                                in_air, &spread), BREAK_KERNEL_OK);
+    ASSERT_FLOAT_EQ(spread, 1.5f * 1.5f, 1e-6f);
+    binding.user_in_air = 0.0f;
+    ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &binding));
+    ASSERT_TRUE(core_app_combat_user_in_air(fixture.runtime, &in_air));
+    ASSERT_EQ(in_air, 0.0f);
+    runtime_fixture_destroy(&fixture);
+}
+
 /* Without the option the weapon keeps zero spread, so existing loopbacks
  * stay bit-identical. */
 TEST(runtime_weapon_spread_is_off_by_default) {
@@ -1085,6 +1117,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(runtime_weapon_spread_uses_scar_parameters_and_advances_per_tick);
     RUN_TEST(runtime_weapon_spread_is_off_by_default);
     RUN_TEST(runtime_hitscan_spread_uses_measured_user_velocity);
+    RUN_TEST(runtime_spread_uses_bound_user_in_air_time);
     RUN_TEST(runtime_projectile_delays_hit_and_preserves_pending_state);
     RUN_TEST(runtime_projectile_damage_drop_clamps_real_capsule_damage);
     RUN_TEST(runtime_projectile_world_wall_blocks_then_reuses_capacity);

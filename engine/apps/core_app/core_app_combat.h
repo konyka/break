@@ -52,6 +52,7 @@ void core_app_combat_unbind(CoreAppCombatRuntime *runtime, u64 level_generation)
  * (zero before the second tick); used for projectile inheritance and the
  * spread speed term. */
 bool core_app_combat_user_velocity(const CoreAppCombatRuntime *runtime, Vec3 *out);
+bool core_app_combat_user_in_air(const CoreAppCombatRuntime *runtime, f32 *out);
 
 CoreAppCombatScene *core_app_combat_scene_create(PhysicsWorld *physics,
                                                   u32 history_ticks,

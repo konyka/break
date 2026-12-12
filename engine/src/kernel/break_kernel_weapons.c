@@ -80,9 +80,10 @@ BreakKernelError break_kernel_weapon_define(BreakKernel *kernel, const BreakKern
         !isfinite(desc->damage_drop_min_distance) || !isfinite(minimum_squared)) {
         return BREAK_KERNEL_INVALID;
     }
-    const f32 spread_values[5] = {desc->spread_min, desc->spread_max, desc->spread_attack,
-                                  desc->spread_speed_m, desc->recoil_decay};
-    for (u32 i = 0; i < 5u; ++i) {
+    const f32 spread_values[6] = {desc->spread_min, desc->spread_max, desc->spread_attack,
+                                  desc->spread_speed_m, desc->recoil_decay,
+                                  desc->spread_jump_m};
+    for (u32 i = 0; i < 6u; ++i) {
         if (!isfinite(spread_values[i]) || spread_values[i] < 0.0f) {
             return BREAK_KERNEL_INVALID;
         }
@@ -346,6 +347,26 @@ BreakKernelError break_kernel_weapon_spread(const BreakKernel *kernel, Entity en
     if (!isfinite(spread)) {
         return BREAK_KERNEL_INVALID;
     }
+    *out_degrees = spread;
+    return BREAK_KERNEL_OK;
+}
+
+BreakKernelError break_kernel_weapon_spread_in_air(const BreakKernel *kernel, Entity entity,
+                                                   Vec3 shooter_velocity, f32 in_air_seconds,
+                                                   f32 *out_degrees) {
+    if (!out_degrees || !isfinite(in_air_seconds) || in_air_seconds < 0.0f) {
+        return BREAK_KERNEL_INVALID;
+    }
+    f32 spread = 0.0f;
+    BreakKernelError result =
+        break_kernel_weapon_spread(kernel, entity, shooter_velocity, &spread);
+    if (result != BREAK_KERNEL_OK) return result;
+    u32 slot = 0;
+    result = equipped_slot(kernel, entity, &slot);
+    if (result != BREAK_KERNEL_OK) return result;
+    f32 jump_m = kernel->weapons[kernel->actors[slot].weapon_id].spread_jump_m;
+    if (in_air_seconds >= 0.05f && jump_m != 0.0f) spread *= jump_m;
+    if (!isfinite(spread)) return BREAK_KERNEL_INVALID;
     *out_degrees = spread;
     return BREAK_KERNEL_OK;
 }

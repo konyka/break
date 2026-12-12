@@ -66,6 +66,7 @@ typedef struct BreakKernelWeaponDesc {
     f32 spread_attack;
     f32 spread_speed_m;  /* degrees per m/s of shooter speed */
     f32 recoil_decay;    /* seconds; the spread decay uses the recoil decay */
+    f32 spread_jump_m;   /* in-air multiplier; 0 leaves the spread unscaled */
 } BreakKernelWeaponDesc;
 
 typedef struct BreakKernelFireIntent {
@@ -221,6 +222,12 @@ BreakKernelError break_kernel_weapon_spread_update(BreakKernel *kernel, Entity e
  * speed_m 0 ignores the velocity. */
 BreakKernelError break_kernel_weapon_spread(const BreakKernel *kernel, Entity entity,
                                             Vec3 shooter_velocity, f32 *out_degrees);
+/* As break_kernel_weapon_spread, then multiplied by spread_jump_m when the
+ * owner has been in the air for at least 0.05 s (CSingle::GetSpread inAir).
+ * in_air_seconds must be finite and non-negative. */
+BreakKernelError break_kernel_weapon_spread_in_air(const BreakKernel *kernel, Entity entity,
+                                                   Vec3 shooter_velocity, f32 in_air_seconds,
+                                                   f32 *out_degrees);
 /* CSingle::ApplySpread on a unit Y-up direction. rx and rz are the random
  * offsets already shifted by -0.5, each in [-0.5,0.5]. Spread 0 returns the
  * direction unchanged. */

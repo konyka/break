@@ -1297,6 +1297,33 @@ TEST(simulation_release_and_cancel_stop_on_next_tick) {
     sim_fixture_dispose(&touch);
 }
 
+/* The reference UpdateStats: inAir grows by the frame time while off the ground
+ * and resets on landing. The fixture spawns the User above the floor. */
+TEST(simulation_user_in_air_accumulates_and_resets_on_landing) {
+    SimFixture fixture;
+    CoreAppScenarioEvent jump = event_key(121u, 32, 1);
+    f32 in_air = -1.0f;
+    u32 tick;
+    ASSERT_TRUE(sim_fixture_init(&fixture));
+    ASSERT_EQ(core_app_simulation_user_in_air(fixture.simulation, &in_air), BREAK_RUNTIME_OK);
+    ASSERT_EQ(in_air, 0.0f);
+    ASSERT_TRUE(sim_step(&fixture, 1u, NULL, 0u));
+    ASSERT_EQ(core_app_simulation_user_in_air(fixture.simulation, &in_air), BREAK_RUNTIME_OK);
+    ASSERT_FLOAT_EQ(in_air, 1.0f / 60.0f, 1e-6f);
+    ASSERT_TRUE(sim_step(&fixture, 2u, NULL, 0u));
+    ASSERT_EQ(core_app_simulation_user_in_air(fixture.simulation, &in_air), BREAK_RUNTIME_OK);
+    ASSERT_FLOAT_EQ(in_air, 2.0f / 60.0f, 1e-6f);
+    for (tick = 3u; tick <= 120u; ++tick) ASSERT_TRUE(sim_step(&fixture, tick, NULL, 0u));
+    ASSERT_EQ(core_app_simulation_user_in_air(fixture.simulation, &in_air), BREAK_RUNTIME_OK);
+    ASSERT_EQ(in_air, 0.0f);
+    ASSERT_TRUE(sim_step(&fixture, 121u, &jump, 1u));
+    for (tick = 122u; tick <= 126u; ++tick) ASSERT_TRUE(sim_step(&fixture, tick, NULL, 0u));
+    ASSERT_EQ(core_app_simulation_user_in_air(fixture.simulation, &in_air), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(in_air >= 0.05f);
+    ASSERT_EQ(core_app_simulation_user_in_air(NULL, &in_air), BREAK_RUNTIME_INVALID);
+    sim_fixture_dispose(&fixture);
+}
+
 TEST(simulation_repeated_runs_are_bitwise_identical) {
     SimFixture first;
     SimFixture second;
@@ -3455,6 +3482,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(input_snapshot_copies_platform_touches_without_mutating_source);
     RUN_TEST(simulation_key_and_touch_drag_reach_same_position);
     RUN_TEST(simulation_release_and_cancel_stop_on_next_tick);
+    RUN_TEST(simulation_user_in_air_accumulates_and_resets_on_landing);
     RUN_TEST(simulation_repeated_runs_are_bitwise_identical);
     RUN_TEST(simulation_ignores_wall_clock_pacing);
     RUN_TEST(accumulator_caps_substeps_and_records_dropped_time);

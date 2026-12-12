@@ -2871,9 +2871,11 @@ static void app_network_publish(CoreApp *app, u32 tick, Vec3 user_position) {
                                     &level->level_users, level->physics);
     }
     if (app->config.combat) {
+        f32 user_in_air = 0.0f;
+        (void)core_app_simulation_user_in_air(level->simulation, &user_in_air);
         CoreAppCombatBinding binding = {level->actor_runtime, level->physics, level->user,
                                         level->chaser, level->generation,
-                                        user_position, level->chaser_position};
+                                        user_position, level->chaser_position, user_in_air};
         (void)hooks->combat_bind(hooks->user, &binding);
     }
     CoreAppSnapshotEntity entities[2];
