@@ -758,6 +758,27 @@ TEST(diagnostics_max_frames_excludes_unfinished_tick) {
     ASSERT_EQ(capture.snapshots[capture.count - 1u].key_down_count, 1u);
 }
 
+TEST(offline_run_accepts_pad_button_scenario) {
+    const char *scenario_text =
+        "core-app-scenario 1\n"
+        "seed 1\n"
+        "fixed-dt-ns 16666667\n"
+        "1 pad 0 0 0\n"
+        "2 pad-button 0 5 1\n"
+        "3 pad-button 0 5 0\n"
+        "4 quit\n";
+    RuntimeDiagnosticsCapture capture;
+    BreakRuntimeError result;
+    int exit_code;
+
+    run_diagnostics_capture(scenario_text, 0u, &capture, &result, &exit_code);
+    ASSERT_EQ(result, BREAK_RUNTIME_OK);
+    ASSERT_EQ(exit_code, 0);
+    ASSERT_EQ(capture.count, 4u);
+    ASSERT_EQ(capture.snapshots[3].tick, 3u);
+    ASSERT_EQ(capture.snapshots[3].pad_connected_count, 1u);
+}
+
 typedef struct HalfWorldAdapterHooksProbe {
     u32 start_calls;
     u32 register_calls;
@@ -3213,6 +3234,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(prediction_context_hooks_require_paired_unbind);
     RUN_TEST(diagnostics_capture_runtime_tick_zero_and_completed_tick);
     RUN_TEST(diagnostics_max_frames_excludes_unfinished_tick);
+    RUN_TEST(offline_run_accepts_pad_button_scenario);
     RUN_TEST(world_adapter_query_without_register_is_rejected);
     RUN_TEST(world_adapter_register_without_query_is_rejected);
     RUN_TEST(world_adapter_complete_pair_follows_transport_support);
