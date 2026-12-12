@@ -1927,7 +1927,7 @@ static bool projectile_receiver_disconnect(CombatClient *client) {
  * v * max(0, dot(normalize(v), dir)), and nothing below 0.1 m/s. The
  * shooter velocity is measured independently from the matched User
  * snapshot and the nearest earlier one, and the SPAWN value must equal the
- * rule applied to it within 2% of the measured speed. */
+ * rule applied to it within 0.1% of the measured speed. */
 static bool projectile_inherited_verify(CombatClient *client, u64 frame, u64 level) {
     u32 recorded = client->user_history_count < CORE_APP_COMBAT_USER_HISTORY
                        ? client->user_history_count : CORE_APP_COMBAT_USER_HISTORY;
@@ -1960,7 +1960,7 @@ static bool projectile_inherited_verify(CombatClient *client, u64 frame, u64 lev
                              client->last_spawn_direction);
         if (along > 0.0f) expected = vec3_scale(measured, along);
     }
-    f32 tolerance = 0.02f * measured_speed + 1e-4f;
+    f32 tolerance = 1e-3f * measured_speed + 1e-5f;
     if (!(vec3_distance(inherited, expected) <= tolerance)) return false;
     if (vec3_len(inherited) > 0.0f) client->inherited_checked++;
     else client->inherited_zero_checked++;

@@ -625,7 +625,7 @@ Step 5 已完成：验证提交 `526a5b04dc74c4b912501edb50eaedfb9097b533` 的�
 ### 实际实现
 
 - `222fbfe2`：`break_combat_session.c` 新增文件内 `firing_velocity()`。projectile 分支取得回调速度后先检查 finite（非 finite 则 `rejected++`，不扣弹、不占 pending、不发事件），再按开火方向缩放。注册 `shooter_origin` 时方向是服务端起点指向声称点的方向，否则是客户端方向。发射、`pending` 与 BRPJ SPAWN 使用同一缩放结果。由于缩放后沿开火方向的速度分量不会为负，合成发射速度不再可能为零。
-- 评审修复：独立客户端 `test_core_app_net_client` 的 `projectile_inherited_verify()` 对每个 SPAWN 由匹配帧与该 level 内最近的更早一帧 User 快照测出射手速度，按同一规则算出期望继承速度，要求与 SPAWN 值相差不超过测得速率的 2% 加 1e-4；该 level 没有更早帧时要求为零。帧间隔取 scenario 的 `fixed-dt-ns 16666667`。报告行 `projectile_inherited checked=N zero_checked=M`，`test_core_app_network.cmake` 的三个 projectile 模式要求 N、M 都 ≥ 1。
+- 评审修复：独立客户端 `test_core_app_net_client` 的 `projectile_inherited_verify()` 对每个 SPAWN 由匹配帧与该 level 内最近的更早一帧 User 快照测出射手速度，按同一规则算出期望继承速度，要求与 SPAWN 值相差不超过测得速率的 0.1% 加 1e-5；该 level 没有更早帧时要求为零。帧间隔取 scenario 的 `fixed-dt-ns 16666667`。报告行 `projectile_inherited checked=N zero_checked=M`，`test_core_app_network.cmake` 的三个 projectile 模式要求 N、M 都 ≥ 1。
 
 ### 实际验证
 
