@@ -16694,7 +16694,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **TDD**：载具用例先编译失败 RED，实现后 `test_break_steer_occupancy` 21/21；三项变异 RED 后恢复，第四项（v 轴取反）经分析为等价变异。
 - **fresh 门禁**（代码 HEAD `7d12da3b`）：未过滤 **681 = 677 PASS + 4 SKIP + 0 FAIL（420.3 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **36/36**；ASan+UBSan/LSan `test_break_steer_occupancy` **1/1**。TSan **NOT RUN**；CI **NOT RUN**。
 
-## 绕行判定表（2026-12-13，实现与本地验证完成；fresh 门禁与推送 PENDING）
+## 绕行判定表（2026-12-13，实现、本地验证与 fresh 门禁完成）
 
 - **内容**：`break_steer_nav_interaction`，参考 `GetNavInteraction`/`GetObjectType`。
 - **TDD**：判定表用例先编译失败 RED，实现后 22/22；三项变异 RED 后恢复。
+- **fresh 门禁**（代码 HEAD `71be9828`）：未过滤 **681 = 677 PASS + 4 SKIP + 0 FAIL（421.0 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **36/36**；ASan+UBSan/LSan `test_break_steer_occupancy` **1/1**。首次文档提交含命名合同禁止的词，已在 `71be9828` 改正。TSan **NOT RUN**；CI **NOT RUN**。
