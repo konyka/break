@@ -207,4 +207,4 @@ core_app 的 Chaser 在 Actor 生命 ≤ 0 后不再感知、寻路或转向，�
 
 ## 补充（2026-12-13）：绕行判定表
 
-`break_steer_nav_interaction` 移植 `CPuppet::GetNavInteraction` 与 `GetObjectType`（`Puppet.cpp:2442-2523`，枚举顺序见 `Puppet.h:248`）：障碍没有 AI 代理或坐在载具里时忽略；导航者为未知类型或参考的 `AIOBJECT_PLAYER`（Break 记为 `BREAK_STEER_OBJECT_CONTROLLED`，即不由 AI 驱动的 Actor）时忽略一切；小型 agent（puppet）绕开所有障碍（参考里“敌人更大才绕”的分支已注释掉）；中型 agent（载具）对敌对且类型更小的障碍不绕行，其余绕行。参考的 `NI_SLOW` 在该函数里不会返回，Break 用 bool 表示 STEER/IGNORE。`test_break_steer_occupancy` 22/22（12 行判定表加代理、载具内、NULL）；三项变异（`>=` 改 `>`、去掉载具内判断、受控类型当小型 agent）RED 后恢复。
+`break_steer_nav_interaction` 移植 `CPuppet::GetNavInteraction` 与 `GetObjectType`（`Puppet.cpp:2442-2523`，枚举顺序见 `Puppet.h:248`）：障碍没有 AI 代理或坐在载具里时忽略；导航者为未知类型或参考的 `AIOBJECT_PLAYER`（Break 记为 `BREAK_STEER_OBJECT_CONTROLLED`，即不由 AI 驱动的 Actor）时忽略一切；小型 agent（puppet）绕开所有障碍（参考里“敌对方更大才绕”的分支已注释掉）；中型 agent（载具）对敌对且类型更小的障碍不绕行，其余绕行。参考的 `NI_SLOW` 在该函数里不会返回，Break 用 bool 表示 STEER/IGNORE。`test_break_steer_occupancy` 22/22（12 行判定表加代理、载具内、NULL）；三项变异（`>=` 改 `>`、去掉载具内判断、受控类型当小型 agent）RED 后恢复。
