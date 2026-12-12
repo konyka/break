@@ -392,10 +392,14 @@ static bool emit_event(BreakCombatSession *session, BreakCombatEventKind kind,
     return true;
 }
 
-BreakKernelError break_combat_session_revive(BreakCombatSession *session, Entity target) {
+BreakKernelError break_combat_session_revive(BreakCombatSession *session, Entity source,
+                                             Entity target) {
     if (!session) return BREAK_KERNEL_INVALID;
     BreakNetEntityId target_id = 0u;
-    if (!entity_id(session, target, &target_id)) return BREAK_KERNEL_STALE;
+    BreakNetEntityId source_id = 0u;
+    if (!entity_id(session, target, &target_id) || !entity_id(session, source, &source_id)) {
+        return BREAK_KERNEL_STALE;
+    }
     if (session->next_event_id == UINT64_MAX) return BREAK_KERNEL_OVERLOAD;
     BreakKernelDamageResult revived;
     BreakKernelError result = break_kernel_combat_revive(session->kernel, target, &revived);
@@ -406,6 +410,7 @@ BreakKernelError break_combat_session_revive(BreakCombatSession *session, Entity
     event.kind = BREAK_COMBAT_EVENT_REVIVE;
     event.level_generation = session->level_generation;
     event.transaction = revived.transaction;
+    event.source = source_id;
     event.target = target_id;
     event.health = revived.health;
     if (session->emit) session->emit(session->emit_user, &event);

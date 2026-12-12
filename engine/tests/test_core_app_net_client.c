@@ -1801,6 +1801,8 @@ typedef struct CombatClient {
     u32 shots;
     u32 damage_events;
     u32 death_events;
+    u32 revive_events;
+    u64 revive_transaction;
     u32 duplicates_sent;
     u32 unauthenticated_sent;
     u32 protocol_errors;
@@ -2204,6 +2206,19 @@ static void combat_process(CombatClient *client, const BreakNetEnvelope *env) {
             event.transaction != client->last_damage_transaction) {
             client->protocol_errors++;
         }
+    } else if (event.kind == BREAK_COMBAT_EVENT_REVIVE) {
+        client->revive_events++;
+        client->revive_transaction = event.transaction;
+        /* the server revives a dead target to full health on the next
+         * combat transaction; the target lives again on this level */
+        if (event.target != break_aspect_aoi_id(client->peer.handles[1]) ||
+            event.health != BREAK_KERNEL_DEFAULT_HEALTH || event.weapon_id != 0u ||
+            client->death_level != event.level_generation ||
+            event.transaction != client->death_transaction + 1u) {
+            client->protocol_errors++;
+        }
+        client->death_level = 0u;
+        client->last_damage_transaction = event.transaction;
     } else {
         client->protocol_errors++;
     }
@@ -3388,6 +3403,87 @@ static void scenario_combat_projectile_drop(void) {
 
 static void scenario_combat_projectile_lifecycle(void) {
     scenario_combat_projectile_mode(7u, 15u, "combat-projectile-lifecycle", true);
+}
+
+/* "combat-revive": the server runs --combat --combat-auto-revive. Fifteen
+ * hits kill the Chaser; the server revives it more than 2.5 s later without
+ * a level change, so the client sees one REVIVE on the same level, the
+ * Aspect returns to full health with flags 0, and a further hit lands. */
+static void scenario_combat_revive(void) {
+    CombatClient client;
+    memset(&client, 0, sizeof(client));
+    bool started = aspect_peer_init_mode(&client.peer, true);
+    check(started, "revive_aspect_schema");
+    if (!started) goto done;
+    check(client_open(&client.connection), "revive_tls_challenge");
+    check(client_auth(&client.connection, g_psk), "revive_auth_sent");
+    check(combat_expect(&client, BREAK_KERNEL_DEFAULT_HEALTH, 0u, 0u, 0u),
+          "revive_initial_health");
+    check_welcome(&client.connection, "combat-revive");
+    if (!client.has_snapshot) goto done;
+    check(combat_wait_fixture_frames(&client, 25u), "revive_fixture_frames");
+    bool progression = true;
+    for (u64 sequence = 1u; sequence <= 15u; ++sequence) {
+        i32 expected = BREAK_KERNEL_DEFAULT_HEALTH - 7 * (i32)sequence;
+        if (!combat_send(&client, sequence, false) ||
+            !combat_expect(&client, expected, (u32)sequence, (u32)sequence,
+                           sequence == 15u ? 1u : 0u)) {
+            progression = false;
+            break;
+        }
+    }
+    check(progression, "revive_fifteen_hits_kill");
+    u64 death_level = client.snapshot.level_generation;
+    u64 death_frame = client.snapshot.frame_id;
+    u64 deadline = now_ms() + 15000u;
+    while ((client.revive_events == 0u || client.health != BREAK_KERNEL_DEFAULT_HEALTH ||
+            client.dead != 0u) && client.protocol_errors == 0u && now_ms() < deadline) {
+        BreakNetEnvelope env;
+        int got = client_recv(&client.connection, &env, 50u);
+        if (got < 0) {
+            client.protocol_errors++;
+            break;
+        }
+        if (got == 1) combat_process(&client, &env);
+    }
+    u64 frames_dead = client.snapshot.frame_id - death_frame;
+    fprintf(g_report, "combat-revive revive_events=%u revive_transaction=%llu frames_dead=%llu"
+            " health=%d dead=%u level_same=%u protocol_errors=%u\n",
+            client.revive_events, (unsigned long long)client.revive_transaction,
+            (unsigned long long)frames_dead, client.health, client.dead,
+            client.snapshot.level_generation == death_level ? 1u : 0u, client.protocol_errors);
+    check(client.revive_events == 1u && client.revive_transaction == 16u,
+          "revive_one_revive_event");
+    check(client.health == BREAK_KERNEL_DEFAULT_HEALTH && client.dead == 0u,
+          "revive_aspect_full_health");
+    check(client.snapshot.level_generation == death_level, "revive_same_level");
+    check(frames_dead >= 150u, "revive_after_two_and_a_half_seconds");
+    /* after 2.5 s the User has walked on and the sight wall may stand
+     * between them, so the next shot is only required to be accepted on the
+     * revived target's level: a hit takes the full 100 to 93, a miss keeps
+     * 100, and neither may count as a second death */
+    check(combat_send(&client, 16u, false), "revive_post_revive_request");
+    u64 shot_deadline = now_ms() + 10000u;
+    while (client.shots < 16u && client.protocol_errors == 0u && now_ms() < shot_deadline) {
+        BreakNetEnvelope env;
+        int got = client_recv(&client.connection, &env, 50u);
+        if (got < 0) {
+            client.protocol_errors++;
+            break;
+        }
+        if (got == 1) combat_process(&client, &env);
+    }
+    bool hit = (client.last_shot_flags & BREAK_COMBAT_EVENT_FLAG_HIT) != 0u;
+    if (hit) (void)combat_expect(&client, 93, 16u, 16u, 1u);
+    fprintf(g_report, "combat-revive post_shot=%u hit=%u health=%d deaths=%u\n", client.shots,
+            hit ? 1u : 0u, client.health, client.death_events);
+    check(client.shots == 16u && client.death_events == 1u &&
+              client.health == (hit ? 93 : BREAK_KERNEL_DEFAULT_HEALTH),
+          "revive_post_revive_shot");
+    check(client.protocol_errors == 0u, "revive_no_protocol_errors");
+done:
+    client_close(&client.connection);
+    aspect_peer_dispose(&client.peer);
 }
 
 /* "combat-projectile-spread": the server runs --combat-projectile with
@@ -7158,6 +7254,7 @@ int main(int argc, char **argv) {
     bool aspect = argc == 4 && strcmp(argv[3], "aspect") == 0;
     bool combat = argc == 4 && strcmp(argv[3], "combat") == 0;
     bool combat_origin_tamper = argc == 4 && strcmp(argv[3], "combat-origin-tamper") == 0;
+    bool combat_revive = argc == 4 && strcmp(argv[3], "combat-revive") == 0;
     bool combat_projectile = argc == 4 && strcmp(argv[3], "combat-projectile") == 0;
     bool combat_projectile_origin_tamper =
         argc == 4 && strcmp(argv[3], "combat-projectile-origin-tamper") == 0;
@@ -7227,6 +7324,7 @@ int main(int argc, char **argv) {
         aspect = argc > 4 && strcmp(argv[3], "aspect") == 0;
         combat = argc > 4 && strcmp(argv[3], "combat") == 0;
         combat_origin_tamper = argc > 4 && strcmp(argv[3], "combat-origin-tamper") == 0;
+        combat_revive = argc > 4 && strcmp(argv[3], "combat-revive") == 0;
         combat_projectile = argc > 4 && strcmp(argv[3], "combat-projectile") == 0;
         combat_projectile_origin_tamper =
             argc > 4 && strcmp(argv[3], "combat-projectile-origin-tamper") == 0;
@@ -7266,13 +7364,13 @@ int main(int argc, char **argv) {
         world_prediction_anonymous =
             argc > 4 && strcmp(argv[3], "world-prediction-anonymous") == 0;
     } else if (argc != 3 && !enroll && !issued_auth && !late_auth && !voice && !voice_relay &&
-               !voice_mute && !voice_flood && !single && !aspect && !combat && !combat_origin_tamper && !combat_projectile && !combat_projectile_origin_tamper && !combat_projectile_drop && !combat_spread && !combat_projectile_spread && !combat_projectile_spread_tamper && !combat_projectile_lifecycle && !combat_projectile_fire_only && !combat_projectile_fire_only_reload && !combat_projectile_fire_only_inflight && !combat_projectile_fire_only_lethal && !world && !prediction &&
+               !voice_mute && !voice_flood && !single && !aspect && !combat && !combat_origin_tamper && !combat_revive && !combat_projectile && !combat_projectile_origin_tamper && !combat_projectile_drop && !combat_spread && !combat_projectile_spread && !combat_projectile_spread_tamper && !combat_projectile_lifecycle && !combat_projectile_fire_only && !combat_projectile_fire_only_reload && !combat_projectile_fire_only_inflight && !combat_projectile_fire_only_lethal && !world && !prediction &&
                !world_reliable && !world_prediction && !world_reliable_prediction &&
                !world_prediction_interest && !world_reliable_prediction_interest &&
                !world_level_users && !prediction_context && !character_prediction &&
                !world_prediction_anonymous && !world_slot) {
         fprintf(stderr, "usage: test_core_app_net_client PORT_FILE REPORT_FILE"
-                        " [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|combat-origin-tamper|combat-projectile|combat-projectile-origin-tamper|combat-projectile-drop|combat-spread|combat-projectile-spread|combat-projectile-spread-tamper|combat-projectile-lifecycle|world|prediction|world-reliable|world-prediction|world-reliable-prediction|world-prediction-interest|world-reliable-prediction-interest|world-level-users|world-prediction-anonymous|prediction-context|character-prediction]"
+                        " [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|combat-origin-tamper|combat-revive|combat-projectile|combat-projectile-origin-tamper|combat-projectile-drop|combat-spread|combat-projectile-spread|combat-projectile-spread-tamper|combat-projectile-lifecycle|world|prediction|world-reliable|world-prediction|world-reliable-prediction|world-prediction-interest|world-reliable-prediction-interest|world-level-users|world-prediction-anonymous|prediction-context|character-prediction]"
                         " [--trace PATH]\n"
                         "       test_core_app_net_client PORT_FILE REPORT_FILE world-slot"
                         " EXPECTED_SLOT HOLD_FILE\n"
@@ -7347,6 +7445,8 @@ int main(int argc, char **argv) {
         scenario_combat_projectile_spread();
     } else if (g_failures == 0 && combat_projectile_spread_tamper) {
         scenario_combat_projectile_spread_tamper();
+    } else if (g_failures == 0 && combat_revive) {
+        scenario_combat_revive();
     } else if (g_failures == 0 && combat_projectile_lifecycle) {
         scenario_combat_projectile_lifecycle();
     } else if (g_failures == 0 && combat_projectile_fire_only) {

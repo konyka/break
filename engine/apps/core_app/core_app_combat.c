@@ -799,7 +799,7 @@ bool core_app_combat_tick(CoreAppCombatRuntime *runtime, u64 tick) {
     if (runtime->tick_ok && runtime->transport.auto_revive && runtime->chaser_dead &&
         tick > runtime->chaser_death_tick &&
         tick - runtime->chaser_death_tick > CORE_APP_COMBAT_REVIVE_TICKS) {
-        if (break_combat_session_revive(runtime->session, runtime->chaser) == BREAK_KERNEL_OK) {
+        if (break_combat_session_revive(runtime->session, runtime->user, runtime->chaser) == BREAK_KERNEL_OK) {
             runtime->chaser_dead = false;
         } else {
             runtime->tick_ok = false;
