@@ -3036,7 +3036,7 @@ scenario 文法新增：
 
 `mouse-left` 只接受这个精确名称，对应 `INPUT_MOUSE_LEFT`（300）与 `CORE_APP_SCENARIO_MOUSE_BUTTON`；原有 `key w`、`space`、单数字键仍使用 `CORE_APP_SCENARIO_KEYBOARD`。`pad-button` 使用 `CORE_APP_SCENARIO_PAD_BUTTON`，pad/button/down 分别存入 `pad`、`key_code`、`key_down`，不把 button 写入 `axis`。负数、越界、down 非 0/1、缺字段或多字段均使整份 scenario 为 INVALID，并保持无部分事件的失败原子性。
 
-`core_app_input_apply()` 对鼠标左键调用既有 `input_set_key()`，对 pad-button 调用既有 `input_set_pad_button()`。pad 轴事件仍会令对应 pad connected；单独的 pad-button 不改变 connected，即使它更新了 disconnected pad 的按钮槽。状态机没有新增伪造 pressed 的行为：同 tick down/up 的最终状态是 released，逐事件 apply 前后的快照仍能观察中间按下，供后续真实边沿消费。这里只交付本地语法和 InputState 应用，不表示远端 BRCF 调度或网络发送已经接入。
+`core_app_input_apply()` 对鼠标左键调用既有 `input_set_key()`，对 pad-button 调用既有 `input_set_pad_button()`。pad 轴事件仍会令对应 pad connected；单独的 pad-button 不改变 connected，即使它更新了 disconnected pad 的按钮槽。状态机没有新增伪造 pressed 的行为：同 tick down/up 的最终状态是 released，逐事件 apply 前后的快照仍能观察中间按下，供后续真实边沿消费。这里只交付本地语法和 InputState 应用，不表示远端 BRCF 调度或网络发送已经接入。离线 `core_app` 的 scenario 支持检查与 tick 循环最初漏了 `pad-button`（离线运行 rc=2），终审修复轮已接入，离线 scenario 现可使用 `pad-button`。
 
 `fuzz_core_app_scenario` 的合法基准、`accept-every_command` 和 `accept-same_tick` 覆盖新语法；接受检查逐事件验证 KEY source/鼠标 300 对应关系以及 PAD_BUTTON 的 pad、button、down 和未复用 axis 约束。敌意替换和固定 reject 样本覆盖非法 pad/button/down、负值、缺/多字段及未知 mouse 名。corpus 现为 50 份（10 accept、40 reject），只能由同一生成器重建并回放：
 
@@ -3059,10 +3059,10 @@ core_app --network --connect 127.0.0.1:PORT --world-replication \
   --input-bindings engine/tests/data/core_app_remote_fire.bindings
 ```
 
-- `core_app_remote_create()` 在联网前加载 scenario 与 bindings；文件缺失、未知 action 或 remote 不支持的命令（如 `level`）直接失败，不建立连接。
+- `core_app_remote_open()`（`core_app_remote_create()` 为其包装）在联网前加载 scenario 与 bindings；文件缺失或无效、`fixed-dt-ns` 不等于 `CORE_APP_FIXED_DT_NS`、未知 action 或 remote 不支持的命令（如 `level`）直接失败，不建立连接，stderr 输出 `core_app: --scenario|--input-bindings PATH: 原因`，返回 `BREAK_RUNTIME_INVALID`。
 - `CoreAppRemoteInput` 拥有 `CoreAppInput`、`BreakKernelActionMap`、scenario 游标和固定上限（`CORE_APP_SCENARIO_MAX_EVENTS`）的 fire 队列，不拥有 socket、World、权威 kernel 或 combat runtime。`core_app_remote.c` 仍是唯一 Snowflake 发送点。
 - 只有通过既有 `remote_core_snapshot()` 的 CSNP 才进入输入适配器；非零 frame 必须严格递增。BRCE 只在 mirror 接受且 duplicates 未增长时以 `last_event` 做 SHOT 回执。
 - 视图门控、身份（CSNP ECS User `(2,1,1)`/Chaser `(3,1,2)` 与 BRCE AOI `4294967297` 分域）、quit/EOF/timeout 和 origin 信任边界见 `online_session_network.md` 2026-12-12 节。
 - `network_client_stats` 只在行尾追加 `fire_edges fire_requests_sent fire_shot_acks fire_view_waits fire_timeouts fire_pending fire_quit_requested`；每次发送前后各写一条 `event=network_client_fire phase=send|sent sequence level view_tick`。旧字段和顺序不变。
 
-测试：`test_core_app_remote_input`（组件）、`test_core_app_network_remote_input_fire_{peer,reload,timeout,eof}`（canonical TLS/AUTH 对端驱动 `core_app_remote_run`）和 `test_core_app_network_remote_input_fire`（生产 core_app 服务端 + 正式 `core_app --connect` 两进程，不启动 fire-only）。生产 fixture `core_app_remote_fire_production.scenario` 为 `120 key mouse-left 1`、`120 key mouse-left 0`、`400 quit`；选 tick 120 是因为服务端 User 约在 tick 185 后下坠，tick 300 开火会被阻挡，而 launcher 的 50 ms 轮询下认证约在 server tick 37–55。本次复跑真实回路 BRCF view_tick=122、edges/sent/acks=1/1/1、health=93。旧 single/reload/inflight/lethal 三进程 fire-only 测试保持原拓扑和断言。全量/sanitizer/CI 为 Task 6 PENDING，证据见 `CRY-NETWORK-REMOTE-INPUT-FIRE-001`。
+测试：`test_core_app_remote_input`（组件）、`test_core_app_network_remote_input_fire_{peer,reload,timeout,eof}`（canonical TLS/AUTH 对端驱动 `core_app_remote_run`）和 `test_core_app_network_remote_input_fire`（生产 core_app 服务端 + 正式 `core_app --connect` 两进程，不启动 fire-only）。生产 fixture `core_app_remote_fire_production.scenario` 为 `120 key mouse-left 1`、`120 key mouse-left 0`、`400 quit`；选 tick 120 是因为服务端 User 约在 tick 185 后下坠，tick 300 开火会被阻挡，而 launcher 的 50 ms 轮询下认证约在 server tick 37–55。某次运行观测到真实回路 BRCF view_tick=122（随认证时点变化，测试不断言），edges/sent/acks=1/1/1、health=93。旧 single/reload/inflight/lethal 三进程 fire-only 测试保持原拓扑和断言。全量/sanitizer/CI 为 Task 6 PENDING，证据见 `CRY-NETWORK-REMOTE-INPUT-FIRE-001`。

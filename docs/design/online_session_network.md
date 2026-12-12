@@ -769,8 +769,9 @@ agent-797 已在执行前将唯一 TSan 计划发现复审为 **ADDRESSED、无�
 ### 发送与只读边界
 
 - 无 `--scenario` 时行为不变：remote 客户端只接收，不发送 BRCF；只给 `--input-bindings` 也不会开火。
+- 联网前校验：scenario 读不到或无效、`fixed-dt-ns` 不等于 16666667、含 remote 不支持命令，或 bindings 读不到、含未知 action 时，客户端不连接，stderr 输出 `core_app: --scenario|--input-bindings PATH: 原因`，返回 INVALID。
 - 启用 scenario 后，客户端只在共享 `BreakKernelActionMap` 报告 `fire` 的精确绑定源产生按下边沿时追加意图。发送前要求已接受 CSNP 的 level 等于 accepted 与 presented level，presented tick 等于该 CSNP frame，且 CSNP 恰好包含 ECS User `(2,1,flags=1)` 和 Chaser `(3,1,flags=2)`。
-- BRCF 只经既有 `remote_send_envelope`/TLS 发送；完整写入后才提交 sequence。sequence 从 1 起严格递增，换代不重置。发送失败进入既有 sticky 失败，不重试、不重连。
+- BRCF 只经既有 `remote_send_envelope`/TLS 发送；完整写入后才提交 sequence 并计 `fire_requests_sent`，然后才写 `phase=sent` trace，因此 trace 失败不会少计已发出的请求。sequence 从 1 起严格递增，换代不重置。发送失败进入既有 sticky 失败，不重试、不重连。通过 `remote_core_snapshot()` 但被输入适配器以 STALE/INVALID 拒绝的 CSNP 计入 `protocol_errors`。
 - 接收侧不变：CSNP/World、BRCE mirror、combat Aspect 投影和 BRPJ store 仍只读。客户端不创建权威 `BreakKernel`/combat runtime，不写健康，也不用 SHOT/DAMAGE 推断本地状态。
 
 ### 回执、quit、EOF 与 timeout

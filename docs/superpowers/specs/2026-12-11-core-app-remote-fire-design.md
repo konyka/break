@@ -109,7 +109,7 @@ Break 的 `fire` 名称、绑定文本、scenario、BRCF/BRCE 字节和固定 Us
 
 `CoreAppRemoteConfig` 增加 scenario/bindings 路径，字符串所有权沿用 host/CA/cert/key 的深拷贝模式。`run_remote_client()` 传递既有 CLI 参数。
 
-`core_app_remote_create()` 在联网前完成文件读取、解析、未知 action 检查和 remote 不支持命令检查；错误返回失败，不先建立连接。无 scenario 时维持现有只读运行；无有效本地输入时即使提供 bindings 也不能自动开火。
+`core_app_remote_create()` 在联网前完成文件读取、解析、未知 action 检查和 remote 不支持命令检查；错误返回失败，不先建立连接。实际实现另加 `core_app_remote_open()`（`core_app_remote_create()` 保留为其包装）：scenario 读不到或无效、`fixed-dt-ns` 不等于 `CORE_APP_FIXED_DT_NS`（16666667，与离线一致）、含 remote 不支持命令、bindings 读不到或含未知 action 时，向 stderr 写一行带路径与原因的 `core_app: --scenario|--input-bindings PATH: ...` 诊断并返回 `BREAK_RUNTIME_INVALID`（`main` 打印 `runtime returned INVALID`），只有分配失败才是 OOM。无 scenario 时维持现有只读运行；无有效本地输入时即使提供 bindings 也不能自动开火。
 
 远端输入适配器拥有 `CoreAppInput`、纯 ActionMap、scenario 游标和有界 fire 队列。固定容量以 scenario 最大事件数为硬上限，热路径不动态扩容；NULL、创建失败和文件错误明确失败，销毁与 remote 其它资源统一逆序清理。
 
@@ -265,17 +265,21 @@ trace/stats 至少区分 fire 边沿、成功发送、匹配 SHOT 回执和等�
 - `8d7b77db95fc660808798a17dbf6164db1cac4c9`：计划修正，CSNP ECS 身份与 BRCE 身份分域。
 - `827be58f854078a0e08a466c9d68ca8f3db138a0`：正式 CLI/socket 接线、canonical fire/reload、真实两进程（Task 4）。
 - `6fca95c926470e85b5bfd01e95953fa2c09d43da`：timeout/EOF canonical 用例、`fire_timeouts` 统计修复、tick-120 生产 fixture（Task 4 fix round）。
+- `1cd7ee13d7aa769e7a8b14e31d320ecdca364bd6`：remote 输入游标修复，服务端帧跳跃时按文件顺序回放全部未处理的 `tick <= frame_id` 事件（见 11.2）。
+- 终审后修复轮（本节不预写其 SHA，见 `git log` 中 `fix(core_app):`/`docs(network):` 主题）：离线 `core_app` 接受并应用 `pad-button`；remote create 错误改为带路径的 stderr 诊断与 `BREAK_RUNTIME_INVALID`，并校验 `fixed-dt-ns`；action 名称表与未知 action 检查收敛到 `core_app_actions`（`core_app_simulation_unknown_action` 保留为委托）；无 Aspect receiver 时只清零 `aspect_*` 统计；`mark_sent` 移到 `phase=sent` trace 之前；`accept_snapshot` 返回 STALE/INVALID 时计 `protocol_errors`。
 
 ### 11.2 与第 6 节设计的实际偏差
 
 - 身份：第 6.3 节最初设想的 User/Chaser index 1/2 与真实生产 CSNP 不符；实测正式服务端发送 ECS User `(2,1,1)`、Chaser `(3,1,2)`，实现和测试已按此修正，并加入旧 1/2 不得匹配的负回归。BRCE SHOT source 仍为持久 handle 1 的 AOI `4294967297`。
 - 生产 fixture：`engine/tests/data/core_app_remote_fire_production.scenario` 在 tick 120 开火，而非最初计划的 tick 25/300。tick 25 早于 50 ms launcher 轮询下的认证点（server tick 37–55）；tick 300 时 User 已下坠，弹道 blocked。Task 4 扫描 tick 90/120/150/170/180 命中，185/190/200/300 blocked。
 - 输入游标（已修复）：Task 5 时 `core_app_remote_input_accept_snapshot()` 对每个已接受 CSNP 都跳过 `tick < frame_id` 的未处理事件（只保留 quit），只应用 `tick == frame_id` 的事件，因此服务端帧跳跃时没有对应 CSNP 的输入 tick 会被丢弃。后续提交 `fix(core_app): replay remote input across skipped frames` 已按 6.1 修正：只有首个已接受 CSNP 跳过 `tick < frame_id`（quit 仍保留）；之后每个新 CSNP 按文件顺序应用全部未处理的 `tick <= frame_id` 事件，每个不同 tick 只调用一次 `core_app_input_begin_tick()`，`time_ms` 按事件自身 tick 计算，before/after 边沿逻辑不变。新增组件回归 `later_snapshots_replay_input_ticks_skipped_by_server_frames`（frame 1→5→9，tick 3/6 两发 seq 1/2、view_tick 5/9，tick 8 quit 后 ack 完成）与 `one_snapshot_replays_each_skipped_tick_in_order_with_own_edges`（tick 3 down、tick 4 重复 down+up 不多发，tick 5 新边沿），修复前实际 RED（fire_edges 0≠1、1≠2），修复后 `test_core_app_remote_input` 15/15。
-- `fire_timeouts`：Task 4 fix round 发现 `core_app_remote_aspect_write_stats(NULL, ...)` 清零 fire 尾部字段，改为 client 私有计数后写回；公开结构布局与 trace 未变。
+- `fire_timeouts`：Task 4 fix round 发现 `core_app_remote_aspect_write_stats(NULL, ...)` 清零 fire 尾部字段，改为 client 私有计数后写回；公开结构布局与 trace 未变。终审修复轮把 `write_stats(NULL, ...)` 本身也改为只清零 `aspect_initializations`…`aspect_health_valid` 这 13 个 aspect 字段，`combat_health_sequence` 起的字段（含全部 `fire_*`）不再被改写；`fire_timeouts` 私有计数仍保留，由 `remote_input_refresh_stats()` 写回，语义不变。
+- 离线 `pad-button`：Task 2 只交付了语法和 `core_app_input_apply()`，离线 `core_app` 的 `app_scenario_supported()` 与 tick 循环未接入 `CORE_APP_SCENARIO_PAD_BUTTON`，`pad-button` scenario 离线运行会在 stage=scenario 失败（rc=2）。终审修复轮两处都已加入，`test_core_app_runtime` 用例 `offline_run_accepts_pad_button_scenario` 覆盖。
+- fire 发送统计：`phase=sent` trace 写失败时原先 BRCF 已发出但 `fire_requests_sent` 未计；现先 `mark_sent` 再写 trace。CSNP 通过 `remote_core_snapshot()` 但被输入适配器以 STALE（frame 不递增）或 INVALID（frame 0）拒绝时，现计入 `protocol_errors`。canonical `test_core_app_network_remote_input_fire_{trace_sent,stale,zero_frame}` 覆盖。
 
 ### 11.3 Task 5 定向变异（实际构建运行）
 
-被变异文件 `engine/apps/core_app/core_app_remote_input.c`，before/restored SHA-256 `7561792b609cb371ec77b6a0250fdf282eac42eb6a7ec4a2c3680618c1425b5b`。
+被变异文件 `engine/apps/core_app/core_app_remote_input.c`，before/restored SHA-256 `7561792b609cb371ec77b6a0250fdf282eac42eb6a7ec4a2c3680618c1425b5b`。该散列是 `a5cabfc4` 时点（亦即 `827be58f`/`6fca95c9`）的文件内容，即输入游标修复 `1cd7ee13` 之前的版本；之后该文件已改动，当前 HEAD 的散列不同。
 
 1. 忽略 pressed（`pressed && false`）：mutated `4d0d027aee299c9cfd46c9cee8fff2943cb67f846473c3faf6e55b0dad184241`；组件 5/13 PASS、8 FAIL，生产两进程 `incorrect production client stats`（fire_edges=0），canonical fire 无 BRCF。
 2. release 也入队（`pressed || !event->key_down`）：mutated `9aeb227ff63a99aee5876142bac17fad7b61eb570c72494c01fd7f6130f89153`；组件 4/13 PASS、9 FAIL，生产 fire_edges=2，canonical edges=2/sent=2，reload edges=4。
