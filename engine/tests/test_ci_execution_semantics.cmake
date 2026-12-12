@@ -402,16 +402,22 @@ foreach(remote_test IN ITEMS test_core_app_network_remote_auth test_core_app_net
         test_core_app_network_remote_projectile_production
         test_core_app_network_remote_projectile_production_reload
         test_core_app_network_remote_projectile_production_inflight
-        test_core_app_network_remote_projectile_production_lethal)
+        test_core_app_network_remote_projectile_production_lethal
+        test_core_app_remote_input
+        test_core_app_network_remote_input_fire
+        test_core_app_network_remote_input_fire_peer
+        test_core_app_network_remote_input_fire_reload
+        test_core_app_network_remote_input_fire_timeout
+        test_core_app_network_remote_input_fire_eof)
     string(FIND "${snowflake_step}" "${remote_test}" remote_offset)
     if(remote_offset EQUAL -1)
         fail("snowflake-replication-macos must execute ${remote_test}")
     endif()
 endforeach()
-foreach(remote_count IN ITEMS "Total Tests: 40" "0 tests failed out of 40")
+foreach(remote_count IN ITEMS "Total Tests: 46" "0 tests failed out of 46")
     string(FIND "${snowflake_step}" "${remote_count}" remote_count_offset)
     if(remote_count_offset EQUAL -1)
-        fail("snowflake-replication-macos registration/execution count must be 40")
+        fail("snowflake-replication-macos registration/execution count must be 46")
     endif()
 endforeach()
 

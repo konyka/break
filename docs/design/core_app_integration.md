@@ -3047,3 +3047,22 @@ build-baseline/fuzz_core_app_scenario --replay engine/tests/data/core_app_scenar
 ```
 
 生成器仍以二进制模式写全部样例；既有 CRLF、NUL、控制字节和边界样本不能用文本转换或手工重写。
+
+## 补充（2026-12-12）：`core_app --connect` 的 scenario 输入与 BRCF 发送
+
+正式远端客户端现在把既有 `--scenario`/`--input-bindings` 传入 `CoreAppRemoteConfig`（深拷贝路径，所有权与 host/CA 一致）：
+
+```bash
+core_app --network --connect 127.0.0.1:PORT --world-replication \
+  --client-ca CERT --psk-env CORE_APP_TEST_PSK --trace client.trace \
+  --scenario engine/tests/data/core_app_remote_fire_production.scenario \
+  --input-bindings engine/tests/data/core_app_remote_fire.bindings
+```
+
+- `core_app_remote_create()` 在联网前加载 scenario 与 bindings；文件缺失、未知 action 或 remote 不支持的命令（如 `level`）直接失败，不建立连接。
+- `CoreAppRemoteInput` 拥有 `CoreAppInput`、`BreakKernelActionMap`、scenario 游标和固定上限（`CORE_APP_SCENARIO_MAX_EVENTS`）的 fire 队列，不拥有 socket、World、权威 kernel 或 combat runtime。`core_app_remote.c` 仍是唯一 Snowflake 发送点。
+- 只有通过既有 `remote_core_snapshot()` 的 CSNP 才进入输入适配器；非零 frame 必须严格递增。BRCE 只在 mirror 接受且 duplicates 未增长时以 `last_event` 做 SHOT 回执。
+- 视图门控、身份（CSNP ECS User `(2,1,1)`/Chaser `(3,1,2)` 与 BRCE AOI `4294967297` 分域）、quit/EOF/timeout 和 origin 信任边界见 `online_session_network.md` 2026-12-12 节。
+- `network_client_stats` 只在行尾追加 `fire_edges fire_requests_sent fire_shot_acks fire_view_waits fire_timeouts fire_pending fire_quit_requested`；每次发送前后各写一条 `event=network_client_fire phase=send|sent sequence level view_tick`。旧字段和顺序不变。
+
+测试：`test_core_app_remote_input`（组件）、`test_core_app_network_remote_input_fire_{peer,reload,timeout,eof}`（canonical TLS/AUTH 对端驱动 `core_app_remote_run`）和 `test_core_app_network_remote_input_fire`（生产 core_app 服务端 + 正式 `core_app --connect` 两进程，不启动 fire-only）。生产 fixture `core_app_remote_fire_production.scenario` 为 `120 key mouse-left 1`、`120 key mouse-left 0`、`400 quit`；选 tick 120 是因为服务端 User 约在 tick 185 后下坠，tick 300 开火会被阻挡，而 launcher 的 50 ms 轮询下认证约在 server tick 37–55。本次复跑真实回路 BRCF view_tick=122、edges/sent/acks=1/1/1、health=93。旧 single/reload/inflight/lethal 三进程 fire-only 测试保持原拓扑和断言。全量/sanitizer/CI 为 Task 6 PENDING，证据见 `CRY-NETWORK-REMOTE-INPUT-FIRE-001`。

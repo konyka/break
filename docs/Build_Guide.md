@@ -697,11 +697,33 @@ ctest --test-dir build-snowflake --output-on-failure --no-tests=error \
   -R '^(test_break_replication_session|test_break_online_aspect_session|test_break_online_aspect_session_link|test_break_session|test_break_replication_wire|test_break_replication_fragment|test_public_api_cpp20|test_core_app_net_transport|test_core_app_network_aspect|test_world_session|test_world_session_loopback|test_world_session_recovery|test_runtime_world_session|test_core_app_network_world)$'
 ```
 
-主 CI 的 `macOS Snowflake replication (Clang)` job 使用相同的 pin 和十四项精确选择，
-并要求 `14/14`。它需要上述 `SNOWFLAKE_READ_TOKEN`；未配置时明确记录 **UNAVAILABLE**，
+主 CI 的 `macOS Snowflake replication (Clang)` job 使用相同的 pin；上面是最初的十四项，
+当前 `.github/workflows/ci.yml` 的 `Test Snowflake replication and real socket loopback`
+步骤已扩展为 **46** 项精确选择（2026-12-12 新增 remote input fire 六项），并要求
+`Total Tests: 46` 与 `0 tests failed out of 46`，`test_ci_execution_semantics` 检查名称与数量。
+这只是配置，本地未运行 macOS job。它需要上述 `SNOWFLAKE_READ_TOKEN`；未配置时明确记录 **UNAVAILABLE**，
 不会将未运行记为通过。`test_core_app_net_client` 与 `test_core_app_network_*` 只在
 `CORE_APP_ENABLE_NETWORK=ON`（默认 OFF）时生成；漏掉该开关时构建步骤报
 `unknown target 'test_core_app_net_client'`。原有 QUIC 弱网 job 仍只负责四个弱网场景。
+
+#### 正式 remote 客户端输入开火验证（2026-12-12）
+
+`core_app --connect` 可选接受 `--scenario` 与 `--input-bindings`，scenario 中 `key mouse-left <0|1>`
+或 `pad-button <pad> <button> <0|1>` 的 `fire` 按下边沿会发送 BRCF；接收仍只读。只允许
+`key`/`touch`/`pad`/`pad-button`/`quit`，其它命令在联网前失败；未经 `pad` 轴连接的手柄按钮不触发。
+在已启用 Snowflake 与网络的构建树中（如 `build-baseline`）运行：
+
+```bash
+cmake --build build-baseline --target core_app test_core_app_remote_input \
+  test_core_app_remote_driver test_core_app_remote_peer -j3
+ctest --test-dir build-baseline --output-on-failure \
+  -R '^(test_core_app_remote_input|test_core_app_network_remote_input_fire(_peer|_reload|_timeout|_eof)?)$'
+```
+
+期望 6/6。`test_core_app_network_remote_input_fire` 启动生产服务端与正式客户端两个进程，
+使用 `engine/tests/data/core_app_remote_fire_production.scenario`（tick 120 开火；tick 300 时服务端 User
+已下坠、弹道被阻挡）。客户端最终 trace 行尾的 `fire_edges/fire_requests_sent/fire_shot_acks` 应为 1/1/1、
+`fire_pending=0`；quit 后未收到匹配 SHOT 会在 `io_timeout_ms` 内以 TIMEOUT 失败。
 
 ```bash
 cd engine

@@ -4,7 +4,7 @@
 
 `break_kernel` 现已提供固定物品表、事务式背包和每 Actor 武器状态机。物品与武器 id 都是 1..64；表内嵌在 `BreakKernel`，运行中的物品和武器操作不动态分配内存。
 
-`break_kernel_weapon_fire()` 仍只生成开火意图；`break_kernel_combat_fire()` 现已在意图被接受后调用窄命中提供者，并在命中时执行权威生命/死亡事务。即时命中的库、通用 Snowflake Session 和 `core_app` 可选生产接线已经存在；生产服务端与独立测试客户端的真实进程 loopback 已验收。匀速、单点、首次碰撞销毁的 projectile 及其延迟伤害回路也已交付；完整 projectile 类型/表现、完整生产客户端和跨机验收仍未完成。正式 `core_app --connect` 现已在固定 User/Chaser 身份边界内接收 canonical BRCE，并维护独立只读 combat Aspect 健康/flags 投影及 BRCE/Aspect 有序收敛。后续独立 LETHAL 切片已在真实生产服务端/生产客户端回路实测 16 发、15 次伤害、唯一 DEATH 和死亡后第 16 发无新伤害；Task 1/合同修复、三项变异和 fresh 本地门禁均已通过，whole-branch/scoped 评审零开放发现；Step 5 已完成且首轮已普通 fast-forward 至 `526a5b04dc74c4b912501edb50eaedfb9097b533`；本地最终状态 HEAD 须 fresh 合同并由 controller 最终 fast-forward，Step 6 在此之前 PENDING，CI NOT RUN、PR=`[]`。这不等于生产 BRCF、生产 REVIVE、通用 Aspect/身份或远端 Actor 表现已交付，详见文末 2026-12-11 BRCE、combat Aspect 与 LETHAL 记录。`BreakKernelFireIntent.damage` 完全来自宿主定义的武器配置，客户端报文不能提供伤害值。
+`break_kernel_weapon_fire()` 仍只生成开火意图；`break_kernel_combat_fire()` 现已在意图被接受后调用窄命中提供者，并在命中时执行权威生命/死亡事务。即时命中的库、通用 Snowflake Session 和 `core_app` 可选生产接线已经存在；生产服务端与独立测试客户端的真实进程 loopback 已验收。匀速、单点、首次碰撞销毁的 projectile 及其延迟伤害回路也已交付；完整 projectile 类型/表现、完整生产客户端和跨机验收仍未完成。正式 `core_app --connect` 现已在固定 User/Chaser 身份边界内接收 canonical BRCE，并维护独立只读 combat Aspect 健康/flags 投影及 BRCE/Aspect 有序收敛。后续独立 LETHAL 切片已在真实生产服务端/生产客户端回路实测 16 发、15 次伤害、唯一 DEATH 和死亡后第 16 发无新伤害；Task 1/合同修复、三项变异和 fresh 本地门禁均已通过，whole-branch/scoped 评审零开放发现；Step 5 已完成且首轮已普通 fast-forward 至 `526a5b04dc74c4b912501edb50eaedfb9097b533`；本地最终状态 HEAD 须 fresh 合同并由 controller 最终 fast-forward，Step 6 在此之前 PENDING，CI NOT RUN、PR=`[]`。这不等于生产 BRCF、生产 REVIVE、通用 Aspect/身份或远端 Actor 表现已交付，详见文末 2026-12-11 BRCE、combat Aspect 与 LETHAL 记录。2026-12-12 起，正式 `core_app --connect` 可由 scenario 输入的 `fire` 按下边沿发送 BRCF 开火请求（`CRY-NETWORK-REMOTE-INPUT-FIRE-001`）；武器状态机、命中和伤害仍只在服务端执行，客户端接收保持只读。`BreakKernelFireIntent.damage` 完全来自宿主定义的武器配置，客户端报文不能提供伤害值。
 
 ## 公开 API
 
@@ -395,3 +395,11 @@ whole-branch 评审未发现实现侧缺陷；agent-797 对计划 TSan 修复给
 两种 no-tests 分别 **4.67/5.26 秒**，完整普通构建 **4.66 秒**，29 个 fuzz targets 构建 **3.99 秒**。未过滤 CTest 为 **663 = 659 PASS + 4 SKIP + 0 FAIL（375.63 秒）**；SKIP 是 D3D12 dependency gate 和三个既有 NM 合同，不计 PASS。全量后 no-tests **0.20 秒**，仓库合同 **3/3（3.75 秒）**。
 
 证据位于 `build-baseline/projectile-lethal-final-20261211-230516/`、`build-combat-asan/projectile-lethal-final-20261211-230516/`、`build-combat-tsan/projectile-lethal-final-20261211-230516/`。Step 5 已完成：验证提交 `526a5b04dc74c4b912501edb50eaedfb9097b533` 的三项合同 **3/3 PASS（168.93 秒）**。首轮交付已将 `origin/cryengine-behavior-parity` 从 `f5ca92f34c992f43bf010e435b9a385fce24f280` 普通 fast-forward 到该 SHA，post-push `ls-remote` 一致；Actions 无行，CI **NOT RUN**，PR=`[]` 且未创建，无强推或 master 合并。本次最终状态提交不包含自身 SHA、不声称已推送；其精确 HEAD 须 fresh 三项合同，再由 controller fast-forward，最终 SHA 由 controller 的 `ls-remote`/最终回复给出，Step 6 在此之前 PENDING。production-lethal TSan CTest 和所有 full three-process Lua/core_app TSan 未运行，继续 NOT RUN。63/15、14+coalesced-1、拓扑和全部非目标不变。
+
+## 补充（2026-12-12）：正式客户端输入驱动的开火请求
+
+`fire` 动作（默认 `mouse_button 300` 与 `pad_button 5`）现在由离线 simulation 和远端客户端共用 `core_app_actions` 默认表与 `BreakKernelActionMap` 求值。远端客户端只把按下边沿转成 BRCF 开火意图：它不调用 `break_kernel_weapon_fire()`/`break_kernel_combat_fire()`，不持有武器状态、ammo 或冷却，也不创建权威 kernel。武器是否接受请求、命中、伤害、死亡和 BRCE 事件完全由服务端 `BreakCombatSession` 决定。
+
+请求的 origin 是 CSNP 中 User 位置加 0.25 眼高，direction 指向 Chaser 同高位置，`max_distance` 为距离加 1。这是当前受控拓扑的固定瞄准，不是相机/准星、真实 muzzle 或通用目标选择。客户端提供 origin 的信任边界未收窄。
+
+真实生产两进程回路实测一发 SHOT→DAMAGE（health 93），server accepted=1、projectiles_launched/impacts=1/1，客户端 fire edges/sent/acks=1/1/1。生产 fixture 在 tick 120 开火，以避开 tick ≈185 之后 User 下坠导致的弹道 blocked。自动/半自动节奏、reload/ammo 输入和预测不交付。全量/sanitizer/CI 为 Task 6 PENDING。

@@ -4,7 +4,9 @@
 
 ## 1. 目标与边界
 
-**当前增量（2026-12-11）：** 正式 `core_app --connect` 已接收并应用 canonical BRCE 到固定 User/Chaser 的只读战斗镜像，也已通过独立 receiver 接收当前 combat 8-schema 的 BRFG/BRA1，并维护只读健康/flags 投影及 BRCE/Aspect 有序收敛。证据分为直接库/receiver、canonical test peer→生产客户端的全部 kind/分片/重放/换代，以及真实 core_app 生产服务端→生产客户端的三进程回路。最新独立 LETHAL 条目只新增同一生产拓扑的 16 发、15 次伤害、唯一 DEATH、死亡后无新伤害和 15 个实际收敛边沿证据；旧条目不升级，canonical REVIVE 仍不是生产 REVIVE。LETHAL 的 whole-branch/scoped 评审零开放发现且 fresh 本地门禁已通过；Step 5 已完成且首轮已普通 fast-forward 至 `526a5b04dc74c4b912501edb50eaedfb9097b533`；本地最终状态 HEAD 须 fresh 合同并由 controller 最终 fast-forward，Step 6 在此之前 PENDING，CI NOT RUN、PR=`[]`；不包括生产 BRCF、通用 Aspect/身份、真实远端 Actor 表现或动态 Cry。详见文末对应记录。
+**当前增量（2026-12-11）：** 正式 `core_app --connect` 已接收并应用 canonical BRCE 到固定 User/Chaser 的只读战斗镜像，也已通过独立 receiver 接收当前 combat 8-schema 的 BRFG/BRA1，并维护只读健康/flags 投影及 BRCE/Aspect 有序收敛。证据分为直接库/receiver、canonical test peer→生产客户端的全部 kind/分片/重放/换代，以及真实 core_app 生产服务端→生产客户端的三进程回路。最新独立 LETHAL 条目只新增同一生产拓扑的 16 发、15 次伤害、唯一 DEATH、死亡后无新伤害和 15 个实际收敛边沿证据；旧条目不升级，canonical REVIVE 仍不是生产 REVIVE。LETHAL 的 whole-branch/scoped 评审零开放发现且 fresh 本地门禁已通过；Step 5 已完成且首轮已普通 fast-forward 至 `526a5b04dc74c4b912501edb50eaedfb9097b533`；本地最终状态 HEAD 须 fresh 合同并由 controller 最终 fast-forward，Step 6 在此之前 PENDING，CI NOT RUN、PR=`[]`；该 LETHAL 记录时点不包括生产 BRCF、通用 Aspect/身份、真实远端 Actor 表现或动态 Cry。详见文末对应记录。
+
+**后续增量（2026-12-12）：** 正式 `core_app --connect --scenario ... --input-bindings ...` 现可从真实 scenario 输入边沿**发送** canonical BRCF 开火请求；World/BRCE/Aspect/BRPJ 的接收与镜像仍然只读，客户端不创建权威 kernel、不本地扣血。证据为 `CRY-NETWORK-REMOTE-INPUT-FIRE-001`，见文末 2026-12-12 记录；全量/sanitizer/CI 为 PENDING。
 
 P8 的正式可选静态库是 `break_online`，源码位于 `engine/src/network/break_online_*`。它不链入 `engine`、`engine_demo`、`dxx_break` 或编辑器，消费方显式选择该库。库 PUBLIC 依赖 `Threads::Threads` 与既有 `break_replication_core`；UDP 的 `net_*` 符号继续由既有 `network.c` 在最终消费链接中提供，没有第二套 socket、可靠传输、认证、安全分片或 AOI 实现。
 
@@ -759,3 +761,26 @@ agent-797 已在执行前将唯一 TSan 计划发现复审为 **ADDRESSED、无�
 默认/Snowflake no-tests **4.67/5.26 秒**，完整构建 **4.66 秒**，29 个 fuzz target 构建 **3.99 秒**。未过滤全量为 **663 total = 659 PASS + 4 SKIP + 0 FAIL（375.63 秒）**，SKIP 为 D3D12 dependency gate 与三个 NM 合同。全量后 no-tests **0.20 秒**；naming/source-encoding/CI semantics **3/3（3.75 秒）**。
 
 原始日志在 `build-baseline/projectile-lethal-final-20261211-230516/`、`build-combat-asan/projectile-lethal-final-20261211-230516/`、`build-combat-tsan/projectile-lethal-final-20261211-230516/`。Step 5 已完成：验证提交 `526a5b04dc74c4b912501edb50eaedfb9097b533` 的三项合同 **3/3 PASS（168.93 秒）**。首轮交付已将 `origin/cryengine-behavior-parity` 从 `f5ca92f34c992f43bf010e435b9a385fce24f280` 普通 fast-forward 到该 SHA，post-push `ls-remote` 一致；Actions 无行，CI **NOT RUN**，PR=`[]` 且未创建，无强推或 master 合并。本次最终状态提交不包含自身 SHA、不声称已推送；其精确 HEAD 须 fresh 三项合同，再由 controller fast-forward，最终 SHA 由 controller 的 `ls-remote`/最终回复给出，Step 6 在此之前 PENDING。direct/component TSan 不是生产全进程证据；production-lethal TSan CTest 及 full three-process Lua/core_app TSan 均 NOT RUN。证据等级、63/15、14+coalesced-1 与剩余网络非目标不变。
+
+## 补充（2026-12-12）：正式 `core_app --connect` 发送 BRCF 输入请求
+
+实现提交为 `552b5b1c`（共享 ActionMap）、`876d52d3`（scenario 输入）、`0c381d17`（`CoreAppRemoteInput`）、`827be58f`（CLI/socket 接线与 CSNP 身份）和 `6fca95c9`（timeout/EOF 回归与 timeout 统计修复）。BRCF/BRCE 的字段、长度、消息 id、registry phase 和 Snowflake pin `c72c6285fac34bd0e0f5c5086a1eb0468156d53d` 均未改变。
+
+### 发送与只读边界
+
+- 无 `--scenario` 时行为不变：remote 客户端只接收，不发送 BRCF；只给 `--input-bindings` 也不会开火。
+- 启用 scenario 后，客户端只在共享 `BreakKernelActionMap` 报告 `fire` 的精确绑定源产生按下边沿时追加意图。发送前要求已接受 CSNP 的 level 等于 accepted 与 presented level，presented tick 等于该 CSNP frame，且 CSNP 恰好包含 ECS User `(2,1,flags=1)` 和 Chaser `(3,1,flags=2)`。
+- BRCF 只经既有 `remote_send_envelope`/TLS 发送；完整写入后才提交 sequence。sequence 从 1 起严格递增，换代不重置。发送失败进入既有 sticky 失败，不重试、不重连。
+- 接收侧不变：CSNP/World、BRCE mirror、combat Aspect 投影和 BRPJ store 仍只读。客户端不创建权威 `BreakKernel`/combat runtime，不写健康，也不用 SHOT/DAMAGE 推断本地状态。
+
+### 回执、quit、EOF 与 timeout
+
+只有已通过 mirror 高水位与去重、source 为持久 handle 1 的 AOI id `4294967297`、level 与 transaction 等于已发送项的 SHOT 才确认该项；ECS index 2/3 与 BRCE 持久 handle 1/2（AOI `4294967297`/`4294967298`）是两个编号域。错误 transaction、逐字重复 SHOT、DAMAGE、BRPJ 或 World 包都不能解除等待。
+
+scenario `quit` 后客户端继续泵送，直到全部 fire 项被确认才以 0 结束；从 quit 起以 `io_timeout_ms` 为上限，超时返回 TIMEOUT 并计 `fire_timeouts`。活动 scenario 未完成时读到 EOF 返回失败；无 scenario 或仅 bindings 的旧 EOF 兼容路径保留。`--frames N` 仍是 World applied 包上限，不隐式等待 SHOT。
+
+### 信任边界与证据
+
+origin/direction/max_distance 仍由客户端提供，服务端从认证连接选择 shooter 并裁决武器、命中、伤害和死亡；服务端 origin 约束仍未实现，本切片不扩大也不声称修复该边界。当前相关性只适用于单一正式 sender 的受控共享 User 拓扑，不是通用多人请求关联。
+
+证据见 `docs/design/cryengine_parity.md` 的 `CRY-NETWORK-REMOTE-INPUT-FIRE-001`：组件 13/13、canonical fire/reload/timeout/EOF 和真实生产服务端/正式生产客户端两进程 Linux loopback 均 PASS，四项定向变异实际 RED 并恢复 GREEN。生产 fixture `core_app_remote_fire_production.scenario` 在 tick 120 开火，因为 tick 300 时 User 已下坠、弹道 blocked。全量、sanitizer、最终 HEAD 合同、推送和 CI 均为 Task 6 PENDING；macOS Snowflake 选择 46 项仅配置。

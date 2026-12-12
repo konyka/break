@@ -812,3 +812,13 @@ git ls-remote origin refs/heads/cryengine-behavior-parity
 在规格、计划、parity/status 中写实际命令、日志目录、total/PASS/SKIP/FAIL、四项变异 RED/SHA/GREEN、已知 NOT RUN 和首轮远端 SHA。最终状态提交不得预写自身 SHA，也不得声称自己已推送。
 
 提交最终状态后，再执行同一三项 HEAD 合同和 `git diff --check`，确认干净工作区；随后以 `git fetch`、ancestor 检查、普通 `git push origin HEAD:refs/heads/cryengine-behavior-parity` 做最终 fast-forward，并用 `ls-remote` 核对完整最终 SHA。最终回复明确已验证与未运行边界，长期目标保持 active，不能因本切片完成调用长期 goal complete。
+
+---
+
+## 执行记录（2026-12-12）
+
+- Tasks 1–4 已提交：`552b5b1c`、`876d52d3`、`0c381d17`、`8d7b77db`（计划修正）、`827be58f`、`6fca95c9`。
+- 名称修正：实际 CTest 为 `test_core_app_remote_input`、`test_core_app_network_remote_input_fire`、`_fire_peer`、`_fire_reload`、`_fire_timeout`、`_fire_eof`；仓库合同实际名为 `test_core_app_naming_contract`、`test_repo_naming_contract`、`test_source_encoding`、`test_ci_execution_semantics`、`test_break_kernel_target_contract`（以 `ctest -N` 为准）。
+- fixture 修正：真实生产 fixture 为 `engine/tests/data/core_app_remote_fire_production.scenario`（tick 120 开火，原因见规格第 11.2 节）；Task 3 的 `core_app_remote_fire.scenario` 保持组件用途。
+- Task 5：四项变异全部实际 RED、SHA-256 精确恢复后 GREEN，详见规格第 11.3 节；CI Snowflake 选择 40→46 并同步 `test_ci_execution_semantics`；Step 6 focused+合同 19/19 PASS；文档已维护。Task 5 提交不预写自身 SHA。
+- Task 6：PENDING。

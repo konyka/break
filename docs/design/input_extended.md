@@ -90,7 +90,15 @@ The sidecar uses `INPUT_EXT_OK`, `INVALID`, `OVERLOAD`, `STALE`, `DISCONNECTED`,
 
 A pad-button event has kind `CORE_APP_SCENARIO_PAD_BUTTON`; its pad is in `pad`, its button is in `key_code` (not `axis`), and its down state is in `key_down`. `core_app_input_apply()` passes mouse and pad-button events to the existing `input_set_key()` and `input_set_pad_button()` state machines after range checks. A `pad` axis event still establishes the pad connection; `pad-button` does not set `connected`, including when the button state changes on a disconnected pad.
 
-No pressed edge is synthesized. A down/up pair in one input tick ends in the released state, while snapshots taken before and after each apply retain the real intermediate press for an edge consumer. This slice adds local scenario parsing and `InputState` application only; it does not add remote scheduling or network sending.
+No pressed edge is synthesized. A down/up pair in one input tick ends in the released state, while snapshots taken before and after each apply retain the real intermediate press for an edge consumer. That slice added local scenario parsing and `InputState` application only; remote scheduling and network sending were added later (see below).
+
+### Remote fire edges (2026-12-12)
+
+`core_app --connect` now accepts `--scenario` and `--input-bindings`. A remote scenario may contain only `key` (keyboard or `mouse-left`), `touch`, `pad` axis, `pad-button`, and `quit`; any other command (for example `level`, `save`, `load`, `screenshot`, flow, or device switching) makes client creation fail before connecting. Bindings files are validated the same way, and an unknown action is rejected.
+
+Events are applied only when the client accepts a CSNP whose `frame_id` equals their tick. When an accepted CSNP's `frame_id` is already past an unapplied event's tick, that event is skipped; a skipped `quit` is still honoured. This applies to every snapshot, so input from before the connection is never replayed. It also means an event whose exact frame never arrives as an accepted CSNP is dropped. This differs from the original design text (`tick <= frame_id` processing), which is recorded as open follow-up in the slice spec. After each `key` or `pad-button` event the client asks the shared `BreakKernelActionMap` whether that exact source/code/pad produced a `fire` press: it must be up before the event and just-pressed after it. Release, held, repeated down, axis bindings, and touch never fire. A pad-button on a pad that no `pad` axis event has connected also never fires. A same-tick press/release still yields one fire request; two different bound sources pressed in the same tick yield two.
+
+Each fire edge becomes one bounded, ordered request; the client sends it as BRCF only when the presented World view matches the latest snapshot. Receiving stays read-only, and the client never evaluates weapons or damage locally. Network semantics, acknowledgement, and exit rules are in `online_session_network.md` (2026-12-12); evidence is `CRY-NETWORK-REMOTE-INPUT-FIRE-001`.
 
 ## Verification
 
