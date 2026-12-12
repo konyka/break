@@ -740,3 +740,7 @@ Break 的 projectile 路径同样由速度和寿命决定射程，与此一致�
 ### 后续：绕行判定表
 
 `break_steer_nav_interaction` 移植 `GetNavInteraction`/`GetObjectType` 的判定表。证据为 **source-derived + unit**（22/22，三项变异 RED 后恢复）。实体 active/enabled 判断（`NavigateAroundObjectsBasicCheck`）与敌对关系的来源仍由调用方提供；core_app 未接入；无动态 Cry 差分。
+
+### 后续：core_app Chaser 接入
+
+`core_app --ai-occupancy-steering` 让 Chaser 用占用图绕开 User。证据为 **source-derived + unit + core_app runtime + 真实 CLI**：默认最近距离 0.1995 m，开启后 0.400009 m（与参考的 `m_steeringAdjustTime` 半径收缩一致）；三项变异 RED 后恢复。默认关闭；只有 User 一个邻居；无动态 Cry 差分。

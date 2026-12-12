@@ -3184,6 +3184,80 @@ TEST(dead_chaser_stops_chasing) {
     }
 }
 
+static void occupancy_chase_run(bool steering, f64 *xs, f64 *zs, u32 cap, u32 *out_last,
+                                BreakRuntimeError *out_result, int *out_exit_code) {
+    static const char scenario_text[] =
+        "core-app-scenario 1\n"
+        "seed 12648430\n"
+        "fixed-dt-ns 16666667\n"
+        "1 level\n"
+        "600 quit\n";
+    char scenario_path[512];
+    char trace_path[512];
+    FILE *scenario_file;
+    CoreAppConfig config;
+    memset(&config, 0, sizeof(config));
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_occupancy_chase_scenario");
+    test_tmp(trace_path, sizeof(trace_path), "core_app_occupancy_chase_trace");
+    (void)remove(scenario_path);
+    (void)remove(trace_path);
+    scenario_file = fopen(scenario_path, "wb");
+    if (!scenario_file) {
+        *out_result = BREAK_RUNTIME_FAILED;
+        return;
+    }
+    (void)fputs(scenario_text, scenario_file);
+    (void)fclose(scenario_file);
+    config.render_mode = CORE_APP_RENDER_RECORD;
+    config.audio_mode = CORE_APP_AUDIO_RECORD;
+    config.fixed_step = true;
+    config.ai_occupancy_steering = steering;
+    config.asset_root = CORE_APP_SOURCE_ASSET_DIR;
+    config.scenario_path = scenario_path;
+    config.trace_path = trace_path;
+    *out_result = core_app_run(&config, out_exit_code);
+    *out_last = chaser_death_positions(trace_path, xs, zs, cap);
+    (void)remove(scenario_path);
+    (void)remove(trace_path);
+}
+
+/* With ai_occupancy_steering the Chaser steers around the standing User as
+ * CPuppet::NavigateAroundObjects does. The blocked circle is the Chaser's
+ * path radius plus the User's (0.8 m), but after more than 1 s of slowed
+ * steering m_steeringAdjustTime shrinks the Chaser's own radius towards 0,
+ * so it may close in to the User's 0.4 m and never below. Off, the run is
+ * the existing one, which walks to 0.2 m. */
+TEST(occupancy_steering_keeps_the_chaser_off_the_user) {
+    static f64 base_x[640];
+    static f64 base_z[640];
+    static f64 steer_x[640];
+    static f64 steer_z[640];
+    BreakRuntimeError result = BREAK_RUNTIME_FAILED;
+    int exit_code = -1;
+    u32 last = 0u;
+    occupancy_chase_run(false, base_x, base_z, 640u, &last, &result, &exit_code);
+    ASSERT_EQ(result, BREAK_RUNTIME_OK);
+    ASSERT_EQ(last, 599u);
+    f64 base_min = 1e9;
+    for (u32 t = 1u; t <= 599u; ++t) {
+        f64 d = sqrt(base_x[t] * base_x[t] + base_z[t] * base_z[t]);
+        if (d < base_min) base_min = d;
+    }
+    ASSERT_TRUE(base_min < 0.3);
+    occupancy_chase_run(true, steer_x, steer_z, 640u, &last, &result, &exit_code);
+    ASSERT_EQ(result, BREAK_RUNTIME_OK);
+    ASSERT_EQ(exit_code, 0);
+    ASSERT_EQ(last, 599u);
+    f64 steer_min = 1e9;
+    for (u32 t = 1u; t <= 599u; ++t) {
+        f64 d = sqrt(steer_x[t] * steer_x[t] + steer_z[t] * steer_z[t]);
+        if (d < steer_min) steer_min = d;
+    }
+    ASSERT_TRUE(steer_min >= 0.4 - 0.01);
+    ASSERT_TRUE(steer_min < 0.8);
+    ASSERT_TRUE(steer_x[1] == base_x[1] && steer_z[1] == base_z[1]);
+}
+
 TEST(level_users_replay_requires_network_off) {
     LevelUserProbe probe;
     LevelUserRunConfig run;
@@ -3535,6 +3609,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(level_users_character_callback_runs_after_real_apply);
     RUN_TEST(level_users_record_replays_to_the_same_trace);
     RUN_TEST(dead_chaser_stops_chasing);
+    RUN_TEST(occupancy_steering_keeps_the_chaser_off_the_user);
     RUN_TEST(level_users_invalid_entries_are_dropped_and_not_recorded);
     RUN_TEST(level_users_replay_requires_network_off);
     RUN_TEST(level_users_record_requires_the_hook_pair);

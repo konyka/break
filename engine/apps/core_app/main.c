@@ -51,6 +51,7 @@ static void print_help(void) {
          "  --level-users-replay PATH (offline only)\n"
          "  --screenshot PATH\n"
          "  --fixed-step\n"
+         "  --ai-occupancy-steering (Chaser steers around the User on the reference occupancy map)\n"
          "  --frames N\n"
          "  --log-level LEVEL (trace|debug|info|warn|error|fatal, default info)\n"
          "  --log-file PATH (append log records)\n"
@@ -805,6 +806,8 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
 #endif
         } else if (strcmp(argv[i], "--trace-timestamps") == 0) {
             trace_timestamps = true;
+        } else if (strcmp(argv[i], "--ai-occupancy-steering") == 0) {
+            config.ai_occupancy_steering = true;
         } else if (strcmp(argv[i], "--fixed-step") == 0) {
             cvar_value.boolean = true;
             if (break_cvar_set(cvars, "app.fixed_step", cvar_value, false) != BREAK_CVAR_OK)

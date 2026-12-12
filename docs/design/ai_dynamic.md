@@ -212,3 +212,11 @@ core_app 的 Chaser 在 Actor 生命 ≤ 0 后不再感知、寻路或转向，�
 ## 补充（2026-12-13）：转向时的路径前移不移植
 
 `NavigateAroundObjects` 在转向时，若路径前方点离 agent 不到 `avoidanceRadius`，会让路径跟随器前移 `pathRadius * 0.3`（`Puppet.cpp:2793-2812`）。核对后不移植这一步：参考的人形 AI 脚本（`Grunt_x.lua:45`、`Civilian_x.lua:34`，参考包 `Code/` 同级脚本目录下的 `Scripts/Entities/AI/`）开启 `usePredictiveFollowing`，`CPipeUser::GetPathFollower`（`PipeUser.cpp:3312-3326`）因此创建跟随器；控制台变量 `ai_UseSmartPathFollower` 默认 1（`AIConsoleVariables.cpp:612`），`CPuppet::CreatePathFollower`（`Puppet.cpp:2460-2475`）于是创建 `CSmartPathFollower`，而它的 `Advance` 是空函数（`SmartPathFollower.h:157`）。默认配置下该前移对人形 AI 不产生效果。只有关闭预测跟随的 agent 才走 `m_Path.GetPosAlongPath`/`UpdatePathPosition` 分支；Break 的 core_app Chaser 未对应到这一类，不实现。
+
+## 补充（2026-12-13）：core_app Chaser 接入占用图转向
+
+`core_app --ai-occupancy-steering`（`CoreAppConfig.ai_occupancy_steering`，默认关）让 Chaser 在行为树和既有速度避障之后，再走一遍 `NavigateAroundObjects`：候选邻居只有 User（类型为参考 `AIOBJECT_PLAYER` 对应的 `BREAK_STEER_OBJECT_CONTROLLED`，经 `break_steer_nav_interaction` 判定 puppet 要绕开），按参考周期和圆柱收集，再用 `break_steer_occupancy_step` 转向并减速。Chaser 的 `avoidance_radius` 取参考 `BasicAITable.lua:125` 的 1.5（参考包 `Code/` 同级脚本目录下的 `Scripts/Entities/AI/Shared/`），两者的 `path_radius` 取各自胶囊半径 0.4；最小速度传 0（core_app 没有 `GetMovementSpeedRange` 的速度档）。时间用 tick × 固定步长。占用图状态在加载存档时清零。
+
+验证：`test_core_app_runtime` 新用例 `occupancy_steering_keeps_the_chaser_off_the_user`（先因配置字段不存在编译失败）。同一 600 tick 场景下，默认运行 Chaser 走到距 User 0.1995 m；开启后最近距离 0.400009 m。第一版测试把下限写成 0.8（两半径之和）而失败，调试输出显示转向减速超过 1 s 后 `m_steeringAdjustTime` 把 Chaser 自身半径缩向 0，只剩 User 的 0.4，这是参考行为，测试改为 [0.39, 0.8)。真实 CLI `core_app --ai-occupancy-steering` 同场景复现 0.4。三项变异（不登记邻居、不接线、User 半径改 0.1）RED 后恢复。默认关闭时既有 trace 逐字节不变（全量回归覆盖）。
+
+边界：只有 User 一个邻居，没有其它 AI 或载具；`body_dir` 用移动方向代替（core_app 没有独立的身体朝向）；没有动态 Cry 差分。

@@ -191,6 +191,9 @@ struct CoreAppConfig {
     bool require_device;
     bool network;
     bool combat;
+    /* The Chaser steers around the User with the reference radial
+     * occupancy map; off keeps the existing steering. */
+    bool ai_occupancy_steering;
     const CoreAppNetworkHooks *network_hooks;
     /* Level user input log (core_app_level_user_log_parse has the format).
      * The record path needs network with the level user hook pair; the
