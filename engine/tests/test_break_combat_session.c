@@ -2455,6 +2455,44 @@ TEST(zero_spread_leaves_direction_unchanged) {
     fixture_destroy(&fixture);
 }
 
+/* A zero-spread shot draws nothing: after one, a spread shot still gets the
+ * first two values of the seeded stream. */
+TEST(zero_spread_shot_draws_no_random_numbers) {
+    Fixture fixture;
+    g_spread.minimum = 0.0f;
+    g_spread.attack = 2.0f;
+    g_spread.seed = 99u;
+    bool ready = fixture_init_origin(&fixture, true);
+    spread_reset();
+    if (!ready) {
+        fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    fixture.server_origin = vec3(0.0f, 0.0f, 0.0f);
+    ASSERT_TRUE(break_combat_session_open(fixture.session, CONNECTION, fixture.shooter));
+    ASSERT_TRUE(deliver_ray(&fixture, CONNECTION, 1u, LEVEL, 1u, vec3(0.0f, 0.0f, 4.0f),
+                            vec3(0.0f, 0.0f, 1.0f), 100.0f));
+    ASSERT_EQ(break_combat_session_pump(fixture.session, 8u), 1u);
+    ASSERT_EQ(fixture.ray_direction.e[0], 0.0f);
+    ASSERT_EQ(fixture.ray_direction.e[1], 0.0f);
+    ASSERT_EQ(break_kernel_weapon_spread_update(fixture.kernel, fixture.shooter, 0.0f),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(break_kernel_weapon_tick(fixture.kernel, fixture.shooter, 1u), BREAK_KERNEL_OK);
+    ASSERT_TRUE(deliver_ray(&fixture, CONNECTION, 2u, LEVEL, 2u, vec3(0.0f, 0.0f, 4.0f),
+                            vec3(0.0f, 0.0f, 1.0f), 100.0f));
+    ASSERT_EQ(break_combat_session_pump(fixture.session, 8u), 1u);
+    u64 state = 99u;
+    f32 rx = spread_test_offset(&state);
+    f32 rz = spread_test_offset(&state);
+    Vec3 expected;
+    ASSERT_EQ(break_kernel_apply_spread(vec3(0.0f, 0.0f, 1.0f), 2.0f, rx, rz, &expected),
+              BREAK_KERNEL_OK);
+    for (u32 axis = 0u; axis < 3u; ++axis) {
+        ASSERT_FLOAT_EQ(fixture.ray_direction.e[axis], expected.e[axis], 1e-6f);
+    }
+    fixture_destroy(&fixture);
+}
+
 TEST(projectile_server_origin_rejections_have_no_side_effects) {
     for (u32 mode = 0u; mode < 4u; ++mode) {
         Fixture fixture;
@@ -2617,6 +2655,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(hitscan_applies_weapon_spread_to_server_direction);
     RUN_TEST(projectile_applies_weapon_spread_before_inherited_velocity);
     RUN_TEST(zero_spread_leaves_direction_unchanged);
+    RUN_TEST(zero_spread_shot_draws_no_random_numbers);
     RUN_TEST(projectile_inherited_velocity_uses_server_direction);
     RUN_TEST(projectile_kernel_launch_failure_has_no_side_effects);
     RUN_TEST(projectile_replica_is_absent_for_legacy_and_failed_launches);

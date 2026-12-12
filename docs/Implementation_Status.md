@@ -16624,5 +16624,6 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 ## 武器散布（2026-12-12，kernel 与 Session 实现并本地验证；评审、fresh 门禁与推送 PENDING）
 
 - **提交**：`e928161d`（kernel 散布状态与 `ApplySpread`）、`a1099090`（Session 施加散布）。证据条目 `CRY-ACTION-WEAPON-SPREAD-001`。
-- **测试**：`test_break_kernel_weapons` 22/22，`test_break_combat_session` 52/52；kernel 4 项、Session 3 项定向变异 RED 后恢复 GREEN。
-- **保留**：随机序列不同于参考 `frand`；无 stance/角速度/双持/zoom；hitscan 速度项按 0；core_app 未启用与未每帧推进散布，生产回路无散布证据。
+- **测试**：`test_break_kernel_weapons` 22/22，`test_break_combat_session` 53/53；kernel 5 项、Session 4 项定向变异 RED 后恢复 GREEN。
+- **评审**：独立评审 With fixes（Important：无散布武器在速度溢出时被拒绝；参考 recoil max≤0 的 ResetRecoil 与按需更新未写入边界），已修复并补测试与文档。
+- **保留**：随机序列不同于参考引擎随机函数；无 stance/角速度/双持/zoom；hitscan 与未注册继承速度回调时速度项按 0；recoil max≤0 的 ResetRecoil 与按需更新未建模；core_app 未启用与未每帧推进散布，生产回路无散布证据。

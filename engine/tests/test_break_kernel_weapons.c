@@ -124,10 +124,15 @@ TEST(weapon_spread_follows_attack_decay_and_clamp) {
     ASSERT_EQ(break_kernel_weapon_fire(kernel, actor, &intent), BREAK_KERNEL_OK);
     ASSERT_EQ(break_kernel_weapon_spread_update(kernel, actor, 0.0f), BREAK_KERNEL_OK);
     ASSERT_FLOAT_EQ(spread_now(kernel, actor, vec3(0, 0, 0)), 2.3f, 1e-6f);
+    ASSERT_EQ(break_kernel_weapon_tick(kernel, actor, 1u), BREAK_KERNEL_OK);
+    ASSERT_EQ(break_kernel_weapon_fire(kernel, actor, &intent), BREAK_KERNEL_OK);
     ASSERT_EQ(break_kernel_weapon_unequip(kernel, actor), BREAK_KERNEL_OK);
     ASSERT_EQ(break_kernel_weapon_spread(kernel, actor, vec3(0, 0, 0), &(f32){0.0f}),
               BREAK_KERNEL_REJECTED);
     ASSERT_EQ(break_kernel_weapon_equip(kernel, actor, WEAPON_ID), BREAK_KERNEL_OK);
+    ASSERT_FLOAT_EQ(spread_now(kernel, actor, vec3(0, 0, 0)), 1.5f, 0.0f);
+    /* the shot before unequip does not carry over into the new equip */
+    ASSERT_EQ(break_kernel_weapon_spread_update(kernel, actor, 0.0f), BREAK_KERNEL_OK);
     ASSERT_FLOAT_EQ(spread_now(kernel, actor, vec3(0, 0, 0)), 1.5f, 0.0f);
     destroy_kernel(kernel, world);
 }
@@ -200,11 +205,16 @@ TEST(weapon_spread_definition_and_argument_validation) {
     ASSERT_EQ(break_kernel_weapon_spread_update(kernel, actor, NAN), BREAK_KERNEL_INVALID);
     ASSERT_EQ(break_kernel_weapon_spread(kernel, actor, vec3(0, 0, 0), &spread), BREAK_KERNEL_OK);
     ASSERT_EQ(spread, 0.0f);
+    /* without speed_m the velocity is not read, so an overflowing speed
+     * cannot turn a weapon without spread into a rejection */
+    ASSERT_EQ(break_kernel_weapon_spread(kernel, actor, vec3(3e38f, 3e38f, 0), &spread),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(spread, 0.0f);
     destroy_kernel(kernel, world);
 }
 
-/* Values from the reference formulas (reference Matrix.h SetRotationVDir and
- * SetRotationXYZ, reference Vector3.h Ang3(Matrix33)) evaluated in double
+/* Values from the reference formulas (reference Cry_Matrix.h SetRotationVDir and
+ * SetRotationXYZ, Cry_Vector3.h Ang3(Matrix33)) evaluated in double
  * precision, mapped between Break Y-up and Cry Z-up as (x, -z, y). */
 TEST(apply_spread_matches_reference_rotation) {
     static const struct {

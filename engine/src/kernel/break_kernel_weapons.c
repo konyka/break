@@ -336,10 +336,13 @@ BreakKernelError break_kernel_weapon_spread(const BreakKernel *kernel, Entity en
     }
     const BreakKernelActor *actor = &kernel->actors[slot];
     const BreakKernelWeaponDesc *weapon = &kernel->weapons[actor->weapon_id];
-    f32 speed = sqrtf(shooter_velocity.e[0] * shooter_velocity.e[0] +
-                      shooter_velocity.e[1] * shooter_velocity.e[1] +
-                      shooter_velocity.e[2] * shooter_velocity.e[2]);
-    f32 spread = speed * weapon->spread_speed_m + actor->spread;
+    f32 spread = actor->spread;
+    if (weapon->spread_speed_m != 0.0f) {
+        f32 speed = sqrtf(shooter_velocity.e[0] * shooter_velocity.e[0] +
+                          shooter_velocity.e[1] * shooter_velocity.e[1] +
+                          shooter_velocity.e[2] * shooter_velocity.e[2]);
+        spread += speed * weapon->spread_speed_m;
+    }
     if (!isfinite(spread)) {
         return BREAK_KERNEL_INVALID;
     }

@@ -213,10 +213,12 @@ BreakKernelError break_kernel_weapon_ammo(const BreakKernel *kernel, Entity enti
                                       u32 *out_magazine);
 /* One CSingle::UpdateRecoil spread step: adds attack if the weapon fired
  * since the last step, subtracts frame_seconds*(max-min)/recoil_decay and
- * clamps to [min,max]; attack 0 keeps min. Then clears the fired flag. */
+ * applies the reference CLAMP(x, min, max) order (min > max yields max);
+ * attack 0 keeps min. Then clears the fired flag. */
 BreakKernelError break_kernel_weapon_spread_update(BreakKernel *kernel, Entity entity,
                                                    f32 frame_seconds);
-/* CSingle::GetSpread without stance/rotation: spread + |velocity|*speed_m. */
+/* CSingle::GetSpread without stance/rotation: spread + |velocity|*speed_m;
+ * speed_m 0 ignores the velocity. */
 BreakKernelError break_kernel_weapon_spread(const BreakKernel *kernel, Entity entity,
                                             Vec3 shooter_velocity, f32 *out_degrees);
 /* CSingle::ApplySpread on a unit Y-up direction. rx and rz are the random
