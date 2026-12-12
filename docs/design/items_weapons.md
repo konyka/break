@@ -402,4 +402,4 @@ whole-branch 评审未发现实现侧缺陷；agent-797 对计划 TSan 修复给
 
 请求的 origin 是 CSNP 中 User 位置加 0.25 眼高，direction 指向 Chaser 同高位置，`max_distance` 为距离加 1。这是当前受控拓扑的固定瞄准，不是相机/准星、真实 muzzle 或通用目标选择。客户端提供 origin 的信任边界未收窄。
 
-真实生产两进程回路实测一发 SHOT→DAMAGE（health 93），server accepted=1、projectiles_launched/impacts=1/1，客户端 fire edges/sent/acks=1/1/1。生产 fixture 在 tick 120 开火，以避开 tick ≈185 之后 User 下坠导致的弹道 blocked。自动/半自动节奏、reload/ammo 输入和预测不交付。全量/sanitizer/CI 为 Task 6 PENDING。
+真实生产两进程回路实测一发 SHOT→DAMAGE（health 93），server accepted=1、projectiles_launched/impacts=1/1，客户端 fire edges/sent/acks=1/1/1。生产 fixture 在 tick 120 开火，以避开 tick ≈185 之后 User 下坠导致的弹道 blocked。自动/半自动节奏、reload/ammo 输入和预测不交付。Task 6 fresh 门禁通过，验证提交 `d20f6febe51f061e8213e017da60b96390a032cb` 已首轮 fast-forward 推送（自 `1b8a23f34fb6887be9f406f5f65ba9fda235c2bf`，`ls-remote` 一致）；CI NOT RUN（Actions 无行），PR=`[]`；最终状态提交不含自身 SHA，须重跑三项合同后由主代理 fast-forward，此前 PENDING。详见 `CRY-NETWORK-REMOTE-INPUT-FIRE-001`。

@@ -2,7 +2,7 @@
 
 日期：2026-12-11
 
-状态：推荐设计已在对话中展示，连续继续指令确认进入书面规格。2026-12-12 已按计划完成 Tasks 1–5 的实现、定向变异、文档与 CI 注册（见第 11 节）；Task 6 的 fresh 全量/fuzz/sanitizer/no-tests/仓库合同已实测（见 11.5）；验证提交的 HEAD 合同见 Task 6 report，CI NOT RUN，远端交付 PENDING。本文件不是长期 CryENGINE parity 完成声明。
+状态：推荐设计已在对话中展示，连续继续指令确认进入书面规格。2026-12-12 已按计划完成 Tasks 1–5 的实现、定向变异、文档与 CI 注册（见第 11 节）；Task 6 的 fresh 全量/fuzz/sanitizer/no-tests/仓库合同已实测（见 11.5）；验证提交 `d20f6feb` 三项 HEAD 合同 3/3 并已首轮 fast-forward 推送（见 11.5），CI NOT RUN，最终状态提交的 fast-forward PENDING。本文件不是长期 CryENGINE parity 完成声明。
 
 ## 1. 基线、目标和范围
 
@@ -307,4 +307,6 @@ trace/stats 至少区分 fire 边沿、成功发送、匹配 SHOT 回执和等�
 - no-tests：`build-remote-input-default-notests` 8.71 秒、`build-remote-input-snowflake-notests` 14.29 秒（configure+build core_app），全量后默认 no-tests 再构建 0.22 秒，均 rc=0。
 - 仓库合同 `test_repo_naming_contract|test_source_encoding|test_ci_execution_semantics|test_core_app_naming_contract|test_break_kernel_target_contract|test_remote_ci_windows_contract` **6/6（3.75 秒）**；计划 Step 4 正则另含 `test_core_app_contract_compat`，实跑 6/6（50.85 秒）；其中 `test_core_app_contract_main`、`test_core_app_checkout_dangling` 不是已注册 CTest 名（仅为其他合同的工作目录），未匹配。
 - 验证文档提交的精确 HEAD 三项合同（crash-build/contract-compat/CTest-config）由 Task 6 report 记录，不在此预写自身 SHA。
-- CI **NOT RUN**（未运行 Actions）；远端推送 **PENDING**（由主代理执行）；macOS Snowflake 49 项仅配置，未运行。whole-branch 评审结论不在本门禁范围内。
+- 验证提交 `d20f6febe51f061e8213e017da60b96390a032cb` 的精确 HEAD 三项合同（crash-build/contract-compat/CTest-config）**3/3 PASS（183.50 秒）**。
+- 首轮交付：主代理将 `origin/cryengine-behavior-parity` 从 `1b8a23f34fb6887be9f406f5f65ba9fda235c2bf` 普通 fast-forward 到 `d20f6febe51f061e8213e017da60b96390a032cb`，post-push `ls-remote` 一致；无强推、无 master 合并。`gh run list` 无任何行，CI **NOT RUN**（不是 PASS）；`gh pr list` 为 `[]`，未创建 PR。macOS Snowflake 49 项仅配置，未运行。whole-branch 评审结论不在本门禁范围内。
+- 本最终状态提交不包含自身 SHA、不声称自身已推送；其精确 HEAD 须重跑三项合同后由主代理普通 fast-forward 并以 `ls-remote` 核对，此前最终交付 PENDING。
