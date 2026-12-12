@@ -42,6 +42,7 @@ struct CoreAppRemoteClient {
     CoreAppRemoteAspectReceiver *aspect;
     CoreAppRemoteInput *input;
     u64 combat_health_sequence;
+    u64 fire_timeouts;
     u64 accepted_level;
     u64 pending_world_epoch;
     u64 pending_world_delta;
@@ -395,6 +396,7 @@ static void remote_input_refresh_stats(CoreAppRemoteClient *client) {
     client->stats.fire_view_waits = stats.fire_view_waits;
     client->stats.fire_pending = stats.fire_pending;
     client->stats.fire_quit_requested = stats.quit_requested;
+    client->stats.fire_timeouts = client->fire_timeouts;
 }
 
 static BreakRuntimeError remote_pump_input(CoreAppRemoteClient *client) {
@@ -1463,7 +1465,7 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
                 if (quit_deadline == 0u) {
                     quit_deadline = remote_deadline(client->config.io_timeout_ms);
                 } else if (SnowNowMonotonicMs() >= quit_deadline) {
-                    client->stats.fire_timeouts++;
+                    client->fire_timeouts++;
                     client->failed = true;
                     result = BREAK_RUNTIME_TIMEOUT;
                     break;

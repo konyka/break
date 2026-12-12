@@ -581,7 +581,10 @@ static int run_world(const char *port_path, const char *report_path,
 
 static int run_fire(const char *port_path, const char *report_path,
                     const char *ca_file, const char *scenario,
-                    const char *bindings, bool reload) {
+                    const char *bindings, const char *mode) {
+    bool reload = strcmp(mode, "fire_reload") == 0;
+    bool timeout = strcmp(mode, "fire_timeout") == 0;
+    bool eof = strcmp(mode, "fire_eof") == 0;
     FILE *report = fopen(report_path, "wb");
     if (!report) return 2;
     u16 port = 0u;
@@ -593,6 +596,7 @@ static int run_fire(const char *port_path, const char *report_path,
     CoreAppRemoteConfig config = valid_config("127.0.0.1", port, ca_file);
     config.scenario_path = scenario;
     config.input_bindings_path = bindings;
+    if (timeout || eof) config.io_timeout_ms = 1000u;
     if (!core_app_net_take_secret_env("CORE_APP_TEST_PSK", config.psk,
                                       sizeof(config.psk))) {
         fprintf(report, "remote_fire error=missing_psk\n");
@@ -606,23 +610,38 @@ static int run_fire(const char *port_path, const char *report_path,
     memset(&stats, 0, sizeof(stats));
     core_app_remote_stats(client, &stats);
     u64 expected = reload ? 2u : 1u;
-    bool ok = result == BREAK_RUNTIME_OK && stats.welcomes == 1u &&
-              stats.session_id != 0u && stats.protocol_errors == 0u &&
-              stats.core_snapshots == expected + 1u &&
-              stats.level_generation == expected && stats.snapshot_tick == expected &&
-              stats.applied_packets == expected && stats.acks_sent == expected &&
-              stats.level_rebaselines == (reload ? 1u : 0u) &&
-              stats.fire_edges == expected && stats.fire_requests_sent == expected &&
-              stats.fire_shot_acks == expected && stats.fire_pending == 0u &&
-              stats.fire_quit_requested == 1u && stats.fire_timeouts == 0u &&
-              stats.combat_duplicates == (reload ? 0u : 1u) &&
-              stats.combat_shots == 2u && stats.combat_event_highwater == 2u;
+    bool ok;
+    if (timeout || eof) {
+        ok = (timeout ? result == BREAK_RUNTIME_TIMEOUT
+                      : (result == BREAK_RUNTIME_CLOSED || result == BREAK_RUNTIME_FAILED)) &&
+             stats.welcomes == 1u && stats.session_id != 0u &&
+             stats.protocol_errors == 0u && stats.core_snapshots == 2u &&
+             stats.level_generation == 1u && stats.snapshot_tick == 1u &&
+             stats.applied_packets == 1u && stats.acks_sent == 1u &&
+             stats.fire_edges == 1u && stats.fire_requests_sent == 1u &&
+             stats.fire_shot_acks == 0u && stats.fire_pending == 1u &&
+             stats.fire_quit_requested == 1u &&
+             stats.fire_timeouts == (timeout ? 1u : 0u) &&
+             stats.combat_shots == 0u;
+    } else {
+        ok = result == BREAK_RUNTIME_OK && stats.welcomes == 1u &&
+             stats.session_id != 0u && stats.protocol_errors == 0u &&
+             stats.core_snapshots == expected + 1u &&
+             stats.level_generation == expected && stats.snapshot_tick == expected &&
+             stats.applied_packets == expected && stats.acks_sent == expected &&
+             stats.level_rebaselines == (reload ? 1u : 0u) &&
+             stats.fire_edges == expected && stats.fire_requests_sent == expected &&
+             stats.fire_shot_acks == expected && stats.fire_pending == 0u &&
+             stats.fire_quit_requested == 1u && stats.fire_timeouts == 0u &&
+             stats.combat_duplicates == (reload ? 0u : 1u) &&
+             stats.combat_shots == 2u && stats.combat_event_highwater == 2u;
+    }
     fprintf(report,
             "remote_fire mode=%s result=%d welcomes=%llu snapshots=%llu level=%llu"
             " tick=%llu applied=%llu rebased=%llu acks=%llu errors=%llu edges=%llu"
             " sent=%llu shot_acks=%llu view_waits=%llu timeouts=%llu pending=%llu quit=%u"
             " duplicates=%llu shots=%llu highwater=%llu\n",
-            reload ? "fire_reload" : "fire", (int)result,
+            mode, (int)result,
             (unsigned long long)stats.welcomes,
             (unsigned long long)stats.core_snapshots,
             (unsigned long long)stats.level_generation,
@@ -1305,11 +1324,12 @@ int main(int argc, char **argv) {
                                          : BREAK_RUNTIME_INVALID);
     }
     if (argc == 10 && (strcmp(argv[3], "fire") == 0 ||
-                       strcmp(argv[3], "fire_reload") == 0) &&
+                       strcmp(argv[3], "fire_reload") == 0 ||
+                       strcmp(argv[3], "fire_timeout") == 0 ||
+                       strcmp(argv[3], "fire_eof") == 0) &&
         strcmp(argv[4], "--ca") == 0 && strcmp(argv[6], "--scenario") == 0 &&
         strcmp(argv[8], "--input-bindings") == 0) {
-        return run_fire(argv[1], argv[2], argv[5], argv[7], argv[9],
-                        strcmp(argv[3], "fire_reload") == 0);
+        return run_fire(argv[1], argv[2], argv[5], argv[7], argv[9], argv[3]);
     }
     if (argc == 8 && (strcmp(argv[3], "world") == 0 || strcmp(argv[3], "reload") == 0) &&
         strcmp(argv[4], "--ca") == 0 && strcmp(argv[6], "--target") == 0) {
@@ -1322,7 +1342,8 @@ int main(int argc, char **argv) {
             "usage: test_core_app_remote_driver --self-test REPORT\n"
             "       test_core_app_remote_driver PORT_FILE REPORT auth --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT world|reload --ca PATH --target N\n"
-            "       test_core_app_remote_driver PORT_FILE REPORT fire|fire_reload --ca PATH"
+            "       test_core_app_remote_driver PORT_FILE REPORT fire|fire_reload|fire_timeout|fire_eof"
+            " --ca PATH"
             " --scenario PATH --input-bindings PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT failure --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT trace_failure --ca PATH\n"

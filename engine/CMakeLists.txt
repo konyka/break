@@ -6717,7 +6717,7 @@ endif()
                 -DCORE_APP=$<TARGET_FILE:core_app>
                 -DASSET_DIR=${CMAKE_CURRENT_SOURCE_DIR}/assets/core_app
                 -DSERVER_SCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_network_loopback.scenario
-                -DSCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_remote_fire.scenario
+                -DSCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_remote_fire_production.scenario
                 -DBINDINGS=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_remote_fire.bindings
                 -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/core_app_network_remote_input_fire
                 -DTLS_CERT=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_cert.pem
@@ -6750,6 +6750,32 @@ endif()
                 -DTLS_KEY=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_key.pem
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_remote_input_fire.cmake)
         set_tests_properties(test_core_app_network_remote_input_fire_reload PROPERTIES
+            LABELS "network;snowflake;core_app;combat" TIMEOUT 60)
+        add_test(NAME test_core_app_network_remote_input_fire_timeout
+            COMMAND ${CMAKE_COMMAND}
+                -DPEER_MODE=fire_timeout
+                -DREMOTE_PEER=$<TARGET_FILE:test_core_app_remote_peer>
+                -DREMOTE_CLIENT=$<TARGET_FILE:test_core_app_remote_driver>
+                -DSCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_remote_fire_single.scenario
+                -DBINDINGS=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_remote_fire.bindings
+                -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/core_app_network_remote_input_fire_timeout
+                -DTLS_CERT=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_cert.pem
+                -DTLS_KEY=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_key.pem
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_remote_input_fire.cmake)
+        set_tests_properties(test_core_app_network_remote_input_fire_timeout PROPERTIES
+            LABELS "network;snowflake;core_app;combat" TIMEOUT 60)
+        add_test(NAME test_core_app_network_remote_input_fire_eof
+            COMMAND ${CMAKE_COMMAND}
+                -DPEER_MODE=fire_eof
+                -DREMOTE_PEER=$<TARGET_FILE:test_core_app_remote_peer>
+                -DREMOTE_CLIENT=$<TARGET_FILE:test_core_app_remote_driver>
+                -DSCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_remote_fire_single.scenario
+                -DBINDINGS=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_remote_fire.bindings
+                -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/core_app_network_remote_input_fire_eof
+                -DTLS_CERT=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_cert.pem
+                -DTLS_KEY=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_key.pem
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_remote_input_fire.cmake)
+        set_tests_properties(test_core_app_network_remote_input_fire_eof PROPERTIES
             LABELS "network;snowflake;core_app;combat" TIMEOUT 60)
         add_test(NAME test_core_app_network_remote_projectile_production
             COMMAND ${CMAKE_COMMAND}

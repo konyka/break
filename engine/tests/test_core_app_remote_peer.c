@@ -384,6 +384,22 @@ static bool peer_expect_fire(RemoteTestPeer *peer, u64 sequence, u64 level, u64 
            request.max_distance == 5.0f && request.prediction_handle == 0u;
 }
 
+static bool peer_wait_close(RemoteTestPeer *peer, u64 timeout_ms) {
+    u64 deadline = SnowNowMonotonicMs() + timeout_ms;
+    for (;;) {
+        u8 bytes[4096];
+        usize received = 0u;
+        SnowStatus status = SnowSocketRecv(peer->socket, bytes, sizeof(bytes), 0, &received);
+        if (status == SNOW_OK && received == 0u) return true;
+        if (status != SNOW_OK && status != SNOW_ERR_AGAIN) return true;
+        if (SnowNowMonotonicMs() >= deadline) return false;
+        if (status == SNOW_ERR_AGAIN) {
+            struct timespec pause = {0, 1000000L};
+            (void)nanosleep(&pause, NULL);
+        }
+    }
+}
+
 static BreakNetEntityId peer_actor_id(u32 index) {
     BreakOnlineHandle handle = {index, 1u};
     return break_aspect_aoi_id(handle);
@@ -639,6 +655,8 @@ static int peer_run(const char *port_path, const char *cert_file,
     bool stats_failure = strcmp(mode, "stats_failure") == 0;
     bool fire = strcmp(mode, "fire") == 0;
     bool fire_reload = strcmp(mode, "fire_reload") == 0;
+    bool fire_timeout = strcmp(mode, "fire_timeout") == 0;
+    bool fire_eof = strcmp(mode, "fire_eof") == 0;
     bool projectile = strcmp(mode, "projectile") == 0;
     bool projectile_before_snapshot = strcmp(mode, "projectile_before_snapshot") == 0;
     bool combat = strcmp(mode, "combat") == 0;
@@ -658,7 +676,8 @@ static int peer_run(const char *port_path, const char *cert_file,
     bool combat_invalid = combat_wrong_outer_version || combat_truncated ||
                           combat_trailing_zero || combat_illegal_field;
     if (!coalesce && !partial && !welcome_rejected && !welcome_invalid && !trace_failure &&
-        !send_reset && !poller_mod && !stats_failure && !fire && !fire_reload && !projectile &&
+        !send_reset && !poller_mod && !stats_failure && !fire && !fire_reload &&
+        !fire_timeout && !fire_eof && !projectile &&
         !projectile_before_snapshot && !combat && !combat_before_snapshot &&
         !combat_conflicting_replay && !combat_trace_failure && !aspect_mode &&
         !combat_invalid) return 2;
@@ -679,7 +698,7 @@ static int peer_run(const char *port_path, const char *cert_file,
         peer_free(&peer);
         return 1;
     }
-    peer.bounded_reads = fire || fire_reload;
+    peer.bounded_reads = fire || fire_reload || fire_timeout || fire_eof;
     if (peer.bounded_reads && SnowSocketSetBlocking(peer.socket, false) != SNOW_OK) {
         peer_free(&peer);
         return 1;
@@ -688,7 +707,12 @@ static int peer_run(const char *port_path, const char *cert_file,
     RemoteAspectSource aspect_source;
     memset(&aspect_source, 0, sizeof(aspect_source));
     if (aspect_mode) ok = peer_aspect_source_init(&aspect_source);
-    if (fire || fire_reload) {
+    if (fire_timeout || fire_eof) {
+        ok = peer_send_fire_snapshot(&peer, 1u, 1u) &&
+             peer_expect_fire(&peer, 1u, 1u, 1u) &&
+             peer_send_snapshot(&peer, 1u, 2u);
+        if (fire_timeout) ok = ok && peer_wait_close(&peer, 5000u);
+    } else if (fire || fire_reload) {
         ok = peer_send_fire_snapshot(&peer, 1u, 1u) &&
              peer_expect_fire(&peer, 1u, 1u, 1u);
         if (fire) {
@@ -889,7 +913,7 @@ int main(int argc, char **argv) {
         fprintf(stderr,
                 "usage: test_core_app_remote_peer PORT_FILE CERT KEY "
                 "coalesce|partial|welcome_rejected|welcome_invalid|trace_failure|send_reset|"
-                "poller_mod|stats_failure|fire|fire_reload|projectile|projectile_before_snapshot|"
+                "poller_mod|stats_failure|fire|fire_reload|fire_timeout|fire_eof|projectile|projectile_before_snapshot|"
                 "combat|combat_before_snapshot|combat_conflicting_replay|combat_trace_failure|"
                 "combat_aspect|combat_aspect_before_snapshot|combat_aspect_schema_mismatch|"
                 "combat_aspect_trace_failure|combat_wrong_outer_version|combat_truncated|combat_trailing_zero|"
