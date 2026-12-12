@@ -16705,3 +16705,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **内容**：`--ai-occupancy-steering` / `CoreAppConfig.ai_occupancy_steering`，默认关。另记录路径前移不移植的原因（参考默认 `CSmartPathFollower::Advance` 为空）。
 - **TDD**：runtime 用例先编译失败 RED；最近距离 0.1995 m → 0.400009 m；三项变异 RED 后恢复；help 合同先 RED 后 GREEN。
 - **fresh 门禁**（代码 HEAD `ece4ff9d`）：未过滤 **681 = 677 PASS + 4 SKIP + 0 FAIL（412.5 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；默认关闭时既有 trace 合同全部通过；fuzz **36/36**；ASan+UBSan/LSan `test_core_app_runtime`、`test_break_steer_occupancy` **2/2**。TSan **NOT RUN**；CI **NOT RUN**。
+
+## 世界表现光照与真实 GPU 截图核实（2026-12-13）
+
+- 11-01 的“没有光照材质”已过时：`d3e4f374` 起世界网格使用昼夜光照（漫反射 + Blinn-Phong）与纹理 UV。
+- 本机真实 GPU 重跑：`test_world_presentation_vk`（NVIDIA RTX A5000）与 `test_world_presentation_gl`（Mesa Intel UHD）均 PASS，像素统计一致（day_luma 462000、night_luma 18200、VisArea 排除项 0）。其它平台与 D3D12/Metal 仍 NOT RUN。

@@ -64,3 +64,9 @@ CPU/fake 合同严格先添加会失败的测试，再实现：
 ## arm64 验证（2026-11-20）
 
 arm64 lane 新增全部十五项 `headless;world` 测试（29 例），统一选择达到一百七十九项。改动前干净容器交叉基线与改动后原生 focused 均为 15/15。mesh_gpu 用 headless RHI，两个 fake 测试用 `tests/world_fake_rhi.c`，因此 QEMU 下通过只说明 CPU 侧的网格分阶段、流式与呈现逻辑在同一 arm64 构建内自洽；`test_mesh_gpu_gl` 与 `test_world_presentation_gl` 需要 GPU，仍不在 arm64 选择内。
+
+## 补充（2026-12-13）：光照材质与真实 GPU 截图的核实
+
+11-01 状态记录“没有光照，没有材质贴图”只描述当日的 28 字节网格管线（片段输出法线 Y 与材质 id）。之后 `f4e204d3`（36 字节带 UV 顶点）、`d3e4f374`（`world: submit lit visible objects and vegetation`）把 `mesh_gpu.c` 的 lit 管线改为按 `TimeOfDayLighting` 的太阳方向/颜色/环境光做漫反射与 Blinn-Phong 高光（粗糙度在 64 与 4 之间插值），并支持纹理 UV；`a89cebc7` 加入像素测试。该记录已过时，不代表当前缺口。
+
+2026-12-13 在本机真实 GPU 上重跑两项图形测试，均 PASS：`test_world_presentation_vk`（Vulkan，NVIDIA RTX A5000 Laptop GPU）与 `test_world_presentation_gl`（OpenGL，Mesa Intel UHD Graphics TGL GT1）。两者像素统计相同：`red=200 green=400 blue=800 magenta=200 yellow=0 day_luma=462000 night_luma=18200`（magenta 为普通网格的纹理第二色，yellow 为 VisArea 应排除的高亮网格，必须为 0），并各保存昼夜两张 PPM。这是 Linux 本机真实设备证据；Windows、macOS、移动端实体机与 D3D12/Metal 仍未运行。不是 CryENGINE 渲染管线（如延迟着色、阴影、后处理）的逐像素对齐。
