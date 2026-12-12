@@ -194,6 +194,10 @@ typedef struct BreakLuaTableOpCtx {
     const char *function_name;
     const BreakLuaTable *argument;
     BreakLuaTable *result;
+    bool swapped;          /* out: result storage swapped (undo on failure) */
+    u32 old_count;         /* out: result count before the swap */
+    u32 pinned[BREAK_LUA_MAX_FN_REFS]; /* out: handle slots pinned so far */
+    u32 pinned_count;
 } BreakLuaTableOpCtx;
 
 BreakLuaError break_lua_push_value(lua_State *L, const BreakLuaValue *value);

@@ -32,7 +32,7 @@ static const char kBadReturns[] =
     "    return value\n"
     "end\n"
     "function unsupported()\n"
-    "    return {callback = function() end}\n"
+    "    return {[1.5] = 1}\n"
     "end\n"
     "function shared()\n"
     "    local child = {value = 7}\n"
@@ -41,6 +41,30 @@ static const char kBadReturns[] =
     "function shared_over_limit()\n"
     "    local child = {value = 7}\n"
     "    return {a = child, b = child, extra = '123456789'}\n"
+    "end\n";
+
+static const char kFunctions[] =
+    "function make()\n"
+    "    return {n = 1, twice = function(x) return x * 2 end,\n"
+    "            inner = {add = function(a, b) return a + b end}}\n"
+    "end\n"
+    "function apply(t)\n"
+    "    return {v = t.f(5)}\n"
+    "end\n"
+    "function triple(x)\n"
+    "    return x * 3\n"
+    "end\n"
+    "function many()\n"
+    "    local t = {}\n"
+    "    for i = 1, 17 do t[i] = function() return i end end\n"
+    "    return t\n"
+    "end\n"
+    "function then_too_long()\n"
+    "    return {a = function() end, b = function() end, z = '1234567890123456789'}\n"
+    "end\n"
+    "function three()\n"
+    "    return {a = function() return 1 end, b = function() return 2 end,\n"
+    "            c = function() return 3 end}\n"
     "end\n";
 
 static BreakLuaTableValue table_value(void)
@@ -335,10 +359,171 @@ TEST(table_shared_references_expand_independently_and_followup_failure_is_atomic
     break_lua_runtime_destroy(rt);
 }
 
+/* Pins every free function-reference slot, then releases them; returns how
+ * many were free. */
+static u32 free_fn_slots(BreakLuaRuntime *rt)
+{
+    u32 refs[BREAK_LUA_MAX_FN_REFS];
+    u32 count = 0u;
+    u32 i;
+    while (count < BREAK_LUA_MAX_FN_REFS &&
+           break_lua_runtime_ref_function(rt, "fns", "triple", &refs[count]) ==
+               BREAK_LUA_OK) {
+        count++;
+    }
+    for (i = 0u; i < count; i++) {
+        (void)break_lua_runtime_unref_function(rt, refs[i]);
+    }
+    return count;
+}
+
+static f64 call_ref_number(BreakLuaRuntime *rt, u32 ref, const f64 *args, usize count)
+{
+    BreakLuaValue in[2];
+    BreakLuaValue out[1];
+    usize i;
+    memset(in, 0, sizeof(in));
+    for (i = 0u; i < count; i++) {
+        in[i].type = BREAK_LUA_VALUE_NUMBER;
+        in[i].as.n = args[i];
+    }
+    if (break_lua_runtime_call_ref(rt, ref, in, count, out, 1u) != BREAK_LUA_OK ||
+        out[0].type != BREAK_LUA_VALUE_NUMBER) {
+        return -1.0;
+    }
+    return out[0].as.n;
+}
+
+/* The reference converts a Lua function value to a callable reference
+ * (lua_ref). A function in a returned table becomes a FUNCTION node whose
+ * value is a function-reference handle owned by the caller: call it with
+ * break_lua_runtime_call_ref and release it with unref_function. A pinned
+ * handle placed in an argument table reaches Lua as that function. */
+TEST(table_call_pins_function_values_as_callable_refs)
+{
+    BreakLuaRuntime *rt = break_lua_runtime_create(NULL);
+    BreakLuaTable *input = break_lua_table_create(4u, 2u, 8u);
+    BreakLuaTable *output = break_lua_table_create(8u, 2u, 8u);
+    BreakLuaTableNodeInfo info;
+    BreakLuaTableValue value;
+    const f64 twenty_one = 21.0;
+    const f64 pair[2] = {2.0, 40.0};
+    u32 root;
+    u32 node;
+    u32 twice;
+    u32 add;
+    u32 triple = 0u;
+    ASSERT_NOT_NULL(rt);
+    ASSERT_NOT_NULL(input);
+    ASSERT_NOT_NULL(output);
+    ASSERT_EQ(break_lua_runtime_load_module(rt, "fns", kFunctions, strlen(kFunctions)),
+              BREAK_LUA_OK);
+    ASSERT_EQ(free_fn_slots(rt), BREAK_LUA_MAX_FN_REFS);
+    ASSERT_EQ(break_lua_runtime_call_table(rt, "fns", "make", input, output), BREAK_LUA_OK);
+    root = break_lua_table_root(output);
+    node = named_child(output, root, "twice");
+    ASSERT_TRUE(node != UINT32_MAX);
+    ASSERT_EQ(break_lua_table_node(output, node, &info), BREAK_LUA_OK);
+    ASSERT_EQ(info.value.type, BREAK_LUA_TABLE_FUNCTION);
+    twice = info.value.as.function_ref;
+    node = named_child(output, named_child(output, root, "inner"), "add");
+    ASSERT_TRUE(node != UINT32_MAX);
+    ASSERT_EQ(break_lua_table_node(output, node, &info), BREAK_LUA_OK);
+    ASSERT_EQ(info.value.type, BREAK_LUA_TABLE_FUNCTION);
+    add = info.value.as.function_ref;
+    ASSERT_TRUE(twice != add);
+    ASSERT_EQ(free_fn_slots(rt), BREAK_LUA_MAX_FN_REFS - 2u);
+    ASSERT_FLOAT_EQ(call_ref_number(rt, twice, &twenty_one, 1u), 42.0, 1e-12);
+    ASSERT_FLOAT_EQ(call_ref_number(rt, add, pair, 2u), 42.0, 1e-12);
+    ASSERT_EQ(break_lua_runtime_unref_function(rt, twice), BREAK_LUA_OK);
+    ASSERT_EQ(break_lua_runtime_unref_function(rt, add), BREAK_LUA_OK);
+    ASSERT_EQ(break_lua_runtime_unref_function(rt, add), BREAK_LUA_INVALID);
+    ASSERT_EQ(free_fn_slots(rt), BREAK_LUA_MAX_FN_REFS);
+
+    ASSERT_EQ(break_lua_runtime_ref_function(rt, "fns", "triple", &triple), BREAK_LUA_OK);
+    memset(&value, 0, sizeof(value));
+    value.type = BREAK_LUA_TABLE_FUNCTION;
+    value.as.function_ref = triple;
+    ASSERT_EQ(break_lua_table_add(input, break_lua_table_root(input), "f", 1u, &value, &node),
+              BREAK_LUA_OK);
+    ASSERT_EQ(break_lua_runtime_call_table(rt, "fns", "apply", input, output), BREAK_LUA_OK);
+    node = named_child(output, break_lua_table_root(output), "v");
+    ASSERT_EQ(break_lua_table_node(output, node, &info), BREAK_LUA_OK);
+    ASSERT_FLOAT_EQ(info.value.as.n, 15.0, 1e-12);
+    ASSERT_EQ(break_lua_runtime_unref_function(rt, triple), BREAK_LUA_OK);
+    /* a released handle in an argument is rejected before Lua runs */
+    ASSERT_EQ(break_lua_runtime_call_table(rt, "fns", "apply", input, output),
+              BREAK_LUA_INVALID);
+    ASSERT_EQ(break_lua_table_node(output, node, &info), BREAK_LUA_OK);
+    ASSERT_FLOAT_EQ(info.value.as.n, 15.0, 1e-12);
+    ASSERT_EQ(lua_gettop((lua_State *)break_lua_test_lua_state(rt)), 0);
+    break_lua_table_destroy(output);
+    break_lua_table_destroy(input);
+    break_lua_runtime_destroy(rt);
+}
+
+/* A failed call keeps the previous output and releases every function it
+ * pinned: running out of handle slots, a later over-long string, and every
+ * allocation failure point. */
+TEST(table_call_function_pins_roll_back_on_failure)
+{
+    BreakLuaRuntime *rt = break_lua_runtime_create(NULL);
+    BreakLuaTable *input = break_lua_table_create(1u, 1u, 1u);
+    BreakLuaTable *output = break_lua_table_create(32u, 2u, 8u);
+    BreakLuaTableValue marker = number_value(99.0);
+    BreakLuaTableNodeInfo info;
+    u32 marker_id = 0u;
+    u64 budget;
+    bool saw_oom = false;
+    bool saw_ok = false;
+    ASSERT_NOT_NULL(rt);
+    ASSERT_NOT_NULL(input);
+    ASSERT_NOT_NULL(output);
+    ASSERT_EQ(break_lua_runtime_load_module(rt, "fns", kFunctions, strlen(kFunctions)),
+              BREAK_LUA_OK);
+    ASSERT_EQ(break_lua_table_add(output, break_lua_table_root(output), "m", 1u, &marker,
+                                  &marker_id),
+              BREAK_LUA_OK);
+    ASSERT_EQ(break_lua_runtime_call_table(rt, "fns", "many", input, output),
+              BREAK_LUA_OVERLOAD);
+    ASSERT_EQ(break_lua_table_count(output), 2u);
+    ASSERT_EQ(free_fn_slots(rt), BREAK_LUA_MAX_FN_REFS);
+    ASSERT_EQ(break_lua_runtime_call_table(rt, "fns", "then_too_long", input, output),
+              BREAK_LUA_OVERLOAD);
+    ASSERT_EQ(break_lua_table_count(output), 2u);
+    ASSERT_EQ(free_fn_slots(rt), BREAK_LUA_MAX_FN_REFS);
+    for (budget = 0u; budget < 64u && !saw_ok; budget++) {
+        BreakLuaError err;
+        break_lua_test_set_alloc_budget(budget);
+        err = break_lua_runtime_call_table(rt, "fns", "three", input, output);
+        break_lua_test_set_alloc_budget(BREAK_LUA_TEST_ALLOC_DISABLED);
+        if (err == BREAK_LUA_OK) {
+            saw_ok = true;
+            break;
+        }
+        ASSERT_EQ(err, BREAK_LUA_OOM);
+        saw_oom = true;
+        ASSERT_EQ(break_lua_table_count(output), 2u);
+        ASSERT_EQ(break_lua_table_node(output, marker_id, &info), BREAK_LUA_OK);
+        ASSERT_FLOAT_EQ(info.value.as.n, 99.0, 1e-12);
+        ASSERT_EQ(free_fn_slots(rt), BREAK_LUA_MAX_FN_REFS);
+        ASSERT_EQ(lua_gettop((lua_State *)break_lua_test_lua_state(rt)), 0);
+    }
+    ASSERT_TRUE(saw_oom);
+    ASSERT_TRUE(saw_ok);
+    ASSERT_EQ(break_lua_table_count(output), 4u);
+    ASSERT_EQ(free_fn_slots(rt), BREAK_LUA_MAX_FN_REFS - 3u);
+    break_lua_table_destroy(output);
+    break_lua_table_destroy(input);
+    break_lua_runtime_destroy(rt);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(table_create_validates_hard_limits);
     RUN_TEST(table_builder_enforces_depth_node_and_string_bounds_atomically);
     RUN_TEST(table_call_round_trips_nested_values_keys_and_host_handle);
     RUN_TEST(table_output_limits_and_cycles_preserve_previous_output);
     RUN_TEST(table_shared_references_expand_independently_and_followup_failure_is_atomic);
+    RUN_TEST(table_call_pins_function_values_as_callable_refs);
+    RUN_TEST(table_call_function_pins_roll_back_on_failure);
 TEST_MAIN_END()

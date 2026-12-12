@@ -23,6 +23,7 @@ typedef struct BreakLuaTableNode {
         bool b;
         f64 n;
         BreakLuaHostHandle handle;
+        u32 function_ref;
     } as;
 } BreakLuaTableNode;
 
@@ -131,7 +132,7 @@ static BreakLuaError break_lua_table_add_node(BreakLuaTable *table, u32 parent,
         return BREAK_LUA_INVALID;
     }
     if (value->type < BREAK_LUA_TABLE_NIL ||
-        value->type > BREAK_LUA_TABLE_HOST_HANDLE) {
+        value->type > BREAK_LUA_TABLE_FUNCTION) {
         return BREAK_LUA_INVALID;
     }
     if (table->count >= table->node_capacity) {
@@ -175,6 +176,9 @@ static BreakLuaError break_lua_table_add_node(BreakLuaTable *table, u32 parent,
         break;
     case BREAK_LUA_TABLE_HOST_HANDLE:
         node->as.handle = value->as.handle;
+        break;
+    case BREAK_LUA_TABLE_FUNCTION:
+        node->as.function_ref = value->as.function_ref;
         break;
     default:
         break;
@@ -247,6 +251,9 @@ BreakLuaError break_lua_table_node(const BreakLuaTable *table, u32 node,
     case BREAK_LUA_TABLE_HOST_HANDLE:
         out->value.as.handle = source->as.handle;
         break;
+    case BREAK_LUA_TABLE_FUNCTION:
+        out->value.as.function_ref = source->as.function_ref;
+        break;
     default:
         break;
     }
@@ -293,6 +300,16 @@ static BreakLuaError break_lua_table_push_node(lua_State *L,
             err = break_lua_push_value(L, &value);
             break;
         }
+        case BREAK_LUA_TABLE_FUNCTION: {
+            BreakLuaRuntime *runtime = *(BreakLuaRuntime **)lua_getextraspace(L);
+            u32 ref = source->as.function_ref;
+            if (ref >= BREAK_LUA_MAX_FN_REFS || !runtime->fn_ref_used[ref]) {
+                err = BREAK_LUA_INVALID;
+                break;
+            }
+            lua_rawgeti(L, LUA_REGISTRYINDEX, runtime->fn_refs[ref]);
+            break;
+        }
         default:
             err = BREAK_LUA_INVALID;
             break;
@@ -306,10 +323,36 @@ static BreakLuaError break_lua_table_push_node(lua_State *L,
     return BREAK_LUA_OK;
 }
 
+/* Pins the function on the top of the stack into a free handle slot; the
+ * slot is recorded in ctx only after luaL_ref returns, so an allocation
+ * error unwinding out of luaL_ref leaves nothing to release. */
+static BreakLuaError break_lua_table_pin_function(lua_State *L,
+                                                   BreakLuaTableOpCtx *ctx,
+                                                   u32 *out_ref)
+{
+    BreakLuaRuntime *runtime = *(BreakLuaRuntime **)lua_getextraspace(L);
+    u32 slot;
+    for (slot = 0u; slot < BREAK_LUA_MAX_FN_REFS; slot++) {
+        if (!runtime->fn_ref_used[slot]) {
+            break;
+        }
+    }
+    if (slot == BREAK_LUA_MAX_FN_REFS) {
+        return BREAK_LUA_OVERLOAD;
+    }
+    lua_pushvalue(L, -1);
+    runtime->fn_refs[slot] = luaL_ref(L, LUA_REGISTRYINDEX);
+    runtime->fn_ref_used[slot] = true;
+    ctx->pinned[ctx->pinned_count++] = slot;
+    *out_ref = slot;
+    return BREAK_LUA_OK;
+}
+
 static BreakLuaError break_lua_table_take_children(lua_State *L, int index,
-                                                    BreakLuaTable *result,
+                                                    BreakLuaTableOpCtx *ctx,
                                                     u32 parent)
 {
+    BreakLuaTable *result = ctx->result;
     BreakLuaError err = BREAK_LUA_OK;
     index = lua_absindex(L, index);
     lua_pushnil(L);
@@ -374,6 +417,14 @@ static BreakLuaError break_lua_table_take_children(lua_State *L, int index,
             value.as.handle = scalar.as.handle;
             break;
         }
+        case LUA_TFUNCTION:
+            value.type = BREAK_LUA_TABLE_FUNCTION;
+            err = break_lua_table_pin_function(L, ctx, &value.as.function_ref);
+            if (err != BREAK_LUA_OK) {
+                lua_pop(L, 1);
+                return err;
+            }
+            break;
         default:
             lua_pop(L, 1);
             return BREAK_LUA_FAILED;
@@ -386,7 +437,7 @@ static BreakLuaError break_lua_table_take_children(lua_State *L, int index,
                                       &value, &child);
         }
         if (err == BREAK_LUA_OK && value.type == BREAK_LUA_TABLE_TABLE) {
-            err = break_lua_table_take_children(L, -1, result, child);
+            err = break_lua_table_take_children(L, -1, ctx, child);
         }
         lua_pop(L, 1);
         if (err != BREAK_LUA_OK) {
@@ -410,7 +461,6 @@ void break_lua_table_call_impl(lua_State *L, BreakLuaTableOpCtx *ctx)
     int status;
     bool armed;
     BreakLuaError err;
-    u32 old_count;
     lua_rawgeti(L, LUA_REGISTRYINDEX, ctx->env_ref);
     lua_pushstring(L, ctx->function_name);
     lua_rawget(L, -2);
@@ -451,15 +501,14 @@ void break_lua_table_call_impl(lua_State *L, BreakLuaTableOpCtx *ctx)
         return;
     }
 
-    old_count = ctx->result->count;
+    ctx->old_count = ctx->result->count;
     break_lua_table_swap_storage(ctx->result);
+    ctx->swapped = true;
     break_lua_table_init_root(ctx->result->nodes);
     ctx->result->count = 1u;
-    err = break_lua_table_take_children(L, -1, ctx->result,
+    err = break_lua_table_take_children(L, -1, ctx,
                                         break_lua_table_root(ctx->result));
     if (err != BREAK_LUA_OK) {
-        break_lua_table_swap_storage(ctx->result);
-        ctx->result->count = old_count;
         ctx->hdr.status = err;
         lua_settop(L, base);
         return;
@@ -477,6 +526,7 @@ BreakLuaError break_lua_runtime_call_table(BreakLuaRuntime *runtime,
     BreakLuaTableOpCtx ctx;
     BreakLuaModule *module;
     BreakLuaError owner = break_lua_runtime_check_owner(runtime);
+    BreakLuaError err;
     usize name_len;
     usize fn_len;
     if (owner != BREAK_LUA_OK) {
@@ -501,5 +551,25 @@ BreakLuaError break_lua_runtime_call_table(BreakLuaRuntime *runtime,
     ctx.function_name = function_name;
     ctx.argument = argument;
     ctx.result = result;
-    return break_lua_op_run(runtime, &ctx.hdr);
+    err = break_lua_op_run(runtime, &ctx.hdr);
+    if (err != BREAK_LUA_OK) {
+        /* Also reached when an allocation error unwound the op: restore the
+         * previous output and release every handle this call pinned. */
+        u32 i;
+        if (ctx.swapped) {
+            break_lua_table_swap_storage(result);
+            result->count = ctx.old_count;
+        }
+        for (i = 0u; i < ctx.pinned_count; i++) {
+            BreakLuaFnRefOpCtx unref;
+            u32 slot = ctx.pinned[i];
+            memset(&unref, 0, sizeof(unref));
+            unref.hdr.op = BREAK_LUA_OP_UNREF_FN;
+            unref.lua_ref = runtime->fn_refs[slot];
+            (void)break_lua_op_run(runtime, &unref.hdr);
+            runtime->fn_ref_used[slot] = false;
+            runtime->fn_refs[slot] = LUA_NOREF;
+        }
+    }
+    return err;
 }

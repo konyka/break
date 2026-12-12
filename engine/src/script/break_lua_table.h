@@ -15,7 +15,12 @@ typedef enum BreakLuaTableValueType {
     BREAK_LUA_TABLE_NUMBER,
     BREAK_LUA_TABLE_STRING,
     BREAK_LUA_TABLE_TABLE,
-    BREAK_LUA_TABLE_HOST_HANDLE
+    BREAK_LUA_TABLE_HOST_HANDLE,
+    /* A Lua function as a function-reference handle (the same slots as
+     * break_lua_runtime_ref_function): call it with
+     * break_lua_runtime_call_ref, release it with
+     * break_lua_runtime_unref_function. */
+    BREAK_LUA_TABLE_FUNCTION
 } BreakLuaTableValueType;
 
 typedef struct BreakLuaTableValue {
@@ -28,6 +33,7 @@ typedef struct BreakLuaTableValue {
             u32 len;
         } s;
         BreakLuaHostHandle handle;
+        u32 function_ref;
     } as;
 } BreakLuaTableValue;
 
@@ -60,6 +66,14 @@ BreakLuaError break_lua_table_add_index(BreakLuaTable *table, u32 parent,
 BreakLuaError break_lua_table_node(const BreakLuaTable *table, u32 node,
                                    BreakLuaTableNodeInfo *out);
 
+/* Calls a module function with `argument` as its single table argument and
+ * reads the returned table into `result`. A FUNCTION node in `argument` must
+ * name a pinned handle (INVALID otherwise, before Lua runs) and reaches Lua
+ * as that function. Every function value in the returned table is pinned
+ * into a new handle that the caller owns and must release; handles held by
+ * the previous `result` are not released by the call. On any failure the
+ * previous `result` is kept and every handle the call pinned is released
+ * (OVERLOAD when the handle slots run out). */
 BreakLuaError break_lua_runtime_call_table(BreakLuaRuntime *runtime,
                                             const char *module_name,
                                             const char *function_name,

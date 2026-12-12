@@ -92,8 +92,18 @@
 参考 `CScriptSystem::ToAny`（`CryScriptSystem/ScriptSystem.cpp:1539-1595`）把 Lua 值转成 `ScriptAnyValue`：nil/boolean/number/string 直接转换（number 截成 float），lightuserdata 转成 `ANY_THANDLE`，table 与 userdata 都转成 `ANY_TTABLE` 并附着为表对象，function 经 `lua_ref` 转成 `ANY_TFUNCTION` 引用；`LUA_TTHREAD` 和其它类型返回 false。表遍历 `CScriptTable::MoveNext`（`ScriptTable.cpp:427-470`）用 `PopAny` 取值，取值失败时把结果当作遍历结束并 `EndIteration`。
 
 因此“遇到不支持的类型就失败”本身与参考一致（coroutine/thread 在参考里同样转换失败）。差异在支持的范围：
-- 参考接受 function 值（成为可调用引用）；Break 的 `break_lua_runtime_call_table` 遇到 function 值返回 `FAILED`，只有按模块名/函数名的 `break_lua_runtime_ref_function` 能固定函数引用。
+- 参考接受 function 值（成为可调用引用）。Break 已对齐（见下节）：表中的 function 值成为函数引用句柄。
 - 参考把非 host 的 userdata 当表；Break 只接受自己的 host 句柄 userdata，其它 userdata 返回 `FAILED`。
 - 参考 number 存为 float；Break 存 f64，精度更高，大于 2^24 的整数在参考里会丢精度。
 - 参考遍历中途取值失败只是提前结束遍历（已取得的项保留）；Break 整个调用失败且输出表保持调用前内容。
-这些是已核实的行为差异，尚未对齐：对齐 function 值需要新增表值类型与引用生命周期，单独设计。
+其余几项是已核实的行为差异，尚未对齐。
+
+### 后续：表中的 function 值
+
+对应参考 `ToAny` 对 `LUA_TFUNCTION` 的 `lua_ref`。`BreakLuaTableValueType` 新增 `BREAK_LUA_TABLE_FUNCTION`，值是函数引用句柄（与 `break_lua_runtime_ref_function` 共用 16 个槽位）：
+
+- 返回表里的每个 function 值都固定到一个新句柄，调用方持有，用 `break_lua_runtime_call_ref` 调用、`break_lua_runtime_unref_function` 释放；同一个函数出现两次得到两个句柄。
+- 参数表里的 FUNCTION 节点必须是已固定的句柄，否则在 Lua 运行前返回 `INVALID`；有效句柄以原函数压入 Lua。
+- 调用失败时保留旧输出，并释放本次已固定的全部句柄：槽位用尽返回 `OVERLOAD`，后续字符串超长、分配失败（包括 `luaL_ref` 内部的分配错误展开整个 op）都不泄漏槽位。旧输出持有的句柄不由新调用释放。
+
+与参考的差异：参考的引用由脚本表对象的生命周期管理，Break 的句柄要调用方显式释放，且同时最多 16 个。证据为 **unit**：`table_call_pins_function_values_as_callable_refs` 与 `table_call_function_pins_roll_back_on_failure`（逐次分配失败注入到成功为止）先编译失败 RED，`test_break_lua_table` 7/7；三项变异（失败不释放句柄、失败不恢复旧输出、参数不检查已释放句柄）RED 后恢复。

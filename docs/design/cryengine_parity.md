@@ -826,3 +826,7 @@ Break 新增 `break_combat_session_revive(session, target)`：目标必须在实
 Break 新增 `break_kernel_inventory_clear(kernel, entity)`：该 Actor 所有备弹归零，已装备武器和弹匣余弹一起丢弃（不退回备弹）。`break_combat_session_revive` 在 kernel 复活后调用它；Actor 仍活着或不在实体映射中时不清空。core_app 的 Chaser 没有物品，行为不变；出生装备的重新发放没有实现。
 
 证据为 **unit**：`inventory_clear_drops_reserves_and_the_equipped_weapon` 先编译失败 RED，`test_break_kernel_weapons` 25/25；Session 复活用例补"目标备弹 5 → 复活后 0，射手弹匣仍 31；活着时被拒且备弹保持 5"，在实现前 RED，之后 57/57。三项变异（去掉武器清空、去掉备弹清空、Session 不调用清空）均 RED 后恢复。
+
+## 2026-12-13 实测：Lua 表中的 function 值
+
+参考 `CScriptSystem::ToAny` 把 function 经 `lua_ref` 转成 `ANY_TFUNCTION`。Break 的 `break_lua_runtime_call_table` 此前遇到 function 值整体失败，现在把它固定为函数引用句柄（`BREAK_LUA_TABLE_FUNCTION`），参数方向也可传入。句柄由调用方显式释放，上限 16 个，这一点与参考的对象生命周期管理不同。详见 `lua_debug_binding.md`“表中的 function 值”。证据为 **unit**，`test_break_lua_table` 7/7，三项变异 RED 后恢复。
