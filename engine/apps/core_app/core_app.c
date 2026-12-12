@@ -1224,8 +1224,26 @@ static bool app_chaser_sees_user(void *user, Vec3 from, Vec3 to) {
                : true;
 }
 
+static BreakRuntimeError app_trace_chaser(CoreApp *app, u32 tick) {
+    const CoreLevel *level = app->level;
+    return app_trace(app,
+        "COREAPPTRACE version=1 event=sim tick=%u generation=%" PRIu64
+        " chaser_x=%.9g chaser_z=%.9g nav_version=%u path_current=%u\n",
+        tick, level->generation, (double)level->chaser_position.e[0],
+        (double)level->chaser_position.e[2], break_ai_nav_version(level->ai),
+        break_ai_path_is_current(level->ai, &level->chase_path) ? 1u : 0u);
+}
+
+/* A dead Chaser is a disabled AI agent: it keeps its last position and no
+ * longer perceives, plans or steers. */
 static BreakRuntimeError app_tick_chaser(CoreApp *app, u32 tick) {
     CoreLevel *level = app->level;
+    i32 chaser_health = 0;
+    if (break_kernel_combat_health(level->actor_runtime, level->chaser, &chaser_health) !=
+        BREAK_KERNEL_OK) {
+        return BREAK_RUNTIME_STALE;
+    }
+    if (chaser_health <= 0) return app_trace_chaser(app, tick);
     Vec3 user_position;
     BreakRuntimeError result = core_app_simulation_user_position(level->simulation,
                                                                    &user_position);
@@ -1310,13 +1328,7 @@ static BreakRuntimeError app_tick_chaser(CoreApp *app, u32 tick) {
         }
         level->wall_removed = true;
     }
-    (void)tick;
-    return app_trace(app,
-        "COREAPPTRACE version=1 event=sim tick=%u generation=%" PRIu64
-        " chaser_x=%.9g chaser_z=%.9g nav_version=%u path_current=%u\n",
-        tick, level->generation, (double)level->chaser_position.e[0],
-        (double)level->chaser_position.e[2], break_ai_nav_version(level->ai),
-        break_ai_path_is_current(level->ai, &level->chase_path) ? 1u : 0u);
+    return app_trace_chaser(app, tick);
 }
 
 static BreakRuntimeError stage_ai(CoreLevel *candidate) {

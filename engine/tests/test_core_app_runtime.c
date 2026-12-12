@@ -2991,6 +2991,151 @@ TEST(level_users_invalid_entries_are_dropped_and_not_recorded) {
     (void)remove(record_path);
 }
 
+typedef struct ChaserDeathProbe {
+    bool kill;
+    bool killed;
+    BreakKernelError kill_result;
+    bool died;
+    u32 bind_calls;
+    u32 unbind_calls;
+} ChaserDeathProbe;
+
+static bool chaser_death_bind(void *user, const CoreAppCombatBinding *binding) {
+    ChaserDeathProbe *probe = (ChaserDeathProbe *)user;
+    probe->bind_calls++;
+    if (probe->kill && !probe->killed) {
+        BreakKernelDamage damage = {binding->user, binding->chaser, 1u,
+                                    (u32)BREAK_KERNEL_DEFAULT_HEALTH};
+        BreakKernelDamageResult outcome;
+        memset(&outcome, 0, sizeof(outcome));
+        probe->kill_result = break_kernel_combat_apply_damage(binding->actors, &damage, &outcome);
+        probe->died = outcome.died;
+        probe->killed = true;
+    }
+    return true;
+}
+
+static void chaser_death_unbind(void *user, u64 level_generation) {
+    ChaserDeathProbe *probe = (ChaserDeathProbe *)user;
+    (void)level_generation;
+    probe->unbind_calls++;
+}
+
+/* Collects event=sim chaser positions by tick from the run's trace. */
+static u32 chaser_death_positions(const char *trace_path, f64 *xs, f64 *zs, u32 cap) {
+    char line[1024];
+    u32 last = 0u;
+    FILE *trace = fopen(trace_path, "rb");
+    if (!trace) return 0u;
+    while (fgets(line, (int)sizeof(line), trace)) {
+        const char *sim = strstr(line, "event=sim tick=");
+        unsigned tick = 0u;
+        unsigned long long generation = 0u;
+        double x = 0.0;
+        double z = 0.0;
+        if (!sim || sscanf(sim, "event=sim tick=%u generation=%llu chaser_x=%lf chaser_z=%lf",
+                           &tick, &generation, &x, &z) != 4) {
+            continue;
+        }
+        if (tick == 0u || tick >= cap || generation != 1u) continue;
+        xs[tick] = x;
+        zs[tick] = z;
+        if (tick > last) last = tick;
+    }
+    fclose(trace);
+    return last;
+}
+
+static void chaser_death_run(ChaserDeathProbe *probe, f64 *xs, f64 *zs, u32 cap,
+                             u32 *out_last, BreakRuntimeError *out_result, int *out_exit_code) {
+    static const char scenario_text[] =
+        "core-app-scenario 1\n"
+        "seed 12648430\n"
+        "fixed-dt-ns 16666667\n"
+        "1 level\n"
+        "1 key w 1\n"
+        "40 quit\n";
+    char scenario_path[512];
+    char trace_path[512];
+    FILE *scenario_file;
+    CoreAppNetworkHooks hooks;
+    CoreAppConfig config;
+    memset(&hooks, 0, sizeof(hooks));
+    memset(&config, 0, sizeof(config));
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_chaser_death_scenario");
+    test_tmp(trace_path, sizeof(trace_path), "core_app_chaser_death_trace");
+    (void)remove(scenario_path);
+    (void)remove(trace_path);
+    scenario_file = fopen(scenario_path, "wb");
+    ASSERT_NOT_NULL(scenario_file);
+    ASSERT_TRUE(fputs(scenario_text, scenario_file) >= 0);
+    ASSERT_EQ(fclose(scenario_file), 0);
+    hooks.user = probe;
+    hooks.start = level_user_probe_start;
+    hooks.tick = half_world_network_tick;
+    hooks.stop_admission = half_world_network_noop;
+    hooks.stop_producers = half_world_network_noop;
+    hooks.drain = half_world_network_noop;
+    hooks.destroy = level_user_probe_destroy;
+    hooks.combat_bind = chaser_death_bind;
+    hooks.combat_unbind = chaser_death_unbind;
+    config.render_mode = CORE_APP_RENDER_RECORD;
+    config.audio_mode = CORE_APP_AUDIO_RECORD;
+    config.fixed_step = true;
+    config.network = true;
+    config.network_hooks = &hooks;
+    config.combat = true;
+    config.asset_root = CORE_APP_SOURCE_ASSET_DIR;
+    config.scenario_path = scenario_path;
+    config.trace_path = trace_path;
+    *out_result = core_app_run(&config, out_exit_code);
+    *out_last = chaser_death_positions(trace_path, xs, zs, cap);
+    (void)remove(scenario_path);
+    (void)remove(trace_path);
+}
+
+/* A dead AI agent is disabled, so the Chaser stops chasing once its Actor
+ * health reaches zero. The living control run proves the same window does
+ * move. */
+TEST(dead_chaser_stops_chasing) {
+    f64 alive_x[64];
+    f64 alive_z[64];
+    f64 dead_x[64];
+    f64 dead_z[64];
+    ChaserDeathProbe alive;
+    ChaserDeathProbe dead;
+    BreakRuntimeError result;
+    int exit_code = 0;
+    u32 last = 0u;
+    memset(alive_x, 0, sizeof(alive_x));
+    memset(alive_z, 0, sizeof(alive_z));
+    memset(dead_x, 0, sizeof(dead_x));
+    memset(dead_z, 0, sizeof(dead_z));
+    memset(&alive, 0, sizeof(alive));
+    memset(&dead, 0, sizeof(dead));
+    chaser_death_run(&alive, alive_x, alive_z, 64u, &last, &result, &exit_code);
+    ASSERT_EQ(result, BREAK_RUNTIME_OK);
+    ASSERT_EQ(exit_code, 0);
+    ASSERT_EQ(last, 39u);
+    ASSERT_TRUE(alive.bind_calls >= 39u);
+    ASSERT_TRUE(alive_x[39] != alive_x[1] || alive_z[39] != alive_z[1]);
+
+    dead.kill = true;
+    chaser_death_run(&dead, dead_x, dead_z, 64u, &last, &result, &exit_code);
+    ASSERT_EQ(result, BREAK_RUNTIME_OK);
+    ASSERT_EQ(exit_code, 0);
+    ASSERT_EQ(last, 39u);
+    ASSERT_TRUE(dead.killed);
+    ASSERT_EQ(dead.kill_result, BREAK_KERNEL_OK);
+    ASSERT_TRUE(dead.died);
+    ASSERT_TRUE(dead.unbind_calls >= 1u);
+    ASSERT_TRUE(dead_x[1] == alive_x[1] && dead_z[1] == alive_z[1]);
+    for (u32 tick = 2u; tick <= 39u; ++tick) {
+        ASSERT_TRUE(dead_x[tick] == dead_x[1]);
+        ASSERT_TRUE(dead_z[tick] == dead_z[1]);
+    }
+}
+
 TEST(level_users_replay_requires_network_off) {
     LevelUserProbe probe;
     LevelUserRunConfig run;
@@ -3340,6 +3485,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(level_users_zero_intents_matches_the_plain_trace);
     RUN_TEST(level_users_character_callback_runs_after_real_apply);
     RUN_TEST(level_users_record_replays_to_the_same_trace);
+    RUN_TEST(dead_chaser_stops_chasing);
     RUN_TEST(level_users_invalid_entries_are_dropped_and_not_recorded);
     RUN_TEST(level_users_replay_requires_network_off);
     RUN_TEST(level_users_record_requires_the_hook_pair);
