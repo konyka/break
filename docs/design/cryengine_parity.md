@@ -798,3 +798,9 @@ core_app 启用散布时注册 `shooter_spread_state`：`CoreAppCombatBinding.us
 Break 新增 `break_combat_session_revive(session, target)`：目标必须在实体映射中（否则 STALE，kernel 不变），kernel `break_kernel_combat_revive` 恢复满血并推进 combat transaction（活着返回 REJECTED），随后发出 REVIVE 事件（weapon 0、source 0、target 为目标 id、health 为满血、事件 id 继续递增）。客户端镜像早已能接收 REVIVE（`core_app_remote_combat.c`），此前只有 canonical 测试对端会发。证据为 **source-derived + unit**：`revive_restores_a_dead_target_and_emits_revive` 先编译失败 RED，`test_break_combat_session` 57/57；三项变异（target 置 0、transaction 置 0、跳过映射检查）RED 后恢复，第三项最初未被抓到，补了“kernel 中存在但映射中没有的死亡 Actor”用例后 RED。
 
 未交付：core_app 没有复活规则（谁、何时触发，参考的 2.5 s 与重生点选择）、位置与朝向重置、库存清空、退出载具；生产服务端到生产客户端的 REVIVE 回路 NOT RUN。
+
+### 后续：core_app 自动复活规则
+
+`core_app --combat-auto-revive`（需 `--combat`，默认关）：combat runtime 在 DEATH 事件指向 Chaser 时记下当前 tick，此后第一个距死亡超过 150 tick（60 Hz 下 2.5 s，对应参考 `InstantAction.Server:RequestRevive` 的 `_time - death_time > 2.5`）的 combat tick 调用 `break_combat_session_revive`，恢复满血、写回 Aspect 并广播 REVIVE；换关卡（unbind）清除死亡状态。参考的复活由客户端请求或旁观模式切换触发，Break 由服务端计时直接触发，这一点不同；重生点选择、位置朝向重置、清空库存、退出载具都未实现，Chaser 复活后留在死亡位置。
+
+证据为 **unit + component**：`runtime_auto_revive_revives_the_chaser_after_two_and_a_half_seconds`（第 150 tick 仍为 -5，第 151 tick 为满血且 Aspect 一致；关闭时保持 -5）先编译失败 RED，`test_core_app_combat` 29/29；两项变异（`>` 改 `>=`、忽略开关）RED 后恢复；help 合同先 RED 后 GREEN。生产服务端到生产客户端的 REVIVE 真实回路仍 NOT RUN。

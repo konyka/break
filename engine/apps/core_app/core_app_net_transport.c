@@ -429,6 +429,7 @@ struct CoreAppNetTransport {
     f32 projectile_damage_drop_per_meter;
     f32 projectile_damage_drop_min_distance;
     bool combat_weapon_spread;
+    bool combat_auto_revive;
     u64 combat_spread_seed;
     CoreAppCombatRuntime *combat_runtime;
     BreakConnectionKey combat_keys[CORE_APP_NET_MAX_CONNECTIONS];
@@ -4001,7 +4002,8 @@ static BreakRuntimeError net_start(void *user, FILE *trace) {
                                                    t->projectile_damage_drop_per_meter,
                                                    t->projectile_damage_drop_min_distance,
                                                    t->combat_weapon_spread,
-                                                   t->combat_spread_seed};
+                                                   t->combat_spread_seed,
+                                                   t->combat_auto_revive};
         t->combat_runtime = core_app_combat_create(&combat_transport);
         if (!t->combat_runtime) goto fail;
     }
@@ -4586,6 +4588,7 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
         ((config->combat_weapon_spread || config->combat_spread_seed != 0u) &&
          !config->combat) ||
         (config->combat_spread_seed != 0u && !config->combat_weapon_spread) ||
+        (config->combat_auto_revive && !config->combat) ||
         (config->combat && !config->aspect_replication) ||
         (config->level_users && (!config->world_replication || !config->prediction)) ||
         (config->prediction_anonymous && (!config->world_replication || !config->prediction)) ||
@@ -4618,6 +4621,7 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
     t->projectile_damage_drop_per_meter = config->projectile_damage_drop_per_meter;
     t->projectile_damage_drop_min_distance = config->projectile_damage_drop_min_distance;
     t->combat_weapon_spread = config->combat_weapon_spread;
+    t->combat_auto_revive = config->combat_auto_revive;
     t->combat_spread_seed = config->combat_spread_seed;
     t->world_replication = config->world_replication;
     t->world_use_legacy_publish = config->world_use_legacy_publish;

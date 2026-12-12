@@ -32,6 +32,9 @@ typedef struct CoreAppCombatTransport {
      * combat tick; spread_seed seeds the Session's spread offsets. */
     bool weapon_spread;
     u64 spread_seed;
+    /* Revives the Chaser more than 2.5 s after its death (the reference
+     * InstantAction RequestRevive threshold) and announces it with REVIVE. */
+    bool auto_revive;
 } CoreAppCombatTransport;
 
 typedef struct CoreAppCombatStats {

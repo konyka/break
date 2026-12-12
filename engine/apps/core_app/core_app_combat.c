@@ -290,6 +290,9 @@ struct CoreAppCombatRuntime {
     Vec3 chaser_position;
     f32 user_in_air;
     bool user_in_vehicle;
+    u64 current_tick;
+    u64 chaser_death_tick;
+    bool chaser_dead;
     PhysicsBodyHandle proxies[2];
     u64 level_generation;
     u64 aspect_errors;
@@ -550,6 +553,11 @@ static bool runtime_write_aspect(CoreAppCombatRuntime *runtime, Entity entity) {
 
 static void runtime_emit(void *user, const BreakCombatEvent *event) {
     CoreAppCombatRuntime *runtime = (CoreAppCombatRuntime *)user;
+    if (event->kind == BREAK_COMBAT_EVENT_DEATH && event->target != 0u &&
+        event->target == break_aspect_aoi_id(runtime->transport.aspect_objects[1])) {
+        runtime->chaser_dead = true;
+        runtime->chaser_death_tick = runtime->current_tick;
+    }
     if (event->target != 0u) {
         u32 world_key = 0u;
         Entity target = ENTITY_NULL;
@@ -728,8 +736,11 @@ void core_app_combat_close(CoreAppCombatRuntime *runtime, BreakConnectionKey con
     (void)break_combat_session_close(runtime->session, connection);
 }
 
+#define CORE_APP_COMBAT_REVIVE_TICKS 150u
+
 bool core_app_combat_tick(CoreAppCombatRuntime *runtime, u64 tick) {
     if (!runtime || !runtime->bound || tick == 0u) return false;
+    runtime->current_tick = tick;
     if (runtime->projectiles && tick > UINT64_MAX / CORE_APP_FIXED_DT_NS) return false;
     u64 frame_start_ns = runtime->projectiles ? tick * CORE_APP_FIXED_DT_NS : 0u;
     runtime->tick_ok = true;
@@ -785,6 +796,15 @@ bool core_app_combat_tick(CoreAppCombatRuntime *runtime, u64 tick) {
             BREAK_KERNEL_OK) {
         runtime->tick_ok = false;
     }
+    if (runtime->tick_ok && runtime->transport.auto_revive && runtime->chaser_dead &&
+        tick > runtime->chaser_death_tick &&
+        tick - runtime->chaser_death_tick > CORE_APP_COMBAT_REVIVE_TICKS) {
+        if (break_combat_session_revive(runtime->session, runtime->chaser) == BREAK_KERNEL_OK) {
+            runtime->chaser_dead = false;
+        } else {
+            runtime->tick_ok = false;
+        }
+    }
     return runtime->tick_ok;
 }
 
@@ -818,6 +838,8 @@ void core_app_combat_unbind(CoreAppCombatRuntime *runtime, u64 level_generation)
     runtime->inherited_velocity = vec3(0, 0, 0);
     runtime->user_in_air = 0.0f;
     runtime->user_in_vehicle = false;
+    runtime->chaser_dead = false;
+    runtime->chaser_death_tick = 0u;
     runtime->previous_user_position = vec3(0, 0, 0);
     runtime->has_previous_user_position = false;
 }

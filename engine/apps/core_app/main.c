@@ -102,6 +102,7 @@ static void print_help(void) {
          "  --combat-projectile-damage-drop-min-distance F (requires --combat-projectile)\n"
          "  --combat-weapon-spread (requires --combat; reference rifle spread)\n"
          "  --combat-weapon-spread-seed N (requires --combat-weapon-spread)\n"
+         "  --combat-auto-revive (requires --combat; revive the Chaser 2.5 s after death)\n"
          "  --help");
 }
 
@@ -605,6 +606,13 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
             net_config.combat_projectile = true;
             net_option_seen = true;
 #endif
+        } else if (strcmp(argv[i], "--combat-auto-revive") == 0) {
+#if CORE_APP_NET_TRANSPORT
+            net_config.combat_auto_revive = true;
+            net_option_seen = true;
+#else
+            return cli_error("--combat-auto-revive is unavailable in this build");
+#endif
         } else if (strcmp(argv[i], "--combat-weapon-spread") == 0) {
             spread_option_seen = true;
 #if CORE_APP_NET_TRANSPORT
@@ -939,6 +947,10 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
         return cli_error("--combat-weapon-spread requires --combat");
     if (projectile_option_seen && !net_config.combat)
         return cli_error("--combat-projectile requires --combat");
+#if CORE_APP_NET_TRANSPORT
+    if (net_config.combat_auto_revive && !net_config.combat)
+        return cli_error("--combat-auto-revive requires --combat");
+#endif
     if (net_config.combat && (!config.network || !net_config.aspect_replication))
         return cli_error("--combat requires --network --aspect-replication");
     if (net_option_seen && !config.network)

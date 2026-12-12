@@ -146,6 +146,7 @@ typedef struct CoreAppNetTransportConfig {
     f32 projectile_damage_drop_min_distance;
     /* Reference rifle spread on the User's weapon; requires combat. */
     bool combat_weapon_spread;
+    bool combat_auto_revive;
     u64 combat_spread_seed;
 } CoreAppNetTransportConfig;
 

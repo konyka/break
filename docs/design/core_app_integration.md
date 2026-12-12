@@ -3092,3 +3092,5 @@ Chaser 位置同时是 object 1 皮肤资源的内容，冻结后不再触发 re
 `--ai-occupancy-steering`（默认关）：Chaser 在既有转向之后用参考径向占用图绕开 User，见 `ai_dynamic.md` 2026-12-13“core_app Chaser 接入占用图转向”。
 
 散布载具座位：启用散布时，combat runtime 经 `CoreAppCombatBinding.user_in_vehicle`（`level->vehicle.occupied`）向 Session 报告 User 是否在载具中，在载具中时散布不按空中计。
+
+`--combat-auto-revive`（需 `--combat`，默认关）：Chaser 死亡超过 150 tick 后由服务端复活并广播 REVIVE，见 `cryengine_parity.md`“core_app 自动复活规则”。

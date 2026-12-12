@@ -1055,6 +1055,73 @@ TEST(runtime_spread_state_reports_bound_vehicle_seat) {
     runtime_fixture_destroy(&fixture);
 }
 
+/* InstantAction.Server:RequestRevive revives a dead actor once it has been
+ * dead for more than 2.5 s. With auto_revive the runtime revives the Chaser
+ * on the first combat tick more than 150 ticks (2.5 s at 60 Hz) after its
+ * death, restoring full health and the Aspect; without it the Chaser stays
+ * dead. */
+static void revive_run(bool auto_revive, i32 *health_at_150, i32 *health_at_151,
+                       u32 *out_ok) {
+    RuntimeFixture fixture;
+    *out_ok = 0u;
+    if (!runtime_fixture_init(&fixture)) {
+        runtime_fixture_destroy(&fixture);
+        return;
+    }
+    core_app_combat_destroy(fixture.runtime);
+    fixture.transport.auto_revive = auto_revive;
+    fixture.runtime = core_app_combat_create(&fixture.transport);
+    CoreAppCombatBinding binding = {
+        .actors = fixture.kernel, .physics = fixture.physics, .user = fixture.user,
+        .chaser = fixture.chaser, .level_generation = COMBAT_LEVEL
+    };
+    if (!fixture.runtime || !core_app_combat_bind(fixture.runtime, &binding) ||
+        !core_app_combat_open(fixture.runtime, COMBAT_CONNECTION)) {
+        runtime_fixture_destroy(&fixture);
+        return;
+    }
+    u32 death_tick = 0u;
+    for (u32 sequence = 1u; sequence <= 15u; ++sequence) {
+        if (!runtime_deliver(&fixture, sequence, sequence, sequence) ||
+            !core_app_combat_tick(fixture.runtime, sequence)) {
+            runtime_fixture_destroy(&fixture);
+            return;
+        }
+    }
+    i32 health = 1;
+    (void)break_kernel_combat_health(fixture.kernel, fixture.chaser, &health);
+    if (health > 0) {
+        runtime_fixture_destroy(&fixture);
+        return;
+    }
+    death_tick = 15u;
+    for (u32 tick = death_tick + 1u; tick <= death_tick + 151u; ++tick) {
+        if (!core_app_combat_tick(fixture.runtime, tick)) {
+            runtime_fixture_destroy(&fixture);
+            return;
+        }
+        if (tick == death_tick + 150u)
+            (void)break_kernel_combat_health(fixture.kernel, fixture.chaser, health_at_150);
+    }
+    (void)break_kernel_combat_health(fixture.kernel, fixture.chaser, health_at_151);
+    *out_ok = runtime_health(&fixture, 1u) == *health_at_151 ? 1u : 2u;
+    runtime_fixture_destroy(&fixture);
+}
+
+TEST(runtime_auto_revive_revives_the_chaser_after_two_and_a_half_seconds) {
+    i32 before = 0;
+    i32 after = 0;
+    u32 ok = 0u;
+    revive_run(true, &before, &after, &ok);
+    ASSERT_EQ(ok, 1u);
+    ASSERT_EQ(before, -5);
+    ASSERT_EQ(after, BREAK_KERNEL_DEFAULT_HEALTH);
+    revive_run(false, &before, &after, &ok);
+    ASSERT_EQ(ok, 1u);
+    ASSERT_EQ(before, -5);
+    ASSERT_EQ(after, -5);
+}
+
 /* Without the option the weapon keeps zero spread, so existing loopbacks
  * stay bit-identical. */
 TEST(runtime_weapon_spread_is_off_by_default) {
@@ -1159,6 +1226,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(runtime_hitscan_spread_uses_measured_user_velocity);
     RUN_TEST(runtime_spread_uses_bound_user_in_air_time);
     RUN_TEST(runtime_spread_state_reports_bound_vehicle_seat);
+    RUN_TEST(runtime_auto_revive_revives_the_chaser_after_two_and_a_half_seconds);
     RUN_TEST(runtime_projectile_delays_hit_and_preserves_pending_state);
     RUN_TEST(runtime_projectile_damage_drop_clamps_real_capsule_damage);
     RUN_TEST(runtime_projectile_world_wall_blocks_then_reuses_capacity);

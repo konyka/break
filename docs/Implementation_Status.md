@@ -16786,3 +16786,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **内容**：`break_combat_session_revive` 复活死亡 Actor 并发出 REVIVE。core_app 规则与生产回路未做。
 - **TDD**：新用例先 RED，`test_break_combat_session` 57/57；三项有效变异 RED 后恢复。
 - **fresh 门禁**（代码 HEAD `3ecf3870`）：未过滤 **683 = 679 PASS + 4 SKIP + 0 FAIL（411.7 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **37/37**；ASan+UBSan/LSan `test_break_combat_session` **57/57**。首个实现提交 `986e0055` 的注释含命名合同禁止的名字，`test_repo_naming_contract` 失败，已由 `3ecf3870` 改正。TSan **NOT RUN**；CI **NOT RUN**。
+
+## core_app 自动复活规则（2026-12-13，实现与本地验证完成；fresh 门禁与推送 PENDING）
+
+- **内容**：`--combat-auto-revive`，Chaser 死亡超过 150 tick 后服务端复活并广播 REVIVE。重生点、位置、库存、载具与生产回路未做。
+- **TDD**：component 用例与 help 合同先 RED；`test_core_app_combat` 29/29；两项变异 RED 后恢复。
