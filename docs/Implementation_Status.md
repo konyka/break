@@ -16629,3 +16629,9 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **保留**：随机序列不同于参考引擎随机函数；无 stance/角速度/双持/zoom；hitscan 与未注册继承速度回调时速度项按 0；recoil max≤0 的 ResetRecoil 与按需更新未建模；core_app 未启用与未每帧推进散布，生产回路无散布证据。
 - **复审**：修复后 scoped 复审 Ready（另修正规格中两处随机函数措辞）。
 - **fresh 门禁**（代码 HEAD `322168a3`）：未过滤 **675 = 671 PASS + 4 SKIP + 0 FAIL（390.0 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同，不计 PASS；fuzz **36/36**；ASan+UBSan/LSan `test_break_kernel_weapons`、`test_break_combat_session`、`test_break_kernel_projectile`、`test_break_kernel_combat`、`test_core_app_combat`、两个 combat loopback 与 lethal **8/8**；Snowflake no-tests `core_app` 构建通过。TSan **NOT RUN**；CI **NOT RUN**；macOS/Windows 实体机 NOT RUN。
+
+## core_app 启用武器散布（2026-12-12，实现与本地验证完成；评审、fresh 门禁与推送 PENDING）
+
+- **提交**：`2cd278d9`。新增 `--combat-weapon-spread` 与 `--combat-weapon-spread-seed N`，User/Chaser 武器取 SCAR 散布参数，每个 combat tick 推进 User 散布；默认关闭。
+- **测试**：`test_core_app_combat` 25/25；`test_core_app_target_contract`；真实两进程 `test_core_app_network_combat_spread`（seed 710，两发 hitscan 偏离 1.0468°/1.1376°，在参考上界内）连续 3 次通过；两项变异 RED 后恢复 GREEN。
+- **CI**：Snowflake 选择 51→52（`test_ci_execution_semantics` 先改合同实际 RED）。macOS 52 仅配置。

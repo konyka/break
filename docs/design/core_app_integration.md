@@ -3074,3 +3074,9 @@ core_app --network --connect 127.0.0.1:PORT --world-replication \
 Chaser 位置同时是 object 1 皮肤资源的内容，冻结后不再触发 reload，因此 combat 模式下死亡 tick 之后的 slot 1 reload 完成行、skinned `version` 和共享 `request` 编号会与离线运行不同。`test_core_app_network.cmake` 的 `combat`、`combat_projectile`、`combat_projectile_drop`、`combat_projectile_lifecycle` 四种模式原先要求联网与离线 trace 完全相同，现改用 `expect_dead_chaser_trace`：generation-1 sim tick 序列相同；Chaser 冻结 tick 之前的全部行与离线逐字节相同；之后 Chaser 位置每行都等于最后一个活着的值，去掉上述差异（只对 resource 完成行去掉 `request`）后其余行必须相同。其它 MODE 的“联网与离线 trace 相同”断言不变。
 
 这同时修复了 `test_core_app_network_remote_projectile_production_lethal` 的偶发失败：之前死亡 Chaser 继续移动，偶尔离开第 16 发的路径，弹丸撞动态墙后 RETIRE 为 BLOCKED。证据和 Cry 参考见 `docs/design/cryengine_parity.md` 的 `CRY-AI-DEAD-AGENT-001`。
+
+## 补充（2026-12-12）：`--combat-weapon-spread` 参考步枪散布
+
+正式 `core_app` 新增 `--combat-weapon-spread`（要求 `--combat`）与 `--combat-weapon-spread-seed N`（要求前者，十进制无符号整数，支持分离值和 `=N`）。开启后 User 与 Chaser 的 combat 武器取参考 `SCAR.xml` 的散布参数：min 1.5°、max 3°、attack 0.8°、speed_m 1.5、recoil decay 1.25 s；`core_app_combat_tick` 在 Session pump 之后对 User 调用 `break_kernel_weapon_spread_update(CORE_APP_FIXED_DT)`，种子写入 `BreakCombatSessionConfig.spread_seed`。字段追加在 `CoreAppCombatTransport` 与 `CoreAppNetTransportConfig` 尾部；transport 校验拒绝没有 combat 的散布配置和没有散布的非零种子。默认关闭，既有 combat/projectile loopback 不变。无 transport 构建返回 `--combat-weapon-spread is unavailable in this build`，帮助在所有构建中列出两个选项。
+
+验证：`test_core_app_combat` 新增 SCAR 参数与每 tick 推进、默认关闭两例（25/25）；`test_core_app_target_contract` 覆盖帮助与参数错误；真实两进程 `test_core_app_network_combat_spread`（服务端 `--combat-weapon-spread --combat-weapon-spread-seed=710`）发两发瞄准 Chaser 中心的 hitscan，服务端命中点偏离瞄准线 1.0468° 与 1.1376°，第一发与种子 710 在 1.5° 下的理论值 1.04679° 相差不超过 0.01°，两发都在参考上界（1.0605°、1.6262°）之内，连续 3 次数值相同。去掉 SCAR 参数或每 tick 推进的变异分别使 loopback 与 component 用例 RED。CI Snowflake 选择由 51 增至 52，只是配置。证据见 `docs/design/cryengine_parity.md` 的 `CRY-ACTION-WEAPON-SPREAD-001` 后续小节。
