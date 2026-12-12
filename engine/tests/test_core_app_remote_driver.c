@@ -173,10 +173,53 @@ static int self_test(const char *report_path) {
         config.input_bindings_path = unknown_bindings;
         failures += report_check(report, core_app_remote_create(&config) == NULL,
                                  "create_unknown_bindings_without_io");
+        client = (CoreAppRemoteClient *)&client;
+        failures += report_check(report,
+                                 core_app_remote_open(&config, &client) ==
+                                         BREAK_RUNTIME_INVALID &&
+                                     client == NULL,
+                                 "open_unknown_bindings_invalid");
         config.input_bindings_path = NULL;
         config.scenario_path = level_scenario;
         failures += report_check(report, core_app_remote_create(&config) == NULL,
                                  "create_remote_level_without_io");
+        client = (CoreAppRemoteClient *)&client;
+        failures += report_check(report,
+                                 core_app_remote_open(&config, &client) ==
+                                         BREAK_RUNTIME_INVALID &&
+                                     client == NULL,
+                                 "open_remote_level_invalid");
+        if (driver_write_text(level_scenario,
+                              "core-app-scenario 1\nseed 1\n"
+                              "fixed-dt-ns 1000000\n2 quit\n")) {
+            client = (CoreAppRemoteClient *)&client;
+            failures += report_check(report,
+                                     core_app_remote_open(&config, &client) ==
+                                             BREAK_RUNTIME_INVALID &&
+                                         client == NULL,
+                                     "open_fixed_dt_mismatch_invalid");
+        } else {
+            failures += report_check(report, false, "open_fixed_dt_fixture");
+        }
+        config.scenario_path = CORE_APP_TEST_DATA_DIR "/missing-remote.scenario";
+        client = (CoreAppRemoteClient *)&client;
+        failures += report_check(report,
+                                 core_app_remote_open(&config, &client) ==
+                                         BREAK_RUNTIME_INVALID &&
+                                     client == NULL,
+                                 "open_missing_scenario_invalid");
+        config = valid;
+        config.port = 0u;
+        client = (CoreAppRemoteClient *)&client;
+        failures += report_check(report,
+                                 core_app_remote_open(&config, &client) ==
+                                         BREAK_RUNTIME_INVALID &&
+                                     client == NULL,
+                                 "open_bad_config_invalid");
+        failures += report_check(report,
+                                 core_app_remote_open(&valid, NULL) == BREAK_RUNTIME_INVALID,
+                                 "open_null_out_invalid");
+        client = NULL;
     }
     remove(unknown_bindings);
     remove(level_scenario);

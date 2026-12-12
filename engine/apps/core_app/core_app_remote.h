@@ -106,6 +106,8 @@ typedef struct CoreAppRemoteAspectState {
 
 bool core_app_remote_parse_endpoint(const char *text, char *host,
                                     usize host_capacity, u16 *out_port);
+BreakRuntimeError core_app_remote_open(const CoreAppRemoteConfig *config,
+                                       CoreAppRemoteClient **out);
 CoreAppRemoteClient *core_app_remote_create(const CoreAppRemoteConfig *config);
 BreakRuntimeError core_app_remote_connect(CoreAppRemoteClient *client);
 BreakRuntimeError core_app_remote_step(CoreAppRemoteClient *client);

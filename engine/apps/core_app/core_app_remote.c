@@ -1309,20 +1309,23 @@ static BreakRuntimeError remote_dispatch(CoreAppRemoteClient *client,
     return BREAK_RUNTIME_OK;
 }
 
-CoreAppRemoteClient *core_app_remote_create(const CoreAppRemoteConfig *config) {
+BreakRuntimeError core_app_remote_open(const CoreAppRemoteConfig *config,
+                                       CoreAppRemoteClient **out) {
     CoreAppRemoteClient *client;
+    BreakRuntimeError result;
     bool nonzero_psk = false;
-    if (!config || !config->host || config->host[0] == '\0' || config->port == 0u ||
+    if (out) *out = NULL;
+    if (!out || !config || !config->host || config->host[0] == '\0' || config->port == 0u ||
         !config->ca_file || config->ca_file[0] == '\0' || config->io_timeout_ms == 0u ||
         (!config->cert_file) != (!config->key_file)) {
-        return NULL;
+        return BREAK_RUNTIME_INVALID;
     }
     for (usize i = 0u; i < sizeof(config->psk); ++i) {
         nonzero_psk = nonzero_psk || config->psk[i] != 0u;
     }
-    if (!nonzero_psk) return NULL;
+    if (!nonzero_psk) return BREAK_RUNTIME_INVALID;
     client = (CoreAppRemoteClient *)calloc(1u, sizeof(*client));
-    if (!client) return NULL;
+    if (!client) return BREAK_RUNTIME_OOM;
     client->config = *config;
     client->config.host = NULL;
     client->config.ca_file = NULL;
@@ -1338,13 +1341,15 @@ CoreAppRemoteClient *core_app_remote_create(const CoreAppRemoteConfig *config) {
         !remote_copy_string(&client->config.scenario_path, config->scenario_path) ||
         !remote_copy_string(&client->config.input_bindings_path, config->input_bindings_path)) {
         core_app_remote_destroy(client);
-        return NULL;
+        return BREAK_RUNTIME_OOM;
     }
-    client->input = core_app_remote_input_create(client->config.scenario_path,
-                                                 client->config.input_bindings_path);
-    if ((client->config.scenario_path || client->config.input_bindings_path) && !client->input) {
-        core_app_remote_destroy(client);
-        return NULL;
+    if (client->config.scenario_path || client->config.input_bindings_path) {
+        result = core_app_remote_input_open(&client->input, client->config.scenario_path,
+                                            client->config.input_bindings_path);
+        if (result != BREAK_RUNTIME_OK) {
+            core_app_remote_destroy(client);
+            return result;
+        }
     }
     {
         BreakOnlineHandle source_handle = {1u, 1u};
@@ -1353,9 +1358,16 @@ CoreAppRemoteClient *core_app_remote_create(const CoreAppRemoteConfig *config) {
                 &client->combat, break_aspect_aoi_id(source_handle),
                 break_aspect_aoi_id(target_handle))) {
             core_app_remote_destroy(client);
-            return NULL;
+            return BREAK_RUNTIME_FAILED;
         }
     }
+    *out = client;
+    return BREAK_RUNTIME_OK;
+}
+
+CoreAppRemoteClient *core_app_remote_create(const CoreAppRemoteConfig *config) {
+    CoreAppRemoteClient *client = NULL;
+    (void)core_app_remote_open(config, &client);
     return client;
 }
 

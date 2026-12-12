@@ -645,6 +645,65 @@ TEST(create_validates_commands_and_bindings_and_disabled_never_fires) {
     remove(scenario_path);
 }
 
+TEST(create_requires_core_app_fixed_dt) {
+    char path[512];
+    ASSERT_STR_EQ(test_tmp(path, sizeof(path), "remote_fixed_dt.scenario"), path);
+    ASSERT_TRUE(write_text(path,
+                           "core-app-scenario 1\nseed 1\nfixed-dt-ns 1000000\n"
+                           "1 key mouse-left 1\n2 quit\n"));
+    ASSERT_EQ(core_app_remote_input_create(path, NULL), NULL);
+    ASSERT_TRUE(write_text(path,
+                           "core-app-scenario 1\nseed 1\nfixed-dt-ns 16666667\n"
+                           "1 key mouse-left 1\n2 quit\n"));
+    CoreAppRemoteInput *input = core_app_remote_input_create(path, NULL);
+    ASSERT_NOT_NULL(input);
+    core_app_remote_input_destroy(input);
+    remove(path);
+}
+
+TEST(open_reports_invalid_input_files_without_oom) {
+    char bindings_path[512];
+    char scenario_path[512];
+    CoreAppRemoteInput *input = (CoreAppRemoteInput *)&input;
+    ASSERT_STR_EQ(test_tmp(bindings_path, sizeof(bindings_path), "remote_open.bindings"),
+                  bindings_path);
+    ASSERT_STR_EQ(test_tmp(scenario_path, sizeof(scenario_path), "remote_open.scenario"),
+                  scenario_path);
+    ASSERT_EQ(core_app_remote_input_open(NULL, NULL, NULL), BREAK_RUNTIME_INVALID);
+    ASSERT_EQ(core_app_remote_input_open(&input, NULL, NULL), BREAK_RUNTIME_INVALID);
+    ASSERT_EQ(input, NULL);
+    input = (CoreAppRemoteInput *)&input;
+    ASSERT_EQ(core_app_remote_input_open(
+                  &input, CORE_APP_TEST_DATA_DIR "/missing.scenario", NULL),
+              BREAK_RUNTIME_INVALID);
+    ASSERT_EQ(input, NULL);
+    ASSERT_EQ(core_app_remote_input_open(
+                  &input, CORE_APP_TEST_DATA_DIR "/core_app_remote_fire_single.scenario",
+                  CORE_APP_TEST_DATA_DIR "/missing.bindings"),
+              BREAK_RUNTIME_INVALID);
+    ASSERT_TRUE(write_text(bindings_path, "version 1\nfrowrad key w 0 1\n"));
+    ASSERT_EQ(core_app_remote_input_open(
+                  &input, CORE_APP_TEST_DATA_DIR "/core_app_remote_fire_single.scenario",
+                  bindings_path),
+              BREAK_RUNTIME_INVALID);
+    ASSERT_TRUE(write_text(scenario_path,
+                           "core-app-scenario 1\nseed 1\nfixed-dt-ns 16666667\n"
+                           "1 level\n2 quit\n"));
+    ASSERT_EQ(core_app_remote_input_open(&input, scenario_path, NULL), BREAK_RUNTIME_INVALID);
+    ASSERT_TRUE(write_text(scenario_path,
+                           "core-app-scenario 1\nseed 1\nfixed-dt-ns 1000000\n2 quit\n"));
+    ASSERT_EQ(core_app_remote_input_open(&input, scenario_path, NULL), BREAK_RUNTIME_INVALID);
+    ASSERT_EQ(input, NULL);
+    ASSERT_EQ(core_app_remote_input_open(
+                  &input, CORE_APP_TEST_DATA_DIR "/core_app_remote_fire_single.scenario",
+                  CORE_APP_TEST_DATA_DIR "/core_app_remote_fire.bindings"),
+              BREAK_RUNTIME_OK);
+    ASSERT_NOT_NULL(input);
+    core_app_remote_input_destroy(input);
+    remove(bindings_path);
+    remove(scenario_path);
+}
+
 TEST(binding_override_changes_movement_and_cancels_mouse_fire) {
     const char *text = "version 1\nforward key x 0 1\nfire key f 0 1\n";
     InputBindings bindings;
@@ -795,6 +854,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(mark_sent_requires_every_field_and_ack_requires_exact_sent_shot);
     RUN_TEST(invalid_arguments_clear_outputs_and_null_stats_are_zero);
     RUN_TEST(create_validates_commands_and_bindings_and_disabled_never_fires);
+    RUN_TEST(create_requires_core_app_fixed_dt);
+    RUN_TEST(open_reports_invalid_input_files_without_oom);
     RUN_TEST(binding_override_changes_movement_and_cancels_mouse_fire);
     RUN_TEST(fire_pressed_maps_exact_key_mouse_pad_and_ignores_other_kinds);
     RUN_TEST(production_fixture_and_explicit_binding_complete_one_fire);

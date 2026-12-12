@@ -295,8 +295,8 @@ static BreakRuntimeError run_remote_client(CoreAppRemoteConfig *config,
         fprintf(stderr, "core_app: could not read --psk-env\n");
         return BREAK_RUNTIME_INVALID;
     }
-    client = core_app_remote_create(config);
-    if (!client) return BREAK_RUNTIME_OOM;
+    result = core_app_remote_open(config, &client);
+    if (result != BREAK_RUNTIME_OK) return result;
     trace = fopen(trace_path, "wb");
     if (!trace) {
         fprintf(stderr, "core_app: could not open remote trace %s\n", trace_path);

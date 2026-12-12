@@ -2,8 +2,10 @@
 
 #include "core_app_actions.h"
 #include "core_app_input.h"
+#include "core_app_simulation.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -41,44 +43,100 @@ static bool remote_command_supported(CoreAppScenarioKind kind) {
     }
 }
 
-CoreAppRemoteInput *core_app_remote_input_create(
-    const char *scenario_path, const char *bindings_path) {
+static BreakRuntimeError remote_input_load_scenario(CoreAppRemoteInput *input,
+                                                    const char *path) {
+    CoreAppScenarioStatus status = core_app_scenario_load(path, &input->scenario);
+    u32 i;
+    if (status != CORE_APP_SCENARIO_OK) {
+        fprintf(stderr, "core_app: --scenario %s: %s\n", path,
+                status == CORE_APP_SCENARIO_IO ? "cannot read scenario file"
+                                               : "invalid scenario");
+        return BREAK_RUNTIME_INVALID;
+    }
+    if (input->scenario.fixed_dt_ns != CORE_APP_FIXED_DT_NS) {
+        fprintf(stderr, "core_app: --scenario %s: fixed-dt-ns %llu must be %llu\n", path,
+                (unsigned long long)input->scenario.fixed_dt_ns,
+                (unsigned long long)CORE_APP_FIXED_DT_NS);
+        return BREAK_RUNTIME_INVALID;
+    }
+    for (i = 0u; i < input->scenario.event_count; ++i) {
+        if (!remote_command_supported(input->scenario.events[i].kind)) {
+            fprintf(stderr,
+                    "core_app: --scenario %s: tick %u uses a command --connect does not"
+                    " support\n",
+                    path, input->scenario.events[i].tick);
+            return BREAK_RUNTIME_INVALID;
+        }
+    }
+    return BREAK_RUNTIME_OK;
+}
+
+static BreakRuntimeError remote_input_load_bindings(const char *path,
+                                                    InputBindings *bindings) {
+    const char *error = NULL;
+    const char *unknown_action;
+    u32 line = 0u;
+    memset(bindings, 0, sizeof(*bindings));
+    if (!input_bindings_load_file(path, bindings, &error, &line)) {
+        fprintf(stderr, "core_app: --input-bindings %s: %s", path, error ? error : "invalid");
+        if (line) fprintf(stderr, " (line %u)", line);
+        fputc('\n', stderr);
+        return BREAK_RUNTIME_INVALID;
+    }
+    unknown_action = core_app_actions_unknown_action(bindings);
+    if (unknown_action) {
+        fprintf(stderr, "core_app: --input-bindings %s: unknown action '%s'\n", path,
+                unknown_action);
+        return BREAK_RUNTIME_INVALID;
+    }
+    return BREAK_RUNTIME_OK;
+}
+
+BreakRuntimeError core_app_remote_input_open(
+    CoreAppRemoteInput **out, const char *scenario_path, const char *bindings_path) {
     CoreAppRemoteInput *input;
     InputBindings bindings;
     const InputBindings *override = NULL;
-    if (!scenario_path && !bindings_path) return NULL;
+    BreakRuntimeError result;
+    if (out) *out = NULL;
+    if (!out || (!scenario_path && !bindings_path)) return BREAK_RUNTIME_INVALID;
     input = (CoreAppRemoteInput *)calloc(1u, sizeof(*input));
-    if (!input) return NULL;
+    if (!input) return BREAK_RUNTIME_OOM;
     input->next_sequence = 1u;
     input->enabled = scenario_path != NULL;
     if (bindings_path) {
-        memset(&bindings, 0, sizeof(bindings));
-        if (!input_bindings_load_file(bindings_path, &bindings, NULL, NULL)) {
+        result = remote_input_load_bindings(bindings_path, &bindings);
+        if (result != BREAK_RUNTIME_OK) {
             core_app_remote_input_destroy(input);
-            return NULL;
+            return result;
         }
         override = &bindings;
     }
     if (scenario_path) {
-        u32 i;
-        if (core_app_scenario_load(scenario_path, &input->scenario) != CORE_APP_SCENARIO_OK) {
+        result = remote_input_load_scenario(input, scenario_path);
+        if (result != BREAK_RUNTIME_OK) {
             core_app_remote_input_destroy(input);
-            return NULL;
-        }
-        for (i = 0u; i < input->scenario.event_count; ++i) {
-            if (!remote_command_supported(input->scenario.events[i].kind)) {
-                core_app_remote_input_destroy(input);
-                return NULL;
-            }
+            return result;
         }
     }
     input->replay = core_app_input_create();
     input->actions = break_kernel_action_map_create();
-    if (!input->replay || !input->actions ||
-        core_app_actions_bind(input->actions, override) != BREAK_KERNEL_OK) {
+    if (!input->replay || !input->actions) {
         core_app_remote_input_destroy(input);
-        return NULL;
+        return BREAK_RUNTIME_OOM;
     }
+    if (core_app_actions_bind(input->actions, override) != BREAK_KERNEL_OK) {
+        core_app_remote_input_destroy(input);
+        return BREAK_RUNTIME_INVALID;
+    }
+    *out = input;
+    return BREAK_RUNTIME_OK;
+}
+
+CoreAppRemoteInput *core_app_remote_input_create(
+    const char *scenario_path, const char *bindings_path) {
+    CoreAppRemoteInput *input = NULL;
+    (void)core_app_remote_input_open(&input, scenario_path, bindings_path);
     return input;
 }
 

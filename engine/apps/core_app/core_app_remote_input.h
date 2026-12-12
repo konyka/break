@@ -14,6 +14,8 @@ typedef struct CoreAppRemoteInputStats {
     u32 quit_requested;
 } CoreAppRemoteInputStats;
 
+BreakRuntimeError core_app_remote_input_open(
+    CoreAppRemoteInput **out, const char *scenario_path, const char *bindings_path);
 CoreAppRemoteInput *core_app_remote_input_create(
     const char *scenario_path, const char *bindings_path);
 void core_app_remote_input_destroy(CoreAppRemoteInput *input);
