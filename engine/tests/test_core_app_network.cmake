@@ -415,7 +415,8 @@ if(NOT MODE STREQUAL "loopback" AND NOT MODE STREQUAL "late_auth" AND NOT MODE S
    AND NOT MODE STREQUAL "world_reliable_prediction_interest" AND NOT MODE STREQUAL "keyring"
    AND NOT MODE STREQUAL "world_level_users" AND NOT MODE STREQUAL "world_prediction_anonymous"
    AND NOT MODE STREQUAL "prediction_context" AND NOT MODE STREQUAL "character_prediction"
-   AND NOT MODE STREQUAL "combat" AND NOT MODE STREQUAL "combat_projectile"
+   AND NOT MODE STREQUAL "combat" AND NOT MODE STREQUAL "combat_origin_tamper"
+   AND NOT MODE STREQUAL "combat_projectile"
    AND NOT MODE STREQUAL "combat_projectile_drop" AND NOT MODE STREQUAL "combat_projectile_lifecycle")
     message(FATAL_ERROR "unknown MODE=${MODE}")
 endif()
@@ -445,6 +446,8 @@ elseif(MODE STREQUAL "single" OR MODE STREQUAL "keyring")
     set(client_mode single)
 elseif(MODE STREQUAL "combat")
     set(client_mode combat)
+elseif(MODE STREQUAL "combat_origin_tamper")
+    set(client_mode combat-origin-tamper)
 elseif(MODE STREQUAL "combat_projectile")
     set(client_mode combat-projectile)
 elseif(MODE STREQUAL "combat_projectile_drop")
@@ -485,7 +488,7 @@ endif()
 set(aspect_args "")
 if(MODE STREQUAL "aspect")
     set(aspect_args --aspect-replication)
-elseif(MODE STREQUAL "combat")
+elseif(MODE STREQUAL "combat" OR MODE STREQUAL "combat_origin_tamper")
     set(aspect_args --aspect-replication --combat)
 elseif(MODE STREQUAL "combat_projectile" OR MODE STREQUAL "combat_projectile_lifecycle")
     set(aspect_args --aspect-replication --combat --combat-projectile)
@@ -699,6 +702,7 @@ foreach(welcome_line IN LISTS welcome_lines)
     list(APPEND welcome_sessions "${CMAKE_MATCH_1}")
 endforeach()
 if(NOT MODE STREQUAL "aspect" AND NOT MODE STREQUAL "combat" AND
+   NOT MODE STREQUAL "combat_origin_tamper" AND
    NOT MODE STREQUAL "combat_projectile" AND NOT MODE STREQUAL "combat_projectile_drop" AND
    NOT MODE STREQUAL "combat_projectile_lifecycle" AND trace MATCHES "event=network_aspect_stats")
     message(FATAL_ERROR "default-off run emitted aspect statistics")
@@ -1284,6 +1288,20 @@ if(MODE STREQUAL "combat_projectile")
         message(FATAL_ERROR "projectile input changed the non-network trace")
     endif()
     message(STATUS "core_app authoritative point-projectile loopback contract passed")
+    return()
+endif()
+if(MODE STREQUAL "combat_origin_tamper")
+    if(NOT peer_welcome_count EQUAL 1 OR NOT server_auth_count EQUAL 1)
+        message(FATAL_ERROR "origin tamper peer must authenticate once")
+    endif()
+    if(NOT report MATCHES "combat_origin [^\n]* hit=1 " OR
+       NOT report MATCHES "combat-origin-tamper accepted=1 damage_events=1 death_events=0 health=93 protocol_errors=0")
+        message(FATAL_ERROR "origin tamper peer did not observe a server-origin hit:\n${report}")
+    endif()
+    if(NOT trace MATCHES "event=network_combat_stats accepted=1 rejected=0 duplicates=0 events_sent=2 send_failed=0 aspect_errors=0 bind_errors=0 tick_errors=0 projectiles_launched=0")
+        message(FATAL_ERROR "origin tamper server did not report one accepted hitscan:\n${trace}")
+    endif()
+    message(STATUS "core_app hitscan server firing origin loopback contract passed")
     return()
 endif()
 if(MODE STREQUAL "combat")

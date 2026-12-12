@@ -20,6 +20,8 @@
  * "combat-projectile-fire-only-lethal" drives the production target through death;
  * fire-only modes use CORE_APP_TEST_REMOTE_COMBAT_TRACE as a bounded convergence barrier;
  * "combat" exchanges authenticated BRCF requests and BRCE/Aspect results with the combat server;
+ * "combat-origin-tamper" sends one hitscan BRCF whose origin sits next to the Chaser and checks
+ * that the SHOT hit distance is measured from the server's User eye;
  * "world" exchanges
  * BRWD/BRWC packets with the optional World transport; "prediction" sends
  * prediction input batches and checks the server's snapshots; "world-reliable"
@@ -1784,6 +1786,8 @@ static void scenario_aspect(void) {
     aspect_peer_dispose(&peer);
 }
 
+#define CORE_APP_COMBAT_USER_HISTORY 64u
+
 typedef struct CombatClient {
     AspectPeer peer;
     NetClient connection;
@@ -1805,7 +1809,14 @@ typedef struct CombatClient {
     u64 death_level;
     u64 last_shot_event_id;
     u64 last_shot_transaction;
+    u16 last_shot_flags;
+    f32 last_shot_hit_distance;
+    Vec3 last_shot_hit_point;
     u32 delayed_hits;
+    bool record_user_history;
+    u32 user_history_count;
+    u64 user_history_frame[CORE_APP_COMBAT_USER_HISTORY];
+    Vec3 user_history[CORE_APP_COMBAT_USER_HISTORY];
     BreakSessionManager *replica_manager;
     BreakProjectileSession *replica_session;
     bool expect_replicas;
@@ -1999,6 +2010,13 @@ static void combat_process(CombatClient *client, const BreakNetEnvelope *env) {
         }
         client->snapshot = next;
         client->has_snapshot = true;
+        if (client->record_user_history) {
+            u32 slot = client->user_history_count % CORE_APP_COMBAT_USER_HISTORY;
+            client->user_history_frame[slot] = next.frame_id;
+            client->user_history[slot] =
+                vec3(next.entities[0].x, next.entities[0].y, next.entities[0].z);
+            client->user_history_count++;
+        }
         return;
     }
     if (env->message_id == BREAK_NET_MESSAGE_ID_REPLICATION_FRAGMENT) {
@@ -2034,6 +2052,9 @@ static void combat_process(CombatClient *client, const BreakNetEnvelope *env) {
         }
         client->last_shot_event_id = event.event_id;
         client->last_shot_transaction = event.transaction;
+        client->last_shot_flags = event.flags;
+        client->last_shot_hit_distance = event.hit_distance;
+        client->last_shot_hit_point = event.hit_point;
     } else if (event.kind == BREAK_COMBAT_EVENT_DAMAGE) {
         client->damage_events++;
         if (client->last_shot_transaction == event.transaction &&
@@ -2814,6 +2835,89 @@ static void scenario_combat(void) {
             (unsigned long long)client.snapshot.level_generation, stale_inert ? 1 : 0);
 done:
     client_close(&unauthenticated);
+    client_close(&client.connection);
+    aspect_peer_dispose(&client.peer);
+}
+
+static void scenario_combat_origin_tamper(void) {
+    CombatClient client;
+    memset(&client, 0, sizeof(client));
+    bool started = aspect_peer_init_mode(&client.peer, true);
+    check(started, "combat_origin_aspect_schema");
+    if (!started) goto done;
+    check(client_open(&client.connection), "combat_origin_tls_challenge");
+    check(client_auth(&client.connection, g_psk), "combat_origin_auth_sent");
+    check(combat_expect(&client, BREAK_KERNEL_DEFAULT_HEALTH, 0u, 0u, 0u),
+          "combat_origin_initial_health");
+    check_welcome(&client.connection, "combat-origin-tamper");
+    if (!client.has_snapshot) goto done;
+    check(combat_wait_fixture_frames(&client, 25u), "combat_origin_fixture_frames");
+    BreakCombatFireRequest honest;
+    bool aimed = combat_aim(&client, &honest, 1u);
+    check(aimed, "combat_origin_aim");
+    if (!aimed) goto done;
+    Vec3 user_eye = honest.origin;
+    Vec3 chaser_eye = vec3_add(honest.origin,
+                               vec3_scale(honest.direction, honest.max_distance - 1.0f));
+    BreakCombatFireRequest tampered = honest;
+    tampered.origin = vec3_sub(chaser_eye, honest.direction);
+    tampered.max_distance = 2.0f;
+    u8 bytes[BREAK_COMBAT_FIRE_BYTES];
+    u64 send_frame = client.snapshot.frame_id;
+    client.user_history_count = 0u;
+    client.record_user_history = true;
+    bool sent = break_combat_fire_encode(&tampered, bytes, sizeof(bytes)) ==
+                    BREAK_COMBAT_WIRE_OK &&
+                client_send(&client.connection, BREAK_NET_MESSAGE_ID_COMBAT_FIRE,
+                            BREAK_COMBAT_WIRE_VERSION, bytes, sizeof(bytes));
+    check(sent, "combat_origin_tampered_request_sent");
+    check(combat_expect(&client, 93, 1u, 1u, 0u), "combat_origin_hit_health_93");
+    check(combat_wait_fixture_frames(&client, 4u), "combat_origin_post_shot_frames");
+    client.record_user_history = false;
+    bool hit = (client.last_shot_flags & BREAK_COMBAT_EVENT_FLAG_HIT) != 0u;
+    f32 aim_eye_to_point = vec3_distance(client.last_shot_hit_point, user_eye);
+    f32 tampered_to_point = vec3_distance(client.last_shot_hit_point, tampered.origin);
+    u32 recorded = client.user_history_count < CORE_APP_COMBAT_USER_HISTORY
+                       ? client.user_history_count : CORE_APP_COMBAT_USER_HISTORY;
+    bool matched = false;
+    u64 matched_frame = 0u;
+    f32 matched_eye_to_point = 0.0f;
+    f32 best_error = INFINITY;
+    for (u32 i = 0u; i < recorded; ++i) {
+        if (client.user_history_frame[i] < send_frame) continue;
+        Vec3 eye = client.user_history[i];
+        eye.e[1] += 0.25f;
+        f32 distance = vec3_distance(client.last_shot_hit_point, eye);
+        f32 error = fabsf(client.last_shot_hit_distance - distance);
+        if (error < best_error) {
+            best_error = error;
+            matched_frame = client.user_history_frame[i];
+            matched_eye_to_point = distance;
+        }
+    }
+    matched = best_error <= 0.05f;
+    fprintf(g_report,
+            "combat_origin aim_frame=%llu user_eye=%g,%g,%g chaser_eye=%g,%g,%g"
+            " tampered_origin=%g,%g,%g tampered_max=%g hit=%d hit_distance=%g"
+            " hit_point=%g,%g,%g aim_eye_to_point=%g tampered_to_point=%g"
+            " server_frame=%llu server_eye_to_point=%g error=%g frames=%u\n",
+            (unsigned long long)send_frame, user_eye.e[0], user_eye.e[1], user_eye.e[2],
+            chaser_eye.e[0], chaser_eye.e[1], chaser_eye.e[2],
+            tampered.origin.e[0], tampered.origin.e[1], tampered.origin.e[2],
+            tampered.max_distance, hit ? 1 : 0, client.last_shot_hit_distance,
+            client.last_shot_hit_point.e[0], client.last_shot_hit_point.e[1],
+            client.last_shot_hit_point.e[2], aim_eye_to_point, tampered_to_point,
+            (unsigned long long)matched_frame, matched_eye_to_point, best_error, recorded);
+    check(hit, "combat_origin_shot_reports_hit");
+    check(matched, "combat_origin_hit_distance_from_server_eye");
+    check(client.last_shot_hit_distance > tampered.max_distance,
+          "combat_origin_hit_distance_beyond_client_ray");
+    fprintf(g_report,
+            "combat-origin-tamper accepted=%u damage_events=%u death_events=%u health=%d"
+            " protocol_errors=%u\n",
+            client.shots, client.damage_events, client.death_events, client.health,
+            client.protocol_errors);
+done:
     client_close(&client.connection);
     aspect_peer_dispose(&client.peer);
 }
@@ -6552,6 +6656,7 @@ int main(int argc, char **argv) {
     bool single = argc == 4 && strcmp(argv[3], "single") == 0;
     bool aspect = argc == 4 && strcmp(argv[3], "aspect") == 0;
     bool combat = argc == 4 && strcmp(argv[3], "combat") == 0;
+    bool combat_origin_tamper = argc == 4 && strcmp(argv[3], "combat-origin-tamper") == 0;
     bool combat_projectile = argc == 4 && strcmp(argv[3], "combat-projectile") == 0;
     bool combat_projectile_drop = argc == 4 && strcmp(argv[3], "combat-projectile-drop") == 0;
     bool combat_projectile_lifecycle =
@@ -6613,6 +6718,7 @@ int main(int argc, char **argv) {
         single = argc > 4 && strcmp(argv[3], "single") == 0;
         aspect = argc > 4 && strcmp(argv[3], "aspect") == 0;
         combat = argc > 4 && strcmp(argv[3], "combat") == 0;
+        combat_origin_tamper = argc > 4 && strcmp(argv[3], "combat-origin-tamper") == 0;
         combat_projectile = argc > 4 && strcmp(argv[3], "combat-projectile") == 0;
         combat_projectile_drop = argc > 4 && strcmp(argv[3], "combat-projectile-drop") == 0;
         combat_projectile_lifecycle =
@@ -6645,13 +6751,13 @@ int main(int argc, char **argv) {
         world_prediction_anonymous =
             argc > 4 && strcmp(argv[3], "world-prediction-anonymous") == 0;
     } else if (argc != 3 && !enroll && !issued_auth && !late_auth && !voice && !voice_relay &&
-               !voice_mute && !voice_flood && !single && !aspect && !combat && !combat_projectile && !combat_projectile_drop && !combat_projectile_lifecycle && !combat_projectile_fire_only && !combat_projectile_fire_only_reload && !combat_projectile_fire_only_inflight && !combat_projectile_fire_only_lethal && !world && !prediction &&
+               !voice_mute && !voice_flood && !single && !aspect && !combat && !combat_origin_tamper && !combat_projectile && !combat_projectile_drop && !combat_projectile_lifecycle && !combat_projectile_fire_only && !combat_projectile_fire_only_reload && !combat_projectile_fire_only_inflight && !combat_projectile_fire_only_lethal && !world && !prediction &&
                !world_reliable && !world_prediction && !world_reliable_prediction &&
                !world_prediction_interest && !world_reliable_prediction_interest &&
                !world_level_users && !prediction_context && !character_prediction &&
                !world_prediction_anonymous && !world_slot) {
         fprintf(stderr, "usage: test_core_app_net_client PORT_FILE REPORT_FILE"
-                        " [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|combat-projectile|combat-projectile-drop|combat-projectile-lifecycle|world|prediction|world-reliable|world-prediction|world-reliable-prediction|world-prediction-interest|world-reliable-prediction-interest|world-level-users|world-prediction-anonymous|prediction-context|character-prediction]"
+                        " [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|combat-origin-tamper|combat-projectile|combat-projectile-drop|combat-projectile-lifecycle|world|prediction|world-reliable|world-prediction|world-reliable-prediction|world-prediction-interest|world-reliable-prediction-interest|world-level-users|world-prediction-anonymous|prediction-context|character-prediction]"
                         " [--trace PATH]\n"
                         "       test_core_app_net_client PORT_FILE REPORT_FILE world-slot"
                         " EXPECTED_SLOT HOLD_FILE\n"
@@ -6712,6 +6818,8 @@ int main(int argc, char **argv) {
         scenario_aspect();
     } else if (g_failures == 0 && combat) {
         scenario_combat();
+    } else if (g_failures == 0 && combat_origin_tamper) {
+        scenario_combat_origin_tamper();
     } else if (g_failures == 0 && combat_projectile) {
         scenario_combat_projectile();
     } else if (g_failures == 0 && combat_projectile_drop) {

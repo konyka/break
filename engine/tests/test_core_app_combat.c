@@ -401,15 +401,16 @@ static void runtime_fixture_destroy(RuntimeFixture *fixture) {
     world_destroy(fixture->world);
 }
 
-static bool runtime_deliver(RuntimeFixture *fixture, u64 sequence, u64 view_tick,
-                            u32 adapter_sequence) {
+static bool runtime_deliver_ray(RuntimeFixture *fixture, u64 sequence, u64 view_tick,
+                                u32 adapter_sequence, Vec3 origin, f32 max_distance) {
     BreakCombatFireRequest request;
     memset(&request, 0, sizeof(request));
     request.sequence = sequence;
     request.level_generation = fixture->level;
     request.view_tick = view_tick;
+    request.origin = origin;
     request.direction = vec3(0.0f, 0.0f, 1.0f);
-    request.max_distance = 100.0f;
+    request.max_distance = max_distance;
     u8 bytes[BREAK_COMBAT_FIRE_BYTES];
     if (break_combat_fire_encode(&request, bytes, sizeof(bytes)) != BREAK_COMBAT_WIRE_OK) {
         return false;
@@ -424,6 +425,12 @@ static bool runtime_deliver(RuntimeFixture *fixture, u64 sequence, u64 view_tick
     event.message.data = bytes;
     event.message.size = sizeof(bytes);
     return break_session_manager_apply_adapter_event(fixture->manager, &event);
+}
+
+static bool runtime_deliver(RuntimeFixture *fixture, u64 sequence, u64 view_tick,
+                            u32 adapter_sequence) {
+    return runtime_deliver_ray(fixture, sequence, view_tick, adapter_sequence,
+                               vec3(0.0f, 0.0f, 0.0f), 100.0f);
 }
 
 static i32 runtime_health(RuntimeFixture *fixture, u32 object) {
@@ -545,6 +552,10 @@ TEST(runtime_level_rebinding_drops_old_requests_and_uses_new_positions) {
     ASSERT_EQ(break_kernel_combat_health(new_kernel, new_target, &health), BREAK_KERNEL_OK);
     ASSERT_EQ(health, 93);
     ASSERT_EQ(runtime_health(&fixture, 1u), 93);
+    ASSERT_TRUE(runtime_deliver_ray(&fixture, 2u, 2u, 3u, vec3(0.0f, 0.0f, 7.0f), 1.0f));
+    ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 2u));
+    ASSERT_EQ(break_kernel_combat_health(new_kernel, new_target, &health), BREAK_KERNEL_OK);
+    ASSERT_EQ(health, 86);
     core_app_combat_unbind(fixture.runtime, 4u);
     ASSERT_FALSE(core_app_combat_open(fixture.runtime, COMBAT_CONNECTION));
     runtime_fixture_destroy(&fixture);
@@ -570,6 +581,31 @@ TEST(runtime_binding_uses_authoritative_position_when_component_is_absent) {
     i32 health = 0;
     ASSERT_EQ(break_kernel_combat_health(fixture.kernel, fixture.chaser, &health), BREAK_KERNEL_OK);
     ASSERT_EQ(health, 93);
+    runtime_fixture_destroy(&fixture);
+}
+
+TEST(runtime_hitscan_fires_from_the_authoritative_user_eye) {
+    RuntimeFixture fixture;
+    if (!runtime_fixture_init(&fixture)) {
+        runtime_fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    CoreAppCombatBinding binding = {
+        .actors = fixture.kernel, .physics = fixture.physics, .user = fixture.user,
+        .chaser = fixture.chaser, .level_generation = COMBAT_LEVEL
+    };
+    ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &binding));
+    ASSERT_TRUE(core_app_combat_open(fixture.runtime, COMBAT_CONNECTION));
+    ASSERT_TRUE(runtime_deliver_ray(&fixture, 1u, 1u, 1u, vec3(0.0f, 0.0f, 5.0f), 1.0f));
+    ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 1u));
+    i32 health = 0;
+    ASSERT_EQ(break_kernel_combat_health(fixture.kernel, fixture.chaser, &health), BREAK_KERNEL_OK);
+    ASSERT_EQ(health, 93);
+    ASSERT_EQ(runtime_health(&fixture, 1u), 93);
+    CoreAppCombatStats stats;
+    ASSERT_TRUE(core_app_combat_stats(fixture.runtime, &stats));
+    ASSERT_EQ(stats.session.accepted, 1u);
+    ASSERT_EQ(stats.session.rejected, 0u);
     runtime_fixture_destroy(&fixture);
 }
 
@@ -886,6 +922,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(runtime_binds_real_actors_proxies_and_aspect_health);
     RUN_TEST(runtime_level_rebinding_drops_old_requests_and_uses_new_positions);
     RUN_TEST(runtime_binding_uses_authoritative_position_when_component_is_absent);
+    RUN_TEST(runtime_hitscan_fires_from_the_authoritative_user_eye);
     RUN_TEST(runtime_binding_failure_parks_partial_proxies_before_retry);
     RUN_TEST(runtime_weapon_failure_restores_actor_state_and_allows_retry);
     RUN_TEST(runtime_reports_aspect_failure_without_rolling_back_damage);

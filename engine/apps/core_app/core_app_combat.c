@@ -264,6 +264,7 @@ BreakKernelError core_app_combat_scene_raycast(void *user, Entity shooter,
 #define CORE_APP_COMBAT_PROJECTILE_CAPACITY 64u
 #define CORE_APP_COMBAT_PROJECTILE_SPEED 120.0f
 #define CORE_APP_COMBAT_PROJECTILE_LIFETIME 1.0f
+#define CORE_APP_COMBAT_EYE_HEIGHT 0.25f
 
 struct CoreAppCombatRuntime {
     CoreAppCombatTransport transport;
@@ -312,6 +313,18 @@ static BreakKernelError runtime_projectile_velocity(void *user, Entity shooter,
         return BREAK_KERNEL_INVALID;
     }
     *out_velocity = runtime->inherited_velocity;
+    return BREAK_KERNEL_OK;
+}
+
+static BreakKernelError runtime_shooter_origin(void *user, Entity shooter, Vec3 *out_origin) {
+    CoreAppCombatRuntime *runtime = (CoreAppCombatRuntime *)user;
+    if (!runtime || !out_origin || shooter.index != runtime->user.index ||
+        shooter.generation != runtime->user.generation) {
+        return BREAK_KERNEL_INVALID;
+    }
+    *out_origin = vec3(runtime->user_position.e[0],
+                       runtime->user_position.e[1] + CORE_APP_COMBAT_EYE_HEIGHT,
+                       runtime->user_position.e[2]);
     return BREAK_KERNEL_OK;
 }
 
@@ -613,6 +626,8 @@ bool core_app_combat_bind(CoreAppCombatRuntime *runtime,
         config.world_key = CORE_APP_COMBAT_WORLD_KEY;
         config.emit = runtime_emit;
         config.emit_user = runtime;
+        config.shooter_origin = runtime_shooter_origin;
+        config.origin_user = runtime;
         config.max_connections = 2u;
         config.level_generation = binding->level_generation;
         config.projectile = runtime->transport.projectile ? &projectile_config : NULL;
