@@ -2251,6 +2251,66 @@ TEST(projectile_direction_points_from_server_origin_to_claimed_hit) {
     fixture_destroy(&fixture);
 }
 
+/* NetShoot computes the server direction before NetGetFiringVelocity(dir),
+ * so the inherited part is taken along the server-resolved direction. */
+TEST(projectile_inherited_velocity_uses_server_direction) {
+    Fixture fixture;
+    if (!fixture_init_projectile_origin(&fixture, true, 7u, 0.0f)) {
+        fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    fixture.server_origin = vec3(10.0f, 0.0f, 0.0f);
+    fixture.inherited_velocity = vec3(-3.0f, 0.0f, 0.0f);
+    ASSERT_TRUE(break_combat_session_open(fixture.session, CONNECTION, fixture.shooter));
+    ASSERT_TRUE(deliver_ray(&fixture, CONNECTION, 1u, LEVEL, 1u, vec3(0.0f, 0.0f, 0.0f),
+                            vec3(0.0f, 0.0f, 1.0f), 10.0f));
+    ASSERT_EQ(break_combat_session_pump_at(fixture.session, 8u, 1u, 16666667u), 1u);
+    ASSERT_EQ(fixture.replicas.count, 1u);
+    const BreakProjectileReplicaEvent *spawn = &fixture.replicas.values[0];
+    Vec3 server_dir = vec3_normalize(vec3(-10.0f, 0.0f, 10.0f));
+    ASSERT_TRUE(vec3_dot(spawn->initial_direction, server_dir) >= 1.0f - 1e-6f);
+    f32 along = vec3_dot(vec3(-1.0f, 0.0f, 0.0f), server_dir);
+    ASSERT_FLOAT_EQ(spawn->inherited_velocity.e[0], -3.0f * along, 1e-5f);
+    ASSERT_EQ(spawn->inherited_velocity.e[1], 0.0f);
+    ASSERT_EQ(spawn->inherited_velocity.e[2], 0.0f);
+    fixture_destroy(&fixture);
+}
+
+/* A kernel launch failure after the Session accepted the request (here an
+ * unequipped weapon) spends no ammo, emits nothing, keeps no pending slot
+ * and leaves the sequence deliverable again. */
+TEST(projectile_kernel_launch_failure_has_no_side_effects) {
+    Fixture fixture;
+    if (!fixture_init_projectile_replica(&fixture, 1u, 10.0f, 1.0f)) {
+        fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    ASSERT_TRUE(break_combat_session_open(fixture.session, CONNECTION, fixture.shooter));
+    ASSERT_EQ(break_kernel_weapon_unequip(fixture.kernel, fixture.shooter), BREAK_KERNEL_OK);
+    ASSERT_TRUE(deliver(&fixture, CONNECTION, 1u, LEVEL, 1u));
+    ASSERT_EQ(break_combat_session_pump_at(fixture.session, 8u, 1u, 16666667u), 0u);
+    ASSERT_EQ(fixture.replicas.count, 0u);
+    ASSERT_EQ(fixture.emitted.count, 0u);
+    BreakCombatSessionStats stats;
+    break_combat_session_stats(fixture.session, &stats);
+    ASSERT_EQ(stats.accepted, 0u);
+    ASSERT_EQ(stats.rejected, 1u);
+    ASSERT_EQ(stats.projectiles_launched, 0u);
+    ASSERT_EQ(break_kernel_weapon_equip(fixture.kernel, fixture.shooter, 1u), BREAK_KERNEL_OK);
+    ASSERT_EQ(break_kernel_weapon_begin_reload(fixture.kernel, fixture.shooter),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(break_kernel_weapon_tick(fixture.kernel, fixture.shooter, 1u), BREAK_KERNEL_OK);
+    ASSERT_EQ(shooter_ammo(&fixture), 32u);
+    ASSERT_TRUE(deliver(&fixture, CONNECTION, 1u, LEVEL, 2u));
+    ASSERT_EQ(break_combat_session_pump_at(fixture.session, 8u, 1u, 16666667u), 1u);
+    ASSERT_EQ(shooter_ammo(&fixture), 31u);
+    ASSERT_EQ(fixture.replicas.count, 1u);
+    break_combat_session_stats(fixture.session, &stats);
+    ASSERT_EQ(stats.accepted, 1u);
+    ASSERT_EQ(stats.projectiles_launched, 1u);
+    fixture_destroy(&fixture);
+}
+
 TEST(projectile_server_origin_rejections_have_no_side_effects) {
     for (u32 mode = 0u; mode < 4u; ++mode) {
         Fixture fixture;
@@ -2410,6 +2470,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(projectile_configuration_rejects_invalid_parameters_and_kernel_mismatch);
     RUN_TEST(projectile_replica_spawn_precedes_shot_and_preserves_launch_fields);
     RUN_TEST(projectile_inherited_velocity_scales_by_firing_direction);
+    RUN_TEST(projectile_inherited_velocity_uses_server_direction);
+    RUN_TEST(projectile_kernel_launch_failure_has_no_side_effects);
     RUN_TEST(projectile_replica_is_absent_for_legacy_and_failed_launches);
     RUN_TEST(projectile_replica_retire_follows_lethal_damage_and_death);
     RUN_TEST(projectile_replica_retire_blocked_emits_no_damage);

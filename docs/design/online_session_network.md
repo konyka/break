@@ -804,3 +804,7 @@ BRCF 的 origin/direction/max_distance 由客户端提供，服务端从认证�
 - 证据：`CRY-NETWORK-PROJECTILE-SERVER-ORIGIN-001`，即 source-derived + Session unit（46/46）+ 测试客户端与真实 core_app 服务端两进程 Linux loopback `test_core_app_network_combat_projectile_origin_tamper`（篡改起点距服务端 SPAWN 2.906）。诚实模式 `test_core_app_network_combat_projectile` 无法区分起点来源，定向变异中只有 tamper 捕获；生产 fire-only/remote fire 路径不检查起点，只靠既有数值回归。
 - 保留缺口：射程上限（`max_distance` 来自客户端）、散布、准星辅助、`weaponPosition`/helper、回溯起点、继承速度按开火方向点积缩放（Cry `GetFiringVelocity`）、serverSpawn 弹药类型（Cry 沿用客户端参数，Break 无对应类型）。
 - 门禁：Task 4 fresh 门禁（代码 HEAD `34b91b38`）未过滤 **675 = 671 PASS + 4 SKIP + 0 FAIL**、fuzz 36/36、ASan+UBSan/LSan 37/37（两项 tamper 各 10/10）、TSan 直接 157/157；既有 `test_core_app_network_remote_projectile_production_lethal` 偶发失败（`576b8392` 8/120、HEAD 3/190，第 16 发偶为 BLOCKED）不是本切片引入，待下一切片修复。首轮交付已将 `origin/cryengine-behavior-parity` 从 `576b839200a8df83eda17a9066988a53b456755f` 普通 fast-forward 到验证提交 `7a80023bf262f56e8e41f0ad01a1a7b833fdceee`，post-push `ls-remote` 一致；Actions 无行，CI **NOT RUN**（不是 PASS）；PR=`[]` 且未创建；无强推或 master 合并。验证提交精确 HEAD 三项合同 **3/3 PASS（179.01 秒）**。本最终状态提交不包含自身 SHA、不声称自身已推送，其精确 HEAD 须重跑三项合同后由主代理 fast-forward，此前 **PENDING**。macOS Snowflake 选择 51 项仅配置。
+
+## 补充（2026-12-12）：projectile 继承速度按开火方向缩放
+
+projectile Session 现在只继承射手速度在开火方向上的分量，`v * max(0, dot(normalize(v), dir))`，速度平方不超过 0.01 时为零，与 Cry `CSingle::GetFiringVelocity` 一致；回调输出非 finite 时在发射前拒绝。上文“继承速度按开火方向点积缩放”的保留缺口由此关闭。射手速度仍是 core_app 相邻 tick 的 User 位置差。证据见 `docs/design/cryengine_parity.md` 的 `CRY-NETWORK-PROJECTILE-INHERITED-VELOCITY-001`。

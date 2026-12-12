@@ -1835,6 +1835,7 @@ typedef struct CombatClient {
     Vec3 last_spawn_direction;
     Vec3 last_spawn_inherited;
     u32 inherited_checked;
+    u32 inherited_zero_checked;
     bool spawn_verified;
     u64 spawn_matched_frame;
     Vec3 spawn_matched_eye;
@@ -1919,19 +1920,15 @@ static bool projectile_receiver_disconnect(CombatClient *client) {
  * sent request. The launch-frame CSNP must reach the client before RETIRE: the server defers
  * snapshots while reactor events are queued and drops frames when its 8-slot outbox
  * overflows, and either case makes the check fail falsely at RETIRE. */
+/* core_app_network_loopback.scenario runs at fixed-dt-ns 16666667. */
+#define COMBAT_CLIENT_FRAME_SECONDS (16666667.0f / 1.0e9f)
+
 /* The server inherits only the shooter velocity along the firing direction,
- * v * max(0, dot(normalize(v), dir)), so a non-zero inherited velocity I
- * points along v and |I| / dot(normalize(I), dir) is the shooter's speed.
- * That speed is measured independently from two snapshots of the User. */
+ * v * max(0, dot(normalize(v), dir)), and nothing below 0.1 m/s. The
+ * shooter velocity is measured independently from the matched User
+ * snapshot and the nearest earlier one, and the SPAWN value must equal the
+ * rule applied to it within 2% of the measured speed. */
 static bool projectile_inherited_verify(CombatClient *client, u64 frame, u64 level) {
-    Vec3 inherited = client->last_spawn_inherited;
-    f32 inherited_length = vec3_len(inherited);
-    if (!isfinite(inherited_length)) return false;
-    if (inherited_length == 0.0f) return true;
-    f32 along = vec3_dot(vec3_scale(inherited, 1.0f / inherited_length),
-                         client->last_spawn_direction);
-    if (!(along > 0.0f)) return false;
-    f32 implied_speed = inherited_length / along;
     u32 recorded = client->user_history_count < CORE_APP_COMBAT_USER_HISTORY
                        ? client->user_history_count : CORE_APP_COMBAT_USER_HISTORY;
     const Vec3 *at = NULL;
@@ -1946,11 +1943,27 @@ static bool projectile_inherited_verify(CombatClient *client, u64 frame, u64 lev
             before = &client->user_history[i];
         }
     }
-    if (!at || !before) return false;
-    f32 measured_speed = vec3_distance(*at, *before) /
-                         ((f32)(frame - before_frame) * (1.0f / 60.0f));
-    if (!(fabsf(implied_speed - measured_speed) <= 0.02f * measured_speed)) return false;
-    client->inherited_checked++;
+    Vec3 inherited = client->last_spawn_inherited;
+    if (!isfinite(vec3_len(inherited))) return false;
+    if (!at || !before) {
+        /* no earlier frame in this level: the server has no previous
+         * position either and inherits nothing */
+        return vec3_len(inherited) == 0.0f;
+    }
+    Vec3 measured = vec3_scale(vec3_sub(*at, *before),
+                               1.0f / ((f32)(frame - before_frame) *
+                                       COMBAT_CLIENT_FRAME_SECONDS));
+    f32 measured_speed = vec3_len(measured);
+    Vec3 expected = vec3(0.0f, 0.0f, 0.0f);
+    if (measured_speed * measured_speed > 0.01f) {
+        f32 along = vec3_dot(vec3_scale(measured, 1.0f / measured_speed),
+                             client->last_spawn_direction);
+        if (along > 0.0f) expected = vec3_scale(measured, along);
+    }
+    f32 tolerance = 0.02f * measured_speed + 1e-4f;
+    if (!(vec3_distance(inherited, expected) <= tolerance)) return false;
+    if (vec3_len(inherited) > 0.0f) client->inherited_checked++;
+    else client->inherited_zero_checked++;
     return true;
 }
 
@@ -3220,7 +3233,8 @@ static void scenario_combat_projectile_mode(u32 damage, u64 lethal_sequence,
                 (unsigned long long)client.replica_initializations);
     }
     fputc('\n', g_report);
-    fprintf(g_report, "projectile_inherited checked=%u\n", client.inherited_checked);
+    fprintf(g_report, "projectile_inherited checked=%u zero_checked=%u\n",
+            client.inherited_checked, client.inherited_zero_checked);
 done:
     client_close(&client.connection);
     check(projectile_receiver_destroy(&client), "projectile_receiver_destroy");
