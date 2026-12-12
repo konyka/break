@@ -782,6 +782,15 @@ scenario `quit` 后客户端继续泵送，直到全部 fire 项被确认才以 
 
 ### 信任边界与证据
 
-origin/direction/max_distance 仍由客户端提供，服务端从认证连接选择 shooter 并裁决武器、命中、伤害和死亡；服务端 origin 约束仍未实现，本切片不扩大也不声称修复该边界。当前相关性只适用于单一正式 sender 的受控共享 User 拓扑，不是通用多人请求关联。
+BRCF 的 origin/direction/max_distance 由客户端提供，服务端从认证连接选择 shooter 并裁决武器、命中、伤害和死亡。本切片不扩大该边界。后续 hitscan 服务端起点切片（下一节）只收窄 hitscan：起点由服务端结算。本切片生产回路走 projectile 路径，发射 origin/direction 和 `max_distance` 仍来自客户端。当前相关性只适用于单一正式 sender 的受控共享 User 拓扑，不是通用多人请求关联。
 
-证据见 `docs/design/cryengine_parity.md` 的 `CRY-NETWORK-REMOTE-INPUT-FIRE-001`：组件 13/13（输入游标修复后 15/15）、canonical fire/reload/timeout/EOF 和真实生产服务端/正式生产客户端两进程 Linux loopback 均 PASS，四项定向变异实际 RED 并恢复 GREEN。输入游标修复（`fix(core_app): replay remote input across skipped frames`）后，首个 CSNP 之后的快照会应用全部未处理的 `tick <= frame_id` 事件，服务端跳帧不再丢开火，语义见 `input_extended.md` 的 Remote fire edges 节。生产 fixture `core_app_remote_fire_production.scenario` 在 tick 120 开火，因为 tick 300 时 User 已下坠、弹道 blocked。Task 6 fresh 门禁（代码 HEAD `de0bb8f3`）：未过滤 673 = 669 PASS + 4 SKIP + 0 FAIL，fuzz 36/36，ASan+UBSan/LSan 33/33（真实两进程 5/5），TSan 直接 124/124 + canonical fire 7/7；验证提交 `d20f6febe51f061e8213e017da60b96390a032cb` 的三项 HEAD 合同 3/3。首轮交付已将 `origin/cryengine-behavior-parity` 从 `1b8a23f34fb6887be9f406f5f65ba9fda235c2bf` 普通 fast-forward 到该 SHA，post-push `ls-remote` 一致；Actions 无行，CI NOT RUN（不是 PASS），PR=`[]` 未创建，无强推或 master 合并。本最终状态提交不包含自身 SHA、不声称自身已推送，其 HEAD 须重跑三项合同后由主代理 fast-forward，此前 PENDING。生产 full-process Lua/core_app TSan NOT RUN；macOS Snowflake 选择 49 项（含终审修复轮新增的 `_trace_sent`/`_stale`/`_zero_frame`）仅配置。
+证据见 `docs/design/cryengine_parity.md` 的 `CRY-NETWORK-REMOTE-INPUT-FIRE-001`：组件 13/13（输入游标修复后 15/15）、canonical fire/reload/timeout/EOF 和真实生产服务端/正式生产客户端两进程 Linux loopback 均 PASS，四项定向变异实际 RED 并恢复 GREEN。输入游标修复（`fix(core_app): replay remote input across skipped frames`）后，首个 CSNP 之后的快照会应用全部未处理的 `tick <= frame_id` 事件，服务端跳帧不再丢开火，语义见 `input_extended.md` 的 Remote fire edges 节。生产 fixture `core_app_remote_fire_production.scenario` 在 tick 120 开火，因为 tick 300 时 User 已下坠、弹道 blocked。Task 6 fresh 门禁（代码 HEAD `de0bb8f3`）：未过滤 673 = 669 PASS + 4 SKIP + 0 FAIL，fuzz 36/36，ASan+UBSan/LSan 33/33（真实两进程 5/5），TSan 直接 124/124 + canonical fire 7/7；验证提交 `d20f6febe51f061e8213e017da60b96390a032cb` 的三项 HEAD 合同 3/3。首轮交付已将 `origin/cryengine-behavior-parity` 从 `1b8a23f34fb6887be9f406f5f65ba9fda235c2bf` 普通 fast-forward 到该 SHA，post-push `ls-remote` 一致；Actions 无行，CI NOT RUN（不是 PASS），PR=`[]` 未创建，无强推或 master 合并。本最终状态提交不包含自身 SHA、不声称自身已推送，其 HEAD 须重跑三项合同后由主代理 fast-forward，此前 PENDING。生产 full-process Lua/core_app TSan NOT RUN；macOS Snowflake 选择 49 项（含终审修复轮新增的 `_trace_sent`/`_stale`/`_zero_frame`）仅配置；后续 hitscan 起点切片增至 50 项，同样仅配置。
+
+## 2026-12-12：hitscan 起点由服务端结算
+
+`BreakCombatSession` 新增可选 `shooter_origin` 回调，core_app 注册它，返回权威 User 位置加 0.25 眼高。注册后 hitscan 请求不再用 BRCF 的 origin 结算：服务端从自己的起点射向客户端声称命中点 `origin + normalize(direction) * max_distance`，长度为两点距离，`view_tick` 不变。这对应 Cry `SvRequestShoot`→`NetShoot` 的职责方向（服务端起点、方向指向声称命中点、偏差不拒绝）。
+
+- 拒绝：回调失败、输出非 finite、方向退化、声称点非 finite 或与服务端起点重合时 `rejected++`。拒绝发生在 replay 标记之前，因此不扣弹、不发事件，同 sequence 修正后可重投。
+- 未注册回调的调用方行为不变。projectile 分支不调用回调，发射 origin/direction 仍来自客户端（对应 `SvRequestShootEx`）。`max_distance` 仍来自客户端，服务端射程上限未实现。
+- 不做散布、`weaponPosition`/helper、准星辅助或回溯起点。起点使用 bind 时的当前 User 位置，User 移动时可能比客户端视图超前 1–2 tick。
+- 证据：`CRY-NETWORK-HITSCAN-SERVER-ORIGIN-001`，包括 Session unit、core_app component，以及测试客户端 `test_core_app_net_client` 与真实 core_app 服务端的两进程 Linux loopback `test_core_app_network_combat_origin_tamper`。生产 remote fire 走 projectile 路径，没有覆盖本回调。全量、sanitizer、HEAD 合同、CI 与推送为 PENDING。

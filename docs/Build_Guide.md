@@ -699,8 +699,8 @@ ctest --test-dir build-snowflake --output-on-failure --no-tests=error \
 
 主 CI 的 `macOS Snowflake replication (Clang)` job 使用相同的 pin；上面是最初的十四项，
 当前 `.github/workflows/ci.yml` 的 `Test Snowflake replication and real socket loopback`
-步骤已扩展为 **49** 项精确选择（2026-12-12 新增 remote input fire 六项，终审修复轮再加
-`_trace_sent`/`_stale`/`_zero_frame` 三项），并要求 `Total Tests: 49` 与 `0 tests failed out of 49`，`test_ci_execution_semantics` 检查名称与数量。
+步骤已扩展为 **50** 项精确选择（2026-12-12 新增 remote input fire 六项，终审修复轮再加
+`_trace_sent`/`_stale`/`_zero_frame` 三项，hitscan 服务端起点切片再加 `test_core_app_network_combat_origin_tamper`），并要求 `Total Tests: 50` 与 `0 tests failed out of 50`，`test_ci_execution_semantics` 检查名称与数量。
 这只是配置，本地未运行 macOS job。它需要上述 `SNOWFLAKE_READ_TOKEN`；未配置时明确记录 **UNAVAILABLE**，
 不会将未运行记为通过。`test_core_app_net_client` 与 `test_core_app_network_*` 只在
 `CORE_APP_ENABLE_NETWORK=ON`（默认 OFF）时生成；漏掉该开关时构建步骤报

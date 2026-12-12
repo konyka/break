@@ -212,3 +212,12 @@ ctest --test-dir build-baseline --output-on-failure --no-tests=error -j3 \
 
 - [ ] `git fetch origin cryengine-behavior-parity && git merge-base --is-ancestor origin/cryengine-behavior-parity HEAD && git push origin HEAD:refs/heads/cryengine-behavior-parity && git ls-remote ...`；记录 `gh run list`/`gh pr list`。
 - [ ] 最终状态文档提交（不含自身 SHA），重跑三项合同后再 fast-forward。
+
+---
+
+## 执行记录
+
+- Task 1：`9affae05`，Session 42 前为 41/41。详细记录见规格 §9。
+- Task 2：`a30b8d41`（退化方向拒绝 + 重投断言，Session 42/42）、`40e2fb53`（core_app 回调，组件 21/21；两进程 `test_core_app_network_combat_origin_tamper` RED 0.399 → GREEN 6.98566）。
+- Task 3：`test(combat): lock hitscan server origin geometry`。origin_tamper 容差改为 0.01 并加共线检查，连续 5 次 PASS；组件新增眼高几何与 INVALID 分支用例（23/23）；删除未读字段。计划内三项变异与追加的“眼高 0”“客户端方向”两项都实际 RED，恢复散列后 GREEN。CI Snowflake 49→50，`test_ci_execution_semantics` 先 RED 后 GREEN。文档提交 `docs(combat): record hitscan server origin evidence`。
+- Task 4：PENDING。
