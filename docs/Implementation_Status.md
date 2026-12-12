@@ -16658,7 +16658,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **变异**：散布施加在客户端方向时 RED；把客户端方向上的偏移平移到服务端方向的等效实现仍通过（0.006° 差），已在 parity 文档中说明。CI Snowflake 选择 53→54（合同先改实际 RED）。
 - **fresh 门禁**（代码 HEAD `c919155e`）：未过滤 **678 = 674 PASS + 4 SKIP + 0 FAIL（409.1 秒，-j3）**，新增项为 `test_core_app_network_combat_projectile_spread_tamper`，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **36/36**；ASan+UBSan/LSan 弹丸 spread_tamper、spread、origin_tamper、lifecycle 四个 loopback **4/4**。TSan **NOT RUN**；CI **NOT RUN**。
 
-## 生产 remote fire 回路的散布（2026-12-12，实现与本地验证完成；fresh 门禁与推送 PENDING）
+## 生产 remote fire 回路的散布（2026-12-12，实现、本地验证与 fresh 门禁完成）
 
 - **内容**：新增 `test_core_app_network_remote_input_fire_spread`（生产服务端开散布 + 正式 `core_app --connect` 客户端按键开火）与校验脚本 `test_core_app_remote_fire_spread.py`；生产客户端 trace 追加 BRCF 与 SPAWN 几何，只增加 trace。SPAWN 偏离服务端线 1.14715°，期望 1.14716°，继承速度误差 0。
 - **TDD**：测试先因 trace 缺几何 RED；“projectile 分支不施加散布”变异 RED（偏差 0）。CI Snowflake 选择 54→55（合同先改实际 RED）。相关 CTest 28/28 通过。
+- **fresh 门禁**（代码 HEAD `e0edc0f0`）：未过滤 **679 = 675 PASS + 4 SKIP + 0 FAIL（412.1 秒，-j3）**，新增项为 `test_core_app_network_remote_input_fire_spread`，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **36/36**；ASan+UBSan/LSan `test_core_app_network_remote_input_fire` 与 `_spread` **2/2**。TSan **NOT RUN**；CI **NOT RUN**。
