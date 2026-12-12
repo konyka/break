@@ -16811,7 +16811,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **验证**：`test_break_kernel_weapons` 25/25、`test_break_combat_session` 57/57，新断言先 RED；三项变异 RED 后恢复；combat 回路、kernel 与命名合同 25/25。
 - **fresh 门禁**（代码 HEAD `edcc7524`）：未过滤 **684 = 680 PASS + 4 SKIP + 0 FAIL（422.1 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **37/37**；ASan+UBSan/LSan `test_break_combat_session` **57/57**、`test_break_kernel_weapons` **25/25**。TSan **NOT RUN**；CI **NOT RUN**。
 
-## Lua 表中的 function 值（2026-12-13，实现与本地验证完成，fresh 门禁与推送 PENDING）
+## Lua 表中的 function 值（2026-12-13，实现、本地验证与 fresh 门禁完成）
 
 - **内容**：`BREAK_LUA_TABLE_FUNCTION`，返回表里的函数固定为调用方持有的句柄，参数表可传入句柄；失败时释放本次固定的句柄并保留旧输出。
 - **验证**：新用例先编译失败 RED，`test_break_lua_table` 7/7（含逐次分配失败注入），lua/命名合同 15/15；三项变异 RED 后恢复；ASan+UBSan/LSan `test_break_lua_table` 7/7、`test_break_lua_binding` 33/33。
+- **fresh 门禁**（代码 HEAD `27a6c45a`）：未过滤 **684 = 680 PASS + 4 SKIP + 0 FAIL（428.9 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **37/37**。TSan **NOT RUN**；CI **NOT RUN**。
