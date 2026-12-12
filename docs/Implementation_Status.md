@@ -16739,7 +16739,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 
 - 核对参考 `ToAny`/`MoveNext`：参考对 thread 等类型同样返回失败；差异是参考接受 function 值、把普通 userdata 当表、number 截为 float、遍历取值失败时提前结束而非整体失败。结论写入 `lua_debug_binding.md`，未改代码。
 
-## 散布角速度与姿态倍率（2026-12-13，kernel 实现与本地验证完成；fresh 门禁与推送 PENDING）
+## 散布角速度与姿态倍率（2026-12-13，kernel 实现、本地验证与 fresh 门禁完成）
 
 - **内容**：`break_kernel_weapon_spread_full` 按参考 `GetSpread` 完整公式（角速度项、蹲伏/卧倒/空中/零重力倍率、载具内取消空中）。Session 与 core_app 未接入。
 - **TDD**：新用例先编译失败 RED，`test_break_kernel_weapons` 24/24；四项变异 RED 后恢复；相关 43 项 CTest 通过。
+- **fresh 门禁**（代码 HEAD `34672b0e`）：未过滤 **682 = 678 PASS + 4 SKIP + 0 FAIL（418.1 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **37/37**；ASan+UBSan/LSan `test_break_kernel_weapons` **24/24**。TSan **NOT RUN**；CI **NOT RUN**。
