@@ -612,6 +612,42 @@ TEST(fire_with_unknown_equipped_weapon_is_stale_and_atomic) {
     destroy_kernel(kernel, world);
 }
 
+/* The reference revive with clearInventory destroys every item entity and
+ * clears the slots: ammo reserves go to zero and the equipped weapon with its
+ * loaded magazine is gone (not returned to the reserve). */
+TEST(inventory_clear_drops_reserves_and_the_equipped_weapon) {
+    World *world = make_world();
+    BreakKernel *kernel = make_kernel(world, 2);
+    ASSERT_NOT_NULL(kernel);
+    Entity actor = spawn_pawn(kernel);
+    Entity other = spawn_pawn(kernel);
+    ASSERT_TRUE(entity_valid(actor));
+    ASSERT_TRUE(entity_valid(other));
+    ASSERT_TRUE(define_standard_weapon(kernel));
+    ASSERT_EQ(break_kernel_weapon_equip(kernel, actor, WEAPON_ID), BREAK_KERNEL_OK);
+    ASSERT_TRUE(load_standard_weapon(kernel, actor, 7u));
+    ASSERT_EQ(break_kernel_inventory_add(kernel, other, AMMO_ID, 4u), BREAK_KERNEL_OK);
+    ASSERT_EQ(break_kernel_inventory_clear(kernel, actor), BREAK_KERNEL_OK);
+    u32 count = 99u;
+    ASSERT_EQ(break_kernel_inventory_count(kernel, actor, AMMO_ID, &count), BREAK_KERNEL_OK);
+    ASSERT_EQ(count, 0u);
+    u32 magazine = 99u;
+    ASSERT_EQ(break_kernel_weapon_ammo(kernel, actor, &magazine), BREAK_KERNEL_REJECTED);
+    BreakKernelFireIntent fire = sentinel_intent();
+    ASSERT_EQ(break_kernel_weapon_fire(kernel, actor, &fire), BREAK_KERNEL_REJECTED);
+    ASSERT_EQ(break_kernel_inventory_count(kernel, other, AMMO_ID, &count), BREAK_KERNEL_OK);
+    ASSERT_EQ(count, 4u);
+    /* the actor can be equipped again from an empty inventory */
+    ASSERT_EQ(break_kernel_weapon_equip(kernel, actor, WEAPON_ID), BREAK_KERNEL_OK);
+    ASSERT_EQ(break_kernel_weapon_ammo(kernel, actor, &magazine), BREAK_KERNEL_OK);
+    ASSERT_EQ(magazine, 0u);
+    ASSERT_EQ(break_kernel_inventory_clear(kernel, actor), BREAK_KERNEL_OK);
+    ASSERT_EQ(break_kernel_inventory_clear(NULL, actor), BREAK_KERNEL_INVALID);
+    ASSERT_EQ(break_kernel_despawn(kernel, other), BREAK_KERNEL_OK);
+    ASSERT_EQ(break_kernel_inventory_clear(kernel, other), BREAK_KERNEL_STALE);
+    destroy_kernel(kernel, world);
+}
+
 TEST(unequip_returns_magazine_atomically_and_rolls_back_capacity_failure) {
     World *world = make_world();
     BreakKernel *kernel = make_kernel(world, 2);
@@ -1302,6 +1338,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(reload_without_reserve_rejects_and_failed_deduction_can_retry);
     RUN_TEST(fire_rejects_during_reload_with_round_and_expired_cooldown);
     RUN_TEST(fire_with_unknown_equipped_weapon_is_stale_and_atomic);
+    RUN_TEST(inventory_clear_drops_reserves_and_the_equipped_weapon);
     RUN_TEST(unequip_returns_magazine_atomically_and_rolls_back_capacity_failure);
     RUN_TEST(unequip_capacity_failure_preserves_reload_and_cooldown);
     RUN_TEST(definition_and_equipment_validate_descriptors_and_state);

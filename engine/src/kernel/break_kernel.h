@@ -203,6 +203,9 @@ BreakKernelError break_kernel_inventory_count(BreakKernel *kernel, Entity entity
 BreakKernelError break_kernel_inventory_transfer(BreakKernel *kernel,
                                              Entity from, Entity to,
                                              u32 item_id, u32 count);
+/* The reference inventory clear: every reserve goes to zero and the equipped
+ * weapon with its loaded magazine is dropped, not returned. */
+BreakKernelError break_kernel_inventory_clear(BreakKernel *kernel, Entity entity);
 BreakKernelError break_kernel_entity_actions_apply(BreakKernel *kernel,
                                                const BreakKernelEntityAction *actions,
                                                u32 count);

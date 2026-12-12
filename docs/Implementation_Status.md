@@ -16804,3 +16804,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **内容**：Chaser 复活后回到关卡出生点，清空路径与避障状态后重新追击。重生点选择、朝向、库存、载具未做。
 - **验证**：`revived_chaser_returns_to_its_spawn`，`test_core_app_runtime` 100/100；去掉位置重置的变异 RED 后恢复。
 - **fresh 门禁**（代码 HEAD `b234a665`）：未过滤 **684 = 680 PASS + 4 SKIP + 0 FAIL（418.5 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **37/37**；ASan+UBSan/LSan `test_core_app_runtime` **100/100**。TSan **NOT RUN**；CI **NOT RUN**。
+
+## 复活清空库存（2026-12-13，实现与本地验证完成，fresh 门禁与推送 PENDING）
+
+- **内容**：`break_kernel_inventory_clear`，Session 复活死亡 Actor 时清空其库存。出生装备重新发放未做。
+- **验证**：`test_break_kernel_weapons` 25/25、`test_break_combat_session` 57/57，新断言先 RED；三项变异 RED 后恢复；combat 回路、kernel 与命名合同 25/25。

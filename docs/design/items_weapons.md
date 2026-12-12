@@ -61,7 +61,7 @@ BreakKernelError break_kernel_weapon_ammo(const BreakKernel *application, Entity
 4. 如果备弹在开始装填后被转走，扣减返回 `OVERLOAD`，武器全部字段和 inventory 都保持调用前原值，包括 `now_tick`。补入备弹后从原时刻再次 tick 即可重试，不会部分扣弹或部分推进时间。
 5. 开始时装填没有备弹返回 `REJECTED`。弹匣已满、装填尚未到期或已经处于装填状态时，重复 begin 均返回 `REJECTED`。到达完成 tick 后如果扣弹失败，武器和背包均回滚到原时刻；补弹后应从原时刻再次调用 tick 完成装填，而不是用 begin 绕过既定装填时序。
 
-退弹时，unequip 先把当前弹匣余弹加入同一 Actor 的背包。背包容量不足返回 `OVERLOAD`，装备、弹匣、装填和背包全部保持原值；容量足够才提交。成功 unequip 取消装备和未完成的装填，但保留 Actor 的 `now_tick/next_fire_tick`；re-equip 仍为 0 弹匣，必须重新开始装填。despawn 才清空全部武器状态和该槽背包，Entity generation 复用不会继承装备、冷却或装填；全局开火序号不随 Actor 重置。
+退弹时，unequip 先把当前弹匣余弹加入同一 Actor 的背包。背包容量不足返回 `OVERLOAD`，装备、弹匣、装填和背包全部保持原值；容量足够才提交。成功 unequip 取消装备和未完成的装填，但保留 Actor 的 `now_tick/next_fire_tick`；re-equip 仍为 0 弹匣，必须重新开始装填。despawn 才清空全部武器状态和该槽背包，Entity generation 复用不会继承装备、冷却或装填；全局开火序号不随 Actor 重置。`break_kernel_inventory_clear` 对应参考复活时的背包清空（`CInventory::Destroy`/`Clear`）：该槽所有备弹归零，已装备武器连同弹匣内余弹一起丢弃，不退回备弹；其他 Actor 不受影响，过期句柄返回 `STALE`。Session 复活死亡 Actor 时调用它。
 
 内部物品助手只接受正的 `u32` 数量，分别执行按槽增加与扣减。武器代码不以负数调用公开 `break_kernel_inventory_add`，也不绕过物品 id、堆叠上限或余量校验。
 

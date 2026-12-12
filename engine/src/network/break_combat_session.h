@@ -96,7 +96,8 @@ bool break_combat_session_attach(BreakCombatSession *session,
 bool break_combat_session_open(BreakCombatSession *session,
                                BreakConnectionKey connection, Entity shooter);
 /* The reference rules revive, server side: revive a dead Actor in the kernel
- * (max health, next combat transaction) and emit a REVIVE event to every
+ * (max health, next combat transaction), clear its inventory (the reference
+ * rules never keep a dead actor's equipment) and emit a REVIVE event to every
  * client. A living Actor is REJECTED; an Actor the entity map does not know
  * is rejected before the kernel changes; neither emits anything. The event
  * source is `source` (non-zero on the wire; core_app passes its single

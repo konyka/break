@@ -144,3 +144,19 @@ BreakKernelError break_kernel_inventory_transfer(BreakKernel *kernel, Entity fro
     kernel->inventories[to_index] = to_count + count;
     return BREAK_KERNEL_OK;
 }
+
+BreakKernelError break_kernel_inventory_clear(BreakKernel *kernel, Entity entity) {
+    if (!kernel) {
+        return BREAK_KERNEL_INVALID;
+    }
+    if (!break_kernel_is_owner(kernel)) {
+        return BREAK_KERNEL_REJECTED;
+    }
+    u32 slot = break_kernel_actor_slot(kernel, entity);
+    if (slot == UINT32_MAX) {
+        return BREAK_KERNEL_STALE;
+    }
+    break_kernel_weapons_on_despawn(kernel, slot);
+    break_kernel_items_on_despawn(kernel, slot);
+    return BREAK_KERNEL_OK;
+}

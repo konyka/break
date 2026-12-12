@@ -817,4 +817,12 @@ Break 新增 `break_combat_session_revive(session, target)`：目标必须在实
 
 参考 `CGameRules::RevivePlayer` 复活时设置位置与朝向（重生点）。core_app 的 Chaser 复活后，第一个存活的 AI tick 把位置和角色控制器放回关卡出生点（`stage_ai` 记下的 agent 初始位置），并清空旧路径、路径跟随器和占用避障状态，从出生点重新追击；感知黑板保留。Break 只有一个固定出生点，没有参考的重生点选择（队伍、距离敌对者的打分）。
 
-证据为 **component**：`revived_chaser_returns_to_its_spawn` 在第 15 次 bind 击杀、第 25 次 bind 复活，断言死亡期间位置冻结、复活后第一帧与存活对照的第 1 帧逐位相同（同为出生点起步），第二帧也与对照第 2 帧相同，且离冻结位置超过 0.1 m。实现先写、测试第一版因为设计错误（第一帧就击杀，冻结点与出生点无法区分）失败，改为延后击杀后通过；变异（去掉位置重置）RED 后恢复 GREEN。仍未交付：重生点选择、朝向、库存清空、退出载具。
+证据为 **component**：`revived_chaser_returns_to_its_spawn` 在第 15 次 bind 击杀、第 25 次 bind 复活，断言死亡期间位置冻结、复活后第一帧与存活对照的第 1 帧逐位相同（同为出生点起步），第二帧也与对照第 2 帧相同，且离冻结位置超过 0.1 m。实现先写、测试第一版因为设计错误（第一帧就击杀，冻结点与出生点无法区分）失败，改为延后击杀后通过；变异（去掉位置重置）RED 后恢复 GREEN。仍未交付：重生点选择、朝向、库存清空（后由“复活清空库存”补上）、退出载具。
+
+### 后续：复活清空库存
+
+参考 `CGameRules::RevivePlayer` 的 `clearInventory` 销毁全部物品实体并 `CInventory::Clear`（槽位、弹药、当前物品清零）；规则脚本在角色已死亡时强制 `keepEquip = false`（`DeathMatch.lua:510-512`、`Coop.lua:582-584`，参考包 `Code/` 同级脚本目录下的 `Scripts/GameRules/`），所以死亡后的复活总是清空库存，之后再由规则发放出生装备。
+
+Break 新增 `break_kernel_inventory_clear(kernel, entity)`：该 Actor 所有备弹归零，已装备武器和弹匣余弹一起丢弃（不退回备弹）。`break_combat_session_revive` 在 kernel 复活后调用它；Actor 仍活着或不在实体映射中时不清空。core_app 的 Chaser 没有物品，行为不变；出生装备的重新发放没有实现。
+
+证据为 **unit**：`inventory_clear_drops_reserves_and_the_equipped_weapon` 先编译失败 RED，`test_break_kernel_weapons` 25/25；Session 复活用例补"目标备弹 5 → 复活后 0，射手弹匣仍 31；活着时被拒且备弹保持 5"，在实现前 RED，之后 57/57。三项变异（去掉武器清空、去掉备弹清空、Session 不调用清空）均 RED 后恢复。

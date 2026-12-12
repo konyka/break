@@ -404,6 +404,8 @@ BreakKernelError break_combat_session_revive(BreakCombatSession *session, Entity
     BreakKernelDamageResult revived;
     BreakKernelError result = break_kernel_combat_revive(session->kernel, target, &revived);
     if (result != BREAK_KERNEL_OK) return result;
+    result = break_kernel_inventory_clear(session->kernel, target);
+    if (result != BREAK_KERNEL_OK) return result;
     BreakCombatEvent event;
     memset(&event, 0, sizeof(event));
     (void)allocate_event_id(session, &event.event_id);
