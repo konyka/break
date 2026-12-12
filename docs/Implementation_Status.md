@@ -16770,3 +16770,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **缺口**：本机 `physics` 标签下的纯 CPU 物理单测中，只有 `test_physics_replay_context` 不在 arm64 lane。其余未纳入项是宿主契约 `test_main_physics_dispatch_contract`、需要网络 core_app 装置的 `test_core_app_character_prediction` 和 fuzz 冒烟。
 - **改动**：`.github/workflows/ci.yml` arm64 构建列表加入该目标，选择正则 `physics(...)` 加 `_replay_context`；`Build_Guide.md` 选择 262→263。
 - **验证**：Ubuntu 24.04 容器中以 `aarch64-linux-gnu-gcc`（含 `--wrap=malloc/calloc/realloc` 分配失败注入）交叉编译，`qemu-aarch64` 运行 **12/12**。远端 arm64 lane 仍 NOT RUN（Actions 为空）。CI/命名合同 11/11 通过。
+
+## 扩展物理模块跨架构 golden（2026-12-13，本地与 QEMU 验证完成；fresh 门禁与推送 PENDING）
+
+- **内容**：`test_physics_extended_golden`（布料、绳索、软体、破坏、载具、角色 6 例），arm64 lane 选择 263→264。
+- **验证**：x86-64 GCC/Clang 与 arm64 GCC（QEMU，-O0/-O2）逐位相同；arm64 `-ffp-contract=fast` 时 6/6 失败。远端 CI NOT RUN。

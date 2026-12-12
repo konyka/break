@@ -7633,6 +7633,15 @@ endif()
     add_test(NAME test_destructible COMMAND test_destructible)
     set_tests_properties(test_destructible PROPERTIES LABELS "headless;physics")
 
+    add_executable(test_physics_extended_golden tests/test_physics_extended_golden.c
+        src/physics/cloth.c src/physics/rope.c src/physics/soft_body.c
+        src/physics/destructible.c src/physics/vehicle.c src/physics/character.c
+        src/physics/physics.c src/physics/bvh.c src/math/math.c src/core/log.c)
+    target_include_directories(test_physics_extended_golden PRIVATE ${TEST_INCLUDE_DIRS})
+    target_link_libraries(test_physics_extended_golden PRIVATE m)
+    add_test(NAME test_physics_extended_golden COMMAND test_physics_extended_golden)
+    set_tests_properties(test_physics_extended_golden PROPERTIES LABELS "headless;physics")
+
     add_executable(test_physics_slider tests/test_physics_slider.c
         src/physics/physics.c src/physics/bvh.c src/math/math.c src/core/log.c)
     target_include_directories(test_physics_slider PRIVATE ${TEST_INCLUDE_DIRS})

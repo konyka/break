@@ -780,3 +780,9 @@ core_app 启用散布时注册 `shooter_spread_state`：`CoreAppCombatBinding.us
 ## 2026-12-13 核实：CryInput 平台范围
 
 参考 PC 版 CryInput 只有 Windows（DirectInput + XInput）和 Linux（SDL 键鼠，无手柄）两条后端（`CryInput.cpp:36-56`），另有 PS3/Xenon 主机后端。Break 的 Linux/Windows 范围与参考 PC 版相同，Linux 手柄和触摸超出参考；不是 parity 缺口。详见 `input_extended.md` 2026-12-13 补充。
+
+## 2026-12-13 实测：扩展物理模块的跨架构逐位一致
+
+原表“跨平台浮点逐位一致没有完全保证”：此前只有 `test_physics_replay` 的三组刚体/旋转/铰链场景有跨架构 golden。新增 `test_physics_extended_golden`，为布料（4×4）、绳索（8 段）、软体（12 点，带体积刚度）、破坏（两次冲击后 64 块）、载具（油门 1、转向 0.3）和角色控制器（带跳跃与台阶）各跑 180 步，固定 `physics_state_hash` 或位置的位模式。
+
+测量：x86-64 上 GCC 16 与 Clang（-O2）结果相同；Ubuntu 24.04 容器中 arm64 GCC 13 交叉编译、QEMU 运行，-O0 与 -O2 都与 x86-64 相同，测试 6/6 通过。反证：arm64 上改用 `-ffp-contract=fast`（允许 FMA 融合）时 6 例全部失败，说明这些哈希对 FMA 等末位差异敏感，项目统一的 `-ffp-contract=off` 是一致性的必要条件。这是本机与 QEMU 的证据；远端 arm64 lane（已加入选择，264 项）仍 NOT RUN，实体 arm64 硬件、MSVC/Windows 与 macOS 的逐位一致性也未测。该测试先测量后写入，初次即绿；有效性由上述 FMA 反证支撑。
