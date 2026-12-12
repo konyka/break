@@ -265,6 +265,13 @@ BreakKernelError core_app_combat_scene_raycast(void *user, Entity shooter,
 #define CORE_APP_COMBAT_PROJECTILE_SPEED 120.0f
 #define CORE_APP_COMBAT_PROJECTILE_LIFETIME 1.0f
 #define CORE_APP_COMBAT_EYE_HEIGHT 0.25f
+/* SCAR.xml spread (min, max, attack, speed_m) and its recoil decay, which
+ * the reference uses for the spread decay. */
+#define CORE_APP_COMBAT_SPREAD_MIN 1.5f
+#define CORE_APP_COMBAT_SPREAD_MAX 3.0f
+#define CORE_APP_COMBAT_SPREAD_ATTACK 0.8f
+#define CORE_APP_COMBAT_SPREAD_SPEED_M 1.5f
+#define CORE_APP_COMBAT_RECOIL_DECAY 1.25f
 
 struct CoreAppCombatRuntime {
     CoreAppCombatTransport transport;
@@ -467,6 +474,13 @@ static bool runtime_weapon_prepare(BreakKernel *kernel, Entity user, Entity chas
                                     0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     weapon.damage_drop_per_meter = transport->projectile_damage_drop_per_meter;
     weapon.damage_drop_min_distance = transport->projectile_damage_drop_min_distance;
+    if (transport->weapon_spread) {
+        weapon.spread_min = CORE_APP_COMBAT_SPREAD_MIN;
+        weapon.spread_max = CORE_APP_COMBAT_SPREAD_MAX;
+        weapon.spread_attack = CORE_APP_COMBAT_SPREAD_ATTACK;
+        weapon.spread_speed_m = CORE_APP_COMBAT_SPREAD_SPEED_M;
+        weapon.recoil_decay = CORE_APP_COMBAT_RECOIL_DECAY;
+    }
     if (break_kernel_weapon_define(kernel, &weapon) != BREAK_KERNEL_OK) goto fail;
     preparation->weapon_defined = true;
     if (!runtime_weapon_actor_prepare(kernel, user, preparation, 0u) ||
@@ -630,6 +644,7 @@ bool core_app_combat_bind(CoreAppCombatRuntime *runtime,
         config.origin_user = runtime;
         config.max_connections = 2u;
         config.level_generation = binding->level_generation;
+        config.spread_seed = runtime->transport.spread_seed;
         config.projectile = runtime->transport.projectile ? &projectile_config : NULL;
         if (runtime->transport.projectile) {
             config.emit_projectile = runtime_emit_projectile;
@@ -722,6 +737,11 @@ bool core_app_combat_tick(CoreAppCombatRuntime *runtime, u64 tick) {
     }
     if (runtime->tick_ok) {
         (void)break_combat_session_pump_at(runtime->session, 8u, tick, frame_start_ns);
+    }
+    if (runtime->tick_ok && runtime->transport.weapon_spread &&
+        break_kernel_weapon_spread_update(runtime->kernel, runtime->user, CORE_APP_FIXED_DT) !=
+            BREAK_KERNEL_OK) {
+        runtime->tick_ok = false;
     }
     return runtime->tick_ok;
 }

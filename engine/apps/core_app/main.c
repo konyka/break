@@ -99,6 +99,8 @@ static void print_help(void) {
          "  --combat-projectile (requires --combat; uniform point projectiles)\n"
          "  --combat-projectile-damage-drop-per-meter F (requires --combat-projectile)\n"
          "  --combat-projectile-damage-drop-min-distance F (requires --combat-projectile)\n"
+         "  --combat-weapon-spread (requires --combat; reference rifle spread)\n"
+         "  --combat-weapon-spread-seed N (requires --combat-weapon-spread)\n"
          "  --help");
 }
 
@@ -207,6 +209,19 @@ static bool parse_frames(const char *value, u32 *out) {
 }
 
 #if CORE_APP_NET_TRANSPORT
+static bool parse_seed(const char *value, u64 *out) {
+    char *end = NULL;
+    if (value[0] == '\0') return false;
+    for (const char *p = value; *p != '\0'; ++p) {
+        if (*p < '0' || *p > '9') return false;
+    }
+    errno = 0;
+    unsigned long long parsed = strtoull(value, &end, 10);
+    if (errno != 0 || end == value || *end != '\0') return false;
+    *out = (u64)parsed;
+    return true;
+}
+
 static bool parse_finite_f32(const char *value, f32 *out) {
     char *end = NULL;
     errno = 0;
@@ -397,7 +412,7 @@ static const char *const kValueOptions[] = {
     "--identity-directory-cert", "--identity-directory-key",
     "--identity-directory-server-name", "--level-user-interest-radius",
     "--prediction-interest-radius", "--combat-projectile-damage-drop-per-meter",
-    "--combat-projectile-damage-drop-min-distance",
+    "--combat-projectile-damage-drop-min-distance", "--combat-weapon-spread-seed",
 #endif
 };
 
@@ -440,6 +455,8 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
     const char *remote_endpoint = NULL;
     bool projectile_option_seen = false;
     bool projectile_drop_option_seen = false;
+    bool spread_option_seen = false;
+    bool spread_seed_option_seen = false;
 #if CORE_APP_NET_TRANSPORT
     CoreAppNetTransportConfig net_config = {0};
     CoreAppRemoteConfig remote_config = {0};
@@ -585,6 +602,20 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
             projectile_option_seen = true;
 #if CORE_APP_NET_TRANSPORT
             net_config.combat_projectile = true;
+            net_option_seen = true;
+#endif
+        } else if (strcmp(argv[i], "--combat-weapon-spread") == 0) {
+            spread_option_seen = true;
+#if CORE_APP_NET_TRANSPORT
+            net_config.combat_weapon_spread = true;
+            net_option_seen = true;
+#endif
+        } else if ((matched = take_value(argc, argv, &i, "--combat-weapon-spread-seed",
+                                         &value)) != 0) {
+            spread_seed_option_seen = true;
+#if CORE_APP_NET_TRANSPORT
+            if (matched < 0 || !parse_seed(value, &net_config.combat_spread_seed))
+                return cli_error("invalid --combat-weapon-spread-seed value");
             net_option_seen = true;
 #endif
         } else if ((matched = take_value(argc, argv, &i, "--combat-projectile-damage-drop-per-meter",
@@ -858,6 +889,8 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
         return cli_error("--combat-projectile is unavailable in this build");
     if (projectile_drop_option_seen)
         return cli_error("--combat-projectile-damage-drop is unavailable in this build");
+    if (spread_option_seen || spread_seed_option_seen)
+        return cli_error("--combat-weapon-spread is unavailable in this build");
 #endif
 #if CORE_APP_NET_TRANSPORT
     if (remote_option_seen && !remote_endpoint)
@@ -897,6 +930,10 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
     }
     if (projectile_drop_option_seen && !net_config.combat_projectile)
         return cli_error("--combat-projectile-damage-drop requires --combat-projectile");
+    if (spread_seed_option_seen && !spread_option_seen)
+        return cli_error("--combat-weapon-spread-seed requires --combat-weapon-spread");
+    if (spread_option_seen && !net_config.combat)
+        return cli_error("--combat-weapon-spread requires --combat");
     if (projectile_option_seen && !net_config.combat)
         return cli_error("--combat-projectile requires --combat");
     if (net_config.combat && (!config.network || !net_config.aspect_replication))

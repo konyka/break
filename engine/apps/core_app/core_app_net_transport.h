@@ -144,6 +144,9 @@ typedef struct CoreAppNetTransportConfig {
     u32 identity_directory_port;
     f32 projectile_damage_drop_per_meter;
     f32 projectile_damage_drop_min_distance;
+    /* Reference rifle spread on the User's weapon; requires combat. */
+    bool combat_weapon_spread;
+    u64 combat_spread_seed;
 } CoreAppNetTransportConfig;
 
 /* Validates the configuration shape (every field present, exactly one of

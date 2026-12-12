@@ -3051,6 +3051,105 @@ done:
     aspect_peer_dispose(&client.peer);
 }
 
+/* "combat-spread": the server runs --combat-weapon-spread with seed 710.
+ * Two hitscan requests aim exactly at the Chaser centre from the User eye;
+ * the server fires from its own eye along a spread direction. The reported
+ * hit point must leave the claimed line by an angle that is positive and
+ * within the reference bound (each Euler offset at most half the spread:
+ * 1.5 deg for the first shot, at most 1.5 + 0.8 after the first shot's
+ * attack for the second). */
+static void scenario_combat_spread(void) {
+    CombatClient client;
+    memset(&client, 0, sizeof(client));
+    bool started = aspect_peer_init_mode(&client.peer, true);
+    check(started, "combat_spread_aspect_schema");
+    if (!started) goto done;
+    check(client_open(&client.connection), "combat_spread_tls_challenge");
+    check(client_auth(&client.connection, g_psk), "combat_spread_auth_sent");
+    check(combat_expect(&client, BREAK_KERNEL_DEFAULT_HEALTH, 0u, 0u, 0u),
+          "combat_spread_initial_health");
+    check_welcome(&client.connection, "combat-spread");
+    if (!client.has_snapshot) goto done;
+    check(combat_wait_fixture_frames(&client, 25u), "combat_spread_fixture_frames");
+    f32 deviation[2] = {0.0f, 0.0f};
+    f32 bound[2] = {0.0f, 0.0f};
+    u32 hits = 0u;
+    for (u64 sequence = 1u; sequence <= 2u; ++sequence) {
+        BreakCombatFireRequest aim;
+        bool aimed = combat_aim(&client, &aim, sequence);
+        check(aimed, "combat_spread_aim");
+        if (!aimed) goto done;
+        u64 send_frame = client.snapshot.frame_id;
+        client.user_history_count = 0u;
+        client.record_user_history = true;
+        u8 bytes[BREAK_COMBAT_FIRE_BYTES];
+        bool sent = break_combat_fire_encode(&aim, bytes, sizeof(bytes)) ==
+                        BREAK_COMBAT_WIRE_OK &&
+                    client_send(&client.connection, BREAK_NET_MESSAGE_ID_COMBAT_FIRE,
+                                BREAK_COMBAT_WIRE_VERSION, bytes, sizeof(bytes));
+        check(sent, "combat_spread_request_sent");
+        u64 deadline = now_ms() + 10000u;
+        while (client.shots < (u32)sequence && client.protocol_errors == 0u &&
+               now_ms() < deadline) {
+            BreakNetEnvelope env;
+            int got = client_recv(&client.connection, &env, 50u);
+            if (got < 0) {
+                client.protocol_errors++;
+                break;
+            }
+            if (got == 1) combat_process(&client, &env);
+        }
+        check(client.shots == (u32)sequence, "combat_spread_shot_event");
+        check(combat_wait_fixture_frames(&client, 4u), "combat_spread_post_shot_frames");
+        client.record_user_history = false;
+        if (client.shots != (u32)sequence) goto done;
+        bool hit = (client.last_shot_flags & BREAK_COMBAT_EVENT_FLAG_HIT) != 0u;
+        if (!hit) continue;
+        hits++;
+        Vec3 claimed = vec3_add(aim.origin, vec3_scale(aim.direction, aim.max_distance));
+        u32 recorded = client.user_history_count < CORE_APP_COMBAT_USER_HISTORY
+                           ? client.user_history_count : CORE_APP_COMBAT_USER_HISTORY;
+        f32 best_error = INFINITY;
+        Vec3 eye = vec3(0.0f, 0.0f, 0.0f);
+        for (u32 i = 0u; i < recorded; ++i) {
+            if (client.user_history_frame[i] < send_frame) continue;
+            Vec3 candidate = client.user_history[i];
+            candidate.e[1] += 0.25f;
+            f32 error = fabsf(client.last_shot_hit_distance -
+                              vec3_distance(client.last_shot_hit_point, candidate));
+            if (error < best_error) {
+                best_error = error;
+                eye = candidate;
+            }
+        }
+        check(best_error <= 0.01f, "combat_spread_hit_distance_from_server_eye");
+        Vec3 toward_claim = vec3_normalize(vec3_sub(claimed, eye));
+        Vec3 toward_hit = vec3_normalize(vec3_sub(client.last_shot_hit_point, eye));
+        f32 dot = vec3_dot(toward_claim, toward_hit);
+        if (dot > 1.0f) dot = 1.0f;
+        deviation[sequence - 1u] = acosf(dot) * (180.0f / 3.14159265f);
+        /* hitscan has no shooter velocity, so the spread is min for the
+         * first shot and at most min + attack for the second */
+        f32 spread = 1.5f + (sequence == 2u ? 0.8f : 0.0f);
+        f32 half = spread * 0.5f * (3.14159265f / 180.0f);
+        bound[sequence - 1u] = acosf(cosf(half) * cosf(half)) * (180.0f / 3.14159265f);
+    }
+    fprintf(g_report, "combat_spread hits=%u deviation=%g,%g bound=%g,%g\n", hits,
+            deviation[0], deviation[1], bound[0], bound[1]);
+    check(hits >= 1u, "combat_spread_at_least_one_hit");
+    check(deviation[0] > 0.05f || deviation[1] > 0.05f, "combat_spread_direction_deviates");
+    /* seed 710 gives the first offsets rx=-0.49107, rz=0.49586; at the 1.5
+     * deg minimum spread the first shot leaves the aim line by 1.04679 deg */
+    check(fabsf(deviation[0] - 1.04679f) <= 0.01f, "combat_spread_first_shot_matches_seed");
+    check(deviation[0] <= bound[0] + 0.01f && deviation[1] <= bound[1] + 0.01f,
+          "combat_spread_deviation_within_reference_bound");
+    fprintf(g_report, "combat-spread shots=%u hits=%u protocol_errors=%u\n", client.shots, hits,
+            client.protocol_errors);
+done:
+    client_close(&client.connection);
+    aspect_peer_dispose(&client.peer);
+}
+
 static bool projectile_report_stats(CombatClient *client,
                                     BreakProjectileSessionStats *stats, u32 *active) {
     memset(stats, 0xff, sizeof(*stats));
@@ -6879,6 +6978,7 @@ int main(int argc, char **argv) {
     bool combat_projectile_origin_tamper =
         argc == 4 && strcmp(argv[3], "combat-projectile-origin-tamper") == 0;
     bool combat_projectile_drop = argc == 4 && strcmp(argv[3], "combat-projectile-drop") == 0;
+    bool combat_spread = argc == 4 && strcmp(argv[3], "combat-spread") == 0;
     bool combat_projectile_lifecycle =
         argc == 4 && strcmp(argv[3], "combat-projectile-lifecycle") == 0;
     bool combat_projectile_fire_only =
@@ -6943,6 +7043,7 @@ int main(int argc, char **argv) {
         combat_projectile_origin_tamper =
             argc > 4 && strcmp(argv[3], "combat-projectile-origin-tamper") == 0;
         combat_projectile_drop = argc > 4 && strcmp(argv[3], "combat-projectile-drop") == 0;
+        combat_spread = argc > 4 && strcmp(argv[3], "combat-spread") == 0;
         combat_projectile_lifecycle =
             argc > 4 && strcmp(argv[3], "combat-projectile-lifecycle") == 0;
         combat_projectile_fire_only =
@@ -6973,13 +7074,13 @@ int main(int argc, char **argv) {
         world_prediction_anonymous =
             argc > 4 && strcmp(argv[3], "world-prediction-anonymous") == 0;
     } else if (argc != 3 && !enroll && !issued_auth && !late_auth && !voice && !voice_relay &&
-               !voice_mute && !voice_flood && !single && !aspect && !combat && !combat_origin_tamper && !combat_projectile && !combat_projectile_origin_tamper && !combat_projectile_drop && !combat_projectile_lifecycle && !combat_projectile_fire_only && !combat_projectile_fire_only_reload && !combat_projectile_fire_only_inflight && !combat_projectile_fire_only_lethal && !world && !prediction &&
+               !voice_mute && !voice_flood && !single && !aspect && !combat && !combat_origin_tamper && !combat_projectile && !combat_projectile_origin_tamper && !combat_projectile_drop && !combat_spread && !combat_projectile_lifecycle && !combat_projectile_fire_only && !combat_projectile_fire_only_reload && !combat_projectile_fire_only_inflight && !combat_projectile_fire_only_lethal && !world && !prediction &&
                !world_reliable && !world_prediction && !world_reliable_prediction &&
                !world_prediction_interest && !world_reliable_prediction_interest &&
                !world_level_users && !prediction_context && !character_prediction &&
                !world_prediction_anonymous && !world_slot) {
         fprintf(stderr, "usage: test_core_app_net_client PORT_FILE REPORT_FILE"
-                        " [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|combat-origin-tamper|combat-projectile|combat-projectile-origin-tamper|combat-projectile-drop|combat-projectile-lifecycle|world|prediction|world-reliable|world-prediction|world-reliable-prediction|world-prediction-interest|world-reliable-prediction-interest|world-level-users|world-prediction-anonymous|prediction-context|character-prediction]"
+                        " [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|combat-origin-tamper|combat-projectile|combat-projectile-origin-tamper|combat-projectile-drop|combat-spread|combat-projectile-lifecycle|world|prediction|world-reliable|world-prediction|world-reliable-prediction|world-prediction-interest|world-reliable-prediction-interest|world-level-users|world-prediction-anonymous|prediction-context|character-prediction]"
                         " [--trace PATH]\n"
                         "       test_core_app_net_client PORT_FILE REPORT_FILE world-slot"
                         " EXPECTED_SLOT HOLD_FILE\n"
@@ -7048,6 +7149,8 @@ int main(int argc, char **argv) {
         scenario_combat_projectile_origin_tamper();
     } else if (g_failures == 0 && combat_projectile_drop) {
         scenario_combat_projectile_drop();
+    } else if (g_failures == 0 && combat_spread) {
+        scenario_combat_spread();
     } else if (g_failures == 0 && combat_projectile_lifecycle) {
         scenario_combat_projectile_lifecycle();
     } else if (g_failures == 0 && combat_projectile_fire_only) {

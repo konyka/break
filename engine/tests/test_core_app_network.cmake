@@ -511,7 +511,8 @@ if(NOT MODE STREQUAL "loopback" AND NOT MODE STREQUAL "late_auth" AND NOT MODE S
    AND NOT MODE STREQUAL "prediction_context" AND NOT MODE STREQUAL "character_prediction"
    AND NOT MODE STREQUAL "combat" AND NOT MODE STREQUAL "combat_origin_tamper"
    AND NOT MODE STREQUAL "combat_projectile" AND NOT MODE STREQUAL "combat_projectile_origin_tamper"
-   AND NOT MODE STREQUAL "combat_projectile_drop" AND NOT MODE STREQUAL "combat_projectile_lifecycle")
+   AND NOT MODE STREQUAL "combat_projectile_drop" AND NOT MODE STREQUAL "combat_projectile_lifecycle"
+   AND NOT MODE STREQUAL "combat_spread")
     message(FATAL_ERROR "unknown MODE=${MODE}")
 endif()
 foreach(var NET_CLIENT TLS_CERT TLS_KEY)
@@ -548,6 +549,8 @@ elseif(MODE STREQUAL "combat_projectile_origin_tamper")
     set(client_mode combat-projectile-origin-tamper)
 elseif(MODE STREQUAL "combat_projectile_drop")
     set(client_mode combat-projectile-drop)
+elseif(MODE STREQUAL "combat_spread")
+    set(client_mode combat-spread)
 elseif(MODE STREQUAL "combat_projectile_lifecycle")
     set(client_mode combat-projectile-lifecycle)
 elseif(MODE STREQUAL "aspect")
@@ -586,6 +589,9 @@ if(MODE STREQUAL "aspect")
     set(aspect_args --aspect-replication)
 elseif(MODE STREQUAL "combat" OR MODE STREQUAL "combat_origin_tamper")
     set(aspect_args --aspect-replication --combat)
+elseif(MODE STREQUAL "combat_spread")
+    set(aspect_args --aspect-replication --combat --combat-weapon-spread
+        --combat-weapon-spread-seed=710)
 elseif(MODE STREQUAL "combat_projectile" OR MODE STREQUAL "combat_projectile_lifecycle" OR
        MODE STREQUAL "combat_projectile_origin_tamper")
     set(aspect_args --aspect-replication --combat --combat-projectile)
@@ -802,7 +808,8 @@ if(NOT MODE STREQUAL "aspect" AND NOT MODE STREQUAL "combat" AND
    NOT MODE STREQUAL "combat_origin_tamper" AND
    NOT MODE STREQUAL "combat_projectile" AND NOT MODE STREQUAL "combat_projectile_drop" AND
    NOT MODE STREQUAL "combat_projectile_origin_tamper" AND
-   NOT MODE STREQUAL "combat_projectile_lifecycle" AND trace MATCHES "event=network_aspect_stats")
+   NOT MODE STREQUAL "combat_projectile_lifecycle" AND NOT MODE STREQUAL "combat_spread" AND
+   trace MATCHES "event=network_aspect_stats")
     message(FATAL_ERROR "default-off run emitted aspect statistics")
 endif()
 if(MODE STREQUAL "world_reliable")
@@ -1400,6 +1407,20 @@ if(MODE STREQUAL "combat_projectile_origin_tamper")
         message(FATAL_ERROR "projectile origin tamper server did not report one accepted projectile:\n${trace}")
     endif()
     message(STATUS "core_app projectile server firing origin loopback contract passed")
+    return()
+endif()
+if(MODE STREQUAL "combat_spread")
+    if(NOT peer_welcome_count EQUAL 1 OR NOT server_auth_count EQUAL 1)
+        message(FATAL_ERROR "spread peer must authenticate once")
+    endif()
+    if(NOT report MATCHES "combat_spread hits=[12] deviation=" OR
+       NOT report MATCHES "combat-spread shots=2 hits=[12] protocol_errors=0")
+        message(FATAL_ERROR "spread peer did not observe a bounded spread deviation:\n${report}")
+    endif()
+    if(NOT trace MATCHES "event=network_combat_stats accepted=2 rejected=0 duplicates=0 [^\n]* projectiles_launched=0")
+        message(FATAL_ERROR "spread server did not accept exactly two hitscan requests:\n${trace}")
+    endif()
+    message(STATUS "core_app hitscan weapon spread loopback contract passed")
     return()
 endif()
 if(MODE STREQUAL "combat_origin_tamper")

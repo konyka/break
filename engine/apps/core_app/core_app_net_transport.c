@@ -428,6 +428,8 @@ struct CoreAppNetTransport {
     bool combat_projectile;
     f32 projectile_damage_drop_per_meter;
     f32 projectile_damage_drop_min_distance;
+    bool combat_weapon_spread;
+    u64 combat_spread_seed;
     CoreAppCombatRuntime *combat_runtime;
     BreakConnectionKey combat_keys[CORE_APP_NET_MAX_CONNECTIONS];
     u64 combat_level_generation;
@@ -3997,7 +3999,9 @@ static BreakRuntimeError net_start(void *user, FILE *trace) {
                                                    t->aspect_replication_state, t->aspect_objects,
                                                    t->combat_projectile,
                                                    t->projectile_damage_drop_per_meter,
-                                                   t->projectile_damage_drop_min_distance};
+                                                   t->projectile_damage_drop_min_distance,
+                                                   t->combat_weapon_spread,
+                                                   t->combat_spread_seed};
         t->combat_runtime = core_app_combat_create(&combat_transport);
         if (!t->combat_runtime) goto fail;
     }
@@ -4579,6 +4583,9 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
                    config->identity_directory_server_name)) ||
         config->poll_ms > CORE_APP_NET_MAX_POLL_MS ||
         (config->combat_projectile && !config->combat) ||
+        ((config->combat_weapon_spread || config->combat_spread_seed != 0u) &&
+         !config->combat) ||
+        (config->combat_spread_seed != 0u && !config->combat_weapon_spread) ||
         (config->combat && !config->aspect_replication) ||
         (config->level_users && (!config->world_replication || !config->prediction)) ||
         (config->prediction_anonymous && (!config->world_replication || !config->prediction)) ||
@@ -4610,6 +4617,8 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
     t->combat_projectile = config->combat_projectile;
     t->projectile_damage_drop_per_meter = config->projectile_damage_drop_per_meter;
     t->projectile_damage_drop_min_distance = config->projectile_damage_drop_min_distance;
+    t->combat_weapon_spread = config->combat_weapon_spread;
+    t->combat_spread_seed = config->combat_spread_seed;
     t->world_replication = config->world_replication;
     t->world_use_legacy_publish = config->world_use_legacy_publish;
     t->world_reliable = config->world_replication && config->world_reliable_publish;

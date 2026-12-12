@@ -28,6 +28,10 @@ typedef struct CoreAppCombatTransport {
     bool projectile;
     f32 projectile_damage_drop_per_meter;
     f32 projectile_damage_drop_min_distance;
+    /* Gives the User's weapon the reference SCAR spread and advances it every
+     * combat tick; spread_seed seeds the Session's spread offsets. */
+    bool weapon_spread;
+    u64 spread_seed;
 } CoreAppCombatTransport;
 
 typedef struct CoreAppCombatStats {
