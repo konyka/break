@@ -94,4 +94,21 @@ foreach(move IN LISTS moves)
         message(FATAL_ERROR "level user move: unexpected input ${move}")
     endif()
 endforeach()
-message(STATUS "production level-user movement: strafes=${strafe_count} applied=${server_applied} acked=${acked_tick} x ${first_x} -> ${last_x}")
+# The client decodes every BRPS character state; its last authoritative
+# position is the server's position for the acknowledged input tick, which
+# is one of the positions the server traced for this level user.
+string(REGEX MATCH "move_character_valid=1 move_character_x=([-0-9.e+]+) move_character_y=([-0-9.e+]+) move_character_z=([-0-9.e+]+)"
+    client_character "${production_trace}")
+if(client_character STREQUAL "")
+    message(FATAL_ERROR "level user move: the client decoded no character state\n${production_trace}")
+endif()
+set(client_x "${CMAKE_MATCH_1}")
+if(NOT client_x GREATER 5)
+    message(FATAL_ERROR "level user move: the client's authoritative x ${client_x} did not follow the strafe")
+endif()
+string(FIND "${server_trace}" " slot=0 ax=0 ay=0 x=${client_x} " client_x_at)
+string(FIND "${server_trace}" " slot=0 ax=8 ay=0 x=${client_x} " client_x_strafe_at)
+if(client_x_at LESS 0 AND client_x_strafe_at LESS 0)
+    message(FATAL_ERROR "level user move: client x ${client_x} is not a server position")
+endif()
+message(STATUS "production level-user movement: strafes=${strafe_count} applied=${server_applied} acked=${acked_tick} x ${first_x} -> ${last_x} client_x=${client_x}")

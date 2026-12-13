@@ -93,6 +93,12 @@ typedef struct CoreAppRemoteStats {
     u64 move_snapshots;
     u64 move_acked_tick;
     u64 move_window_full;
+    /* the character state of the latest accepted BRPS, authoritative for
+     * input tick move_acked_tick; valid once one has been decoded */
+    u32 move_character_valid;
+    f32 move_character_x;
+    f32 move_character_y;
+    f32 move_character_z;
 } CoreAppRemoteStats;
 
 typedef struct CoreAppRemoteCombatState {

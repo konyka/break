@@ -499,12 +499,14 @@ static BreakRuntimeError remote_pump_move(CoreAppRemoteClient *client) {
     return BREAK_RUNTIME_OK;
 }
 
-/* A BRPS snapshot names the last input tick the server applied: drop the
- * pending inputs up to it. A tick above the last one produced is a
- * protocol error. */
+/* A BRPS snapshot names the last input tick the server applied and carries
+ * the character state after it: drop the pending inputs up to that tick and
+ * keep the newest state. A tick above the last one produced or a state that
+ * does not decode is a protocol error. An older snapshot only counts. */
 static BreakRuntimeError remote_move_snapshot(CoreAppRemoteClient *client,
                                               const BreakNetEnvelope *envelope) {
     BreakPredictionSnapshot snapshot;
+    CoreAppCharacterPredictionState character;
     u64 drop;
     if (!client->config.level_users) return BREAK_RUNTIME_OK;
     if (envelope->protocol_version != BREAK_PREDICTION_WIRE_VERSION ||
@@ -512,13 +514,19 @@ static BreakRuntimeError remote_move_snapshot(CoreAppRemoteClient *client,
                                               envelope->payload_size,
                                               CORE_APP_CHARACTER_PREDICTION_STATE_BYTES,
                                               &snapshot) != BREAK_PREDICTION_OK ||
-        snapshot.tick > client->stats.move_last_tick) {
+        snapshot.tick > client->stats.move_last_tick ||
+        !core_app_character_prediction_decode(snapshot.state, snapshot.state_size,
+                                              &character)) {
         client->stats.protocol_errors++;
         return BREAK_RUNTIME_INVALID;
     }
     client->stats.move_snapshots++;
-    if (snapshot.tick > client->stats.move_acked_tick) {
+    if (snapshot.tick >= client->stats.move_acked_tick) {
         client->stats.move_acked_tick = snapshot.tick;
+        client->stats.move_character_valid = 1u;
+        client->stats.move_character_x = character.character.position.e[0];
+        client->stats.move_character_y = character.character.position.e[1];
+        client->stats.move_character_z = character.character.position.e[2];
     }
     if (client->move_pending == 0u || snapshot.tick < client->move_first_tick) {
         return BREAK_RUNTIME_OK;
@@ -1669,7 +1677,9 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             " combat_aspect_convergences=%llu fire_edges=%llu fire_requests_sent=%llu"
             " fire_shot_acks=%llu fire_view_waits=%llu fire_timeouts=%llu fire_pending=%llu"
             " fire_quit_requested=%u move_last_tick=%llu move_batches_sent=%llu"
-            " move_snapshots=%llu move_acked_tick=%llu move_window_full=%llu\n",
+            " move_snapshots=%llu move_acked_tick=%llu move_window_full=%llu"
+            " move_character_valid=%u move_character_x=%.9g move_character_y=%.9g"
+            " move_character_z=%.9g\n",
             (unsigned long long)client->stats.session_id,
             (unsigned long long)client->stats.level_generation,
             (unsigned long long)client->stats.snapshot_id,
@@ -1725,7 +1735,10 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             (unsigned long long)client->stats.move_batches_sent,
             (unsigned long long)client->stats.move_snapshots,
             (unsigned long long)client->stats.move_acked_tick,
-            (unsigned long long)client->stats.move_window_full) < 0 &&
+            (unsigned long long)client->stats.move_window_full,
+            (unsigned int)client->stats.move_character_valid,
+            (double)client->stats.move_character_x, (double)client->stats.move_character_y,
+            (double)client->stats.move_character_z) < 0 &&
         result == BREAK_RUNTIME_OK) {
         result = BREAK_RUNTIME_FAILED;
         client->failed = true;

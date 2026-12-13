@@ -273,10 +273,16 @@
 - 第一版用 `BREAK_PREDICTION_WIRE_MAX_BATCH`（32）做窗口。服务端队列满后 `net_prediction_apply` 返回 false，inbox 停在原 tick，`apply_failed` 一路增长，实测 250 帧只应用 73–95 个输入。窗口改为 8 以后 `apply_failed=0`。
 - 新增 `break_prediction_wire_encode_batch`，供没有预测器的发送方编码连续输入，字节与 `encode_inputs` 相同。
 
-这一步只发送输入并跟踪确认，还**没有**本地角色预测、回滚重放或表现。客户端仍不解码 BRPS 的角色状态。服务端按自己的帧推进输入队列，每帧最多消费一个，所以输入 tick 与服务端帧不一一对应。
+这一步只发送输入并跟踪确认，还**没有**本地角色预测、回滚重放或表现。客户端解码 BRPS 角色状态是后续补上的，见下文“后续：解码权威角色状态”。服务端按自己的帧推进输入队列，每帧最多消费一个，所以输入 tick 与服务端帧不一一对应。
 
 证据为 **unit + 真实两进程 loopback**：
 - `an_explicit_batch_matches_the_predictor_encoding` 先编译失败 RED，`test_break_prediction_wire` 11/11。
 - `test_core_app_network_remote_level_user_move`：生产服务端与生产客户端两进程。客户端第 150–400 帧按住 D。断言客户端 World 应用了 10 个实体且 errors=0，确认 tick 不超过产生 tick；服务端 `apply_failed=0`、`rejected=0`，至少 8 次 `ax=8` 被应用，x 增大，且只出现 `ax=0/8`。连续 3 次通过，实测 strafes 117–126，x 从 0.9 增到 10.8–11.6。
 - 三项有效变异 RED：不注册槽组件、不发送、不丢弃已确认输入。去掉调用的那一版因函数未使用导致编译失败，不计入，改为提前返回后 RED。
 - CLI 合同：`--connect --level-users` 允许，`--connect --level-users --prediction` 仍拒绝。CI Snowflake 选择 57→58，合同先改，实际 RED 后再改 `ci.yml`。
+
+### 后续：解码权威角色状态
+
+客户端现在用 `core_app_character_prediction_decode` 解码每个 BRPS 的 76 字节角色状态，解码失败算协议错误。它保留确认 tick 不倒退的最新状态，作为 `move_acked_tick` 对应的权威位置，写进 `network_client_stats` 的 `move_character_valid/x/y/z`。`core_app_remote` 因此链接 `core_app_character_prediction`。`test_core_app_remote_driver` 的链接顺序也补上了 `core_app_character_prediction engine`，否则静态库里的物理符号无法解析。
+
+真实回路新增两项断言：客户端最终的 x 大于 5，并且与服务端 trace 里该 level user 的某个 x 逐字相同。连续 3 次实测 client_x 等于服务端最终 x（11.02–11.36）。变异（把 x 写成 z）RED 后恢复。本地预测与回滚仍未接入。

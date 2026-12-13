@@ -2084,7 +2084,8 @@ if(CORE_APP_ENABLE_NETWORK AND BREAK_ENABLE_SNOWFLAKE)
         ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
     target_link_libraries(core_app_remote PUBLIC
         break_net break_ecs_replication break_projectile_session core_app_network engine
-        core_app_input core_app_remote_combat core_app_remote_aspect break_online)
+        core_app_input core_app_remote_combat core_app_remote_aspect break_online
+        core_app_character_prediction)
     target_link_libraries(core_app PRIVATE core_app_remote)
     target_compile_definitions(core_app PRIVATE CORE_APP_NET_TRANSPORT=1)
     target_compile_definitions(core_app_runtime PRIVATE CORE_APP_NET_TRANSPORT=1)
@@ -6633,13 +6634,15 @@ endif()
             ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
         target_link_libraries(core_app_remote_test PUBLIC
             break_net break_ecs_replication break_projectile_session core_app_network engine
-            core_app_input core_app_remote_combat core_app_remote_aspect break_online)
+            core_app_input core_app_remote_combat core_app_remote_aspect break_online
+            core_app_character_prediction)
         target_compile_definitions(core_app_remote_test PUBLIC CORE_APP_REMOTE_TESTING=1)
         add_executable(test_core_app_remote_driver tests/test_core_app_remote_driver.c)
         set_property(TARGET test_core_app_remote_driver PROPERTY C_STANDARD 11)
         target_include_directories(test_core_app_remote_driver PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app ${CMAKE_CURRENT_SOURCE_DIR}/src)
-        target_link_libraries(test_core_app_remote_driver PRIVATE core_app_remote_test core_app_network break_net m)
+        target_link_libraries(test_core_app_remote_driver PRIVATE core_app_remote_test core_app_network break_net
+            core_app_character_prediction engine m)
         target_compile_definitions(test_core_app_remote_driver PRIVATE
             CORE_APP_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
         add_executable(test_core_app_remote_peer tests/test_core_app_remote_peer.c)
