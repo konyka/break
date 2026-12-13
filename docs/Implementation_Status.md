@@ -16131,3 +16131,14 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
   - `break_http` 头文件称只有 204 免 Content-Length，代码同时豁免 304。
 
 本提交自身的远端工作流结果不在此预写。
+
+## 权威合并的连接接线（2026-12-13）
+
+- **缺口**：`BreakWorldMerge` 不知道连接生命周期，调用方要自己记录每个连接拥有的 id 并处理失败回滚。
+- **实现**：新增 `engine/src/ecs/authority_merge.{h,c}`，编入 `break_ecs_replication`。每个连接一个槽位，open 按权威方给出的列表全有或全无地授予写权限，close 撤销授予但保留权威实体，reset 在关卡重建时清空所有授予，被拒绝的批次计数供调用方发 need-full。设计见 `docs/design/ecs_snapshot_replication_aoi.md` 2026-12-13「权威合并的连接接线」。
+- **TDD 与变异**：`test_authority_merge` 10 例，先以缺少实现为 RED。8 项变异中 6 项判红，2 项存活的是冗余分支，已删除。
+- **验证**：ASan+UBSan 10/10。
+- **未完成**：core_app 尚未在连接 OPEN/CLOSE/REBASELINE 时调用本模块。
+
+本提交自身的远端工作流结果不在此预写。
+

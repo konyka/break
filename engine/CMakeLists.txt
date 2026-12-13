@@ -860,6 +860,7 @@ add_library(break_ecs_replication STATIC
     src/ecs/world_snapshot.c
     src/ecs/world_snapshot_publication.c
     src/ecs/world_snapshot_log.c
+    src/ecs/authority_merge.c
     src/ecs/world_merge.c
     src/ecs/world_delta.c
     src/ecs/world_delta_wire.c
@@ -10086,6 +10087,13 @@ endif()
     target_include_directories(test_crc32 PRIVATE ${TEST_INCLUDE_DIRS})
     add_test(NAME test_crc32 COMMAND test_crc32)
     set_tests_properties(test_crc32 PROPERTIES LABELS "headless")
+    add_executable(test_authority_merge tests/test_authority_merge.c)
+    target_include_directories(test_authority_merge PRIVATE ${TEST_INCLUDE_DIRS})
+    target_link_libraries(test_authority_merge PRIVATE break_ecs_replication)
+    add_test(NAME test_authority_merge COMMAND test_authority_merge)
+    set_tests_properties(test_authority_merge PROPERTIES
+        TIMEOUT 30 LABELS "headless;ecs;replication")
+
     add_executable(test_input_bindings tests/test_input_bindings.c src/input/input_bindings.c)
     target_include_directories(test_input_bindings PRIVATE ${TEST_INCLUDE_DIRS})
     # break_kernel checks that every file the parser accepts also binds.

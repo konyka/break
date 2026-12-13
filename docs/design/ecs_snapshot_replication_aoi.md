@@ -678,3 +678,24 @@ core_app 的接线见 `docs/design/core_app_integration.md` 2026-11-27「可靠�
 上文 2026-11-29 补充记录的「full 为 986 B / 16 片」是一维槽（组件 7..10）时的实测。预测槽新增组件 11（y）与 12（vy）后（`docs/design/core_app_integration.md` 同日补充「预测体二维化」），`test_core_app_network_world_prediction`（`build-aoi-net`）实测 full 为 1522 B / 24 片，仍低于 core_app 单包 64 片（4096 B）的上限，cmake 对该上限的断言不变。旧条目保留原文。
 
 本提交自身的远端工作流结果不在此预写。
+
+## 补充（2026-12-13）：权威合并的连接接线
+
+**缺口**：`BreakWorldMerge` 只按 connection 值授予和撤销写权限，不知道连接何时打开、关闭，也不知道关卡重建。调用方需要自己维护「哪个连接拥有哪些 id」，失败时还要自己回滚。
+
+**实现**：新增 `BreakAuthorityMerge`（`engine/src/ecs/authority_merge.{h,c}`，编入 `break_ecs_replication`），作为传输层使用的策略层，内部持有一个 `BreakWorldMerge`。
+- **槽位**：每个连接占一个槽位，最多 32 个。槽位 `slot` 对应的 connection 值是 `slot+1`，0 仍表示无人拥有。
+- **open**：授予的 id 就是传入的列表，由权威方决定，通常只有该连接控制的实体，关卡几何和其他连接的 Actor 对它只读。open 是全有或全无：超过 `max_owned_per_connection` 返回 OVERLOAD，id 属于其他槽位返回 CONFLICT，id 为 0 或列表内重复返回 INVALID；失败时槽位保持调用前拥有的 id 不变。对已打开的槽位再次 open 会替换授予列表，不在新列表中的 id 被释放，可以授予其他连接。
+- **close**：撤销该槽位的全部授予并返回数量；关闭未打开的槽位返回 0。权威实体留在权威 World 中继续由权威方模拟，只是对端失去写权限，所以已关闭连接的迟到包不会写入。
+- **reset**：关卡重建时撤销所有槽位的授予，旧关卡的 id 在新关卡中含义不同。
+- **apply**：把入站 World 交给 `break_world_merge_connection`。未打开的槽位不拥有任何 id，结果为 OK 且不写入。REJECTED 不改变权威 World，并计入 `break_authority_merge_rejected`，调用方据此给该连接发 need-full。
+- 只在拥有权威 World 的线程上调用，不加锁。
+
+**测试**：`test_authority_merge` 10 例，先以缺少实现为 RED。覆盖：未授予时不写入；只授予列出的 id；close 后迟到写入被忽略、权威值保留；跨连接冲突；拒绝批次不改权威值并计数；reset 清空全部授予；参数校验与 OVERLOAD；失败的重新 open 保留旧授予；成功的重新 open 释放旧 id；重复 id 与 0 id。
+
+**变异**：8 项中 6 项判红。存活的 2 项是冗余分支（open 前的冲突预检、apply 中对未打开槽位的提前返回），底层 `BreakWorldMerge` 已给出相同结果，因此删除了这两段代码。
+
+**验证**：ASan+UBSan（detect_leaks=1）下 10/10。
+
+仍未完成：core_app 中在连接 OPEN/CLOSE/REBASELINE 时调用本模块，并为连接控制的实体定义具体的校验回调。
+
