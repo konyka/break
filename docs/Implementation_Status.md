@@ -16829,7 +16829,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **验证**：`test_break_prediction_wire` 11/11（新用例先 RED）；新真实回路 `test_core_app_network_remote_level_user_move` 连续 3/3；三项有效变异 RED；remote/prediction/合同相关 64/64。CI Snowflake 57→58。
 - **fresh 门禁**（代码 HEAD `dbf72bc9`）：未过滤 **685 = 681 PASS + 4 SKIP + 0 FAIL（415.7 秒，-j3）**，新增项为 `test_core_app_network_remote_level_user_move`，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **37/37**；ASan+UBSan/LSan `test_break_prediction_wire` **11/11**、真实回路 **1/1**。TSan **NOT RUN**；CI **NOT RUN**。
 
-## 生产客户端解码权威角色状态（2026-12-13，第三步，fresh 门禁与推送 PENDING）
+## 生产客户端解码权威角色状态（2026-12-13，第三步，fresh 门禁完成）
 
 - **内容**：生产客户端解码 BRPS 角色状态，统计行加 `move_character_valid/x/y/z`。本地预测与回滚未做。
 - **验证**：回路新断言先 RED（无字段），实现后连续 3/3；变异 RED 后恢复；remote/prediction/合同 62/62。
+- **fresh 门禁**（代码 HEAD `b451f27c`）：未过滤 **685 = 681 PASS + 4 SKIP + 0 FAIL（418.6 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **37/37**；ASan+UBSan/LSan 真实回路 **1/1**。TSan **NOT RUN**；CI **NOT RUN**。
