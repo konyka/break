@@ -635,7 +635,8 @@ TEST(store_open_root_length_boundary) {
     BreakUpdateStore *s = break_update_store_open(root);
     ASSERT_NOT_NULL(s);
     break_update_store_destroy(s);
-    snprintf(chunks, sizeof(chunks), "%s/chunks", root);
+    memcpy(chunks, root, max_root);
+    memcpy(chunks + max_root, "/chunks", sizeof("/chunks"));
     ASSERT_EQ(TEST_RMDIR(chunks), 0);
     ASSERT_EQ(TEST_RMDIR(root), 0);
 

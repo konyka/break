@@ -16076,3 +16076,10 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
   - CI 的 `ilammy/msvc-dev-cmd@v1` 仍是 node20，上游没有更新的版本。
 
 本提交自身的远端工作流结果不在此预写。
+
+## GCC 格式截断告警修复（2026-12-13）
+
+- `fd1570af` 的远端 CI 中，Windows（MSVC、Clang、Clang ASan）与 macOS Metal 作业通过，Linux 下所有 GCC 构建（含 arm64 交叉、ASan/UBSan、TSan、Wayland Vulkan/OpenGL 与 clean-room）在 Build 步骤失败：`test_break_update.c:638` 的 `snprintf(chunks, sizeof(chunks), "%s/chunks", root)` 触发 `-Werror=format-truncation`。`root` 与 `chunks` 同为 1024 字节，GCC 无法证明根路径已短于上限。该用例中根路径长度已知为 `max_root`，改为两次 `memcpy` 拼接。
+- 验证：Compiler Explorer 上 x86-64 GCC 13.2 与 14.2 在 `-O0`、`-O1`、`-O1 -fsanitize=address` 下复现旧文件的该告警（`-O2` 不报），新文件 0 告警；`fd1570af` 改动过的其余 30 个 C 文件在 GCC 13.2 `-Wall -Wextra -Werror -pedantic` 的 `-O0` 与 `-O2` 下均为 0 告警。本机 update/crypto 相关 6 项测试通过。
+
+本提交自身的远端工作流结果不在此预写。
