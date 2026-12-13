@@ -932,11 +932,15 @@ BreakNetSendResult break_world_session_publish_snapshot_filtered_id(
     if (slot == session->max_connections) return BREAK_NET_SEND_CLOSED;
     state = &session->connections[slot];
     if (state->attempt.active) {
+        /* Captured before resuming: a finished attempt hands its target to
+         * history and clears itself. */
+        target_id = state->attempt.target ? break_world_snapshot_id(state->attempt.target) : 0u;
+        target_tick = state->attempt.target ? break_world_snapshot_tick(state->attempt.target)
+                                            : 0u;
         result = world_session_resume_attempt(session, state);
-        if ((result == BREAK_NET_SEND_OK || result == BREAK_NET_SEND_OVERLOAD) &&
-            state->attempt.active && state->attempt.target) {
-            if (out_target_id) *out_target_id = break_world_snapshot_id(state->attempt.target);
-            if (out_target_tick) *out_target_tick = break_world_snapshot_tick(state->attempt.target);
+        if (result == BREAK_NET_SEND_OK || result == BREAK_NET_SEND_OVERLOAD) {
+            if (out_target_id) *out_target_id = target_id;
+            if (out_target_tick) *out_target_tick = target_tick;
         }
         return result;
     }

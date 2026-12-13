@@ -74,7 +74,7 @@ A delta retains its base and target snapshots, records entity create/destroy and
 
 ## Component Schema Rules
 
-A registered component declares component ID, version, size, alignment, flags, and optional encode/decode callbacks. Registration rejects duplicate IDs, zero sizes, invalid alignment, and raw-byte schemas marked pointer-containing. Snapshot raw bytes are accepted only for deterministic POD schemas with `BREAK_SCHEMA_FLAG_RAW_BYTES`; resource references, derived caches, and pointer-containing components are rejected by the snapshot policy.
+A registered component declares component ID, version, size, alignment, flags, and optional encode/decode callbacks. Registration rejects component ID 0 (reserved by the BRWD delta wire for entity create/destroy records) and IDs >= `ECS_MAX_COMPONENTS`, duplicate IDs, zero sizes, invalid alignment, and raw-byte schemas marked pointer-containing. Snapshot raw bytes are accepted only for deterministic POD schemas with `BREAK_SCHEMA_FLAG_RAW_BYTES`; resource references, derived caches, and pointer-containing components are rejected by the snapshot policy.
 
 The registry is initialization/LogicThread-owned. It is not a synchronized hot-path object. A schema change changes the schema hash and therefore requires a new compatible snapshot/delta stream; schema negotiation and online schema updates are not implemented.
 
@@ -406,7 +406,7 @@ World 的 `Entity{index, generation}` 只在所属 World 内有效，随 World �
 `docs/design/runtime_world_aoi_integration.md` 记录的约束——Runtime adapter 的 attempt/epoch
 对账需要“该连接应得的目标 id”，而各连接过滤视图的 id 互不相同。`publish_snapshot_filtered`
 现在是 `_id(..., NULL, NULL)` 的薄封装。输出只在 OK/OVERLOAD（存在新建或续发 attempt）时写入，
-续发路径从 `state->attempt.target` 读取，两个 out 指针均可为 NULL。续发回传的是旧 attempt 的
+续发路径在续发前从 `state->attempt.target` 取出 id/tick（续发成功后 attempt 会把 target 移交 history 并清空），因此续发以 OK 完成时同样写出参；两个 out 指针均可为 NULL。续发回传的是旧 attempt 的
 身份而不是本次 `target` 的，调用方不能据此把续发记到当前 epoch；Runtime adapter 在续发时只用
 lease 身份对账（2026-11-27 修复，见 `docs/design/runtime_world_aoi_integration.md` 变异检查更正）。
 

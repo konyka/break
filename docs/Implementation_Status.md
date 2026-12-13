@@ -16083,3 +16083,51 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - 验证：Compiler Explorer 上 x86-64 GCC 13.2 与 14.2 在 `-O0`、`-O1`、`-O1 -fsanitize=address` 下复现旧文件的该告警（`-O2` 不报），新文件 0 告警；`fd1570af` 改动过的其余 30 个 C 文件在 GCC 13.2 `-Wall -Wextra -Werror -pedantic` 的 `-O0` 与 `-O2` 下均为 0 告警。本机 update/crypto 相关 6 项测试通过。
 
 本提交自身的远端工作流结果不在此预写。
+
+## scene、ecs、script、crash、core、runtime 与 audio 的审查修正（2026-12-13）
+
+- **同步**：远端无新提交，`0a339bb4` 的 CI 为 25 个作业成功、3 个按配置跳过，windows-d3d12 与 proton-d3d12 工作流均成功。
+- **scene**：
+  - `scene_serial.c` 新增 `restore_saved_generation`，仅当保存的 generation 大于新建实体时才恢复，加载不会复活已销毁的旧句柄（`generation_restore_never_revives_stale_handle`）。
+  - `scene_state.c` 加载失败回滚时同时备份并恢复约束数组（`scene_state_load_failure_restores_constraints`）。
+  - rig 写入端的校验与加载端一致，加载端会拒绝的 chunk 在写出时丢弃并警告（`rig_writer_drops_chunks_loader_rejects`）。
+  - `scene_load_binary_memory` 用 `memcpy` 读取 chunk 表，未对齐的缓冲区不再触发未对齐访问（`load_binary_memory_accepts_unaligned_buffer`）。
+- **ecs**：
+  - `world_register_component` 在组件 id 已被 archetype 使用时拒绝把大小从 0 改为非 0（`ecs_register_after_unregistered_add_rejected`）。
+  - 新增 `ECS_MAX_COMPONENT_SIZE`（1 GiB），`create_archetype` 以 u64 计算布局并检查溢出（`ecs_component_size_bound_and_layout_overflow`）。上限取 1 GiB 而不是更小的值，是因为 `test_scene_serial` 的文件上限用例需要注册 64 MiB 与 32 MiB 的组件；真正的溢出由 u64 布局检查兜住。
+  - `ecs_parallel_for` 在 worker 线程上调用时改为串行执行，避免 worker 等待自身队列而死锁（`ecs_parallel_for_from_worker_task_blocks_until_done`）。
+  - `break_schema_register` 拒绝组件 id 0（`schema_registration_rejects_component_id_zero`）。
+  - `world_session.c` 的 `publish_snapshot_filtered_id` 续传成功时也写出目标 id 与 tick（`world_session_publish_snapshot_filtered_id_resume_reports_attempt_identity`）。
+- **script**：
+  - `break_lua_module.c` 的 reload commit 失败时释放已暂存的环境引用（`oom_failed_reload_commit_releases_staged_env`）。
+  - `script_lua.c` 对 `_G` 的读写改为 raw 访问并放在 pcall 内，脚本给 `_G` 设置的 `__index`/`__newindex` 不再使宿主 panic（`strict_globals_index_guard_does_not_abort_host`、`newindex_guard_failing_chunk_returns_false_and_rolls_back`）。
+- **crash**：
+  - `break_crash_symbolize.c` 的 `STORE_PATH_MAX` 改为 1322，覆盖最长根路径、build id 与模块名的组合，消除缓存 key 的堆溢出（`the_longest_valid_root_build_id_and_module_name_load_and_cache`）。
+  - maps 行中 `[stack]` 原按 6 个字符比较，改为 7；解析逻辑移到新头文件 `engine/src/crash/break_crash_internal.h` 的 `bc_maps_parse_line`（`maps_line_classifies_the_main_stack`）。
+  - 签名缓冲区改为 `SIG_TEXT_MAX`（1187 字节），名字达到上限的帧也按全文生成签名（`frames_at_the_name_maxima_still_get_a_signature_over_the_full_text`）。
+  - `break_crash_cluster.h` 中 mark_fixed 的注释与实现对齐。
+- **core**：
+  - `profiler.c` 每线程的打开栈记录帧序号并检查上限，修复跨帧未闭合区域的越界写与跨帧 pop 写错区域（`profiler_worker_open_zones_across_frames_stay_bounded`、`profiler_worker_pop_after_boundary_keeps_next_frame_regions`，仅在 Linux 下运行）。
+  - `profiler_gpu_ms_to_us` 夹取非有限与越界的 GPU 时长（`profiler_export_clamps_non_finite_gpu_durations`）。
+  - `shader_io.c` 反射前缀比较前先检查剩余长度，避免越界读（`shader_abi_reflection_buffer_prefix_stays_within_length`）。
+  - `pool.c` 拒绝向上对齐后回绕的 `block_size`（`rejects_block_size_whose_rounding_overflows`）。
+- **runtime**（`runtime_io.c/h`）：
+  - 新增 `BREAK_RUNTIME_IO_MAX_READ_BYTES`（16 MiB 减 32 字节完成消息头），超限文件返回 OVERLOAD 而不是 OOM（`io_read_limit_accounts_for_completion_header`）。
+  - `io_now_ns` 在所有平台使用 `timespec_get(TIME_UTC)`，修复 Windows 上截止时间永不过期（`io_utc_deadline_expires_on_gated_request`）。
+  - `wait_completion` 在循环前计算一次截止时间，其它请求的完成不再延长等待（`io_wait_deadline_not_extended_by_other_completions`）。
+- **audio**：非有限的音量与位置被拒绝（play 返回 0 句柄，setter 忽略该次调用），`audio_effective_gain` 与 `audio_attenuation_gain` 遇到非有限值返回 0；`audio_voice_stop(NULL)` 先检查 NULL；`audio_play_3d` 的一次性音源播放结束后归还槽位（`oneshot` 标志、`audio_reap_oneshots`、`audio_source_release`）；`create_named` 先检查输出指针。
+- **文档**：`docs/Engine_Modules.md`、`docs/design/ecs_snapshot_replication_aoi.md`、`lua_runtime.md`、`crash_symbolization.md`、`crash_reporting.md`、`runtime_asset_streaming.md`、`audio_extended.md` 与相关头文件注释已同步。
+- **变异验证**：每项修复回退后对应测试判红，恢复后通过。
+- **跨编译器**：改动过的源文件与测试文件在 Compiler Explorer MSVC v19.latest `/W4 /WX` 与 GCC 13.2 `-O1 -Wall -Wextra -Werror -pedantic` 下为 0 告警；crash 的 cluster/symbolize 只在 Linux 构建，仅检查 GCC。音频文件因 miniaudio 实现无法在线完整编译，只比对了改动前后告警输出一致。`test_world_session_recovery.c` 依赖的头文件无法在线展开，以 CI 为准。
+- **macOS 本机验证**：Metal **518/518**，MoltenVK **523/523**。
+- **已知但未修**：
+  - Lua 沙箱中 `string.find`/`match`/`gmatch`/`gsub` 在 C 中回溯，不受指令预算约束，恶意模式可卡住宿主；`lua_script_init` 不在 pcall 内。
+  - scene 的 JSON 往返不保存 `world_transform`。
+  - profiler 中 push 与 begin_frame 并发时区域可能未被结算（不会越界）。
+  - crash symbolize 长路径的真实越界场景与 `[stack]` 端到端捕获只能在 Linux 上验证。
+  - 测试框架的 `ASSERT_FLOAT_EQ` 对 NaN 判为通过。
+  - core：`mat4_inverse` 在极小缩放下返回 inf；pool 的 vtable 忽略 align 参数；`vec3_len` 对极大向量返回 NaN。
+  - runtime_bus 的订阅 id 与 reload 句柄在 2^32 次后回绕。
+  - `break_http` 头文件称只有 204 免 Content-Length，代码同时豁免 304。
+
+本提交自身的远端工作流结果不在此预写。

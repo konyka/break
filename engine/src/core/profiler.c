@@ -15,10 +15,33 @@ Profiler g_profiler = {0};
  * record zones concurrently) and per-thread count of dropped pushes that no
  * longer fit on the stack itself. Dropped pushes are always the most recent
  * opens of their thread, so pops consume this count before touching the
- * stack. Reset per frame (calling thread only) in profiler_begin_frame. */
+ * stack. profiler_begin_frame resets the calling thread's stack directly;
+ * every other thread's stack is tagged with the frame serial it was built in
+ * (tls_open_serial) and is discarded by that thread's next push/pop once the
+ * serial moved on, so zones a worker leaves open across a frame boundary can
+ * neither grow the stack without bound nor finalize a region of the next
+ * frame. tls_open_slot records the frame slot each entry's region lives in. */
 static _Thread_local u32 tls_open_stack[PROFILER_MAX_REGIONS];
+static _Thread_local u32 tls_open_slot[PROFILER_MAX_REGIONS];
 static _Thread_local u32 tls_open_count;
 static _Thread_local u32 tls_dropped_overflow;
+static _Thread_local u32 tls_open_serial;
+
+/* Frame serial, bumped at every profiler_begin_frame/profiler_end_frame
+ * boundary. Only compared for equality, so wrap-around is harmless. */
+static atomic_uint g_frame_serial;
+
+/* Drop the calling thread's open stack if it belongs to an older frame.
+ * Returns the current serial. */
+static u32 profiler_sync_open_stack(void) {
+    u32 serial = atomic_load_explicit(&g_frame_serial, memory_order_acquire);
+    if (tls_open_serial != serial) {
+        tls_open_count = 0;
+        tls_dropped_overflow = 0;
+        tls_open_serial = serial;
+    }
+    return serial;
+}
 
 /* R434: guards the per-frame region slot allocation in profiler_push so
  * concurrent recorders can't grab the same index. Region writes themselves
@@ -93,10 +116,13 @@ void profiler_begin_frame(void) {
     if (!g_profiler.enabled) return;
     ProfilerFrame *f = &g_profiler.frames[
         atomic_load_explicit(profiler_frame_index_atomic(), memory_order_acquire)];
+    /* Retire every thread's open stack before the slot's regions are reused. */
+    u32 serial = atomic_fetch_add_explicit(&g_frame_serial, 1u, memory_order_acq_rel) + 1u;
     f->region_count = 0;
     g_profiler.open_count = 0; /* R304: reset the open-region stack per frame */
     tls_open_count = 0;        /* R434: per-thread open stack (calling thread) */
     tls_dropped_overflow = 0;  /* R434 */
+    tls_open_serial = serial;
     f->frame_start_us = time_microseconds();
 }
 
@@ -107,13 +133,17 @@ void profiler_end_frame(void) {
     f->frame_end_us = time_microseconds();
     atomic_store_explicit(profiler_frame_index_atomic(),
                           (idx + 1u) % PROFILER_MAX_FRAMES, memory_order_release);
+    /* Zones still open now belong to the finished frame; their pops must not
+     * finalize regions of the next one. */
+    atomic_fetch_add_explicit(&g_frame_serial, 1u, memory_order_acq_rel);
     if (g_profiler.frame_count < PROFILER_MAX_FRAMES) g_profiler.frame_count++;
 }
 
 void profiler_push(const char *name) {
     if (!g_profiler.enabled) return;
-    ProfilerFrame *f = &g_profiler.frames[
-        atomic_load_explicit(profiler_frame_index_atomic(), memory_order_acquire)];
+    profiler_sync_open_stack();
+    u32 slot = atomic_load_explicit(profiler_frame_index_atomic(), memory_order_acquire);
+    ProfilerFrame *f = &g_profiler.frames[slot];
     u32 tid = profiler_current_tid(); /* R434: tag the zone with the real thread */
     /* R419: when the frame is full, push a sentinel so the matching pop stays
      * balanced — otherwise the pop would finalize an outer region with this
@@ -121,9 +151,10 @@ void profiler_push(const char *name) {
     while (atomic_flag_test_and_set_explicit(&g_region_lock, memory_order_acquire)) {}
     if (f->region_count >= PROFILER_MAX_REGIONS) {
         atomic_flag_clear_explicit(&g_region_lock, memory_order_release);
-        if (tls_open_count < PROFILER_MAX_REGIONS)
+        if (tls_open_count < PROFILER_MAX_REGIONS) {
+            tls_open_slot[tls_open_count] = slot;
             tls_open_stack[tls_open_count++] = PROFILER_REGION_DROPPED;
-        else
+        } else
             tls_dropped_overflow++;
         return;
     }
@@ -135,16 +166,23 @@ void profiler_push(const char *name) {
     r->elapsed_us = 0;
     r->tid = tid; /* R434 */
     /* R304: remember this region as open so the matching pop finalizes it.
-     * open_count <= region_count <= PROFILER_MAX_REGIONS, so this can't overrun.
      * R434: the open stack is per-thread now, so concurrent recorders keep
-     * their own LIFO nesting. */
-    tls_open_stack[tls_open_count++] = idx;
+     * their own LIFO nesting. The serial check above keeps entries from
+     * older frames off the stack; the bound check is defensive (excess
+     * counts like a dropped push so the matching pop stays balanced). */
+    if (tls_open_count < PROFILER_MAX_REGIONS) {
+        tls_open_slot[tls_open_count] = slot;
+        tls_open_stack[tls_open_count++] = idx;
+    } else {
+        tls_dropped_overflow++;
+    }
 }
 
 void profiler_pop(void) {
     if (!g_profiler.enabled) return;
-    ProfilerFrame *f = &g_profiler.frames[
-        atomic_load_explicit(profiler_frame_index_atomic(), memory_order_acquire)];
+    /* Entries pushed before the last frame boundary are discarded here, so a
+     * zone spanning the boundary is never finalized in the next frame. */
+    profiler_sync_open_stack();
     /* R304 (CORRECTNESS): finalize the innermost OPEN region (LIFO), not the
      * last appended one. The old `regions[region_count-1]` was wrong under
      * nesting: region_count is never decremented (regions are kept for export),
@@ -159,7 +197,7 @@ void profiler_pop(void) {
     u32 idx = tls_open_stack[--tls_open_count];
     /* R419: skip sentinels left by pushes that exceeded PROFILER_MAX_REGIONS. */
     if (idx == PROFILER_REGION_DROPPED) return;
-    ProfilerRegion *r = &f->regions[idx];
+    ProfilerRegion *r = &g_profiler.frames[tls_open_slot[tls_open_count]].regions[idx];
     r->elapsed_us = time_microseconds() - r->start_us;
 }
 
@@ -183,6 +221,17 @@ static void profiler_json_escape_name(const char *name, char *out, usize out_sz)
         out[j++] = c;
     }
     out[j] = '\0';
+}
+
+/* GPU samples are caller-supplied: NaN, negative or out-of-range values would
+ * make the f64 -> u64 conversion undefined. NaN/negative clamp to 0, +inf and
+ * huge values to PROFILER_GPU_MAX_DUR_US (2^53 us, exactly representable). */
+#define PROFILER_GPU_MAX_DUR_US 9007199254740992.0
+static u64 profiler_gpu_ms_to_us(f64 elapsed_ms) {
+    f64 us = elapsed_ms * 1000.0;
+    if (!(us > 0.0)) return 0u;
+    if (us >= PROFILER_GPU_MAX_DUR_US) return (u64)PROFILER_GPU_MAX_DUR_US;
+    return (u64)us;
 }
 
 /* R434: look up the registered name for a profiler tid ("?" if unknown). */
@@ -231,7 +280,7 @@ bool profiler_export_chrome_trace(const char *path,
         for (u32 i = 0; i < gpu_count; i++) {
             char ename[128];
             profiler_json_escape_name(gpu_regions[i].name, ename, sizeof(ename));
-            u64 dur_us = (u64)(gpu_regions[i].elapsed_ms * 1000.0);
+            u64 dur_us = profiler_gpu_ms_to_us(gpu_regions[i].elapsed_ms);
             if (!first) fprintf(f, ",\n");
             first = false;
             /* R434: GPU samples keep the historic tid 2 track, reserved by the
@@ -348,7 +397,7 @@ bool profiler_export_chrome_trace_ring(const char *path,
         for (u32 i = 0; i < gpu_count; i++) {
             char ename[128];
             profiler_json_escape_name(gpu_regions[i].name, ename, sizeof(ename));
-            u64 dur_us = (u64)(gpu_regions[i].elapsed_ms * 1000.0);
+            u64 dur_us = profiler_gpu_ms_to_us(gpu_regions[i].elapsed_ms);
             if (!first) fprintf(f, ",\n");
             first = false;
             fprintf(f,

@@ -112,6 +112,24 @@ TEST(schema_registration_rejects_out_of_range_component_id) {
     break_schema_registry_destroy(schemas);
 }
 
+/* The delta wire reserves component 0 for entity create/destroy records, so a
+ * schema for id 0 could never be published; registration must refuse it. */
+TEST(schema_registration_rejects_component_id_zero) {
+    BreakComponentSchemaRegistry *schemas = make_schemas();
+    BreakComponentSchema schema = {
+        .component_id = 0u,
+        .version = 1u,
+        .size = sizeof(Position),
+        .alignment = _Alignof(Position),
+        .flags = BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES
+    };
+    ASSERT_EQ(break_schema_register(schemas, &schema), BREAK_SCHEMA_INVALID_ARGUMENT);
+    ASSERT_TRUE(break_schema_lookup(schemas, 0u) == NULL);
+    schema.component_id = 1u;
+    ASSERT_EQ(break_schema_register(schemas, &schema), BREAK_SCHEMA_OK);
+    break_schema_registry_destroy(schemas);
+}
+
 TEST(schema_registration_rejects_zero_size_and_invalid_alignment) {
     BreakComponentSchemaRegistry *schemas = make_schemas();
     BreakComponentSchema zero_size = {
@@ -1313,6 +1331,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(aoi_hysteresis_leave_margin_keeps_previous_scope_across_candidate_cells);
     RUN_TEST(aoi_zero_witness_always_relevant_requires_owner_for_owner_only);
     RUN_TEST(schema_registration_rejects_out_of_range_component_id);
+    RUN_TEST(schema_registration_rejects_component_id_zero);
     RUN_TEST(schema_registration_accepts_valid_schema_and_supports_lookup);
     RUN_TEST(schema_registration_rejects_duplicate_component_id);
     RUN_TEST(schema_registration_rejects_zero_size_and_invalid_alignment);

@@ -46,6 +46,9 @@ Phase C 交付的是**客户端机制**：仓库内**无任何服务端代码、
 install 期计算 `zone_lo` = argv[0]（glibc `program_invocation_name`）与全部
 environ 字符串中落在 `[stack]` 内的最低地址；handler 把窗口钳在
 `zone_lo` 之下（rsp 落入区内 → 空窗口）。线程栈不带 argv/env，不钳。
+`[stack]` 行由 `break_crash_internal.h` 的 `bc_maps_parse_line` 识别
+（`maps_line_classifies_the_main_stack` 钉住）。早先的比较把 7 字符的
+`"[stack]"` 当成 6 字符，栈界从未取到，钳制因此接受了堆上的 environ 字符串。
 
 **该钳制的测试钉是概率性的，如实注明**：`crash_segv_captures_record` 的
 HOME hex 泄漏钉单次执行敏感性约 10-40%（浅崩溃窗口是否触达字符串块随

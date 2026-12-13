@@ -1,6 +1,7 @@
 #include "audio_stream.h"
 #include <core/log.h>
 #include <math/math.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -11,6 +12,10 @@
  * manages slots, 3D placement and playback state. Distance attenuation uses
  * miniaudio's inverse model; audio_stream_attenuation mirrors it for tooling.
  */
+
+static bool stream_vec3_finite(Vec3 v) {
+    return isfinite(v.e[0]) && isfinite(v.e[1]) && isfinite(v.e[2]);
+}
 
 static bool stream_idx_valid(AudioStreamManager *mgr, i32 idx) {
     return mgr && mgr->ready && idx >= 0 && (u32)idx < AUDIO_STREAM_MAX_SOURCES &&
@@ -147,7 +152,7 @@ void audio_stream_stop(AudioStreamManager *mgr, i32 stream_idx) {
 }
 
 void audio_stream_set_position(AudioStreamManager *mgr, i32 stream_idx, Vec3 position) {
-    if (!stream_idx_valid(mgr, stream_idx)) return;
+    if (!stream_idx_valid(mgr, stream_idx) || !stream_vec3_finite(position)) return;
     AudioStream *s = &mgr->streams[stream_idx];
     s->position = position;
     if (s->spatial) audio_source_set_position(mgr->audio, s->source_id, position);
@@ -177,7 +182,7 @@ f32 audio_stream_get_volume(AudioStreamManager *mgr, i32 stream_idx) {
 }
 
 void audio_stream_set_volume(AudioStreamManager *mgr, i32 stream_idx, f32 volume) {
-    if (!stream_idx_valid(mgr, stream_idx)) return;
+    if (!stream_idx_valid(mgr, stream_idx) || !isfinite(volume)) return;
     AudioStream *s = &mgr->streams[stream_idx];
     s->volume = volume;
     audio_source_set_volume(mgr->audio, s->source_id, volume);

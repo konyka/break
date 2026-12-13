@@ -28,7 +28,9 @@
  * succeeded, so cleanup is complete. The
  * one exception is the old module's on_unload hook, which runs under its
  * own lua_pcall inside the commit operation because a hook failure must
- * discard the staged environment (unref) rather than unwind past it.
+ * discard the staged environment (unref) rather than unwind past it. Any
+ * other commit failure unwinds to the wrapper with the staged ref still
+ * held, and reload_module discards it (allocation-free luaL_unref).
  *
  * NESTED ARMING LIMITATION (documented, production-unreachable): staging and
  * commit use the shared execution-hook combinator. The single saved count is
@@ -250,7 +252,10 @@ static void break_lua_stage_impl(lua_State *L, BreakLuaRuntime *runtime,
  * the old environment. On hook failure the staged environment is discarded
  * and the old one stays referenced (old version keeps serving). The hook
  * runs under its own pcall so its error lands here instead of unwinding
- * past the unref. When the runtime has an instruction budget the hook is
+ * past the unref. Errors raised outside that pcall (e.g. OOM interning the
+ * "on_unload" key) unwind to the wrapper pcall with ctx->new_env_ref still
+ * held; reload_module releases it in that case. When the runtime has an
+ * instruction budget the hook is
  * armed with the same count hook as staging/frame hooks (a forever-spinning
  * on_unload vetoes the reload BOUNDED instead of hanging the host — the
  * wedge stays the module's own policy choice). */
@@ -622,7 +627,18 @@ BreakLuaError break_lua_runtime_reload_module(BreakLuaRuntime *runtime,
                 break_lua_error_line(ctx.hdr.error, module_name);
         }
         memcpy(local.error, ctx.hdr.error, sizeof(local.error));
-        goto out; /* staged env discarded by the commit op; old still live */
+        /* The commit op releases the staged env itself only on an on_unload
+         * failure. Any other failure (e.g. OOM interning "on_unload" before
+         * the hook pcall) unwinds to the wrapper pcall with new_env_ref
+         * still held, so discard it here. luaL_unref of a live slot only
+         * rewrites existing registry keys: it cannot allocate or raise, so
+         * it is safe outside the op pcall even under an exhausted budget
+         * (same rule as load_module's defensive discard). */
+        if (ctx.new_env_ref != LUA_NOREF) {
+            luaL_unref(runtime->L, LUA_REGISTRYINDEX, ctx.new_env_ref);
+            ctx.new_env_ref = LUA_NOREF;
+        }
+        goto out; /* staged env discarded; old version still live */
     }
 
     /* Committed: swap is infallible plain assignments. The new version

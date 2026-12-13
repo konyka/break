@@ -24,6 +24,10 @@ typedef struct {
     bool    bvh_dirty;
     RigidBody *bodies;
     u32     body_count;
+    /* physics_body_park deletes constraints attached to non-live bodies, so a
+     * failed load must put the constraint table back as well. */
+    DistanceConstraint constraints[PHYSICS_MAX_CONSTRAINTS];
+    u32     constraint_count;
 } SceneStateBackup;
 
 static bool scene_state_backup(const SceneStateCtx *ctx, SceneStateBackup *bk) {
@@ -38,6 +42,8 @@ static bool scene_state_backup(const SceneStateCtx *ctx, SceneStateBackup *bk) {
     bk->water_y = *ctx->water_y;
     bk->water_enabled = *ctx->water_enabled;
     bk->bvh_dirty = ctx->physics->bvh_dirty;
+    memcpy(bk->constraints, ctx->physics->constraints, sizeof(bk->constraints));
+    bk->constraint_count = ctx->physics->constraint_count;
     bk->body_count = ctx->physics->count;
     bk->bodies = NULL;
     if (bk->body_count > 0u) {
@@ -68,6 +74,8 @@ static void scene_state_restore(const SceneStateCtx *ctx, const SceneStateBackup
     if (bk->body_count > 0u)
         memcpy(ctx->physics->bodies, bk->bodies,
                (usize)bk->body_count * sizeof(RigidBody));
+    memcpy(ctx->physics->constraints, bk->constraints, sizeof(bk->constraints));
+    ctx->physics->constraint_count = bk->constraint_count;
     ctx->physics->bvh_dirty = bk->bvh_dirty;
 }
 

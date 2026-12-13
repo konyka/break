@@ -224,7 +224,78 @@ TEST(ecs_parallel_for_nested_dispatch) {
     world_destroy(outer_w);
 }
 
+/* ---- dispatch from a plain worker task (not nested in ecs_parallel_for) ----
+ * task_wait returns immediately on a worker, so jobs queued from a worker
+ * could still be pending when ecs_parallel_for returned. The call must run
+ * every chunk before returning. */
+typedef struct {
+    World      *world;
+    TaskSystem *ts;
+    _Atomic int chunks_done;
+    int         chunks_seen_at_return;
+    int         ran_on_worker;
+    _Atomic int finished;
+} WorkerDispatch;
+
+static void sys_slow_chunk(EcsChunkView *v, void *user) {
+    (void)v;
+    WorkerDispatch *d = (WorkerDispatch *)user;
+    /* Keep each chunk busy long enough that a premature return is observed. */
+    volatile u32 spin = 0u;
+    for (u32 i = 0; i < 2000000u; i++) spin = spin + 1u;
+    atomic_fetch_add(&d->chunks_done, 1);
+}
+
+static void task_dispatch_from_worker(void *ctx) {
+    WorkerDispatch *d = (WorkerDispatch *)ctx;
+    ComponentType types[] = { COMP_TAG };
+    d->ran_on_worker = task_worker_id(d->ts) >= 0;
+    ecs_parallel_for(d->world, d->ts, types, 1, sys_slow_chunk, d);
+    d->chunks_seen_at_return = atomic_load(&d->chunks_done);
+    atomic_store(&d->finished, 1);
+}
+
+TEST(ecs_parallel_for_from_worker_task_blocks_until_done) {
+    World *w = world_create();
+    ASSERT_NOT_NULL(w);
+    world_register_component(w, COMP_TAG, sizeof(Tag));
+    /* Ten distinct archetypes {TAG, 10 + i}, one entity each => 10 chunks. */
+    for (u32 i = 0; i < 10u; i++) {
+        ComponentType extra = 10u + i;
+        world_register_component(w, extra, sizeof(u32));
+        Entity e = world_create_entity(w);
+        ASSERT_NOT_NULL(world_add_component(w, e, COMP_TAG));
+        ASSERT_NOT_NULL(world_add_component(w, e, extra));
+    }
+
+    TaskSystem *ts = task_system_create(4);
+    ASSERT_NOT_NULL(ts);
+    WorkerDispatch d;
+    d.world = w;
+    d.ts = ts;
+    atomic_init(&d.chunks_done, 0);
+    d.chunks_seen_at_return = -1;
+    d.ran_on_worker = 0;
+    atomic_init(&d.finished, 0);
+
+    /* Spin before task_wait: task_wait on this (non-worker) thread drains the
+     * submit queue inline, and the dispatch must happen on a worker. */
+    task_submit(ts, task_dispatch_from_worker, &d);
+    for (u32 spins = 0; spins < 400000000u && !atomic_load(&d.finished); spins++) {
+    }
+    task_wait(ts);
+
+    ASSERT_EQ(atomic_load(&d.finished), 1);
+    ASSERT_EQ(d.ran_on_worker, 1);
+    ASSERT_EQ(d.chunks_seen_at_return, 10);
+    ASSERT_EQ(atomic_load(&d.chunks_done), 10);
+
+    task_system_destroy(ts);
+    world_destroy(w);
+}
+
 TEST_MAIN_BEGIN()
+    RUN_TEST(ecs_parallel_for_from_worker_task_blocks_until_done);
     RUN_TEST(ecs_parallel_for_visits_all);
     RUN_TEST(ecs_parallel_for_serial);
     RUN_TEST(ecs_parallel_for_mutates_data);

@@ -142,21 +142,31 @@ AudioResult  audio_system_reopen(AudioSystem *as);
 AudioResult  audio_system_simulate_event(AudioSystem *as, AudioSystemEvent event);
 void         audio_system_update(AudioSystem *as, Vec3 listener_pos, Vec3 forward, Vec3 up);
 
+/* The play functions return a source handle, 0 on failure, for a NULL
+ * path and for a non-finite volume or (3D, spatial) position. */
 u32          audio_play(AudioSystem *as, const char *path, f32 volume, bool looping);
+/* Fire-and-forget: no handle is returned, so a non-looping source frees its
+ * slot by itself once it has played to the end (checked by
+ * audio_system_update and whenever a play function needs a slot). A looping
+ * one plays until audio_system_destroy. */
 void         audio_play_3d(AudioSystem *as, const char *path, Vec3 position, f32 volume, bool looping);
 /* audio_play_3d that returns the source handle (0 on failure), so the caller
- * can move or stop exactly the source it started. */
+ * can move or stop exactly the source it started. Its slot is freed only by
+ * audio_stop. */
 u32          audio_play_3d_source(AudioSystem *as, const char *path, Vec3 position,
                                   f32 volume, bool looping);
 void         audio_stop(AudioSystem *as, u32 source_id);
 void         audio_set_listener(AudioSystem *as, Vec3 pos, Vec3 forward, Vec3 up);
 
 /* ---- Compatibility file playback ----
- * The complete file is decoded when opened; the audio callback reads PCM only. */
+ * The complete file is decoded when opened; the audio callback reads PCM only.
+ * Returns 0 like audio_play; the position is checked only when spatial. */
 u32          audio_play_streamed(AudioSystem *as, const char *path, f32 volume,
                                  bool looping, bool spatial, Vec3 position);
 
-/* ---- Per-source 3D / playback controls ---- */
+/* ---- Per-source 3D / playback controls ----
+ * A stale handle is a no-op. set_position ignores a non-finite position and
+ * set_volume a non-finite volume (the source keeps its previous value). */
 void         audio_source_set_position(AudioSystem *as, u32 source_id, Vec3 position);
 void         audio_source_set_attenuation(AudioSystem *as, u32 source_id,
                                           f32 min_dist, f32 max_dist, f32 rolloff);
@@ -168,9 +178,12 @@ f32          audio_source_cursor_seconds(AudioSystem *as, u32 source_id);
 
 /* Pure inverse-distance attenuation gain (matches miniaudio's inverse model),
  * exposed so it can be unit tested and shown in tooling. dist is clamped to
- * [min_dist, max_dist]; returns a gain in [0, 1]. */
+ * [min_dist, max_dist]; returns a gain in [0, 1], and 0 when any argument is
+ * not finite. */
 static inline f32 audio_attenuation_gain(f32 dist, f32 min_dist,
                                          f32 max_dist, f32 rolloff) {
+    if (!isfinite(dist) || !isfinite(min_dist) || !isfinite(max_dist) ||
+        !isfinite(rolloff)) return 0.0f;
     if (min_dist < 0.0001f) min_dist = 0.0001f;
     if (max_dist < min_dist) max_dist = min_dist;
     f32 d = dist;
@@ -186,14 +199,15 @@ static inline f32 audio_attenuation_gain(f32 dist, f32 min_dist,
 
 /* R435: pure effective-gain composition for the mixing bus chain:
  * source volume x bus gain x master gain. Every factor is clamped to be
- * non-negative (a negative gain is meaningless; 0 mutes). No upper clamp —
- * amplification is allowed, matching the existing volume policy. Exposed as
- * a static inline so it can be unit tested headless. */
+ * non-negative (a negative gain is meaningless; 0 mutes) and a non-finite
+ * factor counts as 0, so the result is never NaN or negative. No upper
+ * clamp — amplification is allowed, matching the existing volume policy.
+ * Exposed as a static inline so it can be unit tested headless. */
 static inline f32 audio_effective_gain(f32 volume, f32 bus_gain,
                                        f32 master_gain) {
-    if (volume < 0.0f) volume = 0.0f;
-    if (bus_gain < 0.0f) bus_gain = 0.0f;
-    if (master_gain < 0.0f) master_gain = 0.0f;
+    if (!isfinite(volume) || volume < 0.0f) volume = 0.0f;
+    if (!isfinite(bus_gain) || bus_gain < 0.0f) bus_gain = 0.0f;
+    if (!isfinite(master_gain) || master_gain < 0.0f) master_gain = 0.0f;
     return volume * bus_gain * master_gain;
 }
 

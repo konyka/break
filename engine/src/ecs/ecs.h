@@ -134,9 +134,24 @@ void   world_destroy(World *w);
 Entity world_create_entity(World *w);
 void   world_destroy_entity(World *w, Entity e);
 
+/* Largest size accepted by world_register_component. Archetype creation
+ * additionally rejects any combination whose chunk layout does not fit in
+ * u32, and every per-row sum is bounded by an accepted layout. */
+#define ECS_MAX_COMPONENT_SIZE (1024u * 1024u * 1024u)
+
+/* Records the byte size of component `id`. Ignored (logged) when id is out of
+ * range, size > ECS_MAX_COMPONENT_SIZE, the id is already registered with a
+ * different size, or the id is still unregistered (size 0) but already part of
+ * an archetype because it was added before registration: existing chunk
+ * layouts were built for size 0 and cannot change. Same-size re-registration
+ * is a no-op. */
 void  world_register_component(World *w, ComponentType id, u32 size);
 /* Returns the component data. A newly added component is zero-initialized;
- * if the entity already has it, the existing data is returned unchanged. */
+ * if the entity already has it, the existing data is returned unchanged.
+ * An unregistered id is added as a size-0 component (a tag), and it then
+ * stays size 0 for the lifetime of the World. Returns NULL when the
+ * destination archetype cannot be created (limit, OOM, or a chunk layout
+ * that would not fit in u32). */
 void *world_add_component(World *w, Entity e, ComponentType id);
 void *world_get_component(World *w, Entity e, ComponentType id);
 void  world_remove_component(World *w, Entity e, ComponentType id);

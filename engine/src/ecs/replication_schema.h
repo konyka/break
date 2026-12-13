@@ -45,6 +45,9 @@ typedef enum {
 
 BreakComponentSchemaRegistry *break_schema_registry_create(void);
 void break_schema_registry_destroy(BreakComponentSchemaRegistry *registry);
+/* component_id must be in 1..ECS_MAX_COMPONENTS-1: the delta wire reserves
+ * component 0 for entity create/destroy records, so id 0 (like an id >=
+ * ECS_MAX_COMPONENTS) returns BREAK_SCHEMA_INVALID_ARGUMENT. */
 BreakSchemaResult break_schema_register(BreakComponentSchemaRegistry *registry,
                                         const BreakComponentSchema *schema);
 const BreakComponentSchema *break_schema_lookup(

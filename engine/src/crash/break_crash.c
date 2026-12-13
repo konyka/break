@@ -38,6 +38,7 @@
 #include <signal.h>
 #include <stdatomic.h>
 #include <unistd.h>
+#include <crash/break_crash_internal.h>
 #if defined(__linux__)
 #include <sys/syscall.h>
 #include <ucontext.h>
@@ -1314,40 +1315,15 @@ static void bc_capture_modules(void) {
     u64 cur_start = 0, cur_end = 0, cur_bias = 0;
     cur_path[0] = '\0';
     while (fgets(line, sizeof(line), fp)) {
-        const char *p = line;
-        char *endp = NULL;
-        u64 start = strtoull(p, &endp, 16);
-        if (endp == p || *endp != '-') continue;
-        u64 end = strtoull(endp + 1, &endp, 16);
-        if (end <= start) continue;
-        p = endp;
-        /* skip the perms field, then parse the file offset */
-        while (*p == ' ') p++;
-        while (*p && *p != ' ') p++;
-        while (*p == ' ') p++;
-        u64 off = strtoull(p, &endp, 16);
-        if (endp == p) continue;
-        p = endp;
-        /* skip the dev and inode fields */
-        int f;
-        for (f = 0; f < 2; f++) {
-            while (*p == ' ') p++;
-            while (*p && *p != ' ') p++;
-        }
-        while (*p == ' ') p++;
-        /* path runs to EOL and may contain spaces; drop the EOL and a
-         * trailing " (deleted)" marker */
-        usize plen = strcspn(p, "\r\n");
-        while (plen > 0 && p[plen - 1] == ' ') plen--;
-        static const char DELETED[] = " (deleted)";
-        if (plen >= sizeof(DELETED) - 1 &&
-            memcmp(p + plen - (sizeof(DELETED) - 1), DELETED, sizeof(DELETED) - 1) == 0) {
-            plen -= sizeof(DELETED) - 1;
-        }
+        BcMapsLine ml;
+        if (!bc_maps_parse_line(line, &ml)) continue;
+        const char *p = ml.path;
+        usize plen = ml.path_len;
+        u64 start = ml.start, end = ml.end, off = ml.offset;
 
         /* the main thread's stack mapping bounds feed the privacy-zone
          * clamp (it is the only mapping that can hold argv/env strings) */
-        if (plen == 6 && memcmp(p, "[stack]", 6) == 0) {
+        if (ml.is_stack) {
             g_crash.stack_lo = start;
             g_crash.stack_hi = end;
         }

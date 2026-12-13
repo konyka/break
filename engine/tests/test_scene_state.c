@@ -515,6 +515,48 @@ TEST(scene_state_restores_current_tombstone_identity) {
     remove(TMP_STATE);
 }
 
+/* Parking a non-live body deletes its constraints; a load that fails later
+ * must restore them along with the bodies. */
+TEST(scene_state_load_failure_restores_constraints) {
+    Camera cam = {0};
+    f32 sun_a = 0.5f, sun_e = 0.25f, exp = 1.0f, scale = 1.0f;
+    f32 wy = -2.0f;
+    bool wen = true;
+    PhysicsWorld *pw = physics_world_create(4);
+    ASSERT_NOT_NULL(pw);
+    physics_body_create(pw, vec3(0, -1, 0), vec3(10, 0.5f, 10), 0, true, 0);
+    PhysicsBodyHandle b1 = physics_body_create(pw, vec3(1, 2, 0), vec3(0.5f, 0.5f, 0.5f), 1, false, 0);
+    PhysicsBodyHandle b2 = physics_body_create(pw, vec3(3, 2, 0), vec3(0.5f, 0.5f, 0.5f), 1, false, 0);
+    PhysicsConstraintHandle ch = physics_constraint_add_distance(pw, b1, b2, 2.0f);
+    ASSERT_TRUE(physics_constraint_handle_is_valid(ch));
+    ASSERT_EQ(physics_constraint_count(pw), 1u);
+
+    SceneStateCtx sctx = make_ctx(&cam, pw, &sun_a, &sun_e, &exp, &scale, &wy, &wen);
+    ASSERT_TRUE(scene_state_save(TMP_STATE, &sctx));
+    FILE *f = fopen(TMP_STATE, "r+b");
+    ASSERT_NOT_NULL(f);
+    ASSERT_TRUE(fseek(f, -1L, SEEK_END) == 0);
+    const u8 invalid_flag = 2u;
+    ASSERT_EQ(fwrite(&invalid_flag, 1, 1, f), (usize)1);
+    ASSERT_EQ(fclose(f), 0);
+
+    bool live[SCENE_STATE_BODY_LIVE_MAX] = {0};
+    live[0] = true;
+    live[2] = true;
+    SceneStateCtx lctx = make_ctx(&cam, pw, &sun_a, &sun_e, &exp, &scale, &wy, &wen);
+    lctx.body_live = live;
+    lctx.water_pipeline_valid = true;
+    ASSERT_FALSE(scene_state_load(TMP_STATE, &lctx));
+
+    ASSERT_EQ(physics_constraint_count(pw), 1u);
+    ASSERT_TRUE(pw->constraints[ch.index].active);
+    ASSERT_EQ(pw->constraints[ch.index].generation, ch.generation);
+    ASSERT_NOT_NULL(physics_body_resolve(pw, b1));
+    ASSERT_NOT_NULL(physics_body_resolve(pw, b2));
+    physics_world_destroy(pw);
+    remove(TMP_STATE);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(scene_state_roundtrip);
     RUN_TEST(scene_state_save_reports_close_failure);
@@ -528,4 +570,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(scene_state_rejects_noncanonical_water_flag);
     RUN_TEST(scene_state_live_restore_preserves_main_consumer);
     RUN_TEST(scene_state_restores_current_tombstone_identity);
+    RUN_TEST(scene_state_load_failure_restores_constraints);
 TEST_MAIN_END()

@@ -657,6 +657,21 @@ TEST(shader_abi_reflection_accepts_non_nul_input_and_hashes_canonically)
     ASSERT_NEQ(shader_reflect_bindings_hash(a, 2u), (u64)0);
 }
 
+TEST(shader_abi_reflection_buffer_prefix_stays_within_length)
+{
+    /* The "buffer " keyword check used strncmp(decl, "buffer ", 7) and read
+     * past src + len when the declaration ended in a shorter prefix. */
+    static const char text[] = "layout(binding = 1) buf";
+    usize len = sizeof(text) - 1u;
+    char *exact = (char *)malloc(len);
+    ShaderIOBinding binding[1];
+    ASSERT_NOT_NULL(exact);
+    memcpy(exact, text, len);
+    usize count = shader_reflect_bindings(exact, len, binding, 1u);
+    free(exact);
+    ASSERT_EQ(count, (usize)0);
+}
+
 TEST(shader_abi_hash_ignores_struct_padding)
 {
     ShaderIOBinding a;
@@ -2183,6 +2198,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(shader_abi_reflection_requires_exact_supported_types);
     RUN_TEST(shader_abi_reflection_classifies_images);
     RUN_TEST(shader_abi_reflection_accepts_non_nul_input_and_hashes_canonically);
+    RUN_TEST(shader_abi_reflection_buffer_prefix_stays_within_length);
     RUN_TEST(shader_abi_hash_ignores_struct_padding);
     RUN_TEST(shader_abi_reflection_rejects_extreme_lengths_and_missing_names);
     RUN_TEST(shader_abi_hash_handles_non_nul_fixed_fields);

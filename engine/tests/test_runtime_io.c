@@ -11,6 +11,7 @@
 #include <stdatomic.h>
 #include <string.h>
 #include <stdio.h>
+#include <time.h>
 
 #if !defined(_WIN32)
 #include <errno.h>
@@ -1048,6 +1049,267 @@ TEST(io_completion_wait_deadline_and_shutdown_interruption)
     vfs_destroy(vfs);
 }
 
+/* Other requests keep publishing completions (cancel() broadcasts the shared
+ * completion cond) while the test waits on a request that is never claimed.
+ * The wait deadline is fixed when the wait starts, so the short budget still
+ * expires; recomputing it per wakeup would keep the wait alive until the
+ * helper stops (>= ~1.8 s). */
+typedef struct IoChurnCtx {
+    _Atomic u32 stop;
+    _Atomic u32 rounds;
+    _Atomic u32 errors;
+} IoChurnCtx;
+
+static PLATFORM_THREAD_RET io_churn_main(PLATFORM_THREAD_ARG arg)
+{
+    IoChurnCtx *c = (IoChurnCtx *)arg;
+    u32 i;
+    for (i = 0; i < 900u &&
+                atomic_load_explicit(&c->stop, memory_order_acquire) == 0u;
+         i++) {
+        BreakRuntimeIoRequest *r = NULL;
+        BreakRuntimeOwnedMessage *m = NULL;
+        if (break_runtime_io_submit(&r, "payload.bin", 0u, 0u) !=
+                BREAK_RUNTIME_OK ||
+            break_runtime_io_cancel(r) != BREAK_RUNTIME_OK ||
+            break_runtime_io_poll_completion(r, &m) != BREAK_RUNTIME_OK ||
+            m == NULL) {
+            atomic_fetch_add_explicit(&c->errors, 1u, memory_order_relaxed);
+        }
+        break_runtime_message_release(m);
+        break_runtime_io_request_release(r);
+        atomic_fetch_add_explicit(&c->rounds, 1u, memory_order_release);
+        test_sleep_ms(2);
+    }
+    return PLATFORM_THREAD_RETURN;
+}
+
+TEST(io_wait_deadline_not_extended_by_other_completions)
+{
+    VFS *vfs = fixture_setup();
+    BreakRuntimeIoConfig cfg;
+    BreakRuntimeIoRequest *held = NULL;
+    BreakRuntimeOwnedMessage *msg = NULL;
+    IoChurnCtx churn;
+    PlatformThread churn_thread;
+    BreakRuntimeOwnedMessage *timed_out_msg = NULL;
+    BreakRuntimeError wait_result;
+    BreakRuntimeError shutdown_result;
+    u64 start_us;
+    u64 elapsed_us;
+
+    ASSERT_NOT_NULL(vfs);
+    /* No request is ever claimed: the held request stays QUEUED and every
+     * helper request is cancelled while queued (ring slots are reclaimed by
+     * the shutdown drain; capacity covers all helper rounds). */
+    break_runtime_test_io_set_gates(1u, 0u);
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.vfs = vfs;
+    cfg.worker_count = 1u;
+    cfg.request_capacity = BREAK_RUNTIME_IO_MAX_REQUEST_CAPACITY;
+    ASSERT_EQ(break_runtime_io_init(&cfg), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_runtime_io_submit(&held, "payload.bin", 0u, 0u),
+              BREAK_RUNTIME_OK);
+
+    memset(&churn, 0, sizeof(churn));
+    ASSERT_TRUE(platform_thread_create(&churn_thread, io_churn_main, &churn));
+    spin_until(&churn.rounds, 1u);
+
+    start_us = time_microseconds();
+    wait_result = break_runtime_io_wait_completion(held, 50u, &msg);
+    elapsed_us = time_microseconds() - start_us;
+    timed_out_msg = msg;
+    msg = NULL;
+    atomic_store_explicit(&churn.stop, 1u, memory_order_release);
+    platform_thread_join(churn_thread);
+
+    /* Clean up before asserting so a failure cannot leak the lifecycle into
+     * later tests. */
+    break_runtime_test_io_set_gates(0u, 0u);
+    shutdown_result = break_runtime_io_shutdown(5000u);
+    (void)break_runtime_io_poll_completion(held, &msg);
+    break_runtime_message_release(msg);
+    break_runtime_message_release(timed_out_msg);
+    break_runtime_io_request_release(held);
+    vfs_destroy(vfs);
+
+    ASSERT_EQ(wait_result, BREAK_RUNTIME_TIMEOUT);
+    ASSERT_EQ(timed_out_msg, NULL);
+    ASSERT_TRUE(elapsed_us < 1000000u);
+    ASSERT_EQ(atomic_load(&churn.errors), 0u);
+    /* Completions for other requests really did arrive during the wait. */
+    ASSERT_TRUE(atomic_load(&churn.rounds) > 2u);
+    ASSERT_EQ(shutdown_result, BREAK_RUNTIME_OK);
+}
+
+/* deadline_ns is a TIME_UTC value. The worker claims the request, parks on
+ * the read gate past a now + 1 ms deadline, and must then finalize it
+ * TIMED_OUT without reading. A facade clock that is not TIME_UTC (the old
+ * Windows boot-relative counter) never reaches the deadline and reads the
+ * file instead. */
+TEST(io_utc_deadline_expires_on_gated_request)
+{
+    VFS *vfs = fixture_setup();
+    BreakRuntimeIoConfig cfg;
+    BreakRuntimeIoRequest *req = NULL;
+    BreakRuntimeOwnedMessage *msg = NULL;
+    BreakRuntimeIoCompletion completion;
+    BreakRuntimeError wait_result;
+    BreakRuntimeError parse_result;
+    BreakRuntimeError shutdown_result;
+    struct timespec now;
+    u64 deadline_ns;
+
+    ASSERT_NOT_NULL(vfs);
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.vfs = vfs;
+    cfg.worker_count = 1u;
+    cfg.request_capacity = 4u;
+    ASSERT_EQ(break_runtime_io_init(&cfg), BREAK_RUNTIME_OK);
+
+    ASSERT_EQ(timespec_get(&now, TIME_UTC), TIME_UTC);
+    ASSERT_TRUE(now.tv_sec > 0);
+    deadline_ns = (u64)now.tv_sec * 1000000000ULL + (u64)now.tv_nsec +
+                  1000000ULL;
+
+    break_runtime_test_io_set_gates(0u, 1u);
+    {
+        u64 baseline = atomic_load_explicit(&g_break_runtime_test_io_popped,
+                                            memory_order_acquire);
+        ASSERT_EQ(break_runtime_io_submit(&req, "payload.bin", 0u,
+                                          deadline_ns),
+                  BREAK_RUNTIME_OK);
+        spin_until_u64(&g_break_runtime_test_io_popped, baseline + 1u);
+    }
+    test_sleep_ms(20); /* well past the 1 ms deadline */
+    break_runtime_test_io_set_gates(0u, 0u);
+
+    wait_result = break_runtime_io_wait_completion(req, 5000u, &msg);
+    memset(&completion, 0, sizeof(completion));
+    parse_result = parse_completion(msg, &completion);
+    break_runtime_message_release(msg);
+    break_runtime_io_request_release(req);
+    shutdown_result = break_runtime_io_shutdown(2000u);
+    vfs_destroy(vfs);
+
+    ASSERT_EQ(wait_result, BREAK_RUNTIME_OK);
+    ASSERT_EQ(parse_result, BREAK_RUNTIME_OK);
+    ASSERT_EQ(completion.state, BREAK_RUNTIME_IO_TIMED_OUT);
+    ASSERT_EQ(completion.error, BREAK_RUNTIME_TIMEOUT);
+    ASSERT_EQ(completion.byte_size, 0u);
+    ASSERT_EQ(shutdown_result, BREAK_RUNTIME_OK);
+}
+
+/* Writes a sparse file of `size` bytes whose last byte is 0x5A. */
+static bool io_write_sized_file(const char *path, u64 size)
+{
+    FILE *fp = fopen(path, "wb");
+    bool ok;
+    if (!fp) {
+        return false;
+    }
+    ok = fseek(fp, (long)(size - 1u), SEEK_SET) == 0 && fputc(0x5A, fp) == 0x5A;
+    return fclose(fp) == 0 && ok;
+}
+
+/* The read limit includes the 32-byte completion header: a file of exactly
+ * BREAK_RUNTIME_IO_MAX_READ_BYTES completes, one byte more (and a file of the
+ * full 16 MiB blob budget, whose completion could not fit one message) is a
+ * FAILED/OVERLOAD completion, never a misleading FAILED/OOM. */
+TEST(io_read_limit_accounts_for_completion_header)
+{
+    static const u64 sizes[3] = {
+        BREAK_RUNTIME_IO_MAX_READ_BYTES,
+        BREAK_RUNTIME_IO_MAX_READ_BYTES + 1u,
+        (u64)BREAK_RUNTIME_IO_MAX_FILE_BYTES,
+    };
+    struct {
+        bool written;
+        bool removed;
+        bool bytes_ok;
+        BreakRuntimeError wait;
+        BreakRuntimeError parse;
+        u32 state;
+        u32 error;
+        u64 byte_size;
+    } results[3];
+    VFS *vfs = fixture_setup();
+    BreakRuntimeIoConfig cfg;
+    BreakRuntimeIoStats stats;
+    BreakRuntimeError stats_result;
+    BreakRuntimeError shutdown_result;
+    u32 i;
+
+    ASSERT_NOT_NULL(vfs);
+    /* With the default budgets the header is what binds the limit. */
+    ASSERT_EQ(sizes[0], (u64)BREAK_RUNTIME_MAX_MESSAGE_PAYLOAD -
+                            (u64)BREAK_RUNTIME_IO_COMPLETION_HEADER_BYTES);
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.vfs = vfs;
+    cfg.worker_count = 1u;
+    cfg.request_capacity = 4u;
+    ASSERT_EQ(break_runtime_io_init(&cfg), BREAK_RUNTIME_OK);
+
+    /* Every outcome is recorded first and asserted after shutdown, so a
+     * failure cannot leak the lifecycle into later tests. */
+    memset(results, 0, sizeof(results));
+    for (i = 0; i < 3u; i++) {
+        char file_path[640];
+        BreakRuntimeIoRequest *req = NULL;
+        BreakRuntimeOwnedMessage *msg = NULL;
+        BreakRuntimeIoCompletion completion;
+
+        results[i].wait = BREAK_RUNTIME_INVALID;
+        results[i].parse = BREAK_RUNTIME_INVALID;
+        snprintf(file_path, sizeof(file_path), "%s/limit.bin", g_io_dir);
+        results[i].written = io_write_sized_file(file_path, sizes[i]);
+        if (results[i].written &&
+            break_runtime_io_submit(&req, "limit.bin", 0u, 0u) ==
+                BREAK_RUNTIME_OK) {
+            results[i].wait =
+                break_runtime_io_wait_completion(req, 10000u, &msg);
+            memset(&completion, 0, sizeof(completion));
+            results[i].parse = parse_completion(msg, &completion);
+            if (results[i].parse == BREAK_RUNTIME_OK) {
+                const u8 *bytes = (const u8 *)completion.bytes;
+                results[i].state = completion.state;
+                results[i].error = completion.error;
+                results[i].byte_size = completion.byte_size;
+                results[i].bytes_ok =
+                    completion.byte_size == sizes[i] && bytes != NULL &&
+                    bytes[0] == (u8)0 && bytes[sizes[i] - 1u] == (u8)0x5A;
+            }
+        }
+        break_runtime_message_release(msg);
+        break_runtime_io_request_release(req);
+        results[i].removed = remove(file_path) == 0;
+    }
+    stats_result = break_runtime_io_stats(&stats);
+    shutdown_result = break_runtime_io_shutdown(2000u);
+    vfs_destroy(vfs);
+
+    for (i = 0; i < 3u; i++) {
+        ASSERT_TRUE(results[i].written);
+        ASSERT_TRUE(results[i].removed);
+        ASSERT_EQ(results[i].wait, BREAK_RUNTIME_OK);
+        ASSERT_EQ(results[i].parse, BREAK_RUNTIME_OK);
+        if (i == 0u) {
+            ASSERT_EQ(results[i].state, BREAK_RUNTIME_IO_COMPLETED);
+            ASSERT_EQ(results[i].error, BREAK_RUNTIME_OK);
+            ASSERT_TRUE(results[i].bytes_ok);
+        } else {
+            ASSERT_EQ(results[i].state, BREAK_RUNTIME_IO_FAILED);
+            ASSERT_EQ(results[i].error, BREAK_RUNTIME_OVERLOAD);
+            ASSERT_EQ(results[i].byte_size, 0u);
+        }
+    }
+    ASSERT_EQ(stats_result, BREAK_RUNTIME_OK);
+    ASSERT_EQ(stats.completed, 1u);
+    ASSERT_EQ(stats.failed, 2u);
+    ASSERT_EQ(stats.bytes_published, BREAK_RUNTIME_IO_MAX_READ_BYTES);
+    ASSERT_EQ(shutdown_result, BREAK_RUNTIME_OK);
+}
+
 TEST(io_request_double_release_aborts)
 {
 #if !defined(_WIN32)
@@ -1571,6 +1833,9 @@ TEST_MAIN_BEGIN()
     RUN_TEST(io_release_queued_at_full_ring_keeps_integrity);
     RUN_TEST(io_cancel_completion_oom_keeps_completion_promise);
     RUN_TEST(io_completion_wait_deadline_and_shutdown_interruption);
+    RUN_TEST(io_wait_deadline_not_extended_by_other_completions);
+    RUN_TEST(io_utc_deadline_expires_on_gated_request);
+    RUN_TEST(io_read_limit_accounts_for_completion_header);
     RUN_TEST(io_request_double_release_aborts);
     RUN_TEST(io_facade_alloc_failure_injection);
     RUN_TEST(io_completions_send_notices_on_the_bus);

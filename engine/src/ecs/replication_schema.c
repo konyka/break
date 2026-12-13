@@ -46,7 +46,8 @@ const BreakComponentSchema *break_schema_lookup(
 
 BreakSchemaResult break_schema_register(BreakComponentSchemaRegistry *registry,
                                         const BreakComponentSchema *schema) {
-    if (!registry || !schema || schema->component_id >= ECS_MAX_COMPONENTS)
+    if (!registry || !schema || schema->component_id == 0u ||
+        schema->component_id >= ECS_MAX_COMPONENTS)
         return BREAK_SCHEMA_INVALID_ARGUMENT;
     if (schema->size == 0u) return BREAK_SCHEMA_INVALID_SIZE;
     if (!valid_alignment(schema->alignment)) return BREAK_SCHEMA_INVALID_ALIGNMENT;

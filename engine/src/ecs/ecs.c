@@ -146,11 +146,50 @@ static Archetype *create_archetype(World *w, const ComponentType *types, u32 cou
         LOG_FATAL("ECS archetype limit reached");
         return NULL;
     }
-    u32 idx = w->archetype_count++;
+
+    /* The layout is computed in u64 and rejected if any offset or the chunk
+     * size would not fit in u32 (offsets, chunk_bytes and the per-row
+     * arithmetic in the accessors are all u32). */
+    u64 per_entity = sizeof(u32);
+    for (u32 i = 0; i < count; i++) {
+        per_entity += w->component_sizes[types[i]];
+    }
+    u64 capacity = (ECS_CHUNK_SIZE - 64) / per_entity;
+    if (capacity == 0) capacity = 1;
+
+    u32 idx = w->archetype_count;
     Archetype *a = &w->archetypes[idx];
     /* Single alloc: key.ids (ComponentType[]) + offsets (u32[]) */
-    u32 *arch_buf = (u32 *)calloc(count * 2, sizeof(u32));
-    if (!arch_buf) { w->archetype_count--; return NULL; }
+    u32 *arch_buf = (u32 *)calloc((usize)count * 2u, sizeof(u32));
+    if (!arch_buf) return NULL;
+    u32 *offsets = arch_buf + count;
+
+    u64 offset = sizeof(Chunk) + sizeof(u32) * capacity;
+    offset = (offset + 15u) & ~(u64)15u;
+    for (u32 i = 0; i < count; i++) {
+        /* Each column must be aligned to its component's alignment: advancing
+         * by size*capacity alone leaves e.g. an 8-byte column right behind a
+         * 1-byte column misaligned (UB on strict-alignment targets). Round
+         * every column offset up to the alignment derived from its size. */
+        u32 align = ecs_component_align(w->component_sizes[types[i]]);
+        offset = (offset + align - 1u) & ~(u64)(align - 1u);
+        if (offset > UINT32_MAX) break;
+        offsets[i] = (u32)offset;
+        offset += (u64)w->component_sizes[types[i]] * capacity;
+    }
+
+    /* R416: size chunk for oversized components. A component larger than
+     * ~ECS_CHUNK_SIZE clamps chunk_capacity to 1, so the entity array +
+     * column layout can exceed ECS_CHUNK_SIZE; allocate the actual
+     * required bytes instead of blindly calloc'ing ECS_CHUNK_SIZE. */
+    u64 required = (offset + 15u) & ~(u64)15u;
+    if (required > UINT32_MAX) {
+        LOG_ERROR("ECS archetype chunk layout too large (%u components)", count);
+        free(arch_buf);
+        return NULL;
+    }
+
+    w->archetype_count++;
     a->key.ids = arch_buf;
     memcpy(a->key.ids, types, count * sizeof(ComponentType));
     a->key.count = count;
@@ -162,35 +201,10 @@ static Archetype *create_archetype(World *w, const ComponentType *types, u32 cou
     a->edges_remove = NULL;
     a->edges_remove_count = 0;
     w->archetype_hash[idx] = archetype_key_hash(types, count);
-
-    u32 per_entity = sizeof(u32);
-    for (u32 i = 0; i < count; i++) {
-        per_entity += w->component_sizes[types[i]];
-    }
-    a->chunk_capacity = per_entity > 0 ? (ECS_CHUNK_SIZE - 64) / per_entity : 128;
-    if (a->chunk_capacity == 0) a->chunk_capacity = 1;
-
-    a->offsets = arch_buf + count;
-    u32 offset = sizeof(Chunk) + sizeof(u32) * a->chunk_capacity;
-    offset = (offset + 15u) & ~15u;
+    a->chunk_capacity = (u32)capacity;
+    a->offsets = offsets;
     a->entity_offset = sizeof(Chunk);
-    for (u32 i = 0; i < count; i++) {
-        /* Each column must be aligned to its component's alignment: advancing
-         * by size*capacity alone leaves e.g. an 8-byte column right behind a
-         * 1-byte column misaligned (UB on strict-alignment targets). Round
-         * every column offset up to the alignment derived from its size. */
-        u32 align = ecs_component_align(w->component_sizes[types[i]]);
-        offset = (offset + align - 1u) & ~(align - 1u);
-        a->offsets[i] = offset;
-        offset += w->component_sizes[types[i]] * a->chunk_capacity;
-    }
-
-    /* R416: size chunk for oversized components. A component larger than
-     * ~ECS_CHUNK_SIZE clamps chunk_capacity to 1, so the entity array +
-     * column layout can exceed ECS_CHUNK_SIZE; allocate the actual
-     * required bytes instead of blindly calloc'ing ECS_CHUNK_SIZE. */
-    u32 required = (offset + 15u) & ~15u;
-    a->chunk_bytes = required > ECS_CHUNK_SIZE ? required : ECS_CHUNK_SIZE;
+    a->chunk_bytes = required > ECS_CHUNK_SIZE ? (u32)required : ECS_CHUNK_SIZE;
 
     return a;
 }
@@ -530,11 +544,27 @@ void world_register_component(World *w, ComponentType id, u32 size) {
      * into existing archetype chunk layouts (heap corruption on next access).
      * Same-size re-registration is a harmless no-op; a size change is a bug —
      * refuse it and keep the original size. */
+    if (size > ECS_MAX_COMPONENT_SIZE) {
+        LOG_ERROR("ECS: component %u size %u exceeds ECS_MAX_COMPONENT_SIZE, ignoring",
+                  (u32)id, size);
+        return;
+    }
     if (w->component_sizes[id] != 0 && w->component_sizes[id] != size) {
         LOG_ERROR("ECS: component %u already registered with size %u, "
                   "ignoring re-registration with size %u",
                   (u32)id, w->component_sizes[id], size);
         return;
+    }
+    /* An id added before registration already sits in archetypes laid out
+     * for size 0; giving it a size now would make those columns overflow. */
+    if (w->component_sizes[id] == 0 && size != 0) {
+        for (u32 i = 0; i < w->archetype_count; i++) {
+            if (archetype_find_component(&w->archetypes[i], id) >= 0) {
+                LOG_ERROR("ECS: component %u was added before registration, "
+                          "ignoring registration with size %u", (u32)id, size);
+                return;
+            }
+        }
     }
     w->component_sizes[id] = size;
 }

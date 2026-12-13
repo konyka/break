@@ -514,9 +514,11 @@ bool break_elf_symbols_lookup(const BreakElfSymbols *s, u64 vaddr, char *out_nam
 
 #define STORE_ROOT_MAX 1000u
 #define STORE_CACHE 8u
+/* "<root>/<build-id>/<module>" + NUL at the validated maxima (1000, 64, 255) */
+#define STORE_PATH_MAX (STORE_ROOT_MAX + 1u + 64u + 1u + 255u + 1u)
 
 typedef struct {
-    char key[STORE_ROOT_MAX + 160u]; /* the path the entry was loaded from */
+    char key[STORE_PATH_MAX];        /* the path the entry was loaded from */
     BreakElfSymbols *syms;           /* a successfully loaded symbol file */
     bool used;
 } StoreEntry;
@@ -578,7 +580,7 @@ static bool module_name_ok(const char *name) {
 }
 
 static BreakElfSymbols *store_get(BreakCrashSymbolStore *st, const char *build_id, const char *module) {
-    char path[STORE_ROOT_MAX + 160u + 256u];
+    char path[STORE_PATH_MAX];
     int n;
     if (!build_id_ok(build_id) || !module_name_ok(module)) return NULL;
     n = snprintf(path, sizeof(path), "%s/%s/%s", st->root, build_id, module);

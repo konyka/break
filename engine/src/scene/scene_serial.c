@@ -613,18 +613,37 @@ static bool rig_definition_valid(const Scene *s) {
         u32 p = s->joint_parents[i];
         if (p != UINT32_MAX && p >= s->joint_count) return false;
     }
+    for (u32 i = 0; i < s->joint_count; i++) {
+        if (!scene_mat4_finite(&s->inverse_bind[i])) return false;
+    }
     return true;
 }
 
-/* Type-bounded fields (channel/keyframe/event counts) are guaranteed by
- * AnimClip's fixed arrays; the one cross-field rule the loader enforces is
- * the joint reference, plus a finite duration. */
+/* Mirrors every per-field rule load_anims_chunk enforces: counts within
+ * AnimClip's fixed arrays, joint references inside the rig, known path and
+ * interpolation enums, 1..SKELETON_MAX_KEYFRAMES keyframes, and finite
+ * duration, keyframe times/values and event times. */
 static bool rig_clips_valid(const Scene *s) {
     for (u32 ci = 0; ci < s->anim_clip_count; ci++) {
         const AnimClip *clip = &s->anim_clips[ci];
         if (!isfinite(clip->duration) || clip->duration < 0.0f) return false;
+        if (clip->channel_count > (u32)SKELETON_MAX_CHANNELS ||
+            clip->event_count > (u32)SKELETON_MAX_EVENTS) return false;
         for (u32 k = 0; k < clip->channel_count; k++) {
-            if (clip->channels[k].joint_index >= s->joint_count) return false;
+            const AnimChannel *ch = &clip->channels[k];
+            if (ch->joint_index >= s->joint_count) return false;
+            if ((u32)ch->path > (u32)ANIM_PATH_SCALE ||
+                (u32)ch->interp > (u32)ANIM_INTERP_STEP) return false;
+            if (ch->keyframe_count == 0 ||
+                ch->keyframe_count > (u32)SKELETON_MAX_KEYFRAMES) return false;
+            for (u32 i = 0; i < ch->keyframe_count; i++) {
+                if (!isfinite(ch->times[i])) return false;
+                for (u32 c = 0; c < 4; c++)
+                    if (!isfinite(ch->values[i][c])) return false;
+            }
+        }
+        for (u32 e = 0; e < clip->event_count; e++) {
+            if (!isfinite(clip->events[e].time)) return false;
         }
     }
     return true;
@@ -689,9 +708,9 @@ bool scene_save_binary(const World *w, const Scene *s,
                       s->skinned_mesh_count > 0;
     /* R614: the rig chunks are CPU-resident data — no reader callback, the
      * scene either has a usable rig or it does not. An ineligible rig (over
-     * the skinning limit or with corrupt parents) drops its chunk with a
-     * warning rather than writing a file the loader would reject; clips go
-     * only with a rig (channels index joints). */
+     * the skinning limit, corrupt parents or a non-finite inverse bind)
+     * drops its chunk with a warning rather than writing a file the loader
+     * would reject; clips go only with a rig (channels index joints). */
     bool want_skeleton = s && s->joint_count > 0 && s->joint_parents &&
                          s->inverse_bind;
     if (want_skeleton && !rig_definition_valid(s)) {
@@ -1035,6 +1054,19 @@ static void rollback_entities(World *w, Entity *ents, u32 count) {
 #define BSCN_MAX_LOAD_ENTITIES ECS_MAX_ENTITIES
 #define SCENE_NODE_FLAG_MASK   3u
 
+/* Restore a saved generation onto an entity this load just created, so the
+ * (index, generation) identity round-trips into a fresh World. A reused slot
+ * already holds a generation above every handle it ever issued (destroy and
+ * create both bump it), so a saved value at or below it could resurrect a
+ * stale handle of a destroyed entity (prefab instantiate / load into a live
+ * World). Only a strictly greater value is restored; otherwise the fresh
+ * generation is kept. */
+static void restore_saved_generation(World *w, Entity *e, u32 saved_gen) {
+    if (saved_gen <= e->generation) return;
+    w->entities[e->index].generation = saved_gen;
+    e->generation = saved_gen;
+}
+
 static bool load_entities_chunk(World *w, Reader *r,
                                 Entity **out_entities, u32 *out_count,
                                 u32 declared_known[ECS_MAX_COMPONENTS]) {
@@ -1079,9 +1111,9 @@ static bool load_entities_chunk(World *w, Reader *r,
             free(ents); return false;
         }
         /* Restore the saved generation so (index, generation) identity — the
-         * stable "unified ID" shared with the scene — round-trips intact. */
-        w->entities[e.index].generation = saved_gen;
-        e.generation = saved_gen;
+         * stable "unified ID" shared with the scene — round-trips intact,
+         * without reissuing a stale handle (see restore_saved_generation). */
+        restore_saved_generation(w, &e, saved_gen);
         ents[i] = e;
         u64 seen_types_lo = 0;
         u64 seen_types_hi = 0;
@@ -1593,7 +1625,11 @@ bool scene_load_binary_memory(World *w, Scene *s, const void *data, usize size) 
     /* R108-1: validate chunk table fits within file buffer */
     u64 table_end = (u64)table_off + (u64)h.chunk_count * (u64)sizeof(BscnChunkEntry);
     if (table_end > (u64)fsz) { return false; }
-    const BscnChunkEntry *table = (const BscnChunkEntry *)(buf + table_off);
+    /* Caller memory carries no alignment guarantee, so the table is copied
+     * out instead of being read through a cast BscnChunkEntry pointer. */
+    BscnChunkEntry table[64];
+    if (h.chunk_count)
+        memcpy(table, buf + table_off, (usize)h.chunk_count * sizeof(BscnChunkEntry));
     /* Validate complete, non-overlapping payload layout before parsing. */
     if (!bscn_chunk_layout_valid(table, h.chunk_count, table_end, (u64)fsz)) {
         return false;
@@ -2302,12 +2338,12 @@ bool scene_load_json(World *w, Scene *s, const char *path) {
                              * skipped it, so the (index, generation) identity —
                              * restored on the binary path (see load_entities_chunk)
                              * and asserted by generation_restore_roundtrip — was
-                             * lost on JSON round-trips. Restore it identically. */
+                             * lost on JSON round-trips. Restore it identically,
+                             * including the stale-handle guard. */
                             u32 g = 0;
                             ok = js_u32(&r, &g) && g != 0;
                             if (ok) {
-                                w->entities[e.index].generation = g;
-                                e.generation = g;
+                                restore_saved_generation(w, &e, g);
                                 created[created_count - 1u] = e;
                             }
                         } else if (js_key(&r, "components")) {

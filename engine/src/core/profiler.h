@@ -48,7 +48,11 @@ extern Profiler g_profiler;
 void profiler_begin_frame(void);
 void profiler_end_frame(void);
 
-/* Region tracking */
+/* Region tracking. Each thread keeps its own LIFO stack of open zones. A zone
+ * must be pushed and popped within one frame: zones still open when
+ * profiler_end_frame/profiler_begin_frame runs are abandoned (their elapsed_us
+ * stays 0) and their late pops are no-ops, so they never touch the next
+ * frame's regions. */
 void profiler_push(const char *name);
 void profiler_pop(void);
 
