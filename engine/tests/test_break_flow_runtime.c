@@ -289,6 +289,57 @@ TEST(node_budget_resumes_across_frames_without_partial_node_actions) {
     fixture_destroy(&f);
 }
 
+TEST(node_costlier_than_the_whole_budget_is_dropped_and_does_not_block_the_queue) {
+    Fixture f;
+    ASSERT_TRUE(fixture_make(&f));
+    u32 heavy_event = add(&f, node(BREAK_FLOW_NODE_EVENT));
+    BreakFlowNodeDesc d = node(BREAK_FLOW_NODE_EVENT);
+    d.event_key = 6u;
+    u32 light_event = add(&f, d);
+    u32 math[3];
+    for (u32 i = 0u; i < 3u; i++) {
+        d = node(BREAK_FLOW_NODE_MATH_ADD);
+        d.b = 1.0f;
+        math[i] = add(&f, d);
+        ASSERT_TRUE(math[i] != 0u);
+    }
+    d = node(BREAK_FLOW_NODE_ENTITY_SET_POSITION);
+    d.entity = f.actor;
+    u32 heavy_set = add(&f, d);
+    d.a = 6.0f;
+    u32 light_set = add(&f, d);
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_EXEC, heavy_event, BREAK_FLOW_EVENT_EXEC_OUT,
+                     heavy_set, BREAK_FLOW_EXEC_IN));
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_EXEC, light_event, BREAK_FLOW_EVENT_EXEC_OUT,
+                     light_set, BREAK_FLOW_EXEC_IN));
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_VALUE, math[0], BREAK_FLOW_MATH_VALUE_OUT,
+                     math[1], BREAK_FLOW_MATH_INPUT_A));
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_VALUE, math[1], BREAK_FLOW_MATH_VALUE_OUT,
+                     math[2], BREAK_FLOW_MATH_INPUT_A));
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_VALUE, math[2], BREAK_FLOW_MATH_VALUE_OUT,
+                     heavy_set, BREAK_FLOW_ACTION_INPUT_X));
+    /* heavy_set costs 1 + 3 math nodes = 4 > budget 3, even from a fresh tick */
+    BreakFlowRuntimeConfig cfg = {16u, 8u, 3u};
+    BreakFlowRuntime *runtime = break_flow_runtime_create(f.graph, f.kernel, &cfg);
+    ASSERT_NOT_NULL(runtime);
+    ASSERT_EQ(break_flow_runtime_post(runtime, 5u, f.actor, 0.0f), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_post(runtime, 6u, f.actor, 0.0f), BREAK_FLOW_OK);
+    /* both events run; heavy_set starts with budget already used, so it waits */
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_TIMEOUT);
+    ASSERT_EQ(break_flow_runtime_pending_count(runtime), 2u);
+    /* a full budget is still not enough: the item is dropped, not retried */
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OVERLOAD);
+    ASSERT_EQ(break_flow_runtime_pending_count(runtime), 1u);
+    ASSERT_EQ(break_flow_runtime_now_tick(runtime), 2u);
+    ASSERT_FLOAT_EQ(position_x(&f), 1.0f, 0.0f);
+    /* the queue behind it keeps moving */
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_pending_count(runtime), 0u);
+    ASSERT_FLOAT_EQ(position_x(&f), 6.0f, 0.0f);
+    break_flow_runtime_destroy(runtime);
+    fixture_destroy(&f);
+}
+
 TEST(action_failure_restores_world_queue_tick_and_graph_edit_requires_reset) {
     Fixture f;
     ASSERT_TRUE(fixture_make(&f));
@@ -525,6 +576,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(equal_and_greater_comparisons_cover_true_and_false_branches);
     RUN_TEST(delay_waits_two_ticks_and_event_queue_is_bounded);
     RUN_TEST(node_budget_resumes_across_frames_without_partial_node_actions);
+    RUN_TEST(node_costlier_than_the_whole_budget_is_dropped_and_does_not_block_the_queue);
     RUN_TEST(action_failure_restores_world_queue_tick_and_graph_edit_requires_reset);
     RUN_TEST(divide_by_zero_is_atomic_and_returns_failure);
     RUN_TEST(delay_continuations_preserve_fifo_with_following_events);

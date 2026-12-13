@@ -618,31 +618,11 @@ TaskSystem *task_system_create(i32 worker_count) {
 }
 
 void task_system_destroy(TaskSystem *ts) {
-    /* R174: Force-resolve any blocked dependents so task_wait cannot hang on
-     * incomplete graphs, then drain runnable work before stopping workers. */
-    u32 pool_count = atomic_load(&ts->task_pool_count);
-    if (pool_count > ts->task_pool_capacity) pool_count = ts->task_pool_capacity;
-    platform_mutex_lock(&ts->pool_mutex);
-    for (u32 i = 0; i < pool_count; i++) {
-        Task *t = ts->task_pool[i];
-        if (!t) continue;
-        while (t->waiters) {
-            TaskWaitLink *link = t->waiters;
-            t->waiters = link->next;
-            Task *child = link->child;
-            free(link);
-            if (!child) continue;
-            u32 left = atomic_exchange_explicit(&child->dep_count, 0u, memory_order_acq_rel);
-            if (left > 0u) {
-                platform_mutex_unlock(&ts->pool_mutex);
-                schedule_ready(ts, NULL, child);
-                platform_mutex_lock(&ts->pool_mutex);
-            }
-            task_release(child);
-        }
-    }
-    platform_mutex_unlock(&ts->pool_mutex);
-
+    /* Drain every submitted task in dependency order before stopping workers.
+     * Every dependency is a pool task that completes and releases its
+     * dependents, and a submission whose links fail is unwound in
+     * task_submit_with, so the graph always finishes. Dependents are NOT
+     * force-released here: that would run them before their parents. */
     task_wait(ts);
 
     /* Signal shutdown */
@@ -663,7 +643,7 @@ void task_system_destroy(TaskSystem *ts) {
 
     /* R156: Clamp to capacity — task_pool_count can exceed task_pool_capacity
      * when the pool is exhausted and tasks fall back to heap allocation. */
-    pool_count = atomic_load(&ts->task_pool_count);
+    u32 pool_count = atomic_load(&ts->task_pool_count);
     if (pool_count > ts->task_pool_capacity) pool_count = ts->task_pool_capacity;
     for (u32 i = 0; i < pool_count; i++) {
         Task *t = ts->task_pool[i];
@@ -863,10 +843,15 @@ void task_wait(TaskSystem *ts) {
         LOG_WARN("task_wait called from a worker task (self-deadlock) — returning");
         return;
     }
-    /* Spin until all submitted tasks are completed */
+    /* Spin until all submitted tasks are completed. Load completed BEFORE
+     * submitted: a running task counts its children as submitted before its
+     * own completion is counted, so the acquire load of completed makes those
+     * children visible to the submitted load that follows. In the opposite
+     * order a child submitted between the two loads is missed and the wait
+     * returns while the child is still pending. */
     while (true) {
-        u64 submitted = atomic_load_explicit(&ts->total_tasks_submitted, memory_order_acquire);
         u64 completed = atomic_load_explicit(&ts->total_tasks_completed, memory_order_acquire);
+        u64 submitted = atomic_load_explicit(&ts->total_tasks_submitted, memory_order_acquire);
         u32 pending = atomic_load_explicit(&ts->submit_count, memory_order_acquire);
 
         if (completed >= submitted && pending == 0) {
@@ -1093,6 +1078,7 @@ static int trace_index_cmp(const void *a, const void *b) {
 static const TaskTraceRecord *trace_find(const struct TaskTraceLog *log,
                                          const TaskTraceIndex *index, u32 count,
                                          TaskHandle handle) {
+    if (!index || count == 0u) return NULL;
     TaskTraceIndex key = {handle, 0u};
     const TaskTraceIndex *hit = (const TaskTraceIndex *)bsearch(
         &key, index, count, sizeof(TaskTraceIndex), trace_index_cmp);

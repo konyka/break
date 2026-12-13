@@ -101,6 +101,53 @@ TEST(imgui_controls_update_values)
   ASSERT_EQ(ui.active_id, 0u);
 }
 
+/* Press a fresh int slider at press_x, then drag to drag_x with the button
+ * held (no hit test while active); returns the value. The panel is x
+ * 10..130 with pad 6, so the track spans x 16..124 (w 108). */
+static i32 slider_int_drag(f32 press_x, f32 drag_x, i32 minv, i32 maxv)
+{
+  ImUI ui = {0};
+  i32 value = 7;
+  imui_init(&ui, NULL);
+  imui_begin(&ui, 320.0f, 240.0f, 320.0f, 240.0f, press_x, 20.0f, true);
+  imui_panel(&ui, 10.0f, 10.0f, 120.0f, 200.0f);
+  (void)imui_slider_int(&ui, 4, "level", &value, minv, maxv);
+  imui_end(&ui, NULL);
+  imui_begin(&ui, 320.0f, 240.0f, 320.0f, 240.0f, drag_x, 20.0f, true);
+  imui_panel(&ui, 10.0f, 10.0f, 120.0f, 200.0f);
+  (void)imui_slider_int(&ui, 4, "level", &value, minv, maxv);
+  imui_end(&ui, NULL);
+  return value;
+}
+
+#define SLIDER_X(t) (16.0f + 108.0f * (t))
+
+/* The int slider mapped in f32 and cast (i32)(v + 0.5f): negatives rounded
+ * toward zero (-1.8 became -1), and an INT32_MAX bound became 2^31 in f32,
+ * whose conversion to i32 is undefined behaviour once a drag reaches it. */
+TEST(imgui_slider_int_rounds_negative_and_extreme_ranges)
+{
+  /* [-3, 0] */
+  ASSERT_EQ(slider_int_drag(SLIDER_X(0.5f), SLIDER_X(0.1f), -3, 0), -3);
+  ASSERT_EQ(slider_int_drag(SLIDER_X(0.5f), SLIDER_X(0.4f), -3, 0), -2);
+  ASSERT_EQ(slider_int_drag(SLIDER_X(0.5f), SLIDER_X(0.75f), -3, 0), -1);
+  ASSERT_EQ(slider_int_drag(SLIDER_X(0.5f), SLIDER_X(0.95f), -3, 0), 0);
+  ASSERT_EQ(slider_int_drag(SLIDER_X(0.5f), -500.0f, -3, 0), -3);
+  ASSERT_EQ(slider_int_drag(SLIDER_X(0.5f), 900.0f, -3, 0), 0);
+  ASSERT_EQ(slider_int_drag(SLIDER_X(0.45f), SLIDER_X(0.45f), -10, -5), -8);
+  /* [0, INT32_MAX] and the full i32 range: the ends stay exact */
+  ASSERT_EQ(slider_int_drag(SLIDER_X(0.5f), 900.0f, 0, INT32_MAX), INT32_MAX);
+  ASSERT_EQ(slider_int_drag(SLIDER_X(0.5f), -500.0f, 0, INT32_MAX), 0);
+  ASSERT_EQ(slider_int_drag(SLIDER_X(0.5f), 900.0f, INT32_MIN, INT32_MAX),
+            INT32_MAX);
+  ASSERT_EQ(slider_int_drag(SLIDER_X(0.5f), -500.0f, INT32_MIN, INT32_MAX),
+            INT32_MIN);
+  ASSERT_EQ(slider_int_drag(SLIDER_X(0.5f), SLIDER_X(0.5f), INT32_MIN,
+                            INT32_MAX), 0);
+  ASSERT_EQ(slider_int_drag(SLIDER_X(0.5f), 900.0f, INT32_MAX, INT32_MAX),
+            INT32_MAX);
+}
+
 TEST(break_rhi_resize_preserves_or_clamps_device_clip)
 {
   my_rect_t clip;
@@ -144,6 +191,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(imui_font_chain_covers_latin_and_cjk);
     RUN_TEST(imgui_button_clicks_on_release);
     RUN_TEST(imgui_controls_update_values);
+    RUN_TEST(imgui_slider_int_rounds_negative_and_extreme_ranges);
     RUN_TEST(break_rhi_resize_preserves_or_clamps_device_clip);
     RUN_TEST(break_rhi_aa_levels_map_to_transactional_targets);
     RUN_TEST(break_rhi_resize_preserves_pending_aa_request);

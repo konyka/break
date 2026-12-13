@@ -225,6 +225,43 @@ TEST(concurrent_recording_is_consistent) {
     task_trace_disable(g_ts);
 }
 
+static _Atomic u32 g_gate_started;
+static _Atomic u32 g_gate_open;
+
+static void gate_fn(void *ctx) {
+    (void)ctx;
+    atomic_store(&g_gate_started, 1u);
+    while (!atomic_load(&g_gate_open)) platform_thread_yield();
+}
+
+/* Edges recorded while tracing, but every task ran after tracing was turned
+ * off: the export has no slices and no arrows, and still succeeds. */
+TEST(edges_without_records_export_cleanly) {
+    atomic_store(&g_gate_started, 0u);
+    atomic_store(&g_gate_open, 0u);
+    TaskHandle gate = task_submit_ex(g_ts, gate_fn, NULL, TASK_PRIORITY_NORMAL);
+    for (u32 spin = 0; spin < 100000000u && !atomic_load(&g_gate_started); spin++)
+        platform_thread_yield();
+    bool gate_running = atomic_load(&g_gate_started) != 0u;
+    ASSERT_TRUE(task_trace_enable(g_ts, 8u));
+    atomic_store(&g_ran, 0u);
+    TaskHandle a = task_submit_dep(g_ts, count_ran, NULL, &gate, 1u);
+    TaskHandle b = task_submit_dep(g_ts, count_ran, NULL, &a, 1u);
+    task_trace_disable(g_ts);
+    atomic_store(&g_gate_open, 1u);
+    task_wait(g_ts);
+    ASSERT_TRUE(gate_running);
+    ASSERT_TRUE(a != TASK_HANDLE_INVALID && b != TASK_HANDLE_INVALID);
+    ASSERT_EQ(atomic_load(&g_ran), 2u);
+    ASSERT_EQ(task_trace_record_count(g_ts), 0u);
+    ASSERT_EQ(task_trace_edge_count(g_ts), 2u);
+    usize len = 0u;
+    ASSERT_TRUE(export_ok(&len));
+    ASSERT_EQ(len, strlen(g_buf));
+    ASSERT_EQ(count_substr(g_buf, "\"ph\":\"X\""), 0u);
+    ASSERT_EQ(count_substr(g_buf, "\"ph\":\"s\""), 0u);
+}
+
 TEST_MAIN_BEGIN()
     g_ts = task_system_create(3);
     if (!g_ts) return 1;
@@ -236,5 +273,6 @@ TEST_MAIN_BEGIN()
     RUN_TEST(cancelled_tasks_are_marked);
     RUN_TEST(short_buffer_reports_the_needed_length);
     RUN_TEST(concurrent_recording_is_consistent);
+    RUN_TEST(edges_without_records_export_cleanly);
     task_system_destroy(g_ts);
 TEST_MAIN_END()

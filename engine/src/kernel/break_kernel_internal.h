@@ -17,6 +17,7 @@ typedef struct BreakKernelActor {
     Entity entity;
     u32 class_id;
     bool alive;
+    bool dying; /* inside break_kernel_despawn: hooks still see the actor, re-entry is STALE */
     u32 weapon_id;
     u32 magazine;
     u32 now_tick;

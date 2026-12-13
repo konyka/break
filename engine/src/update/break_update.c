@@ -20,6 +20,7 @@
 #define UPD_STORE_CHUNK_MAX    (128u * 1024u * 1024u)   /* 128 MiB (VFS_MAX_FILE_BYTES) */
 #define UPD_SIG_B64_LEN        88u                      /* 86 data chars + "==" */
 #define UPD_HEX_NAME_LEN       64u
+#define UPD_WRITER_TMP_LEN     10u                      /* PlatformAtomicWriter's ".tmpXXXXXX" */
 
 /* Internal-only failure categorization. The public oracle is exactly
  * "NULL = structure invalid"; the enum lets a debugger/grep see WHICH
@@ -140,11 +141,18 @@ static bool upd_parse_u64(const u8 *s, usize n, u64 *out) {
     return true;
 }
 
-/* 1..128 chars of [A-Za-z0-9._/-], no leading '/', no ".." substring. */
+/* 1..128 chars of [A-Za-z0-9._/-], no leading '/', no ".." substring, and
+ * every '/'-separated component non-empty and not "." (rejects ".", a
+ * trailing '/', "//", "./x", "a/./b" — none names a distinct slot file). */
+static bool upd_valid_name_component(const u8 *s, usize n) {
+    return n > 0 && !(n == 1 && s[0] == '.');
+}
+
 static bool upd_valid_chunk_name(const u8 *s, usize n) {
     if (n < 1 || n > UPD_CHUNK_NAME_MAX) return false;
     if (s[0] == '/') return false;
     usize i;
+    usize comp_start = 0;
     for (i = 0; i < n; i++) {
         u8 c = s[i];
         if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
@@ -152,8 +160,12 @@ static bool upd_valid_chunk_name(const u8 *s, usize n) {
               c == '/' || c == '-'))
             return false;
         if (c == '.' && i + 1 < n && s[i + 1] == '.') return false;
+        if (c == '/') {
+            if (!upd_valid_name_component(s + comp_start, i - comp_start)) return false;
+            comp_start = i + 1;
+        }
     }
-    return true;
+    return upd_valid_name_component(s + comp_start, n - comp_start);
 }
 
 static int upd_b64val(u8 c) {
@@ -475,8 +487,10 @@ static bool upd_join_chunk_path(char *out, usize cap, const char *dir, const cha
 BreakUpdateStore *break_update_store_open(const char *root_path) {
     if (!root_path) return NULL;
     usize n = strlen(root_path);
-    /* room for "/chunks" + "/" + 64 hex + NUL inside PLATFORM_FS_PATH_CAPACITY */
-    if (n == 0 || n + 7 + 1 + UPD_HEX_NAME_LEN + 1 > PLATFORM_FS_PATH_CAPACITY)
+    /* room for "/chunks" + "/" + 64 hex + the atomic writer's ".tmpXXXXXX"
+     * + NUL inside PLATFORM_FS_PATH_CAPACITY (else every put would fail) */
+    if (n == 0 ||
+        n + 7 + 1 + UPD_HEX_NAME_LEN + UPD_WRITER_TMP_LEN + 1 > PLATFORM_FS_PATH_CAPACITY)
         return NULL;
     if (!platform_mkdir(root_path)) return NULL;
     BreakUpdateStore *s = malloc(sizeof(*s));

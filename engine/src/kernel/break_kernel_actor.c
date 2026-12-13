@@ -104,9 +104,10 @@ BreakKernelError break_kernel_despawn(BreakKernel *kernel, Entity entity) {
         return BREAK_KERNEL_REJECTED;
     }
     u32 slot = break_kernel_actor_slot(kernel, entity);
-    if (slot == UINT32_MAX) {
+    if (slot == UINT32_MAX || kernel->actors[slot].dying) {
         return BREAK_KERNEL_STALE;
     }
+    kernel->actors[slot].dying = true;
     if (kernel->script_bridge_used && kernel->script_bridge.actor_despawn) {
         kernel->script_bridge.actor_despawn(kernel->script_bridge.user, entity);
     }
@@ -115,6 +116,7 @@ BreakKernelError break_kernel_despawn(BreakKernel *kernel, Entity entity) {
     break_kernel_items_on_despawn(kernel, slot);
     world_destroy_entity(kernel->world, entity);
     kernel->actors[slot].alive = false;
+    kernel->actors[slot].dying = false;
     kernel->actors[slot].entity = ENTITY_NULL;
     kernel->slot_of[entity.index] = UINT32_MAX;
     kernel->free_stack[kernel->free_top++] = slot;

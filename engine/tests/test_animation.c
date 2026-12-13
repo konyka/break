@@ -471,6 +471,46 @@ static Vec3 ik_solved_tip(Vec3 root_pos, Vec3 mid_pos, Vec3 tip_pos,
         quat_rotate_vec3(tip_rot, vec3_sub(tip_pos, mid_pos)));
 }
 
+/* The chain 1 -> 2 -> 3 hangs under joint 0, which is rotated 1 rad about
+ * Z. anim_ik_solve must convert the world-space deltas into each joint's
+ * local frame so the recomputed tip lands on the reachable target; applying
+ * them directly to the local rotations only works under an unrotated parent. */
+static Skeleton g_ik_skel;
+
+TEST(ik_solve_reaches_target_under_rotated_parent)
+{
+    const u32 parents[4] = {UINT32_MAX, 0u, 1u, 2u};
+    Mat4 inv_bind[4];
+    for (u32 i = 0; i < 4u; i++) inv_bind[i] = mat4_identity();
+    skeleton_init(&g_ik_skel, NULL);
+    skeleton_set_joints(&g_ik_skel, 4u, parents, inv_bind);
+
+    Vec3 pos[4] = {{{0, 0, 0}}, {{0, 1, 0}}, {{0.2f, 1, 0}}, {{0, 1, 0.1f}}};
+    Quat rot[4] = {
+        quat_from_axis_angle((Vec3){{0, 0, 1}}, 1.0f),
+        QUAT_IDENTITY, QUAT_IDENTITY, QUAT_IDENTITY,
+    };
+    Vec3 scl[4] = {{{1, 1, 1}}, {{1, 1, 1}}, {{1, 1, 1}}, {{1, 1, 1}}};
+    Mat4 world[4];
+    skeleton_compute_world_transforms(&g_ik_skel, pos, rot, scl, world);
+
+    Vec3 root = {{world[1].e[3][0], world[1].e[3][1], world[1].e[3][2]}};
+    Vec3 target = vec3_add(root, (Vec3){{0.9f, 0.4f, 0.7f}});
+
+    IKSystem ik;
+    anim_ik_init(&ik);
+    anim_ik_set_target(&ik, 0, 1u, 2u, 3u, target, (Vec3){{0, 0, 5}});
+    anim_ik_solve(&ik, pos, rot, world, 4u);
+    skeleton_compute_world_transforms(&g_ik_skel, pos, rot, scl, world);
+
+    ASSERT_FLOAT_EQ(world[3].e[3][0], target.e[0], 2e-3f);
+    ASSERT_FLOAT_EQ(world[3].e[3][1], target.e[1], 2e-3f);
+    ASSERT_FLOAT_EQ(world[3].e[3][2], target.e[2], 2e-3f);
+    /* Joint 0 is not part of the chain and keeps its rotation. */
+    ASSERT_FLOAT_EQ(world[0].e[0][1], sinf(1.0f), 1e-5f);
+    skeleton_shutdown(&g_ik_skel);
+}
+
 TEST(ik_init)
 {
     IKSystem ik;
@@ -630,6 +670,69 @@ TEST(crossfade_zero_duration)
     ASSERT_TRUE(!st.crossfade.active);
     ASSERT_EQ(st.layers[0].clip_index, 1u);
 
+    anim_blend_state_destroy(&st);
+}
+
+/* An instant crossfade on a layer that was never played must still reach
+ * anim_blend_evaluate: the layer is counted in layer_count and gets weight 1. */
+TEST(crossfade_instant_on_fresh_layer_is_evaluated)
+{
+    AnimBlendState st;
+    anim_blend_state_init(&st, 4);
+    init_translation_clip(&g_clips[0], 0, 1.0f, 0, 0, 0, 10, 0, 0);
+    init_translation_clip(&g_clips[1], 0, 1.0f, 4, 0, 0, 20, 0, 0);
+
+    anim_crossfade(&st, 2, 1, 0.0f);
+    ASSERT_EQ(st.layer_count, 3u);
+    ASSERT_FLOAT_EQ(st.layers[2].weight, 1.0f, 1e-6);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 2);
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 4.0f, 1e-5);
+
+    /* An existing weight is kept, as with anim_layer_play. */
+    anim_layer_set_weight(&st, 2, 0.5f);
+    anim_crossfade(&st, 2, 1, -1.0f);
+    ASSERT_FLOAT_EQ(st.layers[2].weight, 0.5f, 1e-6);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 2);
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 2.0f, 1e-5);
+    anim_blend_state_destroy(&st);
+}
+
+/* NaN or infinite durations would arm a fade whose progress never reaches 1;
+ * they switch instantly instead. */
+TEST(crossfade_nonfinite_duration_is_instant)
+{
+    const f32 bad[3] = {NAN, INFINITY, -INFINITY};
+    init_translation_clip(&g_clips[0], 0, 1.0f, 0, 0, 0, 10, 0, 0);
+    init_translation_clip(&g_clips[1], 0, 1.0f, 4, 0, 0, 20, 0, 0);
+    for (u32 i = 0; i < 3u; i++) {
+        AnimBlendState st;
+        anim_blend_state_init(&st, 4);
+        anim_layer_play(&st, 0, 0, 1.0f, false);
+        anim_blend_evaluate(&st, 0.25f, g_clips, 2);
+        anim_crossfade(&st, 0, 1, bad[i]);
+        ASSERT_TRUE(!st.crossfade.active);
+        ASSERT_EQ(st.layers[0].clip_index, 1u);
+        anim_blend_evaluate(&st, 0.0f, g_clips, 2);
+        ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 4.0f, 1e-5);
+        anim_blend_state_destroy(&st);
+    }
+}
+
+/* A NaN weight is stored as 0 so the layer cannot poison the pose. */
+TEST(layer_weight_nan_is_zero)
+{
+    AnimBlendState st;
+    anim_blend_state_init(&st, 4);
+    init_translation_clip(&g_clips[0], 0, 1.0f, 3, 0, 0, 3, 0, 0);
+    anim_layer_play(&st, 0, 0, 1.0f, false);
+    anim_layer_set_weight(&st, 0, NAN);
+    ASSERT_TRUE(st.layers[0].weight == 0.0f);
+    anim_blend_evaluate(&st, 0.5f, g_clips, 1);
+    for (u32 b = 0; b < st.bone_count; b++) {
+        ASSERT_TRUE(st.local_positions[b].e[0] == 0.0f);
+        ASSERT_TRUE(st.local_rotations[b].e[3] == 1.0f);
+        ASSERT_TRUE(st.local_scales[b].e[0] == 1.0f);
+    }
     anim_blend_state_destroy(&st);
 }
 
@@ -987,11 +1090,15 @@ TEST_MAIN_BEGIN()
     RUN_TEST(ik_two_bone_solver);
     RUN_TEST(ik_two_bone_unreachable_target);
     RUN_TEST(ik_two_bone_zero_length);
+    RUN_TEST(ik_solve_reaches_target_under_rotated_parent);
     /* Edge cases */
     RUN_TEST(blend_evaluate_zero_layers);
     RUN_TEST(layer_zero_weight_no_effect);
     RUN_TEST(ik_collinear_bones);
     RUN_TEST(crossfade_zero_duration);
+    RUN_TEST(crossfade_instant_on_fresh_layer_is_evaluated);
+    RUN_TEST(crossfade_nonfinite_duration_is_instant);
+    RUN_TEST(layer_weight_nan_is_zero);
     /* Animation events (R101) */
     RUN_TEST(event_fires_when_crossed);
     RUN_TEST(event_at_duration_nonlooping_fires);

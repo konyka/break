@@ -47,7 +47,34 @@ TEST(ragdoll_gate_rejects_invalid_empty_pose_without_mutation) {
     ASSERT_EQ(memcmp(rotations, before, sizeof(rotations)), 0);
 }
 
+/* A physics owner held through the IKSystem (ragdoll count or suspension)
+ * makes anim_ik_solve a no-op, so the gate must report false then too. */
+TEST(physics_ownership_reports_unsolved_without_mutation) {
+    IKSystem ik;
+    Vec3 positions[3];
+    Quat rotations[3];
+    Mat4 world[3];
+    make_fixture(&ik, positions, rotations, world);
+    const Quat before[3] = {QUAT_IDENTITY, QUAT_IDENTITY, QUAT_IDENTITY};
+    ASSERT_TRUE(anim_ik_physics_acquire(&ik));
+    ASSERT_FALSE(anim_ik_solve_unless_ragdoll(&ik, positions, rotations,
+                                              world, 3u, false));
+    ASSERT_EQ(memcmp(rotations, before, sizeof(rotations)), 0);
+    anim_ik_physics_release(&ik);
+
+    anim_ik_set_physics_suspended(&ik, true);
+    ASSERT_FALSE(anim_ik_solve_unless_ragdoll(&ik, positions, rotations,
+                                              world, 3u, false));
+    ASSERT_EQ(memcmp(rotations, before, sizeof(rotations)), 0);
+    anim_ik_set_physics_suspended(&ik, false);
+
+    ASSERT_TRUE(anim_ik_solve_unless_ragdoll(&ik, positions, rotations,
+                                             world, 3u, false));
+    ASSERT_NEQ(memcmp(rotations, before, sizeof(rotations)), 0);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(ragdoll_blocks_ik_without_mutating_local_pose);
     RUN_TEST(ragdoll_gate_rejects_invalid_empty_pose_without_mutation);
+    RUN_TEST(physics_ownership_reports_unsolved_without_mutation);
 TEST_MAIN_END()

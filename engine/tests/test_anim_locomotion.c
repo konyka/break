@@ -120,10 +120,78 @@ TEST(loco_rejects_bad_speeds_and_configurations) {
     ASSERT_TRUE(anim_loco1d_init(&other, ANIM_MAX_LAYERS - 2u, ok, 2));
 }
 
+/* layer + 1 wraps to 0 for UINT32_MAX; such a layer must still be refused
+ * by init, and apply must not write through a corrupted layer index. */
+TEST(loco_rejects_a_layer_index_that_wraps) {
+    AnimLoco1D loco;
+    memset(&loco, 0x33, sizeof(loco));
+    AnimLocoSample ok[2] = {{0.0f, 1}, {1.0f, 2}};
+    ASSERT_FALSE(anim_loco1d_init(&loco, UINT32_MAX, ok, 2));
+    unsigned char *bytes = (unsigned char *)&loco;
+    for (u32 i = 0; i < sizeof(loco); i++) ASSERT_EQ(bytes[i], 0x33u);
+
+    ASSERT_TRUE(anim_loco1d_init(&loco, 0, ok, 2));
+    loco.layer = UINT32_MAX;
+    AnimBlendState state;
+    anim_blend_state_init(&state, 4);
+    AnimBlendState before;
+    memcpy(&before, &state, sizeof(state));
+    anim_loco1d_apply(&loco, &state, 0.5f);
+    ASSERT_EQ(memcmp(&before, &state, sizeof(state)), 0);
+}
+
+/* One constant translation-x channel on joint 0. AnimClip is large, so the
+ * clips are static. */
+static AnimClip g_loco_clips[2];
+
+static void init_constant_x_clip(AnimClip *clip, f32 x) {
+    memset(clip, 0, sizeof(*clip));
+    clip->duration = 1.0f;
+    clip->loop = true;
+    clip->channel_count = 1u;
+    clip->channels[0].path = ANIM_PATH_TRANSLATION;
+    clip->channels[0].joint_index = 0u;
+    clip->channels[0].keyframe_count = 1u;
+    clip->channels[0].values[0][0] = x;
+}
+
+/* The applied layer pair must reach anim_blend_evaluate: layer_count covers
+ * both layers whether the state is fresh or already has fewer layers. With
+ * weights 0.75 / 0.25 the override chain gives lerp(lerp(0, 2, .75), 6, .25). */
+TEST(loco_layers_are_evaluated_into_the_pose) {
+    init_constant_x_clip(&g_loco_clips[0], 2.0f);
+    init_constant_x_clip(&g_loco_clips[1], 6.0f);
+    AnimLocoSample samples[2] = {{0.0f, 0}, {4.0f, 1}};
+    AnimLoco1D loco;
+    ASSERT_TRUE(anim_loco1d_init(&loco, 0, samples, 2));
+    AnimBlendState state;
+    anim_blend_state_init(&state, 4);
+    anim_loco1d_apply(&loco, &state, 1.0f);
+    ASSERT_EQ(state.layer_count, 2u);
+    anim_blend_evaluate(&state, 0.0f, g_loco_clips, 2);
+    ASSERT_FLOAT_EQ(state.local_positions[0].e[0], 2.625f, 1e-5);
+
+    AnimLoco1D upper;
+    ASSERT_TRUE(anim_loco1d_init(&upper, 2, samples, 2));
+    anim_blend_state_init(&state, 4);
+    state.layer_count = 1u;
+    anim_loco1d_apply(&upper, &state, 1.0f);
+    ASSERT_EQ(state.layer_count, 4u);
+    anim_blend_evaluate(&state, 0.0f, g_loco_clips, 2);
+    ASSERT_FLOAT_EQ(state.local_positions[0].e[0], 2.625f, 1e-5);
+
+    state.layer_count = 6u;
+    anim_loco1d_apply(&upper, &state, 1.0f);
+    ASSERT_EQ(state.layer_count, 6u);
+    anim_blend_state_destroy(&state);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(loco_blends_walk_and_run);
     RUN_TEST(loco_picks_the_bracketing_pair_of_three_samples);
     RUN_TEST(loco_clamps_below_the_slowest_sample);
     RUN_TEST(loco_writes_only_its_layer_pair);
     RUN_TEST(loco_rejects_bad_speeds_and_configurations);
+    RUN_TEST(loco_rejects_a_layer_index_that_wraps);
+    RUN_TEST(loco_layers_are_evaluated_into_the_pose);
 TEST_MAIN_END()

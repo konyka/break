@@ -40,7 +40,10 @@
  *     malformed): current=none IFF current-version=none; current=none ⇒
  *     previous-version=none (no live slot ⇒ no previous slot); never
  *     pending=yes AND confirmed=yes; pending=yes ⇒ current!=none;
- *     confirmed=yes ⇒ current!=none.
+ *     confirmed=yes ⇒ current!=none; staged!=none ⇒ staged!=current (stage
+ *     only targets the inactive slot, so unstage can never remove the live
+ *     slot). staged=A|B with current=none is legal: it is the state a
+ *     fresh client's first stage produces.
  *
  *  Write-ahead discipline: every state transition serializes the NEXT state
  *  to canonical text and commits it through PlatformAtomicWriter (fsync file
@@ -231,7 +234,8 @@ bool break_update_client_unstage(BreakUpdateClient *c);
  *    POLICY failure performs ZERO fetch calls, ZERO disk writes, and ZERO
  *    state changes (test pins all three). last_error: VERIFY (signature),
  *    POLICY (channel/platform/min-version), STATE (a staged slot already
- *    exists — see below), INVALID (NULL m/pubkey/channel/platform/fetch).
+ *    exists, or a boot is pending — see below), INVALID (NULL
+ *    m/pubkey/channel/platform/fetch).
  *  - "Current version from state": the compatible() current triple is the
  *    state's current-version. A FRESH client (current=none) is treated as
  *    source version 0.0.0 — the full policy still runs (channel + platform +
@@ -240,7 +244,11 @@ bool break_update_client_unstage(BreakUpdateClient *c);
  *  - Inactive slot: the non-current slot; with current=none the fixed choice
  *    is 'A'. stage REFUSES (false + STATE) while a staged slot exists: the
  *    plan designates unstage as the ONLY non-activating way to clear a staged
- *    slot, so re-staging a different payload = unstage + stage.
+ *    slot, so re-staging a different payload = unstage + stage. stage also
+ *    REFUSES (false + STATE, zero fetch calls, zero disk writes, zero state
+ *    changes) while a boot is pending (pending=yes): the inactive slot is
+ *    then the previous known-good slot, the pre-confirm rollback target, and
+ *    staging would clean it. confirm_boot or rollback first.
  *  - Slot tree layout: each manifest chunk name materializes at
  *    slots/<slot>/files/<name>; alongside it stage writes
  *    slots/<slot>/update-version, a one-line canonical "M.m.p\n" marker

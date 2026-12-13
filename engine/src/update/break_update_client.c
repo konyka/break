@@ -245,6 +245,7 @@ static bool upc_parse_state(const u8 *bytes, usize len, UpcState *out) {
     if (st.pending && st.confirmed) return false;
     if (st.pending && cur_none) return false;
     if (st.confirmed && cur_none) return false;
+    if (st.staged != '-' && st.staged == st.current) return false; /* unstage would wipe the live slot */
 
     *out = st;
     return true;
@@ -1005,13 +1006,17 @@ static bool upc_materialize_slot(BreakUpdateClient *c, const BreakUpdateManifest
             goto out;
         }
         w = platform_atomic_writer_open(dst);
-        if (!w || !platform_atomic_writer_write(w, buf, (usize)len) ||
-            !platform_atomic_writer_commit(w)) {
-            platform_atomic_writer_abort(w); /* abort(NULL) is a safe no-op */
+        if (!w) {
+            free(buf);
+            goto out;
+        }
+        if (!platform_atomic_writer_write(w, buf, (usize)len)) {
+            platform_atomic_writer_abort(w); /* consumes the writer */
             free(buf);
             goto out;
         }
         free(buf);
+        if (!platform_atomic_writer_commit(w)) goto out; /* consumes the writer */
     }
     {
         u32 v[3];
@@ -1073,6 +1078,13 @@ static bool upc_stage(BreakUpdateClient *c, const BreakUpdateManifest *m,
     /* unstage is the ONLY non-activating way to clear a staged slot (plan
      * verbatim) — re-staging is unstage + stage, never implicit. */
     if (c->st.staged != '-') {
+        c->last_error = BREAK_UPDATE_CLIENT_STATE;
+        return false;
+    }
+    /* While a boot is pending the inactive slot IS the previous known-good
+     * slot (the pre-confirm rollback target): staging would clean it. Refuse
+     * until confirm_boot or rollback resolves the pending boot. */
+    if (c->st.pending) {
         c->last_error = BREAK_UPDATE_CLIENT_STATE;
         return false;
     }

@@ -136,7 +136,8 @@ typedef struct { void *_opaque; } TaskQueue;
  */
 TaskSystem *task_system_create(i32 worker_count);
 
-/** Destroy task system (waits for all pending tasks to complete). */
+/** Destroy task system. First waits for all pending tasks to complete,
+ * dependents still running only after their dependencies. */
 void task_system_destroy(TaskSystem *ts);
 
 /** Submit a task (backward-compatible, NORMAL priority). */

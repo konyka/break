@@ -152,8 +152,74 @@ TEST(outside_and_too_many_corners) {
     free(maze);
 }
 
+static bool segment_hits_box(Vec3 a, Vec3 b, f32 min_x, f32 max_x, f32 min_z, f32 max_z) {
+    f32 t0 = 0.0f;
+    f32 t1 = 1.0f;
+    f32 p0[2] = {a.e[0], a.e[2]};
+    f32 d[2] = {b.e[0] - a.e[0], b.e[2] - a.e[2]};
+    f32 lo[2] = {min_x, min_z};
+    f32 hi[2] = {max_x, max_z};
+    for (int k = 0; k < 2; k++) {
+        if (fabsf(d[k]) < 1.0e-12f) {
+            if (p0[k] <= lo[k] || p0[k] >= hi[k]) return false;
+            continue;
+        }
+        f32 ta = (lo[k] - p0[k]) / d[k];
+        f32 tb = (hi[k] - p0[k]) / d[k];
+        if (ta > tb) {
+            f32 tmp = ta;
+            ta = tb;
+            tb = tmp;
+        }
+        if (ta > t0) t0 = ta;
+        if (tb < t1) t1 = tb;
+        if (t0 >= t1) return false;
+    }
+    return true;
+}
+
+/* Corner detection is in cell units, so a fine grid keeps the same corners
+ * as a unit grid and the simplified path never cuts through a blocked cell. */
+TEST(fine_grid_path_keeps_corners_around_a_blocked_cell) {
+    enum { W = 5, D = 3 };
+    static const f32 cells[3] = {100.0f, 1.0f, 0.01f};
+    f32 h[W * D];
+    for (u32 i = 0; i < W * D; i++) h[i] = 0.0f;
+    h[1 * W + 2] = 1.0f;
+    u32 unit_count = 0;
+    for (u32 c = 0; c < 3u; c++) {
+        f32 cell = cells[c];
+        BreakNavHeightfield field;
+        memset(&field, 0, sizeof(field));
+        field.heights = h;
+        field.width = W;
+        field.depth = D;
+        field.origin_x = 3.0f * cell;
+        field.origin_z = -2.0f * cell;
+        field.cell = cell;
+        field.height_scale = 10.0f * cell;
+        BreakNavMesh *mesh = break_nav_bake_heightfield(&field, 40.0f, 0.0f);
+        ASSERT_NOT_NULL(mesh);
+        Vec3 start = vec3(field.origin_x + 0.5f * cell, 0, field.origin_z + 1.5f * cell);
+        Vec3 end = vec3(field.origin_x + 4.5f * cell, 0, field.origin_z + 1.5f * cell);
+        BreakNavPath path;
+        memset(&path, 0, sizeof(path));
+        ASSERT_EQ(break_nav_find_path(mesh, start, end, &path), BREAK_NAV_OK);
+        ASSERT_TRUE(path.count >= 6u);
+        for (u32 i = 1; i < path.count; i++) {
+            ASSERT_FALSE(segment_hits_box(path.points[i - 1], path.points[i],
+                                          field.origin_x + 2.0f * cell, field.origin_x + 3.0f * cell,
+                                          field.origin_z + 1.0f * cell, field.origin_z + 2.0f * cell));
+        }
+        if (c == 1u) unit_count = path.count;
+        if (c == 2u) ASSERT_EQ(path.count, unit_count);
+        break_nav_mesh_destroy(mesh);
+    }
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(straight_path_stays_on_the_line);
     RUN_TEST(wall_blocks_and_detour_misses_it);
     RUN_TEST(outside_and_too_many_corners);
+    RUN_TEST(fine_grid_path_keeps_corners_around_a_blocked_cell);
 TEST_MAIN_END()

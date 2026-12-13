@@ -16042,3 +16042,37 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
   - CI 的 `ilammy/msvc-dev-cmd@v1` 仍是 node20，上游没有更新的版本。
 
 本提交自身的远端工作流结果不在此预写。
+
+## task、update、AI、动画、kernel/authority 与 UI 输入的审查修正（2026-12-13）
+
+- **同步**：远端无新提交（`21491680` 已是 `origin/master`），该提交的 CI（25 成功、3 按配置跳过）、windows-d3d12、proton-d3d12 均为 success。
+- **task**：
+  - `task_system_destroy` 原先在等待前把所有依赖边强制解除并调度依赖者，提交后立即销毁时 B 可能先于 A 运行。现在直接 `task_wait`，按依赖顺序排空。新测试 `destroy_keeps_dependency_order`。
+  - `task_wait` 先读 submitted 再读 completed，运行中的任务在两次读取之间提交子任务时，等待可能提前返回。现改为先读 completed（acquire）。新测试 `task_wait_covers_children_spawned_by_running_tasks`；本机自然时序下旧代码也未失败，只在两次读取间插入延时的副本中判红，CI 中作回归防护。
+  - `task_trace_export` 在无记录、有依赖边时以 NULL 调用 `bsearch`。新测试 `edges_without_records_export_cleanly`。
+- **update**：
+  - 槽文件提交失败时，`platform_atomic_writer_commit` 已释放 writer，代码又对它调用 `abort`（释放后使用与二次释放）。改为与 `upc_persist` 相同的写失败才 abort、提交只调用一次。新测试 `stage_materialize_commit_failure_cleans_slot`（依赖大小写不敏感文件系统，Linux 上打印 skipped）。
+  - chunk 名的每个 `/` 分段必须非空且不是 `.`。新测试 `chunk_name_dot_and_empty_components_rejected`。
+  - 启动待确认（pending）时拒绝 stage，返回 `BREAK_UPDATE_CLIENT_STATE`，避免清掉上一个已确认的槽、破坏回滚保证。新测试 `stage_while_pending_refused`。
+  - 状态文件中 staged 与 current 相同时拒绝打开（否则 unstage 会删除正在运行的槽）。“current 为 none 而 staged 已设置”是首次 stage 的合法状态，保持接受。新测试 `staged_equals_current_state_rejected`。
+  - `break_update_store_open` 的根路径上限预留原子写入的 10 字节临时后缀，最长 941 字节。新测试 `store_open_root_length_boundary`（仅 POSIX）。
+  - `break_crypto.h` 中 NULL 输出的说明改为与实现一致（`break_crypto_random(NULL, 0)` 为空操作并返回 true）。
+- **AI**：路径简化的共线判断改为按格子单位计算，细网格（cell=0.01）不再丢拐角、穿过阻挡格（`fine_grid_path_keeps_corners_around_a_blocked_cell`）；`break_nav_locate` 先以浮点比较边界再转 `u32`，消除 ≥2^32 坐标的未定义转换（`locate_rejects_points_beyond_u32_range`）；`break_sight_query` 对非有限的 eye 或目标返回 `BREAK_NAV_INVALID`（`sight_rejects_non_finite_points`）；`break_nav_follow` 拒绝超过 `BREAK_NAV_MAX_POINTS` 的 count（`follower_rejects_oversized_path_count`）。
+- **动画**：`anim_loco1d` 的层号上限不再因 `UINT32_MAX + 1` 回绕而越界；`anim_loco1d_apply` 与瞬时 crossfade 提升 `layer_count`（瞬时 crossfade 对未播放层设权重 1），之前这些层在求值时被跳过；`anim_ik_solve` 把世界空间增量换算到父关节坐标系，父关节有旋转时末端也落在目标上；`anim_ik_solve_unless_ragdoll` 在物理持有姿态（ragdoll 计数大于 0 或 suspended）时返回 false；NaN/无穷的 crossfade 时长按瞬时处理；NaN 层权重按 0 处理。各有新测试，见 `test_anim_locomotion.c`、`test_animation.c`、`test_anim_pose_authority.c`。
+- **kernel/authority**：
+  - LEAVE 回调中 despawn 同一实体会重入，外层调用把槽第二次压入 `free_stack`，越过 `calloc(max_actors)` 的缓冲区。现在 despawn 开始时标记 `dying`，重入返回 `STALE`。新测试 `leave_callback_despawning_the_same_actor_frees_its_slot_once`。
+  - flow runtime 中单个节点代价超过整个 `node_budget` 时永远无法完成，并堵住整个队列。现在以完整预算开始仍 `TIMEOUT` 的项被丢弃并返回 `BREAK_FLOW_OVERLOAD`，后续事件下一 tick 继续。`docs/design/flow_graph.md` §4、§5 已同步。新测试 `node_costlier_than_the_whole_budget_is_dropped_and_does_not_block_the_queue`。
+  - 会话的第一个 intent 也受 GAP 规则约束（必须在 1..1024），此前首个序号为 `UINT64_MAX` 会被接受并使会话再也无法行动。新测试 `first_intent_of_a_session_is_held_to_the_gap_rule`。
+- **UI 输入**（`myui_break.c`，判断逻辑提到 `myui_break_input.c` 以便测试）：同样大小的连续滚轮刻度不再被丢弃（`repeated_same_size_wheel_notches_each_send_an_event`）；小于 1 的滚轮增量（Cocoa 每格约 0.1）四舍五入且至少为 ±1（`fractional_wheel_deltas_round_away_from_zero`）；同一次 poll 内按下又松开时先发 DOWN 再发 UP（`press_and_release_in_one_poll_send_down_then_up`）；AA 目标切换时使所有窗口失效，避免 UI 表面丢失（无 GPU 测试覆盖，本机 Metal 不会进入该路径）；`imui_slider_int` 用 double 映射、正确舍入负数，并在转换前夹取，消除 `INT32_MAX` 处的未定义转换（`imgui_slider_int_rounds_negative_and_extreme_ranges`）。
+- **文档**：`docs/design/update_client.md`、`flow_graph.md`、`server_authority.md`、`core_style_runtime.md` §5.4、`animation_extended.md` §1、`docs/myui_integration.md` 及相关头文件注释已同步。
+- **变异验证**：每项修复回退后对应测试判红（task_wait 的计数顺序与 trace 的 NULL 基址分别借助插入延时与中止探针证明），恢复后通过。各模块测试另以 clang `-fsanitize=address,undefined -Wall -Wextra -Wshadow` 单独构建运行，无告警、无 sanitizer 报告。
+- **MSVC**：改动过的 15 个源文件与 16 个测试文件展开后，在 Compiler Explorer MSVC x64 v19.latest `/W4 /WX` 下均为 0 警告。
+- **macOS 本机验证**：Metal **518/518**，MoltenVK **523/523**。
+- **已知但未修**：
+  - update 的 stage 策略只检查 `current >= min-version`，重放旧的已签名 manifest 可以降级到 `min-rollback-version` 以下；这符合头文件现有的字面策略，属于合同层面的缺口。
+  - flow runtime 中失败的事件在回滚后仍排在队首，之后每个 tick 都以同样方式失败，直到 reset。
+  - task 池的 4096 个槽不回收，之后的任务全部走堆分配，`task_submit_dep` 与精确的 `task_wait_handle` 因此不可用（头文件已说明）。
+  - `break_behavior_tick` 对共享子节点的宽 DAG 校验是指数时间；`task_frame_run` 在内联与 worker 两种模式下取消计数口径不同。
+  - CI 的 `ilammy/msvc-dev-cmd@v1` 仍是 node20，上游没有更新的版本。
+
+本提交自身的远端工作流结果不在此预写。

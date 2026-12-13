@@ -1,5 +1,6 @@
 #include "ui/imgui.h"
 
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -50,6 +51,20 @@ static f32 im_norm(f32 value, f32 minv, f32 maxv) {
 static f32 im_map(f32 mouse_x, f32 x, f32 w, f32 minv, f32 maxv) {
   if (w <= 0.0f) return minv;
   return im_clamp(minv + (mouse_x - x) / w * (maxv - minv), minv, maxv);
+}
+
+/* Integer slider value under mouse_x, rounded to nearest (halves up) and
+ * clamped before the conversion. Double holds every i32 exactly; f32 turns
+ * INT32_MAX into 2^31, which does not fit back into an i32. */
+static i32 im_map_int(f32 mouse_x, f32 x, f32 w, i32 minv, i32 maxv) {
+  double lo = (double)minv;
+  double hi = (double)maxv;
+  double v;
+  if (!(w > 0.0f)) return minv;
+  v = floor(lo + ((double)mouse_x - (double)x) / (double)w * (hi - lo) + 0.5);
+  if (!(v >= lo)) return minv;
+  if (v > hi) return maxv;
+  return (i32)v;
 }
 
 static void im_rect(ImUI *ui, f32 x, f32 y, f32 w, f32 h, my_color_t color) {
@@ -346,9 +361,7 @@ bool imui_slider_int(ImUI *ui, u32 id, const char *label, i32 *value,
   if (hovered) ui->hot_id = id;
   if (ui->active_id == id) {
     if (ui->mouse_down) {
-      next = (i32)(im_map(ui->mouse_x, x, w, (f32)minv, (f32)maxv) + 0.5f);
-      if (next < minv) next = minv;
-      if (next > maxv) next = maxv;
+      next = im_map_int(ui->mouse_x, x, w, minv, maxv);
       if (next != *value) {
         *value = next;
         changed = true;
@@ -358,9 +371,7 @@ bool imui_slider_int(ImUI *ui, u32 id, const char *label, i32 *value,
     }
   } else if (hovered && pressed && ui->active_id == 0) {
     ui->active_id = id;
-    next = (i32)(im_map(ui->mouse_x, x, w, (f32)minv, (f32)maxv) + 0.5f);
-    if (next < minv) next = minv;
-    if (next > maxv) next = maxv;
+    next = im_map_int(ui->mouse_x, x, w, minv, maxv);
     if (next != *value) {
       *value = next;
       changed = true;

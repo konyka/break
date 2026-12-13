@@ -18,7 +18,7 @@ Source: `engine/src/authority/break_authority.{h,c}`. Tests: `engine/tests/test_
 For every intent, cheapest and least-trusting first. A denied intent changes no ledger.
 
 1. the session exists (`BAUTH_DENIED_NO_SESSION`);
-2. the sequence number: 0 is reserved (`INVALID`), a jump of more than `BREAK_AUTHORITY_MAX_GAP` (1024) ahead is `GAP`, a number already used or older than the 64-wide window is `REPLAY` (reuses `break_replay_window`);
+2. the sequence number: 0 is reserved (`INVALID`), a jump of more than `BREAK_AUTHORITY_MAX_GAP` (1024) ahead of the highest accepted number is `GAP` (a fresh session counts from 0, so its first intent must be in 1..1024; pinned by `first_intent_of_a_session_is_held_to_the_gap_rule`), a number already used or older than the 64-wide window is `REPLAY` (reuses `break_replay_window`);
 3. the rate bucket (`BREAK_AUTHORITY_RATE_BURST` = 20 at one instant, 10 per second sustained; reuses `break_msg_rate` with an injected clock; a clock that goes backwards refills nothing) gives `RATE`;
 4. argument ranges (quantity 1..100, a defined item, a living and different target) give `LIMIT` / `INVALID` / `NO_SESSION`;
 5. the ledger rules (price times quantity with overflow checking, funds, count overflow) give `INVALID` / `FUNDS` / `LIMIT`.

@@ -276,6 +276,28 @@ TEST(chunk_name_rules) {
     ASSERT_TRUE(chunk_manifest_parses(line));
 }
 
+TEST(chunk_name_dot_and_empty_components_rejected) {
+    /* A slot file name needs non-empty, non-"." components: "." would
+     * materialize onto the files/ directory itself, a trailing '/' or "//"
+     * names no file, and "./x" aliases "x". */
+    static const char *bad_names[] = {
+        ".", "a/", "a//b", "./x", "a/./b", "a/.", ".a/", "a/b/",
+    };
+    static const char *good_names[] = {
+        ".a", "a.", "a/.b", ".x/y", "a.b/c.d",
+    };
+    char line[512];
+    usize i;
+    for (i = 0; i < sizeof(bad_names) / sizeof(bad_names[0]); i++) {
+        snprintf(line, sizeof(line), "chunk: %s 12 %s\n", HASH_ALPHA_HEX, bad_names[i]);
+        ASSERT_FALSE(chunk_manifest_parses(line));
+    }
+    for (i = 0; i < sizeof(good_names) / sizeof(good_names[0]); i++) {
+        snprintf(line, sizeof(line), "chunk: %s 12 %s\n", HASH_ALPHA_HEX, good_names[i]);
+        ASSERT_TRUE(chunk_manifest_parses(line));
+    }
+}
+
 TEST(chunk_listing_rules) {
     /* unsorted chunk lines → NULL */
     ASSERT_FALSE(chunk_manifest_parses(
@@ -571,6 +593,64 @@ TEST(store_open_layout) {
     ASSERT_TRUE(TEST_RMDIR(chunks) == 0);
     ASSERT_TRUE(TEST_RMDIR(root) == 0);
 }
+
+#if !defined(_WIN32)
+/* Root-length boundary: the longest root open accepts is exactly the one
+ * whose chunk paths still leave room for the atomic writer's tmp suffix —
+ * root + "/chunks/" (8) + 64 hex + ".tmpXXXXXX" (10) + NUL. One byte longer
+ * → open NULL (previously open succeeded and every put then failed in the
+ * writer's own length check). A put at the exact boundary is not asserted:
+ * the kernel's PATH_MAX applies to the symlink-resolved path (macOS /tmp →
+ * /private/tmp adds 8 bytes), which is outside the store's control.
+ * POSIX-only: the Win32 ANSI directory APIs stop at MAX_PATH (260). */
+TEST(store_open_root_length_boundary) {
+    const usize max_root = PLATFORM_FS_PATH_CAPACITY - (8u + 64u + 10u + 1u);
+    char parent[PLATFORM_FS_PATH_CAPACITY];
+    char root[PLATFORM_FS_PATH_CAPACITY];
+    char chunks[PLATFORM_FS_PATH_CAPACITY];
+    char made[8][PLATFORM_FS_PATH_CAPACITY];
+    usize made_n = 0;
+    usize plen, i;
+    test_tmp(parent, sizeof(parent), "upd_rootlen");
+    ASSERT_TRUE(platform_mkdir(parent));
+    memcpy(made[made_n++], parent, strlen(parent) + 1);
+    plen = strlen(parent);
+    /* Deep parent chain of 200-byte components, ending 20..220 bytes short. */
+    while (plen + 1u + 200u + 20u < max_root) {
+        ASSERT_TRUE(made_n < 8u);
+        parent[plen] = '/';
+        memset(parent + plen + 1u, 'd', 200u);
+        plen += 201u;
+        parent[plen] = '\0';
+        ASSERT_TRUE(platform_mkdir(parent));
+        memcpy(made[made_n++], parent, plen + 1u);
+    }
+
+    /* root of exactly max_root bytes: opens (the bound is not over-tight). */
+    memcpy(root, parent, plen);
+    root[plen] = '/';
+    for (i = plen + 1u; i < max_root; i++) root[i] = 'r';
+    root[max_root] = '\0';
+    ASSERT_EQ(strlen(root), max_root);
+    BreakUpdateStore *s = break_update_store_open(root);
+    ASSERT_NOT_NULL(s);
+    break_update_store_destroy(s);
+    snprintf(chunks, sizeof(chunks), "%s/chunks", root);
+    ASSERT_EQ(TEST_RMDIR(chunks), 0);
+    ASSERT_EQ(TEST_RMDIR(root), 0);
+
+    /* One byte longer: open fails up front and creates nothing. */
+    root[max_root] = 'r';
+    root[max_root + 1u] = '\0';
+    ASSERT_TRUE(break_update_store_open(root) == NULL);
+    ASSERT_NEQ(TEST_RMDIR(root), 0); /* never created */
+
+    while (made_n > 0u) {
+        made_n--;
+        ASSERT_EQ(TEST_RMDIR(made[made_n]), 0);
+    }
+}
+#endif
 
 TEST(store_roundtrip) {
     char root[512];
@@ -871,6 +951,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(truncation_parse_null);
     RUN_TEST(missing_duplicate_unsorted_keys_null);
     RUN_TEST(chunk_name_rules);
+    RUN_TEST(chunk_name_dot_and_empty_components_rejected);
     RUN_TEST(chunk_listing_rules);
     RUN_TEST(field_strictness);
     RUN_TEST(byte_and_layout_strictness);
@@ -879,6 +960,9 @@ TEST_MAIN_BEGIN()
     RUN_TEST(compatible_matrix);
     RUN_TEST(null_arg_matrix);
     RUN_TEST(store_open_layout);
+#if !defined(_WIN32)
+    RUN_TEST(store_open_root_length_boundary);
+#endif
     RUN_TEST(store_roundtrip);
     RUN_TEST(store_corruption_detected);
     RUN_TEST(store_zero_byte_chunk);

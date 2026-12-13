@@ -57,7 +57,9 @@ Phase A 的签名 manifest、CAS chunk store、原子写 PAL 的契约见
   previous-version < min-rollback-version → POLICY。
 - `stage`：签名无效 → VERIFY（**零 fetch 调用、零磁盘写、零状态变**，
   测试三层钉死）；channel/platform/min-version 不符 → POLICY（同样零
-  fetch）；staged 已存在 → STATE。
+  fetch）；staged 已存在 → STATE；pending=yes（已 activate 未 confirm）→
+  STATE（同样零 fetch、零磁盘写：此时非活跃槽正是 pre-confirm 回滚目标
+  的旧好槽，stage 的 clean 会毁掉它；先 confirm_boot 或 rollback）。
 - `activate`/`unstage`：无 staged → STATE。
 - open：state 文件任何解析异常（截断/未知键/坏值/越 64 KiB/跨字段不变量
   违反）→ NULL，**无启发式修复**。
@@ -110,7 +112,9 @@ resume-chunk: <sha256hex>|<offset>  OR  none
 跨字段不变量（任何合法转换都造不出的组合 = 畸形）：current=none 当且仅当
 current-version=none；current=none ⇒ previous-version=none；永不
 pending=yes 且 confirmed=yes；pending=yes ⇒ current≠none；
-confirmed=yes ⇒ current≠none。实测最坏序列化 ≈326 字节（上限 64 KiB）。
+confirmed=yes ⇒ current≠none；staged≠none ⇒ staged≠current（stage 只写
+非活跃槽；否则 unstage 会删掉 live 槽）。current=none 且 staged=A|B 合法
+（全新客户端首次 stage 后即此态）。实测最坏序列化 ≈326 字节（上限 64 KiB）。
 
 **完整性边界（诚实声明）**：state 文件与槽内 `update-version` 标记只受
 **解析校验**保护（canonical 格式 + 跨字段不变量），**没有任何 MAC/签名**。
@@ -191,7 +195,7 @@ fail-closed 检测以该重下代价覆盖进程与电源丢失。
 
 `stage` 编排顺序（行级钉死）：**verify 签名（pubkey）→ compatible()
 策略（channel/platform/来自 state 的当前版本）→ staged 互斥检查 →
-fetch_all → clean + 物化非活跃槽 → staged 标记**。签名先于一切
+pending 互斥检查 → fetch_all → clean + 物化非活跃槽 → staged 标记**。签名先于一切
 （cross-cutting 门）：VERIFY/POLICY 失败**零 fetch 调用、零磁盘写、零状态
 变**（单测 + 契约 + 实现三层钉住）。
 
@@ -239,7 +243,9 @@ fetch_all → clean + 物化非活跃槽 → staged 标记**。签名先于一�
 - **关键安全路径完好**：坏更新的 pre-confirm 回滚——current=新槽
   pending、previous=旧好槽——内容完好，因为刚才那次 stage 销毁的是
   **更老**的 previous（新槽的旧 occupant），不是现在的 previous。这是
-  A/B 设计要保的那条路径；窗口只开在已确认稳态上的再次 stage。
+  A/B 设计要保的那条路径；窗口只开在已确认稳态上的再次 stage。pending
+  期间 stage 被拒（STATE），故 confirm/rollback 之前没有任何 stage 能
+  clean 这个旧好槽（`stage_while_pending_refused` 钉住）。
 
 ## 8. 传输接缝契约（BreakUpdateFetchFn）
 
