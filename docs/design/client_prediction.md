@@ -286,3 +286,15 @@
 客户端现在用 `core_app_character_prediction_decode` 解码每个 BRPS 的 76 字节角色状态，解码失败算协议错误。它保留确认 tick 不倒退的最新状态，作为 `move_acked_tick` 对应的权威位置，写进 `network_client_stats` 的 `move_character_valid/x/y/z`。`core_app_remote` 因此链接 `core_app_character_prediction`。`test_core_app_remote_driver` 的链接顺序也补上了 `core_app_character_prediction engine`，否则静态库里的物理符号无法解析。
 
 真实回路新增两项断言：客户端最终的 x 大于 5，并且与服务端 trace 里该 level user 的某个 x 逐字相同。连续 3 次实测 client_x 等于服务端最终 x（11.02–11.36）。变异（把 x 写成 z）RED 后恢复。本地预测与回滚仍未接入。
+
+### 后续：接收碰撞上下文并核对指纹
+
+生产客户端现在收下 BRCC（`BREAK_NET_MESSAGE_ID_PREDICTION_CONTEXT`），放进当前关卡的 `PhysicsReplayContextHistory`（容量 64）。规则如下：
+
+- 别的关卡的上下文忽略。解码失败或破坏历史顺序算协议错误。
+- 历史满时先丢掉早于"最新确认 tick + 1"的条目，再追加。
+- 关卡变化时清空历史。
+
+每个被采用的 BRPS 角色状态都要与对应上下文核对碰撞指纹。输入 tick T 之后的状态是在 tick T+1 的上下文里推进出来的（与独立测试客户端的 `context_tick` 规则一致），所以核对的是那个上下文。结果分三种计数：相等计 `move_context_matched`，不等计 `move_context_mismatched`，上下文还没到计 `move_context_pending`。这正是本地预测推进时要用的上下文。
+
+真实回路断言 matched ≥ 1、mismatched = 0，服务端 `send_failed=0`。连续 3 次 matched 为 444–458，mismatched 为 0。两项有效变异 RED：指纹比较错位、不接收 BRCC。直接把分支改成 return 的那一版因函数未使用编译失败，不计入。本地预测与回滚仍未接入。

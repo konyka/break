@@ -111,4 +111,18 @@ string(FIND "${server_trace}" " slot=0 ax=8 ay=0 x=${client_x} " client_x_strafe
 if(client_x_at LESS 0 AND client_x_strafe_at LESS 0)
     message(FATAL_ERROR "level user move: client x ${client_x} is not a server position")
 endif()
-message(STATUS "production level-user movement: strafes=${strafe_count} applied=${server_applied} acked=${acked_tick} x ${first_x} -> ${last_x} client_x=${client_x}")
+# The client keeps the server's collision contexts (BRCC) and matches every
+# BRPS character's collision fingerprint against the context for its input
+# tick, the input the local character prediction will step on.
+string(REGEX MATCH "move_contexts=([1-9][0-9]*) move_context_revision=([1-9][0-9]*) move_context_matched=([1-9][0-9]*) move_context_mismatched=0 move_context_pending=([0-9]+)"
+    client_context "${production_trace}")
+if(client_context STREQUAL "")
+    message(FATAL_ERROR "level user move: no matched collision contexts\n${production_trace}")
+endif()
+set(context_matched "${CMAKE_MATCH_3}")
+string(REGEX MATCH "event=network_prediction_context_stats published=[0-9]+ sent=([1-9][0-9]*) send_failed=0"
+    server_context "${server_trace}")
+if(server_context STREQUAL "")
+    message(FATAL_ERROR "level user move: the server sent no collision context")
+endif()
+message(STATUS "production level-user movement: strafes=${strafe_count} applied=${server_applied} acked=${acked_tick} x ${first_x} -> ${last_x} client_x=${client_x} contexts_matched=${context_matched}")

@@ -99,6 +99,14 @@ typedef struct CoreAppRemoteStats {
     f32 move_character_x;
     f32 move_character_y;
     f32 move_character_z;
+    /* collision contexts (BRCC) kept for the level, the newest revision, and
+     * BRPS states whose collision fingerprint matched / did not match the
+     * context for input tick + 1 (pending: that context had not arrived) */
+    u64 move_contexts;
+    u64 move_context_revision;
+    u64 move_context_matched;
+    u64 move_context_mismatched;
+    u64 move_context_pending;
 } CoreAppRemoteStats;
 
 typedef struct CoreAppRemoteCombatState {

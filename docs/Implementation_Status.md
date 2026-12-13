@@ -16834,3 +16834,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **内容**：生产客户端解码 BRPS 角色状态，统计行加 `move_character_valid/x/y/z`。本地预测与回滚未做。
 - **验证**：回路新断言先 RED（无字段），实现后连续 3/3；变异 RED 后恢复；remote/prediction/合同 62/62。
 - **fresh 门禁**（代码 HEAD `b451f27c`）：未过滤 **685 = 681 PASS + 4 SKIP + 0 FAIL（418.6 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **37/37**；ASan+UBSan/LSan 真实回路 **1/1**。TSan **NOT RUN**；CI **NOT RUN**。
+
+## 生产客户端接收碰撞上下文（2026-12-13，第四步，fresh 门禁与推送 PENDING）
+
+- **内容**：生产客户端保存 BRCC 历史，按 tick+1 规则核对每个 BRPS 状态的碰撞指纹，统计行加 `move_contexts/move_context_*`。本地预测与回滚未做。
+- **验证**：回路新断言先 RED，实现后 3/3（matched 444–458，mismatched 0）；两项有效变异 RED；相关 62/62。

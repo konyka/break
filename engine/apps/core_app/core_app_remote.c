@@ -14,6 +14,7 @@
 #include <network/break_net_envelope.h>
 #include <network/break_online_aspect.h>
 #include <network/break_prediction_wire.h>
+#include <physics/physics_replay_context.h>
 #include <network/break_projectile_session.h>
 #include <network/break_replication_wire.h>
 #include <snow/common.h>
@@ -51,6 +52,8 @@ struct CoreAppRemoteClient {
     u64 fire_timeouts;
     u64 move_tick;
     u64 move_first_tick;
+    PhysicsReplayContextHistory *move_contexts;
+    u64 move_context_level;
     u32 move_pending;
     u8 move_inputs[CORE_APP_LEVEL_USERS_MAX][CORE_APP_PREDICTION_INPUT_BYTES];
     u64 accepted_level;
@@ -499,6 +502,91 @@ static BreakRuntimeError remote_pump_move(CoreAppRemoteClient *client) {
     return BREAK_RUNTIME_OK;
 }
 
+/* The collision context history belongs to one level; a new level starts it
+ * empty. */
+static BreakRuntimeError remote_move_contexts_for_level(CoreAppRemoteClient *client) {
+    if (!client->move_contexts) {
+        client->move_contexts = physics_replay_context_history_create(64u);
+        if (!client->move_contexts) return BREAK_RUNTIME_OOM;
+    }
+    if (client->move_context_level != client->accepted_level) {
+        physics_replay_context_history_reset(client->move_contexts, client->accepted_level);
+        client->move_context_level = client->accepted_level;
+        client->stats.move_contexts = 0u;
+        client->stats.move_context_revision = 0u;
+    }
+    return BREAK_RUNTIME_OK;
+}
+
+/* A BRCC collision context of the accepted level joins the history; one for
+ * another level is stale and ignored; one that does not decode or breaks the
+ * history order is a protocol error. A full history drops the contexts older
+ * than the newest acknowledged input first. */
+static BreakRuntimeError remote_move_context(CoreAppRemoteClient *client,
+                                             const BreakNetEnvelope *envelope) {
+    PhysicsReplayContextFrame frame;
+    PhysicsReplayContextResult appended;
+    BreakRuntimeError result;
+    if (!client->config.level_users) return BREAK_RUNTIME_OK;
+    if (envelope->protocol_version != PHYSICS_REPLAY_CONTEXT_VERSION ||
+        !physics_replay_context_decode((const u8 *)envelope->payload, envelope->payload_size,
+                                       &frame)) {
+        client->stats.protocol_errors++;
+        return BREAK_RUNTIME_INVALID;
+    }
+    if (client->accepted_level == 0u ||
+        frame.header.level_generation != client->accepted_level) {
+        return BREAK_RUNTIME_OK;
+    }
+    result = remote_move_contexts_for_level(client);
+    if (result != BREAK_RUNTIME_OK) return result;
+    appended = physics_replay_context_history_append(
+        client->move_contexts, (const u8 *)envelope->payload, envelope->payload_size);
+    if (appended == PHYSICS_REPLAY_CONTEXT_FULL) {
+        (void)physics_replay_context_history_discard_before(
+            client->move_contexts, client->accepted_level, client->stats.move_acked_tick + 1u);
+        appended = physics_replay_context_history_append(
+            client->move_contexts, (const u8 *)envelope->payload, envelope->payload_size);
+    }
+    if (appended == PHYSICS_REPLAY_CONTEXT_STALE) return BREAK_RUNTIME_OK;
+    if (appended != PHYSICS_REPLAY_CONTEXT_OK) {
+        client->stats.protocol_errors++;
+        return appended == PHYSICS_REPLAY_CONTEXT_OOM ? BREAK_RUNTIME_OOM
+                                                       : BREAK_RUNTIME_INVALID;
+    }
+    client->stats.move_contexts = physics_replay_context_history_count(client->move_contexts);
+    client->stats.move_context_revision = frame.header.revision;
+    return BREAK_RUNTIME_OK;
+}
+
+/* The character state after input tick T was stepped in the context for
+ * tick T + 1 (tick 0, the birth state, in the context for tick 1), so its
+ * fingerprint must equal that context's. A context not yet received leaves
+ * the state pending. */
+static BreakRuntimeError remote_move_match_context(CoreAppRemoteClient *client, u64 tick,
+                                                   u64 fingerprint) {
+    PhysicsReplayContextView view;
+    PhysicsReplayContextResult selected;
+    BreakRuntimeError result = remote_move_contexts_for_level(client);
+    if (result != BREAK_RUNTIME_OK) return result;
+    if (tick == UINT64_MAX) {
+        client->stats.protocol_errors++;
+        return BREAK_RUNTIME_INVALID;
+    }
+    selected = physics_replay_context_history_select(client->move_contexts,
+                                                     client->accepted_level, tick + 1u, &view);
+    if (selected != PHYSICS_REPLAY_CONTEXT_OK) {
+        client->stats.move_context_pending++;
+        return BREAK_RUNTIME_OK;
+    }
+    if (view.header.content_fingerprint == fingerprint) {
+        client->stats.move_context_matched++;
+    } else {
+        client->stats.move_context_mismatched++;
+    }
+    return BREAK_RUNTIME_OK;
+}
+
 /* A BRPS snapshot names the last input tick the server applied and carries
  * the character state after it: drop the pending inputs up to that tick and
  * keep the newest state. A tick above the last one produced or a state that
@@ -507,6 +595,7 @@ static BreakRuntimeError remote_move_snapshot(CoreAppRemoteClient *client,
                                               const BreakNetEnvelope *envelope) {
     BreakPredictionSnapshot snapshot;
     CoreAppCharacterPredictionState character;
+    BreakRuntimeError result;
     u64 drop;
     if (!client->config.level_users) return BREAK_RUNTIME_OK;
     if (envelope->protocol_version != BREAK_PREDICTION_WIRE_VERSION ||
@@ -527,6 +616,9 @@ static BreakRuntimeError remote_move_snapshot(CoreAppRemoteClient *client,
         client->stats.move_character_x = character.character.position.e[0];
         client->stats.move_character_y = character.character.position.e[1];
         client->stats.move_character_z = character.character.position.e[2];
+        result = remote_move_match_context(client, snapshot.tick,
+                                           character.collision_context_fingerprint);
+        if (result != BREAK_RUNTIME_OK) return result;
     }
     if (client->move_pending == 0u || snapshot.tick < client->move_first_tick) {
         return BREAK_RUNTIME_OK;
@@ -1435,6 +1527,9 @@ static BreakRuntimeError remote_dispatch(CoreAppRemoteClient *client,
     if (envelope->message_id == BREAK_NET_MESSAGE_ID_PREDICTION_SNAPSHOT) {
         return remote_move_snapshot(client, envelope);
     }
+    if (envelope->message_id == BREAK_NET_MESSAGE_ID_PREDICTION_CONTEXT) {
+        return remote_move_context(client, envelope);
+    }
     if (envelope->message_id == BREAK_NET_MESSAGE_ID_REPLICATION_FRAGMENT) {
         return remote_aspect_envelope(client, envelope);
     }
@@ -1679,7 +1774,9 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             " fire_quit_requested=%u move_last_tick=%llu move_batches_sent=%llu"
             " move_snapshots=%llu move_acked_tick=%llu move_window_full=%llu"
             " move_character_valid=%u move_character_x=%.9g move_character_y=%.9g"
-            " move_character_z=%.9g\n",
+            " move_character_z=%.9g move_contexts=%llu move_context_revision=%llu"
+            " move_context_matched=%llu move_context_mismatched=%llu"
+            " move_context_pending=%llu\n",
             (unsigned long long)client->stats.session_id,
             (unsigned long long)client->stats.level_generation,
             (unsigned long long)client->stats.snapshot_id,
@@ -1738,7 +1835,12 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             (unsigned long long)client->stats.move_window_full,
             (unsigned int)client->stats.move_character_valid,
             (double)client->stats.move_character_x, (double)client->stats.move_character_y,
-            (double)client->stats.move_character_z) < 0 &&
+            (double)client->stats.move_character_z,
+            (unsigned long long)client->stats.move_contexts,
+            (unsigned long long)client->stats.move_context_revision,
+            (unsigned long long)client->stats.move_context_matched,
+            (unsigned long long)client->stats.move_context_mismatched,
+            (unsigned long long)client->stats.move_context_pending) < 0 &&
         result == BREAK_RUNTIME_OK) {
         result = BREAK_RUNTIME_FAILED;
         client->failed = true;
@@ -1786,6 +1888,8 @@ void core_app_remote_destroy(CoreAppRemoteClient *client) {
     if (!client) return;
     core_app_remote_input_destroy(client->input);
     client->input = NULL;
+    physics_replay_context_history_destroy(client->move_contexts);
+    client->move_contexts = NULL;
     core_app_remote_aspect_destroy(client->aspect);
     client->aspect = NULL;
     break_session_manager_destroy(client->projectile_manager);
