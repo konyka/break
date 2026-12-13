@@ -830,3 +830,7 @@ Break 新增 `break_kernel_inventory_clear(kernel, entity)`：该 Actor 所有�
 ## 2026-12-13 实测：Lua 表中的 function 值
 
 参考 `CScriptSystem::ToAny` 把 function 经 `lua_ref` 转成 `ANY_TFUNCTION`。Break 的 `break_lua_runtime_call_table` 此前遇到 function 值整体失败，现在把它固定为函数引用句柄（`BREAK_LUA_TABLE_FUNCTION`），参数方向也可传入。句柄由调用方显式释放，上限 16 个，这一点与参考的对象生命周期管理不同。详见 `lua_debug_binding.md`“表中的 function 值”。证据为 **unit**，`test_break_lua_table` 7/7，三项变异 RED 后恢复。
+
+### 后续：生产客户端发送移动输入
+
+参考的客户端把本地移动作为输入发给服务端，由服务端模拟权威角色，客户端预测后校正。Break 的 `core_app --connect --level-users` 现在会把 scenario 的移动发成 BRPI，服务端的 level user 按它移动。真实两进程回路 `test_core_app_network_remote_level_user_move` 通过。此前生产客户端连这种服务端时根本收不到 World（schema 不一致），但仍返回 0。本地预测、回滚重放和表现仍未接入。详见 `client_prediction.md` 第 13 节。

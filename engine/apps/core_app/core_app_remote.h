@@ -24,6 +24,10 @@ typedef struct CoreAppRemoteConfig {
     u32 io_timeout_ms;
     const char *scenario_path;
     const char *input_bindings_path;
+    /* The server runs --prediction --level-users: the World carries the
+     * prediction slot components, and with a scenario the client sends one
+     * movement input (BRPI) per new snapshot tick for its level user. */
+    bool level_users;
 } CoreAppRemoteConfig;
 
 typedef struct CoreAppRemoteStats {
@@ -84,6 +88,11 @@ typedef struct CoreAppRemoteStats {
     u64 fire_timeouts;
     u64 fire_pending;
     u32 fire_quit_requested;
+    u64 move_last_tick;
+    u64 move_batches_sent;
+    u64 move_snapshots;
+    u64 move_acked_tick;
+    u64 move_window_full;
 } CoreAppRemoteStats;
 
 typedef struct CoreAppRemoteCombatState {

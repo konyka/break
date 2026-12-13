@@ -62,7 +62,8 @@ static void print_help(void) {
 #if CORE_APP_NET_TRANSPORT
          "  --bind HOST:PORT\n"
          "  --connect HOST:PORT (remote World/combat client; optional scenario fire input;"
-         " received mirrors remain read-only)\n"
+         " received mirrors remain read-only; with --level-users it also sends scenario"
+         " movement)\n"
          "  --client-ca PATH\n"
          "  --client-cert PATH\n"
          "  --client-key PATH\n"
@@ -919,13 +920,14 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
             return cli_error("invalid --connect value");
         }
         remote_config.host = remote_host;
+        remote_config.level_users = net_config.level_users;
         if (net_poll_option_seen || net_config.poll_ms != 0u ||
             net_config.bind || net_config.tls_cert || net_config.tls_key ||
             net_config.keyring_file || net_config.enroll_codes_file ||
             net_config.port_file || net_config.voice_relay ||
             net_config.aspect_replication || net_config.combat ||
             net_config.world_reliable_publish || net_config.prediction ||
-            net_config.level_users || net_config.prediction_anonymous ||
+            net_config.prediction_anonymous ||
             net_config.prediction_interest_same_group ||
             net_config.interest_cull_fixed_objects ||
             net_config.identity_directory_file || net_config.identity_directory_shared_file ||
@@ -999,7 +1001,8 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
     if (net_config.prediction_anonymous &&
         (!net_config.world_replication || !net_config.prediction))
         return cli_error("--prediction-anonymous requires --world-replication and --prediction");
-    if (net_config.level_users && (!net_config.world_replication || !net_config.prediction))
+    if (net_config.level_users && !remote_endpoint &&
+        (!net_config.world_replication || !net_config.prediction))
         return cli_error("--level-users requires --world-replication and --prediction");
     if (net_config.prediction_interest_radius != 0u &&
         (!net_config.world_replication || !net_config.prediction))

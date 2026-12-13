@@ -812,3 +812,7 @@ projectile Session 现在只继承射手速度在开火方向上的分量，`v *
 ## 补充（2026-12-12）：射程上限不是 Cry parity 缺口
 
 Cry 服务端 `SvRequestShoot`/`NetShoot` 不校验声称命中点距离，`WEAPON_HIT_RANGE`（2000）只用于客户端探测，子弹射程由速度和寿命决定。上文列出的“射程上限”缺口因此不属于 Cry 行为对齐；如需服务端上限，应作为 Break 自身加固另行设计。详见 `docs/design/cryengine_parity.md` 的“服务端射程上限不是 Cry 行为”一节。
+
+## 2026-12-13 实测：生产客户端发送 level-user 移动输入
+
+`core_app --connect --level-users` 与 `--prediction --level-users` 服务端组合：客户端注册槽组件 7..18 后应用 World，把 scenario 移动作为 BRPI 发送，窗口 8，按 BRPS tick 确认。真实两进程回路 `test_core_app_network_remote_level_user_move` 是生产服务端加生产客户端，macOS Snowflake 选择增至 **58**，仅为配置。本地预测、回滚、表现、跨机和实体平台仍未交付。细节与证据见 `client_prediction.md` 第 13 节。

@@ -538,6 +538,64 @@ TEST(a_lossy_loop_converges_to_the_server_state) {
     break_prediction_destroy(client);
 }
 
+/* A sender without a predictor encodes its own inputs: the same bytes as
+ * encode_inputs for the same ticks and inputs, with the same size checks. */
+TEST(an_explicit_batch_matches_the_predictor_encoding) {
+    BreakPrediction *p = make(8u);
+    const i32 accels[] = {4, -1, 7};
+    u8 from_predictor[64];
+    u8 explicit_batch[64];
+    usize predictor_len = 0u;
+    usize explicit_len = 99u;
+    ASSERT_NOT_NULL(p);
+    push_inputs(p, 1u, accels, 3u);
+    ASSERT_EQ(break_prediction_wire_encode_inputs(p, from_predictor, sizeof from_predictor,
+                                                  &predictor_len),
+              BREAK_PREDICTION_OK);
+    ASSERT_EQ(break_prediction_wire_encode_batch(1u, accels, 3u, 4u, explicit_batch,
+                                                 sizeof explicit_batch, &explicit_len),
+              BREAK_PREDICTION_OK);
+    ASSERT_EQ(explicit_len, predictor_len);
+    ASSERT_EQ(memcmp(explicit_batch, from_predictor, predictor_len), 0);
+    {
+        BreakPredictionInputBatch batch;
+        ASSERT_EQ(break_prediction_wire_decode_inputs(explicit_batch, explicit_len, 4u, &batch),
+                  BREAK_PREDICTION_OK);
+        ASSERT_EQ(batch.first_tick, 1u);
+        ASSERT_EQ(batch.count, 3u);
+    }
+    memset(explicit_batch, 0xEE, sizeof explicit_batch);
+    ASSERT_EQ(break_prediction_wire_encode_batch(1u, accels, 3u, 4u, explicit_batch,
+                                                 predictor_len - 1u, &explicit_len),
+              BREAK_PREDICTION_FULL);
+    ASSERT_EQ(explicit_len, predictor_len);
+    ASSERT_EQ(explicit_batch[0], 0xEEu);
+    ASSERT_EQ(break_prediction_wire_encode_batch(0u, accels, 3u, 4u, explicit_batch,
+                                                 sizeof explicit_batch, &explicit_len),
+              BREAK_PREDICTION_INVALID);
+    ASSERT_EQ(explicit_len, 0u);
+    ASSERT_EQ(break_prediction_wire_encode_batch(1u, accels, 0u, 4u, explicit_batch,
+                                                 sizeof explicit_batch, &explicit_len),
+              BREAK_PREDICTION_INVALID);
+    ASSERT_EQ(break_prediction_wire_encode_batch(1u, accels, BREAK_PREDICTION_WIRE_MAX_BATCH + 1u,
+                                                 4u, explicit_batch, sizeof explicit_batch,
+                                                 &explicit_len),
+              BREAK_PREDICTION_INVALID);
+    ASSERT_EQ(break_prediction_wire_encode_batch(UINT64_MAX - 1u, accels, 3u, 4u, explicit_batch,
+                                                 sizeof explicit_batch, &explicit_len),
+              BREAK_PREDICTION_INVALID);
+    ASSERT_EQ(break_prediction_wire_encode_batch(1u, NULL, 3u, 4u, explicit_batch,
+                                                 sizeof explicit_batch, &explicit_len),
+              BREAK_PREDICTION_INVALID);
+    ASSERT_EQ(break_prediction_wire_encode_batch(1u, accels, 3u, 0u, explicit_batch,
+                                                 sizeof explicit_batch, &explicit_len),
+              BREAK_PREDICTION_INVALID);
+    ASSERT_EQ(break_prediction_wire_encode_batch(1u, accels, 3u, 4u, explicit_batch,
+                                                 sizeof explicit_batch, NULL),
+              BREAK_PREDICTION_INVALID);
+    break_prediction_destroy(p);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(an_input_batch_has_the_documented_layout);
     RUN_TEST(a_batch_round_trips_and_sends_the_oldest_when_many_are_pending);
@@ -549,4 +607,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(the_inbox_applies_each_input_once_and_in_order);
     RUN_TEST(the_inbox_waits_at_a_gap_and_stops_where_apply_refuses);
     RUN_TEST(a_lossy_loop_converges_to_the_server_state);
+    RUN_TEST(an_explicit_batch_matches_the_predictor_encoding);
 TEST_MAIN_END()

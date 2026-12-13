@@ -1,0 +1,97 @@
+# Production core_app --prediction --level-users server and production
+# core_app --connect --level-users client. The client's scenario holds D
+# (strafe right) from frame 150 to 400; the server must apply those
+# movement inputs to the client's level user (ax=8) and move it along +x,
+# and the client must see its inputs acknowledged without protocol errors.
+foreach(var CORE_APP ASSET_DIR SERVER_SCENARIO SCENARIO WORK_DIR TLS_CERT TLS_KEY)
+    if(NOT DEFINED ${var} OR "${${var}}" STREQUAL "")
+        message(FATAL_ERROR "${var} is required")
+    endif()
+endforeach()
+file(REMOVE_RECURSE "${WORK_DIR}")
+file(MAKE_DIRECTORY "${WORK_DIR}")
+set(ENV{CORE_APP_TEST_PSK} "0f1e2d3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeeff0")
+execute_process(
+    COMMAND "${CORE_APP}" --render=record --audio=record --fixed-step
+        --assets "${ASSET_DIR}" --scenario "${SERVER_SCENARIO}"
+        --trace "${WORK_DIR}/server.trace"
+        --network --bind 127.0.0.1:0 --tls-cert "${TLS_CERT}" --tls-key "${TLS_KEY}"
+        --psk-env CORE_APP_TEST_PSK --port-file "${WORK_DIR}/server.port"
+        --net-poll-ms 1 --world-replication --prediction --level-users
+    COMMAND "${CMAKE_COMMAND}"
+        -DCORE_APP=${CORE_APP} -DPORT_FILE=${WORK_DIR}/server.port
+        -DCA_FILE=${TLS_CERT} -DTRACE_FILE=${WORK_DIR}/production.trace
+        -DCLIENT_SCENARIO=${SCENARIO} -DCLIENT_LEVEL_USERS=1
+        -P ${CMAKE_CURRENT_LIST_DIR}/test_core_app_remote_launch.cmake
+    RESULTS_VARIABLE results OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 180)
+unset(ENV{CORE_APP_TEST_PSK})
+list(LENGTH results result_count)
+if(NOT result_count EQUAL 2)
+    message(FATAL_ERROR "level user move: missing results: ${results}\n${out}\n${err}")
+endif()
+list(GET results 0 server_rc)
+list(GET results 1 client_rc)
+set(server_trace "")
+set(production_trace "")
+if(EXISTS "${WORK_DIR}/server.trace")
+    file(READ "${WORK_DIR}/server.trace" server_trace)
+endif()
+if(EXISTS "${WORK_DIR}/production.trace")
+    file(READ "${WORK_DIR}/production.trace" production_trace)
+endif()
+if(NOT "${server_rc}" STREQUAL "0" OR NOT "${client_rc}" STREQUAL "0")
+    message(FATAL_ERROR "level user move: server=${server_rc} client=${client_rc}\n${out}\n${err}")
+endif()
+
+string(REGEX MATCH
+    "event=network_client_stats session=1 level=1 snapshot=[1-9][0-9]* tick=[0-9]+ applied=([1-9][0-9]*) rebased=0 acks=([1-9][0-9]*) need_full=0 errors=0 entities=10 "
+    client_world "${production_trace}")
+if(client_world STREQUAL "")
+    message(FATAL_ERROR "level user move: the client did not apply the level-user World\n${production_trace}")
+endif()
+string(REGEX MATCH
+    "fire_quit_requested=1 move_last_tick=([1-9][0-9]*) move_batches_sent=([1-9][0-9]*) move_snapshots=([1-9][0-9]*) move_acked_tick=([1-9][0-9]*) move_window_full=([0-9]+)"
+    client_move "${production_trace}")
+if(client_move STREQUAL "")
+    message(FATAL_ERROR "level user move: no acknowledged movement stats\n${production_trace}")
+endif()
+set(last_tick "${CMAKE_MATCH_1}")
+set(acked_tick "${CMAKE_MATCH_4}")
+if(acked_tick GREATER last_tick)
+    message(FATAL_ERROR "level user move: acked ${acked_tick} past produced ${last_tick}")
+endif()
+
+string(REGEX MATCH "event=network_prediction_stats opened=1 closed=1 batches=([1-9][0-9]*) applied=([1-9][0-9]*) rejected=0 apply_failed=0 "
+    server_prediction "${server_trace}")
+if(server_prediction STREQUAL "")
+    message(FATAL_ERROR "level user move: the server refused or failed movement batches\n"
+        "${server_prediction}")
+endif()
+set(server_applied "${CMAKE_MATCH_2}")
+if(NOT server_applied EQUAL acked_tick AND server_applied LESS acked_tick)
+    message(FATAL_ERROR "level user move: server applied ${server_applied} < client acked ${acked_tick}")
+endif()
+
+string(REGEX MATCHALL "event=level_user tick=[0-9]+ generation=1 slot=0 ax=8 ay=0 x=[-0-9.e+]+"
+    strafes "${server_trace}")
+list(LENGTH strafes strafe_count)
+if(strafe_count LESS 8)
+    message(FATAL_ERROR "level user move: the server applied ${strafe_count} strafe inputs\n")
+endif()
+string(REGEX MATCHALL "event=level_user tick=[0-9]+ generation=1 slot=0 ax=-?[0-9]+ ay=-?[0-9]+ x=[-0-9.e+]+"
+    all_moves "${server_trace}")
+list(GET all_moves 0 first_move)
+list(GET all_moves -1 last_move)
+string(REGEX REPLACE ".* x=" "" first_x "${first_move}")
+string(REGEX REPLACE ".* x=" "" last_x "${last_move}")
+if(NOT last_x GREATER first_x)
+    message(FATAL_ERROR "level user move: x did not grow (${first_x} -> ${last_x})")
+endif()
+string(REGEX MATCHALL "event=level_user tick=[0-9]+ generation=1 slot=0 ax=-?[0-9]+ ay=-?[0-9]+ x=[-0-9.e+]+"
+    moves "${server_trace}")
+foreach(move IN LISTS moves)
+    if(NOT move MATCHES " ax=(0|8) ay=0 ")
+        message(FATAL_ERROR "level user move: unexpected input ${move}")
+    endif()
+endforeach()
+message(STATUS "production level-user movement: strafes=${strafe_count} applied=${server_applied} acked=${acked_tick} x ${first_x} -> ${last_x}")

@@ -72,6 +72,17 @@ typedef struct BreakPredictionSnapshot {
 BreakPredictionResult break_prediction_wire_encode_inputs(const BreakPrediction *p, u8 *out,
                                                           usize capacity, usize *out_len);
 
+/* Encodes `count` consecutive inputs starting at `first_tick` from a plain
+ * buffer of count * input_size bytes, for a sender without a predictor. The
+ * layout and size rules are those of break_prediction_wire_encode_inputs.
+ * INVALID (with *out_len 0) for a NULL argument, first_tick 0, a count of 0
+ * or above BREAK_PREDICTION_WIRE_MAX_BATCH, an input_size of 0 or above
+ * BREAK_PREDICTION_MAX_INPUT_BYTES, a batch above
+ * BREAK_PREDICTION_WIRE_MAX_INPUT_MESSAGE or a last tick that would wrap. */
+BreakPredictionResult break_prediction_wire_encode_batch(u64 first_tick, const void *inputs,
+                                                         u32 count, u32 input_size, u8 *out,
+                                                         usize capacity, usize *out_len);
+
 BreakPredictionResult break_prediction_wire_decode_inputs(const u8 *in, usize len,
                                                           u32 input_size,
                                                           BreakPredictionInputBatch *out);

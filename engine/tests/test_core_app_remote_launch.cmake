@@ -27,6 +27,9 @@ endif()
 if(DEFINED CLIENT_BINDINGS AND NOT "${CLIENT_BINDINGS}" STREQUAL "")
     list(APPEND client_input_args --input-bindings "${CLIENT_BINDINGS}")
 endif()
+if(CLIENT_LEVEL_USERS)
+    list(APPEND client_input_args --level-users)
+endif()
 execute_process(
     COMMAND ${CORE_APP_RUNNER} "${CORE_APP}"
         --network --connect "127.0.0.1:${port}"

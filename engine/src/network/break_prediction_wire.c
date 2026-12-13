@@ -66,6 +66,31 @@ BreakPredictionResult break_prediction_wire_encode_inputs(const BreakPrediction 
     return BREAK_PREDICTION_OK;
 }
 
+BreakPredictionResult break_prediction_wire_encode_batch(u64 first_tick, const void *inputs,
+                                                         u32 count, u32 input_size, u8 *out,
+                                                         usize capacity, usize *out_len) {
+    usize need;
+    if (!out_len) return BREAK_PREDICTION_INVALID;
+    *out_len = 0u;
+    if (!inputs || (!out && capacity != 0u) || first_tick == 0u || count == 0u ||
+        count > BREAK_PREDICTION_WIRE_MAX_BATCH || input_size == 0u ||
+        input_size > BREAK_PREDICTION_MAX_INPUT_BYTES ||
+        first_tick > UINT64_MAX - (count - 1u)) {
+        return BREAK_PREDICTION_INVALID;
+    }
+    need = BREAK_PREDICTION_WIRE_INPUT_HEADER + (usize)count * input_size;
+    if (need > BREAK_PREDICTION_WIRE_MAX_INPUT_MESSAGE) return BREAK_PREDICTION_INVALID;
+    *out_len = need;
+    if (capacity < need) return BREAK_PREDICTION_FULL;
+    memcpy(out, k_input_magic, 4u);
+    out[4] = (u8)BREAK_PREDICTION_WIRE_VERSION;
+    out[5] = (u8)count;
+    put_u16(out + 6, input_size);
+    put_u64(out + 8, first_tick);
+    memcpy(out + BREAK_PREDICTION_WIRE_INPUT_HEADER, inputs, (usize)count * input_size);
+    return BREAK_PREDICTION_OK;
+}
+
 BreakPredictionResult break_prediction_wire_decode_inputs(const u8 *in, usize len,
                                                           u32 input_size,
                                                           BreakPredictionInputBatch *out) {

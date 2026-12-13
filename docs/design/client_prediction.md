@@ -263,3 +263,20 @@
 
 
 最终代码提交 `d6f96c74eceff505a466939f5fb1e6e3637578fa` 仍只含测试客户端、测试驱动和场景。完整普通构建及未过滤全量实测 **658 = 654 PASS + 4 个既有 SKIP + 0 FAIL（377.02 秒）**，见 `build-baseline/inflight-final/20-full-final-code.log`；最新独立 scoped 复审 **Ready=Yes，零 findings**。生产预测接线和生产 full-process TSan 不在本项交付范围。首轮验证提交 `1523f33649054c2918113fad1d56277909e44304` 的三项最终 HEAD 合同 **3/3 PASS（185.70 秒）**，随后已普通 fast-forward 到该 SHA；Actions **NOT RUN**，PR=`[]`。最终状态提交不预写自身 SHA，仍需在其自身 HEAD 重跑同一合同。
+
+## 13. 生产客户端发送移动输入（2026-12-13）
+
+`core_app --connect HOST:PORT --world-replication --level-users --scenario PATH` 现在可以接 `--prediction --level-users` 服务端：
+
+- World 接收注册该服务端的预测槽组件 7..18，因此 schema hash 一致，能应用 World。此前生产客户端只注册 1..6，对这种服务端一个 World 包都应用不了，却仍以 0 退出（`applied=0`）。
+- 每个新的 CSNP 产生一条移动输入（`core_app_remote_input_move`，见 `input_extended.md` "Remote movement input"），输入 tick 从 1 开始按产生顺序编号。未确认的输入保留在窗口里，每批全部重发。BRPS 快照给出服务端已应用的最后输入 tick，客户端丢掉不超过它的部分。窗口上限是 `CORE_APP_LEVEL_USERS_MAX`（8），等于服务端每连接的输入队列长度；窗口满时这一帧不产生新输入，计入 `move_window_full`。BRPS 的 tick 超过已产生的最后 tick 算协议错误。
+- 第一版用 `BREAK_PREDICTION_WIRE_MAX_BATCH`（32）做窗口。服务端队列满后 `net_prediction_apply` 返回 false，inbox 停在原 tick，`apply_failed` 一路增长，实测 250 帧只应用 73–95 个输入。窗口改为 8 以后 `apply_failed=0`。
+- 新增 `break_prediction_wire_encode_batch`，供没有预测器的发送方编码连续输入，字节与 `encode_inputs` 相同。
+
+这一步只发送输入并跟踪确认，还**没有**本地角色预测、回滚重放或表现。客户端仍不解码 BRPS 的角色状态。服务端按自己的帧推进输入队列，每帧最多消费一个，所以输入 tick 与服务端帧不一一对应。
+
+证据为 **unit + 真实两进程 loopback**：
+- `an_explicit_batch_matches_the_predictor_encoding` 先编译失败 RED，`test_break_prediction_wire` 11/11。
+- `test_core_app_network_remote_level_user_move`：生产服务端与生产客户端两进程。客户端第 150–400 帧按住 D。断言客户端 World 应用了 10 个实体且 errors=0，确认 tick 不超过产生 tick；服务端 `apply_failed=0`、`rejected=0`，至少 8 次 `ax=8` 被应用，x 增大，且只出现 `ax=0/8`。连续 3 次通过，实测 strafes 117–126，x 从 0.9 增到 10.8–11.6。
+- 三项有效变异 RED：不注册槽组件、不发送、不丢弃已确认输入。去掉调用的那一版因函数未使用导致编译失败，不计入，改为提前返回后 RED。
+- CLI 合同：`--connect --level-users` 允许，`--connect --level-users --prediction` 仍拒绝。CI Snowflake 选择 57→58，合同先改，实际 RED 后再改 `ci.yml`。

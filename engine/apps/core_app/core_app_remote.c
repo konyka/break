@@ -1,5 +1,6 @@
 #include "core_app_remote.h"
 
+#include "core_app_character_prediction.h"
 #include "core_app_network.h"
 #include "core_app_remote_aspect.h"
 #include "core_app_remote_combat.h"
@@ -12,6 +13,7 @@
 #include <ecs/world_snapshot.h>
 #include <network/break_net_envelope.h>
 #include <network/break_online_aspect.h>
+#include <network/break_prediction_wire.h>
 #include <network/break_projectile_session.h>
 #include <network/break_replication_wire.h>
 #include <snow/common.h>
@@ -21,6 +23,10 @@
 #include <snow/socket_async.h>
 
 #include <limits.h>
+
+/* At most this many unacknowledged movement inputs: the server queues
+ * CORE_APP_LEVEL_USERS_MAX inputs per connection and refuses the rest. */
+#define CORE_APP_REMOTE_MOVE_WINDOW CORE_APP_LEVEL_USERS_MAX
 #include <stdlib.h>
 #include <string.h>
 
@@ -43,6 +49,10 @@ struct CoreAppRemoteClient {
     CoreAppRemoteInput *input;
     u64 combat_health_sequence;
     u64 fire_timeouts;
+    u64 move_tick;
+    u64 move_first_tick;
+    u32 move_pending;
+    u8 move_inputs[CORE_APP_LEVEL_USERS_MAX][CORE_APP_PREDICTION_INPUT_BYTES];
     u64 accepted_level;
     u64 pending_world_epoch;
     u64 pending_world_delta;
@@ -445,6 +455,81 @@ static BreakRuntimeError remote_pump_input(CoreAppRemoteClient *client) {
             return BREAK_RUNTIME_FAILED;
         }
     }
+}
+
+/* One movement input per new snapshot tick, numbered from 1 in the order
+ * produced (the server applies BRPI ticks in order from 1). Inputs stay
+ * pending until a BRPS snapshot acknowledges their tick, and every batch
+ * resends all of them, so an input the server could not queue yet is
+ * delivered again. At CORE_APP_REMOTE_MOVE_WINDOW pending inputs the client
+ * produces nothing for that snapshot and counts move_window_full. */
+static BreakRuntimeError remote_pump_move(CoreAppRemoteClient *client) {
+    u8 payload[BREAK_PREDICTION_WIRE_INPUT_SIZE(CORE_APP_REMOTE_MOVE_WINDOW,
+                                                CORE_APP_PREDICTION_INPUT_BYTES)];
+    usize size = 0u;
+    BreakRuntimeError result;
+    if (!client->config.level_users || !client->input || client->accepted_level == 0u ||
+        client->stats.core_snapshots == client->move_tick) {
+        return BREAK_RUNTIME_OK;
+    }
+    client->move_tick = client->stats.core_snapshots;
+    if (client->move_pending < CORE_APP_REMOTE_MOVE_WINDOW) {
+        if (client->stats.move_last_tick == UINT64_MAX) return BREAK_RUNTIME_OVERLOAD;
+        result = core_app_remote_input_move(client->input,
+                                            client->move_inputs[client->move_pending]);
+        if (result != BREAK_RUNTIME_OK) return result;
+        if (client->move_pending == 0u) {
+            client->move_first_tick = client->stats.move_last_tick + 1u;
+        }
+        client->move_pending++;
+        client->stats.move_last_tick++;
+    } else {
+        client->stats.move_window_full++;
+    }
+    if (break_prediction_wire_encode_batch(client->move_first_tick, client->move_inputs,
+                                           client->move_pending,
+                                           CORE_APP_PREDICTION_INPUT_BYTES, payload,
+                                           sizeof(payload), &size) != BREAK_PREDICTION_OK) {
+        return BREAK_RUNTIME_INVALID;
+    }
+    result = remote_send_envelope(client, BREAK_NET_MESSAGE_ID_PREDICTION_INPUT,
+                                  BREAK_PREDICTION_WIRE_VERSION, payload, size);
+    if (result != BREAK_RUNTIME_OK) return result;
+    client->stats.move_batches_sent++;
+    return BREAK_RUNTIME_OK;
+}
+
+/* A BRPS snapshot names the last input tick the server applied: drop the
+ * pending inputs up to it. A tick above the last one produced is a
+ * protocol error. */
+static BreakRuntimeError remote_move_snapshot(CoreAppRemoteClient *client,
+                                              const BreakNetEnvelope *envelope) {
+    BreakPredictionSnapshot snapshot;
+    u64 drop;
+    if (!client->config.level_users) return BREAK_RUNTIME_OK;
+    if (envelope->protocol_version != BREAK_PREDICTION_WIRE_VERSION ||
+        break_prediction_wire_decode_snapshot((const u8 *)envelope->payload,
+                                              envelope->payload_size,
+                                              CORE_APP_CHARACTER_PREDICTION_STATE_BYTES,
+                                              &snapshot) != BREAK_PREDICTION_OK ||
+        snapshot.tick > client->stats.move_last_tick) {
+        client->stats.protocol_errors++;
+        return BREAK_RUNTIME_INVALID;
+    }
+    client->stats.move_snapshots++;
+    if (snapshot.tick > client->stats.move_acked_tick) {
+        client->stats.move_acked_tick = snapshot.tick;
+    }
+    if (client->move_pending == 0u || snapshot.tick < client->move_first_tick) {
+        return BREAK_RUNTIME_OK;
+    }
+    drop = snapshot.tick - client->move_first_tick + 1u;
+    if (drop > client->move_pending) drop = client->move_pending;
+    memmove(client->move_inputs, client->move_inputs + drop,
+            (client->move_pending - (u32)drop) * sizeof(client->move_inputs[0]));
+    client->move_pending -= (u32)drop;
+    client->move_first_tick += drop;
+    return BREAK_RUNTIME_OK;
 }
 
 static BreakRuntimeError remote_read_packet(CoreAppRemoteClient *client,
@@ -913,6 +998,25 @@ static BreakRuntimeError remote_world_initialize(CoreAppRemoteClient *client,
         {5u, (u32)sizeof(f32), (u32)_Alignof(f32)},
         {6u, (u32)sizeof(u32), (u32)_Alignof(u32)},
     };
+    /* the --prediction --level-users server's slot components (7..18) */
+    static const struct {
+        u32 id;
+        u32 size;
+        u32 alignment;
+    } level_user_schemas[] = {
+        {7u, (u32)sizeof(i32), (u32)_Alignof(i32)},
+        {8u, (u32)sizeof(i32), (u32)_Alignof(i32)},
+        {9u, (u32)sizeof(u32), (u32)_Alignof(u32)},
+        {10u, (u32)sizeof(u64), (u32)_Alignof(u64)},
+        {11u, (u32)sizeof(i32), (u32)_Alignof(i32)},
+        {12u, (u32)sizeof(i32), (u32)_Alignof(i32)},
+        {13u, (u32)sizeof(f32), (u32)_Alignof(f32)},
+        {14u, (u32)sizeof(f32), (u32)_Alignof(f32)},
+        {15u, (u32)sizeof(f32), (u32)_Alignof(f32)},
+        {16u, (u32)sizeof(u32), (u32)_Alignof(u32)},
+        {17u, (u32)sizeof(i32), (u32)_Alignof(i32)},
+        {18u, (u32)sizeof(i32), (u32)_Alignof(i32)},
+    };
     BreakComponentSchemaRegistry *registry = NULL;
     World *presentation = NULL;
     BreakWorldSession *session = NULL;
@@ -931,6 +1035,20 @@ static BreakRuntimeError remote_world_initialize(CoreAppRemoteClient *client,
         schema.flags = BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES;
         if (break_schema_register(registry, &schema) != BREAK_SCHEMA_OK) goto failed;
         world_register_component(presentation, schemas[i].id, schemas[i].size);
+    }
+    for (usize i = 0u; client->config.level_users &&
+                       i < sizeof(level_user_schemas) / sizeof(level_user_schemas[0]);
+         ++i) {
+        BreakComponentSchema schema;
+        memset(&schema, 0, sizeof(schema));
+        schema.component_id = level_user_schemas[i].id;
+        schema.version = 1u;
+        schema.size = level_user_schemas[i].size;
+        schema.alignment = level_user_schemas[i].alignment;
+        schema.flags = BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES;
+        if (break_schema_register(registry, &schema) != BREAK_SCHEMA_OK) goto failed;
+        world_register_component(presentation, level_user_schemas[i].id,
+                                 level_user_schemas[i].size);
     }
     memset(&config, 0, sizeof(config));
     config.schemas = registry;
@@ -1306,6 +1424,9 @@ static BreakRuntimeError remote_dispatch(CoreAppRemoteClient *client,
         }
         return result;
     }
+    if (envelope->message_id == BREAK_NET_MESSAGE_ID_PREDICTION_SNAPSHOT) {
+        return remote_move_snapshot(client, envelope);
+    }
     if (envelope->message_id == BREAK_NET_MESSAGE_ID_REPLICATION_FRAGMENT) {
         return remote_aspect_envelope(client, envelope);
     }
@@ -1478,6 +1599,7 @@ BreakRuntimeError core_app_remote_step(CoreAppRemoteClient *client) {
         if (refresh_result != BREAK_RUNTIME_OK) result = refresh_result;
     }
     if (result == BREAK_RUNTIME_OK) result = remote_pump_input(client);
+    if (result == BREAK_RUNTIME_OK) result = remote_pump_move(client);
     remote_input_refresh_stats(client);
     if (result != BREAK_RUNTIME_OK) client->failed = true;
     return result;
@@ -1546,7 +1668,8 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             " aspect_health_valid=%u combat_health_sequence=%llu combat_aspect_converged=%llu"
             " combat_aspect_convergences=%llu fire_edges=%llu fire_requests_sent=%llu"
             " fire_shot_acks=%llu fire_view_waits=%llu fire_timeouts=%llu fire_pending=%llu"
-            " fire_quit_requested=%u\n",
+            " fire_quit_requested=%u move_last_tick=%llu move_batches_sent=%llu"
+            " move_snapshots=%llu move_acked_tick=%llu move_window_full=%llu\n",
             (unsigned long long)client->stats.session_id,
             (unsigned long long)client->stats.level_generation,
             (unsigned long long)client->stats.snapshot_id,
@@ -1597,7 +1720,12 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             (unsigned long long)client->stats.fire_view_waits,
             (unsigned long long)client->stats.fire_timeouts,
             (unsigned long long)client->stats.fire_pending,
-            (unsigned int)client->stats.fire_quit_requested) < 0 &&
+            (unsigned int)client->stats.fire_quit_requested,
+            (unsigned long long)client->stats.move_last_tick,
+            (unsigned long long)client->stats.move_batches_sent,
+            (unsigned long long)client->stats.move_snapshots,
+            (unsigned long long)client->stats.move_acked_tick,
+            (unsigned long long)client->stats.move_window_full) < 0 &&
         result == BREAK_RUNTIME_OK) {
         result = BREAK_RUNTIME_FAILED;
         client->failed = true;

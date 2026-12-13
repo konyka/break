@@ -1,0 +1,6 @@
+core-app-scenario 1
+seed 1
+fixed-dt-ns 16666667
+150 key d 1
+400 key d 0
+500 quit
