@@ -23,6 +23,10 @@ struct CoreAppMovie {
     Vec3 follow_target;
     u32 last_camera_entity;
     bool in_cut_scene;
+    /* The system noise generator the camera Shake tracks read, and the
+     * frame start time (seconds of fixed steps played). */
+    MovieNoise noise;
+    f64 clock;
 };
 
 /* The entity the follow view links to; sequence nodes are index + 1. */
@@ -134,6 +138,10 @@ BreakRuntimeError core_app_movie_create(const void *bytes, usize size, CoreAppMo
         return BREAK_RUNTIME_INVALID;
     }
     break_xml_destroy(document);
+    movie_noise_init(&movie->noise, 5489u);
+    for (u32 i = 0u; i < movie->loaded.sequence.node_count; ++i) {
+        if (movie->loaded.kinds[i] == MOVIE_NODE_CAMERA) movie->loaded.cameras[i].noise = &movie->noise;
+    }
     movie->sequence_list[0] = &movie->loaded.sequence;
     movie->sequence_set.sequences = movie->sequence_list;
     movie->sequence_set.count = 1u;
@@ -214,6 +222,8 @@ BreakRuntimeError core_app_movie_update(CoreAppMovie *movie, f32 dt,
     if (!movie || !(dt >= 0.0f)) return BREAK_RUNTIME_INVALID;
     if (out_positions) memset(out_positions, 0, 3u * sizeof(out_positions[0]));
     if (out_moved) memset(out_moved, 0, 3u * sizeof(out_moved[0]));
+    movie->loaded.sequence.frame_time = (f32)movie->clock;
+    movie->clock += dt;
     movie_playback_update(&movie->playback, dt);
     movie->stats.frames++;
     for (u32 a = 1u; a < 3u; ++a) {

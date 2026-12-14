@@ -240,10 +240,64 @@ TEST(director_and_camera_nodes_play_in_one_sequence) {
     ASSERT_TRUE(params.just_activated);
 }
 
+static u32 g_shake_sets;
+static void count_rotation(void *user, MovieQuat rotation) {
+    (void)user;
+    (void)rotation;
+    g_shake_sets++;
+}
+
+/* The sequence hands its frame time to the camera nodes' Shake track
+ * (the reference reads the frame start time), and a single frame (the
+ * stop's last frame at the range end, a reset) does not shake. */
+TEST(the_sequence_drives_the_camera_shake_with_its_frame_time) {
+    static MovieSequence sequence;
+    static MovieCameraNode shot;
+    static MoviePlayback playback;
+    static MovieNoise noise;
+    MovieSequence *list[1] = {&sequence};
+    MovieSequenceSet set = {list, 1u};
+    MoviePlaybackHooks hooks = movie_sequence_playback_hooks(&set);
+    MovieSequenceDesc desc;
+    MovieEntityNodeHooks entity_hooks;
+    f32 phase_after_first;
+    memset(&entity_hooks, 0, sizeof(entity_hooks));
+    entity_hooks.set_rotation = count_rotation;
+    movie_noise_init(&noise, 5489u);
+    movie_camera_node_init(&shot, "shot", 7u, &entity_hooks, NULL);
+    shot.noise = &noise;
+    movie_camera_node_create_shake_track(&shot);
+    ASSERT_TRUE(movie_float_track_set_value(&shot.shake_mult[0], 0.0f, 1.0f, false));
+    ASSERT_TRUE(movie_float_track_set_value(&shot.shake_mult[2], 0.0f, 1.0f, false));
+    movie_sequence_init(&sequence, 4u, 0, 0.0f, 1.0f);
+    ASSERT_TRUE(movie_sequence_add(&sequence, MOVIE_NODE_CAMERA, &shot));
+    movie_playback_init(&playback, &hooks);
+    desc = movie_sequence_desc(&sequence);
+    g_shake_sets = 0u;
+    ASSERT_TRUE(movie_playback_play(&playback, &desc, false, NAN, NAN));
+    sequence.frame_time = 10.0f;
+    movie_playback_update(&playback, 0.25f);
+    ASSERT_EQ(g_shake_sets, 1u);
+    /* the first frame's phase x is (frame time + 15) * frequency * mult */
+    ASSERT_FLOAT_EQ(shot.shake[0].phase.x, 25.0f, 0.0);
+    phase_after_first = shot.shake[0].phase.x;
+    sequence.frame_time = 10.5f;
+    movie_playback_update(&playback, 0.25f);
+    ASSERT_EQ(g_shake_sets, 2u);
+    ASSERT_FLOAT_EQ(shot.shake[0].phase.x, phase_after_first + 0.5f, 1e-6);
+    /* past the end: the stop's single frame at the range end does not
+     * shake */
+    sequence.frame_time = 11.0f;
+    movie_playback_update(&playback, 1.0f);
+    ASSERT_FALSE(movie_playback_is_playing(&playback, 4u));
+    ASSERT_EQ(g_shake_sets, 2u);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(playback_moves_the_entity_along_the_track_and_stops_at_the_end);
     RUN_TEST(deactivate_resets_the_nodes);
     RUN_TEST(reset_seeks_to_the_start_without_events);
     RUN_TEST(compute_time_range_and_remove);
     RUN_TEST(director_and_camera_nodes_play_in_one_sequence);
+    RUN_TEST(the_sequence_drives_the_camera_shake_with_its_frame_time);
 TEST_MAIN_END()

@@ -225,9 +225,77 @@ TEST(entity_node_reads_its_starting_transform) {
     break_xml_destroy(doc);
 }
 
+/* A camera node's Shake track (ParamId 27, Type 19: four sub-tracks,
+ * amplitude A and B, frequency A and B multipliers) and the node's shake
+ * attributes (CAnimCameraNode::Serialize). Sub-tracks without a default
+ * start at 0, not at the node's multipliers. */
+TEST(camera_shake_track_and_attributes_load) {
+    static MovieXmlSequence loaded;
+    static const char text[] =
+        "<Sequence EndTime=\"2\"><Nodes><Node Type=\"3\" Name=\"c\" FOV=\"45\""
+        " AmplitudeA=\"1,2,3\" AmplitudeAMult=\"0.5\" FrequencyA=\"4,5,6\" FrequencyAMult=\"2\""
+        " NoiseAAmpMult=\"0.25\" NoiseAFreqMult=\"0.75\" TimeOffsetA=\"1.5\""
+        " AmplitudeB=\"7,8,9\" AmplitudeBMult=\"3\" TimeOffsetB=\"-2\">"
+        "<Track ParamId=\"27\" Type=\"19\">"
+        "<NewSubTrack><Key time=\"0\" value=\"0,1\" ds=\"0,0\" dd=\"0,0\"/>"
+        "<Key time=\"2\" value=\"2,1\" ds=\"0,0\" dd=\"0,0\"/></NewSubTrack>"
+        "<NewSubTrack/><NewSubTrack defaultValue=\"0,4\"/><NewSubTrack/>"
+        "</Track></Node></Nodes></Sequence>";
+    static const char *const bad[][2] = {
+        {"<Sequence><Nodes><Node Type=\"3\"><Track ParamId=\"27\" Type=\"19\">"
+         "<NewSubTrack/><NewSubTrack/><NewSubTrack/></Track></Node></Nodes></Sequence>",
+         "shake track needs 4 sub-tracks"},
+        {"<Sequence><Nodes><Node Type=\"3\"><Track ParamId=\"27\" Type=\"19\">"
+         "<NewSubTrack/><SubTrack/><NewSubTrack/><NewSubTrack/></Track></Node></Nodes>"
+         "</Sequence>",
+         "legacy <SubTrack> sub-track"},
+        {"<Sequence><Nodes><Node Type=\"1\"><Track ParamId=\"27\" Type=\"19\">"
+         "<NewSubTrack/><NewSubTrack/><NewSubTrack/><NewSubTrack/></Track></Node></Nodes>"
+         "</Sequence>",
+         "track ParamId 27 Type 19"},
+    };
+    const MovieCameraShake *a, *b;
+    f32 v = -1.0f;
+    BreakXmlDocument *doc = parse(text);
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, NULL, &loaded), MOVIE_XML_OK);
+    break_xml_destroy(doc);
+    a = &loaded.cameras[0].shake[0];
+    b = &loaded.cameras[0].shake[1];
+    ASSERT_FLOAT_EQ(loaded.cameras[0].fov_degrees, 45.0f, 0.0);
+    ASSERT_FLOAT_EQ(a->amplitude.y, 2.0f, 0.0);
+    ASSERT_FLOAT_EQ(a->amplitude_mult, 0.5f, 0.0);
+    ASSERT_FLOAT_EQ(a->frequency.z, 6.0f, 0.0);
+    ASSERT_FLOAT_EQ(a->frequency_mult, 2.0f, 0.0);
+    ASSERT_FLOAT_EQ(a->noise_amp_mult, 0.25f, 0.0);
+    ASSERT_FLOAT_EQ(a->noise_freq_mult, 0.75f, 0.0);
+    ASSERT_FLOAT_EQ(a->time_offset, 1.5f, 0.0);
+    ASSERT_TRUE(a->reset_phase);
+    ASSERT_FLOAT_EQ(b->amplitude.x, 7.0f, 0.0);
+    ASSERT_FLOAT_EQ(b->amplitude_mult, 3.0f, 0.0);
+    ASSERT_FLOAT_EQ(b->frequency.x, 1.0f, 0.0);
+    ASSERT_FLOAT_EQ(b->time_offset, -2.0f, 0.0);
+    ASSERT_TRUE(loaded.cameras[0].has_shake_mult);
+    ASSERT_TRUE(movie_float_track_get_value(&loaded.cameras[0].shake_mult[0], 1.0f, &v));
+    ASSERT_FLOAT_EQ(v, 1.0f, 1e-6);
+    ASSERT_TRUE(movie_float_track_get_value(&loaded.cameras[0].shake_mult[1], 1.0f, &v));
+    ASSERT_FLOAT_EQ(v, 0.0f, 0.0);
+    ASSERT_TRUE(movie_float_track_get_value(&loaded.cameras[0].shake_mult[2], 1.0f, &v));
+    ASSERT_FLOAT_EQ(v, 4.0f, 0.0);
+    for (u32 i = 0u; i < sizeof(bad) / sizeof(bad[0]); ++i) {
+        doc = parse(bad[i][0]);
+        ASSERT_NOT_NULL(doc);
+        ASSERT_TRUE(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, NULL, &loaded) !=
+                    MOVIE_XML_OK);
+        ASSERT_STR_EQ(loaded.error, bad[i][1]);
+        break_xml_destroy(doc);
+    }
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(a_reference_layout_sequence_loads_and_plays);
     RUN_TEST(unported_and_malformed_input_is_reported);
     RUN_TEST(saved_custom_tangents_are_kept);
     RUN_TEST(entity_node_reads_its_starting_transform);
+    RUN_TEST(camera_shake_track_and_attributes_load);
 TEST_MAIN_END()

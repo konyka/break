@@ -109,8 +109,221 @@ TEST(node_without_entity_is_not_the_movie_camera) {
     ASSERT_FLOAT_EQ(cam.fov_degrees, 60.0f, 0.0);
 }
 
+/* ---- the camera Shake track (APARAM_SHAKEMULT, ShakeParam::ApplyCameraShake) ---- */
+
+/* The reference CPNoise3 built from the system generator (MT19937 seeded
+ * 5489): 256 swaps with (rand32 & 255), then 256 gradients of three
+ * (rand32 / 4294967295 - 0.5) normalized. Values from a Python port of the
+ * reference generator and Noise1D, in float. */
+TEST(noise_matches_the_reference_tables) {
+    MovieNoise noise;
+    movie_noise_init(&noise, 5489u);
+    ASSERT_EQ(noise.permutation[0], 92u);
+    ASSERT_EQ(noise.permutation[3], 78u);
+    ASSERT_FLOAT_EQ(noise.gx[0], -0.403209627f, 1e-7);
+    ASSERT_FLOAT_EQ(noise.gx[2], 0.645633459f, 1e-7);
+    ASSERT_FLOAT_EQ(noise.gy[0], -0.763905764f, 1e-7);
+    ASSERT_FLOAT_EQ(noise.gz[0], 0.50385505f, 1e-7);
+    ASSERT_FLOAT_EQ(movie_noise_1d(&noise, 0.25f), -0.146643639f, 1e-7);
+    ASSERT_FLOAT_EQ(movie_noise_1d(&noise, 0.5f), -0.232197821f, 1e-7);
+    ASSERT_FLOAT_EQ(movie_noise_1d(&noise, 1.75f), -0.0745967031f, 1e-7);
+    ASSERT_FLOAT_EQ(movie_noise_1d(&noise, -0.5f), 0.252549052f, 1e-7);
+    ASSERT_FLOAT_EQ(movie_noise_1d(&noise, 300.6f), 0.21552977f, 1e-6);
+    ASSERT_FLOAT_EQ(movie_noise_1d(&noise, 16.0f), 0.0f, 0.0);
+}
+
+static MovieNoise g_noise;
+
+typedef struct ShakeHost {
+    MovieQuat entity_rotation;
+    MovieQuat last_set;
+    u32 sets;
+} ShakeHost;
+
+static void shake_get_transform(void *user, MovieVec3 *position, MovieQuat *rotation,
+                                MovieVec3 *scale) {
+    (void)position;
+    (void)scale;
+    *rotation = ((ShakeHost *)user)->entity_rotation;
+}
+
+static void shake_set_rotation(void *user, MovieQuat rotation) {
+    ShakeHost *host = (ShakeHost *)user;
+    host->last_set = rotation;
+    host->entity_rotation = rotation;
+    host->sets++;
+}
+
+/* A camera node with entity 9 whose entity starts at entity_rotation, and
+ * shake A amplitude (1, 2, 3) degrees, frequency (1, 1, 1). */
+static void shake_camera(MovieCameraNode *cam, ShakeHost *host, MovieQuat entity_rotation) {
+    MovieEntityNodeHooks hooks;
+    memset(host, 0, sizeof(*host));
+    host->entity_rotation = entity_rotation;
+    memset(&hooks, 0, sizeof(hooks));
+    hooks.user = host;
+    hooks.get_transform = shake_get_transform;
+    hooks.set_rotation = shake_set_rotation;
+    movie_noise_init(&g_noise, 5489u);
+    movie_camera_node_init(cam, "cam", 9u, &hooks, NULL);
+    cam->noise = &g_noise;
+    cam->entity.rotate = entity_rotation;
+    cam->shake[0].amplitude = (MovieVec3){1.0f, 2.0f, 3.0f};
+    movie_camera_node_create_shake_track(cam);
+}
+
+static void assert_quat(MovieQuat q, f32 w, f32 x, f32 y, f32 z) {
+    ASSERT_FLOAT_EQ(q.w, w, 2e-6);
+    ASSERT_FLOAT_EQ(q.x, x, 2e-6);
+    ASSERT_FLOAT_EQ(q.y, y, 2e-6);
+    ASSERT_FLOAT_EQ(q.z, z, 2e-6);
+}
+
+/* Shake A with amplitude and frequency multipliers 1 from the track. The
+ * first frame (frame time 0.5) sets the phase from the time: (t + 15,
+ * t + 55.1, t + 101.2) * frequency * mult; later frames add (time - prev)
+ * * frequency * mult. Each frame the noise angles (degrees) are added to
+ * the entity's angles (GetAnglesXYZ) and the result is written back, so
+ * the shake builds on the last frame's shaken rotation. */
+TEST(the_shake_track_adds_noise_to_the_entity_angles) {
+    static MovieCameraNode cam;
+    ShakeHost host;
+    static const f32 expect[3][4] = {
+        {0.99998859f, 0.00004307f, 0.00055511f, -0.00474551f},
+        {0.99998297f, -0.00045755f, 0.00077512f, -0.00576576f},
+        {0.99999949f, -0.00046197f, 0.00089410f, -0.00004593f},
+    };
+    static const f32 frames[3] = {0.5f, 0.75f, 1.0f};
+    const MovieQuat identity = {1.0f, 0.0f, 0.0f, 0.0f};
+    shake_camera(&cam, &host, identity);
+    ASSERT_TRUE(movie_float_track_set_value(&cam.shake_mult[0], 0.0f, 1.0f, false));
+    ASSERT_TRUE(movie_float_track_set_value(&cam.shake_mult[2], 0.0f, 1.0f, false));
+    for (u32 i = 0u; i < 3u; ++i) {
+        movie_camera_node_animate_shake(&cam, 0.1f * (f32)i, frames[i], false);
+        assert_quat(host.last_set, expect[i][0], expect[i][1], expect[i][2], expect[i][3]);
+        assert_quat(cam.entity.rotate, expect[i][0], expect[i][1], expect[i][2], expect[i][3]);
+    }
+    ASSERT_EQ(host.sets, 3u);
+    ASSERT_FLOAT_EQ(cam.shake[0].amplitude_mult, 1.0f, 0.0);
+    ASSERT_FLOAT_EQ(cam.shake[0].frequency_mult, 1.0f, 0.0);
+}
+
+/* On an entity turned 90 degrees about z the noise is added to its own
+ * angles. */
+TEST(the_shake_builds_on_the_entity_rotation) {
+    static MovieCameraNode cam;
+    ShakeHost host;
+    const MovieQuat z90 = {0.70710678f, 0.0f, 0.0f, 0.70710678f};
+    shake_camera(&cam, &host, z90);
+    ASSERT_TRUE(movie_float_track_set_value(&cam.shake_mult[0], 0.0f, 1.0f, false));
+    ASSERT_TRUE(movie_float_track_set_value(&cam.shake_mult[2], 0.0f, 1.0f, false));
+    movie_camera_node_animate_shake(&cam, 0.0f, 0.5f, false);
+    assert_quat(host.last_set, 0.71045429f, -0.00036207f, 0.00042298f, 0.70374313f);
+}
+
+/* Shake B adds on top of A, with its own noise multipliers (noise amp mult
+ * 1 and noise freq mult 0.5, scaled by B's own multipliers) and a time
+ * offset of 3. The noise and time-offset values are the node's (the
+ * reference SHAKENOISE / SHAKEWORKING params), the multipliers the track's. */
+TEST(two_shakes_with_noise_and_a_time_offset) {
+    static MovieCameraNode cam;
+    ShakeHost host;
+    const MovieQuat identity = {1.0f, 0.0f, 0.0f, 0.0f};
+    shake_camera(&cam, &host, identity);
+    cam.shake[1].amplitude = (MovieVec3){4.0f, 0.0f, 0.0f};
+    cam.shake[1].frequency = (MovieVec3){2.0f, 1.0f, 1.0f};
+    cam.shake[1].noise_amp_mult = 1.0f;
+    cam.shake[1].noise_freq_mult = 0.5f;
+    cam.shake[1].time_offset = 3.0f;
+    ASSERT_TRUE(movie_float_track_set_value(&cam.shake_mult[0], 0.0f, 1.0f, false));
+    ASSERT_TRUE(movie_float_track_set_value(&cam.shake_mult[1], 0.0f, 0.5f, false));
+    ASSERT_TRUE(movie_float_track_set_value(&cam.shake_mult[2], 0.0f, 1.0f, false));
+    ASSERT_TRUE(movie_float_track_set_value(&cam.shake_mult[3], 0.0f, 2.0f, false));
+    movie_camera_node_animate_shake(&cam, 0.0f, 0.5f, false);
+    host.entity_rotation = identity;
+    cam.entity.rotate = identity;
+    movie_camera_node_animate_shake(&cam, 0.0f, 0.75f, false);
+    assert_quat(host.last_set, 0.99999598f, 0.00263766f, 0.00021446f, -0.00102122f);
+}
+
+/* No shake: without the track, with both amplitude multipliers 0, on a
+ * single frame (a seek or the stop's last frame), or without an entity
+ * the rotation is left alone. A multiplier change still marks the node as
+ * animated, which the result reports. */
+TEST(the_shake_needs_the_track_a_multiplier_an_entity_and_playback) {
+    static MovieCameraNode cam;
+    ShakeHost host;
+    const MovieQuat identity = {1.0f, 0.0f, 0.0f, 0.0f};
+    shake_camera(&cam, &host, identity);
+    cam.has_shake_mult = false;
+    cam.shake[0].amplitude_mult = 1.0f;
+    cam.shake[0].frequency_mult = 1.0f;
+    ASSERT_FALSE(movie_camera_node_animate_shake(&cam, 0.0f, 0.5f, false));
+    ASSERT_EQ(host.sets, 0u);
+    shake_camera(&cam, &host, identity);
+    ASSERT_FALSE(movie_camera_node_animate_shake(&cam, 0.0f, 0.5f, false));
+    ASSERT_EQ(host.sets, 0u);
+    ASSERT_TRUE(movie_float_track_set_value(&cam.shake_mult[0], 0.0f, 1.0f, false));
+    ASSERT_TRUE(movie_camera_node_animate_shake(&cam, 0.0f, 0.5f, true));
+    ASSERT_EQ(host.sets, 0u);
+    cam.entity_id = 0u;
+    ASSERT_FALSE(movie_camera_node_animate_shake(&cam, 0.0f, 0.75f, false));
+    ASSERT_EQ(host.sets, 0u);
+    cam.entity_id = 9u;
+    ASSERT_TRUE(movie_camera_node_animate_shake(&cam, 0.0f, 1.0f, false));
+    ASSERT_EQ(host.sets, 1u);
+}
+
+/* CreateTrack(APARAM_SHAKEMULT) seeds each sub-track's default with the
+ * node's multipliers, so an empty track keeps them. */
+TEST(the_shake_track_defaults_to_the_node_multipliers) {
+    static MovieCameraNode cam;
+    ShakeHost host;
+    const MovieQuat identity = {1.0f, 0.0f, 0.0f, 0.0f};
+    shake_camera(&cam, &host, identity);
+    cam.shake[0].amplitude_mult = 0.25f;
+    cam.shake[1].frequency_mult = 3.0f;
+    movie_camera_node_create_shake_track(&cam);
+    ASSERT_TRUE(movie_camera_node_animate_shake(&cam, 0.0f, 0.5f, false));
+    ASSERT_FLOAT_EQ(cam.shake[0].amplitude_mult, 0.25f, 0.0);
+    ASSERT_FLOAT_EQ(cam.shake[1].frequency_mult, 3.0f, 0.0);
+    ASSERT_EQ(host.sets, 1u);
+}
+
+/* The phase is set from the time on the first frame, then advanced by
+ * (time - prev) * frequency * mult with the multiplier of that frame: with
+ * a frequency multiplier track rising from 1 at 0 to 3 at 1 the phase is
+ * not the first frame's formula with the new multiplier. A shake whose
+ * amplitude multiplier is 0 is not applied, so its phase stays to be set. */
+TEST(the_phase_advances_with_each_frames_multiplier) {
+    static MovieCameraNode cam;
+    ShakeHost host;
+    f32 m1, m2;
+    const MovieQuat identity = {1.0f, 0.0f, 0.0f, 0.0f};
+    shake_camera(&cam, &host, identity);
+    ASSERT_TRUE(movie_float_track_set_value(&cam.shake_mult[0], 0.0f, 1.0f, false));
+    ASSERT_TRUE(movie_float_track_set_value(&cam.shake_mult[2], 0.0f, 1.0f, false));
+    ASSERT_TRUE(movie_float_track_set_value(&cam.shake_mult[2], 1.0f, 3.0f, false));
+    movie_camera_node_animate_shake(&cam, 0.25f, 0.5f, false);
+    m1 = cam.shake[0].frequency_mult;
+    ASSERT_FLOAT_EQ(cam.shake[0].phase.x, 15.5f * m1, 1e-5);
+    movie_camera_node_animate_shake(&cam, 0.75f, 0.75f, false);
+    m2 = cam.shake[0].frequency_mult;
+    ASSERT_TRUE(m2 > m1 + 0.5f);
+    ASSERT_FLOAT_EQ(cam.shake[0].phase.x, 15.5f * m1 + 0.25f * m2, 1e-5);
+    ASSERT_FLOAT_EQ(cam.shake[0].phase.y, 55.6f * m1 + 0.25f * m2, 1e-4);
+    ASSERT_TRUE(cam.shake[1].reset_phase);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(the_active_camera_node_drives_the_movie_fov);
     RUN_TEST(fov_track_defaults_to_the_node_fov);
     RUN_TEST(node_without_entity_is_not_the_movie_camera);
+    RUN_TEST(noise_matches_the_reference_tables);
+    RUN_TEST(the_shake_track_adds_noise_to_the_entity_angles);
+    RUN_TEST(the_shake_builds_on_the_entity_rotation);
+    RUN_TEST(two_shakes_with_noise_and_a_time_offset);
+    RUN_TEST(the_shake_needs_the_track_a_multiplier_an_entity_and_playback);
+    RUN_TEST(the_shake_track_defaults_to_the_node_multipliers);
+    RUN_TEST(the_phase_advances_with_each_frames_multiplier);
 TEST_MAIN_END()

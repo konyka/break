@@ -52,44 +52,12 @@ static MovieQuat vq_slerp(MovieQuat p, MovieQuat q, f32 t) {
     }
 }
 
-/* CMTRand_int32::seed */
-void movie_view_system_seed(MovieViewSystem *vs, u32 seed) {
-    vs->random.state[0] = seed;
-    for (u32 i = 1u; i < 624u; ++i) {
-        const u32 prev = vs->random.state[i - 1u];
-        vs->random.state[i] = 1812433253u * (prev ^ (prev >> 30)) + i;
-    }
-    vs->random.index = 624u;
-}
-
-static u32 twiddle(u32 u, u32 v) {
-    return (((u & 0x80000000u) | (v & 0x7fffffffu)) >> 1) ^ ((v & 1u) ? 0x9908b0dfu : 0u);
-}
-
-/* CMTRand_int32::rand_int32 with gen_state */
-static u32 random_u32(MovieViewRandom *r) {
-    u32 x;
-    if (r->index >= 624u) {
-        for (u32 i = 0u; i < 624u - 397u; ++i) {
-            r->state[i] = r->state[i + 397u] ^ twiddle(r->state[i], r->state[i + 1u]);
-        }
-        for (u32 i = 624u - 397u; i < 623u; ++i) {
-            r->state[i] = r->state[i + 397u - 624u] ^ twiddle(r->state[i], r->state[i + 1u]);
-        }
-        r->state[623] = r->state[396] ^ twiddle(r->state[623], r->state[0]);
-        r->index = 0u;
-    }
-    x = r->state[r->index++];
-    x ^= (x >> 11);
-    x ^= (x << 7) & 0x9d2c5680u;
-    x ^= (x << 15) & 0xefc60000u;
-    return x ^ (x >> 18);
-}
+void movie_view_system_seed(MovieViewSystem *vs, u32 seed) { movie_random_seed(&vs->random, seed); }
 
 /* View.cpp RANDOM(): the reference rand() is the generator masked to RAND_MAX (0x7fff
  * on the reference PC build), mapped to [-1, 1]. */
-static f32 random_signed(MovieViewRandom *r) {
-    return (((f32)(random_u32(r) & 0x7fffu) / (f32)0x7fff) * 2.0f) - 1.0f;
+static f32 random_signed(MovieRandom *r) {
+    return (((f32)(movie_random_u32(r) & 0x7fffu) / (f32)0x7fff) * 2.0f) - 1.0f;
 }
 
 /* Quat::SetRotationXYZ */
@@ -282,7 +250,7 @@ static void shake_calc_ratio(MovieViewShake *shake, f32 frame_time, f32 end_sust
 /* ProcessShake_DoShaking. The reference builds each Ang3 / Vec3 of
  * RANDOM() draws with its arguments evaluated right to left (MSVC), so the
  * z draw comes first. */
-static void shake_do_shaking(MovieViewRandom *random, MovieViewShake *shake, f32 frame_time) {
+static void shake_do_shaking(MovieRandom *random, MovieViewShake *shake, f32 frame_time) {
     f32 t;
     if (shake->next_shake <= 0.0f) {
         const f32 amount = shake->randomness;
@@ -559,7 +527,7 @@ bool movie_view_system_update(MovieViewSystem *vs, f32 frame_time, MovieViewUpda
          * callback reports it gone nothing of this frame is kept. */
         const MovieViewParams before = view->params;
         MovieViewShake shakes_before[MOVIE_VIEW_MAX_SHAKES];
-        const MovieViewRandom random_before = vs->random;
+        const MovieRandom random_before = vs->random;
         memcpy(shakes_before, view->shakes, sizeof(shakes_before));
         movie_view_params_save_last(&view->params);
         process_shaking(vs, view, frame_time);

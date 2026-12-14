@@ -32,6 +32,10 @@ typedef struct MovieSequence {
     bool active;
     MovieNodeRef nodes[MOVIE_SEQUENCE_MAX_NODES];
     u32 node_count;
+    /* The host's frame start time in seconds (the reference
+     * gEnv->pTimer->GetFrameStartTime()), read by the camera nodes' Shake
+     * track; 0 until the host sets it. */
+    f32 frame_time;
 } MovieSequence;
 
 void movie_sequence_init(MovieSequence *sequence, u32 id, i32 flags, f32 range_start,

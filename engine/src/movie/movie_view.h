@@ -6,6 +6,7 @@
  * sequence drives the camera, and the position / rotation blend between the
  * view that was active before the sequence and the sequence camera. */
 
+#include <movie/movie_noise.h>
 #include <movie/movie_spline.h>
 
 #define MOVIE_VIEW_MAX 16u
@@ -80,11 +81,7 @@ typedef struct MovieViewShake {
     MovieVec3 shake_vector;
 } MovieViewShake;
 
-/* The reference CMTRand_int32 (MT19937) behind its rand(). */
-typedef struct MovieViewRandom {
-    u32 state[624];
-    u32 index;
-} MovieViewRandom;
+
 
 /* The SViewParams constructor: blend on, speeds 5 and 10, identities. */
 void movie_view_params_init(MovieViewParams *params);
@@ -124,7 +121,7 @@ typedef struct MovieViewSystem {
     bool perform_blend_out;
     /* c_shakeMult (1 by default) and the generator the shakes draw from. */
     f32 shake_mult;
-    MovieViewRandom random;
+    MovieRandom random; /* the reference module generator */
 } MovieViewSystem;
 
 /* Seeded 5489 (the CMTRand_int32 default), shake multiplier 1. */

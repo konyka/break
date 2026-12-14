@@ -261,6 +261,23 @@ sanitizer 树：新用例与既有 `test_core_app_gpu_*` 一起挂上同样的�
 
 变异 22 项全部判红：不翻转、线性衰减、不钳制 `dt / 频率`、最终衰减速度 4、停止阈值、打断衰减速度、打断进入最终衰减的阈值、忽略常驻、位移不随视图旋转、乘法顺序反、随机掩码 0xffff、随机取值顺序、`ground_only` 不传、去掉乘数下限、复用时不清零时间、去掉频率下限、`StopShake` 不看 id、`SetViewShake` 忽略时长、默认种子。其中“不钳制”“最终衰减速度”“乘法顺序”首轮未被抓到，补了后三项测试后判红；另有三项首轮因变异文本写错而编译失败，重写后判红。ASan+UBSan 25/25。
 
-core_app 尚未调用震屏：参考里触发震屏的是流图节点（`FlowCameraNodes.cpp` 的 CameraShake）、游戏代码（武器、爆炸、`Environment/Shake.cpp`）与相机节点的 Shake 轨道（`AnimCameraNode.cpp`，`APARAM_SHAKEMULT`），这些都还没有移植。
+core_app 尚未调用视图震屏：参考里触发它的是流图节点（`FlowCameraNodes.cpp` 的 CameraShake）与游戏代码（武器、爆炸、`Environment/Shake.cpp`），这些都还没有移植。相机节点的 Shake 轨道是另一条路径，见第十八步。
+
+## 19. 第十八步：相机节点的 Shake 轨道（2026-12-15 交付）
+
+参考 `CAnimCameraNode`（`AnimCameraNode.cpp`）的 Shake 轨道不经过视图系统，而是直接转动相机实体：
+- 轨道 `APARAM_SHAKEMULT`（ParamId 27，类型 `ATRACK_CAMERASHAKE` 19）是四个 Bezier 子轨道的复合轨道：振幅 A、B 与频率 A、B 的乘数。`CreateTrack` 用节点的乘数作子轨道默认值（`movie_camera_node_create_shake_track`）；从 XML 加载时 `SerializeAnims` 用的是 `CreateTrackInternal`，所以子轨道默认 0，只有写了 `defaultValue` 才不同。节点属性 `FOV`、`AmplitudeA/B`、`AmplitudeA/BMult`、`FrequencyA/B`、`FrequencyA/BMult`、`NoiseA/BAmpMult`、`NoiseA/BFreqMult`、`TimeOffsetA/B` 照 `Serialize` 读取，两组相位都置为重设。
+- 每帧（`Animate` 在实体轨道与 FOV 之后，`movie_camera_node_animate_shake`）：轨道在当前时间的值替换节点的四个乘数，变化即算节点被动画。有轨道、有实体、不是单帧（停止时的最后一帧、复位、跳转），且任一振幅乘数非 0 时：取实体旋转的 `GetAnglesXYZ`（换算为度），对每个振幅乘数非 0 的震动调用 `ApplyCameraShake`，再 `SetRotationXYZ` 写回节点与实体。`ApplyCameraShake` 第一次按 `(t + 15, t + 55.1, t + 101.2) × 频率 × 乘数`（噪声相位为 70、10、30.5，`t` 为帧开始时间加时间偏移）设相位，之后每帧加 `(time − prevTime) × 频率 × 乘数`；角度加上 `Noise1D(相位) × 振幅 × 乘数` 与噪声项。因为写回的是实体旋转，下一帧在已震过的旋转上继续叠加。
+- 帧开始时间：参考读 `gEnv->pTimer->GetFrameStartTime()`，Break 由宿主写入 `MovieSequence.frame_time` 并在节点动画时传给相机节点；core_app 用已播放的固定步长累计秒数。
+- 噪声：参考 `CSystem::GetNoiseGen()` 是首次调用时构造的 `CPNoise3`（`PNoise3.h`）：用模块生成器做 256 次 `rand32 & 255` 置换，再取 256 组 `frand − 0.5` 三维梯度并归一化（`isqrt_safe_tpl`，加 `FLT_MIN`）。新模块 `engine/src/movie/movie_noise.{h,c}` 移植 `CMTRand_int32`（MT19937）与 `CPNoise3::Initialize`、`Noise1D`，视图震屏也改用这个生成器。core_app 以种子 5489（生成器默认值）建一张表交给所有相机节点；参考的表取决于首次调用前生成器已被取用多少次，这一点 Break 不复现。
+
+测试（先因 `MovieNoise` 等不存在编译失败为 RED）：
+- `test_movie_camera_node` 新增 7 项，共 10/10：噪声表与 `Noise1D` 的数值（置换 92、78，梯度 -0.403209627 等，`Noise1D(0.25) = -0.146643639`，由 Python 移植的参考生成器与噪声按 float 算出）；单个震动连续三帧的旋转四元数（在已震过的旋转上叠加）；转 90° 的实体；两组震动加噪声乘数与时间偏移；无轨道、乘数为 0、单帧、无实体时不转动；`CreateTrack` 的默认值；相位按每帧的乘数推进、乘数为 0 的震动不推进。
+- `test_movie_sequence` 新增 1 项（6/6）：序列把帧时间交给相机节点（相位 x = 25），之后按时间差推进，停止时的单帧不转动。
+- `test_movie_xml` 新增 1 项（5/5）：轨道与全部节点属性读入，缺默认值的子轨道为 0，子轨道不是 4 个、旧式 `<SubTrack>`、实体节点上的该轨道都被拒绝；去掉加载代码后判红。
+- `test_core_app_movie` 新增 1 项（10/10）：带 Shake 轨道的序列相机视图前向逐帧变化，两次运行逐位相同；去掉 core_app 的接线后判红。
+- 变异 25 项全部判红（不置换、不归一化、线性权重、同一梯度、浮点比例、相位偏移、时间偏移、推进不乘乘数、从不推进、噪声振幅与频率不按乘数缩放、不保存 prevTime、单帧也转动、乘数为 0 的震动也执行、不查实体、忽略实体角度、乘数变化不算动画、节点旋转不更新、轨道取时间 0、序列不传单帧、序列传动画时间、两个属性不读、不置轨道标志、子轨道数检查放宽）。其中“从不推进”“乘数为 0 的震动也执行”“轨道取时间 0”首轮未被抓到，补了 `the_phase_advances_with_each_frames_multiplier` 后判红；另有两项首轮变异文本不能编译，重写后判红。ASan+UBSan 下五个相关测试全部通过，GPU 用例 `test_core_app_movie_gpu_*` 仍通过。
+
+未移植：相机节点的景深轨道与焦点实体（`APARAM_DEPTH_OF_FIELD`、`APARAM_FOCUS_ENTITY`）、Shake 轨道以外的 `SHAKEAMP*`/`SHAKEFREQ*`/`SHAKENOISE`/`SHAKEWORKING` 参数轨道（参考只在 `SetParamValue` 中处理，不是独立轨道）。
 
 每一步交付时在本文档追加实际的测试与变异结果。

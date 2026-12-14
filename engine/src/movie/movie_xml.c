@@ -16,6 +16,7 @@
 #define PARAM_CAMERA 6
 #define PARAM_CONSOLE 17
 #define PARAM_FLOAT_1 19
+#define PARAM_SHAKEMULT 27
 #define TRACK_DEFAULT -1
 #define TRACK_BEZIER_FLOAT 4
 #define TRACK_POSITION_XYZ 5
@@ -24,6 +25,7 @@
 #define TRACK_EVENT 8
 #define TRACK_SELECT 9
 #define TRACK_CONSOLE 13
+#define TRACK_CAMERASHAKE 19
 #define TRACK_GOTO 21
 
 typedef struct Loader {
@@ -109,6 +111,29 @@ static void load_entity_transform(const Loader *l, u32 xn, MovieEntityNode *node
     attr_vec3(l, xn, "Pos", &node->pos);
     attr_quat(l, xn, "Rotate", &node->rotate);
     attr_vec3(l, xn, "Scale", &node->scale);
+}
+
+/* CAnimCameraNode::Serialize: FOV and the two shakes' parameters; both
+ * phases are reset. */
+static void load_camera_shake(const Loader *l, u32 xn, MovieCameraNode *camera) {
+    static const char *const names[2][7] = {
+        {"AmplitudeA", "AmplitudeAMult", "FrequencyA", "FrequencyAMult", "NoiseAAmpMult",
+         "NoiseAFreqMult", "TimeOffsetA"},
+        {"AmplitudeB", "AmplitudeBMult", "FrequencyB", "FrequencyBMult", "NoiseBAmpMult",
+         "NoiseBFreqMult", "TimeOffsetB"},
+    };
+    (void)attr_float(l, xn, "FOV", &camera->fov_degrees);
+    for (u32 i = 0u; i < MOVIE_CAMERA_SHAKE_COUNT; ++i) {
+        MovieCameraShake *s = &camera->shake[i];
+        attr_vec3(l, xn, names[i][0], &s->amplitude);
+        (void)attr_float(l, xn, names[i][1], &s->amplitude_mult);
+        attr_vec3(l, xn, names[i][2], &s->frequency);
+        (void)attr_float(l, xn, names[i][3], &s->frequency_mult);
+        (void)attr_float(l, xn, names[i][4], &s->noise_amp_mult);
+        (void)attr_float(l, xn, names[i][5], &s->noise_freq_mult);
+        (void)attr_float(l, xn, names[i][6], &s->time_offset);
+        s->reset_phase = true;
+    }
 }
 
 static void copy_string(char *dst, usize size, const char *src) {
@@ -258,6 +283,27 @@ static MovieXmlStatus load_entity_track(Loader *l, u32 track_node, i32 param, i3
         if (type != TRACK_EVENT) break;
         t->has_events = true;
         return load_key_track(l, track_node, &t->events, MOVIE_KEY_EVENT);
+    case PARAM_SHAKEMULT: {
+        u32 subs[4];
+        u32 count;
+        if (!camera || type != TRACK_CAMERASHAKE) break;
+        /* SerializeAnims makes the track with CreateTrackInternal, not the
+         * camera node's CreateTrack, so the sub-tracks start at 0 rather
+         * than the node's multipliers. */
+        element_children(l, track_node, subs, 4u, &count);
+        if (count != 4u) return fail(l, MOVIE_XML_INVALID, "shake track needs 4 sub-tracks");
+        camera->has_shake_mult = true;
+        for (u32 i = 0u; i < 4u; ++i) {
+            MovieXmlStatus status;
+            if (strcmp(break_xml_name(l->doc, subs[i]), "NewSubTrack") != 0) {
+                return fail(l, MOVIE_XML_UNSUPPORTED, "legacy <%s> sub-track",
+                            break_xml_name(l->doc, subs[i]));
+            }
+            status = load_float_track(l, subs[i], &camera->shake_mult[i]);
+            if (status != MOVIE_XML_OK) return status;
+        }
+        return MOVIE_XML_OK;
+    }
     case PARAM_FOV:
         if (!camera || type != TRACK_BEZIER_FLOAT) break;
         camera->has_fov = true;
@@ -313,6 +359,7 @@ static MovieXmlStatus load_node(Loader *l, u32 xn, u32 index, i32 type, const Mo
                                hooks ? &hooks->camera_entity : NULL,
                                hooks ? hooks->camera_params : NULL);
         load_entity_transform(l, xn, &out->cameras[index].entity);
+        load_camera_shake(l, xn, &out->cameras[index]);
     } else if (type == MOVIE_NODE_SCENE) {
         MovieSceneNodeHooks scene_hooks;
         memset(&scene_hooks, 0, sizeof(scene_hooks));

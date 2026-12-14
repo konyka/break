@@ -337,6 +337,47 @@ TEST(the_view_is_handed_back_when_the_sequence_runs_out) {
     core_app_movie_destroy(movie);
 }
 
+/* A camera node with a Shake track: the camera view's rotation follows the
+ * shaken node (the same sequence without the track looks straight along
+ * +y), and two runs give the same frames (the noise table is the reference
+ * one, seeded 5489). */
+TEST(the_camera_shake_track_shakes_the_sequence_view) {
+    static const char shaking[] =
+        "<Sequence StartTime=\"0\" EndTime=\"2\"><Nodes>"
+        "<Node Id=\"3\" Type=\"3\" Name=\"shot\" Pos=\"10,3,20\" AmplitudeA=\"4,4,4\">"
+        "<Track ParamId=\"27\" Type=\"19\"><NewSubTrack defaultValue=\"0,1\"/><NewSubTrack/>"
+        "<NewSubTrack defaultValue=\"0,2\"/><NewSubTrack/></Track></Node>"
+        "<Node Id=\"4\" Type=\"2\" Name=\"Director\">"
+        " <Track ParamId=\"6\" Type=\"9\"><Key time=\"0\" node=\"shot\"/></Track></Node>"
+        "</Nodes></Sequence>";
+    f32 forward_x[2][6];
+    for (u32 run = 0u; run < 2u; ++run) {
+        CoreAppMovie *movie = load(shaking);
+        CoreAppMovieCamera camera;
+        Vec3 pos[3];
+        bool moved[3];
+        ASSERT_NOT_NULL(movie);
+        (void)view_frame(movie, 0.1f);
+        ASSERT_EQ(core_app_movie_play(movie), BREAK_RUNTIME_OK);
+        for (u32 i = 0u; i < 6u; ++i) {
+            ASSERT_EQ(core_app_movie_update(movie, 0.1f, pos, moved), BREAK_RUNTIME_OK);
+            camera = view_frame(movie, 0.1f);
+            assert_eye(&camera, 10.0f, 3.0f, 20.0f, 0.0);
+            forward_x[run][i] = camera.forward.e[0];
+        }
+        core_app_movie_destroy(movie);
+    }
+    {
+        u32 moving = 0u;
+        for (u32 i = 0u; i < 6u; ++i) {
+            ASSERT_FLOAT_EQ(forward_x[0][i], forward_x[1][i], 0.0);
+            if (fabsf(forward_x[0][i]) > 1e-3f) moving++;
+            if (i > 0u && forward_x[0][i] != forward_x[0][i - 1u]) moving++;
+        }
+        ASSERT_TRUE(moving >= 8u);
+    }
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(the_movie_drives_the_named_actors_and_its_camera);
     RUN_TEST(the_camera_is_dropped_when_the_sequence_ends);
@@ -347,4 +388,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(blend_in_needs_both_speeds_and_blend_out_needs_the_flag);
     RUN_TEST(a_cut_scene_removes_its_camera_view_when_it_ends);
     RUN_TEST(the_view_is_handed_back_when_the_sequence_runs_out);
+    RUN_TEST(the_camera_shake_track_shakes_the_sequence_view);
 TEST_MAIN_END()

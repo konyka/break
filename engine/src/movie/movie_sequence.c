@@ -54,13 +54,16 @@ static void node_reset(MovieNodeRef *ref) {
     }
 }
 
-static void node_animate(MovieNodeRef *ref, f32 time, bool single_frame, bool resetting) {
+static void node_animate(MovieNodeRef *ref, f32 time, f32 frame_time, bool single_frame,
+                         bool resetting) {
     switch (ref->kind) {
     case MOVIE_NODE_ENTITY:
         movie_entity_node_animate((MovieEntityNode *)ref->node, time, resetting);
         break;
     case MOVIE_NODE_CAMERA:
         movie_camera_node_animate((MovieCameraNode *)ref->node, time, resetting);
+        (void)movie_camera_node_animate_shake((MovieCameraNode *)ref->node, time, frame_time,
+                                              single_frame);
         break;
     case MOVIE_NODE_SCENE:
         movie_scene_node_animate((MovieSceneNode *)ref->node, time, single_frame, resetting);
@@ -87,7 +90,7 @@ void movie_sequence_deactivate(MovieSequence *sequence) {
 
 static void animate_nodes(MovieSequence *sequence, f32 time, bool single_frame, bool resetting) {
     for (u32 i = 0u; i < sequence->node_count; ++i) {
-        node_animate(&sequence->nodes[i], time, single_frame, resetting);
+        node_animate(&sequence->nodes[i], time, sequence->frame_time, single_frame, resetting);
     }
 }
 
