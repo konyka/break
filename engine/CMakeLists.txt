@@ -10106,11 +10106,11 @@ endif()
     add_test(NAME test_movie_track COMMAND test_movie_track)
     set_tests_properties(test_movie_track PROPERTIES LABELS "headless;movie")
 
-    add_executable(test_movie_player tests/test_movie_player.c src/movie/movie_player.c)
-    target_include_directories(test_movie_player PRIVATE ${TEST_INCLUDE_DIRS})
-    target_link_libraries(test_movie_player PRIVATE m)
-    add_test(NAME test_movie_player COMMAND test_movie_player)
-    set_tests_properties(test_movie_player PROPERTIES LABELS "headless;movie")
+    add_executable(test_movie_playback tests/test_movie_playback.c src/movie/movie_playback.c)
+    target_include_directories(test_movie_playback PRIVATE ${TEST_INCLUDE_DIRS})
+    target_link_libraries(test_movie_playback PRIVATE m)
+    add_test(NAME test_movie_playback COMMAND test_movie_playback)
+    set_tests_properties(test_movie_playback PROPERTIES LABELS "headless;movie")
 
     add_executable(test_movie_entity_node tests/test_movie_entity_node.c
         src/movie/movie_entity_node.c src/movie/movie_spline.c src/movie/movie_track.c)

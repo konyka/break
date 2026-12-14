@@ -7,7 +7,7 @@
 
 #include <core/types.h>
 
-#define MOVIE_PLAYER_MAX_PLAYING 32u
+#define MOVIE_PLAYBACK_MAX_PLAYING 32u
 
 /* The reference IAnimSequence flags used by playback. */
 #define MOVIE_SEQUENCE_PLAY_ONRESET 0x0001
@@ -47,9 +47,9 @@ typedef struct MovieSequenceDesc {
     f32 range_end;
 } MovieSequenceDesc;
 
-/* Hooks run inside play/stop/update and must not call back into the player
+/* Hooks run inside play/stop/update and must not call back into the playback
  * (the reference notes Animate can invalidate its iterator). */
-typedef struct MoviePlayerHooks {
+typedef struct MoviePlaybackHooks {
     void *user;
     /* IAnimSequence::Animate */
     void (*animate)(void *user, u32 sequence, const MovieAnimContext *context);
@@ -58,7 +58,7 @@ typedef struct MoviePlayerHooks {
     void (*deactivate)(void *user, u32 sequence);
     /* IMovieListener::OnMovieEvent */
     void (*event)(void *user, u32 sequence, MovieEvent event);
-} MoviePlayerHooks;
+} MoviePlaybackHooks;
 
 typedef struct MoviePlayingSequence {
     MovieSequenceDesc sequence;
@@ -69,42 +69,42 @@ typedef struct MoviePlayingSequence {
     bool single_frame;
 } MoviePlayingSequence;
 
-typedef struct MoviePlayer {
-    MoviePlayerHooks hooks;
-    MoviePlayingSequence playing[MOVIE_PLAYER_MAX_PLAYING];
+typedef struct MoviePlayback {
+    MoviePlaybackHooks hooks;
+    MoviePlayingSequence playing[MOVIE_PLAYBACK_MAX_PLAYING];
     u32 playing_count;
     bool paused;
     bool last_frame_animate_on_stop;
     MovieStopBehavior stop_behavior;
     bool no_cutscenes; /* the reference mov_NoCutscenes */
-} MoviePlayer;
+} MoviePlayback;
 
 /* Not paused, stop behaviour GOTO_END_TIME, mov_NoCutscenes 0. */
-void movie_player_init(MoviePlayer *player, const MoviePlayerHooks *hooks);
+void movie_playback_init(MoviePlayback *playback, const MoviePlaybackHooks *hooks);
 /* PlaySequence: ignored when already playing, and for a CUT_SCENE or NO_HUD
  * sequence while no_cutscenes is set. start/end of NAN use the sequence
  * range (the reference -FLT_MAX default). Activates, then sends START. False
  * when not started (including a full list). */
-bool movie_player_play(MoviePlayer *player, const MovieSequenceDesc *sequence, bool tracked,
+bool movie_playback_play(MoviePlayback *playback, const MovieSequenceDesc *sequence, bool tracked,
                        f32 start_time, f32 end_time);
 /* StopSequence: animates a single frame at the range end or start per the
  * stop behaviour, deactivates, sends STOP. False when not playing. */
-bool movie_player_stop(MoviePlayer *player, u32 sequence);
+bool movie_playback_stop(MoviePlayback *playback, u32 sequence);
 /* AbortSequence: refused for NO_ABORT; with leave_time no last frame and no
  * deactivate; sends ABORTED. */
-bool movie_player_abort(MoviePlayer *player, u32 sequence, bool leave_time);
-void movie_player_stop_all(MoviePlayer *player);
-bool movie_player_is_playing(const MoviePlayer *player, u32 sequence);
+bool movie_playback_abort(MoviePlayback *playback, u32 sequence, bool leave_time);
+void movie_playback_stop_all(MoviePlayback *playback);
+bool movie_playback_is_playing(const MoviePlayback *playback, u32 sequence);
 /* Update(dt): nothing while paused. Each sequence is animated at its time
  * before this dt, then advanced; past the end it loops to the start
  * (ORT_LOOP), continues (ORT_CONSTANT) or, unless tracked, is stopped after
  * the pass without being animated. */
-void movie_player_update(MoviePlayer *player, f32 dt);
-void movie_player_pause(MoviePlayer *player);
-void movie_player_resume(MoviePlayer *player);
+void movie_playback_update(MoviePlayback *playback, f32 dt);
+void movie_playback_pause(MoviePlayback *playback);
+void movie_playback_resume(MoviePlayback *playback);
 /* GetPlayingTime: -1 when not playing. */
-f32 movie_player_time(const MoviePlayer *player, u32 sequence);
+f32 movie_playback_time(const MoviePlayback *playback, u32 sequence);
 /* SetPlayingTime: ignored for NO_SEEK; the next update animates a single
  * frame. Returns false like the reference. */
-bool movie_player_set_time(MoviePlayer *player, u32 sequence, f32 time);
-void movie_player_set_stop_behavior(MoviePlayer *player, MovieStopBehavior behavior);
+bool movie_playback_set_time(MoviePlayback *playback, u32 sequence, f32 time);
+void movie_playback_set_stop_behavior(MoviePlayback *playback, MovieStopBehavior behavior);

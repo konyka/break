@@ -80,7 +80,7 @@ Break 的做法：新模块 `engine/src/movie/movie_spline.{h,c}`，C11、固定
 
 ## 6. 第五步：序列播放（2026-12-14 交付）
 
-参考 `CMovieSystem`（`Movie.cpp`）的播放列表与时间推进。Break 的 `engine/src/movie/movie_player.{h,c}`：`MoviePlayer` 固定最多 32 个正在播放的序列，序列内容通过回调（Animate、Activate、Deactivate、监听事件）交给调用方。移植的行为：
+参考 `CMovieSystem`（`Movie.cpp`）的播放列表与时间推进。Break 的 `engine/src/movie/movie_playback.{h,c}`：`MoviePlayback` 固定最多 32 个正在播放的序列，序列内容通过回调（Animate、Activate、Deactivate、监听事件）交给调用方。移植的行为：
 
 - `PlaySequence`：已在播放则忽略；`mov_NoCutscenes` 时 CUT_SCENE 或 NO_HUD 序列不启动；起止时间缺省取序列范围（参考的 `-FLT_MAX`，Break 用 NAN 表示）；Activate 后发 START。
 - `Update(dt)`：暂停时不动；每个序列先用推进前的时间生成上下文、再加 dt；超出终点时 ORT_LOOP 回到起点（本帧仍按推进前的时间播放），ORT_CONSTANT 继续，否则不播放本帧，非 tracked 的在循环后停止；单帧标志用一次即清。`mov_NoCutscenes` 时遇到正在播的 CUT_SCENE 序列，排队停止并跳出整个循环（参考写的是 `break`），同一帧后面的序列不播放。上下文 fps 固定 60。
@@ -90,7 +90,7 @@ Break 的做法：新模块 `engine/src/movie/movie_spline.{h,c}`，C11、固定
 
 不在本步：过场开始/结束时对用户输入与 HUD 的控制（`BeginCutScene`/`EndCutScene`），`ca_eyes_procedural` CVar 的切换，帧时间去重（`dt == 0` 且帧时间未变时跳过），这些依赖宿主，留到接入 core_app 时。
 
-测试 `test_movie_player` 7/7（用回调日志比对调用顺序与时间）：推进顺序与到终点停止、LOOP/CONSTANT 与显式起止、tracked、三种停止行为与两种 abort、NO_ABORT、暂停与跳转（含 NO_SEEK）、`mov_NoCutscenes` 的拒绝与跳出循环、满与非法输入。变异 10 项全部判红：先推进后取时间、回绕到序列范围而非播放起点、tracked 也停止、超终点仍播放、停止帧时间、abort 的 leave_time、NO_SEEK、`break` 改 `continue`、单帧不清除、暂停不生效。ASan+UBSan 7/7。
+测试 `test_movie_playback` 7/7（用回调日志比对调用顺序与时间）：推进顺序与到终点停止、LOOP/CONSTANT 与显式起止、tracked、三种停止行为与两种 abort、NO_ABORT、暂停与跳转（含 NO_SEEK）、`mov_NoCutscenes` 的拒绝与跳出循环、满与非法输入。变异 10 项全部判红：先推进后取时间、回绕到序列范围而非播放起点、tracked 也停止、超终点仍播放、停止帧时间、abort 的 leave_time、NO_SEEK、`break` 改 `continue`、单帧不清除、暂停不生效。ASan+UBSan 7/7。
 
 ## 7. 第六步：实体节点的变换、可见性与事件（2026-12-14 交付）
 
@@ -109,7 +109,7 @@ Break 的做法：新模块 `engine/src/movie/movie_spline.{h,c}`，C11、固定
 
 ## 8. 后续步骤（依赖顺序）
 
-1. 序列：`CAnimSequence::Animate` 依次调用节点，`Activate`/`Deactivate`/`Reset`，`ComputeTimeRange`；把 `MoviePlayer` 的回调接到序列上。
+1. 序列：`CAnimSequence::Animate` 依次调用节点，`Activate`/`Deactivate`/`Reset`，`ComputeTimeRange`；把 `MoviePlayback` 的回调接到序列上。
 2. 相机节点（`AnimCameraNode`）与选择轨道驱动的当前相机。
 3. XML 序列加载，接入 core_app。
 
