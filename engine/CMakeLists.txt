@@ -4023,6 +4023,22 @@ if(ENGINE_BUILD_TESTS)
     set_tests_properties(test_myui_break_rhi_clip PROPERTIES
         LABELS "graphics;platform_runtime" SKIP_RETURN_CODE 77 TIMEOUT 60)
 
+    # The font chain (layout, slot cache, reference quads, CPU composite)
+    # drawn on the real device through the myui RHI canvas.
+    add_executable(test_font_gpu tests/test_font_gpu.c src/myui/myr/my_vgcanvas_break_rhi.c
+        src/ui/font_raster.c src/ui/font_cache_myui.c src/ui/font_cache.c src/ui/font_draw.c
+        src/ui/font_layout.c)
+    target_include_directories(test_font_gpu PRIVATE
+        ${TEST_INCLUDE_DIRS}
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/myui
+    )
+    target_link_libraries(test_font_gpu PRIVATE myui_core engine m)
+    engine_link_rhi_backend(test_font_gpu)
+    add_test(NAME test_font_gpu COMMAND test_font_gpu
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(test_font_gpu PROPERTIES
+        LABELS "graphics;platform_runtime" SKIP_RETURN_CODE 77 TIMEOUT 60)
+
     add_executable(test_break_ui_damage tests/test_break_ui_damage.c
         src/ui/myui_break_damage.c
         src/myui/mypal/dummy/my_pal_dummy.c)
