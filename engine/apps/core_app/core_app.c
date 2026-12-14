@@ -1665,14 +1665,23 @@ static BreakRuntimeError app_publish_world(CoreApp *app, u32 tick) {
     Vec3 eye = vec3(user.e[0], user.e[1] + 6.0f, user.e[2] - 10.0f);
     Vec3 target = user;
     f32 fov = 1.0f;
-    CoreAppMovieView movie_view;
-    core_app_movie_view(app->movie, &movie_view);
-    if (movie_view.active) {
-        /* The sequence camera looks along its +y (the reference camera
-         * forward); Break looks along that rotated axis from its eye. */
-        eye = movie_view.eye;
-        target = vec3_add(eye, quat_rotate_vec3(movie_view.rotation, vec3(0.0f, 1.0f, 0.0f)));
-        if (movie_view.fov > 0.0f) fov = movie_view.fov;
+    if (app->movie) {
+        /* The view system picks the view: the follow camera, or the
+         * sequence camera while it is the movie camera, blended as the
+         * PlaySequence ports ask. A camera looks along its +y (the reference
+         * camera forward). */
+        CoreAppMovieCamera camera;
+        result = core_app_movie_camera(app->movie, CORE_APP_FIXED_DT, eye, target, &camera);
+        if (result != BREAK_RUNTIME_OK) return result;
+        eye = camera.eye;
+        target = vec3_add(eye, camera.forward);
+        if (camera.fov > 0.0f) fov = camera.fov;
+        result = app_trace(app,
+            "COREAPPTRACE version=1 event=view tick=%u view=%u eye_x=%.9g eye_y=%.9g"
+            " eye_z=%.9g just_activated=%u\n",
+            tick, camera.view_id, (double)eye.e[0], (double)eye.e[1], (double)eye.e[2],
+            camera.just_activated ? 1u : 0u);
+        if (result != BREAK_RUNTIME_OK) return result;
     }
     Vec3 forward = vec3_normalize(vec3_sub(target, eye));
     VisQuery visibility;
@@ -3980,6 +3989,15 @@ BreakRuntimeError core_app_run(const CoreAppConfig *config, int *out_exit_code) 
                 } else if (event->kind == CORE_APP_SCENARIO_MOVIE_PLAY) {
                     app->movie_started = true;
                     result = core_app_movie_play(app->movie);
+                    /* The PlaySequence node sets the blend parameters only
+                     * when the sequence starts (its ports, 0 0 0 unless
+                     * given). */
+                    if (result == BREAK_RUNTIME_OK) {
+                        core_app_movie_set_blend_params(app->movie,
+                            event->movie_blend ? event->x : 0.0f,
+                            event->movie_blend ? event->y : 0.0f,
+                            event->movie_blend && event->key_down != 0);
+                    }
                     if (result == BREAK_RUNTIME_FAILED) result = BREAK_RUNTIME_OK;
                 } else {
                     app->movie_started = true;

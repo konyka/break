@@ -2025,6 +2025,7 @@ add_library(core_app_movie STATIC
     src/movie/movie_scene_node.c
     src/movie/movie_spline.c
     src/movie/movie_track.c
+    src/movie/movie_view.c
     src/system/break_xml.c)
 set_property(TARGET core_app_movie PROPERTY C_STANDARD 11)
 target_include_directories(core_app_movie PUBLIC

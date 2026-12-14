@@ -314,7 +314,17 @@ CoreAppScenarioStatus core_app_scenario_parse(const char *text, usize size,
             if (*rest == ' ' && !device_name(event.path, rest + 1)) goto invalid;
             if (*rest != '\0' && *rest != ' ') goto invalid;
             event.kind = CORE_APP_SCENARIO_VOICE_CAPTURE_DEVICE;
-        } else if (strcmp(command, "movie-play") == 0 && count == 1) {
+        } else if (strcmp(command, "movie-play") == 0 && (count == 1 || count == 4)) {
+            if (count == 4) {
+                u64 blend_out = 0u;
+                if (!finite_number(fields[0], 0.0f, 1000.0f, &event.x) ||
+                    !finite_number(fields[1], 0.0f, 1000.0f, &event.y) ||
+                    !decimal_u64(fields[2], 1u, &blend_out)) {
+                    goto invalid;
+                }
+                event.movie_blend = true;
+                event.key_down = (i32)blend_out;
+            }
             event.kind = CORE_APP_SCENARIO_MOVIE_PLAY;
         } else if (strcmp(command, "movie-stop") == 0 && count == 1) {
             event.kind = CORE_APP_SCENARIO_MOVIE_STOP;

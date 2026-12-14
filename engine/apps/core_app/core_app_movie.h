@@ -8,6 +8,7 @@
 
 #include <core/types.h>
 #include <math/math.h>
+#include <movie/movie_view.h>
 #include <movie/movie_xml.h>
 #include <runtime/runtime_types.h>
 
@@ -26,6 +27,17 @@ typedef struct CoreAppMovieView {
     Quat rotation; /* Break order (x, y, z, w) */
     f32 fov;       /* radians; 0 = the default */
 } CoreAppMovieView;
+
+/* The view the reference view system shows this frame: the follow view
+ * core_app passes in, or the sequence camera's view, with the blend between
+ * them (CViewSystem::SetActiveCamera, CView::Update). */
+typedef struct CoreAppMovieCamera {
+    u32 view_id;
+    Vec3 eye;
+    Vec3 forward; /* unit */
+    f32 fov;      /* radians; 0 = the default */
+    bool just_activated;
+} CoreAppMovieCamera;
 
 typedef struct CoreAppMovieStats {
     /* The cut-scene flags in effect: while a CUT_SCENE sequence plays, its
@@ -56,4 +68,13 @@ BreakRuntimeError core_app_movie_stop(CoreAppMovie *movie);
 BreakRuntimeError core_app_movie_update(CoreAppMovie *movie, f32 dt,
                                         Vec3 out_positions[3], bool out_moved[3]);
 void core_app_movie_view(const CoreAppMovie *movie, CoreAppMovieView *out);
+/* SetBlendParams, the PlaySequence flow node's BlendPosSpeed,
+ * BlendRotSpeed and PerformBlendOut ports (0, 0, false until set). */
+void core_app_movie_set_blend_params(CoreAppMovie *movie, f32 pos_speed, f32 rot_speed,
+                                     bool perform_blend_out);
+/* CViewSystem::Update for one frame of dt seconds. The follow view, the
+ * active view from load on, looks from follow_eye at follow_target; while the sequence has a camera its view is active. INVALID
+ * for a NULL movie or out, or a negative or non-finite dt. */
+BreakRuntimeError core_app_movie_camera(CoreAppMovie *movie, f32 dt, Vec3 follow_eye,
+                                        Vec3 follow_target, CoreAppMovieCamera *out);
 void core_app_movie_stats(const CoreAppMovie *movie, CoreAppMovieStats *out);

@@ -205,8 +205,29 @@ Break 的差异：视图表固定 16 个，满时不建视图，相机请求不�
 
 测试 `test_movie_view` 15/15（先因实现不存在链接失败为 RED）：混合的逐帧数值（位置 0、2.5、4.375，旋转 0°、45°、67.5°，按公式手算）、大步长不越过、blend 关闭清零偏移、非交换旋转下第一帧保持旧旋转；默认参数下切入切出都是硬切、两个速度都要大于 0 才混入、混出从序列相机开始、同一序列内第二个相机不改变记录且不再混入、重复请求当前相机不再置 `justActivated`、过场结束交还并只删除过场期间的视图、过场之外不覆盖活动视图、实体消失解除链接、表满。变异 16 项判红（其中“结束时不删除视图”首次写法编译失败、重写后判红；“旋转偏移左右乘反”“过场外也覆盖活动视图”两项首次未被抓到，补了 `blend_rotation_offset_keeps_a_non_commuting_old_rotation` 与 `sequence_camera_overrides_the_active_view_only_in_a_cut_scene` 后判红）。ASan+UBSan 15/15。
 
-这一步没有接入 core_app：core_app 目前每帧直接在序列相机与跟随相机之间切换，下一步把这两者作为视图交给 `movie_view`，让过场结束时可以按 PerformBlendOut 混出。
+这一步本身没有接入 core_app，接入见第十五步。
 
-尚未做：把视图系统接入 core_app（相机平滑交还）、GPU 实拍核对相机切换（本步只在 record 模式验证）。
+## 16. 第十五步：core_app 经视图系统交接相机（2026-12-15 交付）
+
+core_app 不再每帧直接在序列相机与跟随相机之间二选一，而是把两者作为视图交给 `movie_view`：
+- `CoreAppMovie` 持有一个 `MovieViewSystem`。加载时创建跟随视图（链接到一个不与节点冲突的实体 id）并设为活动视图，它在任何过场之前就存在，所以 `ClearCutsceneViews` 不会删掉它（参考里游戏自己的视图同样早于过场创建）。
+- 参考 `CMovieSystem::SetCameraParams` 每次被节点调用都转给 `CViewSystem::SetActiveCamera`：相机节点在自己是当前相机时每帧写一次 FOV，导演节点在换相机或复位时写一次。Break 在每次播放、停止、推进之后，只要当前或上一次的相机实体非 0 就调用 `movie_view_system_set_active_camera`，把相机实体、FOV 与 `just_activated` 交过去；相机从非 0 变为 0 时就是交还。
+- `PlaySequence` 对 CUT_SCENE 序列调用 `BeginCutScene`；序列停止（`movie-stop` 或播放到终点）后调用 `EndCutScene`，与参考 `InternalStopSequence` 的顺序一致（先停用节点复位相机，再结束过场）。
+- 视图更新（`CView::Update`）：跟随视图取 core_app 给的眼点与目标，旋转为把相机前向 +y 转到视线方向的最短弧，FOV 置 0（默认，参考里链接对象的 `UpdateView` 每帧自己设置）；相机视图取相机节点的位置与旋转。
+- 新接口 `core_app_movie_camera(movie, dt, follow_eye, follow_target, out)` 返回本帧的视图 id、眼点、单位前向、FOV 与 `just_activated`；`core_app_movie_set_blend_params` 对应 `SetBlendParams`。
+- scenario 的 `movie-play` 可带三个参数 `movie-play <BlendPosSpeed> <BlendRotSpeed> <PerformBlendOut>`（速度取值 [0, 1000]，第三个为 0 或 1），对应 PlaySequence 流节点的三个端口，在序列开始时设置；不带参数时为端口默认值 0、0、0，即硬切。参数个数不是 0 或 3、越界、NaN 或 `movie-stop` 带参数都判为无效。
+- 带 `--movie` 时每个关卡 tick 写一行 `event=view tick=N view=ID eye_x= eye_y= eye_z= just_activated=0|1`。
+
+参考行为的一个细节：`PerformBlendOut` 为假而 `justActivated` 为真时，参考把序列相机视图的参数（包括尚未消化的混入偏移）复制给交还的视图，所以交还后第一帧仍带着剩余偏移，再按跟随视图的速度衰减。Break 照此实现，测试按该数值核对。
+
+测试（先因 `CoreAppMovieCamera`、`core_app_movie_camera` 与 `movie_blend` 字段不存在而编译失败为 RED）：
+- `test_core_app_movie` 新增 6 项，共 9/9：默认参数下切入切出都是硬切、跟随视图 FOV 为 0、交还时 `just_activated`；`SetBlendParams(5, 10, true)` 在 dt 0.1 下的逐帧眼点（混入 (0,6,-10)、(5,4.5,5)、(7.5,3.75,12.5)，混出 (7.5,3.75,12.5)、(3.75,4.875,1.25)）；只有一个混入速度为正时不混入；`PerformBlendOut` 为假时交还带剩余偏移 (-1.25, 6.375, -13.75)；CUT_SCENE 结束删除相机视图、普通序列保留；播放到终点也交还；跟随视图四个方向（含正后方）的前向；空指针与负 dt 返回 INVALID。
+- `test_core_app_runtime` 新增 2 项并扩展解析用例，共 116/116：第 20 tick 切到 z=30 的相机、第 40 tick 交还到原视图；`movie-play 5 10 1` 第 20 tick 停在跟随眼点、第 21 tick 前进 5/60 的距离、第 40 tick 从相机视图最后眼点混出、第 45 tick 介于两者之间；`movie-play 5 10 0` 交还时跳回跟随相机附近。
+- 变异 11 项全部判红：不调用 EndCutScene、丢掉 justActivated、跟随视图不设 FOV、跟随旋转符号取反、相机变 0 时不交还、不调用 BeginCutScene、位置速度不传、混出忽略标志、接受 2 个参数、混出标志上界放宽、视图更新用 dt 0。其中“跟随旋转符号取反”和“混出忽略标志”首轮未被抓到，补了 `the_follow_view_looks_at_its_target` 与 `movie-play 5 10 0` 的检查后判红。
+- 首轮完整 ctest 中 `test_core_app_naming_contract` 等 4 项契约失败，原因是新注释里出现了命名契约禁止的词；改写注释后这 4 项与其余相关测试 17/17 通过。
+- ASan+UBSan：`test_core_app_movie` 9/9、`test_core_app_runtime` 116/116。
+- 真实 CLI（record 模式）：`movie-play 5 10 1` 在第 20 tick 切到视图 1001 且眼点不动，第 21 tick 眼点 z 从 -10 到 -6.67，第 40 tick 回到视图 1000 且眼点保持 z≈22.34，第 45 tick 为 10.93。
+
+尚未做：GPU 实拍核对相机切换与混合（本步只在 record 模式验证）、视图系统的震屏（`ProcessShaking`）与近裁面设置、多序列同时播放时的过场计数。
 
 每一步交付时在本文档追加实际的测试与变异结果。

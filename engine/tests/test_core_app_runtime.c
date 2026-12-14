@@ -353,12 +353,33 @@ TEST(scenario_parses_movie_play_and_stop) {
         "1 movie-play\n2 movie-stop\n3 quit\n";
     const char *extra =
         "core-app-scenario 1\nseed 1\nfixed-dt-ns 1\n1 movie-play intro\n2 quit\n";
+    /* or the PlaySequence node's BlendPosSpeed, BlendRotSpeed and
+     * PerformBlendOut ports */
+    const char *blend =
+        "core-app-scenario 1\nseed 1\nfixed-dt-ns 1\n1 movie-play 5 10 1\n2 quit\n";
+    static const char *const bad_blend[] = {
+        "core-app-scenario 1\nseed 1\nfixed-dt-ns 1\n1 movie-play 5 10\n2 quit\n",
+        "core-app-scenario 1\nseed 1\nfixed-dt-ns 1\n1 movie-play 5 10 2\n2 quit\n",
+        "core-app-scenario 1\nseed 1\nfixed-dt-ns 1\n1 movie-play -1 10 1\n2 quit\n",
+        "core-app-scenario 1\nseed 1\nfixed-dt-ns 1\n1 movie-play 5 nan 1\n2 quit\n",
+        "core-app-scenario 1\nseed 1\nfixed-dt-ns 1\n1 movie-stop 5 10 1\n2 quit\n",
+    };
     ASSERT_NOT_NULL(scenario);
     ASSERT_EQ(parse(text, scenario), CORE_APP_SCENARIO_OK);
     ASSERT_EQ(scenario->event_count, 3u);
     ASSERT_EQ(scenario->events[0].kind, CORE_APP_SCENARIO_MOVIE_PLAY);
+    ASSERT_FALSE(scenario->events[0].movie_blend);
     ASSERT_EQ(scenario->events[1].kind, CORE_APP_SCENARIO_MOVIE_STOP);
     ASSERT_EQ(parse(extra, scenario), CORE_APP_SCENARIO_INVALID);
+    ASSERT_EQ(parse(blend, scenario), CORE_APP_SCENARIO_OK);
+    ASSERT_EQ(scenario->events[0].kind, CORE_APP_SCENARIO_MOVIE_PLAY);
+    ASSERT_TRUE(scenario->events[0].movie_blend);
+    ASSERT_FLOAT_EQ(scenario->events[0].x, 5.0f, 0.0);
+    ASSERT_FLOAT_EQ(scenario->events[0].y, 10.0f, 0.0);
+    ASSERT_EQ(scenario->events[0].key_down, 1);
+    for (u32 i = 0u; i < sizeof(bad_blend) / sizeof(bad_blend[0]); ++i) {
+        ASSERT_EQ(parse(bad_blend[i], scenario), CORE_APP_SCENARIO_INVALID);
+    }
     scenario_free(scenario);
 }
 
@@ -3628,6 +3649,116 @@ TEST(scenario_movie_play_and_stop_control_the_sequence) {
     ASSERT_EQ(last_playing, 39u);
 }
 
+/* The view system decides the camera core_app renders from: the follow
+ * camera, the sequence camera while it plays, and the blend between them
+ * that movie-play's blend ports ask for. event=view traces it each tick. */
+static u32 movie_view_run(const char *play, f64 eye_z[100], u32 view_id[100],
+                          u32 just_activated[100]) {
+    char scenario_text[256];
+    static const char movie_text[] =
+        "<Sequence StartTime=\"0\" EndTime=\"5\"><Nodes>"
+        "<Node Id=\"2\" Type=\"3\" Name=\"shot\" Pos=\"1,4,30\"/>"
+        "<Node Id=\"3\" Type=\"2\" Name=\"Director\">"
+        "<Track ParamId=\"6\" Type=\"9\"><Key time=\"0\" node=\"shot\"/></Track></Node>"
+        "</Nodes></Sequence>";
+    char scenario_path[512];
+    char trace_path[512];
+    char movie_path[512];
+    char line[1024];
+    FILE *file;
+    CoreAppConfig config;
+    int exit_code = -1;
+    u32 lines = 0u;
+    (void)snprintf(scenario_text, sizeof(scenario_text),
+                   "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n1 level\n"
+                   "20 %s\n40 movie-stop\n80 quit\n", play);
+    memset(&config, 0, sizeof(config));
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_movie_view_scenario");
+    test_tmp(trace_path, sizeof(trace_path), "core_app_movie_view_trace");
+    test_tmp(movie_path, sizeof(movie_path), "core_app_movie_view_xml");
+    file = fopen(scenario_path, "wb");
+    if (!file) return 0u;
+    (void)fputs(scenario_text, file);
+    (void)fclose(file);
+    file = fopen(movie_path, "wb");
+    if (!file) return 0u;
+    (void)fputs(movie_text, file);
+    (void)fclose(file);
+    config.render_mode = CORE_APP_RENDER_RECORD;
+    config.audio_mode = CORE_APP_AUDIO_RECORD;
+    config.fixed_step = true;
+    config.asset_root = CORE_APP_SOURCE_ASSET_DIR;
+    config.scenario_path = scenario_path;
+    config.trace_path = trace_path;
+    config.movie_path = movie_path;
+    if (core_app_run(&config, &exit_code) != BREAK_RUNTIME_OK || exit_code != 0) return 0u;
+    file = fopen(trace_path, "rb");
+    if (!file) return 0u;
+    while (fgets(line, (int)sizeof(line), file)) {
+        unsigned tick = 0u, view = 0u, just = 0u;
+        double x = 0.0, y = 0.0, z = 0.0;
+        const char *m = strstr(line, "event=view ");
+        if (!m || sscanf(m, "event=view tick=%u view=%u eye_x=%lf eye_y=%lf eye_z=%lf"
+                         " just_activated=%u", &tick, &view, &x, &y, &z, &just) != 6) {
+            continue;
+        }
+        if (tick >= 100u) continue;
+        lines++;
+        eye_z[tick] = z;
+        view_id[tick] = view;
+        just_activated[tick] = just;
+    }
+    (void)fclose(file);
+    (void)remove(scenario_path);
+    (void)remove(trace_path);
+    (void)remove(movie_path);
+    return lines;
+}
+
+TEST(movie_view_cuts_to_the_sequence_camera_and_back) {
+    static f64 z[100];
+    static u32 view[100];
+    static u32 just[100];
+    memset(z, 0, sizeof(z));
+    ASSERT_TRUE(movie_view_run("movie-play", z, view, just) > 70u);
+    /* the follow camera sits 10 behind the User, well short of z = 30 */
+    ASSERT_TRUE(z[19] < 10.0);
+    ASSERT_EQ(just[19], 0u);
+    ASSERT_FLOAT_EQ(z[20], 30.0, 1e-5);
+    ASSERT_EQ(just[20], 1u);
+    ASSERT_TRUE(view[20] != view[19]);
+    ASSERT_FLOAT_EQ(z[39], 30.0, 1e-5);
+    /* movie-stop at 40: the director's reset hands the view back */
+    ASSERT_EQ(view[40], view[19]);
+    ASSERT_EQ(just[40], 1u);
+    ASSERT_TRUE(z[40] < 10.0);
+}
+
+TEST(movie_play_blend_ports_blend_the_view_in_and_out) {
+    static f64 z[100];
+    static u32 view[100];
+    static u32 just[100];
+    memset(z, 0, sizeof(z));
+    ASSERT_TRUE(movie_view_run("movie-play 5 10 1", z, view, just) > 70u);
+    /* the first camera frame stays where the follow camera was, then each
+     * frame closes 5 / 60 of the gap */
+    ASSERT_FLOAT_EQ(z[20], z[19], 1e-4);
+    ASSERT_FLOAT_EQ(z[21], z[20] + (30.0 - z[20]) * (5.0 / 60.0), 1e-3);
+    ASSERT_TRUE(z[39] < 30.0 - 1e-3);
+    ASSERT_TRUE(z[39] > z[30]);
+    /* blend-out: the follow view starts at the camera view's last eye */
+    ASSERT_EQ(view[40], view[19]);
+    ASSERT_FLOAT_EQ(z[40], z[39], 1e-4);
+    ASSERT_TRUE(z[45] < z[40]);
+    ASSERT_TRUE(z[45] > 10.0);
+    /* PerformBlendOut 0: the hand-back is a cut to the follow camera (the
+     * copied params keep only what is left of the blend-in offset) */
+    memset(z, 0, sizeof(z));
+    ASSERT_TRUE(movie_view_run("movie-play 5 10 0", z, view, just) > 70u);
+    ASSERT_EQ(view[40], view[19]);
+    ASSERT_TRUE(z[40] < z[39] - 1.0);
+}
+
 static void movie_flag_run(const char *movie_text, f64 *xs, f64 *zs, u32 cap,
                            BreakRuntimeError *out_result, int *out_exit_code) {
     static const char scenario_text[] =
@@ -4432,6 +4563,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(occupancy_steering_keeps_the_chaser_off_the_user);
     RUN_TEST(movie_drives_the_chaser_and_the_camera);
     RUN_TEST(scenario_movie_play_and_stop_control_the_sequence);
+    RUN_TEST(movie_view_cuts_to_the_sequence_camera_and_back);
+    RUN_TEST(movie_play_blend_ports_blend_the_view_in_and_out);
     RUN_TEST(cut_scene_no_ai_stops_the_chaser_while_it_plays);
     RUN_TEST(cut_scene_no_triggers_drops_the_area_enter);
     RUN_TEST(cut_scene_no_world_sounds_mutes_the_world_while_it_plays);

@@ -1,6 +1,7 @@
 #include "core_app_movie.h"
 
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,7 +16,17 @@ struct CoreAppMovie {
     MoviePlayback playback;
     MovieCameraParams camera;
     CoreAppMovieStats stats;
+    /* The reference view system the movie camera is handed to. */
+    MovieViewSystem views;
+    u32 follow_view;
+    Vec3 follow_eye;
+    Vec3 follow_target;
+    u32 last_camera_entity;
+    bool in_cut_scene;
 };
+
+/* The entity the follow view links to; sequence nodes are index + 1. */
+#define CORE_APP_MOVIE_FOLLOW_ENTITY UINT32_MAX
 
 static CoreAppMovieActor actor_for(const char *name) {
     if (strcmp(name, "User") == 0) return CORE_APP_MOVIE_ACTOR_USER;
@@ -128,6 +139,12 @@ BreakRuntimeError core_app_movie_create(const void *bytes, usize size, CoreAppMo
     movie->sequence_set.count = 1u;
     play_hooks = movie_sequence_playback_hooks(&movie->sequence_set);
     movie_playback_init(&movie->playback, &play_hooks);
+    /* The follow view exists before any sequence plays, so a cut
+     * scene's ClearCutsceneViews never removes it. */
+    movie_view_system_init(&movie->views);
+    movie->follow_view = movie_view_system_create_view(&movie->views,
+                                                       CORE_APP_MOVIE_FOLLOW_ENTITY);
+    movie_view_system_set_active_view(&movie->views, movie->follow_view);
     *out = movie;
     return BREAK_RUNTIME_OK;
 }
@@ -146,8 +163,22 @@ static i32 cut_scene_flags(const CoreAppMovie *movie) {
                     MOVIE_SEQUENCE_NO_TRIGGERS);
 }
 
+/* CMovieSystem::SetCameraParams hands the movie camera to the view system
+ * (SetActiveCamera) whenever a node sets it: the camera node does so every
+ * frame while it is the active camera, the director when it picks another
+ * one or resets. Then EndCutScene once the cut scene is no longer playing
+ * (InternalStopSequence ends it after the deactivate reset the camera). */
 static void refresh_stats(CoreAppMovie *movie) {
     movie->stats.playing = movie_playback_is_playing(&movie->playback, 1u);
+    if (movie->camera.camera_entity != 0u || movie->last_camera_entity != 0u) {
+        movie_view_system_set_active_camera(&movie->views, movie->camera.camera_entity,
+                                            movie->camera.fov, movie->camera.just_activated);
+    }
+    movie->last_camera_entity = movie->camera.camera_entity;
+    if (movie->in_cut_scene && !movie->stats.playing) {
+        movie_view_system_end_cut_scene(&movie->views);
+        movie->in_cut_scene = false;
+    }
     movie->stats.camera_entity = movie->camera.camera_entity;
     movie->stats.cut_scene_flags = cut_scene_flags(movie);
 }
@@ -158,6 +189,11 @@ BreakRuntimeError core_app_movie_play(CoreAppMovie *movie) {
     desc = movie_sequence_desc(&movie->loaded.sequence);
     if (!movie_playback_play(&movie->playback, &desc, false, NAN, NAN)) {
         return BREAK_RUNTIME_FAILED;
+    }
+    /* PlaySequence calls BeginCutScene for a CUT_SCENE sequence. */
+    if (movie->loaded.sequence.flags & MOVIE_SEQUENCE_CUT_SCENE) {
+        movie_view_system_begin_cut_scene(&movie->views);
+        movie->in_cut_scene = true;
     }
     refresh_stats(movie);
     return BREAK_RUNTIME_OK;
@@ -228,4 +264,82 @@ void core_app_movie_stats(const CoreAppMovie *movie, CoreAppMovieStats *out) {
     if (!out) return;
     memset(out, 0, sizeof(*out));
     if (movie) *out = movie->stats;
+}
+
+void core_app_movie_set_blend_params(CoreAppMovie *movie, f32 pos_speed, f32 rot_speed,
+                                     bool perform_blend_out) {
+    if (movie) movie_view_system_set_blend_params(&movie->views, pos_speed, rot_speed,
+                                                  perform_blend_out);
+}
+
+/* The rotation turning the camera forward +y onto forward (unit): the
+ * shortest arc, a half turn about x when forward is -y. */
+static MovieQuat look_rotation(Vec3 forward) {
+    const f32 c = forward.e[1];
+    MovieQuat q;
+    if (c < -0.999999f) {
+        q.w = 0.0f;
+        q.x = 1.0f;
+        q.y = 0.0f;
+        q.z = 0.0f;
+        return q;
+    }
+    {
+        /* (+y) x forward = (forward.z, 0, -forward.x) */
+        const f32 s = sqrtf(2.0f * (1.0f + c));
+        q.w = 0.5f * s;
+        q.x = forward.e[2] / s;
+        q.y = 0.0f;
+        q.z = -forward.e[0] / s;
+    }
+    return q;
+}
+
+/* CView::Update's linked entity: the follow view takes the follow camera
+ * and the default field of view (the linked object's UpdateView sets its own),
+ * a camera node's view that node's position and rotation. */
+static bool view_update(void *user, u32 entity_id, MovieViewParams *params) {
+    const CoreAppMovie *movie = (const CoreAppMovie *)user;
+    if (entity_id == CORE_APP_MOVIE_FOLLOW_ENTITY) {
+        Vec3 forward = vec3_sub(movie->follow_target, movie->follow_eye);
+        forward = vec3_len(forward) > 0.0f ? vec3_normalize(forward) : vec3(0.0f, 1.0f, 0.0f);
+        params->position.x = movie->follow_eye.e[0];
+        params->position.y = movie->follow_eye.e[1];
+        params->position.z = movie->follow_eye.e[2];
+        params->rotation = look_rotation(forward);
+        params->fov = 0.0f;
+        return true;
+    }
+    for (u32 i = 0u; i < movie->loaded.sequence.node_count; ++i) {
+        if (movie->loaded.kinds[i] != MOVIE_NODE_CAMERA) continue;
+        if (movie->loaded.cameras[i].entity_id != entity_id) continue;
+        params->position = movie->loaded.cameras[i].entity.pos;
+        params->rotation = movie->loaded.cameras[i].entity.rotate;
+        return true;
+    }
+    return false;
+}
+
+BreakRuntimeError core_app_movie_camera(CoreAppMovie *movie, f32 dt, Vec3 follow_eye,
+                                        Vec3 follow_target, CoreAppMovieCamera *out) {
+    MovieView *view;
+    bool just_activated = false;
+    if (!movie || !out || !(dt >= 0.0f) || !isfinite(dt)) return BREAK_RUNTIME_INVALID;
+    memset(out, 0, sizeof(*out));
+    movie->follow_eye = follow_eye;
+    movie->follow_target = follow_target;
+    (void)movie_view_system_update(&movie->views, dt, view_update, movie, &just_activated);
+    view = movie_view_system_view(&movie->views, movie->views.active_view_id);
+    if (!view) return BREAK_RUNTIME_FAILED;
+    {
+        const MovieQuat r = view->params.rotation;
+        const Quat q = BREAK_AGG(Quat){{r.x, r.y, r.z, r.w}};
+        out->view_id = view->id;
+        out->eye = vec3(view->params.position.x, view->params.position.y,
+                        view->params.position.z);
+        out->forward = vec3_normalize(quat_rotate_vec3(q, vec3(0.0f, 1.0f, 0.0f)));
+        out->fov = view->params.fov;
+        out->just_activated = just_activated;
+    }
+    return BREAK_RUNTIME_OK;
 }

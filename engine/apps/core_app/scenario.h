@@ -32,7 +32,10 @@ typedef enum CoreAppScenarioKind {
     CORE_APP_SCENARIO_PAD_BUTTON,
     /* Relative mouse motion this tick: x = dx, y = dy (|d| <= 100000). */
     CORE_APP_SCENARIO_MOUSE_MOVE,
-    /* Start / stop the --movie sequence (PlaySequence / StopSequence). */
+    /* Start / stop the --movie sequence (PlaySequence / StopSequence).
+     * movie-play may give the PlaySequence node's blend ports: movie_blend
+     * with x = BlendPosSpeed, y = BlendRotSpeed (both in [0, 1000]) and
+     * key_down = PerformBlendOut (0 or 1). */
     CORE_APP_SCENARIO_MOVIE_PLAY,
     CORE_APP_SCENARIO_MOVIE_STOP
 } CoreAppScenarioKind;
@@ -66,6 +69,7 @@ typedef struct CoreAppScenarioEvent {
     u32 axis;
     f32 value;
     u32 flow_key;
+    bool movie_blend;
     char path[CORE_APP_SCENARIO_PATH_CAPACITY];
 } CoreAppScenarioEvent;
 
