@@ -4409,6 +4409,14 @@ static void net_trace_world_stats(CoreAppNetTransport *t) {
              t->world_reliable ? 1 : 0, t->world_stats.reliable_published,
              net_world_reliable_evictions(t), t->world_stats.reliable_backlog_max);
     net_trace(t, line);
+    if (t->world_client_view) {
+        snprintf(line, sizeof(line),
+                 "COREAPPTRACE version=1 event=network_client_view_stats merged=%" PRIu64
+                 " rejected=%" PRIu64 " regranted=%" PRIu64 "\n",
+                 t->world_stats.client_view_merged, t->world_stats.client_view_rejected,
+                 t->world_stats.client_view_regranted);
+        net_trace(t, line);
+    }
 }
 
 static void net_trace_enroll_stats(CoreAppNetTransport *t) {

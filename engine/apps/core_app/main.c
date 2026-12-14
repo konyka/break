@@ -84,6 +84,7 @@ static void print_help(void) {
          "  --prediction\n"
          "  --level-users\n"
          "  --prediction-anonymous\n"
+         "  --world-client-view (each connection writes its own slot's view yaw)\n"
          "  --level-user-interest-radius N (1..1000000)\n"
          "  --interest-cull-fixed-objects\n"
          "  --prediction-interest-same-group\n"
@@ -793,6 +794,9 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
         } else if (strcmp(argv[i], "--interest-cull-fixed-objects") == 0) {
             net_config.interest_cull_fixed_objects = true;
             net_option_seen = true;
+        } else if (strcmp(argv[i], "--world-client-view") == 0) {
+            net_config.world_client_view = true;
+            net_option_seen = true;
         } else if (strcmp(argv[i], "--prediction-anonymous") == 0) {
             net_config.prediction_anonymous = true;
             net_option_seen = true;
@@ -927,7 +931,7 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
             net_config.port_file || net_config.voice_relay ||
             net_config.aspect_replication || net_config.combat ||
             net_config.world_reliable_publish || net_config.prediction ||
-            net_config.prediction_anonymous ||
+            net_config.prediction_anonymous || net_config.world_client_view ||
             net_config.prediction_interest_same_group ||
             net_config.interest_cull_fixed_objects ||
             net_config.identity_directory_file || net_config.identity_directory_shared_file ||
@@ -1001,6 +1005,9 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
     if (net_config.prediction_anonymous &&
         (!net_config.world_replication || !net_config.prediction))
         return cli_error("--prediction-anonymous requires --world-replication and --prediction");
+    if (net_config.world_client_view &&
+        (!net_config.world_replication || !net_config.prediction))
+        return cli_error("--world-client-view requires --world-replication and --prediction");
     if (net_config.level_users && !remote_endpoint &&
         (!net_config.world_replication || !net_config.prediction))
         return cli_error("--level-users requires --world-replication and --prediction");

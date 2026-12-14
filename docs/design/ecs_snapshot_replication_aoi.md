@@ -713,4 +713,6 @@ core_app 的接线见 `docs/design/core_app_integration.md` 2026-11-27「可靠�
 
 测试 `client_view_merges_only_the_connections_own_slot` 先编译失败为 RED：自己的槽合并；别人的槽不变；另一个连接写自己的槽也能合并；换关卡后两个连接都被重新授予（`client_view_regranted = 2 × level_rebaselines`）并能继续写；关闭后入站 World 消失、授予被撤销，而另一个连接的授予保留。`test_core_app_net_transport` 172/172，net_transport/core_app_network/remote/prediction/level_user/world 相关 90/90。变异：不授予、授予全部槽、关闭不撤销、换关卡不重新授予、不调用合并均 RED。
 
-仍未完成：`--world-client-view` 命令行开关、客户端经真实 TLS 发送组件 19 的 BRWD、两进程回路。
+命令行：`core_app --network --world-replication --prediction --world-client-view` 打开该功能；缺 `--network` 报 "network options require --network"，缺另两项报 "--world-client-view requires --world-replication and --prediction"，`--connect` 客户端不接受它（`test_core_app_target_contract` 覆盖三种拒绝与 `--help` 列出）。打开时每次 world stats 之后追加一行 `event=network_client_view_stats merged=… rejected=… regranted=…`。
+
+仍未完成：客户端经真实 TLS 发送组件 19 的 BRWD、两进程回路。

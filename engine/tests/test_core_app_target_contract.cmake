@@ -394,6 +394,19 @@ if(NETWORK_ENABLED AND NETWORK_TRANSPORT)
     if(NOT help_out MATCHES "--prediction-anonymous")
         record_error("help does not list --prediction-anonymous: ${help_out}")
     endif()
+    expect_exit(world_client_view_without_network 2 --world-client-view)
+    expect_last_error(world_client_view_without_network "network options require --network")
+    expect_exit(world_client_view_without_options 2 ${interest_network}
+        --world-client-view)
+    expect_last_error(world_client_view_without_options
+        "--world-client-view requires --world-replication and --prediction")
+    expect_exit(world_client_view_without_prediction 2 ${interest_network}
+        --world-replication --world-client-view)
+    expect_last_error(world_client_view_without_prediction
+        "--world-client-view requires --world-replication and --prediction")
+    if(NOT help_out MATCHES "--world-client-view")
+        record_error("help does not list --world-client-view: ${help_out}")
+    endif()
     expect_exit(level_user_interest_without_network 2 --level-user-interest-radius 5)
     expect_last_error(level_user_interest_without_network "network options require --network")
     expect_exit(level_user_interest_without_level_users 2 ${interest_network}
