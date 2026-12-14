@@ -228,7 +228,7 @@ core_app 不再每帧直接在序列相机与跟随相机之间二选一，而�
 - ASan+UBSan：`test_core_app_movie` 9/9、`test_core_app_runtime` 116/116。
 - 真实 CLI（record 模式）：`movie-play 5 10 1` 在第 20 tick 切到视图 1001 且眼点不动，第 21 tick 眼点 z 从 -10 到 -6.67，第 40 tick 回到视图 1000 且眼点保持 z≈22.34，第 45 tick 为 10.93。
 
-尚未做：视图系统的近裁面设置、多序列同时播放时的过场计数。GPU 实拍见第十六步，震屏见第十七步。
+尚未做：多序列同时播放时的过场计数。GPU 实拍见第十六步，震屏见第十七步，视锥见第二十步。
 
 ## 17. 第十六步：真实设备上核对相机交接（2026-12-15 交付）
 
@@ -288,5 +288,13 @@ core_app 尚未调用视图震屏：参考里触发它的是流图节点（`Flow
 - core_app：相机节点的 `post_effect` 写入 `CoreAppMovieStats` 的 `dof_active`、`dof_focus_distance`、`dof_focus_range`、`dof_blur_amount`，当前电影相机的焦点实体写入 `focus_entity`（序列内节点的 id）。core_app 的渲染没有景深通道（景深只在 `main.c` 的旧渲染路径里），所以这些值目前到此为止，不影响画面。
 
 测试（先因字段不存在编译失败或断言失败为 RED）：`test_movie_camera_node` 12/12（是电影相机时的四个后处理参数及其按时间插值的值，没有轨道时只写 0，不是相机时不写；焦点键按时间、单帧只认恰好的键、复位、空名与未知名清零）；`test_movie_xml` 6/6（两条轨道与 `DepthOfField` 属性读入，子轨道不是 3 个、实体节点上的两条轨道被拒绝）；`test_movie_sequence` 7/7（序列推进焦点轨道，停止时复位）；`test_core_app_movie` 11/11（第二次推进时相机已被导演选中才写景深，焦点在 0.5 s 指向 Chaser 节点，换到无景深轨道的相机后 `dof_active` 为 0）。变异 17 项全部判红，其中“模糊量取时间 0”“焦点不先清零”首轮未被抓到，补了按时间变化的模糊量与空名键后判红；“单帧也换焦点”首轮变异文本不能编译，重写后判红。ASan+UBSan 下四个测试全部通过。
+
+## 21. 第二十步：视图的视锥（2026-12-15 交付，未接入 core_app）
+
+参考 `CView::Update`（`View.cpp:99`）在混合之后给视图相机设视锥：FOV 小于 0.001 时用 `DEFAULT_FOV`（75°，`Cry_Camera.h`），视图参数的 `nearplane` 大于 0.01 时用它，否则用 `cl_camera_nearz`（默认 `DEFAULT_NEAR` 0.25），远平面为 3D 引擎的最远视距。Break 在 `MovieViewParams` 加 `nearplane`，视图记录本次更新设下的 `camera_fov`、`camera_near`、`camera_far`；`movie_view_system_set_default_near` 对应 `cl_camera_nearz`，`movie_view_system_set_max_view_distance` 对应 `GetMaxViewDistance`（未设置时取 `DEFAULT_FAR` 1024）。实体消失的那次更新不改视锥。
+
+测试 `test_movie_view` 26/26（新增一项先因字段不存在编译失败）：两个阈值的两侧（FOV 0.0009 与 0.001，近平面 0.01 与 0.011）、默认值、设置默认近平面与远距离、实体消失时不变。变异 6 项判红（近平面阈值改为 0、FOV 阈值含等号、默认 FOV 60°、默认近平面 0.1、默认远距离 1000、不设远平面）。ASan+UBSan 26/26。
+
+core_app 的投影仍是自己的（FOV 默认 1 弧度、近 0.1、远 200，只在序列相机给出 FOV 时替换 FOV）。改成参考的 75° 与 0.25 会改变所有关卡画面，不只是过场，所以本步不接入，留待单独评估。
 
 每一步交付时在本文档追加实际的测试与变异结果。

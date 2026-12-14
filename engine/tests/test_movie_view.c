@@ -671,6 +671,64 @@ TEST(shake_rotation_applies_in_the_view_frame) {
     }
 }
 
+static bool gone_update(void *user, u32 entity_id, MovieViewParams *params) {
+    (void)user;
+    (void)entity_id;
+    params->fov = 2.0f;
+    return false;
+}
+
+/* CView::Update's frustum: a field of view below 0.001 is DEFAULT_FOV
+ * (75 degrees), a near plane above 0.01 is the view's own, otherwise the
+ * cl_camera_nearz default (DEFAULT_NEAR 0.25); the far plane is the host's
+ * max view distance. An update that fails leaves the frustum alone. */
+static f32 g_fov, g_near;
+static bool lens_update(void *user, u32 entity_id, MovieViewParams *params) {
+    (void)user;
+    (void)entity_id;
+    params->fov = g_fov;
+    params->nearplane = g_near;
+    return true;
+}
+
+TEST(the_view_frustum_follows_the_reference_defaults) {
+    MovieViewSystem vs;
+    MovieView *view;
+    u32 id;
+    movie_view_system_init(&vs);
+    ASSERT_FLOAT_EQ(vs.default_near, 0.25f, 0.0);
+    ASSERT_FLOAT_EQ(vs.max_view_distance, 1024.0f, 0.0);
+    id = movie_view_system_create_view(&vs, 1u);
+    movie_view_system_set_active_view(&vs, id);
+    view = movie_view_system_view(&vs, id);
+    g_fov = 0.0f;
+    g_near = 0.0f;
+    ASSERT_TRUE(movie_view_system_update(&vs, 0.1f, lens_update, NULL, NULL));
+    ASSERT_FLOAT_EQ(view->camera_fov, 75.0f * 3.14159265f / 180.0f, 1e-6);
+    ASSERT_FLOAT_EQ(view->camera_near, 0.25f, 0.0);
+    ASSERT_FLOAT_EQ(view->camera_far, 1024.0f, 0.0);
+    g_fov = 0.0009f;
+    g_near = 0.01f;
+    ASSERT_TRUE(movie_view_system_update(&vs, 0.1f, lens_update, NULL, NULL));
+    ASSERT_FLOAT_EQ(view->camera_fov, 75.0f * 3.14159265f / 180.0f, 1e-6);
+    ASSERT_FLOAT_EQ(view->camera_near, 0.25f, 0.0);
+    g_fov = 0.001f;
+    g_near = 0.011f;
+    ASSERT_TRUE(movie_view_system_update(&vs, 0.1f, lens_update, NULL, NULL));
+    ASSERT_FLOAT_EQ(view->camera_fov, 0.001f, 0.0);
+    ASSERT_FLOAT_EQ(view->camera_near, 0.011f, 0.0);
+    movie_view_system_set_default_near(&vs, 0.5f);
+    movie_view_system_set_max_view_distance(&vs, 300.0f);
+    g_fov = 1.2f;
+    g_near = 0.0f;
+    ASSERT_TRUE(movie_view_system_update(&vs, 0.1f, lens_update, NULL, NULL));
+    ASSERT_FLOAT_EQ(view->camera_fov, 1.2f, 0.0);
+    ASSERT_FLOAT_EQ(view->camera_near, 0.5f, 0.0);
+    ASSERT_FLOAT_EQ(view->camera_far, 300.0f, 0.0);
+    ASSERT_FALSE(movie_view_system_update(&vs, 0.1f, gone_update, NULL, NULL));
+    ASSERT_FLOAT_EQ(view->camera_fov, 1.2f, 0.0);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(params_start_like_the_reference_constructor);
     RUN_TEST(blend_from_starts_at_the_old_view_and_closes_the_gap);
@@ -697,4 +755,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(final_damping_halves_the_rotation_at_a_tenth_of_a_second);
     RUN_TEST(a_long_frame_does_not_overshoot_the_goal);
     RUN_TEST(shake_rotation_applies_in_the_view_frame);
+    RUN_TEST(the_view_frustum_follows_the_reference_defaults);
 TEST_MAIN_END()

@@ -18,6 +18,7 @@ typedef struct MovieViewParams {
     MovieVec3 position;
     MovieQuat rotation;
     f32 fov; /* radians; 0 = the default */
+    f32 nearplane; /* custom near clipping plane; 0 = cl_camera_nearz */
     u8 view_id;
     bool blend;
     f32 blend_pos_speed;
@@ -103,6 +104,11 @@ typedef struct MovieView {
     MovieViewParams params;
     MovieViewShake shakes[MOVIE_VIEW_MAX_SHAKES];
     u32 shake_count;
+    /* The frustum the last update set on the view's camera
+     * (m_camera.SetFrustum): field of view in radians, near and far. */
+    f32 camera_fov;
+    f32 camera_near;
+    f32 camera_far;
 } MovieView;
 
 typedef struct MovieViewSystem {
@@ -122,12 +128,20 @@ typedef struct MovieViewSystem {
     /* c_shakeMult (1 by default) and the generator the shakes draw from. */
     f32 shake_mult;
     MovieRandom random; /* the reference module generator */
+    /* cl_camera_nearz (DEFAULT_NEAR 0.25) and the 3D engine's max view
+     * distance (DEFAULT_FAR 1024 until the host sets it). */
+    f32 default_near;
+    f32 max_view_distance;
 } MovieViewSystem;
 
 /* Seeded 5489 (the CMTRand_int32 default), shake multiplier 1. */
 void movie_view_system_init(MovieViewSystem *vs);
 /* ESYSTEM_EVENT_RANDOM_SEED: g_random_generator.seed(seed). */
 void movie_view_system_seed(MovieViewSystem *vs, u32 seed);
+/* cl_camera_nearz */
+void movie_view_system_set_default_near(MovieViewSystem *vs, f32 near_z);
+/* GetMaxViewDistance, the far plane of every view. */
+void movie_view_system_set_max_view_distance(MovieViewSystem *vs, f32 distance);
 /* The c_shakeMult CVar, read when a shake is set. */
 void movie_view_system_set_shake_mult(MovieViewSystem *vs, f32 mult);
 /* CreateView linked to entity_id; a view created during a cut scene is
@@ -167,7 +181,9 @@ void movie_view_reset_shaking(MovieViewSystem *vs, u32 view_id);
 
 /* CViewSystem::Update for the active view (the others are not updated):
  * SaveLast, ProcessShaking, the update callback, UpdateBlending, then the
- * shake applied (rotation * shake, position + shift). out_just_activated gets the
+ * frustum (a field of view below 0.001 is DEFAULT_FOV, 75 degrees; a near
+ * plane of 0.01 or less is the default near) and the shake applied
+ * (rotation * shake, position + shift). out_just_activated gets the
  * flag the camera receives this frame, which is then cleared. false when no
  * view is active or its entity is gone. */
 bool movie_view_system_update(MovieViewSystem *vs, f32 frame_time, MovieViewUpdateFn update,

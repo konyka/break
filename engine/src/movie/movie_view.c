@@ -387,7 +387,15 @@ void movie_view_system_init(MovieViewSystem *vs) {
     memset(vs, 0, sizeof(*vs));
     vs->next_view_id = MOVIE_VIEW_FIRST_ID;
     vs->shake_mult = 1.0f;
+    vs->default_near = 0.25f;
+    vs->max_view_distance = 1024.0f;
     movie_view_system_seed(vs, 5489u);
+}
+
+void movie_view_system_set_default_near(MovieViewSystem *vs, f32 near_z) { vs->default_near = near_z; }
+
+void movie_view_system_set_max_view_distance(MovieViewSystem *vs, f32 distance) {
+    vs->max_view_distance = distance;
 }
 
 void movie_view_system_set_shake_mult(MovieViewSystem *vs, f32 mult) { vs->shake_mult = mult; }
@@ -535,6 +543,12 @@ bool movie_view_system_update(MovieViewSystem *vs, f32 frame_time, MovieViewUpda
             vq_rotate(view->params.rotation, view->params.current_shake_shift);
         if (update(user, view->entity_id, &view->params)) {
             movie_view_params_update_blending(&view->params, frame_time);
+            view->camera_near =
+                view->params.nearplane > 0.01f ? view->params.nearplane : vs->default_near;
+            view->camera_far = vs->max_view_distance;
+            view->camera_fov = view->params.fov < 0.001f
+                                   ? 75.0f * 3.14159265358979323846f / 180.0f
+                                   : view->params.fov;
             view->params.rotation =
                 vq_normalize_safe(vq_mul(view->params.rotation, view->params.current_shake_quat));
             view->params.position.x += view->params.current_shake_shift.x;
