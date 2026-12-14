@@ -57,6 +57,7 @@ struct CoreAppRemoteClient {
     PhysicsReplayContextWorld *move_context_world;
     CoreAppCharacterPredictionStepContext move_step;
     BreakPrediction *predictor;
+    u64 predict_confirmed_step;
     u64 move_context_level;
     u32 move_pending;
     u8 move_inputs[CORE_APP_LEVEL_USERS_MAX][CORE_APP_PREDICTION_INPUT_BYTES];
@@ -630,7 +631,7 @@ static void remote_predict_input(CoreAppRemoteClient *client, u64 tick, const u8
 /* The first matched BRPS state starts the predictor at its tick, with the
  * still pending inputs predicted on top; later ones reconcile it. */
 static BreakRuntimeError remote_predict_snapshot(CoreAppRemoteClient *client, u64 tick,
-                                                 const u8 *state) {
+                                                 u64 sim_step, const u8 *state) {
     if (!client->predictor) {
         BreakPredictionConfig config;
         memset(&config, 0, sizeof(config));
@@ -647,6 +648,7 @@ static BreakRuntimeError remote_predict_snapshot(CoreAppRemoteClient *client, u6
         if (break_prediction_create(&config, &client->predictor) != BREAK_PREDICTION_OK) {
             return BREAK_RUNTIME_OOM;
         }
+        client->predict_confirmed_step = sim_step;
         remote_predict_present(client);
         for (u32 i = 0u; i < client->move_pending; ++i) {
             remote_predict_input(client, client->move_first_tick + i, client->move_inputs[i]);
@@ -664,6 +666,11 @@ static BreakRuntimeError remote_predict_snapshot(CoreAppRemoteClient *client, u6
     }
     {
         BreakPredictionReconcile report;
+        const u64 confirmed = break_prediction_confirmed_tick(client->predictor);
+        /* The server stepped once per acknowledged input and no more: the
+         * prediction ran the same steps, so it must match exactly. */
+        const bool aligned = tick > confirmed && sim_step > client->predict_confirmed_step &&
+                             sim_step - client->predict_confirmed_step == tick - confirmed;
         BreakPredictionResult reconciled =
             break_prediction_reconcile(client->predictor, tick, state, &report);
         if (reconciled == BREAK_PREDICTION_STALE) return BREAK_RUNTIME_OK;
@@ -673,6 +680,11 @@ static BreakRuntimeError remote_predict_snapshot(CoreAppRemoteClient *client, u6
         }
         client->stats.predict_reconciles++;
         client->stats.predict_corrections += report.mispredicted ? 1u : 0u;
+        client->predict_confirmed_step = sim_step;
+        if (aligned) {
+            client->stats.predict_aligned++;
+            client->stats.predict_aligned_mispredicted += report.mispredicted ? 1u : 0u;
+        }
         client->stats.predict_replayed += report.replayed;
         if (break_prediction_pending_count(client->predictor) == 0u &&
             memcmp(break_prediction_predicted_state(client->predictor), state,
@@ -718,7 +730,8 @@ static BreakRuntimeError remote_move_snapshot(CoreAppRemoteClient *client,
                                            character.collision_context_fingerprint, &matched);
         if (result != BREAK_RUNTIME_OK) return result;
         if (matched) {
-            result = remote_predict_snapshot(client, snapshot.tick, snapshot.state);
+            result = remote_predict_snapshot(client, snapshot.tick, snapshot.sim_step,
+                                             snapshot.state);
             if (result != BREAK_RUNTIME_OK) return result;
         }
     }
@@ -1881,6 +1894,7 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             " move_context_pending=%llu predict_valid=%u predict_inputs=%llu"
             " predict_reconciles=%llu predict_corrections=%llu predict_replayed=%llu"
             " predict_converged=%llu predict_failures=%llu predict_deferred=%llu"
+            " predict_aligned=%llu predict_aligned_mispredicted=%llu"
             " predict_x=%.9g\n",
             (unsigned long long)client->stats.session_id,
             (unsigned long long)client->stats.level_generation,
@@ -1954,6 +1968,8 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             (unsigned long long)client->stats.predict_converged,
             (unsigned long long)client->stats.predict_failures,
             (unsigned long long)client->stats.predict_deferred,
+            (unsigned long long)client->stats.predict_aligned,
+            (unsigned long long)client->stats.predict_aligned_mispredicted,
             (double)client->stats.predict_x) < 0 &&
         result == BREAK_RUNTIME_OK) {
         result = BREAK_RUNTIME_FAILED;

@@ -129,7 +129,7 @@ endif()
 # contexts: every movement input it produced is predicted, every matched
 # BRPS reconciles it, and a state republished for an already confirmed tick
 # is deferred while inputs pend instead of replaying them again.
-string(REGEX MATCH "predict_valid=1 predict_inputs=([1-9][0-9]*) predict_reconciles=([1-9][0-9]*) predict_corrections=([0-9]+) predict_replayed=([0-9]+) predict_converged=[0-9]+ predict_failures=0 predict_deferred=([0-9]+) predict_x=([-0-9.e+]+)"
+string(REGEX MATCH "predict_valid=1 predict_inputs=([1-9][0-9]*) predict_reconciles=([1-9][0-9]*) predict_corrections=([0-9]+) predict_replayed=([0-9]+) predict_converged=[0-9]+ predict_failures=0 predict_deferred=([0-9]+) predict_aligned=([1-9][0-9]*) predict_aligned_mispredicted=([0-9]+) predict_x=([-0-9.e+]+)"
     client_predict "${production_trace}")
 if(client_predict STREQUAL "")
     message(FATAL_ERROR "level user move: no local character prediction\n${production_trace}")
@@ -137,7 +137,15 @@ endif()
 set(predict_inputs "${CMAKE_MATCH_1}")
 set(predict_reconciles "${CMAKE_MATCH_2}")
 set(predict_deferred "${CMAKE_MATCH_5}")
-set(predict_x "${CMAKE_MATCH_6}")
+set(predict_aligned "${CMAKE_MATCH_6}")
+set(predict_aligned_mispredicted "${CMAKE_MATCH_7}")
+set(predict_x "${CMAKE_MATCH_8}")
+# When the server took exactly one simulation step per acknowledged input
+# (BRPS sim_step), the client ran the same steps on the same collision
+# context, so the prediction must match the server byte for byte.
+if(NOT predict_aligned_mispredicted EQUAL 0)
+    message(FATAL_ERROR "level user move: ${predict_aligned_mispredicted} of ${predict_aligned} step-aligned reconciles mispredicted")
+endif()
 if(NOT predict_inputs EQUAL last_tick)
     message(FATAL_ERROR "level user move: predicted ${predict_inputs} of ${last_tick} inputs")
 endif()
@@ -147,4 +155,4 @@ endif()
 if(NOT predict_x GREATER 5)
     message(FATAL_ERROR "level user move: the predicted x ${predict_x} did not follow the strafe")
 endif()
-message(STATUS "production level-user movement: strafes=${strafe_count} applied=${server_applied} acked=${acked_tick} x ${first_x} -> ${last_x} client_x=${client_x} contexts_matched=${context_matched} predicted=${predict_inputs} reconciles=${predict_reconciles} deferred=${predict_deferred} predict_x=${predict_x}")
+message(STATUS "production level-user movement: strafes=${strafe_count} applied=${server_applied} acked=${acked_tick} x ${first_x} -> ${last_x} client_x=${client_x} contexts_matched=${context_matched} predicted=${predict_inputs} reconciles=${predict_reconciles} deferred=${predict_deferred} aligned=${predict_aligned} predict_x=${predict_x}")

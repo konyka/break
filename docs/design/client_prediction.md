@@ -335,3 +335,11 @@
 测试：`stepped_snapshot_carries_the_simulation_step`（`test_break_prediction_session` 10/10）先编译失败为 RED；`level_users_character_snapshots_follow_committed_ticks` 现在要求每个角色快照为版本 2 长度、`sim_step` 等于槽的步数，并新增一个空闲帧：同一个已提交 tick 重发时 `sim_step` 从 3 变成 4。实现前该用例 RED，实现后 `test_core_app_net_transport` 171/171。把 `sim_step` 写成已提交 tick 的变异 RED。
 
 两个客户端都用共享解码器，版本 2 透明可解；prediction/level-user/remote/core_app network/transport 相关 72/72。客户端还没有使用 `sim_step`，回路的 `predict_converged` 仍为 0，这是第 4 步。
+
+### 后续：客户端按模拟步核对预测（2026-12-14，第 4 步的前半）
+
+远端客户端从每个 BRPS 读出 `sim_step`，记下上一次校正时的值。一次校正如果确认了 n 个输入、而服务端在这期间正好也只走了 n 步（`sim_step` 差等于 tick 差），说明这段时间里没有空闲帧，客户端与服务端在同一个碰撞上下文上执行了完全相同的步，预测必须逐字节一致。这类校正计入 `predict_aligned`，其中仍判为预测错误的计入 `predict_aligned_mispredicted`。
+
+回路断言 `predict_aligned >= 1` 且 `predict_aligned_mispredicted = 0`。连续 5 次通过，`predict_aligned` 为 168–182（总校正约 190–200）。变异：客户端预测把横移量减半（`ax / 16`）后 131 次对齐校正中 82 次判错，回路 RED。
+
+剩下的 25–27 次预测错误全部发生在客户端窗口满（8 个未确认输入）而停止产生输入、服务端继续用最近输入推进的空闲帧之后。要让这部分也收敛，客户端需要在预测里插入同样数量的“重复最近输入”步，这需要 `BreakPrediction` 支持预测步与输入 tick 不一一对应，是第 4 步的后半。`predict_converged` 仍为 0。

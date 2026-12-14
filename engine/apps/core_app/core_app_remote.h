@@ -120,6 +120,11 @@ typedef struct CoreAppRemoteStats {
     u64 predict_converged;
     u64 predict_failures;
     u64 predict_deferred; /* same-tick snapshots skipped while inputs pend */
+    /* reconciles where the server's simulation steps since the last one
+     * equal the inputs they acknowledged (no idle frame in between), and
+     * how many of those still mispredicted; the latter must stay 0 */
+    u64 predict_aligned;
+    u64 predict_aligned_mispredicted;
     f32 predict_x;
 } CoreAppRemoteStats;
 
