@@ -199,6 +199,98 @@ TEST(a_snapshot_has_the_documented_layout_and_round_trips) {
     ASSERT_TRUE(snap.state == buf + 20u);
 }
 
+/* A snapshot that also carries the server's simulation step count: payload
+ * version 2, a u64 sim_step after the tick, 28-byte header. */
+TEST(a_stepped_snapshot_has_the_documented_layout_and_round_trips) {
+    Body s = {0x0a0b0c0d, 7};
+    u8 buf[64];
+    usize len = 0u;
+    BreakPredictionSnapshot snap;
+    ASSERT_EQ(break_prediction_wire_encode_snapshot_steps(5u, 0x0102030405060708ull, &s,
+                                                          (u32)sizeof s, buf, sizeof buf, &len),
+              BREAK_PREDICTION_OK);
+    ASSERT_EQ(len, (usize)BREAK_PREDICTION_WIRE_STEPPED_SNAPSHOT_SIZE(8u));
+    ASSERT_EQ(len, 36u);
+    ASSERT_EQ(memcmp(buf, "BRPS", 4u), 0);
+    ASSERT_EQ(buf[4], 2u);
+    ASSERT_EQ(buf[5], 0u);
+    ASSERT_EQ(buf[8], 5u);
+    ASSERT_EQ(buf[16], 0x08u);
+    ASSERT_EQ(buf[23], 0x01u);
+    ASSERT_EQ(buf[24], 8u);
+    ASSERT_EQ(break_prediction_wire_decode_snapshot(buf, len, 8u, &snap), BREAK_PREDICTION_OK);
+    ASSERT_EQ(snap.tick, 5u);
+    ASSERT_EQ(snap.sim_step, 0x0102030405060708ull);
+    ASSERT_EQ(snap.state_size, 8u);
+    ASSERT_TRUE(snap.state == buf + 28u);
+    ASSERT_EQ(memcmp(snap.state, &s, sizeof s), 0);
+
+    /* A version-1 snapshot still decodes, with sim_step 0. */
+    ASSERT_EQ(break_prediction_wire_encode_snapshot(5u, &s, (u32)sizeof s, buf, sizeof buf, &len),
+              BREAK_PREDICTION_OK);
+    memset(&snap, 0xAB, sizeof snap);
+    ASSERT_EQ(break_prediction_wire_decode_snapshot(buf, len, 8u, &snap), BREAK_PREDICTION_OK);
+    ASSERT_EQ(snap.sim_step, 0u);
+    ASSERT_EQ(snap.tick, 5u);
+
+    /* Size reporting and a short buffer, like the version-1 encoder. */
+    ASSERT_EQ(break_prediction_wire_encode_snapshot_steps(5u, 1u, &s, (u32)sizeof s, NULL, 0u, &len),
+              BREAK_PREDICTION_FULL);
+    ASSERT_EQ(len, 36u);
+    ASSERT_EQ(break_prediction_wire_encode_snapshot_steps(5u, 1u, &s, (u32)sizeof s, buf, 35u, &len),
+              BREAK_PREDICTION_FULL);
+    ASSERT_EQ(break_prediction_wire_encode_snapshot_steps(5u, 1u, NULL, 8u, buf, sizeof buf, &len),
+              BREAK_PREDICTION_INVALID);
+    ASSERT_EQ(len, 0u);
+}
+
+/* Every malformed version-2 shape is INVALID with a zeroed output: a
+ * truncation, a trailing byte, a size field that disagrees, a non-zero
+ * reserved byte, an unknown version and a version-1 length with version 2. */
+TEST(malformed_stepped_snapshots_are_rejected) {
+    Body s = {1, 2};
+    u8 good[64], bad[64];
+    usize len = 0u;
+    BreakPredictionSnapshot snap;
+    ASSERT_EQ(break_prediction_wire_encode_snapshot_steps(3u, 4u, &s, (u32)sizeof s, good,
+                                                          sizeof good, &len),
+              BREAK_PREDICTION_OK);
+#define REJECT2(buf_, len_)                                                                    \
+    do {                                                                                       \
+        memset(&snap, 0xAB, sizeof snap);                                                      \
+        ASSERT_EQ(break_prediction_wire_decode_snapshot((buf_), (len_), 8u, &snap),            \
+                  BREAK_PREDICTION_INVALID);                                                   \
+        ASSERT_TRUE(snap.tick == 0u && snap.sim_step == 0u && snap.state_size == 0u &&         \
+                    snap.state == NULL);                                                       \
+    } while (0)
+    for (usize cut = 0u; cut < len; ++cut) REJECT2(good, cut);
+    memcpy(bad, good, len);
+    bad[len] = 0u;
+    REJECT2(bad, len + 1u);
+    memcpy(bad, good, len);
+    bad[24] = 9u;
+    REJECT2(bad, len);
+    memcpy(bad, good, len);
+    bad[5] = 1u;
+    REJECT2(bad, len);
+    memcpy(bad, good, len);
+    bad[6] = 1u;
+    REJECT2(bad, len);
+    memcpy(bad, good, len);
+    bad[4] = 3u;
+    REJECT2(bad, len);
+    memcpy(bad, good, len);
+    bad[4] = 0u;
+    REJECT2(bad, len);
+    /* Version 2 at the version-1 length (20 + state) is not a valid encoding. */
+    memcpy(bad, good, len);
+    REJECT2(bad, BREAK_PREDICTION_WIRE_SNAPSHOT_SIZE(8u));
+    memcpy(bad, good, len);
+    bad[4] = 1u;
+    REJECT2(bad, len);
+#undef REJECT2
+}
+
 static bool batch_is_zero(const BreakPredictionInputBatch *b) {
     return b->first_tick == 0u && b->count == 0u && b->input_size == 0u && b->inputs == NULL;
 }
@@ -604,6 +696,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(a_snapshot_has_the_documented_layout_and_round_trips);
     RUN_TEST(malformed_input_batches_are_rejected);
     RUN_TEST(malformed_snapshots_are_rejected);
+    RUN_TEST(a_stepped_snapshot_has_the_documented_layout_and_round_trips);
+    RUN_TEST(malformed_stepped_snapshots_are_rejected);
     RUN_TEST(the_inbox_applies_each_input_once_and_in_order);
     RUN_TEST(the_inbox_waits_at_a_gap_and_stops_where_apply_refuses);
     RUN_TEST(a_lossy_loop_converges_to_the_server_state);

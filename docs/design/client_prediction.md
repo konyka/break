@@ -321,3 +321,9 @@
 `core_app_level_users_apply` 现在为每个槽保存最近一次消费的输入（`last_ax/last_ay`），不带 `HAS_INPUT` 的意图沿用它，加入时为零；每次 `character_update()` 后 `steps` 加 1，加入时清零。`CoreAppLevelUserEvents.applied` 仍是原样的意图（录制文件写的就是它，回放不变），实际使用的输入放在新的 `stepped_ax/stepped_ay`，`event=level_user` trace 打印的是后者。
 
 新测试 `level_users_idle_frames_reuse_the_last_input`、`level_users_rejoin_resets_steps_and_last_input` 先编译失败为 RED，实现后 `test_core_app_runtime` 104/104；level-user、prediction、core_app network/transport/runtime/remote/lifecycle 相关 85/85。回路中的 `predict_converged` 仍为 0，因为客户端还没有补上空闲步，这是第 2–4 步（BRPS v2 携带模拟步、服务端发送、客户端补步）。
+
+### 后续：带模拟步的 BRPS（2026-12-14，第 2 步）
+
+`break_prediction_wire_encode_snapshot_steps(tick, sim_step, ...)` 编码负载版本 2 的 BRPS：`"BRPS" | u8 2 | u8 0 | u16 0 | u64 tick | u64 sim_step | u32 state_size | state`，头 28 字节。`sim_step` 是服务端对该状态执行的模拟步数，包括没有新输入的步。`break_prediction_wire_decode_snapshot` 同时接受版本 1 与版本 2，`BreakPredictionSnapshot` 新增 `sim_step`，版本 1 解码为 0。envelope 的协议版本对两种负载都保持 `BREAK_PREDICTION_WIRE_VERSION`（BRPI 仍是版本 1），所以不需要新的消息 id。
+
+两种版本都只接受一种编码：截断、尾随字节、长度字段不符、保留位非零、未知版本、版本 2 用版本 1 的长度、版本 1 用版本 2 的长度均为 INVALID，输出清零。新测试 `a_stepped_snapshot_has_the_documented_layout_and_round_trips`、`malformed_stepped_snapshots_are_rejected` 先编译失败为 RED，`test_break_prediction_wire` 13/13，prediction/level-user/remote 相关 41/41。四项变异（`sim_step` 从 tick 偏移读、长度字段偏移固定为版本 1、编码写 tick 代替 `sim_step`、不查保留位）均 RED。服务端发送与客户端补步是第 3、4 步。

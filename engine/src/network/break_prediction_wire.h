@@ -15,6 +15,16 @@
  * `tick` is the last input tick the server applied; the client passes it
  * with the state to break_prediction_reconcile.
  *
+ * Stepped snapshot (server -> client), the same message with payload
+ * version 2:
+ *   "BRPS" | u8 version = 2 | u8 reserved = 0 | u16 reserved = 0
+ *   | u64 tick | u64 sim_step | u32 state_size | state_size bytes.
+ * `sim_step` counts the server's simulation steps of this state since it
+ * started, including steps without a new input, so a client can step the
+ * frames in between too. decode_snapshot accepts both versions; a
+ * version-1 snapshot decodes with sim_step 0. The envelope protocol version
+ * stays BREAK_PREDICTION_WIRE_VERSION for both.
+ *
  * Decoders accept exactly one encoding: wrong magic or version, a non-zero
  * reserved field, a size other than the receiver's configured size, a count
  * of 0 or above the limit, a batch larger than
@@ -48,6 +58,10 @@ extern "C" {
     (BREAK_PREDICTION_WIRE_INPUT_HEADER + (count) * (input_size))
 #define BREAK_PREDICTION_WIRE_SNAPSHOT_SIZE(state_size) \
     (BREAK_PREDICTION_WIRE_SNAPSHOT_HEADER + (state_size))
+#define BREAK_PREDICTION_WIRE_STEPPED_SNAPSHOT_VERSION 2u
+#define BREAK_PREDICTION_WIRE_STEPPED_SNAPSHOT_HEADER 28u
+#define BREAK_PREDICTION_WIRE_STEPPED_SNAPSHOT_SIZE(state_size) \
+    (BREAK_PREDICTION_WIRE_STEPPED_SNAPSHOT_HEADER + (state_size))
 
 typedef struct BreakPredictionInputBatch {
     u64 first_tick;
@@ -58,6 +72,7 @@ typedef struct BreakPredictionInputBatch {
 
 typedef struct BreakPredictionSnapshot {
     u64 tick;
+    u64 sim_step; /* 0 for a version-1 snapshot */
     u32 state_size;
     const u8 *state;
 } BreakPredictionSnapshot;
@@ -92,6 +107,13 @@ BreakPredictionResult break_prediction_wire_decode_inputs(const u8 *in, usize le
 BreakPredictionResult break_prediction_wire_encode_snapshot(u64 tick, const void *state,
                                                             u32 state_size, u8 *out,
                                                             usize capacity, usize *out_len);
+
+/* The version-2 snapshot; sizes and errors as encode_snapshot. */
+BreakPredictionResult break_prediction_wire_encode_snapshot_steps(u64 tick, u64 sim_step,
+                                                                  const void *state,
+                                                                  u32 state_size, u8 *out,
+                                                                  usize capacity,
+                                                                  usize *out_len);
 
 BreakPredictionResult break_prediction_wire_decode_snapshot(const u8 *in, usize len,
                                                             u32 state_size,

@@ -142,20 +142,53 @@ BreakPredictionResult break_prediction_wire_encode_snapshot(u64 tick, const void
     return BREAK_PREDICTION_OK;
 }
 
+BreakPredictionResult break_prediction_wire_encode_snapshot_steps(u64 tick, u64 sim_step,
+                                                                  const void *state,
+                                                                  u32 state_size, u8 *out,
+                                                                  usize capacity,
+                                                                  usize *out_len) {
+    usize need;
+    if (!out_len) return BREAK_PREDICTION_INVALID;
+    *out_len = 0u;
+    if (!state || state_size == 0u || state_size > BREAK_PREDICTION_MAX_STATE_BYTES ||
+        (!out && capacity != 0u))
+        return BREAK_PREDICTION_INVALID;
+    need = BREAK_PREDICTION_WIRE_STEPPED_SNAPSHOT_HEADER + (usize)state_size;
+    *out_len = need;
+    if (capacity < need) return BREAK_PREDICTION_FULL;
+    memcpy(out, k_snapshot_magic, 4u);
+    out[4] = (u8)BREAK_PREDICTION_WIRE_STEPPED_SNAPSHOT_VERSION;
+    out[5] = 0u;
+    put_u16(out + 6, 0u);
+    put_u64(out + 8, tick);
+    put_u64(out + 16, sim_step);
+    put_u32(out + 24, state_size);
+    memcpy(out + BREAK_PREDICTION_WIRE_STEPPED_SNAPSHOT_HEADER, state, state_size);
+    return BREAK_PREDICTION_OK;
+}
+
 BreakPredictionResult break_prediction_wire_decode_snapshot(const u8 *in, usize len,
                                                             u32 state_size,
                                                             BreakPredictionSnapshot *out) {
+    usize header;
     if (!out) return BREAK_PREDICTION_INVALID;
     memset(out, 0, sizeof *out);
-    if (!in || state_size == 0u || state_size > BREAK_PREDICTION_MAX_STATE_BYTES)
+    if (!in || state_size == 0u || state_size > BREAK_PREDICTION_MAX_STATE_BYTES || len < 8u)
         return BREAK_PREDICTION_INVALID;
-    if (len != BREAK_PREDICTION_WIRE_SNAPSHOT_HEADER + (usize)state_size ||
-        memcmp(in, k_snapshot_magic, 4u) != 0 || in[4] != BREAK_PREDICTION_WIRE_VERSION ||
-        in[5] != 0u || get_u16(in + 6) != 0u || get_u32(in + 16) != state_size)
+    if (in[4] == BREAK_PREDICTION_WIRE_VERSION) {
+        header = BREAK_PREDICTION_WIRE_SNAPSHOT_HEADER;
+    } else if (in[4] == BREAK_PREDICTION_WIRE_STEPPED_SNAPSHOT_VERSION) {
+        header = BREAK_PREDICTION_WIRE_STEPPED_SNAPSHOT_HEADER;
+    } else {
+        return BREAK_PREDICTION_INVALID;
+    }
+    if (len != header + (usize)state_size || memcmp(in, k_snapshot_magic, 4u) != 0 ||
+        in[5] != 0u || get_u16(in + 6) != 0u || get_u32(in + header - 4u) != state_size)
         return BREAK_PREDICTION_INVALID;
     out->tick = get_u64(in + 8);
+    out->sim_step = header == BREAK_PREDICTION_WIRE_STEPPED_SNAPSHOT_HEADER ? get_u64(in + 16) : 0u;
     out->state_size = state_size;
-    out->state = in + BREAK_PREDICTION_WIRE_SNAPSHOT_HEADER;
+    out->state = in + header;
     return BREAK_PREDICTION_OK;
 }
 
