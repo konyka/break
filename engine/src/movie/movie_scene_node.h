@@ -30,6 +30,9 @@ typedef struct MovieSceneNodeHooks {
     void (*go_to_frame)(void *user, f32 time);
     /* GetOverrideCamName (mov_overrideCam): NULL or empty for none. */
     const char *(*override_camera)(void *user);
+    /* When set, camera_fov gets this instead of user (the sequence's camera
+     * nodes, see movie_camera_node_set_fov). */
+    void *camera_fov_user;
 } MovieSceneNodeHooks;
 
 typedef struct MovieSceneNode {

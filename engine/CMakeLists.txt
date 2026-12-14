@@ -10142,6 +10142,15 @@ endif()
     add_test(NAME test_movie_camera_node COMMAND test_movie_camera_node)
     set_tests_properties(test_movie_camera_node PROPERTIES LABELS "headless;movie")
 
+    add_executable(test_movie_xml tests/test_movie_xml.c src/movie/movie_xml.c
+        src/movie/movie_sequence.c src/movie/movie_playback.c src/movie/movie_entity_node.c
+        src/movie/movie_camera_node.c src/movie/movie_scene_node.c src/movie/movie_spline.c
+        src/movie/movie_track.c)
+    target_include_directories(test_movie_xml PRIVATE ${TEST_INCLUDE_DIRS})
+    target_link_libraries(test_movie_xml PRIVATE break_system m)
+    add_test(NAME test_movie_xml COMMAND test_movie_xml)
+    set_tests_properties(test_movie_xml PROPERTIES LABELS "headless;movie")
+
     add_executable(test_anim_pose_authority tests/test_anim_pose_authority.c
         src/animation/animation.c src/math/math.c src/core/log.c)
     target_include_directories(test_anim_pose_authority PRIVATE ${TEST_INCLUDE_DIRS})

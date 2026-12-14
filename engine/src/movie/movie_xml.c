@@ -1,0 +1,373 @@
+#include "movie_xml.h"
+
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* The reference AnimParamType and EAnimTrackType values used here. */
+#define PARAM_FOV 0
+#define PARAM_POS 1
+#define PARAM_ROT 2
+#define PARAM_SCL 3
+#define PARAM_EVENT 4
+#define PARAM_VISIBLE 5
+#define PARAM_CAMERA 6
+#define PARAM_CONSOLE 17
+#define PARAM_FLOAT_1 19
+#define TRACK_DEFAULT -1
+#define TRACK_BEZIER_FLOAT 4
+#define TRACK_POSITION_XYZ 5
+#define TRACK_EULER_XYZ 6
+#define TRACK_BOOL 7
+#define TRACK_EVENT 8
+#define TRACK_SELECT 9
+#define TRACK_CONSOLE 13
+#define TRACK_GOTO 21
+
+typedef struct Loader {
+    const BreakXmlDocument *doc;
+    MovieXmlSequence *out;
+} Loader;
+
+static MovieXmlStatus fail(Loader *l, MovieXmlStatus status, const char *format, ...) {
+    va_list args;
+    if (l->out->error[0] == '\0') {
+        va_start(args, format);
+        vsnprintf(l->out->error, sizeof(l->out->error), format, args);
+        va_end(args);
+    }
+    return status;
+}
+
+/* XmlNode::getAttr: the attribute's string, NULL when absent. */
+static const char *attr(const Loader *l, u32 node, const char *name) {
+    const u32 count = break_xml_attribute_count(l->doc, node);
+    for (u32 i = 0u; i < count; ++i) {
+        const char *key = NULL;
+        const char *value = NULL;
+        if (break_xml_attribute(l->doc, node, i, &key, &value) && strcmp(key, name) == 0) {
+            return value;
+        }
+    }
+    return NULL;
+}
+
+/* getAttr(int): atoi. */
+static bool attr_int(const Loader *l, u32 node, const char *name, i32 *out) {
+    const char *v = attr(l, node, name);
+    if (!v) return false;
+    *out = (i32)atoi(v);
+    return true;
+}
+
+/* getAttr(float): atof. */
+static bool attr_float(const Loader *l, u32 node, const char *name, f32 *out) {
+    const char *v = attr(l, node, name);
+    if (!v) return false;
+    *out = (f32)atof(v);
+    return true;
+}
+
+/* getAttr(Vec2): sscanf "%f,%f". */
+static bool attr_vec2(const Loader *l, u32 node, const char *name, MovieVec2 *out) {
+    const char *v = attr(l, node, name);
+    float x, y;
+    if (!v || sscanf(v, "%f,%f", &x, &y) != 2) return false;
+    out->x = x;
+    out->y = y;
+    return true;
+}
+
+static void copy_string(char *dst, usize size, const char *src) {
+    /* strncpy then terminate, as the reference SerializeKey does */
+    strncpy(dst, src ? src : "", size);
+    dst[size - 1u] = '\0';
+}
+
+static void element_children(const Loader *l, u32 node, u32 *out, u32 capacity, u32 *count) {
+    u32 n = 0u;
+    for (u32 c = break_xml_first_child(l->doc, node); c != BREAK_XML_NONE;
+         c = break_xml_next_sibling(l->doc, c)) {
+        if (break_xml_kind(l->doc, c) != BREAK_XML_ELEMENT) continue;
+        if (n < capacity) out[n] = c;
+        n++;
+    }
+    *count = n;
+}
+
+static u32 find_child(const Loader *l, u32 node, const char *name) {
+    for (u32 c = break_xml_first_child(l->doc, node); c != BREAK_XML_NONE;
+         c = break_xml_next_sibling(l->doc, c)) {
+        if (break_xml_kind(l->doc, c) == BREAK_XML_ELEMENT &&
+            strcmp(break_xml_name(l->doc, c), name) == 0) {
+            return c;
+        }
+    }
+    return BREAK_XML_NONE;
+}
+
+/* TAnimSplineTrack<Vec2>::Serialize loading. */
+static MovieXmlStatus load_float_track(Loader *l, u32 node, MovieFloatTrack *track) {
+    u32 keys[MOVIE_SPLINE_MAX_KEYS];
+    u32 count;
+    i32 flags = 0;
+    MovieVec2 def;
+    movie_float_track_init(track);
+    (void)attr_int(l, node, "Flags", &flags);
+    if (attr_vec2(l, node, "defaultValue", &def)) {
+        (void)movie_float_track_set_value(track, def.x, def.y, true);
+    }
+    movie_float_track_set_flags(track, flags);
+    element_children(l, node, keys, MOVIE_SPLINE_MAX_KEYS, &count);
+    if (count > MOVIE_SPLINE_MAX_KEYS) return fail(l, MOVIE_XML_OVERLOAD, "float track keys");
+    for (u32 i = 0u; i < count; ++i) {
+        f32 time;
+        MovieVec2 value, ds, dd;
+        i32 key_flags = 0;
+        if (!attr_float(l, keys[i], "time", &time) || !attr_vec2(l, keys[i], "value", &value) ||
+            !attr_vec2(l, keys[i], "ds", &ds) || !attr_vec2(l, keys[i], "dd", &dd)) {
+            return fail(l, MOVIE_XML_INVALID, "float key %u: time, value, ds or dd missing", i);
+        }
+        (void)attr_int(l, keys[i], "flags", &key_flags);
+        if (!movie_float_track_load_key(track, time, value, key_flags, ds, dd)) {
+            return fail(l, MOVIE_XML_INVALID, "float key %u not finite", i);
+        }
+    }
+    return MOVIE_XML_OK;
+}
+
+/* CCompoundSplineTrack::Serialize: one <NewSubTrack> per axis. */
+static MovieXmlStatus load_compound(Loader *l, u32 node, MovieFloatTrack tracks[3]) {
+    u32 subs[3];
+    u32 count;
+    element_children(l, node, subs, 3u, &count);
+    if (count != 3u) return fail(l, MOVIE_XML_INVALID, "compound track needs 3 sub-tracks");
+    for (u32 i = 0u; i < 3u; ++i) {
+        MovieXmlStatus status;
+        if (strcmp(break_xml_name(l->doc, subs[i]), "NewSubTrack") != 0) {
+            /* <SubTrack> is the old TCB float format */
+            return fail(l, MOVIE_XML_UNSUPPORTED, "legacy <%s> sub-track",
+                        break_xml_name(l->doc, subs[i]));
+        }
+        status = load_float_track(l, subs[i], &tracks[i]);
+        if (status != MOVIE_XML_OK) return status;
+    }
+    return MOVIE_XML_OK;
+}
+
+/* TAnimTrack<KeyType>::Serialize loading with each SerializeKey. */
+static MovieXmlStatus load_key_track(Loader *l, u32 node, MovieTrack *track, MovieKeyKind kind) {
+    u32 keys[MOVIE_TRACK_MAX_KEYS];
+    u32 count;
+    i32 flags = 0;
+    movie_track_init(track, kind);
+    (void)attr_int(l, node, "Flags", &flags);
+    movie_track_set_flags(track, flags);
+    element_children(l, node, keys, MOVIE_TRACK_MAX_KEYS, &count);
+    if (count > MOVIE_TRACK_MAX_KEYS) return fail(l, MOVIE_XML_OVERLOAD, "track keys");
+    for (u32 i = 0u; i < count; ++i) {
+        MovieKey key;
+        memset(&key, 0, sizeof(key));
+        (void)attr_float(l, keys[i], "time", &key.time);
+        switch (kind) {
+        case MOVIE_KEY_EVENT:
+            copy_string(key.u.event.event, sizeof(key.u.event.event), attr(l, keys[i], "event"));
+            copy_string(key.u.event.event_value, sizeof(key.u.event.event_value),
+                        attr(l, keys[i], "eventValue"));
+            copy_string(key.u.event.animation, sizeof(key.u.event.animation),
+                        attr(l, keys[i], "anim"));
+            key.u.event.duration = 0;
+            (void)attr_float(l, keys[i], "length", &key.u.event.duration);
+            break;
+        case MOVIE_KEY_CONSOLE:
+            copy_string(key.u.command, sizeof(key.u.command), attr(l, keys[i], "command"));
+            break;
+        case MOVIE_KEY_SELECT:
+            copy_string(key.u.select.selection, sizeof(key.u.select.selection),
+                        attr(l, keys[i], "node"));
+            break;
+        case MOVIE_KEY_DISCRETE_FLOAT:
+            key.u.discrete_value = -1.0f;
+            (void)attr_float(l, keys[i], "value", &key.u.discrete_value);
+            (void)attr_int(l, keys[i], "flags", &key.flags);
+            break;
+        case MOVIE_KEY_BOOL:
+        default:
+            break;
+        }
+        if (movie_track_add_key(track, &key) < 0) {
+            return fail(l, MOVIE_XML_INVALID, "key %u not finite", i);
+        }
+    }
+    return MOVIE_XML_OK;
+}
+
+static MovieXmlStatus load_entity_track(Loader *l, u32 track_node, i32 param, i32 type,
+                                        MovieEntityNodeTracks *t, MovieCameraNode *camera) {
+    switch (param) {
+    case PARAM_POS:
+        if (type != TRACK_POSITION_XYZ) break;
+        t->has_position = true;
+        return load_compound(l, track_node, t->position);
+    case PARAM_ROT:
+        if (type != TRACK_EULER_XYZ) break;
+        t->has_rotation = true;
+        return load_compound(l, track_node, t->rotation);
+    case PARAM_SCL:
+        if (type != TRACK_POSITION_XYZ) break;
+        t->has_scale = true;
+        return load_compound(l, track_node, t->scale);
+    case PARAM_VISIBLE:
+        if (type != TRACK_BOOL) break;
+        t->has_visible = true;
+        return load_key_track(l, track_node, &t->visible, MOVIE_KEY_BOOL);
+    case PARAM_EVENT:
+        if (type != TRACK_EVENT) break;
+        t->has_events = true;
+        return load_key_track(l, track_node, &t->events, MOVIE_KEY_EVENT);
+    case PARAM_FOV:
+        if (!camera || type != TRACK_BEZIER_FLOAT) break;
+        camera->has_fov = true;
+        return load_float_track(l, track_node, &camera->fov);
+    default:
+        break;
+    }
+    return fail(l, MOVIE_XML_UNSUPPORTED, "track ParamId %d Type %d", param, type);
+}
+
+static MovieXmlStatus load_scene_track(Loader *l, u32 track_node, i32 param, i32 type,
+                                       MovieSceneNode *scene) {
+    switch (param) {
+    case PARAM_CAMERA:
+        if (type != TRACK_SELECT) break;
+        scene->has_camera = true;
+        return load_key_track(l, track_node, &scene->camera, MOVIE_KEY_SELECT);
+    case PARAM_EVENT:
+        if (type != TRACK_EVENT) break;
+        scene->has_events = true;
+        return load_key_track(l, track_node, &scene->events, MOVIE_KEY_EVENT);
+    case PARAM_CONSOLE:
+        if (type != TRACK_CONSOLE) break;
+        scene->has_console = true;
+        return load_key_track(l, track_node, &scene->console, MOVIE_KEY_CONSOLE);
+    case PARAM_FLOAT_1:
+        if (type != TRACK_GOTO) break;
+        scene->has_go_to = true;
+        return load_key_track(l, track_node, &scene->go_to, MOVIE_KEY_DISCRETE_FLOAT);
+    default:
+        break;
+    }
+    return fail(l, MOVIE_XML_UNSUPPORTED, "director track ParamId %d Type %d", param, type);
+}
+
+static MovieXmlStatus load_node(Loader *l, u32 xn, u32 index, i32 type, const MovieXmlHooks *hooks) {
+    MovieXmlSequence *out = l->out;
+    const char *name = attr(l, xn, "Name");
+    u32 tracks[64];
+    u32 track_count;
+    i32 id = 0;
+    (void)attr_int(l, xn, "Id", &id);
+    out->node_ids[index] = (u32)id;
+    copy_string(out->node_names[index], MOVIE_XML_NAME_SIZE, name);
+    out->kinds[index] = (MovieNodeKind)type;
+    if (type == MOVIE_NODE_ENTITY) {
+        movie_entity_node_init(&out->entities[index], hooks ? &hooks->entity : NULL);
+    } else if (type == MOVIE_NODE_CAMERA) {
+        const u32 entity =
+            hooks && hooks->entity_id ? hooks->entity_id(hooks->user, out->node_names[index]) : 0u;
+        movie_camera_node_init(&out->cameras[index], out->node_names[index], entity,
+                               hooks ? &hooks->camera_entity : NULL,
+                               hooks ? hooks->camera_params : NULL);
+    } else if (type == MOVIE_NODE_SCENE) {
+        MovieSceneNodeHooks scene_hooks;
+        memset(&scene_hooks, 0, sizeof(scene_hooks));
+        if (hooks) scene_hooks = hooks->scene;
+        movie_scene_node_init(&out->scenes[index], &scene_hooks,
+                              hooks ? hooks->camera_params : NULL);
+    } else {
+        return fail(l, MOVIE_XML_UNSUPPORTED, "node Type %d", type);
+    }
+    element_children(l, xn, tracks, 64u, &track_count);
+    if (track_count > 64u) return fail(l, MOVIE_XML_OVERLOAD, "tracks on node %u", index);
+    for (u32 i = 0u; i < track_count; ++i) {
+        i32 param = -1;
+        i32 track_type = TRACK_DEFAULT;
+        MovieXmlStatus status;
+        (void)attr_int(l, tracks[i], "ParamId", &param);
+        (void)attr_int(l, tracks[i], "Type", &track_type);
+        if (track_type == TRACK_DEFAULT) {
+            /* the reference reads these as CryEngine 2 TCB tracks */
+            return fail(l, MOVIE_XML_UNSUPPORTED, "legacy track without Type");
+        }
+        if (type == MOVIE_NODE_SCENE) {
+            status = load_scene_track(l, tracks[i], param, track_type, &out->scenes[index]);
+        } else if (type == MOVIE_NODE_CAMERA) {
+            status = load_entity_track(l, tracks[i], param, track_type,
+                                       &out->cameras[index].entity.tracks, &out->cameras[index]);
+        } else {
+            status = load_entity_track(l, tracks[i], param, track_type,
+                                       &out->entities[index].tracks, NULL);
+        }
+        if (status != MOVIE_XML_OK) return status;
+    }
+    return MOVIE_XML_OK;
+}
+
+MovieXmlStatus movie_xml_load_sequence(const BreakXmlDocument *document, u32 element, u32 id,
+                                       const MovieXmlHooks *hooks, MovieXmlSequence *out) {
+    Loader l = {document, out};
+    u32 nodes_element;
+    u32 xnodes[MOVIE_XML_MAX_NODES];
+    u32 node_count;
+    u32 loaded = 0u;
+    i32 flags = 0;
+    f32 start = 0.0f, end = 0.0f;
+    if (!out) return MOVIE_XML_INVALID;
+    memset(out, 0, sizeof(*out));
+    if (!document || element == BREAK_XML_NONE ||
+        break_xml_kind(document, element) != BREAK_XML_ELEMENT ||
+        strcmp(break_xml_name(document, element), "Sequence") != 0) {
+        return fail(&l, MOVIE_XML_INVALID, "not a <Sequence> element");
+    }
+    copy_string(out->name, sizeof(out->name), attr(&l, element, "Name"));
+    (void)attr_int(&l, element, "Flags", &flags);
+    (void)attr_float(&l, element, "StartTime", &start);
+    (void)attr_float(&l, element, "EndTime", &end);
+    if (!isfinite(start) || !isfinite(end)) return fail(&l, MOVIE_XML_INVALID, "time range");
+    movie_sequence_init(&out->sequence, id, flags, start, end);
+    nodes_element = find_child(&l, element, "Nodes");
+    if (nodes_element != BREAK_XML_NONE) {
+        element_children(&l, nodes_element, xnodes, MOVIE_XML_MAX_NODES, &node_count);
+        if (node_count > MOVIE_XML_MAX_NODES) return fail(&l, MOVIE_XML_OVERLOAD, "nodes");
+        for (u32 i = 0u; i < node_count; ++i) {
+            i32 type;
+            MovieXmlStatus status;
+            void *node;
+            /* nodes without a Type are skipped, as the reference does */
+            if (!attr_int(&l, xnodes[i], "Type", &type)) continue;
+            status = load_node(&l, xnodes[i], loaded, type, hooks);
+            if (status != MOVIE_XML_OK) return status;
+            node = type == MOVIE_NODE_ENTITY   ? (void *)&out->entities[loaded]
+                   : type == MOVIE_NODE_CAMERA ? (void *)&out->cameras[loaded]
+                                               : (void *)&out->scenes[loaded];
+            if (type == MOVIE_NODE_CAMERA) {
+                out->camera_list[out->camera_set.count++] = &out->cameras[loaded];
+            }
+            if (!movie_sequence_add(&out->sequence, (MovieNodeKind)type, node)) {
+                return fail(&l, MOVIE_XML_OVERLOAD, "nodes");
+            }
+            loaded++;
+        }
+    }
+    out->camera_set.nodes = out->camera_list;
+    for (u32 i = 0u; i < loaded; ++i) {
+        if (out->kinds[i] == MOVIE_NODE_SCENE) {
+            out->scenes[i].hooks.camera_fov = movie_camera_node_set_fov;
+            out->scenes[i].hooks.camera_fov_user = &out->camera_set;
+        }
+    }
+    movie_sequence_deactivate(&out->sequence);
+    return MOVIE_XML_OK;
+}

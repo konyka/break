@@ -417,6 +417,24 @@ bool movie_float_track_set_key_flags(MovieFloatTrack *track, u32 key, i32 flags)
     return true;
 }
 
+bool movie_float_track_load_key(MovieFloatTrack *track, f32 time, MovieVec2 value, i32 flags,
+                                MovieVec2 ds, MovieVec2 dd) {
+    MovieSplineKey *key;
+    if (!track || track->key_count >= MOVIE_SPLINE_MAX_KEYS || !isfinite(time) ||
+        !isfinite(value.x) || !isfinite(value.y) || !isfinite(ds.x) || !isfinite(ds.y) ||
+        !isfinite(dd.x) || !isfinite(dd.y)) {
+        return false;
+    }
+    key = &track->keys[track->key_count++];
+    key->time = time;
+    key->flags = flags;
+    key->value = value;
+    key->ds = ds;
+    key->dd = dd;
+    track->modified = true;
+    return true;
+}
+
 u32 movie_float_track_key_count(const MovieFloatTrack *track) {
     return track ? track->key_count : 0u;
 }

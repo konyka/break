@@ -66,6 +66,12 @@ bool movie_float_track_get_value(MovieFloatTrack *track, f32 time, f32 *out_valu
 /* The reference track SetKeyFlags: writes the flags only (the tangents are
  * recomputed on the next evaluation if the keys were already modified). */
 bool movie_float_track_set_key_flags(MovieFloatTrack *track, u32 key, i32 flags);
+/* The loading path of TAnimSplineTrack<Vec2>::Serialize: appends a key with
+ * its value (time, y), flags and in/out tangents as given and marks the track
+ * modified, so the next evaluation runs comp_deriv over them (custom
+ * tangents stay). False when full or not finite. */
+bool movie_float_track_load_key(MovieFloatTrack *track, f32 time, MovieVec2 value, i32 flags,
+                                MovieVec2 ds, MovieVec2 dd);
 u32 movie_float_track_key_count(const MovieFloatTrack *track);
 const MovieSplineKey *movie_float_track_key(const MovieFloatTrack *track, u32 key);
 

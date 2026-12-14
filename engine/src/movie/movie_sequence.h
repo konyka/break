@@ -16,7 +16,7 @@
 typedef enum MovieNodeKind {
     MOVIE_NODE_ENTITY = 0x01,
     MOVIE_NODE_CAMERA = 0x03,
-    MOVIE_NODE_SCENE = 0x07,
+    MOVIE_NODE_SCENE = 0x02,
 } MovieNodeKind;
 
 typedef struct MovieNodeRef {

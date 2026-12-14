@@ -40,7 +40,10 @@ static void apply_camera(MovieSceneNode *node, const char *name, f32 time) {
     MovieCameraParams params = {0u, 0.0f, true};
     f32 fov = 60.0f;
     if (node->hooks.find_entity) params.camera_entity = node->hooks.find_entity(node->hooks.user, name);
-    if (node->hooks.camera_fov && node->hooks.camera_fov(node->hooks.user, name, time, &fov)) {
+    if (node->hooks.camera_fov &&
+        node->hooks.camera_fov(node->hooks.camera_fov_user ? node->hooks.camera_fov_user
+                                                           : node->hooks.user,
+                               name, time, &fov)) {
         params.fov = fov * (3.14159265358979323846f / 180.0f);
     }
     node->current_camera_entity = params.camera_entity;

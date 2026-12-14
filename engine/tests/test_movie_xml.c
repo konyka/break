@@ -1,0 +1,209 @@
+/* test_movie_xml.c - loading a Track View sequence from the reference XML
+ * layout (CAnimSequence::Serialize and the track Serialize/SerializeKey
+ * loading paths) and playing it. */
+
+#include "test_framework.h"
+
+#include <math.h>
+#include <movie/movie_xml.h>
+#include <string.h>
+
+/* The layout the reference editor saves: an entity node with a position
+ * track (three NewSubTrack Bezier sub-tracks with time/value/ds/dd/flags) and
+ * an event track, a camera node with a FOV track, and a director node with a
+ * camera select track and a console track. */
+static const char kSequence[] =
+    "<Sequence Name=\"intro\" Flags=\"0\" StartTime=\"0\" EndTime=\"2\">"
+    " <Nodes>"
+    "  <Node Id=\"1\" Type=\"1\" Name=\"door\">"
+    "   <Track ParamId=\"1\" Type=\"5\">"
+    "    <NewSubTrack Flags=\"0\" defaultValue=\"0,0\">"
+    "     <Key time=\"0\" value=\"0,0\" flags=\"0\" ds=\"0,0\" dd=\"0.666667,0\"/>"
+    "     <Key time=\"2\" value=\"2,4\" flags=\"0\" ds=\"0.666667,0\" dd=\"0,0\"/>"
+    "    </NewSubTrack>"
+    "    <NewSubTrack Flags=\"0\" defaultValue=\"0,1.5\"/>"
+    "    <NewSubTrack Flags=\"0\" defaultValue=\"0,0\"/>"
+    "   </Track>"
+    "   <Track ParamId=\"4\" Type=\"8\">"
+    "    <Key time=\"1\" event=\"open\" eventValue=\"fast\"/>"
+    "   </Track>"
+    "  </Node>"
+    "  <Node Id=\"2\" Type=\"3\" Name=\"cam1\">"
+    "   <Track ParamId=\"0\" Type=\"4\" Flags=\"0\" defaultValue=\"0,75\"/>"
+    "  </Node>"
+    "  <Node Id=\"3\" Type=\"2\" Name=\"Director\">"
+    "   <Track ParamId=\"6\" Type=\"9\"><Key time=\"0\" node=\"cam1\"/></Track>"
+    "   <Track ParamId=\"17\" Type=\"13\"><Key time=\"0.5\" command=\"r_fog 0\"/></Track>"
+    "  </Node>"
+    "  <Node Id=\"9\" Name=\"no type is skipped\"/>"
+    " </Nodes>"
+    "</Sequence>";
+
+typedef struct Host {
+    MovieVec3 pos;
+    MovieQuat rot;
+    MovieVec3 scale;
+    char log[256];
+} Host;
+
+static void set_pos(void *u, MovieVec3 p) { ((Host *)u)->pos = p; }
+static void get_tm(void *u, MovieVec3 *p, MovieQuat *q, MovieVec3 *s) {
+    *p = ((Host *)u)->pos;
+    *q = ((Host *)u)->rot;
+    *s = ((Host *)u)->scale;
+}
+static void on_event(void *u, const MovieKey *key) {
+    Host *h = (Host *)u;
+    strncat(h->log, key->u.event.event, sizeof(h->log) - strlen(h->log) - 2u);
+    strcat(h->log, "/");
+    strncat(h->log, key->u.event.event_value, sizeof(h->log) - strlen(h->log) - 2u);
+    strcat(h->log, ";");
+}
+static void on_console(void *u, const char *command) {
+    Host *h = (Host *)u;
+    strncat(h->log, command, sizeof(h->log) - strlen(h->log) - 2u);
+    strcat(h->log, ";");
+}
+static u32 entity_id(void *u, const char *name) {
+    (void)u;
+    return strcmp(name, "cam1") == 0 ? 40u : 0u;
+}
+
+static BreakXmlDocument *parse(const char *text) {
+    const BreakXmlLimits limits = {64u * 1024u, 1024u, 4096u, 16u, 64u * 1024u};
+    BreakXmlDocument *doc = break_xml_create(&limits);
+    if (doc && break_xml_parse(doc, text, strlen(text)) != BREAK_XML_OK) {
+        break_xml_destroy(doc);
+        return NULL;
+    }
+    return doc;
+}
+
+TEST(a_reference_layout_sequence_loads_and_plays) {
+    static MovieXmlSequence loaded;
+    static MoviePlayback playback;
+    BreakXmlDocument *doc = parse(kSequence);
+    Host host;
+    MovieCameraParams cam = {0u, 0.0f, false};
+    MovieXmlHooks hooks;
+    MovieSequence *list[1];
+    MovieSequenceSet set;
+    MoviePlaybackHooks play_hooks;
+    MovieSequenceDesc desc;
+    const f32 k = 3.14159265358979323846f / 180.0f;
+    ASSERT_NOT_NULL(doc);
+    memset(&host, 0, sizeof(host));
+    host.rot.w = 1.0f;
+    host.scale.x = host.scale.y = host.scale.z = 1.0f;
+    memset(&hooks, 0, sizeof(hooks));
+    hooks.entity.user = &host;
+    hooks.entity.set_position = set_pos;
+    hooks.entity.get_transform = get_tm;
+    hooks.entity.event = on_event;
+    hooks.scene.user = &host;
+    hooks.scene.find_entity = entity_id;
+    hooks.scene.console = on_console;
+    hooks.camera_params = &cam;
+    hooks.entity_id = entity_id;
+    hooks.user = &host;
+    ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 5u, &hooks, &loaded), MOVIE_XML_OK);
+    ASSERT_STR_EQ(loaded.name, "intro");
+    ASSERT_EQ(loaded.sequence.node_count, 3u);
+    ASSERT_EQ(loaded.kinds[0], MOVIE_NODE_ENTITY);
+    ASSERT_EQ(loaded.kinds[1], MOVIE_NODE_CAMERA);
+    ASSERT_EQ(loaded.kinds[2], MOVIE_NODE_SCENE);
+    ASSERT_EQ(loaded.node_ids[2], 3u);
+    ASSERT_STR_EQ(loaded.node_names[1], "cam1");
+    ASSERT_EQ(loaded.cameras[1].entity_id, 40u);
+    ASSERT_FALSE(loaded.sequence.active);
+    ASSERT_EQ(movie_float_track_key_count(&loaded.entities[0].tracks.position[0]), 2u);
+    ASSERT_FLOAT_EQ(movie_float_track_key(&loaded.entities[0].tracks.position[0], 1u)->ds.x,
+                    0.666667f, 1e-6);
+
+    list[0] = &loaded.sequence;
+    set.sequences = list;
+    set.count = 1u;
+    play_hooks = movie_sequence_playback_hooks(&set);
+    movie_playback_init(&playback, &play_hooks);
+    desc = movie_sequence_desc(&loaded.sequence);
+    ASSERT_TRUE(movie_playback_play(&playback, &desc, false, NAN, NAN));
+    movie_playback_update(&playback, 0.75f);
+    /* time 0: the director picks cam1 with the FOV track's default 75 */
+    ASSERT_EQ(cam.camera_entity, 40u);
+    ASSERT_FLOAT_EQ(cam.fov, 75.0f * k, 1e-6);
+    /* y comes from the empty sub-track's default value 1.5 */
+    ASSERT_FLOAT_EQ(host.pos.x, 0.0f, 0.0);
+    ASSERT_FLOAT_EQ(host.pos.y, 1.5f, 0.0);
+    movie_playback_update(&playback, 0.75f);
+    /* time 0.75: the console key at 0.5 has fired. The loaded keys have
+     * flags 0 (default tangents), so the next evaluation's comp_deriv
+     * replaces the saved ds/dd with (v1 - v0) / 3 = (2/3, 4/3): both curves
+     * are straight lines and x(0.75) = 4 * 0.375 = 1.5. */
+    ASSERT_STR_EQ(host.log, "r_fog 0;");
+    ASSERT_FLOAT_EQ(host.pos.x, 1.5f, 1e-5);
+    movie_playback_update(&playback, 0.75f);
+    ASSERT_STR_EQ(host.log, "r_fog 0;open/fast;");
+    break_xml_destroy(doc);
+}
+
+/* Reported, not guessed: an unported node kind, an unported track, a legacy
+ * track without Type, a legacy <SubTrack>, a missing key attribute, and a
+ * non-Sequence root. */
+TEST(unported_and_malformed_input_is_reported) {
+    static MovieXmlSequence loaded;
+    static const char *const cases[][2] = {
+        {"<Sequence><Nodes><Node Type=\"4\"/></Nodes></Sequence>", "node Type 4"},
+        {"<Sequence><Nodes><Node Type=\"1\"><Track ParamId=\"7\" Type=\"11\"/></Node></Nodes>"
+         "</Sequence>",
+         "track ParamId 7 Type 11"},
+        {"<Sequence><Nodes><Node Type=\"1\"><Track ParamId=\"1\"/></Node></Nodes></Sequence>",
+         "legacy track without Type"},
+        {"<Sequence><Nodes><Node Type=\"1\"><Track ParamId=\"1\" Type=\"5\"><SubTrack/>"
+         "<SubTrack/><SubTrack/></Track></Node></Nodes></Sequence>",
+         "legacy <SubTrack> sub-track"},
+        {"<Sequence><Nodes><Node Type=\"3\"><Track ParamId=\"0\" Type=\"4\">"
+         "<Key time=\"0\" value=\"0,1\"/></Track></Node></Nodes></Sequence>",
+         "float key 0: time, value, ds or dd missing"},
+        {"<Nodes/>", "not a <Sequence> element"},
+    };
+    const MovieXmlStatus expected[] = {MOVIE_XML_UNSUPPORTED, MOVIE_XML_UNSUPPORTED,
+                                       MOVIE_XML_UNSUPPORTED, MOVIE_XML_UNSUPPORTED,
+                                       MOVIE_XML_INVALID,     MOVIE_XML_INVALID};
+    for (u32 i = 0u; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        BreakXmlDocument *doc = parse(cases[i][0]);
+        ASSERT_NOT_NULL(doc);
+        ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, NULL, &loaded),
+                  expected[i]);
+        ASSERT_STR_EQ(loaded.error, cases[i][1]);
+        break_xml_destroy(doc);
+    }
+    ASSERT_EQ(movie_xml_load_sequence(NULL, 0u, 1u, NULL, NULL), MOVIE_XML_INVALID);
+}
+
+/* Keys saved with UNIFIED (custom) tangent flags keep the saved ds/dd:
+ * flags 73 = custom in (1) | custom out (1 << 3) | unify (1 << 6). With
+ * dd0 = (1, 0) and ds1 = (1/3, 0) on keys (0, 0) and (1, 3) this is the
+ * curve test_movie_spline derives: y(0.75) = 1.5. */
+TEST(saved_custom_tangents_are_kept) {
+    static MovieXmlSequence loaded;
+    static const char text[] =
+        "<Sequence EndTime=\"1\"><Nodes><Node Type=\"3\" Name=\"c\">"
+        "<Track ParamId=\"0\" Type=\"4\">"
+        "<Key time=\"0\" value=\"0,0\" flags=\"73\" ds=\"1,0\" dd=\"1,0\"/>"
+        "<Key time=\"1\" value=\"1,3\" flags=\"73\" ds=\"0.333333,0\" dd=\"0.333333,0\"/>"
+        "</Track></Node></Nodes></Sequence>";
+    BreakXmlDocument *doc = parse(text);
+    f32 v = 0.0f;
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, NULL, &loaded), MOVIE_XML_OK);
+    ASSERT_TRUE(movie_float_track_get_value(&loaded.cameras[0].fov, 0.75f, &v));
+    ASSERT_FLOAT_EQ(v, 1.5f, 0.01f);
+    ASSERT_EQ(movie_float_track_key(&loaded.cameras[0].fov, 0u)->flags, 73);
+    break_xml_destroy(doc);
+}
+
+TEST_MAIN_BEGIN()
+    RUN_TEST(a_reference_layout_sequence_loads_and_plays);
+    RUN_TEST(unported_and_malformed_input_is_reported);
+    RUN_TEST(saved_custom_tangents_are_kept);
+TEST_MAIN_END()

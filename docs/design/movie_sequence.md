@@ -147,13 +147,26 @@ Break 的做法：新模块 `engine/src/movie/movie_spline.{h,c}`，C11、固定
 
 ## 11. 第十步：序列包含多种节点（2026-12-14 交付）
 
-序列的节点表改为带种类的引用（种类值取参考 `EAnimNodeType`：实体 0x01、相机 0x03、导演 0x07），`movie_sequence_add(sequence, kind, node)` 拒绝重复与未知种类，原有 `movie_sequence_add_node` 仍加实体节点。`Animate`、`Reset`、`Deactivate` 按种类分派；导演节点收到单帧标志。`ComputeTimeRange` 也纳入导演节点（相机、事件、控制台、Goto）与相机节点 FOV 轨道的键。
+序列的节点表改为带种类的引用（种类值取参考 `EAnimNodeType`：实体 0x01、导演 0x02、相机 0x03），`movie_sequence_add(sequence, kind, node)` 拒绝重复与未知种类，原有 `movie_sequence_add_node` 仍加实体节点。`Animate`、`Reset`、`Deactivate` 按种类分派；导演节点收到单帧标志。`ComputeTimeRange` 也纳入导演节点（相机、事件、控制台、Goto）与相机节点 FOV 轨道的键。
 
 测试新增 `director_and_camera_nodes_play_in_one_sequence`（`test_movie_sequence` 5/5）：一个导演节点和两个相机节点在同一序列中播放，导演在 1.0 从 shot1 切到 shot2（FOV 从默认 60° 变为 shot2 的 40°），shot2 保持当前相机时其 FOV 轨道（40→80）由相机节点自己写入，过终点的停止帧切回 shot1、随后停用重置导演节点并清除相机；时间范围被导演节点的键扩展到 2.5。变异 5 项全部判红：导演不动画、导演不重置、相机节点不动画（首次未判红，补“相机节点自己写 FOV”的断言后判红）、导演键不计入范围、不检查种类。ASan+UBSan 5/5。
 
-## 12. 后续步骤（依赖顺序）
+## 12. 第十一步：XML 序列加载（2026-12-14 交付）
 
-1. XML 序列加载（参考 `CAnimSequence::Serialize`、`CAnimNode::Serialize` 与各轨道的 `SerializeKey`）。
-2. 接入 core_app：序列驱动实体与相机，场景脚本触发播放。
+`engine/src/movie/movie_xml.{h,c}` 用仓库已有的 `break_xml` 解析器，按参考的加载路径读取：
+
+- `<Sequence Name Flags StartTime EndTime>`，`<Nodes>` 下每个 `<Node Id Type Name>`；没有 `Type` 的节点跳过（参考同样 `continue`）；加载后 `Deactivate`。
+- `<Track ParamId Type Flags>`：实体与相机节点的位置（ParamId 1、Type 5）、旋转（2、6）、缩放（3、5）为三个 `<NewSubTrack>`，可见性（5、7）、事件（4、8），相机节点的 FOV（0、4）；导演节点的相机（6、9）、事件（4、8）、控制台（17、13）、Goto（19、21）。
+- Bezier 浮点轨道：`Flags`、`defaultValue`，键的 `time`、`value`、`flags`、`ds`、`dd` 全部必需（参考缺失时整条轨道失败）；数值按参考 `getAttr` 的 `atoi`/`atof`/`sscanf("%f,%f")` 解析。离散键：`time`，事件的 `event`/`eventValue`/`anim`/`length`，控制台的 `command`，选择的 `node`，Goto 的 `value`/`flags`；字符串按参考 `strncpy` 后截断。
+- 载入的 flags 为 0 时，下一次求值的 `comp_deriv` 用默认切线覆盖保存的 ds/dd；flags 为 UNIFIED（73）时保留保存值，与参考一致。
+- 导演节点的 FOV 查询接到本序列的相机节点（`MovieSceneNodeHooks.camera_fov_user`，不占用其它回调的 `user`）；实体节点与相机节点各用自己的实体回调。
+
+未移植的内容一律报告而不猜测（`MOVIE_XML_UNSUPPORTED` 并在 `error` 中写明）：其它节点种类、其它轨道、没有 `Type` 的 CryEngine 2 旧轨道、旧格式 `<SubTrack>`（TCB 浮点）。另外修正了导演节点的种类值：参考 `ANODE_SCENE` 是 0x02，上一步误写为 0x07。
+
+测试 `test_movie_xml` 3/3：按参考编辑器保存格式写的序列（实体位置与事件、相机 FOV、导演相机与控制台、一个无 Type 节点）加载后播放——导演选中 cam1 且 FOV 为轨道默认 75°，空子轨道默认值给出 y = 1.5，控制台键与事件键按时触发，flags 0 的键被默认切线覆盖后 x(0.75) = 1.5；未移植与畸形输入各给出确切错误；UNIFIED 键保留保存的切线（y(0.75) = 1.5，与 `test_movie_spline` 同一条曲线）。测试期望中两处初写有误并按推导改正：一处以为空轴不写回，实际是实体回调被相机节点共用导致覆盖，改为分开的回调；一处忽略了 flags 0 会重算切线。变异 8 项全部判红：不读键 flags、不读 defaultValue、不拒绝旧子轨道、无 Type 节点不跳过、不读 eventValue、FOV 查询不接相机节点、加载后不停用、相机节点不取实体 id。ASan+UBSan 3/3。
+
+## 13. 后续步骤
+
+1. 接入 core_app：序列驱动实体与相机，场景脚本触发播放。
 
 每一步交付时在本文档追加实际的测试与变异结果。
