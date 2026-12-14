@@ -133,9 +133,21 @@ Break 的做法：新模块 `engine/src/movie/movie_spline.{h,c}`，C11、固定
 
 测试 `test_movie_scene_node` 4/4：相机切换（90° 转 π/2、无相机节点 FOV 为 0、键不变不再应用、回到首键前得到空相机）与 Reset 只清自己的相机；覆盖相机优先、已是当前相机不重复、不存在时回落到轨道；事件前缀、控制台单帧规则、复位帧不动作、Reset 后重新触发；Goto 单帧不跳、负值不跳、新键才跳。变异 10 项全部判红（“复位帧也动作”一项首次写法编译失败，重做后判红）。ASan+UBSan 4/4。
 
-## 10. 后续步骤（依赖顺序）
+## 10. 第九步：相机节点的视场角（2026-12-14 交付）
 
-1. 相机节点（`CAnimCameraNode`）的 FOV 等轨道，把导演节点的 FOV 回调接到它上面；序列支持多种节点。
+参考 `CAnimCameraNode`（`AnimCameraNode.cpp`）是实体节点加上 FOV、景深、注视目标与抖动轨道。Break 的 `engine/src/movie/movie_camera_node.{h,c}` 移植了实体部分与 FOV：
+
+- 先执行实体节点的 `Animate`；FOV 取 FOV 轨道的值，没有轨道时用节点自己的 `m_fFOV`（构造时 60°）；只有当节点的实体正是电影相机时，才把 FOV（转为弧度）写进相机参数；节点保存本帧的 FOV。
+- `CreateTrack(APARAM_FOV)` 把新轨道的默认值设成节点当前的 FOV，所以空轨道读出的也是它。
+- `GetParamValue(APARAM_FOV)`：有轨道取轨道值，否则节点值。`movie_camera_node_set_fov` 按名字在一组相机节点中查找，作为导演节点的 `camera_fov` 回调，于是导演节点切换相机时的 FOV 来自相机节点本身。
+
+不在本步：景深轨道与后处理参数、注视目标、相机抖动（参考用系统噪声生成器 `Noise1D`）、相机激活时设置触发区标志。
+
+测试 `test_movie_camera_node` 2/2：导演节点选 cam_a 时 FOV 为其轨道在当前时间的值，cam_a 每帧写入自己的 FOV，切到 cam_b 后用 cam_b 的默认 60° 且 cam_a 不再写入；新 FOV 轨道默认取节点 FOV、节点保存 FOV 后再建轨道沿用它。变异 5 项全部判红：不判断是否为当前相机、默认 60° 改 50°、不设轨道默认值、不保存 FOV、不转弧度。ASan+UBSan 2/2。
+
+## 11. 后续步骤（依赖顺序）
+
+1. 序列支持导演节点与相机节点（目前只有实体节点），按参考的节点顺序动画。
 2. XML 序列加载，接入 core_app。
 
 每一步交付时在本文档追加实际的测试与变异结果。
