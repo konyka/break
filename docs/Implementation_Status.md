@@ -17011,3 +17011,12 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **第二轮**：`a0b18165` 的 MSVC 作业又在 `test_core_app_character_prediction.c(160)` 报同样的 C2124（`0.0f / 0.0f`），改为 `(f32)NAN`，测试 6/6。全仓库搜索确认没有其他 C 代码中的常量除零（其余匹配都在字符串或 Lua 源码里）。单文件展开把 `apps/core_app` 与 `tests` 加入头文件搜索并补上测试路径宏后，此前无法编译的 core_app 测试中又有 8 个在 MSVC `/W4 /WX` 下通过（只剩 CMake 已用 `_CRT_SECURE_NO_WARNINGS` 关闭的 C4996）。
 
 本提交自身的远端工作流结果不在此预写。
+
+## 远端结果：parity 合入 master 后的 CI（2026-12-14）
+
+- `6079fc4c`（parity 快进到 master）：主 CI 只有 Windows + MSVC (headless) 失败（C4310），其余作业成功；windows-d3d12、QUIC Weak Network 成功。
+- `a0b18165`：MSVC 又在 `test_core_app_character_prediction.c` 报 C2124，其余作业成功。
+- `3b548054`：主 CI（run 49189214525）全部成功，含 Windows MSVC/Clang/Clang ASan/MinGW、macOS Metal 与 MoltenVK、Linux ASan+UBSan/TSan/Release/Wayland、arm64 QEMU；windows-d3d12（run 49189214409）、proton-d3d12 成功。`cryengine-behavior-parity` 已同步到该提交。
+
+本提交自身的远端工作流结果不在此预写。
+
