@@ -139,3 +139,5 @@ Completion evidence distinguishes real implementation and fake/device tests from
 客户端已把它写入自己槽的组件 19 并发送（`ecs_snapshot_replication_aoi.md` 2026-12-14 生产客户端第 2–4 步）。
 
 **视角驱动移动方向**：参考客户端在输入 `GetState`（`PlayerInput.cpp:834-836`）把本地移动乘以自身基准旋转、保持长度，得到世界坐标的 `deltaMovement` 再发送；服务端 `CNetPlayerInput::PreUpdate`（`NetPlayerInput.cpp:49-53`）再转回本地。`core_app_remote_input_move` 现在用本地视角偏航把 `(strafe, forward)` 旋转到世界坐标（与 `break_kernel_move_wish` 的偏航变换相同：`strafe' = forward·sin y + strafe·cos y`、`forward' = forward·cos y − strafe·sin y`）后再量化发送，服务端与客户端预测保持 `camera_yaw = 0`。偏航为 0 时输出不变，已有回路不受影响。测试 `move_input_turns_with_the_view_yaw`（`mouse-move -10` 后按 W，偏航约 1.4985 rad，得 `ax = 8, ay = 1`）先 RED 后 GREEN；remote/runtime/input/命名相关 40/40；把 `sin` 项取反的变异 RED。
+
+两进程回路 `test_core_app_network_remote_turn_move`：生产服务端 `--prediction --level-users`，生产客户端 `--connect --level-users`，scenario 第 100 帧 `mouse-move -10 0`、第 150–400 帧按住 W。服务端收到的前进输入全是旋转后的 `ax=8 ay=1`（255 帧），没有未旋转的 `ax=0 ay=8`；角色 x 从 0.98 增到 22.41，z 只从 0.01 到 2.69。连续 3 次通过；去掉旋转的变异 RED（旋转后的帧数为 0）。
