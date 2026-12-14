@@ -69,6 +69,9 @@ static u32 entity_id(void *u, const char *name) {
     return strcmp(name, "cam1") == 0 ? 40u : 0u;
 }
 
+/* One loaded sequence (about 140 MB) shared by the tests. */
+static MovieXmlSequence loaded;
+
 static BreakXmlDocument *parse(const char *text) {
     const BreakXmlLimits limits = {64u * 1024u, 1024u, 4096u, 16u, 64u * 1024u};
     BreakXmlDocument *doc = break_xml_create(&limits);
@@ -80,7 +83,6 @@ static BreakXmlDocument *parse(const char *text) {
 }
 
 TEST(a_reference_layout_sequence_loads_and_plays) {
-    static MovieXmlSequence loaded;
     static MoviePlayback playback;
     BreakXmlDocument *doc = parse(kSequence);
     Host host;
@@ -150,7 +152,6 @@ TEST(a_reference_layout_sequence_loads_and_plays) {
  * track without Type, a legacy <SubTrack>, a missing key attribute, and a
  * non-Sequence root. */
 TEST(unported_and_malformed_input_is_reported) {
-    static MovieXmlSequence loaded;
     static const char *const cases[][2] = {
         {"<Sequence><Nodes><Node Type=\"9\"/></Nodes></Sequence>", "node Type 9"},
         {"<Sequence><Nodes><Node Type=\"1\"><Track ParamId=\"10\" Type=\"10\"/></Node></Nodes>"
@@ -185,7 +186,6 @@ TEST(unported_and_malformed_input_is_reported) {
  * dd0 = (1, 0) and ds1 = (1/3, 0) on keys (0, 0) and (1, 3) this is the
  * curve test_movie_spline derives: y(0.75) = 1.5. */
 TEST(saved_custom_tangents_are_kept) {
-    static MovieXmlSequence loaded;
     static const char text[] =
         "<Sequence EndTime=\"1\"><Nodes><Node Type=\"3\" Name=\"c\">"
         "<Track ParamId=\"0\" Type=\"4\">"
@@ -206,7 +206,6 @@ TEST(saved_custom_tangents_are_kept) {
  * and Scale; a missing or unparsable one keeps the default (scale 1). Camera
  * nodes read it too. */
 TEST(entity_node_reads_its_starting_transform) {
-    static MovieXmlSequence loaded;
     static const char text[] =
         "<Sequence><Nodes>"
         "<Node Type=\"1\" Pos=\"1,2,3\" Rotate=\"0.5,0.1,0.2,0.3\" Scale=\"2,2,2\"/>"
@@ -230,7 +229,6 @@ TEST(entity_node_reads_its_starting_transform) {
  * attributes (CAnimCameraNode::Serialize). Sub-tracks without a default
  * start at 0, not at the node's multipliers. */
 TEST(camera_shake_track_and_attributes_load) {
-    static MovieXmlSequence loaded;
     static const char text[] =
         "<Sequence EndTime=\"2\"><Nodes><Node Type=\"3\" Name=\"c\" FOV=\"45\""
         " AmplitudeA=\"1,2,3\" AmplitudeAMult=\"0.5\" FrequencyA=\"4,5,6\" FrequencyAMult=\"2\""
@@ -296,7 +294,6 @@ TEST(camera_shake_track_and_attributes_load) {
  * distance, range, blur sub-tracks), its DepthOfField attribute and the
  * FocusEntity select track (ParamId 100, Type 9). */
 TEST(camera_dof_and_focus_tracks_load) {
-    static MovieXmlSequence loaded;
     static const char text[] =
         "<Sequence EndTime=\"2\"><Nodes><Node Type=\"3\" Name=\"c\" DepthOfField=\"1,2,3\">"
         "<Track ParamId=\"30\" Type=\"20\">"
@@ -344,7 +341,6 @@ TEST(camera_dof_and_focus_tracks_load) {
  * name, overridetimes with starttime/endtime (0 when absent; ignored and 0
  * without overridetimes) and donotstop. */
 TEST(director_sequence_track_loads) {
-    static MovieXmlSequence loaded;
     static const char text[] =
         "<Sequence EndTime=\"4\"><Nodes><Node Type=\"2\" Name=\"Director\">"
         "<Track ParamId=\"13\" Type=\"18\">"
@@ -547,7 +543,6 @@ static bool host_set_cvar(void *user, const char *name, f32 value) {
  * sets it while the sequence animates, widens the time range with its
  * keys, and any other track is refused. */
 TEST(cvar_node_loads_and_drives_its_variable) {
-    static MovieXmlSequence loaded;
     static const char text[] =
         "<Sequence><Nodes><Node Type=\"4\" Name=\"r_fog\">"
         "<Track ParamId=\"19\" Type=\"4\">"
@@ -613,7 +608,6 @@ static void collect_track_event(void *user, u32 sequence, const char *event, con
  * order (CAnimSequence::Serialize). Any other track on the node is
  * refused. */
 TEST(event_node_and_sequence_events_load) {
-    static MovieXmlSequence loaded;
     static const char text[] =
         "<Sequence><Nodes><Node Type=\"7\" Name=\"Events\">"
         "<Track ParamId=\"22\" Type=\"17\">"
@@ -669,7 +663,6 @@ static void script_global(void *user, const char *name, f32 value) {
  * 4) sets its global while the sequence animates; other tracks are refused
  * and its keys widen the time range. */
 TEST(script_var_node_loads_and_sets_its_global) {
-    static MovieXmlSequence loaded;
     static const char text[] =
         "<Sequence><Nodes><Node Type=\"5\" Name=\"g_speed\">"
         "<Track ParamId=\"19\" Type=\"4\"><Key time=\"0\" value=\"0,1\" ds=\"0,0\" dd=\"0,0\"/>"
@@ -710,7 +703,6 @@ TEST(script_var_node_loads_and_sets_its_global) {
  * nodes load (CAnimNode::PostLoad), 0 / unknown ids leave it without a
  * parent. Ids of nodes skipped for having no Type do not resolve. */
 TEST(group_nodes_and_parent_links_load) {
-    static MovieXmlSequence loaded;
     static const char text[] =
         "<Sequence EndTime=\"1\"><Nodes>"
         "<Node Id=\"10\" Type=\"1\" Name=\"a\" ParentNode=\"12\"/>"
@@ -755,7 +747,6 @@ TEST(group_nodes_and_parent_links_load) {
  * only resolves a non-zero loaded id); with two nodes of the same Id the
  * first one is the parent (FindNodeById stops at the first). */
 TEST(parent_links_skip_zero_and_take_the_first_id) {
-    static MovieXmlSequence loaded;
     static const char text[] =
         "<Sequence><Nodes>"
         "<Node Id=\"0\" Type=\"8\" Name=\"zero\"/>"
@@ -804,7 +795,6 @@ static void material_color(void *user, const char *name, i32 sub, MovieMaterialP
  * colours compound tracks of three sub-tracks (Type 5); unsupported
  * parameters and track types are refused, the keys widen the range. */
 TEST(material_node_loads_and_animates) {
-    static MovieXmlSequence loaded;
     static const char text[] =
         "<Sequence><Nodes><Node Type=\"6\" Name=\"Glass\">"
         "<Track ParamId=\"101\" Type=\"4\"><Key time=\"0\" value=\"0,1\" ds=\"0,0\" dd=\"0,0\"/>"
@@ -858,7 +848,6 @@ TEST(material_node_loads_and_animates) {
  * entity and camera nodes and widens the time range; a wrong sub-track
  * count is invalid. */
 TEST(entity_noise_track_loads) {
-    static MovieXmlSequence loaded;
     static const char text[] =
         "<Sequence><Nodes><Node Type=\"1\" Name=\"e\"><Track ParamId=\"35\" Type=\"23\">"
         "<NewSubTrack><Key time=\"0\" value=\"0,1\" ds=\"0,0\" dd=\"0,0\"/>"
@@ -891,7 +880,6 @@ TEST(entity_noise_track_loads) {
  * transforms, false when absent) and boneSet (missing or out of range ->
  * head and eyes; the reference lets the COUNT value 3 through). */
 TEST(look_at_track_loads) {
-    static MovieXmlSequence loaded;
     static const char text[] =
         "<Sequence><Nodes><Node Type=\"1\" Name=\"e\"><Track ParamId=\"21\" Type=\"16\">"
         "<Key time=\"0\" node=\"a\"/><Key time=\"1\" node=\"b\" relative=\"1\" boneSet=\"2\"/>"
@@ -920,7 +908,6 @@ TEST(look_at_track_loads) {
  * ISoundKey attribute (CSoundTrack::SerializeKey); a missing attribute
  * keeps the key default (volume 1, pan 127, LipSync true). */
 TEST(sound_tracks_load) {
-    static MovieXmlSequence loaded;
     static const char text[] =
         "<Sequence><Nodes><Node Type=\"1\" Name=\"e\">"
         "<Track ParamId=\"7\" Type=\"11\"><Key time=\"0.5\" filename=\"a.wav\" volume=\"0.5\""
@@ -958,6 +945,36 @@ TEST(sound_tracks_load) {
     ASSERT_FLOAT_EQ(loaded.sequence.range_end, 1.0f, 0.0);
 }
 
+/* Expression tracks (ParamId 14, Type 12): name, amp, blendin, hold,
+ * blendout, absent ones keep the IExprKey defaults (1, 0.5, 1, 0.5). */
+TEST(expression_tracks_load) {
+    static const char text[] =
+        "<Sequence><Nodes><Node Type=\"1\" Name=\"e\">"
+        "<Track ParamId=\"14\" Type=\"12\"><Key time=\"0.5\" name=\"smile\" amp=\"0.25\""
+        " blendin=\"0.1\" hold=\"2\" blendout=\"0.3\"/><Key time=\"1\" name=\"blink\"/></Track>"
+        "</Node></Nodes></Sequence>";
+    const MovieKey *k;
+    BreakXmlDocument *doc = parse(text);
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, NULL, &loaded),
+              MOVIE_XML_OK);
+    break_xml_destroy(doc);
+    ASSERT_EQ(loaded.entities[0].tracks.expression_count, 1u);
+    k = movie_track_key(&loaded.entities[0].tracks.expressions[0], 0u);
+    ASSERT_STR_EQ(k->u.expression.name, "smile");
+    ASSERT_FLOAT_EQ(k->u.expression.amplitude, 0.25f, 0.0);
+    ASSERT_FLOAT_EQ(k->u.expression.blend_in, 0.1f, 0.0);
+    ASSERT_FLOAT_EQ(k->u.expression.hold, 2.0f, 0.0);
+    ASSERT_FLOAT_EQ(k->u.expression.blend_out, 0.3f, 0.0);
+    k = movie_track_key(&loaded.entities[0].tracks.expressions[0], 1u);
+    ASSERT_FLOAT_EQ(k->u.expression.amplitude, 1.0f, 0.0);
+    ASSERT_FLOAT_EQ(k->u.expression.blend_in, 0.5f, 0.0);
+    ASSERT_FLOAT_EQ(k->u.expression.hold, 1.0f, 0.0);
+    ASSERT_FLOAT_EQ(k->u.expression.blend_out, 0.5f, 0.0);
+    movie_sequence_compute_time_range(&loaded.sequence);
+    ASSERT_FLOAT_EQ(loaded.sequence.range_end, 1.0f, 0.0);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(a_reference_layout_sequence_loads_and_plays);
     RUN_TEST(unported_and_malformed_input_is_reported);
@@ -978,4 +995,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(entity_noise_track_loads);
     RUN_TEST(look_at_track_loads);
     RUN_TEST(sound_tracks_load);
+    RUN_TEST(expression_tracks_load);
 TEST_MAIN_END()

@@ -276,6 +276,15 @@ static void movie_sound_start(void *user, u32 sound, const MovieKey *key, i32 of
              key->u.sound.filename);
 }
 
+/* The Expression track's StartMorph. */
+static void movie_morph(void *user, const MovieKey *key, f32 start_time) {
+    CoreAppMovie *movie = ((NodeContext *)user)->movie;
+    movie->stats.morphs++;
+    snprintf(movie->stats.last_morph, sizeof(movie->stats.last_morph), "%s",
+             key->u.expression.name);
+    movie->stats.last_morph_time = start_time;
+}
+
 /* ITrackEventListener::OnTrackEvent(TER_TRIGGERED) for every sequence. */
 static void movie_track_event(void *user, u32 sequence, const char *event, const char *value) {
     CoreAppMovie *movie = (CoreAppMovie *)user;
@@ -314,6 +323,8 @@ static void wire_nodes(CoreAppMovie *movie) {
                 seq->entities[i].sound_hooks.create = movie_sound_create;
                 seq->entities[i].sound_hooks.stop = movie_sound_stop;
                 seq->entities[i].sound_hooks.start = movie_sound_start;
+                seq->entities[i].expression_hooks.user = c;
+                seq->entities[i].expression_hooks.morph = movie_morph;
             } else if (seq->kinds[i] == MOVIE_NODE_CAMERA) {
                 MovieCameraNode *camera = &seq->cameras[i];
                 camera->entity.noise = &movie->noise;

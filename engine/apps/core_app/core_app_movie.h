@@ -79,6 +79,12 @@ typedef struct CoreAppMovieStats {
     u64 sounds_started;
     u64 sounds_stopped;
     char last_sound[MOVIE_SELECT_NAME_SIZE];
+    /* Morph starts the Expression tracks made (StartMorph), the last morph
+     * target and its start time in the key. core_app's actors have no
+     * morph targets, so these are counted, not shown. */
+    u64 morphs;
+    char last_morph[MOVIE_SELECT_NAME_SIZE];
+    f32 last_morph_time;
     char last_track_event[MOVIE_EVENT_NAME_SIZE];
     char last_track_event_value[MOVIE_EVENT_NAME_SIZE];
 } CoreAppMovieStats;

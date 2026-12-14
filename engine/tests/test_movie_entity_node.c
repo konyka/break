@@ -656,6 +656,72 @@ TEST(sound_single_frames_and_resetting) {
     ASSERT_STR_EQ(s.log, "stop1;new2 b.wav loop;start2 v1 o500 play;");
 }
 
+/* ---- the Expression track (APARAM_EXPRESSION1, AnimateExpressionTrack) ---- */
+
+static char g_morphs[1024];
+static void on_morph(void *user, const MovieKey *key, f32 start_time) {
+    char line[256];
+    (void)user;
+    snprintf(line, sizeof(line), "%s a%g i%g h%g o%g @%g;", key->u.expression.name,
+             (double)key->u.expression.amplitude, (double)key->u.expression.blend_in,
+             (double)key->u.expression.hold, (double)key->u.expression.blend_out,
+             (double)start_time);
+    strncat(g_morphs, line, sizeof(g_morphs) - strlen(g_morphs) - 1u);
+}
+
+static MovieKey expr_key(f32 time, const char *name, f32 in, f32 hold, f32 out) {
+    MovieKey key;
+    memset(&key, 0, sizeof(key));
+    key.time = time;
+    snprintf(key.u.expression.name, sizeof(key.u.expression.name), "%s", name);
+    key.u.expression.amplitude = 1.0f;
+    key.u.expression.blend_in = in;
+    key.u.expression.hold = hold;
+    key.u.expression.blend_out = out;
+    return key;
+}
+
+/* Every key is visited each frame (expressions overlap): a key whose span
+ * (blend in + hold + blend out) covers the time restarts its morph target
+ * at the offset (time - key time) with speed 0, so the sequence drives it;
+ * a key not yet reached or already over is skipped; the first key with an
+ * empty name ends the pass (the reference returns there). Not while
+ * resetting. */
+TEST(the_expression_track_drives_overlapping_morphs) {
+    static MovieEntityNode node;
+    Entity e;
+    MovieKey key;
+    node_start(&node, &e);
+    node.expression_hooks.morph = on_morph;
+    ASSERT_EQ(movie_entity_node_add_expression_track(&node), 0);
+    key = expr_key(0.0f, "smile", 0.5f, 1.0f, 0.5f);
+    key.u.expression.amplitude = 0.75f;
+    ASSERT_EQ(movie_track_add_key(&node.tracks.expressions[0], &key), 0);
+    key = expr_key(1.0f, "blink", 0.1f, 0.0f, 0.1f);
+    ASSERT_EQ(movie_track_add_key(&node.tracks.expressions[0], &key), 1);
+    key = expr_key(1.5f, "", 1.0f, 1.0f, 1.0f);
+    ASSERT_EQ(movie_track_add_key(&node.tracks.expressions[0], &key), 2);
+    key = expr_key(1.6f, "frown", 1.0f, 1.0f, 1.0f);
+    ASSERT_EQ(movie_track_add_key(&node.tracks.expressions[0], &key), 3);
+    g_morphs[0] = '\0';
+    movie_entity_node_animate(&node, 0.5f, false);
+    ASSERT_STR_EQ(g_morphs, "smile a0.75 i0.5 h1 o0.5 @0.5;");
+    g_morphs[0] = '\0';
+    movie_entity_node_animate(&node, 1.125f, false);
+    ASSERT_STR_EQ(g_morphs, "smile a0.75 i0.5 h1 o0.5 @1.125;blink a1 i0.1 h0 o0.1 @0.125;");
+    g_morphs[0] = '\0';
+    /* 2: smile is over (2 >= 2), blink too; the empty key stops the pass
+     * before frown */
+    movie_entity_node_animate(&node, 2.0f, false);
+    ASSERT_STR_EQ(g_morphs, "");
+    movie_entity_node_animate(&node, 0.5f, true);
+    ASSERT_STR_EQ(g_morphs, "");
+    for (u32 i = 1u; i < MOVIE_ENTITY_EXPRESSION_TRACKS; ++i) {
+        ASSERT_EQ(movie_entity_node_add_expression_track(&node), (i32)i);
+    }
+    ASSERT_EQ(movie_entity_node_add_expression_track(&node), -1);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(position_track_moves_the_entity_only_when_it_changes);
     RUN_TEST(rotation_track_is_euler_degrees);
@@ -671,4 +737,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(sound_offsets_loops_and_late_starts);
     RUN_TEST(sound_stop_keys_failures_and_reset);
     RUN_TEST(sound_single_frames_and_resetting);
+    RUN_TEST(the_expression_track_drives_overlapping_morphs);
 TEST_MAIN_END()

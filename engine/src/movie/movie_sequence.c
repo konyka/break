@@ -267,6 +267,9 @@ void movie_sequence_compute_time_range(MovieSequence *sequence) {
         if (t->has_events) widen_track(&t->events, &start, &end);
         if (t->has_look_at) widen_track(&t->look_at, &start, &end);
         for (u32 k = 0u; k < t->sound_count; ++k) widen_track(&t->sounds[k], &start, &end);
+        for (u32 k = 0u; k < t->expression_count; ++k) {
+            widen_track(&t->expressions[k], &start, &end);
+        }
         if (t->has_noise) {
             for (u32 k = 0u; k < 4u; ++k) widen_compound_n(&t->noise[k], 1u, &start, &end);
         }

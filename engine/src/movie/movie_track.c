@@ -51,6 +51,10 @@ static bool key_valid(const MovieTrack *t, const MovieKey *key) {
     case MOVIE_KEY_SELECT:
         return isfinite(key->u.select.duration) &&
                memchr(key->u.select.selection, 0, sizeof(key->u.select.selection));
+    case MOVIE_KEY_EXPRESSION:
+        return isfinite(key->u.expression.amplitude) && isfinite(key->u.expression.blend_in) &&
+               isfinite(key->u.expression.hold) && isfinite(key->u.expression.blend_out) &&
+               memchr(key->u.expression.name, 0, sizeof(key->u.expression.name));
     case MOVIE_KEY_SOUND:
         return isfinite(key->u.sound.duration) && isfinite(key->u.sound.volume) &&
                isfinite(key->u.sound.in_radius) && isfinite(key->u.sound.out_radius) &&

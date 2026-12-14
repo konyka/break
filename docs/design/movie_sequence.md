@@ -426,4 +426,14 @@ Break：`MovieKey` 增加声音键，实体节点最多 4 条 Sound 轨道（`mo
 
 测试：`test_movie_entity_node` 新增 4 项（14/14，先因字段不存在编译失败为 RED）：进入键创建并播放、时长写回 1.0、3D 逐帧更新、过了时长停止、下一键先停后放、2D 不更新；循环键带偏移开始且不结束；时长未知的键过时间即无效、偏移小于 30 ms 不定位、超过真实长度时创建但不播放；空名键只停止、创建失败、单帧同键不重放、复位停止并清除、复位后再放、轨道容量；单帧走 `ApplySoundKey` 不做逐帧更新、复位期间跳过。`test_movie_xml` 新增 1 项（19/19，全部属性与缺省值）；“未移植轨道”示例改为角色动画轨道（ParamId 10 Type 10）。`test_movie_sequence` 新增 1 项（8/8，序列传递单帧标志），`test_core_app_movie` 新增 1 项（25/25）。变异 16 项中 15 项判红（不判断结束、忽略循环、不认单帧、2D 也更新、同键重放、时长公式、过长仍播放、偏移阈值、空名也创建、复位不释放、复位期间执行、XML 循环、LipSync 与声像缺省、序列不传单帧），其中“复位期间执行”“序列不传单帧”首轮未被抓到，补了两项用例后判红；“core_app 也计入不播放的开始”存活，在 core_app 中是等价的（声音长度为 0，`play` 总为真）。ASan+UBSan 下五个相关测试全部通过。
 
+## 35. 第三十四步：实体节点的 Expression 轨道（2026-12-15 交付）
+
+参考 `CAnimEntityNode::AnimateExpressionTrack`（`EntityNode.cpp:1341`，`APARAM_EXPRESSION1` 14，`CExprTrack` 类型 `ATRACK_EXPRESSION` 12，可有多条）：每帧（复位时不执行）遍历所有键（表情可重叠）；第一个名字为空的键结束整个遍历（参考在此 `return`）；键时间之后且 `偏移 < 淡入 + 保持 + 淡出` 的键先 `StopMorph` 再以振幅、淡入、保持、淡出与起始时间 = 偏移 `StartMorph`，并 `SetMorphSpeed(0)` 由序列驱动；未到或已结束的键跳过。`StopExpressions`（`Animate` 开头）只停止记下的表情，而记录的代码在参考中已注释掉，从不停止任何表情，Break 不移植。键 `IExprKey`：`name amp blendin hold blendout`，缺省 1、0.5、1、0.5（`CExprTrack::SerializeKey`）。
+
+Break：`MovieKey` 增加表情键；实体节点最多 4 条 Expression 轨道（`movie_entity_node_add_expression_track`），变形经钩子 `MovieExpressionHooks.morph(key, start_time)`（一次调用对应 Stop + Start + SetMorphSpeed 0）；`ComputeTimeRange` 计入键。core_app：User / Chaser 的变形计入 `CoreAppMovieStats.morphs`、`last_morph`、`last_morph_time`（core_app 的角色没有变形目标，只计数）。
+
+`MovieXmlSequence` 每多一种轨道就变大（现约 140 MB），`test_movie_xml` 里 17 个静态实例超过了 2 GB 的 `.bss`，链接失败；改为文件内共用一个实例。
+
+测试：`test_movie_entity_node` 新增 1 项（15/15，先因字段不存在编译失败为 RED：两个重叠表情各自的起始时间、结束点不含、空名键终止遍历、复位期间不执行、轨道容量）；`test_movie_xml` 新增 1 项（20/20，属性与缺省值）；`test_core_app_movie` 新增 1 项（26/26，0.25–1 的键在 0.25、0.5、0.75 三帧变形，最后起始时间 0.5）。变异 10 项全部判红（空名继续、结束点包含、未到的键也执行、长度不含淡出、起始时间用绝对时间、复位期间执行、两项 XML、时间范围、core_app 起始时间）。ASan+UBSan 下五个相关测试全部通过。
+
 每一步交付时在本文档追加实际的测试与变异结果。

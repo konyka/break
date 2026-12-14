@@ -51,6 +51,33 @@ i32 movie_entity_node_add_sound_track(MovieEntityNode *node) {
     return (i32)index;
 }
 
+i32 movie_entity_node_add_expression_track(MovieEntityNode *node) {
+    u32 index;
+    if (!node || node->tracks.expression_count >= MOVIE_ENTITY_EXPRESSION_TRACKS) return -1;
+    index = node->tracks.expression_count++;
+    movie_track_init(&node->tracks.expressions[index], MOVIE_KEY_EXPRESSION);
+    return (i32)index;
+}
+
+/* AnimateExpressionTrack: every key, since expressions overlap. The
+ * reference's StopExpressions at the start of Animate stops the morphs it
+ * remembered, but its insert is commented out, so it never stops any; not
+ * ported. */
+static void animate_expressions(MovieEntityNode *node, MovieTrack *track, f32 time) {
+    const u32 count = movie_track_key_count(track);
+    for (u32 i = 0u; i < count; ++i) {
+        const MovieKey *key = movie_track_key(track, i);
+        const f32 length =
+            key->u.expression.blend_in + key->u.expression.hold + key->u.expression.blend_out;
+        const f32 offset = time - key->time;
+        if (!key->u.expression.name[0]) return;
+        if (key->time > time || offset >= length) continue;
+        if (node->expression_hooks.morph) {
+            node->expression_hooks.morph(node->expression_hooks.user, key, offset);
+        }
+    }
+}
+
 /* ApplySoundKey */
 static void apply_sound_key(MovieEntityNode *node, u32 layer, i32 current, MovieKey *key,
                             f32 time) {
@@ -304,6 +331,13 @@ void movie_entity_node_animate_frame(MovieEntityNode *node, f32 time, bool singl
         animate_look_at(node, time);
     }
     if (!resetting) animate_sounds(node, time, single_frame);
+    if (!resetting) {
+        for (u32 i = 0u; i < node->tracks.expression_count; ++i) {
+            if (movie_track_key_count(&node->tracks.expressions[i]) > 0u) {
+                animate_expressions(node, &node->tracks.expressions[i], time);
+            }
+        }
+    }
     if (node->tracks.has_visible && movie_track_key_count(&node->tracks.visible) > 0u &&
         !resetting) {
         const bool visible = movie_bool_track_value(&node->tracks.visible, time);

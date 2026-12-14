@@ -894,6 +894,30 @@ TEST(the_sound_track_reaches_core_app) {
     core_app_movie_destroy(movie);
 }
 
+/* An Expression track on an actor drives its morph targets through
+ * core_app: the stats count the morph starts and keep the last morph. */
+TEST(the_expression_track_reaches_core_app) {
+    static const char text[] =
+        "<Sequence EndTime=\"2\"><Nodes><Node Id=\"1\" Type=\"1\" Name=\"User\">"
+        "<Track ParamId=\"14\" Type=\"12\"><Key time=\"0.25\" name=\"smile\" amp=\"0.5\""
+        " blendin=\"0.25\" hold=\"0.25\" blendout=\"0.25\"/></Track></Node></Nodes></Sequence>";
+    CoreAppMovie *movie = load(text);
+    CoreAppMovieStats stats;
+    Vec3 pos[3];
+    bool moved[3];
+    ASSERT_NOT_NULL(movie);
+    ASSERT_EQ(core_app_movie_play(movie), BREAK_RUNTIME_OK);
+    /* frames at 0, 0.25, 0.5, 0.75, 1: the key spans 0.25 .. 1 */
+    for (u32 i = 0u; i < 5u; ++i) {
+        ASSERT_EQ(core_app_movie_update(movie, 0.25f, pos, moved), BREAK_RUNTIME_OK);
+    }
+    core_app_movie_stats(movie, &stats);
+    ASSERT_EQ(stats.morphs, 3u);
+    ASSERT_STR_EQ(stats.last_morph, "smile");
+    ASSERT_FLOAT_EQ(stats.last_morph_time, 0.5f, 1e-6);
+    core_app_movie_destroy(movie);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(the_movie_drives_the_named_actors_and_its_camera);
     RUN_TEST(the_camera_is_dropped_when_the_sequence_ends);
@@ -920,4 +944,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(the_entity_noise_track_moves_the_actor);
     RUN_TEST(the_look_at_track_reports_the_actor_look_target);
     RUN_TEST(the_sound_track_reaches_core_app);
+    RUN_TEST(the_expression_track_reaches_core_app);
 TEST_MAIN_END()

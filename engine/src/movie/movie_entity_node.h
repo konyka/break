@@ -12,6 +12,7 @@
 #include "movie_track.h"
 
 #define MOVIE_ENTITY_SOUND_TRACKS 4u
+#define MOVIE_ENTITY_EXPRESSION_TRACKS 4u
 
 typedef struct MovieEntityNodeTracks {
     MovieFloatTrack position[3];
@@ -28,6 +29,9 @@ typedef struct MovieEntityNodeTracks {
     /* Sound tracks (APARAM_SOUND1, several allowed) */
     MovieTrack sounds[MOVIE_ENTITY_SOUND_TRACKS]; /* MOVIE_KEY_SOUND */
     u32 sound_count;
+    /* Expression tracks (APARAM_EXPRESSION1, several allowed) */
+    MovieTrack expressions[MOVIE_ENTITY_EXPRESSION_TRACKS]; /* MOVIE_KEY_EXPRESSION */
+    u32 expression_count;
     bool has_position;
     bool has_rotation;
     bool has_scale;
@@ -61,6 +65,14 @@ typedef struct MovieSoundHooks {
     void (*start)(void *user, u32 sound, const MovieKey *key, i32 offset_ms, bool play);
     void (*update)(void *user, u32 sound);
 } MovieSoundHooks;
+
+/* The Expression track's morphing (IMorphing of the entity's character):
+ * StopMorph, StartMorph with the key's amplitude and blend times started
+ * at start_time seconds into the key, then SetMorphSpeed 0. */
+typedef struct MovieExpressionHooks {
+    void *user;
+    void (*morph)(void *user, const MovieKey *key, f32 start_time);
+} MovieExpressionHooks;
 
 /* SSoundInfo */
 typedef struct MovieEntitySound {
@@ -109,6 +121,7 @@ typedef struct MovieEntityNode {
     bool look_at_allow_additional;
     MovieLookAtBoneSet look_at_bone_set;
     MovieSoundHooks sound_hooks;
+    MovieExpressionHooks expression_hooks;
     MovieEntitySound sounds[MOVIE_ENTITY_SOUND_TRACKS];
 } MovieEntityNode;
 
@@ -123,6 +136,8 @@ void movie_entity_node_reset(MovieEntityNode *node);
 void movie_entity_node_activate(MovieEntityNode *node);
 /* A new empty Sound track; its index, or -1 when the node is full. */
 i32 movie_entity_node_add_sound_track(MovieEntityNode *node);
+/* A new empty Expression track; its index, or -1 when the node is full. */
+i32 movie_entity_node_add_expression_track(MovieEntityNode *node);
 /* CAnimEntityNode::Animate at context time. Tracks without keys are
  * skipped; a scale below 0.01 on any axis is ignored; the event and visible
  * tracks are skipped while resetting. When the position, rotation or scale

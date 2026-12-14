@@ -22,6 +22,7 @@
 #define PARAM_SHAKEMULT 27
 #define PARAM_DEPTH_OF_FIELD 30
 #define PARAM_SOUND1 7
+#define PARAM_EXPRESSION1 14
 #define PARAM_LOOKAT 21
 #define PARAM_NOISE 35
 #define PARAM_FOCUS_ENTITY 100 /* the camera node's APARAM_USER */
@@ -36,6 +37,7 @@
 #define TRACK_CAMERASHAKE 19
 #define TRACK_DEPTH_OF_FIELD 20
 #define TRACK_SOUND 11
+#define TRACK_EXPRESSION 12
 #define TRACK_LOOKAT 16
 #define TRACK_TRACKEVENT 17
 #define TRACK_SEQUENCE 18
@@ -259,6 +261,19 @@ static MovieXmlStatus load_key_track(Loader *l, u32 node, MovieTrack *track, Mov
             copy_string(key.u.select.selection, sizeof(key.u.select.selection),
                         attr(l, keys[i], "node"));
             break;
+        case MOVIE_KEY_EXPRESSION:
+            /* CExprTrack::SerializeKey; absent values keep IExprKey's */
+            key.u.expression.amplitude = 1.0f;
+            key.u.expression.blend_in = 0.5f;
+            key.u.expression.hold = 1.0f;
+            key.u.expression.blend_out = 0.5f;
+            copy_string(key.u.expression.name, sizeof(key.u.expression.name),
+                        attr(l, keys[i], "name"));
+            (void)attr_float(l, keys[i], "amp", &key.u.expression.amplitude);
+            (void)attr_float(l, keys[i], "blendin", &key.u.expression.blend_in);
+            (void)attr_float(l, keys[i], "hold", &key.u.expression.hold);
+            (void)attr_float(l, keys[i], "blendout", &key.u.expression.blend_out);
+            break;
         case MOVIE_KEY_SOUND: {
             /* CSoundTrack::SerializeKey; absent attributes keep the
              * ISoundKey defaults. The reference turns a voice file name
@@ -361,6 +376,13 @@ static MovieXmlStatus load_entity_track(Loader *l, u32 track_node, i32 param, i3
         index = movie_entity_node_add_sound_track(node);
         if (index < 0) return fail(l, MOVIE_XML_OVERLOAD, "sound tracks");
         return load_key_track(l, track_node, &t->sounds[index], MOVIE_KEY_SOUND);
+    }
+    case PARAM_EXPRESSION1: {
+        i32 index;
+        if (type != TRACK_EXPRESSION) break;
+        index = movie_entity_node_add_expression_track(node);
+        if (index < 0) return fail(l, MOVIE_XML_OVERLOAD, "expression tracks");
+        return load_key_track(l, track_node, &t->expressions[index], MOVIE_KEY_EXPRESSION);
     }
     case PARAM_LOOKAT:
         if (type != TRACK_LOOKAT) break;

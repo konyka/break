@@ -23,6 +23,7 @@ typedef enum MovieKeyKind {
     MOVIE_KEY_SEQUENCE,     /* CSequenceTrack: ISequenceKey */
     MOVIE_KEY_LOOK_AT,      /* CLookAtTrack: ILookAtKey */
     MOVIE_KEY_SOUND,        /* CSoundTrack: ISoundKey */
+    MOVIE_KEY_EXPRESSION,   /* CExprTrack: IExprKey */
 } MovieKeyKind;
 
 typedef struct MovieKey {
@@ -51,6 +52,14 @@ typedef struct MovieKey {
             bool override_times;
             bool do_not_stop;
         } sequence;
+        /* IExprKey: a morph target and its amplitude and blend times */
+        struct {
+            char name[MOVIE_SELECT_NAME_SIZE];
+            f32 amplitude; /* 1 */
+            f32 blend_in;  /* 0.5 */
+            f32 hold;      /* 1 */
+            f32 blend_out; /* 0.5 */
+        } expression;
         /* ISoundKey */
         struct {
             char filename[MOVIE_SELECT_NAME_SIZE];
