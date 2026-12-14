@@ -58,7 +58,7 @@ static const char *override_camera(void *u) { return ((Host *)u)->override_name;
 
 static void node_start(MovieSceneNode *node, Host *h, MovieCameraParams *cam) {
     MovieSceneNodeHooks hooks = {h,       find_entity, camera_fov,     global_event,
-                                 console, go_to_frame, override_camera};
+                                 console, go_to_frame, override_camera, NULL};
     memset(h, 0, sizeof(*h));
     memset(cam, 0, sizeof(*cam));
     movie_scene_node_init(node, &hooks, cam);

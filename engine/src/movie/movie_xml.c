@@ -298,7 +298,7 @@ static MovieXmlStatus load_node(Loader *l, u32 xn, u32 index, i32 type, const Mo
         (void)attr_int(l, tracks[i], "ParamId", &param);
         (void)attr_int(l, tracks[i], "Type", &track_type);
         if (track_type == TRACK_DEFAULT) {
-            /* the reference reads these as CryEngine 2 TCB tracks */
+            /* the reference reads these as its older engine generation's TCB tracks */
             return fail(l, MOVIE_XML_UNSUPPORTED, "legacy track without Type");
         }
         if (type == MOVIE_NODE_SCENE) {
