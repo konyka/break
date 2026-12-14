@@ -234,7 +234,6 @@ BreakRuntimeError core_app_level_users_apply(CoreAppLevelUsers *users, PhysicsWo
         last_slot = intent->slot;
         if (!present) continue;
         wanted[intent->slot] = intent;
-        events->applied[events->applied_count++] = *intent;
     }
     for (i = 0u; i < CORE_APP_LEVEL_USERS_MAX; ++i) {
         CoreAppLevelUserSlot *slot = &users->slots[i];
@@ -251,6 +250,9 @@ BreakRuntimeError core_app_level_users_apply(CoreAppLevelUsers *users, PhysicsWo
         slot->session = wanted[i]->session;
         slot->character = character_create(spawn, CORE_APP_USER_RADIUS, CORE_APP_USER_HEIGHT);
         slot->live = true;
+        slot->steps = 0u;
+        slot->last_ax = 0;
+        slot->last_ay = 0;
         events->joins[events->join_count++] =
             level_user_state(slot, i, CORE_APP_LEVEL_USER_LIVE);
     }
@@ -260,9 +262,14 @@ BreakRuntimeError core_app_level_users_apply(CoreAppLevelUsers *users, PhysicsWo
         BreakKernelMoveOutput move_output;
         u32 flags = CORE_APP_LEVEL_USER_LIVE;
         if (!slot->live) continue;
+        if ((wanted[i]->flags & CORE_APP_LEVEL_USER_HAS_INPUT) != 0u) {
+            slot->last_ax = wanted[i]->ax;
+            slot->last_ay = wanted[i]->ay;
+        }
+        events->applied[events->applied_count++] = *wanted[i];
         memset(&move_input, 0, sizeof(move_input));
-        move_input.strafe = (f32)wanted[i]->ax / 8.0f;
-        move_input.forward = (f32)wanted[i]->ay / 8.0f;
+        move_input.strafe = (f32)slot->last_ax / 8.0f;
+        move_input.forward = (f32)slot->last_ay / 8.0f;
         move_input.camera_yaw = 0.0f;
         move_input.jump = false;
         if (break_kernel_move_wish(&move_input, &move_output) != BREAK_KERNEL_OK) {
@@ -270,7 +277,10 @@ BreakRuntimeError core_app_level_users_apply(CoreAppLevelUsers *users, PhysicsWo
         }
         character_update(&slot->character, physics, CORE_APP_FIXED_DT, move_output.wish,
                          move_output.jump);
+        slot->steps++;
         if (slot->character.grounded) flags |= CORE_APP_LEVEL_USER_GROUNDED;
+        events->stepped_ax[events->state_count] = slot->last_ax;
+        events->stepped_ay[events->state_count] = slot->last_ay;
         events->states[events->state_count++] = level_user_state(slot, i, flags);
     }
     return BREAK_RUNTIME_OK;

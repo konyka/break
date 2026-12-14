@@ -3249,8 +3249,8 @@ static BreakRuntimeError app_trace_level_users(CoreApp *app, u32 tick) {
         BreakRuntimeError result = app_trace(app,
             "COREAPPTRACE version=1 event=level_user tick=%u generation=%" PRIu64
             " slot=%u ax=%d ay=%d x=%.9g y=%.9g z=%.9g grounded=%u\n", tick,
-            level->generation, state->slot, (int)events->applied[i].ax,
-            (int)events->applied[i].ay, (double)state->x, (double)state->y, (double)state->z,
+            level->generation, state->slot, (int)events->stepped_ax[i],
+            (int)events->stepped_ay[i], (double)state->x, (double)state->y, (double)state->z,
             (state->flags & CORE_APP_LEVEL_USER_GROUNDED) != 0u ? 1u : 0u);
         if (result != BREAK_RUNTIME_OK) return result;
     }

@@ -311,3 +311,13 @@
 真实回路新增断言：`predict_inputs` 等于产生的输入数，`predict_reconciles` 不少于确认 tick，`predict_failures=0`，预测的 x 大于 5。连续 10 次通过，实测输入 207–209、校正 199–201、预测错误 22–26、跳过 247–299，预测 x 与服务端最终 x 相同（9.91–11.78）。ASan 构建 3/3。三项变异 RED：不跳过同 tick 重发、不做本地预测、不校正。
 
 限制：服务端在没有输入的 tick 也推进角色，而客户端只在自己有输入时预测一步，两边的步数不同，所以只要有未确认输入，就会出现预测错误。`predict_converged` 在本回路里仍是 0。让客户端按服务端的 tick 预测，需要服务端告诉客户端每个 tick 吃掉了哪个输入，这是后续工作。表现层仍显示权威位置，没有把预测位置画到屏幕上。
+
+### 后续：空闲帧沿用最近一次输入（2026-12-14，第 1 步）
+
+设计：`docs/superpowers/specs/2026-12-14-character-prediction-idle-steps-design.md`。
+
+参考 CryENGINE 3.1.2 的 `CNetPlayerInput` 在每个 `ENTITY_EVENT_PREPHYSICSUPDATE` 都用当前输入推进远端角色（`NetPlayerInput.cpp:40`、`Player.cpp:419-422`），没有新输入的帧沿用最近一次收到的输入；只有 `sv_input_timeout > 0` 且超时时才清零，该 CVar 默认 0（`NetPlayerInput.cpp:181-191`；CVar 注册在 `Game/GameDll` 的 CVar 表第 555 行）。Break 此前在没有排队输入的 tick 用 `ax=0, ay=0` 推进角色，与参考不一致。
+
+`core_app_level_users_apply` 现在为每个槽保存最近一次消费的输入（`last_ax/last_ay`），不带 `HAS_INPUT` 的意图沿用它，加入时为零；每次 `character_update()` 后 `steps` 加 1，加入时清零。`CoreAppLevelUserEvents.applied` 仍是原样的意图（录制文件写的就是它，回放不变），实际使用的输入放在新的 `stepped_ax/stepped_ay`，`event=level_user` trace 打印的是后者。
+
+新测试 `level_users_idle_frames_reuse_the_last_input`、`level_users_rejoin_resets_steps_and_last_input` 先编译失败为 RED，实现后 `test_core_app_runtime` 104/104；level-user、prediction、core_app network/transport/runtime/remote/lifecycle 相关 85/85。回路中的 `predict_converged` 仍为 0，因为客户端还没有补上空闲步，这是第 2–4 步（BRPS v2 携带模拟步、服务端发送、客户端补步）。

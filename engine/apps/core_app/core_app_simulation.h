@@ -77,6 +77,9 @@ typedef struct CoreAppLevelUserSlot {
     u64 session;
     CharacterController character;
     bool live;
+    u64 steps;    /* character_update calls since the slot joined */
+    i32 last_ax;  /* the last consumed input, reused by frames without one */
+    i32 last_ay;
 } CoreAppLevelUserSlot;
 
 typedef struct CoreAppLevelUsers CoreAppLevelUsers;
@@ -86,7 +89,8 @@ struct CoreAppLevelUsers {
 };
 
 /* What one apply did, each list in ascending slot order. applied holds the
- * kept present intents as given, so states[i] steps by applied[i]; joins
+ * kept present intents as given (what a record file stores); states[i]
+ * stepped with stepped_ax/ay[i], the slot's last input; joins
  * hold the spawn position with flags LIVE; leaves hold the last position and
  * old session with flags 0; states hold every live slot after its step, in
  * step order. rejected counts the intents that were dropped. */
@@ -98,6 +102,8 @@ typedef struct CoreAppLevelUserEvents {
     CoreAppLevelUserState leaves[CORE_APP_LEVEL_USERS_MAX];
     u32 leave_count;
     CoreAppLevelUserState states[CORE_APP_LEVEL_USERS_MAX];
+    i32 stepped_ax[CORE_APP_LEVEL_USERS_MAX];
+    i32 stepped_ay[CORE_APP_LEVEL_USERS_MAX];
     u32 state_count;
     u32 rejected;
 } CoreAppLevelUserEvents;
@@ -114,7 +120,10 @@ BreakRuntimeError core_app_level_users_reset(CoreAppLevelUsers *users, Vec3 spaw
  * joins at spawn + (0.9 * (slot + 1), 0, 0). Finally each live slot, in
  * ascending order, steps once by CORE_APP_FIXED_DT through
  * break_kernel_move_wish (strafe = ax / 8, forward = ay / 8, camera_yaw 0,
- * no jump) and character_update; has_input does not change the step.
+ * no jump) and character_update, and counts the step in `steps`. An intent
+ * with has_input sets the slot's last input; one without it steps with the
+ * last input (zero after a join), as the reference's network input handler
+ * reuses its current input every frame.
  * intents may be NULL only when count is 0. NULL users, physics or events
  * are INVALID and change nothing. */
 BreakRuntimeError core_app_level_users_apply(CoreAppLevelUsers *users, PhysicsWorld *physics,

@@ -1498,6 +1498,59 @@ TEST(level_users_forward_input_moves_on_the_floor) {
     sim_fixture_dispose(&fixture);
 }
 
+/* Like the reference's network input handler (its PreUpdate), a frame
+ * without a queued input moves the character with the last input it
+ * consumed, not with a zero input; the step count advances every frame. */
+TEST(level_users_idle_frames_reuse_the_last_input) {
+    SimFixture fixture;
+    CoreAppLevelUsers users;
+    CoreAppLevelUserEvents events;
+    CoreAppLevelUserIntent strafe = level_intent(1u, 9u, CORE_APP_PREDICTION_MAX_ACCEL, 0);
+    CoreAppLevelUserIntent idle = level_intent(1u, 9u, 0, 0);
+    f32 x_after_input;
+    idle.flags = CORE_APP_LEVEL_USER_PRESENT;
+    ASSERT_TRUE(level_users_fixture(&fixture, &users));
+    ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, &idle, 1u, &events),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(users.slots[1].steps, 1u);
+    ASSERT_FLOAT_EQ(events.states[0].x, 0.9f * 2.0f, 1e-6);
+    ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, &strafe, 1u, &events),
+              BREAK_RUNTIME_OK);
+    x_after_input = events.states[0].x;
+    ASSERT_TRUE(x_after_input > 0.9f * 2.0f);
+    ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, &idle, 1u, &events),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(events.states[0].x > x_after_input + 0.05f);
+    ASSERT_EQ(events.applied[0].ax, 0);
+    ASSERT_EQ(events.stepped_ax[0], CORE_APP_PREDICTION_MAX_ACCEL);
+    ASSERT_EQ(users.slots[1].steps, 3u);
+    ASSERT_EQ(users.slots[1].last_ax, CORE_APP_PREDICTION_MAX_ACCEL);
+    sim_fixture_dispose(&fixture);
+}
+
+/* A leave and a rejoin start the step count and the last input over. */
+TEST(level_users_rejoin_resets_steps_and_last_input) {
+    SimFixture fixture;
+    CoreAppLevelUsers users;
+    CoreAppLevelUserEvents events;
+    CoreAppLevelUserIntent strafe = level_intent(0u, 4u, CORE_APP_PREDICTION_MAX_ACCEL, 0);
+    CoreAppLevelUserIntent rejoin = level_intent(0u, 5u, 0, 0);
+    rejoin.flags = CORE_APP_LEVEL_USER_PRESENT;
+    ASSERT_TRUE(level_users_fixture(&fixture, &users));
+    ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, &strafe, 1u, &events),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, &strafe, 1u, &events),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(users.slots[0].steps, 2u);
+    ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, &rejoin, 1u, &events),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(events.join_count, 1u);
+    ASSERT_EQ(users.slots[0].steps, 1u);
+    ASSERT_EQ(users.slots[0].last_ax, 0);
+    ASSERT_FLOAT_EQ(events.states[0].x, 0.9f, 1e-6);
+    sim_fixture_dispose(&fixture);
+}
+
 TEST(level_users_leave_clears_the_slot) {
     SimFixture fixture;
     CoreAppLevelUsers users;
@@ -3718,6 +3771,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(accumulator_caps_substeps_and_records_dropped_time);
     RUN_TEST(level_users_join_at_the_slot_spawn_offset);
     RUN_TEST(level_users_forward_input_moves_on_the_floor);
+    RUN_TEST(level_users_idle_frames_reuse_the_last_input);
+    RUN_TEST(level_users_rejoin_resets_steps_and_last_input);
     RUN_TEST(level_users_leave_clears_the_slot);
     RUN_TEST(level_users_session_change_is_a_leave_then_a_join);
     RUN_TEST(level_users_reject_invalid_intents);

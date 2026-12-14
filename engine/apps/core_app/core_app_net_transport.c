@@ -5128,8 +5128,9 @@ static void net_voice_frame(void *user, const BreakVoiceFrame *frame) {
 
 /* CoreAppNetworkHooks.level_user_intents: one entry per occupied slot
  * (prediction open and authenticated), in ascending slot order, popping at
- * most one queued input per slot. A slot without queued input reports zero
- * accelerations, so the character keeps its velocity for that tick. */
+ * most one queued input per slot. A slot without queued input reports no
+ * HAS_INPUT, and core_app_level_users_apply steps it with the slot's last
+ * input, as the reference's network input handler does. */
 static u32 net_level_user_intents(void *user, u32 tick, CoreAppLevelUserIntent *out,
                                   u32 capacity) {
     CoreAppNetTransport *t = (CoreAppNetTransport *)user;
