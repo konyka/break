@@ -35,3 +35,10 @@ CryENGINE 3.1.2 的客户端写入只经两件事：
 ## 5. 不在本项
 
 生产客户端发送视角、更多可委托组件、可委托 aspect 的配置化、跨进程 World 合并。
+
+## 6. 交付状态（2026-12-14）
+
+- 服务端：`--world-client-view` 授予每个连接自己的槽、合并组件 19、关闭撤销、换关卡重新授予，transport 单元测试与变异见 `ecs_snapshot_replication_aoi.md` 同日补充。
+- 两进程回路：独立测试客户端 `world-client-view` 经 TLS 写自己的视角，另一个连接收到；写别人的槽不生效（`test_core_app_network_world_client_view`）。
+- 生产客户端发送视角：未做。生产客户端目前没有视角输入，移动一律以 `camera_yaw = 0` 计算（`core_app_simulation.c` 的 `break_kernel_move_wish` 调用），要先加入鼠标或手柄的视角动作，再由客户端把它写进自己槽的组件 19 并发送 BRWD。
+
