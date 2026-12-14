@@ -10114,6 +10114,11 @@ endif()
     target_link_libraries(test_animation PRIVATE m)
     add_test(NAME test_animation COMMAND test_animation)
 
+    add_executable(test_font_layout tests/test_font_layout.c src/ui/font_layout.c)
+    target_include_directories(test_font_layout PRIVATE ${TEST_INCLUDE_DIRS})
+    add_test(NAME test_font_layout COMMAND test_font_layout)
+    set_tests_properties(test_font_layout PROPERTIES LABELS "headless;ui")
+
     add_executable(test_movie_spline tests/test_movie_spline.c src/movie/movie_spline.c)
     target_include_directories(test_movie_spline PRIVATE ${TEST_INCLUDE_DIRS})
     target_link_libraries(test_movie_spline PRIVATE m)

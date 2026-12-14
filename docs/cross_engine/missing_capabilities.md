@@ -1926,4 +1926,4 @@ whole-branch 无实现侧缺陷；agent-797 已在任何禁止运行前将 TSan 
 | CrySoundSystem | 真实听测、跨采样率、真机验证未做 | 仍未做（需要人耳与真实设备） | `docs/design/core_style_runtime.md` 第 221 行 |
 | CrySystem | XML 是受限格式；插件只做哈希白名单 | XML：BOM、数值引用、硬上限已按参考语料对齐；插件：参考没有任何校验，哈希白名单比参考更严，不做 | `docs/design/system_extensions.md` 2026-12-13 各节 |
 
-不在上表模块中、仍未覆盖的参考部分：CryFont、CryMovie（过场：样条、TCB 向量/旋转、离散轨道、播放、序列、实体/相机/导演节点、XML 加载与 core_app `--movie` 已交付，其余节点与轨道见 `docs/design/movie_sequence.md`）、Sandbox 编辑器（Break 用自有 myui 编辑器，不是移植）。`break_kernel` 与 `break_ai` 仍是独立静态库，接入 core_app 应用线，不链入 engine 主库。
+不在上表模块中、仍未覆盖的参考部分：CryFont（排版规则已移植，见 `docs/design/font_layout.md`；字体描述加载与绘制未做）、CryMovie（过场：样条、TCB 向量/旋转、离散轨道、播放、序列、实体/相机/导演节点、XML 加载与 core_app `--movie` 已交付，其余节点与轨道见 `docs/design/movie_sequence.md`）、Sandbox 编辑器（Break 用自有 myui 编辑器，不是移植）。`break_kernel` 与 `break_ai` 仍是独立静态库，接入 core_app 应用线，不链入 engine 主库。
