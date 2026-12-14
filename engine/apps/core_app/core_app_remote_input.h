@@ -47,7 +47,7 @@ BreakRuntimeError core_app_remote_input_view_yaw(const CoreAppRemoteInput *input
                                                  u32 *out_yaw);
 /* The local view pitch in radians: rotate_pitch integrated like the yaw and
  * clamped to the reference standing limits, +-80 degrees
- * (CPlayerRotation::GetStanceAngleLimits). Positive looks up. INVALID on
+ * (the reference stance angle limits). Positive looks up. INVALID on
  * NULL. */
 BreakRuntimeError core_app_remote_input_view_pitch(const CoreAppRemoteInput *input,
                                                    f64 *out_pitch);

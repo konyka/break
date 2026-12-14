@@ -775,7 +775,7 @@ TEST(view_yaw_accumulates_the_rotate_yaw_delta) {
 
 /* The view pitch integrates rotate_pitch like the yaw (0.00333 * 45 rad per
  * unit) and is clamped to the reference standing limits, +-80 degrees
- * (CPlayerRotation::GetStanceAngleLimits / ClampAngles). Mouse up (negative
+ * (the reference stance angle limits and angle clamp). Mouse up (negative
  * dy) looks up, a positive pitch. Radians out. */
 TEST(view_pitch_integrates_and_clamps_to_the_standing_limits) {
     const char *path = CORE_APP_TEST_DATA_DIR "/core_app_remote_view_pitch.scenario";
