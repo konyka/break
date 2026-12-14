@@ -54,7 +54,7 @@ void movie_sequence_animate(MovieSequence *sequence, const MovieAnimContext *con
  * sequence was inactive, else resetting the nodes after). */
 void movie_sequence_reset(MovieSequence *sequence, bool seek_to_start);
 /* ComputeTimeRange: widens the range to the tracks' first and last key times
- * (a compound track's first key is its first sub-track's first key and its
+ * (a compound track's first key is its first non-empty sub-track's first key and its
  * last key is its last non-empty sub-track's last key), then a start above 0
  * becomes 0. */
 void movie_sequence_compute_time_range(MovieSequence *sequence);

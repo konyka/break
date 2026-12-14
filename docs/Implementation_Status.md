@@ -17040,3 +17040,12 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
   - 射手死亡后其飞行物每 tick 返回错误直到过期，符合当前设计文档与测试，与参考实现不同。
 
 本提交自身的远端工作流结果不在此预写。
+
+## movie 相机节点与远端 CI 记录（2026-12-15）
+
+- **远端 CI**：`89d29259` 的 windows-d3d12 失败于命名契约测试（`engine/CMakeLists.txt: forbidden role wording player`），原因是上游 `8f030b8d` 引入的模块名，上游 `e234154e` 已改名修复，本地无需改动。`79215b3f` 的 windows-d3d12、proton-d3d12 与 QUIC Weak Network 成功；CI 中 24 个作业成功、3 个按配置跳过，`macOS Snowflake replication (Clang)` 因 GitHub macOS arm64 运行器容量不足排队近 5 小时后被取消（"The job was not acquired by Runner"），之后 `fb43aa09` 与 `80ab81ab` 上同一作业成功。
+- **movie 相机节点**（`movie_camera_node.c` 的 `movie_camera_node_animate`）：判断“本节点是电影相机”时只比较 `camera_entity == entity_id`，没有实体（id 0，XML 中缺少 entity_id 钩子时得到）的相机节点在没有电影相机（`camera_entity` 为 0）时也会匹配，每帧把自己的 FOV 写入相机参数，破坏“0 表示没有相机、默认 FOV”的约定。现在要求 `entity_id != 0`。新测试 `node_without_entity_is_not_the_movie_camera`，去掉该判断的变异判红。头文件注释与 `docs/design/movie_sequence.md` 第九步已同步；`movie_sequence.h` 中 ComputeTimeRange 的注释改为与实现和设计文档一致（复合轨道取第一个非空子轨道）。
+- **验证**：本机全量 Metal **548/548**、MoltenVK **553/553**（合入上游 `80ab81ab` 前）；合入后 movie 与命名契约相关 15 项在两套构建中通过；`movie_camera_node.c` 在 MSVC `/W4 /WX` 与 GCC 13.2 `-O1 -Werror -pedantic` 下 0 告警。
+- **未完成**：本轮对 movie 轨道与 XML 解析、UI 字体链、core_app 过场集成的审查因额度中断，未得出结论，留待下一轮。
+
+本提交自身的远端工作流结果不在此预写。

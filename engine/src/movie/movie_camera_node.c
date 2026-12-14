@@ -36,7 +36,8 @@ void movie_camera_node_animate(MovieCameraNode *node, f32 time, bool resetting) 
     movie_entity_node_animate(&node->entity, time, resetting);
     fov = node->fov_degrees;
     if (node->has_fov) (void)movie_float_track_get_value(&node->fov, time, &fov);
-    if (node->camera_params && node->camera_params->camera_entity == node->entity_id) {
+    if (node->camera_params && node->entity_id != 0u &&
+        node->camera_params->camera_entity == node->entity_id) {
         node->camera_params->fov = fov * (3.14159265358979323846f / 180.0f);
     }
     node->fov_degrees = fov;

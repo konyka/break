@@ -97,7 +97,20 @@ TEST(fov_track_defaults_to_the_node_fov) {
     ASSERT_FALSE(movie_camera_node_set_fov(NULL, "c", 0.0f, NULL));
 }
 
+/* Entity 0 is no entity: with no movie camera (camera_entity 0) a node
+ * without an entity is not the movie camera and leaves the default fov 0. */
+TEST(node_without_entity_is_not_the_movie_camera) {
+    static MovieCameraNode cam;
+    MovieCameraParams params = {0u, 0.0f, true};
+    movie_camera_node_init(&cam, "c", 0u, NULL, &params);
+    movie_camera_node_animate(&cam, 0.0f, false);
+    ASSERT_EQ(params.camera_entity, 0u);
+    ASSERT_FLOAT_EQ(params.fov, 0.0f, 0.0);
+    ASSERT_FLOAT_EQ(cam.fov_degrees, 60.0f, 0.0);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(the_active_camera_node_drives_the_movie_fov);
     RUN_TEST(fov_track_defaults_to_the_node_fov);
+    RUN_TEST(node_without_entity_is_not_the_movie_camera);
 TEST_MAIN_END()

@@ -26,7 +26,8 @@ void movie_camera_node_create_fov_track(MovieCameraNode *node);
 /* CAnimCameraNode::Animate for the entity tracks and the field of view:
  * the field of view is the track's (or the node's when it has none); when
  * the node's entity is the movie camera the movie camera fov is set to it in
- * radians. The node keeps the field of view. */
+ * radians (a node with entity 0 has none and never is). The node keeps the
+ * field of view. */
 void movie_camera_node_animate(MovieCameraNode *node, f32 time, bool resetting);
 void movie_camera_node_reset(MovieCameraNode *node);
 /* GetParamValue(APARAM_FOV): the track's value, else the node's. */
