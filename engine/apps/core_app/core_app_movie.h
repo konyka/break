@@ -65,6 +65,11 @@ typedef struct CoreAppMovieStats {
     f32 dof_blur_amount;
     /* The movie camera's focus entity (its FocusEntity track), 0 = none. */
     u32 focus_entity;
+    /* Track events the sequences' event nodes triggered
+     * (TriggerTrackEvent), and the last one's event and value. */
+    u64 track_events;
+    char last_track_event[MOVIE_EVENT_NAME_SIZE];
+    char last_track_event_value[MOVIE_EVENT_NAME_SIZE];
 } CoreAppMovieStats;
 
 /* Parses and loads the sequence library in bytes; INVALID on malformed or

@@ -8,6 +8,7 @@
 #include "movie_camera_node.h"
 #include "movie_cvar_node.h"
 #include "movie_entity_node.h"
+#include "movie_event_node.h"
 #include "movie_playback.h"
 #include "movie_scene_node.h"
 
@@ -19,11 +20,13 @@ typedef enum MovieNodeKind {
     MOVIE_NODE_CAMERA = 0x03,
     MOVIE_NODE_SCENE = 0x02,
     MOVIE_NODE_CVAR = 0x04,
+    MOVIE_NODE_EVENT = 0x07,
 } MovieNodeKind;
 
 typedef struct MovieNodeRef {
     MovieNodeKind kind;
-    void *node; /* MovieEntityNode, MovieCameraNode, MovieSceneNode or MovieCVarNode */
+    void *node; /* MovieEntityNode, MovieCameraNode, MovieSceneNode, MovieCVarNode or
+                 * MovieEventNode */
 } MovieNodeRef;
 
 typedef struct MovieSequence {
@@ -38,10 +41,17 @@ typedef struct MovieSequence {
      * gEnv->pTimer->GetFrameStartTime()), read by the camera nodes' Shake
      * track; 0 until the host sets it. */
     f32 frame_time;
+    /* The track event listener (AddTrackEventListener; one here). */
+    MovieTrackEventFn track_event;
+    void *track_event_user;
 } MovieSequence;
 
 void movie_sequence_init(MovieSequence *sequence, u32 id, i32 flags, f32 range_start,
                          f32 range_end);
+/* AddTrackEventListener: the one listener the sequence's event nodes
+ * notify; NULL removes it. */
+void movie_sequence_set_track_event_listener(MovieSequence *sequence, MovieTrackEventFn fn,
+                                             void *user);
 /* AddNode: a node already in the sequence is refused. The node is the
  * caller's and must outlive its membership. movie_sequence_add_node adds an
  * entity node. */

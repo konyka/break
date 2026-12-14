@@ -4542,6 +4542,65 @@ TEST(movie_cvar_node_drives_a_console_variable) {
     break_cvar_destroy(cvars);
 }
 
+/* Track events from an event node are traced as event=movie_track_event
+ * on the tick they fire, with their name and value. */
+TEST(movie_track_events_are_traced) {
+    static const char scenario_text[] =
+        "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n1 level\n90 quit\n";
+    static const char movie_text[] =
+        "<Sequence EndTime=\"1\"><Nodes><Node Id=\"1\" Type=\"7\" Name=\"E\">"
+        "<Track ParamId=\"22\" Type=\"17\"><Key time=\"0.5\" event=\"bell\" eventValue=\"ring\"/>"
+        "</Track></Node></Nodes></Sequence>";
+    char scenario_path[512];
+    char trace_path[512];
+    char movie_path[512];
+    char line[512];
+    FILE *file;
+    CoreAppConfig config;
+    int exit_code = -1;
+    unsigned fired_tick = 0u, lines = 0u;
+    memset(&config, 0, sizeof(config));
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_movie_event_scenario");
+    test_tmp(trace_path, sizeof(trace_path), "core_app_movie_event_trace");
+    test_tmp(movie_path, sizeof(movie_path), "core_app_movie_event_xml");
+    file = fopen(scenario_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(scenario_text, file);
+    (void)fclose(file);
+    file = fopen(movie_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(movie_text, file);
+    (void)fclose(file);
+    config.render_mode = CORE_APP_RENDER_RECORD;
+    config.audio_mode = CORE_APP_AUDIO_RECORD;
+    config.fixed_step = true;
+    config.asset_root = CORE_APP_SOURCE_ASSET_DIR;
+    config.scenario_path = scenario_path;
+    config.trace_path = trace_path;
+    config.movie_path = movie_path;
+    ASSERT_EQ(core_app_run(&config, &exit_code), BREAK_RUNTIME_OK);
+    ASSERT_EQ(exit_code, 0);
+    file = fopen(trace_path, "rb");
+    ASSERT_NOT_NULL(file);
+    while (fgets(line, (int)sizeof(line), file)) {
+        const char *m = strstr(line, "event=movie_track_event ");
+        unsigned tick = 0u;
+        if (!m) continue;
+        lines++;
+        ASSERT_EQ(sscanf(m, "event=movie_track_event tick=%u", &tick), 1);
+        ASSERT_NOT_NULL(strstr(m, " count=1 name=bell value=ring"));
+        fired_tick = tick;
+    }
+    (void)fclose(file);
+    (void)remove(scenario_path);
+    (void)remove(trace_path);
+    (void)remove(movie_path);
+    ASSERT_EQ(lines, 1u);
+    /* the sequence starts on tick 1 at time 0; tick n animates time
+     * (n - 1) / 60, so the key at 0.5 fires on tick 31 */
+    ASSERT_EQ(fired_tick, 31u);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(scenario_rejects_tick_regression_without_partial_events);
     RUN_TEST(scenario_parses_audio_device_switches);
@@ -4645,6 +4704,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(movie_view_cuts_to_the_sequence_camera_and_back);
     RUN_TEST(movie_play_blend_ports_blend_the_view_in_and_out);
     RUN_TEST(movie_cvar_node_drives_a_console_variable);
+    RUN_TEST(movie_track_events_are_traced);
     RUN_TEST(cut_scene_no_ai_stops_the_chaser_while_it_plays);
     RUN_TEST(cut_scene_no_triggers_drops_the_area_enter);
     RUN_TEST(cut_scene_no_world_sounds_mutes_the_world_while_it_plays);

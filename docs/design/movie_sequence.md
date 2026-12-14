@@ -360,4 +360,12 @@ core_app 接入见第二十五步。
 
 变异 15 项全部判红：节点总是设置、不记值、不复位、命名时不读、未设值改为 0、无轨道也读轨道；序列不推进、不复位、不扩展时间范围；XML 不置轨道标志、不检查轨道类型；core_app 不写变量、写错值、不接钩子；core_app_movie 不转交钩子。ASan+UBSan 下五个相关测试全部通过。
 
+## 28. 第二十七步：事件节点与序列的轨道事件（2026-12-15 交付）
+
+参考 `CAnimEventNode`（`EventNode.cpp`，节点类型 `ANODE_EVENT` 7）的 Track Event 轨道（`APARAM_TRACKEVENT` 22，`CTrackEventTrack`，类型 `ATRACK_TRACKEVENT` 17）在有效键变成某个键时调用 `CAnimSequence::TriggerTrackEvent(event, eventValue)`，序列把它转给监听者（`ITrackEventListener::OnTrackEvent`，原因 `TER_TRIGGERED`，参考里的监听者是流图 TrackEvent 节点）。参考 `Animate` 不看单帧与 `bResetting`，`CAnimSequence::Reset(bSeekToStart)` 在起点以 `bResetting` 推进一帧时同样会触发起点处的键；`Reset` 把上一个键设回 -1。`engine/src/movie/movie_event_node.{h,c}` 照此实现；序列增加一个监听者（`movie_sequence_set_track_event_listener`，参考可有多个，Break 一个），节点按序列 id 通知。XML 加载 `Type="7"` 节点及其 `ParamId 22 Type 17` 轨道（键读 `event` 与 `eventValue`，`CTrackEventTrack::SerializeKey`），其他轨道报 UNSUPPORTED；序列的 `<Events><Event Name/>` 名单按顺序读入 `event_names`（参考加载时还以 `TER_ADDED` 通知监听者，Break 只保存名单）。事件节点的键参与 `ComputeTimeRange`。
+
+core_app：每个序列的监听者把事件计入 `CoreAppMovieStats.track_events` 并记下最后一个事件与值；有事件的 tick 写一行 `event=movie_track_event tick count name value`（同一 tick 多个事件时写最后一个，值为空时写 `-`）。core_app 还没有流图 TrackEvent 节点，事件到此为止。
+
+测试：`test_movie_event_node` 2/2（新文件，先因类型不存在编译失败为 RED）：键变化时触发、同一键不重复、单帧也触发、回到首键之前为 -1 再进入时重新触发、停用复位后再触发、无监听者不出错、复位推进触发起点的键。`test_movie_xml` 新增 1 项（12/12）：加载、事件名单、时间范围由键扩展到 1、播放触发两次、两种错误轨道。`test_core_app_movie` 新增 1 项（22/22）、`test_core_app_runtime` 新增 1 项（118/118，真实 `core_app_run` 中 0.5 s 的键在第 31 tick 写出唯一一行 `count=1 name=bell value=ring`）。变异 11 项全部判红（每帧触发、对 -1 触发、不复位、丢掉值、序列不复位节点、序列 id 不传、不扩展时间范围、不检查轨道类型、不读事件名单、core_app 不接监听者、不写 trace）；其中“不检查轨道类型”首轮未被抓到，补了 `ParamId 22 Type 8` 用例后判红。ASan+UBSan 下四个相关测试全部通过。
+
 每一步交付时在本文档追加实际的测试与变异结果。

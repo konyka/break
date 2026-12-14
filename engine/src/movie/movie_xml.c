@@ -18,6 +18,7 @@
 #define PARAM_SEQUENCE 13
 #define PARAM_CONSOLE 17
 #define PARAM_FLOAT_1 19
+#define PARAM_TRACKEVENT 22
 #define PARAM_SHAKEMULT 27
 #define PARAM_DEPTH_OF_FIELD 30
 #define PARAM_FOCUS_ENTITY 100 /* the camera node's APARAM_USER */
@@ -31,6 +32,7 @@
 #define TRACK_CONSOLE 13
 #define TRACK_CAMERASHAKE 19
 #define TRACK_DEPTH_OF_FIELD 20
+#define TRACK_TRACKEVENT 17
 #define TRACK_SEQUENCE 18
 #define TRACK_GOTO 21
 
@@ -394,6 +396,8 @@ static MovieXmlStatus load_node(Loader *l, u32 xn, u32 index, i32 type, const Mo
                                hooks ? hooks->camera_params : NULL);
         load_entity_transform(l, xn, &out->cameras[index].entity);
         load_camera_shake(l, xn, &out->cameras[index]);
+    } else if (type == MOVIE_NODE_EVENT) {
+        movie_event_node_init(&out->events[index]);
     } else if (type == MOVIE_NODE_CVAR) {
         movie_cvar_node_init(&out->cvars[index], out->node_names[index],
                              hooks ? &hooks->cvar : NULL);
@@ -420,6 +424,13 @@ static MovieXmlStatus load_node(Loader *l, u32 xn, u32 index, i32 type, const Mo
         }
         if (type == MOVIE_NODE_SCENE) {
             status = load_scene_track(l, tracks[i], param, track_type, &out->scenes[index]);
+        } else if (type == MOVIE_NODE_EVENT) {
+            if (param != PARAM_TRACKEVENT || track_type != TRACK_TRACKEVENT) {
+                return fail(l, MOVIE_XML_UNSUPPORTED, "event track ParamId %d Type %d", param,
+                            track_type);
+            }
+            /* CTrackEventTrack::SerializeKey reads event and eventValue */
+            status = load_key_track(l, tracks[i], &out->events[index].events, MOVIE_KEY_EVENT);
         } else if (type == MOVIE_NODE_CVAR) {
             /* the one Value track (APARAM_FLOAT_1); CreateTrackInternalFloat
              * makes a Bezier track for any track type but TCB */
@@ -478,6 +489,7 @@ MovieXmlStatus movie_xml_load_sequence(const BreakXmlDocument *document, u32 ele
             node = type == MOVIE_NODE_ENTITY   ? (void *)&out->entities[loaded]
                    : type == MOVIE_NODE_CAMERA ? (void *)&out->cameras[loaded]
                    : type == MOVIE_NODE_CVAR   ? (void *)&out->cvars[loaded]
+                   : type == MOVIE_NODE_EVENT  ? (void *)&out->events[loaded]
                                                : (void *)&out->scenes[loaded];
             if (type == MOVIE_NODE_CAMERA) {
                 out->camera_list[out->camera_set.count++] = &out->cameras[loaded];
@@ -486,6 +498,21 @@ MovieXmlStatus movie_xml_load_sequence(const BreakXmlDocument *document, u32 ele
                 return fail(&l, MOVIE_XML_OVERLOAD, "nodes");
             }
             loaded++;
+        }
+    }
+    {
+        /* <Events>: each child's Name, in order */
+        const u32 events = find_child(&l, element, "Events");
+        if (events != BREAK_XML_NONE) {
+            u32 children[MOVIE_XML_MAX_EVENTS];
+            u32 count;
+            element_children(&l, events, children, MOVIE_XML_MAX_EVENTS, &count);
+            if (count > MOVIE_XML_MAX_EVENTS) return fail(&l, MOVIE_XML_OVERLOAD, "events");
+            for (u32 i = 0u; i < count; ++i) {
+                copy_string(out->event_names[i], MOVIE_EVENT_NAME_SIZE,
+                            attr(&l, children[i], "Name"));
+            }
+            out->event_name_count = count;
         }
     }
     out->camera_set.nodes = out->camera_list;

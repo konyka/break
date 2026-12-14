@@ -16,7 +16,7 @@ void movie_sequence_init(MovieSequence *sequence, u32 id, i32 flags, f32 range_s
 bool movie_sequence_add(MovieSequence *sequence, MovieNodeKind kind, void *node) {
     if (!sequence || !node || sequence->node_count >= MOVIE_SEQUENCE_MAX_NODES) return false;
     if (kind != MOVIE_NODE_ENTITY && kind != MOVIE_NODE_CAMERA && kind != MOVIE_NODE_SCENE &&
-        kind != MOVIE_NODE_CVAR) {
+        kind != MOVIE_NODE_CVAR && kind != MOVIE_NODE_EVENT) {
         return false;
     }
     for (u32 i = 0u; i < sequence->node_count; ++i) {
@@ -55,11 +55,14 @@ static void node_reset(MovieNodeRef *ref) {
     case MOVIE_NODE_CVAR:
         movie_cvar_node_reset((MovieCVarNode *)ref->node);
         break;
+    case MOVIE_NODE_EVENT:
+        movie_event_node_reset((MovieEventNode *)ref->node);
+        break;
     }
 }
 
-static void node_animate(MovieNodeRef *ref, f32 time, f32 frame_time, bool single_frame,
-                         bool resetting) {
+static void node_animate(MovieSequence *sequence, MovieNodeRef *ref, f32 time, f32 frame_time,
+                         bool single_frame, bool resetting) {
     switch (ref->kind) {
     case MOVIE_NODE_ENTITY:
         movie_entity_node_animate((MovieEntityNode *)ref->node, time, resetting);
@@ -76,6 +79,10 @@ static void node_animate(MovieNodeRef *ref, f32 time, f32 frame_time, bool singl
     case MOVIE_NODE_CVAR:
         movie_cvar_node_animate((MovieCVarNode *)ref->node, time);
         break;
+    case MOVIE_NODE_EVENT:
+        movie_event_node_animate((MovieEventNode *)ref->node, time, sequence->track_event,
+                                 sequence->track_event_user, sequence->id);
+        break;
     }
 }
 
@@ -83,6 +90,13 @@ static MovieEntityNodeTracks *node_entity_tracks(MovieNodeRef *ref) {
     if (ref->kind == MOVIE_NODE_ENTITY) return &((MovieEntityNode *)ref->node)->tracks;
     if (ref->kind == MOVIE_NODE_CAMERA) return &((MovieCameraNode *)ref->node)->entity.tracks;
     return NULL;
+}
+
+void movie_sequence_set_track_event_listener(MovieSequence *sequence, MovieTrackEventFn fn,
+                                             void *user) {
+    if (!sequence) return;
+    sequence->track_event = fn;
+    sequence->track_event_user = user;
 }
 
 /* Activate: each node's Activate(true); only the director node does
@@ -105,7 +119,8 @@ void movie_sequence_deactivate(MovieSequence *sequence) {
 
 static void animate_nodes(MovieSequence *sequence, f32 time, bool single_frame, bool resetting) {
     for (u32 i = 0u; i < sequence->node_count; ++i) {
-        node_animate(&sequence->nodes[i], time, sequence->frame_time, single_frame, resetting);
+        node_animate(sequence, &sequence->nodes[i], time, sequence->frame_time, single_frame,
+                     resetting);
     }
 }
 
@@ -163,6 +178,10 @@ void movie_sequence_compute_time_range(MovieSequence *sequence) {
     end = sequence->range_end;
     for (u32 i = 0u; i < sequence->node_count; ++i) {
         MovieEntityNodeTracks *t = node_entity_tracks(&sequence->nodes[i]);
+        if (sequence->nodes[i].kind == MOVIE_NODE_EVENT) {
+            widen_track(&((MovieEventNode *)sequence->nodes[i].node)->events, &start, &end);
+            continue;
+        }
         if (sequence->nodes[i].kind == MOVIE_NODE_CVAR) {
             MovieCVarNode *cvar = (MovieCVarNode *)sequence->nodes[i].node;
             const u32 n = cvar->has_value ? movie_float_track_key_count(&cvar->track) : 0u;

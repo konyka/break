@@ -1529,10 +1529,23 @@ static BreakRuntimeError app_tick_movie(CoreApp *app, u32 tick) {
     bool moved[3];
     CoreAppMovieStats stats;
     BreakRuntimeError result;
+    u64 track_events_before;
     if (!app->movie) return BREAK_RUNTIME_OK;
+    core_app_movie_stats(app->movie, &stats);
+    track_events_before = stats.track_events;
     result = core_app_movie_update(app->movie, CORE_APP_FIXED_DT, positions, moved);
     if (result != BREAK_RUNTIME_OK) return result;
     core_app_movie_stats(app->movie, &stats);
+    /* the reference flow graph's TrackEvent node is the listener; core_app
+     * traces the events (the last one when several fire in one tick) */
+    if (stats.track_events != track_events_before) {
+        result = app_trace(app,
+            "COREAPPTRACE version=1 event=movie_track_event tick=%u count=%" PRIu64
+            " name=%s value=%s\n",
+            tick, stats.track_events - track_events_before, stats.last_track_event,
+            stats.last_track_event_value[0] ? stats.last_track_event_value : "-");
+        if (result != BREAK_RUNTIME_OK) return result;
+    }
     if (stats.playing && moved[CORE_APP_MOVIE_ACTOR_USER]) {
         result = core_app_simulation_place_user(level->simulation,
                                                 positions[CORE_APP_MOVIE_ACTOR_USER]);

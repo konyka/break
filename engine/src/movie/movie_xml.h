@@ -11,6 +11,7 @@
 
 #define MOVIE_XML_MAX_NODES MOVIE_SEQUENCE_MAX_NODES
 #define MOVIE_XML_NAME_SIZE 128u
+#define MOVIE_XML_MAX_EVENTS 64u
 
 typedef enum MovieXmlStatus {
     MOVIE_XML_OK = 0,
@@ -20,8 +21,8 @@ typedef enum MovieXmlStatus {
 } MovieXmlStatus;
 
 /* The loaded sequence and its nodes, all in one block. Node i of the
- * sequence lives in entities[i], cameras[i], scenes[i] or cvars[i] per
- * kinds[i]. */
+ * sequence lives in entities[i], cameras[i], scenes[i], cvars[i] or
+ * events[i] per kinds[i]. */
 typedef struct MovieXmlSequence {
     char name[MOVIE_XML_NAME_SIZE];
     MovieSequence sequence;
@@ -32,6 +33,10 @@ typedef struct MovieXmlSequence {
     MovieCameraNode cameras[MOVIE_XML_MAX_NODES];
     MovieSceneNode scenes[MOVIE_XML_MAX_NODES];
     MovieCVarNode cvars[MOVIE_XML_MAX_NODES];
+    MovieEventNode events[MOVIE_XML_MAX_NODES];
+    /* The sequence's track event names (<Events><Event Name/>), in order. */
+    char event_names[MOVIE_XML_MAX_EVENTS][MOVIE_EVENT_NAME_SIZE];
+    u32 event_name_count;
     MovieCameraNode *camera_list[MOVIE_XML_MAX_NODES];
     MovieCameraNodeSet camera_set;
     /* Where the first problem was, for the report. */

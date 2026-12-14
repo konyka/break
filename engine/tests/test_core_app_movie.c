@@ -781,6 +781,35 @@ TEST(a_cvar_node_sets_the_host_console_variable) {
     core_app_movie_destroy(movie);
 }
 
+/* A sequence's event node triggers track events: core_app counts them in
+ * the stats (track_events) and keeps the last one, for the trace. */
+TEST(the_event_node_triggers_track_events_in_core_app) {
+    static const char text[] =
+        "<Sequence EndTime=\"2\"><Nodes><Node Id=\"1\" Type=\"7\" Name=\"E\">"
+        "<Track ParamId=\"22\" Type=\"17\"><Key time=\"0.5\" event=\"gate\" eventValue=\"up\"/>"
+        "<Key time=\"1\" event=\"gate\" eventValue=\"down\"/></Track></Node></Nodes>"
+        "<Events><Event Name=\"gate\"/></Events></Sequence>";
+    CoreAppMovie *movie = load(text);
+    CoreAppMovieStats stats;
+    Vec3 pos[3];
+    bool moved[3];
+    ASSERT_NOT_NULL(movie);
+    ASSERT_EQ(core_app_movie_play(movie), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_movie_update(movie, 0.5f, pos, moved), BREAK_RUNTIME_OK);
+    core_app_movie_stats(movie, &stats);
+    ASSERT_EQ(stats.track_events, 0u);
+    ASSERT_EQ(core_app_movie_update(movie, 0.5f, pos, moved), BREAK_RUNTIME_OK);
+    core_app_movie_stats(movie, &stats);
+    ASSERT_EQ(stats.track_events, 1u);
+    ASSERT_STR_EQ(stats.last_track_event, "gate");
+    ASSERT_STR_EQ(stats.last_track_event_value, "up");
+    ASSERT_EQ(core_app_movie_update(movie, 0.5f, pos, moved), BREAK_RUNTIME_OK);
+    core_app_movie_stats(movie, &stats);
+    ASSERT_EQ(stats.track_events, 2u);
+    ASSERT_STR_EQ(stats.last_track_event_value, "down");
+    core_app_movie_destroy(movie);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(the_movie_drives_the_named_actors_and_its_camera);
     RUN_TEST(the_camera_is_dropped_when_the_sequence_ends);
@@ -803,4 +832,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(a_sub_sequence_stopped_elsewhere_is_played_again);
     RUN_TEST(the_parent_link_ends_with_the_cut_scene);
     RUN_TEST(a_cvar_node_sets_the_host_console_variable);
+    RUN_TEST(the_event_node_triggers_track_events_in_core_app);
 TEST_MAIN_END()

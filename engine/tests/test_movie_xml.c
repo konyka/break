@@ -598,6 +598,65 @@ TEST(cvar_node_loads_and_drives_its_variable) {
     }
 }
 
+static char g_track_events[256];
+static void collect_track_event(void *user, u32 sequence, const char *event, const char *value) {
+    (void)user;
+    (void)sequence;
+    strncat(g_track_events, event, sizeof(g_track_events) - strlen(g_track_events) - 1u);
+    strncat(g_track_events, ":", sizeof(g_track_events) - strlen(g_track_events) - 1u);
+    strncat(g_track_events, value, sizeof(g_track_events) - strlen(g_track_events) - 1u);
+    strncat(g_track_events, ";", sizeof(g_track_events) - strlen(g_track_events) - 1u);
+}
+
+/* An event node (Type 7) with its Track Event track (ParamId 22, Type 17):
+ * keys keep event and eventValue; the sequence's <Events> list is read in
+ * order (CAnimSequence::Serialize). Any other track on the node is
+ * refused. */
+TEST(event_node_and_sequence_events_load) {
+    static MovieXmlSequence loaded;
+    static const char text[] =
+        "<Sequence><Nodes><Node Type=\"7\" Name=\"Events\">"
+        "<Track ParamId=\"22\" Type=\"17\">"
+        "<Key time=\"0.5\" event=\"alarm\" eventValue=\"on\"/>"
+        "<Key time=\"1\" event=\"alarm\" eventValue=\"off\"/></Track></Node></Nodes>"
+        "<Events><Event Name=\"alarm\"/><Event Name=\"lights\"/></Events></Sequence>";
+    MovieAnimContext context;
+    BreakXmlDocument *doc = parse(text);
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, NULL, &loaded),
+              MOVIE_XML_OK);
+    break_xml_destroy(doc);
+    ASSERT_EQ(loaded.kinds[0], MOVIE_NODE_EVENT);
+    ASSERT_EQ(movie_track_key_count(&loaded.events[0].events), 2u);
+    ASSERT_EQ(loaded.event_name_count, 2u);
+    ASSERT_STR_EQ(loaded.event_names[0], "alarm");
+    ASSERT_STR_EQ(loaded.event_names[1], "lights");
+    movie_sequence_compute_time_range(&loaded.sequence);
+    ASSERT_FLOAT_EQ(loaded.sequence.range_end, 1.0f, 0.0);
+    g_track_events[0] = '\0';
+    movie_sequence_set_track_event_listener(&loaded.sequence, collect_track_event, NULL);
+    memset(&context, 0, sizeof(context));
+    context.time = 0.5f;
+    movie_sequence_animate(&loaded.sequence, &context);
+    context.time = 1.5f;
+    movie_sequence_animate(&loaded.sequence, &context);
+    ASSERT_STR_EQ(g_track_events, "alarm:on;alarm:off;");
+    doc = parse("<Sequence><Nodes><Node Type=\"7\"><Track ParamId=\"4\" Type=\"8\"/></Node>"
+                "</Nodes></Sequence>");
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, NULL, &loaded),
+              MOVIE_XML_UNSUPPORTED);
+    ASSERT_STR_EQ(loaded.error, "event track ParamId 4 Type 8");
+    break_xml_destroy(doc);
+    doc = parse("<Sequence><Nodes><Node Type=\"7\"><Track ParamId=\"22\" Type=\"8\"/></Node>"
+                "</Nodes></Sequence>");
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, NULL, &loaded),
+              MOVIE_XML_UNSUPPORTED);
+    ASSERT_STR_EQ(loaded.error, "event track ParamId 22 Type 8");
+    break_xml_destroy(doc);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(a_reference_layout_sequence_loads_and_plays);
     RUN_TEST(unported_and_malformed_input_is_reported);
@@ -610,4 +669,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(sequence_library_single_root_and_errors);
     RUN_TEST(sequence_library_ids_and_capacity);
     RUN_TEST(cvar_node_loads_and_drives_its_variable);
+    RUN_TEST(event_node_and_sequence_events_load);
 TEST_MAIN_END()

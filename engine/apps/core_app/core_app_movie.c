@@ -235,12 +235,24 @@ static void playback_event(void *user, u32 id, MovieEvent event) {
     }
 }
 
+/* ITrackEventListener::OnTrackEvent(TER_TRIGGERED) for every sequence. */
+static void movie_track_event(void *user, u32 sequence, const char *event, const char *value) {
+    CoreAppMovie *movie = (CoreAppMovie *)user;
+    (void)sequence;
+    movie->stats.track_events++;
+    snprintf(movie->stats.last_track_event, sizeof(movie->stats.last_track_event), "%s",
+             event ? event : "");
+    snprintf(movie->stats.last_track_event_value, sizeof(movie->stats.last_track_event_value),
+             "%s", value ? value : "");
+}
+
 /* Hooks every node of the library: entity and scene nodes get their
  * NodeContext; camera nodes look their entity up across the library (a
  * name in a later sequence is not known while an earlier one loads). */
 static void wire_nodes(CoreAppMovie *movie) {
     for (u32 s = 0u; s < movie_xml_library_count(movie->library); ++s) {
         MovieXmlSequence *seq = seq_at(movie, s);
+        movie_sequence_set_track_event_listener(&seq->sequence, movie_track_event, movie);
         for (u32 i = 0u; i < seq->sequence.node_count; ++i) {
             NodeContext *c = &movie->contexts[s][i];
             c->movie = movie;
