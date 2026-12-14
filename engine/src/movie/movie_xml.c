@@ -4,6 +4,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <ctype.h>
 #include <string.h>
 
 /* The reference AnimParamType and EAnimTrackType values used here. */
@@ -483,4 +484,122 @@ MovieXmlStatus movie_xml_load_sequence(const BreakXmlDocument *document, u32 ele
     }
     movie_sequence_deactivate(&out->sequence);
     return MOVIE_XML_OK;
+}
+
+struct MovieXmlLibrary {
+    MovieXmlSequence *sequences[MOVIE_XML_LIBRARY_MAX];
+    u32 count;
+};
+
+static bool name_equal_nocase(const char *a, const char *b) {
+    for (;; ++a, ++b) {
+        const int ca = tolower((unsigned char)*a), cb = tolower((unsigned char)*b);
+        if (ca != cb) return false;
+        if (ca == 0) return true;
+    }
+}
+
+void movie_xml_library_destroy(MovieXmlLibrary *library) {
+    if (!library) return;
+    for (u32 i = 0u; i < library->count; ++i) free(library->sequences[i]);
+    free(library);
+}
+
+static void library_error(char *error, usize size, const char *what) {
+    if (error && size > 0u) snprintf(error, size, "%s", what);
+}
+
+static void sequence_error(char *error, usize size, u32 n, const char *what) {
+    if (error && size > 0u) snprintf(error, size, "sequence %u: %s", (unsigned)n, what);
+}
+
+MovieXmlStatus movie_xml_library_load(const BreakXmlDocument *document, u32 root,
+                                      const MovieXmlHooks *hooks, MovieXmlLibrary **out,
+                                      char *error, usize error_size) {
+    MovieXmlLibrary *library;
+    Loader probe = {document, NULL};
+    u32 children[MOVIE_XML_LIBRARY_MAX * 2u];
+    u32 count = 0u;
+    u32 next_id = 1u;
+    if (error && error_size > 0u) error[0] = '\0';
+    if (!out) return MOVIE_XML_INVALID;
+    *out = NULL;
+    if (!document || root == BREAK_XML_NONE || break_xml_kind(document, root) != BREAK_XML_ELEMENT) {
+        library_error(error, error_size, "not an element");
+        return MOVIE_XML_INVALID;
+    }
+    if (strcmp(break_xml_name(document, root), "Sequence") == 0) {
+        children[0] = root;
+        count = 1u;
+    } else {
+        const u32 data = find_child(&probe, root, "SequenceData");
+        if (data == BREAK_XML_NONE) {
+            library_error(error, error_size, "no <SequenceData> or <Sequence>");
+            return MOVIE_XML_INVALID;
+        }
+        element_children(&probe, data, children, MOVIE_XML_LIBRARY_MAX * 2u, &count);
+        if (count > MOVIE_XML_LIBRARY_MAX * 2u) {
+            library_error(error, error_size, "too many sequences");
+            return MOVIE_XML_OVERLOAD;
+        }
+    }
+    library = (MovieXmlLibrary *)calloc(1u, sizeof(*library));
+    if (!library) return MOVIE_XML_OVERLOAD;
+    for (u32 i = 0u; i < count; ++i) {
+        MovieXmlSequence *seq = (MovieXmlSequence *)calloc(1u, sizeof(*seq));
+        MovieXmlStatus status;
+        if (!seq) {
+            movie_xml_library_destroy(library);
+            sequence_error(error, error_size, i + 1u, "out of memory");
+            return MOVIE_XML_OVERLOAD;
+        }
+        status = movie_xml_load_sequence(document, children[i], next_id++, hooks, seq);
+        if (status != MOVIE_XML_OK) {
+            sequence_error(error, error_size, i + 1u, seq->error);
+            free(seq);
+            movie_xml_library_destroy(library);
+            return status;
+        }
+        /* LoadSequence: delete the previous sequence with the same name */
+        for (u32 j = 0u; j < library->count; ++j) {
+            if (name_equal_nocase(library->sequences[j]->name, seq->name)) {
+                free(library->sequences[j]);
+                memmove(&library->sequences[j], &library->sequences[j + 1u],
+                        (library->count - j - 1u) * sizeof(library->sequences[0]));
+                library->count--;
+                break;
+            }
+        }
+        if (library->count >= MOVIE_XML_LIBRARY_MAX) {
+            free(seq);
+            movie_xml_library_destroy(library);
+            sequence_error(error, error_size, i + 1u, "too many sequences");
+            return MOVIE_XML_OVERLOAD;
+        }
+        library->sequences[library->count++] = seq;
+    }
+    *out = library;
+    return MOVIE_XML_OK;
+}
+
+u32 movie_xml_library_count(const MovieXmlLibrary *library) { return library ? library->count : 0u; }
+
+MovieXmlSequence *movie_xml_library_at(MovieXmlLibrary *library, u32 index) {
+    return library && index < library->count ? library->sequences[index] : NULL;
+}
+
+MovieXmlSequence *movie_xml_library_find(MovieXmlLibrary *library, const char *name) {
+    if (!library || !name) return NULL;
+    for (u32 i = 0u; i < library->count; ++i) {
+        if (name_equal_nocase(library->sequences[i]->name, name)) return library->sequences[i];
+    }
+    return NULL;
+}
+
+MovieXmlSequence *movie_xml_library_by_id(MovieXmlLibrary *library, u32 id) {
+    if (!library) return NULL;
+    for (u32 i = 0u; i < library->count; ++i) {
+        if (library->sequences[i]->sequence.id == id) return library->sequences[i];
+    }
+    return NULL;
 }

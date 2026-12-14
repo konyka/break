@@ -56,3 +56,27 @@ typedef struct MovieXmlHooks {
  * while the sequence is used (the nodes point into it). */
 MovieXmlStatus movie_xml_load_sequence(const BreakXmlDocument *document, u32 element, u32 id,
                                        const MovieXmlHooks *hooks, MovieXmlSequence *out);
+
+/* CMovieSystem's sequence list as loaded by Serialize: each child of the
+ * root's <SequenceData> is a sequence (a bare <Sequence> root is one, like
+ * LoadSequence on a file). A later sequence with the same name (compared
+ * case-insensitively, the reference stricmp) replaces the earlier one.
+ * Sequence ids are 1, 2, ... in load order, so a replaced id is not reused.
+ * Each sequence is its own allocation and does not move. */
+#define MOVIE_XML_LIBRARY_MAX 32u
+
+typedef struct MovieXmlLibrary MovieXmlLibrary;
+
+/* The first failing sequence stops the load (the reference returns there)
+ * and nothing is kept; error gets "sequence N: " and the loader's error. */
+MovieXmlStatus movie_xml_library_load(const BreakXmlDocument *document, u32 root,
+                                      const MovieXmlHooks *hooks, MovieXmlLibrary **out,
+                                      char *error, usize error_size);
+void movie_xml_library_destroy(MovieXmlLibrary *library);
+u32 movie_xml_library_count(const MovieXmlLibrary *library);
+/* In list order (a replacement goes to the end, like push_back after
+ * RemoveSequence). */
+MovieXmlSequence *movie_xml_library_at(MovieXmlLibrary *library, u32 index);
+/* FindSequence: case-insensitive name. */
+MovieXmlSequence *movie_xml_library_find(MovieXmlLibrary *library, const char *name);
+MovieXmlSequence *movie_xml_library_by_id(MovieXmlLibrary *library, u32 id);

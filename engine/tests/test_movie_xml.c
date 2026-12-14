@@ -379,6 +379,151 @@ TEST(director_sequence_track_loads) {
     ASSERT_FLOAT_EQ(k->u.sequence.end_time, 1.5f, 0.0);
 }
 
+/* CMovieSystem::Serialize: every child of <SequenceData> is loaded as a
+ * sequence; a later one with the same name (stricmp) replaces the earlier
+ * one; FindSequence is case-insensitive. A bare <Sequence> root is one
+ * sequence (LoadSequence on a file). Ids follow the load order from 1. */
+TEST(sequence_data_loads_a_library) {
+    static const char text[] =
+        "<Level><SequenceData>"
+        "<Sequence Name=\"intro\" EndTime=\"2\"><Nodes><Node Type=\"1\" Name=\"a\"/></Nodes>"
+        "</Sequence>"
+        "<Sequence Name=\"fight\" Flags=\"8\" EndTime=\"3\"/>"
+        "<Sequence Name=\"INTRO\" EndTime=\"5\"/>"
+        "</SequenceData></Level>";
+    MovieXmlLibrary *library = NULL;
+    MovieXmlSequence *found;
+    char error[160];
+    BreakXmlDocument *doc = parse(text);
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_library_load(doc, break_xml_root(doc), NULL, &library, error,
+                                     sizeof(error)),
+              MOVIE_XML_OK);
+    break_xml_destroy(doc);
+    ASSERT_NOT_NULL(library);
+    ASSERT_EQ(movie_xml_library_count(library), 2u);
+    found = movie_xml_library_find(library, "Fight");
+    ASSERT_NOT_NULL(found);
+    ASSERT_STR_EQ(found->name, "fight");
+    ASSERT_EQ(found->sequence.flags, 8);
+    ASSERT_EQ(found->sequence.id, 2u);
+    found = movie_xml_library_find(library, "intro");
+    ASSERT_NOT_NULL(found);
+    ASSERT_STR_EQ(found->name, "INTRO");
+    ASSERT_FLOAT_EQ(found->sequence.range_end, 5.0f, 0.0);
+    ASSERT_EQ(found->sequence.id, 3u);
+    ASSERT_TRUE(movie_xml_library_find(library, "nope") == NULL);
+    ASSERT_TRUE(movie_xml_library_at(library, 0u) == movie_xml_library_find(library, "fight"));
+    ASSERT_TRUE(movie_xml_library_at(library, 1u) == found);
+    ASSERT_TRUE(movie_xml_library_at(library, 2u) == NULL);
+    ASSERT_TRUE(movie_xml_library_by_id(library, 3u) == found);
+    ASSERT_TRUE(movie_xml_library_by_id(library, 1u) == NULL);
+    movie_xml_library_destroy(library);
+}
+
+/* A bare <Sequence> is a library of one; a failing child stops the load
+ * (the reference returns at the first failed LoadSequence) and reports its
+ * error; a root with neither is invalid. */
+TEST(sequence_library_single_root_and_errors) {
+    MovieXmlLibrary *library = NULL;
+    char error[160];
+    BreakXmlDocument *doc = parse("<Sequence Name=\"solo\" EndTime=\"1\"/>");
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_library_load(doc, break_xml_root(doc), NULL, &library, error,
+                                     sizeof(error)),
+              MOVIE_XML_OK);
+    break_xml_destroy(doc);
+    ASSERT_EQ(movie_xml_library_count(library), 1u);
+    ASSERT_NOT_NULL(movie_xml_library_find(library, "SOLO"));
+    movie_xml_library_destroy(library);
+    library = NULL;
+    doc = parse("<Level><SequenceData><Sequence Name=\"a\"/>"
+                "<Sequence Name=\"b\"><Nodes><Node Type=\"4\"/></Nodes></Sequence>"
+                "</SequenceData></Level>");
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_library_load(doc, break_xml_root(doc), NULL, &library, error,
+                                     sizeof(error)),
+              MOVIE_XML_UNSUPPORTED);
+    ASSERT_TRUE(library == NULL);
+    ASSERT_STR_EQ(error, "sequence 2: node Type 4");
+    break_xml_destroy(doc);
+    doc = parse("<Level><Other/></Level>");
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_library_load(doc, break_xml_root(doc), NULL, &library, error,
+                                     sizeof(error)),
+              MOVIE_XML_INVALID);
+    ASSERT_STR_EQ(error, "no <SequenceData> or <Sequence>");
+    break_xml_destroy(doc);
+    ASSERT_EQ(movie_xml_library_load(NULL, 0u, NULL, &library, error, sizeof(error)),
+              MOVIE_XML_INVALID);
+    movie_xml_library_destroy(NULL);
+}
+
+/* Ids keep counting after a replacement: replacing the first of three
+ * sequences gives the new one id 4, not a reused id. The list holds at most
+ * MOVIE_XML_LIBRARY_MAX sequences: one more is OVERLOAD and nothing is
+ * kept; exactly that many load, and at() stops at the count. */
+TEST(sequence_library_ids_and_capacity) {
+    static char text[8192];
+    MovieXmlLibrary *library = NULL;
+    MovieXmlSequence *found;
+    char error[160];
+    usize used;
+    BreakXmlDocument *doc =
+        parse("<L><SequenceData><Sequence Name=\"a\"/><Sequence Name=\"b\"/>"
+              "<Sequence Name=\"c\"/><Sequence Name=\"A\"/></SequenceData></L>");
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_library_load(doc, break_xml_root(doc), NULL, &library, error,
+                                     sizeof(error)),
+              MOVIE_XML_OK);
+    break_xml_destroy(doc);
+    ASSERT_EQ(movie_xml_library_count(library), 3u);
+    found = movie_xml_library_find(library, "a");
+    ASSERT_EQ(found->sequence.id, 4u);
+    ASSERT_TRUE(movie_xml_library_at(library, 2u) == found);
+    ASSERT_EQ(movie_xml_library_at(library, 0u)->sequence.id, 2u);
+    movie_xml_library_destroy(library);
+    /* a, A, b: the replacement leaves one sequence, and b is still id 3 */
+    library = NULL;
+    doc = parse("<L><SequenceData><Sequence Name=\"a\"/><Sequence Name=\"A\"/>"
+                "<Sequence Name=\"b\"/></SequenceData></L>");
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_library_load(doc, break_xml_root(doc), NULL, &library, error,
+                                     sizeof(error)),
+              MOVIE_XML_OK);
+    break_xml_destroy(doc);
+    ASSERT_EQ(movie_xml_library_find(library, "a")->sequence.id, 2u);
+    ASSERT_EQ(movie_xml_library_find(library, "b")->sequence.id, 3u);
+    movie_xml_library_destroy(library);
+    for (u32 n = MOVIE_XML_LIBRARY_MAX; n <= MOVIE_XML_LIBRARY_MAX + 1u; ++n) {
+        library = NULL;
+        used = (usize)snprintf(text, sizeof(text), "<L><SequenceData>");
+        for (u32 i = 0u; i < n; ++i) {
+            used += (usize)snprintf(text + used, sizeof(text) - used, "<Sequence Name=\"s%u\"/>",
+                                    (unsigned)i);
+        }
+        (void)snprintf(text + used, sizeof(text) - used, "</SequenceData></L>");
+        doc = parse(text);
+        ASSERT_NOT_NULL(doc);
+        if (n == MOVIE_XML_LIBRARY_MAX) {
+            ASSERT_EQ(movie_xml_library_load(doc, break_xml_root(doc), NULL, &library, error,
+                                             sizeof(error)),
+                      MOVIE_XML_OK);
+            ASSERT_EQ(movie_xml_library_count(library), MOVIE_XML_LIBRARY_MAX);
+            ASSERT_NOT_NULL(movie_xml_library_at(library, MOVIE_XML_LIBRARY_MAX - 1u));
+            ASSERT_TRUE(movie_xml_library_at(library, MOVIE_XML_LIBRARY_MAX) == NULL);
+            movie_xml_library_destroy(library);
+        } else {
+            ASSERT_EQ(movie_xml_library_load(doc, break_xml_root(doc), NULL, &library, error,
+                                             sizeof(error)),
+                      MOVIE_XML_OVERLOAD);
+            ASSERT_TRUE(library == NULL);
+            ASSERT_STR_EQ(error, "sequence 33: too many sequences");
+        }
+        break_xml_destroy(doc);
+    }
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(a_reference_layout_sequence_loads_and_plays);
     RUN_TEST(unported_and_malformed_input_is_reported);
@@ -387,4 +532,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(camera_shake_track_and_attributes_load);
     RUN_TEST(camera_dof_and_focus_tracks_load);
     RUN_TEST(director_sequence_track_loads);
+    RUN_TEST(sequence_data_loads_a_library);
+    RUN_TEST(sequence_library_single_root_and_errors);
+    RUN_TEST(sequence_library_ids_and_capacity);
 TEST_MAIN_END()
