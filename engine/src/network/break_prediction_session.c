@@ -53,7 +53,7 @@ BreakPredictionSession *break_prediction_session_create(const BreakPredictionSes
     s = (BreakPredictionSession *)calloc(1u, sizeof *s);
     if (!s) return NULL;
     s->slots = (Slot *)calloc(cfg->max_connections, sizeof *s->slots);
-    s->snapshot_buf = (u8 *)malloc(BREAK_PREDICTION_WIRE_SNAPSHOT_SIZE(cfg->state_size));
+    s->snapshot_buf = (u8 *)malloc(BREAK_PREDICTION_WIRE_STEPPED_SNAPSHOT_SIZE(cfg->state_size));
     if (!s->slots || !s->snapshot_buf) {
         break_prediction_session_destroy(s);
         return NULL;
@@ -167,6 +167,28 @@ BreakNetSendResult break_prediction_session_send_snapshot_at(
     if (break_prediction_wire_encode_snapshot(
             committed_tick, state, session->state_size,
             session->snapshot_buf, BREAK_PREDICTION_WIRE_SNAPSHOT_SIZE(session->state_size),
+            &len) != BREAK_PREDICTION_OK)
+        return BREAK_NET_SEND_INVALID;
+    r = break_net_reactor_send(session->reactor, connection,
+                               BREAK_NET_MESSAGE_ID_PREDICTION_SNAPSHOT,
+                               BREAK_PREDICTION_WIRE_VERSION, session->snapshot_buf, len);
+    if (r == BREAK_NET_SEND_OK) session->stats.snapshots_sent++;
+    return r;
+}
+
+BreakNetSendResult break_prediction_session_send_snapshot_stepped(
+    BreakPredictionSession *session, BreakConnectionKey connection,
+    u64 committed_tick, u64 sim_step, const void *state) {
+    const Slot *slot;
+    usize len = 0u;
+    BreakNetSendResult r;
+    if (!session || !state || !session->reactor) return BREAK_NET_SEND_INVALID;
+    slot = find(session, connection);
+    if (!slot || committed_tick > break_prediction_inbox_last_tick(&slot->inbox))
+        return BREAK_NET_SEND_INVALID;
+    if (break_prediction_wire_encode_snapshot_steps(
+            committed_tick, sim_step, state, session->state_size, session->snapshot_buf,
+            BREAK_PREDICTION_WIRE_STEPPED_SNAPSHOT_SIZE(session->state_size),
             &len) != BREAK_PREDICTION_OK)
         return BREAK_NET_SEND_INVALID;
     r = break_net_reactor_send(session->reactor, connection,

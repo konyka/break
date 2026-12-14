@@ -387,6 +387,56 @@ TEST(explicit_snapshot_tick_allows_initial_and_same_tick_updates) {
     transport_stop(&transport);
 }
 
+/* The stepped send carries the server's simulation step next to the
+ * committed tick, under the same tick rule as send_snapshot_at. */
+TEST(stepped_snapshot_carries_the_simulation_step) {
+    Transport transport;
+    Applied applied;
+    BreakPredictionSessionConfig config;
+    BreakPredictionSession *session;
+    BreakSessionManager *manager = authenticated(1u, 0u);
+    BreakConnectionKey to = 0u;
+    BreakNetOwnedMessage message;
+    BreakPredictionSnapshot snapshot;
+    BreakPredictionSessionStats stats;
+    u8 state[8] = {3u};
+    ASSERT_TRUE(transport_start(&transport));
+    memset(&applied, 0, sizeof(applied));
+    config = base_config(&applied, transport.reactor);
+    session = break_prediction_session_create(&config);
+    ASSERT_NOT_NULL(session);
+    ASSERT_NOT_NULL(manager);
+    ASSERT_TRUE(break_prediction_session_attach(session, manager));
+    ASSERT_TRUE(break_prediction_session_open(session, 1u, 1u));
+    ASSERT_EQ(break_prediction_session_send_snapshot_stepped(session, 1u, 0u, 41u, state),
+              BREAK_NET_SEND_OK);
+    ASSERT_EQ(break_prediction_session_send_snapshot_stepped(session, 1u, 1u, 42u, state),
+              BREAK_NET_SEND_INVALID);
+    ASSERT_EQ(break_prediction_session_send_snapshot_stepped(session, 2u, 0u, 42u, state),
+              BREAK_NET_SEND_INVALID);
+    ASSERT_EQ(break_prediction_session_send_snapshot_stepped(session, 1u, 0u, 42u, NULL),
+              BREAK_NET_SEND_INVALID);
+    memset(&message, 0, sizeof(message));
+    ASSERT_EQ(break_net_reactor_poll_outbound_for_test(transport.reactor, &to, &message),
+              BREAK_NET_EVENT_OK);
+    ASSERT_EQ(message.message_id, BREAK_NET_MESSAGE_ID_PREDICTION_SNAPSHOT);
+    ASSERT_EQ(message.protocol_version, BREAK_PREDICTION_WIRE_VERSION);
+    ASSERT_EQ(message.size, (usize)BREAK_PREDICTION_WIRE_STEPPED_SNAPSHOT_SIZE(8u));
+    ASSERT_EQ(break_prediction_wire_decode_snapshot(message.data, message.size, 8u, &snapshot),
+              BREAK_PREDICTION_OK);
+    ASSERT_EQ(snapshot.tick, 0u);
+    ASSERT_EQ(snapshot.sim_step, 41u);
+    ASSERT_EQ(snapshot.state[0], 3u);
+    break_net_message_release(&message);
+    ASSERT_EQ(break_net_reactor_poll_outbound_for_test(transport.reactor, &to, &message),
+              BREAK_NET_EVENT_EMPTY);
+    break_prediction_session_stats(session, &stats);
+    ASSERT_EQ(stats.snapshots_sent, 1u);
+    break_session_manager_destroy(manager);
+    break_prediction_session_destroy(session);
+    transport_stop(&transport);
+}
+
 /* The configured input size is the one the decoder checks: an 8-byte bridge
  * takes 8-byte batches and refuses 4-byte ones. */
 TEST(the_configured_input_size_is_enforced) {
@@ -530,6 +580,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(a_refusing_apply_stops_the_batch_and_the_next_batch_resumes);
     RUN_TEST(a_snapshot_goes_out_with_the_last_applied_tick);
     RUN_TEST(explicit_snapshot_tick_allows_initial_and_same_tick_updates);
+    RUN_TEST(stepped_snapshot_carries_the_simulation_step);
     RUN_TEST(the_configured_input_size_is_enforced);
     RUN_TEST(a_receive_only_bridge_cannot_send);
     RUN_TEST(connections_open_close_and_respect_the_limit);

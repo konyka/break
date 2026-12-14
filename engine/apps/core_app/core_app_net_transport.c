@@ -3098,9 +3098,9 @@ static void net_character_prediction(void *user, u64 level_generation,
             memcmp(t->character_sent_states[i], encoded, sizeof(encoded)) == 0) {
             continue;
         }
-        result = break_prediction_session_send_snapshot_at(
+        result = break_prediction_session_send_snapshot_stepped(
             t->prediction_session, t->keys[i], t->level_user_committed_tick[i],
-            t->prediction_bodies[i]);
+            users->slots[i].steps, t->prediction_bodies[i]);
         if (result == BREAK_NET_SEND_OK) {
             memcpy(t->character_sent_states[i], encoded, sizeof(encoded));
             t->character_sent_valid[i] = true;

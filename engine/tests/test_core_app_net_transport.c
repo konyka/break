@@ -8249,7 +8249,9 @@ static bool expect_character_snapshot(AspectTransportFixture *fixture, BreakConn
         break_prediction_wire_decode_snapshot(message.data, message.size,
                                               CORE_APP_CHARACTER_PREDICTION_STATE_BYTES,
                                               &snapshot) == BREAK_PREDICTION_OK &&
-        snapshot.tick == expected_tick &&
+        snapshot.tick == expected_tick && snapshot.sim_step == users->slots[slot].steps &&
+        message.size == BREAK_PREDICTION_WIRE_STEPPED_SNAPSHOT_SIZE(
+                            CORE_APP_CHARACTER_PREDICTION_STATE_BYTES) &&
         physics_replay_context_fingerprint(physics, &expected.collision_context_fingerprint)) {
         expected.character = users->slots[slot].character;
         ok = core_app_character_prediction_encode(&expected, expected_bytes,
@@ -8311,6 +8313,16 @@ TEST(level_users_character_snapshots_follow_committed_ticks) {
                                                CORE_APP_LEVEL_USERS_MAX), 1u);
     ASSERT_EQ(core_app_level_users_apply(&users, physics, intents, 1u, &events),
               BREAK_RUNTIME_OK);
+    fixture.hooks.character_prediction(fixture.hooks.user, 9u, &users, physics);
+    ASSERT_TRUE(expect_character_snapshot(&fixture, key, 2u,
+                                          (u32)slot, &users, physics));
+    /* An idle frame steps the character again at the same committed tick:
+     * the resend carries the new step count. */
+    ASSERT_EQ(fixture.hooks.level_user_intents(fixture.hooks.user, 4u, intents,
+                                               CORE_APP_LEVEL_USERS_MAX), 1u);
+    ASSERT_EQ(core_app_level_users_apply(&users, physics, intents, 1u, &events),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(users.slots[slot].steps, 4u);
     fixture.hooks.character_prediction(fixture.hooks.user, 9u, &users, physics);
     ASSERT_TRUE(expect_character_snapshot(&fixture, key, 2u,
                                           (u32)slot, &users, physics));

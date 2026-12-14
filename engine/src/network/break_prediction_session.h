@@ -90,6 +90,13 @@ BreakNetSendResult break_prediction_session_send_snapshot_at(
     BreakPredictionSession *session, BreakConnectionKey connection,
     u64 committed_tick, const void *state);
 
+/* send_snapshot_at with the server's simulation step: a payload-version-2
+ * BRPS (break_prediction_wire_encode_snapshot_steps). Same rules and
+ * results as send_snapshot_at. */
+BreakNetSendResult break_prediction_session_send_snapshot_stepped(
+    BreakPredictionSession *session, BreakConnectionKey connection,
+    u64 committed_tick, u64 sim_step, const void *state);
+
 /* Batches from `connection` that failed to decode since it was opened; 0
  * when the connection is not open. */
 u64 break_prediction_session_rejected(const BreakPredictionSession *session,
