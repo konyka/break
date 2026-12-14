@@ -569,6 +569,37 @@ TEST(world_delta_wire_full_rebuilds_snapshot_from_empty_base) {
     fixture_destroy(&fixture);
 }
 
+/* A full of a snapshot: one CREATE per entity and one ADD per component, in
+ * snapshot order; it rebuilds to the same snapshot id. */
+TEST(world_delta_wire_full_of_a_snapshot_rebuilds_it) {
+    Fixture fixture;
+    BreakWorldDeltaWire decoded;
+    BreakWorldSnapshot *rebuilt = NULL;
+    u8 *wire = NULL;
+    usize size = 0u;
+    ASSERT_TRUE(fixture_init(&fixture));
+    ASSERT_EQ(break_world_delta_wire_encode_full_snapshot(fixture.target, TEST_LEVEL, &wire,
+                                                          &size),
+              BREAK_WORLD_DELTA_WIRE_OK);
+    ASSERT_NOT_NULL(wire);
+    ASSERT_EQ(break_world_delta_wire_decode(wire, size, &decoded), BREAK_WORLD_DELTA_WIRE_OK);
+    ASSERT_EQ(decoded.kind, BREAK_WORLD_DELTA_WIRE_FULL);
+    ASSERT_EQ(decoded.record_count, fixture.full_message.record_count);
+    ASSERT_EQ(decoded.level_generation, (u64)TEST_LEVEL);
+    ASSERT_EQ(break_world_delta_wire_rebuild(&decoded, NULL, NULL, fixture.schemas,
+                                             TEST_LEVEL, &rebuilt),
+              BREAK_WORLD_DELTA_WIRE_OK);
+    ASSERT_EQ(break_world_snapshot_id(rebuilt), break_world_snapshot_id(fixture.target));
+    break_world_snapshot_release(rebuilt);
+    break_world_delta_wire_clear(&decoded);
+    free(wire);
+    wire = NULL;
+    ASSERT_EQ(break_world_delta_wire_encode_full_snapshot(NULL, TEST_LEVEL, &wire, &size),
+              BREAK_WORLD_DELTA_WIRE_INVALID);
+    ASSERT_TRUE(wire == NULL);
+    fixture_destroy(&fixture);
+}
+
 TEST(world_delta_wire_delta_round_trip_rebuilds_all_record_kinds) {
     Fixture fixture;
     BreakWorldDeltaWire decoded;
@@ -1538,4 +1569,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(world_delta_wire_rejects_create_of_live_or_generation_zero_index);
     RUN_TEST(world_delta_wire_rejects_create_of_handle_destroyed_in_same_packet);
     RUN_TEST(world_delta_wire_rejects_duplicate_create_in_one_packet);
+    RUN_TEST(world_delta_wire_full_of_a_snapshot_rebuilds_it);
 TEST_MAIN_END()

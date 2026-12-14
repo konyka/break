@@ -569,3 +569,80 @@ done:
     world_destroy(staging);
     return result;
 }
+
+BreakWorldDeltaWireResult break_world_delta_wire_encode_full_snapshot(
+    const BreakWorldSnapshot *snapshot, u64 level_generation, u8 **out_wire,
+    usize *out_size) {
+    BreakWorldDeltaWire message;
+    BreakWorldDeltaWireResult result;
+    usize entity_count;
+    usize count = 0u;
+    usize slot = 0u;
+    usize size = 0u;
+    u8 *wire;
+    if (out_wire) *out_wire = NULL;
+    if (out_size) *out_size = 0u;
+    if (!snapshot || !out_wire || !out_size) return BREAK_WORLD_DELTA_WIRE_INVALID;
+    entity_count = break_world_snapshot_entity_count(snapshot);
+    for (usize i = 0u; i < entity_count; ++i) {
+        Entity entity = break_world_snapshot_entity_at(snapshot, i);
+        count++;
+        for (u32 component = 0u; component < ECS_MAX_COMPONENTS; ++component) {
+            const void *bytes = NULL;
+            usize bytes_size = 0u;
+            if (break_world_snapshot_component_bytes(snapshot, entity, component, &bytes,
+                                                      &bytes_size)) {
+                count++;
+            }
+        }
+    }
+    if (count > UINT32_MAX) return BREAK_WORLD_DELTA_WIRE_OVER_LIMIT;
+    memset(&message, 0, sizeof(message));
+    message.kind = BREAK_WORLD_DELTA_WIRE_FULL;
+    message.schema_hash = break_world_snapshot_schema_hash(snapshot);
+    message.level_generation = level_generation;
+    message.target_snapshot_id = break_world_snapshot_id(snapshot);
+    message.target_tick = break_world_snapshot_tick(snapshot);
+    message.record_count = (u32)count;
+    message.records =
+        count != 0u ? (BreakWorldDeltaRecord *)calloc(count, sizeof(*message.records)) : NULL;
+    if (count != 0u && !message.records) return BREAK_WORLD_DELTA_WIRE_OVER_LIMIT;
+    for (usize i = 0u; i < entity_count; ++i) {
+        Entity entity = break_world_snapshot_entity_at(snapshot, i);
+        message.records[slot].kind = BREAK_DELTA_ENTITY_CREATE;
+        message.records[slot].entity = entity;
+        slot++;
+        for (u32 component = 0u; component < ECS_MAX_COMPONENTS; ++component) {
+            const void *bytes = NULL;
+            usize bytes_size = 0u;
+            if (break_world_snapshot_component_bytes(snapshot, entity, component, &bytes,
+                                                      &bytes_size)) {
+                message.records[slot].kind = BREAK_DELTA_COMPONENT_ADD;
+                message.records[slot].entity = entity;
+                message.records[slot].component = component;
+                message.records[slot].bytes = bytes;
+                message.records[slot].size = bytes_size;
+                slot++;
+            }
+        }
+    }
+    result = break_world_delta_wire_encoded_size(&message, &size);
+    if (result != BREAK_WORLD_DELTA_WIRE_OK) {
+        free(message.records);
+        return result;
+    }
+    wire = (u8 *)malloc(size);
+    if (!wire) {
+        free(message.records);
+        return BREAK_WORLD_DELTA_WIRE_OVER_LIMIT;
+    }
+    result = break_world_delta_wire_encode(&message, wire, size, &size);
+    free(message.records);
+    if (result != BREAK_WORLD_DELTA_WIRE_OK) {
+        free(wire);
+        return result;
+    }
+    *out_wire = wire;
+    *out_size = size;
+    return BREAK_WORLD_DELTA_WIRE_OK;
+}

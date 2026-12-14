@@ -50,6 +50,15 @@ BreakWorldDeltaWireResult break_world_delta_wire_decode(
     const void *data, usize size, BreakWorldDeltaWire *out_message);
 void break_world_delta_wire_clear(BreakWorldDeltaWire *message);
 
+/* Encodes `snapshot` as a BRWD_FULL for `level_generation`: one ENTITY_CREATE
+ * per entity in snapshot order, each followed by one COMPONENT_ADD per
+ * component it has, in component-id order. *out_wire is malloc'd (free it);
+ * on any failure it stays NULL. Allocation failure is OVER_LIMIT, as in
+ * decode. */
+BreakWorldDeltaWireResult break_world_delta_wire_encode_full_snapshot(
+    const BreakWorldSnapshot *snapshot, u64 level_generation, u8 **out_wire,
+    usize *out_size);
+
 /* Rebuilds into a private staging world and never mutates world. Delta rebuilds
  * require world and base to describe the wire base; full rebuilds ignore both. */
 BreakWorldDeltaWireResult break_world_delta_wire_rebuild(

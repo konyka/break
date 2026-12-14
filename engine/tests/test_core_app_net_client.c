@@ -4231,50 +4231,9 @@ static bool world_encode_message(BreakWorldDeltaWire *message, u8 **out_wire, us
 
 static bool world_encode_full(const WorldPeer *peer, const BreakWorldSnapshot *snapshot,
                               u8 **out_wire, usize *out_size) {
-    BreakWorldDeltaWire message;
-    usize entity_count = break_world_snapshot_entity_count(snapshot);
-    usize count = 0u;
-    usize slot = 0u;
-    memset(&message, 0, sizeof(message));
-    for (usize i = 0u; i < entity_count; ++i) {
-        Entity entity = break_world_snapshot_entity_at(snapshot, i);
-        count++;
-        for (u32 component = 0u; component < ECS_MAX_COMPONENTS; ++component) {
-            const void *bytes = NULL;
-            usize size = 0u;
-            if (break_world_snapshot_component_bytes(snapshot, entity, component, &bytes, &size)) {
-                count++;
-            }
-        }
-    }
-    if (count > UINT32_MAX) return false;
-    message.kind = BREAK_WORLD_DELTA_WIRE_FULL;
-    message.schema_hash = break_world_snapshot_schema_hash(snapshot);
-    message.level_generation = peer->level_generation;
-    message.target_snapshot_id = break_world_snapshot_id(snapshot);
-    message.target_tick = break_world_snapshot_tick(snapshot);
-    message.record_count = (u32)count;
-    message.records = (BreakWorldDeltaRecord *)calloc(count, sizeof(*message.records));
-    if (count != 0u && !message.records) return false;
-    for (usize i = 0u; i < entity_count; ++i) {
-        Entity entity = break_world_snapshot_entity_at(snapshot, i);
-        message.records[slot].kind = BREAK_DELTA_ENTITY_CREATE;
-        message.records[slot].entity = entity;
-        slot++;
-        for (u32 component = 0u; component < ECS_MAX_COMPONENTS; ++component) {
-            const void *bytes = NULL;
-            usize size = 0u;
-            if (break_world_snapshot_component_bytes(snapshot, entity, component, &bytes, &size)) {
-                message.records[slot].kind = BREAK_DELTA_COMPONENT_ADD;
-                message.records[slot].entity = entity;
-                message.records[slot].component = component;
-                message.records[slot].bytes = bytes;
-                message.records[slot].size = size;
-                slot++;
-            }
-        }
-    }
-    return world_encode_message(&message, out_wire, out_size);
+    return break_world_delta_wire_encode_full_snapshot(snapshot, peer->level_generation,
+                                                       out_wire, out_size) ==
+           BREAK_WORLD_DELTA_WIRE_OK;
 }
 
 static bool world_encode_delta(const WorldPeer *peer, const BreakWorldSnapshot *base,

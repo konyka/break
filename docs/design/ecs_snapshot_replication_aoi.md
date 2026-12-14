@@ -722,3 +722,9 @@ core_app 的接线见 `docs/design/core_app_integration.md` 2026-11-27「可靠�
 生产客户端第 1 步（2026-12-14）：`core_app --connect --level-users --world-client-view` 被接受（此前作为服务端专用选项拒绝），`CoreAppRemoteConfig.world_client_view` 为真时客户端 World 注册组件 19，因此能应用这种服务端的 World（手工两进程运行：客户端退出 0，entities=10）。合同测试 `remote_client_view` 先 RED 后 GREEN；合同/remote/命名相关 45/45。
 
 仍未完成：生产客户端写入自己槽的组件 19 并发送（任务拆分见 `docs/superpowers/specs/2026-12-14-core-app-authority-merge-design.md` §8 第 2–4 步）；更多可委托组件。
+
+## 补充（2026-12-14）：从快照编码 BRWD full
+
+`break_world_delta_wire_encode_full_snapshot(snapshot, level_generation, &wire, &size)` 把一个快照编码为 BRWD_FULL：按快照顺序每个实体一条 ENTITY_CREATE，后面按组件 id 顺序每个组件一条 COMPONENT_ADD；`wire` 由调用方 `free`，失败时为 NULL（分配失败与 decode 一样报 OVER_LIMIT）。此前独立测试客户端自己拼装这种 full，生产客户端发送视角也需要它，所以移入库中，测试客户端改为调用它。
+
+测试 `world_delta_wire_full_of_a_snapshot_rebuilds_it` 先编译失败为 RED：记录数与 fixture 的 full 相同、重建后快照 id 相同、NULL 快照为 INVALID 且不分配。`test_world_delta_wire` 28/28；使用 inbound full 的 World 回路与 world session/命名相关 17/17。
