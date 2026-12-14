@@ -10125,6 +10125,12 @@ endif()
     add_test(NAME test_font_desc_xml COMMAND test_font_desc_xml)
     set_tests_properties(test_font_desc_xml PROPERTIES LABELS "headless;ui")
 
+    add_executable(test_font_draw tests/test_font_draw.c src/ui/font_draw.c src/ui/font_layout.c)
+    target_include_directories(test_font_draw PRIVATE ${TEST_INCLUDE_DIRS})
+    target_link_libraries(test_font_draw PRIVATE m)
+    add_test(NAME test_font_draw COMMAND test_font_draw)
+    set_tests_properties(test_font_draw PROPERTIES LABELS "headless;ui")
+
     add_executable(test_movie_spline tests/test_movie_spline.c src/movie/movie_spline.c)
     target_include_directories(test_movie_spline PRIVATE ${TEST_INCLUDE_DIRS})
     target_link_libraries(test_movie_spline PRIVATE m)
