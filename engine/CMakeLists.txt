@@ -10119,6 +10119,14 @@ endif()
     add_test(NAME test_movie_entity_node COMMAND test_movie_entity_node)
     set_tests_properties(test_movie_entity_node PROPERTIES LABELS "headless;movie")
 
+    add_executable(test_movie_sequence tests/test_movie_sequence.c src/movie/movie_sequence.c
+        src/movie/movie_playback.c src/movie/movie_entity_node.c src/movie/movie_spline.c
+        src/movie/movie_track.c)
+    target_include_directories(test_movie_sequence PRIVATE ${TEST_INCLUDE_DIRS})
+    target_link_libraries(test_movie_sequence PRIVATE m)
+    add_test(NAME test_movie_sequence COMMAND test_movie_sequence)
+    set_tests_properties(test_movie_sequence PROPERTIES LABELS "headless;movie")
+
     add_executable(test_anim_pose_authority tests/test_anim_pose_authority.c
         src/animation/animation.c src/math/math.c src/core/log.c)
     target_include_directories(test_anim_pose_authority PRIVATE ${TEST_INCLUDE_DIRS})

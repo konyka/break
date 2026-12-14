@@ -107,10 +107,22 @@ Break 的做法：新模块 `engine/src/movie/movie_spline.{h,c}`，C11、固定
 
 测试 `test_movie_entity_node` 5/5：位置只在变化时写入、只写变化的那一项、外部改动后写回；旋转的欧拉公式（z90、x90+y90、30/40/50 三角度）与 −q 不写；缩放下限；事件触发条件、复位跳过、Reset 后重新触发；可见性；空节点不写。位置期望值按 Bezier 插入切线手算（首键 dd.x 为参考里的任意值 1，曲线不对称，第一版测试写成 2.0 是错的，按推导改为 1.58368）。变异 10 项全部判红；其中“总写旋转”和欧拉公式 y 分量符号两项首次没被抓到，补“只写变化项”和三角度用例后判红。ASan+UBSan 5/5。
 
-## 8. 后续步骤（依赖顺序）
+## 8. 第七步：序列（2026-12-14 交付）
 
-1. 序列：`CAnimSequence::Animate` 依次调用节点，`Activate`/`Deactivate`/`Reset`，`ComputeTimeRange`；把 `MoviePlayback` 的回调接到序列上。
-2. 相机节点（`AnimCameraNode`）与选择轨道驱动的当前相机。
-3. XML 序列加载，接入 core_app。
+参考 `CAnimSequence`（`AnimSequence.cpp`）。Break 的 `engine/src/movie/movie_sequence.{h,c}`，节点目前只有实体节点，最多 64 个，由调用方持有：
+
+- `AddNode` 拒绝重复加入；`RemoveNode` 去掉所有出现。
+- `Activate`/`Deactivate` 已处于该状态时不动；`Deactivate` 对每个节点 `Reset`（实体节点的 `Activate` 只准备动画和注视状态，这里没有对应部分）。
+- `Animate` 按加入顺序调用每个节点。
+- `Reset(bSeekToStart)`：不寻址时只重置节点；寻址时在范围起点播一个复位单帧（事件与可见性跳过），原本未激活则前后激活/停用，原本激活则之后重置节点。
+- `ComputeTimeRange`：用每条有键轨道的首末键时间扩大范围，起点大于 0 时置 0。复合轨道的首末键按参考 `GetKeyTime` 的扁平索引取：第一个键是第一个非空子轨道的首键，最后一个键是最后一个非空子轨道的末键。
+- `movie_sequence_playback_hooks` 把播放的 Animate/Activate/Deactivate 回调按 id 交给对应序列，播放与序列由此连起来。
+
+测试 `test_movie_sequence` 4/4：端到端播放让实体沿 y 轨道移动、过终点按 GOTO_END_TIME 落在终值 10 并停用；Deactivate 重置节点使事件重新触发、重复激活/停用为空操作；Reset 寻址到起点且不触发事件、Reset(false) 重置事件键；ComputeTimeRange 与起点封顶、负起点保留、移除节点。变异 7 项全部判红：允许重复加入、停用不重置、复位帧不带 resetting、Reset 不停用、起点不封顶、复合末键取错子轨道、播放回调不接停用（首次写法编译失败、重做后判红）。ASan+UBSan 4/4。
+
+## 9. 后续步骤（依赖顺序）
+
+1. 相机节点（`AnimCameraNode`）与选择轨道驱动的当前相机。
+2. XML 序列加载，接入 core_app。
 
 每一步交付时在本文档追加实际的测试与变异结果。
