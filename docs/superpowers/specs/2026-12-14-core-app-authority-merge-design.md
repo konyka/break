@@ -81,3 +81,24 @@ Break 现状：BRPI 输入是 `ax, ay, az`（以 1/8 为单位的本地 strafe/f
 
 测试：`core_app_remote_input_move` 在偏航 π/2 时把前进变为 +X 方向（单元测试）；回路中客户端转向后按 W，服务端角色沿新方向移动。
 
+
+## 10. 视角俯仰的发送（规格，2026-12-14）
+
+参考做法：客户端每帧在输入 aspect（`eEA_GameClientDynamic`）里发送 `SSerializedPlayerInput.lookDirection`（`IPlayerInput.h:15`，`'dir0'` 序列化策略），即眼睛方向的单位向量（`PlayerInput.cpp:842` 取 `movementState.eyeDirection`），同时包含偏航与俯仰。服务端 `CNetPlayerInput` 把它用于视线目标与射线（`NetPlayerInput.cpp:56-70`）。俯仰限制在客户端的 `CPlayerRotation::ClampAngles` 里施加，服务端不再夹取。
+
+Break 已有：组件 19 = `u32` 偏航（1/65536 圈），客户端本地俯仰 `core_app_remote_input_view_pitch`（弧度，±80° 夹取，`cl.invert_mouse` 取反）。
+
+对应做法（保持组件 19 不变，已有回路与断言不动）：
+
+- 新可委托组件 20：`i32` 俯仰，单位 1/65536 圈，正值向上看。客户端把弧度换算为 `round(pitch / 2π × 65536)`（±80° 对应 ±14564）。
+- 客户端与偏航在同一次 `remote_send_view` 中写入自己槽的组件 19 与 20，任一变化即发送；`view_pitch` 写进客户端 trace。
+- 服务端授权合并把组件 20 加入可委托集合。校验回调拒绝 |值| > 14564 的写入（REJECTED，计入 `client_view_rejected`）。参考服务端不夹取，这是 Break 因权威合并加的输入校验，记为与参考的差异。
+- 服务端 trace `event=network_client_view slot=N yaw=Y pitch=P`。
+
+测试（先 RED）：
+
+1. transport 单元测试：合并接受自己槽的组件 20；越界值 REJECTED；别的槽不生效。
+2. remote 单元/回路：`test_core_app_network_remote_client_view` 的 scenario 增加 `mouse-move 0 -2`，断言客户端 `view_pitch` 与服务端 `slot=0 ... pitch=` 相同且等于换算值。
+3. 变异：校验不检查越界、客户端不写组件 20，均应 RED。
+
+不在本项：服务端用视角方向结算开火（`items_weapons.md` 的瞄准仍是 origin/direction 请求），姿态相关的俯仰限制。
