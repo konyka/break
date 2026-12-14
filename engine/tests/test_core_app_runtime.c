@@ -367,6 +367,48 @@ TEST(formal_scenarios_parse) {
     }
 }
 
+/* mouse-move DX DY adds a relative mouse motion to that tick's frame, as a
+ * platform mouse event would; the next tick starts at zero again. */
+TEST(scenario_mouse_move_reaches_the_frame_delta) {
+    static const char text[] =
+        "core-app-scenario 1\nseed 1\nfixed-dt-ns 16666667\n"
+        "1 mouse-move 12 -3\n"
+        "1 mouse-move 4 0\n"
+        "3 quit\n";
+    static const char bad_range[] =
+        "core-app-scenario 1\nseed 1\nfixed-dt-ns 16666667\n1 mouse-move 100001 0\n2 quit\n";
+    static const char bad_count[] =
+        "core-app-scenario 1\nseed 1\nfixed-dt-ns 16666667\n1 mouse-move 1\n2 quit\n";
+    CoreAppScenario scenario = {0};
+    CoreAppScenario rejected = {0};
+    CoreAppInput *input;
+    CoreAppInputFrame frame;
+    ASSERT_EQ(core_app_scenario_parse(text, strlen(text), &scenario), CORE_APP_SCENARIO_OK);
+    ASSERT_EQ(scenario.event_count, 3u);
+    ASSERT_EQ(scenario.events[0].kind, CORE_APP_SCENARIO_MOUSE_MOVE);
+    ASSERT_TRUE(scenario.events[0].x == 12.0f && scenario.events[0].y == -3.0f);
+    ASSERT_NEQ(core_app_scenario_parse(bad_range, strlen(bad_range), &rejected),
+              CORE_APP_SCENARIO_OK);
+    free(rejected.events);
+    rejected.events = NULL;
+    ASSERT_NEQ(core_app_scenario_parse(bad_count, strlen(bad_count), &rejected),
+              CORE_APP_SCENARIO_OK);
+    free(rejected.events);
+    rejected.events = NULL;
+    input = core_app_input_create();
+    ASSERT_NOT_NULL(input);
+    ASSERT_EQ(core_app_input_begin_tick(input, 1u, 16u), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_input_apply(input, &scenario.events[0]), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_input_apply(input, &scenario.events[1]), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_input_frame(input, &frame), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(frame.state.mouse_dx == 16.0f && frame.state.mouse_dy == -3.0f);
+    ASSERT_EQ(core_app_input_begin_tick(input, 2u, 33u), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_input_frame(input, &frame), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(frame.state.mouse_dx == 0.0f && frame.state.mouse_dy == 0.0f);
+    core_app_input_destroy(input);
+    free(scenario.events);
+}
+
 TEST(scenario_mouse_and_pad_button_reach_input_state) {
     static const char text[] =
         "core-app-scenario 1\nseed 1\nfixed-dt-ns 16666667\n"
@@ -3743,6 +3785,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(scenario_rejects_tick_beyond_limit_without_partial_events);
     RUN_TEST(scenario_parses_level_with_and_without_asset_root);
     RUN_TEST(formal_scenarios_parse);
+    RUN_TEST(scenario_mouse_move_reaches_the_frame_delta);
     RUN_TEST(scenario_mouse_and_pad_button_reach_input_state);
     RUN_TEST(scenario_rejects_invalid_mouse_and_pad_button_fields);
     RUN_TEST(scenario_preserves_legacy_key_names_and_digits);

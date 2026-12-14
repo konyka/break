@@ -29,7 +29,9 @@ typedef enum CoreAppScenarioKind {
     /* Switch the voice capture device: path holds the name, "" for the
      * default. */
     CORE_APP_SCENARIO_VOICE_CAPTURE_DEVICE,
-    CORE_APP_SCENARIO_PAD_BUTTON
+    CORE_APP_SCENARIO_PAD_BUTTON,
+    /* Relative mouse motion this tick: x = dx, y = dy (|d| <= 100000). */
+    CORE_APP_SCENARIO_MOUSE_MOVE
 } CoreAppScenarioKind;
 
 typedef enum CoreAppScenarioKeySource {

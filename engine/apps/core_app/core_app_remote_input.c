@@ -36,6 +36,7 @@ static bool remote_command_supported(CoreAppScenarioKind kind) {
     case CORE_APP_SCENARIO_TOUCH:
     case CORE_APP_SCENARIO_PAD:
     case CORE_APP_SCENARIO_PAD_BUTTON:
+    case CORE_APP_SCENARIO_MOUSE_MOVE:
     case CORE_APP_SCENARIO_QUIT:
         return true;
     default:

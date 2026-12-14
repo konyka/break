@@ -272,6 +272,12 @@ CoreAppScenarioStatus core_app_scenario_parse(const char *text, usize size,
             event.pad = (u32)pad;
             event.key_code = (i32)button;
             event.key_down = (i32)down;
+        } else if (strcmp(command, "mouse-move") == 0 && count == 3) {
+            if (!finite_number(fields[0], -100000.0f, 100000.0f, &event.x) ||
+                !finite_number(fields[1], -100000.0f, 100000.0f, &event.y)) {
+                goto invalid;
+            }
+            event.kind = CORE_APP_SCENARIO_MOUSE_MOVE;
         } else if (strcmp(command, "flow") == 0 && count == 3) {
             u64 key = 0u;
             if (!decimal_u64(fields[0], UINT32_MAX, &key) ||

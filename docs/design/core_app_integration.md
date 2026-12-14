@@ -3096,3 +3096,13 @@ Chaser 位置同时是 object 1 皮肤资源的内容，冻结后不再触发 re
 散布载具座位：启用散布时，combat runtime 经 `CoreAppCombatBinding.user_in_vehicle`（`level->vehicle.occupied`）向 Session 报告 User 是否在载具中，在载具中时散布不按空中计。
 
 `--combat-auto-revive`（需 `--combat`，默认关）：Chaser 死亡超过 150 tick 后由服务端复活并广播 REVIVE，见 `cryengine_parity.md`“core_app 自动复活规则”。复活后 Chaser 回到关卡出生点并清空路径与避障状态，见“复活回到出生点”。
+
+## 补充（2026-12-14）：scenario `mouse-move`
+
+```
+<tick> mouse-move <dx> <dy>
+```
+
+`dx`、`dy` 为有限数，绝对值不超过 100000，表示该 tick 的相对鼠标位移；同一 tick 的多条累加到 `InputState.mouse_dx/mouse_dy`，下一 tick 由 `input_new_frame` 清零，与平台鼠标事件一致。参数个数不对或越界时整个 scenario 拒绝。离线 `core_app` 与 `--connect` 客户端都接受它，后者用于驱动视角动作 `rotate_yaw`（`input_extended.md` 2026-12-14）。
+
+测试 `scenario_mouse_move_reaches_the_frame_delta` 先编译失败为 RED：两条同 tick 的 `12 -3`、`4 0` 得到 `mouse_dx = 16`、`mouse_dy = -3`，下一 tick 归零；越界与参数个数错误被拒绝。`test_core_app_runtime` 105/105，core_app runtime/lifecycle/remote/合同/scenario/input/命名相关 64/64。把累加改成覆盖的变异 RED。

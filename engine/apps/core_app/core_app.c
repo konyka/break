@@ -3137,6 +3137,7 @@ static bool app_scenario_supported(const CoreAppScenario *scenario, bool has_che
         case CORE_APP_SCENARIO_TOUCH:
         case CORE_APP_SCENARIO_PAD:
         case CORE_APP_SCENARIO_PAD_BUTTON:
+        case CORE_APP_SCENARIO_MOUSE_MOVE:
         case CORE_APP_SCENARIO_LEVEL:
         case CORE_APP_SCENARIO_UNLOAD:
         case CORE_APP_SCENARIO_SCREENSHOT:
@@ -3746,7 +3747,8 @@ BreakRuntimeError core_app_run(const CoreAppConfig *config, int *out_exit_code) 
             if (event->kind == CORE_APP_SCENARIO_KEY ||
                 event->kind == CORE_APP_SCENARIO_TOUCH ||
                 event->kind == CORE_APP_SCENARIO_PAD ||
-                event->kind == CORE_APP_SCENARIO_PAD_BUTTON) {
+                event->kind == CORE_APP_SCENARIO_PAD_BUTTON ||
+                event->kind == CORE_APP_SCENARIO_MOUSE_MOVE) {
                 stage = "input";
                 result = core_app_input_apply(app->input, event);
                 if (result != BREAK_RUNTIME_OK) goto finished;
