@@ -148,5 +148,7 @@ Completion evidence distinguishes real implementation and fake/device tests from
 
 测试：默认表两项用例与 `rotate_yaw_reads_the_mouse_x_delta` 中新增的俯仰断言（`mouse_dy = 5` 得 `delta = -5`，偏航为 0）先 RED 后 GREEN；input/action/kernel/runtime/remote/合同/命名相关 71/71。把绑定轴改成 0 的变异 RED。
 
-尚未接入：俯仰的积分、反转鼠标 CVar 与发送（可委托组件目前只有偏航）。
+**俯仰积分**：客户端每个快照帧把 `rotate_pitch` 的 `delta` 乘以与偏航相同的 `0.00333 × 45` 弧度加到本地俯仰，然后夹到 ±80°。参考 `CPlayerRotation::ClampAngles`（`PlayerRotation.cpp:465`）按 `GetStanceAngleLimits`（第 146 行）夹取，站立与蹲伏都是 −80°..80°；趴下（−35°..45°）、梯子、抓重物的限制依赖 Break 尚未有的姿态，未做。接口 `core_app_remote_input_view_pitch`（弧度，正值向上看）。测试 `view_pitch_integrates_and_clamps_to_the_standing_limits`（`core_app_remote_view_pitch.scenario`：`mouse-move 0 -2` 得 `2 × 0.14985`，再 `-100` 夹到 +80°，`+300` 夹到 −80°）先 RED 后 GREEN；`ctest -L core_app` 全绿。
+
+尚未接入：反转鼠标 CVar，以及俯仰的发送（可委托组件目前只有偏航）。
 
