@@ -51,5 +51,9 @@ BreakRuntimeError core_app_remote_input_view_yaw(const CoreAppRemoteInput *input
  * NULL. */
 BreakRuntimeError core_app_remote_input_view_pitch(const CoreAppRemoteInput *input,
                                                    f64 *out_pitch);
+/* The reference cl_invertMouse: negates the rotate_pitch delta before it
+ * integrates into the view pitch; the yaw is unchanged. INVALID on NULL. */
+BreakRuntimeError core_app_remote_input_set_invert_mouse(CoreAppRemoteInput *input,
+                                                         bool invert);
 void core_app_remote_input_stats(
     const CoreAppRemoteInput *input, CoreAppRemoteInputStats *out);

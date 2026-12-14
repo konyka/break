@@ -804,6 +804,25 @@ TEST(view_pitch_integrates_and_clamps_to_the_standing_limits) {
     core_app_remote_input_destroy(input);
 }
 
+/* The reference cl_invertMouse negates the pitch delta only (the reference
+ * rotatepitch); the yaw is unchanged. */
+TEST(invert_mouse_negates_the_pitch_only) {
+    const char *path = CORE_APP_TEST_DATA_DIR "/core_app_remote_view_pitch.scenario";
+    CoreAppRemoteInput *input = core_app_remote_input_create(path, NULL);
+    CoreAppSnapshot snapshot;
+    f64 pitch = 0.0;
+    ASSERT_NOT_NULL(input);
+    ASSERT_EQ(core_app_remote_input_set_invert_mouse(input, true), BREAK_RUNTIME_OK);
+    snapshot = snapshot_two_actors(1u, 1u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    snapshot = snapshot_two_actors(1u, 2u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_view_pitch(input, &pitch), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(fabs(pitch + 2.0 * 0.00333 * 45.0) < 1e-9);
+    ASSERT_EQ(core_app_remote_input_set_invert_mouse(NULL, true), BREAK_RUNTIME_INVALID);
+    core_app_remote_input_destroy(input);
+}
+
 TEST(binding_override_changes_movement_and_cancels_mouse_fire) {
     const char *text = "version 1\nforward key x 0 1\nfire key f 0 1\n";
     InputBindings bindings;
@@ -1081,6 +1100,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(rotate_yaw_reads_the_mouse_x_delta);
     RUN_TEST(view_yaw_accumulates_the_rotate_yaw_delta);
     RUN_TEST(view_pitch_integrates_and_clamps_to_the_standing_limits);
+    RUN_TEST(invert_mouse_negates_the_pitch_only);
     RUN_TEST(binding_override_changes_movement_and_cancels_mouse_fire);
     RUN_TEST(fire_pressed_maps_exact_key_mouse_pad_and_ignores_other_kinds);
     RUN_TEST(production_fixture_and_explicit_binding_complete_one_fire);

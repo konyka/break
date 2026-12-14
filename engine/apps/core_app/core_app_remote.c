@@ -1816,6 +1816,11 @@ BreakRuntimeError core_app_remote_open(const CoreAppRemoteConfig *config,
             core_app_remote_destroy(client);
             return result;
         }
+        if (core_app_remote_input_set_invert_mouse(client->input,
+                                                   client->config.invert_mouse) != BREAK_RUNTIME_OK) {
+            core_app_remote_destroy(client);
+            return BREAK_RUNTIME_FAILED;
+        }
     }
     {
         BreakOnlineHandle source_handle = {1u, 1u};

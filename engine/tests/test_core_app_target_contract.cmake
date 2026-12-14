@@ -748,7 +748,7 @@ file(WRITE "${console_scenario}"
 set(console_common --render=record --audio=record --fixed-step
     --assets "${engine_source_dir}/assets/core_app" --scenario "${console_scenario}")
 if(NETWORK_TRANSPORT)
-    set(console_cvar_count 5)
+    set(console_cvar_count 6)
 else()
     set(console_cvar_count 4)
 endif()
@@ -795,6 +795,11 @@ expect_console_run(console_plus_then_flag 2 +app.max_frames=6 --frames 2)
 expect_console_run(console_cfg_then_plus 7 --config "${console_work}/frames.cfg" +app.max_frames=7)
 expect_console_run(console_config_applies_first 7 +app.max_frames=7 --config "${console_work}/frames.cfg")
 expect_console_run(console_zero_is_unlimited 499 --frames 2 +app.max_frames=0)
+if(NETWORK_TRANSPORT)
+    # cl.invert_mouse is registered for every build that can run the remote
+    # client; the reference cl_invertMouse.
+    expect_console_run(console_invert_mouse 3 +app.max_frames=3 +cl.invert_mouse=1)
+endif()
 
 # VFS access log: --vfs-access-log writes the deduplicated list of files the
 # run opened (first-open order) and the trace gains one event=vfs_access line

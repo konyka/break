@@ -479,6 +479,16 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
     if (!register_int_cvar(cvars, "net.poll_ms", net_config.poll_ms, 100,
                            "network poll pacing in milliseconds; 0 = no pacing"))
         return cli_error("could not register console variables");
+    {
+        BreakCVarDesc invert_mouse = {
+            .name = "cl.invert_mouse",
+            .type = BREAK_CVAR_BOOL,
+            .help = "negate the mouse pitch delta, the reference cl_invertMouse",
+        };
+        invert_mouse.default_value.boolean = false;
+        if (break_cvar_register(cvars, &invert_mouse) != BREAK_CVAR_OK)
+            return cli_error("could not register console variables");
+    }
 #endif
     for (int i = 1; i < argc; ++i) {
         const char *value = NULL;
@@ -849,6 +859,9 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
         return cli_error("could not read net.poll_ms");
     if ((u32)cvar_value.integer != net_config.poll_ms) net_option_seen = true;
     net_config.poll_ms = (u32)cvar_value.integer;
+    if (break_cvar_get(cvars, "cl.invert_mouse", BREAK_CVAR_BOOL, &cvar_value) != BREAK_CVAR_OK)
+        return cli_error("could not read cl.invert_mouse");
+    remote_config.invert_mouse = cvar_value.boolean;
 #endif
     fprintf(stderr, "core_app: event=console cvars=%u commands=%u config=%s\n",
             break_cvar_enumerate(cvars, NULL, NULL, NULL), break_console_command_count(console),

@@ -31,6 +31,9 @@ typedef struct CoreAppRemoteConfig {
     /* --world-client-view: also register component 19 and send this
      * client's view yaw for its own prediction slot (needs level_users). */
     bool world_client_view;
+    /* cl.invert_mouse: negate the rotate_pitch delta the client integrates
+     * (the reference cl_invertMouse). */
+    bool invert_mouse;
 } CoreAppRemoteConfig;
 
 typedef struct CoreAppRemoteStats {

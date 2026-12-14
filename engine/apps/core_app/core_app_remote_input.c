@@ -28,6 +28,7 @@ struct CoreAppRemoteInput {
     bool enabled;
     bool has_snapshot;
     bool sequence_exhausted;
+    bool invert_mouse;
     /* Local view yaw and pitch in radians, integrated once per scenario
      * tick. */
     f64 view_yaw;
@@ -53,7 +54,8 @@ static BreakRuntimeError remote_input_integrate_yaw(CoreAppRemoteInput *input) {
     input->view_yaw += (f64)values[CORE_APP_ACTION_ROTATE_YAW].delta *
                        CORE_APP_REMOTE_VIEW_YAW_SCALE;
     input->view_pitch += (f64)values[CORE_APP_ACTION_ROTATE_PITCH].delta *
-                         CORE_APP_REMOTE_VIEW_YAW_SCALE;
+                         (input->invert_mouse ? -CORE_APP_REMOTE_VIEW_YAW_SCALE
+                                              : CORE_APP_REMOTE_VIEW_YAW_SCALE);
     if (input->view_pitch > CORE_APP_REMOTE_VIEW_PITCH_LIMIT) {
         input->view_pitch = CORE_APP_REMOTE_VIEW_PITCH_LIMIT;
     } else if (input->view_pitch < -CORE_APP_REMOTE_VIEW_PITCH_LIMIT) {
@@ -448,6 +450,13 @@ BreakRuntimeError core_app_remote_input_view_yaw(const CoreAppRemoteInput *input
     /* round to 1/65536 turn, then wrap modulo 2^32 */
     units = fmod(input->view_yaw / (2.0 * 3.14159265358979323846) * 65536.0, 4294967296.0);
     *out_yaw = (u32)(u64)(i64)llround(units);
+    return BREAK_RUNTIME_OK;
+}
+
+BreakRuntimeError core_app_remote_input_set_invert_mouse(CoreAppRemoteInput *input,
+                                                         bool invert) {
+    if (!input) return BREAK_RUNTIME_INVALID;
+    input->invert_mouse = invert;
     return BREAK_RUNTIME_OK;
 }
 
