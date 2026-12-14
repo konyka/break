@@ -7508,6 +7508,17 @@ endif()
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_gpu.cmake)
         set_tests_properties(test_core_app_gpu_${_core_app_gpu_backend} PROPERTIES
             LABELS "gpu;core_app" TIMEOUT 420 RUN_SERIAL TRUE)
+        # The --movie camera hand-over drawn by the device.
+        add_test(NAME test_core_app_movie_gpu_${_core_app_gpu_backend}
+            COMMAND ${CMAKE_COMMAND}
+                -DCORE_APP=$<TARGET_FILE:core_app>
+                -DBACKEND=${_core_app_gpu_backend}
+                -DWORK=${CMAKE_CURRENT_BINARY_DIR}/core_app_movie_gpu_${_core_app_gpu_backend}
+                -DASSET_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/assets/core_app
+                -DPython3_EXECUTABLE=${Python3_EXECUTABLE}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_movie_gpu.cmake)
+        set_tests_properties(test_core_app_movie_gpu_${_core_app_gpu_backend} PROPERTIES
+            LABELS "gpu;core_app;movie" TIMEOUT 600 RUN_SERIAL TRUE)
     endforeach()
     # Real audio device lane: opens the default playback device and plays the
     # probe tone. Labelled audio_device (not headless) and skipped with 77 on
@@ -7598,7 +7609,8 @@ endif()
     # Allocations and accesses in engine code still fail the test.
     set(_core_app_gpu_tests "")
     foreach(_core_app_gpu_backend IN LISTS _core_app_gpu_backends)
-        list(APPEND _core_app_gpu_tests test_core_app_gpu_${_core_app_gpu_backend})
+        list(APPEND _core_app_gpu_tests test_core_app_gpu_${_core_app_gpu_backend}
+            test_core_app_movie_gpu_${_core_app_gpu_backend})
     endforeach()
     if(ENGINE_RHI_MULTI_BACKEND_ACTIVE)
         list(APPEND _core_app_gpu_tests test_core_app_gpu_fallback)

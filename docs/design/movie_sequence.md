@@ -228,6 +228,25 @@ core_app 不再每帧直接在序列相机与跟随相机之间二选一，而�
 - ASan+UBSan：`test_core_app_movie` 9/9、`test_core_app_runtime` 116/116。
 - 真实 CLI（record 模式）：`movie-play 5 10 1` 在第 20 tick 切到视图 1001 且眼点不动，第 21 tick 眼点 z 从 -10 到 -6.67，第 40 tick 回到视图 1000 且眼点保持 z≈22.34，第 45 tick 为 10.93。
 
-尚未做：GPU 实拍核对相机切换与混合（本步只在 record 模式验证）、视图系统的震屏（`ProcessShaking`）与近裁面设置、多序列同时播放时的过场计数。
+尚未做：视图系统的震屏（`ProcessShaking`）与近裁面设置、多序列同时播放时的过场计数。GPU 实拍见第十六步。
+
+## 17. 第十六步：真实设备上核对相机交接（2026-12-15 交付）
+
+record 模式只证明视图系统给出的眼点与混合数值；`test_core_app_movie_gpu_<backend>`（`engine/tests/test_core_app_movie_gpu.cmake`，标签 `gpu;core_app;movie`，在已选 Vulkan 或 OpenGL 的构建中注册）证明设备确实按这个视图绘制。它在真实设备上（`--render=<backend> --require-device`，禁止回退）跑同一个 `--movie` 序列五次、每次截一张 640×480：
+- follow：第 15 tick，`movie-play` 之前，跟随相机；
+- shot：第 35 tick，序列相机（眼点 (0, 3, 12)，`Rotate` 把 +y 转到 -z，从另一侧看关卡；默认端口即硬切）；
+- back：第 55 tick，第 40 tick `movie-stop` 交还之后；
+- blend_start：`movie-play 5 10 1`，第 20 tick（序列开始的那一帧）；
+- narrow：同一相机加 20° 的 FOV 轨道，第 35 tick。
+
+昼夜会改变两个 tick 之间的着色，所以比较的是覆盖（不等于清屏色的像素）。判据：每张都有几何；shot 与 follow 的覆盖差至少 1%；back、blend_start 与 follow 的覆盖差不超过 shot 差的十分之一；narrow 覆盖更多且与 shot 的覆盖差至少 1%。每次运行还要求 trace 中有真实设备（`result=ready`）、一张截图，以及截图 tick 的 `event=view`。无显示或设备时报告 UNAVAILABLE。
+
+本机结果（Intel UHD TGL GT1，Mesa）：Vulkan 与 OpenGL 均通过，覆盖 follow 6240、shot 4830、back 6240、narrow 更多；follow/shot 覆盖差 11070、follow/back 0、shot/narrow 10050。follow/blend_start 在 Vulkan 为 0，在 OpenGL 为 624：第一帧混合把跟随旋转经过 `rotation * (!rotation * last)` 重建，只在舍入范围内等于原旋转，OpenGL 上一块几乎掠射的薄顶面因此少画了 624 像素（推测是舍入翻转了这块掠射面；不带过场的第 15 与第 20 tick 截图覆盖差为 0，排除了场景本身的变化）。判据因此取 shot 差的十分之一而不是 0。
+
+变异：渲染不用视图系统的眼点与前向、不用序列的 FOV，两项都使 Vulkan 与 OpenGL 用例判红（第二项是在加入 narrow 一轮之后才判红，此前未覆盖）。
+
+脚本初版把截图事件放在 `movie-stop` 之后的行里，scenario 要求按 tick 排序，运行以 `stage=scenario` 失败，已按 tick 插入。初版序列相机放在 (0, 40, 60) 且看向关卡之外，shot 截图只有清屏色，无法区分“设备按序列相机绘制”与“什么都没画”，改为从另一侧看关卡。
+
+sanitizer 树：新用例与既有 `test_core_app_gpu_*` 一起挂上同样的第三方 suppression。本机 ASan 树里既有的 `test_core_app_gpu_vulkan` 与新用例都因 `libdbus` 与已卸载驱动模块（unknown module）的泄漏失败，与本步无关，未处理。CI 仍用 `-LE "graphics|fuzz|gpu"` 排除 GPU 用例，本步证据只来自本机。
 
 每一步交付时在本文档追加实际的测试与变异结果。
