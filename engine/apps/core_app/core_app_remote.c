@@ -13,6 +13,7 @@
 #include <ecs/world_snapshot.h>
 #include <network/break_net_envelope.h>
 #include <network/break_online_aspect.h>
+#include <network/break_prediction.h>
 #include <network/break_prediction_wire.h>
 #include <physics/physics_replay_context.h>
 #include <network/break_projectile_session.h>
@@ -53,6 +54,9 @@ struct CoreAppRemoteClient {
     u64 move_tick;
     u64 move_first_tick;
     PhysicsReplayContextHistory *move_contexts;
+    PhysicsReplayContextWorld *move_context_world;
+    CoreAppCharacterPredictionStepContext move_step;
+    BreakPrediction *predictor;
     u64 move_context_level;
     u32 move_pending;
     u8 move_inputs[CORE_APP_LEVEL_USERS_MAX][CORE_APP_PREDICTION_INPUT_BYTES];
@@ -460,6 +464,8 @@ static BreakRuntimeError remote_pump_input(CoreAppRemoteClient *client) {
     }
 }
 
+static void remote_predict_input(CoreAppRemoteClient *client, u64 tick, const u8 *input);
+
 /* One movement input per new snapshot tick, numbered from 1 in the order
  * produced (the server applies BRPI ticks in order from 1). Inputs stay
  * pending until a BRPS snapshot acknowledges their tick, and every batch
@@ -486,6 +492,8 @@ static BreakRuntimeError remote_pump_move(CoreAppRemoteClient *client) {
         }
         client->move_pending++;
         client->stats.move_last_tick++;
+        remote_predict_input(client, client->stats.move_last_tick,
+                             client->move_inputs[client->move_pending - 1u]);
     } else {
         client->stats.move_window_full++;
     }
@@ -507,11 +515,16 @@ static BreakRuntimeError remote_pump_move(CoreAppRemoteClient *client) {
 static BreakRuntimeError remote_move_contexts_for_level(CoreAppRemoteClient *client) {
     if (!client->move_contexts) {
         client->move_contexts = physics_replay_context_history_create(64u);
-        if (!client->move_contexts) return BREAK_RUNTIME_OOM;
+        client->move_context_world =
+            physics_replay_context_world_create(PHYSICS_REPLAY_CONTEXT_MAX_BODIES);
+        if (!client->move_contexts || !client->move_context_world) return BREAK_RUNTIME_OOM;
     }
     if (client->move_context_level != client->accepted_level) {
         physics_replay_context_history_reset(client->move_contexts, client->accepted_level);
         client->move_context_level = client->accepted_level;
+        break_prediction_destroy(client->predictor);
+        client->predictor = NULL;
+        client->stats.predict_valid = 0u;
         client->stats.move_contexts = 0u;
         client->stats.move_context_revision = 0u;
     }
@@ -564,10 +577,11 @@ static BreakRuntimeError remote_move_context(CoreAppRemoteClient *client,
  * fingerprint must equal that context's. A context not yet received leaves
  * the state pending. */
 static BreakRuntimeError remote_move_match_context(CoreAppRemoteClient *client, u64 tick,
-                                                   u64 fingerprint) {
+                                                   u64 fingerprint, bool *out_matched) {
     PhysicsReplayContextView view;
     PhysicsReplayContextResult selected;
     BreakRuntimeError result = remote_move_contexts_for_level(client);
+    *out_matched = false;
     if (result != BREAK_RUNTIME_OK) return result;
     if (tick == UINT64_MAX) {
         client->stats.protocol_errors++;
@@ -581,8 +595,91 @@ static BreakRuntimeError remote_move_match_context(CoreAppRemoteClient *client, 
     }
     if (view.header.content_fingerprint == fingerprint) {
         client->stats.move_context_matched++;
+        *out_matched = true;
     } else {
         client->stats.move_context_mismatched++;
+    }
+    return BREAK_RUNTIME_OK;
+}
+
+static void remote_predict_present(CoreAppRemoteClient *client) {
+    CoreAppCharacterPredictionState predicted;
+    if (core_app_character_prediction_decode(break_prediction_predicted_state(client->predictor),
+                                             CORE_APP_CHARACTER_PREDICTION_STATE_BYTES,
+                                             &predicted)) {
+        client->stats.predict_valid = 1u;
+        client->stats.predict_x = predicted.character.position.e[0];
+    }
+}
+
+/* Predicts one movement input locally. A step that cannot run (no context
+ * for the tick yet) or a full predictor counts a failure; the input still
+ * goes to the server, and the next reconcile resynchronises. */
+static void remote_predict_input(CoreAppRemoteClient *client, u64 tick, const u8 *input) {
+    if (!client->predictor || tick != break_prediction_predicted_tick(client->predictor) + 1u) {
+        return;
+    }
+    if (break_prediction_apply_input(client->predictor, tick, input) != BREAK_PREDICTION_OK) {
+        client->stats.predict_failures++;
+        return;
+    }
+    client->stats.predict_inputs++;
+    remote_predict_present(client);
+}
+
+/* The first matched BRPS state starts the predictor at its tick, with the
+ * still pending inputs predicted on top; later ones reconcile it. */
+static BreakRuntimeError remote_predict_snapshot(CoreAppRemoteClient *client, u64 tick,
+                                                 const u8 *state) {
+    if (!client->predictor) {
+        BreakPredictionConfig config;
+        memset(&config, 0, sizeof(config));
+        client->move_step.history = client->move_contexts;
+        client->move_step.world = client->move_context_world;
+        client->move_step.level_generation = client->accepted_level;
+        config.state_size = CORE_APP_CHARACTER_PREDICTION_STATE_BYTES;
+        config.input_size = CORE_APP_PREDICTION_INPUT_BYTES;
+        config.capacity = 64u;
+        config.step_tick = core_app_character_prediction_step_tick;
+        config.user = &client->move_step;
+        config.initial_tick = tick;
+        config.initial_state = state;
+        if (break_prediction_create(&config, &client->predictor) != BREAK_PREDICTION_OK) {
+            return BREAK_RUNTIME_OOM;
+        }
+        remote_predict_present(client);
+        for (u32 i = 0u; i < client->move_pending; ++i) {
+            remote_predict_input(client, client->move_first_tick + i, client->move_inputs[i]);
+        }
+        return BREAK_RUNTIME_OK;
+    }
+    /* The server republishes the state of an unchanged committed tick every
+     * owner tick. While inputs are pending, the next acknowledged tick
+     * supersedes it, so replaying the pending inputs on each one only costs
+     * time; with nothing pending it is applied, so idle drift converges. */
+    if (tick == break_prediction_confirmed_tick(client->predictor) &&
+        break_prediction_pending_count(client->predictor) != 0u) {
+        client->stats.predict_deferred++;
+        return BREAK_RUNTIME_OK;
+    }
+    {
+        BreakPredictionReconcile report;
+        BreakPredictionResult reconciled =
+            break_prediction_reconcile(client->predictor, tick, state, &report);
+        if (reconciled == BREAK_PREDICTION_STALE) return BREAK_RUNTIME_OK;
+        if (reconciled != BREAK_PREDICTION_OK) {
+            client->stats.predict_failures++;
+            return BREAK_RUNTIME_OK;
+        }
+        client->stats.predict_reconciles++;
+        client->stats.predict_corrections += report.mispredicted ? 1u : 0u;
+        client->stats.predict_replayed += report.replayed;
+        if (break_prediction_pending_count(client->predictor) == 0u &&
+            memcmp(break_prediction_predicted_state(client->predictor), state,
+                   CORE_APP_CHARACTER_PREDICTION_STATE_BYTES) == 0) {
+            client->stats.predict_converged++;
+        }
+        remote_predict_present(client);
     }
     return BREAK_RUNTIME_OK;
 }
@@ -596,6 +693,7 @@ static BreakRuntimeError remote_move_snapshot(CoreAppRemoteClient *client,
     BreakPredictionSnapshot snapshot;
     CoreAppCharacterPredictionState character;
     BreakRuntimeError result;
+    bool matched = false;
     u64 drop;
     if (!client->config.level_users) return BREAK_RUNTIME_OK;
     if (envelope->protocol_version != BREAK_PREDICTION_WIRE_VERSION ||
@@ -617,8 +715,12 @@ static BreakRuntimeError remote_move_snapshot(CoreAppRemoteClient *client,
         client->stats.move_character_y = character.character.position.e[1];
         client->stats.move_character_z = character.character.position.e[2];
         result = remote_move_match_context(client, snapshot.tick,
-                                           character.collision_context_fingerprint);
+                                           character.collision_context_fingerprint, &matched);
         if (result != BREAK_RUNTIME_OK) return result;
+        if (matched) {
+            result = remote_predict_snapshot(client, snapshot.tick, snapshot.state);
+            if (result != BREAK_RUNTIME_OK) return result;
+        }
     }
     if (client->move_pending == 0u || snapshot.tick < client->move_first_tick) {
         return BREAK_RUNTIME_OK;
@@ -1776,7 +1878,10 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             " move_character_valid=%u move_character_x=%.9g move_character_y=%.9g"
             " move_character_z=%.9g move_contexts=%llu move_context_revision=%llu"
             " move_context_matched=%llu move_context_mismatched=%llu"
-            " move_context_pending=%llu\n",
+            " move_context_pending=%llu predict_valid=%u predict_inputs=%llu"
+            " predict_reconciles=%llu predict_corrections=%llu predict_replayed=%llu"
+            " predict_converged=%llu predict_failures=%llu predict_deferred=%llu"
+            " predict_x=%.9g\n",
             (unsigned long long)client->stats.session_id,
             (unsigned long long)client->stats.level_generation,
             (unsigned long long)client->stats.snapshot_id,
@@ -1840,7 +1945,16 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             (unsigned long long)client->stats.move_context_revision,
             (unsigned long long)client->stats.move_context_matched,
             (unsigned long long)client->stats.move_context_mismatched,
-            (unsigned long long)client->stats.move_context_pending) < 0 &&
+            (unsigned long long)client->stats.move_context_pending,
+            (unsigned int)client->stats.predict_valid,
+            (unsigned long long)client->stats.predict_inputs,
+            (unsigned long long)client->stats.predict_reconciles,
+            (unsigned long long)client->stats.predict_corrections,
+            (unsigned long long)client->stats.predict_replayed,
+            (unsigned long long)client->stats.predict_converged,
+            (unsigned long long)client->stats.predict_failures,
+            (unsigned long long)client->stats.predict_deferred,
+            (double)client->stats.predict_x) < 0 &&
         result == BREAK_RUNTIME_OK) {
         result = BREAK_RUNTIME_FAILED;
         client->failed = true;
@@ -1888,8 +2002,12 @@ void core_app_remote_destroy(CoreAppRemoteClient *client) {
     if (!client) return;
     core_app_remote_input_destroy(client->input);
     client->input = NULL;
+    break_prediction_destroy(client->predictor);
+    client->predictor = NULL;
     physics_replay_context_history_destroy(client->move_contexts);
     client->move_contexts = NULL;
+    physics_replay_context_world_destroy(client->move_context_world);
+    client->move_context_world = NULL;
     core_app_remote_aspect_destroy(client->aspect);
     client->aspect = NULL;
     break_session_manager_destroy(client->projectile_manager);

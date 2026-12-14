@@ -125,4 +125,26 @@ string(REGEX MATCH "event=network_prediction_context_stats published=[0-9]+ sent
 if(server_context STREQUAL "")
     message(FATAL_ERROR "level user move: the server sent no collision context")
 endif()
-message(STATUS "production level-user movement: strafes=${strafe_count} applied=${server_applied} acked=${acked_tick} x ${first_x} -> ${last_x} client_x=${client_x} contexts_matched=${context_matched}")
+# The client predicts its own character locally on the same collision
+# contexts: every movement input it produced is predicted, every matched
+# BRPS reconciles it, and a state republished for an already confirmed tick
+# is deferred while inputs pend instead of replaying them again.
+string(REGEX MATCH "predict_valid=1 predict_inputs=([1-9][0-9]*) predict_reconciles=([1-9][0-9]*) predict_corrections=([0-9]+) predict_replayed=([0-9]+) predict_converged=[0-9]+ predict_failures=0 predict_deferred=([0-9]+) predict_x=([-0-9.e+]+)"
+    client_predict "${production_trace}")
+if(client_predict STREQUAL "")
+    message(FATAL_ERROR "level user move: no local character prediction\n${production_trace}")
+endif()
+set(predict_inputs "${CMAKE_MATCH_1}")
+set(predict_reconciles "${CMAKE_MATCH_2}")
+set(predict_deferred "${CMAKE_MATCH_5}")
+set(predict_x "${CMAKE_MATCH_6}")
+if(NOT predict_inputs EQUAL last_tick)
+    message(FATAL_ERROR "level user move: predicted ${predict_inputs} of ${last_tick} inputs")
+endif()
+if(predict_reconciles LESS acked_tick)
+    message(FATAL_ERROR "level user move: ${predict_reconciles} reconciles for ${acked_tick} acknowledged inputs")
+endif()
+if(NOT predict_x GREATER 5)
+    message(FATAL_ERROR "level user move: the predicted x ${predict_x} did not follow the strafe")
+endif()
+message(STATUS "production level-user movement: strafes=${strafe_count} applied=${server_applied} acked=${acked_tick} x ${first_x} -> ${last_x} client_x=${client_x} contexts_matched=${context_matched} predicted=${predict_inputs} reconciles=${predict_reconciles} deferred=${predict_deferred} predict_x=${predict_x}")

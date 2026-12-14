@@ -16840,3 +16840,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **内容**：生产客户端保存 BRCC 历史，按 tick+1 规则核对每个 BRPS 状态的碰撞指纹，统计行加 `move_contexts/move_context_*`。本地预测与回滚未做。
 - **验证**：回路新断言先 RED，实现后 3/3（matched 444–458，mismatched 0）；两项有效变异 RED；相关 62/62。
 - **fresh 门禁**（代码 HEAD `30865364`）：未过滤 **685 = 681 PASS + 4 SKIP + 0 FAIL（419.1 秒，-j3）**，SKIP 为 D3D12 dependency gate 与三个既有 NM 合同；fuzz **37/37**；ASan+UBSan/LSan 真实回路 **1/1**。TSan **NOT RUN**；CI **NOT RUN**。
+## 生产客户端本地角色预测与回滚（2026-12-14，第五步）
+
+- **内容**：`core_app --connect --level-users` 用 `BreakPrediction` 在 BRCC 回放 World 上预测自己的角色，并按每个指纹匹配的 BRPS 校正、重放。服务端对已确认 tick 的重发，在还有未确认输入时跳过（`predict_deferred`）。设计见 `docs/design/client_prediction.md` §13「后续：本地角色预测与回滚重放」。
+- **定位**：第一版每次重发都重放，回路 10/10 失败，确认 tick 停在约 25（基线约 192）。根因是同 tick 重发触发的重放让客户端跟不上 headless 服务端，不是服务端或 CLI 的问题；草稿中去掉 `--fixed-step` 和改服务端 scenario 的两处改动已撤回。
+- **验证**：回路新断言 10/10 通过，ASan 3/3；相关 `remote|character_prediction|prediction_context|target_contract|naming` 50/50。三项变异 RED。
+- **未完成**：客户端与服务端在无输入 tick 上的步进不一致，`predict_converged` 仍为 0；预测位置尚未进入表现层。
+
+本提交自身的远端工作流结果不在此预写。

@@ -298,3 +298,16 @@
 每个被采用的 BRPS 角色状态都要与对应上下文核对碰撞指纹。输入 tick T 之后的状态是在 tick T+1 的上下文里推进出来的（与独立测试客户端的 `context_tick` 规则一致），所以核对的是那个上下文。结果分三种计数：相等计 `move_context_matched`，不等计 `move_context_mismatched`，上下文还没到计 `move_context_pending`。这正是本地预测推进时要用的上下文。
 
 真实回路断言 matched ≥ 1、mismatched = 0，服务端 `send_failed=0`。连续 3 次 matched 为 444–458，mismatched 为 0。两项有效变异 RED：指纹比较错位、不接收 BRCC。直接把分支改成 return 的那一版因函数未使用编译失败，不计入。本地预测与回滚仍未接入。
+### 后续：本地角色预测与回滚重放
+
+生产客户端现在用 `BreakPrediction` 在本地预测自己的角色，步进函数与独立测试客户端相同（`core_app_character_prediction_step_tick`），回放 World 是上面保存的 BRCC 历史。
+
+- **建立**：第一个指纹匹配的 BRPS 状态在它的 tick 上建立预测器，随后把仍未确认的输入逐个预测上去。关卡变化时销毁预测器，下一个匹配状态重新建立。
+- **预测**：每产生一条移动输入就立即预测一步（`predict_inputs`）。tick 不连续或步进失败计入 `predict_failures`，输入照常发给服务端。
+- **校正**：之后每个指纹匹配的 BRPS 调用 `break_prediction_reconcile`。预测错误计 `predict_corrections`，重放的输入数计 `predict_replayed`；校正后没有未确认输入、且预测状态与服务端逐字节相同时计 `predict_converged`。
+- **同 tick 重发不重放**：服务端每个 owner tick 都会重发当前已提交 tick 的状态。服务端在没有输入的 tick 也推进角色，所以同一个 tick 的状态会一直变。如果每次都校正并重放最多 8 个未确认输入，客户端会因此每秒做上千次物理步进。第一版正是这样，实测约 475 次校正里 458 次判为预测错误，客户端跟不上 headless 服务端，确认 tick 停在 25 左右，回路稳定失败（10/10）。现在只要还有未确认输入，就跳过与已确认 tick 相同的状态，计入 `predict_deferred`：下一个被确认的 tick 会取代它。没有未确认输入时照常应用，空闲漂移仍会收敛。
+- 统计行新增 `predict_valid/inputs/reconciles/corrections/replayed/converged/failures/deferred/x`。
+
+真实回路新增断言：`predict_inputs` 等于产生的输入数，`predict_reconciles` 不少于确认 tick，`predict_failures=0`，预测的 x 大于 5。连续 10 次通过，实测输入 207–209、校正 199–201、预测错误 22–26、跳过 247–299，预测 x 与服务端最终 x 相同（9.91–11.78）。ASan 构建 3/3。三项变异 RED：不跳过同 tick 重发、不做本地预测、不校正。
+
+限制：服务端在没有输入的 tick 也推进角色，而客户端只在自己有输入时预测一步，两边的步数不同，所以只要有未确认输入，就会出现预测错误。`predict_converged` 在本回路里仍是 0。让客户端按服务端的 tick 预测，需要服务端告诉客户端每个 tick 吃掉了哪个输入，这是后续工作。表现层仍显示权威位置，没有把预测位置画到屏幕上。

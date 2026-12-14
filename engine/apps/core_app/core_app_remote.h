@@ -107,6 +107,20 @@ typedef struct CoreAppRemoteStats {
     u64 move_context_matched;
     u64 move_context_mismatched;
     u64 move_context_pending;
+    /* local character prediction: created from the first matched BRPS,
+     * inputs predicted locally, matched BRPS reconciled (corrections are
+     * mispredicted snapshots, replayed the inputs re-run on top of them);
+     * converged counts reconciles that left no pending input and a
+     * prediction byte-identical to the server state */
+    u32 predict_valid;
+    u64 predict_inputs;
+    u64 predict_reconciles;
+    u64 predict_corrections;
+    u64 predict_replayed;
+    u64 predict_converged;
+    u64 predict_failures;
+    u64 predict_deferred; /* same-tick snapshots skipped while inputs pend */
+    f32 predict_x;
 } CoreAppRemoteStats;
 
 typedef struct CoreAppRemoteCombatState {
