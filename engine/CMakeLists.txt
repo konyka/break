@@ -2027,6 +2027,7 @@ add_library(core_app_movie STATIC
     src/movie/movie_spline.c
     src/movie/movie_track.c
     src/movie/movie_view.c
+    src/movie/movie_view_shake_node.c
     src/system/break_xml.c)
 set_property(TARGET core_app_movie PROPERTY C_STANDARD 11)
 target_include_directories(core_app_movie PUBLIC
@@ -10235,7 +10236,7 @@ endif()
     set_tests_properties(test_movie_camera_node PROPERTIES LABELS "headless;movie")
 
     add_executable(test_movie_view tests/test_movie_view.c src/movie/movie_view.c
-        src/movie/movie_noise.c)
+        src/movie/movie_view_shake_node.c src/movie/movie_noise.c)
     target_include_directories(test_movie_view PRIVATE ${TEST_INCLUDE_DIRS})
     target_link_libraries(test_movie_view PRIVATE m)
     add_test(NAME test_movie_view COMMAND test_movie_view)

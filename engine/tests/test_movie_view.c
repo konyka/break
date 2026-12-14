@@ -6,6 +6,7 @@
 
 #include <math.h>
 #include <movie/movie_view.h>
+#include <movie/movie_view_shake_node.h>
 
 typedef struct Scene {
     MovieVec3 position[64];
@@ -729,6 +730,198 @@ TEST(the_view_frustum_follows_the_reference_defaults) {
     ASSERT_FLOAT_EQ(view->camera_fov, 1.2f, 0.0);
 }
 
+/* ---- Camera:ViewShake / Camera:ViewShakeEx (FlowCameraNodes.cpp) ---- */
+
+static MovieViewShakeNodeHost shake_host(u32 player_view, u32 active_view) {
+    MovieViewShakeNodeHost host;
+    memset(&host, 0, sizeof(host));
+    host.entity_is_local_player = true;
+    host.has_client_actor = true;
+    host.player_view = player_view;
+    host.active_view = active_view;
+    return host;
+}
+
+/* The node's port defaults (GetConfiguration). */
+TEST(view_shake_node_ports_default_like_the_reference) {
+    MovieViewShakeNodeInputs in;
+    movie_view_shake_node_defaults(&in, false);
+    ASSERT_FLOAT_EQ(in.duration, 1.0f, 0.0);
+    ASSERT_FLOAT_EQ(in.frequency, 10.0f, 0.0);
+    ASSERT_FLOAT_EQ(in.randomness, 0.1f, 0.0);
+    ASSERT_FLOAT_EQ(in.range_max, 30.0f, 0.0);
+    ASSERT_FLOAT_EQ(in.angle.x, 0.0f, 0.0);
+    movie_view_shake_node_defaults(&in, true);
+    ASSERT_FLOAT_EQ(in.angle.y, 0.7f, 0.0);
+    ASSERT_FLOAT_EQ(in.shift.z, 0.01f, 0.0);
+    ASSERT_FLOAT_EQ(in.frequency, 12.0f, 0.0);
+    ASSERT_FLOAT_EQ(in.randomness, 1.0f, 0.0);
+    ASSERT_FLOAT_EQ(in.fade_out, 3.0f, 0.0);
+    ASSERT_EQ(in.preset, 0);
+}
+
+/* ViewShake Trigger: angles in degrees become radians, the frequency port
+ * is shakes per second (the view takes the period 1 / f), the amounts fall
+ * off with distance as clamp((max - d) / (max - min), 0, 1), and the shake
+ * id is FLOWGRAPH_SHAKE_ID 24, fading out over Duration. */
+TEST(view_shake_node_trigger_sets_the_player_view_shake) {
+    MovieViewSystem vs;
+    MovieViewShakeNodeInputs in;
+    MovieViewShakeNodeHost host;
+    MovieView *view;
+    u32 id;
+    movie_view_system_init(&vs);
+    id = movie_view_system_create_view(&vs, 1u);
+    movie_view_system_set_active_view(&vs, id);
+    host = shake_host(id, id);
+    movie_view_shake_node_defaults(&in, false);
+    in.angle = (MovieVec3){90.0f, 0.0f, 45.0f};
+    in.shift = (MovieVec3){2.0f, 0.0f, 0.0f};
+    in.duration = 2.5f;
+    in.frequency = 4.0f;
+    in.distance = 20.0f;
+    in.range_min = 10.0f;
+    in.range_max = 30.0f;
+    in.ground_only = true;
+    ASSERT_TRUE(movie_view_shake_node_activate(&vs, &host, &in, false, true, false, false));
+    view = movie_view_system_view(&vs, id);
+    ASSERT_EQ(view->shake_count, 1u);
+    ASSERT_EQ(view->shakes[0].id, 24);
+    ASSERT_FLOAT_EQ(view->shakes[0].amount.x, 0.5f * 3.14159265f / 2.0f, 1e-6);
+    ASSERT_FLOAT_EQ(view->shakes[0].amount.z, 0.5f * 3.14159265f / 4.0f, 1e-6);
+    ASSERT_FLOAT_EQ(view->shakes[0].amount_vector.x, 1.0f, 1e-6);
+    ASSERT_FLOAT_EQ(view->shakes[0].frequency, 0.25f, 0.0);
+    ASSERT_FLOAT_EQ(view->shakes[0].randomness, 0.1f, 0.0);
+    ASSERT_FLOAT_EQ(view->shakes[0].fade_out, 2.5f, 0.0);
+    ASSERT_FLOAT_EQ(view->shakes[0].sustain, 0.0f, 0.0);
+    ASSERT_TRUE(view->shakes[0].ground_only);
+    ASSERT_TRUE(view->shakes[0].do_flip);
+    /* beyond RangeMax nothing shakes; inside RangeMin it is full strength */
+    in.distance = 40.0f;
+    ASSERT_TRUE(movie_view_shake_node_activate(&vs, &host, &in, false, true, false, false));
+    ASSERT_FLOAT_EQ(view->shakes[0].amount_vector.x, 0.0f, 0.0);
+    in.distance = 0.0f;
+    ASSERT_TRUE(movie_view_shake_node_activate(&vs, &host, &in, false, true, false, false));
+    ASSERT_FLOAT_EQ(view->shakes[0].amount_vector.x, 2.0f, 0.0);
+    /* a Frequency change alone updates only the frequency */
+    in.frequency = 8.0f;
+    in.shift.x = 9.0f;
+    view->shakes[0].time_done = 0.3f;
+    ASSERT_TRUE(movie_view_shake_node_activate(&vs, &host, &in, false, false, true, false));
+    ASSERT_FLOAT_EQ(view->shakes[0].frequency, 0.125f, 0.0);
+    ASSERT_FLOAT_EQ(view->shakes[0].amount_vector.x, 2.0f, 0.0);
+    ASSERT_FLOAT_EQ(view->shakes[0].time_done, 0.3f, 0.0);
+    /* a zero frequency is passed as is (the view clamps it) */
+    in.frequency = 0.0f;
+    ASSERT_TRUE(movie_view_shake_node_activate(&vs, &host, &in, false, true, false, false));
+    ASSERT_FLOAT_EQ(view->shakes[0].frequency, 0.00001f, 0.0);
+}
+
+/* The node acts only for the local player's entity, on the first-person
+ * view when it is the active view (or on the active view with View =
+ * Current), and honours the vehicle restriction. Neither port active:
+ * nothing. */
+TEST(view_shake_node_needs_the_local_player_and_the_active_view) {
+    MovieViewSystem vs;
+    MovieViewShakeNodeInputs in;
+    MovieViewShakeNodeHost host;
+    u32 player, other;
+    movie_view_system_init(&vs);
+    player = movie_view_system_create_view(&vs, 1u);
+    other = movie_view_system_create_view(&vs, 2u);
+    movie_view_system_set_active_view(&vs, other);
+    movie_view_shake_node_defaults(&in, false);
+    in.shift.x = 1.0f;
+    host = shake_host(player, other);
+    ASSERT_FALSE(movie_view_shake_node_activate(&vs, &host, &in, false, true, false, false));
+    in.view = MOVIE_VIEW_SHAKE_CURRENT;
+    ASSERT_TRUE(movie_view_shake_node_activate(&vs, &host, &in, false, true, false, false));
+    ASSERT_EQ(movie_view_system_view(&vs, other)->shake_count, 1u);
+    ASSERT_EQ(movie_view_system_view(&vs, player)->shake_count, 0u);
+    ASSERT_FALSE(movie_view_shake_node_activate(&vs, &host, &in, false, false, false, false));
+    host.entity_is_local_player = false;
+    ASSERT_FALSE(movie_view_shake_node_activate(&vs, &host, &in, false, true, false, false));
+    host = shake_host(player, player);
+    in.view = MOVIE_VIEW_SHAKE_FIRST_PERSON;
+    host.has_client_actor = false;
+    ASSERT_FALSE(movie_view_shake_node_activate(&vs, &host, &in, false, true, false, false));
+    host.has_client_actor = true;
+    in.restriction = MOVIE_VIEW_SHAKE_IN_VEHICLE;
+    ASSERT_FALSE(movie_view_shake_node_activate(&vs, &host, &in, false, true, false, false));
+    host.in_vehicle = true;
+    ASSERT_TRUE(movie_view_shake_node_activate(&vs, &host, &in, false, true, false, false));
+    in.restriction = MOVIE_VIEW_SHAKE_NO_VEHICLE;
+    ASSERT_FALSE(movie_view_shake_node_activate(&vs, &host, &in, false, true, false, false));
+    host.player_view = 0u;
+    in.restriction = MOVIE_VIEW_SHAKE_ANY;
+    ASSERT_FALSE(movie_view_shake_node_activate(&vs, &host, &in, false, true, false, false));
+}
+
+/* ViewShakeEx: sustain, fade-in and fade-out, a sustain of -1 is
+ * permanent, Stop fades the node's shake out, and a preset (1..4) replaces
+ * every parameter port with its row (angles in degrees). */
+TEST(view_shake_ex_node_sustains_stops_and_uses_presets) {
+    MovieViewSystem vs;
+    MovieViewShakeNodeInputs in;
+    MovieViewShakeNodeHost host;
+    MovieView *view;
+    u32 id;
+    movie_view_system_init(&vs);
+    id = movie_view_system_create_view(&vs, 1u);
+    movie_view_system_set_active_view(&vs, id);
+    view = movie_view_system_view(&vs, id);
+    host = shake_host(id, id);
+    movie_view_shake_node_defaults(&in, true);
+    in.sustain = 1.5f;
+    in.fade_in = 0.5f;
+    ASSERT_TRUE(movie_view_shake_node_activate(&vs, &host, &in, true, true, false, false));
+    ASSERT_FLOAT_EQ(view->shakes[0].amount.x, 0.7f * 3.14159265f / 180.0f, 1e-7);
+    ASSERT_FLOAT_EQ(view->shakes[0].amount_vector.y, 0.01f, 0.0);
+    ASSERT_FLOAT_EQ(view->shakes[0].frequency, 1.0f / 12.0f, 1e-7);
+    ASSERT_FLOAT_EQ(view->shakes[0].sustain, 1.5f, 0.0);
+    ASSERT_FLOAT_EQ(view->shakes[0].fade_in, 0.5f, 0.0);
+    ASSERT_FLOAT_EQ(view->shakes[0].fade_out, 3.0f, 0.0);
+    ASSERT_FALSE(view->shakes[0].permanent);
+    in.sustain = -1.0f;
+    ASSERT_TRUE(movie_view_shake_node_activate(&vs, &host, &in, true, true, false, false));
+    ASSERT_TRUE(view->shakes[0].permanent);
+    ASSERT_TRUE(movie_view_shake_node_activate(&vs, &host, &in, true, true, false, true));
+    ASSERT_TRUE(view->shakes[0].interrupted);
+    /* preset 2, CloseExplosion: 0.9 degrees, shift 0.015, 14 Hz, fade 0 / 2.7 */
+    in.preset = 2;
+    in.angle = (MovieVec3){50.0f, 50.0f, 50.0f};
+    in.distance = 100.0f;
+    ASSERT_TRUE(movie_view_shake_node_activate(&vs, &host, &in, true, true, false, false));
+    ASSERT_FLOAT_EQ(view->shakes[0].amount.y, 0.9f * 3.14159265f / 180.0f, 1e-7);
+    ASSERT_FLOAT_EQ(view->shakes[0].amount_vector.x, 0.015f, 0.0);
+    ASSERT_FLOAT_EQ(view->shakes[0].frequency, 1.0f / 14.0f, 1e-7);
+    ASSERT_FLOAT_EQ(view->shakes[0].fade_in, 0.0f, 0.0);
+    ASSERT_FLOAT_EQ(view->shakes[0].fade_out, 2.7f, 1e-7);
+    ASSERT_FALSE(view->shakes[0].interrupted);
+    /* preset 3, SmallTremor: sustain 2, fade-in 1.2, 20 Hz */
+    in.preset = 3;
+    ASSERT_TRUE(movie_view_shake_node_activate(&vs, &host, &in, true, true, false, false));
+    ASSERT_FLOAT_EQ(view->shakes[0].sustain, 2.0f, 0.0);
+    ASSERT_FLOAT_EQ(view->shakes[0].fade_in, 1.2f, 1e-7);
+    ASSERT_FLOAT_EQ(view->shakes[0].frequency, 1.0f / 20.0f, 1e-7);
+    /* preset 4, SmallTremor2: 17 Hz */
+    in.preset = 4;
+    ASSERT_TRUE(movie_view_shake_node_activate(&vs, &host, &in, true, true, false, false));
+    ASSERT_FLOAT_EQ(view->shakes[0].frequency, 1.0f / 17.0f, 1e-7);
+    /* an out-of-range preset uses the ports */
+    in.angle = (MovieVec3){0.0f, 0.0f, 0.0f};
+    in.shift = (MovieVec3){0.5f, 0.0f, 0.0f};
+    in.frequency = 2.0f;
+    in.distance = 0.0f;
+    for (i32 preset = -1; preset <= 1000; preset += 1001 / 3) {
+        in.preset = preset == 0 ? 5 : preset;
+        ASSERT_TRUE(movie_view_shake_node_activate(&vs, &host, &in, true, true, false, false));
+        ASSERT_FLOAT_EQ(view->shakes[0].amount.y, 0.0f, 0.0);
+        ASSERT_FLOAT_EQ(view->shakes[0].amount_vector.x, 0.5f, 0.0);
+        ASSERT_FLOAT_EQ(view->shakes[0].frequency, 0.5f, 0.0);
+    }
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(params_start_like_the_reference_constructor);
     RUN_TEST(blend_from_starts_at_the_old_view_and_closes_the_gap);
@@ -756,4 +949,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(a_long_frame_does_not_overshoot_the_goal);
     RUN_TEST(shake_rotation_applies_in_the_view_frame);
     RUN_TEST(the_view_frustum_follows_the_reference_defaults);
+    RUN_TEST(view_shake_node_ports_default_like_the_reference);
+    RUN_TEST(view_shake_node_trigger_sets_the_player_view_shake);
+    RUN_TEST(view_shake_node_needs_the_local_player_and_the_active_view);
+    RUN_TEST(view_shake_ex_node_sustains_stops_and_uses_presets);
 TEST_MAIN_END()

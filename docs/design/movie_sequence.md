@@ -261,7 +261,7 @@ sanitizer 树：新用例与既有 `test_core_app_gpu_*` 一起挂上同样的�
 
 变异 22 项全部判红：不翻转、线性衰减、不钳制 `dt / 频率`、最终衰减速度 4、停止阈值、打断衰减速度、打断进入最终衰减的阈值、忽略常驻、位移不随视图旋转、乘法顺序反、随机掩码 0xffff、随机取值顺序、`ground_only` 不传、去掉乘数下限、复用时不清零时间、去掉频率下限、`StopShake` 不看 id、`SetViewShake` 忽略时长、默认种子。其中“不钳制”“最终衰减速度”“乘法顺序”首轮未被抓到，补了后三项测试后判红；另有三项首轮因变异文本写错而编译失败，重写后判红。ASan+UBSan 25/25。
 
-core_app 尚未调用视图震屏：参考里触发它的是流图节点（`FlowCameraNodes.cpp` 的 CameraShake）与游戏代码（武器、爆炸、`Environment/Shake.cpp`），这些都还没有移植。相机节点的 Shake 轨道是另一条路径，见第十八步。
+core_app 尚未调用视图震屏：参考里触发它的是流图节点（`FlowCameraNodes.cpp` 的 ViewShake 与 ViewShakeEx，移植见第二十一步）与游戏代码（武器、爆炸、`Environment/Shake.cpp`，未移植）。相机节点的 Shake 轨道是另一条路径，见第十八步。
 
 ## 19. 第十八步：相机节点的 Shake 轨道（2026-12-15 交付）
 
@@ -296,5 +296,15 @@ core_app 尚未调用视图震屏：参考里触发它的是流图节点（`Flow
 测试 `test_movie_view` 26/26（新增一项先因字段不存在编译失败）：两个阈值的两侧（FOV 0.0009 与 0.001，近平面 0.01 与 0.011）、默认值、设置默认近平面与远距离、实体消失时不变。变异 6 项判红（近平面阈值改为 0、FOV 阈值含等号、默认 FOV 60°、默认近平面 0.1、默认远距离 1000、不设远平面）。ASan+UBSan 26/26。
 
 core_app 的投影仍是自己的（FOV 默认 1 弧度、近 0.1、远 200，只在序列相机给出 FOV 时替换 FOV）。改成参考的 75° 与 0.25 会改变所有关卡画面，不只是过场，所以本步不接入，留待单独评估。
+
+## 22. 第二十一步：Camera:ViewShake 与 Camera:ViewShakeEx 流图节点（2026-12-15 交付，未接入 core_app）
+
+`engine/src/movie/movie_view_shake_node.{h,c}` 移植参考 `CFlowNode_CameraViewShake` 与 `CFlowNode_CameraViewShakeEx`（`FlowCameraNodes.cpp`）的 `ProcessEvent`：
+- 输入端口与默认值照 `GetConfiguration`：ViewShake 为时长 1、频率 10、随机 0.1、RangeMax 30；ViewShakeEx 为角度 (0.7, 0.7, 0.7)°、位移 0.01、频率 12、随机 1、淡出 3、预设 0。
+- 激活时：节点实体必须是本地玩家（`InputEntityIsLocalPlayer`）。ViewShakeEx 的 Stop 端口对节点的视图调用 `StopShake(24)`。其余情况只有 Trigger 或 Frequency 端口激活时才动作；只有 Frequency 激活时是 `bUpdateOnly`（只改频率）。视图取第一人称（客户端角色的视图，按 Restrict 端口要求在载具内或不在载具内）或当前活动视图，且必须就是活动视图。角度由度换为弧度，频率端口取倒数作为周期（0 原样传入，由视图下限 0.00001 处理），角度与位移乘以 `clamp((RangeMax − Distance) / (RangeMax − RangeMin), 0, 1)`，id 为 `FLOWGRAPH_SHAKE_ID` 24，翻转开。ViewShake 走 `SetViewShake`（淡出为时长，其余为 0），ViewShakeEx 走 `SetViewShakeEx`（持续、淡入、淡出，持续 −1 为常驻）。
+- ViewShakeEx 的预设 1–4（DistantExplosion、CloseExplosion、SmallTremor、SmallTremor2）替换全部参数端口（含 Restrict 与 View，均为默认值），越界的预设值使用端口。
+- 节点向宿主询问的部分（本地玩家、客户端角色、所乘载具、玩家视图、活动视图）由 `MovieViewShakeNodeHost` 给出。Break 的流图（`break_flow`）目前没有相机类节点，所以本步只提供节点逻辑，没有注册到流图运行时。
+
+测试 `test_movie_view` 新增 4 项，共 30/30（先因类型不存在编译失败为 RED）：两种节点的端口默认值；Trigger 的角度换算、频率取倒数、距离衰减的三种情况、`ground_only`、只改频率、频率 0；本地玩家、活动视图、第一人称与当前视图、无客户端角色、两种载具限制、无玩家视图；ViewShakeEx 的持续 / 淡入 / 淡出、常驻、Stop、预设 2、3、4 与越界预设。变异 16 项全部判红，其中“预设上界去掉”首轮未被抓到，补了越界预设循环后判红。ASan+UBSan 30/30。
 
 每一步交付时在本文档追加实际的测试与变异结果。
