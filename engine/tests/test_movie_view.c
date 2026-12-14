@@ -356,6 +356,321 @@ TEST(full_table_refuses_new_views) {
     ASSERT_EQ(vs.pre_sequence_view_id, MOVIE_VIEW_INVALID);
 }
 
+
+/* ---- CView shaking (View.cpp SetViewShakeEx / ProcessShaking) ---- */
+
+static f32 z_degrees(MovieQuat q) {
+    return 2.0f * atan2f(q.z, q.w) * 180.0f / 3.14159265f;
+}
+
+/* One linked view at the origin with the identity rotation, active. */
+static u32 shake_view(MovieViewSystem *vs, Scene *scene) {
+    u32 id;
+    scene_init(scene);
+    movie_view_system_init(vs);
+    id = movie_view_system_create_view(vs, 1u);
+    movie_view_system_set_active_view(vs, id);
+    return id;
+}
+
+TEST(shake_params_start_like_the_reference_constructor) {
+    MovieViewShakeParams p;
+    movie_view_shake_params_init(&p);
+    ASSERT_FLOAT_EQ(p.fade_out, 2.0f, 0.0);
+    ASSERT_FLOAT_EQ(p.fade_in, 0.0f, 0.0);
+    ASSERT_FLOAT_EQ(p.sustain, 0.0f, 0.0);
+    ASSERT_FLOAT_EQ(p.frequency, 0.0f, 0.0);
+    ASSERT_FLOAT_EQ(p.randomness, 0.0f, 0.0);
+    ASSERT_TRUE(p.flip);
+    ASSERT_FALSE(p.update_only);
+    ASSERT_FALSE(p.ground_only);
+    ASSERT_FALSE(p.permanent);
+}
+
+/* Shift (2, 0, 0), fade-out 1 s, frequency 0.5, dt 0.25, no randomness.
+ * Ratio 1 - t / 1. A new goal every 0.5 s, damped by 1 - ratio^2 and
+ * flipped each time; the shake moves half way (dt / frequency) to it each
+ * frame: 0.5625, 0.84375, 0.359375 (goal -0.125), 0.1171875. Past the end
+ * the final damping lerps to zero by 5 * dt = 1.25, overshooting to
+ * -0.029296875, and the shake stops. */
+TEST(shake_fades_out_flips_and_stops) {
+    MovieViewSystem vs;
+    Scene scene;
+    MovieViewShakeParams p;
+    static const f32 expect_x[6] = {0.5625f, 0.84375f, 0.359375f, 0.1171875f,
+                                    -0.029296875f, 0.0f};
+    static const f32 expect_ratio[6] = {0.75f, 0.5f, 0.25f, 0.0f, 0.0f, 0.0f};
+    const u32 id = shake_view(&vs, &scene);
+    movie_view_shake_params_init(&p);
+    p.shift.x = 2.0f;
+    p.fade_out = 1.0f;
+    p.frequency = 0.5f;
+    p.id = 3;
+    movie_view_set_shake(&vs, id, &p);
+    for (u32 frame = 0u; frame < 6u; ++frame) {
+        MovieView *view;
+        ASSERT_TRUE(movie_view_system_update(&vs, 0.25f, scene_update, &scene, NULL));
+        view = movie_view_system_view(&vs, id);
+        ASSERT_FLOAT_EQ(view->params.position.x, expect_x[frame], 1e-6);
+        ASSERT_FLOAT_EQ(view->params.position.y, 0.0f, 0.0);
+        ASSERT_FLOAT_EQ(view->params.shaking_ratio, expect_ratio[frame], 1e-6);
+    }
+    ASSERT_FALSE(movie_view_system_view(&vs, id)->shakes[0].updating);
+}
+
+/* A permanent shake with angle z 0.4 and shift (1, 0, 0), frequency and dt
+ * 0.5 (the shake reaches its goal each frame), on an entity turned 90
+ * degrees about z. The view rotation becomes rotation * shake, and the
+ * shift is turned by the view's rotation from before this frame's update:
+ * the first frame by the identity (1, 0, 0), the second (goal flipped to
+ * -0.4 and (-1, 0, 0)) by the first frame's shaken 90 degrees + 0.4 rad. */
+TEST(shake_turns_the_view_and_its_shift_by_the_last_rotation) {
+    MovieViewSystem vs;
+    Scene scene;
+    MovieViewShakeParams p;
+    MovieView *view;
+    const u32 id = shake_view(&vs, &scene);
+    const f32 a = 3.14159265f / 2.0f + 0.4f;
+    scene.rotation[1] = z_rotation(90.0f);
+    movie_view_shake_params_init(&p);
+    p.angle.z = 0.4f;
+    p.shift.x = 1.0f;
+    p.frequency = 0.5f;
+    p.permanent = true;
+    movie_view_set_shake(&vs, id, &p);
+    ASSERT_TRUE(movie_view_system_update(&vs, 0.5f, scene_update, &scene, NULL));
+    view = movie_view_system_view(&vs, id);
+    ASSERT_FLOAT_EQ(view->params.position.x, 1.0f, 1e-6);
+    ASSERT_FLOAT_EQ(view->params.position.y, 0.0f, 1e-6);
+    ASSERT_FLOAT_EQ(z_degrees(view->params.rotation), 90.0f + 0.4f * 180.0f / 3.14159265f,
+                    1e-3);
+    ASSERT_FLOAT_EQ(view->params.shaking_ratio, 1.0f, 0.0);
+    ASSERT_TRUE(movie_view_system_update(&vs, 0.5f, scene_update, &scene, NULL));
+    ASSERT_FLOAT_EQ(view->params.position.x, -cosf(a), 1e-5);
+    ASSERT_FLOAT_EQ(view->params.position.y, -sinf(a), 1e-5);
+    ASSERT_FLOAT_EQ(z_degrees(view->params.rotation), 90.0f - 0.4f * 180.0f / 3.14159265f,
+                    1e-3);
+}
+
+/* StopShake: the ratio falls by dt / 0.5 a frame (1, 0.5, 0); once below
+ * 0.05 the final damping takes over and the shake stops. An unknown id
+ * changes nothing. */
+TEST(stop_shake_fades_it_out_in_half_a_second) {
+    MovieViewSystem vs;
+    Scene scene;
+    MovieViewShakeParams p;
+    MovieView *view;
+    const u32 id = shake_view(&vs, &scene);
+    movie_view_shake_params_init(&p);
+    p.shift.x = 1.0f;
+    p.frequency = 0.25f;
+    p.permanent = true;
+    p.id = 5;
+    movie_view_set_shake(&vs, id, &p);
+    ASSERT_TRUE(movie_view_system_update(&vs, 0.25f, scene_update, &scene, NULL));
+    view = movie_view_system_view(&vs, id);
+    ASSERT_FLOAT_EQ(view->params.shaking_ratio, 1.0f, 0.0);
+    movie_view_stop_shake(&vs, id, 6);
+    ASSERT_FALSE(view->shakes[0].interrupted);
+    movie_view_stop_shake(&vs, id, 5);
+    ASSERT_TRUE(view->shakes[0].interrupted);
+    ASSERT_TRUE(movie_view_system_update(&vs, 0.25f, scene_update, &scene, NULL));
+    ASSERT_FLOAT_EQ(view->params.shaking_ratio, 0.5f, 1e-6);
+    ASSERT_TRUE(movie_view_system_update(&vs, 0.25f, scene_update, &scene, NULL));
+    ASSERT_FLOAT_EQ(view->params.shaking_ratio, 0.0f, 0.0);
+    for (u32 i = 0u; i < 10u && view->shakes[0].updating; ++i) {
+        ASSERT_TRUE(movie_view_system_update(&vs, 0.25f, scene_update, &scene, NULL));
+        ASSERT_FLOAT_EQ(view->params.shaking_ratio, 0.0f, 0.0);
+    }
+    ASSERT_FALSE(view->shakes[0].updating);
+    ASSERT_TRUE(movie_view_system_update(&vs, 0.25f, scene_update, &scene, NULL));
+    ASSERT_FLOAT_EQ(view->params.position.x, 0.0f, 0.0);
+}
+
+/* The same id reuses its shake (timeDone back to 0); bUpdateOnly changes
+ * only the frequency; c_shakeMult scales the amounts and below 0.001 the
+ * call is ignored; SetViewShake fades out over its duration from the
+ * start. */
+TEST(set_shake_reuses_the_id_and_follows_the_multiplier) {
+    MovieViewSystem vs;
+    Scene scene;
+    MovieViewShakeParams p;
+    MovieView *view;
+    const u32 id = shake_view(&vs, &scene);
+    MovieVec3 angle = {0.0f, 0.0f, 0.0f};
+    MovieVec3 shift = {4.0f, 0.0f, 0.0f};
+    view = movie_view_system_view(&vs, id);
+    movie_view_shake_params_init(&p);
+    p.shift.x = 2.0f;
+    p.frequency = 0.5f;
+    p.id = 1;
+    movie_view_system_set_shake_mult(&vs, 0.0005f);
+    movie_view_set_shake(&vs, id, &p);
+    ASSERT_EQ(view->shake_count, 0u);
+    movie_view_system_set_shake_mult(&vs, 0.5f);
+    movie_view_set_shake(&vs, id, &p);
+    ASSERT_EQ(view->shake_count, 1u);
+    ASSERT_FLOAT_EQ(view->shakes[0].amount_vector.x, 1.0f, 0.0);
+    ASSERT_TRUE(movie_view_system_update(&vs, 0.25f, scene_update, &scene, NULL));
+    ASSERT_FLOAT_EQ(view->shakes[0].time_done, 0.25f, 0.0);
+    p.update_only = true;
+    p.frequency = 2.0f;
+    p.shift.x = 9.0f;
+    movie_view_set_shake(&vs, id, &p);
+    ASSERT_EQ(view->shake_count, 1u);
+    ASSERT_FLOAT_EQ(view->shakes[0].frequency, 2.0f, 0.0);
+    ASSERT_FLOAT_EQ(view->shakes[0].amount_vector.x, 1.0f, 0.0);
+    ASSERT_FLOAT_EQ(view->shakes[0].time_done, 0.25f, 0.0);
+    p.frequency = 0.0f;
+    movie_view_set_shake(&vs, id, &p);
+    ASSERT_FLOAT_EQ(view->shakes[0].frequency, 0.00001f, 0.0);
+    movie_view_set_view_shake(&vs, id, angle, shift, 3.0f, 0.5f, 0.0f, 1, true, false, true);
+    ASSERT_EQ(view->shake_count, 1u);
+    ASSERT_FLOAT_EQ(view->shakes[0].time_done, 0.0f, 0.0);
+    ASSERT_FLOAT_EQ(view->shakes[0].amount_vector.x, 2.0f, 0.0);
+    ASSERT_FLOAT_EQ(view->shakes[0].fade_out, 3.0f, 0.0);
+    ASSERT_FLOAT_EQ(view->shakes[0].fade_in, 0.0f, 0.0);
+    ASSERT_FLOAT_EQ(view->shakes[0].sustain, 0.0f, 0.0);
+    ASSERT_TRUE(view->shakes[0].ground_only);
+    ASSERT_TRUE(movie_view_system_update(&vs, 0.25f, scene_update, &scene, NULL));
+    ASSERT_TRUE(view->params.ground_only);
+    movie_view_reset_shaking(&vs, id);
+    ASSERT_FALSE(view->shakes[0].updating);
+    ASSERT_FLOAT_EQ(view->shakes[0].time_done, 0.0f, 0.0);
+}
+
+/* The random part comes from the reference's Mersenne Twister
+ * (CMTRand_int32, seeded 5489 until ESYSTEM_EVENT_RANDOM_SEED), each draw
+ * (rand & 0x7fff) / 32767 * 2 - 1. The angular part draws three before the
+ * shift's three, each Vec3 / Ang3 right to left (the MSVC order of the
+ * reference PC build). With shift (3, 0, 0), randomness 1 (len 1) and a
+ * permanent shake reaching its goal at once, the shift is (3 + r6, r5, r4):
+ * draws 4..6 of seed 5489 are -0.50822473, -0.16916412, -0.12698752. */
+TEST(shake_randomness_follows_the_reference_generator) {
+    MovieViewSystem vs;
+    Scene scene;
+    MovieViewShakeParams p;
+    MovieView *view;
+    const u32 id = shake_view(&vs, &scene);
+    movie_view_shake_params_init(&p);
+    p.shift.x = 3.0f;
+    p.frequency = 0.5f;
+    p.randomness = 1.0f;
+    p.permanent = true;
+    movie_view_set_shake(&vs, id, &p);
+    ASSERT_TRUE(movie_view_system_update(&vs, 0.5f, scene_update, &scene, NULL));
+    view = movie_view_system_view(&vs, id);
+    ASSERT_FLOAT_EQ(view->params.position.x, 3.0f - 0.12698752f, 1e-6);
+    ASSERT_FLOAT_EQ(view->params.position.y, -0.16916412f, 1e-6);
+    ASSERT_FLOAT_EQ(view->params.position.z, -0.50822473f, 1e-6);
+    /* reseeding restarts the same stream */
+    movie_view_reset_shaking(&vs, id);
+    movie_view_system_seed(&vs, 5489u);
+    movie_view_set_shake(&vs, id, &p);
+    ASSERT_TRUE(movie_view_system_update(&vs, 0.5f, scene_update, &scene, NULL));
+    ASSERT_FLOAT_EQ(view->params.position.z, -0.50822473f, 1e-6);
+    movie_view_reset_shaking(&vs, id);
+    movie_view_system_seed(&vs, 7u);
+    movie_view_set_shake(&vs, id, &p);
+    ASSERT_TRUE(movie_view_system_update(&vs, 0.5f, scene_update, &scene, NULL));
+    ASSERT_TRUE(fabsf(view->params.position.z + 0.50822473f) > 1e-3f);
+}
+
+/* A full shake table ignores a new id; a missing view ignores the call. */
+TEST(full_shake_table_ignores_new_ids) {
+    MovieViewSystem vs;
+    Scene scene;
+    MovieViewShakeParams p;
+    MovieView *view;
+    const u32 id = shake_view(&vs, &scene);
+    view = movie_view_system_view(&vs, id);
+    movie_view_shake_params_init(&p);
+    for (u32 i = 0u; i <= MOVIE_VIEW_MAX_SHAKES; ++i) {
+        p.id = (i32)i;
+        movie_view_set_shake(&vs, id, &p);
+    }
+    ASSERT_EQ(view->shake_count, MOVIE_VIEW_MAX_SHAKES);
+    movie_view_set_shake(&vs, 999u, &p);
+    movie_view_stop_shake(&vs, 999u, 0);
+    movie_view_reset_shaking(&vs, 999u);
+}
+
+/* Past the end the rotation damps like the shift: each frame slerps it to
+ * the identity by 5 * dt, so at dt 0.1 a frame keeps half the angle. */
+TEST(final_damping_halves_the_rotation_at_a_tenth_of_a_second) {
+    MovieViewSystem vs;
+    Scene scene;
+    MovieViewShakeParams p;
+    MovieView *view;
+    const u32 id = shake_view(&vs, &scene);
+    movie_view_shake_params_init(&p);
+    p.angle.z = 0.8f;
+    p.frequency = 0.1f;
+    p.fade_out = 1.0f;
+    p.sustain = 0.2f;
+    p.flip = false;
+    movie_view_set_shake(&vs, id, &p);
+    view = movie_view_system_view(&vs, id);
+    /* sustain: ratio 1, t = min(1, 0.1 / 0.1) reaches the goal 0.8 */
+    ASSERT_TRUE(movie_view_system_update(&vs, 0.1f, scene_update, &scene, NULL));
+    ASSERT_FLOAT_EQ(z_degrees(view->params.rotation), 0.8f * 180.0f / 3.14159265f, 1e-3);
+    /* past the end (fade-in + sustain + fade-out = 1.2 s) */
+    view->shakes[0].time_done = 5.0f;
+    ASSERT_TRUE(movie_view_system_update(&vs, 0.1f, scene_update, &scene, NULL));
+    ASSERT_FLOAT_EQ(z_degrees(view->params.rotation), 0.4f * 180.0f / 3.14159265f, 1e-3);
+    ASSERT_TRUE(movie_view_system_update(&vs, 0.1f, scene_update, &scene, NULL));
+    ASSERT_FLOAT_EQ(z_degrees(view->params.rotation), 0.2f * 180.0f / 3.14159265f, 1e-3);
+}
+
+/* A frame longer than the frequency moves the shake exactly to its goal
+ * (t = min(1, dt / frequency)), never past it. */
+TEST(a_long_frame_does_not_overshoot_the_goal) {
+    MovieViewSystem vs;
+    Scene scene;
+    MovieViewShakeParams p;
+    MovieView *view;
+    const u32 id = shake_view(&vs, &scene);
+    movie_view_shake_params_init(&p);
+    p.shift.x = 2.0f;
+    p.angle.z = 0.3f;
+    p.frequency = 0.1f;
+    p.permanent = true;
+    movie_view_set_shake(&vs, id, &p);
+    ASSERT_TRUE(movie_view_system_update(&vs, 0.25f, scene_update, &scene, NULL));
+    view = movie_view_system_view(&vs, id);
+    ASSERT_FLOAT_EQ(view->params.position.x, 2.0f, 1e-6);
+    ASSERT_FLOAT_EQ(z_degrees(view->params.rotation), 0.3f * 180.0f / 3.14159265f, 1e-3);
+}
+
+/* The view rotation is rotation * shake: on an entity turned 90 degrees
+ * about z, a shake of 0.5 rad about x turns about the view's own x axis.
+ * The expected quaternion is z90 * x0.5 multiplied out by hand. */
+TEST(shake_rotation_applies_in_the_view_frame) {
+    MovieViewSystem vs;
+    Scene scene;
+    MovieViewShakeParams p;
+    MovieView *view;
+    const u32 id = shake_view(&vs, &scene);
+    const f32 h = 0.25f;
+    scene.rotation[1] = z_rotation(90.0f);
+    movie_view_shake_params_init(&p);
+    p.angle.x = 0.5f;
+    p.frequency = 0.5f;
+    p.permanent = true;
+    movie_view_set_shake(&vs, id, &p);
+    ASSERT_TRUE(movie_view_system_update(&vs, 0.5f, scene_update, &scene, NULL));
+    view = movie_view_system_view(&vs, id);
+    {
+        /* z90 = (c, 0, 0, c), x0.5 = (cos h, sin h, 0, 0); z90 * x0.5 */
+        const f32 c = 0.70710678f;
+        const f32 w = c * cosf(h), x = c * sinf(h), y = c * sinf(h), z = c * cosf(h);
+        ASSERT_FLOAT_EQ(view->params.rotation.w, w, 1e-5);
+        ASSERT_FLOAT_EQ(view->params.rotation.x, x, 1e-5);
+        ASSERT_FLOAT_EQ(view->params.rotation.y, y, 1e-5);
+        ASSERT_FLOAT_EQ(view->params.rotation.z, z, 1e-5);
+    }
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(params_start_like_the_reference_constructor);
     RUN_TEST(blend_from_starts_at_the_old_view_and_closes_the_gap);
@@ -372,4 +687,14 @@ TEST_MAIN_BEGIN()
     RUN_TEST(blend_rotation_offset_keeps_a_non_commuting_old_rotation);
     RUN_TEST(update_unlinks_a_gone_entity);
     RUN_TEST(full_table_refuses_new_views);
+    RUN_TEST(shake_params_start_like_the_reference_constructor);
+    RUN_TEST(shake_fades_out_flips_and_stops);
+    RUN_TEST(shake_turns_the_view_and_its_shift_by_the_last_rotation);
+    RUN_TEST(stop_shake_fades_it_out_in_half_a_second);
+    RUN_TEST(set_shake_reuses_the_id_and_follows_the_multiplier);
+    RUN_TEST(shake_randomness_follows_the_reference_generator);
+    RUN_TEST(full_shake_table_ignores_new_ids);
+    RUN_TEST(final_damping_halves_the_rotation_at_a_tenth_of_a_second);
+    RUN_TEST(a_long_frame_does_not_overshoot_the_goal);
+    RUN_TEST(shake_rotation_applies_in_the_view_frame);
 TEST_MAIN_END()

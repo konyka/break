@@ -228,7 +228,7 @@ core_app 不再每帧直接在序列相机与跟随相机之间二选一，而�
 - ASan+UBSan：`test_core_app_movie` 9/9、`test_core_app_runtime` 116/116。
 - 真实 CLI（record 模式）：`movie-play 5 10 1` 在第 20 tick 切到视图 1001 且眼点不动，第 21 tick 眼点 z 从 -10 到 -6.67，第 40 tick 回到视图 1000 且眼点保持 z≈22.34，第 45 tick 为 10.93。
 
-尚未做：视图系统的震屏（`ProcessShaking`）与近裁面设置、多序列同时播放时的过场计数。GPU 实拍见第十六步。
+尚未做：视图系统的近裁面设置、多序列同时播放时的过场计数。GPU 实拍见第十六步，震屏见第十七步。
 
 ## 17. 第十六步：真实设备上核对相机交接（2026-12-15 交付）
 
@@ -248,5 +248,19 @@ record 模式只证明视图系统给出的眼点与混合数值；`test_core_ap
 脚本初版把截图事件放在 `movie-stop` 之后的行里，scenario 要求按 tick 排序，运行以 `stage=scenario` 失败，已按 tick 插入。初版序列相机放在 (0, 40, 60) 且看向关卡之外，shot 截图只有清屏色，无法区分“设备按序列相机绘制”与“什么都没画”，改为从另一侧看关卡。
 
 sanitizer 树：新用例与既有 `test_core_app_gpu_*` 一起挂上同样的第三方 suppression。本机 ASan 树里既有的 `test_core_app_gpu_vulkan` 与新用例都因 `libdbus` 与已卸载驱动模块（unknown module）的泄漏失败，与本步无关，未处理。CI 仍用 `-LE "graphics|fuzz|gpu"` 排除 GPU 用例，本步证据只来自本机。
+
+## 18. 第十七步：视图震屏（2026-12-15 交付，未接入 core_app）
+
+`movie_view` 移植参考 `CView` 的震屏（`View.cpp` 的 `SetViewShake`、`SetViewShakeEx`、`ProcessShaking`、`ProcessShake` 及其三个子步骤、`StopShake`、`ResetShaking`，参数结构 `IViewSystem.h` 的 `SShakeParams`）：
+- 每个视图最多 8 个震屏（参考是不限长的 vector，Break 满时忽略新 id）。同一 id 复用并把已用时间清零；`update_only` 只改频率；频率下限 0.00001；`c_shakeMult`（`movie_view_system_set_shake_mult`，默认 1）在设置时乘到角度与位移上，小于 0.001 时整次调用被忽略。`SetViewShake` 等于淡入 0、持续 0、淡出为给定时长。
+- 每帧（`CView::Update` 的 SaveLast 之后、取实体位置之前）：未结束的震屏按淡入 / 持续 / 淡出算幅度（被 `StopShake` 打断后每秒降 2，常驻震屏淡入后保持 1）；到达下一次的时间就生成新目标（角度 `SetRotationXYZ`、翻转、随机扰动，再按 `1 - ratio²` 向单位衰减），以 `min(1, dt / 频率)` 向目标 slerp / lerp。超过总时长或打断后幅度低于 0.05 时进入最终衰减：每帧按 `5 × dt` 回到单位，四元数在 0.0001 内且位移长度平方低于 0.01 时停止。
+- 合成结果写入 `MovieViewParams` 的 `current_shake_quat`、`current_shake_shift`、`shaking_ratio`（取最大）与 `ground_only`。位移先乘以本帧更新前的视图旋转（参考 `currentShakeShift = rotation * currentShakeShift` 在取实体变换之前），混合之后视图旋转为 `rotation * shake` 并 `NormalizeSafe`，位置加上位移。实体消失时本帧的震屏与随机数状态一并回退。
+- 随机数：参考 `RANDOM()` 是 `cry_rand()`（模块级 `CMTRand_int32`，即 MT19937，默认种子 5489，`ESYSTEM_EVENT_RANDOM_SEED` 时重设）按 `RAND_MAX`（PC 上 0x7fff）取低位后映射到 [-1, 1]。Break 在视图系统里保存一份同样的生成器（`movie_view_system_seed`）。参考 `Ang3(RANDOM(), RANDOM(), RANDOM())` 的三个参数求值顺序未定义，参考 PC 构建（MSVC）从右到左，所以 z 分量先取；Break 按此顺序，测试用 Python 实现的 MT19937 算出的第 4–6 个值核对。
+
+测试 `test_movie_view` 新增 10 项，共 25/25（先因类型不存在编译失败为 RED）：构造默认值；位移 2、淡出 1 s、频率 0.5、dt 0.25 的逐帧位置 0.5625、0.84375、0.359375、0.1171875，进入最终衰减后过冲到 -0.029296875 再停止，幅度 0.75、0.5、0.25、0；常驻震屏在转 90° 的实体上旋转为 `rotation * shake`，第二帧位移按上一帧震过的旋转转动；打断后幅度 1、0.5、0 再停止，未知 id 不受影响；同 id 复用、`update_only`、乘数与其下限、频率下限、`SetViewShake` 的淡出、`ground_only`、`ResetShaking`；随机扰动按参考生成器与取值顺序，换种子后不同；表满；最终衰减每 0.1 s 减半；大步长不越过目标；震屏旋转在视图自身坐标系内（手算 `z90 * x0.5`）。
+
+变异 22 项全部判红：不翻转、线性衰减、不钳制 `dt / 频率`、最终衰减速度 4、停止阈值、打断衰减速度、打断进入最终衰减的阈值、忽略常驻、位移不随视图旋转、乘法顺序反、随机掩码 0xffff、随机取值顺序、`ground_only` 不传、去掉乘数下限、复用时不清零时间、去掉频率下限、`StopShake` 不看 id、`SetViewShake` 忽略时长、默认种子。其中“不钳制”“最终衰减速度”“乘法顺序”首轮未被抓到，补了后三项测试后判红；另有三项首轮因变异文本写错而编译失败，重写后判红。ASan+UBSan 25/25。
+
+core_app 尚未调用震屏：参考里触发震屏的是流图节点（`FlowCameraNodes.cpp` 的 CameraShake）、游戏代码（武器、爆炸、`Environment/Shake.cpp`）与相机节点的 Shake 轨道（`AnimCameraNode.cpp`，`APARAM_SHAKEMULT`），这些都还没有移植。
 
 每一步交付时在本文档追加实际的测试与变异结果。
