@@ -1,0 +1,207 @@
+/* test_movie_scene_node.c - the reference Track View director node
+ * (CAnimSceneNode) camera, event, console and goto tracks. */
+
+#include "test_framework.h"
+
+#include <math.h>
+#include <movie/movie_scene_node.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef struct Host {
+    char log[1024];
+    const char *override_name;
+    u32 jumps;
+    f32 jump_to;
+} Host;
+
+static void rec(Host *h, const char *s) {
+    strncat(h->log, s, sizeof(h->log) - strlen(h->log) - 1u);
+}
+
+static u32 find_entity(void *u, const char *name) {
+    (void)u;
+    if (strcmp(name, "cam_a") == 0) return 11u;
+    if (strcmp(name, "cam_b") == 0) return 12u;
+    if (strcmp(name, "cam_x") == 0) return 19u;
+    return 0u;
+}
+
+/* cam_a is a camera node at 90 degrees; cam_b is an entity without one. */
+static bool camera_fov(void *u, const char *name, f32 time, f32 *out) {
+    (void)u;
+    (void)time;
+    if (strcmp(name, "cam_a") == 0 || strcmp(name, "cam_x") == 0) {
+        *out = 90.0f;
+        return true;
+    }
+    return false;
+}
+
+static void global_event(void *u, const char *name) {
+    rec((Host *)u, name);
+    rec((Host *)u, ";");
+}
+
+static void console(void *u, const char *command) {
+    rec((Host *)u, "$");
+    rec((Host *)u, command);
+    rec((Host *)u, ";");
+}
+
+static void go_to_frame(void *u, f32 time) {
+    ((Host *)u)->jumps++;
+    ((Host *)u)->jump_to = time;
+}
+
+static const char *override_camera(void *u) { return ((Host *)u)->override_name; }
+
+static void node_start(MovieSceneNode *node, Host *h, MovieCameraParams *cam) {
+    MovieSceneNodeHooks hooks = {h,       find_entity, camera_fov,     global_event,
+                                 console, go_to_frame, override_camera};
+    memset(h, 0, sizeof(*h));
+    memset(cam, 0, sizeof(*cam));
+    movie_scene_node_init(node, &hooks, cam);
+}
+
+static MovieKey select_key(f32 time, const char *name) {
+    MovieKey key;
+    memset(&key, 0, sizeof(key));
+    key.time = time;
+    snprintf(key.u.select.selection, sizeof(key.u.select.selection), "%s", name);
+    return key;
+}
+
+/* The camera select track sets the movie camera when its active key changes:
+ * cam_a (a camera node, 90 degrees -> pi/2 radians), then cam_b (an entity
+ * with no camera node, field of view 0). Before the first key, the reference
+ * applies the empty key: no camera. Reset clears the movie camera only while
+ * it is still this node's. */
+TEST(camera_track_switches_the_movie_camera) {
+    static MovieSceneNode node;
+    Host h;
+    MovieCameraParams cam;
+    MovieKey a = select_key(1.0f, "cam_a");
+    MovieKey b = select_key(3.0f, "cam_b");
+    node_start(&node, &h, &cam);
+    node.has_camera = true;
+    ASSERT_EQ(movie_track_add_key(&node.camera, &a), 0);
+    ASSERT_EQ(movie_track_add_key(&node.camera, &b), 1);
+    cam.camera_entity = 77u;
+    movie_scene_node_animate(&node, 0.5f, false, false);
+    ASSERT_EQ(cam.camera_entity, 77u);
+    movie_scene_node_animate(&node, 1.5f, false, false);
+    ASSERT_EQ(cam.camera_entity, 11u);
+    ASSERT_FLOAT_EQ(cam.fov, 1.5707963f, 1e-6);
+    ASSERT_TRUE(cam.just_activated);
+    cam.just_activated = false;
+    movie_scene_node_animate(&node, 2.0f, false, false);
+    ASSERT_FALSE(cam.just_activated);
+    movie_scene_node_animate(&node, 3.0f, false, false);
+    ASSERT_EQ(cam.camera_entity, 12u);
+    ASSERT_FLOAT_EQ(cam.fov, 0.0f, 0.0);
+    /* backwards before the first key: the empty key */
+    movie_scene_node_animate(&node, 0.5f, false, false);
+    ASSERT_EQ(cam.camera_entity, 0u);
+    movie_scene_node_animate(&node, 1.5f, false, false);
+    ASSERT_EQ(cam.camera_entity, 11u);
+    movie_scene_node_reset(&node);
+    ASSERT_EQ(cam.camera_entity, 0u);
+    ASSERT_TRUE(cam.just_activated);
+    movie_scene_node_animate(&node, 1.5f, false, false);
+    cam.camera_entity = 50u;
+    movie_scene_node_reset(&node);
+    ASSERT_EQ(cam.camera_entity, 50u);
+}
+
+/* mov_overrideCam names an entity: it wins over the track and is applied
+ * only when it is not already the movie camera. An unknown name falls back
+ * to the track. */
+TEST(override_camera_wins_over_the_track) {
+    static MovieSceneNode node;
+    Host h;
+    MovieCameraParams cam;
+    MovieKey a = select_key(0.0f, "cam_a");
+    node_start(&node, &h, &cam);
+    node.has_camera = true;
+    ASSERT_EQ(movie_track_add_key(&node.camera, &a), 0);
+    h.override_name = "cam_x";
+    movie_scene_node_animate(&node, 1.0f, false, false);
+    ASSERT_EQ(cam.camera_entity, 19u);
+    cam.just_activated = false;
+    movie_scene_node_animate(&node, 1.5f, false, false);
+    ASSERT_FALSE(cam.just_activated);
+    h.override_name = "nobody";
+    movie_scene_node_animate(&node, 2.0f, false, false);
+    ASSERT_EQ(cam.camera_entity, 11u);
+}
+
+/* Events fire once per new active key as "Event_<name>"; console commands
+ * likewise, but on a single frame only when the time is exactly the key's;
+ * resetting does nothing. */
+TEST(events_and_console_commands) {
+    static MovieSceneNode node;
+    Host h;
+    MovieCameraParams cam;
+    MovieKey e1, c1, c2;
+    node_start(&node, &h, &cam);
+    node.has_events = true;
+    node.has_console = true;
+    memset(&e1, 0, sizeof(e1));
+    e1.time = 1.0f;
+    strcpy(e1.u.event.event, "door");
+    ASSERT_EQ(movie_track_add_key(&node.events, &e1), 0);
+    memset(&c1, 0, sizeof(c1));
+    c1.time = 1.0f;
+    strcpy(c1.u.command, "r_fog 0");
+    c2 = c1;
+    c2.time = 2.0f;
+    strcpy(c2.u.command, "r_fog 1");
+    ASSERT_EQ(movie_track_add_key(&node.console, &c1), 0);
+    ASSERT_EQ(movie_track_add_key(&node.console, &c2), 1);
+    movie_scene_node_animate(&node, 1.2f, false, true);
+    ASSERT_STR_EQ(h.log, "");
+    movie_scene_node_animate(&node, 1.2f, false, false);
+    movie_scene_node_animate(&node, 1.4f, false, false);
+    ASSERT_STR_EQ(h.log, "Event_door;$r_fog 0;");
+    /* a single frame past the key time skips the command but takes the key */
+    movie_scene_node_animate(&node, 2.5f, true, false);
+    movie_scene_node_animate(&node, 2.6f, false, false);
+    ASSERT_STR_EQ(h.log, "Event_door;$r_fog 0;");
+    movie_scene_node_reset(&node);
+    movie_scene_node_animate(&node, 2.0f, true, false);
+    ASSERT_STR_EQ(h.log, "Event_door;$r_fog 0;Event_door;$r_fog 1;");
+}
+
+/* Goto jumps once per new key with a value >= 0, never on a single frame. */
+TEST(goto_track_jumps) {
+    static MovieSceneNode node;
+    Host h;
+    MovieCameraParams cam;
+    node_start(&node, &h, &cam);
+    node.has_go_to = true;
+    ASSERT_TRUE(movie_discrete_float_track_set_value(&node.go_to, 1.0f, 0.25f, false));
+    ASSERT_TRUE(movie_discrete_float_track_set_value(&node.go_to, 2.0f, -1.0f, false));
+    ASSERT_TRUE(movie_discrete_float_track_set_value(&node.go_to, 3.0f, 0.5f, false));
+    movie_scene_node_animate(&node, 1.0f, true, false);
+    ASSERT_EQ(h.jumps, 0u);
+    movie_scene_node_animate(&node, 1.1f, false, false);
+    ASSERT_EQ(h.jumps, 0u);
+    movie_scene_node_reset(&node);
+    movie_scene_node_animate(&node, 1.1f, false, false);
+    movie_scene_node_animate(&node, 1.2f, false, false);
+    ASSERT_EQ(h.jumps, 1u);
+    ASSERT_FLOAT_EQ(h.jump_to, 0.25f, 0.0);
+    movie_scene_node_animate(&node, 2.1f, false, false);
+    ASSERT_EQ(h.jumps, 1u);
+    movie_scene_node_animate(&node, 3.1f, false, false);
+    ASSERT_EQ(h.jumps, 2u);
+    ASSERT_FLOAT_EQ(h.jump_to, 0.5f, 0.0);
+}
+
+TEST_MAIN_BEGIN()
+    RUN_TEST(camera_track_switches_the_movie_camera);
+    RUN_TEST(override_camera_wins_over_the_track);
+    RUN_TEST(events_and_console_commands);
+    RUN_TEST(goto_track_jumps);
+TEST_MAIN_END()
