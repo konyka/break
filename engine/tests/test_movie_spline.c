@@ -263,6 +263,111 @@ TEST(vec3_empty_full_and_invalid_tracks) {
     ASSERT_FALSE(movie_vec3_track_get_value(NULL, 0.0f, &value));
 }
 
+/* ---- TCB rotation track (TCBQuatSpline) ----
+ * The expected rotations below come from an independent double-precision
+ * Python port of the reference compKeyDeriv, CreateSquad, SetSlerp, exp and
+ * log (Cry_Quat.h), evaluated at the same times. */
+
+static MovieQuat quat_at(MovieQuatTrack *track, f32 time) {
+    MovieQuat value = {NAN, NAN, NAN, NAN};
+    if (!movie_quat_track_get_value(track, time, &value)) value.w = NAN;
+    return value;
+}
+
+static MovieQuat zrot(f32 degrees) {
+    const f32 h = degrees * 3.14159265358979f / 360.0f;
+    MovieQuat q = {cosf(h), 0.0f, 0.0f, sinf(h)};
+    return q;
+}
+
+static MovieQuat xrot(f32 degrees) {
+    const f32 h = degrees * 3.14159265358979f / 360.0f;
+    MovieQuat q = {cosf(h), sinf(h), 0.0f, 0.0f};
+    return q;
+}
+
+#define ASSERT_QUAT(q, ew, ex, ey, ez, eps) do { \
+    MovieQuat q_ = (q); \
+    ASSERT_FLOAT_EQ(q_.w, ew, eps); \
+    ASSERT_FLOAT_EQ(q_.x, ex, eps); \
+    ASSERT_FLOAT_EQ(q_.y, ey, eps); \
+    ASSERT_FLOAT_EQ(q_.z, ez, eps); \
+} while (0)
+
+/* Two keys about z, 0 and 90 degrees over time 0..2: the end tangents are
+ * the key rotations themselves, so squad is a slerp and time 0.5 is 22.5
+ * degrees, time 1 is 45. Ease 0.25/0.25 turns u = 0.25 into 1/6 (15 degrees). */
+TEST(quat_two_keys_slerp_and_ease) {
+    static MovieQuatTrack track;
+    MovieTcbControls ease = {0.0f, 0.0f, 0.0f, 0.25f, 0.25f};
+    movie_quat_track_init(&track);
+    ASSERT_QUAT(quat_at(&track, 1.0f), 1.0f, 0.0f, 0.0f, 0.0f, 0.0);
+    ASSERT_TRUE(movie_quat_track_set_value(&track, 0.0f, zrot(0.0f), NULL, false));
+    ASSERT_TRUE(movie_quat_track_set_value(&track, 2.0f, zrot(90.0f), NULL, false));
+    ASSERT_QUAT(quat_at(&track, 0.5f), 0.98078528f, 0.0f, 0.0f, 0.19509032f, 1e-5);
+    ASSERT_QUAT(quat_at(&track, 1.0f), 0.92387953f, 0.0f, 0.0f, 0.38268343f, 1e-5);
+    ASSERT_QUAT(quat_at(&track, -1.0f), 1.0f, 0.0f, 0.0f, 0.0f, 0.0);
+    ASSERT_TRUE(movie_quat_track_set_value(&track, 0.0f, zrot(0.0f), &ease, false));
+    ASSERT_TRUE(movie_quat_track_set_value(&track, 2.0f, zrot(90.0f), &ease, false));
+    ASSERT_QUAT(quat_at(&track, 0.5f), 0.99144486f, 0.0f, 0.0f, 0.13052619f, 1e-5);
+}
+
+/* Three keys (z 0, z 90, x 90 at times 0, 1, 3): the middle tangents bend the
+ * path off the z axis. With tension 0.5, continuity 0.3 and bias -0.2 on the
+ * middle key the path changes as the reference coefficients say. A middle
+ * key given in the other hemisphere (-q) gives the same path. */
+TEST(quat_three_keys_tcb_tangents) {
+    static MovieQuatTrack track;
+    MovieTcbControls tcb = {0.5f, 0.3f, -0.2f, 0.0f, 0.0f};
+    MovieQuat flipped;
+    movie_quat_track_init(&track);
+    ASSERT_TRUE(movie_quat_track_set_value(&track, 0.0f, zrot(0.0f), NULL, false));
+    ASSERT_TRUE(movie_quat_track_set_value(&track, 1.0f, zrot(90.0f), NULL, false));
+    ASSERT_TRUE(movie_quat_track_set_value(&track, 3.0f, xrot(90.0f), NULL, false));
+    ASSERT_QUAT(quat_at(&track, 0.5f), 0.88520402f, -0.04165357f, 0.0f, 0.46333446f, 1e-5);
+    ASSERT_QUAT(quat_at(&track, 2.0f), 0.77290552f, 0.39053992f, 0.0f, 0.50009562f, 1e-5);
+    ASSERT_QUAT(movie_quat_track_key(&track, 1u)->dd, 0.40418867f, -0.13892830f, 0.0f,
+                0.90406330f, 1e-5);
+    ASSERT_TRUE(movie_quat_track_set_value(&track, 1.0f, zrot(90.0f), &tcb, false));
+    ASSERT_QUAT(quat_at(&track, 0.5f), 0.87598543f, -0.03803855f, 0.0f, 0.48083531f, 1e-5);
+    ASSERT_QUAT(quat_at(&track, 2.0f), 0.79092848f, 0.34453665f, 0.0f, 0.50569421f, 1e-5);
+    flipped = zrot(90.0f);
+    flipped.w = -flipped.w;
+    flipped.z = -flipped.z;
+    ASSERT_TRUE(movie_quat_track_set_value(&track, 1.0f, flipped, NULL, false));
+    ASSERT_QUAT(quat_at(&track, 0.5f), 0.88520402f, -0.04165357f, 0.0f, 0.46333446f, 1e-5);
+}
+
+/* A LOOP track wraps the end keys to each other over the range 0..4 and
+ * wraps time 2.5 to 0.5. */
+TEST(quat_loop_is_closed_over_the_range) {
+    static MovieQuatTrack track;
+    movie_quat_track_init(&track);
+    movie_quat_track_set_flags(&track, MOVIE_TRACK_LOOP);
+    movie_quat_track_set_range(&track, 0.0f, 4.0f);
+    ASSERT_TRUE(movie_quat_track_set_value(&track, 0.0f, zrot(0.0f), NULL, false));
+    ASSERT_TRUE(movie_quat_track_set_value(&track, 1.0f, zrot(90.0f), NULL, false));
+    ASSERT_TRUE(movie_quat_track_set_value(&track, 2.0f, xrot(90.0f), NULL, false));
+    ASSERT_QUAT(quat_at(&track, 0.5f), 0.91079775f, -0.10986610f, 0.0f, 0.39796594f, 1e-5);
+    ASSERT_QUAT(quat_at(&track, 2.5f), 0.91079775f, -0.10986610f, 0.0f, 0.39796594f, 1e-5);
+}
+
+TEST(quat_full_and_invalid_tracks) {
+    static MovieQuatTrack track;
+    MovieQuat bad = {1.0f, NAN, 0.0f, 0.0f};
+    MovieQuat value;
+    movie_quat_track_init(&track);
+    for (u32 i = 0u; i < MOVIE_SPLINE_MAX_KEYS; ++i) {
+        ASSERT_TRUE(movie_quat_track_set_value(&track, (f32)i, zrot((f32)i), NULL, false));
+    }
+    ASSERT_FALSE(movie_quat_track_set_value(&track, 999.0f, zrot(0.0f), NULL, false));
+    ASSERT_EQ(movie_quat_track_key_count(&track), MOVIE_SPLINE_MAX_KEYS);
+    ASSERT_FALSE(movie_quat_track_set_value(&track, 0.0f, bad, NULL, false));
+    ASSERT_FALSE(movie_quat_track_get_value(&track, NAN, &value));
+    ASSERT_QUAT(value, 1.0f, 0.0f, 0.0f, 0.0f, 0.0);
+    ASSERT_FALSE(movie_quat_track_get_value(NULL, 0.0f, &value));
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(two_keys_follow_the_reference_insert_tangents);
     RUN_TEST(outside_the_keys_holds_the_end_values);
@@ -276,4 +381,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(vec3_loop_is_closed_over_the_range);
     RUN_TEST(vec3_linear_and_step_tangents);
     RUN_TEST(vec3_empty_full_and_invalid_tracks);
+    RUN_TEST(quat_two_keys_slerp_and_ease);
+    RUN_TEST(quat_three_keys_tcb_tangents);
+    RUN_TEST(quat_loop_is_closed_over_the_range);
+    RUN_TEST(quat_full_and_invalid_tracks);
 TEST_MAIN_END()

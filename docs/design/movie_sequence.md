@@ -52,12 +52,24 @@ Break 的做法：新模块 `engine/src/movie/movie_spline.{h,c}`，C11、固定
 
 测试新增 5 项（共 12/12），期望值由独立的 Python 按参考公式计算后写入注释：两键 Hermite 1.0、tension 0.5 得 0.8125、easefrom 0.5 得 1/3、两端 0.25 缓动得 2/3 与 3.89333；三键中间切线 ds=2、dd=4 与两段中点 0.75、4.5；LOOP 闭合 1.5208333 与回绕；LINEAR 与 STEP；空/合并保留 flags/满/非法。变异 7 项全部判红：Hermite 基一项、bias 系数、两键 tension、`calc_ease` 的 `2 − a − b`（首次未判红，因为测试只用了 easefrom；补两端缓动用例后判红）、闭合判断、`compFirstDeriv` 去掉 `ds1`、LINEAR 出切线方向。ASan+UBSan 12/12。
 
-## 4. 后续步骤（依赖顺序）
+## 4. 第三步：TCB 旋转轨道（2026-12-14 交付）
 
-1. 四元数轨道（`AnimSplineTrack_QuatSpecialization.h`，`TCBQuatSpline`）。
-2. 离散轨道：布尔、事件、控制台、Goto、选择（`BoolTrack`、`EventTrack`、`ConsoleTrack`、`GotoTrack`、`SelectTrack`）。
-3. 节点与序列：`CAnimNode`、`CAnimSequence` 的时间推进、播放范围、循环标志。
-4. 实体与相机节点把值写到 Break 实体和相机；`CMovieSystem` 的播放、暂停、停止。
-5. XML 序列加载，接入 core_app。
+参考 `TAnimSplineTrack<Quat>` 用 `TCBQuatSpline`（`TCBSpline.h`），默认值为单位四元数。Break 的 `MovieQuatTrack` 移植了：
+
+- `comp_deriv`：键数大于 1 时每个键都走 `compKeyDeriv`（不区分两键）。邻居取对数差 `LnDif(a, b) = log(!a·b)`，取之前若点积为负先把邻居取反（同半球），开放轨道首键 `qm = qp`、末键 `qp = qm`；中间键或闭合轨道按时间算 `fp`、`fn` 并做 continuity 修正；`ksm/ksp/kdm/kdp` 系数后 `ds = q·exp(vb)`、`dd = q·exp(va)`。
+- 求值：`calc_ease` 后 `CreateSquad(p, dd_from, ds_to, q, u)`，即 `slerp(slerp(p,q,u), slerp(a,b,u), 2u(1−u))`，结果归一化。`SetSlerp` 取最短弧，余弦大于 0.9999 时退化为 `SetNlerp`。
+- 参考的旋转轨道不看切线类型（`interp_keys` 与 `compKeyDeriv` 都不读 flags），Break 一致，没有 set_key_flags 接口。
+- `insert_key` 的零切线对四元数是单位四元数（`Zero(Quat)` 为 `SetIdentity`）。
+
+测试新增 4 项（共 16/16）。期望旋转来自一个独立的双精度 Python 实现，它按参考移植了 `compKeyDeriv`、`CreateSquad`、`SetSlerp`、`exp`、`log`：两键 slerp 22.5°/45° 与缓动后的 15°；三键（z0、z90、x90）中间切线与两段采样，加上 tension/continuity/bias 后的采样，中间键换到另一半球时结果不变；LOOP 闭合与回绕；满/非法。变异 9 项全部判红：squad 系数、半球翻转、`kdp` 的 −1、tension、bias 符号、continuity 修正、闭合判断、ds/dd 互换、slerp 最短弧。ASan+UBSan 16/16。
+
+尚未做：参考还有 `TCBAngleAxisSpline`（相对角轴输入，超过 2π 的 `CreateSquadRev`），只在旧数据中使用，后续按需移植。
+
+## 5. 后续步骤（依赖顺序）
+
+1. 离散轨道：布尔、事件、控制台、Goto、选择（`BoolTrack`、`EventTrack`、`ConsoleTrack`、`GotoTrack`、`SelectTrack`）。
+2. 节点与序列：`CAnimNode`、`CAnimSequence` 的时间推进、播放范围、循环标志。
+3. 实体与相机节点把值写到 Break 实体和相机；`CMovieSystem` 的播放、暂停、停止。
+4. XML 序列加载，接入 core_app。
 
 每一步交付时在本文档追加实际的测试与变异结果。

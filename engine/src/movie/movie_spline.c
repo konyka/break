@@ -736,3 +736,299 @@ const MovieTcbKey *movie_vec3_track_key(const MovieVec3Track *track, u32 key) {
     if (!track || key >= track->key_count) return NULL;
     return &track->keys[key];
 }
+
+/* ---- TCB rotation track (TCBQuatSpline) ---- */
+
+static MovieQuat q4(f32 w, f32 x, f32 y, f32 z) {
+    MovieQuat q = {w, x, y, z};
+    return q;
+}
+
+static MovieQuat q_identity(void) { return q4(1.0f, 0.0f, 0.0f, 0.0f); }
+
+static f32 q_dot(MovieQuat a, MovieQuat b) { return a.w * b.w + a.x * b.x + a.y * b.y + a.z * b.z; }
+
+static MovieQuat q_neg(MovieQuat a) { return q4(-a.w, -a.x, -a.y, -a.z); }
+
+static MovieQuat q_conj(MovieQuat a) { return q4(a.w, -a.x, -a.y, -a.z); }
+
+/* The reference operator *: q * p. */
+static MovieQuat q_mul(MovieQuat q, MovieQuat p) {
+    return q4(q.w * p.w - (q.x * p.x + q.y * p.y + q.z * p.z),
+              q.y * p.z - q.z * p.y + q.w * p.x + q.x * p.w,
+              q.z * p.x - q.x * p.z + q.w * p.y + q.y * p.w,
+              q.x * p.y - q.y * p.x + q.w * p.z + q.z * p.w);
+}
+
+static MovieQuat q_normalize(MovieQuat q) {
+    const f32 d = 1.0f / sqrtf(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z);
+    return q4(q.w * d, q.x * d, q.y * d, q.z * d);
+}
+
+static MovieQuat q_normalize_safe(MovieQuat q) {
+    f32 d = q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z;
+    if (d > 1e-8f) {
+        d = 1.0f / sqrtf(d);
+        return q4(q.w * d, q.x * d, q.y * d, q.z * d);
+    }
+    return q_identity();
+}
+
+/* The reference log: the imaginary part of the logarithm. */
+static MovieVec3 q_log(MovieQuat q) {
+    const f32 lensqr = q.x * q.x + q.y * q.y + q.z * q.z;
+    if (lensqr > 0.0f) {
+        const f32 len = sqrtf(lensqr);
+        const f32 angle = atan2f(len, q.w) / len;
+        return v3(q.x * angle, q.y * angle, q.z * angle);
+    }
+    return v3(0.0f, 0.0f, 0.0f);
+}
+
+static MovieQuat q_exp(MovieVec3 v) {
+    const f32 lensqr = v.x * v.x + v.y * v.y + v.z * v.z;
+    if (lensqr > 0.0f) {
+        const f32 len = sqrtf(lensqr);
+        const f32 s = sinf(len) / len;
+        return q4(cosf(len), v.x * s, v.y * s, v.z * s);
+    }
+    return q_identity();
+}
+
+/* LnDif(q1, q2) = (0, log(q2 / q1)), with q2 / q1 = !q1 * q2. */
+static MovieVec3 q_ln_dif(MovieQuat q1, MovieQuat q2) { return q_log(q_mul(q_conj(q1), q2)); }
+
+static MovieQuat q_nlerp(MovieQuat p, MovieQuat q, f32 t) {
+    MovieQuat r;
+    if (q_dot(p, q) < 0) q = q_neg(q);
+    r = q4(p.w + ((q.w - p.w) * t), p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t,
+           p.z + (q.z - p.z) * t);
+    return q_normalize(r);
+}
+
+/* Quat::SetSlerp */
+static MovieQuat q_slerp(MovieQuat p, MovieQuat q, f32 t) {
+    MovieQuat q2;
+    f32 cosine = q_dot(p, q);
+    f32 sine, s, c;
+    if (cosine < 0.0f) {
+        cosine = -cosine;
+        q = q_neg(q);
+    }
+    if (cosine > 0.9999f) return q_nlerp(p, q, t);
+    q2 = q4(q.w - p.w * cosine, q.x - p.x * cosine, q.y - p.y * cosine, q.z - p.z * cosine);
+    sine = sqrtf(q_dot(q2, q2));
+    s = sinf(atan2f(sine, cosine) * t);
+    c = cosf(atan2f(sine, cosine) * t);
+    return q4(p.w * c + q2.w * s / sine, p.x * c + q2.x * s / sine, p.y * c + q2.y * s / sine,
+              p.z * c + q2.z * s / sine);
+}
+
+/* Quat::CreateSquad */
+static MovieQuat q_squad(MovieQuat p, MovieQuat a, MovieQuat b, MovieQuat q, f32 t) {
+    const f32 k = 2.0f * (1.0f - t) * t;
+    return q_slerp(q_slerp(p, q, t), q_slerp(a, b, t), k);
+}
+
+/* TCBQuatSpline::compKeyDeriv */
+static void quat_key_deriv(MovieQuatTrack *t, u32 curr) {
+    const u32 last = t->key_count - 1u;
+    const bool closed = t->ort == MOVIE_ORT_LOOP;
+    MovieQuatKey *k = &t->keys[curr];
+    MovieVec3 qm = {0.0f, 0.0f, 0.0f};
+    MovieVec3 qp = {0.0f, 0.0f, 0.0f};
+    MovieVec3 va, vb;
+    f32 fp = 1.0f;
+    f32 fn = 1.0f;
+    const f32 c = (f32)fabs(k->cont);
+    f32 tm, cm, cp, bm, bp, tmcm, tmcp, ksm, ksp, kdm, kdp;
+    if (curr > 0u || closed) {
+        const u32 prev = curr != 0u ? curr - 1u : last;
+        MovieQuat m = t->keys[prev].value;
+        if (q_dot(m, t->keys[curr].value) < 0.0f) m = q_neg(m);
+        qm = q_ln_dif(q_normalize_safe(m), q_normalize_safe(t->keys[curr].value));
+    }
+    if (curr < last || closed) {
+        const u32 next = curr != last ? curr + 1u : 0u;
+        MovieQuat qnext = t->keys[next].value;
+        if (q_dot(qnext, t->keys[curr].value) < 0.0f) qnext = q_neg(qnext);
+        qp = q_ln_dif(q_normalize_safe(t->keys[curr].value), q_normalize_safe(qnext));
+    }
+    if (curr == 0u && !closed) qm = qp;
+    if (curr == last && !closed) qp = qm;
+    if ((curr > 0u && curr < last) || closed) {
+        if (curr == 0u || curr == last) {
+            const f32 dts =
+                (t->range_end - t->keys[last].time) + (t->keys[0].time - t->range_start);
+            const f32 span = curr == 0u ? t->keys[1].time - t->keys[0].time
+                                        : t->keys[last].time - t->keys[last - 1u].time;
+            const f32 div = dts + span;
+            if (div != 0.0f) {
+                const f32 dt = 2.0f / div;
+                fp = dt * dts;
+                fn = dt * span;
+            }
+        } else {
+            const f32 div = (t->keys[curr + 1u].time - t->keys[curr - 1u].time);
+            if (div != 0.0f) {
+                const f32 dt = 2.0f / div;
+                fp = dt * (t->keys[curr].time - t->keys[curr - 1u].time);
+                fn = dt * (t->keys[curr + 1u].time - t->keys[curr].time);
+            }
+        }
+        fp += c - c * fp;
+        fn += c - c * fn;
+    }
+    cm = 1.0f - k->cont;
+    tm = 0.5f * (1.0f - k->tens);
+    cp = 2.0f - cm;
+    bm = 1.0f - k->bias;
+    bp = 2.0f - bm;
+    tmcm = tm * cm;
+    tmcp = tm * cp;
+    ksm = 1.0f - tmcm * bp * fp;
+    ksp = -tmcp * bm * fp;
+    kdm = tmcp * bp * fn;
+    kdp = tmcm * bm * fn - 1.0f;
+    /* 0.5 * AddQuat(kdm * qm, kdp * qp); qm and qp have w = 0. */
+    va = v3_scale(0.5f, v3_add(v3_scale(kdm, qm), v3_scale(kdp, qp)));
+    vb = v3_scale(0.5f, v3_add(v3_scale(ksm, qm), v3_scale(ksp, qp)));
+    k->ds = q_mul(k->value, q_exp(vb));
+    k->dd = q_mul(k->value, q_exp(va));
+}
+
+static void quat_update(MovieQuatTrack *t) {
+    if (!t->modified) return;
+    for (u32 i = 1u; i < t->key_count; ++i) {
+        MovieQuatKey key = t->keys[i];
+        u32 j = i;
+        while (j > 0u && t->keys[j - 1u].time > key.time) {
+            t->keys[j] = t->keys[j - 1u];
+            --j;
+        }
+        t->keys[j] = key;
+    }
+    if (t->key_count > 1u) {
+        for (u32 i = 0u; i < t->key_count; ++i) quat_key_deriv(t, i);
+    }
+    t->modified = false;
+}
+
+void movie_quat_track_init(MovieQuatTrack *track) {
+    if (!track) return;
+    memset(track, 0, sizeof(*track));
+    track->modified = true;
+    track->default_value = q_identity();
+}
+
+void movie_quat_track_set_flags(MovieQuatTrack *track, i32 flags) {
+    if (!track) return;
+    track->track_flags = flags;
+    if (flags & MOVIE_TRACK_LOOP) {
+        track->ort = MOVIE_ORT_LOOP;
+    } else if (flags & MOVIE_TRACK_CYCLE) {
+        track->ort = MOVIE_ORT_CYCLE;
+    } else {
+        track->ort = 0x01;
+    }
+}
+
+void movie_quat_track_set_range(MovieQuatTrack *track, f32 start, f32 end) {
+    if (!track) return;
+    track->range_start = start;
+    track->range_end = end;
+}
+
+static bool q_finite(MovieQuat q) {
+    return isfinite(q.w) && isfinite(q.x) && isfinite(q.y) && isfinite(q.z);
+}
+
+bool movie_quat_track_set_value(MovieQuatTrack *track, f32 time, MovieQuat value,
+                                const MovieTcbControls *controls, bool is_default) {
+    static const MovieTcbControls zero_controls = {0};
+    const MovieTcbControls *c = controls ? controls : &zero_controls;
+    u32 index = 0u;
+    bool found = false;
+    if (!track || !isfinite(time) || !q_finite(value) || !isfinite(c->tens) ||
+        !isfinite(c->cont) || !isfinite(c->bias) || !isfinite(c->easeto) ||
+        !isfinite(c->easefrom)) {
+        return false;
+    }
+    if (is_default) {
+        track->default_value = value;
+        return true;
+    }
+    for (u32 i = 0u; i < track->key_count; ++i) {
+        if (fabsf(track->keys[i].time - time) < MOVIE_MIN_TIME_PRECISION) {
+            index = i;
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        if (track->key_count >= MOVIE_SPLINE_MAX_KEYS) return false;
+        index = track->key_count;
+        for (u32 i = 0u; i < track->key_count; ++i) {
+            if (track->keys[i].time > time) {
+                index = i;
+                break;
+            }
+        }
+        memmove(&track->keys[index + 1u], &track->keys[index],
+                (track->key_count - index) * sizeof(track->keys[0]));
+        memset(&track->keys[index], 0, sizeof(track->keys[0]));
+        /* TSpline::insert_key zeroes the tangents; Zero(Quat) is identity. */
+        track->keys[index].ds = q_identity();
+        track->keys[index].dd = q_identity();
+        track->key_count++;
+    }
+    track->keys[index].time = time;
+    track->keys[index].value = value;
+    track->keys[index].tens = c->tens;
+    track->keys[index].cont = c->cont;
+    track->keys[index].bias = c->bias;
+    track->keys[index].easeto = c->easeto;
+    track->keys[index].easefrom = c->easefrom;
+    track->modified = true;
+    return true;
+}
+
+bool movie_quat_track_get_value(MovieQuatTrack *track, f32 time, MovieQuat *out_value) {
+    u32 curr;
+    if (out_value) *out_value = q_identity();
+    if (!track || !out_value || !isfinite(time)) return false;
+    if (track->key_count == 0u) {
+        *out_value = track->default_value;
+        return true;
+    }
+    quat_update(track);
+    if (time < track->keys[0].time) {
+        *out_value = track->keys[0].value;
+        return true;
+    }
+    if (track->ort == MOVIE_ORT_CYCLE || track->ort == MOVIE_ORT_LOOP) {
+        const f32 end_time = track->keys[track->key_count - 1u].time;
+        if (time > end_time) time = fmodf(time, end_time);
+    }
+    curr = 0u;
+    while (curr + 1u < track->key_count && track->keys[curr + 1u].time <= time) ++curr;
+    if (curr + 1u < track->key_count) {
+        const MovieQuatKey *from = &track->keys[curr];
+        const MovieQuatKey *to = &track->keys[curr + 1u];
+        f32 u = (time - from->time) / (to->time - from->time);
+        u = tcb_calc_ease(u, from->easefrom, to->easeto);
+        *out_value = q_normalize(q_squad(from->value, from->dd, to->ds, to->value, u));
+    } else {
+        *out_value = track->keys[track->key_count - 1u].value;
+    }
+    return true;
+}
+
+u32 movie_quat_track_key_count(const MovieQuatTrack *track) {
+    return track ? track->key_count : 0u;
+}
+
+const MovieQuatKey *movie_quat_track_key(const MovieQuatTrack *track, u32 key) {
+    if (!track || key >= track->key_count) return NULL;
+    return &track->keys[key];
+}

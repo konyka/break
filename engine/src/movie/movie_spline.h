@@ -127,3 +127,50 @@ bool movie_vec3_track_get_value(MovieVec3Track *track, f32 time, MovieVec3 *out_
 bool movie_vec3_track_set_key_flags(MovieVec3Track *track, u32 key, i32 flags);
 u32 movie_vec3_track_key_count(const MovieVec3Track *track);
 const MovieTcbKey *movie_vec3_track_key(const MovieVec3Track *track, u32 key);
+
+/* The reference Track View rotation track: TAnimSplineTrack<Quat> over
+ * spline::TCBQuatSpline (the reference TCBSpline.h): squad between key
+ * rotations with Kochanek-Bartels tangent quaternions. */
+typedef struct MovieQuat {
+    f32 w;
+    f32 x;
+    f32 y;
+    f32 z;
+} MovieQuat;
+
+typedef struct MovieQuatKey {
+    f32 time;
+    i32 flags;
+    MovieQuat value;
+    MovieQuat ds;
+    MovieQuat dd;
+    f32 tens;
+    f32 cont;
+    f32 bias;
+    f32 easeto;
+    f32 easefrom;
+} MovieQuatKey;
+
+typedef struct MovieQuatTrack {
+    MovieQuatKey keys[MOVIE_SPLINE_MAX_KEYS];
+    u32 key_count;
+    bool modified;
+    u8 ort;
+    i32 track_flags;
+    f32 range_start;
+    f32 range_end;
+    MovieQuat default_value;
+} MovieQuatTrack;
+
+/* The default value is the identity, like the reference constructor. */
+void movie_quat_track_init(MovieQuatTrack *track);
+void movie_quat_track_set_flags(MovieQuatTrack *track, i32 flags);
+void movie_quat_track_set_range(MovieQuatTrack *track, f32 start, f32 end);
+bool movie_quat_track_set_value(MovieQuatTrack *track, f32 time, MovieQuat value,
+                                const MovieTcbControls *controls, bool is_default);
+/* Squad between the keys, normalized. As in the reference, the tangent
+ * flags have no effect (TCBQuatSpline::interp_keys and compKeyDeriv ignore
+ * them). */
+bool movie_quat_track_get_value(MovieQuatTrack *track, f32 time, MovieQuat *out_value);
+u32 movie_quat_track_key_count(const MovieQuatTrack *track);
+const MovieQuatKey *movie_quat_track_key(const MovieQuatTrack *track, u32 key);
