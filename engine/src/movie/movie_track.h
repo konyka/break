@@ -21,6 +21,7 @@ typedef enum MovieKeyKind {
     MOVIE_KEY_CONSOLE,      /* CConsoleTrack: IConsoleKey */
     MOVIE_KEY_SELECT,       /* CSelectTrack: ISelectKey */
     MOVIE_KEY_SEQUENCE,     /* CSequenceTrack: ISequenceKey */
+    MOVIE_KEY_LOOK_AT,      /* CLookAtTrack: ILookAtKey */
 } MovieKeyKind;
 
 typedef struct MovieKey {
@@ -49,6 +50,14 @@ typedef struct MovieKey {
             bool override_times;
             bool do_not_stop;
         } sequence;
+        /* ILookAtKey: the target node name, whether additional transforms
+         * are allowed ("relative") and the ELookAtKeyBoneSet. */
+        struct {
+            char selection[MOVIE_SELECT_NAME_SIZE];
+            f32 duration;
+            bool allow_additional_transforms;
+            i32 bone_set;
+        } look_at;
     } u;
 } MovieKey;
 

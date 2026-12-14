@@ -887,6 +887,35 @@ TEST(entity_noise_track_loads) {
     break_xml_destroy(doc);
 }
 
+/* The LookAt track (ParamId 21, Type 16): node, relative (additional
+ * transforms, false when absent) and boneSet (missing or out of range ->
+ * head and eyes; the reference lets the COUNT value 3 through). */
+TEST(look_at_track_loads) {
+    static MovieXmlSequence loaded;
+    static const char text[] =
+        "<Sequence><Nodes><Node Type=\"1\" Name=\"e\"><Track ParamId=\"21\" Type=\"16\">"
+        "<Key time=\"0\" node=\"a\"/><Key time=\"1\" node=\"b\" relative=\"1\" boneSet=\"2\"/>"
+        "<Key time=\"2\" node=\"c\" boneSet=\"7\"/><Key time=\"3\" node=\"d\" boneSet=\"3\"/>"
+        "<Key time=\"4\" node=\"e\" boneSet=\"-1\"/></Track></Node></Nodes></Sequence>";
+    static const i32 sets[5] = {1, 2, 1, 3, 1};
+    BreakXmlDocument *doc = parse(text);
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, NULL, &loaded),
+              MOVIE_XML_OK);
+    break_xml_destroy(doc);
+    ASSERT_TRUE(loaded.entities[0].tracks.has_look_at);
+    ASSERT_EQ(movie_track_key_count(&loaded.entities[0].tracks.look_at), 5u);
+    for (u32 i = 0u; i < 5u; ++i) {
+        const MovieKey *k = movie_track_key(&loaded.entities[0].tracks.look_at, i);
+        ASSERT_EQ(k->u.look_at.bone_set, sets[i]);
+        ASSERT_EQ(k->u.look_at.allow_additional_transforms, i == 1u);
+    }
+    ASSERT_STR_EQ(movie_track_key(&loaded.entities[0].tracks.look_at, 1u)->u.look_at.selection,
+                  "b");
+    movie_sequence_compute_time_range(&loaded.sequence);
+    ASSERT_FLOAT_EQ(loaded.sequence.range_end, 4.0f, 0.0);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(a_reference_layout_sequence_loads_and_plays);
     RUN_TEST(unported_and_malformed_input_is_reported);
@@ -905,4 +934,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(parent_links_skip_zero_and_take_the_first_id);
     RUN_TEST(material_node_loads_and_animates);
     RUN_TEST(entity_noise_track_loads);
+    RUN_TEST(look_at_track_loads);
 TEST_MAIN_END()

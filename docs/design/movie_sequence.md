@@ -406,4 +406,12 @@ core_app：每个序列的监听者把事件计入 `CoreAppMovieStats.track_even
 
 测试：`test_movie_entity_node` 新增 2 项（7/7，先因字段不存在编译失败为 RED）：位置与旋转噪声连续两帧的数值（由 Python 移植的参考噪声算出，位置 (0.82625729, 1.96311259, 3.03065085) 等），只有默认值没有键时跳过，振幅为 0 不写，无生成器不写。`test_movie_xml` 新增 1 项（17/17），`test_core_app_movie` 新增 1 项（23/23：Chaser 逐帧被噪声移开，两次运行逐位相同）。变异 11 项中 10 项判红（相位偏移、相位不乘频率、不检查键、旋转不以当前角为底、旋转单位、旋转用位置频率、XML 不置标志、子轨道数、不扩展时间范围、core_app 不接生成器），其中“不检查键”首轮未被抓到，补了“只有默认值”的用例后判红；“位置振幅为 0 也加”存活，是等价变异（振幅 0 时加的正是 0）。ASan+UBSan 下四个相关测试全部通过。
 
+## 33. 第三十二步：实体节点的 LookAt 轨道（2026-12-15 交付）
+
+参考 `CAnimEntityNode::AnimateLookAt`（`EntityNode.cpp:1468`）与 `CLookAtTrack`（`LookAtTrack.cpp`，`APARAM_LOOKAT` 21，类型 `ATRACK_LOOKAT` 16）：每帧（复位时不执行，轨道没有键时跳过）取有效键；有键时取其“附加变换”（XML `relative`，缺省 false）与骨骼集（XML `boneSet`，缺省或越界为 HeadEyes；参考的检查是 `> COUNT`，所以值 3 本身能通过），目标名与上次不同、或上次的名字非空但没有找到实体时按名字查找实体，否则沿用上次的实体；没有有效键时清空目标并恢复 HeadEyes 与“允许附加变换”。然后对目标设置角色的 look IK（`SetLookIK(true, 120°, pos, blends, allow)`，AI 实体为 `SetLookAtPointPos`），没有目标时关闭。骨骼集权重 `SelectLookIKBlends`：Eyes 全 0，HeadEyes `(0, 0, 0, 0, 0.6)`，SpineHeadEyes `(0.04, 0.06, 0.08, 0.15, 0.6)`，其他值按 HeadEyes。`Reset` 与 `Activate` 清空 LookAt 状态。
+
+Break：`MovieKey` 增加 look-at 键，实体节点增加 `tracks.look_at`、LookAt 状态与钩子 `MovieLookAtHooks`（`find_entity`、`look_at(target, allow, blends[5])`）；序列激活时调用实体节点的 `movie_entity_node_activate`；`ComputeTimeRange` 计入它的键。目标的位置（参考取目标角色的头骨或实体世界位置）由宿主按实体 id 决定，不在节点里。core_app：User / Chaser 节点的 LookAt 写入 `CoreAppMovieStats.look_at[角色]` 与 `look_at_bone_set[角色]`（库内按名字共享的实体 id）；core_app 的角色没有 look IK，值到此为止。
+
+测试：`test_movie_entity_node` 新增 3 项（10/10，先因字段不存在编译失败为 RED）：键前关闭、按键顺序瞄准不同目标与权重、未知目标关闭、复位期间不执行；只在名字变化时查找、复位与激活清空、未知骨骼集按 HeadEyes；找不到的目标逐帧重试直到存在、回到键前忘记名字。`test_movie_xml` 新增 1 项（18/18，五种 `boneSet` 与 `relative`），`test_core_app_movie` 新增 1 项（24/24）。变异 14 项全部判红（每帧都查找、不重试、离开键时保留名字、两组权重、附加变换、复位期间执行、复位与激活不清空、COUNT 边界、`relative`、XML 标志、时间范围、core_app 目标），其中“不重试”“离开键时保留名字”首轮未被抓到，补了 `look_at_retries_a_missing_target` 后判红。ASan+UBSan 下五个相关测试全部通过。
+
 每一步交付时在本文档追加实际的测试与变异结果。

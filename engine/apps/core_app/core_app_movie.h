@@ -68,6 +68,11 @@ typedef struct CoreAppMovieStats {
     /* Track events the sequences' event nodes triggered
      * (TriggerTrackEvent), and the last one's event and value. */
     u64 track_events;
+    /* Per actor (CoreAppMovieActor): the entity its LookAt track aims the
+     * look IK at (0 = off) and the bone set (ELookAtKeyBoneSet). core_app's
+     * actors have no look IK, so these are where the values end. */
+    u32 look_at[3];
+    i32 look_at_bone_set[3];
     char last_track_event[MOVIE_EVENT_NAME_SIZE];
     char last_track_event_value[MOVIE_EVENT_NAME_SIZE];
 } CoreAppMovieStats;

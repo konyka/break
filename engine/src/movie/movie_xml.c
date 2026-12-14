@@ -21,6 +21,7 @@
 #define PARAM_TRACKEVENT 22
 #define PARAM_SHAKEMULT 27
 #define PARAM_DEPTH_OF_FIELD 30
+#define PARAM_LOOKAT 21
 #define PARAM_NOISE 35
 #define PARAM_FOCUS_ENTITY 100 /* the camera node's APARAM_USER */
 #define TRACK_DEFAULT -1
@@ -33,6 +34,7 @@
 #define TRACK_CONSOLE 13
 #define TRACK_CAMERASHAKE 19
 #define TRACK_DEPTH_OF_FIELD 20
+#define TRACK_LOOKAT 16
 #define TRACK_TRACKEVENT 17
 #define TRACK_SEQUENCE 18
 #define TRACK_GOTO 21
@@ -255,6 +257,22 @@ static MovieXmlStatus load_key_track(Loader *l, u32 node, MovieTrack *track, Mov
             copy_string(key.u.select.selection, sizeof(key.u.select.selection),
                         attr(l, keys[i], "node"));
             break;
+        case MOVIE_KEY_LOOK_AT: {
+            /* CLookAtTrack::SerializeKey: "relative" is the additional
+             * transforms (false when absent), a missing or out-of-range
+             * boneSet (above COUNT; COUNT itself passes, as in the
+             * reference) is head and eyes */
+            i32 flag = 0;
+            i32 bone_set = -1;
+            copy_string(key.u.look_at.selection, sizeof(key.u.look_at.selection),
+                        attr(l, keys[i], "node"));
+            key.u.look_at.allow_additional_transforms =
+                attr_int(l, keys[i], "relative", &flag) && flag != 0;
+            if (!attr_int(l, keys[i], "boneSet", &bone_set)) bone_set = -1;
+            if (bone_set < 0 || bone_set > 3) bone_set = 1;
+            key.u.look_at.bone_set = bone_set;
+            break;
+        }
         case MOVIE_KEY_SEQUENCE: {
             /* CSequenceTrack::SerializeKey: getAttr(bool) is atoi != 0; the
              * start and end times are read only with overridetimes */
@@ -309,6 +327,10 @@ static MovieXmlStatus load_entity_track(Loader *l, u32 track_node, i32 param, i3
         if (type != TRACK_EVENT) break;
         t->has_events = true;
         return load_key_track(l, track_node, &t->events, MOVIE_KEY_EVENT);
+    case PARAM_LOOKAT:
+        if (type != TRACK_LOOKAT) break;
+        t->has_look_at = true;
+        return load_key_track(l, track_node, &t->look_at, MOVIE_KEY_LOOK_AT);
     case PARAM_NOISE: {
         u32 subs[4];
         u32 count;

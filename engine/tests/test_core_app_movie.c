@@ -838,6 +838,34 @@ TEST(the_entity_noise_track_moves_the_actor) {
     ASSERT_TRUE(fabsf(xs[0][5] - 4.0f) > 1e-3f);
 }
 
+/* A LookAt track on the Chaser node names its look target: core_app finds
+ * it across the library (entity id) and reports it per actor with the
+ * bone set's last blend weight; before the first key there is none. */
+TEST(the_look_at_track_reports_the_actor_look_target) {
+    static const char text[] =
+        "<Sequence EndTime=\"2\"><Nodes>"
+        "<Node Id=\"1\" Type=\"1\" Name=\"User\"/>"
+        "<Node Id=\"2\" Type=\"1\" Name=\"Chaser\"><Track ParamId=\"21\" Type=\"16\">"
+        "<Key time=\"0.5\" node=\"User\" boneSet=\"2\"/></Track></Node>"
+        "</Nodes></Sequence>";
+    CoreAppMovie *movie = load(text);
+    CoreAppMovieStats stats;
+    Vec3 pos[3];
+    bool moved[3];
+    ASSERT_NOT_NULL(movie);
+    ASSERT_EQ(core_app_movie_play(movie), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_movie_update(movie, 0.25f, pos, moved), BREAK_RUNTIME_OK);
+    core_app_movie_stats(movie, &stats);
+    ASSERT_EQ(stats.look_at[CORE_APP_MOVIE_ACTOR_CHASER], 0u);
+    ASSERT_EQ(core_app_movie_update(movie, 0.25f, pos, moved), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_movie_update(movie, 0.25f, pos, moved), BREAK_RUNTIME_OK);
+    core_app_movie_stats(movie, &stats);
+    ASSERT_EQ(stats.look_at[CORE_APP_MOVIE_ACTOR_CHASER], 1u);
+    ASSERT_EQ(stats.look_at_bone_set[CORE_APP_MOVIE_ACTOR_CHASER], 2);
+    ASSERT_EQ(stats.look_at[CORE_APP_MOVIE_ACTOR_USER], 0u);
+    core_app_movie_destroy(movie);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(the_movie_drives_the_named_actors_and_its_camera);
     RUN_TEST(the_camera_is_dropped_when_the_sequence_ends);
@@ -862,4 +890,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(a_cvar_node_sets_the_host_console_variable);
     RUN_TEST(the_event_node_triggers_track_events_in_core_app);
     RUN_TEST(the_entity_noise_track_moves_the_actor);
+    RUN_TEST(the_look_at_track_reports_the_actor_look_target);
 TEST_MAIN_END()

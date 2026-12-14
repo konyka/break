@@ -114,14 +114,18 @@ void movie_sequence_set_track_event_listener(MovieSequence *sequence, MovieTrack
     sequence->track_event_user = user;
 }
 
-/* Activate: each node's Activate(true); only the director node does
- * anything there. */
+/* Activate: each node's Activate(true): the director sets its Sequence key
+ * durations, entity and camera nodes clear their LookAt state. */
 void movie_sequence_activate(MovieSequence *sequence) {
     if (!sequence || sequence->active) return;
     sequence->active = true;
     for (u32 i = 0u; i < sequence->node_count; ++i) {
         if (sequence->nodes[i].kind == MOVIE_NODE_SCENE) {
             movie_scene_node_activate((MovieSceneNode *)sequence->nodes[i].node);
+        } else if (sequence->nodes[i].kind == MOVIE_NODE_ENTITY) {
+            movie_entity_node_activate((MovieEntityNode *)sequence->nodes[i].node);
+        } else if (sequence->nodes[i].kind == MOVIE_NODE_CAMERA) {
+            movie_entity_node_activate(&((MovieCameraNode *)sequence->nodes[i].node)->entity);
         }
     }
 }
@@ -260,6 +264,7 @@ void movie_sequence_compute_time_range(MovieSequence *sequence) {
         if (t->has_scale) widen_compound(t->scale, &start, &end);
         if (t->has_visible) widen_track(&t->visible, &start, &end);
         if (t->has_events) widen_track(&t->events, &start, &end);
+        if (t->has_look_at) widen_track(&t->look_at, &start, &end);
         if (t->has_noise) {
             for (u32 k = 0u; k < 4u; ++k) widen_compound_n(&t->noise[k], 1u, &start, &end);
         }

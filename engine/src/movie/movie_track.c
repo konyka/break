@@ -51,6 +51,9 @@ static bool key_valid(const MovieTrack *t, const MovieKey *key) {
     case MOVIE_KEY_SELECT:
         return isfinite(key->u.select.duration) &&
                memchr(key->u.select.selection, 0, sizeof(key->u.select.selection));
+    case MOVIE_KEY_LOOK_AT:
+        return isfinite(key->u.look_at.duration) &&
+               memchr(key->u.look_at.selection, 0, sizeof(key->u.look_at.selection));
     case MOVIE_KEY_SEQUENCE:
         return isfinite(key->u.sequence.duration) && isfinite(key->u.sequence.start_time) &&
                isfinite(key->u.sequence.end_time) &&

@@ -282,6 +282,152 @@ TEST(noise_needs_keys_an_amplitude_and_the_generator) {
     ASSERT_EQ(e.pos_writes, 0u);
 }
 
+/* ---- the LookAt track (APARAM_LOOKAT, CAnimEntityNode::AnimateLookAt) ---- */
+
+typedef struct Looker {
+    char log[512];
+} Looker;
+
+static u32 look_find(void *user, const char *name) {
+    (void)user;
+    if (strcmp(name, "target") == 0) return 7u;
+    if (strcmp(name, "other") == 0) return 8u;
+    return 0u;
+}
+
+static void look_at(void *user, u32 target, bool allow_additional, const f32 blends[5]) {
+    Looker *l = (Looker *)user;
+    char line[96];
+    if (target == 0u) {
+        snprintf(line, sizeof(line), "off;");
+    } else {
+        snprintf(line, sizeof(line), "%u %d %g/%g;", (unsigned)target, allow_additional ? 1 : 0,
+                 (double)blends[3], (double)blends[4]);
+    }
+    strncat(l->log, line, sizeof(l->log) - strlen(l->log) - 1u);
+}
+
+static MovieKey look_key(f32 time, const char *name, bool relative, i32 bone_set) {
+    MovieKey key;
+    memset(&key, 0, sizeof(key));
+    key.time = time;
+    snprintf(key.u.look_at.selection, sizeof(key.u.look_at.selection), "%s", name);
+    key.u.look_at.allow_additional_transforms = relative;
+    key.u.look_at.bone_set = bone_set;
+    return key;
+}
+
+/* Each frame (not while resetting) the active key's target is looked up by
+ * name and the look IK is set on it with the key's bone set blends (eyes 0,
+ * head+eyes 0.6 on the last, spine+head+eyes 0.04 0.06 0.08 0.15 0.6) and
+ * "additional transforms"; before the first key, or with a target that does
+ * not exist, the look IK is switched off. */
+TEST(the_look_at_track_aims_the_look_ik) {
+    static MovieEntityNode node;
+    Entity e;
+    Looker l;
+    MovieKey key;
+    memset(&l, 0, sizeof(l));
+    node_start(&node, &e);
+    node.look_at_hooks.user = &l;
+    node.look_at_hooks.find_entity = look_find;
+    node.look_at_hooks.look_at = look_at;
+    node.tracks.has_look_at = true;
+    key = look_key(0.5f, "target", false, MOVIE_LOOK_AT_HEAD_EYES);
+    ASSERT_EQ(movie_track_add_key(&node.tracks.look_at, &key), 0);
+    key = look_key(1.0f, "other", true, MOVIE_LOOK_AT_SPINE_HEAD_EYES);
+    ASSERT_EQ(movie_track_add_key(&node.tracks.look_at, &key), 1);
+    key = look_key(1.5f, "nobody", false, MOVIE_LOOK_AT_EYES);
+    ASSERT_EQ(movie_track_add_key(&node.tracks.look_at, &key), 2);
+    movie_entity_node_animate(&node, 0.25f, false);
+    movie_entity_node_animate(&node, 0.5f, false);
+    movie_entity_node_animate(&node, 0.75f, false);
+    movie_entity_node_animate(&node, 1.0f, false);
+    movie_entity_node_animate(&node, 1.5f, false);
+    movie_entity_node_animate(&node, 1.5f, true);
+    ASSERT_STR_EQ(l.log, "off;7 0 0/0.6;7 0 0/0.6;8 1 0.15/0.6;off;");
+    ASSERT_EQ(node.look_at_entity, 0u);
+    ASSERT_EQ(node.look_at_bone_set, MOVIE_LOOK_AT_EYES);
+}
+
+/* The target is looked up again only when the key's name changes, or when
+ * the last lookup found nothing for a non-empty name (the reference
+ * condition m_lookAtTarget[0] && !m_lookAtEntityId). Reset and Activate
+ * forget the target. An empty track is skipped (no keys). */
+TEST(look_at_lookups_and_reset) {
+    static MovieEntityNode node;
+    Entity e;
+    Looker l;
+    MovieKey key;
+    memset(&l, 0, sizeof(l));
+    node_start(&node, &e);
+    node.look_at_hooks.user = &l;
+    node.look_at_hooks.find_entity = look_find;
+    node.look_at_hooks.look_at = look_at;
+    node.tracks.has_look_at = true;
+    movie_entity_node_animate(&node, 0.0f, false);
+    ASSERT_STR_EQ(l.log, "");
+    key = look_key(0.0f, "target", false, 99);
+    ASSERT_EQ(movie_track_add_key(&node.tracks.look_at, &key), 0);
+    movie_entity_node_animate(&node, 0.0f, false);
+    ASSERT_EQ(node.look_at_entity, 7u);
+    /* the lookup is cached: rename the target in the host, the node keeps 7 */
+    node.look_at_hooks.find_entity = NULL;
+    movie_entity_node_animate(&node, 0.1f, false);
+    ASSERT_EQ(node.look_at_entity, 7u);
+    movie_entity_node_reset(&node);
+    ASSERT_EQ(node.look_at_entity, 0u);
+    ASSERT_STR_EQ(node.look_at_target, "");
+    ASSERT_EQ(node.look_at_bone_set, MOVIE_LOOK_AT_HEAD_EYES);
+    ASSERT_TRUE(node.look_at_allow_additional);
+    movie_entity_node_animate(&node, 0.1f, false);
+    ASSERT_EQ(node.look_at_entity, 0u);
+    /* an unknown bone set uses the head+eyes blends */
+    node.look_at_hooks.find_entity = look_find;
+    movie_entity_node_reset(&node);
+    l.log[0] = '\0';
+    movie_entity_node_animate(&node, 0.1f, false);
+    ASSERT_STR_EQ(l.log, "7 0 0/0.6;");
+    node.look_at_entity = 3u;
+    movie_entity_node_activate(&node);
+    ASSERT_EQ(node.look_at_entity, 0u);
+}
+
+static bool g_target_exists;
+static u32 late_find(void *user, const char *name) {
+    (void)user;
+    return g_target_exists && strcmp(name, "target") == 0 ? 7u : 0u;
+}
+
+/* A target that was not found is looked up again every frame until it
+ * exists (the reference retries while m_lookAtTarget is set and
+ * m_lookAtEntityId is 0). Leaving the keys (before the first one) clears
+ * the remembered name, so coming back looks the target up again. */
+TEST(look_at_retries_a_missing_target) {
+    static MovieEntityNode node;
+    Entity e;
+    Looker l;
+    MovieKey key;
+    memset(&l, 0, sizeof(l));
+    node_start(&node, &e);
+    node.look_at_hooks.user = &l;
+    node.look_at_hooks.find_entity = late_find;
+    node.look_at_hooks.look_at = look_at;
+    node.tracks.has_look_at = true;
+    key = look_key(0.5f, "target", false, MOVIE_LOOK_AT_HEAD_EYES);
+    ASSERT_EQ(movie_track_add_key(&node.tracks.look_at, &key), 0);
+    g_target_exists = false;
+    movie_entity_node_animate(&node, 0.5f, false);
+    ASSERT_EQ(node.look_at_entity, 0u);
+    g_target_exists = true;
+    movie_entity_node_animate(&node, 0.6f, false);
+    ASSERT_EQ(node.look_at_entity, 7u);
+    /* back before the key: the name is forgotten */
+    movie_entity_node_animate(&node, 0.0f, false);
+    ASSERT_STR_EQ(node.look_at_target, "");
+    ASSERT_EQ(node.look_at_entity, 0u);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(position_track_moves_the_entity_only_when_it_changes);
     RUN_TEST(rotation_track_is_euler_degrees);
@@ -290,4 +436,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(empty_node_writes_nothing);
     RUN_TEST(the_noise_track_shakes_position_and_rotation);
     RUN_TEST(noise_needs_keys_an_amplitude_and_the_generator);
+    RUN_TEST(the_look_at_track_aims_the_look_ik);
+    RUN_TEST(look_at_lookups_and_reset);
+    RUN_TEST(look_at_retries_a_missing_target);
 TEST_MAIN_END()

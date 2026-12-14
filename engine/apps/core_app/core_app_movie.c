@@ -235,6 +235,22 @@ static void playback_event(void *user, u32 id, MovieEvent event) {
     }
 }
 
+/* The LookAt track's look IK for the actor nodes. */
+static u32 look_find_entity(void *user, const char *name) {
+    return find_entity_id(((const NodeContext *)user)->movie, name);
+}
+
+static void look_at(void *user, u32 target, bool allow_additional, const f32 blends[5]) {
+    const NodeContext *c = (const NodeContext *)user;
+    const MovieXmlSequence *seq = seq_at(c->movie, c->sequence);
+    const CoreAppMovieActor actor = actor_for(seq->node_names[c->node]);
+    (void)allow_additional;
+    (void)blends;
+    if (actor == CORE_APP_MOVIE_ACTOR_NONE) return;
+    c->movie->stats.look_at[actor] = target;
+    c->movie->stats.look_at_bone_set[actor] = (i32)seq->entities[c->node].look_at_bone_set;
+}
+
 /* ITrackEventListener::OnTrackEvent(TER_TRIGGERED) for every sequence. */
 static void movie_track_event(void *user, u32 sequence, const char *event, const char *value) {
     CoreAppMovie *movie = (CoreAppMovie *)user;
@@ -266,6 +282,9 @@ static void wire_nodes(CoreAppMovie *movie) {
                 h->get_transform = movie_get_transform;
                 h->event = movie_event;
                 seq->entities[i].noise = &movie->noise;
+                seq->entities[i].look_at_hooks.user = c;
+                seq->entities[i].look_at_hooks.find_entity = look_find_entity;
+                seq->entities[i].look_at_hooks.look_at = look_at;
             } else if (seq->kinds[i] == MOVIE_NODE_CAMERA) {
                 MovieCameraNode *camera = &seq->cameras[i];
                 camera->entity.noise = &movie->noise;

@@ -1,6 +1,7 @@
 #include "movie_entity_node.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 void movie_entity_node_init(MovieEntityNode *node, const MovieEntityNodeHooks *hooks) {
@@ -13,6 +14,7 @@ void movie_entity_node_init(MovieEntityNode *node, const MovieEntityNodeHooks *h
     }
     for (u32 i = 0u; i < 4u; ++i) movie_float_track_init(&node->tracks.noise[i]);
     movie_track_init(&node->tracks.visible, MOVIE_KEY_BOOL);
+    movie_track_init(&node->tracks.look_at, MOVIE_KEY_LOOK_AT);
     movie_track_init(&node->tracks.events, MOVIE_KEY_EVENT);
     if (hooks) node->hooks = *hooks;
     node->scale.x = node->scale.y = node->scale.z = 1.0f;
@@ -20,10 +22,71 @@ void movie_entity_node_init(MovieEntityNode *node, const MovieEntityNodeHooks *h
     node->visible = true;
     node->time = 0.0f;
     node->last_event_key = -1;
+    node->look_at_allow_additional = true;
+    node->look_at_bone_set = MOVIE_LOOK_AT_HEAD_EYES;
+}
+
+static void clear_look_at(MovieEntityNode *node) {
+    node->look_at_target[0] = '\0';
+    node->look_at_entity = 0u;
+    node->look_at_allow_additional = true;
+    node->look_at_bone_set = MOVIE_LOOK_AT_HEAD_EYES;
 }
 
 void movie_entity_node_reset(MovieEntityNode *node) {
-    if (node) node->last_event_key = -1;
+    if (!node) return;
+    node->last_event_key = -1;
+    clear_look_at(node);
+}
+
+void movie_entity_node_activate(MovieEntityNode *node) {
+    if (node) clear_look_at(node);
+}
+
+/* SelectLookIKBlends */
+static void look_ik_blends(MovieLookAtBoneSet set, f32 blends[5]) {
+    static const f32 kEyes[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    static const f32 kSpine[5] = {0.04f, 0.06f, 0.08f, 0.15f, 0.60f};
+    static const f32 kHead[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.60f};
+    const f32 *src = set == MOVIE_LOOK_AT_EYES ? kEyes
+                     : set == MOVIE_LOOK_AT_SPINE_HEAD_EYES ? kSpine
+                                                            : kHead;
+    memcpy(blends, src, 5u * sizeof(f32));
+}
+
+/* AnimateLookAt */
+static void animate_look_at(MovieEntityNode *node, f32 time) {
+    MovieKey key;
+    u32 entity = 0u;
+    bool allow = true;
+    MovieLookAtBoneSet set = MOVIE_LOOK_AT_HEAD_EYES;
+    const i32 index = movie_track_active_key(&node->tracks.look_at, time, &key);
+    if (index >= 0) {
+        allow = key.u.look_at.allow_additional_transforms;
+        set = (MovieLookAtBoneSet)key.u.look_at.bone_set;
+        if ((node->look_at_target[0] && !node->look_at_entity) ||
+            strcmp(key.u.look_at.selection, node->look_at_target) != 0) {
+            snprintf(node->look_at_target, sizeof(node->look_at_target), "%s",
+                     key.u.look_at.selection);
+            entity = node->look_at_hooks.find_entity
+                         ? node->look_at_hooks.find_entity(node->look_at_hooks.user,
+                                                           key.u.look_at.selection)
+                         : 0u;
+        } else {
+            entity = node->look_at_entity;
+        }
+    } else {
+        node->look_at_target[0] = '\0';
+    }
+    node->look_at_entity = entity;
+    node->look_at_allow_additional = allow;
+    node->look_at_bone_set = set;
+    if (node->look_at_hooks.look_at) {
+        f32 blends[5];
+        look_ik_blends(node->look_at_bone_set, blends);
+        node->look_at_hooks.look_at(node->look_at_hooks.user, node->look_at_entity,
+                                    node->look_at_allow_additional, blends);
+    }
 }
 
 /* Vec3 operator== in the reference is exact. */
@@ -143,6 +206,10 @@ void movie_entity_node_animate(MovieEntityNode *node, f32 time, bool resetting) 
             node->last_event_key = index;
             if (index >= 0 && node->hooks.event) node->hooks.event(node->hooks.user, &key);
         }
+    }
+    if (node->tracks.has_look_at && movie_track_key_count(&node->tracks.look_at) > 0u &&
+        !resetting) {
+        animate_look_at(node, time);
     }
     if (node->tracks.has_visible && movie_track_key_count(&node->tracks.visible) > 0u &&
         !resetting) {
