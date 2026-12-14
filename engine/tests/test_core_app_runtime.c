@@ -3734,13 +3734,13 @@ TEST(cut_scene_no_triggers_drops_the_area_enter) {
     ASSERT_EQ(posts, 0u);
 }
 
-/* NO_PLAYER (0x20) on a cut scene makes the AI ignore the controlled actor:
- * the reference BeginCutScene HidePlayer(true) sets ai_ignoreplayer 1, and
- * CAIActor::IsHostile then returns false for AIOBJECT_PLAYER, which the
+/* The controlled-actor flag (0x20) on a cut scene makes the AI ignore the
+ * controlled actor: the reference BeginCutScene hides it and sets the AI
+ * ignore CVar, so CAIActor::IsHostile returns false for it, which the
  * perception pass checks before line of sight. The Chaser starts chasing
  * only once it sees the User, so for the 1 s cut scene it stays where the
  * level put it, then sees the User and chases. */
-TEST(cut_scene_no_player_hides_the_user_from_the_chaser) {
+TEST(cut_scene_controlled_actor_flag_hides_the_user_from_the_chaser) {
     static const char hidden[] =
         "<Sequence Flags=\"40\" StartTime=\"0\" EndTime=\"1\"><Nodes/></Sequence>";
     static const char plain[] =
@@ -4219,7 +4219,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(scenario_movie_play_and_stop_control_the_sequence);
     RUN_TEST(cut_scene_no_ai_stops_the_chaser_while_it_plays);
     RUN_TEST(cut_scene_no_triggers_drops_the_area_enter);
-    RUN_TEST(cut_scene_no_player_hides_the_user_from_the_chaser);
+    RUN_TEST(cut_scene_controlled_actor_flag_hides_the_user_from_the_chaser);
     RUN_TEST(revived_chaser_returns_to_its_spawn);
     RUN_TEST(level_users_invalid_entries_are_dropped_and_not_recorded);
     RUN_TEST(level_users_replay_requires_network_off);
