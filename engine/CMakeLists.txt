@@ -10100,6 +10100,12 @@ endif()
     add_test(NAME test_movie_spline COMMAND test_movie_spline)
     set_tests_properties(test_movie_spline PROPERTIES LABELS "headless;movie")
 
+    add_executable(test_movie_track tests/test_movie_track.c src/movie/movie_track.c)
+    target_include_directories(test_movie_track PRIVATE ${TEST_INCLUDE_DIRS})
+    target_link_libraries(test_movie_track PRIVATE m)
+    add_test(NAME test_movie_track COMMAND test_movie_track)
+    set_tests_properties(test_movie_track PROPERTIES LABELS "headless;movie")
+
     add_executable(test_anim_pose_authority tests/test_anim_pose_authority.c
         src/animation/animation.c src/math/math.c src/core/log.c)
     target_include_directories(test_anim_pose_authority PRIVATE ${TEST_INCLUDE_DIRS})

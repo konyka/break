@@ -65,11 +65,23 @@ Break 的做法：新模块 `engine/src/movie/movie_spline.{h,c}`，C11、固定
 
 尚未做：参考还有 `TCBAngleAxisSpline`（相对角轴输入，超过 2π 的 `CreateSquadRev`），只在旧数据中使用，后续按需移植。
 
-## 5. 后续步骤（依赖顺序）
+## 5. 第四步：离散轨道（2026-12-14 交付）
 
-1. 离散轨道：布尔、事件、控制台、Goto、选择（`BoolTrack`、`EventTrack`、`ConsoleTrack`、`GotoTrack`、`SelectTrack`）。
-2. 节点与序列：`CAnimNode`、`CAnimSequence` 的时间推进、播放范围、循环标志。
-3. 实体与相机节点把值写到 Break 实体和相机；`CMovieSystem` 的播放、暂停、停止。
-4. XML 序列加载，接入 core_app。
+参考的离散轨道都基于 `TAnimTrack<KeyType>`（`AnimTrack.h`）：键按需排序（`CheckValid`），活动键由有状态的 `GetActiveKey` 求出。Break 的 `engine/src/movie/movie_track.{h,c}` 用一个 `MovieTrack` 加键种类（布尔、离散浮点、事件、控制台、选择）承载，键的字符串长度与参考一致（事件 64、控制台 64、选择 128）。移植的行为：
+
+- `GetActiveKey`：无键时 `m_currKey = -1`；LOOP 或 CYCLE 时时间按“末键时间 + 末键时长”`fmod` 回绕（时长来自 `GetKeyInfo`，只有选择轨道有），回绕后比上次时间小记为发生回绕；早于首键时，若刚回绕则活动键为末键，否则 −1；先从当前键向后找，找不到再从头找。初值 `m_currKey = 0`、`m_lastTime = -1`。
+- `CBoolTrack::GetValue`：无键为真，之后每个不晚于时间的键翻转一次（偶数个为真）。
+- `CGototTrack`：默认值 −1；值为最后一个不晚于时间的键；`SetKeyAtTime` 在 0.01 内更新已有键并保留 flags，否则新增。
+- 事件、控制台、选择轨道没有自己的求值，由节点通过 `GetActiveKey` 读取，留到节点一步。
+
+与参考的差异：排序稳定；满、非有限时间、未以 0 结尾的字符串返回失败且不改状态（参考 `strncpy` 截断或越界断言）。
+
+测试 `test_movie_track` 5/5：活动键与乱序排序、向后查找从头重找、删除；LOOP 回绕与回绕后保持末键、选择键时长延长循环；布尔翻转；Goto 默认值、保持与 0.01 合并保留 flags；非法输入。变异 8 项全部判红：回绕后保持末键的分支、选择键时长、布尔奇偶、不排序、Goto 不保留 flags、Goto 合并精度、不从头重找、不更新上次时间。ASan+UBSan 5/5。
+
+## 6. 后续步骤（依赖顺序）
+
+1. 节点与序列：`CAnimNode`、`CAnimSequence` 的时间推进、播放范围、循环标志。
+2. 实体与相机节点把值写到 Break 实体和相机；`CMovieSystem` 的播放、暂停、停止。
+3. XML 序列加载，接入 core_app。
 
 每一步交付时在本文档追加实际的测试与变异结果。
