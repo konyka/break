@@ -925,13 +925,14 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
         }
         remote_config.host = remote_host;
         remote_config.level_users = net_config.level_users;
+        remote_config.world_client_view = net_config.world_client_view;
         if (net_poll_option_seen || net_config.poll_ms != 0u ||
             net_config.bind || net_config.tls_cert || net_config.tls_key ||
             net_config.keyring_file || net_config.enroll_codes_file ||
             net_config.port_file || net_config.voice_relay ||
             net_config.aspect_replication || net_config.combat ||
             net_config.world_reliable_publish || net_config.prediction ||
-            net_config.prediction_anonymous || net_config.world_client_view ||
+            net_config.prediction_anonymous ||
             net_config.prediction_interest_same_group ||
             net_config.interest_cull_fixed_objects ||
             net_config.identity_directory_file || net_config.identity_directory_shared_file ||
@@ -1005,7 +1006,7 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
     if (net_config.prediction_anonymous &&
         (!net_config.world_replication || !net_config.prediction))
         return cli_error("--prediction-anonymous requires --world-replication and --prediction");
-    if (net_config.world_client_view &&
+    if (net_config.world_client_view && !remote_endpoint &&
         (!net_config.world_replication || !net_config.prediction))
         return cli_error("--world-client-view requires --world-replication and --prediction");
     if (net_config.level_users && !remote_endpoint &&

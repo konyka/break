@@ -1265,6 +1265,18 @@ static BreakRuntimeError remote_world_initialize(CoreAppRemoteClient *client,
         world_register_component(presentation, level_user_schemas[i].id,
                                  level_user_schemas[i].size);
     }
+    /* --world-client-view servers add the client view (component 19). */
+    if (client->config.level_users && client->config.world_client_view) {
+        BreakComponentSchema schema;
+        memset(&schema, 0, sizeof(schema));
+        schema.component_id = 19u;
+        schema.version = 1u;
+        schema.size = (u32)sizeof(u32);
+        schema.alignment = (u32)_Alignof(u32);
+        schema.flags = BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES;
+        if (break_schema_register(registry, &schema) != BREAK_SCHEMA_OK) goto failed;
+        world_register_component(presentation, 19u, (u32)sizeof(u32));
+    }
     memset(&config, 0, sizeof(config));
     config.schemas = registry;
     config.protocol_version = 1u;

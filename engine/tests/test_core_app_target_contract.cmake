@@ -594,6 +594,14 @@ if(NETWORK_ENABLED AND NETWORK_TRANSPORT)
         expect_last_error(remote_conflict_${remote_conflict}
             "--connect conflicts with server-only options")
     endforeach()
+    # --world-client-view is accepted by the client too: it writes its own
+    # slot's view. Parsing passes; only the connection to port 1 fails.
+    set(ENV{CORE_APP_CONTRACT_PSK}
+        "0f1e2d3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeeff0")
+    expect_runtime_failed(remote_client_view ${remote_cli_valid} --level-users
+        --world-client-view)
+    unset(ENV{CORE_APP_CONTRACT_PSK})
+    file(REMOVE "${CONTRACT_BUILD_ROOT}/remote.trace")
     foreach(remote_poll_ms IN ITEMS 0 2)
         expect_exit(remote_conflict_poll_${remote_poll_ms} 2 ${remote_cli_valid}
             --net-poll-ms ${remote_poll_ms})

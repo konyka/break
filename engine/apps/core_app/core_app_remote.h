@@ -28,6 +28,9 @@ typedef struct CoreAppRemoteConfig {
      * prediction slot components, and with a scenario the client sends one
      * movement input (BRPI) per new snapshot tick for its level user. */
     bool level_users;
+    /* --world-client-view: also register component 19 and send this
+     * client's view yaw for its own prediction slot (needs level_users). */
+    bool world_client_view;
 } CoreAppRemoteConfig;
 
 typedef struct CoreAppRemoteStats {

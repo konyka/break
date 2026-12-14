@@ -719,4 +719,6 @@ core_app 的接线见 `docs/design/core_app_integration.md` 2026-11-27「可靠�
 
 实现细节：入站 id 映射在连接打开时直接采用服务端的槽实体句柄（对端重建收到的 full 时保持服务端句柄），不再在测试中按需创建实体。
 
-仍未完成：生产客户端（`core_app --connect`）发送视角；更多可委托组件。
+生产客户端第 1 步（2026-12-14）：`core_app --connect --level-users --world-client-view` 被接受（此前作为服务端专用选项拒绝），`CoreAppRemoteConfig.world_client_view` 为真时客户端 World 注册组件 19，因此能应用这种服务端的 World（手工两进程运行：客户端退出 0，entities=10）。合同测试 `remote_client_view` 先 RED 后 GREEN；合同/remote/命名相关 45/45。
+
+仍未完成：生产客户端写入自己槽的组件 19 并发送（任务拆分见 `docs/superpowers/specs/2026-12-14-core-app-authority-merge-design.md` §8 第 2–4 步）；更多可委托组件。
