@@ -88,7 +88,7 @@ Break 的做法：新模块 `engine/src/movie/movie_spline.{h,c}`，C11、固定
 - `AbortSequence`：NO_ABORT 拒绝；`leave_time` 时不播最后一帧也不 Deactivate。
 - `SetPlayingTime`：NO_SEEK 忽略，否则跳转并让下一帧为单帧；与参考一样总返回 false。`GetPlayingTime` 不在播放时为 −1。
 
-不在本步：过场开始/结束时对玩家输入与 HUD 的控制（`BeginCutScene`/`EndCutScene`），`ca_eyes_procedural` CVar 的切换，帧时间去重（`dt == 0` 且帧时间未变时跳过），这些依赖宿主，留到接入 core_app 时。
+不在本步：过场开始/结束时对用户输入与 HUD 的控制（`BeginCutScene`/`EndCutScene`），`ca_eyes_procedural` CVar 的切换，帧时间去重（`dt == 0` 且帧时间未变时跳过），这些依赖宿主，留到接入 core_app 时。
 
 测试 `test_movie_player` 7/7（用回调日志比对调用顺序与时间）：推进顺序与到终点停止、LOOP/CONSTANT 与显式起止、tracked、三种停止行为与两种 abort、NO_ABORT、暂停与跳转（含 NO_SEEK）、`mov_NoCutscenes` 的拒绝与跳出循环、满与非法输入。变异 10 项全部判红：先推进后取时间、回绕到序列范围而非播放起点、tracked 也停止、超终点仍播放、停止帧时间、abort 的 leave_time、NO_SEEK、`break` 改 `continue`、单帧不清除、暂停不生效。ASan+UBSan 7/7。
 
