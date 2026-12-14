@@ -773,6 +773,37 @@ TEST(view_yaw_accumulates_the_rotate_yaw_delta) {
     core_app_remote_input_destroy(input);
 }
 
+/* The view pitch integrates rotate_pitch like the yaw (0.00333 * 45 rad per
+ * unit) and is clamped to the reference standing limits, +-80 degrees
+ * (CPlayerRotation::GetStanceAngleLimits / ClampAngles). Mouse up (negative
+ * dy) looks up, a positive pitch. Radians out. */
+TEST(view_pitch_integrates_and_clamps_to_the_standing_limits) {
+    const char *path = CORE_APP_TEST_DATA_DIR "/core_app_remote_view_pitch.scenario";
+    CoreAppRemoteInput *input = core_app_remote_input_create(path, NULL);
+    CoreAppSnapshot snapshot;
+    const double limit = 80.0 * 3.14159265358979323846 / 180.0;
+    f64 pitch = 1.0;
+    ASSERT_NOT_NULL(input);
+    snapshot = snapshot_two_actors(1u, 1u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_view_pitch(input, &pitch), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(pitch == 0.0);
+    snapshot = snapshot_two_actors(1u, 2u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_view_pitch(input, &pitch), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(fabs(pitch - 2.0 * 0.00333 * 45.0) < 1e-9);
+    snapshot = snapshot_two_actors(1u, 4u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_view_pitch(input, &pitch), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(fabs(pitch - limit) < 1e-9);
+    snapshot = snapshot_two_actors(1u, 6u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_view_pitch(input, &pitch), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(fabs(pitch + limit) < 1e-9);
+    ASSERT_EQ(core_app_remote_input_view_pitch(NULL, &pitch), BREAK_RUNTIME_INVALID);
+    core_app_remote_input_destroy(input);
+}
+
 TEST(binding_override_changes_movement_and_cancels_mouse_fire) {
     const char *text = "version 1\nforward key x 0 1\nfire key f 0 1\n";
     InputBindings bindings;
@@ -1049,6 +1080,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(open_reports_invalid_input_files_without_oom);
     RUN_TEST(rotate_yaw_reads_the_mouse_x_delta);
     RUN_TEST(view_yaw_accumulates_the_rotate_yaw_delta);
+    RUN_TEST(view_pitch_integrates_and_clamps_to_the_standing_limits);
     RUN_TEST(binding_override_changes_movement_and_cancels_mouse_fire);
     RUN_TEST(fire_pressed_maps_exact_key_mouse_pad_and_ignores_other_kinds);
     RUN_TEST(production_fixture_and_explicit_binding_complete_one_fire);

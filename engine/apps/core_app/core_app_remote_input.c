@@ -28,9 +28,14 @@ struct CoreAppRemoteInput {
     bool enabled;
     bool has_snapshot;
     bool sequence_exhausted;
-    /* Local view yaw in radians, integrated once per scenario tick. */
+    /* Local view yaw and pitch in radians, integrated once per scenario
+     * tick. */
     f64 view_yaw;
+    f64 view_pitch;
 };
+
+/* The reference standing pitch limit, 80 degrees. */
+#define CORE_APP_REMOTE_VIEW_PITCH_LIMIT (80.0 * 3.14159265358979323846 / 180.0)
 
 /* The reference mouseSensitivity with the default cl_sensitivity (45). */
 #define CORE_APP_REMOTE_VIEW_YAW_SCALE (0.00333 * 45.0)
@@ -47,6 +52,13 @@ static BreakRuntimeError remote_input_integrate_yaw(CoreAppRemoteInput *input) {
     }
     input->view_yaw += (f64)values[CORE_APP_ACTION_ROTATE_YAW].delta *
                        CORE_APP_REMOTE_VIEW_YAW_SCALE;
+    input->view_pitch += (f64)values[CORE_APP_ACTION_ROTATE_PITCH].delta *
+                         CORE_APP_REMOTE_VIEW_YAW_SCALE;
+    if (input->view_pitch > CORE_APP_REMOTE_VIEW_PITCH_LIMIT) {
+        input->view_pitch = CORE_APP_REMOTE_VIEW_PITCH_LIMIT;
+    } else if (input->view_pitch < -CORE_APP_REMOTE_VIEW_PITCH_LIMIT) {
+        input->view_pitch = -CORE_APP_REMOTE_VIEW_PITCH_LIMIT;
+    }
     return BREAK_RUNTIME_OK;
 }
 
@@ -436,6 +448,14 @@ BreakRuntimeError core_app_remote_input_view_yaw(const CoreAppRemoteInput *input
     /* round to 1/65536 turn, then wrap modulo 2^32 */
     units = fmod(input->view_yaw / (2.0 * 3.14159265358979323846) * 65536.0, 4294967296.0);
     *out_yaw = (u32)(u64)(i64)llround(units);
+    return BREAK_RUNTIME_OK;
+}
+
+BreakRuntimeError core_app_remote_input_view_pitch(const CoreAppRemoteInput *input,
+                                                   f64 *out_pitch) {
+    if (out_pitch) *out_pitch = 0.0;
+    if (!input || !out_pitch) return BREAK_RUNTIME_INVALID;
+    *out_pitch = input->view_pitch;
     return BREAK_RUNTIME_OK;
 }
 
