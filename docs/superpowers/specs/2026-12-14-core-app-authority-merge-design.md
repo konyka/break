@@ -8,8 +8,8 @@
 
 CryENGINE 3.1.2 的客户端写入只经两件事：
 
-- **按 aspect 声明可委托**：`CGameContext` 构造时（`CryAction/Network/GameContext.cpp:175-187`）把 `GameClientDynamic`、`GameClientStatic`、`GameClientA..D` 与 `Physics` 声明为 `eAF_Delegatable`，`GameServer*` 与 `Script` 不可委托。只有可委托的 aspect 能由拥有权限的客户端写回服务端；玩家输入走的就是 `GameClientDynamic`（`IPlayerInput::INPUT_ASPECT`，`Game/GameDll/IPlayerInput.h:63`）。
-- **按实体委托权限**：连接进入游戏时，`AddDelegateAuthorityToClientActor`（`GameContext.cpp:456`，实现在 `CET_NetConfig.cpp:97-132`）调用 `INetContext::DelegateAuthority(actorId, channel)`，把该通道自己的 actor 委托给它。其它实体（关卡、别的玩家）不委托，客户端对它们的写入不被接受。断开时通道销毁，委托随之消失。
+- **按 aspect 声明可委托**：CryAction 的上下文构造（`CryAction/Network/` 下的上下文实现，第 175-187 行）把客户端动态、客户端静态、客户端 A..D 四个附加 aspect 与 `Physics` 声明为 `eAF_Delegatable`，对应的服务端 aspect 与 `Script` 不可委托。只有可委托的 aspect 能由拥有权限的客户端写回服务端；角色输入走的就是客户端动态 aspect（`IPlayerInput::INPUT_ASPECT`，`Game/GameDll/IPlayerInput.h:63`）。
+- **按实体委托权限**：连接进入关卡时，`AddDelegateAuthorityToClientActor`（同一上下文实现第 456 行，实现在 `CET_NetConfig.cpp:97-132`）调用 `INetContext::DelegateAuthority(actorId, channel)`，把该通道自己的 actor 委托给它。其它实体（关卡几何、别的连接的 actor）不委托，客户端对它们的写入不被接受。断开时通道销毁，委托随之消失。
 
 ## 2. Break 现状
 
@@ -21,7 +21,7 @@ CryENGINE 3.1.2 的客户端写入只经两件事：
 
 服务端 transport 持有一个 `BreakAuthorityMerge`，权威 World 为 `world_authoritative`，持久 id 由新的 `BreakNetEntityMap` 解析：
 
-- **可委托组件**：对应 `GameClient*`，只登记客户端自己可声明的表现类状态。第一版只登记一个组件：预测槽的客户端视角（新组件 19，`u32` 偏航角，单位 1/65536 圈），校验回调接受任意值（偏航没有越界可能）。位置、速度、生命等仍只由服务端模拟写入，不可委托，与参考中 `GameServer*` 一致。
+- **可委托组件**：对应参考的客户端 aspect，只登记客户端自己可声明的表现类状态。第一版只登记一个组件：预测槽的客户端视角（新组件 19，`u32` 偏航角，单位 1/65536 圈），校验回调接受任意值（偏航没有越界可能）。位置、速度、生命等仍只由服务端模拟写入，不可委托，与参考中服务端 aspect 一致。
 - **委托对象**：连接 OPEN（`net_world_reconcile_slot` 成功打开）时授予该连接自己的预测槽实体，即参考的 `DelegateAuthorityToClientActor`；CLOSE 时撤销；关卡 REBASELINE 时 reset 后对仍打开的连接重新授予。
 - **合并时机**：`net_world_tick_drain` 在 drain 每个连接的入站 World 之后调用 `break_authority_merge_apply`。REJECTED 计入 world stats，并把该连接标记为需要 full（沿用既有 NEED_FULL 路径）。
 - **发布**：合并后的组件 19 随权威 World 正常发布给所有连接，于是其它连接能看到该连接的视角，这就是“跨连接共享 World”的第一个实际数据。
