@@ -17,7 +17,9 @@ typedef enum CoreAppAudioCommandKind {
     CORE_APP_AUDIO_STOP = 4,
     /* Device mode only: switch the playback device to device_name ("" is
      * the default). Carries no generation. */
-    CORE_APP_AUDIO_SWITCH_DEVICE = 5
+    CORE_APP_AUDIO_SWITCH_DEVICE = 5,
+    /* Sets the world volume (volume); carries no generation or sound. */
+    CORE_APP_AUDIO_WORLD_VOLUME = 6
 } CoreAppAudioCommandKind;
 
 #define CORE_APP_AUDIO_DEVICE_NAME_CAPACITY 128u
@@ -45,6 +47,7 @@ typedef struct CoreAppAudioCommand {
     CoreAppAudioCommandKind kind;
     CoreAppAudioSound sound;
     u32 source;
+    f32 volume;
     char device_name[CORE_APP_AUDIO_DEVICE_NAME_CAPACITY];
 } CoreAppAudioCommand;
 
@@ -183,6 +186,13 @@ BreakRuntimeError core_app_audio_enqueue_sound(CoreAppAudio *audio,
  * nothing is queued then. The result of the switch itself is traced as
  * event=audio_device and counted, and never fails the drain. */
 BreakRuntimeError core_app_audio_request_device(CoreAppAudio *audio, const char *device_name);
+/* Queues the world volume in [0, 1], the reference movie fade-out volume
+ * (CSoundSystem::SetMovieFadeoutVolume) that scales every sound the level
+ * plays: on a device the drain sets the master fader, so sources already
+ * playing change too; record mode traces it as kind=world_volume. INVALID
+ * for a value outside [0, 1], OVERLOAD when the queue is full, CLOSED after
+ * stop_admission; nothing is queued then. */
+BreakRuntimeError core_app_audio_set_world_volume(CoreAppAudio *audio, f32 volume);
 BreakRuntimeError core_app_audio_drain_record(CoreAppAudio *audio, u32 budget);
 BreakRuntimeError core_app_audio_drain_null(CoreAppAudio *audio, u32 budget);
 /* Device mode: each command becomes the matching AudioSystem call. INVALID

@@ -2252,6 +2252,40 @@ TEST(audio_device_drain_drives_the_audio_system) {
     fclose(trace);
 }
 
+/* The movie fade-out volume (the reference CSoundSystem::SetMovieFadeoutVolume,
+ * which every non-movie sound's CalcSoundVolume multiplies in): on a device
+ * it is the master fader, so a source already playing is muted too; record
+ * mode traces it in queue order. */
+TEST(audio_world_volume_sets_the_master_fader) {
+    CoreAppAudio audio;
+    FILE *trace = audio_trace_open();
+    char text[8192];
+    ASSERT_NOT_NULL(trace);
+    AudioSystem *system = audio_system_create_ex(AUDIO_BACKEND_FAKE);
+    ASSERT_NOT_NULL(system);
+    ASSERT_EQ(core_app_audio_start_system(&audio, trace, system, CORE_APP_SOURCE_ASSET_DIR),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_audio_enqueue(&audio, CORE_APP_AUDIO_PLAY_3D, 4u), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_audio_set_world_volume(&audio, 0.0f), BREAK_RUNTIME_OK);
+    ASSERT_FLOAT_EQ(audio_bus_gain(system, AUDIO_BUS_MASTER), 1.0f, 1e-6);
+    ASSERT_EQ(core_app_audio_drain_device(&audio, CORE_APP_AUDIO_QUEUE_CAPACITY),
+              BREAK_RUNTIME_OK);
+    ASSERT_FLOAT_EQ(audio_bus_gain(system, AUDIO_BUS_MASTER), 0.0f, 1e-6);
+    ASSERT_EQ(core_app_audio_set_world_volume(&audio, 1.0f), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_audio_drain_device(&audio, CORE_APP_AUDIO_QUEUE_CAPACITY),
+              BREAK_RUNTIME_OK);
+    ASSERT_FLOAT_EQ(audio_bus_gain(system, AUDIO_BUS_MASTER), 1.0f, 1e-6);
+    ASSERT_EQ(core_app_audio_set_world_volume(&audio, -1.0f), BREAK_RUNTIME_INVALID);
+    ASSERT_EQ(core_app_audio_set_world_volume(&audio, 2.0f), BREAK_RUNTIME_INVALID);
+    ASSERT_EQ(core_app_audio_set_world_volume(NULL, 1.0f), BREAK_RUNTIME_INVALID);
+    audio_shutdown(&audio);
+    audio_trace_read(trace, text, sizeof(text));
+    ASSERT_NOT_NULL(strstr(text, "event=audio kind=world_volume sequence=2 volume=0\n"));
+    ASSERT_NOT_NULL(strstr(text, "event=audio kind=world_volume sequence=3 volume=1\n"));
+    ASSERT_EQ(core_app_audio_set_world_volume(&audio, 1.0f), BREAK_RUNTIME_CLOSED);
+    fclose(trace);
+}
+
 /* When every slot is taken a new PLAY_3D reuses one; the source it displaces
  * must be stopped, not leaked on the device. */
 TEST(audio_device_slot_reuse_stops_the_displaced_source) {
@@ -3734,6 +3768,115 @@ TEST(cut_scene_no_triggers_drops_the_area_enter) {
     ASSERT_EQ(posts, 0u);
 }
 
+/* The world-sound flag (0x200) on a cut scene: the reference BeginCutScene
+ * sets the movie fade-out volume to 0 and EndCutScene sets it back to 1. The
+ * 1 s cut scene mutes the world in its first tick and restores it in the
+ * tick it stops playing; a plain cut scene, and the flag on a sequence that
+ * is not a cut scene, never change the volume. */
+static void movie_volume_run(const char *movie_text, char *out, usize capacity,
+                             BreakRuntimeError *out_result, int *out_exit_code) {
+    static const char scenario_text[] =
+        "core-app-scenario 1\n"
+        "seed 12648430\n"
+        "fixed-dt-ns 16666667\n"
+        "1 level\n"
+        "100 quit\n";
+    char scenario_path[512];
+    char trace_path[512];
+    char movie_path[512];
+    char line[1024];
+    FILE *file;
+    CoreAppConfig config;
+    usize used = 0u;
+    out[0] = '\0';
+    memset(&config, 0, sizeof(config));
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_movie_volume_scenario");
+    test_tmp(trace_path, sizeof(trace_path), "core_app_movie_volume_trace");
+    test_tmp(movie_path, sizeof(movie_path), "core_app_movie_volume_xml");
+    file = fopen(scenario_path, "wb");
+    if (!file) return;
+    (void)fputs(scenario_text, file);
+    (void)fclose(file);
+    file = fopen(movie_path, "wb");
+    if (!file) return;
+    (void)fputs(movie_text, file);
+    (void)fclose(file);
+    config.render_mode = CORE_APP_RENDER_RECORD;
+    config.audio_mode = CORE_APP_AUDIO_RECORD;
+    config.fixed_step = true;
+    config.asset_root = CORE_APP_SOURCE_ASSET_DIR;
+    config.scenario_path = scenario_path;
+    config.trace_path = trace_path;
+    config.movie_path = movie_path;
+    *out_result = core_app_run(&config, out_exit_code);
+    file = fopen(trace_path, "rb");
+    if (file) {
+        while (fgets(line, (int)sizeof(line), file)) {
+            const char *volume = strstr(line, "kind=world_volume ");
+            const char *movie = strstr(line, "event=movie tick=");
+            unsigned tick = 0u, playing = 0u;
+            int written;
+            if (volume) {
+                written = snprintf(out + used, capacity - used, "%s", strstr(volume, "volume="));
+            } else if (movie &&
+                       sscanf(movie, "event=movie tick=%u playing=%u", &tick, &playing) == 2) {
+                written = snprintf(out + used, capacity - used, "tick=%u playing=%u\n", tick,
+                                   playing);
+            } else {
+                continue;
+            }
+            if (written < 0 || (usize)written >= capacity - used) break;
+            used += (usize)written;
+        }
+        (void)fclose(file);
+    }
+    (void)remove(scenario_path);
+    (void)remove(trace_path);
+    (void)remove(movie_path);
+}
+
+TEST(cut_scene_no_world_sounds_mutes_the_world_while_it_plays) {
+    static const char muted[] =
+        "<Sequence Flags=\"520\" StartTime=\"0\" EndTime=\"1\"><Nodes/></Sequence>";
+    static const char plain[] =
+        "<Sequence Flags=\"8\" StartTime=\"0\" EndTime=\"1\"><Nodes/></Sequence>";
+    static const char loose[] =
+        "<Sequence Flags=\"512\" StartTime=\"0\" EndTime=\"1\"><Nodes/></Sequence>";
+    static char text[16384];
+    BreakRuntimeError result = BREAK_RUNTIME_FAILED;
+    int exit_code = -1;
+    const char *mute;
+    const char *restore;
+    movie_volume_run(muted, text, sizeof(text), &result, &exit_code);
+    ASSERT_EQ(result, BREAK_RUNTIME_OK);
+    ASSERT_EQ(exit_code, 0);
+    mute = strstr(text, "volume=0\n");
+    restore = strstr(text, "volume=1\n");
+    ASSERT_NOT_NULL(mute);
+    ASSERT_NOT_NULL(restore);
+    /* The audio queue drains at the end of the tick, after the movie line:
+     * muted in the first movie tick, restored in the tick the sequence
+     * stops playing. */
+    ASSERT_TRUE(strncmp(text, "tick=1 playing=1\nvolume=0\ntick=2 ",
+                        strlen("tick=1 playing=1\nvolume=0\ntick=2 ")) == 0);
+    {
+        const char *stopped = strstr(text, "playing=0\n");
+        ASSERT_NOT_NULL(stopped);
+        ASSERT_TRUE(strstr(text, "playing=1\n") < stopped);
+        ASSERT_TRUE(strncmp(stopped, "playing=0\nvolume=1\n",
+                            strlen("playing=0\nvolume=1\n")) == 0);
+        ASSERT_TRUE(strstr(stopped, "playing=1\n") == NULL);
+    }
+    ASSERT_TRUE((strstr(mute + 1, "volume=0\n")) == NULL);
+    ASSERT_TRUE((strstr(restore + 1, "volume=")) == NULL);
+    movie_volume_run(plain, text, sizeof(text), &result, &exit_code);
+    ASSERT_EQ(result, BREAK_RUNTIME_OK);
+    ASSERT_TRUE((strstr(text, "volume=")) == NULL);
+    movie_volume_run(loose, text, sizeof(text), &result, &exit_code);
+    ASSERT_EQ(result, BREAK_RUNTIME_OK);
+    ASSERT_TRUE((strstr(text, "volume=")) == NULL);
+}
+
 /* The controlled-actor flag (0x20) on a cut scene makes the AI ignore the
  * controlled actor: the reference BeginCutScene hides it and sets the AI
  * ignore CVar, so CAIActor::IsHostile returns false for it, which the
@@ -4261,6 +4404,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(audio_device_mode_rejects_an_unknown_device_name);
     RUN_TEST(audio_device_mode_named_null_device_is_unavailable);
     RUN_TEST(audio_device_drain_drives_the_audio_system);
+    RUN_TEST(audio_world_volume_sets_the_master_fader);
     RUN_TEST(audio_device_slot_reuse_stops_the_displaced_source);
     RUN_TEST(audio_device_stale_stop_never_reaches_a_reclaimed_slot);
     RUN_TEST(audio_owner_thread_makes_every_device_call);
@@ -4290,6 +4434,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(scenario_movie_play_and_stop_control_the_sequence);
     RUN_TEST(cut_scene_no_ai_stops_the_chaser_while_it_plays);
     RUN_TEST(cut_scene_no_triggers_drops_the_area_enter);
+    RUN_TEST(cut_scene_no_world_sounds_mutes_the_world_while_it_plays);
     RUN_TEST(cut_scene_controlled_actor_flag_hides_the_user_from_the_chaser);
     RUN_TEST(cut_scene_controlled_actor_flag_hides_the_user_object);
     RUN_TEST(revived_chaser_returns_to_its_spawn);

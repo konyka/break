@@ -303,6 +303,8 @@ struct CoreApp {
     CoreAppMovie *movie;
     bool movie_started;
     bool movie_waits_for_play;
+    /* A cut scene with the world-sound flag set the world volume to 0. */
+    bool world_sounds_muted;
     const char *level_asset_root;
     u64 save_generation;
     u64 next_generation;
@@ -1461,6 +1463,19 @@ static i32 app_movie_flags(const CoreApp *app) {
     if (!app->movie) return 0;
     core_app_movie_stats(app->movie, &stats);
     return stats.cut_scene_flags;
+}
+
+/* The world-sound flag of a cut scene: the reference BeginCutScene sets the
+ * movie fade-out volume to 0 and EndCutScene sets it back to 1, so the
+ * world is muted from the tick the cut scene starts to the tick it ends. */
+static BreakRuntimeError app_sync_world_volume(CoreApp *app) {
+    const bool muted = (app_movie_flags(app) & MOVIE_SEQUENCE_NO_WORLD_SOUNDS) != 0;
+    BreakRuntimeError result;
+    if (muted == app->world_sounds_muted) return BREAK_RUNTIME_OK;
+    result = core_app_audio_set_world_volume(&app->audio, muted ? 0.0f : 1.0f);
+    if (result != BREAK_RUNTIME_OK) return result;
+    app->world_sounds_muted = muted;
+    return BREAK_RUNTIME_OK;
 }
 
 /* Plays the --movie sequence: starts on the first level tick, advances one
@@ -3356,6 +3371,7 @@ static BreakRuntimeError app_tick_level(CoreApp *app, u32 tick,
                                         const CoreAppInputFrame *frame) {
     CoreLevel *level = app->level;
     BreakRuntimeError result = app_start_movie(app);
+    if (result == BREAK_RUNTIME_OK) result = app_sync_world_volume(app);
     if (result != BREAK_RUNTIME_OK) return result;
     level->triggers_disabled = (app_movie_flags(app) & MOVIE_SEQUENCE_NO_TRIGGERS) != 0;
     level->ai_ignores_user = (app_movie_flags(app) & MOVIE_SEQUENCE_NO_CONTROLLED_ACTOR) != 0;
@@ -3408,6 +3424,7 @@ static BreakRuntimeError app_tick_level(CoreApp *app, u32 tick,
         result = app_tick_chaser(app, tick);
     }
     if (result == BREAK_RUNTIME_OK) result = app_tick_movie(app, tick);
+    if (result == BREAK_RUNTIME_OK) result = app_sync_world_volume(app);
     if (result != BREAK_RUNTIME_OK) return result;
     physics_step(level->physics, CORE_APP_FIXED_DT);
     {

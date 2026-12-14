@@ -187,6 +187,12 @@ Break 的做法：新模块 `engine/src/movie/movie_spline.{h,c}`，C11、固定
 
 补充：NO_TRIGGERS。参考 `es_DisableTriggers` 为真时，`CEntity::SendEvent`（`Entity.cpp:185`）对 `ProximityTrigger` 与 `AreaTrigger` 类实体丢弃 ENTERAREA/LEAVEAREA。core_app 每个关卡 tick 开始时按过场标志设置 `triggers_disabled`，区域回调对触发区域（`trigger_area`）的进入直接丢弃；Chaser 的视线区域属于 AI 感知，不是触发器实体，不受影响。测试 `cut_scene_no_triggers_drops_the_area_enter`（User 约在第 30 tick 走入触发区域；3 s 的 CUT_SCENE|NO_TRIGGERS 序列下 flow post 为 0 次，普通 CUT_SCENE 下为 1 次）先 RED 后 GREEN；变异“不丢弃”“判错位”判红；“视线区域也被丢弃”的变异未被现有测试抓到（该场景中视线区域的进入不改变可观测结果），记为未覆盖。
 
-尚未做：序列结束后把相机平滑交还、User 被序列放置时的输入屏蔽（参考 `BeginCutScene` 的 `NO_PLAYER`）、GPU 实拍核对相机切换（本步只在 record 模式验证）。
+补充：世界声音标志（参考 IAnimSequence 的 0x0200 位，Break 记为 `MOVIE_SEQUENCE_NO_WORLD_SOUNDS`）。参考 `BeginCutScene`（`ViewSystem.cpp:515`）对带该位的过场调用 `SetMovieFadeoutVolume(0)`，`EndCutScene`（`ViewSystem.cpp:602`）设回 1；`CSound::CalcSoundVolume`（`Sound.cpp:1332`）对所有不带 `FLAG_SOUND_MOVIE` 的声音乘上这个值，并在每次声音属性更新时重算，所以正在播放的声音也随之变化。core_app 新增音频命令 `CORE_APP_AUDIO_WORLD_VOLUME`（`core_app_audio_set_world_volume`，取值 [0, 1]，越界返回 INVALID）：device 模式下排空时设置主总线增益（`audio_bus_set_gain(AUDIO_BUS_MASTER)`，对已在播放的音源立即生效），record 模式写 `event=audio kind=world_volume sequence=N volume=V`。关卡 tick 开头（开始序列之后）和推进序列之后各同步一次：过场标志含该位时写 0，不含时写回 1，只在变化时入队。core_app 目前只有关卡声音（Chaser 与物品），没有带 `FLAG_SOUND_MOVIE` 的过场声音，所以主总线就是参考中被淡出的那部分。
+
+测试：`audio_world_volume_sets_the_master_fader`（FAKE 后端：排空前主总线仍为 1，排空后为 0，再设回 1；-1、2 与空指针返回 INVALID；停止接收后返回 CLOSED；trace 两行按队列序号）与 `cut_scene_no_world_sounds_mutes_the_world_while_it_plays`（Flags 520 = CUT_SCENE|世界声音的 1 s 序列：第 1 个 tick 写 volume=0，第一个 playing=0 的 tick 写 volume=1，各一次；Flags 8 与不带 CUT_SCENE 的 Flags 512 都不写）先因函数不存在编译失败为 RED，后 GREEN。测试初版把恢复写死在第 60 tick，实际第 60 tick 仍在播放、第 61 tick 才停止，改为按 `playing=0` 定位。变异 5 项判红：不看标志、恢复时也写 0、推进后不同步、排空不设主总线、上界不检查。另外首轮变异脚本用 `grep -q` 截断了链接输出，产生 0 字节的测试程序，结果作废并重做。ASan+UBSan 114/114。真实 CLI：`--audio record` 与 `--audio device`（PulseAudio）各跑一次，第 1 tick 写 volume=0，第 61 tick（playing=0）写 volume=1。
+
+参考中 `BeginCutScene` 的按键屏蔽与切换 ActionMap、暂停与恢复、重置屏幕特效都是注释掉的 TODO，参考引擎本身不执行，Break 也不实现。
+
+尚未做：序列结束后把相机平滑交还、GPU 实拍核对相机切换（本步只在 record 模式验证）。
 
 每一步交付时在本文档追加实际的测试与变异结果。

@@ -49,6 +49,7 @@ static const char *sound_kind_name(CoreAppAudioCommandKind kind) {
         case CORE_APP_AUDIO_POSITION: return "position";
         case CORE_APP_AUDIO_STOP: return "stop";
         case CORE_APP_AUDIO_SWITCH_DEVICE: return "audio_device";
+        case CORE_APP_AUDIO_WORLD_VOLUME: return "world_volume";
     }
     return "unknown";
 }
@@ -370,6 +371,35 @@ BreakRuntimeError core_app_audio_request_device(CoreAppAudio *audio, const char 
     return result;
 }
 
+static BreakRuntimeError sound_world_volume_locked(CoreAppAudio *audio, f32 volume) {
+    if (!audio->admission_open || !audio->producing || audio->queue_closed) {
+        return BREAK_RUNTIME_CLOSED;
+    }
+    if (audio->count >= CORE_APP_AUDIO_QUEUE_CAPACITY) {
+        audio->overloads++;
+        return BREAK_RUNTIME_OVERLOAD;
+    }
+    u32 tail = (audio->head + audio->count) % CORE_APP_AUDIO_QUEUE_CAPACITY;
+    CoreAppAudioCommand *command = &audio->commands[tail];
+    memset(command, 0, sizeof(*command));
+    command->kind = CORE_APP_AUDIO_WORLD_VOLUME;
+    command->sequence = audio->next_sequence++;
+    command->volume = volume;
+    audio->count++;
+    return BREAK_RUNTIME_OK;
+}
+
+BreakRuntimeError core_app_audio_set_world_volume(CoreAppAudio *audio, f32 volume) {
+    if (!audio || !(volume >= 0.0f && volume <= 1.0f)) return BREAK_RUNTIME_INVALID;
+    CoreAppAudioOwner *owner = audio->owner;
+    if (!owner) return sound_world_volume_locked(audio, volume);
+    platform_mutex_lock(&owner->mutex);
+    BreakRuntimeError result = sound_world_volume_locked(audio, volume);
+    if (result == BREAK_RUNTIME_OK) platform_cond_signal(&owner->work);
+    platform_mutex_unlock(&owner->mutex);
+    return result;
+}
+
 BreakRuntimeError core_app_audio_enqueue_at(CoreAppAudio *audio, CoreAppAudioCommandKind kind,
                                             u64 generation, Vec3 position) {
     CoreAppAudioSound sound = kind == CORE_APP_AUDIO_LISTENER ? CORE_APP_AUDIO_SOUND_NONE
@@ -537,6 +567,24 @@ static BreakRuntimeError sound_emit(CoreAppAudio *audio, const CoreAppAudioComma
                                     bool device) {
     if (command->kind == CORE_APP_AUDIO_SWITCH_DEVICE) {
         return device ? sound_switch_device(audio, command) : BREAK_RUNTIME_OK;
+    }
+    if (command->kind == CORE_APP_AUDIO_WORLD_VOLUME) {
+        if (device) {
+            if (sound_on_owner(audio)) {
+                audio->device_calls_on_owner++;
+            } else {
+                audio->device_calls_off_owner++;
+            }
+            audio_bus_set_gain(audio->system, AUDIO_BUS_MASTER, command->volume);
+        }
+        if (!audio->trace) return BREAK_RUNTIME_OK;
+        if (break_trace_core_app_fprintf(audio->trace,
+                    "COREAPPTRACE version=1 event=audio kind=world_volume sequence=%" PRIu64
+                    " volume=%g\n", command->sequence, (double)command->volume) < 0 ||
+            fflush(audio->trace) != 0) {
+            return BREAK_RUNTIME_FAILED;
+        }
+        return BREAK_RUNTIME_OK;
     }
     if (device) sound_apply_device(audio, command);
     if (!audio->trace) return BREAK_RUNTIME_OK;
