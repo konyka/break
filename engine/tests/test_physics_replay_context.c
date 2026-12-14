@@ -3,6 +3,7 @@
 #include <physics/physics_replay_context.h>
 #include <physics/character.h>
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -281,7 +282,7 @@ TEST(encode_failures_preserve_the_caller_buffer) {
     world->bodies[0].half_extent.e[0] = -1.0f;
     ASSERT_EQ(physics_replay_context_encode(world, 3u, 4u, 7u, out, sizeof(out)), 0u);
     world->bodies[0] = distinctive_body();
-    world->bodies[0].position.e[1] = 0.0f / 0.0f;
+    world->bodies[0].position.e[1] = (f32)NAN;
     ASSERT_EQ(physics_replay_context_encode(world, 3u, 4u, 7u, out, sizeof(out)), 0u);
     ASSERT_TRUE(memcmp(out, before, sizeof(out)) == 0);
     u64 fingerprint = 77u;

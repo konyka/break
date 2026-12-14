@@ -63,7 +63,7 @@ static bool valid_fire(const BreakCombatFireRequest *request) {
 static bool valid_event(const BreakCombatEvent *event) {
     if (!event || event->kind < BREAK_COMBAT_EVENT_SHOT ||
         event->kind > BREAK_COMBAT_EVENT_REVIVE || event->level_generation == 0u ||
-        event->event_id == 0u || (event->flags & (u16)~BREAK_COMBAT_EVENT_FLAG_HIT) != 0u ||
+        event->event_id == 0u || ((u32)event->flags & ~BREAK_COMBAT_EVENT_FLAG_HIT) != 0u ||
         event->source == 0u || !isfinite(event->hit_distance) || event->hit_distance < 0.0f ||
         !finite_vec3(event->hit_point)) {
         return false;
