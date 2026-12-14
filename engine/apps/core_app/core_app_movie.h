@@ -41,8 +41,11 @@ typedef struct CoreAppMovieStats {
 BreakRuntimeError core_app_movie_create(const void *bytes, usize size, CoreAppMovie **out,
                                         char *error, usize error_size);
 void core_app_movie_destroy(CoreAppMovie *movie);
-/* PlaySequence over the whole range. */
+/* PlaySequence over the whole range; StopSequence (the last frame at the
+ * range end, then the deactivate resets the nodes). Stopping a sequence that
+ * is not playing changes nothing. */
 BreakRuntimeError core_app_movie_play(CoreAppMovie *movie);
+BreakRuntimeError core_app_movie_stop(CoreAppMovie *movie);
 /* Update(dt). Actor positions the sequence sets are returned in
  * out_positions[actor] with out_moved[actor] true. */
 BreakRuntimeError core_app_movie_update(CoreAppMovie *movie, f32 dt,

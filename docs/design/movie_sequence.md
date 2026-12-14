@@ -179,6 +179,8 @@ Break 的做法：新模块 `engine/src/movie/movie_spline.{h,c}`，C11、固定
 
 测试 `test_core_app_runtime` 新用例 `movie_drives_the_chaser_and_the_camera`（先因配置字段不存在编译失败）：120 tick 场景加 1 s 序列，Chaser 在播放期间沿轨道移动且 z 保持 5，相机在播放期间为导演所选，结束后 `playing=0 camera=0`。变异：不调用推进（首次写法编译失败、重做后判红）、不写 Chaser 位置、不开始播放，均判红。真实 CLI 手工核对：带 `--movie` 的 50 tick 运行写出 49 行 `event=movie`，第 30 tick 起 `playing=0`；不存在的文件与未移植节点均被拒绝。
 
-尚未做：scenario 事件触发播放与停止、序列结束后把相机平滑交还、User 被序列放置时的输入屏蔽（参考 `BeginCutScene` 的 `NO_PLAYER`）、GPU 实拍核对相机切换（本步只在 record 模式验证）。
+补充：scenario 事件 `movie-play`、`movie-stop`（无参数，序列由 `--movie` 给出）。scenario 里出现 `movie-play` 时序列不在关卡首个 tick 自动开始，而是在该 tick 开始（参考由触发器调用 `PlaySequence`）；`movie-stop` 调用 `StopSequence`（在终点播放最后一帧，随后停用重置节点，导演节点清除相机）；正在播放时再次 `movie-play` 被忽略。没有 `--movie` 时这两个事件写一行 `event=movie_rejected reason=no_movie`。测试 `scenario_parses_movie_play_and_stop` 与 `scenario_movie_play_and_stop_control_the_sequence`（第 20 tick 开始、第 39 tick 是最后一个 playing=1 的 tick，其余 tick 相机为 0）先编译失败为 RED；三项变异（不推迟自动开始、stop 不调用、允许带参数）判红。
+
+尚未做：序列结束后把相机平滑交还、User 被序列放置时的输入屏蔽（参考 `BeginCutScene` 的 `NO_PLAYER`）、GPU 实拍核对相机切换（本步只在 record 模式验证）。
 
 每一步交付时在本文档追加实际的测试与变异结果。

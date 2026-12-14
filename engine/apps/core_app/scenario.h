@@ -31,7 +31,10 @@ typedef enum CoreAppScenarioKind {
     CORE_APP_SCENARIO_VOICE_CAPTURE_DEVICE,
     CORE_APP_SCENARIO_PAD_BUTTON,
     /* Relative mouse motion this tick: x = dx, y = dy (|d| <= 100000). */
-    CORE_APP_SCENARIO_MOUSE_MOVE
+    CORE_APP_SCENARIO_MOUSE_MOVE,
+    /* Start / stop the --movie sequence (PlaySequence / StopSequence). */
+    CORE_APP_SCENARIO_MOVIE_PLAY,
+    CORE_APP_SCENARIO_MOVIE_STOP
 } CoreAppScenarioKind;
 
 typedef enum CoreAppScenarioKeySource {

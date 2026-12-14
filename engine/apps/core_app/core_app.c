@@ -294,6 +294,7 @@ struct CoreApp {
     /* --movie: loaded at start, played from the first level tick. */
     CoreAppMovie *movie;
     bool movie_started;
+    bool movie_waits_for_play;
     const char *level_asset_root;
     u64 save_generation;
     u64 next_generation;
@@ -1440,7 +1441,9 @@ static BreakRuntimeError app_tick_movie(CoreApp *app, u32 tick) {
     CoreAppMovieStats stats;
     BreakRuntimeError result;
     if (!app->movie) return BREAK_RUNTIME_OK;
-    if (!app->movie_started) {
+    /* A scenario with movie-play starts it there instead of on the first
+     * level tick. */
+    if (!app->movie_started && !app->movie_waits_for_play) {
         result = core_app_movie_play(app->movie);
         if (result != BREAK_RUNTIME_OK) return result;
         app->movie_started = true;
@@ -3197,6 +3200,8 @@ static bool app_scenario_supported(const CoreAppScenario *scenario, bool has_che
         case CORE_APP_SCENARIO_AUDIO_DEVICE:
         case CORE_APP_SCENARIO_VOICE_CAPTURE_DEVICE:
         case CORE_APP_SCENARIO_QUIT:
+        case CORE_APP_SCENARIO_MOVIE_PLAY:
+        case CORE_APP_SCENARIO_MOVIE_STOP:
             break;
         default:
             return false;
@@ -3682,6 +3687,11 @@ BreakRuntimeError core_app_run(const CoreAppConfig *config, int *out_exit_code) 
         result = core_app_movie_create(movie_bytes, movie_size, &app->movie, movie_error,
                                        sizeof(movie_error));
         free(movie_bytes);
+        for (u32 e = 0u; e < app->scenario.event_count; ++e) {
+            if (app->scenario.events[e].kind == CORE_APP_SCENARIO_MOVIE_PLAY) {
+                app->movie_waits_for_play = true;
+            }
+        }
         if (result != BREAK_RUNTIME_OK) {
             fprintf(stderr, "core_app: --movie %s: %s\n", config->movie_path, movie_error);
             goto finished;
@@ -3897,6 +3907,22 @@ BreakRuntimeError core_app_run(const CoreAppConfig *config, int *out_exit_code) 
                 }
             } else if (event->kind == CORE_APP_SCENARIO_VOICE_CAPTURE_DEVICE) {
                 result = app_voice_request_capture(app, tick, event->path);
+                if (result != BREAK_RUNTIME_OK) goto finished;
+            } else if (event->kind == CORE_APP_SCENARIO_MOVIE_PLAY ||
+                       event->kind == CORE_APP_SCENARIO_MOVIE_STOP) {
+                /* Without --movie there is nothing to play; the trace says so. */
+                if (!app->movie) {
+                    result = app_trace(app,
+                        "COREAPPTRACE version=1 event=movie_rejected tick=%u reason=no_movie\n",
+                        tick);
+                } else if (event->kind == CORE_APP_SCENARIO_MOVIE_PLAY) {
+                    app->movie_started = true;
+                    result = core_app_movie_play(app->movie);
+                    if (result == BREAK_RUNTIME_FAILED) result = BREAK_RUNTIME_OK;
+                } else {
+                    app->movie_started = true;
+                    result = core_app_movie_stop(app->movie);
+                }
                 if (result != BREAK_RUNTIME_OK) goto finished;
             } else if (event->kind == CORE_APP_SCENARIO_QUIT) {
                 quit = true;

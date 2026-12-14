@@ -345,6 +345,23 @@ TEST(scenario_parses_level_with_and_without_asset_root) {
     scenario_free(scenario);
 }
 
+/* movie-play and movie-stop take no argument (the sequence is --movie's). */
+TEST(scenario_parses_movie_play_and_stop) {
+    CoreAppScenario *scenario = scenario_new();
+    const char *text =
+        "core-app-scenario 1\nseed 1\nfixed-dt-ns 1\n"
+        "1 movie-play\n2 movie-stop\n3 quit\n";
+    const char *extra =
+        "core-app-scenario 1\nseed 1\nfixed-dt-ns 1\n1 movie-play intro\n2 quit\n";
+    ASSERT_NOT_NULL(scenario);
+    ASSERT_EQ(parse(text, scenario), CORE_APP_SCENARIO_OK);
+    ASSERT_EQ(scenario->event_count, 3u);
+    ASSERT_EQ(scenario->events[0].kind, CORE_APP_SCENARIO_MOVIE_PLAY);
+    ASSERT_EQ(scenario->events[1].kind, CORE_APP_SCENARIO_MOVIE_STOP);
+    ASSERT_EQ(parse(extra, scenario), CORE_APP_SCENARIO_INVALID);
+    scenario_free(scenario);
+}
+
 TEST(formal_scenarios_parse) {
     static const char *const names[] = {
         "deterministic.scenario", "load_unload.scenario", "rollback.scenario"
@@ -3500,6 +3517,83 @@ TEST(movie_drives_the_chaser_and_the_camera) {
     ASSERT_TRUE(xs[60] <= 3.0 + 1e-5);
 }
 
+/* With movie-play in the scenario the sequence does not start on the first
+ * level tick: it starts on that tick (the reference PlaySequence from a
+ * trigger), and movie-stop stops it (StopSequence: the last frame at the
+ * range end, then the director's reset drops its camera). */
+TEST(scenario_movie_play_and_stop_control_the_sequence) {
+    static const char scenario_text[] =
+        "core-app-scenario 1\n"
+        "seed 12648430\n"
+        "fixed-dt-ns 16666667\n"
+        "1 level\n"
+        "20 movie-play\n"
+        "40 movie-stop\n"
+        "80 quit\n";
+    static const char movie_text[] =
+        "<Sequence StartTime=\"0\" EndTime=\"5\"><Nodes>"
+        "<Node Id=\"2\" Type=\"3\" Name=\"shot\" Pos=\"1,4,-6\"/>"
+        "<Node Id=\"3\" Type=\"2\" Name=\"Director\">"
+        "<Track ParamId=\"6\" Type=\"9\"><Key time=\"0\" node=\"shot\"/></Track></Node>"
+        "</Nodes></Sequence>";
+    char scenario_path[512];
+    char trace_path[512];
+    char movie_path[512];
+    char line[1024];
+    FILE *file;
+    CoreAppConfig config;
+    BreakRuntimeError result;
+    int exit_code = -1;
+    u32 first_playing = 0u, last_playing = 0u, lines = 0u;
+    memset(&config, 0, sizeof(config));
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_movie_play_scenario");
+    test_tmp(trace_path, sizeof(trace_path), "core_app_movie_play_trace");
+    test_tmp(movie_path, sizeof(movie_path), "core_app_movie_play_xml");
+    file = fopen(scenario_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(scenario_text, file);
+    (void)fclose(file);
+    file = fopen(movie_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(movie_text, file);
+    (void)fclose(file);
+    config.render_mode = CORE_APP_RENDER_RECORD;
+    config.audio_mode = CORE_APP_AUDIO_RECORD;
+    config.fixed_step = true;
+    config.asset_root = CORE_APP_SOURCE_ASSET_DIR;
+    config.scenario_path = scenario_path;
+    config.trace_path = trace_path;
+    config.movie_path = movie_path;
+    result = core_app_run(&config, &exit_code);
+    ASSERT_EQ(result, BREAK_RUNTIME_OK);
+    ASSERT_EQ(exit_code, 0);
+    file = fopen(trace_path, "rb");
+    ASSERT_NOT_NULL(file);
+    while (fgets(line, (int)sizeof(line), file)) {
+        unsigned tick = 0u, playing = 0u, camera = 0u;
+        const char *m = strstr(line, "event=movie ");
+        if (!m || sscanf(m, "event=movie tick=%u playing=%u camera=%u", &tick, &playing,
+                         &camera) != 3) {
+            continue;
+        }
+        lines++;
+        if (playing) {
+            if (first_playing == 0u) first_playing = tick;
+            last_playing = tick;
+            ASSERT_TRUE(camera != 0u);
+        } else {
+            ASSERT_EQ(camera, 0u);
+        }
+    }
+    (void)fclose(file);
+    (void)remove(scenario_path);
+    (void)remove(trace_path);
+    (void)remove(movie_path);
+    ASSERT_TRUE(lines > 70u);
+    ASSERT_EQ(first_playing, 20u);
+    ASSERT_EQ(last_playing, 39u);
+}
+
 /* The reference rules revive moves the actor to a spawn point. A Chaser that
  * comes back to life returns to its level spawn on the next tick and
  * starts chasing again from there. */
@@ -3872,6 +3966,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(scenario_rejects_event_after_quit_without_partial_events);
     RUN_TEST(scenario_rejects_tick_beyond_limit_without_partial_events);
     RUN_TEST(scenario_parses_level_with_and_without_asset_root);
+    RUN_TEST(scenario_parses_movie_play_and_stop);
     RUN_TEST(formal_scenarios_parse);
     RUN_TEST(scenario_mouse_move_reaches_the_frame_delta);
     RUN_TEST(scenario_mouse_and_pad_button_reach_input_state);
@@ -3953,6 +4048,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(dead_chaser_stops_chasing);
     RUN_TEST(occupancy_steering_keeps_the_chaser_off_the_user);
     RUN_TEST(movie_drives_the_chaser_and_the_camera);
+    RUN_TEST(scenario_movie_play_and_stop_control_the_sequence);
     RUN_TEST(revived_chaser_returns_to_its_spawn);
     RUN_TEST(level_users_invalid_entries_are_dropped_and_not_recorded);
     RUN_TEST(level_users_replay_requires_network_off);

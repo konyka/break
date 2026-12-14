@@ -314,6 +314,10 @@ CoreAppScenarioStatus core_app_scenario_parse(const char *text, usize size,
             if (*rest == ' ' && !device_name(event.path, rest + 1)) goto invalid;
             if (*rest != '\0' && *rest != ' ') goto invalid;
             event.kind = CORE_APP_SCENARIO_VOICE_CAPTURE_DEVICE;
+        } else if (strcmp(command, "movie-play") == 0 && count == 1) {
+            event.kind = CORE_APP_SCENARIO_MOVIE_PLAY;
+        } else if (strcmp(command, "movie-stop") == 0 && count == 1) {
+            event.kind = CORE_APP_SCENARIO_MOVIE_STOP;
         } else if (strcmp(command, "quit") == 0 && count == 1) {
             event.kind = CORE_APP_SCENARIO_QUIT;
             parsed.has_quit = true;

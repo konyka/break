@@ -143,6 +143,14 @@ BreakRuntimeError core_app_movie_play(CoreAppMovie *movie) {
                : BREAK_RUNTIME_FAILED;
 }
 
+BreakRuntimeError core_app_movie_stop(CoreAppMovie *movie) {
+    if (!movie) return BREAK_RUNTIME_INVALID;
+    (void)movie_playback_stop(&movie->playback, 1u);
+    movie->stats.playing = movie_playback_is_playing(&movie->playback, 1u);
+    movie->stats.camera_entity = movie->camera.camera_entity;
+    return BREAK_RUNTIME_OK;
+}
+
 BreakRuntimeError core_app_movie_update(CoreAppMovie *movie, f32 dt,
                                         Vec3 out_positions[3], bool out_moved[3]) {
     static const CoreAppMovieActor kActors[3] = {CORE_APP_MOVIE_ACTOR_NONE,
