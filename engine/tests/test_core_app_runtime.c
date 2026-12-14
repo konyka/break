@@ -3663,6 +3663,77 @@ TEST(cut_scene_no_ai_stops_the_chaser_while_it_plays) {
     ASSERT_TRUE(cut_x[95] != cut_x[65] || cut_z[95] != cut_z[65]);
 }
 
+static u32 movie_trigger_run(const char *movie_text, BreakRuntimeError *out_result,
+                             int *out_exit_code) {
+    static const char scenario_text[] =
+        "core-app-scenario 1\n"
+        "seed 12648430\n"
+        "fixed-dt-ns 16666667\n"
+        "1 level\n"
+        "1 key w 1\n"
+        "181 quit\n";
+    char scenario_path[512];
+    char trace_path[512];
+    char movie_path[512];
+    char line[1024];
+    FILE *file;
+    CoreAppConfig config;
+    u32 posts = 0u;
+    memset(&config, 0, sizeof(config));
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_movie_trigger_scenario");
+    test_tmp(trace_path, sizeof(trace_path), "core_app_movie_trigger_trace");
+    test_tmp(movie_path, sizeof(movie_path), "core_app_movie_trigger_xml");
+    file = fopen(scenario_path, "wb");
+    if (!file) return 0u;
+    (void)fputs(scenario_text, file);
+    (void)fclose(file);
+    file = fopen(movie_path, "wb");
+    if (!file) return 0u;
+    (void)fputs(movie_text, file);
+    (void)fclose(file);
+    config.render_mode = CORE_APP_RENDER_RECORD;
+    config.audio_mode = CORE_APP_AUDIO_RECORD;
+    config.fixed_step = true;
+    config.asset_root = CORE_APP_SOURCE_ASSET_DIR;
+    config.scenario_path = scenario_path;
+    config.trace_path = trace_path;
+    config.movie_path = movie_path;
+    *out_result = core_app_run(&config, out_exit_code);
+    file = fopen(trace_path, "rb");
+    if (file) {
+        while (fgets(line, (int)sizeof(line), file)) {
+            if (strstr(line, "event=flow kind=post key=1001 ")) posts++;
+        }
+        (void)fclose(file);
+    }
+    (void)remove(scenario_path);
+    (void)remove(trace_path);
+    (void)remove(movie_path);
+    return posts;
+}
+
+/* NO_TRIGGERS (0x1000) on a cut scene drops the area enter events while it
+ * plays (the reference es_DisableTriggers makes CEntity::SendEvent swallow
+ * ENTERAREA / LEAVEAREA for area triggers). The User walks into the trigger
+ * area at about tick 30, so a 3 s cut scene swallows that enter and the
+ * flow post it causes; a plain cut scene keeps it. */
+TEST(cut_scene_no_triggers_drops_the_area_enter) {
+    static const char swallow[] =
+        "<Sequence Flags=\"4104\" StartTime=\"0\" EndTime=\"3\"><Nodes/></Sequence>";
+    static const char keep[] =
+        "<Sequence Flags=\"8\" StartTime=\"0\" EndTime=\"3\"><Nodes/></Sequence>";
+    BreakRuntimeError result = BREAK_RUNTIME_FAILED;
+    int exit_code = -1;
+    u32 posts = movie_trigger_run(keep, &result, &exit_code);
+    ASSERT_EQ(result, BREAK_RUNTIME_OK);
+    ASSERT_EQ(exit_code, 0);
+    ASSERT_EQ(posts, 1u);
+    posts = movie_trigger_run(swallow, &result, &exit_code);
+    ASSERT_EQ(result, BREAK_RUNTIME_OK);
+    ASSERT_EQ(exit_code, 0);
+    ASSERT_EQ(posts, 0u);
+}
+
 /* The reference rules revive moves the actor to a spawn point. A Chaser that
  * comes back to life returns to its level spawn on the next tick and
  * starts chasing again from there. */
@@ -4119,6 +4190,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(movie_drives_the_chaser_and_the_camera);
     RUN_TEST(scenario_movie_play_and_stop_control_the_sequence);
     RUN_TEST(cut_scene_no_ai_stops_the_chaser_while_it_plays);
+    RUN_TEST(cut_scene_no_triggers_drops_the_area_enter);
     RUN_TEST(revived_chaser_returns_to_its_spawn);
     RUN_TEST(level_users_invalid_entries_are_dropped_and_not_recorded);
     RUN_TEST(level_users_replay_requires_network_off);

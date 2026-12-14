@@ -118,6 +118,9 @@ typedef struct CoreLevel {
     Entity chaser;
     u32 user_items;
     u32 trigger_area;
+    /* A cut scene with NO_TRIGGERS is playing: area enters are dropped
+     * (the reference es_DisableTriggers). Set by app_tick_level each tick. */
+    bool triggers_disabled;
     u32 pending_area_enters;
     u32 dropped_area_enters;
     bool sound_live;
@@ -1088,6 +1091,7 @@ static void app_area_event(u32 area_id, Entity entity, BreakKernelAreaEvent even
         return;
     }
     if (area_id != level->trigger_area) return;
+    if (level->triggers_disabled) return;
     if (level->pending_area_enters < CORE_APP_MAX_PENDING_AREA_ENTERS) {
         level->pending_area_enters++;
     } else {
@@ -3328,6 +3332,7 @@ static BreakRuntimeError app_tick_level(CoreApp *app, u32 tick,
                                         const CoreAppInputFrame *frame) {
     CoreLevel *level = app->level;
     BreakRuntimeError result;
+    level->triggers_disabled = (app_movie_flags(app) & MOVIE_SEQUENCE_NO_TRIGGERS) != 0;
     break_kernel_tick(level->actor_runtime, CORE_APP_FIXED_DT);
     BreakFlowError flow = break_flow_runtime_tick(level->flow);
     if (flow != BREAK_FLOW_OK) {
