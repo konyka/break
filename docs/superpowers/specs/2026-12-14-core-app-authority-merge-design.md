@@ -46,7 +46,7 @@ CryENGINE 3.1.2 的客户端写入只经两件事：
 
 参考的鼠标视角（`Game/GameDll/PlayerInput.cpp`）：
 
-- 动作 `rotateyaw`（鼠标 x，`GameActions.actions:14`）由 `OnActionRotateYaw`（第 1040 行）处理：`m_deltaRotation.z -= value`，即鼠标向右移动使偏航减小。手柄 `xi_rotateyaw`（第 1453 行）经 `MapControllerValue` 映射，并有 0.003 的死区。
+- 动作 `rotateyaw`（鼠标 x，在 `Game/GameDll` 的动作声明表第 14 行）由 `OnActionRotateYaw`（第 1040 行）处理：`m_deltaRotation.z -= value`，即鼠标向右移动使偏航减小。手柄 `xi_rotateyaw`（第 1453 行）经 `MapControllerValue` 映射，并有 0.003 的死区。
 - 每帧把累积的增量乘以 `mouseSensitivity = 0.00333 * max(0.01, cl_sensitivity)`（第 581、612 行），`cl_sensitivity` 默认 45（CVar 注册在 `Game/GameDll` 的 CVar 表第 100 行），结果以弧度加到视角上，然后清零增量。
 
 Break 的对应做法：
