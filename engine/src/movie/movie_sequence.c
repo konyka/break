@@ -62,6 +62,7 @@ static void node_animate(MovieNodeRef *ref, f32 time, f32 frame_time, bool singl
         break;
     case MOVIE_NODE_CAMERA:
         movie_camera_node_animate((MovieCameraNode *)ref->node, time, resetting);
+        movie_camera_node_animate_focus((MovieCameraNode *)ref->node, time, single_frame);
         (void)movie_camera_node_animate_shake((MovieCameraNode *)ref->node, time, frame_time,
                                               single_frame);
         break;

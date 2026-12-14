@@ -378,6 +378,55 @@ TEST(the_camera_shake_track_shakes_the_sequence_view) {
     }
 }
 
+/* The movie camera's depth of field track sets the post effect values
+ * core_app keeps (its renderer has no depth of field pass), and its
+ * FocusEntity track names a node of the sequence. */
+TEST(the_movie_camera_sets_depth_of_field_and_focus) {
+    static const char text[] =
+        "<Sequence StartTime=\"0\" EndTime=\"2\"><Nodes>"
+        "<Node Id=\"1\" Type=\"1\" Name=\"Chaser\"/>"
+        "<Node Id=\"3\" Type=\"3\" Name=\"shot\" Pos=\"10,3,20\">"
+        "<Track ParamId=\"30\" Type=\"20\"><NewSubTrack defaultValue=\"0,8\"/>"
+        "<NewSubTrack defaultValue=\"0,2\"/><NewSubTrack defaultValue=\"0,0.5\"/></Track>"
+        "<Track ParamId=\"100\" Type=\"9\"><Key time=\"0.5\" node=\"Chaser\"/></Track></Node>"
+        "<Node Id=\"5\" Type=\"3\" Name=\"plain\" Pos=\"0,0,0\"/>"
+        "<Node Id=\"4\" Type=\"2\" Name=\"Director\">"
+        " <Track ParamId=\"6\" Type=\"9\"><Key time=\"0\" node=\"shot\"/>"
+        "<Key time=\"1\" node=\"plain\"/></Track></Node>"
+        "</Nodes></Sequence>";
+    CoreAppMovie *movie = load(text);
+    CoreAppMovieStats stats;
+    Vec3 pos[3];
+    bool moved[3];
+    ASSERT_NOT_NULL(movie);
+    ASSERT_EQ(core_app_movie_play(movie), BREAK_RUNTIME_OK);
+    /* time 0: the camera node animates before the director picks it */
+    ASSERT_EQ(core_app_movie_update(movie, 0.25f, pos, moved), BREAK_RUNTIME_OK);
+    core_app_movie_stats(movie, &stats);
+    ASSERT_FALSE(stats.dof_active);
+    ASSERT_EQ(stats.camera_entity, 2u);
+    /* time 0.25: it is the movie camera now */
+    ASSERT_EQ(core_app_movie_update(movie, 0.25f, pos, moved), BREAK_RUNTIME_OK);
+    core_app_movie_stats(movie, &stats);
+    ASSERT_TRUE(stats.dof_active);
+    ASSERT_FLOAT_EQ(stats.dof_focus_distance, 8.0f, 0.0);
+    ASSERT_FLOAT_EQ(stats.dof_focus_range, 2.0f, 0.0);
+    ASSERT_FLOAT_EQ(stats.dof_blur_amount, 0.5f, 0.0);
+    ASSERT_EQ(stats.focus_entity, 0u);
+    /* time 0.5: the focus key names the Chaser node (entity 1) */
+    ASSERT_EQ(core_app_movie_update(movie, 0.5f, pos, moved), BREAK_RUNTIME_OK);
+    core_app_movie_stats(movie, &stats);
+    ASSERT_EQ(stats.focus_entity, 1u);
+    /* time 1: the director picks the plain camera; time 1.5: the plain
+     * camera has no depth of field track and sets Dof_Active 0 */
+    ASSERT_EQ(core_app_movie_update(movie, 0.5f, pos, moved), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_movie_update(movie, 0.25f, pos, moved), BREAK_RUNTIME_OK);
+    core_app_movie_stats(movie, &stats);
+    ASSERT_FALSE(stats.dof_active);
+    ASSERT_EQ(stats.focus_entity, 0u);
+    core_app_movie_destroy(movie);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(the_movie_drives_the_named_actors_and_its_camera);
     RUN_TEST(the_camera_is_dropped_when_the_sequence_ends);
@@ -389,4 +438,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(a_cut_scene_removes_its_camera_view_when_it_ends);
     RUN_TEST(the_view_is_handed_back_when_the_sequence_runs_out);
     RUN_TEST(the_camera_shake_track_shakes_the_sequence_view);
+    RUN_TEST(the_movie_camera_sets_depth_of_field_and_focus);
 TEST_MAIN_END()

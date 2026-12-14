@@ -278,6 +278,15 @@ core_app 尚未调用视图震屏：参考里触发它的是流图节点（`Flow
 - `test_core_app_movie` 新增 1 项（10/10）：带 Shake 轨道的序列相机视图前向逐帧变化，两次运行逐位相同；去掉 core_app 的接线后判红。
 - 变异 25 项全部判红（不置换、不归一化、线性权重、同一梯度、浮点比例、相位偏移、时间偏移、推进不乘乘数、从不推进、噪声振幅与频率不按乘数缩放、不保存 prevTime、单帧也转动、乘数为 0 的震动也执行、不查实体、忽略实体角度、乘数变化不算动画、节点旋转不更新、轨道取时间 0、序列不传单帧、序列传动画时间、两个属性不读、不置轨道标志、子轨道数检查放宽）。其中“从不推进”“乘数为 0 的震动也执行”“轨道取时间 0”首轮未被抓到，补了 `the_phase_advances_with_each_frames_multiplier` 后判红；另有两项首轮变异文本不能编译，重写后判红。ASan+UBSan 下五个相关测试全部通过，GPU 用例 `test_core_app_movie_gpu_*` 仍通过。
 
-未移植：相机节点的景深轨道与焦点实体（`APARAM_DEPTH_OF_FIELD`、`APARAM_FOCUS_ENTITY`）、Shake 轨道以外的 `SHAKEAMP*`/`SHAKEFREQ*`/`SHAKENOISE`/`SHAKEWORKING` 参数轨道（参考只在 `SetParamValue` 中处理，不是独立轨道）。
+未移植：Shake 轨道以外的 `SHAKEAMP*`/`SHAKEFREQ*`/`SHAKENOISE`/`SHAKEWORKING` 参数轨道（参考只在 `SetParamValue` 中处理，不是独立轨道）。
+
+## 20. 第十九步：相机节点的景深轨道与焦点实体（2026-12-15 交付）
+
+参考 `CAnimCameraNode::Animate` 的其余两条轨道：
+- 景深轨道 `APARAM_DEPTH_OF_FIELD`（ParamId 30，类型 `ATRACK_DEPTH_OF_FIELD` 20，三个子轨道：对焦距离、对焦范围、模糊量）。节点的实体是电影相机时，有该轨道就调用 `SetPostEffectParam("Dof_Active", 1)` 并写入 `Dof_FocusDistance`、`Dof_FocusRange`、`Dof_BlurAmount` 在当前时间的值；没有该轨道就写 `Dof_Active` 为 0（参考注释：没有景深轨道的相机不做景深）。不是电影相机时不写。节点保存本帧的值（`m_fDOF`），XML 属性 `DepthOfField` 读入它。Break 用节点上的 `post_effect` 回调代替 `p3DEngine->SetPostEffectParam`。
+- 焦点实体轨道 `APARAM_FOCUS_ENTITY`（相机节点的 `APARAM_USER`，即 ParamId 100，选择轨道）：当前有效键变化时（单帧时只认恰好落在当前时间的键）按名字找实体，空名或找不到时为 0；`Reset` 把上一个键清回 -1。参考随后只有一条“`SetCameraFocus` 不支持”的断言，没有其它效果，Break 同样只记录焦点实体。
+- core_app：相机节点的 `post_effect` 写入 `CoreAppMovieStats` 的 `dof_active`、`dof_focus_distance`、`dof_focus_range`、`dof_blur_amount`，当前电影相机的焦点实体写入 `focus_entity`（序列内节点的 id）。core_app 的渲染没有景深通道（景深只在 `main.c` 的旧渲染路径里），所以这些值目前到此为止，不影响画面。
+
+测试（先因字段不存在编译失败或断言失败为 RED）：`test_movie_camera_node` 12/12（是电影相机时的四个后处理参数及其按时间插值的值，没有轨道时只写 0，不是相机时不写；焦点键按时间、单帧只认恰好的键、复位、空名与未知名清零）；`test_movie_xml` 6/6（两条轨道与 `DepthOfField` 属性读入，子轨道不是 3 个、实体节点上的两条轨道被拒绝）；`test_movie_sequence` 7/7（序列推进焦点轨道，停止时复位）；`test_core_app_movie` 11/11（第二次推进时相机已被导演选中才写景深，焦点在 0.5 s 指向 Chaser 节点，换到无景深轨道的相机后 `dof_active` 为 0）。变异 17 项全部判红，其中“模糊量取时间 0”“焦点不先清零”首轮未被抓到，补了按时间变化的模糊量与空名键后判红；“单帧也换焦点”首轮变异文本不能编译，重写后判红。ASan+UBSan 下四个测试全部通过。
 
 每一步交付时在本文档追加实际的测试与变异结果。

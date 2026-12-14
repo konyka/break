@@ -41,6 +41,22 @@ typedef struct MovieCameraNode {
     f32 prev_time; /* m_prevTime */
     /* The system noise generator (GetNoiseGen); no shake without it. */
     const MovieNoise *noise;
+    /* The depth of field track (APARAM_DEPTH_OF_FIELD): focus distance,
+     * focus range, blur amount; dof_value is m_fDOF. */
+    MovieFloatTrack dof[3];
+    bool has_dof;
+    MovieVec3 dof_value;
+    /* SetPostEffectParam(name, value); none set when NULL. */
+    void (*post_effect)(void *user, const char *name, f32 value);
+    void *post_effect_user;
+    /* The FocusEntity select track and the entity it picked
+     * (m_focusEntityId, FindEntityByName; 0 = none). */
+    MovieTrack focus;
+    bool has_focus;
+    i32 last_focus_key;
+    u32 focus_entity;
+    u32 (*find_entity)(void *user, const char *name);
+    void *find_entity_user;
 } MovieCameraNode;
 
 void movie_camera_node_init(MovieCameraNode *node, const char *name, u32 entity_id,
@@ -48,11 +64,13 @@ void movie_camera_node_init(MovieCameraNode *node, const char *name, u32 entity_
 /* CreateTrack(APARAM_FOV): the new track's default is the node's field of
  * view. */
 void movie_camera_node_create_fov_track(MovieCameraNode *node);
-/* CAnimCameraNode::Animate for the entity tracks and the field of view:
- * the field of view is the track's (or the node's when it has none); when
- * the node's entity is the movie camera the movie camera fov is set to it in
- * radians (a node with entity 0 has none and never is). The node keeps the
- * field of view. */
+/* CAnimCameraNode::Animate for the entity tracks, the field of view and
+ * the depth of field: the field of view is the track's (or the node's when
+ * it has none); when the node's entity is the movie camera the movie camera
+ * fov is set to it in radians (a node with entity 0 has none and never is),
+ * and Dof_Active is set to 1 with Dof_FocusDistance, Dof_FocusRange and
+ * Dof_BlurAmount from the depth of field track, or to 0 without one. The
+ * node keeps the field of view and the depth of field. */
 void movie_camera_node_animate(MovieCameraNode *node, f32 time, bool resetting);
 /* CreateTrack(APARAM_SHAKEMULT): each sub-track's default is the node's
  * multiplier. */
@@ -67,7 +85,14 @@ void movie_camera_node_create_shake_track(MovieCameraNode *node);
  * multiplier changed or the rotation was written: OnNodeAnimated). */
 bool movie_camera_node_animate_shake(MovieCameraNode *node, f32 time, f32 frame_time,
                                      bool single_frame);
+/* CAnimCameraNode::Reset: the entity node's reset, and the focus track's
+ * last key back to -1. */
 void movie_camera_node_reset(MovieCameraNode *node);
+/* The FocusEntity part of Animate: a new active key (on a single frame only
+ * one exactly at time) sets the focus entity by name, 0 for an empty or
+ * unknown name. The reference then only asserts that camera focus is not
+ * supported, so nothing more happens. */
+void movie_camera_node_animate_focus(MovieCameraNode *node, f32 time, bool single_frame);
 /* GetParamValue(APARAM_FOV): the track's value, else the node's. */
 f32 movie_camera_node_fov(MovieCameraNode *node, f32 time);
 /* A camera_fov callback for MovieSceneNodeHooks over nodes[0..count). */

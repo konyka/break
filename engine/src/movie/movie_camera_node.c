@@ -15,6 +15,9 @@ void movie_camera_node_init(MovieCameraNode *node, const char *name, u32 entity_
     node->fov_degrees = 60.0f;
     node->camera_params = camera_params;
     for (u32 i = 0u; i < 4u; ++i) movie_float_track_init(&node->shake_mult[i]);
+    for (u32 i = 0u; i < 3u; ++i) movie_float_track_init(&node->dof[i]);
+    movie_track_init(&node->focus, MOVIE_KEY_SELECT);
+    node->last_focus_key = -1;
     for (u32 i = 0u; i < MOVIE_CAMERA_SHAKE_COUNT; ++i) {
         node->shake[i].amplitude = (MovieVec3){1.0f, 1.0f, 1.0f};
         node->shake[i].frequency = (MovieVec3){1.0f, 1.0f, 1.0f};
@@ -180,18 +183,54 @@ f32 movie_camera_node_fov(MovieCameraNode *node, f32 time) {
 void movie_camera_node_animate(MovieCameraNode *node, f32 time, bool resetting) {
     f32 fov;
     if (!node || !isfinite(time)) return;
+    MovieVec3 dof = {0.0f, 0.0f, 0.0f};
     movie_entity_node_animate(&node->entity, time, resetting);
+    if (node->has_dof) {
+        (void)movie_float_track_get_value(&node->dof[0], time, &dof.x);
+        (void)movie_float_track_get_value(&node->dof[1], time, &dof.y);
+        (void)movie_float_track_get_value(&node->dof[2], time, &dof.z);
+    }
     fov = node->fov_degrees;
     if (node->has_fov) (void)movie_float_track_get_value(&node->fov, time, &fov);
     if (node->camera_params && node->entity_id != 0u &&
         node->camera_params->camera_entity == node->entity_id) {
         node->camera_params->fov = fov * (3.14159265358979323846f / 180.0f);
+        if (node->post_effect) {
+            void *u = node->post_effect_user;
+            if (node->has_dof) {
+                node->post_effect(u, "Dof_Active", 1.0f);
+                node->post_effect(u, "Dof_FocusDistance", dof.x);
+                node->post_effect(u, "Dof_FocusRange", dof.y);
+                node->post_effect(u, "Dof_BlurAmount", dof.z);
+            } else {
+                node->post_effect(u, "Dof_Active", 0.0f);
+            }
+        }
     }
     node->fov_degrees = fov;
+    node->dof_value = dof;
 }
 
 void movie_camera_node_reset(MovieCameraNode *node) {
-    if (node) movie_entity_node_reset(&node->entity);
+    if (!node) return;
+    movie_entity_node_reset(&node->entity);
+    node->last_focus_key = -1;
+}
+
+void movie_camera_node_animate_focus(MovieCameraNode *node, f32 time, bool single_frame) {
+    MovieKey key;
+    i32 index;
+    if (!node || !node->has_focus || !isfinite(time)) return;
+    memset(&key, 0, sizeof(key));
+    index = movie_track_active_key(&node->focus, time, &key);
+    if (index != node->last_focus_key && (!single_frame || key.time == time)) {
+        /* ApplyFocusKey */
+        node->focus_entity = 0u;
+        if (key.u.select.selection[0] && node->find_entity) {
+            node->focus_entity = node->find_entity(node->find_entity_user, key.u.select.selection);
+        }
+    }
+    node->last_focus_key = index;
 }
 
 bool movie_camera_node_set_fov(void *set, const char *name, f32 time, f32 *out_degrees) {

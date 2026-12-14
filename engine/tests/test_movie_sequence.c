@@ -293,6 +293,46 @@ TEST(the_sequence_drives_the_camera_shake_with_its_frame_time) {
     ASSERT_EQ(g_shake_sets, 2u);
 }
 
+static u32 find_target(void *user, const char *name) {
+    (void)user;
+    return strcmp(name, "target") == 0 ? 55u : 0u;
+}
+
+/* The sequence animates the camera node's focus track: a key reached while
+ * playing picks the entity; the reset at deactivate forgets the last key. */
+TEST(the_sequence_drives_the_camera_focus_track) {
+    static MovieSequence sequence;
+    static MovieCameraNode shot;
+    static MoviePlayback playback;
+    MovieSequence *list[1] = {&sequence};
+    MovieSequenceSet set = {list, 1u};
+    MoviePlaybackHooks hooks = movie_sequence_playback_hooks(&set);
+    MovieSequenceDesc desc;
+    MovieKey key;
+    movie_camera_node_init(&shot, "shot", 7u, NULL, NULL);
+    shot.find_entity = find_target;
+    shot.has_focus = true;
+    memset(&key, 0, sizeof(key));
+    key.time = 0.4f;
+    strcpy(key.u.select.selection, "target");
+    ASSERT_EQ(movie_track_add_key(&shot.focus, &key), 0);
+    movie_sequence_init(&sequence, 5u, 0, 0.0f, 1.0f);
+    ASSERT_TRUE(movie_sequence_add(&sequence, MOVIE_NODE_CAMERA, &shot));
+    movie_playback_init(&playback, &hooks);
+    desc = movie_sequence_desc(&sequence);
+    ASSERT_TRUE(movie_playback_play(&playback, &desc, false, NAN, NAN));
+    movie_playback_update(&playback, 0.25f);
+    ASSERT_EQ(shot.focus_entity, 0u);
+    movie_playback_update(&playback, 0.25f);
+    ASSERT_EQ(shot.focus_entity, 0u);
+    movie_playback_update(&playback, 0.25f);
+    ASSERT_EQ(shot.focus_entity, 55u);
+    ASSERT_EQ(shot.last_focus_key, 0);
+    movie_playback_update(&playback, 1.0f);
+    ASSERT_FALSE(movie_playback_is_playing(&playback, 5u));
+    ASSERT_EQ(shot.last_focus_key, -1);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(playback_moves_the_entity_along_the_track_and_stops_at_the_end);
     RUN_TEST(deactivate_resets_the_nodes);
@@ -300,4 +340,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(compute_time_range_and_remove);
     RUN_TEST(director_and_camera_nodes_play_in_one_sequence);
     RUN_TEST(the_sequence_drives_the_camera_shake_with_its_frame_time);
+    RUN_TEST(the_sequence_drives_the_camera_focus_track);
 TEST_MAIN_END()

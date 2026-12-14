@@ -51,6 +51,16 @@ typedef struct CoreAppMovieStats {
     u64 actor_writes;
     u32 camera_entity;
     bool playing;
+    /* The depth of field post effect the movie camera last set
+     * (Dof_Active, Dof_FocusDistance, Dof_FocusRange, Dof_BlurAmount);
+     * core_app's renderer has no depth of field pass, so this is where the
+     * values end. */
+    bool dof_active;
+    f32 dof_focus_distance;
+    f32 dof_focus_range;
+    f32 dof_blur_amount;
+    /* The movie camera's focus entity (its FocusEntity track), 0 = none. */
+    u32 focus_entity;
 } CoreAppMovieStats;
 
 /* Parses and loads the sequence in bytes; INVALID on malformed or unported

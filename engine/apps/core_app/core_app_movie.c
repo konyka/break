@@ -65,6 +65,15 @@ static void movie_get_transform(void *user, MovieVec3 *position, MovieQuat *rota
     *scale = movie->loaded.entities[i].scale;
 }
 
+/* SetPostEffectParam for the depth of field parameters. */
+static void movie_post_effect(void *user, const char *name, f32 value) {
+    CoreAppMovieStats *stats = &((CoreAppMovie *)user)->stats;
+    if (strcmp(name, "Dof_Active") == 0) stats->dof_active = value != 0.0f;
+    else if (strcmp(name, "Dof_FocusDistance") == 0) stats->dof_focus_distance = value;
+    else if (strcmp(name, "Dof_FocusRange") == 0) stats->dof_focus_range = value;
+    else if (strcmp(name, "Dof_BlurAmount") == 0) stats->dof_blur_amount = value;
+}
+
 static void movie_event(void *user, const MovieKey *key) {
     (void)key;
     ((CoreAppMovie *)user)->stats.events++;
@@ -140,7 +149,12 @@ BreakRuntimeError core_app_movie_create(const void *bytes, usize size, CoreAppMo
     break_xml_destroy(document);
     movie_noise_init(&movie->noise, 5489u);
     for (u32 i = 0u; i < movie->loaded.sequence.node_count; ++i) {
-        if (movie->loaded.kinds[i] == MOVIE_NODE_CAMERA) movie->loaded.cameras[i].noise = &movie->noise;
+        if (movie->loaded.kinds[i] != MOVIE_NODE_CAMERA) continue;
+        movie->loaded.cameras[i].noise = &movie->noise;
+        movie->loaded.cameras[i].post_effect = movie_post_effect;
+        movie->loaded.cameras[i].post_effect_user = movie;
+        movie->loaded.cameras[i].find_entity = movie_find_entity;
+        movie->loaded.cameras[i].find_entity_user = movie;
     }
     movie->sequence_list[0] = &movie->loaded.sequence;
     movie->sequence_set.sequences = movie->sequence_list;
@@ -189,6 +203,14 @@ static void refresh_stats(CoreAppMovie *movie) {
     }
     movie->stats.camera_entity = movie->camera.camera_entity;
     movie->stats.cut_scene_flags = cut_scene_flags(movie);
+    movie->stats.focus_entity = 0u;
+    for (u32 i = 0u; i < movie->loaded.sequence.node_count; ++i) {
+        const MovieCameraNode *camera = &movie->loaded.cameras[i];
+        if (movie->loaded.kinds[i] == MOVIE_NODE_CAMERA && camera->entity_id != 0u &&
+            camera->entity_id == movie->camera.camera_entity) {
+            movie->stats.focus_entity = camera->focus_entity;
+        }
+    }
 }
 
 BreakRuntimeError core_app_movie_play(CoreAppMovie *movie) {

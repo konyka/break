@@ -17,6 +17,8 @@
 #define PARAM_CONSOLE 17
 #define PARAM_FLOAT_1 19
 #define PARAM_SHAKEMULT 27
+#define PARAM_DEPTH_OF_FIELD 30
+#define PARAM_FOCUS_ENTITY 100 /* the camera node's APARAM_USER */
 #define TRACK_DEFAULT -1
 #define TRACK_BEZIER_FLOAT 4
 #define TRACK_POSITION_XYZ 5
@@ -26,6 +28,7 @@
 #define TRACK_SELECT 9
 #define TRACK_CONSOLE 13
 #define TRACK_CAMERASHAKE 19
+#define TRACK_DEPTH_OF_FIELD 20
 #define TRACK_GOTO 21
 
 typedef struct Loader {
@@ -113,8 +116,8 @@ static void load_entity_transform(const Loader *l, u32 xn, MovieEntityNode *node
     attr_vec3(l, xn, "Scale", &node->scale);
 }
 
-/* CAnimCameraNode::Serialize: FOV and the two shakes' parameters; both
- * phases are reset. */
+/* CAnimCameraNode::Serialize: FOV, the depth of field and the two shakes'
+ * parameters; both phases are reset. */
 static void load_camera_shake(const Loader *l, u32 xn, MovieCameraNode *camera) {
     static const char *const names[2][7] = {
         {"AmplitudeA", "AmplitudeAMult", "FrequencyA", "FrequencyAMult", "NoiseAAmpMult",
@@ -123,6 +126,7 @@ static void load_camera_shake(const Loader *l, u32 xn, MovieCameraNode *camera) 
          "NoiseBFreqMult", "TimeOffsetB"},
     };
     (void)attr_float(l, xn, "FOV", &camera->fov_degrees);
+    attr_vec3(l, xn, "DepthOfField", &camera->dof_value);
     for (u32 i = 0u; i < MOVIE_CAMERA_SHAKE_COUNT; ++i) {
         MovieCameraShake *s = &camera->shake[i];
         attr_vec3(l, xn, names[i][0], &s->amplitude);
@@ -304,6 +308,14 @@ static MovieXmlStatus load_entity_track(Loader *l, u32 track_node, i32 param, i3
         }
         return MOVIE_XML_OK;
     }
+    case PARAM_DEPTH_OF_FIELD:
+        if (!camera || type != TRACK_DEPTH_OF_FIELD) break;
+        camera->has_dof = true;
+        return load_compound(l, track_node, camera->dof);
+    case PARAM_FOCUS_ENTITY:
+        if (!camera || type != TRACK_SELECT) break;
+        camera->has_focus = true;
+        return load_key_track(l, track_node, &camera->focus, MOVIE_KEY_SELECT);
     case PARAM_FOV:
         if (!camera || type != TRACK_BEZIER_FLOAT) break;
         camera->has_fov = true;

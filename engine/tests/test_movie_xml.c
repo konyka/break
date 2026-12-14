@@ -292,10 +292,59 @@ TEST(camera_shake_track_and_attributes_load) {
     }
 }
 
+/* The camera node's depth of field track (ParamId 30, Type 20: focus
+ * distance, range, blur sub-tracks), its DepthOfField attribute and the
+ * FocusEntity select track (ParamId 100, Type 9). */
+TEST(camera_dof_and_focus_tracks_load) {
+    static MovieXmlSequence loaded;
+    static const char text[] =
+        "<Sequence EndTime=\"2\"><Nodes><Node Type=\"3\" Name=\"c\" DepthOfField=\"1,2,3\">"
+        "<Track ParamId=\"30\" Type=\"20\">"
+        "<NewSubTrack defaultValue=\"0,4\"/><NewSubTrack defaultValue=\"0,0.5\"/>"
+        "<NewSubTrack/></Track>"
+        "<Track ParamId=\"100\" Type=\"9\"><Key time=\"0.5\" node=\"target\"/></Track>"
+        "</Node></Nodes></Sequence>";
+    static const char *const bad[][2] = {
+        {"<Sequence><Nodes><Node Type=\"3\"><Track ParamId=\"30\" Type=\"20\">"
+         "<NewSubTrack/><NewSubTrack/></Track></Node></Nodes></Sequence>",
+         "compound track needs 3 sub-tracks"},
+        {"<Sequence><Nodes><Node Type=\"1\"><Track ParamId=\"30\" Type=\"20\">"
+         "<NewSubTrack/><NewSubTrack/><NewSubTrack/></Track></Node></Nodes></Sequence>",
+         "track ParamId 30 Type 20"},
+        {"<Sequence><Nodes><Node Type=\"1\"><Track ParamId=\"100\" Type=\"9\"/></Node></Nodes>"
+         "</Sequence>",
+         "track ParamId 100 Type 9"},
+    };
+    MovieKey key;
+    f32 v = -1.0f;
+    BreakXmlDocument *doc = parse(text);
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, NULL, &loaded), MOVIE_XML_OK);
+    break_xml_destroy(doc);
+    ASSERT_FLOAT_EQ(loaded.cameras[0].dof_value.y, 2.0f, 0.0);
+    ASSERT_TRUE(loaded.cameras[0].has_dof);
+    ASSERT_TRUE(movie_float_track_get_value(&loaded.cameras[0].dof[0], 1.0f, &v));
+    ASSERT_FLOAT_EQ(v, 4.0f, 0.0);
+    ASSERT_TRUE(movie_float_track_get_value(&loaded.cameras[0].dof[1], 1.0f, &v));
+    ASSERT_FLOAT_EQ(v, 0.5f, 0.0);
+    ASSERT_TRUE(loaded.cameras[0].has_focus);
+    ASSERT_EQ(movie_track_active_key(&loaded.cameras[0].focus, 1.0f, &key), 0);
+    ASSERT_STR_EQ(key.u.select.selection, "target");
+    for (u32 i = 0u; i < sizeof(bad) / sizeof(bad[0]); ++i) {
+        doc = parse(bad[i][0]);
+        ASSERT_NOT_NULL(doc);
+        ASSERT_TRUE(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, NULL, &loaded) !=
+                    MOVIE_XML_OK);
+        ASSERT_STR_EQ(loaded.error, bad[i][1]);
+        break_xml_destroy(doc);
+    }
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(a_reference_layout_sequence_loads_and_plays);
     RUN_TEST(unported_and_malformed_input_is_reported);
     RUN_TEST(saved_custom_tangents_are_kept);
     RUN_TEST(entity_node_reads_its_starting_transform);
     RUN_TEST(camera_shake_track_and_attributes_load);
+    RUN_TEST(camera_dof_and_focus_tracks_load);
 TEST_MAIN_END()

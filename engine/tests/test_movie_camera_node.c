@@ -315,6 +315,105 @@ TEST(the_phase_advances_with_each_frames_multiplier) {
     ASSERT_TRUE(cam.shake[1].reset_phase);
 }
 
+/* ---- depth of field (APARAM_DEPTH_OF_FIELD) and the focus entity ---- */
+
+typedef struct PostFx {
+    char names[16][24];
+    f32 values[16];
+    u32 count;
+} PostFx;
+
+static void record_post_effect(void *user, const char *name, f32 value) {
+    PostFx *fx = (PostFx *)user;
+    if (fx->count >= 16u) return;
+    snprintf(fx->names[fx->count], sizeof(fx->names[0]), "%s", name);
+    fx->values[fx->count] = value;
+    fx->count++;
+}
+
+static u32 focus_entity(void *user, const char *name) {
+    (void)user;
+    return strcmp(name, "target") == 0 ? 77u : 0u;
+}
+
+/* While the node's entity is the movie camera: with a DoF track (focus
+ * distance, range, blur) it sets Dof_Active 1 and the three values at the
+ * time; without one it sets Dof_Active 0. When it is not the camera it sets
+ * nothing. */
+TEST(the_dof_track_drives_the_post_effect_while_it_is_the_camera) {
+    static MovieCameraNode cam;
+    PostFx fx;
+    MovieCameraParams params = {5u, 0.0f, false};
+    memset(&fx, 0, sizeof(fx));
+    movie_camera_node_init(&cam, "c", 5u, NULL, &params);
+    cam.post_effect = record_post_effect;
+    cam.post_effect_user = &fx;
+    movie_camera_node_animate(&cam, 0.5f, false);
+    ASSERT_EQ(fx.count, 1u);
+    ASSERT_STR_EQ(fx.names[0], "Dof_Active");
+    ASSERT_FLOAT_EQ(fx.values[0], 0.0f, 0.0);
+    cam.has_dof = true;
+    ASSERT_TRUE(movie_float_track_set_value(&cam.dof[0], 0.0f, 2.0f, false));
+    ASSERT_TRUE(movie_float_track_set_value(&cam.dof[0], 1.0f, 6.0f, false));
+    ASSERT_TRUE(movie_float_track_set_value(&cam.dof[1], 0.0f, 1.5f, true));
+    ASSERT_TRUE(movie_float_track_set_value(&cam.dof[2], 0.0f, 0.25f, false));
+    ASSERT_TRUE(movie_float_track_set_value(&cam.dof[2], 1.0f, 0.75f, false));
+    fx.count = 0u;
+    movie_camera_node_animate(&cam, 1.0f, false);
+    ASSERT_EQ(fx.count, 4u);
+    ASSERT_STR_EQ(fx.names[0], "Dof_Active");
+    ASSERT_FLOAT_EQ(fx.values[0], 1.0f, 0.0);
+    ASSERT_STR_EQ(fx.names[1], "Dof_FocusDistance");
+    ASSERT_FLOAT_EQ(fx.values[1], 6.0f, 1e-6);
+    ASSERT_STR_EQ(fx.names[2], "Dof_FocusRange");
+    ASSERT_FLOAT_EQ(fx.values[2], 1.5f, 0.0);
+    ASSERT_STR_EQ(fx.names[3], "Dof_BlurAmount");
+    ASSERT_FLOAT_EQ(fx.values[3], 0.75f, 1e-6);
+    ASSERT_FLOAT_EQ(cam.dof_value.x, 6.0f, 1e-6);
+    params.camera_entity = 6u;
+    fx.count = 0u;
+    movie_camera_node_animate(&cam, 1.0f, false);
+    ASSERT_EQ(fx.count, 0u);
+}
+
+/* The FocusEntity select track (APARAM_FOCUS_ENTITY): a new active key
+ * looks its entity up by name (0 when none); on a single frame only a key
+ * exactly at the time applies; the reset forgets the last key. */
+TEST(the_focus_track_picks_the_focus_entity) {
+    static MovieCameraNode cam;
+    MovieKey key;
+    movie_camera_node_init(&cam, "c", 5u, NULL, NULL);
+    cam.find_entity = focus_entity;
+    cam.has_focus = true;
+    memset(&key, 0, sizeof(key));
+    key.time = 0.5f;
+    snprintf(key.u.select.selection, sizeof(key.u.select.selection), "target");
+    ASSERT_EQ(movie_track_add_key(&cam.focus, &key), 0);
+    key.time = 1.5f;
+    snprintf(key.u.select.selection, sizeof(key.u.select.selection), "nobody");
+    ASSERT_EQ(movie_track_add_key(&cam.focus, &key), 1);
+    movie_camera_node_animate_focus(&cam, 0.25f, false);
+    ASSERT_EQ(cam.focus_entity, 0u);
+    movie_camera_node_animate_focus(&cam, 0.75f, true);
+    ASSERT_EQ(cam.focus_entity, 0u);
+    ASSERT_EQ(cam.last_focus_key, 0);
+    movie_camera_node_reset(&cam);
+    ASSERT_EQ(cam.last_focus_key, -1);
+    movie_camera_node_animate_focus(&cam, 0.5f, true);
+    ASSERT_EQ(cam.focus_entity, 77u);
+    movie_camera_node_animate_focus(&cam, 1.75f, false);
+    ASSERT_EQ(cam.focus_entity, 0u);
+    /* a key with an empty name clears the focus too */
+    cam.focus_entity = 77u;
+    cam.focus.keys[1].u.select.selection[0] = '\0';
+    movie_camera_node_reset(&cam);
+    movie_camera_node_animate_focus(&cam, 1.75f, false);
+    ASSERT_EQ(cam.focus_entity, 0u);
+    movie_camera_node_reset(&cam);
+    movie_camera_node_animate_focus(&cam, 0.75f, false);
+    ASSERT_EQ(cam.focus_entity, 77u);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(the_active_camera_node_drives_the_movie_fov);
     RUN_TEST(fov_track_defaults_to_the_node_fov);
@@ -326,4 +425,6 @@ TEST_MAIN_BEGIN()
     RUN_TEST(the_shake_needs_the_track_a_multiplier_an_entity_and_playback);
     RUN_TEST(the_shake_track_defaults_to_the_node_multipliers);
     RUN_TEST(the_phase_advances_with_each_frames_multiplier);
+    RUN_TEST(the_dof_track_drives_the_post_effect_while_it_is_the_camera);
+    RUN_TEST(the_focus_track_picks_the_focus_entity);
 TEST_MAIN_END()
