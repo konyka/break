@@ -28,7 +28,27 @@ struct CoreAppRemoteInput {
     bool enabled;
     bool has_snapshot;
     bool sequence_exhausted;
+    /* Local view yaw in radians, integrated once per scenario tick. */
+    f64 view_yaw;
 };
+
+/* The reference mouseSensitivity with the default cl_sensitivity (45). */
+#define CORE_APP_REMOTE_VIEW_YAW_SCALE (0.00333 * 45.0)
+
+/* Adds this tick's rotate_yaw delta to the view yaw. */
+static BreakRuntimeError remote_input_integrate_yaw(CoreAppRemoteInput *input) {
+    CoreAppInputFrame frame;
+    BreakKernelActionValue values[CORE_APP_ACTION_COUNT];
+    BreakRuntimeError result = core_app_input_frame(input->replay, &frame);
+    if (result != BREAK_RUNTIME_OK) return result;
+    if (break_kernel_action_map_eval(input->actions, &frame.state, values,
+                                     CORE_APP_ACTION_COUNT) != BREAK_KERNEL_OK) {
+        return BREAK_RUNTIME_FAILED;
+    }
+    input->view_yaw += (f64)values[CORE_APP_ACTION_ROTATE_YAW].delta *
+                       CORE_APP_REMOTE_VIEW_YAW_SCALE;
+    return BREAK_RUNTIME_OK;
+}
 
 static bool remote_command_supported(CoreAppScenarioKind kind) {
     switch (kind) {
@@ -214,11 +234,19 @@ BreakRuntimeError core_app_remote_input_accept_snapshot(
         const CoreAppScenarioEvent *event = &input->scenario.events[input->cursor];
         u64 time_ms = (u64)event->tick * input->scenario.fixed_dt_ns / 1000000u;
         BreakRuntimeError result;
-        if (tick_started && event->tick != started_tick) tick_started = false;
+        if (tick_started && event->tick != started_tick) {
+            result = remote_input_integrate_yaw(input);
+            if (result != BREAK_RUNTIME_OK) return result;
+            tick_started = false;
+        }
         result = apply_event(input, event, &tick_started, time_ms);
         if (result != BREAK_RUNTIME_OK) return result;
         if (tick_started) started_tick = event->tick;
         input->cursor++;
+    }
+    if (tick_started) {
+        BreakRuntimeError result = remote_input_integrate_yaw(input);
+        if (result != BREAK_RUNTIME_OK) return result;
     }
     input->latest = *snapshot;
     input->has_snapshot = true;
@@ -398,6 +426,17 @@ void core_app_remote_input_acknowledge(
 bool core_app_remote_input_done(const CoreAppRemoteInput *input) {
     return input && input->enabled && input->stats.quit_requested != 0u &&
            input->cursor == input->scenario.event_count && input->stats.fire_pending == 0u;
+}
+
+BreakRuntimeError core_app_remote_input_view_yaw(const CoreAppRemoteInput *input,
+                                                 u32 *out_yaw) {
+    f64 units;
+    if (out_yaw) *out_yaw = 0u;
+    if (!input || !out_yaw) return BREAK_RUNTIME_INVALID;
+    /* round to 1/65536 turn, then wrap modulo 2^32 */
+    units = fmod(input->view_yaw / (2.0 * 3.14159265358979323846) * 65536.0, 4294967296.0);
+    *out_yaw = (u32)(u64)(i64)llround(units);
+    return BREAK_RUNTIME_OK;
 }
 
 void core_app_remote_input_stats(

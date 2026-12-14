@@ -39,5 +39,11 @@ bool core_app_remote_input_done(const CoreAppRemoteInput *input);
  * zeroed output) on NULL. */
 BreakRuntimeError core_app_remote_input_move(
     const CoreAppRemoteInput *input, u8 out[CORE_APP_PREDICTION_INPUT_BYTES]);
+/* The local view yaw in 1/65536 turns (wrapping): the reference rotateyaw
+ * integration, each accepted snapshot frame adding the rotate_yaw delta
+ * times 0.00333 * 45 radians (mouseSensitivity with the default
+ * cl_sensitivity). INVALID on NULL. */
+BreakRuntimeError core_app_remote_input_view_yaw(const CoreAppRemoteInput *input,
+                                                 u32 *out_yaw);
 void core_app_remote_input_stats(
     const CoreAppRemoteInput *input, CoreAppRemoteInputStats *out);

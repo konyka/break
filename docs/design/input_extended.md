@@ -134,4 +134,6 @@ Completion evidence distinguishes real implementation and fake/device tests from
 - `BreakKernelActionValue` 新增 `delta`：所有绑定之和、不夹取。`axis` 仍夹到 [-1, 1]，已有调用不变。鼠标视角读 `delta`。
 - 测试：`test_input_bindings` 的默认表两项用例与新用例 `rotate_yaw_reads_the_mouse_x_delta`（`mouse_dx = 12` 时 `delta = -12`、`axis = -1`）先 RED 后 GREEN；input/action/kernel/core_app runtime/lifecycle/remote/合同相关 77/77。变异：`delta` 置零、scale 改为 +1，均 RED。
 
-尚未接入：生产客户端按 `delta × 0.00333 × 45` 累积偏航并写入自己槽的组件 19（`docs/superpowers/specs/2026-12-14-core-app-authority-merge-design.md` §7）。
+`core_app_remote_input_view_yaw(input, &yaw)` 给出生产客户端的本地视角偏航：每个被接受的快照帧处理完该 tick 的 scenario 事件后，把 `rotate_yaw` 的 `delta` 乘以 `0.00333 × 45` 弧度累加，换算为 1/65536 圈并按 2^32 回绕（组件 19 的格式）。测试 `view_yaw_accumulates_the_rotate_yaw_delta`（帧 2、帧 4 各 `mouse-move 10 0`，帧 3 不动）先编译失败为 RED；三项变异（系数 45 改 40、累加改赋值、最后一个 tick 不积分）均 RED。remote/runtime/input/命名相关 40/40。
+
+尚未接入：客户端把它写入自己槽的组件 19 并发送 BRWD（`docs/superpowers/specs/2026-12-14-core-app-authority-merge-design.md` §7）。

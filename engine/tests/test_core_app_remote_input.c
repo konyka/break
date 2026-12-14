@@ -722,6 +722,50 @@ TEST(rotate_yaw_reads_the_mouse_x_delta) {
     break_kernel_action_map_destroy(map);
 }
 
+/* The view yaw the reference computes from rotateyaw: each frame adds
+ * delta * 0.00333 * cl_sensitivity (45) radians; Break keeps it as a u32 in
+ * 1/65536 turns (wrapping), the client view of component 19. */
+TEST(view_yaw_accumulates_the_rotate_yaw_delta) {
+    const char *path = CORE_APP_TEST_DATA_DIR "/core_app_remote_view_yaw.scenario";
+    CoreAppRemoteInput *input = core_app_remote_input_create(path, NULL);
+    CoreAppSnapshot snapshot;
+    u32 yaw = 0u;
+    ASSERT_NOT_NULL(input);
+    ASSERT_EQ(core_app_remote_input_view_yaw(input, &yaw), BREAK_RUNTIME_OK);
+    ASSERT_EQ(yaw, 0u);
+    /* frame 2: mouse-move 10 0, so rotate_yaw delta -10 */
+    snapshot = snapshot_two_actors(1u, 2u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_view_yaw(input, &yaw), BREAK_RUNTIME_OK);
+    {
+        const double radians = -10.0 * 0.00333 * 45.0;
+        const double turns = radians / (2.0 * 3.14159265358979323846);
+        const u32 expected = (u32)(i32)lround(turns * 65536.0);
+        ASSERT_EQ(yaw, expected);
+    }
+    /* A frame without motion keeps the yaw. */
+    snapshot = snapshot_two_actors(1u, 3u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    {
+        u32 again = 0u;
+        ASSERT_EQ(core_app_remote_input_view_yaw(input, &again), BREAK_RUNTIME_OK);
+        ASSERT_EQ(again, yaw);
+    }
+    /* frame 4 moves again: the yaw doubles (accumulates, not replaced). */
+    snapshot = snapshot_two_actors(1u, 4u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    {
+        u32 twice = 0u;
+        const double radians = -20.0 * 0.00333 * 45.0;
+        const u32 expected =
+            (u32)(i32)lround(radians / (2.0 * 3.14159265358979323846) * 65536.0);
+        ASSERT_EQ(core_app_remote_input_view_yaw(input, &twice), BREAK_RUNTIME_OK);
+        ASSERT_EQ(twice, expected);
+    }
+    ASSERT_EQ(core_app_remote_input_view_yaw(NULL, &yaw), BREAK_RUNTIME_INVALID);
+    core_app_remote_input_destroy(input);
+}
+
 TEST(binding_override_changes_movement_and_cancels_mouse_fire) {
     const char *text = "version 1\nforward key x 0 1\nfire key f 0 1\n";
     InputBindings bindings;
@@ -962,6 +1006,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(create_requires_core_app_fixed_dt);
     RUN_TEST(open_reports_invalid_input_files_without_oom);
     RUN_TEST(rotate_yaw_reads_the_mouse_x_delta);
+    RUN_TEST(view_yaw_accumulates_the_rotate_yaw_delta);
     RUN_TEST(binding_override_changes_movement_and_cancels_mouse_fire);
     RUN_TEST(fire_pressed_maps_exact_key_mouse_pad_and_ignores_other_kinds);
     RUN_TEST(production_fixture_and_explicit_binding_complete_one_fire);
