@@ -55,3 +55,14 @@ Break 的对应做法：
 - 生产客户端每个快照帧把 `rotate_yaw` 的值乘以 `0.00333 × 45` 弧度加到本地偏航，换算成 1/65536 圈的 `u32` 写入自己槽的组件 19（需要服务端 `--world-client-view`，客户端相应开关），并以 BRWD delta 发给服务端。
 - 测试：动作绑定单元测试（默认绑定与 scale）、客户端偏航累积的单元测试、`--connect --world-client-view` 两进程回路（服务端 trace `merged>=1`，另一个连接看到非零视角）。
 
+## 8. 进度与下一步的具体任务（2026-12-14）
+
+已交付（均在 master）：`rotate_yaw` 动作与不夹取的 `delta`（`c926b931`）、scenario `mouse-move`（`0999672f`）、客户端偏航积分 `core_app_remote_input_view_yaw`（`72b492a0`）。
+
+剩余一项：生产客户端发送视角。任务拆分如下，每步先写失败的测试：
+
+1. **CLI**：`--connect` 接受 `--world-client-view`（目前 main.c 把它列为服务端专用并拒绝），`CoreAppRemoteConfig.world_client_view` 为真时客户端 World 注册组件 19。合同测试先 RED。
+2. **找自己的槽**：客户端在 World 中按组件 10（自己的 key id）找到自己的预测槽（与 `test_core_app_net_client` 的 `world_slot_find_own` 相同规则）。单元测试先 RED。
+3. **发送**：每次 `remote_drain_world` 提交新的 presentation 之后，若视角与上次发送不同，把 presentation 深拷贝、写入自己槽的组件 19，按测试客户端 `world_encode_full` 的做法编码 BRWD full（记录 CREATE 与 COMPONENT_ADD），以 64 字节分片（服务端上限 64×64）经 `BREAK_NET_MESSAGE_ID_WORLD_DELTA` 发出；统计 `view_sent`。单元测试覆盖“视角不变不发”。
+4. **回路**：`test_core_app_network_remote_client_view`：服务端 `--prediction --world-replication --world-client-view`，生产客户端 `--connect --world-client-view --scenario`（含 `mouse-move`），独立测试客户端作为第二个连接读 World；断言服务端 `network_client_view_stats merged>=1 rejected=0`，第二个连接看到生产客户端槽的组件 19 非零且等于客户端 trace 中报告的偏航。变异：不发送、写到别的槽，均应 RED。
+
