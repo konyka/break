@@ -7,6 +7,7 @@
 
 #include <network/break_prediction.h>
 
+#include <math.h>
 #include <string.h>
 
 static void reference_u32(u8 *out, usize offset, u32 value) {
@@ -157,7 +158,7 @@ TEST(character_state_encode_failures_preserve_caller_bytes) {
     ASSERT_FALSE(core_app_character_prediction_encode(&state, output, sizeof(output)));
     ASSERT_TRUE(memcmp(output, before, sizeof(output)) == 0);
     state = distinctive_state();
-    state.character.height = 0.0f / 0.0f;
+    state.character.height = (f32)NAN;
     ASSERT_FALSE(core_app_character_prediction_encode(&state, output, sizeof(output)));
     ASSERT_TRUE(memcmp(output, before, sizeof(output)) == 0);
     state = distinctive_state();

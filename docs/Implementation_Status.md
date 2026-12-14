@@ -17008,5 +17008,6 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **现象**：`6079fc4c`（把 `cryengine-behavior-parity` 快进到 master 后的第一次主 CI，run 49186203686）中 Windows + MSVC (headless) 在 Build 失败：`break_combat_wire.c(66)` 报 C4310（cast truncates constant value），`/WX` 升级为错误。`~BREAK_COMBAT_EVENT_FLAG_HIT` 先按 `unsigned int` 取反，再强转 `u16` 截断常量。
 - **修复**：改为 `((u32)event->flags & ~BREAK_COMBAT_EVENT_FLAG_HIT) != 0u`，含义不变。去掉这项检查后 `test_break_combat_wire` 2 例判红，恢复后 5/5。
 - **同批排查**：Ninja 在第一个失败文件处停止，所以把 master 上本批新增或改动的 80 个 C 文件展开项目头文件后，逐个在 Compiler Explorer MSVC x64 v19.latest `/W4 /WX /std:c11 /experimental:c11atomics` 下编译。另发现 `test_physics_replay_context.c` 用 `0.0f / 0.0f` 造 NaN，MSVC 报 C2124（常量除零）；改为 `(f32)NAN`，与 `test_physics.c` 相同，测试 9/9。其余文件为 0 警告，或因缺少 Snowflake、Lua、core_app 私有头、测试专用宏等展开环境而无法在单文件中编译，这部分以远端 MSVC 作业为准。
+- **第二轮**：`a0b18165` 的 MSVC 作业又在 `test_core_app_character_prediction.c(160)` 报同样的 C2124（`0.0f / 0.0f`），改为 `(f32)NAN`，测试 6/6。全仓库搜索确认没有其他 C 代码中的常量除零（其余匹配都在字符串或 Lua 源码里）。单文件展开把 `apps/core_app` 与 `tests` 加入头文件搜索并补上测试路径宏后，此前无法编译的 core_app 测试中又有 8 个在 MSVC `/W4 /WX` 下通过（只剩 CMake 已用 `_CRT_SECURE_NO_WARNINGS` 关闭的 C4996）。
 
 本提交自身的远端工作流结果不在此预写。
