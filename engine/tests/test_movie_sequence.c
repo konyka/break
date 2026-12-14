@@ -159,9 +159,91 @@ TEST(compute_time_range_and_remove) {
     ASSERT_EQ(sequence.node_count, 0u);
 }
 
+static u32 find_camera(void *u, const char *name) {
+    (void)u;
+    return strcmp(name, "shot1") == 0 ? 31u : strcmp(name, "shot2") == 0 ? 32u : 0u;
+}
+
+static bool scene_camera_fov(void *u, const char *name, f32 time, f32 *out) {
+    return movie_camera_node_set_fov(u, name, time, out);
+}
+
+/* A director node and two camera nodes in one sequence, played: the director
+ * cuts from shot1 to shot2 at 1.0; each camera node writes its field of view
+ * only while it is the movie camera; the director's event fires once. The
+ * scene node's keys widen the time range like any other track's. */
+TEST(director_and_camera_nodes_play_in_one_sequence) {
+    static MovieCameraNode shot1, shot2;
+    static MovieSceneNode director;
+    static MovieSequence sequence;
+    static MoviePlayback playback;
+    MovieCameraParams params = {0u, 0.0f, false};
+    MovieCameraNode *cameras[2] = {&shot1, &shot2};
+    MovieCameraNodeSet camera_set = {cameras, 2u};
+    MovieSceneNodeHooks scene_hooks;
+    MovieSequence *list[1] = {&sequence};
+    MovieSequenceSet set = {list, 1u};
+    MoviePlaybackHooks hooks = movie_sequence_playback_hooks(&set);
+    MovieSequenceDesc desc;
+    MovieKey key;
+    const f32 k = 3.14159265358979323846f / 180.0f;
+    memset(&scene_hooks, 0, sizeof(scene_hooks));
+    scene_hooks.user = &camera_set;
+    scene_hooks.find_entity = find_camera;
+    scene_hooks.camera_fov = scene_camera_fov;
+    movie_camera_node_init(&shot1, "shot1", 31u, NULL, &params);
+    movie_camera_node_init(&shot2, "shot2", 32u, NULL, &params);
+    movie_camera_node_create_fov_track(&shot2);
+    ASSERT_TRUE(movie_float_track_set_value(&shot2.fov, 0.0f, 40.0f, true));
+    movie_scene_node_init(&director, &scene_hooks, &params);
+    director.has_camera = true;
+    memset(&key, 0, sizeof(key));
+    strcpy(key.u.select.selection, "shot1");
+    ASSERT_EQ(movie_track_add_key(&director.camera, &key), 0);
+    key.time = 1.0f;
+    strcpy(key.u.select.selection, "shot2");
+    ASSERT_EQ(movie_track_add_key(&director.camera, &key), 1);
+    key.time = 2.5f;
+    strcpy(key.u.select.selection, "shot1");
+    ASSERT_EQ(movie_track_add_key(&director.camera, &key), 2);
+    movie_sequence_init(&sequence, 3u, 0, 0.0f, 1.0f);
+    ASSERT_TRUE(movie_sequence_add(&sequence, MOVIE_NODE_SCENE, &director));
+    ASSERT_TRUE(movie_sequence_add(&sequence, MOVIE_NODE_CAMERA, &shot1));
+    ASSERT_TRUE(movie_sequence_add(&sequence, MOVIE_NODE_CAMERA, &shot2));
+    ASSERT_FALSE(movie_sequence_add(&sequence, MOVIE_NODE_CAMERA, &shot2));
+    ASSERT_FALSE(movie_sequence_add(&sequence, (MovieNodeKind)99, &key));
+    movie_sequence_compute_time_range(&sequence);
+    ASSERT_FLOAT_EQ(sequence.range_end, 2.5f, 0.0);
+    movie_playback_init(&playback, &hooks);
+    desc = movie_sequence_desc(&sequence);
+    ASSERT_TRUE(movie_playback_play(&playback, &desc, false, NAN, NAN));
+    movie_playback_update(&playback, 0.5f);
+    ASSERT_EQ(params.camera_entity, 31u);
+    ASSERT_FLOAT_EQ(params.fov, 60.0f * k, 1e-6);
+    movie_playback_update(&playback, 0.5f);
+    movie_playback_update(&playback, 0.5f);
+    ASSERT_EQ(params.camera_entity, 32u);
+    ASSERT_FLOAT_EQ(params.fov, 40.0f * k, 1e-6);
+    /* While shot2 stays the camera, only the camera node itself can move the
+     * fov: its track now has keys 40 -> 80 over 1..2, and frame 1.5 is set
+     * by the camera node, not by the director (no cut). */
+    ASSERT_TRUE(movie_float_track_set_value(&shot2.fov, 1.0f, 40.0f, false));
+    ASSERT_TRUE(movie_float_track_set_value(&shot2.fov, 2.0f, 80.0f, false));
+    movie_playback_update(&playback, 0.5f);
+    ASSERT_EQ(params.camera_entity, 32u);
+    ASSERT_TRUE(params.fov > 40.0f * k && params.fov < 80.0f * k);
+    /* past the end: the stop frame at 2.5 cuts back to shot1, then the
+     * deactivate resets the director, which clears its camera */
+    movie_playback_update(&playback, 1.5f);
+    ASSERT_FALSE(movie_playback_is_playing(&playback, 3u));
+    ASSERT_EQ(params.camera_entity, 0u);
+    ASSERT_TRUE(params.just_activated);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(playback_moves_the_entity_along_the_track_and_stops_at_the_end);
     RUN_TEST(deactivate_resets_the_nodes);
     RUN_TEST(reset_seeks_to_the_start_without_events);
     RUN_TEST(compute_time_range_and_remove);
+    RUN_TEST(director_and_camera_nodes_play_in_one_sequence);
 TEST_MAIN_END()

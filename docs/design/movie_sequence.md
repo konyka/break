@@ -145,9 +145,15 @@ Break 的做法：新模块 `engine/src/movie/movie_spline.{h,c}`，C11、固定
 
 测试 `test_movie_camera_node` 2/2：导演节点选 cam_a 时 FOV 为其轨道在当前时间的值，cam_a 每帧写入自己的 FOV，切到 cam_b 后用 cam_b 的默认 60° 且 cam_a 不再写入；新 FOV 轨道默认取节点 FOV、节点保存 FOV 后再建轨道沿用它。变异 5 项全部判红：不判断是否为当前相机、默认 60° 改 50°、不设轨道默认值、不保存 FOV、不转弧度。ASan+UBSan 2/2。
 
-## 11. 后续步骤（依赖顺序）
+## 11. 第十步：序列包含多种节点（2026-12-14 交付）
 
-1. 序列支持导演节点与相机节点（目前只有实体节点），按参考的节点顺序动画。
-2. XML 序列加载，接入 core_app。
+序列的节点表改为带种类的引用（种类值取参考 `EAnimNodeType`：实体 0x01、相机 0x03、导演 0x07），`movie_sequence_add(sequence, kind, node)` 拒绝重复与未知种类，原有 `movie_sequence_add_node` 仍加实体节点。`Animate`、`Reset`、`Deactivate` 按种类分派；导演节点收到单帧标志。`ComputeTimeRange` 也纳入导演节点（相机、事件、控制台、Goto）与相机节点 FOV 轨道的键。
+
+测试新增 `director_and_camera_nodes_play_in_one_sequence`（`test_movie_sequence` 5/5）：一个导演节点和两个相机节点在同一序列中播放，导演在 1.0 从 shot1 切到 shot2（FOV 从默认 60° 变为 shot2 的 40°），shot2 保持当前相机时其 FOV 轨道（40→80）由相机节点自己写入，过终点的停止帧切回 shot1、随后停用重置导演节点并清除相机；时间范围被导演节点的键扩展到 2.5。变异 5 项全部判红：导演不动画、导演不重置、相机节点不动画（首次未判红，补“相机节点自己写 FOV”的断言后判红）、导演键不计入范围、不检查种类。ASan+UBSan 5/5。
+
+## 12. 后续步骤（依赖顺序）
+
+1. XML 序列加载（参考 `CAnimSequence::Serialize`、`CAnimNode::Serialize` 与各轨道的 `SerializeKey`）。
+2. 接入 core_app：序列驱动实体与相机，场景脚本触发播放。
 
 每一步交付时在本文档追加实际的测试与变异结果。

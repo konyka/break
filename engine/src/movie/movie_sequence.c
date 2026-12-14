@@ -13,22 +13,65 @@ void movie_sequence_init(MovieSequence *sequence, u32 id, i32 flags, f32 range_s
     sequence->range_end = range_end;
 }
 
-bool movie_sequence_add_node(MovieSequence *sequence, MovieEntityNode *node) {
+bool movie_sequence_add(MovieSequence *sequence, MovieNodeKind kind, void *node) {
     if (!sequence || !node || sequence->node_count >= MOVIE_SEQUENCE_MAX_NODES) return false;
-    for (u32 i = 0u; i < sequence->node_count; ++i) {
-        if (sequence->nodes[i] == node) return false;
+    if (kind != MOVIE_NODE_ENTITY && kind != MOVIE_NODE_CAMERA && kind != MOVIE_NODE_SCENE) {
+        return false;
     }
-    sequence->nodes[sequence->node_count++] = node;
+    for (u32 i = 0u; i < sequence->node_count; ++i) {
+        if (sequence->nodes[i].node == node) return false;
+    }
+    sequence->nodes[sequence->node_count].kind = kind;
+    sequence->nodes[sequence->node_count].node = node;
+    sequence->node_count++;
     return true;
 }
 
-void movie_sequence_remove_node(MovieSequence *sequence, MovieEntityNode *node) {
+bool movie_sequence_add_node(MovieSequence *sequence, MovieEntityNode *node) {
+    return movie_sequence_add(sequence, MOVIE_NODE_ENTITY, node);
+}
+
+void movie_sequence_remove_node(MovieSequence *sequence, void *node) {
     u32 kept = 0u;
     if (!sequence) return;
     for (u32 i = 0u; i < sequence->node_count; ++i) {
-        if (sequence->nodes[i] != node) sequence->nodes[kept++] = sequence->nodes[i];
+        if (sequence->nodes[i].node != node) sequence->nodes[kept++] = sequence->nodes[i];
     }
     sequence->node_count = kept;
+}
+
+static void node_reset(MovieNodeRef *ref) {
+    switch (ref->kind) {
+    case MOVIE_NODE_ENTITY:
+        movie_entity_node_reset((MovieEntityNode *)ref->node);
+        break;
+    case MOVIE_NODE_CAMERA:
+        movie_camera_node_reset((MovieCameraNode *)ref->node);
+        break;
+    case MOVIE_NODE_SCENE:
+        movie_scene_node_reset((MovieSceneNode *)ref->node);
+        break;
+    }
+}
+
+static void node_animate(MovieNodeRef *ref, f32 time, bool single_frame, bool resetting) {
+    switch (ref->kind) {
+    case MOVIE_NODE_ENTITY:
+        movie_entity_node_animate((MovieEntityNode *)ref->node, time, resetting);
+        break;
+    case MOVIE_NODE_CAMERA:
+        movie_camera_node_animate((MovieCameraNode *)ref->node, time, resetting);
+        break;
+    case MOVIE_NODE_SCENE:
+        movie_scene_node_animate((MovieSceneNode *)ref->node, time, single_frame, resetting);
+        break;
+    }
+}
+
+static MovieEntityNodeTracks *node_entity_tracks(MovieNodeRef *ref) {
+    if (ref->kind == MOVIE_NODE_ENTITY) return &((MovieEntityNode *)ref->node)->tracks;
+    if (ref->kind == MOVIE_NODE_CAMERA) return &((MovieCameraNode *)ref->node)->entity.tracks;
+    return NULL;
 }
 
 void movie_sequence_activate(MovieSequence *sequence) {
@@ -38,35 +81,35 @@ void movie_sequence_activate(MovieSequence *sequence) {
 
 void movie_sequence_deactivate(MovieSequence *sequence) {
     if (!sequence || !sequence->active) return;
-    for (u32 i = 0u; i < sequence->node_count; ++i) movie_entity_node_reset(sequence->nodes[i]);
+    for (u32 i = 0u; i < sequence->node_count; ++i) node_reset(&sequence->nodes[i]);
     sequence->active = false;
 }
 
-static void animate_nodes(MovieSequence *sequence, f32 time, bool resetting) {
+static void animate_nodes(MovieSequence *sequence, f32 time, bool single_frame, bool resetting) {
     for (u32 i = 0u; i < sequence->node_count; ++i) {
-        movie_entity_node_animate(sequence->nodes[i], time, resetting);
+        node_animate(&sequence->nodes[i], time, single_frame, resetting);
     }
 }
 
 void movie_sequence_animate(MovieSequence *sequence, const MovieAnimContext *context) {
     if (!sequence || !context) return;
-    animate_nodes(sequence, context->time, false);
+    animate_nodes(sequence, context->time, context->single_frame, false);
 }
 
 void movie_sequence_reset(MovieSequence *sequence, bool seek_to_start) {
     bool was_active;
     if (!sequence) return;
     if (!seek_to_start) {
-        for (u32 i = 0u; i < sequence->node_count; ++i) movie_entity_node_reset(sequence->nodes[i]);
+        for (u32 i = 0u; i < sequence->node_count; ++i) node_reset(&sequence->nodes[i]);
         return;
     }
     was_active = sequence->active;
     if (!was_active) movie_sequence_activate(sequence);
-    animate_nodes(sequence, sequence->range_start, true);
+    animate_nodes(sequence, sequence->range_start, true, true);
     if (!was_active) {
         movie_sequence_deactivate(sequence);
     } else {
-        for (u32 i = 0u; i < sequence->node_count; ++i) movie_entity_node_reset(sequence->nodes[i]);
+        for (u32 i = 0u; i < sequence->node_count; ++i) node_reset(&sequence->nodes[i]);
     }
 }
 
@@ -101,7 +144,23 @@ void movie_sequence_compute_time_range(MovieSequence *sequence) {
     start = sequence->range_start;
     end = sequence->range_end;
     for (u32 i = 0u; i < sequence->node_count; ++i) {
-        MovieEntityNodeTracks *t = &sequence->nodes[i]->tracks;
+        MovieEntityNodeTracks *t = node_entity_tracks(&sequence->nodes[i]);
+        if (sequence->nodes[i].kind == MOVIE_NODE_SCENE) {
+            MovieSceneNode *scene = (MovieSceneNode *)sequence->nodes[i].node;
+            if (scene->has_camera) widen_track(&scene->camera, &start, &end);
+            if (scene->has_events) widen_track(&scene->events, &start, &end);
+            if (scene->has_console) widen_track(&scene->console, &start, &end);
+            if (scene->has_go_to) widen_track(&scene->go_to, &start, &end);
+            continue;
+        }
+        if (sequence->nodes[i].kind == MOVIE_NODE_CAMERA) {
+            MovieCameraNode *camera = (MovieCameraNode *)sequence->nodes[i].node;
+            if (camera->has_fov && movie_float_track_key_count(&camera->fov) > 0u) {
+                const u32 n = movie_float_track_key_count(&camera->fov);
+                start = fminf(start, movie_float_track_key(&camera->fov, 0u)->time);
+                end = fmaxf(end, movie_float_track_key(&camera->fov, n - 1u)->time);
+            }
+        }
         if (t->has_position) widen_compound(t->position, &start, &end);
         if (t->has_rotation) widen_compound(t->rotation, &start, &end);
         if (t->has_scale) widen_compound(t->scale, &start, &end);
