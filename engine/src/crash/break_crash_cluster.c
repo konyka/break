@@ -89,8 +89,14 @@ static void bput(Buf *b, const char *fmt, ...) {
     b->len += (usize)n;
 }
 
+/* The longest signature text: the header and "signo=64\n", then three
+ * resolved frames "f:<255-byte module>!<127-byte symbol>\n" (a resolved frame
+ * is longer than "m:<module>+<16 hex>\n"), plus the NUL. */
+#define SIG_TEXT_MAX (sizeof("break-crash-sig-v1\nsigno=64\n") - 1u + \
+                      3u * (2u + 255u + 1u + (BREAK_CRASH_SYMBOLIZE_NAME_MAX - 1u) + 1u) + 1u)
+
 bool break_crash_signature(int signo, const BreakCrashFrame *frames, u32 n, char out_hex[65]) {
-    char text[1024];
+    char text[SIG_TEXT_MAX];
     Buf b = {text, sizeof(text), 0u, false};
     u8 digest[32];
     static const char hex[] = "0123456789abcdef";

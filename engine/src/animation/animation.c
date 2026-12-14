@@ -151,6 +151,9 @@ void anim_layer_play(AnimBlendState *state, u32 layer, u32 clip_index,
 
 void anim_layer_set_weight(AnimBlendState *state, u32 layer, f32 weight) {
     if (!state || layer >= ANIM_MAX_LAYERS) return;
+    /* NaN passes clampf unchanged and would poison every bone the layer
+     * touches, so it is treated as 0 (layer contributes nothing). */
+    if (isnan(weight)) weight = 0.0f;
     state->layers[layer].weight = clampf(weight, 0.0f, 1.0f);
 }
 
@@ -204,11 +207,16 @@ void anim_crossfade(AnimBlendState *state, u32 layer, u32 new_clip, f32 duration
         state->crossfade.active = false;
     }
     AnimationLayer *L = &state->layers[layer];
-    if (duration <= 0.0f) {
-        /* Instant switch. */
+    if (!(duration > 0.0f) || !isfinite(duration)) {
+        /* Instant switch. Non-finite durations (NaN, +inf) are treated as 0:
+         * they would arm a fade whose fade_t never reaches 1. Like
+         * anim_layer_play, the layer gets full weight if it had none and is
+         * counted in layer_count, else anim_blend_evaluate would skip it. */
         L->clip_index = new_clip;
         L->time       = 0.0f;
         L->active     = true;
+        if (L->weight <= 0.0f) L->weight = 1.0f;
+        if (layer >= state->layer_count) state->layer_count = layer + 1;
         state->crossfade.active = false;
         return;
     }
@@ -514,6 +522,25 @@ static Vec3 mat4_get_translation(const Mat4 *m) {
     return (Vec3){{m->e[3][0], m->e[3][1], m->e[3][2]}};
 }
 
+/* Re-express a world-space rotation delta `d` in the local frame of a joint
+ * whose world matrix is `world`: returns inv(W) * d * W, where W is the
+ * joint's world rotation (matrix columns normalized to drop scale). Then
+ * local * result == inv(parent_world) * d * parent_world * local, i.e. the
+ * joint's world rotation becomes d * W. Conjugating by W only rotates the
+ * vector part by W^T. Returns false for a degenerate (zero-scale) frame. */
+static bool ik_world_delta_to_local(const Mat4 *world, Quat d, Quat *out) {
+    Vec3 c[3];
+    for (u32 k = 0; k < 3u; k++) {
+        c[k] = (Vec3){{world->e[k][0], world->e[k][1], world->e[k][2]}};
+        if (!(vec3_dot(c[k], c[k]) > 1e-12f)) return false;
+        c[k] = vec3_normalize(c[k]);
+    }
+    Vec3 v = (Vec3){{d.e[0], d.e[1], d.e[2]}};
+    *out = (Quat){{vec3_dot(c[0], v), vec3_dot(c[1], v), vec3_dot(c[2], v),
+                   d.e[3]}};
+    return true;
+}
+
 void anim_ik_two_bone(Vec3 root_pos, Vec3 mid_pos, Vec3 tip_pos,
                       Vec3 target, Vec3 pole_target,
                       Quat *out_root_rot, Quat *out_mid_rot) {
@@ -622,10 +649,22 @@ void anim_ik_solve(IKSystem *ik, Vec3 *positions, Quat *rotations,
         Quat root_w = quat_nlerp(QUAT_IDENTITY, root_delta, w);
         Quat mid_w  = quat_nlerp(QUAT_IDENTITY, mid_delta,  w);
 
+        /* The deltas are world-space (the mid delta in the frame before the
+         * root delta is applied); convert each into its joint's local frame
+         * using the pre-solve world rotation, so a rotated parent of the
+         * chain root is honoured. */
+        Quat root_local;
+        Quat mid_local;
+        if (!ik_world_delta_to_local(&world_transforms[T->chain_root], root_w,
+                                     &root_local) ||
+            !ik_world_delta_to_local(&world_transforms[T->chain_mid], mid_w,
+                                     &mid_local))
+            continue;
+
         rotations[T->chain_root] =
-            quat_normalize(quat_mul(root_w, rotations[T->chain_root]));
+            quat_normalize(quat_mul(rotations[T->chain_root], root_local));
         rotations[T->chain_mid] =
-            quat_normalize(quat_mul(mid_w,  rotations[T->chain_mid]));
+            quat_normalize(quat_mul(rotations[T->chain_mid], mid_local));
     }
 }
 
@@ -634,6 +673,8 @@ bool anim_ik_solve_unless_ragdoll(IKSystem *ik, Vec3 *positions, Quat *rotations
                                   bool ragdoll_active) {
     if (ragdoll_active || !ik || !positions || !rotations ||
         !world_transforms || bone_count == 0u) return false;
+    /* anim_ik_solve is a no-op while physics owns the pose; report it. */
+    if (ik->physics_suspended || ik->physics_ragdoll_count > 0u) return false;
     anim_ik_solve(ik, positions, rotations, world_transforms, bone_count);
     return true;
 }

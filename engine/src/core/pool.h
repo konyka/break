@@ -28,10 +28,12 @@ typedef struct {
 } Pool;
 
 /* Initialize over a caller-owned buffer. block_size is rounded up to `align`.
- * Returns the number of blocks the buffer can hold (0 on bad args). */
+ * Returns the number of blocks the buffer can hold (0 on bad args, including
+ * a block_size whose rounding would overflow usize). */
 usize pool_init(Pool *p, void *buffer, usize buffer_size, usize block_size, usize align);
 
-/* Initialize with a malloc'd, pool-owned buffer of block_count blocks. */
+/* Initialize with a malloc'd, pool-owned buffer of block_count blocks.
+ * Returns false on bad args, size overflow or allocation failure. */
 bool  pool_init_alloc(Pool *p, usize block_size, usize block_count, usize align);
 
 /* Free an owned buffer (no-op for caller-owned buffers) and zero the pool. */

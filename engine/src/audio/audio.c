@@ -32,7 +32,12 @@ struct AudioSource {
     f32       volume;     /* R435: last set source volume (bus recomposition) */
     f32       applied_gain; /* Last gain submitted to miniaudio (or pending activation). */
     u32       bus;        /* R435: routing bus; AUDIO_BUS_MASTER by default */
+    bool      oneshot;    /* started by audio_play_3d: no handle left the system */
 };
+
+static bool audio_vec3_finite(Vec3 v) {
+    return isfinite(v.e[0]) && isfinite(v.e[1]) && isfinite(v.e[2]);
+}
 
 /* ---- R435: mixing buses ----
  * The bus table lives inside AudioSystem: reset on audio_system_create,
@@ -401,6 +406,7 @@ AudioSystem *audio_system_create_ex(AudioBackend backend) {
 
 AudioResult audio_system_create_named(AudioBackend backend, const char *device_name,
                                       AudioSystem **out) {
+    if (!audio_backend_valid(backend) || !out) return AUDIO_INVALID;
     const bool named = device_name && device_name[0] != '\0';
     if (named && strlen(device_name) >= sizeof(((struct AudioImpl *)0)->selected_device)) {
         return AUDIO_REJECTED;
@@ -736,8 +742,39 @@ void audio_system_destroy(AudioSystem *as) {
     free(as); /* single free: AudioSystem + AudioImpl */
 }
 
+/* Uninit an active source and return its slot to the free-list. */
+static void audio_source_release(AudioSystem *as, AudioSource *src, u32 idx) {
+    ma_sound_stop(&src->sound);
+    ma_sound_uninit(&src->sound);
+    src->active = false;
+    src->oneshot = false;
+    /* R419: invalidate outstanding handles before recycling the slot.
+     * R423: wrap at 24 bits — at generation 2^24 the raw increment made
+     * generation<<8 truncate to 0, so audio_resolve rejected the very next
+     * handle issued for this slot (sound unstoppable, slot leaked). The
+     * wrap accepts a theoretical ABA (stale gen-0 handle resolving after
+     * exactly 2^24 recycles) over that breakage. */
+    src->generation = (src->generation + 1u) & 0xFFFFFFu;
+    if (as->free_count < AUDIO_MAX_SOURCES) {
+        as->free_list[as->free_count++] = idx;
+    }
+}
+
+/* audio_play_3d returns no handle, so nothing can stop its sources: free
+ * the ones that finished playing (non-looping only; looping one-shots play
+ * until audio_system_destroy). */
+static void audio_reap_oneshots(AudioSystem *as) {
+    for (u32 i = 0; i < as->source_count; ++i) {
+        AudioSource *src = &as->sources[i];
+        if (src->active && src->oneshot && ma_sound_at_end(&src->sound)) {
+            audio_source_release(as, src, i);
+        }
+    }
+}
+
 void audio_system_update(AudioSystem *as, Vec3 listener_pos, Vec3 forward, Vec3 up) {
     if (!as || !as->engine) return;
+    audio_reap_oneshots(as);
     for (u32 i = 0; i < 3; ++i) {
         if (!isfinite(listener_pos.e[i]) || !isfinite(forward.e[i]) ||
             !isfinite(up.e[i])) return;
@@ -769,8 +806,10 @@ void audio_system_update(AudioSystem *as, Vec3 listener_pos, Vec3 forward, Vec3 
     audio_extended_listener_update(as);
 }
 
-/* Acquire a source slot: free-list first, then bump-allocate */
+/* Acquire a source slot: finished one-shots are freed first, then the
+ * free-list is used, then bump-allocate */
 static u32 audio_acquire_slot(AudioSystem *as) {
+    audio_reap_oneshots(as);
     if (as->free_count > 0) {
         return as->free_list[--as->free_count];
     }
@@ -781,8 +820,9 @@ static u32 audio_acquire_slot(AudioSystem *as) {
 }
 
 u32 audio_play(AudioSystem *as, const char *path, f32 volume, bool looping) {
-    /* R423: NULL path guard (audio_play_streamed already has one). */
-    if (!as || !as->engine || !path) return 0;
+    /* R423: NULL path guard (audio_play_streamed already has one). A
+     * non-finite volume would turn the whole mix into NaN. */
+    if (!as || !as->engine || !path || !isfinite(volume)) return 0;
 
     u32 id = audio_acquire_slot(as);
     if (id == UINT32_MAX) return 0;
@@ -826,7 +866,8 @@ u32 audio_play(AudioSystem *as, const char *path, f32 volume, bool looping) {
 
 u32 audio_play_3d_source(AudioSystem *as, const char *path, Vec3 position, f32 volume,
                          bool looping) {
-    if (!as || !as->engine || !path) return 0;
+    if (!as || !as->engine || !path || !isfinite(volume) ||
+        !audio_vec3_finite(position)) return 0;
 
     u32 id = audio_acquire_slot(as);
     if (id == UINT32_MAX) return 0;
@@ -866,7 +907,9 @@ u32 audio_play_3d_source(AudioSystem *as, const char *path, Vec3 position, f32 v
 }
 
 void audio_play_3d(AudioSystem *as, const char *path, Vec3 position, f32 volume, bool looping) {
-    (void)audio_play_3d_source(as, path, position, volume, looping);
+    AudioSource *src = audio_resolve(as, audio_play_3d_source(as, path, position, volume,
+                                                              looping));
+    if (src) src->oneshot = true;
 }
 
 void audio_stop(AudioSystem *as, u32 source_id) {
@@ -874,27 +917,14 @@ void audio_stop(AudioSystem *as, u32 source_id) {
     AudioSource *src = audio_resolve(as, source_id);
     if (!src) return; /* R419: stale or out-of-range handle — no-op */
     if (src->active) {
-        ma_sound_stop(&src->sound);
-        ma_sound_uninit(&src->sound);
-        src->active = false;
-        /* R419: invalidate outstanding handles before recycling the slot.
-         * R423: wrap at 24 bits — at generation 2^24 the raw increment made
-         * generation<<8 truncate to 0, so audio_resolve rejected the very next
-         * handle issued for this slot (sound unstoppable, slot leaked). The
-         * wrap accepts a theoretical ABA (stale gen-0 handle resolving after
-         * exactly 2^24 recycles) over that breakage. */
-        src->generation = (src->generation + 1u) & 0xFFFFFFu;
-        u32 idx = (source_id & AUDIO_HANDLE_SLOT_MASK) - 1u;
-        /* Return slot to free-list for reuse */
-        if (as->free_count < AUDIO_MAX_SOURCES) {
-            as->free_list[as->free_count++] = idx;
-        }
+        audio_source_release(as, src, (source_id & AUDIO_HANDLE_SLOT_MASK) - 1u);
     }
 }
 
 u32 audio_play_streamed(AudioSystem *as, const char *path, f32 volume,
                         bool looping, bool spatial, Vec3 position) {
-    if (!as || !as->engine || !path) return 0;
+    if (!as || !as->engine || !path || !isfinite(volume)) return 0;
+    if (spatial && !audio_vec3_finite(position)) return 0;
 
     u32 id = audio_acquire_slot(as);
     if (id == UINT32_MAX) return 0;
@@ -935,6 +965,7 @@ void audio_source_set_position(AudioSystem *as, u32 source_id, Vec3 position) {
     if (!as || source_id == 0) return;
     AudioSource *src = audio_resolve(as, source_id);
     if (!src) return; /* R419: stale handle — no-op */
+    if (!audio_vec3_finite(position)) return;
     if (src->active) {
         ma_sound_set_position(&src->sound, position.e[0], position.e[1], position.e[2]);
     }
@@ -953,7 +984,7 @@ void audio_source_set_attenuation(AudioSystem *as, u32 source_id,
 }
 
 void audio_source_set_volume(AudioSystem *as, u32 source_id, f32 volume) {
-    if (!as || source_id == 0) return;
+    if (!as || source_id == 0 || !isfinite(volume)) return;
     AudioSource *src = audio_resolve(as, source_id);
     if (!src) return; /* R419: stale handle — no-op */
     src->volume = volume; /* R435: keep raw (no clamp, existing policy); the

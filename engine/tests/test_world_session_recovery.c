@@ -2821,6 +2821,60 @@ static usize drain_pings(Fixture *fixture)
     return others;
 }
 
+/* world_session.h: the outputs are written on OK or OVERLOAD, including when a
+ * resumed attempt finishes. They report the resumed attempt's view, not the
+ * newly passed target (which a resume ignores). */
+TEST(world_session_publish_snapshot_filtered_id_resume_reports_attempt_identity)
+{
+    Fixture fixture;
+    AttemptWire attempt;
+    BreakWorldSnapshot *first;
+    BreakWorldSnapshot *view;
+    BreakWorldSnapshot *other;
+    u32 limit = 100u;
+    u64 out_id = 0u;
+    u64 out_tick = 0u;
+    u64 view_id;
+
+    ASSERT_TRUE(fixture_init(&fixture));
+    (void)spawn_value(fixture.authoritative, 10u);
+    (void)spawn_value(fixture.authoritative, 200u);
+    first = break_world_snapshot_build(fixture.authoritative, fixture.schemas, 10u);
+    ASSERT_NOT_NULL(first);
+    view = break_world_snapshot_filter(first, keep_value_below, &limit);
+    ASSERT_NOT_NULL(view);
+    view_id = break_world_snapshot_id(view);
+    break_world_snapshot_release(view);
+
+    fill_outbound(&fixture, 11u);
+    ASSERT_EQ(break_world_session_publish_snapshot_filtered_id(fixture.session, 11u, first,
+                                                               TEST_LEVEL, keep_value_below,
+                                                               &limit, &out_id, &out_tick),
+              BREAK_NET_SEND_OVERLOAD);
+    ASSERT_EQ(out_id, view_id);
+    ASSERT_EQ(out_tick, 10u);
+    ASSERT_EQ(drain_pings(&fixture), (usize)0u);
+
+    other = break_world_snapshot_build(fixture.authoritative, fixture.schemas, 30u);
+    ASSERT_NOT_NULL(other);
+    out_id = 0u;
+    out_tick = 0u;
+    ASSERT_EQ(break_world_session_publish_snapshot_filtered_id(fixture.session, 11u, other,
+                                                               TEST_LEVEL, keep_value_below,
+                                                               &limit, &out_id, &out_tick),
+              BREAK_NET_SEND_OK);
+    ASSERT_EQ(out_id, view_id);
+    ASSERT_EQ(out_tick, 10u);
+    ASSERT_TRUE(collect_attempt_for_connection(&fixture, 11u, &attempt));
+    ASSERT_EQ(attempt.target_snapshot_id, view_id);
+    ASSERT_EQ(attempt.target_tick, 10u);
+    clear_attempt(&attempt);
+
+    break_world_snapshot_release(other);
+    break_world_snapshot_release(first);
+    fixture_dispose(&fixture);
+}
+
 TEST(world_session_publish_from_log_filtered_sends_each_connection_its_view)
 {
     Fixture fixture;
@@ -3383,6 +3437,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(world_session_publish_snapshot_filtered_null_keep_matches_unfiltered);
     RUN_TEST(world_session_publish_snapshot_filtered_id_reports_view_identity);
     RUN_TEST(world_session_publish_snapshot_filtered_id_null_keep_reports_target_identity);
+    RUN_TEST(world_session_publish_snapshot_filtered_id_resume_reports_attempt_identity);
     RUN_TEST(world_session_publish_filtered_sends_only_scoped_entities);
     RUN_TEST(world_session_publish_filtered_null_keep_matches_unfiltered);
     RUN_TEST(world_session_publish_filtered_scopes_each_connection_independently);

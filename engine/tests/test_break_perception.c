@@ -150,9 +150,50 @@ TEST(sight_rejects_bad_arguments) {
     ASSERT_EQ(count, 0u);
 }
 
+/* Non-finite eye or target coordinates are bad arguments: the query fails
+ * before any ray test and leaves the count, instead of reporting NaN points
+ * as visible. */
+TEST(sight_rejects_non_finite_points) {
+    BreakSight sight = forward_sight();
+    BreakSightTarget targets[2];
+    targets[0].entity = (Entity){1, 1};
+    targets[0].point = vec3(0, 0, 3);
+    targets[1].entity = (Entity){2, 1};
+    targets[1].point = vec3(0, NAN, 3);
+    RayCounter rays = {0u, true};
+    Entity visible[2];
+    u32 count = 42;
+    ASSERT_EQ(break_sight_query(&sight, targets, 2, ray_counting, &rays, visible, 2, &count), BREAK_NAV_INVALID);
+    targets[1].point = vec3(NAN, NAN, NAN);
+    ASSERT_EQ(break_sight_query(&sight, targets, 2, ray_counting, &rays, visible, 2, &count), BREAK_NAV_INVALID);
+    targets[1].point = vec3(0, 0, INFINITY);
+    ASSERT_EQ(break_sight_query(&sight, targets, 2, ray_counting, &rays, visible, 2, &count), BREAK_NAV_INVALID);
+    targets[1].point = vec3(0, 0, 4);
+    BreakSight bad = sight;
+    bad.eye = vec3(NAN, 0, 0);
+    ASSERT_EQ(break_sight_query(&bad, targets, 2, ray_counting, &rays, visible, 2, &count), BREAK_NAV_INVALID);
+    bad.eye = vec3(0, 0, -INFINITY);
+    ASSERT_EQ(break_sight_query(&bad, targets, 2, ray_counting, &rays, visible, 2, &count), BREAK_NAV_INVALID);
+    ASSERT_EQ(count, 42u);
+    ASSERT_EQ(rays.calls, 0u);
+    ASSERT_EQ(break_sight_query(&sight, targets, 2, ray_counting, &rays, visible, 2, &count), BREAK_NAV_OK);
+    ASSERT_EQ(count, 2u);
+    /* finite points whose offset overflows give a NaN cone test: not visible */
+    bad = sight;
+    bad.eye = vec3(-3.0e38f, 0, 0);
+    bad.distance = INFINITY;
+    bad.half_angle_rad = 3.14159265f;
+    targets[0].point = vec3(3.0e38f, 0, 0);
+    rays.calls = 0;
+    ASSERT_EQ(break_sight_query(&bad, targets, 1, ray_counting, &rays, visible, 2, &count), BREAK_NAV_OK);
+    ASSERT_EQ(count, 0u);
+    ASSERT_EQ(rays.calls, 0u);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(sight_cone_order_and_caps);
     RUN_TEST(sight_boundaries_and_ray_calls);
     RUN_TEST(sight_cone_is_three_dimensional);
     RUN_TEST(sight_rejects_bad_arguments);
+    RUN_TEST(sight_rejects_non_finite_points);
 TEST_MAIN_END()

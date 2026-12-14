@@ -147,6 +147,35 @@ TEST(sequence_replay_and_gap_rules) {
     break_authority_destroy(a);
 }
 
+TEST(first_intent_of_a_session_is_held_to_the_gap_rule) {
+    BreakAuthority *a = make();
+    ASSERT_NOT_NULL(a);
+    ASSERT_TRUE(break_authority_open_session(a, 1u, 100000));
+    /* a fresh window has highest 0: the first number may be at most MAX_GAP ahead of it */
+    ASSERT_EQ(break_authority_intent_spend(a, 1u, UINT64_MAX, 1u, 1u, NOW_US(0)), BAUTH_DENIED_GAP);
+    ASSERT_EQ(break_authority_intent_spend(a, 1u, BREAK_AUTHORITY_MAX_GAP + 1u, 1u, 1u, NOW_US(0)), BAUTH_DENIED_GAP);
+    ASSERT_EQ(break_authority_balance(a, 1u), 100000);
+    /* the refused numbers moved nothing: ordinary numbers still work */
+    ASSERT_EQ(break_authority_intent_spend(a, 1u, 1u, 1u, 1u, NOW_US(1)), BAUTH_OK);
+    ASSERT_EQ(break_authority_intent_spend(a, 1u, 2u, 1u, 1u, NOW_US(2)), BAUTH_OK);
+    /* the largest allowed first jump is accepted */
+    ASSERT_TRUE(break_authority_open_session(a, 2u, 100000));
+    ASSERT_EQ(break_authority_intent_spend(a, 2u, BREAK_AUTHORITY_MAX_GAP, 1u, 1u, NOW_US(3)), BAUTH_OK);
+    ASSERT_EQ(break_authority_intent_spend(a, 2u, BREAK_AUTHORITY_MAX_GAP + 1u, 1u, 1u, NOW_US(4)), BAUTH_OK);
+    /* the decoded path is held to the same rule */
+    ASSERT_TRUE(break_authority_open_session(a, 3u, 100000));
+    BreakAuthIntent in;
+    memset(&in, 0, sizeof(in));
+    in.kind = BREAK_AUTH_INTENT_SPEND;
+    in.sequence = UINT64_MAX;
+    in.item_id = 1u;
+    in.qty = 1u;
+    ASSERT_EQ(break_authority_apply(a, 3u, &in, NOW_US(5)), BAUTH_DENIED_GAP);
+    in.sequence = 1u;
+    ASSERT_EQ(break_authority_apply(a, 3u, &in, NOW_US(6)), BAUTH_OK);
+    break_authority_destroy(a);
+}
+
 TEST(rate_limit_uses_the_injected_clock) {
     BreakAuthority *a = make();
     ASSERT_NOT_NULL(a);
@@ -355,6 +384,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(spend_denials_change_nothing);
     RUN_TEST(price_times_quantity_overflow_is_denied_not_wrapped);
     RUN_TEST(sequence_replay_and_gap_rules);
+    RUN_TEST(first_intent_of_a_session_is_held_to_the_gap_rule);
     RUN_TEST(rate_limit_uses_the_injected_clock);
     RUN_TEST(rate_denied_intent_does_not_burn_its_sequence_number);
     RUN_TEST(attack_uses_only_server_side_numbers);

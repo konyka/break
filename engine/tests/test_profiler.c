@@ -13,6 +13,7 @@
  * pthread/platform macros for linux (see R433), so guard them accordingly. */
 #ifdef ENGINE_PLATFORM_LINUX
 #include <pthread.h>
+#include <stdatomic.h>
 #endif
 
 /* Helper: reset the global profiler to a clean state */
@@ -578,6 +579,37 @@ TEST(profiler_export_chrome_meta)
     ASSERT_NOT_NULL(strstr(buf, "\"ph\":\"i\""));
 }
 
+TEST(profiler_export_clamps_non_finite_gpu_durations)
+{
+    /* Caller-supplied elapsed_ms went straight into (u64)(ms * 1000.0),
+     * undefined for NaN, negative and out-of-range values. */
+    profiler_reset();
+    profiler_set_enabled(true);
+    profiler_begin_frame();
+    profiler_end_frame();
+    const ProfilerFrame *f = profiler_last_frame();
+    ASSERT_NOT_NULL(f);
+
+    ProfilerGpuRegion gpu[4] = {
+        { "gpu_nan", NAN }, { "gpu_neg", -5.0 },
+        { "gpu_inf", INFINITY }, { "gpu_huge", 1e300 },
+    };
+    static char buf[16384];
+    char path[64];
+    test_tmp(path, sizeof path, "profiler_nan_gpu_trace.json");
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass == 0) ASSERT_TRUE(profiler_export_chrome_trace(path, f, gpu, 4, NULL, 0));
+        else ASSERT_TRUE(profiler_export_chrome_trace_ring(path, gpu, 4, NULL, 0));
+        usize n = read_trace_file(path, buf, sizeof buf);
+        remove(path);
+        ASSERT_TRUE(n > 0u && n < sizeof buf - 1u);
+        ASSERT_NOT_NULL(strstr(buf, "\"name\":\"gpu_nan\",\"cat\":\"gpu\",\"ph\":\"X\",\"ts\":0,\"dur\":0,"));
+        ASSERT_NOT_NULL(strstr(buf, "\"name\":\"gpu_neg\",\"cat\":\"gpu\",\"ph\":\"X\",\"ts\":0,\"dur\":0,"));
+        ASSERT_NOT_NULL(strstr(buf, "\"name\":\"gpu_inf\",\"cat\":\"gpu\",\"ph\":\"X\",\"ts\":0,\"dur\":9007199254740992,"));
+        ASSERT_NOT_NULL(strstr(buf, "\"name\":\"gpu_huge\",\"cat\":\"gpu\",\"ph\":\"X\",\"ts\":0,\"dur\":9007199254740992,"));
+    }
+}
+
 /* R483: buffered trace writes may fail only when the stream is closed. */
 TEST(profiler_export_reports_close_failure)
 {
@@ -740,6 +772,104 @@ TEST(profiler_threads_concurrent_record)
         ASSERT_TRUE(f->regions[i].tid != 0u);
 }
 
+static void wait_stage(atomic_int *stage, int value) {
+    while (atomic_load(stage) != value) time_sleep_us(10);
+}
+
+#define LEAK_FRAMES 70
+
+typedef struct {
+    atomic_int go;
+    atomic_int done;
+} LeakSync;
+
+static void *thread_push_without_pop(void *p) {
+    LeakSync *s = (LeakSync *)p;
+    for (int i = 1; i <= LEAK_FRAMES; i++) {
+        wait_stage(&s->go, i);
+        profiler_push("leaked");
+        atomic_store(&s->done, i);
+    }
+    wait_stage(&s->go, LEAK_FRAMES + 1);
+    profiler_push("probe");
+    time_sleep_us(200);
+    profiler_pop();
+    atomic_store(&s->done, LEAK_FRAMES + 1);
+    return NULL;
+}
+
+TEST(profiler_worker_open_zones_across_frames_stay_bounded)
+{
+    /* A worker never calls profiler_begin_frame, so pre-fix its TLS open
+     * stack was never reset: one unpopped push per frame overran
+     * tls_open_stack[PROFILER_MAX_REGIONS] after 64 frames. */
+    profiler_reset();
+    profiler_set_enabled(true);
+
+    LeakSync s;
+    atomic_init(&s.go, 0);
+    atomic_init(&s.done, 0);
+    pthread_t t;
+    ASSERT_EQ(pthread_create(&t, NULL, thread_push_without_pop, &s), 0);
+    for (int i = 1; i <= LEAK_FRAMES + 1; i++) {
+        profiler_begin_frame();
+        atomic_store(&s.go, i);
+        wait_stage(&s.done, i);
+        profiler_end_frame();
+    }
+    pthread_join(t, NULL);
+
+    const ProfilerFrame *f = profiler_last_frame();
+    ASSERT_NOT_NULL(f);
+    ASSERT_EQ(f->region_count, 1u);
+    ASSERT_STR_EQ(f->regions[0].name, "probe");
+    ASSERT_TRUE(f->regions[0].elapsed_us >= 100u);
+}
+
+static void *thread_zone_across_boundary(void *p) {
+    atomic_int *stage = (atomic_int *)p;
+    profiler_push("worker_span");
+    atomic_store(stage, 1);
+    wait_stage(stage, 2);
+    time_sleep_us(1000);
+    profiler_pop(); /* the frame it was pushed in has ended */
+    return NULL;
+}
+
+TEST(profiler_worker_pop_after_boundary_keeps_next_frame_regions)
+{
+    /* Pre-fix the late worker pop finalized regions[0] of the CURRENT frame,
+     * i.e. the main thread's still-open "main_next" zone. */
+    profiler_reset();
+    profiler_set_enabled(true);
+
+    atomic_int stage;
+    atomic_init(&stage, 0);
+    profiler_begin_frame();
+    pthread_t t;
+    ASSERT_EQ(pthread_create(&t, NULL, thread_zone_across_boundary, &stage), 0);
+    wait_stage(&stage, 1);
+    profiler_end_frame();
+
+    profiler_begin_frame();
+    profiler_push("main_next");
+    const ProfilerFrame *cur = &g_profiler.frames[g_profiler.frame_index];
+    atomic_store(&stage, 2);
+    pthread_join(t, NULL);
+    ASSERT_EQ(cur->region_count, 1u);
+    ASSERT_STR_EQ(cur->regions[0].name, "main_next");
+    ASSERT_EQ(cur->regions[0].elapsed_us, (u64)0);
+    ASSERT_NEQ(cur->regions[0].tid, (u32)0);
+    ASSERT_EQ(cur->regions[0].tid, profiler_current_tid());
+    profiler_pop();
+    profiler_end_frame();
+
+    const ProfilerFrame *f = profiler_last_frame();
+    ASSERT_NOT_NULL(f);
+    ASSERT_TRUE(f == cur);
+    ASSERT_EQ(f->region_count, 1u);
+}
+
 #endif /* ENGINE_PLATFORM_LINUX */
 
 /* ----------------------------------------------------------------------- */
@@ -773,10 +903,13 @@ TEST_MAIN_BEGIN()
     RUN_TEST(profiler_export_chrome_meta);
     RUN_TEST(profiler_export_marks_trace_schema);
     RUN_TEST(profiler_export_reports_close_failure);
+    RUN_TEST(profiler_export_clamps_non_finite_gpu_durations);
     /* R434: per-thread sampling */
 #ifdef ENGINE_PLATFORM_LINUX
     RUN_TEST(profiler_threads_distinct_tids_and_names);
     RUN_TEST(profiler_thread_lazy_auto_assign);
     RUN_TEST(profiler_threads_concurrent_record);
+    RUN_TEST(profiler_worker_open_zones_across_frames_stay_bounded);
+    RUN_TEST(profiler_worker_pop_after_boundary_keeps_next_frame_regions);
 #endif
 TEST_MAIN_END()

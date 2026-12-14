@@ -1886,6 +1886,7 @@ static AudioVoice *voice_resolve(AudioExtended *ext, AudioVoiceHandle handle,
 
 AudioResult audio_voice_stop(AudioSystem *as, AudioVoiceHandle handle) {
     AudioExtended *ext = audio_extended(as);
+    if (!ext) return AUDIO_STALE;
     reap_voices(ext);
     AudioVoice *voice = voice_resolve(ext, handle, NULL);
     if (!voice) return AUDIO_STALE;

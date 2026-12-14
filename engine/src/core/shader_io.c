@@ -296,7 +296,8 @@ usize shader_reflect_bindings(const char *src, usize len,
                                    SHADER_IO_RESOURCE_PUSH_CONSTANT,
                                    SHADER_IO_LAYOUT_PUSH_CONSTANT, set, binding);
             }
-        } else if (shader_find(decl, decl_end, " buffer ") || strncmp(decl, "buffer ", 7) == 0) {
+        } else if (shader_find(decl, decl_end, " buffer ") ||
+                   ((usize)(decl_end - decl) >= 7u && memcmp(decl, "buffer ", 7) == 0)) {
             const char *buffer = shader_find(decl, decl_end, "buffer");
             const char *brace = memchr(decl, '{', (size_t)(decl_end - decl));
             if (buffer && brace && buffer < brace) {

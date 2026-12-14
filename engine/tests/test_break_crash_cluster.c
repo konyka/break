@@ -3,6 +3,7 @@
 #include "test_framework.h"
 
 #include <crash/break_crash_cluster.h>
+#include <crypto/break_crypto.h>
 #include <platform/platform_fs.h>
 
 #include <stdio.h>
@@ -152,6 +153,47 @@ TEST(signature_rejects_bad_arguments) {
     ASSERT_FALSE(break_crash_signature(11, NULL, 1u, out));
     ASSERT_TRUE(break_crash_signature(11, NULL, 0u, out));    /* a crash with no frames still has a signature */
     ASSERT_TRUE(break_crash_signature(64, f, 1u, out));
+}
+
+/* Three resolved frames at the field maxima (255-byte module, 127-byte
+ * symbol) and signo 64: a valid record must always get a signature, and it
+ * is the SHA-256 of the whole text, last byte included. */
+TEST(frames_at_the_name_maxima_still_get_a_signature_over_the_full_text) {
+    static char text[2048];
+    char out[65], other[65], want[65], mod[3][256], sym[3][128];
+    BreakCrashFrame f[3];
+    u8 digest[32];
+    usize len;
+    static const char hexd[] = "0123456789abcdef";
+    for (int i = 0; i < 3; i++) {
+        memset(mod[i], 'a' + i, 255u);
+        mod[i][255] = '\0';
+        memset(sym[i], 'x' + i, 127u);
+        sym[i][127] = '\0';
+        f[i] = frame(mod[i], sym[i], 0x10u * (u64)(i + 1), true);
+        ASSERT_EQ(strlen(f[i].module), 255u);
+        ASSERT_EQ(strlen(f[i].symbol), 127u);
+    }
+    ASSERT_TRUE(break_crash_signature(64, f, 3u, out));
+    len = (usize)snprintf(text, sizeof(text), "break-crash-sig-v1\nsigno=64\nf:%s!%s\nf:%s!%s\nf:%s!%s\n",
+                          mod[0], sym[0], mod[1], sym[1], mod[2], sym[2]);
+    ASSERT_EQ(len, 28u + 3u * 386u);
+    ASSERT_TRUE(break_crypto_sha256(text, len, digest));
+    for (usize i = 0u; i < 32u; i++) {
+        want[2u * i] = hexd[digest[i] >> 4];
+        want[2u * i + 1u] = hexd[digest[i] & 0xfu];
+    }
+    want[64] = '\0';
+    ASSERT_STR_EQ(out, want);
+    f[2].symbol[126] = 'q';
+    ASSERT_TRUE(break_crash_signature(64, f, 3u, other));
+    ASSERT_TRUE(strcmp(out, other) != 0);
+    /* unresolved frames at the module maximum with a 16-digit offset fit too */
+    for (int i = 0; i < 3; i++) {
+        f[i].resolved = false;
+        f[i].module_offset = ~0ull;
+    }
+    ASSERT_TRUE(break_crash_signature(64, f, 3u, other));
 }
 
 /* --------------------------------------------------------------------- counting */
@@ -821,6 +863,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(a_signature_depends_on_signal_and_the_top_three_frames_only);
     RUN_TEST(an_unresolved_frame_is_identified_by_module_and_offset_and_frames_do_not_collide);
     RUN_TEST(signature_rejects_bad_arguments);
+    RUN_TEST(frames_at_the_name_maxima_still_get_a_signature_over_the_full_text);
     RUN_TEST(a_missing_file_is_an_empty_store);
     RUN_TEST(reports_are_counted_per_signature_and_duplicates_are_not_counted_twice);
     RUN_TEST(an_unregistered_build_changes_nothing);

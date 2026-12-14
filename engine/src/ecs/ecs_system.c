@@ -127,7 +127,10 @@ void ecs_parallel_for(World *w, TaskSystem *ts,
         }
     }
 
-    if (ts && job_count > 1) {
+    /* On one of ts's own workers task_wait refuses to wait (self-deadlock
+     * guard) and returns at once, so queued jobs could still be pending when
+     * this returns. Run them in place instead. */
+    if (ts && job_count > 1 && task_worker_id(ts) < 0) {
         for (u32 i = 0; i < job_count; i++) {
             task_submit(ts, ecs_job_run, &jobs[i]);
         }

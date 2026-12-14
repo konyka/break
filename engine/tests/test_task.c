@@ -496,6 +496,66 @@ TEST(inline_drains_are_counted_separately) {
     ASSERT_EQ(inline_ran, 1u);
 }
 
+/* ---- Wait / destroy ordering ---- */
+
+static _Atomic i32 g_parent_started;
+static _Atomic i32 g_parent_done;
+static _Atomic i32 g_child_saw_parent;
+
+static void slow_parent_fn(void *ctx) {
+    (void)ctx;
+    atomic_store(&g_parent_started, 1);
+    for (i32 i = 0; i < 200000; i++) platform_thread_yield();
+    atomic_store(&g_parent_done, 1);
+}
+
+static void reader_fn(void *ctx) {
+    (void)ctx;
+    atomic_store(&g_child_saw_parent, atomic_load(&g_parent_done) ? 1 : 2);
+}
+
+/* Destroying the system right after submitting a dependent must still run
+ * the dependent after its parent, not release it early. Uses its own
+ * system, so it runs after the shared one is destroyed. */
+TEST(destroy_keeps_dependency_order) {
+    TaskSystem *ts = task_system_create(2);
+    ASSERT_NOT_NULL(ts);
+    atomic_store(&g_parent_started, 0);
+    atomic_store(&g_parent_done, 0);
+    atomic_store(&g_child_saw_parent, 0);
+    TaskHandle a = task_submit_ex(ts, slow_parent_fn, NULL, TASK_PRIORITY_NORMAL);
+    TaskHandle b = task_submit_dep(ts, reader_fn, NULL, &a, 1);
+    for (i32 spin = 0; spin < 100000000 && !atomic_load(&g_parent_started); spin++)
+        platform_thread_yield();
+    task_system_destroy(ts);
+    ASSERT_NEQ(a, TASK_HANDLE_INVALID);
+    ASSERT_NEQ(b, TASK_HANDLE_INVALID);
+    ASSERT_EQ(atomic_load(&g_child_saw_parent), 1);
+}
+
+static _Atomic i32 g_chain_left;
+
+static void chain_fn(void *ctx) {
+    (void)ctx;
+    if (atomic_fetch_sub(&g_chain_left, 1) > 1) task_submit(g_ts, chain_fn, NULL);
+}
+
+/* A chain where each task submits the next from inside its fn: at every
+ * moment one task is pending, and each step adds a submission just before
+ * it counts its own completion. task_wait must not return until the whole
+ * chain has run. */
+TEST(task_wait_covers_children_spawned_by_running_tasks) {
+    i32 early = 0;
+    for (i32 iter = 0; iter < 20; iter++) {
+        atomic_store(&g_chain_left, 20000);
+        task_submit(g_ts, chain_fn, NULL);
+        task_wait(g_ts);
+        if (atomic_load(&g_chain_left) > 0) early++;
+        while (atomic_load(&g_chain_left) > 0) task_wait(g_ts);
+    }
+    ASSERT_EQ(early, 0);
+}
+
 TEST_MAIN_BEGIN()
     g_ts = task_system_create(2);
     if (!g_ts) {
@@ -527,8 +587,12 @@ TEST_MAIN_BEGIN()
     RUN_TEST(beyond_pool_capacity_all_execute);
     RUN_TEST(submit_dep_on_heap_handle_fails);
     RUN_TEST(task_wait_from_worker_returns_immediately);
+    RUN_TEST(task_wait_covers_children_spawned_by_running_tasks);
 
     task_system_destroy(g_ts);
+    g_ts = NULL;
+
+    RUN_TEST(destroy_keeps_dependency_order);
 
     printf("\n=== Results: %d passed, %d failed, %d total ===\n",
            g_test_pass, g_test_fail, g_test_count);

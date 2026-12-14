@@ -181,6 +181,20 @@ TEST(non_pow2_align_rounded)
     pool_destroy(&p);
 }
 
+TEST(rejects_block_size_whose_rounding_overflows)
+{
+    /* align_up(SIZE_MAX - 3, 8) wrapped to 0: pool_init then clamped the
+     * block to 8 bytes and pool_init_alloc divided SIZE_MAX by 0. */
+    u8 buf[256];
+    Pool p;
+    ASSERT_EQ(pool_init(&p, buf, sizeof(buf), SIZE_MAX - 3u, 8), (usize)0);
+    ASSERT_EQ(pool_init(&p, buf, sizeof(buf), SIZE_MAX, 0), (usize)0);
+    ASSERT_TRUE(!pool_init_alloc(&p, SIZE_MAX - 3u, 1, 8));
+    ASSERT_TRUE(!pool_init_alloc(&p, SIZE_MAX, 1, 0));
+    /* The largest block size that does not wrap still fails cleanly. */
+    ASSERT_TRUE(!pool_init_alloc(&p, SIZE_MAX - 7u, 1, 8));
+}
+
 int main(void)
 {
     RUN_TEST(init_over_buffer_reports_capacity);
@@ -193,6 +207,7 @@ int main(void)
     RUN_TEST(tiny_buffer_zero_capacity);
     RUN_TEST(init_alloc_rejects_align_overflow);
     RUN_TEST(non_pow2_align_rounded);
+    RUN_TEST(rejects_block_size_whose_rounding_overflows);
 
     printf("\n=== Results: %d passed, %d failed, %d total ===\n",
            g_test_pass, g_test_fail, g_test_count);

@@ -7,7 +7,7 @@ bool anim_loco1d_init(AnimLoco1D *loco, u32 layer,
     if (!loco || !samples || count < 2u || count > ANIM_LOCO_SAMPLES) {
         return false;
     }
-    if (layer + 1u >= ANIM_MAX_LAYERS) {
+    if (layer >= ANIM_MAX_LAYERS - 1u) {
         return false;
     }
     for (u32 i = 0; i < count; i++) {
@@ -29,7 +29,7 @@ void anim_loco1d_apply(const AnimLoco1D *loco, AnimBlendState *state, f32 speed)
     if (!loco || !state || loco->count < 2u || !isfinite(speed)) {
         return;
     }
-    if (loco->layer + 1u >= ANIM_MAX_LAYERS) {
+    if (loco->layer >= ANIM_MAX_LAYERS - 1u) {
         return;
     }
     u32 i0 = 0;
@@ -69,4 +69,7 @@ void anim_loco1d_apply(const AnimLoco1D *loco, AnimBlendState *state, f32 speed)
     secondary->clip_index = loco->samples[low].clip_index;
     secondary->weight = low_w;
     secondary->active = low_w > 0.0f;
+    if (state->layer_count < loco->layer + 2u) {
+        state->layer_count = loco->layer + 2u;
+    }
 }

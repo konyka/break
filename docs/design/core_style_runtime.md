@@ -107,7 +107,7 @@ Actor 不是 C++ 类层次。一个 Actor 是一个 `Entity` 加上类注册表�
 
 ### 5.4 Area
 
-触发区是轴对齐盒或球，挂在关卡坐标里。每帧用 Actor 脚底位置做进入/停留/离开，边界外加 0.25 m 滞回，避免站在边上反复触发。回调在 Application 线程同步调用，签名是区域 id、Actor 实体、事件种类。
+触发区是轴对齐盒或球，挂在关卡坐标里。每帧用 Actor 脚底位置做进入/停留/离开，边界外加 0.25 m 滞回，避免站在边上反复触发。回调在 Application 线程同步调用，签名是区域 id、Actor 实体、事件种类。despawn 处于区域内的 Actor 会同步发出 `LEAVE`；此时该 Actor 已标记为正在销毁，回调里再次 despawn 同一实体返回 `STALE`，槽位只回收一次（`test_break_kernel_area` 的 `leave_callback_despawning_the_same_actor_frees_its_slot_once`）。
 
 上限：256 个区域，每个区域每帧最多报告 64 个进入或离开。超出的 Actor 留到下一帧，返回值里带 `OVERLOAD` 计数，不丢状态。
 

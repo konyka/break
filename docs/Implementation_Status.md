@@ -16848,3 +16848,157 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **未完成**：客户端与服务端在无输入 tick 上的步进不一致，`predict_converged` 仍为 0；预测位置尚未进入表现层。
 
 本提交自身的远端工作流结果不在此预写。
+
+## 碰撞过滤哈希、输入绑定大写/NUL、cvar 成员名报错与 packer 输入变长（2026-12-08）
+
+- **同步**：远端无新提交（`853afc22` 已是 `origin/master`），上一提交的 CI、windows-d3d12、proton-d3d12 均为 success。本提交处理上一节列出的已知未修项。
+- **物理**：`physics_state_hash` 对每个物体追加哈希 `collision_layer` 与 `collision_mask`。两端过滤配置不一致时，哈希立刻不同，不必等到位置分叉。`test_physics` 的 `physics_state_hash_tracks_motion` 增加断言：只改 layer 或只改 mask 都必须改变哈希。
+  - 哈希定义变了，`test_physics_replay` 三个跨架构金标准场景（共 8 个固定值）在本机 arm64 上重新生成。新增的两个字段是固定的 u32，与浮点运算无关，所以不影响跨架构一致性；x86-64 以 CI 结果为准。
+  - 物理录像（`physics_replay`）每条 step 记录保存当时的哈希，旧录像在新哈希下会误报分歧。因此格式版本由 1 升到 2，版本 1 的录像在解码时被拒绝，`replay_round_trip_reproduces_the_recorded_run` 增加对应断言。网络同步报告只在同一版本的两端之间实时比较，不持久化，格式不变。
+- **输入绑定**（`engine/src/input/input_bindings.c`）：
+  - `key W` 这类单个大写字母原本被接受，但平台按小写字母报告按键，所以永远不会触发。现在以 "bad key/button code" 拒绝。
+  - 行内出现 NUL 字节时，原本 NUL 之后的内容被静默忽略。现在报 "NUL byte in line"。
+  - 新测试 `uppercase_letters_and_nul_bytes_are_rejected`；头文件的格式说明已同步。
+- **cvar group**（`engine/src/system/break_cvar_group.c`）：成员名不合法（例如含空格或以数字开头）时，原本报 "bad value"。新增 `member_name_well_formed`，规则与 `break_cvar.c` 的 `cvar_name_valid` 相同，这种情况改报 `line N: bad cvar name <name>`。`test_break_cvar_group` 的错误表增加 "view grid" 与 "9view"。
+- **vfs 访问清单**：新增 `failed_rewrite_keeps_the_previous_manifest`（仅非 root 的 POSIX）。它先成功写出清单，再把所在目录设为 0555，让第二次写同一路径失败，然后断言文件仍是第一次的内容。原来的 `write_produces_the_manifest_and_is_atomic` 只在另一个路径上制造失败。
+- **packer**（`engine/tools/packer.c`）：`stream_file_data` 只读扫描时记录的字节数，输入在扫描之后变长时会把旧长度的前缀打进包里，CRC 也一致，所以不会被发现。现在读完记录的字节后再试读一个字节，读到就报 `'<path>' grew since it was scanned` 并中止，旧目标不变。Windows mmap 路径用 `GetFileSizeEx` 做同样的检查。空文件原本直接跳过，现在也检查。`pak_tool_fault_shim.c` 新增 `PAK_TOOL_FAULT_GROW_PATH`：在输入第一次 `fopen` 之前向它追加一个字节。`test_pak_tools_fail_closed` 增加“打包期间输入变长”用例。
+- **变异验证**：
+  - 删除哈希中的 mask、取消大写字母拒绝、取消 NUL 检查、取消成员名检查，对应测试都判红。
+  - 在 `vfs_access_list_write` 的原子写入之前先截断目标文件，新用例判红。
+  - shim 只在 Linux GNU/Clang 下通过 `--wrap` 链接，本机无法直接运行。因此在 macOS 上用 `-Dfopen=` 宏把同样的增长注入接到 packer：改动前的 packer 成功打包（退出码 0），改动后拒绝且旧输出保持 `OLD`；空文件变长同样被拒绝。CMake 用例本身以 Linux CI 结果为准。
+- **MSVC**：改动过的 10 个 C 文件（含 `physics_replay.c` 与 `test_physics_replay.c`）展开后，在 Compiler Explorer MSVC x64 v19.latest `/W4 /WX` 下均为 0 警告。本机 `-Wshadow-all -Wconditional-uninitialized` 对新代码无告警；`math.h:264` 与 `physics.c:1093` 的 conditional-uninitialized 告警是既有的，不在本次改动范围内。
+- **macOS 本机验证**：Metal **518/518**，MoltenVK **523/523**。第一次全量运行时两套都只有 `test_physics_replay` 失败（金标准哈希未更新），更新金标准并升级录像版本后全部通过。
+- **已知但未修**：
+  - 车辆的悬挂与下车检测扫掠不过滤。
+  - 被过滤的碰撞对仍参与并行求解的岛划分，只影响并行度。
+  - CI 的 `ilammy/msvc-dev-cmd@v1` 仍是 node20，上游没有更新的版本。
+
+本提交自身的远端工作流结果不在此预写。
+
+## 车辆扫掠过滤、并行求解岛与 core_app 绑定文件检查顺序（2026-12-10）
+
+- **同步**：远端无新提交（`5f02306f` 已是 `origin/master`），该提交的 CI、windows-d3d12、proton-d3d12 均为 success。
+- **车辆悬挂**：`vehicle_step` 的车轮扫掠原本用不过滤的 `physics_sweep_test_ex`，底盘与某层不碰撞时，车轮仍然"站"在该层的物体上。新增 `physics_sweep_test_for_body(pw, origin, delta, body, ...)`（`engine/src/physics/character.c`），忽略 `body` 自身，并只命中与它通过 `physics_pair_passes_filter` 的物体，即求解器使用的双向 layer/mask 规则；`body` 无效或过期时什么都不命中。车轮扫掠改用它。下车检测的扫掠有意保持不过滤：它检查的是乘员的落脚空间，与底盘的过滤设置无关，源码中已写明。新测试 `vehicle_suspension_honours_the_chassis_collision_filter`（底盘排除幽灵层、幽灵层排除底盘两个方向）与 `sweep_for_body_ignores_itself_and_rejects_stale_handles`。
+- **并行求解岛**：被过滤的碰撞对不接触任何一个物体，却仍在并查集里把两个物体并入同一岛，限制了并行度。现在这类碰撞对既不合并岛，也不分配岛（标记为 `PHYSICS_NO_ISLAND`，在串行回放中由回调直接跳过）。新测试 `filtered_pairs_do_not_merge_islands`：一排相邻重叠、彼此过滤的箱子，求解必须拆成多个作业，且逐步与串行结果逐字节一致。
+- **core_app `--input-bindings` 的检查顺序**：绑定文件原本在打开 `--level-users-record` 之后才检查，写错的绑定文件会先把已有的 record 文件截断，再以退出码 2 结束。检查现已移到打开 replay/record 之前。新测试 `bad_input_bindings_keep_an_existing_level_user_record`（`test_core_app_runtime`）。
+- **绑定覆盖生效**：此前没有测试证明绑定文件真的改变了输入。新测试 `simulation_bindings_asset_replaces_the_named_action`：`forward key i` 之后，按 `i` 前进、按 `w` 不动，未列出的 `back` 仍是 `s`。
+- **输入绑定行长**：CRLF 文件的行长上限实际是 254 个可见字节，比 LF 少 1。行缓冲区加 1 字节，在去掉 `\r` 之后再判断是否超过 255。新测试 `line_limit_is_the_same_for_lf_and_crlf`。
+- **文档**：`docs/design/core_app_integration.md` 的命令行合同补充说明 `--input-bindings` 的行为与检查顺序，并注明概要之后新增的选项以 `--help` 为准。
+- **变异验证**：删除扫掠的双向过滤、只保留单向过滤、去掉岛划分中的过滤、把绑定检查放回 record 之后、让 `bind_actions` 忽略覆盖、去掉 CRLF 修复或去掉去 `\r` 之后的长度判断，对应测试都判红；恢复后通过。
+- **MSVC**：改动过的 9 个 C 文件展开后，在 Compiler Explorer MSVC x64 v19.latest `/W4 /WX` 下均为 0 警告（`test_core_app_runtime.c` 需要在源码中补上 CMake 传入的 `CORE_APP_SOURCE_ASSET_DIR` 与 `CORE_APP_NET_TRANSPORT`）。本机 `-Wshadow-all -Wconditional-uninitialized` 对新代码无告警。
+- **macOS 本机验证**：Metal **518/518**，MoltenVK **523/523**。
+- **已知但未修**：
+  - core_app 的 `fire`、`save`、`load` 三个动作只被绑定，没有被读取；存档与读档由 scenario 驱动。
+  - 绑定文件不接受 UTF-8 BOM 与行尾注释（头文件已说明只支持整行注释）。
+  - CI 的 `ilammy/msvc-dev-cmd@v1` 仍是 node20，上游没有更新的版本。
+
+本提交自身的远端工作流结果不在此预写。
+
+## task、update、AI、动画、kernel/authority 与 UI 输入的审查修正（2026-12-13）
+
+- **同步**：远端无新提交（`21491680` 已是 `origin/master`），该提交的 CI（25 成功、3 按配置跳过）、windows-d3d12、proton-d3d12 均为 success。
+- **task**：
+  - `task_system_destroy` 原先在等待前把所有依赖边强制解除并调度依赖者，提交后立即销毁时 B 可能先于 A 运行。现在直接 `task_wait`，按依赖顺序排空。新测试 `destroy_keeps_dependency_order`。
+  - `task_wait` 先读 submitted 再读 completed，运行中的任务在两次读取之间提交子任务时，等待可能提前返回。现改为先读 completed（acquire）。新测试 `task_wait_covers_children_spawned_by_running_tasks`；本机自然时序下旧代码也未失败，只在两次读取间插入延时的副本中判红，CI 中作回归防护。
+  - `task_trace_export` 在无记录、有依赖边时以 NULL 调用 `bsearch`。新测试 `edges_without_records_export_cleanly`。
+- **update**：
+  - 槽文件提交失败时，`platform_atomic_writer_commit` 已释放 writer，代码又对它调用 `abort`（释放后使用与二次释放）。改为与 `upc_persist` 相同的写失败才 abort、提交只调用一次。新测试 `stage_materialize_commit_failure_cleans_slot`（依赖大小写不敏感文件系统，Linux 上打印 skipped）。
+  - chunk 名的每个 `/` 分段必须非空且不是 `.`。新测试 `chunk_name_dot_and_empty_components_rejected`。
+  - 启动待确认（pending）时拒绝 stage，返回 `BREAK_UPDATE_CLIENT_STATE`，避免清掉上一个已确认的槽、破坏回滚保证。新测试 `stage_while_pending_refused`。
+  - 状态文件中 staged 与 current 相同时拒绝打开（否则 unstage 会删除正在运行的槽）。“current 为 none 而 staged 已设置”是首次 stage 的合法状态，保持接受。新测试 `staged_equals_current_state_rejected`。
+  - `break_update_store_open` 的根路径上限预留原子写入的 10 字节临时后缀，最长 941 字节。新测试 `store_open_root_length_boundary`（仅 POSIX）。
+  - `break_crypto.h` 中 NULL 输出的说明改为与实现一致（`break_crypto_random(NULL, 0)` 为空操作并返回 true）。
+- **AI**：路径简化的共线判断改为按格子单位计算，细网格（cell=0.01）不再丢拐角、穿过阻挡格（`fine_grid_path_keeps_corners_around_a_blocked_cell`）；`break_nav_locate` 先以浮点比较边界再转 `u32`，消除 ≥2^32 坐标的未定义转换（`locate_rejects_points_beyond_u32_range`）；`break_sight_query` 对非有限的 eye 或目标返回 `BREAK_NAV_INVALID`（`sight_rejects_non_finite_points`）；`break_nav_follow` 拒绝超过 `BREAK_NAV_MAX_POINTS` 的 count（`follower_rejects_oversized_path_count`）。
+- **动画**：`anim_loco1d` 的层号上限不再因 `UINT32_MAX + 1` 回绕而越界；`anim_loco1d_apply` 与瞬时 crossfade 提升 `layer_count`（瞬时 crossfade 对未播放层设权重 1），之前这些层在求值时被跳过；`anim_ik_solve` 把世界空间增量换算到父关节坐标系，父关节有旋转时末端也落在目标上；`anim_ik_solve_unless_ragdoll` 在物理持有姿态（ragdoll 计数大于 0 或 suspended）时返回 false；NaN/无穷的 crossfade 时长按瞬时处理；NaN 层权重按 0 处理。各有新测试，见 `test_anim_locomotion.c`、`test_animation.c`、`test_anim_pose_authority.c`。
+- **kernel/authority**：
+  - LEAVE 回调中 despawn 同一实体会重入，外层调用把槽第二次压入 `free_stack`，越过 `calloc(max_actors)` 的缓冲区。现在 despawn 开始时标记 `dying`，重入返回 `STALE`。新测试 `leave_callback_despawning_the_same_actor_frees_its_slot_once`。
+  - flow runtime 中单个节点代价超过整个 `node_budget` 时永远无法完成，并堵住整个队列。现在以完整预算开始仍 `TIMEOUT` 的项被丢弃并返回 `BREAK_FLOW_OVERLOAD`，后续事件下一 tick 继续。`docs/design/flow_graph.md` §4、§5 已同步。新测试 `node_costlier_than_the_whole_budget_is_dropped_and_does_not_block_the_queue`。
+  - 会话的第一个 intent 也受 GAP 规则约束（必须在 1..1024），此前首个序号为 `UINT64_MAX` 会被接受并使会话再也无法行动。新测试 `first_intent_of_a_session_is_held_to_the_gap_rule`。
+- **UI 输入**（`myui_break.c`，判断逻辑提到 `myui_break_input.c` 以便测试）：同样大小的连续滚轮刻度不再被丢弃（`repeated_same_size_wheel_notches_each_send_an_event`）；小于 1 的滚轮增量（Cocoa 每格约 0.1）四舍五入且至少为 ±1（`fractional_wheel_deltas_round_away_from_zero`）；同一次 poll 内按下又松开时先发 DOWN 再发 UP（`press_and_release_in_one_poll_send_down_then_up`）；AA 目标切换时使所有窗口失效，避免 UI 表面丢失（无 GPU 测试覆盖，本机 Metal 不会进入该路径）；`imui_slider_int` 用 double 映射、正确舍入负数，并在转换前夹取，消除 `INT32_MAX` 处的未定义转换（`imgui_slider_int_rounds_negative_and_extreme_ranges`）。
+- **文档**：`docs/design/update_client.md`、`flow_graph.md`、`server_authority.md`、`core_style_runtime.md` §5.4、`animation_extended.md` §1、`docs/myui_integration.md` 及相关头文件注释已同步。
+- **变异验证**：每项修复回退后对应测试判红（task_wait 的计数顺序与 trace 的 NULL 基址分别借助插入延时与中止探针证明），恢复后通过。各模块测试另以 clang `-fsanitize=address,undefined -Wall -Wextra -Wshadow` 单独构建运行，无告警、无 sanitizer 报告。
+- **MSVC**：改动过的 15 个源文件与 16 个测试文件展开后，在 Compiler Explorer MSVC x64 v19.latest `/W4 /WX` 下均为 0 警告。
+- **macOS 本机验证**：Metal **518/518**，MoltenVK **523/523**。
+- **已知但未修**：
+  - update 的 stage 策略只检查 `current >= min-version`，重放旧的已签名 manifest 可以降级到 `min-rollback-version` 以下；这符合头文件现有的字面策略，属于合同层面的缺口。
+  - flow runtime 中失败的事件在回滚后仍排在队首，之后每个 tick 都以同样方式失败，直到 reset。
+  - task 池的 4096 个槽不回收，之后的任务全部走堆分配，`task_submit_dep` 与精确的 `task_wait_handle` 因此不可用（头文件已说明）。
+  - `break_behavior_tick` 对共享子节点的宽 DAG 校验是指数时间；`task_frame_run` 在内联与 worker 两种模式下取消计数口径不同。
+  - CI 的 `ilammy/msvc-dev-cmd@v1` 仍是 node20，上游没有更新的版本。
+
+本提交自身的远端工作流结果不在此预写。
+
+## GCC 格式截断告警修复（2026-12-13）
+
+- `fd1570af` 的远端 CI 中，Windows（MSVC、Clang、Clang ASan）与 macOS Metal 作业通过，Linux 下所有 GCC 构建（含 arm64 交叉、ASan/UBSan、TSan、Wayland Vulkan/OpenGL 与 clean-room）在 Build 步骤失败：`test_break_update.c:638` 的 `snprintf(chunks, sizeof(chunks), "%s/chunks", root)` 触发 `-Werror=format-truncation`。`root` 与 `chunks` 同为 1024 字节，GCC 无法证明根路径已短于上限。该用例中根路径长度已知为 `max_root`，改为两次 `memcpy` 拼接。
+- 验证：Compiler Explorer 上 x86-64 GCC 13.2 与 14.2 在 `-O0`、`-O1`、`-O1 -fsanitize=address` 下复现旧文件的该告警（`-O2` 不报），新文件 0 告警；`fd1570af` 改动过的其余 30 个 C 文件在 GCC 13.2 `-Wall -Wextra -Werror -pedantic` 的 `-O0` 与 `-O2` 下均为 0 告警。本机 update/crypto 相关 6 项测试通过。
+
+本提交自身的远端工作流结果不在此预写。
+
+## scene、ecs、script、crash、core、runtime 与 audio 的审查修正（2026-12-13）
+
+- **同步**：远端无新提交，`0a339bb4` 的 CI 为 25 个作业成功、3 个按配置跳过，windows-d3d12 与 proton-d3d12 工作流均成功。
+- **scene**：
+  - `scene_serial.c` 新增 `restore_saved_generation`，仅当保存的 generation 大于新建实体时才恢复，加载不会复活已销毁的旧句柄（`generation_restore_never_revives_stale_handle`）。
+  - `scene_state.c` 加载失败回滚时同时备份并恢复约束数组（`scene_state_load_failure_restores_constraints`）。
+  - rig 写入端的校验与加载端一致，加载端会拒绝的 chunk 在写出时丢弃并警告（`rig_writer_drops_chunks_loader_rejects`）。
+  - `scene_load_binary_memory` 用 `memcpy` 读取 chunk 表，未对齐的缓冲区不再触发未对齐访问（`load_binary_memory_accepts_unaligned_buffer`）。
+- **ecs**：
+  - `world_register_component` 在组件 id 已被 archetype 使用时拒绝把大小从 0 改为非 0（`ecs_register_after_unregistered_add_rejected`）。
+  - 新增 `ECS_MAX_COMPONENT_SIZE`（1 GiB），`create_archetype` 以 u64 计算布局并检查溢出（`ecs_component_size_bound_and_layout_overflow`）。上限取 1 GiB 而不是更小的值，是因为 `test_scene_serial` 的文件上限用例需要注册 64 MiB 与 32 MiB 的组件；真正的溢出由 u64 布局检查兜住。
+  - `ecs_parallel_for` 在 worker 线程上调用时改为串行执行，避免 worker 等待自身队列而死锁（`ecs_parallel_for_from_worker_task_blocks_until_done`）。
+  - `break_schema_register` 拒绝组件 id 0（`schema_registration_rejects_component_id_zero`）。
+  - `world_session.c` 的 `publish_snapshot_filtered_id` 续传成功时也写出目标 id 与 tick（`world_session_publish_snapshot_filtered_id_resume_reports_attempt_identity`）。
+- **script**：
+  - `break_lua_module.c` 的 reload commit 失败时释放已暂存的环境引用（`oom_failed_reload_commit_releases_staged_env`）。
+  - `script_lua.c` 对 `_G` 的读写改为 raw 访问并放在 pcall 内，脚本给 `_G` 设置的 `__index`/`__newindex` 不再使宿主 panic（`strict_globals_index_guard_does_not_abort_host`、`newindex_guard_failing_chunk_returns_false_and_rolls_back`）。
+- **crash**：
+  - `break_crash_symbolize.c` 的 `STORE_PATH_MAX` 改为 1322，覆盖最长根路径、build id 与模块名的组合，消除缓存 key 的堆溢出（`the_longest_valid_root_build_id_and_module_name_load_and_cache`）。
+  - maps 行中 `[stack]` 原按 6 个字符比较，改为 7；解析逻辑移到新头文件 `engine/src/crash/break_crash_internal.h` 的 `bc_maps_parse_line`（`maps_line_classifies_the_main_stack`）。
+  - 签名缓冲区改为 `SIG_TEXT_MAX`（1187 字节），名字达到上限的帧也按全文生成签名（`frames_at_the_name_maxima_still_get_a_signature_over_the_full_text`）。
+  - `break_crash_cluster.h` 中 mark_fixed 的注释与实现对齐。
+- **core**：
+  - `profiler.c` 每线程的打开栈记录帧序号并检查上限，修复跨帧未闭合区域的越界写与跨帧 pop 写错区域（`profiler_worker_open_zones_across_frames_stay_bounded`、`profiler_worker_pop_after_boundary_keeps_next_frame_regions`，仅在 Linux 下运行）。
+  - `profiler_gpu_ms_to_us` 夹取非有限与越界的 GPU 时长（`profiler_export_clamps_non_finite_gpu_durations`）。
+  - `shader_io.c` 反射前缀比较前先检查剩余长度，避免越界读（`shader_abi_reflection_buffer_prefix_stays_within_length`）。
+  - `pool.c` 拒绝向上对齐后回绕的 `block_size`（`rejects_block_size_whose_rounding_overflows`）。
+- **runtime**（`runtime_io.c/h`）：
+  - 新增 `BREAK_RUNTIME_IO_MAX_READ_BYTES`（16 MiB 减 32 字节完成消息头），超限文件返回 OVERLOAD 而不是 OOM（`io_read_limit_accounts_for_completion_header`）。
+  - `io_now_ns` 在所有平台使用 `timespec_get(TIME_UTC)`，修复 Windows 上截止时间永不过期（`io_utc_deadline_expires_on_gated_request`）。
+  - `wait_completion` 在循环前计算一次截止时间，其它请求的完成不再延长等待（`io_wait_deadline_not_extended_by_other_completions`）。
+- **audio**：非有限的音量与位置被拒绝（play 返回 0 句柄，setter 忽略该次调用），`audio_effective_gain` 与 `audio_attenuation_gain` 遇到非有限值返回 0；`audio_voice_stop(NULL)` 先检查 NULL；`audio_play_3d` 的一次性音源播放结束后归还槽位（`oneshot` 标志、`audio_reap_oneshots`、`audio_source_release`）；`create_named` 先检查输出指针。
+- **文档**：`docs/Engine_Modules.md`、`docs/design/ecs_snapshot_replication_aoi.md`、`lua_runtime.md`、`crash_symbolization.md`、`crash_reporting.md`、`runtime_asset_streaming.md`、`audio_extended.md` 与相关头文件注释已同步。
+- **变异验证**：每项修复回退后对应测试判红，恢复后通过。
+- **跨编译器**：改动过的源文件与测试文件在 Compiler Explorer MSVC v19.latest `/W4 /WX` 与 GCC 13.2 `-O1 -Wall -Wextra -Werror -pedantic` 下为 0 告警；crash 的 cluster/symbolize 只在 Linux 构建，仅检查 GCC。音频文件因 miniaudio 实现无法在线完整编译，只比对了改动前后告警输出一致。`test_world_session_recovery.c` 依赖的头文件无法在线展开，以 CI 为准。
+- **macOS 本机验证**：Metal **518/518**，MoltenVK **523/523**。
+- **已知但未修**：
+  - Lua 沙箱中 `string.find`/`match`/`gmatch`/`gsub` 在 C 中回溯，不受指令预算约束，恶意模式可卡住宿主；`lua_script_init` 不在 pcall 内。
+  - scene 的 JSON 往返不保存 `world_transform`。
+  - profiler 中 push 与 begin_frame 并发时区域可能未被结算（不会越界）。
+  - crash symbolize 长路径的真实越界场景与 `[stack]` 端到端捕获只能在 Linux 上验证。
+  - 测试框架的 `ASSERT_FLOAT_EQ` 对 NaN 判为通过。
+  - core：`mat4_inverse` 在极小缩放下返回 inf；pool 的 vtable 忽略 align 参数；`vec3_len` 对极大向量返回 NaN。
+  - runtime_bus 的订阅 id 与 reload 句柄在 2^32 次后回绕。
+  - `break_http` 头文件称只有 204 免 Content-Length，代码同时豁免 304。
+
+本提交自身的远端工作流结果不在此预写。
+
+## 权威合并的连接接线（2026-12-13）
+
+- **缺口**：`BreakWorldMerge` 不知道连接生命周期，调用方要自己记录每个连接拥有的 id 并处理失败回滚。
+- **实现**：新增 `engine/src/ecs/authority_merge.{h,c}`，编入 `break_ecs_replication`。每个连接一个槽位，open 按权威方给出的列表全有或全无地授予写权限，close 撤销授予但保留权威实体，reset 在关卡重建时清空所有授予，被拒绝的批次计数供调用方发 need-full。设计见 `docs/design/ecs_snapshot_replication_aoi.md` 2026-12-13「权威合并的连接接线」。
+- **TDD 与变异**：`test_authority_merge` 10 例，先以缺少实现为 RED。8 项变异中 6 项判红，2 项存活的是冗余分支，已删除。
+- **验证**：ASan+UBSan 10/10。
+- **未完成**：core_app 尚未在连接 OPEN/CLOSE/REBASELINE 时调用本模块。
+
+本提交自身的远端工作流结果不在此预写。
+
+
+## 合并 master（2026-12-14）
+
+- **同步**：把 `origin/master` 的 6 个提交（`5f02306f`..`b67c45bb`，含权威合并接线与多轮审查修正）合并进 `cryengine-behavior-parity`。
+- **冲突**：`break_kernel_internal.h` 的 `BreakKernelActor` 同时保留本分支的 `health/max_health/combat_generation` 与 master 的 `dying`；`break_kernel_despawn` 自动合并后两者都清零。本文件两侧条目都保留。
+- **物理扩展金标准**：master 的 `physics_state_hash` 追加了每个物体的 `collision_layer` 与 `collision_mask`，本分支 `test_physics_extended_golden` 的 5 个哈希因此改变（角色位置用例不受影响）。新值已重新生成：去掉这两行哈希后旧值 6/6 通过，证明差异只来自这两个固定 u32 字段。新值在 x86-64（GCC -O0、zig/Clang -O2）与 aarch64（zig/Clang -O0、-O2，QEMU）上 6/6 相同。
+- **验证**：合并后全量 CTest 686 项中，除需要已提交树的 `test_core_app_contract_compat`、`test_core_app_ctest_config_contract` 外，仅金标准失败；更新后 physics 13/13。
+
+本提交自身的远端工作流结果不在此预写。

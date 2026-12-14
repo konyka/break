@@ -39,9 +39,9 @@ TEST(replay_scene_matches_the_cross_architecture_golden_hashes)
     for (u32 i = 0; i < 240u; i++) {
         if (i % 10u == 0u) physics_body_apply_impulse(pw, box, vec3(0.5f, 1.0f, -0.25f));
         physics_step(pw, 1.0f / 60.0f);
-        if (i == 39u) ASSERT_EQ(physics_state_hash(pw), UINT64_C(0xcf6e44ff4ac4618f));
-        if (i == 119u) ASSERT_EQ(physics_state_hash(pw), UINT64_C(0xbf2164b335a6d86c));
-        if (i == 239u) ASSERT_EQ(physics_state_hash(pw), UINT64_C(0xdeda1a2df61f4dcd));
+        if (i == 39u) ASSERT_EQ(physics_state_hash(pw), UINT64_C(0xf6c4a1542e117530));
+        if (i == 119u) ASSERT_EQ(physics_state_hash(pw), UINT64_C(0x08954c62b3797c37));
+        if (i == 239u) ASSERT_EQ(physics_state_hash(pw), UINT64_C(0x5e9c3fee93edf722));
     }
     physics_world_destroy(pw);
 }
@@ -61,9 +61,9 @@ TEST(spinning_body_matches_the_cross_architecture_golden_hashes)
     physics_body_set_pose(pw, box, &pose);
     for (u32 i = 0; i < 240u; i++) {
         physics_step(pw, 1.0f / 60.0f);
-        if (i == 39u) ASSERT_EQ(physics_state_hash(pw), UINT64_C(0x861e49280274a41b));
-        if (i == 119u) ASSERT_EQ(physics_state_hash(pw), UINT64_C(0xedda241ce0d8ffa8));
-        if (i == 239u) ASSERT_EQ(physics_state_hash(pw), UINT64_C(0xac68585b95a1886d));
+        if (i == 39u) ASSERT_EQ(physics_state_hash(pw), UINT64_C(0x8ca0a038d7695be1));
+        if (i == 119u) ASSERT_EQ(physics_state_hash(pw), UINT64_C(0x093b191108e7f19e));
+        if (i == 239u) ASSERT_EQ(physics_state_hash(pw), UINT64_C(0xd866d9183482878b));
     }
     physics_world_destroy(pw);
 }
@@ -90,8 +90,8 @@ TEST(limited_hinge_matches_the_cross_platform_golden_hashes)
     ASSERT_TRUE(physics_constraint_handle_is_valid(physics_constraint_add_hinge(pw, &hinge)));
     for (u32 i = 0; i < 120u; i++) {
         physics_step(pw, 1.0f / 60.0f);
-        if (i == 39u) ASSERT_EQ(physics_state_hash(pw), UINT64_C(0xc6a1515ccfdc775a));
-        if (i == 119u) ASSERT_EQ(physics_state_hash(pw), UINT64_C(0x933f43b684b50e2a));
+        if (i == 39u) ASSERT_EQ(physics_state_hash(pw), UINT64_C(0x4275e01953430cf0));
+        if (i == 119u) ASSERT_EQ(physics_state_hash(pw), UINT64_C(0x61f1741b5e346804));
     }
     physics_world_destroy(pw);
 }
@@ -122,12 +122,15 @@ TEST(replay_round_trip_reproduces_the_recorded_run)
     ASSERT_EQ(wire[1], 'R');
     ASSERT_EQ(wire[2], 'P');
     ASSERT_EQ(wire[3], 'L');
-    ASSERT_EQ(wire[4], 1u);
+    ASSERT_EQ(wire[4], 2u);
     ASSERT_EQ(wire[8], 44u);
     ASSERT_EQ(wire[12], PHYSICS_REPLAY_OP_IMPULSE);
     ASSERT_EQ(wire[16], (u8)box.index);
 
     ASSERT_TRUE(physics_replay_init(&decoded, decoded_storage, REPLAY_CAP));
+    wire[4] = 1u; /* version 1 hashes did not cover layer/mask */
+    ASSERT_FALSE(physics_replay_decode(&decoded, wire, size));
+    wire[4] = 2u;
     ASSERT_TRUE(physics_replay_decode(&decoded, wire, size));
     ASSERT_EQ(decoded.count, log.count);
     for (u32 i = 0; i < log.count; i++) {

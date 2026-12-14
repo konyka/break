@@ -350,19 +350,97 @@ void lua_script_bind_host(LuaScript *ls, void *world, void *physics, void *input
     ls->body_map_capacity = pw->capacity;
 }
 
+/* -------------------------------------------------------------------------
+ *  Protected host access to the global table
+ *
+ *  Scripts may install a metatable on _G (e.g. a "strict globals" guard
+ *  whose __index/__newindex raise). Host-side global access therefore uses
+ *  raw reads/writes only, and every host sequence that can still raise
+ *  (string interning and table growth can fail with LUA_ERRMEM; hook calls
+ *  run script code) executes inside a C function entered through lua_pcall.
+ *  No Lua error raised on a host path can reach the panic handler and abort
+ *  the process. Pushing a light C function and a lightuserdata does not
+ *  allocate.
+ * ------------------------------------------------------------------------- */
+
+/* Runs fn(ud) under lua_pcall. On failure the error object is left on top of
+ * the stack for the caller to log and pop. */
+static bool ls_pcall(lua_State *L, lua_CFunction fn, void *ud) {
+    lua_pushcfunction(L, fn);
+    lua_pushlightuserdata(L, ud);
+    return lua_pcall(L, 1, 0, 0) == LUA_OK;
+}
+
+/* Error text for logging. A number error object is formatted into `buf`
+ * instead of being converted in place (lua_tostring on a number allocates,
+ * and this runs outside any pcall). */
+static const char *ls_error_text(lua_State *L, char *buf, size_t cap) {
+    if (lua_type(L, -1) == LUA_TSTRING) return lua_tostring(L, -1);
+    if (lua_type(L, -1) == LUA_TNUMBER) {
+        snprintf(buf, cap, "%.14g", (double)lua_tonumber(L, -1));
+        return buf;
+    }
+    return "(non-string error object)";
+}
+
+/* Logs "Lua <prefix> (<what>): <error>" (or "Lua <prefix>: <error>" when
+ * `what` is NULL) for the error object on top of the stack, then pops it. */
+static void ls_log_pop_error(lua_State *L, const char *prefix, const char *what) {
+    char num[64];
+    const char *text = ls_error_text(L, num, sizeof(num));
+    if (what) {
+        LOG_ERROR("Lua %s (%s): %s", prefix, what, text);
+    } else {
+        LOG_ERROR("Lua %s: %s", prefix, text);
+    }
+    lua_pop(L, 1);
+}
+
+/* Pushes the raw value of global `name`; returns its type. Protected
+ * callers only (lua_pushstring may allocate). */
+static int ls_rawget_global(lua_State *L, const char *name) {
+    lua_pushglobaltable(L);
+    lua_pushstring(L, name);
+    int type = lua_rawget(L, -2);
+    lua_remove(L, -2);
+    return type;
+}
+
+typedef struct {
+    bool has_start;
+    bool has_update;
+    bool has_spawn;
+} LuaHookFlags;
+
+static int ls_op_refresh_hooks(lua_State *L) {
+    LuaHookFlags *f = (LuaHookFlags *)lua_touserdata(L, 1);
+    f->has_start  = ls_rawget_global(L, "on_start")  == LUA_TFUNCTION; lua_pop(L, 1);
+    f->has_update = ls_rawget_global(L, "on_update") == LUA_TFUNCTION; lua_pop(L, 1);
+    f->has_spawn  = ls_rawget_global(L, "on_spawn")  == LUA_TFUNCTION; lua_pop(L, 1);
+    return 0;
+}
+
+/* On failure (OOM) the previous hook flags are kept: a stale true flag is
+ * harmless because every call re-checks the global. */
 static void refresh_hooks(LuaScript *ls) {
-    lua_State *L = ls->L;
-    lua_getglobal(L, "on_start");  ls->has_start  = lua_isfunction(L, -1); lua_pop(L, 1);
-    lua_getglobal(L, "on_update"); ls->has_update = lua_isfunction(L, -1); lua_pop(L, 1);
-    lua_getglobal(L, "on_spawn");  ls->has_spawn  = lua_isfunction(L, -1); lua_pop(L, 1);
+    LuaHookFlags f = { false, false, false };
+    if (!ls_pcall(ls->L, ls_op_refresh_hooks, &f)) {
+        ls_log_pop_error(ls->L, "hook lookup error", NULL);
+        return;
+    }
+    ls->has_start = f.has_start;
+    ls->has_update = f.has_update;
+    ls->has_spawn = f.has_spawn;
 }
 
 static bool run_loaded_chunk(LuaScript *ls, const char *what);
 
-/* Snapshot the global table in a registry-held Lua table. This is only used
- * around script loading/reloading, so the temporary Lua allocation stays off
- * the per-frame hook path. */
-static int snapshot_globals(lua_State *L) {
+/* Snapshot the global table (raw) in a registry-held Lua table; the ref is
+ * written through the lightuserdata argument. This is only used around
+ * script loading/reloading, so the temporary Lua allocation stays off the
+ * per-frame hook path. */
+static int ls_op_snapshot_globals(lua_State *L) {
+    int *out_ref = (int *)lua_touserdata(L, 1);
     lua_pushglobaltable(L);
     int globals = lua_absindex(L, -1);
     lua_newtable(L);
@@ -372,15 +450,20 @@ static int snapshot_globals(lua_State *L) {
     while (lua_next(L, globals) != 0) {
         lua_pushvalue(L, -2); /* key */
         lua_pushvalue(L, -2); /* value */
-        lua_settable(L, snapshot);
+        lua_rawset(L, snapshot);
         lua_pop(L, 1); /* value; retain key for lua_next */
     }
     lua_remove(L, globals); /* retain snapshot for the registry ref */
-    return luaL_ref(L, LUA_REGISTRYINDEX);
+    *out_ref = luaL_ref(L, LUA_REGISTRYINDEX);
+    return 0;
 }
 
-static void restore_globals(lua_State *L, int snapshot_ref) {
-    lua_rawgeti(L, LUA_REGISTRYINDEX, snapshot_ref);
+/* Restores the raw global table to the snapshot whose registry ref is
+ * passed through the lightuserdata argument. The metatable of _G is not
+ * part of the snapshot. */
+static int ls_op_restore_globals(lua_State *L) {
+    const int *snapshot_ref = (const int *)lua_touserdata(L, 1);
+    lua_rawgeti(L, LUA_REGISTRYINDEX, *snapshot_ref);
     int snapshot = lua_absindex(L, -1);
     lua_pushglobaltable(L);
     int globals = lua_absindex(L, -1);
@@ -392,8 +475,7 @@ static void restore_globals(lua_State *L, int snapshot_ref) {
     lua_pushnil(L);
     while (lua_next(L, globals) != 0) {
         lua_pushvalue(L, -2);
-        lua_gettable(L, snapshot);
-        bool existed = !lua_isnil(L, -1);
+        bool existed = lua_rawget(L, snapshot) != LUA_TNIL;
         lua_pop(L, 1);
         if (!existed) {
             lua_pushvalue(L, -2);
@@ -405,24 +487,35 @@ static void restore_globals(lua_State *L, int snapshot_ref) {
     for (u32 i = 1u; i <= removal_count; i++) {
         lua_rawgeti(L, removals, (lua_Integer)i);
         lua_pushnil(L);
-        lua_settable(L, globals);
+        lua_rawset(L, globals);
     }
 
     lua_pushnil(L);
     while (lua_next(L, snapshot) != 0) {
         lua_pushvalue(L, -2); /* key */
         lua_pushvalue(L, -2); /* value */
-        lua_settable(L, globals);
+        lua_rawset(L, globals);
         lua_pop(L, 1); /* value; retain key for lua_next */
     }
 
     lua_pop(L, 3); /* removals, globals, snapshot */
+    return 0;
 }
 
+/* Runs the loaded chunk on top of the stack (pops it). A failed chunk has
+ * its raw global writes rolled back; a snapshot failure (OOM) fails the
+ * load before the chunk runs. */
 static bool run_loaded_chunk_transactional(LuaScript *ls, const char *what) {
-    int snapshot_ref = snapshot_globals(ls->L);
+    int snapshot_ref = LUA_NOREF;
+    if (!ls_pcall(ls->L, ls_op_snapshot_globals, &snapshot_ref)) {
+        ls_log_pop_error(ls->L, "snapshot error", what);
+        lua_pop(ls->L, 1); /* chunk */
+        return false;
+    }
     bool ok = run_loaded_chunk(ls, what);
-    if (!ok) restore_globals(ls->L, snapshot_ref);
+    if (!ok && !ls_pcall(ls->L, ls_op_restore_globals, &snapshot_ref)) {
+        ls_log_pop_error(ls->L, "restore error", what);
+    }
     luaL_unref(ls->L, LUA_REGISTRYINDEX, snapshot_ref);
     return ok;
 }
@@ -431,8 +524,7 @@ static bool run_loaded_chunk_transactional(LuaScript *ls, const char *what) {
  * Logs and returns false on runtime error. */
 static bool run_loaded_chunk(LuaScript *ls, const char *what) {
     if (lua_pcall(ls->L, 0, 0, 0) != LUA_OK) {
-        LOG_ERROR("Lua run error (%s): %s", what, lua_tostring(ls->L, -1));
-        lua_pop(ls->L, 1);
+        ls_log_pop_error(ls->L, "run error", what);
         return false;
     }
     refresh_hooks(ls);
@@ -512,16 +604,37 @@ void lua_script_reload_if_changed(LuaScript *ls) {
  *  Hook invocation
  * ------------------------------------------------------------------------- */
 
+typedef struct {
+    const char *fn_name;
+    bool        with_dt;
+    lua_Number  dt;
+    bool        found;  /* out: the global was a function */
+} LuaHookCall;
+
+/* Looks the hook up raw and calls it; a hook error propagates to the
+ * enclosing ls_pcall exactly as a direct lua_pcall of the hook would. */
+static int ls_op_call_hook(lua_State *L) {
+    LuaHookCall *c = (LuaHookCall *)lua_touserdata(L, 1);
+    if (ls_rawget_global(L, c->fn_name) != LUA_TFUNCTION) {
+        lua_pop(L, 1);
+        return 0;
+    }
+    c->found = true;
+    if (c->with_dt) lua_pushnumber(L, c->dt);
+    lua_call(L, c->with_dt ? 1 : 0, 0);
+    return 0;
+}
+
 bool lua_script_call_void(LuaScript *ls, const char *fn_name) {
     if (!ls || !ls->L || !fn_name) return false;
-    lua_getglobal(ls->L, fn_name);
-    if (!lua_isfunction(ls->L, -1)) { lua_pop(ls->L, 1); return false; }
-    if (lua_pcall(ls->L, 0, 0, 0) != LUA_OK) {
-        LOG_ERROR("Lua call error (%s): %s", fn_name, lua_tostring(ls->L, -1));
-        lua_pop(ls->L, 1);
+    LuaHookCall c;
+    memset(&c, 0, sizeof(c));
+    c.fn_name = fn_name;
+    if (!ls_pcall(ls->L, ls_op_call_hook, &c)) {
+        ls_log_pop_error(ls->L, "call error", fn_name);
         return false;
     }
-    return true;
+    return c.found;
 }
 
 void lua_script_call_start(LuaScript *ls) {
@@ -534,30 +647,61 @@ void lua_script_call_spawn(LuaScript *ls) {
 
 void lua_script_call_update(LuaScript *ls, f32 dt) {
     if (!ls || !ls->L || !ls->has_update) return;
-    lua_getglobal(ls->L, "on_update");
-    if (!lua_isfunction(ls->L, -1)) { lua_pop(ls->L, 1); return; }
-    lua_pushnumber(ls->L, (lua_Number)dt);
-    if (lua_pcall(ls->L, 1, 0, 0) != LUA_OK) {
-        LOG_ERROR("Lua on_update error: %s", lua_tostring(ls->L, -1));
-        lua_pop(ls->L, 1);
+    LuaHookCall c;
+    memset(&c, 0, sizeof(c));
+    c.fn_name = "on_update";
+    c.with_dt = true;
+    c.dt = (lua_Number)dt;
+    if (!ls_pcall(ls->L, ls_op_call_hook, &c)) {
+        ls_log_pop_error(ls->L, "on_update error", NULL);
     }
 }
 
 /* -------------------------------------------------------------------------
- *  Global number exchange
+ *  Global number exchange (raw: _G metamethods are not consulted)
  * ------------------------------------------------------------------------- */
+
+typedef struct {
+    const char *name;
+    f64         value;  /* in for set; in (fallback) / out for get */
+} LuaNumberAccess;
+
+static int ls_op_set_number(lua_State *L) {
+    const LuaNumberAccess *a = (const LuaNumberAccess *)lua_touserdata(L, 1);
+    lua_pushglobaltable(L);
+    lua_pushstring(L, a->name);
+    lua_pushnumber(L, (lua_Number)a->value);
+    lua_rawset(L, -3);
+    lua_pop(L, 1);
+    return 0;
+}
+
+static int ls_op_get_number(lua_State *L) {
+    LuaNumberAccess *a = (LuaNumberAccess *)lua_touserdata(L, 1);
+    ls_rawget_global(L, a->name);
+    if (lua_isnumber(L, -1)) a->value = (f64)lua_tonumber(L, -1);
+    lua_pop(L, 1);
+    return 0;
+}
 
 void lua_script_set_number(LuaScript *ls, const char *name, f64 value) {
     if (!ls || !ls->L || !name) return;
-    lua_pushnumber(ls->L, (lua_Number)value);
-    lua_setglobal(ls->L, name);
+    LuaNumberAccess a;
+    a.name = name;
+    a.value = value;
+    if (!ls_pcall(ls->L, ls_op_set_number, &a)) {
+        ls_log_pop_error(ls->L, "set_number error", name);
+    }
 }
 
 f64 lua_script_get_number(LuaScript *ls, const char *name, f64 fallback) {
     if (!ls || !ls->L || !name) return fallback;
-    lua_getglobal(ls->L, name);
-    f64 v = fallback;
-    if (lua_isnumber(ls->L, -1)) v = (f64)lua_tonumber(ls->L, -1);
-    lua_pop(ls->L, 1);
-    return v;
+    LuaNumberAccess a;
+    a.name = name;
+    a.value = fallback;
+    if (!ls_pcall(ls->L, ls_op_get_number, &a)) {
+        lua_pop(ls->L, 1);
+        return fallback;
+    }
+    return a.value;
 }

@@ -357,11 +357,20 @@ BreakFlowError break_flow_runtime_tick(BreakFlowRuntime *runtime) {
         if (best == UINT32_MAX) break;
         u32 saved_count = runtime->event_count;
         u32 saved_actions = runtime->action_count;
+        u32 used_before = used;
         BreakFlowEvent current = runtime->events[best];
         runtime->events[best] = runtime->events[saved_count - 1u];
         runtime->event_count--;
         BreakFlowError err = execute_node(runtime, current.target_node,
                                           current.resume, &current, &used);
+        if (err == BREAK_FLOW_TIMEOUT && used_before == 0u) {
+            /* A whole budget was not enough and evaluation is deterministic:
+             * retrying can never finish, so drop the item instead of requeuing it. */
+            runtime->event_count = saved_count - 1u;
+            runtime->action_count = saved_actions;
+            status = BREAK_FLOW_OVERLOAD;
+            break;
+        }
         if (err == BREAK_FLOW_TIMEOUT) {
             runtime->event_count = saved_count - 1u;
             if (best != saved_count - 1u) {

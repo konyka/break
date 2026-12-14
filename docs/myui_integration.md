@@ -1646,6 +1646,12 @@ my_window_t *win = break_ui_get_window(ui);
 
 `break_ui_pump` 将 `InputState` 翻译为 myui 的 pointer/key/IME 事件；
 设置 window manager 后通过 `my_window_manager_on_pal_event` 路由，支持模态对话框规则。
+同一次 `platform_poll` 内按下又松开的键或鼠标键（槽位为 1、上次为松开）发送 DOWN 再 UP，
+松开又按下（槽位为 3、上次为按住）发送 UP 再 DOWN（`break_ui_key_edge_events`）。
+滚轮：`input_new_frame` 每帧清零累加值，所以新帧中任何非零值都发送一次
+`MY_EVENT_POINTER_WHEEL`（相同大小的连续滚动不会被丢弃，同帧第二次 pump 不重放）；
+delta 取 dy（为 0 时取 dx），四舍五入到整行，但非零输入至少 ±1 行（Cocoa 每格约 0.1），
+与原生 PAL 每次滚轮事件 ±1 一致（`break_ui_wheel_rows`）。
 
 ### RHI vgcanvas (`my_vgcanvas_break_rhi`)
 
@@ -1662,7 +1668,8 @@ my_window_t *win = break_ui_get_window(ui);
 
 BreakUI 的 AA 设置通过 `break_ui_set_antialias_level()` 进入事务边界。请求不会在
 widget paint 回调中销毁或替换当前 FBO；canvas 只记录 pending level，BreakUI 在下一次
-render 边界创建候选 `RHIOffscreenFBO`，创建成功后再激活并回收旧目标。候选创建失败时
+render 边界创建候选 `RHIOffscreenFBO`，创建成功后再激活并回收旧目标，并使全部窗口
+失效，使新目标在同一帧整面重绘（与 resize 及帧失败路径一致）。候选创建失败时
 旧目标、尺寸和当前质量保持不变。level `0` 使用 1x，level `2` 在设备同时支持 color/
 depth sample count 与 resolve 时使用 2x；旧 RHI 创建 API 仍固定 1x。
 如果在下一帧提交前恢复当前 active level，BreakUI 会撤销 pending target switch 而不

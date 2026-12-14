@@ -72,7 +72,8 @@ extern "C" {
  *   channel: <1..64 chars [a-z0-9-]>
  *   platform: <1..64 chars [a-z0-9-]>
  *   min-version: MAJOR.MINOR.PATCH
- *   chunk: <sha256-64hex> <size-dec> <name ≤128B [A-Za-z0-9._/-], no "..", no leading '/'>
+ *   chunk: <sha256-64hex> <size-dec> <name ≤128B [A-Za-z0-9._/-], no "..", no leading '/',
+ *           no empty or "." component (so no ".", trailing '/', "//", "./x")>
  *   ...                     (chunk lines sorted by name byte-wise; names unique)
  *   signature: <base64 86+2pad chars, Ed25519 over ALL bytes before this line>
  * Limits: total ≤ 1 MiB; ≤ 65536 chunks; field values ≤ 64B. ANY deviation → parse NULL. */
@@ -124,6 +125,8 @@ bool break_update_rollout_listed(const char *device_id, const char *list, usize 
                                  bool *out_listed);
 
 /* Content-addressed store: <root>/chunks/<sha256hex>; manifest files via caller's own pathing.
+ * open: NULL unless root + "/chunks/" + 64 hex + the atomic writer's ".tmpXXXXXX" + NUL
+ * fits PLATFORM_FS_PATH_CAPACITY (a root that leaves no room for every put fails up front).
  * put: name must be the sha256-hex of data (recomputed); atomic writer; size ≤ 128 MiB.
  * get: verify-on-read (re-hash before handing bytes out); caller-owned *out_buf (malloc). */
 typedef struct BreakUpdateStore BreakUpdateStore;

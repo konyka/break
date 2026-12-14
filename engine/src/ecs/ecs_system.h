@@ -32,6 +32,9 @@ typedef void (*EcsSystemFn)(EcsChunkView *view, void *user);
 
 /* Run `fn` once per matching non-empty chunk.
  * - ts != NULL: chunks dispatched to workers; blocks until all complete.
+ *   Called from one of ts's worker threads (inside a task), or nested inside
+ *   another ecs_parallel_for, the chunks run serially on the calling thread
+ *   instead, since a worker cannot task_wait.
  * - ts == NULL: runs serially on the calling thread. */
 void ecs_parallel_for(World *w, TaskSystem *ts,
                       const ComponentType *types, u32 count,

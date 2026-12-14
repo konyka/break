@@ -934,6 +934,15 @@ TEST(stop_pending_voice_does_not_ray_or_reposition)
     audio_system_destroy(as);
 }
 
+TEST(voice_stop_without_a_system_is_stale)
+{
+    ASSERT_EQ(audio_voice_stop(NULL, 0u), AUDIO_STALE);
+    ASSERT_EQ(audio_voice_stop(NULL, 0x101u), AUDIO_STALE);
+    AudioSystem detached;
+    memset(&detached, 0, sizeof(detached));
+    ASSERT_EQ(audio_voice_stop(&detached, 0x101u), AUDIO_STALE);
+}
+
 TEST(bus_nonfinite_gain_is_rejected_consistently)
 {
     AudioSystem *as = audio_system_create_ex(AUDIO_BACKEND_FAKE);
@@ -4632,6 +4641,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(nonfinite_listener_preserves_previous_spatial_state);
     RUN_TEST(stop_pending_voice_does_not_ray_or_reposition);
     RUN_TEST(bus_nonfinite_gain_is_rejected_consistently);
+    RUN_TEST(voice_stop_without_a_system_is_stale);
     RUN_TEST(event_registration_distinguishes_stale_clip);
     RUN_TEST(legacy_decoded_play_3d_doppler_changes_pcm);
     RUN_TEST(trigger_position_before_first_drain_uses_latest_revision);

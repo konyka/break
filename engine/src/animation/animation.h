@@ -88,6 +88,7 @@ void anim_blend_state_destroy(AnimBlendState *state);
 
 /* ---- Layer operations ---- */
 void anim_layer_play(AnimBlendState *state, u32 layer, u32 clip_index, f32 speed, bool loop);
+/* Weight is clamped to [0, 1]; NaN is treated as 0. */
 void anim_layer_set_weight(AnimBlendState *state, u32 layer, f32 weight);
 void anim_layer_set_bone_mask(AnimBlendState *state, u32 layer, u64 mask);
 bool anim_layer_set_joint_enabled(AnimBlendState *state, u32 layer,
@@ -97,7 +98,10 @@ bool anim_layer_joint_enabled(const AnimBlendState *state,
 void anim_layer_set_mode(AnimBlendState *state, u32 layer, AnimBlendMode mode);
 void anim_layer_stop(AnimBlendState *state, u32 layer);
 
-/* ---- Crossfade (single, applies to a specific layer) ---- */
+/* ---- Crossfade (single, applies to a specific layer) ----
+ * duration <= 0 or non-finite (NaN, inf) switches instantly: the layer plays
+ * new_clip from time 0, gets weight 1 if its weight was 0, and is counted in
+ * layer_count. A finite positive duration blends over that many seconds. */
 void anim_crossfade(AnimBlendState *state, u32 layer, u32 new_clip, f32 duration);
 
 /* ---- Per-frame evaluation ---- */
@@ -122,11 +126,16 @@ void anim_ik_physics_release(IKSystem *ik);
  * Apply all active IK targets. `world_transforms` provides the current
  * world-space matrices for each joint (caller computes them from the
  * blend output). `positions` and `rotations` are the per-bone local TRS
- * to be modified in place.
+ * to be modified in place. The world-space deltas from anim_ik_two_bone are
+ * converted into each joint's local frame using its world rotation, so the
+ * chain root may hang under a rotated parent. Does nothing while
+ * physics_suspended is set or physics_ragdoll_count > 0.
  */
 void anim_ik_solve(IKSystem *ik, Vec3 *positions, Quat *rotations,
                    const Mat4 *world_transforms, u32 bone_count);
-/* Returns false without changing TRS when ragdoll owns the pose or input is invalid. */
+/* Returns false without changing TRS when ragdoll owns the pose (ragdoll_active,
+ * physics_suspended or physics_ragdoll_count > 0) or input is invalid; true
+ * only when anim_ik_solve actually ran. */
 bool anim_ik_solve_unless_ragdoll(IKSystem *ik, Vec3 *positions, Quat *rotations,
                                   const Mat4 *world_transforms, u32 bone_count,
                                   bool ragdoll_active);
@@ -155,6 +164,8 @@ typedef struct AnimLoco1D {
 
 bool anim_loco1d_init(AnimLoco1D *loco, u32 layer,
                       const AnimLocoSample *samples, u32 count);
+/* Writes layers `layer` and `layer + 1` and raises state->layer_count to
+ * cover both, so anim_blend_evaluate samples them. */
 void anim_loco1d_apply(const AnimLoco1D *loco, AnimBlendState *state, f32 speed);
 
 /*

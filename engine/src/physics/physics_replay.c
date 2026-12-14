@@ -3,7 +3,7 @@
 #include <string.h>
 
 #define PHYSICS_REPLAY_MAGIC 0x4c505250u /* "PRPL" little-endian */
-#define PHYSICS_REPLAY_VERSION 1u
+#define PHYSICS_REPLAY_VERSION 2u
 
 static void put_u32(u8 *out, u32 v) {
     out[0] = (u8)(v & 0xffu);

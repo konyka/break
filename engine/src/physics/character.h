@@ -39,3 +39,9 @@ bool    physics_sweep_test_ex(const PhysicsWorld *pw, Vec3 origin, Vec3 delta,
 bool    physics_sweep_test_filtered(const PhysicsWorld *pw, Vec3 origin, Vec3 delta,
                                      PhysicsBodyHandle ignore_body, u32 mask, Vec3 *out_hit_pos,
                                      f32 *out_t, PhysicsBodyHandle *out_body, Vec3 *out_normal);
+/* physics_sweep_test_ex on behalf of `body`: ignores `body` itself and only
+ * hits bodies that pass physics_pair_passes_filter with it, the same two-way
+ * layer/mask rule the solver uses. A stale or invalid `body` hits nothing. */
+bool    physics_sweep_test_for_body(const PhysicsWorld *pw, Vec3 origin, Vec3 delta,
+                                     PhysicsBodyHandle body, Vec3 *out_hit_pos, f32 *out_t,
+                                     PhysicsBodyHandle *out_body, Vec3 *out_normal);

@@ -11,7 +11,10 @@
  *   PAK_TOOL_FAULT_CHANGE_PATH=<path> the first fread from the second fopen
  *                                     of <path> returns its first byte XOR
  *                                     0x01, as if the file changed between
- *                                     the packer's checksum and write passes. */
+ *                                     the packer's checksum and write passes.
+ *   PAK_TOOL_FAULT_GROW_PATH=<path>   the first fopen of <path> appends one
+ *                                     byte to it first, as if the file grew
+ *                                     after the packer scanned its size. */
 #define _DEFAULT_SOURCE
 #define _LARGEFILE64_SOURCE
 
@@ -34,6 +37,17 @@ static int g_readdir_pending = -1;
 static int g_stat_matches;
 static int g_change_opens;
 static FILE *g_change_fp;
+static int g_grow_done;
+
+static void grow_before_open(const char *path) {
+    const char *target = getenv("PAK_TOOL_FAULT_GROW_PATH");
+    if (g_grow_done || !target || !path || strcmp(path, target) != 0) return;
+    g_grow_done = 1;
+    FILE *fp = __real_fopen(path, "ab");
+    if (!fp) return;
+    if (fputc('+', fp) != EOF) fputs("PAK_TOOL_FAULT_INJECTED grow\n", stderr);
+    fclose(fp);
+}
 
 static int inject_readdir_fault(void) {
     if (g_readdir_pending < 0) g_readdir_pending = getenv("PAK_TOOL_FAULT_READDIR") != NULL;
@@ -79,10 +93,12 @@ static FILE *track_change_open(const char *path, FILE *fp) {
 }
 
 FILE *__wrap_fopen(const char *path, const char *mode) {
+    grow_before_open(path);
     return track_change_open(path, __real_fopen(path, mode));
 }
 
 FILE *__wrap_fopen64(const char *path, const char *mode) {
+    grow_before_open(path);
     return track_change_open(path, __real_fopen64(path, mode));
 }
 

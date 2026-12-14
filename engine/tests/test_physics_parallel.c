@@ -276,6 +276,46 @@ TEST(collection_and_solve_both_dispatch) {
     ASSERT_EQ(d.calls, 19u);
 }
 
+/* A row of boxes on the ground whose neighbours overlap but filter each
+ * other out (alternating layers that exclude one another). A filtered pair
+ * never touches either body, so it must not merge the boxes into one island:
+ * the solve still splits into jobs and matches the serial result. */
+static PhysicsWorld *build_filtered_row(void) {
+    PhysicsWorld *pw = physics_world_create(16);
+    if (!pw) return NULL;
+    (void)physics_body_create(pw, vec3(0, -1, 0), vec3(20, 1, 20), 0.0f, true, 0);
+    for (u32 i = 0; i < 8u; i++) {
+        PhysicsBodyHandle h = physics_body_create(pw, vec3(-7.0f + (f32)i * 0.9f, 0.45f, 0),
+                                                  vec3(0.5f, 0.5f, 0.5f), 1.0f, false, 0);
+        if (i % 2u == 0u) physics_body_set_collision_filter(pw, h, 2u, ~4u);
+        else physics_body_set_collision_filter(pw, h, 4u, ~2u);
+    }
+    return pw;
+}
+
+TEST(filtered_pairs_do_not_merge_islands) {
+    PhysicsWorld *serial = build_filtered_row();
+    PhysicsWorld *parallel = build_filtered_row();
+    ASSERT_NOT_NULL(serial);
+    ASSERT_NOT_NULL(parallel);
+    InlineDispatch d = {0u, 0u};
+    physics_world_set_parallel_for(parallel, dispatch_forward, &d, 4u);
+    physics_world_set_parallel_min_pairs(parallel, 4u);
+    bool equal = true;
+    for (u32 step = 0; step < 10u && equal; step++) {
+        physics_step(serial, 1.0f / 60.0f);
+        physics_step(parallel, 1.0f / 60.0f);
+        equal = worlds_equal(serial, parallel);
+    }
+    physics_world_destroy(serial);
+    physics_world_destroy(parallel);
+    ASSERT_TRUE(equal);
+    /* 9 collection dispatches (every step but the first) plus 10 solve
+     * dispatches; with the filtered pairs linking islands the solve stays
+     * serial and only the 9 collection dispatches happen. */
+    ASSERT_EQ(d.calls, 19u);
+}
+
 typedef struct {
     u32 hits[40];
     i32 worker_seen;
@@ -464,6 +504,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(clearing_the_dispatcher_returns_to_serial);
     RUN_TEST(bvh_pair_tasks_concatenate_to_the_full_traversal);
     RUN_TEST(collection_and_solve_both_dispatch);
+    RUN_TEST(filtered_pairs_do_not_merge_islands);
     RUN_TEST(task_adapter_runs_every_job_once);
     RUN_TEST(task_adapter_runs_inline_on_a_worker);
     RUN_TEST(parallel_integration_matches_the_serial_step);

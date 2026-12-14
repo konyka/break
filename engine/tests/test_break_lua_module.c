@@ -730,6 +730,73 @@ TEST(oom_injection_on_load_and_reload_is_bounded)
     break_lua_runtime_destroy(rt);
 }
 
+/* Counts module environments pinned in the registry: tables whose raw
+ * `state` field is a table (the shape staging gives every env). Call with
+ * the allocation budget disabled (the key push may allocate). */
+static int count_registry_envs(lua_State *L)
+{
+    int count = 0;
+    lua_pushliteral(L, "state");                    /* [key] */
+    lua_pushnil(L);                                 /* [key nil] */
+    while (lua_next(L, LUA_REGISTRYINDEX) != 0) {   /* [key k v] */
+        if (lua_istable(L, -1)) {
+            lua_pushvalue(L, -3);                   /* [key k v key] */
+            lua_rawget(L, -2);                      /* [key k v state?] */
+            if (lua_istable(L, -1)) {
+                count++;
+            }
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 1);                              /* [key k] */
+    }
+    lua_pop(L, 1);
+    return count;
+}
+
+TEST(oom_failed_reload_commit_releases_staged_env)
+{
+    /* No on_unload in the source: the commit op must intern "on_unload"
+     * for its lookup, so some budget lets staging finish (taking the
+     * staged env ref) and then fails the commit on that allocation. Every
+     * failed reload must leave exactly the live env pinned. */
+    static const char kNoHook[] = "marker = 7\n";
+    BreakLuaRuntime *rt = break_lua_runtime_create(NULL);
+    lua_State *L;
+    u64 budget;
+    bool committed = false;
+    ASSERT_NOT_NULL(rt);
+    L = (lua_State *)break_lua_test_lua_state(rt);
+
+    ASSERT_EQ(break_lua_runtime_load_module(rt, "mod", kNoHook,
+                                            chunk_len(kNoHook)),
+              BREAK_LUA_OK);
+    lua_gc(L, LUA_GCCOLLECT);
+    ASSERT_EQ(count_registry_envs(L), 1);
+
+    for (budget = 0u; budget <= 4096u && !committed; budget++) {
+        BreakLuaReloadReport rep;
+        BreakLuaError err;
+        break_lua_test_set_alloc_budget(budget);
+        err = break_lua_runtime_reload_module(rt, "mod", kNoHook,
+                                              chunk_len(kNoHook), &rep);
+        break_lua_test_set_alloc_budget(BREAK_LUA_TEST_ALLOC_DISABLED);
+        ASSERT_EQ(lua_gettop(L), 0);
+        if (err == BREAK_LUA_OK) {
+            ASSERT_TRUE(rep.committed);
+            committed = true;
+        } else {
+            ASSERT_EQ(err, BREAK_LUA_OOM);
+            ASSERT_FALSE(rep.committed);
+            ASSERT_EQ(break_lua_test_module_stat(rt, "mod").version, 1u);
+        }
+        lua_gc(L, LUA_GCCOLLECT);
+        ASSERT_EQ(count_registry_envs(L), 1);
+    }
+    ASSERT_TRUE(committed);
+    ASSERT_EQ(break_lua_test_module_stat(rt, "mod").version, 2u);
+    break_lua_runtime_destroy(rt);
+}
+
 /* ------------------------------------------------------------------ */
 /* Instruction budget over module code executed OUTSIDE frame hooks     */
 /* (staging chunk runs + the on_unload commit hook).                    */
@@ -942,6 +1009,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(reload_error_string_truncated_to_report_bounds);
     RUN_TEST(module_apis_reject_non_owner_threads);
     RUN_TEST(oom_injection_on_load_and_reload_is_bounded);
+    RUN_TEST(oom_failed_reload_commit_releases_staged_env);
     RUN_TEST(staging_budget_trip_on_load_is_bounded);
     RUN_TEST(staging_budget_trip_on_reload_keeps_old_version_serving);
     RUN_TEST(staging_within_budget_runs_normally);

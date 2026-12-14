@@ -1591,6 +1591,12 @@ TEST(physics_state_hash_tracks_motion)
     two->bodies[a2.index].sleeping = !two->bodies[a2.index].sleeping;
     ASSERT_TRUE(physics_state_hash(two) != base);
     two->bodies[a2.index].sleeping = one->bodies[a1.index].sleeping;
+    two->bodies[a2.index].collision_layer = 2u;
+    ASSERT_TRUE(physics_state_hash(two) != base);
+    two->bodies[a2.index].collision_layer = one->bodies[a1.index].collision_layer;
+    two->bodies[b2.index].collision_mask = 1u;
+    ASSERT_TRUE(physics_state_hash(two) != base);
+    two->bodies[b2.index].collision_mask = one->bodies[b1.index].collision_mask;
     ASSERT_EQ(physics_state_hash(two), base);
     ASSERT_EQ(physics_state_hash(NULL), 0u);
     physics_world_destroy(one);

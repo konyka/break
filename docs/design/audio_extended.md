@@ -59,6 +59,10 @@ RESTART 保留 handle 并从头播放；STEAL_OLDEST 提升 generation，使旧 
 
 `audio_play`、`audio_play_3d` 和兼容命名的 `audio_play_streamed` 都使用 `MA_SOUND_FLAG_DECODE` 在打开时完整解码，不再禁用 pitch/Doppler。`AudioStreamManager` 的公共 API 保留，但不再从音频回调读取文件或补 decoder 数据。代价是打开大文件会阻塞调用线程并占用对应解码内存；实时安全的扩展路径要求使用预解码 clip。decoded `audio_play_3d` 的源速度 Doppler 由真实 PCM 回归覆盖。
 
+非有限值不会进入 miniaudio：`audio_play`、`audio_play_3d(_source)`、`audio_play_streamed` 在音量（3D/spatial 时还有位置）为 NaN/inf 时返回 0 句柄且不占槽位，`audio_stream_open(_3d)` 因此返回 -1；`audio_source_set_volume`/`_set_position` 与 `audio_stream_set_volume`/`_set_position` 忽略非有限值，保留原值。`audio_effective_gain` 把非有限因子视为 0，`audio_attenuation_gain` 对任一非有限参数返回 0。
+
+`audio_play_3d` 不返回句柄，所以它的非循环源播放到结尾后自动释放槽位：`audio_system_update` 和每次播放函数取槽位时检查 `ma_sound_at_end`，释放时与 `audio_stop` 相同地提升 generation。循环的 `audio_play_3d` 源一直播放到 `audio_system_destroy`。有句柄的源（`audio_play`、`audio_play_3d_source`、`audio_play_streamed`）仍只由 `audio_stop` 释放，句柄在此之前一直有效。`audio_voice_stop(NULL, h)` 返回 `AUDIO_STALE`。
+
 ## PCM 流的采样率转换与抗混叠
 
 `audio_pcm_stream_open_rate` 接受 8000..192000 Hz 的流，混音回调用整数位置（以 1/48000 帧为单位）做线性插值转换到 48 kHz。高于 48 kHz 的流先经过 4 阶 Butterworth 低通（两级 RBJ biquad，Q = 0.5412 / 1.3066，截止 21600 Hz，按流采样率用双线性变换在 open 时算系数），再插值；否则 24 kHz 以上的内容会折回可听频段。96 kHz 输入时 1 kHz 基本无衰减，30 kHz 约 -19.5 dB，流的 Nyquist 频率处为零点；紧贴 24 kHz 以上的衰减较小。

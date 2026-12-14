@@ -13,9 +13,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <time.h>
+
 #if defined(PLATFORM_THREAD_POSIX)
 #include <errno.h>
-#include <time.h>
 #endif
 
 /* Formal IO/VFS facade: a module-level singleton whose IO worker threads are
@@ -104,6 +105,13 @@ typedef struct RuntimeIoCompletionWire {
     u64 byte_size;
 } RuntimeIoCompletionWire;
 
+BREAK_STATIC_ASSERT(sizeof(RuntimeIoCompletionWire) ==
+                        BREAK_RUNTIME_IO_COMPLETION_HEADER_BYTES,
+                    "BREAK_RUNTIME_IO_COMPLETION_HEADER_BYTES must match the wire header");
+BREAK_STATIC_ASSERT((u64)BREAK_RUNTIME_MAX_MESSAGE_PAYLOAD >
+                        (u64)BREAK_RUNTIME_IO_COMPLETION_HEADER_BYTES,
+                    "the message budget must hold the completion header");
+
 static PlatformMutex g_io_lock;
 static atomic_flag g_io_lock_init_flag = ATOMIC_FLAG_INIT;
 static bool g_io_lock_ready = false;
@@ -128,30 +136,18 @@ static void io_global_unlock(void)
     platform_mutex_unlock(&g_io_lock);
 }
 
+/* Request deadlines are absolute TIME_UTC values (runtime_io.h), so this
+ * reads the same clock on every platform: the MSVC UCRT and MinGW-w64 both
+ * provide timespec_get. A boot-relative counter (QueryPerformanceCounter,
+ * GetTickCount64) would never reach a UTC deadline. Returns 0 when the clock
+ * is unavailable, which never expires a deadline. */
 static u64 io_now_ns(void)
 {
-#if defined(PLATFORM_THREAD_POSIX)
     struct timespec ts;
-    if (timespec_get(&ts, TIME_UTC) != TIME_UTC) {
+    if (timespec_get(&ts, TIME_UTC) != TIME_UTC || ts.tv_sec < 0) {
         return 0u;
     }
     return (u64)ts.tv_sec * 1000000000ULL + (u64)ts.tv_nsec;
-#else
-    /* GetTickCount64 only advances every ~15.6 ms, so a short deadline can
-     * stay un-expired across a longer sleep; QueryPerformanceCounter keeps
-     * sub-millisecond deadlines honest. */
-    LARGE_INTEGER freq;
-    LARGE_INTEGER counter;
-    u64 f;
-    u64 c;
-    if (!QueryPerformanceFrequency(&freq) || freq.QuadPart <= 0 ||
-        !QueryPerformanceCounter(&counter)) {
-        return (u64)GetTickCount64() * 1000000ULL;
-    }
-    f = (u64)freq.QuadPart;
-    c = (u64)counter.QuadPart;
-    return (c / f) * 1000000000ULL + (c % f) * 1000000000ULL / f;
-#endif
 }
 
 /* ------------------------------------------------------------------ */
@@ -600,7 +596,11 @@ static void io_worker_main(void *arg)
                 io_worker_finalize(facade, request, generation_at_start,
                                    BREAK_RUNTIME_IO_FAILED,
                                    BREAK_RUNTIME_FAILED, NULL, 0u);
-            } else if (size > (usize)BREAK_RUNTIME_IO_MAX_FILE_BYTES) {
+            } else if ((u64)size > BREAK_RUNTIME_IO_MAX_READ_BYTES) {
+                /* Checked against the read limit, not the bare blob budget:
+                 * the completion message carries the wire header too, so a
+                 * file within 32 bytes of the message budget would otherwise
+                 * fail the copy and surface as a misleading OOM. */
                 io_worker_finalize(facade, request, generation_at_start,
                                    BREAK_RUNTIME_IO_FAILED,
                                    BREAK_RUNTIME_OVERLOAD, data, 0u);
@@ -1035,11 +1035,34 @@ BreakRuntimeError break_runtime_io_wait_completion(
     BreakRuntimeOwnedMessage **out_completion)
 {
     BreakRuntimeIoFacade *facade;
+#if defined(PLATFORM_THREAD_POSIX)
+    struct timespec deadline;
+#else
+    ULONGLONG deadline;
+#endif
 
     if (!request || !out_completion) {
         return BREAK_RUNTIME_INVALID;
     }
     *out_completion = NULL;
+    /* The absolute wait deadline is fixed once, before the loop: wakeups for
+     * other requests' completions (one shared completion_cond) and spurious
+     * wakeups must not extend the caller's budget. POSIX uses the condition
+     * variable's default CLOCK_REALTIME base (TIME_UTC); Windows uses the
+     * monotonic GetTickCount64. */
+#if defined(PLATFORM_THREAD_POSIX)
+    if (timespec_get(&deadline, TIME_UTC) != TIME_UTC) {
+        return BREAK_RUNTIME_TIMEOUT;
+    }
+    deadline.tv_sec += (time_t)(timeout_ms / 1000u);
+    deadline.tv_nsec += (long)(timeout_ms % 1000u) * 1000000L;
+    if (deadline.tv_nsec >= 1000000000L) {
+        deadline.tv_sec++;
+        deadline.tv_nsec -= 1000000000L;
+    }
+#else
+    deadline = GetTickCount64() + (ULONGLONG)timeout_ms;
+#endif
     facade = request->facade;
     platform_mutex_lock(&facade->mutex);
     for (;;) {
@@ -1055,23 +1078,11 @@ BreakRuntimeError break_runtime_io_wait_completion(
             platform_mutex_unlock(&facade->mutex);
             return BREAK_RUNTIME_CLOSED;
         }
-        /* Deadline-interruptible wait. */
+        /* Deadline-interruptible wait against the fixed deadline. */
 #if defined(PLATFORM_THREAD_POSIX)
         {
-            struct timespec deadline;
-            int result = 0;
-            if (timespec_get(&deadline, TIME_UTC) != TIME_UTC) {
-                platform_mutex_unlock(&facade->mutex);
-                return BREAK_RUNTIME_TIMEOUT;
-            }
-            deadline.tv_sec += (time_t)(timeout_ms / 1000u);
-            deadline.tv_nsec += (long)(timeout_ms % 1000u) * 1000000L;
-            if (deadline.tv_nsec >= 1000000000L) {
-                deadline.tv_sec++;
-                deadline.tv_nsec -= 1000000000L;
-            }
-            result = pthread_cond_timedwait(&facade->completion_cond,
-                                            &facade->mutex, &deadline);
+            int result = pthread_cond_timedwait(&facade->completion_cond,
+                                                &facade->mutex, &deadline);
             if (result == ETIMEDOUT) {
                 platform_mutex_unlock(&facade->mutex);
                 return BREAK_RUNTIME_TIMEOUT; /* completion not consumed */
@@ -1080,7 +1091,6 @@ BreakRuntimeError break_runtime_io_wait_completion(
         }
 #else
         {
-            ULONGLONG deadline = GetTickCount64() + (ULONGLONG)timeout_ms;
             ULONGLONG now = GetTickCount64();
             DWORD remaining = now >= deadline ? 0u : (DWORD)(deadline - now);
             if (!SleepConditionVariableCS(&facade->completion_cond,

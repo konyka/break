@@ -296,8 +296,8 @@ bool character_is_grounded(const CharacterController *cc) {
 
 static bool sweep_test(const PhysicsWorld *pw, Vec3 origin, Vec3 delta,
                        PhysicsBodyHandle ignore_body, bool filtered, u32 mask,
-                       Vec3 *out_hit_pos, f32 *out_t, PhysicsBodyHandle *out_body,
-                       Vec3 *out_normal) {
+                       const RigidBody *pair_body, Vec3 *out_hit_pos, f32 *out_t,
+                       PhysicsBodyHandle *out_body, Vec3 *out_normal) {
     if (!pw || (filtered && mask == 0u)) return false;
     /* Reject non-finite queries (NaN/Inf): NaN comparisons pass every slab
      * test and report a phantom hit at t=0. Same policy as physics_raycast. */
@@ -346,6 +346,7 @@ static bool sweep_test(const PhysicsWorld *pw, Vec3 origin, Vec3 delta,
         u32 i = use_bvh ? candidates[ci] : ci;
         if (i == ignore_body.index) continue;
         if (filtered && (pw->bodies[i].collision_layer & mask) == 0u) continue;
+        if (pair_body && !physics_pair_passes_filter(pair_body, &pw->bodies[i])) continue;
         AABB box = aabb_from_body(&pw->bodies[i]);
 
         f32 tmin = 0.0f, tmax = best_t;
@@ -410,14 +411,25 @@ static bool sweep_test(const PhysicsWorld *pw, Vec3 origin, Vec3 delta,
 bool physics_sweep_test_ex(const PhysicsWorld *pw, Vec3 origin, Vec3 delta,
                             PhysicsBodyHandle ignore_body, Vec3 *out_hit_pos, f32 *out_t,
                             PhysicsBodyHandle *out_body, Vec3 *out_normal) {
-    return sweep_test(pw, origin, delta, ignore_body, false, 0u, out_hit_pos, out_t, out_body,
-                      out_normal);
+    return sweep_test(pw, origin, delta, ignore_body, false, 0u, NULL, out_hit_pos, out_t,
+                      out_body, out_normal);
 }
 
 bool physics_sweep_test_filtered(const PhysicsWorld *pw, Vec3 origin, Vec3 delta,
                                  PhysicsBodyHandle ignore_body, u32 mask, Vec3 *out_hit_pos,
                                  f32 *out_t, PhysicsBodyHandle *out_body, Vec3 *out_normal) {
-    return sweep_test(pw, origin, delta, ignore_body, true, mask, out_hit_pos, out_t, out_body,
+    return sweep_test(pw, origin, delta, ignore_body, true, mask, NULL, out_hit_pos, out_t,
+                      out_body, out_normal);
+}
+
+bool physics_sweep_test_for_body(const PhysicsWorld *pw, Vec3 origin, Vec3 delta,
+                                 PhysicsBodyHandle body, Vec3 *out_hit_pos, f32 *out_t,
+                                 PhysicsBodyHandle *out_body, Vec3 *out_normal) {
+    if (!pw || !physics_body_handle_is_valid(body) || body.index >= pw->count) return false;
+    const RigidBody *self = &pw->bodies[body.index];
+    if (self->generation != body.generation || self->retired || physics_body_is_parked(self))
+        return false;
+    return sweep_test(pw, origin, delta, body, false, 0u, self, out_hit_pos, out_t, out_body,
                       out_normal);
 }
 

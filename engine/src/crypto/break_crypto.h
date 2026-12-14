@@ -22,7 +22,10 @@ extern "C" {
  *
  *  NULL/length discipline: a NULL data pointer is accepted only when the
  *  matching length is 0 (treated as empty input); NULL with a nonzero
- *  length, or a NULL out pointer, is always false. Lengths are usize and
+ *  length is always false. A NULL fixed-size out pointer (the 32-byte
+ *  digest/MAC outputs) is always false; break_crypto_random's out is a
+ *  data buffer of len bytes, so random(NULL, 0) is a true no-op draw and
+ *  random(NULL, len > 0) is false. Lengths are usize and
  *  are range-checked against the underlying OpenSSL parameter types before
  *  every call (no silent truncation).
  *

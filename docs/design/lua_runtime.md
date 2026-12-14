@@ -7,7 +7,7 @@
 - **已交付**：代码、测试与 sanitizer lane 证据齐备的行为（Task 5 closeout 干净树 `build-sdd-l5{,-asan,-tsan}`，报告 `.superpowers/sdd/2026-10-23-lua-runtime/task-{1,2,3,4,5}-report.md`）。
 - **设计-only / 未实现**：接口或意图已记录，但当前无任何代码承诺；不得写成已完成。
 
-`break_lua` 是正式可选库：`engine/CMakeLists.txt` 顶层 target（`ENGINE_BUILD_TESTS=OFF` 时同样产出），**不**链入 `engine`、`engine_demo`、`dxx_break`；本条目不构成 engine/demo 集成证据。兼容层 `engine/src/script/script_lua.c/.h` 保持逐字节不变，`test_script_lua` 在每个 lane 绿灯。
+`break_lua` 是正式可选库：`engine/CMakeLists.txt` 顶层 target（`ENGINE_BUILD_TESTS=OFF` 时同样产出），**不**链入 `engine`、`engine_demo`、`dxx_break`；本条目不构成 engine/demo 集成证据。兼容层 `engine/src/script/script_lua.c/.h` 仅有一处评审修复：host 侧对 `_G` 的访问（hook 探测/调用、加载快照与失败回滚、`set/get_number`）改为 raw 访问并在 `lua_pcall` 内执行，脚本给 `_G` 设置会报错的 `__index`/`__newindex`（strict-globals 守卫）不再触发 Lua panic 终止进程；普通脚本行为不变。`test_script_lua` 在每个 lane 绿灯。
 
 ## 2. 已交付合同总览
 
@@ -29,7 +29,7 @@
 
 - load：text chunk（拒绝 bytecode）在全新 per-module 环境编译执行；环境全局经 metatable `__index` 解析到固定**白名单沙箱**（§2.7；base 全局表对 module 永不可达）；`state` 全局指向与 chunk 分离的持久 state 表，跨 reload 按身份保留。覆盖语义与代码一致：chunk 把 `state` 覆盖成**另一张 table** 时该新 table 从此按身份保留；仅 nil 化（或替换为非 table 值）才放弃保留，下一次 reload 对全新空表 staging。
 - 身份 = 名字 + 单调递增 u32 version（首载 1）；hash = 源字节 FNV-1a-64（签名验证属 Stage 5，仅记录元数据字段）。
-- reload 三段式原子提交：staging（新环境 + 保留 state）→ 旧环境可选 `on_unload`（pcall 保护）→ commit（退役旧环境、version+1）。任一失败保持旧版本完整服务（`committed == false`）；只有环境/版本 commit 是原子的，staging 对 `state` 的部分写入不回滚（文档化并测试钉住）。
+- reload 三段式原子提交：staging（新环境 + 保留 state）→ 旧环境可选 `on_unload`（pcall 保护）→ commit（退役旧环境、version+1）。任一失败保持旧版本完整服务（`committed == false`），且 staging 已取得的新环境 registry ref 在任何 commit 失败（含 `on_unload` 查找前的 OOM）后都会释放，不会钉住 registry；只有环境/版本 commit 是原子的，staging 对 `state` 的部分写入不回滚（文档化并测试钉住）。
 - 错误面：重复 load → `REJECTED`；source 超字节上限 → `OVERLOAD`（含边界值准入）；registry 满 → `OVERLOAD`；未知名字 reload → `STALE`（绝不隐式 load）；staging/on_unload 失败 → `FAILED`；Lua 侧分配失败 → `OOM`（所有会分配的 Lua C API 均在 pcall 保护的 dispatch 闭包内）；version 达 `UINT32_MAX` → `REJECTED`。`BreakLuaReloadReport` 在每条返回路径完整写回。
 - 模块在运行时不得覆盖核心代码、网络协议或安全策略：当前 facade 无任何此类入口（bindings 尚未存在）。
 

@@ -40,9 +40,11 @@
  *  change; channel/platform mismatch and below-min-version → POLICY + zero
  *  fetch; fresh-client min-version semantics (current=none ⇒ source 0.0.0:
  *  a 0.0.0-floor payload stages, a higher floor refuses) both ways; stage
- *  while staged → STATE (unstage is the only clear path); fetch failure ⇒
- *  slot trees untouched + resume progress kept; materialize failure ⇒ partial
- *  slot removed + state unchanged; activate without stage → STATE; activate
+ *  while staged → STATE (unstage is the only clear path); stage while a boot
+ *  is pending → STATE with the rollback target slot intact; fetch failure ⇒
+ *  slot trees untouched + resume progress kept; materialize failure (mkdir
+ *  or atomic commit) ⇒ partial slot removed + state unchanged; staged ==
+ *  current state → open NULL; activate without stage → STATE; activate
  *  with missing/corrupt update-version marker → IO (fail closed, no flip);
  *  rollback pre-confirm flips back + clears pending; rollback post-confirm
  *  allowed above / refused below the min-rollback floor; rollback while
@@ -497,6 +499,25 @@ TEST(corrupt_state_battery) {
         buf[10] = '\0'; /* NUL inside the magic line region */
         ASSERT_FALSE(state_bytes_open(buf, sizeof(with_nul) - 1));
     }
+}
+
+TEST(staged_equals_current_state_rejected) {
+    /* stage only ever targets the inactive slot, so staged == current is a
+     * state no transition produces — and unstage on it would remove the live
+     * slot's tree. Fail closed at open. */
+    ASSERT_FALSE(state_lines_open(L_MAGIC, "current: A\n", "staged: A\n", L_PEND_N,
+                                  "confirmed: yes\n", "current-version: 1.0.0\n",
+                                  L_PVER_N, L_MINRB, L_RES_N));
+    ASSERT_FALSE(state_lines_open(L_MAGIC, "current: B\n", "staged: B\n", L_PEND_N,
+                                  L_CONF_N, "current-version: 1.0.0\n",
+                                  "previous-version: 0.9.0\n", L_MINRB, L_RES_N));
+    /* Controls: the inactive slot staged over a live current, and a fresh
+     * client's first stage (current=none, staged=A) both stay legal. */
+    ASSERT_TRUE(state_lines_open(L_MAGIC, "current: A\n", "staged: B\n", L_PEND_N,
+                                 "confirmed: yes\n", "current-version: 1.0.0\n",
+                                 L_PVER_N, L_MINRB, L_RES_N));
+    ASSERT_TRUE(state_lines_open(L_MAGIC, L_CUR_N, "staged: A\n", L_PEND_N, L_CONF_N,
+                                 L_CVER_N, L_PVER_N, L_MINRB, L_RES_N));
 }
 
 TEST(oversize_state_null) {
@@ -2465,6 +2486,138 @@ TEST(stage_materialize_failure_cleans_slot) {
     cleanup_root(root);
 }
 
+/* Commit-failure injection fixture (separate TEST-ONLY keypair, generated
+ * 2026-12-13 with the OpenSSL 4.0.3 CLI exactly as the Task 3 recipe above;
+ * private key not committed): version 2.0.0, min-version 0.0.0, chunks
+ * "B/x" (g_fx_small, HASH_MINV_CORE) and "b" (g_fx_n, HASH_C_README). On a
+ * case-insensitive filesystem "B/x" creates files/B, so the atomic writer's
+ * rename of "b" lands on a directory and COMMIT (not open/write) fails. */
+static const char CASE_PUBKEY_HEX[] =
+    "18424f0c6cde3c5658d14a6185aba95f0bbb400a539c9dffdfe980e7f95a14ad";
+#define SIG_CASE \
+    "7u5CpnWWkZGSvicJRRSBe4EllvuaTH+wzFx/wGNMN14U0Gb2s82eW0Ac328qvAG8gCX5l8E9Z0C3ZrpGUUgTDQ=="
+
+static bool fs_case_insensitive(const char *dir) {
+    char upper[1200];
+    char lower[1200];
+    u64 sz = 0;
+    bool insensitive;
+    join_path(upper, sizeof(upper), dir, "CaseProbe");
+    join_path(lower, sizeof(lower), dir, "caseprobe");
+    if (!write_file(upper, "x", 1)) test_fatal("case probe write failed");
+    insensitive = platform_file_size(lower, &sz);
+    remove(upper);
+    return insensitive;
+}
+
+TEST(stage_materialize_commit_failure_cleans_slot) {
+    u8 pub[32];
+    usize i;
+    for (i = 0; i < 32; i++) {
+        unsigned byte = 0;
+        if (sscanf(CASE_PUBKEY_HEX + 2 * i, "%2x", &byte) != 1) test_fatal("case pubkey hex");
+        pub[i] = (u8)byte;
+    }
+    fill_bytes(g_fx_small, sizeof(g_fx_small), 91);
+    fill_bytes(g_fx_n, sizeof(g_fx_n), 81);
+    ManChunk chunks[] = {
+        {"B/x", HASH_MINV_CORE, 100},
+        {"b", HASH_C_README, 42},
+    };
+    BreakUpdateManifest *m = signed_manifest("2.0.0", "0.0.0", chunks, 2, SIG_CASE);
+    ASSERT_TRUE(break_update_manifest_verify(m, pub)); /* fixture-drift guard */
+
+    char root[512];
+    test_tmp(root, sizeof(root), "upc_st_commitfail");
+    BreakUpdateClient *c = break_update_client_open(root);
+    ASSERT_NOT_NULL(c);
+    if (!fs_case_insensitive(root)) {
+        printf("  (skipped: case-sensitive filesystem cannot inject a commit failure)\n");
+        break_update_manifest_destroy(m);
+        break_update_client_destroy(c);
+        cleanup_root(root);
+        return;
+    }
+    ASSERT_TRUE(cas_put(root, g_fx_small, 100));
+    ASSERT_TRUE(cas_put(root, g_fx_n, 42));
+    FakeFetch f;
+    memset(&f, 0, sizeof(f));
+
+    /* Commit of "b" fails after "B/x" landed: the writer was consumed by
+     * commit (no second abort on a freed handle), stage reports IO, the
+     * partial slot is removed and nothing is persisted. */
+    ASSERT_FALSE(break_update_client_stage(c, m, pub, "stable", "linux-x86-64",
+                                           fake_fetch, &f));
+    ASSERT_EQ(break_update_client_last_error(c), BREAK_UPDATE_CLIENT_IO);
+    ASSERT_EQ(f.total_calls, (u64)0);
+    char p[1200];
+    slot_path_of(root, 'A', "", p, sizeof(p));
+    ASSERT_TRUE(dir_entries_exact(p, NULL, NULL, 0)); /* slot cleaned, no tmp */
+    join_path(p, sizeof(p), root, "state");
+    ASSERT_TRUE(file_bytes_equal(p, INITIAL_STATE));
+    ASSERT_EQ(break_update_client_current_slot(c), '-');
+
+    break_update_manifest_destroy(m);
+    break_update_client_destroy(c);
+    cleanup_root(root);
+}
+
+TEST(stage_while_pending_refused) {
+    fill_fx_a();
+    fill_fx_b();
+    BreakUpdateManifest *ma = manifest_a();
+    BreakUpdateManifest *mb = manifest_b();
+    char root[512];
+    test_tmp(root, sizeof(root), "upc_st_pending");
+    BreakUpdateClient *c = break_update_client_open(root);
+    ASSERT_NOT_NULL(c);
+    FakeFetch f;
+    memset(&f, 0, sizeof(f));
+    fake_add_a(&f);
+    fake_add_b(&f);
+
+    /* A v2.0.0 confirmed, then B v3.0.0 activated but NOT confirmed:
+     * pending=yes, previous = A (the known-good rollback target). */
+    ASSERT_TRUE(stage_call(c, ma, &f));
+    ASSERT_TRUE(break_update_client_activate(c));
+    ASSERT_TRUE(break_update_client_confirm_boot(c));
+    fake_reset_phase(&f);
+    ASSERT_TRUE(stage_call(c, mb, &f));
+    ASSERT_TRUE(break_update_client_activate(c));
+    ASSERT_TRUE(break_update_client_pending(c));
+    static const char pending_b[] =
+        L_MAGIC "current: B\n" L_STG_N "pending: yes\n" L_CONF_N
+        "current-version: 3.0.0\n" "previous-version: 2.0.0\n" L_MINRB L_RES_N;
+    char p[1200];
+    join_path(p, sizeof(p), root, "state");
+    ASSERT_TRUE(file_bytes_equal(p, pending_b));
+
+    /* Staging now would clean slot A — the pre-confirm rollback target.
+     * Refused with STATE: zero transport, slot A intact, state unchanged. */
+    fake_reset_phase(&f);
+    ASSERT_FALSE(stage_call(c, ma, &f));
+    ASSERT_EQ(break_update_client_last_error(c), BREAK_UPDATE_CLIENT_STATE);
+    ASSERT_EQ(f.total_calls, (u64)0);
+    ASSERT_TRUE(slot_matches_manifest_a(root, 'A'));
+    ASSERT_TRUE(slot_matches_manifest_b(root, 'B'));
+    ASSERT_TRUE(file_bytes_equal(p, pending_b));
+    ASSERT_FALSE(dir_has_tmp(root));
+
+    /* The guarantee holds: rollback returns to A with its bytes intact. */
+    ASSERT_TRUE(break_update_client_rollback(c));
+    ASSERT_EQ(break_update_client_current_slot(c), 'A');
+    ASSERT_TRUE(slot_matches_manifest_a(root, 'A'));
+
+    /* Once the pending boot is resolved, staging works again (into B). */
+    ASSERT_TRUE(stage_call(c, mb, &f));
+    ASSERT_TRUE(slot_matches_manifest_b(root, 'B'));
+
+    break_update_manifest_destroy(ma);
+    break_update_manifest_destroy(mb);
+    break_update_client_destroy(c);
+    cleanup_root(root);
+}
+
 TEST(activate_without_stage_state) {
     fill_fx_a();
     BreakUpdateManifest *m = manifest_a();
@@ -2967,6 +3120,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(reopen_roundtrip);
     RUN_TEST(crafted_state_reopen);
     RUN_TEST(corrupt_state_battery);
+    RUN_TEST(staged_equals_current_state_rejected);
     RUN_TEST(oversize_state_null);
     RUN_TEST(confirm_boot_no_pending);
     RUN_TEST(confirm_boot_success);
@@ -2995,8 +3149,10 @@ TEST_MAIN_BEGIN()
     RUN_TEST(stage_policy_channel_platform_mismatch);
     RUN_TEST(stage_policy_min_version);
     RUN_TEST(stage_while_staged_refused);
+    RUN_TEST(stage_while_pending_refused);
     RUN_TEST(stage_fetch_failure_keeps_resume_and_slots);
     RUN_TEST(stage_materialize_failure_cleans_slot);
+    RUN_TEST(stage_materialize_commit_failure_cleans_slot);
     RUN_TEST(activate_without_stage_state);
     RUN_TEST(activate_marker_missing_or_corrupt);
     RUN_TEST(rollback_after_activate_preconfirm);

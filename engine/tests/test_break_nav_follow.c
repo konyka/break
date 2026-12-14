@@ -114,10 +114,39 @@ TEST(follower_ignores_non_finite_inputs) {
     ASSERT_EQ(follower.cursor, 0u);
 }
 
+/* A path whose count exceeds the point array is rejected by reset, and a
+ * follower whose count was corrupted afterwards never reads past the array. */
+TEST(follower_rejects_oversized_path_count) {
+    BreakNavPath path = three_point_path();
+    path.count = BREAK_NAV_MAX_POINTS + 1u;
+    BreakNavFollower follower;
+    break_nav_follow_reset(&follower, &path, 0.5f);
+    ASSERT_EQ(follower.path.count, 0u);
+    ASSERT_FLOAT_EQ(follower.arrive_radius, 0.5f, 1e-6);
+    ASSERT_TRUE(break_nav_follow_arrived(&follower));
+    Vec3 wish = break_nav_follow_wish(&follower, vec3(0, 0, 0), 1.0f, 1.0f);
+    ASSERT_FLOAT_EQ(wish.e[0], 0.0f, 1e-6);
+    ASSERT_EQ(follower.cursor, 0u);
+
+    path.count = BREAK_NAV_MAX_POINTS;
+    break_nav_follow_reset(&follower, &path, 0.5f);
+    ASSERT_EQ(follower.path.count, BREAK_NAV_MAX_POINTS);
+
+    break_nav_follow_reset(&follower, &path, 0.0f);
+    follower.path.count = 0xFFFFFFFFu;
+    follower.cursor = BREAK_NAV_MAX_POINTS;
+    ASSERT_TRUE(break_nav_follow_arrived(&follower));
+    wish = break_nav_follow_wish(&follower, vec3(1, 0, 0), 1.0f, 1.0f);
+    ASSERT_FLOAT_EQ(wish.e[0], 0.0f, 1e-6);
+    ASSERT_FLOAT_EQ(wish.e[2], 0.0f, 1e-6);
+    ASSERT_EQ(follower.cursor, BREAK_NAV_MAX_POINTS);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(follower_walks_a_segment_and_ignores_bad_dt);
     RUN_TEST(follower_skips_reached_points_and_does_not_overshoot);
     RUN_TEST(follower_turns_the_corner_and_arrives);
     RUN_TEST(follower_reset_copies_and_clamps);
     RUN_TEST(follower_ignores_non_finite_inputs);
+    RUN_TEST(follower_rejects_oversized_path_count);
 TEST_MAIN_END()

@@ -27,6 +27,7 @@
 
 #include <core/break_version.h>
 #include <crash/break_crash.h>
+#include <crash/break_crash_internal.h>
 #include <platform/platform_fs.h>
 
 #include <string.h>
@@ -2334,6 +2335,43 @@ TEST(context_summary_sections_bounded_and_sanitized)
     ASSERT_EQ(break_crash_summary_format(NULL, out, sizeof(out)), 0u);
 }
 
+/* The privacy-zone clamp only trusts environ strings inside the [stack]
+ * mapping, so the maps-line classifier must recognise exactly "[stack]". */
+TEST(maps_line_classifies_the_main_stack) {
+    BcMapsLine ml;
+    ASSERT_TRUE(bc_maps_parse_line(
+        "7ffd1c3a1000-7ffd1c3c2000 rw-p 00000000 00:00 0                          [stack]\n", &ml));
+    ASSERT_TRUE(ml.is_stack);
+    ASSERT_EQ(ml.start, 0x7ffd1c3a1000ull);
+    ASSERT_EQ(ml.end, 0x7ffd1c3c2000ull);
+    ASSERT_EQ(ml.path_len, 7u);
+    ASSERT_TRUE(bc_maps_parse_line("1000-2000 rw-p 00000000 00:00 0 [stack]", &ml));
+    ASSERT_TRUE(ml.is_stack);
+    /* neighbours that share a prefix or are other pseudo-mappings */
+    ASSERT_TRUE(bc_maps_parse_line("1000-2000 rw-p 00000000 00:00 0 [stack\n", &ml));
+    ASSERT_FALSE(ml.is_stack);
+    ASSERT_TRUE(bc_maps_parse_line("1000-2000 rw-p 00000000 00:00 0 [stack]x\n", &ml));
+    ASSERT_FALSE(ml.is_stack);
+    ASSERT_TRUE(bc_maps_parse_line("1000-2000 rw-p 00000000 00:00 0 [stack:1234]\n", &ml));
+    ASSERT_FALSE(ml.is_stack);
+    ASSERT_TRUE(bc_maps_parse_line("1000-2000 rw-p 00000000 00:00 0 [heap]\n", &ml));
+    ASSERT_FALSE(ml.is_stack);
+    ASSERT_TRUE(bc_maps_parse_line("1000-2000 rw-p 00000000 00:00 0\n", &ml));
+    ASSERT_FALSE(ml.is_stack);
+    ASSERT_EQ(ml.path_len, 0u);
+    /* a file-backed mapping: path, offset, and the " (deleted)" marker dropped */
+    ASSERT_TRUE(bc_maps_parse_line(
+        "55d0c4a00000-55d0c4a21000 r-xp 00002000 08:01 131 /usr/lib/my lib.so (deleted)\n", &ml));
+    ASSERT_FALSE(ml.is_stack);
+    ASSERT_EQ(ml.offset, 0x2000ull);
+    ASSERT_EQ(ml.path_len, strlen("/usr/lib/my lib.so"));
+    ASSERT_TRUE(memcmp(ml.path, "/usr/lib/my lib.so", ml.path_len) == 0);
+    /* malformed ranges are refused */
+    ASSERT_FALSE(bc_maps_parse_line("2000-1000 rw-p 00000000 00:00 0 [stack]\n", &ml));
+    ASSERT_FALSE(bc_maps_parse_line("zz rw-p 00000000 00:00 0 [stack]\n", &ml));
+    ASSERT_FALSE(bc_maps_parse_line("1000-2000 rw-p\n", &ml));
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(roundtrip_golden_bytes);
     RUN_TEST(defaults_minimal_record);
@@ -2372,4 +2410,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(crash_uninstall_no_record);
     RUN_TEST(crash_recovery_upload_end_to_end);
     RUN_TEST(context_summary_sections_bounded_and_sanitized);
+    RUN_TEST(maps_line_classifies_the_main_stack);
 TEST_MAIN_END()

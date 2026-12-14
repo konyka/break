@@ -300,11 +300,10 @@ static void scan_dir(const char *base_dir, const char *rel_prefix) {
  * opened; a read failure there leaves an existing pak untouched. The write
  * pass recomputes the CRC so main can refuse an input that changed in
  * between. Exactly `size` bytes are consumed, as recorded when the file was
- * scanned. On Windows, uses memory-mapped I/O for zero-copy. */
+ * scanned; a file that is now longer is refused instead of being packed as a
+ * truncated prefix. On Windows, uses memory-mapped I/O for zero-copy. */
 static int stream_file_data(const char *path, u32 size, PlatformAtomicWriter *out,
                             u32 *crc) {
-    if (size == 0) return 1; /* nothing to write for empty files */
-
 #ifdef _WIN32
     HANDLE hFile = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL,
                                 OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -321,6 +320,15 @@ static int stream_file_data(const char *path, u32 size, PlatformAtomicWriter *ou
         fprintf(stderr, "ERROR: '%s' is smaller than when it was scanned\n", path);
         CloseHandle(hFile);
         return 0;
+    }
+    if (current.QuadPart > (LONGLONG)size) {
+        fprintf(stderr, "ERROR: '%s' grew since it was scanned\n", path);
+        CloseHandle(hFile);
+        return 0;
+    }
+    if (size == 0) { /* nothing to map or write for an empty file */
+        CloseHandle(hFile);
+        return 1;
     }
 
     HANDLE hMap = CreateFileMappingA(hFile, NULL, PAGE_READONLY, 0, 0, NULL);
@@ -376,6 +384,11 @@ static int stream_file_data(const char *path, u32 size, PlatformAtomicWriter *ou
             return 0;
         }
         remaining -= chunk;
+    }
+    if (fread(buf, 1, 1, fp) != 0) {
+        fprintf(stderr, "ERROR: '%s' grew since it was scanned\n", path);
+        fclose(fp);
+        return 0;
     }
     fclose(fp);
     return 1;

@@ -64,6 +64,8 @@ usize pool_init(Pool *p, void *buffer, usize buffer_size, usize block_size, usiz
      * heap allocator got in R420). */
     align = align_up_pow2(align);
     if (align == 0) return 0;  /* next pow2 overflowed usize */
+    /* align_up wraps to 0 when block_size is within align-1 of SIZE_MAX. */
+    if (block_size > SIZE_MAX - (align - 1)) return 0;
     usize bs = align_up(block_size, align);
     if (bs < sizeof(void *)) bs = sizeof(void *);
 
@@ -94,6 +96,8 @@ bool pool_init_alloc(Pool *p, usize block_size, usize block_count, usize align) 
      * trick below, which needs a power-of-two align. */
     align = align_up_pow2(align);
     if (align == 0) return false;
+    /* Reject block sizes whose rounding wraps past SIZE_MAX (bs would be 0). */
+    if (block_size > SIZE_MAX - (align - 1)) return false;
     usize bs = align_up(block_size, align);
 
     /* Over-allocate by `align` so pool_init can align the start within it. */

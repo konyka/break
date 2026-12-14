@@ -46,10 +46,12 @@ typedef struct {
 bool audio_stream_init(AudioStreamManager *mgr, AudioSystem *audio);
 void audio_stream_shutdown(AudioStreamManager *mgr);
 
-/* Open and start streaming a 2D audio file. Returns stream index or -1. */
+/* Open and start streaming a 2D audio file. Returns stream index or -1
+ * (also for a non-finite volume). */
 i32 audio_stream_open(AudioStreamManager *mgr, const char *path, f32 volume, bool looping);
 
-/* Open and start streaming a spatialized (3D) audio file at a world position. */
+/* Open and start streaming a spatialized (3D) audio file at a world position.
+ * -1 on failure, including a non-finite volume or position. */
 i32 audio_stream_open_3d(AudioStreamManager *mgr, const char *path, Vec3 position,
                          f32 volume, bool looping,
                          f32 min_dist, f32 max_dist, f32 rolloff);
@@ -58,6 +60,7 @@ i32 audio_stream_open_3d(AudioStreamManager *mgr, const char *path, Vec3 positio
 void audio_stream_play(AudioStreamManager *mgr, i32 stream_idx);
 void audio_stream_pause(AudioStreamManager *mgr, i32 stream_idx);
 void audio_stream_stop(AudioStreamManager *mgr, i32 stream_idx);
+/* A non-finite position is ignored. */
 void audio_stream_set_position(AudioStreamManager *mgr, i32 stream_idx, Vec3 position);
 
 /* Update: poll playback state each frame (miniaudio owns decoded playback). */
@@ -66,6 +69,7 @@ void audio_stream_update(AudioStreamManager *mgr);
 /* Get state */
 AudioStreamState audio_stream_get_state(AudioStreamManager *mgr, i32 stream_idx);
 f32 audio_stream_get_volume(AudioStreamManager *mgr, i32 stream_idx);
+/* A non-finite volume is ignored. */
 void audio_stream_set_volume(AudioStreamManager *mgr, i32 stream_idx, f32 volume);
 
 /* Estimated attenuation gain for this stream given a listener position. */

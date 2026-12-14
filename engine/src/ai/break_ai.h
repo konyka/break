@@ -105,6 +105,8 @@ typedef struct BreakNavFollower {
     f32 arrive_radius;
 } BreakNavFollower;
 
+/* A path with count > BREAK_NAV_MAX_POINTS is rejected and the follower is
+ * left empty (arrived). wish returns zero for such a follower. */
 void break_nav_follow_reset(BreakNavFollower *follower, const BreakNavPath *path, f32 arrive_radius);
 Vec3 break_nav_follow_wish(BreakNavFollower *follower, Vec3 position, f32 speed, f32 dt);
 bool break_nav_follow_arrived(const BreakNavFollower *follower);
@@ -122,6 +124,10 @@ typedef struct BreakSightTarget {
 } BreakSightTarget;
 
 typedef bool (*BreakSightRayFn)(void *user, Vec3 from, Vec3 to);
+
+/* A non-finite eye or target point returns BREAK_NAV_INVALID before any ray
+ * test and leaves *out_count unchanged. A target whose offset from the eye
+ * overflows makes the cone test NaN and is treated as not visible. */
 
 BreakNavError break_sight_query(const BreakSight *sight,
                                 const BreakSightTarget *targets, u32 target_count,

@@ -9,6 +9,13 @@
  *  are plain `.lua` files; the host calls global hooks (`on_start`, `on_update`,
  *  `on_spawn`) and the file is hot-reloaded when its mtime changes.
  *
+ *  Host-side global access (hook detection and calls, the load snapshot /
+ *  rollback, set/get_number) is raw and runs under lua_pcall: a metatable a
+ *  script installs on _G (e.g. an erroring strict-globals __index or
+ *  __newindex) is never consulted by the host and cannot abort the process.
+ *  Hooks or numbers that only resolve through such an __index are therefore
+ *  not visible to the host.
+ *
  *  Host bindings are optional: every `engine.*` function degrades gracefully
  *  (returns 0 / no-op) when the corresponding host pointer is NULL, so a script
  *  can be exercised in isolation (see tests/test_script_lua.c).

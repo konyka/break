@@ -33,8 +33,8 @@ struct BreakUI {
   u32 logical_width, logical_height;
   u32 width, height; /* drawable pixels */
   u8 prev_keys[INPUT_MAX_KEYS];
+  u64 prev_frame_number; /* InputState.frame_number seen by the last pump */
   f32 prev_mouse_x, prev_mouse_y;
-  f32 prev_scroll_x, prev_scroll_y;
   bool prev_has_mouse;
   bool surface_valid;
   bool present_partial_active;
@@ -235,42 +235,41 @@ static void send_event(BreakUI *ui, my_event_t event) {
   }
 }
 
-static void pump_keys(BreakUI *ui, InputState *input) {
+static void pump_keys(BreakUI *ui, InputState *input, bool new_frame) {
   u32 i;
   uint8_t modifiers = break_modifiers(input);
   bool ime_enabled = platform_ime_is_enabled(ui->platform);
   for (i = 0; i < INPUT_MAX_KEYS; i++) {
     uint8_t now = input->keys[i];
     uint8_t prev = ui->prev_keys[i];
+    bool down[2];
+    u32 n;
+    u32 k;
+    uint32_t key;
     /* skip BEFORE recording the edge: pump_mouse owns the mouse slots'
      * prev state, and updating it here hid every press and release */
     if (!break_ui_key_slot_is_keyboard(i)) continue;
-    if (now == prev) continue;
+    n = break_ui_key_edge_events(prev, now, new_frame, down);
     ui->prev_keys[i] = now;
-    if (!break_ui_should_dispatch_key((i32)i, modifiers, ime_enabled)) {
+    if (n == 0u ||
+        !break_ui_should_dispatch_key((i32)i, modifiers, ime_enabled)) {
       continue;
     }
-    if (now == 3) {
-      uint32_t key = break_ui_map_key((i32)i);
-      if (key != MY_KEY_UNKNOWN) {
-        my_event_t e = my_event_init(MY_EVENT_KEY_DOWN);
-        e.u.key.key = key;
-        e.u.key.modifiers = modifiers;
-        send_event(ui, e);
-      }
-    } else if (now == 1) {
-      uint32_t key = break_ui_map_key((i32)i);
-      if (key != MY_KEY_UNKNOWN) {
-        my_event_t e = my_event_init(MY_EVENT_KEY_UP);
-        e.u.key.key = key;
-        e.u.key.modifiers = modifiers;
-        send_event(ui, e);
-      }
+    key = break_ui_map_key((i32)i);
+    if (key == MY_KEY_UNKNOWN) continue;
+    for (k = 0u; k < n; k++) {
+      my_event_t e =
+          my_event_init(down[k] ? MY_EVENT_KEY_DOWN : MY_EVENT_KEY_UP);
+      e.u.key.key = key;
+      e.u.key.modifiers = modifiers;
+      send_event(ui, e);
     }
   }
 }
 
-static void pump_mouse(BreakUI *ui, InputState *input) {
+static void pump_mouse(BreakUI *ui, InputState *input, u64 last_frame) {
+  bool new_frame = input->frame_number != last_frame;
+  int32_t wheel_rows;
   float scale = platform_get_input_scale(ui->platform);
   float mouse_x;
   float mouse_y;
@@ -297,13 +296,14 @@ static void pump_mouse(BreakUI *ui, InputState *input) {
   }
   for (u32 i = 0; i < 5; i++) {
     u32 key = INPUT_MOUSE_LEFT + i;
-    uint8_t now = input->keys[key];
-    uint8_t prev = ui->prev_keys[key];
-    if (now == prev) continue;
-    ui->prev_keys[key] = now;
-    if (now == 3 || now == 1) {
-      my_event_t e = my_event_init(now == 3 ? MY_EVENT_POINTER_DOWN
-                                             : MY_EVENT_POINTER_UP);
+    bool down[2];
+    u32 n = break_ui_key_edge_events(ui->prev_keys[key], input->keys[key],
+                                     new_frame, down);
+    u32 k;
+    ui->prev_keys[key] = input->keys[key];
+    for (k = 0u; k < n; k++) {
+      my_event_t e = my_event_init(down[k] ? MY_EVENT_POINTER_DOWN
+                                           : MY_EVENT_POINTER_UP);
       e.u.pointer.x = (int32_t)mouse_x;
       e.u.pointer.y = (int32_t)mouse_y;
       e.u.pointer.button = break_ui_map_mouse_button(key);
@@ -311,20 +311,15 @@ static void pump_mouse(BreakUI *ui, InputState *input) {
       send_event(ui, e);
     }
   }
-  if (input->scroll_dx != 0.0f || input->scroll_dy != 0.0f) {
-    if (input->scroll_dx != ui->prev_scroll_x ||
-        input->scroll_dy != ui->prev_scroll_y) {
-      my_event_t e = my_event_init(MY_EVENT_POINTER_WHEEL);
-      e.u.pointer.x = (int32_t)mouse_x;
-      e.u.pointer.y = (int32_t)mouse_y;
-      e.u.pointer.delta = (int32_t)(input->scroll_dy != 0.0f
-                                         ? input->scroll_dy
-                                         : input->scroll_dx);
-      e.u.pointer.modifiers = mods;
-      send_event(ui, e);
-    }
-    ui->prev_scroll_x = input->scroll_dx;
-    ui->prev_scroll_y = input->scroll_dy;
+  wheel_rows = break_ui_wheel_event_rows(&last_frame, input->frame_number,
+                                         input->scroll_dx, input->scroll_dy);
+  if (wheel_rows != 0) {
+    my_event_t e = my_event_init(MY_EVENT_POINTER_WHEEL);
+    e.u.pointer.x = (int32_t)mouse_x;
+    e.u.pointer.y = (int32_t)mouse_y;
+    e.u.pointer.delta = wheel_rows;
+    e.u.pointer.modifiers = mods;
+    send_event(ui, e);
   }
 }
 
@@ -514,12 +509,15 @@ void break_ui_shutdown(BreakUI *ui) {
 
 void break_ui_pump(BreakUI *ui) {
   InputState *input;
+  u64 last_frame;
   if (ui == NULL || ui->platform == NULL || ui->window == NULL) return;
   (void)my_pal_break_pump(ui->loop);
   break_ui_refresh_media(ui);
   input = platform_input(ui->platform);
-  pump_keys(ui, input);
-  pump_mouse(ui, input);
+  last_frame = ui->prev_frame_number;
+  ui->prev_frame_number = input->frame_number;
+  pump_keys(ui, input, input->frame_number != last_frame);
+  pump_mouse(ui, input, last_frame);
   pump_text(ui);
 }
 
@@ -676,6 +674,7 @@ void break_ui_render(BreakUI *ui, RHICmdBuffer *cmd, u32 width, u32 height) {
         ui->surface_fbo = candidate;
         my_vgcanvas_break_rhi_set_target(ui->vg, &ui->surface_fbo);
         ui->surface_valid = false;
+        break_ui_invalidate_all_windows(ui->wm);
         force_full_composite = true;
         if (rhi_handle_valid(old_fbo.fb)) {
           rhi_offscreen_fbo_destroy(ui->device, &old_fbo);

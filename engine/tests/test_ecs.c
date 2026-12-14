@@ -65,6 +65,76 @@ TEST(ecs_register_component_size_change_rejected) {
     world_destroy(w);
 }
 
+/* Adding an unregistered id builds archetypes with a size-0 column. A later
+ * registration of a real size used to pass (the size-change guard only looked
+ * at non-zero old sizes) and every access then overflowed the chunk. */
+TEST(ecs_register_after_unregistered_add_rejected) {
+    World *w = world_create();
+    ASSERT_NOT_NULL(w);
+    world_register_component(w, COMP_POSITION, sizeof(Position));
+
+    Entity e = world_create_entity(w);
+    ASSERT_TRUE(entity_valid(e));
+    ASSERT_NOT_NULL(world_add_component(w, e, COMP_POSITION));
+    ASSERT_NOT_NULL(world_add_component(w, e, COMP_HEALTH)); /* unregistered: tag */
+
+    world_register_component(w, COMP_HEALTH, 64u);
+    ASSERT_EQ(w->component_sizes[COMP_HEALTH], 0u);
+
+    /* Many entities in the same archetype keep their data intact. */
+    Entity ents[32];
+    for (u32 i = 0; i < 32u; i++) {
+        ents[i] = world_create_entity(w);
+        ASSERT_NOT_NULL(world_add_component(w, ents[i], COMP_HEALTH));
+        Position *p = (Position *)world_add_component(w, ents[i], COMP_POSITION);
+        ASSERT_NOT_NULL(p);
+        p->x = (float)i;
+    }
+    for (u32 i = 0; i < 32u; i++) {
+        Position *p = (Position *)world_get_component(w, ents[i], COMP_POSITION);
+        ASSERT_NOT_NULL(p);
+        ASSERT_TRUE(p->x == (float)i);
+    }
+
+    /* An id never used by any archetype can still be registered late. */
+    world_register_component(w, COMP_VELOCITY, sizeof(Velocity));
+    ASSERT_EQ(w->component_sizes[COMP_VELOCITY], (u32)sizeof(Velocity));
+
+    world_destroy(w);
+}
+
+/* Component sizes are bounded at registration, and archetype layout sums are
+ * overflow-checked so a combination that does not fit in u32 fails cleanly
+ * instead of wrapping offsets/chunk_bytes (heap overflow). */
+TEST(ecs_component_size_bound_and_layout_overflow) {
+    World *w = world_create();
+    ASSERT_NOT_NULL(w);
+
+    world_register_component(w, COMP_VELOCITY, 0x80000000u);
+    ASSERT_EQ(w->component_sizes[COMP_VELOCITY], 0u);
+    world_register_component(w, COMP_VELOCITY, ECS_MAX_COMPONENT_SIZE + 1u);
+    ASSERT_EQ(w->component_sizes[COMP_VELOCITY], 0u);
+
+    world_register_component(w, COMP_POSITION, sizeof(Position));
+    Entity e = world_create_entity(w);
+    Position *p = (Position *)world_add_component(w, e, COMP_POSITION);
+    ASSERT_NOT_NULL(p);
+    p->x = 9.0f;
+
+    /* Bypass the registration bound to reach the layout check directly. */
+    w->component_sizes[COMP_HEALTH] = 0xFFFFFFF0u;
+    u32 archetypes_before = w->archetype_count;
+    ASSERT_TRUE(world_add_component(w, e, COMP_HEALTH) == NULL);
+    ASSERT_EQ(w->archetype_count, archetypes_before);
+    ASSERT_TRUE(world_get_component(w, e, COMP_HEALTH) == NULL);
+    p = (Position *)world_get_component(w, e, COMP_POSITION);
+    ASSERT_NOT_NULL(p);
+    ASSERT_TRUE(p->x == 9.0f);
+    w->component_sizes[COMP_HEALTH] = 0u;
+
+    world_destroy(w);
+}
+
 /* Component IDs index World.component_sizes, whose fixed extent must be
  * enforced consistently by all public component operations. */
 TEST(ecs_rejects_out_of_range_component_id) {
@@ -1733,6 +1803,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(ecs_world_replace_preserves_runtime_invariants);
     RUN_TEST(ecs_world_create_destroy);
     RUN_TEST(ecs_register_component_size_change_rejected);
+    RUN_TEST(ecs_register_after_unregistered_add_rejected);
+    RUN_TEST(ecs_component_size_bound_and_layout_overflow);
     RUN_TEST(ecs_rejects_out_of_range_component_id);
     RUN_TEST(ecs_cached_query_hash_collision_does_not_alias);
     RUN_TEST(ecs_entity_create);

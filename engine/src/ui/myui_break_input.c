@@ -72,6 +72,54 @@ bool break_ui_key_slot_is_keyboard(u32 i) {
   return i != 289u && i != 290u && i != (u32)INPUT_KEY_ALT;
 }
 
+u32 break_ui_key_edge_events(uint8_t prev, uint8_t now, bool new_frame,
+                             bool out_down[2]) {
+  bool prev_down = prev == 2u || prev == 3u;
+  if (out_down == NULL) return 0u;
+  if (!new_frame && now == prev) return 0u;
+  if (now == 3u) {
+    if (prev_down) {
+      out_down[0] = false;
+      out_down[1] = true;
+      return 2u;
+    }
+    out_down[0] = true;
+    return 1u;
+  }
+  if (now == 1u) {
+    if (prev_down) {
+      out_down[0] = false;
+      return 1u;
+    }
+    out_down[0] = true;
+    out_down[1] = false;
+    return 2u;
+  }
+  return 0u;
+}
+
+int32_t break_ui_wheel_rows(f32 scroll_dx, f32 scroll_dy) {
+  f32 v = scroll_dy != 0.0f ? scroll_dy : scroll_dx;
+  f32 mag;
+  int32_t rows;
+  if (!(v > 0.0f) && !(v < 0.0f)) return 0;
+  mag = v > 0.0f ? v : -v;
+  if (mag >= 32767.0f) {
+    rows = 32767;
+  } else {
+    rows = (int32_t)(mag + 0.5f);
+    if (rows < 1) rows = 1;
+  }
+  return v > 0.0f ? rows : -rows;
+}
+
+int32_t break_ui_wheel_event_rows(u64 *last_frame, u64 frame_number,
+                                  f32 scroll_dx, f32 scroll_dy) {
+  if (last_frame == NULL || *last_frame == frame_number) return 0;
+  *last_frame = frame_number;
+  return break_ui_wheel_rows(scroll_dx, scroll_dy);
+}
+
 u32 break_ui_modifiers_from(bool (*key_down)(void *user, u32 key), void *user) {
   u32 mods = 0u;
   if (key_down == NULL) return 0u;

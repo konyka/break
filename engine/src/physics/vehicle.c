@@ -114,8 +114,8 @@ void vehicle_step(Vehicle *v, PhysicsWorld *pw, const VehicleInput *in, f32 dt) 
         Vec3 hit;
         Vec3 normal;
         PhysicsBodyHandle ground_body;
-        if (!physics_sweep_test_ex(pw, wheel->world_position, delta, v->chassis,
-                                   &hit, &t, &ground_body, &normal)) continue;
+        if (!physics_sweep_test_for_body(pw, wheel->world_position, delta, v->chassis,
+                                         &hit, &t, &ground_body, &normal)) continue;
         f32 compression = reach * (1.0f - t);
         if (!(compression > 0.0f)) continue;
         Vec3 lever = vec3_sub(wheel->world_position, b->position);
@@ -182,6 +182,8 @@ bool vehicle_exit(Vehicle *v, PhysicsWorld *pw, Vec3 *out_feet) {
     Vec3 delta = vec3_scale(right, 1.5f);
     f32 t = 1.0f;
     Vec3 hit;
+    /* Unfiltered on purpose: this checks room for the occupant, whose filter
+     * is not the chassis's, so any body beside the door blocks the exit. */
     if (physics_sweep_test(pw, origin, delta, v->chassis, &hit, &t)) return false;
     *out_feet = vec3_add(origin, delta);
     out_feet->e[1] = b->position.e[1];

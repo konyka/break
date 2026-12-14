@@ -140,10 +140,11 @@ BreakNavError break_nav_find_path_workspace(const BreakNavMesh *mesh,
         if (count >= 2) {
             Vec3 prev = points[count - 2];
             Vec3 last = points[count - 1];
-            f32 dx1 = last.e[0] - prev.e[0];
-            f32 dz1 = last.e[2] - prev.e[2];
-            f32 dx2 = center.e[0] - last.e[0];
-            f32 dz2 = center.e[2] - last.e[2];
+            f32 inv_cell = 1.0f / mesh->cell;
+            f32 dx1 = (last.e[0] - prev.e[0]) * inv_cell;
+            f32 dz1 = (last.e[2] - prev.e[2]) * inv_cell;
+            f32 dx2 = (center.e[0] - last.e[0]) * inv_cell;
+            f32 dz2 = (center.e[2] - last.e[2]) * inv_cell;
             f32 cross = dx1 * dz2 - dz1 * dx2;
             if (cross < 1.0e-3f && cross > -1.0e-3f) {
                 corner = false;

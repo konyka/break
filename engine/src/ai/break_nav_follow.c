@@ -7,19 +7,21 @@ void break_nav_follow_reset(BreakNavFollower *follower, const BreakNavPath *path
         return;
     }
     memset(follower, 0, sizeof(*follower));
-    if (path) {
+    if (path && path->count <= BREAK_NAV_MAX_POINTS) {
         follower->path = *path;
     }
     follower->arrive_radius = arrive_radius > 0.0f ? arrive_radius : 0.0f;
 }
 
 bool break_nav_follow_arrived(const BreakNavFollower *follower) {
-    return follower && follower->cursor >= follower->path.count;
+    return follower && (follower->path.count > BREAK_NAV_MAX_POINTS ||
+                        follower->cursor >= follower->path.count);
 }
 
 Vec3 break_nav_follow_wish(BreakNavFollower *follower, Vec3 position, f32 speed, f32 dt) {
     Vec3 zero = vec3(0, 0, 0);
-    if (!follower || !isfinite(speed) || !isfinite(dt) || dt < 0.0f || speed <= 0.0f) {
+    if (!follower || !isfinite(speed) || !isfinite(dt) || dt < 0.0f || speed <= 0.0f ||
+        follower->path.count > BREAK_NAV_MAX_POINTS) {
         return zero;
     }
     f32 radius = follower->arrive_radius;

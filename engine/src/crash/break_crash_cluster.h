@@ -38,7 +38,10 @@ extern "C" {
 #define BREAK_CRASH_CLUSTER_FILE_MAX (4u * 1024u * 1024u)
 
 /* Writes the 64-char lowercase hex signature + NUL. signo must be 1..64.
- * Uses at most the first three of `n` frames; n may be 0. */
+ * Uses at most the first three of `n` frames; n may be 0. Any frame contents
+ * fit (module and symbol names are hashed up to their array sizes), so the
+ * only failures are signo outside 1..64, a NULL out_hex, NULL frames with
+ * n > 0, or SHA-256 itself failing. */
 bool break_crash_signature(int signo, const BreakCrashFrame *frames, u32 n, char out_hex[65]);
 
 typedef struct BreakCrashClusterStore BreakCrashClusterStore;
@@ -69,8 +72,10 @@ bool break_crash_cluster_add(BreakCrashClusterStore *s, const char *record_hash_
                              const char *signature_hex, const char *build_id,
                              const char *top_symbol, BreakCrashClusterOutcome *out);
 
-/* Marks a known signature fixed at a registered build and clears its
- * regressed flag. False when the signature or the build is unknown. */
+/* Marks a known signature fixed at a registered build (replacing any earlier
+ * fix build) and recomputes its regressed flag: set when a build registered
+ * after `build_id` has already reported the signature, cleared otherwise.
+ * False when the signature or the build is unknown. */
 bool break_crash_cluster_mark_fixed(BreakCrashClusterStore *s, const char *signature_hex,
                                     const char *build_id);
 

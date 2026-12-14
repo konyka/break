@@ -143,7 +143,8 @@ static BreakAuthVerdict admit(AuthSession *s, u64 sequence, u64 now_us) {
     if (sequence == 0u) {
         return BAUTH_DENIED_INVALID;
     }
-    if (s->window.highest != 0u && sequence > s->window.highest &&
+    /* A fresh window has highest 0, so the first intent is held to 1..MAX_GAP too. */
+    if (sequence > s->window.highest &&
         sequence - s->window.highest > BREAK_AUTHORITY_MAX_GAP) {
         return BAUTH_DENIED_GAP;
     }

@@ -214,14 +214,12 @@ bool break_nav_locate(const BreakNavMesh *mesh, Vec3 p, u32 *out_poly) {
     }
     f32 fx = (p.e[0] - mesh->origin_x) / mesh->cell;
     f32 fz = (p.e[2] - mesh->origin_z) / mesh->cell;
-    if (!isfinite(fx) || !isfinite(fz) || fx < 0.0f || fz < 0.0f) {
+    if (!isfinite(fx) || !isfinite(fz) || fx < 0.0f || fz < 0.0f ||
+        fx >= (f32)mesh->width || fz >= (f32)mesh->depth) {
         return false;
     }
     u32 x = (u32)fx;
     u32 z = (u32)fz;
-    if (x >= mesh->width || z >= mesh->depth) {
-        return false;
-    }
     u32 poly = mesh->cell_poly[z * mesh->width + x];
     if (poly == UINT32_MAX) {
         return false;

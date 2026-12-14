@@ -49,8 +49,9 @@
  *    claim/drain.
  *  - A valid empty file completes successfully with byte_size == 0 and
  *    bytes == NULL; it is not a VFS read failure.
- *  - `deadline_ns` is an absolute timespec_get(TIME_UTC) nanosecond deadline;
- *    0 disables it. A request whose deadline has expired before its read
+ *  - `deadline_ns` is an absolute timespec_get(TIME_UTC) nanosecond deadline
+ *    (Unix epoch, wall clock) on every platform, Windows included; 0
+ *    disables it. A request whose deadline has expired before its read
  *    starts finalizes as TIMED_OUT without touching the VFS.
  *  - cancel() transitions QUEUED/READING -> CANCELLED (bumping the request
  *    generation) and publishes the CANCELLED completion itself. A worker
@@ -80,7 +81,10 @@
  *   CLOSED   — submit after shutdown began; wait_completion interrupted by
  *              shutdown.
  *   OVERLOAD — live-request capacity reached at submit; a read result above
- *              BREAK_RUNTIME_IO_MAX_FILE_BYTES (FAILED completion).
+ *              BREAK_RUNTIME_IO_MAX_READ_BYTES, i.e. above
+ *              BREAK_RUNTIME_IO_MAX_FILE_BYTES or too large to fit the
+ *              completion header and the bytes in one message (FAILED
+ *              completion).
  *   TIMEOUT  — wait_completion budget expired; shutdown budget expired.
  *   OOM      — allocation failure.
  *   FAILED   — worker spawn failure at init; VFS read failure (FAILED
@@ -105,6 +109,23 @@ typedef struct BreakRuntimeIoRequest BreakRuntimeIoRequest; /* opaque, caller-ow
 #ifndef BREAK_RUNTIME_IO_MAX_FILE_BYTES
 #define BREAK_RUNTIME_IO_MAX_FILE_BYTES (16u * 1024u * 1024u)
 #endif
+
+/* Bytes of the fixed completion wire header in front of the file bytes in
+ * every completion message payload. */
+#define BREAK_RUNTIME_IO_COMPLETION_HEADER_BYTES 32u
+
+/* Largest file a request can return: the blob budget, further limited so
+ * that header + file bytes fit one owned message
+ * (BREAK_RUNTIME_MAX_MESSAGE_PAYLOAD). With the 16 MiB defaults of both
+ * budgets this is 16 MiB - 32 bytes. A larger file finalizes as a FAILED
+ * completion with error OVERLOAD. */
+#define BREAK_RUNTIME_IO_MAX_READ_BYTES                                       \
+    ((u64)BREAK_RUNTIME_IO_MAX_FILE_BYTES <                                   \
+             (u64)BREAK_RUNTIME_MAX_MESSAGE_PAYLOAD -                         \
+                 (u64)BREAK_RUNTIME_IO_COMPLETION_HEADER_BYTES                \
+         ? (u64)BREAK_RUNTIME_IO_MAX_FILE_BYTES                               \
+         : (u64)BREAK_RUNTIME_MAX_MESSAGE_PAYLOAD -                           \
+               (u64)BREAK_RUNTIME_IO_COMPLETION_HEADER_BYTES)
 
 /* Message kind of every IO completion (BreakRuntimeMessageView.kind). */
 #define BREAK_RUNTIME_IO_COMPLETION_KIND 0x4F49u /* 'I' | 'O'<<8 */

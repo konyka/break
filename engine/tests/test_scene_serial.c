@@ -3599,6 +3599,51 @@ TEST(skeleton_anims_reject_duplicate_chunks)
     remove(path);
 }
 
+/* The writer's rig/clip eligibility must match every loader rule: a rig or
+ * clip the loader would reject drops its chunk (best-effort) so the saved
+ * file still loads, instead of producing an unloadable file. */
+TEST(rig_writer_drops_chunks_loader_rejects)
+{
+    char path[64]; test_tmp(path, sizeof path, "test_rig_writer_rules.bscn");
+    enum { BAD_IBM, BAD_KF_ZERO, BAD_TIME, BAD_VALUE, BAD_EVENT_TIME,
+           BAD_PATH, BAD_INTERP, BAD_COUNT };
+    for (u32 bad = 0; bad < (u32)BAD_COUNT; bad++) {
+        World *w = world_create();
+        ASSERT_NOT_NULL(w);
+        Scene src; make_rig_scene(&src);
+        AnimClip *clip = &src.anim_clips[0];
+        u32 expect_chunks = 6u; /* base 5 + SKELETON, ANIMS dropped */
+        switch (bad) {
+        case BAD_IBM:
+            src.inverse_bind[1].e[2][1] = INFINITY;
+            expect_chunks = 5u; /* rig dropped, clips go with it */
+            break;
+        case BAD_KF_ZERO:    clip->channels[1].keyframe_count = 0u; break;
+        case BAD_TIME:       clip->channels[1].times[2] = NAN; break;
+        case BAD_VALUE:      clip->channels[0].values[1][3] = -INFINITY; break;
+        case BAD_EVENT_TIME: clip->events[0].time = NAN; break;
+        case BAD_PATH:       clip->channels[0].path = (AnimPathType)3; break;
+        default:             clip->channels[0].interp = (AnimInterp)2; break;
+        }
+        SerializeOptions opts = { .include_resources = true };
+        ASSERT_TRUE(scene_save_binary(w, &src, path, &opts));
+        ASSERT_EQ(file_chunk_count(path), expect_chunks);
+
+        World *w2 = world_create();
+        ASSERT_NOT_NULL(w2);
+        Scene dst; memset(&dst, 0, sizeof(dst));
+        ASSERT_TRUE(scene_load_binary(w2, &dst, path));
+        ASSERT_EQ(dst.joint_count, expect_chunks == 6u ? 3u : 0u);
+        ASSERT_EQ(dst.anim_clip_count, 0u);
+
+        free_scene_src(&dst);
+        free_scene_src(&src);
+        world_destroy(w);
+        world_destroy(w2);
+    }
+    remove(path);
+}
+
 /* A NULL Scene means parse-and-discard; validation must not weaken. */
 TEST(skeleton_anims_validate_with_null_scene)
 {
@@ -3857,6 +3902,49 @@ TEST(generation_restore_roundtrip_json)
     remove(path);
 }
 
+/* Loading into a non-fresh World reuses destroyed slots. Restoring a saved
+ * generation at or below the slot's current one would make a destroyed
+ * entity's stale handle resolve again. */
+TEST(generation_restore_never_revives_stale_handle)
+{
+    char bpath[64]; test_tmp(bpath, sizeof bpath, "test_gen_stale.bscn");
+    char jpath[64]; test_tmp(jpath, sizeof jpath, "test_gen_stale.json");
+    World *src = world_create();
+    ASSERT_NOT_NULL(src);
+    world_register_component(src, 1, sizeof(u32));
+    Entity se = world_create_entity(src);
+    ASSERT_EQ(se.generation, 1u);
+    world_add_component(src, se, 1);
+    ASSERT_TRUE(scene_save_binary(src, NULL, bpath, NULL));
+    ASSERT_TRUE(scene_save_json(src, NULL, jpath, NULL));
+
+    for (u32 pass = 0; pass < 2u; pass++) {
+        World *w = world_create();
+        ASSERT_NOT_NULL(w);
+        world_register_component(w, 1, sizeof(u32));
+        Entity old = world_create_entity(w);
+        ASSERT_EQ(old.index, 1u);
+        ASSERT_EQ(old.generation, 1u);
+        world_destroy_entity(w, old);
+        ASSERT_FALSE(world_entity_exists(w, old));
+
+        if (pass == 0u)
+            ASSERT_TRUE(scene_instantiate_prefab(w, NULL, bpath, vec3(0, 0, 0)));
+        else
+            ASSERT_TRUE(scene_load_json(w, NULL, jpath));
+
+        ASSERT_FALSE(world_entity_exists(w, old));
+        Entity fresh = w->entities[old.index];
+        ASSERT_TRUE(fresh.generation > old.generation);
+        ASSERT_TRUE(world_entity_exists(w, fresh));
+        world_destroy(w);
+    }
+
+    world_destroy(src);
+    remove(bpath);
+    remove(jpath);
+}
+
 TEST(scene_node_indices_roundtrip_json)
 {
     char path[64];
@@ -3917,6 +4005,52 @@ TEST(empty_scene_replaces_nodes_roundtrip_json)
     scene_serial_free(&dest);
     world_destroy(source_world);
     world_destroy(dest_world);
+    remove(path);
+}
+
+/* Caller memory has no alignment guarantee: a valid BSCN placed at an odd
+ * address must load identically (UBSan flags misaligned table reads). */
+TEST(load_binary_memory_accepts_unaligned_buffer)
+{
+    char path[64]; test_tmp(path, sizeof path, "test_unaligned_mem.bscn");
+    World *w = world_create();
+    ASSERT_NOT_NULL(w);
+    world_register_component(w, 1, sizeof(u32));
+    Entity e = world_create_entity(w);
+    world_add_component(w, e, 1);
+    *(u32 *)world_get_component(w, e, 1) = 0xC0FFEEu;
+    Scene src; make_rig_scene(&src);
+    SerializeOptions opts = { .include_resources = true };
+    ASSERT_TRUE(scene_save_binary(w, &src, path, &opts));
+
+    FILE *fp = fopen(path, "rb");
+    ASSERT_NOT_NULL(fp);
+    ASSERT_TRUE(fseek(fp, 0, SEEK_END) == 0);
+    long fsz = ftell(fp);
+    ASSERT_TRUE(fsz > 0);
+    ASSERT_TRUE(fseek(fp, 0, SEEK_SET) == 0);
+    u8 *raw = (u8 *)malloc((usize)fsz + 1u);
+    ASSERT_NOT_NULL(raw);
+    ASSERT_EQ(fread(raw + 1, 1, (usize)fsz, fp), (usize)fsz);
+    fclose(fp);
+
+    World *w2 = world_create();
+    ASSERT_NOT_NULL(w2);
+    world_register_component(w2, 1, sizeof(u32));
+    Scene dst; memset(&dst, 0, sizeof(dst));
+    ASSERT_TRUE(scene_load_binary_memory(w2, &dst, raw + 1, (usize)fsz));
+    assert_rig_scene(&dst);
+    Entity loaded = { e.index, e.generation };
+    ASSERT_TRUE(world_entity_exists(w2, loaded));
+    const u32 *v = (const u32 *)world_get_component(w2, loaded, 1);
+    ASSERT_NOT_NULL(v);
+    ASSERT_EQ(*v, 0xC0FFEEu);
+
+    free(raw);
+    free_scene_src(&dst);
+    free_scene_src(&src);
+    world_destroy(w);
+    world_destroy(w2);
     remove(path);
 }
 
@@ -4372,6 +4506,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(anims_rejects_corrupt);
     RUN_TEST(anims_rejected_without_skeleton_chunk);
     RUN_TEST(skeleton_anims_reject_duplicate_chunks);
+    RUN_TEST(rig_writer_drops_chunks_loader_rejects);
     RUN_TEST(skeleton_anims_validate_with_null_scene);
     RUN_TEST(rig_combined_with_geometry_chunks);
     RUN_TEST(save_binary_rejects_more_than_256_distinct_material_textures);
@@ -4381,6 +4516,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(resources_guid_deterministic);
     RUN_TEST(generation_restore_roundtrip);
     RUN_TEST(generation_restore_roundtrip_json);
+    RUN_TEST(generation_restore_never_revives_stale_handle);
+    RUN_TEST(load_binary_memory_accepts_unaligned_buffer);
     RUN_TEST(scene_node_indices_roundtrip_json);
     RUN_TEST(empty_scene_replaces_nodes_roundtrip_json);
     RUN_TEST(instantiate_prefab_offsets_root_nodes_only);

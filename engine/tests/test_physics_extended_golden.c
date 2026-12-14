@@ -10,7 +10,10 @@
 /* Cross-architecture goldens for the extended physics modules. Measured
  * equal on x86-64 (GCC 16 and Clang, -O2) and arm64 (GCC 13 under QEMU,
  * -O0 and -O2) with -ffp-contract=off; a fused multiply-add or an
- * approximate reciprocal on one architecture changes them. */
+ * approximate reciprocal on one architecture changes them.
+ * The hashes cover each body's collision layer and mask (fixed u32 fields
+ * with no float arithmetic), so adding them changed the values but not the
+ * cross-architecture argument. */
 
 static const f32 k_dt = 1.0f / 60.0f;
 
@@ -25,7 +28,7 @@ TEST(cloth_matches_the_cross_architecture_golden_hash) {
     Cloth cloth;
     ASSERT_TRUE(cloth_create(&cloth, pw, vec3(0, 3, 0), 0.5f, 4, 4, 0.2f));
     for (int i = 0; i < 180; i++) physics_step(pw, k_dt);
-    ASSERT_EQ(physics_state_hash(pw), UINT64_C(0x187612d1190b3cab));
+    ASSERT_EQ(physics_state_hash(pw), UINT64_C(0x3751e7fffc37b0fa));
     physics_world_destroy(pw);
 }
 
@@ -36,7 +39,7 @@ TEST(rope_matches_the_cross_architecture_golden_hash) {
     Rope rope;
     ASSERT_TRUE(rope_create(&rope, pw, vec3(0, 4, 0), vec3(3, 4, 0), 8, 0.2f));
     for (int i = 0; i < 180; i++) physics_step(pw, k_dt);
-    ASSERT_EQ(physics_state_hash(pw), UINT64_C(0xadef7c16c02de974));
+    ASSERT_EQ(physics_state_hash(pw), UINT64_C(0x5cd8843052489796));
     physics_world_destroy(pw);
 }
 
@@ -50,7 +53,7 @@ TEST(soft_body_matches_the_cross_architecture_golden_hash) {
         physics_step(pw, k_dt);
         soft_body_step(&soft, pw);
     }
-    ASSERT_EQ(physics_state_hash(pw), UINT64_C(0x6d31ea258152ae39));
+    ASSERT_EQ(physics_state_hash(pw), UINT64_C(0x0be0b2c0ff410864));
     physics_world_destroy(pw);
 }
 
@@ -65,7 +68,7 @@ TEST(destructible_matches_the_cross_architecture_golden_hash) {
         physics_step(pw, k_dt);
     }
     ASSERT_EQ(box.fragment_count, 64u);
-    ASSERT_EQ(physics_state_hash(pw), UINT64_C(0xa500960e7d9edd4a));
+    ASSERT_EQ(physics_state_hash(pw), UINT64_C(0x318e2d808641c9bb));
     physics_world_destroy(pw);
 }
 
@@ -80,7 +83,7 @@ TEST(vehicle_matches_the_cross_architecture_golden_hash) {
         vehicle_step(&car, pw, &input, k_dt);
         physics_step(pw, k_dt);
     }
-    ASSERT_EQ(physics_state_hash(pw), UINT64_C(0xe942af467c334143));
+    ASSERT_EQ(physics_state_hash(pw), UINT64_C(0x0dc93db7f8f2c6c1));
     physics_world_destroy(pw);
 }
 

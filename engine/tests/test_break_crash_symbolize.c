@@ -1474,6 +1474,75 @@ TEST(the_store_symbolizes_a_mach_o_module_from_a_record) {
     break_crash_symbol_store_destroy(st);
 }
 
+/* Lays out <root>/<64 x 'b'>/<255 x 'm'> holding a Mach-O image, with root
+ * padded to exactly root_len bytes, and looks "beta" up twice (the second
+ * answer comes from the cache entry keyed by the full path). When the OS
+ * cannot open a path that long the store must miss cleanly instead. */
+static bool long_path_lookup(usize root_len, bool *loaded) {
+    static MachoImg img;
+    char root[1100], cmd[CMD_CAP], img_path[400], id[65], module[256], full[1500];
+    char name[BREAK_CRASH_SYMBOLIZE_NAME_MAX];
+    u64 off = 0;
+    usize len;
+    bool ok;
+    BreakCrashSymbolStore *st;
+    FILE *probe;
+    *loaded = false;
+    macho_default(&img, 0x100000000ull, 2u);
+    path_in(img_path, sizeof(img_path), "long.macho");
+    path_in(root, sizeof(root), "longroot");
+    snprintf(cmd, sizeof(cmd), "rm -rf '%s'", root);
+    if (!write_bytes(img_path, img.b, img.n) || !run(cmd)) return false;
+    len = strlen(root);
+    if (root_len >= sizeof(root) || len + 2u > root_len) return false;
+    while (len < root_len) {   /* components stay under NAME_MAX */
+        usize part = root_len - len - 1u;
+        if (part > 200u) part = 200u;
+        root[len++] = '/';
+        memset(root + len, 'r', part);
+        len += part;
+        root[len] = '\0';
+    }
+    memset(id, 'b', 64u);
+    id[64] = '\0';
+    memset(module, 'm', 255u);
+    module[255] = '\0';
+    /* relative steps: the full file path may be longer than this system's PATH_MAX */
+    snprintf(cmd, sizeof(cmd), "mkdir -p '%s' && cd '%s' && mkdir '%s' && cd '%s' && cp '%s' '%s'",
+             root, root, id, id, img_path, module);
+    if (strlen(root) != root_len || !run(cmd)) return false;
+    st = break_crash_symbol_store_open(root);
+    if (st == NULL) return false;
+    snprintf(full, sizeof(full), "%s/%s/%s", root, id, module);
+    probe = fopen(full, "rb");
+    if (probe == NULL) {
+        ok = errno == ENAMETOOLONG &&
+             !break_crash_symbol_store_lookup(st, id, module, 0x1044u, name, sizeof(name), &off);
+    } else {
+        fclose(probe);
+        *loaded = true;
+        ok = break_crash_symbol_store_lookup(st, id, module, 0x1044u, name, sizeof(name), &off) &&
+             strcmp(name, "beta") == 0 && off == 4u &&
+             break_crash_symbol_store_lookup(st, id, module, 0x1048u, name, sizeof(name), &off) &&
+             strcmp(name, "beta") == 0 && off == 8u;
+    }
+    break_crash_symbol_store_destroy(st);
+    snprintf(cmd, sizeof(cmd), "rm -rf '%s'", root);
+    (void)run(cmd);
+    return ok;
+}
+
+TEST(the_longest_valid_root_build_id_and_module_name_load_and_cache) {
+    bool loaded = false;
+    /* the maxima the store accepts: 1000 + 1 + 64 + 1 + 255 = 1321 bytes */
+    ASSERT_TRUE(long_path_lookup(1000u, &loaded));
+    if (!loaded) printf("(1321-byte path not openable here) ");
+    /* a 1000-byte path, which every supported OS opens (macOS checks its 1024
+     * limit after expanding /var to /private/var) */
+    ASSERT_TRUE(long_path_lookup(1000u - 1u - 64u - 1u - 255u, &loaded));
+    ASSERT_TRUE(loaded);
+}
+
 TEST(the_load_command_count_is_capped_even_when_the_commands_fit) {
     const u32 counts[] = {4096u, 4097u};
     for (usize c = 0; c < 2u; c++) {
@@ -1975,6 +2044,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(each_structural_mach_o_corruption_is_refused);
     RUN_TEST(random_mach_o_load_command_damage_never_crashes);
     RUN_TEST(the_store_symbolizes_a_mach_o_module_from_a_record);
+    RUN_TEST(the_longest_valid_root_build_id_and_module_name_load_and_cache);
     RUN_TEST(real_mach_o_images_from_the_llvm_toolchain_agree_with_llvm_nm);
     RUN_TEST(the_format_dispatcher_opens_elf_and_mach_o_and_nothing_else);
     RUN_TEST(the_load_command_count_is_capped_even_when_the_commands_fit);

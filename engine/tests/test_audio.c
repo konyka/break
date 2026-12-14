@@ -57,6 +57,7 @@ static bool switch_start_test_hook(void *opaque)
 }
 
 #include "../src/audio/audio.c"
+#include "../src/audio/audio_stream.c"
 
 /* core/log.c is not linked into this target — stub log_write for audio.c. */
 void log_write(LogLevel level, const char *file, int line, const char *fmt, ...) {
@@ -446,6 +447,205 @@ TEST(play_3d_source_reports_failure_as_zero)
     ASSERT_EQ(audio_play_3d_source(as, NULL, vec3(0, 0, 0), 1.0f, false), 0u);
     ASSERT_EQ(audio_play_3d_source(NULL, "x.wav", vec3(0, 0, 0), 1.0f, false), 0u);
     audio_system_destroy(as);
+}
+
+TEST(atten_nonfinite_input_is_silent)
+{
+    const f32 bad[] = {NAN, INFINITY, -INFINITY};
+    for (u32 i = 0; i < 3u; ++i) {
+        ASSERT_EQ(audio_attenuation_gain(bad[i], 1.0f, 100.0f, 1.0f), 0.0f);
+        ASSERT_EQ(audio_attenuation_gain(2.0f, bad[i], 100.0f, 1.0f), 0.0f);
+        ASSERT_EQ(audio_attenuation_gain(2.0f, 1.0f, bad[i], 1.0f), 0.0f);
+        ASSERT_EQ(audio_attenuation_gain(2.0f, 1.0f, 100.0f, bad[i]), 0.0f);
+    }
+}
+
+TEST(effective_gain_maps_nonfinite_factors_to_zero)
+{
+    ASSERT_EQ(audio_effective_gain(NAN, 1.0f, 1.0f), 0.0f);
+    ASSERT_EQ(audio_effective_gain(1.0f, NAN, 1.0f), 0.0f);
+    ASSERT_EQ(audio_effective_gain(1.0f, 1.0f, NAN), 0.0f);
+    ASSERT_EQ(audio_effective_gain(INFINITY, 1.0f, 1.0f), 0.0f);
+    ASSERT_EQ(audio_effective_gain(1.0f, INFINITY, 0.0f), 0.0f);
+}
+
+static bool test_output_finite(const f32 *output, u32 samples)
+{
+    for (u32 i = 0; i < samples; ++i) {
+        if (!isfinite(output[i])) return false;
+    }
+    return true;
+}
+
+TEST(nonfinite_volume_is_rejected_and_never_reaches_the_mix)
+{
+    char path[512];
+    snprintf(path, sizeof(path), "%s/break_test_audio_nan_%ld.wav", test_temp_dir(),
+             (long)clock());
+    ASSERT_TRUE(write_test_wav(path));
+    AudioSystem *as = audio_system_create_ex(AUDIO_BACKEND_FAKE);
+    ASSERT_NOT_NULL(as);
+    const Vec3 at = vec3(1.0f, 0.0f, 0.0f);
+    ASSERT_EQ(audio_play(as, path, NAN, false), 0u);
+    ASSERT_EQ(audio_play(as, path, INFINITY, false), 0u);
+    ASSERT_EQ(audio_play_3d_source(as, path, at, NAN, false), 0u);
+    ASSERT_EQ(audio_play_streamed(as, path, -INFINITY, false, false, at), 0u);
+    audio_play_3d(as, path, at, NAN, false);
+    ASSERT_EQ(as->source_count, 0u);
+    ASSERT_EQ(as->free_count, 0u);
+
+    u32 handle = audio_play(as, path, 0.5f, true);
+    ASSERT_NEQ(handle, 0u);
+    AudioSource *src = audio_resolve(as, handle);
+    ASSERT_NOT_NULL(src);
+    audio_source_set_volume(as, handle, NAN);
+    audio_source_set_volume(as, handle, INFINITY);
+    /* exact compares: ASSERT_FLOAT_EQ lets a NaN through */
+    ASSERT_TRUE(src->volume == 0.5f);
+    ASSERT_TRUE(ma_sound_get_volume(&src->sound) == 0.5f);
+
+    AudioStreamManager mgr;
+    ASSERT_TRUE(audio_stream_init(&mgr, as));
+    ASSERT_EQ(audio_stream_open(&mgr, path, NAN, true), -1);
+    ASSERT_EQ(audio_stream_open_3d(&mgr, path, at, NAN, true, 1.0f, 50.0f, 1.0f), -1);
+    i32 stream = audio_stream_open(&mgr, path, 0.25f, true);
+    ASSERT_TRUE(stream >= 0);
+    audio_stream_set_volume(&mgr, stream, NAN);
+    ASSERT_TRUE(audio_stream_get_volume(&mgr, stream) == 0.25f);
+    AudioSource *stream_src = audio_resolve(as, mgr.streams[stream].source_id);
+    ASSERT_NOT_NULL(stream_src);
+    ASSERT_TRUE(ma_sound_get_volume(&stream_src->sound) == 0.25f);
+
+    f32 output[512];
+    ASSERT_EQ(audio_system_render(as, output, 256u), AUDIO_OK);
+    ASSERT_TRUE(test_output_finite(output, 512u));
+    audio_stream_shutdown(&mgr);
+    audio_system_destroy(as);
+    remove(path);
+}
+
+TEST(nonfinite_position_is_rejected_and_never_reaches_the_mix)
+{
+    char path[512];
+    snprintf(path, sizeof(path), "%s/break_test_audio_pos_%ld.wav", test_temp_dir(),
+             (long)clock());
+    ASSERT_TRUE(write_test_wav(path));
+    AudioSystem *as = audio_system_create_ex(AUDIO_BACKEND_FAKE);
+    ASSERT_NOT_NULL(as);
+    const Vec3 bad[] = {vec3(NAN, 0.0f, 0.0f), vec3(0.0f, INFINITY, 0.0f),
+                        vec3(0.0f, 0.0f, -INFINITY)};
+    for (u32 i = 0; i < 3u; ++i) {
+        ASSERT_EQ(audio_play_3d_source(as, path, bad[i], 1.0f, false), 0u);
+        ASSERT_EQ(audio_play_streamed(as, path, 1.0f, false, true, bad[i]), 0u);
+        audio_play_3d(as, path, bad[i], 1.0f, false);
+    }
+    ASSERT_EQ(as->source_count, 0u);
+    /* A 2D stream ignores its position argument. */
+    u32 flat = audio_play_streamed(as, path, 1.0f, true, false, bad[0]);
+    ASSERT_NEQ(flat, 0u);
+    audio_stop(as, flat);
+
+    u32 handle = audio_play_3d_source(as, path, vec3(2.0f, 0.0f, 0.0f), 1.0f, true);
+    ASSERT_NEQ(handle, 0u);
+    AudioSource *src = audio_resolve(as, handle);
+    ASSERT_NOT_NULL(src);
+    for (u32 i = 0; i < 3u; ++i) audio_source_set_position(as, handle, bad[i]);
+    ma_vec3f p = ma_sound_get_position(&src->sound);
+    ASSERT_TRUE(p.x == 2.0f && p.y == 0.0f && p.z == 0.0f);
+
+    AudioStreamManager mgr;
+    ASSERT_TRUE(audio_stream_init(&mgr, as));
+    for (u32 i = 0; i < 3u; ++i) {
+        ASSERT_EQ(audio_stream_open_3d(&mgr, path, bad[i], 1.0f, true, 1.0f, 50.0f, 1.0f),
+                  -1);
+    }
+    i32 stream = audio_stream_open_3d(&mgr, path, vec3(3.0f, 0.0f, 0.0f), 1.0f, true,
+                                      1.0f, 50.0f, 1.0f);
+    ASSERT_TRUE(stream >= 0);
+    for (u32 i = 0; i < 3u; ++i) audio_stream_set_position(&mgr, stream, bad[i]);
+    ASSERT_TRUE(mgr.streams[stream].position.e[0] == 3.0f);
+    ASSERT_TRUE(mgr.streams[stream].position.e[1] == 0.0f);
+    ASSERT_TRUE(mgr.streams[stream].position.e[2] == 0.0f);
+    AudioSource *stream_src = audio_resolve(as, mgr.streams[stream].source_id);
+    ASSERT_NOT_NULL(stream_src);
+    p = ma_sound_get_position(&stream_src->sound);
+    ASSERT_TRUE(p.x == 3.0f && p.y == 0.0f && p.z == 0.0f);
+    ASSERT_TRUE(isfinite(audio_stream_attenuation(&mgr, stream, vec3(0.0f, 0.0f, 0.0f))));
+
+    f32 output[512];
+    ASSERT_EQ(audio_system_render(as, output, 256u), AUDIO_OK);
+    ASSERT_TRUE(test_output_finite(output, 512u));
+    audio_stream_shutdown(&mgr);
+    audio_system_destroy(as);
+    remove(path);
+}
+
+/* write_test_wav is 4800 frames at 48 kHz, the FAKE engine's rate. */
+static AudioResult render_past_test_wav(AudioSystem *as)
+{
+    static f32 output[2u * 5000u];
+    return audio_system_render(as, output, 5000u);
+}
+
+TEST(finished_play_3d_one_shots_give_their_slots_back)
+{
+    char path[512];
+    snprintf(path, sizeof(path), "%s/break_test_audio_oneshot_%ld.wav", test_temp_dir(),
+             (long)clock());
+    ASSERT_TRUE(write_test_wav(path));
+    AudioSystem *as = audio_system_create_ex(AUDIO_BACKEND_FAKE);
+    ASSERT_NOT_NULL(as);
+    /* A handle-returning source that ends keeps its slot until audio_stop. */
+    u32 kept = audio_play_3d_source(as, path, vec3(1.0f, 0.0f, 0.0f), 1.0f, false);
+    ASSERT_NEQ(kept, 0u);
+    for (u32 i = 0; i < AUDIO_MAX_SOURCES + 8u; ++i) {
+        audio_play_3d(as, path, vec3(1.0f, 0.0f, 0.0f), 1.0f, false);
+        ASSERT_EQ(render_past_test_wav(as), AUDIO_OK);
+    }
+    ASSERT_TRUE(audio_source_at_end(as, kept));
+    ASSERT_TRUE(audio_resolve(as, kept) == &as->sources[(kept & AUDIO_HANDLE_SLOT_MASK) - 1u]);
+    ASSERT_TRUE(as->sources[(kept & AUDIO_HANDLE_SLOT_MASK) - 1u].active);
+
+    u32 handle = audio_play(as, path, 1.0f, false);
+    ASSERT_NEQ(handle, 0u);
+    ASSERT_TRUE(handle != kept);
+    ASSERT_FALSE(audio_source_at_end(as, handle));
+    audio_stop(as, handle);
+    audio_stop(as, kept);
+    ASSERT_TRUE(audio_resolve(as, kept) == NULL);
+    audio_system_destroy(as);
+    remove(path);
+}
+
+TEST(system_update_frees_finished_one_shots_and_keeps_playing_ones)
+{
+    char path[512];
+    snprintf(path, sizeof(path), "%s/break_test_audio_update_%ld.wav", test_temp_dir(),
+             (long)clock());
+    ASSERT_TRUE(write_test_wav(path));
+    AudioSystem *as = audio_system_create_ex(AUDIO_BACKEND_FAKE);
+    ASSERT_NOT_NULL(as);
+    audio_play_3d(as, path, vec3(1.0f, 0.0f, 0.0f), 1.0f, false);
+    audio_play_3d(as, path, vec3(1.0f, 0.0f, 0.0f), 1.0f, true);
+    ASSERT_EQ(as->source_count, 2u);
+    const u32 gen0 = as->sources[0].generation;
+    audio_system_update(as, vec3(0, 0, 0), vec3(0, 0, -1), vec3(0, 1, 0));
+    ASSERT_TRUE(as->sources[0].active); /* not played to the end yet */
+    ASSERT_EQ(render_past_test_wav(as), AUDIO_OK);
+    audio_system_update(as, vec3(0, 0, 0), vec3(0, 0, -1), vec3(0, 1, 0));
+    ASSERT_FALSE(as->sources[0].active);
+    ASSERT_EQ(as->sources[0].generation, (gen0 + 1u) & 0xFFFFFFu);
+    ASSERT_TRUE(as->sources[1].active); /* looping one-shots keep playing */
+    ASSERT_EQ(as->free_count, 1u);
+    ASSERT_EQ(as->free_list[0], 0u);
+    /* The freed slot is reused once, with the next generation. */
+    u32 handle = audio_play(as, path, 1.0f, false);
+    ASSERT_EQ(handle & AUDIO_HANDLE_SLOT_MASK, 1u);
+    ASSERT_EQ(handle >> AUDIO_HANDLE_GEN_SHIFT, (gen0 + 1u) & 0xFFFFFFu);
+    ASSERT_FALSE(as->sources[0].oneshot);
+    ASSERT_EQ(as->free_count, 0u);
+    audio_system_destroy(as);
+    remove(path);
 }
 
 static AudioResult reference_render_silence(AudioSystem *as, u32 frames)
@@ -1049,6 +1249,11 @@ TEST(a_name_of_128_bytes_is_rejected_by_create_and_switch)
     ASSERT_TRUE(as == untouched);
     ASSERT_EQ(audio_system_create_named(AUDIO_BACKEND_FAKE, long_name, &as), AUDIO_REJECTED);
     ASSERT_TRUE(as == untouched);
+    /* A NULL out or an invalid backend is INVALID before the name is looked at. */
+    ASSERT_EQ(audio_system_create_named(AUDIO_BACKEND_FAKE, long_name, NULL), AUDIO_INVALID);
+    ASSERT_EQ(audio_system_create_named(AUDIO_BACKEND_NULL, long_name, NULL), AUDIO_INVALID);
+    ASSERT_EQ(audio_system_create_named((AudioBackend)99, long_name, &as), AUDIO_INVALID);
+    ASSERT_TRUE(as == untouched);
 
     as = audio_system_create_ex(AUDIO_BACKEND_NULL);
     ASSERT_NOT_NULL(as);
@@ -1181,6 +1386,12 @@ TEST_MAIN_BEGIN()
     RUN_TEST(device_name_is_absent_without_a_device);
     RUN_TEST(play_3d_source_returns_a_stoppable_handle);
     RUN_TEST(play_3d_source_reports_failure_as_zero);
+    RUN_TEST(atten_nonfinite_input_is_silent);
+    RUN_TEST(effective_gain_maps_nonfinite_factors_to_zero);
+    RUN_TEST(nonfinite_volume_is_rejected_and_never_reaches_the_mix);
+    RUN_TEST(nonfinite_position_is_rejected_and_never_reaches_the_mix);
+    RUN_TEST(finished_play_3d_one_shots_give_their_slots_back);
+    RUN_TEST(system_update_frees_finished_one_shots_and_keeps_playing_ones);
     RUN_TEST(reference_disabled_until_started_and_validates_calls);
     RUN_TEST(reference_tap_matches_final_stereo_mix);
     RUN_TEST(reference_ring_is_bounded_and_resettable_when_stopped);

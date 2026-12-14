@@ -15,8 +15,17 @@ BreakNavError break_sight_query(const BreakSight *sight,
         !isfinite(sight->half_angle_rad)) {
         return BREAK_NAV_INVALID;
     }
+    if (!isfinite(sight->eye.e[0]) || !isfinite(sight->eye.e[1]) || !isfinite(sight->eye.e[2])) {
+        return BREAK_NAV_INVALID;
+    }
     if (target_count > BREAK_SIGHT_MAX_TARGETS) {
         return BREAK_NAV_OVERLOAD;
+    }
+    for (u32 i = 0; i < target_count; i++) {
+        if (!isfinite(targets[i].point.e[0]) || !isfinite(targets[i].point.e[1]) ||
+            !isfinite(targets[i].point.e[2])) {
+            return BREAK_NAV_INVALID;
+        }
     }
     f32 min_dot = cosf(sight->half_angle_rad);
     u32 written = 0;
@@ -31,7 +40,7 @@ BreakNavError break_sight_query(const BreakSight *sight,
         }
         f32 dot = (to.e[0] * sight->forward.e[0] + to.e[1] * sight->forward.e[1] +
                    to.e[2] * sight->forward.e[2]) / dist;
-        if (dot < min_dot) {
+        if (!(dot >= min_dot)) {
             continue;
         }
         if (!ray_clear(user, sight->eye, targets[i].point)) {

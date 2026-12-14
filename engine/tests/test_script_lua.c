@@ -101,6 +101,64 @@ TEST(call_void_missing_is_safe)
     lua_script_shutdown(&ls);
 }
 
+/* A strict-globals guard on _G (erroring __index) must not reach the host:
+ * hook detection, hook calls and number exchange use raw access, so none
+ * of them can raise an unprotected error (which would panic and abort). */
+TEST(strict_globals_index_guard_does_not_abort_host)
+{
+    LuaScript ls;
+    ASSERT_TRUE(lua_script_init(&ls));
+    ASSERT_TRUE(lua_script_load_string(&ls,
+        "acc = 0\n"
+        "function on_update(dt) acc = acc + dt end\n"
+        "setmetatable(_G, {__index = function(_, k)\n"
+        "    error('undefined global ' .. tostring(k)) end})\n", "strict"));
+    ASSERT_TRUE(ls.loaded);
+    ASSERT_TRUE(!ls.has_start);
+    ASSERT_TRUE(ls.has_update);
+    ASSERT_TRUE(!ls.has_spawn);
+    lua_script_call_start(&ls);
+    lua_script_call_update(&ls, 0.5f);
+    ASSERT_TRUE(fabs(lua_script_get_number(&ls, "acc", -1) - 0.5) < 1e-6);
+    ASSERT_TRUE(fabs(lua_script_get_number(&ls, "missing", 7.0) - 7.0) < 1e-9);
+    ASSERT_TRUE(!lua_script_call_void(&ls, "no_such_fn"));
+    lua_script_set_number(&ls, "host_value", 3.0);
+    ASSERT_TRUE(fabs(lua_script_get_number(&ls, "host_value", -1) - 3.0) < 1e-9);
+    /* A later chunk that reads an undefined global fails in its own pcall. */
+    ASSERT_FALSE(lua_script_load_string(&ls, "y = undefined_name + 1", "strict2"));
+    ASSERT_TRUE(fabs(lua_script_get_number(&ls, "y", -1) - (-1.0)) < 1e-9);
+    lua_script_shutdown(&ls);
+}
+
+/* A failing chunk under an erroring __newindex guard returns false; the
+ * rollback restores the pre-chunk globals with raw writes (a key the chunk
+ * raw-removed would otherwise be re-assigned through __newindex, and
+ * raise outside any pcall). */
+TEST(newindex_guard_failing_chunk_returns_false_and_rolls_back)
+{
+    LuaScript ls;
+    ASSERT_TRUE(lua_script_init(&ls));
+    ASSERT_TRUE(lua_script_load_string(&ls,
+        "version = 1\n"
+        "function on_update(dt) result = version * 10 end\n"
+        "setmetatable(_G, {__newindex = function(_, k)\n"
+        "    error('assignment to undeclared global ' .. tostring(k)) end})\n",
+        "guard"));
+    ASSERT_TRUE(ls.has_update);
+    ASSERT_FALSE(lua_script_load_string(&ls,
+        "rawset(_G, 'version', nil)\n"
+        "rawset(_G, 'candidate_only', 99)\n"
+        "undeclared = 1\n", "bad"));
+    ASSERT_TRUE(fabs(lua_script_get_number(&ls, "version", -1) - 1.0) < 1e-9);
+    ASSERT_TRUE(fabs(lua_script_get_number(&ls, "candidate_only", -1) - (-1.0)) < 1e-9);
+    ASSERT_TRUE(fabs(lua_script_get_number(&ls, "undeclared", -1) - (-1.0)) < 1e-9);
+    /* Host writes of new names bypass the guard. */
+    lua_script_set_number(&ls, "result", 0.0);
+    lua_script_call_update(&ls, 0.0f);
+    ASSERT_TRUE(fabs(lua_script_get_number(&ls, "result", -1) - 10.0) < 1e-9);
+    lua_script_shutdown(&ls);
+}
+
 /* ---- engine.* bindings against real host systems ---------------------- */
 
 TEST(engine_body_count_and_spawn)
@@ -767,6 +825,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(hooks_detected);
     RUN_TEST(on_update_receives_dt);
     RUN_TEST(call_void_missing_is_safe);
+    RUN_TEST(strict_globals_index_guard_does_not_abort_host);
+    RUN_TEST(newindex_guard_failing_chunk_returns_false_and_rolls_back);
     RUN_TEST(engine_body_count_and_spawn);
     RUN_TEST(engine_spawn_first_body_is_lua_id_1);
     RUN_TEST(engine_id_zero_is_invalid);
