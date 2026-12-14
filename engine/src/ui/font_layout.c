@@ -201,3 +201,41 @@ bool font_layout_wrap(const FontLayout *layout, f32 max_width, const u32 *text, 
     }
     return true;
 }
+
+static void pass_reset(FontPass *pass) {
+    pass->r = pass->g = pass->b = pass->a = 0xffu;
+    pass->offset.x = 0.0f;
+    pass->offset.y = 0.0f;
+    pass->blend_src = FONT_BLSRC_SRCALPHA;
+    pass->blend_dst = FONT_BLDST_ONEMINUSSRCALPHA;
+}
+
+void font_desc_init(FontDesc *desc) {
+    if (!desc) return;
+    memset(desc, 0, sizeof(*desc));
+    strcpy(desc->effects[0].name, "default");
+    pass_reset(&desc->effects[0].passes[0]);
+    desc->effects[0].pass_count = 1u;
+    desc->effect_count = 1u;
+    desc->current_effect = 0u;
+}
+
+void font_desc_set_effect(FontDesc *desc, const char *name) {
+    if (!desc) return;
+    if (!name) name = "default";
+    for (u32 i = 0u; i < desc->effect_count; ++i) {
+        if (strcmp(desc->effects[i].name, name) == 0) {
+            desc->current_effect = i;
+            return;
+        }
+    }
+    desc->current_effect = 0u;
+}
+
+void font_layout_use_effect(FontLayout *layout, const FontDesc *desc) {
+    const FontEffect *effect;
+    if (!layout || !desc || desc->current_effect >= desc->effect_count) return;
+    effect = &desc->effects[desc->current_effect];
+    layout->pass_count = effect->pass_count;
+    for (u32 i = 0u; i < effect->pass_count; ++i) layout->pass_offsets[i] = effect->passes[i].offset;
+}

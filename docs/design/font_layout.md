@@ -24,7 +24,20 @@ Break 已有自己的 UI 字体（`engine/src/myui/myr/my_font*.h`，FreeType �
 
 测试 `test_font_layout` 4/4（字形缓存宽度 8，比例字体 16 px 在 800×600 下前进 (8+1)×16/32 = 4.5）：比例前进、空格 8、制表 32；换行、回车、`\\n` 只在多行模式下生效、颜色码与 `$$`、可见长度；等宽前进与制表、按屏幕缩放、多 pass 偏移取最大；换行规则（整串不超宽不变、空格在 16 字符内时在空格断开、否则覆盖溢出字符）。变异 8 项全部判红：去掉字形间距 1、比例缩放改为 /16、制表少乘 4、颜色码计宽、回车不回卷、16 字符阈值改 2（首次未判红，补“空格在 3 个字符之前”的用例后判红）、不按屏幕缩放、只算第一个 pass。补用例时第一次按手写模型推导的期望值有误，用逐步打印的模型复核后改正为参考行为的结果。ASan+UBSan 4/4。
 
-## 3. 后续步骤
+## 3. 第二步：字体描述加载（2026-12-14 交付）
 
-1. `FFontXML.cpp` 的字体描述（effect、pass 的颜色与偏移、字号）加载。
-2. 绘制：按 pass 生成字形四边形（`RT_DrawStringW`），接到 myui 的字体纹理。
+参考 `CXmlFontShader`（`FFontXML.cpp`）以流式解析器按文档顺序回调 `FoundElement`、`FoundAttribute`。Break 的 `engine/src/ui/font_desc_xml.{h,c}` 用仓库的 `break_xml` 解析后按同样的深度优先顺序回放这两个回调，移植的规则：
+
+- `<font>`：`path`、`w`、`h`（`(long)atof`）、`norescale`（非 0 为真）、`smooth`（blur/supersample/none）、`smooth_amount`；参考在下一个元素开始时加载字体文件，此时宽高为 0 则取 512×512。
+- `<effect name>`：`default` 复用并清空内置的默认效果，其它名字新建效果；`<pass>` 只在已有效果时新建（参考 `if(m_pEffect)`），默认白色、偏移 0、src-alpha / one-minus-src-alpha。
+- `<color r g b a>`：`(uint8)(atof * 255.0f)`，截断；`<pos|offset x y>`：`atoi`；`<blend|blending src dst type>`：`GetBlendModeFromString` 的映射，包括参考的两处特例（未知名字一律返回 `GS_BLSRC_ONE`；四个颜色名不区分 src/dst，`dstcolor` 作为 dst 也返回 src 值），`type` 为 modulate 或 additive。
+- 参考只报告名字与值都非空的属性；加载后 `SetEffect("default")`。`SetEffect` 找不到名字时退回第一个效果。
+- `font_layout_use_effect` 把当前效果的 pass 偏移交给排版，`font_layout_text_size` 随之按 pass 取最大。
+
+与参考的差异：效果最多 16 个、每个效果最多 8 个 pass，超出时返回 `FONT_DESC_OVERLOAD`（参考为 `std::vector`）。字体文件本身由 myui 的字体后端加载，不在本模块。
+
+测试 `test_font_desc_xml` 2/2：参考格式的描述（字体属性、替换 default、带两个 pass 的 shadow、颜色截断 0.5→127 与 0.75→191、偏移 atoi 3.9→3、blend 名映射、additive），效果偏移交给排版，未知效果名退回第一个；缺省 512、未知 blend 名、效果外的 pass 被丢弃、颜色名作 dst 的特例、pass 超限。变异 8 项全部判红（`dstcolor` 作 dst 的特例首次未判红，补用例后判红）。ASan+UBSan 2/2。
+
+## 4. 后续步骤
+
+1. 绘制：按 pass 生成字形四边形（`RT_DrawStringW`），接到 myui 的字体纹理。
