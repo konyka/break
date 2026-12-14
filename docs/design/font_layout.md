@@ -72,4 +72,4 @@ Break 已有自己的 UI 字体（`engine/src/myui/myr/my_font*.h`，FreeType �
 
 ## 7. 后续步骤
 
-1. 把四边形接到 myui 的字体纹理与 RHI（字形光栅化与缓存由 myui 的 FreeType 后端提供），并加真实 GPU 截图核对。
+1. 把缓存纹理上传到 RHI、把四边形交给渲染器绘制，并加真实 GPU 截图核对。
