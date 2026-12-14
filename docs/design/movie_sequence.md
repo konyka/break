@@ -386,4 +386,16 @@ core_app：每个序列的监听者把事件计入 `CoreAppMovieStats.track_even
 
 父节点关系目前只被记录：参考里父节点用于编辑器树和实体节点的参考矩阵（`GetReferenceMatrix` 对基类返回单位矩阵），播放时不改变行为。
 
+## 31. 第三十步：材质节点（2026-12-15 交付，未接入 core_app）
+
+参考 `CAnimMaterialNode`（`MaterialNode.cpp`，节点类型 `ANODE_MATERIAL` 6）：节点名是材质名，`Name.[n]` 表示其第 n 个子材质（`n - 1` 为下标，`atoi` 解析；`.[` 之前的名字复制进 64 字节，Break 对 64 字节及以上的名字直接不处理）。参数为 Opacity 101、Ambient 102、Diffuse 103、Specular 104、Emission 105、Shininess 106 与 Shader Param 1–9（200–208）；浮点参数是 Bezier 轨道，颜色是三个子轨道的复合轨道。`Animate`：没有轨道时直接返回；找材质（或子材质，下标越界、小于 0 时返回），没有着色器资源时返回；然后按轨道顺序写透明度、漫反射 / 高光 / 自发光颜色（x、y、z 作 r、g、b）、高光指数与着色器参数（下标超过该材质的参数个数时跳过）。Ambient 在参考中可以建轨道但 `Animate` 没有对应分支，从不写入，Break 照此保留。
+
+`engine/src/movie/movie_material_node.{h,c}`：材质经钩子 `find`（返回着色器参数个数）、`set_float`、`set_color` 访问；每个节点最多 16 条轨道。序列纳入 Animate 与 `ComputeTimeRange`（复合轨道按三个子轨道），Reset 不做任何事（参考没有覆盖）。XML 加载 `Type="6"` 节点：浮点参数接受 Type 4，颜色参数接受 Type 5（三个 `<NewSubTrack>`），不支持的参数或轨道类型报 UNSUPPORTED。测试中的“未移植节点”示例改为类型 9（`ANODE_ANYTRACK`，参考 `CreateNodeInternal` 不创建它）。
+
+测试：`test_movie_material_node` 3/3（新文件，先因源文件不存在配置失败为 RED）：各参数按轨道顺序写入、Ambient 不写、超出参数个数的着色器参数跳过、空子轨道为 0；子材质 `.[2]` 取下标 1，`.[0]`、`.[3]`、`.[`、`.[x]`、未知材质、无着色器资源都不写，没有轨道时不查找材质，超长材质名不查找；支持的参数范围、颜色参数、轨道容量。`test_movie_xml` 新增 1 项（16/16）：加载、时间范围、播放写入三个参数、三种错误轨道。变异 13 项全部判红（写 Ambient、不检查着色器参数个数、子材质下标差一、负下标、超长名字、无轨道也查找、着色器参数范围、Ambient 不算颜色、容量差一、序列不推进、不扩展时间范围、不检查轨道类型）；“`.[` 后为空”的单独检查是等价变异（`atoi("") - 1` 为 -1，下标检查已覆盖），已删去。ASan+UBSan 下相关测试全部通过。
+
+未接入 core_app：core_app 的世界表现以 `WorldMaterial`（底色、粗糙度）为单位，没有按名字查找的材质库、子材质或着色器参数表，所以没有可接的目标。
+
+至此参考 `CreateNodeInternal` 的八种节点（实体、导演、相机、控制台变量、脚本变量、材质、事件、组）都已移植。
+
 每一步交付时在本文档追加实际的测试与变异结果。

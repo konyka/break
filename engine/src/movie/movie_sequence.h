@@ -9,6 +9,7 @@
 #include "movie_cvar_node.h"
 #include "movie_entity_node.h"
 #include "movie_event_node.h"
+#include "movie_material_node.h"
 #include "movie_playback.h"
 #include "movie_scene_node.h"
 #include "movie_script_var_node.h"
@@ -22,6 +23,7 @@ typedef enum MovieNodeKind {
     MOVIE_NODE_SCENE = 0x02,
     MOVIE_NODE_CVAR = 0x04,
     MOVIE_NODE_SCRIPT_VAR = 0x05,
+    MOVIE_NODE_MATERIAL = 0x06,
     MOVIE_NODE_EVENT = 0x07,
     /* CAnimNodeGroup: no parameters, only a parent for other nodes */
     MOVIE_NODE_GROUP = 0x08,
@@ -35,7 +37,8 @@ typedef struct MovieGroupNode {
 typedef struct MovieNodeRef {
     MovieNodeKind kind;
     void *node; /* MovieEntityNode, MovieCameraNode, MovieSceneNode, MovieCVarNode,
-                 * MovieScriptVarNode, MovieEventNode or MovieGroupNode */
+                 * MovieScriptVarNode, MovieMaterialNode, MovieEventNode or
+                 * MovieGroupNode */
 } MovieNodeRef;
 
 typedef struct MovieSequence {

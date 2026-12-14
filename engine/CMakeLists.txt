@@ -2026,6 +2026,7 @@ add_library(core_app_movie STATIC
     src/movie/movie_event_node.c
     src/movie/movie_noise.c
     src/movie/movie_script_var_node.c
+    src/movie/movie_material_node.c
     src/movie/movie_scene_node.c
     src/movie/movie_spline.c
     src/movie/movie_track.c
@@ -10217,7 +10218,7 @@ endif()
         src/movie/movie_playback.c src/movie/movie_entity_node.c src/movie/movie_camera_node.c
         src/movie/movie_noise.c src/movie/movie_scene_node.c src/movie/movie_spline.c
         src/movie/movie_cvar_node.c src/movie/movie_event_node.c src/movie/movie_track.c
-        src/movie/movie_script_var_node.c)
+        src/movie/movie_script_var_node.c src/movie/movie_material_node.c)
     target_include_directories(test_movie_sequence PRIVATE ${TEST_INCLUDE_DIRS})
     target_link_libraries(test_movie_sequence PRIVATE m)
     add_test(NAME test_movie_sequence COMMAND test_movie_sequence)
@@ -10243,7 +10244,7 @@ endif()
         src/movie/movie_playback.c src/movie/movie_entity_node.c src/movie/movie_camera_node.c
         src/movie/movie_noise.c src/movie/movie_scene_node.c src/movie/movie_spline.c
         src/movie/movie_cvar_node.c src/movie/movie_event_node.c src/movie/movie_track.c
-        src/movie/movie_script_var_node.c)
+        src/movie/movie_script_var_node.c src/movie/movie_material_node.c)
     target_include_directories(test_movie_event_node PRIVATE ${TEST_INCLUDE_DIRS})
     target_link_libraries(test_movie_event_node PRIVATE m)
     add_test(NAME test_movie_event_node COMMAND test_movie_event_node)
@@ -10255,6 +10256,13 @@ endif()
     target_link_libraries(test_movie_script_var_node PRIVATE m)
     add_test(NAME test_movie_script_var_node COMMAND test_movie_script_var_node)
     set_tests_properties(test_movie_script_var_node PROPERTIES LABELS "headless;movie")
+
+    add_executable(test_movie_material_node tests/test_movie_material_node.c
+        src/movie/movie_material_node.c src/movie/movie_spline.c)
+    target_include_directories(test_movie_material_node PRIVATE ${TEST_INCLUDE_DIRS})
+    target_link_libraries(test_movie_material_node PRIVATE m)
+    add_test(NAME test_movie_material_node COMMAND test_movie_material_node)
+    set_tests_properties(test_movie_material_node PROPERTIES LABELS "headless;movie")
 
     add_executable(test_movie_cvar_node tests/test_movie_cvar_node.c
         src/movie/movie_cvar_node.c src/movie/movie_spline.c)
@@ -10280,7 +10288,7 @@ endif()
         src/movie/movie_sequence.c src/movie/movie_playback.c src/movie/movie_entity_node.c
         src/movie/movie_camera_node.c src/movie/movie_noise.c src/movie/movie_scene_node.c
         src/movie/movie_cvar_node.c src/movie/movie_event_node.c src/movie/movie_spline.c
-        src/movie/movie_track.c src/movie/movie_script_var_node.c)
+        src/movie/movie_track.c src/movie/movie_script_var_node.c src/movie/movie_material_node.c)
     target_include_directories(test_movie_xml PRIVATE ${TEST_INCLUDE_DIRS})
     target_link_libraries(test_movie_xml PRIVATE break_system m)
     add_test(NAME test_movie_xml COMMAND test_movie_xml)

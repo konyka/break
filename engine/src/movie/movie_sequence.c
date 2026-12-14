@@ -17,7 +17,7 @@ bool movie_sequence_add(MovieSequence *sequence, MovieNodeKind kind, void *node)
     if (!sequence || !node || sequence->node_count >= MOVIE_SEQUENCE_MAX_NODES) return false;
     if (kind != MOVIE_NODE_ENTITY && kind != MOVIE_NODE_CAMERA && kind != MOVIE_NODE_SCENE &&
         kind != MOVIE_NODE_CVAR && kind != MOVIE_NODE_SCRIPT_VAR && kind != MOVIE_NODE_EVENT &&
-        kind != MOVIE_NODE_GROUP) {
+        kind != MOVIE_NODE_GROUP && kind != MOVIE_NODE_MATERIAL) {
         return false;
     }
     for (u32 i = 0u; i < sequence->node_count; ++i) {
@@ -63,6 +63,7 @@ static void node_reset(MovieNodeRef *ref) {
         movie_script_var_node_reset((MovieScriptVarNode *)ref->node);
         break;
     case MOVIE_NODE_GROUP:
+    case MOVIE_NODE_MATERIAL:
         break;
     }
 }
@@ -91,6 +92,9 @@ static void node_animate(MovieSequence *sequence, MovieNodeRef *ref, f32 time, f
     case MOVIE_NODE_EVENT:
         movie_event_node_animate((MovieEventNode *)ref->node, time, sequence->track_event,
                                  sequence->track_event_user, sequence->id);
+        break;
+    case MOVIE_NODE_MATERIAL:
+        movie_material_node_animate((MovieMaterialNode *)ref->node, time);
         break;
     case MOVIE_NODE_GROUP:
         break;
@@ -175,6 +179,18 @@ static void widen_compound(MovieFloatTrack tracks[3], f32 *start, f32 *end) {
     *end = fmaxf(*end, compound_key_time(tracks, n - 1u));
 }
 
+/* A track of subs float sub-tracks (1 for a plain float track). */
+static void widen_compound_n(MovieFloatTrack *tracks, u32 subs, f32 *start, f32 *end) {
+    if (subs == 3u) {
+        widen_compound(tracks, start, end);
+    } else {
+        const u32 n = movie_float_track_key_count(&tracks[0]);
+        if (n == 0u) return;
+        *start = fminf(*start, movie_float_track_key(&tracks[0], 0u)->time);
+        *end = fmaxf(*end, movie_float_track_key(&tracks[0], n - 1u)->time);
+    }
+}
+
 static void widen_track(MovieTrack *track, f32 *start, f32 *end) {
     const u32 n = movie_track_key_count(track);
     if (n == 0u) return;
@@ -229,6 +245,14 @@ void movie_sequence_compute_time_range(MovieSequence *sequence) {
                 start = fminf(start, movie_float_track_key(&camera->fov, 0u)->time);
                 end = fmaxf(end, movie_float_track_key(&camera->fov, n - 1u)->time);
             }
+        }
+        if (sequence->nodes[i].kind == MOVIE_NODE_MATERIAL) {
+            MovieMaterialNode *material = (MovieMaterialNode *)sequence->nodes[i].node;
+            for (u32 k = 0u; k < material->track_count; ++k) {
+                const u32 subs = movie_material_param_is_color(material->tracks[k].param) ? 3u : 1u;
+                widen_compound_n(material->tracks[k].tracks, subs, &start, &end);
+            }
+            continue;
         }
         if (!t) continue;
         if (t->has_position) widen_compound(t->position, &start, &end);

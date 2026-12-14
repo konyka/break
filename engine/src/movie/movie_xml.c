@@ -400,6 +400,9 @@ static MovieXmlStatus load_node(Loader *l, u32 xn, u32 index, i32 type, const Mo
         movie_event_node_init(&out->events[index]);
     } else if (type == MOVIE_NODE_GROUP) {
         memset(&out->groups[index], 0, sizeof(out->groups[index]));
+    } else if (type == MOVIE_NODE_MATERIAL) {
+        movie_material_node_init(&out->materials[index], out->node_names[index],
+                                 hooks ? &hooks->material : NULL);
     } else if (type == MOVIE_NODE_SCRIPT_VAR) {
         movie_script_var_node_init(&out->script_vars[index], out->node_names[index],
                                    hooks ? &hooks->script_var : NULL);
@@ -429,6 +432,22 @@ static MovieXmlStatus load_node(Loader *l, u32 xn, u32 index, i32 type, const Mo
         }
         if (type == MOVIE_NODE_SCENE) {
             status = load_scene_track(l, tracks[i], param, track_type, &out->scenes[index]);
+        } else if (type == MOVIE_NODE_MATERIAL) {
+            /* float parameters are Bezier tracks, the colours compound
+             * tracks of three (CreateTrackInternalFloat / Vector) */
+            const bool color = movie_material_param_is_color(param);
+            MovieMaterialTrack *track = NULL;
+            if (movie_material_param_supported(param) &&
+                track_type == (color ? TRACK_POSITION_XYZ : TRACK_BEZIER_FLOAT)) {
+                track = movie_material_node_add_track(&out->materials[index], param);
+                if (!track) return fail(l, MOVIE_XML_OVERLOAD, "material tracks");
+            }
+            if (!track) {
+                return fail(l, MOVIE_XML_UNSUPPORTED, "material track ParamId %d Type %d", param,
+                            track_type);
+            }
+            status = color ? load_compound(l, tracks[i], track->tracks)
+                           : load_float_track(l, tracks[i], &track->tracks[0]);
         } else if (type == MOVIE_NODE_GROUP) {
             /* a group has no parameters: the reference CreateTrackInternal
              * finds no param info and drops the track; Break reports it */
@@ -510,6 +529,7 @@ MovieXmlStatus movie_xml_load_sequence(const BreakXmlDocument *document, u32 ele
                    : type == MOVIE_NODE_EVENT  ? (void *)&out->events[loaded]
                    : type == MOVIE_NODE_SCRIPT_VAR ? (void *)&out->script_vars[loaded]
                    : type == MOVIE_NODE_GROUP  ? (void *)&out->groups[loaded]
+                   : type == MOVIE_NODE_MATERIAL ? (void *)&out->materials[loaded]
                                                : (void *)&out->scenes[loaded];
             if (type == MOVIE_NODE_CAMERA) {
                 out->camera_list[out->camera_set.count++] = &out->cameras[loaded];

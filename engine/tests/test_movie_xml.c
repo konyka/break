@@ -152,7 +152,7 @@ TEST(a_reference_layout_sequence_loads_and_plays) {
 TEST(unported_and_malformed_input_is_reported) {
     static MovieXmlSequence loaded;
     static const char *const cases[][2] = {
-        {"<Sequence><Nodes><Node Type=\"6\"/></Nodes></Sequence>", "node Type 6"},
+        {"<Sequence><Nodes><Node Type=\"9\"/></Nodes></Sequence>", "node Type 9"},
         {"<Sequence><Nodes><Node Type=\"1\"><Track ParamId=\"7\" Type=\"11\"/></Node></Nodes>"
          "</Sequence>",
          "track ParamId 7 Type 11"},
@@ -438,14 +438,14 @@ TEST(sequence_library_single_root_and_errors) {
     movie_xml_library_destroy(library);
     library = NULL;
     doc = parse("<Level><SequenceData><Sequence Name=\"a\"/>"
-                "<Sequence Name=\"b\"><Nodes><Node Type=\"6\"/></Nodes></Sequence>"
+                "<Sequence Name=\"b\"><Nodes><Node Type=\"9\"/></Nodes></Sequence>"
                 "</SequenceData></Level>");
     ASSERT_NOT_NULL(doc);
     ASSERT_EQ(movie_xml_library_load(doc, break_xml_root(doc), NULL, &library, error,
                                      sizeof(error)),
               MOVIE_XML_UNSUPPORTED);
     ASSERT_TRUE(library == NULL);
-    ASSERT_STR_EQ(error, "sequence 2: node Type 6");
+    ASSERT_STR_EQ(error, "sequence 2: node Type 9");
     break_xml_destroy(doc);
     doc = parse("<Level><Other/></Level>");
     ASSERT_NOT_NULL(doc);
@@ -773,6 +773,87 @@ TEST(parent_links_skip_zero_and_take_the_first_id) {
     ASSERT_EQ(loaded.parents[4], 1);
 }
 
+static char g_material_log[256];
+static bool material_find(void *user, const char *name, i32 sub, u32 *out) {
+    (void)user;
+    (void)sub;
+    *out = 1u;
+    return strcmp(name, "Glass") == 0;
+}
+static void material_float(void *user, const char *name, i32 sub, MovieMaterialParam param,
+                           u32 index, f32 value) {
+    char line[64];
+    (void)user;
+    (void)name;
+    (void)sub;
+    snprintf(line, sizeof(line), "%d[%u]=%g;", (int)param, (unsigned)index, (double)value);
+    strncat(g_material_log, line, sizeof(g_material_log) - strlen(g_material_log) - 1u);
+}
+static void material_color(void *user, const char *name, i32 sub, MovieMaterialParam param,
+                           MovieVec3 v) {
+    char line[64];
+    (void)user;
+    (void)name;
+    (void)sub;
+    snprintf(line, sizeof(line), "%d=%g,%g,%g;", (int)param, (double)v.x, (double)v.y,
+             (double)v.z);
+    strncat(g_material_log, line, sizeof(g_material_log) - strlen(g_material_log) - 1u);
+}
+
+/* A material node (Type 6): float parameters are Bezier tracks (Type 4),
+ * colours compound tracks of three sub-tracks (Type 5); unsupported
+ * parameters and track types are refused, the keys widen the range. */
+TEST(material_node_loads_and_animates) {
+    static MovieXmlSequence loaded;
+    static const char text[] =
+        "<Sequence><Nodes><Node Type=\"6\" Name=\"Glass\">"
+        "<Track ParamId=\"101\" Type=\"4\"><Key time=\"0\" value=\"0,1\" ds=\"0,0\" dd=\"0,0\"/>"
+        "<Key time=\"2\" value=\"2,1\" ds=\"0,0\" dd=\"0,0\"/></Track>"
+        "<Track ParamId=\"103\" Type=\"5\"><NewSubTrack defaultValue=\"0,0.25\"/>"
+        "<NewSubTrack/><NewSubTrack defaultValue=\"0,1\"/></Track>"
+        "<Track ParamId=\"200\" Type=\"4\" defaultValue=\"0,3\"/>"
+        "</Node></Nodes></Sequence>";
+    static const char *const bad[][2] = {
+        {"<Sequence><Nodes><Node Type=\"6\" Name=\"m\"><Track ParamId=\"107\" Type=\"4\"/>"
+         "</Node></Nodes></Sequence>",
+         "material track ParamId 107 Type 4"},
+        {"<Sequence><Nodes><Node Type=\"6\" Name=\"m\"><Track ParamId=\"101\" Type=\"5\"/>"
+         "</Node></Nodes></Sequence>",
+         "material track ParamId 101 Type 5"},
+        {"<Sequence><Nodes><Node Type=\"6\" Name=\"m\"><Track ParamId=\"104\" Type=\"4\"/>"
+         "</Node></Nodes></Sequence>",
+         "material track ParamId 104 Type 4"},
+    };
+    MovieXmlHooks hooks;
+    MovieAnimContext context;
+    BreakXmlDocument *doc = parse(text);
+    memset(&hooks, 0, sizeof(hooks));
+    hooks.material.find = material_find;
+    hooks.material.set_float = material_float;
+    hooks.material.set_color = material_color;
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, &hooks, &loaded),
+              MOVIE_XML_OK);
+    break_xml_destroy(doc);
+    ASSERT_EQ(loaded.kinds[0], MOVIE_NODE_MATERIAL);
+    ASSERT_EQ(loaded.materials[0].track_count, 3u);
+    movie_sequence_compute_time_range(&loaded.sequence);
+    ASSERT_FLOAT_EQ(loaded.sequence.range_end, 2.0f, 0.0);
+    g_material_log[0] = '\0';
+    memset(&context, 0, sizeof(context));
+    context.time = 1.0f;
+    movie_sequence_animate(&loaded.sequence, &context);
+    ASSERT_STR_EQ(g_material_log, "101[0]=1;103=0.25,0,1;200[0]=3;");
+    for (u32 i = 0u; i < sizeof(bad) / sizeof(bad[0]); ++i) {
+        doc = parse(bad[i][0]);
+        ASSERT_NOT_NULL(doc);
+        ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, NULL, &loaded),
+                  MOVIE_XML_UNSUPPORTED);
+        ASSERT_STR_EQ(loaded.error, bad[i][1]);
+        break_xml_destroy(doc);
+    }
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(a_reference_layout_sequence_loads_and_plays);
     RUN_TEST(unported_and_malformed_input_is_reported);
@@ -789,4 +870,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(script_var_node_loads_and_sets_its_global);
     RUN_TEST(group_nodes_and_parent_links_load);
     RUN_TEST(parent_links_skip_zero_and_take_the_first_id);
+    RUN_TEST(material_node_loads_and_animates);
 TEST_MAIN_END()

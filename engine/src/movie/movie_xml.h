@@ -22,7 +22,7 @@ typedef enum MovieXmlStatus {
 
 /* The loaded sequence and its nodes, all in one block. Node i of the
  * sequence lives in entities[i], cameras[i], scenes[i], cvars[i],
- * script_vars[i], events[i] or groups[i] per kinds[i]. */
+ * script_vars[i], materials[i], events[i] or groups[i] per kinds[i]. */
 typedef struct MovieXmlSequence {
     char name[MOVIE_XML_NAME_SIZE];
     MovieSequence sequence;
@@ -34,6 +34,7 @@ typedef struct MovieXmlSequence {
     MovieSceneNode scenes[MOVIE_XML_MAX_NODES];
     MovieCVarNode cvars[MOVIE_XML_MAX_NODES];
     MovieScriptVarNode script_vars[MOVIE_XML_MAX_NODES];
+    MovieMaterialNode materials[MOVIE_XML_MAX_NODES];
     MovieEventNode events[MOVIE_XML_MAX_NODES];
     MovieGroupNode groups[MOVIE_XML_MAX_NODES];
     /* GetParent: the node index of each node's ParentNode, -1 for none
@@ -60,6 +61,8 @@ typedef struct MovieXmlHooks {
     MovieCVarNodeHooks cvar;
     /* Script variable nodes. */
     MovieScriptVarNodeHooks script_var;
+    /* Material nodes. */
+    MovieMaterialNodeHooks material;
     MovieCameraParams *camera_params;
     /* The entity id for a node name (entity and camera nodes). */
     u32 (*entity_id)(void *user, const char *name);
