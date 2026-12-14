@@ -1060,6 +1060,36 @@ TEST(move_input_turns_with_the_view_yaw) {
     remove(path);
 }
 
+/* A touch stick dragged past its radius is clamped to a unit intent before
+ * the view yaw turns it, so the world direction stays the yaw's. */
+TEST(move_input_clamps_a_touch_stick_before_turning_it) {
+    char path[512];
+    u8 bytes[CORE_APP_PREDICTION_INPUT_BYTES];
+    i32 axes[3];
+    ASSERT_STR_EQ(test_tmp(path, sizeof(path), "remote_move_touch_yaw.scenario"), path);
+    ASSERT_TRUE(write_text(path,
+                           "core-app-scenario 1\nseed 1\nfixed-dt-ns 16666667\n"
+                           "2 mouse-move -5 0\n3 touch 1 down 0.5 0.5\n"
+                           "4 touch 1 move 0.5 0.3\n9 quit\n"));
+    CoreAppRemoteInput *input = core_app_remote_input_create(path, NULL);
+    ASSERT_NOT_NULL(input);
+    CoreAppSnapshot snapshot = snapshot_two_actors(1u, 1u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    snapshot = snapshot_two_actors(1u, 4u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_move(input, bytes), BREAK_RUNTIME_OK);
+    decode_move(bytes, axes);
+    {
+        const double yaw = 5.0 * 0.00333 * 45.0;
+        ASSERT_EQ(axes[0], (i32)lround(sin(yaw) * 8.0));
+        ASSERT_EQ(axes[1], (i32)lround(cos(yaw) * 8.0));
+        ASSERT_TRUE(axes[0] < 8);
+        ASSERT_TRUE(axes[1] < 8);
+    }
+    core_app_remote_input_destroy(input);
+    remove(path);
+}
+
 /* A pad stick is a fractional axis: the intent rounds to the nearest
  * eighth, so 0.35 forward (2.8 eighths) is 3 and -0.5 strafe is -4. */
 TEST(move_input_rounds_a_pad_axis_to_eighths) {
@@ -1106,5 +1136,6 @@ TEST_MAIN_BEGIN()
     RUN_TEST(production_fixture_and_explicit_binding_complete_one_fire);
     RUN_TEST(move_input_quantises_the_held_movement_intent);
     RUN_TEST(move_input_turns_with_the_view_yaw);
+    RUN_TEST(move_input_clamps_a_touch_stick_before_turning_it);
     RUN_TEST(move_input_rounds_a_pad_axis_to_eighths);
 TEST_MAIN_END()

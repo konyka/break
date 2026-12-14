@@ -17020,3 +17020,23 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 
 本提交自身的远端工作流结果不在此预写。
 
+
+## 远程客户端视角、预测快照上限与权威合并的审查修正（2026-12-14）
+
+- **同步**：`4f0125c3` 的 CI 为 25 个作业成功、3 个按配置跳过，windows-d3d12 与 proton-d3d12 均成功。本轮先快进合并远端 348 个提交，审查期间远端又新增 10 个提交（客户端视角 pitch 与 CryMovie 曲线轨道），本地修正变基到其上，无冲突。
+- **core_app 远程输入**（`core_app_remote_input.c` 的 `core_app_remote_input_move`）：触摸摇杆的分量未夹取就按视角 yaw 旋转，之后才逐轴夹取，非零 yaw 下发给服务器的方向偏转（yaw≈0.75 时发出 (8,8) 而非 (5,6)），触摸加按键时长度还会超过 1。现在与 `core_app_simulation_intent` 一致，先把 forward/strafe 夹到 [-1,1] 再旋转。新测试 `move_input_clamps_a_touch_stick_before_turning_it`。
+- **core_app 网络传输**（`core_app_net_transport.c` 的 `net_slot_move`）：身份目录把连接从临时槽移回原槽时，客户端视角的入站映射与权威合并授权没有随之移动，回收后该连接的视角 yaw 不再被合并，旧槽仍被视为拥有。现在在 `client_view_merge` 开启且目标槽 World 已打开时，先关闭旧槽再打开新槽。新测试 `identity_directory_reclaim_moves_the_client_view_grant`；`docs/design/ecs_snapshot_replication_aoi.md` 的客户端视角生命周期条目已补充。
+- **网络消息注册表**（`break_net_message_registry.h`）：BRPS 载荷版本 2 的头部为 28 字节，但 `BREAK_NET_PREDICTION_SNAPSHOT_MAX_PAYLOAD` 仍按版本 1 的 20 字节计算，状态大于 16 KiB−8 字节的 v2 快照在信封层被拒，而解码器接受完整 16 KiB。上限改为 `28 + 16 KiB`。新测试 `default_registry_accepts_largest_stepped_prediction_snapshot`，`test_break_session.c` 中钉住旧上限的断言改为 `BREAK_PREDICTION_WIRE_STEPPED_SNAPSHOT_SIZE(BREAK_PREDICTION_MAX_STATE_BYTES)`；`docs/design/client_prediction.md` §7 已同步。
+- **权威合并**（`authority_merge.c` 的 `break_authority_merge_create`）：`open` 先授予新 id 再释放旧 id，而内部合并表容量只有 `每连接上限 × 槽数`，所有槽都满额时重新打开任一槽会返回 `OVERLOAD`，与头文件“超过每连接上限才 OVERLOAD”的说明矛盾。容量改为 `每连接上限 × (槽数 + 1)`，仍受 `BREAK_WORLD_MERGE_MAX_OWNED` 限制。新测试 `reopen_with_every_slot_full_replaces_grants`。
+- **变异验证**：每项修复回退后对应测试判红，恢复后通过。
+- **跨编译器**：`core_app_remote_input.c`、`authority_merge.c` 与 `test_authority_merge.c` 在 Compiler Explorer MSVC v19.latest `/W4 /WX` 与 GCC 13.2 `-O1 -Wall -Wextra -Werror -pedantic` 下为 0 告警；`test_break_net_registry.c` 依赖 Snowflake 头文件无法在线展开，以 CI 为准。
+- **macOS 本机验证**：Metal **533/533**，MoltenVK **538/538**（测试数随远端新增用例增加）。
+- **已知但未修**：
+  - `bvh_raycast_filtered` 与延迟补偿的 `ray_box` 只把恰为 0 的方向分量视为平行；次正规分量的倒数为无穷，射线起点恰在盒面上时 `0 × INF = NaN` 导致漏检。两处须同时修改以保持当前与回溯射线一致（commit 890e3512 的约定），本轮未改。
+  - `break_combat_session_revive` 在清空背包失败时不回滚已复活的角色（缺少对应的 kernel 接口）。
+  - 恶意服务器发送 tick 为 `UINT64_MAX` 的快照可使客户端预测的 tick 计算回绕，仅影响客户端。
+  - 客户端上报的射程 `max_distance` 无服务器端上限（设计文档已列为缺口）。
+  - 关卡切换时 `move_pending` 与 `move_first_tick` 不重置，是否需要取决于服务器是否按关卡重启 BRPI tick，待确认。
+  - 射手死亡后其飞行物每 tick 返回错误直到过期，符合当前设计文档与测试，与参考实现不同。
+
+本提交自身的远端工作流结果不在此预写。

@@ -9182,6 +9182,63 @@ TEST(identity_directory_returns_a_reconnecting_device_to_its_slot) {
     ASSERT_TRUE(stopped);
 }
 
+/* A reclaim moves the client view with the slot: the connection keeps its
+ * inbound map and owns its new slot, and the slot it left holds no grant. */
+TEST(identity_directory_reclaim_moves_the_client_view_grant) {
+    RingFixture f;
+    RingClient a;
+    RingClient b;
+    RingClient a2;
+    CoreAppNetWorldTestView view;
+    CoreAppNetConnectionTestView moved;
+    const u64 id_a = ring_key_id_u64(k_ring_id_a);
+    const u64 id_b = ring_key_id_u64(k_ring_id_b);
+    int slot_a1 = -1;
+    int slot_b1 = -1;
+    bool written;
+    bool started;
+    bool stopped;
+    bool inbound_set = false;
+    bool owns_home = false;
+    bool owns_left = true;
+    ring_fixture_paths(&f, "core_app_identity_client_view");
+    ring_client_init(&a);
+    ring_client_init(&b);
+    ring_client_init(&a2);
+    f.config.world_client_view = true;
+    written = ring_write(f.ring, true, true);
+    started = written && ring_world_prediction_start(&f);
+    ASSERT_TRUE(started);
+    ASSERT_EQ(ring_connect(&b, &f, k_ring_id_b, 0x50u), 1);
+    ASSERT_EQ(ring_connect(&a, &f, k_ring_id_a, 0x10u), 1);
+    ring_tick(&f);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(f.transport, &view) && view.created);
+    slot_a1 = ring_world_slot_with_identity(&view, id_a);
+    slot_b1 = ring_world_slot_with_identity(&view, id_b);
+    ASSERT_TRUE(slot_a1 >= 0 && slot_b1 >= 0 && slot_a1 != slot_b1);
+    ring_client_close(&a);
+    ring_client_close(&b);
+    for (u32 i = 0u; i < 400u && ring_open_slots(&f) != 0u; ++i) ring_tick(&f);
+    ASSERT_EQ(ring_open_slots(&f), 0u);
+    ASSERT_EQ(ring_connect(&a2, &f, k_ring_id_a, 0x10u), 1);
+    ring_tick(&f);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(f.transport, &view) && view.created);
+    ASSERT_EQ(ring_world_slot_with_identity(&view, id_a), slot_a1);
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(f.transport, (u32)slot_a1, &moved));
+    ASSERT_TRUE(moved.key != 0u && moved.world_open);
+    inbound_set = core_app_net_transport_world_inbound_set_for_test(f.transport, moved.key,
+                                                                    (u32)slot_a1, 19u, 0x4000u);
+    owns_home = core_app_net_transport_world_owns_for_test(f.transport, (u32)slot_a1);
+    owns_left = core_app_net_transport_world_owns_for_test(f.transport, (u32)slot_b1);
+    ring_client_close(&a2);
+    stopped = ring_world_prediction_stop(&f);
+    ring_fixture_dispose(&f);
+    ASSERT_TRUE(inbound_set);
+    ASSERT_TRUE(owns_home);
+    ASSERT_FALSE(owns_left);
+    ASSERT_TRUE(stopped);
+}
+
 
 /* A, B and C on one keyring, psk bases 0x10, 0x50 and 0x90. */
 static bool ring_write_three(const char *path) {
@@ -11869,6 +11926,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(prediction_interest_same_group_shares_only_within_the_group);
     RUN_TEST(identity_directory_defers_reclaim_until_pending_close_finishes);
     RUN_TEST(identity_directory_returns_a_reconnecting_device_to_its_slot);
+    RUN_TEST(identity_directory_reclaim_moves_the_client_view_grant);
     RUN_TEST(identity_directory_survives_another_device_passing_through);
     RUN_TEST(identity_directory_save_commit_failure_is_visible);
     RUN_TEST(identity_directory_open_error_is_not_first_run);

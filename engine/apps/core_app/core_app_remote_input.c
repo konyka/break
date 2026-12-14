@@ -512,6 +512,8 @@ BreakRuntimeError core_app_remote_input_move(
         strafe += (touch->x - touch->start_x) / CORE_APP_TOUCH_STICK_RADIUS;
         break;
     }
+    forward = forward > 1.0f ? 1.0f : (forward < -1.0f ? -1.0f : forward);
+    strafe = strafe > 1.0f ? 1.0f : (strafe < -1.0f ? -1.0f : strafe);
     {
         /* Send world axes, as the reference client rotates its local
          * movement by its base rotation before sending (keeping the

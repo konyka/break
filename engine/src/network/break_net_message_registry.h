@@ -60,13 +60,14 @@ extern "C" {
 /* Client prediction (network/break_prediction_wire.h), AUTHENTICATED only:
  * a client input batch ("BRPI", peer to server) and a server snapshot
  * ("BRPS", server to peer). Each limit is the largest message the decoder
- * can accept (a 64 KiB batch; a 16 KiB state), so the envelope refuses
- * anything larger first. Batches overlap by design, so
+ * can accept (a 64 KiB batch; a 16 KiB state behind the 28-byte payload
+ * version 2 header), so the envelope refuses anything larger first. Batches
+ * overlap by design, so
  * duplicates are idempotent; the server-side inbox applies each input once. */
 #define BREAK_NET_MESSAGE_ID_PREDICTION_INPUT 0x400cu
 #define BREAK_NET_MESSAGE_ID_PREDICTION_SNAPSHOT 0x400du
 #define BREAK_NET_PREDICTION_INPUT_MAX_PAYLOAD (64u * 1024u)
-#define BREAK_NET_PREDICTION_SNAPSHOT_MAX_PAYLOAD (20u + 16u * 1024u)
+#define BREAK_NET_PREDICTION_SNAPSHOT_MAX_PAYLOAD (28u + 16u * 1024u)
 /* Device enrollment (network/break_session.h, break_session_manager_set_enroll),
  * registered only with BREAK_ENABLE_CRYPTO. ENROLL (peer to server) carries
  * a 16-byte one-time code and is accepted only while the session is NEW;

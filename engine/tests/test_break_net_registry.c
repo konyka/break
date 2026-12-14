@@ -7,6 +7,7 @@
 #include "test_framework.h"
 #include <network/break_net_envelope.h>
 #include <network/break_projectile_replica.h>
+#include <network/break_prediction_wire.h>
 #include <network/break_net_adapter.h>
 #ifdef BREAK_ENABLE_CRYPTO
 #include <network/break_identity_directory_wire.h>
@@ -387,6 +388,33 @@ TEST(default_registry_bounds_projectile_replica_to_canonical_size) {
                BREAK_NET_ENVELOPE_OK);
 }
 
+TEST(default_registry_accepts_largest_stepped_prediction_snapshot) {
+    static uint8_t payload[BREAK_PREDICTION_WIRE_STEPPED_SNAPSHOT_SIZE(
+        BREAK_PREDICTION_MAX_STATE_BYTES) + 1u];
+    static uint8_t state[BREAK_PREDICTION_MAX_STATE_BYTES];
+    static uint8_t wire[BREAK_NET_ENVELOPE_HEADER_SIZE + sizeof(payload)];
+    const BreakNetMessageDefinition *definition = break_net_message_registry_lookup(
+        break_net_message_registry_default(), BREAK_NET_MESSAGE_ID_PREDICTION_SNAPSHOT);
+    ASSERT_NOT_NULL(definition);
+    size_t len = 0u;
+    ASSERT_EQ(break_prediction_wire_encode_snapshot_steps(
+                  7u, 9u, state, BREAK_PREDICTION_MAX_STATE_BYTES, payload, sizeof(payload),
+                  &len),
+              BREAK_PREDICTION_OK);
+    ASSERT_EQ(len, (size_t)BREAK_PREDICTION_WIRE_STEPPED_SNAPSHOT_SIZE(
+                       BREAK_PREDICTION_MAX_STATE_BYTES));
+    ASSERT_EQ(definition->payload_limit, len);
+    BreakNetEnvelope input = {1u, BREAK_NET_MESSAGE_ID_PREDICTION_SNAPSHOT, 0u,
+                              BREAK_PREDICTION_WIRE_VERSION, 0u, payload, len};
+    size_t written = 0u;
+    ASSERT_EQ(break_net_envelope_encode(&input, wire, sizeof(wire), &written),
+              BREAK_NET_ENVELOPE_OK);
+    ASSERT_EQ(written, BREAK_NET_ENVELOPE_HEADER_SIZE + len);
+    input.payload_size = len + 1u;
+    ASSERT_EQ(break_net_envelope_encode(&input, wire, sizeof(wire), &written),
+              BREAK_NET_ENVELOPE_OVER_LIMIT);
+}
+
 #ifdef BREAK_ENABLE_CRYPTO
 TEST(combat_and_identity_directory_registries_can_be_combined) {
     BreakNetMessageRegistry registry;
@@ -404,6 +432,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(default_registry_accepts_exact_combat_payload_limits);
     RUN_TEST(default_registry_accepts_exact_prediction_context_payload_limit);
     RUN_TEST(default_registry_bounds_projectile_replica_to_canonical_size);
+    RUN_TEST(default_registry_accepts_largest_stepped_prediction_snapshot);
 #ifdef BREAK_ENABLE_CRYPTO
     RUN_TEST(combat_and_identity_directory_registries_can_be_combined);
 #endif

@@ -87,9 +87,11 @@ BreakWorldMergeResult break_authority_merge_create(const BreakAuthorityMergeConf
     wc.authoritative_key = config->authoritative_key;
     wc.components = comps;
     wc.component_count = config->component_count;
-    /* Every slot may hold its full per-connection budget at once. Past the
-     * merge's own cap an open can still be OVERLOAD, and is rolled back. */
-    total = (u64)config->max_owned_per_connection * (u64)config->slot_count;
+    /* Every slot may hold its full per-connection budget at once, plus one
+     * budget for a re-open, which grants its new ids before releasing the old
+     * ones. Past the merge's own cap an open can still be OVERLOAD, and is
+     * rolled back. */
+    total = (u64)config->max_owned_per_connection * ((u64)config->slot_count + 1u);
     wc.max_owned = total > BREAK_WORLD_MERGE_MAX_OWNED ? BREAK_WORLD_MERGE_MAX_OWNED : (u32)total;
     result = break_world_merge_create(&wc, &m->merge);
     if (result != BREAK_WORLD_MERGE_OK) {

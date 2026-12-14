@@ -2680,6 +2680,10 @@ static void net_slot_move(CoreAppNetTransport *t, u32 from, u32 to) {
     NET_SLOT_MOVE(level_user_states);
     /* the directory is not moved: the source slot keeps its own history */
     memset(&t->prediction_interest[from], 0, sizeof(t->prediction_interest[from]));
+    if (t->client_view_merge && t->world_open[to]) {
+        net_client_view_close(t, from);
+        net_client_view_open(t, to);
+    }
 #undef NET_SLOT_MOVE
 }
 

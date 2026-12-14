@@ -268,6 +268,27 @@ TEST(reopen_replaces_grants)
     fx_dispose(&fx);
 }
 
+/* A re-open within the per-connection budget succeeds even when every slot
+ * already holds its full budget: the new ids are granted before the old ones
+ * are released. */
+TEST(reopen_with_every_slot_full_replaces_grants)
+{
+    Fx fx;
+    ASSERT_TRUE(fx_init(&fx));
+    const BreakNetEntityId s0[] = {fx.id[0], 0x40u, 0x41u, 0x42u};
+    const BreakNetEntityId s1[] = {fx.id[1], 0x50u, 0x51u, 0x52u};
+    const BreakNetEntityId s2[] = {fx.id[2], 0x60u, 0x61u, 0x62u};
+    ASSERT_EQ(break_authority_merge_open(fx.merge, 0u, s0, 4u), BREAK_WORLD_MERGE_OK);
+    ASSERT_EQ(break_authority_merge_open(fx.merge, 1u, s1, 4u), BREAK_WORLD_MERGE_OK);
+    ASSERT_EQ(break_authority_merge_open(fx.merge, 2u, s2, 4u), BREAK_WORLD_MERGE_OK);
+    const BreakNetEntityId next[] = {0x70u, 0x71u, 0x72u, 0x73u};
+    ASSERT_EQ(break_authority_merge_open(fx.merge, 0u, next, 4u), BREAK_WORLD_MERGE_OK);
+    ASSERT_EQ(break_authority_merge_owns(fx.merge, 0u, 0x73u), true);
+    ASSERT_EQ(break_authority_merge_owns(fx.merge, 0u, fx.id[0]), false);
+    ASSERT_EQ(break_authority_merge_owns(fx.merge, 1u, fx.id[1]), true);
+    fx_dispose(&fx);
+}
+
 /* Duplicate or zero ids in one open are refused and grant nothing. */
 TEST(open_rejects_duplicate_and_zero_ids)
 {
@@ -286,6 +307,7 @@ TEST(open_rejects_duplicate_and_zero_ids)
 TEST_MAIN_BEGIN()
     RUN_TEST(failed_reopen_keeps_previous_grants);
     RUN_TEST(reopen_replaces_grants);
+    RUN_TEST(reopen_with_every_slot_full_replaces_grants);
     RUN_TEST(open_rejects_duplicate_and_zero_ids);
     RUN_TEST(merge_without_grant_writes_nothing);
     RUN_TEST(open_grants_listed_ids_only);

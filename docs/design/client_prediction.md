@@ -122,7 +122,7 @@
 | 消息 | id | 方向 | 版本 | 载荷上限 | 阶段 | 重复策略 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `BREAK_NET_MESSAGE_ID_PREDICTION_INPUT` | `0x400c` | 对端到服务端 | 1..1 | 64 KiB | AUTHENTICATED | IDEMPOTENT |
-| `BREAK_NET_MESSAGE_ID_PREDICTION_SNAPSHOT` | `0x400d` | 服务端到对端 | 1..1 | 20 + 16 KiB | AUTHENTICATED | IDEMPOTENT |
+| `BREAK_NET_MESSAGE_ID_PREDICTION_SNAPSHOT` | `0x400d` | 服务端到对端 | 1..1 | 28 + 16 KiB | AUTHENTICATED | IDEMPOTENT |
 
 重复策略取 IDEMPOTENT，因为批次按设计会重叠和重发，由服务端的收件箱去重。
 
@@ -324,7 +324,7 @@
 
 ### 后续：带模拟步的 BRPS（2026-12-14，第 2 步）
 
-`break_prediction_wire_encode_snapshot_steps(tick, sim_step, ...)` 编码负载版本 2 的 BRPS：`"BRPS" | u8 2 | u8 0 | u16 0 | u64 tick | u64 sim_step | u32 state_size | state`，头 28 字节。`sim_step` 是服务端对该状态执行的模拟步数，包括没有新输入的步。`break_prediction_wire_decode_snapshot` 同时接受版本 1 与版本 2，`BreakPredictionSnapshot` 新增 `sim_step`，版本 1 解码为 0。envelope 的协议版本对两种负载都保持 `BREAK_PREDICTION_WIRE_VERSION`（BRPI 仍是版本 1），所以不需要新的消息 id。
+`break_prediction_wire_encode_snapshot_steps(tick, sim_step, ...)` 编码负载版本 2 的 BRPS：`"BRPS" | u8 2 | u8 0 | u16 0 | u64 tick | u64 sim_step | u32 state_size | state`，头 28 字节。`sim_step` 是服务端对该状态执行的模拟步数，包括没有新输入的步。`break_prediction_wire_decode_snapshot` 同时接受版本 1 与版本 2，`BreakPredictionSnapshot` 新增 `sim_step`，版本 1 解码为 0。envelope 的协议版本对两种负载都保持 `BREAK_PREDICTION_WIRE_VERSION`（BRPI 仍是版本 1），所以不需要新的消息 id。注册表的 BRPS 载荷上限为 `28 + 16 KiB`（`BREAK_NET_PREDICTION_SNAPSHOT_MAX_PAYLOAD`），按版本 2 的头计算；原先的 `20 + 16 KiB` 只够版本 1，状态大于 16 KiB - 8 字节的版本 2 快照会被信封层拒绝。回归测试 `default_registry_accepts_largest_stepped_prediction_snapshot`。
 
 两种版本都只接受一种编码：截断、尾随字节、长度字段不符、保留位非零、未知版本、版本 2 用版本 1 的长度、版本 1 用版本 2 的长度均为 INVALID，输出清零。新测试 `a_stepped_snapshot_has_the_documented_layout_and_round_trips`、`malformed_stepped_snapshots_are_rejected` 先编译失败为 RED，`test_break_prediction_wire` 13/13，prediction/level-user/remote 相关 41/41。四项变异（`sim_step` 从 tick 偏移读、长度字段偏移固定为版本 1、编码写 tick 代替 `sim_step`、不查保留位）均 RED。服务端发送与客户端补步是第 3、4 步。
 
