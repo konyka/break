@@ -112,8 +112,10 @@ typedef struct CoreAppNetTransportConfig {
      * learning the key_id. */
     bool prediction_anonymous;
     /* Client view (--world-client-view): each prediction slot also carries
-     * component 19, a u32 view yaw in 1/65536 turns, which the connection
-     * that owns the slot may write through its own inbound World. Like the
+     * component 19, a u32 view yaw in 1/65536 turns, and component 20, an
+     * i32 view pitch in 1/65536 turns (positive up, at most +-80 degrees),
+     * which the connection that owns the slot may write through its own
+     * inbound World. Like the
      * reference's DelegateAuthority to the connection's actor, a connection
      * is granted only its own slot while open; other slots and every other
      * component stay server-written. Requires world_replication and

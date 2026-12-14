@@ -28,8 +28,9 @@ typedef struct CoreAppRemoteConfig {
      * prediction slot components, and with a scenario the client sends one
      * movement input (BRPI) per new snapshot tick for its level user. */
     bool level_users;
-    /* --world-client-view: also register component 19 and send this
-     * client's view yaw for its own prediction slot (needs level_users). */
+    /* --world-client-view: also register components 19 and 20 and send this
+     * client's view yaw and pitch for its own prediction slot (needs
+     * level_users). */
     bool world_client_view;
     /* cl.invert_mouse: negate the rotate_pitch delta the client integrates
      * (the reference cl_invertMouse). */
@@ -126,10 +127,12 @@ typedef struct CoreAppRemoteStats {
     u64 predict_converged;
     u64 predict_failures;
     u64 predict_deferred; /* same-tick snapshots skipped while inputs pend */
-    /* --world-client-view: view yaw full packets sent for the own slot, and
+    /* --world-client-view: view full packets sent for the own slot, and
      * the last yaw sent (1/65536 turns) */
     u64 view_sent;
     u32 view_yaw;
+    /* The last sent view pitch, i32 in 1/65536 turns, positive up. */
+    i32 view_pitch;
     /* reconciles where the server's simulation steps since the last one
      * equal the inputs they acknowledged (no idle frame in between), and
      * how many of those still mispredicted; the latter must stay 0 */

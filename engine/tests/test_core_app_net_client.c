@@ -3782,7 +3782,8 @@ static void world_peer_dispose(WorldPeer *peer) {
  * would not match that server's stream. */
 static bool world_peer_init_ex(WorldPeer *peer, u64 level_generation, bool prediction_slots,
                                bool level_users, bool anonymous);
-/* --world-client-view servers add component 19 to every prediction slot. */
+/* --world-client-view servers add components 19 and 20 to every prediction
+ * slot. */
 static bool g_world_client_view;
 static bool world_peer_init(WorldPeer *peer, u64 level_generation, bool prediction_slots) {
     return world_peer_init_ex(peer, level_generation, prediction_slots, false, false);
@@ -3861,14 +3862,21 @@ static bool world_peer_init_ex(WorldPeer *peer, u64 level_generation, bool predi
                                  (u32)prediction_schemas[i].size);
     }
     if (prediction_slots && g_world_client_view) {
-        static const BreakComponentSchema client_view = {
-            19u, 1u, sizeof(u32), _Alignof(u32),
-            BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL};
-        if (break_schema_register(peer->schemas, &client_view) != BREAK_SCHEMA_OK) {
-            world_peer_dispose(peer);
-            return false;
+        /* 19 = u32 view yaw, 20 = i32 view pitch */
+        static const BreakComponentSchema client_view[] = {
+            {19u, 1u, sizeof(u32), _Alignof(u32),
+             BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
+            {20u, 1u, sizeof(i32), _Alignof(i32),
+             BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
+        };
+        for (u32 i = 0u; i < 2u; ++i) {
+            if (break_schema_register(peer->schemas, &client_view[i]) != BREAK_SCHEMA_OK) {
+                world_peer_dispose(peer);
+                return false;
+            }
+            world_register_component(peer->world, client_view[i].component_id,
+                                     (u32)client_view[i].size);
         }
-        world_register_component(peer->world, 19u, (u32)sizeof(u32));
     }
     for (u32 i = 0u; level_users && i < sizeof(level_user_schemas) / sizeof(level_user_schemas[0]);
          ++i) {

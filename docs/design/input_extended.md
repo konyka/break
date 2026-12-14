@@ -152,5 +152,5 @@ Completion evidence distinguishes real implementation and fake/device tests from
 
 **反转鼠标**：参考 `cl_invertMouse`（CVar 表第 101 行，默认 0）在 `OnActionRotatePitch` 里把俯仰增量取反，偏航不受影响。Break 在网络构建中注册布尔 CVar `cl.invert_mouse`（默认假），启动锁定后读入 `CoreAppRemoteConfig.invert_mouse`，远端客户端创建输入时调用 `core_app_remote_input_set_invert_mouse`。测试 `invert_mouse_negates_the_pitch_only`（同一 scenario 下 `mouse-move 0 -2` 得 `-2 × 0.14985`）先编译失败 RED 后 GREEN；去掉取反的变异 RED；`test_core_app_target_contract` 的网络构建 CVar 数从 5 改为 6，并新增 `+cl.invert_mouse=1` 的运行用例。载具里的同一 CVar（参考 `VehicleClient.cpp:234`）跟随 Break 载具输入另行处理，未做。
 
-尚未接入：俯仰的发送（可委托组件目前只有偏航）。
+俯仰已由客户端写入自己槽的组件 20 并发送（`ecs_snapshot_replication_aoi.md` 同日“客户端视角俯仰”）。
 

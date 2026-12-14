@@ -6779,6 +6779,7 @@ endif()
                 -DSERVER_SCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_network_loopback.scenario
                 -DSCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_remote_client_view.scenario
                 -DEXPECTED_YAW=4294904776
+                -DEXPECTED_PITCH=3126
                 -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/core_app_network_remote_client_view
                 -DTLS_CERT=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_cert.pem
                 -DTLS_KEY=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_key.pem

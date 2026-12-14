@@ -84,7 +84,7 @@ static void print_help(void) {
          "  --prediction\n"
          "  --level-users\n"
          "  --prediction-anonymous\n"
-         "  --world-client-view (each connection writes its own slot's view yaw)\n"
+         "  --world-client-view (each connection writes its own slot's view yaw and pitch)\n"
          "  --level-user-interest-radius N (1..1000000)\n"
          "  --interest-cull-fixed-objects\n"
          "  --prediction-interest-same-group\n"

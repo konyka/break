@@ -110,6 +110,8 @@ _Static_assert(CORE_APP_VOICE_MUTE_BYTES == BREAK_NET_CORE_VOICE_MUTE_PAYLOAD,
 #define CORE_APP_NET_EVENTS_PER_TICK 64u
 #define CORE_APP_NET_DRAIN_STEP_MS 1
 #define CORE_APP_NET_MAX_POLL_MS 100u
+/* The reference standing pitch limit, 80 degrees, in 1/65536 turns. */
+#define CORE_APP_NET_VIEW_PITCH_LIMIT 14564
 /* A connection that has not authenticated this long after it opened is
  * closed, so idle TLS peers cannot hold every slot. Measured on the
  * monotonic clock: the tick rate depends on --net-poll-ms and on whether
@@ -1284,7 +1286,10 @@ static World *net_world_diagnostic_create(const CoreAppNetTransport *t) {
         }
         world_register_component(diagnostic, component, (u32)schema->size);
     }
-    if (t->world_client_view) world_register_component(diagnostic, 19u, (u32)sizeof(u32));
+    if (t->world_client_view) {
+        world_register_component(diagnostic, 19u, (u32)sizeof(u32));
+        world_register_component(diagnostic, 20u, (u32)sizeof(i32));
+    }
     return diagnostic;
 }
 
@@ -1328,11 +1333,13 @@ static bool net_world_create_prediction_slots(CoreAppNetTransport *t) {
          BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
         {19u, 1u, sizeof(u32), _Alignof(u32),
          BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
+        {20u, 1u, sizeof(i32), _Alignof(i32),
+         BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
     };
     const usize schema_count = sizeof(schemas) / sizeof(schemas[0]);
     for (u32 i = 0u; i < schema_count; ++i) {
-        /* 19 is the client view, only with --world-client-view */
-        if (!t->world_client_view && schemas[i].component_id == 19u) continue;
+        /* 19 and 20 are the client view, only with --world-client-view */
+        if (!t->world_client_view && schemas[i].component_id >= 19u) continue;
         /* 13..16 belong to --level-users only; 17 and 18 are the prediction
          * body's z axis and are always present in the combined mode */
         if (!t->level_users && schemas[i].component_id >= 13u &&
@@ -1356,7 +1363,7 @@ static bool net_world_create_prediction_slots(CoreAppNetTransport *t) {
                 continue;
             }
             if (t->prediction_anonymous && schemas[component].component_id == 10u) continue;
-            if (!t->world_client_view && schemas[component].component_id == 19u) continue;
+            if (!t->world_client_view && schemas[component].component_id >= 19u) continue;
             if (!world_add_component(t->world_authoritative, slot,
                                      schemas[component].component_id)) {
                 return false;
@@ -1368,7 +1375,10 @@ static bool net_world_create_prediction_slots(CoreAppNetTransport *t) {
     return true;
 }
 
-/* The client view is the only client-written value: any u32 is a yaw. */
+/* The client view is the only client-written value: any u32 is a yaw
+ * (component 19); a pitch (component 20) must stay within the reference
+ * standing limit, +-80 degrees in 1/65536 turns. The reference server does
+ * not check the pitch; Break checks it because the merge is an input gate. */
 static BreakWorldMergeVerdict net_client_view_validate(void *user,
                                                        BreakWorldMergeConnection connection,
                                                        BreakNetEntityId id,
@@ -1379,17 +1389,23 @@ static BreakWorldMergeVerdict net_client_view_validate(void *user,
     (void)connection;
     (void)id;
     (void)current;
-    (void)proposed;
     (void)accepted;
-    return component == 19u && size == sizeof(u32) ? BREAK_WORLD_MERGE_ACCEPT
-                                                     : BREAK_WORLD_MERGE_REJECT;
+    if (component == 19u && size == sizeof(u32)) return BREAK_WORLD_MERGE_ACCEPT;
+    if (component == 20u && size == sizeof(i32)) {
+        i32 pitch;
+        memcpy(&pitch, proposed, sizeof(pitch));
+        return pitch >= -CORE_APP_NET_VIEW_PITCH_LIMIT && pitch <= CORE_APP_NET_VIEW_PITCH_LIMIT
+                   ? BREAK_WORLD_MERGE_ACCEPT
+                   : BREAK_WORLD_MERGE_REJECT;
+    }
+    return BREAK_WORLD_MERGE_REJECT;
 }
 
 /* One persistent id per prediction slot entity, and the merge that grants a
- * connection its own slot (component 19 only). */
+ * connection its own slot (components 19 and 20 only). */
 static bool net_client_view_create(CoreAppNetTransport *t) {
     BreakNetEntityMapConfig map_config = {CORE_APP_NET_MAX_CONNECTIONS, 1u};
-    BreakAuthorityMergeComponent component;
+    BreakAuthorityMergeComponent components[2];
     BreakAuthorityMergeConfig config;
     if (!t->world_prediction_slots_created ||
         !break_net_entity_map_create(&map_config, &t->client_view_ids)) {
@@ -1401,15 +1417,17 @@ static bool net_client_view_create(CoreAppNetTransport *t) {
             return false;
         }
     }
-    memset(&component, 0, sizeof(component));
-    component.component = 19u;
-    component.validate = net_client_view_validate;
+    memset(components, 0, sizeof(components));
+    components[0].component = 19u;
+    components[0].validate = net_client_view_validate;
+    components[1].component = 20u;
+    components[1].validate = net_client_view_validate;
     memset(&config, 0, sizeof(config));
     config.authoritative = t->world_authoritative;
     config.ids = t->client_view_ids;
     config.authoritative_key = 1u;
-    config.components = &component;
-    config.component_count = 1u;
+    config.components = components;
+    config.component_count = 2u;
     config.max_owned_per_connection = 1u;
     config.slot_count = CORE_APP_NET_MAX_CONNECTIONS;
     return break_authority_merge_create(&config, &t->client_view_merge) == BREAK_WORLD_MERGE_OK;
@@ -4427,10 +4445,12 @@ static void net_trace_world_stats(CoreAppNetTransport *t) {
              ++i) {
             const u32 *yaw = (const u32 *)world_get_component(
                 t->world_authoritative, t->world_prediction_slots[i], 19u);
-            if (!yaw || *yaw == 0u) continue;
+            const i32 *pitch = (const i32 *)world_get_component(
+                t->world_authoritative, t->world_prediction_slots[i], 20u);
+            if (!yaw || !pitch || (*yaw == 0u && *pitch == 0)) continue;
             snprintf(line, sizeof(line),
-                     "COREAPPTRACE version=1 event=network_client_view slot=%u yaw=%u\n", i,
-                     (unsigned)*yaw);
+                     "COREAPPTRACE version=1 event=network_client_view slot=%u yaw=%u pitch=%d\n",
+                     i, (unsigned)*yaw, (int)*pitch);
             net_trace(t, line);
         }
     }

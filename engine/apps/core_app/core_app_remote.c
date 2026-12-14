@@ -27,6 +27,7 @@
 #include <snow/socket_async.h>
 
 #include <limits.h>
+#include <math.h>
 
 /* At most this many unacknowledged movement inputs: the server queues
  * CORE_APP_LEVEL_USERS_MAX inputs per connection and refuses the rest. */
@@ -1268,17 +1269,20 @@ static BreakRuntimeError remote_world_initialize(CoreAppRemoteClient *client,
         world_register_component(presentation, level_user_schemas[i].id,
                                  level_user_schemas[i].size);
     }
-    /* --world-client-view servers add the client view (component 19). */
+    /* --world-client-view servers add the client view: component 19 (u32
+     * yaw) and 20 (i32 pitch). */
     if (client->config.level_users && client->config.world_client_view) {
         BreakComponentSchema schema;
-        memset(&schema, 0, sizeof(schema));
-        schema.component_id = 19u;
-        schema.version = 1u;
-        schema.size = (u32)sizeof(u32);
-        schema.alignment = (u32)_Alignof(u32);
-        schema.flags = BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES;
-        if (break_schema_register(registry, &schema) != BREAK_SCHEMA_OK) goto failed;
-        world_register_component(presentation, 19u, (u32)sizeof(u32));
+        for (u32 component = 19u; component <= 20u; ++component) {
+            memset(&schema, 0, sizeof(schema));
+            schema.component_id = component;
+            schema.version = 1u;
+            schema.size = 4u;
+            schema.alignment = 4u;
+            schema.flags = BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES;
+            if (break_schema_register(registry, &schema) != BREAK_SCHEMA_OK) goto failed;
+            world_register_component(presentation, component, 4u);
+        }
     }
     memset(&config, 0, sizeof(config));
     config.schemas = registry;
@@ -1358,9 +1362,10 @@ static bool remote_own_slot(const CoreAppRemoteClient *client, Entity *out) {
 }
 
 /* With --world-client-view, sends the presented World with this client's
- * view yaw in its own slot's component 19 as a BRWD full, whenever the yaw
- * differs from the World's. The server merges only that component of that
- * slot (its authority merge), so the rest of the full changes nothing. */
+ * view yaw in its own slot's component 19 and view pitch in component 20 as
+ * a BRWD full, whenever either differs from the World's. The server merges
+ * only those components of that slot (its authority merge), so the rest of
+ * the full changes nothing. */
 static BreakRuntimeError remote_send_view(CoreAppRemoteClient *client) {
     BreakReplicationFragment *fragments = NULL;
     usize fragment_count = 0u;
@@ -1370,20 +1375,31 @@ static BreakRuntimeError remote_send_view(CoreAppRemoteClient *client) {
     World *outbound;
     Entity own;
     u32 yaw = 0u;
+    i32 pitch = 0;
+    f64 pitch_radians = 0.0;
     u32 *slot_yaw;
+    i32 *slot_pitch;
     u64 epoch;
     BreakRuntimeError result = BREAK_RUNTIME_OK;
     if (!client->config.world_client_view || !client->config.level_users || !client->input ||
         !client->presentation_world || !remote_own_slot(client, &own) ||
-        core_app_remote_input_view_yaw(client->input, &yaw) != BREAK_RUNTIME_OK) {
+        core_app_remote_input_view_yaw(client->input, &yaw) != BREAK_RUNTIME_OK ||
+        core_app_remote_input_view_pitch(client->input, &pitch_radians) != BREAK_RUNTIME_OK) {
         return BREAK_RUNTIME_OK;
     }
+    /* Radians to 1/65536 turns; the +-80 degree clamp keeps it in range. */
+    pitch = (i32)lround(pitch_radians / (2.0 * 3.14159265358979323846) * 65536.0);
     slot_yaw = (u32 *)world_get_component(client->presentation_world, own, 19u);
-    if (!slot_yaw || *slot_yaw == yaw) return BREAK_RUNTIME_OK;
+    slot_pitch = (i32 *)world_get_component(client->presentation_world, own, 20u);
+    if (!slot_yaw || !slot_pitch || (*slot_yaw == yaw && *slot_pitch == pitch)) {
+        return BREAK_RUNTIME_OK;
+    }
     outbound = world_clone_deep(client->presentation_world);
     if (!outbound) return BREAK_RUNTIME_OOM;
     slot_yaw = (u32 *)world_get_component(outbound, own, 19u);
     *slot_yaw = yaw;
+    slot_pitch = (i32 *)world_get_component(outbound, own, 20u);
+    *slot_pitch = pitch;
     snapshot = break_world_snapshot_build(outbound, client->world_schemas,
                                           client->stats.snapshot_tick + 1u);
     epoch = break_world_session_stream_epoch(
@@ -1412,6 +1428,7 @@ static BreakRuntimeError remote_send_view(CoreAppRemoteClient *client) {
     if (result == BREAK_RUNTIME_OK) {
         client->stats.view_sent++;
         client->stats.view_yaw = yaw;
+        client->stats.view_pitch = pitch;
     }
     break_replication_fragments_free(fragments, fragment_count);
     free(wire);
@@ -2002,7 +2019,7 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             " predict_reconciles=%llu predict_corrections=%llu predict_replayed=%llu"
             " predict_converged=%llu predict_failures=%llu predict_deferred=%llu"
             " predict_aligned=%llu predict_aligned_mispredicted=%llu"
-            " predict_x=%.9g view_sent=%llu view_yaw=%u\n",
+            " predict_x=%.9g view_sent=%llu view_yaw=%u view_pitch=%d\n",
             (unsigned long long)client->stats.session_id,
             (unsigned long long)client->stats.level_generation,
             (unsigned long long)client->stats.snapshot_id,
@@ -2079,7 +2096,7 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             (unsigned long long)client->stats.predict_aligned_mispredicted,
             (double)client->stats.predict_x,
             (unsigned long long)client->stats.view_sent,
-            (unsigned int)client->stats.view_yaw) < 0 &&
+            (unsigned int)client->stats.view_yaw, (int)client->stats.view_pitch) < 0 &&
         result == BREAK_RUNTIME_OK) {
         result = BREAK_RUNTIME_FAILED;
         client->failed = true;

@@ -8093,6 +8093,56 @@ TEST(client_view_merges_only_the_connections_own_slot) {
     aspect_fixture_dispose(&fixture);
 }
 
+/* The view pitch (component 20, i32 in 1/65536 turns, positive up) merges
+ * for the connection's own slot like the yaw; the server rejects a pitch
+ * past the reference standing limit, +-80 degrees = +-14564. */
+TEST(client_view_pitch_merges_within_the_standing_limits) {
+    AspectTransportFixture fixture;
+    CoreAppNetWorldTestView view;
+    const BreakConnectionKey key_a = 0x7c01u;
+    const BreakConnectionKey key_b = 0x7d01u;
+    const i32 *pitch;
+    int slot_a, slot_b;
+    ASSERT_TRUE(client_view_start(&fixture, "core_app_client_view_pitch.port"));
+    ASSERT_TRUE(world_fixture_open(&fixture, key_a));
+    ASSERT_TRUE(break_net_reactor_enqueue_opened_for_test(fixture.reactor, key_b));
+    world_fixture_tick(&fixture);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
+    ASSERT_NOT_NULL(break_schema_lookup(view.schemas, 20u));
+    ASSERT_EQ(break_schema_lookup(view.schemas, 20u)->size, (usize)sizeof(i32));
+    slot_a = core_app_net_transport_world_slot_for_test(fixture.transport, key_a);
+    slot_b = core_app_net_transport_world_slot_for_test(fixture.transport, key_b);
+    ASSERT_TRUE(slot_a >= 0 && slot_b >= 0 && slot_a != slot_b);
+
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_a, (u32)slot_a, 20u, (u32)(i32)-14564));
+    world_fixture_tick(&fixture);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
+    pitch = (const i32 *)world_get_component(view.authoritative, view.prediction_slots[slot_a], 20u);
+    ASSERT_NOT_NULL(pitch);
+    ASSERT_EQ(*pitch, -14564);
+    ASSERT_EQ(view.client_view_rejected, 0u);
+
+    /* Past the limit: rejected, the value stays. */
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_a, (u32)slot_a, 20u, 14565u));
+    world_fixture_tick(&fixture);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
+    pitch = (const i32 *)world_get_component(view.authoritative, view.prediction_slots[slot_a], 20u);
+    ASSERT_EQ(*pitch, -14564);
+    ASSERT_TRUE(view.client_view_rejected >= 1u);
+
+    /* Another connection's slot stays read-only. */
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_b, (u32)slot_a, 20u, 100u));
+    world_fixture_tick(&fixture);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
+    pitch = (const i32 *)world_get_component(view.authoritative, view.prediction_slots[slot_a], 20u);
+    ASSERT_EQ(*pitch, -14564);
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    aspect_fixture_dispose(&fixture);
+}
+
 /* ---- Level users on the transport (Task 3) ---- */
 
 static bool level_users_start(AspectTransportFixture *fixture, const char *name) {
@@ -11794,6 +11844,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(keyring_destroy_keeps_the_ring_while_auth_cannot_be_cleared);
     RUN_TEST(keyring_config_needs_exactly_one_key_source);
     RUN_TEST(client_view_merges_only_the_connections_own_slot);
+    RUN_TEST(client_view_pitch_merges_within_the_standing_limits);
     RUN_TEST(level_users_intents_follow_prediction_inputs);
     RUN_TEST(level_users_intents_absent_before_authentication);
     RUN_TEST(level_users_states_fill_the_slot_components);

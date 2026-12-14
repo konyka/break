@@ -736,3 +736,15 @@ core_app 的接线见 `docs/design/core_app_integration.md` 2026-11-27「可靠�
 `break_world_delta_wire_encode_full_snapshot(snapshot, level_generation, &wire, &size)` 把一个快照编码为 BRWD_FULL：按快照顺序每个实体一条 ENTITY_CREATE，后面按组件 id 顺序每个组件一条 COMPONENT_ADD；`wire` 由调用方 `free`，失败时为 NULL（分配失败与 decode 一样报 OVER_LIMIT）。此前独立测试客户端自己拼装这种 full，生产客户端发送视角也需要它，所以移入库中，测试客户端改为调用它。
 
 测试 `world_delta_wire_full_of_a_snapshot_rebuilds_it` 先编译失败为 RED：记录数与 fixture 的 full 相同、重建后快照 id 相同、NULL 快照为 INVALID 且不分配。`test_world_delta_wire` 28/28；使用 inbound full 的 World 回路与 world session/命名相关 17/17。
+
+## 补充（2026-12-14）：客户端视角俯仰（组件 20）
+
+参考的输入 aspect 发送眼睛方向单位向量 `lookDirection`（`IPlayerInput.h:15`），同时带偏航与俯仰。Break 保持组件 19（偏航）不变，在 `--world-client-view` 下给每个预测槽再加组件 20：`i32` 俯仰，1/65536 圈，正值向上看。服务端 schema、诊断 World、授权合并（`config.component_count = 2`）、生产客户端与独立测试客户端同步注册，schema hash 因此只在打开该选项时改变。
+
+- **服务端校验**：组件 20 只接受 |值| ≤ 14564（80/360 × 65536 = 14563.56 取整，即参考站立/蹲伏的 ±80°）。参考服务端不夹取俯仰，Break 因为合并是客户端输入的入口而加了这道校验，属于与参考的差异。
+- **客户端发送**：`remote_send_view` 把 `core_app_remote_input_view_pitch` 的弧度换算为 `lround(pitch / 2π × 65536)`，偏航或俯仰任一与 World 中自己槽的值不同就发 BRWD full。trace 在 `view_yaw` 后追加 `view_pitch`。
+- **服务端可观测**：`event=network_client_view slot=… yaw=… pitch=…`，偏航或俯仰非零的槽才输出。
+
+测试：transport 单元测试 `client_view_pitch_merges_within_the_standing_limits`（schema 无组件 20 时 RED）：自己槽写 −14564 合并，14565 被拒且值不变、`client_view_rejected` 增加，别的连接写这个槽不生效；去掉越界检查的变异 RED。两进程回路 `test_core_app_network_remote_client_view` 的 scenario 第 120 帧加 `mouse-move 0 -2`，断言客户端 `view_pitch=3126` 且服务端只有 `slot=0 yaw=4294904776 pitch=3126`（先 RED）；客户端不写组件 20 的变异 RED。独立测试客户端回路 `test_core_app_network_world_client_view` 随 schema 更新后通过。
+
+仍未完成：服务端还没有用视角方向结算开火或视线；趴下、梯子等姿态相关的俯仰限制。

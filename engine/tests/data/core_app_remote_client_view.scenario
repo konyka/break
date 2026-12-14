@@ -2,4 +2,5 @@ core-app-scenario 1
 seed 1
 fixed-dt-ns 16666667
 100 mouse-move 40 0
+120 mouse-move 0 -2
 300 quit
