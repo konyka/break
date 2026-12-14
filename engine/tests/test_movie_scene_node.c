@@ -5,6 +5,7 @@
 
 #include <math.h>
 #include <movie/movie_scene_node.h>
+#include <movie/movie_spline.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -57,8 +58,15 @@ static void go_to_frame(void *u, f32 time) {
 static const char *override_camera(void *u) { return ((Host *)u)->override_name; }
 
 static void node_start(MovieSceneNode *node, Host *h, MovieCameraParams *cam) {
-    MovieSceneNodeHooks hooks = {h,       find_entity, camera_fov,     global_event,
-                                 console, go_to_frame, override_camera, NULL};
+    MovieSceneNodeHooks hooks;
+    memset(&hooks, 0, sizeof(hooks));
+    hooks.user = h;
+    hooks.find_entity = find_entity;
+    hooks.camera_fov = camera_fov;
+    hooks.global_event = global_event;
+    hooks.console = console;
+    hooks.go_to_frame = go_to_frame;
+    hooks.override_camera = override_camera;
     memset(h, 0, sizeof(*h));
     memset(cam, 0, sizeof(*cam));
     movie_scene_node_init(node, &hooks, cam);
@@ -199,9 +207,186 @@ TEST(goto_track_jumps) {
     ASSERT_FLOAT_EQ(h.jump_to, 0.5f, 0.0);
 }
 
+/* ---- the Sequence track (APARAM_SEQUENCE, CAnimSceneNode::ApplySequenceKey) ---- */
+
+typedef struct SubHost {
+    char log[1024];
+    bool playing[4];
+    f32 range_length;
+} SubHost;
+
+static void sub_rec(SubHost *h, const char *s) {
+    strncat(h->log, s, sizeof(h->log) - strlen(h->log) - 1u);
+}
+
+static i32 sub_index(const char *name) {
+    if (strcmp(name, "intro") == 0) return 0;
+    if (strcmp(name, "fight") == 0) return 1;
+    return -1;
+}
+
+static bool sub_find(void *u, const char *name, f32 *out_length) {
+    const i32 i = sub_index(name);
+    if (i < 0) return false;
+    *out_length = ((SubHost *)u)->range_length + (f32)i;
+    return true;
+}
+
+static bool sub_is_playing(void *u, const char *name) {
+    const i32 i = sub_index(name);
+    return i >= 0 && ((SubHost *)u)->playing[i];
+}
+
+static void sub_play(void *u, const char *name, f32 start, f32 end) {
+    SubHost *h = (SubHost *)u;
+    char line[96];
+    const i32 i = sub_index(name);
+    if (i >= 0) h->playing[i] = true;
+    if (isnan(start)) snprintf(line, sizeof(line), "play %s;", name);
+    else snprintf(line, sizeof(line), "play %s %g..%g;", name, (double)start, (double)end);
+    sub_rec(h, line);
+}
+
+static void sub_stop(void *u, const char *name) {
+    SubHost *h = (SubHost *)u;
+    char line[96];
+    const i32 i = sub_index(name);
+    if (i >= 0) h->playing[i] = false;
+    snprintf(line, sizeof(line), "stop %s;", name);
+    sub_rec(h, line);
+}
+
+static void sub_node(MovieSceneNode *node, SubHost *h) {
+    MovieSceneNodeHooks hooks;
+    memset(&hooks, 0, sizeof(hooks));
+    memset(h, 0, sizeof(*h));
+    h->range_length = 2.0f;
+    hooks.user = h;
+    hooks.find_sequence = sub_find;
+    hooks.sequence_is_playing = sub_is_playing;
+    hooks.play_sequence = sub_play;
+    hooks.stop_sequence = sub_stop;
+    movie_scene_node_init(node, &hooks, NULL);
+    node->has_sequence = true;
+}
+
+static MovieKey sequence_key(f32 time, const char *name) {
+    MovieKey key;
+    memset(&key, 0, sizeof(key));
+    key.time = time;
+    snprintf(key.u.sequence.selection, sizeof(key.u.sequence.selection), "%s", name);
+    return key;
+}
+
+/* A new active key stops the previous key's sequence and plays its own
+ * (with the director's sequence as the parent); the key's duration becomes
+ * the sequence's range length. The key is applied again whenever its
+ * sequence is not playing. Before the first key nothing happens: an
+ * inactive key (-1) only stops the previous one. */
+TEST(sequence_track_plays_and_stops_sub_sequences) {
+    static MovieSceneNode node;
+    SubHost h;
+    MovieKey key;
+    sub_node(&node, &h);
+    key = sequence_key(1.0f, "intro");
+    ASSERT_EQ(movie_track_add_key(&node.sequence, &key), 0);
+    key = sequence_key(3.0f, "fight");
+    ASSERT_EQ(movie_track_add_key(&node.sequence, &key), 1);
+    movie_scene_node_animate(&node, 0.5f, false, false);
+    ASSERT_STR_EQ(h.log, "");
+    movie_scene_node_animate(&node, 1.0f, false, false);
+    ASSERT_STR_EQ(h.log, "play intro;");
+    ASSERT_FLOAT_EQ(movie_track_key(&node.sequence, 0)->u.sequence.duration, 2.0f, 0.0);
+    movie_scene_node_animate(&node, 1.5f, false, false);
+    ASSERT_STR_EQ(h.log, "play intro;");
+    /* the sub-sequence ended on its own: the same key plays it again, after
+     * stopping the "previous" key, which is the same one (a no-op stop in
+     * the reference, since it is not playing) */
+    h.playing[0] = false;
+    movie_scene_node_animate(&node, 2.0f, false, false);
+    ASSERT_STR_EQ(h.log, "play intro;stop intro;play intro;");
+    movie_scene_node_animate(&node, 3.5f, false, false);
+    ASSERT_STR_EQ(h.log, "play intro;stop intro;play intro;stop intro;play fight;");
+    ASSERT_FLOAT_EQ(movie_track_key(&node.sequence, 1)->u.sequence.duration, 3.0f, 0.0);
+    /* Reset stops the last key's sequence */
+    movie_scene_node_reset(&node);
+    ASSERT_STR_EQ(h.log, "play intro;stop intro;play intro;stop intro;play fight;stop fight;");
+    ASSERT_EQ(node.last_sequence_key, -1);
+}
+
+/* Override times play the key's own range, with a duration of
+ * max(0, end - start); "do not stop" keeps the previous sequence playing; a
+ * key naming no known sequence is still played by name (the reference logs
+ * that it is not found) and its duration is left as it was. */
+TEST(sequence_keys_override_times_and_do_not_stop) {
+    static MovieSceneNode node;
+    SubHost h;
+    MovieKey key;
+    sub_node(&node, &h);
+    key = sequence_key(0.0f, "intro");
+    key.u.sequence.override_times = true;
+    key.u.sequence.start_time = 0.5f;
+    key.u.sequence.end_time = 1.25f;
+    ASSERT_EQ(movie_track_add_key(&node.sequence, &key), 0);
+    key = sequence_key(1.0f, "fight");
+    key.u.sequence.do_not_stop = true;
+    key.u.sequence.override_times = true;
+    key.u.sequence.start_time = 2.0f;
+    key.u.sequence.end_time = 1.0f;
+    ASSERT_EQ(movie_track_add_key(&node.sequence, &key), 1);
+    key = sequence_key(2.0f, "missing");
+    key.u.sequence.duration = 7.0f;
+    ASSERT_EQ(movie_track_add_key(&node.sequence, &key), 2);
+    movie_scene_node_animate(&node, 0.0f, false, false);
+    ASSERT_STR_EQ(h.log, "play intro 0.5..1.25;");
+    ASSERT_FLOAT_EQ(movie_track_key(&node.sequence, 0)->u.sequence.duration, 0.75f, 0.0);
+    movie_scene_node_animate(&node, 1.0f, false, false);
+    ASSERT_STR_EQ(h.log, "play intro 0.5..1.25;play fight 2..1;");
+    ASSERT_FLOAT_EQ(movie_track_key(&node.sequence, 1)->u.sequence.duration, 0.0f, 0.0);
+    movie_scene_node_animate(&node, 2.0f, false, false);
+    ASSERT_STR_EQ(h.log, "play intro 0.5..1.25;play fight 2..1;stop fight;play missing;");
+    ASSERT_FLOAT_EQ(movie_track_key(&node.sequence, 2)->u.sequence.duration, 7.0f, 0.0);
+    /* resetting skips the whole Animate */
+    movie_scene_node_reset(&node);
+    h.log[0] = '\0';
+    movie_scene_node_animate(&node, 2.0f, true, true);
+    ASSERT_STR_EQ(h.log, "");
+}
+
+/* A key with an empty name only stops the previous sequence. With the
+ * track's LOOP flag the wrap length is the last key's time plus its
+ * duration (GetKeyInfo of the sequence track). */
+TEST(sequence_track_empty_key_and_loop_length) {
+    static MovieSceneNode node;
+    SubHost h;
+    MovieKey key;
+    sub_node(&node, &h);
+    key = sequence_key(0.0f, "intro");
+    ASSERT_EQ(movie_track_add_key(&node.sequence, &key), 0);
+    key = sequence_key(1.0f, "");
+    ASSERT_EQ(movie_track_add_key(&node.sequence, &key), 1);
+    movie_scene_node_animate(&node, 0.0f, false, false);
+    movie_scene_node_animate(&node, 1.0f, false, false);
+    ASSERT_STR_EQ(h.log, "play intro;stop intro;");
+    sub_node(&node, &h);
+    movie_track_set_flags(&node.sequence, MOVIE_TRACK_LOOP);
+    key = sequence_key(0.0f, "intro");
+    key.u.sequence.duration = 2.0f;
+    ASSERT_EQ(movie_track_add_key(&node.sequence, &key), 0);
+    key = sequence_key(1.0f, "fight");
+    key.u.sequence.duration = 2.0f;
+    ASSERT_EQ(movie_track_add_key(&node.sequence, &key), 1);
+    /* the end is 1 + 2 = 3, so time 2.5 is still key 1, 3.5 wraps to key 0 */
+    ASSERT_EQ(movie_track_active_key(&node.sequence, 2.5f, &key), 1);
+    ASSERT_EQ(movie_track_active_key(&node.sequence, 3.5f, &key), 0);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(camera_track_switches_the_movie_camera);
     RUN_TEST(override_camera_wins_over_the_track);
     RUN_TEST(events_and_console_commands);
     RUN_TEST(goto_track_jumps);
+    RUN_TEST(sequence_track_plays_and_stops_sub_sequences);
+    RUN_TEST(sequence_keys_override_times_and_do_not_stop);
+    RUN_TEST(sequence_track_empty_key_and_loop_length);
 TEST_MAIN_END()

@@ -20,6 +20,7 @@ typedef enum MovieKeyKind {
     MOVIE_KEY_EVENT,        /* CEventTrack: IEventKey */
     MOVIE_KEY_CONSOLE,      /* CConsoleTrack: IConsoleKey */
     MOVIE_KEY_SELECT,       /* CSelectTrack: ISelectKey */
+    MOVIE_KEY_SEQUENCE,     /* CSequenceTrack: ISequenceKey */
 } MovieKeyKind;
 
 typedef struct MovieKey {
@@ -38,6 +39,16 @@ typedef struct MovieKey {
             char selection[MOVIE_SELECT_NAME_SIZE];
             f32 duration;
         } select;
+        /* ISequenceKey: the sequence name, its duration, the override range
+         * and bDoNotStop (keep the previous key's sequence playing). */
+        struct {
+            char selection[MOVIE_SELECT_NAME_SIZE];
+            f32 duration;
+            f32 start_time;
+            f32 end_time;
+            bool override_times;
+            bool do_not_stop;
+        } sequence;
     } u;
 } MovieKey;
 

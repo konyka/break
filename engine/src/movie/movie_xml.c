@@ -14,6 +14,7 @@
 #define PARAM_EVENT 4
 #define PARAM_VISIBLE 5
 #define PARAM_CAMERA 6
+#define PARAM_SEQUENCE 13
 #define PARAM_CONSOLE 17
 #define PARAM_FLOAT_1 19
 #define PARAM_SHAKEMULT 27
@@ -29,6 +30,7 @@
 #define TRACK_CONSOLE 13
 #define TRACK_CAMERASHAKE 19
 #define TRACK_DEPTH_OF_FIELD 20
+#define TRACK_SEQUENCE 18
 #define TRACK_GOTO 21
 
 typedef struct Loader {
@@ -248,6 +250,21 @@ static MovieXmlStatus load_key_track(Loader *l, u32 node, MovieTrack *track, Mov
             copy_string(key.u.select.selection, sizeof(key.u.select.selection),
                         attr(l, keys[i], "node"));
             break;
+        case MOVIE_KEY_SEQUENCE: {
+            /* CSequenceTrack::SerializeKey: getAttr(bool) is atoi != 0; the
+             * start and end times are read only with overridetimes */
+            i32 flag = 0;
+            copy_string(key.u.sequence.selection, sizeof(key.u.sequence.selection),
+                        attr(l, keys[i], "node"));
+            key.u.sequence.override_times = attr_int(l, keys[i], "overridetimes", &flag) && flag != 0;
+            flag = 0;
+            key.u.sequence.do_not_stop = attr_int(l, keys[i], "donotstop", &flag) && flag != 0;
+            if (key.u.sequence.override_times) {
+                (void)attr_float(l, keys[i], "starttime", &key.u.sequence.start_time);
+                (void)attr_float(l, keys[i], "endtime", &key.u.sequence.end_time);
+            }
+            break;
+        }
         case MOVIE_KEY_DISCRETE_FLOAT:
             key.u.discrete_value = -1.0f;
             (void)attr_float(l, keys[i], "value", &key.u.discrete_value);
@@ -341,6 +358,10 @@ static MovieXmlStatus load_scene_track(Loader *l, u32 track_node, i32 param, i32
         if (type != TRACK_CONSOLE) break;
         scene->has_console = true;
         return load_key_track(l, track_node, &scene->console, MOVIE_KEY_CONSOLE);
+    case PARAM_SEQUENCE:
+        if (type != TRACK_SEQUENCE) break;
+        scene->has_sequence = true;
+        return load_key_track(l, track_node, &scene->sequence, MOVIE_KEY_SEQUENCE);
     case PARAM_FLOAT_1:
         if (type != TRACK_GOTO) break;
         scene->has_go_to = true;

@@ -12,12 +12,14 @@ void movie_scene_node_init(MovieSceneNode *node, const MovieSceneNodeHooks *hook
     movie_track_init(&node->events, MOVIE_KEY_EVENT);
     movie_track_init(&node->console, MOVIE_KEY_CONSOLE);
     movie_track_init(&node->go_to, MOVIE_KEY_DISCRETE_FLOAT);
+    movie_track_init(&node->sequence, MOVIE_KEY_SEQUENCE);
     if (hooks) node->hooks = *hooks;
     node->camera_params = camera_params;
     node->last_camera_key = -1;
     node->last_event_key = -1;
     node->last_console_key = -1;
     node->last_go_to_key = -1;
+    node->last_sequence_key = -1;
 }
 
 void movie_scene_node_reset(MovieSceneNode *node) {
@@ -28,11 +30,43 @@ void movie_scene_node_reset(MovieSceneNode *node) {
         node->camera_params->fov = 0.0f;
         node->camera_params->just_activated = true;
     }
+    if (node->last_sequence_key >= 0 && node->has_sequence && node->hooks.stop_sequence) {
+        const MovieKey *last = movie_track_key(&node->sequence, (u32)node->last_sequence_key);
+        if (last) node->hooks.stop_sequence(node->hooks.user, last->u.sequence.selection);
+    }
     node->last_camera_key = -1;
     node->last_event_key = -1;
     node->last_console_key = -1;
     node->last_go_to_key = -1;
+    node->last_sequence_key = -1;
     node->current_camera_entity = 0u;
+}
+
+/* ApplySequenceKey */
+static void apply_sequence(MovieSceneNode *node, i32 prev, i32 curr, MovieKey *key) {
+    if (!key->u.sequence.do_not_stop && prev >= 0 && node->hooks.stop_sequence) {
+        const MovieKey *previous = movie_track_key(&node->sequence, (u32)prev);
+        if (previous) node->hooks.stop_sequence(node->hooks.user, previous->u.sequence.selection);
+    }
+    if (curr >= 0 && key->u.sequence.selection[0]) {
+        f32 length = 0.0f;
+        f32 start = NAN, end = NAN;
+        if (node->hooks.find_sequence &&
+            node->hooks.find_sequence(node->hooks.user, key->u.sequence.selection, &length)) {
+            if (key->u.sequence.override_times) {
+                const f32 d = key->u.sequence.end_time - key->u.sequence.start_time;
+                key->u.sequence.duration = d > 0.0f ? d : 0.0f;
+                start = key->u.sequence.start_time;
+                end = key->u.sequence.end_time;
+            } else {
+                key->u.sequence.duration = length;
+            }
+            (void)movie_track_set_key(&node->sequence, (u32)curr, key);
+        }
+        if (node->hooks.play_sequence) {
+            node->hooks.play_sequence(node->hooks.user, key->u.sequence.selection, start, end);
+        }
+    }
 }
 
 /* ApplyCameraKey */
@@ -99,6 +133,17 @@ void movie_scene_node_animate(MovieSceneNode *node, f32 time, bool single_frame,
             node->hooks.go_to_frame(node->hooks.user, key.u.discrete_value);
         }
         node->last_go_to_key = index;
+    }
+    if (node->has_sequence) {
+        const i32 index = movie_track_active_key(&node->sequence, time, &key);
+        const bool playing =
+            index >= 0 && node->hooks.sequence_is_playing &&
+            node->hooks.sequence_is_playing(node->hooks.user, key.u.sequence.selection);
+        if (index != node->last_sequence_key || !playing) {
+            if (index < 0) memset(&key, 0, sizeof(key));
+            apply_sequence(node, node->last_sequence_key, index, &key);
+        }
+        node->last_sequence_key = index;
     }
     node->time = time;
 }

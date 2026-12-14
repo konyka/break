@@ -33,6 +33,16 @@ typedef struct MovieSceneNodeHooks {
     /* When set, camera_fov gets this instead of user (the sequence's camera
      * nodes, see movie_camera_node_set_fov). */
     void *camera_fov_user;
+    /* The Sequence track's movie system calls. find_sequence: FindSequence,
+     * giving its time range length; sequence_is_playing: IsPlaying (false for
+     * an unknown name); play_sequence: PlaySequence(name, this node's
+     * sequence as the parent, bResetFx, tracked) with start/end NAN for the
+     * sequence's own range (the reference -FLT_MAX); stop_sequence:
+     * StopSequence(name). */
+    bool (*find_sequence)(void *user, const char *name, f32 *out_range_length);
+    bool (*sequence_is_playing)(void *user, const char *name);
+    void (*play_sequence)(void *user, const char *name, f32 start_time, f32 end_time);
+    void (*stop_sequence)(void *user, const char *name);
 } MovieSceneNodeHooks;
 
 typedef struct MovieSceneNode {
@@ -40,13 +50,15 @@ typedef struct MovieSceneNode {
     MovieTrack events;  /* MOVIE_KEY_EVENT */
     MovieTrack console; /* MOVIE_KEY_CONSOLE */
     MovieTrack go_to;   /* MOVIE_KEY_DISCRETE_FLOAT */
-    bool has_camera, has_events, has_console, has_go_to;
+    MovieTrack sequence; /* MOVIE_KEY_SEQUENCE */
+    bool has_camera, has_events, has_console, has_go_to, has_sequence;
     MovieSceneNodeHooks hooks;
     MovieCameraParams *camera_params; /* the movie system's, shared */
     i32 last_camera_key;
     i32 last_event_key;
     i32 last_console_key;
     i32 last_go_to_key;
+    i32 last_sequence_key;
     u32 current_camera_entity;
     f32 time;
 } MovieSceneNode;
@@ -54,7 +66,8 @@ typedef struct MovieSceneNode {
 void movie_scene_node_init(MovieSceneNode *node, const MovieSceneNodeHooks *hooks,
                            MovieCameraParams *camera_params);
 /* CAnimSceneNode::Reset for these tracks: clears the movie camera when it is
- * still this node's camera and resets the last keys. */
+ * still this node's camera, stops the last Sequence key's sequence and
+ * resets the last keys. */
 void movie_scene_node_reset(MovieSceneNode *node);
 /* CAnimSceneNode::Animate: nothing while resetting. The camera follows the
  * override camera when one names an entity (applied when it is not already
@@ -62,5 +75,9 @@ void movie_scene_node_reset(MovieSceneNode *node);
  * Events and console commands fire when their active key changes to a key;
  * a console key on a single frame fires only exactly on its time. Goto jumps
  * when its active key changes to one with a value >= 0, except on a single
- * frame. */
+ * frame. The Sequence track applies its active key when the key changed or
+ * its sequence is not playing (ApplySequenceKey, on single frames too): the
+ * previous key's sequence is stopped unless the new key says do not stop,
+ * and the new key's sequence is played, over its override range when set;
+ * a known sequence sets the key's duration. */
 void movie_scene_node_animate(MovieSceneNode *node, f32 time, bool single_frame, bool resetting);

@@ -340,6 +340,45 @@ TEST(camera_dof_and_focus_tracks_load) {
     }
 }
 
+/* The director's Sequence track (ParamId 13, Type 18): each key's node
+ * name, overridetimes with starttime/endtime (0 when absent; ignored and 0
+ * without overridetimes) and donotstop. */
+TEST(director_sequence_track_loads) {
+    static MovieXmlSequence loaded;
+    static const char text[] =
+        "<Sequence EndTime=\"4\"><Nodes><Node Type=\"2\" Name=\"Director\">"
+        "<Track ParamId=\"13\" Type=\"18\">"
+        "<Key time=\"0.5\" node=\"intro\"/>"
+        "<Key time=\"1\" node=\"fight\" overridetimes=\"1\" starttime=\"0.25\" endtime=\"2\""
+        " donotstop=\"1\"/>"
+        "<Key time=\"2\" node=\"end\" starttime=\"3\" endtime=\"4\"/>"
+        "<Key time=\"3\" node=\"half\" overridetimes=\"1\" endtime=\"1.5\"/>"
+        "</Track></Node></Nodes></Sequence>";
+    const MovieKey *k;
+    BreakXmlDocument *doc = parse(text);
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, NULL, &loaded), MOVIE_XML_OK);
+    break_xml_destroy(doc);
+    ASSERT_TRUE(loaded.scenes[0].has_sequence);
+    ASSERT_EQ(movie_track_key_count(&loaded.scenes[0].sequence), 4u);
+    k = movie_track_key(&loaded.scenes[0].sequence, 0u);
+    ASSERT_STR_EQ(k->u.sequence.selection, "intro");
+    ASSERT_FALSE(k->u.sequence.override_times);
+    ASSERT_FALSE(k->u.sequence.do_not_stop);
+    k = movie_track_key(&loaded.scenes[0].sequence, 1u);
+    ASSERT_TRUE(k->u.sequence.override_times);
+    ASSERT_TRUE(k->u.sequence.do_not_stop);
+    ASSERT_FLOAT_EQ(k->u.sequence.start_time, 0.25f, 0.0);
+    ASSERT_FLOAT_EQ(k->u.sequence.end_time, 2.0f, 0.0);
+    k = movie_track_key(&loaded.scenes[0].sequence, 2u);
+    ASSERT_FALSE(k->u.sequence.override_times);
+    ASSERT_FLOAT_EQ(k->u.sequence.start_time, 0.0f, 0.0);
+    ASSERT_FLOAT_EQ(k->u.sequence.end_time, 0.0f, 0.0);
+    k = movie_track_key(&loaded.scenes[0].sequence, 3u);
+    ASSERT_FLOAT_EQ(k->u.sequence.start_time, 0.0f, 0.0);
+    ASSERT_FLOAT_EQ(k->u.sequence.end_time, 1.5f, 0.0);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(a_reference_layout_sequence_loads_and_plays);
     RUN_TEST(unported_and_malformed_input_is_reported);
@@ -347,4 +386,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(entity_node_reads_its_starting_transform);
     RUN_TEST(camera_shake_track_and_attributes_load);
     RUN_TEST(camera_dof_and_focus_tracks_load);
+    RUN_TEST(director_sequence_track_loads);
 TEST_MAIN_END()

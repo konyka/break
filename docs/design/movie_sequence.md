@@ -301,10 +301,24 @@ core_app 的投影仍是自己的（FOV 默认 1 弧度、近 0.1、远 200，�
 
 `engine/src/movie/movie_view_shake_node.{h,c}` 移植参考 `CFlowNode_CameraViewShake` 与 `CFlowNode_CameraViewShakeEx`（`FlowCameraNodes.cpp`）的 `ProcessEvent`：
 - 输入端口与默认值照 `GetConfiguration`：ViewShake 为时长 1、频率 10、随机 0.1、RangeMax 30；ViewShakeEx 为角度 (0.7, 0.7, 0.7)°、位移 0.01、频率 12、随机 1、淡出 3、预设 0。
-- 激活时：节点实体必须是本地玩家（`InputEntityIsLocalPlayer`）。ViewShakeEx 的 Stop 端口对节点的视图调用 `StopShake(24)`。其余情况只有 Trigger 或 Frequency 端口激活时才动作；只有 Frequency 激活时是 `bUpdateOnly`（只改频率）。视图取第一人称（客户端角色的视图，按 Restrict 端口要求在载具内或不在载具内）或当前活动视图，且必须就是活动视图。角度由度换为弧度，频率端口取倒数作为周期（0 原样传入，由视图下限 0.00001 处理），角度与位移乘以 `clamp((RangeMax − Distance) / (RangeMax − RangeMin), 0, 1)`，id 为 `FLOWGRAPH_SHAKE_ID` 24，翻转开。ViewShake 走 `SetViewShake`（淡出为时长，其余为 0），ViewShakeEx 走 `SetViewShakeEx`（持续、淡入、淡出，持续 −1 为常驻）。
+- 激活时：节点实体必须是本地控制对象（`InputEntityIsLocalPlayer`）。ViewShakeEx 的 Stop 端口对节点的视图调用 `StopShake(24)`。其余情况只有 Trigger 或 Frequency 端口激活时才动作；只有 Frequency 激活时是 `bUpdateOnly`（只改频率）。视图取第一人称（客户端角色的视图，按 Restrict 端口要求在载具内或不在载具内）或当前活动视图，且必须就是活动视图。角度由度换为弧度，频率端口取倒数作为周期（0 原样传入，由视图下限 0.00001 处理），角度与位移乘以 `clamp((RangeMax − Distance) / (RangeMax − RangeMin), 0, 1)`，id 为 `FLOWGRAPH_SHAKE_ID` 24，翻转开。ViewShake 走 `SetViewShake`（淡出为时长，其余为 0），ViewShakeEx 走 `SetViewShakeEx`（持续、淡入、淡出，持续 −1 为常驻）。
 - ViewShakeEx 的预设 1–4（DistantExplosion、CloseExplosion、SmallTremor、SmallTremor2）替换全部参数端口（含 Restrict 与 View，均为默认值），越界的预设值使用端口。
-- 节点向宿主询问的部分（本地玩家、客户端角色、所乘载具、玩家视图、活动视图）由 `MovieViewShakeNodeHost` 给出。Break 的流图（`break_flow`）目前没有相机类节点，所以本步只提供节点逻辑，没有注册到流图运行时。
+- 节点向宿主询问的部分（本地控制对象、客户端角色、所乘载具、控制对象的视图、活动视图）由 `MovieViewShakeNodeHost` 给出。Break 的流图（`break_flow`）目前没有相机类节点，所以本步只提供节点逻辑，没有注册到流图运行时。
 
-测试 `test_movie_view` 新增 4 项，共 30/30（先因类型不存在编译失败为 RED）：两种节点的端口默认值；Trigger 的角度换算、频率取倒数、距离衰减的三种情况、`ground_only`、只改频率、频率 0；本地玩家、活动视图、第一人称与当前视图、无客户端角色、两种载具限制、无玩家视图；ViewShakeEx 的持续 / 淡入 / 淡出、常驻、Stop、预设 2、3、4 与越界预设。变异 16 项全部判红，其中“预设上界去掉”首轮未被抓到，补了越界预设循环后判红。ASan+UBSan 30/30。
+测试 `test_movie_view` 新增 4 项，共 30/30（先因类型不存在编译失败为 RED）：两种节点的端口默认值；Trigger 的角度换算、频率取倒数、距离衰减的三种情况、`ground_only`、只改频率、频率 0；本地控制对象、活动视图、第一人称与当前视图、无客户端角色、两种载具限制、无控制对象的视图；ViewShakeEx 的持续 / 淡入 / 淡出、常驻、Stop、预设 2、3、4 与越界预设。变异 16 项全部判红，其中“预设上界去掉”首轮未被抓到，补了越界预设循环后判红。ASan+UBSan 30/30。
+
+## 23. 第二十二步：导演节点的 Sequence 轨道（2026-12-15 交付，未接入 core_app）
+
+参考 `CAnimSceneNode` 的 Sequence 轨道（`APARAM_SEQUENCE` 13，`CSequenceTrack`，类型 `ATRACK_SEQUENCE` 18）在导演节点里播放子序列：
+- 键 `ISequenceKey`（`AnimKey.h`）：序列名、时长、覆盖起止时间、`bDoNotStop`。XML 照 `CSequenceTrack::SerializeKey` 读 `node`、`overridetimes`、`donotstop`（`getAttr(bool)` 为 `atoi != 0`），只有 `overridetimes` 为真时才读 `starttime` / `endtime`（缺省 0），否则两者为 0。轨道的键时长（`GetKeyInfo`）参与 LOOP / CYCLE 的回绕长度。
+- `Animate`：当前有效键变化，或该键的序列没有在播放时，调用 `ApplySequenceKey`（参考把“单帧只认恰好的键”的判断注释掉了，所以单帧也执行）：键不带 `bDoNotStop` 时先停止上一个键的序列；有效键且名字非空时，找到序列就把键的时长设为序列时间范围长度（覆盖时为 `max(0, end − start)`，并用覆盖起止时间播放）并写回键，然后以导演所在序列为父序列、`bResetFx` 与 tracked 都为真调用 `PlaySequence`；找不到的名字仍按名字调用（参考里由 `PlaySequence` 记录“未找到”）。键没变但子序列已自己结束时，“上一个键”就是同一个键，所以会先停止再重新播放（停止一个未在播放的序列在参考中没有效果）。
+- `Reset`：上一个键有效时停止它的序列，然后清除所有上一个键。
+- Break 由节点钩子 `find_sequence`、`sequence_is_playing`、`play_sequence`、`stop_sequence` 访问电影系统。编辑器模式下按导演时间直接驱动子序列的分支（`IsEditorMode`）不移植。
+
+测试（先因字段不存在编译失败或加载失败为 RED）：`test_movie_scene_node` 7/7（播放与停止顺序、子序列结束后重播、时长写回、复位停止；覆盖时间、负区间时长为 0、不停止上一个、未知名字不改时长、复位期间不执行；空名键只停止上一个、LOOP 回绕长度含时长）；`test_movie_xml` 7/7（四种键的属性读取）。变异 14 项全部判红，其中“空名也播放”“回绕长度不含时长”首轮未被抓到，补了 `sequence_track_empty_key_and_loop_length` 后判红；“子序列结束不重播”首轮变异文本不能编译，重写后判红。ASan+UBSan 下相关测试全部通过。
+
+尚未接入：core_app 的 `--movie` 只加载一个 `<Sequence>`，没有按名字查找的序列库（参考 `CMovieSystem::Serialize` 的 `SequenceData`），所以子序列与父序列的过场标志合并（`GetCutSceneFlags` 的 `m_pParentSequence` 分支）以及多序列同时播放时的过场计数还没有可运行的路径，留待加载多序列之后。
+
+同时修正上一步文档中的用词以满足仓库命名契约（`test_repo_naming_contract` 禁止的词），上一步的提交 `7fda5ac3` 在推送时没有跑该契约。
 
 每一步交付时在本文档追加实际的测试与变异结果。

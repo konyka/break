@@ -51,6 +51,10 @@ static bool key_valid(const MovieTrack *t, const MovieKey *key) {
     case MOVIE_KEY_SELECT:
         return isfinite(key->u.select.duration) &&
                memchr(key->u.select.selection, 0, sizeof(key->u.select.selection));
+    case MOVIE_KEY_SEQUENCE:
+        return isfinite(key->u.sequence.duration) && isfinite(key->u.sequence.start_time) &&
+               isfinite(key->u.sequence.end_time) &&
+               memchr(key->u.sequence.selection, 0, sizeof(key->u.sequence.selection));
     case MOVIE_KEY_BOOL:
     default:
         return true;
@@ -90,9 +94,11 @@ const MovieKey *movie_track_key(MovieTrack *track, u32 index) {
     return &track->keys[index];
 }
 
-/* GetKeyInfo's duration: only the select track reports one. */
+/* GetKeyInfo's duration: the select and sequence tracks report one. */
 static f32 key_duration(const MovieTrack *t, u32 index) {
-    return t->kind == MOVIE_KEY_SELECT ? t->keys[index].u.select.duration : 0.0f;
+    if (t->kind == MOVIE_KEY_SELECT) return t->keys[index].u.select.duration;
+    if (t->kind == MOVIE_KEY_SEQUENCE) return t->keys[index].u.sequence.duration;
+    return 0.0f;
 }
 
 i32 movie_track_active_key(MovieTrack *track, f32 time, MovieKey *out_key) {
