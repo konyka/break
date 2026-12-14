@@ -10146,6 +10146,14 @@ endif()
     add_test(NAME test_font_cache_myui COMMAND test_font_cache_myui)
     set_tests_properties(test_font_cache_myui PROPERTIES LABELS "headless;ui")
 
+    add_executable(test_font_raster tests/test_font_raster.c src/ui/font_raster.c
+        src/ui/font_cache_myui.c src/ui/font_cache.c src/ui/font_draw.c src/ui/font_layout.c)
+    target_include_directories(test_font_raster PRIVATE ${TEST_INCLUDE_DIRS}
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/myui)
+    target_link_libraries(test_font_raster PRIVATE myui_core m Threads::Threads)
+    add_test(NAME test_font_raster COMMAND test_font_raster)
+    set_tests_properties(test_font_raster PROPERTIES LABELS "headless;ui")
+
     add_executable(test_movie_spline tests/test_movie_spline.c src/movie/movie_spline.c)
     target_include_directories(test_movie_spline PRIVATE ${TEST_INCLUDE_DIRS})
     target_link_libraries(test_movie_spline PRIVATE m)
