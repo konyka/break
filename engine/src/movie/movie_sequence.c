@@ -78,9 +78,16 @@ static MovieEntityNodeTracks *node_entity_tracks(MovieNodeRef *ref) {
     return NULL;
 }
 
+/* Activate: each node's Activate(true); only the director node does
+ * anything there. */
 void movie_sequence_activate(MovieSequence *sequence) {
     if (!sequence || sequence->active) return;
     sequence->active = true;
+    for (u32 i = 0u; i < sequence->node_count; ++i) {
+        if (sequence->nodes[i].kind == MOVIE_NODE_SCENE) {
+            movie_scene_node_activate((MovieSceneNode *)sequence->nodes[i].node);
+        }
+    }
 }
 
 void movie_sequence_deactivate(MovieSequence *sequence) {

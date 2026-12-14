@@ -65,6 +65,10 @@ typedef struct MovieSceneNode {
 
 void movie_scene_node_init(MovieSceneNode *node, const MovieSceneNodeHooks *hooks,
                            MovieCameraParams *camera_params);
+/* CAnimSceneNode::Activate(true): every Sequence key whose sequence is
+ * known gets that sequence's range length as its duration (the override
+ * range's, max(0, end - start), when it overrides the times). */
+void movie_scene_node_activate(MovieSceneNode *node);
 /* CAnimSceneNode::Reset for these tracks: clears the movie camera when it is
  * still this node's camera, stops the last Sequence key's sequence and
  * resets the last keys. */

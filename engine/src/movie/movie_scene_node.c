@@ -42,6 +42,31 @@ void movie_scene_node_reset(MovieSceneNode *node) {
     node->current_camera_entity = 0u;
 }
 
+/* The key's duration from its sequence, as Activate and ApplySequenceKey
+ * set it; false when the sequence is not known. */
+static bool key_duration_from_sequence(MovieSceneNode *node, MovieKey *key) {
+    f32 length = 0.0f;
+    if (!node->hooks.find_sequence ||
+        !node->hooks.find_sequence(node->hooks.user, key->u.sequence.selection, &length)) {
+        return false;
+    }
+    if (key->u.sequence.override_times) {
+        const f32 d = key->u.sequence.end_time - key->u.sequence.start_time;
+        key->u.sequence.duration = d > 0.0f ? d : 0.0f;
+    } else {
+        key->u.sequence.duration = length;
+    }
+    return true;
+}
+
+void movie_scene_node_activate(MovieSceneNode *node) {
+    if (!node || !node->has_sequence) return;
+    for (u32 i = 0u; i < movie_track_key_count(&node->sequence); ++i) {
+        MovieKey key = *movie_track_key(&node->sequence, i);
+        if (key_duration_from_sequence(node, &key)) (void)movie_track_set_key(&node->sequence, i, &key);
+    }
+}
+
 /* ApplySequenceKey */
 static void apply_sequence(MovieSceneNode *node, i32 prev, i32 curr, MovieKey *key) {
     if (!key->u.sequence.do_not_stop && prev >= 0 && node->hooks.stop_sequence) {
@@ -49,17 +74,11 @@ static void apply_sequence(MovieSceneNode *node, i32 prev, i32 curr, MovieKey *k
         if (previous) node->hooks.stop_sequence(node->hooks.user, previous->u.sequence.selection);
     }
     if (curr >= 0 && key->u.sequence.selection[0]) {
-        f32 length = 0.0f;
         f32 start = NAN, end = NAN;
-        if (node->hooks.find_sequence &&
-            node->hooks.find_sequence(node->hooks.user, key->u.sequence.selection, &length)) {
+        if (key_duration_from_sequence(node, key)) {
             if (key->u.sequence.override_times) {
-                const f32 d = key->u.sequence.end_time - key->u.sequence.start_time;
-                key->u.sequence.duration = d > 0.0f ? d : 0.0f;
                 start = key->u.sequence.start_time;
                 end = key->u.sequence.end_time;
-            } else {
-                key->u.sequence.duration = length;
             }
             (void)movie_track_set_key(&node->sequence, (u32)curr, key);
         }

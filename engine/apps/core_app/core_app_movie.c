@@ -6,13 +6,27 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* What a node's hooks get as user: the movie and the node's place in the
+ * library. */
+typedef struct NodeContext {
+    struct CoreAppMovie *movie;
+    u32 sequence; /* library position */
+    u32 node;
+} NodeContext;
+
 struct CoreAppMovie {
-    MovieXmlSequence loaded;
-    /* The playback hooks look the sequence up through these, so they live
-     * as long as the movie. */
-    MovieSequence *sequence_list[1];
-    MovieSequenceSet sequence_set;
-    Vec3 last_position[3];
+    MovieXmlLibrary *library;
+    NodeContext contexts[MOVIE_XML_LIBRARY_MAX][MOVIE_XML_MAX_NODES];
+    /* Per sequence (library position): the parent sequence id while it
+     * plays as a cut scene under one (SetParentSequence), whether it was
+     * animated during this update, and per actor node whether it has been
+     * reported since the sequence started and what it last reported. */
+    u32 parent[MOVIE_XML_LIBRARY_MAX];
+    bool animated[MOVIE_XML_LIBRARY_MAX];
+    bool reported[MOVIE_XML_LIBRARY_MAX][MOVIE_XML_MAX_NODES];
+    MovieVec3 last_position[MOVIE_XML_LIBRARY_MAX][MOVIE_XML_MAX_NODES];
+    /* The parent PlaySequence was called with, for the START event. */
+    u32 pending_parent;
     MoviePlayback playback;
     MovieCameraParams camera;
     CoreAppMovieStats stats;
@@ -22,15 +36,23 @@ struct CoreAppMovie {
     Vec3 follow_eye;
     Vec3 follow_target;
     u32 last_camera_entity;
-    bool in_cut_scene;
+    /* The cut-scene flags BeginCutScene set and EndCutScene cleared (the
+     * reference sets and clears CVars, so these are not counted). */
+    i32 cut_scene_flags;
     /* The system noise generator the camera Shake tracks read, and the
      * frame start time (seconds of fixed steps played). */
     MovieNoise noise;
     f64 clock;
 };
 
-/* The entity the follow view links to; sequence nodes are index + 1. */
+/* The entity the follow view links to; sequence nodes are
+ * position * MOVIE_XML_MAX_NODES + index + 1. */
 #define CORE_APP_MOVIE_FOLLOW_ENTITY UINT32_MAX
+
+#define CUT_SCENE_MASK                                                                        \
+    (MOVIE_SEQUENCE_NO_HUD | MOVIE_SEQUENCE_NO_CONTROLLED_ACTOR | MOVIE_SEQUENCE_NO_PHYSICS |   \
+     MOVIE_SEQUENCE_NO_AI | MOVIE_SEQUENCE_IS_16TO9 | MOVIE_SEQUENCE_NO_WORLD_SOUNDS |          \
+     MOVIE_SEQUENCE_NO_ABORT | MOVIE_SEQUENCE_NO_TRIGGERS)
 
 static CoreAppMovieActor actor_for(const char *name) {
     if (strcmp(name, "User") == 0) return CORE_APP_MOVIE_ACTOR_USER;
@@ -38,18 +60,18 @@ static CoreAppMovieActor actor_for(const char *name) {
     return CORE_APP_MOVIE_ACTOR_NONE;
 }
 
-/* The actor's index in the xml block, or MOVIE_XML_MAX_NODES. */
-static u32 actor_node(const CoreAppMovie *movie, CoreAppMovieActor actor) {
-    for (u32 i = 0u; i < movie->loaded.sequence.node_count; ++i) {
-        if (movie->loaded.kinds[i] != MOVIE_NODE_ENTITY) continue;
-        if (actor_for(movie->loaded.node_names[i]) == actor) return i;
-    }
-    return MOVIE_XML_MAX_NODES;
+static MovieXmlSequence *seq_at(const CoreAppMovie *movie, u32 position) {
+    return movie_xml_library_at(movie->library, position);
 }
 
-/* The node's own pos is updated by the entity node; this runs while the
- * movie camera is set: it remembers which camera is current so the view can
- * follow it. */
+static u32 seq_position(const CoreAppMovie *movie, u32 id) {
+    for (u32 i = 0u; i < movie_xml_library_count(movie->library); ++i) {
+        if (seq_at(movie, i)->sequence.id == id) return i;
+    }
+    return MOVIE_XML_LIBRARY_MAX;
+}
+
+/* The node's own transform: the entity it moves keeps what the node set. */
 static void movie_set_position(void *user, MovieVec3 position) {
     (void)user;
     (void)position;
@@ -57,12 +79,11 @@ static void movie_set_position(void *user, MovieVec3 position) {
 
 static void movie_get_transform(void *user, MovieVec3 *position, MovieQuat *rotation,
                                 MovieVec3 *scale) {
-    CoreAppMovie *movie = (CoreAppMovie *)user;
-    const u32 i = actor_node(movie, CORE_APP_MOVIE_ACTOR_USER);
-    if (i >= MOVIE_XML_MAX_NODES) return;
-    *position = movie->loaded.entities[i].pos;
-    *rotation = movie->loaded.entities[i].rotate;
-    *scale = movie->loaded.entities[i].scale;
+    const NodeContext *c = (const NodeContext *)user;
+    const MovieEntityNode *node = &seq_at(c->movie, c->sequence)->entities[c->node];
+    *position = node->pos;
+    *rotation = node->rotate;
+    *scale = node->scale;
 }
 
 /* SetPostEffectParam for the depth of field parameters. */
@@ -76,38 +97,191 @@ static void movie_post_effect(void *user, const char *name, f32 value) {
 
 static void movie_event(void *user, const MovieKey *key) {
     (void)key;
-    ((CoreAppMovie *)user)->stats.events++;
+    ((NodeContext *)user)->movie->stats.events++;
 }
 
-/* FindEntityByName over the sequence's own nodes: a node's entity id is its
- * index + 1, 0 when no node has that name. */
-static u32 movie_find_entity(void *user, const char *name) {
-    const CoreAppMovie *movie = (const CoreAppMovie *)user;
+/* FindEntityByName over the library's nodes: the first node with that name
+ * in library order is the entity, its id position * MOVIE_XML_MAX_NODES +
+ * index + 1; 0 when no node has that name. */
+static u32 find_entity_id(const CoreAppMovie *movie, const char *name) {
     if (!name || !name[0]) return 0u;
-    for (u32 i = 0u; i < MOVIE_XML_MAX_NODES; ++i) {
-        if (strcmp(movie->loaded.node_names[i], name) == 0) return i + 1u;
+    for (u32 s = 0u; s < movie_xml_library_count(movie->library); ++s) {
+        const MovieXmlSequence *seq = seq_at(movie, s);
+        for (u32 i = 0u; i < seq->sequence.node_count; ++i) {
+            if (strcmp(seq->node_names[i], name) == 0) return s * MOVIE_XML_MAX_NODES + i + 1u;
+        }
     }
     return 0u;
 }
 
+static u32 movie_find_entity(void *user, const char *name) {
+    return find_entity_id((const CoreAppMovie *)user, name);
+}
+
+static u32 scene_find_entity(void *user, const char *name) {
+    return find_entity_id(((const NodeContext *)user)->movie, name);
+}
+
 static void movie_global_event(void *user, const char *name) {
     (void)name;
-    ((CoreAppMovie *)user)->stats.events++;
+    ((NodeContext *)user)->movie->stats.events++;
 }
 
 static void movie_console(void *user, const char *command) {
     (void)command;
-    ((CoreAppMovie *)user)->stats.console++;
+    ((NodeContext *)user)->movie->stats.console++;
 }
 
-/* Each actor node keeps its own last position so the playback result can
- * report which ones moved. */
+/* The Sequence track's FindSequence / IsPlaying / PlaySequence /
+ * StopSequence over the library. */
+static bool scene_find_sequence(void *user, const char *name, f32 *out_length) {
+    const MovieXmlSequence *seq =
+        movie_xml_library_find(((NodeContext *)user)->movie->library, name);
+    if (!seq) return false;
+    *out_length = seq->sequence.range_end - seq->sequence.range_start;
+    return true;
+}
+
+static bool scene_sequence_is_playing(void *user, const char *name) {
+    CoreAppMovie *movie = ((NodeContext *)user)->movie;
+    const MovieXmlSequence *seq = movie_xml_library_find(movie->library, name);
+    return seq && movie_playback_is_playing(&movie->playback, seq->sequence.id);
+}
+
+static void scene_play_sequence(void *user, const char *name, f32 start, f32 end) {
+    const NodeContext *c = (const NodeContext *)user;
+    CoreAppMovie *movie = c->movie;
+    const MovieXmlSequence *seq = movie_xml_library_find(movie->library, name);
+    MovieSequenceDesc desc;
+    if (!seq) return; /* the reference logs "not found" */
+    desc = movie_sequence_desc(&seq->sequence);
+    movie->pending_parent = seq_at(movie, c->sequence)->sequence.id;
+    (void)movie_playback_play(&movie->playback, &desc, true, start, end);
+    movie->pending_parent = 0u;
+}
+
+static void scene_stop_sequence(void *user, const char *name) {
+    CoreAppMovie *movie = ((NodeContext *)user)->movie;
+    const MovieXmlSequence *seq = movie_xml_library_find(movie->library, name);
+    if (seq) (void)movie_playback_stop(&movie->playback, seq->sequence.id);
+}
+
+/* CAnimSequence::GetCutSceneFlags(localFlags): the sequence's cut-scene
+ * bits, with its parent's added, or (local) with the parent's removed. */
+static i32 sequence_cut_scene_flags(const CoreAppMovie *movie, u32 position, bool local) {
+    const i32 own = seq_at(movie, position)->sequence.flags & CUT_SCENE_MASK;
+    const u32 parent = movie->parent[position] ? seq_position(movie, movie->parent[position])
+                                               : MOVIE_XML_LIBRARY_MAX;
+    if (parent >= MOVIE_XML_LIBRARY_MAX) return own;
+    {
+        const i32 inherited = sequence_cut_scene_flags(movie, parent, false);
+        return local ? own & ~inherited : own | inherited;
+    }
+}
+
+/* CMovieSystem::SetCameraParams hands the movie camera to the view system
+ * (SetActiveCamera) whenever a node sets it; the bridge runs after each
+ * call into the playback and before EndCutScene. */
+static void sync_camera(CoreAppMovie *movie) {
+    if (movie->camera.camera_entity != 0u || movie->last_camera_entity != 0u) {
+        movie_view_system_set_active_camera(&movie->views, movie->camera.camera_entity,
+                                            movie->camera.fov, movie->camera.just_activated);
+    }
+    movie->last_camera_entity = movie->camera.camera_entity;
+}
+
+static void playback_animate(void *user, u32 id, const MovieAnimContext *context) {
+    CoreAppMovie *movie = (CoreAppMovie *)user;
+    const u32 position = seq_position(movie, id);
+    if (position >= MOVIE_XML_LIBRARY_MAX) return;
+    movie->animated[position] = true;
+    movie_sequence_animate(&seq_at(movie, position)->sequence, context);
+}
+
+static void playback_activate(void *user, u32 id) {
+    CoreAppMovie *movie = (CoreAppMovie *)user;
+    const u32 position = seq_position(movie, id);
+    if (position >= MOVIE_XML_LIBRARY_MAX) return;
+    memset(movie->reported[position], 0, sizeof(movie->reported[position]));
+    movie_sequence_activate(&seq_at(movie, position)->sequence);
+}
+
+static void playback_deactivate(void *user, u32 id) {
+    CoreAppMovie *movie = (CoreAppMovie *)user;
+    const u32 position = seq_position(movie, id);
+    if (position < MOVIE_XML_LIBRARY_MAX) {
+        movie_sequence_deactivate(&seq_at(movie, position)->sequence);
+    }
+}
+
+/* PlaySequence sets the parent and calls BeginCutScene(GetCutSceneFlags())
+ * for a CUT_SCENE sequence; InternalStopSequence calls
+ * EndCutScene(GetCutSceneFlags(true)) after the deactivate, then clears the
+ * parent. BeginCutScene sets the flags' effects, EndCutScene clears them. */
+static void playback_event(void *user, u32 id, MovieEvent event) {
+    CoreAppMovie *movie = (CoreAppMovie *)user;
+    const u32 position = seq_position(movie, id);
+    if (position >= MOVIE_XML_LIBRARY_MAX) return;
+    if (!(seq_at(movie, position)->sequence.flags & MOVIE_SEQUENCE_CUT_SCENE)) return;
+    if (event == MOVIE_EVENT_START) {
+        movie->parent[position] = movie->pending_parent;
+        movie->cut_scene_flags |= sequence_cut_scene_flags(movie, position, false);
+        movie_view_system_begin_cut_scene(&movie->views);
+    } else {
+        sync_camera(movie);
+        movie->cut_scene_flags &= ~sequence_cut_scene_flags(movie, position, true);
+        movie_view_system_end_cut_scene(&movie->views);
+        movie->parent[position] = 0u;
+    }
+}
+
+/* Hooks every node of the library: entity and scene nodes get their
+ * NodeContext; camera nodes look their entity up across the library (a
+ * name in a later sequence is not known while an earlier one loads). */
+static void wire_nodes(CoreAppMovie *movie) {
+    for (u32 s = 0u; s < movie_xml_library_count(movie->library); ++s) {
+        MovieXmlSequence *seq = seq_at(movie, s);
+        for (u32 i = 0u; i < seq->sequence.node_count; ++i) {
+            NodeContext *c = &movie->contexts[s][i];
+            c->movie = movie;
+            c->sequence = s;
+            c->node = i;
+            if (seq->kinds[i] == MOVIE_NODE_ENTITY) {
+                MovieEntityNodeHooks *h = &seq->entities[i].hooks;
+                memset(h, 0, sizeof(*h));
+                h->user = c;
+                h->set_position = movie_set_position;
+                h->get_transform = movie_get_transform;
+                h->event = movie_event;
+            } else if (seq->kinds[i] == MOVIE_NODE_CAMERA) {
+                MovieCameraNode *camera = &seq->cameras[i];
+                camera->entity_id = find_entity_id(movie, seq->node_names[i]);
+                camera->noise = &movie->noise;
+                camera->post_effect = movie_post_effect;
+                camera->post_effect_user = movie;
+                camera->find_entity = movie_find_entity;
+                camera->find_entity_user = movie;
+            } else if (seq->kinds[i] == MOVIE_NODE_SCENE) {
+                MovieSceneNodeHooks *h = &seq->scenes[i].hooks;
+                h->user = c;
+                h->find_entity = scene_find_entity;
+                h->global_event = movie_global_event;
+                h->console = movie_console;
+                h->find_sequence = scene_find_sequence;
+                h->sequence_is_playing = scene_sequence_is_playing;
+                h->play_sequence = scene_play_sequence;
+                h->stop_sequence = scene_stop_sequence;
+            }
+        }
+    }
+}
+
 BreakRuntimeError core_app_movie_create(const void *bytes, usize size, CoreAppMovie **out,
                                         char *error, usize error_size) {
     CoreAppMovie *movie;
     MovieXmlHooks hooks;
     MoviePlaybackHooks play_hooks;
-    MovieXmlStatus status;
+    MovieXmlStatus status = MOVIE_XML_INVALID;
     BreakXmlLimits limits = {64u * 1024u, 4096u, BREAK_XML_HARD_MAX_ATTRIBUTES, 24u, 64u * 1024u};
     BreakXmlDocument *document;
     if (!out) return BREAK_RUNTIME_INVALID;
@@ -122,44 +296,26 @@ BreakRuntimeError core_app_movie_create(const void *bytes, usize size, CoreAppMo
         return BREAK_RUNTIME_OOM;
     }
     memset(&hooks, 0, sizeof(hooks));
-    hooks.entity.user = movie;
-    hooks.entity.set_position = movie_set_position;
-    hooks.entity.get_transform = movie_get_transform;
-    hooks.entity.event = movie_event;
-    hooks.scene.user = movie;
-    hooks.scene.find_entity = movie_find_entity;
-    hooks.scene.global_event = movie_global_event;
-    hooks.scene.console = movie_console;
     hooks.camera_params = &movie->camera;
-    hooks.entity_id = movie_find_entity;
-    hooks.user = movie;
-    status = break_xml_parse(document, bytes, size) == BREAK_XML_OK
-                 ? movie_xml_load_sequence(document, break_xml_root(document), 1u, &hooks,
-                                           &movie->loaded)
-                 : MOVIE_XML_INVALID;
+    if (break_xml_parse(document, bytes, size) == BREAK_XML_OK) {
+        status = movie_xml_library_load(document, break_xml_root(document), &hooks,
+                                        &movie->library, error, error_size);
+    } else if (error && error_size > 0u) {
+        snprintf(error, error_size, "malformed XML");
+    }
+    break_xml_destroy(document);
     if (status != MOVIE_XML_OK) {
-        if (error && error_size > 0u) {
-            snprintf(error, error_size, "%s",
-                     movie->loaded.error[0] ? movie->loaded.error : "malformed XML");
-        }
-        break_xml_destroy(document);
         free(movie);
         return BREAK_RUNTIME_INVALID;
     }
-    break_xml_destroy(document);
     movie_noise_init(&movie->noise, 5489u);
-    for (u32 i = 0u; i < movie->loaded.sequence.node_count; ++i) {
-        if (movie->loaded.kinds[i] != MOVIE_NODE_CAMERA) continue;
-        movie->loaded.cameras[i].noise = &movie->noise;
-        movie->loaded.cameras[i].post_effect = movie_post_effect;
-        movie->loaded.cameras[i].post_effect_user = movie;
-        movie->loaded.cameras[i].find_entity = movie_find_entity;
-        movie->loaded.cameras[i].find_entity_user = movie;
-    }
-    movie->sequence_list[0] = &movie->loaded.sequence;
-    movie->sequence_set.sequences = movie->sequence_list;
-    movie->sequence_set.count = 1u;
-    play_hooks = movie_sequence_playback_hooks(&movie->sequence_set);
+    wire_nodes(movie);
+    memset(&play_hooks, 0, sizeof(play_hooks));
+    play_hooks.user = movie;
+    play_hooks.animate = playback_animate;
+    play_hooks.activate = playback_activate;
+    play_hooks.deactivate = playback_deactivate;
+    play_hooks.event = playback_event;
     movie_playback_init(&movie->playback, &play_hooks);
     /* The follow view exists before any sequence plays, so a cut
      * scene's ClearCutsceneViews never removes it. */
@@ -171,59 +327,46 @@ BreakRuntimeError core_app_movie_create(const void *bytes, usize size, CoreAppMo
     return BREAK_RUNTIME_OK;
 }
 
-void core_app_movie_destroy(CoreAppMovie *movie) { free(movie); }
-
-/* CAnimSequence::GetCutSceneFlags (no parent sequence) when it is a cut
- * scene: CMovieSystem::PlaySequence calls BeginCutScene only for CUT_SCENE
- * sequences, and StopSequence calls EndCutScene for them. */
-static i32 cut_scene_flags(const CoreAppMovie *movie) {
-    const i32 flags = movie->loaded.sequence.flags;
-    if (!movie->stats.playing || !(flags & MOVIE_SEQUENCE_CUT_SCENE)) return 0;
-    return flags & (MOVIE_SEQUENCE_NO_HUD | MOVIE_SEQUENCE_NO_CONTROLLED_ACTOR |
-                    MOVIE_SEQUENCE_NO_PHYSICS | MOVIE_SEQUENCE_NO_AI | MOVIE_SEQUENCE_IS_16TO9 |
-                    MOVIE_SEQUENCE_NO_WORLD_SOUNDS | MOVIE_SEQUENCE_NO_ABORT |
-                    MOVIE_SEQUENCE_NO_TRIGGERS);
+void core_app_movie_destroy(CoreAppMovie *movie) {
+    if (!movie) return;
+    movie_xml_library_destroy(movie->library);
+    free(movie);
 }
 
-/* CMovieSystem::SetCameraParams hands the movie camera to the view system
- * (SetActiveCamera) whenever a node sets it: the camera node does so every
- * frame while it is the active camera, the director when it picks another
- * one or resets. Then EndCutScene once the cut scene is no longer playing
- * (InternalStopSequence ends it after the deactivate reset the camera). */
-static void refresh_stats(CoreAppMovie *movie) {
-    movie->stats.playing = movie_playback_is_playing(&movie->playback, 1u);
-    if (movie->camera.camera_entity != 0u || movie->last_camera_entity != 0u) {
-        movie_view_system_set_active_camera(&movie->views, movie->camera.camera_entity,
-                                            movie->camera.fov, movie->camera.just_activated);
-    }
-    movie->last_camera_entity = movie->camera.camera_entity;
-    if (movie->in_cut_scene && !movie->stats.playing) {
-        movie_view_system_end_cut_scene(&movie->views);
-        movie->in_cut_scene = false;
-    }
-    movie->stats.camera_entity = movie->camera.camera_entity;
-    movie->stats.cut_scene_flags = cut_scene_flags(movie);
-    movie->stats.focus_entity = 0u;
-    for (u32 i = 0u; i < movie->loaded.sequence.node_count; ++i) {
-        const MovieCameraNode *camera = &movie->loaded.cameras[i];
-        if (movie->loaded.kinds[i] == MOVIE_NODE_CAMERA && camera->entity_id != 0u &&
-            camera->entity_id == movie->camera.camera_entity) {
-            movie->stats.focus_entity = camera->focus_entity;
+/* The camera node whose entity is the movie camera, NULL when none. */
+static const MovieCameraNode *movie_camera_node(const CoreAppMovie *movie) {
+    if (movie->camera.camera_entity == 0u) return NULL;
+    for (u32 s = 0u; s < movie_xml_library_count(movie->library); ++s) {
+        const MovieXmlSequence *seq = seq_at(movie, s);
+        for (u32 i = 0u; i < seq->sequence.node_count; ++i) {
+            if (seq->kinds[i] == MOVIE_NODE_CAMERA &&
+                seq->cameras[i].entity_id == movie->camera.camera_entity) {
+                return &seq->cameras[i];
+            }
         }
     }
+    return NULL;
+}
+
+static void refresh_stats(CoreAppMovie *movie) {
+    const MovieCameraNode *camera;
+    sync_camera(movie);
+    movie->stats.playing =
+        movie_playback_is_playing(&movie->playback, seq_at(movie, 0u)->sequence.id);
+    movie->stats.playing_sequences = movie->playback.playing_count;
+    movie->stats.camera_entity = movie->camera.camera_entity;
+    movie->stats.cut_scene_flags = movie->cut_scene_flags;
+    camera = movie_camera_node(movie);
+    movie->stats.focus_entity = camera ? camera->focus_entity : 0u;
 }
 
 BreakRuntimeError core_app_movie_play(CoreAppMovie *movie) {
     MovieSequenceDesc desc;
     if (!movie) return BREAK_RUNTIME_INVALID;
-    desc = movie_sequence_desc(&movie->loaded.sequence);
+    desc = movie_sequence_desc(&seq_at(movie, 0u)->sequence);
+    movie->pending_parent = 0u;
     if (!movie_playback_play(&movie->playback, &desc, false, NAN, NAN)) {
         return BREAK_RUNTIME_FAILED;
-    }
-    /* PlaySequence calls BeginCutScene for a CUT_SCENE sequence. */
-    if (movie->loaded.sequence.flags & MOVIE_SEQUENCE_CUT_SCENE) {
-        movie_view_system_begin_cut_scene(&movie->views);
-        movie->in_cut_scene = true;
     }
     refresh_stats(movie);
     return BREAK_RUNTIME_OK;
@@ -231,39 +374,48 @@ BreakRuntimeError core_app_movie_play(CoreAppMovie *movie) {
 
 BreakRuntimeError core_app_movie_stop(CoreAppMovie *movie) {
     if (!movie) return BREAK_RUNTIME_INVALID;
-    (void)movie_playback_stop(&movie->playback, 1u);
+    (void)movie_playback_stop(&movie->playback, seq_at(movie, 0u)->sequence.id);
     refresh_stats(movie);
     return BREAK_RUNTIME_OK;
 }
 
+/* Actor nodes of the sequences animated in this update report their
+ * position the first time after their sequence started and whenever it
+ * changed; a later report of the same actor wins. */
 BreakRuntimeError core_app_movie_update(CoreAppMovie *movie, f32 dt,
                                         Vec3 out_positions[3], bool out_moved[3]) {
-    static const CoreAppMovieActor kActors[3] = {CORE_APP_MOVIE_ACTOR_NONE,
-                                                 CORE_APP_MOVIE_ACTOR_USER,
-                                                 CORE_APP_MOVIE_ACTOR_CHASER};
     if (!movie || !(dt >= 0.0f)) return BREAK_RUNTIME_INVALID;
     if (out_positions) memset(out_positions, 0, 3u * sizeof(out_positions[0]));
     if (out_moved) memset(out_moved, 0, 3u * sizeof(out_moved[0]));
-    movie->loaded.sequence.frame_time = (f32)movie->clock;
+    memset(movie->animated, 0, sizeof(movie->animated));
+    for (u32 s = 0u; s < movie_xml_library_count(movie->library); ++s) {
+        seq_at(movie, s)->sequence.frame_time = (f32)movie->clock;
+    }
     movie->clock += dt;
     movie_playback_update(&movie->playback, dt);
     movie->stats.frames++;
-    for (u32 a = 1u; a < 3u; ++a) {
-        const u32 i = actor_node(movie, kActors[a]);
-        MovieVec3 pos;
-        if (i >= MOVIE_XML_MAX_NODES) continue;
-        pos = movie->loaded.entities[i].pos;
-        if (pos.x == movie->last_position[a].e[0] && pos.y == movie->last_position[a].e[1] &&
-            pos.z == movie->last_position[a].e[2] && movie->stats.frames > 1u) {
-            continue;
+    for (u32 s = 0u; s < movie_xml_library_count(movie->library); ++s) {
+        const MovieXmlSequence *seq = seq_at(movie, s);
+        if (!movie->animated[s]) continue;
+        for (u32 i = 0u; i < seq->sequence.node_count; ++i) {
+            const CoreAppMovieActor actor =
+                seq->kinds[i] == MOVIE_NODE_ENTITY ? actor_for(seq->node_names[i])
+                                                   : CORE_APP_MOVIE_ACTOR_NONE;
+            const MovieVec3 pos = seq->entities[i].pos;
+            const MovieVec3 last = movie->last_position[s][i];
+            if (actor == CORE_APP_MOVIE_ACTOR_NONE) continue;
+            if (movie->reported[s][i] && pos.x == last.x && pos.y == last.y && pos.z == last.z) {
+                continue;
+            }
+            movie->reported[s][i] = true;
+            movie->last_position[s][i] = pos;
+            movie->stats.actor_writes++;
+            if (out_positions) out_positions[actor] = vec3(pos.x, pos.y, pos.z);
+            if (out_moved) out_moved[actor] = true;
         }
-        movie->last_position[a] = vec3(pos.x, pos.y, pos.z);
-        movie->stats.actor_writes++;
-        if (out_positions) out_positions[a] = vec3(pos.x, pos.y, pos.z);
-        if (out_moved) out_moved[a] = true;
     }
-    /* When the sequence stops, the deactivate resets the director node,
-     * which clears the movie camera it set (CAnimSceneNode::Reset). */
+    /* When a sequence stops, the deactivate resets its director, which
+     * clears the movie camera it set (CAnimSceneNode::Reset). */
     refresh_stats(movie);
     return BREAK_RUNTIME_OK;
 }
@@ -271,24 +423,19 @@ BreakRuntimeError core_app_movie_update(CoreAppMovie *movie, f32 dt,
 /* The active camera node's entity transform: its entity node's position and
  * rotation and the movie camera's field of view. */
 void core_app_movie_view(const CoreAppMovie *movie, CoreAppMovieView *out) {
+    const MovieCameraNode *camera;
     if (!out) return;
     memset(out, 0, sizeof(*out));
     if (!movie || movie->camera.camera_entity == 0u) return;
     out->active = true;
     out->fov = movie->camera.fov;
     out->rotation = quat_identity();
-    for (u32 i = 0u; i < movie->loaded.sequence.node_count; ++i) {
-        if (movie->loaded.kinds[i] != MOVIE_NODE_CAMERA) continue;
-        if (movie->loaded.cameras[i].entity_id != movie->camera.camera_entity) continue;
-        out->eye = vec3(movie->loaded.cameras[i].entity.pos.x,
-                        movie->loaded.cameras[i].entity.pos.y,
-                        movie->loaded.cameras[i].entity.pos.z);
+    camera = movie_camera_node(movie);
+    if (camera) {
+        out->eye = vec3(camera->entity.pos.x, camera->entity.pos.y, camera->entity.pos.z);
         /* the node's rotation is (w, x, y, z); Break's quat is (x, y, z, w) */
-        out->rotation = BREAK_AGG(Quat){{movie->loaded.cameras[i].entity.rotate.x,
-                                        movie->loaded.cameras[i].entity.rotate.y,
-                                        movie->loaded.cameras[i].entity.rotate.z,
-                                        movie->loaded.cameras[i].entity.rotate.w}};
-        break;
+        out->rotation = BREAK_AGG(Quat){{camera->entity.rotate.x, camera->entity.rotate.y,
+                                        camera->entity.rotate.z, camera->entity.rotate.w}};
     }
 }
 
@@ -342,12 +489,15 @@ static bool view_update(void *user, u32 entity_id, MovieViewParams *params) {
         params->fov = 0.0f;
         return true;
     }
-    for (u32 i = 0u; i < movie->loaded.sequence.node_count; ++i) {
-        if (movie->loaded.kinds[i] != MOVIE_NODE_CAMERA) continue;
-        if (movie->loaded.cameras[i].entity_id != entity_id) continue;
-        params->position = movie->loaded.cameras[i].entity.pos;
-        params->rotation = movie->loaded.cameras[i].entity.rotate;
-        return true;
+    for (u32 s = 0u; s < movie_xml_library_count(movie->library); ++s) {
+        const MovieXmlSequence *seq = seq_at(movie, s);
+        for (u32 i = 0u; i < seq->sequence.node_count; ++i) {
+            if (seq->kinds[i] != MOVIE_NODE_CAMERA) continue;
+            if (seq->cameras[i].entity_id != entity_id) continue;
+            params->position = seq->cameras[i].entity.pos;
+            params->rotation = seq->cameras[i].entity.rotate;
+            return true;
+        }
     }
     return false;
 }

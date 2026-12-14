@@ -114,7 +114,7 @@ TEST(malformed_and_unported_content_is_refused) {
                                     strlen("<Sequence><Nodes><Node Type=\"4\"/></Nodes></Sequence>"),
                                     &movie, error, sizeof(error)),
               BREAK_RUNTIME_INVALID);
-    ASSERT_STR_EQ(error, "node Type 4");
+    ASSERT_STR_EQ(error, "sequence 1: node Type 4");
     error[0] = '\0';
     ASSERT_EQ(core_app_movie_create("<broken", 7u, &movie, error, sizeof(error)),
               BREAK_RUNTIME_INVALID);
@@ -427,6 +427,308 @@ TEST(the_movie_camera_sets_depth_of_field_and_focus) {
     core_app_movie_destroy(movie);
 }
 
+/* ---- a sequence library: the director's Sequence track plays sub-sequences ---- */
+
+/* "main" (CUT_SCENE | NO_AI = 136, 0..3) has a director whose Sequence
+ * track plays "sub" at 0.5 and an empty key at 2 (which stops it). "sub"
+ * (flags given, 0..10) moves the Chaser along x from 0 to 10. A third
+ * sequence is never played. */
+static char g_library[2048];
+static const char *library_text(i32 sub_flags) {
+    (void)snprintf(g_library, sizeof(g_library),
+        "<Level><SequenceData>"
+        "<Sequence Name=\"main\" Flags=\"136\" StartTime=\"0\" EndTime=\"3\"><Nodes>"
+        "<Node Id=\"1\" Type=\"2\" Name=\"Director\">"
+        "<Track ParamId=\"13\" Type=\"18\"><Key time=\"0.5\" node=\"Sub\"/>"
+        "<Key time=\"2\" node=\"\"/></Track></Node></Nodes></Sequence>"
+        "<Sequence Name=\"sub\" Flags=\"%d\" StartTime=\"0\" EndTime=\"10\"><Nodes>"
+        "<Node Id=\"1\" Type=\"1\" Name=\"Chaser\" Pos=\"0,0,7\">"
+        "<Track ParamId=\"1\" Type=\"5\">"
+        "<NewSubTrack><Key time=\"0\" value=\"0,0\" ds=\"0,0\" dd=\"0,0\"/>"
+        "<Key time=\"10\" value=\"10,10\" ds=\"0,0\" dd=\"0,0\"/></NewSubTrack>"
+        "<NewSubTrack/><NewSubTrack defaultValue=\"0,7\"/></Track></Node></Nodes></Sequence>"
+        "<Sequence Name=\"unused\" StartTime=\"0\" EndTime=\"1\"><Nodes>"
+        "<Node Id=\"1\" Type=\"1\" Name=\"Chaser\" Pos=\"50,0,50\"/></Nodes></Sequence>"
+        "</SequenceData></Level>",
+        (int)sub_flags);
+    return g_library;
+}
+
+/* --movie plays the first sequence of the library. Its director plays the
+ * sub-sequence at 0.5 (found case-insensitively), which drives the Chaser
+ * from then on; the empty key at 2 stops it. The unplayed sequence never
+ * moves the Chaser. */
+TEST(the_director_plays_and_stops_a_sub_sequence) {
+    CoreAppMovie *movie = load(library_text(0));
+    CoreAppMovieStats stats;
+    Vec3 pos[3];
+    bool moved[3];
+    f32 last_x = -1.0f;
+    ASSERT_NOT_NULL(movie);
+    ASSERT_EQ(core_app_movie_play(movie), BREAK_RUNTIME_OK);
+    for (u32 frame = 0u; frame < 12u; ++frame) {
+        const f32 time = 0.25f * (f32)frame;
+        ASSERT_EQ(core_app_movie_update(movie, 0.25f, pos, moved), BREAK_RUNTIME_OK);
+        core_app_movie_stats(movie, &stats);
+        ASSERT_TRUE(stats.playing);
+        if (moved[CORE_APP_MOVIE_ACTOR_CHASER]) {
+            ASSERT_FLOAT_EQ(pos[CORE_APP_MOVIE_ACTOR_CHASER].e[2], 7.0f, 0.0);
+            ASSERT_TRUE(pos[CORE_APP_MOVIE_ACTOR_CHASER].e[0] < 40.0f);
+            ASSERT_TRUE(pos[CORE_APP_MOVIE_ACTOR_CHASER].e[0] > last_x);
+            last_x = pos[CORE_APP_MOVIE_ACTOR_CHASER].e[0];
+        }
+        if (time < 0.5f) ASSERT_EQ(stats.playing_sequences, 1u);
+        else if (time < 2.0f) ASSERT_EQ(stats.playing_sequences, 2u);
+        else ASSERT_EQ(stats.playing_sequences, 1u);
+    }
+    /* the sub-sequence played from 0.5 to 2: its stop frame went to its
+     * range end (x = 10) */
+    ASSERT_FLOAT_EQ(last_x, 10.0f, 1e-4);
+    ASSERT_EQ(core_app_movie_update(movie, 1.0f, pos, moved), BREAK_RUNTIME_OK);
+    core_app_movie_stats(movie, &stats);
+    ASSERT_FALSE(stats.playing);
+    ASSERT_EQ(stats.playing_sequences, 0u);
+    core_app_movie_destroy(movie);
+}
+
+static i32 flags_at(CoreAppMovie *movie, u32 frames) {
+    CoreAppMovieStats stats;
+    Vec3 pos[3];
+    bool moved[3];
+    for (u32 i = 0u; i < frames; ++i) {
+        if (core_app_movie_update(movie, 0.25f, pos, moved) != BREAK_RUNTIME_OK) return -1;
+    }
+    core_app_movie_stats(movie, &stats);
+    return stats.cut_scene_flags;
+}
+
+/* A cut-scene sub-sequence begins its cut scene with its flags merged with
+ * the parent's (GetCutSceneFlags) and ends it with only its own flags that
+ * the parent does not have (GetCutSceneFlags(true)): a NO_TRIGGERS child
+ * adds NO_TRIGGERS while it plays; a child with NO_AI too leaves NO_AI on
+ * when it ends, because the parent still holds it. */
+TEST(sub_sequence_cut_scene_flags_merge_with_the_parent) {
+    const i32 no_ai = MOVIE_SEQUENCE_NO_AI;
+    const i32 no_triggers = MOVIE_SEQUENCE_NO_TRIGGERS;
+    const i32 cut = MOVIE_SEQUENCE_CUT_SCENE;
+    CoreAppMovie *movie = load(library_text(cut | no_triggers));
+    ASSERT_NOT_NULL(movie);
+    ASSERT_EQ(core_app_movie_play(movie), BREAK_RUNTIME_OK);
+    ASSERT_EQ(flags_at(movie, 1u), no_ai);
+    ASSERT_EQ(flags_at(movie, 2u), no_ai | no_triggers);
+    ASSERT_EQ(flags_at(movie, 6u), no_ai);
+    ASSERT_EQ(flags_at(movie, 6u), 0);
+    core_app_movie_destroy(movie);
+    movie = load(library_text(cut | no_ai | no_triggers));
+    ASSERT_NOT_NULL(movie);
+    ASSERT_EQ(core_app_movie_play(movie), BREAK_RUNTIME_OK);
+    ASSERT_EQ(flags_at(movie, 3u), no_ai | no_triggers);
+    ASSERT_EQ(flags_at(movie, 6u), no_ai);
+    core_app_movie_destroy(movie);
+    /* a plain (not CUT_SCENE) sub-sequence adds no flags */
+    movie = load(library_text(no_triggers));
+    ASSERT_NOT_NULL(movie);
+    ASSERT_EQ(core_app_movie_play(movie), BREAK_RUNTIME_OK);
+    ASSERT_EQ(flags_at(movie, 3u), no_ai);
+    core_app_movie_destroy(movie);
+}
+
+/* Stopping the main sequence resets its director, which stops the
+ * sub-sequence (CAnimSceneNode::Reset), ending both cut scenes. */
+TEST(stopping_the_main_sequence_stops_its_sub_sequence) {
+    CoreAppMovie *movie =
+        load(library_text(MOVIE_SEQUENCE_CUT_SCENE | MOVIE_SEQUENCE_NO_TRIGGERS));
+    CoreAppMovieStats stats;
+    ASSERT_NOT_NULL(movie);
+    ASSERT_EQ(core_app_movie_play(movie), BREAK_RUNTIME_OK);
+    ASSERT_EQ(flags_at(movie, 4u), MOVIE_SEQUENCE_NO_AI | MOVIE_SEQUENCE_NO_TRIGGERS);
+    core_app_movie_stats(movie, &stats);
+    ASSERT_EQ(stats.playing_sequences, 2u);
+    ASSERT_EQ(core_app_movie_stop(movie), BREAK_RUNTIME_OK);
+    core_app_movie_stats(movie, &stats);
+    ASSERT_EQ(stats.playing_sequences, 0u);
+    ASSERT_EQ(stats.cut_scene_flags, 0);
+    ASSERT_FALSE(stats.playing);
+    core_app_movie_destroy(movie);
+}
+
+/* Entities are looked up by name across the library: a camera node named
+ * like a node of another sequence is the same entity, and the first
+ * sequence keeps the ids it had alone (node index + 1). */
+TEST(entity_ids_are_shared_by_name_across_sequences) {
+    static const char text[] =
+        "<L><SequenceData>"
+        "<Sequence Name=\"a\" EndTime=\"2\"><Nodes>"
+        "<Node Id=\"1\" Type=\"1\" Name=\"Chaser\"/>"
+        "<Node Id=\"2\" Type=\"3\" Name=\"shot\" Pos=\"1,2,3\"/>"
+        "<Node Id=\"3\" Type=\"2\" Name=\"Director\">"
+        "<Track ParamId=\"6\" Type=\"9\"><Key time=\"0\" node=\"far\"/></Track></Node>"
+        "</Nodes></Sequence>"
+        "<Sequence Name=\"b\" EndTime=\"2\"><Nodes>"
+        "<Node Id=\"1\" Type=\"3\" Name=\"far\" Pos=\"9,9,9\"/>"
+        "<Node Id=\"2\" Type=\"3\" Name=\"shot\" Pos=\"5,5,5\"/>"
+        "</Nodes></Sequence></SequenceData></L>";
+    CoreAppMovie *movie = load(text);
+    CoreAppMovieStats stats;
+    Vec3 pos[3];
+    bool moved[3];
+    ASSERT_NOT_NULL(movie);
+    ASSERT_EQ(core_app_movie_play(movie), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_movie_update(movie, 0.25f, pos, moved), BREAK_RUNTIME_OK);
+    core_app_movie_stats(movie, &stats);
+    /* "far" is node 0 of the second sequence: 64 + 1 */
+    ASSERT_EQ(stats.camera_entity, MOVIE_XML_MAX_NODES + 1u);
+    core_app_movie_destroy(movie);
+}
+
+/* A sub-sequence is played tracked: past its own end it stays in the
+ * playing list (not animated, not stopped) until the director stops it, so
+ * the director does not play it again. */
+TEST(a_sub_sequence_stays_playing_past_its_end_until_stopped) {
+    static const char text[] =
+        "<L><SequenceData>"
+        "<Sequence Name=\"main\" EndTime=\"3\"><Nodes><Node Id=\"1\" Type=\"2\" Name=\"D\">"
+        "<Track ParamId=\"13\" Type=\"18\"><Key time=\"0\" node=\"short\"/>"
+        "<Key time=\"2\" node=\"\"/></Track></Node></Nodes></Sequence>"
+        "<Sequence Name=\"short\" EndTime=\"0.5\"><Nodes>"
+        "<Node Id=\"1\" Type=\"1\" Name=\"Chaser\"><Track ParamId=\"1\" Type=\"5\">"
+        "<NewSubTrack><Key time=\"0\" value=\"0,0\" ds=\"0,0\" dd=\"0,0\"/>"
+        "<Key time=\"0.5\" value=\"0.5,1\" ds=\"0,0\" dd=\"0,0\"/></NewSubTrack>"
+        "<NewSubTrack/><NewSubTrack/></Track></Node></Nodes></Sequence>"
+        "</SequenceData></L>";
+    CoreAppMovie *movie = load(text);
+    CoreAppMovieStats stats;
+    Vec3 pos[3];
+    bool moved[3];
+    u32 moves = 0u;
+    ASSERT_NOT_NULL(movie);
+    ASSERT_EQ(core_app_movie_play(movie), BREAK_RUNTIME_OK);
+    for (u32 frame = 0u; frame < 8u; ++frame) {
+        ASSERT_EQ(core_app_movie_update(movie, 0.25f, pos, moved), BREAK_RUNTIME_OK);
+        core_app_movie_stats(movie, &stats);
+        if (moved[CORE_APP_MOVIE_ACTOR_CHASER]) moves++;
+        if (frame >= 1u) ASSERT_EQ(stats.playing_sequences, 2u);
+    }
+    /* frames at 0.25 and 0.5 move it (the first one after the start reports
+     * too); past 0.5 it is neither animated nor restarted */
+    ASSERT_TRUE(moves <= 3u);
+    ASSERT_EQ(core_app_movie_update(movie, 0.25f, pos, moved), BREAK_RUNTIME_OK);
+    core_app_movie_stats(movie, &stats);
+    ASSERT_EQ(stats.playing_sequences, 1u);
+    core_app_movie_destroy(movie);
+}
+
+/* Playing the sequence again reports its actors again on the first frame,
+ * even where they stand where they stood. */
+TEST(a_restarted_sequence_reports_its_actors_again) {
+    static const char text[] =
+        "<Sequence EndTime=\"0.5\"><Nodes><Node Id=\"1\" Type=\"1\" Name=\"Chaser\""
+        " Pos=\"3,0,4\"/></Nodes></Sequence>";
+    CoreAppMovie *movie = load(text);
+    Vec3 pos[3];
+    bool moved[3];
+    ASSERT_NOT_NULL(movie);
+    for (u32 run = 0u; run < 2u; ++run) {
+        ASSERT_EQ(core_app_movie_play(movie), BREAK_RUNTIME_OK);
+        ASSERT_EQ(core_app_movie_update(movie, 0.25f, pos, moved), BREAK_RUNTIME_OK);
+        ASSERT_TRUE(moved[CORE_APP_MOVIE_ACTOR_CHASER]);
+        ASSERT_FLOAT_EQ(pos[CORE_APP_MOVIE_ACTOR_CHASER].e[0], 3.0f, 0.0);
+        ASSERT_EQ(core_app_movie_update(movie, 0.25f, pos, moved), BREAK_RUNTIME_OK);
+        ASSERT_FALSE(moved[CORE_APP_MOVIE_ACTOR_CHASER]);
+        ASSERT_EQ(core_app_movie_stop(movie), BREAK_RUNTIME_OK);
+    }
+    core_app_movie_destroy(movie);
+}
+
+/* The Sequence key's duration is the sub-sequence's range length, which a
+ * looping Sequence track wraps on: keys "" at 0 and "sub" (length 2) at 0.5
+ * wrap at 2.5, so "sub" plays from 0.5 until the wrap back to the empty
+ * key stops it. */
+TEST(a_looping_sequence_track_wraps_on_the_sub_sequence_length) {
+    static const char text[] =
+        "<L><SequenceData>"
+        "<Sequence Name=\"main\" EndTime=\"4\"><Nodes><Node Id=\"1\" Type=\"2\" Name=\"D\">"
+        "<Track ParamId=\"13\" Type=\"18\" Flags=\"4\"><Key time=\"0\" node=\"\"/>"
+        "<Key time=\"0.5\" node=\"sub\"/></Track></Node></Nodes></Sequence>"
+        "<Sequence Name=\"sub\" EndTime=\"2\"/>"
+        "</SequenceData></L>";
+    CoreAppMovie *movie = load(text);
+    CoreAppMovieStats stats;
+    Vec3 pos[3];
+    bool moved[3];
+    ASSERT_NOT_NULL(movie);
+    ASSERT_EQ(core_app_movie_play(movie), BREAK_RUNTIME_OK);
+    for (u32 frame = 0u; frame <= 11u; ++frame) {
+        const f32 time = 0.25f * (f32)frame;
+        ASSERT_EQ(core_app_movie_update(movie, 0.25f, pos, moved), BREAK_RUNTIME_OK);
+        core_app_movie_stats(movie, &stats);
+        if (time < 0.5f) ASSERT_EQ(stats.playing_sequences, 1u);
+        else if (time < 2.5f) ASSERT_EQ(stats.playing_sequences, 2u);
+        else ASSERT_EQ(stats.playing_sequences, 1u);
+    }
+    core_app_movie_destroy(movie);
+}
+
+/* The director replays a sub-sequence whose key holds once it is no longer
+ * playing: "sub" is stopped by a second director's key and then played
+ * again on the next frame by the first director's still-active key. */
+TEST(a_sub_sequence_stopped_elsewhere_is_played_again) {
+    static const char text[] =
+        "<L><SequenceData>"
+        "<Sequence Name=\"main\" EndTime=\"3\"><Nodes>"
+        "<Node Id=\"1\" Type=\"2\" Name=\"D\"><Track ParamId=\"13\" Type=\"18\">"
+        "<Key time=\"0\" node=\"sub\"/></Track></Node>"
+        "<Node Id=\"2\" Type=\"2\" Name=\"E\"><Track ParamId=\"13\" Type=\"18\">"
+        "<Key time=\"0\" node=\"\"/><Key time=\"0.5\" node=\"sub\" donotstop=\"1\"/>"
+        "<Key time=\"0.75\" node=\"\"/></Track></Node>"
+        "</Nodes></Sequence>"
+        "<Sequence Name=\"sub\" Flags=\"8\" EndTime=\"10\"/>"
+        "</SequenceData></L>";
+    CoreAppMovie *movie = load(text);
+    CoreAppMovieStats stats;
+    Vec3 pos[3];
+    bool moved[3];
+    ASSERT_NOT_NULL(movie);
+    ASSERT_EQ(core_app_movie_play(movie), BREAK_RUNTIME_OK);
+    /* 0: D plays sub. 0.5: E's key names sub, which is already playing (its
+     * play is ignored). 0.75: E's empty key stops E's previous key, sub. */
+    for (u32 frame = 0u; frame < 3u; ++frame) {
+        ASSERT_EQ(core_app_movie_update(movie, 0.25f, pos, moved), BREAK_RUNTIME_OK);
+        core_app_movie_stats(movie, &stats);
+        ASSERT_EQ(stats.playing_sequences, 2u);
+    }
+    /* frame at 0.75: E stops sub after D animated, so sub is not playing
+     * at the end of this frame */
+    ASSERT_EQ(core_app_movie_update(movie, 0.25f, pos, moved), BREAK_RUNTIME_OK);
+    core_app_movie_stats(movie, &stats);
+    ASSERT_EQ(stats.playing_sequences, 1u);
+    ASSERT_EQ(stats.cut_scene_flags, 0);
+    /* frame at 1: D's key still holds and sub is not playing: played again */
+    ASSERT_EQ(core_app_movie_update(movie, 0.25f, pos, moved), BREAK_RUNTIME_OK);
+    core_app_movie_stats(movie, &stats);
+    ASSERT_EQ(stats.playing_sequences, 2u);
+    core_app_movie_destroy(movie);
+}
+
+/* Each run of the main sequence links the sub-sequence to it again and the
+ * end of both cut scenes clears every flag. */
+TEST(the_parent_link_ends_with_the_cut_scene) {
+    CoreAppMovie *movie =
+        load(library_text(MOVIE_SEQUENCE_CUT_SCENE | MOVIE_SEQUENCE_NO_TRIGGERS));
+    ASSERT_NOT_NULL(movie);
+    ASSERT_EQ(core_app_movie_play(movie), BREAK_RUNTIME_OK);
+    ASSERT_EQ(flags_at(movie, 3u), MOVIE_SEQUENCE_NO_AI | MOVIE_SEQUENCE_NO_TRIGGERS);
+    ASSERT_EQ(core_app_movie_stop(movie), BREAK_RUNTIME_OK);
+    ASSERT_EQ(flags_at(movie, 1u), 0);
+    /* play main again: the sub-sequence is a child of main again, and when
+     * main ends first (stop), both sets are cleared */
+    ASSERT_EQ(core_app_movie_play(movie), BREAK_RUNTIME_OK);
+    ASSERT_EQ(flags_at(movie, 3u), MOVIE_SEQUENCE_NO_AI | MOVIE_SEQUENCE_NO_TRIGGERS);
+    ASSERT_EQ(core_app_movie_stop(movie), BREAK_RUNTIME_OK);
+    ASSERT_EQ(flags_at(movie, 1u), 0);
+    core_app_movie_destroy(movie);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(the_movie_drives_the_named_actors_and_its_camera);
     RUN_TEST(the_camera_is_dropped_when_the_sequence_ends);
@@ -439,4 +741,13 @@ TEST_MAIN_BEGIN()
     RUN_TEST(the_view_is_handed_back_when_the_sequence_runs_out);
     RUN_TEST(the_camera_shake_track_shakes_the_sequence_view);
     RUN_TEST(the_movie_camera_sets_depth_of_field_and_focus);
+    RUN_TEST(the_director_plays_and_stops_a_sub_sequence);
+    RUN_TEST(sub_sequence_cut_scene_flags_merge_with_the_parent);
+    RUN_TEST(stopping_the_main_sequence_stops_its_sub_sequence);
+    RUN_TEST(entity_ids_are_shared_by_name_across_sequences);
+    RUN_TEST(a_sub_sequence_stays_playing_past_its_end_until_stopped);
+    RUN_TEST(a_restarted_sequence_reports_its_actors_again);
+    RUN_TEST(a_looping_sequence_track_wraps_on_the_sub_sequence_length);
+    RUN_TEST(a_sub_sequence_stopped_elsewhere_is_played_again);
+    RUN_TEST(the_parent_link_ends_with_the_cut_scene);
 TEST_MAIN_END()

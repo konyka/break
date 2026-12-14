@@ -381,6 +381,31 @@ TEST(sequence_track_empty_key_and_loop_length) {
     ASSERT_EQ(movie_track_active_key(&node.sequence, 3.5f, &key), 0);
 }
 
+/* CAnimSceneNode::Activate(true) sets every Sequence key's duration from
+ * its sequence (the override range when set), before any key is applied;
+ * unknown names keep theirs. */
+TEST(activate_sets_the_sequence_key_durations) {
+    static MovieSceneNode node;
+    SubHost h;
+    MovieKey key;
+    sub_node(&node, &h);
+    key = sequence_key(0.0f, "intro");
+    ASSERT_EQ(movie_track_add_key(&node.sequence, &key), 0);
+    key = sequence_key(1.0f, "fight");
+    key.u.sequence.override_times = true;
+    key.u.sequence.start_time = 1.0f;
+    key.u.sequence.end_time = 1.5f;
+    ASSERT_EQ(movie_track_add_key(&node.sequence, &key), 1);
+    key = sequence_key(2.0f, "missing");
+    key.u.sequence.duration = 9.0f;
+    ASSERT_EQ(movie_track_add_key(&node.sequence, &key), 2);
+    movie_scene_node_activate(&node);
+    ASSERT_FLOAT_EQ(movie_track_key(&node.sequence, 0)->u.sequence.duration, 2.0f, 0.0);
+    ASSERT_FLOAT_EQ(movie_track_key(&node.sequence, 1)->u.sequence.duration, 0.5f, 0.0);
+    ASSERT_FLOAT_EQ(movie_track_key(&node.sequence, 2)->u.sequence.duration, 9.0f, 0.0);
+    ASSERT_STR_EQ(h.log, "");
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(camera_track_switches_the_movie_camera);
     RUN_TEST(override_camera_wins_over_the_track);
@@ -389,4 +414,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(sequence_track_plays_and_stops_sub_sequences);
     RUN_TEST(sequence_keys_override_times_and_do_not_stop);
     RUN_TEST(sequence_track_empty_key_and_loop_length);
+    RUN_TEST(activate_sets_the_sequence_key_durations);
 TEST_MAIN_END()

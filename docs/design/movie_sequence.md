@@ -327,12 +327,25 @@ core_app 的投影仍是自己的（FOV 默认 1 弧度、近 0.1、远 200，�
 
 测试 `test_movie_xml` 新增 3 项，共 10/10（先因类型不存在编译失败为 RED）：`<SequenceData>` 三个序列中大小写不同的同名序列替换前者并排到末尾、按名查找不区分大小写、按 id 查找；单个 `<Sequence>` 根；第二个序列失败时报 `sequence 2: node Type 4` 且不返回库；没有 `<SequenceData>` 的根；替换后 id 继续递增（a、b、c、A 中新的 a 为 4；a、A、b 中 b 为 3）；恰好 32 个可加载、`_at(32)` 为空，33 个为 OVERLOAD。变异 8 项全部判红（区分大小写、替换时不释放（ASan 报泄漏）、不替换、id 按列表长度复用、不认单个根、错误序号差一、按 id 查找错位、`_at` 越界），其中“id 复用”与“`_at` 越界”首轮未被抓到，补了 id 与容量用例后判红。ASan+UBSan 10/10。
 
-下一步：core_app 的 `--movie` 改为加载序列库并播放其中第一个序列，导演节点的 Sequence 轨道经钩子在库中查找、播放与停止子序列，子序列以父序列合并过场标志（`GetCutSceneFlags`）。
+core_app 接入见第二十五步。
 
 ## 25. 第二十四步：在 Animate 中播放与停止序列（2026-12-15 交付）
 
 导演节点的 Sequence 轨道在 `Animate` 里调用 `PlaySequence` / `StopSequence`，所以 `CMovieSystem::Update`（`Movie.cpp:672`）的遍历会在回调里被修改。参考的播放列表是 `std::list`：新序列 `push_back` 到末尾，迭代器在后续继续走到它，所以子序列在同一次 Update 里就被推进；停止的是别的序列时只删掉那个元素，当前迭代器不受影响，删掉排在后面的序列则这一轮不再推进它；序列在自己的 `Animate` 里停止自己时参考是未定义行为（删除了正在迭代的元素）。Break 的播放列表是连续数组，原先删除前面的元素会让后一个序列被跳过、停止自己会跳过下一个。`movie_playback_update` 改为在每次 `Animate` 后按 id 重新定位当前序列：仍在播放时从它新的位置继续，被移除时从顶替它的元素继续；停止自己定义为“移除后继续推进下一个”。
 
 测试 `test_movie_playback` 新增 3 项，共 10/10（修改前两项失败：删除前面的序列后第三个序列未被推进，停止自己后下一个未被推进）：在 Animate 中播放的序列同一次 Update 里被推进；停止前面的序列不跳过下一个，停止后面的序列这一轮不再推进它；停止自己后下一个仍被推进。变异 2 项（不按新位置定位、移除后不回退下标）判红。ASan+UBSan 10/10。
+
+## 26. 第二十五步：core_app 播放序列库与子序列（2026-12-15 交付）
+
+`--movie` 改为加载序列库（`<SequenceData>`，或单个 `<Sequence>` 根，后者行为与之前相同），播放并停止库中第一个序列。`engine/apps/core_app/core_app_movie.c`：
+- 实体按名字在整个库里查找（`FindEntityByName` 只有一个实体表）：库中第一个同名节点就是该实体，id 为 `序列位置 × 64 + 节点序号 + 1`，所以第一个序列的 id 与之前相同。相机节点的实体 id 在整个库加载完后再查一次（加载某个序列时还看不到后面序列里的名字）。
+- 导演节点的 Sequence 轨道钩子在库中查找（不区分大小写）、判断是否在播放、播放与停止子序列；子序列以 tracked 方式播放（参考 `ApplySequenceKey` 传 `bTrackedSequence = true`），超过自己的终点后留在播放列表里、不再推进，直到导演停止它。参考 `CAnimSceneNode::Activate(true)`（`SceneNode.cpp:134`）在序列激活时就按子序列设置每个键的时长，这一步之前没有移植，导致 LOOP 轨道在第一次应用键之前用 0 时长回绕；本步在 `movie_sequence_activate` 中调用新的 `movie_scene_node_activate` 补上。
+- 过场：播放事件 START 时，CUT_SCENE 序列记下父序列（`SetParentSequence`，由发起播放的导演所在序列给出），以 `GetCutSceneFlags()`（自己的位加父序列链的位）设置过场标志并调用视图系统 `BeginCutScene`；STOP / ABORTED 时以 `GetCutSceneFlags(true)`（自己的位减去父序列的位）清除并 `EndCutScene`，再清除父序列。参考 `BeginCutScene` / `EndCutScene` 设置与清除 CVar，并不计数，所以 Break 的标志也是“置位 / 清位”而非计数：子序列结束时只清掉父序列没有的位。视图系统的过场计数随 Begin / End 增减。
+- 每个序列只在本次推进中被动画时上报其 User / Chaser 节点的位置：序列开始后的第一帧总是上报，之后只在变化时上报；同一帧多个序列都写同一角色时，库中靠后的序列的值生效。
+- `CoreAppMovieStats.playing_sequences` 给出播放列表长度，`playing` 仍只表示第一个序列。
+
+测试 `test_core_app_movie` 新增 9 项，共 20/20（先因字段不存在编译失败为 RED；一项已有测试的错误串改为 `sequence 1: node Type 4`）：导演在 0.5 播放子序列、子序列驱动 Chaser、空键在 2 停止它（停止时跳到子序列终点 x = 10），未播放的序列不影响角色；子序列过场标志与父序列合并、结束时保留父序列也有的位，非过场子序列不加标志；停止主序列会复位导演从而停止子序列；跨序列按名字共享实体 id；子序列过了自己的终点仍留在列表中直到被停止；重新播放后第一帧再次上报角色；LOOP 的 Sequence 轨道按子序列长度回绕（这一项发现了上面的 `Activate` 缺口）；被别处停止的子序列在其键仍有效时下一帧重新播放；每次播放主序列都重新建立父子关系。`test_movie_scene_node` 新增 1 项（8/8，`Activate` 设置键时长）。真实 CLI（record 模式）：库中主序列在 0.25 s 播放 NO_TRIGGERS 子序列，Chaser 沿子序列轨道移动（z = 5，x 增大），主序列结束时一并停止。
+
+变异 15 项中 14 项判红（不合并父序列、局部标志不减父序列、不传父序列、非 tracked、不停止、把非过场序列也当过场、上报未被动画的序列、实体 id 不含序列位置、重新播放不重置上报、播放列表长度、子序列长度、`Activate` 不设时长、序列不调用节点 `Activate`）；其中“非 tracked”“重新播放不重置上报”“子序列长度”首轮未被抓到，补了相应用例后判红，“判断是否播放总为真”在补了被别处停止的用例后判红。“结束后不清除父序列”存活：参考每次 `PlaySequence` 都会重新设置父序列，所以残留的父序列在下一次 START 前不会被读到，是等价变异。ASan+UBSan 下 `test_core_app_movie` 20/20、`test_core_app_runtime` 116/116 及相关 movie 测试全部通过；GPU 用例 `test_core_app_movie_gpu_*` 仍通过。
 
 每一步交付时在本文档追加实际的测试与变异结果。
