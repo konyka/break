@@ -23,6 +23,7 @@
 #define PARAM_DEPTH_OF_FIELD 30
 #define PARAM_SOUND1 7
 #define PARAM_EXPRESSION1 14
+#define PARAM_FACE_SEQUENCE 20
 #define PARAM_LOOKAT 21
 #define PARAM_NOISE 35
 #define PARAM_FOCUS_ENTITY 100 /* the camera node's APARAM_USER */
@@ -38,6 +39,7 @@
 #define TRACK_DEPTH_OF_FIELD 20
 #define TRACK_SOUND 11
 #define TRACK_EXPRESSION 12
+#define TRACK_FACESEQ 15
 #define TRACK_LOOKAT 16
 #define TRACK_TRACKEVENT 17
 #define TRACK_SEQUENCE 18
@@ -384,6 +386,10 @@ static MovieXmlStatus load_entity_track(Loader *l, u32 track_node, i32 param, i3
         if (index < 0) return fail(l, MOVIE_XML_OVERLOAD, "expression tracks");
         return load_key_track(l, track_node, &t->expressions[index], MOVIE_KEY_EXPRESSION);
     }
+    case PARAM_FACE_SEQUENCE:
+        if (type != TRACK_FACESEQ) break;
+        t->has_face = true;
+        return load_key_track(l, track_node, &t->face, MOVIE_KEY_SELECT);
     case PARAM_LOOKAT:
         if (type != TRACK_LOOKAT) break;
         t->has_look_at = true;

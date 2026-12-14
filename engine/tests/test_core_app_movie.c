@@ -918,6 +918,25 @@ TEST(the_expression_track_reaches_core_app) {
     core_app_movie_destroy(movie);
 }
 
+/* core_app actors have no facial instance, so like the reference without
+ * one a Facial Sequence track loads and plays without touching anything. */
+TEST(a_facial_sequence_track_plays_without_a_facial_instance) {
+    static const char text[] =
+        "<Sequence EndTime=\"1\"><Nodes><Node Id=\"1\" Type=\"1\" Name=\"User\">"
+        "<Track ParamId=\"20\" Type=\"15\"><Key time=\"0\" node=\"talk\"/></Track>"
+        "</Node></Nodes></Sequence>";
+    CoreAppMovie *movie = load(text);
+    Vec3 pos[3];
+    bool moved[3];
+    ASSERT_NOT_NULL(movie);
+    ASSERT_EQ(core_app_movie_play(movie), BREAK_RUNTIME_OK);
+    for (u32 i = 0u; i < 3u; ++i) {
+        ASSERT_EQ(core_app_movie_update(movie, 0.25f, pos, moved), BREAK_RUNTIME_OK);
+        ASSERT_FALSE(moved[0]);
+    }
+    core_app_movie_destroy(movie);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(the_movie_drives_the_named_actors_and_its_camera);
     RUN_TEST(the_camera_is_dropped_when_the_sequence_ends);
@@ -945,4 +964,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(the_look_at_track_reports_the_actor_look_target);
     RUN_TEST(the_sound_track_reaches_core_app);
     RUN_TEST(the_expression_track_reaches_core_app);
+    RUN_TEST(a_facial_sequence_track_plays_without_a_facial_instance);
 TEST_MAIN_END()

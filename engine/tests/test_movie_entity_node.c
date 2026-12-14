@@ -722,6 +722,91 @@ TEST(the_expression_track_drives_overlapping_morphs) {
     ASSERT_EQ(movie_entity_node_add_expression_track(&node), -1);
 }
 
+/* ---- the Facial Sequence track (APARAM_FACE_SEQUENCE, AnimateFacialSequence) ---- */
+
+typedef struct Face {
+    char log[512];
+    char playing[64];
+} Face;
+
+static bool face_load(void *user, const char *name, f32 *out_length) {
+    (void)user;
+    if (strcmp(name, "talk") == 0) *out_length = 2.0f;
+    else if (strcmp(name, "nod") == 0) *out_length = 0.5f;
+    else return false;
+    return true;
+}
+
+static bool face_is_playing(void *user, const char *name) {
+    return strcmp(((Face *)user)->playing, name) == 0;
+}
+
+static void face_play(void *user, const char *name) {
+    Face *f = (Face *)user;
+    snprintf(f->playing, sizeof(f->playing), "%s", name);
+    strncat(f->log, "play;", sizeof(f->log) - strlen(f->log) - 1u);
+}
+
+static void face_seek(void *user, f32 t) {
+    Face *f = (Face *)user;
+    char line[32];
+    snprintf(line, sizeof(line), "seek%g;", (double)t);
+    strncat(f->log, line, sizeof(f->log) - strlen(f->log) - 1u);
+}
+
+static void face_stop(void *user) {
+    Face *f = (Face *)user;
+    f->playing[0] = '\0';
+    strncat(f->log, "stop;", sizeof(f->log) - strlen(f->log) - 1u);
+}
+
+static MovieKey face_key(f32 time, const char *name) {
+    MovieKey key;
+    memset(&key, 0, sizeof(key));
+    key.time = time;
+    snprintf(key.u.select.selection, sizeof(key.u.select.selection), "%s", name);
+    return key;
+}
+
+/* The active key's facial sequence plays paused on the track view layer
+ * and is sought to time - key time while that is within its length (the
+ * key's duration becomes the length); past the end it is stopped. A key
+ * whose sequence cannot be loaded, or no active key, leaves the face
+ * alone. Not while resetting. */
+TEST(the_facial_sequence_track_seeks_the_sequence) {
+    static MovieEntityNode node;
+    Entity e;
+    Face f;
+    MovieKey key;
+    memset(&f, 0, sizeof(f));
+    node_start(&node, &e);
+    node.face_hooks.user = &f;
+    node.face_hooks.load = face_load;
+    node.face_hooks.is_playing = face_is_playing;
+    node.face_hooks.play_paused = face_play;
+    node.face_hooks.seek = face_seek;
+    node.face_hooks.stop = face_stop;
+    node.tracks.has_face = true;
+    key = face_key(1.0f, "talk");
+    ASSERT_EQ(movie_track_add_key(&node.tracks.face, &key), 0);
+    key = face_key(4.0f, "nobody");
+    ASSERT_EQ(movie_track_add_key(&node.tracks.face, &key), 1);
+    movie_entity_node_animate(&node, 0.5f, false);
+    ASSERT_STR_EQ(f.log, "");
+    movie_entity_node_animate(&node, 1.5f, false);
+    ASSERT_STR_EQ(f.log, "play;seek0.5;");
+    ASSERT_FLOAT_EQ(movie_track_key(&node.tracks.face, 0)->u.select.duration, 2.0f, 0.0);
+    movie_entity_node_animate(&node, 3.0f, false);
+    ASSERT_STR_EQ(f.log, "play;seek0.5;seek2;");
+    movie_entity_node_animate(&node, 3.5f, false);
+    ASSERT_STR_EQ(f.log, "play;seek0.5;seek2;stop;");
+    movie_entity_node_animate(&node, 3.75f, false);
+    ASSERT_STR_EQ(f.log, "play;seek0.5;seek2;stop;");
+    movie_entity_node_animate(&node, 4.0f, false);
+    movie_entity_node_animate(&node, 1.5f, true);
+    ASSERT_STR_EQ(f.log, "play;seek0.5;seek2;stop;");
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(position_track_moves_the_entity_only_when_it_changes);
     RUN_TEST(rotation_track_is_euler_degrees);
@@ -738,4 +823,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(sound_stop_keys_failures_and_reset);
     RUN_TEST(sound_single_frames_and_resetting);
     RUN_TEST(the_expression_track_drives_overlapping_morphs);
+    RUN_TEST(the_facial_sequence_track_seeks_the_sequence);
 TEST_MAIN_END()

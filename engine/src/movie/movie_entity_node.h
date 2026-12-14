@@ -32,6 +32,10 @@ typedef struct MovieEntityNodeTracks {
     /* Expression tracks (APARAM_EXPRESSION1, several allowed) */
     MovieTrack expressions[MOVIE_ENTITY_EXPRESSION_TRACKS]; /* MOVIE_KEY_EXPRESSION */
     u32 expression_count;
+    /* APARAM_FACE_SEQUENCE: MOVIE_KEY_SELECT keys naming the sequence, the
+     * duration its length */
+    MovieTrack face;
+    bool has_face;
     bool has_position;
     bool has_rotation;
     bool has_scale;
@@ -73,6 +77,20 @@ typedef struct MovieExpressionHooks {
     void *user;
     void (*morph)(void *user, const MovieKey *key, f32 start_time);
 } MovieExpressionHooks;
+
+/* The Facial Sequence track's facial instance on the Track View layer:
+ * load is LoadFacialSequence (false when it cannot be loaded, *out_length
+ * its time range length), is_playing IsPlaySequence of that sequence,
+ * play_paused PlaySequence then PauseSequence, seek SeekSequence, stop
+ * StopSequence. */
+typedef struct MovieFaceHooks {
+    void *user;
+    bool (*load)(void *user, const char *name, f32 *out_length);
+    bool (*is_playing)(void *user, const char *name);
+    void (*play_paused)(void *user, const char *name);
+    void (*seek)(void *user, f32 t);
+    void (*stop)(void *user);
+} MovieFaceHooks;
 
 /* SSoundInfo */
 typedef struct MovieEntitySound {
@@ -122,6 +140,7 @@ typedef struct MovieEntityNode {
     MovieLookAtBoneSet look_at_bone_set;
     MovieSoundHooks sound_hooks;
     MovieExpressionHooks expression_hooks;
+    MovieFaceHooks face_hooks;
     MovieEntitySound sounds[MOVIE_ENTITY_SOUND_TRACKS];
 } MovieEntityNode;
 
@@ -146,7 +165,9 @@ i32 movie_entity_node_add_expression_track(MovieEntityNode *node);
  * with keys adds Noise1D(time * freq + (15, 55.1, 101.2) * freq) * amp to
  * the position and, in degrees, to the rotation's XYZ angles. A LookAt
  * track with keys aims the look IK, and each Sound track plays its active
- * key's sound (neither while resetting). Reset also stops the sounds. */
+ * key's sound (neither while resetting). The Facial Sequence track plays
+ * its active key's sequence paused and seeks it to the time into the key
+ * until its length, then stops it (not while resetting). Reset also stops the sounds. */
 void movie_entity_node_animate(MovieEntityNode *node, f32 time, bool resetting);
 /* The same with the frame's single_frame flag, which the Sound track reads
  * (a single frame applies the active key again). */

@@ -975,6 +975,31 @@ TEST(expression_tracks_load) {
     ASSERT_FLOAT_EQ(loaded.sequence.range_end, 1.0f, 0.0);
 }
 
+TEST(face_sequence_track_loads) {
+    static const char text[] =
+        "<Sequence><Nodes><Node Type=\"1\" Name=\"e\">"
+        "<Track ParamId=\"20\" Type=\"15\"><Key time=\"0.5\" node=\"talk\"/>"
+        "<Key time=\"2\" node=\"nod\"/></Track></Node></Nodes></Sequence>";
+    static const char wrong_type[] =
+        "<Sequence><Nodes><Node Type=\"1\"><Track ParamId=\"20\" Type=\"16\"/></Node></Nodes>"
+        "</Sequence>";
+    BreakXmlDocument *doc = parse(text);
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, NULL, &loaded),
+              MOVIE_XML_OK);
+    break_xml_destroy(doc);
+    ASSERT_TRUE(loaded.entities[0].tracks.has_face);
+    ASSERT_EQ(movie_track_key_count(&loaded.entities[0].tracks.face), 2u);
+    ASSERT_STR_EQ(movie_track_key(&loaded.entities[0].tracks.face, 1u)->u.select.selection, "nod");
+    movie_sequence_compute_time_range(&loaded.sequence);
+    ASSERT_FLOAT_EQ(loaded.sequence.range_end, 2.0f, 0.0);
+    doc = parse(wrong_type);
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, NULL, &loaded),
+              MOVIE_XML_UNSUPPORTED);
+    break_xml_destroy(doc);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(a_reference_layout_sequence_loads_and_plays);
     RUN_TEST(unported_and_malformed_input_is_reported);
@@ -996,4 +1021,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(look_at_track_loads);
     RUN_TEST(sound_tracks_load);
     RUN_TEST(expression_tracks_load);
+    RUN_TEST(face_sequence_track_loads);
 TEST_MAIN_END()

@@ -436,4 +436,12 @@ Break：`MovieKey` 增加表情键；实体节点最多 4 条 Expression 轨道�
 
 测试：`test_movie_entity_node` 新增 1 项（15/15，先因字段不存在编译失败为 RED：两个重叠表情各自的起始时间、结束点不含、空名键终止遍历、复位期间不执行、轨道容量）；`test_movie_xml` 新增 1 项（20/20，属性与缺省值）；`test_core_app_movie` 新增 1 项（26/26，0.25–1 的键在 0.25、0.5、0.75 三帧变形，最后起始时间 0.5）。变异 10 项全部判红（空名继续、结束点包含、未到的键也执行、长度不含淡出、起始时间用绝对时间、复位期间执行、两项 XML、时间范围、core_app 起始时间）。ASan+UBSan 下五个相关测试全部通过。
 
+## 36. 第三十五步：实体节点的 Facial Sequence 轨道（2026-12-15 交付）
+
+参考 `CAnimEntityNode::AnimateFacialSequence`（`EntityNode.cpp:1424`，`APARAM_FACE_SEQUENCE` 20，`CFaceSeqTrack` 类型 `ATRACK_FACESEQ` 15）：实体没有角色或角色没有面部实例时直接返回；否则取当前有效键，`LoadFacialSequence(键名)` 成功后把键时长写成序列时间范围的长度（`SetKey` 写回），`t = 时间 - 键时间`；`t <= 时长` 时若 Track View 层没有在播这个序列就 `PlaySequence` 再 `PauseSequence(true)`，然后 `SeekSequence(t)`；超过时长且仍在播则 `StopSequence`。没有有效键或加载失败时不做事；复位时不执行。键 `IFaceSeqKey` 只读 `node` 属性（`CFaceSeqTrack::SerializeKey`）。
+
+Break：轨道沿用选择键（`MOVIE_KEY_SELECT`，`selection` 与 `duration`）；面部实例经 `MovieFaceHooks`（`load`、`is_playing`、`play_paused`、`seek`、`stop`）；`ComputeTimeRange` 计入键。core_app 的角色没有面部实例，按参考的早返回不接钩子，轨道加载后什么也不做。
+
+测试：`test_movie_entity_node` 新增 1 项（16/16，先因字段不存在编译失败为 RED：键前不动、首帧先播放暂停再定位并写回时长 2、时长端点仍定位、超过后停止一次、停止后不再停止、加载失败不动、复位期间不执行）；`test_movie_xml` 新增 1 项（21/21，先因不支持而失败为 RED：键名、时间范围、错误类型被拒）；`test_core_app_movie` 新增 1 项（27/27，没有面部实例时播放不影响角色）。变异 10 项全部判红（端点不含、不写回时长、绝对时间、总是播放、总是停止、复位期间执行、忽略加载失败、时间范围、两项 XML）。
+
 每一步交付时在本文档追加实际的测试与变异结果。

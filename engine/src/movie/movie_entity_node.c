@@ -16,6 +16,7 @@ void movie_entity_node_init(MovieEntityNode *node, const MovieEntityNodeHooks *h
     movie_track_init(&node->tracks.visible, MOVIE_KEY_BOOL);
     movie_track_init(&node->tracks.look_at, MOVIE_KEY_LOOK_AT);
     movie_track_init(&node->tracks.events, MOVIE_KEY_EVENT);
+    movie_track_init(&node->tracks.face, MOVIE_KEY_SELECT);
     if (hooks) node->hooks = *hooks;
     node->scale.x = node->scale.y = node->scale.z = 1.0f;
     node->rotate.w = 1.0f;
@@ -155,6 +156,27 @@ void movie_entity_node_reset(MovieEntityNode *node) {
 
 void movie_entity_node_activate(MovieEntityNode *node) {
     if (node) clear_look_at(node);
+}
+
+/* AnimateFacialSequence */
+static void animate_face(MovieEntityNode *node, f32 time) {
+    const MovieFaceHooks *h = &node->face_hooks;
+    MovieKey key;
+    f32 length = 0.0f;
+    f32 t;
+    const i32 index = movie_track_active_key(&node->tracks.face, time, &key);
+    if (index < 0 || !h->load || !h->load(h->user, key.u.select.selection, &length)) return;
+    key.u.select.duration = length;
+    movie_track_set_key(&node->tracks.face, (u32)index, &key);
+    t = time - key.time;
+    if (t <= key.u.select.duration) {
+        if (!(h->is_playing && h->is_playing(h->user, key.u.select.selection)) && h->play_paused) {
+            h->play_paused(h->user, key.u.select.selection);
+        }
+        if (h->seek) h->seek(h->user, t);
+    } else if (h->is_playing && h->is_playing(h->user, key.u.select.selection) && h->stop) {
+        h->stop(h->user);
+    }
 }
 
 /* SelectLookIKBlends */
@@ -337,6 +359,9 @@ void movie_entity_node_animate_frame(MovieEntityNode *node, f32 time, bool singl
                 animate_expressions(node, &node->tracks.expressions[i], time);
             }
         }
+    }
+    if (node->tracks.has_face && movie_track_key_count(&node->tracks.face) > 0u && !resetting) {
+        animate_face(node, time);
     }
     if (node->tracks.has_visible && movie_track_key_count(&node->tracks.visible) > 0u &&
         !resetting) {
