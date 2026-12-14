@@ -1430,6 +1430,14 @@ static BreakRuntimeError app_tick_chaser(CoreApp *app, u32 tick) {
     return app_trace_chaser(app, tick);
 }
 
+/* The cut-scene flags of the --movie sequence in effect this tick. */
+static i32 app_movie_flags(const CoreApp *app) {
+    CoreAppMovieStats stats;
+    if (!app->movie) return 0;
+    core_app_movie_stats(app->movie, &stats);
+    return stats.cut_scene_flags;
+}
+
 /* Plays the --movie sequence: starts on the first level tick, advances one
  * fixed step, and puts the actors the sequence moved where it says (the
  * reference entity node writes SetPos directly). The Chaser line is traced
@@ -3361,7 +3369,13 @@ static BreakRuntimeError app_tick_level(CoreApp *app, u32 tick,
     }
     result = app_tick_level_users(app, tick);
     if (result != BREAK_RUNTIME_OK) return result;
-    result = app_tick_chaser(app, tick);
+    /* A cut scene with NO_AI holds the AI update (the reference
+     * BeginCutScene sets ai_systemupdate 0); the Chaser keeps its place. */
+    if (app_movie_flags(app) & MOVIE_SEQUENCE_NO_AI) {
+        result = app_trace_chaser(app, tick);
+    } else {
+        result = app_tick_chaser(app, tick);
+    }
     if (result == BREAK_RUNTIME_OK) result = app_tick_movie(app, tick);
     if (result != BREAK_RUNTIME_OK) return result;
     physics_step(level->physics, CORE_APP_FIXED_DT);

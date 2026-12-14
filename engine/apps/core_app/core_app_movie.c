@@ -134,20 +134,39 @@ BreakRuntimeError core_app_movie_create(const void *bytes, usize size, CoreAppMo
 
 void core_app_movie_destroy(CoreAppMovie *movie) { free(movie); }
 
+/* CAnimSequence::GetCutSceneFlags (no parent sequence) when it is a cut
+ * scene: CMovieSystem::PlaySequence calls BeginCutScene only for CUT_SCENE
+ * sequences, and StopSequence calls EndCutScene for them. */
+static i32 cut_scene_flags(const CoreAppMovie *movie) {
+    const i32 flags = movie->loaded.sequence.flags;
+    if (!movie->stats.playing || !(flags & MOVIE_SEQUENCE_CUT_SCENE)) return 0;
+    return flags & (MOVIE_SEQUENCE_NO_HUD | MOVIE_SEQUENCE_NO_CONTROLLED_ACTOR |
+                    MOVIE_SEQUENCE_NO_PHYSICS | MOVIE_SEQUENCE_NO_AI | MOVIE_SEQUENCE_IS_16TO9 |
+                    MOVIE_SEQUENCE_NO_WORLD_SOUNDS | MOVIE_SEQUENCE_NO_ABORT |
+                    MOVIE_SEQUENCE_NO_TRIGGERS);
+}
+
+static void refresh_stats(CoreAppMovie *movie) {
+    movie->stats.playing = movie_playback_is_playing(&movie->playback, 1u);
+    movie->stats.camera_entity = movie->camera.camera_entity;
+    movie->stats.cut_scene_flags = cut_scene_flags(movie);
+}
+
 BreakRuntimeError core_app_movie_play(CoreAppMovie *movie) {
     MovieSequenceDesc desc;
     if (!movie) return BREAK_RUNTIME_INVALID;
     desc = movie_sequence_desc(&movie->loaded.sequence);
-    return movie_playback_play(&movie->playback, &desc, false, NAN, NAN)
-               ? BREAK_RUNTIME_OK
-               : BREAK_RUNTIME_FAILED;
+    if (!movie_playback_play(&movie->playback, &desc, false, NAN, NAN)) {
+        return BREAK_RUNTIME_FAILED;
+    }
+    refresh_stats(movie);
+    return BREAK_RUNTIME_OK;
 }
 
 BreakRuntimeError core_app_movie_stop(CoreAppMovie *movie) {
     if (!movie) return BREAK_RUNTIME_INVALID;
     (void)movie_playback_stop(&movie->playback, 1u);
-    movie->stats.playing = movie_playback_is_playing(&movie->playback, 1u);
-    movie->stats.camera_entity = movie->camera.camera_entity;
+    refresh_stats(movie);
     return BREAK_RUNTIME_OK;
 }
 
@@ -177,8 +196,7 @@ BreakRuntimeError core_app_movie_update(CoreAppMovie *movie, f32 dt,
     }
     /* When the sequence stops, the deactivate resets the director node,
      * which clears the movie camera it set (CAnimSceneNode::Reset). */
-    movie->stats.playing = movie_playback_is_playing(&movie->playback, 1u);
-    movie->stats.camera_entity = movie->camera.camera_entity;
+    refresh_stats(movie);
     return BREAK_RUNTIME_OK;
 }
 

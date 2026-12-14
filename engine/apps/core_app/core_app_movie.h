@@ -28,6 +28,11 @@ typedef struct CoreAppMovieView {
 } CoreAppMovieView;
 
 typedef struct CoreAppMovieStats {
+    /* The cut-scene flags in effect: while a CUT_SCENE sequence plays, its
+     * NO_HUD, controlled-actor, NO_PHYSICS, NO_AI, IS_16TO9, world-sound,
+     * NO_ABORT and NO_TRIGGERS bits (CAnimSequence::GetCutSceneFlags, handed to
+     * BeginCutScene); 0 otherwise. */
+    i32 cut_scene_flags;
     u64 frames;
     u64 events;
     u64 console;

@@ -3594,6 +3594,75 @@ TEST(scenario_movie_play_and_stop_control_the_sequence) {
     ASSERT_EQ(last_playing, 39u);
 }
 
+static void movie_flag_run(const char *movie_text, f64 *xs, f64 *zs, u32 cap,
+                           BreakRuntimeError *out_result, int *out_exit_code) {
+    static const char scenario_text[] =
+        "core-app-scenario 1\n"
+        "seed 12648430\n"
+        "fixed-dt-ns 16666667\n"
+        "1 level\n"
+        "100 quit\n";
+    char scenario_path[512];
+    char trace_path[512];
+    char movie_path[512];
+    FILE *file;
+    CoreAppConfig config;
+    memset(&config, 0, sizeof(config));
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_movie_flag_scenario");
+    test_tmp(trace_path, sizeof(trace_path), "core_app_movie_flag_trace");
+    test_tmp(movie_path, sizeof(movie_path), "core_app_movie_flag_xml");
+    file = fopen(scenario_path, "wb");
+    if (!file) return;
+    (void)fputs(scenario_text, file);
+    (void)fclose(file);
+    file = fopen(movie_path, "wb");
+    if (!file) return;
+    (void)fputs(movie_text, file);
+    (void)fclose(file);
+    config.render_mode = CORE_APP_RENDER_RECORD;
+    config.audio_mode = CORE_APP_AUDIO_RECORD;
+    config.fixed_step = true;
+    config.asset_root = CORE_APP_SOURCE_ASSET_DIR;
+    config.scenario_path = scenario_path;
+    config.trace_path = trace_path;
+    config.movie_path = movie_path;
+    *out_result = core_app_run(&config, out_exit_code);
+    (void)chaser_death_positions(trace_path, xs, zs, cap);
+    (void)remove(scenario_path);
+    (void)remove(trace_path);
+    (void)remove(movie_path);
+}
+
+/* A CUT_SCENE sequence with NO_AI (flags 0x88) stops the AI update while it
+ * plays, as the reference BeginCutScene sets ai_systemupdate 0 and
+ * EndCutScene sets it back: the Chaser stands still for the second it plays
+ * and chases again after. Without CUT_SCENE (0x80 alone) BeginCutScene is
+ * not called and the Chaser chases as usual. */
+TEST(cut_scene_no_ai_stops_the_chaser_while_it_plays) {
+    static const char cut_scene[] =
+        "<Sequence Flags=\"136\" StartTime=\"0\" EndTime=\"1\"><Nodes/></Sequence>";
+    static const char plain[] =
+        "<Sequence Flags=\"128\" StartTime=\"0\" EndTime=\"1\"><Nodes/></Sequence>";
+    static f64 cut_x[128], cut_z[128], plain_x[128], plain_z[128];
+    BreakRuntimeError result = BREAK_RUNTIME_FAILED;
+    int exit_code = -1;
+    memset(cut_x, 0, sizeof(cut_x));
+    memset(cut_z, 0, sizeof(cut_z));
+    memset(plain_x, 0, sizeof(plain_x));
+    memset(plain_z, 0, sizeof(plain_z));
+    movie_flag_run(cut_scene, cut_x, cut_z, 128u, &result, &exit_code);
+    ASSERT_EQ(result, BREAK_RUNTIME_OK);
+    ASSERT_EQ(exit_code, 0);
+    movie_flag_run(plain, plain_x, plain_z, 128u, &result, &exit_code);
+    ASSERT_EQ(result, BREAK_RUNTIME_OK);
+    /* the plain run chases during the first second */
+    ASSERT_TRUE(plain_x[50] != plain_x[10] || plain_z[50] != plain_z[10]);
+    /* the cut scene holds the Chaser where the level put it */
+    ASSERT_TRUE(cut_x[50] == cut_x[10] && cut_z[50] == cut_z[10]);
+    /* and lets it chase again once it ended (it plays ticks 1..60) */
+    ASSERT_TRUE(cut_x[95] != cut_x[65] || cut_z[95] != cut_z[65]);
+}
+
 /* The reference rules revive moves the actor to a spawn point. A Chaser that
  * comes back to life returns to its level spawn on the next tick and
  * starts chasing again from there. */
@@ -4049,6 +4118,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(occupancy_steering_keeps_the_chaser_off_the_user);
     RUN_TEST(movie_drives_the_chaser_and_the_camera);
     RUN_TEST(scenario_movie_play_and_stop_control_the_sequence);
+    RUN_TEST(cut_scene_no_ai_stops_the_chaser_while_it_plays);
     RUN_TEST(revived_chaser_returns_to_its_spawn);
     RUN_TEST(level_users_invalid_entries_are_dropped_and_not_recorded);
     RUN_TEST(level_users_replay_requires_network_off);

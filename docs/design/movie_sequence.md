@@ -181,6 +181,8 @@ Break 的做法：新模块 `engine/src/movie/movie_spline.{h,c}`，C11、固定
 
 补充：scenario 事件 `movie-play`、`movie-stop`（无参数，序列由 `--movie` 给出）。scenario 里出现 `movie-play` 时序列不在关卡首个 tick 自动开始，而是在该 tick 开始（参考由触发器调用 `PlaySequence`）；`movie-stop` 调用 `StopSequence`（在终点播放最后一帧，随后停用重置节点，导演节点清除相机）；正在播放时再次 `movie-play` 被忽略。没有 `--movie` 时这两个事件写一行 `event=movie_rejected reason=no_movie`。测试 `scenario_parses_movie_play_and_stop` 与 `scenario_movie_play_and_stop_control_the_sequence`（第 20 tick 开始、第 39 tick 是最后一个 playing=1 的 tick，其余 tick 相机为 0）先编译失败为 RED；三项变异（不推迟自动开始、stop 不调用、允许带参数）判红。
 
+补充：过场标志。参考 `CMovieSystem::PlaySequence` 只对 CUT_SCENE 序列调用 `BeginCutScene(seq, GetCutSceneFlags())`，`StopSequence` 对其调用 `EndCutScene`；`CViewSystem::BeginCutScene`（`ViewSystem.cpp:450`）按标志隐藏控制对象（NO_PLAYER）、置 `es_UpdatePhysics 0`（NO_PHYSICS）、`ai_systemupdate 0`（NO_AI）、`es_disabletriggers 1`（NO_TRIGGERS），EndCutScene 反向恢复。`CoreAppMovieStats.cut_scene_flags` 给出播放中 CUT_SCENE 序列的这些位（`GetCutSceneFlags` 的掩码，无父序列），否则为 0。core_app 先接 NO_AI：标志生效时跳过 Chaser 的 AI 更新，Chaser 留在原处，结束后恢复追逐。测试 `cut_scene_no_ai_stops_the_chaser_while_it_plays`（Flags 136 = CUT_SCENE|NO_AI 时第 10 与第 50 tick 位置相同、第 65 到 95 tick 恢复移动；Flags 128 只有 NO_AI 不生效）先 RED 后 GREEN；三项变异（不要求 CUT_SCENE、不要求正在播放、判错位）判红。NO_PLAYER、NO_PHYSICS、NO_TRIGGERS 尚未接入。
+
 尚未做：序列结束后把相机平滑交还、User 被序列放置时的输入屏蔽（参考 `BeginCutScene` 的 `NO_PLAYER`）、GPU 实拍核对相机切换（本步只在 record 模式验证）。
 
 每一步交付时在本文档追加实际的测试与变异结果。
