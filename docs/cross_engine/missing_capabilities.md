@@ -1920,7 +1920,7 @@ whole-branch 无实现侧缺陷；agent-797 已在任何禁止运行前将 TSan 
 | CryAnimation | 骨骼遮罩只能单选 0–63 号关节 | 已交付：每层 128 个关节的启用位，旧掩码兼容 | `docs/design/animation_extended.md` 2026-12-10 |
 | CryEntitySystem | 组件代替代理/扩展体系 | 设计取舍，保持不变 | `docs/design/core_style_runtime.md` 第 33 行 |
 | CryInput | 只实现 Linux 和 Windows 后端 | 与参考一致：参考 PC 版也只有 DirectInput/XInput 与 SDL 两条后端 | `docs/design/input_extended.md` 2026-12-13 |
-| CryNetwork | core_app 启用、生产关卡重建基线、跨连接共享 World、预测回滚、远端验收 | 前四项已交付到生产路径（共享 World 第一条数据为客户端视角，预测回滚的空闲帧对齐有已记录的限制）；远端 CI 覆盖三平台与 arm64，跨机与实体机 NOT RUN | `docs/design/online_session_network.md` 2026-12-14 清单 |
+| CryNetwork | core_app 启用、生产关卡重建基线、跨连接共享 World、预测回滚、远端验收 | 前四项已交付到生产路径。共享 World：生产客户端的鼠标视角（参考 `rotateyaw`）写入自己的槽，经权威合并发布给其它连接，同一视角按参考客户端的做法旋转移动输入（`test_core_app_network_remote_client_view`、`test_core_app_network_remote_turn_move`）。预测回滚的空闲帧对齐有已记录的限制。远端 CI 覆盖三平台与 arm64，跨机与实体机 NOT RUN | `docs/design/online_session_network.md` 2026-12-14 清单；`input_extended.md` 2026-12-14 |
 | CryPhysics | 跨平台浮点逐位一致没有完全保证；部分物理功能未纳入 arm64 测试 | 回放与扩展物理（布料、绳索、软体、破坏、载具、角色）均有跨架构金标准，`-ffp-contract=off`；扩展金标准已纳入 arm64 QEMU CI 并在 aarch64 -O0/-O2 本机核对 | `docs/design/physics_extended.md`；`Implementation_Status.md` 2026-12-14 合并一节 |
 | CryScriptSystem | 不支持的类型直接返回失败 | 与参考一致（参考 `ToAny` 对 thread 等同样失败）；函数值已按参考转为引用 | `docs/design/lua_debug_binding.md` 2026-12-13 |
 | CrySoundSystem | 真实听测、跨采样率、真机验证未做 | 仍未做（需要人耳与真实设备） | `docs/design/core_style_runtime.md` 第 221 行 |
