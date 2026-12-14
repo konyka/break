@@ -24,7 +24,9 @@ static const char k_default_text[] =
     "fire pad_button 5 0 1\n"
     "# Session\n"
     "save key 275 0 1\n"
-    "load key 279 0 1\n";
+    "load key 279 0 1\n"
+    "# View\n"
+    "rotate_yaw mouse_axis 0 0 -1\n";
 
 const char *input_bindings_default_text(void) {
     return k_default_text;

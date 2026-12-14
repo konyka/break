@@ -135,10 +135,11 @@ TEST(describe_points_into_the_bindings)
 TEST(default_text_parses_and_covers_core_app_actions)
 {
     static const char *const k_actions[] = {"forward", "back", "left", "right", "jump",
-                                            "interact", "fire", "save", "load"};
+                                            "interact", "fire", "save", "load",
+                                            "rotate_yaw"};
     InputBindings bindings;
     ASSERT_TRUE(parse_ok(input_bindings_default_text(), &bindings));
-    ASSERT_EQ(bindings.action_count, 9u);
+    ASSERT_EQ(bindings.action_count, 10u);
     for (usize i = 0; i < sizeof(k_actions) / sizeof(k_actions[0]); i++) {
         bool found = false;
         for (u32 a = 0; a < bindings.action_count; a++) {
@@ -176,6 +177,9 @@ TEST(default_text_codes_match_the_platform_constants)
         {"fire", BREAK_KERNEL_BIND_PAD_BUTTON, PAD_BTN_RB, 1.0f},
         {"save", BREAK_KERNEL_BIND_KEY, 275, 1.0f}, /* F5 */
         {"load", BREAK_KERNEL_BIND_KEY, 279, 1.0f}, /* F9 */
+        /* the reference rotateyaw: mouse x, moving right turns right
+         * (m_deltaRotation.z -= value) */
+        {"rotate_yaw", BREAK_KERNEL_BIND_MOUSE_AXIS, 0, -1.0f},
     };
     InputBindings bindings;
     ASSERT_TRUE(parse_ok(input_bindings_default_text(), &bindings));

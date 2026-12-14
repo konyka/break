@@ -125,3 +125,13 @@ Completion evidence distinguishes real implementation and fake/device tests from
 参考 `CryInput.cpp:36-56` 只有两条 PC 后端：`USE_DXINPUT` 时创建 `CDXInput`（Windows，DirectInput 键鼠加 `XInputDevice.cpp` 的 XInput 手柄与 `PS3PadWin.cpp`），`USE_LINUXINPUT` 时创建 `CLinuxInput`（`LinuxInput.cpp`，基于 SDL 1.x，只注册 `CLinuxKeyboardMouse`，没有手柄）；专用服务器用不处理输入的 `CBaseInput`。其余是 PS3 与 Xenon 主机后端。参考没有 macOS 或移动端输入后端，也没有触摸。
 
 因此“只实现 Linux 和 Windows 后端能支持的部分”与参考 PC 版的平台范围相同，不是 parity 缺口；Break 在 Linux 上另有 evdev 手柄与振动、Wayland/Win32 触摸，超出参考。主机后端（PS3/Xenon）不在 Break 目标平台内。
+
+## 补充（2026-12-14）：视角偏航动作 `rotate_yaw`
+
+参考的鼠标视角动作 `rotateyaw`（`Game/GameDll` 的动作声明表第 14 行）由 `CPlayerInput::OnActionRotateYaw`（`PlayerInput.cpp:1040`）处理：`m_deltaRotation.z -= value`，鼠标向右偏航减小；之后每帧乘以 `0.00333 * cl_sensitivity`（默认 45）加到视角（第 581、612 行），数值不被夹到 ±1。
+
+- core_app 动作表新增 `rotate_yaw`（`CORE_APP_ACTION_ROTATE_YAW`），默认绑定 `mouse_axis 0`、scale -1，与参考方向一致；`input_bindings_default_text()` 同步新增 `rotate_yaw mouse_axis 0 0 -1`。
+- `BreakKernelActionValue` 新增 `delta`：所有绑定之和、不夹取。`axis` 仍夹到 [-1, 1]，已有调用不变。鼠标视角读 `delta`。
+- 测试：`test_input_bindings` 的默认表两项用例与新用例 `rotate_yaw_reads_the_mouse_x_delta`（`mouse_dx = 12` 时 `delta = -12`、`axis = -1`）先 RED 后 GREEN；input/action/kernel/core_app runtime/lifecycle/remote/合同相关 77/77。变异：`delta` 置零、scale 改为 +1，均 RED。
+
+尚未接入：生产客户端按 `delta × 0.00333 × 45` 累积偏航并写入自己槽的组件 19（`docs/superpowers/specs/2026-12-14-core-app-authority-merge-design.md` §7）。

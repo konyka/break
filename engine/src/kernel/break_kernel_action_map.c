@@ -124,6 +124,7 @@ BreakKernelError break_kernel_action_map_eval(const BreakKernelActionMap *map,
             }
             axis += binding_axis(input, binding);
         }
+        out[i].delta = axis;
         if (axis > 1.0f) {
             axis = 1.0f;
         } else if (axis < -1.0f) {

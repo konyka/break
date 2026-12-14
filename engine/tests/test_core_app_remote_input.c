@@ -704,6 +704,24 @@ TEST(open_reports_invalid_input_files_without_oom) {
     remove(scenario_path);
 }
 
+/* rotate_yaw is the mouse x delta negated, without the +-1 clamp the
+ * digital actions get: the reference adds the raw delta to the rotation. */
+TEST(rotate_yaw_reads_the_mouse_x_delta) {
+    BreakKernelActionMap *map = break_kernel_action_map_create();
+    InputState state;
+    BreakKernelActionValue values[CORE_APP_ACTION_COUNT];
+    ASSERT_NOT_NULL(map);
+    ASSERT_EQ(core_app_actions_bind(map, NULL), BREAK_KERNEL_OK);
+    memset(&state, 0, sizeof(state));
+    state.mouse_dx = 12.0f;
+    ASSERT_EQ(break_kernel_action_map_eval(map, &state, values, CORE_APP_ACTION_COUNT),
+              BREAK_KERNEL_OK);
+    ASSERT_TRUE(values[CORE_APP_ACTION_ROTATE_YAW].delta == -12.0f);
+    ASSERT_TRUE(values[CORE_APP_ACTION_ROTATE_YAW].axis == -1.0f);
+    ASSERT_TRUE(values[CORE_APP_ACTION_RIGHT].axis == 0.0f);
+    break_kernel_action_map_destroy(map);
+}
+
 TEST(binding_override_changes_movement_and_cancels_mouse_fire) {
     const char *text = "version 1\nforward key x 0 1\nfire key f 0 1\n";
     InputBindings bindings;
@@ -943,6 +961,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(create_validates_commands_and_bindings_and_disabled_never_fires);
     RUN_TEST(create_requires_core_app_fixed_dt);
     RUN_TEST(open_reports_invalid_input_files_without_oom);
+    RUN_TEST(rotate_yaw_reads_the_mouse_x_delta);
     RUN_TEST(binding_override_changes_movement_and_cancels_mouse_fire);
     RUN_TEST(fire_pressed_maps_exact_key_mouse_pad_and_ignores_other_kinds);
     RUN_TEST(production_fixture_and_explicit_binding_complete_one_fire);

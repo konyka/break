@@ -16,6 +16,7 @@ typedef enum CoreAppAction {
     CORE_APP_ACTION_FIRE,
     CORE_APP_ACTION_SAVE,
     CORE_APP_ACTION_LOAD,
+    CORE_APP_ACTION_ROTATE_YAW,
     CORE_APP_ACTION_COUNT
 } CoreAppAction;
 

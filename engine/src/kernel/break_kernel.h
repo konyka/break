@@ -144,7 +144,8 @@ typedef struct BreakKernelActionDesc {
 
 typedef struct BreakKernelActionValue {
     bool down;
-    f32 axis;
+    f32 axis;  /* sum of the bindings, clamped to [-1, 1] */
+    f32 delta; /* the same sum unclamped, for relative axes such as mouse look */
 } BreakKernelActionValue;
 
 typedef struct BreakKernelMoveInput {
