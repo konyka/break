@@ -193,6 +193,20 @@ Break 的做法：新模块 `engine/src/movie/movie_spline.{h,c}`，C11、固定
 
 参考中 `BeginCutScene` 的按键屏蔽与切换 ActionMap、暂停与恢复、重置屏幕特效都是注释掉的 TODO，参考引擎本身不执行，Break 也不实现。
 
-尚未做：序列结束后把相机平滑交还、GPU 实拍核对相机切换（本步只在 record 模式验证）。
+## 15. 第十四步：视图系统的相机交接与混合（2026-12-14 交付，未接入 core_app）
+
+`engine/src/movie/movie_view.{h,c}` 移植参考视图系统里与序列相机有关的部分：
+- `SViewParams` 的混合（`IViewSystem.h`）：构造默认值（blend 开，位置速度 5，旋转速度 10）、`BlendFrom`、`SaveLast`、`UpdateBlending`。视图 id 变化后的第一帧，偏移取“旧位置 − 新位置”和 `!新旋转 * 旧旋转`，视图停在旧处；之后每帧位置偏移减去 `min(1, 速度 × dt)` 的比例，旋转偏移向单位四元数 slerp `dt × 旋转速度`。
+- `CView::Update`（`View.cpp:48`）：只更新活动视图，顺序为 SaveLast、取链接实体的位置和旋转、UpdateBlending；实体不存在时解除链接。`CViewSystem::Update` 把 `justActivated` 交给相机一帧后清掉。
+- `CViewSystem::SetActiveCamera`（`ViewSystem.cpp:360`）：相机实体非 0 时取或建该实体的视图，填入 FOV；第一次从自有视图切走时记下 `m_preSequenceViewId`，两个混入速度都大于 0 才从原视图混入。实体为 0 时交还给记下的视图：`PerformBlendOut` 为真时新视图从序列相机混出，否则直接切换并把序列相机的参数复制给它（参考的写法）。之后清除记录。
+- `BeginCutScene` / `EndCutScene` 的计数，`GetActiveViewId` 在过场期间优先返回过场相机视图，`ClearCutsceneViews`（`ViewSystem.cpp:667`）交还视图并删除过场期间创建的视图，`SetBlendParams`（PlaySequence 流节点的 BlendPosSpeed / BlendRotSpeed / PerformBlendOut 端口，默认 0、0、false）。
+
+Break 的差异：视图表固定 16 个，满时不建视图，相机请求不改变状态；参考在交还分支里活动视图为空时会解引用空指针，Break 跳过。
+
+测试 `test_movie_view` 15/15（先因实现不存在链接失败为 RED）：混合的逐帧数值（位置 0、2.5、4.375，旋转 0°、45°、67.5°，按公式手算）、大步长不越过、blend 关闭清零偏移、非交换旋转下第一帧保持旧旋转；默认参数下切入切出都是硬切、两个速度都要大于 0 才混入、混出从序列相机开始、同一序列内第二个相机不改变记录且不再混入、重复请求当前相机不再置 `justActivated`、过场结束交还并只删除过场期间的视图、过场之外不覆盖活动视图、实体消失解除链接、表满。变异 16 项判红（其中“结束时不删除视图”首次写法编译失败、重写后判红；“旋转偏移左右乘反”“过场外也覆盖活动视图”两项首次未被抓到，补了 `blend_rotation_offset_keeps_a_non_commuting_old_rotation` 与 `sequence_camera_overrides_the_active_view_only_in_a_cut_scene` 后判红）。ASan+UBSan 15/15。
+
+这一步没有接入 core_app：core_app 目前每帧直接在序列相机与跟随相机之间切换，下一步把这两者作为视图交给 `movie_view`，让过场结束时可以按 PerformBlendOut 混出。
+
+尚未做：把视图系统接入 core_app（相机平滑交还）、GPU 实拍核对相机切换（本步只在 record 模式验证）。
 
 每一步交付时在本文档追加实际的测试与变异结果。

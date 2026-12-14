@@ -10218,6 +10218,12 @@ endif()
     add_test(NAME test_movie_camera_node COMMAND test_movie_camera_node)
     set_tests_properties(test_movie_camera_node PROPERTIES LABELS "headless;movie")
 
+    add_executable(test_movie_view tests/test_movie_view.c src/movie/movie_view.c)
+    target_include_directories(test_movie_view PRIVATE ${TEST_INCLUDE_DIRS})
+    target_link_libraries(test_movie_view PRIVATE m)
+    add_test(NAME test_movie_view COMMAND test_movie_view)
+    set_tests_properties(test_movie_view PROPERTIES LABELS "headless;movie")
+
     add_executable(test_core_app_movie tests/test_core_app_movie.c)
     target_include_directories(test_core_app_movie PRIVATE ${TEST_INCLUDE_DIRS})
     target_link_libraries(test_core_app_movie PRIVATE core_app_movie m)
