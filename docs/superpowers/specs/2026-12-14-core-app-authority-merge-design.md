@@ -66,3 +66,18 @@ Break 的对应做法：
 3. **发送**：每次 `remote_drain_world` 提交新的 presentation 之后，若视角与上次发送不同，把 presentation 深拷贝、写入自己槽的组件 19，按测试客户端 `world_encode_full` 的做法编码 BRWD full（记录 CREATE 与 COMPONENT_ADD），以 64 字节分片（服务端上限 64×64）经 `BREAK_NET_MESSAGE_ID_WORLD_DELTA` 发出；统计 `view_sent`。单元测试覆盖“视角不变不发”。
 4. **回路**：`test_core_app_network_remote_client_view`：服务端 `--prediction --world-replication --world-client-view`，生产客户端 `--connect --world-client-view --scenario`（含 `mouse-move`），独立测试客户端作为第二个连接读 World；断言服务端 `network_client_view_stats merged>=1 rejected=0`，第二个连接看到生产客户端槽的组件 19 非零且等于客户端 trace 中报告的偏航。变异：不发送、写到别的槽，均应 RED。
 
+## 9. 视角驱动移动方向（后续规格）
+
+参考的移动方向（`Game/GameDll/PlayerInput.cpp:834-836` 与 `NetPlayerInput.cpp:49-53`）：
+
+- 客户端在 `CPlayerInput::GetState` 中把本地摇杆/按键得到的移动 `m_filteredDeltaMovement` 乘以自身的基准旋转 `worldRot`，得到**世界坐标**的 `deltaMovement`（保持原长度）写进输入 aspect。
+- 服务端 `CNetPlayerInput::PreUpdate` 用自己的基准旋转的逆把它转回本地坐标，再交给移动控制器。
+
+也就是说，视角对移动的影响在客户端就已经体现在发送的输入里，输入格式本身不带偏航。
+
+Break 现状：BRPI 输入是 `ax, ay, az`（以 1/8 为单位的本地 strafe/forward），服务端与客户端预测都以 `camera_yaw = 0` 调用 `break_kernel_move_wish`。
+
+对应做法：客户端在 `core_app_remote_input_move` 中按本地视角偏航把 `(strafe, forward)` 旋转到世界坐标后再量化发送，服务端与预测保持 `camera_yaw = 0`（世界坐标输入）。量化到 1/8 会让斜向的长度略有误差，参考同样在客户端“保持原长度”，所以先对向量长度做与参考一致的归一化再量化。
+
+测试：`core_app_remote_input_move` 在偏航 π/2 时把前进变为 +X 方向（单元测试）；回路中客户端转向后按 W，服务端角色沿新方向移动。
+
