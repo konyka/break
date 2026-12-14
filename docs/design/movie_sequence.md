@@ -92,10 +92,25 @@ Break 的做法：新模块 `engine/src/movie/movie_spline.{h,c}`，C11、固定
 
 测试 `test_movie_player` 7/7（用回调日志比对调用顺序与时间）：推进顺序与到终点停止、LOOP/CONSTANT 与显式起止、tracked、三种停止行为与两种 abort、NO_ABORT、暂停与跳转（含 NO_SEEK）、`mov_NoCutscenes` 的拒绝与跳出循环、满与非法输入。变异 10 项全部判红：先推进后取时间、回绕到序列范围而非播放起点、tracked 也停止、超终点仍播放、停止帧时间、abort 的 leave_time、NO_SEEK、`break` 改 `continue`、单帧不清除、暂停不生效。ASan+UBSan 7/7。
 
-## 7. 后续步骤（依赖顺序）
+## 7. 第六步：实体节点的变换、可见性与事件（2026-12-14 交付）
 
-1. 节点：`CAnimNode`、`CAnimSequence::Animate` 把轨道值按参数类型交给节点。
-2. 实体与相机节点把值写到 Break 实体和相机。
+参考 `CAnimEntityNode::Animate`（`EntityNode.cpp:229`）。默认的位置与缩放轨道是 `CCompoundSplineTrack`（三条 Bezier 浮点子轨道，空子轨道给 0），旋转是三条欧拉角子轨道（度），经 `Quat::SetRotationXYZ` 变成四元数（`AnimNode.cpp` 的 `CreateTrackInternalVector`）。Break 的 `engine/src/movie/movie_entity_node.{h,c}` 移植了：
+
+- 没有键的轨道跳过（复合轨道的键数为子轨道之和）。
+- 修改判断：先与实体当前变换比较，再与节点上次的值比较；Vec3 精确相等，四元数用参考 `operator==` 的 `IsEquivalent(q, 1e-7)`，q 与 −q 相等。
+- 缩放任一轴小于 0.01 时忽略（参考发警告）。
+- 事件：活动键变了或时间正好落在键上时触发，复位（resetting）时跳过；`Reset` 把上次事件键置 −1。
+- 可见性：布尔轨道给出可见，调用 Hide；复位时跳过。
+- 有任一变化时节点保存三个值，只把变了的写给实体（参考没有 owner 时的直接写入路径）。
+
+不在本步：噪声轨道、物理速度、声音、角色动画、表情、注视、目标/源实体对齐。这些依赖物理、声音与动画系统的接入。
+
+测试 `test_movie_entity_node` 5/5：位置只在变化时写入、只写变化的那一项、外部改动后写回；旋转的欧拉公式（z90、x90+y90、30/40/50 三角度）与 −q 不写；缩放下限；事件触发条件、复位跳过、Reset 后重新触发；可见性；空节点不写。位置期望值按 Bezier 插入切线手算（首键 dd.x 为参考里的任意值 1，曲线不对称，第一版测试写成 2.0 是错的，按推导改为 1.58368）。变异 10 项全部判红；其中“总写旋转”和欧拉公式 y 分量符号两项首次没被抓到，补“只写变化项”和三角度用例后判红。ASan+UBSan 5/5。
+
+## 8. 后续步骤（依赖顺序）
+
+1. 序列：`CAnimSequence::Animate` 依次调用节点，`Activate`/`Deactivate`/`Reset`，`ComputeTimeRange`；把 `MoviePlayer` 的回调接到序列上。
+2. 相机节点（`AnimCameraNode`）与选择轨道驱动的当前相机。
 3. XML 序列加载，接入 core_app。
 
 每一步交付时在本文档追加实际的测试与变异结果。

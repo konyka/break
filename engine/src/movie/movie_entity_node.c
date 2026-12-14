@@ -1,0 +1,130 @@
+#include "movie_entity_node.h"
+
+#include <math.h>
+#include <string.h>
+
+void movie_entity_node_init(MovieEntityNode *node, const MovieEntityNodeHooks *hooks) {
+    if (!node) return;
+    memset(node, 0, sizeof(*node));
+    for (u32 i = 0u; i < 3u; ++i) {
+        movie_float_track_init(&node->tracks.position[i]);
+        movie_float_track_init(&node->tracks.rotation[i]);
+        movie_float_track_init(&node->tracks.scale[i]);
+    }
+    movie_track_init(&node->tracks.visible, MOVIE_KEY_BOOL);
+    movie_track_init(&node->tracks.events, MOVIE_KEY_EVENT);
+    if (hooks) node->hooks = *hooks;
+    node->scale.x = node->scale.y = node->scale.z = 1.0f;
+    node->rotate.w = 1.0f;
+    node->visible = true;
+    node->time = 0.0f;
+    node->last_event_key = -1;
+}
+
+void movie_entity_node_reset(MovieEntityNode *node) {
+    if (node) node->last_event_key = -1;
+}
+
+/* Vec3 operator== in the reference is exact. */
+static bool v3_eq(MovieVec3 a, MovieVec3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
+
+/* Quat operator== in the reference: IsEquivalent with e = 0.0000001,
+ * either sign of q. */
+static bool q_eq(MovieQuat a, MovieQuat b) {
+    const f32 e = 0.0000001f;
+    const bool same = fabsf(a.x - b.x) <= e && fabsf(a.y - b.y) <= e && fabsf(a.z - b.z) <= e &&
+                      fabsf(a.w - b.w) <= e;
+    const bool negated = fabsf(a.x + b.x) <= e && fabsf(a.y + b.y) <= e &&
+                         fabsf(a.z + b.z) <= e && fabsf(a.w + b.w) <= e;
+    return same || negated;
+}
+
+/* CCompoundSplineTrack::GetValue(time, Vec3): each sub-track fills its
+ * component; an empty sub-track gives its default (0). */
+static MovieVec3 compound_value(MovieFloatTrack tracks[3], f32 time) {
+    f32 v[3] = {0.0f, 0.0f, 0.0f};
+    for (u32 i = 0u; i < 3u; ++i) (void)movie_float_track_get_value(&tracks[i], time, &v[i]);
+    return (MovieVec3){v[0], v[1], v[2]};
+}
+
+static u32 compound_keys(MovieFloatTrack tracks[3]) {
+    return movie_float_track_key_count(&tracks[0]) + movie_float_track_key_count(&tracks[1]) +
+           movie_float_track_key_count(&tracks[2]);
+}
+
+/* Quat::SetRotationXYZ */
+static MovieQuat rotation_xyz(f32 ax, f32 ay, f32 az) {
+    const f32 sx = sinf(ax * 0.5f), cx = cosf(ax * 0.5f);
+    const f32 sy = sinf(ay * 0.5f), cy = cosf(ay * 0.5f);
+    const f32 sz = sinf(az * 0.5f), cz = cosf(az * 0.5f);
+    MovieQuat q;
+    q.w = cx * cy * cz + sx * sy * sz;
+    q.x = cz * cy * sx - sz * sy * cx;
+    q.y = cz * sy * cx + sz * cy * sx;
+    q.z = sz * cy * cx - cz * sy * sx;
+    return q;
+}
+
+void movie_entity_node_animate(MovieEntityNode *node, f32 time, bool resetting) {
+    MovieVec3 pos, scale, entity_pos, entity_scale;
+    MovieQuat rotate, entity_rotate;
+    bool pos_modified, angles_modified, scale_modified;
+    if (!node || !isfinite(time)) return;
+    pos = node->pos;
+    rotate = node->rotate;
+    scale = node->scale;
+    entity_pos = node->pos;
+    entity_rotate = node->rotate;
+    entity_scale = node->scale;
+    if (node->hooks.get_transform) {
+        node->hooks.get_transform(node->hooks.user, &entity_pos, &entity_rotate, &entity_scale);
+    }
+    pos_modified = !v3_eq(entity_pos, node->pos);
+    angles_modified = !q_eq(entity_rotate, node->rotate);
+    scale_modified = !v3_eq(entity_scale, node->scale);
+
+    if (node->tracks.has_position && compound_keys(node->tracks.position) > 0u) {
+        pos = compound_value(node->tracks.position, time);
+        if (!v3_eq(pos, node->pos)) pos_modified = true;
+    }
+    if (node->tracks.has_rotation && compound_keys(node->tracks.rotation) > 0u) {
+        const MovieVec3 deg = compound_value(node->tracks.rotation, time);
+        const f32 k = 3.14159265358979323846f / 180.0f;
+        rotate = rotation_xyz(deg.x * k, deg.y * k, deg.z * k);
+        if (!q_eq(rotate, node->rotate)) angles_modified = true;
+    }
+    if (node->tracks.has_scale && compound_keys(node->tracks.scale) > 0u) {
+        scale = compound_value(node->tracks.scale, time);
+        if (scale.x < 0.01 || scale.y < 0.01 || scale.z < 0.01) scale = node->scale;
+        if (!v3_eq(scale, node->scale)) scale_modified = true;
+    }
+    if (node->tracks.has_events && movie_track_key_count(&node->tracks.events) > 0u && !resetting) {
+        MovieKey key;
+        const i32 index = movie_track_active_key(&node->tracks.events, time, &key);
+        if (index != node->last_event_key || (index >= 0 && key.time == time)) {
+            node->last_event_key = index;
+            if (index >= 0 && node->hooks.event) node->hooks.event(node->hooks.user, &key);
+        }
+    }
+    if (node->tracks.has_visible && movie_track_key_count(&node->tracks.visible) > 0u &&
+        !resetting) {
+        const bool visible = movie_bool_track_value(&node->tracks.visible, time);
+        if (node->hooks.set_hidden) node->hooks.set_hidden(node->hooks.user, !visible);
+        node->visible = visible;
+    }
+    node->time = time;
+    if (pos_modified || angles_modified || scale_modified) {
+        node->pos = pos;
+        node->rotate = rotate;
+        node->scale = scale;
+        if (pos_modified && node->hooks.set_position) {
+            node->hooks.set_position(node->hooks.user, node->pos);
+        }
+        if (angles_modified && node->hooks.set_rotation) {
+            node->hooks.set_rotation(node->hooks.user, node->rotate);
+        }
+        if (scale_modified && node->hooks.set_scale) {
+            node->hooks.set_scale(node->hooks.user, node->scale);
+        }
+    }
+}

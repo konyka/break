@@ -1,0 +1,60 @@
+#pragma once
+
+/* The reference Track View entity node (CAnimEntityNode::Animate, the
+ * reference EntityNode.cpp) for the transform, visibility and event tracks.
+ * Position and scale are the default compound tracks (three Bezier float
+ * sub-tracks, CCompoundSplineTrack), rotation is three Euler-angle
+ * sub-tracks in degrees turned into a quaternion with the reference
+ * Quat::SetRotationXYZ. */
+
+#include "movie_spline.h"
+#include "movie_track.h"
+
+typedef struct MovieEntityNodeTracks {
+    MovieFloatTrack position[3];
+    MovieFloatTrack rotation[3]; /* degrees */
+    MovieFloatTrack scale[3];
+    MovieTrack visible; /* MOVIE_KEY_BOOL */
+    MovieTrack events;  /* MOVIE_KEY_EVENT */
+    bool has_position;
+    bool has_rotation;
+    bool has_scale;
+    bool has_visible;
+    bool has_events;
+} MovieEntityNodeTracks;
+
+/* What Animate does to the entity, the reference SetPos / SetRotation /
+ * SetScale / Hide / ApplyEventKey. */
+typedef struct MovieEntityNodeHooks {
+    void *user;
+    void (*set_position)(void *user, MovieVec3 position);
+    void (*set_rotation)(void *user, MovieQuat rotation);
+    void (*set_scale)(void *user, MovieVec3 scale);
+    void (*set_hidden)(void *user, bool hidden);
+    void (*event)(void *user, const MovieKey *key);
+    /* The entity's current transform (GetPos / GetRotation / GetScale). */
+    void (*get_transform)(void *user, MovieVec3 *position, MovieQuat *rotation, MovieVec3 *scale);
+} MovieEntityNodeHooks;
+
+typedef struct MovieEntityNode {
+    MovieEntityNodeTracks tracks;
+    MovieEntityNodeHooks hooks;
+    MovieVec3 pos;
+    MovieQuat rotate;
+    MovieVec3 scale;
+    bool visible;
+    f32 time;
+    i32 last_event_key;
+} MovieEntityNode;
+
+/* The reference constructor: pos 0, scale 1, identity rotation, visible,
+ * time 0, last event key -1; every track empty. */
+void movie_entity_node_init(MovieEntityNode *node, const MovieEntityNodeHooks *hooks);
+/* CAnimEntityNode::Reset for the parts here: the last event key back to -1. */
+void movie_entity_node_reset(MovieEntityNode *node);
+/* CAnimEntityNode::Animate at context time. Tracks without keys are
+ * skipped; a scale below 0.01 on any axis is ignored; the event and visible
+ * tracks are skipped while resetting. When the position, rotation or scale
+ * changed (from the node's last value or the entity's), the node keeps the
+ * new values and writes only the changed ones to the entity. */
+void movie_entity_node_animate(MovieEntityNode *node, f32 time, bool resetting);
