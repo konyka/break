@@ -333,6 +333,52 @@ TEST(the_sequence_drives_the_camera_focus_track) {
     ASSERT_EQ(shot.last_focus_key, -1);
 }
 
+static u32 g_sound_updates;
+static u32 count_create(void *user, const MovieKey *key, i32 *len) {
+    (void)user;
+    (void)key;
+    *len = 0;
+    return 1u;
+}
+static void count_update(void *user, u32 sound) {
+    (void)user;
+    (void)sound;
+    g_sound_updates++;
+}
+
+/* The sequence hands its single-frame flag to the entity nodes (their
+ * Sound tracks read it): the single frame of a seek does not update a held
+ * 3D sound, a normal frame does. */
+TEST(the_sequence_passes_single_frames_to_entity_nodes) {
+    static MovieSequence sequence;
+    static MovieEntityNode node;
+    MovieAnimContext context;
+    MovieKey key;
+    movie_entity_node_init(&node, NULL);
+    node.sound_hooks.create = count_create;
+    node.sound_hooks.update = count_update;
+    ASSERT_EQ(movie_entity_node_add_sound_track(&node), 0);
+    memset(&key, 0, sizeof(key));
+    snprintf(key.u.sound.filename, sizeof(key.u.sound.filename), "x.wav");
+    key.u.sound.loop = true;
+    key.u.sound.is_3d = true;
+    key.u.sound.volume = 1.0f;
+    ASSERT_EQ(movie_track_add_key(&node.tracks.sounds[0], &key), 0);
+    movie_sequence_init(&sequence, 9u, 0, 0.0f, 5.0f);
+    ASSERT_TRUE(movie_sequence_add(&sequence, MOVIE_NODE_ENTITY, &node));
+    memset(&context, 0, sizeof(context));
+    movie_sequence_animate(&sequence, &context);
+    g_sound_updates = 0u;
+    context.time = 1.0f;
+    context.single_frame = true;
+    movie_sequence_animate(&sequence, &context);
+    ASSERT_EQ(g_sound_updates, 0u);
+    context.time = 1.5f;
+    context.single_frame = false;
+    movie_sequence_animate(&sequence, &context);
+    ASSERT_EQ(g_sound_updates, 1u);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(playback_moves_the_entity_along_the_track_and_stops_at_the_end);
     RUN_TEST(deactivate_resets_the_nodes);
@@ -341,4 +387,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(director_and_camera_nodes_play_in_one_sequence);
     RUN_TEST(the_sequence_drives_the_camera_shake_with_its_frame_time);
     RUN_TEST(the_sequence_drives_the_camera_focus_track);
+    RUN_TEST(the_sequence_passes_single_frames_to_entity_nodes);
 TEST_MAIN_END()

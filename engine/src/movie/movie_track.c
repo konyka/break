@@ -51,6 +51,11 @@ static bool key_valid(const MovieTrack *t, const MovieKey *key) {
     case MOVIE_KEY_SELECT:
         return isfinite(key->u.select.duration) &&
                memchr(key->u.select.selection, 0, sizeof(key->u.select.selection));
+    case MOVIE_KEY_SOUND:
+        return isfinite(key->u.sound.duration) && isfinite(key->u.sound.volume) &&
+               isfinite(key->u.sound.in_radius) && isfinite(key->u.sound.out_radius) &&
+               memchr(key->u.sound.filename, 0, sizeof(key->u.sound.filename)) &&
+               memchr(key->u.sound.description, 0, sizeof(key->u.sound.description));
     case MOVIE_KEY_LOOK_AT:
         return isfinite(key->u.look_at.duration) &&
                memchr(key->u.look_at.selection, 0, sizeof(key->u.look_at.selection));
@@ -101,6 +106,7 @@ const MovieKey *movie_track_key(MovieTrack *track, u32 index) {
 static f32 key_duration(const MovieTrack *t, u32 index) {
     if (t->kind == MOVIE_KEY_SELECT) return t->keys[index].u.select.duration;
     if (t->kind == MOVIE_KEY_SEQUENCE) return t->keys[index].u.sequence.duration;
+    if (t->kind == MOVIE_KEY_SOUND) return t->keys[index].u.sound.duration;
     return 0.0f;
 }
 

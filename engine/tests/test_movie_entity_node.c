@@ -428,6 +428,234 @@ TEST(look_at_retries_a_missing_target) {
     ASSERT_EQ(node.look_at_entity, 0u);
 }
 
+/* ---- the Sound track (APARAM_SOUND1, CAnimEntityNode::ApplySoundKey) ---- */
+
+typedef struct Speaker {
+    char log[1024];
+    u32 next;
+    i32 length_ms;
+} Speaker;
+
+static void spk(Speaker *s, const char *line) {
+    strncat(s->log, line, sizeof(s->log) - strlen(s->log) - 1u);
+}
+
+static u32 snd_create(void *user, const MovieKey *key, i32 *out_length_ms) {
+    Speaker *s = (Speaker *)user;
+    char line[192];
+    if (strcmp(key->u.sound.filename, "missing.wav") == 0) {
+        spk(s, "fail;");
+        return 0u;
+    }
+    *out_length_ms = s->length_ms;
+    snprintf(line, sizeof(line), "new%u %s%s;", (unsigned)(s->next + 1u), key->u.sound.filename,
+             key->u.sound.loop ? " loop" : "");
+    spk(s, line);
+    return ++s->next;
+}
+
+static void snd_stop(void *user, u32 sound) {
+    char line[32];
+    snprintf(line, sizeof(line), "stop%u;", (unsigned)sound);
+    spk((Speaker *)user, line);
+}
+
+static void snd_start(void *user, u32 sound, const MovieKey *key, i32 offset_ms, bool play) {
+    char line[128];
+    snprintf(line, sizeof(line), "start%u v%g o%d%s;", (unsigned)sound, (double)key->u.sound.volume,
+             (int)offset_ms, play ? " play" : "");
+    spk((Speaker *)user, line);
+}
+
+static void snd_update(void *user, u32 sound) {
+    char line[32];
+    snprintf(line, sizeof(line), "upd%u;", (unsigned)sound);
+    spk((Speaker *)user, line);
+}
+
+static MovieKey sound_key(f32 time, const char *file, bool loop, bool is_3d) {
+    MovieKey key;
+    memset(&key, 0, sizeof(key));
+    key.time = time;
+    snprintf(key.u.sound.filename, sizeof(key.u.sound.filename), "%s", file);
+    key.u.sound.volume = 1.0f;
+    key.u.sound.pan = 127u;
+    key.u.sound.loop = loop;
+    key.u.sound.is_3d = is_3d;
+    key.u.sound.lip_sync = true;
+    return key;
+}
+
+static void sound_node(MovieEntityNode *node, Entity *e, Speaker *s) {
+    node_start(node, e);
+    memset(s, 0, sizeof(*s));
+    s->length_ms = 990;
+    node->sound_hooks.user = s;
+    node->sound_hooks.create = snd_create;
+    node->sound_hooks.stop = snd_stop;
+    node->sound_hooks.start = snd_start;
+    node->sound_hooks.update = snd_update;
+    ASSERT_EQ(movie_entity_node_add_sound_track(node), 0);
+}
+
+/* A key starts its sound when it becomes active: the sound is created
+ * from the key, the key's duration becomes (length + 10) / 1000, and it is
+ * started and played. While the key holds a 3D sound is updated; past the
+ * key's end a non-looping key is no longer active, which stops it. The
+ * next key stops the previous sound and starts its own. */
+TEST(the_sound_track_plays_and_stops_sounds) {
+    static MovieEntityNode node;
+    Entity e;
+    Speaker s;
+    MovieKey key;
+    sound_node(&node, &e, &s);
+    key = sound_key(0.5f, "door.wav", false, true);
+    ASSERT_EQ(movie_track_add_key(&node.tracks.sounds[0], &key), 0);
+    key = sound_key(3.0f, "bell.wav", false, false);
+    key.u.sound.volume = 0.5f;
+    ASSERT_EQ(movie_track_add_key(&node.tracks.sounds[0], &key), 1);
+    movie_entity_node_animate(&node, 0.25f, false);
+    ASSERT_STR_EQ(s.log, "");
+    movie_entity_node_animate(&node, 0.5f, false);
+    ASSERT_STR_EQ(s.log, "new1 door.wav;start1 v1 o-1 play;");
+    ASSERT_FLOAT_EQ(movie_track_key(&node.tracks.sounds[0], 0)->u.sound.duration, 1.0f, 1e-6);
+    s.log[0] = '\0';
+    movie_entity_node_animate(&node, 1.0f, false);
+    ASSERT_STR_EQ(s.log, "upd1;");
+    s.log[0] = '\0';
+    movie_entity_node_animate(&node, 1.75f, false);
+    ASSERT_STR_EQ(s.log, "stop1;");
+    s.log[0] = '\0';
+    movie_entity_node_animate(&node, 2.0f, false);
+    ASSERT_STR_EQ(s.log, "");
+    /* 2D: no update while it holds */
+    movie_entity_node_animate(&node, 3.0f, false);
+    movie_entity_node_animate(&node, 3.25f, false);
+    ASSERT_STR_EQ(s.log, "new2 bell.wav;start2 v0.5 o-1 play;");
+}
+
+/* Entering a key late starts the sound at the offset (milliseconds) when
+ * that is above 30 and inside the sound; a non-looping key entered past
+ * its sound's length is not played (the reference creates it first, so it
+ * is created and then left). A looping key stays active past its length. */
+TEST(sound_offsets_loops_and_late_starts) {
+    static MovieEntityNode node;
+    Entity e;
+    Speaker s;
+    MovieKey key;
+    sound_node(&node, &e, &s);
+    key = sound_key(0.0f, "loop.wav", true, false);
+    ASSERT_EQ(movie_track_add_key(&node.tracks.sounds[0], &key), 0);
+    movie_entity_node_animate(&node, 0.5f, false);
+    ASSERT_STR_EQ(s.log, "new1 loop.wav loop;start1 v1 o500 play;");
+    s.log[0] = '\0';
+    movie_entity_node_animate(&node, 5.0f, false);
+    ASSERT_STR_EQ(s.log, "");
+    /* a non-looping key whose duration is not known yet (0) is no longer
+     * active right after its time: entering it 20 ms late starts nothing
+     * (the reference test key.time + fDuration < ec.time); with a saved
+     * duration the 20 ms offset is under the 30 ms threshold: no seek */
+    sound_node(&node, &e, &s);
+    key = sound_key(0.0f, "a.wav", false, false);
+    ASSERT_EQ(movie_track_add_key(&node.tracks.sounds[0], &key), 0);
+    movie_entity_node_animate(&node, 0.02f, false);
+    ASSERT_STR_EQ(s.log, "");
+    sound_node(&node, &e, &s);
+    key = sound_key(0.0f, "a.wav", false, false);
+    key.u.sound.duration = 1.0f;
+    ASSERT_EQ(movie_track_add_key(&node.tracks.sounds[0], &key), 0);
+    movie_entity_node_animate(&node, 0.02f, false);
+    ASSERT_STR_EQ(s.log, "new1 a.wav;start1 v1 o-1 play;");
+    /* entering a key with a known length past its end: it is not active
+     * (time + duration < now) and nothing starts */
+    sound_node(&node, &e, &s);
+    key = sound_key(0.0f, "b.wav", false, false);
+    key.u.sound.duration = 0.5f;
+    ASSERT_EQ(movie_track_add_key(&node.tracks.sounds[0], &key), 0);
+    movie_entity_node_animate(&node, 0.75f, false);
+    ASSERT_STR_EQ(s.log, "");
+    /* entered inside the stored duration but past the real length (the
+     * duration is only updated once the sound is created) */
+    sound_node(&node, &e, &s);
+    s.length_ms = 200;
+    key = sound_key(0.0f, "c.wav", false, false);
+    key.u.sound.duration = 5.0f;
+    ASSERT_EQ(movie_track_add_key(&node.tracks.sounds[0], &key), 0);
+    movie_entity_node_animate(&node, 1.0f, false);
+    ASSERT_STR_EQ(s.log, "new1 c.wav;start1 v1 o-1;");
+}
+
+/* An empty file name is a key that only stops the previous sound; a sound
+ * that cannot be created starts nothing; a single frame (a seek) applies
+ * the key again, which for the same key changes nothing; Reset stops the
+ * sounds and forgets the keys, resetting skips the track. */
+TEST(sound_stop_keys_failures_and_reset) {
+    static MovieEntityNode node;
+    Entity e;
+    Speaker s;
+    MovieKey key;
+    sound_node(&node, &e, &s);
+    key = sound_key(0.0f, "hum.wav", true, false);
+    ASSERT_EQ(movie_track_add_key(&node.tracks.sounds[0], &key), 0);
+    key = sound_key(1.0f, "", false, false);
+    ASSERT_EQ(movie_track_add_key(&node.tracks.sounds[0], &key), 1);
+    key = sound_key(2.0f, "missing.wav", false, false);
+    ASSERT_EQ(movie_track_add_key(&node.tracks.sounds[0], &key), 2);
+    movie_entity_node_animate(&node, 0.0f, false);
+    movie_entity_node_animate_frame(&node, 0.5f, true, false);
+    movie_entity_node_animate(&node, 1.0f, false);
+    ASSERT_STR_EQ(s.log, "new1 hum.wav loop;start1 v1 o-1 play;stop1;");
+    s.log[0] = '\0';
+    movie_entity_node_animate(&node, 2.0f, false);
+    ASSERT_STR_EQ(s.log, "fail;");
+    s.log[0] = '\0';
+    sound_node(&node, &e, &s);
+    key = sound_key(0.0f, "hum.wav", true, false);
+    ASSERT_EQ(movie_track_add_key(&node.tracks.sounds[0], &key), 0);
+    movie_entity_node_animate(&node, 0.0f, false);
+    movie_entity_node_animate(&node, 0.5f, true);
+    movie_entity_node_reset(&node);
+    ASSERT_STR_EQ(s.log, "new1 hum.wav loop;start1 v1 o-1 play;stop1;");
+    ASSERT_EQ(node.sounds[0].last_key, -1);
+    ASSERT_EQ(node.sounds[0].sound, 0u);
+    /* after the reset the same key starts again */
+    s.log[0] = '\0';
+    movie_entity_node_animate(&node, 0.5f, false);
+    ASSERT_STR_EQ(s.log, "new2 hum.wav loop;start2 v1 o500 play;");
+    for (u32 i = 1u; i < MOVIE_ENTITY_SOUND_TRACKS; ++i) {
+        ASSERT_EQ(movie_entity_node_add_sound_track(&node), (i32)i);
+    }
+    ASSERT_EQ(movie_entity_node_add_sound_track(&node), -1);
+}
+
+/* A single frame (a seek, the stop's last frame) goes through
+ * ApplySoundKey instead of the per-frame update, so a held 3D sound is not
+ * updated on it (the same key returns early). Resetting skips the Sound
+ * tracks entirely: a new key is not started and the last key is kept. */
+TEST(sound_single_frames_and_resetting) {
+    static MovieEntityNode node;
+    Entity e;
+    Speaker s;
+    MovieKey key;
+    sound_node(&node, &e, &s);
+    key = sound_key(0.0f, "a.wav", true, true);
+    ASSERT_EQ(movie_track_add_key(&node.tracks.sounds[0], &key), 0);
+    key = sound_key(1.0f, "b.wav", true, true);
+    ASSERT_EQ(movie_track_add_key(&node.tracks.sounds[0], &key), 1);
+    movie_entity_node_animate_frame(&node, 0.0f, false, false);
+    s.log[0] = '\0';
+    movie_entity_node_animate_frame(&node, 0.5f, false, false);
+    ASSERT_STR_EQ(s.log, "upd1;");
+    s.log[0] = '\0';
+    movie_entity_node_animate_frame(&node, 0.75f, true, false);
+    ASSERT_STR_EQ(s.log, "");
+    movie_entity_node_animate_frame(&node, 1.5f, false, true);
+    ASSERT_STR_EQ(s.log, "");
+    ASSERT_EQ(node.sounds[0].last_key, 0);
+    movie_entity_node_animate_frame(&node, 1.5f, false, false);
+    ASSERT_STR_EQ(s.log, "stop1;new2 b.wav loop;start2 v1 o500 play;");
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(position_track_moves_the_entity_only_when_it_changes);
     RUN_TEST(rotation_track_is_euler_degrees);
@@ -439,4 +667,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(the_look_at_track_aims_the_look_ik);
     RUN_TEST(look_at_lookups_and_reset);
     RUN_TEST(look_at_retries_a_missing_target);
+    RUN_TEST(the_sound_track_plays_and_stops_sounds);
+    RUN_TEST(sound_offsets_loops_and_late_starts);
+    RUN_TEST(sound_stop_keys_failures_and_reset);
+    RUN_TEST(sound_single_frames_and_resetting);
 TEST_MAIN_END()

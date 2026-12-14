@@ -414,4 +414,16 @@ Break：`MovieKey` 增加 look-at 键，实体节点增加 `tracks.look_at`、Lo
 
 测试：`test_movie_entity_node` 新增 3 项（10/10，先因字段不存在编译失败为 RED）：键前关闭、按键顺序瞄准不同目标与权重、未知目标关闭、复位期间不执行；只在名字变化时查找、复位与激活清空、未知骨骼集按 HeadEyes；找不到的目标逐帧重试直到存在、回到键前忘记名字。`test_movie_xml` 新增 1 项（18/18，五种 `boneSet` 与 `relative`），`test_core_app_movie` 新增 1 项（24/24）。变异 14 项全部判红（每帧都查找、不重试、离开键时保留名字、两组权重、附加变换、复位期间执行、复位与激活不清空、COUNT 边界、`relative`、XML 标志、时间范围、core_app 目标），其中“不重试”“离开键时保留名字”首轮未被抓到，补了 `look_at_retries_a_missing_target` 后判红。ASan+UBSan 下五个相关测试全部通过。
 
+## 34. 第三十三步：实体节点的 Sound 轨道（2026-12-15 交付）
+
+参考 `CAnimEntityNode` 的 Sound 轨道（`APARAM_SOUND1` 7，`CSoundTrack`，类型 `ATRACK_SOUND` 11，可有多条；`EntityNode.cpp:336` 与 `ApplySoundKey` `:940`）：
+- 每帧（复位时不执行，空轨道跳过）取有效键；不循环的键在 `time + duration < 当前时间` 后视为无效。键变化、恰好在键时间、无效或单帧时调用 `ApplySoundKey`，否则对正在播放的 3D 声音做逐帧位置更新。
+- `ApplySoundKey`：无效键停止当前声音；同一键直接返回；否则停止当前声音，文件名非空时按键的循环 / 语音 / 3D 设置创建声音（加载失败则没有声音），有长度时把键的时长设为 `(长度 + 10) / 1000` 并写回键；然后按键设置音量、3D 位置与半径或 2D 声像，偏移 `(当前时间 − 键时间) × 1000` 毫秒大于 30 且小于长度时从该处开始，不循环且偏移超过长度时不播放（声音已创建）。空文件名的键只用来停止上一个声音。
+- `Reset`（`ReleaseSounds`）停止所有声音并把上一个键设回 -1。
+- 键 `ISoundKey`：XML 照 `CSoundTrack::SerializeKey` 读 `filename volume pan duration InRadius OutRadius Stream Is3D Loop Voice LipSync desc`，缺省为构造值（音量 1、声像 127、LipSync 真）；参考对语音文件名经声音系统生成对话键，Break 保留原名。
+
+Break：`MovieKey` 增加声音键，实体节点最多 4 条 Sound 轨道（`movie_entity_node_add_sound_track`），每条有 `MovieEntitySound` 状态，声音系统经 `MovieSoundHooks`（`create` 返回声音 id 与长度、`stop`、`start(offset 或 -1, play)`、`update`）访问。实体节点新增 `movie_entity_node_animate_frame` 接收单帧标志，序列把它传给实体节点。core_app：User / Chaser 节点的声音计入 `CoreAppMovieStats.sounds_started` / `sounds_stopped` 与 `last_sound`；core_app 的音频只有固定的关卡声音（Chaser、物品），所以序列声音只计数、不播放，长度为 0。
+
+测试：`test_movie_entity_node` 新增 4 项（14/14，先因字段不存在编译失败为 RED）：进入键创建并播放、时长写回 1.0、3D 逐帧更新、过了时长停止、下一键先停后放、2D 不更新；循环键带偏移开始且不结束；时长未知的键过时间即无效、偏移小于 30 ms 不定位、超过真实长度时创建但不播放；空名键只停止、创建失败、单帧同键不重放、复位停止并清除、复位后再放、轨道容量；单帧走 `ApplySoundKey` 不做逐帧更新、复位期间跳过。`test_movie_xml` 新增 1 项（19/19，全部属性与缺省值）；“未移植轨道”示例改为角色动画轨道（ParamId 10 Type 10）。`test_movie_sequence` 新增 1 项（8/8，序列传递单帧标志），`test_core_app_movie` 新增 1 项（25/25）。变异 16 项中 15 项判红（不判断结束、忽略循环、不认单帧、2D 也更新、同键重放、时长公式、过长仍播放、偏移阈值、空名也创建、复位不释放、复位期间执行、XML 循环、LipSync 与声像缺省、序列不传单帧），其中“复位期间执行”“序列不传单帧”首轮未被抓到，补了两项用例后判红；“core_app 也计入不播放的开始”存活，在 core_app 中是等价的（声音长度为 0，`play` 总为真）。ASan+UBSan 下五个相关测试全部通过。
+
 每一步交付时在本文档追加实际的测试与变异结果。

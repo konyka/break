@@ -72,7 +72,8 @@ static void node_animate(MovieSequence *sequence, MovieNodeRef *ref, f32 time, f
                          bool single_frame, bool resetting) {
     switch (ref->kind) {
     case MOVIE_NODE_ENTITY:
-        movie_entity_node_animate((MovieEntityNode *)ref->node, time, resetting);
+        movie_entity_node_animate_frame((MovieEntityNode *)ref->node, time, single_frame,
+                                        resetting);
         break;
     case MOVIE_NODE_CAMERA:
         movie_camera_node_animate((MovieCameraNode *)ref->node, time, resetting);
@@ -265,6 +266,7 @@ void movie_sequence_compute_time_range(MovieSequence *sequence) {
         if (t->has_visible) widen_track(&t->visible, &start, &end);
         if (t->has_events) widen_track(&t->events, &start, &end);
         if (t->has_look_at) widen_track(&t->look_at, &start, &end);
+        for (u32 k = 0u; k < t->sound_count; ++k) widen_track(&t->sounds[k], &start, &end);
         if (t->has_noise) {
             for (u32 k = 0u; k < 4u; ++k) widen_compound_n(&t->noise[k], 1u, &start, &end);
         }

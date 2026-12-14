@@ -21,6 +21,7 @@
 #define PARAM_TRACKEVENT 22
 #define PARAM_SHAKEMULT 27
 #define PARAM_DEPTH_OF_FIELD 30
+#define PARAM_SOUND1 7
 #define PARAM_LOOKAT 21
 #define PARAM_NOISE 35
 #define PARAM_FOCUS_ENTITY 100 /* the camera node's APARAM_USER */
@@ -34,6 +35,7 @@
 #define TRACK_CONSOLE 13
 #define TRACK_CAMERASHAKE 19
 #define TRACK_DEPTH_OF_FIELD 20
+#define TRACK_SOUND 11
 #define TRACK_LOOKAT 16
 #define TRACK_TRACKEVENT 17
 #define TRACK_SEQUENCE 18
@@ -257,6 +259,31 @@ static MovieXmlStatus load_key_track(Loader *l, u32 node, MovieTrack *track, Mov
             copy_string(key.u.select.selection, sizeof(key.u.select.selection),
                         attr(l, keys[i], "node"));
             break;
+        case MOVIE_KEY_SOUND: {
+            /* CSoundTrack::SerializeKey; absent attributes keep the
+             * ISoundKey defaults. The reference turns a voice file name
+             * into a dialog key through the sound system; Break keeps the
+             * name. */
+            i32 flag = 0;
+            key.u.sound.volume = 1.0f;
+            key.u.sound.pan = 127u;
+            key.u.sound.lip_sync = true;
+            copy_string(key.u.sound.filename, sizeof(key.u.sound.filename),
+                        attr(l, keys[i], "filename"));
+            (void)attr_float(l, keys[i], "volume", &key.u.sound.volume);
+            if (attr_int(l, keys[i], "pan", &flag)) key.u.sound.pan = (u8)flag;
+            (void)attr_float(l, keys[i], "duration", &key.u.sound.duration);
+            (void)attr_float(l, keys[i], "InRadius", &key.u.sound.in_radius);
+            (void)attr_float(l, keys[i], "OutRadius", &key.u.sound.out_radius);
+            if (attr_int(l, keys[i], "Stream", &flag)) key.u.sound.stream = flag != 0;
+            if (attr_int(l, keys[i], "Is3D", &flag)) key.u.sound.is_3d = flag != 0;
+            if (attr_int(l, keys[i], "Loop", &flag)) key.u.sound.loop = flag != 0;
+            if (attr_int(l, keys[i], "Voice", &flag)) key.u.sound.voice = flag != 0;
+            if (attr_int(l, keys[i], "LipSync", &flag)) key.u.sound.lip_sync = flag != 0;
+            copy_string(key.u.sound.description, sizeof(key.u.sound.description),
+                        attr(l, keys[i], "desc"));
+            break;
+        }
         case MOVIE_KEY_LOOK_AT: {
             /* CLookAtTrack::SerializeKey: "relative" is the additional
              * transforms (false when absent), a missing or out-of-range
@@ -305,7 +332,8 @@ static MovieXmlStatus load_key_track(Loader *l, u32 node, MovieTrack *track, Mov
 }
 
 static MovieXmlStatus load_entity_track(Loader *l, u32 track_node, i32 param, i32 type,
-                                        MovieEntityNodeTracks *t, MovieCameraNode *camera) {
+                                        MovieEntityNode *node, MovieCameraNode *camera) {
+    MovieEntityNodeTracks *t = &node->tracks;
     switch (param) {
     case PARAM_POS:
         if (type != TRACK_POSITION_XYZ) break;
@@ -327,6 +355,13 @@ static MovieXmlStatus load_entity_track(Loader *l, u32 track_node, i32 param, i3
         if (type != TRACK_EVENT) break;
         t->has_events = true;
         return load_key_track(l, track_node, &t->events, MOVIE_KEY_EVENT);
+    case PARAM_SOUND1: {
+        i32 index;
+        if (type != TRACK_SOUND) break;
+        index = movie_entity_node_add_sound_track(node);
+        if (index < 0) return fail(l, MOVIE_XML_OVERLOAD, "sound tracks");
+        return load_key_track(l, track_node, &t->sounds[index], MOVIE_KEY_SOUND);
+    }
     case PARAM_LOOKAT:
         if (type != TRACK_LOOKAT) break;
         t->has_look_at = true;
@@ -520,10 +555,10 @@ static MovieXmlStatus load_node(Loader *l, u32 xn, u32 index, i32 type, const Mo
             status = load_float_track(l, tracks[i], &out->cvars[index].track);
         } else if (type == MOVIE_NODE_CAMERA) {
             status = load_entity_track(l, tracks[i], param, track_type,
-                                       &out->cameras[index].entity.tracks, &out->cameras[index]);
+                                       &out->cameras[index].entity, &out->cameras[index]);
         } else {
-            status = load_entity_track(l, tracks[i], param, track_type,
-                                       &out->entities[index].tracks, NULL);
+            status = load_entity_track(l, tracks[i], param, track_type, &out->entities[index],
+                                       NULL);
         }
         if (status != MOVIE_XML_OK) return status;
     }

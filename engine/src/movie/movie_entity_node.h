@@ -11,6 +11,8 @@
 #include "movie_spline.h"
 #include "movie_track.h"
 
+#define MOVIE_ENTITY_SOUND_TRACKS 4u
+
 typedef struct MovieEntityNodeTracks {
     MovieFloatTrack position[3];
     MovieFloatTrack rotation[3]; /* degrees */
@@ -23,6 +25,9 @@ typedef struct MovieEntityNodeTracks {
     bool has_noise;
     MovieTrack look_at; /* MOVIE_KEY_LOOK_AT */
     bool has_look_at;
+    /* Sound tracks (APARAM_SOUND1, several allowed) */
+    MovieTrack sounds[MOVIE_ENTITY_SOUND_TRACKS]; /* MOVIE_KEY_SOUND */
+    u32 sound_count;
     bool has_position;
     bool has_rotation;
     bool has_scale;
@@ -42,6 +47,29 @@ typedef struct MovieEntityNodeHooks {
     /* The entity's current transform (GetPos / GetRotation / GetScale). */
     void (*get_transform)(void *user, MovieVec3 *position, MovieQuat *rotation, MovieVec3 *scale);
 } MovieEntityNodeHooks;
+
+/* The Sound track's sound system calls. create: CreateSound for the key
+ * (flags from its loop / voice / 3D settings), 0 when it cannot be loaded,
+ * *out_length_ms its GetLengthMs; stop: Stop; start: set the volume (an
+ * event sound), the 3D position and radii or the 2D pan from the key, seek
+ * to offset_ms when it is >= 0, and play when play is set (the entity's
+ * sound proxy); update: the per-frame position update of a 3D sound. */
+typedef struct MovieSoundHooks {
+    void *user;
+    u32 (*create)(void *user, const MovieKey *key, i32 *out_length_ms);
+    void (*stop)(void *user, u32 sound);
+    void (*start)(void *user, u32 sound, const MovieKey *key, i32 offset_ms, bool play);
+    void (*update)(void *user, u32 sound);
+} MovieSoundHooks;
+
+/* SSoundInfo */
+typedef struct MovieEntitySound {
+    i32 last_key;
+    char last_filename[MOVIE_SELECT_NAME_SIZE];
+    u32 sound; /* 0 = none */
+    i32 length_ms;
+    bool is_3d;
+} MovieEntitySound;
 
 /* ELookAtKeyBoneSet */
 typedef enum MovieLookAtBoneSet {
@@ -80,6 +108,8 @@ typedef struct MovieEntityNode {
     u32 look_at_entity;
     bool look_at_allow_additional;
     MovieLookAtBoneSet look_at_bone_set;
+    MovieSoundHooks sound_hooks;
+    MovieEntitySound sounds[MOVIE_ENTITY_SOUND_TRACKS];
 } MovieEntityNode;
 
 /* The reference constructor: pos 0, scale 1, identity rotation, visible,
@@ -91,6 +121,8 @@ void movie_entity_node_init(MovieEntityNode *node, const MovieEntityNodeHooks *h
 void movie_entity_node_reset(MovieEntityNode *node);
 /* Activate: the LookAt state cleared like Reset. */
 void movie_entity_node_activate(MovieEntityNode *node);
+/* A new empty Sound track; its index, or -1 when the node is full. */
+i32 movie_entity_node_add_sound_track(MovieEntityNode *node);
 /* CAnimEntityNode::Animate at context time. Tracks without keys are
  * skipped; a scale below 0.01 on any axis is ignored; the event and visible
  * tracks are skipped while resetting. When the position, rotation or scale
@@ -98,5 +130,10 @@ void movie_entity_node_activate(MovieEntityNode *node);
  * new values and writes only the changed ones to the entity. A Noise track
  * with keys adds Noise1D(time * freq + (15, 55.1, 101.2) * freq) * amp to
  * the position and, in degrees, to the rotation's XYZ angles. A LookAt
- * track with keys aims the look IK (not while resetting). */
+ * track with keys aims the look IK, and each Sound track plays its active
+ * key's sound (neither while resetting). Reset also stops the sounds. */
 void movie_entity_node_animate(MovieEntityNode *node, f32 time, bool resetting);
+/* The same with the frame's single_frame flag, which the Sound track reads
+ * (a single frame applies the active key again). */
+void movie_entity_node_animate_frame(MovieEntityNode *node, f32 time, bool single_frame,
+                                     bool resetting);

@@ -22,6 +22,7 @@ typedef enum MovieKeyKind {
     MOVIE_KEY_SELECT,       /* CSelectTrack: ISelectKey */
     MOVIE_KEY_SEQUENCE,     /* CSequenceTrack: ISequenceKey */
     MOVIE_KEY_LOOK_AT,      /* CLookAtTrack: ILookAtKey */
+    MOVIE_KEY_SOUND,        /* CSoundTrack: ISoundKey */
 } MovieKeyKind;
 
 typedef struct MovieKey {
@@ -50,6 +51,21 @@ typedef struct MovieKey {
             bool override_times;
             bool do_not_stop;
         } sequence;
+        /* ISoundKey */
+        struct {
+            char filename[MOVIE_SELECT_NAME_SIZE];
+            f32 volume; /* 1 */
+            u8 pan;     /* 127 */
+            f32 in_radius;
+            f32 out_radius;
+            bool stream;
+            bool is_3d;
+            bool loop;
+            bool voice;
+            bool lip_sync; /* true */
+            f32 duration;
+            char description[32];
+        } sound;
         /* ILookAtKey: the target node name, whether additional transforms
          * are allowed ("relative") and the ELookAtKeyBoneSet. */
         struct {

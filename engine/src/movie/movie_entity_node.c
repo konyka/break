@@ -26,6 +26,92 @@ void movie_entity_node_init(MovieEntityNode *node, const MovieEntityNodeHooks *h
     node->look_at_bone_set = MOVIE_LOOK_AT_HEAD_EYES;
 }
 
+static void sound_info_init(MovieEntitySound *info) {
+    memset(info, 0, sizeof(*info));
+    info->last_key = -1;
+}
+
+/* ReleaseSounds */
+static void release_sounds(MovieEntityNode *node) {
+    for (u32 i = 0u; i < node->tracks.sound_count; ++i) {
+        MovieEntitySound *info = &node->sounds[i];
+        if (info->sound && node->sound_hooks.stop) node->sound_hooks.stop(node->sound_hooks.user, info->sound);
+        info->sound = 0u;
+        info->last_key = -1;
+        info->last_filename[0] = '\0';
+    }
+}
+
+i32 movie_entity_node_add_sound_track(MovieEntityNode *node) {
+    u32 index;
+    if (!node || node->tracks.sound_count >= MOVIE_ENTITY_SOUND_TRACKS) return -1;
+    index = node->tracks.sound_count++;
+    movie_track_init(&node->tracks.sounds[index], MOVIE_KEY_SOUND);
+    sound_info_init(&node->sounds[index]);
+    return (i32)index;
+}
+
+/* ApplySoundKey */
+static void apply_sound_key(MovieEntityNode *node, u32 layer, i32 current, MovieKey *key,
+                            f32 time) {
+    MovieEntitySound *info = &node->sounds[layer];
+    const MovieSoundHooks *h = &node->sound_hooks;
+    bool new_sound = false;
+    i32 offset;
+    if (current == -1) {
+        if (info->sound) {
+            if (h->stop) h->stop(h->user, info->sound);
+            info->sound = 0u;
+        }
+        return;
+    }
+    if (info->last_key == current) return;
+    if (info->sound) {
+        if (h->stop) h->stop(h->user, info->sound);
+        info->sound = 0u;
+    }
+    /* the sound was just dropped, so a new one is always made (the
+     * reference also checks for a new filename, which this makes moot) */
+    if (key->u.sound.filename[0]) {
+        i32 length = 0;
+        info->sound = h->create ? h->create(h->user, key, &length) : 0u;
+        if (info->sound) {
+            info->length_ms = length;
+            info->is_3d = key->u.sound.is_3d;
+            if (length > 0) key->u.sound.duration = ((f32)length + 10.0f) / 1000.0f;
+            (void)movie_track_set_key(&node->tracks.sounds[layer], (u32)current, key);
+        }
+        snprintf(info->last_filename, sizeof(info->last_filename), "%s", key->u.sound.filename);
+        new_sound = true;
+    }
+    if (!info->sound) return;
+    offset = (i32)((time - key->time) * 1000.0f);
+    if (info->length_ms != 0 && offset > info->length_ms && !key->u.sound.loop) new_sound = false;
+    if (h->start) {
+        h->start(h->user, info->sound, key,
+                 offset > 30 && offset < info->length_ms ? offset : -1, new_sound);
+    }
+}
+
+static void animate_sounds(MovieEntityNode *node, f32 time, bool single_frame) {
+    for (u32 i = 0u; i < node->tracks.sound_count; ++i) {
+        MovieTrack *track = &node->tracks.sounds[i];
+        MovieEntitySound *info = &node->sounds[i];
+        MovieKey key;
+        i32 index;
+        if (movie_track_key_count(track) == 0u) continue;
+        memset(&key, 0, sizeof(key));
+        index = movie_track_active_key(track, time, &key);
+        if (!key.u.sound.loop && key.time + key.u.sound.duration < time) index = -1;
+        if (index != info->last_key || key.time == time || index == -1 || single_frame) {
+            apply_sound_key(node, i, index, &key, time);
+        } else if (info->sound && info->is_3d && node->sound_hooks.update) {
+            node->sound_hooks.update(node->sound_hooks.user, info->sound);
+        }
+        info->last_key = index;
+    }
+}
+
 static void clear_look_at(MovieEntityNode *node) {
     node->look_at_target[0] = '\0';
     node->look_at_entity = 0u;
@@ -37,6 +123,7 @@ void movie_entity_node_reset(MovieEntityNode *node) {
     if (!node) return;
     node->last_event_key = -1;
     clear_look_at(node);
+    release_sounds(node);
 }
 
 void movie_entity_node_activate(MovieEntityNode *node) {
@@ -140,6 +227,11 @@ static MovieVec3 noise_at(const MovieNoise *noise, f32 time, f32 amp, f32 freq) 
 }
 
 void movie_entity_node_animate(MovieEntityNode *node, f32 time, bool resetting) {
+    movie_entity_node_animate_frame(node, time, false, resetting);
+}
+
+void movie_entity_node_animate_frame(MovieEntityNode *node, f32 time, bool single_frame,
+                                     bool resetting) {
     MovieVec3 pos, scale, entity_pos, entity_scale;
     MovieQuat rotate, entity_rotate;
     bool pos_modified, angles_modified, scale_modified;
@@ -211,6 +303,7 @@ void movie_entity_node_animate(MovieEntityNode *node, f32 time, bool resetting) 
         !resetting) {
         animate_look_at(node, time);
     }
+    if (!resetting) animate_sounds(node, time, single_frame);
     if (node->tracks.has_visible && movie_track_key_count(&node->tracks.visible) > 0u &&
         !resetting) {
         const bool visible = movie_bool_track_value(&node->tracks.visible, time);

@@ -153,9 +153,9 @@ TEST(unported_and_malformed_input_is_reported) {
     static MovieXmlSequence loaded;
     static const char *const cases[][2] = {
         {"<Sequence><Nodes><Node Type=\"9\"/></Nodes></Sequence>", "node Type 9"},
-        {"<Sequence><Nodes><Node Type=\"1\"><Track ParamId=\"7\" Type=\"11\"/></Node></Nodes>"
+        {"<Sequence><Nodes><Node Type=\"1\"><Track ParamId=\"10\" Type=\"10\"/></Node></Nodes>"
          "</Sequence>",
-         "track ParamId 7 Type 11"},
+         "track ParamId 10 Type 10"},
         {"<Sequence><Nodes><Node Type=\"1\"><Track ParamId=\"1\"/></Node></Nodes></Sequence>",
          "legacy track without Type"},
         {"<Sequence><Nodes><Node Type=\"1\"><Track ParamId=\"1\" Type=\"5\"><SubTrack/>"
@@ -916,6 +916,48 @@ TEST(look_at_track_loads) {
     ASSERT_FLOAT_EQ(loaded.sequence.range_end, 4.0f, 0.0);
 }
 
+/* Sound tracks (ParamId 7, Type 11; several per node) read every
+ * ISoundKey attribute (CSoundTrack::SerializeKey); a missing attribute
+ * keeps the key default (volume 1, pan 127, LipSync true). */
+TEST(sound_tracks_load) {
+    static MovieXmlSequence loaded;
+    static const char text[] =
+        "<Sequence><Nodes><Node Type=\"1\" Name=\"e\">"
+        "<Track ParamId=\"7\" Type=\"11\"><Key time=\"0.5\" filename=\"a.wav\" volume=\"0.5\""
+        " pan=\"10\" duration=\"2\" InRadius=\"1\" OutRadius=\"9\" Stream=\"1\" Is3D=\"1\""
+        " Loop=\"1\" Voice=\"1\" LipSync=\"0\" desc=\"hello\"/></Track>"
+        "<Track ParamId=\"7\" Type=\"11\"><Key time=\"1\" filename=\"b.wav\"/></Track>"
+        "</Node></Nodes></Sequence>";
+    const MovieKey *k;
+    BreakXmlDocument *doc = parse(text);
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, NULL, &loaded),
+              MOVIE_XML_OK);
+    break_xml_destroy(doc);
+    ASSERT_EQ(loaded.entities[0].tracks.sound_count, 2u);
+    k = movie_track_key(&loaded.entities[0].tracks.sounds[0], 0u);
+    ASSERT_STR_EQ(k->u.sound.filename, "a.wav");
+    ASSERT_FLOAT_EQ(k->u.sound.volume, 0.5f, 0.0);
+    ASSERT_EQ(k->u.sound.pan, 10u);
+    ASSERT_FLOAT_EQ(k->u.sound.duration, 2.0f, 0.0);
+    ASSERT_FLOAT_EQ(k->u.sound.in_radius, 1.0f, 0.0);
+    ASSERT_FLOAT_EQ(k->u.sound.out_radius, 9.0f, 0.0);
+    ASSERT_TRUE(k->u.sound.stream);
+    ASSERT_TRUE(k->u.sound.is_3d);
+    ASSERT_TRUE(k->u.sound.loop);
+    ASSERT_TRUE(k->u.sound.voice);
+    ASSERT_FALSE(k->u.sound.lip_sync);
+    ASSERT_STR_EQ(k->u.sound.description, "hello");
+    k = movie_track_key(&loaded.entities[0].tracks.sounds[1], 0u);
+    ASSERT_FLOAT_EQ(k->u.sound.volume, 1.0f, 0.0);
+    ASSERT_EQ(k->u.sound.pan, 127u);
+    ASSERT_TRUE(k->u.sound.lip_sync);
+    ASSERT_FALSE(k->u.sound.loop);
+    /* the key end (time + duration) widens the range: 0.5 + 2 */
+    movie_sequence_compute_time_range(&loaded.sequence);
+    ASSERT_FLOAT_EQ(loaded.sequence.range_end, 1.0f, 0.0);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(a_reference_layout_sequence_loads_and_plays);
     RUN_TEST(unported_and_malformed_input_is_reported);
@@ -935,4 +977,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(material_node_loads_and_animates);
     RUN_TEST(entity_noise_track_loads);
     RUN_TEST(look_at_track_loads);
+    RUN_TEST(sound_tracks_load);
 TEST_MAIN_END()

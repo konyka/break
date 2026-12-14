@@ -251,6 +251,31 @@ static void look_at(void *user, u32 target, bool allow_additional, const f32 ble
     c->movie->stats.look_at_bone_set[actor] = (i32)seq->entities[c->node].look_at_bone_set;
 }
 
+/* The Sound track's sound system: each created sound gets the next id and
+ * no length (the sounds are not loaded). */
+static u32 movie_sound_create(void *user, const MovieKey *key, i32 *out_length_ms) {
+    CoreAppMovie *movie = ((NodeContext *)user)->movie;
+    (void)key;
+    *out_length_ms = 0;
+    return (u32)(movie->stats.sounds_started + movie->stats.sounds_stopped + 1u);
+}
+
+static void movie_sound_stop(void *user, u32 sound) {
+    (void)sound;
+    ((NodeContext *)user)->movie->stats.sounds_stopped++;
+}
+
+static void movie_sound_start(void *user, u32 sound, const MovieKey *key, i32 offset_ms,
+                              bool play) {
+    CoreAppMovie *movie = ((NodeContext *)user)->movie;
+    (void)sound;
+    (void)offset_ms;
+    if (!play) return;
+    movie->stats.sounds_started++;
+    snprintf(movie->stats.last_sound, sizeof(movie->stats.last_sound), "%s",
+             key->u.sound.filename);
+}
+
 /* ITrackEventListener::OnTrackEvent(TER_TRIGGERED) for every sequence. */
 static void movie_track_event(void *user, u32 sequence, const char *event, const char *value) {
     CoreAppMovie *movie = (CoreAppMovie *)user;
@@ -285,6 +310,10 @@ static void wire_nodes(CoreAppMovie *movie) {
                 seq->entities[i].look_at_hooks.user = c;
                 seq->entities[i].look_at_hooks.find_entity = look_find_entity;
                 seq->entities[i].look_at_hooks.look_at = look_at;
+                seq->entities[i].sound_hooks.user = c;
+                seq->entities[i].sound_hooks.create = movie_sound_create;
+                seq->entities[i].sound_hooks.stop = movie_sound_stop;
+                seq->entities[i].sound_hooks.start = movie_sound_start;
             } else if (seq->kinds[i] == MOVIE_NODE_CAMERA) {
                 MovieCameraNode *camera = &seq->cameras[i];
                 camera->entity.noise = &movie->noise;

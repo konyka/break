@@ -866,6 +866,34 @@ TEST(the_look_at_track_reports_the_actor_look_target) {
     core_app_movie_destroy(movie);
 }
 
+/* A Sound track on an actor node goes to core_app's movie sound hooks:
+ * the stats count the sounds started and stopped and keep the last file.
+ * The looping key holds until the empty key at 1, which stops it. */
+TEST(the_sound_track_reaches_core_app) {
+    static const char text[] =
+        "<Sequence EndTime=\"2\"><Nodes><Node Id=\"1\" Type=\"1\" Name=\"Chaser\">"
+        "<Track ParamId=\"7\" Type=\"11\"><Key time=\"0.5\" filename=\"growl.wav\" Loop=\"1\"/>"
+        "<Key time=\"1\" filename=\"\"/></Track></Node></Nodes></Sequence>";
+    CoreAppMovie *movie = load(text);
+    CoreAppMovieStats stats;
+    Vec3 pos[3];
+    bool moved[3];
+    ASSERT_NOT_NULL(movie);
+    ASSERT_EQ(core_app_movie_play(movie), BREAK_RUNTIME_OK);
+    for (u32 i = 0u; i < 3u; ++i) {
+        ASSERT_EQ(core_app_movie_update(movie, 0.25f, pos, moved), BREAK_RUNTIME_OK);
+    }
+    core_app_movie_stats(movie, &stats);
+    ASSERT_EQ(stats.sounds_started, 1u);
+    ASSERT_EQ(stats.sounds_stopped, 0u);
+    ASSERT_STR_EQ(stats.last_sound, "growl.wav");
+    ASSERT_EQ(core_app_movie_update(movie, 0.25f, pos, moved), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_movie_update(movie, 0.25f, pos, moved), BREAK_RUNTIME_OK);
+    core_app_movie_stats(movie, &stats);
+    ASSERT_EQ(stats.sounds_stopped, 1u);
+    core_app_movie_destroy(movie);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(the_movie_drives_the_named_actors_and_its_camera);
     RUN_TEST(the_camera_is_dropped_when_the_sequence_ends);
@@ -891,4 +919,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(the_event_node_triggers_track_events_in_core_app);
     RUN_TEST(the_entity_noise_track_moves_the_actor);
     RUN_TEST(the_look_at_track_reports_the_actor_look_target);
+    RUN_TEST(the_sound_track_reaches_core_app);
 TEST_MAIN_END()

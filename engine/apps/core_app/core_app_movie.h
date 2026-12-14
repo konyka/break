@@ -73,6 +73,12 @@ typedef struct CoreAppMovieStats {
      * actors have no look IK, so these are where the values end. */
     u32 look_at[3];
     i32 look_at_bone_set[3];
+    /* Sounds the entity nodes' Sound tracks started (CreateSound and play)
+     * and stopped, and the last file started. core_app's audio has a fixed
+     * set of level sounds, so the movie sounds are counted, not played. */
+    u64 sounds_started;
+    u64 sounds_stopped;
+    char last_sound[MOVIE_SELECT_NAME_SIZE];
     char last_track_event[MOVIE_EVENT_NAME_SIZE];
     char last_track_event_value[MOVIE_EVENT_NAME_SIZE];
 } CoreAppMovieStats;
