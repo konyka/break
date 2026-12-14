@@ -152,7 +152,7 @@ TEST(a_reference_layout_sequence_loads_and_plays) {
 TEST(unported_and_malformed_input_is_reported) {
     static MovieXmlSequence loaded;
     static const char *const cases[][2] = {
-        {"<Sequence><Nodes><Node Type=\"5\"/></Nodes></Sequence>", "node Type 5"},
+        {"<Sequence><Nodes><Node Type=\"6\"/></Nodes></Sequence>", "node Type 6"},
         {"<Sequence><Nodes><Node Type=\"1\"><Track ParamId=\"7\" Type=\"11\"/></Node></Nodes>"
          "</Sequence>",
          "track ParamId 7 Type 11"},
@@ -438,14 +438,14 @@ TEST(sequence_library_single_root_and_errors) {
     movie_xml_library_destroy(library);
     library = NULL;
     doc = parse("<Level><SequenceData><Sequence Name=\"a\"/>"
-                "<Sequence Name=\"b\"><Nodes><Node Type=\"5\"/></Nodes></Sequence>"
+                "<Sequence Name=\"b\"><Nodes><Node Type=\"6\"/></Nodes></Sequence>"
                 "</SequenceData></Level>");
     ASSERT_NOT_NULL(doc);
     ASSERT_EQ(movie_xml_library_load(doc, break_xml_root(doc), NULL, &library, error,
                                      sizeof(error)),
               MOVIE_XML_UNSUPPORTED);
     ASSERT_TRUE(library == NULL);
-    ASSERT_STR_EQ(error, "sequence 2: node Type 5");
+    ASSERT_STR_EQ(error, "sequence 2: node Type 6");
     break_xml_destroy(doc);
     doc = parse("<Level><Other/></Level>");
     ASSERT_NOT_NULL(doc);
@@ -657,6 +657,54 @@ TEST(event_node_and_sequence_events_load) {
     break_xml_destroy(doc);
 }
 
+static char g_script_log[256];
+static void script_global(void *user, const char *name, f32 value) {
+    char line[96];
+    (void)user;
+    snprintf(line, sizeof(line), "%s=%g;", name, (double)value);
+    strncat(g_script_log, line, sizeof(g_script_log) - strlen(g_script_log) - 1u);
+}
+
+/* A script variable node (Type 5) with its Value track (ParamId 19, Type
+ * 4) sets its global while the sequence animates; other tracks are refused
+ * and its keys widen the time range. */
+TEST(script_var_node_loads_and_sets_its_global) {
+    static MovieXmlSequence loaded;
+    static const char text[] =
+        "<Sequence><Nodes><Node Type=\"5\" Name=\"g_speed\">"
+        "<Track ParamId=\"19\" Type=\"4\"><Key time=\"0\" value=\"0,1\" ds=\"0,0\" dd=\"0,0\"/>"
+        "<Key time=\"2\" value=\"2,1\" ds=\"0,0\" dd=\"0,0\"/></Track></Node></Nodes></Sequence>";
+    MovieXmlHooks hooks;
+    MovieAnimContext context;
+    BreakXmlDocument *doc = parse(text);
+    memset(&hooks, 0, sizeof(hooks));
+    hooks.script_var.set_global = script_global;
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, &hooks, &loaded),
+              MOVIE_XML_OK);
+    break_xml_destroy(doc);
+    ASSERT_EQ(loaded.kinds[0], MOVIE_NODE_SCRIPT_VAR);
+    movie_sequence_compute_time_range(&loaded.sequence);
+    ASSERT_FLOAT_EQ(loaded.sequence.range_end, 2.0f, 0.0);
+    g_script_log[0] = '\0';
+    memset(&context, 0, sizeof(context));
+    context.time = 1.0f;
+    movie_sequence_animate(&loaded.sequence, &context);
+    movie_sequence_animate(&loaded.sequence, &context);
+    ASSERT_STR_EQ(g_script_log, "g_speed=1;");
+    movie_sequence_activate(&loaded.sequence);
+    movie_sequence_deactivate(&loaded.sequence);
+    movie_sequence_animate(&loaded.sequence, &context);
+    ASSERT_STR_EQ(g_script_log, "g_speed=1;g_speed=1;");
+    doc = parse("<Sequence><Nodes><Node Type=\"5\" Name=\"v\"><Track ParamId=\"19\" Type=\"8\"/>"
+                "</Node></Nodes></Sequence>");
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, NULL, &loaded),
+              MOVIE_XML_UNSUPPORTED);
+    ASSERT_STR_EQ(loaded.error, "script var track ParamId 19 Type 8");
+    break_xml_destroy(doc);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(a_reference_layout_sequence_loads_and_plays);
     RUN_TEST(unported_and_malformed_input_is_reported);
@@ -670,4 +718,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(sequence_library_ids_and_capacity);
     RUN_TEST(cvar_node_loads_and_drives_its_variable);
     RUN_TEST(event_node_and_sequence_events_load);
+    RUN_TEST(script_var_node_loads_and_sets_its_global);
 TEST_MAIN_END()

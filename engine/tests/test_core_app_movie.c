@@ -110,11 +110,11 @@ TEST(the_camera_is_dropped_when_the_sequence_ends) {
 TEST(malformed_and_unported_content_is_refused) {
     CoreAppMovie *movie = NULL;
     char error[128];
-    ASSERT_EQ(core_app_movie_create("<Sequence><Nodes><Node Type=\"5\"/></Nodes></Sequence>",
-                                    strlen("<Sequence><Nodes><Node Type=\"5\"/></Nodes></Sequence>"),
+    ASSERT_EQ(core_app_movie_create("<Sequence><Nodes><Node Type=\"6\"/></Nodes></Sequence>",
+                                    strlen("<Sequence><Nodes><Node Type=\"6\"/></Nodes></Sequence>"),
                                     &movie, error, sizeof(error)),
               BREAK_RUNTIME_INVALID);
-    ASSERT_STR_EQ(error, "sequence 1: node Type 5");
+    ASSERT_STR_EQ(error, "sequence 1: node Type 6");
     error[0] = '\0';
     ASSERT_EQ(core_app_movie_create("<broken", 7u, &movie, error, sizeof(error)),
               BREAK_RUNTIME_INVALID);

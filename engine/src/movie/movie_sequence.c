@@ -16,7 +16,7 @@ void movie_sequence_init(MovieSequence *sequence, u32 id, i32 flags, f32 range_s
 bool movie_sequence_add(MovieSequence *sequence, MovieNodeKind kind, void *node) {
     if (!sequence || !node || sequence->node_count >= MOVIE_SEQUENCE_MAX_NODES) return false;
     if (kind != MOVIE_NODE_ENTITY && kind != MOVIE_NODE_CAMERA && kind != MOVIE_NODE_SCENE &&
-        kind != MOVIE_NODE_CVAR && kind != MOVIE_NODE_EVENT) {
+        kind != MOVIE_NODE_CVAR && kind != MOVIE_NODE_SCRIPT_VAR && kind != MOVIE_NODE_EVENT) {
         return false;
     }
     for (u32 i = 0u; i < sequence->node_count; ++i) {
@@ -58,6 +58,9 @@ static void node_reset(MovieNodeRef *ref) {
     case MOVIE_NODE_EVENT:
         movie_event_node_reset((MovieEventNode *)ref->node);
         break;
+    case MOVIE_NODE_SCRIPT_VAR:
+        movie_script_var_node_reset((MovieScriptVarNode *)ref->node);
+        break;
     }
 }
 
@@ -78,6 +81,9 @@ static void node_animate(MovieSequence *sequence, MovieNodeRef *ref, f32 time, f
         break;
     case MOVIE_NODE_CVAR:
         movie_cvar_node_animate((MovieCVarNode *)ref->node, time);
+        break;
+    case MOVIE_NODE_SCRIPT_VAR:
+        movie_script_var_node_animate((MovieScriptVarNode *)ref->node, time);
         break;
     case MOVIE_NODE_EVENT:
         movie_event_node_animate((MovieEventNode *)ref->node, time, sequence->track_event,
@@ -182,12 +188,24 @@ void movie_sequence_compute_time_range(MovieSequence *sequence) {
             widen_track(&((MovieEventNode *)sequence->nodes[i].node)->events, &start, &end);
             continue;
         }
-        if (sequence->nodes[i].kind == MOVIE_NODE_CVAR) {
-            MovieCVarNode *cvar = (MovieCVarNode *)sequence->nodes[i].node;
-            const u32 n = cvar->has_value ? movie_float_track_key_count(&cvar->track) : 0u;
+        if (sequence->nodes[i].kind == MOVIE_NODE_CVAR ||
+            sequence->nodes[i].kind == MOVIE_NODE_SCRIPT_VAR) {
+            MovieFloatTrack *track;
+            bool has;
+            u32 n;
+            if (sequence->nodes[i].kind == MOVIE_NODE_CVAR) {
+                MovieCVarNode *cvar = (MovieCVarNode *)sequence->nodes[i].node;
+                track = &cvar->track;
+                has = cvar->has_value;
+            } else {
+                MovieScriptVarNode *var = (MovieScriptVarNode *)sequence->nodes[i].node;
+                track = &var->track;
+                has = var->has_value;
+            }
+            n = has ? movie_float_track_key_count(track) : 0u;
             if (n > 0u) {
-                start = fminf(start, movie_float_track_key(&cvar->track, 0u)->time);
-                end = fmaxf(end, movie_float_track_key(&cvar->track, n - 1u)->time);
+                start = fminf(start, movie_float_track_key(track, 0u)->time);
+                end = fmaxf(end, movie_float_track_key(track, n - 1u)->time);
             }
             continue;
         }

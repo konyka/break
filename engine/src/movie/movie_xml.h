@@ -21,8 +21,8 @@ typedef enum MovieXmlStatus {
 } MovieXmlStatus;
 
 /* The loaded sequence and its nodes, all in one block. Node i of the
- * sequence lives in entities[i], cameras[i], scenes[i], cvars[i] or
- * events[i] per kinds[i]. */
+ * sequence lives in entities[i], cameras[i], scenes[i], cvars[i],
+ * script_vars[i] or events[i] per kinds[i]. */
 typedef struct MovieXmlSequence {
     char name[MOVIE_XML_NAME_SIZE];
     MovieSequence sequence;
@@ -33,6 +33,7 @@ typedef struct MovieXmlSequence {
     MovieCameraNode cameras[MOVIE_XML_MAX_NODES];
     MovieSceneNode scenes[MOVIE_XML_MAX_NODES];
     MovieCVarNode cvars[MOVIE_XML_MAX_NODES];
+    MovieScriptVarNode script_vars[MOVIE_XML_MAX_NODES];
     MovieEventNode events[MOVIE_XML_MAX_NODES];
     /* The sequence's track event names (<Events><Event Name/>), in order. */
     char event_names[MOVIE_XML_MAX_EVENTS][MOVIE_EVENT_NAME_SIZE];
@@ -53,6 +54,8 @@ typedef struct MovieXmlHooks {
     MovieSceneNodeHooks scene;
     /* Console variable nodes: their name is read when they load. */
     MovieCVarNodeHooks cvar;
+    /* Script variable nodes. */
+    MovieScriptVarNodeHooks script_var;
     MovieCameraParams *camera_params;
     /* The entity id for a node name (entity and camera nodes). */
     u32 (*entity_id)(void *user, const char *name);

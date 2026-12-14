@@ -11,6 +11,7 @@
 #include "movie_event_node.h"
 #include "movie_playback.h"
 #include "movie_scene_node.h"
+#include "movie_script_var_node.h"
 
 #define MOVIE_SEQUENCE_MAX_NODES 64u
 
@@ -20,13 +21,14 @@ typedef enum MovieNodeKind {
     MOVIE_NODE_CAMERA = 0x03,
     MOVIE_NODE_SCENE = 0x02,
     MOVIE_NODE_CVAR = 0x04,
+    MOVIE_NODE_SCRIPT_VAR = 0x05,
     MOVIE_NODE_EVENT = 0x07,
 } MovieNodeKind;
 
 typedef struct MovieNodeRef {
     MovieNodeKind kind;
-    void *node; /* MovieEntityNode, MovieCameraNode, MovieSceneNode, MovieCVarNode or
-                 * MovieEventNode */
+    void *node; /* MovieEntityNode, MovieCameraNode, MovieSceneNode, MovieCVarNode,
+                 * MovieScriptVarNode or MovieEventNode */
 } MovieNodeRef;
 
 typedef struct MovieSequence {

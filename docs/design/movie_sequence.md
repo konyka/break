@@ -368,4 +368,12 @@ core_app：每个序列的监听者把事件计入 `CoreAppMovieStats.track_even
 
 测试：`test_movie_event_node` 2/2（新文件，先因类型不存在编译失败为 RED）：键变化时触发、同一键不重复、单帧也触发、回到首键之前为 -1 再进入时重新触发、停用复位后再触发、无监听者不出错、复位推进触发起点的键。`test_movie_xml` 新增 1 项（12/12）：加载、事件名单、时间范围由键扩展到 1、播放触发两次、两种错误轨道。`test_core_app_movie` 新增 1 项（22/22）、`test_core_app_runtime` 新增 1 项（118/118，真实 `core_app_run` 中 0.5 s 的键在第 31 tick 写出唯一一行 `count=1 name=bell value=ring`）。变异 11 项全部判红（每帧触发、对 -1 触发、不复位、丢掉值、序列不复位节点、序列 id 不传、不扩展时间范围、不检查轨道类型、不读事件名单、core_app 不接监听者、不写 trace）；其中“不检查轨道类型”首轮未被抓到，补了 `ParamId 22 Type 8` 用例后判红。ASan+UBSan 下四个相关测试全部通过。
 
+## 29. 第二十八步：脚本变量节点（2026-12-15 交付，未接入 core_app）
+
+参考 `CAnimScriptVarNode`（`ScriptVarNode.cpp`，节点类型 `ANODE_SCRIPTVAR` 5）与 CVar 节点结构相同：节点名是脚本变量，Value 轨道（`APARAM_FLOAT_1` 19，Bezier）在值变化时 `SetScriptValue`；`m_value` 起始与复位后为 -1e-20，但不像 CVar 节点那样在命名时读取当前值。`SetScriptValue`：名字里没有点时 `SetGlobalValue(name, value)`；有点时第一个点之前是全局表名，之后（可再含点）是表内键，`GetGlobalValue(table)` 失败时什么也不设。`engine/src/movie/movie_script_var_node.{h,c}` 照此实现，脚本经钩子 `set_global` / `set_in_table` 访问；序列纳入 Animate / Reset / `ComputeTimeRange`，XML 加载 `Type="5"` 节点及 `ParamId 19 Type 4` 轨道，其他轨道报 UNSUPPORTED。测试中的“未移植节点”示例改为类型 6（材质节点）。
+
+测试：`test_movie_script_var_node` 2/2（新文件，先因源文件不存在配置失败为 RED）：起始值、全局变量、只按第一个点拆分表名与键、值变化才设、复位后再设；无轨道不设、缺表不设但记下值、前导点为空表名。`test_movie_xml` 新增 1 项（13/13）。变异 10 项全部判红（总是设、不复位、按最后一个点拆、不记值、无轨道也读轨道、序列不推进、不复位、不扩展时间范围、不置轨道标志、不检查轨道类型），其中“无轨道也读轨道”首轮未被抓到，补了无轨道用例后判红。ASan+UBSan 下相关测试全部通过。
+
+未接入 core_app：Break 的 Lua 运行时把模块放在沙箱环境里，没有给宿主设置脚本全局变量或全局表字段的接口（只有 `break_lua_runtime_set_config` 的配置项，脚本经 `break.config.get` 读取，语义不同），core_app 的脚本也没有绑定配置项。要接入需要先给 Lua 运行时增加按名字写模块全局的宿主接口，这一步没有做。
+
 每一步交付时在本文档追加实际的测试与变异结果。

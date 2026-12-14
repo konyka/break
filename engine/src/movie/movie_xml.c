@@ -398,6 +398,9 @@ static MovieXmlStatus load_node(Loader *l, u32 xn, u32 index, i32 type, const Mo
         load_camera_shake(l, xn, &out->cameras[index]);
     } else if (type == MOVIE_NODE_EVENT) {
         movie_event_node_init(&out->events[index]);
+    } else if (type == MOVIE_NODE_SCRIPT_VAR) {
+        movie_script_var_node_init(&out->script_vars[index], out->node_names[index],
+                                   hooks ? &hooks->script_var : NULL);
     } else if (type == MOVIE_NODE_CVAR) {
         movie_cvar_node_init(&out->cvars[index], out->node_names[index],
                              hooks ? &hooks->cvar : NULL);
@@ -424,6 +427,13 @@ static MovieXmlStatus load_node(Loader *l, u32 xn, u32 index, i32 type, const Mo
         }
         if (type == MOVIE_NODE_SCENE) {
             status = load_scene_track(l, tracks[i], param, track_type, &out->scenes[index]);
+        } else if (type == MOVIE_NODE_SCRIPT_VAR) {
+            if (param != PARAM_FLOAT_1 || track_type != TRACK_BEZIER_FLOAT) {
+                return fail(l, MOVIE_XML_UNSUPPORTED, "script var track ParamId %d Type %d",
+                            param, track_type);
+            }
+            out->script_vars[index].has_value = true;
+            status = load_float_track(l, tracks[i], &out->script_vars[index].track);
         } else if (type == MOVIE_NODE_EVENT) {
             if (param != PARAM_TRACKEVENT || track_type != TRACK_TRACKEVENT) {
                 return fail(l, MOVIE_XML_UNSUPPORTED, "event track ParamId %d Type %d", param,
@@ -490,6 +500,7 @@ MovieXmlStatus movie_xml_load_sequence(const BreakXmlDocument *document, u32 ele
                    : type == MOVIE_NODE_CAMERA ? (void *)&out->cameras[loaded]
                    : type == MOVIE_NODE_CVAR   ? (void *)&out->cvars[loaded]
                    : type == MOVIE_NODE_EVENT  ? (void *)&out->events[loaded]
+                   : type == MOVIE_NODE_SCRIPT_VAR ? (void *)&out->script_vars[loaded]
                                                : (void *)&out->scenes[loaded];
             if (type == MOVIE_NODE_CAMERA) {
                 out->camera_list[out->camera_set.count++] = &out->cameras[loaded];
