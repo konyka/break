@@ -136,4 +136,6 @@ Completion evidence distinguishes real implementation and fake/device tests from
 
 `core_app_remote_input_view_yaw(input, &yaw)` 给出生产客户端的本地视角偏航：每个被接受的快照帧处理完该 tick 的 scenario 事件后，把 `rotate_yaw` 的 `delta` 乘以 `0.00333 × 45` 弧度累加，换算为 1/65536 圈并按 2^32 回绕（组件 19 的格式）。测试 `view_yaw_accumulates_the_rotate_yaw_delta`（帧 2、帧 4 各 `mouse-move 10 0`，帧 3 不动）先编译失败为 RED；三项变异（系数 45 改 40、累加改赋值、最后一个 tick 不积分）均 RED。remote/runtime/input/命名相关 40/40。
 
-尚未接入：客户端把它写入自己槽的组件 19 并发送 BRWD（`docs/superpowers/specs/2026-12-14-core-app-authority-merge-design.md` §7）。
+客户端已把它写入自己槽的组件 19 并发送（`ecs_snapshot_replication_aoi.md` 2026-12-14 生产客户端第 2–4 步）。
+
+**视角驱动移动方向**：参考客户端在输入 `GetState`（`PlayerInput.cpp:834-836`）把本地移动乘以自身基准旋转、保持长度，得到世界坐标的 `deltaMovement` 再发送；服务端 `CNetPlayerInput::PreUpdate`（`NetPlayerInput.cpp:49-53`）再转回本地。`core_app_remote_input_move` 现在用本地视角偏航把 `(strafe, forward)` 旋转到世界坐标（与 `break_kernel_move_wish` 的偏航变换相同：`strafe' = forward·sin y + strafe·cos y`、`forward' = forward·cos y − strafe·sin y`）后再量化发送，服务端与客户端预测保持 `camera_yaw = 0`。偏航为 0 时输出不变，已有回路不受影响。测试 `move_input_turns_with_the_view_yaw`（`mouse-move -10` 后按 W，偏航约 1.4985 rad，得 `ax = 8, ay = 1`）先 RED 后 GREEN；remote/runtime/input/命名相关 40/40；把 `sin` 项取反的变异 RED。

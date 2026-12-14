@@ -483,6 +483,18 @@ BreakRuntimeError core_app_remote_input_move(
         strafe += (touch->x - touch->start_x) / CORE_APP_TOUCH_STICK_RADIUS;
         break;
     }
+    {
+        /* Send world axes, as the reference client rotates its local
+         * movement by its base rotation before sending (keeping the
+         * length); break_kernel_move_wish's yaw transform with this
+         * view yaw, so the server and the prediction step with yaw 0. */
+        const f64 sy = sin(input->view_yaw);
+        const f64 cy = cos(input->view_yaw);
+        const f32 world_strafe = (f32)(forward * sy + strafe * cy);
+        const f32 world_forward = (f32)(forward * cy - strafe * sy);
+        strafe = world_strafe;
+        forward = world_forward;
+    }
     put_i32(out, move_eighths(strafe));
     put_i32(out + 4u, move_eighths(forward));
     return BREAK_RUNTIME_OK;
