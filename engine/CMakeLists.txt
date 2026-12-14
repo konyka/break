@@ -2049,8 +2049,9 @@ target_link_libraries(core_app_character_prediction PUBLIC break_kernel m)
 set_property(TARGET core_app_runtime PROPERTY C_STANDARD 11)
 target_include_directories(core_app_runtime PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(core_app_runtime PUBLIC
-    engine break_kernel core_app_input break_ai break_flow break_lua break_kernel_lua runtime_core break_console
-    core_app_movie)
+    engine break_kernel core_app_input break_ai break_flow break_lua break_kernel_lua runtime_core break_console)
+# The --movie cutscene (core_app_movie.h) is its own library.
+target_link_libraries(core_app_runtime PUBLIC core_app_movie)
 add_executable(core_app apps/core_app/main.c apps/core_app/core_app_gpu.c
     apps/core_app/core_app_mesh.c)
 target_link_libraries(core_app PRIVATE core_app_runtime core_app_network core_app_prediction_context m)
