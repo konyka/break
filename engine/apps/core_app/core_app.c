@@ -122,7 +122,7 @@ typedef struct CoreLevel {
      * (the reference es_DisableTriggers). Set by app_tick_level each tick. */
     bool triggers_disabled;
     /* A cut scene with the controlled-actor flag is playing: the AI does
-     * not count the User as hostile (the reference ai_ignoreplayer). */
+     * not count the User as hostile (the reference AI ignore CVar). */
     bool ai_ignores_user;
     u32 pending_area_enters;
     u32 dropped_area_enters;
