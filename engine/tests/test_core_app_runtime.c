@@ -1,5 +1,7 @@
 #include "test_framework.h"
 
+#include <system/break_cvar.h>
+
 #include "../apps/core_app/scenario.h"
 #include "../apps/core_app/core_app.h"
 #include "../apps/core_app/core_app_audio.h"
@@ -4463,6 +4465,83 @@ TEST(level_user_log_stream_validates_lines_and_latches_failures) {
     }
 }
 
+/* core_app binds the movie's console variable nodes to the console
+ * variables the host gives in CoreAppConfig.cvars: a float variable
+ * follows the node's track, a missing one is left alone. */
+TEST(movie_cvar_node_drives_a_console_variable) {
+    static const char scenario_text[] =
+        "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n1 level\n90 quit\n";
+    static const char movie_text[] =
+        "<Sequence EndTime=\"1\"><Nodes><Node Id=\"1\" Type=\"4\" Name=\"test.fade\">"
+        "<Track ParamId=\"19\" Type=\"4\"><Key time=\"0\" value=\"0,0\" ds=\"0,0\" dd=\"0,0\"/>"
+        "<Key time=\"1\" value=\"1,0.75\" ds=\"0,0\" dd=\"0,0\"/></Track></Node>"
+        "<Node Id=\"2\" Type=\"4\" Name=\"test.missing\">"
+        "<Track ParamId=\"19\" Type=\"4\" defaultValue=\"0,3\"/></Node>"
+        "</Nodes></Sequence>";
+    char scenario_path[512];
+    char trace_path[512];
+    char movie_path[512];
+    FILE *file;
+    CoreAppConfig config;
+    BreakCVarRegistry *cvars = break_cvar_create(8u);
+    BreakCVarDesc fade;
+    BreakCVarValue value;
+    int exit_code = -1;
+    ASSERT_NOT_NULL(cvars);
+    memset(&fade, 0, sizeof(fade));
+    fade.name = "test.fade";
+    fade.type = BREAK_CVAR_FLOAT;
+    fade.default_value.number = 0.25;
+    fade.min_number = -10.0;
+    fade.max_number = 10.0;
+    ASSERT_EQ(break_cvar_register(cvars, &fade), BREAK_CVAR_OK);
+    memset(&config, 0, sizeof(config));
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_movie_cvar_scenario");
+    test_tmp(trace_path, sizeof(trace_path), "core_app_movie_cvar_trace");
+    test_tmp(movie_path, sizeof(movie_path), "core_app_movie_cvar_xml");
+    file = fopen(scenario_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(scenario_text, file);
+    (void)fclose(file);
+    file = fopen(movie_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(movie_text, file);
+    (void)fclose(file);
+    config.render_mode = CORE_APP_RENDER_RECORD;
+    config.audio_mode = CORE_APP_AUDIO_RECORD;
+    config.fixed_step = true;
+    config.asset_root = CORE_APP_SOURCE_ASSET_DIR;
+    config.scenario_path = scenario_path;
+    config.trace_path = trace_path;
+    config.movie_path = movie_path;
+    config.cvars = cvars;
+    ASSERT_EQ(core_app_run(&config, &exit_code), BREAK_RUNTIME_OK);
+    ASSERT_EQ(exit_code, 0);
+    {
+        char line[512];
+        u32 sets = 0u, refused = 0u;
+        file = fopen(trace_path, "rb");
+        ASSERT_NOT_NULL(file);
+        while (fgets(line, (int)sizeof(line), file)) {
+            if (!strstr(line, "event=movie_cvar ")) continue;
+            if (strstr(line, "name=test.fade") && strstr(line, "set=1")) sets++;
+            if (strstr(line, "name=test.missing")) refused++;
+        }
+        (void)fclose(file);
+        ASSERT_TRUE(sets > 10u);
+        /* a missing variable is never handed to the set hook */
+        ASSERT_EQ(refused, 0u);
+    }
+    (void)remove(scenario_path);
+    (void)remove(trace_path);
+    (void)remove(movie_path);
+    ASSERT_EQ(break_cvar_get(cvars, "test.fade", BREAK_CVAR_FLOAT, &value), BREAK_CVAR_OK);
+    /* the stop frame at the range end sets the last key */
+    ASSERT_FLOAT_EQ(value.number, 0.75, 1e-6);
+    ASSERT_FALSE(break_cvar_exists(cvars, "test.missing"));
+    break_cvar_destroy(cvars);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(scenario_rejects_tick_regression_without_partial_events);
     RUN_TEST(scenario_parses_audio_device_switches);
@@ -4565,6 +4644,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(scenario_movie_play_and_stop_control_the_sequence);
     RUN_TEST(movie_view_cuts_to_the_sequence_camera_and_back);
     RUN_TEST(movie_play_blend_ports_blend_the_view_in_and_out);
+    RUN_TEST(movie_cvar_node_drives_a_console_variable);
     RUN_TEST(cut_scene_no_ai_stops_the_chaser_while_it_plays);
     RUN_TEST(cut_scene_no_triggers_drops_the_area_enter);
     RUN_TEST(cut_scene_no_world_sounds_mutes_the_world_while_it_plays);

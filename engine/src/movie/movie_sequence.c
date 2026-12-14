@@ -15,7 +15,8 @@ void movie_sequence_init(MovieSequence *sequence, u32 id, i32 flags, f32 range_s
 
 bool movie_sequence_add(MovieSequence *sequence, MovieNodeKind kind, void *node) {
     if (!sequence || !node || sequence->node_count >= MOVIE_SEQUENCE_MAX_NODES) return false;
-    if (kind != MOVIE_NODE_ENTITY && kind != MOVIE_NODE_CAMERA && kind != MOVIE_NODE_SCENE) {
+    if (kind != MOVIE_NODE_ENTITY && kind != MOVIE_NODE_CAMERA && kind != MOVIE_NODE_SCENE &&
+        kind != MOVIE_NODE_CVAR) {
         return false;
     }
     for (u32 i = 0u; i < sequence->node_count; ++i) {
@@ -51,6 +52,9 @@ static void node_reset(MovieNodeRef *ref) {
     case MOVIE_NODE_SCENE:
         movie_scene_node_reset((MovieSceneNode *)ref->node);
         break;
+    case MOVIE_NODE_CVAR:
+        movie_cvar_node_reset((MovieCVarNode *)ref->node);
+        break;
     }
 }
 
@@ -68,6 +72,9 @@ static void node_animate(MovieNodeRef *ref, f32 time, f32 frame_time, bool singl
         break;
     case MOVIE_NODE_SCENE:
         movie_scene_node_animate((MovieSceneNode *)ref->node, time, single_frame, resetting);
+        break;
+    case MOVIE_NODE_CVAR:
+        movie_cvar_node_animate((MovieCVarNode *)ref->node, time);
         break;
     }
 }
@@ -156,6 +163,15 @@ void movie_sequence_compute_time_range(MovieSequence *sequence) {
     end = sequence->range_end;
     for (u32 i = 0u; i < sequence->node_count; ++i) {
         MovieEntityNodeTracks *t = node_entity_tracks(&sequence->nodes[i]);
+        if (sequence->nodes[i].kind == MOVIE_NODE_CVAR) {
+            MovieCVarNode *cvar = (MovieCVarNode *)sequence->nodes[i].node;
+            const u32 n = cvar->has_value ? movie_float_track_key_count(&cvar->track) : 0u;
+            if (n > 0u) {
+                start = fminf(start, movie_float_track_key(&cvar->track, 0u)->time);
+                end = fmaxf(end, movie_float_track_key(&cvar->track, n - 1u)->time);
+            }
+            continue;
+        }
         if (sequence->nodes[i].kind == MOVIE_NODE_SCENE) {
             MovieSceneNode *scene = (MovieSceneNode *)sequence->nodes[i].node;
             if (scene->has_camera) widen_track(&scene->camera, &start, &end);

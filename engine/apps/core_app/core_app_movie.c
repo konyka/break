@@ -445,6 +445,19 @@ void core_app_movie_stats(const CoreAppMovie *movie, CoreAppMovieStats *out) {
     if (movie) *out = movie->stats;
 }
 
+void core_app_movie_set_cvar_hooks(CoreAppMovie *movie, void *user,
+                                   bool (*get)(void *user, const char *name, f32 *out_value),
+                                   bool (*set)(void *user, const char *name, f32 value)) {
+    if (!movie) return;
+    for (u32 s = 0u; s < movie_xml_library_count(movie->library); ++s) {
+        MovieXmlSequence *seq = seq_at(movie, s);
+        for (u32 i = 0u; i < seq->sequence.node_count; ++i) {
+            const MovieCVarNodeHooks hooks = {user, get, set};
+            if (seq->kinds[i] == MOVIE_NODE_CVAR) movie_cvar_node_set_hooks(&seq->cvars[i], &hooks);
+        }
+    }
+}
+
 void core_app_movie_set_blend_params(CoreAppMovie *movie, f32 pos_speed, f32 rot_speed,
                                      bool perform_blend_out) {
     if (movie) movie_view_system_set_blend_params(&movie->views, pos_speed, rot_speed,

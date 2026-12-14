@@ -394,6 +394,9 @@ static MovieXmlStatus load_node(Loader *l, u32 xn, u32 index, i32 type, const Mo
                                hooks ? hooks->camera_params : NULL);
         load_entity_transform(l, xn, &out->cameras[index].entity);
         load_camera_shake(l, xn, &out->cameras[index]);
+    } else if (type == MOVIE_NODE_CVAR) {
+        movie_cvar_node_init(&out->cvars[index], out->node_names[index],
+                             hooks ? &hooks->cvar : NULL);
     } else if (type == MOVIE_NODE_SCENE) {
         MovieSceneNodeHooks scene_hooks;
         memset(&scene_hooks, 0, sizeof(scene_hooks));
@@ -417,6 +420,15 @@ static MovieXmlStatus load_node(Loader *l, u32 xn, u32 index, i32 type, const Mo
         }
         if (type == MOVIE_NODE_SCENE) {
             status = load_scene_track(l, tracks[i], param, track_type, &out->scenes[index]);
+        } else if (type == MOVIE_NODE_CVAR) {
+            /* the one Value track (APARAM_FLOAT_1); CreateTrackInternalFloat
+             * makes a Bezier track for any track type but TCB */
+            if (param != PARAM_FLOAT_1 || track_type != TRACK_BEZIER_FLOAT) {
+                return fail(l, MOVIE_XML_UNSUPPORTED, "cvar track ParamId %d Type %d", param,
+                            track_type);
+            }
+            out->cvars[index].has_value = true;
+            status = load_float_track(l, tracks[i], &out->cvars[index].track);
         } else if (type == MOVIE_NODE_CAMERA) {
             status = load_entity_track(l, tracks[i], param, track_type,
                                        &out->cameras[index].entity.tracks, &out->cameras[index]);
@@ -465,6 +477,7 @@ MovieXmlStatus movie_xml_load_sequence(const BreakXmlDocument *document, u32 ele
             if (status != MOVIE_XML_OK) return status;
             node = type == MOVIE_NODE_ENTITY   ? (void *)&out->entities[loaded]
                    : type == MOVIE_NODE_CAMERA ? (void *)&out->cameras[loaded]
+                   : type == MOVIE_NODE_CVAR   ? (void *)&out->cvars[loaded]
                                                : (void *)&out->scenes[loaded];
             if (type == MOVIE_NODE_CAMERA) {
                 out->camera_list[out->camera_set.count++] = &out->cameras[loaded];

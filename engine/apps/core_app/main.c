@@ -1087,6 +1087,8 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
         exit_code = 2;
 #endif
     } else {
+        /* the movie's CVar nodes set the console's variables */
+        config.cvars = cvars;
         result = core_app_run(&config, &exit_code);
     }
 #if CORE_APP_CRASH_CONTEXT

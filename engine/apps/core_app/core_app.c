@@ -301,6 +301,7 @@ struct CoreApp {
     u32 tick;
     /* --movie: loaded at start, played from the first level tick. */
     CoreAppMovie *movie;
+    BreakCVarRegistry *movie_cvars;
     bool movie_started;
     bool movie_waits_for_play;
     /* A cut scene with the world-sound flag set the world volume to 0. */
@@ -1442,6 +1443,46 @@ static BreakRuntimeError app_tick_chaser(CoreApp *app, u32 tick) {
         level->wall_removed = true;
     }
     return app_trace_chaser(app, tick);
+}
+
+/* The movie's CVar nodes read and set console variables by name: a float
+ * variable takes the value, an int one its truncation and a bool one
+ * value != 0 (the reference ICVar::Set(float) converts the same way). A
+ * value the variable refuses (out of range, read-only) is not set. Each
+ * set is traced as event=movie_cvar. */
+static bool app_movie_get_cvar(void *user, const char *name, f32 *out_value) {
+    const BreakCVarRegistry *cvars = ((const CoreApp *)user)->movie_cvars;
+    BreakCVarValue value;
+    if (break_cvar_get(cvars, name, BREAK_CVAR_FLOAT, &value) == BREAK_CVAR_OK) {
+        *out_value = (f32)value.number;
+    } else if (break_cvar_get(cvars, name, BREAK_CVAR_INT, &value) == BREAK_CVAR_OK) {
+        *out_value = (f32)value.integer;
+    } else if (break_cvar_get(cvars, name, BREAK_CVAR_BOOL, &value) == BREAK_CVAR_OK) {
+        *out_value = value.boolean ? 1.0f : 0.0f;
+    } else {
+        return false;
+    }
+    return true;
+}
+
+static bool app_movie_set_cvar(void *user, const char *name, f32 number) {
+    CoreApp *app = (CoreApp *)user;
+    BreakCVarRegistry *cvars = app->movie_cvars;
+    BreakCVarValue value;
+    bool set;
+    if (break_cvar_get(cvars, name, BREAK_CVAR_FLOAT, &value) == BREAK_CVAR_OK) {
+        value.number = number;
+    } else if (break_cvar_get(cvars, name, BREAK_CVAR_INT, &value) == BREAK_CVAR_OK) {
+        value.integer = (i64)number;
+    } else if (break_cvar_get(cvars, name, BREAK_CVAR_BOOL, &value) == BREAK_CVAR_OK) {
+        value.boolean = number != 0.0f;
+    } else {
+        return false;
+    }
+    set = break_cvar_set(cvars, name, value, false) == BREAK_CVAR_OK;
+    (void)app_trace(app, "COREAPPTRACE version=1 event=movie_cvar tick=%u name=%s value=%.9g set=%u\n",
+                    app->tick, name, (double)number, set ? 1u : 0u);
+    return set;
 }
 
 /* Starts the --movie sequence on the first level tick unless the scenario
@@ -3757,6 +3798,11 @@ BreakRuntimeError core_app_run(const CoreAppConfig *config, int *out_exit_code) 
         }
         result = core_app_movie_create(movie_bytes, movie_size, &app->movie, movie_error,
                                        sizeof(movie_error));
+        if (result == BREAK_RUNTIME_OK && config->cvars) {
+            app->movie_cvars = config->cvars;
+            core_app_movie_set_cvar_hooks(app->movie, app, app_movie_get_cvar,
+                                          app_movie_set_cvar);
+        }
         free(movie_bytes);
         for (u32 e = 0u; e < app->scenario.event_count; ++e) {
             if (app->scenario.events[e].kind == CORE_APP_SCENARIO_MOVIE_PLAY) {

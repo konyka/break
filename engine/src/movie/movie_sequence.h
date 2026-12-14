@@ -6,6 +6,7 @@
  * range. Plays through MoviePlayback with movie_sequence_playback_hooks. */
 
 #include "movie_camera_node.h"
+#include "movie_cvar_node.h"
 #include "movie_entity_node.h"
 #include "movie_playback.h"
 #include "movie_scene_node.h"
@@ -17,11 +18,12 @@ typedef enum MovieNodeKind {
     MOVIE_NODE_ENTITY = 0x01,
     MOVIE_NODE_CAMERA = 0x03,
     MOVIE_NODE_SCENE = 0x02,
+    MOVIE_NODE_CVAR = 0x04,
 } MovieNodeKind;
 
 typedef struct MovieNodeRef {
     MovieNodeKind kind;
-    void *node; /* MovieEntityNode, MovieCameraNode or MovieSceneNode */
+    void *node; /* MovieEntityNode, MovieCameraNode, MovieSceneNode or MovieCVarNode */
 } MovieNodeRef;
 
 typedef struct MovieSequence {

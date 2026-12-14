@@ -152,7 +152,7 @@ TEST(a_reference_layout_sequence_loads_and_plays) {
 TEST(unported_and_malformed_input_is_reported) {
     static MovieXmlSequence loaded;
     static const char *const cases[][2] = {
-        {"<Sequence><Nodes><Node Type=\"4\"/></Nodes></Sequence>", "node Type 4"},
+        {"<Sequence><Nodes><Node Type=\"5\"/></Nodes></Sequence>", "node Type 5"},
         {"<Sequence><Nodes><Node Type=\"1\"><Track ParamId=\"7\" Type=\"11\"/></Node></Nodes>"
          "</Sequence>",
          "track ParamId 7 Type 11"},
@@ -438,14 +438,14 @@ TEST(sequence_library_single_root_and_errors) {
     movie_xml_library_destroy(library);
     library = NULL;
     doc = parse("<Level><SequenceData><Sequence Name=\"a\"/>"
-                "<Sequence Name=\"b\"><Nodes><Node Type=\"4\"/></Nodes></Sequence>"
+                "<Sequence Name=\"b\"><Nodes><Node Type=\"5\"/></Nodes></Sequence>"
                 "</SequenceData></Level>");
     ASSERT_NOT_NULL(doc);
     ASSERT_EQ(movie_xml_library_load(doc, break_xml_root(doc), NULL, &library, error,
                                      sizeof(error)),
               MOVIE_XML_UNSUPPORTED);
     ASSERT_TRUE(library == NULL);
-    ASSERT_STR_EQ(error, "sequence 2: node Type 4");
+    ASSERT_STR_EQ(error, "sequence 2: node Type 5");
     break_xml_destroy(doc);
     doc = parse("<Level><Other/></Level>");
     ASSERT_NOT_NULL(doc);
@@ -524,6 +524,80 @@ TEST(sequence_library_ids_and_capacity) {
     }
 }
 
+typedef struct CVarHost {
+    f32 fog;
+    u32 sets;
+} CVarHost;
+
+static bool host_get_cvar(void *user, const char *name, f32 *out) {
+    if (strcmp(name, "r_fog") != 0) return false;
+    *out = ((CVarHost *)user)->fog;
+    return true;
+}
+
+static bool host_set_cvar(void *user, const char *name, f32 value) {
+    if (strcmp(name, "r_fog") != 0) return false;
+    ((CVarHost *)user)->fog = value;
+    ((CVarHost *)user)->sets++;
+    return true;
+}
+
+/* A console variable node (Type 4) named after the variable, with its
+ * Value track (ParamId 19, Type 4): it reads the variable when it loads,
+ * sets it while the sequence animates, widens the time range with its
+ * keys, and any other track is refused. */
+TEST(cvar_node_loads_and_drives_its_variable) {
+    static MovieXmlSequence loaded;
+    static const char text[] =
+        "<Sequence><Nodes><Node Type=\"4\" Name=\"r_fog\">"
+        "<Track ParamId=\"19\" Type=\"4\">"
+        "<Key time=\"0\" value=\"0,0\" ds=\"0,0\" dd=\"0,0\"/>"
+        "<Key time=\"3\" value=\"3,6\" ds=\"0,0\" dd=\"0,0\"/></Track></Node>"
+        "</Nodes></Sequence>";
+    static const char *const bad[][2] = {
+        {"<Sequence><Nodes><Node Type=\"4\" Name=\"v\"><Track ParamId=\"1\" Type=\"4\"/>"
+         "</Node></Nodes></Sequence>",
+         "cvar track ParamId 1 Type 4"},
+        {"<Sequence><Nodes><Node Type=\"4\" Name=\"v\"><Track ParamId=\"19\" Type=\"1\"/>"
+         "</Node></Nodes></Sequence>",
+         "cvar track ParamId 19 Type 1"},
+    };
+    CVarHost host = {0.25f, 0u};
+    MovieXmlHooks hooks;
+    MovieAnimContext context;
+    BreakXmlDocument *doc = parse(text);
+    memset(&hooks, 0, sizeof(hooks));
+    hooks.cvar.user = &host;
+    hooks.cvar.get = host_get_cvar;
+    hooks.cvar.set = host_set_cvar;
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, &hooks, &loaded),
+              MOVIE_XML_OK);
+    break_xml_destroy(doc);
+    ASSERT_EQ(loaded.kinds[0], MOVIE_NODE_CVAR);
+    ASSERT_FLOAT_EQ(loaded.cvars[0].value, 0.25f, 0.0);
+    movie_sequence_compute_time_range(&loaded.sequence);
+    ASSERT_FLOAT_EQ(loaded.sequence.range_end, 3.0f, 0.0);
+    memset(&context, 0, sizeof(context));
+    context.time = 3.0f;
+    movie_sequence_animate(&loaded.sequence, &context);
+    ASSERT_EQ(host.sets, 1u);
+    ASSERT_FLOAT_EQ(host.fog, 6.0f, 1e-5);
+    /* the deactivate resets the node, so the same value is set again */
+    movie_sequence_activate(&loaded.sequence);
+    movie_sequence_deactivate(&loaded.sequence);
+    movie_sequence_animate(&loaded.sequence, &context);
+    ASSERT_EQ(host.sets, 2u);
+    for (u32 i = 0u; i < sizeof(bad) / sizeof(bad[0]); ++i) {
+        doc = parse(bad[i][0]);
+        ASSERT_NOT_NULL(doc);
+        ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, NULL, &loaded),
+                  MOVIE_XML_UNSUPPORTED);
+        ASSERT_STR_EQ(loaded.error, bad[i][1]);
+        break_xml_destroy(doc);
+    }
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(a_reference_layout_sequence_loads_and_plays);
     RUN_TEST(unported_and_malformed_input_is_reported);
@@ -535,4 +609,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(sequence_data_loads_a_library);
     RUN_TEST(sequence_library_single_root_and_errors);
     RUN_TEST(sequence_library_ids_and_capacity);
+    RUN_TEST(cvar_node_loads_and_drives_its_variable);
 TEST_MAIN_END()

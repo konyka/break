@@ -348,4 +348,16 @@ core_app 接入见第二十五步。
 
 变异 15 项中 14 项判红（不合并父序列、局部标志不减父序列、不传父序列、非 tracked、不停止、把非过场序列也当过场、上报未被动画的序列、实体 id 不含序列位置、重新播放不重置上报、播放列表长度、子序列长度、`Activate` 不设时长、序列不调用节点 `Activate`）；其中“非 tracked”“重新播放不重置上报”“子序列长度”首轮未被抓到，补了相应用例后判红，“判断是否播放总为真”在补了被别处停止的用例后判红。“结束后不清除父序列”存活：参考每次 `PlaySequence` 都会重新设置父序列，所以残留的父序列在下一次 START 前不会被读到，是等价变异。ASan+UBSan 下 `test_core_app_movie` 20/20、`test_core_app_runtime` 116/116 及相关 movie 测试全部通过；GPU 用例 `test_core_app_movie_gpu_*` 仍通过。
 
+## 27. 第二十六步：控制台变量节点（CVar node，2026-12-15 交付）
+
+参考 `CAnimCVarNode`（`CVarNode.cpp`，节点类型 `ANODE_CVAR` 4）：节点名就是控制台变量名，唯一的 Value 轨道（`APARAM_FLOAT_1` 19，Bezier 浮点）在播放时设置该变量。`engine/src/movie/movie_cvar_node.{h,c}`：
+- 构造时 `m_value = -1e-20`，`SetName` 时若变量存在则取其当前值（`GetFVal`）；`Reset` / `Resume` 把 `m_value` 设回 -1e-20，所以复位后下一帧即使值相同也会再设一次。
+- `Animate`：取轨道在当前时间的值（没有轨道时为节点的值），与 `m_value` 不同时先更新 `m_value`，再在变量存在时 `Set(float)`；变量不存在时什么也不设，也不创建变量。
+- 变量经节点钩子 `get` / `set` 访问。序列把该节点纳入 Animate / Reset / `ComputeTimeRange`；XML 加载 `Type="4"` 节点及其 `ParamId 19 Type 4` 轨道，其他轨道报 UNSUPPORTED（参考 `CreateTrackInternalFloat` 对非 TCB 类型都建 Bezier 轨道，Break 只接受 Bezier 类型 4，其它类型报告而不猜测）。原先用作“未移植节点”示例的类型 4 在测试中改为类型 5（脚本变量节点，仍未移植）。
+- core_app：`CoreAppConfig.cvars`（`main.c` 传入控制台的变量表）给出时，`core_app_movie_set_cvar_hooks` 把库中所有 CVar 节点接到这些变量上，此时各节点重新读取变量当前值（对应参考在节点命名时的 `SetName`）。float 变量直接取值，int 变量取截断值，bool 变量取“非 0”（参考 `ICVar::Set(float)` 的转换）；越界或只读被变量表拒绝时不设。每次设置写一行 `event=movie_cvar tick name value set`。
+
+测试：`test_movie_cvar_node` 3/3（新文件，先因源文件不存在配置失败为 RED）：命名时读取当前值、缺失变量保持 -1e-20；值变化才设置、复位后同值再设、空轨道取默认 0；缺失变量不设置但节点仍记下新值。`test_movie_xml` 新增 1 项（11/11）：加载、命名时读值、时间范围扩展、播放设置、停用复位后再设、两种错误轨道。`test_core_app_movie` 新增 1 项（21/21）：经 core_app 的钩子在平坦段不设置、下降段设置、停止帧设为最后一个键。`test_core_app_runtime` 新增 1 项（117/117）：真实 `core_app_run` 中 float 变量跟随轨道、停止帧取最后一个键 0.75、缺失变量不被创建且从不进入设置钩子。真实 CLI：`app.max_frames`（int 变量）由序列设为 30.7，trace 记 `set=1`；不存在的 `nope.var` 没有记录。
+
+变异 15 项全部判红：节点总是设置、不记值、不复位、命名时不读、未设值改为 0、无轨道也读轨道；序列不推进、不复位、不扩展时间范围；XML 不置轨道标志、不检查轨道类型；core_app 不写变量、写错值、不接钩子；core_app_movie 不转交钩子。ASan+UBSan 下五个相关测试全部通过。
+
 每一步交付时在本文档追加实际的测试与变异结果。

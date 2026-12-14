@@ -2022,6 +2022,7 @@ add_library(core_app_movie STATIC
     src/movie/movie_playback.c
     src/movie/movie_entity_node.c
     src/movie/movie_camera_node.c
+    src/movie/movie_cvar_node.c
     src/movie/movie_noise.c
     src/movie/movie_scene_node.c
     src/movie/movie_spline.c
@@ -10213,7 +10214,7 @@ endif()
     add_executable(test_movie_sequence tests/test_movie_sequence.c src/movie/movie_sequence.c
         src/movie/movie_playback.c src/movie/movie_entity_node.c src/movie/movie_camera_node.c
         src/movie/movie_noise.c src/movie/movie_scene_node.c src/movie/movie_spline.c
-        src/movie/movie_track.c)
+        src/movie/movie_cvar_node.c src/movie/movie_track.c)
     target_include_directories(test_movie_sequence PRIVATE ${TEST_INCLUDE_DIRS})
     target_link_libraries(test_movie_sequence PRIVATE m)
     add_test(NAME test_movie_sequence COMMAND test_movie_sequence)
@@ -10235,6 +10236,13 @@ endif()
     add_test(NAME test_movie_camera_node COMMAND test_movie_camera_node)
     set_tests_properties(test_movie_camera_node PROPERTIES LABELS "headless;movie")
 
+    add_executable(test_movie_cvar_node tests/test_movie_cvar_node.c
+        src/movie/movie_cvar_node.c src/movie/movie_spline.c)
+    target_include_directories(test_movie_cvar_node PRIVATE ${TEST_INCLUDE_DIRS})
+    target_link_libraries(test_movie_cvar_node PRIVATE m)
+    add_test(NAME test_movie_cvar_node COMMAND test_movie_cvar_node)
+    set_tests_properties(test_movie_cvar_node PROPERTIES LABELS "headless;movie")
+
     add_executable(test_movie_view tests/test_movie_view.c src/movie/movie_view.c
         src/movie/movie_view_shake_node.c src/movie/movie_noise.c)
     target_include_directories(test_movie_view PRIVATE ${TEST_INCLUDE_DIRS})
@@ -10251,7 +10259,7 @@ endif()
     add_executable(test_movie_xml tests/test_movie_xml.c src/movie/movie_xml.c
         src/movie/movie_sequence.c src/movie/movie_playback.c src/movie/movie_entity_node.c
         src/movie/movie_camera_node.c src/movie/movie_noise.c src/movie/movie_scene_node.c
-        src/movie/movie_spline.c src/movie/movie_track.c)
+        src/movie/movie_cvar_node.c src/movie/movie_spline.c src/movie/movie_track.c)
     target_include_directories(test_movie_xml PRIVATE ${TEST_INCLUDE_DIRS})
     target_link_libraries(test_movie_xml PRIVATE break_system m)
     add_test(NAME test_movie_xml COMMAND test_movie_xml)

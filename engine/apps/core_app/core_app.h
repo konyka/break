@@ -4,6 +4,7 @@
 #include <kernel/break_kernel.h>
 #include <network/break_online_voice.h>
 #include <runtime/runtime_types.h>
+#include <system/break_cvar.h>
 
 #include <stdio.h>
 
@@ -199,6 +200,9 @@ struct CoreAppConfig {
      * tick: its User and Chaser nodes drive those actors and its director
      * camera replaces the follow camera while it plays. NULL = none. */
     const char *movie_path;
+    /* The console variables the movie's CVar nodes set (float, int and
+     * bool variables; a missing one is left alone). NULL = none. */
+    BreakCVarRegistry *cvars;
     const CoreAppNetworkHooks *network_hooks;
     /* Level user input log (core_app_level_user_log_parse has the format).
      * The record path needs network with the level user hook pair; the

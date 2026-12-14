@@ -94,3 +94,10 @@ void core_app_movie_set_blend_params(CoreAppMovie *movie, f32 pos_speed, f32 rot
 BreakRuntimeError core_app_movie_camera(CoreAppMovie *movie, f32 dt, Vec3 follow_eye,
                                         Vec3 follow_target, CoreAppMovieCamera *out);
 void core_app_movie_stats(const CoreAppMovie *movie, CoreAppMovieStats *out);
+/* The console variables the library's CVar nodes read and set (ICVar
+ * GetFVal / Set by name). Setting the hooks gives every CVar node the
+ * variable's current value, like the reference SetName when a node is
+ * named; without hooks the nodes set nothing. */
+void core_app_movie_set_cvar_hooks(CoreAppMovie *movie, void *user,
+                                   bool (*get)(void *user, const char *name, f32 *out_value),
+                                   bool (*set)(void *user, const char *name, f32 value));

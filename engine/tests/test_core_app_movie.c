@@ -110,11 +110,11 @@ TEST(the_camera_is_dropped_when_the_sequence_ends) {
 TEST(malformed_and_unported_content_is_refused) {
     CoreAppMovie *movie = NULL;
     char error[128];
-    ASSERT_EQ(core_app_movie_create("<Sequence><Nodes><Node Type=\"4\"/></Nodes></Sequence>",
-                                    strlen("<Sequence><Nodes><Node Type=\"4\"/></Nodes></Sequence>"),
+    ASSERT_EQ(core_app_movie_create("<Sequence><Nodes><Node Type=\"5\"/></Nodes></Sequence>",
+                                    strlen("<Sequence><Nodes><Node Type=\"5\"/></Nodes></Sequence>"),
                                     &movie, error, sizeof(error)),
               BREAK_RUNTIME_INVALID);
-    ASSERT_STR_EQ(error, "sequence 1: node Type 4");
+    ASSERT_STR_EQ(error, "sequence 1: node Type 5");
     error[0] = '\0';
     ASSERT_EQ(core_app_movie_create("<broken", 7u, &movie, error, sizeof(error)),
               BREAK_RUNTIME_INVALID);
@@ -729,6 +729,58 @@ TEST(the_parent_link_ends_with_the_cut_scene) {
     core_app_movie_destroy(movie);
 }
 
+/* A console variable node in a core_app sequence goes through the hooks the
+ * host sets with core_app_movie_set_cvar_hooks; it reads the variable when
+ * the hooks are set (the node's SetName), then sets it while it plays. */
+typedef struct FakeConsole {
+    f32 fog;
+    u32 sets;
+} FakeConsole;
+
+static bool fake_get(void *user, const char *name, f32 *out) {
+    if (strcmp(name, "r_fog") != 0) return false;
+    *out = ((FakeConsole *)user)->fog;
+    return true;
+}
+
+static bool fake_set(void *user, const char *name, f32 value) {
+    if (strcmp(name, "r_fog") != 0) return false;
+    ((FakeConsole *)user)->fog = value;
+    ((FakeConsole *)user)->sets++;
+    return true;
+}
+
+TEST(a_cvar_node_sets_the_host_console_variable) {
+    static const char text[] =
+        "<Sequence EndTime=\"2\"><Nodes><Node Id=\"1\" Type=\"4\" Name=\"r_fog\">"
+        "<Track ParamId=\"19\" Type=\"4\"><Key time=\"0\" value=\"0,1\" ds=\"0,0\" dd=\"0,0\"/>"
+        "<Key time=\"1\" value=\"1,1\" ds=\"0,0\" dd=\"0,0\"/>"
+        "<Key time=\"2\" value=\"2,0\" ds=\"0,0\" dd=\"0,0\"/></Track></Node>"
+        "</Nodes></Sequence>";
+    CoreAppMovie *movie = load(text);
+    FakeConsole console = {1.0f, 0u};
+    Vec3 pos[3];
+    bool moved[3];
+    ASSERT_NOT_NULL(movie);
+    core_app_movie_set_cvar_hooks(movie, &console, fake_get, fake_set);
+    ASSERT_EQ(core_app_movie_play(movie), BREAK_RUNTIME_OK);
+    /* the node starts from the variable's 1, so the first key (1) sets
+     * nothing */
+    ASSERT_EQ(core_app_movie_update(movie, 0.5f, pos, moved), BREAK_RUNTIME_OK);
+    ASSERT_EQ(console.sets, 0u);
+    /* 0.5 and 1 are still on the flat first segment; 1.5 is past it */
+    ASSERT_EQ(core_app_movie_update(movie, 0.5f, pos, moved), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_movie_update(movie, 0.5f, pos, moved), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_movie_update(movie, 0.5f, pos, moved), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(console.sets >= 1u);
+    ASSERT_TRUE(console.fog < 1.0f);
+    ASSERT_EQ(core_app_movie_update(movie, 1.0f, pos, moved), BREAK_RUNTIME_OK);
+    /* the stop frame at the end sets 0 */
+    ASSERT_FLOAT_EQ(console.fog, 0.0f, 1e-6);
+    core_app_movie_set_cvar_hooks(NULL, NULL, NULL, NULL);
+    core_app_movie_destroy(movie);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(the_movie_drives_the_named_actors_and_its_camera);
     RUN_TEST(the_camera_is_dropped_when_the_sequence_ends);
@@ -750,4 +802,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(a_looping_sequence_track_wraps_on_the_sub_sequence_length);
     RUN_TEST(a_sub_sequence_stopped_elsewhere_is_played_again);
     RUN_TEST(the_parent_link_ends_with_the_cut_scene);
+    RUN_TEST(a_cvar_node_sets_the_host_console_variable);
 TEST_MAIN_END()
