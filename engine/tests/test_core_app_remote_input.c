@@ -718,6 +718,13 @@ TEST(rotate_yaw_reads_the_mouse_x_delta) {
               BREAK_KERNEL_OK);
     ASSERT_TRUE(values[CORE_APP_ACTION_ROTATE_YAW].delta == -12.0f);
     ASSERT_TRUE(values[CORE_APP_ACTION_ROTATE_YAW].axis == -1.0f);
+    ASSERT_TRUE(values[CORE_APP_ACTION_ROTATE_PITCH].delta == 0.0f);
+    state.mouse_dx = 0.0f;
+    state.mouse_dy = 5.0f;
+    ASSERT_EQ(break_kernel_action_map_eval(map, &state, values, CORE_APP_ACTION_COUNT),
+              BREAK_KERNEL_OK);
+    ASSERT_TRUE(values[CORE_APP_ACTION_ROTATE_PITCH].delta == -5.0f);
+    ASSERT_TRUE(values[CORE_APP_ACTION_ROTATE_YAW].delta == 0.0f);
     ASSERT_TRUE(values[CORE_APP_ACTION_RIGHT].axis == 0.0f);
     break_kernel_action_map_destroy(map);
 }

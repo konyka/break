@@ -8,7 +8,7 @@
 
 static const char *const k_action_names[CORE_APP_ACTION_COUNT] = {
     "forward", "back", "left", "right", "jump",
-    "interact", "fire", "save", "load", "rotate_yaw"
+    "interact", "fire", "save", "load", "rotate_yaw", "rotate_pitch"
 };
 
 const char *core_app_actions_unknown_action(const InputBindings *bindings) {
@@ -81,6 +81,10 @@ static BreakKernelError describe_actions(BreakKernelActionDesc actions[CORE_APP_
     bindings[CORE_APP_ACTION_ROTATE_YAW][0] = key_binding(0, -1.0f);
     bindings[CORE_APP_ACTION_ROTATE_YAW][0].source = BREAK_KERNEL_BIND_MOUSE_AXIS;
     counts[CORE_APP_ACTION_ROTATE_YAW] = 1u;
+    /* the reference rotatepitch: mouse y, m_deltaRotation.x -= value */
+    bindings[CORE_APP_ACTION_ROTATE_PITCH][0] = key_binding(1, -1.0f);
+    bindings[CORE_APP_ACTION_ROTATE_PITCH][0].source = BREAK_KERNEL_BIND_MOUSE_AXIS;
+    counts[CORE_APP_ACTION_ROTATE_PITCH] = 1u;
     for (i = 0u; i < CORE_APP_ACTION_COUNT; ++i) {
         actions[i].name = k_action_names[i];
         actions[i].bindings = bindings[i];

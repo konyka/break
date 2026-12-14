@@ -136,10 +136,10 @@ TEST(default_text_parses_and_covers_core_app_actions)
 {
     static const char *const k_actions[] = {"forward", "back", "left", "right", "jump",
                                             "interact", "fire", "save", "load",
-                                            "rotate_yaw"};
+                                            "rotate_yaw", "rotate_pitch"};
     InputBindings bindings;
     ASSERT_TRUE(parse_ok(input_bindings_default_text(), &bindings));
-    ASSERT_EQ(bindings.action_count, 10u);
+    ASSERT_EQ(bindings.action_count, 11u);
     for (usize i = 0; i < sizeof(k_actions) / sizeof(k_actions[0]); i++) {
         bool found = false;
         for (u32 a = 0; a < bindings.action_count; a++) {
@@ -180,6 +180,8 @@ TEST(default_text_codes_match_the_platform_constants)
         /* the reference rotateyaw: mouse x, moving right turns right
          * (m_deltaRotation.z -= value) */
         {"rotate_yaw", BREAK_KERNEL_BIND_MOUSE_AXIS, 0, -1.0f},
+        /* rotatepitch: mouse y, m_deltaRotation.x -= value */
+        {"rotate_pitch", BREAK_KERNEL_BIND_MOUSE_AXIS, 1, -1.0f},
     };
     InputBindings bindings;
     ASSERT_TRUE(parse_ok(input_bindings_default_text(), &bindings));
