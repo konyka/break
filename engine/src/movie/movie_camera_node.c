@@ -71,31 +71,6 @@ static MovieVec3 apply_shake(MovieCameraShake *s, const MovieNoise *noise, f32 t
     return angles;
 }
 
-/* Ang3::GetAnglesXYZ(Matrix33(q)): the matrix in double like the
- * reference constructor, the angles in float. */
-static MovieVec3 angles_xyz(MovieQuat q) {
-    const f64 x2 = (f64)q.x + q.x, y2 = (f64)q.y + q.y, z2 = (f64)q.z + q.z;
-    const f64 xx = 1.0 - x2 * q.x, yy = y2 * q.y, xw = x2 * q.w;
-    const f64 xy = y2 * q.x, yz = z2 * q.y, yw = y2 * q.w;
-    const f64 xz = z2 * q.x, zz = z2 * q.z, zw = z2 * q.w;
-    const f32 m00 = (f32)(1.0 - yy - zz), m01 = (f32)(xy - zw);
-    const f32 m10 = (f32)(xy + zw), m11 = (f32)(xx - zz);
-    const f32 m20 = (f32)(xz - yw), m21 = (f32)(yz + xw), m22 = (f32)(xx - yy);
-    MovieVec3 a;
-    f32 s = -m20;
-    if (s > 1.0f) s = 1.0f;
-    if (s < -1.0f) s = -1.0f;
-    a.y = asinf(s);
-    if (fabsf(fabsf(a.y) - 3.14159265358979323846f * 0.5f) < 0.01f) {
-        a.x = 0.0f;
-        a.z = atan2f(-m01, m11);
-    } else {
-        a.x = atan2f(m21, m22);
-        a.z = atan2f(m10, m00);
-    }
-    return a;
-}
-
 /* Quat::SetRotationXYZ */
 static MovieQuat rotation_xyz(MovieVec3 a) {
     const f32 sx = sinf(a.x * 0.5f), cx = cosf(a.x * 0.5f);
@@ -142,7 +117,7 @@ bool movie_camera_node_animate_shake(MovieCameraNode *node, f32 time, f32 frame_
         if (node->entity.hooks.get_transform) {
             node->entity.hooks.get_transform(node->entity.hooks.user, &pos, &rotation, &scale);
         }
-        angles = angles_xyz(rotation);
+        angles = movie_angles_xyz(rotation);
         angles.x = angles.x * 180.0f / pi;
         angles.y = angles.y * 180.0f / pi;
         angles.z = angles.z * 180.0f / pi;

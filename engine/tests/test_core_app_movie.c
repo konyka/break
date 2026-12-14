@@ -810,6 +810,34 @@ TEST(the_event_node_triggers_track_events_in_core_app) {
     core_app_movie_destroy(movie);
 }
 
+/* An entity node's Noise track moves its actor through core_app (the
+ * reference noise table, seeded 5489): the Chaser leaves its node position
+ * frame by frame, and two runs give the same positions. */
+TEST(the_entity_noise_track_moves_the_actor) {
+    static const char text[] =
+        "<Sequence EndTime=\"2\"><Nodes><Node Id=\"1\" Type=\"1\" Name=\"Chaser\" Pos=\"4,0,5\">"
+        "<Track ParamId=\"35\" Type=\"23\"><NewSubTrack defaultValue=\"0,0.5\">"
+        "<Key time=\"0\" value=\"0,0.5\" ds=\"0,0\" dd=\"0,0\"/></NewSubTrack>"
+        "<NewSubTrack defaultValue=\"0,3\"/><NewSubTrack/><NewSubTrack/></Track></Node>"
+        "</Nodes></Sequence>";
+    f32 xs[2][6];
+    for (u32 run = 0u; run < 2u; ++run) {
+        CoreAppMovie *movie = load(text);
+        Vec3 pos[3];
+        bool moved[3];
+        ASSERT_NOT_NULL(movie);
+        ASSERT_EQ(core_app_movie_play(movie), BREAK_RUNTIME_OK);
+        for (u32 i = 0u; i < 6u; ++i) {
+            ASSERT_EQ(core_app_movie_update(movie, 0.25f, pos, moved), BREAK_RUNTIME_OK);
+            ASSERT_TRUE(moved[CORE_APP_MOVIE_ACTOR_CHASER]);
+            xs[run][i] = pos[CORE_APP_MOVIE_ACTOR_CHASER].e[0];
+        }
+        core_app_movie_destroy(movie);
+    }
+    for (u32 i = 0u; i < 6u; ++i) ASSERT_FLOAT_EQ(xs[0][i], xs[1][i], 0.0);
+    ASSERT_TRUE(fabsf(xs[0][5] - 4.0f) > 1e-3f);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(the_movie_drives_the_named_actors_and_its_camera);
     RUN_TEST(the_camera_is_dropped_when_the_sequence_ends);
@@ -833,4 +861,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(the_parent_link_ends_with_the_cut_scene);
     RUN_TEST(a_cvar_node_sets_the_host_console_variable);
     RUN_TEST(the_event_node_triggers_track_events_in_core_app);
+    RUN_TEST(the_entity_noise_track_moves_the_actor);
 TEST_MAIN_END()

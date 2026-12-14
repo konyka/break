@@ -21,6 +21,7 @@
 #define PARAM_TRACKEVENT 22
 #define PARAM_SHAKEMULT 27
 #define PARAM_DEPTH_OF_FIELD 30
+#define PARAM_NOISE 35
 #define PARAM_FOCUS_ENTITY 100 /* the camera node's APARAM_USER */
 #define TRACK_DEFAULT -1
 #define TRACK_BEZIER_FLOAT 4
@@ -35,6 +36,7 @@
 #define TRACK_TRACKEVENT 17
 #define TRACK_SEQUENCE 18
 #define TRACK_GOTO 21
+#define TRACK_NOISE 23
 
 typedef struct Loader {
     const BreakXmlDocument *doc;
@@ -307,6 +309,24 @@ static MovieXmlStatus load_entity_track(Loader *l, u32 track_node, i32 param, i3
         if (type != TRACK_EVENT) break;
         t->has_events = true;
         return load_key_track(l, track_node, &t->events, MOVIE_KEY_EVENT);
+    case PARAM_NOISE: {
+        u32 subs[4];
+        u32 count;
+        if (type != TRACK_NOISE) break;
+        element_children(l, track_node, subs, 4u, &count);
+        if (count != 4u) return fail(l, MOVIE_XML_INVALID, "noise track needs 4 sub-tracks");
+        t->has_noise = true;
+        for (u32 i = 0u; i < 4u; ++i) {
+            MovieXmlStatus status;
+            if (strcmp(break_xml_name(l->doc, subs[i]), "NewSubTrack") != 0) {
+                return fail(l, MOVIE_XML_UNSUPPORTED, "legacy <%s> sub-track",
+                            break_xml_name(l->doc, subs[i]));
+            }
+            status = load_float_track(l, subs[i], &t->noise[i]);
+            if (status != MOVIE_XML_OK) return status;
+        }
+        return MOVIE_XML_OK;
+    }
     case PARAM_SHAKEMULT: {
         u32 subs[4];
         u32 count;

@@ -265,8 +265,10 @@ static void wire_nodes(CoreAppMovie *movie) {
                 h->set_position = movie_set_position;
                 h->get_transform = movie_get_transform;
                 h->event = movie_event;
+                seq->entities[i].noise = &movie->noise;
             } else if (seq->kinds[i] == MOVIE_NODE_CAMERA) {
                 MovieCameraNode *camera = &seq->cameras[i];
+                camera->entity.noise = &movie->noise;
                 camera->entity_id = find_entity_id(movie, seq->node_names[i]);
                 camera->noise = &movie->noise;
                 camera->post_effect = movie_post_effect;

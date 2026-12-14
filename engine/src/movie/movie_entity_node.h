@@ -7,6 +7,7 @@
  * sub-tracks in degrees turned into a quaternion with the reference
  * Quat::SetRotationXYZ. */
 
+#include "movie_noise.h"
 #include "movie_spline.h"
 #include "movie_track.h"
 
@@ -16,6 +17,10 @@ typedef struct MovieEntityNodeTracks {
     MovieFloatTrack scale[3];
     MovieTrack visible; /* MOVIE_KEY_BOOL */
     MovieTrack events;  /* MOVIE_KEY_EVENT */
+    /* APARAM_NOISE: position amplitude and frequency, rotation amplitude
+     * (degrees) and frequency */
+    MovieFloatTrack noise[4];
+    bool has_noise;
     bool has_position;
     bool has_rotation;
     bool has_scale;
@@ -45,6 +50,9 @@ typedef struct MovieEntityNode {
     bool visible;
     f32 time;
     i32 last_event_key;
+    /* The system noise generator (GetNoiseGen) the Noise track reads; no
+     * noise without it. */
+    const MovieNoise *noise;
 } MovieEntityNode;
 
 /* The reference constructor: pos 0, scale 1, identity rotation, visible,
@@ -56,5 +64,7 @@ void movie_entity_node_reset(MovieEntityNode *node);
  * skipped; a scale below 0.01 on any axis is ignored; the event and visible
  * tracks are skipped while resetting. When the position, rotation or scale
  * changed (from the node's last value or the entity's), the node keeps the
- * new values and writes only the changed ones to the entity. */
+ * new values and writes only the changed ones to the entity. A Noise track
+ * with keys adds Noise1D(time * freq + (15, 55.1, 101.2) * freq) * amp to
+ * the position and, in degrees, to the rotation's XYZ angles. */
 void movie_entity_node_animate(MovieEntityNode *node, f32 time, bool resetting);

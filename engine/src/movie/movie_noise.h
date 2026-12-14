@@ -6,6 +6,8 @@
 
 #include <core/types.h>
 
+#include "movie_spline.h"
+
 typedef struct MovieRandom {
     u32 state[624];
     u32 index;
@@ -34,3 +36,7 @@ typedef struct MovieNoise {
 void movie_noise_init(MovieNoise *noise, u32 seed);
 /* CPNoise3::Noise1D */
 f32 movie_noise_1d(const MovieNoise *noise, f32 x);
+
+/* Ang3::GetAnglesXYZ(Matrix33(q)) in radians: the matrix in double like
+ * the reference constructor, the angles in float. */
+MovieVec3 movie_angles_xyz(MovieQuat q);

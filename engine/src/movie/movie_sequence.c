@@ -260,6 +260,9 @@ void movie_sequence_compute_time_range(MovieSequence *sequence) {
         if (t->has_scale) widen_compound(t->scale, &start, &end);
         if (t->has_visible) widen_track(&t->visible, &start, &end);
         if (t->has_events) widen_track(&t->events, &start, &end);
+        if (t->has_noise) {
+            for (u32 k = 0u; k < 4u; ++k) widen_compound_n(&t->noise[k], 1u, &start, &end);
+        }
     }
     if (start > 0) start = 0;
     sequence->range_start = start;

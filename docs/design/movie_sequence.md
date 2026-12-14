@@ -398,4 +398,12 @@ core_app：每个序列的监听者把事件计入 `CoreAppMovieStats.track_even
 
 至此参考 `CreateNodeInternal` 的八种节点（实体、导演、相机、控制台变量、脚本变量、材质、事件、组）都已移植。
 
+## 32. 第三十一步：实体节点的 Noise 轨道（2026-12-15 交付）
+
+参考 `CAnimEntityNode` 的 Noise 轨道（`APARAM_NOISE` 35，类型 `ATRACK_NOISE` 23，四个子轨道：位置振幅、位置频率、旋转振幅、旋转频率；`EntityNode.cpp:283` 与 `:455`）：轨道有键时（参考对每条轨道先检查 `GetNumKeys`）取四个值；位置振幅非 0 时位置加 `Noise::Get(time)`，旋转振幅非 0 时把旋转的 XYZ 角（度）加上同一形式的噪声后 `SetRotationXYZ`。`Noise::Get` 为 `Noise1D(time·freq + (15, 55.1, 101.2)·freq) · amp`。因为加的是节点上一次写出的位置与旋转（没有位置 / 旋转轨道时），噪声逐帧累积，Break 照此实现。
+
+`movie_entity_node` 增加 `tracks.noise[4]` 与 `noise` 生成器指针（无生成器时不加噪声）；`Ang3::GetAnglesXYZ` 从相机节点移到 `movie_noise` 作为共用的 `movie_angles_xyz`。XML 在实体与相机节点上加载 `ParamId 35 Type 23`（四个 `<NewSubTrack>`，个数不对为 INVALID）；`ComputeTimeRange` 计入它的键；core_app 给所有实体与相机节点接上同一张噪声表（种子 5489）。
+
+测试：`test_movie_entity_node` 新增 2 项（7/7，先因字段不存在编译失败为 RED）：位置与旋转噪声连续两帧的数值（由 Python 移植的参考噪声算出，位置 (0.82625729, 1.96311259, 3.03065085) 等），只有默认值没有键时跳过，振幅为 0 不写，无生成器不写。`test_movie_xml` 新增 1 项（17/17），`test_core_app_movie` 新增 1 项（23/23：Chaser 逐帧被噪声移开，两次运行逐位相同）。变异 11 项中 10 项判红（相位偏移、相位不乘频率、不检查键、旋转不以当前角为底、旋转单位、旋转用位置频率、XML 不置标志、子轨道数、不扩展时间范围、core_app 不接生成器），其中“不检查键”首轮未被抓到，补了“只有默认值”的用例后判红；“位置振幅为 0 也加”存活，是等价变异（振幅 0 时加的正是 0）。ASan+UBSan 下四个相关测试全部通过。
+
 每一步交付时在本文档追加实际的测试与变异结果。

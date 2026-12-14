@@ -5,6 +5,7 @@
 
 #include <math.h>
 #include <movie/movie_entity_node.h>
+#include <movie/movie_noise.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -206,10 +207,87 @@ TEST(empty_node_writes_nothing) {
     ASSERT_EQ(e.pos_writes, 0u);
 }
 
+/* The Noise track (APARAM_NOISE, four sub-tracks: position amplitude and
+ * frequency, rotation amplitude and frequency) adds Perlin noise
+ * (Noise1D(time * freq + (15, 55.1, 101.2) * freq) * amp) to the node's
+ * last position each frame, and to its last rotation's XYZ angles in
+ * degrees; the result accumulates because the node keeps what it wrote.
+ * Values from the Python port of the reference noise (seed 5489). */
+TEST(the_noise_track_shakes_position_and_rotation) {
+    static MovieEntityNode node;
+    static MovieNoise noise;
+    Entity e;
+    static const f32 pos[2][3] = {{0.82625729f, 1.96311259f, 3.03065085f},
+                                  {0.82625729f, 1.90093637f, 3.06137800f}};
+    static const f32 rot[2][4] = {{0.99986142f, 0.00559539f, 0.00256043f, -0.01546844f},
+                                  {0.99947758f, 0.00612608f, 0.00523407f, -0.03129917f}};
+    static const f32 times[2] = {0.25f, 0.5f};
+    movie_noise_init(&noise, 5489u);
+    node_start(&node, &e);
+    node.noise = &noise;
+    node.pos = (MovieVec3){1.0f, 2.0f, 3.0f};
+    e.pos = node.pos;
+    node.tracks.has_noise = true;
+    ASSERT_TRUE(movie_float_track_set_value(&node.tracks.noise[0], 0.0f, 0.5f, false));
+    ASSERT_TRUE(movie_float_track_set_value(&node.tracks.noise[1], 0.0f, 2.0f, false));
+    for (u32 i = 0u; i < 2u; ++i) {
+        movie_entity_node_animate(&node, times[i], false);
+        ASSERT_FLOAT_EQ(e.pos.x, pos[i][0], 1e-5);
+        ASSERT_FLOAT_EQ(e.pos.y, pos[i][1], 1e-5);
+        ASSERT_FLOAT_EQ(e.pos.z, pos[i][2], 1e-5);
+    }
+    ASSERT_EQ(e.rot_writes, 0u);
+    node_start(&node, &e);
+    node.noise = &noise;
+    node.tracks.has_noise = true;
+    ASSERT_TRUE(movie_float_track_set_value(&node.tracks.noise[2], 0.0f, 10.0f, false));
+    ASSERT_TRUE(movie_float_track_set_value(&node.tracks.noise[3], 0.0f, 1.0f, false));
+    for (u32 i = 0u; i < 2u; ++i) {
+        movie_entity_node_animate(&node, times[i], false);
+        ASSERT_FLOAT_EQ(e.rot.w, rot[i][0], 2e-6);
+        ASSERT_FLOAT_EQ(e.rot.x, rot[i][1], 2e-6);
+        ASSERT_FLOAT_EQ(e.rot.y, rot[i][2], 2e-6);
+        ASSERT_FLOAT_EQ(e.rot.z, rot[i][3], 2e-6);
+    }
+    ASSERT_EQ(e.pos_writes, 0u);
+}
+
+/* A Noise track with no keys is skipped like every empty track (the
+ * reference checks GetNumKeys first); amplitudes of 0 add nothing; without
+ * the noise generator nothing is added either. */
+TEST(noise_needs_keys_an_amplitude_and_the_generator) {
+    static MovieEntityNode node;
+    static MovieNoise noise;
+    Entity e;
+    movie_noise_init(&noise, 5489u);
+    node_start(&node, &e);
+    node.noise = &noise;
+    node.tracks.has_noise = true;
+    /* defaults only (no keys): amplitude 1, frequency 2 would move the
+     * entity, but a track without keys is skipped */
+    ASSERT_TRUE(movie_float_track_set_value(&node.tracks.noise[0], 0.0f, 1.0f, true));
+    ASSERT_TRUE(movie_float_track_set_value(&node.tracks.noise[1], 0.0f, 2.0f, true));
+    movie_entity_node_animate(&node, 0.25f, false);
+    ASSERT_EQ(e.pos_writes, 0u);
+    ASSERT_TRUE(movie_float_track_set_value(&node.tracks.noise[1], 0.0f, 2.0f, false));
+    ASSERT_TRUE(movie_float_track_set_value(&node.tracks.noise[0], 0.0f, 0.0f, false));
+    movie_entity_node_animate(&node, 0.25f, false);
+    ASSERT_EQ(e.pos_writes, 0u);
+    ASSERT_EQ(e.rot_writes, 0u);
+    node_start(&node, &e);
+    node.tracks.has_noise = true;
+    ASSERT_TRUE(movie_float_track_set_value(&node.tracks.noise[0], 0.0f, 1.0f, false));
+    ASSERT_TRUE(movie_float_track_set_value(&node.tracks.noise[1], 0.0f, 2.0f, false));
+    movie_entity_node_animate(&node, 0.25f, false);
+    ASSERT_EQ(e.pos_writes, 0u);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(position_track_moves_the_entity_only_when_it_changes);
     RUN_TEST(rotation_track_is_euler_degrees);
     RUN_TEST(scale_below_the_minimum_is_ignored);
     RUN_TEST(events_and_visibility);
     RUN_TEST(empty_node_writes_nothing);
+    RUN_TEST(the_noise_track_shakes_position_and_rotation);
+    RUN_TEST(noise_needs_keys_an_amplitude_and_the_generator);
 TEST_MAIN_END()

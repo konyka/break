@@ -11,6 +11,7 @@ void movie_entity_node_init(MovieEntityNode *node, const MovieEntityNodeHooks *h
         movie_float_track_init(&node->tracks.rotation[i]);
         movie_float_track_init(&node->tracks.scale[i]);
     }
+    for (u32 i = 0u; i < 4u; ++i) movie_float_track_init(&node->tracks.noise[i]);
     movie_track_init(&node->tracks.visible, MOVIE_KEY_BOOL);
     movie_track_init(&node->tracks.events, MOVIE_KEY_EVENT);
     if (hooks) node->hooks = *hooks;
@@ -65,6 +66,16 @@ static MovieQuat rotation_xyz(f32 ax, f32 ay, f32 az) {
     return q;
 }
 
+/* CAnimEntityNode::Noise::Get */
+static MovieVec3 noise_at(const MovieNoise *noise, f32 time, f32 amp, f32 freq) {
+    const f32 phase = time * freq;
+    MovieVec3 n;
+    n.x = movie_noise_1d(noise, phase + 15.0f * freq) * amp;
+    n.y = movie_noise_1d(noise, phase + 55.1f * freq) * amp;
+    n.z = movie_noise_1d(noise, phase + 101.2f * freq) * amp;
+    return n;
+}
+
 void movie_entity_node_animate(MovieEntityNode *node, f32 time, bool resetting) {
     MovieVec3 pos, scale, entity_pos, entity_scale;
     MovieQuat rotate, entity_rotate;
@@ -97,6 +108,33 @@ void movie_entity_node_animate(MovieEntityNode *node, f32 time, bool resetting) 
         scale = compound_value(node->tracks.scale, time);
         if (scale.x < 0.01 || scale.y < 0.01 || scale.z < 0.01) scale = node->scale;
         if (!v3_eq(scale, node->scale)) scale_modified = true;
+    }
+    if (node->tracks.has_noise && node->noise) {
+        /* CCompoundSplineTrack::GetValue(Vec4), skipped without keys */
+        u32 keys = 0u;
+        f32 v[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        for (u32 i = 0u; i < 4u; ++i) keys += movie_float_track_key_count(&node->tracks.noise[i]);
+        if (keys > 0u) {
+            for (u32 i = 0u; i < 4u; ++i) (void)movie_float_track_get_value(&node->tracks.noise[i], time, &v[i]);
+            if (v[0] != 0.0f) {
+                const MovieVec3 n = noise_at(node->noise, time, v[0], v[1]);
+                pos.x += n.x;
+                pos.y += n.y;
+                pos.z += n.z;
+                if (!v3_eq(pos, node->pos)) pos_modified = true;
+            }
+            if (v[2] != 0.0f) {
+                const f32 to_deg = 180.0f / 3.14159265358979323846f;
+                const f32 to_rad = 3.14159265358979323846f / 180.0f;
+                MovieVec3 a = movie_angles_xyz(rotate);
+                const MovieVec3 n = noise_at(node->noise, time, v[2], v[3]);
+                a.x = (a.x * to_deg + n.x) * to_rad;
+                a.y = (a.y * to_deg + n.y) * to_rad;
+                a.z = (a.z * to_deg + n.z) * to_rad;
+                rotate = rotation_xyz(a.x, a.y, a.z);
+                if (!q_eq(rotate, node->rotate)) angles_modified = true;
+            }
+        }
     }
     if (node->tracks.has_events && movie_track_key_count(&node->tracks.events) > 0u && !resetting) {
         MovieKey key;

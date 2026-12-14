@@ -854,6 +854,39 @@ TEST(material_node_loads_and_animates) {
     }
 }
 
+/* The entity Noise track (ParamId 35, Type 23: four sub-tracks) loads on
+ * entity and camera nodes and widens the time range; a wrong sub-track
+ * count is invalid. */
+TEST(entity_noise_track_loads) {
+    static MovieXmlSequence loaded;
+    static const char text[] =
+        "<Sequence><Nodes><Node Type=\"1\" Name=\"e\"><Track ParamId=\"35\" Type=\"23\">"
+        "<NewSubTrack><Key time=\"0\" value=\"0,1\" ds=\"0,0\" dd=\"0,0\"/>"
+        "<Key time=\"3\" value=\"3,1\" ds=\"0,0\" dd=\"0,0\"/></NewSubTrack>"
+        "<NewSubTrack defaultValue=\"0,2\"/><NewSubTrack/><NewSubTrack/></Track></Node>"
+        "<Node Type=\"3\" Name=\"c\"><Track ParamId=\"35\" Type=\"23\"><NewSubTrack/>"
+        "<NewSubTrack/><NewSubTrack/><NewSubTrack/></Track></Node></Nodes></Sequence>";
+    f32 v = -1.0f;
+    BreakXmlDocument *doc = parse(text);
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, NULL, &loaded),
+              MOVIE_XML_OK);
+    break_xml_destroy(doc);
+    ASSERT_TRUE(loaded.entities[0].tracks.has_noise);
+    ASSERT_TRUE(movie_float_track_get_value(&loaded.entities[0].tracks.noise[1], 1.0f, &v));
+    ASSERT_FLOAT_EQ(v, 2.0f, 0.0);
+    ASSERT_TRUE(loaded.cameras[1].entity.tracks.has_noise);
+    movie_sequence_compute_time_range(&loaded.sequence);
+    ASSERT_FLOAT_EQ(loaded.sequence.range_end, 3.0f, 0.0);
+    doc = parse("<Sequence><Nodes><Node Type=\"1\"><Track ParamId=\"35\" Type=\"23\">"
+                "<NewSubTrack/></Track></Node></Nodes></Sequence>");
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, NULL, &loaded),
+              MOVIE_XML_INVALID);
+    ASSERT_STR_EQ(loaded.error, "noise track needs 4 sub-tracks");
+    break_xml_destroy(doc);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(a_reference_layout_sequence_loads_and_plays);
     RUN_TEST(unported_and_malformed_input_is_reported);
@@ -871,4 +904,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(group_nodes_and_parent_links_load);
     RUN_TEST(parent_links_skip_zero_and_take_the_first_id);
     RUN_TEST(material_node_loads_and_animates);
+    RUN_TEST(entity_noise_track_loads);
 TEST_MAIN_END()
