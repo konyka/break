@@ -68,3 +68,62 @@ bool movie_float_track_get_value(MovieFloatTrack *track, f32 time, f32 *out_valu
 bool movie_float_track_set_key_flags(MovieFloatTrack *track, u32 key, i32 flags);
 u32 movie_float_track_key_count(const MovieFloatTrack *track);
 const MovieSplineKey *movie_float_track_key(const MovieFloatTrack *track, u32 key);
+
+/* The reference Track View vector track: TAnimSplineTrack<Vec3> over
+ * spline::TCBSpline<Vec3> (the reference TCBSpline.h), Hermite segments with
+ * Kochanek-Bartels tangents and ease in/out. */
+typedef struct MovieVec3 {
+    f32 x;
+    f32 y;
+    f32 z;
+} MovieVec3;
+
+typedef struct MovieTcbKey {
+    f32 time;
+    i32 flags;
+    MovieVec3 value;
+    MovieVec3 ds;
+    MovieVec3 dd;
+    f32 tens;
+    f32 cont;
+    f32 bias;
+    f32 easeto;
+    f32 easefrom;
+} MovieTcbKey;
+
+typedef struct MovieVec3Track {
+    MovieTcbKey keys[MOVIE_SPLINE_MAX_KEYS];
+    u32 key_count;
+    bool modified;
+    u8 ort;
+    i32 track_flags;
+    f32 range_start;
+    f32 range_end;
+    MovieVec3 default_value;
+} MovieVec3Track;
+
+/* The key controls a track key gets from an ITcbKey (all zero by default). */
+typedef struct MovieTcbControls {
+    f32 tens;
+    f32 cont;
+    f32 bias;
+    f32 easeto;
+    f32 easefrom;
+} MovieTcbControls;
+
+void movie_vec3_track_init(MovieVec3Track *track);
+/* Like the reference SetFlags and SetTimeRange, these do not mark the keys
+ * modified: tangents already computed stay until the next key change. */
+void movie_vec3_track_set_flags(MovieVec3Track *track, i32 flags);
+/* The sequence time range (used by closed, LOOP, tracks for the end keys). */
+void movie_vec3_track_set_range(MovieVec3Track *track, f32 start, f32 end);
+/* The reference SetValue / SetKeyAtTime with an ITcbKey carrying controls
+ * (NULL = the all-zero defaults): updates the key within 0.01 of time
+ * (keeping its flags) or inserts one with zero tangents and flags 0. False
+ * on NULL, non-finite input or a full track, with the track unchanged. */
+bool movie_vec3_track_set_value(MovieVec3Track *track, f32 time, MovieVec3 value,
+                                const MovieTcbControls *controls, bool is_default);
+bool movie_vec3_track_get_value(MovieVec3Track *track, f32 time, MovieVec3 *out_value);
+bool movie_vec3_track_set_key_flags(MovieVec3Track *track, u32 key, i32 flags);
+u32 movie_vec3_track_key_count(const MovieVec3Track *track);
+const MovieTcbKey *movie_vec3_track_key(const MovieVec3Track *track, u32 key);

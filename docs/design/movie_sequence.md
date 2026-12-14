@@ -41,9 +41,20 @@ Break 的做法：新模块 `engine/src/movie/movie_spline.{h,c}`，C11、固定
 
 测试 `test_movie_spline` 7/7（期望值的推导写在测试注释里）：两键插入切线与牛顿求值、区间外保持端值、三键中间切线按时间比例 k 分配、STEP 两个方向、LOOP 回绕、乱序插入与 0.01 合并、空/满/非法输入。测试与实现在同一步写成，没有单独的 RED 记录；有效性由变异证明：Bezier 基系数、去掉 k、STEP 分支互换、回绕用错时间、单键插入切线 1→0.5，5 项全部判红。ASan+UBSan 7/7。源文件加入 `-ffp-contract=off` 列表。
 
-## 3. 后续步骤（依赖顺序）
+## 3. 第二步：TCB 向量轨道（2026-12-14 交付）
 
-1. Vec3 与四元数轨道（`AnimSplineTrack_Vec3Specialization.h`、`_QuatSpecialization.h`，TCB 样条 `TCBSpline.h`）。
+参考 `TAnimSplineTrack<Vec3>` 用 `TrackSplineInterpolator<Vec3>`，即 `TCBSpline<Vec3, TCBSplineKeyEx>`（`TCBSpline.h`），Hermite 基，键带 tension/continuity/bias/easeto/easefrom。Break 的 `MovieVec3Track` 移植了：
+
+- `comp_deriv`：两键且不闭合时 `comp2KeyDeriv`（`dd0 = ds1 = (1 − tens)·Δv`）；闭合（LOOP）时每个键都走 `compMiddleDeriv`，首末键用序列范围 `range_end − t_last + t_0 − range_start` 做速度校正并跨首尾取邻居；否则中间键 `compMiddleDeriv`，再 `compFirstDeriv`、`compLastDeriv`（按此顺序，首末键读已算好的相邻切线）。
+- `compMiddleDeriv` 的 Kochanek–Bartels 系数：`A = ½(1−t)(1+b)`、`B = ½(1−t)(1−b)`，continuity 修正 `sa = dsA + |c|(1 − dsA)`，切线类型 STEP/ZERO 置零、LINEAR 取整个邻差、CUSTOM 保留。
+- `interp_keys`：STEP 两分支，否则 `calc_ease(u, easefrom, easeto)` 后用 Hermite 基。
+- `SetKeyAtTime`：0.01 内更新已有键并保留其 flags，否则 `insert_key`（切线为零、flags 为 0）；`SetFlags`/`SetTimeRange` 不标记修改，与参考一致。
+
+测试新增 5 项（共 12/12），期望值由独立的 Python 按参考公式计算后写入注释：两键 Hermite 1.0、tension 0.5 得 0.8125、easefrom 0.5 得 1/3、两端 0.25 缓动得 2/3 与 3.89333；三键中间切线 ds=2、dd=4 与两段中点 0.75、4.5；LOOP 闭合 1.5208333 与回绕；LINEAR 与 STEP；空/合并保留 flags/满/非法。变异 7 项全部判红：Hermite 基一项、bias 系数、两键 tension、`calc_ease` 的 `2 − a − b`（首次未判红，因为测试只用了 easefrom；补两端缓动用例后判红）、闭合判断、`compFirstDeriv` 去掉 `ds1`、LINEAR 出切线方向。ASan+UBSan 12/12。
+
+## 4. 后续步骤（依赖顺序）
+
+1. 四元数轨道（`AnimSplineTrack_QuatSpecialization.h`，`TCBQuatSpline`）。
 2. 离散轨道：布尔、事件、控制台、Goto、选择（`BoolTrack`、`EventTrack`、`ConsoleTrack`、`GotoTrack`、`SelectTrack`）。
 3. 节点与序列：`CAnimNode`、`CAnimSequence` 的时间推进、播放范围、循环标志。
 4. 实体与相机节点把值写到 Break 实体和相机；`CMovieSystem` 的播放、暂停、停止。
