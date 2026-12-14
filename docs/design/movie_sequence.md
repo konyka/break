@@ -33,6 +33,14 @@ Break 的做法：新模块 `engine/src/movie/movie_spline.{h,c}`，C11、固定
 
 变异：基函数改一项系数、切线不乘 `k`、STEP 两分支互换、回绕用末键前一键时间，均应判红。
 
+### 交付（2026-12-14）
+
+`engine/src/movie/movie_spline.{h,c}`：`MovieFloatTrack` 固定 256 个键，求值不分配。按参考移植的部分：`BezierSpline::comp_deriv` 加上 `TrackSplineInterpolator<Vec2>::comp_deriv` 对 ZERO 切线的改写与单调约束（`ConstrainIn/OutTangentsOf`）；`InsertKey` 在区间内用 `interpolate_tangent` 按 u 分配切线、在两端按单键/首键/末键分支，并缩放相邻键切线、置 UNIFIED；`SetKeyAtTime` 的 0.01 时间合并；`search_u` 的牛顿法；`SetFlags` 的 LOOP/CYCLE 映射。
+
+与参考的差异：参考 `std::sort` 对同时间键的顺序未定义，Break 用稳定插入排序；参考在键数组越界时断言，Break 在满时返回失败且不改状态；非有限输入返回失败。
+
+测试 `test_movie_spline` 7/7（期望值的推导写在测试注释里）：两键插入切线与牛顿求值、区间外保持端值、三键中间切线按时间比例 k 分配、STEP 两个方向、LOOP 回绕、乱序插入与 0.01 合并、空/满/非法输入。测试与实现在同一步写成，没有单独的 RED 记录；有效性由变异证明：Bezier 基系数、去掉 k、STEP 分支互换、回绕用错时间、单键插入切线 1→0.5，5 项全部判红。ASan+UBSan 7/7。源文件加入 `-ffp-contract=off` 列表。
+
 ## 3. 后续步骤（依赖顺序）
 
 1. Vec3 与四元数轨道（`AnimSplineTrack_Vec3Specialization.h`、`_QuatSpecialization.h`，TCB 样条 `TCBSpline.h`）。

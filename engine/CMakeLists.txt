@@ -28,6 +28,7 @@ if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
         ${CMAKE_CURRENT_SOURCE_DIR}/src/math/*.c
         ${CMAKE_CURRENT_SOURCE_DIR}/src/animation/animation.c
         ${CMAKE_CURRENT_SOURCE_DIR}/src/animation/skeleton.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/movie/movie_spline.c
         ${CMAKE_CURRENT_SOURCE_DIR}/src/kernel/break_kernel_projectile.c
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_math.c
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_animation.c
@@ -10092,6 +10093,12 @@ endif()
     target_include_directories(test_animation PRIVATE ${TEST_INCLUDE_DIRS})
     target_link_libraries(test_animation PRIVATE m)
     add_test(NAME test_animation COMMAND test_animation)
+
+    add_executable(test_movie_spline tests/test_movie_spline.c src/movie/movie_spline.c)
+    target_include_directories(test_movie_spline PRIVATE ${TEST_INCLUDE_DIRS})
+    target_link_libraries(test_movie_spline PRIVATE m)
+    add_test(NAME test_movie_spline COMMAND test_movie_spline)
+    set_tests_properties(test_movie_spline PROPERTIES LABELS "headless;movie")
 
     add_executable(test_anim_pose_authority tests/test_anim_pose_authority.c
         src/animation/animation.c src/math/math.c src/core/log.c)

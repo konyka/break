@@ -84,7 +84,7 @@ Break 现状：BRPI 输入是 `ax, ay, az`（以 1/8 为单位的本地 strafe/f
 
 ## 10. 视角俯仰的发送（规格，2026-12-14）
 
-参考做法：客户端每帧在输入 aspect（`eEA_GameClientDynamic`）里发送 `SSerializedPlayerInput.lookDirection`（`IPlayerInput.h:15`，`'dir0'` 序列化策略），即眼睛方向的单位向量（`PlayerInput.cpp:842` 取 `movementState.eyeDirection`），同时包含偏航与俯仰。服务端 `CNetPlayerInput` 把它用于视线目标与射线（`NetPlayerInput.cpp:56-70`）。俯仰限制在客户端的 `CPlayerRotation::ClampAngles` 里施加，服务端不再夹取。
+参考做法：客户端每帧在输入 aspect（客户端动态 aspect）里发送 `SSerializedPlayerInput.lookDirection`（`IPlayerInput.h:15`，`'dir0'` 序列化策略），即眼睛方向的单位向量（`PlayerInput.cpp:842` 取 `movementState.eyeDirection`），同时包含偏航与俯仰。服务端 `CNetPlayerInput` 把它用于视线目标与射线（`NetPlayerInput.cpp:56-70`）。俯仰限制在客户端的 `CPlayerRotation::ClampAngles` 里施加，服务端不再夹取。
 
 Break 已有：组件 19 = `u32` 偏航（1/65536 圈），客户端本地俯仰 `core_app_remote_input_view_pitch`（弧度，±80° 夹取，`cl.invert_mouse` 取反）。
 
