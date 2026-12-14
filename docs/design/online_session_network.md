@@ -816,3 +816,12 @@ Cry 服务端 `SvRequestShoot`/`NetShoot` 不校验声称命中点距离，`WEAP
 ## 2026-12-13 实测：生产客户端发送 level-user 移动输入
 
 `core_app --connect --level-users` 与 `--prediction --level-users` 服务端组合：客户端注册槽组件 7..18 后应用 World，把 scenario 移动作为 BRPI 发送，窗口 8，按 BRPS tick 确认。真实两进程回路 `test_core_app_network_remote_level_user_move` 是生产服务端加生产客户端，macOS Snowflake 选择增至 **58**，仅为配置。本地预测、回滚、表现、跨机和实体平台仍未交付。细节与证据见 `client_prediction.md` 第 13 节。
+## 2026-12-14：CryNetwork 缺口清单的当前状态
+
+本文第 189 行等处的“core_app 启用、生产 level rebaseline、跨连接共享 World、预测回滚及远端验收仍未完成”写于 2026-11-24，此后逐项变化如下。旧条目保留原文。
+
+- **core_app 启用**：已交付。`core_app --network --world-replication`（服务端）与 `core_app --connect`（生产客户端）均在发布二进制中，World、combat、projectile、移动输入与本地预测都经固定 Snowflake、TLS、AUTH-v2 走真实两进程回路（`test_core_app_network_remote_*`、`test_core_app_network_*`）。
+- **生产 level rebaseline**：已交付。服务端经 Runtime adapter 的 REBASELINE 推进关卡并为每个连接强制 fresh full；生产客户端在更高 CSNP 后 rebaseline World、projectile 与 combat 状态并回放暂存分片（`test_core_app_remote.cmake` 断言 `network_client_rebaseline accepted=2 presented=1`）。
+- **预测回滚**：已交付到生产客户端。`core_app --connect --level-users` 在 BRCC 回放 World 上本地预测角色、按 BRPS 校正并重放；服务端空闲帧沿用最近输入（与参考 `CNetPlayerInput` 一致），BRPS v2 携带服务端模拟步，步数对齐的校正全部逐字节一致（回路断言）。限制：客户端窗口满后的空闲帧没有共享模拟时钟，预测在这些帧后会被校正，`predict_converged` 仍为 0，见 `client_prediction.md` §13 与 `docs/superpowers/specs/2026-12-14-character-prediction-idle-steps-design.md` §9.1。
+- **远端验收**：master 的远端 CI 覆盖 Linux（GCC、Clang、ASan+UBSan、TSan、Wayland）、macOS（Metal、MoltenVK）、Windows（MSVC、Clang、Clang ASan、MinGW）与 arm64 QEMU，各提交结果记在 `Implementation_Status.md`。跨机、公网和实体平台验收仍未运行。
+- **跨连接共享 World**：未完成。每个连接仍有独立的入站诊断 World；`BreakWorldMerge` 与按连接生命周期授予写权限的 `BreakAuthorityMerge`（`ecs_snapshot_replication_aoi.md` 2026-11-27、2026-12-13）已交付为库，但 core_app 尚未在连接 OPEN/CLOSE/REBASELINE 时调用它们，客户端也还没有向自己的入站 World 写状态。
