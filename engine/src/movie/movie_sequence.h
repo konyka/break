@@ -23,12 +23,19 @@ typedef enum MovieNodeKind {
     MOVIE_NODE_CVAR = 0x04,
     MOVIE_NODE_SCRIPT_VAR = 0x05,
     MOVIE_NODE_EVENT = 0x07,
+    /* CAnimNodeGroup: no parameters, only a parent for other nodes */
+    MOVIE_NODE_GROUP = 0x08,
 } MovieNodeKind;
+
+/* CAnimNodeGroup: a folder in the Track View tree; nothing to animate. */
+typedef struct MovieGroupNode {
+    u8 unused;
+} MovieGroupNode;
 
 typedef struct MovieNodeRef {
     MovieNodeKind kind;
     void *node; /* MovieEntityNode, MovieCameraNode, MovieSceneNode, MovieCVarNode,
-                 * MovieScriptVarNode or MovieEventNode */
+                 * MovieScriptVarNode, MovieEventNode or MovieGroupNode */
 } MovieNodeRef;
 
 typedef struct MovieSequence {

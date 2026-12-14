@@ -705,6 +705,74 @@ TEST(script_var_node_loads_and_sets_its_global) {
     break_xml_destroy(doc);
 }
 
+/* A group node (Type 8) has no tracks and does nothing when animated; any
+ * node's ParentNode id is resolved to the node with that Id after all
+ * nodes load (CAnimNode::PostLoad), 0 / unknown ids leave it without a
+ * parent. Ids of nodes skipped for having no Type do not resolve. */
+TEST(group_nodes_and_parent_links_load) {
+    static MovieXmlSequence loaded;
+    static const char text[] =
+        "<Sequence EndTime=\"1\"><Nodes>"
+        "<Node Id=\"10\" Type=\"1\" Name=\"a\" ParentNode=\"12\"/>"
+        "<Node Id=\"11\" Name=\"untyped\"/>"
+        "<Node Id=\"12\" Type=\"8\" Name=\"Folder\" ParentNode=\"13\"/>"
+        "<Node Id=\"13\" Type=\"8\" Name=\"Root\"/>"
+        "<Node Id=\"14\" Type=\"1\" Name=\"b\" ParentNode=\"11\"/>"
+        "<Node Id=\"15\" Type=\"1\" Name=\"c\" ParentNode=\"99\"/>"
+        "</Nodes></Sequence>";
+    MovieAnimContext context;
+    BreakXmlDocument *doc = parse(text);
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, NULL, &loaded),
+              MOVIE_XML_OK);
+    break_xml_destroy(doc);
+    ASSERT_EQ(loaded.sequence.node_count, 5u);
+    ASSERT_EQ(loaded.kinds[1], MOVIE_NODE_GROUP);
+    ASSERT_EQ(loaded.kinds[2], MOVIE_NODE_GROUP);
+    /* node indices: a 0, Folder 1, Root 2, b 3, c 4 */
+    ASSERT_EQ(loaded.parents[0], 1);
+    ASSERT_EQ(loaded.parents[1], 2);
+    ASSERT_EQ(loaded.parents[2], -1);
+    ASSERT_EQ(loaded.parents[3], -1);
+    ASSERT_EQ(loaded.parents[4], -1);
+    memset(&context, 0, sizeof(context));
+    movie_sequence_animate(&loaded.sequence, &context);
+    movie_sequence_activate(&loaded.sequence);
+    movie_sequence_deactivate(&loaded.sequence);
+    movie_sequence_reset(&loaded.sequence, true);
+    movie_sequence_compute_time_range(&loaded.sequence);
+    ASSERT_FLOAT_EQ(loaded.sequence.range_end, 1.0f, 0.0);
+    doc = parse("<Sequence><Nodes><Node Type=\"8\"><Track ParamId=\"1\" Type=\"5\"/></Node>"
+                "</Nodes></Sequence>");
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, NULL, &loaded),
+              MOVIE_XML_UNSUPPORTED);
+    ASSERT_STR_EQ(loaded.error, "group track ParamId 1 Type 5");
+    break_xml_destroy(doc);
+}
+
+/* ParentNode="0" is no parent even when a node has Id 0 (the reference
+ * only resolves a non-zero loaded id); with two nodes of the same Id the
+ * first one is the parent (FindNodeById stops at the first). */
+TEST(parent_links_skip_zero_and_take_the_first_id) {
+    static MovieXmlSequence loaded;
+    static const char text[] =
+        "<Sequence><Nodes>"
+        "<Node Id=\"0\" Type=\"8\" Name=\"zero\"/>"
+        "<Node Id=\"5\" Type=\"8\" Name=\"first\"/>"
+        "<Node Id=\"5\" Type=\"8\" Name=\"second\"/>"
+        "<Node Id=\"6\" Type=\"1\" Name=\"a\" ParentNode=\"0\"/>"
+        "<Node Id=\"7\" Type=\"1\" Name=\"b\" ParentNode=\"5\"/>"
+        "</Nodes></Sequence>";
+    BreakXmlDocument *doc = parse(text);
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, NULL, &loaded),
+              MOVIE_XML_OK);
+    break_xml_destroy(doc);
+    ASSERT_EQ(loaded.parents[3], -1);
+    ASSERT_EQ(loaded.parents[4], 1);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(a_reference_layout_sequence_loads_and_plays);
     RUN_TEST(unported_and_malformed_input_is_reported);
@@ -719,4 +787,6 @@ TEST_MAIN_BEGIN()
     RUN_TEST(cvar_node_loads_and_drives_its_variable);
     RUN_TEST(event_node_and_sequence_events_load);
     RUN_TEST(script_var_node_loads_and_sets_its_global);
+    RUN_TEST(group_nodes_and_parent_links_load);
+    RUN_TEST(parent_links_skip_zero_and_take_the_first_id);
 TEST_MAIN_END()

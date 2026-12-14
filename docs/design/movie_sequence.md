@@ -376,4 +376,14 @@ core_app：每个序列的监听者把事件计入 `CoreAppMovieStats.track_even
 
 未接入 core_app：Break 的 Lua 运行时把模块放在沙箱环境里，没有给宿主设置脚本全局变量或全局表字段的接口（只有 `break_lua_runtime_set_config` 的配置项，脚本经 `break.config.get` 读取，语义不同），core_app 的脚本也没有绑定配置项。要接入需要先给 Lua 运行时增加按名字写模块全局的宿主接口，这一步没有做。
 
+## 30. 第二十九步：组节点与父节点关系（2026-12-15 交付）
+
+参考 `CAnimNodeGroup`（`AnimNode.h`，节点类型 `ANODE_GROUP` 8）没有参数，只作为 Track View 树中的文件夹；任何节点的 `ParentNode` 属性在所有节点加载完后由 `CAnimNode::PostLoad`（`AnimNode.cpp:604`）按 `FindNodeById` 解析为父节点，只有非 0 的 id 才解析，找不到时没有父节点。Break 增加节点种类 `MOVIE_NODE_GROUP`（`MovieGroupNode`，Animate / Reset 不做任何事），`MovieXmlSequence.parents[i]` 给出第 i 个节点的父节点序号（-1 为无），按加载顺序取第一个 id 匹配的节点；没有 `Type` 而被跳过的节点不能做父节点。组节点上的轨道：参考 `CreateTrackInternal` 找不到参数信息时返回空并丢弃该轨道，Break 报 UNSUPPORTED（`group track ParamId P Type T`）而不是静默丢弃。
+
+实现时发现：`movie_sequence_compute_time_range` 对没有实体轨道的节点种类会解引用空指针（加入组节点后第一次出现），改为跳过这些节点。
+
+测试 `test_movie_xml` 新增 2 项，共 15/15（先因种类与字段不存在编译失败为 RED；加入时间范围调用后段错误为第二次 RED）：组节点加载、父节点链（a → Folder → Root）、无 Type 节点不能做父节点、未知 id 无父节点、组节点的 Animate / Reset / 时间范围、组节点上的轨道被拒绝；`ParentNode="0"` 即使有 Id 为 0 的节点也不解析，同 id 取第一个。变异 6 项全部判红（按序号而非 id 解析、0 也解析、取最后一个匹配、组节点轨道静默接受、不读 `ParentNode`、去掉空轨道保护），其中“0 也解析”“取最后一个匹配”首轮未被抓到，补了第二项用例后判红。ASan+UBSan 下相关测试全部通过。
+
+父节点关系目前只被记录：参考里父节点用于编辑器树和实体节点的参考矩阵（`GetReferenceMatrix` 对基类返回单位矩阵），播放时不改变行为。
+
 每一步交付时在本文档追加实际的测试与变异结果。

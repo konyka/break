@@ -398,6 +398,8 @@ static MovieXmlStatus load_node(Loader *l, u32 xn, u32 index, i32 type, const Mo
         load_camera_shake(l, xn, &out->cameras[index]);
     } else if (type == MOVIE_NODE_EVENT) {
         movie_event_node_init(&out->events[index]);
+    } else if (type == MOVIE_NODE_GROUP) {
+        memset(&out->groups[index], 0, sizeof(out->groups[index]));
     } else if (type == MOVIE_NODE_SCRIPT_VAR) {
         movie_script_var_node_init(&out->script_vars[index], out->node_names[index],
                                    hooks ? &hooks->script_var : NULL);
@@ -427,6 +429,11 @@ static MovieXmlStatus load_node(Loader *l, u32 xn, u32 index, i32 type, const Mo
         }
         if (type == MOVIE_NODE_SCENE) {
             status = load_scene_track(l, tracks[i], param, track_type, &out->scenes[index]);
+        } else if (type == MOVIE_NODE_GROUP) {
+            /* a group has no parameters: the reference CreateTrackInternal
+             * finds no param info and drops the track; Break reports it */
+            return fail(l, MOVIE_XML_UNSUPPORTED, "group track ParamId %d Type %d", param,
+                        track_type);
         } else if (type == MOVIE_NODE_SCRIPT_VAR) {
             if (param != PARAM_FLOAT_1 || track_type != TRACK_BEZIER_FLOAT) {
                 return fail(l, MOVIE_XML_UNSUPPORTED, "script var track ParamId %d Type %d",
@@ -467,6 +474,7 @@ MovieXmlStatus movie_xml_load_sequence(const BreakXmlDocument *document, u32 ele
     Loader l = {document, out};
     u32 nodes_element;
     u32 xnodes[MOVIE_XML_MAX_NODES];
+    i32 parent_ids[MOVIE_XML_MAX_NODES];
     u32 node_count;
     u32 loaded = 0u;
     i32 flags = 0;
@@ -501,6 +509,7 @@ MovieXmlStatus movie_xml_load_sequence(const BreakXmlDocument *document, u32 ele
                    : type == MOVIE_NODE_CVAR   ? (void *)&out->cvars[loaded]
                    : type == MOVIE_NODE_EVENT  ? (void *)&out->events[loaded]
                    : type == MOVIE_NODE_SCRIPT_VAR ? (void *)&out->script_vars[loaded]
+                   : type == MOVIE_NODE_GROUP  ? (void *)&out->groups[loaded]
                                                : (void *)&out->scenes[loaded];
             if (type == MOVIE_NODE_CAMERA) {
                 out->camera_list[out->camera_set.count++] = &out->cameras[loaded];
@@ -508,7 +517,21 @@ MovieXmlStatus movie_xml_load_sequence(const BreakXmlDocument *document, u32 ele
             if (!movie_sequence_add(&out->sequence, (MovieNodeKind)type, node)) {
                 return fail(&l, MOVIE_XML_OVERLOAD, "nodes");
             }
+            parent_ids[loaded] = 0;
+            (void)attr_int(&l, xnodes[i], "ParentNode", &parent_ids[loaded]);
             loaded++;
+        }
+    }
+    /* PostLoad: each loaded ParentNode id becomes the node with that Id
+     * (FindNodeById over the loaded nodes; the first with the id) */
+    for (u32 i = 0u; i < loaded; ++i) {
+        out->parents[i] = -1;
+        if (parent_ids[i] == 0) continue;
+        for (u32 j = 0u; j < loaded; ++j) {
+            if (out->node_ids[j] == (u32)parent_ids[i]) {
+                out->parents[i] = (i32)j;
+                break;
+            }
         }
     }
     {

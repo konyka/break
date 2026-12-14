@@ -22,7 +22,7 @@ typedef enum MovieXmlStatus {
 
 /* The loaded sequence and its nodes, all in one block. Node i of the
  * sequence lives in entities[i], cameras[i], scenes[i], cvars[i],
- * script_vars[i] or events[i] per kinds[i]. */
+ * script_vars[i], events[i] or groups[i] per kinds[i]. */
 typedef struct MovieXmlSequence {
     char name[MOVIE_XML_NAME_SIZE];
     MovieSequence sequence;
@@ -35,6 +35,10 @@ typedef struct MovieXmlSequence {
     MovieCVarNode cvars[MOVIE_XML_MAX_NODES];
     MovieScriptVarNode script_vars[MOVIE_XML_MAX_NODES];
     MovieEventNode events[MOVIE_XML_MAX_NODES];
+    MovieGroupNode groups[MOVIE_XML_MAX_NODES];
+    /* GetParent: the node index of each node's ParentNode, -1 for none
+     * (resolved by Id after all nodes load, CAnimNode::PostLoad). */
+    i32 parents[MOVIE_XML_MAX_NODES];
     /* The sequence's track event names (<Events><Event Name/>), in order. */
     char event_names[MOVIE_XML_MAX_EVENTS][MOVIE_EVENT_NAME_SIZE];
     u32 event_name_count;

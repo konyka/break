@@ -16,7 +16,8 @@ void movie_sequence_init(MovieSequence *sequence, u32 id, i32 flags, f32 range_s
 bool movie_sequence_add(MovieSequence *sequence, MovieNodeKind kind, void *node) {
     if (!sequence || !node || sequence->node_count >= MOVIE_SEQUENCE_MAX_NODES) return false;
     if (kind != MOVIE_NODE_ENTITY && kind != MOVIE_NODE_CAMERA && kind != MOVIE_NODE_SCENE &&
-        kind != MOVIE_NODE_CVAR && kind != MOVIE_NODE_SCRIPT_VAR && kind != MOVIE_NODE_EVENT) {
+        kind != MOVIE_NODE_CVAR && kind != MOVIE_NODE_SCRIPT_VAR && kind != MOVIE_NODE_EVENT &&
+        kind != MOVIE_NODE_GROUP) {
         return false;
     }
     for (u32 i = 0u; i < sequence->node_count; ++i) {
@@ -61,6 +62,8 @@ static void node_reset(MovieNodeRef *ref) {
     case MOVIE_NODE_SCRIPT_VAR:
         movie_script_var_node_reset((MovieScriptVarNode *)ref->node);
         break;
+    case MOVIE_NODE_GROUP:
+        break;
     }
 }
 
@@ -88,6 +91,8 @@ static void node_animate(MovieSequence *sequence, MovieNodeRef *ref, f32 time, f
     case MOVIE_NODE_EVENT:
         movie_event_node_animate((MovieEventNode *)ref->node, time, sequence->track_event,
                                  sequence->track_event_user, sequence->id);
+        break;
+    case MOVIE_NODE_GROUP:
         break;
     }
 }
@@ -225,6 +230,7 @@ void movie_sequence_compute_time_range(MovieSequence *sequence) {
                 end = fmaxf(end, movie_float_track_key(&camera->fov, n - 1u)->time);
             }
         }
+        if (!t) continue;
         if (t->has_position) widen_compound(t->position, &start, &end);
         if (t->has_rotation) widen_compound(t->rotation, &start, &end);
         if (t->has_scale) widen_compound(t->scale, &start, &end);
