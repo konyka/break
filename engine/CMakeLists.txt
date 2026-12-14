@@ -2013,6 +2013,24 @@ add_library(core_app_runtime STATIC
 # The snapshot channel is a separate bounded library: the runtime source list
 # above is a pinned contract, and this module is present in every build
 # (its default-off switch lives in the application config, not in CMake).
+# core_app's cutscene: the movie port plus the XML loader it needs, so the
+# runtime source list and engine stay as pinned.
+add_library(core_app_movie STATIC
+    apps/core_app/core_app_movie.c
+    src/movie/movie_xml.c
+    src/movie/movie_sequence.c
+    src/movie/movie_playback.c
+    src/movie/movie_entity_node.c
+    src/movie/movie_camera_node.c
+    src/movie/movie_scene_node.c
+    src/movie/movie_spline.c
+    src/movie/movie_track.c
+    src/system/break_xml.c)
+set_property(TARGET core_app_movie PROPERTY C_STANDARD 11)
+target_include_directories(core_app_movie PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
+target_link_libraries(core_app_movie PUBLIC m)
+
 add_library(core_app_network STATIC apps/core_app/core_app_network.c)
 set_property(TARGET core_app_network PROPERTY C_STANDARD 11)
 target_include_directories(core_app_network PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -10141,6 +10159,12 @@ endif()
     target_link_libraries(test_movie_camera_node PRIVATE m)
     add_test(NAME test_movie_camera_node COMMAND test_movie_camera_node)
     set_tests_properties(test_movie_camera_node PROPERTIES LABELS "headless;movie")
+
+    add_executable(test_core_app_movie tests/test_core_app_movie.c)
+    target_include_directories(test_core_app_movie PRIVATE ${TEST_INCLUDE_DIRS})
+    target_link_libraries(test_core_app_movie PRIVATE core_app_movie m)
+    add_test(NAME test_core_app_movie COMMAND test_core_app_movie)
+    set_tests_properties(test_core_app_movie PROPERTIES LABELS "headless;core_app;movie")
 
     add_executable(test_movie_xml tests/test_movie_xml.c src/movie/movie_xml.c
         src/movie/movie_sequence.c src/movie/movie_playback.c src/movie/movie_entity_node.c

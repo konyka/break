@@ -167,8 +167,14 @@ Break 的做法：新模块 `engine/src/movie/movie_spline.{h,c}`，C11、固定
 
 补充：实体与相机节点的 `<Node>` 还按参考 `CAnimEntityNode::Serialize` 读取起始 `Pos`、`Rotate`（w,x,y,z）、`Scale`，缺失或解析失败时保留默认值。测试 `entity_node_reads_its_starting_transform`（`test_movie_xml` 4/4）。第一版测试用了对称四元数、零位置和恰好等于默认的值，三项变异（四元数分量顺序、相机节点不读、解析失败不保留）都没被抓到；改用非对称的值后三项判红。
 
-## 13. 后续步骤
+## 13. 第十二步：core_app 过场模块（2026-12-14，未接入主循环）
 
-1. 接入 core_app：序列驱动实体与相机，场景脚本触发播放。
+`engine/apps/core_app/core_app_movie.{h,c}`（新静态库 `core_app_movie`，与固定的 `core_app_runtime` 源列表分开，自带 `break_xml.c`，因为 `break_system` 只在有 `break_integrity` 时才构建）：从参考 XML 字节加载一个序列，由 `MoviePlayback` 播放；名为 `User`、`Chaser` 的实体节点给出这两个 Actor 的位置（只在变化时报告）；导演节点选中的相机节点给出视图（相机节点的位置、旋转与 FOV），供替换跟随相机。节点的实体 id 为序列内同名节点的序号 + 1（参考 `FindEntityByName`，这里只在本序列的节点里找）。序列结束时由导演节点的 Reset 清除电影相机，视图随之失效。
+
+测试 `test_core_app_movie` 3/3：User 与 Chaser 被驱动、空子轨道默认值、控制台键在推进后的帧触发、视图跟随相机节点；序列结束后视图失效、再次播放恢复；未移植与畸形内容拒绝。修正了两处初版问题：XML 限制的属性数超过硬上限导致创建失败（ASan 之外直接得到 OOM 码，改用硬上限常量）；播放回调引用了栈上的序列表（ASan 报 stack-use-after-return，改为保存在模块内）。变异：不识别 Chaser、视图不按相机实体匹配、相机节点不取实体 id、导演节点 Reset 不清相机，均判红；包装层多余的“结束时清相机”删去，由参考行为负责。ASan+UBSan 3/3。
+
+## 14. 后续步骤
+
+1. 接入 core_app 主循环：命令行 `--movie <file>` 与 scenario 事件触发播放，每 tick 推进，序列给出的 User/Chaser 位置写入角色，`app_publish_world` 在视图有效时用序列相机代替跟随相机；trace 输出 `event=movie`；合同测试登记新库。
 
 每一步交付时在本文档追加实际的测试与变异结果。
