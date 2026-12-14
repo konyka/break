@@ -3782,6 +3782,8 @@ static void world_peer_dispose(WorldPeer *peer) {
  * would not match that server's stream. */
 static bool world_peer_init_ex(WorldPeer *peer, u64 level_generation, bool prediction_slots,
                                bool level_users, bool anonymous);
+/* --world-client-view servers add component 19 to every prediction slot. */
+static bool g_world_client_view;
 static bool world_peer_init(WorldPeer *peer, u64 level_generation, bool prediction_slots) {
     return world_peer_init_ex(peer, level_generation, prediction_slots, false, false);
 }
@@ -3857,6 +3859,16 @@ static bool world_peer_init_ex(WorldPeer *peer, u64 level_generation, bool predi
         }
         world_register_component(peer->world, prediction_schemas[i].component_id,
                                  (u32)prediction_schemas[i].size);
+    }
+    if (prediction_slots && g_world_client_view) {
+        static const BreakComponentSchema client_view = {
+            19u, 1u, sizeof(u32), _Alignof(u32),
+            BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL};
+        if (break_schema_register(peer->schemas, &client_view) != BREAK_SCHEMA_OK) {
+            world_peer_dispose(peer);
+            return false;
+        }
+        world_register_component(peer->world, 19u, (u32)sizeof(u32));
     }
     for (u32 i = 0u; level_users && i < sizeof(level_user_schemas) / sizeof(level_user_schemas[0]);
          ++i) {
@@ -4303,20 +4315,32 @@ static bool world_encode_delta(const WorldPeer *peer, const BreakWorldSnapshot *
     return ok;
 }
 
+static bool world_send_packet_sized(NetClient *c, WorldPeer *peer, u64 delta_id,
+                                    const u8 *payload, usize payload_size, bool duplicate,
+                                    usize fragment_bytes);
 static bool world_send_packet(NetClient *c, WorldPeer *peer, u64 delta_id,
                               const u8 *payload, usize payload_size, bool duplicate) {
+    return world_send_packet_sized(c, peer, delta_id, payload, payload_size, duplicate,
+                                   NET_CLIENT_WORLD_FRAGMENT_BYTES);
+}
+
+/* fragment_bytes up to the server's 64 (CORE_APP_WORLD_FRAGMENT_BYTES). */
+static bool world_send_packet_sized(NetClient *c, WorldPeer *peer, u64 delta_id,
+                                    const u8 *payload, usize payload_size, bool duplicate,
+                                    usize fragment_bytes) {
     BreakReplicationFragment *fragments = NULL;
     usize fragment_count = 0u;
     bool sent = true;
+    if (fragment_bytes == 0u || fragment_bytes > 64u) return false;
     if (break_replication_fragment_payload(delta_id, peer->epoch, payload, payload_size,
-                                           NET_CLIENT_WORLD_FRAGMENT_BYTES, &fragments,
+                                           fragment_bytes, &fragments,
                                            &fragment_count) != BREAK_REPLICATION_FRAGMENT_OK ||
         fragment_count < 2u || fragment_count > NET_CLIENT_WORLD_MAX_FRAGMENTS) {
         break_replication_fragments_free(fragments, fragment_count);
         return false;
     }
     for (usize i = fragment_count; i-- > 0u && sent;) {
-        u8 wire[BREAK_REPLICATION_WIRE_HEADER_SIZE + NET_CLIENT_WORLD_FRAGMENT_BYTES];
+        u8 wire[BREAK_REPLICATION_WIRE_HEADER_SIZE + 64u];
         usize wire_size = 0u;
         sent = break_replication_wire_encode(&fragments[i], wire, sizeof(wire), &wire_size) ==
                    BREAK_REPLICATION_FRAGMENT_OK &&
@@ -6662,6 +6686,142 @@ static void scenario_world_slot(u32 expected_slot, const char *hold_file, const 
     world_peer_dispose(&peer);
 }
 
+/* --world-client-view: connection A writes its own slot's view yaw through
+ * an inbound World full, connection B then receives it in the authoritative
+ * World; A's write to B's slot does not land. */
+static bool client_view_read(const WorldPeer *peer, u32 slot, u32 *out) {
+    const Entity entity = {3u + slot, 1u};
+    const u32 *yaw = (const u32 *)world_get_component(peer->world, entity, 19u);
+    if (!yaw) return false;
+    *out = *yaw;
+    return true;
+}
+
+static bool client_view_wait(NetClient *c, WorldPeer *peer, WorldAttempt *last, u32 slot,
+                             u32 wanted, u32 max_packets) {
+    for (u32 i = 0u; i < max_packets; ++i) {
+        WorldAttempt attempt;
+        u32 yaw = 0u;
+        if (client_view_read(peer, slot, &yaw) && yaw == wanted) return true;
+        if (!world_send_control(c, peer, BREAK_WORLD_SESSION_CONTROL_ACK, last) ||
+            !world_receive_attempt(c, peer, &attempt)) {
+            return false;
+        }
+        *last = attempt;
+    }
+    return false;
+}
+
+/* The open slot other than `excluded` (both connections share one PSK key,
+ * so the key id cannot tell them apart). */
+static bool client_view_other_slot(const WorldPeer *peer, u32 excluded, u32 *out_slot) {
+    bool found = false;
+    for (u32 i = 0u; i < NET_CLIENT_WORLD_PREDICTION_SLOTS; ++i) {
+        const u32 *flags =
+            (const u32 *)world_get_component(peer->world, (Entity){3u + i, 1u}, 9u);
+        if (i == excluded || !flags || (*flags & 1u) == 0u) continue;
+        if (found) return false;
+        found = true;
+        *out_slot = i;
+    }
+    return found;
+}
+
+static void scenario_world_client_view(void) {
+    NetClient a;
+    NetClient b;
+    WorldPeer peer_a;
+    WorldPeer peer_b;
+    WorldAttempt last_a;
+    WorldAttempt last_b;
+    CoreAppSnapshot snapshot;
+    BreakWorldSnapshot *outbound = NULL;
+    u8 *wire = NULL;
+    usize wire_size = 0u;
+    u32 slot_a = 0u;
+    u32 slot_b = 0u;
+    u32 seen_b = 0u;
+    u32 seen_a_other = 0u;
+    bool ok;
+    memset(&a, 0, sizeof(a));
+    memset(&b, 0, sizeof(b));
+    memset(&peer_a, 0, sizeof(peer_a));
+    memset(&peer_b, 0, sizeof(peer_b));
+    a.fd = -1;
+    b.fd = -1;
+    g_world_client_view = true;
+    ok = client_open(&a) && client_auth(&a, g_psk) &&
+         client_next_snapshot(&a, &snapshot, 15000u) == 1 &&
+         world_peer_init(&peer_a, snapshot.level_generation, true) &&
+         world_receive_attempt(&a, &peer_a, &last_a) &&
+         last_a.kind == BREAK_WORLD_DELTA_WIRE_FULL &&
+         world_slot_find_own(&peer_a, k_key_id, &slot_a);
+    check(ok, "client_view_a_received_full_with_its_slot");
+    if (ok) {
+        ok = client_open(&b) && client_auth(&b, g_psk) &&
+             client_next_snapshot(&b, &snapshot, 15000u) == 1 &&
+             world_peer_init(&peer_b, snapshot.level_generation, true) &&
+             world_receive_attempt(&b, &peer_b, &last_b) &&
+             last_b.kind == BREAK_WORLD_DELTA_WIRE_FULL &&
+             client_view_other_slot(&peer_b, slot_a, &slot_b);
+        check(ok, "client_view_b_received_full_with_a_second_slot");
+    }
+    if (ok) {
+        /* A's World must show B's slot before A can write into it. */
+        for (u32 i = 0u; ok && i < 256u; ++i) {
+            u32 other = 0u;
+            WorldAttempt attempt;
+            if (client_view_other_slot(&peer_a, slot_a, &other) && other == slot_b) break;
+            ok = world_send_control(&a, &peer_a, BREAK_WORLD_SESSION_CONTROL_ACK, &last_a) &&
+                 world_receive_attempt(&a, &peer_a, &attempt);
+            last_a = attempt;
+        }
+        check(ok, "client_view_a_sees_both_slots");
+    }
+    if (ok) {
+        /* A writes its own slot and B's slot in the World it received. */
+        u32 *own = (u32 *)world_get_component(peer_a.world, (Entity){3u + slot_a, 1u}, 19u);
+        u32 *other = (u32 *)world_get_component(peer_a.world, (Entity){3u + slot_b, 1u}, 19u);
+        ok = own && other;
+        if (ok) {
+            *own = 0x4000u;
+            *other = 0x1234u;
+            outbound = break_world_snapshot_build(peer_a.world, peer_a.schemas,
+                                                  last_a.target_tick + 10u);
+            ok = outbound && world_encode_full(&peer_a, outbound, &wire, &wire_size);
+            ok = ok && world_send_packet_sized(&a, &peer_a, 300u, wire, wire_size, false, 64u);
+        }
+        check(ok, "client_view_a_sent_its_view");
+        free(wire);
+        wire = NULL;
+    }
+    if (ok) {
+        ok = world_wait_control(&a, &peer_a, BREAK_WORLD_SESSION_CONTROL_ACK, 300u,
+                                break_world_snapshot_id(outbound),
+                                break_world_snapshot_tick(outbound));
+        check(ok, "client_view_server_drained_the_inbound_full");
+    }
+    if (ok) {
+        ok = client_view_wait(&b, &peer_b, &last_b, slot_a, 0x4000u, 256u);
+        check(ok, "client_view_b_sees_a_view");
+    }
+    if (ok) {
+        (void)client_view_read(&peer_b, slot_b, &seen_b);
+        (void)client_view_read(&peer_b, slot_a, &seen_a_other);
+        check(seen_b == 0u, "client_view_a_cannot_write_b_slot");
+    }
+    check_welcome(&a, "clientviewa");
+    check_welcome(&b, "clientviewb");
+    fprintf(g_report, "client_view slot_a=%u slot_b=%u a_view=%u b_view=%u\n", slot_a, slot_b,
+            seen_a_other, seen_b);
+    break_world_snapshot_release(outbound);
+    client_close(&a);
+    client_close(&b);
+    world_peer_dispose(&peer_a);
+    world_peer_dispose(&peer_b);
+    g_world_client_view = false;
+}
+
 static void scenario_world_prediction(void) {
     scenario_world_prediction_impl(false);
 }
@@ -7290,6 +7450,7 @@ int main(int argc, char **argv) {
     bool character_prediction = argc == 4 && strcmp(argv[3], "character-prediction") == 0;
     bool world_prediction_anonymous =
         argc == 4 && strcmp(argv[3], "world-prediction-anonymous") == 0;
+    bool world_client_view = argc == 4 && strcmp(argv[3], "world-client-view") == 0;
     bool world_slot = argc == 6 && strcmp(argv[3], "world-slot") == 0;
     u8 world_slot_key_id[8];
     u32 world_slot_expected_slot = 0u;
@@ -7363,14 +7524,15 @@ int main(int argc, char **argv) {
         character_prediction = argc > 4 && strcmp(argv[3], "character-prediction") == 0;
         world_prediction_anonymous =
             argc > 4 && strcmp(argv[3], "world-prediction-anonymous") == 0;
+        world_client_view = argc > 4 && strcmp(argv[3], "world-client-view") == 0;
     } else if (argc != 3 && !enroll && !issued_auth && !late_auth && !voice && !voice_relay &&
                !voice_mute && !voice_flood && !single && !aspect && !combat && !combat_origin_tamper && !combat_revive && !combat_projectile && !combat_projectile_origin_tamper && !combat_projectile_drop && !combat_spread && !combat_projectile_spread && !combat_projectile_spread_tamper && !combat_projectile_lifecycle && !combat_projectile_fire_only && !combat_projectile_fire_only_reload && !combat_projectile_fire_only_inflight && !combat_projectile_fire_only_lethal && !world && !prediction &&
                !world_reliable && !world_prediction && !world_reliable_prediction &&
                !world_prediction_interest && !world_reliable_prediction_interest &&
                !world_level_users && !prediction_context && !character_prediction &&
-               !world_prediction_anonymous && !world_slot) {
+               !world_prediction_anonymous && !world_client_view && !world_slot) {
         fprintf(stderr, "usage: test_core_app_net_client PORT_FILE REPORT_FILE"
-                        " [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|combat-origin-tamper|combat-revive|combat-projectile|combat-projectile-origin-tamper|combat-projectile-drop|combat-spread|combat-projectile-spread|combat-projectile-spread-tamper|combat-projectile-lifecycle|world|prediction|world-reliable|world-prediction|world-reliable-prediction|world-prediction-interest|world-reliable-prediction-interest|world-level-users|world-prediction-anonymous|prediction-context|character-prediction]"
+                        " [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|combat-origin-tamper|combat-revive|combat-projectile|combat-projectile-origin-tamper|combat-projectile-drop|combat-spread|combat-projectile-spread|combat-projectile-spread-tamper|combat-projectile-lifecycle|world|prediction|world-reliable|world-prediction|world-reliable-prediction|world-prediction-interest|world-reliable-prediction-interest|world-level-users|world-prediction-anonymous|world-client-view|prediction-context|character-prediction]"
                         " [--trace PATH]\n"
                         "       test_core_app_net_client PORT_FILE REPORT_FILE world-slot"
                         " EXPECTED_SLOT HOLD_FILE\n"
@@ -7481,6 +7643,8 @@ int main(int argc, char **argv) {
         scenario_character_prediction();
     } else if (g_failures == 0 && world_prediction_anonymous) {
         scenario_world_prediction_anonymous();
+    } else if (g_failures == 0 && world_client_view) {
+        scenario_world_client_view();
     } else if (g_failures == 0) {
         scenario_authenticated();
         scenario_unauthenticated();

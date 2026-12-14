@@ -715,4 +715,8 @@ core_app 的接线见 `docs/design/core_app_integration.md` 2026-11-27「可靠�
 
 命令行：`core_app --network --world-replication --prediction --world-client-view` 打开该功能；缺 `--network` 报 "network options require --network"，缺另两项报 "--world-client-view requires --world-replication and --prediction"，`--connect` 客户端不接受它（`test_core_app_target_contract` 覆盖三种拒绝与 `--help` 列出）。打开时每次 world stats 之后追加一行 `event=network_client_view_stats merged=… rejected=… regranted=…`。
 
-仍未完成：客户端经真实 TLS 发送组件 19 的 BRWD、两进程回路。
+**两进程回路**：`test_core_app_network_world_client_view` 用 `--network --world-replication --prediction --world-client-view` 启动真实 `core_app`，独立测试客户端模式 `world-client-view` 经 TLS/AUTH-v2 连上两个连接 A、B。A 在自己收到的 World 中把自己槽和 B 槽的组件 19 分别改成 0x4000 与 0x1234，作为 BRWD full（64 字节分片）发给服务端；服务端 drain 后 ACK，B 随后收到的权威 World 中 A 槽为 0x4000、B 槽仍为 0；服务端 trace `network_client_view_stats merged=1 rejected=0`。变异：把 A 同时授予 B 的槽，回路 RED。
+
+实现细节：入站 id 映射在连接打开时直接采用服务端的槽实体句柄（对端重建收到的 full 时保持服务端句柄），不再在测试中按需创建实体。
+
+仍未完成：生产客户端（`core_app --connect`）发送视角；更多可委托组件。

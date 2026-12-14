@@ -1436,7 +1436,14 @@ static void net_client_view_open(CoreAppNetTransport *t, u32 slot) {
     if (!t->client_view_merge) return;
     if (t->client_view_inbound_ids[slot]) break_net_entity_map_destroy(t->client_view_inbound_ids[slot]);
     t->client_view_inbound_ids[slot] = NULL;
-    (void)break_net_entity_map_create(&map_config, &t->client_view_inbound_ids[slot]);
+    if (!break_net_entity_map_create(&map_config, &t->client_view_inbound_ids[slot])) return;
+    /* A peer rebuilds the World it received, so its full or delta keeps the
+     * server's entity handles: slot i is the same handle on both sides. */
+    for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
+        (void)break_net_entity_map_adopt(t->client_view_inbound_ids[slot],
+                                         t->client_view_slot_ids[i], 1u,
+                                         t->world_prediction_slots[i]);
+    }
     (void)break_authority_merge_open(t->client_view_merge, slot, &t->client_view_slot_ids[slot],
                                      1u);
 }
@@ -5073,14 +5080,15 @@ bool core_app_net_transport_world_inbound_set_for_test(CoreAppNetTransport *tran
     if (owner < 0 || !transport->world_open[owner]) return false;
     inbound = transport->world_diagnostics[owner];
     ids = transport->client_view_inbound_ids[owner];
-    if (!inbound || !ids) return false;
-    if (break_net_entity_map_entity(ids, transport->client_view_slot_ids[slot], &world_key,
+    if (!inbound || !ids ||
+        break_net_entity_map_entity(ids, transport->client_view_slot_ids[slot], &world_key,
                                     &entity) != BREAK_NET_ENTITY_OK) {
-        entity = world_create_entity(inbound);
-        if (break_net_entity_map_adopt(ids, transport->client_view_slot_ids[slot], 1u, entity) !=
-            BREAK_NET_ENTITY_OK) {
-            return false;
-        }
+        return false;
+    }
+    /* Create entities up to the slot's handle, as a rebuilt full would. */
+    while (!world_entity_exists(inbound, entity)) {
+        Entity created = world_create_entity(inbound);
+        if (created.index == 0u || created.index > entity.index) return false;
     }
     bytes = (u32 *)world_get_component(inbound, entity, component);
     if (!bytes) bytes = (u32 *)world_add_component(inbound, entity, component);

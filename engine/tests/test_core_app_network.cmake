@@ -508,6 +508,7 @@ if(NOT MODE STREQUAL "loopback" AND NOT MODE STREQUAL "late_auth" AND NOT MODE S
    AND NOT MODE STREQUAL "world_prediction_interest"
    AND NOT MODE STREQUAL "world_reliable_prediction_interest" AND NOT MODE STREQUAL "keyring"
    AND NOT MODE STREQUAL "world_level_users" AND NOT MODE STREQUAL "world_prediction_anonymous"
+   AND NOT MODE STREQUAL "world_client_view"
    AND NOT MODE STREQUAL "prediction_context" AND NOT MODE STREQUAL "character_prediction"
    AND NOT MODE STREQUAL "combat" AND NOT MODE STREQUAL "combat_origin_tamper"
    AND NOT MODE STREQUAL "combat_projectile" AND NOT MODE STREQUAL "combat_projectile_origin_tamper"
@@ -572,6 +573,8 @@ elseif(MODE STREQUAL "world_prediction")
     set(client_mode world-prediction)
 elseif(MODE STREQUAL "world_prediction_anonymous")
     set(client_mode world-prediction-anonymous)
+elseif(MODE STREQUAL "world_client_view")
+    set(client_mode world-client-view)
 elseif(MODE STREQUAL "world_reliable_prediction")
     set(client_mode world-reliable-prediction)
 elseif(MODE STREQUAL "world_prediction_interest")
@@ -614,6 +617,7 @@ endif()
 set(world_args "")
 if(MODE STREQUAL "world" OR MODE STREQUAL "world_prediction" OR
    MODE STREQUAL "world_level_users" OR MODE STREQUAL "world_prediction_anonymous" OR
+   MODE STREQUAL "world_client_view" OR
    MODE STREQUAL "prediction_context" OR MODE STREQUAL "character_prediction")
     set(world_args --world-replication)
 elseif(MODE STREQUAL "world_prediction_interest")
@@ -632,6 +636,9 @@ endif()
 set(level_users_args "")
 if(MODE STREQUAL "world_prediction_anonymous")
     set(prediction_args --prediction --prediction-anonymous)
+endif()
+if(MODE STREQUAL "world_client_view")
+    set(prediction_args --prediction --world-client-view)
 endif()
 if(MODE STREQUAL "world_level_users" OR MODE STREQUAL "prediction_context" OR
    MODE STREQUAL "character_prediction")
@@ -852,6 +859,24 @@ if(MODE STREQUAL "world_reliable")
         message(FATAL_ERROR "reliable World publishing changed the non-network trace")
     endif()
     message(STATUS "core_app reliable World replication loopback contract passed")
+    return()
+endif()
+if(MODE STREQUAL "world_client_view")
+    # Two peers on one --world-client-view server: A writes its own slot's
+    # component 19 through an inbound World full, B receives it; A's write to
+    # B's slot is not merged (the authority merge grants a connection only its
+    # own slot, like the reference's DelegateAuthority to the client actor).
+    stat_value("${stats}" authenticated authenticated)
+    if(NOT authenticated EQUAL 2)
+        message(FATAL_ERROR "the client view run connects two peers: ${stats}")
+    endif()
+    if(NOT report MATCHES "client_view slot_a=([0-7]) slot_b=([0-7]) a_view=16384 b_view=0")
+        message(FATAL_ERROR "B did not see A's view, or A wrote B's slot\n${report}")
+    endif()
+    if(NOT trace MATCHES "event=network_client_view_stats merged=([1-9][0-9]*) rejected=0 regranted=[0-9]+")
+        message(FATAL_ERROR "the server merged no client view\n${trace}")
+    endif()
+    message(STATUS "core_app World client view loopback contract passed: merged=${CMAKE_MATCH_1}")
     return()
 endif()
 if(MODE STREQUAL "world_prediction" OR MODE STREQUAL "world_prediction_anonymous")
