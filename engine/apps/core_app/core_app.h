@@ -195,6 +195,10 @@ struct CoreAppConfig {
     /* The Chaser steers around the User with the reference radial
      * occupancy map; off keeps the existing steering. */
     bool ai_occupancy_steering;
+    /* A reference Track View sequence (XML) to play from the first level
+     * tick: its User and Chaser nodes drive those actors and its director
+     * camera replaces the follow camera while it plays. NULL = none. */
+    const char *movie_path;
     const CoreAppNetworkHooks *network_hooks;
     /* Level user input log (core_app_level_user_log_parse has the format).
      * The record path needs network with the level user hook pair; the

@@ -3,6 +3,7 @@
 #include "core_app_audio.h"
 #include "core_app_checkpoint.h"
 #include "core_app_gpu.h"
+#include "core_app_movie.h"
 #include "core_app_render.h"
 #include "core_app_simulation.h"
 #include "core_app_voice.h"
@@ -290,6 +291,9 @@ struct CoreApp {
     const char *screenshot_path;
     bool screenshot_next;
     u32 tick;
+    /* --movie: loaded at start, played from the first level tick. */
+    CoreAppMovie *movie;
+    bool movie_started;
     const char *level_asset_root;
     u64 save_generation;
     u64 next_generation;
@@ -1425,6 +1429,44 @@ static BreakRuntimeError app_tick_chaser(CoreApp *app, u32 tick) {
     return app_trace_chaser(app, tick);
 }
 
+/* Plays the --movie sequence: starts on the first level tick, advances one
+ * fixed step, and puts the actors the sequence moved where it says (the
+ * reference entity node writes SetPos directly). The Chaser line is traced
+ * again so event=sim shows the sequence's position for this tick. */
+static BreakRuntimeError app_tick_movie(CoreApp *app, u32 tick) {
+    CoreLevel *level = app->level;
+    Vec3 positions[3];
+    bool moved[3];
+    CoreAppMovieStats stats;
+    BreakRuntimeError result;
+    if (!app->movie) return BREAK_RUNTIME_OK;
+    if (!app->movie_started) {
+        result = core_app_movie_play(app->movie);
+        if (result != BREAK_RUNTIME_OK) return result;
+        app->movie_started = true;
+    }
+    result = core_app_movie_update(app->movie, CORE_APP_FIXED_DT, positions, moved);
+    if (result != BREAK_RUNTIME_OK) return result;
+    core_app_movie_stats(app->movie, &stats);
+    if (stats.playing && moved[CORE_APP_MOVIE_ACTOR_USER]) {
+        result = core_app_simulation_place_user(level->simulation,
+                                                positions[CORE_APP_MOVIE_ACTOR_USER]);
+        if (result != BREAK_RUNTIME_OK) return result;
+    }
+    if (stats.playing && moved[CORE_APP_MOVIE_ACTOR_CHASER]) {
+        level->chaser_position = positions[CORE_APP_MOVIE_ACTOR_CHASER];
+        level->chaser_character =
+            character_create(level->chaser_position, 0.4f, 1.0f);
+        result = app_trace_chaser(app, tick);
+        if (result != BREAK_RUNTIME_OK) return result;
+    }
+    return app_trace(app,
+        "COREAPPTRACE version=1 event=movie tick=%u playing=%u camera=%u frames=%" PRIu64
+        " events=%" PRIu64 " console=%" PRIu64 "\n",
+        tick, stats.playing ? 1u : 0u, stats.camera_entity, stats.frames, stats.events,
+        stats.console);
+}
+
 static BreakRuntimeError stage_ai(CoreLevel *candidate) {
     if (candidate->scene.node_count < 3u || candidate->world->entity_count <= 3u) {
         return BREAK_RUNTIME_FAILED;
@@ -1577,7 +1619,18 @@ static BreakRuntimeError app_publish_world(CoreApp *app, u32 tick) {
     BreakRuntimeError result = core_app_simulation_user_position(level->simulation, &user);
     if (result != BREAK_RUNTIME_OK) return result;
     Vec3 eye = vec3(user.e[0], user.e[1] + 6.0f, user.e[2] - 10.0f);
-    Vec3 forward = vec3_normalize(vec3_sub(user, eye));
+    Vec3 target = user;
+    f32 fov = 1.0f;
+    CoreAppMovieView movie_view;
+    core_app_movie_view(app->movie, &movie_view);
+    if (movie_view.active) {
+        /* The sequence camera looks along its +y (the reference camera
+         * forward); Break looks along that rotated axis from its eye. */
+        eye = movie_view.eye;
+        target = vec3_add(eye, quat_rotate_vec3(movie_view.rotation, vec3(0.0f, 1.0f, 0.0f)));
+        if (movie_view.fov > 0.0f) fov = movie_view.fov;
+    }
+    Vec3 forward = vec3_normalize(vec3_sub(target, eye));
     VisQuery visibility;
     memset(&visibility, 0, sizeof(visibility));
     visibility.camera = eye;
@@ -1587,10 +1640,10 @@ static BreakRuntimeError app_publish_world(CoreApp *app, u32 tick) {
     WorldPresentationInput input;
     memset(&input, 0, sizeof(input));
     input.frame_id = tick;
-    input.view = mat4_lookat(eye, user, vec3(0.0f, 1.0f, 0.0f));
-    input.projection = mat4_perspective(1.0f, 16.0f / 9.0f, 0.1f, 200.0f);
+    input.view = mat4_lookat(eye, target, vec3(0.0f, 1.0f, 0.0f));
+    input.projection = mat4_perspective(fov, 16.0f / 9.0f, 0.1f, 200.0f);
     input.camera = eye;
-    input.fov = 1.0f;
+    input.fov = fov;
     input.screen_height = 720.0f;
     input.pixel_error = 1.0f;
     time_of_day_eval((f32)tick * CORE_APP_FIXED_DT, CORE_APP_DAY_SECONDS, &input.lighting);
@@ -3304,6 +3357,7 @@ static BreakRuntimeError app_tick_level(CoreApp *app, u32 tick,
     result = app_tick_level_users(app, tick);
     if (result != BREAK_RUNTIME_OK) return result;
     result = app_tick_chaser(app, tick);
+    if (result == BREAK_RUNTIME_OK) result = app_tick_movie(app, tick);
     if (result != BREAK_RUNTIME_OK) return result;
     physics_step(level->physics, CORE_APP_FIXED_DT);
     {
@@ -3610,6 +3664,26 @@ BreakRuntimeError core_app_run(const CoreAppConfig *config, int *out_exit_code) 
             fprintf(stderr, "core_app: --input-bindings %s: unknown action '%s'\n",
                     config->input_bindings_path, unknown_action);
             result = BREAK_RUNTIME_FAILED;
+            goto finished;
+        }
+    }
+
+    if (config->movie_path) {
+        u8 *movie_bytes = NULL;
+        usize movie_size = 0u;
+        char movie_error[160];
+        stage = "movie";
+        if (!app_read_file(config->movie_path, CORE_APP_TEXT_FILE_MAX_BYTES, &movie_bytes,
+                           &movie_size)) {
+            fprintf(stderr, "core_app: --movie %s: cannot read\n", config->movie_path);
+            result = BREAK_RUNTIME_FAILED;
+            goto finished;
+        }
+        result = core_app_movie_create(movie_bytes, movie_size, &app->movie, movie_error,
+                                       sizeof(movie_error));
+        free(movie_bytes);
+        if (result != BREAK_RUNTIME_OK) {
+            fprintf(stderr, "core_app: --movie %s: %s\n", config->movie_path, movie_error);
             goto finished;
         }
     }
@@ -4002,6 +4076,7 @@ finished:
         vfs_access_list_destroy(app->vfs_access);
     }
     free(app->input_bindings);
+    core_app_movie_destroy(app->movie);
     core_app_input_destroy(app->input);
     free(app->scenario.events);
     break_system_event_dispatcher_destroy(app->events);

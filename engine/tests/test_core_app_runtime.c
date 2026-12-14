@@ -3412,6 +3412,94 @@ TEST(occupancy_steering_keeps_the_chaser_off_the_user) {
     ASSERT_TRUE(steer_x[1] == base_x[1] && steer_z[1] == base_z[1]);
 }
 
+/* With movie_path set the run plays the reference Track View sequence from
+ * the level's first tick: the Chaser node's position track moves the Chaser
+ * (x from 0 to 3 over 0..1 s at z = 5), the trace reports event=movie each
+ * tick with the camera the director picked, and after the end the Chaser is
+ * the AI's again and the camera is dropped. */
+TEST(movie_drives_the_chaser_and_the_camera) {
+    static const char scenario_text[] =
+        "core-app-scenario 1\n"
+        "seed 12648430\n"
+        "fixed-dt-ns 16666667\n"
+        "1 level\n"
+        "120 quit\n";
+    static const char movie_text[] =
+        "<Sequence Name=\"intro\" StartTime=\"0\" EndTime=\"1\"><Nodes>"
+        "<Node Id=\"1\" Type=\"1\" Name=\"Chaser\">"
+        "<Track ParamId=\"1\" Type=\"5\">"
+        "<NewSubTrack><Key time=\"0\" value=\"0,0\" ds=\"0,0\" dd=\"0,0\"/>"
+        "<Key time=\"1\" value=\"1,3\" ds=\"0,0\" dd=\"0,0\"/></NewSubTrack>"
+        "<NewSubTrack/><NewSubTrack defaultValue=\"0,5\"/></Track></Node>"
+        "<Node Id=\"2\" Type=\"3\" Name=\"shot\" Pos=\"1,4,-6\">"
+        "<Track ParamId=\"0\" Type=\"4\" defaultValue=\"0,40\"/></Node>"
+        "<Node Id=\"3\" Type=\"2\" Name=\"Director\">"
+        "<Track ParamId=\"6\" Type=\"9\"><Key time=\"0\" node=\"shot\"/></Track></Node>"
+        "</Nodes></Sequence>";
+    static f64 xs[160];
+    static f64 zs[160];
+    char scenario_path[512];
+    char trace_path[512];
+    char movie_path[512];
+    char line[1024];
+    FILE *file;
+    CoreAppConfig config;
+    BreakRuntimeError result;
+    int exit_code = -1;
+    u32 movie_lines = 0u;
+    u32 camera_lines = 0u;
+    bool stopped = false;
+    memset(&config, 0, sizeof(config));
+    memset(xs, 0, sizeof(xs));
+    memset(zs, 0, sizeof(zs));
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_movie_scenario");
+    test_tmp(trace_path, sizeof(trace_path), "core_app_movie_trace");
+    test_tmp(movie_path, sizeof(movie_path), "core_app_movie_xml");
+    file = fopen(scenario_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(scenario_text, file);
+    (void)fclose(file);
+    file = fopen(movie_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(movie_text, file);
+    (void)fclose(file);
+    config.render_mode = CORE_APP_RENDER_RECORD;
+    config.audio_mode = CORE_APP_AUDIO_RECORD;
+    config.fixed_step = true;
+    config.asset_root = CORE_APP_SOURCE_ASSET_DIR;
+    config.scenario_path = scenario_path;
+    config.trace_path = trace_path;
+    config.movie_path = movie_path;
+    result = core_app_run(&config, &exit_code);
+    ASSERT_EQ(result, BREAK_RUNTIME_OK);
+    ASSERT_EQ(exit_code, 0);
+    (void)chaser_death_positions(trace_path, xs, zs, 160u);
+    file = fopen(trace_path, "rb");
+    ASSERT_NOT_NULL(file);
+    while (fgets(line, (int)sizeof(line), file)) {
+        unsigned tick = 0u, playing = 0u, camera = 0u;
+        if (!strstr(line, "event=movie ")) continue;
+        if (sscanf(strstr(line, "event=movie "), "event=movie tick=%u playing=%u camera=%u",
+                   &tick, &playing, &camera) != 3) {
+            continue;
+        }
+        movie_lines++;
+        if (playing && camera != 0u) camera_lines++;
+        if (!playing && camera == 0u) stopped = true;
+    }
+    (void)fclose(file);
+    (void)remove(scenario_path);
+    (void)remove(trace_path);
+    (void)remove(movie_path);
+    ASSERT_TRUE(movie_lines > 60u);
+    ASSERT_TRUE(camera_lines >= 59u);
+    ASSERT_TRUE(stopped);
+    /* while it plays the Chaser follows the track (z held at 5) */
+    ASSERT_FLOAT_EQ(zs[10], 5.0, 1e-5);
+    ASSERT_TRUE(xs[30] > xs[10]);
+    ASSERT_TRUE(xs[60] <= 3.0 + 1e-5);
+}
+
 /* The reference rules revive moves the actor to a spawn point. A Chaser that
  * comes back to life returns to its level spawn on the next tick and
  * starts chasing again from there. */
@@ -3864,6 +3952,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(level_users_record_replays_to_the_same_trace);
     RUN_TEST(dead_chaser_stops_chasing);
     RUN_TEST(occupancy_steering_keeps_the_chaser_off_the_user);
+    RUN_TEST(movie_drives_the_chaser_and_the_camera);
     RUN_TEST(revived_chaser_returns_to_its_spawn);
     RUN_TEST(level_users_invalid_entries_are_dropped_and_not_recorded);
     RUN_TEST(level_users_replay_requires_network_off);

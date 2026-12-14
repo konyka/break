@@ -173,8 +173,12 @@ Break 的做法：新模块 `engine/src/movie/movie_spline.{h,c}`，C11、固定
 
 测试 `test_core_app_movie` 3/3：User 与 Chaser 被驱动、空子轨道默认值、控制台键在推进后的帧触发、视图跟随相机节点；序列结束后视图失效、再次播放恢复；未移植与畸形内容拒绝。修正了两处初版问题：XML 限制的属性数超过硬上限导致创建失败（ASan 之外直接得到 OOM 码，改用硬上限常量）；播放回调引用了栈上的序列表（ASan 报 stack-use-after-return，改为保存在模块内）。变异：不识别 Chaser、视图不按相机实体匹配、相机节点不取实体 id、导演节点 Reset 不清相机，均判红；包装层多余的“结束时清相机”删去，由参考行为负责。ASan+UBSan 3/3。
 
-## 14. 后续步骤
+## 14. 第十三步：接入 core_app 主循环（2026-12-14 交付）
 
-1. 接入 core_app 主循环：命令行 `--movie <file>` 与 scenario 事件触发播放，每 tick 推进，序列给出的 User/Chaser 位置写入角色，`app_publish_world` 在视图有效时用序列相机代替跟随相机；trace 输出 `event=movie`；合同测试登记新库。
+`core_app --movie PATH`（`CoreAppConfig.movie_path`）：启动时读取并加载序列，读取失败或内容未移植时在 `stage=movie` 回滚并在 stderr 写明原因（如 `--movie x.xml: node Type 4`）。关卡的第一个 tick 开始播放（参考 `PLAY_ONRESET` 对应的场景），每 tick 在 Chaser 更新之后按固定步长推进；序列正在播放且移动了 User 时用 `core_app_simulation_place_user` 放置 User，移动了 Chaser 时直接设定 Chaser 位置并重建其角色控制器（参考实体节点直接 `SetPos`），再输出一行 `event=sim` 反映该位置。`app_publish_world` 在序列相机有效时用相机节点的位置、按其旋转后的 +y 方向（参考相机前向）与 FOV 代替跟随相机。每 tick 输出 `event=movie tick playing camera frames events console`。`core_app_runtime` 链接 `core_app_movie`，固定链接清单同步更新；`--movie` 加入取值选项表与帮助文本合同。
+
+测试 `test_core_app_runtime` 新用例 `movie_drives_the_chaser_and_the_camera`（先因配置字段不存在编译失败）：120 tick 场景加 1 s 序列，Chaser 在播放期间沿轨道移动且 z 保持 5，相机在播放期间为导演所选，结束后 `playing=0 camera=0`。变异：不调用推进（首次写法编译失败、重做后判红）、不写 Chaser 位置、不开始播放，均判红。真实 CLI 手工核对：带 `--movie` 的 50 tick 运行写出 49 行 `event=movie`，第 30 tick 起 `playing=0`；不存在的文件与未移植节点均被拒绝。
+
+尚未做：scenario 事件触发播放与停止、序列结束后把相机平滑交还、User 被序列放置时的输入屏蔽（参考 `BeginCutScene` 的 `NO_PLAYER`）、GPU 实拍核对相机切换（本步只在 record 模式验证）。
 
 每一步交付时在本文档追加实际的测试与变异结果。

@@ -47,6 +47,7 @@ static void print_help(void) {
          "  --trace-json PATH\n"
          "  --vfs-access-log PATH (list the files the run opened)\n"
          "  --input-bindings PATH (action bindings asset)\n"
+         "  --movie PATH (play a Track View sequence from the first level tick)\n"
          "  --trace-timestamps\n"
          "  --level-users-replay PATH (offline only)\n"
          "  --screenshot PATH\n"
@@ -405,7 +406,7 @@ static const char *const kValueOptions[] = {
     "--config", "--render", "--audio", "--audio-device", "--voice-capture-device",
     "--voice-aligner-crossfade", "--voice-bypass", "--voice", "--assets", "--scenario",
     "--checkpoint", "--crash-context", "--level-users-replay", "--level-users-record",
-    "--trace", "--trace-json", "--vfs-access-log", "--input-bindings", "--screenshot", "--frames",
+    "--trace", "--trace-json", "--vfs-access-log", "--input-bindings", "--movie", "--screenshot", "--frames",
     "--log-level", "--log-file",
 #if CORE_APP_NET_TRANSPORT
     "--bind", "--connect", "--client-ca", "--client-cert", "--client-key",
@@ -589,6 +590,9 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
         } else if ((matched = take_value(argc, argv, &i, "--input-bindings", &value)) != 0) {
             if (matched < 0) return cli_error("--input-bindings requires a nonempty path");
             config.input_bindings_path = value;
+        } else if ((matched = take_value(argc, argv, &i, "--movie", &value)) != 0) {
+            if (matched < 0) return cli_error("--movie requires a nonempty path");
+            config.movie_path = value;
         } else if ((matched = take_value(argc, argv, &i, "--screenshot", &value)) != 0) {
             if (matched < 0) return cli_error("--screenshot requires a nonempty path");
             config.screenshot_path = value;
