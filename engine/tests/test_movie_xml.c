@@ -15,7 +15,7 @@
 static const char kSequence[] =
     "<Sequence Name=\"intro\" Flags=\"0\" StartTime=\"0\" EndTime=\"2\">"
     " <Nodes>"
-    "  <Node Id=\"1\" Type=\"1\" Name=\"door\">"
+    "  <Node Id=\"1\" Type=\"1\" Name=\"door\" Pos=\"0,0,0\" Rotate=\"1,0,0,0\" Scale=\"1,1,1\">"
     "   <Track ParamId=\"1\" Type=\"5\">"
     "    <NewSubTrack Flags=\"0\" defaultValue=\"0,0\">"
     "     <Key time=\"0\" value=\"0,0\" flags=\"0\" ds=\"0,0\" dd=\"0.666667,0\"/>"
@@ -202,8 +202,32 @@ TEST(saved_custom_tangents_are_kept) {
     break_xml_destroy(doc);
 }
 
+/* CAnimEntityNode::Serialize reads the node's starting Pos, Rotate (w,x,y,z)
+ * and Scale; a missing or unparsable one keeps the default (scale 1). Camera
+ * nodes read it too. */
+TEST(entity_node_reads_its_starting_transform) {
+    static MovieXmlSequence loaded;
+    static const char text[] =
+        "<Sequence><Nodes>"
+        "<Node Type=\"1\" Pos=\"1,2,3\" Rotate=\"0.5,0.1,0.2,0.3\" Scale=\"2,2,2\"/>"
+        "<Node Type=\"3\" Name=\"c\" Pos=\"4,5,6\" Scale=\"bad\"/>"
+        "</Nodes></Sequence>";
+    BreakXmlDocument *doc = parse(text);
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, NULL, &loaded), MOVIE_XML_OK);
+    ASSERT_FLOAT_EQ(loaded.entities[0].pos.z, 3.0f, 0.0);
+    ASSERT_FLOAT_EQ(loaded.entities[0].rotate.w, 0.5f, 0.0);
+    ASSERT_FLOAT_EQ(loaded.entities[0].rotate.x, 0.1f, 0.0);
+    ASSERT_FLOAT_EQ(loaded.entities[0].rotate.z, 0.3f, 0.0);
+    ASSERT_FLOAT_EQ(loaded.entities[0].scale.y, 2.0f, 0.0);
+    ASSERT_FLOAT_EQ(loaded.cameras[1].entity.pos.y, 5.0f, 0.0);
+    ASSERT_FLOAT_EQ(loaded.cameras[1].entity.scale.x, 1.0f, 0.0);
+    break_xml_destroy(doc);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(a_reference_layout_sequence_loads_and_plays);
     RUN_TEST(unported_and_malformed_input_is_reported);
     RUN_TEST(saved_custom_tangents_are_kept);
+    RUN_TEST(entity_node_reads_its_starting_transform);
 TEST_MAIN_END()

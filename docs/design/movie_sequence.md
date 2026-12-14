@@ -165,6 +165,8 @@ Break 的做法：新模块 `engine/src/movie/movie_spline.{h,c}`，C11、固定
 
 测试 `test_movie_xml` 3/3：按参考编辑器保存格式写的序列（实体位置与事件、相机 FOV、导演相机与控制台、一个无 Type 节点）加载后播放——导演选中 cam1 且 FOV 为轨道默认 75°，空子轨道默认值给出 y = 1.5，控制台键与事件键按时触发，flags 0 的键被默认切线覆盖后 x(0.75) = 1.5；未移植与畸形输入各给出确切错误；UNIFIED 键保留保存的切线（y(0.75) = 1.5，与 `test_movie_spline` 同一条曲线）。测试期望中两处初写有误并按推导改正：一处以为空轴不写回，实际是实体回调被相机节点共用导致覆盖，改为分开的回调；一处忽略了 flags 0 会重算切线。变异 8 项全部判红：不读键 flags、不读 defaultValue、不拒绝旧子轨道、无 Type 节点不跳过、不读 eventValue、FOV 查询不接相机节点、加载后不停用、相机节点不取实体 id。ASan+UBSan 3/3。
 
+补充：实体与相机节点的 `<Node>` 还按参考 `CAnimEntityNode::Serialize` 读取起始 `Pos`、`Rotate`（w,x,y,z）、`Scale`，缺失或解析失败时保留默认值。测试 `entity_node_reads_its_starting_transform`（`test_movie_xml` 4/4）。第一版测试用了对称四元数、零位置和恰好等于默认的值，三项变异（四元数分量顺序、相机节点不读、解析失败不保留）都没被抓到；改用非对称的值后三项判红。
+
 ## 13. 后续步骤
 
 1. 接入 core_app：序列驱动实体与相机，场景脚本触发播放。

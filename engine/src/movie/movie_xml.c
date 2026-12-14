@@ -80,6 +80,37 @@ static bool attr_vec2(const Loader *l, u32 node, const char *name, MovieVec2 *ou
     return true;
 }
 
+/* getAttr(Vec3): sscanf "%f,%f,%f"; getAttr(Quat): "%f,%f,%f,%f" as w, x,
+ * y, z. The value is left as it was when the attribute is absent or does not
+ * parse. */
+static void attr_vec3(const Loader *l, u32 node, const char *name, MovieVec3 *out) {
+    const char *v = attr(l, node, name);
+    float x, y, z;
+    if (v && sscanf(v, "%f,%f,%f", &x, &y, &z) == 3) {
+        out->x = x;
+        out->y = y;
+        out->z = z;
+    }
+}
+
+static void attr_quat(const Loader *l, u32 node, const char *name, MovieQuat *out) {
+    const char *v = attr(l, node, name);
+    float w, x, y, z;
+    if (v && sscanf(v, "%f,%f,%f,%f", &w, &x, &y, &z) == 4) {
+        out->w = w;
+        out->x = x;
+        out->y = y;
+        out->z = z;
+    }
+}
+
+/* CAnimEntityNode::Serialize: the node's starting transform. */
+static void load_entity_transform(const Loader *l, u32 xn, MovieEntityNode *node) {
+    attr_vec3(l, xn, "Pos", &node->pos);
+    attr_quat(l, xn, "Rotate", &node->rotate);
+    attr_vec3(l, xn, "Scale", &node->scale);
+}
+
 static void copy_string(char *dst, usize size, const char *src) {
     /* strncpy then terminate, as the reference SerializeKey does */
     strncpy(dst, src ? src : "", size);
@@ -274,12 +305,14 @@ static MovieXmlStatus load_node(Loader *l, u32 xn, u32 index, i32 type, const Mo
     out->kinds[index] = (MovieNodeKind)type;
     if (type == MOVIE_NODE_ENTITY) {
         movie_entity_node_init(&out->entities[index], hooks ? &hooks->entity : NULL);
+        load_entity_transform(l, xn, &out->entities[index]);
     } else if (type == MOVIE_NODE_CAMERA) {
         const u32 entity =
             hooks && hooks->entity_id ? hooks->entity_id(hooks->user, out->node_names[index]) : 0u;
         movie_camera_node_init(&out->cameras[index], out->node_names[index], entity,
                                hooks ? &hooks->camera_entity : NULL,
                                hooks ? hooks->camera_params : NULL);
+        load_entity_transform(l, xn, &out->cameras[index].entity);
     } else if (type == MOVIE_NODE_SCENE) {
         MovieSceneNodeHooks scene_hooks;
         memset(&scene_hooks, 0, sizeof(scene_hooks));
