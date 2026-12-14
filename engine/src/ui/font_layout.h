@@ -1,6 +1,6 @@
 #pragma once
 
-/* The reference font layout rules (CFFont, the reference CryFont FFont.cpp)
+/* The reference font layout rules (CFFont in the reference font module, FFont.cpp)
  * without rasterising: text size, visible length and word wrap, with glyph
  * widths from a callback (the reference CFontTexture::GetCharacterWidth,
  * the glyph's pixel width + 1). Text is UTF-32. */
