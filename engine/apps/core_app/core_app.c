@@ -121,6 +121,9 @@ typedef struct CoreLevel {
     /* A cut scene with NO_TRIGGERS is playing: area enters are dropped
      * (the reference es_DisableTriggers). Set by app_tick_level each tick. */
     bool triggers_disabled;
+    /* A cut scene with the controlled-actor flag is playing: the AI does
+     * not count the User as hostile (the reference ai_ignoreplayer). */
+    bool ai_ignores_user;
     u32 pending_area_enters;
     u32 dropped_area_enters;
     bool sound_live;
@@ -1367,7 +1370,10 @@ static BreakRuntimeError app_tick_chaser(CoreApp *app, u32 tick) {
     target.point = user_position;
     Entity visible;
     u32 visible_count = 0u;
-    if (break_sight_query(&sight, &target, 1u, app_chaser_sees_user, level,
+    /* CAIActor::IsHostile is false for an ignored controlled actor, and the
+     * perception pass skips non-hostile targets before line of sight. */
+    if (!level->ai_ignores_user &&
+        break_sight_query(&sight, &target, 1u, app_chaser_sees_user, level,
                           &visible, 1u, &visible_count) != BREAK_NAV_OK) {
         return BREAK_RUNTIME_FAILED;
     }
@@ -1434,6 +1440,19 @@ static BreakRuntimeError app_tick_chaser(CoreApp *app, u32 tick) {
     return app_trace_chaser(app, tick);
 }
 
+/* Starts the --movie sequence on the first level tick unless the scenario
+ * starts it with movie-play. It runs before the level update, so the cut
+ * scene's flags hold from that tick on (the reference PlaySequence calls
+ * BeginCutScene before any update). */
+static BreakRuntimeError app_start_movie(CoreApp *app) {
+    BreakRuntimeError result;
+    if (!app->movie || app->movie_started || app->movie_waits_for_play) return BREAK_RUNTIME_OK;
+    result = core_app_movie_play(app->movie);
+    if (result != BREAK_RUNTIME_OK) return result;
+    app->movie_started = true;
+    return BREAK_RUNTIME_OK;
+}
+
 /* The cut-scene flags of the --movie sequence in effect this tick. */
 static i32 app_movie_flags(const CoreApp *app) {
     CoreAppMovieStats stats;
@@ -1453,13 +1472,6 @@ static BreakRuntimeError app_tick_movie(CoreApp *app, u32 tick) {
     CoreAppMovieStats stats;
     BreakRuntimeError result;
     if (!app->movie) return BREAK_RUNTIME_OK;
-    /* A scenario with movie-play starts it there instead of on the first
-     * level tick. */
-    if (!app->movie_started && !app->movie_waits_for_play) {
-        result = core_app_movie_play(app->movie);
-        if (result != BREAK_RUNTIME_OK) return result;
-        app->movie_started = true;
-    }
     result = core_app_movie_update(app->movie, CORE_APP_FIXED_DT, positions, moved);
     if (result != BREAK_RUNTIME_OK) return result;
     core_app_movie_stats(app->movie, &stats);
@@ -3331,8 +3343,10 @@ static BreakRuntimeError app_trace_level_users(CoreApp *app, u32 tick) {
 static BreakRuntimeError app_tick_level(CoreApp *app, u32 tick,
                                         const CoreAppInputFrame *frame) {
     CoreLevel *level = app->level;
-    BreakRuntimeError result;
+    BreakRuntimeError result = app_start_movie(app);
+    if (result != BREAK_RUNTIME_OK) return result;
     level->triggers_disabled = (app_movie_flags(app) & MOVIE_SEQUENCE_NO_TRIGGERS) != 0;
+    level->ai_ignores_user = (app_movie_flags(app) & MOVIE_SEQUENCE_NO_CONTROLLED_ACTOR) != 0;
     break_kernel_tick(level->actor_runtime, CORE_APP_FIXED_DT);
     BreakFlowError flow = break_flow_runtime_tick(level->flow);
     if (flow != BREAK_FLOW_OK) {

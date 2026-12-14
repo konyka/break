@@ -3734,6 +3734,34 @@ TEST(cut_scene_no_triggers_drops_the_area_enter) {
     ASSERT_EQ(posts, 0u);
 }
 
+/* NO_PLAYER (0x20) on a cut scene makes the AI ignore the controlled actor:
+ * the reference BeginCutScene HidePlayer(true) sets ai_ignoreplayer 1, and
+ * CAIActor::IsHostile then returns false for AIOBJECT_PLAYER, which the
+ * perception pass checks before line of sight. The Chaser starts chasing
+ * only once it sees the User, so for the 1 s cut scene it stays where the
+ * level put it, then sees the User and chases. */
+TEST(cut_scene_no_player_hides_the_user_from_the_chaser) {
+    static const char hidden[] =
+        "<Sequence Flags=\"40\" StartTime=\"0\" EndTime=\"1\"><Nodes/></Sequence>";
+    static const char plain[] =
+        "<Sequence Flags=\"8\" StartTime=\"0\" EndTime=\"1\"><Nodes/></Sequence>";
+    static f64 hid_x[128], hid_z[128], plain_x[128], plain_z[128];
+    BreakRuntimeError result = BREAK_RUNTIME_FAILED;
+    int exit_code = -1;
+    memset(hid_x, 0, sizeof(hid_x));
+    memset(hid_z, 0, sizeof(hid_z));
+    memset(plain_x, 0, sizeof(plain_x));
+    memset(plain_z, 0, sizeof(plain_z));
+    movie_flag_run(plain, plain_x, plain_z, 128u, &result, &exit_code);
+    ASSERT_EQ(result, BREAK_RUNTIME_OK);
+    movie_flag_run(hidden, hid_x, hid_z, 128u, &result, &exit_code);
+    ASSERT_EQ(result, BREAK_RUNTIME_OK);
+    ASSERT_EQ(exit_code, 0);
+    ASSERT_TRUE(plain_x[50] != plain_x[10] || plain_z[50] != plain_z[10]);
+    ASSERT_TRUE(hid_x[50] == hid_x[10] && hid_z[50] == hid_z[10]);
+    ASSERT_TRUE(hid_x[95] != hid_x[65] || hid_z[95] != hid_z[65]);
+}
+
 /* The reference rules revive moves the actor to a spawn point. A Chaser that
  * comes back to life returns to its level spawn on the next tick and
  * starts chasing again from there. */
@@ -4191,6 +4219,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(scenario_movie_play_and_stop_control_the_sequence);
     RUN_TEST(cut_scene_no_ai_stops_the_chaser_while_it_plays);
     RUN_TEST(cut_scene_no_triggers_drops_the_area_enter);
+    RUN_TEST(cut_scene_no_player_hides_the_user_from_the_chaser);
     RUN_TEST(revived_chaser_returns_to_its_spawn);
     RUN_TEST(level_users_invalid_entries_are_dropped_and_not_recorded);
     RUN_TEST(level_users_replay_requires_network_off);
