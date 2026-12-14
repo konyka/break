@@ -3762,6 +3762,77 @@ TEST(cut_scene_controlled_actor_flag_hides_the_user_from_the_chaser) {
     ASSERT_TRUE(hid_x[95] != hid_x[65] || hid_z[95] != hid_z[65]);
 }
 
+/* The controlled-actor flag also hides the controlled actor's entity (the
+ * reference CEntity::Hide, whose ENTITY_EVENT_HIDE stops its render proxy):
+ * while the cut scene plays, the User's world object (scene node 1, object
+ * id 2) is not drawn; after it ends it is drawn again. */
+TEST(cut_scene_controlled_actor_flag_hides_the_user_object) {
+    static const char scenario_text[] =
+        "core-app-scenario 1\n"
+        "seed 12648430\n"
+        "fixed-dt-ns 16666667\n"
+        "1 level\n"
+        "100 quit\n";
+    static const char movie_text[] =
+        "<Sequence Flags=\"40\" StartTime=\"0\" EndTime=\"1\"><Nodes/></Sequence>";
+    char scenario_path[512];
+    char trace_path[512];
+    char movie_path[512];
+    char line[2048];
+    FILE *file;
+    CoreAppConfig config;
+    BreakRuntimeError result;
+    int exit_code = -1;
+    u32 hidden_frames = 0u, shown_frames = 0u, shown_during = 0u, hidden_after = 0u;
+    memset(&config, 0, sizeof(config));
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_movie_hide_scenario");
+    test_tmp(trace_path, sizeof(trace_path), "core_app_movie_hide_trace");
+    test_tmp(movie_path, sizeof(movie_path), "core_app_movie_hide_xml");
+    file = fopen(scenario_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(scenario_text, file);
+    (void)fclose(file);
+    file = fopen(movie_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(movie_text, file);
+    (void)fclose(file);
+    config.render_mode = CORE_APP_RENDER_RECORD;
+    config.audio_mode = CORE_APP_AUDIO_RECORD;
+    config.fixed_step = true;
+    config.asset_root = CORE_APP_SOURCE_ASSET_DIR;
+    config.scenario_path = scenario_path;
+    config.trace_path = trace_path;
+    config.movie_path = movie_path;
+    result = core_app_run(&config, &exit_code);
+    ASSERT_EQ(result, BREAK_RUNTIME_OK);
+    ASSERT_EQ(exit_code, 0);
+    file = fopen(trace_path, "rb");
+    ASSERT_NOT_NULL(file);
+    while (fgets(line, (int)sizeof(line), file)) {
+        unsigned frame = 0u;
+        const char *w = strstr(line, "kind=world frame=");
+        const char *objects = strstr(line, " objects=");
+        bool has_user;
+        if (!w || !objects || sscanf(w, "kind=world frame=%u", &frame) != 1) continue;
+        has_user = strncmp(objects, " objects=1,2,", 13) == 0;
+        if (frame >= 1u && frame <= 59u) {
+            if (has_user) shown_during++;
+            else hidden_frames++;
+        } else if (frame >= 62u) {
+            if (has_user) shown_frames++;
+            else hidden_after++;
+        }
+    }
+    (void)fclose(file);
+    (void)remove(scenario_path);
+    (void)remove(trace_path);
+    (void)remove(movie_path);
+    ASSERT_EQ(shown_during, 0u);
+    ASSERT_EQ(hidden_frames, 59u);
+    ASSERT_EQ(hidden_after, 0u);
+    ASSERT_TRUE(shown_frames > 30u);
+}
+
 /* The reference rules revive moves the actor to a spawn point. A Chaser that
  * comes back to life returns to its level spawn on the next tick and
  * starts chasing again from there. */
@@ -4220,6 +4291,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(cut_scene_no_ai_stops_the_chaser_while_it_plays);
     RUN_TEST(cut_scene_no_triggers_drops_the_area_enter);
     RUN_TEST(cut_scene_controlled_actor_flag_hides_the_user_from_the_chaser);
+    RUN_TEST(cut_scene_controlled_actor_flag_hides_the_user_object);
     RUN_TEST(revived_chaser_returns_to_its_spawn);
     RUN_TEST(level_users_invalid_entries_are_dropped_and_not_recorded);
     RUN_TEST(level_users_replay_requires_network_off);

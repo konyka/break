@@ -46,6 +46,8 @@
 #define CORE_APP_TEXT_FILE_MAX_BYTES (1u << 20)
 #define CORE_APP_IO_TIMEOUT_MS 5000u
 #define CORE_APP_USER_ENTITY_INDEX 2u
+/* The User's scene node; its world object id is this + 1. */
+#define CORE_APP_USER_NODE_INDEX 1u
 #define CORE_APP_CHASER_ENTITY_INDEX 3u
 #define CORE_APP_VEHICLE_NODE_INDEX 4u
 #define CORE_APP_VEHICLE_REACH 3.0f
@@ -1109,7 +1111,7 @@ static BreakRuntimeError stage_simulation(CoreLevel *candidate) {
     }
     Entity user = candidate->world->entities[CORE_APP_USER_ENTITY_INDEX];
     if (!world_entity_exists(candidate->world, user)) return BREAK_RUNTIME_STALE;
-    const SceneNode *node = &candidate->scene.nodes[1];
+    const SceneNode *node = &candidate->scene.nodes[CORE_APP_USER_NODE_INDEX];
     Vec3 center = app_node_position(node);
     Vec3 feet = vec3(center.e[0], center.e[1] - fabsf(node->world_transform.e[1][1]),
                      center.e[2]);
@@ -1662,8 +1664,18 @@ static BreakRuntimeError app_publish_world(CoreApp *app, u32 tick) {
     memset(&visibility, 0, sizeof(visibility));
     visibility.camera = eye;
     visibility.camera_forward = forward;
-    visibility.outdoor_ids = level->visible_ids;
-    visibility.outdoor_count = level->visible_count;
+    /* The controlled-actor cut-scene flag hides the User's entity (the
+     * reference CEntity::Hide stops its render proxy): its object, scene node
+     * CORE_APP_USER_NODE_INDEX, leaves the visible set for the frame. */
+    u32 shown_ids[CORE_APP_WORLD_OBJECTS];
+    u32 shown_count = 0u;
+    const bool hide_user = (app_movie_flags(app) & MOVIE_SEQUENCE_NO_CONTROLLED_ACTOR) != 0;
+    for (u32 i = 0u; i < level->visible_count; ++i) {
+        if (hide_user && level->visible_ids[i] == CORE_APP_USER_NODE_INDEX + 1u) continue;
+        shown_ids[shown_count++] = level->visible_ids[i];
+    }
+    visibility.outdoor_ids = shown_ids;
+    visibility.outdoor_count = shown_count;
     WorldPresentationInput input;
     memset(&input, 0, sizeof(input));
     input.frame_id = tick;
