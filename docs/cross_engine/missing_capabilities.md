@@ -1907,3 +1907,23 @@ whole-branch 无实现侧缺陷；agent-797 已在任何禁止运行前将 TSan 
 未过滤 CTest 实测 **663 total = 659 PASS + 4 SKIP + 0 FAIL（375.63 秒）**，SKIP 不计 PASS；全量后 no-tests 与仓库合同 **3/3** 通过。证据在 `build-baseline/projectile-lethal-final-20261211-230516/`、`build-combat-asan/projectile-lethal-final-20261211-230516/`、`build-combat-tsan/projectile-lethal-final-20261211-230516/`。精确验证提交/HEAD 合同见 Task 2 report。
 
 这些结果只收窄本切片缺口。Step 5 已完成：验证提交 `526a5b04dc74c4b912501edb50eaedfb9097b533` 的三项合同 **3/3 PASS（168.93 秒）**。首轮交付已将 `origin/cryengine-behavior-parity` 从 `f5ca92f34c992f43bf010e435b9a385fce24f280` 普通 fast-forward 到该 SHA，post-push `ls-remote` 一致；Actions 无行，CI **NOT RUN**，PR=`[]` 且未创建，无强推或 master 合并。本次最终状态提交不包含自身 SHA、不声称已推送；其精确 HEAD 须 fresh 三项合同，再由 controller fast-forward，最终 SHA 由 controller 的 `ls-remote`/最终回复给出，Step 6 在此之前 PENDING；生产 BRCF、生产 REVIVE、通用身份、remote presentation、动态 Cry、跨机和实体平台仍开放。production-lethal TSan CTest 与 full three-process Lua/core_app TSan 未运行，继续 NOT RUN，长期 CryENGINE parity 继续 active。
+
+## 2026-12-14：逐模块缺口的当前状态（汇总）
+
+以下对应一份逐模块缺口表中的每一行，只引用已经在仓库中的证据，不重复细节。“与参考一致”指已对照 `~/opensource/game_engine/CryENGINE_FullCode_PC_v3_1_2_1742` 的源码确认原描述不构成 parity 缺口。
+
+| 模块 | 原缺口 | 当前状态 | 证据 |
+|---|---|---|---|
+| Cry3DEngine | 世界表现缺真实 GPU 截图；“没有光照材质” | 光照材质已在（`d3e4f374`）；Vulkan（RTX A5000）与 OpenGL（Mesa Intel）真实 GPU 截图测试 PASS。D3D12/Metal 与其它平台 NOT RUN | `docs/design/world_presentation.md` 2026-12-13 补充 |
+| CryAction | 只输出开火意图；命中、生命、死亡、弹道、客户端伤害裁决未交付 | 已交付：服务端即时命中与匀速弹丸、生命扣减、死亡、复活、伤害距离衰减、散布，经 Snowflake 复制到生产客户端；客户端不能自报命中 | `docs/design/items_weapons.md`；`online_session_network.md` 2026-12-11/12 各节 |
+| CryAISystem | 不做 RVO 避障 | 与参考一致：参考用 `CAIRadialOccypancy` 占用图而非 RVO；该算法已逐行移植并接入 core_app（`--ai-occupancy-steering`） | `docs/design/ai_dynamic.md` 第 184–218 行 |
+| CryAnimation | 骨骼遮罩只能单选 0–63 号关节 | 已交付：每层 128 个关节的启用位，旧掩码兼容 | `docs/design/animation_extended.md` 2026-12-10 |
+| CryEntitySystem | 组件代替代理/扩展体系 | 设计取舍，保持不变 | `docs/design/core_style_runtime.md` 第 33 行 |
+| CryInput | 只实现 Linux 和 Windows 后端 | 与参考一致：参考 PC 版也只有 DirectInput/XInput 与 SDL 两条后端 | `docs/design/input_extended.md` 2026-12-13 |
+| CryNetwork | core_app 启用、生产关卡重建基线、跨连接共享 World、预测回滚、远端验收 | 前四项已交付到生产路径（共享 World 第一条数据为客户端视角，预测回滚的空闲帧对齐有已记录的限制）；远端 CI 覆盖三平台与 arm64，跨机与实体机 NOT RUN | `docs/design/online_session_network.md` 2026-12-14 清单 |
+| CryPhysics | 跨平台浮点逐位一致没有完全保证；部分物理功能未纳入 arm64 测试 | 回放与扩展物理（布料、绳索、软体、破坏、载具、角色）均有跨架构金标准，`-ffp-contract=off`；扩展金标准已纳入 arm64 QEMU CI 并在 aarch64 -O0/-O2 本机核对 | `docs/design/physics_extended.md`；`Implementation_Status.md` 2026-12-14 合并一节 |
+| CryScriptSystem | 不支持的类型直接返回失败 | 与参考一致（参考 `ToAny` 对 thread 等同样失败）；函数值已按参考转为引用 | `docs/design/lua_debug_binding.md` 2026-12-13 |
+| CrySoundSystem | 真实听测、跨采样率、真机验证未做 | 仍未做（需要人耳与真实设备） | `docs/design/core_style_runtime.md` 第 221 行 |
+| CrySystem | XML 是受限格式；插件只做哈希白名单 | XML：BOM、数值引用、硬上限已按参考语料对齐；插件：参考没有任何校验，哈希白名单比参考更严，不做 | `docs/design/system_extensions.md` 2026-12-13 各节 |
+
+不在上表模块中、仍未覆盖的参考部分：CryFont、CryMovie（过场）、Sandbox 编辑器（Break 用自有 myui 编辑器，不是移植）。`break_kernel` 与 `break_ai` 仍是独立静态库，接入 core_app 应用线，不链入 engine 主库。
