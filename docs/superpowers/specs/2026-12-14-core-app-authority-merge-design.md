@@ -42,3 +42,16 @@ CryENGINE 3.1.2 的客户端写入只经两件事：
 - 两进程回路：独立测试客户端 `world-client-view` 经 TLS 写自己的视角，另一个连接收到；写别人的槽不生效（`test_core_app_network_world_client_view`）。
 - 生产客户端发送视角：未做。生产客户端目前没有视角输入，移动一律以 `camera_yaw = 0` 计算（`core_app_simulation.c` 的 `break_kernel_move_wish` 调用），要先加入鼠标或手柄的视角动作，再由客户端把它写进自己槽的组件 19 并发送 BRWD。
 
+## 7. 生产客户端视角输入（下一步的规格）
+
+参考的鼠标视角（`Game/GameDll/PlayerInput.cpp`）：
+
+- 动作 `rotateyaw`（鼠标 x，`GameActions.actions:14`）由 `OnActionRotateYaw`（第 1040 行）处理：`m_deltaRotation.z -= value`，即鼠标向右移动使偏航减小。手柄 `xi_rotateyaw`（第 1453 行）经 `MapControllerValue` 映射，并有 0.003 的死区。
+- 每帧把累积的增量乘以 `mouseSensitivity = 0.00333 * max(0.01, cl_sensitivity)`（第 581、612 行），`cl_sensitivity` 默认 45（CVar 注册在 `Game/GameDll` 的 CVar 表第 100 行），结果以弧度加到视角上，然后清零增量。
+
+Break 的对应做法：
+
+- core_app 动作表新增 `rotate_yaw`，默认绑定 `mouse_axis 0`（scale -1）。scenario 已支持 `mouse_move`（不足时补上）。
+- 生产客户端每个快照帧把 `rotate_yaw` 的值乘以 `0.00333 × 45` 弧度加到本地偏航，换算成 1/65536 圈的 `u32` 写入自己槽的组件 19（需要服务端 `--world-client-view`，客户端相应开关），并以 BRWD delta 发给服务端。
+- 测试：动作绑定单元测试（默认绑定与 scale）、客户端偏航累积的单元测试、`--connect --world-client-view` 两进程回路（服务端 trace `merged>=1`，另一个连接看到非零视角）。
+
