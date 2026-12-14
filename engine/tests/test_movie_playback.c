@@ -196,6 +196,122 @@ TEST(stop_all_and_invalid_input) {
     ASSERT_FLOAT_EQ(movie_playback_time(NULL, 1u), -1.0f, 0.0);
 }
 
+/* ---- play and stop from inside Animate (the director's Sequence track) ---- */
+
+typedef struct Nested {
+    Recorder r;
+    MoviePlayback *playback;
+    u32 play_on;   /* the sequence whose animate plays play_id */
+    f32 play_at;
+    u32 play_id;
+    u32 stop_on;   /* the sequence whose animate stops stop_id */
+    f32 stop_at;
+    u32 stop_id;
+} Nested;
+
+static void nested_animate(void *user, u32 sequence, const MovieAnimContext *c) {
+    Nested *n = (Nested *)user;
+    on_animate(&n->r, sequence, c);
+    if (sequence == n->play_on && c->time == n->play_at && !c->single_frame) {
+        MovieSequenceDesc d = seq(n->play_id, 0, 0.0f, 10.0f);
+        (void)movie_playback_play(n->playback, &d, true, NAN, NAN);
+    }
+    if (sequence == n->stop_on && c->time == n->stop_at && !c->single_frame) {
+        (void)movie_playback_stop(n->playback, n->stop_id);
+    }
+}
+
+static void nested_event(void *user, u32 sequence, MovieEvent event) {
+    on_event(&((Nested *)user)->r, sequence, event);
+}
+
+static void nested_activate(void *user, u32 sequence) { on_activate(&((Nested *)user)->r, sequence); }
+
+static void nested_deactivate(void *user, u32 sequence) {
+    on_deactivate(&((Nested *)user)->r, sequence);
+}
+
+static void nested_start(MoviePlayback *playback, Nested *n) {
+    MoviePlaybackHooks hooks = {n, nested_animate, nested_activate, nested_deactivate, nested_event};
+    memset(n, 0, sizeof(*n));
+    n->playback = playback;
+    movie_playback_init(playback, &hooks);
+}
+
+/* A sequence played from another's Animate goes to the end of the list and
+ * is animated later in the same Update (the reference list iteration
+ * reaches the appended element). */
+TEST(a_sequence_played_from_animate_runs_in_the_same_update) {
+    static MoviePlayback playback;
+    static Nested n;
+    MovieSequenceDesc a = seq(1u, 0, 0.0f, 10.0f);
+    nested_start(&playback, &n);
+    n.play_on = 1u;
+    n.play_at = 0.5f;
+    n.play_id = 2u;
+    ASSERT_TRUE(movie_playback_play(&playback, &a, false, NAN, NAN));
+    n.r.log[0] = '\0';
+    movie_playback_update(&playback, 0.5f);
+    ASSERT_STR_EQ(n.r.log, "A1@0;");
+    movie_playback_update(&playback, 0.5f);
+    ASSERT_STR_EQ(n.r.log, "A1@0;A1@0.5;on2;START2;A2@0;");
+    movie_playback_update(&playback, 0.5f);
+    ASSERT_STR_EQ(n.r.log, "A1@0;A1@0.5;on2;START2;A2@0;A1@1;A2@0.5;");
+}
+
+/* Stopping another sequence from Animate removes it at once: one before
+ * the animating one does not make the next one be skipped, one after it is
+ * not animated in this pass. */
+TEST(a_sequence_stopped_from_animate_leaves_the_pass_intact) {
+    static MoviePlayback playback;
+    static Nested n;
+    MovieSequenceDesc s1 = seq(1u, 0, 0.0f, 10.0f);
+    MovieSequenceDesc s2 = seq(2u, 0, 0.0f, 10.0f);
+    MovieSequenceDesc s3 = seq(3u, 0, 0.0f, 10.0f);
+    nested_start(&playback, &n);
+    n.stop_on = 2u;
+    n.stop_at = 0.5f;
+    n.stop_id = 1u;
+    ASSERT_TRUE(movie_playback_play(&playback, &s1, false, NAN, NAN));
+    ASSERT_TRUE(movie_playback_play(&playback, &s2, false, NAN, NAN));
+    ASSERT_TRUE(movie_playback_play(&playback, &s3, false, NAN, NAN));
+    movie_playback_update(&playback, 0.5f);
+    n.r.log[0] = '\0';
+    movie_playback_update(&playback, 0.5f);
+    ASSERT_STR_EQ(n.r.log, "A1@0.5;A2@0.5;A1@10s;off1;STOP1;A3@0.5;");
+    nested_start(&playback, &n);
+    n.stop_on = 1u;
+    n.stop_at = 0.5f;
+    n.stop_id = 3u;
+    ASSERT_TRUE(movie_playback_play(&playback, &s1, false, NAN, NAN));
+    ASSERT_TRUE(movie_playback_play(&playback, &s2, false, NAN, NAN));
+    ASSERT_TRUE(movie_playback_play(&playback, &s3, false, NAN, NAN));
+    movie_playback_update(&playback, 0.5f);
+    n.r.log[0] = '\0';
+    movie_playback_update(&playback, 0.5f);
+    ASSERT_STR_EQ(n.r.log, "A1@0.5;A3@10s;off3;STOP3;A2@0.5;");
+    ASSERT_FALSE(movie_playback_is_playing(&playback, 3u));
+}
+
+/* A sequence stopping itself from its own Animate (undefined in the
+ * reference, which erases the element it iterates) is removed safely and
+ * the next one is still animated. */
+TEST(a_sequence_stopping_itself_from_animate_is_safe) {
+    static MoviePlayback playback;
+    static Nested n;
+    MovieSequenceDesc s1 = seq(1u, 0, 0.0f, 10.0f);
+    MovieSequenceDesc s2 = seq(2u, 0, 0.0f, 10.0f);
+    nested_start(&playback, &n);
+    n.stop_on = 1u;
+    n.stop_at = 0.0f;
+    n.stop_id = 1u;
+    ASSERT_TRUE(movie_playback_play(&playback, &s1, false, NAN, NAN));
+    ASSERT_TRUE(movie_playback_play(&playback, &s2, false, NAN, NAN));
+    n.r.log[0] = '\0';
+    movie_playback_update(&playback, 0.5f);
+    ASSERT_STR_EQ(n.r.log, "A1@0;A1@10s;off1;STOP1;A2@0;");
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(update_animates_then_advances_and_stops_at_the_end);
     RUN_TEST(loop_and_constant_out_of_range);
@@ -204,4 +320,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(pause_and_seek);
     RUN_TEST(no_cutscenes_refuses_and_stops_cut_scenes);
     RUN_TEST(stop_all_and_invalid_input);
+    RUN_TEST(a_sequence_played_from_animate_runs_in_the_same_update);
+    RUN_TEST(a_sequence_stopped_from_animate_leaves_the_pass_intact);
+    RUN_TEST(a_sequence_stopping_itself_from_animate_is_safe);
 TEST_MAIN_END()

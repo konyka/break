@@ -132,7 +132,22 @@ void movie_playback_update(MoviePlayback *playback, f32 dt) {
         }
         context.single_frame = ps->single_frame;
         ps->single_frame = false;
-        animate(playback, ps->sequence.id, &context);
+        {
+            /* Animate may play or stop sequences (a director's Sequence
+             * track): the reference list keeps its iterator on the element,
+             * so the pass continues after this sequence wherever it now is,
+             * or at the element that took its place when it was removed. */
+            const u32 id = ps->sequence.id;
+            const u32 count_before = playback->playing_count;
+            i32 now;
+            animate(playback, id, &context);
+            now = find_playing(playback, id);
+            if (now >= 0) {
+                i = (u32)now;
+            } else if (playback->playing_count < count_before) {
+                i--;
+            }
+        }
     }
     for (u32 i = 0u; i < stop_count; ++i) (void)movie_playback_stop(playback, stop[i]);
 }
