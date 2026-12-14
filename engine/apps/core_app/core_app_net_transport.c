@@ -16,6 +16,8 @@
 #include "core_app_identity_remote.h"
 #include "core_app_identity_shared.h"
 
+#include <ecs/authority_merge.h>
+#include <ecs/net_entity_map.h>
 #include <ecs/world_session.h>
 #include <network/break_enroll.h>
 #include <network/break_keyring.h>
@@ -276,6 +278,9 @@ typedef struct CoreAppNetWorldStats {
     u64 publish_rejected;
     u64 notice_overloads;
     u64 level_rebaselines;
+    u64 client_view_merged;
+    u64 client_view_rejected;
+    u64 client_view_regranted;
     u64 reliable_published;
     u64 reliable_refused;
     u64 reliable_backlog_max;
@@ -497,6 +502,13 @@ struct CoreAppNetTransport {
      * level_user_head), and the last state the runtime handed back. */
     bool level_users;
     bool prediction_anonymous;
+    bool world_client_view;
+    /* Client view merge: the authoritative World's persistent ids (one per
+     * prediction slot), each inbound World's ids, and the grants. */
+    BreakNetEntityMap *client_view_ids;
+    BreakNetEntityMap *client_view_inbound_ids[CORE_APP_NET_MAX_CONNECTIONS];
+    BreakNetEntityId client_view_slot_ids[CORE_APP_NET_MAX_CONNECTIONS];
+    BreakAuthorityMerge *client_view_merge;
     u32 level_user_interest_radius;
     bool interest_cull_fixed_objects;
     bool prediction_interest_same_group;
@@ -1272,6 +1284,7 @@ static World *net_world_diagnostic_create(const CoreAppNetTransport *t) {
         }
         world_register_component(diagnostic, component, (u32)schema->size);
     }
+    if (t->world_client_view) world_register_component(diagnostic, 19u, (u32)sizeof(u32));
     return diagnostic;
 }
 
@@ -1313,9 +1326,13 @@ static bool net_world_create_prediction_slots(CoreAppNetTransport *t) {
          BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
         {18u, 1u, sizeof(i32), _Alignof(i32),
          BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
+        {19u, 1u, sizeof(u32), _Alignof(u32),
+         BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES, NULL, NULL},
     };
     const usize schema_count = sizeof(schemas) / sizeof(schemas[0]);
     for (u32 i = 0u; i < schema_count; ++i) {
+        /* 19 is the client view, only with --world-client-view */
+        if (!t->world_client_view && schemas[i].component_id == 19u) continue;
         /* 13..16 belong to --level-users only; 17 and 18 are the prediction
          * body's z axis and are always present in the combined mode */
         if (!t->level_users && schemas[i].component_id >= 13u &&
@@ -1339,6 +1356,7 @@ static bool net_world_create_prediction_slots(CoreAppNetTransport *t) {
                 continue;
             }
             if (t->prediction_anonymous && schemas[component].component_id == 10u) continue;
+            if (!t->world_client_view && schemas[component].component_id == 19u) continue;
             if (!world_add_component(t->world_authoritative, slot,
                                      schemas[component].component_id)) {
                 return false;
@@ -1348,6 +1366,117 @@ static bool net_world_create_prediction_slots(CoreAppNetTransport *t) {
     }
     t->world_prediction_slots_created = true;
     return true;
+}
+
+/* The client view is the only client-written value: any u32 is a yaw. */
+static BreakWorldMergeVerdict net_client_view_validate(void *user,
+                                                       BreakWorldMergeConnection connection,
+                                                       BreakNetEntityId id,
+                                                       ComponentType component,
+                                                       const void *current, const void *proposed,
+                                                       void *accepted, u32 size) {
+    (void)user;
+    (void)connection;
+    (void)id;
+    (void)current;
+    (void)proposed;
+    (void)accepted;
+    return component == 19u && size == sizeof(u32) ? BREAK_WORLD_MERGE_ACCEPT
+                                                     : BREAK_WORLD_MERGE_REJECT;
+}
+
+/* One persistent id per prediction slot entity, and the merge that grants a
+ * connection its own slot (component 19 only). */
+static bool net_client_view_create(CoreAppNetTransport *t) {
+    BreakNetEntityMapConfig map_config = {CORE_APP_NET_MAX_CONNECTIONS, 1u};
+    BreakAuthorityMergeComponent component;
+    BreakAuthorityMergeConfig config;
+    if (!t->world_prediction_slots_created ||
+        !break_net_entity_map_create(&map_config, &t->client_view_ids)) {
+        return false;
+    }
+    for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
+        if (break_net_entity_map_bind_new(t->client_view_ids, 1u, t->world_prediction_slots[i],
+                                          &t->client_view_slot_ids[i]) != BREAK_NET_ENTITY_OK) {
+            return false;
+        }
+    }
+    memset(&component, 0, sizeof(component));
+    component.component = 19u;
+    component.validate = net_client_view_validate;
+    memset(&config, 0, sizeof(config));
+    config.authoritative = t->world_authoritative;
+    config.ids = t->client_view_ids;
+    config.authoritative_key = 1u;
+    config.components = &component;
+    config.component_count = 1u;
+    config.max_owned_per_connection = 1u;
+    config.slot_count = CORE_APP_NET_MAX_CONNECTIONS;
+    return break_authority_merge_create(&config, &t->client_view_merge) == BREAK_WORLD_MERGE_OK;
+}
+
+static void net_client_view_destroy(CoreAppNetTransport *t) {
+    break_authority_merge_destroy(t->client_view_merge);
+    t->client_view_merge = NULL;
+    for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
+        if (t->client_view_inbound_ids[i]) {
+            break_net_entity_map_destroy(t->client_view_inbound_ids[i]);
+            t->client_view_inbound_ids[i] = NULL;
+        }
+    }
+    if (t->client_view_ids) break_net_entity_map_destroy(t->client_view_ids);
+    t->client_view_ids = NULL;
+    memset(t->client_view_slot_ids, 0, sizeof(t->client_view_slot_ids));
+}
+
+/* A slot's World opened: grant its own slot and give it a fresh inbound id
+ * map (the peer's entities are its own, so the map belongs to the slot). */
+static void net_client_view_open(CoreAppNetTransport *t, u32 slot) {
+    BreakNetEntityMapConfig map_config = {CORE_APP_NET_MAX_CONNECTIONS, 1u};
+    if (!t->client_view_merge) return;
+    if (t->client_view_inbound_ids[slot]) break_net_entity_map_destroy(t->client_view_inbound_ids[slot]);
+    t->client_view_inbound_ids[slot] = NULL;
+    (void)break_net_entity_map_create(&map_config, &t->client_view_inbound_ids[slot]);
+    (void)break_authority_merge_open(t->client_view_merge, slot, &t->client_view_slot_ids[slot],
+                                     1u);
+}
+
+static void net_client_view_close(CoreAppNetTransport *t, u32 slot) {
+    if (!t->client_view_merge) return;
+    (void)break_authority_merge_close(t->client_view_merge, slot);
+    if (t->client_view_inbound_ids[slot]) break_net_entity_map_destroy(t->client_view_inbound_ids[slot]);
+    t->client_view_inbound_ids[slot] = NULL;
+}
+
+/* A level rebaseline re-grants every open slot its own entity. An open
+ * replaces the slot's previous grant, so nothing from the old level stays,
+ * and a closed slot already holds none. */
+static void net_client_view_rebaseline(CoreAppNetTransport *t) {
+    if (!t->client_view_merge) return;
+    for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
+        if (t->world_open[i] &&
+            break_authority_merge_open(t->client_view_merge, i, &t->client_view_slot_ids[i], 1u) ==
+                BREAK_WORLD_MERGE_OK) {
+            t->world_stats.client_view_regranted++;
+        }
+    }
+}
+
+/* After a slot's inbound World took this tick's packets. */
+static void net_client_view_apply(CoreAppNetTransport *t, u32 slot) {
+    BreakWorldMergeReport report;
+    BreakWorldMergeResult result;
+    if (!t->client_view_merge || !t->world_diagnostics[slot] || !t->client_view_inbound_ids[slot]) {
+        return;
+    }
+    result = break_authority_merge_apply(t->client_view_merge, slot, t->world_diagnostics[slot],
+                                         t->client_view_inbound_ids[slot], 1u, &report);
+    if (result == BREAK_WORLD_MERGE_OK && report.written != 0u) {
+        t->world_stats.client_view_merged++;
+    } else if (result == BREAK_WORLD_MERGE_REJECTED) {
+        t->world_stats.client_view_rejected++;
+        t->world_force_full[slot] = true;
+    }
 }
 
 static bool net_world_create(CoreAppNetTransport *t) {
@@ -1382,6 +1511,7 @@ static bool net_world_create(CoreAppNetTransport *t) {
     if (t->prediction && t->world_replication && !net_world_create_prediction_slots(t)) {
         return false;
     }
+    if (t->world_client_view && !net_client_view_create(t)) return false;
     t->world_session = net_world_session_create(t, 0u);
     if (!t->world_session) return false;
     {
@@ -1662,6 +1792,7 @@ static void net_world_sync_level(CoreAppNetTransport *t) {
     if (confirmed > t->world_level_generation) {
         t->world_level_generation = confirmed;
         t->world_stats.level_rebaselines++;
+        net_client_view_rebaseline(t);
     }
 }
 
@@ -1782,6 +1913,7 @@ static CoreAppNetWorldTransitionResult net_world_reconcile_slot(CoreAppNetTransp
                 t->world_diagnostics[slot] = t->world_pending_diagnostics[slot];
                 t->world_pending_diagnostics[slot] = NULL;
                 t->world_stats.opened++;
+                net_client_view_open(t, slot);
                 if (t->world_admission_pending[slot]) {
                     t->world_admission_pending[slot] = false;
                     if (t->world_desired_open[slot]) t->stats.opened++;
@@ -1802,6 +1934,7 @@ static CoreAppNetWorldTransitionResult net_world_reconcile_slot(CoreAppNetTransp
             t->world_open[slot] = false;
             t->world_connection_epochs[slot] = 0u;
             t->world_stats.closed++;
+            net_client_view_close(t, slot);
             world_destroy(t->world_diagnostics[slot]);
             t->world_diagnostics[slot] = NULL;
             net_world_clear_control_state(t, slot);
@@ -1883,6 +2016,7 @@ static void net_world_close(CoreAppNetTransport *t, u32 slot) {
         }
     }
     t->world_admission_pending[slot] = false;
+    net_client_view_close(t, slot);
     world_destroy(t->world_diagnostics[slot]);
     t->world_diagnostics[slot] = NULL;
     net_world_clear_control_state(t, slot);
@@ -1946,6 +2080,7 @@ static void net_world_destroy(CoreAppNetTransport *t) {
     break_world_snapshot_log_destroy(t->world_log);
     t->world_log = NULL;
     break_world_session_destroy(t->world_session);
+    net_client_view_destroy(t);
     world_destroy(t->world_authoritative);
     break_schema_registry_destroy(t->world_schemas);
     t->world_session = NULL;
@@ -2294,6 +2429,7 @@ static void net_world_tick_drain(CoreAppNetTransport *t, u64 now_ms) {
         if (!t->world_open[i]) continue;
         (void)break_world_session_drain(t->world_session, t->keys[i], t->world_diagnostics[i],
                                         CORE_APP_WORLD_DRAIN_BUDGET);
+        net_client_view_apply(t, i);
         if (!t->world_adapter) continue;
         if (!t->world_control_pending[i]) {
             t->world_control_pending[i] = break_world_session_poll_control(
@@ -4592,6 +4728,7 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
         (config->combat && !config->aspect_replication) ||
         (config->level_users && (!config->world_replication || !config->prediction)) ||
         (config->prediction_anonymous && (!config->world_replication || !config->prediction)) ||
+        (config->world_client_view && (!config->world_replication || !config->prediction)) ||
         (config->level_user_interest_radius != 0u && !config->level_users) ||
         (config->interest_cull_fixed_objects && config->level_user_interest_radius == 0u) ||
         (config->prediction_interest_same_group &&
@@ -4629,6 +4766,7 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
     t->prediction = config->prediction;
     t->level_users = config->level_users;
     t->prediction_anonymous = config->prediction_anonymous;
+    t->world_client_view = config->world_client_view;
     t->level_user_interest_radius = config->level_user_interest_radius;
     t->interest_cull_fixed_objects = config->interest_cull_fixed_objects;
     t->prediction_interest_same_group = config->prediction_interest_same_group;
@@ -4839,6 +4977,9 @@ bool core_app_net_transport_world_for_test(CoreAppNetTransport *transport,
     out->publish_rejected = transport->world_stats.publish_rejected;
     out->notice_overloads = transport->world_stats.notice_overloads;
     out->level_rebaselines = transport->world_stats.level_rebaselines;
+    out->client_view_merged = transport->world_stats.client_view_merged;
+    out->client_view_rejected = transport->world_stats.client_view_rejected;
+    out->client_view_regranted = transport->world_stats.client_view_regranted;
     out->reliable = transport->world_reliable;
     out->reliable_published = transport->world_stats.reliable_published;
     out->reliable_evictions = net_world_reliable_evictions(transport);
@@ -4901,6 +5042,56 @@ void core_app_net_transport_world_disconnect_for_test(CoreAppNetTransport *trans
 
 int core_app_net_transport_world_slot_for_test(CoreAppNetTransport *transport, u64 key) {
     return transport ? net_slot_find(transport, key) : -1;
+}
+
+World *core_app_net_transport_world_inbound_for_test(CoreAppNetTransport *transport, u64 key) {
+    int slot;
+    if (!transport || !transport->world_replication) return NULL;
+    slot = net_slot_find(transport, key);
+    if (slot < 0 || !transport->world_open[slot]) return NULL;
+    return transport->world_diagnostics[slot];
+}
+
+bool core_app_net_transport_world_inbound_set_for_test(CoreAppNetTransport *transport, u64 key,
+                                                       u32 slot, u32 component, u32 value) {
+    int owner;
+    World *inbound;
+    BreakNetEntityMap *ids;
+    Entity entity = ENTITY_NULL;
+    u32 world_key = 0u;
+    u32 *bytes;
+    if (!transport || slot >= CORE_APP_NET_MAX_CONNECTIONS) return false;
+    owner = net_slot_find(transport, key);
+    if (owner < 0 || !transport->world_open[owner]) return false;
+    inbound = transport->world_diagnostics[owner];
+    ids = transport->client_view_inbound_ids[owner];
+    if (!inbound || !ids) return false;
+    if (break_net_entity_map_entity(ids, transport->client_view_slot_ids[slot], &world_key,
+                                    &entity) != BREAK_NET_ENTITY_OK) {
+        entity = world_create_entity(inbound);
+        if (break_net_entity_map_adopt(ids, transport->client_view_slot_ids[slot], 1u, entity) !=
+            BREAK_NET_ENTITY_OK) {
+            return false;
+        }
+    }
+    bytes = (u32 *)world_get_component(inbound, entity, component);
+    if (!bytes) bytes = (u32 *)world_add_component(inbound, entity, component);
+    if (!bytes) return false;
+    *bytes = value;
+    return true;
+}
+
+bool core_app_net_transport_world_owns_for_test(CoreAppNetTransport *transport, u32 slot) {
+    if (!transport || !transport->client_view_merge || slot >= CORE_APP_NET_MAX_CONNECTIONS) {
+        return false;
+    }
+    for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
+        if (break_authority_merge_owns(transport->client_view_merge, i,
+                                       transport->client_view_slot_ids[slot])) {
+            return true;
+        }
+    }
+    return false;
 }
 
 World *core_app_net_transport_world_reopen_for_test(CoreAppNetTransport *transport, u64 key) {

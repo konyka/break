@@ -1250,7 +1250,9 @@ static bool world_fixture_start_with(AspectTransportFixture *fixture, const char
     const u32 level_user_interest_radius = fixture->config.level_user_interest_radius;
     const bool interest_cull_fixed_objects = fixture->config.interest_cull_fixed_objects;
     const bool prediction_interest_same_group = fixture->config.prediction_interest_same_group;
+    const bool world_client_view = fixture->config.world_client_view;
     memset(fixture, 0, sizeof(*fixture));
+    fixture->config.world_client_view = world_client_view;
     fixture->config.world_use_legacy_publish = legacy;
     fixture->config.world_reliable_publish = reliable;
     fixture->config.prediction = prediction;
@@ -8002,6 +8004,95 @@ TEST(keyring_config_needs_exactly_one_key_source) {
 }
 
 
+/* ---- Client view: the one client-written component (authority merge) ---- */
+
+static bool client_view_start(AspectTransportFixture *fixture, const char *name) {
+    memset(fixture, 0, sizeof(*fixture));
+    fixture->config.prediction = true;
+    fixture->config.world_client_view = true;
+    return world_fixture_start_with(fixture, name, true, false);
+}
+
+static u32 client_view_at(World *world, Entity slot) {
+    const u32 *yaw = (const u32 *)world_get_component(world, slot, 19u);
+    return yaw ? *yaw : 0xffffffffu;
+}
+
+/* Like the reference's DelegateAuthority to the connection's own actor: an
+ * open connection may write component 19 of its own prediction slot and
+ * nothing else; a close revokes it and a level rebaseline re-grants it. */
+TEST(client_view_merges_only_the_connections_own_slot) {
+    AspectTransportFixture fixture;
+    CoreAppNetWorldTestView view;
+    const BreakConnectionKey key_a = 0x7a01u;
+    const BreakConnectionKey key_b = 0x7b01u;
+    World *inbound_a;
+    int slot_a, slot_b;
+    ASSERT_TRUE(client_view_start(&fixture, "core_app_client_view.port"));
+    ASSERT_TRUE(world_fixture_open(&fixture, key_a));
+    ASSERT_TRUE(break_net_reactor_enqueue_opened_for_test(fixture.reactor, key_b));
+    world_fixture_tick(&fixture);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
+    ASSERT_EQ(view.open_count, 2u);
+    ASSERT_NOT_NULL(break_schema_lookup(view.schemas, 19u));
+    ASSERT_EQ(break_schema_lookup(view.schemas, 19u)->size, (usize)sizeof(u32));
+    slot_a = core_app_net_transport_world_slot_for_test(fixture.transport, key_a);
+    slot_b = core_app_net_transport_world_slot_for_test(fixture.transport, key_b);
+    ASSERT_TRUE(slot_a >= 0 && slot_b >= 0 && slot_a != slot_b);
+    ASSERT_EQ(client_view_at(view.authoritative, view.prediction_slots[slot_a]), 0u);
+    inbound_a = core_app_net_transport_world_inbound_for_test(fixture.transport, key_a);
+    ASSERT_NOT_NULL(inbound_a);
+
+    /* The connection's own slot merges. */
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(fixture.transport, key_a,
+                                                                  (u32)slot_a, 19u, 0x4000u));
+    world_fixture_tick(&fixture);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
+    ASSERT_EQ(client_view_at(view.authoritative, view.prediction_slots[slot_a]), 0x4000u);
+    ASSERT_EQ(view.client_view_merged, 1u);
+
+    /* Another connection's slot is read-only to it. */
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(fixture.transport, key_a,
+                                                                  (u32)slot_b, 19u, 0x1234u));
+    world_fixture_tick(&fixture);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
+    ASSERT_EQ(client_view_at(view.authoritative, view.prediction_slots[slot_b]), 0u);
+    ASSERT_EQ(client_view_at(view.authoritative, view.prediction_slots[slot_a]), 0x4000u);
+    /* b's own write lands, and a still cannot touch b's slot. */
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(fixture.transport, key_b,
+                                                                  (u32)slot_b, 19u, 0x2222u));
+    world_fixture_tick(&fixture);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
+    ASSERT_EQ(client_view_at(view.authoritative, view.prediction_slots[slot_b]), 0x2222u);
+
+    /* A level rebaseline drops the grant and gives it back to open connections. */
+    world_fixture_tick_level(&fixture, 10u, 7u);
+    world_fixture_tick_level(&fixture, 10u, 7u);
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(fixture.transport, key_a,
+                                                                  (u32)slot_a, 19u, 0x5000u));
+    world_fixture_tick_level(&fixture, 10u, 7u);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
+    ASSERT_EQ(view.level_generation, 10u);
+    ASSERT_TRUE(view.level_rebaselines >= 1u);
+    /* both open connections got their slot back on each rebaseline */
+    ASSERT_EQ(view.client_view_regranted, 2u * view.level_rebaselines);
+    ASSERT_EQ(client_view_at(view.authoritative, view.prediction_slots[slot_a]), 0x5000u);
+
+    /* After a close the slot is no longer writable by that connection. */
+    core_app_net_transport_world_close_for_test(fixture.transport, key_a);
+    world_fixture_tick_level(&fixture, 10u, 7u);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
+    ASSERT_EQ(view.open_count, 1u);
+    ASSERT_EQ(core_app_net_transport_world_inbound_for_test(fixture.transport, key_a), NULL);
+    ASSERT_EQ(view.client_view_rejected, 0u);
+    /* The close revoked the grant, so the next connection to take the slot
+     * cannot be shadowed by a stale owner: b owns only its own slot. */
+    ASSERT_FALSE(core_app_net_transport_world_owns_for_test(fixture.transport, (u32)slot_a));
+    ASSERT_TRUE(core_app_net_transport_world_owns_for_test(fixture.transport, (u32)slot_b));
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    aspect_fixture_dispose(&fixture);
+}
+
 /* ---- Level users on the transport (Task 3) ---- */
 
 static bool level_users_start(AspectTransportFixture *fixture, const char *name) {
@@ -11702,6 +11793,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(keyring_start_fails_on_a_bad_file);
     RUN_TEST(keyring_destroy_keeps_the_ring_while_auth_cannot_be_cleared);
     RUN_TEST(keyring_config_needs_exactly_one_key_source);
+    RUN_TEST(client_view_merges_only_the_connections_own_slot);
     RUN_TEST(level_users_intents_follow_prediction_inputs);
     RUN_TEST(level_users_intents_absent_before_authentication);
     RUN_TEST(level_users_states_fill_the_slot_components);

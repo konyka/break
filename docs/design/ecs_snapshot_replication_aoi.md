@@ -699,3 +699,18 @@ core_app 的接线见 `docs/design/core_app_integration.md` 2026-11-27「可靠�
 
 仍未完成：core_app 中在连接 OPEN/CLOSE/REBASELINE 时调用本模块，并为连接控制的实体定义具体的校验回调。
 
+
+## 补充（2026-12-14）：core_app 接入权威合并（客户端视角）
+
+设计：`docs/superpowers/specs/2026-12-14-core-app-authority-merge-design.md`。参考 3.1.2 只允许客户端写回声明为可委托的 aspect，并在连接进入关卡时只把该连接自己的 actor 委托给它。
+
+`CoreAppNetTransportConfig.world_client_view`（需要 `world_replication` 与 `prediction`）打开后：
+
+- 每个预测槽多一个组件 19（`u32` 视角偏航，1/65536 圈），schema 与诊断 World 都注册它。未打开时 schema 不变，已有回路与客户端不受影响。
+- transport 为每个槽绑定一个持久 id（`BreakNetEntityMap`），并持有一个 `BreakAuthorityMerge`，可写组件只有 19，每连接最多拥有 1 个 id。
+- World 连接打开成功时授予该连接自己的槽，并为它新建入站 id 映射；关闭时撤销授予并销毁映射；`net_world_sync_level` 确认新关卡时对所有仍打开的连接重新授予（open 会替换旧授予，所以不需要先 reset）。
+- 每个 tick 在 `break_world_session_drain` 之后对该连接调用 `break_authority_merge_apply`，写入计 `client_view_merged`，被拒计 `client_view_rejected` 并让该连接下一次发 full。合并后的组件 19 随权威 World 发布给所有连接。
+
+测试 `client_view_merges_only_the_connections_own_slot` 先编译失败为 RED：自己的槽合并；别人的槽不变；另一个连接写自己的槽也能合并；换关卡后两个连接都被重新授予（`client_view_regranted = 2 × level_rebaselines`）并能继续写；关闭后入站 World 消失、授予被撤销，而另一个连接的授予保留。`test_core_app_net_transport` 172/172，net_transport/core_app_network/remote/prediction/level_user/world 相关 90/90。变异：不授予、授予全部槽、关闭不撤销、换关卡不重新授予、不调用合并均 RED。
+
+仍未完成：`--world-client-view` 命令行开关、客户端经真实 TLS 发送组件 19 的 BRWD、两进程回路。

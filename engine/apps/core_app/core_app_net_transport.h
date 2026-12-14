@@ -111,6 +111,14 @@ typedef struct CoreAppNetTransportConfig {
      * identity_directory_file): peers can link its sessions without
      * learning the key_id. */
     bool prediction_anonymous;
+    /* Client view (--world-client-view): each prediction slot also carries
+     * component 19, a u32 view yaw in 1/65536 turns, which the connection
+     * that owns the slot may write through its own inbound World. Like the
+     * reference's DelegateAuthority to the connection's actor, a connection
+     * is granted only its own slot while open; other slots and every other
+     * component stay server-written. Requires world_replication and
+     * prediction. */
+    bool world_client_view;
     /* Level users (--level-users): each authenticated prediction connection
      * also drives a physics character in the level simulation. The transport
      * offers the intents through CoreAppNetworkHooks.level_user_intents and
@@ -271,6 +279,9 @@ typedef struct CoreAppNetWorldTestView {
     u64 publish_rejected;
     u64 notice_overloads;
     u64 level_rebaselines;
+    u64 client_view_merged;   /* inbound batches that wrote a client view */
+    u64 client_view_rejected; /* inbound batches the merge refused */
+    u64 client_view_regranted; /* grants given back after a level rebaseline */
     bool reliable;
     u64 reliable_published;
     u64 reliable_evictions;
@@ -321,6 +332,16 @@ BreakNetSendResult core_app_net_transport_world_publish_for_test(CoreAppNetTrans
 bool core_app_net_transport_world_control_for_test(CoreAppNetTransport *transport, u64 key,
                                                    const BreakNetOwnedMessage *message);
 World *core_app_net_transport_world_reopen_for_test(CoreAppNetTransport *transport, u64 key);
+/* The open connection's inbound (diagnostic) World, or NULL. */
+World *core_app_net_transport_world_inbound_for_test(CoreAppNetTransport *transport, u64 key);
+/* Writes a u32 component of prediction slot `slot` into `key`'s inbound
+ * World, creating the slot's entity there the first time, as a peer's
+ * applied delta would. */
+bool core_app_net_transport_world_inbound_set_for_test(CoreAppNetTransport *transport, u64 key,
+                                                       u32 slot, u32 component, u32 value);
+/* True when some connection currently holds the client-view grant of
+ * prediction slot `slot`. */
+bool core_app_net_transport_world_owns_for_test(CoreAppNetTransport *transport, u32 slot);
 bool core_app_net_transport_world_open_for_test(CoreAppNetTransport *transport, u64 key);
 void core_app_net_transport_world_close_for_test(CoreAppNetTransport *transport, u64 key);
 void core_app_net_transport_world_disconnect_for_test(CoreAppNetTransport *transport, u64 key);
