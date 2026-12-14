@@ -721,7 +721,15 @@ core_app 的接线见 `docs/design/core_app_integration.md` 2026-11-27「可靠�
 
 生产客户端第 1 步（2026-12-14）：`core_app --connect --level-users --world-client-view` 被接受（此前作为服务端专用选项拒绝），`CoreAppRemoteConfig.world_client_view` 为真时客户端 World 注册组件 19，因此能应用这种服务端的 World（手工两进程运行：客户端退出 0，entities=10）。合同测试 `remote_client_view` 先 RED 后 GREEN；合同/remote/命名相关 45/45。
 
-仍未完成：生产客户端写入自己槽的组件 19 并发送（任务拆分见 `docs/superpowers/specs/2026-12-14-core-app-authority-merge-design.md` §8 第 2–4 步）；更多可委托组件。
+生产客户端第 2–4 步（2026-12-14）：
+
+- **找自己的槽**：`remote_own_slot` 在 presentation World 的预测槽（实体 3..10）中找唯一一个 flags 在线且组件 10 等于本客户端 AUTH key id 的槽。
+- **发送**：每次 `remote_drain_world` 提交新的 presentation 并发完 World 控制之后，若本地视角偏航（`core_app_remote_input_view_yaw`）与自己槽的组件 19 不同，深拷贝 presentation、写入偏航、用 `break_world_delta_wire_encode_full_snapshot` 编码 BRWD full，按 64 字节分片经 `BREAK_NET_MESSAGE_ID_WORLD_DELTA` 发出；trace 追加 `view_sent`、`view_yaw`（放在 `predict_x` 之后，不打乱已有字段）。full 中除组件 19 外的内容对服务端没有作用：权威合并只接受授予该连接的那一个值。
+- **服务端可观测**：打开 `--world-client-view` 时，world stats 之后对每个组件 19 非零的槽追加 `event=network_client_view slot=… yaw=…`。
+
+两进程回路 `test_core_app_network_remote_client_view`：生产服务端 `--prediction --level-users --world-client-view`，生产客户端 `--connect --level-users --world-client-view`，scenario 在第 100 帧 `mouse-move 40 0`。客户端 `view_yaw = 4294904776`（round(-40 × 0.00333 × 45 / 2π × 65536) = -62520），服务端 `merged=1 rejected=0`，且只有 `slot=0 yaw=4294904776`。连续 3 次通过。变异：不发送（`merged` 缺失）、写到下一个槽（服务端拒绝合并），均 RED。remote/core_app network/transport/合同/world delta wire/命名相关 88/88。
+
+仍未完成：更多可委托组件（只有视角）；视角尚未用于移动方向（移动仍以 `camera_yaw = 0` 计算）。
 
 ## 补充（2026-12-14）：从快照编码 BRWD full
 

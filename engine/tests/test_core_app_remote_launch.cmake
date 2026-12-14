@@ -30,6 +30,9 @@ endif()
 if(CLIENT_LEVEL_USERS)
     list(APPEND client_input_args --level-users)
 endif()
+if(CLIENT_WORLD_CLIENT_VIEW)
+    list(APPEND client_input_args --world-client-view)
+endif()
 execute_process(
     COMMAND ${CORE_APP_RUNNER} "${CORE_APP}"
         --network --connect "127.0.0.1:${port}"

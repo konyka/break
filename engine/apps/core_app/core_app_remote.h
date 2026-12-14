@@ -123,6 +123,10 @@ typedef struct CoreAppRemoteStats {
     u64 predict_converged;
     u64 predict_failures;
     u64 predict_deferred; /* same-tick snapshots skipped while inputs pend */
+    /* --world-client-view: view yaw full packets sent for the own slot, and
+     * the last yaw sent (1/65536 turns) */
+    u64 view_sent;
+    u32 view_yaw;
     /* reconciles where the server's simulation steps since the last one
      * equal the inputs they acknowledged (no idle frame in between), and
      * how many of those still mispredicted; the latter must stay 0 */

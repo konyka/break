@@ -4423,6 +4423,16 @@ static void net_trace_world_stats(CoreAppNetTransport *t) {
                  t->world_stats.client_view_merged, t->world_stats.client_view_rejected,
                  t->world_stats.client_view_regranted);
         net_trace(t, line);
+        for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS && t->world_prediction_slots_created;
+             ++i) {
+            const u32 *yaw = (const u32 *)world_get_component(
+                t->world_authoritative, t->world_prediction_slots[i], 19u);
+            if (!yaw || *yaw == 0u) continue;
+            snprintf(line, sizeof(line),
+                     "COREAPPTRACE version=1 event=network_client_view slot=%u yaw=%u\n", i,
+                     (unsigned)*yaw);
+            net_trace(t, line);
+        }
     }
 }
 

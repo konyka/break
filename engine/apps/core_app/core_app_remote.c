@@ -17,6 +17,8 @@
 #include <network/break_prediction_wire.h>
 #include <physics/physics_replay_context.h>
 #include <network/break_projectile_session.h>
+#include <ecs/world_delta_wire.h>
+#include <network/break_replication_fragment.h>
 #include <network/break_replication_wire.h>
 #include <snow/common.h>
 #include <snow/network_buffer.h>
@@ -57,6 +59,7 @@ struct CoreAppRemoteClient {
     PhysicsReplayContextWorld *move_context_world;
     CoreAppCharacterPredictionStepContext move_step;
     BreakPrediction *predictor;
+    u64 view_delta_id;
     u64 predict_confirmed_step;
     u64 move_context_level;
     u32 move_pending;
@@ -1334,6 +1337,89 @@ static BreakRuntimeError remote_send_world_controls(CoreAppRemoteClient *client)
     return BREAK_RUNTIME_OK;
 }
 
+/* The own prediction slot: the one live slot whose component 10 is this
+ * client's AUTH key id (slots are entities 3..10, generation 1). */
+static bool remote_own_slot(const CoreAppRemoteClient *client, Entity *out) {
+    u64 wanted = 0u;
+    bool found = false;
+    for (u32 b = 0u; b < 8u; ++b) wanted |= (u64)client->config.key_id[b] << (8u * b);
+    for (u32 i = 0u; i < CORE_APP_LEVEL_USERS_MAX; ++i) {
+        const Entity entity = {3u + i, 1u};
+        const u32 *flags =
+            (const u32 *)world_get_component(client->presentation_world, entity, 9u);
+        const u64 *identity =
+            (const u64 *)world_get_component(client->presentation_world, entity, 10u);
+        if (!flags || !identity || (*flags & 1u) == 0u || *identity != wanted) continue;
+        if (found) return false;
+        found = true;
+        *out = entity;
+    }
+    return found;
+}
+
+/* With --world-client-view, sends the presented World with this client's
+ * view yaw in its own slot's component 19 as a BRWD full, whenever the yaw
+ * differs from the World's. The server merges only that component of that
+ * slot (its authority merge), so the rest of the full changes nothing. */
+static BreakRuntimeError remote_send_view(CoreAppRemoteClient *client) {
+    BreakReplicationFragment *fragments = NULL;
+    usize fragment_count = 0u;
+    BreakWorldSnapshot *snapshot = NULL;
+    u8 *wire = NULL;
+    usize wire_size = 0u;
+    World *outbound;
+    Entity own;
+    u32 yaw = 0u;
+    u32 *slot_yaw;
+    u64 epoch;
+    BreakRuntimeError result = BREAK_RUNTIME_OK;
+    if (!client->config.world_client_view || !client->config.level_users || !client->input ||
+        !client->presentation_world || !remote_own_slot(client, &own) ||
+        core_app_remote_input_view_yaw(client->input, &yaw) != BREAK_RUNTIME_OK) {
+        return BREAK_RUNTIME_OK;
+    }
+    slot_yaw = (u32 *)world_get_component(client->presentation_world, own, 19u);
+    if (!slot_yaw || *slot_yaw == yaw) return BREAK_RUNTIME_OK;
+    outbound = world_clone_deep(client->presentation_world);
+    if (!outbound) return BREAK_RUNTIME_OOM;
+    slot_yaw = (u32 *)world_get_component(outbound, own, 19u);
+    *slot_yaw = yaw;
+    snapshot = break_world_snapshot_build(outbound, client->world_schemas,
+                                          client->stats.snapshot_tick + 1u);
+    epoch = break_world_session_stream_epoch(
+        1u, break_schema_hash(client->world_schemas),
+        break_world_session_level_generation(client->world_session));
+    if (!snapshot ||
+        break_world_delta_wire_encode_full_snapshot(
+            snapshot, break_world_session_level_generation(client->world_session), &wire,
+            &wire_size) != BREAK_WORLD_DELTA_WIRE_OK ||
+        break_replication_fragment_payload(++client->view_delta_id, epoch, wire, wire_size, 64u,
+                                           &fragments, &fragment_count) !=
+            BREAK_REPLICATION_FRAGMENT_OK) {
+        result = BREAK_RUNTIME_FAILED;
+    }
+    for (usize i = 0u; result == BREAK_RUNTIME_OK && i < fragment_count; ++i) {
+        u8 packet[BREAK_REPLICATION_WIRE_HEADER_SIZE + 64u];
+        usize packet_size = 0u;
+        if (break_replication_wire_encode(&fragments[i], packet, sizeof(packet), &packet_size) !=
+            BREAK_REPLICATION_FRAGMENT_OK) {
+            result = BREAK_RUNTIME_FAILED;
+            break;
+        }
+        result = remote_send_envelope(client, BREAK_NET_MESSAGE_ID_WORLD_DELTA,
+                                      BREAK_REPLICATION_WIRE_VERSION, packet, packet_size);
+    }
+    if (result == BREAK_RUNTIME_OK) {
+        client->stats.view_sent++;
+        client->stats.view_yaw = yaw;
+    }
+    break_replication_fragments_free(fragments, fragment_count);
+    free(wire);
+    break_world_snapshot_release(snapshot);
+    world_destroy(outbound);
+    return result;
+}
+
 static BreakRuntimeError remote_drain_world(CoreAppRemoteClient *client) {
     BreakWorldSessionStats before;
     BreakWorldSessionStats after;
@@ -1409,7 +1495,11 @@ committed:
         break_world_snapshot_release(snapshot);
         if (result != BREAK_RUNTIME_OK) return result;
     }
-    return remote_send_world_controls(client);
+    {
+        BreakRuntimeError result = remote_send_world_controls(client);
+        if (result != BREAK_RUNTIME_OK) return result;
+    }
+    return remote_send_view(client);
 }
 
 static BreakRuntimeError remote_world_replay_pending(CoreAppRemoteClient *client);
@@ -1907,7 +1997,7 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             " predict_reconciles=%llu predict_corrections=%llu predict_replayed=%llu"
             " predict_converged=%llu predict_failures=%llu predict_deferred=%llu"
             " predict_aligned=%llu predict_aligned_mispredicted=%llu"
-            " predict_x=%.9g\n",
+            " predict_x=%.9g view_sent=%llu view_yaw=%u\n",
             (unsigned long long)client->stats.session_id,
             (unsigned long long)client->stats.level_generation,
             (unsigned long long)client->stats.snapshot_id,
@@ -1982,7 +2072,9 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             (unsigned long long)client->stats.predict_deferred,
             (unsigned long long)client->stats.predict_aligned,
             (unsigned long long)client->stats.predict_aligned_mispredicted,
-            (double)client->stats.predict_x) < 0 &&
+            (double)client->stats.predict_x,
+            (unsigned long long)client->stats.view_sent,
+            (unsigned int)client->stats.view_yaw) < 0 &&
         result == BREAK_RUNTIME_OK) {
         result = BREAK_RUNTIME_FAILED;
         client->failed = true;

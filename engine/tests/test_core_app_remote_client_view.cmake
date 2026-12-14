@@ -1,0 +1,68 @@
+# Production core_app --prediction --level-users --world-client-view server
+# and production core_app --connect --level-users --world-client-view client.
+# The client's scenario moves the mouse, so its rotate_yaw integrates into a
+# view yaw that it writes into its own prediction slot (component 19) and
+# sends as a BRWD full. The server's authority merge takes that one value
+# (it granted the connection only its own slot) and publishes it in the
+# authoritative World.
+foreach(var CORE_APP ASSET_DIR SERVER_SCENARIO SCENARIO WORK_DIR TLS_CERT TLS_KEY)
+    if(NOT DEFINED ${var} OR "${${var}}" STREQUAL "")
+        message(FATAL_ERROR "${var} is required")
+    endif()
+endforeach()
+file(REMOVE_RECURSE "${WORK_DIR}")
+file(MAKE_DIRECTORY "${WORK_DIR}")
+set(ENV{CORE_APP_TEST_PSK} "0f1e2d3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeeff0")
+execute_process(
+    COMMAND "${CORE_APP}" --render=record --audio=record --fixed-step
+        --assets "${ASSET_DIR}" --scenario "${SERVER_SCENARIO}"
+        --trace "${WORK_DIR}/server.trace"
+        --network --bind 127.0.0.1:0 --tls-cert "${TLS_CERT}" --tls-key "${TLS_KEY}"
+        --psk-env CORE_APP_TEST_PSK --port-file "${WORK_DIR}/server.port"
+        --net-poll-ms 1 --world-replication --prediction --level-users --world-client-view
+    COMMAND "${CMAKE_COMMAND}"
+        -DCORE_APP=${CORE_APP} -DPORT_FILE=${WORK_DIR}/server.port
+        -DCA_FILE=${TLS_CERT} -DTRACE_FILE=${WORK_DIR}/production.trace
+        -DCLIENT_SCENARIO=${SCENARIO} -DCLIENT_LEVEL_USERS=1 -DCLIENT_WORLD_CLIENT_VIEW=1
+        -P ${CMAKE_CURRENT_LIST_DIR}/test_core_app_remote_launch.cmake
+    RESULTS_VARIABLE results OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 180)
+unset(ENV{CORE_APP_TEST_PSK})
+list(GET results 0 server_rc)
+list(GET results 1 client_rc)
+set(server_trace "")
+set(production_trace "")
+if(EXISTS "${WORK_DIR}/server.trace")
+    file(READ "${WORK_DIR}/server.trace" server_trace)
+endif()
+if(EXISTS "${WORK_DIR}/production.trace")
+    file(READ "${WORK_DIR}/production.trace" production_trace)
+endif()
+if(NOT "${server_rc}" STREQUAL "0" OR NOT "${client_rc}" STREQUAL "0")
+    message(FATAL_ERROR "client view: server=${server_rc} client=${client_rc}\n${out}\n${err}")
+endif()
+# The scenario moves the mouse 40 to the right once: the reference rotateyaw
+# turns by -40 * 0.00333 * 45 = -5.994 radians, round(-5.994 / 2pi * 65536)
+# = -62520 in 1/65536 turns, EXPECTED_YAW = 4294904776 as a u32.
+string(REGEX MATCH "errors=0 [^\n]* view_sent=([1-9][0-9]*) view_yaw=([0-9]+)"
+    client_view "${production_trace}")
+if(client_view STREQUAL "")
+    message(FATAL_ERROR "client view: the client sent no view\n${production_trace}")
+endif()
+set(view_sent "${CMAKE_MATCH_1}")
+set(view_yaw "${CMAKE_MATCH_2}")
+if(NOT view_yaw STREQUAL "${EXPECTED_YAW}")
+    message(FATAL_ERROR "client view: yaw ${view_yaw}, want ${EXPECTED_YAW}")
+endif()
+string(REGEX MATCH "event=network_client_view_stats merged=([1-9][0-9]*) rejected=0"
+    server_view "${server_trace}")
+if(server_view STREQUAL "")
+    message(FATAL_ERROR "client view: the server merged no view\n${server_trace}")
+endif()
+set(merged "${CMAKE_MATCH_1}")
+# The value must land in the client's own slot, the only one it may write.
+# The production client is the only connection, so it holds slot 0.
+string(REGEX MATCHALL "event=network_client_view slot=[0-9]+ yaw=[0-9]+" landed "${server_trace}")
+if(NOT landed STREQUAL "event=network_client_view slot=0 yaw=${EXPECTED_YAW}")
+    message(FATAL_ERROR "client view: want only slot 0 yaw=${EXPECTED_YAW}, got '${landed}'")
+endif()
+message(STATUS "production client view: sent=${view_sent} yaw=${view_yaw} merged=${merged}")
