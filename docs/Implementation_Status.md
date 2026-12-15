@@ -17119,3 +17119,4 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **范围**：本切片只交付可独立调用的更新逻辑；core_app 关卡实体、Lua 属性与存档接线尚未交付。
 - **验证**：`test_movie_view` 34/34，先编译 RED 后 GREEN；13 项参考语义变异全部判红后恢复。审查发现规格中的禁用词导致命名契约失败，已改为 checkpoint 并补 y/z 距离、边界无操作断言；完整 CTest 677 项 0 失败、4 项按配置跳过；ASan+UBSan focused 4/4 通过。
 - **未运行**：真实 GPU 画面、Windows/macOS 实体机与远端 CI 不在本机验证结果内。
+- **并行回归补充**：一次完整 `-j8` 回归中，无关的 `test_core_app_network_identity_directory_concurrent` 失败；保留完整失败输出的下一次完整回归为 677 项 0 失败，单独重跑也通过。未定位该偶发失败的根因，未修改无关网络模块。
