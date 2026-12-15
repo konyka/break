@@ -208,6 +208,103 @@ void movie_camera_node_animate_focus(MovieCameraNode *node, f32 time, bool singl
     node->last_focus_key = index;
 }
 
+bool movie_camera_node_set_param_vec3(MovieCameraNode *node, f32 time, MovieCameraParam param,
+                                      MovieVec3 value) {
+    (void)time;
+    if (!node) return false;
+    switch (param) {
+    case MOVIE_CAMERA_SHAKE_AMP_A:
+        node->shake[0].amplitude = value;
+        break;
+    case MOVIE_CAMERA_SHAKE_AMP_B:
+        node->shake[1].amplitude = value;
+        break;
+    case MOVIE_CAMERA_SHAKE_FREQ_A:
+        node->shake[0].frequency = value;
+        node->shake[0].reset_phase = true;
+        break;
+    case MOVIE_CAMERA_SHAKE_FREQ_B:
+        node->shake[1].frequency = value;
+        node->shake[1].reset_phase = true;
+        break;
+    default:
+        break;
+    }
+    return false;
+}
+
+bool movie_camera_node_get_param_vec3(const MovieCameraNode *node, f32 time,
+                                      MovieCameraParam param, MovieVec3 *out_value) {
+    (void)time;
+    if (!node || !out_value) return false;
+    switch (param) {
+    case MOVIE_CAMERA_SHAKE_AMP_A:
+        *out_value = node->shake[0].amplitude;
+        return true;
+    case MOVIE_CAMERA_SHAKE_AMP_B:
+        *out_value = node->shake[1].amplitude;
+        return true;
+    case MOVIE_CAMERA_SHAKE_FREQ_A:
+        *out_value = node->shake[0].frequency;
+        return true;
+    case MOVIE_CAMERA_SHAKE_FREQ_B:
+        *out_value = node->shake[1].frequency;
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool movie_camera_node_set_param_vec4(MovieCameraNode *node, f32 time, MovieCameraParam param,
+                                      MovieVec4 value) {
+    (void)time;
+    if (!node) return false;
+    switch (param) {
+    case MOVIE_CAMERA_SHAKE_MULT:
+        node->shake[0].amplitude_mult = value.x;
+        node->shake[1].amplitude_mult = value.y;
+        node->shake[0].frequency_mult = value.z;
+        node->shake[1].frequency_mult = value.w;
+        break;
+    case MOVIE_CAMERA_SHAKE_NOISE:
+        node->shake[0].noise_amp_mult = value.x;
+        node->shake[1].noise_amp_mult = value.y;
+        node->shake[0].noise_freq_mult = value.z;
+        node->shake[1].noise_freq_mult = value.w;
+        break;
+    case MOVIE_CAMERA_SHAKE_WORKING:
+        node->shake[0].time_offset = value.x;
+        node->shake[1].time_offset = value.y;
+        node->shake[0].reset_phase = true;
+        node->shake[1].reset_phase = true;
+        break;
+    default:
+        break;
+    }
+    return false;
+}
+
+bool movie_camera_node_get_param_vec4(const MovieCameraNode *node, f32 time,
+                                      MovieCameraParam param, MovieVec4 *out_value) {
+    (void)time;
+    if (!node || !out_value) return false;
+    switch (param) {
+    case MOVIE_CAMERA_SHAKE_MULT:
+        *out_value = (MovieVec4){node->shake[0].amplitude_mult, node->shake[1].amplitude_mult,
+                                node->shake[0].frequency_mult, node->shake[1].frequency_mult};
+        return true;
+    case MOVIE_CAMERA_SHAKE_NOISE:
+        *out_value = (MovieVec4){node->shake[0].noise_amp_mult, node->shake[1].noise_amp_mult,
+                                node->shake[0].noise_freq_mult, node->shake[1].noise_freq_mult};
+        return true;
+    case MOVIE_CAMERA_SHAKE_WORKING:
+        *out_value = (MovieVec4){node->shake[0].time_offset, node->shake[1].time_offset, 0.0f, 0.0f};
+        return true;
+    default:
+        return false;
+    }
+}
+
 bool movie_camera_node_set_fov(void *set, const char *name, f32 time, f32 *out_degrees) {
     MovieCameraNodeSet *s = (MovieCameraNodeSet *)set;
     if (!s || !name || !out_degrees) return false;

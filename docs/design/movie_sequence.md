@@ -278,7 +278,7 @@ core_app 尚未调用视图震屏：参考里触发它的是流图节点（`Flow
 - `test_core_app_movie` 新增 1 项（10/10）：带 Shake 轨道的序列相机视图前向逐帧变化，两次运行逐位相同；去掉 core_app 的接线后判红。
 - 变异 25 项全部判红（不置换、不归一化、线性权重、同一梯度、浮点比例、相位偏移、时间偏移、推进不乘乘数、从不推进、噪声振幅与频率不按乘数缩放、不保存 prevTime、单帧也转动、乘数为 0 的震动也执行、不查实体、忽略实体角度、乘数变化不算动画、节点旋转不更新、轨道取时间 0、序列不传单帧、序列传动画时间、两个属性不读、不置轨道标志、子轨道数检查放宽）。其中“从不推进”“乘数为 0 的震动也执行”“轨道取时间 0”首轮未被抓到，补了 `the_phase_advances_with_each_frames_multiplier` 后判红；另有两项首轮变异文本不能编译，重写后判红。ASan+UBSan 下五个相关测试全部通过，GPU 用例 `test_core_app_movie_gpu_*` 仍通过。
 
-未移植：Shake 轨道以外的 `SHAKEAMP*`/`SHAKEFREQ*`/`SHAKENOISE`/`SHAKEWORKING` 参数轨道（参考只在 `SetParamValue` 中处理，不是独立轨道）。
+Shake 轨道以外的 `SHAKEAMP*`/`SHAKEFREQ*`/`SHAKENOISE`/`SHAKEWORKING` 不是独立轨道，参考只在 `SetParamValue` 中处理；这些参数读写已在第三十八步交付（见第 39 节）。
 
 ## 20. 第十九步：相机节点的景深轨道与焦点实体（2026-12-15 交付）
 
@@ -461,5 +461,13 @@ Break：新增 `MOVIE_KEY_CHARACTER`、`MovieCharacterHooks`，每个实体节�
 `core_app_movie_set_script_hooks` 把钩子应用到库内全部 ScriptVar 节点。core_app 将其接到当前关卡的 `director` 模块，回调在每次写入时读取 `app->level->lua`，避免持有旧关卡的运行时。参考的脚本系统有全局命名空间，而 Break 的模块环境彼此私有，因此对应目标是 `director` 的私有环境及其中的表（包括持久 `state`）。全局写入结果和表写入是否成功逐笔输出 `event=movie_script tick name key value set`；缺失表按参考不设置任何值。
 
 测试：`test_break_lua_module` 26/26（先因两个 API 不存在编译失败；真实 Lua 函数回读全局与表字段、缺失/非 table、非法名字、未知模块、非 owner、OOM 后原值不变、栈平衡）；`test_core_app_movie` 29/29（先因接线函数不存在编译失败；全局、首点拆表且余下点保留在键中、相同值不重复写）；`test_core_app_runtime` 119/119（先因没有 trace 得到 0 笔写入而失败；真实 `director` 的全局 `movie_speed=1.5` 与 `state.movie_time=2.5` 成功，`missing.value` 失败且总笔数恰为 3）。变异 14 项全部判红；其中表检查的首个变异锚点误中同文件较早的同形判断，收窄到本函数后也判红。`break_lua` 标签 10 项、movie 标签 16 项、命名契约与 core_app 运行时回归通过，ASan+UBSan 下三个新增/修改测试全部通过。
+
+## 39. 第三十八步：相机 Shake 的非轨道参数（2026-12-15 交付）
+
+参考 `CAnimCameraNode::SetParamValue/GetParamValue`（`AnimCameraNode.cpp:298-427`）：Vec3 重载读写 `APARAM_SHAKEAMPA/B`（23/24）的振幅和 `APARAM_SHAKEFREQA/B`（25/26）的频率；频率写入把对应 `resetPhase` 设为 true，振幅写入不重置。Vec4 重载读写 `APARAM_SHAKEMULT`（27）的振幅/频率倍率、`APARAM_SHAKENOISE`（28）的噪声振幅/频率倍率，均不重置相位；`APARAM_SHAKEWORKING`（29）只写两个时间偏移并把两路 `resetPhase` 都设为 true，读取时 z/w 固定为 0。参考 setter 修改这些值后仍返回实体节点的 `SetParamValue` 结果，因此这些参数均返回 false；getter 对支持的参数返回 true。它们不是 XML 中的独立轨道。
+
+Break：`MovieCameraParam` 固定上述参数值，新增 `movie_camera_node_{set,get}_param_vec{3,4}`；状态直接写入既有 `MovieCameraShake`，后续 Shake 帧按既有相位逻辑使用，不增加 core_app 调用方。
+
+测试：`test_movie_camera_node` 13/13（先因类型、参数和函数不存在编译失败）：默认读取、四种 Vec3、三种 Vec4、setter false/getter true、频率与工作参数重置、其余不重置、working 的 z/w 为 0、未知参数与 NULL。变异 14 项全部判红；首轮两个存活分别是 A/B 被设为同值导致读错路不可见，以及缺少 NULL getter 用例，补不同值和 NULL 后均判红。movie 标签 16 项、命名契约与 core_app 运行时回归通过，ASan+UBSan 下该测试 13/13。
 
 每一步交付时在本文档追加实际的测试与变异结果。

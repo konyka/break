@@ -414,6 +414,81 @@ TEST(the_focus_track_picks_the_focus_entity) {
     ASSERT_EQ(cam.focus_entity, 77u);
 }
 
+/* SetParamValue writes the shake parameters but still returns the entity
+ * node's false for them. GetParamValue returns them. Frequency and working
+ * parameters reset the phase; amplitude, multipliers and noise do not. */
+TEST(shake_param_setters_and_getters_match_the_reference) {
+    static MovieCameraNode cam;
+    MovieVec3 v3 = {2.0f, 3.0f, 4.0f};
+    MovieVec3 other3 = {5.0f, 6.0f, 7.0f};
+    MovieVec3 out3;
+    MovieVec4 v4 = {1.0f, 2.0f, 3.0f, 4.0f};
+    MovieVec4 out4;
+    movie_camera_node_init(&cam, "c", 5u, NULL, NULL);
+    ASSERT_TRUE(movie_camera_node_get_param_vec3(&cam, 0.0f, MOVIE_CAMERA_SHAKE_AMP_A, &out3));
+    ASSERT_FLOAT_EQ(out3.x, 1.0f, 0.0);
+    ASSERT_FALSE(movie_camera_node_set_param_vec3(&cam, 0.0f, MOVIE_CAMERA_SHAKE_AMP_A, v3));
+    ASSERT_FLOAT_EQ(cam.shake[0].amplitude.y, 3.0f, 0.0);
+    ASSERT_FLOAT_EQ(cam.shake[1].amplitude.x, 1.0f, 0.0);
+    cam.shake[0].reset_phase = false;
+    ASSERT_FALSE(movie_camera_node_set_param_vec3(&cam, 0.0f, MOVIE_CAMERA_SHAKE_AMP_B, other3));
+    ASSERT_FLOAT_EQ(cam.shake[1].amplitude.z, 7.0f, 0.0);
+    ASSERT_FALSE(cam.shake[0].reset_phase);
+    ASSERT_TRUE(movie_camera_node_get_param_vec3(&cam, 0.0f, MOVIE_CAMERA_SHAKE_AMP_A, &out3));
+    ASSERT_FLOAT_EQ(out3.x, 2.0f, 0.0);
+    ASSERT_FLOAT_EQ(out3.z, 4.0f, 0.0);
+    ASSERT_TRUE(movie_camera_node_get_param_vec3(&cam, 0.0f, MOVIE_CAMERA_SHAKE_AMP_B, &out3));
+    ASSERT_FLOAT_EQ(out3.y, 6.0f, 0.0);
+    ASSERT_FALSE(movie_camera_node_set_param_vec3(&cam, 0.0f, MOVIE_CAMERA_SHAKE_FREQ_A, v3));
+    ASSERT_TRUE(cam.shake[0].reset_phase);
+    cam.shake[1].reset_phase = false;
+    ASSERT_FALSE(movie_camera_node_set_param_vec3(&cam, 0.0f, MOVIE_CAMERA_SHAKE_FREQ_B, v3));
+    ASSERT_TRUE(cam.shake[1].reset_phase);
+    ASSERT_TRUE(movie_camera_node_get_param_vec3(&cam, 0.0f, MOVIE_CAMERA_SHAKE_FREQ_A, &out3));
+    ASSERT_FLOAT_EQ(out3.x, 2.0f, 0.0);
+    ASSERT_FLOAT_EQ(out3.z, 4.0f, 0.0);
+    ASSERT_TRUE(movie_camera_node_get_param_vec3(&cam, 0.0f, MOVIE_CAMERA_SHAKE_FREQ_B, &out3));
+    ASSERT_FLOAT_EQ(out3.y, 3.0f, 0.0);
+
+    ASSERT_FALSE(movie_camera_node_set_param_vec4(&cam, 0.0f, MOVIE_CAMERA_SHAKE_MULT, v4));
+    ASSERT_FLOAT_EQ(cam.shake[0].amplitude_mult, 1.0f, 0.0);
+    ASSERT_FLOAT_EQ(cam.shake[1].amplitude_mult, 2.0f, 0.0);
+    ASSERT_FLOAT_EQ(cam.shake[0].frequency_mult, 3.0f, 0.0);
+    ASSERT_FLOAT_EQ(cam.shake[1].frequency_mult, 4.0f, 0.0);
+    cam.shake[0].reset_phase = false;
+    cam.shake[1].reset_phase = false;
+    ASSERT_FALSE(movie_camera_node_set_param_vec4(&cam, 0.0f, MOVIE_CAMERA_SHAKE_NOISE, v4));
+    ASSERT_FLOAT_EQ(cam.shake[0].noise_amp_mult, 1.0f, 0.0);
+    ASSERT_FLOAT_EQ(cam.shake[1].noise_amp_mult, 2.0f, 0.0);
+    ASSERT_FLOAT_EQ(cam.shake[0].noise_freq_mult, 3.0f, 0.0);
+    ASSERT_FLOAT_EQ(cam.shake[1].noise_freq_mult, 4.0f, 0.0);
+    ASSERT_FALSE(cam.shake[0].reset_phase);
+    ASSERT_FALSE(cam.shake[1].reset_phase);
+    ASSERT_TRUE(movie_camera_node_get_param_vec4(&cam, 0.0f, MOVIE_CAMERA_SHAKE_NOISE, &out4));
+    ASSERT_FLOAT_EQ(out4.x, 1.0f, 0.0);
+    ASSERT_FLOAT_EQ(out4.w, 4.0f, 0.0);
+    ASSERT_FALSE(movie_camera_node_set_param_vec4(&cam, 0.0f, MOVIE_CAMERA_SHAKE_WORKING, v4));
+    ASSERT_FLOAT_EQ(cam.shake[0].time_offset, 1.0f, 0.0);
+    ASSERT_FLOAT_EQ(cam.shake[1].time_offset, 2.0f, 0.0);
+    ASSERT_TRUE(cam.shake[0].reset_phase);
+    ASSERT_TRUE(cam.shake[1].reset_phase);
+    ASSERT_TRUE(movie_camera_node_get_param_vec4(&cam, 0.0f, MOVIE_CAMERA_SHAKE_WORKING, &out4));
+    ASSERT_FLOAT_EQ(out4.x, 1.0f, 0.0);
+    ASSERT_FLOAT_EQ(out4.y, 2.0f, 0.0);
+    ASSERT_FLOAT_EQ(out4.z, 0.0f, 0.0);
+    ASSERT_FLOAT_EQ(out4.w, 0.0f, 0.0);
+    ASSERT_TRUE(movie_camera_node_get_param_vec4(&cam, 0.0f, MOVIE_CAMERA_SHAKE_MULT, &out4));
+    ASSERT_FLOAT_EQ(out4.x, 1.0f, 0.0);
+    ASSERT_FLOAT_EQ(out4.w, 4.0f, 0.0);
+    ASSERT_FALSE(movie_camera_node_get_param_vec3(&cam, 0.0f, MOVIE_CAMERA_SHAKE_MULT, &out3));
+    ASSERT_FALSE(movie_camera_node_get_param_vec4(&cam, 0.0f, MOVIE_CAMERA_SHAKE_AMP_A, &out4));
+    ASSERT_FALSE(movie_camera_node_set_param_vec3(&cam, 0.0f, MOVIE_CAMERA_SHAKE_MULT, v3));
+    ASSERT_FALSE(movie_camera_node_set_param_vec4(NULL, 0.0f, MOVIE_CAMERA_SHAKE_MULT, v4));
+    ASSERT_FALSE(movie_camera_node_get_param_vec3(NULL, 0.0f, MOVIE_CAMERA_SHAKE_AMP_A, &out3));
+    ASSERT_FALSE(movie_camera_node_get_param_vec4(NULL, 0.0f, MOVIE_CAMERA_SHAKE_MULT, &out4));
+    ASSERT_FALSE(movie_camera_node_get_param_vec4(&cam, 0.0f, MOVIE_CAMERA_SHAKE_MULT, NULL));
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(the_active_camera_node_drives_the_movie_fov);
     RUN_TEST(fov_track_defaults_to_the_node_fov);
@@ -427,4 +502,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(the_phase_advances_with_each_frames_multiplier);
     RUN_TEST(the_dof_track_drives_the_post_effect_while_it_is_the_camera);
     RUN_TEST(the_focus_track_picks_the_focus_entity);
+    RUN_TEST(shake_param_setters_and_getters_match_the_reference);
 TEST_MAIN_END()

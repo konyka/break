@@ -11,6 +11,25 @@
 
 #define MOVIE_CAMERA_SHAKE_COUNT 2u
 
+/* The reference AnimParamType values accepted by the camera's Vec3 / Vec4
+ * SetParamValue and GetParamValue overloads. */
+typedef enum MovieCameraParam {
+    MOVIE_CAMERA_SHAKE_AMP_A = 23,
+    MOVIE_CAMERA_SHAKE_AMP_B = 24,
+    MOVIE_CAMERA_SHAKE_FREQ_A = 25,
+    MOVIE_CAMERA_SHAKE_FREQ_B = 26,
+    MOVIE_CAMERA_SHAKE_MULT = 27,
+    MOVIE_CAMERA_SHAKE_NOISE = 28,
+    MOVIE_CAMERA_SHAKE_WORKING = 29,
+} MovieCameraParam;
+
+typedef struct MovieVec4 {
+    f32 x;
+    f32 y;
+    f32 z;
+    f32 w;
+} MovieVec4;
+
 /* CAnimCameraNode::ShakeParam. Amplitudes are in degrees. */
 typedef struct MovieCameraShake {
     MovieVec3 amplitude;  /* (1, 1, 1) */
@@ -93,6 +112,19 @@ void movie_camera_node_reset(MovieCameraNode *node);
  * unknown name. The reference then only asserts that camera focus is not
  * supported, so nothing more happens. */
 void movie_camera_node_animate_focus(MovieCameraNode *node, f32 time, bool single_frame);
+/* SetParamValue(Vec3 / Vec4): the shake values are written, but the return
+ * is the entity node's false for these parameters. Frequencies reset their
+ * own phase; working resets both and reads back with z = w = 0. The other
+ * setters do not reset a phase. GetParamValue returns true only for the
+ * overload's supported parameters. */
+bool movie_camera_node_set_param_vec3(MovieCameraNode *node, f32 time, MovieCameraParam param,
+                                      MovieVec3 value);
+bool movie_camera_node_get_param_vec3(const MovieCameraNode *node, f32 time,
+                                      MovieCameraParam param, MovieVec3 *out_value);
+bool movie_camera_node_set_param_vec4(MovieCameraNode *node, f32 time, MovieCameraParam param,
+                                      MovieVec4 value);
+bool movie_camera_node_get_param_vec4(const MovieCameraNode *node, f32 time,
+                                      MovieCameraParam param, MovieVec4 *out_value);
 /* GetParamValue(APARAM_FOV): the track's value, else the node's. */
 f32 movie_camera_node_fov(MovieCameraNode *node, f32 time);
 /* A camera_fov callback for MovieSceneNodeHooks over nodes[0..count). */
