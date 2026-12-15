@@ -659,6 +659,58 @@ TEST(scene_sound_keys_create_seek_play_and_stop) {
     ASSERT_EQ(movie_scene_node_add_sound_track(&node), -1);
 }
 
+static bool sub_range(void *u, const char *name, f32 *out_start, f32 *out_end) {
+    const i32 i = sub_index(name);
+    if (i < 0) return false;
+    *out_start = 0.0f;
+    *out_end = ((SubHost *)u)->range_length + (f32)i;
+    return true;
+}
+
+static void sub_animate(void *u, const char *name, const MovieAnimContext *context) {
+    char line[128];
+    snprintf(line, sizeof(line), "animate %s %g dt%g%s;", name, (double)context->time,
+             (double)context->dt, context->single_frame ? " single" : "");
+    sub_rec((SubHost *)u, line);
+}
+
+/* In the editor the Sequence track also animates its subsequence at the
+ * parent-relative time, clamped to the end. Override times replace the
+ * sequence's own start and end. */
+TEST(sequence_track_previews_subsequence_in_the_editor) {
+    static MovieSceneNode node;
+    SubHost h;
+    MovieKey key = sequence_key(1.0f, "intro");
+    sub_node(&node, &h);
+    node.hooks.sequence_range = sub_range;
+    node.hooks.animate_sequence = sub_animate;
+    node.editor = true;
+    node.dt = 0.1f;
+    node.fps = 60.0f;
+    ASSERT_EQ(movie_track_add_key(&node.sequence, &key), 0);
+    movie_scene_node_animate(&node, 2.0f, false, false);
+    ASSERT_STR_EQ(h.log, "play intro;animate intro 1 dt0.1;");
+    movie_scene_node_animate(&node, 3.0f, false, false);
+    ASSERT_STR_EQ(h.log, "play intro;animate intro 1 dt0.1;animate intro 2 dt0.1;");
+    movie_scene_node_animate(&node, 3.0f, true, false);
+    ASSERT_STR_EQ(h.log,
+                  "play intro;animate intro 1 dt0.1;animate intro 2 dt0.1;animate intro 2 dt0.1 single;");
+    key.u.sequence.override_times = true;
+    key.u.sequence.start_time = 1.0f;
+    key.u.sequence.end_time = 1.5f;
+    ASSERT_TRUE(movie_track_set_key(&node.sequence, 0u, &key));
+    movie_scene_node_animate(&node, 2.25f, false, false);
+    movie_scene_node_animate(&node, 3.0f, false, false);
+    ASSERT_STR_EQ(h.log,
+                  "play intro;animate intro 1 dt0.1;animate intro 2 dt0.1;animate intro 2 dt0.1 single;"
+                  "animate intro 1.5 dt0.1;animate intro 1.5 dt0.1;");
+    node.editor = false;
+    movie_scene_node_animate(&node, 2.25f, false, false);
+    ASSERT_STR_EQ(h.log,
+                  "play intro;animate intro 1 dt0.1;animate intro 2 dt0.1;animate intro 2 dt0.1 single;"
+                  "animate intro 1.5 dt0.1;animate intro 1.5 dt0.1;");
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(camera_track_switches_the_movie_camera);
     RUN_TEST(override_camera_wins_over_the_track);
@@ -672,4 +724,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(time_warp_clamps_and_resets);
     RUN_TEST(capture_track_starts_ends_and_resets);
     RUN_TEST(scene_sound_keys_create_seek_play_and_stop);
+    RUN_TEST(sequence_track_previews_subsequence_in_the_editor);
 TEST_MAIN_END()

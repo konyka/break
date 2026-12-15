@@ -506,6 +506,49 @@ TEST(the_sequence_passes_editor_mode_to_capture_tracks) {
     ASSERT_EQ(g_capture_starts, 1u);
 }
 
+static bool preview_range(void *user, const char *name, f32 *start, f32 *end) {
+    (void)user;
+    (void)name;
+    *start = 0.0f;
+    *end = 2.0f;
+    return true;
+}
+static MovieAnimContext g_preview;
+static void preview_animate(void *user, const char *name, const MovieAnimContext *context) {
+    (void)user;
+    (void)name;
+    g_preview = *context;
+}
+
+/* Sequence passes time, dt and fps into the editor's nested preview. */
+TEST(the_sequence_previews_a_subsequence_with_its_context) {
+    static MovieSequence sequence;
+    static MovieSceneNode director;
+    MovieSceneNodeHooks hooks;
+    MovieAnimContext context;
+    MovieKey key;
+    memset(&hooks, 0, sizeof(hooks));
+    hooks.sequence_range = preview_range;
+    hooks.animate_sequence = preview_animate;
+    movie_scene_node_init(&director, &hooks, NULL);
+    director.has_sequence = true;
+    memset(&key, 0, sizeof(key));
+    key.time = 1.0f;
+    snprintf(key.u.sequence.selection, sizeof(key.u.sequence.selection), "intro");
+    ASSERT_EQ(movie_track_add_key(&director.sequence, &key), 0);
+    movie_sequence_init(&sequence, 13u, 0, 0.0f, 4.0f);
+    ASSERT_TRUE(movie_sequence_add(&sequence, MOVIE_NODE_SCENE, &director));
+    memset(&context, 0, sizeof(context));
+    context.editor = true;
+    context.time = 1.5f;
+    context.dt = 0.25f;
+    context.fps = 60.0f;
+    movie_sequence_animate(&sequence, &context);
+    ASSERT_FLOAT_EQ(g_preview.time, 0.5f, 0.0);
+    ASSERT_FLOAT_EQ(g_preview.dt, 0.25f, 0.0);
+    ASSERT_FLOAT_EQ(g_preview.fps, 60.0f, 0.0);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(playback_moves_the_entity_along_the_track_and_stops_at_the_end);
     RUN_TEST(deactivate_resets_the_nodes);
@@ -518,4 +561,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(the_sequence_passes_dt_to_character_tracks);
     RUN_TEST(the_sequence_forwards_still_update_to_entity_nodes);
     RUN_TEST(the_sequence_passes_editor_mode_to_capture_tracks);
+    RUN_TEST(the_sequence_previews_a_subsequence_with_its_context);
 TEST_MAIN_END()

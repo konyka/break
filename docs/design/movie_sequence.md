@@ -550,4 +550,12 @@ Break：新增 `MoviePlaybackHooks.cutscene_begin/end`、`movie_playback_set_edi
 
 测试：`test_movie_playback` 14/14（先因钩子与接口不存在编译失败）：普通播放 Begin(reset=false)、Pause 的 End、暂停中 Play 不 Begin、暂停中 Stop 不 End、Resume 的 Begin(reset=true)、恢复后 Stop 先 End 再 STOP、no_cutscenes 阻止恢复且标志保持。变异 7 项全部判红（不保存编辑器状态、Play/Stop 不抑制、Pause 不 End、Resume 不过滤、resetFx 错、Stop 不 End）。movie 标签 16 项、命名契约与 core_app 运行时回归通过，ASan+UBSan 下该测试 14/14。
 
+## 50. 第四十九步：编辑器中的子序列预览（2026-12-15 交付）
+
+参考 `CAnimSceneNode::Animate` 的 Sequence 尾部（`SceneNode.cpp:336-365`）：编辑器模式下，活动 Sequence 键名字非空且子序列存在时，除了正常 ApplySequenceKey，还直接调用子序列 `Animate`。子上下文时间为 `parent_time - key.time + (override ? key.startTime : sequence.range.start)`，超过结束（覆盖时为 key.endTime，否则序列 range.end）时钳到结束；dt、fps 和 single_frame 继承父上下文，非编辑器不走这条路径。
+
+Break：`MovieSceneNodeHooks` 新增 `sequence_range` 与 `animate_sequence`，节点保存 dt/fps，序列从 `MovieAnimContext` 一起转发。core_app 实现真实子序列求值与 actor 报告，非编辑器行为不变。
+
+测试：`test_movie_scene_node` 13/13（先因类型和字段不存在编译失败）：普通范围偏移、结束钳制、single_frame、覆盖起止、非编辑器不预览。`test_movie_sequence` 12/12（上下文时间、dt、fps 传递）。`test_core_app_movie` 34/34 保持现有路径。变异 5 项全部判红（非编辑器也预览、忽略范围起点、不钳结束、丢 single_frame、清 dt/fps）。movie 标签 16 项、命名契约与 core_app 运行时回归通过，ASan+UBSan 下三个测试同数通过。
+
 每一步交付时在本文档追加实际的测试与变异结果。

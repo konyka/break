@@ -303,6 +303,24 @@ void movie_scene_node_animate(MovieSceneNode *node, f32 time, bool single_frame,
             apply_sequence(node, node->last_sequence_key, index, &key);
         }
         node->last_sequence_key = index;
+        if (node->editor && index >= 0 && key.u.sequence.selection[0] &&
+            node->hooks.sequence_range && node->hooks.animate_sequence) {
+            f32 range_start, range_end;
+            if (node->hooks.sequence_range(node->hooks.user, key.u.sequence.selection,
+                                           &range_start, &range_end)) {
+                MovieAnimContext nested;
+                memset(&nested, 0, sizeof(nested));
+                nested.dt = node->dt;
+                nested.fps = node->fps;
+                nested.single_frame = single_frame;
+                nested.time = time - key.time + (key.u.sequence.override_times
+                                                     ? key.u.sequence.start_time
+                                                     : range_start);
+                range_end = key.u.sequence.override_times ? key.u.sequence.end_time : range_end;
+                if (nested.time > range_end) nested.time = range_end;
+                node->hooks.animate_sequence(node->hooks.user, key.u.sequence.selection, &nested);
+            }
+        }
     }
     node->time = time;
 }

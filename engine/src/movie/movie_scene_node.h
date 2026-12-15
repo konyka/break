@@ -5,6 +5,7 @@
  * camera choice goes into the movie camera parameters (the reference
  * CMovieSystem::SetCameraParams); the rest go out through hooks. */
 
+#include "movie_playback.h"
 #include "movie_spline.h"
 #include "movie_track.h"
 
@@ -70,6 +71,9 @@ typedef struct MovieSceneNodeHooks {
     bool (*sequence_is_playing)(void *user, const char *name);
     void (*play_sequence)(void *user, const char *name, f32 start_time, f32 end_time);
     void (*stop_sequence)(void *user, const char *name);
+    /* The sequence's own range and editor-only direct Animate. */
+    bool (*sequence_range)(void *user, const char *name, f32 *out_start, f32 *out_end);
+    void (*animate_sequence)(void *user, const char *name, const MovieAnimContext *context);
     /* IMusicSystem::EnableEventProcessing and SetMood. */
     void (*music_enable_events)(void *user, bool enable);
     void (*music_set_mood)(void *user, const char *mood);
@@ -109,6 +113,8 @@ typedef struct MovieSceneNode {
     bool editor;
     bool editor_play_mode;
     bool cut_scene;
+    f32 dt;
+    f32 fps;
     u32 current_camera_entity;
     f32 time;
 } MovieSceneNode;
@@ -143,7 +149,9 @@ void movie_scene_node_reset(MovieSceneNode *node);
  * its sequence is not playing (ApplySequenceKey, on single frames too): the
  * previous key's sequence is stopped unless the new key says do not stop,
  * and the new key's sequence is played, over its override range when set;
- * a known sequence sets the key's duration. Up to three 2D Sound tracks
+ * a known sequence sets the key's duration. In the editor the same key also
+ * directly animates its subsequence at parent-relative time, clamped to the
+ * (possibly overridden) end. Up to three 2D Sound tracks
  * create on filename changes, configure and play only new sounds, seek on
  * every evaluation and stop on empty keys; CUT_SCENE also requests subtitles. */
 void movie_scene_node_animate(MovieSceneNode *node, f32 time, bool single_frame, bool resetting);

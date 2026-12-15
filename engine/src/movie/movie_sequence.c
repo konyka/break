@@ -157,20 +157,23 @@ static void animate_nodes(MovieSequence *sequence, f32 time, f32 dt, bool single
     }
 }
 
-static void set_editor(MovieSequence *sequence, bool editor, bool editor_play_mode) {
+static void set_editor(MovieSequence *sequence, bool editor, bool editor_play_mode, f32 dt,
+                       f32 fps) {
     for (u32 i = 0u; i < sequence->node_count; ++i) {
         if (sequence->nodes[i].kind == MOVIE_NODE_SCENE) {
             MovieSceneNode *scene = (MovieSceneNode *)sequence->nodes[i].node;
             scene->editor = editor;
             scene->editor_play_mode = editor_play_mode;
             scene->cut_scene = (sequence->flags & MOVIE_SEQUENCE_CUT_SCENE) != 0;
+            scene->dt = dt;
+            scene->fps = fps;
         }
     }
 }
 
 void movie_sequence_animate(MovieSequence *sequence, const MovieAnimContext *context) {
     if (!sequence || !context) return;
-    set_editor(sequence, context->editor, context->editor_play_mode);
+    set_editor(sequence, context->editor, context->editor_play_mode, context->dt, context->fps);
     animate_nodes(sequence, context->time, context->dt, context->single_frame, false);
 }
 

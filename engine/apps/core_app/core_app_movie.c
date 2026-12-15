@@ -146,6 +146,25 @@ static bool scene_find_sequence(void *user, const char *name, f32 *out_length) {
     return true;
 }
 
+static bool scene_sequence_range(void *user, const char *name, f32 *out_start, f32 *out_end) {
+    const MovieXmlSequence *seq =
+        movie_xml_library_find(((NodeContext *)user)->movie->library, name);
+    if (!seq) return false;
+    *out_start = seq->sequence.range_start;
+    *out_end = seq->sequence.range_end;
+    return true;
+}
+
+static void scene_animate_sequence(void *user, const char *name,
+                                   const MovieAnimContext *context) {
+    CoreAppMovie *movie = ((NodeContext *)user)->movie;
+    const MovieXmlSequence *seq = movie_xml_library_find(movie->library, name);
+    const u32 position = seq ? seq_position(movie, seq->sequence.id) : MOVIE_XML_LIBRARY_MAX;
+    if (!seq) return;
+    movie->animated[position] = true;
+    movie_sequence_animate(&seq_at(movie, position)->sequence, context);
+}
+
 static bool scene_sequence_is_playing(void *user, const char *name) {
     CoreAppMovie *movie = ((NodeContext *)user)->movie;
     const MovieXmlSequence *seq = movie_xml_library_find(movie->library, name);
@@ -452,6 +471,8 @@ static void wire_nodes(CoreAppMovie *movie) {
                 h->global_event = movie_global_event;
                 h->console = movie_console;
                 h->find_sequence = scene_find_sequence;
+                h->sequence_range = scene_sequence_range;
+                h->animate_sequence = scene_animate_sequence;
                 h->sequence_is_playing = scene_sequence_is_playing;
                 h->play_sequence = scene_play_sequence;
                 h->stop_sequence = scene_stop_sequence;
