@@ -15,6 +15,9 @@ typedef struct Entity {
     MovieVec3 scale;
     bool hidden;
     u32 pos_writes, rot_writes, scale_writes, hide_writes;
+    u32 velocity_writes;
+    MovieVec3 linear_velocity;
+    MovieVec3 angular_velocity;
     char events[256];
 } Entity;
 
@@ -46,7 +49,8 @@ static void get_tm(void *u, MovieVec3 *p, MovieQuat *q, MovieVec3 *s) {
 }
 
 static void node_start(MovieEntityNode *node, Entity *e) {
-    MovieEntityNodeHooks hooks = {e, set_pos, set_rot, set_scale, set_hidden, on_event, get_tm};
+    MovieEntityNodeHooks hooks = {e, set_pos, set_rot, set_scale, set_hidden, on_event, get_tm,
+                                  NULL, NULL};
     memset(e, 0, sizeof(*e));
     e->rot.w = 1.0f;
     e->scale.x = e->scale.y = e->scale.z = 1.0f;
@@ -1075,6 +1079,85 @@ TEST(character_start_gates_retrigger_and_restore_driven_motion) {
     ASSERT_STR_EQ(c.log, "start nope 0 b0.25 loop;stop0;");
 }
 
+static void record_velocity(void *u, MovieVec3 linear, MovieVec3 angular) {
+    Entity *e = (Entity *)u;
+    e->velocity_writes++;
+    e->linear_velocity = linear;
+    e->angular_velocity = angular;
+}
+
+static bool entity_is_hidden(void *u) { return ((Entity *)u)->hidden; }
+
+static MovieVec3 expected_angular_velocity(MovieQuat q, MovieQuat old, f32 dt) {
+    MovieVec3 result;
+    result.x = (-q.w * old.x + q.x * old.w - q.y * old.z + q.z * old.y) * (2.0f / dt);
+    result.y = (-q.w * old.y + q.y * old.w - q.z * old.x + q.x * old.z) * (2.0f / dt);
+    result.z = (-q.w * old.z + q.z * old.w - q.x * old.y + q.y * old.x) * (2.0f / dt);
+    return result;
+}
+
+/* pe_action_set_velocity after an ordinary animation frame: linear and
+ * angular deltas from the previous node transform, only under 0.1 seconds.
+ * Zero and backwards time steps write zero; hidden entities, single frames
+ * and resets are skipped. */
+TEST(animation_writes_reference_physics_velocity) {
+    static MovieEntityNode node;
+    Entity e;
+    MovieVec3 old_position;
+    MovieQuat old_rotation;
+    MovieVec3 expected;
+    node_start(&node, &e);
+    node.hooks.set_velocity = record_velocity;
+    node.hooks.is_hidden = entity_is_hidden;
+    node.tracks.has_position = true;
+    node.tracks.has_rotation = true;
+    ASSERT_TRUE(movie_float_track_set_value(&node.tracks.position[0], 0.0f, 0.0f, false));
+    ASSERT_TRUE(movie_float_track_set_value(&node.tracks.position[0], 2.0f, 4.0f, false));
+    ASSERT_TRUE(movie_float_track_set_value(&node.tracks.rotation[2], 0.0f, 0.0f, false));
+    ASSERT_TRUE(movie_float_track_set_value(&node.tracks.rotation[2], 2.0f, 90.0f, false));
+    movie_entity_node_animate_frame(&node, 1.0f, 1.0f, false, false);
+    ASSERT_EQ(e.velocity_writes, 0u);
+    node.time = 0.0f;
+    movie_entity_node_animate_frame(&node, 0.1f, 0.1f, false, false);
+    ASSERT_EQ(e.velocity_writes, 0u);
+    node.time = 1.0f;
+    old_position = node.pos;
+    old_rotation = node.rotate;
+    movie_entity_node_animate_frame(&node, 1.05f, 0.05f, false, false);
+    ASSERT_EQ(e.velocity_writes, 1u);
+    ASSERT_FLOAT_EQ(e.linear_velocity.x, (node.pos.x - old_position.x) / 0.05f, 1e-4);
+    ASSERT_FLOAT_EQ(e.linear_velocity.y, 0.0f, 0.0);
+    expected = expected_angular_velocity(node.rotate, old_rotation, 0.05f);
+    ASSERT_FLOAT_EQ(e.angular_velocity.x, expected.x, 1e-4);
+    ASSERT_FLOAT_EQ(e.angular_velocity.y, expected.y, 1e-4);
+    ASSERT_FLOAT_EQ(e.angular_velocity.z, expected.z, 1e-4);
+    e.hidden = true;
+    movie_entity_node_animate_frame(&node, 1.10f, 0.05f, false, false);
+    ASSERT_EQ(e.velocity_writes, 1u);
+    e.hidden = false;
+    movie_entity_node_animate_frame(&node, 1.10f, 0.05f, true, false);
+    movie_entity_node_animate_frame(&node, 1.10f, 0.05f, false, true);
+    movie_entity_node_animate_frame(&node, 1.20f, 0.10f, false, false);
+    ASSERT_EQ(e.velocity_writes, 1u);
+    movie_entity_node_animate_frame(&node, 1.15f, -0.05f, false, false);
+    ASSERT_EQ(e.velocity_writes, 2u);
+    ASSERT_FLOAT_EQ(e.linear_velocity.x, 0.0f, 0.0);
+    ASSERT_FLOAT_EQ(e.angular_velocity.z, 0.0f, 0.0);
+    movie_entity_node_animate_frame(&node, 1.20f, 0.05f, false, false);
+    ASSERT_EQ(e.velocity_writes, 3u);
+    movie_entity_node_animate_frame(&node, 1.20f, 0.0f, false, false);
+    ASSERT_EQ(e.velocity_writes, 4u);
+    ASSERT_FLOAT_EQ(e.linear_velocity.x, 0.0f, 0.0);
+    ASSERT_FLOAT_EQ(e.angular_velocity.z, 0.0f, 0.0);
+    node.hooks.is_hidden = NULL;
+    node.visible = false;
+    movie_entity_node_animate_frame(&node, 1.25f, 0.05f, false, false);
+    ASSERT_EQ(e.velocity_writes, 4u);
+    node.visible = true;
+    movie_entity_node_animate_frame(&node, 1.30f, 0.05f, false, false);
+    ASSERT_EQ(e.velocity_writes, 5u);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(position_track_moves_the_entity_only_when_it_changes);
     RUN_TEST(rotation_track_is_euler_degrees);
@@ -1096,4 +1179,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(the_character_track_starts_seeks_and_stops_its_animation);
     RUN_TEST(character_keys_loop_count_and_use_their_layers);
     RUN_TEST(character_start_gates_retrigger_and_restore_driven_motion);
+    RUN_TEST(animation_writes_reference_physics_velocity);
 TEST_MAIN_END()

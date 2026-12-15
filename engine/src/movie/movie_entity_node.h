@@ -61,6 +61,10 @@ typedef struct MovieEntityNodeHooks {
     void (*event)(void *user, const MovieKey *key);
     /* The entity's current transform (GetPos / GetRotation / GetScale). */
     void (*get_transform)(void *user, MovieVec3 *position, MovieQuat *rotation, MovieVec3 *scale);
+    /* pe_action_set_velocity and IsHidden. A NULL set_velocity means no
+     * physical entity; without is_hidden the node's visibility is used. */
+    void (*set_velocity)(void *user, MovieVec3 linear, MovieVec3 angular);
+    bool (*is_hidden)(void *user);
 } MovieEntityNodeHooks;
 
 /* The Sound track's sound system calls. create: CreateSound for the key
@@ -209,7 +213,10 @@ i32 movie_entity_node_add_character_track(MovieEntityNode *node);
  * key's sound (neither while resetting). The Facial Sequence track plays
  * its active key's sequence paused and seeks it to the time into the key
  * until its length, then stops it, and the first three character tracks
- * play their keys' animations (neither while resetting). Reset also stops the sounds. */
+ * play their keys' animations (neither while resetting). Ordinary frames
+ * also write the transform delta as physical velocity when the time step is
+ * below 0.1 seconds (zero for a non-positive step), unless hidden. Reset
+ * also stops the sounds. */
 void movie_entity_node_animate(MovieEntityNode *node, f32 time, bool resetting);
 /* The same with the frame's dt, which the character tracks read (a manual
  * seek only when dt > 0.0001), and its single_frame flag, which the Sound

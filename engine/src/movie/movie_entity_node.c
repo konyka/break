@@ -342,6 +342,15 @@ static bool q_eq(MovieQuat a, MovieQuat b) {
     return same || negated;
 }
 
+/* (rotate * !old).v, the vector part used by pe_action_set_velocity. */
+static MovieVec3 angular_delta(MovieQuat q, MovieQuat old) {
+    MovieVec3 delta;
+    delta.x = -q.w * old.x + q.x * old.w - q.y * old.z + q.z * old.y;
+    delta.y = -q.w * old.y + q.y * old.w - q.z * old.x + q.x * old.z;
+    delta.z = -q.w * old.z + q.z * old.w - q.x * old.y + q.y * old.x;
+    return delta;
+}
+
 /* CCompoundSplineTrack::GetValue(time, Vec3): each sub-track fills its
  * component; an empty sub-track gives its default (0). */
 static MovieVec3 compound_value(MovieFloatTrack tracks[3], f32 time) {
@@ -481,6 +490,21 @@ void movie_entity_node_animate_frame(MovieEntityNode *node, f32 time, f32 dt, bo
         const bool visible = movie_bool_track_value(&node->tracks.visible, time);
         if (node->hooks.set_hidden) node->hooks.set_hidden(node->hooks.user, !visible);
         node->visible = visible;
+    }
+    if (!resetting && !single_frame && node->hooks.set_velocity) {
+        const bool hidden = node->hooks.is_hidden ? node->hooks.is_hidden(node->hooks.user)
+                                                  : !node->visible;
+        const f32 step = time - node->time;
+        if (!hidden && step < 0.1f) {
+            const f32 inverse = step > 1E-5f ? 1.0f / step : 0.0f;
+            const MovieVec3 linear = {(pos.x - node->pos.x) * inverse,
+                                      (pos.y - node->pos.y) * inverse,
+                                      (pos.z - node->pos.z) * inverse};
+            const MovieVec3 delta = angular_delta(rotate, node->rotate);
+            const MovieVec3 angular = {delta.x * (inverse * 2.0f), delta.y * (inverse * 2.0f),
+                                       delta.z * (inverse * 2.0f)};
+            node->hooks.set_velocity(node->hooks.user, linear, angular);
+        }
     }
     node->time = time;
     if (pos_modified || angles_modified || scale_modified) {

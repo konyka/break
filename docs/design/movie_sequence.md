@@ -478,4 +478,12 @@ Break：`MovieCameraParam` 固定上述参数值，新增 `movie_camera_node_{se
 
 测试：`test_core_app_runtime` 121/121（先因没有 `fade` 字段而 RED，随后因停止时漏恢复速度而找到并修复真实缺陷）：普通先运行一帧，电影依次输出 0、dt、2dt 姿势，crossfade 完成后停止并恢复普通续播；播放期间半轴输入制造普通混合权重，停止前释放以严格检查恢复；未知动画不接管。`test_core_app_movie` 29/29 保持无宿主钩子时的只统计路径。变异 13 项全部判红，其中“独占期间仍执行普通 locomotion”在怠速下首轮不可见，补半轴场景后判红。完整 core_app 标签无失败（3 个既有 nm 用例跳过），ASan+UBSan 下 runtime 与 movie 同数通过。
 
+## 41. 第四十步：实体动画的物理速度写回（2026-12-15 交付）
+
+参考 `CAnimEntityNode::Animate` 末尾（`EntityNode.cpp:484-507`）：非复位、非单帧时，实体有物理体且未隐藏，并且 `time - m_time < 0.1f`，就执行 `pe_action_set_velocity`。线速度为 `(pos - m_pos) / dt`，角速度为 `(rotate * !m_rotate).v * (2 / dt)`；`dt <= 1E-5` 时倒数取 0，因此零时间差和倒退都写零速度。调用不依赖本帧变换是否变化。
+
+Break：`MovieEntityNodeHooks` 新增可选 `set_velocity` 与 `is_hidden`；没有 `set_velocity` 表示没有物理实体，没有 `is_hidden` 时使用节点可见性。速度在轨道求值之后、更新节点时间与旧变换之前计算，四元数乘法保留参考的分量顺序。core_app 的 User/Chaser 是角色控制器而不是这里的刚体物理实体，且电影放置 User 会清空控制器速度，本轮不把该钩子伪装成刚体写回，因此 core_app 行为不变。
+
+测试：`test_movie_entity_node` 21/21（先因两个钩子字段不存在编译失败）：1 秒不调用、0.05 秒的线速度和四元数角速度精确值、隐藏/单帧/复位跳过、0.1 秒严格边界、倒退和零时间差写零、无 `is_hidden` 时使用节点可见性。变异 7 项全部判红；严格边界首轮因 `1.20f - 1.10f > 0.1f` 没有覆盖端点，改用 `0.0f -> 0.1f` 后判红。movie 标签 16 项、命名契约与 core_app 运行时回归通过，ASan+UBSan 下实体节点与 core_app movie 测试全部通过。
+
 每一步交付时在本文档追加实际的测试与变异结果。
