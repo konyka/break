@@ -48,6 +48,7 @@ static void print_help(void) {
          "  --vfs-access-log PATH (list the files the run opened)\n"
          "  --input-bindings PATH (action bindings asset)\n"
          "  --movie PATH (play a Track View sequence from the first level tick)\n"
+         "  --environment-shake X,Y,Z (CShake source, Radius 30 and Shake 0.05)\n"
          "  --trace-timestamps\n"
          "  --level-users-replay PATH (offline only)\n"
          "  --screenshot PATH\n"
@@ -210,6 +211,24 @@ static bool parse_frames(const char *value, u32 *out) {
     if (end == value || *end != '\0' || parsed == 0u || parsed > UINT32_MAX)
         return false;
     *out = (u32)parsed;
+    return true;
+}
+
+static bool parse_environment_shake(const char *value, Vec3 *out) {
+    const char *cursor = value;
+    for (u32 axis = 0u; axis < 3u; ++axis) {
+        char *end = NULL;
+        errno = 0;
+        const f32 parsed = strtof(cursor, &end);
+        if (end == cursor || errno == ERANGE || !isfinite(parsed)) return false;
+        if (axis < 2u) {
+            if (*end != ',') return false;
+            cursor = end + 1;
+        } else if (*end != '\0') {
+            return false;
+        }
+        out->e[axis] = parsed;
+    }
     return true;
 }
 
@@ -406,7 +425,8 @@ static const char *const kValueOptions[] = {
     "--config", "--render", "--audio", "--audio-device", "--voice-capture-device",
     "--voice-aligner-crossfade", "--voice-bypass", "--voice", "--assets", "--scenario",
     "--checkpoint", "--crash-context", "--level-users-replay", "--level-users-record",
-    "--trace", "--trace-json", "--vfs-access-log", "--input-bindings", "--movie", "--screenshot", "--frames",
+    "--trace", "--trace-json", "--vfs-access-log", "--input-bindings", "--movie",
+    "--environment-shake", "--screenshot", "--frames",
     "--log-level", "--log-file",
 #if CORE_APP_NET_TRANSPORT
     "--bind", "--connect", "--client-ca", "--client-cert", "--client-key",
@@ -593,6 +613,15 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
         } else if ((matched = take_value(argc, argv, &i, "--movie", &value)) != 0) {
             if (matched < 0) return cli_error("--movie requires a nonempty path");
             config.movie_path = value;
+        } else if ((matched = take_value(argc, argv, &i, "--environment-shake", &value)) != 0) {
+            Vec3 position;
+            if (matched < 0 || !parse_environment_shake(value, &position)) {
+                return cli_error("--environment-shake requires finite X,Y,Z");
+            }
+            config.environment_shake = true;
+            config.environment_shake_position = position;
+            config.environment_shake_radius = 30.0f;
+            config.environment_shake_amount = 0.05f;
         } else if ((matched = take_value(argc, argv, &i, "--screenshot", &value)) != 0) {
             if (matched < 0) return cli_error("--screenshot requires a nonempty path");
             config.screenshot_path = value;

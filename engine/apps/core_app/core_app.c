@@ -21,6 +21,7 @@
 #include <input/input_bindings.h>
 #include <audio/audio_extended.h>
 #include <kernel/break_flow.h>
+#include <movie/movie_environment_shake.h>
 #include <kernel/break_kernel_internal.h>
 #include <kernel/break_kernel_lua.h>
 #include <physics/physics.h>
@@ -3653,6 +3654,21 @@ static BreakRuntimeError app_tick_level(CoreApp *app, u32 tick,
     Vec3 position;
     result = core_app_simulation_user_position(level->simulation, &position);
     if (result != BREAK_RUNTIME_OK) return result;
+    if (app->movie && app->config.environment_shake) {
+        MovieEnvironmentShake shake;
+        movie_environment_shake_init(&shake);
+        shake.position = (MovieVec3){app->config.environment_shake_position.e[0],
+                                    app->config.environment_shake_position.e[1],
+                                    app->config.environment_shake_position.e[2]};
+        shake.radius = app->config.environment_shake_radius;
+        shake.shake = app->config.environment_shake_amount;
+        MovieViewSystem *views = core_app_movie_view_system(app->movie);
+        MovieView *view = movie_view_system_view(views, core_app_movie_user_view_id(app->movie));
+        if (view) {
+            (void)movie_environment_shake_update(&shake, views, view->entity_id,
+                (MovieVec3){position.e[0], position.e[1], position.e[2]});
+        }
+    }
     result = app_trace(app,
         "COREAPPTRACE version=1 event=user tick=%u generation=%" PRIu64
         " x=%.9g y=%.9g z=%.9g\n", tick, level->generation,

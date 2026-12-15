@@ -3918,7 +3918,8 @@ finished:
 
 static bool movie_view_trace_run(const char *asset_root, const char *scenario_path,
                                  const char *trace_path, const char *movie_path,
-                                 const char *checkpoint_dir, MovieViewTrace *out) {
+                                 const char *checkpoint_dir, MovieViewTrace *out,
+                                 bool environment_shake) {
     CoreAppConfig config;
     int exit_code = -1;
     char line[1024];
@@ -3933,6 +3934,10 @@ static bool movie_view_trace_run(const char *asset_root, const char *scenario_pa
     config.trace_path = trace_path;
     config.movie_path = movie_path;
     config.checkpoint_dir = checkpoint_dir;
+    config.environment_shake = environment_shake;
+    config.environment_shake_position = vec3(0.0f, 1.0f, 0.0f);
+    config.environment_shake_radius = 30.0f;
+    config.environment_shake_amount = 0.05f;
     if (core_app_run(&config, &exit_code) != BREAK_RUNTIME_OK || exit_code != 0) return false;
     file = fopen(trace_path, "rb");
     if (!file) return false;
@@ -3996,9 +4001,9 @@ TEST(flow_view_shake_changes_the_core_app_movie_view) {
     ASSERT_TRUE(fputs(movie_text, file) >= 0);
     ASSERT_EQ(fclose(file), 0);
     ASSERT_TRUE(movie_view_trace_run(CORE_APP_SOURCE_ASSET_DIR, scenario_path, plain_trace,
-                                     movie_path, NULL, &plain));
+                                     movie_path, NULL, &plain, false));
     ASSERT_TRUE(movie_view_trace_run(assets, scenario_path, shake_trace, movie_path, NULL,
-                                     &shaken));
+                                     &shaken, false));
     ASSERT_EQ(shaken.flow_posts, 1u);
     ASSERT_TRUE(shaken.flow_post_tick > 0u && shaken.flow_post_tick < 60u);
     for (u32 tick = 1u; tick <= 89u; ++tick) {
@@ -4056,11 +4061,11 @@ TEST(flow_view_shake_ex_trigger_frequency_and_stop_reach_core_app) {
     ASSERT_TRUE(fputs(movie_text, file) >= 0);
     ASSERT_EQ(fclose(file), 0);
     ASSERT_TRUE(movie_view_trace_run(CORE_APP_SOURCE_ASSET_DIR, scenario_path, plain_trace,
-                                     movie_path, NULL, &plain));
+                                     movie_path, NULL, &plain, false));
     ASSERT_TRUE(movie_view_trace_run(assets[0], scenario_path, shake_trace, movie_path, NULL,
-                                     &shaken));
+                                     &shaken, false));
     ASSERT_TRUE(movie_view_trace_run(assets[1], scenario_path, no_frequency_trace, movie_path,
-                                     NULL, &no_frequency));
+                                     NULL, &no_frequency, false));
     ASSERT_EQ(shaken.flow_posts, 1u);
     ASSERT_TRUE(shaken.flow_post_tick > 0u && shaken.flow_post_tick < 40u);
     const u32 frequency_tick = shaken.flow_post_tick + 6u;
@@ -4129,9 +4134,9 @@ TEST(checkpoint_load_clears_a_flow_view_shake) {
     ASSERT_TRUE(fputs(movie_text, file) >= 0);
     ASSERT_EQ(fclose(file), 0);
     ASSERT_TRUE(movie_view_trace_run(CORE_APP_SOURCE_ASSET_DIR, scenario_path, plain_trace,
-                                     movie_path, checkpoints[0], &plain));
+                                     movie_path, checkpoints[0], &plain, false));
     ASSERT_TRUE(movie_view_trace_run(assets, scenario_path, restored_trace, movie_path,
-                                     checkpoints[1], &restored));
+                                     checkpoints[1], &restored, false));
     for (u32 tick = 61u; tick <= 89u; ++tick) {
         for (u32 axis = 0u; axis < 3u; ++axis) {
             if (fabs(plain.eye[tick][axis] - restored.eye[tick][axis]) > 1e-4) different++;
@@ -5373,6 +5378,51 @@ TEST(movie_character_track_drives_the_pose_and_restores_locomotion) {
     (void)remove(movie_path);
 }
 
+TEST(environment_shake_changes_the_real_core_app_view_from_the_first_tick) {
+    static const char scenario_text[] =
+        "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n"
+        "1 level\n1 key w 1\n90 quit\n";
+    static const char movie_text[] = "<Sequence EndTime=\"5\"><Nodes/></Sequence>";
+    static MovieViewTrace plain;
+    static MovieViewTrace shaken;
+    char scenario_path[512], movie_path[512];
+    char plain_trace[512], shake_trace[512];
+    FILE *file;
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_environment_shake_scenario");
+    test_tmp(movie_path, sizeof(movie_path), "core_app_environment_shake_xml");
+    test_tmp(plain_trace, sizeof(plain_trace), "core_app_environment_plain_trace");
+    test_tmp(shake_trace, sizeof(shake_trace), "core_app_environment_shake_trace");
+    file = fopen(scenario_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(scenario_text, file);
+    (void)fclose(file);
+    file = fopen(movie_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(movie_text, file);
+    (void)fclose(file);
+    ASSERT_TRUE(movie_view_trace_run(CORE_APP_SOURCE_ASSET_DIR, scenario_path, plain_trace,
+                                     movie_path, NULL, &plain, false));
+    ASSERT_TRUE(movie_view_trace_run(CORE_APP_SOURCE_ASSET_DIR, scenario_path, shake_trace,
+                                     movie_path, NULL, &shaken, true));
+    (void)remove(scenario_path);
+    (void)remove(movie_path);
+    (void)remove(plain_trace);
+    (void)remove(shake_trace);
+    u32 changed = 0u;
+    f64 peak = 0.0;
+    for (u32 tick = 1u; tick <= 89u; ++tick) {
+        const f64 dx = shaken.eye[tick][0] - plain.eye[tick][0];
+        const f64 dz = shaken.eye[tick][2] - plain.eye[tick][2];
+        const f64 delta = sqrt(dx * dx + dz * dz);
+        if (delta > 1e-9) changed++;
+        if (delta > peak) peak = delta;
+    }
+    ASSERT_EQ(changed, 89u);
+    ASSERT_TRUE(shaken.eye[1][0] != plain.eye[1][0] ||
+                shaken.eye[1][2] != plain.eye[1][2]);
+    ASSERT_TRUE(peak > 0.001);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(scenario_rejects_tick_regression_without_partial_events);
     RUN_TEST(scenario_parses_audio_device_switches);
@@ -5486,6 +5536,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(movie_character_track_drives_the_pose_and_restores_locomotion);
     RUN_TEST(cut_scene_no_ai_stops_the_chaser_while_it_plays);
     RUN_TEST(cut_scene_no_triggers_drops_the_area_enter);
+    RUN_TEST(environment_shake_changes_the_real_core_app_view_from_the_first_tick);
     RUN_TEST(cut_scene_no_world_sounds_mutes_the_world_while_it_plays);
     RUN_TEST(cut_scene_controlled_actor_flag_hides_the_user_from_the_chaser);
     RUN_TEST(cut_scene_controlled_actor_flag_hides_the_user_object);
