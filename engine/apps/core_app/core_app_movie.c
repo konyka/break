@@ -285,6 +285,30 @@ static void movie_morph(void *user, const MovieKey *key, f32 start_time) {
     movie->stats.last_morph_time = start_time;
 }
 
+/* The character tracks' skeleton requests. core_app keeps its own
+ * locomotion, so the Track View requests are only reported. */
+static void movie_character_start(void *user, const MovieKey *key, i32 layer) {
+    CoreAppMovie *movie = ((NodeContext *)user)->movie;
+    movie->stats.character_starts++;
+    snprintf(movie->stats.last_character_animation,
+             sizeof(movie->stats.last_character_animation), "%s", key->u.character.animation);
+    movie->stats.last_character_layer = layer;
+}
+
+static void movie_character_seek(void *user, i32 layer, f32 normalized, bool manual) {
+    CoreAppMovie *movie = ((NodeContext *)user)->movie;
+    movie->stats.character_seeks++;
+    movie->stats.last_character_layer = layer;
+    movie->stats.last_character_time = normalized;
+    movie->stats.last_character_manual = manual;
+}
+
+static void movie_character_stop(void *user, bool driven_motion) {
+    CoreAppMovie *movie = ((NodeContext *)user)->movie;
+    (void)driven_motion;
+    movie->stats.character_stops++;
+}
+
 /* ITrackEventListener::OnTrackEvent(TER_TRIGGERED) for every sequence. */
 static void movie_track_event(void *user, u32 sequence, const char *event, const char *value) {
     CoreAppMovie *movie = (CoreAppMovie *)user;
@@ -325,6 +349,10 @@ static void wire_nodes(CoreAppMovie *movie) {
                 seq->entities[i].sound_hooks.start = movie_sound_start;
                 seq->entities[i].expression_hooks.user = c;
                 seq->entities[i].expression_hooks.morph = movie_morph;
+                seq->entities[i].character_hooks.user = c;
+                seq->entities[i].character_hooks.start = movie_character_start;
+                seq->entities[i].character_hooks.seek = movie_character_seek;
+                seq->entities[i].character_hooks.stop = movie_character_stop;
             } else if (seq->kinds[i] == MOVIE_NODE_CAMERA) {
                 MovieCameraNode *camera = &seq->cameras[i];
                 camera->entity.noise = &movie->noise;

@@ -602,7 +602,7 @@ TEST(sound_stop_keys_failures_and_reset) {
     key = sound_key(2.0f, "missing.wav", false, false);
     ASSERT_EQ(movie_track_add_key(&node.tracks.sounds[0], &key), 2);
     movie_entity_node_animate(&node, 0.0f, false);
-    movie_entity_node_animate_frame(&node, 0.5f, true, false);
+    movie_entity_node_animate_frame(&node, 0.5f, 0.0f, true, false);
     movie_entity_node_animate(&node, 1.0f, false);
     ASSERT_STR_EQ(s.log, "new1 hum.wav loop;start1 v1 o-1 play;stop1;");
     s.log[0] = '\0';
@@ -642,17 +642,17 @@ TEST(sound_single_frames_and_resetting) {
     ASSERT_EQ(movie_track_add_key(&node.tracks.sounds[0], &key), 0);
     key = sound_key(1.0f, "b.wav", true, true);
     ASSERT_EQ(movie_track_add_key(&node.tracks.sounds[0], &key), 1);
-    movie_entity_node_animate_frame(&node, 0.0f, false, false);
+    movie_entity_node_animate_frame(&node, 0.0f, 0.0f, false, false);
     s.log[0] = '\0';
-    movie_entity_node_animate_frame(&node, 0.5f, false, false);
+    movie_entity_node_animate_frame(&node, 0.5f, 0.0f, false, false);
     ASSERT_STR_EQ(s.log, "upd1;");
     s.log[0] = '\0';
-    movie_entity_node_animate_frame(&node, 0.75f, true, false);
+    movie_entity_node_animate_frame(&node, 0.75f, 0.0f, true, false);
     ASSERT_STR_EQ(s.log, "");
-    movie_entity_node_animate_frame(&node, 1.5f, false, true);
+    movie_entity_node_animate_frame(&node, 1.5f, 0.0f, false, true);
     ASSERT_STR_EQ(s.log, "");
     ASSERT_EQ(node.sounds[0].last_key, 0);
-    movie_entity_node_animate_frame(&node, 1.5f, false, false);
+    movie_entity_node_animate_frame(&node, 1.5f, 0.0f, false, false);
     ASSERT_STR_EQ(s.log, "stop1;new2 b.wav loop;start2 v1 o500 play;");
 }
 
@@ -807,6 +807,274 @@ TEST(the_facial_sequence_track_seeks_the_sequence) {
     ASSERT_STR_EQ(f.log, "play;seek0.5;seek2;stop;");
 }
 
+/* Reset stops the Track View face sequence (ReleaseAllAnims ->
+ * ReleaseAllFacialSequences) and Activate gives every key the length of its
+ * sequence (PrepareAnimations, which needs the animation set). */
+static bool anim_duration(void *user, const char *name, f32 *out);
+
+TEST(reset_stops_and_activate_prepares_the_facial_sequence) {
+    static MovieEntityNode node;
+    Entity e;
+    Face f;
+    MovieKey key;
+    memset(&f, 0, sizeof(f));
+    node_start(&node, &e);
+    node.face_hooks.user = &f;
+    node.face_hooks.load = face_load;
+    node.face_hooks.is_playing = face_is_playing;
+    node.face_hooks.play_paused = face_play;
+    node.face_hooks.seek = face_seek;
+    node.face_hooks.stop = face_stop;
+    node.tracks.has_face = true;
+    key = face_key(1.0f, "talk");
+    ASSERT_EQ(movie_track_add_key(&node.tracks.face, &key), 0);
+    key = face_key(4.0f, "nod");
+    ASSERT_EQ(movie_track_add_key(&node.tracks.face, &key), 1);
+    key = face_key(6.0f, "nobody");
+    key.u.select.duration = 7.0f;
+    ASSERT_EQ(movie_track_add_key(&node.tracks.face, &key), 2);
+    movie_entity_node_activate(&node);
+    ASSERT_FLOAT_EQ(movie_track_key(&node.tracks.face, 0)->u.select.duration, 0.0f, 0.0);
+    node.character_hooks.duration = anim_duration;
+    movie_entity_node_activate(&node);
+    ASSERT_FLOAT_EQ(movie_track_key(&node.tracks.face, 0)->u.select.duration, 2.0f, 0.0);
+    ASSERT_FLOAT_EQ(movie_track_key(&node.tracks.face, 1)->u.select.duration, 0.5f, 0.0);
+    ASSERT_FLOAT_EQ(movie_track_key(&node.tracks.face, 2)->u.select.duration, 7.0f, 0.0);
+    movie_entity_node_reset(&node);
+    ASSERT_STR_EQ(f.log, "stop;");
+}
+
+/* ---- the character animation track (APARAM_CHARACTER1, AnimateCharacterTrack) ---- */
+
+typedef struct Character {
+    char log[1024];
+    bool driven_motion;
+} Character;
+
+static void character_log(Character *c, const char *line) {
+    strncat(c->log, line, sizeof(c->log) - strlen(c->log) - 1u);
+}
+
+static bool anim_driven_motion(void *user) { return ((Character *)user)->driven_motion; }
+
+static void anim_start(void *user, const MovieKey *key, i32 layer) {
+    char line[128];
+    snprintf(line, sizeof(line), "start %s %d b%g%s%s;", key->u.character.animation, layer,
+             (double)key->u.character.blend_time, key->u.character.loop ? " loop" : "",
+             key->u.character.in_place ? " inplace" : "");
+    character_log((Character *)user, line);
+}
+
+static bool anim_duration(void *user, const char *name, f32 *out) {
+    (void)user;
+    if (strcmp(name, "walk") == 0) *out = 2.0f;
+    else if (strcmp(name, "run") == 0) *out = 1.0f;
+    else if (strcmp(name, "talk") == 0) *out = 3.0f;
+    else return false;
+    return true;
+}
+
+static void anim_seek(void *user, i32 layer, f32 normalized, bool manual) {
+    char line[64];
+    snprintf(line, sizeof(line), "seek%d:%g%s;", layer, (double)normalized, manual ? "m" : "");
+    character_log((Character *)user, line);
+}
+
+static void anim_stop(void *user, bool driven_motion) {
+    character_log((Character *)user, driven_motion ? "stop1;" : "stop0;");
+}
+
+static void character_start(MovieEntityNode *node, Entity *e, Character *c) {
+    memset(c, 0, sizeof(*c));
+    node_start(node, e);
+    node->character_hooks.user = c;
+    node->character_hooks.driven_motion = anim_driven_motion;
+    node->character_hooks.start = anim_start;
+    node->character_hooks.duration = anim_duration;
+    node->character_hooks.seek = anim_seek;
+    node->character_hooks.stop = anim_stop;
+}
+
+static MovieKey character_key(f32 time, const char *animation) {
+    MovieKey key;
+    memset(&key, 0, sizeof(key));
+    key.time = time;
+    key.u.character.speed = 1.0f;
+    key.u.character.blend_time = 0.25f;
+    snprintf(key.u.character.animation, sizeof(key.u.character.animation), "%s", animation);
+    return key;
+}
+
+/* A key whose length is still 0 does not start; Activate gives it the
+ * animation's length. Entering the key starts the animation on the track's
+ * layer, then every frame seeks it to (start + (time - key) * speed) /
+ * length, manually only when dt > 0.0001; past the length it stops. Going
+ * back in time or landing on the key time starts it again. Reset stops a
+ * playing animation once; nothing happens while resetting. */
+TEST(the_character_track_starts_seeks_and_stops_its_animation) {
+    static MovieEntityNode node;
+    Entity e;
+    Character c;
+    MovieKey key;
+    character_start(&node, &e, &c);
+    ASSERT_EQ(movie_entity_node_add_character_track(&node), 0);
+    key = character_key(1.0f, "walk");
+    ASSERT_EQ(movie_track_add_key(&node.tracks.characters[0], &key), 0);
+    movie_entity_node_animate_frame(&node, 1.0f, 0.1f, false, false);
+    ASSERT_STR_EQ(c.log, "");
+    movie_entity_node_activate(&node);
+    ASSERT_FLOAT_EQ(movie_track_key(&node.tracks.characters[0], 0)->u.character.duration, 2.0f,
+                    0.0);
+    movie_entity_node_animate_frame(&node, 0.5f, 0.1f, false, false);
+    ASSERT_STR_EQ(c.log, "");
+    movie_entity_node_animate_frame(&node, 1.0f, 0.1f, false, false);
+    ASSERT_STR_EQ(c.log, "start walk 0 b0.25;seek0:0m;");
+    c.log[0] = '\0';
+    movie_entity_node_animate_frame(&node, 2.0f, 0.1f, false, false);
+    movie_entity_node_animate_frame(&node, 2.0f, 0.0f, false, false);
+    ASSERT_STR_EQ(c.log, "seek0:0.5m;seek0:0.5;");
+    c.log[0] = '\0';
+    movie_entity_node_animate_frame(&node, 3.0f, 0.1f, false, false);
+    movie_entity_node_animate_frame(&node, 3.5f, 0.1f, false, false);
+    ASSERT_STR_EQ(c.log, "stop0;");
+    c.log[0] = '\0';
+    movie_entity_node_animate_frame(&node, 1.5f, 0.1f, false, false);
+    ASSERT_STR_EQ(c.log, "start walk 0 b0.25;seek0:0.25m;");
+    c.log[0] = '\0';
+    movie_entity_node_animate_frame(&node, 1.5f, 0.1f, false, true);
+    ASSERT_STR_EQ(c.log, "");
+    movie_entity_node_reset(&node);
+    movie_entity_node_reset(&node);
+    ASSERT_STR_EQ(c.log, "stop0;");
+    c.log[0] = '\0';
+    movie_entity_node_animate_frame(&node, 1.5f, 0.1f, false, false);
+    ASSERT_STR_EQ(c.log, "start walk 0 b0.25;seek0:0.25m;");
+}
+
+/* A looping key wraps its time by the length and never ends; speed and
+ * start offset scale and shift it; the driven motion seen before the first
+ * animation is put back when the last one stops. Every start counts one
+ * playing animation but a layer only uncounts once (the reference
+ * m_nPlayingAnimations), so after a second key on the same layer the
+ * animation is only stopped by Reset. An unknown animation keeps its key
+ * length; an empty name starts nothing. Only the first three character
+ * tracks are animated, each on its own layer. */
+TEST(character_keys_loop_count_and_use_their_layers) {
+    static MovieEntityNode node;
+    Entity e;
+    Character c;
+    MovieKey key;
+    character_start(&node, &e, &c);
+    c.driven_motion = true;
+    ASSERT_EQ(movie_entity_node_add_character_track(&node), 0);
+    key = character_key(0.0f, "run");
+    key.u.character.loop = true;
+    key.u.character.in_place = true;
+    key.u.character.speed = 2.0f;
+    key.u.character.start_time = 0.5f;
+    ASSERT_EQ(movie_track_add_key(&node.tracks.characters[0], &key), 0);
+    movie_entity_node_animate_frame(&node, 1.0f, 0.1f, false, false);
+    ASSERT_STR_EQ(c.log, "start run 0 b0.25 loop inplace;seek0:0.5m;");
+    ASSERT_FLOAT_EQ(movie_track_key(&node.tracks.characters[0], 0)->u.character.duration, 1.0f,
+                    0.0);
+    c.log[0] = '\0';
+    movie_entity_node_animate_frame(&node, 50.125f, 0.1f, false, false);
+    ASSERT_STR_EQ(c.log, "seek0:0.75m;");
+    c.log[0] = '\0';
+    movie_entity_node_reset(&node);
+    ASSERT_STR_EQ(c.log, "stop1;");
+
+    character_start(&node, &e, &c);
+    ASSERT_EQ(movie_entity_node_add_character_track(&node), 0);
+    key = character_key(0.0f, "run");
+    ASSERT_EQ(movie_track_add_key(&node.tracks.characters[0], &key), 0);
+    key = character_key(0.5f, "walk");
+    ASSERT_EQ(movie_track_add_key(&node.tracks.characters[0], &key), 1);
+    movie_entity_node_activate(&node);
+    movie_entity_node_animate_frame(&node, 0.0f, 0.1f, false, false);
+    movie_entity_node_animate_frame(&node, 0.5f, 0.1f, false, false);
+    movie_entity_node_animate_frame(&node, 3.0f, 0.1f, false, false);
+    ASSERT_STR_EQ(c.log, "start run 0 b0.25;seek0:0m;start walk 0 b0.25;seek0:0m;");
+    c.log[0] = '\0';
+    movie_entity_node_reset(&node);
+    ASSERT_STR_EQ(c.log, "stop0;");
+
+    character_start(&node, &e, &c);
+    for (i32 i = 0; i < 4; ++i) {
+        static const char *const names[4] = {"nope", "", "talk", "walk"};
+        ASSERT_EQ(movie_entity_node_add_character_track(&node), i);
+        key = character_key(0.0f, names[i]);
+        key.u.character.duration = 4.0f;
+        ASSERT_EQ(movie_track_add_key(&node.tracks.characters[i], &key), 0);
+    }
+    ASSERT_EQ(movie_entity_node_add_character_track(&node), -1);
+    movie_entity_node_animate_frame(&node, 1.0f, 0.1f, false, false);
+    ASSERT_STR_EQ(c.log, "start nope 0 b0.25;seek0:0.25m;seek1:0.25m;start talk 2 b0.25;seek2:0.333333m;");
+    ASSERT_FLOAT_EQ(movie_track_key(&node.tracks.characters[0], 0)->u.character.duration, 4.0f,
+                    0.0);
+    ASSERT_FLOAT_EQ(movie_track_key(&node.tracks.characters[3], 0)->u.character.duration, 4.0f,
+                    0.0);
+}
+
+/* Starting is gated by the same scaled time as seeking: a start offset at
+ * or past a non-looping animation's length starts nothing, and neither does
+ * a backwards jump whose scaled time is past it. Landing exactly on the key
+ * time starts the active key again. A zero-length loop starts but is never
+ * sought. A normal last stop restores the driven motion seen at the first
+ * start, not just Reset's stop. */
+TEST(character_start_gates_retrigger_and_restore_driven_motion) {
+    static MovieEntityNode node;
+    Entity e;
+    Character c;
+    MovieKey key;
+    character_start(&node, &e, &c);
+    ASSERT_EQ(movie_entity_node_add_character_track(&node), 0);
+    key = character_key(1.0f, "walk");
+    key.u.character.duration = 2.0f;
+    ASSERT_EQ(movie_track_add_key(&node.tracks.characters[0], &key), 0);
+    movie_entity_node_animate_frame(&node, 1.0f, 0.1f, false, false);
+    movie_entity_node_animate_frame(&node, 1.0f, 0.1f, false, false);
+    ASSERT_STR_EQ(c.log, "start walk 0 b0.25;seek0:0m;start walk 0 b0.25;seek0:0m;");
+
+    character_start(&node, &e, &c);
+    c.driven_motion = true;
+    ASSERT_EQ(movie_entity_node_add_character_track(&node), 0);
+    key = character_key(0.0f, "walk");
+    key.u.character.duration = 2.0f;
+    ASSERT_EQ(movie_track_add_key(&node.tracks.characters[0], &key), 0);
+    movie_entity_node_animate_frame(&node, 0.0f, 0.1f, false, false);
+    c.log[0] = '\0';
+    movie_entity_node_animate_frame(&node, 2.0f, 0.1f, false, false);
+    ASSERT_STR_EQ(c.log, "stop1;");
+
+    character_start(&node, &e, &c);
+    ASSERT_EQ(movie_entity_node_add_character_track(&node), 0);
+    key = character_key(0.0f, "run");
+    key.u.character.duration = 1.0f;
+    key.u.character.start_time = 2.0f;
+    ASSERT_EQ(movie_track_add_key(&node.tracks.characters[0], &key), 0);
+    movie_entity_node_animate_frame(&node, 0.0f, 0.1f, false, false);
+    ASSERT_STR_EQ(c.log, "");
+
+    character_start(&node, &e, &c);
+    ASSERT_EQ(movie_entity_node_add_character_track(&node), 0);
+    key = character_key(0.0f, "run");
+    key.u.character.duration = 1.0f;
+    key.u.character.speed = 2.0f;
+    ASSERT_EQ(movie_track_add_key(&node.tracks.characters[0], &key), 0);
+    movie_entity_node_animate_frame(&node, 2.0f, 0.1f, false, false);
+    movie_entity_node_animate_frame(&node, 0.75f, 0.1f, false, false);
+    ASSERT_STR_EQ(c.log, "");
+
+    character_start(&node, &e, &c);
+    ASSERT_EQ(movie_entity_node_add_character_track(&node), 0);
+    key = character_key(0.0f, "nope");
+    key.u.character.loop = true;
+    ASSERT_EQ(movie_track_add_key(&node.tracks.characters[0], &key), 0);
+    movie_entity_node_animate_frame(&node, 0.0f, 0.1f, false, false);
+    ASSERT_STR_EQ(c.log, "start nope 0 b0.25 loop;stop0;");
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(position_track_moves_the_entity_only_when_it_changes);
     RUN_TEST(rotation_track_is_euler_degrees);
@@ -824,4 +1092,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(sound_single_frames_and_resetting);
     RUN_TEST(the_expression_track_drives_overlapping_morphs);
     RUN_TEST(the_facial_sequence_track_seeks_the_sequence);
+    RUN_TEST(reset_stops_and_activate_prepares_the_facial_sequence);
+    RUN_TEST(the_character_track_starts_seeks_and_stops_its_animation);
+    RUN_TEST(character_keys_loop_count_and_use_their_layers);
+    RUN_TEST(character_start_gates_retrigger_and_restore_driven_motion);
 TEST_MAIN_END()

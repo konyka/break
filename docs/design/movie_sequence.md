@@ -69,7 +69,7 @@ Break 的做法：新模块 `engine/src/movie/movie_spline.{h,c}`，C11、固定
 
 参考的离散轨道都基于 `TAnimTrack<KeyType>`（`AnimTrack.h`）：键按需排序（`CheckValid`），活动键由有状态的 `GetActiveKey` 求出。Break 的 `engine/src/movie/movie_track.{h,c}` 用一个 `MovieTrack` 加键种类（布尔、离散浮点、事件、控制台、选择）承载，键的字符串长度与参考一致（事件 64、控制台 64、选择 128）。移植的行为：
 
-- `GetActiveKey`：无键时 `m_currKey = -1`；LOOP 或 CYCLE 时时间按“末键时间 + 末键时长”`fmod` 回绕（时长来自 `GetKeyInfo`，只有选择轨道有），回绕后比上次时间小记为发生回绕；早于首键时，若刚回绕则活动键为末键，否则 −1；先从当前键向后找，找不到再从头找。初值 `m_currKey = 0`、`m_lastTime = -1`。
+- `GetActiveKey`：无键时 `m_currKey = -1`；LOOP 或 CYCLE 时时间按“末键时间 + 末键时长”`fmod` 回绕（时长来自 `GetKeyInfo`：选择、序列、声音与角色动画轨道有时长；循环声音/角色键持续到下一键或轨道自身的 `EndTime`），回绕后比上次时间小记为发生回绕；早于首键时，若刚回绕则活动键为末键，否则 −1；先从当前键向后找，找不到再从头找。初值 `m_currKey = 0`、`m_lastTime = -1`。
 - `CBoolTrack::GetValue`：无键为真，之后每个不晚于时间的键翻转一次（偶数个为真）。
 - `CGototTrack`：默认值 −1；值为最后一个不晚于时间的键；`SetKeyAtTime` 在 0.01 内更新已有键并保留 flags，否则新增。
 - 事件、控制台、选择轨道没有自己的求值，由节点通过 `GetActiveKey` 读取，留到节点一步。
@@ -443,5 +443,15 @@ Break：`MovieKey` 增加表情键；实体节点最多 4 条 Expression 轨道�
 Break：轨道沿用选择键（`MOVIE_KEY_SELECT`，`selection` 与 `duration`）；面部实例经 `MovieFaceHooks`（`load`、`is_playing`、`play_paused`、`seek`、`stop`）；`ComputeTimeRange` 计入键。core_app 的角色没有面部实例，按参考的早返回不接钩子，轨道加载后什么也不做。
 
 测试：`test_movie_entity_node` 新增 1 项（16/16，先因字段不存在编译失败为 RED：键前不动、首帧先播放暂停再定位并写回时长 2、时长端点仍定位、超过后停止一次、停止后不再停止、加载失败不动、复位期间不执行）；`test_movie_xml` 新增 1 项（21/21，先因不支持而失败为 RED：键名、时间范围、错误类型被拒）；`test_core_app_movie` 新增 1 项（27/27，没有面部实例时播放不影响角色）。变异 10 项全部判红（端点不含、不写回时长、绝对时间、总是播放、总是停止、复位期间执行、忽略加载失败、时间范围、两项 XML）。
+
+## 37. 第三十六步：实体节点的角色动画轨道（2026-12-15 交付）
+
+参考 `CAnimEntityNode::AnimateCharacterTrack`（`EntityNode.cpp:1173`，`APARAM_CHARACTER1` 10，`CCharacterTrack` 类型 `ATRACK_CHARACTER` 10）：活动键变化、时间恰好落在键时间或时间倒退时，计算 `t = start + (time - key.time) * speed`；动画名非空且 `t < length`（循环键不受此限）时启动动画。启动使用键的混合时间、循环与原地标志和轨道层号，随后按动画集把实际时长写回键。每帧在活动键且时长非零时把动画速度设为 0，循环键对时长取模；`dt > 0.0001` 且时长大于同阈值时先手动定位 FIFO 以触发动画事件，再把层 `layer` 到 `layer + 2` 的时间设为 `t / length`。只有前三条非空角色动画轨道执行，分别使用层 0、1、2。活动键失效时停止；参考的 `m_nPlayingAnimations` 在同层重复启动时累加、层结束只减一次，因此可能直到 Reset 才做最终停止，Break 保留这个计数行为。Reset 清活动键缓存，并在有播放计数时停止全部层一次、恢复首次启动前的根运动，同时停止 Track View 面部序列。Activate 的 `PrepareAnimations` 在有动画集时预写角色键时长和面部序列键长度。
+
+XML 只接受 `ParamId 10 Type 10`；11/12 仅在无 `Type` 的旧格式分支折叠为 10，而 Break 对旧格式仍明确报 UNSUPPORTED。`CCharacterTrack::SerializeKey` 读 `anim length blend speed loop unload inplace start`，缺省时长、混合、起始为 0、速度 1、三个布尔为 false（不是 `ICharacterKey` 构造器的混合 0.2）。每条离散轨道也读自己的 `StartTime/EndTime`；`GetKeyInfo` 的非循环角色键时长为 `(length - start) / speed`，循环角色/声音键持续到下一键或该轨道 `EndTime`，参与 LOOP/CYCLE 回绕。相机节点没有角色动画参数，拒绝该轨道。
+
+Break：新增 `MOVIE_KEY_CHARACTER`、`MovieCharacterHooks`，每个实体节点最多存四条轨道、只执行前三条；序列把 `MovieAnimContext.dt` 传入实体节点，`ComputeTimeRange` 计入角色轨道。core_app 没有 Track View 独占动画模式或动画集长度查询，因此不接管既有 locomotion；启动、归一化定位、手动定位标志与停止计入 `CoreAppMovieStats.character_starts/character_seeks/character_stops` 及最后一项动画信息，键长度保持 XML 值。
+
+测试：`test_movie_track` 6/6（角色/声音键时长与轨道范围，先因接口不存在编译失败）；`test_movie_entity_node` 20/20（先编译失败：启动门控、精确键时间重启、倒退、时长写回、归一化定位、手动定位阈值、循环取模、三层与第四层不执行、参考计数、正常停止与 Reset 恢复根运动、面部序列准备与复位）；`test_movie_xml` 22/22（先有两项失败：全部键属性与缺省、轨道时间范围、错误类型、相机节点、旧参数 11）；`test_movie_sequence` 9/9（上下文 dt 传递）；`test_core_app_movie` 28/28（先因统计字段不存在编译失败：一次启动、三次定位、结束时一次停止）。变异共 37 项，35 项判红、2 项等价：在已经 `!resetting` 的块内再给空轨道判断加 `!resetting`；把循环时长的“下一键或范围末”改成只用范围末（唯一调用方只查询末键）。首轮存活的精确键时间、起始偏移、速度门控、正常停止根运动和相机类型检查补测试后均判红；零长度循环的期望按参考修正为“启动、无定位、同帧停止”。movie 标签 16 项、命名契约与 `test_core_app_runtime` 共 3 项通过，ASan+UBSan 下五个相关测试全部通过。
 
 每一步交付时在本文档追加实际的测试与变异结果。

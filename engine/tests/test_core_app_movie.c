@@ -937,6 +937,38 @@ TEST(a_facial_sequence_track_plays_without_a_facial_instance) {
     core_app_movie_destroy(movie);
 }
 
+/* Character tracks report their Track View animation requests through
+ * core_app: start on the track's layer, normalized seeks with the frame's
+ * manual flag, and one stop at the key end. The actors' locomotion remains
+ * under core_app's control; there is no animation-set duration lookup. */
+TEST(the_character_track_reaches_core_app) {
+    static const char text[] =
+        "<Sequence EndTime=\"2\"><Nodes><Node Id=\"1\" Type=\"1\" Name=\"User\">"
+        "<Track ParamId=\"10\" Type=\"10\"><Key time=\"0\" anim=\"walk\" length=\"2\""
+        " blend=\"0.25\"/></Track></Node></Nodes></Sequence>";
+    CoreAppMovie *movie = load(text);
+    CoreAppMovieStats stats;
+    Vec3 pos[3];
+    bool moved[3];
+    ASSERT_NOT_NULL(movie);
+    ASSERT_EQ(core_app_movie_play(movie), BREAK_RUNTIME_OK);
+    for (u32 i = 0u; i < 3u; ++i) {
+        ASSERT_EQ(core_app_movie_update(movie, 0.25f, pos, moved), BREAK_RUNTIME_OK);
+    }
+    core_app_movie_stats(movie, &stats);
+    ASSERT_EQ(stats.character_starts, 1u);
+    ASSERT_EQ(stats.character_seeks, 3u);
+    ASSERT_EQ(stats.character_stops, 0u);
+    ASSERT_STR_EQ(stats.last_character_animation, "walk");
+    ASSERT_EQ(stats.last_character_layer, 0);
+    ASSERT_FLOAT_EQ(stats.last_character_time, 0.25f, 1e-6);
+    ASSERT_TRUE(stats.last_character_manual);
+    ASSERT_EQ(core_app_movie_stop(movie), BREAK_RUNTIME_OK);
+    core_app_movie_stats(movie, &stats);
+    ASSERT_EQ(stats.character_stops, 1u);
+    core_app_movie_destroy(movie);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(the_movie_drives_the_named_actors_and_its_camera);
     RUN_TEST(the_camera_is_dropped_when_the_sequence_ends);
@@ -965,4 +997,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(the_sound_track_reaches_core_app);
     RUN_TEST(the_expression_track_reaches_core_app);
     RUN_TEST(a_facial_sequence_track_plays_without_a_facial_instance);
+    RUN_TEST(the_character_track_reaches_core_app);
 TEST_MAIN_END()

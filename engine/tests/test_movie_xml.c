@@ -154,9 +154,9 @@ TEST(a_reference_layout_sequence_loads_and_plays) {
 TEST(unported_and_malformed_input_is_reported) {
     static const char *const cases[][2] = {
         {"<Sequence><Nodes><Node Type=\"9\"/></Nodes></Sequence>", "node Type 9"},
-        {"<Sequence><Nodes><Node Type=\"1\"><Track ParamId=\"10\" Type=\"10\"/></Node></Nodes>"
+        {"<Sequence><Nodes><Node Type=\"1\"><Track ParamId=\"11\" Type=\"10\"/></Node></Nodes>"
          "</Sequence>",
-         "track ParamId 10 Type 10"},
+         "track ParamId 11 Type 10"},
         {"<Sequence><Nodes><Node Type=\"1\"><Track ParamId=\"1\"/></Node></Nodes></Sequence>",
          "legacy track without Type"},
         {"<Sequence><Nodes><Node Type=\"1\"><Track ParamId=\"1\" Type=\"5\"><SubTrack/>"
@@ -910,7 +910,7 @@ TEST(look_at_track_loads) {
 TEST(sound_tracks_load) {
     static const char text[] =
         "<Sequence><Nodes><Node Type=\"1\" Name=\"e\">"
-        "<Track ParamId=\"7\" Type=\"11\"><Key time=\"0.5\" filename=\"a.wav\" volume=\"0.5\""
+        "<Track ParamId=\"7\" Type=\"11\" StartTime=\"0\" EndTime=\"6\"><Key time=\"0.5\" filename=\"a.wav\" volume=\"0.5\""
         " pan=\"10\" duration=\"2\" InRadius=\"1\" OutRadius=\"9\" Stream=\"1\" Is3D=\"1\""
         " Loop=\"1\" Voice=\"1\" LipSync=\"0\" desc=\"hello\"/></Track>"
         "<Track ParamId=\"7\" Type=\"11\"><Key time=\"1\" filename=\"b.wav\"/></Track>"
@@ -935,6 +935,8 @@ TEST(sound_tracks_load) {
     ASSERT_TRUE(k->u.sound.voice);
     ASSERT_FALSE(k->u.sound.lip_sync);
     ASSERT_STR_EQ(k->u.sound.description, "hello");
+    ASSERT_FLOAT_EQ(loaded.entities[0].tracks.sounds[0].range_start, 0.0f, 0.0);
+    ASSERT_FLOAT_EQ(loaded.entities[0].tracks.sounds[0].range_end, 6.0f, 0.0);
     k = movie_track_key(&loaded.entities[0].tracks.sounds[1], 0u);
     ASSERT_FLOAT_EQ(k->u.sound.volume, 1.0f, 0.0);
     ASSERT_EQ(k->u.sound.pan, 127u);
@@ -1000,6 +1002,65 @@ TEST(face_sequence_track_loads) {
     break_xml_destroy(doc);
 }
 
+/* Character tracks (ParamId 10, Type 10; several per node) read every
+ * ICharacterKey attribute. SerializeKey resets the defaults to length,
+ * blend and start 0, speed 1 and all flags false; the track reads its own
+ * time range for looping keys. ParamId 11/12 are legacy-only parameters. */
+TEST(character_tracks_load) {
+    static const char text[] =
+        "<Sequence><Nodes><Node Type=\"1\" Name=\"e\">"
+        "<Track ParamId=\"10\" Type=\"10\" StartTime=\"-1\" EndTime=\"8\">"
+        "<Key time=\"0.5\" anim=\"walk\" length=\"2\" blend=\"0.25\" speed=\"1.5\""
+        " loop=\"1\" unload=\"1\" inplace=\"1\" start=\"0.5\"/></Track>"
+        "<Track ParamId=\"10\" Type=\"10\"><Key time=\"3\" anim=\"run\"/></Track>"
+        "</Node></Nodes></Sequence>";
+    static const char wrong_type[] =
+        "<Sequence><Nodes><Node Type=\"1\"><Track ParamId=\"10\" Type=\"11\"/></Node></Nodes>"
+        "</Sequence>";
+    static const char on_camera[] =
+        "<Sequence><Nodes><Node Type=\"3\"><Track ParamId=\"10\" Type=\"10\"/></Node></Nodes>"
+        "</Sequence>";
+    const MovieKey *k;
+    BreakXmlDocument *doc = parse(text);
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, NULL, &loaded),
+              MOVIE_XML_OK);
+    break_xml_destroy(doc);
+    ASSERT_EQ(loaded.entities[0].tracks.character_count, 2u);
+    k = movie_track_key(&loaded.entities[0].tracks.characters[0], 0u);
+    ASSERT_STR_EQ(k->u.character.animation, "walk");
+    ASSERT_FLOAT_EQ(k->u.character.duration, 2.0f, 0.0);
+    ASSERT_FLOAT_EQ(k->u.character.blend_time, 0.25f, 0.0);
+    ASSERT_FLOAT_EQ(k->u.character.speed, 1.5f, 0.0);
+    ASSERT_FLOAT_EQ(k->u.character.start_time, 0.5f, 0.0);
+    ASSERT_TRUE(k->u.character.loop);
+    ASSERT_TRUE(k->u.character.unload);
+    ASSERT_TRUE(k->u.character.in_place);
+    ASSERT_FLOAT_EQ(loaded.entities[0].tracks.characters[0].range_start, -1.0f, 0.0);
+    ASSERT_FLOAT_EQ(loaded.entities[0].tracks.characters[0].range_end, 8.0f, 0.0);
+    k = movie_track_key(&loaded.entities[0].tracks.characters[1], 0u);
+    ASSERT_FLOAT_EQ(k->u.character.duration, 0.0f, 0.0);
+    ASSERT_FLOAT_EQ(k->u.character.blend_time, 0.0f, 0.0);
+    ASSERT_FLOAT_EQ(k->u.character.speed, 1.0f, 0.0);
+    ASSERT_FLOAT_EQ(k->u.character.start_time, 0.0f, 0.0);
+    ASSERT_FALSE(k->u.character.loop);
+    ASSERT_FALSE(k->u.character.unload);
+    ASSERT_FALSE(k->u.character.in_place);
+    ASSERT_FLOAT_EQ(loaded.entities[0].tracks.characters[1].range_end, 0.0f, 0.0);
+    movie_sequence_compute_time_range(&loaded.sequence);
+    ASSERT_FLOAT_EQ(loaded.sequence.range_end, 3.0f, 0.0);
+    doc = parse(wrong_type);
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, NULL, &loaded),
+              MOVIE_XML_UNSUPPORTED);
+    break_xml_destroy(doc);
+    doc = parse(on_camera);
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, NULL, &loaded),
+              MOVIE_XML_UNSUPPORTED);
+    break_xml_destroy(doc);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(a_reference_layout_sequence_loads_and_plays);
     RUN_TEST(unported_and_malformed_input_is_reported);
@@ -1022,4 +1083,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(sound_tracks_load);
     RUN_TEST(expression_tracks_load);
     RUN_TEST(face_sequence_track_loads);
+    RUN_TEST(character_tracks_load);
 TEST_MAIN_END()

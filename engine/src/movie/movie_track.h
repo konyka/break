@@ -24,6 +24,7 @@ typedef enum MovieKeyKind {
     MOVIE_KEY_LOOK_AT,      /* CLookAtTrack: ILookAtKey */
     MOVIE_KEY_SOUND,        /* CSoundTrack: ISoundKey */
     MOVIE_KEY_EXPRESSION,   /* CExprTrack: IExprKey */
+    MOVIE_KEY_CHARACTER,    /* CCharacterTrack: ICharacterKey */
 } MovieKeyKind;
 
 typedef struct MovieKey {
@@ -83,6 +84,19 @@ typedef struct MovieKey {
             bool allow_additional_transforms;
             i32 bone_set;
         } look_at;
+        /* ICharacterKey: the animation, its length, the start offset into
+         * it, the blend time, the speed multiplier, and loop / unload /
+         * in place (do not move the root). */
+        struct {
+            char animation[MOVIE_EVENT_NAME_SIZE];
+            f32 duration;
+            f32 start_time;
+            f32 blend_time; /* 0.2 */
+            f32 speed;      /* 1 */
+            bool loop;
+            bool unload;
+            bool in_place;
+        } character;
     } u;
 } MovieKey;
 
@@ -95,10 +109,16 @@ typedef struct MovieTrack {
     i32 current_key;
     f32 last_time;
     f32 default_discrete_value;
+    /* m_timeRange: where a looping key's duration ends after the last key */
+    f32 range_start;
+    f32 range_end;
 } MovieTrack;
 
-/* m_currKey = 0, m_lastTime = -1, not modified; the goto default is -1. */
+/* m_currKey = 0, m_lastTime = -1, not modified; the goto default is -1;
+ * the time range 0..0. */
 void movie_track_init(MovieTrack *track, MovieKeyKind kind);
+/* SetTimeRange */
+void movie_track_set_time_range(MovieTrack *track, f32 start, f32 end);
 /* The track flags (MOVIE_TRACK_LOOP / MOVIE_TRACK_CYCLE wrap the time in
  * movie_track_active_key). */
 void movie_track_set_flags(MovieTrack *track, i32 flags);
@@ -111,8 +131,11 @@ u32 movie_track_key_count(const MovieTrack *track);
 /* The key at index after any pending sort. */
 const MovieKey *movie_track_key(MovieTrack *track, u32 index);
 /* The reference GetActiveKey: the last key at or before time, or -1. With
- * LOOP or CYCLE the time wraps by fmod with the last key's end (time plus the
- * select key duration; other kinds have none), and a time before the first
+ * LOOP or CYCLE the time wraps by fmod with the last key's end, its time plus
+ * GetKeyInfo's duration: the select, sequence and sound key duration, a
+ * character key's (length - start) / speed when it has an animation, and for
+ * a looping sound or character key the time to the track's range end (the
+ * next key for keys before the last); other kinds have none. And a time before the first
  * key right after a wrap gives the last key. Updates the track's current key
  * and last time like the reference. *out_key gets the active key when one is
  * found. */

@@ -13,6 +13,10 @@
 
 #define MOVIE_ENTITY_SOUND_TRACKS 4u
 #define MOVIE_ENTITY_EXPRESSION_TRACKS 4u
+#define MOVIE_ENTITY_CHARACTER_TRACKS 4u
+/* MAX_CHARACTER_TRACKS: only the first three character tracks animate, each
+ * on its own animation layer. */
+#define MOVIE_ENTITY_CHARACTER_LAYERS 3u
 
 typedef struct MovieEntityNodeTracks {
     MovieFloatTrack position[3];
@@ -36,6 +40,9 @@ typedef struct MovieEntityNodeTracks {
      * duration its length */
     MovieTrack face;
     bool has_face;
+    /* Character animation tracks (APARAM_CHARACTER1, several allowed) */
+    MovieTrack characters[MOVIE_ENTITY_CHARACTER_TRACKS]; /* MOVIE_KEY_CHARACTER */
+    u32 character_count;
     bool has_position;
     bool has_rotation;
     bool has_scale;
@@ -92,6 +99,25 @@ typedef struct MovieFaceHooks {
     void (*stop)(void *user);
 } MovieFaceHooks;
 
+/* The character animation tracks' skeleton calls. No character without
+ * start. driven_motion is GetAnimationDrivenMotion; start is
+ * SetAnimationDrivenMotion(the key's in place), SetTrackViewExclusive(1)
+ * and StartAnimation of the key's animation on layer with its blend time
+ * and loop flag; duration is the animation set's GetDuration_sec (false
+ * when it does not have the animation; no animation set without it); seek
+ * sets the animation speed 0 and the layer times of layer .. layer + 2 to
+ * normalized, after a ManualSeekAnimationInFIFO of layer 0's animation when
+ * manual; stop is SetTrackViewExclusive(0), StopAnimationsAllLayers,
+ * animation speed 1 and SetAnimationDrivenMotion(driven_motion). */
+typedef struct MovieCharacterHooks {
+    void *user;
+    bool (*driven_motion)(void *user);
+    void (*start)(void *user, const MovieKey *key, i32 layer);
+    bool (*duration)(void *user, const char *animation, f32 *out_seconds);
+    void (*seek)(void *user, i32 layer, f32 normalized, bool manual);
+    void (*stop)(void *user, bool driven_motion);
+} MovieCharacterHooks;
+
 /* SSoundInfo */
 typedef struct MovieEntitySound {
     i32 last_key;
@@ -141,22 +167,37 @@ typedef struct MovieEntityNode {
     MovieSoundHooks sound_hooks;
     MovieExpressionHooks expression_hooks;
     MovieFaceHooks face_hooks;
+    /* The character animation state: m_lastCharacterKey,
+     * m_bPlayingAnimationAtLayer, m_nPlayingAnimations, m_bWasTransRot. */
+    MovieCharacterHooks character_hooks;
+    i32 last_character_key[MOVIE_ENTITY_CHARACTER_LAYERS];
+    bool playing_animation_at_layer[MOVIE_ENTITY_CHARACTER_LAYERS];
+    i32 playing_animations;
+    bool was_driven_motion;
     MovieEntitySound sounds[MOVIE_ENTITY_SOUND_TRACKS];
 } MovieEntityNode;
 
 /* The reference constructor: pos 0, scale 1, identity rotation, visible,
- * time 0, last event key -1; every track empty. */
+ * time 0, last event and character keys -1; every track empty. */
 void movie_entity_node_init(MovieEntityNode *node, const MovieEntityNodeHooks *hooks);
-/* CAnimEntityNode::Reset for the parts here: the last event key back to -1
- * and the LookAt state cleared (no target, additional transforms allowed,
- * head and eyes). */
+/* CAnimEntityNode::Reset for the parts here: the last event and character
+ * keys back to -1, the LookAt state cleared (no target, additional
+ * transforms allowed, head and eyes), the sounds released and
+ * ReleaseAllAnims: a character with playing animations stops them (once,
+ * however many were counted), and the face's Track View sequence stops. */
 void movie_entity_node_reset(MovieEntityNode *node);
-/* Activate: the LookAt state cleared like Reset. */
+/* Activate: PrepareAnimations, which with an animation set gives every
+ * character key its animation's length and every Facial Sequence key its
+ * sequence's length (keys that cannot be loaded keep theirs), and the
+ * LookAt state cleared like Reset. */
 void movie_entity_node_activate(MovieEntityNode *node);
 /* A new empty Sound track; its index, or -1 when the node is full. */
 i32 movie_entity_node_add_sound_track(MovieEntityNode *node);
 /* A new empty Expression track; its index, or -1 when the node is full. */
 i32 movie_entity_node_add_expression_track(MovieEntityNode *node);
+/* A new empty character animation track; its index, or -1 when the node is
+ * full. */
+i32 movie_entity_node_add_character_track(MovieEntityNode *node);
 /* CAnimEntityNode::Animate at context time. Tracks without keys are
  * skipped; a scale below 0.01 on any axis is ignored; the event and visible
  * tracks are skipped while resetting. When the position, rotation or scale
@@ -167,9 +208,11 @@ i32 movie_entity_node_add_expression_track(MovieEntityNode *node);
  * track with keys aims the look IK, and each Sound track plays its active
  * key's sound (neither while resetting). The Facial Sequence track plays
  * its active key's sequence paused and seeks it to the time into the key
- * until its length, then stops it (not while resetting). Reset also stops the sounds. */
+ * until its length, then stops it, and the first three character tracks
+ * play their keys' animations (neither while resetting). Reset also stops the sounds. */
 void movie_entity_node_animate(MovieEntityNode *node, f32 time, bool resetting);
-/* The same with the frame's single_frame flag, which the Sound track reads
- * (a single frame applies the active key again). */
-void movie_entity_node_animate_frame(MovieEntityNode *node, f32 time, bool single_frame,
+/* The same with the frame's dt, which the character tracks read (a manual
+ * seek only when dt > 0.0001), and its single_frame flag, which the Sound
+ * track reads (a single frame applies the active key again). */
+void movie_entity_node_animate_frame(MovieEntityNode *node, f32 time, f32 dt, bool single_frame,
                                      bool resetting);

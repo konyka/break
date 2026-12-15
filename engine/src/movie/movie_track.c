@@ -17,6 +17,12 @@ void movie_track_init(MovieTrack *track, MovieKeyKind kind) {
     track->default_discrete_value = -1.0f;
 }
 
+void movie_track_set_time_range(MovieTrack *track, f32 start, f32 end) {
+    if (!track || !isfinite(start) || !isfinite(end)) return;
+    track->range_start = start;
+    track->range_end = end;
+}
+
 void movie_track_set_flags(MovieTrack *track, i32 flags) {
     if (track) track->flags = flags;
 }
@@ -60,6 +66,10 @@ static bool key_valid(const MovieTrack *t, const MovieKey *key) {
                isfinite(key->u.sound.in_radius) && isfinite(key->u.sound.out_radius) &&
                memchr(key->u.sound.filename, 0, sizeof(key->u.sound.filename)) &&
                memchr(key->u.sound.description, 0, sizeof(key->u.sound.description));
+    case MOVIE_KEY_CHARACTER:
+        return isfinite(key->u.character.duration) && isfinite(key->u.character.start_time) &&
+               isfinite(key->u.character.blend_time) && isfinite(key->u.character.speed) &&
+               memchr(key->u.character.animation, 0, sizeof(key->u.character.animation));
     case MOVIE_KEY_LOOK_AT:
         return isfinite(key->u.look_at.duration) &&
                memchr(key->u.look_at.selection, 0, sizeof(key->u.look_at.selection));
@@ -106,12 +116,30 @@ const MovieKey *movie_track_key(MovieTrack *track, u32 index) {
     return &track->keys[index];
 }
 
-/* GetKeyInfo's duration: the select and sequence tracks report one. */
+/* A looping key lasts until the next key or the track's range end
+ * (CSoundTrack / CCharacterTrack::GetKeyInfo). */
+static f32 loop_duration(const MovieTrack *t, u32 index) {
+    const f32 last = index + 1u < t->key_count ? t->keys[index + 1u].time : t->range_end;
+    return last - t->keys[index].time;
+}
+
+/* GetKeyInfo's duration */
 static f32 key_duration(const MovieTrack *t, u32 index) {
-    if (t->kind == MOVIE_KEY_SELECT) return t->keys[index].u.select.duration;
-    if (t->kind == MOVIE_KEY_SEQUENCE) return t->keys[index].u.sequence.duration;
-    if (t->kind == MOVIE_KEY_SOUND) return t->keys[index].u.sound.duration;
-    return 0.0f;
+    const MovieKey *k = &t->keys[index];
+    switch (t->kind) {
+    case MOVIE_KEY_SELECT:
+        return k->u.select.duration;
+    case MOVIE_KEY_SEQUENCE:
+        return k->u.sequence.duration;
+    case MOVIE_KEY_SOUND:
+        return k->u.sound.loop ? loop_duration(t, index) : k->u.sound.duration;
+    case MOVIE_KEY_CHARACTER:
+        if (!k->u.character.animation[0]) return 0.0f;
+        if (k->u.character.loop) return loop_duration(t, index);
+        return (k->u.character.duration - k->u.character.start_time) / k->u.character.speed;
+    default:
+        return 0.0f;
+    }
 }
 
 i32 movie_track_active_key(MovieTrack *track, f32 time, MovieKey *out_key) {

@@ -68,11 +68,11 @@ static void node_reset(MovieNodeRef *ref) {
     }
 }
 
-static void node_animate(MovieSequence *sequence, MovieNodeRef *ref, f32 time, f32 frame_time,
-                         bool single_frame, bool resetting) {
+static void node_animate(MovieSequence *sequence, MovieNodeRef *ref, f32 time, f32 dt,
+                         f32 frame_time, bool single_frame, bool resetting) {
     switch (ref->kind) {
     case MOVIE_NODE_ENTITY:
-        movie_entity_node_animate_frame((MovieEntityNode *)ref->node, time, single_frame,
+        movie_entity_node_animate_frame((MovieEntityNode *)ref->node, time, dt, single_frame,
                                         resetting);
         break;
     case MOVIE_NODE_CAMERA:
@@ -116,7 +116,8 @@ void movie_sequence_set_track_event_listener(MovieSequence *sequence, MovieTrack
 }
 
 /* Activate: each node's Activate(true): the director sets its Sequence key
- * durations, entity and camera nodes clear their LookAt state. */
+ * durations, entity and camera nodes prepare their character and facial
+ * sequence key durations and clear their LookAt state. */
 void movie_sequence_activate(MovieSequence *sequence) {
     if (!sequence || sequence->active) return;
     sequence->active = true;
@@ -137,16 +138,17 @@ void movie_sequence_deactivate(MovieSequence *sequence) {
     sequence->active = false;
 }
 
-static void animate_nodes(MovieSequence *sequence, f32 time, bool single_frame, bool resetting) {
+static void animate_nodes(MovieSequence *sequence, f32 time, f32 dt, bool single_frame,
+                          bool resetting) {
     for (u32 i = 0u; i < sequence->node_count; ++i) {
-        node_animate(sequence, &sequence->nodes[i], time, sequence->frame_time, single_frame,
+        node_animate(sequence, &sequence->nodes[i], time, dt, sequence->frame_time, single_frame,
                      resetting);
     }
 }
 
 void movie_sequence_animate(MovieSequence *sequence, const MovieAnimContext *context) {
     if (!sequence || !context) return;
-    animate_nodes(sequence, context->time, context->single_frame, false);
+    animate_nodes(sequence, context->time, context->dt, context->single_frame, false);
 }
 
 void movie_sequence_reset(MovieSequence *sequence, bool seek_to_start) {
@@ -158,7 +160,7 @@ void movie_sequence_reset(MovieSequence *sequence, bool seek_to_start) {
     }
     was_active = sequence->active;
     if (!was_active) movie_sequence_activate(sequence);
-    animate_nodes(sequence, sequence->range_start, true, true);
+    animate_nodes(sequence, sequence->range_start, 0.0f, true, true);
     if (!was_active) {
         movie_sequence_deactivate(sequence);
     } else {
@@ -267,6 +269,7 @@ void movie_sequence_compute_time_range(MovieSequence *sequence) {
         if (t->has_events) widen_track(&t->events, &start, &end);
         if (t->has_look_at) widen_track(&t->look_at, &start, &end);
         if (t->has_face) widen_track(&t->face, &start, &end);
+        for (u32 k = 0u; k < t->character_count; ++k) widen_track(&t->characters[k], &start, &end);
         for (u32 k = 0u; k < t->sound_count; ++k) widen_track(&t->sounds[k], &start, &end);
         for (u32 k = 0u; k < t->expression_count; ++k) {
             widen_track(&t->expressions[k], &start, &end);

@@ -379,6 +379,47 @@ TEST(the_sequence_passes_single_frames_to_entity_nodes) {
     ASSERT_EQ(g_sound_updates, 1u);
 }
 
+static bool g_character_manual;
+static void character_start(void *user, const MovieKey *key, i32 layer) {
+    (void)user;
+    (void)key;
+    (void)layer;
+}
+static void character_seek(void *user, i32 layer, f32 normalized, bool manual) {
+    (void)user;
+    (void)layer;
+    (void)normalized;
+    g_character_manual = manual;
+}
+
+/* The context's dt reaches the entity's character track: a manual animation
+ * seek needs dt > 0.0001, while a zero-dt frame only sets the layer time. */
+TEST(the_sequence_passes_dt_to_character_tracks) {
+    static MovieSequence sequence;
+    static MovieEntityNode node;
+    MovieAnimContext context;
+    MovieKey key;
+    movie_entity_node_init(&node, NULL);
+    node.character_hooks.start = character_start;
+    node.character_hooks.seek = character_seek;
+    ASSERT_EQ(movie_entity_node_add_character_track(&node), 0);
+    memset(&key, 0, sizeof(key));
+    snprintf(key.u.character.animation, sizeof(key.u.character.animation), "walk");
+    key.u.character.duration = 2.0f;
+    key.u.character.speed = 1.0f;
+    ASSERT_EQ(movie_track_add_key(&node.tracks.characters[0], &key), 0);
+    movie_sequence_init(&sequence, 10u, 0, 0.0f, 5.0f);
+    ASSERT_TRUE(movie_sequence_add(&sequence, MOVIE_NODE_ENTITY, &node));
+    memset(&context, 0, sizeof(context));
+    g_character_manual = true;
+    movie_sequence_animate(&sequence, &context);
+    ASSERT_FALSE(g_character_manual);
+    context.time = 0.5f;
+    context.dt = 0.1f;
+    movie_sequence_animate(&sequence, &context);
+    ASSERT_TRUE(g_character_manual);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(playback_moves_the_entity_along_the_track_and_stops_at_the_end);
     RUN_TEST(deactivate_resets_the_nodes);
@@ -388,4 +429,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(the_sequence_drives_the_camera_shake_with_its_frame_time);
     RUN_TEST(the_sequence_drives_the_camera_focus_track);
     RUN_TEST(the_sequence_passes_single_frames_to_entity_nodes);
+    RUN_TEST(the_sequence_passes_dt_to_character_tracks);
 TEST_MAIN_END()

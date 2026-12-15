@@ -72,8 +72,8 @@ bool movie_sequence_add_node(MovieSequence *sequence, MovieEntityNode *node);
 /* RemoveNode: every occurrence. */
 void movie_sequence_remove_node(MovieSequence *sequence, void *node);
 /* Activate / Deactivate: no-ops when already in that state; Activate
- * activates the director nodes (their Sequence key durations), Deactivate
- * resets every node. */
+ * activates the director nodes (their Sequence key durations) and prepares
+ * entity animations, Deactivate resets every node. */
 void movie_sequence_activate(MovieSequence *sequence);
 void movie_sequence_deactivate(MovieSequence *sequence);
 /* Animate: every node in order at the context time. */

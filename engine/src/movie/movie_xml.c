@@ -22,6 +22,7 @@
 #define PARAM_SHAKEMULT 27
 #define PARAM_DEPTH_OF_FIELD 30
 #define PARAM_SOUND1 7
+#define PARAM_CHARACTER1 10
 #define PARAM_EXPRESSION1 14
 #define PARAM_FACE_SEQUENCE 20
 #define PARAM_LOOKAT 21
@@ -34,6 +35,7 @@
 #define TRACK_BOOL 7
 #define TRACK_EVENT 8
 #define TRACK_SELECT 9
+#define TRACK_CHARACTER 10
 #define TRACK_CONSOLE 13
 #define TRACK_CAMERASHAKE 19
 #define TRACK_DEPTH_OF_FIELD 20
@@ -237,9 +239,14 @@ static MovieXmlStatus load_key_track(Loader *l, u32 node, MovieTrack *track, Mov
     u32 keys[MOVIE_TRACK_MAX_KEYS];
     u32 count;
     i32 flags = 0;
+    f32 range_start = 0.0f;
+    f32 range_end = 0.0f;
     movie_track_init(track, kind);
     (void)attr_int(l, node, "Flags", &flags);
     movie_track_set_flags(track, flags);
+    (void)attr_float(l, node, "StartTime", &range_start);
+    (void)attr_float(l, node, "EndTime", &range_end);
+    movie_track_set_time_range(track, range_start, range_end);
     element_children(l, node, keys, MOVIE_TRACK_MAX_KEYS, &count);
     if (count > MOVIE_TRACK_MAX_KEYS) return fail(l, MOVIE_XML_OVERLOAD, "track keys");
     for (u32 i = 0u; i < count; ++i) {
@@ -299,6 +306,24 @@ static MovieXmlStatus load_key_track(Loader *l, u32 node, MovieTrack *track, Mov
             if (attr_int(l, keys[i], "LipSync", &flag)) key.u.sound.lip_sync = flag != 0;
             copy_string(key.u.sound.description, sizeof(key.u.sound.description),
                         attr(l, keys[i], "desc"));
+            break;
+        }
+        case MOVIE_KEY_CHARACTER: {
+            /* CCharacterTrack::SerializeKey resets these defaults rather
+             * than keeping ICharacterKey's 0.2 blend time. */
+            i32 flag = 0;
+            copy_string(key.u.character.animation, sizeof(key.u.character.animation),
+                        attr(l, keys[i], "anim"));
+            (void)attr_float(l, keys[i], "length", &key.u.character.duration);
+            (void)attr_float(l, keys[i], "blend", &key.u.character.blend_time);
+            key.u.character.speed = 1.0f;
+            (void)attr_float(l, keys[i], "speed", &key.u.character.speed);
+            (void)attr_float(l, keys[i], "start", &key.u.character.start_time);
+            key.u.character.loop = attr_int(l, keys[i], "loop", &flag) && flag != 0;
+            flag = 0;
+            key.u.character.unload = attr_int(l, keys[i], "unload", &flag) && flag != 0;
+            flag = 0;
+            key.u.character.in_place = attr_int(l, keys[i], "inplace", &flag) && flag != 0;
             break;
         }
         case MOVIE_KEY_LOOK_AT: {
@@ -378,6 +403,13 @@ static MovieXmlStatus load_entity_track(Loader *l, u32 track_node, i32 param, i3
         index = movie_entity_node_add_sound_track(node);
         if (index < 0) return fail(l, MOVIE_XML_OVERLOAD, "sound tracks");
         return load_key_track(l, track_node, &t->sounds[index], MOVIE_KEY_SOUND);
+    }
+    case PARAM_CHARACTER1: {
+        i32 index;
+        if (camera || type != TRACK_CHARACTER) break;
+        index = movie_entity_node_add_character_track(node);
+        if (index < 0) return fail(l, MOVIE_XML_OVERLOAD, "character tracks");
+        return load_key_track(l, track_node, &t->characters[index], MOVIE_KEY_CHARACTER);
     }
     case PARAM_EXPRESSION1: {
         i32 index;

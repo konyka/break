@@ -23,6 +23,7 @@ void movie_entity_node_init(MovieEntityNode *node, const MovieEntityNodeHooks *h
     node->visible = true;
     node->time = 0.0f;
     node->last_event_key = -1;
+    for (u32 i = 0u; i < MOVIE_ENTITY_CHARACTER_LAYERS; ++i) node->last_character_key[i] = -1;
     node->look_at_allow_additional = true;
     node->look_at_bone_set = MOVIE_LOOK_AT_HEAD_EYES;
 }
@@ -140,6 +141,104 @@ static void animate_sounds(MovieEntityNode *node, f32 time, bool single_frame) {
     }
 }
 
+i32 movie_entity_node_add_character_track(MovieEntityNode *node) {
+    u32 index;
+    if (!node || node->tracks.character_count >= MOVIE_ENTITY_CHARACTER_TRACKS) return -1;
+    index = node->tracks.character_count++;
+    movie_track_init(&node->tracks.characters[index], MOVIE_KEY_CHARACTER);
+    return (i32)index;
+}
+
+/* ReleaseAllAnims; a facial instance means a character. */
+static void release_all_anims(MovieEntityNode *node) {
+    const bool character = node->character_hooks.start != NULL;
+    if (character && node->playing_animations > 0) {
+        for (u32 i = 0u; i < MOVIE_ENTITY_CHARACTER_LAYERS; ++i) {
+            node->playing_animation_at_layer[i] = false;
+        }
+        if (node->character_hooks.stop) {
+            node->character_hooks.stop(node->character_hooks.user, node->was_driven_motion);
+        }
+        node->playing_animations = 0;
+    }
+    if (node->face_hooks.stop) node->face_hooks.stop(node->face_hooks.user);
+}
+
+/* PrepareAnimations: needs the character's animation set. */
+static void prepare_animations(MovieEntityNode *node) {
+    const MovieCharacterHooks *h = &node->character_hooks;
+    if (!h->duration) return;
+    for (u32 i = 0u; i < node->tracks.character_count; ++i) {
+        MovieTrack *track = &node->tracks.characters[i];
+        for (u32 k = 0u; k < movie_track_key_count(track); ++k) {
+            MovieKey key = *movie_track_key(track, k);
+            f32 duration;
+            if (h->duration(h->user, key.u.character.animation, &duration) &&
+                duration != key.u.character.duration) {
+                key.u.character.duration = duration;
+                (void)movie_track_set_key(track, k, &key);
+            }
+        }
+    }
+    if (node->tracks.has_face && node->face_hooks.load) {
+        MovieTrack *track = &node->tracks.face;
+        for (u32 k = 0u; k < movie_track_key_count(track); ++k) {
+            MovieKey key = *movie_track_key(track, k);
+            f32 length;
+            if (node->face_hooks.load(node->face_hooks.user, key.u.select.selection, &length)) {
+                key.u.select.duration = length;
+                (void)movie_track_set_key(track, k, &key);
+            }
+        }
+    }
+}
+
+/* AnimateCharacterTrack */
+static void animate_character(MovieEntityNode *node, MovieTrack *track, f32 time, f32 dt,
+                              u32 layer) {
+    const MovieCharacterHooks *h = &node->character_hooks;
+    MovieKey key;
+    bool active = false;
+    i32 index;
+    if (!h->start) return;
+    memset(&key, 0, sizeof(key));
+    key.u.character.blend_time = 0.2f;
+    key.u.character.speed = 1.0f;
+    index = movie_track_active_key(track, time, &key);
+    if (index != node->last_character_key[layer] || key.time == time || time < node->time) {
+        const f32 t = key.u.character.start_time + (time - key.time) * key.u.character.speed;
+        node->last_character_key[layer] = index;
+        if (key.u.character.animation[0] && (t < key.u.character.duration || key.u.character.loop)) {
+            f32 duration;
+            if (h->driven_motion && h->driven_motion(h->user) && node->playing_animations == 0) {
+                node->was_driven_motion = true;
+            }
+            h->start(h->user, &key, (i32)layer);
+            node->playing_animation_at_layer[layer] = true;
+            node->playing_animations++;
+            if (h->duration && h->duration(h->user, key.u.character.animation, &duration) &&
+                duration != key.u.character.duration) {
+                key.u.character.duration = duration;
+                (void)movie_track_set_key(track, (u32)index, &key);
+            }
+        }
+    }
+    if (index >= 0) {
+        f32 t = key.u.character.start_time + (time - key.time) * key.u.character.speed;
+        const f32 duration = key.u.character.duration;
+        if ((t < duration || key.u.character.loop) && duration > 0.0f) {
+            active = true;
+            if (key.u.character.loop) t = fmodf(t, duration);
+            if (h->seek) h->seek(h->user, (i32)layer, t / duration, dt > 0.0001f && duration > 0.0001f);
+        }
+    }
+    if (!active && node->playing_animation_at_layer[layer]) {
+        node->playing_animation_at_layer[layer] = false;
+        node->playing_animations--;
+        if (node->playing_animations == 0 && h->stop) h->stop(h->user, node->was_driven_motion);
+    }
+}
+
 static void clear_look_at(MovieEntityNode *node) {
     node->look_at_target[0] = '\0';
     node->look_at_entity = 0u;
@@ -150,12 +249,16 @@ static void clear_look_at(MovieEntityNode *node) {
 void movie_entity_node_reset(MovieEntityNode *node) {
     if (!node) return;
     node->last_event_key = -1;
+    for (u32 i = 0u; i < MOVIE_ENTITY_CHARACTER_LAYERS; ++i) node->last_character_key[i] = -1;
     clear_look_at(node);
     release_sounds(node);
+    release_all_anims(node);
 }
 
 void movie_entity_node_activate(MovieEntityNode *node) {
-    if (node) clear_look_at(node);
+    if (!node) return;
+    prepare_animations(node);
+    clear_look_at(node);
 }
 
 /* AnimateFacialSequence */
@@ -276,10 +379,10 @@ static MovieVec3 noise_at(const MovieNoise *noise, f32 time, f32 amp, f32 freq) 
 }
 
 void movie_entity_node_animate(MovieEntityNode *node, f32 time, bool resetting) {
-    movie_entity_node_animate_frame(node, time, false, resetting);
+    movie_entity_node_animate_frame(node, time, 0.0f, false, resetting);
 }
 
-void movie_entity_node_animate_frame(MovieEntityNode *node, f32 time, bool single_frame,
+void movie_entity_node_animate_frame(MovieEntityNode *node, f32 time, f32 dt, bool single_frame,
                                      bool resetting) {
     MovieVec3 pos, scale, entity_pos, entity_scale;
     MovieQuat rotate, entity_rotate;
@@ -362,6 +465,16 @@ void movie_entity_node_animate_frame(MovieEntityNode *node, f32 time, bool singl
     }
     if (node->tracks.has_face && movie_track_key_count(&node->tracks.face) > 0u && !resetting) {
         animate_face(node, time);
+    }
+    if (!resetting) {
+        u32 layer = 0u;
+        for (u32 i = 0u; i < node->tracks.character_count; ++i) {
+            if (movie_track_key_count(&node->tracks.characters[i]) == 0u) continue;
+            if (layer < MOVIE_ENTITY_CHARACTER_LAYERS) {
+                animate_character(node, &node->tracks.characters[i], time, dt, layer);
+                layer++;
+            }
+        }
     }
     if (node->tracks.has_visible && movie_track_key_count(&node->tracks.visible) > 0u &&
         !resetting) {

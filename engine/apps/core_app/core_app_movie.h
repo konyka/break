@@ -85,6 +85,18 @@ typedef struct CoreAppMovieStats {
     u64 morphs;
     char last_morph[MOVIE_SELECT_NAME_SIZE];
     f32 last_morph_time;
+    /* Character-track StartAnimation requests, layer-time seeks and full
+     * stops, with the last animation, layer, normalized time and whether
+     * the seek was manual. core_app's locomotion has no Track View
+     * exclusive mode or animation set, so these are reported, not played,
+     * and key lengths are not looked up. */
+    u64 character_starts;
+    u64 character_seeks;
+    u64 character_stops;
+    char last_character_animation[MOVIE_EVENT_NAME_SIZE];
+    i32 last_character_layer;
+    f32 last_character_time;
+    bool last_character_manual;
     char last_track_event[MOVIE_EVENT_NAME_SIZE];
     char last_track_event_value[MOVIE_EVENT_NAME_SIZE];
 } CoreAppMovieStats;

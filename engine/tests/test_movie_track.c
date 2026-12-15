@@ -146,10 +146,61 @@ TEST(invalid_keys_are_refused) {
     ASSERT_FALSE(movie_discrete_float_track_set_value(&track, 0.0f, 1.0f, false));
 }
 
+/* GetKeyInfo's duration sets the LOOP end. A character key lasts
+ * (length - start) / speed, a looping one (character or sound) until the
+ * next key or the track's own time range end. */
+TEST(character_and_sound_key_durations_set_the_loop_end) {
+    static MovieTrack track;
+    MovieKey out;
+    MovieKey k = key_at(1.0f);
+    movie_track_init(&track, MOVIE_KEY_CHARACTER);
+    movie_track_set_flags(&track, MOVIE_TRACK_LOOP);
+    strcpy(k.u.character.animation, "walk");
+    k.u.character.duration = 3.0f;
+    k.u.character.start_time = 1.0f;
+    k.u.character.speed = 2.0f;
+    ASSERT_EQ(movie_track_add_key(&track, &k), 0);
+    /* the loop ends at 1 + (3 - 1) / 2 = 2 */
+    ASSERT_EQ(movie_track_active_key(&track, 2.5f, &out), -1);
+    ASSERT_EQ(movie_track_active_key(&track, 3.25f, &out), 0);
+
+    movie_track_init(&track, MOVIE_KEY_CHARACTER);
+    movie_track_set_flags(&track, MOVIE_TRACK_LOOP);
+    movie_track_set_time_range(&track, 0.0f, 10.0f);
+    k.u.character.loop = true;
+    ASSERT_EQ(movie_track_add_key(&track, &k), 0);
+    k.time = 2.0f;
+    ASSERT_EQ(movie_track_add_key(&track, &k), 1);
+    /* the last looping key lasts to the range end 10 */
+    ASSERT_EQ(movie_track_active_key(&track, 9.5f, &out), 1);
+    /* an empty animation has no duration: the loop ends at its time */
+    k.u.character.animation[0] = '\0';
+    ASSERT_TRUE(movie_track_set_key(&track, 1u, &k));
+    ASSERT_EQ(movie_track_active_key(&track, 9.5f, &out), 0);
+
+    movie_track_init(&track, MOVIE_KEY_SOUND);
+    movie_track_set_flags(&track, MOVIE_TRACK_LOOP);
+    movie_track_set_time_range(&track, 0.0f, 6.0f);
+    k = key_at(2.0f);
+    k.u.sound.duration = 1.0f;
+    k.u.sound.loop = true;
+    ASSERT_EQ(movie_track_add_key(&track, &k), 0);
+    /* looping: the key lasts to 6, so 4.5 does not wrap */
+    ASSERT_EQ(movie_track_active_key(&track, 4.5f, &out), 0);
+    movie_track_init(&track, MOVIE_KEY_SOUND);
+    movie_track_set_flags(&track, MOVIE_TRACK_LOOP);
+    movie_track_set_time_range(&track, 0.0f, 6.0f);
+    k.u.sound.loop = false;
+    ASSERT_EQ(movie_track_add_key(&track, &k), 0);
+    /* not looping: it lasts its duration, 4.5 wraps on 3 to 1.5 */
+    ASSERT_EQ(movie_track_active_key(&track, 4.5f, &out), -1);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(active_key_is_the_last_key_at_or_before_time);
     RUN_TEST(loop_wraps_and_keeps_the_last_key_after_a_wrap);
     RUN_TEST(bool_track_toggles_at_each_key);
     RUN_TEST(goto_track_holds_the_last_key_value);
     RUN_TEST(invalid_keys_are_refused);
+    RUN_TEST(character_and_sound_key_durations_set_the_loop_end);
 TEST_MAIN_END()
