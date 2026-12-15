@@ -195,6 +195,9 @@ void movie_entity_node_reset(MovieEntityNode *node);
  * sequence's length (keys that cannot be loaded keep theirs), and the
  * LookAt state cleared like Reset. */
 void movie_entity_node_activate(MovieEntityNode *node);
+/* CAnimEntityNode::StillUpdate: evaluate LookAt once at the node's last
+ * animation time, without touching time or any other track. */
+void movie_entity_node_still_update(MovieEntityNode *node);
 /* A new empty Sound track; its index, or -1 when the node is full. */
 i32 movie_entity_node_add_sound_track(MovieEntityNode *node);
 /* A new empty Expression track; its index, or -1 when the node is full. */

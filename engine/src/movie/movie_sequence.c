@@ -138,6 +138,17 @@ void movie_sequence_deactivate(MovieSequence *sequence) {
     sequence->active = false;
 }
 
+void movie_sequence_still_update(MovieSequence *sequence) {
+    if (!sequence) return;
+    for (u32 i = 0u; i < sequence->node_count; ++i) {
+        if (sequence->nodes[i].kind == MOVIE_NODE_ENTITY) {
+            movie_entity_node_still_update((MovieEntityNode *)sequence->nodes[i].node);
+        } else if (sequence->nodes[i].kind == MOVIE_NODE_CAMERA) {
+            movie_entity_node_still_update(&((MovieCameraNode *)sequence->nodes[i].node)->entity);
+        }
+    }
+}
+
 static void animate_nodes(MovieSequence *sequence, f32 time, f32 dt, bool single_frame,
                           bool resetting) {
     for (u32 i = 0u; i < sequence->node_count; ++i) {

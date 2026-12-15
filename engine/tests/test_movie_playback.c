@@ -40,8 +40,14 @@ static void on_event(void *user, u32 sequence, MovieEvent event) {
     rec((Recorder *)user, line);
 }
 
+static void on_still_update(void *user, u32 sequence) {
+    char line[32];
+    snprintf(line, sizeof(line), "S%u;", sequence);
+    rec((Recorder *)user, line);
+}
+
 static void playback_start(MoviePlayback *playback, Recorder *r) {
-    MoviePlaybackHooks hooks = {r, on_animate, on_activate, on_deactivate, on_event};
+    MoviePlaybackHooks hooks = {r, on_animate, on_activate, on_deactivate, on_event, on_still_update};
     memset(r, 0, sizeof(*r));
     movie_playback_init(playback, &hooks);
 }
@@ -232,7 +238,8 @@ static void nested_deactivate(void *user, u32 sequence) {
 }
 
 static void nested_start(MoviePlayback *playback, Nested *n) {
-    MoviePlaybackHooks hooks = {n, nested_animate, nested_activate, nested_deactivate, nested_event};
+    MoviePlaybackHooks hooks = {n, nested_animate, nested_activate, nested_deactivate, nested_event,
+                                NULL};
     memset(n, 0, sizeof(*n));
     n->playback = playback;
     movie_playback_init(playback, &hooks);
@@ -312,6 +319,30 @@ TEST(a_sequence_stopping_itself_from_animate_is_safe) {
     ASSERT_STR_EQ(n.r.log, "A1@0;A1@10s;off1;STOP1;A2@0;");
 }
 
+/* CMovieSystem::StillUpdate is editor-only and covers exactly the playing
+ * list in order; pause does not suppress it and stopped sequences leave it. */
+TEST(still_update_is_editor_only_and_covers_playing_sequences) {
+    static MoviePlayback playback;
+    Recorder r;
+    MovieSequenceDesc s1 = seq(1u, 0, 0.0f, 10.0f);
+    MovieSequenceDesc s2 = seq(2u, 0, 0.0f, 10.0f);
+    playback_start(&playback, &r);
+    ASSERT_TRUE(movie_playback_play(&playback, &s1, false, NAN, NAN));
+    ASSERT_TRUE(movie_playback_play(&playback, &s2, false, NAN, NAN));
+    r.log[0] = '\0';
+    movie_playback_still_update(&playback, false);
+    ASSERT_STR_EQ(r.log, "");
+    movie_playback_still_update(&playback, true);
+    ASSERT_STR_EQ(r.log, "S1;S2;");
+    movie_playback_pause(&playback);
+    movie_playback_still_update(&playback, true);
+    ASSERT_STR_EQ(r.log, "S1;S2;S1;S2;");
+    ASSERT_TRUE(movie_playback_stop(&playback, 1u));
+    r.log[0] = '\0';
+    movie_playback_still_update(&playback, true);
+    ASSERT_STR_EQ(r.log, "S2;");
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(update_animates_then_advances_and_stops_at_the_end);
     RUN_TEST(loop_and_constant_out_of_range);
@@ -323,4 +354,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(a_sequence_played_from_animate_runs_in_the_same_update);
     RUN_TEST(a_sequence_stopped_from_animate_leaves_the_pass_intact);
     RUN_TEST(a_sequence_stopping_itself_from_animate_is_safe);
+    RUN_TEST(still_update_is_editor_only_and_covers_playing_sequences);
 TEST_MAIN_END()

@@ -328,6 +328,13 @@ static void animate_look_at(MovieEntityNode *node, f32 time) {
     }
 }
 
+void movie_entity_node_still_update(MovieEntityNode *node) {
+    if (!node || !node->tracks.has_look_at || movie_track_key_count(&node->tracks.look_at) == 0u) {
+        return;
+    }
+    animate_look_at(node, node->time);
+}
+
 /* Vec3 operator== in the reference is exact. */
 static bool v3_eq(MovieVec3 a, MovieVec3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
 

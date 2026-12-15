@@ -65,6 +65,8 @@ typedef struct MoviePlaybackHooks {
     void (*deactivate)(void *user, u32 sequence);
     /* IMovieListener::OnMovieEvent */
     void (*event)(void *user, u32 sequence, MovieEvent event);
+    /* IAnimSequence::StillUpdate */
+    void (*still_update)(void *user, u32 sequence);
 } MoviePlaybackHooks;
 
 typedef struct MoviePlayingSequence {
@@ -107,6 +109,9 @@ bool movie_playback_is_playing(const MoviePlayback *playback, u32 sequence);
  * (ORT_LOOP), continues (ORT_CONSTANT) or, unless tracked, is stopped after
  * the pass without being animated. */
 void movie_playback_update(MoviePlayback *playback, f32 dt);
+/* CMovieSystem::StillUpdate: no-op outside the editor. Otherwise calls the
+ * hook for every currently playing sequence in list order, even when paused. */
+void movie_playback_still_update(MoviePlayback *playback, bool editor);
 void movie_playback_pause(MoviePlayback *playback);
 void movie_playback_resume(MoviePlayback *playback);
 /* GetPlayingTime: -1 when not playing. */

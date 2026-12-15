@@ -1079,6 +1079,41 @@ TEST(character_start_gates_retrigger_and_restore_driven_motion) {
     ASSERT_STR_EQ(c.log, "start nope 0 b0.25 loop;stop0;");
 }
 
+/* StillUpdate is only another LookAt evaluation at the last animated time:
+ * a target that has since appeared is found, without advancing time or
+ * firing the node's other tracks. */
+TEST(still_update_re_evaluates_only_look_at) {
+    static MovieEntityNode node;
+    Entity e;
+    Looker l;
+    MovieKey key;
+    memset(&l, 0, sizeof(l));
+    node_start(&node, &e);
+    node.look_at_hooks.user = &l;
+    node.look_at_hooks.find_entity = late_find;
+    node.look_at_hooks.look_at = look_at;
+    node.tracks.has_look_at = true;
+    node.tracks.has_events = true;
+    movie_entity_node_still_update(&node);
+    ASSERT_STR_EQ(l.log, "");
+    key = look_key(0.5f, "target", false, MOVIE_LOOK_AT_HEAD_EYES);
+    ASSERT_EQ(movie_track_add_key(&node.tracks.look_at, &key), 0);
+    memset(&key, 0, sizeof(key));
+    key.time = 0.5f;
+    snprintf(key.u.event.event, sizeof(key.u.event.event), "fire");
+    ASSERT_EQ(movie_track_add_key(&node.tracks.events, &key), 0);
+    g_target_exists = false;
+    movie_entity_node_animate(&node, 0.5f, false);
+    ASSERT_STR_EQ(l.log, "off;");
+    ASSERT_STR_EQ(e.events, "fire;");
+    g_target_exists = true;
+    movie_entity_node_still_update(&node);
+    ASSERT_EQ(node.look_at_entity, 7u);
+    ASSERT_STR_EQ(l.log, "off;7 0 0/0.6;");
+    ASSERT_STR_EQ(e.events, "fire;");
+    ASSERT_FLOAT_EQ(node.time, 0.5f, 0.0);
+}
+
 static void record_velocity(void *u, MovieVec3 linear, MovieVec3 angular) {
     Entity *e = (Entity *)u;
     e->velocity_writes++;
@@ -1180,4 +1215,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(character_keys_loop_count_and_use_their_layers);
     RUN_TEST(character_start_gates_retrigger_and_restore_driven_motion);
     RUN_TEST(animation_writes_reference_physics_velocity);
+    RUN_TEST(still_update_re_evaluates_only_look_at);
 TEST_MAIN_END()

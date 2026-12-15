@@ -76,6 +76,9 @@ void movie_sequence_remove_node(MovieSequence *sequence, void *node);
  * entity animations, Deactivate resets every node. */
 void movie_sequence_activate(MovieSequence *sequence);
 void movie_sequence_deactivate(MovieSequence *sequence);
+/* StillUpdate: forward to entity and camera nodes (only their LookAt is
+ * re-evaluated), without changing the context time. */
+void movie_sequence_still_update(MovieSequence *sequence);
 /* Animate: every node in order at the context time. */
 void movie_sequence_animate(MovieSequence *sequence, const MovieAnimContext *context);
 /* Reset(bSeekToStart): without seeking, resets every node. With seeking, a

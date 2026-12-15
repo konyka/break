@@ -420,6 +420,55 @@ TEST(the_sequence_passes_dt_to_character_tracks) {
     ASSERT_TRUE(g_character_manual);
 }
 
+static bool still_target_exists;
+static u32 still_find_entity(void *user, const char *name) {
+    (void)user;
+    (void)name;
+    return still_target_exists ? 9u : 0u;
+}
+static void still_look_at(void *user, u32 target, bool allow, const f32 blends[5]) {
+    (void)allow;
+    (void)blends;
+    *(u32 *)user = target;
+}
+
+/* CAnimSequence::StillUpdate forwards to its nodes without advancing time. */
+TEST(the_sequence_forwards_still_update_to_entity_nodes) {
+    static MovieSequence sequence;
+    static MovieEntityNode node;
+    static MovieCameraNode camera;
+    MovieAnimContext context;
+    MovieKey key;
+    u32 target = 0u;
+    u32 camera_target = 0u;
+    movie_entity_node_init(&node, NULL);
+    node.look_at_hooks.user = &target;
+    node.look_at_hooks.find_entity = still_find_entity;
+    node.look_at_hooks.look_at = still_look_at;
+    node.tracks.has_look_at = true;
+    memset(&key, 0, sizeof(key));
+    snprintf(key.u.look_at.selection, sizeof(key.u.look_at.selection), "target");
+    ASSERT_EQ(movie_track_add_key(&node.tracks.look_at, &key), 0);
+    movie_camera_node_init(&camera, "shot", 12u, NULL, NULL);
+    camera.entity.look_at_hooks.user = &camera_target;
+    camera.entity.look_at_hooks.find_entity = still_find_entity;
+    camera.entity.look_at_hooks.look_at = still_look_at;
+    camera.entity.tracks.has_look_at = true;
+    ASSERT_EQ(movie_track_add_key(&camera.entity.tracks.look_at, &key), 0);
+    movie_sequence_init(&sequence, 11u, 0, 0.0f, 2.0f);
+    ASSERT_TRUE(movie_sequence_add(&sequence, MOVIE_NODE_ENTITY, &node));
+    ASSERT_TRUE(movie_sequence_add(&sequence, MOVIE_NODE_CAMERA, &camera));
+    memset(&context, 0, sizeof(context));
+    movie_sequence_animate(&sequence, &context);
+    ASSERT_EQ(target, 0u);
+    ASSERT_EQ(camera_target, 0u);
+    still_target_exists = true;
+    movie_sequence_still_update(&sequence);
+    ASSERT_EQ(target, 9u);
+    ASSERT_EQ(camera_target, 9u);
+    ASSERT_FLOAT_EQ(node.time, 0.0f, 0.0);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(playback_moves_the_entity_along_the_track_and_stops_at_the_end);
     RUN_TEST(deactivate_resets_the_nodes);
@@ -430,4 +479,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(the_sequence_drives_the_camera_focus_track);
     RUN_TEST(the_sequence_passes_single_frames_to_entity_nodes);
     RUN_TEST(the_sequence_passes_dt_to_character_tracks);
+    RUN_TEST(the_sequence_forwards_still_update_to_entity_nodes);
 TEST_MAIN_END()

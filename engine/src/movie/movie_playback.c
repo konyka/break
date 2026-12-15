@@ -152,6 +152,15 @@ void movie_playback_update(MoviePlayback *playback, f32 dt) {
     for (u32 i = 0u; i < stop_count; ++i) (void)movie_playback_stop(playback, stop[i]);
 }
 
+void movie_playback_still_update(MoviePlayback *playback, bool editor) {
+    if (!playback || !editor) return;
+    for (u32 i = 0u; i < playback->playing_count; ++i) {
+        if (playback->hooks.still_update) {
+            playback->hooks.still_update(playback->hooks.user, playback->playing[i].sequence.id);
+        }
+    }
+}
+
 void movie_playback_pause(MoviePlayback *playback) {
     if (playback) playback->paused = true;
 }

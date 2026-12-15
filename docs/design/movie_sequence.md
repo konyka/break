@@ -486,4 +486,12 @@ Break：`MovieEntityNodeHooks` 新增可选 `set_velocity` 与 `is_hidden`；没
 
 测试：`test_movie_entity_node` 21/21（先因两个钩子字段不存在编译失败）：1 秒不调用、0.05 秒的线速度和四元数角速度精确值、隐藏/单帧/复位跳过、0.1 秒严格边界、倒退和零时间差写零、无 `is_hidden` 时使用节点可见性。变异 7 项全部判红；严格边界首轮因 `1.20f - 1.10f > 0.1f` 没有覆盖端点，改用 `0.0f -> 0.1f` 后判红。movie 标签 16 项、命名契约与 core_app 运行时回归通过，ASan+UBSan 下实体节点与 core_app movie 测试全部通过。
 
+## 42. 第四十一步：StillUpdate 的 LookAt 重算（2026-12-15 交付）
+
+参考 `CAnimEntityNode::StillUpdate`（`EntityNode.cpp:201`）只按 `m_time` 再执行一次 `AnimateLookAt`，不推进时间、不执行其他轨道；`CAnimSequence::StillUpdate` 转发给所有节点，`CMovieSystem::StillUpdate` 在非编辑器直接返回，否则遍历正在播放的序列（暂停不妨碍，停止后离开列表）。另行核对目标/源实体对齐：`IAnimNode::SetTarget` 在参考中为空实现，`m_target` 只在构造时置 NULL，因此没有可移植的对齐行为。
+
+Break：新增 `movie_entity_node_still_update`、`movie_sequence_still_update` 和 `movie_playback_still_update(playback, editor)`；实体与相机节点只重算 LookAt，序列只转发这两类节点，playback 使用新增的可选 `MoviePlaybackHooks.still_update`。core_app 不是编辑器宿主，不接该钩子，现有运行行为不变。
+
+测试：`test_movie_entity_node` 22/22（目标在首次查找失败后出现，StillUpdate 找到它；时间与事件不变；空轨道不调用）；`test_movie_sequence` 10/10（实体和相机都重算且时间不变）；`test_movie_playback` 11/11（非编辑器不调用、按播放顺序、暂停仍调用、停止后不再调用）。均先因函数/钩子不存在编译失败为 RED。变异 5 项全部判红；相机分支的首个锚点误中同文件较早分支，改用 StillUpdate 独有调用后判红。movie 标签 16 项、命名契约与 core_app 运行时回归通过，ASan+UBSan 下三个测试同数通过。
+
 每一步交付时在本文档追加实际的测试与变异结果。
