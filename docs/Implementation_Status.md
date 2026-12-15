@@ -17120,3 +17120,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **验证**：`test_movie_view` 34/34，先编译 RED 后 GREEN；13 项参考语义变异全部判红后恢复。审查发现规格中的禁用词导致命名契约失败，已改为 checkpoint 并补 y/z 距离、边界无操作断言；完整 CTest 677 项 0 失败、4 项按配置跳过；ASan+UBSan focused 4/4 通过。
 - **未运行**：真实 GPU 画面、Windows/macOS 实体机与远端 CI 不在本机验证结果内。
 - **并行回归补充**：一次完整 `-j8` 回归中，无关的 `test_core_app_network_identity_directory_concurrent` 失败；保留完整失败输出的下一次完整回归为 677 项 0 失败，单独重跑也通过。未定位该偶发失败的根因，未修改无关网络模块。
+
+## NO_TRIGGERS 的 AI 视线区域回归覆盖（2026-12-15）
+
+- **补充**：既有 core_app 用例现在同时检查触发区域的 flow post 与视线区域导致的动态墙 `nav_version`，证明 `es_DisableTriggers` 不会禁用 AI 感知区域。
+- **验证**：`test_core_app_runtime` 125/125；将 `triggers_disabled` 提前到视线区域分支之前的变异判红，恢复后通过。完整 CTest 677 项 0 失败、4 项按配置跳过；ASan+UBSan focused 2/2。独立复审无 Critical/Important/Minor 项。

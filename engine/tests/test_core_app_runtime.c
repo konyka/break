@@ -4216,8 +4216,8 @@ TEST(cut_scene_no_ai_stops_the_chaser_while_it_plays) {
     ASSERT_TRUE(cut_x[95] != cut_x[65] || cut_z[95] != cut_z[65]);
 }
 
-static u32 movie_trigger_run(const char *movie_text, BreakRuntimeError *out_result,
-                             int *out_exit_code) {
+static u32 movie_trigger_run(const char *movie_text, u32 *out_max_nav_version,
+                             BreakRuntimeError *out_result, int *out_exit_code) {
     static const char scenario_text[] =
         "core-app-scenario 1\n"
         "seed 12648430\n"
@@ -4232,6 +4232,7 @@ static u32 movie_trigger_run(const char *movie_text, BreakRuntimeError *out_resu
     FILE *file;
     CoreAppConfig config;
     u32 posts = 0u;
+    *out_max_nav_version = 0u;
     memset(&config, 0, sizeof(config));
     test_tmp(scenario_path, sizeof(scenario_path), "core_app_movie_trigger_scenario");
     test_tmp(trace_path, sizeof(trace_path), "core_app_movie_trigger_trace");
@@ -4256,6 +4257,13 @@ static u32 movie_trigger_run(const char *movie_text, BreakRuntimeError *out_resu
     if (file) {
         while (fgets(line, (int)sizeof(line), file)) {
             if (strstr(line, "event=flow kind=post key=1001 ")) posts++;
+            if (strstr(line, "event=sim ")) {
+                const char *nav = strstr(line, "nav_version=");
+                if (nav) {
+                    u32 version = (u32)strtoul(nav + 12, NULL, 10);
+                    if (version > *out_max_nav_version) *out_max_nav_version = version;
+                }
+            }
         }
         (void)fclose(file);
     }
@@ -4277,14 +4285,21 @@ TEST(cut_scene_no_triggers_drops_the_area_enter) {
         "<Sequence Flags=\"8\" StartTime=\"0\" EndTime=\"3\"><Nodes/></Sequence>";
     BreakRuntimeError result = BREAK_RUNTIME_FAILED;
     int exit_code = -1;
-    u32 posts = movie_trigger_run(keep, &result, &exit_code);
+    u32 max_nav_version = 0u;
+    u32 posts = movie_trigger_run(keep, &max_nav_version, &result, &exit_code);
     ASSERT_EQ(result, BREAK_RUNTIME_OK);
     ASSERT_EQ(exit_code, 0);
     ASSERT_EQ(posts, 1u);
-    posts = movie_trigger_run(swallow, &result, &exit_code);
+    ASSERT_TRUE(max_nav_version > 1u);
+    max_nav_version = 0u;
+    posts = movie_trigger_run(swallow, &max_nav_version, &result, &exit_code);
     ASSERT_EQ(result, BREAK_RUNTIME_OK);
     ASSERT_EQ(exit_code, 0);
     ASSERT_EQ(posts, 0u);
+    /* The sight area is AI perception, not an area-trigger entity. Its enter
+     * still adds the dynamic wall while ProximityTrigger/AreaTrigger events
+     * are disabled. */
+    ASSERT_TRUE(max_nav_version > 1u);
 }
 
 /* The world-sound flag (0x200) on a cut scene: the reference BeginCutScene
