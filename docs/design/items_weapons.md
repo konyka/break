@@ -431,3 +431,9 @@ Cry 服务端 `SvRequestShoot`/`NetShoot` 不校验声称命中点距离，`WEAP
 ## 补充（2026-12-13）：散布空中倍率
 
 后续切片已让 core_app 启用散布（`--combat-weapon-spread`）并每 tick 推进。本次新增 `BreakKernelWeaponDesc.spread_jump_m` 与 `break_kernel_weapon_spread_in_air`：射手离地至少 0.05 s 时散布乘该倍率，对应 `CSingle::GetSpread` 的 `inAir` 分支。Session 经可选 `shooter_in_air` 回调取得离地时间，core_app 由 `CoreAppSimulation` 累计并以 1.5 的倍率启用。姿态（蹲伏/卧倒）、零重力、载具与角速度项仍未实现。证据见 `docs/design/cryengine_parity.md` 的“后续：散布空中倍率”。
+
+## 补充（2026-12-16）：散布完整输入与载具状态已接线
+
+上节末尾的未实现清单已被后续提交部分关闭：`BreakCombatSessionConfig.shooter_spread_state` 将可信角速度、姿态、载具与零重力输入交给 `break_kernel_weapon_spread_full`，hitscan 与 projectile 共用；core_app 启用散布时已注册该回调，`CoreAppCombatBinding.user_in_vehicle` 随绑定/重绑更新，因此载具内不会误用空中倍率。core_app 没有蹲伏/卧倒、独立角速度和零重力状态，这三项仍固定为站立、0、否；库层公式已经实现，不能写成库也未实现。
+
+证据：`test_break_combat_session` 的 `spread_state_callback_feeds_rotation_and_stance` 与 `test_core_app_combat` 的 `runtime_spread_state_reports_bound_vehicle_seat`。真实两进程回路未让 User 上车开火，载具内端到端射击仍未验收。详细数值与变异记录见 `docs/design/cryengine_parity.md` 的散布完整输入和 core_app 载具状态两节。

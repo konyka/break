@@ -17137,3 +17137,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **功能**：移植两种节点的 Initialize/Activate/Update、本地实体限制、部分端口回退、regular-update、零方向保护、参考归一化与系统相机重读语义。
 - **范围**：独立 movie 层模块；break_flow 注册、序列化字段和 core_app 相机接线尚未交付。
 - **验证**：`test_movie_camera_flow_node` 8/8；首轮两项存活变异补用例后，15 项全部判红并恢复。完整 CTest 679 项 0 失败、4 项按配置跳过；ASan+UBSan focused 5/5。独立复审无 Critical/Important 项。
+
+
+## 武器散布文档状态纠正（2026-12-16）
+
+- `items_weapons.md` 旧条目把载具与完整散布输入写成未实现，已与代码及 `cryengine_parity.md` 对齐：Session 完整输入和 core_app 载具状态均已交付并有单元/组件测试；core_app 的姿态、独立角速度、零重力仍无输入，真实回路载具内开火未验收。本提交只纠正文档，不改生产代码或测试。
