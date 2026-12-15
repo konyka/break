@@ -163,6 +163,7 @@ static void set_editor(MovieSequence *sequence, bool editor, bool editor_play_mo
             MovieSceneNode *scene = (MovieSceneNode *)sequence->nodes[i].node;
             scene->editor = editor;
             scene->editor_play_mode = editor_play_mode;
+            scene->cut_scene = (sequence->flags & MOVIE_SEQUENCE_CUT_SCENE) != 0;
         }
     }
 }
@@ -268,6 +269,9 @@ void movie_sequence_compute_time_range(MovieSequence *sequence) {
             if (scene->has_music) widen_track(&scene->music, &start, &end);
             if (scene->has_time_warp) widen_compound_n(&scene->time_warp, 1u, &start, &end);
             if (scene->has_capture) widen_track(&scene->capture, &start, &end);
+            for (u32 k = 0u; k < scene->sound_count; ++k) {
+                widen_track(&scene->sounds[k], &start, &end);
+            }
             continue;
         }
         if (sequence->nodes[i].kind == MOVIE_NODE_CAMERA) {

@@ -1168,6 +1168,32 @@ TEST(capture_track_loads_with_defaults) {
     break_xml_destroy(doc);
 }
 
+TEST(scene_sound_tracks_load) {
+    static const char text[] =
+        "<Sequence><Nodes><Node Type=\"2\" Name=\"d\">"
+        "<Track ParamId=\"7\" Type=\"11\"><Key time=\"0.5\" filename=\"a.wav\" volume=\"0.5\"/>"
+        "</Track><Track ParamId=\"7\" Type=\"11\"><Key time=\"1\" filename=\"b.wav\"/></Track>"
+        "</Node></Nodes></Sequence>";
+    static const char wrong_type[] =
+        "<Sequence><Nodes><Node Type=\"2\"><Track ParamId=\"7\" Type=\"4\"/></Node></Nodes>"
+        "</Sequence>";
+    BreakXmlDocument *doc = parse(text);
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, NULL, &loaded),
+              MOVIE_XML_OK);
+    break_xml_destroy(doc);
+    ASSERT_EQ(loaded.scenes[0].sound_count, 2u);
+    ASSERT_STR_EQ(movie_track_key(&loaded.scenes[0].sounds[0], 0u)->u.sound.filename, "a.wav");
+    ASSERT_STR_EQ(movie_track_key(&loaded.scenes[0].sounds[1], 0u)->u.sound.filename, "b.wav");
+    movie_sequence_compute_time_range(&loaded.sequence);
+    ASSERT_FLOAT_EQ(loaded.sequence.range_end, 1.0f, 0.0);
+    doc = parse(wrong_type);
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, NULL, &loaded),
+              MOVIE_XML_UNSUPPORTED);
+    break_xml_destroy(doc);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(a_reference_layout_sequence_loads_and_plays);
     RUN_TEST(unported_and_malformed_input_is_reported);
@@ -1194,4 +1220,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(music_track_loads);
     RUN_TEST(time_warp_track_loads);
     RUN_TEST(capture_track_loads_with_defaults);
+    RUN_TEST(scene_sound_tracks_load);
 TEST_MAIN_END()

@@ -520,6 +520,13 @@ static MovieXmlStatus load_scene_track(Loader *l, u32 track_node, i32 param, i32
         if (type != TRACK_SELECT) break;
         scene->has_camera = true;
         return load_key_track(l, track_node, &scene->camera, MOVIE_KEY_SELECT);
+    case PARAM_SOUND1: {
+        i32 index;
+        if (type != TRACK_SOUND) break;
+        index = movie_scene_node_add_sound_track(scene);
+        if (index < 0) return fail(l, MOVIE_XML_OVERLOAD, "scene sound tracks");
+        return load_key_track(l, track_node, &scene->sounds[index], MOVIE_KEY_SOUND);
+    }
     case PARAM_EVENT:
         if (type != TRACK_EVENT) break;
         scene->has_events = true;

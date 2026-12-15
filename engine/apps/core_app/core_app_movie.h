@@ -79,6 +79,8 @@ typedef struct CoreAppMovieStats {
     u64 sounds_started;
     u64 sounds_stopped;
     char last_sound[MOVIE_SELECT_NAME_SIZE];
+    /* CUT_SCENE director sounds that requested PlaySubtitles. */
+    u64 subtitle_sounds;
     /* Morph starts the Expression tracks made (StartMorph), the last morph
      * target and its start time in the key. core_app's actors have no
      * morph targets, so these are counted, not shown. */

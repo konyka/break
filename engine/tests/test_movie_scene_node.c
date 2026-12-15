@@ -12,6 +12,7 @@
 typedef struct Host {
     char log[1024];
     const char *override_name;
+    bool sound_playing;
     u32 jumps;
     f32 jump_to;
 } Host;
@@ -549,6 +550,115 @@ TEST(capture_track_starts_ends_and_resets) {
     ASSERT_STR_EQ(h.log, "");
 }
 
+static bool scene_sound_create(void *u, const MovieKey *key, u32 *out_sound, i32 *out_length,
+                               bool *out_event) {
+    char line[160];
+    (void)key;
+    *out_sound = 1u;
+    *out_length = 1000;
+    *out_event = strcmp(key->u.sound.filename, "b.wav") == 0;
+    snprintf(line, sizeof(line), "create %s;", key->u.sound.filename);
+    rec((Host *)u, line);
+    return true;
+}
+static void scene_sound_stop(void *u, u32 sound) {
+    (void)sound;
+    ((Host *)u)->sound_playing = false;
+    rec((Host *)u, "stop;");
+}
+static void scene_sound_configure(void *u, u32 sound, const MovieKey *key) {
+    (void)sound;
+    (void)key;
+    rec((Host *)u, "config;");
+}
+static void scene_sound_seek(void *u, u32 sound, i32 offset_ms) {
+    char line[48];
+    (void)sound;
+    snprintf(line, sizeof(line), "seek%d;", offset_ms);
+    rec((Host *)u, line);
+}
+static void scene_sound_play(void *u, u32 sound) {
+    (void)sound;
+    if (!((Host *)u)->sound_playing) rec((Host *)u, "play;");
+    ((Host *)u)->sound_playing = true;
+}
+static void scene_sound_subtitles(void *u, u32 sound) {
+    (void)sound;
+    rec((Host *)u, "subs;");
+}
+
+static const char *scene_dialog_key(void *u, const char *filename) {
+    (void)u;
+    (void)filename;
+    return "dlg.wav";
+}
+
+/* Scene sounds are always 2D. Only a newly created sound is configured and
+ * played; later frames seek it without replaying, past the length does not
+ * start it. Empty keys and Reset stop it, CUT_SCENE requests subtitles. */
+TEST(scene_sound_keys_create_seek_play_and_stop) {
+    static MovieSceneNode node;
+    Host h;
+    MovieCameraParams cam;
+    MovieKey key;
+    node_start(&node, &h, &cam);
+    node.sound_hooks.user = &h;
+    node.sound_hooks.dialog_key = scene_dialog_key;
+    node.sound_hooks.create = scene_sound_create;
+    node.sound_hooks.stop = scene_sound_stop;
+    node.sound_hooks.configure = scene_sound_configure;
+    node.sound_hooks.seek = scene_sound_seek;
+    node.sound_hooks.play = scene_sound_play;
+    node.sound_hooks.play_subtitles = scene_sound_subtitles;
+    node.cut_scene = true;
+    ASSERT_EQ(movie_scene_node_add_sound_track(&node), 0);
+    memset(&key, 0, sizeof(key));
+    key.u.sound.volume = 1.0f;
+    key.u.sound.pan = 127u;
+    key.u.sound.voice = true;
+    snprintf(key.u.sound.filename, sizeof(key.u.sound.filename), "a.wav");
+    ASSERT_EQ(movie_track_add_key(&node.sounds[0], &key), 0);
+    key.time = 1.2f;
+    snprintf(key.u.sound.filename, sizeof(key.u.sound.filename), "b.wav");
+    ASSERT_EQ(movie_track_add_key(&node.sounds[0], &key), 1);
+    key.time = 2.3f;
+    key.u.sound.filename[0] = '\0';
+    ASSERT_EQ(movie_track_add_key(&node.sounds[0], &key), 2);
+    movie_scene_node_animate(&node, 0.0f, false, false);
+    ASSERT_STR_EQ(h.log, "create a.wav;config;seek0;subs;play;");
+    ASSERT_FLOAT_EQ(movie_track_key(&node.sounds[0], 0)->u.sound.duration, 1.0f, 0.0);
+    ASSERT_STR_EQ(movie_track_key(&node.sounds[0], 0)->u.sound.filename, "dlg.wav");
+    movie_scene_node_animate(&node, 0.1f, false, false);
+    ASSERT_STR_EQ(h.log, "create a.wav;config;seek0;subs;play;seek100;");
+    movie_scene_node_animate(&node, 1.1f, false, false);
+    movie_scene_node_animate(&node, 2.2f, false, false);
+    movie_scene_node_animate(&node, 2.21f, false, false);
+    ASSERT_STR_EQ(h.log,
+                  "create a.wav;config;seek0;subs;play;seek100;stop;create b.wav;subs;play;");
+    movie_scene_node_animate(&node, 2.3f, false, false);
+    ASSERT_STR_EQ(h.log,
+                  "create a.wav;config;seek0;subs;play;seek100;stop;create b.wav;subs;play;stop;");
+    movie_scene_node_reset(&node);
+    ASSERT_STR_EQ(h.log,
+                  "create a.wav;config;seek0;subs;play;seek100;stop;create b.wav;subs;play;stop;");
+    node.cut_scene = false;
+    movie_scene_node_animate(&node, 0.0f, true, false);
+    ASSERT_STR_EQ(h.log,
+                  "create a.wav;config;seek0;subs;play;seek100;stop;create b.wav;subs;play;stop;"
+                  "create dlg.wav;config;seek0;play;");
+    movie_scene_node_animate(&node, -0.1f, false, false);
+    ASSERT_STR_EQ(h.log,
+                  "create a.wav;config;seek0;subs;play;seek100;stop;create b.wav;subs;play;stop;"
+                  "create dlg.wav;config;seek0;play;stop;");
+    movie_scene_node_reset(&node);
+    ASSERT_STR_EQ(h.log,
+                  "create a.wav;config;seek0;subs;play;seek100;stop;create b.wav;subs;play;stop;"
+                  "create dlg.wav;config;seek0;play;stop;");
+    ASSERT_EQ(movie_scene_node_add_sound_track(&node), 1);
+    ASSERT_EQ(movie_scene_node_add_sound_track(&node), 2);
+    ASSERT_EQ(movie_scene_node_add_sound_track(&node), -1);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(camera_track_switches_the_movie_camera);
     RUN_TEST(override_camera_wins_over_the_track);
@@ -561,4 +671,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(music_keys_set_mood_reset_and_loop_duration);
     RUN_TEST(time_warp_clamps_and_resets);
     RUN_TEST(capture_track_starts_ends_and_resets);
+    RUN_TEST(scene_sound_keys_create_seek_play_and_stop);
 TEST_MAIN_END()

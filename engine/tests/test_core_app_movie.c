@@ -1083,6 +1083,33 @@ TEST(capture_keys_update_core_app_capture_state) {
     core_app_movie_destroy(movie);
 }
 
+/* Scene sounds share the counted sound requests and additionally request
+ * subtitles only for CUT_SCENE sequences. */
+TEST(scene_sound_and_subtitles_reach_core_app) {
+    static const char text[] =
+        "<Sequence Flags=\"8\" EndTime=\"1\"><Nodes><Node Id=\"1\" Type=\"2\" Name=\"Director\">"
+        "<Track ParamId=\"7\" Type=\"11\"><Key time=\"0\" filename=\"a.wav\"/></Track>"
+        "</Node></Nodes></Sequence>";
+    CoreAppMovie *movie = load(text);
+    CoreAppMovieStats stats;
+    Vec3 pos[3];
+    bool moved[3];
+    ASSERT_NOT_NULL(movie);
+    ASSERT_EQ(core_app_movie_play(movie), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_movie_update(movie, 0.25f, pos, moved), BREAK_RUNTIME_OK);
+    core_app_movie_stats(movie, &stats);
+    ASSERT_EQ(stats.sounds_started, 1u);
+    ASSERT_EQ(stats.subtitle_sounds, 1u);
+    ASSERT_STR_EQ(stats.last_sound, "a.wav");
+    ASSERT_EQ(core_app_movie_update(movie, 0.25f, pos, moved), BREAK_RUNTIME_OK);
+    core_app_movie_stats(movie, &stats);
+    ASSERT_EQ(stats.sounds_started, 1u);
+    ASSERT_EQ(core_app_movie_stop(movie), BREAK_RUNTIME_OK);
+    core_app_movie_stats(movie, &stats);
+    ASSERT_EQ(stats.sounds_stopped, 1u);
+    core_app_movie_destroy(movie);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(the_movie_drives_the_named_actors_and_its_camera);
     RUN_TEST(the_camera_is_dropped_when_the_sequence_ends);
@@ -1116,4 +1143,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(music_keys_update_core_app_music_state);
     RUN_TEST(time_warp_updates_core_app_time_scale_state);
     RUN_TEST(capture_keys_update_core_app_capture_state);
+    RUN_TEST(scene_sound_and_subtitles_reach_core_app);
 TEST_MAIN_END()

@@ -129,7 +129,7 @@ Break 的做法：新模块 `engine/src/movie/movie_spline.{h,c}`，C11、固定
 - 事件轨道：活动键变为新键时发 `Event_<名字>` 全局事件。控制台轨道：同样的条件，单帧时只在时间正好等于键时间时执行。Goto 轨道：活动键变为新键、值 ≥ 0 且不是单帧时跳转本序列的播放时间。
 - `Reset`：电影相机仍是本节点设置的那个时清掉（实体 0、FOV 0、刚切换）；各“上次键”回到 −1。
 
-相机节点自身（`CAnimCameraNode` 的 FOV、近裁剪面、景深、抖动轨道）、声音与子序列不在本步；FOV 通过回调由调用方提供。音乐、TimeWarp 与 Capture 轨道已分别见第 44、45、46 节。
+相机节点自身（`CAnimCameraNode` 的 FOV、近裁剪面、景深、抖动轨道）与子序列不在本步；FOV 通过回调由调用方提供。音乐、TimeWarp、Capture 与 Sound 轨道已分别见第 44、45、46、47 节。
 
 测试 `test_movie_scene_node` 4/4：相机切换（90° 转 π/2、无相机节点 FOV 为 0、键不变不再应用、回到首键前得到空相机）与 Reset 只清自己的相机；覆盖相机优先、已是当前相机不重复、不存在时回落到轨道；事件前缀、控制台单帧规则、复位帧不动作、Reset 后重新触发；Goto 单帧不跳、负值不跳、新键才跳。变异 10 项全部判红（“复位帧也动作”一项首次写法编译失败，重做后判红）。ASan+UBSan 4/4。
 
@@ -525,5 +525,13 @@ Break：`MovieSceneNode` 新增 `time_warp/has_time_warp` 和 `set_time_scale` �
 Break：新增 `MOVIE_KEY_CAPTURE`、`MovieCaptureFormat` 和导演节点的 `capture/has_capture/last_capture_key/capture_ended`，宿主钩子 `capture_start/end`。`MovieAnimContext` 增加 `editor/editor_play_mode`（名称遵循仓库命名契约），序列转发给导演节点。core_app 不编码视频，只统计 `capture_starts/capture_ends` 并保留格式与目录。
 
 测试：`test_movie_scene_node` 11/11（先因字段不存在编译失败）：开始、端点不结束、超过结束、once、再次开始先结束、Reset、单帧与编辑器非游玩模式；`test_movie_xml` 25/25（四种格式与回退、目录覆盖、timeStep、once、时间范围与 LOOP）；`test_movie_sequence` 11/11（编辑器标志转发）；`test_core_app_movie` 32/32（一次开始一次结束，停止不重复结束）。变异 18 项全部判红。movie 标签 16 项、命名契约与 core_app 运行时回归通过，ASan+UBSan 下四个测试同数通过。
+
+## 47. 第四十六步：导演节点的 Sound 轨道（2026-12-15 交付）
+
+参考 `CAnimSceneNode::ApplySoundKey`（`SceneNode.cpp:538`）：最多 `SCENE_SOUNDTRACKS` 3 条。活动键为 -1 时停止并清空；文件名变化或当前无声音时先停止旧声音，非空文件名才创建。始终使用 2D / STEREO / 16BITS / MOVIE / UNSCALABLE，时长是 `length_ms / 1000`（不像实体声音加 10ms），并写回键。voice 文件经 `MakeDialogKey` 改写键名。只有新创建且非 FLAG_SOUND_EVENT 的声音才设置优先级 230、音量与声像；偏移小于长度时重定位样本位置，长度非零且偏移大于长度时不启动（等于长度仍允许）。只有新声音才请求播放，CUT_SCENE 在播放前请求 `PlaySubtitles`。Reset 停止全部声音并清状态。
+
+Break：新增 `MovieSceneSoundHooks`、`MovieSceneSound` 和三条 `sounds`；`movie_scene_node_add_sound_track` 管理容量，XML 导演节点接受 `ParamId 7 Type 11`。`MovieAnimContext` 的 CUT_SCENE 标志经序列传入。core_app 复用现有声音开始/停止统计，并新增 `subtitle_sounds`；没有真实音频播放证据。
+
+测试：`test_movie_scene_node` 12/12（先因字段不存在编译失败）：创建/配置/定位/播放/字幕、时长写回、同键不重复、大于和等于长度端点、换文件、空键与离开键停止、voice 键名、event 不配置、非 CUT_SCENE 无字幕、Reset 和容量。`test_movie_xml` 26/26（两条轨道与错误类型）；`test_core_app_movie` 33/33（开始一次、字幕一次、停止一次）。变异 15 项全部判红。movie 标签 16 项、命名契约与 core_app 运行时回归通过，ASan+UBSan 下相关测试同数通过。
 
 每一步交付时在本文档追加实际的测试与变异结果。

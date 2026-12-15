@@ -26,10 +26,29 @@ void movie_scene_node_init(MovieSceneNode *node, const MovieSceneNodeHooks *hook
     node->last_music_key = -1;
     node->last_capture_key = -1;
     node->capture_ended = true;
+    for (u32 i = 0u; i < MOVIE_SCENE_SOUND_TRACKS; ++i) node->sounds_state[i].last_key = -1;
+}
+
+i32 movie_scene_node_add_sound_track(MovieSceneNode *node) {
+    u32 index;
+    if (!node || node->sound_count >= MOVIE_SCENE_SOUND_TRACKS) return -1;
+    index = node->sound_count++;
+    movie_track_init(&node->sounds[index], MOVIE_KEY_SOUND);
+    node->sounds_state[index].last_key = -1;
+    return (i32)index;
+}
+
+static void release_scene_sound(MovieSceneNode *node, MovieSceneSound *info) {
+    if (info->sound && node->sound_hooks.stop) node->sound_hooks.stop(node->sound_hooks.user, info->sound);
+    info->sound = 0u;
+    info->last_key = -1;
+    info->last_filename[0] = '\0';
+    info->length_ms = 0;
 }
 
 void movie_scene_node_reset(MovieSceneNode *node) {
     if (!node) return;
+    for (u32 i = 0u; i < node->sound_count; ++i) release_scene_sound(node, &node->sounds_state[i]);
     if (node->camera_params && node->camera_params->camera_entity != 0u &&
         node->camera_params->camera_entity == node->current_camera_entity) {
         node->camera_params->camera_entity = 0u;
@@ -122,11 +141,71 @@ static void apply_camera(MovieSceneNode *node, const char *name, f32 time) {
     if (node->camera_params) *node->camera_params = params;
 }
 
+/* CAnimSceneNode::ApplySoundKey */
+static void apply_scene_sound(MovieSceneNode *node, MovieTrack *track, MovieSceneSound *info,
+                              f32 time) {
+    MovieKey key;
+    bool new_sound = false;
+    bool event = false;
+    i32 offset;
+    const i32 index = movie_track_active_key(track, time, &key);
+    if (index == -1) {
+        if (info->sound && node->sound_hooks.stop) node->sound_hooks.stop(node->sound_hooks.user, info->sound);
+        info->sound = 0u;
+        return;
+    }
+    info->last_key = index;
+    if (strcmp(info->last_filename, key.u.sound.filename) != 0 || !info->sound) {
+        if (info->sound && node->sound_hooks.stop) node->sound_hooks.stop(node->sound_hooks.user, info->sound);
+        info->sound = 0u;
+        if (key.u.sound.filename[0]) {
+            u32 sound = 0u;
+            i32 length = 0;
+            if (node->sound_hooks.create &&
+                node->sound_hooks.create(node->sound_hooks.user, &key, &sound, &length, &event)) {
+                if (key.u.sound.voice && node->sound_hooks.dialog_key) {
+                    snprintf(key.u.sound.filename, sizeof(key.u.sound.filename), "%s",
+                             node->sound_hooks.dialog_key(node->sound_hooks.user,
+                                                          key.u.sound.filename));
+                }
+                info->sound = sound;
+                info->length_ms = length;
+                key.u.sound.duration = (f32)length / 1000.0f;
+                (void)movie_track_set_key(track, (u32)index, &key);
+            }
+            snprintf(info->last_filename, sizeof(info->last_filename), "%s", key.u.sound.filename);
+            new_sound = true;
+        }
+    }
+    if (!info->sound) return;
+    if (new_sound && !event && node->sound_hooks.configure) {
+        node->sound_hooks.configure(node->sound_hooks.user, info->sound, &key);
+    }
+    offset = (i32)((time - key.time) * 1000.0f);
+    if (offset < info->length_ms && node->sound_hooks.seek) {
+        node->sound_hooks.seek(node->sound_hooks.user, info->sound, offset);
+    }
+    if (info->length_ms != 0 && offset > info->length_ms) new_sound = false;
+    if (new_sound) {
+        if (node->cut_scene && node->sound_hooks.play_subtitles) {
+            node->sound_hooks.play_subtitles(node->sound_hooks.user, info->sound);
+        }
+        if (node->sound_hooks.play) node->sound_hooks.play(node->sound_hooks.user, info->sound);
+    }
+}
+
+static void animate_scene_sounds(MovieSceneNode *node, f32 time) {
+    for (u32 i = 0u; i < node->sound_count; ++i) {
+        apply_scene_sound(node, &node->sounds[i], &node->sounds_state[i], time);
+    }
+}
+
 void movie_scene_node_animate(MovieSceneNode *node, f32 time, bool single_frame, bool resetting) {
     const char *override_name = NULL;
     u32 override_entity = 0u;
     MovieKey key;
     if (!node || !isfinite(time) || resetting) return;
+    animate_scene_sounds(node, time);
     if (node->hooks.override_camera) override_name = node->hooks.override_camera(node->hooks.user);
     if (override_name && override_name[0] && node->hooks.find_entity) {
         override_entity = node->hooks.find_entity(node->hooks.user, override_name);

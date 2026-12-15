@@ -16,6 +16,32 @@ typedef struct MovieCameraParams {
     bool just_activated;
 } MovieCameraParams;
 
+#define MOVIE_SCENE_SOUND_TRACKS 3u
+
+/* Scene sounds: 2D movie sounds. create returns false on load failure and
+ * supplies the id, length and FLAG_SOUND_EVENT state. configure applies
+ * MOVIE_SOUND_PRIORITY, volume and pan for non-event sounds; seek sets the
+ * sample offset; play starts an idle sound; play_subtitles is CUT_SCENE only. */
+typedef struct MovieSceneSoundHooks {
+    void *user;
+    /* MakeDialogKey for voice files, NULL keeps the original name. */
+    const char *(*dialog_key)(void *user, const char *filename);
+    bool (*create)(void *user, const MovieKey *key, u32 *out_sound, i32 *out_length_ms,
+                   bool *out_event);
+    void (*stop)(void *user, u32 sound);
+    void (*configure)(void *user, u32 sound, const MovieKey *key);
+    void (*seek)(void *user, u32 sound, i32 offset_ms);
+    void (*play)(void *user, u32 sound);
+    void (*play_subtitles)(void *user, u32 sound);
+} MovieSceneSoundHooks;
+
+typedef struct MovieSceneSound {
+    i32 last_key;
+    char last_filename[MOVIE_SELECT_NAME_SIZE];
+    u32 sound;
+    i32 length_ms;
+} MovieSceneSound;
+
 typedef struct MovieSceneNodeHooks {
     void *user;
     /* FindEntityByName: 0 when there is none. */
@@ -63,6 +89,10 @@ typedef struct MovieSceneNode {
     MovieTrack music;    /* MOVIE_KEY_MUSIC */
     MovieFloatTrack time_warp;
     MovieTrack capture; /* MOVIE_KEY_CAPTURE */
+    MovieTrack sounds[MOVIE_SCENE_SOUND_TRACKS]; /* MOVIE_KEY_SOUND */
+    u32 sound_count;
+    MovieSceneSound sounds_state[MOVIE_SCENE_SOUND_TRACKS];
+    MovieSceneSoundHooks sound_hooks;
     bool has_camera, has_events, has_console, has_go_to, has_sequence, has_music, has_time_warp,
         has_capture;
     MovieSceneNodeHooks hooks;
@@ -78,6 +108,7 @@ typedef struct MovieSceneNode {
     bool capture_ended; /* m_bLastCapturingEnded, initially true */
     bool editor;
     bool editor_play_mode;
+    bool cut_scene;
     u32 current_camera_entity;
     f32 time;
 } MovieSceneNode;
@@ -88,10 +119,13 @@ void movie_scene_node_init(MovieSceneNode *node, const MovieSceneNodeHooks *hook
  * known gets that sequence's range length as its duration (the override
  * range's, max(0, end - start), when it overrides the times). */
 void movie_scene_node_activate(MovieSceneNode *node);
+/* Add one of at most three scene Sound tracks; -1 when full. */
+i32 movie_scene_node_add_sound_track(MovieSceneNode *node);
 /* CAnimSceneNode::Reset for these tracks: clears the movie camera when it is
  * still this node's camera, stops the last Sequence key's sequence, restores
  * music event processing after a SetMood, restores time scale 1 with a
- * Timewarp track, ends an open capture and resets the last keys. */
+ * Timewarp track, ends an open capture, stops scene sounds and resets the
+ * last keys. */
 void movie_scene_node_reset(MovieSceneNode *node);
 /* CAnimSceneNode::Animate: nothing while resetting. The camera follows the
  * override camera when one names an entity (applied when it is not already
@@ -109,5 +143,7 @@ void movie_scene_node_reset(MovieSceneNode *node);
  * its sequence is not playing (ApplySequenceKey, on single frames too): the
  * previous key's sequence is stopped unless the new key says do not stop,
  * and the new key's sequence is played, over its override range when set;
- * a known sequence sets the key's duration. */
+ * a known sequence sets the key's duration. Up to three 2D Sound tracks
+ * create on filename changes, configure and play only new sounds, seek on
+ * every evaluation and stop on empty keys; CUT_SCENE also requests subtitles. */
 void movie_scene_node_animate(MovieSceneNode *node, f32 time, bool single_frame, bool resetting);

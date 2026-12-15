@@ -280,6 +280,25 @@ static void movie_sound_start(void *user, u32 sound, const MovieKey *key, i32 of
              key->u.sound.filename);
 }
 
+static bool scene_sound_create(void *user, const MovieKey *key, u32 *out_sound, i32 *out_length,
+                               bool *out_event) {
+    CoreAppMovie *movie = ((NodeContext *)user)->movie;
+    *out_sound = movie_sound_create(user, key, out_length);
+    *out_event = false;
+    snprintf(movie->stats.last_sound, sizeof(movie->stats.last_sound), "%s", key->u.sound.filename);
+    return *out_sound != 0u;
+}
+
+static void scene_sound_play(void *user, u32 sound) {
+    (void)sound;
+    ((NodeContext *)user)->movie->stats.sounds_started++;
+}
+
+static void scene_sound_subtitles(void *user, u32 sound) {
+    (void)sound;
+    ((NodeContext *)user)->movie->stats.subtitle_sounds++;
+}
+
 /* The Expression track's StartMorph. */
 static void movie_morph(void *user, const MovieKey *key, f32 start_time) {
     CoreAppMovie *movie = ((NodeContext *)user)->movie;
@@ -441,6 +460,11 @@ static void wire_nodes(CoreAppMovie *movie) {
                 h->set_time_scale = movie_time_scale;
                 h->capture_start = movie_capture_start;
                 h->capture_end = movie_capture_end;
+                seq->scenes[i].sound_hooks.user = c;
+                seq->scenes[i].sound_hooks.create = scene_sound_create;
+                seq->scenes[i].sound_hooks.stop = movie_sound_stop;
+                seq->scenes[i].sound_hooks.play = scene_sound_play;
+                seq->scenes[i].sound_hooks.play_subtitles = scene_sound_subtitles;
             }
         }
     }
