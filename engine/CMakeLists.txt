@@ -2026,6 +2026,7 @@ add_library(core_app_movie STATIC
     src/movie/movie_entity_node.c
     src/movie/movie_camera_node.c
     src/movie/movie_cvar_node.c
+    src/movie/movie_environment_shake.c
     src/movie/movie_event_node.c
     src/movie/movie_noise.c
     src/movie/movie_script_var_node.c
@@ -10283,7 +10284,8 @@ endif()
     set_tests_properties(test_movie_cvar_node PROPERTIES LABELS "headless;movie")
 
     add_executable(test_movie_view tests/test_movie_view.c src/movie/movie_view.c
-        src/movie/movie_view_shake_node.c src/movie/movie_noise.c)
+        src/movie/movie_environment_shake.c src/movie/movie_view_shake_node.c
+        src/movie/movie_noise.c)
     target_include_directories(test_movie_view PRIVATE ${TEST_INCLUDE_DIRS})
     target_link_libraries(test_movie_view PRIVATE m)
     add_test(NAME test_movie_view COMMAND test_movie_view)

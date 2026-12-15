@@ -5,6 +5,7 @@
 #include "test_framework.h"
 
 #include <math.h>
+#include <movie/movie_environment_shake.h>
 #include <movie/movie_view.h>
 #include <movie/movie_view_shake_node.h>
 
@@ -940,6 +941,79 @@ TEST(view_shake_ex_node_sustains_stops_and_uses_presets) {
     }
 }
 
+TEST(environment_shake_defaults_and_zero_distance_match_the_reference) {
+    MovieEnvironmentShake shake;
+    MovieViewSystem vs;
+    Scene scene;
+    MovieVec3 origin = {0.0f, 0.0f, 0.0f};
+    u32 id = shake_view(&vs, &scene);
+    MovieView *view = movie_view_system_view(&vs, id);
+    movie_environment_shake_init(&shake);
+    ASSERT_FLOAT_EQ(shake.radius, 30.0f, 0.0f);
+    ASSERT_FLOAT_EQ(shake.shake, 0.05f, 0.0f);
+    ASSERT_EQ(view->entity_id, 1u);
+    ASSERT_TRUE(movie_environment_shake_update(&shake, &vs, 1u, origin));
+    ASSERT_EQ(view->shake_count, 1u);
+    ASSERT_FLOAT_EQ(view->shakes[0].amount.x, 0.0f, 0.0f);
+    ASSERT_FLOAT_EQ(view->shakes[0].amount.y, 0.0f, 0.0f);
+    ASSERT_FLOAT_EQ(view->shakes[0].amount.z, 0.0f, 0.0f);
+    ASSERT_FLOAT_EQ(view->shakes[0].amount_vector.x, 0.025f, 1e-7f);
+    ASSERT_FLOAT_EQ(view->shakes[0].amount_vector.y, 0.0f, 0.0f);
+    ASSERT_FLOAT_EQ(view->shakes[0].amount_vector.z, 0.025f, 1e-7f);
+    ASSERT_FLOAT_EQ(view->shakes[0].fade_in, 0.0f, 0.0f);
+    ASSERT_FLOAT_EQ(view->shakes[0].fade_out, 0.1f, 0.0f);
+    ASSERT_FLOAT_EQ(view->shakes[0].sustain, 0.0f, 0.0f);
+    ASSERT_FLOAT_EQ(view->shakes[0].frequency, 0.0225f, 0.0f);
+    ASSERT_FLOAT_EQ(view->shakes[0].randomness, 1.5f, 0.0f);
+    ASSERT_EQ(view->shakes[0].id, 1);
+    ASSERT_TRUE(view->shakes[0].do_flip);
+    ASSERT_FALSE(view->shakes[0].ground_only);
+    ASSERT_TRUE(movie_environment_shake_update(&shake, &vs, 1u, origin));
+    ASSERT_EQ(view->shake_count, 1u);
+}
+
+TEST(environment_shake_uses_squared_distance_falloff_and_a_strict_boundary) {
+    MovieEnvironmentShake shake;
+    MovieViewSystem vs;
+    Scene scene;
+    MovieVec3 client = {15.0f, 0.0f, 0.0f};
+    u32 id = shake_view(&vs, &scene);
+    MovieView *view = movie_view_system_view(&vs, id);
+    movie_environment_shake_init(&shake);
+    shake.position.x = 5.0f;
+    shake.shake = 0.2f;
+    ASSERT_TRUE(movie_environment_shake_update(&shake, &vs, 1u, client));
+    ASSERT_FLOAT_EQ(view->shakes[0].amount_vector.x, 0.2f * (1.0f - 100.0f / 900.0f) * 0.5f, 1e-7f);
+    ASSERT_FLOAT_EQ(view->shakes[0].amount_vector.z, view->shakes[0].amount_vector.x, 0.0f);
+    client.x = 35.0f;
+    ASSERT_FALSE(movie_environment_shake_update(&shake, &vs, 1u, client));
+    client.x = 36.0f;
+    ASSERT_FALSE(movie_environment_shake_update(&shake, &vs, 1u, client));
+    shake.radius = 20.0f;
+    client.x = 5.0f + 10.0f;
+    movie_view_reset_shaking(&vs, id);
+    ASSERT_TRUE(movie_environment_shake_update(&shake, &vs, 1u, client));
+    ASSERT_FLOAT_EQ(view->shakes[0].amount_vector.x, 0.2f * 0.75f * 0.5f, 1e-7f);
+}
+
+TEST(environment_shake_requires_the_client_view_not_an_active_other_view) {
+    MovieEnvironmentShake shake;
+    MovieViewSystem vs;
+    Scene scene;
+    MovieVec3 origin = {0.0f, 0.0f, 0.0f};
+    movie_view_system_init(&vs);
+    scene_init(&scene);
+    u32 other = movie_view_system_create_view(&vs, 8u);
+    movie_view_system_set_active_view(&vs, other);
+    movie_environment_shake_init(&shake);
+    ASSERT_FALSE(movie_environment_shake_update(&shake, &vs, 1u, origin));
+    ASSERT_EQ(movie_view_system_view(&vs, other)->shake_count, 0u);
+    u32 client = movie_view_system_create_view(&vs, 1u);
+    ASSERT_TRUE(movie_environment_shake_update(&shake, &vs, 1u, origin));
+    ASSERT_EQ(movie_view_system_view(&vs, client)->shake_count, 1u);
+    ASSERT_EQ(movie_view_system_view(&vs, other)->shake_count, 0u);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(params_start_like_the_reference_constructor);
     RUN_TEST(blend_from_starts_at_the_old_view_and_closes_the_gap);
@@ -972,4 +1046,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(view_shake_node_trigger_sets_the_player_view_shake);
     RUN_TEST(view_shake_node_needs_the_local_player_and_the_active_view);
     RUN_TEST(view_shake_ex_node_sustains_stops_and_uses_presets);
+    RUN_TEST(environment_shake_defaults_and_zero_distance_match_the_reference);
+    RUN_TEST(environment_shake_uses_squared_distance_falloff_and_a_strict_boundary);
+    RUN_TEST(environment_shake_requires_the_client_view_not_an_active_other_view);
 TEST_MAIN_END()
