@@ -133,6 +133,30 @@ TEST(sub_materials_and_lookups) {
     ASSERT_EQ(m.finds, 0u);
 }
 
+/* A sub-material number outside 1..INT32_MAX picks no sub-material: it
+ * neither wraps onto a small index nor overflows when made 0-based. */
+TEST(sub_material_numbers_out_of_range_set_nothing) {
+    static MovieMaterialNode node;
+    Materials m;
+    MovieMaterialTrack *t;
+    static const char *const names[] = {"Rock.[4294967298]", "Rock.[-2147483648]",
+                                        "Rock.[99999999999999999999]"};
+    for (u32 i = 0u; i < sizeof(names) / sizeof(names[0]); ++i) {
+        start(&node, &m, names[i]);
+        m.sub_count = 0x7fffffff;
+        t = add(&node, MOVIE_MATERIAL_OPACITY);
+        ASSERT_TRUE(movie_float_track_set_value(&t->tracks[0], 0.0f, 0.5f, true));
+        movie_material_node_animate(&node, 0.0f);
+        ASSERT_EQ(m.finds, 0u);
+    }
+    start(&node, &m, "Rock.[2147483647]");
+    m.sub_count = 0x7fffffff;
+    t = add(&node, MOVIE_MATERIAL_OPACITY);
+    ASSERT_TRUE(movie_float_track_set_value(&t->tracks[0], 0.0f, 0.5f, true));
+    movie_material_node_animate(&node, 0.0f);
+    ASSERT_STR_EQ(m.log, "find Rock 2147483646;Rock/2147483646 p101[0]=0.5;");
+}
+
 /* Parameters the node does not support are refused, and so is a track
  * past the node's capacity; shader parameters go from 200 to 208. */
 TEST(supported_parameters) {
@@ -176,6 +200,7 @@ TEST(track_mask_separates_float_and_color_tracks) {
 TEST_MAIN_BEGIN()
     RUN_TEST(the_tracks_write_the_material_parameters);
     RUN_TEST(sub_materials_and_lookups);
+    RUN_TEST(sub_material_numbers_out_of_range_set_nothing);
     RUN_TEST(supported_parameters);
     RUN_TEST(track_mask_separates_float_and_color_tracks);
 TEST_MAIN_END()

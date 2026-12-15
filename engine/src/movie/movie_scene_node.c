@@ -164,9 +164,13 @@ static void apply_scene_sound(MovieSceneNode *node, MovieTrack *track, MovieScen
             if (node->sound_hooks.create &&
                 node->sound_hooks.create(node->sound_hooks.user, &key, &sound, &length, &event)) {
                 if (key.u.sound.voice && node->sound_hooks.dialog_key) {
-                    snprintf(key.u.sound.filename, sizeof(key.u.sound.filename), "%s",
-                             node->sound_hooks.dialog_key(node->sound_hooks.user,
-                                                          key.u.sound.filename));
+                    const char *dialog =
+                        node->sound_hooks.dialog_key(node->sound_hooks.user, key.u.sound.filename);
+                    if (dialog) {
+                        char name[sizeof(key.u.sound.filename)];
+                        snprintf(name, sizeof(name), "%s", dialog);
+                        memcpy(key.u.sound.filename, name, sizeof(name));
+                    }
                 }
                 info->sound = sound;
                 info->length_ms = length;

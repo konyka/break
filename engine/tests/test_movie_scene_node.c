@@ -659,6 +659,44 @@ TEST(scene_sound_keys_create_seek_play_and_stop) {
     ASSERT_EQ(movie_scene_node_add_sound_track(&node), -1);
 }
 
+static const char *scene_no_dialog_key(void *u, const char *filename) {
+    (void)u;
+    (void)filename;
+    return NULL;
+}
+
+static const char *scene_same_dialog_key(void *u, const char *filename) {
+    (void)u;
+    return filename;
+}
+
+/* A dialog key hook with no key (NULL) or the name itself keeps the
+ * original filename. */
+TEST(scene_sound_dialog_key_without_a_key_keeps_the_name) {
+    static MovieSceneNode node;
+    Host h;
+    MovieCameraParams cam;
+    MovieKey key;
+    node_start(&node, &h, &cam);
+    node.sound_hooks.user = &h;
+    node.sound_hooks.dialog_key = scene_no_dialog_key;
+    node.sound_hooks.create = scene_sound_create;
+    node.sound_hooks.stop = scene_sound_stop;
+    node.sound_hooks.play = scene_sound_play;
+    ASSERT_EQ(movie_scene_node_add_sound_track(&node), 0);
+    memset(&key, 0, sizeof(key));
+    key.u.sound.voice = true;
+    snprintf(key.u.sound.filename, sizeof(key.u.sound.filename), "a.wav");
+    ASSERT_EQ(movie_track_add_key(&node.sounds[0], &key), 0);
+    movie_scene_node_animate(&node, 0.0f, false, false);
+    ASSERT_STR_EQ(movie_track_key(&node.sounds[0], 0)->u.sound.filename, "a.wav");
+    ASSERT_STR_EQ(node.sounds_state[0].last_filename, "a.wav");
+    movie_scene_node_reset(&node);
+    node.sound_hooks.dialog_key = scene_same_dialog_key;
+    movie_scene_node_animate(&node, 0.0f, false, false);
+    ASSERT_STR_EQ(movie_track_key(&node.sounds[0], 0)->u.sound.filename, "a.wav");
+}
+
 static bool sub_range(void *u, const char *name, f32 *out_start, f32 *out_end) {
     const i32 i = sub_index(name);
     if (i < 0) return false;
@@ -762,6 +800,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(time_warp_clamps_and_resets);
     RUN_TEST(capture_track_starts_ends_and_resets);
     RUN_TEST(scene_sound_keys_create_seek_play_and_stop);
+    RUN_TEST(scene_sound_dialog_key_without_a_key_keeps_the_name);
     RUN_TEST(sequence_track_previews_subsequence_in_the_editor);
     RUN_TEST(track_mask_filters_director_tracks);
 TEST_MAIN_END()

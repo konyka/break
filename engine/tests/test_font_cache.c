@@ -124,8 +124,72 @@ TEST(the_cache_feeds_layout_and_quads) {
     ASSERT_FLOAT_EQ(q[0].u0, cache.slots[1].u - 1.0f / 64.0f, 1e-7);
 }
 
+/* A glyph that fails to render leaves its slot free and unfindable, so
+ * later lookups do not report a glyph that was never blitted; the free-slot
+ * marker codepoint is never a hit and is skipped. */
+TEST(a_failed_glyph_does_not_keep_its_slot) {
+    static u8 texture[64 * 32];
+    static FontCache cache;
+    Raster r = {{0}, 0u, 'X'};
+    FontGlyphSlot slot;
+    u32 text[3] = {FONT_CACHE_NO_CHAR, 'a', 0u};
+    ASSERT_TRUE(font_cache_init(&cache, texture, 64u, 32u, 4u, 2u, raster, &r));
+    ASSERT_FALSE(font_cache_slot(&cache, FONT_CACHE_NO_CHAR, &slot));
+    ASSERT_EQ(font_cache_char_width(&cache, FONT_CACHE_NO_CHAR), 0);
+    ASSERT_EQ(precache(&cache, "X", NULL), 0);
+    ASSERT_FALSE(font_cache_slot(&cache, 'X', &slot));
+    ASSERT_EQ(font_cache_char_width(&cache, 'X'), 0);
+    ASSERT_EQ(cache.slots[1].usage, 0u);
+    ASSERT_EQ(r.calls, 1u);
+    ASSERT_EQ(precache(&cache, "X", NULL), 0);
+    ASSERT_EQ(r.calls, 2u);
+    ASSERT_EQ(font_cache_precache(&cache, text, NULL), 1);
+    ASSERT_EQ(cache.slots[1].codepoint, 'a');
+    ASSERT_EQ(cache.slots[2].codepoint, FONT_CACHE_NO_CHAR);
+}
+
+/* The 16-bit usage stamp never reaches the gradient's 0xffff or the free 0:
+ * the stamps are shifted down first, keeping their order, so the least
+ * recently used glyph is still the one replaced and the gradient stays. */
+TEST(the_usage_stamp_wraps_without_losing_order) {
+    static u8 texture[64 * 32];
+    static FontCache cache;
+    Raster r = {{0}, 0u, 'X'};
+    ASSERT_TRUE(font_cache_init(&cache, texture, 64u, 32u, 4u, 2u, raster, &r));
+    ASSERT_EQ(precache(&cache, "abcdefg", NULL), 1);
+    cache.usage_stamp = 0xfff0u;
+    ASSERT_EQ(precache(&cache, "bcdefg", NULL), 2);
+    for (u32 i = 0u; i < 0x0eu; ++i) ASSERT_EQ(precache(&cache, "a", NULL), 2);
+    ASSERT_EQ(cache.usage_stamp, 0xffffu);
+    ASSERT_EQ(precache(&cache, "a", NULL), 2);
+    ASSERT_NEQ(cache.slots[1].usage, FONT_CACHE_NOT_REUSABLE);
+    ASSERT_EQ(precache(&cache, "h", NULL), 1);
+    ASSERT_NEQ(cache.slots[2].usage, 0u);
+    ASSERT_EQ(precache(&cache, "i", NULL), 1);
+    ASSERT_EQ(cache.slots[0].usage, FONT_CACHE_NOT_REUSABLE);
+    ASSERT_EQ(cache.slots[1].codepoint, 'a');
+    ASSERT_EQ(cache.slots[2].codepoint, 'h');
+    ASSERT_EQ(cache.slots[3].codepoint, 'i');
+}
+
+/* The smallest cells (3 px) give a 1 px gradient, row 0 = 0, without
+ * dividing by h - 1 = 0. */
+TEST(the_smallest_cells_make_a_one_pixel_gradient) {
+    static u8 texture[12 * 6];
+    static FontCache cache;
+    Raster r = {{0}, 0u, 'X'};
+    memset(texture, 0xab, sizeof(texture));
+    ASSERT_TRUE(font_cache_init(&cache, texture, 12u, 6u, 4u, 2u, raster, &r));
+    ASSERT_EQ(cache.slots[0].width, 1u);
+    ASSERT_EQ(cache.slots[0].height, 1u);
+    ASSERT_EQ(texture[0], 0u);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(slots_and_the_gradient_follow_the_reference);
     RUN_TEST(precache_fills_and_replaces_least_recently_used);
     RUN_TEST(the_cache_feeds_layout_and_quads);
+    RUN_TEST(a_failed_glyph_does_not_keep_its_slot);
+    RUN_TEST(the_usage_stamp_wraps_without_losing_order);
+    RUN_TEST(the_smallest_cells_make_a_one_pixel_gradient);
 TEST_MAIN_END()

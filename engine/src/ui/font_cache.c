@@ -51,13 +51,15 @@ bool font_cache_init(FontCache *cache, u8 *texture, u32 width, u32 height, u32 c
     gradient->usage = FONT_CACHE_NOT_REUSABLE;
     for (u32 y = 0u; y < gradient->height; ++y) {
         for (u32 x = 0u; x < gradient->width; ++x) {
-            texture[x + y * width] = (u8)(y * 255u / (gradient->height - 1u));
+            texture[x + y * width] =
+                gradient->height > 1u ? (u8)(y * 255u / (gradient->height - 1u)) : 0u;
         }
     }
     return true;
 }
 
 static FontCacheSlot *find(FontCache *cache, u32 codepoint) {
+    if (codepoint == FONT_CACHE_NO_CHAR) return NULL;
     for (u32 i = 0u; i < cache->slot_count; ++i) {
         if (cache->slots[i].codepoint == codepoint) return &cache->slots[i];
     }
@@ -89,9 +91,10 @@ static bool update(FontCache *cache, FontCacheSlot *slot, u16 usage, u32 codepoi
     slot->usage = usage;
     slot->codepoint = codepoint;
     memset(&glyph, 0, sizeof(glyph));
-    if (!cache->raster || !cache->raster(cache->user, codepoint, &glyph)) return false;
-    if (glyph.width < 0 || glyph.height < 0 || (u32)glyph.width > cache->cell_width ||
+    if (!cache->raster || !cache->raster(cache->user, codepoint, &glyph) || glyph.width < 0 ||
+        glyph.height < 0 || (u32)glyph.width > cache->cell_width ||
         (u32)glyph.height > cache->cell_height) {
+        slot_reset(slot);
         return false;
     }
     slot->width = (u8)glyph.width;
@@ -114,9 +117,19 @@ i32 font_cache_precache(FontCache *cache, const u32 *text, u32 *out_updated) {
     u32 updated = 0u;
     if (out_updated) *out_updated = 0u;
     if (!cache || !text) return 0;
+    if (cache->usage_stamp == 0u || cache->usage_stamp == FONT_CACHE_NOT_REUSABLE) {
+        for (u32 i = 0u; i < cache->slot_count; ++i) {
+            FontCacheSlot *slot = &cache->slots[i];
+            if (slot->usage == 0u || slot->usage == FONT_CACHE_NOT_REUSABLE) continue;
+            slot->usage = slot->usage > 0x8000u ? (u16)(slot->usage - 0x7fffu) : 1u;
+        }
+        cache->usage_stamp = 0x8000u;
+    }
     usage = cache->usage_stamp++;
     for (const u32 *c = text; *c; ++c) {
-        FontCacheSlot *slot = find(cache, *c);
+        FontCacheSlot *slot;
+        if (*c == FONT_CACHE_NO_CHAR) continue;
+        slot = find(cache, *c);
         if (!slot) {
             slot = lru(cache);
             if (!slot) return 0;

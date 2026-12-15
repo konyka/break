@@ -1140,7 +1140,74 @@ TEST(zero_dt_at_the_same_frame_start_does_not_animate_twice) {
     core_app_movie_destroy(movie);
 }
 
+/* A library without a sequence has nothing to play: it is refused at
+ * load, not handed to play, stop or update. */
+TEST(an_empty_sequence_library_is_refused) {
+    static const char text[] = "<L><SequenceData></SequenceData></L>";
+    CoreAppMovie *movie = NULL;
+    char error[96];
+    ASSERT_EQ(core_app_movie_create(text, strlen(text), &movie, error, sizeof(error)),
+              BREAK_RUNTIME_INVALID);
+    ASSERT_TRUE(movie == NULL);
+    ASSERT_STR_EQ(error, "no sequence");
+}
+
+/* "main" (CUT_SCENE | NO_AI) plays "a" (CUT_SCENE | NO_TRIGGERS) at 0
+ * and keeps it playing past its own end with a donotstop key for "b";
+ * main's stop then stops b only, so a keeps main as its parent. a's
+ * director plays main again at 2: main and a are each other's parent, and
+ * the merged flags stay finite (each sequence's bits once). */
+TEST(a_parent_cycle_keeps_the_cut_scene_flags_finite) {
+    static const char text[] =
+        "<L><SequenceData>"
+        "<Sequence Name=\"main\" Flags=\"136\" EndTime=\"1\"><Nodes>"
+        "<Node Id=\"1\" Type=\"2\" Name=\"D\"><Track ParamId=\"13\" Type=\"18\">"
+        "<Key time=\"0\" node=\"a\"/><Key time=\"0.5\" node=\"b\" donotstop=\"1\"/>"
+        "</Track></Node></Nodes></Sequence>"
+        "<Sequence Name=\"a\" Flags=\"4104\" EndTime=\"10\"><Nodes>"
+        "<Node Id=\"1\" Type=\"2\" Name=\"E\"><Track ParamId=\"13\" Type=\"18\">"
+        "<Key time=\"0\" node=\"\"/><Key time=\"2\" node=\"main\"/></Track></Node>"
+        "</Nodes></Sequence>"
+        "<Sequence Name=\"b\" EndTime=\"10\"/>"
+        "</SequenceData></L>";
+    CoreAppMovie *movie = load(text);
+    CoreAppMovieStats stats;
+    ASSERT_NOT_NULL(movie);
+    ASSERT_EQ(core_app_movie_play(movie), BREAK_RUNTIME_OK);
+    ASSERT_EQ(flags_at(movie, 2u), MOVIE_SEQUENCE_NO_AI | MOVIE_SEQUENCE_NO_TRIGGERS);
+    ASSERT_EQ(flags_at(movie, 4u), MOVIE_SEQUENCE_NO_TRIGGERS);
+    core_app_movie_stats(movie, &stats);
+    ASSERT_FALSE(stats.playing);
+    ASSERT_EQ(flags_at(movie, 6u), MOVIE_SEQUENCE_NO_AI | MOVIE_SEQUENCE_NO_TRIGGERS);
+    core_app_movie_stats(movie, &stats);
+    ASSERT_TRUE(stats.playing);
+    ASSERT_EQ(core_app_movie_stop(movie), BREAK_RUNTIME_OK);
+    core_app_movie_destroy(movie);
+}
+
+/* An infinite step is refused like a negative one and leaves the clock
+ * where it was: the next frame still animates. */
+TEST(a_non_finite_step_is_refused) {
+    CoreAppMovie *movie = load(kMovie);
+    CoreAppMovieStats stats;
+    Vec3 pos[3];
+    bool moved[3];
+    ASSERT_NOT_NULL(movie);
+    ASSERT_EQ(core_app_movie_play(movie), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_movie_update(movie, INFINITY, pos, moved), BREAK_RUNTIME_INVALID);
+    ASSERT_EQ(core_app_movie_update(movie, NAN, pos, moved), BREAK_RUNTIME_INVALID);
+    ASSERT_EQ(core_app_movie_update(movie, -1.0f, pos, moved), BREAK_RUNTIME_INVALID);
+    core_app_movie_stats(movie, &stats);
+    ASSERT_EQ(stats.frames, 0u);
+    ASSERT_EQ(core_app_movie_update(movie, 0.5f, pos, moved), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(moved[CORE_APP_MOVIE_ACTOR_USER]);
+    core_app_movie_destroy(movie);
+}
+
 TEST_MAIN_BEGIN()
+    RUN_TEST(an_empty_sequence_library_is_refused);
+    RUN_TEST(a_parent_cycle_keeps_the_cut_scene_flags_finite);
+    RUN_TEST(a_non_finite_step_is_refused);
     RUN_TEST(the_movie_drives_the_named_actors_and_its_camera);
     RUN_TEST(the_camera_is_dropped_when_the_sequence_ends);
     RUN_TEST(malformed_and_unported_content_is_refused);

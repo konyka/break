@@ -43,8 +43,9 @@ MovieMaterialTrack *movie_material_node_add_track(MovieMaterialNode *node, i32 p
 }
 
 /* The material name and sub-material index from the node name: "Name" is
- * (Name, -1); "Name.[n]" is (Name, n - 1) where n is atoi of the rest.
- * false when the reference returns without a material. */
+ * (Name, -1); "Name.[n]" is (Name, n - 1) where n is the decimal number
+ * the rest starts with. false when the reference returns without a
+ * material, or when n does not fit an i32. */
 static bool material_of(const MovieMaterialNode *node, char *material, i32 *sub) {
     const char *bracket = strstr(node->name, ".[");
     if (!bracket) {
@@ -58,10 +59,14 @@ static bool material_of(const MovieMaterialNode *node, char *material, i32 *sub)
         memcpy(material, node->name, length);
         material[length] = '\0';
     }
-    /* an empty index is atoi("") - 1 = -1 too, so the bound covers it
+    /* an empty index parses as 0 like atoi(""), so the bound covers it
      * (the reference checks it first) */
-    *sub = atoi(bracket + 2) - 1;
-    return *sub >= 0;
+    {
+        const long long n = strtoll(bracket + 2, NULL, 10);
+        if (n < 1 || n > INT32_MAX) return false;
+        *sub = (i32)(n - 1);
+    }
+    return true;
 }
 
 void movie_material_node_animate(MovieMaterialNode *node, f32 time) {

@@ -43,8 +43,10 @@ u32 font_draw_string(const FontDrawState *state, f32 base_x, f32 base_y, const u
     u32 alpha_blend;
     u8 pass_colour[2][4];
     f32 shift;
-    if (!state || !state->layout || !state->effect || !text || state->effect->pass_count == 0u ||
-        state->texture_width == 0u || state->texture_height == 0u) {
+    if (!state || !state->layout || !state->effect || !text || (!out && capacity != 0u) ||
+        state->effect->pass_count == 0u ||
+        state->effect->pass_count > FONT_LAYOUT_MAX_PASSES || state->texture_width == 0u ||
+        state->texture_height == 0u) {
         return 0u;
     }
     layout = state->layout;

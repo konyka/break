@@ -50,7 +50,9 @@ typedef struct FontCache {
 bool font_cache_init(FontCache *cache, u8 *texture, u32 width, u32 height, u32 cells_x,
                      u32 cells_y, FontCacheRasterFn raster, void *user);
 /* PreCacheString: 1 when a slot was filled, 2 when every character was
- * already cached, 0 when no slot or glyph is available. */
+ * already cached, 0 when no slot or glyph is available (the slot of a glyph
+ * that fails is left free). FONT_CACHE_NO_CHAR is skipped. Before the stamp
+ * would reach 0 or 0xffff, the stamps are shifted down in order. */
 i32 font_cache_precache(FontCache *cache, const u32 *text, u32 *out_updated);
 /* A slot for FontDrawState.slot (user is the FontCache). */
 bool font_cache_slot(void *cache, u32 codepoint, FontGlyphSlot *out);

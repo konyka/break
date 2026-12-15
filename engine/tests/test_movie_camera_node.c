@@ -132,6 +132,21 @@ TEST(noise_matches_the_reference_tables) {
     ASSERT_FLOAT_EQ(movie_noise_1d(&noise, 16.0f), 0.0f, 0.0);
 }
 
+/* From 2^23 up every float is a whole number, where the noise is 0; larger
+ * or non-finite phases (a long shake, a huge frequency) give 0 instead of an
+ * out-of-range float to int conversion. */
+TEST(noise_is_zero_for_huge_and_non_finite_input) {
+    MovieNoise noise;
+    movie_noise_init(&noise, 5489u);
+    ASSERT_FLOAT_EQ(movie_noise_1d(&noise, 8388608.0f), 0.0f, 0.0);
+    ASSERT_FLOAT_EQ(movie_noise_1d(&noise, 1e10f), 0.0f, 0.0);
+    ASSERT_FLOAT_EQ(movie_noise_1d(&noise, -1e10f), 0.0f, 0.0);
+    ASSERT_FLOAT_EQ(movie_noise_1d(&noise, INFINITY), 0.0f, 0.0);
+    ASSERT_FLOAT_EQ(movie_noise_1d(&noise, NAN), 0.0f, 0.0);
+    ASSERT_TRUE(fabsf(movie_noise_1d(&noise, 8388607.5f)) <= 1.0f);
+    ASSERT_TRUE(fabsf(movie_noise_1d(&noise, -8388607.5f)) <= 1.0f);
+}
+
 static MovieNoise g_noise;
 
 typedef struct ShakeHost {
@@ -489,6 +504,32 @@ TEST(shake_param_setters_and_getters_match_the_reference) {
     ASSERT_FALSE(movie_camera_node_get_param_vec4(&cam, 0.0f, MOVIE_CAMERA_SHAKE_MULT, NULL));
 }
 
+/* A non-finite shake parameter is refused whole: the stored values and
+ * the phase flags stay. */
+TEST(shake_param_setters_refuse_non_finite_values) {
+    static MovieCameraNode cam;
+    MovieVec3 v3 = {2.0f, NAN, 4.0f};
+    MovieVec4 v4 = {1.0f, 2.0f, 3.0f, INFINITY};
+    movie_camera_node_init(&cam, "c", 5u, NULL, NULL);
+    cam.shake[0].reset_phase = false;
+    cam.shake[1].reset_phase = false;
+    ASSERT_FALSE(movie_camera_node_set_param_vec3(&cam, 0.0f, MOVIE_CAMERA_SHAKE_AMP_A, v3));
+    ASSERT_FALSE(movie_camera_node_set_param_vec3(&cam, 0.0f, MOVIE_CAMERA_SHAKE_FREQ_A, v3));
+    ASSERT_FLOAT_EQ(cam.shake[0].amplitude.x, 1.0f, 0.0);
+    ASSERT_FLOAT_EQ(cam.shake[0].amplitude.y, 1.0f, 0.0);
+    ASSERT_FLOAT_EQ(cam.shake[0].frequency.y, 1.0f, 0.0);
+    ASSERT_FALSE(cam.shake[0].reset_phase);
+    ASSERT_FALSE(movie_camera_node_set_param_vec4(&cam, 0.0f, MOVIE_CAMERA_SHAKE_MULT, v4));
+    ASSERT_FALSE(movie_camera_node_set_param_vec4(&cam, 0.0f, MOVIE_CAMERA_SHAKE_NOISE, v4));
+    ASSERT_FALSE(movie_camera_node_set_param_vec4(&cam, 0.0f, MOVIE_CAMERA_SHAKE_WORKING, v4));
+    ASSERT_FLOAT_EQ(cam.shake[0].amplitude_mult, 0.0f, 0.0);
+    ASSERT_FLOAT_EQ(cam.shake[1].frequency_mult, 0.0f, 0.0);
+    ASSERT_FLOAT_EQ(cam.shake[0].noise_amp_mult, 0.0f, 0.0);
+    ASSERT_FLOAT_EQ(cam.shake[0].time_offset, 0.0f, 0.0);
+    ASSERT_FALSE(cam.shake[0].reset_phase);
+    ASSERT_FALSE(cam.shake[1].reset_phase);
+}
+
 /* The camera shares the entity mask: FOV (4) leaves Shake (19) idle, while
  * Shake alone keeps the previous FOV and applies noise. */
 TEST(track_mask_separates_camera_fov_and_shake) {
@@ -519,6 +560,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(fov_track_defaults_to_the_node_fov);
     RUN_TEST(node_without_entity_is_not_the_movie_camera);
     RUN_TEST(noise_matches_the_reference_tables);
+    RUN_TEST(noise_is_zero_for_huge_and_non_finite_input);
     RUN_TEST(the_shake_track_adds_noise_to_the_entity_angles);
     RUN_TEST(the_shake_builds_on_the_entity_rotation);
     RUN_TEST(two_shakes_with_noise_and_a_time_offset);
@@ -528,5 +570,6 @@ TEST_MAIN_BEGIN()
     RUN_TEST(the_dof_track_drives_the_post_effect_while_it_is_the_camera);
     RUN_TEST(the_focus_track_picks_the_focus_entity);
     RUN_TEST(shake_param_setters_and_getters_match_the_reference);
+    RUN_TEST(shake_param_setters_refuse_non_finite_values);
     RUN_TEST(track_mask_separates_camera_fov_and_shake);
 TEST_MAIN_END()

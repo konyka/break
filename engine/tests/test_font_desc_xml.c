@@ -100,7 +100,43 @@ TEST(defaults_quirks_and_limits) {
     ASSERT_EQ(font_desc_load_xml(NULL, &desc), FONT_DESC_INVALID);
 }
 
+/* Passes of an effect past the effect capacity are dropped instead of
+ * joining the last loaded effect; out-of-range numbers clamp. */
+TEST(overflowing_effects_and_numbers_stay_contained) {
+    static FontDesc desc;
+    static char text[4096];
+    BreakXmlDocument *doc;
+    usize n = 0u;
+    n += (usize)snprintf(text + n, sizeof(text) - n, "<f>");
+    for (u32 i = 1u; i < FONT_DESC_MAX_EFFECTS; ++i) {
+        n += (usize)snprintf(text + n, sizeof(text) - n, "<effect name=\"e%u\"><pass/></effect>",
+                             (unsigned)i);
+    }
+    n += (usize)snprintf(text + n, sizeof(text) - n,
+                         "<effect name=\"extra\"><pass><color r=\"0\"/></pass></effect>"
+                         "<font w=\"1e30\" h=\"-1e30\" smooth_amount=\"nan\"/>"
+                         "<effect name=\"default\"><pass><color r=\"3\" g=\"-2\" b=\"nan\"/>"
+                         "<pos x=\"99999999999\" y=\"-99999999999\"/></pass></effect></f>");
+    ASSERT_TRUE(n < sizeof(text));
+    doc = parse(text);
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(font_desc_load_xml(doc, &desc), FONT_DESC_OVERLOAD);
+    ASSERT_EQ(desc.effect_count, FONT_DESC_MAX_EFFECTS);
+    ASSERT_EQ(desc.effects[FONT_DESC_MAX_EFFECTS - 1u].pass_count, 1u);
+    ASSERT_EQ(desc.effects[FONT_DESC_MAX_EFFECTS - 1u].passes[0].r, 255u);
+    ASSERT_EQ(desc.texture_width, 2147483647);
+    ASSERT_EQ(desc.texture_height, -2147483647 - 1);
+    ASSERT_EQ(desc.smooth_amount, 0);
+    ASSERT_EQ(desc.effects[0].passes[0].r, 255u);
+    ASSERT_EQ(desc.effects[0].passes[0].g, 0u);
+    ASSERT_EQ(desc.effects[0].passes[0].b, 0u);
+    ASSERT_FLOAT_EQ(desc.effects[0].passes[0].offset.x, 2147483647.0f, 0.0);
+    ASSERT_FLOAT_EQ(desc.effects[0].passes[0].offset.y, -2147483648.0f, 0.0);
+    break_xml_destroy(doc);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(a_reference_description_loads);
     RUN_TEST(defaults_quirks_and_limits);
+    RUN_TEST(overflowing_effects_and_numbers_stay_contained);
 TEST_MAIN_END()

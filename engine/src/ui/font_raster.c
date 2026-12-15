@@ -27,6 +27,12 @@ static u8 to_u8(f32 v) {
     return (u8)(v + 0.5f);
 }
 
+static i32 clamp_index(f32 v, u32 limit) {
+    if (!(v > 0.0f)) return 0;
+    if (v >= (f32)limit) return (i32)limit;
+    return (i32)v;
+}
+
 void font_raster_quads(FontImage *image, const u8 *texture, u32 texture_width,
                        u32 texture_height, const FontQuad *quads, u32 count) {
     if (!image || !image->rgba || !texture || !quads || texture_width == 0u ||
@@ -39,29 +45,23 @@ void font_raster_quads(FontImage *image, const u8 *texture, u32 texture_width,
         const f32 h = q->y1 - q->y0;
         i32 px0, py0, px1, py1;
         if (!(w > 0.0f) || !(h > 0.0f)) continue;
-        px0 = (i32)ceilf(q->x0 - 0.5f);
-        py0 = (i32)ceilf(q->y0 - 0.5f);
-        px1 = (i32)ceilf(q->x1 - 0.5f);
-        py1 = (i32)ceilf(q->y1 - 0.5f);
-        if (px0 < 0) px0 = 0;
-        if (py0 < 0) py0 = 0;
-        if (px1 > (i32)image->width) px1 = (i32)image->width;
-        if (py1 > (i32)image->height) py1 = (i32)image->height;
+        px0 = clamp_index(ceilf(q->x0 - 0.5f), image->width);
+        py0 = clamp_index(ceilf(q->y0 - 0.5f), image->height);
+        px1 = clamp_index(ceilf(q->x1 - 0.5f), image->width);
+        py1 = clamp_index(ceilf(q->y1 - 0.5f), image->height);
         for (i32 py = py0; py < py1; ++py) {
             for (i32 px = px0; px < px1; ++px) {
                 const f32 s = ((f32)px + 0.5f - q->x0) / w;
                 const f32 t = ((f32)py + 0.5f - q->y0) / h;
                 const f32 u = q->u0 + (q->u1 - q->u0) * s;
                 const f32 v = q->v0 + (q->v1 - q->v0) * t;
-                i32 tx = (i32)floorf(u * (f32)texture_width);
-                i32 ty = (i32)floorf(v * (f32)texture_height);
+                i32 tx = clamp_index(floorf(u * (f32)texture_width), texture_width);
+                i32 ty = clamp_index(floorf(v * (f32)texture_height), texture_height);
                 f32 coverage, src_a, fs, fd;
-                u8 *d = &image->rgba[((u32)py * image->width + (u32)px) * 4u];
-                if (tx < 0) tx = 0;
-                if (ty < 0) ty = 0;
+                u8 *d = &image->rgba[((usize)py * image->width + (usize)px) * 4u];
                 if (tx >= (i32)texture_width) tx = (i32)texture_width - 1;
                 if (ty >= (i32)texture_height) ty = (i32)texture_height - 1;
-                coverage = (f32)texture[(u32)ty * texture_width + (u32)tx] / 255.0f;
+                coverage = (f32)texture[(usize)ty * texture_width + (usize)tx] / 255.0f;
                 src_a = coverage * (f32)q->a / 255.0f;
                 fs = factor(q->blend_src, src_a, false);
                 fd = factor(q->blend_dst, src_a, true);

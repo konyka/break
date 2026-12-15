@@ -164,13 +164,12 @@ void movie_playback_update_at(MoviePlayback *playback, f32 dt, f64 frame_start_t
              * so the pass continues after this sequence wherever it now is,
              * or at the element that took its place when it was removed. */
             const u32 id = ps->sequence.id;
-            const u32 count_before = playback->playing_count;
             i32 now;
             animate(playback, id, &context);
             now = find_playing(playback, id);
             if (now >= 0) {
                 i = (u32)now;
-            } else if (playback->playing_count < count_before) {
+            } else {
                 i--;
             }
         }

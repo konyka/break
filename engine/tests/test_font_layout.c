@@ -127,9 +127,24 @@ TEST(wrap_breaks_at_spaces_or_overwrites_the_character) {
     ASSERT_FALSE(font_layout_wrap(NULL, 5.0f, text, small, 2u));
 }
 
+/* A pass count past the fixed offsets is refused rather than read. */
+TEST(pass_counts_past_the_capacity_are_refused) {
+    FontLayout f;
+    static FontDesc desc;
+    font_layout_init(&f, 800u, 600u, seven, NULL);
+    f.pass_count = FONT_LAYOUT_MAX_PASSES + 1u;
+    ASSERT_FLOAT_EQ(size_of(&f, "ab", true).x, 0.0f, 0.0);
+    font_layout_init(&f, 800u, 600u, seven, NULL);
+    font_desc_init(&desc);
+    desc.effects[0].pass_count = 1000u;
+    font_layout_use_effect(&f, &desc);
+    ASSERT_EQ(f.pass_count, 1u);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(proportional_sizes_follow_the_reference_advances);
     RUN_TEST(control_characters_and_colour_codes);
     RUN_TEST(fixed_width_screen_scale_and_passes);
     RUN_TEST(wrap_breaks_at_spaces_or_overwrites_the_character);
+    RUN_TEST(pass_counts_past_the_capacity_are_refused);
 TEST_MAIN_END()

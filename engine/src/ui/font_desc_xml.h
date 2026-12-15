@@ -16,5 +16,6 @@ typedef enum FontDescStatus {
 } FontDescStatus;
 
 /* Walks the document in order, as the reference stream parser reports it,
- * then SetEffect("default"). */
+ * then SetEffect("default"). The passes of an effect past the capacity are
+ * dropped; numbers clamp to their field's range (NaN is 0). */
 FontDescStatus font_desc_load_xml(const BreakXmlDocument *document, FontDesc *out);

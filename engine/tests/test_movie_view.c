@@ -95,6 +95,24 @@ TEST(blend_offset_never_overshoots) {
     ASSERT_FLOAT_EQ(p.blend_pos_offset.x, 0.0f, 0.0f);
 }
 
+/* The rotation offset is clamped the same way: dt 0.25 at speed 10 lands on
+ * the new rotation instead of slerping 2.5 times past it. */
+TEST(blend_rotation_offset_never_overshoots) {
+    MovieViewParams old, p;
+    movie_view_params_init(&old);
+    movie_view_params_init(&p);
+    movie_view_params_blend_from(&p, &old);
+    movie_view_params_save_last(&p);
+    p.rotation = z_rotation(90.0f);
+    movie_view_params_update_blending(&p, 0.25f);
+    movie_view_params_save_last(&p);
+    p.rotation = z_rotation(90.0f);
+    movie_view_params_update_blending(&p, 0.25f);
+    const f32 deg = 2.0f * atan2f(p.rotation.z, p.rotation.w) * 180.0f / 3.14159265f;
+    ASSERT_FLOAT_EQ(deg, 90.0f, 1e-3);
+    ASSERT_FLOAT_EQ(p.blend_rot_offset.w, 1.0f, 1e-6);
+}
+
 /* blend off: the offsets are zeroed and the view is where it was put. */
 TEST(blend_off_clears_the_offsets) {
     MovieViewParams old, p;
@@ -926,6 +944,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(params_start_like_the_reference_constructor);
     RUN_TEST(blend_from_starts_at_the_old_view_and_closes_the_gap);
     RUN_TEST(blend_offset_never_overshoots);
+    RUN_TEST(blend_rotation_offset_never_overshoots);
     RUN_TEST(blend_off_clears_the_offsets);
     RUN_TEST(default_camera_switch_is_a_cut_both_ways);
     RUN_TEST(blend_in_starts_the_sequence_camera_at_the_previous_view);

@@ -17,6 +17,7 @@ typedef struct FontImage {
 /* Blends every quad in order. The reference blend factors supported are
  * zero, one, src alpha and one minus src alpha for source and destination;
  * others leave the pixel. Pixel centres at +0.5; a pixel is covered when
- * its centre is inside [x0, x1) x [y0, y1). */
+ * its centre is inside [x0, x1) x [y0, y1). Coordinates of any size clamp
+ * to the image and the texture. */
 void font_raster_quads(FontImage *image, const u8 *texture, u32 texture_width,
                        u32 texture_height, const FontQuad *quads, u32 count);

@@ -224,6 +224,37 @@ TEST(entity_node_reads_its_starting_transform) {
     break_xml_destroy(doc);
 }
 
+/* atof and sscanf("%f") accept nan, inf and out-of-range values; a node
+ * attribute that reads as one of them is refused instead of reaching the
+ * entity, the view FOV or the shake noise. */
+TEST(non_finite_node_attributes_are_refused) {
+    static const char *const cases[][2] = {
+        {"<Sequence><Nodes><Node Type=\"1\" Pos=\"nan,0,0\"/></Nodes></Sequence>",
+         "node 0 transform not finite"},
+        {"<Sequence><Nodes><Node Type=\"1\"/><Node Type=\"1\" Rotate=\"1,inf,0,0\"/></Nodes>"
+         "</Sequence>",
+         "node 1 transform not finite"},
+        {"<Sequence><Nodes><Node Type=\"3\" Scale=\"1,1,1e999\"/></Nodes></Sequence>",
+         "node 0 transform not finite"},
+        {"<Sequence><Nodes><Node Type=\"3\" FOV=\"nan\"/></Nodes></Sequence>",
+         "node 0 camera attributes not finite"},
+        {"<Sequence><Nodes><Node Type=\"3\" DepthOfField=\"0,-inf,0\"/></Nodes></Sequence>",
+         "node 0 camera attributes not finite"},
+        {"<Sequence><Nodes><Node Type=\"3\" FrequencyB=\"0,1e999,0\"/></Nodes></Sequence>",
+         "node 0 camera attributes not finite"},
+        {"<Sequence><Nodes><Node Type=\"3\" TimeOffsetA=\"inf\"/></Nodes></Sequence>",
+         "node 0 camera attributes not finite"},
+    };
+    for (u32 i = 0u; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        BreakXmlDocument *doc = parse(cases[i][0]);
+        ASSERT_NOT_NULL(doc);
+        ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, NULL, &loaded),
+                  MOVIE_XML_INVALID);
+        ASSERT_STR_EQ(loaded.error, cases[i][1]);
+        break_xml_destroy(doc);
+    }
+}
+
 /* A camera node's Shake track (ParamId 27, Type 19: four sub-tracks,
  * amplitude A and B, frequency A and B multipliers) and the node's shake
  * attributes (CAnimCameraNode::Serialize). Sub-tracks without a default
@@ -1199,6 +1230,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(unported_and_malformed_input_is_reported);
     RUN_TEST(saved_custom_tangents_are_kept);
     RUN_TEST(entity_node_reads_its_starting_transform);
+    RUN_TEST(non_finite_node_attributes_are_refused);
     RUN_TEST(camera_shake_track_and_attributes_load);
     RUN_TEST(camera_dof_and_focus_tracks_load);
     RUN_TEST(director_sequence_track_loads);

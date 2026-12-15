@@ -49,6 +49,8 @@ typedef struct FontDrawState {
 } FontDrawState;
 
 /* RT_DrawStringW into out[0..capacity). Returns the quad count, or
- * capacity + 1 when they do not fit (out then holds the first capacity). */
+ * capacity + 1 when they do not fit (out then holds the first capacity).
+ * 0 for a NULL out with a non-zero capacity or an effect with no passes or
+ * more than FONT_LAYOUT_MAX_PASSES. */
 u32 font_draw_string(const FontDrawState *state, f32 base_x, f32 base_y, const u32 *text,
                      bool ascii_multiline, FontQuad *out, u32 capacity);

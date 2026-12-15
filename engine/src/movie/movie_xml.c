@@ -132,16 +132,23 @@ static void attr_quat(const Loader *l, u32 node, const char *name, MovieQuat *ou
     }
 }
 
-/* CAnimEntityNode::Serialize: the node's starting transform. */
-static void load_entity_transform(const Loader *l, u32 xn, MovieEntityNode *node) {
+static bool vec3_finite(MovieVec3 v) { return isfinite(v.x) && isfinite(v.y) && isfinite(v.z); }
+
+/* CAnimEntityNode::Serialize: the node's starting transform. False when a
+ * value read is not finite. */
+static bool load_entity_transform(const Loader *l, u32 xn, MovieEntityNode *node) {
     attr_vec3(l, xn, "Pos", &node->pos);
     attr_quat(l, xn, "Rotate", &node->rotate);
     attr_vec3(l, xn, "Scale", &node->scale);
+    return vec3_finite(node->pos) && vec3_finite(node->scale) && isfinite(node->rotate.w) &&
+           isfinite(node->rotate.x) && isfinite(node->rotate.y) && isfinite(node->rotate.z);
 }
 
 /* CAnimCameraNode::Serialize: FOV, the depth of field and the two shakes'
- * parameters; both phases are reset. */
-static void load_camera_shake(const Loader *l, u32 xn, MovieCameraNode *camera) {
+ * parameters; both phases are reset. False when a value read is not
+ * finite. */
+static bool load_camera_shake(const Loader *l, u32 xn, MovieCameraNode *camera) {
+    bool finite;
     static const char *const names[2][7] = {
         {"AmplitudeA", "AmplitudeAMult", "FrequencyA", "FrequencyAMult", "NoiseAAmpMult",
          "NoiseAFreqMult", "TimeOffsetA"},
@@ -150,6 +157,7 @@ static void load_camera_shake(const Loader *l, u32 xn, MovieCameraNode *camera) 
     };
     (void)attr_float(l, xn, "FOV", &camera->fov_degrees);
     attr_vec3(l, xn, "DepthOfField", &camera->dof_value);
+    finite = isfinite(camera->fov_degrees) && vec3_finite(camera->dof_value);
     for (u32 i = 0u; i < MOVIE_CAMERA_SHAKE_COUNT; ++i) {
         MovieCameraShake *s = &camera->shake[i];
         attr_vec3(l, xn, names[i][0], &s->amplitude);
@@ -160,7 +168,12 @@ static void load_camera_shake(const Loader *l, u32 xn, MovieCameraNode *camera) 
         (void)attr_float(l, xn, names[i][5], &s->noise_freq_mult);
         (void)attr_float(l, xn, names[i][6], &s->time_offset);
         s->reset_phase = true;
+        finite = finite && vec3_finite(s->amplitude) && isfinite(s->amplitude_mult) &&
+                 vec3_finite(s->frequency) && isfinite(s->frequency_mult) &&
+                 isfinite(s->noise_amp_mult) && isfinite(s->noise_freq_mult) &&
+                 isfinite(s->time_offset);
     }
+    return finite;
 }
 
 static void copy_string(char *dst, usize size, const char *src) {
@@ -573,15 +586,21 @@ static MovieXmlStatus load_node(Loader *l, u32 xn, u32 index, i32 type, const Mo
     out->kinds[index] = (MovieNodeKind)type;
     if (type == MOVIE_NODE_ENTITY) {
         movie_entity_node_init(&out->entities[index], hooks ? &hooks->entity : NULL);
-        load_entity_transform(l, xn, &out->entities[index]);
+        if (!load_entity_transform(l, xn, &out->entities[index])) {
+            return fail(l, MOVIE_XML_INVALID, "node %u transform not finite", index);
+        }
     } else if (type == MOVIE_NODE_CAMERA) {
         const u32 entity =
             hooks && hooks->entity_id ? hooks->entity_id(hooks->user, out->node_names[index]) : 0u;
         movie_camera_node_init(&out->cameras[index], out->node_names[index], entity,
                                hooks ? &hooks->camera_entity : NULL,
                                hooks ? hooks->camera_params : NULL);
-        load_entity_transform(l, xn, &out->cameras[index].entity);
-        load_camera_shake(l, xn, &out->cameras[index]);
+        if (!load_entity_transform(l, xn, &out->cameras[index].entity)) {
+            return fail(l, MOVIE_XML_INVALID, "node %u transform not finite", index);
+        }
+        if (!load_camera_shake(l, xn, &out->cameras[index])) {
+            return fail(l, MOVIE_XML_INVALID, "node %u camera attributes not finite", index);
+        }
     } else if (type == MOVIE_NODE_EVENT) {
         movie_event_node_init(&out->events[index]);
     } else if (type == MOVIE_NODE_GROUP) {

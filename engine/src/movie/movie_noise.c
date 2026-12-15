@@ -65,11 +65,13 @@ void movie_noise_init(MovieNoise *noise, u32 seed) {
 }
 
 f32 movie_noise_1d(const MovieNoise *noise, f32 x) {
-    i32 qx0 = (i32)floorf(x);
-    i32 qx1 = qx0 + 1;
-    const f32 tx0 = x - (f32)qx0;
-    const f32 tx1 = tx0 - 1.0f;
-    f32 v0, v1, wx;
+    i32 qx0, qx1;
+    f32 tx0, tx1, v0, v1, wx;
+    if (!(fabsf(x) < 8388608.0f)) return 0.0f;
+    qx0 = (i32)floorf(x);
+    qx1 = qx0 + 1;
+    tx0 = x - (f32)qx0;
+    tx1 = tx0 - 1.0f;
     qx0 &= (i32)(MOVIE_NOISE_TABLE_SIZE - 1u);
     qx1 &= (i32)(MOVIE_NOISE_TABLE_SIZE - 1u);
     v0 = noise->gx[qx0] * tx0;

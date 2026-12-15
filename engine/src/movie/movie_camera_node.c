@@ -219,7 +219,7 @@ void movie_camera_node_animate_focus(MovieCameraNode *node, f32 time, bool singl
 bool movie_camera_node_set_param_vec3(MovieCameraNode *node, f32 time, MovieCameraParam param,
                                       MovieVec3 value) {
     (void)time;
-    if (!node) return false;
+    if (!node || !isfinite(value.x) || !isfinite(value.y) || !isfinite(value.z)) return false;
     switch (param) {
     case MOVIE_CAMERA_SHAKE_AMP_A:
         node->shake[0].amplitude = value;
@@ -266,7 +266,10 @@ bool movie_camera_node_get_param_vec3(const MovieCameraNode *node, f32 time,
 bool movie_camera_node_set_param_vec4(MovieCameraNode *node, f32 time, MovieCameraParam param,
                                       MovieVec4 value) {
     (void)time;
-    if (!node) return false;
+    if (!node || !isfinite(value.x) || !isfinite(value.y) || !isfinite(value.z) ||
+        !isfinite(value.w)) {
+        return false;
+    }
     switch (param) {
     case MOVIE_CAMERA_SHAKE_MULT:
         node->shake[0].amplitude_mult = value.x;

@@ -117,8 +117,9 @@ typedef struct CoreAppMovieStats {
 } CoreAppMovieStats;
 
 /* Parses and loads the sequence library in bytes; INVALID on malformed or
- * unported content (the loader's error, "sequence N: ...", or "malformed
- * XML" is copied into error). */
+ * unported content or a library without a sequence (the loader's error,
+ * "sequence N: ...", "malformed XML" or "no sequence" is copied into
+ * error). */
 BreakRuntimeError core_app_movie_create(const void *bytes, usize size, CoreAppMovie **out,
                                         char *error, usize error_size);
 void core_app_movie_destroy(CoreAppMovie *movie);
@@ -129,7 +130,8 @@ void core_app_movie_destroy(CoreAppMovie *movie);
 BreakRuntimeError core_app_movie_play(CoreAppMovie *movie);
 BreakRuntimeError core_app_movie_stop(CoreAppMovie *movie);
 /* Update(dt). Actor positions the sequence sets are returned in
- * out_positions[actor] with out_moved[actor] true. */
+ * out_positions[actor] with out_moved[actor] true. INVALID for a NULL
+ * movie or a negative or non-finite dt. */
 BreakRuntimeError core_app_movie_update(CoreAppMovie *movie, f32 dt,
                                         Vec3 out_positions[3], bool out_moved[3]);
 void core_app_movie_view(const CoreAppMovie *movie, CoreAppMovieView *out);

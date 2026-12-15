@@ -167,6 +167,8 @@ Break 的做法：新模块 `engine/src/movie/movie_spline.{h,c}`，C11、固定
 
 补充：实体与相机节点的 `<Node>` 还按参考 `CAnimEntityNode::Serialize` 读取起始 `Pos`、`Rotate`（w,x,y,z）、`Scale`，缺失或解析失败时保留默认值。测试 `entity_node_reads_its_starting_transform`（`test_movie_xml` 4/4）。第一版测试用了对称四元数、零位置和恰好等于默认的值，三项变异（四元数分量顺序、相机节点不读、解析失败不保留）都没被抓到；改用非对称的值后三项判红。
 
+补充（2026-12-15 复查）：`atof` / `sscanf("%f")` 接受 `nan`、`inf` 与溢出值。节点的 `Pos`、`Rotate`、`Scale`，以及相机节点的 `FOV`、`DepthOfField` 和两组抖动属性，读出非有限值时整个序列判为 INVALID（`node N transform not finite` / `node N camera attributes not finite`），不再把 NaN 写给实体、视图 FOV 或噪声相位；参考不检查。`movie_noise_1d` 在 |x| ≥ 2^23 或 x 非有限时返回 0（此范围的 float 都是整数，噪声本来就是 0），避免 `(i32)floorf(x)` 越界转换的未定义行为。测试 `non_finite_node_attributes_are_refused`（`test_movie_xml`）、`noise_is_zero_for_huge_and_non_finite_input`（`test_movie_camera_node`），去掉检查后均判红。
+
 ## 13. 第十二步：core_app 过场模块（2026-12-14，未接入主循环）
 
 `engine/apps/core_app/core_app_movie.{h,c}`（新静态库 `core_app_movie`，与固定的 `core_app_runtime` 源列表分开，自带 `break_xml.c`，因为 `break_system` 只在有 `break_integrity` 时才构建）：从参考 XML 字节加载一个序列，由 `MoviePlayback` 播放；名为 `User`、`Chaser` 的实体节点给出这两个 Actor 的位置（只在变化时报告）；导演节点选中的相机节点给出视图（相机节点的位置、旋转与 FOV），供替换跟随相机。节点的实体 id 为序列内同名节点的序号 + 1（参考 `FindEntityByName`，这里只在本序列的节点里找）。序列结束时由导演节点的 Reset 清除电影相机，视图随之失效。
@@ -196,7 +198,7 @@ Break 的做法：新模块 `engine/src/movie/movie_spline.{h,c}`，C11、固定
 ## 15. 第十四步：视图系统的相机交接与混合（2026-12-14 交付，未接入 core_app）
 
 `engine/src/movie/movie_view.{h,c}` 移植参考视图系统里与序列相机有关的部分：
-- `SViewParams` 的混合（`IViewSystem.h`）：构造默认值（blend 开，位置速度 5，旋转速度 10）、`BlendFrom`、`SaveLast`、`UpdateBlending`。视图 id 变化后的第一帧，偏移取“旧位置 − 新位置”和 `!新旋转 * 旧旋转`，视图停在旧处；之后每帧位置偏移减去 `min(1, 速度 × dt)` 的比例，旋转偏移向单位四元数 slerp `dt × 旋转速度`。
+- `SViewParams` 的混合（`IViewSystem.h`）：构造默认值（blend 开，位置速度 5，旋转速度 10）、`BlendFrom`、`SaveLast`、`UpdateBlending`。视图 id 变化后的第一帧，偏移取“旧位置 − 新位置”和 `!新旋转 * 旧旋转`，视图停在旧处；之后每帧位置偏移减去 `min(1, 速度 × dt)` 的比例，旋转偏移向单位四元数 slerp `min(1, dt × 旋转速度)`（与位置一样钳制，长帧不越过新旋转）。
 - `CView::Update`（`View.cpp:48`）：只更新活动视图，顺序为 SaveLast、取链接实体的位置和旋转、UpdateBlending；实体不存在时解除链接。`CViewSystem::Update` 把 `justActivated` 交给相机一帧后清掉。
 - `CViewSystem::SetActiveCamera`（`ViewSystem.cpp:360`）：相机实体非 0 时取或建该实体的视图，填入 FOV；第一次从自有视图切走时记下 `m_preSequenceViewId`，两个混入速度都大于 0 才从原视图混入。实体为 0 时交还给记下的视图：`PerformBlendOut` 为真时新视图从序列相机混出，否则直接切换并把序列相机的参数复制给它（参考的写法）。之后清除记录。
 - `BeginCutScene` / `EndCutScene` 的计数，`GetActiveViewId` 在过场期间优先返回过场相机视图，`ClearCutsceneViews`（`ViewSystem.cpp:667`）交还视图并删除过场期间创建的视图，`SetBlendParams`（PlaySequence 流节点的 BlendPosSpeed / BlendRotSpeed / PerformBlendOut 端口，默认 0、0、false）。
@@ -331,7 +333,7 @@ core_app 接入见第二十五步。
 
 ## 25. 第二十四步：在 Animate 中播放与停止序列（2026-12-15 交付）
 
-导演节点的 Sequence 轨道在 `Animate` 里调用 `PlaySequence` / `StopSequence`，所以 `CMovieSystem::Update`（`Movie.cpp:672`）的遍历会在回调里被修改。参考的播放列表是 `std::list`：新序列 `push_back` 到末尾，迭代器在后续继续走到它，所以子序列在同一次 Update 里就被推进；停止的是别的序列时只删掉那个元素，当前迭代器不受影响，删掉排在后面的序列则这一轮不再推进它；序列在自己的 `Animate` 里停止自己时参考是未定义行为（删除了正在迭代的元素）。Break 的播放列表是连续数组，原先删除前面的元素会让后一个序列被跳过、停止自己会跳过下一个。`movie_playback_update` 改为在每次 `Animate` 后按 id 重新定位当前序列：仍在播放时从它新的位置继续，被移除时从顶替它的元素继续；停止自己定义为“移除后继续推进下一个”。
+导演节点的 Sequence 轨道在 `Animate` 里调用 `PlaySequence` / `StopSequence`，所以 `CMovieSystem::Update`（`Movie.cpp:672`）的遍历会在回调里被修改。参考的播放列表是 `std::list`：新序列 `push_back` 到末尾，迭代器在后续继续走到它，所以子序列在同一次 Update 里就被推进；停止的是别的序列时只删掉那个元素，当前迭代器不受影响，删掉排在后面的序列则这一轮不再推进它；序列在自己的 `Animate` 里停止自己时参考是未定义行为（删除了正在迭代的元素）。Break 的播放列表是连续数组，原先删除前面的元素会让后一个序列被跳过、停止自己会跳过下一个。`movie_playback_update` 改为在每次 `Animate` 后按 id 重新定位当前序列：仍在播放时从它新的位置继续，被移除时从顶替它的元素继续；停止自己定义为“移除后继续推进下一个”，即使同一次 `Animate` 又播放了别的序列、列表长度不变也是如此。
 
 测试 `test_movie_playback` 新增 3 项，共 10/10（修改前两项失败：删除前面的序列后第三个序列未被推进，停止自己后下一个未被推进）：在 Animate 中播放的序列同一次 Update 里被推进；停止前面的序列不跳过下一个，停止后面的序列这一轮不再推进它；停止自己后下一个仍被推进。变异 2 项（不按新位置定位、移除后不回退下标）判红。ASan+UBSan 10/10。
 
@@ -348,13 +350,15 @@ core_app 接入见第二十五步。
 
 变异 15 项中 14 项判红（不合并父序列、局部标志不减父序列、不传父序列、非 tracked、不停止、把非过场序列也当过场、上报未被动画的序列、实体 id 不含序列位置、重新播放不重置上报、播放列表长度、子序列长度、`Activate` 不设时长、序列不调用节点 `Activate`）；其中“非 tracked”“重新播放不重置上报”“子序列长度”首轮未被抓到，补了相应用例后判红，“判断是否播放总为真”在补了被别处停止的用例后判红。“结束后不清除父序列”存活：参考每次 `PlaySequence` 都会重新设置父序列，所以残留的父序列在下一次 START 前不会被读到，是等价变异。ASan+UBSan 下 `test_core_app_movie` 20/20、`test_core_app_runtime` 116/116 及相关 movie 测试全部通过；GPU 用例 `test_core_app_movie_gpu_*` 仍通过。
 
+补充（2026-12-15 复查）：父序列链可以成环。主序列停止时只停止导演上一个键的子序列，带 `donotstop` 的键会让更早的子序列继续播放并保留父序列；该子序列的导演再次播放主序列时，两者互为父序列，原先递归的 `GetCutSceneFlags` 会无限递归、栈溢出。现在沿父序列链迭代，每个序列只计一次，成环时到已访问的序列为止。另外 `<SequenceData>` 为空的库在加载时判为 INVALID（`no sequence`），否则 play/stop/update 会对第一个序列的 NULL 解引用；`core_app_movie_update` 对非有限 dt 返回 INVALID（与 `core_app_movie_camera` 一致），不再让 `inf` 写进时钟。测试 `a_parent_cycle_keeps_the_cut_scene_flags_finite`、`an_empty_sequence_library_is_refused`、`a_non_finite_step_is_refused`（`test_core_app_movie` 37/37），去掉对应修正后分别为段错误、断言失败、断言失败。
+
 ## 27. 第二十六步：控制台变量节点（CVar node，2026-12-15 交付）
 
 参考 `CAnimCVarNode`（`CVarNode.cpp`，节点类型 `ANODE_CVAR` 4）：节点名就是控制台变量名，唯一的 Value 轨道（`APARAM_FLOAT_1` 19，Bezier 浮点）在播放时设置该变量。`engine/src/movie/movie_cvar_node.{h,c}`：
 - 构造时 `m_value = -1e-20`，`SetName` 时若变量存在则取其当前值（`GetFVal`）；`Reset` / `Resume` 把 `m_value` 设回 -1e-20，所以复位后下一帧即使值相同也会再设一次。
 - `Animate`：取轨道在当前时间的值（没有轨道时为节点的值），与 `m_value` 不同时先更新 `m_value`，再在变量存在时 `Set(float)`；变量不存在时什么也不设，也不创建变量。
 - 变量经节点钩子 `get` / `set` 访问。序列把该节点纳入 Animate / Reset / `ComputeTimeRange`；XML 加载 `Type="4"` 节点及其 `ParamId 19 Type 4` 轨道，其他轨道报 UNSUPPORTED（参考 `CreateTrackInternalFloat` 对非 TCB 类型都建 Bezier 轨道，Break 只接受 Bezier 类型 4，其它类型报告而不猜测）。原先用作“未移植节点”示例的类型 4 在测试中改为类型 5（脚本变量节点，仍未移植）。
-- core_app：`CoreAppConfig.cvars`（`main.c` 传入控制台的变量表）给出时，`core_app_movie_set_cvar_hooks` 把库中所有 CVar 节点接到这些变量上，此时各节点重新读取变量当前值（对应参考在节点命名时的 `SetName`）。float 变量直接取值，int 变量取截断值，bool 变量取“非 0”（参考 `ICVar::Set(float)` 的转换）；越界或只读被变量表拒绝时不设。每次设置写一行 `event=movie_cvar tick name value set`。
+- core_app：`CoreAppConfig.cvars`（`main.c` 传入控制台的变量表）给出时，`core_app_movie_set_cvar_hooks` 把库中所有 CVar 节点接到这些变量上，此时各节点重新读取变量当前值（对应参考在节点命名时的 `SetName`）。float 变量直接取值，int 变量取截断值，bool 变量取“非 0”（参考 `ICVar::Set(float)` 的转换）；越界或只读被变量表拒绝时不设，int 变量遇到 i64 表示不了的值（如 1e30）也不设、trace 记 `set=0`（原先 `(i64)` 转换是未定义行为，变量范围为整个 i64 时会写入任意值；测试 `movie_cvar_node_value_outside_i64_is_not_set`，去掉检查后判红）。每次设置写一行 `event=movie_cvar tick name value set`。
 
 测试：`test_movie_cvar_node` 3/3（新文件，先因源文件不存在配置失败为 RED）：命名时读取当前值、缺失变量保持 -1e-20；值变化才设置、复位后同值再设、空轨道取默认 0；缺失变量不设置但节点仍记下新值。`test_movie_xml` 新增 1 项（11/11）：加载、命名时读值、时间范围扩展、播放设置、停用复位后再设、两种错误轨道。`test_core_app_movie` 新增 1 项（21/21）：经 core_app 的钩子在平坦段不设置、下降段设置、停止帧设为最后一个键。`test_core_app_runtime` 新增 1 项（117/117）：真实 `core_app_run` 中 float 变量跟随轨道、停止帧取最后一个键 0.75、缺失变量不被创建且从不进入设置钩子。真实 CLI：`app.max_frames`（int 变量）由序列设为 30.7，trace 记 `set=1`；不存在的 `nope.var` 没有记录。
 
@@ -388,7 +392,7 @@ core_app：每个序列的监听者把事件计入 `CoreAppMovieStats.track_even
 
 ## 31. 第三十步：材质节点（2026-12-15 交付，未接入 core_app）
 
-参考 `CAnimMaterialNode`（`MaterialNode.cpp`，节点类型 `ANODE_MATERIAL` 6）：节点名是材质名，`Name.[n]` 表示其第 n 个子材质（`n - 1` 为下标，`atoi` 解析；`.[` 之前的名字复制进 64 字节，Break 对 64 字节及以上的名字直接不处理）。参数为 Opacity 101、Ambient 102、Diffuse 103、Specular 104、Emission 105、Shininess 106 与 Shader Param 1–9（200–208）；浮点参数是 Bezier 轨道，颜色是三个子轨道的复合轨道。`Animate`：没有轨道时直接返回；找材质（或子材质，下标越界、小于 0 时返回），没有着色器资源时返回；然后按轨道顺序写透明度、漫反射 / 高光 / 自发光颜色（x、y、z 作 r、g、b）、高光指数与着色器参数（下标超过该材质的参数个数时跳过）。Ambient 在参考中可以建轨道但 `Animate` 没有对应分支，从不写入，Break 照此保留。
+参考 `CAnimMaterialNode`（`MaterialNode.cpp`，节点类型 `ANODE_MATERIAL` 6）：节点名是材质名，`Name.[n]` 表示其第 n 个子材质（`n - 1` 为下标，`atoi` 解析；`.[` 之前的名字复制进 64 字节，Break 对 64 字节及以上的名字直接不处理；n 超出 1 到 INT32_MAX 时也不处理，不会回绕成小下标）。参数为 Opacity 101、Ambient 102、Diffuse 103、Specular 104、Emission 105、Shininess 106 与 Shader Param 1–9（200–208）；浮点参数是 Bezier 轨道，颜色是三个子轨道的复合轨道。`Animate`：没有轨道时直接返回；找材质（或子材质，下标越界、小于 0 时返回），没有着色器资源时返回；然后按轨道顺序写透明度、漫反射 / 高光 / 自发光颜色（x、y、z 作 r、g、b）、高光指数与着色器参数（下标超过该材质的参数个数时跳过）。Ambient 在参考中可以建轨道但 `Animate` 没有对应分支，从不写入，Break 照此保留。
 
 `engine/src/movie/movie_material_node.{h,c}`：材质经钩子 `find`（返回着色器参数个数）、`set_float`、`set_color` 访问；每个节点最多 16 条轨道。序列纳入 Animate 与 `ComputeTimeRange`（复合轨道按三个子轨道），Reset 不做任何事（参考没有覆盖）。XML 加载 `Type="6"` 节点：浮点参数接受 Type 4，颜色参数接受 Type 5（三个 `<NewSubTrack>`），不支持的参数或轨道类型报 UNSUPPORTED。测试中的“未移植节点”示例改为类型 9（`ANODE_ANYTRACK`，参考 `CreateNodeInternal` 不创建它）。
 
@@ -464,7 +468,7 @@ Break：新增 `MOVIE_KEY_CHARACTER`、`MovieCharacterHooks`，每个实体节�
 
 ## 39. 第三十八步：相机 Shake 的非轨道参数（2026-12-15 交付）
 
-参考 `CAnimCameraNode::SetParamValue/GetParamValue`（`AnimCameraNode.cpp:298-427`）：Vec3 重载读写 `APARAM_SHAKEAMPA/B`（23/24）的振幅和 `APARAM_SHAKEFREQA/B`（25/26）的频率；频率写入把对应 `resetPhase` 设为 true，振幅写入不重置。Vec4 重载读写 `APARAM_SHAKEMULT`（27）的振幅/频率倍率、`APARAM_SHAKENOISE`（28）的噪声振幅/频率倍率，均不重置相位；`APARAM_SHAKEWORKING`（29）只写两个时间偏移并把两路 `resetPhase` 都设为 true，读取时 z/w 固定为 0。参考 setter 修改这些值后仍返回实体节点的 `SetParamValue` 结果，因此这些参数均返回 false；getter 对支持的参数返回 true。它们不是 XML 中的独立轨道。
+参考 `CAnimCameraNode::SetParamValue/GetParamValue`（`AnimCameraNode.cpp:298-427`）：Vec3 重载读写 `APARAM_SHAKEAMPA/B`（23/24）的振幅和 `APARAM_SHAKEFREQA/B`（25/26）的频率；频率写入把对应 `resetPhase` 设为 true，振幅写入不重置。Vec4 重载读写 `APARAM_SHAKEMULT`（27）的振幅/频率倍率、`APARAM_SHAKENOISE`（28）的噪声振幅/频率倍率，均不重置相位；`APARAM_SHAKEWORKING`（29）只写两个时间偏移并把两路 `resetPhase` 都设为 true，读取时 z/w 固定为 0。参考 setter 修改这些值后仍返回实体节点的 `SetParamValue` 结果，因此这些参数均返回 false；getter 对支持的参数返回 true。Break 对任一分量为 NaN 或无穷的值整次忽略（不写入、不重置相位），避免它进入 Shake 帧写到实体旋转。它们不是 XML 中的独立轨道。
 
 Break：`MovieCameraParam` 固定上述参数值，新增 `movie_camera_node_{set,get}_param_vec{3,4}`；状态直接写入既有 `MovieCameraShake`，后续 Shake 帧按既有相位逻辑使用，不增加 core_app 调用方。
 

@@ -1471,7 +1471,8 @@ static BreakRuntimeError app_tick_chaser(CoreApp *app, u32 tick) {
 /* The movie's CVar nodes read and set console variables by name: a float
  * variable takes the value, an int one its truncation and a bool one
  * value != 0 (the reference ICVar::Set(float) converts the same way). A
- * value the variable refuses (out of range, read-only) is not set. Each
+ * value the variable refuses (out of range, read-only) or, for an int
+ * variable, one outside i64 is not set. Each
  * set is traced as event=movie_cvar. */
 static bool app_movie_get_cvar(void *user, const char *name, f32 *out_value) {
     const BreakCVarRegistry *cvars = ((const CoreApp *)user)->movie_cvars;
@@ -1493,16 +1494,18 @@ static bool app_movie_set_cvar(void *user, const char *name, f32 number) {
     BreakCVarRegistry *cvars = app->movie_cvars;
     BreakCVarValue value;
     bool set;
+    bool representable = true;
     if (break_cvar_get(cvars, name, BREAK_CVAR_FLOAT, &value) == BREAK_CVAR_OK) {
         value.number = number;
     } else if (break_cvar_get(cvars, name, BREAK_CVAR_INT, &value) == BREAK_CVAR_OK) {
-        value.integer = (i64)number;
+        representable = number >= -9223372036854775808.0f && number < 9223372036854775808.0f;
+        value.integer = representable ? (i64)number : 0;
     } else if (break_cvar_get(cvars, name, BREAK_CVAR_BOOL, &value) == BREAK_CVAR_OK) {
         value.boolean = number != 0.0f;
     } else {
         return false;
     }
-    set = break_cvar_set(cvars, name, value, false) == BREAK_CVAR_OK;
+    set = representable && break_cvar_set(cvars, name, value, false) == BREAK_CVAR_OK;
     (void)app_trace(app, "COREAPPTRACE version=1 event=movie_cvar tick=%u name=%s value=%.9g set=%u\n",
                     app->tick, name, (double)number, set ? 1u : 0u);
     return set;

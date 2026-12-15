@@ -193,13 +193,19 @@ static void scene_stop_sequence(void *user, const char *name) {
  * bits, with its parent's added, or (local) with the parent's removed. */
 static i32 sequence_cut_scene_flags(const CoreAppMovie *movie, u32 position, bool local) {
     const i32 own = seq_at(movie, position)->sequence.flags & CUT_SCENE_MASK;
-    const u32 parent = movie->parent[position] ? seq_position(movie, movie->parent[position])
-                                               : MOVIE_XML_LIBRARY_MAX;
-    if (parent >= MOVIE_XML_LIBRARY_MAX) return own;
-    {
-        const i32 inherited = sequence_cut_scene_flags(movie, parent, false);
-        return local ? own & ~inherited : own | inherited;
+    bool visited[MOVIE_XML_LIBRARY_MAX] = {false};
+    i32 inherited = 0;
+    u32 at = position;
+    visited[position] = true;
+    for (;;) {
+        const u32 parent = movie->parent[at] ? seq_position(movie, movie->parent[at])
+                                             : MOVIE_XML_LIBRARY_MAX;
+        if (parent >= MOVIE_XML_LIBRARY_MAX || visited[parent]) break;
+        visited[parent] = true;
+        inherited |= seq_at(movie, parent)->sequence.flags & CUT_SCENE_MASK;
+        at = parent;
     }
+    return local ? own & ~inherited : own | inherited;
 }
 
 /* CMovieSystem::SetCameraParams hands the movie camera to the view system
@@ -519,6 +525,11 @@ BreakRuntimeError core_app_movie_create(const void *bytes, usize size, CoreAppMo
         snprintf(error, error_size, "malformed XML");
     }
     break_xml_destroy(document);
+    if (status == MOVIE_XML_OK && movie_xml_library_count(movie->library) == 0u) {
+        movie_xml_library_destroy(movie->library);
+        if (error && error_size > 0u) snprintf(error, error_size, "no sequence");
+        status = MOVIE_XML_INVALID;
+    }
     if (status != MOVIE_XML_OK) {
         free(movie);
         return BREAK_RUNTIME_INVALID;
@@ -603,7 +614,7 @@ BreakRuntimeError core_app_movie_stop(CoreAppMovie *movie) {
  * changed; a later report of the same actor wins. */
 BreakRuntimeError core_app_movie_update(CoreAppMovie *movie, f32 dt,
                                         Vec3 out_positions[3], bool out_moved[3]) {
-    if (!movie || !(dt >= 0.0f)) return BREAK_RUNTIME_INVALID;
+    if (!movie || !(dt >= 0.0f) || !isfinite(dt)) return BREAK_RUNTIME_INVALID;
     if (out_positions) memset(out_positions, 0, 3u * sizeof(out_positions[0]));
     if (out_moved) memset(out_moved, 0, 3u * sizeof(out_moved[0]));
     const f64 frame_start = movie->clock;

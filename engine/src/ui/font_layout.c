@@ -44,6 +44,7 @@ FontLayoutVec2 font_layout_text_size(const FontLayout *layout, const u32 *text,
         scale.y = size.y * layout->width_scale / 16.0f;
     }
     (void)scale.y;
+    if (layout->pass_count > FONT_LAYOUT_MAX_PASSES) return result;
     for (i32 p = (i32)layout->pass_count - 1; p >= 0; --p) {
         const FontLayoutVec2 offset = layout->pass_offsets[p];
         f32 char_x = offset.x;
@@ -234,7 +235,11 @@ void font_desc_set_effect(FontDesc *desc, const char *name) {
 
 void font_layout_use_effect(FontLayout *layout, const FontDesc *desc) {
     const FontEffect *effect;
-    if (!layout || !desc || desc->current_effect >= desc->effect_count) return;
+    if (!layout || !desc || desc->current_effect >= desc->effect_count ||
+        desc->current_effect >= FONT_DESC_MAX_EFFECTS ||
+        desc->effects[desc->current_effect].pass_count > FONT_LAYOUT_MAX_PASSES) {
+        return;
+    }
     effect = &desc->effects[desc->current_effect];
     layout->pass_count = effect->pass_count;
     for (u32 i = 0u; i < effect->pass_count; ++i) layout->pass_offsets[i] = effect->passes[i].offset;

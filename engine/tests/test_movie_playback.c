@@ -321,6 +321,27 @@ TEST(a_sequence_stopping_itself_from_animate_is_safe) {
     ASSERT_STR_EQ(n.r.log, "A1@0;A1@10s;off1;STOP1;A2@0;");
 }
 
+/* Stopping itself while playing another keeps the list length the same; the
+ * next sequence is still animated, then the new one at the end. */
+TEST(a_sequence_replacing_itself_from_animate_keeps_the_next_one) {
+    static MoviePlayback playback;
+    static Nested n;
+    MovieSequenceDesc s1 = seq(1u, 0, 0.0f, 10.0f);
+    MovieSequenceDesc s2 = seq(2u, 0, 0.0f, 10.0f);
+    nested_start(&playback, &n);
+    n.play_on = 1u;
+    n.play_at = 0.0f;
+    n.play_id = 3u;
+    n.stop_on = 1u;
+    n.stop_at = 0.0f;
+    n.stop_id = 1u;
+    ASSERT_TRUE(movie_playback_play(&playback, &s1, false, NAN, NAN));
+    ASSERT_TRUE(movie_playback_play(&playback, &s2, false, NAN, NAN));
+    n.r.log[0] = '\0';
+    movie_playback_update(&playback, 0.5f);
+    ASSERT_STR_EQ(n.r.log, "A1@0;on3;START3;A1@10s;off1;STOP1;A2@0;A3@0;");
+}
+
 /* CMovieSystem::StillUpdate is editor-only and covers exactly the playing
  * list in order; pause does not suppress it and stopped sequences leave it. */
 TEST(still_update_is_editor_only_and_covers_playing_sequences) {
@@ -477,6 +498,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(a_sequence_played_from_animate_runs_in_the_same_update);
     RUN_TEST(a_sequence_stopped_from_animate_leaves_the_pass_intact);
     RUN_TEST(a_sequence_stopping_itself_from_animate_is_safe);
+    RUN_TEST(a_sequence_replacing_itself_from_animate_keeps_the_next_one);
     RUN_TEST(still_update_is_editor_only_and_covers_playing_sequences);
     RUN_TEST(play_and_stop_drive_the_procedural_animation_cvar);
     RUN_TEST(zero_dt_is_deduplicated_only_outside_the_editor);

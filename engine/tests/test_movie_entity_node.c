@@ -660,6 +660,21 @@ TEST(sound_single_frames_and_resetting) {
     ASSERT_STR_EQ(s.log, "stop1;new2 b.wav loop;start2 v1 o500 play;");
 }
 
+/* A looping key entered very late: the offset in milliseconds is past
+ * what an i32 holds and saturates instead of overflowing the conversion,
+ * so the sound plays from its start. */
+TEST(sound_offset_far_past_a_looping_key_saturates) {
+    static MovieEntityNode node;
+    Entity e;
+    Speaker s;
+    MovieKey key;
+    sound_node(&node, &e, &s);
+    key = sound_key(0.0f, "loop.wav", true, false);
+    ASSERT_EQ(movie_track_add_key(&node.tracks.sounds[0], &key), 0);
+    movie_entity_node_animate(&node, 3.0e6f, false);
+    ASSERT_STR_EQ(s.log, "new1 loop.wav loop;start1 v1 o-1 play;");
+}
+
 /* ---- the Expression track (APARAM_EXPRESSION1, AnimateExpressionTrack) ---- */
 
 static char g_morphs[1024];
@@ -1079,6 +1094,32 @@ TEST(character_start_gates_retrigger_and_restore_driven_motion) {
     ASSERT_STR_EQ(c.log, "start nope 0 b0.25 loop;stop0;");
 }
 
+/* The driven motion is read again at each first start: after a stop that
+ * restored it, a later first start with it off restores off. */
+TEST(character_first_start_reads_the_driven_motion_again) {
+    static MovieEntityNode node;
+    Entity e;
+    Character c;
+    MovieKey key;
+    character_start(&node, &e, &c);
+    c.driven_motion = true;
+    ASSERT_EQ(movie_entity_node_add_character_track(&node), 0);
+    key = character_key(0.0f, "walk");
+    key.u.character.duration = 2.0f;
+    ASSERT_EQ(movie_track_add_key(&node.tracks.characters[0], &key), 0);
+    key = character_key(4.0f, "walk");
+    key.u.character.duration = 2.0f;
+    ASSERT_EQ(movie_track_add_key(&node.tracks.characters[0], &key), 1);
+    movie_entity_node_animate_frame(&node, 0.0f, 0.1f, false, false);
+    movie_entity_node_animate_frame(&node, 3.0f, 0.1f, false, false);
+    ASSERT_STR_EQ(c.log, "start walk 0 b0.25;seek0:0m;stop1;");
+    c.log[0] = '\0';
+    c.driven_motion = false;
+    movie_entity_node_animate_frame(&node, 4.0f, 0.1f, false, false);
+    movie_entity_node_animate_frame(&node, 7.0f, 0.1f, false, false);
+    ASSERT_STR_EQ(c.log, "start walk 0 b0.25;seek0:0m;stop0;");
+}
+
 /* StillUpdate is only another LookAt evaluation at the last animated time:
  * a target that has since appeared is found, without advancing time or
  * firing the node's other tracks. */
@@ -1243,12 +1284,14 @@ TEST_MAIN_BEGIN()
     RUN_TEST(sound_offsets_loops_and_late_starts);
     RUN_TEST(sound_stop_keys_failures_and_reset);
     RUN_TEST(sound_single_frames_and_resetting);
+    RUN_TEST(sound_offset_far_past_a_looping_key_saturates);
     RUN_TEST(the_expression_track_drives_overlapping_morphs);
     RUN_TEST(the_facial_sequence_track_seeks_the_sequence);
     RUN_TEST(reset_stops_and_activate_prepares_the_facial_sequence);
     RUN_TEST(the_character_track_starts_seeks_and_stops_its_animation);
     RUN_TEST(character_keys_loop_count_and_use_their_layers);
     RUN_TEST(character_start_gates_retrigger_and_restore_driven_motion);
+    RUN_TEST(character_first_start_reads_the_driven_motion_again);
     RUN_TEST(animation_writes_reference_physics_velocity);
     RUN_TEST(still_update_re_evaluates_only_look_at);
     RUN_TEST(track_mask_filters_entity_tracks_by_track_type);

@@ -17059,3 +17059,40 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **未运行**：真实 GPU 画面、Windows/macOS 实体机与远端 CI 不在本机验证结果内。
 
 本提交自身的远端工作流结果不在此预写。
+
+## movie、字体链与 core_app 过场的审查修正（2026-12-15）
+
+- **同步**：`8950871e` 的 CI 为 21 个作业成功、3 个按配置跳过，4 个 macOS/iOS 作业因 GitHub macOS arm64 运行器容量不足被取消（"The job was not acquired by Runner"），windows-d3d12 与 proton-d3d12 成功。本轮快进合入远端 40 个提交，审查期间又有 1 个（`845bec76`），本地修正变基到其上，无冲突。上一轮中断的 movie 轨道/XML、字体链与 core_app 过场集成本轮已补完。
+- **movie 数据与 XML**：
+  - `movie_xml.c` 的节点属性（`Pos`/`Rotate`/`Scale`、相机 `FOV`/`DepthOfField` 与 14 个抖动参数）接受 `nan`、`inf` 与溢出值，现在非有限值使序列加载失败（`MOVIE_XML_INVALID`）。测试 `non_finite_node_attributes_are_refused`。
+  - `movie_noise_1d` 对超出 i32 或非有限的输入做 `(i32)floorf(x)` 是未定义行为，现在 `|x| ≥ 2^23` 或非有限时返回 0（这些位置的噪声本就为 0）。测试 `noise_is_zero_for_huge_and_non_finite_input`。
+- **movie 节点**：
+  - 材质子索引用 `atoi` 解析，越界回绕（`[4294967298]` 变成 1），现在要求 1..INT32_MAX。测试 `sub_material_numbers_out_of_range_set_nothing`。
+  - 实体节点的 `was_driven_motion` 只会被置真，之后的首次动画开始不再读取，停止时恢复错误的值。现在每次首次开始都重新读取。测试 `character_first_start_reads_the_driven_motion_again`。
+  - 循环声音键的毫秒偏移在约 24.8 天后转换溢出，现在饱和到 i32 范围。测试 `sound_offset_far_past_a_looping_key_saturates`（只有 UBSan 能判红）。
+  - 相机抖动的 Vec3/Vec4 参数设置接受非有限值，下一帧写出 NaN 旋转，现在整体忽略。测试 `shake_param_setters_refuse_non_finite_values`。
+  - `movie_view.c` 混合时旋转因子未夹到 1，长帧会越过目标（dt 0.25、速度 10 时偏 135°），现在与位置一样取 `min(1, dt × 速度)`。测试 `blend_rotation_offset_never_overshoots`。
+  - `movie_playback.c` 中序列在 Animate 内停止自己并播放另一个序列时列表长度不变，下一个序列在本帧被跳过，现在只要当前序列已不在列表就回退索引。测试 `a_sequence_replacing_itself_from_animate_keeps_the_next_one`。
+  - `movie_scene_node.c` 中 `dialog_key` 钩子返回 NULL 时被当作 `%s` 参数（未定义行为，macOS 上得到 "(null)"），返回原缓冲区时 `snprintf` 读写重叠。现在 NULL 保留原名，并先格式化到局部缓冲区。测试 `scene_sound_dialog_key_without_a_key_keeps_the_name`。
+- **UI 字体链**：
+  - `font_cache.c`：栅格化失败的字形仍占着槽位并被报告为已绘制，现在重置槽位；u16 使用戳在 65534 次后变成不可替换（0xffff）或空槽（0），现在接近上限时按顺序压缩；码点 `0xffffffff` 会匹配所有空槽，现在不匹配；3 像素单元格的渐变除以 0，现在为 0。测试 `a_failed_glyph_does_not_keep_its_slot`、`the_usage_stamp_wraps_without_losing_order`、`the_smallest_cells_make_a_one_pixel_gradient`。
+  - `font_desc_xml.c`：效果表满后多出的 `<pass>` 被并入上一个效果；颜色、尺寸与坐标的浮点到整数转换对不可信 XML 是未定义行为。现在溢出的效果丢弃其 pass，数值按字段范围夹取、NaN 取 0。测试 `overflowing_effects_and_numbers_stay_contained`。
+  - `font_raster.c`：四边形坐标与 UV 未经范围检查就转为 i32，现在先夹到图像/纹理范围，索引用 usize 计算。测试 `huge_coordinates_clamp`。
+  - `font_layout.c`/`font_draw.c`：`pass_count` 超过 8 时读写越界，现在拒绝；`font_draw_string` 在 `out` 为 NULL 且容量非 0 时写空指针，现在返回 0。测试 `pass_counts_past_the_capacity_are_refused`、`bad_effects_and_outputs_are_refused`。
+- **core_app 过场**：
+  - `core_app_movie.c` 中父序列链出现环（`donotstop` 保留的子序列再播放主序列）时递归求标志导致栈溢出，现在用带已访问集合的循环。测试 `a_parent_cycle_keeps_the_cut_scene_flags_finite`。
+  - 空的 `<SequenceData>` 能加载成功，之后的 play/stop/update 解引用空序列，现在加载时返回 INVALID（"no sequence"）。测试 `an_empty_sequence_library_is_refused`。
+  - `core_app_movie_update` 接受 `+inf` 的 dt，现在非有限值返回 INVALID。测试 `a_non_finite_step_is_refused`。
+  - `core_app.c` 的 `app_movie_set_cvar` 对超出 i64 的浮点做 `(i64)` 转换是未定义行为，现在不设置。测试 `movie_cvar_node_value_outside_i64_is_not_set`。
+- **文档**：`docs/design/movie_sequence.md`（§12、§15、§25、§26、§27、§31、§39）、`docs/design/font_layout.md` 与相关头文件注释已同步。
+- **变异验证**：每项修复回退后对应测试判红（声音偏移一项需 UBSan），恢复后通过。
+- **跨编译器**：改动的 14 个源文件与 13 个测试文件在 Compiler Explorer MSVC v19.latest `/W4 /WX` 与 GCC 13.2 `-O1 -Wall -Wextra -Werror -pedantic` 下 0 告警；`test_core_app_movie.c` 依赖 core_app 目录的头文件，未在线展开，以 CI 为准。
+- **macOS 本机验证**：Metal **554/554**，MoltenVK **560/560**（变基后重跑）。
+- **已知但未修**：
+  - `movie_spline.c` 的切线计算对极大的有限键值仍可溢出为 inf；LOOP/CYCLE 下最后一个键时间为 0 时 `fmodf(t, 0)` 为 NaN（轨道返回 -1，不崩溃）。需要先确定数值范围。
+  - `movie_view_shake_node.c` 的 `falloff` 在 `range_max == range_min` 时除以 0，与参考公式一致，该节点尚未接入 core_app。
+  - `font_layout_wrap` 处理 `$x` 颜色码时先前进再检查，`$1$` 与 `$$` 可能差一位；设计文档称照搬参考实现，无法核对参考源码，未改。
+  - 世界音效静音的过场在退出时仍在播放，音量不会恢复为 1（仅持续到关闭）。
+  - `movie_playback_abort(..., true)` 不执行 Deactivate，非过场序列以 leave_time 中止时序列相机保持激活，与参考一致。
+
+本提交自身的远端工作流结果不在此预写。

@@ -114,7 +114,10 @@ static void apply_sound_key(MovieEntityNode *node, u32 layer, i32 current, Movie
         new_sound = true;
     }
     if (!info->sound) return;
-    offset = (i32)((time - key->time) * 1000.0f);
+    {
+        const f32 ms = (time - key->time) * 1000.0f;
+        offset = ms >= 2147483648.0f ? INT32_MAX : ms < -2147483648.0f ? INT32_MIN : (i32)ms;
+    }
     if (info->length_ms != 0 && offset > info->length_ms && !key->u.sound.loop) new_sound = false;
     if (h->start) {
         h->start(h->user, info->sound, key,
@@ -210,8 +213,8 @@ static void animate_character(MovieEntityNode *node, MovieTrack *track, f32 time
         node->last_character_key[layer] = index;
         if (key.u.character.animation[0] && (t < key.u.character.duration || key.u.character.loop)) {
             f32 duration;
-            if (h->driven_motion && h->driven_motion(h->user) && node->playing_animations == 0) {
-                node->was_driven_motion = true;
+            if (node->playing_animations == 0) {
+                node->was_driven_motion = h->driven_motion && h->driven_motion(h->user);
             }
             h->start(h->user, &key, (i32)layer);
             node->playing_animation_at_layer[layer] = true;

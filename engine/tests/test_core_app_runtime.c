@@ -4826,6 +4826,77 @@ TEST(movie_cvar_node_drives_a_console_variable) {
     break_cvar_destroy(cvars);
 }
 
+/* A CVar node value no i64 holds is not set on an int variable, even one
+ * whose range is all of i64: the variable keeps its value and the trace
+ * says set=0. */
+TEST(movie_cvar_node_value_outside_i64_is_not_set) {
+    static const char scenario_text[] =
+        "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n1 level\n20 quit\n";
+    static const char movie_text[] =
+        "<Sequence EndTime=\"1\"><Nodes><Node Id=\"1\" Type=\"4\" Name=\"test.count\">"
+        "<Track ParamId=\"19\" Type=\"4\" defaultValue=\"0,1e30\"/></Node>"
+        "</Nodes></Sequence>";
+    char scenario_path[512];
+    char trace_path[512];
+    char movie_path[512];
+    FILE *file;
+    CoreAppConfig config;
+    BreakCVarRegistry *cvars = break_cvar_create(8u);
+    BreakCVarDesc count;
+    BreakCVarValue value;
+    int exit_code = -1;
+    u32 traced = 0u, set = 0u;
+    ASSERT_NOT_NULL(cvars);
+    memset(&count, 0, sizeof(count));
+    count.name = "test.count";
+    count.type = BREAK_CVAR_INT;
+    count.default_value.integer = 5;
+    count.min_integer = INT64_MIN;
+    count.max_integer = INT64_MAX;
+    ASSERT_EQ(break_cvar_register(cvars, &count), BREAK_CVAR_OK);
+    memset(&config, 0, sizeof(config));
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_movie_cvar_i64_scenario");
+    test_tmp(trace_path, sizeof(trace_path), "core_app_movie_cvar_i64_trace");
+    test_tmp(movie_path, sizeof(movie_path), "core_app_movie_cvar_i64_xml");
+    file = fopen(scenario_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(scenario_text, file);
+    (void)fclose(file);
+    file = fopen(movie_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(movie_text, file);
+    (void)fclose(file);
+    config.render_mode = CORE_APP_RENDER_RECORD;
+    config.audio_mode = CORE_APP_AUDIO_RECORD;
+    config.fixed_step = true;
+    config.asset_root = CORE_APP_SOURCE_ASSET_DIR;
+    config.scenario_path = scenario_path;
+    config.trace_path = trace_path;
+    config.movie_path = movie_path;
+    config.cvars = cvars;
+    ASSERT_EQ(core_app_run(&config, &exit_code), BREAK_RUNTIME_OK);
+    ASSERT_EQ(exit_code, 0);
+    {
+        char line[512];
+        file = fopen(trace_path, "rb");
+        ASSERT_NOT_NULL(file);
+        while (fgets(line, (int)sizeof(line), file)) {
+            if (!strstr(line, "event=movie_cvar ") || !strstr(line, "name=test.count")) continue;
+            traced++;
+            if (strstr(line, "set=1")) set++;
+        }
+        (void)fclose(file);
+    }
+    (void)remove(scenario_path);
+    (void)remove(trace_path);
+    (void)remove(movie_path);
+    ASSERT_TRUE(traced > 0u);
+    ASSERT_EQ(set, 0u);
+    ASSERT_EQ(break_cvar_get(cvars, "test.count", BREAK_CVAR_INT, &value), BREAK_CVAR_OK);
+    ASSERT_EQ(value.integer, 5);
+    break_cvar_destroy(cvars);
+}
+
 /* Track events from an event node are traced as event=movie_track_event
  * on the tick they fire, with their name and value. */
 TEST(movie_track_events_are_traced) {
@@ -5268,6 +5339,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(flow_view_shake_changes_the_core_app_movie_view);
     RUN_TEST(checkpoint_load_clears_a_flow_view_shake);
     RUN_TEST(movie_cvar_node_drives_a_console_variable);
+    RUN_TEST(movie_cvar_node_value_outside_i64_is_not_set);
     RUN_TEST(movie_track_events_are_traced);
     RUN_TEST(movie_script_vars_write_the_director_lua_module);
     RUN_TEST(locomotion_evaluates_the_loaded_animation_clip);

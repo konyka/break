@@ -87,8 +87,30 @@ static void found_element(Parser *p, const char *name) {
     }
 }
 
-/* (uint8)((float)atof(v) * 255.0f) */
-static u8 colour(const char *v) { return (u8)((f32)atof(v) * 255.0f); }
+/* (uint8)((float)atof(v) * 255.0f), clamped to 0..255 (NaN is 0) */
+static u8 colour(const char *v) {
+    const f32 c = (f32)atof(v) * 255.0f;
+    if (!(c > 0.0f)) return 0u;
+    if (c >= 255.0f) return 255u;
+    return (u8)c;
+}
+
+/* (long)atof(v), clamped to the i32 range (NaN is 0) */
+static i32 whole(const char *v) {
+    const f64 d = atof(v);
+    if (d != d) return 0;
+    if (d <= -2147483648.0) return INT32_MIN;
+    if (d >= 2147483647.0) return INT32_MAX;
+    return (i32)d;
+}
+
+/* atoi(v), clamped to the i32 range */
+static i32 integer(const char *v) {
+    const long long l = strtoll(v, NULL, 10);
+    if (l < INT32_MIN) return INT32_MIN;
+    if (l > INT32_MAX) return INT32_MAX;
+    return (i32)l;
+}
 
 /* FoundAttribute: the reference only reports attributes with a non-empty
  * name and value. */
@@ -100,17 +122,17 @@ static void found_attribute(Parser *p, const char *name, const char *value) {
         if (strcmp(name, "path") == 0) {
             snprintf(d->path, sizeof(d->path), "%s", value);
         } else if (strcmp(name, "w") == 0) {
-            d->texture_width = (i32)atof(value);
+            d->texture_width = whole(value);
         } else if (strcmp(name, "h") == 0) {
-            d->texture_height = (i32)atof(value);
+            d->texture_height = whole(value);
         } else if (strcmp(name, "norescale") == 0) {
-            if (atoi(value) != 0) d->no_rescale = true;
+            if (integer(value) != 0) d->no_rescale = true;
         } else if (strcmp(name, "smooth") == 0) {
             if (strcmp(value, "blur") == 0) d->smooth = FONT_SMOOTH_BLUR;
             else if (strcmp(value, "supersample") == 0) d->smooth = FONT_SMOOTH_SUPERSAMPLE;
             else if (strcmp(value, "none") == 0) d->smooth = FONT_SMOOTH_NONE;
         } else if (strcmp(name, "smooth_amount") == 0) {
-            d->smooth_amount = (i32)atof(value);
+            d->smooth_amount = whole(value);
         }
         break;
     case ELEMENT_EFFECT:
@@ -124,6 +146,7 @@ static void found_attribute(Parser *p, const char *name, const char *value) {
         } else {
             if (d->effect_count >= FONT_DESC_MAX_EFFECTS) {
                 p->status = FONT_DESC_OVERLOAD;
+                p->effect = NULL;
                 break;
             }
             p->effect = &d->effects[d->effect_count++];
@@ -140,8 +163,8 @@ static void found_attribute(Parser *p, const char *name, const char *value) {
         break;
     case ELEMENT_PASS_POSOFFSET:
         if (!p->pass) break;
-        if (strcmp(name, "x") == 0) p->pass->offset.x = (f32)atoi(value);
-        else if (strcmp(name, "y") == 0) p->pass->offset.y = (f32)atoi(value);
+        if (strcmp(name, "x") == 0) p->pass->offset.x = (f32)integer(value);
+        else if (strcmp(name, "y") == 0) p->pass->offset.y = (f32)integer(value);
         break;
     case ELEMENT_PASS_BLEND:
         if (!p->pass) break;

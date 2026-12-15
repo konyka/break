@@ -369,8 +369,9 @@ void movie_view_params_update_blending(MovieViewParams *params, f32 frame_time) 
             params->blend_pos_offset.x -= params->blend_pos_offset.x * k;
             params->blend_pos_offset.y -= params->blend_pos_offset.y * k;
             params->blend_pos_offset.z -= params->blend_pos_offset.z * k;
-            params->blend_rot_offset = vq_slerp(params->blend_rot_offset, vq_identity(),
-                                                frame_time * params->blend_rot_speed);
+            f32 r = frame_time * params->blend_rot_speed;
+            if (r > 1.0f) r = 1.0f;
+            params->blend_rot_offset = vq_slerp(params->blend_rot_offset, vq_identity(), r);
         }
         params->position.x += params->blend_pos_offset.x;
         params->position.y += params->blend_pos_offset.y;

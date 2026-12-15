@@ -34,7 +34,8 @@ typedef struct MovieNoise {
  * normalized. The reference builds its table from the system module's
  * generator on the first GetNoiseGen call. */
 void movie_noise_init(MovieNoise *noise, u32 seed);
-/* CPNoise3::Noise1D */
+/* CPNoise3::Noise1D. 0 when |x| >= 2^23 (x is a whole number there, where
+ * the noise is 0) or x is not finite. */
 f32 movie_noise_1d(const MovieNoise *noise, f32 x);
 
 /* Ang3::GetAnglesXYZ(Matrix33(q)) in radians: the matrix in double like

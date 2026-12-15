@@ -117,7 +117,34 @@ TEST(blend_modes) {
     ASSERT_EQ(pixels[(4 + 1) * 4], 0u);
 }
 
+/* Coordinates far outside the i32 range clamp to the image and texture
+ * instead of overflowing the integer conversion. */
+TEST(huge_coordinates_clamp) {
+    static u8 texture[4] = {255u, 255u, 255u, 255u};
+    static u8 pixels[4 * 4 * 4];
+    FontImage image = {pixels, 4u, 4u};
+    FontQuad q;
+    memset(&q, 0, sizeof(q));
+    memset(pixels, 0, sizeof(pixels));
+    q.x0 = -1e30f;
+    q.y0 = -1e30f;
+    q.x1 = 1e30f;
+    q.y1 = 1e30f;
+    q.u0 = -1e30f;
+    q.v0 = -1e30f;
+    q.u1 = 1e30f;
+    q.v1 = 1e30f;
+    q.r = 100u;
+    q.a = 255u;
+    q.blend_src = FONT_BLSRC_ONE;
+    q.blend_dst = FONT_BLDST_ZERO;
+    font_raster_quads(&image, texture, 2u, 2u, &q, 1u);
+    ASSERT_EQ(pixels[0], 100u);
+    ASSERT_EQ(pixels[(4u * 4u - 1u) * 4u], 100u);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(a_glyph_reaches_the_image_texel_for_texel);
     RUN_TEST(blend_modes);
+    RUN_TEST(huge_coordinates_clamp);
 TEST_MAIN_END()

@@ -156,8 +156,23 @@ TEST(clipping_and_frame) {
     ASSERT_EQ(draw(&s, 0.0f, 0.0f, "ab", q, 2u), 3u);
 }
 
+/* A pass count past the fixed passes and a NULL out with room are refused;
+ * a NULL out with capacity 0 still counts the quads. */
+TEST(bad_effects_and_outputs_are_refused) {
+    FontDesc desc;
+    FontLayout layout;
+    FontDrawState s;
+    FontQuad q[4];
+    setup(&desc, &layout, &s);
+    ASSERT_EQ(draw(&s, 0.0f, 0.0f, "ab", NULL, 0u), 1u);
+    ASSERT_EQ(draw(&s, 0.0f, 0.0f, "ab", NULL, 4u), 0u);
+    desc.effects[0].pass_count = FONT_LAYOUT_MAX_PASSES + 1u;
+    ASSERT_EQ(draw(&s, 0.0f, 0.0f, "ab", q, 4u), 0u);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(glyph_quads_follow_the_reference_metrics);
     RUN_TEST(passes_colours_and_colour_codes);
     RUN_TEST(clipping_and_frame);
+    RUN_TEST(bad_effects_and_outputs_are_refused);
 TEST_MAIN_END()

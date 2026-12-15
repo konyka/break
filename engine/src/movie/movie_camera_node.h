@@ -113,7 +113,8 @@ void movie_camera_node_reset(MovieCameraNode *node);
  * supported, so nothing more happens. */
 void movie_camera_node_animate_focus(MovieCameraNode *node, f32 time, bool single_frame);
 /* SetParamValue(Vec3 / Vec4): the shake values are written, but the return
- * is the entity node's false for these parameters. Frequencies reset their
+ * is the entity node's false for these parameters. A value with a
+ * non-finite component changes nothing. Frequencies reset their
  * own phase; working resets both and reads back with z = w = 0. The other
  * setters do not reset a phase. GetParamValue returns true only for the
  * overload's supported parameters. */

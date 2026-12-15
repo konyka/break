@@ -25,7 +25,8 @@ typedef struct MovieCameraParams {
  * sample offset; play starts an idle sound; play_subtitles is CUT_SCENE only. */
 typedef struct MovieSceneSoundHooks {
     void *user;
-    /* MakeDialogKey for voice files, NULL keeps the original name. */
+    /* MakeDialogKey for voice files; a NULL hook or result keeps the
+     * original name. The result may point at the filename passed in. */
     const char *(*dialog_key)(void *user, const char *filename);
     bool (*create)(void *user, const MovieKey *key, u32 *out_sound, i32 *out_length_ms,
                    bool *out_event);
