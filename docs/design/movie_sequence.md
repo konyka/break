@@ -614,4 +614,14 @@ core_app 真实场景：AreaEnter→Trigger→delay 5→Frequency(18)→delay 5�
 
 `test_movie_camera_math` 4/4：非交换 YPR 的九项独立数值、矩阵与方向往返、坐标轴约定、垂直方向、两个转换的阈值下/等于/上。矩阵测试初版漏置 m20 导致预期错误，按参考公式修正测试。13 项变异（矩阵项、符号、两个阈值、yaw/roll、视线分量）全部判红并恢复。
 
+## 57. 第五十六步：Camera:Camera 与 Camera:CameraYPR 节点事件逻辑（2026-12-16 交付）
+
+`engine/src/movie/movie_camera_flow_node.{h,c}` 移植 `CFlowNode_Camera` 与 `CFlowNode_CameraYPR` 的 Initialize、Activate 和 Update。宿主模型保存当前系统相机的位置、视线与 YPR、本地实体标志、regular-update 状态及 SetViewCamera 次数；应用新相机时用第 56 节的方向矩阵重算 GetViewdir 与 GetAngles。break_flow 注册、BREAKFG 字段和 core_app 系统相机接线仍未交付。
+
+- 本地实体：两种节点的 Activate 与 Update 都要求 InputEntityIsLocalPlayer；非本地不应用相机也不输出。
+- Camera：Initialize 按 active 端口（默认 true）设置 regular update。Activate 只读取激活的 pos/dir/roll，active 端口独立控制 regular update。方向平方长度严格大于 0 才先按参考 `Vec3::Normalize`（`1/sqrt(len2 + FLT_MIN)` 乘各分量）归一化，再生成 YPR 并设置位置和矩阵；零方向连本帧选择的位置/roll 也不写回，但 active 端口仍生效。Update 输出当前位置、方向和 roll。
+- YPR：Initialize 永远启用 regular update。Activate 只替换激活的 yaw/pitch/roll，保留当前位置，即使没有激活端口也应用相机。Update 输出当前 yaw/pitch/roll。
+
+`test_movie_camera_flow_node` 8/8（先因头文件不存在编译失败为 RED）：两种 Initialize、本地实体、部分端口回退、归一化、零方向原子性、active 独立端口、YPR 无端口激活、Update 输出。实现初版直接改宿主导致零方向误写位置，以及把矩阵 column1 错取负号，分别由新增断言和数值核对抓到；测试初版对 +x 输入的期望符号写反，已按参考 `CreateAnglesYPR` 修正。变异首轮 active 端口映射与“省略归一化”存活，补独立 active 用例及极小方向阈值用例后，15 项变异全部判红并恢复。
+
 每一步交付时在本文档追加实际的测试与变异结果。
