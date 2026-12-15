@@ -8,6 +8,7 @@
 
 typedef struct BreakFlowEvent {
     u32 target_node;
+    u32 target_port;
     u32 event_node;
     u64 due_tick;
     u64 sequence;
@@ -47,7 +48,8 @@ static bool is_owner(const BreakFlowRuntime *runtime) {
 static bool graph_has_view_shake(const BreakFlowGraph *graph) {
     for (u32 i = 1u; i <= graph->max_nodes; ++i) {
         if (graph->nodes[i].used &&
-            graph->nodes[i].desc.type == BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE) {
+            (graph->nodes[i].desc.type == BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE ||
+             graph->nodes[i].desc.type == BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE_EX)) {
             return true;
         }
     }
@@ -60,14 +62,15 @@ static BreakFlowError consume(BreakFlowRuntime *runtime, u32 *used) {
     return BREAK_FLOW_OK;
 }
 
-static BreakFlowError enqueue(BreakFlowRuntime *runtime, u32 target, bool resume,
-                              u64 due_tick, const BreakFlowEvent *context) {
+static BreakFlowError enqueue(BreakFlowRuntime *runtime, u32 target, u32 target_port,
+                              bool resume, u64 due_tick, const BreakFlowEvent *context) {
     if (runtime->event_count >= runtime->max_events ||
         runtime->next_sequence == 0u || runtime->next_sequence == UINT64_MAX) {
         return BREAK_FLOW_OVERLOAD;
     }
     BreakFlowEvent *event = &runtime->events[runtime->event_count++];
     event->target_node = target;
+    event->target_port = target_port;
     event->event_node = context ? context->event_node : 0u;
     event->due_tick = due_tick;
     event->sequence = runtime->next_sequence++;
@@ -152,7 +155,7 @@ static BreakFlowError fire(BreakFlowRuntime *runtime, u32 source, u32 port,
         const BreakFlowLink *link = &runtime->graph->links[i];
         if (link->used && link->desc.kind == BREAK_FLOW_PORT_EXEC &&
             link->desc.source_node == source && link->desc.source_port == port) {
-            return enqueue(runtime, link->desc.target_node, false,
+            return enqueue(runtime, link->desc.target_node, link->desc.target_port, false,
                            runtime->now_tick, context);
         }
     }
@@ -188,7 +191,8 @@ static BreakFlowError execute_node(BreakFlowRuntime *runtime, u32 id, bool resum
     if (node->type == BREAK_FLOW_NODE_DELAY) {
         if (resume) return fire(runtime, id, BREAK_FLOW_DELAY_EXEC_OUT, context);
         if (runtime->now_tick > UINT64_MAX - node->delay_ticks) return BREAK_FLOW_OVERLOAD;
-        return enqueue(runtime, id, true, runtime->now_tick + node->delay_ticks, context);
+        return enqueue(runtime, id, context ? context->target_port : BREAK_FLOW_EXEC_IN,
+                       true, runtime->now_tick + node->delay_ticks, context);
     }
     if (node->type == BREAK_FLOW_NODE_BRANCH) {
         if (resume) return BREAK_FLOW_FAILED;
@@ -219,7 +223,9 @@ static BreakFlowError execute_node(BreakFlowRuntime *runtime, u32 id, bool resum
         if (err != BREAK_FLOW_OK) return err;
         return fire(runtime, id, BREAK_FLOW_ACTION_EXEC_OUT, context);
     }
-    if (node->type == BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE) {
+    if (node->type == BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE ||
+        node->type == BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE_EX) {
+        const bool ex = node->type == BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE_EX;
         MovieViewShakeNodeInputs in;
         MovieViewShakeNodeHost host = runtime->shake_host;
         if (resume) return BREAK_FLOW_FAILED;
@@ -227,14 +233,32 @@ static BreakFlowError execute_node(BreakFlowRuntime *runtime, u32 id, bool resum
             host.entity_is_local_player = node->entity.index == runtime->local_player.index &&
                 node->entity.generation == runtime->local_player.generation;
         }
-        movie_view_shake_node_defaults(&in, false);
+        movie_view_shake_node_defaults(&in, ex);
         in.angle = (MovieVec3){node->a, node->b, node->c};
         in.shift = (MovieVec3){node->d, node->e, node->f};
-        in.duration = node->g;
         in.frequency = node->h;
         in.randomness = node->i;
-        (void)movie_view_shake_node_activate(runtime->view_system, &host, &in,
-                                             false, true, false, false);
+        if (ex) {
+            in.restriction = (MovieViewShakeRestriction)(node->view_shake_flags & 0x03u);
+            in.view = (node->view_shake_flags & 0x04u) != 0u
+                ? MOVIE_VIEW_SHAKE_CURRENT : MOVIE_VIEW_SHAKE_FIRST_PERSON;
+            in.ground_only = (node->view_shake_flags & 0x08u) != 0u;
+            in.sustain = node->g;
+            in.distance = node->j;
+            in.range_min = node->k;
+            in.range_max = node->l;
+            in.fade_in = node->m;
+            in.fade_out = node->n;
+            in.preset = node->view_shake_preset;
+        } else {
+            in.duration = node->g;
+        }
+        (void)movie_view_shake_node_activate(runtime->view_system, &host, &in, ex,
+                                             !ex || context->target_port == BREAK_FLOW_EXEC_IN,
+                                             ex && context->target_port ==
+                                                 BREAK_FLOW_VIEW_SHAKE_FREQUENCY_IN,
+                                             ex && context->target_port ==
+                                                 BREAK_FLOW_VIEW_SHAKE_STOP_IN);
         return fire(runtime, id, BREAK_FLOW_ACTION_EXEC_OUT, context);
     }
     if (node->type == BREAK_FLOW_NODE_ENTITY_ADD_ITEM) {
@@ -371,7 +395,7 @@ BreakFlowError break_flow_runtime_post(BreakFlowRuntime *runtime, u32 event_key,
             context.event_node = i;
             context.entity = entity;
             context.value = value;
-            return enqueue(runtime, i, false, runtime->now_tick, &context);
+            return enqueue(runtime, i, BREAK_FLOW_EXEC_IN, false, runtime->now_tick, &context);
         }
     }
     return BREAK_FLOW_STALE;
