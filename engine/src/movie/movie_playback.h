@@ -72,6 +72,9 @@ typedef struct MoviePlaybackHooks {
     /* ca_eyes_procedural GetIVal / Set(int): NULL means no such CVar. */
     bool (*procedural_get)(void *user, i32 *out_value);
     void (*procedural_set)(void *user, i32 value);
+    /* IMovieUser::BeginCutScene(resetFx) and EndCutScene. */
+    void (*cutscene_begin)(void *user, u32 sequence, bool reset_fx);
+    void (*cutscene_end)(void *user, u32 sequence);
 } MoviePlaybackHooks;
 
 typedef struct MoviePlayingSequence {
@@ -94,6 +97,8 @@ typedef struct MoviePlayback {
     i32 procedural_animation; /* m_nProceduralAnimation, saved at PlaySequence */
     f64 last_update_time;
     bool has_last_update_time;
+    bool editor;
+    bool cutscenes_paused_in_editor;
 } MoviePlayback;
 
 /* Not paused, stop behaviour GOTO_END_TIME, mov_NoCutscenes 0. */
@@ -114,6 +119,13 @@ bool movie_playback_stop(MoviePlayback *playback, u32 sequence);
  * ABORTED and restores ca_eyes_procedural to 1. */
 bool movie_playback_abort(MoviePlayback *playback, u32 sequence, bool leave_time);
 void movie_playback_stop_all(MoviePlayback *playback);
+/* The system editor mode used by Play/StopSequence and PauseCutScenes. */
+void movie_playback_set_editor(MoviePlayback *playback, bool editor);
+/* PauseCutScenes / ResumeCutScenes: pause ends every playing CUT_SCENE.
+ * Resume is ignored with no_cutscenes set; otherwise it clears the flag and
+ * calls BeginCutScene(resetFx=true) for each one. */
+void movie_playback_pause_cutscenes(MoviePlayback *playback);
+void movie_playback_resume_cutscenes(MoviePlayback *playback);
 bool movie_playback_is_playing(const MoviePlayback *playback, u32 sequence);
 /* Update(dt): nothing while paused. Each sequence is animated at its time
  * before this dt, then advanced; past the end it loops to the start

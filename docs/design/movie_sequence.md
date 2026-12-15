@@ -542,4 +542,12 @@ Break：新增 `movie_playback_update_at(playback, dt, frame_start_time, editor)
 
 测试：`test_movie_playback` 13/13（先因接口不存在编译失败）：首次零 dt 执行、同帧第二次跳过、新时间执行、编辑器重复执行、非零 dt 按序列原时间采样。`test_core_app_movie` 34/34：第一次零 dt 的角色定位增加一次，同帧第二次不增加，下一次非零 dt 再增加。变异 5 项全部判红（不检查 dt、不比较时间、编辑器也跳过、不记录时间、core_app 错用递增后的时间）。movie 标签 16 项、命名契约与 core_app 运行时回归通过，ASan+UBSan 下两个测试同数通过。
 
+## 49. 第四十八步：PauseCutScenes / ResumeCutScenes（2026-12-15 交付）
+
+参考 `CMovieSystem::PauseCutScenes`：设置 `m_bCutscenesPausedInEditor` 并对每个播放中的 CUT_SCENE 调 `EndCutScene(GetCutSceneFlags(true))`。`ResumeCutScenes` 在 `mov_NoCutscenes != 0` 时直接返回（标志保持），否则清标志并对每个播放中的 CUT_SCENE 调 `BeginCutScene(..., true)`。Play/StopSequence 在编辑器且暂停时不调用 Begin/End，非编辑器不受该标志抑制；End 在 STOP 监听事件之前。
+
+Break：新增 `MoviePlaybackHooks.cutscene_begin/end`、`movie_playback_set_editor` 和 `movie_playback_pause/resume_cutscenes`。Play 的 `tracked` 参数同时作为 Begin 的 `resetFx`（本模块 Play API 中原有的映射），Resume 固定传 true。`movie_playback_update_at` 同步编辑器状态。core_app 非编辑器且未注册这些视图钩子，现有行为不变。
+
+测试：`test_movie_playback` 14/14（先因钩子与接口不存在编译失败）：普通播放 Begin(reset=false)、Pause 的 End、暂停中 Play 不 Begin、暂停中 Stop 不 End、Resume 的 Begin(reset=true)、恢复后 Stop 先 End 再 STOP、no_cutscenes 阻止恢复且标志保持。变异 7 项全部判红（不保存编辑器状态、Play/Stop 不抑制、Pause 不 End、Resume 不过滤、resetFx 错、Stop 不 End）。movie 标签 16 项、命名契约与 core_app 运行时回归通过，ASan+UBSan 下该测试 14/14。
+
 每一步交付时在本文档追加实际的测试与变异结果。

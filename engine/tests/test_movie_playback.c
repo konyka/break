@@ -49,7 +49,7 @@ static void on_still_update(void *user, u32 sequence) {
 
 static void playback_start(MoviePlayback *playback, Recorder *r) {
     MoviePlaybackHooks hooks = {r, on_animate, on_activate, on_deactivate, on_event, on_still_update,
-                                NULL, NULL};
+                                NULL, NULL, NULL, NULL};
     memset(r, 0, sizeof(*r));
     movie_playback_init(playback, &hooks);
 }
@@ -241,7 +241,7 @@ static void nested_deactivate(void *user, u32 sequence) {
 
 static void nested_start(MoviePlayback *playback, Nested *n) {
     MoviePlaybackHooks hooks = {n, nested_animate, nested_activate, nested_deactivate, nested_event,
-                                NULL, NULL, NULL};
+                                NULL, NULL, NULL, NULL, NULL};
     memset(n, 0, sizeof(*n));
     n->playback = playback;
     movie_playback_init(playback, &hooks);
@@ -418,6 +418,54 @@ TEST(zero_dt_is_deduplicated_only_outside_the_editor) {
     ASSERT_STR_EQ(r.log, "A1@0;A1@0;A1@0;A1@0;A1@0.5;");
 }
 
+static void cutscene_begin(void *user, u32 sequence, bool reset_fx) {
+    char line[32];
+    (void)sequence;
+    snprintf(line, sizeof(line), "B%d;", reset_fx ? 1 : 0);
+    rec((Recorder *)user, line);
+}
+static void cutscene_end(void *user, u32 sequence) {
+    (void)sequence;
+    rec((Recorder *)user, "E;");
+}
+
+/* Editor-paused play and stop suppress the view callbacks. Pause ends every
+ * playing cut-scene, resume restarts them only when allowed, and stopping
+ * while paused does not end again. */
+TEST(pause_and_resume_cutscenes_control_view_callbacks) {
+    static MoviePlayback playback;
+    Recorder r;
+    MovieSequenceDesc first = seq(1u, MOVIE_SEQUENCE_CUT_SCENE, 0.0f, 1.0f);
+    MovieSequenceDesc second = seq(2u, MOVIE_SEQUENCE_CUT_SCENE, 0.0f, 1.0f);
+    playback_start(&playback, &r);
+    playback.hooks.cutscene_begin = cutscene_begin;
+    playback.hooks.cutscene_end = cutscene_end;
+    movie_playback_set_editor(&playback, true);
+    ASSERT_TRUE(movie_playback_play(&playback, &first, false, NAN, NAN));
+    ASSERT_STR_EQ(r.log, "B0;on1;START1;");
+    r.log[0] = '\0';
+    movie_playback_pause_cutscenes(&playback);
+    ASSERT_STR_EQ(r.log, "E;");
+    r.log[0] = '\0';
+    ASSERT_TRUE(movie_playback_play(&playback, &second, false, NAN, NAN));
+    ASSERT_STR_EQ(r.log, "on2;START2;");
+    r.log[0] = '\0';
+    ASSERT_TRUE(movie_playback_stop(&playback, 2u));
+    ASSERT_STR_EQ(r.log, "A2@1s;off2;STOP2;");
+    r.log[0] = '\0';
+    movie_playback_resume_cutscenes(&playback);
+    ASSERT_STR_EQ(r.log, "B1;");
+    r.log[0] = '\0';
+    ASSERT_TRUE(movie_playback_stop(&playback, 1u));
+    ASSERT_STR_EQ(r.log, "A1@1s;off1;E;STOP1;");
+    movie_playback_pause_cutscenes(&playback);
+    playback.no_cutscenes = true;
+    r.log[0] = '\0';
+    movie_playback_resume_cutscenes(&playback);
+    ASSERT_STR_EQ(r.log, "");
+    ASSERT_TRUE(playback.cutscenes_paused_in_editor);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(update_animates_then_advances_and_stops_at_the_end);
     RUN_TEST(loop_and_constant_out_of_range);
@@ -432,4 +480,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(still_update_is_editor_only_and_covers_playing_sequences);
     RUN_TEST(play_and_stop_drive_the_procedural_animation_cvar);
     RUN_TEST(zero_dt_is_deduplicated_only_outside_the_editor);
+    RUN_TEST(pause_and_resume_cutscenes_control_view_callbacks);
 TEST_MAIN_END()

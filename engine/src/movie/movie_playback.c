@@ -49,6 +49,11 @@ bool movie_playback_play(MoviePlayback *playback, const MovieSequenceDesc *seque
         playback->no_cutscenes) {
         return false;
     }
+    if ((sequence->flags & MOVIE_SEQUENCE_CUT_SCENE) &&
+        (!playback->editor || !playback->cutscenes_paused_in_editor) &&
+        playback->hooks.cutscene_begin) {
+        playback->hooks.cutscene_begin(playback->hooks.user, sequence->id, tracked);
+    }
     if (playback->hooks.activate) playback->hooks.activate(playback->hooks.user, sequence->id);
     ps = &playback->playing[playback->playing_count++];
     memset(ps, 0, sizeof(*ps));
@@ -83,6 +88,11 @@ static bool internal_stop(MoviePlayback *playback, u32 sequence, bool is_abort) 
             }
             if (playback->hooks.deactivate) playback->hooks.deactivate(playback->hooks.user, desc.id);
         }
+        if ((desc.flags & MOVIE_SEQUENCE_CUT_SCENE) &&
+            (!playback->editor || !playback->cutscenes_paused_in_editor) &&
+            playback->hooks.cutscene_end) {
+            playback->hooks.cutscene_end(playback->hooks.user, desc.id);
+        }
         notify(playback, desc.id, is_abort ? MOVIE_EVENT_ABORTED : MOVIE_EVENT_STOP);
     }
     if (playback->hooks.procedural_set) playback->hooks.procedural_set(playback->hooks.user, 1);
@@ -116,6 +126,7 @@ void movie_playback_update_at(MoviePlayback *playback, f32 dt, f64 frame_start_t
     u32 stop[MOVIE_PLAYBACK_MAX_PLAYING];
     u32 stop_count = 0u;
     if (!playback || playback->paused || !isfinite(dt)) return;
+    playback->editor = editor;
     if (dt == 0.0f && playback->has_last_update_time &&
         frame_start_time == playback->last_update_time && !editor) {
         return;
@@ -171,6 +182,33 @@ void movie_playback_still_update(MoviePlayback *playback, bool editor) {
     for (u32 i = 0u; i < playback->playing_count; ++i) {
         if (playback->hooks.still_update) {
             playback->hooks.still_update(playback->hooks.user, playback->playing[i].sequence.id);
+        }
+    }
+}
+
+void movie_playback_set_editor(MoviePlayback *playback, bool editor) {
+    if (playback) playback->editor = editor;
+}
+
+void movie_playback_pause_cutscenes(MoviePlayback *playback) {
+    if (!playback) return;
+    playback->cutscenes_paused_in_editor = true;
+    for (u32 i = 0u; i < playback->playing_count; ++i) {
+        if ((playback->playing[i].sequence.flags & MOVIE_SEQUENCE_CUT_SCENE) &&
+            playback->hooks.cutscene_end) {
+            playback->hooks.cutscene_end(playback->hooks.user, playback->playing[i].sequence.id);
+        }
+    }
+}
+
+void movie_playback_resume_cutscenes(MoviePlayback *playback) {
+    if (!playback || playback->no_cutscenes) return;
+    playback->cutscenes_paused_in_editor = false;
+    for (u32 i = 0u; i < playback->playing_count; ++i) {
+        if ((playback->playing[i].sequence.flags & MOVIE_SEQUENCE_CUT_SCENE) &&
+            playback->hooks.cutscene_begin) {
+            playback->hooks.cutscene_begin(playback->hooks.user, playback->playing[i].sequence.id,
+                                           true);
         }
     }
 }
