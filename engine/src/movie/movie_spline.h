@@ -180,3 +180,45 @@ bool movie_quat_track_set_value(MovieQuatTrack *track, f32 time, MovieQuat value
 bool movie_quat_track_get_value(MovieQuatTrack *track, f32 time, MovieQuat *out_value);
 u32 movie_quat_track_key_count(const MovieQuatTrack *track);
 const MovieQuatKey *movie_quat_track_key(const MovieQuatTrack *track, u32 key);
+
+/* Quat::CreateSquadRev, including rotations beyond 2pi. */
+MovieQuat movie_quat_squad_rev(f32 angle, MovieVec3 axis, MovieQuat p, MovieQuat a, MovieQuat b,
+                               MovieQuat q, f32 t);
+
+/* The legacy TCBAngleAxisSpline: relative angle-axis inputs converted to
+ * cumulative absolute quaternions before TCB tangent computation. */
+typedef struct MovieAngleAxisKey {
+    f32 time;
+    i32 flags;
+    f32 angle;
+    MovieVec3 axis;
+    MovieQuat value;
+    MovieQuat ds;
+    MovieQuat dd;
+    f32 tens;
+    f32 cont;
+    f32 bias;
+    f32 easeto;
+    f32 easefrom;
+} MovieAngleAxisKey;
+
+typedef struct MovieAngleAxisTrack {
+    MovieAngleAxisKey keys[MOVIE_SPLINE_MAX_KEYS];
+    u32 key_count;
+    bool modified;
+    u8 ort;
+    i32 track_flags;
+    f32 range_start;
+    f32 range_end;
+    MovieQuat default_value;
+} MovieAngleAxisTrack;
+
+void movie_angle_axis_track_init(MovieAngleAxisTrack *track);
+void movie_angle_axis_track_set_flags(MovieAngleAxisTrack *track, i32 flags);
+void movie_angle_axis_track_set_range(MovieAngleAxisTrack *track, f32 start, f32 end);
+bool movie_angle_axis_track_set_value(MovieAngleAxisTrack *track, f32 time, f32 angle,
+                                      MovieVec3 axis, const MovieTcbControls *controls,
+                                      bool is_default);
+bool movie_angle_axis_track_get_value(MovieAngleAxisTrack *track, f32 time, MovieQuat *out_value);
+u32 movie_angle_axis_track_key_count(const MovieAngleAxisTrack *track);
+const MovieAngleAxisKey *movie_angle_axis_track_key(MovieAngleAxisTrack *track, u32 key);

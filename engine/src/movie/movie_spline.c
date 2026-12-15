@@ -1050,3 +1050,254 @@ const MovieQuatKey *movie_quat_track_key(const MovieQuatTrack *track, u32 key) {
     if (!track || key >= track->key_count) return NULL;
     return &track->keys[key];
 }
+
+
+/* ---- Legacy angle-axis rotation track (TCBAngleAxisSpline) ---- */
+
+MovieQuat movie_quat_squad_rev(f32 angle, MovieVec3 axis, MovieQuat p, MovieQuat a, MovieQuat b,
+                               MovieQuat q, f32 t) {
+    const f32 pi = 3.14159265358979323846f;
+    f32 omega = 0.5f * angle;
+    f32 nrevs = 0.0f;
+    f32 s, v;
+    MovieQuat pp, r;
+    if (omega < pi - 0.00001f) return q_squad(p, a, b, q, t);
+    while (omega > pi - 0.00001f) {
+        omega -= pi;
+        nrevs += 1.0f;
+    }
+    if (omega < 0.0f) omega = 0.0f;
+    s = t * angle / pi;
+    if (s < 1.0f) {
+        pp = q_mul(p, q4(0.0f, axis.x, axis.y, axis.z));
+        r = q_squad(p, a, pp, pp, s);
+    } else {
+        v = s + 1.0f - 2.0f * (nrevs + omega / pi);
+        if (v <= 0.0f) {
+            while (s >= 2.0f) s -= 2.0f;
+            pp = q_mul(p, q4(0.0f, axis.x, axis.y, axis.z));
+            r = q_slerp(p, pp, s);
+        } else {
+            const MovieQuat qq = q_neg(q_mul(q, q4(0.0f, axis.x, axis.y, axis.z)));
+            r = q_squad(qq, qq, b, q, v);
+        }
+    }
+    return r;
+}
+
+static MovieQuat q_rotation_aa(f32 angle, MovieVec3 axis) {
+    return q4(cosf(angle * 0.5f), axis.x * sinf(angle * 0.5f),
+              axis.y * sinf(angle * 0.5f), axis.z * sinf(angle * 0.5f));
+}
+
+/* TCBAngleAxisSpline::compKeyDeriv, including its over-2pi previous term. */
+static void angle_axis_key_deriv(MovieAngleAxisTrack *t, u32 curr) {
+    const u32 last = t->key_count - 1u;
+    const bool closed = t->ort == MOVIE_ORT_LOOP;
+    MovieAngleAxisKey *k = &t->keys[curr];
+    MovieVec3 qm = {0.0f, 0.0f, 0.0f};
+    MovieVec3 qp = {0.0f, 0.0f, 0.0f};
+    MovieVec3 va, vb;
+    f32 fp = 1.0f;
+    f32 fn = 1.0f;
+    const f32 c = (f32)fabs(k->cont);
+    f32 tm, cm, cp, bm, bp, tmcm, tmcp, ksm, ksp, kdm, kdp;
+    const f32 pi = 3.14159265358979323846f;
+    if (curr > 0u || closed) {
+        const u32 prev = curr != 0u ? curr - 1u : last;
+        if (k->angle > 2.0f * pi) {
+            qm = v3_scale(pi * 0.5f, k->axis);
+        } else {
+            MovieQuat m = t->keys[prev].value;
+            if (q_dot(m, k->value) < 0.0f) m = q_neg(m);
+            qm = q_ln_dif(q_normalize_safe(m), q_normalize_safe(k->value));
+        }
+    }
+    if (curr < last || closed) {
+        const u32 next = curr != last ? curr + 1u : 0u;
+        MovieQuat qnext = t->keys[next].value;
+        if (q_dot(qnext, k->value) < 0.0f) qnext = q_neg(qnext);
+        qp = q_ln_dif(q_normalize_safe(k->value), q_normalize_safe(qnext));
+    }
+    if (curr == 0u && !closed) qm = qp;
+    if (curr == last && !closed) qp = qm;
+    if ((curr > 0u && curr < last) || closed) {
+        if (curr == 0u || curr == last) {
+            const f32 dts =
+                (t->range_end - t->keys[last].time) + (t->keys[0].time - t->range_start);
+            const f32 span = curr == 0u ? t->keys[1].time - t->keys[0].time
+                                        : t->keys[last].time - t->keys[last - 1u].time;
+            const f32 div = dts + span;
+            if (div != 0.0f) {
+                const f32 dt = 2.0f / div;
+                fp = dt * dts;
+                fn = dt * span;
+            }
+        } else {
+            const f32 div = (t->keys[curr + 1u].time - t->keys[curr - 1u].time);
+            if (div != 0.0f) {
+                const f32 dt = 2.0f / div;
+                fp = dt * (t->keys[curr].time - t->keys[curr - 1u].time);
+                fn = dt * (t->keys[curr + 1u].time - t->keys[curr].time);
+            }
+        }
+        fp += c - c * fp;
+        fn += c - c * fn;
+    }
+    cm = 1.0f - k->cont;
+    tm = 0.5f * (1.0f - k->tens);
+    cp = 2.0f - cm;
+    bm = 1.0f - k->bias;
+    bp = 2.0f - bm;
+    tmcm = tm * cm;
+    tmcp = tm * cp;
+    ksm = 1.0f - tmcm * bp * fp;
+    ksp = -tmcp * bm * fp;
+    kdm = tmcp * bp * fn;
+    kdp = tmcm * bm * fn - 1.0f;
+    va = v3_scale(0.5f, v3_add(v3_scale(kdm, qm), v3_scale(kdp, qp)));
+    vb = v3_scale(0.5f, v3_add(v3_scale(ksm, qm), v3_scale(ksp, qp)));
+    k->ds = q_mul(k->value, q_exp(vb));
+    k->dd = q_mul(k->value, q_exp(va));
+}
+
+static void angle_axis_update(MovieAngleAxisTrack *t) {
+    MovieQuat last = q_identity();
+    if (!t->modified) return;
+    for (u32 i = 1u; i < t->key_count; ++i) {
+        MovieAngleAxisKey key = t->keys[i];
+        u32 j = i;
+        while (j > 0u && t->keys[j - 1u].time > key.time) {
+            t->keys[j] = t->keys[j - 1u];
+            --j;
+        }
+        t->keys[j] = key;
+    }
+    for (u32 i = 0u; i < t->key_count; ++i) {
+        const MovieQuat relative = q_normalize_safe(q_rotation_aa(t->keys[i].angle, t->keys[i].axis));
+        last = q_mul(last, relative);
+        t->keys[i].value = last;
+    }
+    if (t->key_count > 1u) {
+        for (u32 i = 0u; i < t->key_count; ++i) angle_axis_key_deriv(t, i);
+    }
+    t->modified = false;
+}
+
+void movie_angle_axis_track_init(MovieAngleAxisTrack *track) {
+    if (!track) return;
+    memset(track, 0, sizeof(*track));
+    track->modified = true;
+    track->default_value = q_identity();
+}
+
+void movie_angle_axis_track_set_flags(MovieAngleAxisTrack *track, i32 flags) {
+    if (!track) return;
+    track->track_flags = flags;
+    if (flags & MOVIE_TRACK_LOOP) {
+        track->ort = MOVIE_ORT_LOOP;
+    } else if (flags & MOVIE_TRACK_CYCLE) {
+        track->ort = MOVIE_ORT_CYCLE;
+    } else {
+        track->ort = 0x01;
+    }
+}
+
+void movie_angle_axis_track_set_range(MovieAngleAxisTrack *track, f32 start, f32 end) {
+    if (!track) return;
+    track->range_start = start;
+    track->range_end = end;
+}
+
+bool movie_angle_axis_track_set_value(MovieAngleAxisTrack *track, f32 time, f32 angle,
+                                      MovieVec3 axis, const MovieTcbControls *controls,
+                                      bool is_default) {
+    static const MovieTcbControls zero_controls = {0};
+    const MovieTcbControls *c = controls ? controls : &zero_controls;
+    u32 index = 0u;
+    bool found = false;
+    if (!track || !isfinite(time) || !isfinite(angle) || !v3_finite(axis) ||
+        !isfinite(c->tens) || !isfinite(c->cont) || !isfinite(c->bias) ||
+        !isfinite(c->easeto) || !isfinite(c->easefrom)) {
+        return false;
+    }
+    if (is_default) {
+        track->default_value = q_normalize_safe(q_rotation_aa(angle, axis));
+        return true;
+    }
+    for (u32 i = 0u; i < track->key_count; ++i) {
+        if (fabsf(track->keys[i].time - time) < MOVIE_MIN_TIME_PRECISION) {
+            index = i;
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        if (track->key_count >= MOVIE_SPLINE_MAX_KEYS) return false;
+        index = track->key_count;
+        for (u32 i = 0u; i < track->key_count; ++i) {
+            if (track->keys[i].time > time) {
+                index = i;
+                break;
+            }
+        }
+        memmove(&track->keys[index + 1u], &track->keys[index],
+                (track->key_count - index) * sizeof(track->keys[0]));
+        memset(&track->keys[index], 0, sizeof(track->keys[0]));
+        track->keys[index].ds = q_identity();
+        track->keys[index].dd = q_identity();
+        track->key_count++;
+    }
+    track->keys[index].time = time;
+    track->keys[index].angle = angle;
+    track->keys[index].axis = axis;
+    track->keys[index].tens = c->tens;
+    track->keys[index].cont = c->cont;
+    track->keys[index].bias = c->bias;
+    track->keys[index].easeto = c->easeto;
+    track->keys[index].easefrom = c->easefrom;
+    track->modified = true;
+    return true;
+}
+
+bool movie_angle_axis_track_get_value(MovieAngleAxisTrack *track, f32 time, MovieQuat *out_value) {
+    u32 curr;
+    if (out_value) *out_value = q_identity();
+    if (!track || !out_value || !isfinite(time)) return false;
+    if (track->key_count == 0u) {
+        *out_value = track->default_value;
+        return true;
+    }
+    angle_axis_update(track);
+    if (time < track->keys[0].time) {
+        *out_value = track->keys[0].value;
+        return true;
+    }
+    if (track->ort == MOVIE_ORT_CYCLE || track->ort == MOVIE_ORT_LOOP) {
+        const f32 end_time = track->keys[track->key_count - 1u].time;
+        if (time > end_time) time = fmodf(time, end_time);
+    }
+    curr = 0u;
+    while (curr + 1u < track->key_count && track->keys[curr + 1u].time <= time) ++curr;
+    if (curr + 1u < track->key_count) {
+        const MovieAngleAxisKey *from = &track->keys[curr];
+        const MovieAngleAxisKey *to = &track->keys[curr + 1u];
+        f32 u = (time - from->time) / (to->time - from->time);
+        u = tcb_calc_ease(u, from->easefrom, to->easeto);
+        *out_value = q_normalize(movie_quat_squad_rev(to->angle, to->axis, from->value, from->dd,
+                                                      to->ds, to->value, u));
+    } else {
+        *out_value = track->keys[track->key_count - 1u].value;
+    }
+    return true;
+}
+
+u32 movie_angle_axis_track_key_count(const MovieAngleAxisTrack *track) {
+    return track ? track->key_count : 0u;
+}
+
+const MovieAngleAxisKey *movie_angle_axis_track_key(MovieAngleAxisTrack *track, u32 key) {
+    if (!track || key >= track->key_count) return NULL;
+    angle_axis_update(track);
+    return &track->keys[key];
+}

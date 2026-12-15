@@ -10225,6 +10225,13 @@ endif()
     add_test(NAME test_movie_sequence COMMAND test_movie_sequence)
     set_tests_properties(test_movie_sequence PROPERTIES LABELS "headless;movie")
 
+    add_executable(test_movie_angle_axis tests/test_movie_angle_axis.c
+        src/movie/movie_spline.c)
+    target_include_directories(test_movie_angle_axis PRIVATE ${TEST_INCLUDE_DIRS})
+    target_link_libraries(test_movie_angle_axis PRIVATE m)
+    add_test(NAME test_movie_angle_axis COMMAND test_movie_angle_axis)
+    set_tests_properties(test_movie_angle_axis PROPERTIES LABELS "headless;movie")
+
     add_executable(test_movie_scene_node tests/test_movie_scene_node.c
         src/movie/movie_scene_node.c src/movie/movie_spline.c src/movie/movie_track.c)
     target_include_directories(test_movie_scene_node PRIVATE ${TEST_INCLUDE_DIRS})

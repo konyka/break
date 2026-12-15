@@ -63,7 +63,7 @@ Break 的做法：新模块 `engine/src/movie/movie_spline.{h,c}`，C11、固定
 
 测试新增 4 项（共 16/16）。期望旋转来自一个独立的双精度 Python 实现，它按参考移植了 `compKeyDeriv`、`CreateSquad`、`SetSlerp`、`exp`、`log`：两键 slerp 22.5°/45° 与缓动后的 15°；三键（z0、z90、x90）中间切线与两段采样，加上 tension/continuity/bias 后的采样，中间键换到另一半球时结果不变；LOOP 闭合与回绕；满/非法。变异 9 项全部判红：squad 系数、半球翻转、`kdp` 的 −1、tension、bias 符号、continuity 修正、闭合判断、ds/dd 互换、slerp 最短弧。ASan+UBSan 16/16。
 
-尚未做：参考还有 `TCBAngleAxisSpline`（相对角轴输入，超过 2π 的 `CreateSquadRev`），只在旧数据中使用，后续按需移植。
+旧版 `TCBAngleAxisSpline`（相对角轴输入，超过 2π 的 `CreateSquadRev`）已在第五十步交付（见第 51 节）。
 
 ## 5. 第四步：离散轨道（2026-12-14 交付）
 
@@ -228,7 +228,7 @@ core_app 不再每帧直接在序列相机与跟随相机之间二选一，而�
 - ASan+UBSan：`test_core_app_movie` 9/9、`test_core_app_runtime` 116/116。
 - 真实 CLI（record 模式）：`movie-play 5 10 1` 在第 20 tick 切到视图 1001 且眼点不动，第 21 tick 眼点 z 从 -10 到 -6.67，第 40 tick 回到视图 1000 且眼点保持 z≈22.34，第 45 tick 为 10.93。
 
-尚未做：多序列同时播放时的过场计数。GPU 实拍见第十六步，震屏见第十七步，视锥见第二十步。
+多序列同时播放时的过场计数已由 `movie_view_system_begin_cut_scene/end_cut_scene` 实现，子序列与父序列过场标志合并见第二十五步。GPU 实拍见第十六步，震屏见第十七步，视锥见第二十步。
 
 ## 17. 第十六步：真实设备上核对相机交接（2026-12-15 交付）
 
@@ -317,7 +317,7 @@ core_app 的投影仍是自己的（FOV 默认 1 弧度、近 0.1、远 200，�
 
 测试（先因字段不存在编译失败或加载失败为 RED）：`test_movie_scene_node` 7/7（播放与停止顺序、子序列结束后重播、时长写回、复位停止；覆盖时间、负区间时长为 0、不停止上一个、未知名字不改时长、复位期间不执行；空名键只停止上一个、LOOP 回绕长度含时长）；`test_movie_xml` 7/7（四种键的属性读取）。变异 14 项全部判红，其中“空名也播放”“回绕长度不含时长”首轮未被抓到，补了 `sequence_track_empty_key_and_loop_length` 后判红；“子序列结束不重播”首轮变异文本不能编译，重写后判红。ASan+UBSan 下相关测试全部通过。
 
-尚未接入：core_app 的 `--movie` 只加载一个 `<Sequence>`，没有按名字查找的序列库（参考 `CMovieSystem::Serialize` 的 `SequenceData`），所以子序列与父序列的过场标志合并（`GetCutSceneFlags` 的 `m_pParentSequence` 分支）以及多序列同时播放时的过场计数还没有可运行的路径，留待加载多序列之后。
+子序列与父序列的过场标志合并（`GetCutSceneFlags` 的 `m_pParentSequence` 分支）和多序列播放已在第二十四至二十六步接入 core_app 的 `<SequenceData>` 序列库；过场计数由视图系统实现，编辑器子序列预览见第四十九步。
 
 同时修正上一步文档中的用词以满足仓库命名契约（`test_repo_naming_contract` 禁止的词），上一步的提交 `7fda5ac3` 在推送时没有跑该契约。
 
@@ -557,5 +557,15 @@ Break：新增 `MoviePlaybackHooks.cutscene_begin/end`、`movie_playback_set_edi
 Break：`MovieSceneNodeHooks` 新增 `sequence_range` 与 `animate_sequence`，节点保存 dt/fps，序列从 `MovieAnimContext` 一起转发。core_app 实现真实子序列求值与 actor 报告，非编辑器行为不变。
 
 测试：`test_movie_scene_node` 13/13（先因类型和字段不存在编译失败）：普通范围偏移、结束钳制、single_frame、覆盖起止、非编辑器不预览。`test_movie_sequence` 12/12（上下文时间、dt、fps 传递）。`test_core_app_movie` 34/34 保持现有路径。变异 5 项全部判红（非编辑器也预览、忽略范围起点、不钳结束、丢 single_frame、清 dt/fps）。movie 标签 16 项、命名契约与 core_app 运行时回归通过，ASan+UBSan 下三个测试同数通过。
+
+## 51. 第五十步：旧版 TCBAngleAxisSpline 与 CreateSquadRev（2026-12-15 交付）
+
+参考 `TCBAngleAxisSpline`（`TCBSpline.h:474`）：每个输入键是相对角轴，先按时间排序，再把 `SetRotationAA(angle, axis)` 归一化后乘到上一键的绝对四元数上。切线沿用 TCBQuatSpline 的系数和时间比例，但当前键角度超过 2π 时上一项改为 `axis * π/2`，不再用上一绝对四元数的 `LnDif`。插值用目标键的角度和轴调用 `Quat::CreateSquadRev` 并归一化。
+
+`CreateSquadRev`：半角小于 π 时退化为普通 squad；超过时先按 π 计算圈数，`s = t * angle / π`。首段用 `p * axis` 构成 squad；中间在大圆上 slerp；末段用 `-q * axis` 构成 squad。`nrevs + omega/π` 是总量，单独删除圈数循环是等价改写。
+
+Break：新增 `movie_quat_squad_rev` 和 `MovieAngleAxisTrack`（键含相对 angle/axis、绝对 value 与 ds/dd），支持默认单位旋转、TCB 控制项、时间合并、有限值校验、LOOP/CYCLE 和范围。没有把这组旧格式角轴键接入当前 XML（旧格式仍明确拒绝）。
+
+测试：`test_movie_angle_axis` 4/4（先因类型和函数不存在编译失败）：普通 squad、超过 2π 的首/中/末三段、非相同切线、相对键累积、超过 2π 的特殊切线、有限值和真正 LOOP 中点。闭合 LOOP 还验证了浮点微小负点积会翻转末端四元数，不能用理想零值近似。变异 10 项中 9 项判红，圈数循环删除为上述等价项；首轮首段切线相同造成的巧合和函数锚点误中，分别通过非相同切线与收窄锚点解决。movie 标签 17 项、命名契约与 core_app 运行时回归通过，ASan+UBSan 下该测试 4/4。
 
 每一步交付时在本文档追加实际的测试与变异结果。
