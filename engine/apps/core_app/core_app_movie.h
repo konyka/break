@@ -87,9 +87,8 @@ typedef struct CoreAppMovieStats {
     f32 last_morph_time;
     /* Character-track StartAnimation requests, layer-time seeks and full
      * stops, with the last animation, layer, normalized time and whether
-     * the seek was manual. core_app's locomotion has no Track View
-     * exclusive mode or animation set, so these are reported, not played,
-     * and key lengths are not looked up. */
+     * the seek was manual. Without character host hooks these are only
+     * reported and key lengths are not looked up. */
     u64 character_starts;
     u64 character_seeks;
     u64 character_stops;
@@ -142,3 +141,9 @@ void core_app_movie_set_script_hooks(CoreAppMovie *movie, void *user,
                                      void (*set_global)(void *user, const char *name, f32 value),
                                      bool (*set_in_table)(void *user, const char *table,
                                                           const char *key, f32 value));
+/* Optional character-system host calls, in addition to the statistics.
+ * duration supplies the animation set's length for PrepareAnimations and
+ * StartAnimation; driven_motion is the state restored by stop. NULL hooks
+ * leave the host's animation untouched. */
+void core_app_movie_set_character_hooks(CoreAppMovie *movie,
+                                        const MovieCharacterHooks *hooks);

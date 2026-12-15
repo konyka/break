@@ -150,6 +150,9 @@ typedef struct CoreLevel {
     bool target_in_sight;
     AnimBlendState locomotion;
     AnimLoco1D loco;
+    bool movie_animation_active;
+    bool movie_animation_layers[3];
+    f32 movie_locomotion_time[2];
     Vec3 previous_user_position;
     bool previous_user_position_valid;
     AnimFacialLibrary facial;
@@ -1526,6 +1529,73 @@ static bool app_movie_set_in_table(void *user, const char *table, const char *ke
                     "COREAPPTRACE version=1 event=movie_script tick=%u name=%s key=%s value=%.9g set=%u\n",
                     app->tick, table, key, (double)value, set ? 1u : 0u);
     return set;
+}
+
+static bool app_movie_animation_known(const char *name) {
+    return strcmp(name, "walk") == 0 || strcmp(name, "run") == 0;
+}
+
+static bool app_movie_animation_duration(void *user, const char *name, f32 *out_seconds) {
+    CoreApp *app = (CoreApp *)user;
+    if (!app->level || !app_movie_animation_known(name)) return false;
+    *out_seconds = app->level->animation.duration;
+    return true;
+}
+
+static bool app_movie_animation_driven_motion(void *user) {
+    (void)user;
+    return false;
+}
+
+static void app_movie_animation_start(void *user, const MovieKey *key, i32 layer) {
+    CoreApp *app = (CoreApp *)user;
+    CoreLevel *level = app->level;
+    AnimationLayer *target;
+    if (!level || layer < 0 || layer >= 3 || !app_movie_animation_known(key->u.character.animation)) {
+        return;
+    }
+    if (!level->movie_animation_active) {
+        for (u32 i = 0u; i < 2u; ++i) {
+            level->movie_locomotion_time[i] = level->locomotion.layers[i].time;
+        }
+        for (u32 i = 0u; i < 3u; ++i) level->locomotion.layers[i].active = false;
+        level->movie_animation_active = true;
+    }
+    level->movie_animation_layers[layer] = true;
+    anim_crossfade(&level->locomotion, (u32)layer, 0u, key->u.character.blend_time);
+    target = &level->locomotion.layers[layer];
+    target->speed = 0.0f;
+    target->weight = 1.0f;
+    target->looping = key->u.character.loop;
+    target->active = true;
+}
+
+static void app_movie_animation_seek(void *user, i32 layer, f32 normalized, bool manual) {
+    CoreApp *app = (CoreApp *)user;
+    CoreLevel *level = app->level;
+    f32 time;
+    (void)manual;
+    if (!level || layer < 0 || layer >= 3 || !level->movie_animation_active ||
+        !level->movie_animation_layers[layer]) {
+        return;
+    }
+    time = normalized * level->animation.duration;
+    for (i32 i = layer; i < layer + 3 && i < 3; ++i) level->locomotion.layers[i].time = time;
+}
+
+static void app_movie_animation_stop(void *user, bool driven_motion) {
+    CoreApp *app = (CoreApp *)user;
+    CoreLevel *level = app->level;
+    (void)driven_motion;
+    if (!level || !level->movie_animation_active) return;
+    level->movie_animation_active = false;
+    memset(level->movie_animation_layers, 0, sizeof(level->movie_animation_layers));
+    for (u32 i = 0u; i < 3u; ++i) level->locomotion.layers[i].active = false;
+    level->locomotion.crossfade.active = false;
+    for (u32 i = 0u; i < 2u; ++i) {
+        level->locomotion.layers[i].time = level->movie_locomotion_time[i];
+        level->locomotion.layers[i].speed = 1.0f;
+    }
 }
 
 /* Starts the --movie sequence on the first level tick unless the scenario
@@ -3576,7 +3646,7 @@ static BreakRuntimeError app_tick_level(CoreApp *app, u32 tick,
     }
     level->previous_user_position = position;
     level->previous_user_position_valid = true;
-    anim_loco1d_apply(&level->loco, &level->locomotion, speed);
+    if (!level->movie_animation_active) anim_loco1d_apply(&level->loco, &level->locomotion, speed);
     f32 walk_weight = 0.0f;
     f32 run_weight = 0.0f;
     for (u32 layer = 0u; layer < 2u; layer++) {
@@ -3589,19 +3659,20 @@ static BreakRuntimeError app_tick_level(CoreApp *app, u32 tick,
     /* level.banm is the clip behind both locomotion indices. Evaluate the
      * actual local TRS after sampling the weights; the indices above have
      * already been consumed for the walk/run trace. */
-    for (u32 layer = 0u; layer < 2u; layer++) {
+    for (u32 layer = 0u; layer < (level->movie_animation_active ? 3u : 2u); layer++) {
         level->locomotion.layers[layer].clip_index = 0u;
     }
     anim_blend_evaluate(&level->locomotion, CORE_APP_FIXED_DT, &level->animation, 1u);
     result = app_trace(app,
         "COREAPPTRACE version=1 event=loco tick=%u generation=%" PRIu64
-        " speed=%.9g walk_weight=%.9g run_weight=%.9g px=%.9g py=%.9g pz=%.9g qy=%.9g sx=%.9g\n",
+        " speed=%.9g walk_weight=%.9g run_weight=%.9g px=%.9g py=%.9g pz=%.9g qy=%.9g sx=%.9g fade=%u\n",
         tick, level->generation, (double)speed, (double)walk_weight, (double)run_weight,
         (double)level->locomotion.local_positions[0].e[0],
         (double)level->locomotion.local_positions[0].e[1],
         (double)level->locomotion.local_positions[0].e[2],
         (double)level->locomotion.local_rotations[1].e[1],
-        (double)level->locomotion.local_scales[2].e[0]);
+        (double)level->locomotion.local_scales[2].e[0],
+        level->locomotion.crossfade.active ? 1u : 0u);
     if (result != BREAK_RUNTIME_OK) return result;
     {
         f32 weights[1] = {0.0f};
@@ -3869,6 +3940,15 @@ BreakRuntimeError core_app_run(const CoreAppConfig *config, int *out_exit_code) 
         result = core_app_movie_create(movie_bytes, movie_size, &app->movie, movie_error,
                                        sizeof(movie_error));
         if (result == BREAK_RUNTIME_OK) {
+            MovieCharacterHooks animation_hooks;
+            memset(&animation_hooks, 0, sizeof(animation_hooks));
+            animation_hooks.user = app;
+            animation_hooks.driven_motion = app_movie_animation_driven_motion;
+            animation_hooks.start = app_movie_animation_start;
+            animation_hooks.duration = app_movie_animation_duration;
+            animation_hooks.seek = app_movie_animation_seek;
+            animation_hooks.stop = app_movie_animation_stop;
+            core_app_movie_set_character_hooks(app->movie, &animation_hooks);
             core_app_movie_set_script_hooks(app->movie, app, app_movie_set_global,
                                             app_movie_set_in_table);
         }

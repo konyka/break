@@ -450,7 +450,7 @@ Break：轨道沿用选择键（`MOVIE_KEY_SELECT`，`selection` 与 `duration`�
 
 XML 只接受 `ParamId 10 Type 10`；11/12 仅在无 `Type` 的旧格式分支折叠为 10，而 Break 对旧格式仍明确报 UNSUPPORTED。`CCharacterTrack::SerializeKey` 读 `anim length blend speed loop unload inplace start`，缺省时长、混合、起始为 0、速度 1、三个布尔为 false（不是 `ICharacterKey` 构造器的混合 0.2）。每条离散轨道也读自己的 `StartTime/EndTime`；`GetKeyInfo` 的非循环角色键时长为 `(length - start) / speed`，循环角色/声音键持续到下一键或该轨道 `EndTime`，参与 LOOP/CYCLE 回绕。相机节点没有角色动画参数，拒绝该轨道。
 
-Break：新增 `MOVIE_KEY_CHARACTER`、`MovieCharacterHooks`，每个实体节点最多存四条轨道、只执行前三条；序列把 `MovieAnimContext.dt` 传入实体节点，`ComputeTimeRange` 计入角色轨道。core_app 没有 Track View 独占动画模式或动画集长度查询，因此不接管既有 locomotion；启动、归一化定位、手动定位标志与停止计入 `CoreAppMovieStats.character_starts/character_seeks/character_stops` 及最后一项动画信息，键长度保持 XML 值。
+Break：新增 `MOVIE_KEY_CHARACTER`、`MovieCharacterHooks`，每个实体节点最多存四条轨道、只执行前三条；序列把 `MovieAnimContext.dt` 传入实体节点，`ComputeTimeRange` 计入角色轨道。core_app 起初只把启动、归一化定位、手动定位标志与停止计入 `CoreAppMovieStats.character_starts/character_seeks/character_stops` 及最后一项动画信息；第四十步已通过宿主钩子接管实际 locomotion 姿势（见第 40 节），未装宿主钩子的独立 `core_app_movie` 仍保持只统计、键长度保持 XML 值的行为。
 
 测试：`test_movie_track` 6/6（角色/声音键时长与轨道范围，先因接口不存在编译失败）；`test_movie_entity_node` 20/20（先编译失败：启动门控、精确键时间重启、倒退、时长写回、归一化定位、手动定位阈值、循环取模、三层与第四层不执行、参考计数、正常停止与 Reset 恢复根运动、面部序列准备与复位）；`test_movie_xml` 22/22（先有两项失败：全部键属性与缺省、轨道时间范围、错误类型、相机节点、旧参数 11）；`test_movie_sequence` 9/9（上下文 dt 传递）；`test_core_app_movie` 28/28（先因统计字段不存在编译失败：一次启动、三次定位、结束时一次停止）。变异共 37 项，35 项判红、2 项等价：在已经 `!resetting` 的块内再给空轨道判断加 `!resetting`；把循环时长的“下一键或范围末”改成只用范围末（唯一调用方只查询末键）。首轮存活的精确键时间、起始偏移、速度门控、正常停止根运动和相机类型检查补测试后均判红；零长度循环的期望按参考修正为“启动、无定位、同帧停止”。movie 标签 16 项、命名契约与 `test_core_app_runtime` 共 3 项通过，ASan+UBSan 下五个相关测试全部通过。
 
@@ -469,5 +469,13 @@ Break：新增 `MOVIE_KEY_CHARACTER`、`MovieCharacterHooks`，每个实体节�
 Break：`MovieCameraParam` 固定上述参数值，新增 `movie_camera_node_{set,get}_param_vec{3,4}`；状态直接写入既有 `MovieCameraShake`，后续 Shake 帧按既有相位逻辑使用，不增加 core_app 调用方。
 
 测试：`test_movie_camera_node` 13/13（先因类型、参数和函数不存在编译失败）：默认读取、四种 Vec3、三种 Vec4、setter false/getter true、频率与工作参数重置、其余不重置、working 的 z/w 为 0、未知参数与 NULL。变异 14 项全部判红；首轮两个存活分别是 A/B 被设为同值导致读错路不可见，以及缺少 NULL getter 用例，补不同值和 NULL 后均判红。movie 标签 16 项、命名契约与 core_app 运行时回归通过，ASan+UBSan 下该测试 13/13。
+
+## 40. 第三十九步：core_app 执行 Track View 角色动画（2026-12-15 交付）
+
+第三十六步已完成轨道行为，但 core_app 当时只统计请求。本轮新增 `core_app_movie_set_character_hooks`，在统计之外把启动、动画集时长、归一化定位、根运动查询与停止转发给宿主。core_app 的 `walk` / `run` 都映射到现有 `level.banm`，时长用于 Activate 和启动写回；未知动画不接管。共享剪辑是当前资源限制，不是完整的分名动画集。
+
+首次有效启动保存普通 locomotion 两层时间并停用各层；键的混合时间建立 crossfade，轨道层速度为 0、权重为 1，循环取键值。seek 按参考同时写 `layer..layer+2` 的绝对时间。独占期间跳过 `anim_loco1d_apply`，但混合求值仍推进 dt，使 crossfade 完成而剪辑不被额外推进。最后停止后清除 crossfade，恢复普通两层时间与速度 1。`event=loco` 追加 `fade` 显示混合状态。这里交付的是实际 CPU 局部 TRS 接管，不是 GPU 蒙皮验收。
+
+测试：`test_core_app_runtime` 121/121（先因没有 `fade` 字段而 RED，随后因停止时漏恢复速度而找到并修复真实缺陷）：普通先运行一帧，电影依次输出 0、dt、2dt 姿势，crossfade 完成后停止并恢复普通续播；播放期间半轴输入制造普通混合权重，停止前释放以严格检查恢复；未知动画不接管。`test_core_app_movie` 29/29 保持无宿主钩子时的只统计路径。变异 13 项全部判红，其中“独占期间仍执行普通 locomotion”在怠速下首轮不可见，补半轴场景后判红。完整 core_app 标签无失败（3 个既有 nm 用例跳过），ASan+UBSan 下 runtime 与 movie 同数通过。
 
 每一步交付时在本文档追加实际的测试与变异结果。

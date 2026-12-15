@@ -207,7 +207,7 @@ event=sim tick=<n> generation=<g> chaser_x=<f> chaser_z=<f> nav_version=<u> path
 
 ### 接线
 
-`stage_simulation` 初始化一维 locomotion：阈值 0 对应步行剪辑 0，阈值 4 对应跑步剪辑 1，混合写进 `AnimBlendState` 的前两层。每个固定步在用户位置 trace 之后，用相邻 tick 的水平位移除以 `CORE_APP_FIXED_DT` 得到速度，竖直位移不计入。`anim_loco1d_apply` 把权重大的样本放在主层、小的放在次层，trace 按 `clip_index` 取值，不按层号取值。2026-12-15 起，取完权重后把两层的剪辑索引都映射到唯一的 `level.banm`，以三关节状态调用 `anim_blend_evaluate`，不再只更新权重；trace 末尾的 `px/py/pz` 来自关节 0 的局部平移、`qy` 来自关节 1 的局部旋转、`sx` 来自关节 2 的局部缩放。这是实际 CPU 姿势求值与可观察输出，尚不表示 Track View 已接管该状态或 GPU 已使用这份姿势。
+`stage_simulation` 初始化一维 locomotion：阈值 0 对应步行剪辑 0，阈值 4 对应跑步剪辑 1，混合写进 `AnimBlendState` 的前两层。每个固定步在用户位置 trace 之后，用相邻 tick 的水平位移除以 `CORE_APP_FIXED_DT` 得到速度，竖直位移不计入。`anim_loco1d_apply` 把权重大的样本放在主层、小的放在次层，trace 按 `clip_index` 取值，不按层号取值。2026-12-15 起，取完权重后把两层的剪辑索引都映射到唯一的 `level.banm`，以三关节状态调用 `anim_blend_evaluate`，不再只更新权重；trace 末尾的 `px/py/pz` 来自关节 0 的局部平移、`qy` 来自关节 1 的局部旋转、`sx` 来自关节 2 的局部缩放。这是实际 CPU 姿势求值与可观察输出，Track View 的接管见本文 2026-12-15 后续补充；GPU 是否使用这份姿势不由此证明。
 
 ### trace
 
@@ -3115,8 +3115,19 @@ Chaser 位置同时是 object 1 皮肤资源的内容，冻结后不再触发 re
 
 ## 补充（2026-12-15）：locomotion 实际求值与动画时间进 checkpoint
 
-`app_tick_level` 现在在 `anim_loco1d_apply` 后实际调用 `anim_blend_evaluate`。两个 locomotion 样本索引共享现有 `level.banm`，因此求值前统一映射到剪辑 0，walk/run 权重仍在映射前读取；骨骼状态改为三个关节，匹配烘焙剪辑的平移、旋转和缩放通道。`event=loco` 在原字段后追加 `px py pz qy sx`，只读字段顺序不变。本项证明 CPU 局部 TRS 求值，不宣称 Track View 独占动画或 GPU 姿势输出。
+`app_tick_level` 现在在 `anim_loco1d_apply` 后实际调用 `anim_blend_evaluate`。两个 locomotion 样本索引共享现有 `level.banm`，因此求值前统一映射到剪辑 0，walk/run 权重仍在映射前读取；骨骼状态改为三个关节，匹配烘焙剪辑的平移、旋转和缩放通道。`event=loco` 在原字段后追加 `px py pz qy sx`，只读字段顺序不变。本项证明 CPU 局部 TRS 求值，为下节的 Track View 接管提供实际目标，不宣称 GPU 姿势输出。
 
 首次完整 core_app 回归暴露两处问题：locomotion 生命周期旧正则要求 `run_weight=0` 后立即换行，已扩展到新增姿势字段；roundtrip 则发现剪辑时间在读档后从 0 重启。为此 `runtime_<g>.bin` 升到版本 5，正文从 496 扩到 504 字节、文件总长 520 字节，偏移 496 和 500 各保存一个 locomotion 层的 `time`。`app_capture_state` 保存两层时间，`app_apply_state` 恢复，解码拒绝非有限值；旧版本仍按版本号拒绝。只保存时间是因为剪辑索引、权重和激活状态每 tick 都由 `anim_loco1d_apply` 重建，当前 core_app 没有交叉淡入状态需要迁移。
 
 验证：`test_core_app_runtime` 新增 `locomotion_evaluates_the_loaded_animation_clip`，先因没有姿势字段而 RED；闲置首帧和两层同时激活的移动帧分别得到 dt、2dt 的平移/旋转/缩放，证明第二层不会落入缺失剪辑的衰减路径。roundtrip 的 60 行严格逐行比较恢复通过，损坏矩阵新增 `loco_nan`，NaN 动画时间在 `stage=checkpoint` 拒绝。变异共 10 项全部判红：不求值、dt 为 0、不做共享剪辑映射、只初始化一个关节、读错旋转/缩放通道、删除姿势 trace、不保存、不恢复和不检查时间有限值。完整 core_app 标签无失败（3 个既有 nm 用例跳过），ASan+UBSan 下 runtime 120/120。
+
+
+## 补充（2026-12-15）：Track View 角色轨道接管 locomotion 姿势
+
+`core_app_movie_set_character_hooks` 在既有启动/定位/停止统计之外增加可选宿主转发。core_app 的 `walk`、`run` 名称都映射到现有 `level.banm`，其时长同时供 `PrepareAnimations` 和启动时写回；未知名称不接管姿势。该映射是当前资源边界，不是两个独立动画剪辑。
+
+首次有效启动保存普通 locomotion 两层时间并停用各层，随后由轨道层启动对应动画：使用键的混合时间建立 crossfade，层速度设为 0，权重为 1，循环标志取自键。每次 seek 按 `normalized * duration` 写参考要求的 `layer..layer+2` 时间。独占期间不再调用 `anim_loco1d_apply`，但 `anim_blend_evaluate` 仍接收固定 dt，因而 crossfade 正常完成而速度为 0 的剪辑不会额外前进。最后停止时清除 crossfade，恢复普通两层的时间与速度 1，下一帧由普通 locomotion 接管。`event=loco` 末尾新增 `fade` 表示 crossfade 是否仍在进行。
+
+端到端 `movie_character_track_drives_the_pose_and_restores_locomotion` 先 RED：普通移动一帧后在 tick 2 启动电影，依次观察到普通 dt 姿势、电影 0/dt/2dt 姿势和停止后的普通续播；混合在第二帧结束。播放期间使用半轴输入制造普通混合权重，证明普通 locomotion 不会覆盖 Track View；停止前释放轴以便严格断言恢复值。未知 `nobody` 动画的两帧仍走普通 locomotion。首轮还抓到停止时漏恢复速度（普通动画停在绑定姿势），已修复并由同一用例覆盖。
+
+验证：runtime 121/121、core_app movie 29/29，完整 core_app 标签无失败（3 个既有 nm 用例跳过），ASan+UBSan 两者同数通过。变异 13 项全部判红：不转发启动/时长/定位/停止、不保存宿主钩子、接受未知名、不建 crossfade、速度不为 0、不保存/恢复普通状态、不清独占、仍执行普通 locomotion 权重更新、core_app 不接钩子。其中最后一项在怠速场景首轮存活，补半轴混合权重后判红。

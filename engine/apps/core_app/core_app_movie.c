@@ -30,6 +30,7 @@ struct CoreAppMovie {
     MoviePlayback playback;
     MovieCameraParams camera;
     CoreAppMovieStats stats;
+    MovieCharacterHooks character_host;
     /* The reference view system the movie camera is handed to. */
     MovieViewSystem views;
     u32 follow_view;
@@ -285,14 +286,29 @@ static void movie_morph(void *user, const MovieKey *key, f32 start_time) {
     movie->stats.last_morph_time = start_time;
 }
 
-/* The character tracks' skeleton requests. core_app keeps its own
- * locomotion, so the Track View requests are only reported. */
+/* The character tracks' skeleton requests, counted here and optionally
+ * forwarded to the host's animation state. */
 static void movie_character_start(void *user, const MovieKey *key, i32 layer) {
     CoreAppMovie *movie = ((NodeContext *)user)->movie;
     movie->stats.character_starts++;
     snprintf(movie->stats.last_character_animation,
              sizeof(movie->stats.last_character_animation), "%s", key->u.character.animation);
     movie->stats.last_character_layer = layer;
+    if (movie->character_host.start) {
+        movie->character_host.start(movie->character_host.user, key, layer);
+    }
+}
+
+static bool movie_character_duration(void *user, const char *animation, f32 *out_seconds) {
+    CoreAppMovie *movie = ((NodeContext *)user)->movie;
+    return movie->character_host.duration &&
+           movie->character_host.duration(movie->character_host.user, animation, out_seconds);
+}
+
+static bool movie_character_driven_motion(void *user) {
+    CoreAppMovie *movie = ((NodeContext *)user)->movie;
+    return movie->character_host.driven_motion &&
+           movie->character_host.driven_motion(movie->character_host.user);
 }
 
 static void movie_character_seek(void *user, i32 layer, f32 normalized, bool manual) {
@@ -301,12 +317,15 @@ static void movie_character_seek(void *user, i32 layer, f32 normalized, bool man
     movie->stats.last_character_layer = layer;
     movie->stats.last_character_time = normalized;
     movie->stats.last_character_manual = manual;
+    if (movie->character_host.seek) {
+        movie->character_host.seek(movie->character_host.user, layer, normalized, manual);
+    }
 }
 
 static void movie_character_stop(void *user, bool driven_motion) {
     CoreAppMovie *movie = ((NodeContext *)user)->movie;
-    (void)driven_motion;
     movie->stats.character_stops++;
+    if (movie->character_host.stop) movie->character_host.stop(movie->character_host.user, driven_motion);
 }
 
 /* ITrackEventListener::OnTrackEvent(TER_TRIGGERED) for every sequence. */
@@ -353,6 +372,8 @@ static void wire_nodes(CoreAppMovie *movie) {
                 seq->entities[i].character_hooks.start = movie_character_start;
                 seq->entities[i].character_hooks.seek = movie_character_seek;
                 seq->entities[i].character_hooks.stop = movie_character_stop;
+                seq->entities[i].character_hooks.duration = movie_character_duration;
+                seq->entities[i].character_hooks.driven_motion = movie_character_driven_motion;
             } else if (seq->kinds[i] == MOVIE_NODE_CAMERA) {
                 MovieCameraNode *camera = &seq->cameras[i];
                 camera->entity.noise = &movie->noise;
@@ -557,6 +578,13 @@ void core_app_movie_set_cvar_hooks(CoreAppMovie *movie, void *user,
             if (seq->kinds[i] == MOVIE_NODE_CVAR) movie_cvar_node_set_hooks(&seq->cvars[i], &hooks);
         }
     }
+}
+
+void core_app_movie_set_character_hooks(CoreAppMovie *movie,
+                                        const MovieCharacterHooks *hooks) {
+    if (!movie) return;
+    memset(&movie->character_host, 0, sizeof(movie->character_host));
+    if (hooks) movie->character_host = *hooks;
 }
 
 void core_app_movie_set_script_hooks(CoreAppMovie *movie, void *user,

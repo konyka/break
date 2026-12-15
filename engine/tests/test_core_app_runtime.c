@@ -4753,6 +4753,132 @@ TEST(locomotion_evaluates_the_loaded_animation_clip) {
     ASSERT_FLOAT_EQ(sx[1], 1.0f + 2.0f / 30.0f, 2e-5);
 }
 
+/* A Character track owns the pose while it plays: the first seek is to
+ * zero, subsequent frames use the normalized key time, and its blend timer
+ * advances without advancing the speed-zero clip. At the end ordinary
+ * locomotion resumes from the time saved before the takeover. */
+TEST(movie_character_track_drives_the_pose_and_restores_locomotion) {
+    static const char scenario_text[] =
+        "core-app-scenario 1\n"
+        "seed 12648430\n"
+        "fixed-dt-ns 16666667\n"
+        "1 level\n"
+        "1 pad 0 1 0.5\n"
+        "2 movie-play\n"
+        "4 pad 0 1 0\n"
+        "6 quit\n";
+    static const char movie_text[] =
+        "<Sequence Name=\"anim\" StartTime=\"0\" EndTime=\"0.06\"><Nodes>"
+        "<Node Id=\"1\" Type=\"1\" Name=\"User\"><Track ParamId=\"10\" Type=\"10\">"
+        "<Key time=\"0\" anim=\"walk\" blend=\"0.025\"/></Track></Node></Nodes></Sequence>";
+    char scenario_path[512];
+    char trace_path[512];
+    char movie_path[512];
+    char line[1024];
+    FILE *file;
+    CoreAppConfig config;
+    BreakRuntimeError result;
+    int exit_code = -1;
+    f32 px[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    u32 fade[5] = {0u, 0u, 0u, 0u, 0u};
+    u32 poses = 0u;
+    memset(&config, 0, sizeof(config));
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_movie_pose_scenario");
+    test_tmp(trace_path, sizeof(trace_path), "core_app_movie_pose_trace");
+    test_tmp(movie_path, sizeof(movie_path), "core_app_movie_pose_xml");
+    file = fopen(scenario_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(scenario_text, file);
+    (void)fclose(file);
+    file = fopen(movie_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(movie_text, file);
+    (void)fclose(file);
+    config.render_mode = CORE_APP_RENDER_RECORD;
+    config.audio_mode = CORE_APP_AUDIO_RECORD;
+    config.fixed_step = true;
+    config.asset_root = CORE_APP_SOURCE_ASSET_DIR;
+    config.scenario_path = scenario_path;
+    config.trace_path = trace_path;
+    config.movie_path = movie_path;
+    result = core_app_run(&config, &exit_code);
+    ASSERT_EQ(result, BREAK_RUNTIME_OK);
+    ASSERT_EQ(exit_code, 0);
+    file = fopen(trace_path, "rb");
+    ASSERT_NOT_NULL(file);
+    while (fgets(line, (int)sizeof(line), file) && poses < 5u) {
+        char *event = strstr(line, "event=loco ");
+        char *pose = event ? strstr(event, "px=") : NULL;
+        f32 py = 0.0f, pz = 0.0f, qy = 0.0f, sx = 0.0f;
+        if (!pose) continue;
+        ASSERT_EQ(sscanf(pose, "px=%f py=%f pz=%f qy=%f sx=%f fade=%u",
+                         &px[poses], &py, &pz, &qy, &sx, &fade[poses]),
+                  6);
+        poses++;
+    }
+    (void)fclose(file);
+    ASSERT_EQ(poses, 5u);
+    ASSERT_FLOAT_EQ(px[0], 1.0f / 30.0f, 2e-5);
+    ASSERT_FLOAT_EQ(px[1], 0.0f, 2e-5);
+    ASSERT_FLOAT_EQ(px[2], 1.0f / 30.0f, 2e-5);
+    ASSERT_FLOAT_EQ(px[3], 2.0f / 30.0f, 2e-5);
+    ASSERT_FLOAT_EQ(px[4], 2.0f / 30.0f, 2e-5);
+    ASSERT_EQ(fade[0], 0u);
+    ASSERT_EQ(fade[1], 1u);
+    ASSERT_EQ(fade[2], 0u);
+    ASSERT_EQ(fade[3], 0u);
+    ASSERT_EQ(fade[4], 0u);
+
+    /* An animation the set does not contain never takes over the pose. */
+    {
+        static const char unknown[] =
+            "<Sequence Name=\"unknown\" StartTime=\"0\" EndTime=\"0.06\"><Nodes>"
+            "<Node Id=\"1\" Type=\"1\" Name=\"User\"><Track ParamId=\"10\" Type=\"10\">"
+            "<Key time=\"0\" anim=\"nobody\"/></Track></Node></Nodes></Sequence>";
+        static const char idle_scenario[] =
+            "core-app-scenario 1\n"
+            "seed 12648430\n"
+            "fixed-dt-ns 16666667\n"
+            "1 level\n"
+            "2 movie-play\n"
+            "6 quit\n";
+        file = fopen(scenario_path, "wb");
+        ASSERT_NOT_NULL(file);
+        (void)fputs(idle_scenario, file);
+        (void)fclose(file);
+        file = fopen(movie_path, "wb");
+        ASSERT_NOT_NULL(file);
+        (void)fputs(unknown, file);
+        (void)fclose(file);
+        exit_code = -1;
+        result = core_app_run(&config, &exit_code);
+        ASSERT_EQ(result, BREAK_RUNTIME_OK);
+        ASSERT_EQ(exit_code, 0);
+        file = fopen(trace_path, "rb");
+        ASSERT_NOT_NULL(file);
+        poses = 0u;
+        while (fgets(line, (int)sizeof(line), file) && poses < 2u) {
+            char *event = strstr(line, "event=loco ");
+            char *pose = event ? strstr(event, "px=") : NULL;
+            f32 py = 0.0f, pz = 0.0f, qy = 0.0f, sx = 0.0f;
+            if (!pose) continue;
+            ASSERT_EQ(sscanf(pose, "px=%f py=%f pz=%f qy=%f sx=%f fade=%u",
+                             &px[poses], &py, &pz, &qy, &sx, &fade[poses]),
+                      6);
+            poses++;
+        }
+        (void)fclose(file);
+        ASSERT_EQ(poses, 2u);
+        ASSERT_FLOAT_EQ(px[0], 1.0f / 30.0f, 2e-5);
+        ASSERT_FLOAT_EQ(px[1], 2.0f / 30.0f, 2e-5);
+        ASSERT_EQ(fade[0], 0u);
+        ASSERT_EQ(fade[1], 0u);
+    }
+    (void)remove(scenario_path);
+    (void)remove(trace_path);
+    (void)remove(movie_path);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(scenario_rejects_tick_regression_without_partial_events);
     RUN_TEST(scenario_parses_audio_device_switches);
@@ -4859,6 +4985,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(movie_track_events_are_traced);
     RUN_TEST(movie_script_vars_write_the_director_lua_module);
     RUN_TEST(locomotion_evaluates_the_loaded_animation_clip);
+    RUN_TEST(movie_character_track_drives_the_pose_and_restores_locomotion);
     RUN_TEST(cut_scene_no_ai_stops_the_chaser_while_it_plays);
     RUN_TEST(cut_scene_no_triggers_drops_the_area_enter);
     RUN_TEST(cut_scene_no_world_sounds_mutes_the_world_while_it_plays);
