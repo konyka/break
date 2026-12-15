@@ -299,7 +299,7 @@ Shake 轨道以外的 `SHAKEAMP*`/`SHAKEFREQ*`/`SHAKENOISE`/`SHAKEWORKING` 不�
 
 core_app 的投影仍是自己的（FOV 默认 1 弧度、近 0.1、远 200，只在序列相机给出 FOV 时替换 FOV）。改成参考的 75° 与 0.25 会改变所有关卡画面，不只是过场，所以本步不接入，留待单独评估。
 
-## 22. 第二十一步：Camera:ViewShake 与 Camera:ViewShakeEx 流图节点逻辑（2026-12-15 交付；运行时与 core_app 接入见第 53 节）
+## 22. 第二十一步：Camera:ViewShake 与 Camera:ViewShakeEx 流图节点逻辑（2026-12-15 交付；运行时与 core_app 接入见第 53、54 节）
 
 `engine/src/movie/movie_view_shake_node.{h,c}` 移植参考 `CFlowNode_CameraViewShake` 与 `CFlowNode_CameraViewShakeEx`（`FlowCameraNodes.cpp`）的 `ProcessEvent`：
 - 输入端口与默认值照 `GetConfiguration`：ViewShake 为时长 1、频率 10、随机 0.1、RangeMax 30；ViewShakeEx 为角度 (0.7, 0.7, 0.7)°、位移 0.01、频率 12、随机 1、淡出 3、预设 0。
@@ -582,12 +582,20 @@ Break：`MovieAnimContext` 新增 `track_mask`，`movie_track_type_allowed` 统�
 
 ## 53. 第五十二步：Camera:ViewShake 注册到 break_flow 并接入 core_app（2026-12-15 交付）
 
-第 22 节的非 Ex 节点逻辑现在由 `BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE` 调用：`a/b/c` 为角度 xyz（度），`d/e/f` 为位移 xyz，`g/h/i` 为时长、频率与随机度，执行输出照原节点触发。ViewShakeEx 仍只有节点逻辑，未注册到 `break_flow`。
+第 22 节的非 Ex 节点逻辑现在由 `BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE` 调用：`a/b/c` 为角度 xyz（度），`d/e/f` 为位移 xyz，`g/h/i` 为时长、频率与随机度，执行输出照原节点触发。ViewShakeEx 的注册见第 54 节。
 
 - 宿主：`BreakFlowRuntimeConfig` 可借用 `MovieViewSystem` 并提供 `MovieViewShakeNodeHost`；`break_flow_runtime_set_view_shake_host` 另接收本地 `Entity`，每个节点按 index 与 generation 判定 `InputEntityIsLocalPlayer`。core_app 每 tick 在 flow 执行前同步 User、客户端角色、载具占用、跟随视图和当前活动视图。
 - 失败原子与生命周期：包含 ViewShake 的图在 tick 起点保存视图系统快照，后续输出入队失败或实体动作提交失败时恢复完整视图状态；预算超时的已完成前缀仍提交。`reset` 会重算节点存在标志。所有关卡销毁入口调用 `core_app_movie_reset_shaking`，checkpoint load 与普通关卡替换都不会继承旧震屏。
 - 序列化：`BREAKFG` v2 节点记录为 104 字节，新增六个浮点字段，v1 的 80 字节节点继续可读且新增字段为零。正式 `engine/assets/core_app/level.fg` 已用 baker 更新到 v2；跨架构 golden 为 408 字节、FNV-1a `d14246f1196a56fb`。
 
 测试均先 RED：节点执行与 v1/v2 用例；真实 core_app 的 AreaEnter→ViewShake 最初与无 shake 对照的 90 帧轨迹完全相同而失败；save/load 对照在清理前失败；本地实体、两类硬失败和 reset 后新增节点用例分别失败。最终 `test_break_flow_runtime` 18/18、`test_break_flow_serial` 8/8、`test_core_app_runtime` 123/123、`test_core_app_assets` 24/24。真实场景检查每 tick 恰好一条视图记录、触发前轨迹一致、触发后变化且后段衰减，加载后 61..89 tick 与无 shake 对照一致。角度、randomness、宿主视图、本地实体、回滚与加载清理变异均判红。全量构建、普通与 ASan+UBSan focused 回归通过；真实 GPU 画面与 Windows/macOS 实体机不在本次验证范围。
+
+## 54. 第五十三步：Camera:ViewShakeEx 注册到 break_flow 并接入 core_app（2026-12-15 交付）
+
+第 22 节的 Ex 节点逻辑由 `BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE_EX` 调用，端口与字段布局见 `docs/design/flow_graph.md` 第 12 节。Trigger、Frequency（只改频率）与 Stop（`StopShake(24)`）三种激活按事件的目标端口区分，与参考 `ProcessEvent` 中 `IsPortActive` 的判断一致；preset 1–4 与越界预设沿用第 22 节。本地实体判定、视图快照回滚与关卡销毁清理沿用第 53 节。`BREAKFG` 升到 v3（132 字节节点），v1/v2 继续可读，正式 `level.fg` 已重新生成。
+
+core_app 真实场景：AreaEnter→Trigger→delay 5→Frequency(18)→delay 5→Stop，并以“无 Frequency”图对照。断言触发前与无 shake 一致、Frequency 前与对照一致、Frequency 到 Stop 之间与对照不同、峰值大于 1、Stop 后残余小于峰值的四分之一。调试中发现 Ex 节点 RangeMax 默认 0 时衰减系数为 0，用例因此显式设 RangeMax=30，这是参考同样的距离衰减语义，不是生产缺陷。
+
+测试：`test_break_flow_runtime` 22/22、`test_break_flow_serial` 9/9、`test_core_app_runtime` 124/124；flow 与 core_app 级变异均判红。真实 GPU 画面与 Windows/macOS 实体机不在本次验证范围。
 
 每一步交付时在本文档追加实际的测试与变异结果。

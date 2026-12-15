@@ -1,5 +1,6 @@
 #include <kernel/break_flow_internal.h>
 
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -203,7 +204,10 @@ BreakFlowError break_flow_deserialize(const void *input, usize length,
             d.m = get_float(record + 112u);
             d.n = get_float(record + 116u);
             d.view_shake_flags = get32(record + 120u);
-            d.view_shake_preset = (i32)get32(record + 124u);
+            {
+                u32 raw = get32(record + 124u);
+                d.view_shake_preset = raw <= (u32)INT32_MAX ? (i32)raw : -1 - (i32)(UINT32_MAX - raw);
+            }
         }
         graph->nodes[id].used = true;
         graph->nodes[id].desc = d;

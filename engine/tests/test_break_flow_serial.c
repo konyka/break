@@ -344,21 +344,54 @@ TEST(camera_shake_node_roundtrips_current_and_reads_v1) {
     break_flow_graph_destroy(g);
 }
 
-static usize legacy_fixture(const u8 *current, u32 version, u8 *out) {
-    const usize old_node = version == 1u ? 80u : 104u;
-    const usize total = HEADER_SIZE + 3u * old_node + 2u * LINK_SIZE;
+static void put_f32(u8 *p, f32 value) {
+    u32 bits;
+    memcpy(&bits, &value, sizeof(bits));
+    put32(p, bits);
+}
+
+/* An Event (key 42) feeding a Sequence and a Delay, written byte by byte in
+ * the v1 (80-byte nodes, reserved word at 76) or v2 (104-byte nodes,
+ * d..i at 76..96, reserved word at 100) layout. */
+static usize legacy_fixture(u32 version, u8 *out) {
+    const usize node = version == 1u ? 80u : 104u;
+    const usize total = HEADER_SIZE + 3u * node + 2u * LINK_SIZE;
+    static const char *const names[3] = {"enter", "seq", "wait"};
+    const u32 types[3] = {BREAK_FLOW_NODE_EVENT, BREAK_FLOW_NODE_SEQUENCE,
+                          BREAK_FLOW_NODE_DELAY};
     memset(out, 0, total);
-    memcpy(out, current, HEADER_SIZE);
+    memcpy(out, "BREAKFG", 8u);
     put32(out + 8u, version);
+    put32(out + 12u, HEADER_SIZE);
     put32(out + 16u, (u32)total);
+    put32(out + 20u, 8u);
+    put32(out + 24u, 8u);
+    put32(out + 28u, 3u);
+    put32(out + 32u, 2u);
+    put32(out + 36u, 4u);
+    put32(out + 40u, 3u);
     for (u32 i = 0u; i < 3u; ++i) {
-        const u8 *source = current + HEADER_SIZE + i * NODE_SIZE;
-        u8 *dest = out + HEADER_SIZE + i * old_node;
-        memcpy(dest, source, 64u);
-        if (version >= 2u) memcpy(dest + 64u, source + 64u, 36u);
+        u8 *r = out + HEADER_SIZE + i * node;
+        put32(r, i + 1u);
+        put32(r + 4u, types[i]);
+        put32(r + 8u, (u32)strlen(names[i]));
+        memcpy(r + 12u, names[i], strlen(names[i]));
+        if (types[i] == BREAK_FLOW_NODE_EVENT) put32(r + 44u, 42u);
+        if (types[i] == BREAK_FLOW_NODE_DELAY) put32(r + 60u, 7u);
+        put_f32(r + 64u, 1.5f + (f32)i);
+        if (version == 2u) put_f32(r + 76u, 9.25f + (f32)i);
     }
-    memcpy(out + HEADER_SIZE + 3u * old_node,
-           current + HEADER_SIZE + 3u * NODE_SIZE, 2u * LINK_SIZE);
+    u8 *l = out + HEADER_SIZE + 3u * node;
+    const u32 links[2][5] = {{1u, BREAK_FLOW_EVENT_EXEC_OUT, 2u, BREAK_FLOW_EXEC_IN, 0u},
+                             {2u, BREAK_FLOW_SEQUENCE_OUT_1, 3u, BREAK_FLOW_EXEC_IN, 0u}};
+    for (u32 i = 0u; i < 2u; ++i) {
+        put32(l + i * LINK_SIZE, i + 1u);
+        put32(l + i * LINK_SIZE + 4u, BREAK_FLOW_PORT_EXEC);
+        put32(l + i * LINK_SIZE + 8u, links[i][0]);
+        put32(l + i * LINK_SIZE + 12u, links[i][1]);
+        put32(l + i * LINK_SIZE + 16u, links[i][2]);
+        put32(l + i * LINK_SIZE + 20u, links[i][3]);
+    }
     return total;
 }
 
@@ -399,28 +432,53 @@ TEST(camera_shake_ex_roundtrips_v3_and_legacy_fixtures_stay_readable) {
     ASSERT_EQ(out.view_shake_flags, 0x0cu);
     ASSERT_EQ(out.view_shake_preset, 2);
     break_flow_graph_destroy(loaded);
+    const i32 presets[2] = {-1, INT32_MIN};
+    for (u32 p = 0u; p < 2u; ++p) {
+        d.view_shake_preset = presets[p];
+        ASSERT_EQ(break_flow_node_set(g, id, &d), BREAK_FLOW_OK);
+        ASSERT_EQ(break_flow_serialize(g, bytes, sizeof(bytes), &len), BREAK_FLOW_OK);
+        loaded = NULL;
+        ASSERT_EQ(break_flow_deserialize(bytes, len, &loaded), BREAK_FLOW_OK);
+        ASSERT_EQ(break_flow_node_get(loaded, id, &out), BREAK_FLOW_OK);
+        ASSERT_EQ(out.view_shake_preset, presets[p]);
+        break_flow_graph_destroy(loaded);
+    }
+    /* each version rejects a non-zero word in its own reserved slot */
+    put32(bytes + HEADER_SIZE + 128u, 1u);
+    expect_invalid(bytes, len);
     break_flow_graph_destroy(g);
 
-    BreakFlowGraph *original = NULL;
-    len = fixture(&original, bytes);
-    ASSERT_TRUE(len > 0u);
     for (u32 version = 1u; version <= 2u; ++version) {
         u8 legacy[512];
-        usize legacy_len = legacy_fixture(bytes, version, legacy);
+        usize legacy_len = legacy_fixture(version, legacy);
         loaded = NULL;
         ASSERT_EQ(break_flow_deserialize(legacy, legacy_len, &loaded), BREAK_FLOW_OK);
         ASSERT_EQ(break_flow_graph_node_count(loaded), 3u);
         ASSERT_EQ(break_flow_graph_link_count(loaded), 2u);
-        ASSERT_EQ(break_flow_node_at(loaded, 0u, &id, &out), BREAK_FLOW_OK);
-        ASSERT_FLOAT_EQ(out.d, 0.0f, 0.0);
-        ASSERT_FLOAT_EQ(out.i, 0.0f, 0.0);
-        ASSERT_FLOAT_EQ(out.j, 0.0f, 0.0);
-        ASSERT_FLOAT_EQ(out.n, 0.0f, 0.0);
-        ASSERT_EQ(out.view_shake_flags, 0u);
-        ASSERT_EQ(out.view_shake_preset, 0);
+        for (u32 n = 0u; n < 3u; ++n) {
+            ASSERT_EQ(break_flow_node_at(loaded, n, &id, &out), BREAK_FLOW_OK);
+            ASSERT_EQ(id, n + 1u);
+            ASSERT_FLOAT_EQ(out.a, 1.5f + (f32)n, 0.0);
+            ASSERT_FLOAT_EQ(out.d, version == 2u ? 9.25f + (f32)n : 0.0f, 0.0);
+            ASSERT_FLOAT_EQ(out.j, 0.0f, 0.0);
+            ASSERT_FLOAT_EQ(out.n, 0.0f, 0.0);
+            ASSERT_EQ(out.view_shake_flags, 0u);
+            ASSERT_EQ(out.view_shake_preset, 0);
+        }
+        ASSERT_EQ(break_flow_node_at(loaded, 2u, &id, &out), BREAK_FLOW_OK);
+        ASSERT_EQ(out.delay_ticks, 7u);
+        BreakFlowLinkDesc link;
+        u32 link_id = 0u;
+        ASSERT_EQ(break_flow_link_at(loaded, 1u, &link_id, &link), BREAK_FLOW_OK);
+        ASSERT_EQ(link_id, 2u);
+        ASSERT_EQ(link.source_node, 2u);
+        ASSERT_EQ(link.source_port, BREAK_FLOW_SEQUENCE_OUT_1);
+        ASSERT_EQ(link.target_node, 3u);
         break_flow_graph_destroy(loaded);
+        const usize reserved = HEADER_SIZE + (version == 1u ? 76u : 100u);
+        put32(legacy + reserved, 1u);
+        expect_invalid(legacy, legacy_len);
     }
-    break_flow_graph_destroy(original);
 }
 
 TEST_MAIN_BEGIN()

@@ -17090,7 +17090,6 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **macOS 本机验证**：Metal **554/554**，MoltenVK **560/560**（变基后重跑）。
 - **已知但未修**：
   - `movie_spline.c` 的切线计算对极大的有限键值仍可溢出为 inf；LOOP/CYCLE 下最后一个键时间为 0 时 `fmodf(t, 0)` 为 NaN（轨道返回 -1，不崩溃）。需要先确定数值范围。
-  - `movie_view_shake_node.c` 的 `falloff` 在 `range_max == range_min` 时除以 0，与参考公式一致，该节点尚未接入 core_app。
   - `font_layout_wrap` 处理 `$x` 颜色码时先前进再检查，`$1$` 与 `$$` 可能差一位；设计文档称照搬参考实现，无法核对参考源码，未改。
   - 世界音效静音的过场在退出时仍在播放，音量不会恢复为 1（仅持续到关闭）。
   - `movie_playback_abort(..., true)` 不执行 Deactivate，非过场序列以 leave_time 中止时序列相机保持激活，与参考一致。
@@ -17104,5 +17103,12 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **修复**：`engine/src/movie/movie_xml.c` 内部的 `load_sequence` 增加 `zeroed` 参数，库加载传入刚 `calloc` 的块时跳过整块清零；公开的 `movie_xml_load_sequence` 行为不变，仍先清零。32 个空序列的库加载后物理内存足迹从约 7540 MiB 降至约 3 MiB（macOS 独立程序测量）。
 - **验证**：macOS TSan 构建下 `test_movie_xml` 27/27、`test_core_app_movie` 37/37；`movie_xml.c` 在 MSVC `/W4 /WX` 与 GCC 13.2 下 0 告警。
 - **文档**：`docs/design/movie_sequence.md` 中序列库一节的大小说明已更新。
+
+## Camera:ViewShakeEx 的 break_flow 与 core_app 接入（2026-12-15）
+
+- **功能**：`Camera:ViewShakeEx` 已注册到 `break_flow`，Trigger、Frequency（只改频率）与 Stop 三个输入端口按事件目标端口区分激活；`BreakFlowEvent` 新增 `target_port`，delay 保留端口。`BREAKFG` 升到 v3（132 字节节点，新增 distance、RangeMin、RangeMax、淡入、淡出、flags 与 i32 preset），v1/v2 仍可读取，正式 `level.fg` 已由 baker 更新。
+- **审查修正**：core_app 用例改为分别证明 Frequency 与 Stop 的效果；preset 改为可移植补码解码，覆盖 -1 与 INT32_MIN；v1/v2 读取改用独立逐字节夹具并覆盖保留字拒绝。
+- **验证**：`test_break_flow_runtime` 22/22、`test_break_flow_serial` 9/9、`test_core_app_runtime` 124/124；端口、Stop、回滚谓词及 core_app 级 Frequency/Stop 变异均判红后恢复。全量构建与完整 CTest 677 项 0 失败、4 项按配置跳过；ASan+UBSan focused 10/10。
+- **未运行**：真实 GPU 画面、Windows/macOS 实体机与远端 CI 不在本机验证结果内。
 
 本提交自身的远端工作流结果不在此预写。

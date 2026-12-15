@@ -40,6 +40,7 @@
 - `SEQUENCE`：两个显式执行输出，按 Then0、Then1 顺序入队。
 - `BRANCH`：按数值条件是否非零选择 True/False 执行输出。
 - `CAMERA_VIEW_SHAKE`：非 Ex 相机震屏，宿主、本地实体与失败回滚见第 11 节。
+- `CAMERA_VIEW_SHAKE_EX`：Ex 相机震屏，Trigger/Frequency/Stop 三个输入端口与 v3 字段见第 12 节。
 
 每个连接显式记录 `{id, kind, source_node, source_port, target_node, target_port}`。`kind` 为 EXEC 或 VALUE，端口模式由节点类型和端口号决定；创建连接时同时验证两端方向、类型、节点存在性和范围。每个 VALUE 输入最多一条入边，每个 EXEC 输出最多一条出边；VALUE 输出可扇出。
 
@@ -65,7 +66,7 @@
 
 ## 6. 版本化安全序列化
 
-格式为小端、显式逐字段编码的 `BREAKFG`，当前写盘版本为 v2，v1 保持兼容读取（见第 11 节），不把 C 结构体内存直接写盘。固定头包含版本、头长、总长度、节点/连接容量与数量、next-node-id、next-link-id；节点记录包含显式 id、类型、名称长度与字节、event key、Entity index/generation、item id、delay 和 IEEE-754 属性位；连接记录包含全部显式端口字段。
+格式为小端、显式逐字段编码的 `BREAKFG`，当前写盘版本为 v3，v1/v2 保持兼容读取（见第 11、12 节），不把 C 结构体内存直接写盘。固定头包含版本、头长、总长度、节点/连接容量与数量、next-node-id、next-link-id；节点记录包含显式 id、类型、名称长度与字节、event key、Entity index/generation、item id、delay 和 IEEE-754 属性位；连接记录包含全部显式端口字段。
 
 解析先验证最小/精确总长度、乘法溢出和硬上限，再逐记录验证名称可打印且 NUL 规则明确、枚举/有限浮点/delay/item/entity 范围、id 严格递增、next-id 大于所有使用 id，以及连接端口和引用。最后再次执行全图验证与环检测。未知版本、截断、尾随字节、重复/越界 id、悬空引用、非法端口和环均失败；输出图只在完整成功后返回，调用方原图不受影响。序列化提供所需长度查询和容量不足无修改错误。
 
@@ -118,3 +119,11 @@ arm64 lane 新增三个 `test_break_flow_*`（graph 8、serial 6、runtime 12 �
 `BREAKFG` 升到 v2：节点记录 104 字节，新增六个 IEEE-754 属性位于 76..99 字节，保留字位于 100..103 字节；v1 的 80 字节记录仍按原保留字 76..79 读取，新增属性默认为零。链接偏移按版本节点尺寸计算。正式 `level.fg` 已由 baker 重新生成 v2，独立反序列化用例继续覆盖 v1。
 
 测试先 RED 后 GREEN：runtime 18/18（参数映射、本地实体与错误 generation、输出入队失败和实体提交失败的完整视图回滚、运行时创建后加节点再 reset）；serial 8/8（v2 golden、往返与 v1 读取）；core_app 123/123（AreaEnter 前后真实相机轨迹、触发后衰减、save/load 清除旧 shake）；assets 24/24（正式资产与新 baker 逐字节一致）。角度映射、v2 randomness 读取和宿主视图变异均判红。普通及 ASan+UBSan focused 回归覆盖 flow/movie/core_app/editor。
+
+## 12. Camera:ViewShakeEx 与序列化 v3（2026-12-15）
+
+新增 `BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE_EX`，复用 `movie_view_shake_node_activate(..., ex=true)`。输入端口照参考：Trigger 为 `BREAK_FLOW_EXEC_IN`（0），Frequency 为 5，Stop 为 6；执行输出仍为 `BREAK_FLOW_ACTION_EXEC_OUT`。`BreakFlowEvent` 新增 `target_port`，`fire` 传递连接的目标端口，delay 恢复时保留原端口，post 事件使用 EXEC_IN；节点按端口只置位 trigger、frequency、stop 之一，因此只改频率（`bUpdateOnly`）与 `StopShake(24)` 都能从图中到达。参数字段：`a..f` 角度与位移，`g` 持续，`h` 频率，`i` 随机度，`j..n` 为 distance、RangeMin、RangeMax、淡入、淡出；`view_shake_flags` bit0-1 为 Restrict（3 非法），bit2 为当前视图，bit3 为 ground-only，其余位非法；`view_shake_preset` 为 i32。包含 Ex 节点的图同样走第 11 节的视图快照回滚。
+
+`BREAKFG` 升到 v3：节点记录 132 字节，100..119 为 `j..n`，120 为 flags，124 为 preset，128..131 为保留字（非零拒绝）。preset 按补码可移植解码，覆盖 -1 与 INT32_MIN。v1（80 字节）与 v2（104 字节）由独立逐字节夹具覆盖读取与保留字拒绝。跨架构 golden 为 492 字节、FNV-1a `6fc17e0ff3e4358a`，已由独立 Python 解码核对；正式 `level.fg` 由 baker 重新生成为 v3。
+
+测试先 RED 后 GREEN：runtime 22/22（三端口激活、Stop、Ex 回滚）；serial 9/9（v3 golden、往返、负 preset、保留字、v1/v2 夹具）；core_app 124/124。变异 Frequency→Trigger、Stop 失效、回滚谓词漏掉 Ex、core_app 级 Frequency no-op 与 Stop→Trigger 均判红。
