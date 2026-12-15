@@ -1,0 +1,18 @@
+#pragma once
+
+#include <core/types.h>
+#include <movie/movie_spline.h>
+
+/* Row-major Matrix33, with the reference m00..m22 layout. */
+typedef struct MovieCameraMat3 {
+    f32 m[3][3];
+} MovieCameraMat3;
+
+/* CCamera::CreateOrientationYPR: x=yaw, y=pitch, z=roll. */
+MovieCameraMat3 movie_camera_orientation_ypr(MovieVec3 ypr);
+/* CCamera::CreateAnglesYPR(Matrix33). */
+MovieVec3 movie_camera_angles_ypr_matrix(const MovieCameraMat3 *matrix);
+/* CCamera::CreateAnglesYPR(Vec3 direction, roll). */
+MovieVec3 movie_camera_angles_ypr_direction(MovieVec3 direction, f32 roll);
+/* CCamera::CreateViewdir. */
+MovieVec3 movie_camera_viewdir(MovieVec3 ypr);
