@@ -31,7 +31,7 @@ void movie_cvar_node_reset(MovieCVarNode *node) {
 
 void movie_cvar_node_animate(MovieCVarNode *node, f32 time) {
     f32 value;
-    if (!node || !isfinite(time)) return;
+    if (!node || !isfinite(time) || !movie_track_type_allowed(node->track_mask, 4)) return;
     value = node->value;
     if (node->has_value) (void)movie_float_track_get_value(&node->track, time, &value);
     if (value != node->value) {

@@ -47,7 +47,7 @@ static void set_script_value(const MovieScriptVarNode *node) {
 
 void movie_script_var_node_animate(MovieScriptVarNode *node, f32 time) {
     f32 value;
-    if (!node || !isfinite(time)) return;
+    if (!node || !isfinite(time) || !movie_track_type_allowed(node->track_mask, 4)) return;
     value = node->value;
     if (node->has_value) (void)movie_float_track_get_value(&node->track, time, &value);
     if (value != node->value) {

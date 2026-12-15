@@ -154,8 +154,28 @@ TEST(supported_parameters) {
     movie_material_node_animate(NULL, 0.0f);
 }
 
+/* Float material tracks are type 4 and colour compounds type 5; the mask
+ * selects them independently. */
+TEST(track_mask_separates_float_and_color_tracks) {
+    static MovieMaterialNode node;
+    Materials m;
+    MovieMaterialTrack *t;
+    start(&node, &m, "Rock");
+    t = add(&node, MOVIE_MATERIAL_OPACITY);
+    ASSERT_TRUE(movie_float_track_set_value(&t->tracks[0], 0.0f, 0.5f, false));
+    t = add(&node, MOVIE_MATERIAL_DIFFUSE);
+    ASSERT_TRUE(movie_float_track_set_value(&t->tracks[0], 0.0f, 0.25f, false));
+    node.track_mask = 1u << 4;
+    movie_material_node_animate(&node, 0.0f);
+    ASSERT_STR_EQ(m.log, "find Rock -1;Rock/-1 p101[0]=0.5;");
+    node.track_mask = 1u << 5;
+    movie_material_node_animate(&node, 0.0f);
+    ASSERT_STR_EQ(m.log, "find Rock -1;Rock/-1 p101[0]=0.5;find Rock -1;Rock/-1 c103=0.25,0,0;");
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(the_tracks_write_the_material_parameters);
     RUN_TEST(sub_materials_and_lookups);
     RUN_TEST(supported_parameters);
+    RUN_TEST(track_mask_separates_float_and_color_tracks);
 TEST_MAIN_END()

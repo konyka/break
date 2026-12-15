@@ -417,22 +417,25 @@ void movie_entity_node_animate_frame(MovieEntityNode *node, f32 time, f32 dt, bo
     angles_modified = !q_eq(entity_rotate, node->rotate);
     scale_modified = !v3_eq(entity_scale, node->scale);
 
-    if (node->tracks.has_position && compound_keys(node->tracks.position) > 0u) {
+    if (movie_track_type_allowed(node->track_mask, 5) && node->tracks.has_position &&
+        compound_keys(node->tracks.position) > 0u) {
         pos = compound_value(node->tracks.position, time);
         if (!v3_eq(pos, node->pos)) pos_modified = true;
     }
-    if (node->tracks.has_rotation && compound_keys(node->tracks.rotation) > 0u) {
+    if (movie_track_type_allowed(node->track_mask, 6) && node->tracks.has_rotation &&
+        compound_keys(node->tracks.rotation) > 0u) {
         const MovieVec3 deg = compound_value(node->tracks.rotation, time);
         const f32 k = 3.14159265358979323846f / 180.0f;
         rotate = rotation_xyz(deg.x * k, deg.y * k, deg.z * k);
         if (!q_eq(rotate, node->rotate)) angles_modified = true;
     }
-    if (node->tracks.has_scale && compound_keys(node->tracks.scale) > 0u) {
+    if (movie_track_type_allowed(node->track_mask, 5) && node->tracks.has_scale &&
+        compound_keys(node->tracks.scale) > 0u) {
         scale = compound_value(node->tracks.scale, time);
         if (scale.x < 0.01 || scale.y < 0.01 || scale.z < 0.01) scale = node->scale;
         if (!v3_eq(scale, node->scale)) scale_modified = true;
     }
-    if (node->tracks.has_noise && node->noise) {
+    if (movie_track_type_allowed(node->track_mask, 23) && node->tracks.has_noise && node->noise) {
         /* CCompoundSplineTrack::GetValue(Vec4), skipped without keys */
         u32 keys = 0u;
         f32 v[4] = {0.0f, 0.0f, 0.0f, 0.0f};
@@ -459,7 +462,8 @@ void movie_entity_node_animate_frame(MovieEntityNode *node, f32 time, f32 dt, bo
             }
         }
     }
-    if (node->tracks.has_events && movie_track_key_count(&node->tracks.events) > 0u && !resetting) {
+    if (movie_track_type_allowed(node->track_mask, 8) && node->tracks.has_events &&
+        movie_track_key_count(&node->tracks.events) > 0u && !resetting) {
         MovieKey key;
         const i32 index = movie_track_active_key(&node->tracks.events, time, &key);
         if (index != node->last_event_key || (index >= 0 && key.time == time)) {
@@ -467,22 +471,23 @@ void movie_entity_node_animate_frame(MovieEntityNode *node, f32 time, f32 dt, bo
             if (index >= 0 && node->hooks.event) node->hooks.event(node->hooks.user, &key);
         }
     }
-    if (node->tracks.has_look_at && movie_track_key_count(&node->tracks.look_at) > 0u &&
-        !resetting) {
+    if (movie_track_type_allowed(node->track_mask, 16) && node->tracks.has_look_at &&
+        movie_track_key_count(&node->tracks.look_at) > 0u && !resetting) {
         animate_look_at(node, time);
     }
-    if (!resetting) animate_sounds(node, time, single_frame);
-    if (!resetting) {
+    if (movie_track_type_allowed(node->track_mask, 11) && !resetting) animate_sounds(node, time, single_frame);
+    if (movie_track_type_allowed(node->track_mask, 12) && !resetting) {
         for (u32 i = 0u; i < node->tracks.expression_count; ++i) {
             if (movie_track_key_count(&node->tracks.expressions[i]) > 0u) {
                 animate_expressions(node, &node->tracks.expressions[i], time);
             }
         }
     }
-    if (node->tracks.has_face && movie_track_key_count(&node->tracks.face) > 0u && !resetting) {
+    if (movie_track_type_allowed(node->track_mask, 15) && node->tracks.has_face &&
+        movie_track_key_count(&node->tracks.face) > 0u && !resetting) {
         animate_face(node, time);
     }
-    if (!resetting) {
+    if (movie_track_type_allowed(node->track_mask, 10) && !resetting) {
         u32 layer = 0u;
         for (u32 i = 0u; i < node->tracks.character_count; ++i) {
             if (movie_track_key_count(&node->tracks.characters[i]) == 0u) continue;
@@ -492,8 +497,8 @@ void movie_entity_node_animate_frame(MovieEntityNode *node, f32 time, f32 dt, bo
             }
         }
     }
-    if (node->tracks.has_visible && movie_track_key_count(&node->tracks.visible) > 0u &&
-        !resetting) {
+    if (movie_track_type_allowed(node->track_mask, 7) && node->tracks.has_visible &&
+        movie_track_key_count(&node->tracks.visible) > 0u && !resetting) {
         const bool visible = movie_bool_track_value(&node->tracks.visible, time);
         if (node->hooks.set_hidden) node->hooks.set_hidden(node->hooks.user, !visible);
         node->visible = visible;

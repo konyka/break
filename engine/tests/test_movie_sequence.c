@@ -84,7 +84,7 @@ TEST(deactivate_resets_the_nodes) {
     static MovieSequence sequence;
     Entity e;
     MovieKey key;
-    MovieAnimContext context = {1.5f, 0.0f, 60.0f, false, false, false};
+    MovieAnimContext context = {1.5f, 0.0f, 60.0f, false, false, false, 0u};
     entity_node(&node, &e);
     node.tracks.has_events = true;
     memset(&key, 0, sizeof(key));
@@ -549,6 +549,30 @@ TEST(the_sequence_previews_a_subsequence_with_its_context) {
     ASSERT_FLOAT_EQ(g_preview.fps, 60.0f, 0.0);
 }
 
+/* The context's track mask reaches nodes: Event (8) is skipped until it is
+ * enabled, and zero restores all tracks. */
+TEST(the_sequence_passes_track_mask_to_nodes) {
+    static MovieSequence sequence;
+    static MovieEntityNode node;
+    Entity e;
+    MovieAnimContext context;
+    MovieKey key;
+    entity_node(&node, &e);
+    node.tracks.has_events = true;
+    memset(&key, 0, sizeof(key));
+    snprintf(key.u.event.event, sizeof(key.u.event.event), "go");
+    ASSERT_EQ(movie_track_add_key(&node.tracks.events, &key), 0);
+    movie_sequence_init(&sequence, 14u, 0, 0.0f, 2.0f);
+    ASSERT_TRUE(movie_sequence_add(&sequence, MOVIE_NODE_ENTITY, &node));
+    memset(&context, 0, sizeof(context));
+    context.track_mask = 1u << 5;
+    movie_sequence_animate(&sequence, &context);
+    ASSERT_EQ(e.events, 0u);
+    context.track_mask = 1u << 8;
+    movie_sequence_animate(&sequence, &context);
+    ASSERT_EQ(e.events, 1u);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(playback_moves_the_entity_along_the_track_and_stops_at_the_end);
     RUN_TEST(deactivate_resets_the_nodes);
@@ -562,4 +586,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(the_sequence_forwards_still_update_to_entity_nodes);
     RUN_TEST(the_sequence_passes_editor_mode_to_capture_tracks);
     RUN_TEST(the_sequence_previews_a_subsequence_with_its_context);
+    RUN_TEST(the_sequence_passes_track_mask_to_nodes);
 TEST_MAIN_END()

@@ -152,6 +152,7 @@ typedef struct MovieLookAtHooks {
 typedef struct MovieEntityNode {
     MovieEntityNodeTracks tracks;
     MovieEntityNodeHooks hooks;
+    u32 track_mask;
     MovieVec3 pos;
     MovieQuat rotate;
     MovieVec3 scale;

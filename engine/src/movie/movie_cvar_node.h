@@ -17,6 +17,7 @@ typedef struct MovieCVarNodeHooks {
 } MovieCVarNodeHooks;
 
 typedef struct MovieCVarNode {
+    u32 track_mask;
     char name[MOVIE_SELECT_NAME_SIZE];
     MovieFloatTrack track; /* the Value track */
     bool has_value;

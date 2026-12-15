@@ -18,7 +18,7 @@ void movie_event_node_animate(MovieEventNode *node, f32 time, MovieTrackEventFn 
                               u32 sequence) {
     MovieKey key;
     i32 index;
-    if (!node || !isfinite(time)) return;
+    if (!node || !isfinite(time) || !movie_track_type_allowed(node->track_mask, 17)) return;
     index = movie_track_active_key(&node->events, time, &key);
     if (index != node->last_event_key && index >= 0 && fn) {
         fn(user, sequence, key.u.event.event, key.u.event.event_value);

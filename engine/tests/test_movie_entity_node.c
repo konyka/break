@@ -1193,6 +1193,41 @@ TEST(animation_writes_reference_physics_velocity) {
     ASSERT_EQ(e.velocity_writes, 5u);
 }
 
+/* trackMask filters by EAnimTrackType, not by parameter id. Position (5)
+ * leaves events and visibility untouched but still writes physical velocity;
+ * Event (8) alone does not move the entity. Zero enables everything. */
+TEST(track_mask_filters_entity_tracks_by_track_type) {
+    static MovieEntityNode node;
+    Entity e;
+    MovieKey event;
+    node_start(&node, &e);
+    node.hooks.set_velocity = record_velocity;
+    node.tracks.has_position = true;
+    node.tracks.has_visible = true;
+    node.tracks.has_events = true;
+    ASSERT_TRUE(movie_float_track_set_value(&node.tracks.position[0], 0.0f, 0.0f, false));
+    ASSERT_TRUE(movie_float_track_set_value(&node.tracks.position[0], 1.0f, 2.0f, false));
+    ASSERT_EQ(movie_track_add_key(&node.tracks.visible, &(MovieKey){0}), 0);
+    memset(&event, 0, sizeof(event));
+    snprintf(event.u.event.event, sizeof(event.u.event.event), "fire");
+    ASSERT_EQ(movie_track_add_key(&node.tracks.events, &event), 0);
+    node.track_mask = 1u << 5;
+    movie_entity_node_animate_frame(&node, 1.0f, 1.0f, false, false);
+    ASSERT_FLOAT_EQ(e.pos.x, 2.0f, 1e-5);
+    ASSERT_STR_EQ(e.events, "");
+    ASSERT_EQ(e.hide_writes, 0u);
+    ASSERT_EQ(e.velocity_writes, 0u);
+    node.track_mask = 1u << 8;
+    movie_entity_node_animate_frame(&node, 0.5f, 0.0f, false, false);
+    ASSERT_STR_EQ(e.events, "fire;");
+    ASSERT_FLOAT_EQ(e.pos.x, 2.0f, 1e-5);
+    ASSERT_EQ(e.hide_writes, 0u);
+    ASSERT_EQ(e.velocity_writes, 1u);
+    node.track_mask = 0u;
+    movie_entity_node_animate_frame(&node, 1.0f, 0.0f, false, false);
+    ASSERT_EQ(e.hide_writes, 1u);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(position_track_moves_the_entity_only_when_it_changes);
     RUN_TEST(rotation_track_is_euler_degrees);
@@ -1216,4 +1251,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(character_start_gates_retrigger_and_restore_driven_motion);
     RUN_TEST(animation_writes_reference_physics_velocity);
     RUN_TEST(still_update_re_evaluates_only_look_at);
+    RUN_TEST(track_mask_filters_entity_tracks_by_track_type);
 TEST_MAIN_END()

@@ -48,6 +48,7 @@ typedef struct MovieMaterialTrack {
 } MovieMaterialTrack;
 
 typedef struct MovieMaterialNode {
+    u32 track_mask;
     char name[MOVIE_SELECT_NAME_SIZE];
     MovieMaterialTrack tracks[MOVIE_MATERIAL_MAX_TRACKS];
     u32 track_count;

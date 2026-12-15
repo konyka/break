@@ -18,6 +18,7 @@ typedef struct MovieScriptVarNodeHooks {
 } MovieScriptVarNodeHooks;
 
 typedef struct MovieScriptVarNode {
+    u32 track_mask;
     char name[MOVIE_SELECT_NAME_SIZE];
     MovieFloatTrack track; /* the Value track */
     bool has_value;

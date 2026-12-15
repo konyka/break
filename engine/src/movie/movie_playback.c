@@ -136,6 +136,7 @@ void movie_playback_update_at(MoviePlayback *playback, f32 dt, f64 frame_start_t
     for (u32 i = 0u; i < playback->playing_count; ++i) {
         MoviePlayingSequence *ps = &playback->playing[i];
         MovieAnimContext context;
+        memset(&context, 0, sizeof(context));
         if ((ps->sequence.flags & MOVIE_SEQUENCE_CUT_SCENE) && playback->no_cutscenes) {
             /* The reference queues this one and leaves the loop. */
             stop[stop_count++] = ps->sequence.id;

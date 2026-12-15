@@ -568,4 +568,12 @@ Break：新增 `movie_quat_squad_rev` 和 `MovieAngleAxisTrack`（键含相对 a
 
 测试：`test_movie_angle_axis` 4/4（先因类型和函数不存在编译失败）：普通 squad、超过 2π 的首/中/末三段、非相同切线、相对键累积、超过 2π 的特殊切线、有限值和真正 LOOP 中点。闭合 LOOP 还验证了浮点微小负点积会翻转末端四元数，不能用理想零值近似。变异 10 项中 9 项判红，圈数循环删除为上述等价项；首轮首段切线相同造成的巧合和函数锚点误中，分别通过非相同切线与收窄锚点解决。movie 标签 17 项、命名契约与 core_app 运行时回归通过，ASan+UBSan 下该测试 4/4。
 
+## 52. 第五十一步：SAnimContext.trackMask（2026-12-15 交付）
+
+参考各节点的 `Animate` 按 `1 << track->GetType()` 过滤轨道，`trackMask == 0` 表示全部。类型不是 ParamId：位置/缩放 5、旋转 6、可见 7、事件 8、选择 9、角色动画 10、声音 11、表情 12、控制台 13、音乐 14、面部序列 15、LookAt 16、轨道事件 17、Sequence 18、Shake 19、景深 20、Goto 21、Capture 22、Noise 23、普通浮点 4。
+
+Break：`MovieAnimContext` 新增 `track_mask`，`movie_track_type_allowed` 统一判断，序列把它转发到实体、相机、导演、CVar、脚本变量、事件和材质节点。实体物理速度写回不受 mask 影响。相机 FOV/景深在轨道被过滤时保留上一帧值，但 Shake 完全不求值；材质按浮点 4/颜色 5 分开；StillUpdate 不走 Animate 的 mask。playback 主更新路径的 context 现在整结构清零，避免 mask/editor 读到栈上随机值。
+
+测试：实体 23/23（位置、事件、可见与物理速度）、导演 14/14（相机、控制台、音乐）、相机 14/14（FOV 与 Shake）、材质 4/4（浮点与颜色）、CVar 4/4、脚本变量 3/3、事件 3/3、序列 13/13（mask 转发），均先因字段不存在编译失败。变异 13 项全部判红；位置和控制台的首轮存活分别是相同采样值和键已发射导致不可见，补不同时间、不变位置和第二键后判红。movie 标签 17 项、命名契约与 core_app 运行时回归通过，ASan+UBSan 下这些测试同数通过。
+
 每一步交付时在本文档追加实际的测试与变异结果。

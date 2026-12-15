@@ -13,6 +13,7 @@ typedef void (*MovieTrackEventFn)(void *user, u32 sequence, const char *event,
                                   const char *value);
 
 typedef struct MovieEventNode {
+    u32 track_mask;
     MovieTrack events; /* MOVIE_KEY_EVENT: event and eventValue */
     i32 last_event_key;
 } MovieEventNode;

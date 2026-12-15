@@ -489,6 +489,31 @@ TEST(shake_param_setters_and_getters_match_the_reference) {
     ASSERT_FALSE(movie_camera_node_get_param_vec4(&cam, 0.0f, MOVIE_CAMERA_SHAKE_MULT, NULL));
 }
 
+/* The camera shares the entity mask: FOV (4) leaves Shake (19) idle, while
+ * Shake alone keeps the previous FOV and applies noise. */
+TEST(track_mask_separates_camera_fov_and_shake) {
+    static MovieCameraNode cam;
+    ShakeHost host;
+    MovieCameraParams params = {9u, 0.0f, false};
+    const MovieQuat identity = {1.0f, 0.0f, 0.0f, 0.0f};
+    shake_camera(&cam, &host, identity);
+    cam.camera_params = &params;
+    cam.has_fov = true;
+    ASSERT_TRUE(movie_float_track_set_value(&cam.fov, 0.0f, 40.0f, false));
+    ASSERT_TRUE(movie_float_track_set_value(&cam.fov, 1.0f, 80.0f, false));
+    ASSERT_TRUE(movie_float_track_set_value(&cam.shake_mult[0], 0.0f, 1.0f, false));
+    cam.entity.track_mask = 1u << 4;
+    movie_camera_node_animate(&cam, 0.0f, false);
+    ASSERT_FALSE(movie_camera_node_animate_shake(&cam, 0.0f, 0.5f, false));
+    ASSERT_EQ(host.sets, 0u);
+    ASSERT_FLOAT_EQ(params.fov, 40.0f * kDegToRad, 1e-6);
+    cam.entity.track_mask = 1u << 19;
+    movie_camera_node_animate(&cam, 0.5f, false);
+    ASSERT_FLOAT_EQ(params.fov, 40.0f * kDegToRad, 1e-6);
+    ASSERT_TRUE(movie_camera_node_animate_shake(&cam, 0.5f, 0.5f, false));
+    ASSERT_EQ(host.sets, 1u);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(the_active_camera_node_drives_the_movie_fov);
     RUN_TEST(fov_track_defaults_to_the_node_fov);
@@ -503,4 +528,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(the_dof_track_drives_the_post_effect_while_it_is_the_camera);
     RUN_TEST(the_focus_track_picks_the_focus_entity);
     RUN_TEST(shake_param_setters_and_getters_match_the_reference);
+    RUN_TEST(track_mask_separates_camera_fov_and_shake);
 TEST_MAIN_END()

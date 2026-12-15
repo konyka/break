@@ -171,9 +171,41 @@ static void set_editor(MovieSequence *sequence, bool editor, bool editor_play_mo
     }
 }
 
+static void set_track_masks(MovieSequence *sequence, u32 mask) {
+    for (u32 i = 0u; i < sequence->node_count; ++i) {
+        MovieNodeRef *ref = &sequence->nodes[i];
+        switch (ref->kind) {
+        case MOVIE_NODE_ENTITY:
+            ((MovieEntityNode *)ref->node)->track_mask = mask;
+            break;
+        case MOVIE_NODE_CAMERA:
+            ((MovieCameraNode *)ref->node)->entity.track_mask = mask;
+            break;
+        case MOVIE_NODE_SCENE:
+            ((MovieSceneNode *)ref->node)->track_mask = mask;
+            break;
+        case MOVIE_NODE_CVAR:
+            ((MovieCVarNode *)ref->node)->track_mask = mask;
+            break;
+        case MOVIE_NODE_SCRIPT_VAR:
+            ((MovieScriptVarNode *)ref->node)->track_mask = mask;
+            break;
+        case MOVIE_NODE_EVENT:
+            ((MovieEventNode *)ref->node)->track_mask = mask;
+            break;
+        case MOVIE_NODE_MATERIAL:
+            ((MovieMaterialNode *)ref->node)->track_mask = mask;
+            break;
+        case MOVIE_NODE_GROUP:
+            break;
+        }
+    }
+}
+
 void movie_sequence_animate(MovieSequence *sequence, const MovieAnimContext *context) {
     if (!sequence || !context) return;
     set_editor(sequence, context->editor, context->editor_play_mode, context->dt, context->fps);
+    set_track_masks(sequence, context->track_mask);
     animate_nodes(sequence, context->time, context->dt, context->single_frame, false);
 }
 

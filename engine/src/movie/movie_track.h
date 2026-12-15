@@ -123,6 +123,12 @@ typedef struct MovieKey {
     } u;
 } MovieKey;
 
+/* SAnimContext::trackMask: zero enables every track, otherwise bit
+ * (1u << EAnimTrackType). */
+static inline bool movie_track_type_allowed(u32 mask, i32 type) {
+    return mask == 0u || (type >= 0 && type < 32 && (mask & (1u << type)) != 0u);
+}
+
 typedef struct MovieTrack {
     MovieKey keys[MOVIE_TRACK_MAX_KEYS];
     u32 key_count;

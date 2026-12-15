@@ -47,6 +47,7 @@ typedef struct MovieAnimContext {
     bool single_frame;
     bool editor;
     bool editor_play_mode;
+    u32 track_mask; /* 0 = all, else 1u << EAnimTrackType */
 } MovieAnimContext;
 
 typedef struct MovieSequenceDesc {

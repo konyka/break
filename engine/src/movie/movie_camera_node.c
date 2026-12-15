@@ -89,7 +89,10 @@ bool movie_camera_node_animate_shake(MovieCameraNode *node, f32 time, f32 frame_
     const f32 pi = 3.14159265358979323846f;
     bool animated = false;
     f32 mult[4];
-    if (!node || !isfinite(time) || !isfinite(frame_time)) return false;
+    if (!node || !isfinite(time) || !isfinite(frame_time) ||
+        !movie_track_type_allowed(node->entity.track_mask, 19)) {
+        return false;
+    }
     mult[0] = node->shake[0].amplitude_mult;
     mult[1] = node->shake[1].amplitude_mult;
     mult[2] = node->shake[0].frequency_mult;
@@ -158,15 +161,17 @@ f32 movie_camera_node_fov(MovieCameraNode *node, f32 time) {
 void movie_camera_node_animate(MovieCameraNode *node, f32 time, bool resetting) {
     f32 fov;
     if (!node || !isfinite(time)) return;
-    MovieVec3 dof = {0.0f, 0.0f, 0.0f};
+    MovieVec3 dof = node->dof_value;
     movie_entity_node_animate(&node->entity, time, resetting);
-    if (node->has_dof) {
+    if (movie_track_type_allowed(node->entity.track_mask, 20) && node->has_dof) {
         (void)movie_float_track_get_value(&node->dof[0], time, &dof.x);
         (void)movie_float_track_get_value(&node->dof[1], time, &dof.y);
         (void)movie_float_track_get_value(&node->dof[2], time, &dof.z);
     }
     fov = node->fov_degrees;
-    if (node->has_fov) (void)movie_float_track_get_value(&node->fov, time, &fov);
+    if (movie_track_type_allowed(node->entity.track_mask, 4) && node->has_fov) {
+        (void)movie_float_track_get_value(&node->fov, time, &fov);
+    }
     if (node->camera_params && node->entity_id != 0u &&
         node->camera_params->camera_entity == node->entity_id) {
         node->camera_params->fov = fov * (3.14159265358979323846f / 180.0f);
@@ -195,7 +200,10 @@ void movie_camera_node_reset(MovieCameraNode *node) {
 void movie_camera_node_animate_focus(MovieCameraNode *node, f32 time, bool single_frame) {
     MovieKey key;
     i32 index;
-    if (!node || !node->has_focus || !isfinite(time)) return;
+    if (!node || !node->has_focus || !isfinite(time) ||
+        !movie_track_type_allowed(node->entity.track_mask, 9)) {
+        return;
+    }
     memset(&key, 0, sizeof(key));
     index = movie_track_active_key(&node->focus, time, &key);
     if (index != node->last_focus_key && (!single_frame || key.time == time)) {

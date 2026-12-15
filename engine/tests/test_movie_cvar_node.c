@@ -98,8 +98,25 @@ TEST(a_missing_variable_is_not_created) {
     movie_cvar_node_reset(NULL);
 }
 
+TEST(track_mask_controls_the_value_track) {
+    static MovieCVarNode node;
+    Console c = {true, 1.0f, 0u, ""};
+    node_start(&node, &c, "r_fog");
+    node.has_value = true;
+    ASSERT_TRUE(movie_float_track_set_value(&node.track, 0.0f, 4.0f, false));
+    node.track_mask = 1u << 5;
+    movie_cvar_node_animate(&node, 0.0f);
+    ASSERT_EQ(c.sets, 0u);
+    ASSERT_EQ(node.value, 1.0f);
+    node.track_mask = 0u;
+    movie_cvar_node_animate(&node, 0.0f);
+    ASSERT_EQ(c.sets, 1u);
+    ASSERT_EQ(node.value, 4.0f);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(the_node_starts_from_the_variable_value);
     RUN_TEST(animate_sets_the_variable_when_the_value_changes);
     RUN_TEST(a_missing_variable_is_not_created);
+    RUN_TEST(track_mask_controls_the_value_track);
 TEST_MAIN_END()

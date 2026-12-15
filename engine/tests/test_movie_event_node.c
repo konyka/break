@@ -106,7 +106,24 @@ TEST(events_without_a_listener_and_on_reset) {
     movie_event_node_animate(NULL, 0.0f, NULL, NULL, 0u);
     movie_event_node_reset(NULL);
 }
+TEST(track_mask_controls_track_events) {
+    static MovieEventNode node;
+    Listener l;
+    MovieKey key = event_key(0.0f, "bell", "x");
+    memset(&l, 0, sizeof(l));
+    movie_event_node_init(&node);
+    ASSERT_EQ(movie_track_add_key(&node.events, &key), 0);
+    node.track_mask = 1u << 8;
+    movie_event_node_animate(&node, 0.0f, on_track_event, &l, 4u);
+    ASSERT_STR_EQ(l.log, "");
+    ASSERT_EQ(node.last_event_key, -1);
+    node.track_mask = 0u;
+    movie_event_node_animate(&node, 0.0f, on_track_event, &l, 4u);
+    ASSERT_STR_EQ(l.log, "bell=x;");
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(the_event_node_triggers_track_events);
     RUN_TEST(events_without_a_listener_and_on_reset);
+    RUN_TEST(track_mask_controls_track_events);
 TEST_MAIN_END()

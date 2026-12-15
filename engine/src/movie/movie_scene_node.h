@@ -85,6 +85,7 @@ typedef struct MovieSceneNodeHooks {
 } MovieSceneNodeHooks;
 
 typedef struct MovieSceneNode {
+    u32 track_mask;
     MovieTrack camera;  /* MOVIE_KEY_SELECT */
     MovieTrack events;  /* MOVIE_KEY_EVENT */
     MovieTrack console; /* MOVIE_KEY_CONSOLE */

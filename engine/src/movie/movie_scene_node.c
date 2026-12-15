@@ -195,6 +195,7 @@ static void apply_scene_sound(MovieSceneNode *node, MovieTrack *track, MovieScen
 }
 
 static void animate_scene_sounds(MovieSceneNode *node, f32 time) {
+    if (!movie_track_type_allowed(node->track_mask, 11)) return;
     for (u32 i = 0u; i < node->sound_count; ++i) {
         apply_scene_sound(node, &node->sounds[i], &node->sounds_state[i], time);
     }
@@ -216,7 +217,7 @@ void movie_scene_node_animate(MovieSceneNode *node, f32 time, bool single_frame,
             snprintf(name, sizeof(name), "%s", override_name);
             apply_camera(node, name, time);
         }
-    } else if (node->has_camera) {
+    } else if (movie_track_type_allowed(node->track_mask, 9) && node->has_camera) {
         const i32 index = movie_track_active_key(&node->camera, time, &key);
         if (index != node->last_camera_key) {
             /* The reference applies the key even when none is active (-1):
@@ -225,7 +226,7 @@ void movie_scene_node_animate(MovieSceneNode *node, f32 time, bool single_frame,
         }
         node->last_camera_key = index;
     }
-    if (node->has_events) {
+    if (movie_track_type_allowed(node->track_mask, 8) && node->has_events) {
         const i32 index = movie_track_active_key(&node->events, time, &key);
         if (index != node->last_event_key && index >= 0 && node->hooks.global_event) {
             char name[MOVIE_EVENT_NAME_SIZE + 8u];
@@ -234,7 +235,7 @@ void movie_scene_node_animate(MovieSceneNode *node, f32 time, bool single_frame,
         }
         node->last_event_key = index;
     }
-    if (node->has_console) {
+    if (movie_track_type_allowed(node->track_mask, 13) && node->has_console) {
         const i32 index = movie_track_active_key(&node->console, time, &key);
         if (index != node->last_console_key && index >= 0) {
             if ((!single_frame || key.time == time) && key.u.command[0] && node->hooks.console) {
@@ -243,7 +244,7 @@ void movie_scene_node_animate(MovieSceneNode *node, f32 time, bool single_frame,
         }
         node->last_console_key = index;
     }
-    if (node->has_music) {
+    if (movie_track_type_allowed(node->track_mask, 14) && node->has_music) {
         const i32 index = movie_track_active_key(&node->music, time, &key);
         if (index != node->last_music_key && index >= 0 && (!single_frame || key.time == time)) {
             if (key.u.music.type == 0) {
@@ -258,13 +259,13 @@ void movie_scene_node_animate(MovieSceneNode *node, f32 time, bool single_frame,
         }
         node->last_music_key = index;
     }
-    if (node->has_time_warp) {
+    if (movie_track_type_allowed(node->track_mask, 4) && node->has_time_warp) {
         f32 scale = 0.0f;
         (void)movie_float_track_get_value(&node->time_warp, time, &scale);
         if (scale < 0.0f) scale = 0.0f;
         if (node->hooks.set_time_scale) node->hooks.set_time_scale(node->hooks.user, scale);
     }
-    if (node->has_capture) {
+    if (movie_track_type_allowed(node->track_mask, 22) && node->has_capture) {
         i32 index;
         bool just_ended;
         memset(&key, 0, sizeof(key));
@@ -285,7 +286,7 @@ void movie_scene_node_animate(MovieSceneNode *node, f32 time, bool single_frame,
             }
         }
     }
-    if (node->has_go_to) {
+    if (movie_track_type_allowed(node->track_mask, 21) && node->has_go_to) {
         const i32 index = movie_track_active_key(&node->go_to, time, &key);
         if (index != node->last_go_to_key && index >= 0 && !single_frame &&
             key.u.discrete_value >= 0 && node->hooks.go_to_frame) {
@@ -293,7 +294,7 @@ void movie_scene_node_animate(MovieSceneNode *node, f32 time, bool single_frame,
         }
         node->last_go_to_key = index;
     }
-    if (node->has_sequence) {
+    if (movie_track_type_allowed(node->track_mask, 18) && node->has_sequence) {
         const i32 index = movie_track_active_key(&node->sequence, time, &key);
         const bool playing =
             index >= 0 && node->hooks.sequence_is_playing &&

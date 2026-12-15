@@ -711,6 +711,44 @@ TEST(sequence_track_previews_subsequence_in_the_editor) {
                   "animate intro 1.5 dt0.1;animate intro 1.5 dt0.1;");
 }
 
+/* Director tracks use the same type mask: console (13) does not select a
+ * camera or set music; Music (14) alone sets the mood. */
+TEST(track_mask_filters_director_tracks) {
+    static MovieSceneNode node;
+    Host h;
+    MovieCameraParams cam;
+    MovieKey key;
+    node_start(&node, &h, &cam);
+    node.has_camera = true;
+    node.has_console = true;
+    node.has_music = true;
+    node.hooks.music_enable_events = music_events;
+    node.hooks.music_set_mood = music_mood;
+    key = select_key(0.0f, "cam_a");
+    ASSERT_EQ(movie_track_add_key(&node.camera, &key), 0);
+    memset(&key, 0, sizeof(key));
+    snprintf(key.u.command, sizeof(key.u.command), "go");
+    ASSERT_EQ(movie_track_add_key(&node.console, &key), 0);
+    key.time = 1.0f;
+    snprintf(key.u.command, sizeof(key.u.command), "later");
+    ASSERT_EQ(movie_track_add_key(&node.console, &key), 1);
+    key.u.music.type = 0;
+    snprintf(key.u.music.mood, sizeof(key.u.music.mood), "calm");
+    ASSERT_EQ(movie_track_add_key(&node.music, &key), 0);
+    node.track_mask = 1u << 13;
+    movie_scene_node_animate(&node, 0.0f, false, false);
+    ASSERT_EQ(cam.camera_entity, 0u);
+    ASSERT_STR_EQ(h.log, "$go;");
+    node.track_mask = 1u << 14;
+    movie_scene_node_animate(&node, 1.0f, false, false);
+    ASSERT_STR_EQ(h.log, "$go;disable;mood calm;");
+    ASSERT_EQ(cam.camera_entity, 0u);
+    node.track_mask = 0u;
+    movie_scene_node_animate(&node, 1.0f, false, false);
+    ASSERT_STR_EQ(h.log, "$go;disable;mood calm;$later;");
+    ASSERT_EQ(cam.camera_entity, 11u);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(camera_track_switches_the_movie_camera);
     RUN_TEST(override_camera_wins_over_the_track);
@@ -725,4 +763,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(capture_track_starts_ends_and_resets);
     RUN_TEST(scene_sound_keys_create_seek_play_and_stop);
     RUN_TEST(sequence_track_previews_subsequence_in_the_editor);
+    RUN_TEST(track_mask_filters_director_tracks);
 TEST_MAIN_END()

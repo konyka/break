@@ -76,6 +76,10 @@ void movie_material_node_animate(MovieMaterialNode *node, f32 time) {
     for (u32 i = 0u; i < node->track_count; ++i) {
         MovieMaterialTrack *t = &node->tracks[i];
         if (t->param == MOVIE_MATERIAL_AMBIENT) continue;
+        if (!movie_track_type_allowed(node->track_mask,
+                                      movie_material_param_is_color(t->param) ? 5 : 4)) {
+            continue;
+        }
         if (movie_material_param_is_color(t->param)) {
             /* CCompoundSplineTrack::GetValue(Vec3): each sub-track over the
              * value, which starts uninitialised in the reference; an empty

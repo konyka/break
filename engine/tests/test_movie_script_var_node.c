@@ -94,7 +94,22 @@ TEST(a_missing_table_sets_nothing) {
     movie_script_var_node_reset(NULL);
 }
 
+TEST(track_mask_controls_script_values) {
+    static MovieScriptVarNode node;
+    Script s;
+    start(&node, &s, "Speed");
+    node.has_value = true;
+    ASSERT_TRUE(movie_float_track_set_value(&node.track, 0.0f, 2.0f, false));
+    node.track_mask = 1u << 5;
+    movie_script_var_node_animate(&node, 0.0f);
+    ASSERT_STR_EQ(s.log, "");
+    node.track_mask = 0u;
+    movie_script_var_node_animate(&node, 0.0f);
+    ASSERT_STR_EQ(s.log, "G Speed=2;");
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(the_node_sets_a_global_or_a_table_field);
     RUN_TEST(a_missing_table_sets_nothing);
+    RUN_TEST(track_mask_controls_script_values);
 TEST_MAIN_END()
