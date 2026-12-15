@@ -3964,18 +3964,23 @@ BreakRuntimeError core_app_run(const CoreAppConfig *config, int *out_exit_code) 
         }
     }
 
-    if (config->movie_path) {
+    if (config->movie_path || config->environment_shake) {
+        static const char empty_movie[] = "<Sequence EndTime=\"5\"><Nodes/></Sequence>";
         u8 *movie_bytes = NULL;
         usize movie_size = 0u;
         char movie_error[160];
         stage = "movie";
-        if (!app_read_file(config->movie_path, CORE_APP_TEXT_FILE_MAX_BYTES, &movie_bytes,
+        if (config->movie_path &&
+            !app_read_file(config->movie_path, CORE_APP_TEXT_FILE_MAX_BYTES, &movie_bytes,
                            &movie_size)) {
             fprintf(stderr, "core_app: --movie %s: cannot read\n", config->movie_path);
             result = BREAK_RUNTIME_FAILED;
             goto finished;
         }
-        result = core_app_movie_create(movie_bytes, movie_size, &app->movie, movie_error,
+        result = core_app_movie_create(config->movie_path ? (const void *)movie_bytes
+                                                         : (const void *)empty_movie,
+                                       config->movie_path ? movie_size : sizeof(empty_movie) - 1u,
+                                       &app->movie, movie_error,
                                        sizeof(movie_error));
         if (result == BREAK_RUNTIME_OK) {
             MovieCharacterHooks animation_hooks;
@@ -4002,7 +4007,9 @@ BreakRuntimeError core_app_run(const CoreAppConfig *config, int *out_exit_code) 
             }
         }
         if (result != BREAK_RUNTIME_OK) {
-            fprintf(stderr, "core_app: --movie %s: %s\n", config->movie_path, movie_error);
+            fprintf(stderr, "core_app: %s: %s\n",
+                    config->movie_path ? config->movie_path : "--environment-shake",
+                    movie_error[0] ? movie_error : "creation failed");
             goto finished;
         }
     }
@@ -4220,7 +4227,7 @@ BreakRuntimeError core_app_run(const CoreAppConfig *config, int *out_exit_code) 
             } else if (event->kind == CORE_APP_SCENARIO_MOVIE_PLAY ||
                        event->kind == CORE_APP_SCENARIO_MOVIE_STOP) {
                 /* Without --movie there is nothing to play; the trace says so. */
-                if (!app->movie) {
+                if (!app->movie || !app->config.movie_path) {
                     result = app_trace(app,
                         "COREAPPTRACE version=1 event=movie_rejected tick=%u reason=no_movie\n",
                         tick);

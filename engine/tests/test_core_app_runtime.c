@@ -3765,6 +3765,8 @@ TEST(movie_play_blend_ports_blend_the_view_in_and_out) {
 
 typedef struct MovieViewTrace {
     f64 eye[91][3];
+    u32 view_id[91];
+    u32 just_activated[91];
     u32 frames;
     u32 flow_posts;
     u32 flow_post_tick;
@@ -3965,6 +3967,8 @@ static bool movie_view_trace_run(const char *asset_root, const char *scenario_pa
         out->eye[tick][0] = x;
         out->eye[tick][1] = y;
         out->eye[tick][2] = z;
+        out->view_id[tick] = view;
+        out->just_activated[tick] = just;
     }
     fclose(file);
     if (out->frames != 89u) return false;
@@ -5385,13 +5389,15 @@ TEST(environment_shake_changes_the_real_core_app_view_from_the_first_tick) {
     static const char movie_text[] = "<Sequence EndTime=\"5\"><Nodes/></Sequence>";
     static MovieViewTrace plain;
     static MovieViewTrace shaken;
+    static MovieViewTrace without_movie;
     char scenario_path[512], movie_path[512];
-    char plain_trace[512], shake_trace[512];
+    char plain_trace[512], shake_trace[512], no_movie_trace[512];
     FILE *file;
     test_tmp(scenario_path, sizeof(scenario_path), "core_app_environment_shake_scenario");
     test_tmp(movie_path, sizeof(movie_path), "core_app_environment_shake_xml");
     test_tmp(plain_trace, sizeof(plain_trace), "core_app_environment_plain_trace");
     test_tmp(shake_trace, sizeof(shake_trace), "core_app_environment_shake_trace");
+    test_tmp(no_movie_trace, sizeof(no_movie_trace), "core_app_environment_no_movie_trace");
     file = fopen(scenario_path, "wb");
     ASSERT_NOT_NULL(file);
     (void)fputs(scenario_text, file);
@@ -5404,10 +5410,20 @@ TEST(environment_shake_changes_the_real_core_app_view_from_the_first_tick) {
                                      movie_path, NULL, &plain, false));
     ASSERT_TRUE(movie_view_trace_run(CORE_APP_SOURCE_ASSET_DIR, scenario_path, shake_trace,
                                      movie_path, NULL, &shaken, true));
+    ASSERT_TRUE(movie_view_trace_run(CORE_APP_SOURCE_ASSET_DIR, scenario_path, no_movie_trace,
+                                     NULL, NULL, &without_movie, true));
     (void)remove(scenario_path);
     (void)remove(movie_path);
     (void)remove(plain_trace);
     (void)remove(shake_trace);
+    (void)remove(no_movie_trace);
+    for (u32 tick = 1u; tick <= 89u; ++tick) {
+        ASSERT_FLOAT_EQ(without_movie.eye[tick][0], shaken.eye[tick][0], 1e-9);
+        ASSERT_FLOAT_EQ(without_movie.eye[tick][1], shaken.eye[tick][1], 1e-9);
+        ASSERT_FLOAT_EQ(without_movie.eye[tick][2], shaken.eye[tick][2], 1e-9);
+        ASSERT_EQ(without_movie.view_id[tick], shaken.view_id[tick]);
+        ASSERT_EQ(without_movie.just_activated[tick], shaken.just_activated[tick]);
+    }
     u32 changed = 0u;
     f64 peak = 0.0;
     for (u32 tick = 1u; tick <= 89u; ++tick) {
@@ -5421,6 +5437,48 @@ TEST(environment_shake_changes_the_real_core_app_view_from_the_first_tick) {
     ASSERT_TRUE(shaken.eye[1][0] != plain.eye[1][0] ||
                 shaken.eye[1][2] != plain.eye[1][2]);
     ASSERT_TRUE(peak > 0.001);
+}
+
+TEST(environment_shake_placeholder_keeps_no_movie_scenario_rejections) {
+    static const char scenario_text[] =
+        "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n"
+        "1 level\n1 movie-play\n2 movie-stop\n10 quit\n";
+    char scenario_path[512], trace_path[512], line[1024];
+    CoreAppConfig config;
+    FILE *file;
+    int exit_code = -1;
+    u32 rejected = 0u;
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_environment_no_movie_scenario");
+    test_tmp(trace_path, sizeof(trace_path), "core_app_environment_no_movie_reject_trace");
+    file = fopen(scenario_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(scenario_text, file);
+    (void)fclose(file);
+    memset(&config, 0, sizeof(config));
+    config.render_mode = CORE_APP_RENDER_RECORD;
+    config.audio_mode = CORE_APP_AUDIO_RECORD;
+    config.fixed_step = true;
+    config.asset_root = CORE_APP_SOURCE_ASSET_DIR;
+    config.scenario_path = scenario_path;
+    config.trace_path = trace_path;
+    config.environment_shake = true;
+    config.environment_shake_position = vec3(0.0f, 1.0f, 0.0f);
+    config.environment_shake_radius = 30.0f;
+    config.environment_shake_amount = 0.05f;
+    ASSERT_EQ(core_app_run(&config, &exit_code), BREAK_RUNTIME_OK);
+    ASSERT_EQ(exit_code, 0);
+    file = fopen(trace_path, "rb");
+    ASSERT_NOT_NULL(file);
+    while (fgets(line, (int)sizeof(line), file)) {
+        if (strstr(line, "event=movie_rejected ") &&
+            strstr(line, "reason=no_movie")) {
+            rejected++;
+        }
+    }
+    (void)fclose(file);
+    (void)remove(scenario_path);
+    (void)remove(trace_path);
+    ASSERT_EQ(rejected, 2u);
 }
 
 TEST_MAIN_BEGIN()
@@ -5537,6 +5595,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(cut_scene_no_ai_stops_the_chaser_while_it_plays);
     RUN_TEST(cut_scene_no_triggers_drops_the_area_enter);
     RUN_TEST(environment_shake_changes_the_real_core_app_view_from_the_first_tick);
+    RUN_TEST(environment_shake_placeholder_keeps_no_movie_scenario_rejections);
     RUN_TEST(cut_scene_no_world_sounds_mutes_the_world_while_it_plays);
     RUN_TEST(cut_scene_controlled_actor_flag_hides_the_user_from_the_chaser);
     RUN_TEST(cut_scene_controlled_actor_flag_hides_the_user_object);
