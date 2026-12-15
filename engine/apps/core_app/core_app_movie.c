@@ -31,6 +31,9 @@ struct CoreAppMovie {
     MovieCameraParams camera;
     CoreAppMovieStats stats;
     MovieCharacterHooks character_host;
+    void *cvar_user;
+    bool (*cvar_get)(void *user, const char *name, f32 *out_value);
+    bool (*cvar_set)(void *user, const char *name, f32 value);
     /* The reference view system the movie camera is handed to. */
     MovieViewSystem views;
     u32 follow_view;
@@ -339,6 +342,21 @@ static void movie_track_event(void *user, u32 sequence, const char *event, const
              "%s", value ? value : "");
 }
 
+static bool movie_procedural_get(void *user, i32 *out_value) {
+    CoreAppMovie *movie = (CoreAppMovie *)user;
+    f32 value;
+    if (!movie->cvar_get || !movie->cvar_get(movie->cvar_user, "ca_eyes_procedural", &value)) {
+        return false;
+    }
+    *out_value = (i32)value;
+    return true;
+}
+
+static void movie_procedural_set(void *user, i32 value) {
+    CoreAppMovie *movie = (CoreAppMovie *)user;
+    if (movie->cvar_set) movie->cvar_set(movie->cvar_user, "ca_eyes_procedural", (f32)value);
+}
+
 /* Hooks every node of the library: entity and scene nodes get their
  * NodeContext; camera nodes look their entity up across the library (a
  * name in a later sequence is not known while an earlier one loads). */
@@ -438,6 +456,8 @@ BreakRuntimeError core_app_movie_create(const void *bytes, usize size, CoreAppMo
     play_hooks.activate = playback_activate;
     play_hooks.deactivate = playback_deactivate;
     play_hooks.event = playback_event;
+    play_hooks.procedural_get = movie_procedural_get;
+    play_hooks.procedural_set = movie_procedural_set;
     movie_playback_init(&movie->playback, &play_hooks);
     /* The follow view exists before any sequence plays, so a cut
      * scene's ClearCutsceneViews never removes it. */
@@ -571,6 +591,9 @@ void core_app_movie_set_cvar_hooks(CoreAppMovie *movie, void *user,
                                    bool (*get)(void *user, const char *name, f32 *out_value),
                                    bool (*set)(void *user, const char *name, f32 value)) {
     if (!movie) return;
+    movie->cvar_user = user;
+    movie->cvar_get = get;
+    movie->cvar_set = set;
     for (u32 s = 0u; s < movie_xml_library_count(movie->library); ++s) {
         MovieXmlSequence *seq = seq_at(movie, s);
         for (u32 i = 0u; i < seq->sequence.node_count; ++i) {

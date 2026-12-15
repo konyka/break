@@ -9,6 +9,7 @@
 
 typedef struct Recorder {
     char log[2048];
+    i32 procedural;
 } Recorder;
 
 static void rec(Recorder *r, const char *line) {
@@ -47,7 +48,8 @@ static void on_still_update(void *user, u32 sequence) {
 }
 
 static void playback_start(MoviePlayback *playback, Recorder *r) {
-    MoviePlaybackHooks hooks = {r, on_animate, on_activate, on_deactivate, on_event, on_still_update};
+    MoviePlaybackHooks hooks = {r, on_animate, on_activate, on_deactivate, on_event, on_still_update,
+                                NULL, NULL};
     memset(r, 0, sizeof(*r));
     movie_playback_init(playback, &hooks);
 }
@@ -239,7 +241,7 @@ static void nested_deactivate(void *user, u32 sequence) {
 
 static void nested_start(MoviePlayback *playback, Nested *n) {
     MoviePlaybackHooks hooks = {n, nested_animate, nested_activate, nested_deactivate, nested_event,
-                                NULL};
+                                NULL, NULL, NULL};
     memset(n, 0, sizeof(*n));
     n->playback = playback;
     movie_playback_init(playback, &hooks);
@@ -343,6 +345,58 @@ TEST(still_update_is_editor_only_and_covers_playing_sequences) {
     ASSERT_STR_EQ(r.log, "S2;");
 }
 
+static bool procedural_get(void *user, i32 *out_value) {
+    *out_value = ((Recorder *)user)->procedural;
+    return true;
+}
+static void procedural_set(void *user, i32 value) {
+    Recorder *r = (Recorder *)user;
+    char line[32];
+    r->procedural = value;
+    snprintf(line, sizeof(line), "P%d;", value);
+    rec(r, line);
+}
+
+/* PlaySequence stores ca_eyes_procedural and disables it even when the
+ * cut-scene filter then refuses the sequence; duplicate play does not touch
+ * it. Every InternalStopSequence writes 1, even for an unknown sequence;
+ * the NO_ABORT early return never reaches that restore. */
+TEST(play_and_stop_drive_the_procedural_animation_cvar) {
+    static MoviePlayback playback;
+    Recorder r;
+    MovieSequenceDesc plain = seq(1u, 0, 0.0f, 1.0f);
+    MovieSequenceDesc cut = seq(2u, MOVIE_SEQUENCE_CUT_SCENE, 0.0f, 1.0f);
+    MovieSequenceDesc no_abort = seq(3u, MOVIE_SEQUENCE_NO_ABORT, 0.0f, 1.0f);
+    playback_start(&playback, &r);
+    playback.hooks.procedural_get = procedural_get;
+    playback.hooks.procedural_set = procedural_set;
+    r.procedural = 1;
+    ASSERT_TRUE(movie_playback_play(&playback, &plain, false, NAN, NAN));
+    ASSERT_EQ(r.procedural, 0);
+    ASSERT_STR_EQ(r.log, "P0;on1;START1;");
+    ASSERT_FALSE(movie_playback_play(&playback, &plain, false, NAN, NAN));
+    ASSERT_STR_EQ(r.log, "P0;on1;START1;");
+    ASSERT_EQ(playback.procedural_animation, 1);
+    ASSERT_TRUE(movie_playback_stop(&playback, 1u));
+    ASSERT_EQ(r.procedural, 1);
+    ASSERT_STR_EQ(r.log, "P0;on1;START1;A1@1s;off1;STOP1;P1;");
+    playback.no_cutscenes = true;
+    r.log[0] = '\0';
+    ASSERT_FALSE(movie_playback_play(&playback, &cut, false, NAN, NAN));
+    ASSERT_EQ(r.procedural, 0);
+    ASSERT_STR_EQ(r.log, "P0;");
+    ASSERT_FALSE(movie_playback_stop(&playback, 2u));
+    ASSERT_EQ(r.procedural, 1);
+    ASSERT_STR_EQ(r.log, "P0;P1;");
+    playback.no_cutscenes = false;
+    r.log[0] = '\0';
+    ASSERT_TRUE(movie_playback_play(&playback, &no_abort, false, NAN, NAN));
+    ASSERT_FALSE(movie_playback_abort(&playback, 3u, false));
+    ASSERT_EQ(r.procedural, 0);
+    ASSERT_STR_EQ(r.log, "P0;on3;START3;");
+    ASSERT_TRUE(movie_playback_stop(&playback, 3u));
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(update_animates_then_advances_and_stops_at_the_end);
     RUN_TEST(loop_and_constant_out_of_range);
@@ -355,4 +409,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(a_sequence_stopped_from_animate_leaves_the_pass_intact);
     RUN_TEST(a_sequence_stopping_itself_from_animate_is_safe);
     RUN_TEST(still_update_is_editor_only_and_covers_playing_sequences);
+    RUN_TEST(play_and_stop_drive_the_procedural_animation_cvar);
 TEST_MAIN_END()

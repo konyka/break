@@ -67,6 +67,9 @@ typedef struct MoviePlaybackHooks {
     void (*event)(void *user, u32 sequence, MovieEvent event);
     /* IAnimSequence::StillUpdate */
     void (*still_update)(void *user, u32 sequence);
+    /* ca_eyes_procedural GetIVal / Set(int): NULL means no such CVar. */
+    bool (*procedural_get)(void *user, i32 *out_value);
+    void (*procedural_set)(void *user, i32 value);
 } MoviePlaybackHooks;
 
 typedef struct MoviePlayingSequence {
@@ -86,21 +89,25 @@ typedef struct MoviePlayback {
     bool last_frame_animate_on_stop;
     MovieStopBehavior stop_behavior;
     bool no_cutscenes; /* the reference mov_NoCutscenes */
+    i32 procedural_animation; /* m_nProceduralAnimation, saved at PlaySequence */
 } MoviePlayback;
 
 /* Not paused, stop behaviour GOTO_END_TIME, mov_NoCutscenes 0. */
 void movie_playback_init(MoviePlayback *playback, const MoviePlaybackHooks *hooks);
-/* PlaySequence: ignored when already playing, and for a CUT_SCENE or NO_HUD
- * sequence while no_cutscenes is set. start/end of NAN use the sequence
- * range (the reference -FLT_MAX default). Activates, then sends START. False
- * when not started (including a full list). */
+/* PlaySequence: ignored when already playing. Otherwise saves and disables
+ * ca_eyes_procedural, including when no_cutscenes then refuses a CUT_SCENE
+ * or NO_HUD sequence. start/end of NAN use the sequence range (the reference
+ * -FLT_MAX default). Activates, then sends START. False when not started
+ * (including a full list). */
 bool movie_playback_play(MoviePlayback *playback, const MovieSequenceDesc *sequence, bool tracked,
                        f32 start_time, f32 end_time);
 /* StopSequence: animates a single frame at the range end or start per the
- * stop behaviour, deactivates, sends STOP. False when not playing. */
+ * stop behaviour, deactivates, sends STOP and restores ca_eyes_procedural
+ * to 1 (also when the sequence was not playing). False when not playing. */
 bool movie_playback_stop(MoviePlayback *playback, u32 sequence);
-/* AbortSequence: refused for NO_ABORT; with leave_time no last frame and no
- * deactivate; sends ABORTED. */
+/* AbortSequence: refused for NO_ABORT without restoring the procedural
+ * CVar; otherwise with leave_time no last frame and no deactivate, sends
+ * ABORTED and restores ca_eyes_procedural to 1. */
 bool movie_playback_abort(MoviePlayback *playback, u32 sequence, bool leave_time);
 void movie_playback_stop_all(MoviePlayback *playback);
 bool movie_playback_is_playing(const MoviePlayback *playback, u32 sequence);

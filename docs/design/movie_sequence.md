@@ -88,7 +88,7 @@ Break 的做法：新模块 `engine/src/movie/movie_spline.{h,c}`，C11、固定
 - `AbortSequence`：NO_ABORT 拒绝；`leave_time` 时不播最后一帧也不 Deactivate。
 - `SetPlayingTime`：NO_SEEK 忽略，否则跳转并让下一帧为单帧；与参考一样总返回 false。`GetPlayingTime` 不在播放时为 −1。
 
-不在本步：过场开始/结束时对用户输入与 HUD 的控制（`BeginCutScene`/`EndCutScene`），`ca_eyes_procedural` CVar 的切换，帧时间去重（`dt == 0` 且帧时间未变时跳过），这些依赖宿主，留到接入 core_app 时。
+不在本步：过场开始/结束时对用户输入与 HUD 的控制（`BeginCutScene`/`EndCutScene`）与帧时间去重（`dt == 0` 且帧时间未变时跳过），这些依赖宿主，留到接入 core_app 时。`ca_eyes_procedural` 的播放/停止切换已在第四十二步交付（见第 43 节）。
 
 测试 `test_movie_playback` 7/7（用回调日志比对调用顺序与时间）：推进顺序与到终点停止、LOOP/CONSTANT 与显式起止、tracked、三种停止行为与两种 abort、NO_ABORT、暂停与跳转（含 NO_SEEK）、`mov_NoCutscenes` 的拒绝与跳出循环、满与非法输入。变异 10 项全部判红：先推进后取时间、回绕到序列范围而非播放起点、tracked 也停止、超终点仍播放、停止帧时间、abort 的 leave_time、NO_SEEK、`break` 改 `continue`、单帧不清除、暂停不生效。ASan+UBSan 7/7。
 
@@ -493,5 +493,13 @@ Break：`MovieEntityNodeHooks` 新增可选 `set_velocity` 与 `is_hidden`；没
 Break：新增 `movie_entity_node_still_update`、`movie_sequence_still_update` 和 `movie_playback_still_update(playback, editor)`；实体与相机节点只重算 LookAt，序列只转发这两类节点，playback 使用新增的可选 `MoviePlaybackHooks.still_update`。core_app 不是编辑器宿主，不接该钩子，现有运行行为不变。
 
 测试：`test_movie_entity_node` 22/22（目标在首次查找失败后出现，StillUpdate 找到它；时间与事件不变；空轨道不调用）；`test_movie_sequence` 10/10（实体和相机都重算且时间不变）；`test_movie_playback` 11/11（非编辑器不调用、按播放顺序、暂停仍调用、停止后不再调用）。均先因函数/钩子不存在编译失败为 RED。变异 5 项全部判红；相机分支的首个锚点误中同文件较早分支，改用 StillUpdate 独有调用后判红。movie 标签 16 项、命名契约与 core_app 运行时回归通过，ASan+UBSan 下三个测试同数通过。
+
+## 43. 第四十二步：Play/StopSequence 的 procedural 动画开关（2026-12-15 交付）
+
+参考 `CMovieSystem::PlaySequence`（`Movie.cpp:339`）在序列存在且未播放时先读 `ca_eyes_procedural` 到 `m_nProceduralAnimation` 并写 0，再检查 `mov_NoCutscenes`，所以被过滤的 CUT_SCENE / NO_HUD 序列也会留下 0；重复播放不重复写。`InternalStopSequence` 在停止流程后写 1（不是保存的原值），即使序列本来不在播放；NO_ABORT 的提前拒绝不经过恢复。保存的 `m_nProceduralAnimation` 在参考中也没有再使用。
+
+Break：`MoviePlaybackHooks` 新增可选 `procedural_get/set`，`MoviePlayback.procedural_animation` 保存读取值；Play 在有效输入和重复检查后写 0，再做过场过滤，InternalStop 无论是否找到都写 1，NO_ABORT 仍提前返回。core_app 在 `core_app_movie_set_cvar_hooks` 保存宿主 CVar 接口并接到 playback，未提供注册表时不写。
+
+测试：`test_movie_playback` 12/12（先因钩子与状态字段不存在编译失败）：普通播放写 0、重复不写、停止写 1、过滤拒绝也写 0、未知停止写 1、NO_ABORT 不恢复。`test_core_app_runtime` 121/121：真实注册表初值 7 在自动播放时写 0、自动停止写 1，两个 `movie_cvar` trace 各一次。变异 9 项全部判红（不读/不写、允许重复写、只在找到停止对象时恢复、允许 NO_ABORT 中止、core_app 不接读写）。完整 core_app 标签无失败（3 个既有 nm 用例跳过），movie 标签 16 项通过，ASan+UBSan 下 playback、runtime 与 core_app movie 同数通过。
 
 每一步交付时在本文档追加实际的测试与变异结果。

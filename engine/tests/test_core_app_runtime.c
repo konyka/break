@@ -4485,6 +4485,7 @@ TEST(movie_cvar_node_drives_a_console_variable) {
     CoreAppConfig config;
     BreakCVarRegistry *cvars = break_cvar_create(8u);
     BreakCVarDesc fade;
+    BreakCVarDesc procedural;
     BreakCVarValue value;
     int exit_code = -1;
     ASSERT_NOT_NULL(cvars);
@@ -4495,6 +4496,13 @@ TEST(movie_cvar_node_drives_a_console_variable) {
     fade.min_number = -10.0;
     fade.max_number = 10.0;
     ASSERT_EQ(break_cvar_register(cvars, &fade), BREAK_CVAR_OK);
+    memset(&procedural, 0, sizeof(procedural));
+    procedural.name = "ca_eyes_procedural";
+    procedural.type = BREAK_CVAR_INT;
+    procedural.default_value.integer = 7;
+    procedural.min_integer = 0;
+    procedural.max_integer = 10;
+    ASSERT_EQ(break_cvar_register(cvars, &procedural), BREAK_CVAR_OK);
     memset(&config, 0, sizeof(config));
     test_tmp(scenario_path, sizeof(scenario_path), "core_app_movie_cvar_scenario");
     test_tmp(trace_path, sizeof(trace_path), "core_app_movie_cvar_trace");
@@ -4520,17 +4528,28 @@ TEST(movie_cvar_node_drives_a_console_variable) {
     {
         char line[512];
         u32 sets = 0u, refused = 0u;
+        u32 proc_disabled = 0u, proc_restored = 0u;
         file = fopen(trace_path, "rb");
         ASSERT_NOT_NULL(file);
         while (fgets(line, (int)sizeof(line), file)) {
             if (!strstr(line, "event=movie_cvar ")) continue;
             if (strstr(line, "name=test.fade") && strstr(line, "set=1")) sets++;
             if (strstr(line, "name=test.missing")) refused++;
+            if (strstr(line, "name=ca_eyes_procedural") && strstr(line, "value=0 ") &&
+                strstr(line, "set=1")) {
+                proc_disabled++;
+            }
+            if (strstr(line, "name=ca_eyes_procedural") && strstr(line, "value=1 ") &&
+                strstr(line, "set=1")) {
+                proc_restored++;
+            }
         }
         (void)fclose(file);
         ASSERT_TRUE(sets > 10u);
         /* a missing variable is never handed to the set hook */
         ASSERT_EQ(refused, 0u);
+        ASSERT_EQ(proc_disabled, 1u);
+        ASSERT_EQ(proc_restored, 1u);
     }
     (void)remove(scenario_path);
     (void)remove(trace_path);
@@ -4539,6 +4558,9 @@ TEST(movie_cvar_node_drives_a_console_variable) {
     /* the stop frame at the range end sets the last key */
     ASSERT_FLOAT_EQ(value.number, 0.75, 1e-6);
     ASSERT_FALSE(break_cvar_exists(cvars, "test.missing"));
+    /* Stop restores 1, not the original value 7. */
+    ASSERT_EQ(break_cvar_get(cvars, "ca_eyes_procedural", BREAK_CVAR_INT, &value), BREAK_CVAR_OK);
+    ASSERT_EQ(value.integer, 1);
     break_cvar_destroy(cvars);
 }
 

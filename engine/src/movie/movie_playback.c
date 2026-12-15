@@ -37,12 +37,16 @@ bool movie_playback_play(MoviePlayback *playback, const MovieSequenceDesc *seque
                        f32 start_time, f32 end_time) {
     MoviePlayingSequence *ps;
     if (!playback || !sequence || movie_playback_is_playing(playback, sequence->id)) return false;
-    if ((sequence->flags & (MOVIE_SEQUENCE_CUT_SCENE | MOVIE_SEQUENCE_NO_HUD)) &&
-        playback->no_cutscenes) {
-        return false;
-    }
     if (playback->playing_count >= MOVIE_PLAYBACK_MAX_PLAYING || !isfinite(sequence->range_start) ||
         !isfinite(sequence->range_end) || isinf(start_time) || isinf(end_time)) {
+        return false;
+    }
+    if (playback->hooks.procedural_get &&
+        playback->hooks.procedural_get(playback->hooks.user, &playback->procedural_animation)) {
+        if (playback->hooks.procedural_set) playback->hooks.procedural_set(playback->hooks.user, 0);
+    }
+    if ((sequence->flags & (MOVIE_SEQUENCE_CUT_SCENE | MOVIE_SEQUENCE_NO_HUD)) &&
+        playback->no_cutscenes) {
         return false;
     }
     if (playback->hooks.activate) playback->hooks.activate(playback->hooks.user, sequence->id);
@@ -62,24 +66,27 @@ bool movie_playback_play(MoviePlayback *playback, const MovieSequenceDesc *seque
 static bool internal_stop(MoviePlayback *playback, u32 sequence, bool is_abort) {
     const i32 index = find_playing(playback, sequence);
     MovieSequenceDesc desc;
-    if (index < 0) return false;
-    desc = playback->playing[index].sequence;
-    memmove(&playback->playing[index], &playback->playing[index + 1],
-            (playback->playing_count - (u32)index - 1u) * sizeof(playback->playing[0]));
-    playback->playing_count--;
-    if (playback->last_frame_animate_on_stop) {
-        if (playback->stop_behavior != MOVIE_ONSTOP_LEAVE_TIME) {
-            MovieAnimContext context;
-            memset(&context, 0, sizeof(context));
-            context.single_frame = true;
-            context.time = playback->stop_behavior == MOVIE_ONSTOP_GOTO_END_TIME ? desc.range_end
-                                                                               : desc.range_start;
-            animate(playback, desc.id, &context);
+    if (index >= 0) {
+        desc = playback->playing[index].sequence;
+        memmove(&playback->playing[index], &playback->playing[index + 1],
+                (playback->playing_count - (u32)index - 1u) * sizeof(playback->playing[0]));
+        playback->playing_count--;
+        if (playback->last_frame_animate_on_stop) {
+            if (playback->stop_behavior != MOVIE_ONSTOP_LEAVE_TIME) {
+                MovieAnimContext context;
+                memset(&context, 0, sizeof(context));
+                context.single_frame = true;
+                context.time = playback->stop_behavior == MOVIE_ONSTOP_GOTO_END_TIME
+                                   ? desc.range_end
+                                   : desc.range_start;
+                animate(playback, desc.id, &context);
+            }
+            if (playback->hooks.deactivate) playback->hooks.deactivate(playback->hooks.user, desc.id);
         }
-        if (playback->hooks.deactivate) playback->hooks.deactivate(playback->hooks.user, desc.id);
+        notify(playback, desc.id, is_abort ? MOVIE_EVENT_ABORTED : MOVIE_EVENT_STOP);
     }
-    notify(playback, desc.id, is_abort ? MOVIE_EVENT_ABORTED : MOVIE_EVENT_STOP);
-    return true;
+    if (playback->hooks.procedural_set) playback->hooks.procedural_set(playback->hooks.user, 1);
+    return index >= 0;
 }
 
 bool movie_playback_stop(MoviePlayback *playback, u32 sequence) {
