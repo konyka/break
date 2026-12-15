@@ -17142,3 +17142,10 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 ## 武器散布文档状态纠正（2026-12-16）
 
 - `items_weapons.md` 旧条目把载具与完整散布输入写成未实现，已与代码及 `cryengine_parity.md` 对齐：Session 完整输入和 core_app 载具状态均已交付并有单元/组件测试；core_app 的姿态、独立角速度、零重力仍无输入，真实回路载具内开火未验收。本提交只纠正文档，不改生产代码或测试。
+
+## core_app 显式 Environment Shake 源（2026-12-16）
+
+- **功能**：`CoreAppConfig` 可启用一个 CShake 源并提供位置/Radius/Shake；CLI `--environment-shake X,Y,Z` 使用参考默认 30/0.05。每 tick 最终 User 定位后、视图发布前调用已移植更新，正式资产不变。
+- **修正**：初版误把 follow view id 当实体 id，真实轨迹 0 差异；改为读取该视图的 entity_id 后生效。
+- **验证**：`test_core_app_runtime` 126/126，89 个对照帧全部不同且首帧生效，屏蔽调用的变异判红；target contract 通过；真实 CLI 11/11 帧不同，非法 NaN 以 2 拒绝。完整 CTest 679 项 0 失败、4 项按配置跳过；ASan+UBSan focused 4/4。独立复审无遗留问题。
+- **未交付**：正式 Shake 关卡实体类、Lua Properties、checkpoint 序列化和真实 GPU 截图。

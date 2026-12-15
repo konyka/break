@@ -3131,3 +3131,8 @@ Chaser 位置同时是 object 1 皮肤资源的内容，冻结后不再触发 re
 端到端 `movie_character_track_drives_the_pose_and_restores_locomotion` 先 RED：普通移动一帧后在 tick 2 启动电影，依次观察到普通 dt 姿势、电影 0/dt/2dt 姿势和停止后的普通续播；混合在第二帧结束。播放期间使用半轴输入制造普通混合权重，证明普通 locomotion 不会覆盖 Track View；停止前释放轴以便严格断言恢复值。未知 `nobody` 动画的两帧仍走普通 locomotion。首轮还抓到停止时漏恢复速度（普通动画停在绑定姿势），已修复并由同一用例覆盖。
 
 验证：runtime 121/121、core_app movie 29/29，完整 core_app 标签无失败（3 个既有 nm 用例跳过），ASan+UBSan 两者同数通过。变异 13 项全部判红：不转发启动/时长/定位/停止、不保存宿主钩子、接受未知名、不建 crossfade、速度不为 0、不保存/恢复普通状态、不清独占、仍执行普通 locomotion 权重更新、core_app 不接钩子。其中最后一项在怠速场景首轮存活，补半轴混合权重后判红。
+
+
+## 补充（2026-12-16）：显式 Environment Shake 源
+
+`CoreAppConfig.environment_shake` 默认关闭；开启时以配置的位置、Radius、Shake 在每 tick 最终 User 定位后驱动 `movie_environment_shake_update`，follow view 为活动视图时，同一 tick 的 `event=view` 与渲染提交包含效果；序列相机激活时只更新活动序列视图，非活动 follow view 上保存的震屏不影响该帧。CLI `--environment-shake X,Y,Z` 使用参考默认 30/0.05 并拒绝非有限分量。该入口不改正式关卡资产，不等于 Shake 实体类、Lua Properties 或 checkpoint 接线。真实 core_app 运行时对照、变异和 CLI 结果见 `docs/design/movie_sequence.md` 第 58 节。
