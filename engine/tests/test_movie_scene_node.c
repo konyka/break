@@ -458,6 +458,34 @@ TEST(music_keys_set_mood_reset_and_loop_duration) {
     ASSERT_EQ(movie_track_active_key(&node.music, 3.5f, &key), 0);
 }
 
+static void time_scale(void *u, f32 value) {
+    char line[48];
+    snprintf(line, sizeof(line), "scale%g;", (double)value);
+    rec((Host *)u, line);
+}
+
+/* Timewarp writes even an empty track's default zero; negative values clamp
+ * to zero and Reset restores one whenever the track exists. */
+TEST(time_warp_clamps_and_resets) {
+    static MovieSceneNode node;
+    Host h;
+    MovieCameraParams cam;
+    node_start(&node, &h, &cam);
+    node.hooks.set_time_scale = time_scale;
+    node.has_time_warp = true;
+    movie_scene_node_animate(&node, 0.0f, false, false);
+    ASSERT_STR_EQ(h.log, "scale0;");
+    movie_scene_node_reset(&node);
+    ASSERT_STR_EQ(h.log, "scale0;scale1;");
+    ASSERT_TRUE(movie_float_track_set_value(&node.time_warp, 0.0f, 2.0f, false));
+    ASSERT_TRUE(movie_float_track_set_value(&node.time_warp, 1.0f, -1.0f, false));
+    movie_scene_node_animate(&node, 0.0f, false, false);
+    movie_scene_node_animate(&node, 1.0f, false, false);
+    ASSERT_STR_EQ(h.log, "scale0;scale1;scale2;scale0;");
+    movie_scene_node_reset(&node);
+    ASSERT_STR_EQ(h.log, "scale0;scale1;scale2;scale0;scale1;");
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(camera_track_switches_the_movie_camera);
     RUN_TEST(override_camera_wins_over_the_track);
@@ -468,4 +496,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(sequence_track_empty_key_and_loop_length);
     RUN_TEST(activate_sets_the_sequence_key_durations);
     RUN_TEST(music_keys_set_mood_reset_and_loop_duration);
+    RUN_TEST(time_warp_clamps_and_resets);
 TEST_MAIN_END()

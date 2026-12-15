@@ -1031,6 +1031,30 @@ TEST(music_keys_update_core_app_music_state) {
     core_app_movie_destroy(movie);
 }
 
+/* core_app has no variable-rate clock: Timewarp's requested scale is state
+ * only, clamped to zero and restored to one on stop. */
+TEST(time_warp_updates_core_app_time_scale_state) {
+    static const char text[] =
+        "<Sequence EndTime=\"1\"><Nodes><Node Id=\"1\" Type=\"2\" Name=\"Director\">"
+        "<Track ParamId=\"36\" Type=\"4\"><Key time=\"0\" value=\"0,-0.5\" ds=\"0,0\" dd=\"0,0\"/>"
+        "</Track></Node></Nodes></Sequence>";
+    CoreAppMovie *movie = load(text);
+    CoreAppMovieStats stats;
+    Vec3 pos[3];
+    bool moved[3];
+    ASSERT_NOT_NULL(movie);
+    core_app_movie_stats(movie, &stats);
+    ASSERT_FLOAT_EQ(stats.time_scale, 1.0f, 0.0);
+    ASSERT_EQ(core_app_movie_play(movie), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_movie_update(movie, 0.25f, pos, moved), BREAK_RUNTIME_OK);
+    core_app_movie_stats(movie, &stats);
+    ASSERT_FLOAT_EQ(stats.time_scale, 0.0f, 0.0);
+    ASSERT_EQ(core_app_movie_stop(movie), BREAK_RUNTIME_OK);
+    core_app_movie_stats(movie, &stats);
+    ASSERT_FLOAT_EQ(stats.time_scale, 1.0f, 0.0);
+    core_app_movie_destroy(movie);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(the_movie_drives_the_named_actors_and_its_camera);
     RUN_TEST(the_camera_is_dropped_when_the_sequence_ends);
@@ -1062,4 +1086,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(the_character_track_reaches_core_app);
     RUN_TEST(script_var_nodes_reach_their_host_hooks);
     RUN_TEST(music_keys_update_core_app_music_state);
+    RUN_TEST(time_warp_updates_core_app_time_scale_state);
 TEST_MAIN_END()

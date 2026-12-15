@@ -351,6 +351,10 @@ static void movie_music_set_mood(void *user, const char *mood) {
     snprintf(movie->stats.last_music_mood, sizeof(movie->stats.last_music_mood), "%s", mood);
 }
 
+static void movie_time_scale(void *user, f32 scale) {
+    ((NodeContext *)user)->movie->stats.time_scale = scale;
+}
+
 static bool movie_procedural_get(void *user, i32 *out_value) {
     CoreAppMovie *movie = (CoreAppMovie *)user;
     f32 value;
@@ -422,6 +426,7 @@ static void wire_nodes(CoreAppMovie *movie) {
                 h->stop_sequence = scene_stop_sequence;
                 h->music_enable_events = movie_music_enable_events;
                 h->music_set_mood = movie_music_set_mood;
+                h->set_time_scale = movie_time_scale;
             }
         }
     }
@@ -460,6 +465,7 @@ BreakRuntimeError core_app_movie_create(const void *bytes, usize size, CoreAppMo
         return BREAK_RUNTIME_INVALID;
     }
     movie->stats.music_event_processing = true;
+    movie->stats.time_scale = 1.0f;
     movie_noise_init(&movie->noise, 5489u);
     wire_nodes(movie);
     memset(&play_hooks, 0, sizeof(play_hooks));

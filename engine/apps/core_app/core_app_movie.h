@@ -101,6 +101,9 @@ typedef struct CoreAppMovieStats {
      * only, not audible playback. */
     bool music_event_processing;
     char last_music_mood[MOVIE_EVENT_NAME_SIZE];
+    /* The Timewarp track's requested scale (initial and reset value 1).
+     * core_app's fixed-step clock does not apply a variable rate. */
+    f32 time_scale;
     char last_track_event[MOVIE_EVENT_NAME_SIZE];
     char last_track_event_value[MOVIE_EVENT_NAME_SIZE];
 } CoreAppMovieStats;

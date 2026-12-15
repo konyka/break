@@ -129,7 +129,7 @@ Break 的做法：新模块 `engine/src/movie/movie_spline.{h,c}`，C11、固定
 - 事件轨道：活动键变为新键时发 `Event_<名字>` 全局事件。控制台轨道：同样的条件，单帧时只在时间正好等于键时间时执行。Goto 轨道：活动键变为新键、值 ≥ 0 且不是单帧时跳转本序列的播放时间。
 - `Reset`：电影相机仍是本节点设置的那个时清掉（实体 0、FOV 0、刚切换）；各“上次键”回到 −1。
 
-相机节点自身（`CAnimCameraNode` 的 FOV、近裁剪面、景深、抖动轨道）、声音、子序列、截帧与时间缩放轨道不在本步；FOV 通过回调由调用方提供。音乐轨道已在第四十三步交付（见第 44 节）。
+相机节点自身（`CAnimCameraNode` 的 FOV、近裁剪面、景深、抖动轨道）、声音、子序列与截帧轨道不在本步；FOV 通过回调由调用方提供。音乐与 TimeWarp 轨道已分别见第 44、45 节。
 
 测试 `test_movie_scene_node` 4/4：相机切换（90° 转 π/2、无相机节点 FOV 为 0、键不变不再应用、回到首键前得到空相机）与 Reset 只清自己的相机；覆盖相机优先、已是当前相机不重复、不存在时回落到轨道；事件前缀、控制台单帧规则、复位帧不动作、Reset 后重新触发；Goto 单帧不跳、负值不跳、新键才跳。变异 10 项全部判红（“复位帧也动作”一项首次写法编译失败，重做后判红）。ASan+UBSan 4/4。
 
@@ -509,5 +509,13 @@ Break：`MoviePlaybackHooks` 新增可选 `procedural_get/set`，`MoviePlayback.
 Break：新增 `MOVIE_KEY_MUSIC` 与 `MovieSceneNode.music/has_music/last_music_key/music_mood_set`，钩子 `music_enable_events` 和 `music_set_mood`；XML 为导演节点 `ParamId 18 Type 14`，`ComputeTimeRange` 计入键。core_app 没有音乐系统，只在 `CoreAppMovieStats` 保留 `music_event_processing`（初始 true）和 `last_music_mood`，不宣称有声音输出。
 
 测试：`test_movie_scene_node` 9/9（先因字段不存在编译失败）：SetMood、相同键不重复、VolumeRamp 无动作、Reset 恢复且未设置 mood 时不恢复、单帧不匹配也更新最后键、循环时长。`test_movie_xml` 23/23（属性、缺省、时间范围、错误类型）；`test_core_app_movie` 30/30（状态关闭/mood/停止恢复）。core_app 用例还抓到场景钩子误把 `NodeContext*` 当 `CoreAppMovie*` 的接线错误，已修正。变异 14 项全部判红。movie 标签 16 项、命名契约与 core_app 运行时回归通过，ASan+UBSan 下三个测试同数通过。
+
+## 45. 第四十四步：导演节点的 TimeWarp 轨道（2026-12-15 交付）
+
+参考 `CAnimSceneNode::Animate` 的 `APARAM_TIMEWARP`（36，Bezier 浮点轨道 Type 4）：每帧读取轨道值，小于 0 时钳为 0，再 `ITimer::SetTimeScale`。轨道没有键时也读取默认值，因此会写 0。Reset 在该参数轨道存在时恢复时间缩放 1。
+
+Break：`MovieSceneNode` 新增 `time_warp/has_time_warp` 和 `set_time_scale` 钩子；XML 接受 `ParamId 36 Type 4`，`ComputeTimeRange` 计入键。core_app 的固定步长时钟没有可变速率入口，因此只在 `CoreAppMovieStats.time_scale` 保存请求值（初始与 Reset 为 1），不改变固定 dt。
+
+测试：`test_movie_scene_node` 10/10（先因字段不存在编译失败，随后补上该目标的 `movie_spline.c` 链接）：空轨道写 0、插值键、负值钳 0、Reset 恢复 1。`test_movie_xml` 24/24（加载、时间范围、错误类型）；`test_core_app_movie` 31/31（初始 1、负值到 0、停止恢复 1）。变异 7 项全部判红（不钳负值、只在有键时写、不复位、XML 类型、时间范围、core_app 不接钩子、初始值错误）。movie 标签 16 项、命名契约与 core_app 运行时回归通过，ASan+UBSan 下三个测试同数通过。
 
 每一步交付时在本文档追加实际的测试与变异结果。

@@ -14,6 +14,7 @@ void movie_scene_node_init(MovieSceneNode *node, const MovieSceneNodeHooks *hook
     movie_track_init(&node->go_to, MOVIE_KEY_DISCRETE_FLOAT);
     movie_track_init(&node->sequence, MOVIE_KEY_SEQUENCE);
     movie_track_init(&node->music, MOVIE_KEY_MUSIC);
+    movie_float_track_init(&node->time_warp);
     if (hooks) node->hooks = *hooks;
     node->camera_params = camera_params;
     node->last_camera_key = -1;
@@ -39,6 +40,9 @@ void movie_scene_node_reset(MovieSceneNode *node) {
     if (node->music_mood_set) {
         if (node->hooks.music_enable_events) node->hooks.music_enable_events(node->hooks.user, true);
         node->music_mood_set = false;
+    }
+    if (node->has_time_warp && node->hooks.set_time_scale) {
+        node->hooks.set_time_scale(node->hooks.user, 1.0f);
     }
     node->last_camera_key = -1;
     node->last_event_key = -1;
@@ -166,6 +170,12 @@ void movie_scene_node_animate(MovieSceneNode *node, f32 time, bool single_frame,
             }
         }
         node->last_music_key = index;
+    }
+    if (node->has_time_warp) {
+        f32 scale = 0.0f;
+        (void)movie_float_track_get_value(&node->time_warp, time, &scale);
+        if (scale < 0.0f) scale = 0.0f;
+        if (node->hooks.set_time_scale) node->hooks.set_time_scale(node->hooks.user, scale);
     }
     if (node->has_go_to) {
         const i32 index = movie_track_active_key(&node->go_to, time, &key);

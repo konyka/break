@@ -10226,7 +10226,7 @@ endif()
     set_tests_properties(test_movie_sequence PROPERTIES LABELS "headless;movie")
 
     add_executable(test_movie_scene_node tests/test_movie_scene_node.c
-        src/movie/movie_scene_node.c src/movie/movie_track.c)
+        src/movie/movie_scene_node.c src/movie/movie_spline.c src/movie/movie_track.c)
     target_include_directories(test_movie_scene_node PRIVATE ${TEST_INCLUDE_DIRS})
     target_link_libraries(test_movie_scene_node PRIVATE m)
     add_test(NAME test_movie_scene_node COMMAND test_movie_scene_node)

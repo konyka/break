@@ -1093,6 +1093,29 @@ TEST(music_track_loads) {
     break_xml_destroy(doc);
 }
 
+TEST(time_warp_track_loads) {
+    static const char text[] =
+        "<Sequence><Nodes><Node Type=\"2\" Name=\"d\"><Track ParamId=\"36\" Type=\"4\">"
+        "<Key time=\"1\" value=\"0,2.5\" ds=\"0,0\" dd=\"0,0\"/></Track></Node></Nodes></Sequence>";
+    static const char wrong_type[] =
+        "<Sequence><Nodes><Node Type=\"2\"><Track ParamId=\"36\" Type=\"5\"/></Node></Nodes>"
+        "</Sequence>";
+    BreakXmlDocument *doc = parse(text);
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, NULL, &loaded),
+              MOVIE_XML_OK);
+    break_xml_destroy(doc);
+    ASSERT_TRUE(loaded.scenes[0].has_time_warp);
+    ASSERT_FLOAT_EQ(movie_float_track_key(&loaded.scenes[0].time_warp, 0u)->value.y, 2.5f, 0.0);
+    movie_sequence_compute_time_range(&loaded.sequence);
+    ASSERT_FLOAT_EQ(loaded.sequence.range_end, 1.0f, 0.0);
+    doc = parse(wrong_type);
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, NULL, &loaded),
+              MOVIE_XML_UNSUPPORTED);
+    break_xml_destroy(doc);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(a_reference_layout_sequence_loads_and_plays);
     RUN_TEST(unported_and_malformed_input_is_reported);
@@ -1117,4 +1140,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(face_sequence_track_loads);
     RUN_TEST(character_tracks_load);
     RUN_TEST(music_track_loads);
+    RUN_TEST(time_warp_track_loads);
 TEST_MAIN_END()

@@ -28,6 +28,7 @@
 #define PARAM_FACE_SEQUENCE 20
 #define PARAM_LOOKAT 21
 #define PARAM_NOISE 35
+#define PARAM_TIMEWARP 36
 #define PARAM_FOCUS_ENTITY 100 /* the camera node's APARAM_USER */
 #define TRACK_DEFAULT -1
 #define TRACK_BEZIER_FLOAT 4
@@ -510,6 +511,10 @@ static MovieXmlStatus load_scene_track(Loader *l, u32 track_node, i32 param, i32
         if (type != TRACK_MUSIC) break;
         scene->has_music = true;
         return load_key_track(l, track_node, &scene->music, MOVIE_KEY_MUSIC);
+    case PARAM_TIMEWARP:
+        if (type != TRACK_BEZIER_FLOAT) break;
+        scene->has_time_warp = true;
+        return load_float_track(l, track_node, &scene->time_warp);
     case PARAM_SEQUENCE:
         if (type != TRACK_SEQUENCE) break;
         scene->has_sequence = true;
