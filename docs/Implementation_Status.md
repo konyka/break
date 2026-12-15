@@ -17096,3 +17096,13 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
   - `movie_playback_abort(..., true)` 不执行 Deactivate，非过场序列以 leave_time 中止时序列相机保持激活，与参考一致。
 
 本提交自身的远端工作流结果不在此预写。
+
+### movie 序列库加载的内存占用（2026-12-15）
+
+- **现象**：远端 `Linux + GCC (TSan, headless)` 从上游 `fad62759`（导演 Capture 轨道）起连续失败，之前的提交成功。该提交在 `MovieKey` 联合体中加入 `char folder[256]`，键从 204 字节变为 280 字节，`MovieXmlSequence` 从 170.4 MiB 增至 235.4 MiB。
+- **原因**：`movie_xml_library_load` 为每个序列 `calloc` 后，`movie_xml_load_sequence` 又对整块 `memset`，所有页面都被写入。`sequence_library_ids_and_capacity` 测试加载 32 个序列时，macOS 上 `test_movie_xml` 的峰值内存足迹约 8.4 GB；在 TSan 的影子内存下，CI 运行器的内存很可能不够用。作业日志需要管理员权限，具体失败的测试名未能取得，这一原因是推断。
+- **修复**：`engine/src/movie/movie_xml.c` 内部的 `load_sequence` 增加 `zeroed` 参数，库加载传入刚 `calloc` 的块时跳过整块清零；公开的 `movie_xml_load_sequence` 行为不变，仍先清零。32 个空序列的库加载后物理内存足迹从约 7540 MiB 降至约 3 MiB（macOS 独立程序测量）。
+- **验证**：macOS TSan 构建下 `test_movie_xml` 27/27、`test_core_app_movie` 37/37；`movie_xml.c` 在 MSVC `/W4 /WX` 与 GCC 13.2 下 0 告警。
+- **文档**：`docs/design/movie_sequence.md` 中序列库一节的大小说明已更新。
+
+本提交自身的远端工作流结果不在此预写。

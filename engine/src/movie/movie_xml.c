@@ -693,8 +693,11 @@ static MovieXmlStatus load_node(Loader *l, u32 xn, u32 index, i32 type, const Mo
     return MOVIE_XML_OK;
 }
 
-MovieXmlStatus movie_xml_load_sequence(const BreakXmlDocument *document, u32 element, u32 id,
-                                       const MovieXmlHooks *hooks, MovieXmlSequence *out) {
+/* zeroed: out is already all zero (fresh calloc), so the clear is skipped and
+ * only the pages the loaded nodes use are touched. */
+static MovieXmlStatus load_sequence(const BreakXmlDocument *document, u32 element, u32 id,
+                                    const MovieXmlHooks *hooks, MovieXmlSequence *out,
+                                    bool zeroed) {
     Loader l = {document, out, hooks ? hooks->capture_folder : NULL};
     u32 nodes_element;
     u32 xnodes[MOVIE_XML_MAX_NODES];
@@ -704,7 +707,7 @@ MovieXmlStatus movie_xml_load_sequence(const BreakXmlDocument *document, u32 ele
     i32 flags = 0;
     f32 start = 0.0f, end = 0.0f;
     if (!out) return MOVIE_XML_INVALID;
-    memset(out, 0, sizeof(*out));
+    if (!zeroed) memset(out, 0, sizeof(*out));
     if (!document || element == BREAK_XML_NONE ||
         break_xml_kind(document, element) != BREAK_XML_ELEMENT ||
         strcmp(break_xml_name(document, element), "Sequence") != 0) {
@@ -785,6 +788,11 @@ MovieXmlStatus movie_xml_load_sequence(const BreakXmlDocument *document, u32 ele
     return MOVIE_XML_OK;
 }
 
+MovieXmlStatus movie_xml_load_sequence(const BreakXmlDocument *document, u32 element, u32 id,
+                                       const MovieXmlHooks *hooks, MovieXmlSequence *out) {
+    return load_sequence(document, element, id, hooks, out, false);
+}
+
 struct MovieXmlLibrary {
     MovieXmlSequence *sequences[MOVIE_XML_LIBRARY_MAX];
     u32 count;
@@ -852,7 +860,7 @@ MovieXmlStatus movie_xml_library_load(const BreakXmlDocument *document, u32 root
             sequence_error(error, error_size, i + 1u, "out of memory");
             return MOVIE_XML_OVERLOAD;
         }
-        status = movie_xml_load_sequence(document, children[i], next_id++, hooks, seq);
+        status = load_sequence(document, children[i], next_id++, hooks, seq, true);
         if (status != MOVIE_XML_OK) {
             sequence_error(error, error_size, i + 1u, seq->error);
             free(seq);
