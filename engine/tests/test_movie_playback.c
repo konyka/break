@@ -397,6 +397,27 @@ TEST(play_and_stop_drive_the_procedural_animation_cvar) {
     ASSERT_TRUE(movie_playback_stop(&playback, 3u));
 }
 
+/* Update with a frame start time: non-editor zero-dt calls at the same time
+ * are skipped, a new time runs, and the editor never deduplicates. */
+TEST(zero_dt_is_deduplicated_only_outside_the_editor) {
+    static MoviePlayback playback;
+    Recorder r;
+    MovieSequenceDesc s = seq(1u, 0, 0.0f, 1.0f);
+    playback_start(&playback, &r);
+    ASSERT_TRUE(movie_playback_play(&playback, &s, false, NAN, NAN));
+    r.log[0] = '\0';
+    movie_playback_update_at(&playback, 0.0f, 10.0, false);
+    movie_playback_update_at(&playback, 0.0f, 10.0, false);
+    ASSERT_STR_EQ(r.log, "A1@0;");
+    movie_playback_update_at(&playback, 0.0f, 11.0, false);
+    ASSERT_STR_EQ(r.log, "A1@0;A1@0;");
+    movie_playback_update_at(&playback, 0.0f, 11.0, true);
+    ASSERT_STR_EQ(r.log, "A1@0;A1@0;A1@0;");
+    movie_playback_update_at(&playback, 0.5f, 11.0, false);
+    movie_playback_update_at(&playback, 0.5f, 11.0, false);
+    ASSERT_STR_EQ(r.log, "A1@0;A1@0;A1@0;A1@0;A1@0.5;");
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(update_animates_then_advances_and_stops_at_the_end);
     RUN_TEST(loop_and_constant_out_of_range);
@@ -410,4 +431,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(a_sequence_stopping_itself_from_animate_is_safe);
     RUN_TEST(still_update_is_editor_only_and_covers_playing_sequences);
     RUN_TEST(play_and_stop_drive_the_procedural_animation_cvar);
+    RUN_TEST(zero_dt_is_deduplicated_only_outside_the_editor);
 TEST_MAIN_END()

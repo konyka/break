@@ -585,12 +585,13 @@ BreakRuntimeError core_app_movie_update(CoreAppMovie *movie, f32 dt,
     if (!movie || !(dt >= 0.0f)) return BREAK_RUNTIME_INVALID;
     if (out_positions) memset(out_positions, 0, 3u * sizeof(out_positions[0]));
     if (out_moved) memset(out_moved, 0, 3u * sizeof(out_moved[0]));
+    const f64 frame_start = movie->clock;
     memset(movie->animated, 0, sizeof(movie->animated));
     for (u32 s = 0u; s < movie_xml_library_count(movie->library); ++s) {
-        seq_at(movie, s)->sequence.frame_time = (f32)movie->clock;
+        seq_at(movie, s)->sequence.frame_time = (f32)frame_start;
     }
     movie->clock += dt;
-    movie_playback_update(&movie->playback, dt);
+    movie_playback_update_at(&movie->playback, dt, frame_start, false);
     movie->stats.frames++;
     for (u32 s = 0u; s < movie_xml_library_count(movie->library); ++s) {
         const MovieXmlSequence *seq = seq_at(movie, s);

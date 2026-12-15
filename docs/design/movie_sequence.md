@@ -88,7 +88,7 @@ Break 的做法：新模块 `engine/src/movie/movie_spline.{h,c}`，C11、固定
 - `AbortSequence`：NO_ABORT 拒绝；`leave_time` 时不播最后一帧也不 Deactivate。
 - `SetPlayingTime`：NO_SEEK 忽略，否则跳转并让下一帧为单帧；与参考一样总返回 false。`GetPlayingTime` 不在播放时为 −1。
 
-不在本步：过场开始/结束时对用户输入与 HUD 的控制（`BeginCutScene`/`EndCutScene`）与帧时间去重（`dt == 0` 且帧时间未变时跳过），这些依赖宿主，留到接入 core_app 时。`ca_eyes_procedural` 的播放/停止切换已在第四十二步交付（见第 43 节）。
+不在本步：过场开始/结束时对用户输入与 HUD 的控制（`BeginCutScene`/`EndCutScene`）依赖宿主，留到接入 core_app 时。`ca_eyes_procedural` 的播放/停止切换已在第四十二步交付（见第 43 节），零 dt 同帧去重在第四十七步交付（见第 48 节）。
 
 测试 `test_movie_playback` 7/7（用回调日志比对调用顺序与时间）：推进顺序与到终点停止、LOOP/CONSTANT 与显式起止、tracked、三种停止行为与两种 abort、NO_ABORT、暂停与跳转（含 NO_SEEK）、`mov_NoCutscenes` 的拒绝与跳出循环、满与非法输入。变异 10 项全部判红：先推进后取时间、回绕到序列范围而非播放起点、tracked 也停止、超终点仍播放、停止帧时间、abort 的 leave_time、NO_SEEK、`break` 改 `continue`、单帧不清除、暂停不生效。ASan+UBSan 7/7。
 
@@ -533,5 +533,13 @@ Break：新增 `MOVIE_KEY_CAPTURE`、`MovieCaptureFormat` 和导演节点的 `ca
 Break：新增 `MovieSceneSoundHooks`、`MovieSceneSound` 和三条 `sounds`；`movie_scene_node_add_sound_track` 管理容量，XML 导演节点接受 `ParamId 7 Type 11`。`MovieAnimContext` 的 CUT_SCENE 标志经序列传入。core_app 复用现有声音开始/停止统计，并新增 `subtitle_sounds`；没有真实音频播放证据。
 
 测试：`test_movie_scene_node` 12/12（先因字段不存在编译失败）：创建/配置/定位/播放/字幕、时长写回、同键不重复、大于和等于长度端点、换文件、空键与离开键停止、voice 键名、event 不配置、非 CUT_SCENE 无字幕、Reset 和容量。`test_movie_xml` 26/26（两条轨道与错误类型）；`test_core_app_movie` 33/33（开始一次、字幕一次、停止一次）。变异 15 项全部判红。movie 标签 16 项、命名契约与 core_app 运行时回归通过，ASan+UBSan 下相关测试同数通过。
+
+## 48. 第四十七步：零 dt 的同帧更新去重（2026-12-15 交付）
+
+参考 `CMovieSystem::Update`（`Movie.cpp:676`）：暂停直接返回；`dt == 0` 且当前帧开始时间等于 `m_lastUpdateTime`，并且不在编辑器时，在任何序列求值之前返回。新帧时间的第一次零 dt 仍执行，编辑器不去重。保存的帧时间在每次实际更新前写入。
+
+Break：新增 `movie_playback_update_at(playback, dt, frame_start_time, editor)` 和 `last_update_time/has_last_update_time`。原 `movie_playback_update` 用 NaN 作为不可能相等的帧时间，保留原有每次调用都求值的兼容行为。core_app 以现有 `movie->clock` 在递增前作为帧开始时间并传 `editor=false`；`CoreAppMovieStats.frames` 仍统计宿主调用次数，不是实际求值次数。
+
+测试：`test_movie_playback` 13/13（先因接口不存在编译失败）：首次零 dt 执行、同帧第二次跳过、新时间执行、编辑器重复执行、非零 dt 按序列原时间采样。`test_core_app_movie` 34/34：第一次零 dt 的角色定位增加一次，同帧第二次不增加，下一次非零 dt 再增加。变异 5 项全部判红（不检查 dt、不比较时间、编辑器也跳过、不记录时间、core_app 错用递增后的时间）。movie 标签 16 项、命名契约与 core_app 运行时回归通过，ASan+UBSan 下两个测试同数通过。
 
 每一步交付时在本文档追加实际的测试与变异结果。

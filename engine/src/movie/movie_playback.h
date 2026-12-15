@@ -92,6 +92,8 @@ typedef struct MoviePlayback {
     MovieStopBehavior stop_behavior;
     bool no_cutscenes; /* the reference mov_NoCutscenes */
     i32 procedural_animation; /* m_nProceduralAnimation, saved at PlaySequence */
+    f64 last_update_time;
+    bool has_last_update_time;
 } MoviePlayback;
 
 /* Not paused, stop behaviour GOTO_END_TIME, mov_NoCutscenes 0. */
@@ -118,6 +120,10 @@ bool movie_playback_is_playing(const MoviePlayback *playback, u32 sequence);
  * (ORT_LOOP), continues (ORT_CONSTANT) or, unless tracked, is stopped after
  * the pass without being animated. */
 void movie_playback_update(MoviePlayback *playback, f32 dt);
+/* The same with the frame start time and editor mode: outside the editor a
+ * zero-dt call at the same time is skipped before any sequence animates. */
+void movie_playback_update_at(MoviePlayback *playback, f32 dt, f64 frame_start_time,
+                              bool editor);
 /* CMovieSystem::StillUpdate: no-op outside the editor. Otherwise calls the
  * hook for every currently playing sequence in list order, even when paused. */
 void movie_playback_still_update(MoviePlayback *playback, bool editor);

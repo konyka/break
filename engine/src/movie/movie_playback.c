@@ -111,10 +111,17 @@ void movie_playback_stop_all(MoviePlayback *playback) {
     }
 }
 
-void movie_playback_update(MoviePlayback *playback, f32 dt) {
+void movie_playback_update_at(MoviePlayback *playback, f32 dt, f64 frame_start_time,
+                              bool editor) {
     u32 stop[MOVIE_PLAYBACK_MAX_PLAYING];
     u32 stop_count = 0u;
     if (!playback || playback->paused || !isfinite(dt)) return;
+    if (dt == 0.0f && playback->has_last_update_time &&
+        frame_start_time == playback->last_update_time && !editor) {
+        return;
+    }
+    playback->last_update_time = frame_start_time;
+    playback->has_last_update_time = true;
     for (u32 i = 0u; i < playback->playing_count; ++i) {
         MoviePlayingSequence *ps = &playback->playing[i];
         MovieAnimContext context;
@@ -166,6 +173,12 @@ void movie_playback_still_update(MoviePlayback *playback, bool editor) {
             playback->hooks.still_update(playback->hooks.user, playback->playing[i].sequence.id);
         }
     }
+}
+
+void movie_playback_update(MoviePlayback *playback, f32 dt) {
+    /* The legacy entry has no frame start time: NaN never compares equal,
+     * so it preserves the original animate-every-call behavior. */
+    movie_playback_update_at(playback, dt, NAN, false);
 }
 
 void movie_playback_pause(MoviePlayback *playback) {
