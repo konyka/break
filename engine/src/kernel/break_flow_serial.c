@@ -4,8 +4,9 @@
 #include <string.h>
 
 #define FLOW_HEADER_SIZE 48u
-#define FLOW_NODE_SIZE 104u
+#define FLOW_NODE_SIZE 132u
 #define FLOW_NODE_SIZE_V1 80u
+#define FLOW_NODE_SIZE_V2 104u
 #define FLOW_LINK_SIZE 24u
 
 static const u8 k_magic[8] = {'B', 'R', 'E', 'A', 'K', 'F', 'G', 0u};
@@ -93,6 +94,13 @@ BreakFlowError break_flow_serialize(const BreakFlowGraph *graph, void *out,
         put_float(record + 88u, d->g);
         put_float(record + 92u, d->h);
         put_float(record + 96u, d->i);
+        put_float(record + 100u, d->j);
+        put_float(record + 104u, d->k);
+        put_float(record + 108u, d->l);
+        put_float(record + 112u, d->m);
+        put_float(record + 116u, d->n);
+        put32(record + 120u, d->view_shake_flags);
+        put32(record + 124u, (u32)d->view_shake_preset);
         pos += FLOW_NODE_SIZE;
     }
     for (u32 i = 1u; i <= graph->max_links; i++) {
@@ -118,8 +126,10 @@ BreakFlowError break_flow_deserialize(const void *input, usize length,
     if (!input || length < FLOW_HEADER_SIZE) return BREAK_FLOW_INVALID;
     const u8 *bytes = (const u8 *)input;
     const u32 version = get32(bytes + 8u);
-    const usize node_size = version == 1u ? FLOW_NODE_SIZE_V1 : FLOW_NODE_SIZE;
-    if (memcmp(bytes, k_magic, sizeof(k_magic)) != 0 || (version != 1u && version != 2u) ||
+    const usize node_size = version == 1u ? FLOW_NODE_SIZE_V1 :
+                            version == 2u ? FLOW_NODE_SIZE_V2 : FLOW_NODE_SIZE;
+    if (memcmp(bytes, k_magic, sizeof(k_magic)) != 0 ||
+        (version != 1u && version != 2u && version != 3u) ||
         get32(bytes + 12u) != FLOW_HEADER_SIZE ||
         get32(bytes + 16u) != length || get32(bytes + 44u) != 0u) {
         return BREAK_FLOW_INVALID;
@@ -152,7 +162,7 @@ BreakFlowError break_flow_deserialize(const void *input, usize length,
         u32 type = get32(record + 4u);
         u32 name_len = get32(record + 8u);
         if (id <= last_id || id > max_nodes || type < BREAK_FLOW_NODE_EVENT ||
-            type > BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE || name_len == 0u ||
+            type > BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE_EX || name_len == 0u ||
             name_len >= BREAK_FLOW_NAME_CAP || get32(record + node_size - 4u) != 0u) {
             valid = false;
             break;
@@ -185,6 +195,15 @@ BreakFlowError break_flow_deserialize(const void *input, usize length,
             d.g = get_float(record + 88u);
             d.h = get_float(record + 92u);
             d.i = get_float(record + 96u);
+        }
+        if (version >= 3u) {
+            d.j = get_float(record + 100u);
+            d.k = get_float(record + 104u);
+            d.l = get_float(record + 108u);
+            d.m = get_float(record + 112u);
+            d.n = get_float(record + 116u);
+            d.view_shake_flags = get32(record + 120u);
+            d.view_shake_preset = (i32)get32(record + 124u);
         }
         graph->nodes[id].used = true;
         graph->nodes[id].desc = d;

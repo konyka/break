@@ -10,7 +10,7 @@
 #define BREAK_FLOW_HARD_MAX_BUDGET 4096u
 #define BREAK_FLOW_NAME_CAP 32u
 #define BREAK_FLOW_MAX_DELAY_TICKS 65535u
-#define BREAK_FLOW_SERIAL_VERSION 2u
+#define BREAK_FLOW_SERIAL_VERSION 3u
 
 typedef enum BreakFlowError {
     BREAK_FLOW_OK = 0,
@@ -38,7 +38,8 @@ typedef enum BreakFlowNodeType {
     BREAK_FLOW_NODE_DELAY,
     BREAK_FLOW_NODE_SEQUENCE,
     BREAK_FLOW_NODE_BRANCH,
-    BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE
+    BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE,
+    BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE_EX
 } BreakFlowNodeType;
 
 typedef enum BreakFlowPortKind {
@@ -58,6 +59,8 @@ enum {
     BREAK_FLOW_ACTION_INPUT_Y = 3,
     BREAK_FLOW_ACTION_INPUT_Z = 4,
     BREAK_FLOW_ACTION_INPUT_COUNT = 2,
+    BREAK_FLOW_VIEW_SHAKE_FREQUENCY_IN = 5,
+    BREAK_FLOW_VIEW_SHAKE_STOP_IN = 6,
     BREAK_FLOW_DELAY_EXEC_OUT = 1,
     BREAK_FLOW_SEQUENCE_OUT_0 = 1,
     BREAK_FLOW_SEQUENCE_OUT_1 = 2,
@@ -83,6 +86,14 @@ typedef struct BreakFlowNodeDesc {
     f32 g;
     f32 h;
     f32 i;
+    /* ViewShakeEx: distance, range min/max, fade in/out, flags and preset. */
+    f32 j;
+    f32 k;
+    f32 l;
+    f32 m;
+    f32 n;
+    u32 view_shake_flags;
+    i32 view_shake_preset;
 } BreakFlowNodeDesc;
 
 typedef struct BreakFlowLinkDesc {

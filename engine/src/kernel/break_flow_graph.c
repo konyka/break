@@ -6,7 +6,7 @@
 #include <string.h>
 
 static bool valid_type(BreakFlowNodeType type) {
-    return type >= BREAK_FLOW_NODE_EVENT && type <= BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE;
+    return type >= BREAK_FLOW_NODE_EVENT && type <= BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE_EX;
 }
 
 static bool math_type(BreakFlowNodeType type) {
@@ -16,7 +16,8 @@ static bool math_type(BreakFlowNodeType type) {
 static const char *type_name(BreakFlowNodeType type) {
     static const char *const names[] = {
         "event", "add", "subtract", "multiply", "divide", "less", "equal",
-        "greater", "set_position", "add_item", "delay", "sequence", "branch", "view_shake"
+        "greater", "set_position", "add_item", "delay", "sequence", "branch", "view_shake",
+        "view_shake_ex"
     };
     return valid_type(type) ? names[(u32)type - 1u] : "invalid";
 }
@@ -28,6 +29,10 @@ static BreakFlowError normalize_node(const BreakFlowGraph *graph, u32 id,
         !isfinite(input->a) || !isfinite(input->b) || !isfinite(input->c) ||
         !isfinite(input->d) || !isfinite(input->e) || !isfinite(input->f) ||
         !isfinite(input->g) || !isfinite(input->h) || !isfinite(input->i) ||
+        !isfinite(input->j) || !isfinite(input->k) || !isfinite(input->l) ||
+        !isfinite(input->m) || !isfinite(input->n) ||
+        (input->view_shake_flags & ~0x0fu) != 0u ||
+        (input->view_shake_flags & 0x03u) == 0x03u ||
         input->delay_ticks > BREAK_FLOW_MAX_DELAY_TICKS) {
         return BREAK_FLOW_INVALID;
     }
@@ -103,8 +108,12 @@ bool break_flow_port_schema(BreakFlowNodeType type, u32 port,
     }
     if (type == BREAK_FLOW_NODE_ENTITY_SET_POSITION ||
         type == BREAK_FLOW_NODE_ENTITY_ADD_ITEM ||
-        type == BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE) {
-        if (port == BREAK_FLOW_EXEC_IN) {
+        type == BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE ||
+        type == BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE_EX) {
+        if (port == BREAK_FLOW_EXEC_IN ||
+            (type == BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE_EX &&
+             (port == BREAK_FLOW_VIEW_SHAKE_FREQUENCY_IN ||
+              port == BREAK_FLOW_VIEW_SHAKE_STOP_IN))) {
             *output = false; *kind = BREAK_FLOW_PORT_EXEC; return true;
         }
         if (port == BREAK_FLOW_ACTION_EXEC_OUT) {

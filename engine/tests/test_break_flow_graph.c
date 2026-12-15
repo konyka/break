@@ -258,6 +258,41 @@ TEST(deepest_value_chain_validates_and_rejects_cycle_atomically) {
     break_flow_graph_destroy(g);
 }
 
+TEST(view_shake_ex_ports_and_options_validate) {
+    BreakFlowNodeDesc d = node_desc(BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE_EX);
+    d.view_shake_flags = 0x0cu;
+    d.view_shake_preset = -1;
+    BreakFlowGraph *g = break_flow_graph_create(NULL);
+    ASSERT_NOT_NULL(g);
+    u32 id = 0u;
+    ASSERT_EQ(break_flow_node_add(g, &d, &id), BREAK_FLOW_OK);
+    const u32 inputs[] = {BREAK_FLOW_EXEC_IN, BREAK_FLOW_VIEW_SHAKE_FREQUENCY_IN,
+                          BREAK_FLOW_VIEW_SHAKE_STOP_IN};
+    for (u32 i = 0u; i < 3u; ++i) {
+        BreakFlowNodeDesc event = node_desc(BREAK_FLOW_NODE_EVENT);
+        event.event_key = i + 1u;
+        u32 event_id = 0u, link_id = 0u;
+        ASSERT_EQ(break_flow_node_add(g, &event, &event_id), BREAK_FLOW_OK);
+        BreakFlowLinkDesc link = link_desc(BREAK_FLOW_PORT_EXEC, event_id,
+            BREAK_FLOW_EVENT_EXEC_OUT, id, inputs[i]);
+        ASSERT_EQ(break_flow_link_add(g, &link, &link_id), BREAK_FLOW_OK);
+    }
+    BreakFlowNodeDesc delay = node_desc(BREAK_FLOW_NODE_DELAY);
+    u32 delay_id = 0u, link_id = 0u;
+    ASSERT_EQ(break_flow_node_add(g, &delay, &delay_id), BREAK_FLOW_OK);
+    BreakFlowLinkDesc output = link_desc(BREAK_FLOW_PORT_EXEC, id,
+        BREAK_FLOW_ACTION_EXEC_OUT, delay_id, BREAK_FLOW_EXEC_IN);
+    ASSERT_EQ(break_flow_link_add(g, &output, &link_id), BREAK_FLOW_OK);
+    d.view_shake_flags = 0x10u;
+    ASSERT_EQ(break_flow_node_set(g, id, &d), BREAK_FLOW_INVALID);
+    d.view_shake_flags = 3u;
+    ASSERT_EQ(break_flow_node_set(g, id, &d), BREAK_FLOW_INVALID);
+    d.view_shake_flags = 0x0cu;
+    d.j = NAN;
+    ASSERT_EQ(break_flow_node_set(g, id, &d), BREAK_FLOW_INVALID);
+    break_flow_graph_destroy(g);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(link_capacity_overflow_preserves_count_revision_and_next_id);
     RUN_TEST(deepest_value_chain_validates_and_rejects_cycle_atomically);
@@ -267,4 +302,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(cycle_rejection_is_atomic_for_exec_and_value_edges);
     RUN_TEST(node_update_and_remove_preserve_graph_invariants);
     RUN_TEST(capacities_and_input_ranges_fail_closed);
+    RUN_TEST(view_shake_ex_ports_and_options_validate);
 TEST_MAIN_END()
