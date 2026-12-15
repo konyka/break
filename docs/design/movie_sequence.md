@@ -263,7 +263,7 @@ sanitizer 树：新用例与既有 `test_core_app_gpu_*` 一起挂上同样的�
 
 变异 22 项全部判红：不翻转、线性衰减、不钳制 `dt / 频率`、最终衰减速度 4、停止阈值、打断衰减速度、打断进入最终衰减的阈值、忽略常驻、位移不随视图旋转、乘法顺序反、随机掩码 0xffff、随机取值顺序、`ground_only` 不传、去掉乘数下限、复用时不清零时间、去掉频率下限、`StopShake` 不看 id、`SetViewShake` 忽略时长、默认种子。其中“不钳制”“最终衰减速度”“乘法顺序”首轮未被抓到，补了后三项测试后判红；另有三项首轮因变异文本写错而编译失败，重写后判红。ASan+UBSan 25/25。
 
-core_app 尚未调用视图震屏：参考里触发它的是流图节点（`FlowCameraNodes.cpp` 的 ViewShake 与 ViewShakeEx，移植见第二十一步）与游戏代码（武器、爆炸、`Environment/Shake.cpp`，未移植）。相机节点的 Shake 轨道是另一条路径，见第十八步。
+core_app 尚未调用视图震屏：参考里触发它的是流图节点（`FlowCameraNodes.cpp` 的 ViewShake 与 ViewShakeEx，移植见第二十一步）与游戏代码（武器、爆炸、`Environment/Shake.cpp`，更新逻辑移植见第 55 节）。相机节点的 Shake 轨道是另一条路径，见第十八步。
 
 ## 19. 第十八步：相机节点的 Shake 轨道（2026-12-15 交付）
 
@@ -597,5 +597,13 @@ Break：`MovieAnimContext` 新增 `track_mask`，`movie_track_type_allowed` 统�
 core_app 真实场景：AreaEnter→Trigger→delay 5→Frequency(18)→delay 5→Stop，并以“无 Frequency”图对照。断言触发前与无 shake 一致、Frequency 前与对照一致、Frequency 到 Stop 之间与对照不同、峰值大于 1、Stop 后残余小于峰值的四分之一。调试中发现 Ex 节点 RangeMax 默认 0 时衰减系数为 0，用例因此显式设 RangeMax=30，这是参考同样的距离衰减语义，不是生产缺陷。
 
 测试：`test_break_flow_runtime` 22/22、`test_break_flow_serial` 9/9、`test_core_app_runtime` 124/124；flow 与 core_app 级变异均判红。真实 GPU 画面与 Windows/macOS 实体机不在本次验证范围。
+
+## 55. 第五十四步：Environment/Shake.cpp 的视图更新逻辑（2026-12-15 交付）
+
+`engine/src/movie/movie_environment_shake.{h,c}` 移植参考 `CShake::Update`。`MovieEnvironmentShake` 保存源实体的世界位置、Radius 与 Shake，初始化为参考脚本属性读取前的默认值 30 与 0.05；本切片不增加 core_app 的关卡实体类、Lua 属性读取或存档序列化。
+
+更新时先算客户端位置到源位置的平方距离，只有严格小于 Radius² 才继续；在视图系统中按客户端实体 id 找它自己的视图，找不到则不动。参考读取了活动视图但没有使用，因此这里不额外要求客户端视图处于活动状态，也不会误用其他实体的活动视图。强度为 `(1 - dist2 / Radius²) * 0.5`，调用 `SetViewShake`：角度为零，位移 `(Shake * strength, 0, Shake * strength)`，时长 0.1、频率 0.0225、随机度 1.5、id 1；接口缺省 flip=true、update_only=false、ground_only=false。震屏倍率、同 id 复用与淡出继续由既有视图层负责。
+
+`test_movie_view` 新增 3 项，共 34/34（先因新头文件不存在编译失败为 RED）：默认值与零距离的全部常量、同 id 重复更新、x 与 y/z 对角距离的平方衰减、边界与界外拒绝且不重置已有震屏、自定义 Radius/Shake、客户端无视图与活动视图属于其他实体。测试初版把运行时交替用的 `flip` 字段当成设置值，已改为检查参考参数对应的 `do_flip`。13 项变异（严格边界、强度系数、距离衰减、位移轴、时长、频率、随机度、id、实体查找、y/z 距离项、两个默认值）全部判红并恢复。
 
 每一步交付时在本文档追加实际的测试与变异结果。

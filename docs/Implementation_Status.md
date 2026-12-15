@@ -17112,3 +17112,10 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **未运行**：真实 GPU 画面、Windows/macOS 实体机与远端 CI 不在本机验证结果内。
 
 本提交自身的远端工作流结果不在此预写。
+
+## Environment/Shake.cpp 的 movie 层移植（2026-12-15）
+
+- **功能**：新增 `movie_environment_shake`，按参考 `CShake::Update` 实现严格半径平方判定、客户端实体视图查找、距离强度与固定 `SetViewShake` 参数；默认 Radius 30、Shake 0.05。
+- **范围**：本切片只交付可独立调用的更新逻辑；core_app 关卡实体、Lua 属性与存档接线尚未交付。
+- **验证**：`test_movie_view` 34/34，先编译 RED 后 GREEN；13 项参考语义变异全部判红后恢复。审查发现规格中的禁用词导致命名契约失败，已改为 checkpoint 并补 y/z 距离、边界无操作断言；完整 CTest 677 项 0 失败、4 项按配置跳过；ASan+UBSan focused 4/4 通过。
+- **未运行**：真实 GPU 画面、Windows/macOS 实体机与远端 CI 不在本机验证结果内。

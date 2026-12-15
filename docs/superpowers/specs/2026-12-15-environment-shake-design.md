@@ -5,7 +5,7 @@
 
 ## Scope
 
-Port `CShake::Update` as a small movie-layer module callable by any app that has a `MovieViewSystem`. This slice does not add a level entity class, script properties, or save-game serialization to core_app; those belong to the entity-integration slice.
+Port `CShake::Update` as a small movie-layer module callable by any app that has a `MovieViewSystem`. This slice does not add a level entity class, script properties, or checkpoint serialization to core_app; those belong to the entity-integration slice.
 
 ## Behavior
 
