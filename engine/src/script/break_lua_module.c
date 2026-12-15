@@ -299,6 +299,28 @@ static void break_lua_commit_impl(lua_State *L, BreakLuaRuntime *runtime,
     ctx->hdr.status = BREAK_LUA_OK;
 }
 
+static void break_lua_set_number_impl(lua_State *L, BreakLuaSetNumberOpCtx *ctx)
+{
+    int base = lua_gettop(L);
+    lua_rawgeti(L, LUA_REGISTRYINDEX, ctx->env_ref); /* [env] */
+    if (ctx->in_table) {
+        lua_pushstring(L, ctx->name);
+        lua_rawget(L, -2);                           /* [env table?] */
+        if (!lua_istable(L, -1)) {
+            ctx->hdr.status = BREAK_LUA_INVALID;
+            lua_settop(L, base);
+            return;
+        }
+        lua_pushstring(L, ctx->key);
+    } else {
+        lua_pushstring(L, ctx->name);                /* [env name] */
+    }
+    lua_pushnumber(L, (lua_Number)ctx->value);
+    lua_rawset(L, -3);                               /* raw env/table write */
+    ctx->hdr.status = BREAK_LUA_OK;
+    lua_settop(L, base);
+}
+
 /* Single dispatch entry for every protected facade op. The runtime arrives
  * as the closure's sole upvalue (set at bootstrap); the op ctx is argument
  * 1 (lightuserdata). Both fetches are allocation-free. */
@@ -358,6 +380,9 @@ static int break_lua_op_dispatch(lua_State *L)
         break;
     case BREAK_LUA_OP_CALL_TABLE:
         break_lua_table_call_impl(L, (BreakLuaTableOpCtx *)hdr);
+        break;
+    case BREAK_LUA_OP_SET_NUMBER:
+        break_lua_set_number_impl(L, (BreakLuaSetNumberOpCtx *)hdr);
         break;
     case BREAK_LUA_OP_FRAME:
         break_lua_frame_impl(L, runtime, (BreakLuaFrameOpCtx *)hdr);
@@ -672,6 +697,61 @@ void break_lua_module_registry_destroy(BreakLuaRuntime *runtime)
     free(runtime->modules);
     runtime->modules = NULL;
     runtime->module_count = 0u;
+}
+
+/* Host numeric writes. Only the protected implementation touches Lua. */
+static BreakLuaError break_lua_runtime_set_number(
+    BreakLuaRuntime *runtime, const char *module_name, const char *name,
+    const char *key, double value, bool in_table)
+{
+    BreakLuaSetNumberOpCtx ctx;
+    BreakLuaModule *m;
+    BreakLuaError owner = break_lua_runtime_check_owner(runtime);
+    usize module_len;
+    usize name_len;
+    usize key_len = 0u;
+    if (owner != BREAK_LUA_OK) {
+        return owner;
+    }
+    if (!module_name || !name || (in_table && !key)) {
+        return BREAK_LUA_INVALID;
+    }
+    module_len = break_lua_name_len(module_name, BREAK_LUA_MAX_MODULE_NAME_BYTES);
+    name_len = break_lua_name_len(name, BREAK_LUA_MAX_MODULE_NAME_BYTES);
+    if (in_table) {
+        key_len = break_lua_name_len(key, BREAK_LUA_MAX_MODULE_NAME_BYTES);
+    }
+    if (module_len == 0u || module_len >= BREAK_LUA_MAX_MODULE_NAME_BYTES ||
+        name_len == 0u || name_len >= BREAK_LUA_MAX_MODULE_NAME_BYTES ||
+        (in_table && (key_len == 0u || key_len >= BREAK_LUA_MAX_MODULE_NAME_BYTES))) {
+        return BREAK_LUA_INVALID;
+    }
+    m = break_lua_module_find(runtime, module_name);
+    if (!m) {
+        return BREAK_LUA_STALE;
+    }
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.hdr.op = BREAK_LUA_OP_SET_NUMBER;
+    ctx.env_ref = m->env_ref;
+    ctx.name = name;
+    ctx.key = key;
+    ctx.value = value;
+    ctx.in_table = in_table;
+    return break_lua_op_run(runtime, &ctx.hdr);
+}
+
+BreakLuaError break_lua_runtime_set_module_number(
+    BreakLuaRuntime *runtime, const char *module_name, const char *name,
+    double value)
+{
+    return break_lua_runtime_set_number(runtime, module_name, name, NULL, value, false);
+}
+
+BreakLuaError break_lua_runtime_set_module_table_number(
+    BreakLuaRuntime *runtime, const char *module_name, const char *table_name,
+    const char *key, double value)
+{
+    return break_lua_runtime_set_number(runtime, module_name, table_name, key, value, true);
 }
 
 /* ---------------------------------------------------------------------- */

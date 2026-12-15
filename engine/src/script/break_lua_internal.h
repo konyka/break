@@ -123,6 +123,7 @@ void break_lua_execution_hook_disarm(BreakLuaRuntime *runtime);
 #define BREAK_LUA_OP_UNREF_FN 6
 #define BREAK_LUA_OP_CALL_REF 7
 #define BREAK_LUA_OP_CALL_TABLE 9
+#define BREAK_LUA_OP_SET_NUMBER 10
 #if defined(BREAK_LUA_TESTING)
 #define BREAK_LUA_OP_TEST_RELOADER 8
 #endif
@@ -149,6 +150,15 @@ typedef struct BreakLuaModuleOpCtx {
                             * (COMMIT); LUA_NOREF until taken */
     bool committed;        /* out: COMMIT swapped the live environment */
 } BreakLuaModuleOpCtx;
+
+typedef struct BreakLuaSetNumberOpCtx {
+    BreakLuaOpHeader hdr;
+    int env_ref;
+    const char *name; /* global name, or the table name when in_table */
+    const char *key;
+    double value;
+    bool in_table;
+} BreakLuaSetNumberOpCtx;
 
 typedef struct BreakLuaCallOpCtx {
     BreakLuaOpHeader hdr;

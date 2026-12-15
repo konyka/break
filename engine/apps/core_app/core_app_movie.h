@@ -135,3 +135,10 @@ void core_app_movie_stats(const CoreAppMovie *movie, CoreAppMovieStats *out);
 void core_app_movie_set_cvar_hooks(CoreAppMovie *movie, void *user,
                                    bool (*get)(void *user, const char *name, f32 *out_value),
                                    bool (*set)(void *user, const char *name, f32 value));
+/* The ScriptVar nodes' IScriptSystem writes. A plain node name calls
+ * set_global; "table.key" calls set_in_table with the part before the first
+ * dot and the whole remainder as the key. NULL hooks leave values unchanged. */
+void core_app_movie_set_script_hooks(CoreAppMovie *movie, void *user,
+                                     void (*set_global)(void *user, const char *name, f32 value),
+                                     bool (*set_in_table)(void *user, const char *table,
+                                                          const char *key, f32 value));

@@ -619,6 +619,8 @@ TEST(reload_error_string_truncated_to_report_bounds)
 static BreakLuaRuntime *g_owner_rt;
 static BreakLuaError g_owner_load_result;
 static BreakLuaError g_owner_reload_result;
+static BreakLuaError g_owner_set_result;
+static BreakLuaError g_owner_set_table_result;
 static BreakLuaReloadReport g_owner_report;
 
 static PLATFORM_THREAD_RET module_owner_probe_worker(PLATFORM_THREAD_ARG arg)
@@ -630,6 +632,9 @@ static PLATFORM_THREAD_RET module_owner_probe_worker(PLATFORM_THREAD_ARG arg)
         g_owner_rt, "m", tiny, chunk_len(tiny));
     g_owner_reload_result = break_lua_runtime_reload_module(
         g_owner_rt, "m", tiny, chunk_len(tiny), &g_owner_report);
+    g_owner_set_result = break_lua_runtime_set_module_number(g_owner_rt, "m", "x", 1.0);
+    g_owner_set_table_result = break_lua_runtime_set_module_table_number(
+        g_owner_rt, "m", "state", "x", 1.0);
     return PLATFORM_THREAD_RETURN;
 }
 
@@ -645,6 +650,8 @@ TEST(module_apis_reject_non_owner_threads)
     platform_thread_join(t);
     ASSERT_EQ(g_owner_load_result, BREAK_LUA_REJECTED);
     ASSERT_EQ(g_owner_reload_result, BREAK_LUA_REJECTED);
+    ASSERT_EQ(g_owner_set_result, BREAK_LUA_REJECTED);
+    ASSERT_EQ(g_owner_set_table_result, BREAK_LUA_REJECTED);
     assert_report_zeroed(&g_owner_report);
     ASSERT_EQ(break_lua_test_module_count(g_owner_rt), 0u);
 
@@ -989,6 +996,79 @@ TEST(staging_budget_trip_is_uncatchable_by_script_pcall)
     break_lua_runtime_destroy(rt);
 }
 
+/* Host writes use raw module-environment access: a global is created or
+ * replaced, while a table write requires an existing table and never falls
+ * through the sandbox metatable. Calls run through the protected op
+ * dispatcher, including allocation failure. */
+TEST(host_writes_module_globals_and_existing_table_fields)
+{
+    static const char chunk[] =
+        "movie_speed = 1\n"
+        "settings = { nested = 2 }\n"
+        "not_table = 3\n"
+        "function read()\n"
+        "    return movie_speed, settings.nested, settings.added\n"
+        "end\n";
+    char longname[BREAK_LUA_MAX_MODULE_NAME_BYTES + 1u];
+    BreakLuaRuntime *rt = break_lua_runtime_create(NULL);
+    BreakLuaValue rets[3];
+    lua_State *L;
+    ASSERT_NOT_NULL(rt);
+    L = (lua_State *)break_lua_test_lua_state(rt);
+    ASSERT_EQ(break_lua_runtime_load_module(rt, "mod", chunk, chunk_len(chunk)),
+              BREAK_LUA_OK);
+    ASSERT_EQ(break_lua_runtime_set_module_number(rt, "mod", "movie_speed", 2.5),
+              BREAK_LUA_OK);
+    ASSERT_EQ(break_lua_runtime_set_module_table_number(rt, "mod", "settings",
+                                                        "nested", 4.25),
+              BREAK_LUA_OK);
+    ASSERT_EQ(break_lua_runtime_set_module_table_number(rt, "mod", "settings",
+                                                        "added", 6.5),
+              BREAK_LUA_OK);
+    ASSERT_EQ(break_lua_runtime_call(rt, "mod", "read", NULL, 0u, rets, 3u),
+              BREAK_LUA_OK);
+    ASSERT_EQ(rets[0].type, BREAK_LUA_VALUE_NUMBER);
+    ASSERT_EQ(rets[1].type, BREAK_LUA_VALUE_NUMBER);
+    ASSERT_EQ(rets[2].type, BREAK_LUA_VALUE_NUMBER);
+    ASSERT_EQ(rets[0].as.n, 2.5);
+    ASSERT_EQ(rets[1].as.n, 4.25);
+    ASSERT_EQ(rets[2].as.n, 6.5);
+
+    ASSERT_EQ(break_lua_runtime_set_module_table_number(rt, "mod", "missing", "x", 1.0),
+              BREAK_LUA_INVALID);
+    ASSERT_EQ(break_lua_runtime_set_module_table_number(rt, "mod", "not_table", "x", 1.0),
+              BREAK_LUA_INVALID);
+    ASSERT_EQ(break_lua_runtime_set_module_number(rt, "ghost", "x", 1.0),
+              BREAK_LUA_STALE);
+    ASSERT_EQ(break_lua_runtime_set_module_number(NULL, "mod", "x", 1.0),
+              BREAK_LUA_INVALID);
+    ASSERT_EQ(break_lua_runtime_set_module_number(rt, NULL, "x", 1.0),
+              BREAK_LUA_INVALID);
+    ASSERT_EQ(break_lua_runtime_set_module_number(rt, "mod", NULL, 1.0),
+              BREAK_LUA_INVALID);
+    ASSERT_EQ(break_lua_runtime_set_module_number(rt, "mod", "", 1.0),
+              BREAK_LUA_INVALID);
+    ASSERT_EQ(break_lua_runtime_set_module_table_number(rt, "mod", "settings", NULL, 1.0),
+              BREAK_LUA_INVALID);
+    ASSERT_EQ(break_lua_runtime_set_module_table_number(rt, "mod", "settings", "", 1.0),
+              BREAK_LUA_INVALID);
+    memset(longname, 'x', sizeof(longname) - 1u);
+    longname[sizeof(longname) - 1u] = '\0';
+    ASSERT_EQ(break_lua_runtime_set_module_number(rt, "mod", longname, 1.0),
+              BREAK_LUA_INVALID);
+
+    break_lua_test_set_alloc_budget(0u);
+    ASSERT_EQ(break_lua_runtime_set_module_number(rt, "mod", "fresh_value", 9.0),
+              BREAK_LUA_OOM);
+    break_lua_test_set_alloc_budget(BREAK_LUA_TEST_ALLOC_DISABLED);
+    rets[0].as.n = 0.0;
+    ASSERT_EQ(break_lua_runtime_call(rt, "mod", "read", NULL, 0u, rets, 1u),
+              BREAK_LUA_OK);
+    ASSERT_EQ(rets[0].as.n, 2.5);
+    ASSERT_EQ(lua_gettop(L), 0);
+    break_lua_runtime_destroy(rt);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(load_basic_runs_in_module_env_with_persistent_state);
     RUN_TEST(load_duplicate_rejected_without_reload);
@@ -1015,4 +1095,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(staging_within_budget_runs_normally);
     RUN_TEST(on_unload_budget_trip_vetoes_reload_bounded);
     RUN_TEST(staging_budget_trip_is_uncatchable_by_script_pcall);
+    RUN_TEST(host_writes_module_globals_and_existing_table_fields);
 TEST_MAIN_END()

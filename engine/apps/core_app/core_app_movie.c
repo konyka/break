@@ -559,6 +559,22 @@ void core_app_movie_set_cvar_hooks(CoreAppMovie *movie, void *user,
     }
 }
 
+void core_app_movie_set_script_hooks(CoreAppMovie *movie, void *user,
+                                     void (*set_global)(void *user, const char *name, f32 value),
+                                     bool (*set_in_table)(void *user, const char *table,
+                                                          const char *key, f32 value)) {
+    if (!movie) return;
+    for (u32 s = 0u; s < movie_xml_library_count(movie->library); ++s) {
+        MovieXmlSequence *seq = seq_at(movie, s);
+        for (u32 i = 0u; i < seq->sequence.node_count; ++i) {
+            const MovieScriptVarNodeHooks hooks = {user, set_global, set_in_table};
+            if (seq->kinds[i] == MOVIE_NODE_SCRIPT_VAR) {
+                movie_script_var_node_set_hooks(&seq->script_vars[i], &hooks);
+            }
+        }
+    }
+}
+
 void core_app_movie_set_blend_params(CoreAppMovie *movie, f32 pos_speed, f32 rot_speed,
                                      bool perform_blend_out) {
     if (movie) movie_view_system_set_blend_params(&movie->views, pos_speed, rot_speed,

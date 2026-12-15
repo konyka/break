@@ -1485,6 +1485,30 @@ static bool app_movie_set_cvar(void *user, const char *name, f32 number) {
     return set;
 }
 
+/* ScriptVar nodes write the current level's director module. The callback
+ * looks the level up at write time so a later level generation is never
+ * accessed through a stale Lua runtime. */
+static void app_movie_set_global(void *user, const char *name, f32 value) {
+    CoreApp *app = (CoreApp *)user;
+    BreakLuaRuntime *lua = app->level ? app->level->lua : NULL;
+    const bool set = lua && break_lua_runtime_set_module_number(lua, "director", name, value) ==
+                               BREAK_LUA_OK;
+    (void)app_trace(app,
+                    "COREAPPTRACE version=1 event=movie_script tick=%u name=%s key=- value=%.9g set=%u\n",
+                    app->tick, name, (double)value, set ? 1u : 0u);
+}
+
+static bool app_movie_set_in_table(void *user, const char *table, const char *key, f32 value) {
+    CoreApp *app = (CoreApp *)user;
+    BreakLuaRuntime *lua = app->level ? app->level->lua : NULL;
+    const bool set = lua && break_lua_runtime_set_module_table_number(lua, "director", table, key,
+                                                                       value) == BREAK_LUA_OK;
+    (void)app_trace(app,
+                    "COREAPPTRACE version=1 event=movie_script tick=%u name=%s key=%s value=%.9g set=%u\n",
+                    app->tick, table, key, (double)value, set ? 1u : 0u);
+    return set;
+}
+
 /* Starts the --movie sequence on the first level tick unless the scenario
  * starts it with movie-play. It runs before the level update, so the cut
  * scene's flags hold from that tick on (the reference PlaySequence calls
@@ -3811,6 +3835,10 @@ BreakRuntimeError core_app_run(const CoreAppConfig *config, int *out_exit_code) 
         }
         result = core_app_movie_create(movie_bytes, movie_size, &app->movie, movie_error,
                                        sizeof(movie_error));
+        if (result == BREAK_RUNTIME_OK) {
+            core_app_movie_set_script_hooks(app->movie, app, app_movie_set_global,
+                                            app_movie_set_in_table);
+        }
         if (result == BREAK_RUNTIME_OK && config->cvars) {
             app->movie_cvars = config->cvars;
             core_app_movie_set_cvar_hooks(app->movie, app, app_movie_get_cvar,

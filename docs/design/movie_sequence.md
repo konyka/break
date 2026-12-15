@@ -368,7 +368,7 @@ core_app：每个序列的监听者把事件计入 `CoreAppMovieStats.track_even
 
 测试：`test_movie_event_node` 2/2（新文件，先因类型不存在编译失败为 RED）：键变化时触发、同一键不重复、单帧也触发、回到首键之前为 -1 再进入时重新触发、停用复位后再触发、无监听者不出错、复位推进触发起点的键。`test_movie_xml` 新增 1 项（12/12）：加载、事件名单、时间范围由键扩展到 1、播放触发两次、两种错误轨道。`test_core_app_movie` 新增 1 项（22/22）、`test_core_app_runtime` 新增 1 项（118/118，真实 `core_app_run` 中 0.5 s 的键在第 31 tick 写出唯一一行 `count=1 name=bell value=ring`）。变异 11 项全部判红（每帧触发、对 -1 触发、不复位、丢掉值、序列不复位节点、序列 id 不传、不扩展时间范围、不检查轨道类型、不读事件名单、core_app 不接监听者、不写 trace）；其中“不检查轨道类型”首轮未被抓到，补了 `ParamId 22 Type 8` 用例后判红。ASan+UBSan 下四个相关测试全部通过。
 
-## 29. 第二十八步：脚本变量节点（2026-12-15 交付，未接入 core_app）
+## 29. 第二十八步：脚本变量节点（2026-12-15 交付，core_app 接线见第 38 节）
 
 参考 `CAnimScriptVarNode`（`ScriptVarNode.cpp`，节点类型 `ANODE_SCRIPTVAR` 5）与 CVar 节点结构相同：节点名是脚本变量，Value 轨道（`APARAM_FLOAT_1` 19，Bezier）在值变化时 `SetScriptValue`；`m_value` 起始与复位后为 -1e-20，但不像 CVar 节点那样在命名时读取当前值。`SetScriptValue`：名字里没有点时 `SetGlobalValue(name, value)`；有点时第一个点之前是全局表名，之后（可再含点）是表内键，`GetGlobalValue(table)` 失败时什么也不设。`engine/src/movie/movie_script_var_node.{h,c}` 照此实现，脚本经钩子 `set_global` / `set_in_table` 访问；序列纳入 Animate / Reset / `ComputeTimeRange`，XML 加载 `Type="5"` 节点及 `ParamId 19 Type 4` 轨道，其他轨道报 UNSUPPORTED。测试中的“未移植节点”示例改为类型 6（材质节点）。
 
@@ -453,5 +453,13 @@ XML 只接受 `ParamId 10 Type 10`；11/12 仅在无 `Type` 的旧格式分支�
 Break：新增 `MOVIE_KEY_CHARACTER`、`MovieCharacterHooks`，每个实体节点最多存四条轨道、只执行前三条；序列把 `MovieAnimContext.dt` 传入实体节点，`ComputeTimeRange` 计入角色轨道。core_app 没有 Track View 独占动画模式或动画集长度查询，因此不接管既有 locomotion；启动、归一化定位、手动定位标志与停止计入 `CoreAppMovieStats.character_starts/character_seeks/character_stops` 及最后一项动画信息，键长度保持 XML 值。
 
 测试：`test_movie_track` 6/6（角色/声音键时长与轨道范围，先因接口不存在编译失败）；`test_movie_entity_node` 20/20（先编译失败：启动门控、精确键时间重启、倒退、时长写回、归一化定位、手动定位阈值、循环取模、三层与第四层不执行、参考计数、正常停止与 Reset 恢复根运动、面部序列准备与复位）；`test_movie_xml` 22/22（先有两项失败：全部键属性与缺省、轨道时间范围、错误类型、相机节点、旧参数 11）；`test_movie_sequence` 9/9（上下文 dt 传递）；`test_core_app_movie` 28/28（先因统计字段不存在编译失败：一次启动、三次定位、结束时一次停止）。变异共 37 项，35 项判红、2 项等价：在已经 `!resetting` 的块内再给空轨道判断加 `!resetting`；把循环时长的“下一键或范围末”改成只用范围末（唯一调用方只查询末键）。首轮存活的精确键时间、起始偏移、速度门控、正常停止根运动和相机类型检查补测试后均判红；零长度循环的期望按参考修正为“启动、无定位、同帧停止”。movie 标签 16 项、命名契约与 `test_core_app_runtime` 共 3 项通过，ASan+UBSan 下五个相关测试全部通过。
+
+## 38. 第三十七步：脚本变量节点接入 core_app Lua（2026-12-15 交付）
+
+第二十八步的 ScriptVar 节点此前只有库内钩子，core_app 没有宿主写入接口。本轮在 `break_lua` 增加 `break_lua_runtime_set_module_number` 与 `break_lua_runtime_set_module_table_number`：分别原始写活动模块环境的全局和已有表字段；缺失表或非 table 返回 `INVALID`，不创建表、不走白名单 metatable 回落；未知模块 `STALE`、非 owner `REJECTED`、Lua 分配失败 `OOM`，所有 Lua 访问在共享受保护 dispatch 中执行。
+
+`core_app_movie_set_script_hooks` 把钩子应用到库内全部 ScriptVar 节点。core_app 将其接到当前关卡的 `director` 模块，回调在每次写入时读取 `app->level->lua`，避免持有旧关卡的运行时。参考的脚本系统有全局命名空间，而 Break 的模块环境彼此私有，因此对应目标是 `director` 的私有环境及其中的表（包括持久 `state`）。全局写入结果和表写入是否成功逐笔输出 `event=movie_script tick name key value set`；缺失表按参考不设置任何值。
+
+测试：`test_break_lua_module` 26/26（先因两个 API 不存在编译失败；真实 Lua 函数回读全局与表字段、缺失/非 table、非法名字、未知模块、非 owner、OOM 后原值不变、栈平衡）；`test_core_app_movie` 29/29（先因接线函数不存在编译失败；全局、首点拆表且余下点保留在键中、相同值不重复写）；`test_core_app_runtime` 119/119（先因没有 trace 得到 0 笔写入而失败；真实 `director` 的全局 `movie_speed=1.5` 与 `state.movie_time=2.5` 成功，`missing.value` 失败且总笔数恰为 3）。变异 14 项全部判红；其中表检查的首个变异锚点误中同文件较早的同形判断，收窄到本函数后也判红。`break_lua` 标签 10 项、movie 标签 16 项、命名契约与 core_app 运行时回归通过，ASan+UBSan 下三个新增/修改测试全部通过。
 
 每一步交付时在本文档追加实际的测试与变异结果。

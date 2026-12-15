@@ -969,6 +969,45 @@ TEST(the_character_track_reaches_core_app) {
     core_app_movie_destroy(movie);
 }
 
+static void script_set_global(void *user, const char *name, f32 value) {
+    char line[96];
+    snprintf(line, sizeof(line), "global %s=%g;", name, (double)value);
+    strncat((char *)user, line, 255u - strlen((char *)user));
+}
+
+static bool script_set_in_table(void *user, const char *table, const char *key, f32 value) {
+    char line[96];
+    snprintf(line, sizeof(line), "table %s.%s=%g;", table, key, (double)value);
+    strncat((char *)user, line, 255u - strlen((char *)user));
+    return true;
+}
+
+/* The host script hooks reach every ScriptVar node: a plain name is a
+ * global, the first dot splits a table and its key, and an unchanged value
+ * is not written again. */
+TEST(script_var_nodes_reach_their_host_hooks) {
+    static const char text[] =
+        "<Sequence EndTime=\"1\"><Nodes>"
+        "<Node Id=\"1\" Type=\"5\" Name=\"movie_speed\"><Track ParamId=\"19\" Type=\"4\">"
+        "<Key time=\"0\" value=\"0,1.5\" ds=\"0,0\" dd=\"0,0\"/></Track></Node>"
+        "<Node Id=\"2\" Type=\"5\" Name=\"settings.nested.deep\"><Track ParamId=\"19\" Type=\"4\">"
+        "<Key time=\"0\" value=\"0,2.5\" ds=\"0,0\" dd=\"0,0\"/></Track></Node>"
+        "</Nodes></Sequence>";
+    CoreAppMovie *movie = load(text);
+    char log[256] = "";
+    Vec3 pos[3];
+    bool moved[3];
+    ASSERT_NOT_NULL(movie);
+    core_app_movie_set_script_hooks(movie, log, script_set_global, script_set_in_table);
+    ASSERT_EQ(core_app_movie_play(movie), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_movie_update(movie, 0.25f, pos, moved), BREAK_RUNTIME_OK);
+    ASSERT_STR_EQ(log, "global movie_speed=1.5;table settings.nested.deep=2.5;");
+    ASSERT_EQ(core_app_movie_update(movie, 0.25f, pos, moved), BREAK_RUNTIME_OK);
+    ASSERT_STR_EQ(log, "global movie_speed=1.5;table settings.nested.deep=2.5;");
+    core_app_movie_set_script_hooks(NULL, NULL, NULL, NULL);
+    core_app_movie_destroy(movie);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(the_movie_drives_the_named_actors_and_its_camera);
     RUN_TEST(the_camera_is_dropped_when_the_sequence_ends);
@@ -998,4 +1037,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(the_expression_track_reaches_core_app);
     RUN_TEST(a_facial_sequence_track_plays_without_a_facial_instance);
     RUN_TEST(the_character_track_reaches_core_app);
+    RUN_TEST(script_var_nodes_reach_their_host_hooks);
 TEST_MAIN_END()

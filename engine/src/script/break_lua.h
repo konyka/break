@@ -244,6 +244,22 @@ BreakLuaError break_lua_runtime_reload_module(
     const void *source, usize source_size,
     BreakLuaReloadReport *report);
 
+/* Host-side numeric writes into a live module. The global form raw-writes
+ * `name` in that module's environment; the table form raw-writes `key` only
+ * when `table_name` is already a table in the environment. No whitelist
+ * fallback is followed and a missing/non-table value is not created.
+ * Module and value names are non-empty and bounded by
+ * BREAK_LUA_MAX_MODULE_NAME_BYTES. Unknown modules answer STALE, malformed
+ * names or a missing/non-table target INVALID, non-owner calls REJECTED, and
+ * Lua allocation failure OOM. All Lua access runs under the protected op
+ * dispatcher; no lua_State crosses this API. */
+BreakLuaError break_lua_runtime_set_module_number(
+    BreakLuaRuntime *runtime, const char *module_name, const char *name,
+    double value);
+BreakLuaError break_lua_runtime_set_module_table_number(
+    BreakLuaRuntime *runtime, const char *module_name, const char *table_name,
+    const char *key, double value);
+
 /* ==========================================================================
  *  Values and calls (Task 3): bounded marshalling between C and a module
  *  environment's chunk-defined functions.

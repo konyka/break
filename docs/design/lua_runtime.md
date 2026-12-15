@@ -104,6 +104,12 @@
 - 独立 `break_kernel_lua` 经 `break_kernel` 通用脚本桥把类 `lua_module` 接到 `on_actor_tick(handle, dt)`。每个 Actor 的句柄跨 tick 稳定，despawn 立即 release；模块错误、缺失 hook 或预算失败只记录 `BreakKernelLuaFault`，不阻断其他 Actor。
 - 调试器不改变模块白名单，`debug/package/require/coroutine/load` 仍缺席。本轮没有远程调试、socket 或监听入口；未来远程功能必须在独立应用中显式启用并完成授权。
 
+### 2.11 host 侧模块数值写入（2026-12-15）
+
+- `break_lua_runtime_set_module_number(rt, module, name, value)` 原始写活动模块环境中的全局；`break_lua_runtime_set_module_table_number(rt, module, table, key, value)` 只在环境已有同名 table 时原始写字段，不沿白名单 metatable 回落，也不创建缺失表。模块、变量、表和键名非空且按 128 字节上限有界检查；未知模块 `STALE`，缺失/非 table 目标与畸形名字 `INVALID`，非 owner `REJECTED`，Lua 分配失败 `OOM`。
+- 两种写入都经共享 `BREAK_LUA_OP_SET_NUMBER` 受保护 dispatch，公共 API 不暴露 `lua_State`；测试用真实模块函数回读全局和表字段，并覆盖缺失表、非 table、未知模块、非法名字、非 owner、OOM 后原值不变与栈平衡。`test_break_lua_module` 26/26，ASan+UBSan 同数通过；14 项相关变异（含 core_app 接线）全部判红。
+- core_app 的 Track View ScriptVar 节点使用该 API 写当前关卡的 `director` 模块，详见 `movie_sequence.md` 第 38 节。写入的是该模块的私有环境，不是跨模块共享的 base 全局表。
+
 ## 3. 设计-only / 未实现
 
 - **LuaJIT**：Stage 3.5 延期项，本计划不交付（gating 条件见 roadmap）。
