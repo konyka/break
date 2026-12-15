@@ -297,13 +297,13 @@ Shake 轨道以外的 `SHAKEAMP*`/`SHAKEFREQ*`/`SHAKENOISE`/`SHAKEWORKING` 不�
 
 core_app 的投影仍是自己的（FOV 默认 1 弧度、近 0.1、远 200，只在序列相机给出 FOV 时替换 FOV）。改成参考的 75° 与 0.25 会改变所有关卡画面，不只是过场，所以本步不接入，留待单独评估。
 
-## 22. 第二十一步：Camera:ViewShake 与 Camera:ViewShakeEx 流图节点（2026-12-15 交付，未接入 core_app）
+## 22. 第二十一步：Camera:ViewShake 与 Camera:ViewShakeEx 流图节点逻辑（2026-12-15 交付；运行时与 core_app 接入见第 53 节）
 
 `engine/src/movie/movie_view_shake_node.{h,c}` 移植参考 `CFlowNode_CameraViewShake` 与 `CFlowNode_CameraViewShakeEx`（`FlowCameraNodes.cpp`）的 `ProcessEvent`：
 - 输入端口与默认值照 `GetConfiguration`：ViewShake 为时长 1、频率 10、随机 0.1、RangeMax 30；ViewShakeEx 为角度 (0.7, 0.7, 0.7)°、位移 0.01、频率 12、随机 1、淡出 3、预设 0。
 - 激活时：节点实体必须是本地控制对象（`InputEntityIsLocalPlayer`）。ViewShakeEx 的 Stop 端口对节点的视图调用 `StopShake(24)`。其余情况只有 Trigger 或 Frequency 端口激活时才动作；只有 Frequency 激活时是 `bUpdateOnly`（只改频率）。视图取第一人称（客户端角色的视图，按 Restrict 端口要求在载具内或不在载具内）或当前活动视图，且必须就是活动视图。角度由度换为弧度，频率端口取倒数作为周期（0 原样传入，由视图下限 0.00001 处理），角度与位移乘以 `clamp((RangeMax − Distance) / (RangeMax − RangeMin), 0, 1)`，id 为 `FLOWGRAPH_SHAKE_ID` 24，翻转开。ViewShake 走 `SetViewShake`（淡出为时长，其余为 0），ViewShakeEx 走 `SetViewShakeEx`（持续、淡入、淡出，持续 −1 为常驻）。
 - ViewShakeEx 的预设 1–4（DistantExplosion、CloseExplosion、SmallTremor、SmallTremor2）替换全部参数端口（含 Restrict 与 View，均为默认值），越界的预设值使用端口。
-- 节点向宿主询问的部分（本地控制对象、客户端角色、所乘载具、控制对象的视图、活动视图）由 `MovieViewShakeNodeHost` 给出。Break 的流图（`break_flow`）目前没有相机类节点，所以本步只提供节点逻辑，没有注册到流图运行时。
+- 节点向宿主询问的部分（本地控制对象、客户端角色、所乘载具、控制对象的视图、活动视图）由 `MovieViewShakeNodeHost` 给出。本步只提供节点逻辑；非 Ex 节点随后注册到 `break_flow` 并接入 core_app，见第 53 节。
 
 测试 `test_movie_view` 新增 4 项，共 30/30（先因类型不存在编译失败为 RED）：两种节点的端口默认值；Trigger 的角度换算、频率取倒数、距离衰减的三种情况、`ground_only`、只改频率、频率 0；本地控制对象、活动视图、第一人称与当前视图、无客户端角色、两种载具限制、无控制对象的视图；ViewShakeEx 的持续 / 淡入 / 淡出、常驻、Stop、预设 2、3、4 与越界预设。变异 16 项全部判红，其中“预设上界去掉”首轮未被抓到，补了越界预设循环后判红。ASan+UBSan 30/30。
 
@@ -575,5 +575,15 @@ Break：新增 `movie_quat_squad_rev` 和 `MovieAngleAxisTrack`（键含相对 a
 Break：`MovieAnimContext` 新增 `track_mask`，`movie_track_type_allowed` 统一判断，序列把它转发到实体、相机、导演、CVar、脚本变量、事件和材质节点。实体物理速度写回不受 mask 影响。相机 FOV/景深在轨道被过滤时保留上一帧值，但 Shake 完全不求值；材质按浮点 4/颜色 5 分开；StillUpdate 不走 Animate 的 mask。playback 主更新路径的 context 现在整结构清零，避免 mask/editor 读到栈上随机值。
 
 测试：实体 23/23（位置、事件、可见与物理速度）、导演 14/14（相机、控制台、音乐）、相机 14/14（FOV 与 Shake）、材质 4/4（浮点与颜色）、CVar 4/4、脚本变量 3/3、事件 3/3、序列 13/13（mask 转发），均先因字段不存在编译失败。变异 13 项全部判红；位置和控制台的首轮存活分别是相同采样值和键已发射导致不可见，补不同时间、不变位置和第二键后判红。movie 标签 17 项、命名契约与 core_app 运行时回归通过，ASan+UBSan 下这些测试同数通过。
+
+## 53. 第五十二步：Camera:ViewShake 注册到 break_flow 并接入 core_app（2026-12-15 交付）
+
+第 22 节的非 Ex 节点逻辑现在由 `BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE` 调用：`a/b/c` 为角度 xyz（度），`d/e/f` 为位移 xyz，`g/h/i` 为时长、频率与随机度，执行输出照原节点触发。ViewShakeEx 仍只有节点逻辑，未注册到 `break_flow`。
+
+- 宿主：`BreakFlowRuntimeConfig` 可借用 `MovieViewSystem` 并提供 `MovieViewShakeNodeHost`；`break_flow_runtime_set_view_shake_host` 另接收本地 `Entity`，每个节点按 index 与 generation 判定 `InputEntityIsLocalPlayer`。core_app 每 tick 在 flow 执行前同步 User、客户端角色、载具占用、跟随视图和当前活动视图。
+- 失败原子与生命周期：包含 ViewShake 的图在 tick 起点保存视图系统快照，后续输出入队失败或实体动作提交失败时恢复完整视图状态；预算超时的已完成前缀仍提交。`reset` 会重算节点存在标志。所有关卡销毁入口调用 `core_app_movie_reset_shaking`，checkpoint load 与普通关卡替换都不会继承旧震屏。
+- 序列化：`BREAKFG` v2 节点记录为 104 字节，新增六个浮点字段，v1 的 80 字节节点继续可读且新增字段为零。正式 `engine/assets/core_app/level.fg` 已用 baker 更新到 v2；跨架构 golden 为 408 字节、FNV-1a `d14246f1196a56fb`。
+
+测试均先 RED：节点执行与 v1/v2 用例；真实 core_app 的 AreaEnter→ViewShake 最初与无 shake 对照的 90 帧轨迹完全相同而失败；save/load 对照在清理前失败；本地实体、两类硬失败和 reset 后新增节点用例分别失败。最终 `test_break_flow_runtime` 18/18、`test_break_flow_serial` 8/8、`test_core_app_runtime` 123/123、`test_core_app_assets` 24/24。真实场景检查每 tick 恰好一条视图记录、触发前轨迹一致、触发后变化且后段衰减，加载后 61..89 tick 与无 shake 对照一致。角度、randomness、宿主视图、本地实体、回滚与加载清理变异均判红。全量构建、普通与 ASan+UBSan focused 回归通过；真实 GPU 画面与 Windows/macOS 实体机不在本次验证范围。
 
 每一步交付时在本文档追加实际的测试与变异结果。

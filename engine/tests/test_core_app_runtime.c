@@ -9,6 +9,8 @@
 #include "../apps/core_app/core_app_render.h"
 #include "../apps/core_app/core_app_simulation.h"
 #include <core/platform_thread.h>
+#include <kernel/break_flow.h>
+#include <platform/platform_fs.h>
 
 #include <math.h>
 #include <stdio.h>
@@ -3761,6 +3763,266 @@ TEST(movie_play_blend_ports_blend_the_view_in_and_out) {
     ASSERT_TRUE(z[40] < z[39] - 1.0);
 }
 
+typedef struct MovieViewTrace {
+    f64 eye[91][3];
+    u32 frames;
+    u32 flow_posts;
+    u32 flow_post_tick;
+    bool seen[91];
+} MovieViewTrace;
+
+static bool copy_core_app_asset(const char *source_root, const char *dest_root,
+                                const char *name) {
+    char source[PLATFORM_FS_PATH_CAPACITY];
+    char dest[PLATFORM_FS_PATH_CAPACITY];
+    char buffer[4096];
+    FILE *in;
+    FILE *out;
+    bool ok = false;
+    int a = snprintf(source, sizeof(source), "%s/%s", source_root, name);
+    int b = snprintf(dest, sizeof(dest), "%s/%s", dest_root, name);
+    if (a <= 0 || b <= 0 || (usize)a >= sizeof(source) || (usize)b >= sizeof(dest)) return false;
+    in = fopen(source, "rb");
+    if (!in) return false;
+    out = fopen(dest, "wb");
+    if (!out) {
+        fclose(in);
+        return false;
+    }
+    for (;;) {
+        size_t count = fread(buffer, 1u, sizeof(buffer), in);
+        if (count > 0u && fwrite(buffer, 1u, count, out) != count) goto finished;
+        if (count < sizeof(buffer)) {
+            ok = !ferror(in) && fclose(out) == 0;
+            out = NULL;
+            goto finished;
+        }
+    }
+finished:
+    if (out) fclose(out);
+    fclose(in);
+    return ok;
+}
+
+static bool remove_core_app_test_dir(const char *root) {
+    PlatformDirEntry entries[64];
+    u32 count = 0u;
+    bool ok = platform_list_dir(root, entries, 64u, &count) && count <= 64u;
+    if (!ok) return false;
+    for (u32 i = 0u; i < count; ++i) {
+        char path[PLATFORM_FS_PATH_CAPACITY];
+        int written = snprintf(path, sizeof(path), "%s/%s", root, entries[i].name);
+        if (entries[i].is_dir || written <= 0 || (usize)written >= sizeof(path) ||
+            remove(path) != 0) {
+            ok = false;
+        }
+    }
+    return TEST_RMDIR(root) == 0 && ok;
+}
+
+static bool prepare_view_shake_assets(const char *root) {
+    static const char *const names[] = {
+        "level.bscn", "actors.sidecar", "director.lua", "user.lua", "chaser.lua",
+        "level.banm", "tone.wav", "chime.wav"
+    };
+    BreakFlowGraph *graph = NULL;
+    BreakFlowNodeDesc node;
+    BreakFlowLinkDesc link;
+    u32 event = 0u, shake = 0u, link_id = 0u;
+    u8 bytes[512];
+    usize size = 0u;
+    char path[PLATFORM_FS_PATH_CAPACITY];
+    FILE *file = NULL;
+    bool ok = false;
+    if (!platform_mkdir(root)) return false;
+    for (u32 i = 0u; i < sizeof(names) / sizeof(names[0]); ++i) {
+        if (!copy_core_app_asset(CORE_APP_SOURCE_ASSET_DIR, root, names[i])) return false;
+    }
+    graph = break_flow_graph_create(NULL);
+    if (!graph) return false;
+    memset(&node, 0, sizeof(node));
+    node.type = BREAK_FLOW_NODE_EVENT;
+    node.event_key = 1001u;
+    if (break_flow_node_add(graph, &node, &event) != BREAK_FLOW_OK) goto finished;
+    node.type = BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE;
+    node.entity = (Entity){2u, 1u};
+    node.e = 5.0f;
+    node.g = 1.0f;
+    node.h = 10.0f;
+    if (break_flow_node_add(graph, &node, &shake) != BREAK_FLOW_OK) goto finished;
+    link = (BreakFlowLinkDesc){BREAK_FLOW_PORT_EXEC, event, BREAK_FLOW_EVENT_EXEC_OUT,
+                               shake, BREAK_FLOW_EXEC_IN};
+    if (break_flow_link_add(graph, &link, &link_id) != BREAK_FLOW_OK) goto finished;
+    if (break_flow_serialize(graph, bytes, sizeof(bytes), &size) != BREAK_FLOW_OK) goto finished;
+    int written = snprintf(path, sizeof(path), "%s/level.fg", root);
+    if (written <= 0 || (usize)written >= sizeof(path)) goto finished;
+    file = fopen(path, "wb");
+    if (!file) goto finished;
+    ok = fwrite(bytes, 1u, size, file) == size && fclose(file) == 0;
+    file = NULL;
+finished:
+    if (file) fclose(file);
+    break_flow_graph_destroy(graph);
+    return ok;
+}
+
+static bool movie_view_trace_run(const char *asset_root, const char *scenario_path,
+                                 const char *trace_path, const char *movie_path,
+                                 const char *checkpoint_dir, MovieViewTrace *out) {
+    CoreAppConfig config;
+    int exit_code = -1;
+    char line[1024];
+    FILE *file;
+    memset(&config, 0, sizeof(config));
+    memset(out, 0, sizeof(*out));
+    config.render_mode = CORE_APP_RENDER_RECORD;
+    config.audio_mode = CORE_APP_AUDIO_RECORD;
+    config.fixed_step = true;
+    config.asset_root = asset_root;
+    config.scenario_path = scenario_path;
+    config.trace_path = trace_path;
+    config.movie_path = movie_path;
+    config.checkpoint_dir = checkpoint_dir;
+    if (core_app_run(&config, &exit_code) != BREAK_RUNTIME_OK || exit_code != 0) return false;
+    file = fopen(trace_path, "rb");
+    if (!file) return false;
+    while (fgets(line, (int)sizeof(line), file)) {
+        unsigned tick = 0u, view = 0u, just = 0u;
+        double x = 0.0, y = 0.0, z = 0.0;
+        const char *flow = strstr(line, "event=flow kind=post key=1001 ");
+        if (flow && sscanf(flow, "event=flow kind=post key=1001 generation=%*u tick=%u",
+                           &tick) == 1) {
+            out->flow_posts++;
+            out->flow_post_tick = tick;
+            continue;
+        }
+        const char *m = strstr(line, "event=view ");
+        if (!m || sscanf(m, "event=view tick=%u view=%u eye_x=%lf eye_y=%lf eye_z=%lf"
+                         " just_activated=%u", &tick, &view, &x, &y, &z, &just) != 6) {
+            continue;
+        }
+        if (tick == 0u || tick > 90u || out->seen[tick]) {
+            fclose(file);
+            return false;
+        }
+        out->seen[tick] = true;
+        out->frames++;
+        out->eye[tick][0] = x;
+        out->eye[tick][1] = y;
+        out->eye[tick][2] = z;
+    }
+    fclose(file);
+    if (out->frames != 89u) return false;
+    for (u32 tick = 1u; tick <= 89u; ++tick) {
+        if (!out->seen[tick]) return false;
+    }
+    return true;
+}
+
+TEST(flow_view_shake_changes_the_core_app_movie_view) {
+    static const char scenario_text[] =
+        "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n"
+        "1 level\n1 key w 1\n90 quit\n";
+    static const char movie_text[] = "<Sequence EndTime=\"5\"><Nodes/></Sequence>";
+    static MovieViewTrace plain;
+    static MovieViewTrace shaken;
+    char assets[512], scenario_path[512], movie_path[512];
+    char plain_trace[512], shake_trace[512];
+    FILE *file;
+    u32 changed = 0u, before_trigger = 0u;
+    f64 peak = 0.0, residual = 0.0;
+    test_tmp(assets, sizeof(assets), "core_app_view_shake_assets");
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_view_shake_scenario");
+    test_tmp(movie_path, sizeof(movie_path), "core_app_view_shake_xml");
+    test_tmp(plain_trace, sizeof(plain_trace), "core_app_view_plain_trace");
+    test_tmp(shake_trace, sizeof(shake_trace), "core_app_view_shake_trace");
+    ASSERT_TRUE(prepare_view_shake_assets(assets));
+    file = fopen(scenario_path, "wb");
+    ASSERT_NOT_NULL(file);
+    ASSERT_TRUE(fputs(scenario_text, file) >= 0);
+    ASSERT_EQ(fclose(file), 0);
+    file = fopen(movie_path, "wb");
+    ASSERT_NOT_NULL(file);
+    ASSERT_TRUE(fputs(movie_text, file) >= 0);
+    ASSERT_EQ(fclose(file), 0);
+    ASSERT_TRUE(movie_view_trace_run(CORE_APP_SOURCE_ASSET_DIR, scenario_path, plain_trace,
+                                     movie_path, NULL, &plain));
+    ASSERT_TRUE(movie_view_trace_run(assets, scenario_path, shake_trace, movie_path, NULL,
+                                     &shaken));
+    ASSERT_EQ(shaken.flow_posts, 1u);
+    ASSERT_TRUE(shaken.flow_post_tick > 0u && shaken.flow_post_tick < 60u);
+    for (u32 tick = 1u; tick <= 89u; ++tick) {
+        for (u32 axis = 0u; axis < 3u; ++axis) {
+            f64 difference = fabs(plain.eye[tick][axis] - shaken.eye[tick][axis]);
+            if (difference <= 1e-4) continue;
+            if (tick <= shaken.flow_post_tick) before_trigger++;
+            else changed++;
+            if (tick > shaken.flow_post_tick && tick <= shaken.flow_post_tick + 30u) {
+                if (difference > peak) peak = difference;
+            } else if (tick > shaken.flow_post_tick + 30u && difference > residual) {
+                residual = difference;
+            }
+        }
+    }
+    (void)remove(scenario_path);
+    (void)remove(movie_path);
+    (void)remove(plain_trace);
+    (void)remove(shake_trace);
+    ASSERT_TRUE(remove_core_app_test_dir(assets));
+    ASSERT_EQ(before_trigger, 0u);
+    ASSERT_TRUE(changed > 0u);
+    ASSERT_TRUE(peak > 1.0);
+    ASSERT_TRUE(residual < peak);
+}
+
+TEST(checkpoint_load_clears_a_flow_view_shake) {
+    static const char scenario_text[] =
+        "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n"
+        "1 level\n1 key w 1\n45 save\n45 key w 0\n60 load\n90 quit\n";
+    static const char movie_text[] = "<Sequence EndTime=\"5\"><Nodes/></Sequence>";
+    static MovieViewTrace plain;
+    static MovieViewTrace restored;
+    char assets[512], checkpoints[2][512], scenario_path[512], movie_path[512];
+    char plain_trace[512], restored_trace[512];
+    FILE *file;
+    u32 different = 0u;
+    test_tmp(assets, sizeof(assets), "core_app_view_shake_load_assets");
+    test_tmp(checkpoints[0], sizeof(checkpoints[0]), "core_app_view_plain_checkpoint");
+    test_tmp(checkpoints[1], sizeof(checkpoints[1]), "core_app_view_shake_checkpoint");
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_view_shake_load_scenario");
+    test_tmp(movie_path, sizeof(movie_path), "core_app_view_shake_load_xml");
+    test_tmp(plain_trace, sizeof(plain_trace), "core_app_view_plain_load_trace");
+    test_tmp(restored_trace, sizeof(restored_trace), "core_app_view_shake_load_trace");
+    ASSERT_TRUE(prepare_view_shake_assets(assets));
+    ASSERT_TRUE(platform_mkdir(checkpoints[0]));
+    ASSERT_TRUE(platform_mkdir(checkpoints[1]));
+    file = fopen(scenario_path, "wb");
+    ASSERT_NOT_NULL(file);
+    ASSERT_TRUE(fputs(scenario_text, file) >= 0);
+    ASSERT_EQ(fclose(file), 0);
+    file = fopen(movie_path, "wb");
+    ASSERT_NOT_NULL(file);
+    ASSERT_TRUE(fputs(movie_text, file) >= 0);
+    ASSERT_EQ(fclose(file), 0);
+    ASSERT_TRUE(movie_view_trace_run(CORE_APP_SOURCE_ASSET_DIR, scenario_path, plain_trace,
+                                     movie_path, checkpoints[0], &plain));
+    ASSERT_TRUE(movie_view_trace_run(assets, scenario_path, restored_trace, movie_path,
+                                     checkpoints[1], &restored));
+    for (u32 tick = 61u; tick <= 89u; ++tick) {
+        for (u32 axis = 0u; axis < 3u; ++axis) {
+            if (fabs(plain.eye[tick][axis] - restored.eye[tick][axis]) > 1e-4) different++;
+        }
+    }
+    (void)remove(scenario_path);
+    (void)remove(movie_path);
+    (void)remove(plain_trace);
+    (void)remove(restored_trace);
+    ASSERT_TRUE(remove_core_app_test_dir(assets));
+    ASSERT_TRUE(remove_core_app_test_dir(checkpoints[0]));
+    ASSERT_TRUE(remove_core_app_test_dir(checkpoints[1]));
+    ASSERT_EQ(different, 0u);
+}
+
 static void movie_flag_run(const char *movie_text, f64 *xs, f64 *zs, u32 cap,
                            BreakRuntimeError *out_result, int *out_exit_code) {
     static const char scenario_text[] =
@@ -5003,6 +5265,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(scenario_movie_play_and_stop_control_the_sequence);
     RUN_TEST(movie_view_cuts_to_the_sequence_camera_and_back);
     RUN_TEST(movie_play_blend_ports_blend_the_view_in_and_out);
+    RUN_TEST(flow_view_shake_changes_the_core_app_movie_view);
+    RUN_TEST(checkpoint_load_clears_a_flow_view_shake);
     RUN_TEST(movie_cvar_node_drives_a_console_variable);
     RUN_TEST(movie_track_events_are_traced);
     RUN_TEST(movie_script_vars_write_the_director_lua_module);

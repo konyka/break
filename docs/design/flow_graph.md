@@ -39,6 +39,7 @@
 - `DELAY`：保存 1..65535 tick 的延迟，到期后继续执行并保留事件上下文。
 - `SEQUENCE`：两个显式执行输出，按 Then0、Then1 顺序入队。
 - `BRANCH`：按数值条件是否非零选择 True/False 执行输出。
+- `CAMERA_VIEW_SHAKE`：非 Ex 相机震屏，宿主、本地实体与失败回滚见第 11 节。
 
 每个连接显式记录 `{id, kind, source_node, source_port, target_node, target_port}`。`kind` 为 EXEC 或 VALUE，端口模式由节点类型和端口号决定；创建连接时同时验证两端方向、类型、节点存在性和范围。每个 VALUE 输入最多一条入边，每个 EXEC 输出最多一条出边；VALUE 输出可扇出。
 
@@ -64,7 +65,7 @@
 
 ## 6. 版本化安全序列化
 
-格式为小端、显式逐字段编码的 `BREAKFG` v1，不把 C 结构体内存直接写盘。固定头包含版本、头长、总长度、节点/连接容量与数量、next-node-id、next-link-id；节点记录包含显式 id、类型、名称长度与字节、event key、Entity index/generation、item id、delay 和 IEEE-754 属性位；连接记录包含全部显式端口字段。
+格式为小端、显式逐字段编码的 `BREAKFG`，当前写盘版本为 v2，v1 保持兼容读取（见第 11 节），不把 C 结构体内存直接写盘。固定头包含版本、头长、总长度、节点/连接容量与数量、next-node-id、next-link-id；节点记录包含显式 id、类型、名称长度与字节、event key、Entity index/generation、item id、delay 和 IEEE-754 属性位；连接记录包含全部显式端口字段。
 
 解析先验证最小/精确总长度、乘法溢出和硬上限，再逐记录验证名称可打印且 NUL 规则明确、枚举/有限浮点/delay/item/entity 范围、id 严格递增、next-id 大于所有使用 id，以及连接端口和引用。最后再次执行全图验证与环检测。未知版本、截断、尾随字节、重复/越界 id、悬空引用、非法端口和环均失败；输出图只在完整成功后返回，调用方原图不受影响。序列化提供所需长度查询和容量不足无修改错误。
 
@@ -107,3 +108,13 @@ Flow Graph 的二进制序列化是独立侧车格式；本轮不暗中改变 BS
 ## 10. arm64 验证（2026-11-20）
 
 arm64 lane 新增三个 `test_break_flow_*`（graph 8、serial 6、runtime 12 例）与 kernel 族八个可执行目标及其 target 契约，统一选择达到一百六十四项。改动前干净容器交叉基线与改动后原生 focused 均为 12/12。QEMU 下通过只说明 Flow 运行时与序列化在同一 arm64 构建内自洽，不证明跨架构逐位一致的侧车格式。
+
+## 11. Camera:ViewShake 与序列化 v2（2026-12-15）
+
+新增 `BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE`，复用 `movie_view_shake_node_activate(..., ex=false)` 的角度、位移、时长、频率与随机度语义。节点实体通过 `break_flow_runtime_set_view_shake_host` 给出的本地 `Entity` 按 index 和 generation 判定；`ENTITY_NULL` 保留直接配置 `MovieViewShakeNodeHost` 的兼容路径。视图系统是借用指针，core_app 在每个 flow tick 前同步本地角色、载具、跟随视图与活动视图。
+
+包含该节点的图在 tick 起点保存视图系统快照。后续执行或实体动作提交硬失败时，事件、tick、动作与视图一起恢复；预算超时仍保留已完成前缀。`reset` 重新计算图中是否有 ViewShake，运行时创建后编辑图再走相同回滚路径。core_app 在所有关卡销毁入口清理全部视图的 shaking，普通替换与 checkpoint load 不继承旧关卡震屏。
+
+`BREAKFG` 升到 v2：节点记录 104 字节，新增六个 IEEE-754 属性位于 76..99 字节，保留字位于 100..103 字节；v1 的 80 字节记录仍按原保留字 76..79 读取，新增属性默认为零。链接偏移按版本节点尺寸计算。正式 `level.fg` 已由 baker 重新生成 v2，独立反序列化用例继续覆盖 v1。
+
+测试先 RED 后 GREEN：runtime 18/18（参数映射、本地实体与错误 generation、输出入队失败和实体提交失败的完整视图回滚、运行时创建后加节点再 reset）；serial 8/8（v2 golden、往返与 v1 读取）；core_app 123/123（AreaEnter 前后真实相机轨迹、触发后衰减、save/load 清除旧 shake）；assets 24/24（正式资产与新 baker 逐字节一致）。角度映射、v2 randomness 读取和宿主视图变异均判红。普通及 ASan+UBSan focused 回归覆盖 flow/movie/core_app/editor。

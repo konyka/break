@@ -608,6 +608,7 @@ static void app_destroy_level(CoreApp *app, CoreLevel *level) {
         app->config.network_hooks->prediction_context_unbind(app->config.network_hooks->user,
                                                               generation);
     }
+    core_app_movie_reset_shaking(app->movie);
     core_app_level_destroy(level);
     app_event(app, BREAK_SYSTEM_EVENT_LEVEL_POST_UNLOAD, generation, 0u);
 }
@@ -937,7 +938,7 @@ static BreakRuntimeError stage_flow(CoreLevel *candidate, const char *root,
             return BREAK_RUNTIME_FAILED;
         }
     }
-    BreakFlowRuntimeConfig config = {64u, 64u, 256u};
+    BreakFlowRuntimeConfig config = {64u, 64u, 256u, NULL, {0}};
     candidate->flow = break_flow_runtime_create(candidate->flow_graph,
                                                 candidate->actor_runtime, &config);
     return candidate->flow ? BREAK_RUNTIME_OK : BREAK_RUNTIME_OOM;
@@ -3545,6 +3546,22 @@ static BreakRuntimeError app_trace_level_users(CoreApp *app, u32 tick) {
     return BREAK_RUNTIME_OK;
 }
 
+static BreakRuntimeError app_sync_view_shake(CoreApp *app) {
+    MovieViewShakeNodeHost host;
+    MovieViewSystem *views;
+    if (!app->movie) return BREAK_RUNTIME_OK;
+    views = core_app_movie_view_system(app->movie);
+    memset(&host, 0, sizeof(host));
+    host.has_client_actor = true;
+    host.in_vehicle = app->level->vehicle.occupied;
+    host.active_view = movie_view_system_active_view_id(views);
+    return break_flow_runtime_set_view_shake_host(app->level->flow, views, app->level->user,
+                                                  &host,
+                                                  core_app_movie_user_view_id(app->movie)) ==
+            BREAK_FLOW_OK
+        ? BREAK_RUNTIME_OK : BREAK_RUNTIME_FAILED;
+}
+
 static BreakRuntimeError app_tick_level(CoreApp *app, u32 tick,
                                         const CoreAppInputFrame *frame) {
     CoreLevel *level = app->level;
@@ -3554,6 +3571,8 @@ static BreakRuntimeError app_tick_level(CoreApp *app, u32 tick,
     level->triggers_disabled = (app_movie_flags(app) & MOVIE_SEQUENCE_NO_TRIGGERS) != 0;
     level->ai_ignores_user = (app_movie_flags(app) & MOVIE_SEQUENCE_NO_CONTROLLED_ACTOR) != 0;
     break_kernel_tick(level->actor_runtime, CORE_APP_FIXED_DT);
+    result = app_sync_view_shake(app);
+    if (result != BREAK_RUNTIME_OK) return result;
     BreakFlowError flow = break_flow_runtime_tick(level->flow);
     if (flow != BREAK_FLOW_OK) {
         result = app_trace(app,

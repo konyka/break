@@ -4,7 +4,7 @@
 #include <string.h>
 
 #define HEADER_SIZE 48u
-#define NODE_SIZE 80u
+#define NODE_SIZE 104u
 #define LINK_SIZE 24u
 
 static void put32(u8 *p, u32 v) {
@@ -12,6 +12,10 @@ static void put32(u8 *p, u32 v) {
     p[1] = (u8)(v >> 8);
     p[2] = (u8)(v >> 16);
     p[3] = (u8)(v >> 24);
+}
+
+static u32 get32(const u8 *p) {
+    return (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24);
 }
 
 static BreakFlowNodeDesc desc(BreakFlowNodeType type) {
@@ -135,8 +139,8 @@ TEST(serialized_bytes_match_the_cross_architecture_golden) {
     /* a filled buffer makes any byte the writer leaves untouched visible */
     memset(bytes, 0xA5, sizeof(bytes));
     usize len = fixture(&g, bytes);
-    ASSERT_EQ(len, (usize)336u);
-    ASSERT_EQ(fnv1a(bytes, len), UINT64_C(0x4424126ef826f964));
+    ASSERT_EQ(len, (usize)408u);
+    ASSERT_EQ(fnv1a(bytes, len), UINT64_C(0xd14246f1196a56fb));
     BreakFlowGraph *loaded = NULL;
     ASSERT_EQ(break_flow_deserialize(bytes, len, &loaded), BREAK_FLOW_OK);
     u8 again[512];
@@ -297,6 +301,49 @@ TEST(link_references_ports_and_cycles_are_rejected) {
     break_flow_graph_destroy(g);
 }
 
+TEST(camera_shake_node_roundtrips_v2_and_reads_v1) {
+    BreakFlowGraph *g = break_flow_graph_create(NULL);
+    BreakFlowNodeDesc d = desc(BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE);
+    d.d = 1.0f;
+    d.e = 2.0f;
+    d.f = 3.0f;
+    d.g = 4.0f;
+    d.h = 5.0f;
+    d.i = 6.0f;
+    u32 id = 0u;
+    u8 bytes[256];
+    usize len = 0u;
+    ASSERT_NOT_NULL(g);
+    ASSERT_EQ(break_flow_node_add(g, &d, &id), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_serialize(g, bytes, sizeof(bytes), &len), BREAK_FLOW_OK);
+    ASSERT_EQ(len, 48u + 104u);
+    ASSERT_EQ(get32(bytes + 8u), 2u);
+    BreakFlowGraph *loaded = NULL;
+    ASSERT_EQ(break_flow_deserialize(bytes, len, &loaded), BREAK_FLOW_OK);
+    BreakFlowNodeDesc out;
+    ASSERT_EQ(break_flow_node_get(loaded, id, &out), BREAK_FLOW_OK);
+    ASSERT_EQ(out.type, BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE);
+    ASSERT_FLOAT_EQ(out.d, 1.0f, 0.0);
+    ASSERT_FLOAT_EQ(out.e, 2.0f, 0.0);
+    ASSERT_FLOAT_EQ(out.f, 3.0f, 0.0);
+    ASSERT_FLOAT_EQ(out.g, 4.0f, 0.0);
+    ASSERT_FLOAT_EQ(out.h, 5.0f, 0.0);
+    ASSERT_FLOAT_EQ(out.i, 6.0f, 0.0);
+    break_flow_graph_destroy(loaded);
+    u8 legacy[48u + 80u];
+    memset(legacy, 0, sizeof(legacy));
+    memcpy(legacy, bytes, 48u + 76u);
+    put32(legacy + 8u, 1u);
+    put32(legacy + 16u, (u32)sizeof(legacy));
+    loaded = NULL;
+    ASSERT_EQ(break_flow_deserialize(legacy, sizeof(legacy), &loaded), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_node_get(loaded, id, &out), BREAK_FLOW_OK);
+    ASSERT_FLOAT_EQ(out.d, 0.0f, 0.0);
+    ASSERT_FLOAT_EQ(out.i, 0.0f, 0.0);
+    break_flow_graph_destroy(loaded);
+    break_flow_graph_destroy(g);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(serialized_bytes_match_the_cross_architecture_golden);
     RUN_TEST(round_trip_preserves_ids_ports_properties_and_next_ids);
@@ -305,4 +352,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(node_records_validate_identity_names_types_and_ranges);
     RUN_TEST(entity_handle_indices_are_range_validated);
     RUN_TEST(link_references_ports_and_cycles_are_rejected);
+    RUN_TEST(camera_shake_node_roundtrips_v2_and_reads_v1);
 TEST_MAIN_END()

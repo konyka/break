@@ -23,6 +23,11 @@ struct BreakFlowRuntime {
     u32 max_events;
     u32 max_actions;
     u32 node_budget;
+    MovieViewSystem *view_system;
+    MovieViewShakeNodeHost shake_host;
+    Entity local_player;
+    MovieViewSystem view_backup;
+    bool has_view_shake;
     BreakFlowEvent *events;
     BreakFlowEvent *backup;
     u32 event_count;
@@ -37,6 +42,16 @@ struct BreakFlowRuntime {
 static bool is_owner(const BreakFlowRuntime *runtime) {
     return runtime && platform_thread_id_equal(runtime->owner,
                                                platform_thread_current_id());
+}
+
+static bool graph_has_view_shake(const BreakFlowGraph *graph) {
+    for (u32 i = 1u; i <= graph->max_nodes; ++i) {
+        if (graph->nodes[i].used &&
+            graph->nodes[i].desc.type == BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static BreakFlowError consume(BreakFlowRuntime *runtime, u32 *used) {
@@ -204,6 +219,24 @@ static BreakFlowError execute_node(BreakFlowRuntime *runtime, u32 id, bool resum
         if (err != BREAK_FLOW_OK) return err;
         return fire(runtime, id, BREAK_FLOW_ACTION_EXEC_OUT, context);
     }
+    if (node->type == BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE) {
+        MovieViewShakeNodeInputs in;
+        MovieViewShakeNodeHost host = runtime->shake_host;
+        if (resume) return BREAK_FLOW_FAILED;
+        if (entity_valid(runtime->local_player)) {
+            host.entity_is_local_player = node->entity.index == runtime->local_player.index &&
+                node->entity.generation == runtime->local_player.generation;
+        }
+        movie_view_shake_node_defaults(&in, false);
+        in.angle = (MovieVec3){node->a, node->b, node->c};
+        in.shift = (MovieVec3){node->d, node->e, node->f};
+        in.duration = node->g;
+        in.frequency = node->h;
+        in.randomness = node->i;
+        (void)movie_view_shake_node_activate(runtime->view_system, &host, &in,
+                                             false, true, false, false);
+        return fire(runtime, id, BREAK_FLOW_ACTION_EXEC_OUT, context);
+    }
     if (node->type == BREAK_FLOW_NODE_ENTITY_ADD_ITEM) {
         if (resume) return BREAK_FLOW_FAILED;
         memset(runtime->eval_state, 0, (size_t)runtime->graph->max_nodes + 1u);
@@ -244,7 +277,7 @@ static BreakFlowError map_kernel_error(BreakKernelError error) {
 BreakFlowRuntime *break_flow_runtime_create(BreakFlowGraph *graph, BreakKernel *kernel,
                                             const BreakFlowRuntimeConfig *config) {
     if (!graph || !kernel || break_flow_graph_validate(graph) != BREAK_FLOW_OK) return NULL;
-    BreakFlowRuntimeConfig effective = {256u, 256u, 256u};
+    BreakFlowRuntimeConfig effective = {256u, 256u, 256u, NULL, {0}};
     if (config) effective = *config;
     if (effective.max_events == 0u) effective.max_events = 256u;
     if (effective.max_actions == 0u) effective.max_actions = 256u;
@@ -263,8 +296,11 @@ BreakFlowRuntime *break_flow_runtime_create(BreakFlowGraph *graph, BreakKernel *
     runtime->max_events = effective.max_events;
     runtime->max_actions = effective.max_actions;
     runtime->node_budget = effective.node_budget;
+    runtime->view_system = effective.view_system;
+    runtime->shake_host = effective.shake_host;
     runtime->next_sequence = 1u;
     runtime->graph_revision = break_flow_graph_revision(graph);
+    runtime->has_view_shake = graph_has_view_shake(graph);
     runtime->events = (BreakFlowEvent *)calloc(effective.max_events, sizeof(*runtime->events));
     runtime->backup = (BreakFlowEvent *)calloc(effective.max_events, sizeof(*runtime->backup));
     runtime->actions = (BreakKernelEntityAction *)calloc(effective.max_actions,
@@ -291,6 +327,19 @@ BreakFlowError break_flow_runtime_check_owner(const BreakFlowRuntime *runtime) {
     return is_owner(runtime) ? BREAK_FLOW_OK : BREAK_FLOW_REJECTED;
 }
 
+BreakFlowError break_flow_runtime_set_view_shake_host(
+    BreakFlowRuntime *runtime, MovieViewSystem *view_system, Entity local_player,
+    const MovieViewShakeNodeHost *host, u32 follow_view) {
+    BreakFlowError owner = break_flow_runtime_check_owner(runtime);
+    if (owner != BREAK_FLOW_OK) return owner;
+    if (!view_system || !host) return BREAK_FLOW_INVALID;
+    runtime->view_system = view_system;
+    runtime->local_player = local_player;
+    runtime->shake_host = *host;
+    runtime->shake_host.player_view = follow_view;
+    return BREAK_FLOW_OK;
+}
+
 BreakFlowError break_flow_runtime_reset(BreakFlowRuntime *runtime) {
     BreakFlowError owner = break_flow_runtime_check_owner(runtime);
     if (owner != BREAK_FLOW_OK) return owner;
@@ -301,6 +350,7 @@ BreakFlowError break_flow_runtime_reset(BreakFlowRuntime *runtime) {
     runtime->next_sequence = 1u;
     runtime->now_tick = 0u;
     runtime->graph_revision = break_flow_graph_revision(runtime->graph);
+    runtime->has_view_shake = graph_has_view_shake(runtime->graph);
     return BREAK_FLOW_OK;
 }
 
@@ -334,6 +384,9 @@ BreakFlowError break_flow_runtime_tick(BreakFlowRuntime *runtime) {
         return BREAK_FLOW_REJECTED;
     }
     if (runtime->now_tick == UINT64_MAX) return BREAK_FLOW_OVERLOAD;
+    if (runtime->view_system && runtime->has_view_shake) {
+        runtime->view_backup = *runtime->view_system;
+    }
     memcpy(runtime->backup, runtime->events,
            (size_t)runtime->event_count * sizeof(*runtime->events));
     u32 backup_count = runtime->event_count;
@@ -389,6 +442,9 @@ BreakFlowError break_flow_runtime_tick(BreakFlowRuntime *runtime) {
             runtime->next_sequence = backup_sequence;
             runtime->now_tick = backup_now;
             runtime->action_count = 0u;
+            if (runtime->view_system && runtime->has_view_shake) {
+                *runtime->view_system = runtime->view_backup;
+            }
             return err;
         }
     }
@@ -402,6 +458,9 @@ BreakFlowError break_flow_runtime_tick(BreakFlowRuntime *runtime) {
             runtime->next_sequence = backup_sequence;
             runtime->now_tick = backup_now;
             runtime->action_count = 0u;
+            if (runtime->view_system && runtime->has_view_shake) {
+                *runtime->view_system = runtime->view_backup;
+            }
             return committed;
         }
     }

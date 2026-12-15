@@ -4,7 +4,8 @@
 #include <string.h>
 
 #define FLOW_HEADER_SIZE 48u
-#define FLOW_NODE_SIZE 80u
+#define FLOW_NODE_SIZE 104u
+#define FLOW_NODE_SIZE_V1 80u
 #define FLOW_LINK_SIZE 24u
 
 static const u8 k_magic[8] = {'B', 'R', 'E', 'A', 'K', 'F', 'G', 0u};
@@ -86,6 +87,12 @@ BreakFlowError break_flow_serialize(const BreakFlowGraph *graph, void *out,
         put_float(record + 64u, d->a);
         put_float(record + 68u, d->b);
         put_float(record + 72u, d->c);
+        put_float(record + 76u, d->d);
+        put_float(record + 80u, d->e);
+        put_float(record + 84u, d->f);
+        put_float(record + 88u, d->g);
+        put_float(record + 92u, d->h);
+        put_float(record + 96u, d->i);
         pos += FLOW_NODE_SIZE;
     }
     for (u32 i = 1u; i <= graph->max_links; i++) {
@@ -110,8 +117,9 @@ BreakFlowError break_flow_deserialize(const void *input, usize length,
     *out_graph = NULL;
     if (!input || length < FLOW_HEADER_SIZE) return BREAK_FLOW_INVALID;
     const u8 *bytes = (const u8 *)input;
-    if (memcmp(bytes, k_magic, sizeof(k_magic)) != 0 ||
-        get32(bytes + 8u) != BREAK_FLOW_SERIAL_VERSION ||
+    const u32 version = get32(bytes + 8u);
+    const usize node_size = version == 1u ? FLOW_NODE_SIZE_V1 : FLOW_NODE_SIZE;
+    if (memcmp(bytes, k_magic, sizeof(k_magic)) != 0 || (version != 1u && version != 2u) ||
         get32(bytes + 12u) != FLOW_HEADER_SIZE ||
         get32(bytes + 16u) != length || get32(bytes + 44u) != 0u) {
         return BREAK_FLOW_INVALID;
@@ -129,7 +137,7 @@ BreakFlowError break_flow_deserialize(const void *input, usize length,
         next_link == 0u || next_link > max_links + 1u) {
         return BREAK_FLOW_INVALID;
     }
-    u64 expected = FLOW_HEADER_SIZE + (u64)node_count * FLOW_NODE_SIZE +
+    u64 expected = FLOW_HEADER_SIZE + (u64)node_count * node_size +
                    (u64)link_count * FLOW_LINK_SIZE;
     if (expected != length) return BREAK_FLOW_INVALID;
     BreakFlowConfig cfg = {max_nodes, max_links};
@@ -144,8 +152,8 @@ BreakFlowError break_flow_deserialize(const void *input, usize length,
         u32 type = get32(record + 4u);
         u32 name_len = get32(record + 8u);
         if (id <= last_id || id > max_nodes || type < BREAK_FLOW_NODE_EVENT ||
-            type > BREAK_FLOW_NODE_BRANCH || name_len == 0u ||
-            name_len >= BREAK_FLOW_NAME_CAP || get32(record + 76u) != 0u) {
+            type > BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE || name_len == 0u ||
+            name_len >= BREAK_FLOW_NAME_CAP || get32(record + node_size - 4u) != 0u) {
             valid = false;
             break;
         }
@@ -170,11 +178,19 @@ BreakFlowError break_flow_deserialize(const void *input, usize length,
         d.a = get_float(record + 64u);
         d.b = get_float(record + 68u);
         d.c = get_float(record + 72u);
+        if (version >= 2u) {
+            d.d = get_float(record + 76u);
+            d.e = get_float(record + 80u);
+            d.f = get_float(record + 84u);
+            d.g = get_float(record + 88u);
+            d.h = get_float(record + 92u);
+            d.i = get_float(record + 96u);
+        }
         graph->nodes[id].used = true;
         graph->nodes[id].desc = d;
         graph->node_count++;
         last_id = id;
-        pos += FLOW_NODE_SIZE;
+        pos += node_size;
     }
     last_id = 0u;
     for (u32 n = 0u; n < link_count && valid; n++) {

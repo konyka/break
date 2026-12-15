@@ -1,6 +1,7 @@
 #pragma once
 
 #include <kernel/break_kernel.h>
+#include <movie/movie_view_shake_node.h>
 
 #define BREAK_FLOW_HARD_MAX_NODES 256u
 #define BREAK_FLOW_HARD_MAX_LINKS 1024u
@@ -9,7 +10,7 @@
 #define BREAK_FLOW_HARD_MAX_BUDGET 4096u
 #define BREAK_FLOW_NAME_CAP 32u
 #define BREAK_FLOW_MAX_DELAY_TICKS 65535u
-#define BREAK_FLOW_SERIAL_VERSION 1u
+#define BREAK_FLOW_SERIAL_VERSION 2u
 
 typedef enum BreakFlowError {
     BREAK_FLOW_OK = 0,
@@ -36,7 +37,8 @@ typedef enum BreakFlowNodeType {
     BREAK_FLOW_NODE_ENTITY_ADD_ITEM,
     BREAK_FLOW_NODE_DELAY,
     BREAK_FLOW_NODE_SEQUENCE,
-    BREAK_FLOW_NODE_BRANCH
+    BREAK_FLOW_NODE_BRANCH,
+    BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE
 } BreakFlowNodeType;
 
 typedef enum BreakFlowPortKind {
@@ -74,6 +76,13 @@ typedef struct BreakFlowNodeDesc {
     f32 a;
     f32 b;
     f32 c;
+    /* Camera:ViewShake: angle xyz, shift xyz, duration, frequency, randomness. */
+    f32 d;
+    f32 e;
+    f32 f;
+    f32 g;
+    f32 h;
+    f32 i;
 } BreakFlowNodeDesc;
 
 typedef struct BreakFlowLinkDesc {
@@ -128,12 +137,19 @@ typedef struct BreakFlowRuntimeConfig {
     u32 max_events;
     u32 max_actions;
     u32 node_budget;
+    MovieViewSystem *view_system; /* borrowed; must outlive the runtime */
+    MovieViewShakeNodeHost shake_host;
 } BreakFlowRuntimeConfig;
 
 BreakFlowRuntime *break_flow_runtime_create(BreakFlowGraph *graph, BreakKernel *kernel,
                                             const BreakFlowRuntimeConfig *config);
 void break_flow_runtime_destroy(BreakFlowRuntime *runtime);
 BreakFlowError break_flow_runtime_check_owner(const BreakFlowRuntime *runtime);
+/* A valid local_player is compared with each node's entity; ENTITY_NULL keeps
+ * host->entity_is_local_player as supplied. follow_view replaces host->player_view. */
+BreakFlowError break_flow_runtime_set_view_shake_host(
+    BreakFlowRuntime *runtime, MovieViewSystem *view_system, Entity local_player,
+    const MovieViewShakeNodeHost *host, u32 follow_view);
 BreakFlowError break_flow_runtime_reset(BreakFlowRuntime *runtime);
 BreakFlowError break_flow_runtime_post(BreakFlowRuntime *runtime, u32 event_key,
                                        Entity entity, f32 value);

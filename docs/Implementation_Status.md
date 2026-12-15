@@ -17049,3 +17049,13 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **未完成**：本轮对 movie 轨道与 XML 解析、UI 字体链、core_app 过场集成的审查因额度中断，未得出结论，留待下一轮。
 
 本提交自身的远端工作流结果不在此预写。
+
+
+## Camera:ViewShake 的 break_flow 与 core_app 接入（2026-12-15）
+
+- **功能**：非 Ex `Camera:ViewShake` 已注册到 `break_flow`，参数映射复用参考节点逻辑；`BREAKFG` 升到 v2（104 字节节点），v1 仍可读取，正式 `level.fg` 已由 baker 更新。core_app 每 tick 同步 MovieViewSystem、本地 User、载具、跟随视图与活动视图。
+- **审查修正**：节点实体按 index 与 generation 判定本地控制对象；tick 硬失败恢复完整视图快照，reset 后新增节点走相同路径；所有关卡销毁入口清理 shaking，checkpoint load 不继承旧震屏。独立审查首轮指出的正式资产 v1/v2 不一致也已修复。
+- **验证**：`test_break_flow_runtime` 18/18、`test_break_flow_serial` 8/8、`test_core_app_runtime` 123/123、`test_core_app_assets` 24/24。普通全量构建与完整 CTest（677 项 0 失败，4 项按配置跳过）通过；普通与 ASan+UBSan 的 flow/movie/core_app/assets/editor/命名契约 focused 各 10/10。角度、序列化字段、宿主视图、本地实体、失败回滚和加载清理变异均判红后恢复。
+- **未运行**：真实 GPU 画面、Windows/macOS 实体机与远端 CI 不在本机验证结果内。
+
+本提交自身的远端工作流结果不在此预写。

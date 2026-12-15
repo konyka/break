@@ -133,6 +133,11 @@ BreakRuntimeError core_app_movie_stop(CoreAppMovie *movie);
 BreakRuntimeError core_app_movie_update(CoreAppMovie *movie, f32 dt,
                                         Vec3 out_positions[3], bool out_moved[3]);
 void core_app_movie_view(const CoreAppMovie *movie, CoreAppMovieView *out);
+/* The borrowed view system and the follow view used as the local actor's view. */
+MovieViewSystem *core_app_movie_view_system(CoreAppMovie *movie);
+u32 core_app_movie_user_view_id(const CoreAppMovie *movie);
+/* CView::ResetShaking on every view when a level or save is replaced. */
+void core_app_movie_reset_shaking(CoreAppMovie *movie);
 /* SetBlendParams, the PlaySequence flow node's BlendPosSpeed,
  * BlendRotSpeed and PerformBlendOut ports (0, 0, false until set). */
 void core_app_movie_set_blend_params(CoreAppMovie *movie, f32 pos_speed, f32 rot_speed,

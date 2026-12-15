@@ -659,6 +659,21 @@ void core_app_movie_view(const CoreAppMovie *movie, CoreAppMovieView *out) {
     }
 }
 
+MovieViewSystem *core_app_movie_view_system(CoreAppMovie *movie) {
+    return movie ? &movie->views : NULL;
+}
+
+u32 core_app_movie_user_view_id(const CoreAppMovie *movie) {
+    return movie ? movie->follow_view : MOVIE_VIEW_INVALID;
+}
+
+void core_app_movie_reset_shaking(CoreAppMovie *movie) {
+    if (!movie) return;
+    for (u32 i = 0u; i < movie->views.view_count; ++i) {
+        movie_view_reset_shaking(&movie->views, movie->views.views[i].id);
+    }
+}
+
 void core_app_movie_stats(const CoreAppMovie *movie, CoreAppMovieStats *out) {
     if (!out) return;
     memset(out, 0, sizeof(*out));

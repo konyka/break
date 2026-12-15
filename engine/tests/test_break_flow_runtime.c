@@ -246,7 +246,7 @@ TEST(delay_waits_two_ticks_and_event_queue_is_bounded) {
                      delay, BREAK_FLOW_EXEC_IN));
     ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_EXEC, delay, BREAK_FLOW_DELAY_EXEC_OUT,
                      set, BREAK_FLOW_EXEC_IN));
-    BreakFlowRuntimeConfig cfg = {1u, 4u, 32u};
+    BreakFlowRuntimeConfig cfg = {1u, 4u, 32u, NULL, {0}};
     BreakFlowRuntime *runtime = break_flow_runtime_create(f.graph, f.kernel, &cfg);
     ASSERT_NOT_NULL(runtime);
     ASSERT_EQ(break_flow_runtime_post(runtime, 5u, f.actor, 0.0f), BREAK_FLOW_OK);
@@ -269,7 +269,7 @@ TEST(node_budget_resumes_across_frames_without_partial_node_actions) {
     Fixture f;
     ASSERT_TRUE(fixture_make(&f));
     ASSERT_TRUE(build_math_action_graph(&f));
-    BreakFlowRuntimeConfig cfg = {16u, 8u, 2u};
+    BreakFlowRuntimeConfig cfg = {16u, 8u, 2u, NULL, {0}};
     BreakFlowRuntime *runtime = break_flow_runtime_create(f.graph, f.kernel, &cfg);
     ASSERT_NOT_NULL(runtime);
     ASSERT_EQ(break_flow_runtime_post(runtime, 5u, f.actor, 1.0f), BREAK_FLOW_OK);
@@ -319,7 +319,7 @@ TEST(node_costlier_than_the_whole_budget_is_dropped_and_does_not_block_the_queue
     ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_VALUE, math[2], BREAK_FLOW_MATH_VALUE_OUT,
                      heavy_set, BREAK_FLOW_ACTION_INPUT_X));
     /* heavy_set costs 1 + 3 math nodes = 4 > budget 3, even from a fresh tick */
-    BreakFlowRuntimeConfig cfg = {16u, 8u, 3u};
+    BreakFlowRuntimeConfig cfg = {16u, 8u, 3u, NULL, {0}};
     BreakFlowRuntime *runtime = break_flow_runtime_create(f.graph, f.kernel, &cfg);
     ASSERT_NOT_NULL(runtime);
     ASSERT_EQ(break_flow_runtime_post(runtime, 5u, f.actor, 0.0f), BREAK_FLOW_OK);
@@ -569,6 +569,194 @@ TEST(non_owner_thread_cannot_mutate_runtime) {
     fixture_destroy(&f);
 }
 
+TEST(camera_view_shake_node_drives_movie_view) {
+    Fixture f;
+    MovieViewSystem views;
+    BreakFlowRuntimeConfig config;
+    ASSERT_TRUE(fixture_make(&f));
+    u32 event = add(&f, node(BREAK_FLOW_NODE_EVENT));
+    BreakFlowNodeDesc shake = node(BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE);
+    shake.entity = f.actor;
+    shake.a = 0.5f;
+    shake.b = 0.25f;
+    shake.c = 0.0f;
+    shake.d = 0.01f;
+    shake.e = 0.02f;
+    shake.f = 0.03f;
+    shake.g = 2.0f;
+    shake.h = 10.0f;
+    shake.i = 0.5f;
+    u32 camera = add(&f, shake);
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_EXEC, event, BREAK_FLOW_EVENT_EXEC_OUT,
+                     camera, BREAK_FLOW_EXEC_IN));
+    movie_view_system_init(&views);
+    const u32 view = movie_view_system_create_view(&views, 1u);
+    movie_view_system_set_active_view(&views, view);
+    memset(&config, 0, sizeof(config));
+    config.view_system = &views;
+    config.shake_host.entity_is_local_player = true;
+    config.shake_host.has_client_actor = true;
+    config.shake_host.player_view = view;
+    config.shake_host.active_view = view;
+    BreakFlowRuntime *runtime = break_flow_runtime_create(f.graph, f.kernel, &config);
+    ASSERT_NOT_NULL(runtime);
+    ASSERT_EQ(break_flow_runtime_post(runtime, 5u, f.actor, 0.0f), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    MovieView *active_view = movie_view_system_view(&views, view);
+    ASSERT_NOT_NULL(active_view);
+    ASSERT_EQ(active_view->shake_count, 1u);
+    const MovieViewShake *s = &active_view->shakes[0];
+    ASSERT_FLOAT_EQ(s->amount.x, 0.5f * 3.14159265358979323846f / 180.0f, 1e-6);
+    ASSERT_FLOAT_EQ(s->amount_vector.x, 0.01f, 0.0);
+    ASSERT_FLOAT_EQ(s->frequency, 0.1f, 1e-6);
+    ASSERT_FLOAT_EQ(s->randomness, 0.5f, 0.0);
+    ASSERT_FLOAT_EQ(s->fade_out, 2.0f, 0.0);
+    ASSERT_EQ(s->id, MOVIE_VIEW_SHAKE_NODE_ID);
+    ASSERT_TRUE(s->do_flip);
+    break_flow_runtime_destroy(runtime);
+    fixture_destroy(&f);
+}
+
+static BreakFlowNodeDesc view_shake_desc(Entity entity, f32 angle) {
+    BreakFlowNodeDesc d = node(BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE);
+    d.entity = entity;
+    d.a = angle;
+    d.g = 1.0f;
+    d.h = 10.0f;
+    return d;
+}
+
+static BreakFlowRuntimeConfig view_shake_config(MovieViewSystem *views, u32 view) {
+    BreakFlowRuntimeConfig config;
+    memset(&config, 0, sizeof(config));
+    config.view_system = views;
+    config.shake_host.has_client_actor = true;
+    config.shake_host.player_view = view;
+    config.shake_host.active_view = view;
+    return config;
+}
+
+TEST(view_shake_requires_the_node_entity_to_be_the_local_player) {
+    Fixture f;
+    MovieViewSystem views;
+    ASSERT_TRUE(fixture_make(&f));
+    u32 event = add(&f, node(BREAK_FLOW_NODE_EVENT));
+    u32 valid = add(&f, view_shake_desc(f.actor, 0.5f));
+    Entity wrong_generation = f.actor;
+    wrong_generation.generation++;
+    u32 stale = add(&f, view_shake_desc(wrong_generation, 1.0f));
+    Entity wrong_entity = f.actor;
+    wrong_entity.index++;
+    u32 other = add(&f, view_shake_desc(wrong_entity, 1.5f));
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_EXEC, event, BREAK_FLOW_EVENT_EXEC_OUT,
+                     valid, BREAK_FLOW_EXEC_IN));
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_EXEC, valid, BREAK_FLOW_ACTION_EXEC_OUT,
+                     stale, BREAK_FLOW_EXEC_IN));
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_EXEC, stale, BREAK_FLOW_ACTION_EXEC_OUT,
+                     other, BREAK_FLOW_EXEC_IN));
+    movie_view_system_init(&views);
+    u32 view = movie_view_system_create_view(&views, 1u);
+    movie_view_system_set_active_view(&views, view);
+    BreakFlowRuntimeConfig config = view_shake_config(&views, view);
+    BreakFlowRuntime *runtime = break_flow_runtime_create(f.graph, f.kernel, &config);
+    ASSERT_NOT_NULL(runtime);
+    ASSERT_EQ(break_flow_runtime_set_view_shake_host(runtime, &views, f.actor,
+                                                     &config.shake_host, view), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_post(runtime, 5u, f.actor, 0.0f), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    MovieView *active = movie_view_system_view(&views, view);
+    ASSERT_NOT_NULL(active);
+    ASSERT_EQ(active->shake_count, 1u);
+    ASSERT_FLOAT_EQ(active->shakes[0].amount.x,
+                    0.5f * 3.14159265358979323846f / 180.0f, 1e-6);
+    break_flow_runtime_destroy(runtime);
+    fixture_destroy(&f);
+}
+
+static void check_view_shake_rollback(bool action_failure) {
+    Fixture f;
+    MovieViewSystem views;
+    ASSERT_TRUE(fixture_make(&f));
+    u32 event = add(&f, node(BREAK_FLOW_NODE_EVENT));
+    u32 shake = add(&f, view_shake_desc(f.actor, 0.5f));
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_EXEC, event, BREAK_FLOW_EVENT_EXEC_OUT,
+                     shake, BREAK_FLOW_EXEC_IN));
+    if (action_failure) {
+        BreakFlowNodeDesc d = node(BREAK_FLOW_NODE_ENTITY_ADD_ITEM);
+        d.entity = f.actor;
+        d.item_id = 3u;
+        d.a = 11.0f;
+        u32 add_item = add(&f, d);
+        ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_EXEC, shake, BREAK_FLOW_ACTION_EXEC_OUT,
+                         add_item, BREAK_FLOW_EXEC_IN));
+    } else {
+        u32 sequence = add(&f, node(BREAK_FLOW_NODE_SEQUENCE));
+        u32 first = add(&f, node(BREAK_FLOW_NODE_DELAY));
+        u32 second = add(&f, node(BREAK_FLOW_NODE_DELAY));
+        ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_EXEC, shake, BREAK_FLOW_ACTION_EXEC_OUT,
+                         sequence, BREAK_FLOW_EXEC_IN));
+        ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_EXEC, sequence, BREAK_FLOW_SEQUENCE_OUT_0,
+                         first, BREAK_FLOW_EXEC_IN));
+        ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_EXEC, sequence, BREAK_FLOW_SEQUENCE_OUT_1,
+                         second, BREAK_FLOW_EXEC_IN));
+    }
+    movie_view_system_init(&views);
+    u32 view = movie_view_system_create_view(&views, 1u);
+    movie_view_system_set_active_view(&views, view);
+    BreakFlowRuntimeConfig config = view_shake_config(&views, view);
+    if (!action_failure) config.max_events = 1u;
+    BreakFlowRuntime *runtime = break_flow_runtime_create(f.graph, f.kernel, &config);
+    ASSERT_NOT_NULL(runtime);
+    ASSERT_EQ(break_flow_runtime_set_view_shake_host(runtime, &views, f.actor,
+                                                     &config.shake_host, view), BREAK_FLOW_OK);
+    MovieViewSystem before = views;
+    ASSERT_EQ(break_flow_runtime_post(runtime, 5u, f.actor, 0.0f), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OVERLOAD);
+    ASSERT_TRUE(memcmp(&before, &views, sizeof(before)) == 0);
+    break_flow_runtime_destroy(runtime);
+    fixture_destroy(&f);
+}
+
+TEST(view_shake_is_rolled_back_when_the_entity_action_commit_fails) {
+    check_view_shake_rollback(true);
+}
+
+TEST(view_shake_is_rolled_back_when_a_later_output_cannot_be_queued) {
+    check_view_shake_rollback(false);
+}
+
+TEST(view_shake_added_before_reset_uses_the_same_rollback) {
+    Fixture f;
+    MovieViewSystem views;
+    ASSERT_TRUE(fixture_make(&f));
+    u32 event = add(&f, node(BREAK_FLOW_NODE_EVENT));
+    BreakFlowNodeDesc action = node(BREAK_FLOW_NODE_ENTITY_ADD_ITEM);
+    action.entity = f.actor;
+    action.item_id = 3u;
+    action.a = 11.0f;
+    u32 add_item = add(&f, action);
+    movie_view_system_init(&views);
+    u32 view = movie_view_system_create_view(&views, 1u);
+    movie_view_system_set_active_view(&views, view);
+    BreakFlowRuntimeConfig config = view_shake_config(&views, view);
+    BreakFlowRuntime *runtime = break_flow_runtime_create(f.graph, f.kernel, &config);
+    ASSERT_NOT_NULL(runtime);
+    u32 shake = add(&f, view_shake_desc(f.actor, 0.5f));
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_EXEC, event, BREAK_FLOW_EVENT_EXEC_OUT,
+                     shake, BREAK_FLOW_EXEC_IN));
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_EXEC, shake, BREAK_FLOW_ACTION_EXEC_OUT,
+                     add_item, BREAK_FLOW_EXEC_IN));
+    ASSERT_EQ(break_flow_runtime_reset(runtime), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_set_view_shake_host(runtime, &views, f.actor,
+                                                     &config.shake_host, view), BREAK_FLOW_OK);
+    MovieViewSystem before = views;
+    ASSERT_EQ(break_flow_runtime_post(runtime, 5u, f.actor, 0.0f), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OVERLOAD);
+    ASSERT_TRUE(memcmp(&before, &views, sizeof(before)) == 0);
+    break_flow_runtime_destroy(runtime);
+    fixture_destroy(&f);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(event_math_and_sequence_drive_real_entity_actions);
     RUN_TEST(all_arithmetic_nodes_produce_hand_computed_results);
@@ -583,4 +771,9 @@ TEST_MAIN_BEGIN()
     RUN_TEST(failed_sequence_restores_sequence_and_retry_has_no_duplicates_or_loss);
     RUN_TEST(invalid_event_value_source_rolls_back_entire_tick);
     RUN_TEST(non_owner_thread_cannot_mutate_runtime);
+    RUN_TEST(camera_view_shake_node_drives_movie_view);
+    RUN_TEST(view_shake_requires_the_node_entity_to_be_the_local_player);
+    RUN_TEST(view_shake_is_rolled_back_when_the_entity_action_commit_fails);
+    RUN_TEST(view_shake_is_rolled_back_when_a_later_output_cannot_be_queued);
+    RUN_TEST(view_shake_added_before_reset_uses_the_same_rollback);
 TEST_MAIN_END()

@@ -6,7 +6,7 @@
 #include <string.h>
 
 static bool valid_type(BreakFlowNodeType type) {
-    return type >= BREAK_FLOW_NODE_EVENT && type <= BREAK_FLOW_NODE_BRANCH;
+    return type >= BREAK_FLOW_NODE_EVENT && type <= BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE;
 }
 
 static bool math_type(BreakFlowNodeType type) {
@@ -16,7 +16,7 @@ static bool math_type(BreakFlowNodeType type) {
 static const char *type_name(BreakFlowNodeType type) {
     static const char *const names[] = {
         "event", "add", "subtract", "multiply", "divide", "less", "equal",
-        "greater", "set_position", "add_item", "delay", "sequence", "branch"
+        "greater", "set_position", "add_item", "delay", "sequence", "branch", "view_shake"
     };
     return valid_type(type) ? names[(u32)type - 1u] : "invalid";
 }
@@ -26,6 +26,8 @@ static BreakFlowError normalize_node(const BreakFlowGraph *graph, u32 id,
                                      BreakFlowNodeDesc *out) {
     if (!input || !out || !valid_type(input->type) ||
         !isfinite(input->a) || !isfinite(input->b) || !isfinite(input->c) ||
+        !isfinite(input->d) || !isfinite(input->e) || !isfinite(input->f) ||
+        !isfinite(input->g) || !isfinite(input->h) || !isfinite(input->i) ||
         input->delay_ticks > BREAK_FLOW_MAX_DELAY_TICKS) {
         return BREAK_FLOW_INVALID;
     }
@@ -100,7 +102,8 @@ bool break_flow_port_schema(BreakFlowNodeType type, u32 port,
         return false;
     }
     if (type == BREAK_FLOW_NODE_ENTITY_SET_POSITION ||
-        type == BREAK_FLOW_NODE_ENTITY_ADD_ITEM) {
+        type == BREAK_FLOW_NODE_ENTITY_ADD_ITEM ||
+        type == BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE) {
         if (port == BREAK_FLOW_EXEC_IN) {
             *output = false; *kind = BREAK_FLOW_PORT_EXEC; return true;
         }

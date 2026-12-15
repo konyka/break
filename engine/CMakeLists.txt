@@ -931,7 +931,10 @@ endif()
 add_library(break_flow STATIC
     src/kernel/break_flow_graph.c
     src/kernel/break_flow_serial.c
-    src/kernel/break_flow_runtime.c)
+    src/kernel/break_flow_runtime.c
+    src/movie/movie_noise.c
+    src/movie/movie_view.c
+    src/movie/movie_view_shake_node.c)
 set_property(TARGET break_flow PROPERTY C_STANDARD 11)
 target_include_directories(break_flow PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(break_flow PUBLIC break_kernel)
