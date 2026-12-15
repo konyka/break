@@ -43,6 +43,9 @@ typedef struct MovieSceneNodeHooks {
     bool (*sequence_is_playing)(void *user, const char *name);
     void (*play_sequence)(void *user, const char *name, f32 start_time, f32 end_time);
     void (*stop_sequence)(void *user, const char *name);
+    /* IMusicSystem::EnableEventProcessing and SetMood. */
+    void (*music_enable_events)(void *user, bool enable);
+    void (*music_set_mood)(void *user, const char *mood);
 } MovieSceneNodeHooks;
 
 typedef struct MovieSceneNode {
@@ -51,7 +54,8 @@ typedef struct MovieSceneNode {
     MovieTrack console; /* MOVIE_KEY_CONSOLE */
     MovieTrack go_to;   /* MOVIE_KEY_DISCRETE_FLOAT */
     MovieTrack sequence; /* MOVIE_KEY_SEQUENCE */
-    bool has_camera, has_events, has_console, has_go_to, has_sequence;
+    MovieTrack music;    /* MOVIE_KEY_MUSIC */
+    bool has_camera, has_events, has_console, has_go_to, has_sequence, has_music;
     MovieSceneNodeHooks hooks;
     MovieCameraParams *camera_params; /* the movie system's, shared */
     i32 last_camera_key;
@@ -59,6 +63,8 @@ typedef struct MovieSceneNode {
     i32 last_console_key;
     i32 last_go_to_key;
     i32 last_sequence_key;
+    i32 last_music_key;
+    bool music_mood_set;
     u32 current_camera_entity;
     f32 time;
 } MovieSceneNode;
@@ -70,14 +76,16 @@ void movie_scene_node_init(MovieSceneNode *node, const MovieSceneNodeHooks *hook
  * range's, max(0, end - start), when it overrides the times). */
 void movie_scene_node_activate(MovieSceneNode *node);
 /* CAnimSceneNode::Reset for these tracks: clears the movie camera when it is
- * still this node's camera, stops the last Sequence key's sequence and
- * resets the last keys. */
+ * still this node's camera, stops the last Sequence key's sequence, restores
+ * music event processing after a SetMood and resets the last keys. */
 void movie_scene_node_reset(MovieSceneNode *node);
 /* CAnimSceneNode::Animate: nothing while resetting. The camera follows the
  * override camera when one names an entity (applied when it is not already
  * the movie camera), else the select track's active key when it changed.
  * Events and console commands fire when their active key changes to a key;
- * a console key on a single frame fires only exactly on its time. Goto jumps
+ * a console key on a single frame fires only exactly on its time. Music
+ * SetMood keys follow the same single-frame rule and disable event
+ * processing; VolumeRamp has no animate action. Goto jumps
  * when its active key changes to one with a value >= 0, except on a single
  * frame. The Sequence track applies its active key when the key changed or
  * its sequence is not playing (ApplySequenceKey, on single frames too): the

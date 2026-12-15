@@ -129,7 +129,7 @@ Break 的做法：新模块 `engine/src/movie/movie_spline.{h,c}`，C11、固定
 - 事件轨道：活动键变为新键时发 `Event_<名字>` 全局事件。控制台轨道：同样的条件，单帧时只在时间正好等于键时间时执行。Goto 轨道：活动键变为新键、值 ≥ 0 且不是单帧时跳转本序列的播放时间。
 - `Reset`：电影相机仍是本节点设置的那个时清掉（实体 0、FOV 0、刚切换）；各“上次键”回到 −1。
 
-相机节点自身（`CAnimCameraNode` 的 FOV、近裁剪面、景深、抖动轨道）、声音、音乐、子序列、截帧与时间缩放轨道不在本步；FOV 通过回调由调用方提供。
+相机节点自身（`CAnimCameraNode` 的 FOV、近裁剪面、景深、抖动轨道）、声音、子序列、截帧与时间缩放轨道不在本步；FOV 通过回调由调用方提供。音乐轨道已在第四十三步交付（见第 44 节）。
 
 测试 `test_movie_scene_node` 4/4：相机切换（90° 转 π/2、无相机节点 FOV 为 0、键不变不再应用、回到首键前得到空相机）与 Reset 只清自己的相机；覆盖相机优先、已是当前相机不重复、不存在时回落到轨道；事件前缀、控制台单帧规则、复位帧不动作、Reset 后重新触发；Goto 单帧不跳、负值不跳、新键才跳。变异 10 项全部判红（“复位帧也动作”一项首次写法编译失败，重做后判红）。ASan+UBSan 4/4。
 
@@ -501,5 +501,13 @@ Break：新增 `movie_entity_node_still_update`、`movie_sequence_still_update` 
 Break：`MoviePlaybackHooks` 新增可选 `procedural_get/set`，`MoviePlayback.procedural_animation` 保存读取值；Play 在有效输入和重复检查后写 0，再做过场过滤，InternalStop 无论是否找到都写 1，NO_ABORT 仍提前返回。core_app 在 `core_app_movie_set_cvar_hooks` 保存宿主 CVar 接口并接到 playback，未提供注册表时不写。
 
 测试：`test_movie_playback` 12/12（先因钩子与状态字段不存在编译失败）：普通播放写 0、重复不写、停止写 1、过滤拒绝也写 0、未知停止写 1、NO_ABORT 不恢复。`test_core_app_runtime` 121/121：真实注册表初值 7 在自动播放时写 0、自动停止写 1，两个 `movie_cvar` trace 各一次。变异 9 项全部判红（不读/不写、允许重复写、只在找到停止对象时恢复、允许 NO_ABORT 中止、core_app 不接读写）。完整 core_app 标签无失败（3 个既有 nm 用例跳过），movie 标签 16 项通过，ASan+UBSan 下 playback、runtime 与 core_app movie 同数通过。
+
+## 44. 第四十三步：导演节点的 Music 轨道（2026-12-15 交付）
+
+参考 `CAnimSceneNode::Animate` 与 `ApplyMusicKey`（`SceneNode.cpp:311-321,676`）：活动音乐键变为有效键时执行（单帧只接受时间恰好相等的键，但无论是否执行都更新 `m_lastMusicKey`）。`eMusicKeyType_SetMood`（0）先 `EnableEventProcessing(false)` 再 `SetMood`，并记下 `m_bMusicMoodSet`；`eMusicKeyType_VolumeRamp`（1）在 Animate 中不做任何事。Reset 只在设置过 mood 后 `EnableEventProcessing(true)` 并清除标志，同时把最后音乐键设回 -1。`CMusicTrack::SerializeKey` 读 `type`（缺省 0）、`mood`、`volramp_time`（缺省 0）；只有 VolumeRamp 的 `volramp_time` 作为 `GetKeyInfo` 时长参与 LOOP/CYCLE。
+
+Break：新增 `MOVIE_KEY_MUSIC` 与 `MovieSceneNode.music/has_music/last_music_key/music_mood_set`，钩子 `music_enable_events` 和 `music_set_mood`；XML 为导演节点 `ParamId 18 Type 14`，`ComputeTimeRange` 计入键。core_app 没有音乐系统，只在 `CoreAppMovieStats` 保留 `music_event_processing`（初始 true）和 `last_music_mood`，不宣称有声音输出。
+
+测试：`test_movie_scene_node` 9/9（先因字段不存在编译失败）：SetMood、相同键不重复、VolumeRamp 无动作、Reset 恢复且未设置 mood 时不恢复、单帧不匹配也更新最后键、循环时长。`test_movie_xml` 23/23（属性、缺省、时间范围、错误类型）；`test_core_app_movie` 30/30（状态关闭/mood/停止恢复）。core_app 用例还抓到场景钩子误把 `NodeContext*` 当 `CoreAppMovie*` 的接线错误，已修正。变异 14 项全部判红。movie 标签 16 项、命名契约与 core_app 运行时回归通过，ASan+UBSan 下三个测试同数通过。
 
 每一步交付时在本文档追加实际的测试与变异结果。

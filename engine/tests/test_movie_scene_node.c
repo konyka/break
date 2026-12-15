@@ -406,6 +406,58 @@ TEST(activate_sets_the_sequence_key_durations) {
     ASSERT_STR_EQ(h.log, "");
 }
 
+static void music_events(void *u, bool enable) {
+    rec((Host *)u, enable ? "enable;" : "disable;");
+}
+static void music_mood(void *u, const char *mood) {
+    rec((Host *)u, "mood ");
+    rec((Host *)u, mood);
+    rec((Host *)u, ";");
+}
+
+/* SetMood disables event processing and sets the mood on a new active key;
+ * Reset re-enables only after a SetMood. VolumeRamp has no animate action,
+ * but volramp_time is the key's duration for LOOP. */
+TEST(music_keys_set_mood_reset_and_loop_duration) {
+    static MovieSceneNode node;
+    Host h;
+    MovieCameraParams cam;
+    MovieKey key;
+    node_start(&node, &h, &cam);
+    node.hooks.music_enable_events = music_events;
+    node.hooks.music_set_mood = music_mood;
+    node.has_music = true;
+    movie_scene_node_reset(&node);
+    ASSERT_STR_EQ(h.log, "");
+    memset(&key, 0, sizeof(key));
+    key.time = 0.0f;
+    key.u.music.type = 0;
+    snprintf(key.u.music.mood, sizeof(key.u.music.mood), "calm");
+    ASSERT_EQ(movie_track_add_key(&node.music, &key), 0);
+    key.time = 1.0f;
+    key.u.music.type = 1;
+    key.u.music.time = 2.0f;
+    ASSERT_EQ(movie_track_add_key(&node.music, &key), 1);
+    movie_scene_node_animate(&node, 0.0f, false, false);
+    ASSERT_STR_EQ(h.log, "disable;mood calm;");
+    movie_scene_node_animate(&node, 0.5f, true, false);
+    ASSERT_STR_EQ(h.log, "disable;mood calm;");
+    movie_scene_node_animate(&node, 1.0f, false, false);
+    ASSERT_STR_EQ(h.log, "disable;mood calm;");
+    movie_scene_node_reset(&node);
+    ASSERT_STR_EQ(h.log, "disable;mood calm;enable;");
+    ASSERT_FALSE(node.music_mood_set);
+    movie_scene_node_animate(&node, 0.5f, true, false);
+    ASSERT_STR_EQ(h.log, "disable;mood calm;enable;");
+    movie_scene_node_animate(&node, 0.0f, true, false);
+    /* the mismatched single frame already made key 0 the last key, so the
+     * exact frame does not apply it again (the reference updates last too) */
+    ASSERT_STR_EQ(h.log, "disable;mood calm;enable;");
+    movie_track_set_flags(&node.music, MOVIE_TRACK_LOOP);
+    ASSERT_EQ(movie_track_active_key(&node.music, 2.5f, &key), 1);
+    ASSERT_EQ(movie_track_active_key(&node.music, 3.5f, &key), 0);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(camera_track_switches_the_movie_camera);
     RUN_TEST(override_camera_wins_over_the_track);
@@ -415,4 +467,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(sequence_keys_override_times_and_do_not_stop);
     RUN_TEST(sequence_track_empty_key_and_loop_length);
     RUN_TEST(activate_sets_the_sequence_key_durations);
+    RUN_TEST(music_keys_set_mood_reset_and_loop_duration);
 TEST_MAIN_END()

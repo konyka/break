@@ -254,6 +254,7 @@ void movie_sequence_compute_time_range(MovieSequence *sequence) {
             if (scene->has_events) widen_track(&scene->events, &start, &end);
             if (scene->has_console) widen_track(&scene->console, &start, &end);
             if (scene->has_go_to) widen_track(&scene->go_to, &start, &end);
+            if (scene->has_music) widen_track(&scene->music, &start, &end);
             continue;
         }
         if (sequence->nodes[i].kind == MOVIE_NODE_CAMERA) {

@@ -342,6 +342,15 @@ static void movie_track_event(void *user, u32 sequence, const char *event, const
              "%s", value ? value : "");
 }
 
+static void movie_music_enable_events(void *user, bool enable) {
+    ((NodeContext *)user)->movie->stats.music_event_processing = enable;
+}
+
+static void movie_music_set_mood(void *user, const char *mood) {
+    CoreAppMovie *movie = ((NodeContext *)user)->movie;
+    snprintf(movie->stats.last_music_mood, sizeof(movie->stats.last_music_mood), "%s", mood);
+}
+
 static bool movie_procedural_get(void *user, i32 *out_value) {
     CoreAppMovie *movie = (CoreAppMovie *)user;
     f32 value;
@@ -411,6 +420,8 @@ static void wire_nodes(CoreAppMovie *movie) {
                 h->sequence_is_playing = scene_sequence_is_playing;
                 h->play_sequence = scene_play_sequence;
                 h->stop_sequence = scene_stop_sequence;
+                h->music_enable_events = movie_music_enable_events;
+                h->music_set_mood = movie_music_set_mood;
             }
         }
     }
@@ -448,6 +459,7 @@ BreakRuntimeError core_app_movie_create(const void *bytes, usize size, CoreAppMo
         free(movie);
         return BREAK_RUNTIME_INVALID;
     }
+    movie->stats.music_event_processing = true;
     movie_noise_init(&movie->noise, 5489u);
     wire_nodes(movie);
     memset(&play_hooks, 0, sizeof(play_hooks));

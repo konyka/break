@@ -1008,6 +1008,29 @@ TEST(script_var_nodes_reach_their_host_hooks) {
     core_app_movie_destroy(movie);
 }
 
+/* core_app has no music system: the music key's mood and event-processing
+ * state are retained exactly, and stopping the sequence re-enables events. */
+TEST(music_keys_update_core_app_music_state) {
+    static const char text[] =
+        "<Sequence EndTime=\"1\"><Nodes><Node Id=\"1\" Type=\"2\" Name=\"Director\">"
+        "<Track ParamId=\"18\" Type=\"14\"><Key time=\"0\" mood=\"calm\"/></Track>"
+        "</Node></Nodes></Sequence>";
+    CoreAppMovie *movie = load(text);
+    CoreAppMovieStats stats;
+    Vec3 pos[3];
+    bool moved[3];
+    ASSERT_NOT_NULL(movie);
+    ASSERT_EQ(core_app_movie_play(movie), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_movie_update(movie, 0.25f, pos, moved), BREAK_RUNTIME_OK);
+    core_app_movie_stats(movie, &stats);
+    ASSERT_FALSE(stats.music_event_processing);
+    ASSERT_STR_EQ(stats.last_music_mood, "calm");
+    ASSERT_EQ(core_app_movie_stop(movie), BREAK_RUNTIME_OK);
+    core_app_movie_stats(movie, &stats);
+    ASSERT_TRUE(stats.music_event_processing);
+    core_app_movie_destroy(movie);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(the_movie_drives_the_named_actors_and_its_camera);
     RUN_TEST(the_camera_is_dropped_when_the_sequence_ends);
@@ -1038,4 +1061,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(a_facial_sequence_track_plays_without_a_facial_instance);
     RUN_TEST(the_character_track_reaches_core_app);
     RUN_TEST(script_var_nodes_reach_their_host_hooks);
+    RUN_TEST(music_keys_update_core_app_music_state);
 TEST_MAIN_END()

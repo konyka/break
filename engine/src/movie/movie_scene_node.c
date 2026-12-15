@@ -13,6 +13,7 @@ void movie_scene_node_init(MovieSceneNode *node, const MovieSceneNodeHooks *hook
     movie_track_init(&node->console, MOVIE_KEY_CONSOLE);
     movie_track_init(&node->go_to, MOVIE_KEY_DISCRETE_FLOAT);
     movie_track_init(&node->sequence, MOVIE_KEY_SEQUENCE);
+    movie_track_init(&node->music, MOVIE_KEY_MUSIC);
     if (hooks) node->hooks = *hooks;
     node->camera_params = camera_params;
     node->last_camera_key = -1;
@@ -20,6 +21,7 @@ void movie_scene_node_init(MovieSceneNode *node, const MovieSceneNodeHooks *hook
     node->last_console_key = -1;
     node->last_go_to_key = -1;
     node->last_sequence_key = -1;
+    node->last_music_key = -1;
 }
 
 void movie_scene_node_reset(MovieSceneNode *node) {
@@ -34,11 +36,16 @@ void movie_scene_node_reset(MovieSceneNode *node) {
         const MovieKey *last = movie_track_key(&node->sequence, (u32)node->last_sequence_key);
         if (last) node->hooks.stop_sequence(node->hooks.user, last->u.sequence.selection);
     }
+    if (node->music_mood_set) {
+        if (node->hooks.music_enable_events) node->hooks.music_enable_events(node->hooks.user, true);
+        node->music_mood_set = false;
+    }
     node->last_camera_key = -1;
     node->last_event_key = -1;
     node->last_console_key = -1;
     node->last_go_to_key = -1;
     node->last_sequence_key = -1;
+    node->last_music_key = -1;
     node->current_camera_entity = 0u;
 }
 
@@ -144,6 +151,21 @@ void movie_scene_node_animate(MovieSceneNode *node, f32 time, bool single_frame,
             }
         }
         node->last_console_key = index;
+    }
+    if (node->has_music) {
+        const i32 index = movie_track_active_key(&node->music, time, &key);
+        if (index != node->last_music_key && index >= 0 && (!single_frame || key.time == time)) {
+            if (key.u.music.type == 0) {
+                node->music_mood_set = true;
+                if (node->hooks.music_enable_events) {
+                    node->hooks.music_enable_events(node->hooks.user, false);
+                }
+                if (node->hooks.music_set_mood) {
+                    node->hooks.music_set_mood(node->hooks.user, key.u.music.mood);
+                }
+            }
+        }
+        node->last_music_key = index;
     }
     if (node->has_go_to) {
         const i32 index = movie_track_active_key(&node->go_to, time, &key);

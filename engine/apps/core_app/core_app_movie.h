@@ -96,6 +96,11 @@ typedef struct CoreAppMovieStats {
     i32 last_character_layer;
     f32 last_character_time;
     bool last_character_manual;
+    /* The director Music track's last SetMood and whether music event
+     * processing is enabled. core_app has no music system, so this is state
+     * only, not audible playback. */
+    bool music_event_processing;
+    char last_music_mood[MOVIE_EVENT_NAME_SIZE];
     char last_track_event[MOVIE_EVENT_NAME_SIZE];
     char last_track_event_value[MOVIE_EVENT_NAME_SIZE];
 } CoreAppMovieStats;

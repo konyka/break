@@ -17,6 +17,7 @@
 #define PARAM_CAMERA 6
 #define PARAM_SEQUENCE 13
 #define PARAM_CONSOLE 17
+#define PARAM_MUSIC 18
 #define PARAM_FLOAT_1 19
 #define PARAM_TRACKEVENT 22
 #define PARAM_SHAKEMULT 27
@@ -37,6 +38,7 @@
 #define TRACK_SELECT 9
 #define TRACK_CHARACTER 10
 #define TRACK_CONSOLE 13
+#define TRACK_MUSIC 14
 #define TRACK_CAMERASHAKE 19
 #define TRACK_DEPTH_OF_FIELD 20
 #define TRACK_SOUND 11
@@ -326,6 +328,12 @@ static MovieXmlStatus load_key_track(Loader *l, u32 node, MovieTrack *track, Mov
             key.u.character.in_place = attr_int(l, keys[i], "inplace", &flag) && flag != 0;
             break;
         }
+        case MOVIE_KEY_MUSIC:
+            /* CMusicTrack::SerializeKey: SetMood when type is absent. */
+            copy_string(key.u.music.mood, sizeof(key.u.music.mood), attr(l, keys[i], "mood"));
+            (void)attr_int(l, keys[i], "type", &key.u.music.type);
+            (void)attr_float(l, keys[i], "volramp_time", &key.u.music.time);
+            break;
         case MOVIE_KEY_LOOK_AT: {
             /* CLookAtTrack::SerializeKey: "relative" is the additional
              * transforms (false when absent), a missing or out-of-range
@@ -498,6 +506,10 @@ static MovieXmlStatus load_scene_track(Loader *l, u32 track_node, i32 param, i32
         if (type != TRACK_CONSOLE) break;
         scene->has_console = true;
         return load_key_track(l, track_node, &scene->console, MOVIE_KEY_CONSOLE);
+    case PARAM_MUSIC:
+        if (type != TRACK_MUSIC) break;
+        scene->has_music = true;
+        return load_key_track(l, track_node, &scene->music, MOVIE_KEY_MUSIC);
     case PARAM_SEQUENCE:
         if (type != TRACK_SEQUENCE) break;
         scene->has_sequence = true;
