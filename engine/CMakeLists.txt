@@ -10283,6 +10283,13 @@ endif()
     add_test(NAME test_movie_cvar_node COMMAND test_movie_cvar_node)
     set_tests_properties(test_movie_cvar_node PROPERTIES LABELS "headless;movie")
 
+    add_executable(test_movie_camera_flow_node tests/test_movie_camera_flow_node.c
+        src/movie/movie_camera_flow_node.c src/movie/movie_camera_math.c)
+    target_include_directories(test_movie_camera_flow_node PRIVATE ${TEST_INCLUDE_DIRS})
+    target_link_libraries(test_movie_camera_flow_node PRIVATE m)
+    add_test(NAME test_movie_camera_flow_node COMMAND test_movie_camera_flow_node)
+    set_tests_properties(test_movie_camera_flow_node PROPERTIES LABELS "headless;movie")
+
     add_executable(test_movie_camera_math tests/test_movie_camera_math.c
         src/movie/movie_camera_math.c)
     target_include_directories(test_movie_camera_math PRIVATE ${TEST_INCLUDE_DIRS})
