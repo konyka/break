@@ -129,7 +129,7 @@ Break 的做法：新模块 `engine/src/movie/movie_spline.{h,c}`，C11、固定
 - 事件轨道：活动键变为新键时发 `Event_<名字>` 全局事件。控制台轨道：同样的条件，单帧时只在时间正好等于键时间时执行。Goto 轨道：活动键变为新键、值 ≥ 0 且不是单帧时跳转本序列的播放时间。
 - `Reset`：电影相机仍是本节点设置的那个时清掉（实体 0、FOV 0、刚切换）；各“上次键”回到 −1。
 
-相机节点自身（`CAnimCameraNode` 的 FOV、近裁剪面、景深、抖动轨道）、声音、子序列与截帧轨道不在本步；FOV 通过回调由调用方提供。音乐与 TimeWarp 轨道已分别见第 44、45 节。
+相机节点自身（`CAnimCameraNode` 的 FOV、近裁剪面、景深、抖动轨道）、声音与子序列不在本步；FOV 通过回调由调用方提供。音乐、TimeWarp 与 Capture 轨道已分别见第 44、45、46 节。
 
 测试 `test_movie_scene_node` 4/4：相机切换（90° 转 π/2、无相机节点 FOV 为 0、键不变不再应用、回到首键前得到空相机）与 Reset 只清自己的相机；覆盖相机优先、已是当前相机不重复、不存在时回落到轨道；事件前缀、控制台单帧规则、复位帧不动作、Reset 后重新触发；Goto 单帧不跳、负值不跳、新键才跳。变异 10 项全部判红（“复位帧也动作”一项首次写法编译失败，重做后判红）。ASan+UBSan 4/4。
 
@@ -517,5 +517,13 @@ Break：新增 `MOVIE_KEY_MUSIC` 与 `MovieSceneNode.music/has_music/last_music_
 Break：`MovieSceneNode` 新增 `time_warp/has_time_warp` 和 `set_time_scale` 钩子；XML 接受 `ParamId 36 Type 4`，`ComputeTimeRange` 计入键。core_app 的固定步长时钟没有可变速率入口，因此只在 `CoreAppMovieStats.time_scale` 保存请求值（初始与 Reset 为 1），不改变固定 dt。
 
 测试：`test_movie_scene_node` 10/10（先因字段不存在编译失败，随后补上该目标的 `movie_spline.c` 链接）：空轨道写 0、插值键、负值钳 0、Reset 恢复 1。`test_movie_xml` 24/24（加载、时间范围、错误类型）；`test_core_app_movie` 31/31（初始 1、负值到 0、停止恢复 1）。变异 7 项全部判红（不钳负值、只在有键时写、不复位、XML 类型、时间范围、core_app 不接钩子、初始值错误）。movie 标签 16 项、命名契约与 core_app 运行时回归通过，ASan+UBSan 下三个测试同数通过。
+
+## 46. 第四十五步：导演节点的 Capture 轨道（2026-12-15 交付）
+
+参考 `CAnimSceneNode` 的 Capture 分支与 `CCaptureTrack::SerializeKey`：新活动键先结束尚未结束的捕获，再 `StartCapture(key)`；`once == false` 时记为仍在捕获，`once == true` 不留下未结束捕获。`key.time + duration < time`（严格小于，端点不结束）时 `EndCapture`。单帧和编辑器非游玩模式不启动；Reset 结束未完成的捕获并清最后键。XML 参数为 `APARAM_CAPTURE` 34、`ATRACK_CAPTURE` 22，键读 `duration timeStep format folder once`，格式 jpg/bmp/hdr，其他值回退 tga；`timeStep` 缺省 0.033。`folder` 属性即使缺失也会覆盖构造时从 `capture_folder` 读取的默认目录，因此缺失时为空。非 once 的 `duration` 是 LOOP/CYCLE 的键时长，once 为 0。
+
+Break：新增 `MOVIE_KEY_CAPTURE`、`MovieCaptureFormat` 和导演节点的 `capture/has_capture/last_capture_key/capture_ended`，宿主钩子 `capture_start/end`。`MovieAnimContext` 增加 `editor/editor_play_mode`（名称遵循仓库命名契约），序列转发给导演节点。core_app 不编码视频，只统计 `capture_starts/capture_ends` 并保留格式与目录。
+
+测试：`test_movie_scene_node` 11/11（先因字段不存在编译失败）：开始、端点不结束、超过结束、once、再次开始先结束、Reset、单帧与编辑器非游玩模式；`test_movie_xml` 25/25（四种格式与回退、目录覆盖、timeStep、once、时间范围与 LOOP）；`test_movie_sequence` 11/11（编辑器标志转发）；`test_core_app_movie` 32/32（一次开始一次结束，停止不重复结束）。变异 18 项全部判红。movie 标签 16 项、命名契约与 core_app 运行时回归通过，ASan+UBSan 下四个测试同数通过。
 
 每一步交付时在本文档追加实际的测试与变异结果。

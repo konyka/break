@@ -15,6 +15,7 @@ void movie_scene_node_init(MovieSceneNode *node, const MovieSceneNodeHooks *hook
     movie_track_init(&node->sequence, MOVIE_KEY_SEQUENCE);
     movie_track_init(&node->music, MOVIE_KEY_MUSIC);
     movie_float_track_init(&node->time_warp);
+    movie_track_init(&node->capture, MOVIE_KEY_CAPTURE);
     if (hooks) node->hooks = *hooks;
     node->camera_params = camera_params;
     node->last_camera_key = -1;
@@ -23,6 +24,8 @@ void movie_scene_node_init(MovieSceneNode *node, const MovieSceneNodeHooks *hook
     node->last_go_to_key = -1;
     node->last_sequence_key = -1;
     node->last_music_key = -1;
+    node->last_capture_key = -1;
+    node->capture_ended = true;
 }
 
 void movie_scene_node_reset(MovieSceneNode *node) {
@@ -44,12 +47,17 @@ void movie_scene_node_reset(MovieSceneNode *node) {
     if (node->has_time_warp && node->hooks.set_time_scale) {
         node->hooks.set_time_scale(node->hooks.user, 1.0f);
     }
+    if (!node->capture_ended) {
+        if (node->hooks.capture_end) node->hooks.capture_end(node->hooks.user);
+        node->capture_ended = true;
+    }
     node->last_camera_key = -1;
     node->last_event_key = -1;
     node->last_console_key = -1;
     node->last_go_to_key = -1;
     node->last_sequence_key = -1;
     node->last_music_key = -1;
+    node->last_capture_key = -1;
     node->current_camera_entity = 0u;
 }
 
@@ -176,6 +184,27 @@ void movie_scene_node_animate(MovieSceneNode *node, f32 time, bool single_frame,
         (void)movie_float_track_get_value(&node->time_warp, time, &scale);
         if (scale < 0.0f) scale = 0.0f;
         if (node->hooks.set_time_scale) node->hooks.set_time_scale(node->hooks.user, scale);
+    }
+    if (node->has_capture) {
+        i32 index;
+        bool just_ended;
+        memset(&key, 0, sizeof(key));
+        index = movie_track_active_key(&node->capture, time, &key);
+        just_ended = !node->capture_ended && key.time + key.u.capture.duration < time;
+        if (!single_frame && !(node->editor && !node->editor_play_mode)) {
+            if (index != node->last_capture_key && index >= 0) {
+                if (!node->capture_ended) {
+                    if (node->hooks.capture_end) node->hooks.capture_end(node->hooks.user);
+                    node->capture_ended = true;
+                }
+                if (node->hooks.capture_start) node->hooks.capture_start(node->hooks.user, &key);
+                if (!key.u.capture.once) node->capture_ended = false;
+                node->last_capture_key = index;
+            } else if (just_ended) {
+                if (node->hooks.capture_end) node->hooks.capture_end(node->hooks.user);
+                node->capture_ended = true;
+            }
+        }
     }
     if (node->has_go_to) {
         const i32 index = movie_track_active_key(&node->go_to, time, &key);

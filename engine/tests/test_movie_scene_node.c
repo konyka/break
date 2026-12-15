@@ -486,6 +486,69 @@ TEST(time_warp_clamps_and_resets) {
     ASSERT_STR_EQ(h.log, "scale0;scale1;scale2;scale0;scale1;");
 }
 
+static void capture_start(void *u, const MovieKey *key) {
+    char line[320];
+    static const char *const formats[] = {"tga", "jpg", "bmp", "hdr"};
+    snprintf(line, sizeof(line), "start %s %s %g;", formats[key->u.capture.format],
+             key->u.capture.folder, (double)key->u.capture.time_step);
+    rec((Host *)u, line);
+}
+static void capture_end(void *u) { rec((Host *)u, "end;"); }
+
+/* Capture starts on a new key, ends after duration, and a once key leaves no
+ * open capture. Reset ends an open one. Single frames and editor non-play
+ * mode never start. */
+TEST(capture_track_starts_ends_and_resets) {
+    static MovieSceneNode node;
+    Host h;
+    MovieCameraParams cam;
+    MovieKey key;
+    node_start(&node, &h, &cam);
+    node.hooks.capture_start = capture_start;
+    node.hooks.capture_end = capture_end;
+    node.has_capture = true;
+    memset(&key, 0, sizeof(key));
+    key.u.capture.format = MOVIE_CAPTURE_JPG;
+    key.u.capture.duration = 0.1f;
+    key.u.capture.time_step = 0.02f;
+    snprintf(key.u.capture.folder, sizeof(key.u.capture.folder), "shots");
+    ASSERT_EQ(movie_track_add_key(&node.capture, &key), 0);
+    key.time = 0.2f;
+    key.u.capture.format = MOVIE_CAPTURE_TGA;
+    key.u.capture.duration = 0.0f;
+    key.u.capture.time_step = 0.033f;
+    key.u.capture.folder[0] = '\0';
+    key.u.capture.once = true;
+    ASSERT_EQ(movie_track_add_key(&node.capture, &key), 1);
+    movie_scene_node_animate(&node, 0.0f, false, false);
+    ASSERT_STR_EQ(h.log, "start jpg shots 0.02;");
+    ASSERT_FALSE(node.capture_ended);
+    movie_scene_node_animate(&node, 0.05f, false, false);
+    movie_scene_node_animate(&node, 0.10f, false, false);
+    ASSERT_STR_EQ(h.log, "start jpg shots 0.02;");
+    movie_scene_node_animate(&node, 0.11f, false, false);
+    ASSERT_STR_EQ(h.log, "start jpg shots 0.02;end;");
+    ASSERT_TRUE(node.capture_ended);
+    movie_scene_node_animate(&node, 0.2f, false, false);
+    ASSERT_STR_EQ(h.log, "start jpg shots 0.02;end;start tga  0.033;");
+    ASSERT_TRUE(node.capture_ended);
+    movie_scene_node_animate(&node, 0.3f, false, false);
+    movie_scene_node_reset(&node);
+    ASSERT_STR_EQ(h.log, "start jpg shots 0.02;end;start tga  0.033;");
+    ASSERT_EQ(node.last_capture_key, -1);
+    h.log[0] = '\0';
+    movie_scene_node_animate(&node, 0.0f, false, false);
+    ASSERT_FALSE(node.capture_ended);
+    movie_scene_node_reset(&node);
+    ASSERT_STR_EQ(h.log, "start jpg shots 0.02;end;");
+    h.log[0] = '\0';
+    movie_scene_node_animate(&node, 0.0f, true, false);
+    node.editor = true;
+    node.editor_play_mode = false;
+    movie_scene_node_animate(&node, 0.0f, false, false);
+    ASSERT_STR_EQ(h.log, "");
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(camera_track_switches_the_movie_camera);
     RUN_TEST(override_camera_wins_over_the_track);
@@ -497,4 +560,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(activate_sets_the_sequence_key_durations);
     RUN_TEST(music_keys_set_mood_reset_and_loop_duration);
     RUN_TEST(time_warp_clamps_and_resets);
+    RUN_TEST(capture_track_starts_ends_and_resets);
 TEST_MAIN_END()

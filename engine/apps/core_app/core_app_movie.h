@@ -104,6 +104,12 @@ typedef struct CoreAppMovieStats {
     /* The Timewarp track's requested scale (initial and reset value 1).
      * core_app's fixed-step clock does not apply a variable rate. */
     f32 time_scale;
+    /* Capture start/end requests and the last key's format and folder.
+     * Encoding and file output belong to the host, not core_app. */
+    u64 capture_starts;
+    u64 capture_ends;
+    i32 last_capture_format;
+    char last_capture_folder[256];
     char last_track_event[MOVIE_EVENT_NAME_SIZE];
     char last_track_event_value[MOVIE_EVENT_NAME_SIZE];
 } CoreAppMovieStats;

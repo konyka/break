@@ -67,6 +67,8 @@ typedef struct MovieXmlHooks {
     /* The entity id for a node name (entity and camera nodes). */
     u32 (*entity_id)(void *user, const char *name);
     void *user;
+    /* capture_folder CVar read as each ICaptureKey is constructed. */
+    const char *capture_folder;
 } MovieXmlHooks;
 
 /* <Sequence Name Flags StartTime EndTime> with <Nodes><Node Id Type Name>

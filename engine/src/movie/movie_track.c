@@ -70,6 +70,9 @@ static bool key_valid(const MovieTrack *t, const MovieKey *key) {
         return isfinite(key->u.character.duration) && isfinite(key->u.character.start_time) &&
                isfinite(key->u.character.blend_time) && isfinite(key->u.character.speed) &&
                memchr(key->u.character.animation, 0, sizeof(key->u.character.animation));
+    case MOVIE_KEY_CAPTURE:
+        return isfinite(key->u.capture.duration) && isfinite(key->u.capture.time_step) &&
+               memchr(key->u.capture.folder, 0, sizeof(key->u.capture.folder));
     case MOVIE_KEY_MUSIC:
         return isfinite(key->u.music.time) &&
                memchr(key->u.music.mood, 0, sizeof(key->u.music.mood));
@@ -138,6 +141,8 @@ static f32 key_duration(const MovieTrack *t, u32 index) {
         return k->u.sound.loop ? loop_duration(t, index) : k->u.sound.duration;
     case MOVIE_KEY_MUSIC:
         return k->u.music.type == 1 ? k->u.music.time : 0.0f;
+    case MOVIE_KEY_CAPTURE:
+        return k->u.capture.once ? 0.0f : k->u.capture.duration;
     case MOVIE_KEY_CHARACTER:
         if (!k->u.character.animation[0]) return 0.0f;
         if (k->u.character.loop) return loop_duration(t, index);

@@ -1116,6 +1116,58 @@ TEST(time_warp_track_loads) {
     break_xml_destroy(doc);
 }
 
+TEST(capture_track_loads_with_defaults) {
+    static const char text[] =
+        "<Sequence><Nodes><Node Type=\"2\" Name=\"d\"><Track ParamId=\"34\" Type=\"22\">"
+        "<Key time=\"0\" format=\"jpg\" duration=\"0.5\" timeStep=\"0.02\" folder=\"shots\" once=\"1\"/>"
+        "<Key time=\"1\" format=\"unknown\" duration=\"0.25\"/>"
+        "<Key time=\"2\" format=\"bmp\" duration=\"0.25\"/>"
+        "<Key time=\"3\" format=\"hdr\" duration=\"0.25\" once=\"1\"/></Track></Node></Nodes></Sequence>";
+    static const char wrong_type[] =
+        "<Sequence><Nodes><Node Type=\"2\"><Track ParamId=\"34\" Type=\"4\"/></Node></Nodes>"
+        "</Sequence>";
+    MovieXmlHooks hooks;
+    const MovieKey *k;
+    MovieKey active;
+    memset(&hooks, 0, sizeof(hooks));
+    hooks.capture_folder = "default";
+    BreakXmlDocument *doc = parse(text);
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, &hooks, &loaded),
+              MOVIE_XML_OK);
+    break_xml_destroy(doc);
+    ASSERT_TRUE(loaded.scenes[0].has_capture);
+    k = movie_track_key(&loaded.scenes[0].capture, 0u);
+    ASSERT_EQ(k->u.capture.format, MOVIE_CAPTURE_JPG);
+    ASSERT_STR_EQ(k->u.capture.folder, "shots");
+    ASSERT_FLOAT_EQ(k->u.capture.time_step, 0.02f, 1e-6);
+    ASSERT_FLOAT_EQ(k->u.capture.duration, 0.5f, 0.0);
+    ASSERT_TRUE(k->u.capture.once);
+    k = movie_track_key(&loaded.scenes[0].capture, 1u);
+    ASSERT_EQ(k->u.capture.format, MOVIE_CAPTURE_TGA);
+    /* SerializeKey writes the folder attribute even when absent, so the
+     * constructor's capture_folder default is overwritten with empty. */
+    ASSERT_STR_EQ(k->u.capture.folder, "");
+    ASSERT_FLOAT_EQ(k->u.capture.time_step, 0.033f, 1e-6);
+    ASSERT_FLOAT_EQ(k->u.capture.duration, 0.25f, 0.0);
+    ASSERT_FALSE(k->u.capture.once);
+    k = movie_track_key(&loaded.scenes[0].capture, 2u);
+    ASSERT_EQ(k->u.capture.format, MOVIE_CAPTURE_BMP);
+    k = movie_track_key(&loaded.scenes[0].capture, 3u);
+    ASSERT_EQ(k->u.capture.format, MOVIE_CAPTURE_HDR);
+    ASSERT_TRUE(k->u.capture.once);
+    movie_sequence_compute_time_range(&loaded.sequence);
+    ASSERT_FLOAT_EQ(loaded.sequence.range_end, 3.0f, 0.0);
+    movie_track_set_flags(&loaded.scenes[0].capture, MOVIE_TRACK_LOOP);
+    ASSERT_EQ(movie_track_active_key(&loaded.scenes[0].capture, 2.5f, &active), 2);
+    ASSERT_EQ(movie_track_active_key(&loaded.scenes[0].capture, 3.1f, &active), 0);
+    doc = parse(wrong_type);
+    ASSERT_NOT_NULL(doc);
+    ASSERT_EQ(movie_xml_load_sequence(doc, break_xml_root(doc), 1u, NULL, &loaded),
+              MOVIE_XML_UNSUPPORTED);
+    break_xml_destroy(doc);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(a_reference_layout_sequence_loads_and_plays);
     RUN_TEST(unported_and_malformed_input_is_reported);
@@ -1141,4 +1193,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(character_tracks_load);
     RUN_TEST(music_track_loads);
     RUN_TEST(time_warp_track_loads);
+    RUN_TEST(capture_track_loads_with_defaults);
 TEST_MAIN_END()

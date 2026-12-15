@@ -45,6 +45,8 @@ typedef struct MovieAnimContext {
     f32 dt;
     f32 fps;
     bool single_frame;
+    bool editor;
+    bool editor_play_mode;
 } MovieAnimContext;
 
 typedef struct MovieSequenceDesc {

@@ -49,6 +49,9 @@ typedef struct MovieSceneNodeHooks {
     void (*music_set_mood)(void *user, const char *mood);
     /* ITimer::SetTimeScale. */
     void (*set_time_scale)(void *user, f32 scale);
+    /* CMovieSystem::StartCapture(key) and EndCapture. */
+    void (*capture_start)(void *user, const MovieKey *key);
+    void (*capture_end)(void *user);
 } MovieSceneNodeHooks;
 
 typedef struct MovieSceneNode {
@@ -59,7 +62,9 @@ typedef struct MovieSceneNode {
     MovieTrack sequence; /* MOVIE_KEY_SEQUENCE */
     MovieTrack music;    /* MOVIE_KEY_MUSIC */
     MovieFloatTrack time_warp;
-    bool has_camera, has_events, has_console, has_go_to, has_sequence, has_music, has_time_warp;
+    MovieTrack capture; /* MOVIE_KEY_CAPTURE */
+    bool has_camera, has_events, has_console, has_go_to, has_sequence, has_music, has_time_warp,
+        has_capture;
     MovieSceneNodeHooks hooks;
     MovieCameraParams *camera_params; /* the movie system's, shared */
     i32 last_camera_key;
@@ -69,6 +74,10 @@ typedef struct MovieSceneNode {
     i32 last_sequence_key;
     i32 last_music_key;
     bool music_mood_set;
+    i32 last_capture_key;
+    bool capture_ended; /* m_bLastCapturingEnded, initially true */
+    bool editor;
+    bool editor_play_mode;
     u32 current_camera_entity;
     f32 time;
 } MovieSceneNode;
@@ -82,7 +91,7 @@ void movie_scene_node_activate(MovieSceneNode *node);
 /* CAnimSceneNode::Reset for these tracks: clears the movie camera when it is
  * still this node's camera, stops the last Sequence key's sequence, restores
  * music event processing after a SetMood, restores time scale 1 with a
- * Timewarp track and resets the last keys. */
+ * Timewarp track, ends an open capture and resets the last keys. */
 void movie_scene_node_reset(MovieSceneNode *node);
 /* CAnimSceneNode::Animate: nothing while resetting. The camera follows the
  * override camera when one names an entity (applied when it is not already
@@ -91,7 +100,10 @@ void movie_scene_node_reset(MovieSceneNode *node);
  * a console key on a single frame fires only exactly on its time. Music
  * SetMood keys follow the same single-frame rule and disable event
  * processing; VolumeRamp has no animate action. Timewarp writes its value
- * clamped below at 0, including an empty track's default. Goto jumps
+ * clamped below at 0, including an empty track's default. Capture starts
+ * on new keys and ends past duration (not at the endpoint), once leaves no
+ * open capture, and editor non-play mode or a single frame never starts.
+ * Goto jumps
  * when its active key changes to one with a value >= 0, except on a single
  * frame. The Sequence track applies its active key when the key changed or
  * its sequence is not playing (ApplySequenceKey, on single frames too): the

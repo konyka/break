@@ -157,8 +157,19 @@ static void animate_nodes(MovieSequence *sequence, f32 time, f32 dt, bool single
     }
 }
 
+static void set_editor(MovieSequence *sequence, bool editor, bool editor_play_mode) {
+    for (u32 i = 0u; i < sequence->node_count; ++i) {
+        if (sequence->nodes[i].kind == MOVIE_NODE_SCENE) {
+            MovieSceneNode *scene = (MovieSceneNode *)sequence->nodes[i].node;
+            scene->editor = editor;
+            scene->editor_play_mode = editor_play_mode;
+        }
+    }
+}
+
 void movie_sequence_animate(MovieSequence *sequence, const MovieAnimContext *context) {
     if (!sequence || !context) return;
+    set_editor(sequence, context->editor, context->editor_play_mode);
     animate_nodes(sequence, context->time, context->dt, context->single_frame, false);
 }
 
@@ -256,6 +267,7 @@ void movie_sequence_compute_time_range(MovieSequence *sequence) {
             if (scene->has_go_to) widen_track(&scene->go_to, &start, &end);
             if (scene->has_music) widen_track(&scene->music, &start, &end);
             if (scene->has_time_warp) widen_compound_n(&scene->time_warp, 1u, &start, &end);
+            if (scene->has_capture) widen_track(&scene->capture, &start, &end);
             continue;
         }
         if (sequence->nodes[i].kind == MOVIE_NODE_CAMERA) {

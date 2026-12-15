@@ -1055,6 +1055,34 @@ TEST(time_warp_updates_core_app_time_scale_state) {
     core_app_movie_destroy(movie);
 }
 
+/* Capture requests are observable without an encoder: start on the key and
+ * end after its duration, with format and folder retained. */
+TEST(capture_keys_update_core_app_capture_state) {
+    static const char text[] =
+        "<Sequence EndTime=\"0.05\"><Nodes><Node Id=\"1\" Type=\"2\" Name=\"Director\">"
+        "<Track ParamId=\"34\" Type=\"22\"><Key time=\"0\" format=\"jpg\" duration=\"0\""
+        " folder=\"shots\" timeStep=\"0.02\"/></Track></Node></Nodes></Sequence>";
+    CoreAppMovie *movie = load(text);
+    CoreAppMovieStats stats;
+    Vec3 pos[3];
+    bool moved[3];
+    ASSERT_NOT_NULL(movie);
+    ASSERT_EQ(core_app_movie_play(movie), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_movie_update(movie, 0.016f, pos, moved), BREAK_RUNTIME_OK);
+    core_app_movie_stats(movie, &stats);
+    ASSERT_EQ(stats.capture_starts, 1u);
+    ASSERT_EQ(stats.capture_ends, 0u);
+    ASSERT_EQ(stats.last_capture_format, MOVIE_CAPTURE_JPG);
+    ASSERT_STR_EQ(stats.last_capture_folder, "shots");
+    ASSERT_EQ(core_app_movie_update(movie, 0.016f, pos, moved), BREAK_RUNTIME_OK);
+    core_app_movie_stats(movie, &stats);
+    ASSERT_EQ(stats.capture_ends, 1u);
+    ASSERT_EQ(core_app_movie_stop(movie), BREAK_RUNTIME_OK);
+    core_app_movie_stats(movie, &stats);
+    ASSERT_EQ(stats.capture_ends, 1u);
+    core_app_movie_destroy(movie);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(the_movie_drives_the_named_actors_and_its_camera);
     RUN_TEST(the_camera_is_dropped_when_the_sequence_ends);
@@ -1087,4 +1115,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(script_var_nodes_reach_their_host_hooks);
     RUN_TEST(music_keys_update_core_app_music_state);
     RUN_TEST(time_warp_updates_core_app_time_scale_state);
+    RUN_TEST(capture_keys_update_core_app_capture_state);
 TEST_MAIN_END()

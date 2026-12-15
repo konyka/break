@@ -26,7 +26,15 @@ typedef enum MovieKeyKind {
     MOVIE_KEY_EXPRESSION,   /* CExprTrack: IExprKey */
     MOVIE_KEY_CHARACTER,    /* CCharacterTrack: ICharacterKey */
     MOVIE_KEY_MUSIC,        /* CMusicTrack: IMusicKey */
+    MOVIE_KEY_CAPTURE,      /* CCaptureTrack: ICaptureKey */
 } MovieKeyKind;
+
+typedef enum MovieCaptureFormat {
+    MOVIE_CAPTURE_TGA = 0,
+    MOVIE_CAPTURE_JPG = 1,
+    MOVIE_CAPTURE_BMP = 2,
+    MOVIE_CAPTURE_HDR = 3,
+} MovieCaptureFormat;
 
 typedef struct MovieKey {
     f32 time;
@@ -104,6 +112,14 @@ typedef struct MovieKey {
             char mood[MOVIE_EVENT_NAME_SIZE];
             f32 time;
         } music;
+        /* ICaptureKey: format, duration, timeStep, folder and once. */
+        struct {
+            i32 format; /* MovieCaptureFormat */
+            f32 duration;
+            f32 time_step; /* 0.033 by default */
+            char folder[256];
+            bool once;
+        } capture;
     } u;
 } MovieKey;
 
@@ -141,7 +157,8 @@ const MovieKey *movie_track_key(MovieTrack *track, u32 index);
  * LOOP or CYCLE the time wraps by fmod with the last key's end, its time plus
  * GetKeyInfo's duration: the select, sequence and sound key duration, a
  * character key's (length - start) / speed when it has an animation, a
- * VolumeRamp music key's volramp_time, and for a looping sound or character
+ * VolumeRamp music key's volramp_time, a non-once capture key's duration,
+ * and for a looping sound or character
  * key the time to the track's range end (the next key for keys before the
  * last); other kinds have none. And a time before the first
  * key right after a wrap gives the last key. Updates the track's current key

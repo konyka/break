@@ -355,6 +355,18 @@ static void movie_time_scale(void *user, f32 scale) {
     ((NodeContext *)user)->movie->stats.time_scale = scale;
 }
 
+static void movie_capture_start(void *user, const MovieKey *key) {
+    CoreAppMovie *movie = ((NodeContext *)user)->movie;
+    movie->stats.capture_starts++;
+    movie->stats.last_capture_format = key->u.capture.format;
+    snprintf(movie->stats.last_capture_folder, sizeof(movie->stats.last_capture_folder), "%s",
+             key->u.capture.folder);
+}
+
+static void movie_capture_end(void *user) {
+    ((NodeContext *)user)->movie->stats.capture_ends++;
+}
+
 static bool movie_procedural_get(void *user, i32 *out_value) {
     CoreAppMovie *movie = (CoreAppMovie *)user;
     f32 value;
@@ -427,6 +439,8 @@ static void wire_nodes(CoreAppMovie *movie) {
                 h->music_enable_events = movie_music_enable_events;
                 h->music_set_mood = movie_music_set_mood;
                 h->set_time_scale = movie_time_scale;
+                h->capture_start = movie_capture_start;
+                h->capture_end = movie_capture_end;
             }
         }
     }

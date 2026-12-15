@@ -27,6 +27,7 @@
 #define PARAM_EXPRESSION1 14
 #define PARAM_FACE_SEQUENCE 20
 #define PARAM_LOOKAT 21
+#define PARAM_CAPTURE 34
 #define PARAM_NOISE 35
 #define PARAM_TIMEWARP 36
 #define PARAM_FOCUS_ENTITY 100 /* the camera node's APARAM_USER */
@@ -49,11 +50,13 @@
 #define TRACK_TRACKEVENT 17
 #define TRACK_SEQUENCE 18
 #define TRACK_GOTO 21
+#define TRACK_CAPTURE 22
 #define TRACK_NOISE 23
 
 typedef struct Loader {
     const BreakXmlDocument *doc;
     MovieXmlSequence *out;
+    const char *capture_folder;
 } Loader;
 
 static MovieXmlStatus fail(Loader *l, MovieXmlStatus status, const char *format, ...) {
@@ -329,6 +332,24 @@ static MovieXmlStatus load_key_track(Loader *l, u32 node, MovieTrack *track, Mov
             key.u.character.in_place = attr_int(l, keys[i], "inplace", &flag) && flag != 0;
             break;
         }
+        case MOVIE_KEY_CAPTURE: {
+            /* CCaptureTrack::SerializeKey over ICaptureKey's defaults. */
+            const char *format;
+            i32 flag = 0;
+            key.u.capture.time_step = 0.033f;
+            copy_string(key.u.capture.folder, sizeof(key.u.capture.folder), l->capture_folder);
+            format = attr(l, keys[i], "format");
+            key.u.capture.format = format && strcmp(format, "jpg") == 0 ? MOVIE_CAPTURE_JPG
+                                   : format && strcmp(format, "bmp") == 0 ? MOVIE_CAPTURE_BMP
+                                   : format && strcmp(format, "hdr") == 0 ? MOVIE_CAPTURE_HDR
+                                                                          : MOVIE_CAPTURE_TGA;
+            (void)attr_float(l, keys[i], "duration", &key.u.capture.duration);
+            (void)attr_float(l, keys[i], "timeStep", &key.u.capture.time_step);
+            copy_string(key.u.capture.folder, sizeof(key.u.capture.folder),
+                        attr(l, keys[i], "folder"));
+            key.u.capture.once = attr_int(l, keys[i], "once", &flag) && flag != 0;
+            break;
+        }
         case MOVIE_KEY_MUSIC:
             /* CMusicTrack::SerializeKey: SetMood when type is absent. */
             copy_string(key.u.music.mood, sizeof(key.u.music.mood), attr(l, keys[i], "mood"));
@@ -511,6 +532,10 @@ static MovieXmlStatus load_scene_track(Loader *l, u32 track_node, i32 param, i32
         if (type != TRACK_MUSIC) break;
         scene->has_music = true;
         return load_key_track(l, track_node, &scene->music, MOVIE_KEY_MUSIC);
+    case PARAM_CAPTURE:
+        if (type != TRACK_CAPTURE) break;
+        scene->has_capture = true;
+        return load_key_track(l, track_node, &scene->capture, MOVIE_KEY_CAPTURE);
     case PARAM_TIMEWARP:
         if (type != TRACK_BEZIER_FLOAT) break;
         scene->has_time_warp = true;
@@ -644,7 +669,7 @@ static MovieXmlStatus load_node(Loader *l, u32 xn, u32 index, i32 type, const Mo
 
 MovieXmlStatus movie_xml_load_sequence(const BreakXmlDocument *document, u32 element, u32 id,
                                        const MovieXmlHooks *hooks, MovieXmlSequence *out) {
-    Loader l = {document, out};
+    Loader l = {document, out, hooks ? hooks->capture_folder : NULL};
     u32 nodes_element;
     u32 xnodes[MOVIE_XML_MAX_NODES];
     i32 parent_ids[MOVIE_XML_MAX_NODES];
@@ -765,7 +790,7 @@ MovieXmlStatus movie_xml_library_load(const BreakXmlDocument *document, u32 root
                                       const MovieXmlHooks *hooks, MovieXmlLibrary **out,
                                       char *error, usize error_size) {
     MovieXmlLibrary *library;
-    Loader probe = {document, NULL};
+    Loader probe = {document, NULL, NULL};
     u32 children[MOVIE_XML_LIBRARY_MAX * 2u];
     u32 count = 0u;
     u32 next_id = 1u;

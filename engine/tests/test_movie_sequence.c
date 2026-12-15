@@ -84,7 +84,7 @@ TEST(deactivate_resets_the_nodes) {
     static MovieSequence sequence;
     Entity e;
     MovieKey key;
-    MovieAnimContext context = {1.5f, 0.0f, 60.0f, false};
+    MovieAnimContext context = {1.5f, 0.0f, 60.0f, false, false, false};
     entity_node(&node, &e);
     node.tracks.has_events = true;
     memset(&key, 0, sizeof(key));
@@ -469,6 +469,43 @@ TEST(the_sequence_forwards_still_update_to_entity_nodes) {
     ASSERT_FLOAT_EQ(node.time, 0.0f, 0.0);
 }
 
+static u32 g_capture_starts;
+static void sequence_capture_start(void *user, const MovieKey *key) {
+    (void)user;
+    (void)key;
+    g_capture_starts++;
+}
+
+/* The context's editor and play-mode flags reach Capture: editor non-play
+ * mode skips the start, editor play mode permits it. */
+TEST(the_sequence_passes_editor_mode_to_capture_tracks) {
+    static MovieSequence sequence;
+    static MovieSceneNode director;
+    MovieAnimContext context;
+    MovieKey key;
+    MovieCameraParams params = {0u, 0.0f, false};
+    MovieSceneNodeHooks hooks;
+    memset(&hooks, 0, sizeof(hooks));
+    hooks.capture_start = sequence_capture_start;
+    movie_scene_node_init(&director, &hooks, &params);
+    director.has_capture = true;
+    memset(&key, 0, sizeof(key));
+    key.u.capture.duration = 1.0f;
+    key.u.capture.time_step = 0.033f;
+    ASSERT_EQ(movie_track_add_key(&director.capture, &key), 0);
+    movie_sequence_init(&sequence, 12u, 0, 0.0f, 2.0f);
+    ASSERT_TRUE(movie_sequence_add(&sequence, MOVIE_NODE_SCENE, &director));
+    memset(&context, 0, sizeof(context));
+    context.editor = true;
+    context.editor_play_mode = false;
+    g_capture_starts = 0u;
+    movie_sequence_animate(&sequence, &context);
+    ASSERT_EQ(g_capture_starts, 0u);
+    context.editor_play_mode = true;
+    movie_sequence_animate(&sequence, &context);
+    ASSERT_EQ(g_capture_starts, 1u);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(playback_moves_the_entity_along_the_track_and_stops_at_the_end);
     RUN_TEST(deactivate_resets_the_nodes);
@@ -480,4 +517,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(the_sequence_passes_single_frames_to_entity_nodes);
     RUN_TEST(the_sequence_passes_dt_to_character_tracks);
     RUN_TEST(the_sequence_forwards_still_update_to_entity_nodes);
+    RUN_TEST(the_sequence_passes_editor_mode_to_capture_tracks);
 TEST_MAIN_END()
