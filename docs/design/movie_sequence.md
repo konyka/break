@@ -606,4 +606,12 @@ core_app 真实场景：AreaEnter→Trigger→delay 5→Frequency(18)→delay 5�
 
 `test_movie_view` 新增 3 项，共 34/34（先因新头文件不存在编译失败为 RED）：默认值与零距离的全部常量、同 id 重复更新、x 与 y/z 对角距离的平方衰减、边界与界外拒绝且不重置已有震屏、自定义 Radius/Shake、客户端无视图与活动视图属于其他实体。测试初版把运行时交替用的 `flip` 字段当成设置值，已改为检查参考参数对应的 `do_flip`。13 项变异（严格边界、强度系数、距离衰减、位移轴、时长、频率、随机度、id、实体查找、y/z 距离项、两个默认值）全部判红并恢复。
 
+## 56. 第五十五步：CCamera 的 YPR 转换数学（2026-12-15 交付）
+
+`engine/src/movie/movie_camera_math.{h,c}` 移植 `CCamera::CreateOrientationYPR`、矩阵与方向向量两个 `CreateAnglesYPR` 重载以及 `CreateViewdir`，为 `FlowCameraNodes.cpp` 的 Camera:Camera 与 Camera:CameraYPR 做准备；本切片尚未注册这些流图节点，也未接入 core_app 系统相机。
+
+矩阵按参考 m00..m22 布局逐项实现，x/y/z 分别为 yaw/pitch/roll；视线方向为 `(-sin(yaw)cos(pitch), cos(yaw)cos(pitch), sin(pitch))`。两个反向转换都使用平面长度 `l` 与严格 `l > 0.0001`：退化时矩阵版本 yaw/roll 为 0，方向版本 yaw 为 0 但保留传入 roll。没有额外归一化、角度包绕或 epsilon 修正。
+
+`test_movie_camera_math` 4/4：非交换 YPR 的九项独立数值、矩阵与方向往返、坐标轴约定、垂直方向、两个转换的阈值下/等于/上。矩阵测试初版漏置 m20 导致预期错误，按参考公式修正测试。13 项变异（矩阵项、符号、两个阈值、yaw/roll、视线分量）全部判红并恢复。
+
 每一步交付时在本文档追加实际的测试与变异结果。

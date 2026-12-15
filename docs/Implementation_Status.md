@@ -17125,3 +17125,9 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 
 - **补充**：既有 core_app 用例现在同时检查触发区域的 flow post 与视线区域导致的动态墙 `nav_version`，证明 `es_DisableTriggers` 不会禁用 AI 感知区域。
 - **验证**：`test_core_app_runtime` 125/125；将 `triggers_disabled` 提前到视线区域分支之前的变异判红，恢复后通过。完整 CTest 677 项 0 失败、4 项按配置跳过；ASan+UBSan focused 2/2。独立复审无 Critical/Important/Minor 项。
+
+## CCamera 的 YPR 转换数学移植（2026-12-15）
+
+- **功能**：新增 `movie_camera_math`，逐项移植方向矩阵、矩阵/方向到 YPR 与视线向量；保留严格 0.0001 平面长度阈值及退化分支，不增加额外数值策略。
+- **范围**：为 Camera:Camera 与 Camera:CameraYPR 做准备，流图注册和 core_app 相机接线尚未交付。
+- **验证**：`test_movie_camera_math` 4/4，先编译 RED 后 GREEN；13 项变异全部判红后恢复。完整 CTest 678 项 0 失败、4 项按配置跳过；ASan+UBSan focused 4/4。独立复审无 Critical/Important 项。
