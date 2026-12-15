@@ -337,7 +337,7 @@ if(DEFINED SIM_MODE)
     if(NOT saw_run_dominant)
         record_error("sim_locomotion: run weight never exceeded walk weight")
     endif()
-    if(NOT trace MATCHES "event=loco tick=1 generation=1 speed=0 walk_weight=1 run_weight=0\n")
+    if(NOT trace MATCHES "event=loco tick=1 generation=1 speed=0 walk_weight=1 run_weight=0 px=[^\n]*\n")
         record_error("sim_locomotion: the first tick was not a full walk blend")
     endif()
     set(jump_scenario "${WORK}/sim_jump.scenario")
@@ -687,30 +687,36 @@ elif mode == "zero_guid":
     data = bytes(data)
 elif mode == "vehicle_nan":
     data = bytearray(data)
-    if len(data) != 512 or data[:8] != b"CORERUN1":
-        raise SystemExit("the saved runtime state is not a version 4 record")
+    if len(data) != 520 or data[:8] != b"CORERUN1":
+        raise SystemExit("the saved runtime state is not a version 5 record")
     struct.pack_into("<I", data, 16 + 68, 0x7FC00000)
     data = bytes(data)
 elif mode == "vehicle_quat":
     data = bytearray(data)
-    if len(data) != 512 or data[:8] != b"CORERUN1":
-        raise SystemExit("the saved runtime state is not a version 4 record")
+    if len(data) != 520 or data[:8] != b"CORERUN1":
+        raise SystemExit("the saved runtime state is not a version 5 record")
     struct.pack_into("<4f", data, 16 + 92, 0.0, 0.0, 0.0, 0.0)
     data = bytes(data)
 elif mode == "ragdoll_nan":
     data = bytearray(data)
-    if len(data) != 512 or data[:8] != b"CORERUN1":
-        raise SystemExit("the saved runtime state is not a version 4 record")
+    if len(data) != 520 or data[:8] != b"CORERUN1":
+        raise SystemExit("the saved runtime state is not a version 5 record")
     struct.pack_into("<I", data, 16 + 124 + 64 + 48, 0x7FC00000)
     data = bytes(data)
 elif mode == "ragdoll_quat":
     data = bytearray(data)
-    if len(data) != 512 or data[:8] != b"CORERUN1":
-        raise SystemExit("the saved runtime state is not a version 4 record")
+    if len(data) != 520 or data[:8] != b"CORERUN1":
+        raise SystemExit("the saved runtime state is not a version 5 record")
     flags = struct.unpack_from("<I", data, 16 + 60)[0]
     struct.pack_into("<I", data, 16 + 60, flags | 128)
     for bone in range(3):
         struct.pack_into("<4f", data, 16 + 316 + bone * 60 + 24, 0.0, 0.0, 0.0, 0.0)
+    data = bytes(data)
+elif mode == "loco_nan":
+    data = bytearray(data)
+    if len(data) != 520 or data[:8] != b"CORERUN1":
+        raise SystemExit("the saved runtime state is not a version 5 record")
+    struct.pack_into("<I", data, 16 + 496, 0x7FC00000)
     data = bytes(data)
 else:
     raise SystemExit("unknown mode " + mode)
@@ -745,6 +751,7 @@ with open(directory + "/manifest.core", "wb") as output:
                  "vehicle_quat;runtime_1.bin;vehicle_quat;fix;checkpoint"
                  "ragdoll_nan;runtime_1.bin;ragdoll_nan;fix;checkpoint"
                  "ragdoll_quat;runtime_1.bin;ragdoll_quat;fix;checkpoint"
+                 "loco_nan;runtime_1.bin;loco_nan;fix;checkpoint"
                  "manifest_hash;scene_1.bscn;truncate;keep-manifest;checkpoint")
         list(GET case 0 case_name)
         list(GET case 1 case_file)

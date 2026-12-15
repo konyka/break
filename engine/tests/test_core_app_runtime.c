@@ -4687,6 +4687,72 @@ TEST(movie_script_vars_write_the_director_lua_module) {
     ASSERT_TRUE(missing_refused);
 }
 
+/* The locomotion state evaluates the loaded animation clip, not just its
+ * walk/run weights. The first frame is idle; the second has both locomotion
+ * layers active, both mapped to the one loaded clip. They sample at dt and
+ * 2*dt without the missing-second-clip fallback attenuating the pose. */
+TEST(locomotion_evaluates_the_loaded_animation_clip) {
+    static const char scenario_text[] =
+        "core-app-scenario 1\n"
+        "seed 12648430\n"
+        "fixed-dt-ns 16666667\n"
+        "1 level\n"
+        "2 key w 1\n"
+        "4 quit\n";
+    char scenario_path[512];
+    char trace_path[512];
+    char line[1024];
+    FILE *file;
+    CoreAppConfig config;
+    BreakRuntimeError result;
+    int exit_code = -1;
+    f32 px[2] = {0.0f, 0.0f};
+    f32 py[2] = {0.0f, 0.0f};
+    f32 qy[2] = {0.0f, 0.0f};
+    f32 sx[2] = {0.0f, 0.0f};
+    u32 poses = 0u;
+    memset(&config, 0, sizeof(config));
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_loco_pose_scenario");
+    test_tmp(trace_path, sizeof(trace_path), "core_app_loco_pose_trace");
+    file = fopen(scenario_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(scenario_text, file);
+    (void)fclose(file);
+    config.render_mode = CORE_APP_RENDER_RECORD;
+    config.audio_mode = CORE_APP_AUDIO_RECORD;
+    config.fixed_step = true;
+    config.asset_root = CORE_APP_SOURCE_ASSET_DIR;
+    config.scenario_path = scenario_path;
+    config.trace_path = trace_path;
+    result = core_app_run(&config, &exit_code);
+    ASSERT_EQ(result, BREAK_RUNTIME_OK);
+    ASSERT_EQ(exit_code, 0);
+    file = fopen(trace_path, "rb");
+    ASSERT_NOT_NULL(file);
+    while (fgets(line, (int)sizeof(line), file) && poses < 2u) {
+        char *event = strstr(line, "event=loco ");
+        char *pose = event ? strstr(event, "px=") : NULL;
+        f32 pz = 0.0f;
+        if (!pose) continue;
+        ASSERT_EQ(sscanf(pose, "px=%f py=%f pz=%f qy=%f sx=%f",
+                         &px[poses], &py[poses], &pz, &qy[poses], &sx[poses]),
+                  5);
+        poses++;
+    }
+    (void)fclose(file);
+    (void)remove(scenario_path);
+    (void)remove(trace_path);
+    ASSERT_EQ(poses, 2u);
+    ASSERT_FLOAT_EQ(px[0], 1.0f / 30.0f, 2e-5);
+    ASSERT_FLOAT_EQ(px[1], 2.0f / 30.0f, 2e-5);
+    ASSERT_FLOAT_EQ(py[0], 1.0f / 15.0f, 2e-5);
+    ASSERT_FLOAT_EQ(py[1], 2.0f / 15.0f, 2e-5);
+    ASSERT_TRUE(qy[0] > 0.0f);
+    ASSERT_TRUE(qy[1] > qy[0]);
+    ASSERT_FLOAT_EQ(sx[0], 1.0f + 1.0f / 30.0f, 2e-5);
+    ASSERT_FLOAT_EQ(sx[1], 1.0f + 2.0f / 30.0f, 2e-5);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(scenario_rejects_tick_regression_without_partial_events);
     RUN_TEST(scenario_parses_audio_device_switches);
@@ -4792,6 +4858,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(movie_cvar_node_drives_a_console_variable);
     RUN_TEST(movie_track_events_are_traced);
     RUN_TEST(movie_script_vars_write_the_director_lua_module);
+    RUN_TEST(locomotion_evaluates_the_loaded_animation_clip);
     RUN_TEST(cut_scene_no_ai_stops_the_chaser_while_it_plays);
     RUN_TEST(cut_scene_no_triggers_drops_the_area_enter);
     RUN_TEST(cut_scene_no_world_sounds_mutes_the_world_while_it_plays);

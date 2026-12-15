@@ -61,9 +61,9 @@
 #define CORE_APP_SKINNED_OBJECTS 2u
 #define CORE_APP_IO_LATENCY_TICKS 2u
 #define CORE_APP_IO_QUEUE 8u
-#define CORE_APP_RUNTIME_STATE_VERSION 4u
+#define CORE_APP_RUNTIME_STATE_VERSION 5u
 #define CORE_APP_RUNTIME_HEADER_BYTES 16u
-#define CORE_APP_RUNTIME_BODY_BYTES 496u
+#define CORE_APP_RUNTIME_BODY_BYTES 504u
 #define CORE_APP_RUNTIME_FILE_BYTES (CORE_APP_RUNTIME_HEADER_BYTES + CORE_APP_RUNTIME_BODY_BYTES)
 #define CORE_APP_RUNTIME_FLAG_WALL_ADDED 1u
 #define CORE_APP_RUNTIME_FLAG_WALL_REMOVED 2u
@@ -215,6 +215,7 @@ typedef struct CoreAppRuntimeState {
     Vec3 chaser_position;
     Vec3 chaser_velocity;
     Vec3 last_seen;
+    f32 locomotion_time[2];
     u32 flags;
     u32 items;
     Vec3 chassis_position;
@@ -381,6 +382,18 @@ static u32 app_get32(const u8 *p) {
     return (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24);
 }
 
+static void app_put_f32(u8 *p, f32 value) {
+    u32 bits;
+    memcpy(&bits, &value, sizeof(bits));
+    app_put32(p, bits);
+}
+
+static bool app_get_f32(const u8 *p, f32 *out) {
+    const u32 bits = app_get32(p);
+    memcpy(out, &bits, sizeof(bits));
+    return isfinite(*out);
+}
+
 static void app_put_vec3(u8 *p, Vec3 value) {
     for (u32 i = 0u; i < 3u; ++i) {
         u32 bits;
@@ -473,6 +486,8 @@ static void app_runtime_encode_body(const CoreAppRuntimeState *state,
         app_put32(at + 52u, bone->rest_frames);
         app_put32(at + 56u, bone->body_flags);
     }
+    app_put_f32(body + 496u, state->locomotion_time[0]);
+    app_put_f32(body + 500u, state->locomotion_time[1]);
 }
 
 static u64 app_fnv1a64(const u8 *bytes, usize size) {
@@ -530,6 +545,10 @@ static BreakRuntimeError app_runtime_decode(const u8 *bytes, usize size,
         bone->rest_frames = app_get32(at + 52u);
         bone->body_flags = app_get32(at + 56u);
         if (bone->body_flags > 1u) return BREAK_RUNTIME_INVALID;
+    }
+    if (!app_get_f32(body + 496u, &state.locomotion_time[0]) ||
+        !app_get_f32(body + 500u, &state.locomotion_time[1])) {
+        return BREAK_RUNTIME_INVALID;
     }
     *out = state;
     return BREAK_RUNTIME_OK;
@@ -1162,7 +1181,7 @@ static BreakRuntimeError stage_simulation(CoreLevel *candidate) {
     }
     AnimLocoSample samples[2] = {{0.0f, 0u}, {4.0f, 1u}};
     if (!anim_loco1d_init(&candidate->loco, 0u, samples, 2u)) return BREAK_RUNTIME_FAILED;
-    anim_blend_state_init(&candidate->locomotion, 1u);
+    anim_blend_state_init(&candidate->locomotion, 3u);
     candidate->previous_user_position_valid = false;
     if (!anim_morph_init(&candidate->face_morphs, 1u)) return BREAK_RUNTIME_FAILED;
     candidate->face_delta = vec3(0.0f, 2.0f, 0.0f);
@@ -2216,6 +2235,7 @@ static BreakRuntimeError app_capture_state(const CoreLevel *level, CoreAppRuntim
     out->chaser_position = level->chaser_position;
     out->chaser_velocity = level->chaser_character.velocity;
     out->last_seen = level->board.last_seen;
+    for (u32 i = 0u; i < 2u; ++i) out->locomotion_time[i] = level->locomotion.layers[i].time;
     if (level->wall_added) out->flags |= CORE_APP_RUNTIME_FLAG_WALL_ADDED;
     if (level->wall_removed) out->flags |= CORE_APP_RUNTIME_FLAG_WALL_REMOVED;
     if (level->target_in_sight) out->flags |= CORE_APP_RUNTIME_FLAG_TARGET_IN_SIGHT;
@@ -2473,6 +2493,7 @@ static BreakRuntimeError app_apply_state(CoreLevel *level, const CoreAppRuntimeS
     level->chase_nav_version = break_ai_nav_version(level->ai);
     level->previous_user_position = state->user_position;
     level->previous_user_position_valid = true;
+    for (u32 i = 0u; i < 2u; ++i) level->locomotion.layers[i].time = state->locomotion_time[i];
     return BREAK_RUNTIME_OK;
 }
 
@@ -3565,10 +3586,22 @@ static BreakRuntimeError app_tick_level(CoreApp *app, u32 tick,
             run_weight = level->locomotion.layers[layer].weight;
         }
     }
+    /* level.banm is the clip behind both locomotion indices. Evaluate the
+     * actual local TRS after sampling the weights; the indices above have
+     * already been consumed for the walk/run trace. */
+    for (u32 layer = 0u; layer < 2u; layer++) {
+        level->locomotion.layers[layer].clip_index = 0u;
+    }
+    anim_blend_evaluate(&level->locomotion, CORE_APP_FIXED_DT, &level->animation, 1u);
     result = app_trace(app,
         "COREAPPTRACE version=1 event=loco tick=%u generation=%" PRIu64
-        " speed=%.9g walk_weight=%.9g run_weight=%.9g\n", tick, level->generation,
-        (double)speed, (double)walk_weight, (double)run_weight);
+        " speed=%.9g walk_weight=%.9g run_weight=%.9g px=%.9g py=%.9g pz=%.9g qy=%.9g sx=%.9g\n",
+        tick, level->generation, (double)speed, (double)walk_weight, (double)run_weight,
+        (double)level->locomotion.local_positions[0].e[0],
+        (double)level->locomotion.local_positions[0].e[1],
+        (double)level->locomotion.local_positions[0].e[2],
+        (double)level->locomotion.local_rotations[1].e[1],
+        (double)level->locomotion.local_scales[2].e[0]);
     if (result != BREAK_RUNTIME_OK) return result;
     {
         f32 weights[1] = {0.0f};

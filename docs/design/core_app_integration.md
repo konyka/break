@@ -207,7 +207,7 @@ event=sim tick=<n> generation=<g> chaser_x=<f> chaser_z=<f> nav_version=<u> path
 
 ### 接线
 
-`stage_simulation` 初始化一维 locomotion：阈值 0 对应步行剪辑 0，阈值 4 对应跑步剪辑 1，混合写进 `AnimBlendState` 的前两层。每个固定步在用户位置 trace 之后，用相邻 tick 的水平位移除以 `CORE_APP_FIXED_DT` 得到速度，竖直位移不计入。`anim_loco1d_apply` 把权重大的样本放在主层、小的放在次层，trace 按 `clip_index` 取值，不按层号取值。
+`stage_simulation` 初始化一维 locomotion：阈值 0 对应步行剪辑 0，阈值 4 对应跑步剪辑 1，混合写进 `AnimBlendState` 的前两层。每个固定步在用户位置 trace 之后，用相邻 tick 的水平位移除以 `CORE_APP_FIXED_DT` 得到速度，竖直位移不计入。`anim_loco1d_apply` 把权重大的样本放在主层、小的放在次层，trace 按 `clip_index` 取值，不按层号取值。2026-12-15 起，取完权重后把两层的剪辑索引都映射到唯一的 `level.banm`，以三关节状态调用 `anim_blend_evaluate`，不再只更新权重；trace 末尾的 `px/py/pz` 来自关节 0 的局部平移、`qy` 来自关节 1 的局部旋转、`sx` 来自关节 2 的局部缩放。这是实际 CPU 姿势求值与可观察输出，尚不表示 Track View 已接管该状态或 GPU 已使用这份姿势。
 
 ### trace
 
@@ -3111,3 +3111,12 @@ Chaser 位置同时是 object 1 皮肤资源的内容，冻结后不再触发 re
 `dx`、`dy` 为有限数，绝对值不超过 100000，表示该 tick 的相对鼠标位移；同一 tick 的多条累加到 `InputState.mouse_dx/mouse_dy`，下一 tick 由 `input_new_frame` 清零，与平台鼠标事件一致。参数个数不对或越界时整个 scenario 拒绝。离线 `core_app` 与 `--connect` 客户端都接受它，后者用于驱动视角动作 `rotate_yaw`（`input_extended.md` 2026-12-14）。
 
 测试 `scenario_mouse_move_reaches_the_frame_delta` 先编译失败为 RED：两条同 tick 的 `12 -3`、`4 0` 得到 `mouse_dx = 16`、`mouse_dy = -3`，下一 tick 归零；越界与参数个数错误被拒绝。`test_core_app_runtime` 105/105，core_app runtime/lifecycle/remote/合同/scenario/input/命名相关 64/64。把累加改成覆盖的变异 RED。
+
+
+## 补充（2026-12-15）：locomotion 实际求值与动画时间进 checkpoint
+
+`app_tick_level` 现在在 `anim_loco1d_apply` 后实际调用 `anim_blend_evaluate`。两个 locomotion 样本索引共享现有 `level.banm`，因此求值前统一映射到剪辑 0，walk/run 权重仍在映射前读取；骨骼状态改为三个关节，匹配烘焙剪辑的平移、旋转和缩放通道。`event=loco` 在原字段后追加 `px py pz qy sx`，只读字段顺序不变。本项证明 CPU 局部 TRS 求值，不宣称 Track View 独占动画或 GPU 姿势输出。
+
+首次完整 core_app 回归暴露两处问题：locomotion 生命周期旧正则要求 `run_weight=0` 后立即换行，已扩展到新增姿势字段；roundtrip 则发现剪辑时间在读档后从 0 重启。为此 `runtime_<g>.bin` 升到版本 5，正文从 496 扩到 504 字节、文件总长 520 字节，偏移 496 和 500 各保存一个 locomotion 层的 `time`。`app_capture_state` 保存两层时间，`app_apply_state` 恢复，解码拒绝非有限值；旧版本仍按版本号拒绝。只保存时间是因为剪辑索引、权重和激活状态每 tick 都由 `anim_loco1d_apply` 重建，当前 core_app 没有交叉淡入状态需要迁移。
+
+验证：`test_core_app_runtime` 新增 `locomotion_evaluates_the_loaded_animation_clip`，先因没有姿势字段而 RED；闲置首帧和两层同时激活的移动帧分别得到 dt、2dt 的平移/旋转/缩放，证明第二层不会落入缺失剪辑的衰减路径。roundtrip 的 60 行严格逐行比较恢复通过，损坏矩阵新增 `loco_nan`，NaN 动画时间在 `stage=checkpoint` 拒绝。变异共 10 项全部判红：不求值、dt 为 0、不做共享剪辑映射、只初始化一个关节、读错旋转/缩放通道、删除姿势 trace、不保存、不恢复和不检查时间有限值。完整 core_app 标签无失败（3 个既有 nm 用例跳过），ASan+UBSan 下 runtime 120/120。
