@@ -17149,3 +17149,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **修正**：初版误把 follow view id 当实体 id，真实轨迹 0 差异；改为读取该视图的 entity_id 后生效。
 - **验证**：`test_core_app_runtime` 126/126，89 个对照帧全部不同且首帧生效，屏蔽调用的变异判红；target contract 通过；真实 CLI 11/11 帧不同，非法 NaN 以 2 拒绝。完整 CTest 679 项 0 失败、4 项按配置跳过；ASan+UBSan focused 4/4。独立复审无遗留问题。
 - **未交付**：正式 Shake 关卡实体类、Lua Properties、checkpoint 序列化和真实 GPU 截图。
+
+## Environment Shake 不依赖 --movie（2026-12-16 后续）
+
+- 启用 Shake 时即使没有序列路径也创建 core_app 视图系统，使用与测试对照相同的空序列；未启用时仍不创建，默认行为不变。
+- `test_core_app_runtime` 127/127，无 `--movie` 与带空序列的 89 帧全部视图字段逐项一致；真实 CLI 11 帧也逐值一致。复审发现占位序列改变 movie-play/stop 拒绝及失败诊断空路径问题，已补 2 次拒绝回归并修复，条件回退变异判红。完整 CTest 679 项 0 失败、4 项按配置跳过；ASan+UBSan focused 2/2。一次无关 remote projectile SIGPIPE 偶发失败经单独及完整重跑确认，未改网络模块。独立复审无遗留问题。

@@ -12,7 +12,7 @@ Expose one optional `CShake` source through `CoreAppConfig` and the core_app CLI
 
 ## Runtime
 
-After user/vehicle/movie positioning and before the user trace each level tick, when enabled and a movie view system exists, convert the current User position and call the ported update with the User view entity id. Out-of-range or missing-view results are normal no-ops. The call occurs before `app_publish_world`, so an active follow view contains the shake in the same tick's rendered/recorded camera. During a sequence camera, only that active view is updated; the shake stored on the inactive follow view does not affect the sequence-camera frame. No extra active-view requirement is added to the update call itself.
+After user/vehicle/movie positioning and before the user trace each level tick, when enabled; core_app creates its view system even without `--movie` by using the same empty sequence, convert the current User position and call the ported update with the User view entity id. Out-of-range or missing-view results are normal no-ops. The call occurs before `app_publish_world`, so an active follow view contains the shake in the same tick's rendered/recorded camera. During a sequence camera, only that active view is updated; the shake stored on the inactive follow view does not affect the sequence-camera frame. No extra active-view requirement is added to the update call itself.
 
 ## Tests
 
