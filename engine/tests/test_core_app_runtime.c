@@ -3854,8 +3854,9 @@ static u64 checkpoint_fnv1a64(const u8 *bytes, usize size) {
 }
 
 static bool checkpoint_rewrite_runtime(const char *root, u32 version, u32 body_bytes,
-                                       usize output_size) {
-    if (output_size == 0u || output_size > 544u) return false;
+                                       usize output_size, u32 enabled_override) {
+    if (output_size == 0u || output_size > 544u ||
+        (enabled_override > 1u && enabled_override != UINT32_MAX)) return false;
     static const u32 kinds[] = {
         CORE_APP_CHECKPOINT_SCENE, CORE_APP_CHECKPOINT_FLOW,
         CORE_APP_CHECKPOINT_ACTORS, CORE_APP_CHECKPOINT_RUNTIME
@@ -3885,6 +3886,10 @@ static bool checkpoint_rewrite_runtime(const char *root, u32 version, u32 body_b
     }
     checkpoint_put_le32(runtime + 8u, version);
     checkpoint_put_le32(runtime + 12u, body_bytes);
+    if (enabled_override != UINT32_MAX) {
+        if (output_size < 544u) return false;
+        checkpoint_put_le32(runtime + 540u, enabled_override);
+    }
     if (generation != 1u) return false;
     for (u32 i = 0u; i < 4u; ++i) {
         char old_path[PLATFORM_FS_PATH_CAPACITY];
@@ -6041,6 +6046,24 @@ TEST(environment_shake_rejects_out_of_range_lua_values) {
     (void)TEST_RMDIR(assets);
 }
 
+static void write_formal_text(const char *path, const char *text) {
+    FILE *file = fopen(path, "wb");
+    ASSERT_NOT_NULL(file);
+    ASSERT_TRUE(fputs(text, file) >= 0);
+    ASSERT_EQ(fclose(file), 0);
+}
+
+static void write_formal_shake_script(const char *root, const char *properties) {
+    char path[PLATFORM_FS_PATH_CAPACITY];
+    char script[512];
+    const int path_length = snprintf(path, sizeof(path), "%s/shake.lua", root);
+    ASSERT_TRUE(path_length > 0 && (usize)path_length < sizeof(path));
+    const int script_length = snprintf(script, sizeof(script),
+        "Shake = {type = \"Shake\", Properties = {%s}}\n", properties);
+    ASSERT_TRUE(script_length > 0 && (usize)script_length < sizeof(script));
+    write_formal_text(path, script);
+}
+
 TEST(environment_shake_checkpoint_restores_script_properties) {
     static const char save_scenario[] =
         "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n"
@@ -6157,9 +6180,9 @@ TEST(environment_shake_v5_checkpoint_loads_without_a_saved_source) {
     (void)snprintf(script_path, sizeof(script_path), "%s/shake.lua", assets);
     file = fopen(script_path, "wb");
     ASSERT_NOT_NULL(file);
-    (void)fputs("Properties = {Radius = 30.0, Shake = 0.2}\n"
-                "function get_radius() return Properties.Radius end\n"
-                "function get_shake() return Properties.Shake end\n", file);
+    (void)fputs("Shake = {type = \"Shake\", Properties = {Radius = 30.0, Shake = 0.2}}\n"
+                "function get_radius() return Shake.Properties.Radius end\n"
+                "function get_shake() return Shake.Properties.Shake end\n", file);
     (void)fclose(file);
     file = fopen(scenario_path, "wb");
     ASSERT_NOT_NULL(file);
@@ -6171,7 +6194,7 @@ TEST(environment_shake_v5_checkpoint_loads_without_a_saved_source) {
     (void)fclose(file);
     ASSERT_TRUE(movie_view_trace_run(assets, scenario_path, save_trace,
                                      movie_path, checkpoint, &saved, true));
-    ASSERT_TRUE(checkpoint_rewrite_runtime(checkpoint, 5u, 504u, 520u));
+    ASSERT_TRUE(checkpoint_rewrite_runtime(checkpoint, 5u, 504u, 520u, UINT32_MAX));
     file = fopen(scenario_path, "wb");
     ASSERT_NOT_NULL(file);
     (void)fputs(load_scenario, file);
@@ -6227,7 +6250,8 @@ TEST(environment_shake_checkpoint_preserves_disabled_source) {
     (void)fclose(file);
     ASSERT_TRUE(movie_view_trace_run(assets, scenario_path, save_trace,
                                      movie_path, checkpoint, &saved, false));
-    (void)snprintf(runtime_path, sizeof(runtime_path), "%s/runtime_1.bin", checkpoint);
+    ASSERT_TRUE(checkpoint_rewrite_runtime(checkpoint, 6u, 528u, 544u, 0u));
+    (void)snprintf(runtime_path, sizeof(runtime_path), "%s/runtime_2.bin", checkpoint);
     file = fopen(runtime_path, "rb");
     ASSERT_NOT_NULL(file);
     u8 runtime[544];
@@ -6289,7 +6313,7 @@ TEST(environment_shake_rejects_a_truncated_runtime_header) {
     (void)fclose(file);
     ASSERT_TRUE(movie_view_trace_run(assets, scenario_path, save_trace,
                                      movie_path, checkpoint, &saved, true));
-    ASSERT_TRUE(checkpoint_rewrite_runtime(checkpoint, 6u, 528u, 8u));
+    ASSERT_TRUE(checkpoint_rewrite_runtime(checkpoint, 6u, 528u, 8u, UINT32_MAX));
     file = fopen(scenario_path, "wb");
     ASSERT_NOT_NULL(file);
     (void)fputs(load_scenario, file);
@@ -6352,6 +6376,188 @@ TEST(environment_shake_checkpoint_recreates_view_without_movie_or_startup_source
     (void)remove(expected_trace);
     (void)remove(load_trace);
     ASSERT_TRUE(remove_core_app_test_dir(assets));
+    ASSERT_TRUE(remove_core_app_test_dir(checkpoint));
+    ASSERT_EQ(different, 0u);
+}
+
+TEST(formal_shake_out_of_range_preserves_no_movie_baseline) {
+    static const char scenario_text[] =
+        "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n1 level\n12 quit\n";
+    char scenario_path[512], trace_path[512];
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_formal_shake_baseline_scenario");
+    test_tmp(trace_path, sizeof(trace_path), "core_app_formal_shake_baseline_trace");
+    write_formal_text(scenario_path, scenario_text);
+    CoreAppConfig config;
+    memset(&config, 0, sizeof(config));
+    config.render_mode = CORE_APP_RENDER_RECORD;
+    config.audio_mode = CORE_APP_AUDIO_RECORD;
+    config.fixed_step = true;
+    config.asset_root = CORE_APP_SOURCE_ASSET_DIR;
+    config.scenario_path = scenario_path;
+    config.trace_path = trace_path;
+    int exit_code = -1;
+    ASSERT_EQ(core_app_run(&config, &exit_code), BREAK_RUNTIME_OK);
+    ASSERT_EQ(exit_code, 0);
+    const bool has_view = trace_contains(trace_path, "event=view ");
+    const bool has_movie = trace_contains(trace_path, "event=movie ");
+    const bool stopped = trace_contains(trace_path, "event=runtime_stopped");
+    (void)remove(scenario_path);
+    (void)remove(trace_path);
+    ASSERT_FALSE(has_view);
+    ASSERT_FALSE(has_movie);
+    ASSERT_TRUE(stopped);
+}
+
+TEST(formal_shake_entity_properties_create_view_on_demand) {
+    static const char scenario_text[] =
+        "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n1 level\n90 quit\n";
+    static const char movie_text[] = "<Sequence EndTime=\"5\"><Nodes/></Sequence>";
+    static MovieViewTrace control, restored;
+    char assets[2][512], scenario_path[512], movie_path[512];
+    char control_trace[512], restored_trace[512];
+    for (u32 i = 0u; i < 2u; ++i) {
+        test_tmp(assets[i], sizeof(assets[i]), i == 0u ? "core_app_formal_shake_control_assets"
+                                                      : "core_app_formal_shake_near_assets");
+        ASSERT_TRUE(prepare_view_shake_assets(assets[i], 0u));
+    }
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_formal_shake_near_scenario");
+    test_tmp(movie_path, sizeof(movie_path), "core_app_formal_shake_near_xml");
+    test_tmp(control_trace, sizeof(control_trace), "core_app_formal_shake_control_trace");
+    test_tmp(restored_trace, sizeof(restored_trace), "core_app_formal_shake_near_trace");
+    write_formal_text(scenario_path, scenario_text);
+    write_formal_text(movie_path, movie_text);
+    write_formal_shake_script(assets[0], "Radius = 30.0, Shake = 0.05");
+    write_formal_shake_script(assets[1], "Radius = 35.0, Shake = 0.2");
+    ASSERT_TRUE(movie_view_trace_run(assets[0], scenario_path, control_trace,
+                                     movie_path, NULL, &control, false));
+    ASSERT_TRUE(movie_view_trace_run(assets[1], scenario_path, restored_trace,
+                                     NULL, NULL, &restored, false));
+    u32 different = 0u, first_tick_differences = 0u;
+    for (u32 tick = 1u; tick <= 89u; ++tick) {
+        for (u32 axis = 0u; axis < 3u; ++axis) {
+            if (fabs(control.eye[tick][axis] - restored.eye[tick][axis]) <= 1e-4) continue;
+            different++;
+            if (tick == 1u) first_tick_differences++;
+        }
+    }
+    (void)remove(scenario_path);
+    (void)remove(movie_path);
+    (void)remove(control_trace);
+    (void)remove(restored_trace);
+    ASSERT_TRUE(remove_core_app_test_dir(assets[0]));
+    ASSERT_TRUE(remove_core_app_test_dir(assets[1]));
+    ASSERT_TRUE(different > 0u);
+    ASSERT_TRUE(first_tick_differences > 0u);
+}
+
+TEST(formal_shake_missing_property_fields_keep_reference_defaults) {
+    static const char scenario_text[] =
+        "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n"
+        "1 level\n1 key s 1\n30 key s 0\n90 quit\n";
+    static const char movie_text[] = "<Sequence EndTime=\"5\"><Nodes/></Sequence>";
+    static MovieViewTrace control, restored;
+    char assets[2][512], scenario_path[512], movie_path[512];
+    char control_trace[512], restored_trace[512];
+    for (u32 i = 0u; i < 2u; ++i) {
+        test_tmp(assets[i], sizeof(assets[i]), i == 0u ? "core_app_formal_default_control_assets"
+                                                      : "core_app_formal_default_assets");
+        ASSERT_TRUE(prepare_view_shake_assets(assets[i], 0u));
+    }
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_formal_default_scenario");
+    test_tmp(movie_path, sizeof(movie_path), "core_app_formal_default_xml");
+    test_tmp(control_trace, sizeof(control_trace), "core_app_formal_default_control_trace");
+    test_tmp(restored_trace, sizeof(restored_trace), "core_app_formal_default_trace");
+    write_formal_text(scenario_path, scenario_text);
+    write_formal_text(movie_path, movie_text);
+    write_formal_shake_script(assets[0], "Radius = 0.0");
+    write_formal_shake_script(assets[1], "");
+    ASSERT_TRUE(movie_view_trace_run(assets[0], scenario_path, control_trace,
+                                     movie_path, NULL, &control, false));
+    ASSERT_TRUE(movie_view_trace_run(assets[1], scenario_path, restored_trace,
+                                     movie_path, NULL, &restored, false));
+    u32 early_differences = 0u, late_differences = 0u;
+    for (u32 tick = 1u; tick <= 89u; ++tick) {
+        for (u32 axis = 0u; axis < 3u; ++axis) {
+            if (fabs(control.eye[tick][axis] - restored.eye[tick][axis]) <= 1e-4) continue;
+            if (tick <= 15u) early_differences++;
+            if (tick >= 30u) late_differences++;
+        }
+    }
+    (void)remove(scenario_path);
+    (void)remove(movie_path);
+    (void)remove(control_trace);
+    (void)remove(restored_trace);
+    ASSERT_TRUE(remove_core_app_test_dir(assets[0]));
+    ASSERT_TRUE(remove_core_app_test_dir(assets[1]));
+    ASSERT_EQ(early_differences, 0u);
+    ASSERT_TRUE(late_differences > 0u);
+}
+
+TEST(formal_shake_missing_properties_table_is_rejected) {
+    static const char scenario_text[] =
+        "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n1 level\n12 quit\n";
+    char assets[512], scenario_path[512], trace_path[512], script_path[PLATFORM_FS_PATH_CAPACITY];
+    test_tmp(assets, sizeof(assets), "core_app_formal_shake_missing_assets");
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_formal_shake_missing_scenario");
+    test_tmp(trace_path, sizeof(trace_path), "core_app_formal_shake_missing_trace");
+    ASSERT_TRUE(prepare_view_shake_assets(assets, 0u));
+    (void)snprintf(script_path, sizeof(script_path), "%s/shake.lua", assets);
+    write_formal_text(script_path, "Shake = {}\n");
+    write_formal_text(scenario_path, scenario_text);
+    CoreAppConfig config;
+    memset(&config, 0, sizeof(config));
+    config.render_mode = CORE_APP_RENDER_RECORD;
+    config.audio_mode = CORE_APP_AUDIO_RECORD;
+    config.fixed_step = true;
+    config.asset_root = assets;
+    config.scenario_path = scenario_path;
+    config.trace_path = trace_path;
+    int exit_code = -1;
+    ASSERT_NEQ(core_app_run(&config, &exit_code), BREAK_RUNTIME_OK);
+    ASSERT_NEQ(exit_code, 0);
+    const bool rejected = trace_contains(trace_path, "stage=simulation");
+    (void)remove(scenario_path);
+    (void)remove(trace_path);
+    ASSERT_TRUE(remove_core_app_test_dir(assets));
+    ASSERT_TRUE(rejected);
+}
+
+TEST(formal_shake_checkpoint_restores_entity_properties) {
+    static const char save_scenario[] =
+        "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n1 level\n45 save\n90 quit\n";
+    static const char load_scenario[] =
+        "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n1 level\n1 load\n90 quit\n";
+    static MovieViewTrace saved, restored;
+    char save_assets[512], load_assets[512], checkpoint[512];
+    char scenario_path[512], save_trace[512], load_trace[512];
+    test_tmp(save_assets, sizeof(save_assets), "core_app_formal_checkpoint_save_assets");
+    test_tmp(load_assets, sizeof(load_assets), "core_app_formal_checkpoint_load_assets");
+    test_tmp(checkpoint, sizeof(checkpoint), "core_app_formal_checkpoint");
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_formal_checkpoint_scenario");
+    test_tmp(save_trace, sizeof(save_trace), "core_app_formal_checkpoint_save_trace");
+    test_tmp(load_trace, sizeof(load_trace), "core_app_formal_checkpoint_load_trace");
+    ASSERT_TRUE(prepare_view_shake_assets(save_assets, 0u));
+    ASSERT_TRUE(prepare_view_shake_assets(load_assets, 0u));
+    ASSERT_TRUE(platform_mkdir(checkpoint));
+    write_formal_shake_script(save_assets, "Radius = 35.0, Shake = 0.2");
+    write_formal_shake_script(load_assets, "Radius = 30.0, Shake = 0.05");
+    write_formal_text(scenario_path, save_scenario);
+    ASSERT_TRUE(movie_view_trace_run(save_assets, scenario_path, save_trace,
+                                     NULL, checkpoint, &saved, false));
+    write_formal_text(scenario_path, load_scenario);
+    ASSERT_TRUE(movie_view_trace_run(load_assets, scenario_path, load_trace,
+                                     NULL, checkpoint, &restored, false));
+    u32 different = 0u;
+    for (u32 tick = 1u; tick <= 89u; ++tick) {
+        for (u32 axis = 0u; axis < 3u; ++axis) {
+            if (fabs(saved.eye[tick][axis] - restored.eye[tick][axis]) > 1e-4) different++;
+        }
+    }
+    (void)remove(scenario_path);
+    (void)remove(save_trace);
+    (void)remove(load_trace);
+    ASSERT_TRUE(remove_core_app_test_dir(save_assets));
+    ASSERT_TRUE(remove_core_app_test_dir(load_assets));
     ASSERT_TRUE(remove_core_app_test_dir(checkpoint));
     ASSERT_EQ(different, 0u);
 }
@@ -6478,6 +6684,11 @@ TEST_MAIN_BEGIN()
     RUN_TEST(environment_shake_checkpoint_preserves_disabled_source);
     RUN_TEST(environment_shake_rejects_a_truncated_runtime_header);
     RUN_TEST(environment_shake_checkpoint_recreates_view_without_movie_or_startup_source);
+    RUN_TEST(formal_shake_out_of_range_preserves_no_movie_baseline);
+    RUN_TEST(formal_shake_entity_properties_create_view_on_demand);
+    RUN_TEST(formal_shake_missing_property_fields_keep_reference_defaults);
+    RUN_TEST(formal_shake_missing_properties_table_is_rejected);
+    RUN_TEST(formal_shake_checkpoint_restores_entity_properties);
     RUN_TEST(camera_flow_nodes_drive_the_core_app_system_camera_with_or_without_a_sequence);
     RUN_TEST(camera_flow_position_and_roll_activate_and_non_local_nodes_do_nothing);
     RUN_TEST(movie_material_node_reaches_named_core_app_material_state);

@@ -1007,6 +1007,27 @@ TEST(environment_shake_uses_squared_distance_falloff_and_a_strict_boundary) {
     ASSERT_FLOAT_EQ(view->shakes[0].amount_vector.x, 0.2f * 0.75f * 0.5f, 1e-7f);
 }
 
+TEST(environment_shake_range_query_matches_the_strict_update_boundary) {
+    MovieEnvironmentShake shake;
+    MovieViewSystem vs;
+    Scene scene;
+    MovieVec3 client = {0.0f, 0.0f, 0.0f};
+    (void)shake_view(&vs, &scene);
+    movie_environment_shake_init(&shake);
+    ASSERT_TRUE(movie_environment_shake_in_range(&shake, client));
+    ASSERT_TRUE(movie_environment_shake_update(&shake, &vs, 1u, client));
+    client.x = 30.0f;
+    ASSERT_FALSE(movie_environment_shake_in_range(&shake, client));
+    ASSERT_FALSE(movie_environment_shake_update(&shake, &vs, 1u, client));
+    client.x = 31.0f;
+    ASSERT_FALSE(movie_environment_shake_in_range(&shake, client));
+    ASSERT_FALSE(movie_environment_shake_update(&shake, &vs, 1u, client));
+    shake.radius = 20.0f;
+    client.x = 15.0f;
+    ASSERT_TRUE(movie_environment_shake_in_range(&shake, client));
+    ASSERT_TRUE(movie_environment_shake_update(&shake, &vs, 1u, client));
+}
+
 TEST(environment_shake_requires_the_client_view_not_an_active_other_view) {
     MovieEnvironmentShake shake;
     MovieViewSystem vs;
@@ -1059,5 +1080,6 @@ TEST_MAIN_BEGIN()
     RUN_TEST(view_shake_ex_node_sustains_stops_and_uses_presets);
     RUN_TEST(environment_shake_defaults_and_zero_distance_match_the_reference);
     RUN_TEST(environment_shake_uses_squared_distance_falloff_and_a_strict_boundary);
+    RUN_TEST(environment_shake_range_query_matches_the_strict_update_boundary);
     RUN_TEST(environment_shake_requires_the_client_view_not_an_active_other_view);
 TEST_MAIN_END()

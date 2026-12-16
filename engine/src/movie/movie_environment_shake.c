@@ -8,6 +8,16 @@ void movie_environment_shake_init(MovieEnvironmentShake *shake) {
     shake->shake = 0.05f;
 }
 
+bool movie_environment_shake_in_range(const MovieEnvironmentShake *shake,
+                                      MovieVec3 client_position) {
+    const f32 dx = client_position.x - shake->position.x;
+    const f32 dy = client_position.y - shake->position.y;
+    const f32 dz = client_position.z - shake->position.z;
+    const f32 dist2 = dx * dx + dy * dy + dz * dz;
+    const f32 max_range = shake->radius * shake->radius;
+    return dist2 < max_range;
+}
+
 bool movie_environment_shake_update(const MovieEnvironmentShake *shake,
                                     MovieViewSystem *views,
                                     u32 client_entity_id,
@@ -17,7 +27,7 @@ bool movie_environment_shake_update(const MovieEnvironmentShake *shake,
     const f32 dz = client_position.z - shake->position.z;
     const f32 dist2 = dx * dx + dy * dy + dz * dz;
     const f32 max_range = shake->radius * shake->radius;
-    if (!(dist2 < max_range)) return false;
+    if (!movie_environment_shake_in_range(shake, client_position)) return false;
     for (u32 i = 0u; i < views->view_count; ++i) {
         MovieView *view = &views->views[i];
         if (view->entity_id != client_entity_id) continue;
