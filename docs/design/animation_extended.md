@@ -128,3 +128,8 @@ GPU 蒙皮早已实现，此前文档的“未实现”说法有误：`shaders/s
 缺的是证明 GPU 结果与 CPU 结果一致的测试。`test_vulkan` 新增 `tv_test_gpu_skinning_matches_cpu`：16 个四边形组成横跨裁剪空间的条带，关节 0 为单位矩阵，关节 1 平移 y+0.4，顶点权重随 x 从 0 线性变到 1。GPU 把条带渲染到 64×64 RGBA8 离屏目标，CPU 用 `lod_skin_positions`（资产加载器、LOD 误差估计使用的同一套蒙皮函数）计算参考位置。在条带内部的每一列，读回的覆盖行范围必须与 CPU 位置换算出的行范围相差不超过 1 像素（两种读回行序都接受）。然后把权重反过来再跑一次，要求条带斜率方向相反，排除“恰好对上”的情况。当前本地 Vulkan 下 112 列全部吻合，斜率 10 / -10。只把 GPU 缓冲中关节 1 的平移改成 0（CPU 参考不变）时测试失败，第 8 列读回 [22,31]，CPU 为 [24,32]。
 
 该测试运行在 `test_vulkan` 所在的每条 GPU 通道上；本地 OpenGL 构建同样 112 列吻合。测试结束时按窗口尺寸解绑离屏目标：最初按 64×64 解绑，GL 视口残留为 64×64，后续 golden 图像 MAE 升到 41。GPU 回放不追求逐位一致，只要求光栅化结果在 1 像素以内。
+
+
+## 补充（2026-12-16）：core_app 分名 clip
+
+`run.banm` 与 `level.banm` 由 baker 同步生成，初始数据相同以保持既有 golden。core_app 分别解码，movie Character 按名称选 clip、读时长和 seek，movie 激活时保留选择；普通 locomotion 的兼容路径不变。真实修改 run 数据的测试覆盖 crossfade 期间和之后，见 `docs/design/movie_sequence.md` 第 64 节。

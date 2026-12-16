@@ -17229,3 +17229,10 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **功能**：opacity 从材质节点进入 WorldObject 和 GL/Vulkan 混合；普通物体→不透明植被→透明物体分层，透明由远及近且禁用深度写入，零 alpha discard。
 - **验证**：world presentation 5/5、presenter fake 6/6、mesh fake 4/4、core_app runtime 130/130，ASan+UBSan focused 5/5。Opacity 0/1 在 Vulkan/OpenGL 各 18720 个通道字节不同，零透明 Ground 后方角色仍可见。三轮独立复审发现的深度、透明排序和植被顺序均已修复。
 - **结果**：完整 CTest 679 项 0 失败、4 项按配置跳过。
+
+
+## 分名动画 clip 与 run.banm（2026-12-16）
+
+- **功能**：新增第 13 项正式资产 run.banm；两 clip 解码、按名选择、时长、seek 和双层 blend 已接入，movie 激活不会在 fade 后重置为 walk。初始 run 与 walk 逐字节一致，默认行为不变。
+- **验证**：定制 run 平移 +10 的用例覆盖 fade 期间和之后；runtime 131/131、assets 24/24、资产/命名/checkout 合同通过，ASan+UBSan focused 3/3。独立复审确认无剩余问题。完整 CTest 679 项 0 失败、4 项按配置跳过；资产数负例合同已同步。
+- **未做**：真实 GPU 姿势验收与不同参考动画资产的内容对齐。

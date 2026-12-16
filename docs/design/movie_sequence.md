@@ -674,3 +674,9 @@ core_app 真实场景：AreaEnter→Trigger→delay 5→Frequency(18)→delay 5�
 提交分三层：普通不透明物体按输入顺序，随后不透明植被，最后透明物体按相机距离平方由远及近排序；透明 pipeline 禁用深度写入，避免透明前景遮住后面的物体。普通/透明 pipeline 的 depth_write_disable 都有断言，排序用例同时覆盖植被、远透明和近透明。WorldObject 与快照保存中心位置，非有限 opacity 在 snapshot 和 submit 均被拒绝。
 
 测试：world presentation 5/5、presenter fake 6/6、mesh fake 4/4、core_app runtime 130/130。Opacity 0 的 Ground 不再通过深度写入遮住后方角色，Opacity 0/1 在 Vulkan 和 OpenGL 下各有 18720 个通道字节不同。独立复审指出的透明深度、透明排序和植被顺序问题均已修复并复验。
+
+## 64. 分名动画 clip 与 run.banm（2026-12-16）
+
+正式资产新增 `run.banm`，与 `level.banm` 同步由 baker 生成且初始逐字节一致，因此普通 locomotion 的 golden 不变。core_app 启动时分别解码两个 clip，Character 轨道按 `anim="walk"` / `anim="run"` 选择索引，duration 和 seek 按各层 clip 计算，最终 blend 同时接收两 clip。只有非 movie locomotion 保留旧的共享 clip 索引重置；movie 激活期间 crossfade 完成后也不会被重置回 walk。
+
+正式资产合同、checkout 属性、baker 诊断和 `.gitattributes` 均要求 13 项。新测试在临时资产中把 run.banm 的平移改为 +10，验证 Character run 在 crossfade 期间和之后都使用该数据，而不是共享 walk clip。独立复审发现的 fade 后重置问题已补断言并修复。`test_core_app_runtime` 131/131，assets 24/24。
