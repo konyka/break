@@ -352,8 +352,8 @@ static BreakKernelError runtime_user_in_air(void *user, Entity shooter, f32 *out
     return BREAK_KERNEL_OK;
 }
 
-/* core_app has no independent angular velocity or zero-g; stance and the
- * vehicle seat come from the current binding. */
+/* The character has no independent angular velocity or zero-g; stance and the
+ * seat come from the binding, and a linked chassis supplies its physical w. */
 static BreakKernelError runtime_user_spread_state(void *user, Entity shooter,
                                                   BreakCombatSpreadState *out) {
     CoreAppCombatRuntime *runtime = (CoreAppCombatRuntime *)user;
@@ -364,6 +364,18 @@ static BreakKernelError runtime_user_spread_state(void *user, Entity shooter,
     memset(out, 0, sizeof(*out));
     out->stance = runtime->user_stance;
     out->in_vehicle = runtime->user_in_vehicle;
+    if (runtime->scene && physics_body_handle_is_valid(runtime->scene->shooter_vehicle)) {
+        const RigidBody *body = physics_body_resolve(runtime->physics,
+                                                     runtime->scene->shooter_vehicle);
+        if (body) {
+            if (!isfinite(body->angular_velocity.e[0]) ||
+                !isfinite(body->angular_velocity.e[1]) ||
+                !isfinite(body->angular_velocity.e[2])) {
+                return BREAK_KERNEL_INVALID;
+            }
+            out->angular_velocity = body->angular_velocity;
+        }
+    }
     return BREAK_KERNEL_OK;
 }
 

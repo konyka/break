@@ -1250,6 +1250,62 @@ static void revive_run(bool auto_revive, i32 *health_at_150, i32 *health_at_151,
     runtime_fixture_destroy(&fixture);
 }
 
+TEST(runtime_spread_state_uses_linked_vehicle_angular_velocity) {
+    RuntimeFixture fixture;
+    ASSERT_TRUE(runtime_fixture_init_projectile(&fixture));
+    core_app_combat_destroy(fixture.runtime);
+    fixture.transport.weapon_spread = true;
+    fixture.runtime = core_app_combat_create(&fixture.transport);
+    ASSERT_NOT_NULL(fixture.runtime);
+    PhysicsBodyHandle chassis = physics_body_create(
+        fixture.physics, vec3(0.0f, 0.25f, 0.0f), vec3(0.9f, 0.35f, 1.8f),
+        800.0f, false, 0u);
+    ASSERT_TRUE(physics_body_handle_is_valid(chassis));
+    RigidBody *body = physics_body_resolve(fixture.physics, chassis);
+    ASSERT_NOT_NULL(body);
+    const Vec3 physical = vec3(0.25f, -0.5f, 1.0f);
+    body->angular_velocity = physical;
+    CoreAppCombatBinding binding = {
+        .actors = fixture.kernel, .physics = fixture.physics, .user = fixture.user,
+        .chaser = fixture.chaser, .level_generation = COMBAT_LEVEL,
+        .user_in_vehicle = true, .vehicle_body = chassis
+    };
+    ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &binding));
+    BreakCombatSpreadState state;
+    ASSERT_TRUE(core_app_combat_user_spread_state(fixture.runtime, &state));
+    ASSERT_TRUE(state.in_vehicle);
+    for (u32 axis = 0u; axis < 3u; ++axis) {
+        ASSERT_FLOAT_EQ(state.angular_velocity.e[axis], physical.e[axis], 0.0f);
+    }
+    BreakKernelSpreadInput input;
+    memset(&input, 0, sizeof(input));
+    input.in_vehicle = state.in_vehicle;
+    input.angular_velocity = state.angular_velocity;
+    f32 spread = -1.0f;
+    ASSERT_EQ(break_kernel_weapon_spread_full(fixture.kernel, fixture.user, &input, &spread),
+              BREAK_KERNEL_OK);
+    f32 speed = sqrtf(0.25f * 0.25f + 0.5f * 0.5f + 1.0f);
+    f32 rotation = speed * 0.35f < 3.0f ? speed * 0.35f : 3.0f;
+    ASSERT_FLOAT_EQ(spread, 1.5f + rotation, 1e-6f);
+    body->angular_velocity.e[0] = NAN;
+    ASSERT_FALSE(core_app_combat_user_spread_state(fixture.runtime, &state));
+    body->angular_velocity = physical;
+    binding.user_in_vehicle = false;
+    ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &binding));
+    ASSERT_TRUE(core_app_combat_user_spread_state(fixture.runtime, &state));
+    ASSERT_FALSE(state.in_vehicle);
+    for (u32 axis = 0u; axis < 3u; ++axis) {
+        ASSERT_FLOAT_EQ(state.angular_velocity.e[axis], 0.0f, 0.0f);
+    }
+    memset(&input, 0, sizeof(input));
+    input.in_vehicle = state.in_vehicle;
+    input.angular_velocity = state.angular_velocity;
+    ASSERT_EQ(break_kernel_weapon_spread_full(fixture.kernel, fixture.user, &input, &spread),
+              BREAK_KERNEL_OK);
+    ASSERT_FLOAT_EQ(spread, 1.5f, 0.0f);
+    runtime_fixture_destroy(&fixture);
+}
+
 TEST(runtime_spread_state_reports_crouch_and_prone) {
     RuntimeFixture fixture;
     if (!runtime_fixture_init(&fixture)) {
@@ -1416,6 +1472,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(runtime_hitscan_spread_uses_measured_user_velocity);
     RUN_TEST(runtime_spread_uses_bound_user_in_air_time);
     RUN_TEST(runtime_spread_state_reports_bound_vehicle_seat);
+    RUN_TEST(runtime_spread_state_uses_linked_vehicle_angular_velocity);
     RUN_TEST(runtime_spread_state_reports_crouch_and_prone);
     RUN_TEST(runtime_auto_revive_revives_the_chaser_after_two_and_a_half_seconds);
     RUN_TEST(runtime_projectile_delays_hit_and_preserves_pending_state);
