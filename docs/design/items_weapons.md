@@ -504,3 +504,10 @@ TDD：缺少三个字段时先编译 RED；仅声明字段并补齐旧初始化�
 TDD 先缺 API 编译 RED，再验证零冷却 2.18 后不再空闲衰减到 2.06、三 tick 冷却依次 2.18/2.06/1.94、同 tick 去重、换枪、非法输入和非 owner。生产旧调用在第二 idle tick 实得 2.26，新的期望为一次更新后的 2.28，第三 tick 也保持不变；切换调用后普通及 Snowflake+ASan+UBSan 均为 kernel **27/27**、core_app combat **32/32**、Session **57/57**、remote-input/revive **14/14**，无 sanitizer/leak 报告。换枪后冷却重新激活的初版实现曾被新用例判红，已按同一装备周期规则修复。
 
 这里只调度既有 spread 更新，不实现自动武器、后座视角、hints/randomness、双持或全部 CSingle timers。旧文“宿主每帧推进”的限制由此关闭，但动态 Cry 与跨机验收仍未取得。
+
+
+### 独立复审修正：生产武器时钟与冷却到期（2026-12-17）
+
+独立 agent-853 发现生产从未推进 `now_tick`，导致第二次及后续射击的调度被旧 `last_spread_update_tick` 吞掉。新增 `runtime_weapon_clock_advances_for_each_accepted_shot`，在 hitscan 和 projectile 两种真实 runtime 配置中连续执行三次请求，修复前第二发后与 3.0 相差 0.72；现每个 combat tick 在 pump 前调用一次 `break_kernel_weapon_tick`，第二发后钳制到 3.0，第三发从该状态继续裁决。
+
+冷却另按 `Single.cpp` 的 entry-positive `m_next_shot` 和 `keepUpdating` 语义补齐：活动中、到期、最后一更三个阶段，冷却到期和随后一次更新都执行，而不是在 `now_tick == next_fire_tick` 提前停止。kernel 新用例还覆盖同 tick 多发只更新一次、下一发推迟到下一 tick、非法/失效/非 owner 调用保持 pending，以及显式单步不污染调度历史。普通及 Snowflake+ASan+UBSan 的结果更新为 kernel **29/29**、combat **33/33**、Session **57/57**、remote-input/revive **14/14**。此前单次和首次调度通过不能覆盖上述缺陷，不能用旧全量结果替代修复后的全量门禁。

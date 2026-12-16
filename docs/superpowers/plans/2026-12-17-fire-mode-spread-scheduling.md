@@ -13,7 +13,7 @@
 - Follow `docs/superpowers/specs/2026-12-17-fire-mode-spread-scheduling-design.md`.
 - Keep `break_kernel_weapon_spread_update` as an ungated explicit primitive with unchanged behavior and no scheduler-history side effects.
 - A valid idle scheduled call returns `BREAK_KERNEL_OK` and `out_updated=false`; it never sets `tick_ok=false`.
-- Run at most one scheduled update per `now_tick`, after an accepted shot or while `now_tick < next_fire_tick`. Zero cooldown gets exactly one post-shot update; readiness suppresses more.
+- Run at most one scheduled update per `now_tick`, after an accepted shot or during active/expiry cooldown. Zero cooldown gets exactly one post-shot update; positive cooldown includes the expiry and following updates.
 - Do not add wire fields, Snowflake changes, automatic fire, recoil camera offsets or general CSingle timers. Work on authorized `master`; TDD, documentation and independent review are required before pushing.
 
 ---
@@ -75,7 +75,7 @@ ASSERT_FLOAT_EQ(spread_now(kernel, actor, vec3(0, 0, 0)), 2.06f, 1e-6f);
 destroy_kernel(kernel, world);
 ```
 
-In a second fixture, set `kernel->weapons[WEAPON_ID].fire_interval_ticks = 3u` before equipping. Require the first scheduled update to produce 2.18, a duplicate same-tick call to do nothing, the next two weapon ticks to produce 2.06 and 1.94, and readiness on the third tick to suppress the otherwise expected 1.82. Fire again without updating, unequip/re-equip, then require idle `OK/false` and minimum spread 1.5. Also require NULL output and NaN time to return INVALID with no update, and add the new function to the existing non-owner suite with `REJECTED` and `out_updated=false`.
+In a second fixture, set `kernel->weapons[WEAPON_ID].fire_interval_ticks = 3u` before equipping. Require the first scheduled update to produce 2.18, a duplicate same-tick call to do nothing, the next two weapon ticks to produce 2.06 and 1.94, the expiry update to produce 1.82 and the following final update to produce 1.70 before idle suppression. Fire again without updating, unequip/re-equip, then require idle `OK/false` and minimum spread 1.5. Also require NULL output and NaN time to return INVALID with no update, and add the new function to the existing non-owner suite with `REJECTED` and `out_updated=false`.
 
 - [ ] **Step 2: Change the production test before its caller**
 
@@ -90,6 +90,7 @@ Append to `BreakKernelActor`:
 ```c
 bool spread_update_required;
 u32 last_spread_update_tick;
+u32 spread_update_cooldown_stage;
 ```
 
 Reset both in `clear_weapon` and `clear_equipment`, using `false` and `UINT32_MAX`. On the accepted-fire commit in `break_kernel_weapon_fire`, set `spread_update_required=true` alongside `fired=true`. Rejected shots must not set it.
@@ -108,9 +109,8 @@ BreakKernelError break_kernel_weapon_spread_update_if_required(
     BreakKernelError result = equipped_slot(kernel, entity, &slot);
     if (result != BREAK_KERNEL_OK) return result;
     BreakKernelActor *actor = &kernel->actors[slot];
-    bool cooldown_active = actor->last_spread_update_tick != UINT32_MAX &&
-                           actor->now_tick < actor->next_fire_tick;
-    if ((!actor->spread_update_required && !cooldown_active) ||
+    if ((!actor->spread_update_required &&
+         actor->spread_update_cooldown_stage == WEAPON_SPREAD_COOLDOWN_NONE) ||
         actor->last_spread_update_tick == actor->now_tick) {
         return BREAK_KERNEL_OK;
     }
@@ -118,12 +118,18 @@ BreakKernelError break_kernel_weapon_spread_update_if_required(
     if (result != BREAK_KERNEL_OK) return result;
     actor->spread_update_required = false;
     actor->last_spread_update_tick = actor->now_tick;
+    if (actor->spread_update_cooldown_stage == WEAPON_SPREAD_COOLDOWN_ACTIVE &&
+        actor->now_tick >= actor->next_fire_tick) {
+        actor->spread_update_cooldown_stage = WEAPON_SPREAD_COOLDOWN_EXPIRED;
+    } else if (actor->spread_update_cooldown_stage == WEAPON_SPREAD_COOLDOWN_EXPIRED) {
+        actor->spread_update_cooldown_stage = WEAPON_SPREAD_COOLDOWN_NONE;
+    }
     *out_updated = true;
     return BREAK_KERNEL_OK;
 }
 ```
 
-Do not change the explicit one-step primitive. Run `./build-predict/test_break_kernel_weapons`; expected **27/27**, including cooldown, cleanup and non-owner cases.
+Do not change the explicit one-step primitive. Run `./build-predict/test_break_kernel_weapons`; expected **29/29**, including cooldown, cleanup and non-owner cases.
 
 - [ ] **Step 4: Switch only the production caller and run regressions**
 
@@ -135,7 +141,7 @@ Replace core_app's unconditional `break_kernel_weapon_spread_update` call with o
 ctest --test-dir build-predict -R '^test_core_app_(remote_input|network_remote_input_(fire|revive))' --output-on-failure
 ```
 
-Expected: core_app combat **32/32**, Session **57/57**, remote-input/revive **14/14**, including unchanged single-shot spread geometry. Commit with `weapons: schedule spread updates by fire mode`.
+Expected: core_app combat **33/33**, Session **57/57**, remote-input/revive **14/14**, including unchanged single-shot spread geometry. Commit with `weapons: schedule spread updates by fire mode`.
 
 ### Task 2: Sanitizers, documentation and delivery
 
@@ -166,7 +172,7 @@ ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
   ctest --test-dir build-aoi-asan -R '^test_core_app_(remote_input|network_remote_input_(fire|revive))' --output-on-failure
 ```
 
-Require kernel **27/27**, core_app combat **32/32**, Session **57/57**, remote-input/revive **14/14**, with no sanitizer/leak diagnostics.
+Require kernel **29/29**, core_app combat **33/33**, Session **57/57**, remote-input/revive **14/14**, with no sanitizer/leak diagnostics.
 
 - [ ] **Step 2: Synchronize documentation**
 
@@ -191,7 +197,15 @@ Fetch `origin`, rebase only if necessary and rerun affected checks. Push `master
 
 ## Implementation evidence (2026-12-17)
 
-- The new API first failed compilation; the changed production component then failed with a 0.02 difference under the old caller. Kernel tests now pass 27/27 and core_app combat 32/32 in both ordinary and Snowflake+ASan+UBSan builds. Session passes 57/57 and remote-input/revive 14/14 in both builds.
+- The new API first failed compilation; the changed production component then failed with a 0.02 difference under the old caller. Kernel tests now pass 29/29 and core_app combat 33/33 in both ordinary and Snowflake+ASan+UBSan builds. Session passes 57/57 and remote-input/revive 14/14 in both builds.
 - The first scheduler gated cooldown solely by `next_fire_tick`, so a re-equip restarted updates while preserving that cooldown. The new test caught it. Cooldown now continues only after an initial scheduled update in the same equipment cycle; equipment cleanup clears pending and last-update history without changing the existing cooldown fields.
 - The explicit one-step primitive is unchanged and does not mutate scheduling history. `test_animation` also passes 49/49, confirming that the older 64-bit mask and 0–127 per-layer enable work already covers the outdated mask gap without a new API.
 - Full CTest, final contracts and independent review remain required before remote delivery.
+
+
+## Independent review fixes (2026-12-17)
+
+- agent-853 found that production never advanced the weapon clock after initial reload. A new three-shot hitscan/projectile regression reproduced a 0.72 deficit before the fix. core_app now calls `break_kernel_weapon_tick` exactly once per combat tick before pumping requests; the second shot reaches 3.0 and the third uses it.
+- Cooldown now includes the expiry and following updates, matching `Single.cpp`'s entry-positive `m_next_shot` and subsequent `keepUpdating` behavior rather than documenting a local readiness cutoff. The three-tick sequence is 2.18, 2.06, 1.94, 1.82 and 1.70.
+- Added same-tick batch/defer, pending-preserving errors, stale/missing equipment, non-owner and explicit-step history coverage. Corrected stale public comments and the misplaced attack-zero test comment. Focused ordinary and Snowflake+ASan+UBSan results are kernel 29/29, combat 33/33, Session 57/57 and remote-input/revive 14/14.
+- Full CTest and final contracts must be rerun on these fixes; the earlier full result does not cover this multi-shot defect.

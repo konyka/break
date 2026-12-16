@@ -921,3 +921,12 @@ TDD 先缺字段编译 RED，再于仅声明字段时得到重置值 2.18（期�
 证据为 **source-derived + unit/component + existing production regression**：零冷却 0.1 s 更新后为 2.18，继续 idle 保持；三 tick 冷却为 2.18、2.06、1.94，第四个 tick 不执行。core_app 旧实现第二 tick 为 2.26，修正后 tick 2/3 都是 2.28。kernel 调度用例先编译 RED，生产组件先在旧调用下得到 0.02 的期望差，再实现和接线。普通与 Snowflake+ASan+UBSan 的 kernel **27/27**、combat **32/32**、Session **57/57**、remote-input/revive **14/14** 均通过。
 
 这不对齐自动开火、其他 muzzle/spinup 计时器、后座视角或 AI/双持分支，也没有动态 Cry 差分或跨机/原生平台证据。另经核对，骨骼旧 `bone_mask` 已支持 64 位任意位组合，`joint_enabled` 已覆盖 0–127 逐层启停，原始“只能单独选择 0–63”的描述不再代表现状，无需重复新增接口。
+
+
+### 复审修正：武器时钟与到期后续更新（2026-12-17）
+
+初版调度在生产只覆盖首发，原因是 core_app 没有在绑定初始装填之后推进武器时钟。现在每个 combat tick 在请求 pump 前推进一次 User 武器时钟，第二次射击能正常调度，第三次使用钳制后的 3.0；hitscan/projectile 的三发生产组件用例在修复前均复现 0.72 差距，修复后通过。
+
+参考 `Single.cpp:248-254,307-325` 在冷却到期的那次更新仍令 `keepUpdating=true`，下一次也执行 recoil。Break 用 active→expiry-processed→none 阶段保留到期和随后一次更新，不再把 readiness 截断描述为 Cry 原行为。三 tick 冷却的序列扩展为 2.18、2.06、1.94、1.82、1.70。新 pending 请求不被同 tick 历史吞掉，错误调用原子性、非 owner、显式单步与换枪清理也有直接回归。
+
+普通及 Snowflake+ASan+UBSan 的 kernel **29/29**、combat **33/33**、Session **57/57**、remote-input/revive **14/14**。公共注释已同步为 accepted-shot/cooldown 调度。这里仍未实现自动开火、其他 CSingle 计时器或动态 Cry 差分；修复后的完整 CTest 与最终合同另行记录。

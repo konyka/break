@@ -868,3 +868,10 @@ Cry 服务端 `SvRequestShoot`/`NetShoot` 不校验声称命中点距离，`WEAP
 服务端战斗现在按 fire-mode 请求推进散布，而不是每个 combat tick 无条件衰减。接受的 BRCF 经权威 `break_kernel_weapon_fire` 设置 pending；零冷却只执行一次后续更新，冷却在同装备周期内继续到就绪，合法 idle 为 OK/false。网络不负责客户端计时，也没有新增消息或 Snowflake 改动。
 
 普通及 Snowflake+ASan+UBSan 的 remote-input/revive 均为 **14/14**，单发方向与散布仍匹配既有生产断言。直接 kernel/combat/Session 分别为 **27/27、32/32、57/57**，覆盖冷却边界、换枪清理、非法输入和非 owner。这里不新增自动开火、客户端伤害授权或其他 CSingle 定时器，跨机和动态 Cry 不在证据范围内。
+
+
+### 复审修正：多射击的武器时钟（2026-12-17）
+
+生产服务端每个 combat tick 现在推进一次 User 武器时钟，再处理网络开火请求，修复独立复审发现的第二次及后续射击无法调度的问题。冷却到期和随后一次 spread 更新都执行，保持 Cry `m_next_shot`/`keepUpdating` 的边界语义；请求去重、伤害裁决和客户端权限未变。
+
+普通与 Snowflake+ASan+UBSan 的 remote-input/revive 均 **14/14**。直接 kernel/combat/Session 为 **29/29、33/33、57/57**，其中 hitscan/projectile 三发用例先复现第二发后与 3.0 相差 0.72，再取得 GREEN。全量结果只在修复后的完整运行后记录。

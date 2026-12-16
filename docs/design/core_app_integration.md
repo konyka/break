@@ -3206,3 +3206,10 @@ Chaser 位置同时是 object 1 皮肤资源的内容，冻结后不再触发 re
 零冷却射击后只执行一次更新，生产组件 tick 2/3 均由旧连续衰减的 2.26 修正为 2.28。三 tick 冷却在首次调度后允许继续更新至就绪，换枪清调度历史且不重启冷却更新。显式 `break_kernel_weapon_spread_update` 的单步合同不变，其他宿主不受影响；没有新增网络字段或配置。
 
 TDD 包括 API 编译 RED、生产实际 2.26 对期望 2.28 的 RED、零/正冷却、同 tick 去重、换枪、非法参数与非 owner。普通及 Snowflake+ASan+UBSan 的 kernel **27/27**、core_app combat **32/32**、Session **57/57**、remote-input/revive **14/14** 均通过，现有单发 spread、跳跃、蹲伏、载具和 REVIVE 回路保持通过。
+
+
+### 复审修正：生产武器时钟与多射击（2026-12-17）
+
+`core_app_combat_tick` 现在在 projectile advance 和 fire pump 之前，对绑定 User 调用一次 `break_kernel_weapon_tick(1)`，使 accepted shot、冷却和 spread scheduler 使用真实推进的 `now_tick`。独立复审发现此前只完成初始装填时钟，导致第二次射击无法调度；新增 hitscan/projectile 三发用例先复现第二发后与 3.0 相差 0.72，再证明修复后第二发钳制到 3.0、第三发被接受。
+
+冷却状态在活动中、到期已处理、完成之间转换，冷却到期和随后一次更新都执行，与参考 `keepUpdating` 一致。新的 kernel 测试还覆盖同 tick 批次与推迟、pending 的错误原子性、非 owner 及显式单步不修改调度历史。普通及 sanitizer 的 kernel **29/29**、combat **33/33**、Session **57/57**、remote-input/revive **14/14**。`core_app_combat.h` 与 kernel 公共注释已改为实际调度规则。

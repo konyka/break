@@ -17373,3 +17373,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **验证**：普通及 Snowflake+ASan+UBSan 的 kernel **27/27**、core_app combat **32/32**、Session **57/57**、remote-input/revive **14/14**，无 sanitizer/leak 报告。生产 tick 2/3 均钉住一次更新后的 2.28，既有真实单发 spread 与 REVIVE 回路保持通过。
 - **骨骼遮罩核对**：现有 `bone_mask` 已支持 64 位任意组合，`joint_enabled` 已支持 0–127 逐层启停，原始“只能单独选择 0–63”的缺口已由此前实现关闭，本轮不重复新增接口；`test_animation` **49/49**。
 - **边界**：只交付既有 spread 的调度，不实现自动开火、后座视角、hints/randomness、双持或全部 CSingle timers。全量、最终合同与独立复审按实际结果记录，长期 CryENGINE 一致性目标继续 active。
+
+
+## fire-mode 调度的独立复审修复（2026-12-17）
+
+- **关键缺陷**：agent-853 指出生产武器时钟在初始装填后不再推进，第二次射击的 pending 被 `last_spread_update_tick == now_tick` 吞掉。新增 hitscan/projectile 三发生产回归，修复前与 3.0 相差 0.72；现在每 combat tick 在 pump 前推进一次 User 时钟，第二发后钳制到 3.0，第三发使用新状态。
+- **冷却边界**：按参考 entry-positive `m_next_shot` 和 `keepUpdating`，增加活动中→到期已处理→完成三个阶段，冷却到期和随后一次更新都执行。三 tick 序列为 2.18、2.06、1.94、1.82、1.70；不再把 readiness 截断当成参考语义。
+- **覆盖补强**：新增同 tick 多发与推迟、pending 的错误原子性、非 owner、显式单步不改历史用例，并修正测试注释位置及公共 API 注释。普通及 Snowflake+ASan+UBSan 的 kernel **29/29**、combat **33/33**、Session **57/57**、remote-input/revive **14/14**，无 sanitizer/leak 报告。
+- **门禁状态**：初版完整 CTest 与合同虽通过，但不覆盖多射击，不能用来关闭上述问题。修复后的全量、最终合同和 scoped 复审另行记录，长期 CryENGINE 一致性目标继续 active。
