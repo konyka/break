@@ -170,6 +170,7 @@ BreakFlowError break_flow_runtime_set_camera_host(
     BreakFlowRuntime *runtime, Entity local_player,
     const MovieCameraFlowCamera *initial_camera);
 MovieCameraFlowHost *break_flow_runtime_camera_host(BreakFlowRuntime *runtime);
+bool break_flow_runtime_has_camera(const BreakFlowRuntime *runtime);
 BreakFlowError break_flow_runtime_reset(BreakFlowRuntime *runtime);
 BreakFlowError break_flow_runtime_post(BreakFlowRuntime *runtime, u32 event_key,
                                        Entity entity, f32 value);

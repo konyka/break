@@ -2027,6 +2027,7 @@ add_library(core_app_movie STATIC
     src/movie/movie_playback.c
     src/movie/movie_entity_node.c
     src/movie/movie_camera_node.c
+    src/movie/movie_camera_math.c
     src/movie/movie_cvar_node.c
     src/movie/movie_environment_shake.c
     src/movie/movie_event_node.c

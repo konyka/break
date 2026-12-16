@@ -3846,6 +3846,31 @@ static bool prepare_view_shake_assets(const char *root, u32 mode) {
     node.type = BREAK_FLOW_NODE_EVENT;
     node.event_key = 1001u;
     if (break_flow_node_add(graph, &node, &event) != BREAK_FLOW_OK) goto finished;
+    if (mode >= 3u) {
+        node.type = mode == 3u || mode == 5u ? BREAK_FLOW_NODE_CAMERA_YPR
+                                             : BREAK_FLOW_NODE_CAMERA;
+        node.entity = (Entity){2u, mode == 5u ? 2u : 1u};
+        if (mode == 4u) {
+            node.a = 4.0f;
+            node.b = 5.0f;
+            node.c = 6.0f;
+            node.e = 1.0f;
+            node.g = 0.7f;
+            node.h = 1.0f;
+        }
+        u32 camera = 0u;
+        if (break_flow_node_add(graph, &node, &camera) != BREAK_FLOW_OK) goto finished;
+        link = (BreakFlowLinkDesc){BREAK_FLOW_PORT_VALUE, event, BREAK_FLOW_EVENT_VALUE_OUT,
+                                   camera, mode == 3u || mode == 5u ? 0u : 2u};
+        if (break_flow_link_add(graph, &link, &link_id) != BREAK_FLOW_OK) goto finished;
+        if (mode == 3u || mode == 5u) {
+            link.target_port = 1u;
+            if (break_flow_link_add(graph, &link, &link_id) != BREAK_FLOW_OK) goto finished;
+            link.target_port = 2u;
+            if (break_flow_link_add(graph, &link, &link_id) != BREAK_FLOW_OK) goto finished;
+        }
+        goto write_graph;
+    }
     node.type = mode != 0u ? BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE_EX
                            : BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE;
     node.entity = (Entity){2u, 1u};
@@ -3905,6 +3930,7 @@ static bool prepare_view_shake_assets(const char *root, u32 mode) {
                                    stop, BREAK_FLOW_VIEW_SHAKE_STOP_IN};
         if (break_flow_link_add(graph, &link, &link_id) != BREAK_FLOW_OK) goto finished;
     }
+write_graph:
     if (break_flow_serialize(graph, bytes, sizeof(bytes), &size) != BREAK_FLOW_OK) goto finished;
     int written = snprintf(path, sizeof(path), "%s/level.fg", root);
     if (written <= 0 || (usize)written >= sizeof(path)) goto finished;
@@ -5481,6 +5507,160 @@ TEST(environment_shake_placeholder_keeps_no_movie_scenario_rejections) {
     ASSERT_EQ(rejected, 2u);
 }
 
+TEST(camera_flow_nodes_drive_the_core_app_system_camera_with_or_without_a_sequence) {
+    static const char scenario_text[] =
+        "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n"
+        "1 level\n1 key w 1\n90 quit\n";
+    static const char movie_text[] = "<Sequence EndTime=\"5\"><Nodes/></Sequence>";
+    char assets[512], scenario_path[512], movie_path[512], trace_with[512], trace_without[512];
+    FILE *file;
+    test_tmp(assets, sizeof(assets), "core_app_camera_flow_assets");
+    ASSERT_TRUE(prepare_view_shake_assets(assets, 3u));
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_camera_flow_scenario");
+    test_tmp(movie_path, sizeof(movie_path), "core_app_camera_flow_xml");
+    test_tmp(trace_with, sizeof(trace_with), "core_app_camera_flow_with_trace");
+    test_tmp(trace_without, sizeof(trace_without), "core_app_camera_flow_without_trace");
+    file = fopen(scenario_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(scenario_text, file);
+    (void)fclose(file);
+    file = fopen(movie_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(movie_text, file);
+    (void)fclose(file);
+    for (u32 run = 0u; run < 2u; ++run) {
+        CoreAppConfig config;
+        memset(&config, 0, sizeof(config));
+        config.render_mode = CORE_APP_RENDER_RECORD;
+        config.audio_mode = CORE_APP_AUDIO_RECORD;
+        config.fixed_step = true;
+        config.asset_root = assets;
+        config.scenario_path = scenario_path;
+        config.trace_path = run == 0u ? trace_with : trace_without;
+        config.movie_path = run == 0u ? movie_path : NULL;
+        int exit_code = -1;
+        ASSERT_EQ(core_app_run(&config, &exit_code), BREAK_RUNTIME_OK);
+        ASSERT_EQ(exit_code, 0);
+    }
+    double after[2][3] = {{0.0}};
+    u32 after_ticks[2] = {0u, 0u};
+    for (u32 run = 0u; run < 2u; ++run) {
+        const char *path = run == 0u ? trace_with : trace_without;
+        file = fopen(path, "rb");
+        ASSERT_NOT_NULL(file);
+        char line[1024];
+        while (fgets(line, (int)sizeof(line), file)) {
+            unsigned tick = 0u;
+            double x = 0.0, y = 0.0, z = 0.0, dx = 0.0, dy = 0.0, dz = 0.0;
+            const char *m = strstr(line, "event=camera_flow ");
+            if (!m || sscanf(m, "event=camera_flow tick=%u pos=%lf,%lf,%lf dir=%lf,%lf,%lf",
+                             &tick, &x, &y, &z, &dx, &dy, &dz) != 7) {
+                continue;
+            }
+            if (tick > 35u) {
+                after[run][0] = dx;
+                after[run][1] = dy;
+                after[run][2] = dz;
+                after_ticks[run]++;
+            }
+        }
+        (void)fclose(file);
+        (void)remove(path);
+    }
+    ASSERT_TRUE(after_ticks[0] > 40u && after_ticks[1] > 40u);
+    for (u32 run = 0u; run < 2u; ++run) {
+        MovieVec3 expected = movie_camera_viewdir((MovieVec3){1.0f, 1.0f, 1.0f});
+        ASSERT_FLOAT_EQ(after[run][0], expected.x, 2e-4);
+        ASSERT_FLOAT_EQ(after[run][1], expected.y, 2e-4);
+        ASSERT_FLOAT_EQ(after[run][2], expected.z, 2e-4);
+    }
+    ASSERT_FLOAT_EQ(after[0][0], after[1][0], 1e-9);
+    (void)remove(scenario_path);
+    (void)remove(movie_path);
+    (void)TEST_RMDIR(assets);
+}
+
+TEST(camera_flow_position_and_roll_activate_and_non_local_nodes_do_nothing) {
+    static const char scenario_text[] =
+        "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n"
+        "1 level\n1 key w 1\n90 quit\n";
+    static const char movie_text[] = "<Sequence EndTime=\"5\"><Nodes/></Sequence>";
+    char scenario_path[512], movie_path[512];
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_camera_position_scenario");
+    test_tmp(movie_path, sizeof(movie_path), "core_app_camera_position_xml");
+    FILE *file = fopen(scenario_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(scenario_text, file);
+    (void)fclose(file);
+    file = fopen(movie_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(movie_text, file);
+    (void)fclose(file);
+    for (u32 mode = 4u; mode <= 5u; ++mode) {
+        char assets[512], trace_path[512];
+        test_tmp(assets, sizeof(assets), "core_app_camera_position_assets");
+        ASSERT_TRUE(prepare_view_shake_assets(assets, mode));
+        test_tmp(trace_path, sizeof(trace_path), "core_app_camera_position_trace");
+        CoreAppConfig config;
+        memset(&config, 0, sizeof(config));
+        config.render_mode = CORE_APP_RENDER_RECORD;
+        config.audio_mode = CORE_APP_AUDIO_RECORD;
+        config.fixed_step = true;
+        config.asset_root = assets;
+        config.scenario_path = scenario_path;
+        config.trace_path = trace_path;
+        config.movie_path = movie_path;
+        int exit_code = -1;
+        ASSERT_EQ(core_app_run(&config, &exit_code), BREAK_RUNTIME_OK);
+        ASSERT_EQ(exit_code, 0);
+        file = fopen(trace_path, "rb");
+        ASSERT_NOT_NULL(file);
+        char line[1024];
+        double last_pos[3] = {0.0}, last_ypr[3] = {0.0}, before_pos[3] = {0.0};
+        u32 after = 0u, applied = 0u;
+        while (fgets(line, (int)sizeof(line), file)) {
+            unsigned tick = 0u;
+            double x = 0.0, y = 0.0, z = 0.0, dx = 0.0, dy = 0.0, dz = 0.0;
+            const char *m = strstr(line, "event=camera_flow ");
+            double yaw = 0.0, pitch = 0.0, roll = 0.0;
+            unsigned count = 0u;
+            if (!m || sscanf(m, "event=camera_flow tick=%u pos=%lf,%lf,%lf dir=%lf,%lf,%lf ypr=%lf,%lf,%lf applied=%u",
+                             &tick, &x, &y, &z, &dx, &dy, &dz, &yaw, &pitch, &roll,
+                             &count) != 11) continue;
+            if (tick < 30u) {
+                before_pos[0] = x;
+                before_pos[1] = y;
+                before_pos[2] = z;
+            }
+            if (tick > 35u) {
+                last_pos[0] = x;
+                last_pos[1] = y;
+                last_pos[2] = z;
+                last_ypr[0] = yaw;
+                last_ypr[1] = pitch;
+                last_ypr[2] = roll;
+                applied = count;
+                after++;
+            }
+        }
+        (void)fclose(file);
+        (void)remove(trace_path);
+        (void)TEST_RMDIR(assets);
+        ASSERT_TRUE(after > 40u);
+        if (mode == 4u) {
+            ASSERT_TRUE(last_pos[0] < 4.0f);
+            ASSERT_FLOAT_EQ(last_ypr[2], 1.0f, 1e-5);
+            ASSERT_TRUE(applied > 0u);
+        } else {
+            ASSERT_TRUE(last_pos[0] < 4.0f);
+            ASSERT_EQ(applied, 0u);
+            ASSERT_TRUE(last_pos[2] > before_pos[2] + 1.0);
+        }
+    }
+    (void)remove(scenario_path);
+    (void)remove(movie_path);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(scenario_rejects_tick_regression_without_partial_events);
     RUN_TEST(scenario_parses_audio_device_switches);
@@ -5596,6 +5776,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(cut_scene_no_triggers_drops_the_area_enter);
     RUN_TEST(environment_shake_changes_the_real_core_app_view_from_the_first_tick);
     RUN_TEST(environment_shake_placeholder_keeps_no_movie_scenario_rejections);
+    RUN_TEST(camera_flow_nodes_drive_the_core_app_system_camera_with_or_without_a_sequence);
+    RUN_TEST(camera_flow_position_and_roll_activate_and_non_local_nodes_do_nothing);
     RUN_TEST(cut_scene_no_world_sounds_mutes_the_world_while_it_plays);
     RUN_TEST(cut_scene_controlled_actor_flag_hides_the_user_from_the_chaser);
     RUN_TEST(cut_scene_controlled_actor_flag_hides_the_user_object);

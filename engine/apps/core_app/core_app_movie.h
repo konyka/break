@@ -9,6 +9,7 @@
 
 #include <core/types.h>
 #include <math/math.h>
+#include <movie/movie_camera_flow_node.h>
 #include <movie/movie_view.h>
 #include <movie/movie_xml.h>
 #include <runtime/runtime_types.h>
@@ -138,6 +139,12 @@ void core_app_movie_view(const CoreAppMovie *movie, CoreAppMovieView *out);
 /* The borrowed view system and the follow view used as the local actor's view. */
 MovieViewSystem *core_app_movie_view_system(CoreAppMovie *movie);
 u32 core_app_movie_user_view_id(const CoreAppMovie *movie);
+/* The active view as the system camera used by Camera flow nodes. */
+BreakRuntimeError core_app_movie_get_system_camera(const CoreAppMovie *movie,
+                                                   MovieCameraFlowCamera *out);
+BreakRuntimeError core_app_movie_set_system_camera(CoreAppMovie *movie,
+                                                   const MovieCameraFlowCamera *camera);
+void core_app_movie_clear_system_camera(CoreAppMovie *movie);
 /* CView::ResetShaking on every view when a level or save is replaced. */
 void core_app_movie_reset_shaking(CoreAppMovie *movie);
 /* SetBlendParams, the PlaySequence flow node's BlendPosSpeed,

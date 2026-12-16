@@ -16,3 +16,7 @@ MovieVec3 movie_camera_angles_ypr_matrix(const MovieCameraMat3 *matrix);
 MovieVec3 movie_camera_angles_ypr_direction(MovieVec3 direction, f32 roll);
 /* CCamera::CreateViewdir. */
 MovieVec3 movie_camera_viewdir(MovieVec3 ypr);
+
+/* Cry GetQuatFromMat33 and Quat GetColumn0/1/2. */
+MovieQuat movie_camera_quat_from_matrix(const MovieCameraMat3 *matrix);
+MovieCameraMat3 movie_camera_matrix_from_quat(MovieQuat rotation);

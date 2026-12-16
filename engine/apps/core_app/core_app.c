@@ -156,6 +156,7 @@ typedef struct CoreLevel {
     f32 movie_locomotion_time[2];
     Vec3 previous_user_position;
     bool previous_user_position_valid;
+    bool camera_flow_active;
     AnimFacialLibrary facial;
     AnimMorphSet face_morphs;
     Vec3 face_delta;
@@ -3550,6 +3551,70 @@ static BreakRuntimeError app_trace_level_users(CoreApp *app, u32 tick) {
     return BREAK_RUNTIME_OK;
 }
 
+static BreakRuntimeError app_ensure_flow_movie(CoreApp *app) {
+    if (app->movie) return BREAK_RUNTIME_OK;
+    static const char empty_movie[] = "<Sequence EndTime=\"5\"><Nodes/></Sequence>";
+    char error[160];
+    BreakRuntimeError result = core_app_movie_create(empty_movie, sizeof(empty_movie) - 1u,
+                                                     &app->movie, error, sizeof(error));
+    if (result != BREAK_RUNTIME_OK) {
+        fprintf(stderr, "core_app: camera flow: %s\n", error[0] ? error : "creation failed");
+        return result;
+    }
+    MovieCharacterHooks animation_hooks;
+    memset(&animation_hooks, 0, sizeof(animation_hooks));
+    animation_hooks.user = app;
+    animation_hooks.driven_motion = app_movie_animation_driven_motion;
+    animation_hooks.start = app_movie_animation_start;
+    animation_hooks.duration = app_movie_animation_duration;
+    animation_hooks.seek = app_movie_animation_seek;
+    animation_hooks.stop = app_movie_animation_stop;
+    core_app_movie_set_character_hooks(app->movie, &animation_hooks);
+    core_app_movie_set_script_hooks(app->movie, app, app_movie_set_global, app_movie_set_in_table);
+    if (app->config.cvars) {
+        app->movie_cvars = app->config.cvars;
+        core_app_movie_set_cvar_hooks(app->movie, app, app_movie_get_cvar, app_movie_set_cvar);
+    }
+    return BREAK_RUNTIME_OK;
+}
+
+static BreakRuntimeError app_sync_camera_flow(CoreApp *app) {
+    if (!break_flow_runtime_has_camera(app->level->flow)) {
+        app->level->camera_flow_active = false;
+        if (app->movie) core_app_movie_clear_system_camera(app->movie);
+        return BREAK_RUNTIME_OK;
+    }
+    BreakRuntimeError result = app_ensure_flow_movie(app);
+    if (result != BREAK_RUNTIME_OK) return result;
+    MovieCameraFlowCamera camera;
+    result = core_app_movie_get_system_camera(app->movie, &camera);
+    if (result != BREAK_RUNTIME_OK) return result;
+    return break_flow_runtime_set_camera_host(app->level->flow, app->level->user, &camera) ==
+            BREAK_FLOW_OK ? BREAK_RUNTIME_OK : BREAK_RUNTIME_FAILED;
+}
+
+static BreakRuntimeError app_apply_camera_flow(CoreApp *app, u32 tick) {
+    if (!break_flow_runtime_has_camera(app->level->flow) || !app->movie) {
+        return BREAK_RUNTIME_OK;
+    }
+    const MovieCameraFlowHost *host = break_flow_runtime_camera_host(app->level->flow);
+    if (!host) return BREAK_RUNTIME_FAILED;
+    if (host->apply_count > 0u) app->level->camera_flow_active = true;
+    BreakRuntimeError result = BREAK_RUNTIME_OK;
+    if (app->level->camera_flow_active) {
+        result = core_app_movie_set_system_camera(app->movie, &host->camera);
+    }
+    if (result != BREAK_RUNTIME_OK) return result;
+    return app_trace(app,
+        "COREAPPTRACE version=1 event=camera_flow tick=%u pos=%.9g,%.9g,%.9g"
+        " dir=%.9g,%.9g,%.9g ypr=%.9g,%.9g,%.9g applied=%u\n", tick,
+        (double)host->camera.position.x, (double)host->camera.position.y,
+        (double)host->camera.position.z, (double)host->camera.direction.x,
+        (double)host->camera.direction.y, (double)host->camera.direction.z,
+        (double)host->camera.ypr.x, (double)host->camera.ypr.y,
+        (double)host->camera.ypr.z, app->level->camera_flow_active ? 1u : 0u);
+}
+
 static BreakRuntimeError app_sync_view_shake(CoreApp *app) {
     MovieViewShakeNodeHost host;
     MovieViewSystem *views;
@@ -3575,7 +3640,8 @@ static BreakRuntimeError app_tick_level(CoreApp *app, u32 tick,
     level->triggers_disabled = (app_movie_flags(app) & MOVIE_SEQUENCE_NO_TRIGGERS) != 0;
     level->ai_ignores_user = (app_movie_flags(app) & MOVIE_SEQUENCE_NO_CONTROLLED_ACTOR) != 0;
     break_kernel_tick(level->actor_runtime, CORE_APP_FIXED_DT);
-    result = app_sync_view_shake(app);
+    result = app_sync_camera_flow(app);
+    if (result == BREAK_RUNTIME_OK) result = app_sync_view_shake(app);
     if (result != BREAK_RUNTIME_OK) return result;
     BreakFlowError flow = break_flow_runtime_tick(level->flow);
     if (flow != BREAK_FLOW_OK) {
@@ -3584,6 +3650,8 @@ static BreakRuntimeError app_tick_level(CoreApp *app, u32 tick,
             " tick=%u status=%u\n", level->generation, tick, (unsigned)flow);
         if (result != BREAK_RUNTIME_OK) return result;
     }
+    result = app_apply_camera_flow(app, tick);
+    if (result != BREAK_RUNTIME_OK) return result;
     u32 items = 0u;
     if (break_kernel_inventory_count(level->actor_runtime, level->user,
                                    CORE_APP_FLOW_ITEM, &items) != BREAK_KERNEL_OK) {

@@ -44,3 +44,43 @@ MovieVec3 movie_camera_viewdir(MovieVec3 ypr) {
     MovieVec3 direction = {-sz * cx, cz * cx, sx};
     return direction;
 }
+
+MovieQuat movie_camera_quat_from_matrix(const MovieCameraMat3 *m) {
+    const f32 tr = m->m[0][0] + m->m[1][1] + m->m[2][2];
+    if (tr > 0.0f) {
+        const f32 s = sqrtf(tr + 1.0f), p = 0.5f / s;
+        MovieQuat q = {s * 0.5f, (m->m[2][1] - m->m[1][2]) * p,
+                       (m->m[0][2] - m->m[2][0]) * p, (m->m[1][0] - m->m[0][1]) * p};
+        return q;
+    }
+    if (m->m[0][0] >= m->m[1][1] && m->m[0][0] >= m->m[2][2]) {
+        const f32 s = sqrtf(m->m[0][0] - m->m[1][1] - m->m[2][2] + 1.0f), p = 0.5f / s;
+        MovieQuat q = {(m->m[2][1] - m->m[1][2]) * p, s * 0.5f,
+                       (m->m[1][0] + m->m[0][1]) * p, (m->m[2][0] + m->m[0][2]) * p};
+        return q;
+    }
+    if (m->m[1][1] >= m->m[0][0] && m->m[1][1] >= m->m[2][2]) {
+        const f32 s = sqrtf(m->m[1][1] - m->m[2][2] - m->m[0][0] + 1.0f), p = 0.5f / s;
+        MovieQuat q = {(m->m[0][2] - m->m[2][0]) * p, (m->m[0][1] + m->m[1][0]) * p,
+                       s * 0.5f, (m->m[2][1] + m->m[1][2]) * p};
+        return q;
+    }
+    const f32 s = sqrtf(m->m[2][2] - m->m[0][0] - m->m[1][1] + 1.0f), p = 0.5f / s;
+    MovieQuat q = {(m->m[1][0] - m->m[0][1]) * p, (m->m[0][2] + m->m[2][0]) * p,
+                   (m->m[1][2] + m->m[2][1]) * p, s * 0.5f};
+    return q;
+}
+
+MovieCameraMat3 movie_camera_matrix_from_quat(MovieQuat q) {
+    MovieCameraMat3 m;
+    m.m[0][0] = 2.0f * (q.x * q.x + q.w * q.w) - 1.0f;
+    m.m[0][1] = 2.0f * (q.x * q.y - q.z * q.w);
+    m.m[0][2] = 2.0f * (q.x * q.z + q.y * q.w);
+    m.m[1][0] = 2.0f * (q.y * q.x + q.z * q.w);
+    m.m[1][1] = 2.0f * (q.y * q.y + q.w * q.w) - 1.0f;
+    m.m[1][2] = 2.0f * (q.y * q.z - q.x * q.w);
+    m.m[2][0] = 2.0f * (q.z * q.x - q.y * q.w);
+    m.m[2][1] = 2.0f * (q.z * q.y + q.x * q.w);
+    m.m[2][2] = 2.0f * (q.z * q.z + q.w * q.w) - 1.0f;
+    return m;
+}

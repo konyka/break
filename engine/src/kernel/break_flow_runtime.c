@@ -642,6 +642,10 @@ BreakFlowError break_flow_runtime_set_camera_host(
     return BREAK_FLOW_OK;
 }
 
+bool break_flow_runtime_has_camera(const BreakFlowRuntime *runtime) {
+    return runtime && runtime->has_camera_nodes;
+}
+
 MovieCameraFlowHost *break_flow_runtime_camera_host(BreakFlowRuntime *runtime) {
     if (!runtime || break_flow_runtime_check_owner(runtime) != BREAK_FLOW_OK) return NULL;
     return &runtime->camera_host;

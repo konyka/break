@@ -36,6 +36,8 @@ struct CoreAppMovie {
     bool (*cvar_set)(void *user, const char *name, f32 value);
     /* The reference view system the movie camera is handed to. */
     MovieViewSystem views;
+    MovieCameraFlowCamera system_camera;
+    bool system_camera_override;
     u32 follow_view;
     Vec3 follow_eye;
     Vec3 follow_target;
@@ -674,6 +676,48 @@ MovieViewSystem *core_app_movie_view_system(CoreAppMovie *movie) {
     return movie ? &movie->views : NULL;
 }
 
+BreakRuntimeError core_app_movie_get_system_camera(const CoreAppMovie *movie,
+                                                   MovieCameraFlowCamera *out) {
+    if (!movie || !out) return BREAK_RUNTIME_INVALID;
+    const MovieView *view = NULL;
+    for (u32 i = 0u; i < movie->views.view_count; ++i) {
+        if (movie->views.views[i].id == movie->views.active_view_id) {
+            view = &movie->views.views[i];
+            break;
+        }
+    }
+    if (!view) return BREAK_RUNTIME_STALE;
+    if (movie->system_camera_override) {
+        const MovieCameraMat3 override_matrix = movie_camera_orientation_ypr(movie->system_camera.ypr);
+        *out = movie->system_camera;
+        out->direction = (MovieVec3){override_matrix.m[0][1], override_matrix.m[1][1],
+                                    override_matrix.m[2][1]};
+        return BREAK_RUNTIME_OK;
+    }
+    const MovieCameraMat3 matrix = movie_camera_matrix_from_quat(view->params.rotation);
+    out->position = view->params.position;
+    out->direction = (MovieVec3){matrix.m[0][1], matrix.m[1][1], matrix.m[2][1]};
+    out->ypr = movie_camera_angles_ypr_matrix(&matrix);
+    return BREAK_RUNTIME_OK;
+}
+
+BreakRuntimeError core_app_movie_set_system_camera(CoreAppMovie *movie,
+                                                   const MovieCameraFlowCamera *camera) {
+    if (!movie || !camera) return BREAK_RUNTIME_INVALID;
+    MovieView *view = movie_view_system_view(&movie->views, movie->views.active_view_id);
+    if (!view) return BREAK_RUNTIME_STALE;
+    movie->system_camera = *camera;
+    movie->system_camera_override = true;
+    view->params.position = camera->position;
+    const MovieCameraMat3 matrix = movie_camera_orientation_ypr(camera->ypr);
+    view->params.rotation = movie_camera_quat_from_matrix(&matrix);
+    return BREAK_RUNTIME_OK;
+}
+
+void core_app_movie_clear_system_camera(CoreAppMovie *movie) {
+    if (movie) movie->system_camera_override = false;
+}
+
 u32 core_app_movie_user_view_id(const CoreAppMovie *movie) {
     return movie ? movie->follow_view : MOVIE_VIEW_INVALID;
 }
@@ -796,6 +840,14 @@ BreakRuntimeError core_app_movie_camera(CoreAppMovie *movie, f32 dt, Vec3 follow
     movie->follow_eye = follow_eye;
     movie->follow_target = follow_target;
     (void)movie_view_system_update(&movie->views, dt, view_update, movie, &just_activated);
+    if (movie->system_camera_override) {
+        MovieView *active = movie_view_system_view(&movie->views, movie->views.active_view_id);
+        if (active) {
+            const MovieCameraMat3 matrix = movie_camera_orientation_ypr(movie->system_camera.ypr);
+            active->params.position = movie->system_camera.position;
+            active->params.rotation = movie_camera_quat_from_matrix(&matrix);
+        }
+    }
     view = movie_view_system_view(&movie->views, movie->views.active_view_id);
     if (!view) return BREAK_RUNTIME_FAILED;
     {

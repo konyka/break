@@ -1204,6 +1204,62 @@ TEST(a_non_finite_step_is_refused) {
     core_app_movie_destroy(movie);
 }
 
+TEST(the_system_camera_adapter_roundtrips_the_active_view) {
+    CoreAppMovie *movie = load("<Sequence EndTime=\"1\"><Nodes/></Sequence>");
+    ASSERT_NOT_NULL(movie);
+    MovieCameraFlowCamera camera;
+    ASSERT_EQ(core_app_movie_get_system_camera(movie, &camera), BREAK_RUNTIME_OK);
+    ASSERT_FLOAT_EQ(camera.direction.y, 1.0f, 1e-6f);
+    camera.position = (MovieVec3){1.0f, 2.0f, 3.0f};
+    camera.ypr = (MovieVec3){0.4f, -0.3f, 0.7f};
+    ASSERT_EQ(core_app_movie_set_system_camera(movie, &camera), BREAK_RUNTIME_OK);
+    MovieCameraFlowCamera actual;
+    ASSERT_EQ(core_app_movie_get_system_camera(movie, &actual), BREAK_RUNTIME_OK);
+    ASSERT_FLOAT_EQ(actual.position.x, 1.0f, 0.0f);
+    ASSERT_FLOAT_EQ(actual.position.y, 2.0f, 0.0f);
+    ASSERT_FLOAT_EQ(actual.position.z, 3.0f, 0.0f);
+    ASSERT_FLOAT_EQ(actual.ypr.x, 0.4f, 2e-5f);
+    ASSERT_FLOAT_EQ(actual.ypr.y, -0.3f, 2e-5f);
+    ASSERT_FLOAT_EQ(actual.ypr.z, 0.7f, 2e-5f);
+    MovieCameraMat3 matrix = movie_camera_orientation_ypr(camera.ypr);
+    ASSERT_FLOAT_EQ(actual.direction.x, matrix.m[0][1], 2e-5f);
+    ASSERT_FLOAT_EQ(actual.direction.y, matrix.m[1][1], 2e-5f);
+    ASSERT_FLOAT_EQ(actual.direction.z, matrix.m[2][1], 2e-5f);
+    CoreAppMovieCamera output;
+    ASSERT_EQ(core_app_movie_camera(movie, 0.0f, vec3(0, 0, 0), vec3(0, 0, 1), &output),
+              BREAK_RUNTIME_OK);
+    ASSERT_FLOAT_EQ(output.eye.e[0], 1.0f, 2e-5f);
+    ASSERT_FLOAT_EQ(output.forward.e[0], matrix.m[0][1], 2e-5f);
+    core_app_movie_destroy(movie);
+}
+
+TEST(the_system_camera_adapter_uses_the_sequence_view_not_the_follow_view) {
+    CoreAppMovie *movie = load(kMovie);
+    ASSERT_NOT_NULL(movie);
+    ASSERT_EQ(core_app_movie_play(movie), BREAK_RUNTIME_OK);
+    Vec3 positions[3];
+    bool moved[3];
+    ASSERT_EQ(core_app_movie_update(movie, 0.5f, positions, moved), BREAK_RUNTIME_OK);
+    CoreAppMovieCamera output;
+    ASSERT_EQ(core_app_movie_camera(movie, 0.0f, vec3(0, 0, 0), vec3(0, 0, 1), &output),
+              BREAK_RUNTIME_OK);
+    MovieViewSystem *views = core_app_movie_view_system(movie);
+    MovieView *follow = movie_view_system_view(views, core_app_movie_user_view_id(movie));
+    const MovieVec3 follow_position = follow->params.position;
+    MovieCameraFlowCamera camera;
+    ASSERT_EQ(core_app_movie_get_system_camera(movie, &camera), BREAK_RUNTIME_OK);
+    ASSERT_FLOAT_EQ(camera.position.x, 10.0f, 2e-5f);
+    ASSERT_FLOAT_EQ(camera.position.z, 20.0f, 2e-5f);
+    camera.position = (MovieVec3){30.0f, 40.0f, 50.0f};
+    ASSERT_EQ(core_app_movie_set_system_camera(movie, &camera), BREAK_RUNTIME_OK);
+    ASSERT_FLOAT_EQ(follow->params.position.x, follow_position.x, 0.0f);
+    ASSERT_FLOAT_EQ(follow->params.position.y, follow_position.y, 0.0f);
+    ASSERT_FLOAT_EQ(follow->params.position.z, follow_position.z, 0.0f);
+    ASSERT_EQ(core_app_movie_get_system_camera(movie, &camera), BREAK_RUNTIME_OK);
+    ASSERT_FLOAT_EQ(camera.position.x, 30.0f, 0.0f);
+    core_app_movie_destroy(movie);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(an_empty_sequence_library_is_refused);
     RUN_TEST(a_parent_cycle_keeps_the_cut_scene_flags_finite);
@@ -1242,4 +1298,6 @@ TEST_MAIN_BEGIN()
     RUN_TEST(capture_keys_update_core_app_capture_state);
     RUN_TEST(scene_sound_and_subtitles_reach_core_app);
     RUN_TEST(zero_dt_at_the_same_frame_start_does_not_animate_twice);
+    RUN_TEST(the_system_camera_adapter_roundtrips_the_active_view);
+    RUN_TEST(the_system_camera_adapter_uses_the_sequence_view_not_the_follow_view);
 TEST_MAIN_END()

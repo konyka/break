@@ -67,9 +67,47 @@ TEST(direction_planar_length_uses_the_threshold_and_preserves_roll) {
                 1.57079632679f, atan2f(0.5f, 0.0002f), -0.4f);
 }
 
+TEST(quat_from_matrix_covers_the_reference_four_branches) {
+    MovieCameraMat3 identity = {{{1.0f, 0.0f, 0.0f},
+                                 {0.0f, 1.0f, 0.0f},
+                                 {0.0f, 0.0f, 1.0f}}};
+    MovieQuat q = movie_camera_quat_from_matrix(&identity);
+    ASSERT_FLOAT_EQ(q.w, 1.0f, 0.0f);
+    ASSERT_FLOAT_EQ(q.x, 0.0f, 0.0f);
+    MovieCameraMat3 m = identity;
+    m.m[1][1] = -1.0f;
+    m.m[2][2] = -1.0f;
+    q = movie_camera_quat_from_matrix(&m);
+    ASSERT_FLOAT_EQ(q.w, 0.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(q.x, 1.0f, 1e-6f);
+    m.m[0][0] = -1.0f;
+    m.m[1][1] = 1.0f;
+    q = movie_camera_quat_from_matrix(&m);
+    ASSERT_FLOAT_EQ(q.y, 1.0f, 1e-6f);
+    m.m[1][1] = -1.0f;
+    m.m[2][2] = 1.0f;
+    q = movie_camera_quat_from_matrix(&m);
+    ASSERT_FLOAT_EQ(q.z, 1.0f, 1e-6f);
+}
+
+TEST(matrix_quat_roundtrip_preserves_orientation_columns) {
+    const MovieVec3 ypr = {0.4f, -0.3f, 0.7f};
+    MovieCameraMat3 before = movie_camera_orientation_ypr(ypr);
+    MovieQuat q = movie_camera_quat_from_matrix(&before);
+    MovieCameraMat3 after = movie_camera_matrix_from_quat(q);
+    for (u32 r = 0u; r < 3u; ++r) {
+        for (u32 c = 0u; c < 3u; ++c) {
+            ASSERT_FLOAT_EQ(after.m[r][c], before.m[r][c], 2e-5f);
+        }
+    }
+    ASSERT_FLOAT_EQ(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z, 1.0f, 2e-5f);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(orientation_and_viewdir_match_the_reference_matrix);
     RUN_TEST(axis_conventions_and_vertical_viewdir_follow_yaw_pitch_roll);
     RUN_TEST(matrix_planar_length_uses_the_strict_reference_threshold);
     RUN_TEST(direction_planar_length_uses_the_threshold_and_preserves_roll);
+    RUN_TEST(quat_from_matrix_covers_the_reference_four_branches);
+    RUN_TEST(matrix_quat_roundtrip_preserves_orientation_columns);
 TEST_MAIN_END()
