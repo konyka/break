@@ -17294,3 +17294,12 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **完整验证**：第二轮修复后的完整构建成功，CTest 为 680 项 0 失败、4 项按配置跳过（201.66 秒），其中 `test_font_gpu`、`test_rhi_vk_alloc_fault` 和 `test_rhi_d3d12_blend` 均通过。
 - **最终复审**：独立复审结论为 Ready to merge: Yes，Critical/Important 均为 0。identity 组合无法用像素区分空转、slot/真正 idle 故障的直接覆盖被列为非阻塞测试边界；销毁重试文档已明确为 present/owner release 后。
 - **边界**：8 个同时保留调用的上限是正确性/有界内存取舍，不是生产批处理或性能方案；统一 canvas 集成未交付。D3D12 纯映射测试不等于设备验收，D3D12/Metal 真实绘制、Windows/macOS 实体机均未运行。本切片不表示完整 CryENGINE 一致性目标完成。
+
+
+## 载具乘员权威开火与底盘自遮挡修复（2026-12-16）
+
+- **根因**：生产座位眼位在底盘盒内，combat scene 只忽略射手代理，导致真实回路的弹丸以自身底盘为最近遮挡；accepted/SPAWN 后得到 `projectile_blocked=1`，没有伤害。
+- **实现**：`CoreAppCombatBinding` 尾部携带服务器 `vehicle_body`。仅 occupied 且句柄有效时，当前射线同时忽略射手与该底盘，历史 occluder 按 index+generation 排除同一句柄；其他墙和未乘座行为不变。新增双忽略物理查询，旧单忽略 API 保留包装，网络格式和 Snowflake 未改。
+- **TDD**：组件新字段先编译 RED，永久生产回路先得到 blocked 1。组件三发合同验证座位内命中 health 93、另一堵墙仍阻挡、未乘座后底盘恢复阻挡，最终 launched/impacts/blocked=3/1/2。普通组件 30/30、物理 92/92、既有 remote fire/spread/jump 3/3；永久 `test_core_app_network_remote_input_fire_vehicle` 1/1，tick 40 seated、tick 120 fire，服务端 impact 1/blocked 0。CI 语义通过，Snowflake 选择由 58 增至 59。
+- **Sanitizer 与变异**：Snowflake+ASan+UBSan 的组件 30/30、真实回路 1/1，leak 检测开启。`build-cry-asan` 未启用 Snowflake，其 8/8 不计网络验收；实际网络 sanitizer 使用 `build-aoi-asan`。屏蔽 linked handle 后组件和真实回路均 RED，恢复后均 GREEN。
+- **边界**：只修复固定 User/Chaser 的 linked-chassis 自遮挡；不交付通用枪口、载具武器、多乘员、动态 Cry、跨机或原生 Windows/macOS。完整 CTest 和独立复审在最终交付前另行记录。

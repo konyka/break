@@ -436,4 +436,13 @@ Cry 服务端 `SvRequestShoot`/`NetShoot` 不校验声称命中点距离，`WEAP
 
 上节末尾的未实现清单已被后续提交部分关闭：`BreakCombatSessionConfig.shooter_spread_state` 将可信角速度、姿态、载具与零重力输入交给 `break_kernel_weapon_spread_full`，hitscan 与 projectile 共用；core_app 启用散布时已注册该回调，`CoreAppCombatBinding.user_in_vehicle` 随绑定/重绑更新，因此载具内不会误用空中倍率。core_app 没有蹲伏/卧倒、独立角速度和零重力状态，这三项仍固定为站立、0、否；库层公式已经实现，不能写成库也未实现。
 
-证据：`test_break_combat_session` 的 `spread_state_callback_feeds_rotation_and_stance` 与 `test_core_app_combat` 的 `runtime_spread_state_reports_bound_vehicle_seat`。真实两进程回路未让 User 上车开火，载具内端到端射击仍未验收。详细数值与变异记录见 `docs/design/cryengine_parity.md` 的散布完整输入和 core_app 载具状态两节。
+证据：`test_break_combat_session` 的 `spread_state_callback_feeds_rotation_and_stance` 与 `test_core_app_combat` 的 `runtime_spread_state_reports_bound_vehicle_seat`。真实两进程回路在该时点未让 User 上车开火；载具内端到端射击及其底盘自遮挡修复已由 2026-12-16 后续切片验收，见文末补充。详细数值与变异记录见 `docs/design/cryengine_parity.md` 的散布完整输入和 core_app 载具状态两节。
+
+
+## 补充（2026-12-16）：载具乘员弹丸不再被自身底盘阻挡
+
+`CoreAppCombatBinding` 尾部新增服务器拥有的 `vehicle_body`，生产绑定传入 `level->vehicle.chassis`。当且仅当 `user_in_vehicle` 且句柄有效并可解析时，combat scene 在当前射线中同时忽略射手代理和该底盘，历史世界遮挡记录也排除同一代际句柄。其他车辆、墙体和 Actor 不变；改为未乘座后，底盘恢复阻挡。原有单忽略物理 API 保持为双忽略查询的包装，BRPJ/BRCE、弹药、伤害和 Snowflake 代码均未改变。
+
+组件回归 `runtime_projectile_from_seated_user_ignores_only_linked_vehicle` 连续验证三种情况：座位内命中并伤害 Chaser（health 93、impact 1、blocked 0）；另一堵墙仍阻挡且不追加伤害；改为未乘座后底盘再次阻挡。最终 launched/impacts/blocked=3/1/2。新字段使实现前编译 RED；真实两进程在实现前得到 accepted/SPAWN 但 `projectile_blocked=1`、无伤害。
+
+永久 `test_core_app_network_remote_input_fire_vehicle` 使用生产服务端和正式生产客户端，tick 40 上车、tick 120 开火，要求 seated、SHOT→DAMAGE health 93→RETIRE 及 `projectile_impacts=1 projectile_blocked=0`。普通组件 30/30、物理 92/92、既有 remote fire/spread/jump 3/3；Snowflake+ASan+UBSan 组件 30/30、真实回路 1/1。屏蔽 linked handle 的变异使组件和真实回路均 RED，恢复后 GREEN。CI Snowflake 选择由 58 增至 59。该切片只修复固定拓扑中的自遮挡，不交付通用枪口、载具武器、多乘员或动态 CryENGINE 对照。

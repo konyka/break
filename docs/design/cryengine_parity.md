@@ -719,7 +719,7 @@ Break 的 projectile 路径同样由速度和寿命决定射程，与此一致�
 - 实现：`BreakKernelWeaponDesc` 尾部新增 `spread_jump_m`（0 表示不缩放，负值或非 finite 定义失败）；新增 `break_kernel_weapon_spread_in_air(kernel, entity, v, in_air_seconds, out)`，在原散布上按 `in_air_seconds >= 0.05` 乘倍率。`BreakCombatSessionConfig` 尾部新增可选 `shooter_in_air` 回调，hitscan 与 projectile 两条路径在散布前调用；回调失败、非 finite 或负值时拒绝，不扣弹、不抽随机数。core_app 的 `CoreAppSimulation` 按参考规则累计 User 离地时间，经 `CoreAppCombatBinding.user_in_air` 传给 combat runtime，启用散布时注册回调，武器 `spread_jump_m` 取 1.5。
 - 验证：kernel `weapon_spread_in_air_scales_by_jump_multiplier`（0.049 s 不缩放、0.05 s 缩放、倍率 0 不缩放、非法输入不写输出），`test_break_kernel_weapons` **23/23**；Session `spread_in_air_scales_hitscan_and_projectile`（两条路径各一发，失败与 NaN 各拒绝一次且不消耗随机流），**55/55**；core_app component `runtime_spread_uses_bound_user_in_air_time` **27/27**；runtime `simulation_user_in_air_accumulates_and_resets_on_landing` **98/98**。真实两进程 `test_core_app_network_remote_input_fire_spread_jump`：服务端 User 在开火前起跳，SPAWN 帧及之前 3 帧离地，3 次实测偏差 1.71836°/1.73071°/1.71837°，期望 1.72072°/1.73296°/1.72072°（含倍率 1.5，误差约 0.0024°，容差 0.02°）；地面场景 `_spread` 仍为 1.14715°。
 - 变异：Session 忽略离地时间时新单元用例 RED；core_app 回调恒返回 0 时真实回路偏差 1.21689°、期望 1.82738°，RED；均按 SHA-256 恢复后 GREEN。第一次 core_app 变异（不注册回调）因 `-Werror=unused-function` 未编译成功，结果无效，未计入。
-- 差异：空中时 Break 的垂直速度来自相邻 tick 位置差，起跳瞬间与参考物理体速度不同，校验脚本按 trace 位置差计算，所以误差约 0.0024°；Break 没有载具内射击、零重力、蹲伏/卧倒姿态与角速度项（`rotation_m`），这些修正仍未实现。CI Snowflake 选择由 55 增至 56（合同先改实际 RED）。
+- 差异：空中时 Break 的垂直速度来自相邻 tick 位置差，起跳瞬间与参考物理体速度不同，校验脚本按 trace 位置差计算，所以误差约 0.0024°；该时点 Break 没有载具内射击、零重力、蹲伏/卧倒姿态与角速度项（`rotation_m`）；载具座位状态及后续乘员的权威弹丸自遮挡修复见 2026-12-16 条目，其余输入边界不因该修复而改变。CI Snowflake 选择由 55 增至 56（合同先改实际 RED）。
 
 ## 2026-12-13 实测：参考径向占用避障（库级）
 
@@ -763,7 +763,7 @@ Break 的 projectile 路径同样由速度和寿命决定射程，与此一致�
 
 实现：`BreakKernelWeaponDesc` 尾部新增 `spread_rotation_m/crouch_m/prone_m/zero_g_m`（0 表示该项不生效或不缩放，负值/非 finite 定义失败）；新增 `BreakKernelStance`、`BreakKernelSpreadInput` 与 `break_kernel_weapon_spread_full`，`break_kernel_weapon_spread_in_air` 改为它的包装（行为不变）。证据为 **source-derived + unit**：`weapon_spread_full_matches_reference_get_spread`（站立 9.7、角速度项钳到 3、蹲伏 ×0.85、卧倒 ×0.75、空中蹲伏用 jump、载具内取消空中、零重力在地面和空中都用 zeroG、零重力下蹲伏优先、包装与完整形式一致、非法输入不写输出）先编译失败 RED，`test_break_kernel_weapons` 24/24；四项变异（不钳制、忽略载具、空中仍用蹲伏、空中忽略零重力）RED 后恢复。相关 43 项 CTest（含散布真实回路）通过，新字段默认 0 不改变既有行为。
 
-未接入：Session 仍只传速度与离地时间；core_app 没有姿态、角速度、载具射击和零重力输入。参考 AI 持有者不使用这些修正（`GetSpread` 对非 player AI 直接返回 `m_spread`），Break 的 Chaser 不经 Session 开火，不受影响。
+该时点 Session 仍只传速度与离地时间，core_app 没有姿态、角速度、载具射击和零重力输入；后续已接入完整散布状态和载具座位，乘员权威弹丸见 2026-12-16 条目。参考 AI 持有者不使用这些修正（`GetSpread` 对非 player AI 直接返回 `m_spread`），Break 的 Chaser 不经 Session 开火，不受影响。
 
 ### 后续：Session 接入完整散布输入
 
@@ -771,7 +771,7 @@ Break 的 projectile 路径同样由速度和寿命决定射程，与此一致�
 
 ### 后续：core_app 接入载具座位
 
-core_app 启用散布时注册 `shooter_spread_state`：`CoreAppCombatBinding.user_in_vehicle` 取 `level->vehicle.occupied`，User 坐在载具里时散布不按空中计（参考 `inAir` 要求没有 linked vehicle）。core_app 没有姿态、角速度与零重力，这三项固定为站立、0、否。证据为 **unit + component**：`runtime_spread_state_reports_bound_vehicle_seat`（在空 0.25 s 但在载具中散布为 1.5 而非 2.25）先编译失败 RED，`test_core_app_combat` 28/28；两项变异（恒报不在载具、同 level 重绑不更新）RED 后恢复；相关 41 项 CTest 通过。真实两进程回路中 User 不上载具，没有覆盖载具内开火。
+core_app 启用散布时注册 `shooter_spread_state`：`CoreAppCombatBinding.user_in_vehicle` 取 `level->vehicle.occupied`，User 坐在载具里时散布不按空中计（参考 `inAir` 要求没有 linked vehicle）。core_app 没有姿态、角速度与零重力，这三项固定为站立、0、否。证据为 **unit + component**：`runtime_spread_state_reports_bound_vehicle_seat`（在空 0.25 s 但在载具中散布为 1.5 而非 2.25）先编译失败 RED，`test_core_app_combat` 28/28；两项变异（恒报不在载具、同 level 重绑不更新）RED 后恢复；相关 41 项 CTest 通过。该组件切片的真实两进程回路中 User 不上载具，没有覆盖载具内开火；2026-12-16 的永久生产回路已补该验收并修复其自遮挡。
 
 ## 2026-12-13 核实：插件加载不是 parity 缺口
 
@@ -834,3 +834,13 @@ Break 新增 `break_kernel_inventory_clear(kernel, entity)`：该 Actor 所有�
 ### 后续：生产客户端发送移动输入
 
 参考的客户端把本地移动作为输入发给服务端，由服务端模拟权威角色，客户端预测后校正。Break 的 `core_app --connect --level-users` 现在会把 scenario 的移动发成 BRPI，服务端的 level user 按它移动。真实两进程回路 `test_core_app_network_remote_level_user_move` 通过。此前生产客户端连这种服务端时根本收不到 World（schema 不一致），但仍返回 0。本地预测、回滚重放和表现仍未接入。详见 `client_prediction.md` 第 13 节。
+
+## 2026-12-16：载具乘员的权威弹丸自遮挡修复
+
+这是现有 core_app 固定 User/Chaser 拓扑的行为修复，不是新增 Cry 协议或载具武器模型。此前服务端从座位眼位生成弹丸，但当前射线只忽略射手代理，底盘成为最近遮挡，真实生产服务端/客户端得到 SPAWN 后 BLOCKED、没有伤害。
+
+`CoreAppCombatBinding.vehicle_body` 只来自服务器 `level->vehicle.chassis`。`CoreAppCombatScene` 在 occupied 且句柄可解析时保存该 linked handle；当前射线通过 `physics_raycast_filtered_ignore_pair` 同时排除射手与该底盘，历史 occluder 以 index+generation 排除同一句柄。未 occupied 或句柄不可用时不增加忽略对象。另一堵墙仍阻挡，未乘座后底盘也恢复阻挡。没有修改碰撞 layer/mask、客户端输入、BRPJ/BRCE 或 Snowflake。
+
+证据为 source-derived + unit/component + real production-server/production-client Linux loopback：组件三发合同最终 launched/impacts/blocked=3/1/2，普通及 Snowflake+ASan+UBSan 都 30/30；永久 `test_core_app_network_remote_input_fire_vehicle` 普通及 ASan+UBSan 都 1/1，tick 40 seated、tick 120 fire，客户端 health 93，服务端 impact 1、blocked 0。屏蔽 linked handle 的定向变异在两处均 RED，恢复后 GREEN。CI Snowflake 选择 59 仅表示注册配置，不能写成 macOS 已运行。
+
+不交付 `weaponPosition`/动画枪口、载具武器、多乘员、通用 linked-entity 层级、动态 Cry 差分或跨机/原生 Windows/macOS 验收。

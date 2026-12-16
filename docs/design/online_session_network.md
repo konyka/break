@@ -825,3 +825,12 @@ Cry 服务端 `SvRequestShoot`/`NetShoot` 不校验声称命中点距离，`WEAP
 - **预测回滚**：已交付到生产客户端。`core_app --connect --level-users` 在 BRCC 回放 World 上本地预测角色、按 BRPS 校正并重放；服务端空闲帧沿用最近输入（与参考 `CNetPlayerInput` 一致），BRPS v2 携带服务端模拟步，步数对齐的校正全部逐字节一致（回路断言）。限制：客户端窗口满后的空闲帧没有共享模拟时钟，预测在这些帧后会被校正，`predict_converged` 仍为 0，见 `client_prediction.md` §13 与 `docs/superpowers/specs/2026-12-14-character-prediction-idle-steps-design.md` §9.1。
 - **远端验收**：master 的远端 CI 覆盖 Linux（GCC、Clang、ASan+UBSan、TSan、Wayland）、macOS（Metal、MoltenVK）、Windows（MSVC、Clang、Clang ASan、MinGW）与 arm64 QEMU，各提交结果记在 `Implementation_Status.md`。跨机、公网和实体平台验收仍未运行。
 - **跨连接共享 World**：第一条数据已交付（2026-12-14 晚些时候）：`--world-client-view` 下每个连接只能写自己预测槽的视角组件 19（偏航）与 20（俯仰，服务端限 ±80°），经权威合并进入服务端 World 并发布给其它连接，两进程回路 `test_core_app_network_world_client_view` 验证；生产客户端 `core_app --connect --world-client-view` 由鼠标视角动作驱动并发送，`test_core_app_network_remote_client_view` 验证（见 `ecs_snapshot_replication_aoi.md` 同日补充）。下面是此前的记录：未完成。每个连接仍有独立的入站诊断 World；`BreakWorldMerge` 与按连接生命周期授予写权限的 `BreakAuthorityMerge`（`ecs_snapshot_replication_aoi.md` 2026-11-27、2026-12-13）已交付为库，但 core_app 尚未在连接 OPEN/CLOSE/REBASELINE 时调用它们，客户端也还没有向自己的入站 World 写状态。
+
+
+## 2026-12-16：生产乘员开火真实回路
+
+新增 `test_core_app_network_remote_input_fire_vehicle`，复用现有生产 core_app 服务端、正式 `core_app --connect --world-replication --aspect-replication` 客户端、TLS/AUTH-v2 和 canonical BRCF/BRPJ/BRCE。服务端 scenario 在 tick 40 成功上车，生产客户端 scenario 在 tick 120 产生一次开火边沿；断言开火时 `occupied=1`。
+
+修复前，同一永久场景得到 accepted=1、SPAWN 和 `projectile_blocked=1`，客户端没有伤害。修复后服务端为 `accepted=1 rejected=0 duplicates=0 events_sent=2 send_failed=0 aspect_errors=0 bind_errors=0 tick_errors=0 projectiles_launched=1 projectile_impacts=1 projectile_blocked=0 projectile_expired=0 projectile_errors=0 projectile_events_sent=2 projectile_send_failed=0`。客户端严格依次观察 SPAWN event=1、SHOT event=2、DAMAGE event=3/health=93、RETIRE event=4，projectile spawned/retired/active=1/1/0，BRCE highwater=3，Aspect health=93/flags=0/converged=1，fire edges/requests/SHOT ACK=1/1/1，protocol errors=0。
+
+普通和 Snowflake+ASan+UBSan 的真实回路均 1/1。测试使用 loopback 的受控单车单乘员拓扑，不证明通用多人、跨机、动态 Cry、载具武器、客户端弹道预测或 full-process Lua/core_app TSan。CI Snowflake 选择由 58 增至 59，只是选择配置。
