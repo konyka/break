@@ -17192,3 +17192,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **功能**：完成 VECTOR/标量激活、定期 Update、活动视图适配和持久系统相机覆盖；无 `--movie` 时按需创建视图。只有成功激活才启用覆盖，未激活/非本地跟随不被冻结。
 - **验证**：camera math 6/6、movie adapter 39/39、flow runtime 36/36、core_app runtime 129/129；ASan+UBSan focused 6/6；完整 CTest 679 项 0 失败、4 项按配置跳过。真实 Vulkan/OpenGL 本地与非本地截图差异 33774/31357 个通道字节。
 - **复审**：初版无条件覆盖由 GPU 发现后已修复并补非本地跟随回归；最终独立复审无 Critical/Important/Minor 项。
+
+
+## 音频跨采样率状态纠正（2026-12-16）
+
+- `missing_capabilities.md` 不再把跨采样率一概写成未做：现有证据包括 16 kHz、24 kHz 立体声、88.2 kHz 低通与 sinc 重采样参考模型测试。仍未做的是人耳听测、真实麦克风/扬声器和声卡验证，二者不能互相替代。本提交只纠正文档，不改代码或测试。
