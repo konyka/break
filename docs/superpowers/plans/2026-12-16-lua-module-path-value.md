@@ -50,7 +50,7 @@
       const char *const path[], usize path_count, BreakLuaPathValue *out_value);
   ```
 
-- [ ] **Step 1: Add two failing tests for values and the error contract**
+- [x] **Step 1: Add two failing tests for values and the error contract**
 
 Add `module_path_value_reads_nested_values_raw` with this fixture and assertions. The `tostring` call proves that script fallback works while the host lookup must remain raw:
 
@@ -189,7 +189,7 @@ The `NULL` and `long_component` cases above check malformed components before an
 
 Register both new tests before `TEST_MAIN_END()`. The existing suite has 26 tests, so the completed count is 28.
 
-- [ ] **Step 2: Compile the tests and verify RED**
+- [x] **Step 2: Compile the tests and verify RED**
 
 Run:
 
@@ -199,7 +199,7 @@ make -C build-predict -j16 test_break_lua_module
 
 Expected: compilation fails because `BreakLuaPathValue`, `BREAK_LUA_PATH_*`, and `break_lua_runtime_get_module_path_value` are not defined. Do not add the implementation before observing this failure.
 
-- [ ] **Step 3: Implement the API and protected operation**
+- [x] **Step 3: Implement the API and protected operation**
 
 Add the public enum, result struct, declaration, and the exact result/error contract to `break_lua.h`. Add `BREAK_LUA_OP_GET_PATH_VALUE 11` and this context to `break_lua_internal.h`:
 
@@ -300,7 +300,7 @@ BreakLuaError break_lua_runtime_get_module_path_value(
 
 Keep `BREAK_LUA_TESTING` operation ids unchanged. Do not access `runtime->L` in core_app or expose it through this API.
 
-- [ ] **Step 4: Run normal and sanitizer tests, then mutation checks**
+- [x] **Step 4: Run normal and sanitizer tests, then mutation checks**
 
 Run:
 
@@ -325,7 +325,7 @@ Independently perform these temporary mutations, rebuild and run the normal test
 
 Check `git diff --check` and ensure none of those temporary mutations remains.
 
-- [ ] **Step 5: Commit the tested implementation**
+- [x] **Step 5: Commit the tested implementation**
 
 ```bash
 git add engine/src/script/break_lua.h engine/src/script/break_lua_internal.h \
@@ -344,11 +344,11 @@ git commit -m "lua: read nested module values"
 - Consumes: `break_lua_runtime_get_module_path_value` and `BreakLuaPathValue` from Task 1.
 - Produces: documentation that later Shake scene work can rely on; no new runtime interface.
 
-- [ ] **Step 1: Record the delivered API and exact evidence**
+- [x] **Step 1: Record the delivered API and exact evidence**
 
 Document the raw lookup, result types, 16-component cap, owner/error behavior, protected allocation failure handling, and stack guarantee. State that no core_app asset, scene, runtime state, or checkpoint behavior changed. Record normal and ASan+UBSan `test_break_lua_module` counts, mutation results, and explicitly keep the formal Shake scene entity listed as not yet delivered.
 
-- [ ] **Step 2: Run the complete verification suite**
+- [x] **Step 2: Run the complete verification suite**
 
 With the Task 1 commit present so archive tests see it, run:
 
@@ -359,11 +359,11 @@ ctest --test-dir build-predict --output-on-failure -j16
 
 Expected: all registered tests pass, with only the existing configuration-dependent skips. Run the focused lifecycle/runtime tests only if the change or a reviewer identifies a shared-code path affecting them; do not claim those unrelated features were reimplemented.
 
-- [ ] **Step 3: Request an independent read-only review**
+- [x] **Step 3: Request an independent read-only review**
 
 Give the reviewer the Task 1 commit range and the design path. Require inspection of owner checks, path validation, raw traversal, stack cleanup on normal/error/OOM paths, output reset semantics, non-owner behavior, and whether tests exercise real Lua rather than mocks. Fix every Critical or Important finding with a failing regression test first, rerun affected tests and the full suite as appropriate, then request a focused re-review.
 
-- [ ] **Step 4: Record final results and push the approved commits**
+- [x] **Step 4: Record final results and push the approved commits**
 
 Update the two status documents with the actual full-suite result and review verdict. Commit the documentation with a message such as `docs: record nested lua value lookup`. Fetch `origin`; if `origin/master` has moved, rebase and rerun the verification required by any changed code. Run the archive/naming/source-encoding contracts against the final HEAD if the documentation commit follows the full suite:
 
