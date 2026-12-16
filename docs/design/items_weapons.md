@@ -493,3 +493,14 @@ TDD：缺少三个字段时先编译 RED；仅声明字段并补齐旧初始化�
 检查器比较死亡前最后 World 快照和复活后首个 World 快照，要求至少相隔 150 tick；精确的 `>150` 边界仍由直接 combat 测试负责，不用墙钟代替。最初同批 15 发被有界队列拒绝 6 发，改为 8+7 后通过；共享事件高水位由实际 event id 核对为 62，不是 BRCE 条数 32。临时禁用自动复活得到 `combat_revive_events=0` 的预期 RED，恢复后普通 focused **15/15**。补齐 `test_core_app_net_client` 等所有选中目标的构建后，普通及 Snowflake+ASan+UBSan 相关测试均 **15/15**。此前旧 sanitizer 客户端造成的失败记录已由独立复审纠正，不再视为当前缺陷。CI Snowflake 选择由 60 增至 61，仅为配置。
 
 这里只关闭正式客户端 REVIVE 的端到端验收缺口。退出载具、朝向、重生点选择、自动武器、远端表现和动态 Cry 仍未交付，跨机与原生 Windows/macOS 未运行。
+
+
+## 补充（2026-12-17）：按 fire-mode 请求调度散布更新
+
+`core_app_combat_tick` 不再每个 tick 无条件衰减散布。新增 `break_kernel_weapon_spread_update_if_required(kernel, entity, frame_seconds, &updated)`：接受的权威开火设置 pending 请求，零冷却只执行一次后续更新；同一装备周期内，首次调度后冷却可继续驱动每 tick 至多一次更新，`now_tick == next_fire_tick` 就绪后停止。合法空闲返回 `BREAK_KERNEL_OK` 且 `updated=false`，不是 tick 错误。
+
+原 `break_kernel_weapon_spread_update` 保持显式单步原语，行为不变，也不修改调度历史。清装备/销毁会清 pending 和调度历史；换枪虽保留既有冷却字段，却不会重新启动调度。没有新 descriptor、wire、Snowflake 或自动开火行为。
+
+TDD 先缺 API 编译 RED，再验证零冷却 2.18 后不再空闲衰减到 2.06、三 tick 冷却依次 2.18/2.06/1.94、同 tick 去重、换枪、非法输入和非 owner。生产旧调用在第二 idle tick 实得 2.26，新的期望为一次更新后的 2.28，第三 tick 也保持不变；切换调用后普通及 Snowflake+ASan+UBSan 均为 kernel **27/27**、core_app combat **32/32**、Session **57/57**、remote-input/revive **14/14**，无 sanitizer/leak 报告。换枪后冷却重新激活的初版实现曾被新用例判红，已按同一装备周期规则修复。
+
+这里只调度既有 spread 更新，不实现自动武器、后座视角、hints/randomness、双持或全部 CSingle timers。旧文“宿主每帧推进”的限制由此关闭，但动态 Cry 与跨机验收仍未取得。

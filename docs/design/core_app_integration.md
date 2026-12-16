@@ -3197,3 +3197,12 @@ Chaser 位置同时是 object 1 皮肤资源的内容，冻结后不再触发 re
 `core_app_remote_revive.scenario` 在 tick 60、80 各产生 8、7 个独立点击，适配 Session 的 8 项队列。Python 检查器验证完整健康序列、15 SHOT、15 DAMAGE、唯一 DEATH/REVIVE、transaction 15→16、health 100/dead 0、Aspect flags 0、共享 BRCE/BRPJ mirror high-water 62、15 个弹丸退休及最终收敛。时间检查使用死亡前最后 World 快照与复活后首个 World 快照，要求至少 150 tick；不把之前快照的近似时间当作精确边界。
 
 禁用自动复活时检查器实际因 `combat_revive_events=0` 失败，恢复后普通相关测试 **15/15**。新增回路的 Snowflake+ASan+UBSan 运行通过，CI 选择由 60 改为 61。独立复审指出旧 `test_core_app_net_client` 未重建后，已补齐全部选中目标；普通与 sanitizer 相关测试均 **15/15**，此前的过期二进制失败不计为当前缺陷。退出载具、朝向、出生点选择、自动武器、跨机和原生平台仍不在本切片范围内。
+
+
+## 补充（2026-12-17）：combat 按请求推进散布
+
+`core_app_combat_tick` 在 combat session pump 后以 `CORE_APP_FIXED_DT` 调用 `break_kernel_weapon_spread_update_if_required`。该入口仅在有效开火请求或同装备周期的冷却期间，每 tick 最多执行一次既有 spread 更新。合法空闲不执行计算且返回 OK/false，真实错误才令 `tick_ok=false`。
+
+零冷却射击后只执行一次更新，生产组件 tick 2/3 均由旧连续衰减的 2.26 修正为 2.28。三 tick 冷却在首次调度后允许继续更新至就绪，换枪清调度历史且不重启冷却更新。显式 `break_kernel_weapon_spread_update` 的单步合同不变，其他宿主不受影响；没有新增网络字段或配置。
+
+TDD 包括 API 编译 RED、生产实际 2.26 对期望 2.28 的 RED、零/正冷却、同 tick 去重、换枪、非法参数与非 owner。普通及 Snowflake+ASan+UBSan 的 kernel **27/27**、core_app combat **32/32**、Session **57/57**、remote-input/revive **14/14** 均通过，现有单发 spread、跳跃、蹲伏、载具和 REVIVE 回路保持通过。

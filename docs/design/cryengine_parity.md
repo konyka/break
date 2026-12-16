@@ -910,3 +910,14 @@ TDD 先缺字段编译 RED，再于仅声明字段时得到重置值 2.18（期�
 检查器要求死亡前最后快照与复活后首个快照至少相隔 150 tick，并逐一验证健康序列、事务、来源/目标、武器、事件顺序及 15 个 projectile 退休。禁用自动复活的变异实际 RED，恢复后普通相关测试 **15/15**；新生产回路的 ASan+UBSan/LSan 验收通过。独立复审发现旧 `test_core_app_net_client` 未重建，补齐全部选中目标后相关测试在普通与 sanitizer 构建中均 **15/15**；此前“既有 sanitizer 缺陷”的分类已按实际证据撤回。检查器还直接要求事件种类顺序为 15 DAMAGE→DEATH→REVIVE，交换最后 DAMAGE 与 DEATH 的 trace 变异按预期 RED。
 
 没有新增生产逻辑或协议，未实现载具退出、朝向、重生点选择、自动武器或动态 Cry 对照，也不声称跨机、原生 Windows/macOS 或完整 CryENGINE parity 已完成。
+
+
+## 2026-12-17：散布更新遵循 fire-mode 请求边界
+
+新增 `CRY-ACTION-WEAPON-SPREAD-SCHEDULING-001`。参考 `CSingle::Update` 仅在 fire-mode 更新仍被请求时继续工作，开火通过 `RequireUpdate(eIUS_FireMode)` 启动这一过程；Break 此前每 tick 无条件衰减，现新增调度包装而不是改变显式单步原语。
+
+接受的射击建立 pending 请求。零冷却只更新一次，冷却在同装备周期的首次调度后继续按 tick 驱动更新，就绪停止，同 tick 不重复。换枪清请求和调度历史但保留原冷却字段，不重启散布更新。合法空闲为 `OK/false`，生产 runtime 不把它当错误；hitscan/projectile 都经权威 `break_kernel_weapon_fire` 进入该调度，网络协议与客户端权限不变。
+
+证据为 **source-derived + unit/component + existing production regression**：零冷却 0.1 s 更新后为 2.18，继续 idle 保持；三 tick 冷却为 2.18、2.06、1.94，第四个 tick 不执行。core_app 旧实现第二 tick 为 2.26，修正后 tick 2/3 都是 2.28。kernel 调度用例先编译 RED，生产组件先在旧调用下得到 0.02 的期望差，再实现和接线。普通与 Snowflake+ASan+UBSan 的 kernel **27/27**、combat **32/32**、Session **57/57**、remote-input/revive **14/14** 均通过。
+
+这不对齐自动开火、其他 muzzle/spinup 计时器、后座视角或 AI/双持分支，也没有动态 Cry 差分或跨机/原生平台证据。另经核对，骨骼旧 `bone_mask` 已支持 64 位任意位组合，`joint_enabled` 已覆盖 0–127 逐层启停，原始“只能单独选择 0–63”的描述不再代表现状，无需重复新增接口。

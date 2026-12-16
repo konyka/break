@@ -17364,3 +17364,12 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **Sanitizer 与复审修正**：新增正式 REVIVE 回路在 Snowflake+ASan+UBSan 下通过。独立 agent-852 发现旧 `test_core_app_net_client` 未随本切片重建，此前把其公共物理校正预检失败分类为“既有 sanitizer 缺陷”不成立。补齐全部选中目标并重跑后，普通及 Snowflake+ASan+UBSan 的相关测试均 **15/15**，该错误分类已撤回。检查器新增完整事件种类顺序断言，交换最后 DAMAGE 与 DEATH 的真实 trace 变异在修复前被接受、修复后按预期 RED。
 - **全量与独立复审**：agent-852 的两项 scoped re-review 均为 ADDRESSED，无新增 Critical/Important，Ready to merge: Yes。第一次全量 CTest 有 spread_jump 和 remote_turn_move 两个时序失败，单独复跑 **2/2** 通过；随后以相同 `-j16` 完整复跑为 **683 项、0 失败、4 个配置跳过（201.60 秒）**，最终合同 **3/3**。局部复跑不冒充第一次全量通过，也不据此宣称网络场景没有时序敏感性。
 - **边界**：只关闭正式客户端 REVIVE 验收缺口，不交付载具退出、朝向、重生点选择、自动武器、跨机或原生 Windows/macOS。长期 CryENGINE 一致性目标继续 active，远程身份以最终推送核验为准。
+
+
+## fire-mode 散布更新调度（2026-12-17）
+
+- **实现**：提交 `0caf422a`。新增 `break_kernel_weapon_spread_update_if_required`，以 pending 和 last-update tick 控制每 tick 至多一次散布更新。零冷却只更新一次，正冷却在同一装备周期的首次调度后继续到就绪；换枪/销毁清调度状态但不改变既有冷却字段。合法空闲返回 OK/false，显式单步 API 保持原合同。
+- **TDD**：新 API 先编译 RED，生产旧调用在第二 idle tick 实得 2.26、期望 2.28。实现后覆盖零/正冷却、同 tick 去重、显式单步不污染调度、换枪、非法参数和非 owner。换枪后冷却误重启的初版实现也被新用例判红，随后限制冷却只在该装备周期首次调度之后生效。
+- **验证**：普通及 Snowflake+ASan+UBSan 的 kernel **27/27**、core_app combat **32/32**、Session **57/57**、remote-input/revive **14/14**，无 sanitizer/leak 报告。生产 tick 2/3 均钉住一次更新后的 2.28，既有真实单发 spread 与 REVIVE 回路保持通过。
+- **骨骼遮罩核对**：现有 `bone_mask` 已支持 64 位任意组合，`joint_enabled` 已支持 0–127 逐层启停，原始“只能单独选择 0–63”的缺口已由此前实现关闭，本轮不重复新增接口；`test_animation` **45/45**。
+- **边界**：只交付既有 spread 的调度，不实现自动开火、后座视角、hints/randomness、双持或全部 CSingle timers。全量、最终合同与独立复审按实际结果记录，长期 CryENGINE 一致性目标继续 active。

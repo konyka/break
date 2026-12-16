@@ -861,3 +861,10 @@ Cry 服务端 `SvRequestShoot`/`NetShoot` 不校验声称命中点距离，`WEAP
 时间证据使用死亡前最后快照与复活后首个快照，间隔必须至少 150 tick，不能用 REVIVE 前快照缩短该间隔。禁用 `--combat-auto-revive` 的定向变异实际得到 `combat_revive_events=0`，恢复后普通相关测试 **15/15**；补齐独立 `test_core_app_net_client` 与其他选中目标后，普通及 Snowflake+ASan+UBSan/LSan 的相关测试均 **15/15**。独立复审确认此前预检失败来自过期可执行文件，不是当前独立 revive 缺陷；该错误分类已撤回。
 
 该切片不交付复活请求、载具退出、朝向或出生点选择，也不把固定两 Actor Linux loopback 外推为跨机、原生平台或动态 Cry 验收。
+
+
+## 2026-12-17：权威武器的按需散布更新
+
+服务端战斗现在按 fire-mode 请求推进散布，而不是每个 combat tick 无条件衰减。接受的 BRCF 经权威 `break_kernel_weapon_fire` 设置 pending；零冷却只执行一次后续更新，冷却在同装备周期内继续到就绪，合法 idle 为 OK/false。网络不负责客户端计时，也没有新增消息或 Snowflake 改动。
+
+普通及 Snowflake+ASan+UBSan 的 remote-input/revive 均为 **14/14**，单发方向与散布仍匹配既有生产断言。直接 kernel/combat/Session 分别为 **27/27、32/32、57/57**，覆盖冷却边界、换枪清理、非法输入和非 owner。这里不新增自动开火、客户端伤害授权或其他 CSingle 定时器，跨机和动态 Cry 不在证据范围内。

@@ -108,7 +108,9 @@ BreakKernelError break_kernel_weapon_spread_update_if_required(
     BreakKernelError result = equipped_slot(kernel, entity, &slot);
     if (result != BREAK_KERNEL_OK) return result;
     BreakKernelActor *actor = &kernel->actors[slot];
-    if ((!actor->spread_update_required && actor->now_tick >= actor->next_fire_tick) ||
+    bool cooldown_active = actor->last_spread_update_tick != UINT32_MAX &&
+                           actor->now_tick < actor->next_fire_tick;
+    if ((!actor->spread_update_required && !cooldown_active) ||
         actor->last_spread_update_tick == actor->now_tick) {
         return BREAK_KERNEL_OK;
     }
@@ -185,3 +187,11 @@ Require **683 tests, 0 failures, 4 configuration skips**, then **3/3** contracts
 - [ ] **Step 4: Push and verify remote identity**
 
 Fetch `origin`, rebase only if necessary and rerun affected checks. Push `master`; require clean status, `0 0` left/right count and identical local/remote SHA. Do not create a PR, new worktree or force-push. Do not mark the overall CryENGINE parity goal complete.
+
+
+## Implementation evidence (2026-12-17)
+
+- The new API first failed compilation; the changed production component then failed with a 0.02 difference under the old caller. Kernel tests now pass 27/27 and core_app combat 32/32 in both ordinary and Snowflake+ASan+UBSan builds. Session passes 57/57 and remote-input/revive 14/14 in both builds.
+- The first scheduler gated cooldown solely by `next_fire_tick`, so a re-equip restarted updates while preserving that cooldown. The new test caught it. Cooldown now continues only after an initial scheduled update in the same equipment cycle; equipment cleanup clears pending and last-update history without changing the existing cooldown fields.
+- The explicit one-step primitive is unchanged and does not mutate scheduling history. `test_animation` also passes 49/49, confirming that the older 64-bit mask and 0–127 per-layer enable work already covers the outdated mask gap without a new API.
+- Full CTest, final contracts and independent review remain required before remote delivery.
