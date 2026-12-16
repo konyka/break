@@ -14,6 +14,7 @@
 #include <core/platform_thread.h>
 #include <kernel/break_flow.h>
 #include <platform/platform_fs.h>
+#include <physics/vehicle.h>
 
 #include <math.h>
 #include <stdio.h>
@@ -3436,6 +3437,103 @@ TEST(dead_chaser_stops_chasing) {
     }
 }
 
+static PhysicsWorld *occupancy_chassis_fixture(Vehicle *vehicle, RigidBody **out_body) {
+    PhysicsWorld *physics = physics_world_create(2u);
+    if (!physics) return NULL;
+    if (!vehicle_create(vehicle, physics, vec3(3.0f, 0.0f, 0.0f))) {
+        physics_world_destroy(physics);
+        return NULL;
+    }
+    *out_body = physics_body_resolve(physics, vehicle->chassis);
+    if (!*out_body) {
+        vehicle_destroy(vehicle, physics);
+        physics_world_destroy(physics);
+        return NULL;
+    }
+    return physics;
+}
+
+static void occupancy_chassis_fixture_destroy(PhysicsWorld *physics, Vehicle *vehicle) {
+    vehicle_destroy(vehicle, physics);
+    physics_world_destroy(physics);
+}
+
+TEST(occupancy_user_candidate_ignores_linked_user) {
+    Vehicle vehicle;
+    RigidBody *body = NULL;
+    PhysicsWorld *physics = occupancy_chassis_fixture(&vehicle, &body);
+    ASSERT_NOT_NULL(physics);
+    BreakSteerOccupancyCandidate candidate;
+    bool include = false;
+    ASSERT_EQ(core_app_occupancy_user_candidate(vec3(1.0f, 0.5f, 2.0f),
+              vec3(0.0f, 0.0f, 3.0f), false, &candidate, &include), BREAK_NAV_OK);
+    ASSERT_TRUE(include);
+    ASSERT_FLOAT_EQ(candidate.radius, 0.4f, 0.0f);
+    ASSERT_FLOAT_EQ(candidate.bottom, 0.5f, 0.0f);
+    ASSERT_FLOAT_EQ(candidate.top, 2.5f, 0.0f);
+    ASSERT_FLOAT_EQ(candidate.neighbor.velocity.e[2], 3.0f, 0.0f);
+    ASSERT_EQ(core_app_occupancy_user_candidate(vec3(1.0f, 0.5f, 2.0f),
+              vec3(0.0f, 0.0f, 3.0f), true, &candidate, &include), BREAK_NAV_OK);
+    ASSERT_FALSE(include);
+    ASSERT_EQ(core_app_occupancy_user_candidate(vec3(NAN, 0.0f, 0.0f),
+              vec3(0.0f, 0.0f, 0.0f), false, &candidate, &include), BREAK_NAV_INVALID);
+    BreakSteerOccupancyCandidate candidates[2];
+    u32 count = 0u;
+    ASSERT_EQ(core_app_occupancy_candidates(vec3(1.0f, 0.5f, 2.0f),
+              vec3(0.0f, 0.0f, 3.0f), false, body, candidates, &count), BREAK_NAV_OK);
+    ASSERT_EQ(count, 2u);
+    ASSERT_FALSE(candidates[0].neighbor.vehicle);
+    ASSERT_TRUE(candidates[1].neighbor.vehicle);
+    ASSERT_EQ(core_app_occupancy_candidates(vec3(1.0f, 0.5f, 2.0f),
+              vec3(0.0f, 0.0f, 3.0f), true, body, candidates, &count), BREAK_NAV_OK);
+    ASSERT_EQ(count, 1u);
+    ASSERT_TRUE(candidates[0].neighbor.vehicle);
+    occupancy_chassis_fixture_destroy(physics, &vehicle);
+}
+
+TEST(occupancy_vehicle_candidate_uses_real_chassis_box) {
+    Vehicle vehicle;
+    RigidBody *body = NULL;
+    PhysicsWorld *physics = occupancy_chassis_fixture(&vehicle, &body);
+    ASSERT_NOT_NULL(physics);
+    body->orientation = quat_from_axis_angle(vec3(0.0f, 1.0f, 0.0f),
+                                             1.57079632679489661923f);
+    BreakSteerOccupancyCandidate candidate;
+    ASSERT_EQ(core_app_vehicle_occupancy_candidate(body, &candidate), BREAK_NAV_OK);
+    ASSERT_TRUE(candidate.neighbor.vehicle);
+    ASSERT_FLOAT_EQ(candidate.neighbor.axis_right.e[2], -1.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(candidate.neighbor.axis_forward.e[0], 1.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(candidate.neighbor.axis_up.e[1], 1.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(candidate.neighbor.local_min.e[0], -0.9f, 1e-6f);
+    ASSERT_FLOAT_EQ(candidate.neighbor.local_min.e[1], -1.8f, 1e-6f);
+    ASSERT_FLOAT_EQ(candidate.neighbor.local_min.e[2], -0.35f, 1e-6f);
+    ASSERT_FLOAT_EQ(candidate.neighbor.local_max.e[0], 0.9f, 1e-6f);
+    ASSERT_FLOAT_EQ(candidate.neighbor.local_max.e[1], 1.8f, 1e-6f);
+    ASSERT_FLOAT_EQ(candidate.neighbor.local_max.e[2], 0.35f, 1e-6f);
+    ASSERT_FLOAT_EQ(candidate.bottom, -0.35f, 1e-6f);
+    ASSERT_FLOAT_EQ(candidate.top, 0.35f, 1e-6f);
+    ASSERT_FLOAT_EQ(candidate.radius, sqrtf(0.9f * 0.9f + 0.35f * 0.35f + 1.8f * 1.8f), 1e-6f);
+    BreakSteerOccupancyAgent agent;
+    memset(&agent, 0, sizeof(agent));
+    agent.body_dir = vec3(1.0f, 0.0f, 0.0f);
+    agent.move_dir = agent.body_dir;
+    agent.desired_speed = 3.0f;
+    agent.path_radius = 0.4f;
+    agent.avoidance_radius = 1.5f;
+    BreakSteerOccupancyState state = {0.0f, 0.0f};
+    BreakSteerOccupancyResult result;
+    ASSERT_EQ(break_steer_occupancy_step(&state, &agent, &candidate.neighbor, 1u,
+              1.0f / 60.0f, &result), BREAK_NAV_OK);
+    f32 edge = atan2f(1.3f, 0.8f);
+    ASSERT_TRUE(result.steering);
+    ASSERT_EQ(state.bias, 1.0f);
+    ASSERT_FLOAT_EQ(result.move_dir.e[0], cosf(edge), 1e-5f);
+    ASSERT_FLOAT_EQ(result.move_dir.e[2], sinf(edge), 1e-5f);
+    body->half_extent.e[0] = NAN;
+    ASSERT_EQ(core_app_vehicle_occupancy_candidate(body, &candidate), BREAK_NAV_INVALID);
+    occupancy_chassis_fixture_destroy(physics, &vehicle);
+}
+
 static void occupancy_chase_run(bool steering, f64 *xs, f64 *zs, u32 cap, u32 *out_last,
                                 BreakRuntimeError *out_result, int *out_exit_code) {
     static const char scenario_text[] =
@@ -6711,6 +6809,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(level_users_character_callback_runs_after_real_apply);
     RUN_TEST(level_users_record_replays_to_the_same_trace);
     RUN_TEST(dead_chaser_stops_chasing);
+    RUN_TEST(occupancy_user_candidate_ignores_linked_user);
+    RUN_TEST(occupancy_vehicle_candidate_uses_real_chassis_box);
     RUN_TEST(occupancy_steering_keeps_the_chaser_off_the_user);
     RUN_TEST(movie_drives_the_chaser_and_the_camera);
     RUN_TEST(scenario_movie_play_and_stop_control_the_sequence);

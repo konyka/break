@@ -1,6 +1,7 @@
 #pragma once
 
 #include <core/types.h>
+#include <ai/break_ai.h>
 #include <kernel/break_kernel.h>
 #include <network/break_online_voice.h>
 #include <physics/physics.h>
@@ -31,6 +32,18 @@ typedef struct CoreAppCombatBinding {
     PhysicsBodyHandle vehicle_body; /* server-owned chassis used only while seated */
     BreakKernelStance user_stance;
 } CoreAppCombatBinding;
+
+/* Converts the current physical state to the existing occupancy inputs.
+ * User inclusion follows the linked-vehicle navigation rule; the combined
+ * form returns walking User first and the chassis second. */
+BreakNavError core_app_occupancy_user_candidate(
+    Vec3 position, Vec3 velocity, bool linked_vehicle,
+    BreakSteerOccupancyCandidate *out, bool *out_include);
+BreakNavError core_app_vehicle_occupancy_candidate(
+    const RigidBody *body, BreakSteerOccupancyCandidate *out);
+BreakNavError core_app_occupancy_candidates(
+    Vec3 user_position, Vec3 user_velocity, bool user_linked_vehicle,
+    const RigidBody *chassis, BreakSteerOccupancyCandidate out[2], u32 *out_count);
 
 typedef enum CoreAppRenderMode {
     CORE_APP_RENDER_RECORD = 0,
