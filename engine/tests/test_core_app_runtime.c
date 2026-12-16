@@ -4045,10 +4045,11 @@ static bool trace_contains(const char *path, const char *text) {
     return fclose(file) == 0 && found;
 }
 
-static bool movie_view_trace_run(const char *asset_root, const char *scenario_path,
-                                 const char *trace_path, const char *movie_path,
-                                 const char *checkpoint_dir, MovieViewTrace *out,
-                                 bool environment_shake) {
+static bool movie_view_trace_run_source(const char *asset_root, const char *scenario_path,
+                                        const char *trace_path, const char *movie_path,
+                                        const char *checkpoint_dir, MovieViewTrace *out,
+                                        bool environment_shake, Vec3 source_position,
+                                        f32 source_radius) {
     CoreAppConfig config;
     int exit_code = -1;
     char line[1024];
@@ -4064,8 +4065,8 @@ static bool movie_view_trace_run(const char *asset_root, const char *scenario_pa
     config.movie_path = movie_path;
     config.checkpoint_dir = checkpoint_dir;
     config.environment_shake = environment_shake;
-    config.environment_shake_position = vec3(0.0f, 1.0f, 0.0f);
-    config.environment_shake_radius = 30.0f;
+    config.environment_shake_position = source_position;
+    config.environment_shake_radius = source_radius;
     config.environment_shake_amount = 0.05f;
     if (core_app_run(&config, &exit_code) != BREAK_RUNTIME_OK || exit_code != 0) return false;
     file = fopen(trace_path, "rb");
@@ -4103,6 +4104,15 @@ static bool movie_view_trace_run(const char *asset_root, const char *scenario_pa
         if (!out->seen[tick]) return false;
     }
     return true;
+}
+
+static bool movie_view_trace_run(const char *asset_root, const char *scenario_path,
+                                 const char *trace_path, const char *movie_path,
+                                 const char *checkpoint_dir, MovieViewTrace *out,
+                                 bool environment_shake) {
+    return movie_view_trace_run_source(asset_root, scenario_path, trace_path, movie_path,
+                                       checkpoint_dir, out, environment_shake,
+                                       vec3(0.0f, 1.0f, 0.0f), 30.0f);
 }
 
 TEST(flow_view_shake_changes_the_core_app_movie_view) {
@@ -6034,14 +6044,14 @@ TEST(environment_shake_rejects_out_of_range_lua_values) {
 TEST(environment_shake_checkpoint_restores_script_properties) {
     static const char save_scenario[] =
         "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n"
-        "1 level\n1 key w 1\n45 save\n45 key w 0\n90 quit\n";
+        "1 level\n45 save\n90 quit\n";
     static const char load_scenario[] =
         "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n1 level\n1 load\n90 quit\n";
     static const char movie_text[] = "<Sequence EndTime=\"5\"><Nodes/></Sequence>";
-    static MovieViewTrace saved, expected, restored;
+    static MovieViewTrace saved, restored;
     char save_assets[512], load_assets[512], checkpoint[512];
     char scenario_path[512], movie_path[512];
-    char save_trace[512], expected_trace[512], load_trace[512];
+    char save_trace[512], load_trace[512];
     char script_path[PLATFORM_FS_PATH_CAPACITY], runtime_path[PLATFORM_FS_PATH_CAPACITY];
     FILE *file;
     test_tmp(save_assets, sizeof(save_assets), "core_app_shake_save_assets");
@@ -6060,7 +6070,6 @@ TEST(environment_shake_checkpoint_restores_script_properties) {
     test_tmp(scenario_path, sizeof(scenario_path), "core_app_shake_save_scenario");
     test_tmp(movie_path, sizeof(movie_path), "core_app_shake_save_xml");
     test_tmp(save_trace, sizeof(save_trace), "core_app_shake_save_trace");
-    test_tmp(expected_trace, sizeof(expected_trace), "core_app_shake_expected_trace");
     test_tmp(load_trace, sizeof(load_trace), "core_app_shake_load_trace");
     file = fopen(scenario_path, "wb");
     ASSERT_NOT_NULL(file);
@@ -6070,8 +6079,9 @@ TEST(environment_shake_checkpoint_restores_script_properties) {
     ASSERT_NOT_NULL(file);
     (void)fputs(movie_text, file);
     (void)fclose(file);
-    ASSERT_TRUE(movie_view_trace_run(save_assets, scenario_path, save_trace,
-                                     movie_path, checkpoint, &saved, true));
+    ASSERT_TRUE(movie_view_trace_run_source(save_assets, scenario_path, save_trace,
+                                            movie_path, checkpoint, &saved, true,
+                                            vec3(4.0f, 1.0f, 0.0f), 30.0f));
     CoreAppCheckpointFile runtime_file;
     u64 generation = 0u;
     ASSERT_EQ(core_app_checkpoint_find(checkpoint, CORE_APP_CHECKPOINT_RUNTIME,
@@ -6087,30 +6097,35 @@ TEST(environment_shake_checkpoint_restores_script_properties) {
     ASSERT_EQ(memcmp(runtime, "CORERUN1", 8u), 0);
     ASSERT_EQ(checkpoint_le32(runtime + 8u), 6u);
     ASSERT_EQ(checkpoint_le32(runtime + 12u), 528u);
-    ASSERT_EQ(checkpoint_f32(runtime + 520u), 0.0f);
+    ASSERT_EQ(checkpoint_f32(runtime + 520u), 4.0f);
     ASSERT_EQ(checkpoint_f32(runtime + 524u), 1.0f);
     ASSERT_EQ(checkpoint_f32(runtime + 528u), 0.0f);
     ASSERT_EQ(checkpoint_f32(runtime + 532u), 30.0f);
     ASSERT_EQ(checkpoint_f32(runtime + 536u), 0.2f);
     ASSERT_EQ(checkpoint_le32(runtime + 540u), 1u);
+    (void)snprintf(script_path, sizeof(script_path), "%s/shake.lua", load_assets);
+    file = fopen(script_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs("Properties = {Radius = 4.0, Shake = 0.05}\n"
+                "function get_radius() return Properties.Radius end\n"
+                "function get_shake() return Properties.Shake end\n", file);
+    (void)fclose(file);
     file = fopen(scenario_path, "wb");
     ASSERT_NOT_NULL(file);
     (void)fputs(load_scenario, file);
     (void)fclose(file);
-    ASSERT_TRUE(movie_view_trace_run(save_assets, scenario_path, expected_trace,
-                                     movie_path, checkpoint, &expected, true));
-    ASSERT_TRUE(movie_view_trace_run(load_assets, scenario_path, load_trace,
-                                     movie_path, checkpoint, &restored, true));
+    ASSERT_TRUE(movie_view_trace_run_source(load_assets, scenario_path, load_trace,
+                                            movie_path, checkpoint, &restored, true,
+                                            vec3(0.0f, 1.0f, 0.0f), 4.0f));
     u32 different = 0u;
     for (u32 tick = 1u; tick <= 89u; ++tick) {
         for (u32 axis = 0u; axis < 3u; ++axis) {
-            if (fabs(expected.eye[tick][axis] - restored.eye[tick][axis]) > 1e-4) different++;
+            if (fabs(saved.eye[tick][axis] - restored.eye[tick][axis]) > 1e-4) different++;
         }
     }
     (void)remove(scenario_path);
     (void)remove(movie_path);
     (void)remove(save_trace);
-    (void)remove(expected_trace);
     (void)remove(load_trace);
     ASSERT_TRUE(remove_core_app_test_dir(save_assets));
     ASSERT_TRUE(remove_core_app_test_dir(load_assets));
@@ -6294,6 +6309,53 @@ TEST(environment_shake_rejects_a_truncated_runtime_header) {
     ASSERT_FALSE(load_committed);
 }
 
+TEST(environment_shake_checkpoint_recreates_view_without_movie_or_startup_source) {
+    static const char save_scenario[] =
+        "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n"
+        "1 level\n45 save\n90 quit\n";
+    static const char load_scenario[] =
+        "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n1 level\n1 load\n90 quit\n";
+    static MovieViewTrace saved, expected, restored;
+    char assets[512], checkpoint[512], scenario_path[512];
+    char save_trace[512], expected_trace[512], load_trace[512];
+    FILE *file;
+    test_tmp(assets, sizeof(assets), "core_app_shake_no_movie_assets");
+    test_tmp(checkpoint, sizeof(checkpoint), "core_app_shake_no_movie_checkpoint");
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_shake_no_movie_scenario");
+    test_tmp(save_trace, sizeof(save_trace), "core_app_shake_no_movie_save_trace");
+    test_tmp(expected_trace, sizeof(expected_trace), "core_app_shake_no_movie_expected_trace");
+    test_tmp(load_trace, sizeof(load_trace), "core_app_shake_no_movie_load_trace");
+    ASSERT_TRUE(prepare_view_shake_assets(assets, 0u));
+    ASSERT_TRUE(platform_mkdir(checkpoint));
+    file = fopen(scenario_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(save_scenario, file);
+    (void)fclose(file);
+    ASSERT_TRUE(movie_view_trace_run(assets, scenario_path, save_trace,
+                                     NULL, checkpoint, &saved, true));
+    file = fopen(scenario_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(load_scenario, file);
+    (void)fclose(file);
+    ASSERT_TRUE(movie_view_trace_run(assets, scenario_path, expected_trace,
+                                     NULL, checkpoint, &expected, true));
+    ASSERT_TRUE(movie_view_trace_run(assets, scenario_path, load_trace,
+                                     NULL, checkpoint, &restored, false));
+    u32 different = 0u;
+    for (u32 tick = 1u; tick <= 89u; ++tick) {
+        for (u32 axis = 0u; axis < 3u; ++axis) {
+            if (fabs(expected.eye[tick][axis] - restored.eye[tick][axis]) > 1e-4) different++;
+        }
+    }
+    (void)remove(scenario_path);
+    (void)remove(save_trace);
+    (void)remove(expected_trace);
+    (void)remove(load_trace);
+    ASSERT_TRUE(remove_core_app_test_dir(assets));
+    ASSERT_TRUE(remove_core_app_test_dir(checkpoint));
+    ASSERT_EQ(different, 0u);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(scenario_rejects_tick_regression_without_partial_events);
     RUN_TEST(scenario_parses_audio_device_switches);
@@ -6415,6 +6477,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(environment_shake_v5_checkpoint_loads_without_a_saved_source);
     RUN_TEST(environment_shake_checkpoint_preserves_disabled_source);
     RUN_TEST(environment_shake_rejects_a_truncated_runtime_header);
+    RUN_TEST(environment_shake_checkpoint_recreates_view_without_movie_or_startup_source);
     RUN_TEST(camera_flow_nodes_drive_the_core_app_system_camera_with_or_without_a_sequence);
     RUN_TEST(camera_flow_position_and_roll_activate_and_non_local_nodes_do_nothing);
     RUN_TEST(movie_material_node_reaches_named_core_app_material_state);

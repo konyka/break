@@ -691,10 +691,12 @@ core_app 真实场景：AreaEnter→Trigger→delay 5→Frequency(18)→delay 5�
 
 参考 `CShake::FullSerialize` 保存 Radius 和 Shake，不保存 MovieView 的随机相位或累计时间。core_app 尚无正式 Shake 关卡实体类，因此这里只持久化现有显式配置源，不宣称实体生命周期已经移植。源位置也一并保存，使显式配置的三个分量完整恢复；启用标志表示 Break 的可选源是否存在，不是虚构的 Cry 脚本属性。
 
-`runtime_<g>.bin` 升到版本 6，正文 528 字节，文件 544 字节。相对正文的偏移为：504 源位置 xyz、516 Radius、520 Shake、524 enabled（只能为 0 或 1）。保存和加载分别经过 `app_capture_state`、`app_apply_state`；每 tick 是否更新由恢复后的 `level->environment_shake_enabled` 决定，不再被加载进程的启动配置重新启用。非有限源位置或属性、未知 enabled 值均拒绝。版本 5 的 504 字节正文、520 字节文件继续可读，新增字段清零，即旧存档没有可恢复的显式源。文件总长必须等于 16 字节头部加声明的正文长度；不足 16 字节先拒绝，不读取版本字段。
+`runtime_<g>.bin` 升到版本 6，正文 528 字节，文件 544 字节。相对正文的偏移为：504 源位置 xyz、516 Radius、520 Shake、524 enabled（只能为 0 或 1）。保存和加载分别经过 `app_capture_state`、`app_apply_state`；每 tick 是否更新由恢复后的 `level->environment_shake_enabled` 决定，不再被加载进程的启动配置重新启用。恢复的源已启用但没有 `--movie`、启动源或 Camera 视图时，首个关卡 tick 先复用现有空序列路径创建视图系统；未启用源不因此创建 MovieView。非有限源位置或属性、未知 enabled 值均拒绝。版本 5 的 504 字节正文、520 字节文件继续可读，新增字段清零，即旧存档没有可恢复的显式源。文件总长必须等于 16 字节头部加声明的正文长度；不足 16 字节先拒绝，不读取版本字段。
 
 沿用第 53 节的加载清理，MovieView 随机相位、累计时间、播放时钟和既有震屏瞬态不随本切片序列化。本切片验证的是源属性与启用状态恢复，不把不同视图历史下的轨迹差异误报为属性错误，也不宣称完整过场续播已经交付。
 
-测试采用先 RED 后 GREEN：真实 checkpoint 中逐项核对位置、`Radius=30`、`Shake=0.2`、enabled；保存脚本和加载脚本取不同值，在首个模拟 tick 前加载同一 checkpoint，恢复后的 89 个视图帧必须与保存属性对应的对照一致。删除 `app_apply_state` 的属性恢复语句后该项判红。v5 夹具按 writer 约束生成第二代 payload 和 manifest，固定只接受 v6 文件总长的实现判红，按声明长度读取后通过。非零参数但 disabled 的 v6 源在启用 Shake 的加载进程中仍与无 Shake 对照一致；忽略启用标志时该项判红。8 字节 runtime 的有效 manifest 夹具在修复前触发 ASan `heap-buffer-overflow`（9 字节分配、读取版本越界），加头部检查后只写 `load_rejected stage=checkpoint`，不提交 load。
+测试采用先 RED 后 GREEN：真实 checkpoint 中逐项核对位置、`Radius=30`、`Shake=0.2`、enabled。保存源位置为 `(4,1,0)`，加载源位置为 `(0,1,0)`，加载脚本另取 `Radius=4`、`Shake=0.05`。用户保持静止，在首个模拟 tick 前加载，以不执行 load 的连续运行 89 帧为独立对照；删除属性恢复、覆盖保存位置或 Radius 的变异均判红。两个加载进程互相作对照的初版会漏掉统一写错 Radius 的变异，已因此改成连续轨迹对照。
 
-验证：普通及 ASan+UBSan 下 `test_core_app_runtime` 均为 137/137，ASan 启用 leak 检测。未新增真实 GPU 截图，Windows/macOS 实体机不在本次运行范围；既有第 58 节的 GPU 证据不扩展为这些 checkpoint 分支的验收。正式 Shake 关卡实体类仍未交付。
+v5 夹具按 writer 约束生成第二代 payload 和 manifest，固定只接受 v6 文件总长的实现判红，按声明长度读取后通过。非零参数但 disabled 的 v6 源在启用 Shake 的加载进程中仍与无 Shake 对照一致；忽略启用标志时该项判红。保存时启用源、没有 `--movie`，加载时也没有 `--movie` 且关闭启动源的用例先因没有 view 帧判红，补视图创建后与启用对照一致。8 字节 runtime 的有效 manifest 夹具在修复前触发 ASan `heap-buffer-overflow`（9 字节分配、读取版本越界），加头部检查后只写 `load_rejected stage=checkpoint`，不提交 load。
+
+验证：普通及 ASan+UBSan 下 `test_core_app_runtime` 均为 138/138，ASan 启用 leak 检测。首轮全量 679 项只有 lifecycle roundtrip 失败：五个损坏夹具仍要求 v5；更新到 v6 后，普通及 ASan+UBSan 的该 lifecycle 测试均通过。未新增真实 GPU 截图，Windows/macOS 实体机不在本次运行范围；既有第 58 节的 GPU 证据不扩展为这些 checkpoint 分支的验收。正式 Shake 关卡实体类仍未交付。

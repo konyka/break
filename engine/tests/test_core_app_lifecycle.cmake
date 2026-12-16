@@ -687,26 +687,34 @@ elif mode == "zero_guid":
     data = bytes(data)
 elif mode == "vehicle_nan":
     data = bytearray(data)
-    if len(data) != 520 or data[:8] != b"CORERUN1":
-        raise SystemExit("the saved runtime state is not a version 5 record")
+    if (len(data) != 544 or data[:8] != b"CORERUN1" or
+        struct.unpack_from("<I", data, 8)[0] != 6 or
+        struct.unpack_from("<I", data, 12)[0] != 528):
+        raise SystemExit("the saved runtime state is not a version 6 record")
     struct.pack_into("<I", data, 16 + 68, 0x7FC00000)
     data = bytes(data)
 elif mode == "vehicle_quat":
     data = bytearray(data)
-    if len(data) != 520 or data[:8] != b"CORERUN1":
-        raise SystemExit("the saved runtime state is not a version 5 record")
+    if (len(data) != 544 or data[:8] != b"CORERUN1" or
+        struct.unpack_from("<I", data, 8)[0] != 6 or
+        struct.unpack_from("<I", data, 12)[0] != 528):
+        raise SystemExit("the saved runtime state is not a version 6 record")
     struct.pack_into("<4f", data, 16 + 92, 0.0, 0.0, 0.0, 0.0)
     data = bytes(data)
 elif mode == "ragdoll_nan":
     data = bytearray(data)
-    if len(data) != 520 or data[:8] != b"CORERUN1":
-        raise SystemExit("the saved runtime state is not a version 5 record")
+    if (len(data) != 544 or data[:8] != b"CORERUN1" or
+        struct.unpack_from("<I", data, 8)[0] != 6 or
+        struct.unpack_from("<I", data, 12)[0] != 528):
+        raise SystemExit("the saved runtime state is not a version 6 record")
     struct.pack_into("<I", data, 16 + 124 + 64 + 48, 0x7FC00000)
     data = bytes(data)
 elif mode == "ragdoll_quat":
     data = bytearray(data)
-    if len(data) != 520 or data[:8] != b"CORERUN1":
-        raise SystemExit("the saved runtime state is not a version 5 record")
+    if (len(data) != 544 or data[:8] != b"CORERUN1" or
+        struct.unpack_from("<I", data, 8)[0] != 6 or
+        struct.unpack_from("<I", data, 12)[0] != 528):
+        raise SystemExit("the saved runtime state is not a version 6 record")
     flags = struct.unpack_from("<I", data, 16 + 60)[0]
     struct.pack_into("<I", data, 16 + 60, flags | 128)
     for bone in range(3):
@@ -714,8 +722,10 @@ elif mode == "ragdoll_quat":
     data = bytes(data)
 elif mode == "loco_nan":
     data = bytearray(data)
-    if len(data) != 520 or data[:8] != b"CORERUN1":
-        raise SystemExit("the saved runtime state is not a version 5 record")
+    if (len(data) != 544 or data[:8] != b"CORERUN1" or
+        struct.unpack_from("<I", data, 8)[0] != 6 or
+        struct.unpack_from("<I", data, 12)[0] != 528):
+        raise SystemExit("the saved runtime state is not a version 6 record")
     struct.pack_into("<I", data, 16 + 496, 0x7FC00000)
     data = bytes(data)
 else:

@@ -3140,7 +3140,7 @@ Chaser 位置同时是 object 1 皮肤资源的内容，冻结后不再触发 re
 
 ## 补充（2026-12-16）：Environment Shake 显式源状态进 checkpoint
 
-`runtime_<g>.bin` 现为版本 6，正文 528 字节、文件 544 字节。正文偏移 504 起保存显式源位置 xyz，516 为 Radius，520 为 Shake，524 为启用标志（0/1）。加载后每 tick 使用关卡里恢复的启用状态，不再读取启动配置决定是否更新。v5 的 504 字节正文、520 字节文件继续可读，新字段为零，不恢复显式源。读取器先检查 16 字节头部，再要求实际总长等于头部长度加声明正文长度，避免截断输入越界。参考 `CShake::FullSerialize` 只保存 Radius/Shake；位置和启用标志用于 Break 的显式配置源，正式 Shake 实体类和 MovieView 瞬态续播仍未由此交付。字段、TDD 对照及消毒器验证见 `docs/design/movie_sequence.md` 第 65 节。
+`runtime_<g>.bin` 现为版本 6，正文 528 字节、文件 544 字节。正文偏移 504 起保存显式源位置 xyz，516 为 Radius，520 为 Shake，524 为启用标志（0/1）。加载后每 tick 使用关卡里恢复的启用状态，不再读取启动配置决定是否更新。启用源在加载端没有 `--movie`、启动源或 Camera 视图时，首个关卡 tick 复用空序列创建路径；禁用源不创建 MovieView。v5 的 504 字节正文、520 字节文件继续可读，新字段为零，不恢复显式源。读取器先检查 16 字节头部，再要求实际总长等于头部长度加声明正文长度，避免截断输入越界。参考 `CShake::FullSerialize` 只保存 Radius/Shake；位置和启用标志用于 Break 的显式配置源，正式 Shake 实体类和 MovieView 瞬态续播仍未由此交付。字段、TDD 对照及消毒器验证见 `docs/design/movie_sequence.md` 第 65 节。
 
 ## 补充（2026-12-16）：Camera 流图节点与活动系统相机
 

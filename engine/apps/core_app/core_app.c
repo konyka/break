@@ -3877,6 +3877,10 @@ static BreakRuntimeError app_sync_view_shake(CoreApp *app) {
 static BreakRuntimeError app_tick_level(CoreApp *app, u32 tick,
                                         const CoreAppInputFrame *frame) {
     CoreLevel *level = app->level;
+    if (level->environment_shake_enabled != 0u && !app->movie) {
+        BreakRuntimeError result = app_ensure_flow_movie(app);
+        if (result != BREAK_RUNTIME_OK) return result;
+    }
     BreakRuntimeError result = app_start_movie(app);
     if (result == BREAK_RUNTIME_OK) result = app_sync_world_volume(app);
     if (result != BREAK_RUNTIME_OK) return result;
