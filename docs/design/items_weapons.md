@@ -529,3 +529,12 @@ TDD 先缺 API 编译 RED，再验证零冷却 2.18 后不再空闲衰减到 2.0
 `BreakCombatSessionStats` 尾部新增 `last_projectile_id`，仅在成功发射时更新。单发 tick 追加 `network_projectile_launch_shot tick=N projectile=M transaction=M`，原累计 launch 记录与线上协议不变。检查器直接据此绑定发射 tick、弹丸和事务，并要求两个 launch tick 之间至少有一个 idle tick。
 
 方向断言独立实现参考 Z-up 基变换、`SetRotationVDir`、有序 rx/rz 欧拉偏移和 `SetRotationXYZ` 第一列，逐分量要求 1e-5，不再只比较角度大小。真实 trace 的退休 event id、SHOT 事务交换、rx/rz 交换和相邻 launch 变异均被拒绝。普通及 sanitizer 的 Session **57/57**、net transport **175/175**、remote-input/revive **15/15** 均通过。该新增内容仅为可观测诊断与验收，不改变武器或网络行为。
+
+
+## 补充（2026-12-17）：乘座刚体角速度接入散布
+
+`runtime_user_spread_state` 现在在有效 `scene->shooter_vehicle` 上读取真实 `RigidBody.angular_velocity`，供既有 `BreakCombatSpreadState` 和 `break_kernel_weapon_spread_full` 使用，不再对所有乘座场景恒报零向量。无有效链接句柄时保持零，任一角速度分量非有限则返回 `BREAK_KERNEL_INVALID`。没有视角差分、四元数估算、客户端字段或新协议。
+
+这对应参考 `pe_status_dynamics.w` 的物理来源，但只覆盖乘座刚体，不宣称独立角色身体朝向模型。离座后即使底盘继续旋转，回调也恢复零值；既有载具自遮挡与命中行为不变。
+
+新 `runtime_spread_state_uses_linked_vehicle_angular_velocity` 先因零向量得到 0.25 分量差而 RED，再验证 `(0.25,-0.5,1.0)` 全分量、0.35 旋转系数、NaN 拒绝及离座归零。普通及 Snowflake+ASan+UBSan 均为 combat **34/34**、Session **57/57**、remote-input/revive **15/15**，无 sanitizer/leak 报告。全角色物理角速度、动态 Cry 和跨机/原生平台仍未交付或未运行。

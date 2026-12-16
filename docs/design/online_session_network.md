@@ -889,3 +889,10 @@ Cry 服务端 `SvRequestShoot`/`NetShoot` 不校验声称命中点距离，`WEAP
 新增 `network_projectile_launch_shot` 诊断：仅在单个发射计数增加的 tick 输出，字段为 tick、projectile 和 transaction。`BreakCombatSessionStats.last_projectile_id` 仅记录最后一次成功发射，未改变 wire 或 Snowflake。原累计 launch 记录继续供既有 spread 测试使用。
 
 连续发射验收直接以该诊断绑定两发时点，要求至少一个 idle tick，并逐事件检查 id 1..8、geometry id 1/5 和 signed rotation 全分量。退休 id、SHOT 事务交换、rx/rz 交换、相邻 tick 四类变异均被拒绝。普通及 sanitizer 的 Session **57/57**、net transport **175/175**、remote-input/revive **15/15** 均通过，未把角度大小误当成完整方向验证。
+
+
+## 2026-12-17：乘座物理角速度进入权威散布
+
+服务端 spread state 现在直接使用有效 linked chassis 的 `RigidBody.angular_velocity`，而不是恒零或客户端视角差分。无效句柄为零，非有限分量失败，离座后不再使用该向量。权威命中、弹药和事件顺序未变，没有新增 wire 或 Snowflake 依赖。
+
+普通及 Snowflake+ASan+UBSan 的 combat **34/34**、Session **57/57**、remote-input/revive **15/15** 均通过，既有载具开火回路保持通过。该证据只覆盖乘座刚体，不表示独立角色身体角速度、跨机或动态 Cry 已交付。

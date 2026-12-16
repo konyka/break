@@ -946,3 +946,12 @@ TDD 先缺字段编译 RED，再于仅声明字段时得到重置值 2.18（期�
 连续两发验收现在逐事件核对 id 1..8、SPAWN/SHOT/DAMAGE/RETIRE 顺序、projectile、transaction 和 health，不再以聚合计数代替关联证明。服务端成功发射时记录 `last_projectile_id`，单发 tick 输出对应 `network_projectile_launch_shot`，直接绑定 tick/projectile/transaction；至少一个 idle tick 隔开两次发射。原累计日志、BRPJ/BRCE 和 Snowflake 均未修改。
 
 Python 独立复现参考 Z-up 变换和 signed Euler rotation，逐分量比较到 1e-5，交换 rx/rz 或符号不能再借相同角度大小通过。退休 id 错误、SHOT 事务交换、偏移交换和相邻 tick 四类真实 trace 变异均 RED。普通与 sanitizer 的 Session **57/57**、net transport **175/175**、remote-input/revive **15/15** 均通过。此前首轮全量结果早于这些诊断和断言修正，需重新执行后记录。
+
+
+## 2026-12-17：散布使用乘座物理角速度
+
+参考 `CSingle::GetSpread` 从 `pe_status_dynamics.w` 读取角速度。Break 的 `RigidBody` 已有同名字段，现由有效 linked chassis 直接提供给 `runtime_user_spread_state`，与既有 `clamp(|w|*rotation_m, 0, 3)` 公式连接。非乘座或无效句柄保持零，非有限值拒绝；不使用鼠标或视角差分伪造角色朝向。
+
+直接测试设置 `(0.25,-0.5,1.0)`，逐项验证来源和 `sqrt(1.3125)*0.35` 的独立散布期望，覆盖 NaN 与离座恢复零值。实现前在首个分量失败，普通及 Snowflake+ASan+UBSan 的 combat **34/34**、Session **57/57**、remote-input/revive **15/15** 均通过。
+
+本项只关闭 linked-chassis 的物理角速度输入，不声称独立角色姿态、通用乘座动力学或完整 Cry parity。无动态 Cry 差分、跨机或原生 Windows/macOS 证据。

@@ -3229,3 +3229,10 @@ TDD 包括 API 编译 RED、生产实际 2.26 对期望 2.28 的 RED、零/正�
 `BreakCombatSessionStats` 尾部新增 `last_projectile_id`，在成功 projectile launch 时写入。`net_tick` 在单个发射计数增加的 tick 追加 `network_projectile_launch_shot tick/projectile/transaction`，用于直接关联服务端时点与真实射击，原 `network_projectile_launch tick/count` 和协议不变。
 
 `test_core_app_remote_fire_spread.py --sequence` 现要求精确八事件顺序和 event id、geometry id 1/5、至少一个 idle tick，以及独立 signed rotation 的全三分量。退休 event id 错误、SHOT 事务交换、rx/rz 交换和相邻发射 tick 的真实 trace 变异均被拒绝；第二发 SHOT 的合法 health 93 保留。普通及 sanitizer 的 Session **57/57**、net transport **175/175**、remote-input/revive **15/15** 均通过。
+
+
+## 补充（2026-12-17）：乘座角速度进入 spread state
+
+`runtime_user_spread_state` 在当前 `scene->shooter_vehicle` 有效时，经 `physics_body_resolve` 读取刚体实际 `angular_velocity` 并复制给 `BreakCombatSpreadState`。无效链接不填值，非有限分量返回 INVALID。`runtime_scene_vehicle` 继续负责当前链接生命周期，未增加 binding 字段或历史状态。
+
+直接组件验证三分量、0.35 系数、NaN 拒绝和离座归零，普通及 sanitizer 的 combat **34/34**、Session **57/57**、remote-input/revive **15/15** 均通过。此前“所有角速度不可用”的注释已改为独立角色朝向不可用、乘座刚体提供真实角速度。载具射击、遮挡与协议保持原行为。

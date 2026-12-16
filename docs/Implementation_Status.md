@@ -17400,3 +17400,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 
 
 - **最终门禁**：agent-854 scoped re-review 确认三项 Important 与文档项均 ADDRESSED，无新增 Critical/Important，Ready to merge: Yes。修订后的第一次全量有旧 INFLIGHT 一次失败，单独复跑通过；随后以相同 `-j16` 完整复跑为 **684 项、0 失败、4 个配置跳过（200.86 秒）**，最终合同 **3/3**。局部通过不冒充第一次全量结果，也不据此宣称网络时序敏感性已消失。远程身份以最终推送核验为准，长期 CryENGINE 一致性目标继续 active。
+
+
+## 乘座刚体角速度接入散布（2026-12-17）
+
+- **实现**：`runtime_user_spread_state` 直接读取有效 `scene->shooter_vehicle` 的真实 `RigidBody.angular_velocity`，无效链接为零，非有限值拒绝。没有新增客户端字段、四元数差分或协议。独立角色身体朝向仍未提供。
+- **TDD**：新用例先在首个角速度分量得到 0.25 差值而 RED。实现后验证 `(0.25,-0.5,1.0)` 的三分量及 `sqrt(1.3125)*0.35` 的独立散布期望，另覆盖 NaN 和离座后零向量。
+- **验证**：普通及 Snowflake+ASan+UBSan 的 combat **34/34**、Session **57/57**、remote-input/revive **15/15**，无 sanitizer/leak 报告。既有载具自遮挡、命中、spread 和 REVIVE 回路保持通过。
+- **边界**：只交付 linked-chassis 角速度来源，不宣称通用角色姿态、动态 Cry 或跨机/原生 Windows/macOS。全量、最终合同和独立复审按实际结果追加，长期 CryENGINE 一致性目标继续 active。
