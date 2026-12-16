@@ -17209,3 +17209,10 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 
 - 同一 roll 激活图，仅 Radius 0 与 Amount 1 不同：Vulkan 5874、OpenGL 24231 个通道字节不同，物体位置随震屏偏移，确认第 60 节的组合在真实 GPU 路径生效。
 - 只激活 yaw 或 yaw/pitch/roll 全为 1 时物体离开视野，像素差为 0 的局限已记录，未误当作通过证据。
+
+
+## 材质节点接入 core_app 命名材质（2026-12-16）
+
+- **功能**：七种命名材质及子材质拒绝；opacity、diffuse、specular、emission、shininess 和 9 个自定义参数写入明确状态，diffuse 同步 WorldObject，普通与惰性 movie 创建均注册。
+- **验证**：core_app runtime 130/130（含 200–208 全槽）；取消 hook 注册变异判红；ASan+UBSan focused 3/3；真实 Ground 红/蓝在 Vulkan/OpenGL 各 12480 个通道字节不同；assets 24/24 保持正式资产一致。
+- **边界**：specular/shininess/自定义参数只保留运行时状态，未虚构 PBR 映射；emissive/alpha 的独立 WorldObject 语义未交付。完整 CTest 679 项 0 失败、4 项按配置跳过。

@@ -650,3 +650,13 @@ core_app 真实场景：AreaEnter→Trigger→delay 5→Frequency(18)→delay 5�
 
 
 组合 GPU 验收：同一 Camera roll 激活图，Radius 0 与 Amount 1 只有震屏属性不同，其他视角、FOV 和激活状态一致。Vulkan 有 5874 个通道字节不同，OpenGL 有 24231 个不同，画面中的物体位置随 shake 偏移。只激活 yaw 或三角全激活时物体离开视野，不能作为像素证据，未计入。
+
+## 61. 第五十九步：材质节点接入 core_app 命名材质（2026-12-16 交付）
+
+`core_app_movie_set_material_hooks` 把已加载序列的材质节点接到 CoreApp：Ground、User、Chaser、DynamicWall、Vehicle、VisibleColor、HiddenColor 按 baker 顺序映射，子材质没有目标并拒绝。普通 `--movie` 和 Camera 惰性创建都注册。
+
+- 直接状态：opacity 写 `base_color[3]`，diffuse 写 base color RGB 并同步对应 `WorldObject`，specular 写运行时 `specular_factor`，emission 写 `emissive_factor`，shininess 与 9 个自定义参数写独立运行时字段。
+- 不虚构渲染语义：specular、shininess 和自定义参数只保留状态，不序列化进 BSCN，也不映射成不同的 PBR 模型。emissive/alpha 的独立 WorldObject 语义尚未添加。
+- `event=movie_material` 记录名称、子索引、参数、自定义 index 和值。自定义参数按参考接口统一为 param=200，index 0–8。
+
+`test_core_app_runtime` 130/130，覆盖 101–106 和 200–208 的全部九槽；不注册 hook 的变异判红。真实 Ground 红/蓝序列在 Vulkan 与 OpenGL 下各有 12480 个通道字节不同。User 的蒙皮路径与不在视野的 VisibleColor 不作为 WorldObject 证据。测试初版 XML 漏闭合 Track 和对 float 文本形式的错误预期已修正。

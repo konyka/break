@@ -3141,3 +3141,8 @@ Chaser 位置同时是 object 1 皮肤资源的内容，冻结后不再触发 re
 ## 补充（2026-12-16）：Camera 流图节点与活动系统相机
 
 含 Camera/CameraYPR 的图可用 scalar/vector 输入激活和定期 Update 驱动活动系统相机；无序列路径时按需创建空序列视图。`core_app_movie_get/set_system_camera` 在活动视图和 YPR 宿主之间转换，只有成功激活才锁存持久覆盖，未激活或非本地节点不冻结跟随相机。数学、适配、运行时、真实 CLI 与 Vulkan/OpenGL 对照见 `docs/design/flow_graph.md` 第 13–15 节和 `docs/design/movie_sequence.md` 第 59 节。
+
+
+## 补充（2026-12-16）：Track View 命名材质目标
+
+材质节点经 `core_app_movie_set_material_hooks` 写入七个 baker 命名材质；opacity、diffuse、specular、emission、shininess 和 9 个自定义参数均有明确运行时目标。diffuse 同步 WorldObject，其他字段不虚构 PBR 映射或 BSCN 格式变化，emissive/alpha 的独立 WorldObject 语义仍未交付。真实 Ground 红/蓝 GPU 对照见 `docs/design/movie_sequence.md` 第 61 节。
