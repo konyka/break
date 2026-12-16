@@ -148,6 +148,8 @@ ctest --test-dir build-predict \
 
 Require **684 tests, 0 failures, 4 configuration skips**, then **3/3** contracts. Request independent review of pointer identity/lifetime, enum compatibility, extraction symmetry and sandbox boundaries. Fix Critical/Important findings through failing tests before pushing.
 
+Actual result: the full build succeeded; CTest completed **684 tests with 0 failures and 4 configuration skips in 200.18 seconds**, and the final contracts passed **3/3**. Reviewer `agent-856` marked the original address-contract and direct-rejection findings ADDRESSED. Its two follow-up Minor findings (blanket sentinel wording and a nonportable `0x` assumption) were fixed in `0d3952ca`; final scoped re-review marked both ADDRESSED with no new breakage or out-of-scope observations.
+
 - [ ] **Step 4: Push and verify remote identity**
 
 Fetch `origin`, rebase only if necessary and rerun affected checks. Push `master`; require clean status, `0 0` left/right count and identical local/remote SHA. Do not create a PR, new worktree or force-push. Do not mark the overall CryENGINE parity goal complete.

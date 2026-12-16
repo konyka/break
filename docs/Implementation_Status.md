@@ -17419,4 +17419,5 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **边界**：pointee 非 owning、不解引用、不注册、不释放，没有脚本侧构造或解引用 API。受信宿主显式注入的非敏感值可被 Lua 比较和经 `tostring` 字符串化地址；宿主负责 pointee 在 Lua 保留及后续宿主使用期间的生命周期，预算 sentinel 仍不可观察。`BreakLuaHostHandle` 继续用于 Actor；scalar `BreakLuaValue`、任意 full userdata 与 coroutine/thread 拒绝保持不变。
 - **TDD**：`table_call_round_trips_light_userdata` 先因 enum/字段缺失编译 RED，再通过真实模块 `echo` 验证返回类型和精确指针一致，栈恢复为空。复审补充的 `inspect` 验证地址字符串化；最初输出表的 8 字节字符串预算因装不下 `userdata: %p` 而有界失败，调整为 32 后通过，产品实现未因此改变。
 - **验证**：普通及 ASan+UBSan 的 table **9/9**、value **34/34**、module **28/28**，无 sanitizer/leak 报告。`table_call_rejects_full_userdata_and_threads_atomically` 直接覆盖任意 full userdata/thread 拒绝、marker 保留和空栈；函数引用、错误回滚与 host-handle 用例均保持通过。
-- **后续**：没有动态 Cry 或生产资产变化。全量、最终合同和独立复审按实际结果追加，长期 CryENGINE 一致性目标继续 active。
+- **全量与复审**：完整构建成功；全量 CTest 为 **684 项、0 失败、4 个配置跳过（200.18 秒）**，最终合同 **3/3**。独立复审 agent-856 初审发现地址可见性合同冲突和直接拒绝覆盖缺失；修正后原两项均判 ADDRESSED。窄复核发现的两项 Minor（sentinel 旧绝对表述、`%p` 必须含 `0x` 的非便携假设）也已修正并复核 ADDRESSED，最终无新问题或范围外观测。指针文本断言改为与宿主 `snprintf("userdata: %p")` 的精确长度和字节比较。
+- **范围**：没有动态 Cry、生产资产、原生 Windows/macOS 或完整 CryENGINE parity 的新证据；本切片只交付 lightuserdata 类型表示及其安全/拒绝合同，长期目标继续 active。远程身份以最终推送核验为准。
