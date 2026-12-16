@@ -626,10 +626,10 @@ core_app 真实场景：AreaEnter→Trigger→delay 5→Frequency(18)→delay 5�
 
 ## 58. 第五十七步：core_app 显式 Environment Shake 源（2026-12-16 交付）
 
-`CoreAppConfig` 新增 `environment_shake`、位置、Radius 与 Shake 字段，默认关闭。`--environment-shake X,Y,Z` 用参考默认值 30/0.05 创建一个源，三个分量必须齐全且有限；这不是新增正式关卡实体，资产、Lua Properties 与 checkpoint 格式均不变。
+`CoreAppConfig` 新增 `environment_shake`、位置、Radius 与 Shake 字段，默认关闭。`--environment-shake X,Y,Z` 用参考默认值 30/0.05 创建一个源，三个分量必须齐全且有限；`--environment-shake-radius R` 与 `--environment-shake-amount A` 可覆盖两个属性，也会启用源，顺序无关且单独使用时位置为原点（target contract 对这三种真实 CLI 运行逐行比较，重置属性的变异判红）；这不是新增正式关卡实体，资产、Lua Properties 与 checkpoint 格式均不变。
 
 开启时会创建 core_app 视图系统（即使没有 `--movie`，也用同样的空序列），每 tick 在 User/载具/过场定位完成、`event=user` 与 `app_publish_world` 之前调用第 55 节的更新。这里先按 follow view id 取视图，再把它的 `entity_id` 传给节点逻辑；初版误把 view id 当 entity id，真实轨迹测试以 0 差异判红，修正后 89 帧全部有差异。follow view 为活动视图时，同一 tick 的记录与 GPU 提交因此看到震屏；序列相机激活期间，参考同样只更新活动视图，震屏仍保存在非活动 follow view 上，不影响该帧的序列相机。
 
-`test_core_app_runtime` 127/127：90 tick 真实场景中关闭与开启对照，开启后 89 个 view 帧的 x/z 均不同，首帧即生效，峰值约 0.03456；屏蔽 core_app 调用的变异判红后恢复。既有 ViewShake 用例全部传 false，默认路径不变。`test_core_app_target_contract` 覆盖帮助与取值表；真实 CLI 有效值运行 11 个 view 帧全部与对照不同，`0,nan,0` 以 2 拒绝；不带 `--movie` 的运行与带空序列逐帧一致；占位序列不改变 `movie-play/stop` 的 `reason=no_movie` 拒绝，创建失败诊断也不再把空路径交给 `%s`。正式关卡实体类、Lua Properties、checkpoint 序列化与真实 GPU 截图仍未交付。
+`test_core_app_runtime` 127/127：90 tick 真实场景中关闭与开启对照，开启后 89 个 view 帧的 x/z 均不同，首帧即生效，峰值约 0.03456；屏蔽 core_app 调用的变异判红后恢复。既有 ViewShake 用例全部传 false，默认路径不变。`test_core_app_target_contract` 覆盖帮助与取值表；真实 CLI 有效值运行 11 个 view 帧全部与对照不同，`0,nan,0` 以 2 拒绝；Radius 0 的真实 CLI 轨迹与无 Shake 对照逐值相同，Amount 0.1 的 11 帧均与默认不同，NaN 半径同样以 2 拒绝；不带 `--movie` 的运行与带空序列逐帧一致；占位序列不改变 `movie-play/stop` 的 `reason=no_movie` 拒绝，创建失败诊断也不再把空路径交给 `%s`。正式关卡实体类、Lua Properties、checkpoint 序列化与真实 GPU 截图仍未交付。
 
 每一步交付时在本文档追加实际的测试与变异结果。

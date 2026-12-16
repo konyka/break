@@ -8,7 +8,7 @@ Expose one optional `CShake` source through `CoreAppConfig` and the core_app CLI
 
 ## Configuration
 
-`CoreAppConfig` gains `environment_shake` (off by default), `environment_shake_position`, `environment_shake_radius`, and `environment_shake_amount`. Programmatic callers supply all values. `--environment-shake X,Y,Z` enables a source with the reference defaults Radius 30 and Shake 0.05; malformed, non-finite, or missing components are CLI errors.
+`CoreAppConfig` gains `environment_shake` (off by default), `environment_shake_position`, `environment_shake_radius`, and `environment_shake_amount`. Programmatic callers supply all values. `--environment-shake X,Y,Z` enables a source with the reference defaults Radius 30 and Shake 0.05; malformed, non-finite, or missing components are CLI errors. `--environment-shake-radius R` and `--environment-shake-amount A` override either property, also enable the source, and are order-independent.
 
 ## Runtime
 

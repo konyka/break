@@ -3135,4 +3135,4 @@ Chaser 位置同时是 object 1 皮肤资源的内容，冻结后不再触发 re
 
 ## 补充（2026-12-16）：显式 Environment Shake 源
 
-`CoreAppConfig.environment_shake` 默认关闭；开启时会创建视图系统（无 `--movie` 时使用同样的空序列），以配置的位置、Radius、Shake 在每 tick 最终 User 定位后驱动 `movie_environment_shake_update`，follow view 为活动视图时，同一 tick 的 `event=view` 与渲染提交包含效果；序列相机激活时只更新活动序列视图，非活动 follow view 上保存的震屏不影响该帧。CLI `--environment-shake X,Y,Z` 使用参考默认 30/0.05 并拒绝非有限分量。该入口不改正式关卡资产，不等于 Shake 实体类、Lua Properties 或 checkpoint 接线。真实 core_app 运行时对照、变异和 CLI 结果见 `docs/design/movie_sequence.md` 第 58 节。
+`CoreAppConfig.environment_shake` 默认关闭；开启时会创建视图系统（无 `--movie` 时使用同样的空序列），以配置的位置、Radius、Shake 在每 tick 最终 User 定位后驱动 `movie_environment_shake_update`，follow view 为活动视图时，同一 tick 的 `event=view` 与渲染提交包含效果；序列相机激活时只更新活动序列视图，非活动 follow view 上保存的震屏不影响该帧。CLI `--environment-shake X,Y,Z` 使用参考默认 30/0.05 并拒绝非有限分量；`--environment-shake-radius R` 与 `--environment-shake-amount A` 可覆盖属性并启用源，顺序无关。该入口不改正式关卡资产，不等于 Shake 实体类、Lua Properties 或 checkpoint 接线。真实 core_app 运行时对照、变异和 CLI 结果见 `docs/design/movie_sequence.md` 第 58 节。

@@ -17154,3 +17154,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 
 - 启用 Shake 时即使没有序列路径也创建 core_app 视图系统，使用与测试对照相同的空序列；未启用时仍不创建，默认行为不变。
 - `test_core_app_runtime` 127/127，无 `--movie` 与带空序列的 89 帧全部视图字段逐项一致；真实 CLI 11 帧也逐值一致。复审发现占位序列改变 movie-play/stop 拒绝及失败诊断空路径问题，已补 2 次拒绝回归并修复，条件回退变异判红。完整 CTest 679 项 0 失败、4 项按配置跳过；ASan+UBSan focused 2/2。一次无关 remote projectile SIGPIPE 偶发失败经单独及完整重跑确认，未改网络模块。独立复审无遗留问题。
+
+## Environment Shake 的 CLI 属性覆盖（2026-12-16）
+
+- `--environment-shake-radius R` 与 `--environment-shake-amount A` 可覆盖参考属性并启用源，选项顺序无关；共享有限浮点解析移出 transport-only 条件，离线构建仍可用。
+- `test_core_app_target_contract` 通过，含非零 Radius 在位置选项前/后及单独使用的三次真实 CLI 逐行对照；将位置选项改为重置 Radius 的变异判红；故意缺少 core_app 的负例要求文件存在 guard，已覆盖三项 compat 合同。真实 CLI：Radius 0 与无 Shake 对照逐值相同，Amount 0.1 的 11 帧均与默认不同，NaN 半径以 2 拒绝。完整 CTest 679 项 0 失败、4 项按配置跳过；ASan+UBSan focused 3/3。独立复审无 Critical/Important 项。
