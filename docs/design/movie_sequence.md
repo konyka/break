@@ -633,3 +633,11 @@ core_app 真实场景：AreaEnter→Trigger→delay 5→Frequency(18)→delay 5�
 `test_core_app_runtime` 127/127：90 tick 真实场景中关闭与开启对照，开启后 89 个 view 帧的 x/z 均不同，首帧即生效，峰值约 0.03456；屏蔽 core_app 调用的变异判红后恢复。既有 ViewShake 用例全部传 false，默认路径不变。`test_core_app_target_contract` 覆盖帮助与取值表；真实 CLI 有效值运行 11 个 view 帧全部与对照不同，`0,nan,0` 以 2 拒绝；Radius 0 的真实 CLI 轨迹与无 Shake 对照逐值相同，Amount 0.1 的 11 帧均与默认不同，NaN 半径同样以 2 拒绝；不带 `--movie` 的运行与带空序列逐帧一致；占位序列不改变 `movie-play/stop` 的 `reason=no_movie` 拒绝，创建失败诊断也不再把空路径交给 `%s`。正式关卡实体类、Lua Properties 与 checkpoint 序列化仍未交付。真实 Vulkan（NVIDIA RTX A5000 Laptop GPU）640×480 截图已核对：默认 Shake 与对照有 849 个像素通道字节不同，Amount 1 时增至 13269，中央物体位置发生可见偏移；OpenGL 4.6（Mesa Intel UHD Graphics TGL GT1）同场景 Amount 1 对照另有 5207 个通道字节不同，中央物体同样偏移。两后端均证明该配置的 GPU 路径，不代表全部过场画面验收，也不要求跨后端逐像素相同。三次运行在截图提交前均报告同一条 swapchain acquire-signal 未等待的 validation 警告，普通对照也存在，本切片未修改该无关渲染问题。
 
 每一步交付时在本文档追加实际的测试与变异结果。
+
+## 59. 第五十八步：Camera 流图节点接入 core_app 系统相机（2026-12-16 交付）
+
+第 56、57 节的数学和节点逻辑现由第 13–15 节（`docs/design/flow_graph.md`）的 VECTOR 激活、定期 Update 和系统相机适配完整调用。`movie_camera_math` 另移植 `GetQuatFromMat33` 的四个分支与四元数列向量，活动视图可无损往返位置、方向和 YPR。`test_movie_camera_math` 6/6、`test_core_app_movie` 39/39、`test_break_flow_runtime` 36/36、`test_core_app_runtime` 129/129。
+
+核心语义：未激活端口保留当前相机值，而不是把端口默认值当成新值；只有成功 SetViewCamera 才启用持久系统相机覆盖。序列实体更新先于视图更新，流图读取更新前系统相机，覆盖在视图更新后重新应用。无 `--movie` 时按需创建空序列视图，scenario 的 `reason=no_movie` 拒绝保持不变。
+
+真实 GPU：同一张 CameraYPR 图、同一 FOV，只有节点实体 generation 不同。Vulkan 本地/非本地截图有 33774 个通道字节不同，OpenGL 为 31357；非本地跟随正常，本地三角度激活改变画面取景。该结果只覆盖本场景，不扩展为全部 Camera 图或其他平台验收。

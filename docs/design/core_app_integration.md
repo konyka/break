@@ -3136,3 +3136,8 @@ Chaser 位置同时是 object 1 皮肤资源的内容，冻结后不再触发 re
 ## 补充（2026-12-16）：显式 Environment Shake 源
 
 `CoreAppConfig.environment_shake` 默认关闭；开启时会创建视图系统（无 `--movie` 时使用同样的空序列），以配置的位置、Radius、Shake 在每 tick 最终 User 定位后驱动 `movie_environment_shake_update`，follow view 为活动视图时，同一 tick 的 `event=view` 与渲染提交包含效果；序列相机激活时只更新活动序列视图，非活动 follow view 上保存的震屏不影响该帧。CLI `--environment-shake X,Y,Z` 使用参考默认 30/0.05 并拒绝非有限分量；`--environment-shake-radius R` 与 `--environment-shake-amount A` 可覆盖属性并启用源，顺序无关。该入口不改正式关卡资产，不等于 Shake 实体类、Lua Properties 或 checkpoint 接线。真实 core_app 运行时对照、变异和 CLI 结果见 `docs/design/movie_sequence.md` 第 58 节。
+
+
+## 补充（2026-12-16）：Camera 流图节点与活动系统相机
+
+含 Camera/CameraYPR 的图可用 scalar/vector 输入激活和定期 Update 驱动活动系统相机；无序列路径时按需创建空序列视图。`core_app_movie_get/set_system_camera` 在活动视图和 YPR 宿主之间转换，只有成功激活才锁存持久覆盖，未激活或非本地节点不冻结跟随相机。数学、适配、运行时、真实 CLI 与 Vulkan/OpenGL 对照见 `docs/design/flow_graph.md` 第 13–15 节和 `docs/design/movie_sequence.md` 第 59 节。

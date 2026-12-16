@@ -141,3 +141,11 @@ arm64 lane 新增三个 `test_break_flow_*`（graph 8、serial 6、runtime 12 �
 运行时创建/reset 按节点字段初始化 regular 状态：Camera 读 active，CameraYPR 永远启用。每 tick 以节点 id 升序调度 Update，输出当前系统相机：Camera 依次 pos、dir、roll，YPR 依次 yaw、pitch、roll；输出事件清除 Update 标志后才按值激活下游。Camera 只有在本地的 active 端口激活时才改变自身 regular 状态，位置/方向/roll 激活保持原值，非本地 active 不改变，节点之间不共享该状态。reset 重新计算，active 激活从下一 tick 的调度生效。
 
 Update 与输入、Camera 宿主和 regular 状态共用 tick 快照。预算超时的已完成前缀仍提交；硬失败恢复完整快照。测试 runtime 36/36：每 tick 当前值、节点 id 顺序与预算前缀、active 下一 tick、向量 Update、非本地来源、位置激活保持启用、两节点状态隔离、reset 重算、非本地 active。六项调度/顺序/负载/active/向量/本地变异均判红；两轮独立复审发现的 regular 状态问题均补回归后修复。
+
+## 15. core_app 系统相机适配（2026-12-16）
+
+`core_app_movie_get/set_system_camera` 用参考矩阵/四元数转换连接活动视图与 `MovieCameraFlowCamera`；活动序列相机和 follow view 走同一路径，非活动视图不被修改。`break_flow_runtime_has_camera` 让无 Camera 的图保持旧路径，含 Camera 但没有视图系统时创建同样的空序列视图。
+
+每 tick 先把活动系统相机同步给 runtime，再执行 flow，随后应用宿主结果。只有实际 SetViewCamera（`apply_count > 0`）才锁存 `camera_flow_active` 并启用持久覆盖；未激活或非本地节点不会冻结 follow camera。覆盖在链接实体每次更新视图后重新应用，图不再含 Camera 时清除。`event=camera_flow` 输出位置、方向、YPR 和 active，便于核对真实轨迹。
+
+测试 runtime 129/129：有/无 `--movie` 的 YPR 三端口激活、roll 激活保持当前位置、非本地继续跟随且 active=0。初版每 tick 无条件覆盖导致跟随冻结，由真实 GPU 对照发现后补回归修复。Vulkan/OpenGL 的同 FOV 本地/非本地截图差异分别为 33774/31357 个通道字节。

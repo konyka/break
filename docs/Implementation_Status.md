@@ -17185,3 +17185,10 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - 按节点 id 调度 Camera Update，输出当前标量/向量相机值；active 仅在本地 port-3 激活时修改本节点 regular 状态，reset 重算，快照包含 regular 标志。
 - 验证：runtime 36/36，普通及 ASan+UBSan focused 各 5/5；六项定向变异判红。独立复审两轮发现的激活覆盖 regular、非本地 active 污染状态均已修复并复验通过。
 - core_app 活动系统相机接线仍属下一切片。完整 CTest 679 项 0 失败、4 项按配置跳过。
+
+
+## Camera 流图节点接入 core_app 系统相机（2026-12-16）
+
+- **功能**：完成 VECTOR/标量激活、定期 Update、活动视图适配和持久系统相机覆盖；无 `--movie` 时按需创建视图。只有成功激活才启用覆盖，未激活/非本地跟随不被冻结。
+- **验证**：camera math 6/6、movie adapter 39/39、flow runtime 36/36、core_app runtime 129/129；ASan+UBSan focused 6/6；完整 CTest 679 项 0 失败、4 项按配置跳过。真实 Vulkan/OpenGL 本地与非本地截图差异 33774/31357 个通道字节。
+- **复审**：初版无条件覆盖由 GPU 发现后已修复并补非本地跟随回归；最终独立复审无 Critical/Important/Minor 项。
