@@ -939,3 +939,10 @@ TDD 先缺字段编译 RED，再于仅声明字段时得到重置值 2.18（期�
 最终 DAMAGE transaction 1/2 对应 health 93/86，Aspect flags 0 且收敛，两个弹丸退休。BRCE 为 4 项，BRPJ 为 4 项，最终 combat mirror high-water 7，不能误写成 BRCE 条数或最后 RETIRE 的 event 8。普通与 sanitizer 的 remote-input/revive **15/15**，kernel **29/29**、combat **33/33**、Session **57/57**。
 
 完全跳过发后更新时，第二发偏差 0.636899° 对独立期望 0.691193°，检查器 RED；恢复调度后 GREEN。旧连续衰减在相邻 combat tick 只差一步，本场景的 0.02° 容差不能稳定区分，未把该变异写成 RED，也不声称此测试替代组件 idle 断言。自动武器、后座视角和动态 Cry 不在本切片范围，CI 选择 62 仅为配置。
+
+
+### 复审修正：发射关联与 signed spread 几何（2026-12-17）
+
+连续两发验收现在逐事件核对 id 1..8、SPAWN/SHOT/DAMAGE/RETIRE 顺序、projectile、transaction 和 health，不再以聚合计数代替关联证明。服务端成功发射时记录 `last_projectile_id`，单发 tick 输出对应 `network_projectile_launch_shot`，直接绑定 tick/projectile/transaction；至少一个 idle tick 隔开两次发射。原累计日志、BRPJ/BRCE 和 Snowflake 均未修改。
+
+Python 独立复现参考 Z-up 变换和 signed Euler rotation，逐分量比较到 1e-5，交换 rx/rz 或符号不能再借相同角度大小通过。退休 id 错误、SHOT 事务交换、偏移交换和相邻 tick 四类真实 trace 变异均 RED。普通与 sanitizer 的 Session **57/57**、net transport **175/175**、remote-input/revive **15/15** 均通过。此前首轮全量结果早于这些诊断和断言修正，需重新执行后记录。

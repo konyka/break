@@ -520,3 +520,12 @@ TDD 先缺 API 编译 RED，再验证零冷却 2.18 后不再空闲衰减到 2.0
 `test_core_app_remote_fire_spread.py --sequence` 分别解析两发 BRCF、launch tick、眼位、速度和 SPAWN。随机流严格按 splitmix64 高 24 位，第一组偏移约 0.118484/0.040987，第二组约 0.068312/-0.013362，逐发验证种子旋转和 `v * max(0,dot(v̂,dir))` 继承速度，没有自动瞄准或协议修改。
 
 普通和 Snowflake+ASan+UBSan 均为 kernel **29/29**、combat **33/33**、Session **57/57**、remote-input/revive **15/15**，CI 选择由 61 增至 62。连续恢复每 tick 衰减的变异只产生相邻 tick 的一步差异，未超过 0.02° 容差；该局限已明确记录，idle 边界由直接组件用例保证。完全跳过一次发后更新则实际得到第二发偏差 0.636899°、期望 0.691193°，按预期 RED，恢复后 GREEN。这里没有新增自动开火，只关闭真实连续两发验收缺口。
+
+
+### 复审修正：连续发射的身份、顺序和 signed rotation（2026-12-17）
+
+独立 agent-854 指出原检查只验证聚合计数与偏差角，无法发现事件关联错误或交换随机偏移。现要求精确八事件序列：SPAWN 1、SHOT 1、DAMAGE 1/93、RETIRE 1、SPAWN 2、SHOT 2、DAMAGE 2/86、RETIRE 2，event id 1..8，geometry id 1/5。第二发 SHOT 保留合法的历史 health 93，而不是误写成 0。
+
+`BreakCombatSessionStats` 尾部新增 `last_projectile_id`，仅在成功发射时更新。单发 tick 追加 `network_projectile_launch_shot tick=N projectile=M transaction=M`，原累计 launch 记录与线上协议不变。检查器直接据此绑定发射 tick、弹丸和事务，并要求两个 launch tick 之间至少有一个 idle tick。
+
+方向断言独立实现参考 Z-up 基变换、`SetRotationVDir`、有序 rx/rz 欧拉偏移和 `SetRotationXYZ` 第一列，逐分量要求 1e-5，不再只比较角度大小。真实 trace 的退休 event id、SHOT 事务交换、rx/rz 交换和相邻 launch 变异均被拒绝。普通及 sanitizer 的 Session **57/57**、net transport **175/175**、remote-input/revive **15/15** 均通过。该新增内容仅为可观测诊断与验收，不改变武器或网络行为。

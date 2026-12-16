@@ -882,3 +882,10 @@ Cry 服务端 `SvRequestShoot`/`NetShoot` 不校验声称命中点距离，`WEAP
 新增 `test_core_app_network_remote_input_fire_sequence`，把此前 runtime 的多射击调度验证延伸到正式网络客户端。两个不同权威发射 tick 分别产生首发 1.5 加攻速项和第二发 2.28 加攻速项，下一组 seed 随机偏移随第二发使用。health 93→86，两个请求 ACK、两个弹丸退休，Aspect 恢复到最后伤害值并收敛。
 
 普通及 Snowflake+ASan+UBSan 的 remote-input/revive 均 **15/15**，kernel/combat/Session 为 **29/29、33/33、57/57**。完全跳过发后更新时第二发偏差 0.636899°，独立期望 0.691193°，按预期 RED；恢复后 GREEN。旧连续衰减只差一个 combat tick 时未超容差，该边界明确保留。未新增自动开火、消息或 Snowflake 改动。
+
+
+### 复审修正：单次 launch 的 projectile/transaction 诊断（2026-12-17）
+
+新增 `network_projectile_launch_shot` 诊断：仅在单个发射计数增加的 tick 输出，字段为 tick、projectile 和 transaction。`BreakCombatSessionStats.last_projectile_id` 仅记录最后一次成功发射，未改变 wire 或 Snowflake。原累计 launch 记录继续供既有 spread 测试使用。
+
+连续发射验收直接以该诊断绑定两发时点，要求至少一个 idle tick，并逐事件检查 id 1..8、geometry id 1/5 和 signed rotation 全分量。退休 id、SHOT 事务交换、rx/rz 交换、相邻 tick 四类变异均被拒绝。普通及 sanitizer 的 Session **57/57**、net transport **175/175**、remote-input/revive **15/15** 均通过，未把角度大小误当成完整方向验证。

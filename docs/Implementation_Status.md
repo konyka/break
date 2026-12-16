@@ -17389,3 +17389,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **精确合同**：health 93→86、DAMAGE transaction 1/2、两个 ACK、两个 spawn/retire、server events_sent=4、projectile_events_sent=4、mirror high-water 7。逐发核对眼位、速度、seeded deviation 和继承速度，不能仅凭 accepted 计数宣称行为一致。
 - **验证**：普通及 Snowflake+ASan+UBSan 的 kernel **29/29**、combat **33/33**、Session **57/57**、remote-input/revive **15/15**，CI 选择由 61 增至 62，执行语义通过。完全跳过发后更新得到偏差 0.636899° 对期望 0.691193°，按预期 RED，恢复后 GREEN。
 - **证据边界**：恢复连续衰减的变异在相邻 combat tick 只差一步，未超过 0.02° 容差，不写成 RED；直接组件用例继续负责 idle 停止衰减。该切片不新增自动开火或动态 Cry/跨机验收。全量、最终合同和独立复审按实际结果追加。
+
+
+## 连续散布验收的独立复审修正（2026-12-17）
+
+- **事件关联**：agent-854 指出聚合计数无法发现退休 id、SHOT 事务或发射关联错误。现精确要求八事件 SPAWN/SHOT/DAMAGE/RETIRE 顺序及 event id 1..8、geometry id 1/5，第二发 SHOT 的合法 health 93 保留。
+- **直接诊断**：`BreakCombatSessionStats` 尾部新增 `last_projectile_id`，成功发射时更新。单发 tick 追加 `network_projectile_launch_shot tick/projectile/transaction`，原累计日志和 wire 不变；检查器直接绑定两发时点，并要求至少一个 idle tick。
+- **signed 几何**：独立实现参考 Z-up 基变换、SetRotationVDir、rx/rz 顺序与 SetRotationXYZ 第一列，逐分量要求 1e-5，不再只比较角度大小。退休 id、SHOT 事务交换、rx/rz 交换和相邻 tick 的真实 trace 变异均被拒绝。
+- **验证**：缺少身份诊断时先 RED，补齐后普通及 Snowflake+ASan+UBSan 的 Session **57/57**、net transport **175/175**、remote-input/revive **15/15** 均通过。kernel/combat 继续 **29/29、33/33**。完整 CTest、最终合同和 scoped 复审按实际结果追加。

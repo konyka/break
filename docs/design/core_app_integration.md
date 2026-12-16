@@ -3222,3 +3222,10 @@ TDD 包括 API 编译 RED、生产实际 2.26 对期望 2.28 的 RED、零/正�
 `test_core_app_remote_fire_spread.py --sequence` 新增独立计算：首发基底 1.5，次发基底 2.28，均加 1.5 倍实际速度；逐发核对服务端眼位、seeded rotation 和继承速度。最终 health 86、Aspect flags 0、两个 ACK、两个退休、server events 4+4、combat mirror high-water 7。普通及 sanitizer 的相关测试 **15/15**，既有单发 spread、跳跃、蹲伏、载具和 REVIVE 未改。
 
 恢复旧连续衰减的变异未超过容差，已如实记录；完全跳过发后更新得到 0.636899° 对期望 0.691193°，验证检查器能捕获缺失的发后更新。CI Snowflake 选择由 61 改为 62，不表示 macOS 已执行。
+
+
+### 复审修正：launch 身份诊断与精确事件顺序（2026-12-17）
+
+`BreakCombatSessionStats` 尾部新增 `last_projectile_id`，在成功 projectile launch 时写入。`net_tick` 在单个发射计数增加的 tick 追加 `network_projectile_launch_shot tick/projectile/transaction`，用于直接关联服务端时点与真实射击，原 `network_projectile_launch tick/count` 和协议不变。
+
+`test_core_app_remote_fire_spread.py --sequence` 现要求精确八事件顺序和 event id、geometry id 1/5、至少一个 idle tick，以及独立 signed rotation 的全三分量。退休 event id 错误、SHOT 事务交换、rx/rz 交换和相邻发射 tick 的真实 trace 变异均被拒绝；第二发 SHOT 的合法 health 93 保留。普通及 sanitizer 的 Session **57/57**、net transport **175/175**、remote-input/revive **15/15** 均通过。

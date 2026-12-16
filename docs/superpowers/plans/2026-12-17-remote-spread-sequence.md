@@ -24,6 +24,9 @@
 - Create: `engine/tests/data/core_app_remote_fire_sequence.scenario`
 - Modify: `engine/tests/test_core_app_remote_fire_spread.py`
 - Modify: `engine/tests/test_core_app_remote_input_fire.cmake`
+- Modify: `engine/apps/core_app/core_app_net_transport.c`
+- Modify: `engine/src/network/break_combat_session.c`
+- Modify: `engine/src/network/break_combat_session.h`
 - Modify: `engine/CMakeLists.txt`
 - Modify: `.github/workflows/ci.yml`
 - Modify: `engine/tests/test_ci_execution_semantics.cmake`
@@ -141,7 +144,7 @@ git commit -m "test: verify remote spread progression"
 
 ```bash
 cmake --build build-aoi-asan -j16 --target \
-  test_break_kernel_weapons test_core_app_combat test_break_combat_session \
+  test_break_kernel_weapons test_core_app_combat test_break_combat_session test_core_app_net_transport \
   test_core_app_remote_input test_core_app_remote_peer core_app test_core_app_remote_driver
 ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
   ./build-aoi-asan/test_break_kernel_weapons
@@ -150,6 +153,8 @@ ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
 ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
   ./build-aoi-asan/test_break_combat_session
 ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+  ./build-aoi-asan/test_core_app_net_transport
+ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
   ctest --test-dir build-aoi-asan -R '^test_core_app_(remote_input|network_remote_input_(fire|revive))' --output-on-failure
 ```
 
@@ -157,7 +162,7 @@ Require kernel **29/29**, combat **33/33**, Session **57/57**, remote-input/revi
 
 - [ ] **Step 2: Synchronize documentation**
 
-Record the two distinct launch ticks, first/second spread bases, exact random pairs, health 93→86, mirror high-water 7, per-spawn eye/inheritance checks, the ungated-update RED and restored GREEN, and actual counts. Update all five documents. Commit with `docs: record remote spread sequence`.
+Record the two distinct launch ticks, first/second spread bases, exact random pairs, health 93→86, mirror high-water 7, per-spawn eye/inheritance checks, the omitted-post-shot-update RED and restored GREEN, and actual counts. Update all five documents. Commit with `docs: record remote spread sequence`.
 
 - [ ] **Step 3: Complete full verification and independent review**
 
@@ -174,3 +179,12 @@ Require **684 tests, 0 failures, 4 configuration skips**, then **3/3** contracts
 - [ ] **Step 4: Push and verify remote identity**
 
 Fetch `origin`, rebase only if necessary and rerun affected checks. Push `master`; require clean status, `0 0` left/right count and identical local/remote SHA. Do not create a PR, new worktree or force-push. Do not mark the overall CryENGINE parity goal complete.
+
+
+## Independent review fixes (2026-12-17)
+
+- agent-854 found that aggregate counters hid event association errors. The checker now requires the exact eight-event SPAWN/SHOT/DAMAGE/RETIRE order, including event ids, projectile ids, transactions and health. Geometry ids are exactly 1 and 5.
+- It also found that angle magnitude did not verify signed seed geometry. The checker now independently implements the reference basis conversion and ordered rx/rz rotation, requiring all three components within 1e-5, while retaining the spread-deviation assertion.
+- Launch records now require a strictly later tick with at least one intervening idle tick. `BreakCombatSessionStats.last_projectile_id` is appended on successful launches; single-launch ticks additionally emit `network_projectile_launch_shot tick=N projectile=M transaction=M`. The checker directly binds those ids to launch ticks instead of relying only on ordinal position. Existing cumulative diagnostics and wire formats are unchanged.
+- Real-trace mutations for a wrong final RETIRE id, reversed SHOT transactions, swapped rx/rz and adjacent launch ticks are all rejected. The required missing-identity RED occurred before the diagnostic was added.
+- Ordinary and Snowflake+ASan+UBSan results are Session 57/57, net transport 175/175 and remote-input/revive 15/15. Kernel 29/29 and combat 33/33 remain green. Full CTest and final contracts must run on the revised production diagnostic and checker.

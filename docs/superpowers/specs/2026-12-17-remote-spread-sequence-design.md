@@ -44,3 +44,14 @@ Those are separate behavioral tasks with input and cooldown implications. They a
 ## Scope limits
 
 This slice does not add automatic fire, change cooldown fields, add a wire message, or claim complete recoil/view behavior. It remains a fixed two-Actor Linux loopback, not dynamic Cry comparison, cross-machine or native Windows/macOS acceptance. Snowflake source and production wire formats stay unchanged.
+
+
+## Review closure: identity, order and signed geometry
+
+The acceptance checker requires the exact ordered sequence SPAWN 1, SHOT 1, DAMAGE 1/health 93, RETIRE 1, SPAWN 2, SHOT 2, DAMAGE 2/health 86, RETIRE 2, with event ids 1 through 8. Geometry ids 1 and 5 are also mandatory. The second SHOT retains the valid previous health 93 from the first damage.
+
+`BreakCombatSessionStats` appends `last_projectile_id` on successful launches. When exactly one launch is observed in a tick, the server additionally emits `network_projectile_launch_shot tick=N projectile=M transaction=M`; the existing cumulative launch record is unchanged. The checker binds those ids directly to the two launch ticks and requires at least one intervening idle tick. This is diagnostic state only, not a new wire message or combat rule.
+
+Expected direction is independently reconstructed with the reference Z-up basis conversion, `SetRotationVDir`, ordered rx/rz Euler additions and the first column of `SetRotationXYZ`. All three signed components must match SPAWN within 1e-5. The angle-magnitude assertion remains as an additional spread-base check and is not relied on to establish seed order.
+
+Real-trace mutations for a wrong final RETIRE id, reversed SHOT transactions, swapped rx/rz and adjacent launch ticks are all rejected. The earlier per-tick-decay mutation remains outside the documented 0.02-degree distinction; the omitted-post-shot-update mutation remains RED.
