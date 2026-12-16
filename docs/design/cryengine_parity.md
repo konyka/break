@@ -659,9 +659,9 @@ Break 的 projectile 路径同样由速度和寿命决定射程，与此一致�
 - `Single.cpp:2606-2646`（`UpdateRecoil`）：散布减量使用 **recoil** 的 `decay`（spread 自己的 `decay` 只在调试显示中出现，`:355`），夹取用 `TArray.h:8` 的 `CLAMP` 宏。`:300-310` 每帧先更新再清除 fired，因此一发子弹用的是开火前的散布。
 - `Single.cpp:2461-2506`（`GetSpread`）：`(speed + rotation + m_spread) * stance`。
 - `Single.cpp:2773-2780`（`NetShoot`）：服务端方向先散布，再取继承速度。
-- 另有两处参考行为未建模：`Single.cpp:2691,2742-2743` 在 recoil 参数 `maxx`、`maxy` 都不大于 0 时每次更新末尾 `ResetRecoil()`，把散布钉在 min（Break 没有 recoil max 参数，等价于默认 8/4 或 SCAR 30/0 这类大于 0 的情形）；参考的 `CSingle::Update` 只在 fire-mode 更新被要求期间运行（开火后 `RequireUpdate(eIUS_FireMode)`，`Single.cpp:2893`），Break 假定宿主每帧推进。
+- 原切片另有两处参考行为未建模：`Single.cpp:2691,2742-2743` 在 recoil 参数 `maxx`、`maxy` 都不大于 0 时每次更新末尾 `ResetRecoil()`，把散布钉在 min；这一分支已由 2026-12-16 的显式 recoil-max 切片补齐，见文末对应条目。参考的 `CSingle::Update` 只在 fire-mode 更新被要求期间运行（开火后 `RequireUpdate(eIUS_FireMode)`，`Single.cpp:2893`），Break 假定宿主每帧推进，这一限制仍未关闭。
 - `SetRotationVDir` 中参考只把 `l` 存为 f64，平方和按 f32 计算；Break 用 f64 乘积求和，归一化用除法而非 `1/sqrt` 乘法，二者都是约 1 ulp 的差异。万向锁分支因 `m20` 恒为 0 实际不可达，与参考一致。
-- Break 不实现 stance 倍率、角速度项、双持、zoom、`m_recoilMultiplier`（固定 1）、AI 持有者例外和视角后坐力。随机数是 Session 种子的 splitmix64（取高 24 位映射到 [0,1]），不是参考 `Random()` 的引擎随机流，因此只对齐分布区间而非具体序列。
+- 该原切片不实现 stance 倍率、角速度项、双持、zoom、`m_recoilMultiplier`（固定 1）、AI 持有者例外和视角后坐力；kernel stance/rotation 与其 Session/core_app 输入分别由后文后续切片交付，core_app 独立角速度仍未交付。随机数是 Session 种子的 splitmix64（取高 24 位映射到 [0,1]），不是参考 `Random()` 的引擎随机流，因此只对齐分布区间而非具体序列。
 
 ### 实际实现
 
@@ -855,3 +855,14 @@ Break 新增 `break_kernel_inventory_clear(kernel, entity)`：该 Actor 所有�
 证据为 source-derived + unit/component + real production-server/production-client Linux loopback：动作 4/4、input bindings 13/13、combat 32/32；crouch 0.85、prone 0.75、stand 1.0；永久 crouch 回路普通和 Snowflake+ASan+UBSan 都 1/1，health 93，impact 1/blocked 0。恒站立变异在组件与真实回路均 RED，恢复后 GREEN。CI Snowflake 选择 60 仅为配置，不是 macOS 执行。
 
 不交付姿态状态机、胶囊/动画/移动速度、独立角速度或零重力输入，也没有动态 Cry 差分或跨机验收。
+
+
+## 2026-12-16：非正 recoil 最大值控制散布重置
+
+参考 `Single.cpp:2691-2693,2742-2765`：当 `m_recoilparams.max.x <= 0` 且 `.y <= 0` 时，`UpdateRecoil` 末尾执行 `ResetRecoil()`，把 `m_spread` 恢复为 `m_spreadparams.min`。该重置在攻击、衰减和 `CLAMP` 之后，因此反向 min/max 的中间结果也不能保留。
+
+实现 `0f53ae27`：`BreakKernelWeaponDesc` 尾部追加 `recoil_max_x`、`recoil_max_y`、`has_recoil_max`。显式启用时两项必须有限；两项均非正时 `break_kernel_weapon_spread_update` 在现有计算后写入 `spread_min`，成功路径仍清 fired。任一项大于零保留既有结果，不据此伪造视角后座力。未启用时不读取最大值，旧零初始化配置保持原行为；各位置初始化只补零和 false。证据限定为 **source-derived + unit/component + 既有生产回归**，不是新生产场景。
+
+TDD 先缺字段编译 RED，再于仅声明字段时得到重置值 2.18（期望 1.5）及非有限值未拒绝。实现后 `test_break_kernel_weapons` **26/26**，覆盖 `(0,0)`、`(-1,0)`、`(0,-1)`、`(8,0)`、`(0,4)`、反向 min/max、NaN/Inf 和 legacy flag-false；Session **57/57**、core_app combat **32/32**、projectile **33/33**、kernel combat **11/11**。临时去掉末尾重置使新用例 RED，恢复后 GREEN。Snowflake+ASan+UBSan/LSan 下 kernel/Session/core_app combat 分别 **26/26、57/57、32/32**，无诊断；既有 kernel 和 spread/spread_jump/crouch/vehicle 真实回路 **5/5**。生产 SCAR 具有正 recoil max，故不改变生产散布，也不新增 CTest/Snowflake 选择项。
+
+仍不交付完整 recoil attack/decay、视角偏移、方向 hints/randomness、双持、`m_recoilMultiplier`、AI 例外和按需 fire-mode 更新。另经源码核实，Cry 的角速度项取 `pe_status_dynamics.w`（`Single.cpp:2486-2499`）；Break `CharacterController` 没有角色物理朝向/角速度，World 19/20 是客户端视角而非角色角速度，本轮没有用视角差分或鼠标增量冒充。core_app 独立角速度、零重力输入、动态 Cry、跨机及原生 Windows/macOS 仍未交付或未运行。

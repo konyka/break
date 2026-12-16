@@ -455,3 +455,14 @@ Cry 服务端 `SvRequestShoot`/`NetShoot` 不校验声称命中点距离，`WEAP
 动作测试覆盖默认键与 named rebind；runtime 覆盖 crouch 0.85、prone 0.75、站立 1.0 及重绑更新。永久 `test_core_app_network_remote_input_fire_crouch` 让服务端从 tick 100 按住 c，tick 120 开火，独立脚本按 0.85 校验 seeded spread，health 93、impact 1/blocked 0。普通动作 4/4、input bindings 13/13、combat 32/32、既有 fire/spread/jump/vehicle 4/4；Snowflake+ASan+UBSan 同样通过。恒站立变异使组件和真实回路都 RED，恢复后 GREEN。CI Snowflake 选择由 59 增至 60。
 
 这是姿态输入到散布，不是完整姿态状态机、胶囊、动画或移动速度改造。独立角速度和零重力仍无 core_app 输入，动态 Cry 与原生 Windows/macOS 未运行。
+
+
+## 补充（2026-12-16）：非正 recoil 最大值的散布重置
+
+参考 `CSingle::UpdateRecoil` 在 `m_recoilparams.max.x` 和 `.y` 都不大于 0 时，于更新末尾调用 `ResetRecoil()`，将散布恢复为 `spread_min`（`Single.cpp:2691-2693,2742-2765`）。`BreakKernelWeaponDesc` 尾部新增 `recoil_max_x`、`recoil_max_y`、`has_recoil_max`。显式启用时两项必须有限，负值和零合法；两项均非正时，在既有攻击、衰减和 `CLAMP` 计算之后把结果改为 `spread_min`，成功更新仍清除 fired。任一项大于 0 则保留旧计算，不新增视角后座力。
+
+`has_recoil_max == false` 是兼容模式：不读取两个最大值，旧零初始化描述的行为不变。仓库原有位置初始化列表只追加零值和 `false`；生产 SCAR 具有正 recoil 最大值，本切片不改变它的散布，也没有新增 BRCF/BRCE/BRPJ 字段、Session 回调、Snowflake 改动或生产场景。
+
+TDD：缺少三个字段时先编译 RED；仅声明字段并补齐旧初始化后，新重置用例实际得到 2.18、期望 1.5，非有限最大值也错误地被接受。实现后 `test_break_kernel_weapons` **26/26**、Session **57/57**、core_app combat **32/32**、projectile **33/33**、kernel combat **11/11**。覆盖 `(0,0)`、单轴负值、反向 min/max、两种正最大值、旧配置与两种非有限最大值；临时去掉末尾重置后新用例 RED，恢复后 GREEN。Snowflake+ASan+UBSan/LSan 下 kernel **26/26**、Session **57/57**、core_app combat **32/32**，无诊断；既有 kernel 与 spread/jump/crouch/vehicle 真实回路 CTest **5/5**。
+
+这只是非正 recoil 最大值控制的散布重置，不交付 recoil attack/decay 状态、视角偏移、方向 hints/randomness、双持、AI 例外或按需 fire-mode 更新。Cry 的角速度项读取 `pe_status_dynamics.w`；Break 的 `CharacterController` 没有物理朝向/角速度，World 19/20 是客户端视角 yaw/pitch，不能用其差分或鼠标增量冒充角色角速度。因此 core_app 独立角速度输入仍未交付，动态 Cry、跨机和原生 Windows/macOS 也未运行。

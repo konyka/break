@@ -50,7 +50,7 @@ The recoil maxima are trusted host configuration, not client request fields. No 
 
 1. Add `weapon_spread_nonpositive_recoil_max_resets_to_minimum` to `test_break_kernel_weapons.c`. Before the fields exist, require a compile-time RED. With only the fields declared, require the reset assertions to fail.
 2. Cover `(0, 0)`, `(-1, 0)` and `(0, -1)`: fire, update with zero frame time, and require minimum rather than minimum plus attack. Repeat an idle update and require minimum. Include an inverted spread min/max case so the final reset cannot accidentally retain the intermediate clamp result.
-3. Cover `(8, 0)` and `(0, 4)`: the existing attack/decay result remains unchanged. Cover explicit non-finite maxima and the legacy flag-false case. Increase the direct kernel test count from 24 to 25.
+3. Cover `(8, 0)` and `(0, 4)`: the existing attack/decay result remains unchanged. Cover explicit non-finite maxima and the legacy flag-false case. Increase the direct kernel test count from 25 to 26.
 4. Run the ordinary and ASan+UBSan `test_break_kernel_weapons`, followed by the existing kernel/Session/core_app combat spread regressions. Temporarily remove the final reset and require the new test to fail; restore it and rerun GREEN.
 5. Update `items_weapons.md`, `cryengine_parity.md` and `Implementation_Status.md` with exact verified counts and remaining boundaries. The existing parity paragraph at `cryengine_parity.md:662` must stop describing this branch as unmodelled.
 6. Run the complete build and CTest, final contracts, independent review, then push `master` only after all checks pass. No new CTest target or Snowflake CI selection entry is expected; the existing total remains 682 unless review uncovers a required change.

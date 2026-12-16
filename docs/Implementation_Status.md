@@ -17315,3 +17315,12 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **CI 与边界**：Snowflake 选择和语义合同由 59 增至 60，仅配置，未声称 macOS 执行。这里只交付姿态输入到散布，不交付姿态状态机、胶囊、动画、移动速度、独立角速度、零重力输入、动态 Cry 或原生 Windows/macOS。
 - **复审补强**：独立评审无 Critical/Important。补 prone>crouch 的直接 intent 用例，runtime 增至 145/145；初始绑定先给 crouch 再依次 prone→stand→crouch，覆盖初次赋值；重绑定额外验证旧 `z` 不再触发 prone、默认 `c` 仍触发 crouch。计划中的函数名同步为 `app_network_publish`。
 - **时序与最终验证**：一次 spread_jump 失败来自 view_tick 157 发请求、tick 186 才生成弹丸而角色已在 tick 158 落地；持续从 tick 112 按住 space 后仍要求 SPAWN 及前三帧离地，未放宽倍率或偏差阈值。最终 HEAD 完整 CTest 为 682 项 0 失败、4 项按配置跳过（202.24 秒），最终合同 3/3。独立终审 Ready to merge: Yes，Critical/Important/Minor 均为 0。另一次 identity_directory_concurrent 时序失败单独重跑通过，最后一次全量也包含并通过。
+
+
+## 非正 recoil 最大值的散布重置（2026-12-16）
+
+- **边界核查**：Cry 的散布角速度来自角色 `pe_status_dynamics.w`，不是视角差分。Break `CharacterController` 只有位置和线速度，World 19/20 为客户端 yaw/pitch，不能把鼠标增量或视角差分接入该项。本轮放弃伪造角速度，转向已有公式中缺失的 recoil-max 重置分支。
+- **实现**：提交 `0f53ae27`。`BreakKernelWeaponDesc` 尾部新增 `recoil_max_x/y` 与 `has_recoil_max`；显式提供时两项必须有限，均非正则在现有攻击、衰减、CLAMP 后恢复 `spread_min`。任一项大于零不重置；flag 为 false 保留旧行为。成功更新仍清 fired，网络协议与 Snowflake 未改。
+- **TDD**：新测试先因字段不存在编译 RED；补字段后重置期望 1.5、实得 2.18，NaN/Inf 也被接受。实现后 kernel 26/26、Session 57/57、core_app combat 32/32、projectile 33/33、kernel combat 11/11。覆盖双零、单轴负数、min>max、正最大值与旧配置。临时去掉末尾重置使新测试 RED，恢复后 26/26。设计/计划的旧预期 24→25 已按实际基线更正为 25→26。
+- **Sanitizer 与生产回归**：Snowflake+ASan+UBSan/LSan 下 kernel 26/26、Session 57/57、core_app combat 32/32，无诊断；既有 kernel 与 spread/spread_jump/crouch/vehicle 真实回路 CTest 5/5。生产 SCAR 正 recoil max 不选择重置分支，不新增生产行为声明或 CTest 数量。
+- **未做**：完整后座力视角偏移/attack/decay、双持、AI 例外、按需 fire-mode 更新、角色物理角速度、零重力输入、动态 Cry、跨机与原生 Windows/macOS。全量、最终合同和独立复审在取得实际结果后记录。

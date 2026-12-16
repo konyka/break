@@ -161,14 +161,14 @@ make -C build-predict -j16 test_break_kernel_weapons test_break_combat_session t
 ./build-predict/test_core_app_combat
 ```
 
-Expected: kernel **25/25**, Session **57/57**, core_app combat **32/32**; inspect the actual summary rather than relying on the expected counts.
+Expected: kernel **26/26**, Session **57/57**, core_app combat **32/32**; inspect the actual summary rather than relying on the expected counts.
 
-Temporarily remove only the new `next = weapon->spread_min` assignment. Expect the new reset test to fail while positive-max cases still pass. Restore the exact implementation and require kernel **25/25** again.
+Temporarily remove only the new `next = weapon->spread_min` assignment. Expect the new reset test to fail while positive-max cases still pass. Restore the exact implementation and require kernel **26/26** again.
 
 Run `git diff --check`, inspect the diff, then commit:
 
 ```bash
-git add engine/src/kernel/break_kernel.h engine/src/kernel/break_kernel_weapons.c engine/tests/test_break_kernel_weapons.c
+git add engine/src/kernel/break_kernel.h engine/src/kernel/break_kernel_weapons.c engine/apps/core_app/core_app_combat.c engine/tests/test_break_kernel_weapons.c engine/tests/test_break_kernel_projectile.c engine/tests/test_break_kernel_combat.c engine/tests/test_break_combat_session.c engine/tests/test_core_app_combat.c
 git commit -m "kernel: reset spread for non-positive recoil maxima"
 ```
 
@@ -196,7 +196,7 @@ ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 ./b
 ctest --test-dir build-predict -R '^(test_core_app_network_remote_input_fire_(spread|spread_jump|crouch|vehicle)|test_break_kernel_weapons)$' --output-on-failure
 ```
 
-Expected: no sanitizer/leak diagnostics; kernel **25/25** in both trees and the five focused CTest entries pass. Existing production spread scenarios retain their prior values. No new production-loopback scenario is claimed for a kernel-only branch that the SCAR does not select.
+Expected: no sanitizer/leak diagnostics; kernel **26/26** in both trees and the five focused CTest entries pass. Existing production spread scenarios retain their prior values. No new production-loopback scenario is claimed for a kernel-only branch that the SCAR does not select.
 
 - [ ] **Step 2: Record implementation and verified evidence**
 
