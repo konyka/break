@@ -4,7 +4,7 @@
 
 **Goal:** Stop idle spread decay by scheduling updates only for accepted shots and their active cooldown, while preserving the explicit one-step primitive.
 
-**Architecture:** Track a pending update request and last scheduled tick per Actor. A new wrapper validates calls, applies the existing one-step primitive only when required, and is the sole production core_app entry for spread updates.
+**Architecture:** Track a pending update request, last scheduled tick and active/expiry/completed cooldown stage per Actor. A new wrapper validates calls, applies the existing one-step primitive only when required, and is the sole production core_app entry for spread updates.
 
 **Tech Stack:** C11, BreakKernel weapons, core_app combat, CMake/CTest, Snowflake+ASan+UBSan.
 
@@ -93,7 +93,7 @@ u32 last_spread_update_tick;
 u32 spread_update_cooldown_stage;
 ```
 
-Reset both in `clear_weapon` and `clear_equipment`, using `false` and `UINT32_MAX`. On the accepted-fire commit in `break_kernel_weapon_fire`, set `spread_update_required=true` alongside `fired=true`. Rejected shots must not set it.
+Reset all three in `clear_weapon` and `clear_equipment`: pending `false`, last tick `UINT32_MAX`, and stage `WEAPON_SPREAD_COOLDOWN_NONE`. On the accepted-fire commit in `break_kernel_weapon_fire`, set `spread_update_required=true` alongside `fired=true`, and initialize stage to `WEAPON_SPREAD_COOLDOWN_ACTIVE` only when `fire_interval_ticks` is nonzero; zero cooldown uses `WEAPON_SPREAD_COOLDOWN_NONE`. Rejected shots must not set either.
 
 Declare in `break_kernel.h` and implement in `break_kernel_weapons.c`:
 
@@ -209,3 +209,8 @@ Fetch `origin`, rebase only if necessary and rerun affected checks. Push `master
 - Cooldown now includes the expiry and following updates, matching `Single.cpp`'s entry-positive `m_next_shot` and subsequent `keepUpdating` behavior rather than documenting a local readiness cutoff. The three-tick sequence is 2.18, 2.06, 1.94, 1.82 and 1.70.
 - Added same-tick batch/defer, pending-preserving errors, stale/missing equipment, non-owner and explicit-step history coverage. Corrected stale public comments and the misplaced attack-zero test comment. Focused ordinary and Snowflake+ASan+UBSan results are kernel 29/29, combat 33/33, Session 57/57 and remote-input/revive 14/14.
 - Full CTest and final contracts must be rerun on these fixes; the earlier full result does not cover this multi-shot defect.
+
+
+## Final verification (2026-12-17)
+
+agent-853 confirmed the clock, coverage, cooldown and comment findings ADDRESSED, with no new Critical/Important and Ready to merge: Yes. The final ordinary build passed, full CTest passed 683 tests with four configuration skips in 202.18 seconds, and all three final contracts passed. Optional non-blocking suggestions about additional stage-preservation and large-jump assertions are test-coverage suggestions, not identified production defects.
