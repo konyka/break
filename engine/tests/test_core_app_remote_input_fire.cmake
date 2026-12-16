@@ -181,6 +181,19 @@ if(EXPECT_REVIVE)
     return()
 endif()
 
+if(EXPECT_SPREAD_SEQUENCE)
+    execute_process(
+        COMMAND "${PYTHON}" "${REMOTE_TEST_SOURCE_DIR}/test_core_app_remote_fire_spread.py"
+            "${WORK_DIR}/server.trace" "${WORK_DIR}/production.trace" --sequence
+        RESULT_VARIABLE sequence_rc OUTPUT_VARIABLE sequence_out ERROR_VARIABLE sequence_err)
+    message(STATUS "${sequence_out}")
+    if(NOT sequence_rc EQUAL 0)
+        message(FATAL_ERROR "remote fire sequence check failed\n${sequence_out}\n${sequence_err}")
+    endif()
+    message(STATUS "production core_app server/client spread sequence passed")
+    return()
+endif()
+
 string(REGEX MATCH
     "event=network_client_stats session=1 level=1 snapshot=[1-9][0-9]* tick=[0-9]+ applied=([1-9][0-9]*) rebased=0 acks=([1-9][0-9]*) need_full=0 errors=0 entities=2 projectile_spawned=1 projectile_retired=1 projectile_stale=0 projectile_rejected=0 projectile_overloaded=0 projectile_active=0 projectile_level=1 projectile_initializations=1 projectile_rebaselines=0 combat_shots=1 combat_damage_events=1 combat_death_events=0 combat_revive_events=0 combat_duplicates=0 combat_event_highwater=3 combat_target=4294967298 combat_health_level=1 combat_health=93 combat_dead=0 combat_health_valid=1 aspect_initializations=1 aspect_applied_packets=[1-9][0-9]* aspect_rejected_packets=0 aspect_drained_packets=[1-9][0-9]* aspect_duplicate_fragments=[0-9]+ aspect_pending_bytes=0 aspect_pending_completions=0 aspect_target=4294967298 aspect_record_epoch=[1-9][0-9]* aspect_observed_sequence=[1-9][0-9]* aspect_health=93 aspect_flags=0 aspect_health_valid=1 combat_health_sequence=[1-9][0-9]* combat_aspect_converged=1 combat_aspect_convergences=[1-9][0-9]* fire_edges=1 fire_requests_sent=1 fire_shot_acks=1 fire_view_waits=[0-9]+ fire_timeouts=0 fire_pending=0 fire_quit_requested=1"
     production_stats "${production_trace}")

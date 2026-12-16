@@ -54,17 +54,140 @@ def fail(message):
     sys.exit(1)
 
 
+def trace_fields(trace, event_name):
+    match = re.search(r"event=" + re.escape(event_name) + r" ([\s\S]*?)(?:\nCOREAPPTRACE |\Z)",
+                      trace)
+    if not match:
+        fail("missing " + event_name)
+    return dict(pair.split("=", 1) for pair in match.group(1).split())
+
+
+def spread_random(state):
+    state = (state + 0x9E3779B97F4A7C15) & 0xFFFFFFFFFFFFFFFF
+    z = state
+    z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & 0xFFFFFFFFFFFFFFFF
+    z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & 0xFFFFFFFFFFFFFFFF
+    z ^= z >> 31
+    return state, (z >> 40) / 16777215.0 - 0.5
+
+
+def check_sequence(server, production):
+    actual = trace_fields(production, "network_client_stats")
+    required = {
+        "errors": "0", "projectile_spawned": "2", "projectile_retired": "2",
+        "projectile_active": "0", "projectile_initializations": "1",
+        "projectile_rebaselines": "0", "combat_shots": "2",
+        "combat_damage_events": "2", "combat_death_events": "0",
+        "combat_revive_events": "0", "combat_duplicates": "0",
+        "combat_event_highwater": "7", "combat_target": "4294967298",
+        "combat_health_level": "1", "combat_health": "86", "combat_dead": "0",
+        "combat_health_valid": "1", "aspect_health": "86", "aspect_flags": "0",
+        "aspect_health_valid": "1", "combat_aspect_converged": "1",
+        "fire_edges": "2", "fire_requests_sent": "2", "fire_shot_acks": "2",
+        "fire_timeouts": "0", "fire_pending": "0", "fire_quit_requested": "1",
+    }
+    for name, expected in required.items():
+        if actual.get(name) != expected:
+            fail("sequence %s=%r, expected %s" % (name, actual.get(name), expected))
+    damage = [(int(match.group(1)), int(match.group(2))) for match in re.finditer(
+        r"event=network_client_combat kind=damage event_id=[0-9]+ level=1"
+        r" transaction=([0-9]+) source=4294967297 target=4294967298 weapon=1"
+        r" health=(-?[0-9]+) dead=0 valid=1\n", production)]
+    if damage != [(1, 93), (2, 86)]:
+        fail("sequence DAMAGE records are %r" % damage)
+    server_stats = (
+        "event=network_combat_stats accepted=2 rejected=0 duplicates=0 events_sent=4"
+        " send_failed=0 aspect_errors=0 bind_errors=0 tick_errors=0 projectiles_launched=2"
+        " projectile_impacts=2 projectile_blocked=0 projectile_expired=0 projectile_errors=0"
+        " projectile_events_sent=4 projectile_send_failed=0")
+    if server_stats not in server:
+        fail("incorrect two-shot authoritative server stats")
+
+    sends = re.findall(
+        r"event=network_client_fire phase=send sequence=([0-9]+) level=1 view_tick=[0-9]+"
+        r" origin=" + VEC + " direction=" + VEC + " max_distance=" + NUMBER + "\n",
+        production)
+    if len(sends) != 2:
+        fail("expected two traced BRCF requests, got %d" % len(sends))
+    launches = [(int(match.group(1)), int(match.group(2))) for match in re.finditer(
+        r"event=network_projectile_launch tick=([0-9]+) count=([0-9]+)\n", server)]
+    if [count for _, count in launches] != [1, 2]:
+        fail("expected cumulative launch counts 1 and 2, got %r" % launches)
+    if launches[0][0] == launches[1][0]:
+        fail("the two shots must have different authoritative launch ticks")
+    users = {}
+    for match in re.finditer(
+            r"event=user tick=([0-9]+) generation=1 x=" + NUMBER + " y=" + NUMBER +
+            " z=" + NUMBER + "\n", server):
+        users[int(match.group(1))] = [float(match.group(i)) for i in (2, 3, 4)]
+
+    state = 394
+    view = math.radians(72.0)
+    expected_view = [math.sin(view), 0.0, math.cos(view)]
+    for index, send in enumerate(sends):
+        if int(send[0]) != index + 1:
+            fail("BRCF sequence %s is not %d" % (send[0], index + 1))
+        values = [float(value) for value in send[1:]]
+        origin, direction, max_distance = values[0:3], values[3:6], values[6]
+        if any(abs(direction[i] - expected_view[i]) > 1e-5 for i in range(3)):
+            fail("shot %d direction %r does not match the integrated view" % (index + 1, direction))
+        if max_distance != 2000.0:
+            fail("shot %d max_distance %g is not 2000" % (index + 1, max_distance))
+        claim = [origin[i] + direction[i] * max_distance for i in range(3)]
+        tick = launches[index][0]
+        if tick not in users or tick - 1 not in users:
+            fail("shot %d launch tick %d lacks User history" % (index + 1, tick))
+        spawn = re.search(
+            r"event=network_client_projectile_geometry event_id=[0-9]+ projectile=" +
+            str(index + 1) + r" level=1 position=" + VEC + " direction=" + VEC +
+            r" inherited=" + VEC + "\n", production)
+        if not spawn:
+            fail("missing SPAWN geometry for projectile %d" % (index + 1))
+        position, spawn_direction, inherited = vec(spawn, 1), vec(spawn, 4), vec(spawn, 7)
+        if length(sub([users[tick][0], users[tick][1] + EYE_HEIGHT, users[tick][2]],
+                      position)) > 1e-4:
+            fail("shot %d start %r does not match the launch eye" % (index + 1, position))
+        velocity = [x / FIXED_DT for x in sub(users[tick], users[tick - 1])]
+        speed = length(velocity)
+        if speed <= 1.0:
+            fail("shot %d speed %g is too small to exercise speed spread" % (index + 1, speed))
+        base = 1.5 if index == 0 else 1.5 + 0.8 - FIXED_DT * 1.5 / 1.25
+        spread = base + 1.5 * speed
+        state, rx = spread_random(state)
+        state, rz = spread_random(state)
+        ax = math.radians(rx * spread)
+        az = math.radians(rz * spread)
+        expected = math.degrees(math.acos(math.cos(ax) * math.cos(az)))
+        deviation = angle_deg(spawn_direction, sub(claim, position))
+        scale = max(0.0, dot(normalize(velocity), normalize(spawn_direction)))
+        expected_inherited = [v * scale for v in velocity]
+        inherited_error = length(sub(inherited, expected_inherited))
+        print("remote_fire_sequence shot=%d tick=%d base=%.6g deviation=%.6g expected=%.6g"
+              " inherited_error=%.3g" % (index + 1, tick, base, deviation, expected, inherited_error))
+        if abs(deviation - expected) > 0.02:
+            fail("shot %d deviation %g does not match seeded spread %g" %
+                 (index + 1, deviation, expected))
+        if inherited_error > speed * 1e-3 + 1e-5:
+            fail("shot %d inherited velocity %r differs from %r" %
+                 (index + 1, inherited, expected_inherited))
+    print("remote fire sequence: second shot uses the updated spread and next seed pair")
+
+
 def main():
     args = sys.argv[1:]
+    sequence = "--sequence" in args
     in_air = "--in-air" in args
     crouch = "--crouch" in args
     if in_air and crouch:
         fail("--crouch and --in-air are mutually exclusive")
-    args = [a for a in args if a != "--in-air" and a != "--crouch"]
+    args = [a for a in args if a not in ("--in-air", "--crouch", "--sequence")]
     if len(args) != 2:
-        fail("usage: server.trace production.trace [--in-air|--crouch]")
+        fail("usage: server.trace production.trace [--in-air|--crouch|--sequence]")
     server = open(args[0], encoding="utf-8").read()
     production = open(args[1], encoding="utf-8").read()
+    if sequence:
+        check_sequence(server, production)
+        return
 
     sends = re.findall(
         r"event=network_client_fire phase=send sequence=1 level=1 view_tick=[0-9]+"
