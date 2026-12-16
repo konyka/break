@@ -48,7 +48,7 @@ typedef struct {
 
 static const char *const k_asset_names[] = {
     "level.bscn", "level.fg", "actors.sidecar", "director.lua",
-    "user.lua", "chaser.lua", "level.banm", "tone.wav", "chime.wav",
+    "user.lua", "chaser.lua", "level.banm", "run.banm", "tone.wav", "chime.wav",
     "deterministic.scenario", "load_unload.scenario", "rollback.scenario"
 };
 static const usize k_asset_count = sizeof(k_asset_names) / sizeof(k_asset_names[0]);

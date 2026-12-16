@@ -1,5 +1,7 @@
 #include "test_framework.h"
 
+#include <animation/anim_compression.h>
+
 #include <system/break_cvar.h>
 
 #include "../apps/core_app/scenario.h"
@@ -3825,7 +3827,7 @@ static bool remove_core_app_test_dir(const char *root) {
 static bool prepare_view_shake_assets(const char *root, u32 mode) {
     static const char *const names[] = {
         "level.bscn", "actors.sidecar", "director.lua", "user.lua", "chaser.lua",
-        "level.banm", "tone.wav", "chime.wav"
+        "level.banm", "run.banm", "tone.wav", "chime.wav"
     };
     BreakFlowGraph *graph = NULL;
     BreakFlowNodeDesc node;
@@ -5736,6 +5738,93 @@ TEST(movie_material_node_reaches_named_core_app_material_state) {
     for (u32 i = 0u; i < 15u; ++i) ASSERT_TRUE(seen[i] > 0u);
 }
 
+TEST(movie_run_track_uses_the_run_clip_not_a_shared_walk_clip) {
+    static const char scenario_text[] =
+        "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n"
+        "1 level\n2 movie-play\n10 quit\n";
+    static const char movie_text[] =
+        "<Sequence Name=\"anim\" StartTime=\"0\" EndTime=\"0.12\"><Nodes>"
+        "<Node Id=\"1\" Type=\"1\" Name=\"User\"><Track ParamId=\"10\" Type=\"10\">"
+        "<Key time=\"0\" anim=\"run\" blend=\"0.025\"/></Track></Node></Nodes></Sequence>";
+    char assets[512], scenario_path[512], movie_path[512], trace_path[512];
+    FILE *file;
+    test_tmp(assets, sizeof(assets), "core_app_movie_run_assets");
+    ASSERT_TRUE(prepare_view_shake_assets(assets, 0u));
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_movie_run_scenario");
+    test_tmp(movie_path, sizeof(movie_path), "core_app_movie_run_xml");
+    test_tmp(trace_path, sizeof(trace_path), "core_app_movie_run_trace");
+    file = fopen(scenario_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(scenario_text, file);
+    (void)fclose(file);
+    file = fopen(movie_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(movie_text, file);
+    (void)fclose(file);
+    char run_path[PLATFORM_FS_PATH_CAPACITY];
+    (void)snprintf(run_path, sizeof(run_path), "%s/run.banm", assets);
+    file = fopen(run_path, "rb");
+    ASSERT_NOT_NULL(file);
+    ASSERT_TRUE(fseek(file, 0, SEEK_END) == 0);
+    long size = ftell(file);
+    ASSERT_TRUE(size > 0 && (usize)size <= ANIM_CODEC_MAX_BYTES);
+    ASSERT_TRUE(fseek(file, 0, SEEK_SET) == 0);
+    u8 *bytes = (u8 *)malloc((usize)size);
+    ASSERT_NOT_NULL(bytes);
+    ASSERT_EQ(fread(bytes, 1u, (usize)size, file), (usize)size);
+    (void)fclose(file);
+    AnimClip run;
+    ASSERT_EQ(anim_codec_decode(bytes, (usize)size, &run), ANIM_CODEC_OK);
+    free(bytes);
+    for (u32 i = 0u; i < run.channels[0].keyframe_count; ++i) {
+        run.channels[0].values[i][0] += 10.0f;
+    }
+    u8 encoded[ANIM_CODEC_MAX_BYTES];
+    usize written = 0u;
+    ASSERT_EQ(anim_codec_encode(&run, 3u, encoded, sizeof(encoded), &written), ANIM_CODEC_OK);
+    file = fopen(run_path, "wb");
+    ASSERT_NOT_NULL(file);
+    ASSERT_EQ(fwrite(encoded, 1u, written, file), written);
+    (void)fclose(file);
+    CoreAppConfig config;
+    memset(&config, 0, sizeof(config));
+    config.render_mode = CORE_APP_RENDER_RECORD;
+    config.audio_mode = CORE_APP_AUDIO_RECORD;
+    config.fixed_step = true;
+    config.asset_root = assets;
+    config.scenario_path = scenario_path;
+    config.trace_path = trace_path;
+    config.movie_path = movie_path;
+    int exit_code = -1;
+    ASSERT_EQ(core_app_run(&config, &exit_code), BREAK_RUNTIME_OK);
+    ASSERT_EQ(exit_code, 0);
+    file = fopen(trace_path, "rb");
+    ASSERT_NOT_NULL(file);
+    char line[1024];
+    f32 peak = 0.0f, after_fade = 0.0f;
+    while (fgets(line, (int)sizeof(line), file)) {
+        char *event = strstr(line, "event=loco ");
+        char *pose = event ? strstr(event, "px=") : NULL;
+        f32 px = 0.0f, py = 0.0f, pz = 0.0f, qy = 0.0f, sx = 0.0f;
+        u32 fade = 0u;
+        if (pose && sscanf(pose, "px=%f py=%f pz=%f qy=%f sx=%f fade=%u",
+                           &px, &py, &pz, &qy, &sx, &fade) == 6) {
+            unsigned tick = 0u;
+            if (sscanf(event, "event=loco tick=%u", &tick) == 1 && tick >= 4u && after_fade == 0.0f) {
+                after_fade = px;
+            }
+            if (px > peak) peak = px;
+        }
+    }
+    (void)fclose(file);
+    (void)remove(scenario_path);
+    (void)remove(movie_path);
+    (void)remove(trace_path);
+    (void)TEST_RMDIR(assets);
+    ASSERT_TRUE(peak > 5.0f);
+    ASSERT_TRUE(after_fade > 5.0f);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(scenario_rejects_tick_regression_without_partial_events);
     RUN_TEST(scenario_parses_audio_device_switches);
@@ -5854,6 +5943,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(camera_flow_nodes_drive_the_core_app_system_camera_with_or_without_a_sequence);
     RUN_TEST(camera_flow_position_and_roll_activate_and_non_local_nodes_do_nothing);
     RUN_TEST(movie_material_node_reaches_named_core_app_material_state);
+    RUN_TEST(movie_run_track_uses_the_run_clip_not_a_shared_walk_clip);
     RUN_TEST(cut_scene_no_world_sounds_mutes_the_world_while_it_plays);
     RUN_TEST(cut_scene_controlled_actor_flag_hides_the_user_from_the_chaser);
     RUN_TEST(cut_scene_controlled_actor_flag_hides_the_user_object);

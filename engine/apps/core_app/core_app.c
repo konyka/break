@@ -110,7 +110,7 @@ typedef struct CoreLevel {
     PhysicsWorld *physics;
     BreakNavMesh *nav_mesh;
     BreakAiRuntime *ai;
-    AnimClip animation;
+    AnimClip animations[2];
     CoreAppRenderLevel render;
     /* The scene's asset dependency graph, built from its RESOURCES manifest. */
     BreakAssetGraph *deps;
@@ -1546,7 +1546,7 @@ static bool app_movie_animation_known(const char *name) {
 static bool app_movie_animation_duration(void *user, const char *name, f32 *out_seconds) {
     CoreApp *app = (CoreApp *)user;
     if (!app->level || !app_movie_animation_known(name)) return false;
-    *out_seconds = app->level->animation.duration;
+    *out_seconds = app->level->animations[strcmp(name, "run") == 0 ? 1u : 0u].duration;
     return true;
 }
 
@@ -1570,7 +1570,9 @@ static void app_movie_animation_start(void *user, const MovieKey *key, i32 layer
         level->movie_animation_active = true;
     }
     level->movie_animation_layers[layer] = true;
-    anim_crossfade(&level->locomotion, (u32)layer, 0u, key->u.character.blend_time);
+    anim_crossfade(&level->locomotion, (u32)layer,
+                  strcmp(key->u.character.animation, "run") == 0 ? 1u : 0u,
+                  key->u.character.blend_time);
     target = &level->locomotion.layers[layer];
     target->speed = 0.0f;
     target->weight = 1.0f;
@@ -1581,14 +1583,16 @@ static void app_movie_animation_start(void *user, const MovieKey *key, i32 layer
 static void app_movie_animation_seek(void *user, i32 layer, f32 normalized, bool manual) {
     CoreApp *app = (CoreApp *)user;
     CoreLevel *level = app->level;
-    f32 time;
     (void)manual;
     if (!level || layer < 0 || layer >= 3 || !level->movie_animation_active ||
         !level->movie_animation_layers[layer]) {
         return;
     }
-    time = normalized * level->animation.duration;
-    for (i32 i = layer; i < layer + 3 && i < 3; ++i) level->locomotion.layers[i].time = time;
+    for (i32 i = layer; i < layer + 3 && i < 3; ++i) {
+        const u32 clip = level->locomotion.layers[i].clip_index <= 1u
+            ? level->locomotion.layers[i].clip_index : 0u;
+        level->locomotion.layers[i].time = normalized * level->animations[clip].duration;
+    }
 }
 
 static void app_movie_animation_stop(void *user, bool driven_motion) {
@@ -1828,7 +1832,16 @@ static BreakRuntimeError stage_animation(CoreLevel *candidate,
                           &bytes, &size)) {
         return BREAK_RUNTIME_FAILED;
     }
-    AnimCodecResult result = anim_codec_decode(bytes, size, &candidate->animation);
+    AnimCodecResult result = anim_codec_decode(bytes, size, &candidate->animations[0]);
+    free(bytes);
+    if (result != ANIM_CODEC_OK) return BREAK_RUNTIME_FAILED;
+    bytes = NULL;
+    size = 0u;
+    if (!level_read_asset(candidate, asset_root, "run.banm", ANIM_CODEC_MAX_BYTES,
+                          &bytes, &size)) {
+        return BREAK_RUNTIME_FAILED;
+    }
+    result = anim_codec_decode(bytes, size, &candidate->animations[1]);
     free(bytes);
     return result == ANIM_CODEC_OK ? BREAK_RUNTIME_OK : BREAK_RUNTIME_FAILED;
 }
@@ -2088,7 +2101,7 @@ static BreakRuntimeError app_validate_crossrefs(const CoreLevel *candidate) {
         !candidate->lua || !candidate->adapter || !candidate->actor_level_open ||
         !candidate->physics || !candidate->simulation || !candidate->ai ||
         !candidate->nav_mesh ||
-        candidate->generation == 0u || candidate->animation.channel_count == 0u ||
+        candidate->generation == 0u || candidate->animations[0].channel_count == 0u ||
         candidate->scene.node_count == 0u ||
         candidate->world->entity_count != candidate->scene.node_count + 1u ||
         candidate->render.resource_count != candidate->scene.resource_count) {
@@ -3865,13 +3878,14 @@ static BreakRuntimeError app_tick_level(CoreApp *app, u32 tick,
             run_weight = level->locomotion.layers[layer].weight;
         }
     }
-    /* level.banm is the clip behind both locomotion indices. Evaluate the
-     * actual local TRS after sampling the weights; the indices above have
-     * already been consumed for the walk/run trace. */
-    for (u32 layer = 0u; layer < (level->movie_animation_active ? 3u : 2u); layer++) {
-        level->locomotion.layers[layer].clip_index = 0u;
+    /* Legacy locomotion used to share one clip, so its walk/run indices need
+     * a stable remapping. Movie tracks instead keep the clip selected by name. */
+    if (!level->movie_animation_active) {
+        for (u32 layer = 0u; layer < 2u; ++layer) {
+            level->locomotion.layers[layer].clip_index = 0u;
+        }
     }
-    anim_blend_evaluate(&level->locomotion, CORE_APP_FIXED_DT, &level->animation, 1u);
+    anim_blend_evaluate(&level->locomotion, CORE_APP_FIXED_DT, level->animations, 2u);
     result = app_trace(app,
         "COREAPPTRACE version=1 event=loco tick=%u generation=%" PRIu64
         " speed=%.9g walk_weight=%.9g run_weight=%.9g px=%.9g py=%.9g pz=%.9g qy=%.9g sx=%.9g fade=%u\n",

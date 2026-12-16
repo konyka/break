@@ -227,7 +227,7 @@ run_case(real_formal PASS "${CMAKE_COMMAND}"
     "-DENGINE_SOURCE_DIR=${ENGINE_SOURCE_DIR}"
     "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}"
     -P "${formal_contract}")
-expect_log_contains(real_formal "All 12 formal core_app assets are tracked, including tone.wav")
+expect_log_contains(real_formal "All 13 formal core_app assets are tracked, including tone.wav")
 run_case(real_naming PASS "${CMAKE_COMMAND}"
     "-DENGINE_SOURCE_DIR=${ENGINE_SOURCE_DIR}"
     "-DREPOSITORY_ROOT=${REPOSITORY_ROOT}"
@@ -235,7 +235,7 @@ run_case(real_naming PASS "${CMAKE_COMMAND}"
     "-DDESIGN_FILE=${DESIGN_FILE}"
     "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}"
     -P "${naming_contract}")
-expect_log_contains(real_naming "core_app naming, target, interface, and 12-asset contract passed")
+expect_log_contains(real_naming "core_app naming, target, interface, and 13-asset contract passed")
 
 run_case(formal_git_error PASS "${GIT_EXECUTABLE}" -C "${REPOSITORY_ROOT}" rev-parse --git-dir)
 run_case(formal_git_error FAIL "${CMAKE_COMMAND}"
@@ -568,8 +568,8 @@ if(EXISTS "${archive_build}/CTestTestfile.cmake")
         --test-dir "${archive_build}" ${nested_ctest_config_args}
         -R "^test_core_app_(formal_asset_tracking|naming_contract)$" -V)
     expect_tracking_skips(archive_tracking 2)
-    expect_log_lacks(archive_tracking "All 12 formal core_app assets are tracked, including tone.wav")
-    expect_log_lacks(archive_tracking "core_app naming, target, interface, and 12-asset contract passed")
+    expect_log_lacks(archive_tracking "All 13 formal core_app assets are tracked, including tone.wav")
+    expect_log_lacks(archive_tracking "core_app naming, target, interface, and 13-asset contract passed")
 endif()
 
 string(CONCAT legacy_domain "c" "ry")
@@ -590,7 +590,7 @@ if(EXISTS "${archive_build}/CTestTestfile.cmake")
         -R "^test_core_app_naming_contract$" -V)
     expect_tracking_skips(archive_exact_exemption 1)
     expect_log_lacks(archive_exact_exemption "core_app naming contract failed")
-    expect_log_lacks(archive_exact_exemption "core_app naming, target, interface, and 12-asset contract passed")
+    expect_log_lacks(archive_exact_exemption "core_app naming, target, interface, and 13-asset contract passed")
 endif()
 
 function(run_naming_mutation name mutation expected_error)

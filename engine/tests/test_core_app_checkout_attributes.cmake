@@ -55,6 +55,7 @@ set(text_assets
 set(binary_assets
     engine/assets/core_app/chime.wav
     engine/assets/core_app/level.banm
+    engine/assets/core_app/run.banm
     engine/assets/core_app/level.bscn
     engine/assets/core_app/level.fg
     engine/assets/core_app/tone.wav)
@@ -112,4 +113,4 @@ foreach(asset IN LISTS formal_assets)
         message(FATAL_ERROR "internal asset classification missing for ${asset}")
     endif()
 endforeach()
-message(STATUS "All 12 formal core_app assets have classified checkout attributes")
+message(STATUS "All 13 formal core_app assets have classified checkout attributes")

@@ -482,7 +482,8 @@ static bool bake_animation(const char *output) {
         anim_codec_encode(&clip, 3u, encoded, sizeof(encoded), &written) != ANIM_CODEC_OK ||
         written != required)
         return false;
-    return atomic_write_named(output, "level.banm", encoded, written);
+    if (!atomic_write_named(output, "level.banm", encoded, written)) return false;
+    return atomic_write_named(output, "run.banm", encoded, written);
 }
 
 /* Canonical 44100 Hz mono PCM16 header for samples frames. */

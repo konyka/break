@@ -15,6 +15,7 @@ set(expected
     engine/assets/core_app/level.fg
     engine/assets/core_app/load_unload.scenario
     engine/assets/core_app/rollback.scenario
+    engine/assets/core_app/run.banm
     engine/assets/core_app/tone.wav
     engine/assets/core_app/user.lua)
 get_filename_component(repository_root "${ENGINE_SOURCE_DIR}/.." ABSOLUTE)
@@ -56,4 +57,4 @@ if(NOT "${tracked}" STREQUAL "${expected}")
         "formal asset tracking mismatch: ${tracked_count} tracked, ${expected_count} required\n"
         "tracked=${tracked}\nexpected=${expected}")
 endif()
-message(STATUS "All 12 formal core_app assets are tracked, including tone.wav")
+message(STATUS "All 13 formal core_app assets are tracked, including tone.wav")

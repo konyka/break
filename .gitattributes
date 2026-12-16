@@ -10,6 +10,7 @@ engine/assets/core_app/*.lua text eol=lf
 engine/assets/core_app/*.scenario text eol=lf
 engine/assets/core_app/actors.sidecar text eol=lf
 engine/assets/core_app/level.banm binary
+engine/assets/core_app/run.banm binary
 engine/assets/core_app/level.bscn binary
 engine/assets/core_app/level.fg binary
 engine/assets/core_app/tone.wav binary
