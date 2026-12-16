@@ -17303,4 +17303,5 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **TDD**：组件新字段先编译 RED，永久生产回路先得到 blocked 1。组件三发合同验证座位内命中 health 93、另一堵墙仍阻挡、未乘座后底盘恢复阻挡，最终 launched/impacts/blocked=3/1/2。普通组件 31/31、物理 92/92、既有 remote fire/spread/jump 3/3；永久 `test_core_app_network_remote_input_fire_vehicle` 1/1，tick 40 seated、tick 120 fire，服务端 impact 1/blocked 0。CI 语义通过，Snowflake 选择由 58 增至 59。
 - **Sanitizer 与变异**：Snowflake+ASan+UBSan 的组件 31/31、真实回路 1/1，leak 检测开启。`build-cry-asan` 未启用 Snowflake，其 8/8 不计网络验收；实际网络 sanitizer 使用 `build-aoi-asan`。屏蔽 linked handle 后组件和真实回路均 RED，恢复后均 GREEN。
 - **复审修正**：首轮独立评审指出第二发的墙位于底盘内，第三发可能由旧墙而非底盘阻挡。现第三发前 park 该墙并等待完整结算；持续忽略底盘的变异使健康断言 RED，恢复后通过。另补历史遮挡、未乘座、回收槽代际和重新链接场景回归；删除历史过滤的变异 RED，恢复后普通及 ASan+UBSan 都 31/31。
-- **边界**：只修复固定 User/Chaser 的 linked-chassis 自遮挡；不交付通用枪口、载具武器、多乘员、动态 Cry、跨机或原生 Windows/macOS。完整 CTest 和独立复审在最终交付前另行记录。
+- **完整验证与最终复审**：修正后的完整构建成功，CTest 为 681 项 0 失败、4 项按配置跳过（201.18 秒），新真实回路包含在内。最终独立复审为 Ready to merge: Yes，Critical/Important 均为 0；无关车辆、零初始化绑定和 pair/wrapper 直接等价性仍是非阻塞覆盖边界。
+- **边界**：只修复固定 User/Chaser 的 linked-chassis 自遮挡；不交付通用枪口、载具武器、多乘员、动态 Cry、跨机或原生 Windows/macOS。
