@@ -33,6 +33,9 @@ BreakNavError core_app_occupancy_user_candidate(
     BreakSteerOccupancyCandidate *out, bool *out_include);
 BreakNavError core_app_vehicle_occupancy_candidate(
     const RigidBody *body, BreakSteerOccupancyCandidate *out);
+BreakNavError core_app_occupancy_candidates(
+    Vec3 user_position, Vec3 user_velocity, bool user_linked_vehicle,
+    const RigidBody *chassis, BreakSteerOccupancyCandidate out[2], u32 *out_count);
 ```
 
 Both functions validate their inputs, return `BREAK_NAV_INVALID` for null or non-finite data, and zero their outputs on entry when those outputs are non-null.
@@ -51,7 +54,9 @@ An idle chassis is a valid vehicle candidate: it represents the vehicle actor fo
 
 ## Production data flow
 
-`app_chaser_occupancy_steer` builds a fixed two-candidate array in deterministic order: User first, chassis second. It appends the User only when `out_include` is true. It resolves `level->vehicle.chassis` and appends the converted chassis whenever valid; an unresolved handle returns `BREAK_RUNTIME_STALE`, and invalid candidate data returns `BREAK_RUNTIME_FAILED`. The same array then goes through the unchanged `break_steer_occupancy_gather` and `break_steer_occupancy_step`.
+The combined helper builds a fixed two-candidate array in deterministic order: User first when included, then the chassis. It zeroes the array and count on entry and returns an error rather than a partial count if either input is invalid. A walking User therefore produces two candidates; a seated User produces only the chassis.
+
+`app_chaser_occupancy_steer` resolves `level->vehicle.chassis`, calls the combined helper, and passes its result through the unchanged `break_steer_occupancy_gather` and `break_steer_occupancy_step`. An unresolved handle returns `BREAK_RUNTIME_STALE`, and invalid candidate data returns `BREAK_RUNTIME_FAILED`.
 
 The feature remains behind `CoreAppConfig.ai_occupancy_steering`, default false. When enabled, a walking User keeps the old circular behavior, a seated User is excluded, and the chassis contributes its oriented rectangle and velocity. The initial chassis is outside the existing navigation grid and outside the usual gather area, so the default scenarios must retain their traces. No network message, Snowflake source, combat rule, checkpoint layout or physics integration changes.
 
@@ -60,7 +65,7 @@ The separately investigated fire-mode spread scheduling is not changed by this s
 ## TDD and verification
 
 1. Add two tests to `test_core_app_runtime` before implementing the helpers, producing compile-time RED for the missing API:
-   - `occupancy_user_candidate_ignores_linked_user`: a walking User is included with the expected circle and height; the same User with `linked_vehicle=true` is excluded; invalid input is rejected.
+   - `occupancy_user_candidate_ignores_linked_user`: a walking User is included with the expected circle and height; the same User with `linked_vehicle=true` is excluded; invalid input is rejected. The combined helper returns two candidates while walking and exactly one chassis candidate while seated, so dropping the chassis from production composition is directly observable.
    - `occupancy_vehicle_candidate_uses_real_chassis_box`: create a real `Vehicle`/`PhysicsWorld`, resolve the chassis, rotate it 90 degrees around Y, and check the world axes and reference-local bounds. Feed the resulting candidate to the real `break_steer_occupancy_step` with an agent at the origin moving +X, path radius `0.4` and avoidance radius `1.5`. At chassis position `(3,0,0)`, the near rectangle edge is `x=1.7` with `z=±2.2`; require steering with `state.bias == 1` and direction `(cos(atan2(2.2,1.7)), 0, sin(atan2(2.2,1.7)))` within `1e-5`. Also reject a non-finite half extent.
 2. Implement the helpers, then replace the single-user production adapter with the ordered two-candidate array. Run the new tests and the existing `occupancy_steering_keeps_the_chaser_off_the_user`; the runtime suite should increase from 145 to 147 tests without a new CTest target.
 3. Verify the original 600-tick occupancy scenario is unchanged when the chassis is outside the gather area. Temporarily force `linked_vehicle=false` in the User helper and omit the chassis append; each mutation must fail the corresponding test. Restore and rerun GREEN.
