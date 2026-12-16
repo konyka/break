@@ -550,6 +550,14 @@ static bool bake_text_assets(const char *output) {
          "function on_actor_tick(actor, dt)\n"
          "    error('faulty actor tick')\n"
          "end\n"},
+        {"shake.lua",
+         "Properties = {Radius = 30.0, Shake = 0.05}\n"
+         "function get_radius()\n"
+         "    return Properties.Radius\n"
+         "end\n"
+         "function get_shake()\n"
+         "    return Properties.Shake\n"
+         "end\n"},
         {"deterministic.scenario",
          "core-app-scenario 1\n"
          "seed 12648430\n"

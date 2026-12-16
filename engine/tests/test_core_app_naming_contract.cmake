@@ -134,6 +134,7 @@ set(expected_assets
     engine/assets/core_app/load_unload.scenario
     engine/assets/core_app/rollback.scenario
     engine/assets/core_app/run.banm
+    engine/assets/core_app/shake.lua
     engine/assets/core_app/tone.wav
     engine/assets/core_app/user.lua)
 file(GLOB app_sources "${ENGINE_SOURCE_DIR}/apps/core_app/*.c" "${ENGINE_SOURCE_DIR}/apps/core_app/*.h")
@@ -304,4 +305,4 @@ if(NOT "${tracked_assets}" STREQUAL "${expected_assets}")
         "core_app asset tracking mismatch: ${tracked_count} tracked, ${expected_count} required\n"
         "tracked=${tracked_assets}\nexpected=${expected_assets}")
 endif()
-message(STATUS "core_app naming, target, interface, and 13-asset contract passed")
+message(STATUS "core_app naming, target, interface, and 14-asset contract passed")

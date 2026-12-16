@@ -39,6 +39,7 @@
 #include <system/break_system_event.h>
 
 #include <inttypes.h>
+#include <float.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -164,6 +165,7 @@ typedef struct CoreLevel {
     Vec3 previous_user_position;
     bool previous_user_position_valid;
     bool camera_flow_active;
+    MovieEnvironmentShake environment_shake;
     AnimFacialLibrary facial;
     AnimMorphSet face_morphs;
     Vec3 face_delta;
@@ -958,7 +960,7 @@ static BreakRuntimeError stage_lua(CoreLevel *candidate,
     config.memory_budget = 8u * 1024u * 1024u;
     candidate->lua = break_lua_runtime_create(&config);
     if (!candidate->lua) return BREAK_RUNTIME_OOM;
-    static const char *const modules[] = {"director", "user", "chaser"};
+    static const char *const modules[] = {"director", "user", "chaser", "shake"};
     for (u32 i = 0u; i < sizeof(modules) / sizeof(modules[0]); ++i) {
         char filename[64];
         int written = snprintf(filename, sizeof(filename), "%s.lua", modules[i]);
@@ -1135,7 +1137,33 @@ static void app_area_event(u32 area_id, Entity entity, BreakKernelAreaEvent even
     }
 }
 
-static BreakRuntimeError stage_simulation(CoreLevel *candidate) {
+static BreakRuntimeError app_shake_properties(CoreLevel *candidate,
+                                               const CoreAppConfig *config) {
+    movie_environment_shake_init(&candidate->environment_shake);
+    candidate->environment_shake.position = (MovieVec3){
+        config->environment_shake_position.e[0], config->environment_shake_position.e[1],
+        config->environment_shake_position.e[2]};
+    candidate->environment_shake.radius = config->environment_shake_radius;
+    candidate->environment_shake.shake = config->environment_shake_amount;
+    if (!config->environment_shake) return BREAK_RUNTIME_OK;
+    static const char *const functions[] = {"get_radius", "get_shake"};
+    for (u32 i = 0u; i < 2u; ++i) {
+        BreakLuaValue result;
+        memset(&result, 0, sizeof(result));
+        BreakLuaError error = break_lua_runtime_call(candidate->lua, "shake", functions[i],
+                                                    NULL, 0u, &result, 1u);
+        if (error != BREAK_LUA_OK || result.type != BREAK_LUA_VALUE_NUMBER ||
+            !isfinite(result.as.n) || result.as.n > FLT_MAX || result.as.n < -FLT_MAX) {
+            return BREAK_RUNTIME_FAILED;
+        }
+        if (i == 0u) candidate->environment_shake.radius = (f32)result.as.n;
+        else candidate->environment_shake.shake = (f32)result.as.n;
+    }
+    return BREAK_RUNTIME_OK;
+}
+
+static BreakRuntimeError stage_simulation(CoreLevel *candidate,
+                                             const CoreAppConfig *config) {
     if (candidate->scene.node_count < 2u ||
         candidate->world->entity_count <= CORE_APP_USER_ENTITY_INDEX) {
         return BREAK_RUNTIME_FAILED;
@@ -1160,6 +1188,8 @@ static BreakRuntimeError stage_simulation(CoreLevel *candidate) {
     desc.bindings = candidate->input_bindings;
     candidate->simulation = core_app_simulation_create(&desc);
     if (!candidate->simulation) return BREAK_RUNTIME_FAILED;
+    BreakRuntimeError shake_properties = app_shake_properties(candidate, config);
+    if (shake_properties != BREAK_RUNTIME_OK) return shake_properties;
     BreakRuntimeError reset = core_app_level_users_reset(&candidate->level_users, feet);
     if (reset != BREAK_RUNTIME_OK) return reset;
     candidate->user = user;
@@ -2163,7 +2193,7 @@ static BreakRuntimeError core_app_level_stage(CoreApp *app,
     if (result != BREAK_RUNTIME_OK) goto reject;
 
     *failed_stage = "simulation";
-    result = stage_simulation(candidate);
+    result = stage_simulation(candidate, &app->config);
     if (result != BREAK_RUNTIME_OK) goto reject;
 
     *failed_stage = "ai";
@@ -3907,13 +3937,7 @@ static BreakRuntimeError app_tick_level(CoreApp *app, u32 tick,
     result = core_app_simulation_user_position(level->simulation, &position);
     if (result != BREAK_RUNTIME_OK) return result;
     if (app->movie && app->config.environment_shake) {
-        MovieEnvironmentShake shake;
-        movie_environment_shake_init(&shake);
-        shake.position = (MovieVec3){app->config.environment_shake_position.e[0],
-                                    app->config.environment_shake_position.e[1],
-                                    app->config.environment_shake_position.e[2]};
-        shake.radius = app->config.environment_shake_radius;
-        shake.shake = app->config.environment_shake_amount;
+        MovieEnvironmentShake shake = level->environment_shake;
         MovieViewSystem *views = core_app_movie_view_system(app->movie);
         MovieView *view = movie_view_system_view(views, core_app_movie_user_view_id(app->movie));
         if (view) {

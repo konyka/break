@@ -3827,7 +3827,7 @@ static bool remove_core_app_test_dir(const char *root) {
 static bool prepare_view_shake_assets(const char *root, u32 mode) {
     static const char *const names[] = {
         "level.bscn", "actors.sidecar", "director.lua", "user.lua", "chaser.lua",
-        "level.banm", "run.banm", "tone.wav", "chime.wav"
+        "level.banm", "run.banm", "tone.wav", "chime.wav", "shake.lua"
     };
     BreakFlowGraph *graph = NULL;
     BreakFlowNodeDesc node;
@@ -5825,6 +5825,113 @@ TEST(movie_run_track_uses_the_run_clip_not_a_shared_walk_clip) {
     ASSERT_TRUE(after_fade > 5.0f);
 }
 
+TEST(environment_shake_properties_come_from_the_lua_script) {
+    static const char scenario_text[] =
+        "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n"
+        "1 level\n1 key w 1\n90 quit\n";
+    static const char movie_text[] = "<Sequence EndTime=\"5\"><Nodes/></Sequence>";
+    static MovieViewTrace plain, normal, custom;
+    char scenario_path[512], movie_path[512], plain_trace[512], normal_trace[512], custom_trace[512];
+    FILE *file;
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_shake_lua_scenario");
+    test_tmp(movie_path, sizeof(movie_path), "core_app_shake_lua_xml");
+    test_tmp(plain_trace, sizeof(plain_trace), "core_app_shake_lua_plain_trace");
+    test_tmp(normal_trace, sizeof(normal_trace), "core_app_shake_lua_normal_trace");
+    test_tmp(custom_trace, sizeof(custom_trace), "core_app_shake_lua_custom_trace");
+    file = fopen(scenario_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(scenario_text, file);
+    (void)fclose(file);
+    file = fopen(movie_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(movie_text, file);
+    (void)fclose(file);
+    char normal_assets[512], custom_assets[512];
+    test_tmp(normal_assets, sizeof(normal_assets), "core_app_shake_lua_normal_assets");
+    test_tmp(custom_assets, sizeof(custom_assets), "core_app_shake_lua_custom_assets");
+    ASSERT_TRUE(prepare_view_shake_assets(normal_assets, 0u));
+    ASSERT_TRUE(prepare_view_shake_assets(custom_assets, 0u));
+    char script_path[PLATFORM_FS_PATH_CAPACITY];
+    (void)snprintf(script_path, sizeof(script_path), "%s/shake.lua", custom_assets);
+    file = fopen(script_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs("Properties = {Radius = 30.0, Shake = 0.2}\n"
+                "function get_radius() return Properties.Radius end\n"
+                "function get_shake() return Properties.Shake end\n", file);
+    (void)fclose(file);
+    ASSERT_TRUE(movie_view_trace_run(normal_assets, scenario_path, plain_trace,
+                                     movie_path, NULL, &plain, false));
+    ASSERT_TRUE(movie_view_trace_run(normal_assets, scenario_path, normal_trace,
+                                     movie_path, NULL, &normal, true));
+    ASSERT_TRUE(movie_view_trace_run(custom_assets, scenario_path, custom_trace,
+                                     movie_path, NULL, &custom, true));
+    f64 normal_peak = 0.0, custom_peak = 0.0;
+    for (u32 tick = 1u; tick <= 89u; ++tick) {
+        const f64 nx = normal.eye[tick][0] - plain.eye[tick][0];
+        const f64 nz = normal.eye[tick][2] - plain.eye[tick][2];
+        const f64 cx = custom.eye[tick][0] - plain.eye[tick][0];
+        const f64 cz = custom.eye[tick][2] - plain.eye[tick][2];
+        const f64 normal_delta = sqrt(nx * nx + nz * nz);
+        const f64 custom_delta = sqrt(cx * cx + cz * cz);
+        if (normal_delta > normal_peak) normal_peak = normal_delta;
+        if (custom_delta > custom_peak) custom_peak = custom_delta;
+    }
+    (void)remove(scenario_path);
+    (void)remove(movie_path);
+    (void)remove(plain_trace);
+    (void)remove(normal_trace);
+    (void)remove(custom_trace);
+    (void)TEST_RMDIR(normal_assets);
+    (void)TEST_RMDIR(custom_assets);
+    ASSERT_TRUE(custom_peak > normal_peak * 1.5);
+}
+
+TEST(environment_shake_rejects_out_of_range_lua_values) {
+    static const char scenario_text[] =
+        "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n1 level\n10 quit\n";
+    char assets[512], scenario_path[512], trace_path[512], script_path[PLATFORM_FS_PATH_CAPACITY];
+    FILE *file;
+    test_tmp(assets, sizeof(assets), "core_app_shake_overflow_assets");
+    ASSERT_TRUE(prepare_view_shake_assets(assets, 0u));
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_shake_overflow_scenario");
+    test_tmp(trace_path, sizeof(trace_path), "core_app_shake_overflow_trace");
+    (void)snprintf(script_path, sizeof(script_path), "%s/shake.lua", assets);
+    file = fopen(script_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs("Properties = {Radius = 1e39, Shake = 0.05}\n"
+                "function get_radius() return Properties.Radius end\n"
+                "function get_shake() return Properties.Shake end\n", file);
+    (void)fclose(file);
+    file = fopen(scenario_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(scenario_text, file);
+    (void)fclose(file);
+    CoreAppConfig config;
+    memset(&config, 0, sizeof(config));
+    config.render_mode = CORE_APP_RENDER_RECORD;
+    config.audio_mode = CORE_APP_AUDIO_RECORD;
+    config.fixed_step = true;
+    config.asset_root = assets;
+    config.scenario_path = scenario_path;
+    config.trace_path = trace_path;
+    config.environment_shake = true;
+    config.environment_shake_radius = 30.0f;
+    config.environment_shake_amount = 0.05f;
+    int exit_code = -1;
+    ASSERT_NEQ(core_app_run(&config, &exit_code), BREAK_RUNTIME_OK);
+    ASSERT_NEQ(exit_code, 0);
+    file = fopen(trace_path, "rb");
+    ASSERT_NOT_NULL(file);
+    char contents[4096] = {0};
+    const usize got = fread(contents, 1u, sizeof(contents) - 1u, file);
+    (void)got;
+    (void)fclose(file);
+    (void)remove(trace_path);
+    ASSERT_NOT_NULL(strstr(contents, "stage=simulation"));
+    (void)remove(scenario_path);
+    (void)TEST_RMDIR(assets);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(scenario_rejects_tick_regression_without_partial_events);
     RUN_TEST(scenario_parses_audio_device_switches);
@@ -5940,6 +6047,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(cut_scene_no_triggers_drops_the_area_enter);
     RUN_TEST(environment_shake_changes_the_real_core_app_view_from_the_first_tick);
     RUN_TEST(environment_shake_placeholder_keeps_no_movie_scenario_rejections);
+    RUN_TEST(environment_shake_properties_come_from_the_lua_script);
+    RUN_TEST(environment_shake_rejects_out_of_range_lua_values);
     RUN_TEST(camera_flow_nodes_drive_the_core_app_system_camera_with_or_without_a_sequence);
     RUN_TEST(camera_flow_position_and_roll_activate_and_non_local_nodes_do_nothing);
     RUN_TEST(movie_material_node_reaches_named_core_app_material_state);
