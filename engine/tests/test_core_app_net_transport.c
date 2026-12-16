@@ -371,13 +371,17 @@ static void aspect_fixture_dispose(AspectTransportFixture *fixture) {
     (void)remove(fixture->port_file);
 }
 
-static void aspect_fixture_tick(AspectTransportFixture *fixture) {
+static void aspect_fixture_tick_at_generation(AspectTransportFixture *fixture, u64 generation) {
     const CoreAppSnapshotEntity entities[2] = {
         {7u, 3u, 1.5f, -2.0f, 3.25f, 11u},
         {8u, 4u, -4.0f, 5.5f, 6.0f, 22u},
     };
     fixture->tick++;
-    fixture->hooks.tick(fixture->hooks.user, fixture->tick, 9u, entities, 2u, 0u);
+    fixture->hooks.tick(fixture->hooks.user, fixture->tick, generation, entities, 2u, 0u);
+}
+
+static void aspect_fixture_tick(AspectTransportFixture *fixture) {
+    aspect_fixture_tick_at_generation(fixture, 9u);
 }
 
 static bool aspect_fixture_open(AspectTransportFixture *fixture, BreakConnectionKey key) {
@@ -774,6 +778,88 @@ TEST(combat_transport_authenticates_one_actor_and_emits_real_events) {
     ASSERT_TRUE(trace_contains(fixture.trace,
         "event=network_combat_stats accepted=1 rejected=0 duplicates=0 events_sent=2"
         " send_failed=0 aspect_errors=0 bind_errors=0 tick_errors=0"));
+    aspect_fixture_dispose(&fixture);
+    physics_world_destroy(physics);
+    break_kernel_destroy(kernel);
+    world_destroy(world);
+}
+
+TEST(combat_projectile_launch_trace_is_incremental_across_levels) {
+    AspectTransportFixture fixture;
+    ASSERT_TRUE(aspect_fixture_start_combat_mode(
+        &fixture, "core_app_combat_launch_levels.port", true, true, true, 0.0f, 0.0f));
+    World *world = world_create();
+    ASSERT_NOT_NULL(world);
+    world_register_component(world, BREAK_KERNEL_POSITION_COMPONENT, sizeof(Vec3));
+    BreakKernel *kernel = break_kernel_create(world, NULL);
+    PhysicsWorld *physics = physics_world_create(8u);
+    ASSERT_NOT_NULL(kernel);
+    ASSERT_NOT_NULL(physics);
+    ComponentType position_component = BREAK_KERNEL_POSITION_COMPONENT;
+    BreakKernelClassDesc actor_class = {"pawn", &position_component, 1u, NULL};
+    u32 class_id = 0u;
+    ASSERT_EQ(break_kernel_register_class(kernel, &actor_class, &class_id), BREAK_KERNEL_OK);
+    BreakKernelSpawn spawn = {0};
+    spawn.class_id = class_id;
+    Entity user = ENTITY_NULL;
+    Entity chaser = ENTITY_NULL;
+    ASSERT_EQ(break_kernel_spawn(kernel, &spawn, &user), BREAK_KERNEL_OK);
+    spawn.position = vec3(0.0f, 0.0f, 3.0f);
+    ASSERT_EQ(break_kernel_spawn(kernel, &spawn, &chaser), BREAK_KERNEL_OK);
+    CoreAppCombatBinding binding = {
+        .actors = kernel, .physics = physics, .user = user, .chaser = chaser,
+        .level_generation = 9u
+    };
+    ASSERT_TRUE(fixture.hooks.combat_bind(fixture.hooks.user, &binding));
+    const BreakConnectionKey key = 0x740bu;
+    ASSERT_TRUE(break_net_reactor_enqueue_opened_for_test(fixture.reactor, key));
+    aspect_fixture_tick(&fixture);
+    ASSERT_TRUE(core_app_net_transport_authenticate_for_test(fixture.transport, key));
+    aspect_fixture_tick(&fixture);
+    BreakCombatFireRequest request;
+    memset(&request, 0, sizeof(request));
+    request.sequence = 1u;
+    request.level_generation = 9u;
+    request.view_tick = 3u;
+    request.direction = vec3(0.0f, 0.0f, 1.0f);
+    request.max_distance = 100.0f;
+    u8 bytes[BREAK_COMBAT_FIRE_BYTES];
+    ASSERT_EQ(break_combat_fire_encode(&request, bytes, sizeof(bytes)), BREAK_COMBAT_WIRE_OK);
+    ASSERT_TRUE(break_net_reactor_enqueue_message_for_test(
+        fixture.reactor, key, BREAK_NET_MESSAGE_ID_COMBAT_FIRE, 1u, bytes, sizeof(bytes)));
+    aspect_fixture_tick(&fixture);
+    ASSERT_TRUE(trace_contains(fixture.trace, "event=network_projectile_launch tick=3 count=1\n"));
+    fixture.hooks.combat_unbind(fixture.hooks.user, 9u);
+    aspect_fixture_tick(&fixture);
+    ASSERT_FALSE(trace_contains(fixture.trace, "event=network_projectile_launch tick=4 count=1\n"));
+    break_kernel_destroy(kernel);
+    world_destroy(world);
+    world = world_create();
+    ASSERT_NOT_NULL(world);
+    world_register_component(world, BREAK_KERNEL_POSITION_COMPONENT, sizeof(Vec3));
+    kernel = break_kernel_create(world, NULL);
+    ASSERT_NOT_NULL(kernel);
+    ASSERT_EQ(break_kernel_register_class(kernel, &actor_class, &class_id), BREAK_KERNEL_OK);
+    spawn.position = vec3(0.0f, 0.0f, 0.0f);
+    ASSERT_EQ(break_kernel_spawn(kernel, &spawn, &user), BREAK_KERNEL_OK);
+    spawn.position = vec3(0.0f, 0.0f, 3.0f);
+    ASSERT_EQ(break_kernel_spawn(kernel, &spawn, &chaser), BREAK_KERNEL_OK);
+    binding.actors = kernel;
+    binding.user = user;
+    binding.chaser = chaser;
+    binding.level_generation = 10u;
+    ASSERT_TRUE(fixture.hooks.combat_bind(fixture.hooks.user, &binding));
+    aspect_fixture_tick_at_generation(&fixture, 10u);
+    ASSERT_FALSE(trace_contains(fixture.trace, "event=network_projectile_launch tick=5 count=1\n"));
+    request.sequence = 2u;
+    request.level_generation = 10u;
+    request.view_tick = 6u;
+    ASSERT_EQ(break_combat_fire_encode(&request, bytes, sizeof(bytes)), BREAK_COMBAT_WIRE_OK);
+    ASSERT_TRUE(break_net_reactor_enqueue_sequenced_message_for_test(
+        fixture.reactor, key, BREAK_NET_MESSAGE_ID_COMBAT_FIRE, 1u, 1u, bytes, sizeof(bytes)));
+    aspect_fixture_tick_at_generation(&fixture, 10u);
+    ASSERT_TRUE(trace_contains(fixture.trace, "event=network_projectile_launch tick=6 count=2\n"));
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
     aspect_fixture_dispose(&fixture);
     physics_world_destroy(physics);
     break_kernel_destroy(kernel);
@@ -11798,6 +11884,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(combat_weapon_spread_configuration_requires_combat_and_spread);
     RUN_TEST(combat_projectile_damage_drop_reaches_weapon);
     RUN_TEST(combat_transport_authenticates_one_actor_and_emits_real_events);
+    RUN_TEST(combat_projectile_launch_trace_is_incremental_across_levels);
     RUN_TEST(aspect_transport_default_off_creates_no_state_or_trace);
     RUN_TEST(aspect_transport_open_copies_fixed_pod_objects);
     RUN_TEST(aspect_transport_tick_and_shutdown_drain_only_fill_diagnostic_store);

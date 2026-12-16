@@ -254,6 +254,9 @@ bool break_net_reactor_enqueue_message_for_test(BreakNetReactor *reactor,
                                                 uint16_t message_id,
                                                 uint16_t protocol_version,
                                                 const void *data, size_t size);
+bool break_net_reactor_enqueue_sequenced_message_for_test(
+    BreakNetReactor *reactor, uint64_t connection_key, uint16_t message_id,
+    uint16_t protocol_version, uint32_t sequence, const void *data, size_t size);
 bool break_net_reactor_enqueue_correlated_message_for_test(
     BreakNetReactor *reactor, uint64_t connection_key, uint16_t message_id,
     uint16_t protocol_version, uint64_t correlation_id, const void *data,

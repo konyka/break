@@ -2235,6 +2235,24 @@ bool break_net_reactor_enqueue_message_for_test(BreakNetReactor *reactor,
         reactor, connection_key, message_id, protocol_version, 0u, data, size);
 }
 
+bool break_net_reactor_enqueue_sequenced_message_for_test(
+    BreakNetReactor *reactor, uint64_t connection_key, uint16_t message_id,
+    uint16_t protocol_version, uint32_t sequence, const void *data, size_t size)
+{
+    BreakNetEvent event = {0};
+    BreakNetMessageView view;
+    if (break_net_message_view_init(&view, message_id, protocol_version, sequence,
+                                    data, size) != BREAK_NET_MESSAGE_OK) return false;
+    if (break_net_message_copy(&event.message, &view) != BREAK_NET_MESSAGE_OK) return false;
+    event.type = BREAK_NET_EVENT_MESSAGE_RECEIVED;
+    event.connection_key = connection_key;
+    if (!break_net_event_push(reactor, &event)) {
+        break_net_event_release(&event);
+        return false;
+    }
+    return true;
+}
+
 bool break_net_reactor_enqueue_correlated_message_for_test(
     BreakNetReactor *reactor, uint64_t connection_key, uint16_t message_id,
     uint16_t protocol_version, uint64_t correlation_id, const void *data,

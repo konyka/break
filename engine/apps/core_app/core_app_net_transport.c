@@ -4032,6 +4032,14 @@ static bool net_combat_open_slot(CoreAppNetTransport *t, u32 slot) {
     return true;
 }
 
+static void net_combat_trace_rebaseline(CoreAppNetTransport *t) {
+    CoreAppCombatStats combat;
+    if (core_app_combat_stats(t->combat_runtime, &combat)) {
+        t->combat_projectile_trace_generation = t->combat_level_generation;
+        t->combat_projectile_trace_count = combat.session.projectiles_launched;
+    }
+}
+
 static bool net_combat_bind(void *user, const CoreAppCombatBinding *binding) {
     CoreAppNetTransport *t = (CoreAppNetTransport *)user;
     if (!t || !t->combat_runtime || !binding) return false;
@@ -4041,6 +4049,7 @@ static bool net_combat_bind(void *user, const CoreAppCombatBinding *binding) {
     }
     if (t->combat_level_generation != binding->level_generation) {
         t->combat_level_generation = binding->level_generation;
+        net_combat_trace_rebaseline(t);
         memset(t->combat_keys, 0, sizeof(t->combat_keys));
     }
     for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
@@ -4058,6 +4067,7 @@ static void net_combat_unbind(void *user, u64 level_generation) {
     core_app_combat_unbind(t->combat_runtime, level_generation);
     if (t->combat_level_generation == level_generation) {
         t->combat_level_generation = 0u;
+        net_combat_trace_rebaseline(t);
         memset(t->combat_keys, 0, sizeof(t->combat_keys));
     }
 }
@@ -4307,13 +4317,12 @@ static void net_tick(void *user, u32 tick, u64 level_generation,
     if (t->combat_runtime && !core_app_combat_tick(t->combat_runtime, tick)) {
         t->combat_tick_errors++;
     }
-    if (t->combat_runtime) {
+    if (t->combat_runtime &&
+        t->combat_projectile_trace_generation == t->combat_level_generation) {
         char line[256];
         CoreAppCombatStats combat;
         if (core_app_combat_stats(t->combat_runtime, &combat) &&
-            (t->combat_projectile_trace_generation != t->combat_level_generation ||
-             combat.session.projectiles_launched != t->combat_projectile_trace_count)) {
-            t->combat_projectile_trace_generation = t->combat_level_generation;
+            combat.session.projectiles_launched != t->combat_projectile_trace_count) {
             t->combat_projectile_trace_count = combat.session.projectiles_launched;
             if (combat.session.projectiles_launched != 0u) {
                 snprintf(line, sizeof(line),

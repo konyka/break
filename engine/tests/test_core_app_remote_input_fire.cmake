@@ -127,7 +127,7 @@ execute_process(
         --trace "${WORK_DIR}/server.trace"
         --network --bind 127.0.0.1:0 --tls-cert "${TLS_CERT}" --tls-key "${TLS_KEY}"
         --psk-env CORE_APP_TEST_PSK --port-file "${WORK_DIR}/server.port"
-        --net-poll-ms 1 --world-replication --aspect-replication --combat --combat-projectile
+        --net-poll-ms 2 --world-replication --aspect-replication --combat --combat-projectile
         ${server_spread_args}
     COMMAND "${CMAKE_COMMAND}"
         -DCORE_APP=${CORE_APP} -DPORT_FILE=${WORK_DIR}/server.port
@@ -204,8 +204,14 @@ if(EXPECT_VEHICLE)
     if(NOT server_trace MATCHES "event=vehicle_enter tick=40 generation=1 ok=1\n")
         message(FATAL_ERROR "remote input fire: User did not enter the vehicle\n${server_trace}")
     endif()
-    if(NOT server_trace MATCHES "event=vehicle tick=60 generation=1 occupied=1 ")
-        message(FATAL_ERROR "remote input fire: User was not seated at fire tick\n${server_trace}")
+    string(REGEX MATCH "event=network_projectile_launch tick=([0-9]+) count=1\n"
+        projectile_launch "${server_trace}")
+    if("${projectile_launch}" STREQUAL "")
+        message(FATAL_ERROR "remote input fire: missing authoritative launch tick\n${server_trace}")
+    endif()
+    set(launch_tick "${CMAKE_MATCH_1}")
+    if(NOT server_trace MATCHES "event=vehicle tick=${launch_tick} generation=1 occupied=1 ")
+        message(FATAL_ERROR "remote input fire: User was not seated at launch tick ${launch_tick}\n${server_trace}")
     endif()
 endif()
 if(SERVER_SPREAD)
