@@ -142,6 +142,41 @@ endif()
 if(NOT help_out MATCHES "--environment-shake-amount A")
     record_error("help does not list --environment-shake-amount: ${help_out}")
 endif()
+set(shake_scenario "${CONTRACT_BUILD_ROOT}/environment-shake-order.scenario")
+file(WRITE "${shake_scenario}" "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n1 level\n1 key w 1\n12 quit\n")
+set(shake_common
+    --assets "${engine_source_dir}/assets/core_app" --scenario "${shake_scenario}"
+    --render record --audio record --fixed-step)
+expect_exit(environment_shake_before 0 ${shake_common}
+    --trace "${CONTRACT_BUILD_ROOT}/shake-before.trace"
+    --environment-shake-radius 15 --environment-shake 0,0,0)
+expect_exit(environment_shake_after 0 ${shake_common}
+    --trace "${CONTRACT_BUILD_ROOT}/shake-after.trace"
+    --environment-shake 0,0,0 --environment-shake-radius 15)
+expect_exit(environment_shake_standalone 0 ${shake_common}
+    --trace "${CONTRACT_BUILD_ROOT}/shake-standalone.trace"
+    --environment-shake-radius 15)
+if(EXISTS "${CONTRACT_BUILD_ROOT}/shake-before.trace" AND
+   EXISTS "${CONTRACT_BUILD_ROOT}/shake-after.trace" AND
+   EXISTS "${CONTRACT_BUILD_ROOT}/shake-standalone.trace")
+    file(STRINGS "${CONTRACT_BUILD_ROOT}/shake-before.trace" shake_before_views REGEX "event=view ")
+    file(STRINGS "${CONTRACT_BUILD_ROOT}/shake-after.trace" shake_after_views REGEX "event=view ")
+    file(STRINGS "${CONTRACT_BUILD_ROOT}/shake-standalone.trace" shake_standalone_views REGEX "event=view ")
+    list(LENGTH shake_before_views shake_before_count)
+    if(NOT shake_before_count EQUAL 11)
+        record_error("environment shake did not produce 11 view records: ${shake_before_count}")
+    endif()
+    if(NOT "${shake_before_views}" STREQUAL "${shake_after_views}")
+        record_error("environment shake radius depends on option order")
+    endif()
+    if(NOT "${shake_before_views}" STREQUAL "${shake_standalone_views}")
+        record_error("environment shake standalone radius does not use the origin")
+    endif()
+else()
+    record_error("environment shake traces were not created")
+endif()
+
+
 if(NETWORK_TRANSPORT)
     expect_exit(spread_without_combat 2 --combat-weapon-spread)
     expect_last_error(spread_without_combat "--combat-weapon-spread requires --combat")
