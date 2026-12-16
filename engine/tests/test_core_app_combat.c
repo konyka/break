@@ -843,6 +843,57 @@ TEST(runtime_projectile_damage_drop_clamps_real_capsule_damage) {
     runtime_fixture_destroy(&fixture);
 }
 
+TEST(runtime_projectile_from_seated_user_ignores_only_linked_vehicle) {
+    RuntimeFixture fixture;
+    if (!runtime_fixture_init_projectile(&fixture)) {
+        runtime_fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    PhysicsBodyHandle chassis = physics_body_create(
+        fixture.physics, vec3(0.0f, 0.25f, 0.0f), vec3(0.9f, 0.35f, 1.8f),
+        800.0f, false, 0u);
+    ASSERT_TRUE(physics_body_handle_is_valid(chassis));
+    CoreAppCombatBinding binding = {
+        .actors = fixture.kernel, .physics = fixture.physics, .user = fixture.user,
+        .chaser = fixture.chaser, .level_generation = COMBAT_LEVEL,
+        .user_in_vehicle = true, .vehicle_body = chassis
+    };
+    ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &binding));
+    ASSERT_TRUE(core_app_combat_open(fixture.runtime, COMBAT_CONNECTION));
+    ASSERT_TRUE(runtime_deliver(&fixture, 1u, 1u, 1u));
+    ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 1u));
+    ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 2u));
+    ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 3u));
+    ASSERT_EQ(runtime_health(&fixture, 1u), 93);
+    CoreAppCombatStats stats;
+    ASSERT_TRUE(core_app_combat_stats(fixture.runtime, &stats));
+    ASSERT_EQ(stats.session.projectile_impacts, 1u);
+    ASSERT_EQ(stats.session.projectile_blocked, 0u);
+
+    PhysicsBodyHandle wall = physics_body_create(
+        fixture.physics, vec3(0.0f, 0.0f, 1.0f), vec3(1.0f, 1.0f, 0.1f),
+        0.0f, true, 0u);
+    ASSERT_TRUE(physics_body_handle_is_valid(wall));
+    ASSERT_TRUE(runtime_deliver(&fixture, 2u, 4u, 2u));
+    ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 4u));
+    ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 5u));
+    ASSERT_EQ(runtime_health(&fixture, 1u), 93);
+    ASSERT_TRUE(core_app_combat_stats(fixture.runtime, &stats));
+    ASSERT_EQ(stats.session.projectile_blocked, 1u);
+
+    binding.user_in_vehicle = false;
+    ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &binding));
+    ASSERT_TRUE(runtime_deliver(&fixture, 3u, 6u, 3u));
+    ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 6u));
+    ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 7u));
+    ASSERT_EQ(runtime_health(&fixture, 1u), 93);
+    ASSERT_TRUE(core_app_combat_stats(fixture.runtime, &stats));
+    ASSERT_EQ(stats.session.projectiles_launched, 3u);
+    ASSERT_EQ(stats.session.projectile_impacts, 1u);
+    ASSERT_EQ(stats.session.projectile_blocked, 2u);
+    runtime_fixture_destroy(&fixture);
+}
+
 TEST(runtime_projectile_world_wall_blocks_then_reuses_capacity) {
     RuntimeFixture fixture;
     if (!runtime_fixture_init_projectile(&fixture)) {
@@ -1229,6 +1280,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(runtime_auto_revive_revives_the_chaser_after_two_and_a_half_seconds);
     RUN_TEST(runtime_projectile_delays_hit_and_preserves_pending_state);
     RUN_TEST(runtime_projectile_damage_drop_clamps_real_capsule_damage);
+    RUN_TEST(runtime_projectile_from_seated_user_ignores_only_linked_vehicle);
     RUN_TEST(runtime_projectile_world_wall_blocks_then_reuses_capacity);
     RUN_TEST(runtime_projectile_inherits_authoritative_shooter_velocity);
     RUN_TEST(runtime_projectile_level_rebind_discards_old_pending_domain);

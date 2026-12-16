@@ -3,6 +3,7 @@
 #include <core/types.h>
 #include <kernel/break_kernel.h>
 #include <network/break_online_voice.h>
+#include <physics/physics.h>
 #include <runtime/runtime_types.h>
 #include <system/break_cvar.h>
 
@@ -13,7 +14,6 @@
 struct BreakRuntimeBus;
 struct BreakRuntimeCoordinator;
 struct BreakRuntimeWorldSession;
-typedef struct PhysicsWorld PhysicsWorld;
 typedef struct CoreAppConfig CoreAppConfig;
 typedef struct CoreApp CoreApp;
 typedef struct CoreAppLevelUsers CoreAppLevelUsers;
@@ -28,6 +28,7 @@ typedef struct CoreAppCombatBinding {
     Vec3 chaser_position;
     f32 user_in_air; /* seconds the User has been off the ground */
     bool user_in_vehicle; /* the User is seated in the vehicle */
+    PhysicsBodyHandle vehicle_body; /* server-owned chassis used only while seated */
 } CoreAppCombatBinding;
 
 typedef enum CoreAppRenderMode {

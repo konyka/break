@@ -218,6 +218,12 @@ bool          physics_raycast_filtered_ignore(const PhysicsWorld *pw, Vec3 origi
                                               f32 max_dist, u32 mask,
                                               PhysicsBodyHandle ignore,
                                               PhysicsBodyHandle *out_body, f32 *out_t);
+/* Same query, excluding the live generations of two independent handles. */
+bool          physics_raycast_filtered_ignore_pair(const PhysicsWorld *pw, Vec3 origin, Vec3 dir,
+                                                   f32 max_dist, u32 mask,
+                                                   PhysicsBodyHandle first_ignore,
+                                                   PhysicsBodyHandle second_ignore,
+                                                   PhysicsBodyHandle *out_body, f32 *out_t);
 void          physics_body_apply_impulse(PhysicsWorld *pw, PhysicsBodyHandle body, Vec3 impulse);
 void          physics_body_wake(PhysicsWorld *pw, PhysicsBodyHandle body);
 void          physics_push_body(PhysicsWorld *pw, PhysicsBodyHandle body, Vec3 normal, f32 depth);

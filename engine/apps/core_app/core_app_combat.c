@@ -25,6 +25,7 @@ struct CoreAppCombatScene {
     BreakLagComp *history;
     BreakLagComp *occluder_history;
     CoreAppCombatSceneBinding bindings[CORE_APP_COMBAT_SCENE_CAPACITY];
+    PhysicsBodyHandle shooter_vehicle;
     u64 current_tick;
     bool has_current_tick;
 };
@@ -81,6 +82,7 @@ CoreAppCombatScene *core_app_combat_scene_create(PhysicsWorld *physics,
         return NULL;
     }
     scene->physics = physics;
+    scene->shooter_vehicle = PHYSICS_BODY_HANDLE_INVALID;
     return scene;
 }
 
@@ -128,7 +130,12 @@ static bool scene_occluder_box(CoreAppCombatScene *scene, u32 slot, BreakLagComp
         if (scene->bindings[i].used && scene->bindings[i].body.index == slot) return false;
     }
     const RigidBody *body = &scene->physics->bodies[slot];
-    if (body->retired || physics_body_is_parked(body) || body->collision_layer == 0u) return false;
+    if ((physics_body_handle_is_valid(scene->shooter_vehicle) &&
+         slot == scene->shooter_vehicle.index &&
+         body->generation == scene->shooter_vehicle.generation) ||
+        body->retired || physics_body_is_parked(body) || body->collision_layer == 0u) {
+        return false;
+    }
     AABB bounds = aabb_from_body(body);
     for (u32 axis = 0u; axis < 3u; ++axis) {
         out->min[axis] = bounds.min.e[axis];
@@ -205,9 +212,10 @@ BreakKernelError core_app_combat_scene_raycast(void *user, Entity shooter,
     if (view_tick == scene->current_tick) {
         PhysicsBodyHandle body = PHYSICS_BODY_HANDLE_INVALID;
         f32 distance = 0.0f;
-        if (!physics_raycast_filtered_ignore(scene->physics, origin, direction,
-                                             nextafterf(max_distance, INFINITY),
-                                             ~0u, shooter_binding->body, &body, &distance)) {
+        if (!physics_raycast_filtered_ignore_pair(scene->physics, origin, direction,
+                                                  nextafterf(max_distance, INFINITY),
+                                                  ~0u, shooter_binding->body,
+                                                  scene->shooter_vehicle, &body, &distance)) {
             memset(out_hit, 0, sizeof(*out_hit));
             return BREAK_KERNEL_OK;
         }
@@ -416,6 +424,15 @@ static bool runtime_position(const CoreAppCombatBinding *binding, Entity entity,
     return true;
 }
 
+static void runtime_scene_vehicle(CoreAppCombatRuntime *runtime,
+                                  const CoreAppCombatBinding *binding) {
+    runtime->scene->shooter_vehicle =
+        binding->user_in_vehicle &&
+        physics_body_handle_is_valid(binding->vehicle_body) &&
+        physics_body_resolve(binding->physics, binding->vehicle_body)
+            ? binding->vehicle_body : PHYSICS_BODY_HANDLE_INVALID;
+}
+
 static bool runtime_proxies_create(CoreAppCombatRuntime *runtime,
                                    const CoreAppCombatBinding *binding) {
     Vec3 positions[2];
@@ -424,6 +441,7 @@ static bool runtime_proxies_create(CoreAppCombatRuntime *runtime,
     runtime->physics = binding->physics;
     runtime->scene = core_app_combat_scene_create(binding->physics, 65u, 64u);
     if (!runtime->scene) return false;
+    runtime_scene_vehicle(runtime, binding);
     Entity entities[2] = {binding->user, binding->chaser};
     BreakNetEntityId ids[2] = {
         break_aspect_aoi_id(runtime->transport.aspect_objects[0]),
@@ -628,6 +646,7 @@ bool core_app_combat_bind(CoreAppCombatRuntime *runtime,
                         runtime->chaser.index == binding->chaser.index &&
                         runtime->chaser.generation == binding->chaser.generation;
             if (same) {
+                runtime_scene_vehicle(runtime, binding);
                 runtime->user_position = binding->user_position;
                 runtime->chaser_position = binding->chaser_position;
                 runtime->user_in_air = binding->user_in_air;
@@ -749,7 +768,8 @@ bool core_app_combat_tick(CoreAppCombatRuntime *runtime, u64 tick) {
     CoreAppCombatBinding binding = {runtime->kernel, runtime->physics, runtime->user,
                                     runtime->chaser, runtime->level_generation,
                                     runtime->user_position, runtime->chaser_position,
-                                    runtime->user_in_air, runtime->user_in_vehicle};
+                                    runtime->user_in_air, runtime->user_in_vehicle,
+                                    runtime->scene->shooter_vehicle};
     Vec3 current_user_position = vec3(0, 0, 0);
     for (u32 i = 0u; i < 2u; ++i) {
         Vec3 position;

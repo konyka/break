@@ -2182,28 +2182,33 @@ typedef struct {
     const PhysicsWorld *pw;
     u32                 mask;
     PhysicsBodyHandle   ignore;
+    PhysicsBodyHandle   second_ignore;
 } PhysicsRayFilter;
 
 static bool physics_ray_accept(u32 object_index, void *user) {
     const PhysicsRayFilter *f = (const PhysicsRayFilter *)user;
     if (object_index >= f->pw->count) return false;
     const RigidBody *body = &f->pw->bodies[object_index];
-    if (object_index == f->ignore.index && body->generation == f->ignore.generation) {
+    if ((object_index == f->ignore.index && body->generation == f->ignore.generation) ||
+        (object_index == f->second_ignore.index &&
+         body->generation == f->second_ignore.generation)) {
         return false;
     }
     return (body->collision_layer & f->mask) != 0u;
 }
 
-bool physics_raycast_filtered_ignore(const PhysicsWorld *pw, Vec3 origin, Vec3 dir,
-                                     f32 max_dist, u32 mask, PhysicsBodyHandle ignore,
-                                     PhysicsBodyHandle *out_body, f32 *out_t) {
+bool physics_raycast_filtered_ignore_pair(const PhysicsWorld *pw, Vec3 origin, Vec3 dir,
+                                          f32 max_dist, u32 mask,
+                                          PhysicsBodyHandle first_ignore,
+                                          PhysicsBodyHandle second_ignore,
+                                          PhysicsBodyHandle *out_body, f32 *out_t) {
     if (!pw) return false;
     if (mask == 0u) return false;
     for (int i = 0; i < 3; i++) {
         if (!isfinite(origin.e[i]) || !isfinite(dir.e[i])) return false;
     }
     physics_ensure_bvh(pw);
-    PhysicsRayFilter filter = {pw, mask, ignore};
+    PhysicsRayFilter filter = {pw, mask, first_ignore, second_ignore};
     BVHRayHit hit;
     if (bvh_raycast_filtered(&pw->bvh, origin, dir, max_dist, physics_ray_accept, &filter, &hit)) {
         if (out_body) *out_body = physics_body_handle_from_slot(pw, hit.object_index);
@@ -2211,6 +2216,13 @@ bool physics_raycast_filtered_ignore(const PhysicsWorld *pw, Vec3 origin, Vec3 d
         return true;
     }
     return false;
+}
+
+bool physics_raycast_filtered_ignore(const PhysicsWorld *pw, Vec3 origin, Vec3 dir,
+                                     f32 max_dist, u32 mask, PhysicsBodyHandle ignore,
+                                     PhysicsBodyHandle *out_body, f32 *out_t) {
+    return physics_raycast_filtered_ignore_pair(pw, origin, dir, max_dist, mask, ignore,
+                                                PHYSICS_BODY_HANDLE_INVALID, out_body, out_t);
 }
 
 bool physics_raycast_filtered(const PhysicsWorld *pw, Vec3 origin, Vec3 dir, f32 max_dist, u32 mask,
