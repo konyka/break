@@ -93,6 +93,7 @@ static i32 binding_slot(const char *name, bool vulkan) {
         if (strcmp(name, "u_instance_offset") == 0) return 172;
         if (strcmp(name, "u_camera_pos") == 0) return 176;
         if (strcmp(name, "u_base_color") == 0) return 192;
+        if (strcmp(name, "u_emissive") == 0) return 208;
         return -1;
     }
     if (strcmp(name, "u_view") == 0) return 1;
@@ -105,6 +106,7 @@ static i32 binding_slot(const char *name, bool vulkan) {
     if (strcmp(name, "u_instance_offset") == 0) return 8;
     if (strcmp(name, "u_camera_pos") == 0) return 9;
     if (strcmp(name, "u_base_color") == 0) return 10;
+    if (strcmp(name, "u_emissive") == 0) return 12;
     if (strcmp(name, "u_albedo") == 0) return 11;
     return -1;
 }
@@ -193,6 +195,7 @@ void rhi_cmd_set_uniform_vec3(RHICmdBuffer *cmd, i32 location, f32 x, f32 y, f32
     else if (location == 7 || is_vk_offset(location, 160)) g_world_fake.uniforms.ambient = value;
     else if (location == 9 || is_vk_offset(location, 176)) g_world_fake.uniforms.camera = value;
     else if (location == 10 || is_vk_offset(location, 192)) g_world_fake.uniforms.base_color = value;
+    else if (location == 12 || is_vk_offset(location, 208)) g_world_fake.uniforms.emissive = value;
 }
 
 void rhi_cmd_set_uniform_f32(RHICmdBuffer *cmd, i32 location, f32 value) {

@@ -16,7 +16,8 @@ static bool finite_mat4(Mat4 value) {
 }
 
 static bool valid_material(const MeshMaterial *material) {
-    if (!finite_vec3(material->base_color) || material->base_color.e[0] < 0.0f ||
+    if (!finite_vec3(material->base_color) || !finite_vec3(material->emissive) ||
+        material->base_color.e[0] < 0.0f ||
         material->base_color.e[1] < 0.0f || material->base_color.e[2] < 0.0f ||
         !isfinite(material->roughness) || material->roughness < 0.0f || material->roughness > 1.0f)
         return false;

@@ -9,6 +9,7 @@ typedef struct MeshGpu {
 
 typedef struct MeshMaterial {
     Vec3 base_color;
+    Vec3 emissive;
     f32 roughness;
     RHITexture albedo;
     RHISampler sampler;
@@ -27,6 +28,7 @@ typedef struct MeshPipeline {
     i32 loc_fog;
     i32 loc_camera;
     i32 loc_base_color;
+    i32 loc_emissive;
     i32 loc_roughness;
     i32 loc_albedo;
     i32 loc_instance_offset;

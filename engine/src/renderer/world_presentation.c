@@ -22,7 +22,8 @@ static bool finite_mat4(Mat4 value) {
 }
 
 static bool valid_material(const MeshMaterial *material) {
-    if (!material || !nonnegative_vec3(material->base_color) ||
+    if (!material || !finite_vec3(material->base_color) || !finite_vec3(material->emissive) ||
+        !nonnegative_vec3(material->base_color) ||
         !finite_float(material->roughness) || material->roughness < 0.0f ||
         material->roughness > 1.0f) return false;
     bool texture = rhi_handle_valid(material->albedo);

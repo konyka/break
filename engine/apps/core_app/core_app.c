@@ -1672,6 +1672,10 @@ static void app_movie_material_color(void *user, const char *material, i32 sub,
         material_state->emissive_factor[0] = value.x;
         material_state->emissive_factor[1] = value.y;
         material_state->emissive_factor[2] = value.z;
+        if (slot < app->level->world_object_count &&
+            app->level->world_objects[slot].id == slot + 1u) {
+            app->level->world_objects[slot].material.emissive = vec3(value.x, value.y, value.z);
+        }
     } else {
         return;
     }
@@ -1856,6 +1860,9 @@ static BreakRuntimeError stage_presentation(CoreLevel *candidate) {
         object->draw.index_count = mesh->index_count;
         object->material.base_color = vec3(material->base_color[0], material->base_color[1],
                                            material->base_color[2]);
+        object->material.emissive = vec3(material->emissive_factor[0],
+                                         material->emissive_factor[1],
+                                         material->emissive_factor[2]);
         f32 roughness = material->roughness_factor;
         object->material.roughness = roughness < 0.0f ? 0.0f : (roughness > 1.0f ? 1.0f : roughness);
         if (node->has_mesh) candidate->visible_ids[candidate->visible_count++] = object->id;

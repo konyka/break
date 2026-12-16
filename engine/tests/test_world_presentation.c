@@ -169,6 +169,12 @@ TEST(snapshot_overflow_and_invalid_input_are_atomic) {
     ASSERT_EQ(f.tags[0], 9u);
 
     fixture_init(&f);
+    f.input.object_count = 3u;
+    f.objects[0].material.emissive.e[0] = NAN;
+    ASSERT_EQ(world_presentation_snapshot(&f.input, &out), WORLD_PRESENTATION_INVALID);
+    ASSERT_EQ(memcmp(&out, &before, sizeof(out)), 0);
+
+    fixture_init(&f);
     static u32 too_many[WORLD_PRESENT_MAX_OBJECTS + 1u];
     for (u32 i = 0; i < WORLD_PRESENT_MAX_OBJECTS + 1u; i++) too_many[i] = 10u;
     f.visibility.outdoor_ids = too_many;

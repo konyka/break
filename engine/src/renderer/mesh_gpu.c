@@ -122,6 +122,8 @@ static const char WORLD_PUSH[] =
     "    float _pad0;\n"
     "    vec3 u_base_color;\n"
     "    float _pad1;\n"
+    "    vec3 u_emissive;\n"
+    "    float _pad2;\n"
     "} pc;\n";
 
 static const char WORLD_VERTEX_BODY[] =
@@ -161,6 +163,7 @@ static const char WORLD_FRAGMENT_BODY[] =
     "    spec *= (1.0 - u_roughness) * 0.15;\n"
     "    vec3 albedo = texture(u_albedo, v_uv).rgb * u_base_color;\n"
     "    vec3 color = u_ambient * albedo + u_sun_color * (diff + spec) * albedo;\n"
+    "    color += u_emissive;\n"
     "    float fog_amount = clamp(length(u_camera_pos - v_world) * u_fog * 0.05, 0.0, 1.0);\n"
     "    FragColor = vec4(mix(color, u_ambient * 0.5, fog_amount), 1.0);\n"
     "}\n";
@@ -181,7 +184,8 @@ static bool world_shader_source(char *out, usize cap, bool fragment,
             "uniform float u_roughness;\n"
             "uniform vec3 u_ambient;\n"
             "uniform vec3 u_camera_pos;\n"
-            "uniform vec3 u_base_color;\n";
+            "uniform vec3 u_base_color;\n"
+            "uniform vec3 u_emissive;\n";
         const char *vk_aliases =
             "#define u_sun_dir pc.u_sun_dir\n"
             "#define u_fog pc.u_fog\n"
@@ -189,7 +193,8 @@ static bool world_shader_source(char *out, usize cap, bool fragment,
             "#define u_roughness pc.u_roughness\n"
             "#define u_ambient pc.u_ambient\n"
             "#define u_camera_pos pc.u_camera_pos\n"
-            "#define u_base_color pc.u_base_color\n";
+            "#define u_base_color pc.u_base_color\n"
+            "#define u_emissive pc.u_emissive\n";
         wrote = snprintf(out, cap, "#version 450 core\n%s%s%s%s",
                          vulkan ? WORLD_PUSH : gl_uniforms,
                          vulkan ? vk_aliases : "",
@@ -266,13 +271,15 @@ bool mesh_pipeline_create_lit(RHIDevice *dev, MeshPipeline *out, bool instanced)
     RESOLVE(loc_fog, "u_fog");
     RESOLVE(loc_camera, "u_camera_pos");
     RESOLVE(loc_base_color, "u_base_color");
+    RESOLVE(loc_emissive, "u_emissive");
     RESOLVE(loc_roughness, "u_roughness");
     RESOLVE(loc_albedo, "u_albedo");
     RESOLVE(loc_instance_offset, "u_instance_offset");
 #undef RESOLVE
     if (out->loc_view < 0 || out->loc_proj < 0 || out->loc_sun_dir < 0 ||
         out->loc_sun_color < 0 || out->loc_ambient < 0 || out->loc_fog < 0 ||
-        out->loc_camera < 0 || out->loc_base_color < 0 || out->loc_roughness < 0 ||
+        out->loc_camera < 0 || out->loc_base_color < 0 || out->loc_emissive < 0 ||
+        out->loc_roughness < 0 ||
         (!vulkan && out->loc_albedo < 0) || (instanced && out->loc_instance_offset < 0)) {
         mesh_pipeline_destroy(dev, out);
         return false;
@@ -310,6 +317,8 @@ void mesh_pipeline_bind_material(RHICmdBuffer *cmd, const MeshPipeline *pipe,
     }
     rhi_cmd_set_uniform_vec3(cmd, pipe->loc_base_color,
                              material->base_color.e[0], material->base_color.e[1], material->base_color.e[2]);
+    rhi_cmd_set_uniform_vec3(cmd, pipe->loc_emissive, material->emissive.e[0],
+                             material->emissive.e[1], material->emissive.e[2]);
     rhi_cmd_set_uniform_f32(cmd, pipe->loc_roughness, material->roughness);
     if (pipe->loc_albedo >= 0) rhi_cmd_set_uniform_i32(cmd, pipe->loc_albedo, 0);
     rhi_cmd_bind_texture(cmd, texture, sampler, 0u);

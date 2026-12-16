@@ -14,6 +14,7 @@ typedef struct WorldFakeUniforms {
     Vec3 ambient;
     Vec3 camera;
     Vec3 base_color;
+    Vec3 emissive;
     f32 fog;
     f32 roughness;
     i32 instance_offset;

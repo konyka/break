@@ -6,6 +6,7 @@ static MeshMaterial material_with_texture(RHITexture texture, RHISampler sampler
     MeshMaterial material;
     memset(&material, 0, sizeof(material));
     material.base_color = vec3(0.5f, 0.25f, 1.0f);
+    material.emissive = vec3(0.1f, 0.2f, 0.3f);
     material.roughness = 0.75f;
     material.albedo = texture;
     material.sampler = sampler;
@@ -46,6 +47,9 @@ TEST(lit_mesh_binds_material_and_time_of_day) {
     ASSERT_EQ(draw->sampler.index, sampler.index);
     ASSERT_EQ(draw->index_count, 6u);
     ASSERT_FLOAT_EQ(draw->uniforms.base_color.e[0], 0.5f, 1e-6);
+    ASSERT_FLOAT_EQ(draw->uniforms.emissive.e[0], 0.1f, 1e-6);
+    ASSERT_FLOAT_EQ(draw->uniforms.emissive.e[1], 0.2f, 1e-6);
+    ASSERT_FLOAT_EQ(draw->uniforms.emissive.e[2], 0.3f, 1e-6);
     ASSERT_FLOAT_EQ(draw->uniforms.roughness, 0.75f, 1e-6);
     ASSERT_FLOAT_EQ(draw->uniforms.sun_color.e[1], 0.7f, 1e-6);
     ASSERT_FLOAT_EQ(draw->uniforms.ambient.e[2], 0.3f, 1e-6);
