@@ -17222,3 +17222,10 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 
 - **功能**：Emission 从材质节点写入场景和 WorldObject，GL/Vulkan 着色器在雾前加入 emissive；默认零不改变原画面，alpha 独立语义仍未交付。
 - **验证**：world presentation 5/5、presenter fake 5/5、mesh fake 4/4、core_app runtime 130/130。真实 emission-only 红/蓝在 Vulkan/OpenGL 各 12480 个通道字节不同，删除着色器项后差异为 0。独立复审无遗留问题，完整 CTest 679 项 0 失败、4 项按配置跳过。
+
+
+## 材质 opacity 与透明提交（2026-12-16）
+
+- **功能**：opacity 从材质节点进入 WorldObject 和 GL/Vulkan 混合；普通物体→不透明植被→透明物体分层，透明由远及近且禁用深度写入，零 alpha discard。
+- **验证**：world presentation 5/5、presenter fake 6/6、mesh fake 4/4、core_app runtime 130/130，ASan+UBSan focused 5/5。Opacity 0/1 在 Vulkan/OpenGL 各 18720 个通道字节不同，零透明 Ground 后方角色仍可见。三轮独立复审发现的深度、透明排序和植被顺序均已修复。
+- **结果**：完整 CTest 679 项 0 失败、4 项按配置跳过。
