@@ -829,8 +829,17 @@ Cry 服务端 `SvRequestShoot`/`NetShoot` 不校验声称命中点距离，`WEAP
 
 ## 2026-12-16：生产乘员开火真实回路
 
-新增 `test_core_app_network_remote_input_fire_vehicle`，复用现有生产 core_app 服务端、正式 `core_app --connect --world-replication --aspect-replication` 客户端、TLS/AUTH-v2 和 canonical BRCF/BRPJ/BRCE。服务端 scenario 在 tick 40 成功上车，生产客户端 scenario 在 tick 120 产生一次开火边沿；断言开火时 `occupied=1`。
+新增 `test_core_app_network_remote_input_fire_vehicle`，复用现有生产 core_app 服务端、正式 `core_app --connect --world-replication --aspect-replication` 客户端、TLS/AUTH-v2 和 canonical BRCF/BRPJ/BRCE。服务端 scenario 在 tick 40 成功上车，生产客户端 scenario 在 tick 60 产生一次开火边沿；断言开火时 `occupied=1`。后续视角切片使用 72° yaw 与 -7° pitch 以匹配该眼位。
 
 修复前，同一永久场景得到 accepted=1、SPAWN 和 `projectile_blocked=1`，客户端没有伤害。修复后服务端为 `accepted=1 rejected=0 duplicates=0 events_sent=2 send_failed=0 aspect_errors=0 bind_errors=0 tick_errors=0 projectiles_launched=1 projectile_impacts=1 projectile_blocked=0 projectile_expired=0 projectile_errors=0 projectile_events_sent=2 projectile_send_failed=0`。客户端严格依次观察 SPAWN event=1、SHOT event=2、DAMAGE event=3/health=93、RETIRE event=4，projectile spawned/retired/active=1/1/0，BRCE highwater=3，Aspect health=93/flags=0/converged=1，fire edges/requests/SHOT ACK=1/1/1，protocol errors=0。
 
 普通和 Snowflake+ASan+UBSan 的真实回路均 1/1。测试使用 loopback 的受控单车单乘员拓扑，不证明通用多人、跨机、动态 Cry、载具武器、客户端弹道预测或 full-process Lua/core_app TSan。CI Snowflake 选择由 58 增至 59，只是选择配置。
+
+
+## 2026-12-17：远端视角开火与权威发射 tick
+
+`CoreAppRemoteInput.build_request` 不再以快照 Chaser 的位置自动生成射击方向，而是使用本地已积分的 yaw/pitch：`sin(yaw)*cos(pitch)`、`sin(pitch)`、`cos(yaw)*cos(pitch)`，yaw 0 朝 +Z，正 pitch 向上。`max_distance` 使用参考 `WEAPON_HIT_RANGE=2000`。BRCF wire、Snowflake、服务端起点和权威命中/伤害不变，快照仅用于身份、呈现和有限位置校验；位置重合不再产生错误的零目标方向拒绝。
+
+直接测试 `view_rotation_drives_fire_direction` 验证 yaw/pitch=-0.14985 的逐分量方向和 2000 m 范围，remote input 总数 **26/26**。生产客户端在 tick 55 输入 72° yaw，tick 60 开火；jump 场景加 -19° pitch，载具加 -7° pitch，位置/眼高均来自真实 trace。服务端前 30 tick 前进，再显式释放旧方向交替移动，保持速度和墙后瞄准线，crouch 从 tick 1、jump 从 tick 60。
+
+`network_projectile_launch tick=N count=M` 在 launch count 变化时记录真实 combat tick，供 spread 校验选择服务端速度和空中状态；起点仍必须匹配该 tick 的眼位，解决往返位置重复问题。普通与 Snowflake+ASan+UBSan 的全部 remote-input/peer CTest 均 **13/13**，包括 fire/spread/jump/crouch/vehicle 与 canonical peer。恢复自动目标方向的变异在直接测试和真实 spread 回路均 RED，恢复后 GREEN。无自动瞄准兼容回退、通用目标选择、动态 Cry、跨机或原生 Windows/macOS 验收。

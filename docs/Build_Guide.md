@@ -724,8 +724,7 @@ ctest --test-dir build-baseline --output-on-failure \
 ```
 
 期望 9/9。`test_core_app_network_remote_input_fire` 启动生产服务端与正式客户端两个进程，
-使用 `engine/tests/data/core_app_remote_fire_production.scenario`（tick 120 开火；tick 300 时服务端 User
-已下坠、弹道被阻挡）。客户端最终 trace 行尾的 `fire_edges/fire_requests_sent/fire_shot_acks` 应为 1/1/1、
+使用 `engine/tests/data/core_app_remote_fire_production.scenario`（tick 55 输入 72° 视角，tick 60 开火；服务端前 30 tick 前进，之后显式释放旧方向并交替移动以保持速度和墙后视线）。客户端最终 trace 行尾的 `fire_edges/fire_requests_sent/fire_shot_acks` 应为 1/1/1、
 `fire_pending=0`；quit 后未收到匹配 SHOT 会在 `io_timeout_ms` 内以 TIMEOUT 失败。
 
 ```bash

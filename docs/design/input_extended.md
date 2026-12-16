@@ -161,3 +161,12 @@ Completion evidence distinguishes real implementation and fake/device tests from
 `CORE_APP_ACTION_CROUCH` 和 `CORE_APP_ACTION_PRONE` 追加在既有 action 枚举之后，旧枚举值不变。默认文本增加 `crouch key c 0 1` 与 `prone key z 0 1`，因此动作总数为 13；平台常量测试同步覆盖这两个键。部分 override 文件不替换这两个动作时保留默认绑定，按名字替换时遵循既有合并规则。
 
 `core_app_simulation_intent` 读取 held actions，prone 优先于 crouch，二者都未按下为站立。该 stance 当前只用于武器散布，不改变移动、触摸、视角、跳跃、载具或角色姿态。`test_core_app_actions` 为 4/4，`test_input_bindings` 为 13/13，普通和 ASan+UBSan 均通过。
+
+
+## 补充（2026-12-17）：视角驱动远端开火方向
+
+远端输入已有 yaw/pitch 积分，但此前 BRCF 总是自动瞄准快照 Chaser。现在 `build_request` 按本地视角构造方向：Y-up、yaw 0 朝 +Z、正 yaw 朝 +X、正 pitch 向上，三个分量为 `sin(yaw)*cos(pitch)`、`sin(pitch)`、`cos(yaw)*cos(pitch)`；射程使用参考 `WEAPON_HIT_RANGE=2000`。`rotate_yaw = -mouse_dx`、`rotate_pitch = -mouse_dy`，`cl.invert_mouse` 仍只额外反转 pitch。初始 snapshot 之前的事件仍按既有游标规则跳过，因此生产视角输入放在基线后的 tick 55、开火前的 tick 60。
+
+新增 `view_rotation_drives_fire_direction`：初始空 snapshot 后，`mouse-move 1 1` 产生 yaw/pitch=-0.14985，BRCF 方向逐分量符合公式，范围 2000；直接测试总数为 **26/26**。身份/呈现门控不变，位置重合不再因目标差为零而拒绝独立视角，相关等待计数由 10 降为 9。真实生产场景用 72° yaw，jump 为 -19° pitch，载具为 -7° pitch。普通与 Snowflake+ASan+UBSan 的 remote-input/peer 均为 **13/13**，恢复自动瞄准的变异在组件和真实回路中均 RED。
+
+这改变了客户端声称的命中点，不是客户端伤害授权；服务端仍以自己的眼位、BRCF 声称方向和真实几何结算。无通用 aim assist、角色物理角速度、动态 Cry 或原生 Windows/macOS 验证。

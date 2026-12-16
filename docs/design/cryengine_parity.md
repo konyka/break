@@ -881,3 +881,14 @@ TDD 先缺字段编译 RED，再于仅声明字段时得到重置值 2.18（期�
 初次测试把近边误算为 `(1.7,±2.2)`，实际失败说明前向半长 1.8、横向半宽 0.9 加 0.4 半径后应是 `(0.8,±1.3)`；已按独立几何修正测试，未为通过而改生产实现。现有导航网格从 x=-1 起而初始底盘在 x=-4，未为测试扩大网格，因此这不是近距离车辆追逐的整关验收。其它 AI、独立身体朝向、通用代理、精确圆柱求交、动态 Cry 和原生 Windows/macOS 仍不在证据范围内。
 
 独立 agent-850 初审为 With fixes，指出两项 Important：任意 roll/pitch 下仅用未旋转 Y 半尺寸错误，及 helper 测试未穿过生产调用点。新增 45° roll 用例先因 bottom 差 0.533884 失败，再改用世界 OBB 半范围 `|right.y|*hx + |forward.y|*hz + |up.y|*hy` 并通过；新增 `core_app_occupancy_steer` 及其上下文，将真实生产 gather/step 暴露给组件测试，静态关卡适配层只转发真实状态。新生产用例验证 walking 2 邻居、seated 仅底盘，调用点丢弃 count 的变异 RED，恢复后普通及 sanitizer 均 **148/148**。首轮全量的 x11_removal/myui_subproject/remote_world/Vulkan 四项失败含文件描述符和嵌套构建异常，单独 -j1 复跑 **4/4** 通过；最终全量和复审仍单独记录，不把该局部复跑当作全量通过。
+
+
+## 2026-12-17：远端按本地视角请求开火
+
+参考 `CSingle::GetProbableHit` 从 Actor 的瞄准/视图方向求 probable hit，使用 `WEAPON_HIT_RANGE=2000`（`Single.cpp:1771-1824`）；`NetGetFiringDir` 随后从权威射击位置指向声称命中点（`:2093-2105`）。Break 的旧 `build_request` 却恒定 `normalize(chaser-user_eye)` 并以目标距离+1 为射程，是自动锁定而非输入驱动。
+
+实现 `b36ec634`：BRCF 方向为 `(sin(yaw)*cos(pitch), sin(pitch), cos(yaw)*cos(pitch))`，yaw 0 朝 +Z，正 yaw 朝 +X，正 pitch 向上，范围固定 2000。快照只负责固定身份、呈现和有限位置校验；独立视角不因角色位置重合被拒绝。服务端起点、散布、命中、弹药、伤害和 Snowflake 协议均未改变，无自动瞄准回退。
+
+证据为 **source-derived + unit/component + real production-server/production-client Linux loopback**：`test_core_app_remote_input` **26/26**，基线后 `(1,1)` 产生 yaw/pitch=-0.14985，逐分量匹配公式和 2000 范围。生产场景 tick 55 输入 72° yaw、tick 60 开火，jump/vehicle 分别 -19°/-7° pitch。前 30 tick 前进后显式释放旧方向交替移动，保持速度与墙后视线；crouch 从 tick 1，jump 从 tick 60。普通与 Snowflake+ASan+UBSan 的全部 remote-input/peer CTest 均 **13/13**。`network_projectile_launch tick/count` 提供权威发射 tick，spread 校验据其计算速度并核对眼位，不被往返位置重复干扰。恢复自动目标方向的变异在直接测试和真实 spread 均 RED，恢复后 GREEN。
+
+这些仍是固定两 Actor 拓扑和本地回路证据，不是通用瞄准系统、角色物理角速度、动态 Cry、跨机或原生 Windows/macOS 验收。全量、最终合同和独立复审按实际结果记录。

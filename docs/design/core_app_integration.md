@@ -3162,7 +3162,7 @@ Chaser 位置同时是 object 1 皮肤资源的内容，冻结后不再触发 re
 
 `crouch`（默认 `c`）和 `prone`（默认 `z`）已加入 core_app 共享 ActionMap 与 `input_bindings_default_text()`，未列出新动作的既有绑定文件保持默认键。`CoreAppMoveIntent.stance` 按 prone > crouch > stand 计算；`app_network_publish` 收到本 tick `input_frame` 后把该 stance 写入 `CoreAppCombatBinding.user_stance`。初次/同 level combat bind 都更新该值，回调不再恒报站立。
 
-启用 `--combat-weapon-spread` 时，武器还补齐参考默认 rotation 0.35、crouch 0.85、prone 0.75、zeroG 1.0；速度、空中、载具和 zero-g 公式未改。`test_core_app_network_remote_input_fire_crouch` 在 tick 100 按住 c、tick 120 开火，独立 Python 校验 0.85 倍率。普通和 Snowflake+ASan+UBSan 的 combat 32/32、相关真实回路均通过，CI 选择 60。这里只接通信散布，不包含姿态物理、胶囊或动画。
+启用 `--combat-weapon-spread` 时，武器还补齐参考默认 rotation 0.35、crouch 0.85、prone 0.75、zeroG 1.0；速度、空中、载具和 zero-g 公式未改。`test_core_app_network_remote_input_fire_crouch` 在 tick 1 按住 c、tick 60 开火，独立 Python 校验 0.85 倍率。普通和 Snowflake+ASan+UBSan 的 combat 32/32、相关真实回路均通过，CI 选择 60。这里只接通信散布，不包含姿态物理、胶囊或动画。
 
 
 ## 补充（2026-12-17）：占用避障的 linked User 与底盘
@@ -3172,3 +3172,12 @@ Chaser 位置同时是 object 1 皮肤资源的内容，冻结后不再触发 re
 底盘转换使用实际 position、velocity、orientation 和 half extent，非零四元数归一化，零朝向按物理约定视为 identity。right/forward/up 分别来自旋转的 X/Z/Y 世界轴，局部盒按参考 y 前向、z 向上排列。这保留已有车辆矩形、速度外扩和避障算法，不新造 RVO 或通用 AI 代理。默认 `--ai-occupancy-steering` 仍关闭，未改 Snowflake、网络格式、导航网格或 checkpoint。
 
 `test_core_app_runtime` 新增三例，总计 **148/148**：seated 过滤与组合数量、真实生产步骤的 walking/seated gather、90° yaw 底盘的坐标映射和矩形绕行，以及 45° roll 的世界高度过滤。yaw 后近边端点 `(0.8,±1.3)`，真实 step 选择 `atan2(1.3,0.8)` 的边缘方向；roll 使用 `|right.y|*hx + |forward.y|*hz + |up.y|*hy` 计算世界 Y 半范围。强制包含 seated User、组合省略底盘、生产步骤丢弃底盘 count 的变异均 RED，恢复后 GREEN；ASan+UBSan/LSan 同数通过。focused runtime/occupancy/vehicle **3/3**，既有场景 2631 条非内存行为事件逐行一致。初始底盘在现有导航网格外，本证据不表述为完整近距离车辆追逐场景。
+
+
+## 补充（2026-12-17）：远端视角开火请求
+
+`build_request` 把本地 `view_yaw/view_pitch` 转成 BRCF 方向，Y-up 下 yaw 0 朝 +Z，正 yaw 朝 +X，正 pitch 向上；`max_distance` 使用参考 2000，而不是“到 Chaser 的距离+1”。不再自动锁定 Chaser，但固定身份/呈现门控和有限位置校验保留。独立视角在 Actor 位置重合时仍有效，服务端继续负责起点、散布、命中和伤害。
+
+直接 `test_core_app_remote_input` 为 **26/26**：基线后输入 `(1,1)` 产生 yaw/pitch=-0.14985，验证公式及 2000 范围。生产客户端 tick 55 输入 72°，tick 60 开火；jump 与 vehicle 分别使用 -19°/-7° pitch。view server 前 30 tick 前进，之后显式释放旧方向再交替移动，保持速度和墙后视线。crouch 从 tick 1，jump 从 tick 60，载具 tick 40 上车不变。
+
+普通和 Snowflake+ASan+UBSan 的全部 remote-input/peer 测试均 **13/13**。服务端 launch count 变化时追加 `network_projectile_launch tick/count` 诊断，spread 校验据其计算速度并核对眼位，不猜测重复位置的 tick。恢复自动目标方向的变异使直接测试和真实 spread 都 RED，恢复后 GREEN。canonical peer 同步接受参考 2000 距离。无客户端伤害授权、自动瞄准回退、动态 Cry 或跨机/原生 Windows/macOS 验收。

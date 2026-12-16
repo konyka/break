@@ -17336,3 +17336,12 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **范围**：证明真实候选转换和生产组合接线，不是近距离车辆追逐整关验收。其它 AI、通用代理、独立身体朝向、精确圆柱/OBB 求交、RVO、动态 Cry 和原生 Windows/macOS 未交付或未运行。全量、合同和独立复审按实际结果追加。
 - **独立复审修正**：agent-850 指出任意 roll/pitch 的高度偏差及生产调用点覆盖不足。新增 45° roll 用例先得到 bottom 差 0.533884，再用 `|right.y|*hx + |forward.y|*hz + |up.y|*hy` 计算世界 Y 半范围并通过。提取公共 `core_app_occupancy_steer` 与拥有 gather/state 的上下文，新生产用例穿过真实调用点验证 walking 2 邻居、seated 仅底盘，runtime 增至 **148/148**；调用点丢弃底盘 count 的变异 RED，恢复后普通及 ASan+UBSan/LSan 均 148/148。首轮全量另有 x11_removal、myui_subproject、remote_world、Vulkan 四项失败（日志含 Ran out of file descriptors 与嵌套构建失败），单独以 -j1 复跑 **4/4** 通过，未修改无关代码，最终仍需全量确认。
 - **最终验证与复审**：最终代码提交 `60734f57edd35ffca9bb8fe82c1126b539a6cd45` 的完整构建成功，CTest **682 项、0 失败、4 项按配置跳过（202.50 秒）**。agent-850 确认两个 Important 均 ADDRESSED，Ready to merge: Yes，仅剩设计/计划中的测试和接口数量笔误；已改为三项测试、三个 candidate helper 加生产入口及上下文。最终证据提交只改文档。
+
+
+## 远端按本地视角开火（2026-12-17）
+
+- **缺口**：`CoreAppRemoteInput` 已积分 yaw/pitch，但 `build_request` 总是自动瞄准 Chaser 并把射程设为目标距离+1。实现 `b36ec634` 改为视角公式 `(sin(yaw)*cos(pitch), sin(pitch), cos(yaw)*cos(pitch))` 和参考 `WEAPON_HIT_RANGE=2000`，保留身份/呈现校验、服务端起点和伤害裁决；没有自动瞄准回退。
+- **TDD**：新增 `view_rotation_drives_fire_direction` 与旧范围断言，先得到自动目标方向和 5 m 的 RED。实现后基线后 `(1,1)` 产生 yaw/pitch=-0.14985，直接测试 26/26。恢复目标差方向的变异在组件和真实 spread 均 RED，恢复后 GREEN；canonical peer 同步 2000 合同。
+- **真实回路**：共享客户端 tick 55 输入 72°、tick 60 开火；jump 为 -19° pitch，载具为 -7° pitch。服务端前 30 tick 前进，再显式释放旧方向交替移动，保持速度与墙后视线，crouch 从 tick 1、jump 从 tick 60。校准了首 snapshot 跳过输入、事件 tick 排序、鼠标符号、墙遮挡和座位/跳跃眼高，没有移除场景遮挡或放宽命中断言。
+- **验证**：普通与 Snowflake+ASan+UBSan 的全部 remote-input/peer CTest 均 **13/13**，直接测试 **26/26**。`network_projectile_launch tick/count` 在 launch count 变化时记录真实 combat tick，spread 据此计算速度并核对眼位，避免往返位置重复。普通 spread、jump、crouch、vehicle、canonical peer 全部通过，无 sanitizer/leak 报告。
+- **范围**：固定两 Actor Linux loopback，不是通用目标系统、角色物理角速度、动态 Cry、跨机或原生 Windows/macOS 验收。全量、最终合同和独立复审按实际结果追加。

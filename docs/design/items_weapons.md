@@ -445,14 +445,14 @@ Cry 服务端 `SvRequestShoot`/`NetShoot` 不校验声称命中点距离，`WEAP
 
 组件回归 `runtime_projectile_from_seated_user_ignores_only_linked_vehicle` 连续验证三种情况：座位内命中并伤害 Chaser（health 93、impact 1、blocked 0）；另一堵墙仍阻挡且不追加伤害；改为未乘座后底盘再次阻挡。最终 launched/impacts/blocked=3/1/2。第三发前已 park 第二发的墙，避免把旧墙误判为下车后的底盘阻挡；另有历史遮挡、回收槽代际和重新链接回归。新字段使实现前编译 RED；真实两进程在实现前得到 accepted/SPAWN 但 `projectile_blocked=1`、无伤害。
 
-永久 `test_core_app_network_remote_input_fire_vehicle` 使用生产服务端和正式生产客户端，tick 40 上车、tick 120 开火，要求 seated、SHOT→DAMAGE health 93→RETIRE 及 `projectile_impacts=1 projectile_blocked=0`。普通组件 31/31、物理 92/92、既有 remote fire/spread/jump 3/3；Snowflake+ASan+UBSan 组件 31/31、真实回路 1/1。屏蔽 linked handle 的变异使组件和真实回路均 RED，恢复后 GREEN。CI Snowflake 选择由 58 增至 59。该切片只修复固定拓扑中的自遮挡，不交付通用枪口、载具武器、多乘员或动态 CryENGINE 对照。
+永久 `test_core_app_network_remote_input_fire_vehicle` 使用生产服务端和正式生产客户端，tick 40 上车、tick 60 开火，要求 seated、SHOT→DAMAGE health 93→RETIRE 及 `projectile_impacts=1 projectile_blocked=0`。普通组件 31/31、物理 92/92、既有 remote fire/spread/jump 3/3；Snowflake+ASan+UBSan 组件 31/31、真实回路 1/1。屏蔽 linked handle 的变异使组件和真实回路均 RED，恢复后 GREEN。CI Snowflake 选择由 58 增至 59。该切片只修复固定拓扑中的自遮挡，不交付通用枪口、载具武器、多乘员或动态 CryENGINE 对照。
 
 
 ## 补充（2026-12-16）：crouch/prone 散布输入接入
 
 共享 ActionMap 新增 `crouch`/`prone`，本地默认键 `c`/`z`，可按名字重绑定。`core_app_simulation_intent` 每帧计算 stance：prone 优先，其次 crouch，否则站立。`CoreAppCombatBinding.user_stance` 经 combat runtime 传给既有 `break_kernel_weapon_spread_full`；初次绑定和同 level 重绑都会更新。启用 SCAR 时同时补齐参考默认 rotation 0.35、crouch 0.85、prone 0.75、zeroG 1.0，空中、载具和零重力优先级仍由原公式决定。
 
-动作测试覆盖默认键与 named rebind；runtime 覆盖 crouch 0.85、prone 0.75、站立 1.0 及重绑更新。永久 `test_core_app_network_remote_input_fire_crouch` 让服务端从 tick 100 按住 c，tick 120 开火，独立脚本按 0.85 校验 seeded spread，health 93、impact 1/blocked 0。普通动作 4/4、input bindings 13/13、combat 32/32、既有 fire/spread/jump/vehicle 4/4；Snowflake+ASan+UBSan 同样通过。恒站立变异使组件和真实回路都 RED，恢复后 GREEN。CI Snowflake 选择由 59 增至 60。
+动作测试覆盖默认键与 named rebind；runtime 覆盖 crouch 0.85、prone 0.75、站立 1.0 及重绑更新。永久 `test_core_app_network_remote_input_fire_crouch` 让服务端从 tick 1 按住 c，tick 60 开火，独立脚本按 0.85 校验 seeded spread，health 93、impact 1/blocked 0。普通动作 4/4、input bindings 13/13、combat 32/32、既有 fire/spread/jump/vehicle 4/4；Snowflake+ASan+UBSan 同样通过。恒站立变异使组件和真实回路都 RED，恢复后 GREEN。CI Snowflake 选择由 59 增至 60。
 
 这是姿态输入到散布，不是完整姿态状态机、胶囊、动画或移动速度改造。独立角速度和零重力仍无 core_app 输入，动态 Cry 与原生 Windows/macOS 未运行。
 
@@ -466,3 +466,12 @@ Cry 服务端 `SvRequestShoot`/`NetShoot` 不校验声称命中点距离，`WEAP
 TDD：缺少三个字段时先编译 RED；仅声明字段并补齐旧初始化后，新重置用例实际得到 2.18、期望 1.5，非有限最大值也错误地被接受。实现后 `test_break_kernel_weapons` **26/26**、Session **57/57**、core_app combat **32/32**、projectile **33/33**、kernel combat **11/11**。覆盖 `(0,0)`、单轴负值、反向 min/max、两种正最大值、旧配置与两种非有限最大值；临时去掉末尾重置后新用例 RED，恢复后 GREEN。独立复审后补验 flag-false 搭配 NaN/Inf 仍定义成功且保持 2.3，以及非法更新时间保留非最小 spread 和 fired；两项错误实现的临时变异均 RED，恢复后普通与 sanitizer 仍为 26/26。Snowflake+ASan+UBSan/LSan 下 kernel **26/26**、Session **57/57**、core_app combat **32/32**，无诊断；既有 kernel 与 spread/jump/crouch/vehicle 真实回路 CTest **5/5**。
 
 这只是非正 recoil 最大值控制的散布重置，不交付 recoil attack/decay 状态、视角偏移、方向 hints/randomness、双持、AI 例外或按需 fire-mode 更新。Cry 的角速度项读取 `pe_status_dynamics.w`；Break 的 `CharacterController` 没有物理朝向/角速度，World 19/20 是客户端视角 yaw/pitch，不能用其差分或鼠标增量冒充角色角速度。因此 core_app 独立角速度输入仍未交付，动态 Cry、跨机和原生 Windows/macOS 也未运行。
+
+
+## 补充（2026-12-17）：生产远端按视角开火
+
+`CoreAppRemoteInput.build_request` 不再把快照 Chaser 自动设为目标。BRCF 方向改为本地 `view_yaw/view_pitch`：Y-up、yaw 0 朝 +Z，`x=sin(yaw)*cos(pitch)`、`y=sin(pitch)`、`z=cos(yaw)*cos(pitch)`；`max_distance` 改为参考 `WEAPON_HIT_RANGE` 的 2000。快照仍校验固定 User/Chaser 身份、呈现代际和有限位置，但不再决定瞄准；位置重合不拒绝独立视角。服务端起点、散布、弹药、命中和伤害仍由服务端裁决，协议布局未改。
+
+`test_core_app_remote_input` 新增视角用例，合计 **26/26**：初始空 snapshot 后输入 `(1,1)`，得到 yaw/pitch 均为 `-0.14985`，方向逐分量匹配公式，范围 2000。默认范围旧断言也由 5 改为 2000。真实生产共享场景在 tick 55 输入 72°、tick 60 开火；jump 加 -19°，载具加 -7°。服务端前 30 tick 前进，之后释放旧方向再交替移动，保持速度和墙后瞄准线；crouch 从 tick 1、jump 从 tick 60。
+
+普通和 Snowflake+ASan+UBSan 的全部 remote-input/peer CTest 均 **13/13**。真实 spread 检查读取 `network_projectile_launch tick` 计算速度和空中状态，同时检查眼位，避免往返位置重复。临时恢复 `normalize(chaser-user_eye)` 时组件和真实方向校验均 RED，恢复后 GREEN。`test_core_app_remote_peer` 的旧 5 m 夹具断言同步为 2000。没有自动瞄准回退、通用目标系统、动态 Cry 或跨机/原生 Windows/macOS 验收。

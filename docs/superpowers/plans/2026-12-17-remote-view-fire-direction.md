@@ -12,7 +12,7 @@
 
 - Follow `docs/superpowers/specs/2026-12-17-remote-view-fire-direction-design.md`.
 - No automatic-target fallback, new aim-assist feature, protocol change, Snowflake source change or client-side damage authority.
-- Yaw zero points +Z, positive yaw turns +X, positive pitch looks up. `rotate_yaw = -mouse_dx`; tick-1 X `-5.2412289849679565` produces +45 degrees.
+- Yaw zero points +Z, positive yaw turns +X, positive pitch looks up. `rotate_yaw = -mouse_dx`; post-baseline tick-55 X `-8.3859663759487297` produces +72 degrees; events before the first snapshot are not applied. Jump uses pitch -19 and vehicle pitch -7. Scenario events must remain ordered and explicitly release the old movement direction.
 - Keep unique snapshot User/Chaser identity and finite-position gates. The Chaser is not an automatic direction source.
 - Work on the authorized `master` checkout; TDD, documentation and independent review are required before pushing.
 
@@ -22,6 +22,10 @@
 
 **Files:**
 - Modify: `engine/apps/core_app/core_app_remote_input.c:289-327`
+- Modify: `engine/apps/core_app/core_app_net_transport.c`
+- Create: `engine/tests/data/core_app_remote_fire_view_server.scenario`
+- Create: `engine/tests/data/core_app_remote_fire_jump.scenario`
+- Create: `engine/tests/data/core_app_remote_fire_vehicle.scenario`
 - Test: `engine/tests/test_core_app_remote_input.c`
 - Modify: `engine/tests/data/core_app_remote_fire_production.scenario`
 - Modify: `engine/tests/data/core_app_remote_fire_jump_server.scenario`
@@ -43,14 +47,18 @@ TEST(view_rotation_drives_fire_direction) {
     ASSERT_STR_EQ(test_tmp(path, sizeof(path), "remote_view_fire_direction.scenario"), path);
     ASSERT_TRUE(write_text(path,
                            "core-app-scenario 1\nseed 1\nfixed-dt-ns 16666667\n"
-                           "1 mouse-move 1 1\n2 key mouse-left 1\n2 key mouse-left 0\n3 quit\n"));
+                           "2 mouse-move 1 1\n3 key mouse-left 1\n3 key mouse-left 0\n4 quit\n"));
     CoreAppRemoteInput *input = core_app_remote_input_create(path, NULL);
     ASSERT_NOT_NULL(input);
-    CoreAppSnapshot snapshot = snapshot_two_actors(1u, 2u);
+    CoreAppSnapshot snapshot = snapshot_two_actors(1u, 1u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    snapshot = snapshot_two_actors(1u, 2u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    snapshot = snapshot_two_actors(1u, 3u);
     ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
     BreakCombatFireRequest request;
     bool ready = false;
-    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 2u, &request, &ready),
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 3u, &request, &ready),
               BREAK_RUNTIME_OK);
     ASSERT_TRUE(ready);
     const double yaw = -0.00333 * 45.0;
@@ -68,23 +76,9 @@ Change the existing default-view `request.max_distance` expectation from `5.0f` 
 
 - [ ] **Step 2: Add the production RED fixture and checker**
 
-In `core_app_remote_fire_production.scenario`, insert this before the other events and move the fire press/release from tick 120 to tick 30:
+Use tick-55 `mouse-move -8.3859663759487297 0` and tick-60 fire in the shared scenario, keeping `400 quit`. The view server holds forward through tick 30 and alternates forward/back with explicit releases through tick 120, retaining speed while keeping User and Chaser beyond the wall. Use yaw 72 and pitch -19 in the jump client and yaw 72/pitch -7 in the vehicle client. Update canonical peers from fixture-specific 5 m to reference 2000 m.
 
-```text
-1 mouse-move -5.2412289849679565 0
-30 key mouse-left 1
-30 key mouse-left 0
-```
-
-Keep `400 quit`. In `test_core_app_remote_fire_spread.py`, after parsing `origin`, `direction`, and `max_distance`, require:
-
-```python
-expected_direction = [math.sqrt(0.5), 0.0, math.sqrt(0.5)]
-if any(abs(direction[i] - expected_direction[i]) > 1e-5 for i in range(3)):
-    fail("BRCF direction %r is not the integrated +45-degree view" % direction)
-if max_distance != 2000.0:
-    fail("BRCF max_distance %g is not WEAPON_HIT_RANGE 2000" % max_distance)
-```
+In `test_core_app_remote_fire_spread.py`, require the 72-degree yaw, jump pitch -19, and range 2000 within `1e-5`. Add `network_projectile_launch tick=N count=M` to the server trace and use that authoritative tick for velocity and airborne assertions, while still checking the server eye position.
 
 Run `ctest --test-dir build-predict -R '^test_core_app_network_remote_input_fire_spread$' --output-on-failure` before changing `build_request`. The old auto-aim direction must fail the new checker even if the projectile hits.
 
@@ -104,9 +98,9 @@ In `build_request`, retain the unique snapshot identity/position checks and orig
     out->max_distance = 2000.0f;
 ```
 
-Keep encoding validation and all other request fields. Do not use the target to compute direction. `target` may remain solely as the existing finite snapshot validation.
+Keep encoding validation and all other request fields. Do not use the target to compute direction. `target` remains solely as finite snapshot validation; coincident actors do not invalidate a nonzero view.
 
-Move jump space to tick 3 and crouch to tick 1, retaining forward input. Change the production vehicle seat-at-fire assertion from tick 120 to tick 60. Do not alter its tick-40 seat entry.
+Move jump space to tick 60 and crouch to tick 1. Keep the vehicle seat-at-fire assertion at tick 60 after the tick-40 entry. Separate jump and vehicle client files prevent their downward pitch from affecting ground scenarios.
 
 - [ ] **Step 4: Run GREEN and mutation checks**
 
@@ -144,7 +138,7 @@ ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 ./b
 ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 ctest --test-dir build-aoi-asan -R '^test_core_app_(remote_input|network_remote_input_fire)' --output-on-failure
 ```
 
-Require direct **26/26**, all selected real production/peer tests pass and no sanitizer/leak diagnostics. Record the scenario ticks and the exact 45-degree/range checks; do not claim a general target-selection system.
+Require direct **26/26**, all selected real production/peer tests pass and no sanitizer/leak diagnostics. Record the scenario ticks, 72-degree yaw, jump pitch -19 and range checks; do not claim a general target-selection system.
 
 - [ ] **Step 2: Synchronize documentation**
 
