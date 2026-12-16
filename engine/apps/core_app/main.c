@@ -49,6 +49,8 @@ static void print_help(void) {
          "  --input-bindings PATH (action bindings asset)\n"
          "  --movie PATH (play a Track View sequence from the first level tick)\n"
          "  --environment-shake X,Y,Z (CShake source, Radius 30 and Shake 0.05)\n"
+         "  --environment-shake-radius R (override Radius)\n"
+         "  --environment-shake-amount A (override Shake)\n"
          "  --trace-timestamps\n"
          "  --level-users-replay PATH (offline only)\n"
          "  --screenshot PATH\n"
@@ -245,6 +247,7 @@ static bool parse_seed(const char *value, u64 *out) {
     *out = (u64)parsed;
     return true;
 }
+#endif
 
 static bool parse_finite_f32(const char *value, f32 *out) {
     char *end = NULL;
@@ -256,7 +259,6 @@ static bool parse_finite_f32(const char *value, f32 *out) {
     *out = parsed;
     return true;
 }
-#endif
 
 /* Rewrites the finished text trace as a break.trace Chrome JSON document. */
 static bool write_trace_json(const char *trace_path, const char *json_path) {
@@ -426,7 +428,8 @@ static const char *const kValueOptions[] = {
     "--voice-aligner-crossfade", "--voice-bypass", "--voice", "--assets", "--scenario",
     "--checkpoint", "--crash-context", "--level-users-replay", "--level-users-record",
     "--trace", "--trace-json", "--vfs-access-log", "--input-bindings", "--movie",
-    "--environment-shake", "--screenshot", "--frames",
+    "--environment-shake", "--environment-shake-radius", "--environment-shake-amount",
+    "--screenshot", "--frames",
     "--log-level", "--log-file",
 #if CORE_APP_NET_TRANSPORT
     "--bind", "--connect", "--client-ca", "--client-cert", "--client-key",
@@ -466,6 +469,8 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
         .asset_root = "assets/core_app",
         .render_mode = CORE_APP_RENDER_AUTO,
         .audio_mode = CORE_APP_AUDIO_DEVICE,
+        .environment_shake_radius = 30.0f,
+        .environment_shake_amount = 0.05f,
     };
     int exit_code = 2;
     const char *trace_json_path = NULL;
@@ -620,8 +625,20 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
             }
             config.environment_shake = true;
             config.environment_shake_position = position;
-            config.environment_shake_radius = 30.0f;
-            config.environment_shake_amount = 0.05f;
+        } else if ((matched = take_value(argc, argv, &i, "--environment-shake-radius", &value)) != 0) {
+            f32 radius;
+            if (matched < 0 || !parse_finite_f32(value, &radius)) {
+                return cli_error("--environment-shake-radius requires a finite value");
+            }
+            config.environment_shake = true;
+            config.environment_shake_radius = radius;
+        } else if ((matched = take_value(argc, argv, &i, "--environment-shake-amount", &value)) != 0) {
+            f32 amount;
+            if (matched < 0 || !parse_finite_f32(value, &amount)) {
+                return cli_error("--environment-shake-amount requires a finite value");
+            }
+            config.environment_shake = true;
+            config.environment_shake_amount = amount;
         } else if ((matched = take_value(argc, argv, &i, "--screenshot", &value)) != 0) {
             if (matched < 0) return cli_error("--screenshot requires a nonempty path");
             config.screenshot_path = value;
