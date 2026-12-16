@@ -3188,3 +3188,12 @@ Chaser 位置同时是 object 1 皮肤资源的内容，冻结后不再触发 re
 `core_app_net_transport` 在战斗 bind/unbind 时保存当前代际和累计弹丸发射数；`net_tick` 仅在同代际计数增加时追加诊断。回归按生产换级销毁并重建 World/Kernel，验证解绑、第二代空帧不重放第一代发射，第二代真实首发恰好新增一次。第二条 BRCF 的测试网络序号按 session 合同递增，新增的序号注入函数仅供 `BREAK_NET_TESTING` 使用，不改生产协议或 Snowflake。普通与 ASan+UBSan 的 `test_core_app_net_transport` 均 **175/175**。
 
 生产载具回路现从服务端 `network_projectile_launch` 读取实际发射 tick，再核对同 tick 的 `event=vehicle ... occupied=1`；客户端 tick-60 输入与服务端发射不再混为同一时点。一次实测发射 tick 为 88。2 ms 轮询使认证和首快照先于 tick-55 输入；首快照前跳过输入、72° yaw、-7° pitch、health 93 与 impact 1 等断言均保留。普通与 Snowflake+ASan+UBSan 的 remote-input/peer 各 **13/13**。
+
+
+## 补充（2026-12-17）：正式远端 REVIVE 验收接线
+
+`test_core_app_remote_input_fire.cmake` 新增独立 `EXPECT_REVIVE` 分支：只在该模式向服务端附加 `--combat-auto-revive`，并调用 `test_core_app_remote_revive.py` 后提前返回；既有单发 fire/spread/jump/crouch/vehicle 断言未改。启动仍使用 `test_core_app_remote_launch.cmake`、生产服务端与正式 `core_app --connect`，没有引入新的测试传输或生产代码。
+
+`core_app_remote_revive.scenario` 在 tick 60、80 各产生 8、7 个独立点击，适配 Session 的 8 项队列。Python 检查器验证完整健康序列、15 SHOT、15 DAMAGE、唯一 DEATH/REVIVE、transaction 15→16、health 100/dead 0、Aspect flags 0、共享 BRCE/BRPJ mirror high-water 62、15 个弹丸退休及最终收敛。时间检查使用死亡前最后 World 快照与复活后首个 World 快照，要求至少 150 tick；不把之前快照的近似时间当作精确边界。
+
+禁用自动复活时检查器实际因 `combat_revive_events=0` 失败，恢复后普通相关测试 **15/15**。新增回路的 Snowflake+ASan+UBSan 运行通过，CI 选择由 60 改为 61。旧独立 revive 在该 sanitizer 构建的公共物理校正预检中失败，明确不纳入通过数。退出载具、朝向、出生点选择、自动武器、跨机和原生平台仍不在本切片范围内。

@@ -482,3 +482,14 @@ TDD：缺少三个字段时先编译 RED；仅声明字段并补齐旧初始化�
 换代诊断在 bind/unbind 时静默记录当前代际与累计 launch count，只有同代际内计数实际增加才追加 `network_projectile_launch`；不再把换代本身误报成新发射。`combat_projectile_launch_trace_is_incremental_across_levels` 使用与生产一致的新 World/Kernel 和真实网络消息序号，验证旧发射不在解绑或第二代重放，第二代首发恰好新增一次；普通与 ASan+UBSan 的 `test_core_app_net_transport` 均为 **175/175**。测试专用序号注入位于 `BREAK_NET_TESTING`，不改变 Snowflake 或生产协议。
 
 载具的 `occupied=1` 断言改为读取服务端实际 launch tick，而非把客户端 tick-60 输入误当服务端发射 tick；本轮一次实测为 tick 88。生产服务端轮询调整为 2 ms，使认证与首个可应用快照先于 tick-55 视角输入，首个快照前跳过输入的规则及全部命中、姿态断言保持不变。普通与 Snowflake+ASan+UBSan 的 remote-input/peer 仍各为 **13/13**。设计/计划中 `(1,1)` 的 pitch 符号同步更正为 `-0.14985`。
+
+
+## 补充（2026-12-17）：正式生产客户端的 REVIVE 验收
+
+新增 `test_core_app_network_remote_input_revive`，把已有生产服务端 `--combat-auto-revive` 与正式 `core_app --connect` 客户端接入同一 TLS/AUTH-v2 两进程回路，不再只用独立 `test_core_app_net_client` 或 canonical peer 证明复活。生产代码、Snowflake 和 wire 未改。客户端 tick 55 输入 72°，tick 60 与 80 分别产生 8 和 7 个独立开火边沿；每批不超过 Session 的 8 项有界队列，不表示支持自动武器节奏。
+
+结果为 15 次 SHOT、15 次 DAMAGE、唯一 DEATH 和同代 REVIVE。DAMAGE transaction 1..15 的健康依次为 93、86、79、72、65、58、51、44、37、30、23、16、9、2、-5；DEATH transaction 15，REVIVE transaction 16、health 100、weapon 0。最终 combat mirror high-water 62，包含共享 BRCE/BRPJ 事件空间，服务端则精确 `accepted=15 rejected=0 events_sent=32 projectile_events_sent=30`，两套计数不能混淆。15 个 BRCF 均获 ACK，15 个弹丸均 spawn/retire，最终 health 100、dead 0、Aspect flags 0 且收敛，未换代或二次死亡。
+
+检查器比较死亡前最后 World 快照和复活后首个 World 快照，要求至少相隔 150 tick；精确的 `>150` 边界仍由直接 combat 测试负责，不用墙钟代替。最初同批 15 发被有界队列拒绝 6 发，改为 8+7 后通过；共享事件高水位由实际 event id 核对为 62，不是 BRCE 条数 32。临时禁用自动复活得到 `combat_revive_events=0` 的预期 RED，恢复后普通 focused **15/15**。新增生产用例在 Snowflake+ASan+UBSan 下通过；旧独立 revive 在同一构建的公共物理校正预检中失败，尚未进入复活流程，不计为通过。CI Snowflake 选择由 60 增至 61，仅为配置。
+
+这里只关闭正式客户端 REVIVE 的端到端验收缺口。退出载具、朝向、重生点选择、自动武器、远端表现和动态 Cry 仍未交付，跨机与原生 Windows/macOS 未运行。

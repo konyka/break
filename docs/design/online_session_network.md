@@ -850,3 +850,14 @@ Cry 服务端 `SvRequestShoot`/`NetShoot` 不校验声称命中点距离，`WEAP
 `net_combat_trace_rebaseline` 在战斗绑定、解绑时同步当前代际和累计 launch count；`net_tick` 仅在相同代际且计数增加时记录发射，避免换代重放旧计数。新增换代用例按生产换级方式重建 World/Kernel，以真实 session 去重规则发送第二条 BRCF，验证解绑 tick、第二代空 tick 均无旧发射记录，第二代首发累计计数从 1 增至 2。两构建的 `test_core_app_net_transport` 均为 **175/175**；序号注入仅在 `BREAK_NET_TESTING` 编译，未改 Snowflake 源码或线上 wire。
 
 载具测试从 `network_projectile_launch tick=N count=1` 取 N 后检查同 tick `occupied=1`，不再固定检查 tick 60。一次普通回路实际 N=88；该值不是固定测试常量。服务端 `--net-poll-ms 2` 用于让认证先于 tick-55 鼠标输入，避免场景负载差异使输入在首快照前被既有游标规则跳过。普通和 Snowflake+ASan+UBSan 的 remote-input/peer 均再次为 **13/13**，原方向、命中和座位要求未降低。
+
+
+## 2026-12-17：生产服务端到正式客户端的 REVIVE
+
+`test_core_app_network_remote_input_revive` 复用正式 remote-input launcher，在真实生产服务端开启 `--combat-auto-revive`，由正式 `core_app --connect` 客户端完成 15 次输入驱动的 BRCF 开火、致死和复活观察。它独立于旧 `test_core_app_network_combat_revive` 的独立客户端证据，也不同于 canonical peer 人工注入 REVIVE。生产协议与 Snowflake 未改变。
+
+15 次点击按 tick 60 的 8 个与 tick 80 的 7 个分批，避免超过 Session 的 8 项请求队列。最终客户端 shots/damage/death/revive=`15/15/1/1`，最后 DEATH transaction 15、health -5，REVIVE transaction 16、health 100、level 1。BRCE 共 32 个事件，BRPJ spawn/retire 共 30 个事件，二者共享 event-id 空间，故最终 combat mirror high-water 为 62。Aspect 恢复 health 100/flags 0，BRCE/Aspect 收敛，15 个请求均 ACK，弹丸全部退休。
+
+时间证据使用死亡前最后快照与复活后首个快照，间隔必须至少 150 tick，不能用 REVIVE 前快照缩短该间隔。禁用 `--combat-auto-revive` 的定向变异实际得到 `combat_revive_events=0`，恢复后普通相关测试 **15/15**；新增生产用例的 ASan+UBSan/LSan 回路通过。旧独立 revive 的公共物理校正预检在该 sanitizer 构建下失败，明确保留为未通过的既有问题，不改写为复活失败或成功。
+
+该切片不交付复活请求、载具退出、朝向或出生点选择，也不把固定两 Actor Linux loopback 外推为跨机、原生平台或动态 Cry 验收。

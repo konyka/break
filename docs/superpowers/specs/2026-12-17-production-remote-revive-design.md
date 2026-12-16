@@ -26,13 +26,13 @@ Exit-vehicle, orientation, spawn selection and automatic weapon cadence are sepa
 ## Acceptance contract
 
 - Reuse `core_app_remote_fire_view_server.scenario`, the formal TLS/AUTH-v2 launcher and the production remote-input bindings. Enable World/Aspect replication, combat, projectiles and automatic revival; do not enable weapon spread.
-- The client turns to the established 72-degree view at tick 55. At tick 60 it produces fifteen separate press/release fire edges, not a synthetic protocol stream and not a claim of automatic-fire support. It remains connected through tick 400 so the timed REVIVE can arrive before the scenario quit.
+- The client turns to the established 72-degree view at tick 55. It produces eight separate press/release fire edges at tick 60 and seven at tick 80, respecting the combat session's bounded eight-request queue rather than relying on a fifteen-request burst. These are distinct clicks, not a synthetic protocol stream and not a claim of automatic-fire support. It remains connected through tick 400 so the timed REVIVE can arrive before the scenario quit.
 - Exactly fifteen authoritative shots produce fifteen damage events and one death. The fifteenth damage takes health to -5 and transaction 15; death has the same transaction. A subsequent REVIVE on level 1 has transaction 16 and health 100.
-- The final client state is alive: health 100, dead 0, Aspect health 100/flags 0, and ordered BRCE/Aspect convergence. The combat mirror has 15 SHOT, 15 DAMAGE, one DEATH and one REVIVE, hence combat event high-water 32. There is no second death or level change.
+- The final client state is alive: health 100, dead 0, Aspect health 100/flags 0, and ordered BRCE/Aspect convergence. The combat mirror has 15 SHOT, 15 DAMAGE, one DEATH and one REVIVE, and the shared BRCE/BRPJ event sequence ends at high-water 62. There is no second death or level change.
 - All fifteen distinct BRCF requests are acknowledged, with no pending request, timeout or protocol error. All fifteen projectiles spawn and retire, leaving none active. Server stats contain accepted 15, rejected 0, events_sent 32 and projectile_events_sent 30.
-- Death precedes REVIVE in the real client trace. A later snapshot demonstrates at least 150 level ticks between the death-region snapshot and the revival-region snapshot; the direct combat test remains responsible for the exact `>150` boundary. This acceptance test does not replace that unit boundary with wall-clock timing.
+- Death precedes REVIVE in the real client trace. The last World snapshot before DEATH and the first World snapshot after REVIVE must be at least 150 level ticks apart; using the earlier pre-REVIVE snapshot would underestimate the interval. The direct combat test remains responsible for the exact `>150` boundary. This acceptance test does not replace that unit boundary with wall-clock timing.
 
-The expected high-water is derived only from canonical BRCE: 15 SHOT + 15 DAMAGE + 1 DEATH + 1 REVIVE = 32. BRPJ spawn/retire traffic uses the same server event space but is not part of the client's combat mirror high-water.
+The server emits 32 canonical BRCE events: 15 SHOT + 15 DAMAGE + 1 DEATH + 1 REVIVE. BRPJ spawn/retire traffic shares the same server event-id sequence, so the client's combat mirror high-water after the final REVIVE is 15 SHOT + 15 DAMAGE + 1 DEATH + 1 REVIVE + 15 SPAWN + 15 RETIRE = 62. The server combat counter and client high-water are deliberately not conflated.
 
 ## Implementation shape
 
@@ -51,3 +51,8 @@ No production change is planned. If the real acceptance path exposes a defect, f
 ## Scope limits
 
 This slice does not add revival requests, spawn-point selection, orientation reset, vehicle exit, mounted-weapon handling, inventory respawn, automatic fire, remote presentation or dynamic Cry comparison. It uses the fixed two-Actor Linux loopback and does not establish cross-machine, native Windows/macOS or full-process TSan acceptance. Snowflake source and production wire formats remain unchanged. The overall CryENGINE parity goal remains active.
+
+
+## Implementation note
+
+The real fixture must respect the eight-request Session queue, so its fifteen clicks are split eight at tick 60 and seven at tick 80. The production REVIVE event has shared BRCE/BRPJ event id 62, while the server reports 32 BRCE events; these are different counters. Timing compares the last World snapshot before DEATH with the first after REVIVE. These corrections follow real trace evidence and do not alter the acceptance contract's combat requirements.

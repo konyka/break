@@ -13,8 +13,8 @@
 - Follow `docs/superpowers/specs/2026-12-17-production-remote-revive-design.md`.
 - Use the production server and formal `core_app --connect` client, not the independent combat test client or a canonical peer substitute.
 - Do not change Snowflake source, wire formats, revival rules or the single-shot fire assertions. No production change is planned; any exposed defect requires its own failing regression first.
-- Keep fifteen distinct tick-60 press/release edges and the tick-55 72-degree view. No automatic-fire claim and no post-revival aiming assumption.
-- Require 15 SHOT, 15 DAMAGE, one DEATH, one REVIVE, transaction 16, health 100, dead 0, Aspect flags 0 and combat mirror high-water 32.
+- Keep fifteen distinct press/release edges, eight at tick 60 and seven at tick 80, and the tick-55 72-degree view. This respects the bounded eight-request combat queue. No automatic-fire claim and no post-revival aiming assumption.
+- Require 15 SHOT, 15 DAMAGE, one DEATH, one REVIVE, transaction 16, health 100, dead 0, Aspect flags 0 and shared BRCE/BRPJ combat mirror high-water 62.
 - Work on the authorized `master` checkout. TDD, documentation and independent review are required before pushing; do not mark the overall parity goal complete.
 
 ---
@@ -35,7 +35,7 @@
 
 - [ ] **Step 1: Add the real input scenario**
 
-Create `core_app_remote_revive.scenario` with the exact input stream below. The repeated pairs are fifteen independent clicks, not held-fire support.
+Create `core_app_remote_revive.scenario` with the exact input stream below. The repeated pairs are fifteen independent clicks, eight at tick 60 and seven at tick 80, not held-fire support. Each batch fits the combat session's eight-request queue.
 
 ```text
 core-app-scenario 1
@@ -58,20 +58,20 @@ fixed-dt-ns 16666667
 60 key mouse-left 0
 60 key mouse-left 1
 60 key mouse-left 0
-60 key mouse-left 1
-60 key mouse-left 0
-60 key mouse-left 1
-60 key mouse-left 0
-60 key mouse-left 1
-60 key mouse-left 0
-60 key mouse-left 1
-60 key mouse-left 0
-60 key mouse-left 1
-60 key mouse-left 0
-60 key mouse-left 1
-60 key mouse-left 0
-60 key mouse-left 1
-60 key mouse-left 0
+80 key mouse-left 1
+80 key mouse-left 0
+80 key mouse-left 1
+80 key mouse-left 0
+80 key mouse-left 1
+80 key mouse-left 0
+80 key mouse-left 1
+80 key mouse-left 0
+80 key mouse-left 1
+80 key mouse-left 0
+80 key mouse-left 1
+80 key mouse-left 0
+80 key mouse-left 1
+80 key mouse-left 0
 400 quit
 ```
 
@@ -86,7 +86,7 @@ required = {
     "projectile_rebaselines": "0", "combat_shots": "15",
     "combat_damage_events": "15", "combat_death_events": "1",
     "combat_revive_events": "1", "combat_duplicates": "0",
-    "combat_event_highwater": "32", "combat_target": "4294967298",
+    "combat_event_highwater": "62", "combat_target": "4294967298",
     "combat_health_level": "1", "combat_health": "100", "combat_dead": "0",
     "combat_health_valid": "1", "aspect_health": "100", "aspect_flags": "0",
     "aspect_health_valid": "1", "combat_aspect_converged": "1",
@@ -105,7 +105,7 @@ kind=death ... level=1 transaction=15 source=4294967297 target=4294967298 weapon
 kind=revive ... level=1 transaction=16 source=4294967297 target=4294967298 weapon=0 health=100 dead=0 valid=1
 ```
 
-While scanning in order, retain the latest `network_client_world level=1 tick=N` before each combat event. Require the REVIVE-region snapshot tick minus the DEATH-region snapshot tick to be at least 150; do not substitute a wall-clock sleep or claim an exact boundary from this integration test.
+While scanning in order, retain the last `network_client_world level=1 tick=N` before DEATH and the first such snapshot after REVIVE. Require their tick difference to be at least 150; do not use the earlier pre-REVIVE snapshot, substitute a wall-clock sleep or claim an exact boundary from this integration test.
 
 Require this exact server stats payload, with no substitutions for fewer hits or a second death:
 
@@ -149,7 +149,7 @@ Register `test_core_app_network_remote_input_revive` beside the existing remote-
 - [ ] **Step 4: Run the real acceptance and diagnose any failure**
 
 ```bash
-cmake -S . -B build-predict
+cmake -S engine -B build-predict
 cmake --build build-predict -j16 --target core_app test_core_app_remote_driver
 ctest --test-dir build-predict -R '^test_core_app_network_remote_input_revive$' --output-on-failure
 ```
@@ -161,10 +161,10 @@ Record the actual result. If it fails, trace whether the fifteen hits, death, re
 Temporarily remove `--combat-auto-revive` only from the new `auto_revive_args` branch and rerun the same test. It must fail because REVIVE/final convergence is missing. Restore that flag, rerun and require PASS. Also run:
 
 ```bash
-ctest --test-dir build-predict -R '^(test_core_app_network_combat_revive|test_core_app_(remote_input|network_remote_input_fire))' --output-on-failure
+ctest --test-dir build-predict -R '^(test_core_app_network_combat_revive|test_core_app_(remote_input|network_remote_input_(fire|revive)))' --output-on-failure
 ```
 
-Expected: existing independent-server revive plus fifteen remote-input tests all pass; direct `test_core_app_remote_input` remains 26/26.
+Expected: fifteen selected tests pass — the independent-server revive, thirteen existing remote-input tests and the new production revive; direct `test_core_app_remote_input` remains 26/26.
 
 - [ ] **Step 6: Commit the acceptance slice**
 
@@ -196,7 +196,7 @@ git commit -m "test: verify production remote revive"
 cmake --build build-aoi-asan -j16 --target core_app test_core_app_remote_driver
 ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
   ctest --test-dir build-aoi-asan \
-  -R '^(test_core_app_network_combat_revive|test_core_app_(remote_input|network_remote_input_fire))' \
+  -R '^(test_core_app_network_combat_revive|test_core_app_(remote_input|network_remote_input_(fire|revive)))' \
   --output-on-failure
 ```
 
@@ -204,7 +204,7 @@ Require the same real two-process result and no sanitizer/leak diagnostics. Keep
 
 - [ ] **Step 2: Synchronize documentation**
 
-Document the production endpoints, fifteen distinct inputs, health sequence, DEATH transaction 15, REVIVE transaction 16, mirror high-water 32, health 100/flags 0, at least 150 snapshot ticks, the disabled-auto-revive RED and restored GREEN, and actual test counts. Update all five documents above. Preserve the missing exit-vehicle, orientation, spawn-selection, automatic-fire, dynamic-Cry and native-platform boundaries. Commit with `docs: record production remote revive`.
+Document the production endpoints, fifteen distinct inputs in batches of at most eight, health sequence, DEATH transaction 15, REVIVE transaction 16, shared BRCE/BRPJ mirror high-water 62, health 100/flags 0, at least 150 snapshot ticks, the disabled-auto-revive RED and restored GREEN, and actual test counts. Update all five documents above. Preserve the missing exit-vehicle, orientation, spawn-selection, automatic-fire, dynamic-Cry and native-platform boundaries. Commit with `docs: record production remote revive`.
 
 - [ ] **Step 3: Complete verification and independent review**
 
@@ -221,3 +221,13 @@ Expected: full **683 tests, 0 failures, 4 configuration skips**, then **3/3** co
 - [ ] **Step 4: Push and verify remote identity**
 
 Fetch `origin`, rebase only if necessary and rerun affected checks. Push `master`; require clean status, `0 0` left/right count and identical local/remote SHA. Do not create a PR, use a new worktree or force-push. Do not mark the overall CryENGINE parity goal complete.
+
+
+## Implementation evidence and corrections (2026-12-17)
+
+- The first fifteen-request burst hit the real eight-request Session queue: nine shots were accepted and six rejected. The fixture now uses eight clicks at tick 60 and seven at tick 80, with no protocol or assertion relaxation.
+- `combat_event_highwater` is 62 because the mirror consumes BRCE event ids from the shared BRCE/BRPJ event space. The server independently reports 32 BRCE events and 30 BRPJ events.
+- Timing uses the last World snapshot before DEATH and the first after REVIVE, requiring a span of at least 150 ticks. The pre-REVIVE snapshot is deliberately not used as the endpoint.
+- The restored production test passes ordinarily. Disabling automatic revival produces the expected `combat_revive_events=0` failure; restoring it yields 15/15 selected ordinary tests and a passing CI execution-semantics contract. The CI selection is now 61.
+- The new production REVIVE case passes under Snowflake+ASan+UBSan with leak detection. The older independent-client revive case fails twice in its common physics-correction precheck in that build, before entering revival; this is recorded as an unresolved existing sanitizer failure, not as a pass or as a new production-revive defect.
+- Full ordinary CTest, final contracts and independent review remain required before remote delivery.

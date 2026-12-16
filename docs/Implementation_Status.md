@@ -17354,3 +17354,12 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **focused 验证**：普通与 Snowflake+ASan+UBSan 的 `test_core_app_net_transport` 均 **175/175**，`test_core_app_remote_input` 均 **26/26**，remote-input/peer CTest 均 **13/13**，无 sanitizer/leak 报告。
 - **文档与边界**：修正设计/计划中 `(1,1)` 的 pitch 符号为负。此切片仍是固定两 Actor Linux loopback，长期 CryENGINE 一致性目标继续 active。
 - **全量与复审**：完整构建成功，CTest **682 项、0 失败、4 个配置跳过（203.50 秒）**，最终合同 **3/3**。agent-851 确认换代基线、真实载具发射 tick 和 pitch 文档三项均 ADDRESSED，未遗留 Critical/Important/Minor，Ready to merge: Yes。远程身份在提交后另行核验，不把本文预先写成已推送证据。
+
+
+## 正式生产客户端 REVIVE 验收（2026-12-17）
+
+- **缺口与实现**：此前自动复活真实回路使用独立 `test_core_app_net_client`，正式客户端只有 canonical/组件证据。新增 `test_core_app_network_remote_input_revive`，直接连接生产服务端 `--combat-auto-revive` 与正式 `core_app --connect`，没有修改生产逻辑、Snowflake 或 wire。提交 `e4e73591`。
+- **真实合同**：客户端以 tick 55 的 72° 视角，在 tick 60、80 分别输入 8、7 个独立点击，适配 Session 的 8 项队列。得到 15 SHOT、15 DAMAGE、唯一 DEATH（transaction 15、health -5）及同代 REVIVE（transaction 16、health 100）。BRCE 为 32 项，BRPJ spawn/retire 为 30 项，最终共享 mirror high-water 为 62；15 个请求全部 ACK，弹丸全部退休，Aspect health 100/flags 0 且收敛。
+- **TDD 与修正**：同批 15 发最初被有界队列拒绝 6 发，改为 8+7，未放宽拒绝规则。随后修正高水位的共享事件口径，并用死亡前最后快照与复活后首个快照验证至少 150 tick。禁用自动复活的变异得到 `combat_revive_events=0` 的预期 RED，恢复后普通相关测试 **15/15**，CI 执行语义通过，Snowflake 选择由 60 增至 61。
+- **Sanitizer 现状**：新增正式 REVIVE 回路在 Snowflake+ASan+UBSan 下通过，既有 remote-input 组通过。旧独立 `test_core_app_network_combat_revive` 在同一 sanitizer 构建的公共物理校正预检中连续两次失败（`physics_correction_applied tick=0 converged=0`），尚未进入复活流程；普通构建通过，本切片未改该路径，明确不把旧用例记为 sanitizer 通过。
+- **边界与后续**：只关闭正式客户端 REVIVE 验收缺口，不交付载具退出、朝向、重生点选择、自动武器、跨机或原生 Windows/macOS。全量 CTest、最终合同和独立复审按实际结果追加，长期 CryENGINE 一致性目标继续 active。

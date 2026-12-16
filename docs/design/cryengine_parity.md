@@ -899,3 +899,14 @@ TDD 先缺字段编译 RED，再于仅声明字段时得到重置值 2.18（期�
 发射诊断现在在 bind/unbind 重置代际基线，只在同代际 launch count 增加时输出，换代本身不再制造发射事件。新增真实换代回归以新 World/Kernel 复现生产关卡重建；第二条测试网络消息使用递增序号穿过 session 幂等去重，第二代才实际发射。普通与 Snowflake+ASan+UBSan 的传输测试均 **175/175**，测试序号 helper 只在 `BREAK_NET_TESTING` 下编译。
 
 载具测试从权威 launch 记录取得实际发射 tick（本轮一次为 88）并验证该 tick 仍在座位内，不再假定客户端 tick-60 输入即服务端发射。服务端 2 ms 轮询保证固定视角输入发生在初始快照之后，未改变输入跳过规则、命中条件或俯仰角。普通和 sanitizer 的 remote-input/peer 均 **13/13**，remote input 均 **26/26**。这些修正没有扩展为通用目标选择、动态 Cry 或跨平台实机证据。
+
+
+## 2026-12-17：正式生产客户端 REVIVE 回路
+
+新增 `CRY-NETWORK-PRODUCTION-REMOTE-REVIVE-001`，证据限定为 **source-derived + real core_app production-server/production-client Linux loopback**。`test_core_app_network_combat_revive` 继续使用独立测试客户端，canonical REVIVE 继续只证明对端协议与本机镜像；本项不把三者合并。
+
+真实服务端自动复活经 canonical BRCE 到达正式 `core_app --connect`：15 个独立输入边沿产生 15 次伤害、唯一 DEATH（transaction 15、health -5），随后同代 REVIVE（transaction 16、health 100）。客户端 mirror high-water 62，来自共享 BRCE/BRPJ event id，而服务端 `events_sent=32` 仅统计 BRCE；Aspect 最终 health 100/flags 0 且收敛。输入按 8+7 分批，尊重 8 项 Session 队列，不宣称自动开火。
+
+检查器要求死亡前最后快照与复活后首个快照至少相隔 150 tick，并逐一验证健康序列、事务、来源/目标、武器、事件顺序及 15 个 projectile 退休。禁用自动复活的变异实际 RED，恢复后普通相关测试 **15/15**；新生产回路的 ASan+UBSan/LSan 验收通过。旧独立 revive 在同一 sanitizer 构建的公共物理校正预检中持续失败，未进入其复活场景，作为单独未通过项保留。
+
+没有新增生产逻辑或协议，未实现载具退出、朝向、重生点选择、自动武器或动态 Cry 对照，也不声称跨机、原生 Windows/macOS 或完整 CryENGINE parity 已完成。
