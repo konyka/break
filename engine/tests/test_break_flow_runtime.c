@@ -1145,6 +1145,271 @@ TEST(camera_vector_activation_fans_out_and_posts_keep_their_payload_kind) {
     fixture_destroy(&f);
 }
 
+static MovieCameraFlowCamera camera_fixture_values(void) {
+    MovieCameraFlowCamera initial;
+    memset(&initial, 0, sizeof(initial));
+    initial.position = (MovieVec3){1.0f, 2.0f, 3.0f};
+    initial.direction = (MovieVec3){0.0f, 1.0f, 0.0f};
+    initial.ypr = (MovieVec3){0.1f, 0.2f, 0.8f};
+    return initial;
+}
+
+TEST(camera_regular_update_emits_current_values_each_tick) {
+    Fixture f;
+    ASSERT_TRUE(fixture_make(&f));
+    BreakFlowNodeDesc d = node(BREAK_FLOW_NODE_CAMERA_YPR);
+    d.entity = f.actor;
+    u32 source = add(&f, d);
+    u32 target = add(&f, d);
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_VALUE, source, 0u, target, 1u));
+    BreakFlowRuntime *runtime = break_flow_runtime_create(f.graph, f.kernel, NULL);
+    ASSERT_NOT_NULL(runtime);
+    MovieCameraFlowCamera initial = camera_fixture_values();
+    ASSERT_EQ(break_flow_runtime_set_camera_host(runtime, f.actor, &initial), BREAK_FLOW_OK);
+    MovieCameraFlowHost *host = break_flow_runtime_camera_host(runtime);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    ASSERT_EQ(host->apply_count, 1u);
+    ASSERT_FLOAT_EQ(host->camera.ypr.y, 0.1f, 1e-5f);
+    host->camera.ypr.x = 0.5f;
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    ASSERT_EQ(host->apply_count, 2u);
+    ASSERT_FLOAT_EQ(host->camera.ypr.y, 0.5f, 1e-5f);
+    break_flow_runtime_destroy(runtime);
+    fixture_destroy(&f);
+}
+
+TEST(camera_regular_update_uses_node_id_order_and_preserves_budget_prefix) {
+    Fixture f;
+    ASSERT_TRUE(fixture_make(&f));
+    BreakFlowNodeDesc d = node(BREAK_FLOW_NODE_CAMERA_YPR);
+    d.entity = f.actor;
+    u32 first = add(&f, d);
+    d = node(BREAK_FLOW_NODE_CAMERA);
+    d.entity = f.actor;
+    d.h = 1.0f;
+    u32 second = add(&f, d);
+    d = node(BREAK_FLOW_NODE_CAMERA_YPR);
+    d.entity = f.actor;
+    u32 target = add(&f, d);
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_VALUE, first, 0u, target, 1u));
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_VALUE, second, 2u, target, 2u));
+    BreakFlowRuntimeConfig config;
+    memset(&config, 0, sizeof(config));
+    config.node_budget = 4u;
+    BreakFlowRuntime *runtime = break_flow_runtime_create(f.graph, f.kernel, &config);
+    ASSERT_NOT_NULL(runtime);
+    MovieCameraFlowCamera initial = camera_fixture_values();
+    ASSERT_EQ(break_flow_runtime_set_camera_host(runtime, f.actor, &initial), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_TIMEOUT);
+    MovieCameraFlowHost *host = break_flow_runtime_camera_host(runtime);
+    ASSERT_EQ(host->apply_count, 1u);
+    ASSERT_FLOAT_EQ(host->camera.ypr.y, 0.1f, 1e-5f);
+    ASSERT_FLOAT_EQ(host->camera.ypr.z, 0.8f, 1e-6f);
+    break_flow_runtime_destroy(runtime);
+    fixture_destroy(&f);
+}
+
+TEST(camera_active_port_controls_regular_update_from_the_next_tick) {
+    Fixture f;
+    ASSERT_TRUE(fixture_make(&f));
+    u32 event = add(&f, node(BREAK_FLOW_NODE_EVENT));
+    BreakFlowNodeDesc d = node(BREAK_FLOW_NODE_CAMERA);
+    d.entity = f.actor;
+    d.h = 0.0f;
+    d.g = 0.8f;
+    u32 camera = add(&f, d);
+    d = node(BREAK_FLOW_NODE_CAMERA_YPR);
+    d.entity = f.actor;
+    u32 target = add(&f, d);
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_VALUE, event, BREAK_FLOW_EVENT_VALUE_OUT,
+                     camera, 3u));
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_VALUE, camera, 2u, target, 2u));
+    BreakFlowRuntime *runtime = break_flow_runtime_create(f.graph, f.kernel, NULL);
+    ASSERT_NOT_NULL(runtime);
+    MovieCameraFlowCamera initial = camera_fixture_values();
+    ASSERT_EQ(break_flow_runtime_set_camera_host(runtime, f.actor, &initial), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_post(runtime, 5u, f.actor, 1.0f), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    MovieCameraFlowHost *host = break_flow_runtime_camera_host(runtime);
+    ASSERT_EQ(host->apply_count, 1u);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    ASSERT_EQ(host->apply_count, 2u);
+    ASSERT_FLOAT_EQ(host->camera.ypr.z, 0.8f, 1e-5f);
+    break_flow_runtime_destroy(runtime);
+    fixture_destroy(&f);
+}
+
+TEST(camera_regular_update_emits_vectors_and_checks_the_source_entity) {
+    Fixture f;
+    ASSERT_TRUE(fixture_make(&f));
+    BreakFlowNodeDesc d = node(BREAK_FLOW_NODE_CAMERA);
+    d.entity = f.actor;
+    d.h = 1.0f;
+    u32 source = add(&f, d);
+    d.h = 0.0f;
+    u32 target = add(&f, d);
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_VECTOR, source, 0u, target, 0u));
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_VECTOR, source, 1u, target, 1u));
+    BreakFlowRuntime *runtime = break_flow_runtime_create(f.graph, f.kernel, NULL);
+    ASSERT_NOT_NULL(runtime);
+    MovieCameraFlowCamera initial = camera_fixture_values();
+    ASSERT_EQ(break_flow_runtime_set_camera_host(runtime, f.actor, &initial), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    MovieCameraFlowHost *host = break_flow_runtime_camera_host(runtime);
+    ASSERT_EQ(host->apply_count, 2u);
+    ASSERT_FLOAT_EQ(host->camera.position.x, 1.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(host->camera.direction.y, 1.0f, 1e-6f);
+    d.h = 1.0f;
+    d.entity.generation++;
+    ASSERT_EQ(break_flow_node_set(f.graph, source, &d), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_reset(runtime), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_set_camera_host(runtime, f.actor, &initial), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    ASSERT_EQ(host->apply_count, 0u);
+    break_flow_runtime_destroy(runtime);
+    fixture_destroy(&f);
+}
+
+TEST(camera_position_activation_preserves_an_enabled_regular_update) {
+    Fixture f;
+    ASSERT_TRUE(fixture_make(&f));
+    u32 event = add(&f, node(BREAK_FLOW_NODE_EVENT));
+    BreakFlowNodeDesc d = node(BREAK_FLOW_NODE_CAMERA);
+    d.entity = f.actor;
+    d.h = 1.0f;
+    d.g = 0.8f;
+    u32 camera = add(&f, d);
+    d = node(BREAK_FLOW_NODE_CAMERA_YPR);
+    d.entity = f.actor;
+    u32 target = add(&f, d);
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_VECTOR, event, BREAK_FLOW_EVENT_VECTOR_OUT,
+                     camera, 0u));
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_VALUE, camera, 2u, target, 2u));
+    BreakFlowRuntime *runtime = break_flow_runtime_create(f.graph, f.kernel, NULL);
+    ASSERT_NOT_NULL(runtime);
+    MovieCameraFlowCamera initial = camera_fixture_values();
+    ASSERT_EQ(break_flow_runtime_set_camera_host(runtime, f.actor, &initial), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_post_vector(runtime, 5u, f.actor,
+                                             (MovieVec3){4.0f, 5.0f, 6.0f}), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    MovieCameraFlowHost *host = break_flow_runtime_camera_host(runtime);
+    ASSERT_EQ(host->apply_count, 3u);
+    ASSERT_FLOAT_EQ(host->camera.ypr.z, 0.8f, 1e-5f);
+    break_flow_runtime_destroy(runtime);
+    fixture_destroy(&f);
+}
+
+TEST(camera_nodes_do_not_share_regular_update_state) {
+    Fixture f;
+    ASSERT_TRUE(fixture_make(&f));
+    u32 event = add(&f, node(BREAK_FLOW_NODE_EVENT));
+    BreakFlowNodeDesc d = node(BREAK_FLOW_NODE_CAMERA);
+    d.entity = f.actor;
+    d.h = 0.0f;
+    d.g = 0.8f;
+    u32 first = add(&f, d);
+    u32 second = add(&f, d);
+    d = node(BREAK_FLOW_NODE_CAMERA_YPR);
+    d.entity = f.actor;
+    u32 target = add(&f, d);
+    d = node(BREAK_FLOW_NODE_EVENT);
+    d.event_key = 6u;
+    u32 vector_event = add(&f, d);
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_VALUE, event, BREAK_FLOW_EVENT_VALUE_OUT,
+                     first, 3u));
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_VECTOR, vector_event, BREAK_FLOW_EVENT_VECTOR_OUT,
+                     second, 0u));
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_VALUE, second, 2u, target, 2u));
+    BreakFlowRuntime *runtime = break_flow_runtime_create(f.graph, f.kernel, NULL);
+    ASSERT_NOT_NULL(runtime);
+    MovieCameraFlowCamera initial = camera_fixture_values();
+    ASSERT_EQ(break_flow_runtime_set_camera_host(runtime, f.actor, &initial), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_post(runtime, 5u, f.actor, 1.0f), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_post_vector(runtime, 6u, f.actor,
+                                             (MovieVec3){4.0f, 5.0f, 6.0f}), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    MovieCameraFlowHost *host = break_flow_runtime_camera_host(runtime);
+    ASSERT_EQ(host->apply_count, 2u);
+    break_flow_runtime_destroy(runtime);
+    fixture_destroy(&f);
+}
+
+TEST(camera_reset_recomputes_regular_update_from_the_edited_active_value) {
+    Fixture f;
+    ASSERT_TRUE(fixture_make(&f));
+    BreakFlowNodeDesc d = node(BREAK_FLOW_NODE_CAMERA);
+    d.entity = f.actor;
+    d.h = 0.0f;
+    d.g = 0.8f;
+    u32 camera = add(&f, d);
+    d = node(BREAK_FLOW_NODE_CAMERA_YPR);
+    d.entity = f.actor;
+    u32 target = add(&f, d);
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_VALUE, camera, 2u, target, 2u));
+    BreakFlowRuntime *runtime = break_flow_runtime_create(f.graph, f.kernel, NULL);
+    ASSERT_NOT_NULL(runtime);
+    MovieCameraFlowCamera initial = camera_fixture_values();
+    ASSERT_EQ(break_flow_runtime_set_camera_host(runtime, f.actor, &initial), BREAK_FLOW_OK);
+    d = node(BREAK_FLOW_NODE_CAMERA);
+    d.entity = f.actor;
+    d.h = 1.0f;
+    d.g = 0.8f;
+    ASSERT_EQ(break_flow_node_set(f.graph, camera, &d), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_REJECTED);
+    ASSERT_EQ(break_flow_runtime_reset(runtime), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    MovieCameraFlowHost *host = break_flow_runtime_camera_host(runtime);
+    ASSERT_EQ(host->apply_count, 1u);
+    ASSERT_FLOAT_EQ(host->camera.ypr.z, 0.8f, 1e-5f);
+    break_flow_runtime_destroy(runtime);
+    fixture_destroy(&f);
+}
+
+TEST(non_local_camera_active_activation_does_not_change_regular_state) {
+    Fixture f;
+    ASSERT_TRUE(fixture_make(&f));
+    u32 local_event = add(&f, node(BREAK_FLOW_NODE_EVENT));
+    BreakFlowNodeDesc d = node(BREAK_FLOW_NODE_CAMERA);
+    d.entity = f.actor;
+    d.h = 0.0f;
+    d.g = 0.8f;
+    u32 local = add(&f, d);
+    d.entity.generation++;
+    u32 non_local = add(&f, d);
+    d = node(BREAK_FLOW_NODE_EVENT);
+    d.event_key = 6u;
+    u32 other_event = add(&f, d);
+    d = node(BREAK_FLOW_NODE_CAMERA_YPR);
+    d.entity = f.actor;
+    d.entity.generation++;
+    u32 target = add(&f, d);
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_VALUE, local_event, BREAK_FLOW_EVENT_VALUE_OUT,
+                     local, 3u));
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_VALUE, other_event, BREAK_FLOW_EVENT_VALUE_OUT,
+                     non_local, 3u));
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_VALUE, non_local, 2u, target, 2u));
+    BreakFlowRuntime *runtime = break_flow_runtime_create(f.graph, f.kernel, NULL);
+    ASSERT_NOT_NULL(runtime);
+    MovieCameraFlowCamera initial = camera_fixture_values();
+    ASSERT_EQ(break_flow_runtime_set_camera_host(runtime, f.actor, &initial), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_post(runtime, 5u, f.actor, 1.0f), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_post(runtime, 6u, f.actor, 1.0f), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    MovieCameraFlowHost *host = break_flow_runtime_camera_host(runtime);
+    ASSERT_EQ(host->apply_count, 1u);
+    Entity local_entity = f.actor;
+    local_entity.generation++;
+    ASSERT_EQ(break_flow_runtime_set_camera_host(runtime, local_entity, &initial), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    ASSERT_EQ(host->apply_count, 0u);
+    break_flow_runtime_destroy(runtime);
+    fixture_destroy(&f);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(event_math_and_sequence_drive_real_entity_actions);
     RUN_TEST(all_arithmetic_nodes_produce_hand_computed_results);
@@ -1174,4 +1439,12 @@ TEST_MAIN_BEGIN()
     RUN_TEST(camera_scalar_activation_preserves_the_nonzero_target_port);
     RUN_TEST(camera_scalar_activation_fans_out_to_every_matching_input);
     RUN_TEST(camera_vector_activation_fans_out_and_posts_keep_their_payload_kind);
+    RUN_TEST(camera_regular_update_emits_current_values_each_tick);
+    RUN_TEST(camera_regular_update_uses_node_id_order_and_preserves_budget_prefix);
+    RUN_TEST(camera_active_port_controls_regular_update_from_the_next_tick);
+    RUN_TEST(camera_regular_update_emits_vectors_and_checks_the_source_entity);
+    RUN_TEST(camera_position_activation_preserves_an_enabled_regular_update);
+    RUN_TEST(camera_nodes_do_not_share_regular_update_state);
+    RUN_TEST(camera_reset_recomputes_regular_update_from_the_edited_active_value);
+    RUN_TEST(non_local_camera_active_activation_does_not_change_regular_state);
 TEST_MAIN_END()
