@@ -868,3 +868,14 @@ TDD 先缺字段编译 RED，再于仅声明字段时得到重置值 2.18（期�
 仍不交付完整 recoil attack/decay、视角偏移、方向 hints/randomness、双持、`m_recoilMultiplier`、AI 例外和按需 fire-mode 更新。另经源码核实，Cry 的角速度项取 `pe_status_dynamics.w`（`Single.cpp:2486-2499`）；Break `CharacterController` 没有角色物理朝向/角速度，World 19/20 是客户端视角而非角色角速度，本轮没有用视角差分或鼠标增量冒充。core_app 独立角速度、零重力输入、动态 Cry、跨机及原生 Windows/macOS 仍未交付或未运行。
 
 独立 agent-849 首轮未发现 Critical/Important；其三个 Minor（兼容/原子性覆盖、SCAR 运行时路径表述、测试步长）已按上述补测和文档修正处理。最终复审确认三项均 ADDRESSED，新的 Critical/Important/Minor 均为 0，代码审查维度 Ready to merge: Yes。最终代码全量和交付 HEAD 合同另见 `Implementation_Status.md`，不以审查替代测试。
+
+
+## 2026-12-17：core_app 占用避障的 linked User 与底盘
+
+参考 `CPuppet::GetNavInteraction` 在 obstacle 的 `linkedVehicleEntity` 非空时返回 `NI_IGNORE`（`Puppet.cpp:2476-2494`）；`NavigateAroundObjectsBasicCheck` 特别允许未启用的车辆继续参与（`:2526-2549`），`NavigateAroundObjects` 对 `AIOBJECT_VEHICLE` 使用真实局部盒和世界变换（`:2614-2765`）。此前 core_app 只传 User 且 linked 标志恒 false，未使用已经移植的底盘矩形能力。
+
+实现 `9f77ad64`：User 的 `linked_vehicle` 改为真实 `level->vehicle.occupied`；新增真实底盘 `RigidBody` 到候选的转换和最多两项的组合入口。步行 User+底盘按此顺序传入原有 gather/step，seated 只传底盘。怠速底盘保留车辆候选；不新增 AI driver、RVO 或通用代理。四元数旋转的 X/Z/Y 世界轴映射 right/forward/up，局部 y 前向、z 向上，位置/速度/垂向范围均来自真实刚体。默认配置、导航范围、网络、Snowflake 和 checkpoint 未改。
+
+证据为 **source-derived + unit/component + 既有场景回归**：`test_core_app_runtime` **147/147**，步行组合 2 项、seated 仅底盘 1 项；真实 Vehicle 旋转 90° 后近边端点 `(0.8,±1.3)`，实际 step 选择 `atan2(1.3,0.8)` 的方向。NaN 半尺寸拒绝；强制纳入 seated User 和省略底盘的变异均 RED，恢复后 GREEN。普通及 ASan+UBSan/LSan runtime 均 147/147，runtime/occupancy/vehicle focused **3/3**。原 600 tick occupancy 用例保持旧边界，deterministic 场景的 2631 条非内存行为事件逐行相同，只有 start/stop RSS/virtual 内存统计不同。
+
+初次测试把近边误算为 `(1.7,±2.2)`，实际失败说明前向半长 1.8、横向半宽 0.9 加 0.4 半径后应是 `(0.8,±1.3)`；已按独立几何修正测试，未为通过而改生产实现。现有导航网格从 x=-1 起而初始底盘在 x=-4，未为测试扩大网格，因此这不是近距离车辆追逐的整关验收。其它 AI、独立身体朝向、通用代理、精确圆柱求交、动态 Cry 和原生 Windows/macOS 仍不在证据范围内。

@@ -132,7 +132,7 @@ TEST(occupancy_vehicle_candidate_uses_real_chassis_box) {
     BreakSteerOccupancyResult result;
     ASSERT_EQ(break_steer_occupancy_step(&state, &agent, &candidate.neighbor, 1u,
               1.0f / 60.0f, &result), BREAK_NAV_OK);
-    f32 edge = atan2f(2.2f, 1.7f);
+    f32 edge = atan2f(1.3f, 0.8f);
     ASSERT_TRUE(result.steering);
     ASSERT_EQ(state.bias, 1.0f);
     ASSERT_FLOAT_EQ(result.move_dir.e[0], cosf(edge), 1e-5f);

@@ -219,4 +219,15 @@ core_app 的 Chaser 在 Actor 生命 ≤ 0 后不再感知、寻路或转向，�
 
 验证：`test_core_app_runtime` 新用例 `occupancy_steering_keeps_the_chaser_off_the_user`（先因配置字段不存在编译失败）。同一 600 tick 场景下，默认运行 Chaser 走到距 User 0.1995 m；开启后最近距离 0.400009 m。第一版测试把下限写成 0.8（两半径之和）而失败，调试输出显示转向减速超过 1 s 后 `m_steeringAdjustTime` 把 Chaser 自身半径缩向 0，只剩 User 的 0.4，这是参考行为，测试改为 [0.39, 0.8)。真实 CLI `core_app --ai-occupancy-steering` 同场景复现 0.4。三项变异（不登记邻居、不接线、User 半径改 0.1）RED 后恢复。默认关闭时既有 trace 逐字节不变（全量回归覆盖）。
 
-边界：只有 User 一个邻居，没有其它 AI 或载具；`body_dir` 用移动方向代替（core_app 没有独立的身体朝向）；没有动态 Cry 差分。
+边界：该切片只有 User 一个邻居，没有其它 AI 或载具；`body_dir` 用移动方向代替（core_app 没有独立的身体朝向）；没有动态 Cry 差分。当前底盘已由 2026-12-17 的后续切片接入，其它 AI 仍未作为候选。
+
+
+## 补充（2026-12-17）：seated User 与真实底盘候选
+
+`core_app_occupancy_user_candidate` 将 `level->vehicle.occupied` 传给既有 `break_steer_nav_interaction`：步行 User 保持原圆形候选，seated User 按参考 linked-vehicle 规则被排除。`core_app_vehicle_occupancy_candidate` 从已解析的底盘 `RigidBody` 生成真实车辆候选：位置/速度来自刚体，旋转后的 `(1,0,0)`、`(0,0,1)`、`(0,1,0)` 分别成为 right/forward/up；参考局部 y 前向、z 向上，半尺寸 `(hx,hy,hz)` 映射为 `(-hx,-hz,-hy)` 到 `(hx,hz,hy)`。垂向范围取实际 Y 半尺寸，收集半径取半盒对角线，保留现有圆柱近似。怠速底盘仍是有效车辆候选，不虚构 AI 驾驶员或通用代理体系。
+
+`core_app_occupancy_candidates` 固定按步行 User（若纳入）、底盘的顺序组合最多两项；seated 时只有底盘。`app_chaser_occupancy_steer` 只通过该组合入口调用原有 gather/step，失效句柄返回 STALE，非法物理数据返回 FAILED。默认开关不变，导航网格没有扩大，Snowflake/协议/checkpoint 均未修改。
+
+证据为 source-derived + unit/component：runtime 由 145 增至 **147/147**，真实 `Vehicle` 旋转 90° 后检查坐标轴和局部盒体，再以真实 `break_steer_occupancy_step` 验证近边 `(0.8,±1.3)` 对应 `atan2(1.3,0.8)` 的绕行方向。步行为两项、seated 为一项，NaN 半尺寸拒绝。强制纳入 seated User、组合时省略底盘两项变异均 RED，恢复后 GREEN。普通与 ASan+UBSan/LSan 均 147/147，focused runtime/occupancy/vehicle CTest **3/3**。原 600 tick 场景保持旧边界，deterministic 场景的 2631 条非内存行为事件逐行一致；仅 start/stop RSS/virtual 统计不同。
+
+边界：没有为了测试把导航网格扩到初始 `x=-4` 的底盘处，因此这些结果不是近距离载具追逐的整关验收。其它 AI、通用实体代理、独立身体朝向、精确物理圆柱/OBB 求交、RVO 和动态 Cry 对照仍未交付。

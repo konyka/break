@@ -3163,3 +3163,12 @@ Chaser 位置同时是 object 1 皮肤资源的内容，冻结后不再触发 re
 `crouch`（默认 `c`）和 `prone`（默认 `z`）已加入 core_app 共享 ActionMap 与 `input_bindings_default_text()`，未列出新动作的既有绑定文件保持默认键。`CoreAppMoveIntent.stance` 按 prone > crouch > stand 计算；`app_network_publish` 收到本 tick `input_frame` 后把该 stance 写入 `CoreAppCombatBinding.user_stance`。初次/同 level combat bind 都更新该值，回调不再恒报站立。
 
 启用 `--combat-weapon-spread` 时，武器还补齐参考默认 rotation 0.35、crouch 0.85、prone 0.75、zeroG 1.0；速度、空中、载具和 zero-g 公式未改。`test_core_app_network_remote_input_fire_crouch` 在 tick 100 按住 c、tick 120 开火，独立 Python 校验 0.85 倍率。普通和 Snowflake+ASan+UBSan 的 combat 32/32、相关真实回路均通过，CI 选择 60。这里只接通信散布，不包含姿态物理、胶囊或动画。
+
+
+## 补充（2026-12-17）：占用避障的 linked User 与底盘
+
+`app_chaser_occupancy_steer` 不再手工只传 User，而是经 `core_app_occupancy_candidates` 取得最多两个真实候选。步行 User 为第一项，底盘为第二项；seated User 经 `break_steer_nav_interaction` 排除后仅保留底盘。转换函数 `core_app_occupancy_user_candidate`、`core_app_vehicle_occupancy_candidate` 分别处理角色 linked 状态和底盘 OBB；组合的失效/非法输入不会作为部分列表进入 gather。
+
+底盘转换使用实际 position、velocity、orientation 和 half extent，非零四元数归一化，零朝向按物理约定视为 identity。right/forward/up 分别来自旋转的 X/Z/Y 世界轴，局部盒按参考 y 前向、z 向上排列。这保留已有车辆矩形、速度外扩和避障算法，不新造 RVO 或通用 AI 代理。默认 `--ai-occupancy-steering` 仍关闭，未改 Snowflake、网络格式、导航网格或 checkpoint。
+
+`test_core_app_runtime` 新增两例，总计 **147/147**：seated 过滤与组合数量、真实 90° 旋转底盘的坐标映射和矩形绕行。旋转后近边端点 `(0.8,±1.3)`，真实 step 选择 `atan2(1.3,0.8)` 的边缘方向。强制包含 seated User 与省略底盘两项生产变异均 RED，恢复后 GREEN；ASan+UBSan/LSan 同数通过。focused runtime/occupancy/vehicle **3/3**，既有场景 2631 条非内存行为事件逐行一致。初始底盘在现有导航网格外，本证据不表述为完整近距离车辆追逐场景。

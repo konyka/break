@@ -17325,3 +17325,12 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **Sanitizer 与生产回归**：Snowflake+ASan+UBSan/LSan 下 kernel 26/26、Session 57/57、core_app combat 32/32，无诊断；既有 kernel 与 spread/spread_jump/crouch/vehicle 真实回路 CTest 5/5。参考 SCAR 的 recoil max 为 30/0，本轮 core_app 保持 `has_recoil_max == false` 的兼容路径，未声称正 max 运行时接线，不新增生产行为声明或 CTest 数量。
 - **未做**：完整后座力视角偏移/attack/decay、双持、AI 例外、按需 fire-mode 更新、角色物理角速度、零重力输入、动态 Cry、跨机与原生 Windows/macOS。
 - **首轮全量与复审**：完整 CTest 为 682 项、0 失败、4 项按配置跳过（204.10 秒）。独立 agent-849 无 Critical/Important，给出代码维度 Ready to merge: Yes；三个 Minor 为兼容/原子性覆盖、SCAR 运行时路径表述和测试步长。已补 flag-false 搭配 NaN/Inf 及非法更新保留非最小 spread/fired 的用例，并修正文档为参考 SCAR 30/0、core_app flag-false、实测步长 0.1 秒。禁用标志仍校验 NaN、非法更新破坏状态的变异均 RED，恢复后普通及 ASan+UBSan/LSan kernel 26/26。最终复审确认三个 Minor 均 ADDRESSED，新 Critical/Important/Minor 均为 0，Ready to merge: Yes。最终代码提交 `68632b89197fd29c8d9c987f6a9b60b1f04ca38a` 的完整构建成功，CTest 为 682 项、0 失败、4 项按配置跳过（200.32 秒）；该结果覆盖补测后的代码，最终证据文档提交不修改生产代码。
+
+
+## core_app 占用避障接入 linked User 与真实底盘（2026-12-17）
+
+- **边界核查**：散布按需更新依赖射击冷却、真实后座力及其它 fire-mode 定时器，没有用 `spread != min` 伪造停更条件。占用避障则已有真实缺口：生产只传 User 且 linked 恒 false，未传底盘。初始底盘 x=-4、导航网格从 x=-1 起，普通关卡无法稳定形成近距离追逐，不通过扩网格伪造整关验收。
+- **实现**：提交 `9f77ad64`。新增 User、Vehicle 和两项组合候选入口；步行 User+底盘依序传入原 gather/step，seated User 被排除、只保留底盘。真实刚体的朝向和半尺寸映射到参考局部前向/上方向；怠速车辆有效。失效句柄 STALE，非法数据 FAILED；默认开关、导航范围、协议和 checkpoint 不变。
+- **TDD**：新 API 缺失先编译 RED。实现后 runtime 147/147，步行 2 候选、seated 1 候选，真实 90° 旋转底盘驱动原 occupancy step 并选择 `atan2(1.3,0.8)` 的方向。初次期望把前向半长和横向半宽混淆为 `(1.7,±2.2)`，按真实几何改为 `(0.8,±1.3)`，未改生产逻辑。强制包含 seated User、组合省略底盘两项变异均 RED，恢复后 147/147。
+- **验证**：普通与 ASan+UBSan/LSan runtime 147/147，runtime/occupancy/vehicle focused 3/3。既有 600 tick 用例保持边界，deterministic 场景的 2631 条非内存行为事件逐行一致，start/stop 的 RSS/virtual 统计差异不作为行为差异。
+- **范围**：证明真实候选转换和生产组合接线，不是近距离车辆追逐整关验收。其它 AI、通用代理、独立身体朝向、精确圆柱/OBB 求交、RVO、动态 Cry 和原生 Windows/macOS 未交付或未运行。全量、合同和独立复审按实际结果追加。
