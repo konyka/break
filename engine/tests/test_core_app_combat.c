@@ -1237,6 +1237,13 @@ TEST(runtime_spread_state_reports_crouch_and_prone) {
     BreakCombatSpreadState state;
     BreakKernelSpreadInput input;
     memset(&input, 0, sizeof(input));
+    ASSERT_TRUE(core_app_combat_user_spread_state(fixture.runtime, &state));
+    ASSERT_EQ(state.stance, BREAK_KERNEL_STANCE_CROUCH);
+    input.stance = state.stance;
+    f32 initial_spread = -1.0f;
+    ASSERT_EQ(break_kernel_weapon_spread_full(fixture.kernel, fixture.user, &input, &initial_spread),
+              BREAK_KERNEL_OK);
+    ASSERT_FLOAT_EQ(initial_spread, 1.5f * 0.85f, 1e-6f);
     const struct { BreakKernelStance stance; f32 expected; } cases[] = {
         {BREAK_KERNEL_STANCE_PRONE, 1.5f * 0.75f},
         {BREAK_KERNEL_STANCE_STAND, 1.5f},
