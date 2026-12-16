@@ -29,6 +29,7 @@ typedef struct CoreAppCombatBinding {
     f32 user_in_air; /* seconds the User has been off the ground */
     bool user_in_vehicle; /* the User is seated in the vehicle */
     PhysicsBodyHandle vehicle_body; /* server-owned chassis used only while seated */
+    BreakKernelStance user_stance;
 } CoreAppCombatBinding;
 
 typedef enum CoreAppRenderMode {

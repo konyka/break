@@ -57,9 +57,12 @@ def fail(message):
 def main():
     args = sys.argv[1:]
     in_air = "--in-air" in args
-    args = [a for a in args if a != "--in-air"]
+    crouch = "--crouch" in args
+    if in_air and crouch:
+        fail("--crouch and --in-air are mutually exclusive")
+    args = [a for a in args if a != "--in-air" and a != "--crouch"]
     if len(args) != 2:
-        fail("usage: server.trace production.trace [--in-air]")
+        fail("usage: server.trace production.trace [--in-air|--crouch]")
     server = open(args[0], encoding="utf-8").read()
     production = open(args[1], encoding="utf-8").read()
 
@@ -100,7 +103,7 @@ def main():
         fail("SPAWN tick %d is not three ticks into the air: %r" % (tick, airborne))
     if not in_air and any(airborne):
         fail("SPAWN tick %d is in the air on a ground-only run" % tick)
-    multiplier = 1.5 if in_air else 1.0
+    multiplier = 1.5 if in_air else (0.85 if crouch else 1.0)
     spread = (1.5 + 1.5 * speed) * multiplier
     ax = math.radians(OFFSET_X * spread)
     az = math.radians(OFFSET_Z * spread)
@@ -112,9 +115,9 @@ def main():
     expected_inherited = [v * scale for v in velocity]
     inherited_error = length(sub(inherited, expected_inherited))
 
-    print("remote_fire_spread tick=%d in_air=%d speed=%.6g deviation=%.6g expected=%.6g"
+    print("remote_fire_spread tick=%d in_air=%d crouch=%d speed=%.6g deviation=%.6g expected=%.6g"
           " client_deviation=%.6g inherited_error=%.3g"
-          % (tick, int(in_air), speed, deviation, expected, client_deviation, inherited_error))
+          % (tick, int(in_air), int(crouch), speed, deviation, expected, client_deviation, inherited_error))
     if speed <= 1.0:
         fail("User speed %g is too small to exercise the speed term" % speed)
     if abs(deviation - expected) > 0.02:

@@ -280,6 +280,10 @@ BreakKernelError core_app_combat_scene_raycast(void *user, Entity shooter,
 #define CORE_APP_COMBAT_SPREAD_ATTACK 0.8f
 #define CORE_APP_COMBAT_SPREAD_SPEED_M 1.5f
 #define CORE_APP_COMBAT_SPREAD_JUMP_M 1.5f
+#define CORE_APP_COMBAT_SPREAD_ROTATION_M 0.35f
+#define CORE_APP_COMBAT_SPREAD_CROUCH_M 0.85f
+#define CORE_APP_COMBAT_SPREAD_PRONE_M 0.75f
+#define CORE_APP_COMBAT_SPREAD_ZERO_G_M 1.0f
 #define CORE_APP_COMBAT_RECOIL_DECAY 1.25f
 
 struct CoreAppCombatRuntime {
@@ -298,6 +302,7 @@ struct CoreAppCombatRuntime {
     Vec3 chaser_position;
     f32 user_in_air;
     bool user_in_vehicle;
+    BreakKernelStance user_stance;
     u64 current_tick;
     u64 chaser_death_tick;
     bool chaser_dead;
@@ -347,8 +352,8 @@ static BreakKernelError runtime_user_in_air(void *user, Entity shooter, f32 *out
     return BREAK_KERNEL_OK;
 }
 
-/* core_app has no stance, angular velocity or zero-g; only the vehicle seat
- * is known. */
+/* core_app has no independent angular velocity or zero-g; stance and the
+ * vehicle seat come from the current binding. */
 static BreakKernelError runtime_user_spread_state(void *user, Entity shooter,
                                                   BreakCombatSpreadState *out) {
     CoreAppCombatRuntime *runtime = (CoreAppCombatRuntime *)user;
@@ -357,7 +362,7 @@ static BreakKernelError runtime_user_spread_state(void *user, Entity shooter,
         return BREAK_KERNEL_INVALID;
     }
     memset(out, 0, sizeof(*out));
-    out->stance = BREAK_KERNEL_STANCE_STAND;
+    out->stance = runtime->user_stance;
     out->in_vehicle = runtime->user_in_vehicle;
     return BREAK_KERNEL_OK;
 }
@@ -529,6 +534,10 @@ static bool runtime_weapon_prepare(BreakKernel *kernel, Entity user, Entity chas
         weapon.spread_attack = CORE_APP_COMBAT_SPREAD_ATTACK;
         weapon.spread_speed_m = CORE_APP_COMBAT_SPREAD_SPEED_M;
         weapon.spread_jump_m = CORE_APP_COMBAT_SPREAD_JUMP_M;
+        weapon.spread_rotation_m = CORE_APP_COMBAT_SPREAD_ROTATION_M;
+        weapon.spread_crouch_m = CORE_APP_COMBAT_SPREAD_CROUCH_M;
+        weapon.spread_prone_m = CORE_APP_COMBAT_SPREAD_PRONE_M;
+        weapon.spread_zero_g_m = CORE_APP_COMBAT_SPREAD_ZERO_G_M;
         weapon.recoil_decay = CORE_APP_COMBAT_RECOIL_DECAY;
     }
     if (break_kernel_weapon_define(kernel, &weapon) != BREAK_KERNEL_OK) goto fail;
@@ -651,6 +660,7 @@ bool core_app_combat_bind(CoreAppCombatRuntime *runtime,
                 runtime->chaser_position = binding->chaser_position;
                 runtime->user_in_air = binding->user_in_air;
                 runtime->user_in_vehicle = binding->user_in_vehicle;
+                runtime->user_stance = binding->user_stance;
             }
             return same;
         }
@@ -668,6 +678,7 @@ bool core_app_combat_bind(CoreAppCombatRuntime *runtime,
     runtime->chaser_position = binding->chaser_position;
     runtime->user_in_air = binding->user_in_air;
     runtime->user_in_vehicle = binding->user_in_vehicle;
+    runtime->user_stance = binding->user_stance;
     runtime->level_generation = binding->level_generation;
     WeaponPreparation preparation;
     if (!runtime_weapon_prepare(binding->actors, binding->user, binding->chaser,
@@ -769,7 +780,7 @@ bool core_app_combat_tick(CoreAppCombatRuntime *runtime, u64 tick) {
                                     runtime->chaser, runtime->level_generation,
                                     runtime->user_position, runtime->chaser_position,
                                     runtime->user_in_air, runtime->user_in_vehicle,
-                                    runtime->scene->shooter_vehicle};
+                                    runtime->scene->shooter_vehicle, runtime->user_stance};
     Vec3 current_user_position = vec3(0, 0, 0);
     for (u32 i = 0u; i < 2u; ++i) {
         Vec3 position;

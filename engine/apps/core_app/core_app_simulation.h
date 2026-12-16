@@ -31,6 +31,7 @@ typedef struct CoreAppMoveIntent {
     f32 strafe;
     bool jump;
     bool interact;
+    BreakKernelStance stance;
 } CoreAppMoveIntent;
 
 typedef struct CoreAppAccumulator {

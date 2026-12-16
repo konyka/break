@@ -3521,7 +3521,8 @@ static void app_network_close_events(CoreApp *app) {
  * value the tick applies. The network feeds back only through
  * level_user_intents (app_tick_level_users), which is bounded, validated
  * again here and recorded so an offline replay reproduces the run. */
-static void app_network_publish(CoreApp *app, u32 tick, Vec3 user_position) {
+static void app_network_publish(CoreApp *app, u32 tick, Vec3 user_position,
+                                const CoreAppInputFrame *input_frame) {
     const CoreAppNetworkHooks *hooks = app_network(app);
     if (!hooks || !app->level) return;
     const CoreLevel *level = app->level;
@@ -3537,10 +3538,12 @@ static void app_network_publish(CoreApp *app, u32 tick, Vec3 user_position) {
     if (app->config.combat) {
         f32 user_in_air = 0.0f;
         (void)core_app_simulation_user_in_air(level->simulation, &user_in_air);
+        CoreAppMoveIntent intent;
+        (void)core_app_simulation_intent(level->simulation, input_frame, &intent);
         CoreAppCombatBinding binding = {level->actor_runtime, level->physics, level->user,
                                         level->chaser, level->generation,
                                         user_position, level->chaser_position, user_in_air,
-                                        level->vehicle.occupied, level->vehicle.chassis};
+                                        level->vehicle.occupied, level->vehicle.chassis, intent.stance};
         (void)hooks->combat_bind(hooks->user, &binding);
     }
     CoreAppSnapshotEntity entities[2];
@@ -4687,7 +4690,7 @@ BreakRuntimeError core_app_run(const CoreAppConfig *config, int *out_exit_code) 
                     result = core_app_audio_enqueue_at(&app->audio, CORE_APP_AUDIO_LISTENER,
                                                        app->level->generation, listener);
                 }
-                if (result == BREAK_RUNTIME_OK) app_network_publish(app, tick, listener);
+                if (result == BREAK_RUNTIME_OK) app_network_publish(app, tick, listener, &input_frame);
             }
             if (result == BREAK_RUNTIME_OK) {
                 result = app_audio_drain(app, CORE_APP_AUDIO_QUEUE_CAPACITY);

@@ -1217,6 +1217,44 @@ static void revive_run(bool auto_revive, i32 *health_at_150, i32 *health_at_151,
     runtime_fixture_destroy(&fixture);
 }
 
+TEST(runtime_spread_state_reports_crouch_and_prone) {
+    RuntimeFixture fixture;
+    if (!runtime_fixture_init(&fixture)) {
+        runtime_fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    core_app_combat_destroy(fixture.runtime);
+    fixture.transport.weapon_spread = true;
+    fixture.transport.spread_seed = 3u;
+    fixture.runtime = core_app_combat_create(&fixture.transport);
+    ASSERT_NOT_NULL(fixture.runtime);
+    CoreAppCombatBinding binding = {
+        .actors = fixture.kernel, .physics = fixture.physics, .user = fixture.user,
+        .chaser = fixture.chaser, .level_generation = COMBAT_LEVEL
+    };
+    ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &binding));
+    BreakCombatSpreadState state;
+    BreakKernelSpreadInput input;
+    memset(&input, 0, sizeof(input));
+    const struct { BreakKernelStance stance; f32 expected; } cases[] = {
+        {BREAK_KERNEL_STANCE_CROUCH, 1.5f * 0.85f},
+        {BREAK_KERNEL_STANCE_PRONE, 1.5f * 0.75f},
+        {BREAK_KERNEL_STANCE_STAND, 1.5f}
+    };
+    for (u32 i = 0u; i < 3u; ++i) {
+        binding.user_stance = cases[i].stance;
+        ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &binding));
+        ASSERT_TRUE(core_app_combat_user_spread_state(fixture.runtime, &state));
+        ASSERT_EQ(state.stance, cases[i].stance);
+        input.stance = state.stance;
+        f32 spread = -1.0f;
+        ASSERT_EQ(break_kernel_weapon_spread_full(fixture.kernel, fixture.user, &input, &spread),
+                  BREAK_KERNEL_OK);
+        ASSERT_FLOAT_EQ(spread, cases[i].expected, 1e-6f);
+    }
+    runtime_fixture_destroy(&fixture);
+}
+
 TEST(runtime_auto_revive_revives_the_chaser_after_two_and_a_half_seconds) {
     i32 before = 0;
     i32 after = 0;
@@ -1336,6 +1374,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(runtime_hitscan_spread_uses_measured_user_velocity);
     RUN_TEST(runtime_spread_uses_bound_user_in_air_time);
     RUN_TEST(runtime_spread_state_reports_bound_vehicle_seat);
+    RUN_TEST(runtime_spread_state_reports_crouch_and_prone);
     RUN_TEST(runtime_auto_revive_revives_the_chaser_after_two_and_a_half_seconds);
     RUN_TEST(runtime_projectile_delays_hit_and_preserves_pending_state);
     RUN_TEST(runtime_projectile_damage_drop_clamps_real_capsule_damage);

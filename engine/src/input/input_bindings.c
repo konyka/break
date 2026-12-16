@@ -27,7 +27,10 @@ static const char k_default_text[] =
     "load key 279 0 1\n"
     "# View\n"
     "rotate_yaw mouse_axis 0 0 -1\n"
-    "rotate_pitch mouse_axis 1 0 -1\n";
+    "rotate_pitch mouse_axis 1 0 -1\n"
+    "# Stance\n"
+    "crouch key c 0 1\n"
+    "prone key z 0 1\n";
 
 const char *input_bindings_default_text(void) {
     return k_default_text;
