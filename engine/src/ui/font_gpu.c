@@ -115,7 +115,7 @@ static bool font_gpu_pipeline(FontGpu *gpu, u32 index) {
     desc.alpha_blend = true;
     desc.font_vertex = true;
     desc.blend_src = font_gpu_factor((i32)(index / 8u + 1u), false);
-    desc.blend_dst = font_gpu_factor((i32)(index % 8u + 1u), true);
+    desc.blend_dst = font_gpu_factor((i32)((index % 8u + 1u) * 0x10), true);
     gpu->pipelines[index] = rhi_pipeline_create(gpu->device, &desc);
     return rhi_handle_valid(gpu->pipelines[index]);
 }

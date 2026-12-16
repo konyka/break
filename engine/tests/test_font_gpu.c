@@ -194,6 +194,84 @@ TEST(direct_font_quads_sample_the_cache_on_gpu) {
     ASSERT_TRUE(max_diff <= 2u);
 }
 
+static u32 blend_case_max_diff(FontGpu *renderer, i32 src, i32 dst) {
+    static u8 cpu[W * H * 4];
+    static u8 gpu[W * H * 4];
+    const u8 coverage = 128u;
+    for (u32 i = 0u; i < W * H; ++i) {
+        cpu[i * 4u + 0u] = 20u;
+        cpu[i * 4u + 1u] = 40u;
+        cpu[i * 4u + 2u] = 60u;
+        cpu[i * 4u + 3u] = 80u;
+    }
+    FontQuad quad;
+    memset(&quad, 0, sizeof(quad));
+    quad.x0 = 1.0f;
+    quad.y0 = 2.0f;
+    quad.x1 = 9.0f;
+    quad.y1 = 10.0f;
+    quad.u1 = 1.0f;
+    quad.v1 = 1.0f;
+    quad.r = 200u;
+    quad.g = 150u;
+    quad.b = 100u;
+    quad.a = 128u;
+    quad.blend_src = src;
+    quad.blend_dst = dst;
+    FontImage image = {cpu, W, H};
+    font_raster_quads(&image, &coverage, 1u, 1u, &quad, 1u);
+
+    RHIOffscreenFBODesc fd;
+    memset(&fd, 0, sizeof(fd));
+    fd.width = W;
+    fd.height = H;
+    fd.color_format = RHI_FORMAT_R8G8B8A8_UNORM;
+    fd.sample_count = 1u;
+    RHIOffscreenFBO fbo = rhi_offscreen_fbo_create_desc(g_dev, &fd);
+    if (!rhi_handle_valid(fbo.fb)) return UINT32_MAX;
+    RHICmdBuffer *cmd = rhi_frame_begin(g_dev);
+    if (!cmd) {
+        rhi_offscreen_fbo_destroy(g_dev, &fbo);
+        return UINT32_MAX;
+    }
+    rhi_offscreen_fbo_set_clear_color(g_dev, &fbo, 20.0f / 255.0f, 40.0f / 255.0f,
+                                      60.0f / 255.0f, 80.0f / 255.0f);
+    rhi_offscreen_fbo_bind(cmd, &fbo);
+    const bool ok = font_gpu_draw(renderer, cmd, &coverage, 1u, 1u, &quad, 1u, W, H);
+    rhi_offscreen_fbo_unbind(cmd, W, H);
+    rhi_frame_end(g_dev);
+    memset(gpu, 0, sizeof(gpu));
+    (void)rhi_texture_read_pixels(g_dev, fbo.color_tex, gpu, sizeof(gpu));
+    rhi_present(g_dev);
+    rhi_offscreen_fbo_destroy(g_dev, &fbo);
+    if (!ok) return UINT32_MAX;
+    u32 max_diff = 0u;
+    for (u32 y = 0u; y < H; ++y) {
+        for (u32 x = 0u; x < W; ++x) {
+            const u8 *a = &cpu[(y * W + x) * 4u];
+            const u8 *b = &gpu[((H - 1u - y) * W + x) * 4u];
+            for (u32 c = 0u; c < 4u; ++c) {
+                const u32 d = a[c] > b[c] ? a[c] - b[c] : b[c] - a[c];
+                if (d > max_diff) max_diff = d;
+            }
+        }
+    }
+    return max_diff;
+}
+
+TEST(font_gpu_supports_all_pass_blend_factors) {
+    FontGpu renderer;
+    ASSERT_TRUE(font_gpu_init(&renderer, g_dev));
+    for (i32 src = FONT_BLSRC_ZERO; src <= FONT_BLSRC_ONEMINUSDSTALPHA; ++src) {
+        for (i32 dst = FONT_BLDST_ZERO; dst <= FONT_BLDST_ONEMINUSDSTALPHA; dst += 0x10) {
+            const u32 diff = blend_case_max_diff(&renderer, src, dst);
+            if (diff > 2u) printf("  blend src=0x%x dst=0x%x diff=%u\n", src, dst, diff);
+            ASSERT_TRUE(diff <= 2u);
+        }
+    }
+    font_gpu_destroy(&renderer);
+}
+
 int main(void) {
     PlatformConfig pc;
     memset(&pc, 0, sizeof(pc));
@@ -213,6 +291,7 @@ int main(void) {
     printf("=== Running Tests ===\n");
     RUN_TEST(the_font_chain_draws_on_the_device);
     RUN_TEST(direct_font_quads_sample_the_cache_on_gpu);
+    RUN_TEST(font_gpu_supports_all_pass_blend_factors);
     rhi_device_destroy(g_dev);
     platform_destroy(g_platform);
     printf("\n=== Results: %d passed, %d failed, %d total ===\n", g_test_pass, g_test_fail,
