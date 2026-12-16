@@ -17197,3 +17197,9 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 ## 音频跨采样率状态纠正（2026-12-16）
 
 - `missing_capabilities.md` 不再把跨采样率一概写成未做：现有证据包括 16 kHz、24 kHz 立体声、88.2 kHz 低通与 sinc 重采样参考模型测试。仍未做的是人耳听测、真实麦克风/扬声器和声卡验证，二者不能互相替代。本提交只纠正文档，不改代码或测试。
+
+
+## 系统相机覆盖与震屏组合（2026-12-16）
+
+- 修正 Camera 流图覆盖抹掉视图震屏的问题：覆盖位置叠加世界空间 shake shift，覆盖旋转左乘当前 shake 四元数并安全归一化；宿主输入仍不反馈 shake。
+- 验证：`test_core_app_movie` 40/40，位置、前向和组合顺序精确核对；位移、旋转、逆序三项变异判红。普通及 ASan+UBSan focused 各 4/4。完整 CTest 679 项 0 失败、4 项按配置跳过。

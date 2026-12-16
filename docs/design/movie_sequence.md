@@ -641,3 +641,9 @@ core_app 真实场景：AreaEnter→Trigger→delay 5→Frequency(18)→delay 5�
 核心语义：未激活端口保留当前相机值，而不是把端口默认值当成新值；只有成功 SetViewCamera 才启用持久系统相机覆盖。序列实体更新先于视图更新，流图读取更新前系统相机，覆盖在视图更新后重新应用。无 `--movie` 时按需创建空序列视图，scenario 的 `reason=no_movie` 拒绝保持不变。
 
 真实 GPU：同一张 CameraYPR 图、同一 FOV，只有节点实体 generation 不同。Vulkan 本地/非本地截图有 33774 个通道字节不同，OpenGL 为 31357；非本地跟随正常，本地三角度激活改变画面取景。该结果只覆盖本场景，不扩展为全部 Camera 图或其他平台验收。
+
+## 60. 系统相机覆盖保留视图震屏（2026-12-16）
+
+`core_app_movie_camera` 在链接视图更新后应用系统相机覆盖时，不再直接丢弃 shake：位置为覆盖位置加已转换到世界空间的 `current_shake_shift`，旋转为 `normalize(覆盖方向 * current_shake_quat)`。`movie_camera_math` 新增与现有视图实现同式的四元数乘法和 `1e-8` 安全归一化。`core_app_movie_get_system_camera` 仍返回未加 shake 的宿主值，避免把震屏反馈成下一次流图输入；重复覆盖不会累积 shake。
+
+`test_core_app_movie` 40/40：非交换方向下同时有位移和角度 shake，位置逐项及最终前向均按组合结果核对。删除位移、删除旋转组合、交换四元数乘法顺序三项变异均判红并恢复。
