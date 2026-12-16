@@ -125,7 +125,7 @@ out->stance = values[CORE_APP_ACTION_PRONE].down ? BREAK_KERNEL_STANCE_PRONE
 
 - [ ] **Step 3: Carry stance through combat binding**
 
-Append `BreakKernelStance user_stance` after `vehicle_body` in `CoreAppCombatBinding` and to `CoreAppCombatRuntime`. In `app_publish_world`, evaluate `core_app_simulation_intent` and append `intent.stance` after `level->vehicle.chassis`. Append `runtime->user_stance` to the tick-local binding after `runtime->scene->shooter_vehicle`. Update the field during initial and same-level bind and return it from `runtime_user_spread_state` instead of the hard-coded stand.
+Append `BreakKernelStance user_stance` after `vehicle_body` in `CoreAppCombatBinding` and to `CoreAppCombatRuntime`. In `app_network_publish`, evaluate `core_app_simulation_intent` with the current input frame and append `intent.stance` after `level->vehicle.chassis`. Append `runtime->user_stance` to the tick-local binding after `runtime->scene->shooter_vehicle`. Update the field during initial and same-level bind and return it from `runtime_user_spread_state` instead of the hard-coded stand.
 
 - [ ] **Step 4: Verify and commit**
 

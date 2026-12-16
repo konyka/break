@@ -122,6 +122,15 @@ TEST(stance_defaults_and_named_rebind) {
     ASSERT_EQ(break_kernel_action_map_eval(map, &input, values, CORE_APP_ACTION_COUNT),
               BREAK_KERNEL_OK);
     ASSERT_TRUE(values[CORE_APP_ACTION_PRONE].down);
+    input_set_key(&input, 'x', false);
+    input_set_key(&input, 'z', true);
+    ASSERT_EQ(break_kernel_action_map_eval(map, &input, values, CORE_APP_ACTION_COUNT),
+              BREAK_KERNEL_OK);
+    ASSERT_FALSE(values[CORE_APP_ACTION_PRONE].down);
+    input_set_key(&input, 'z', false);
+    ASSERT_EQ(break_kernel_action_map_eval(map, &input, values, CORE_APP_ACTION_COUNT),
+              BREAK_KERNEL_OK);
+    ASSERT_TRUE(values[CORE_APP_ACTION_CROUCH].down);
     break_kernel_action_map_destroy(map);
 }
 

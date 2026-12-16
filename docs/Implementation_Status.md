@@ -17312,4 +17312,5 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **缺口与实现**：`runtime_user_spread_state` 原先恒报站立，SCAR 初始化也缺 crouch/prone 参数。现在 ActionMap 新增 `crouch`/`prone`（默认 `c`/`z`），prone 优先于 crouch；stance 经 `CoreAppCombatBinding.user_stance` 传给 Session。SCAR 补齐 rotation 0.35、crouch 0.85、prone 0.75、zeroG 1.0，既有优先级不变。
 - **TDD**：新动作枚举与 `user_stance` 先编译 RED；永久 crouch 回路先得到偏差 1.14715、期望 0.975085。组件初版还暴露测试夹具未启用 SCAR 及生产缺少姿态参数的问题，修正后普通和 Snowflake+ASan+UBSan 的 combat 都 32/32，动作 4/4、input bindings 13/13。
 - **真实回路**：`test_core_app_network_remote_input_fire_crouch` 在 tick 100 按住 c、tick 120 开火，独立脚本按 0.85 校验，health 93、impact 1/blocked 0，普通及 ASan+UBSan 均 1/1。既有 fire/spread/jump/vehicle 4/4、runtime 144/144、remote input 25/25 均通过。恒站立变异使组件与真实回路均 RED，恢复后 GREEN。
-- **CI 与边界**：Snowflake 选择和语义合同由 59 增至 60，仅配置，未声称 macOS 执行。这里只交付姿态输入到散布，不交付姿态状态机、胶囊、动画、移动速度、独立角速度、零重力输入、动态 Cry 或原生 Windows/macOS。完整回归和独立复审结果另行记录。
+- **CI 与边界**：Snowflake 选择和语义合同由 59 增至 60，仅配置，未声称 macOS 执行。这里只交付姿态输入到散布，不交付姿态状态机、胶囊、动画、移动速度、独立角速度、零重力输入、动态 Cry 或原生 Windows/macOS。
+- **复审补强**：独立评审无 Critical/Important。补 prone>crouch 的直接 intent 用例，runtime 增至 145/145；初始绑定先给 crouch 再依次 prone→stand→crouch，覆盖初次赋值；重绑定额外验证旧 `z` 不再触发 prone、默认 `c` 仍触发 crouch。计划中的函数名同步为 `app_network_publish`。完整回归和最终合同结果另行记录。

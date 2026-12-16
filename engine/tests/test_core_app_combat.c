@@ -1230,16 +1230,17 @@ TEST(runtime_spread_state_reports_crouch_and_prone) {
     ASSERT_NOT_NULL(fixture.runtime);
     CoreAppCombatBinding binding = {
         .actors = fixture.kernel, .physics = fixture.physics, .user = fixture.user,
-        .chaser = fixture.chaser, .level_generation = COMBAT_LEVEL
+        .chaser = fixture.chaser, .level_generation = COMBAT_LEVEL,
+        .user_stance = BREAK_KERNEL_STANCE_CROUCH
     };
     ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &binding));
     BreakCombatSpreadState state;
     BreakKernelSpreadInput input;
     memset(&input, 0, sizeof(input));
     const struct { BreakKernelStance stance; f32 expected; } cases[] = {
-        {BREAK_KERNEL_STANCE_CROUCH, 1.5f * 0.85f},
         {BREAK_KERNEL_STANCE_PRONE, 1.5f * 0.75f},
-        {BREAK_KERNEL_STANCE_STAND, 1.5f}
+        {BREAK_KERNEL_STANCE_STAND, 1.5f},
+        {BREAK_KERNEL_STANCE_CROUCH, 1.5f * 0.85f}
     };
     for (u32 i = 0u; i < 3u; ++i) {
         binding.user_stance = cases[i].stance;
