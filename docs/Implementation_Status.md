@@ -17236,3 +17236,10 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **功能**：新增第 13 项正式资产 run.banm；两 clip 解码、按名选择、时长、seek 和双层 blend 已接入，movie 激活不会在 fade 后重置为 walk。初始 run 与 walk 逐字节一致，默认行为不变。
 - **验证**：定制 run 平移 +10 的用例覆盖 fade 期间和之后；runtime 131/131、assets 24/24、资产/命名/checkout 合同通过，ASan+UBSan focused 3/3。独立复审确认无剩余问题。完整 CTest 679 项 0 失败、4 项按配置跳过；资产数负例合同已同步。
 - **未做**：真实 GPU 姿势验收与不同参考动画资产的内容对齐。
+
+
+## 分名动画的 GPU 验收边界（2026-12-16）
+
+- 已运行通用 Vulkan 蒙皮测试：112 列与 CPU 参考一致，斜率 10 / -10，证明引擎通用蒙皮路径。
+- 已确认 core_app 缺口：正式资产没有 SkinnedMesh，WorldObject 使用静态几何，`app_skin_pose` 不提供 Character clip 的关节调色板。run.banm 的 CPU 轨迹变化不会自动成为 GPU 姿势变化。
+- **未交付**：core_app 的分名动画 GPU 姿势和截图验收。此前的 CPU 分名 clip 结果不应被解读为该缺口已关闭。

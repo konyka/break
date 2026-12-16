@@ -133,3 +133,10 @@ GPU 蒙皮早已实现，此前文档的“未实现”说法有误：`shaders/s
 ## 补充（2026-12-16）：core_app 分名 clip
 
 `run.banm` 与 `level.banm` 由 baker 同步生成，初始数据相同以保持既有 golden。core_app 分别解码，movie Character 按名称选 clip、读时长和 seek，movie 激活时保留选择；普通 locomotion 的兼容路径不变。真实修改 run 数据的测试覆盖 crossfade 期间和之后，见 `docs/design/movie_sequence.md` 第 64 节。
+
+
+## 补充（2026-12-16）：分名 clip 的 GPU 验收边界
+
+通用 Vulkan 蒙皮测试 `tv_test_gpu_skinning_matches_cpu` 通过：112 列与 CPU 参考一致，斜率 10 / -10。该结果只证明引擎的通用蒙皮函数和 GPU 路径，不证明 core_app 的 walk/run 已上屏。
+
+core_app 正式 BSCN 仍是普通 cube，没有 SkinnedMesh；WorldObject 使用静态几何，`app_skin_pose` 只是面部/位置资源，不提供 Character clip 的关节调色板。修改 run.banm 后 CPU loco 轨迹正确变化，但 WorldObject 截图不变化，因此分名动画的 core_app GPU 姿势验收仍未交付，不能用通用蒙皮通过代替。
