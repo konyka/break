@@ -65,7 +65,8 @@ typedef struct {
     f32   half_height;
     bool  ccd;
     /* Zero orientation is identity. A zero inertia axis is infinite and
-     * does not integrate. Static bodies ignore angular velocity. */
+     * does not integrate. Static bodies ignore angular velocity, which is a
+     * world-space axis-angle rate in radians per second. */
     Quat  orientation;
     Vec3  angular_velocity;
     Vec3  inertia_diag;

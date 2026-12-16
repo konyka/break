@@ -17408,3 +17408,6 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **TDD**：新用例先在首个角速度分量得到 0.25 差值而 RED。实现后验证 `(0.25,-0.5,1.0)` 的三分量及 `sqrt(1.3125)*0.35` 的独立散布期望，另覆盖 NaN 和离座后零向量。
 - **验证**：普通及 Snowflake+ASan+UBSan 的 combat **34/34**、Session **57/57**、remote-input/revive **15/15**，无 sanitizer/leak 报告。既有载具自遮挡、命中、spread 和 REVIVE 回路保持通过。
 - **边界**：只交付 linked-chassis 角速度来源，不宣称通用角色姿态、动态 Cry 或跨机/原生 Windows/macOS。全量、最终合同和独立复审按实际结果追加，长期 CryENGINE 一致性目标继续 active。
+
+
+- **最终门禁**：agent-855 未发现 Critical/Important，确认真实刚体角速度来源、乘座生命周期和 spread 公式正确。全量 CTest 为 **684 项、0 失败、4 个配置跳过（201.38 秒）**，最终合同 **3/3**。复审另给出非阻断建议：扩展各轴非有限值/失效句柄及真实发射几何覆盖；这些属于覆盖增强，不是已识别的生产缺陷。`physics.h` 已注明角速度是世界空间 axis-angle 速率（弧度/秒）。远程身份以最终推送核验为准，长期 CryENGINE 一致性目标继续 active。
