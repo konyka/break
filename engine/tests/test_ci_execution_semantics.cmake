@@ -426,6 +426,11 @@ string(FIND "${snowflake_step}" "|test_core_app_network_remote_input_fire_vehicl
 if(snowflake_remote_fire_vehicle EQUAL -1)
     fail("snowflake-replication-macos must execute the production occupant fire scenario")
 endif()
+string(FIND "${snowflake_step}" "|test_core_app_network_remote_input_revive|"
+    snowflake_remote_revive)
+if(snowflake_remote_revive EQUAL -1)
+    fail("snowflake-replication-macos must execute the production remote revive scenario")
+endif()
 string(FIND "${snowflake_step}" "|test_core_app_network_remote_input_fire_crouch|"
     snowflake_remote_fire_crouch)
 if(snowflake_remote_fire_crouch EQUAL -1)
@@ -469,10 +474,10 @@ foreach(remote_test IN ITEMS test_core_app_network_remote_auth test_core_app_net
         fail("snowflake-replication-macos must execute ${remote_test}")
     endif()
 endforeach()
-foreach(remote_count IN ITEMS "Total Tests: 60" "0 tests failed out of 60")
+foreach(remote_count IN ITEMS "Total Tests: 61" "0 tests failed out of 61")
     string(FIND "${snowflake_step}" "${remote_count}" remote_count_offset)
     if(remote_count_offset EQUAL -1)
-        fail("snowflake-replication-macos registration/execution count must be 60")
+        fail("snowflake-replication-macos registration/execution count must be 61")
     endif()
 endforeach()
 

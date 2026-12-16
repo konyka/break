@@ -1,4 +1,11 @@
 set(REMOTE_TEST_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}")
+set(auto_revive_args)
+if(EXPECT_REVIVE)
+    if(NOT DEFINED PYTHON OR "${PYTHON}" STREQUAL "")
+        message(FATAL_ERROR "PYTHON is required with EXPECT_REVIVE")
+    endif()
+    set(auto_revive_args --combat-auto-revive)
+endif()
 if(DEFINED PEER_MODE AND NOT "${PEER_MODE}" STREQUAL "")
     foreach(var REMOTE_PEER REMOTE_CLIENT SCENARIO BINDINGS WORK_DIR TLS_CERT TLS_KEY)
         if(NOT DEFINED ${var} OR "${${var}}" STREQUAL "")
@@ -128,7 +135,7 @@ execute_process(
         --network --bind 127.0.0.1:0 --tls-cert "${TLS_CERT}" --tls-key "${TLS_KEY}"
         --psk-env CORE_APP_TEST_PSK --port-file "${WORK_DIR}/server.port"
         --net-poll-ms 2 --world-replication --aspect-replication --combat --combat-projectile
-        ${server_spread_args}
+        ${server_spread_args} ${auto_revive_args}
     COMMAND "${CMAKE_COMMAND}"
         -DCORE_APP=${CORE_APP} -DPORT_FILE=${WORK_DIR}/server.port
         -DCA_FILE=${TLS_CERT} -DTRACE_FILE=${WORK_DIR}/production.trace
@@ -159,6 +166,19 @@ if(NOT "${server_rc}" STREQUAL "0" OR NOT "${client_rc}" STREQUAL "0")
 endif()
 if(EXISTS "${WORK_DIR}/server.port")
     message(FATAL_ERROR "remote input fire: server left its port file")
+endif()
+
+if(EXPECT_REVIVE)
+    execute_process(
+        COMMAND "${PYTHON}" "${REMOTE_TEST_SOURCE_DIR}/test_core_app_remote_revive.py"
+            "${WORK_DIR}/server.trace" "${WORK_DIR}/production.trace"
+        RESULT_VARIABLE revive_rc OUTPUT_VARIABLE revive_out ERROR_VARIABLE revive_err)
+    message(STATUS "${revive_out}")
+    if(NOT revive_rc EQUAL 0)
+        message(FATAL_ERROR "remote revive check failed\n${revive_out}\n${revive_err}")
+    endif()
+    message(STATUS "production core_app server/client revive loopback passed")
+    return()
 endif()
 
 string(REGEX MATCH
