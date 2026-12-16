@@ -166,7 +166,7 @@ static BreakLuaError break_lua_table_add_node(BreakLuaTable *table, u32 parent,
         node->as.b = value->as.b;
         break;
     case BREAK_LUA_TABLE_NUMBER:
-        node->as.n = value->as.n;
+        node->as.n = (f64)(f32)value->as.n;
         break;
     case BREAK_LUA_TABLE_STRING:
         if (value->as.s.len != 0u) {
@@ -395,7 +395,7 @@ static BreakLuaError break_lua_table_take_children(lua_State *L, int index,
             break;
         case LUA_TNUMBER:
             value.type = BREAK_LUA_TABLE_NUMBER;
-            value.as.n = (f64)lua_tonumber(L, -1);
+            value.as.n = (f64)(f32)lua_tonumber(L, -1);
             break;
         case LUA_TSTRING: {
             size_t len = 0u;

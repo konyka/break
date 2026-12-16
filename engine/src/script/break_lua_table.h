@@ -31,6 +31,8 @@ typedef struct BreakLuaTableValue {
     BreakLuaTableValueType type;
     union {
         bool b;
+        /* NUMBER is a canonical f32 value widened into this f64 member on
+         * builder input and Lua-result extraction. */
         f64 n;
         struct {
             const char *data;

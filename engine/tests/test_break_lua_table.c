@@ -21,6 +21,11 @@ static const char kEcho[] =
     "    return {v = thread_userdata}\n"
     "end\n";
 
+static const char kNumbers[] =
+    "function values()\n"
+    "    return {large = 16777217, fraction = 0.1, negative = -16777219}\n"
+    "end\n";
+
 static const char kBadReturns[] =
     "function deep()\n"
     "    local root = {}\n"
@@ -192,6 +197,28 @@ TEST(table_builder_enforces_depth_node_and_string_bounds_atomically)
     break_lua_table_destroy(table);
 }
 
+TEST(table_builder_stores_reference_float_numbers)
+{
+    BreakLuaTable *table = break_lua_table_create(3u, 1u, 8u);
+    BreakLuaTableValue value = number_value(16777217.0);
+    BreakLuaTableNodeInfo info;
+    u32 large = 0u;
+    u32 fraction = 0u;
+    ASSERT_NOT_NULL(table);
+    ASSERT_EQ(break_lua_table_add(table, break_lua_table_root(table),
+                                  "large", 5u, &value, &large), BREAK_LUA_OK);
+    value = number_value(0.1);
+    ASSERT_EQ(break_lua_table_add(table, break_lua_table_root(table),
+                                  "fraction", 8u, &value, &fraction), BREAK_LUA_OK);
+    ASSERT_EQ(break_lua_table_node(table, large, &info), BREAK_LUA_OK);
+    ASSERT_EQ(info.value.type, BREAK_LUA_TABLE_NUMBER);
+    ASSERT_EQ(info.value.as.n, 16777216.0);
+    ASSERT_EQ(break_lua_table_node(table, fraction, &info), BREAK_LUA_OK);
+    ASSERT_EQ(info.value.type, BREAK_LUA_TABLE_NUMBER);
+    ASSERT_EQ(info.value.as.n, 0.100000001490116119384765625);
+    break_lua_table_destroy(table);
+}
+
 TEST(table_call_round_trips_nested_values_keys_and_host_handle)
 {
     BreakLuaRuntime *rt = break_lua_runtime_create(NULL);
@@ -262,6 +289,39 @@ TEST(table_call_round_trips_nested_values_keys_and_host_handle)
     ASSERT_EQ(lua_gettop((lua_State *)break_lua_test_lua_state(rt)), 0);
 
     ASSERT_EQ(break_lua_host_handle_release(rt, handle), BREAK_LUA_OK);
+    break_lua_table_destroy(output);
+    break_lua_table_destroy(input);
+    break_lua_runtime_destroy(rt);
+}
+
+TEST(table_call_returns_reference_float_numbers)
+{
+    BreakLuaRuntime *rt = break_lua_runtime_create(NULL);
+    BreakLuaTable *input = break_lua_table_create(1u, 1u, 1u);
+    BreakLuaTable *output = break_lua_table_create(4u, 1u, 8u);
+    BreakLuaTableNodeInfo info;
+    u32 node;
+    ASSERT_NOT_NULL(rt);
+    ASSERT_NOT_NULL(input);
+    ASSERT_NOT_NULL(output);
+    ASSERT_EQ(break_lua_runtime_load_module(rt, "numbers", kNumbers,
+                                            strlen(kNumbers)), BREAK_LUA_OK);
+    ASSERT_EQ(break_lua_runtime_call_table(rt, "numbers", "values", input, output),
+              BREAK_LUA_OK);
+    node = named_child(output, break_lua_table_root(output), "large");
+    ASSERT_TRUE(node != UINT32_MAX);
+    ASSERT_EQ(break_lua_table_node(output, node, &info), BREAK_LUA_OK);
+    ASSERT_EQ(info.value.type, BREAK_LUA_TABLE_NUMBER);
+    ASSERT_EQ(info.value.as.n, 16777216.0);
+    node = named_child(output, break_lua_table_root(output), "fraction");
+    ASSERT_TRUE(node != UINT32_MAX);
+    ASSERT_EQ(break_lua_table_node(output, node, &info), BREAK_LUA_OK);
+    ASSERT_EQ(info.value.as.n, 0.100000001490116119384765625);
+    node = named_child(output, break_lua_table_root(output), "negative");
+    ASSERT_TRUE(node != UINT32_MAX);
+    ASSERT_EQ(break_lua_table_node(output, node, &info), BREAK_LUA_OK);
+    ASSERT_EQ(info.value.as.n, -16777220.0);
+    ASSERT_EQ(lua_gettop((lua_State *)break_lua_test_lua_state(rt)), 0);
     break_lua_table_destroy(output);
     break_lua_table_destroy(input);
     break_lua_runtime_destroy(rt);
@@ -623,7 +683,9 @@ TEST(table_call_function_pins_roll_back_on_failure)
 TEST_MAIN_BEGIN()
     RUN_TEST(table_create_validates_hard_limits);
     RUN_TEST(table_builder_enforces_depth_node_and_string_bounds_atomically);
+    RUN_TEST(table_builder_stores_reference_float_numbers);
     RUN_TEST(table_call_round_trips_nested_values_keys_and_host_handle);
+    RUN_TEST(table_call_returns_reference_float_numbers);
     RUN_TEST(table_call_round_trips_light_userdata);
     RUN_TEST(table_call_rejects_full_userdata_and_threads_atomically);
     RUN_TEST(table_output_limits_and_cycles_preserve_previous_output);
