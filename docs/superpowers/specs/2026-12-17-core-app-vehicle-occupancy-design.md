@@ -64,7 +64,7 @@ The separately investigated fire-mode spread scheduling is not changed by this s
 
 ## TDD and verification
 
-1. Add two tests to `test_core_app_runtime` before implementing the helpers, producing compile-time RED for the missing API:
+1. Add three tests to `test_core_app_runtime` before implementing the helpers, producing compile-time RED for the missing API:
    - `occupancy_user_candidate_ignores_linked_user`: a walking User is included with the expected circle and height; the same User with `linked_vehicle=true` is excluded; invalid input is rejected. The combined helper returns two candidates while walking and exactly one chassis candidate while seated, so dropping the chassis from production composition is directly observable.
    - `occupancy_vehicle_candidate_uses_real_chassis_box`: create a real `Vehicle`/`PhysicsWorld`, resolve the chassis, rotate it 90 degrees around Y, and check the world axes and reference-local bounds. Feed the resulting candidate to the real `break_steer_occupancy_step` with an agent at the origin moving +X, path radius `0.4` and avoidance radius `1.5`. At chassis position `(3,0,0)`, the near rectangle edge is `x=0.8` with `z=±1.3` (forward half length 1.8 and lateral half width 0.9, each grown by 0.4); require steering with `state.bias == 1` and direction `(cos(atan2(1.3,0.8)), 0, sin(atan2(1.3,0.8)))` within `1e-5`. Also reject a non-finite half extent. For a 45-degree roll about Z at `position.y=3`, require `vertical_half = (0.9+0.35)*sqrt(0.5)` and successful gathering through the `[0,2.5]` cylinder; the old unrotated Y extent must fail this case.
    - `occupancy_steer_gathers_real_chassis_and_filters_seated_user`: call the real production step with the actual chassis inside the gather area; walking produces two gathered neighbors and seated produces exactly the chassis. This guards the production call site, not just helper arithmetic.
@@ -74,4 +74,4 @@ The separately investigated fire-mode spread scheduling is not changed by this s
 
 ## Scope limits
 
-This slice adds only the User seating flag and the existing chassis to the existing occupancy steering path. It does not add other AI actors, generic vehicle/proxy support, a broader navigation mesh, independent actor body orientation, exact physics-cylinder gathering, RVO, full-level dynamic Cry comparison, cross-machine evidence or native Windows/macOS execution. Direct adapter/library tests must not be described as a full-level vehicle-chase acceptance run.
+This slice adds only the User seating flag and the existing chassis to the existing occupancy steering path. It does not add other AI actors, generic vehicle/proxy support, a broader navigation mesh, independent actor body orientation, exact physics-cylinder gathering, RVO, full-level dynamic Cry comparison, cross-machine evidence or native Windows/macOS execution. Direct adapter and production-step tests must not be described as a full-level vehicle-chase acceptance run.

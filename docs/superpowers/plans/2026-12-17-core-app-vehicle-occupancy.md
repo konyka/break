@@ -149,11 +149,11 @@ Add `occupancy_steer_gathers_real_chassis_and_filters_seated_user`, initializing
 
 - [ ] **Step 2: Verify compile-time RED**
 
-Run `make -C build-predict -j16 test_core_app_runtime`. Expect missing declarations for all three new functions. Do not add production code before recording this failure.
+Run `make -C build-predict -j16 test_core_app_runtime`. Expect missing declarations for all three candidate helpers and the production entry. Do not add production code before recording this failure.
 
 - [ ] **Step 3: Implement candidates and production composition**
 
-Include `ai/break_ai.h` in `core_app.h` and declare the exact three interfaces. In `core_app.c`:
+Include `ai/break_ai.h` in `core_app.h` and declare the three candidate helpers and the production entry with its context. In `core_app.c`:
 
 - Clear outputs on entry. Validate User position/velocity and chassis box data as finite; require positive half extents. Normalize nonzero orientation, treating zero orientation as identity.
 - User: preserve radius `0.4`, height `2.0`, body direction `(0,0,1)`, and evaluate the existing nav-interaction rule with the actual linked flag.
