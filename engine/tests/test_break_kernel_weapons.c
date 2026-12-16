@@ -372,6 +372,16 @@ TEST(weapon_spread_nonpositive_recoil_max_resets_to_minimum) {
         ASSERT_TRUE(load_standard_weapon(kernel, actor, 10u));
         BreakKernelFireIntent intent;
         ASSERT_EQ(break_kernel_weapon_fire(kernel, actor, &intent), BREAK_KERNEL_OK);
+        if (i == 0u) {
+            u32 slot = break_kernel_actor_slot(kernel, actor);
+            ASSERT_NEQ(slot, UINT32_MAX);
+            ASSERT_TRUE(kernel->actors[slot].fired);
+            kernel->actors[slot].spread = 2.5f;
+            ASSERT_EQ(break_kernel_weapon_spread_update(kernel, actor, NAN), BREAK_KERNEL_INVALID);
+            ASSERT_EQ(break_kernel_weapon_spread_update(kernel, actor, -0.1f), BREAK_KERNEL_INVALID);
+            ASSERT_TRUE(kernel->actors[slot].fired);
+            ASSERT_FLOAT_EQ(kernel->actors[slot].spread, 2.5f, 0.0f);
+        }
         ASSERT_EQ(break_kernel_weapon_spread_update(kernel, actor, 0.1f), BREAK_KERNEL_OK);
         ASSERT_FLOAT_EQ(spread_now(kernel, actor, vec3(0, 0, 0)), cases[i].expected, 1e-6f);
         ASSERT_EQ(break_kernel_weapon_spread_update(kernel, actor, 0.1f), BREAK_KERNEL_OK);
@@ -383,7 +393,15 @@ TEST(weapon_spread_nonpositive_recoil_max_resets_to_minimum) {
     World *world = make_world();
     BreakKernel *kernel = make_kernel(world, 4u);
     ASSERT_NOT_NULL(kernel);
-    ASSERT_TRUE(define_spread_weapon(kernel, 1.5f, 3.0f, 0.8f, 0.0f, 1.25f));
+    BreakKernelItemDesc ammo = {AMMO_ID, 30u};
+    BreakKernelWeaponDesc weapon = full_spread_desc();
+    weapon.spread_attack = 0.8f;
+    weapon.recoil_decay = 1.25f;
+    weapon.recoil_max_x = NAN;
+    weapon.recoil_max_y = INFINITY;
+    weapon.has_recoil_max = false;
+    ASSERT_EQ(break_kernel_item_define(kernel, &ammo), BREAK_KERNEL_OK);
+    ASSERT_EQ(break_kernel_weapon_define(kernel, &weapon), BREAK_KERNEL_OK);
     Entity actor = spawn_pawn(kernel);
     ASSERT_EQ(break_kernel_weapon_equip(kernel, actor, WEAPON_ID), BREAK_KERNEL_OK);
     ASSERT_TRUE(load_standard_weapon(kernel, actor, 10u));

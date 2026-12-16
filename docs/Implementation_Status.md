@@ -17322,5 +17322,6 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **边界核查**：Cry 的散布角速度来自角色 `pe_status_dynamics.w`，不是视角差分。Break `CharacterController` 只有位置和线速度，World 19/20 为客户端 yaw/pitch，不能把鼠标增量或视角差分接入该项。本轮放弃伪造角速度，转向已有公式中缺失的 recoil-max 重置分支。
 - **实现**：提交 `0f53ae27`。`BreakKernelWeaponDesc` 尾部新增 `recoil_max_x/y` 与 `has_recoil_max`；显式提供时两项必须有限，均非正则在现有攻击、衰减、CLAMP 后恢复 `spread_min`。任一项大于零不重置；flag 为 false 保留旧行为。成功更新仍清 fired，网络协议与 Snowflake 未改。
 - **TDD**：新测试先因字段不存在编译 RED；补字段后重置期望 1.5、实得 2.18，NaN/Inf 也被接受。实现后 kernel 26/26、Session 57/57、core_app combat 32/32、projectile 33/33、kernel combat 11/11。覆盖双零、单轴负数、min>max、正最大值与旧配置。临时去掉末尾重置使新测试 RED，恢复后 26/26。设计/计划的旧预期 24→25 已按实际基线更正为 25→26。
-- **Sanitizer 与生产回归**：Snowflake+ASan+UBSan/LSan 下 kernel 26/26、Session 57/57、core_app combat 32/32，无诊断；既有 kernel 与 spread/spread_jump/crouch/vehicle 真实回路 CTest 5/5。生产 SCAR 正 recoil max 不选择重置分支，不新增生产行为声明或 CTest 数量。
-- **未做**：完整后座力视角偏移/attack/decay、双持、AI 例外、按需 fire-mode 更新、角色物理角速度、零重力输入、动态 Cry、跨机与原生 Windows/macOS。全量、最终合同和独立复审在取得实际结果后记录。
+- **Sanitizer 与生产回归**：Snowflake+ASan+UBSan/LSan 下 kernel 26/26、Session 57/57、core_app combat 32/32，无诊断；既有 kernel 与 spread/spread_jump/crouch/vehicle 真实回路 CTest 5/5。参考 SCAR 的 recoil max 为 30/0，本轮 core_app 保持 `has_recoil_max == false` 的兼容路径，未声称正 max 运行时接线，不新增生产行为声明或 CTest 数量。
+- **未做**：完整后座力视角偏移/attack/decay、双持、AI 例外、按需 fire-mode 更新、角色物理角速度、零重力输入、动态 Cry、跨机与原生 Windows/macOS。
+- **首轮全量与复审**：完整 CTest 为 682 项、0 失败、4 项按配置跳过（204.10 秒）。独立 agent-849 无 Critical/Important，给出代码维度 Ready to merge: Yes；三个 Minor 为兼容/原子性覆盖、SCAR 运行时路径表述和测试步长。已补 flag-false 搭配 NaN/Inf 及非法更新保留非最小 spread/fired 的用例，并修正文档为参考 SCAR 30/0、core_app flag-false、实测步长 0.1 秒。禁用标志仍校验 NaN、非法更新破坏状态的变异均 RED，恢复后普通及 ASan+UBSan/LSan kernel 26/26。最终提交的全量、合同与复审另行记录。

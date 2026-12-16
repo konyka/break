@@ -461,8 +461,8 @@ Cry 服务端 `SvRequestShoot`/`NetShoot` 不校验声称命中点距离，`WEAP
 
 参考 `CSingle::UpdateRecoil` 在 `m_recoilparams.max.x` 和 `.y` 都不大于 0 时，于更新末尾调用 `ResetRecoil()`，将散布恢复为 `spread_min`（`Single.cpp:2691-2693,2742-2765`）。`BreakKernelWeaponDesc` 尾部新增 `recoil_max_x`、`recoil_max_y`、`has_recoil_max`。显式启用时两项必须有限，负值和零合法；两项均非正时，在既有攻击、衰减和 `CLAMP` 计算之后把结果改为 `spread_min`，成功更新仍清除 fired。任一项大于 0 则保留旧计算，不新增视角后座力。
 
-`has_recoil_max == false` 是兼容模式：不读取两个最大值，旧零初始化描述的行为不变。仓库原有位置初始化列表只追加零值和 `false`；生产 SCAR 具有正 recoil 最大值，本切片不改变它的散布，也没有新增 BRCF/BRCE/BRPJ 字段、Session 回调、Snowflake 改动或生产场景。
+`has_recoil_max == false` 是兼容模式：不读取两个最大值，旧零初始化描述的行为不变。仓库原有位置初始化列表只追加零值和 `false`。参考 SCAR 的 recoil max 为 30/0；本轮 core_app 描述符仍为零初始化且 `has_recoil_max == false`，经兼容路径保持生产散布不变，并非已经接入运行时正 max 分支。没有新增 BRCF/BRCE/BRPJ 字段、Session 回调、Snowflake 改动或生产场景。
 
-TDD：缺少三个字段时先编译 RED；仅声明字段并补齐旧初始化后，新重置用例实际得到 2.18、期望 1.5，非有限最大值也错误地被接受。实现后 `test_break_kernel_weapons` **26/26**、Session **57/57**、core_app combat **32/32**、projectile **33/33**、kernel combat **11/11**。覆盖 `(0,0)`、单轴负值、反向 min/max、两种正最大值、旧配置与两种非有限最大值；临时去掉末尾重置后新用例 RED，恢复后 GREEN。Snowflake+ASan+UBSan/LSan 下 kernel **26/26**、Session **57/57**、core_app combat **32/32**，无诊断；既有 kernel 与 spread/jump/crouch/vehicle 真实回路 CTest **5/5**。
+TDD：缺少三个字段时先编译 RED；仅声明字段并补齐旧初始化后，新重置用例实际得到 2.18、期望 1.5，非有限最大值也错误地被接受。实现后 `test_break_kernel_weapons` **26/26**、Session **57/57**、core_app combat **32/32**、projectile **33/33**、kernel combat **11/11**。覆盖 `(0,0)`、单轴负值、反向 min/max、两种正最大值、旧配置与两种非有限最大值；临时去掉末尾重置后新用例 RED，恢复后 GREEN。独立复审后补验 flag-false 搭配 NaN/Inf 仍定义成功且保持 2.3，以及非法更新时间保留非最小 spread 和 fired；两项错误实现的临时变异均 RED，恢复后普通与 sanitizer 仍为 26/26。Snowflake+ASan+UBSan/LSan 下 kernel **26/26**、Session **57/57**、core_app combat **32/32**，无诊断；既有 kernel 与 spread/jump/crouch/vehicle 真实回路 CTest **5/5**。
 
 这只是非正 recoil 最大值控制的散布重置，不交付 recoil attack/decay 状态、视角偏移、方向 hints/randomness、双持、AI 例外或按需 fire-mode 更新。Cry 的角速度项读取 `pe_status_dynamics.w`；Break 的 `CharacterController` 没有物理朝向/角速度，World 19/20 是客户端视角 yaw/pitch，不能用其差分或鼠标增量冒充角色角速度。因此 core_app 独立角速度输入仍未交付，动态 Cry、跨机和原生 Windows/macOS 也未运行。

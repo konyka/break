@@ -104,6 +104,8 @@ TEST(weapon_spread_nonpositive_recoil_max_resets_to_minimum) {
 }
 ```
 
+For the first reset case, set the white-box Actor spread to 2.5 while fired is true, then require NAN and negative updates to return `BREAK_KERNEL_INVALID` without changing that spread or clearing fired. For the legacy case, define `full_spread_desc()` with attack 0.8, decay 1.25, NaN/Inf recoil maxima and `has_recoil_max = false`; require definition success and the unchanged 2.3 result. These assertions catch unconditional finite validation and state mutation on invalid updates.
+
 Extend `weapon_spread_definition_and_argument_validation` from 13 to 15 modes. Set `bad.has_recoil_max = true` only for modes 13 and 14; use `bad.recoil_max_x = NAN` for mode 13 and `bad.recoil_max_y = INFINITY` for mode 14. Both must return `BREAK_KERNEL_INVALID`.
 
 - [ ] **Step 2: Run the test to verify RED before changing production code**
