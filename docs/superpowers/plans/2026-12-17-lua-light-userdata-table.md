@@ -12,7 +12,7 @@
 
 - Follow `docs/superpowers/specs/2026-12-17-lua-light-userdata-table-design.md`.
 - Append `BREAK_LUA_TABLE_LIGHTUSERDATA` after `BREAK_LUA_TABLE_FUNCTION`; do not renumber existing types or reuse `BreakLuaHostHandle`.
-- Preserve exact pointer identity without dereferencing, ownership, a registry or a script constructor. Arbitrary full userdata and coroutine/thread rejection stay unchanged.
+- Preserve exact pointer identity without dereferencing, ownership, a registry or a script constructor. Trusted-host injection permits Lua comparison and address stringification; address-sensitive values are forbidden and the host owns all pointee lifetimes. Arbitrary full userdata and coroutine/thread rejection stay unchanged.
 - Do not change scalar `BreakLuaValue`, protocols or production assets. Work on authorized `master` with TDD, documentation and independent review before pushing.
 
 ---
@@ -103,7 +103,7 @@ Do not route this through `break_lua_take_value`, whose full-userdata host-handl
 ./build-predict/test_break_lua_module
 ```
 
-Expected: table **8/8**, value **34/34**, module **28/28**, including unchanged full-userdata and failure-atomicity behavior. Commit with `lua: preserve lightuserdata in tables`.
+Expected: table **9/9**, value **34/34**, module **28/28**, including unchanged full-userdata and failure-atomicity behavior. Commit with `lua: preserve lightuserdata in tables`.
 
 ### Task 2: Sanitizers, documentation and delivery
 
@@ -130,7 +130,7 @@ ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
   ./build-aoi-asan/test_break_lua_module
 ```
 
-Require table **8/8**, value **34/34**, module **28/28**, with no sanitizer/leak diagnostics.
+Require table **9/9**, value **34/34**, module **28/28**, with no sanitizer/leak diagnostics. The direct rejection test injects arbitrary full userdata and a thread through the test-only module environment and requires `FAILED`, preserved marker output and an empty Lua stack. The lightuserdata inspection verifies `type(value) == "userdata"` and address visibility through `tostring`; its output string budget must accommodate Lua's `userdata: %p` representation.
 
 - [ ] **Step 2: Synchronize documentation**
 

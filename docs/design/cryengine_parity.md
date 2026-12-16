@@ -961,6 +961,6 @@ Python 独立复现参考 Z-up 变换和 signed Euler rotation，逐分量比较
 
 参考 `ScriptSystem.cpp:1557-1560,1610-1615` 直接把 lightuserdata 指针保存为 `ANY_THANDLE`。Break 表绑定现追加 `BREAK_LUA_TABLE_LIGHTUSERDATA` 与 `void *light_userdata`，builder 和内部节点使用同一不透明值，Lua 构造/提取分别为 `lua_pushlightuserdata` 和 `lua_touserdata`，保持精确身份。
 
-这不是将指针换成稳定 Actor handle，也不是 full userdata 包装。pointee 不归绑定所有，不解引用、不注册、不释放，未新增脚本指针构造入口。scalar `BreakLuaValue` 保持原约束，host handle、函数引用、任意 full userdata 拒绝和 coroutine/thread 拒绝均未改变。
+这不是将指针换成稳定 Actor handle，也不是 full userdata 包装。pointee 不归绑定所有，不解引用、不注册、不释放，未新增脚本指针构造或解引用入口。受信宿主显式注入的值可被 Lua 比较和经 `tostring` 字符串化地址；宿主不得注入地址敏感值，并负责 pointee 在 Lua 保留及后续宿主使用期间的生命周期。预算 sentinel 仍不可被脚本观察。scalar `BreakLuaValue` 保持原约束，host handle、函数引用、任意 full userdata 拒绝和 coroutine/thread 拒绝均未改变。
 
-直接 `echo` 用例先因类型不存在编译 RED，再验证非 NULL token 逐位一致。普通与 ASan+UBSan 的 table **8/8**、value **34/34**、module **28/28**，无 sanitizer/leak 报告。没有动态 Cry 对照或生产资产变更，长期完整 parity 继续 active。
+直接 `echo` 用例先因类型不存在编译 RED，再验证非 NULL token 逐位一致；`inspect` 覆盖 Lua 类型和地址字符串化。另一直接表调用用例覆盖任意 full userdata/thread 拒绝、旧输出保留与空栈。普通与 ASan+UBSan 的 table **9/9**、value **34/34**、module **28/28**，无 sanitizer/leak 报告。没有动态 Cry 对照或生产资产变更，长期完整 parity 继续 active。

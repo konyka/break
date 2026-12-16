@@ -3242,6 +3242,6 @@ TDD 包括 API 编译 RED、生产实际 2.26 对期望 2.28 的 RED、零/正�
 
 `break_lua_table` 新增尾部 `BREAK_LUA_TABLE_LIGHTUSERDATA` 和 `void *light_userdata` 联合成员。builder 与内部 `BreakLuaTableNode` 同步保存该字段；`break_lua_table_add_node`、节点读取和 scratch 交换保持原结构复制。构造表参数时压入 lightuserdata，读取返回表时按 lightuserdata 提取，不走 full-userdata host-handle 检查。
 
-该值仅作不透明身份传递，pointee 由宿主管理，不解引用、不释放，也不新增脚本构造能力。`BreakLuaHostHandle` 与函数引用仍是独立类型。scalar `BreakLuaValue`、core_app 资产、场景、协议和 Snowflake 均未改。
+该值仅作不透明身份传递，pointee 由宿主管理，不解引用、不释放，也不新增脚本构造或解引用能力。受信宿主显式注入的非敏感值可被 Lua 比较及经 `tostring` 观察地址；宿主须保证 pointee 在 Lua 保留及后续宿主使用期间有效，预算 sentinel 仍不可观察。`BreakLuaHostHandle` 与函数引用仍是独立类型。scalar `BreakLuaValue`、core_app 资产、场景、协议和 Snowflake 均未改。
 
-新增真实 `echo` 往返用例，先编译 RED 后验证类型与指针完全一致。普通及 sanitizer 的 table **8/8**、value **34/34**、module **28/28** 均通过，full userdata 与失败原子性回归保持绿色。
+新增真实 `echo` 往返用例，先编译 RED 后验证类型与指针完全一致；`inspect` 覆盖 Lua 地址字符串化。直接表调用另覆盖任意 full userdata/thread 拒绝、旧输出保留与空栈。普通及 sanitizer 的 table **9/9**、value **34/34**、module **28/28** 均通过，无 sanitizer/leak 报告。

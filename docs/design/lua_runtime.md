@@ -58,7 +58,7 @@
 
 ### 2.6 host bindings：有界 ECS batch 命令与 config（Task 4）
 
-- **安全边界（验收标准）**：scripts 永不可达裸 RHI/physics/network 句柄——`break_lua` 内**不存在任何 World 指针**，host 地址绝不作为 Lua 值暴露。host handle userdata 只含 slot/generation 整数；预算 sentinel lightuserdata 由 host pcall 捕获且沙箱包装会重抛，脚本不可观测。唯一命令接触面仍是脚本可见的 `break` 表链。
+- **安全边界（验收标准）**：scripts 永不可达裸 RHI/physics/network 句柄——`break_lua` 内**不存在任何 World 指针**，受信宿主不得经任何 API 注入这些地址。host handle userdata 只含 slot/generation 整数；唯一命令接触面仍是脚本可见的 `break` 表链。有界表 API 允许受信宿主显式注入**非地址敏感**的 lightuserdata：脚本可比较它，也可经 `tostring` 观察 `%p` 地址；宿主必须保证 pointee 在 Lua 保留该值期间及后续宿主使用期间有效，绑定不拥有或延长其生命周期。脚本仍无构造或解引用入口。预算 sentinel lightuserdata 由 host pcall 捕获且沙箱包装会重抛，脚本不可观测，不因上述例外而改变。
 - **`break` 名字与 Lua 关键字冲突（合同决策）**：`break` 是 Lua 保留字，brief 字面的 `break.ecs.spawn()` 不是合法 Lua 语法。host 表以字面名 `"break"` 注册于白名单，**并**以别名 `brk` 注册同一 proxy；脚本写 `brk.ecs.spawn()` 或 `_G["break"].ecs.spawn()`（测试同时钉住两种形式与 `_G['break'] == brk` 同一性）。
 - **ECS batch**：opaque `BreakLuaEcsBatch` 是 **host 所有**的有界 FIFO 命令缓冲（`break_lua_ecs_batch_create(capacity)`，0 ⇒ 默认 256，硬上限 4096 与 checked multiply 超限 fail-closed 返回 NULL；`break_lua_ecs_batch_destroy`）；runtime 经 `break_lua_runtime_bind_ecs_batch` **借用**（一对一、一次性；任一侧已绑定 → `REJECTED`；runtime destroy 或 batch destroy 都会解除借用，永不悬垂）。脚本 `brk.ecs.spawn()` / `brk.ecs.set(component, field, value)` enqueue 记录；host 以 `break_lua_ecs_batch_drain(batch, out, capacity)` 按 FIFO 取出（返回条数；NULL/零容量/非 owner 线程 → 有界 0）。facade **从不自行 apply**——无 World 存在，apply 完全是 host 的事。
   - **记录格式（drain 线格式）**：`BreakLuaEcsRecord` 定长 POD——`u16 kind`（SPAWN=1/SET=2）+ 有界 payload：`u16 value_type`（NONE/NUMBER/BOOL/STRING）、NUL 结尾的 component/field（各 ≤ 63 字节，`BREAK_LUA_ECS_NAME_CAPACITY 64` 含 NUL；SPAWN 为零化）、值 union（f64 / bool / ≤ 63 字节 NUL 结尾 string）。

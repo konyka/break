@@ -17416,7 +17416,7 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 ## Lua lightuserdata 表绑定（2026-12-17）
 
 - **实现**：`BreakLuaTableValueType` 尾部追加 `BREAK_LUA_TABLE_LIGHTUSERDATA`，`BreakLuaTableValue.as` 和内部节点 union 同步增加 `void *light_userdata`。builder 原样复制，`lua_pushlightuserdata`/`lua_touserdata` 完成表调用与提取，符合参考 `ANY_THANDLE` 的指针身份。
-- **边界**：pointee 非 owning、不解引用、不注册、不释放，没有脚本侧构造 API。`BreakLuaHostHandle` 继续用于 Actor；scalar `BreakLuaValue`、任意 full userdata 与 coroutine/thread 拒绝保持不变。
-- **TDD**：`table_call_round_trips_light_userdata` 先因 enum/字段缺失编译 RED，再通过真实模块 `echo` 验证返回类型和精确指针一致，栈恢复为空。
-- **验证**：普通及 ASan+UBSan 的 table **8/8**、value **34/34**、module **28/28**，无 sanitizer/leak 报告。既有 full userdata、函数引用、错误回滚与 host-handle 用例均保持通过。
+- **边界**：pointee 非 owning、不解引用、不注册、不释放，没有脚本侧构造或解引用 API。受信宿主显式注入的非敏感值可被 Lua 比较和经 `tostring` 字符串化地址；宿主负责 pointee 在 Lua 保留及后续宿主使用期间的生命周期，预算 sentinel 仍不可观察。`BreakLuaHostHandle` 继续用于 Actor；scalar `BreakLuaValue`、任意 full userdata 与 coroutine/thread 拒绝保持不变。
+- **TDD**：`table_call_round_trips_light_userdata` 先因 enum/字段缺失编译 RED，再通过真实模块 `echo` 验证返回类型和精确指针一致，栈恢复为空。复审补充的 `inspect` 验证地址字符串化；最初输出表的 8 字节字符串预算因装不下 `userdata: %p` 而有界失败，调整为 32 后通过，产品实现未因此改变。
+- **验证**：普通及 ASan+UBSan 的 table **9/9**、value **34/34**、module **28/28**，无 sanitizer/leak 报告。`table_call_rejects_full_userdata_and_threads_atomically` 直接覆盖任意 full userdata/thread 拒绝、marker 保留和空栈；函数引用、错误回滚与 host-handle 用例均保持通过。
 - **后续**：没有动态 Cry 或生产资产变化。全量、最终合同和独立复审按实际结果追加，长期 CryENGINE 一致性目标继续 active。
