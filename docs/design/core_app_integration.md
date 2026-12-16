@@ -3245,3 +3245,14 @@ TDD 包括 API 编译 RED、生产实际 2.26 对期望 2.28 的 RED、零/正�
 该值仅作不透明身份传递，pointee 由宿主管理，不解引用、不释放，也不新增脚本构造或解引用能力。受信宿主显式注入的非敏感值可被 Lua 比较及经 `tostring` 观察地址；宿主须保证 pointee 在 Lua 保留及后续宿主使用期间有效，预算 sentinel 仍不可观察。`BreakLuaHostHandle` 与函数引用仍是独立类型。scalar `BreakLuaValue`、core_app 资产、场景、协议和 Snowflake 均未改。
 
 新增真实 `echo` 往返用例，先编译 RED 后验证类型与指针完全一致；`inspect` 覆盖 Lua 地址字符串化。直接表调用另覆盖任意 full userdata/thread 拒绝、旧输出保留与空栈。普通及 sanitizer 的 table **9/9**、value **34/34**、module **28/28** 均通过，无 sanitizer/leak 报告。
+
+
+## 补充（2026-12-17）：Lua 表 NUMBER 使用 canonical f32
+
+`break_lua_table_add_node` 现在以 `node->as.n = (f64)(f32)value->as.n` 规范化宿主 builder NUMBER；`break_lua_table_take_children` 以 `value.as.n = (f64)(f32)lua_tonumber(L, -1)` 规范化每个 Lua 返回 NUMBER，嵌套遍历复用同一入口。公开 `BreakLuaTableValue.as.n` 和内部节点 union 仍是 f64，只把 canonical f32 精确加宽后存入，公共布局、签名、enum 和 push 路径未改。scalar `BreakLuaValue`、`BreakLuaPathValue`、模块 path 查询和模块 number API 保持原有 f64 语义；core_app 资产、场景、协议和 Snowflake 均未改。
+
+测试使用手算的直接字面量，而非生产转换生成期望：builder 输入 `16777217.0`、`0.1` 得到 `16777216.0`、`0.100000001490116119384765625`；真实 Lua 模块返回 `16777217`、`0.1`、`-16777219` 得到 `16777216.0`、`0.100000001490116119384765625`、`-16777220.0`，并验证空栈。`0.1f = 13421773 × 2^-27`，整数按 f32 ties-to-even 舍入，f64 加宽保持该值精确。
+
+旧实现先得到 **9 passed / 2 failed**，实现后普通树 table **11/11**、value **34/34**、module **28/28**。本步 Snowflake+ASan+UBSan 目标重建及带 leak detection、UBSan halt 的复跑同为 **11/11、34/34、28/28**，无 sanitizer/leak 诊断。
+
+边界仍是只交付表 NUMBER 表示：任意 full userdata 仍拒绝，遍历转换失败仍整体失败并保留旧输出，未对齐参考把 full userdata 当表或保留遍历前缀的行为。动态 Cry、原生 Windows/macOS、完整 CTest、最终合同和远端交付不在本步证据内。

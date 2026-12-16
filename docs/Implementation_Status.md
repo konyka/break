@@ -17421,3 +17421,12 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **验证**：普通及 ASan+UBSan 的 table **9/9**、value **34/34**、module **28/28**，无 sanitizer/leak 报告。`table_call_rejects_full_userdata_and_threads_atomically` 直接覆盖任意 full userdata/thread 拒绝、marker 保留和空栈；函数引用、错误回滚与 host-handle 用例均保持通过。
 - **全量与复审**：完整构建成功；全量 CTest 为 **684 项、0 失败、4 个配置跳过（200.18 秒）**，最终合同 **3/3**。独立复审 agent-856 初审发现地址可见性合同冲突和直接拒绝覆盖缺失；修正后原两项均判 ADDRESSED。窄复核发现的两项 Minor（sentinel 旧绝对表述、`%p` 必须含 `0x` 的非便携假设）也已修正并复核 ADDRESSED，最终无新问题或范围外观测。指针文本断言改为与宿主 `snprintf("userdata: %p")` 的精确长度和字节比较。
 - **范围**：没有动态 Cry、生产资产、原生 Windows/macOS 或完整 CryENGINE parity 的新证据；本切片只交付 lightuserdata 类型表示及其安全/拒绝合同，长期目标继续 active。远程身份以最终推送核验为准。
+
+
+## Lua 表 NUMBER 使用 canonical f32 表示（2026-12-17）
+
+- **实现**：Task 1 提交 `682fa75fc8d66b30f266ef46ff3ebd77c8e19614` 在两个存储入口规范化表 NUMBER：builder `break_lua_table_add_node` 保存 `(f64)(f32)value->as.n`，Lua 返回表 `break_lua_table_take_children` 保存 `(f64)(f32)lua_tonumber(L, -1)`；嵌套值复用该提取路径。公开 `BreakLuaTableValue.as.n` 与内部节点 union 仍为 f64，存储的是 canonical f32 的精确加宽值，公共布局、签名和 enum 未变。scalar `BreakLuaValue`、`BreakLuaPathValue`、模块 path 查询和模块 number API 保持原有 f64 行为，生产资产与 Snowflake 未改。
+- **手算直接字面量**：builder 输入 `16777217.0` 和 `0.1`，直接节点读取必须分别为 `16777216.0` 和 `0.100000001490116119384765625`；真实 Lua 模块返回 `16777217`、`0.1`、`-16777219`，结果必须分别为 `16777216.0`、`0.100000001490116119384765625`、`-16777220.0`，且 Lua 栈为空。`0.1f = 13421773 × 2^-27`，两个整数按 f32 ties-to-even 舍入；f64 加宽无第二次舍入，期望不是由生产转换计算。
+- **TDD**：新测试先在旧实现取得 **9 passed / 2 failed**，两处失败分别对应 builder 和 Lua-result 的未舍入 double；实现后普通树 table **11/11**、value **34/34**、module **28/28**。Task 1 证据见 `.superpowers/sdd/2026-12-17-lua-table-number-float/task-1-report.md`。
+- **本步 sanitizer**：重建 `build-aoi-asan` 的 table/value/module 三目标，分别以 `ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` 运行，结果为 table **11/11**、value **34/34**、module **28/28**（合计 **73/73**），无 sanitizer/leak 诊断。
+- **剩余边界**：只关闭表 NUMBER 表示差异。任意 full userdata 仍按 host-handle 校验失败，不当作脚本表；参考遍历取值失败会保留前缀并提前结束，Break 仍整体失败且旧输出不变。scalar/path 调用未改；动态 Cry、原生 Windows/macOS、完整 CTest、最终合同和远端交付留待 controller 后续验收，长期 CryENGINE 一致性目标继续 active。

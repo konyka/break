@@ -964,3 +964,16 @@ Python 独立复现参考 Z-up 变换和 signed Euler rotation，逐分量比较
 这不是将指针换成稳定 Actor handle，也不是 full userdata 包装。pointee 不归绑定所有，不解引用、不注册、不释放，未新增脚本指针构造或解引用入口。受信宿主显式注入的值可被 Lua 比较和经 `tostring` 字符串化地址；宿主不得注入地址敏感值，并负责 pointee 在 Lua 保留及后续宿主使用期间的生命周期。预算 sentinel 仍不可被脚本观察。scalar `BreakLuaValue` 保持原约束，host handle、函数引用、任意 full userdata 拒绝和 coroutine/thread 拒绝均未改变。
 
 直接 `echo` 用例先因类型不存在编译 RED，再验证非 NULL token 逐位一致；`inspect` 覆盖 Lua 类型和地址字符串化。另一直接表调用用例覆盖任意 full userdata/thread 拒绝、旧输出保留与空栈。普通与 ASan+UBSan 的 table **9/9**、value **34/34**、module **28/28**，无 sanitizer/leak 报告。没有动态 Cry 对照或生产资产变更，长期完整 parity 继续 active。
+
+
+## 2026-12-17：Lua 表 NUMBER 的 float 表示
+
+参考 `ScriptAnyValue` 的 `ANY_TNUMBER` 是 float（`IScriptSystem.h:101-124`），自动和 typed `CScriptSystem::ToAny` 都把 `lua_tonumber` 转成 float（`ScriptSystem.cpp:1561-1563,1617-1621`）。Break 现对表 NUMBER 的两个存储入口采用同一表示：`break_lua_table_add_node` 保存 `(f64)(f32)value->as.n`，`break_lua_table_take_children` 保存 `(f64)(f32)lua_tonumber(L, -1)`；嵌套返回值复用该提取路径，push 继续使用已规范化值。证据等级为 **source-derived + unit**。
+
+公开 `BreakLuaTableValue.as.n` 和内部节点字段仍为 f64，保存的是 canonical f32 的精确加宽值；没有改变公共布局、签名或 enum。scalar `BreakLuaValue`、`BreakLuaPathValue`、模块 path 查询与模块 number API 仍是原有 f64 行为，本项保留 scalar/path 与表存储的区别。
+
+手算期望以直接字面量写入测试：builder 的 `16777217.0`/`0.1` 分别存为 `16777216.0`/`0.100000001490116119384765625`；Lua 直接返回 `16777217`/`0.1`/`-16777219` 分别存为 `16777216.0`/`0.100000001490116119384765625`/`-16777220.0`，栈恢复为空。`0.1f = 13421773 × 2^-27`，整数按 f32 ties-to-even 舍入；加宽不再次舍入，期望未由生产转换计算。
+
+严格 TDD 先取得 **9 passed / 2 failed**，再取得普通树 table **11/11**、value **34/34**、module **28/28**。Snowflake+ASan+UBSan 重建后，在 leak detection 和 UBSan halt 下复跑同为 **11/11、34/34、28/28**，无 sanitizer/leak 诊断。
+
+剩余差异不变：任意 full userdata 仍被 Break 拒绝而非当作表；遍历转换失败仍整体失败并保持旧输出，而非参考的保留前缀并提前结束。本项没有修改 scalar/path 调用、生产资产或 Snowflake，也没有动态 Cry、原生 Windows/macOS、完整 CTest、最终合同或远端交付的新证据；长期完整 parity 继续 active。

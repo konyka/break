@@ -94,7 +94,7 @@
 因此“遇到不支持的类型就失败”本身与参考一致（coroutine/thread 在参考里同样转换失败）。差异在支持的范围：
 - 参考接受 function 值（成为可调用引用）。Break 已对齐（见下节）：表中的 function 值成为函数引用句柄。
 - 参考把非 host 的 userdata 当表；Break 只接受自己的 host 句柄 userdata，其它 userdata 返回 `FAILED`。
-- 参考 number 存为 float；Break 存 f64，精度更高，大于 2^24 的整数在参考里会丢精度。
+- 参考 number 存为 float；Break 表 NUMBER 现也在两个存储入口转换为 canonical f32，再精确加宽到既有 f64 字段，大于 2^24 的整数和分数不再保留额外 double 精度（见文末 2026-12-17 补充）。
 - 参考遍历中途取值失败只是提前结束遍历（已取得的项保留）；Break 整个调用失败且输出表保持调用前内容。
 其余几项是已核实的行为差异，尚未对齐。
 
@@ -124,3 +124,14 @@ TDD：先因类型和函数不存在而编译 RED，随后正常与 ASan+UBSan �
 该值不是 `BreakLuaHostHandle`：后者继续负责 generation-checked Actor 身份。lightuserdata 只做不透明身份传递，不解引用、不持有、不释放 pointee，也没有新增脚本侧指针构造或解引用 API。受信宿主经有界表显式注入是“宿主地址不进入 Lua”的明确例外：脚本可以比较该值，也可通过 `tostring` 看到 `%p` 地址。因此宿主不得传入地址敏感值，并须负责 pointee 在 Lua 保留期间及后续宿主使用期间的生命周期。预算 sentinel 仍不可被脚本观察。scalar `BreakLuaValue` 不变；任意 full userdata 仍按原 host-handle 校验失败，coroutine/thread 仍拒绝，与参考一致。
 
 新增 `table_call_round_trips_light_userdata` 先因 enum/字段不存在而编译 RED，再经真实模块 `echo` 验证返回节点类型和精确指针一致；`inspect` 直接验证 Lua `type == "userdata"` 与 `tostring` 的地址可见性。`table_call_rejects_full_userdata_and_threads_atomically` 通过测试专用环境注入直接覆盖任意 full userdata 和 thread 的 `FAILED`、旧输出保留与空 Lua 栈。普通与 ASan+UBSan 的 table **9/9**、value **34/34**、module **28/28**，无 sanitizer/leak 报告。没有动态 Cry 对照或生产资产改动。
+
+
+## 补充（2026-12-17）：表 NUMBER 与参考 float 表示对齐
+
+`BreakLuaTableValue.as.n` 的公开类型和内部节点 union 的对应类型仍是 `f64`，但存储的 NUMBER 恒为 canonical f32 的精确 f64 加宽值。两个转换点分别是 builder 的 `break_lua_table_add_node`：`node->as.n = (f64)(f32)value->as.n`，以及 Lua 返回表提取的 `break_lua_table_take_children`：`value.as.n = (f64)(f32)lua_tonumber(L, -1)`；嵌套返回值复用同一提取路径。`break_lua_table_push_node` 继续压入已规范化值，公共字段类型、布局、签名和 enum 不变。scalar `BreakLuaValue`、`BreakLuaPathValue`、模块 path 查询和模块 number API 仍是各自原有 f64 路径，不套用表 NUMBER 转换。
+
+手算期望以直接字面量写入测试：builder 输入 `16777217.0`、`0.1` 后直接节点读取分别为 `16777216.0`、`0.100000001490116119384765625`；真实 Lua 模块返回 `16777217`、`0.1`、`-16777219` 后分别为 `16777216.0`、`0.100000001490116119384765625`、`-16777220.0`，Lua 栈为空。`0.1f = 13421773 × 2^-27`，整数按 f32 ties-to-even 舍入，f64 加宽不发生第二次舍入；这些期望不是由生产转换计算得到。
+
+TDD 先在旧实现实际得到 **9 passed / 2 failed**，再于普通树取得 table **11/11**、value **34/34**、module **28/28**。本步重建 Snowflake+ASan+UBSan 三个目标，并以 `ASAN_OPTIONS=detect_leaks=1`、`UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` 分别执行，结果同为 **11/11、34/34、28/28**，无 sanitizer/leak 诊断。
+
+本项只替换“表 number 保留额外 double 精度”的旧合同。任意 full userdata 仍按 host-handle 校验失败，不参照参考行为当作脚本表；参考遍历取值失败会保留已取得项并提前结束，Break 仍整体失败且保留旧输出。scalar/path 调用、生产资产和 Snowflake 未改；动态 Cry 对照、原生 Windows/macOS、完整 CTest、最终合同和远端交付留待后续验收。

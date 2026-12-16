@@ -129,3 +129,14 @@
 arm64 lane 新增全部十个 `break_lua` 标签测试：九个可执行目标共 126 例，以及宿主 CMake 目标结构契约，统一选择达到五十二项。原生与交叉 focused 均为 10/10，九组汇总为 9/24/34/33/4/5/9/4/4，无新增 skip 或驱动适配。
 
 覆盖模块版本化热加载与旧版本保留、值/帧分发、沙箱和指令预算、稳定句柄、有界表、默认关闭的调试、内核集成和 ECS 记录应用。选择使用局部结尾锚定的显式名称，不包含旧版 `test_script_lua`；本项证据也不代表 LuaJIT 或全量 arm64 验证。
+
+
+## 补充（2026-12-17）：有界表 NUMBER 的 canonical f32 存储
+
+`BreakLuaTableValue.as.n` 的公开类型和内部节点 union 的对应类型仍是 `f64`，但表 NUMBER 的存储值恒为 `(f64)(f32)n`。builder 入口 `break_lua_table_add_node` 执行 `node->as.n = (f64)(f32)value->as.n`；Lua 返回表入口 `break_lua_table_take_children` 执行 `value.as.n = (f64)(f32)lua_tonumber(L, -1)`，嵌套值复用同一提取路径。`break_lua_table_push_node` 继续压入已规范化存储值；公共字段、布局、签名和 enum 均未改变。scalar `BreakLuaValue`、`BreakLuaPathValue`、模块 path 查询和模块 number setter/getter 仍使用各自原有 f64 路径，不经过这两个表存储转换。
+
+手算并直接写入测试字面量的期望为：builder 输入 `16777217.0` 和 `0.1` 分别读出 `16777216.0` 与 `0.100000001490116119384765625`；真实 Lua 模块直接返回 `16777217`、`0.1`、`-16777219` 分别得到 `16777216.0`、`0.100000001490116119384765625`、`-16777220.0`，并保持 Lua 栈为空。其中 `0.1` 的 f32 值是 `13421773 × 2^-27`，加宽到 f64 不引入第二次舍入；两个整数按 f32 的 ties-to-even 规则舍入。期望值不是调用生产转换生成的。
+
+TDD 先在旧实现得到 **9 passed / 2 failed**，随后普通树 table **11/11**、value **34/34**、module **28/28**。本步重建 Snowflake+ASan+UBSan 目标，并以 `ASAN_OPTIONS=detect_leaks=1`、`UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` 运行，三组同为 **11/11、34/34、28/28**，无 sanitizer/leak 诊断。
+
+本项只关闭表 NUMBER 表示差异。任意 full userdata 仍按 host-handle 校验失败，不会像参考那样当作脚本表；参考遍历取值失败会保留已取得项并提前结束，Break 仍整体失败且保留旧输出。scalar/path 调用、生产资产和 Snowflake 未改；动态 Cry 对照、原生 Windows/macOS、完整 CTest、最终合同和远端交付不属于本步证据。
