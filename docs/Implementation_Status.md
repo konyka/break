@@ -17163,5 +17163,6 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 ## Environment Shake 的真实 Vulkan 截图（2026-12-16）
 
 - 本机 NVIDIA RTX A5000 Laptop GPU、Vulkan、640×480，同一第 10 tick 截图对照：默认 Shake 有 849 个像素通道字节不同；`--environment-shake-amount 1` 有 13269 个不同，中央物体位置可见偏移。启用、普通与加强运行均成功退出并生成 PPM。
+- OpenGL 对照：OpenGL 4.6、Mesa Intel UHD Graphics（TGL GT1），Amount 1 与对照有 5207 个通道字节不同，中央物体位置可见偏移；不要求 Vulkan 与 OpenGL 跨后端逐像素一致。
 - 范围：只验收 Environment Shake 的 GPU 路径，不扩展为全部过场、Windows/macOS 或其他 GPU 的证据。
 - 已知警告：三次运行（含普通对照）均出现同一条 swapchain acquire-signal 未等待的 Vulkan validation 警告；它不是 Shake 引入的差异，本切片未修复该无关渲染问题。
