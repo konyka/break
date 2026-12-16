@@ -907,6 +907,6 @@ TDD 先缺字段编译 RED，再于仅声明字段时得到重置值 2.18（期�
 
 真实服务端自动复活经 canonical BRCE 到达正式 `core_app --connect`：15 个独立输入边沿产生 15 次伤害、唯一 DEATH（transaction 15、health -5），随后同代 REVIVE（transaction 16、health 100）。客户端 mirror high-water 62，来自共享 BRCE/BRPJ event id，而服务端 `events_sent=32` 仅统计 BRCE；Aspect 最终 health 100/flags 0 且收敛。输入按 8+7 分批，尊重 8 项 Session 队列，不宣称自动开火。
 
-检查器要求死亡前最后快照与复活后首个快照至少相隔 150 tick，并逐一验证健康序列、事务、来源/目标、武器、事件顺序及 15 个 projectile 退休。禁用自动复活的变异实际 RED，恢复后普通相关测试 **15/15**；新生产回路的 ASan+UBSan/LSan 验收通过。旧独立 revive 在同一 sanitizer 构建的公共物理校正预检中持续失败，未进入其复活场景，作为单独未通过项保留。
+检查器要求死亡前最后快照与复活后首个快照至少相隔 150 tick，并逐一验证健康序列、事务、来源/目标、武器、事件顺序及 15 个 projectile 退休。禁用自动复活的变异实际 RED，恢复后普通相关测试 **15/15**；新生产回路的 ASan+UBSan/LSan 验收通过。独立复审发现旧 `test_core_app_net_client` 未重建，补齐全部选中目标后相关测试在普通与 sanitizer 构建中均 **15/15**；此前“既有 sanitizer 缺陷”的分类已按实际证据撤回。检查器还直接要求事件种类顺序为 15 DAMAGE→DEATH→REVIVE，交换最后 DAMAGE 与 DEATH 的 trace 变异按预期 RED。
 
 没有新增生产逻辑或协议，未实现载具退出、朝向、重生点选择、自动武器或动态 Cry 对照，也不声称跨机、原生 Windows/macOS 或完整 CryENGINE parity 已完成。

@@ -3196,4 +3196,4 @@ Chaser 位置同时是 object 1 皮肤资源的内容，冻结后不再触发 re
 
 `core_app_remote_revive.scenario` 在 tick 60、80 各产生 8、7 个独立点击，适配 Session 的 8 项队列。Python 检查器验证完整健康序列、15 SHOT、15 DAMAGE、唯一 DEATH/REVIVE、transaction 15→16、health 100/dead 0、Aspect flags 0、共享 BRCE/BRPJ mirror high-water 62、15 个弹丸退休及最终收敛。时间检查使用死亡前最后 World 快照与复活后首个 World 快照，要求至少 150 tick；不把之前快照的近似时间当作精确边界。
 
-禁用自动复活时检查器实际因 `combat_revive_events=0` 失败，恢复后普通相关测试 **15/15**。新增回路的 Snowflake+ASan+UBSan 运行通过，CI 选择由 60 改为 61。旧独立 revive 在该 sanitizer 构建的公共物理校正预检中失败，明确不纳入通过数。退出载具、朝向、出生点选择、自动武器、跨机和原生平台仍不在本切片范围内。
+禁用自动复活时检查器实际因 `combat_revive_events=0` 失败，恢复后普通相关测试 **15/15**。新增回路的 Snowflake+ASan+UBSan 运行通过，CI 选择由 60 改为 61。独立复审指出旧 `test_core_app_net_client` 未重建后，已补齐全部选中目标；普通与 sanitizer 相关测试均 **15/15**，此前的过期二进制失败不计为当前缺陷。退出载具、朝向、出生点选择、自动武器、跨机和原生平台仍不在本切片范围内。

@@ -72,10 +72,10 @@ def main():
         if event[2] != expected_transaction or event[3] != 1 or \
                 event[4] != 100 - 7 * expected_transaction or event[5] != 0:
             fail("unexpected DAMAGE event %r at transaction %d" % (event, expected_transaction))
-    non_damage = [event for event in events if event[0] != "damage"]
-    if len(non_damage) != 2 or non_damage[0][0] != "death" or non_damage[1][0] != "revive":
-        fail("expected DEATH followed by REVIVE, got %r" % non_damage)
-    death, revive = non_damage
+    if [event[0] for event in events] != ["damage"] * 15 + ["death", "revive"]:
+        fail("expected 15 DAMAGE events followed by DEATH and REVIVE, got %r" %
+             [event[0] for event in events])
+    death, revive = events[-2:]
     if death[2:] != (15, 1, -5, 1):
         fail("unexpected DEATH %r" % (death,))
     if revive[2:] != (16, 0, 100, 0):

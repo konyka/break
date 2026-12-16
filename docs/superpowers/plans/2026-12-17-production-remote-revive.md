@@ -150,7 +150,7 @@ Register `test_core_app_network_remote_input_revive` beside the existing remote-
 
 ```bash
 cmake -S engine -B build-predict
-cmake --build build-predict -j16 --target core_app test_core_app_remote_driver
+cmake --build build-predict -j16 --target core_app test_core_app_remote_driver test_core_app_net_client test_core_app_remote_input test_core_app_remote_peer
 ctest --test-dir build-predict -R '^test_core_app_network_remote_input_revive$' --output-on-failure
 ```
 
@@ -193,7 +193,7 @@ git commit -m "test: verify production remote revive"
 - [ ] **Step 1: Run Snowflake+ASan+UBSan and focused regressions**
 
 ```bash
-cmake --build build-aoi-asan -j16 --target core_app test_core_app_remote_driver
+cmake --build build-aoi-asan -j16 --target core_app test_core_app_remote_driver test_core_app_net_client test_core_app_remote_input test_core_app_remote_peer
 ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
   ctest --test-dir build-aoi-asan \
   -R '^(test_core_app_network_combat_revive|test_core_app_(remote_input|network_remote_input_(fire|revive)))' \
@@ -229,5 +229,6 @@ Fetch `origin`, rebase only if necessary and rerun affected checks. Push `master
 - `combat_event_highwater` is 62 because the mirror consumes BRCE event ids from the shared BRCE/BRPJ event space. The server independently reports 32 BRCE events and 30 BRPJ events.
 - Timing uses the last World snapshot before DEATH and the first after REVIVE, requiring a span of at least 150 ticks. The pre-REVIVE snapshot is deliberately not used as the endpoint.
 - The restored production test passes ordinarily. Disabling automatic revival produces the expected `combat_revive_events=0` failure; restoring it yields 15/15 selected ordinary tests and a passing CI execution-semantics contract. The CI selection is now 61.
-- The new production REVIVE case passes under Snowflake+ASan+UBSan with leak detection. The older independent-client revive case fails twice in its common physics-correction precheck in that build, before entering revival; this is recorded as an unresolved existing sanitizer failure, not as a pass or as a new production-revive defect.
+- The new production REVIVE case passes under Snowflake+ASan+UBSan with leak detection. Independent reviewer agent-852 found that the earlier independent-client precheck failure came from a stale `test_core_app_net_client`, not a current sanitizer defect. After rebuilding every selected test executable, both ordinary and sanitizer focused selections pass 15/15; the earlier failure classification is retracted.
+- Review also closed a sequence-checking gap: the checker now requires exactly 15 DAMAGE events followed by DEATH and REVIVE in stream order. Swapping the final DAMAGE and DEATH lines in a real trace was accepted before this assertion and rejected afterwards.
 - Full ordinary CTest, final contracts and independent review remain required before remote delivery.

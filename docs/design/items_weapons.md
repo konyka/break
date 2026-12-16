@@ -490,6 +490,6 @@ TDD：缺少三个字段时先编译 RED；仅声明字段并补齐旧初始化�
 
 结果为 15 次 SHOT、15 次 DAMAGE、唯一 DEATH 和同代 REVIVE。DAMAGE transaction 1..15 的健康依次为 93、86、79、72、65、58、51、44、37、30、23、16、9、2、-5；DEATH transaction 15，REVIVE transaction 16、health 100、weapon 0。最终 combat mirror high-water 62，包含共享 BRCE/BRPJ 事件空间，服务端则精确 `accepted=15 rejected=0 events_sent=32 projectile_events_sent=30`，两套计数不能混淆。15 个 BRCF 均获 ACK，15 个弹丸均 spawn/retire，最终 health 100、dead 0、Aspect flags 0 且收敛，未换代或二次死亡。
 
-检查器比较死亡前最后 World 快照和复活后首个 World 快照，要求至少相隔 150 tick；精确的 `>150` 边界仍由直接 combat 测试负责，不用墙钟代替。最初同批 15 发被有界队列拒绝 6 发，改为 8+7 后通过；共享事件高水位由实际 event id 核对为 62，不是 BRCE 条数 32。临时禁用自动复活得到 `combat_revive_events=0` 的预期 RED，恢复后普通 focused **15/15**。新增生产用例在 Snowflake+ASan+UBSan 下通过；旧独立 revive 在同一构建的公共物理校正预检中失败，尚未进入复活流程，不计为通过。CI Snowflake 选择由 60 增至 61，仅为配置。
+检查器比较死亡前最后 World 快照和复活后首个 World 快照，要求至少相隔 150 tick；精确的 `>150` 边界仍由直接 combat 测试负责，不用墙钟代替。最初同批 15 发被有界队列拒绝 6 发，改为 8+7 后通过；共享事件高水位由实际 event id 核对为 62，不是 BRCE 条数 32。临时禁用自动复活得到 `combat_revive_events=0` 的预期 RED，恢复后普通 focused **15/15**。补齐 `test_core_app_net_client` 等所有选中目标的构建后，普通及 Snowflake+ASan+UBSan 相关测试均 **15/15**。此前旧 sanitizer 客户端造成的失败记录已由独立复审纠正，不再视为当前缺陷。CI Snowflake 选择由 60 增至 61，仅为配置。
 
 这里只关闭正式客户端 REVIVE 的端到端验收缺口。退出载具、朝向、重生点选择、自动武器、远端表现和动态 Cry 仍未交付，跨机与原生 Windows/macOS 未运行。

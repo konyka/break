@@ -858,6 +858,6 @@ Cry 服务端 `SvRequestShoot`/`NetShoot` 不校验声称命中点距离，`WEAP
 
 15 次点击按 tick 60 的 8 个与 tick 80 的 7 个分批，避免超过 Session 的 8 项请求队列。最终客户端 shots/damage/death/revive=`15/15/1/1`，最后 DEATH transaction 15、health -5，REVIVE transaction 16、health 100、level 1。BRCE 共 32 个事件，BRPJ spawn/retire 共 30 个事件，二者共享 event-id 空间，故最终 combat mirror high-water 为 62。Aspect 恢复 health 100/flags 0，BRCE/Aspect 收敛，15 个请求均 ACK，弹丸全部退休。
 
-时间证据使用死亡前最后快照与复活后首个快照，间隔必须至少 150 tick，不能用 REVIVE 前快照缩短该间隔。禁用 `--combat-auto-revive` 的定向变异实际得到 `combat_revive_events=0`，恢复后普通相关测试 **15/15**；新增生产用例的 ASan+UBSan/LSan 回路通过。旧独立 revive 的公共物理校正预检在该 sanitizer 构建下失败，明确保留为未通过的既有问题，不改写为复活失败或成功。
+时间证据使用死亡前最后快照与复活后首个快照，间隔必须至少 150 tick，不能用 REVIVE 前快照缩短该间隔。禁用 `--combat-auto-revive` 的定向变异实际得到 `combat_revive_events=0`，恢复后普通相关测试 **15/15**；补齐独立 `test_core_app_net_client` 与其他选中目标后，普通及 Snowflake+ASan+UBSan/LSan 的相关测试均 **15/15**。独立复审确认此前预检失败来自过期可执行文件，不是当前独立 revive 缺陷；该错误分类已撤回。
 
 该切片不交付复活请求、载具退出、朝向或出生点选择，也不把固定两 Actor Linux loopback 外推为跨机、原生平台或动态 Cry 验收。
