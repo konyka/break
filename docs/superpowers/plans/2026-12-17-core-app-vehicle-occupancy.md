@@ -4,7 +4,7 @@
 
 **Goal:** Supply the real chassis as an oriented occupancy neighbor and stop treating a seated User as a walking obstacle in the existing optional core_app steering path.
 
-**Architecture:** Add three small core_app functions: User candidate filtering, chassis box conversion, and a two-candidate composition wrapper. `app_chaser_occupancy_steer` consumes only the wrapper; the existing gather and steering library remain unchanged. Tests use real vehicle/physics objects and the real occupancy step rather than mocks or a modified navigation grid.
+**Architecture:** Add three candidate helpers and a public production steering entry. `app_chaser_occupancy_steer` forwards real level state to `core_app_occupancy_steer`, which consumes the composition wrapper and the unchanged gather/steering library. Tests use real vehicle/physics objects and the real production step rather than mocks or a modified navigation grid.
 
 **Tech Stack:** C11, core_app, Break AI occupancy, Break physics/vehicle, existing C tests, CMake/CTest, ASan+UBSan, Git.
 
@@ -30,6 +30,8 @@
   - `BreakNavError core_app_occupancy_user_candidate(Vec3, Vec3, bool, BreakSteerOccupancyCandidate *, bool *)`
   - `BreakNavError core_app_vehicle_occupancy_candidate(const RigidBody *, BreakSteerOccupancyCandidate *)`
   - `BreakNavError core_app_occupancy_candidates(Vec3, Vec3, bool, const RigidBody *, BreakSteerOccupancyCandidate[2], u32 *)`
+  - `CoreAppOccupancySteering { PhysicsWorld *physics; PhysicsBodyHandle chassis; BreakSteerOccupancyGather gather; BreakSteerOccupancyState state; }`
+  - `BreakRuntimeError core_app_occupancy_steer(CoreAppOccupancySteering *, u32, Vec3, Vec3, bool, Vec3, Vec3, Vec3, Vec3 *)`
 - Consumes: existing `break_steer_nav_interaction`, `break_steer_occupancy_gather`, `break_steer_occupancy_step`, `Vehicle` and resolved `RigidBody`.
 
 - [ ] **Step 1: Add the failing tests**
@@ -143,7 +145,7 @@ TEST(occupancy_vehicle_candidate_uses_real_chassis_box) {
 }
 ```
 
-Register both beside `occupancy_steering_keeps_the_chaser_off_the_user`.
+Add `occupancy_steer_gathers_real_chassis_and_filters_seated_user`, initializing a zeroed `CoreAppOccupancySteering` with the real physics/chassis and calling the production step at tick 1 with User `(1,0,0)`, agent `(0,0,0)`, path end `(10,0,0)` and desired velocity `(3,0,0)`. Require `gather.count == 2` while walking and `1` while seated, with the last candidate being the real chassis. After the yaw assertions in the vehicle test, set `position.y = 3` and roll 45 degrees about Z; require `bottom/top = 3 ∓ (0.9+0.35)*sqrt(0.5)` and `gather.count == 1` through the real gather. Register all three beside `occupancy_steering_keeps_the_chaser_off_the_user`.
 
 - [ ] **Step 2: Verify compile-time RED**
 
@@ -155,14 +157,14 @@ Include `ai/break_ai.h` in `core_app.h` and declare the exact three interfaces. 
 
 - Clear outputs on entry. Validate User position/velocity and chassis box data as finite; require positive half extents. Normalize nonzero orientation, treating zero orientation as identity.
 - User: preserve radius `0.4`, height `2.0`, body direction `(0,0,1)`, and evaluate the existing nav-interaction rule with the actual linked flag.
-- Vehicle: copy the actual position/velocity; rotate the three axes; map local half extents to `(x, forward, up)` exactly as specified; use the Y extent for vertical bounds and the half-diagonal for gather radius.
+- Vehicle: copy the actual position/velocity; rotate the three axes; map local half extents to `(x, forward, up)` exactly as specified; compute `vertical_half = |right.y|*hx + |forward.y|*hz + |up.y|*hy`, use it for vertical bounds and the half-diagonal for gather radius.
 - Wrapper: clear the two-element output and count; append walking User first when included and always append a valid chassis. Return an error with count zero on any invalid input.
 
-In `app_chaser_occupancy_steer`, resolve the chassis before gathering. Replace the single-candidate construction with `core_app_occupancy_candidates`, propagate invalid data as `BREAK_RUNTIME_FAILED` and an unresolved handle as `BREAK_RUNTIME_STALE`, and pass the resulting array/count to the unchanged gather call.
+Move the real computation into `core_app_occupancy_steer`, which resolves the chassis before gathering, calls `core_app_occupancy_candidates`, propagates invalid candidate/library data as `BREAK_RUNTIME_FAILED` and an unresolved handle as `BREAK_RUNTIME_STALE`, and passes the resulting array/count to the unchanged gather/step. The static `app_chaser_occupancy_steer` only reads simulation velocity and forwards the real level state, occupied flag and current physics/chassis into this production function.
 
 - [ ] **Step 4: Run GREEN and mutation checks**
 
-Run `make -C build-predict -j16 test_core_app_runtime` and `./build-predict/test_core_app_runtime`; expect **147/147**. Temporarily force `out_include = true` after the User interaction check: seated composition must fail. Restore it. Temporarily omit the chassis append in the wrapper: the walking count must become 1 and seated count 0, failing both assertions. Restore it and require **147/147** again.
+Run `make -C build-predict -j16 test_core_app_runtime` and `./build-predict/test_core_app_runtime`; expect **148/148**. Temporarily force `out_include = true` after the User interaction check: seated composition must fail. Restore it. Temporarily omit the chassis append in the wrapper: the walking count must become 1 and seated count 0, failing both assertions. Restore it and require **148/148** again. Also temporarily decrement/discard the chassis count after the combined call inside `core_app_occupancy_steer`; require the new production gather test to fail, then restore the real count and rerun GREEN.
 
 Commit:
 
@@ -195,7 +197,7 @@ ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 ./b
 ctest --test-dir build-predict -R '^(test_core_app_runtime|test_break_steer_occupancy|test_vehicle)$' --output-on-failure
 ```
 
-Expected: runtime **147/147**, occupancy library **22/22**, vehicle **11/11**, with no sanitizer/leak report. Inspect actual summaries.
+Expected: runtime **148/148**, occupancy library **22/22**, vehicle **11/11**, with no sanitizer/leak report. Inspect actual summaries.
 
 - [ ] **Step 2: Update documentation**
 

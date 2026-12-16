@@ -45,6 +45,21 @@ BreakNavError core_app_occupancy_candidates(
     Vec3 user_position, Vec3 user_velocity, bool user_linked_vehicle,
     const RigidBody *chassis, BreakSteerOccupancyCandidate out[2], u32 *out_count);
 
+typedef struct CoreAppOccupancySteering {
+    PhysicsWorld *physics;       /* borrowed for the duration of the call */
+    PhysicsBodyHandle chassis;   /* resolved again on every step */
+    BreakSteerOccupancyGather gather;
+    BreakSteerOccupancyState state;
+} CoreAppOccupancySteering;
+
+/* The production gather/step. out_velocity starts as desired_velocity and
+ * stays unchanged when steering is disabled or the call fails early. */
+BreakRuntimeError core_app_occupancy_steer(
+    CoreAppOccupancySteering *steering, u32 tick,
+    Vec3 user_position, Vec3 user_velocity, bool user_linked_vehicle,
+    Vec3 chaser_position, Vec3 path_end, Vec3 desired_velocity,
+    Vec3 *out_velocity);
+
 typedef enum CoreAppRenderMode {
     CORE_APP_RENDER_RECORD = 0,
     CORE_APP_RENDER_AUTO,

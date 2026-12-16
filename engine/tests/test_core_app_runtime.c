@@ -3491,6 +3491,29 @@ TEST(occupancy_user_candidate_ignores_linked_user) {
     occupancy_chassis_fixture_destroy(physics, &vehicle);
 }
 
+TEST(occupancy_steer_gathers_real_chassis_and_filters_seated_user) {
+    Vehicle vehicle;
+    RigidBody *body = NULL;
+    PhysicsWorld *physics = occupancy_chassis_fixture(&vehicle, &body);
+    ASSERT_NOT_NULL(physics);
+    for (u32 linked = 0u; linked <= 1u; ++linked) {
+        CoreAppOccupancySteering steering;
+        memset(&steering, 0, sizeof(steering));
+        steering.physics = physics;
+        steering.chassis = vehicle.chassis;
+        Vec3 velocity = vec3(3.0f, 0.0f, 0.0f);
+        ASSERT_EQ(core_app_occupancy_steer(&steering, 1u, vec3(1.0f, 0.0f, 0.0f),
+                  vec3(0.0f, 0.0f, 0.0f), linked != 0u, vec3(0.0f, 0.0f, 0.0f),
+                  vec3(10.0f, 0.0f, 0.0f), vec3(3.0f, 0.0f, 0.0f), &velocity),
+                  BREAK_RUNTIME_OK);
+        ASSERT_EQ(steering.gather.count, linked == 0u ? 2u : 1u);
+        ASSERT_TRUE(steering.gather.neighbors[linked == 0u ? 1u : 0u].vehicle);
+        f32 speed = sqrtf(velocity.e[0] * velocity.e[0] + velocity.e[2] * velocity.e[2]);
+        ASSERT_TRUE(speed > 0.0f && speed <= 3.0f);
+    }
+    occupancy_chassis_fixture_destroy(physics, &vehicle);
+}
+
 TEST(occupancy_vehicle_candidate_uses_real_chassis_box) {
     Vehicle vehicle;
     RigidBody *body = NULL;
@@ -3529,6 +3552,20 @@ TEST(occupancy_vehicle_candidate_uses_real_chassis_box) {
     ASSERT_EQ(state.bias, 1.0f);
     ASSERT_FLOAT_EQ(result.move_dir.e[0], cosf(edge), 1e-5f);
     ASSERT_FLOAT_EQ(result.move_dir.e[2], sinf(edge), 1e-5f);
+    body->position.e[1] = 3.0f;
+    body->orientation = quat_from_axis_angle(vec3(0.0f, 0.0f, 1.0f),
+                                             0.78539816339744830962f);
+    ASSERT_EQ(core_app_vehicle_occupancy_candidate(body, &candidate), BREAK_NAV_OK);
+    f32 vertical_half = (0.9f + 0.35f) * sqrtf(0.5f);
+    ASSERT_FLOAT_EQ(candidate.bottom, 3.0f - vertical_half, 1e-5f);
+    ASSERT_FLOAT_EQ(candidate.top, 3.0f + vertical_half, 1e-5f);
+    BreakSteerOccupancyGather gather;
+    memset(&gather, 0, sizeof(gather));
+    bool gathered = false;
+    ASSERT_EQ(break_steer_occupancy_gather(&gather, true, 0.0, vec3(0.0f, 0.0f, 0.0f),
+              vec3(10.0f, 0.0f, 0.0f), &candidate, 1u, &gathered), BREAK_NAV_OK);
+    ASSERT_TRUE(gathered);
+    ASSERT_EQ(gather.count, 1u);
     body->half_extent.e[0] = NAN;
     ASSERT_EQ(core_app_vehicle_occupancy_candidate(body, &candidate), BREAK_NAV_INVALID);
     occupancy_chassis_fixture_destroy(physics, &vehicle);
@@ -6810,6 +6847,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(level_users_record_replays_to_the_same_trace);
     RUN_TEST(dead_chaser_stops_chasing);
     RUN_TEST(occupancy_user_candidate_ignores_linked_user);
+    RUN_TEST(occupancy_steer_gathers_real_chassis_and_filters_seated_user);
     RUN_TEST(occupancy_vehicle_candidate_uses_real_chassis_box);
     RUN_TEST(occupancy_steering_keeps_the_chaser_off_the_user);
     RUN_TEST(movie_drives_the_chaser_and_the_camera);

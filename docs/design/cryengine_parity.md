@@ -874,8 +874,10 @@ TDD 先缺字段编译 RED，再于仅声明字段时得到重置值 2.18（期�
 
 参考 `CPuppet::GetNavInteraction` 在 obstacle 的 `linkedVehicleEntity` 非空时返回 `NI_IGNORE`（`Puppet.cpp:2476-2494`）；`NavigateAroundObjectsBasicCheck` 特别允许未启用的车辆继续参与（`:2526-2549`），`NavigateAroundObjects` 对 `AIOBJECT_VEHICLE` 使用真实局部盒和世界变换（`:2614-2765`）。此前 core_app 只传 User 且 linked 标志恒 false，未使用已经移植的底盘矩形能力。
 
-实现 `9f77ad64`：User 的 `linked_vehicle` 改为真实 `level->vehicle.occupied`；新增真实底盘 `RigidBody` 到候选的转换和最多两项的组合入口。步行 User+底盘按此顺序传入原有 gather/step，seated 只传底盘。怠速底盘保留车辆候选；不新增 AI driver、RVO 或通用代理。四元数旋转的 X/Z/Y 世界轴映射 right/forward/up，局部 y 前向、z 向上，位置/速度/垂向范围均来自真实刚体。默认配置、导航范围、网络、Snowflake 和 checkpoint 未改。
+初版实现 `9f77ad64`：User 的 `linked_vehicle` 改为真实 `level->vehicle.occupied`；新增真实底盘 `RigidBody` 到候选的转换和最多两项的组合入口。步行 User+底盘按此顺序传入原有 gather/step，seated 只传底盘。怠速底盘保留车辆候选；不新增 AI driver、RVO 或通用代理。四元数旋转的 X/Z/Y 世界轴映射 right/forward/up，局部 y 前向、z 向上，位置/速度/垂向范围均来自真实刚体。默认配置、导航范围、网络、Snowflake 和 checkpoint 未改。
 
-证据为 **source-derived + unit/component + 既有场景回归**：`test_core_app_runtime` **147/147**，步行组合 2 项、seated 仅底盘 1 项；真实 Vehicle 旋转 90° 后近边端点 `(0.8,±1.3)`，实际 step 选择 `atan2(1.3,0.8)` 的方向。NaN 半尺寸拒绝；强制纳入 seated User 和省略底盘的变异均 RED，恢复后 GREEN。普通及 ASan+UBSan/LSan runtime 均 147/147，runtime/occupancy/vehicle focused **3/3**。原 600 tick occupancy 用例保持旧边界，deterministic 场景的 2631 条非内存行为事件逐行相同，只有 start/stop RSS/virtual 内存统计不同。
+证据为 **source-derived + unit/component + 既有场景回归**：`test_core_app_runtime` **148/148**，步行组合 2 项、seated 仅底盘 1 项；真实 Vehicle 旋转 90° 后近边端点 `(0.8,±1.3)`，实际 step 选择 `atan2(1.3,0.8)` 的方向。NaN 半尺寸拒绝；强制纳入 seated User 和省略底盘的变异均 RED，恢复后 GREEN。普通及 ASan+UBSan/LSan runtime 均 148/148，runtime/occupancy/vehicle focused **3/3**。原 600 tick occupancy 用例保持旧边界，deterministic 场景的 2631 条非内存行为事件逐行相同，只有 start/stop RSS/virtual 内存统计不同。
 
 初次测试把近边误算为 `(1.7,±2.2)`，实际失败说明前向半长 1.8、横向半宽 0.9 加 0.4 半径后应是 `(0.8,±1.3)`；已按独立几何修正测试，未为通过而改生产实现。现有导航网格从 x=-1 起而初始底盘在 x=-4，未为测试扩大网格，因此这不是近距离车辆追逐的整关验收。其它 AI、独立身体朝向、通用代理、精确圆柱求交、动态 Cry 和原生 Windows/macOS 仍不在证据范围内。
+
+独立 agent-850 初审为 With fixes，指出两项 Important：任意 roll/pitch 下仅用未旋转 Y 半尺寸错误，及 helper 测试未穿过生产调用点。新增 45° roll 用例先因 bottom 差 0.533884 失败，再改用世界 OBB 半范围 `|right.y|*hx + |forward.y|*hz + |up.y|*hy` 并通过；新增 `core_app_occupancy_steer` 及其上下文，将真实生产 gather/step 暴露给组件测试，静态关卡适配层只转发真实状态。新生产用例验证 walking 2 邻居、seated 仅底盘，调用点丢弃 count 的变异 RED，恢复后普通及 sanitizer 均 **148/148**。首轮全量的 x11_removal/myui_subproject/remote_world/Vulkan 四项失败含文件描述符和嵌套构建异常，单独 -j1 复跑 **4/4** 通过；最终全量和复审仍单独记录，不把该局部复跑当作全量通过。

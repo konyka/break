@@ -3167,8 +3167,8 @@ Chaser 位置同时是 object 1 皮肤资源的内容，冻结后不再触发 re
 
 ## 补充（2026-12-17）：占用避障的 linked User 与底盘
 
-`app_chaser_occupancy_steer` 不再手工只传 User，而是经 `core_app_occupancy_candidates` 取得最多两个真实候选。步行 User 为第一项，底盘为第二项；seated User 经 `break_steer_nav_interaction` 排除后仅保留底盘。转换函数 `core_app_occupancy_user_candidate`、`core_app_vehicle_occupancy_candidate` 分别处理角色 linked 状态和底盘 OBB；组合的失效/非法输入不会作为部分列表进入 gather。
+`app_chaser_occupancy_steer` 将真实 level 状态转交公共生产步骤 `core_app_occupancy_steer`，后者经 `core_app_occupancy_candidates` 取得最多两个真实候选。步行 User 为第一项，底盘为第二项；seated User 经 `break_steer_nav_interaction` 排除后仅保留底盘。转换函数 `core_app_occupancy_user_candidate`、`core_app_vehicle_occupancy_candidate` 分别处理角色 linked 状态和底盘 OBB；组合的失效/非法输入不会作为部分列表进入 gather。
 
 底盘转换使用实际 position、velocity、orientation 和 half extent，非零四元数归一化，零朝向按物理约定视为 identity。right/forward/up 分别来自旋转的 X/Z/Y 世界轴，局部盒按参考 y 前向、z 向上排列。这保留已有车辆矩形、速度外扩和避障算法，不新造 RVO 或通用 AI 代理。默认 `--ai-occupancy-steering` 仍关闭，未改 Snowflake、网络格式、导航网格或 checkpoint。
 
-`test_core_app_runtime` 新增两例，总计 **147/147**：seated 过滤与组合数量、真实 90° 旋转底盘的坐标映射和矩形绕行。旋转后近边端点 `(0.8,±1.3)`，真实 step 选择 `atan2(1.3,0.8)` 的边缘方向。强制包含 seated User 与省略底盘两项生产变异均 RED，恢复后 GREEN；ASan+UBSan/LSan 同数通过。focused runtime/occupancy/vehicle **3/3**，既有场景 2631 条非内存行为事件逐行一致。初始底盘在现有导航网格外，本证据不表述为完整近距离车辆追逐场景。
+`test_core_app_runtime` 新增三例，总计 **148/148**：seated 过滤与组合数量、真实生产步骤的 walking/seated gather、90° yaw 底盘的坐标映射和矩形绕行，以及 45° roll 的世界高度过滤。yaw 后近边端点 `(0.8,±1.3)`，真实 step 选择 `atan2(1.3,0.8)` 的边缘方向；roll 使用 `|right.y|*hx + |forward.y|*hz + |up.y|*hy` 计算世界 Y 半范围。强制包含 seated User、组合省略底盘、生产步骤丢弃底盘 count 的变异均 RED，恢复后 GREEN；ASan+UBSan/LSan 同数通过。focused runtime/occupancy/vehicle **3/3**，既有场景 2631 条非内存行为事件逐行一致。初始底盘在现有导航网格外，本证据不表述为完整近距离车辆追逐场景。

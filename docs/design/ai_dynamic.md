@@ -224,10 +224,10 @@ core_app 的 Chaser 在 Actor 生命 ≤ 0 后不再感知、寻路或转向，�
 
 ## 补充（2026-12-17）：seated User 与真实底盘候选
 
-`core_app_occupancy_user_candidate` 将 `level->vehicle.occupied` 传给既有 `break_steer_nav_interaction`：步行 User 保持原圆形候选，seated User 按参考 linked-vehicle 规则被排除。`core_app_vehicle_occupancy_candidate` 从已解析的底盘 `RigidBody` 生成真实车辆候选：位置/速度来自刚体，旋转后的 `(1,0,0)`、`(0,0,1)`、`(0,1,0)` 分别成为 right/forward/up；参考局部 y 前向、z 向上，半尺寸 `(hx,hy,hz)` 映射为 `(-hx,-hz,-hy)` 到 `(hx,hz,hy)`。垂向范围取实际 Y 半尺寸，收集半径取半盒对角线，保留现有圆柱近似。怠速底盘仍是有效车辆候选，不虚构 AI 驾驶员或通用代理体系。
+`core_app_occupancy_user_candidate` 将 `level->vehicle.occupied` 传给既有 `break_steer_nav_interaction`：步行 User 保持原圆形候选，seated User 按参考 linked-vehicle 规则被排除。`core_app_vehicle_occupancy_candidate` 从已解析的底盘 `RigidBody` 生成真实车辆候选：位置/速度来自刚体，旋转后的 `(1,0,0)`、`(0,0,1)`、`(0,1,0)` 分别成为 right/forward/up；参考局部 y 前向、z 向上，半尺寸 `(hx,hy,hz)` 映射为 `(-hx,-hz,-hy)` 到 `(hx,hz,hy)`。垂向半范围按世界 OBB 计算：`|right.y|*hx + |forward.y|*hz + |up.y|*hy`，支持 roll/pitch；收集半径取半盒对角线，保留现有圆柱近似。怠速底盘仍是有效车辆候选，不虚构 AI 驾驶员或通用代理体系。
 
-`core_app_occupancy_candidates` 固定按步行 User（若纳入）、底盘的顺序组合最多两项；seated 时只有底盘。`app_chaser_occupancy_steer` 只通过该组合入口调用原有 gather/step，失效句柄返回 STALE，非法物理数据返回 FAILED。默认开关不变，导航网格没有扩大，Snowflake/协议/checkpoint 均未修改。
+`core_app_occupancy_candidates` 固定按步行 User（若纳入）、底盘的顺序组合最多两项；seated 时只有底盘。公共生产步骤 `core_app_occupancy_steer` 通过该组合入口调用原有 gather/step；静态 level 适配层只提供 simulation velocity、真实 occupied 状态和当前物理句柄。失效句柄返回 STALE，非法物理数据返回 FAILED。默认开关不变，导航网格没有扩大，Snowflake/协议/checkpoint 均未修改。
 
-证据为 source-derived + unit/component：runtime 由 145 增至 **147/147**，真实 `Vehicle` 旋转 90° 后检查坐标轴和局部盒体，再以真实 `break_steer_occupancy_step` 验证近边 `(0.8,±1.3)` 对应 `atan2(1.3,0.8)` 的绕行方向。步行为两项、seated 为一项，NaN 半尺寸拒绝。强制纳入 seated User、组合时省略底盘两项变异均 RED，恢复后 GREEN。普通与 ASan+UBSan/LSan 均 147/147，focused runtime/occupancy/vehicle CTest **3/3**。原 600 tick 场景保持旧边界，deterministic 场景的 2631 条非内存行为事件逐行一致；仅 start/stop RSS/virtual 统计不同。
+证据为 source-derived + unit/component：runtime 由 145 增至 **148/148**，真实 `Vehicle` 旋转 90° 后检查坐标轴和局部盒体，再以真实 `break_steer_occupancy_step` 验证近边 `(0.8,±1.3)` 对应 `atan2(1.3,0.8)` 的绕行方向。步行为两项、seated 为一项，NaN 半尺寸拒绝。强制纳入 seated User、组合时省略底盘两项变异均 RED，恢复后 GREEN。普通与 ASan+UBSan/LSan 均 148/148，focused runtime/occupancy/vehicle CTest **3/3**。原 600 tick 场景保持旧边界，deterministic 场景的 2631 条非内存行为事件逐行一致；仅 start/stop RSS/virtual 统计不同。独立复审后新增穿过 `core_app_occupancy_steer` 的 walking/seated gather 用例，并补 45° roll 的世界 Y 半范围 `|right.y|*hx + |forward.y|*hz + |up.y|*hy`；前者防止调用点漏接，后者先 RED 后 GREEN，最终普通与 sanitizer 均 148/148。
 
 边界：没有为了测试把导航网格扩到初始 `x=-4` 的底盘处，因此这些结果不是近距离载具追逐的整关验收。其它 AI、通用实体代理、独立身体朝向、精确物理圆柱/OBB 求交、RVO 和动态 Cry 对照仍未交付。

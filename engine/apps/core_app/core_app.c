@@ -149,8 +149,7 @@ typedef struct CoreLevel {
     bool chaser_was_dead;
     BreakAiPath chase_path;
     BreakNavFollower follower;
-    BreakSteerOccupancyState occupancy_state;
-    BreakSteerOccupancyGather occupancy_gather;
+    CoreAppOccupancySteering occupancy;
     BreakBlackboard board;
     BreakAiObstacleHandle wall;
     CharacterController chaser_character;
@@ -1443,23 +1442,30 @@ BreakNavError core_app_vehicle_occupancy_candidate(
         if (!isfinite(body->orientation.e[axis])) return BREAK_NAV_INVALID;
         orientation_length += body->orientation.e[axis] * body->orientation.e[axis];
     }
+    if (!isfinite(orientation_length)) return BREAK_NAV_INVALID;
     Quat orientation = QUAT_IDENTITY;
     if (orientation_length > 1e-12f) orientation = quat_normalize(body->orientation);
+    Vec3 axis_right = quat_rotate_vec3(orientation, vec3(1.0f, 0.0f, 0.0f));
+    Vec3 axis_forward = quat_rotate_vec3(orientation, vec3(0.0f, 0.0f, 1.0f));
+    Vec3 axis_up = quat_rotate_vec3(orientation, vec3(0.0f, 1.0f, 0.0f));
+    f32 vertical_half = fabsf(axis_right.e[1]) * body->half_extent.e[0] +
+                        fabsf(axis_forward.e[1]) * body->half_extent.e[2] +
+                        fabsf(axis_up.e[1]) * body->half_extent.e[1];
     f32 radius_squared = body->half_extent.e[0] * body->half_extent.e[0] +
                          body->half_extent.e[1] * body->half_extent.e[1] +
                          body->half_extent.e[2] * body->half_extent.e[2];
-    f32 bottom = body->position.e[1] - body->half_extent.e[1];
-    f32 top = body->position.e[1] + body->half_extent.e[1];
-    if (!isfinite(orientation_length) || !isfinite(radius_squared) ||
+    f32 bottom = body->position.e[1] - vertical_half;
+    f32 top = body->position.e[1] + vertical_half;
+    if (!isfinite(vertical_half) || !isfinite(radius_squared) ||
         !isfinite(bottom) || !isfinite(top)) {
         return BREAK_NAV_INVALID;
     }
     out->neighbor.position = body->position;
     out->neighbor.vehicle = true;
     out->neighbor.velocity = body->velocity;
-    out->neighbor.axis_right = quat_rotate_vec3(orientation, vec3(1.0f, 0.0f, 0.0f));
-    out->neighbor.axis_forward = quat_rotate_vec3(orientation, vec3(0.0f, 0.0f, 1.0f));
-    out->neighbor.axis_up = quat_rotate_vec3(orientation, vec3(0.0f, 1.0f, 0.0f));
+    out->neighbor.axis_right = axis_right;
+    out->neighbor.axis_forward = axis_forward;
+    out->neighbor.axis_up = axis_up;
     out->neighbor.body_dir = out->neighbor.axis_forward;
     out->neighbor.local_min = vec3(-body->half_extent.e[0], -body->half_extent.e[2],
                                    -body->half_extent.e[1]);
@@ -1491,32 +1497,37 @@ BreakNavError core_app_occupancy_candidates(
 /* CPuppet::NavigateAroundObjects for the Chaser with the User and the current
  * chassis: gather on the reference period and cylinder, then steer the wish
  * on the occupancy map. The avoidance radius is the BasicAITable value. */
-static BreakRuntimeError app_chaser_occupancy_steer(CoreLevel *level, u32 tick,
-                                                    Vec3 user_position, Vec3 *velocity) {
-    f32 speed = sqrtf(velocity->e[0] * velocity->e[0] + velocity->e[2] * velocity->e[2]);
-    Vec3 move_dir = speed > 0.0f ? vec3(velocity->e[0] / speed, 0.0f, velocity->e[2] / speed)
+BreakRuntimeError core_app_occupancy_steer(
+    CoreAppOccupancySteering *steering, u32 tick,
+    Vec3 user_position, Vec3 user_velocity, bool user_linked_vehicle,
+    Vec3 chaser_position, Vec3 path_end, Vec3 desired_velocity,
+    Vec3 *out_velocity) {
+    if (out_velocity) *out_velocity = desired_velocity;
+    if (!steering || !steering->physics || !out_velocity ||
+        !occupancy_finite_vec3(user_position) || !occupancy_finite_vec3(user_velocity) ||
+        !occupancy_finite_vec3(chaser_position) || !occupancy_finite_vec3(path_end) ||
+        !occupancy_finite_vec3(desired_velocity)) {
+        return BREAK_RUNTIME_INVALID;
+    }
+    f32 speed = sqrtf(desired_velocity.e[0] * desired_velocity.e[0] +
+                      desired_velocity.e[2] * desired_velocity.e[2]);
+    if (!isfinite(speed)) return BREAK_RUNTIME_INVALID;
+    Vec3 move_dir = speed > 0.0f ? vec3(desired_velocity.e[0] / speed, 0.0f,
+                                       desired_velocity.e[2] / speed)
                                  : vec3(0.0f, 0.0f, 0.0f);
     bool enabled = speed > 0.01f;
-    Vec3 user_velocity = vec3(0.0f, 0.0f, 0.0f);
-    if (core_app_simulation_user_velocity(level->simulation, &user_velocity) !=
-        BREAK_RUNTIME_OK) {
-        return BREAK_RUNTIME_FAILED;
-    }
-    RigidBody *chassis = physics_body_resolve(level->physics, level->vehicle.chassis);
+    RigidBody *chassis = physics_body_resolve(steering->physics, steering->chassis);
     if (!chassis) return BREAK_RUNTIME_STALE;
     BreakSteerOccupancyCandidate candidates[2];
     u32 candidate_count = 0u;
     if (core_app_occupancy_candidates(user_position, user_velocity,
-                                      level->vehicle.occupied, chassis,
+                                      user_linked_vehicle, chassis,
                                       candidates, &candidate_count) != BREAK_NAV_OK) {
         return BREAK_RUNTIME_FAILED;
     }
-    Vec3 path_end = level->follower.path.count > 0u
-                        ? level->follower.path.points[level->follower.path.count - 1u]
-                        : level->chaser_position;
     bool gathered = false;
-    if (break_steer_occupancy_gather(&level->occupancy_gather, enabled,
-                                     (f64)tick * (f64)CORE_APP_FIXED_DT, level->chaser_position,
+    if (break_steer_occupancy_gather(&steering->gather, enabled,
+                                     (f64)tick * (f64)CORE_APP_FIXED_DT, chaser_position,
                                      path_end, candidates, candidate_count, &gathered) !=
         BREAK_NAV_OK) {
         return BREAK_RUNTIME_FAILED;
@@ -1524,7 +1535,7 @@ static BreakRuntimeError app_chaser_occupancy_steer(CoreLevel *level, u32 tick,
     if (!enabled) return BREAK_RUNTIME_OK;
     BreakSteerOccupancyAgent agent;
     memset(&agent, 0, sizeof(agent));
-    agent.position = level->chaser_position;
+    agent.position = chaser_position;
     agent.body_dir = move_dir;
     agent.move_dir = move_dir;
     agent.desired_speed = speed;
@@ -1532,15 +1543,32 @@ static BreakRuntimeError app_chaser_occupancy_steer(CoreLevel *level, u32 tick,
     agent.path_radius = CORE_APP_CHASER_PATH_RADIUS;
     agent.avoidance_radius = CORE_APP_CHASER_AVOIDANCE_RADIUS;
     BreakSteerOccupancyResult steered;
-    if (break_steer_occupancy_step(&level->occupancy_state, &agent,
-                                   level->occupancy_gather.neighbors,
-                                   level->occupancy_gather.count, CORE_APP_FIXED_DT,
+    if (break_steer_occupancy_step(&steering->state, &agent,
+                                   steering->gather.neighbors,
+                                   steering->gather.count, CORE_APP_FIXED_DT,
                                    &steered) != BREAK_NAV_OK) {
         return BREAK_RUNTIME_FAILED;
     }
-    *velocity = vec3(steered.move_dir.e[0] * steered.desired_speed, 0.0f,
-                     steered.move_dir.e[2] * steered.desired_speed);
+    *out_velocity = vec3(steered.move_dir.e[0] * steered.desired_speed, 0.0f,
+                         steered.move_dir.e[2] * steered.desired_speed);
     return BREAK_RUNTIME_OK;
+}
+
+static BreakRuntimeError app_chaser_occupancy_steer(CoreLevel *level, u32 tick,
+                                                    Vec3 user_position, Vec3 *velocity) {
+    Vec3 user_velocity = vec3(0.0f, 0.0f, 0.0f);
+    if (core_app_simulation_user_velocity(level->simulation, &user_velocity) !=
+        BREAK_RUNTIME_OK) {
+        return BREAK_RUNTIME_FAILED;
+    }
+    Vec3 path_end = level->follower.path.count > 0u
+                        ? level->follower.path.points[level->follower.path.count - 1u]
+                        : level->chaser_position;
+    level->occupancy.physics = level->physics;
+    level->occupancy.chassis = level->vehicle.chassis;
+    return core_app_occupancy_steer(&level->occupancy, tick, user_position, user_velocity,
+                                    level->vehicle.occupied, level->chaser_position,
+                                    path_end, *velocity, velocity);
 }
 
 /* A dead Chaser is a disabled AI agent: it keeps its last position and no
@@ -1566,8 +1594,7 @@ static BreakRuntimeError app_tick_chaser(CoreApp *app, u32 tick) {
         level->chaser_character = character_create(level->chaser_spawn, 0.4f, 1.0f);
         memset(&level->chase_path, 0, sizeof(level->chase_path));
         memset(&level->follower, 0, sizeof(level->follower));
-        memset(&level->occupancy_state, 0, sizeof(level->occupancy_state));
-        memset(&level->occupancy_gather, 0, sizeof(level->occupancy_gather));
+        memset(&level->occupancy, 0, sizeof(level->occupancy));
     }
     Vec3 user_position;
     BreakRuntimeError result = core_app_simulation_user_position(level->simulation,
@@ -2933,8 +2960,7 @@ static BreakRuntimeError app_apply_state(CoreLevel *level, const CoreAppRuntimeS
     level->board.target = level->board.seen ? level->user : (Entity){0u, 0u};
     memset(&level->chase_path, 0, sizeof(level->chase_path));
     memset(&level->follower, 0, sizeof(level->follower));
-    memset(&level->occupancy_state, 0, sizeof(level->occupancy_state));
-    memset(&level->occupancy_gather, 0, sizeof(level->occupancy_gather));
+    memset(&level->occupancy, 0, sizeof(level->occupancy));
     level->chase_nav_version = break_ai_nav_version(level->ai);
     level->previous_user_position = state->user_position;
     level->previous_user_position_valid = true;
