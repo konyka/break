@@ -127,3 +127,11 @@ arm64 lane 新增三个 `test_break_flow_*`（graph 8、serial 6、runtime 12 �
 `BREAKFG` 升到 v3：节点记录 132 字节，100..119 为 `j..n`，120 为 flags，124 为 preset，128..131 为保留字（非零拒绝）。preset 按补码可移植解码，覆盖 -1 与 INT32_MIN。v1（80 字节）与 v2（104 字节）由独立逐字节夹具覆盖读取与保留字拒绝。跨架构 golden 为 492 字节、FNV-1a `6fc17e0ff3e4358a`，已由独立 Python 解码核对；正式 `level.fg` 由 baker 重新生成为 v3。
 
 测试先 RED 后 GREEN：runtime 22/22（三端口激活、Stop、Ex 回滚）；serial 9/9（v3 golden、往返、负 preset、保留字、v1/v2 夹具）；core_app 124/124。变异 Frequency→Trigger、Stop 失效、回滚谓词漏掉 Ex、core_app 级 Frequency no-op 与 Stop→Trigger 均判红。
+
+## 13. Camera 值/向量输入激活（2026-12-16）
+
+新增 `BREAK_FLOW_PORT_VECTOR`，EVENT 增加向量输出端口与 `break_flow_runtime_post_vector`。Camera 的 pos/dir 为 VECTOR，roll/active 与 CameraYPR 的 yaw/pitch/roll 为 VALUE；同一端口号的输入/输出方向由链接的源/目标角色区分，旧 EXEC/VALUE 规则不变。v3 节点布局不扩展，新类型与 kind 3 由旧 reader 拒绝，既有 golden 不变。
+
+仅含 Camera 节点的图启用数据激活，旧图的拉取求值、事件数和预算不变。EVENT 按原始负载类型只发 scalar 或 vector；scalar 可经数学节点到 Camera，所有匹配 fan-out 链接按链接顺序入队，目标端口和负载完整保留。数学与 Camera 输入状态从节点字段初始化，激活只更新一个输入，其余沿用已存值。Camera 使用运行时宿主，按节点实体判定本地控制对象；输入状态和宿主在 tick 失败时一并回滚。
+
+测试：graph 10/10、serial 9/9、runtime 28/28。覆盖 math→YPR、vector→Camera、非零端口、本地实体、提交失败回滚、scalar/vector fan-out 与负载类型隔离。六项有效运行时变异均判红；fan-out 丢弃和 scalar/vector 交叉零值由独立复审发现，补回归后修复。定期 Update 与 core_app 相机适配见后续步骤。

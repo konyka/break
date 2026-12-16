@@ -17171,3 +17171,10 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 
 - 新计划：`docs/superpowers/plans/2026-12-16-camera-flow-activation.md`。 Camera 节点不能用现有 exec-only 模型直接注册，计划依次交付 VECTOR 端口、标量/向量输入激活、定期 Update 与完整回滚、core_app 活动视图适配；仅含 Camera 的图启用新路径，避免改变旧图预算和事件数。
 - 远端 CI：`5beb6dc8` 的 run 49676742247 与 `481b1d9d` 的 run 49679398386 均为 success（含 macOS 作业，按配置跳过项不计入通过）。之后提交的远端工作流仍以 Actions 当前状态为准，不提前写成功。
+
+
+## Camera 流图值/向量输入激活（2026-12-16）
+
+- `BREAK_FLOW_PORT_VECTOR`、Camera/CameraYPR 节点、scalar/vector 输入激活、数学输入状态、运行时 Camera 宿主和失败回滚已交付；旧图不启用新路径。
+- 验证：graph 10/10、serial 9/9、runtime 28/28、core_app 127/127，普通及 ASan+UBSan focused 各 5/5。六项有效变异判红；独立复审发现的 fan-out 丢弃和负载类型交叉问题已补测试并修复，复审通过。
+- 定期 Update 与 core_app 系统相机接线仍属后续切片。完整 CTest 679 项 0 失败、4 项按配置跳过。
