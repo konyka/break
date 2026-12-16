@@ -17159,3 +17159,9 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 
 - `--environment-shake-radius R` 与 `--environment-shake-amount A` 可覆盖参考属性并启用源，选项顺序无关；共享有限浮点解析移出 transport-only 条件，离线构建仍可用。
 - `test_core_app_target_contract` 通过，含非零 Radius 在位置选项前/后及单独使用的三次真实 CLI 逐行对照；将位置选项改为重置 Radius 的变异判红；故意缺少 core_app 的负例要求文件存在 guard，已覆盖三项 compat 合同。真实 CLI：Radius 0 与无 Shake 对照逐值相同，Amount 0.1 的 11 帧均与默认不同，NaN 半径以 2 拒绝。完整 CTest 679 项 0 失败、4 项按配置跳过；ASan+UBSan focused 3/3。独立复审无 Critical/Important 项。
+
+## Environment Shake 的真实 Vulkan 截图（2026-12-16）
+
+- 本机 NVIDIA RTX A5000 Laptop GPU、Vulkan、640×480，同一第 10 tick 截图对照：默认 Shake 有 849 个像素通道字节不同；`--environment-shake-amount 1` 有 13269 个不同，中央物体位置可见偏移。启用、普通与加强运行均成功退出并生成 PPM。
+- 范围：只验收 Environment Shake 的 GPU 路径，不扩展为全部过场、Windows/macOS 或其他 GPU 的证据。
+- 已知警告：三次运行（含普通对照）均出现同一条 swapchain acquire-signal 未等待的 Vulkan validation 警告；它不是 Shake 引入的差异，本切片未修复该无关渲染问题。
