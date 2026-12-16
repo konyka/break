@@ -1061,6 +1061,38 @@ TEST(runtime_weapon_spread_updates_once_after_zero_cooldown_shot) {
     runtime_fixture_destroy(&fixture);
 }
 
+TEST(runtime_weapon_clock_advances_for_each_accepted_shot) {
+    for (u32 projectile = 0u; projectile < 2u; ++projectile) {
+        RuntimeFixture fixture;
+        ASSERT_TRUE(runtime_fixture_init_mode(&fixture, projectile != 0u, 0.0f, 0.0f));
+        core_app_combat_destroy(fixture.runtime);
+        fixture.transport.weapon_spread = true;
+        fixture.transport.spread_seed = 3u;
+        fixture.runtime = core_app_combat_create(&fixture.transport);
+        ASSERT_NOT_NULL(fixture.runtime);
+        CoreAppCombatBinding binding = {
+            .actors = fixture.kernel, .physics = fixture.physics, .user = fixture.user,
+            .chaser = fixture.chaser, .level_generation = COMBAT_LEVEL
+        };
+        ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &binding));
+        ASSERT_TRUE(core_app_combat_open(fixture.runtime, COMBAT_CONNECTION));
+        f32 spread = -1.0f;
+        for (u64 shot = 1u; shot <= 3u; ++shot) {
+            ASSERT_TRUE(runtime_deliver(&fixture, shot, shot, (u32)shot));
+            ASSERT_TRUE(core_app_combat_tick(fixture.runtime, (u32)shot));
+            ASSERT_EQ(break_kernel_weapon_spread(fixture.kernel, fixture.user, vec3(0, 0, 0), &spread),
+                      BREAK_KERNEL_OK);
+            f32 frame = 1.0f / 60.0f;
+            f32 expected = shot == 1u ? 1.5f + 0.8f - frame * 1.5f / 1.25f : 3.0f;
+            ASSERT_FLOAT_EQ(spread, expected, 1e-5f);
+        }
+        CoreAppCombatStats stats;
+        ASSERT_TRUE(core_app_combat_stats(fixture.runtime, &stats));
+        ASSERT_EQ(stats.session.accepted, 3u);
+        runtime_fixture_destroy(&fixture);
+    }
+}
+
 /* Hitscan spread includes the User speed term: the runtime measures the
  * User velocity from consecutive combat ticks whenever spread is enabled,
  * not only for projectiles, and hands it to the Session. */
@@ -1379,6 +1411,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(runtime_reports_aspect_failure_without_rolling_back_damage);
     RUN_TEST(runtime_projectile_damage_drop_configuration);
     RUN_TEST(runtime_weapon_spread_updates_once_after_zero_cooldown_shot);
+    RUN_TEST(runtime_weapon_clock_advances_for_each_accepted_shot);
     RUN_TEST(runtime_weapon_spread_is_off_by_default);
     RUN_TEST(runtime_hitscan_spread_uses_measured_user_velocity);
     RUN_TEST(runtime_spread_uses_bound_user_in_air_time);

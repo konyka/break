@@ -815,6 +815,10 @@ bool core_app_combat_tick(CoreAppCombatRuntime *runtime, u64 tick) {
         runtime->previous_user_position = current_user_position;
         runtime->has_previous_user_position = true;
     }
+    if (runtime->tick_ok &&
+        break_kernel_weapon_tick(runtime->kernel, runtime->user, 1u) != BREAK_KERNEL_OK) {
+        runtime->tick_ok = false;
+    }
     if (runtime->tick_ok && runtime->projectiles &&
         break_combat_session_advance(runtime->session, CORE_APP_FIXED_DT,
                                      tick, frame_start_ns) != BREAK_KERNEL_OK) {

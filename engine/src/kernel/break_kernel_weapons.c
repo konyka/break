@@ -3,6 +3,12 @@
 #include <math.h>
 #include <string.h>
 
+enum {
+    WEAPON_SPREAD_COOLDOWN_NONE = 0,
+    WEAPON_SPREAD_COOLDOWN_ACTIVE,
+    WEAPON_SPREAD_COOLDOWN_EXPIRED
+};
+
 static BreakKernelError weapon_error(const BreakKernel *kernel, u32 weapon_id) {
     if (weapon_id == 0 || weapon_id > BREAK_KERNEL_MAX_ITEMS) {
         return BREAK_KERNEL_INVALID;
@@ -40,6 +46,7 @@ static void clear_weapon(BreakKernelActor *actor) {
     actor->fired = false;
     actor->spread_update_required = false;
     actor->last_spread_update_tick = UINT32_MAX;
+    actor->spread_update_cooldown_stage = WEAPON_SPREAD_COOLDOWN_NONE;
 }
 
 static void clear_equipment(BreakKernelActor *actor) {
@@ -51,6 +58,7 @@ static void clear_equipment(BreakKernelActor *actor) {
     actor->fired = false;
     actor->spread_update_required = false;
     actor->last_spread_update_tick = UINT32_MAX;
+    actor->spread_update_cooldown_stage = WEAPON_SPREAD_COOLDOWN_NONE;
 }
 
 void break_kernel_weapons_on_despawn(BreakKernel *kernel, u32 slot) {
@@ -272,6 +280,9 @@ BreakKernelError break_kernel_weapon_fire(BreakKernel *kernel, Entity entity, Br
     actor->next_fire_tick = next_fire_tick;
     actor->fired = true;
     actor->spread_update_required = true;
+    actor->spread_update_cooldown_stage = weapon->fire_interval_ticks != 0u
+                                              ? WEAPON_SPREAD_COOLDOWN_ACTIVE
+                                              : WEAPON_SPREAD_COOLDOWN_NONE;
     kernel->fire_sequence = sequence;
     out_intent->shooter = entity;
     out_intent->weapon_id = actor->weapon_id;
@@ -348,9 +359,8 @@ BreakKernelError break_kernel_weapon_spread_update_if_required(
     BreakKernelError result = equipped_slot(kernel, entity, &slot);
     if (result != BREAK_KERNEL_OK) return result;
     BreakKernelActor *actor = &kernel->actors[slot];
-    bool cooldown_active = actor->last_spread_update_tick != UINT32_MAX &&
-                           actor->now_tick < actor->next_fire_tick;
-    if ((!actor->spread_update_required && !cooldown_active) ||
+    if ((!actor->spread_update_required &&
+         actor->spread_update_cooldown_stage == WEAPON_SPREAD_COOLDOWN_NONE) ||
         actor->last_spread_update_tick == actor->now_tick) {
         return BREAK_KERNEL_OK;
     }
@@ -358,6 +368,12 @@ BreakKernelError break_kernel_weapon_spread_update_if_required(
     if (result != BREAK_KERNEL_OK) return result;
     actor->spread_update_required = false;
     actor->last_spread_update_tick = actor->now_tick;
+    if (actor->spread_update_cooldown_stage == WEAPON_SPREAD_COOLDOWN_ACTIVE &&
+        actor->now_tick >= actor->next_fire_tick) {
+        actor->spread_update_cooldown_stage = WEAPON_SPREAD_COOLDOWN_EXPIRED;
+    } else if (actor->spread_update_cooldown_stage == WEAPON_SPREAD_COOLDOWN_EXPIRED) {
+        actor->spread_update_cooldown_stage = WEAPON_SPREAD_COOLDOWN_NONE;
+    }
     *out_updated = true;
     return BREAK_KERNEL_OK;
 }
