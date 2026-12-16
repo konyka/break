@@ -7,6 +7,7 @@
 #include "../apps/core_app/scenario.h"
 #include "../apps/core_app/core_app.h"
 #include "../apps/core_app/core_app_audio.h"
+#include "../apps/core_app/core_app_checkpoint.h"
 #include "../apps/core_app/core_app_input.h"
 #include "../apps/core_app/core_app_render.h"
 #include "../apps/core_app/core_app_simulation.h"
@@ -3824,6 +3825,90 @@ static bool remove_core_app_test_dir(const char *root) {
     return TEST_RMDIR(root) == 0 && ok;
 }
 
+static u32 checkpoint_le32(const u8 *bytes) {
+    return (u32)bytes[0] | ((u32)bytes[1] << 8u) |
+           ((u32)bytes[2] << 16u) | ((u32)bytes[3] << 24u);
+}
+
+static void checkpoint_put_le32(u8 *bytes, u32 value) {
+    bytes[0] = (u8)value;
+    bytes[1] = (u8)(value >> 8u);
+    bytes[2] = (u8)(value >> 16u);
+    bytes[3] = (u8)(value >> 24u);
+}
+
+static f32 checkpoint_f32(const u8 *bytes) {
+    const u32 bits = checkpoint_le32(bytes);
+    f32 value;
+    memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
+static u64 checkpoint_fnv1a64(const u8 *bytes, usize size) {
+    u64 hash = 14695981039346656037ULL;
+    for (usize i = 0u; i < size; ++i) {
+        hash ^= bytes[i];
+        hash *= 1099511628211ULL;
+    }
+    return hash;
+}
+
+static bool checkpoint_rewrite_runtime(const char *root, u32 version, u32 body_bytes,
+                                       usize output_size) {
+    if (output_size == 0u || output_size > 544u) return false;
+    static const u32 kinds[] = {
+        CORE_APP_CHECKPOINT_SCENE, CORE_APP_CHECKPOINT_FLOW,
+        CORE_APP_CHECKPOINT_ACTORS, CORE_APP_CHECKPOINT_RUNTIME
+    };
+    CoreAppCheckpointFile files[4];
+    u64 generation = 0u, other_generation = 0u;
+    for (u32 i = 0u; i < 4u; ++i) {
+        if (core_app_checkpoint_find(root, kinds[i], &files[i],
+                                     i == 3u ? &generation : &other_generation) !=
+            BREAK_RUNTIME_OK) {
+            return false;
+        }
+    }
+    char path[PLATFORM_FS_PATH_CAPACITY];
+    if (snprintf(path, sizeof(path), "%s/%s", root, files[3].name) >= (int)sizeof(path)) {
+        return false;
+    }
+    u8 runtime[544];
+    FILE *file = fopen(path, "rb");
+    if (!file) return false;
+    const bool read = fread(runtime, 1u, sizeof(runtime), file) == sizeof(runtime) &&
+                      fgetc(file) == EOF;
+    if (fclose(file) != 0 || !read || files[3].size != sizeof(runtime) ||
+        memcmp(runtime, "CORERUN1", 8u) != 0 || checkpoint_le32(runtime + 8u) != 6u ||
+        checkpoint_le32(runtime + 12u) != 528u) {
+        return false;
+    }
+    checkpoint_put_le32(runtime + 8u, version);
+    checkpoint_put_le32(runtime + 12u, body_bytes);
+    if (generation != 1u) return false;
+    for (u32 i = 0u; i < 4u; ++i) {
+        char old_path[PLATFORM_FS_PATH_CAPACITY];
+        char *suffix = strrchr(files[i].name, '_');
+        if (!suffix || suffix[1] != '1' || suffix[2] != '.' ||
+            snprintf(old_path, sizeof(old_path), "%s/%s", root, files[i].name) >=
+                (int)sizeof(old_path)) {
+            return false;
+        }
+        suffix[1] = '2';
+        if (snprintf(path, sizeof(path), "%s/%s", root, files[i].name) >= (int)sizeof(path) ||
+            rename(old_path, path) != 0) {
+            return false;
+        }
+    }
+    file = fopen(path, "wb");
+    if (!file) return false;
+    const bool written = fwrite(runtime, 1u, output_size, file) == output_size;
+    if (fclose(file) != 0 || !written) return false;
+    files[3].size = output_size;
+    files[3].hash = checkpoint_fnv1a64(runtime, output_size);
+    return core_app_checkpoint_write_manifest(root, files, 4u, 2u) == BREAK_RUNTIME_OK;
+}
+
 static bool prepare_view_shake_assets(const char *root, u32 mode) {
     static const char *const names[] = {
         "level.bscn", "actors.sidecar", "director.lua", "user.lua", "chaser.lua",
@@ -3944,6 +4029,20 @@ finished:
     if (file) fclose(file);
     break_flow_graph_destroy(graph);
     return ok;
+}
+
+static bool trace_contains(const char *path, const char *text) {
+    FILE *file = fopen(path, "rb");
+    if (!file) return false;
+    char line[2048];
+    bool found = false;
+    while (fgets(line, (int)sizeof(line), file)) {
+        if (strstr(line, text)) {
+            found = true;
+            break;
+        }
+    }
+    return fclose(file) == 0 && found;
 }
 
 static bool movie_view_trace_run(const char *asset_root, const char *scenario_path,
@@ -5932,6 +6031,269 @@ TEST(environment_shake_rejects_out_of_range_lua_values) {
     (void)TEST_RMDIR(assets);
 }
 
+TEST(environment_shake_checkpoint_restores_script_properties) {
+    static const char save_scenario[] =
+        "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n"
+        "1 level\n1 key w 1\n45 save\n45 key w 0\n90 quit\n";
+    static const char load_scenario[] =
+        "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n1 level\n1 load\n90 quit\n";
+    static const char movie_text[] = "<Sequence EndTime=\"5\"><Nodes/></Sequence>";
+    static MovieViewTrace saved, expected, restored;
+    char save_assets[512], load_assets[512], checkpoint[512];
+    char scenario_path[512], movie_path[512];
+    char save_trace[512], expected_trace[512], load_trace[512];
+    char script_path[PLATFORM_FS_PATH_CAPACITY], runtime_path[PLATFORM_FS_PATH_CAPACITY];
+    FILE *file;
+    test_tmp(save_assets, sizeof(save_assets), "core_app_shake_save_assets");
+    test_tmp(load_assets, sizeof(load_assets), "core_app_shake_load_assets");
+    test_tmp(checkpoint, sizeof(checkpoint), "core_app_shake_checkpoint");
+    ASSERT_TRUE(prepare_view_shake_assets(save_assets, 0u));
+    ASSERT_TRUE(prepare_view_shake_assets(load_assets, 0u));
+    ASSERT_TRUE(platform_mkdir(checkpoint));
+    (void)snprintf(script_path, sizeof(script_path), "%s/shake.lua", save_assets);
+    file = fopen(script_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs("Properties = {Radius = 30.0, Shake = 0.2}\n"
+                "function get_radius() return Properties.Radius end\n"
+                "function get_shake() return Properties.Shake end\n", file);
+    (void)fclose(file);
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_shake_save_scenario");
+    test_tmp(movie_path, sizeof(movie_path), "core_app_shake_save_xml");
+    test_tmp(save_trace, sizeof(save_trace), "core_app_shake_save_trace");
+    test_tmp(expected_trace, sizeof(expected_trace), "core_app_shake_expected_trace");
+    test_tmp(load_trace, sizeof(load_trace), "core_app_shake_load_trace");
+    file = fopen(scenario_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(save_scenario, file);
+    (void)fclose(file);
+    file = fopen(movie_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(movie_text, file);
+    (void)fclose(file);
+    ASSERT_TRUE(movie_view_trace_run(save_assets, scenario_path, save_trace,
+                                     movie_path, checkpoint, &saved, true));
+    CoreAppCheckpointFile runtime_file;
+    u64 generation = 0u;
+    ASSERT_EQ(core_app_checkpoint_find(checkpoint, CORE_APP_CHECKPOINT_RUNTIME,
+                                       &runtime_file, &generation), BREAK_RUNTIME_OK);
+    ASSERT_EQ(runtime_file.size, 544u);
+    ASSERT_EQ(generation, 1u);
+    (void)snprintf(runtime_path, sizeof(runtime_path), "%s/%s", checkpoint, runtime_file.name);
+    file = fopen(runtime_path, "rb");
+    ASSERT_NOT_NULL(file);
+    u8 runtime[544];
+    ASSERT_EQ(fread(runtime, 1u, sizeof(runtime), file), sizeof(runtime));
+    ASSERT_EQ(fclose(file), 0);
+    ASSERT_EQ(memcmp(runtime, "CORERUN1", 8u), 0);
+    ASSERT_EQ(checkpoint_le32(runtime + 8u), 6u);
+    ASSERT_EQ(checkpoint_le32(runtime + 12u), 528u);
+    ASSERT_EQ(checkpoint_f32(runtime + 520u), 0.0f);
+    ASSERT_EQ(checkpoint_f32(runtime + 524u), 1.0f);
+    ASSERT_EQ(checkpoint_f32(runtime + 528u), 0.0f);
+    ASSERT_EQ(checkpoint_f32(runtime + 532u), 30.0f);
+    ASSERT_EQ(checkpoint_f32(runtime + 536u), 0.2f);
+    ASSERT_EQ(checkpoint_le32(runtime + 540u), 1u);
+    file = fopen(scenario_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(load_scenario, file);
+    (void)fclose(file);
+    ASSERT_TRUE(movie_view_trace_run(save_assets, scenario_path, expected_trace,
+                                     movie_path, checkpoint, &expected, true));
+    ASSERT_TRUE(movie_view_trace_run(load_assets, scenario_path, load_trace,
+                                     movie_path, checkpoint, &restored, true));
+    u32 different = 0u;
+    for (u32 tick = 1u; tick <= 89u; ++tick) {
+        for (u32 axis = 0u; axis < 3u; ++axis) {
+            if (fabs(expected.eye[tick][axis] - restored.eye[tick][axis]) > 1e-4) different++;
+        }
+    }
+    (void)remove(scenario_path);
+    (void)remove(movie_path);
+    (void)remove(save_trace);
+    (void)remove(expected_trace);
+    (void)remove(load_trace);
+    ASSERT_TRUE(remove_core_app_test_dir(save_assets));
+    ASSERT_TRUE(remove_core_app_test_dir(load_assets));
+    ASSERT_TRUE(remove_core_app_test_dir(checkpoint));
+    ASSERT_EQ(different, 0u);
+}
+
+TEST(environment_shake_v5_checkpoint_loads_without_a_saved_source) {
+    static const char save_scenario[] =
+        "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n"
+        "1 level\n45 save\n90 quit\n";
+    static const char load_scenario[] =
+        "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n1 level\n1 load\n90 quit\n";
+    static const char movie_text[] = "<Sequence EndTime=\"5\"><Nodes/></Sequence>";
+    static MovieViewTrace saved, expected, restored;
+    char assets[512], checkpoint[512], scenario_path[512], movie_path[512];
+    char save_trace[512], expected_trace[512], load_trace[512];
+    char script_path[PLATFORM_FS_PATH_CAPACITY];
+    FILE *file;
+    test_tmp(assets, sizeof(assets), "core_app_shake_v5_assets");
+    test_tmp(checkpoint, sizeof(checkpoint), "core_app_shake_v5_checkpoint");
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_shake_v5_scenario");
+    test_tmp(movie_path, sizeof(movie_path), "core_app_shake_v5_xml");
+    test_tmp(save_trace, sizeof(save_trace), "core_app_shake_v5_save_trace");
+    test_tmp(expected_trace, sizeof(expected_trace), "core_app_shake_v5_expected_trace");
+    test_tmp(load_trace, sizeof(load_trace), "core_app_shake_v5_load_trace");
+    ASSERT_TRUE(prepare_view_shake_assets(assets, 0u));
+    ASSERT_TRUE(platform_mkdir(checkpoint));
+    (void)snprintf(script_path, sizeof(script_path), "%s/shake.lua", assets);
+    file = fopen(script_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs("Properties = {Radius = 30.0, Shake = 0.2}\n"
+                "function get_radius() return Properties.Radius end\n"
+                "function get_shake() return Properties.Shake end\n", file);
+    (void)fclose(file);
+    file = fopen(scenario_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(save_scenario, file);
+    (void)fclose(file);
+    file = fopen(movie_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(movie_text, file);
+    (void)fclose(file);
+    ASSERT_TRUE(movie_view_trace_run(assets, scenario_path, save_trace,
+                                     movie_path, checkpoint, &saved, true));
+    ASSERT_TRUE(checkpoint_rewrite_runtime(checkpoint, 5u, 504u, 520u));
+    file = fopen(scenario_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(load_scenario, file);
+    (void)fclose(file);
+    ASSERT_TRUE(movie_view_trace_run(assets, scenario_path, expected_trace,
+                                     movie_path, checkpoint, &expected, false));
+    ASSERT_TRUE(movie_view_trace_run(assets, scenario_path, load_trace,
+                                     movie_path, checkpoint, &restored, true));
+    u32 different = 0u;
+    for (u32 tick = 1u; tick <= 89u; ++tick) {
+        for (u32 axis = 0u; axis < 3u; ++axis) {
+            if (fabs(expected.eye[tick][axis] - restored.eye[tick][axis]) > 1e-4) different++;
+        }
+    }
+    (void)remove(scenario_path);
+    (void)remove(movie_path);
+    (void)remove(save_trace);
+    (void)remove(expected_trace);
+    (void)remove(load_trace);
+    ASSERT_TRUE(remove_core_app_test_dir(assets));
+    ASSERT_TRUE(remove_core_app_test_dir(checkpoint));
+    ASSERT_EQ(different, 0u);
+}
+
+TEST(environment_shake_checkpoint_preserves_disabled_source) {
+    static const char save_scenario[] =
+        "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n"
+        "1 level\n45 save\n90 quit\n";
+    static const char load_scenario[] =
+        "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n1 level\n1 load\n90 quit\n";
+    static const char movie_text[] = "<Sequence EndTime=\"5\"><Nodes/></Sequence>";
+    static MovieViewTrace saved, expected, restored;
+    char assets[512], checkpoint[512], scenario_path[512], movie_path[512];
+    char save_trace[512], expected_trace[512], load_trace[512];
+    char runtime_path[PLATFORM_FS_PATH_CAPACITY];
+    FILE *file;
+    test_tmp(assets, sizeof(assets), "core_app_shake_disabled_assets");
+    test_tmp(checkpoint, sizeof(checkpoint), "core_app_shake_disabled_checkpoint");
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_shake_disabled_scenario");
+    test_tmp(movie_path, sizeof(movie_path), "core_app_shake_disabled_xml");
+    test_tmp(save_trace, sizeof(save_trace), "core_app_shake_disabled_save_trace");
+    test_tmp(expected_trace, sizeof(expected_trace), "core_app_shake_disabled_expected_trace");
+    test_tmp(load_trace, sizeof(load_trace), "core_app_shake_disabled_load_trace");
+    ASSERT_TRUE(prepare_view_shake_assets(assets, 0u));
+    ASSERT_TRUE(platform_mkdir(checkpoint));
+    file = fopen(scenario_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(save_scenario, file);
+    (void)fclose(file);
+    file = fopen(movie_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(movie_text, file);
+    (void)fclose(file);
+    ASSERT_TRUE(movie_view_trace_run(assets, scenario_path, save_trace,
+                                     movie_path, checkpoint, &saved, false));
+    (void)snprintf(runtime_path, sizeof(runtime_path), "%s/runtime_1.bin", checkpoint);
+    file = fopen(runtime_path, "rb");
+    ASSERT_NOT_NULL(file);
+    u8 runtime[544];
+    ASSERT_EQ(fread(runtime, 1u, sizeof(runtime), file), sizeof(runtime));
+    ASSERT_EQ(fclose(file), 0);
+    ASSERT_EQ(checkpoint_le32(runtime + 540u), 0u);
+    ASSERT_EQ(checkpoint_f32(runtime + 532u), 30.0f);
+    ASSERT_EQ(checkpoint_f32(runtime + 536u), 0.05f);
+    file = fopen(scenario_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(load_scenario, file);
+    (void)fclose(file);
+    ASSERT_TRUE(movie_view_trace_run(assets, scenario_path, expected_trace,
+                                     movie_path, checkpoint, &expected, false));
+    ASSERT_TRUE(movie_view_trace_run(assets, scenario_path, load_trace,
+                                     movie_path, checkpoint, &restored, true));
+    u32 different = 0u;
+    for (u32 tick = 1u; tick <= 89u; ++tick) {
+        for (u32 axis = 0u; axis < 3u; ++axis) {
+            if (fabs(expected.eye[tick][axis] - restored.eye[tick][axis]) > 1e-4) different++;
+        }
+    }
+    (void)remove(scenario_path);
+    (void)remove(movie_path);
+    (void)remove(save_trace);
+    (void)remove(expected_trace);
+    (void)remove(load_trace);
+    ASSERT_TRUE(remove_core_app_test_dir(assets));
+    ASSERT_TRUE(remove_core_app_test_dir(checkpoint));
+    ASSERT_EQ(different, 0u);
+}
+
+TEST(environment_shake_rejects_a_truncated_runtime_header) {
+    static const char save_scenario[] =
+        "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n"
+        "1 level\n45 save\n90 quit\n";
+    static const char load_scenario[] =
+        "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n1 level\n1 load\n90 quit\n";
+    static const char movie_text[] = "<Sequence EndTime=\"5\"><Nodes/></Sequence>";
+    static MovieViewTrace saved, loaded;
+    char assets[512], checkpoint[512], scenario_path[512], movie_path[512];
+    char save_trace[512], load_trace[512];
+    FILE *file;
+    test_tmp(assets, sizeof(assets), "core_app_shake_truncated_assets");
+    test_tmp(checkpoint, sizeof(checkpoint), "core_app_shake_truncated_checkpoint");
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_shake_truncated_scenario");
+    test_tmp(movie_path, sizeof(movie_path), "core_app_shake_truncated_xml");
+    test_tmp(save_trace, sizeof(save_trace), "core_app_shake_truncated_save_trace");
+    test_tmp(load_trace, sizeof(load_trace), "core_app_shake_truncated_load_trace");
+    ASSERT_TRUE(prepare_view_shake_assets(assets, 0u));
+    ASSERT_TRUE(platform_mkdir(checkpoint));
+    file = fopen(scenario_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(save_scenario, file);
+    (void)fclose(file);
+    file = fopen(movie_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(movie_text, file);
+    (void)fclose(file);
+    ASSERT_TRUE(movie_view_trace_run(assets, scenario_path, save_trace,
+                                     movie_path, checkpoint, &saved, true));
+    ASSERT_TRUE(checkpoint_rewrite_runtime(checkpoint, 6u, 528u, 8u));
+    file = fopen(scenario_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(load_scenario, file);
+    (void)fclose(file);
+    ASSERT_TRUE(movie_view_trace_run(assets, scenario_path, load_trace,
+                                     movie_path, checkpoint, &loaded, true));
+    const bool rejected = trace_contains(
+        load_trace, "event=load_rejected tick=1 generation=1 stage=checkpoint");
+    const bool load_committed = trace_contains(load_trace, "event=load tick=");
+    (void)remove(scenario_path);
+    (void)remove(movie_path);
+    (void)remove(save_trace);
+    (void)remove(load_trace);
+    ASSERT_TRUE(remove_core_app_test_dir(assets));
+    ASSERT_TRUE(remove_core_app_test_dir(checkpoint));
+    ASSERT_TRUE(rejected);
+    ASSERT_FALSE(load_committed);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(scenario_rejects_tick_regression_without_partial_events);
     RUN_TEST(scenario_parses_audio_device_switches);
@@ -6049,6 +6411,10 @@ TEST_MAIN_BEGIN()
     RUN_TEST(environment_shake_placeholder_keeps_no_movie_scenario_rejections);
     RUN_TEST(environment_shake_properties_come_from_the_lua_script);
     RUN_TEST(environment_shake_rejects_out_of_range_lua_values);
+    RUN_TEST(environment_shake_checkpoint_restores_script_properties);
+    RUN_TEST(environment_shake_v5_checkpoint_loads_without_a_saved_source);
+    RUN_TEST(environment_shake_checkpoint_preserves_disabled_source);
+    RUN_TEST(environment_shake_rejects_a_truncated_runtime_header);
     RUN_TEST(camera_flow_nodes_drive_the_core_app_system_camera_with_or_without_a_sequence);
     RUN_TEST(camera_flow_position_and_roll_activate_and_non_local_nodes_do_nothing);
     RUN_TEST(movie_material_node_reaches_named_core_app_material_state);

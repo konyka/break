@@ -17258,3 +17258,10 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **功能**：新增第 14 项正式资产 `shake.lua`，启用时以脚本 Radius/Shake 覆盖配置默认值；per-level 保存属性。baker、资产合同和 `.gitattributes` 已同步。
 - **验证**：runtime 133/133，自定义脚本强度轨迹和 1e39 溢出拒绝均通过；移除范围检查变异判红。普通及 ASan+UBSan focused 通过，完整 CTest 679 项 0 失败、4 项按配置跳过。
 - **未交付**：正式 Shake 关卡实体类与 checkpoint 序列化。
+
+## Environment Shake 显式源的 checkpoint（2026-12-16）
+
+- **功能**：`runtime_<g>.bin` 升到 v6（正文 528、文件 544 字节），保存显式源位置、Radius、Shake 和启用状态；加载后按关卡状态更新，不受新进程启动配置覆盖。v5（正文 504、文件 520 字节）继续可读，新增字段为零，不恢复源。文件长度按头部加正文校验，短头部直接拒绝。
+- **边界**：这里不是正式 Shake 关卡实体类。MovieView 随机相位、累计时间、播放时钟与震屏瞬态仍不随本切片序列化，加载清理语义不变；不宣称完整过场续播。
+- **TDD 与验证**：属性恢复、v5 读取、非零参数 disabled 源均有真实 checkpoint 对照；删除属性恢复、固定 v6 总长和忽略启用标志分别判红。8 字节 runtime 先由 ASan 复现版本读取的堆越界，修复后正确拒绝。普通及 ASan+UBSan 的 `test_core_app_runtime` 均为 137/137，ASan 启用 leak 检测。
+- **未运行**：本切片未新增真实 GPU、Windows/macOS 实体机验收；正式 Shake 关卡实体类仍未交付。

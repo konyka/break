@@ -64,9 +64,9 @@
 #define CORE_APP_SKINNED_OBJECTS 2u
 #define CORE_APP_IO_LATENCY_TICKS 2u
 #define CORE_APP_IO_QUEUE 8u
-#define CORE_APP_RUNTIME_STATE_VERSION 5u
+#define CORE_APP_RUNTIME_STATE_VERSION 6u
 #define CORE_APP_RUNTIME_HEADER_BYTES 16u
-#define CORE_APP_RUNTIME_BODY_BYTES 504u
+#define CORE_APP_RUNTIME_BODY_BYTES 528u
 #define CORE_APP_RUNTIME_FILE_BYTES (CORE_APP_RUNTIME_HEADER_BYTES + CORE_APP_RUNTIME_BODY_BYTES)
 #define CORE_APP_RUNTIME_FLAG_WALL_ADDED 1u
 #define CORE_APP_RUNTIME_FLAG_WALL_REMOVED 2u
@@ -166,6 +166,7 @@ typedef struct CoreLevel {
     bool previous_user_position_valid;
     bool camera_flow_active;
     MovieEnvironmentShake environment_shake;
+    u32 environment_shake_enabled;
     AnimFacialLibrary facial;
     AnimMorphSet face_morphs;
     Vec3 face_delta;
@@ -237,6 +238,8 @@ typedef struct CoreAppRuntimeState {
     Quat chassis_orientation;
     Vec3 chassis_angular_velocity;
     u32 chassis_rest_frames;
+    MovieEnvironmentShake environment_shake;
+    u32 environment_shake_enabled;
     Mat4 ragdoll_pose[CORE_APP_CHAIN_JOINTS];
     CoreAppRagdollBodyState ragdoll_bodies[CORE_APP_CHAIN_JOINTS];
 } CoreAppRuntimeState;
@@ -502,6 +505,12 @@ static void app_runtime_encode_body(const CoreAppRuntimeState *state,
     }
     app_put_f32(body + 496u, state->locomotion_time[0]);
     app_put_f32(body + 500u, state->locomotion_time[1]);
+    app_put_vec3(body + 504u, vec3(state->environment_shake.position.x,
+                                      state->environment_shake.position.y,
+                                      state->environment_shake.position.z));
+    app_put_f32(body + 516u, state->environment_shake.radius);
+    app_put_f32(body + 520u, state->environment_shake.shake);
+    app_put32(body + 524u, state->environment_shake_enabled);
 }
 
 static u64 app_fnv1a64(const u8 *bytes, usize size) {
@@ -515,10 +524,13 @@ static u64 app_fnv1a64(const u8 *bytes, usize size) {
 
 static BreakRuntimeError app_runtime_decode(const u8 *bytes, usize size,
                                             CoreAppRuntimeState *out) {
-    if (!bytes || !out || size != CORE_APP_RUNTIME_FILE_BYTES ||
+    if (!bytes || !out || size < CORE_APP_RUNTIME_HEADER_BYTES) return BREAK_RUNTIME_INVALID;
+    const u32 version = app_get32(bytes + 8u);
+    const u32 body_bytes = app_get32(bytes + 12u);
+    if (!bytes || !out || size != CORE_APP_RUNTIME_HEADER_BYTES + (usize)body_bytes ||
         memcmp(bytes, k_runtime_magic, sizeof(k_runtime_magic)) != 0 ||
-        app_get32(bytes + 8u) != CORE_APP_RUNTIME_STATE_VERSION ||
-        app_get32(bytes + 12u) != CORE_APP_RUNTIME_BODY_BYTES) {
+        (version != 5u && version != 6u) ||
+        (version == 5u ? body_bytes != 504u : body_bytes != CORE_APP_RUNTIME_BODY_BYTES)) {
         return BREAK_RUNTIME_INVALID;
     }
     const u8 *body = bytes + CORE_APP_RUNTIME_HEADER_BYTES;
@@ -563,6 +575,18 @@ static BreakRuntimeError app_runtime_decode(const u8 *bytes, usize size,
     if (!app_get_f32(body + 496u, &state.locomotion_time[0]) ||
         !app_get_f32(body + 500u, &state.locomotion_time[1])) {
         return BREAK_RUNTIME_INVALID;
+    }
+    if (version >= 6u) {
+        Vec3 shake_position;
+        if (!app_get_vec3(body + 504u, &shake_position) ||
+            !app_get_f32(body + 516u, &state.environment_shake.radius) ||
+            !app_get_f32(body + 520u, &state.environment_shake.shake)) {
+            return BREAK_RUNTIME_INVALID;
+        }
+        state.environment_shake.position = (MovieVec3){shake_position.e[0], shake_position.e[1],
+                                                       shake_position.e[2]};
+        state.environment_shake_enabled = app_get32(body + 524u);
+        if (state.environment_shake_enabled > 1u) return BREAK_RUNTIME_INVALID;
     }
     *out = state;
     return BREAK_RUNTIME_OK;
@@ -1145,6 +1169,7 @@ static BreakRuntimeError app_shake_properties(CoreLevel *candidate,
         config->environment_shake_position.e[2]};
     candidate->environment_shake.radius = config->environment_shake_radius;
     candidate->environment_shake.shake = config->environment_shake_amount;
+    candidate->environment_shake_enabled = config->environment_shake ? 1u : 0u;
     if (!config->environment_shake) return BREAK_RUNTIME_OK;
     static const char *const functions[] = {"get_radius", "get_shake"};
     for (u32 i = 0u; i < 2u; ++i) {
@@ -2521,6 +2546,8 @@ static BreakRuntimeError app_capture_state(const CoreLevel *level, CoreAppRuntim
         result = core_app_simulation_user_velocity(level->simulation, &out->user_velocity);
     }
     if (result != BREAK_RUNTIME_OK) return result;
+    out->environment_shake = level->environment_shake;
+    out->environment_shake_enabled = level->environment_shake_enabled;
     out->chaser_position = level->chaser_position;
     out->chaser_velocity = level->chaser_character.velocity;
     out->last_seen = level->board.last_seen;
@@ -2759,6 +2786,8 @@ static BreakRuntimeError app_apply_state(CoreLevel *level, const CoreAppRuntimeS
             bone->sleeping = saved->body_flags != 0u;
         }
     }
+    level->environment_shake = state->environment_shake;
+    level->environment_shake_enabled = state->environment_shake_enabled;
     level->chaser_character = character_create(state->chaser_position, 0.4f, 1.0f);
     level->chaser_character.velocity = state->chaser_velocity;
     level->chaser_position = state->chaser_position;
@@ -3936,7 +3965,7 @@ static BreakRuntimeError app_tick_level(CoreApp *app, u32 tick,
     Vec3 position;
     result = core_app_simulation_user_position(level->simulation, &position);
     if (result != BREAK_RUNTIME_OK) return result;
-    if (app->movie && app->config.environment_shake) {
+    if (app->movie && level->environment_shake_enabled != 0u) {
         MovieEnvironmentShake shake = level->environment_shake;
         MovieViewSystem *views = core_app_movie_view_system(app->movie);
         MovieView *view = movie_view_system_view(views, core_app_movie_user_view_id(app->movie));
