@@ -699,4 +699,4 @@ core_app 真实场景：AreaEnter→Trigger→delay 5→Frequency(18)→delay 5�
 
 v5 夹具按 writer 约束生成第二代 payload 和 manifest，固定只接受 v6 文件总长的实现判红，按声明长度读取后通过。非零参数但 disabled 的 v6 源在启用 Shake 的加载进程中仍与无 Shake 对照一致；忽略启用标志时该项判红。保存时启用源、没有 `--movie`，加载时也没有 `--movie` 且关闭启动源的用例先因没有 view 帧判红，补视图创建后与启用对照一致。8 字节 runtime 的有效 manifest 夹具在修复前触发 ASan `heap-buffer-overflow`（9 字节分配、读取版本越界），加头部检查后只写 `load_rejected stage=checkpoint`，不提交 load。
 
-验证：普通及 ASan+UBSan 下 `test_core_app_runtime` 均为 138/138，ASan 启用 leak 检测。首轮全量 679 项只有 lifecycle roundtrip 失败：五个损坏夹具仍要求 v5；更新到 v6 后，普通及 ASan+UBSan 的该 lifecycle 测试均通过。未新增真实 GPU 截图，Windows/macOS 实体机不在本次运行范围；既有第 58 节的 GPU 证据不扩展为这些 checkpoint 分支的验收。正式 Shake 关卡实体类仍未交付。
+验证：普通及 ASan+UBSan 下 `test_core_app_runtime` 均为 138/138，ASan 启用 leak 检测。首轮全量 679 项只有 lifecycle roundtrip 失败：五个损坏夹具仍要求 v5；更新到 v6 后，普通及 ASan+UBSan 的该 lifecycle 测试均通过。修正后的完整 CTest 为 679 项 0 失败、4 项按配置跳过；最终独立复审无遗留 Critical/Important/Minor 项。未新增真实 GPU 截图，Windows/macOS 实体机不在本次运行范围；既有第 58 节的 GPU 证据不扩展为这些 checkpoint 分支的验收。正式 Shake 关卡实体类仍未交付。

@@ -17264,5 +17264,5 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **功能**：`runtime_<g>.bin` 升到 v6（正文 528、文件 544 字节），保存显式源位置、Radius、Shake 和启用状态；加载后按关卡状态更新，不受新进程启动配置覆盖。恢复的启用源在没有 `--movie` 或启动源时会复用空序列创建视图系统，未启用源不改变默认路径。v5（正文 504、文件 520 字节）继续可读，新增字段为零，不恢复源。文件长度按头部加正文校验，短头部直接拒绝。
 - **边界**：这里不是正式 Shake 关卡实体类。MovieView 随机相位、累计时间、播放时钟与震屏瞬态仍不随本切片序列化，加载清理语义不变；不宣称完整过场续播。
 - **TDD 与验证**：属性恢复、v5 读取、非零参数 disabled 源均有真实 checkpoint 对照；删除属性恢复、固定 v6 总长和忽略启用标志分别判红。位置与 Radius 使用独立连续轨迹对照，覆盖错误恢复。无 `--movie` 且启动源关闭的加载用例先 RED，补视图创建后通过。8 字节 runtime 先由 ASan 复现版本读取的堆越界，修复后正确拒绝。普通及 ASan+UBSan 的 `test_core_app_runtime` 均为 138/138，ASan 启用 leak 检测。
-- **复审修正**：首轮全量 679 项仅 lifecycle roundtrip 失败，五个损坏夹具仍要求 v5；现已升级到 v6，普通及 ASan+UBSan 的该 lifecycle 测试均通过。独立复审指出的无 MovieView 加载问题也已补测修复。
+- **复审修正**：首轮全量 679 项仅 lifecycle roundtrip 失败，五个损坏夹具仍要求 v5；现已升级到 v6，普通及 ASan+UBSan 的该 lifecycle 测试均通过。独立复审指出的无 MovieView 加载问题也已补测修复。修正后的完整 CTest 为 679 项 0 失败、4 项按配置跳过，最终独立复审无遗留 Critical/Important/Minor 项。
 - **未运行**：本切片未新增真实 GPU、Windows/macOS 实体机验收；正式 Shake 关卡实体类仍未交付。
