@@ -257,6 +257,37 @@ TEST(table_call_round_trips_nested_values_keys_and_host_handle)
     break_lua_runtime_destroy(rt);
 }
 
+TEST(table_call_round_trips_light_userdata) {
+    BreakLuaRuntime *rt = break_lua_runtime_create(NULL);
+    BreakLuaTable *input = break_lua_table_create(4u, 1u, 8u);
+    BreakLuaTable *output = break_lua_table_create(4u, 1u, 8u);
+    int token = 0;
+    BreakLuaTableValue value;
+    BreakLuaTableNodeInfo info;
+    u32 node = 0u;
+    ASSERT_NOT_NULL(rt);
+    ASSERT_NOT_NULL(input);
+    ASSERT_NOT_NULL(output);
+    ASSERT_EQ(break_lua_runtime_load_module(rt, "tables", kEcho, strlen(kEcho)),
+              BREAK_LUA_OK);
+    memset(&value, 0, sizeof(value));
+    value.type = BREAK_LUA_TABLE_LIGHTUSERDATA;
+    value.as.light_userdata = &token;
+    ASSERT_EQ(break_lua_table_add(input, break_lua_table_root(input),
+                                  "opaque", 6u, &value, &node), BREAK_LUA_OK);
+    ASSERT_EQ(break_lua_runtime_call_table(rt, "tables", "echo", input, output),
+              BREAK_LUA_OK);
+    node = named_child(output, break_lua_table_root(output), "opaque");
+    ASSERT_TRUE(node != UINT32_MAX);
+    ASSERT_EQ(break_lua_table_node(output, node, &info), BREAK_LUA_OK);
+    ASSERT_EQ(info.value.type, BREAK_LUA_TABLE_LIGHTUSERDATA);
+    ASSERT_TRUE(info.value.as.light_userdata == &token);
+    ASSERT_EQ(lua_gettop((lua_State *)break_lua_test_lua_state(rt)), 0);
+    break_lua_table_destroy(output);
+    break_lua_table_destroy(input);
+    break_lua_runtime_destroy(rt);
+}
+
 TEST(table_output_limits_and_cycles_preserve_previous_output)
 {
     static const char *const functions[] = {
@@ -522,6 +553,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(table_create_validates_hard_limits);
     RUN_TEST(table_builder_enforces_depth_node_and_string_bounds_atomically);
     RUN_TEST(table_call_round_trips_nested_values_keys_and_host_handle);
+    RUN_TEST(table_call_round_trips_light_userdata);
     RUN_TEST(table_output_limits_and_cycles_preserve_previous_output);
     RUN_TEST(table_shared_references_expand_independently_and_followup_failure_is_atomic);
     RUN_TEST(table_call_pins_function_values_as_callable_refs);

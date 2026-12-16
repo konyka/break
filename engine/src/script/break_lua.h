@@ -293,8 +293,9 @@ BreakLuaError break_lua_runtime_get_module_path_value(
  *  a generation-checked BreakLuaHostHandle. Produced strings are always
  *  NUL-terminated at data[len]. Handles contain no C address and are checked
  *  against the runtime registry on both marshal directions. Tables use the
- *  separate bounded break_lua_table.h API. Functions, arbitrary userdata and
- *  threads remain unrepresentable and fail rather than being coerced.
+ *  separate bounded break_lua_table.h API. Functions, arbitrary full userdata
+ *  and threads remain unrepresentable here and fail rather than being coerced;
+ *  bounded tables additionally preserve opaque, non-owning lightuserdata.
  *
  *  CALL CONTRACT (break_lua_runtime_call): the target function must be a
  *  RAW field of the module's live environment (i.e. defined by the chunk

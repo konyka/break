@@ -24,6 +24,7 @@ typedef struct BreakLuaTableNode {
         f64 n;
         BreakLuaHostHandle handle;
         u32 function_ref;
+        void *light_userdata;
     } as;
 } BreakLuaTableNode;
 
@@ -132,7 +133,7 @@ static BreakLuaError break_lua_table_add_node(BreakLuaTable *table, u32 parent,
         return BREAK_LUA_INVALID;
     }
     if (value->type < BREAK_LUA_TABLE_NIL ||
-        value->type > BREAK_LUA_TABLE_FUNCTION) {
+        value->type > BREAK_LUA_TABLE_LIGHTUSERDATA) {
         return BREAK_LUA_INVALID;
     }
     if (table->count >= table->node_capacity) {
@@ -179,6 +180,9 @@ static BreakLuaError break_lua_table_add_node(BreakLuaTable *table, u32 parent,
         break;
     case BREAK_LUA_TABLE_FUNCTION:
         node->as.function_ref = value->as.function_ref;
+        break;
+    case BREAK_LUA_TABLE_LIGHTUSERDATA:
+        node->as.light_userdata = value->as.light_userdata;
         break;
     default:
         break;
@@ -254,6 +258,9 @@ BreakLuaError break_lua_table_node(const BreakLuaTable *table, u32 node,
     case BREAK_LUA_TABLE_FUNCTION:
         out->value.as.function_ref = source->as.function_ref;
         break;
+    case BREAK_LUA_TABLE_LIGHTUSERDATA:
+        out->value.as.light_userdata = source->as.light_userdata;
+        break;
     default:
         break;
     }
@@ -310,6 +317,9 @@ static BreakLuaError break_lua_table_push_node(lua_State *L,
             lua_rawgeti(L, LUA_REGISTRYINDEX, runtime->fn_refs[ref]);
             break;
         }
+        case BREAK_LUA_TABLE_LIGHTUSERDATA:
+            lua_pushlightuserdata(L, source->as.light_userdata);
+            break;
         default:
             err = BREAK_LUA_INVALID;
             break;
@@ -424,6 +434,10 @@ static BreakLuaError break_lua_table_take_children(lua_State *L, int index,
                 lua_pop(L, 1);
                 return err;
             }
+            break;
+        case LUA_TLIGHTUSERDATA:
+            value.type = BREAK_LUA_TABLE_LIGHTUSERDATA;
+            value.as.light_userdata = lua_touserdata(L, -1);
             break;
         default:
             lua_pop(L, 1);

@@ -20,7 +20,9 @@ typedef enum BreakLuaTableValueType {
      * break_lua_runtime_ref_function): call it with
      * break_lua_runtime_call_ref, release it with
      * break_lua_runtime_unref_function. */
-    BREAK_LUA_TABLE_FUNCTION
+    BREAK_LUA_TABLE_FUNCTION,
+    /* Opaque, non-owning lightuserdata identity; never dereferenced here. */
+    BREAK_LUA_TABLE_LIGHTUSERDATA
 } BreakLuaTableValueType;
 
 typedef struct BreakLuaTableValue {
@@ -34,6 +36,7 @@ typedef struct BreakLuaTableValue {
         } s;
         BreakLuaHostHandle handle;
         u32 function_ref;
+        void *light_userdata;
     } as;
 } BreakLuaTableValue;
 
