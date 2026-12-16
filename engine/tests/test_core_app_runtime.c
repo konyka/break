@@ -5661,6 +5661,81 @@ TEST(camera_flow_position_and_roll_activate_and_non_local_nodes_do_nothing) {
     (void)remove(movie_path);
 }
 
+TEST(movie_material_node_reaches_named_core_app_material_state) {
+    static const char scenario_text[] =
+        "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n1 level\n8 quit\n";
+    static const char movie_text[] =
+        "<Sequence EndTime=\"1\"><Nodes><Node Type=\"6\" Name=\"VisibleColor\">"
+        "<Track ParamId=\"101\" Type=\"4\" defaultValue=\"0,0.25\"/>"
+        "<Track ParamId=\"103\" Type=\"5\"><NewSubTrack defaultValue=\"0,0.25\"/>"
+        "<NewSubTrack defaultValue=\"0,0.5\"/><NewSubTrack defaultValue=\"0,1\"/></Track>"
+        "<Track ParamId=\"104\" Type=\"5\"><NewSubTrack defaultValue=\"0,0.1\"/>"
+        "<NewSubTrack defaultValue=\"0,0.2\"/><NewSubTrack defaultValue=\"0,0.3\"/></Track>"
+        "<Track ParamId=\"105\" Type=\"5\"><NewSubTrack defaultValue=\"0,0.4\"/>"
+        "<NewSubTrack defaultValue=\"0,0.5\"/><NewSubTrack defaultValue=\"0,0.6\"/></Track>"
+        "<Track ParamId=\"106\" Type=\"4\" defaultValue=\"0,32\"/>"
+        "<Track ParamId=\"200\" Type=\"4\" defaultValue=\"0,3\"/>"
+        "<Track ParamId=\"201\" Type=\"4\" defaultValue=\"0,4\"/>"
+        "<Track ParamId=\"202\" Type=\"4\" defaultValue=\"0,5\"/>"
+        "<Track ParamId=\"203\" Type=\"4\" defaultValue=\"0,6\"/>"
+        "<Track ParamId=\"204\" Type=\"4\" defaultValue=\"0,7\"/>"
+        "<Track ParamId=\"205\" Type=\"4\" defaultValue=\"0,8\"/>"
+        "<Track ParamId=\"206\" Type=\"4\" defaultValue=\"0,9\"/>"
+        "<Track ParamId=\"207\" Type=\"4\" defaultValue=\"0,10\"/>"
+        "<Track ParamId=\"208\" Type=\"4\" defaultValue=\"0,11\"/>"
+        "</Node></Nodes></Sequence>";
+    char scenario_path[512], movie_path[512], trace_path[512], line[1024];
+    FILE *file;
+    CoreAppConfig config;
+    int exit_code = -1;
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_material_scenario");
+    test_tmp(movie_path, sizeof(movie_path), "core_app_material_xml");
+    test_tmp(trace_path, sizeof(trace_path), "core_app_material_trace");
+    file = fopen(scenario_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(scenario_text, file);
+    (void)fclose(file);
+    file = fopen(movie_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(movie_text, file);
+    (void)fclose(file);
+    memset(&config, 0, sizeof(config));
+    config.render_mode = CORE_APP_RENDER_RECORD;
+    config.audio_mode = CORE_APP_AUDIO_RECORD;
+    config.fixed_step = true;
+    config.asset_root = CORE_APP_SOURCE_ASSET_DIR;
+    config.scenario_path = scenario_path;
+    config.trace_path = trace_path;
+    config.movie_path = movie_path;
+    ASSERT_EQ(core_app_run(&config, &exit_code), BREAK_RUNTIME_OK);
+    ASSERT_EQ(exit_code, 0);
+    file = fopen(trace_path, "rb");
+    ASSERT_NOT_NULL(file);
+    u32 seen[15] = {0u};
+    while (fgets(line, (int)sizeof(line), file)) {
+        if (!strstr(line, "event=movie_material ")) continue;
+        if (strstr(line, "param=101 ") && strstr(line, "value=0.25")) seen[0]++;
+        if (strstr(line, "param=103 ") && strstr(line, "value=0.25,0.5,1")) seen[1]++;
+        if (strstr(line, "param=104 ") && strstr(line, "value=0.100000") && strstr(line, "0.200000") && strstr(line, "0.300000")) seen[2]++;
+        if (strstr(line, "param=105 ") && strstr(line, "value=0.400000") && strstr(line, "0.5") && strstr(line, "0.600000")) seen[3]++;
+        if (strstr(line, "param=106 ") && strstr(line, "value=32")) seen[4]++;
+        if (strstr(line, "param=200 ") && strstr(line, "index=0 ") &&
+            strstr(line, "value=3")) seen[5]++;
+        if (strstr(line, "name=VisibleColor ")) seen[6]++;
+        for (u32 param = 201u; param <= 208u; ++param) {
+            char needle[32], expected[32];
+            (void)snprintf(needle, sizeof(needle), "param=200 index=%u ", param - 200u);
+            (void)snprintf(expected, sizeof(expected), "value=%u", param - 197u);
+            if (strstr(line, needle) && strstr(line, expected)) seen[param - 194u]++;
+        }
+    }
+    (void)fclose(file);
+    (void)remove(scenario_path);
+    (void)remove(movie_path);
+    (void)remove(trace_path);
+    for (u32 i = 0u; i < 15u; ++i) ASSERT_TRUE(seen[i] > 0u);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(scenario_rejects_tick_regression_without_partial_events);
     RUN_TEST(scenario_parses_audio_device_switches);
@@ -5778,6 +5853,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(environment_shake_placeholder_keeps_no_movie_scenario_rejections);
     RUN_TEST(camera_flow_nodes_drive_the_core_app_system_camera_with_or_without_a_sequence);
     RUN_TEST(camera_flow_position_and_roll_activate_and_non_local_nodes_do_nothing);
+    RUN_TEST(movie_material_node_reaches_named_core_app_material_state);
     RUN_TEST(cut_scene_no_world_sounds_mutes_the_world_while_it_plays);
     RUN_TEST(cut_scene_controlled_actor_flag_hides_the_user_from_the_chaser);
     RUN_TEST(cut_scene_controlled_actor_flag_hides_the_user_object);

@@ -85,6 +85,12 @@
 #define CORE_APP_HAPTIC_STRENGTH 0.6f
 #define CORE_APP_HAPTIC_DURATION_MS 120u
 
+static const char *const k_core_app_class_names[] = {
+    "Ground", "User", "Chaser", "DynamicWall", "Vehicle",
+    "VisibleColor", "HiddenColor"
+};
+#define CORE_APP_CLASS_COUNT (sizeof(k_core_app_class_names) / sizeof(k_core_app_class_names[0]))
+
 typedef struct CoreLevel {
     /* Borrowed VFS (when --vfs-access-log records) and the level asset root
      * its log is relative to: files read directly (not through the VFS) from
@@ -884,14 +890,10 @@ static BreakRuntimeError stage_bscn(CoreApp *app, CoreLevel *candidate,
     BreakKernelConfig config = {16u, 64u};
     candidate->actor_runtime = break_kernel_create(candidate->world, &config);
     if (!candidate->actor_runtime) return BREAK_RUNTIME_OOM;
-    static const char *const class_names[] = {
-        "Ground", "User", "Chaser", "DynamicWall", "Vehicle",
-        "VisibleColor", "HiddenColor"
-    };
-    for (u32 i = 0u; i < sizeof(class_names) / sizeof(class_names[0]); ++i) {
+    for (u32 i = 0u; i < CORE_APP_CLASS_COUNT; ++i) {
         BreakKernelClassDesc desc;
         memset(&desc, 0, sizeof(desc));
-        desc.name = class_names[i];
+        desc.name = k_core_app_class_names[i];
         if (i == 1u) desc.lua_module = "user";
         if (i == 2u) desc.lua_module = "chaser";
         u32 class_id = 0u;
@@ -1602,6 +1604,91 @@ static void app_movie_animation_stop(void *user, bool driven_motion) {
         level->locomotion.layers[i].time = level->movie_locomotion_time[i];
         level->locomotion.layers[i].speed = 1.0f;
     }
+}
+
+static bool app_movie_material_slot(CoreApp *app, const char *name, u32 *out_slot) {
+    if (!app || !app->level || !name) return false;
+    for (u32 i = 0u; i < CORE_APP_CLASS_COUNT; ++i) {
+        if (strcmp(name, k_core_app_class_names[i]) == 0) {
+            if (i >= app->level->scene.material_count) return false;
+            *out_slot = i;
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool app_movie_material_find(void *user, const char *material, i32 sub,
+                                    u32 *out_shader_params) {
+    CoreApp *app = (CoreApp *)user;
+    u32 slot = 0u;
+    if (sub >= 0 || !out_shader_params || !app_movie_material_slot(app, material, &slot)) {
+        return false;
+    }
+    *out_shader_params = 9u;
+    return true;
+}
+
+static void app_movie_material_float(void *user, const char *material, i32 sub,
+                                     MovieMaterialParam param, u32 index, f32 value) {
+    CoreApp *app = (CoreApp *)user;
+    u32 slot = 0u;
+    if (sub >= 0 || !app_movie_material_slot(app, material, &slot)) return;
+    Material *material_state = &app->level->scene.materials[slot];
+    if (param == MOVIE_MATERIAL_OPACITY) {
+        material_state->base_color[3] = value;
+    } else if (param == MOVIE_MATERIAL_SHININESS) {
+        material_state->shininess = value;
+    } else if (param >= MOVIE_MATERIAL_SHADER_PARAM_1 &&
+               param < MOVIE_MATERIAL_SHADER_PARAM_1 + (i32)9 && index < 9u) {
+        material_state->shader_params[index] = value;
+    } else {
+        return;
+    }
+    (void)app_trace(app,
+        "COREAPPTRACE version=1 event=movie_material name=%s sub=%d param=%d index=%u"
+        " value=%.9g\n", material, (int)sub, (int)param, index, (double)value);
+}
+
+static void app_movie_material_color(void *user, const char *material, i32 sub,
+                                     MovieMaterialParam param, MovieVec3 value) {
+    CoreApp *app = (CoreApp *)user;
+    u32 slot = 0u;
+    if (sub >= 0 || !app_movie_material_slot(app, material, &slot)) return;
+    Material *material_state = &app->level->scene.materials[slot];
+    if (param == MOVIE_MATERIAL_DIFFUSE) {
+        material_state->base_color[0] = value.x;
+        material_state->base_color[1] = value.y;
+        material_state->base_color[2] = value.z;
+        if (slot < app->level->world_object_count &&
+            app->level->world_objects[slot].id == slot + 1u) {
+            app->level->world_objects[slot].material.base_color = vec3(value.x, value.y, value.z);
+        }
+    } else if (param == MOVIE_MATERIAL_SPECULAR) {
+        material_state->specular_factor[0] = value.x;
+        material_state->specular_factor[1] = value.y;
+        material_state->specular_factor[2] = value.z;
+    } else if (param == MOVIE_MATERIAL_EMISSION) {
+        material_state->emissive_factor[0] = value.x;
+        material_state->emissive_factor[1] = value.y;
+        material_state->emissive_factor[2] = value.z;
+    } else {
+        return;
+    }
+    (void)app_trace(app,
+        "COREAPPTRACE version=1 event=movie_material name=%s sub=%d param=%d index=0"
+        " value=%.9g,%.9g,%.9g\n", material, (int)sub, (int)param,
+        (double)value.x, (double)value.y, (double)value.z);
+}
+
+static void app_movie_material_hooks(CoreApp *app) {
+    MovieMaterialNodeHooks hooks;
+    memset(&hooks, 0, sizeof(hooks));
+    hooks.user = app;
+    hooks.find = app_movie_material_find;
+    hooks.set_float = app_movie_material_float;
+    hooks.set_color = app_movie_material_color;
+    core_app_movie_set_material_hooks(app->movie, &hooks);
 }
 
 /* Starts the --movie sequence on the first level tick unless the scenario
@@ -3571,6 +3658,7 @@ static BreakRuntimeError app_ensure_flow_movie(CoreApp *app) {
     animation_hooks.stop = app_movie_animation_stop;
     core_app_movie_set_character_hooks(app->movie, &animation_hooks);
     core_app_movie_set_script_hooks(app->movie, app, app_movie_set_global, app_movie_set_in_table);
+    app_movie_material_hooks(app);
     if (app->config.cvars) {
         app->movie_cvars = app->config.cvars;
         core_app_movie_set_cvar_hooks(app->movie, app, app_movie_get_cvar, app_movie_set_cvar);
@@ -4062,6 +4150,7 @@ BreakRuntimeError core_app_run(const CoreAppConfig *config, int *out_exit_code) 
             core_app_movie_set_character_hooks(app->movie, &animation_hooks);
             core_app_movie_set_script_hooks(app->movie, app, app_movie_set_global,
                                             app_movie_set_in_table);
+            app_movie_material_hooks(app);
         }
         if (result == BREAK_RUNTIME_OK && config->cvars) {
             app->movie_cvars = config->cvars;

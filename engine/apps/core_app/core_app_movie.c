@@ -735,6 +735,19 @@ void core_app_movie_stats(const CoreAppMovie *movie, CoreAppMovieStats *out) {
     if (movie) *out = movie->stats;
 }
 
+void core_app_movie_set_material_hooks(CoreAppMovie *movie,
+                                       const MovieMaterialNodeHooks *hooks) {
+    if (!movie || !hooks) return;
+    for (u32 s = 0u; s < movie_xml_library_count(movie->library); ++s) {
+        MovieXmlSequence *seq = seq_at(movie, s);
+        for (u32 i = 0u; i < seq->sequence.node_count; ++i) {
+            if (seq->kinds[i] == MOVIE_NODE_MATERIAL) {
+                movie_material_node_set_hooks(&seq->materials[i], hooks);
+            }
+        }
+    }
+}
+
 void core_app_movie_set_cvar_hooks(CoreAppMovie *movie, void *user,
                                    bool (*get)(void *user, const char *name, f32 *out_value),
                                    bool (*set)(void *user, const char *name, f32 value)) {

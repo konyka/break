@@ -157,6 +157,9 @@ void core_app_movie_set_blend_params(CoreAppMovie *movie, f32 pos_speed, f32 rot
 BreakRuntimeError core_app_movie_camera(CoreAppMovie *movie, f32 dt, Vec3 follow_eye,
                                         Vec3 follow_target, CoreAppMovieCamera *out);
 void core_app_movie_stats(const CoreAppMovie *movie, CoreAppMovieStats *out);
+/* Track View material nodes' named material lookup and parameter writes. */
+void core_app_movie_set_material_hooks(CoreAppMovie *movie,
+                                       const MovieMaterialNodeHooks *hooks);
 /* The console variables the library's CVar nodes read and set (ICVar
  * GetFVal / Set by name), also used for PlaySequence's ca_eyes_procedural
  * disable and StopSequence's restore to 1. Setting the hooks gives every

@@ -38,6 +38,11 @@ typedef struct {
      * alone emits nothing). Composed with the emissive texture and
      * emissive_strength into the deferred G-Buffer emissive target. */
     float      emissive_factor[3];
+    /* Runtime-only Track View material state; not serialized or inferred to
+     * have a different renderer's Blinn-Phong semantics. */
+    float      specular_factor[3];
+    float      shininess;
+    float      shader_params[9];
     /* R581: glTF occlusionTexture.strength (1.0 when the material has no
      * occlusion texture). R583: consumed by the deferred G-Buffer as the
      * strength of the per-pixel occlusion mix(1.0, tex.r, strength). */
