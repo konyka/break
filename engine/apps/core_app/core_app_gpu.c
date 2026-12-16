@@ -155,6 +155,20 @@ BreakRuntimeError core_app_gpu_render(CoreAppGpu *gpu, const WorldFrameSnapshot 
             return BREAK_RUNTIME_OOM;
         }
     }
+    for (u32 i = 0u; i < frame->skin_update_count; ++i) {
+        const CoreAppSkinUpload *update = &frame->skin_updates[i];
+        bool found = false;
+        for (u32 j = 0u; j < snapshot->draw_count; ++j) {
+            if (snapshot->draws[j].object_id == update->object_id) {
+                rhi_buffer_update_region(gpu->device, snapshot->draws[j].gpu.vertex, 0u,
+                                      update->vertices,
+                                      update->vertex_count * (u32)sizeof(MeshVertex));
+                found = true;
+                break;
+            }
+        }
+        (void)found;
+    }
     rhi_cmd_begin_render_pass(cmd);
     rhi_cmd_clear_color(cmd, 0.05f, 0.06f, 0.08f, 1.0f);
     WorldSubmitStats stats;

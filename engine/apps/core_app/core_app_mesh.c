@@ -26,3 +26,20 @@ bool core_app_mesh_convert_vertices(const u8 *vertices, u32 vertex_count,
     return true;
 }
 
+
+Vec3 core_app_mesh_transform_normal(Quat rotation, Vec3 scale, Vec3 normal) {
+    if (fabsf(scale.e[0]) < 1e-8f || fabsf(scale.e[1]) < 1e-8f ||
+        fabsf(scale.e[2]) < 1e-8f) {
+        return normal;
+    }
+    const Mat4 m = mat4_from_quat(rotation);
+    Vec3 out = {{
+        (m.e[0][0] * normal.e[0] + m.e[1][0] * normal.e[1] + m.e[2][0] * normal.e[2]) /
+            scale.e[0],
+        (m.e[0][1] * normal.e[0] + m.e[1][1] * normal.e[1] + m.e[2][1] * normal.e[2]) /
+            scale.e[1],
+        (m.e[0][2] * normal.e[0] + m.e[1][2] * normal.e[1] + m.e[2][2] * normal.e[2]) /
+            scale.e[2]
+    }};
+    return vec3_dot(out, out) > 1e-12f ? vec3_normalize(out) : normal;
+}

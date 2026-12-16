@@ -3,6 +3,7 @@
 #include "core_app_audio.h"
 #include "core_app_checkpoint.h"
 #include "core_app_gpu.h"
+#include "core_app_mesh.h"
 #include "core_app_movie.h"
 #include "core_app_render.h"
 #include "core_app_simulation.h"
@@ -2415,6 +2416,73 @@ static BreakRuntimeError app_publish_skins(CoreApp *app, u32 tick) {
     return BREAK_RUNTIME_OK;
 }
 
+typedef struct CoreAppSkinVertex {
+    f32 pos[3];
+    f32 normal[3];
+    f32 uv[2];
+    u32 joints[4];
+    f32 weights[4];
+} CoreAppSkinVertex;
+
+static bool app_skin_vertices(const CoreLevel *level, u32 object, MeshVertex *out) {
+    const SceneMeshGeometry *geometry = &level->scene.mesh_geometry[0];
+    if (geometry->vertex_count != 24u) return false;
+    CoreAppSkinVertex bind[24];
+    MeshVertex base[24];
+    if (!core_app_mesh_convert_vertices(geometry->vertices, geometry->vertex_count,
+                                        base, geometry->vertex_count)) return false;
+    for (u32 i = 0u; i < geometry->vertex_count; ++i) {
+        const MeshVertex *source = &base[i];
+        memset(&bind[i], 0, sizeof(bind[i]));
+        bind[i].pos[0] = source->px;
+        bind[i].pos[1] = source->py;
+        bind[i].pos[2] = source->pz;
+        bind[i].normal[0] = source->nx;
+        bind[i].normal[1] = source->ny;
+        bind[i].normal[2] = source->nz;
+        bind[i].uv[0] = source->u;
+        bind[i].uv[1] = source->v;
+        bind[i].weights[0] = 1.0f;
+    }
+    if (object != 2u && object != 3u) return false;
+    Vec3 base_position = level->chaser_position;
+    Vec3 position = vec3(0.0f, 0.0f, 0.0f);
+    Vec3 scale = vec3(1.0f, 1.0f, 1.0f);
+    Quat q = {{0.0f, 0.0f, 0.0f, 1.0f}};
+    if (level->movie_animation_active) {
+        if (object == 2u &&
+            core_app_simulation_user_position(level->simulation, &base_position) != BREAK_RUNTIME_OK) {
+            return false;
+        }
+        position = vec3(level->locomotion.local_positions[0].e[0],
+                        level->locomotion.local_positions[0].e[1],
+                        level->locomotion.local_positions[0].e[2]);
+        scale = vec3(level->locomotion.local_scales[0].e[0],
+                     level->locomotion.local_scales[0].e[1],
+                     level->locomotion.local_scales[0].e[2]);
+        q = level->locomotion.local_rotations[0];
+    } else {
+        base_position = vec3(0.0f, 0.0f, 0.0f);
+    }
+    const Mat4 skin = mat4_mul(mat4_translation(base_position.e[0], base_position.e[1], base_position.e[2]),
+        mat4_mul(mat4_translation(position.e[0], position.e[1], position.e[2]),
+        mat4_mul(mat4_from_quat(q), mat4_scaling(scale.e[0], scale.e[1], scale.e[2]))));
+    f32 xyz[24 * 3];
+    if (!lod_skin_positions((const f32 *)bind, 24u, &skin, 1u, xyz)) return false;
+    for (u32 i = 0u; i < geometry->vertex_count; ++i) {
+        out[i] = base[i];
+        out[i].px = xyz[i * 3u];
+        out[i].py = xyz[i * 3u + 1u];
+        out[i].pz = xyz[i * 3u + 2u];
+        const Vec3 normal = core_app_mesh_transform_normal(q, scale,
+            vec3(out[i].nx, out[i].ny, out[i].nz));
+        out[i].nx = normal.e[0];
+        out[i].ny = normal.e[1];
+        out[i].nz = normal.e[2];
+    }
+    return true;
+}
+
 static BreakRuntimeError app_capture_state(const CoreLevel *level, CoreAppRuntimeState *out) {
     memset(out, 0, sizeof(*out));
     BreakRuntimeError result = core_app_simulation_user_position(level->simulation,
@@ -4464,7 +4532,19 @@ BreakRuntimeError core_app_run(const CoreAppConfig *config, int *out_exit_code) 
             if (result == BREAK_RUNTIME_OK) result = app_publish_skins(app, tick);
             if (result == BREAK_RUNTIME_OK && app->gpu.live) {
                 const char *path = app->screenshot_next ? app->screenshot_path : NULL;
-                CoreAppGpuFrame gpu_frame = {tick, app->level->generation};
+                MeshVertex skin_vertices[2][24];
+                CoreAppSkinUpload skin_updates[2];
+                for (u32 object = 2u; object <= 3u; ++object) {
+                    if (!app_skin_vertices(app->level, object, skin_vertices[object - 2u])) {
+                        result = BREAK_RUNTIME_FAILED;
+                        goto finished;
+                    }
+                    skin_updates[object - 2u].object_id = object;
+                    skin_updates[object - 2u].vertices = skin_vertices[object - 2u];
+                    skin_updates[object - 2u].vertex_count = 24u;
+                }
+                CoreAppGpuFrame gpu_frame = {tick, app->level->generation,
+                    skin_updates, 2u};
                 /* The record snapshot carries record-only fake handles in the
                  * vegetation batches, so the GPU lane submits an object-only
                  * copy: every draw there has a real device mesh. */

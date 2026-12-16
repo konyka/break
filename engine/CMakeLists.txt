@@ -6627,7 +6627,7 @@ endif()
         LABELS "headless;core_app;audio" TIMEOUT 300)
 
     add_executable(test_core_app_mesh tests/test_core_app_mesh.c
-        apps/core_app/core_app_mesh.c)
+        apps/core_app/core_app_mesh.c src/math/math.c)
     target_include_directories(test_core_app_mesh PRIVATE ${TEST_INCLUDE_DIRS})
     target_link_libraries(test_core_app_mesh PRIVATE m)
     add_test(NAME test_core_app_mesh COMMAND test_core_app_mesh)

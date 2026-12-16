@@ -12,3 +12,6 @@
 
 bool core_app_mesh_convert_vertices(const u8 *vertices, u32 vertex_count,
                                     MeshVertex *out, u32 capacity);
+
+/* Inverse-transpose normal transform for animated vertices. */
+Vec3 core_app_mesh_transform_normal(Quat rotation, Vec3 scale, Vec3 normal);

@@ -16,9 +16,17 @@
 
 #include <stdio.h>
 
+typedef struct CoreAppSkinUpload {
+    u32 object_id;
+    const MeshVertex *vertices;
+    u32 vertex_count;
+} CoreAppSkinUpload;
+
 typedef struct CoreAppGpuFrame {
     u64 frame;
     u64 generation;
+    const CoreAppSkinUpload *skin_updates;
+    u32 skin_update_count;
 } CoreAppGpuFrame;
 
 typedef enum CoreAppGpuBackend {

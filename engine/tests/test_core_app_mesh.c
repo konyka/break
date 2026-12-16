@@ -53,8 +53,35 @@ TEST(mesh_convert_rejects_null_source_for_nonzero_count) {
     ASSERT_TRUE(core_app_mesh_convert_vertices(NULL, 0u, out, 1u));
 }
 
+TEST(animated_normals_use_inverse_transpose_for_all_basis_vectors) {
+    const Quat rotation = {{0.0f, 0.6f, 0.0f, 0.8f}};
+    const Vec3 scale = {{1.0f, 1.0f, 1.0f}};
+    Vec3 normal = core_app_mesh_transform_normal(rotation, scale, vec3(1.0f, 0.0f, 0.0f));
+    ASSERT_FLOAT_EQ(normal.e[0], 0.28f, 1e-5f);
+    ASSERT_FLOAT_EQ(normal.e[1], 0.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(normal.e[2], -0.96f, 1e-5f);
+    normal = core_app_mesh_transform_normal(rotation, scale, vec3(0.0f, 1.0f, 0.0f));
+    ASSERT_FLOAT_EQ(normal.e[0], 0.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(normal.e[1], 1.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(normal.e[2], 0.0f, 1e-6f);
+    normal = core_app_mesh_transform_normal(rotation, scale, vec3(0.0f, 0.0f, 1.0f));
+    ASSERT_FLOAT_EQ(normal.e[0], 0.96f, 1e-5f);
+    ASSERT_FLOAT_EQ(normal.e[1], 0.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(normal.e[2], 0.28f, 1e-5f);
+    normal = core_app_mesh_transform_normal(rotation, vec3(2.0f, 1.0f, 0.5f),
+                                            vec3(1.0f, 0.0f, 0.0f));
+    const f32 ex = 0.28f / 2.0f, ez = -0.96f / 0.5f;
+    const f32 length = sqrtf(ex * ex + ez * ez);
+    ASSERT_FLOAT_EQ(normal.e[0], ex / length, 1e-5f);
+    ASSERT_FLOAT_EQ(normal.e[2], ez / length, 1e-5f);
+    const Vec3 fallback = core_app_mesh_transform_normal(rotation, vec3(0.0f, 1.0f, 1.0f),
+                                                          vec3(0.0f, 0.0f, 1.0f));
+    ASSERT_FLOAT_EQ(fallback.e[2], 1.0f, 0.0f);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(mesh_convert_reads_the_32_byte_scene_layout);
     RUN_TEST(mesh_convert_rejects_capacity_overflow_without_writing);
     RUN_TEST(mesh_convert_rejects_null_source_for_nonzero_count);
+    RUN_TEST(animated_normals_use_inverse_transpose_for_all_basis_vectors);
 TEST_MAIN_END()
