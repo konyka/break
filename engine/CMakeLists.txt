@@ -4040,7 +4040,7 @@ if(ENGINE_BUILD_TESTS)
     # The font chain (layout, slot cache, reference quads, CPU composite)
     # drawn on the real device through the myui RHI canvas.
     add_executable(test_font_gpu tests/test_font_gpu.c src/myui/myr/my_vgcanvas_break_rhi.c
-        src/ui/font_raster.c src/ui/font_cache_myui.c src/ui/font_cache.c src/ui/font_draw.c
+        src/ui/font_gpu.c src/ui/font_raster.c src/ui/font_cache_myui.c src/ui/font_cache.c src/ui/font_draw.c
         src/ui/font_layout.c)
     target_include_directories(test_font_gpu PRIVATE
         ${TEST_INCLUDE_DIRS}

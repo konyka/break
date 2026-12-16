@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ui/font_cache_myui.h>
+#include <ui/font_gpu.h>
 #include <ui/font_raster.h>
 
 #include "myr/my_vgcanvas.h"
@@ -120,6 +121,79 @@ TEST(the_font_chain_draws_on_the_device) {
     ASSERT_TRUE(max_diff <= 2u);
 }
 
+TEST(direct_font_quads_sample_the_cache_on_gpu) {
+    static u8 texture[128 * 64];
+    static u8 cpu[W * H * 4];
+    static u8 gpu[W * H * 4];
+    FontCache cache;
+    FontCacheMyui source;
+    my_font_t *font = my_font_bitmap_create(NULL);
+    FontDesc desc;
+    FontLayout layout;
+    FontDrawState state;
+    FontQuad quads[8];
+    u32 text[3] = {'H', 'i', 0u};
+    ASSERT_NOT_NULL(font);
+    font_cache_myui_init(&source, font, 8);
+    ASSERT_TRUE(font_cache_init(&cache, texture, 128u, 64u, 8u, 4u, font_cache_myui_raster,
+                                &source));
+    ASSERT_EQ(font_cache_precache(&cache, text, NULL), 1);
+    font_desc_init(&desc);
+    font_layout_init(&layout, 800u, 600u, font_cache_char_width, &cache);
+    layout.proportional = false;
+    layout.size_in_800x600 = false;
+    memset(&state, 0, sizeof(state));
+    state.layout = &layout;
+    state.effect = &desc.effects[0];
+    state.slot = font_cache_slot;
+    state.user = &cache;
+    state.texture_width = 128u;
+    state.texture_height = 64u;
+    state.half_pixel_shift_needed = true;
+    const u32 count = font_draw_string(&state, 4.0f, 8.0f, text, true, quads, 8u);
+    ASSERT_EQ(count, 2u);
+
+    FontGpu renderer;
+    ASSERT_TRUE(font_gpu_init(&renderer, g_dev));
+    RHIOffscreenFBODesc fd;
+    memset(&fd, 0, sizeof(fd));
+    fd.width = W;
+    fd.height = H;
+    fd.color_format = RHI_FORMAT_R8G8B8A8_UNORM;
+    fd.sample_count = 1u;
+    RHIOffscreenFBO fbo = rhi_offscreen_fbo_create_desc(g_dev, &fd);
+    ASSERT_TRUE(rhi_handle_valid(fbo.fb));
+    RHICmdBuffer *cmd = rhi_frame_begin(g_dev);
+    ASSERT_NOT_NULL(cmd);
+    rhi_offscreen_fbo_set_clear_color(g_dev, &fbo, 0.0f, 0.0f, 0.0f, 1.0f);
+    rhi_offscreen_fbo_bind(cmd, &fbo);
+    ASSERT_TRUE(font_gpu_draw(&renderer, cmd, texture, 128u, 64u, quads, count, W, H));
+    rhi_offscreen_fbo_unbind(cmd, W, H);
+    rhi_frame_end(g_dev);
+    memset(gpu, 0, sizeof(gpu));
+    (void)rhi_texture_read_pixels(g_dev, fbo.color_tex, gpu, sizeof(gpu));
+    rhi_present(g_dev);
+    font_gpu_destroy(&renderer);
+    rhi_offscreen_fbo_destroy(g_dev, &fbo);
+    my_font_destroy(font);
+    cpu_text(cpu);
+    u32 lit = 0u, max_diff = 0u;
+    for (u32 y = 0u; y < H; ++y) {
+        for (u32 x = 0u; x < W; ++x) {
+            const u8 *a = &cpu[(y * W + x) * 4u];
+            const u8 *b = &gpu[((H - 1u - y) * W + x) * 4u];
+            for (u32 c = 0u; c < 3u; ++c) {
+                const u32 d = a[c] > b[c] ? a[c] - b[c] : b[c] - a[c];
+                if (d > max_diff) max_diff = d;
+            }
+            if (a[0] > 128u) lit++;
+        }
+    }
+    printf("  direct lit=%u max_diff=%u\n", lit, max_diff);
+    ASSERT_TRUE(lit >= 20u);
+    ASSERT_TRUE(max_diff <= 2u);
+}
+
 int main(void) {
     PlatformConfig pc;
     memset(&pc, 0, sizeof(pc));
@@ -138,6 +212,7 @@ int main(void) {
     rhi_set_vsync(g_dev, false);
     printf("=== Running Tests ===\n");
     RUN_TEST(the_font_chain_draws_on_the_device);
+    RUN_TEST(direct_font_quads_sample_the_cache_on_gpu);
     rhi_device_destroy(g_dev);
     platform_destroy(g_platform);
     printf("\n=== Results: %d passed, %d failed, %d total ===\n", g_test_pass, g_test_fail,
