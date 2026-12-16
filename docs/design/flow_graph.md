@@ -135,3 +135,9 @@ arm64 lane 新增三个 `test_break_flow_*`（graph 8、serial 6、runtime 12 �
 仅含 Camera 节点的图启用数据激活，旧图的拉取求值、事件数和预算不变。EVENT 按原始负载类型只发 scalar 或 vector；scalar 可经数学节点到 Camera，所有匹配 fan-out 链接按链接顺序入队，目标端口和负载完整保留。数学与 Camera 输入状态从节点字段初始化，激活只更新一个输入，其余沿用已存值。Camera 使用运行时宿主，按节点实体判定本地控制对象；输入状态和宿主在 tick 失败时一并回滚。
 
 测试：graph 10/10、serial 9/9、runtime 28/28。覆盖 math→YPR、vector→Camera、非零端口、本地实体、提交失败回滚、scalar/vector fan-out 与负载类型隔离。六项有效运行时变异均判红；fan-out 丢弃和 scalar/vector 交叉零值由独立复审发现，补回归后修复。定期 Update 与 core_app 相机适配见后续步骤。
+
+## 14. Camera Initialize 与定期 Update（2026-12-16）
+
+运行时创建/reset 按节点字段初始化 regular 状态：Camera 读 active，CameraYPR 永远启用。每 tick 以节点 id 升序调度 Update，输出当前系统相机：Camera 依次 pos、dir、roll，YPR 依次 yaw、pitch、roll；输出事件清除 Update 标志后才按值激活下游。Camera 只有在本地的 active 端口激活时才改变自身 regular 状态，位置/方向/roll 激活保持原值，非本地 active 不改变，节点之间不共享该状态。reset 重新计算，active 激活从下一 tick 的调度生效。
+
+Update 与输入、Camera 宿主和 regular 状态共用 tick 快照。预算超时的已完成前缀仍提交；硬失败恢复完整快照。测试 runtime 36/36：每 tick 当前值、节点 id 顺序与预算前缀、active 下一 tick、向量 Update、非本地来源、位置激活保持启用、两节点状态隔离、reset 重算、非本地 active。六项调度/顺序/负载/active/向量/本地变异均判红；两轮独立复审发现的 regular 状态问题均补回归后修复。

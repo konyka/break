@@ -17178,3 +17178,10 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - `BREAK_FLOW_PORT_VECTOR`、Camera/CameraYPR 节点、scalar/vector 输入激活、数学输入状态、运行时 Camera 宿主和失败回滚已交付；旧图不启用新路径。
 - 验证：graph 10/10、serial 9/9、runtime 28/28、core_app 127/127，普通及 ASan+UBSan focused 各 5/5。六项有效变异判红；独立复审发现的 fan-out 丢弃和负载类型交叉问题已补测试并修复，复审通过。
 - 定期 Update 与 core_app 系统相机接线仍属后续切片。完整 CTest 679 项 0 失败、4 项按配置跳过。
+
+
+## Camera 定期 Update 与 regular 状态（2026-12-16）
+
+- 按节点 id 调度 Camera Update，输出当前标量/向量相机值；active 仅在本地 port-3 激活时修改本节点 regular 状态，reset 重算，快照包含 regular 标志。
+- 验证：runtime 36/36，普通及 ASan+UBSan focused 各 5/5；六项定向变异判红。独立复审两轮发现的激活覆盖 regular、非本地 active 污染状态均已修复并复验通过。
+- core_app 活动系统相机接线仍属下一切片。完整 CTest 679 项 0 失败、4 项按配置跳过。
