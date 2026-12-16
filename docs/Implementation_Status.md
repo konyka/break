@@ -17203,3 +17203,9 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 
 - 修正 Camera 流图覆盖抹掉视图震屏的问题：覆盖位置叠加世界空间 shake shift，覆盖旋转左乘当前 shake 四元数并安全归一化；宿主输入仍不反馈 shake。
 - 验证：`test_core_app_movie` 40/40，位置、前向和组合顺序精确核对；位移、旋转、逆序三项变异判红。普通及 ASan+UBSan focused 各 4/4。完整 CTest 679 项 0 失败、4 项按配置跳过。
+
+
+## Camera 覆盖与震屏的组合 GPU 验收（2026-12-16）
+
+- 同一 roll 激活图，仅 Radius 0 与 Amount 1 不同：Vulkan 5874、OpenGL 24231 个通道字节不同，物体位置随震屏偏移，确认第 60 节的组合在真实 GPU 路径生效。
+- 只激活 yaw 或 yaw/pitch/roll 全为 1 时物体离开视野，像素差为 0 的局限已记录，未误当作通过证据。

@@ -647,3 +647,6 @@ core_app 真实场景：AreaEnter→Trigger→delay 5→Frequency(18)→delay 5�
 `core_app_movie_camera` 在链接视图更新后应用系统相机覆盖时，不再直接丢弃 shake：位置为覆盖位置加已转换到世界空间的 `current_shake_shift`，旋转为 `normalize(覆盖方向 * current_shake_quat)`。`movie_camera_math` 新增与现有视图实现同式的四元数乘法和 `1e-8` 安全归一化。`core_app_movie_get_system_camera` 仍返回未加 shake 的宿主值，避免把震屏反馈成下一次流图输入；重复覆盖不会累积 shake。
 
 `test_core_app_movie` 40/40：非交换方向下同时有位移和角度 shake，位置逐项及最终前向均按组合结果核对。删除位移、删除旋转组合、交换四元数乘法顺序三项变异均判红并恢复。
+
+
+组合 GPU 验收：同一 Camera roll 激活图，Radius 0 与 Amount 1 只有震屏属性不同，其他视角、FOV 和激活状态一致。Vulkan 有 5874 个通道字节不同，OpenGL 有 24231 个不同，画面中的物体位置随 shake 偏移。只激活 yaw 或三角全激活时物体离开视野，不能作为像素证据，未计入。
