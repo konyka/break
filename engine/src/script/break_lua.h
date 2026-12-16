@@ -11,9 +11,11 @@ extern "C" {
  *  break_lua — Stage 3 formal optional Lua runtime facade (skeleton).
  *
  *  A BreakLuaRuntime owns exactly one vendored Lua 5.4 lua_State behind an
- *  opaque handle. This header is the stable ABI surface; no lua_State, raw
- *  host handle (World, RHI, network, OS thread), or OS primitive ever
- *  crosses the public API.
+ *  opaque handle. This header is the stable ABI surface; no lua_State or OS
+ *  primitive crosses the public API. Raw World/RHI/network/OS handles remain
+ *  forbidden; the sole pointer exception is a non-sensitive lightuserdata
+ *  value explicitly injected by the trusted host through the bounded table
+ *  API (see HOST BINDINGS AND SANDBOX below).
  *
  *  OWNER THREAD (binding constraint): the thread that calls
  *  break_lua_runtime_create() becomes the owner. Every other function in this
@@ -30,8 +32,9 @@ extern "C" {
  *  WHITELIST (see HOST BINDINGS AND SANDBOX below) — no io, no os.execute,
  *  no raw coroutine, no debug/package/load* — and the script-visible `break`
  *  table chain is read-only. Scripts reach the host exclusively through the
- *  bounded `break.ecs.*` / `break.config.*` surface; no raw host handle
- *  (World, RHI, physics, network, OS thread) is ever reachable from Lua.
+ *  bounded `break.ecs.*` / `break.config.*` surface. Raw privileged host
+ *  handles (World, RHI, physics, network, OS thread) are never reachable;
+ *  the bounded-table lightuserdata exception is documented below.
  *
  *  Error taxonomy (mirrors the Stage 2 runtime_core shape):
  *    BREAK_LUA_OK        — success.
@@ -555,12 +558,18 @@ BreakLuaError break_lua_runtime_unref_function(BreakLuaRuntime *runtime,
  *
  *  SECURITY BOUNDARY (acceptance criterion): scripts cannot reach raw
  *  RHI/physics/network handles — no World pointer exists anywhere in
- *  break_lua, and no host pointer of any kind is ever pushed into the Lua
- *  state. The ONLY host contact surface is the script-visible `break` table
- *  chain described below; the bound batch pointer lives in C registry-side
- *  storage (the runtime struct) and is never reachable from Lua (no
- *  lightuserdata, no userdata — the `break` chain enumerates to nothing and
- *  contains only proxy tables and C closures).
+ *  break_lua. The built-in host contact surface is the script-visible
+ *  `break` table chain described below; the bound batch pointer lives in C
+ *  registry-side storage (the runtime struct) and is never reachable from
+ *  Lua (no lightuserdata, no userdata — the `break` chain enumerates to
+ *  nothing and contains only proxy tables and C closures).
+ *
+ *  The sole host-pointer exception is explicit trusted-host injection of a
+ *  non-address-sensitive lightuserdata through the bounded table API. Lua
+ *  can compare that value and stringify its address. The host must keep the
+ *  pointee alive throughout Lua retention and later host use; the binding
+ *  neither owns nor dereferences it, and provides no script constructor or
+ *  dereference operation. The budget sentinel remains unobservable.
  *
  *  MODULE SANDBOX: every module chunk executes in a fresh per-module
  *  environment whose metatable __index resolves to a fixed per-runtime

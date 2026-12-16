@@ -21,7 +21,9 @@ typedef enum BreakLuaTableValueType {
      * break_lua_runtime_call_ref, release it with
      * break_lua_runtime_unref_function. */
     BREAK_LUA_TABLE_FUNCTION,
-    /* Opaque, non-owning lightuserdata identity; never dereferenced here. */
+    /* Opaque, non-owning lightuserdata identity; never dereferenced here.
+     * Lua can compare it and stringify its address. The host must not supply
+     * address-sensitive values and owns the pointee's entire lifetime. */
     BREAK_LUA_TABLE_LIGHTUSERDATA
 } BreakLuaTableValueType;
 
