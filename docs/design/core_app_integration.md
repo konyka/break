@@ -3236,3 +3236,12 @@ TDD 包括 API 编译 RED、生产实际 2.26 对期望 2.28 的 RED、零/正�
 `runtime_user_spread_state` 在当前 `scene->shooter_vehicle` 有效时，经 `physics_body_resolve` 读取刚体实际 `angular_velocity` 并复制给 `BreakCombatSpreadState`。无效链接不填值，非有限分量返回 INVALID。`runtime_scene_vehicle` 继续负责当前链接生命周期，未增加 binding 字段或历史状态。
 
 直接组件验证三分量、0.35 系数、NaN 拒绝和离座归零，普通及 sanitizer 的 combat **34/34**、Session **57/57**、remote-input/revive **15/15** 均通过。此前“所有角速度不可用”的注释已改为独立角色朝向不可用、乘座刚体提供真实角速度。载具射击、遮挡与协议保持原行为。
+
+
+## 补充（2026-12-17）：Lua 表中的 lightuserdata
+
+`break_lua_table` 新增尾部 `BREAK_LUA_TABLE_LIGHTUSERDATA` 和 `void *light_userdata` 联合成员。builder 与内部 `BreakLuaTableNode` 同步保存该字段；`break_lua_table_add_node`、节点读取和 scratch 交换保持原结构复制。构造表参数时压入 lightuserdata，读取返回表时按 lightuserdata 提取，不走 full-userdata host-handle 检查。
+
+该值仅作不透明身份传递，pointee 由宿主管理，不解引用、不释放，也不新增脚本构造能力。`BreakLuaHostHandle` 与函数引用仍是独立类型。scalar `BreakLuaValue`、core_app 资产、场景、协议和 Snowflake 均未改。
+
+新增真实 `echo` 往返用例，先编译 RED 后验证类型与指针完全一致。普通及 sanitizer 的 table **8/8**、value **34/34**、module **28/28** 均通过，full userdata 与失败原子性回归保持绿色。

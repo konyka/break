@@ -115,3 +115,12 @@
 `BreakLuaPathValue.type` 区分：缺失或 nil 的 `BREAK_LUA_PATH_NIL`、返回原始 double 的 `BREAK_LUA_PATH_NUMBER`、`BREAK_LUA_PATH_TABLE`、其它类型的 `BREAK_LUA_PATH_OTHER`；非 NUMBER 时 number 为 0。中间非表、空路径、超过 16 段、空或超长组件均为 `INVALID`，未知模块为 `STALE`。owner 检查先于模块和路径查询，非 owner 即使传 NULL 输出也为 `REJECTED`。有输出对象时失败统一恢复 NIL/0。raw 查询不走 metatable 白名单，不调用 Lua 回调；所有访问复用受保护 op dispatch，正常、错误和 OOM 都恢复栈。
 
 TDD：先因类型和函数不存在而编译 RED，随后正常与 ASan+UBSan 下 `test_break_lua_module` 均为 28/28。覆盖嵌套数值、表/nil/其它类型、raw 与脚本白名单的差异、非法路径、未知模块、非 owner（含 NULL 输出）、OOM 和栈平衡。真实嵌套表链验证 16 段成功、17 段拒绝，组件长度验证 127 字节成功、128 字节拒绝；旧的 NULL 组件数组在复审中被确认不能保护上限，已替换。raw 改 metatable 查询、删除中间表检查、删除 owner 检查、错误 nil 映射四项变异均判红并恢复；删除路径上限及误写 `>=16` 两种变异也均判红并恢复。非 owner 且 NULL 输出的顺序问题先 RED 后修复。ASan 启用 leak 检测。首轮全量只有设计文档命名合同失败，修正引用后通过；之后两次全量分别出现 `test_core_app_network_remote_world` 与 `test_core_app_network_remote_projectile_production_lethal` 单项失败，两个用例单独重跑均通过，未修改网络模块。最终完整 CTest 为 679 项 0 失败、4 项按配置跳过。独立复审最终无遗留 Critical/Important/Minor 项。本切片没有修改 core_app 资产、场景、runtime 或 checkpoint，正式 Shake 场景实体仍未交付。
+
+
+## 补充（2026-12-17）：表绑定保留 lightuserdata
+
+`BreakLuaTableValueType` 在既有 FUNCTION 后追加 `BREAK_LUA_TABLE_LIGHTUSERDATA`，`BreakLuaTableValue.as` 增加非 owning 的 `void *light_userdata`。`break_lua_table_push_node` 使用 `lua_pushlightuserdata`，`break_lua_table_take_children` 使用 `lua_touserdata`，builder 与 `break_lua_table_node` 原样复制该指针，与参考 `CScriptSystem::ToAny` 将 lightuserdata 转成 `ANY_THANDLE` 并保存 `lua_topointer` 一致。
+
+该值不是 `BreakLuaHostHandle`：后者继续负责 generation-checked Actor 身份。lightuserdata 只做不透明身份传递，不解引用、不持有、不释放 pointee，也没有新增脚本侧指针构造 API。scalar `BreakLuaValue` 不变；任意 full userdata 仍按原 host-handle 校验失败，coroutine/thread 仍拒绝，与参考一致。
+
+新增 `table_call_round_trips_light_userdata` 先因 enum/字段不存在而编译 RED，再经真实模块 `echo` 验证返回节点类型和精确指针一致。普通与 ASan+UBSan 的 table **8/8**、value **34/34**、module **28/28**，既有 full userdata、函数引用和失败原子性用例保持通过。没有动态 Cry 对照或生产资产改动。

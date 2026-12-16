@@ -17411,3 +17411,12 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 
 
 - **最终门禁**：agent-855 未发现 Critical/Important，确认真实刚体角速度来源、乘座生命周期和 spread 公式正确。全量 CTest 为 **684 项、0 失败、4 个配置跳过（201.38 秒）**，最终合同 **3/3**。复审另给出非阻断建议：扩展各轴非有限值/失效句柄及真实发射几何覆盖；这些属于覆盖增强，不是已识别的生产缺陷。`physics.h` 已注明角速度是世界空间 axis-angle 速率（弧度/秒）。远程身份以最终推送核验为准，长期 CryENGINE 一致性目标继续 active。
+
+
+## Lua lightuserdata 表绑定（2026-12-17）
+
+- **实现**：`BreakLuaTableValueType` 尾部追加 `BREAK_LUA_TABLE_LIGHTUSERDATA`，`BreakLuaTableValue.as` 和内部节点 union 同步增加 `void *light_userdata`。builder 原样复制，`lua_pushlightuserdata`/`lua_touserdata` 完成表调用与提取，符合参考 `ANY_THANDLE` 的指针身份。
+- **边界**：pointee 非 owning、不解引用、不注册、不释放，没有脚本侧构造 API。`BreakLuaHostHandle` 继续用于 Actor；scalar `BreakLuaValue`、任意 full userdata 与 coroutine/thread 拒绝保持不变。
+- **TDD**：`table_call_round_trips_light_userdata` 先因 enum/字段缺失编译 RED，再通过真实模块 `echo` 验证返回类型和精确指针一致，栈恢复为空。
+- **验证**：普通及 ASan+UBSan 的 table **8/8**、value **34/34**、module **28/28**，无 sanitizer/leak 报告。既有 full userdata、函数引用、错误回滚与 host-handle 用例均保持通过。
+- **后续**：没有动态 Cry 或生产资产变化。全量、最终合同和独立复审按实际结果追加，长期 CryENGINE 一致性目标继续 active。
