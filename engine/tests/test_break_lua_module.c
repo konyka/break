@@ -621,11 +621,15 @@ static BreakLuaError g_owner_load_result;
 static BreakLuaError g_owner_reload_result;
 static BreakLuaError g_owner_set_result;
 static BreakLuaError g_owner_set_table_result;
+static BreakLuaError g_owner_path_result;
+static BreakLuaError g_owner_path_null_result;
+static BreakLuaPathValue g_owner_path_value;
 static BreakLuaReloadReport g_owner_report;
 
 static PLATFORM_THREAD_RET module_owner_probe_worker(PLATFORM_THREAD_ARG arg)
 {
     static const char tiny[] = "marker=1\n";
+    static const char *path[] = {"marker"};
     (void)arg;
     memset(&g_owner_report, 0xFF, sizeof(g_owner_report));
     g_owner_load_result = break_lua_runtime_load_module(
@@ -635,6 +639,12 @@ static PLATFORM_THREAD_RET module_owner_probe_worker(PLATFORM_THREAD_ARG arg)
     g_owner_set_result = break_lua_runtime_set_module_number(g_owner_rt, "m", "x", 1.0);
     g_owner_set_table_result = break_lua_runtime_set_module_table_number(
         g_owner_rt, "m", "state", "x", 1.0);
+    g_owner_path_value.type = BREAK_LUA_PATH_OTHER;
+    g_owner_path_value.number = 99.0;
+    g_owner_path_result = break_lua_runtime_get_module_path_value(
+        g_owner_rt, "m", path, 1u, &g_owner_path_value);
+    g_owner_path_null_result = break_lua_runtime_get_module_path_value(
+        g_owner_rt, "m", path, 1u, NULL);
     return PLATFORM_THREAD_RETURN;
 }
 
@@ -652,6 +662,10 @@ TEST(module_apis_reject_non_owner_threads)
     ASSERT_EQ(g_owner_reload_result, BREAK_LUA_REJECTED);
     ASSERT_EQ(g_owner_set_result, BREAK_LUA_REJECTED);
     ASSERT_EQ(g_owner_set_table_result, BREAK_LUA_REJECTED);
+    ASSERT_EQ(g_owner_path_result, BREAK_LUA_REJECTED);
+    ASSERT_EQ(g_owner_path_null_result, BREAK_LUA_REJECTED);
+    ASSERT_EQ(g_owner_path_value.type, BREAK_LUA_PATH_NIL);
+    ASSERT_EQ(g_owner_path_value.number, 0.0);
     assert_report_zeroed(&g_owner_report);
     ASSERT_EQ(break_lua_test_module_count(g_owner_rt), 0u);
 
@@ -1069,6 +1083,117 @@ TEST(host_writes_module_globals_and_existing_table_fields)
     break_lua_runtime_destroy(rt);
 }
 
+TEST(module_path_value_reads_nested_values_raw)
+{
+    static const char chunk[] =
+        "Shake = {Properties = {Radius = 30.0, Shake = 0.05, Enabled = true}}\n"
+        "not_table = 3\n"
+        "fallback_seen = tostring(7)\n";
+    static const char *radius[] = {"Shake", "Properties", "Radius"};
+    static const char *properties[] = {"Shake", "Properties"};
+    static const char *missing[] = {"Shake", "Properties", "Missing"};
+    static const char *other[] = {"Shake", "Properties", "Enabled"};
+    static const char *fallback[] = {"tostring"};
+    static const char *fallback_seen[] = {"fallback_seen"};
+    static const char *not_table[] = {"not_table", "x"};
+    BreakLuaPathValue value;
+    lua_State *L;
+    BreakLuaRuntime *rt = break_lua_runtime_create(NULL);
+    ASSERT_NOT_NULL(rt);
+    L = (lua_State *)break_lua_test_lua_state(rt);
+    ASSERT_EQ(break_lua_runtime_load_module(rt, "mod", chunk, chunk_len(chunk)),
+              BREAK_LUA_OK);
+
+    ASSERT_EQ(break_lua_runtime_get_module_path_value(rt, "mod", radius, 3u, &value),
+              BREAK_LUA_OK);
+    ASSERT_EQ(value.type, BREAK_LUA_PATH_NUMBER);
+    ASSERT_EQ(value.number, 30.0);
+    ASSERT_EQ(break_lua_runtime_get_module_path_value(rt, "mod", properties, 2u, &value),
+              BREAK_LUA_OK);
+    ASSERT_EQ(value.type, BREAK_LUA_PATH_TABLE);
+    ASSERT_EQ(value.number, 0.0);
+    ASSERT_EQ(break_lua_runtime_get_module_path_value(rt, "mod", missing, 3u, &value),
+              BREAK_LUA_OK);
+    ASSERT_EQ(value.type, BREAK_LUA_PATH_NIL);
+    ASSERT_EQ(value.number, 0.0);
+    ASSERT_EQ(break_lua_runtime_get_module_path_value(rt, "mod", other, 3u, &value),
+              BREAK_LUA_OK);
+    ASSERT_EQ(value.type, BREAK_LUA_PATH_OTHER);
+    ASSERT_EQ(value.number, 0.0);
+    ASSERT_EQ(break_lua_runtime_get_module_path_value(rt, "mod", fallback, 1u, &value),
+              BREAK_LUA_OK);
+    ASSERT_EQ(value.type, BREAK_LUA_PATH_NIL);
+    ASSERT_EQ(value.number, 0.0);
+    ASSERT_EQ(break_lua_runtime_get_module_path_value(rt, "mod", fallback_seen, 1u, &value),
+              BREAK_LUA_OK);
+    ASSERT_EQ(value.type, BREAK_LUA_PATH_OTHER);
+    ASSERT_EQ(break_lua_runtime_get_module_path_value(rt, "mod", not_table, 2u, &value),
+              BREAK_LUA_INVALID);
+    ASSERT_EQ(value.type, BREAK_LUA_PATH_NIL);
+    ASSERT_EQ(value.number, 0.0);
+    ASSERT_EQ(lua_gettop(L), 0);
+    break_lua_runtime_destroy(rt);
+}
+
+static void assert_path_error(BreakLuaRuntime *rt, const char *module,
+                              const char *const path[], usize path_count,
+                              BreakLuaError expected)
+{
+    BreakLuaPathValue value = {BREAK_LUA_PATH_OTHER, 99.0};
+    ASSERT_EQ(break_lua_runtime_get_module_path_value(rt, module, path, path_count, &value),
+              expected);
+    ASSERT_EQ(value.type, BREAK_LUA_PATH_NIL);
+    ASSERT_EQ(value.number, 0.0);
+}
+
+TEST(module_path_value_enforces_admission_and_oom)
+{
+    static const char chunk[] =
+        "Shake = {Properties = {Radius = 30.0, Shake = 0.05, Enabled = true}}\n"
+        "not_table = 3\n"
+        "fallback_seen = tostring(7)\n";
+    static const char *radius[] = {"Shake", "Properties", "Radius"};
+    static const char *fresh[] = {"fresh"};
+    static const char *empty[] = {""};
+    static const char *null_component[] = {NULL};
+    static const char *too_many[17] = {0};
+    char longname[BREAK_LUA_MAX_MODULE_NAME_BYTES + 1u];
+    const char *long_component[] = {longname};
+    BreakLuaPathValue value;
+    lua_State *L;
+    BreakLuaRuntime *rt = break_lua_runtime_create(NULL);
+    ASSERT_NOT_NULL(rt);
+    L = (lua_State *)break_lua_test_lua_state(rt);
+    ASSERT_EQ(break_lua_runtime_load_module(rt, "mod", chunk, chunk_len(chunk)),
+              BREAK_LUA_OK);
+    memset(longname, 'x', sizeof(longname) - 1u);
+    longname[sizeof(longname) - 1u] = '\0';
+
+    assert_path_error(NULL, "mod", radius, 3u, BREAK_LUA_INVALID);
+    assert_path_error(rt, NULL, radius, 3u, BREAK_LUA_INVALID);
+    assert_path_error(rt, "", radius, 3u, BREAK_LUA_INVALID);
+    assert_path_error(rt, longname, radius, 3u, BREAK_LUA_INVALID);
+    assert_path_error(rt, "mod", NULL, 3u, BREAK_LUA_INVALID);
+    assert_path_error(rt, "mod", radius, 0u, BREAK_LUA_INVALID);
+    assert_path_error(rt, "mod", too_many, 17u, BREAK_LUA_INVALID);
+    ASSERT_EQ(break_lua_runtime_get_module_path_value(rt, "mod", radius, 3u, NULL),
+              BREAK_LUA_INVALID);
+    assert_path_error(rt, "mod", empty, 1u, BREAK_LUA_INVALID);
+    assert_path_error(rt, "mod", null_component, 1u, BREAK_LUA_INVALID);
+    assert_path_error(rt, "mod", long_component, 1u, BREAK_LUA_INVALID);
+    assert_path_error(rt, "ghost", radius, 3u, BREAK_LUA_STALE);
+
+    break_lua_test_set_alloc_budget(0u);
+    assert_path_error(rt, "mod", fresh, 1u, BREAK_LUA_OOM);
+    break_lua_test_set_alloc_budget(BREAK_LUA_TEST_ALLOC_DISABLED);
+    ASSERT_EQ(break_lua_runtime_get_module_path_value(rt, "mod", radius, 3u, &value),
+              BREAK_LUA_OK);
+    ASSERT_EQ(value.type, BREAK_LUA_PATH_NUMBER);
+    ASSERT_EQ(value.number, 30.0);
+    ASSERT_EQ(lua_gettop(L), 0);
+    break_lua_runtime_destroy(rt);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(load_basic_runs_in_module_env_with_persistent_state);
     RUN_TEST(load_duplicate_rejected_without_reload);
@@ -1096,4 +1221,6 @@ TEST_MAIN_BEGIN()
     RUN_TEST(on_unload_budget_trip_vetoes_reload_bounded);
     RUN_TEST(staging_budget_trip_is_uncatchable_by_script_pcall);
     RUN_TEST(host_writes_module_globals_and_existing_table_fields);
+    RUN_TEST(module_path_value_reads_nested_values_raw);
+    RUN_TEST(module_path_value_enforces_admission_and_oom);
 TEST_MAIN_END()

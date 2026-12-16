@@ -260,6 +260,30 @@ BreakLuaError break_lua_runtime_set_module_table_number(
     BreakLuaRuntime *runtime, const char *module_name, const char *table_name,
     const char *key, double value);
 
+/* Read-only raw lookup in a live module environment. Paths have 1..16
+ * non-empty components, each below BREAK_LUA_MAX_MODULE_NAME_BYTES including
+ * its terminator. Missing/nil final fields return NIL; numeric fields return
+ * NUMBER and their value; tables return TABLE; other types return OTHER.
+ * Intermediate non-tables and malformed arguments return INVALID, unknown
+ * modules STALE, and non-owner calls REJECTED. The result is NIL/zero on every
+ * error. All Lua access uses the protected op dispatcher; no metatable or Lua
+ * callback runs, no Lua pointer escapes, and the stack is restored. */
+typedef enum BreakLuaPathValueType {
+    BREAK_LUA_PATH_NIL = 0,
+    BREAK_LUA_PATH_NUMBER,
+    BREAK_LUA_PATH_TABLE,
+    BREAK_LUA_PATH_OTHER
+} BreakLuaPathValueType;
+
+typedef struct BreakLuaPathValue {
+    BreakLuaPathValueType type;
+    double number;
+} BreakLuaPathValue;
+
+BreakLuaError break_lua_runtime_get_module_path_value(
+    BreakLuaRuntime *runtime, const char *module_name,
+    const char *const path[], usize path_count, BreakLuaPathValue *out_value);
+
 /* ==========================================================================
  *  Values and calls (Task 3): bounded marshalling between C and a module
  *  environment's chunk-defined functions.

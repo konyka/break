@@ -321,6 +321,33 @@ static void break_lua_set_number_impl(lua_State *L, BreakLuaSetNumberOpCtx *ctx)
     lua_settop(L, base);
 }
 
+static void break_lua_get_path_value_impl(lua_State *L, BreakLuaGetPathValueOpCtx *ctx)
+{
+    int base = lua_gettop(L);
+    lua_rawgeti(L, LUA_REGISTRYINDEX, ctx->env_ref);
+    for (usize i = 0u; i < ctx->path_count; ++i) {
+        if (!lua_istable(L, -1)) {
+            ctx->hdr.status = BREAK_LUA_INVALID;
+            lua_settop(L, base);
+            return;
+        }
+        lua_pushstring(L, ctx->path[i]);
+        lua_rawget(L, -2);
+        lua_remove(L, -2);
+    }
+    const int type = lua_type(L, -1);
+    if (type == LUA_TNUMBER) {
+        ctx->out_value->type = BREAK_LUA_PATH_NUMBER;
+        ctx->out_value->number = (double)lua_tonumber(L, -1);
+    } else if (type == LUA_TTABLE) {
+        ctx->out_value->type = BREAK_LUA_PATH_TABLE;
+    } else if (type != LUA_TNIL) {
+        ctx->out_value->type = BREAK_LUA_PATH_OTHER;
+    }
+    ctx->hdr.status = BREAK_LUA_OK;
+    lua_settop(L, base);
+}
+
 /* Single dispatch entry for every protected facade op. The runtime arrives
  * as the closure's sole upvalue (set at bootstrap); the op ctx is argument
  * 1 (lightuserdata). Both fetches are allocation-free. */
@@ -383,6 +410,9 @@ static int break_lua_op_dispatch(lua_State *L)
         break;
     case BREAK_LUA_OP_SET_NUMBER:
         break_lua_set_number_impl(L, (BreakLuaSetNumberOpCtx *)hdr);
+        break;
+    case BREAK_LUA_OP_GET_PATH_VALUE:
+        break_lua_get_path_value_impl(L, (BreakLuaGetPathValueOpCtx *)hdr);
         break;
     case BREAK_LUA_OP_FRAME:
         break_lua_frame_impl(L, runtime, (BreakLuaFrameOpCtx *)hdr);
@@ -752,6 +782,56 @@ BreakLuaError break_lua_runtime_set_module_table_number(
     const char *key, double value)
 {
     return break_lua_runtime_set_number(runtime, module_name, table_name, key, value, true);
+}
+
+BreakLuaError break_lua_runtime_get_module_path_value(
+    BreakLuaRuntime *runtime, const char *module_name,
+    const char *const path[], usize path_count, BreakLuaPathValue *out_value)
+{
+    BreakLuaGetPathValueOpCtx ctx;
+    BreakLuaModule *m;
+    BreakLuaError err;
+    usize module_len;
+    err = break_lua_runtime_check_owner(runtime);
+    if (err != BREAK_LUA_OK) {
+        if (out_value) {
+            out_value->type = BREAK_LUA_PATH_NIL;
+            out_value->number = 0.0;
+        }
+        return err;
+    }
+    if (!out_value) return BREAK_LUA_INVALID;
+    out_value->type = BREAK_LUA_PATH_NIL;
+    out_value->number = 0.0;
+    if (!module_name || !path || path_count == 0u || path_count > 16u) {
+        return BREAK_LUA_INVALID;
+    }
+    module_len = break_lua_name_len(module_name, BREAK_LUA_MAX_MODULE_NAME_BYTES);
+    if (module_len == 0u || module_len >= BREAK_LUA_MAX_MODULE_NAME_BYTES) {
+        return BREAK_LUA_INVALID;
+    }
+    for (usize i = 0u; i < path_count; ++i) {
+        usize path_len;
+        if (!path[i]) return BREAK_LUA_INVALID;
+        path_len = break_lua_name_len(path[i], BREAK_LUA_MAX_MODULE_NAME_BYTES);
+        if (path_len == 0u || path_len >= BREAK_LUA_MAX_MODULE_NAME_BYTES) {
+            return BREAK_LUA_INVALID;
+        }
+    }
+    m = break_lua_module_find(runtime, module_name);
+    if (!m) return BREAK_LUA_STALE;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.hdr.op = BREAK_LUA_OP_GET_PATH_VALUE;
+    ctx.env_ref = m->env_ref;
+    ctx.path = path;
+    ctx.path_count = path_count;
+    ctx.out_value = out_value;
+    err = break_lua_op_run(runtime, &ctx.hdr);
+    if (err != BREAK_LUA_OK) {
+        out_value->type = BREAK_LUA_PATH_NIL;
+        out_value->number = 0.0;
+    }
+    return err;
 }
 
 /* ---------------------------------------------------------------------- */

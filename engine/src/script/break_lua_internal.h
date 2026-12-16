@@ -124,6 +124,7 @@ void break_lua_execution_hook_disarm(BreakLuaRuntime *runtime);
 #define BREAK_LUA_OP_CALL_REF 7
 #define BREAK_LUA_OP_CALL_TABLE 9
 #define BREAK_LUA_OP_SET_NUMBER 10
+#define BREAK_LUA_OP_GET_PATH_VALUE 11
 #if defined(BREAK_LUA_TESTING)
 #define BREAK_LUA_OP_TEST_RELOADER 8
 #endif
@@ -159,6 +160,14 @@ typedef struct BreakLuaSetNumberOpCtx {
     double value;
     bool in_table;
 } BreakLuaSetNumberOpCtx;
+
+typedef struct BreakLuaGetPathValueOpCtx {
+    BreakLuaOpHeader hdr;
+    int env_ref;
+    const char *const *path;
+    usize path_count;
+    BreakLuaPathValue *out_value;
+} BreakLuaGetPathValueOpCtx;
 
 typedef struct BreakLuaCallOpCtx {
     BreakLuaOpHeader hdr;
