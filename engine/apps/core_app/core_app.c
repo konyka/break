@@ -57,7 +57,7 @@
 #define CORE_APP_VEHICLE_SETTLE_STEPS 120u
 #define CORE_APP_CHAIN_JOINTS 3u
 #define CORE_APP_KEY_RAGDOLL 'r'
-#define CORE_APP_WORLD_OBJECTS 8u
+#define CORE_APP_WORLD_OBJECTS 9u
 #define CORE_APP_STREAM_OBJECT_ID 100u
 #define CORE_APP_VEGETATION_CAPACITY 4u
 #define CORE_APP_DAY_SECONDS 2.0f
@@ -89,7 +89,7 @@
 
 static const char *const k_core_app_class_names[] = {
     "Ground", "User", "Chaser", "DynamicWall", "Vehicle",
-    "VisibleColor", "HiddenColor"
+    "VisibleColor", "HiddenColor", "Shake"
 };
 #define CORE_APP_CLASS_COUNT (sizeof(k_core_app_class_names) / sizeof(k_core_app_class_names[0]))
 

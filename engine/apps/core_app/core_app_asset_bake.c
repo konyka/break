@@ -16,7 +16,7 @@
 #include <windows.h>
 #endif
 
-#define CORE_APP_LEVEL_ENTITIES 7u
+#define CORE_APP_LEVEL_ENTITIES 8u
 #define CORE_APP_LEVEL_MATERIALS 7u
 #define CORE_APP_CUBE_VERTICES 24u
 #define CORE_APP_CUBE_INDICES 36u
@@ -28,7 +28,7 @@
 
 static const char *const k_class_names[CORE_APP_LEVEL_ENTITIES] = {
     "Ground", "User", "Chaser", "DynamicWall", "Vehicle",
-    "VisibleColor", "HiddenColor"
+    "VisibleColor", "HiddenColor", "Shake"
 };
 
 typedef struct {
@@ -316,21 +316,23 @@ static bool bake_scene(const char *output) {
     };
     static const f32 positions[CORE_APP_LEVEL_ENTITIES][3] = {
         {0, -0.5f, 0}, {0, 1, 0}, {4, 1, 4}, {0, 1, 6},
-        {-4, 0.75f, 2}, {2, 0.5f, -2}, {-2, 0.5f, -2}
+        {-4, 0.75f, 2}, {2, 0.5f, -2}, {-2, 0.5f, -2}, {0, 1, -32}
     };
     static const f32 scales[CORE_APP_LEVEL_ENTITIES][3] = {
         {16, 0.5f, 16}, {0.4f, 1, 0.4f}, {0.4f, 1, 0.4f},
         {2, 1, 0.25f}, {1.5f, 0.75f, 2.5f},
-        {0.5f, 0.5f, 0.5f}, {0.5f, 0.5f, 0.5f}
+        {0.5f, 0.5f, 0.5f}, {0.5f, 0.5f, 0.5f}, {0.5f, 0.5f, 0.5f}
     };
     world_register_component(world, 1u, sizeof(f32) * 3u);
     world_register_component(world, 3u, sizeof(u32));
     for (u32 i = 0; i < CORE_APP_LEVEL_ENTITIES; ++i) {
-        memcpy(scene.materials[i].base_color, colors[i], sizeof(colors[i]));
-        scene.materials[i].roughness_factor = 0.8f;
-        scene.materials[i].alpha_cutoff = 0.5f;
-        scene.materials[i].occlusion_strength = 1.0f;
-        scene.materials[i].alpha_mode = ALPHA_OPAQUE;
+        if (i < CORE_APP_LEVEL_MATERIALS) {
+            memcpy(scene.materials[i].base_color, colors[i], sizeof(colors[i]));
+            scene.materials[i].roughness_factor = 0.8f;
+            scene.materials[i].alpha_cutoff = 0.5f;
+            scene.materials[i].occlusion_strength = 1.0f;
+            scene.materials[i].alpha_mode = ALPHA_OPAQUE;
+        }
 
         SceneNode *node = &scene.nodes[i];
         node->local_transform = mat4_mul(
@@ -339,9 +341,9 @@ static bool bake_scene(const char *output) {
         node->world_transform = node->local_transform;
         node->parent_index = UINT32_MAX;
         node->mesh_index = 0u;
-        node->material_idx = i;
+        node->material_idx = i < CORE_APP_LEVEL_MATERIALS ? i : CORE_APP_LEVEL_MATERIALS - 1u;
         node->skin_mesh_index = UINT32_MAX;
-        node->has_mesh = i != 6u;
+        node->has_mesh = i < 6u;
         node->skinned = false;
 
         Entity entity = world_create_entity(world);
@@ -551,13 +553,28 @@ static bool bake_text_assets(const char *output) {
          "    error('faulty actor tick')\n"
          "end\n"},
         {"shake.lua",
-         "Properties = {Radius = 30.0, Shake = 0.05}\n"
-         "function get_radius()\n"
-         "    return Properties.Radius\n"
-         "end\n"
-         "function get_shake()\n"
-         "    return Properties.Shake\n"
-         "end\n"},
+         "Shake = {\n"
+         "    type = \"Shake\",\n"
+         "    Properties = {Radius = 30.0, Shake = 0.05},\n"
+         "    Editor = {Icon = \"shake.bmp\"},\n"
+         "}\n"
+         "function Shake:OnInit() self:OnReset() end\n"
+         "function Shake:OnPropertyChange() self:OnReset() end\n"
+         "function Shake:OnReset() end\n"
+         "function Shake:OnSave(tbl) end\n"
+         "function Shake:OnLoad(tbl) end\n"
+         "function Shake:OnShutDown() end\n"
+         "function Shake:Event_Enable(sender) end\n"
+         "function Shake:Event_Disable(sender) end\n"
+         "Shake.FlowEvents = {\n"
+         "    Inputs = {\n"
+         "        Disable = {Shake.Event_Disable, \"bool\"},\n"
+         "        Enable = {Shake.Event_Enable, \"bool\"},\n"
+         "    },\n"
+         "    Outputs = {Disable = \"bool\", Enable = \"bool\"},\n"
+         "}\n"
+         "function get_radius() return Shake.Properties.Radius end\n"
+         "function get_shake() return Shake.Properties.Shake end\n"},
         {"deterministic.scenario",
          "core-app-scenario 1\n"
          "seed 12648430\n"

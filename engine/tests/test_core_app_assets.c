@@ -564,10 +564,10 @@ TEST(scene_and_actor_sidecar_roundtrip_through_p1_reader) {
     ASSERT_NOT_NULL(app);
     static const char *const class_names[] = {
         "Ground", "User", "Chaser", "DynamicWall", "Vehicle",
-        "VisibleColor", "HiddenColor"
+        "VisibleColor", "HiddenColor", "Shake"
     };
     u32 tick = 0;
-    for (u32 i = 0; i < 7u; ++i) {
+    for (u32 i = 0; i < 8u; ++i) {
         BreakKernelClassDesc desc;
         memset(&desc, 0, sizeof(desc));
         desc.name = class_names[i];
@@ -580,8 +580,8 @@ TEST(scene_and_actor_sidecar_roundtrip_through_p1_reader) {
     BreakKernelLevelHooks hooks = {load_baked_scene, unload_baked_scene, &hook};
     ASSERT_EQ(break_kernel_level_open(app, &hooks, scene_path, sidecar_path),
               BREAK_KERNEL_OK);
-    ASSERT_EQ(world->entity_count, 8u);
-    for (u32 i = 1; i <= 7u; ++i) {
+    ASSERT_EQ(world->entity_count, 9u);
+    for (u32 i = 1; i <= 8u; ++i) {
         ASSERT_TRUE(world_entity_exists(world, world->entities[i]));
         ASSERT_TRUE(world->entities[i].generation != 0u);
         ASSERT_NOT_NULL(world_get_component(world, world->entities[i],
@@ -592,9 +592,9 @@ TEST(scene_and_actor_sidecar_roundtrip_through_p1_reader) {
         ASSERT_EQ(*mesh, 0u);
     }
     break_kernel_tick(app, 1.0f / 60.0f);
-    ASSERT_EQ(tick, 7u);
+    ASSERT_EQ(tick, 8u);
 
-    ASSERT_EQ(hook.scene.node_count, 7u);
+    ASSERT_EQ(hook.scene.node_count, 8u);
     ASSERT_EQ(hook.scene.mesh_geometry_count, 1u);
     ASSERT_EQ(hook.scene.mesh_geometry[0].vertex_count, 24u);
     ASSERT_EQ(hook.scene.mesh_geometry[0].index_count, 36u);
@@ -606,6 +606,12 @@ TEST(scene_and_actor_sidecar_roundtrip_through_p1_reader) {
     ASSERT_EQ(hook.scene.nodes[6].mesh_index, 0u);
     ASSERT_EQ(hook.scene.nodes[5].material_idx, 5u);
     ASSERT_EQ(hook.scene.nodes[6].material_idx, 6u);
+    ASSERT_FALSE(hook.scene.nodes[7].has_mesh);
+    ASSERT_EQ(hook.scene.nodes[7].mesh_index, 0u);
+    ASSERT_EQ(hook.scene.nodes[7].material_idx, 6u);
+    ASSERT_FLOAT_EQ(hook.scene.nodes[7].world_transform.e[3][0], 0.0f, 0.0f);
+    ASSERT_FLOAT_EQ(hook.scene.nodes[7].world_transform.e[3][1], 1.0f, 0.0f);
+    ASSERT_FLOAT_EQ(hook.scene.nodes[7].world_transform.e[3][2], -32.0f, 0.0f);
     ASSERT_TRUE(scene_rebuild_materials_from_manifest(&hook.scene));
     ASSERT_EQ(hook.scene.material_count, 7u);
     ASSERT_TRUE(hook.scene.materials[5].base_color[0] >
