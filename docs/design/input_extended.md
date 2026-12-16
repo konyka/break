@@ -154,3 +154,10 @@ Completion evidence distinguishes real implementation and fake/device tests from
 
 俯仰已由客户端写入自己槽的组件 20 并发送（`ecs_snapshot_replication_aoi.md` 同日“客户端视角俯仰”）。
 
+
+
+## 补充（2026-12-16）：crouch/prone 动作绑定
+
+`CORE_APP_ACTION_CROUCH` 和 `CORE_APP_ACTION_PRONE` 追加在既有 action 枚举之后，旧枚举值不变。默认文本增加 `crouch key c 0 1` 与 `prone key z 0 1`，因此动作总数为 13；平台常量测试同步覆盖这两个键。部分 override 文件不替换这两个动作时保留默认绑定，按名字替换时遵循既有合并规则。
+
+`core_app_simulation_intent` 读取 held actions，prone 优先于 crouch，二者都未按下为站立。该 stance 当前只用于武器散布，不改变移动、触摸、视角、跳跃、载具或角色姿态。`test_core_app_actions` 为 4/4，`test_input_bindings` 为 13/13，普通和 ASan+UBSan 均通过。

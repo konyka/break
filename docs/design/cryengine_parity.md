@@ -844,3 +844,14 @@ Break 新增 `break_kernel_inventory_clear(kernel, entity)`：该 Actor 所有�
 证据为 source-derived + unit/component + real production-server/production-client Linux loopback：组件三发合同最终 launched/impacts/blocked=3/1/2，普通及 Snowflake+ASan+UBSan 都 31/31；永久 `test_core_app_network_remote_input_fire_vehicle` 普通及 ASan+UBSan 都 1/1，tick 40 seated、tick 120 fire，客户端 health 93，服务端 impact 1、blocked 0。屏蔽 linked handle 的定向变异在两处均 RED，恢复后 GREEN。CI Snowflake 选择 59 仅表示注册配置，不能写成 macOS 已运行。
 
 不交付 `weaponPosition`/动画枪口、载具武器、多乘员、通用 linked-entity 层级、动态 Cry 差分或跨机/原生 Windows/macOS 验收。
+
+
+## 2026-12-16：core_app 姿态散布输入
+
+参考 `CSingle::GetSpread` 的 stanceScale 在蹲伏时为 0.85、卧倒时为 0.75；inAir、linked vehicle 和 zero-g 的优先级已在 `break_kernel_weapon_spread_full` 中实现。此前 `runtime_user_spread_state` 恒报站立，且 SCAR 初始化没有填 crouch/prone 参数，因此这些分支在生产不可达。
+
+现在 `crouch`/`prone` 进入共享 ActionMap（本地默认 `c`/`z`，可重绑定）。simulation 按 prone > crouch > stand 计算当前 stance，经 `CoreAppCombatBinding.user_stance` 传给 Session。SCAR 初始化补齐 rotation 0.35、crouch 0.85、prone 0.75、zeroG 1.0，不改变既有空中/载具/零重力规则。默认站立的输入与既有测试保持兼容。
+
+证据为 source-derived + unit/component + real production-server/production-client Linux loopback：动作 4/4、input bindings 13/13、combat 32/32；crouch 0.85、prone 0.75、stand 1.0；永久 crouch 回路普通和 Snowflake+ASan+UBSan 都 1/1，health 93，impact 1/blocked 0。恒站立变异在组件与真实回路均 RED，恢复后 GREEN。CI Snowflake 选择 60 仅为配置，不是 macOS 执行。
+
+不交付姿态状态机、胶囊/动画/移动速度、独立角速度或零重力输入，也没有动态 Cry 差分或跨机验收。

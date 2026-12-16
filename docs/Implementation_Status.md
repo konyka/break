@@ -17305,3 +17305,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **复审修正**：首轮独立评审指出第二发的墙位于底盘内，第三发可能由旧墙而非底盘阻挡。现第三发前 park 该墙并等待完整结算；持续忽略底盘的变异使健康断言 RED，恢复后通过。另补历史遮挡、未乘座、回收槽代际和重新链接场景回归；删除历史过滤的变异 RED，恢复后普通及 ASan+UBSan 都 31/31。
 - **完整验证与最终复审**：修正后的完整构建成功，CTest 为 681 项 0 失败、4 项按配置跳过（201.18 秒），新真实回路包含在内。最终独立复审为 Ready to merge: Yes，Critical/Important 均为 0；无关车辆、零初始化绑定和 pair/wrapper 直接等价性仍是非阻塞覆盖边界。
 - **边界**：只修复固定 User/Chaser 的 linked-chassis 自遮挡；不交付通用枪口、载具武器、多乘员、动态 Cry、跨机或原生 Windows/macOS。
+
+
+## 姿态输入接入武器散布（2026-12-16）
+
+- **缺口与实现**：`runtime_user_spread_state` 原先恒报站立，SCAR 初始化也缺 crouch/prone 参数。现在 ActionMap 新增 `crouch`/`prone`（默认 `c`/`z`），prone 优先于 crouch；stance 经 `CoreAppCombatBinding.user_stance` 传给 Session。SCAR 补齐 rotation 0.35、crouch 0.85、prone 0.75、zeroG 1.0，既有优先级不变。
+- **TDD**：新动作枚举与 `user_stance` 先编译 RED；永久 crouch 回路先得到偏差 1.14715、期望 0.975085。组件初版还暴露测试夹具未启用 SCAR 及生产缺少姿态参数的问题，修正后普通和 Snowflake+ASan+UBSan 的 combat 都 32/32，动作 4/4、input bindings 13/13。
+- **真实回路**：`test_core_app_network_remote_input_fire_crouch` 在 tick 100 按住 c、tick 120 开火，独立脚本按 0.85 校验，health 93、impact 1/blocked 0，普通及 ASan+UBSan 均 1/1。既有 fire/spread/jump/vehicle 4/4、runtime 144/144、remote input 25/25 均通过。恒站立变异使组件与真实回路均 RED，恢复后 GREEN。
+- **CI 与边界**：Snowflake 选择和语义合同由 59 增至 60，仅配置，未声称 macOS 执行。这里只交付姿态输入到散布，不交付姿态状态机、胶囊、动画、移动速度、独立角速度、零重力输入、动态 Cry 或原生 Windows/macOS。完整回归和独立复审结果另行记录。

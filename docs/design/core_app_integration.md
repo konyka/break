@@ -3156,3 +3156,10 @@ Chaser 位置同时是 object 1 皮肤资源的内容，冻结后不再触发 re
 正式场景在 node 7/entity id 8 注册单个 `Shake`，sidecar 为 `8 Shake`，无绘制并复用隐藏材质 6；位置为 `(0,1,-32)`，默认出生点超出 Radius 30。初始化通过 kernel actor slot 核对类 id，错误类映射不会被当作 Shake 源。含流式对象的对象容量为 9，七种命名材质与可见 draw 不变。`shake.lua` 提供参考 `Shake.Properties`；正式路径通过 Lua 嵌套值查询直接读取，显式配置源仍优先并保留旧包装函数。
 
 属性表缺失/非表按初始化失败拒绝；表内字段缺失/非数值保留参考默认 30/0.05。正式源在客户端进入半径时才按需创建 MovieView，因此默认无 `--movie` 运行不额外套用视图生命周期。`environment_shake_from_level` 只用于当前关卡的来源/视图创建，不进入 checkpoint；v6 的源位置、Radius、Shake 和 enabled 继续负责恢复。多源、代理扩展体系和 MovieView 瞬态续播不在本切片。详见 `docs/design/movie_sequence.md` 第 66 节。
+
+
+## 补充（2026-12-16）：姿态动作到 combat 散布
+
+`crouch`（默认 `c`）和 `prone`（默认 `z`）已加入 core_app 共享 ActionMap 与 `input_bindings_default_text()`，未列出新动作的既有绑定文件保持默认键。`CoreAppMoveIntent.stance` 按 prone > crouch > stand 计算；`app_network_publish` 收到本 tick `input_frame` 后把该 stance 写入 `CoreAppCombatBinding.user_stance`。初次/同 level combat bind 都更新该值，回调不再恒报站立。
+
+启用 `--combat-weapon-spread` 时，武器还补齐参考默认 rotation 0.35、crouch 0.85、prone 0.75、zeroG 1.0；速度、空中、载具和 zero-g 公式未改。`test_core_app_network_remote_input_fire_crouch` 在 tick 100 按住 c、tick 120 开火，独立 Python 校验 0.85 倍率。普通和 Snowflake+ASan+UBSan 的 combat 32/32、相关真实回路均通过，CI 选择 60。这里只接通信散布，不包含姿态物理、胶囊或动画。
