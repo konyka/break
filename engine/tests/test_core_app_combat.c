@@ -192,6 +192,62 @@ TEST(scene_rewound_raycast_uses_world_occluders_from_the_view_tick) {
     scene_fixture_destroy(&fixture);
 }
 
+TEST(scene_linked_vehicle_history_and_recycled_handles) {
+    SceneFixture fixture;
+    ASSERT_TRUE(scene_fixture_init(&fixture));
+    PhysicsBodyHandle vehicle = physics_body_create(
+        fixture.physics, vec3(0.0f, 0.0f, 1.0f), vec3(1.0f, 1.0f, 0.1f),
+        0.0f, true, 0u);
+    ASSERT_TRUE(physics_body_handle_is_valid(vehicle));
+    fixture.scene->shooter_vehicle = vehicle;
+    BreakLagCompBox boxes[] = {box_at_z(0.0f), box_at_z(3.0f)};
+    ASSERT_TRUE(core_app_combat_scene_record(fixture.scene, 10u, boxes, 2u));
+    BreakKernelCombatHit hit;
+    memset(&hit, 0, sizeof(hit));
+    ASSERT_EQ(core_app_combat_scene_raycast(fixture.scene, fixture.shooter,
+                                            vec3(0,0,-2), vec3(0,0,1), 10.0f, 10u, &hit),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(hit.target.index, fixture.target.index);
+    ASSERT_TRUE(core_app_combat_scene_record(fixture.scene, 11u, boxes, 2u));
+    fixture.scene->shooter_vehicle = PHYSICS_BODY_HANDLE_INVALID;
+    ASSERT_TRUE(core_app_combat_scene_record(fixture.scene, 12u, boxes, 2u));
+
+    memset(&hit, 0, sizeof(hit));
+    ASSERT_EQ(core_app_combat_scene_raycast(fixture.scene, fixture.shooter,
+                                            vec3(0,0,-2), vec3(0,0,1), 10.0f, 10u, &hit),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(hit.target.index, fixture.target.index);
+    memset(&hit, 0, sizeof(hit));
+    ASSERT_EQ(core_app_combat_scene_raycast(fixture.scene, fixture.shooter,
+                                            vec3(0,0,-2), vec3(0,0,1), 10.0f, 12u, &hit),
+              BREAK_KERNEL_OK);
+    ASSERT_TRUE(hit.blocked);
+
+    fixture.scene->shooter_vehicle = vehicle;
+    physics_body_park(fixture.physics, vehicle);
+    PhysicsBodyHandle replacement = physics_body_create(
+        fixture.physics, vec3(0.0f, 0.0f, 1.0f), vec3(1.0f, 1.0f, 0.1f),
+        0.0f, true, 0u);
+    ASSERT_TRUE(physics_body_handle_is_valid(replacement));
+    ASSERT_EQ(replacement.index, vehicle.index);
+    ASSERT_NEQ(replacement.generation, vehicle.generation);
+    ASSERT_TRUE(core_app_combat_scene_record(fixture.scene, 13u, boxes, 2u));
+    memset(&hit, 0, sizeof(hit));
+    ASSERT_EQ(core_app_combat_scene_raycast(fixture.scene, fixture.shooter,
+                                            vec3(0,0,-2), vec3(0,0,1), 10.0f, 13u, &hit),
+              BREAK_KERNEL_OK);
+    ASSERT_TRUE(hit.blocked);
+
+    fixture.scene->shooter_vehicle = replacement;
+    ASSERT_TRUE(core_app_combat_scene_record(fixture.scene, 14u, boxes, 2u));
+    memset(&hit, 0, sizeof(hit));
+    ASSERT_EQ(core_app_combat_scene_raycast(fixture.scene, fixture.shooter,
+                                            vec3(0,0,-2), vec3(0,0,1), 10.0f, 14u, &hit),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(hit.target.index, fixture.target.index);
+    scene_fixture_destroy(&fixture);
+}
+
 TEST(scene_raycast_distinguishes_miss_and_world_collision) {
     SceneFixture fixture;
     ASSERT_TRUE(scene_fixture_init(&fixture));
@@ -881,11 +937,13 @@ TEST(runtime_projectile_from_seated_user_ignores_only_linked_vehicle) {
     ASSERT_TRUE(core_app_combat_stats(fixture.runtime, &stats));
     ASSERT_EQ(stats.session.projectile_blocked, 1u);
 
+    physics_body_park(fixture.physics, wall);
     binding.user_in_vehicle = false;
     ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &binding));
     ASSERT_TRUE(runtime_deliver(&fixture, 3u, 6u, 3u));
     ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 6u));
     ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 7u));
+    ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 8u));
     ASSERT_EQ(runtime_health(&fixture, 1u), 93);
     ASSERT_TRUE(core_app_combat_stats(fixture.runtime, &stats));
     ASSERT_EQ(stats.session.projectiles_launched, 3u);
@@ -1258,6 +1316,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(scene_raycast_normalizes_direction_for_current_and_rewound_hits);
     RUN_TEST(scene_raycast_near_parallel_axes_match_current_and_rewound);
     RUN_TEST(scene_rewound_raycast_uses_world_occluders_from_the_view_tick);
+    RUN_TEST(scene_linked_vehicle_history_and_recycled_handles);
     RUN_TEST(scene_raycast_distinguishes_miss_and_world_collision);
     RUN_TEST(scene_miss_and_invalid_calls_have_explicit_results);
     RUN_TEST(scene_binding_and_record_reject_ambiguous_or_invalid_state);

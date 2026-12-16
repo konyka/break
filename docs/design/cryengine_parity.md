@@ -841,6 +841,6 @@ Break 新增 `break_kernel_inventory_clear(kernel, entity)`：该 Actor 所有�
 
 `CoreAppCombatBinding.vehicle_body` 只来自服务器 `level->vehicle.chassis`。`CoreAppCombatScene` 在 occupied 且句柄可解析时保存该 linked handle；当前射线通过 `physics_raycast_filtered_ignore_pair` 同时排除射手与该底盘，历史 occluder 以 index+generation 排除同一句柄。未 occupied 或句柄不可用时不增加忽略对象。另一堵墙仍阻挡，未乘座后底盘也恢复阻挡。没有修改碰撞 layer/mask、客户端输入、BRPJ/BRCE 或 Snowflake。
 
-证据为 source-derived + unit/component + real production-server/production-client Linux loopback：组件三发合同最终 launched/impacts/blocked=3/1/2，普通及 Snowflake+ASan+UBSan 都 30/30；永久 `test_core_app_network_remote_input_fire_vehicle` 普通及 ASan+UBSan 都 1/1，tick 40 seated、tick 120 fire，客户端 health 93，服务端 impact 1、blocked 0。屏蔽 linked handle 的定向变异在两处均 RED，恢复后 GREEN。CI Snowflake 选择 59 仅表示注册配置，不能写成 macOS 已运行。
+证据为 source-derived + unit/component + real production-server/production-client Linux loopback：组件三发合同最终 launched/impacts/blocked=3/1/2，普通及 Snowflake+ASan+UBSan 都 31/31；永久 `test_core_app_network_remote_input_fire_vehicle` 普通及 ASan+UBSan 都 1/1，tick 40 seated、tick 120 fire，客户端 health 93，服务端 impact 1、blocked 0。屏蔽 linked handle 的定向变异在两处均 RED，恢复后 GREEN。CI Snowflake 选择 59 仅表示注册配置，不能写成 macOS 已运行。
 
 不交付 `weaponPosition`/动画枪口、载具武器、多乘员、通用 linked-entity 层级、动态 Cry 差分或跨机/原生 Windows/macOS 验收。

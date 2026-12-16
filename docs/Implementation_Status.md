@@ -17300,6 +17300,7 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 
 - **根因**：生产座位眼位在底盘盒内，combat scene 只忽略射手代理，导致真实回路的弹丸以自身底盘为最近遮挡；accepted/SPAWN 后得到 `projectile_blocked=1`，没有伤害。
 - **实现**：`CoreAppCombatBinding` 尾部携带服务器 `vehicle_body`。仅 occupied 且句柄有效时，当前射线同时忽略射手与该底盘，历史 occluder 按 index+generation 排除同一句柄；其他墙和未乘座行为不变。新增双忽略物理查询，旧单忽略 API 保留包装，网络格式和 Snowflake 未改。
-- **TDD**：组件新字段先编译 RED，永久生产回路先得到 blocked 1。组件三发合同验证座位内命中 health 93、另一堵墙仍阻挡、未乘座后底盘恢复阻挡，最终 launched/impacts/blocked=3/1/2。普通组件 30/30、物理 92/92、既有 remote fire/spread/jump 3/3；永久 `test_core_app_network_remote_input_fire_vehicle` 1/1，tick 40 seated、tick 120 fire，服务端 impact 1/blocked 0。CI 语义通过，Snowflake 选择由 58 增至 59。
-- **Sanitizer 与变异**：Snowflake+ASan+UBSan 的组件 30/30、真实回路 1/1，leak 检测开启。`build-cry-asan` 未启用 Snowflake，其 8/8 不计网络验收；实际网络 sanitizer 使用 `build-aoi-asan`。屏蔽 linked handle 后组件和真实回路均 RED，恢复后均 GREEN。
+- **TDD**：组件新字段先编译 RED，永久生产回路先得到 blocked 1。组件三发合同验证座位内命中 health 93、另一堵墙仍阻挡、未乘座后底盘恢复阻挡，最终 launched/impacts/blocked=3/1/2。普通组件 31/31、物理 92/92、既有 remote fire/spread/jump 3/3；永久 `test_core_app_network_remote_input_fire_vehicle` 1/1，tick 40 seated、tick 120 fire，服务端 impact 1/blocked 0。CI 语义通过，Snowflake 选择由 58 增至 59。
+- **Sanitizer 与变异**：Snowflake+ASan+UBSan 的组件 31/31、真实回路 1/1，leak 检测开启。`build-cry-asan` 未启用 Snowflake，其 8/8 不计网络验收；实际网络 sanitizer 使用 `build-aoi-asan`。屏蔽 linked handle 后组件和真实回路均 RED，恢复后均 GREEN。
+- **复审修正**：首轮独立评审指出第二发的墙位于底盘内，第三发可能由旧墙而非底盘阻挡。现第三发前 park 该墙并等待完整结算；持续忽略底盘的变异使健康断言 RED，恢复后通过。另补历史遮挡、未乘座、回收槽代际和重新链接场景回归；删除历史过滤的变异 RED，恢复后普通及 ASan+UBSan 都 31/31。
 - **边界**：只修复固定 User/Chaser 的 linked-chassis 自遮挡；不交付通用枪口、载具武器、多乘员、动态 Cry、跨机或原生 Windows/macOS。完整 CTest 和独立复审在最终交付前另行记录。
