@@ -17251,3 +17251,10 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **验证**：runtime 131/131、core_app mesh 4/4（X/Y/Z 法线及非均匀缩放）、movie GPU 两种后端 hand-back 通过、真实 Vulkan ASan 隐藏过场无溢出；完整 CTest 679 项 0 失败、4 项按配置跳过。独立复审最终 ready。
 - **GPU 对照**：identity-rotation 的 walk/run 对照差异明确；最新复核约 36930 个 Vulkan 通道字节。此前因 stride、cmd update、对象映射、法线和索引造成的失败均已修正，不以中间结果作为证据。
 - **范围**：现有 cube 的 CPU 蒙皮上传，不是新增 SkinnedMesh 资产格式或多关节资产绑定。
+
+
+## Shake 的 Lua Properties（2026-12-16）
+
+- **功能**：新增第 14 项正式资产 `shake.lua`，启用时以脚本 Radius/Shake 覆盖配置默认值；per-level 保存属性。baker、资产合同和 `.gitattributes` 已同步。
+- **验证**：runtime 133/133，自定义脚本强度轨迹和 1e39 溢出拒绝均通过；移除范围检查变异判红。普通及 ASan+UBSan focused 通过，完整 CTest 679 项 0 失败、4 项按配置跳过。
+- **未交付**：正式 Shake 关卡实体类与 checkpoint 序列化。

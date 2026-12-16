@@ -680,3 +680,9 @@ core_app 真实场景：AreaEnter→Trigger→delay 5→Frequency(18)→delay 5�
 正式资产新增 `run.banm`，与 `level.banm` 同步由 baker 生成且初始逐字节一致，因此普通 locomotion 的 golden 不变。core_app 启动时分别解码两个 clip，Character 轨道按 `anim="walk"` / `anim="run"` 选择索引，duration 和 seek 按各层 clip 计算，最终 blend 同时接收两 clip。只有非 movie locomotion 保留旧的共享 clip 索引重置；movie 激活期间 crossfade 完成后也不会被重置回 walk。
 
 正式资产合同、checkout 属性、baker 诊断和 `.gitattributes` 均要求 13 项。新测试在临时资产中把 run.banm 的平移改为 +10，验证 Character run 在 crossfade 期间和之后都使用该数据，而不是共享 walk clip。独立复审发现的 fade 后重置问题已补断言并修复。`test_core_app_runtime` 131/131，assets 24/24。
+
+## 补充（2026-12-16）：Shake 的 Lua Properties
+
+`shake.lua` 是第 14 项正式资产，提供 `Properties.Radius=30`、`Properties.Shake=0.05` 和 `get_radius/get_shake`。`app_shake_properties` 先应用配置默认值，再在启用 Environment Shake 时读取 Lua 数值并覆盖，未启用时不调用脚本。每个 CoreLevel 保存读取结果，普通与惰性 movie 创建共用同一模块加载路径。
+
+非有限值或绝对值超过 FLT_MAX 的 Lua 数值在 `stage=simulation` 拒绝，避免 f32 溢出进入视图。`test_core_app_runtime` 133/133：`Properties.Shake=0.2` 的真实轨迹峰值大于默认值，`1e39` 的拒绝阶段和变异均已验证。baker、正式资产、checkout 与命名合同均同步为 14 项。
