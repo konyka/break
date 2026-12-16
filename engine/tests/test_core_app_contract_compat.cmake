@@ -269,13 +269,13 @@ endif()
 run_case(formal_missing_asset FAIL "${CMAKE_COMMAND}" -E env "GIT_INDEX_FILE=${missing_index}"
     "${CMAKE_COMMAND}" "-DENGINE_SOURCE_DIR=${ENGINE_SOURCE_DIR}"
     "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}" -P "${formal_contract}")
-expect_log_contains(formal_missing_asset "formal asset tracking mismatch: 11 tracked, 12 required")
+expect_log_contains(formal_missing_asset "formal asset tracking mismatch: 12 tracked, 13 required")
 run_case(naming_missing_asset FAIL "${CMAKE_COMMAND}" -E env "GIT_INDEX_FILE=${missing_index}"
     "${CMAKE_COMMAND}" "-DENGINE_SOURCE_DIR=${ENGINE_SOURCE_DIR}"
     "-DREPOSITORY_ROOT=${REPOSITORY_ROOT}" "-DPLAN_FILE=${PLAN_FILE}"
     "-DDESIGN_FILE=${DESIGN_FILE}" "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}"
     -P "${naming_contract}")
-expect_log_contains(naming_missing_asset "core_app asset tracking mismatch: 11 tracked, 12 required")
+expect_log_contains(naming_missing_asset "core_app asset tracking mismatch: 12 tracked, 13 required")
 
 set(extra_index "${WORK}/extra.index")
 prepare_index("${extra_index}")
@@ -302,14 +302,14 @@ endif()
 run_case(formal_extra_asset FAIL "${CMAKE_COMMAND}" -E env "GIT_INDEX_FILE=${extra_index}"
     "${CMAKE_COMMAND}" "-DENGINE_SOURCE_DIR=${ENGINE_SOURCE_DIR}"
     "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}" -P "${formal_contract}")
-expect_log_contains(formal_extra_asset "formal asset tracking mismatch: 13 tracked, 12 required")
+expect_log_contains(formal_extra_asset "formal asset tracking mismatch: 14 tracked, 13 required")
 expect_log_lacks(formal_extra_asset "CORE_APP_TRACKING_UNVERIFIED")
 run_case(naming_extra_asset FAIL "${CMAKE_COMMAND}" -E env "GIT_INDEX_FILE=${extra_index}"
     "${CMAKE_COMMAND}" "-DENGINE_SOURCE_DIR=${ENGINE_SOURCE_DIR}"
     "-DREPOSITORY_ROOT=${REPOSITORY_ROOT}" "-DPLAN_FILE=${PLAN_FILE}"
     "-DDESIGN_FILE=${DESIGN_FILE}" "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}"
     -P "${naming_contract}")
-expect_log_contains(naming_extra_asset "core_app asset tracking mismatch: 13 tracked, 12 required")
+expect_log_contains(naming_extra_asset "core_app asset tracking mismatch: 14 tracked, 13 required")
 expect_log_lacks(naming_extra_asset "CORE_APP_TRACKING_UNVERIFIED")
 
 if(UNIX)
