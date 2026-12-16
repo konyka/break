@@ -443,6 +443,8 @@ struct CoreAppNetTransport {
     u64 combat_level_generation;
     u64 combat_bind_errors;
     u64 combat_tick_errors;
+    u64 combat_projectile_trace_count;
+    u64 combat_projectile_trace_generation;
     BreakAspectStore *aspect_authoritative;
     BreakAspectStore *aspect_inbound;
     BreakSpatialIndex *aspect_index;
@@ -4304,6 +4306,23 @@ static void net_tick(void *user, u32 tick, u64 level_generation,
     net_pump(t, (int)t->poll_ms, &budget, tick);
     if (t->combat_runtime && !core_app_combat_tick(t->combat_runtime, tick)) {
         t->combat_tick_errors++;
+    }
+    if (t->combat_runtime) {
+        char line[256];
+        CoreAppCombatStats combat;
+        if (core_app_combat_stats(t->combat_runtime, &combat) &&
+            (t->combat_projectile_trace_generation != t->combat_level_generation ||
+             combat.session.projectiles_launched != t->combat_projectile_trace_count)) {
+            t->combat_projectile_trace_generation = t->combat_level_generation;
+            t->combat_projectile_trace_count = combat.session.projectiles_launched;
+            if (combat.session.projectiles_launched != 0u) {
+                snprintf(line, sizeof(line),
+                         "COREAPPTRACE version=1 event=network_projectile_launch tick=%llu count=%llu\n",
+                         (unsigned long long)tick,
+                         (unsigned long long)combat.session.projectiles_launched);
+                net_trace(t, line);
+            }
+        }
     }
     net_world_update_prediction(t);
     const u64 now_ms = time_microseconds() / 1000u;

@@ -381,7 +381,7 @@ static bool peer_expect_fire(RemoteTestPeer *peer, u64 sequence, u64 level, u64 
            request.origin.e[0] == 0.0f && request.origin.e[1] == 1.25f &&
            request.origin.e[2] == 0.0f && request.direction.e[0] == 0.0f &&
            request.direction.e[1] == 0.0f && request.direction.e[2] == 1.0f &&
-           request.max_distance == 5.0f && request.prediction_handle == 0u;
+           request.max_distance == 2000.0f && request.prediction_handle == 0u;
 }
 
 static bool peer_wait_close(RemoteTestPeer *peer, u64 timeout_ms) {

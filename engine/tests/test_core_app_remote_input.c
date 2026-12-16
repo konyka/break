@@ -398,7 +398,7 @@ TEST(view_uses_identity_finite_direction_and_presentation_gates) {
     ASSERT_FLOAT_EQ(request.direction.e[0], 0.0f, 1e-6);
     ASSERT_FLOAT_EQ(request.direction.e[1], 0.0f, 1e-6);
     ASSERT_FLOAT_EQ(request.direction.e[2], 1.0f, 1e-6);
-    ASSERT_FLOAT_EQ(request.max_distance, 5.0f, 1e-6);
+    ASSERT_FLOAT_EQ(request.max_distance, 2000.0f, 1e-6);
 
     ASSERT_EQ(core_app_remote_input_prepare(input, 2u, 1u, 1u, &request, &ready),
               BREAK_RUNTIME_OK);
@@ -458,7 +458,8 @@ TEST(view_uses_identity_finite_direction_and_presentation_gates) {
     ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
     ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 7u, &request, &ready),
               BREAK_RUNTIME_OK);
-    ASSERT_FALSE(ready);
+    /* Coincident actor positions do not invalidate an independently aimed view. */
+    ASSERT_TRUE(ready);
 
     snapshot = snapshot_two_actors(1u, 8u);
     ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
@@ -469,12 +470,41 @@ TEST(view_uses_identity_finite_direction_and_presentation_gates) {
     ASSERT_EQ(core_app_remote_input_mark_sent(input, &request), BREAK_RUNTIME_OK);
     CoreAppRemoteInputStats stats;
     core_app_remote_input_stats(input, &stats);
-    ASSERT_EQ(stats.fire_view_waits, 10u);
+    ASSERT_EQ(stats.fire_view_waits, 9u);
     ASSERT_EQ(stats.fire_requests_sent, 1u);
     BreakCombatEvent event = shot_event(30u, 1u, 1u);
     core_app_remote_input_acknowledge(input, &event);
     ASSERT_TRUE(core_app_remote_input_done(input));
     core_app_remote_input_destroy(input);
+}
+
+TEST(view_rotation_drives_fire_direction) {
+    char path[512];
+    ASSERT_STR_EQ(test_tmp(path, sizeof(path), "remote_view_fire_direction.scenario"), path);
+    ASSERT_TRUE(write_text(path,
+                           "core-app-scenario 1\nseed 1\nfixed-dt-ns 16666667\n"
+                           "2 mouse-move 1 1\n3 key mouse-left 1\n3 key mouse-left 0\n4 quit\n"));
+    CoreAppRemoteInput *input = core_app_remote_input_create(path, NULL);
+    ASSERT_NOT_NULL(input);
+    CoreAppSnapshot snapshot = snapshot_two_actors(1u, 1u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    snapshot = snapshot_two_actors(1u, 2u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    snapshot = snapshot_two_actors(1u, 3u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    BreakCombatFireRequest request;
+    bool ready = false;
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 3u, &request, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(ready);
+    const double yaw = -0.00333 * 45.0;
+    const double pitch = -0.00333 * 45.0;
+    ASSERT_FLOAT_EQ(request.direction.e[0], sin(yaw) * cos(pitch), 1e-6);
+    ASSERT_FLOAT_EQ(request.direction.e[1], sin(pitch), 1e-6);
+    ASSERT_FLOAT_EQ(request.direction.e[2], cos(yaw) * cos(pitch), 1e-6);
+    ASSERT_FLOAT_EQ(request.max_distance, 2000.0f, 0.0f);
+    core_app_remote_input_destroy(input);
+    remove(path);
 }
 
 TEST(mark_sent_requires_every_field_and_ack_requires_exact_sent_shot) {
@@ -1122,6 +1152,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(snapshot_frames_are_nonzero_strictly_increasing_and_transactional);
     RUN_TEST(legacy_entity_ids_do_not_match_production_identities);
     RUN_TEST(view_uses_identity_finite_direction_and_presentation_gates);
+    RUN_TEST(view_rotation_drives_fire_direction);
     RUN_TEST(mark_sent_requires_every_field_and_ack_requires_exact_sent_shot);
     RUN_TEST(invalid_arguments_clear_outputs_and_null_stats_are_zero);
     RUN_TEST(create_validates_commands_and_bindings_and_disabled_never_fires);

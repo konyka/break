@@ -74,6 +74,15 @@ def main():
         fail("expected one traced BRCF request with geometry, got %d" % len(sends))
     send = [float(x) for x in sends[0]]
     origin, direction, max_distance = send[0:3], send[3:6], send[6]
+    view_radians = math.radians(72.0)
+    pitch_radians = math.radians(-19.0) if in_air else 0.0
+    expected_direction = [math.sin(view_radians) * math.cos(pitch_radians),
+                          math.sin(pitch_radians),
+                          math.cos(view_radians) * math.cos(pitch_radians)]
+    if any(abs(direction[i] - expected_direction[i]) > 1e-5 for i in range(3)):
+        fail("BRCF direction %r does not match the integrated view" % direction)
+    if max_distance != 2000.0:
+        fail("BRCF max_distance %g is not WEAPON_HIT_RANGE 2000" % max_distance)
     claim = [origin[i] + direction[i] * max_distance for i in range(3)]
 
     spawn = re.search(
@@ -89,11 +98,14 @@ def main():
             r"event=user tick=([0-9]+) generation=1 x=" + NUMBER + " y=" + NUMBER +
             " z=" + NUMBER + "\n", server):
         users[int(match.group(1))] = [float(match.group(i)) for i in (2, 3, 4)]
-    ticks = [tick for tick, user in users.items()
-             if length(sub([user[0], user[1] + EYE_HEIGHT, user[2]], position)) <= 1e-4]
-    if len(ticks) != 1 or ticks[0] - 1 not in users:
-        fail("SPAWN start %r matches server eye ticks %r" % (position, ticks))
-    tick = ticks[0]
+    launch = re.search(r"event=network_projectile_launch tick=([0-9]+) count=1\n", server)
+    if not launch:
+        fail("missing authoritative projectile launch tick")
+    tick = int(launch.group(1))
+    if tick not in users or tick - 1 not in users:
+        fail("projectile launch tick %d lacks User history" % tick)
+    if length(sub([users[tick][0], users[tick][1] + EYE_HEIGHT, users[tick][2]], position)) > 1e-4:
+        fail("SPAWN start %r does not match server eye at launch tick %d" % (position, tick))
     velocity = [x / FIXED_DT for x in sub(users[tick], users[tick - 1])]
     speed = length(velocity)
 

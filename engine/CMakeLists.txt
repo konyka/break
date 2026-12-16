@@ -6777,7 +6777,7 @@ endif()
             COMMAND ${CMAKE_COMMAND}
                 -DCORE_APP=$<TARGET_FILE:core_app>
                 -DASSET_DIR=${CMAKE_CURRENT_SOURCE_DIR}/assets/core_app
-                -DSERVER_SCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_network_loopback.scenario
+                -DSERVER_SCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_remote_fire_view_server.scenario
                 -DSCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_remote_fire_production.scenario
                 -DBINDINGS=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_remote_fire.bindings
                 -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/core_app_network_remote_input_fire
@@ -6790,7 +6790,7 @@ endif()
             COMMAND ${CMAKE_COMMAND}
                 -DCORE_APP=$<TARGET_FILE:core_app>
                 -DASSET_DIR=${CMAKE_CURRENT_SOURCE_DIR}/assets/core_app
-                -DSERVER_SCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_network_loopback.scenario
+                -DSERVER_SCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_remote_fire_view_server.scenario
                 -DSCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_remote_fire_production.scenario
                 -DBINDINGS=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_remote_fire.bindings
                 -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/core_app_network_remote_input_fire_spread
@@ -6806,7 +6806,7 @@ endif()
                 -DCORE_APP=$<TARGET_FILE:core_app>
                 -DASSET_DIR=${CMAKE_CURRENT_SOURCE_DIR}/assets/core_app
                 -DSERVER_SCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_remote_fire_jump_server.scenario
-                -DSCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_remote_fire_production.scenario
+                -DSCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_remote_fire_jump.scenario
                 -DBINDINGS=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_remote_fire.bindings
                 -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/core_app_network_remote_input_fire_spread_jump
                 -DTLS_CERT=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_cert.pem
@@ -6838,7 +6838,7 @@ endif()
                 -DCORE_APP=$<TARGET_FILE:core_app>
                 -DASSET_DIR=${CMAKE_CURRENT_SOURCE_DIR}/assets/core_app
                 -DSERVER_SCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_remote_fire_vehicle_server.scenario
-                -DSCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_remote_fire_production.scenario
+                -DSCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_remote_fire_vehicle.scenario
                 -DBINDINGS=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_remote_fire.bindings
                 -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/core_app_network_remote_input_fire_vehicle
                 -DTLS_CERT=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_cert.pem

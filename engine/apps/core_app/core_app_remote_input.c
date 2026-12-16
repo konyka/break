@@ -292,9 +292,7 @@ static bool build_request(const CoreAppRemoteInput *input, u64 sequence,
     CoreAppSnapshotEntity chaser;
     Vec3 origin;
     Vec3 target;
-    Vec3 delta;
     Vec3 direction;
-    f32 distance;
     u8 encoded[BREAK_COMBAT_FIRE_BYTES];
     if (input->latest.schema_hash != core_app_snapshot_schema_hash() ||
         input->latest.entity_count != 2u ||
@@ -304,16 +302,11 @@ static bool build_request(const CoreAppRemoteInput *input, u64 sequence,
     }
     origin = vec3(user.x, user.y + 0.25f, user.z);
     target = vec3(chaser.x, chaser.y + 0.25f, chaser.z);
-    delta = vec3_sub(target, origin);
-    if (!finite_vec3(origin) || !finite_vec3(target) || !finite_vec3(delta)) {
-        return false;
-    }
-    distance = vec3_len(delta);
-    direction = vec3_normalize(delta);
-    if (!isfinite(distance) || distance <= 0.0f || !finite_vec3(direction) ||
-        (direction.e[0] == 0.0f && direction.e[1] == 0.0f &&
-         direction.e[2] == 0.0f) ||
-        !isfinite(distance + 1.0f)) {
+    const f64 cos_pitch = cos(input->view_pitch);
+    direction = vec3((f32)(sin(input->view_yaw) * cos_pitch),
+                     (f32)sin(input->view_pitch),
+                     (f32)(cos(input->view_yaw) * cos_pitch));
+    if (!finite_vec3(origin) || !finite_vec3(target) || !finite_vec3(direction)) {
         return false;
     }
     memset(out, 0, sizeof(*out));
@@ -322,7 +315,7 @@ static bool build_request(const CoreAppRemoteInput *input, u64 sequence,
     out->view_tick = input->latest.frame_id;
     out->origin = origin;
     out->direction = direction;
-    out->max_distance = distance + 1.0f;
+    out->max_distance = 2000.0f;
     out->prediction_handle = 0u;
     return break_combat_fire_encode(out, encoded, sizeof(encoded)) == BREAK_COMBAT_WIRE_OK;
 }
