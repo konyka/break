@@ -6,7 +6,7 @@
 #include <string.h>
 
 static bool valid_type(BreakFlowNodeType type) {
-    return type >= BREAK_FLOW_NODE_EVENT && type <= BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE_EX;
+    return type >= BREAK_FLOW_NODE_EVENT && type <= BREAK_FLOW_NODE_CAMERA_YPR;
 }
 
 static bool math_type(BreakFlowNodeType type) {
@@ -17,7 +17,7 @@ static const char *type_name(BreakFlowNodeType type) {
     static const char *const names[] = {
         "event", "add", "subtract", "multiply", "divide", "less", "equal",
         "greater", "set_position", "add_item", "delay", "sequence", "branch", "view_shake",
-        "view_shake_ex"
+        "view_shake_ex", "camera", "camera_ypr"
     };
     return valid_type(type) ? names[(u32)type - 1u] : "invalid";
 }
@@ -58,7 +58,9 @@ static BreakFlowError normalize_node(const BreakFlowGraph *graph, u32 id,
         return BREAK_FLOW_INVALID;
     }
     if ((input->type == BREAK_FLOW_NODE_ENTITY_SET_POSITION ||
-         input->type == BREAK_FLOW_NODE_ENTITY_ADD_ITEM) &&
+         input->type == BREAK_FLOW_NODE_ENTITY_ADD_ITEM ||
+         input->type == BREAK_FLOW_NODE_CAMERA ||
+         input->type == BREAK_FLOW_NODE_CAMERA_YPR) &&
         (!entity_valid(input->entity) || input->entity.index == 0u ||
          input->entity.index >= ECS_MAX_ENTITIES)) {
         return BREAK_FLOW_INVALID;
@@ -85,7 +87,7 @@ BreakFlowError break_flow_validate_node(const BreakFlowGraph *graph, u32 id,
     return normalize_node(graph, id, desc, &normalized);
 }
 
-bool break_flow_port_schema(BreakFlowNodeType type, u32 port,
+bool break_flow_port_schema(BreakFlowNodeType type, u32 port, bool source,
                             bool *output, BreakFlowPortKind *kind) {
     if (!output || !kind) return false;
     if (type == BREAK_FLOW_NODE_EVENT) {
@@ -94,6 +96,27 @@ bool break_flow_port_schema(BreakFlowNodeType type, u32 port,
         }
         if (port == BREAK_FLOW_EVENT_VALUE_OUT) {
             *output = true; *kind = BREAK_FLOW_PORT_VALUE; return true;
+        }
+        if (port == BREAK_FLOW_EVENT_VECTOR_OUT) {
+            *output = true; *kind = BREAK_FLOW_PORT_VECTOR; return true;
+        }
+        return false;
+    }
+    if (type == BREAK_FLOW_NODE_CAMERA) {
+        if (port <= 1u) {
+            *output = source; *kind = BREAK_FLOW_PORT_VECTOR; return true;
+        }
+        if (port == 2u) {
+            *output = source; *kind = BREAK_FLOW_PORT_VALUE; return true;
+        }
+        if (port == 3u && !source) {
+            *output = false; *kind = BREAK_FLOW_PORT_VALUE; return true;
+        }
+        return false;
+    }
+    if (type == BREAK_FLOW_NODE_CAMERA_YPR) {
+        if (port <= 2u) {
+            *output = source; *kind = BREAK_FLOW_PORT_VALUE; return true;
         }
         return false;
     }
@@ -257,9 +280,9 @@ BreakFlowError break_flow_graph_validate(const BreakFlowGraph *graph) {
         BreakFlowPortKind source_kind = BREAK_FLOW_PORT_EXEC;
         BreakFlowPortKind target_kind = BREAK_FLOW_PORT_EXEC;
         if (!break_flow_port_schema(graph->nodes[d->source_node].desc.type,
-                                    d->source_port, &source_output, &source_kind) ||
+                                    d->source_port, true, &source_output, &source_kind) ||
             !break_flow_port_schema(graph->nodes[d->target_node].desc.type,
-                                    d->target_port, &target_output, &target_kind) ||
+                                    d->target_port, false, &target_output, &target_kind) ||
             !source_output || target_output || d->kind != source_kind ||
             d->kind != target_kind) {
             return BREAK_FLOW_REJECTED;
@@ -270,7 +293,8 @@ BreakFlowError break_flow_graph_validate(const BreakFlowGraph *graph) {
             if ((d->kind == BREAK_FLOW_PORT_EXEC &&
                  d->source_node == other->source_node &&
                  d->source_port == other->source_port) ||
-                (d->kind == BREAK_FLOW_PORT_VALUE &&
+                ((d->kind == BREAK_FLOW_PORT_VALUE ||
+                  d->kind == BREAK_FLOW_PORT_VECTOR) &&
                  d->target_node == other->target_node &&
                  d->target_port == other->target_port)) {
                 return BREAK_FLOW_REJECTED;

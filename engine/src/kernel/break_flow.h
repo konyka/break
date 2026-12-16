@@ -1,6 +1,7 @@
 #pragma once
 
 #include <kernel/break_kernel.h>
+#include <movie/movie_camera_flow_node.h>
 #include <movie/movie_view_shake_node.h>
 
 #define BREAK_FLOW_HARD_MAX_NODES 256u
@@ -39,18 +40,22 @@ typedef enum BreakFlowNodeType {
     BREAK_FLOW_NODE_SEQUENCE,
     BREAK_FLOW_NODE_BRANCH,
     BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE,
-    BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE_EX
+    BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE_EX,
+    BREAK_FLOW_NODE_CAMERA,
+    BREAK_FLOW_NODE_CAMERA_YPR
 } BreakFlowNodeType;
 
 typedef enum BreakFlowPortKind {
     BREAK_FLOW_PORT_EXEC = 1,
-    BREAK_FLOW_PORT_VALUE = 2
+    BREAK_FLOW_PORT_VALUE = 2,
+    BREAK_FLOW_PORT_VECTOR = 3
 } BreakFlowPortKind;
 
 enum {
     BREAK_FLOW_EXEC_IN = 0,
     BREAK_FLOW_EVENT_EXEC_OUT = 1,
     BREAK_FLOW_EVENT_VALUE_OUT = 2,
+    BREAK_FLOW_EVENT_VECTOR_OUT = 3,
     BREAK_FLOW_MATH_INPUT_A = 0,
     BREAK_FLOW_MATH_INPUT_B = 1,
     BREAK_FLOW_MATH_VALUE_OUT = 2,
@@ -161,9 +166,15 @@ BreakFlowError break_flow_runtime_check_owner(const BreakFlowRuntime *runtime);
 BreakFlowError break_flow_runtime_set_view_shake_host(
     BreakFlowRuntime *runtime, MovieViewSystem *view_system, Entity local_player,
     const MovieViewShakeNodeHost *host, u32 follow_view);
+BreakFlowError break_flow_runtime_set_camera_host(
+    BreakFlowRuntime *runtime, Entity local_player,
+    const MovieCameraFlowCamera *initial_camera);
+MovieCameraFlowHost *break_flow_runtime_camera_host(BreakFlowRuntime *runtime);
 BreakFlowError break_flow_runtime_reset(BreakFlowRuntime *runtime);
 BreakFlowError break_flow_runtime_post(BreakFlowRuntime *runtime, u32 event_key,
                                        Entity entity, f32 value);
+BreakFlowError break_flow_runtime_post_vector(BreakFlowRuntime *runtime, u32 event_key,
+                                              Entity entity, MovieVec3 value);
 BreakFlowError break_flow_runtime_tick(BreakFlowRuntime *runtime);
 u32 break_flow_runtime_pending_count(const BreakFlowRuntime *runtime);
 u64 break_flow_runtime_now_tick(const BreakFlowRuntime *runtime);

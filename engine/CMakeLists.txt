@@ -932,6 +932,8 @@ add_library(break_flow STATIC
     src/kernel/break_flow_graph.c
     src/kernel/break_flow_serial.c
     src/kernel/break_flow_runtime.c
+    src/movie/movie_camera_flow_node.c
+    src/movie/movie_camera_math.c
     src/movie/movie_noise.c
     src/movie/movie_view.c
     src/movie/movie_view_shake_node.c)

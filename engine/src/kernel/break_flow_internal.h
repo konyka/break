@@ -27,5 +27,5 @@ struct BreakFlowGraph {
 
 BreakFlowError break_flow_validate_node(const BreakFlowGraph *graph, u32 id,
                                         const BreakFlowNodeDesc *desc);
-bool break_flow_port_schema(BreakFlowNodeType type, u32 port,
+bool break_flow_port_schema(BreakFlowNodeType type, u32 port, bool source,
                             bool *output, BreakFlowPortKind *kind);

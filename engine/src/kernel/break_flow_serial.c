@@ -163,7 +163,7 @@ BreakFlowError break_flow_deserialize(const void *input, usize length,
         u32 type = get32(record + 4u);
         u32 name_len = get32(record + 8u);
         if (id <= last_id || id > max_nodes || type < BREAK_FLOW_NODE_EVENT ||
-            type > BREAK_FLOW_NODE_CAMERA_VIEW_SHAKE_EX || name_len == 0u ||
+            type > BREAK_FLOW_NODE_CAMERA_YPR || name_len == 0u ||
             name_len >= BREAK_FLOW_NAME_CAP || get32(record + node_size - 4u) != 0u) {
             valid = false;
             break;
@@ -221,7 +221,8 @@ BreakFlowError break_flow_deserialize(const void *input, usize length,
         u32 id = get32(record);
         u32 kind = get32(record + 4u);
         if (id <= last_id || id > max_links ||
-            (kind != BREAK_FLOW_PORT_EXEC && kind != BREAK_FLOW_PORT_VALUE)) {
+            (kind != BREAK_FLOW_PORT_EXEC && kind != BREAK_FLOW_PORT_VALUE &&
+             kind != BREAK_FLOW_PORT_VECTOR)) {
             valid = false;
             break;
         }

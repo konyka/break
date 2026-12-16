@@ -293,6 +293,44 @@ TEST(view_shake_ex_ports_and_options_validate) {
     break_flow_graph_destroy(g);
 }
 
+TEST(camera_nodes_vector_links_and_v3_roundtrip_validate) {
+    BreakFlowGraph *g = break_flow_graph_create(NULL);
+    ASSERT_NOT_NULL(g);
+    BreakFlowNodeDesc event = node_desc(BREAK_FLOW_NODE_EVENT);
+    u32 event_id = 0u;
+    ASSERT_EQ(break_flow_node_add(g, &event, &event_id), BREAK_FLOW_OK);
+    BreakFlowNodeDesc camera = node_desc(BREAK_FLOW_NODE_CAMERA);
+    camera.entity.index = 1u;
+    camera.entity.generation = 1u;
+    u32 camera_id = 0u;
+    ASSERT_EQ(break_flow_node_add(g, &camera, &camera_id), BREAK_FLOW_OK);
+    BreakFlowNodeDesc ypr = node_desc(BREAK_FLOW_NODE_CAMERA_YPR);
+    ypr.entity = camera.entity;
+    u32 ypr_id = 0u;
+    ASSERT_EQ(break_flow_node_add(g, &ypr, &ypr_id), BREAK_FLOW_OK);
+    BreakFlowLinkDesc vector = link_desc(BREAK_FLOW_PORT_VECTOR, event_id,
+        BREAK_FLOW_EVENT_VECTOR_OUT, camera_id, 0u);
+    u32 link_id = 0u;
+    ASSERT_EQ(break_flow_link_add(g, &vector, &link_id), BREAK_FLOW_OK);
+    BreakFlowLinkDesc scalar = link_desc(BREAK_FLOW_PORT_VALUE, event_id,
+        BREAK_FLOW_EVENT_VALUE_OUT, ypr_id, 0u);
+    ASSERT_EQ(break_flow_link_add(g, &scalar, &link_id), BREAK_FLOW_OK);
+    BreakFlowLinkDesc wrong = link_desc(BREAK_FLOW_PORT_VECTOR, event_id,
+        BREAK_FLOW_EVENT_VECTOR_OUT, ypr_id, 0u);
+    ASSERT_EQ(break_flow_link_add(g, &wrong, &link_id), BREAK_FLOW_REJECTED);
+    u8 bytes[2048];
+    usize written = 0u;
+    ASSERT_EQ(break_flow_serialize(g, bytes, sizeof(bytes), &written), BREAK_FLOW_OK);
+    BreakFlowGraph *loaded = NULL;
+    ASSERT_EQ(break_flow_deserialize(bytes, written, &loaded), BREAK_FLOW_OK);
+    BreakFlowLinkDesc loaded_link;
+    ASSERT_EQ(break_flow_link_get(loaded, 1u, &loaded_link), BREAK_FLOW_OK);
+    ASSERT_EQ(loaded_link.kind, BREAK_FLOW_PORT_VECTOR);
+    ASSERT_EQ(loaded_link.source_port, BREAK_FLOW_EVENT_VECTOR_OUT);
+    break_flow_graph_destroy(loaded);
+    break_flow_graph_destroy(g);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(link_capacity_overflow_preserves_count_revision_and_next_id);
     RUN_TEST(deepest_value_chain_validates_and_rejects_cycle_atomically);
@@ -303,4 +341,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(node_update_and_remove_preserve_graph_invariants);
     RUN_TEST(capacities_and_input_ranges_fail_closed);
     RUN_TEST(view_shake_ex_ports_and_options_validate);
+    RUN_TEST(camera_nodes_vector_links_and_v3_roundtrip_validate);
 TEST_MAIN_END()

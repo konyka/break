@@ -14,6 +14,8 @@ typedef struct BreakFlowEvent {
     u64 sequence;
     Entity entity;
     f32 value;
+    MovieVec3 vector;
+    bool vector_valid;
     bool resume;
 } BreakFlowEvent;
 
@@ -26,9 +28,16 @@ struct BreakFlowRuntime {
     u32 node_budget;
     MovieViewSystem *view_system;
     MovieViewShakeNodeHost shake_host;
+    MovieCameraFlowHost camera_host;
+    MovieCameraFlowHost camera_state_backup;
     Entity local_player;
     MovieViewSystem view_backup;
     bool has_view_shake;
+    bool has_camera_nodes;
+    f32 *scalar_inputs;
+    f32 *scalar_backup;
+    MovieVec3 *vector_inputs;
+    MovieVec3 *vector_backup;
     BreakFlowEvent *events;
     BreakFlowEvent *backup;
     u32 event_count;
@@ -56,6 +65,59 @@ static bool graph_has_view_shake(const BreakFlowGraph *graph) {
     return false;
 }
 
+static bool camera_node_type(BreakFlowNodeType type) {
+    return type == BREAK_FLOW_NODE_CAMERA || type == BREAK_FLOW_NODE_CAMERA_YPR;
+}
+
+static bool graph_has_camera(const BreakFlowGraph *graph) {
+    for (u32 i = 1u; i <= graph->max_nodes; ++i) {
+        if (graph->nodes[i].used && camera_node_type(graph->nodes[i].desc.type)) return true;
+    }
+    return false;
+}
+
+static void initialize_inputs(BreakFlowRuntime *runtime) {
+    memset(runtime->scalar_inputs, 0, (size_t)(runtime->graph->max_nodes + 1u) * 4u *
+           sizeof(*runtime->scalar_inputs));
+    memset(runtime->vector_inputs, 0, (size_t)(runtime->graph->max_nodes + 1u) * 2u *
+           sizeof(*runtime->vector_inputs));
+    for (u32 i = 1u; i <= runtime->graph->max_nodes; ++i) {
+        if (!runtime->graph->nodes[i].used) continue;
+        const BreakFlowNodeDesc *d = &runtime->graph->nodes[i].desc;
+        f32 *scalar = runtime->scalar_inputs + (size_t)i * 4u;
+        MovieVec3 *vector = runtime->vector_inputs + (size_t)i * 2u;
+        if (d->type >= BREAK_FLOW_NODE_MATH_ADD && d->type <= BREAK_FLOW_NODE_COMPARE_GREATER) {
+            scalar[0] = d->a;
+            scalar[1] = d->b;
+        } else if (d->type == BREAK_FLOW_NODE_CAMERA) {
+            vector[0] = (MovieVec3){d->a, d->b, d->c};
+            vector[1] = (MovieVec3){d->d, d->e, d->f};
+            scalar[2] = d->g;
+            scalar[3] = d->h;
+        } else if (d->type == BREAK_FLOW_NODE_CAMERA_YPR) {
+            scalar[0] = d->a;
+            scalar[1] = d->b;
+            scalar[2] = d->c;
+        }
+    }
+}
+
+static void backup_camera_state(BreakFlowRuntime *runtime) {
+    runtime->camera_state_backup = runtime->camera_host;
+    memcpy(runtime->scalar_backup, runtime->scalar_inputs,
+           (size_t)(runtime->graph->max_nodes + 1u) * 4u * sizeof(*runtime->scalar_inputs));
+    memcpy(runtime->vector_backup, runtime->vector_inputs,
+           (size_t)(runtime->graph->max_nodes + 1u) * 2u * sizeof(*runtime->vector_inputs));
+}
+
+static void restore_camera_state(BreakFlowRuntime *runtime) {
+    runtime->camera_host = runtime->camera_state_backup;
+    memcpy(runtime->scalar_inputs, runtime->scalar_backup,
+           (size_t)(runtime->graph->max_nodes + 1u) * 4u * sizeof(*runtime->scalar_inputs));
+    memcpy(runtime->vector_inputs, runtime->vector_backup,
+           (size_t)(runtime->graph->max_nodes + 1u) * 2u * sizeof(*runtime->vector_inputs));
+}
+
 static BreakFlowError consume(BreakFlowRuntime *runtime, u32 *used) {
     if (*used >= runtime->node_budget) return BREAK_FLOW_TIMEOUT;
     (*used)++;
@@ -76,6 +138,8 @@ static BreakFlowError enqueue(BreakFlowRuntime *runtime, u32 target, u32 target_
     event->sequence = runtime->next_sequence++;
     event->entity = context ? context->entity : ENTITY_NULL;
     event->value = context ? context->value : 0.0f;
+    event->vector = context ? context->vector : (MovieVec3){0.0f, 0.0f, 0.0f};
+    event->vector_valid = context ? context->vector_valid : false;
     event->resume = resume;
     return BREAK_FLOW_OK;
 }
@@ -162,6 +226,49 @@ static BreakFlowError fire(BreakFlowRuntime *runtime, u32 source, u32 port,
     return BREAK_FLOW_OK;
 }
 
+static bool value_activation_target(BreakFlowNodeType type) {
+    return (type >= BREAK_FLOW_NODE_MATH_ADD && type <= BREAK_FLOW_NODE_COMPARE_GREATER) ||
+           camera_node_type(type);
+}
+
+static BreakFlowError fire_scalar(BreakFlowRuntime *runtime, u32 source, u32 port,
+                                  const BreakFlowEvent *context, f32 value) {
+    if (!runtime->has_camera_nodes) return BREAK_FLOW_OK;
+    for (u32 i = 1u; i <= runtime->graph->max_links; ++i) {
+        const BreakFlowLink *link = &runtime->graph->links[i];
+        if (link->used && link->desc.kind == BREAK_FLOW_PORT_VALUE &&
+            link->desc.source_node == source && link->desc.source_port == port &&
+            value_activation_target(runtime->graph->nodes[link->desc.target_node].desc.type)) {
+            BreakFlowEvent output = *context;
+            output.value = value;
+            output.vector_valid = false;
+            BreakFlowError err = enqueue(runtime, link->desc.target_node, link->desc.target_port,
+                                         false, runtime->now_tick, &output);
+            if (err != BREAK_FLOW_OK) return err;
+        }
+    }
+    return BREAK_FLOW_OK;
+}
+
+static BreakFlowError fire_vector(BreakFlowRuntime *runtime, u32 source, u32 port,
+                                  const BreakFlowEvent *context, MovieVec3 value) {
+    if (!runtime->has_camera_nodes) return BREAK_FLOW_OK;
+    for (u32 i = 1u; i <= runtime->graph->max_links; ++i) {
+        const BreakFlowLink *link = &runtime->graph->links[i];
+        if (link->used && link->desc.kind == BREAK_FLOW_PORT_VECTOR &&
+            link->desc.source_node == source && link->desc.source_port == port &&
+            runtime->graph->nodes[link->desc.target_node].desc.type == BREAK_FLOW_NODE_CAMERA) {
+            BreakFlowEvent output = *context;
+            output.vector = value;
+            output.vector_valid = true;
+            BreakFlowError err = enqueue(runtime, link->desc.target_node, link->desc.target_port,
+                                         false, runtime->now_tick, &output);
+            if (err != BREAK_FLOW_OK) return err;
+        }
+    }
+    return BREAK_FLOW_OK;
+}
+
 static BreakFlowError stage_action(BreakFlowRuntime *runtime,
                                    const BreakKernelEntityAction *action) {
     if (runtime->action_count >= runtime->max_actions) return BREAK_FLOW_OVERLOAD;
@@ -179,8 +286,13 @@ static BreakFlowError execute_node(BreakFlowRuntime *runtime, u32 id, bool resum
     BreakFlowError err = consume(runtime, used);
     if (err != BREAK_FLOW_OK) return err;
     if (node->type == BREAK_FLOW_NODE_EVENT) {
-        return resume ? BREAK_FLOW_FAILED :
-               fire(runtime, id, BREAK_FLOW_EVENT_EXEC_OUT, context);
+        if (resume) return BREAK_FLOW_FAILED;
+        err = fire(runtime, id, BREAK_FLOW_EVENT_EXEC_OUT, context);
+        if (err != BREAK_FLOW_OK || !runtime->has_camera_nodes) return err;
+        if (context->vector_valid) {
+            return fire_vector(runtime, id, BREAK_FLOW_EVENT_VECTOR_OUT, context, context->vector);
+        }
+        return fire_scalar(runtime, id, BREAK_FLOW_EVENT_VALUE_OUT, context, context->value);
     }
     if (node->type == BREAK_FLOW_NODE_SEQUENCE) {
         if (resume) return BREAK_FLOW_FAILED;
@@ -203,6 +315,75 @@ static BreakFlowError execute_node(BreakFlowRuntime *runtime, u32 id, bool resum
         if (err != BREAK_FLOW_OK) return err;
         return fire(runtime, id, condition != 0.0f ? BREAK_FLOW_BRANCH_TRUE_OUT :
                     BREAK_FLOW_BRANCH_FALSE_OUT, context);
+    }
+    if (node->type >= BREAK_FLOW_NODE_MATH_ADD &&
+        node->type <= BREAK_FLOW_NODE_COMPARE_GREATER) {
+        if (resume || context->vector_valid || context->target_port > 1u) {
+            return BREAK_FLOW_FAILED;
+        }
+        f32 *inputs = runtime->scalar_inputs + (size_t)id * 4u;
+        inputs[context->target_port] = context->value;
+        const f32 a = inputs[0], b = inputs[1];
+        f32 value = 0.0f;
+        switch (node->type) {
+            case BREAK_FLOW_NODE_MATH_ADD: value = a + b; break;
+            case BREAK_FLOW_NODE_MATH_SUBTRACT: value = a - b; break;
+            case BREAK_FLOW_NODE_MATH_MULTIPLY: value = a * b; break;
+            case BREAK_FLOW_NODE_MATH_DIVIDE:
+                if (b == 0.0f) return BREAK_FLOW_FAILED;
+                value = a / b;
+                break;
+            case BREAK_FLOW_NODE_COMPARE_LESS: value = a < b ? 1.0f : 0.0f; break;
+            case BREAK_FLOW_NODE_COMPARE_EQUAL: value = a == b ? 1.0f : 0.0f; break;
+            case BREAK_FLOW_NODE_COMPARE_GREATER: value = a > b ? 1.0f : 0.0f; break;
+            default: return BREAK_FLOW_FAILED;
+        }
+        if (!isfinite(value)) return BREAK_FLOW_FAILED;
+        return fire_scalar(runtime, id, BREAK_FLOW_MATH_VALUE_OUT, context, value);
+    }
+    if (camera_node_type(node->type)) {
+        if (resume) return BREAK_FLOW_FAILED;
+        f32 *scalar = runtime->scalar_inputs + (size_t)id * 4u;
+        MovieVec3 *vector = runtime->vector_inputs + (size_t)id * 2u;
+        MovieCameraFlowInputs inputs;
+        memset(&inputs, 0, sizeof(inputs));
+        u32 active_mask = 0u;
+        if (entity_valid(runtime->local_player)) {
+            runtime->camera_host.entity_is_local_player =
+                node->entity.index == runtime->local_player.index &&
+                node->entity.generation == runtime->local_player.generation;
+        }
+        if (node->type == BREAK_FLOW_NODE_CAMERA_YPR) {
+            if (context->vector_valid || context->target_port > 2u) return BREAK_FLOW_FAILED;
+            scalar[context->target_port] = context->value;
+            inputs.yaw = scalar[0];
+            inputs.pitch = scalar[1];
+            inputs.roll = scalar[2];
+            active_mask = 1u << context->target_port;
+        } else {
+            inputs.position = vector[0];
+            inputs.direction = vector[1];
+            inputs.roll = scalar[2];
+            inputs.active = scalar[3] != 0.0f;
+            if (context->vector_valid) {
+                if (context->target_port > 1u) return BREAK_FLOW_FAILED;
+                vector[context->target_port] = context->vector;
+                inputs.position = vector[0];
+                inputs.direction = vector[1];
+            } else {
+                if (context->target_port < 2u || context->target_port > 3u) {
+                    return BREAK_FLOW_FAILED;
+                }
+                scalar[context->target_port] = context->value;
+                inputs.roll = scalar[2];
+                inputs.active = scalar[3] != 0.0f;
+            }
+            active_mask = 1u << context->target_port;
+        }
+        movie_camera_flow_node_activate(node->type == BREAK_FLOW_NODE_CAMERA_YPR
+            ? MOVIE_CAMERA_FLOW_YPR : MOVIE_CAMERA_FLOW_CAMERA,
+            &runtime->camera_host, &inputs, active_mask);
+        return BREAK_FLOW_OK;
     }
     if (node->type == BREAK_FLOW_NODE_ENTITY_SET_POSITION) {
         if (resume) return BREAK_FLOW_FAILED;
@@ -325,15 +506,27 @@ BreakFlowRuntime *break_flow_runtime_create(BreakFlowGraph *graph, BreakKernel *
     runtime->next_sequence = 1u;
     runtime->graph_revision = break_flow_graph_revision(graph);
     runtime->has_view_shake = graph_has_view_shake(graph);
+    runtime->has_camera_nodes = graph_has_camera(graph);
     runtime->events = (BreakFlowEvent *)calloc(effective.max_events, sizeof(*runtime->events));
     runtime->backup = (BreakFlowEvent *)calloc(effective.max_events, sizeof(*runtime->backup));
     runtime->actions = (BreakKernelEntityAction *)calloc(effective.max_actions,
                                                         sizeof(*runtime->actions));
     runtime->eval_state = (u8 *)calloc((size_t)graph->max_nodes + 1u, 1u);
-    if (!runtime->events || !runtime->backup || !runtime->actions || !runtime->eval_state) {
+    runtime->scalar_inputs = (f32 *)calloc((size_t)(graph->max_nodes + 1u) * 4u,
+                                           sizeof(*runtime->scalar_inputs));
+    runtime->scalar_backup = (f32 *)calloc((size_t)(graph->max_nodes + 1u) * 4u,
+                                           sizeof(*runtime->scalar_backup));
+    runtime->vector_inputs = (MovieVec3 *)calloc((size_t)(graph->max_nodes + 1u) * 2u,
+                                                 sizeof(*runtime->vector_inputs));
+    runtime->vector_backup = (MovieVec3 *)calloc((size_t)(graph->max_nodes + 1u) * 2u,
+                                                 sizeof(*runtime->vector_backup));
+    if (!runtime->events || !runtime->backup || !runtime->actions || !runtime->eval_state ||
+        !runtime->scalar_inputs || !runtime->scalar_backup || !runtime->vector_inputs ||
+        !runtime->vector_backup) {
         break_flow_runtime_destroy(runtime);
         return NULL;
     }
+    initialize_inputs(runtime);
     return runtime;
 }
 
@@ -343,6 +536,10 @@ void break_flow_runtime_destroy(BreakFlowRuntime *runtime) {
     free(runtime->backup);
     free(runtime->actions);
     free(runtime->eval_state);
+    free(runtime->scalar_inputs);
+    free(runtime->scalar_backup);
+    free(runtime->vector_inputs);
+    free(runtime->vector_backup);
     free(runtime);
 }
 
@@ -364,6 +561,25 @@ BreakFlowError break_flow_runtime_set_view_shake_host(
     return BREAK_FLOW_OK;
 }
 
+BreakFlowError break_flow_runtime_set_camera_host(
+    BreakFlowRuntime *runtime, Entity local_player,
+    const MovieCameraFlowCamera *initial_camera) {
+    BreakFlowError owner = break_flow_runtime_check_owner(runtime);
+    if (owner != BREAK_FLOW_OK) return owner;
+    if (!initial_camera) return BREAK_FLOW_INVALID;
+    memset(&runtime->camera_host, 0, sizeof(runtime->camera_host));
+    runtime->camera_host.entity_is_local_player = true;
+    runtime->camera_host.camera = *initial_camera;
+    runtime->camera_host.applied = *initial_camera;
+    runtime->local_player = local_player;
+    return BREAK_FLOW_OK;
+}
+
+MovieCameraFlowHost *break_flow_runtime_camera_host(BreakFlowRuntime *runtime) {
+    if (!runtime || break_flow_runtime_check_owner(runtime) != BREAK_FLOW_OK) return NULL;
+    return &runtime->camera_host;
+}
+
 BreakFlowError break_flow_runtime_reset(BreakFlowRuntime *runtime) {
     BreakFlowError owner = break_flow_runtime_check_owner(runtime);
     if (owner != BREAK_FLOW_OK) return owner;
@@ -375,6 +591,8 @@ BreakFlowError break_flow_runtime_reset(BreakFlowRuntime *runtime) {
     runtime->now_tick = 0u;
     runtime->graph_revision = break_flow_graph_revision(runtime->graph);
     runtime->has_view_shake = graph_has_view_shake(runtime->graph);
+    runtime->has_camera_nodes = graph_has_camera(runtime->graph);
+    initialize_inputs(runtime);
     return BREAK_FLOW_OK;
 }
 
@@ -401,6 +619,32 @@ BreakFlowError break_flow_runtime_post(BreakFlowRuntime *runtime, u32 event_key,
     return BREAK_FLOW_STALE;
 }
 
+BreakFlowError break_flow_runtime_post_vector(BreakFlowRuntime *runtime, u32 event_key,
+                                              Entity entity, MovieVec3 value) {
+    BreakFlowError owner = break_flow_runtime_check_owner(runtime);
+    if (owner != BREAK_FLOW_OK) return owner;
+    if (event_key == 0u || !isfinite(value.x) || !isfinite(value.y) || !isfinite(value.z)) {
+        return BREAK_FLOW_INVALID;
+    }
+    if (runtime->graph_revision != break_flow_graph_revision(runtime->graph)) {
+        return BREAK_FLOW_REJECTED;
+    }
+    for (u32 i = 1u; i <= runtime->graph->max_nodes; i++) {
+        if (runtime->graph->nodes[i].used &&
+            runtime->graph->nodes[i].desc.type == BREAK_FLOW_NODE_EVENT &&
+            runtime->graph->nodes[i].desc.event_key == event_key) {
+            BreakFlowEvent context;
+            memset(&context, 0, sizeof(context));
+            context.event_node = i;
+            context.entity = entity;
+            context.vector = value;
+            context.vector_valid = true;
+            return enqueue(runtime, i, BREAK_FLOW_EXEC_IN, false, runtime->now_tick, &context);
+        }
+    }
+    return BREAK_FLOW_STALE;
+}
+
 BreakFlowError break_flow_runtime_tick(BreakFlowRuntime *runtime) {
     BreakFlowError owner = break_flow_runtime_check_owner(runtime);
     if (owner != BREAK_FLOW_OK) return owner;
@@ -411,6 +655,7 @@ BreakFlowError break_flow_runtime_tick(BreakFlowRuntime *runtime) {
     if (runtime->view_system && runtime->has_view_shake) {
         runtime->view_backup = *runtime->view_system;
     }
+    if (runtime->has_camera_nodes) backup_camera_state(runtime);
     memcpy(runtime->backup, runtime->events,
            (size_t)runtime->event_count * sizeof(*runtime->events));
     u32 backup_count = runtime->event_count;
@@ -469,6 +714,7 @@ BreakFlowError break_flow_runtime_tick(BreakFlowRuntime *runtime) {
             if (runtime->view_system && runtime->has_view_shake) {
                 *runtime->view_system = runtime->view_backup;
             }
+            if (runtime->has_camera_nodes) restore_camera_state(runtime);
             return err;
         }
     }
@@ -485,6 +731,7 @@ BreakFlowError break_flow_runtime_tick(BreakFlowRuntime *runtime) {
             if (runtime->view_system && runtime->has_view_shake) {
                 *runtime->view_system = runtime->view_backup;
             }
+            if (runtime->has_camera_nodes) restore_camera_state(runtime);
             return committed;
         }
     }
