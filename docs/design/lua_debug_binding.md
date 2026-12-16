@@ -107,3 +107,11 @@
 - 调用失败时保留旧输出，并释放本次已固定的全部句柄：槽位用尽返回 `OVERLOAD`，后续字符串超长、分配失败（包括 `luaL_ref` 内部的分配错误展开整个 op）都不泄漏槽位。旧输出持有的句柄不由新调用释放。
 
 与参考的差异：参考的引用由脚本表对象的生命周期管理，Break 的句柄要调用方显式释放，且同时最多 16 个。证据为 **unit**：`table_call_pins_function_values_as_callable_refs` 与 `table_call_function_pins_roll_back_on_failure`（逐次分配失败注入到成功为止）先编译失败 RED，`test_break_lua_table` 7/7；三项变异（失败不释放句柄、失败不恢复旧输出、参数不检查已释放句柄）RED 后恢复。
+
+## 补充（2026-12-16）：嵌套模块值只读查询
+
+`break_lua_runtime_get_module_path_value(runtime, module, path, path_count, &out)` 在 live 模块环境中做 1–16 段 raw-field 查询，每段必须非空且小于 `BREAK_LUA_MAX_MODULE_NAME_BYTES`（含结尾 NUL）。例如 `{"Shake", "Properties", "Radius"}` 读取参考 Shake 属性，`{"Shake", "Properties"}` 检查表本身是否存在。接口不向应用暴露 `lua_State`，也不增加包装脚本函数。
+
+`BreakLuaPathValue.type` 区分：缺失或 nil 的 `BREAK_LUA_PATH_NIL`、返回原始 double 的 `BREAK_LUA_PATH_NUMBER`、`BREAK_LUA_PATH_TABLE`、其它类型的 `BREAK_LUA_PATH_OTHER`；非 NUMBER 时 number 为 0。中间非表、空路径、超过 16 段、空或超长组件均为 `INVALID`，未知模块为 `STALE`。owner 检查先于模块和路径查询，非 owner 即使传 NULL 输出也为 `REJECTED`。有输出对象时失败统一恢复 NIL/0。raw 查询不走 metatable 白名单，不调用 Lua 回调；所有访问复用受保护 op dispatch，正常、错误和 OOM 都恢复栈。
+
+TDD：先因类型和函数不存在而编译 RED，随后正常与 ASan+UBSan 下 `test_break_lua_module` 均为 28/28。覆盖嵌套数值、表/nil/其它类型、raw 与脚本白名单的差异、非法路径、未知模块、非 owner（含 NULL 输出）、OOM 和栈平衡。真实嵌套表链验证 16 段成功、17 段拒绝，组件长度验证 127 字节成功、128 字节拒绝；旧的 NULL 组件数组在复审中被确认不能保护上限，已替换。raw 改 metatable 查询、删除中间表检查、删除 owner 检查、错误 nil 映射四项变异均判红并恢复；删除路径上限及误写 `>=16` 两种变异也均判红并恢复。非 owner 且 NULL 输出的顺序问题先 RED 后修复。ASan 启用 leak 检测。本切片没有修改 core_app 资产、场景、runtime 或 checkpoint，正式 Shake 场景实体仍未交付。

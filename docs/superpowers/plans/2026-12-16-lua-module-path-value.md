@@ -111,7 +111,7 @@ static const char *radius[] = {"Shake", "Properties", "Radius"};
 static const char *fresh[] = {"fresh"};
 static const char *empty[] = {""};
 static const char *null_component[] = {NULL};
-static const char *too_many[17] = {0};
+const char *deep[17];
 char longname[BREAK_LUA_MAX_MODULE_NAME_BYTES + 1u];
 static const char *long_component[] = {longname};
 memset(longname, 'x', sizeof(longname) - 1u);
@@ -129,8 +129,7 @@ ASSERT_EQ(break_lua_runtime_get_module_path_value(rt, "mod", NULL, 3u, &value),
           BREAK_LUA_INVALID);
 ASSERT_EQ(break_lua_runtime_get_module_path_value(rt, "mod", radius, 0u, &value),
           BREAK_LUA_INVALID);
-ASSERT_EQ(break_lua_runtime_get_module_path_value(rt, "mod", too_many, 17u, &value),
-          BREAK_LUA_INVALID);
+assert_path_error(rt, "mod", deep, 17u, BREAK_LUA_INVALID);
 ASSERT_EQ(break_lua_runtime_get_module_path_value(rt, "mod", radius, 3u, NULL),
           BREAK_LUA_INVALID);
 ASSERT_EQ(break_lua_runtime_get_module_path_value(rt, "mod", empty, 1u, &value),
@@ -155,7 +154,38 @@ ASSERT_EQ(value.number, 30.0);
 ASSERT_EQ(lua_gettop(L), 0);
 ```
 
-The `NULL` and `long_component` cases above check malformed components before any Lua access; `too_many` checks the count cap before its null entries are inspected. Extend `module_owner_probe_worker` with `g_owner_path_result` and a `g_owner_path_value` initialized to `OTHER/99`, call the new API with `{"marker"}`, and assert in `module_apis_reject_non_owner_threads` that it returns `BREAK_LUA_REJECTED` and resets the value. The owner check must happen before the module lookup because this worker runs before module `m` is loaded.
+Build the 17-level table used by `deep` in the second test rather than filling the path with null entries. Check every append against the remaining 512-byte chunk capacity, then load the resulting module:
+
+```c
+char chunk[512];
+usize offset = 0u;
+int written = snprintf(chunk, sizeof(chunk), "Shake = {Properties = {Radius = 30.0}}\n");
+ASSERT_TRUE(written > 0 && (usize)written < sizeof(chunk));
+offset = (usize)written;
+for (u32 i = 0u; i < 17u; ++i) {
+    deep[i] = "a";
+    written = snprintf(chunk + offset, sizeof(chunk) - offset, "a={");
+    ASSERT_TRUE(written > 0 && (usize)written < sizeof(chunk) - offset);
+    offset += (usize)written;
+}
+written = snprintf(chunk + offset, sizeof(chunk) - offset, "17");
+ASSERT_TRUE(written > 0 && (usize)written < sizeof(chunk) - offset);
+offset += (usize)written;
+for (u32 i = 0u; i < 17u; ++i) {
+    written = snprintf(chunk + offset, sizeof(chunk) - offset, "}");
+    ASSERT_TRUE(written > 0 && (usize)written < sizeof(chunk) - offset);
+    offset += (usize)written;
+}
+ASSERT_EQ(break_lua_runtime_load_module(rt, "mod", chunk, chunk_len(chunk)), BREAK_LUA_OK);
+ASSERT_EQ(break_lua_runtime_get_module_path_value(rt, "mod", deep, 16u, &value),
+          BREAK_LUA_OK);
+ASSERT_EQ(value.type, BREAK_LUA_PATH_TABLE);
+assert_path_error(rt, "mod", deep, 17u, BREAK_LUA_INVALID);
+```
+
+Also create a 127-byte field with `break_lua_runtime_set_module_number`, require the same component to read successfully, and retain the 128-byte `long_component` rejection.
+
+The `NULL` and `long_component` cases above check malformed components before any Lua access. The cap-removal and `>=16` mutations below prove that the real 16/17-component fixture protects both sides of the boundary. Extend `module_owner_probe_worker` with `g_owner_path_result` and a `g_owner_path_value` initialized to `OTHER/99`, call the new API with `{"marker"}`, and assert in `module_apis_reject_non_owner_threads` that it returns `BREAK_LUA_REJECTED` and resets the value. The owner check must happen before the module lookup because this worker runs before module `m` is loaded.
 
 Register both new tests before `TEST_MAIN_END()`. The existing suite has 26 tests, so the completed count is 28.
 
@@ -225,11 +255,17 @@ BreakLuaError break_lua_runtime_get_module_path_value(
     BreakLuaGetPathValueOpCtx ctx;
     BreakLuaModule *m;
     BreakLuaError err;
+    err = break_lua_runtime_check_owner(runtime);
+    if (err != BREAK_LUA_OK) {
+        if (out_value) {
+            out_value->type = BREAK_LUA_PATH_NIL;
+            out_value->number = 0.0;
+        }
+        return err;
+    }
     if (!out_value) return BREAK_LUA_INVALID;
     out_value->type = BREAK_LUA_PATH_NIL;
     out_value->number = 0.0;
-    err = break_lua_runtime_check_owner(runtime);
-    if (err != BREAK_LUA_OK) return err;
     if (!module_name || !path || path_count == 0u || path_count > 16u) {
         return BREAK_LUA_INVALID;
     }
@@ -285,6 +321,7 @@ Independently perform these temporary mutations, rebuild and run the normal test
 - Remove the intermediate `lua_istable` check: the `not_table` case must fail or be rejected by a sanitizer, never be accepted.
 - Remove the public owner check: the non-owner assertion must fail.
 - Change the final `LUA_TNIL` mapping to `BREAK_LUA_PATH_OTHER`: the missing-field result assertion must fail. The OOM test separately proves that the protected dispatcher resets the value and stack after an allocation exception.
+- Remove the `path_count > 16u` guard: the valid 17-component path must be accepted by the mutation and fail the test. Change it to `>= 16`: the valid 16-component path must fail instead. Restore the exact `> 16` guard and rerun green after each.
 
 Check `git diff --check` and ensure none of those temporary mutations remains.
 

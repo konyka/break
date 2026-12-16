@@ -17266,3 +17266,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **TDD 与验证**：属性恢复、v5 读取、非零参数 disabled 源均有真实 checkpoint 对照；删除属性恢复、固定 v6 总长和忽略启用标志分别判红。位置与 Radius 使用独立连续轨迹对照，覆盖错误恢复。无 `--movie` 且启动源关闭的加载用例先 RED，补视图创建后通过。8 字节 runtime 先由 ASan 复现版本读取的堆越界，修复后正确拒绝。普通及 ASan+UBSan 的 `test_core_app_runtime` 均为 138/138，ASan 启用 leak 检测。
 - **复审修正**：首轮全量 679 项仅 lifecycle roundtrip 失败，五个损坏夹具仍要求 v5；现已升级到 v6，普通及 ASan+UBSan 的该 lifecycle 测试均通过。独立复审指出的无 MovieView 加载问题也已补测修复。修正后的完整 CTest 为 679 项 0 失败、4 项按配置跳过，最终独立复审无遗留 Critical/Important/Minor 项。
 - **未运行**：本切片未新增真实 GPU、Windows/macOS 实体机验收；正式 Shake 关卡实体类仍未交付。
+
+## Lua 沙箱嵌套值只读查询（2026-12-16）
+
+- **功能**：新增 `break_lua_runtime_get_module_path_value`，以 1–16 段有界路径在 live 模块环境 raw 查询，返回 `BreakLuaPathValue` 的 NIL/NUMBER/TABLE/OTHER 类型与数值，可检查 `Shake.Properties` 表并读取字段，不暴露 Lua 指针或执行 metatable/callback。
+- **边界**：中间非表和畸形输入为 `INVALID`，未知模块为 `STALE`；owner 检查先于模块和路径查找，非 owner 含 NULL 输出均为 `REJECTED`。有输出对象时失败清零；正常、错误和 OOM 均恢复栈。现有 core_app 资产、场景和 checkpoint 均未改变，正式 Shake 场景实体仍未交付。
+- **TDD 与验证**：先编译 RED，再实现 GREEN；正常及 ASan+UBSan 的 `test_break_lua_module` 均为 28/28，ASan 启用 leak 检测。覆盖嵌套值、类型、raw 查询、非法路径、owner、OOM 和栈平衡。真实表链验证 16 段成功、17 段拒绝，127/128 字节组件分别接受和拒绝。raw 查询、中间表检查、owner 检查、nil 映射四项变异均判红并恢复；删除路径上限及 `>=16` off-by-one 变异也均判红。非 owner 且 NULL 输出的检查顺序先 RED 后修复。
+- **复审修正**：初次 17 段用例只含 NULL 组件，不能证明路径上限；已改为真实嵌套表链，并确认旧用例在删除上限后仍通过、新用例在两种上限变异下判红。首轮全量唯一失败为设计文档的命名合同路径，已修正引用，不放宽合同。
+- **范围**：这是正式 Shake 实体所需的前置能力，不代表正式实体类、真实 GPU、Windows/macOS 或完整 CryENGINE 一致性已交付。

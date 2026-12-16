@@ -1148,26 +1148,52 @@ static void assert_path_error(BreakLuaRuntime *rt, const char *module,
 
 TEST(module_path_value_enforces_admission_and_oom)
 {
-    static const char chunk[] =
-        "Shake = {Properties = {Radius = 30.0, Shake = 0.05, Enabled = true}}\n"
-        "not_table = 3\n"
-        "fallback_seen = tostring(7)\n";
     static const char *radius[] = {"Shake", "Properties", "Radius"};
     static const char *fresh[] = {"fresh"};
     static const char *empty[] = {""};
     static const char *null_component[] = {NULL};
-    static const char *too_many[17] = {0};
+    const char *deep[17];
+    char chunk[512];
     char longname[BREAK_LUA_MAX_MODULE_NAME_BYTES + 1u];
+    char accepted_name[BREAK_LUA_MAX_MODULE_NAME_BYTES];
     const char *long_component[] = {longname};
+    const char *accepted_path[] = {accepted_name};
     BreakLuaPathValue value;
     lua_State *L;
+    usize offset;
+    int written;
     BreakLuaRuntime *rt = break_lua_runtime_create(NULL);
     ASSERT_NOT_NULL(rt);
     L = (lua_State *)break_lua_test_lua_state(rt);
+    written = snprintf(chunk, sizeof(chunk), "Shake = {Properties = {Radius = 30.0}}\n");
+    ASSERT_TRUE(written > 0 && (usize)written < sizeof(chunk));
+    offset = (usize)written;
+    for (u32 i = 0u; i < 17u; ++i) {
+        deep[i] = "a";
+        written = snprintf(chunk + offset, sizeof(chunk) - offset, "a={");
+        ASSERT_TRUE(written > 0 && (usize)written < sizeof(chunk) - offset);
+        offset += (usize)written;
+    }
+    written = snprintf(chunk + offset, sizeof(chunk) - offset, "17");
+    ASSERT_TRUE(written > 0 && (usize)written < sizeof(chunk) - offset);
+    offset += (usize)written;
+    for (u32 i = 0u; i < 17u; ++i) {
+        written = snprintf(chunk + offset, sizeof(chunk) - offset, "}");
+        ASSERT_TRUE(written > 0 && (usize)written < sizeof(chunk) - offset);
+        offset += (usize)written;
+    }
     ASSERT_EQ(break_lua_runtime_load_module(rt, "mod", chunk, chunk_len(chunk)),
               BREAK_LUA_OK);
     memset(longname, 'x', sizeof(longname) - 1u);
     longname[sizeof(longname) - 1u] = '\0';
+    memset(accepted_name, 'y', sizeof(accepted_name) - 1u);
+    accepted_name[sizeof(accepted_name) - 1u] = '\0';
+
+    ASSERT_EQ(break_lua_runtime_get_module_path_value(rt, "mod", deep, 16u, &value),
+              BREAK_LUA_OK);
+    ASSERT_EQ(value.type, BREAK_LUA_PATH_TABLE);
+    ASSERT_EQ(value.number, 0.0);
+    assert_path_error(rt, "mod", deep, 17u, BREAK_LUA_INVALID);
 
     assert_path_error(NULL, "mod", radius, 3u, BREAK_LUA_INVALID);
     assert_path_error(rt, NULL, radius, 3u, BREAK_LUA_INVALID);
@@ -1175,12 +1201,17 @@ TEST(module_path_value_enforces_admission_and_oom)
     assert_path_error(rt, longname, radius, 3u, BREAK_LUA_INVALID);
     assert_path_error(rt, "mod", NULL, 3u, BREAK_LUA_INVALID);
     assert_path_error(rt, "mod", radius, 0u, BREAK_LUA_INVALID);
-    assert_path_error(rt, "mod", too_many, 17u, BREAK_LUA_INVALID);
     ASSERT_EQ(break_lua_runtime_get_module_path_value(rt, "mod", radius, 3u, NULL),
               BREAK_LUA_INVALID);
     assert_path_error(rt, "mod", empty, 1u, BREAK_LUA_INVALID);
     assert_path_error(rt, "mod", null_component, 1u, BREAK_LUA_INVALID);
     assert_path_error(rt, "mod", long_component, 1u, BREAK_LUA_INVALID);
+    ASSERT_EQ(break_lua_runtime_set_module_number(rt, "mod", accepted_name, 7.0),
+              BREAK_LUA_OK);
+    ASSERT_EQ(break_lua_runtime_get_module_path_value(rt, "mod", accepted_path, 1u, &value),
+              BREAK_LUA_OK);
+    ASSERT_EQ(value.type, BREAK_LUA_PATH_NUMBER);
+    ASSERT_EQ(value.number, 7.0);
     assert_path_error(rt, "ghost", radius, 3u, BREAK_LUA_STALE);
 
     break_lua_test_set_alloc_budget(0u);

@@ -1,13 +1,13 @@
 # Core App Formal Shake Entity Design
 
 **Date:** 2026-12-16
-**Status:** Phase 1 — bounded Lua property access; formal scene wiring is a later phase
+**Status:** Phase 1 delivered (normal and ASan+UBSan `test_break_lua_module` 28/28); formal scene wiring is a later phase
 
 ## References
 
 - `Code/Game/GameDll/Environment/Shake.cpp`: `CShake::Init`, `PostInit`, `FullSerialize`, and `Update`.
-- `Game/Scripts/Entities/Environment/Shake.lua`: the `Shake` table and its `Properties.Radius` / `Properties.Shake` values.
-- `docs/design/core_style_runtime.md`: components and the class registry replace Cry's game-object extension hierarchy.
+- `Scripts/Entities/Environment/Shake.lua` (relative to the reference script root): the `Shake` table and its `Properties.Radius` / `Properties.Shake` values.
+- `docs/design/core_style_runtime.md`: components and the class registry replace Cry's object-extension hierarchy.
 - `docs/design/movie_sequence.md` section 65: the existing explicit-source checkpoint v6 contract.
 
 ## Problem and constraints
