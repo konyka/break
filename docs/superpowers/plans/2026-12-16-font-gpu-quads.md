@@ -61,8 +61,8 @@
 In `test_font_raster.c` `blend_modes`, retain the preceding additive and zero checks. After the full-coverage source-colored quad over a 150-valued destination, change the `FONT_BLSRC_DSTCOL` expectation from 150 to the independently derived 147:
 
 ```c
-/* 100 * (150 / 255) + 150 * (100 / 255) = 147.058..., rounded to 147. */
-ASSERT_EQ(pixels[0], 147u);
+/* 100 * (150 / 255) + 150 * (100 / 255) = 117.647..., rounded to 118. */
+ASSERT_EQ(pixels[0], 118u);
 ```
 
 Add to the descriptor-default test: `RHI_BLEND_DEFAULT` is valid, every factor through `RHI_BLEND_ONE_MINUS_DST_COLOR` is valid, and `(RHI_BLEND_ONE_MINUS_DST_COLOR + 1)` is invalid. Run `test_font_raster` and `test_rhi_capabilities`. The CPU case must fail before the implementation; the enum/helper may fail to compile first, which is also valid RED.

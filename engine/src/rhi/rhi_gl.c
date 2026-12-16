@@ -224,6 +224,8 @@ typedef struct {
     bool   has_index;
     bool   alpha_blend;
     bool   alpha_blend_color_only;
+    GLenum blend_src;
+    GLenum blend_dst;
     bool   wireframe;
     bool   point_list;   /* R168-C: GL_POINTS + PROGRAM_POINT_SIZE */
     bool   depth_write_disable;  /* R232-A: parity with VK depthWriteEnable */
@@ -573,6 +575,8 @@ static _Thread_local GLenum g_gl_depth_func = GL_LESS;
 static _Thread_local bool g_gl_depth_test_enabled = true;
 static _Thread_local bool g_gl_blend_enabled = false;
 static _Thread_local bool g_gl_blend_color_only = false;
+static _Thread_local GLenum g_gl_blend_src = GL_SRC_ALPHA;
+static _Thread_local GLenum g_gl_blend_dst = GL_ONE_MINUS_SRC_ALPHA;
 static _Thread_local bool g_gl_wireframe = false;
 static _Thread_local RHIDevice *g_gl_cache_owner = NULL;
 
@@ -1137,6 +1141,22 @@ static void gl_cmd_end_render_pass(void *cmd) {
     if (!gl_cmd_device_ready((RHICmdBuffer *)cmd)) return;
 }
 
+static GLenum rhi_gl_blend_factor(u32 factor, bool destination) {
+    switch (factor) {
+    case RHI_BLEND_ZERO: return GL_ZERO;
+    case RHI_BLEND_ONE: return GL_ONE;
+    case RHI_BLEND_SRC_ALPHA: return GL_SRC_ALPHA;
+    case RHI_BLEND_ONE_MINUS_SRC_ALPHA: return GL_ONE_MINUS_SRC_ALPHA;
+    case RHI_BLEND_DST_ALPHA: return GL_DST_ALPHA;
+    case RHI_BLEND_ONE_MINUS_DST_ALPHA: return GL_ONE_MINUS_DST_ALPHA;
+    case RHI_BLEND_SRC_COLOR: return GL_SRC_COLOR;
+    case RHI_BLEND_ONE_MINUS_SRC_COLOR: return GL_ONE_MINUS_SRC_COLOR;
+    case RHI_BLEND_DST_COLOR: return GL_DST_COLOR;
+    case RHI_BLEND_ONE_MINUS_DST_COLOR: return GL_ONE_MINUS_DST_COLOR;
+    default: return destination ? GL_ONE_MINUS_SRC_ALPHA : GL_SRC_ALPHA;
+    }
+}
+
 static void gl_cmd_bind_pipeline(void *cmd, GLPipelineData *pd) {
     if (!gl_cmd_device_ready((RHICmdBuffer *)cmd) || !pd) return;
     /* Cached GL state: only issue state-change calls when pipeline differs
@@ -1154,7 +1174,8 @@ static void gl_cmd_bind_pipeline(void *cmd, GLPipelineData *pd) {
         g_gl_bound_vbo = 0; g_gl_bound_vbo_offset = 0;
         g_gl_bound_ibo = 0; g_gl_index_offset = 0;
     }
-    bool blend_changed = pd->alpha_blend != g_gl_blend_enabled;
+    bool blend_changed = pd->alpha_blend != g_gl_blend_enabled ||
+                         pd->blend_src != g_gl_blend_src || pd->blend_dst != g_gl_blend_dst;
     if (blend_changed) {
         if (pd->alpha_blend) {
             glEnable(GL_BLEND);
@@ -1168,11 +1189,13 @@ static void gl_cmd_bind_pipeline(void *cmd, GLPipelineData *pd) {
     if (pd->alpha_blend &&
         (blend_changed || pd->alpha_blend_color_only != g_gl_blend_color_only)) {
         if (pd->alpha_blend_color_only) {
-            glBlendFunci(0, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glBlendFunci(0, pd->blend_src, pd->blend_dst);
             glBlendFunci(1, GL_ONE, GL_ZERO);
         } else {
-            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glBlendFunc(pd->blend_src, pd->blend_dst);
         }
+        g_gl_blend_src = pd->blend_src;
+        g_gl_blend_dst = pd->blend_dst;
         g_gl_blend_color_only = pd->alpha_blend_color_only;
     }
     if (pd->wireframe != g_gl_wireframe) {
@@ -1600,7 +1623,8 @@ static void gl_pipeline_merge_reflect_names(GLPipelineData *pd, const GLShaderDa
 }
 
 RHIPipeline rhi_pipeline_create(RHIDevice *dev, const RHIPipelineDesc *desc) {
-    if (dev == NULL || desc == NULL) return RHI_HANDLE_NULL;
+    if (dev == NULL || desc == NULL || !rhi_blend_factor_valid(desc->blend_src) ||
+        !rhi_blend_factor_valid(desc->blend_dst)) return RHI_HANDLE_NULL;
     if (desc->mesh_stage_vertex && desc->vertex_stride != 0u &&
         desc->vertex_stride != 28u && desc->vertex_stride != 36u)
         return RHI_HANDLE_NULL;
@@ -1735,6 +1759,8 @@ RHIPipeline rhi_pipeline_create(RHIDevice *dev, const RHIPipelineDesc *desc) {
     pd->vertex_stride  = stride;
     pd->alpha_blend    = desc->alpha_blend;
     pd->alpha_blend_color_only = desc->alpha_blend_color_only;
+    pd->blend_src      = rhi_gl_blend_factor(desc->blend_src, false);
+    pd->blend_dst      = rhi_gl_blend_factor(desc->blend_dst, true);
     pd->wireframe      = desc->wireframe;
     pd->point_list     = desc->point_list;
     pd->depth_write_disable  = desc->depth_write_disable;

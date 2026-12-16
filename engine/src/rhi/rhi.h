@@ -234,6 +234,26 @@ typedef enum {
     RHI_WRAP_CLAMP_TO_EDGE,
 } RHIWrapMode;
 
+/* Optional source/destination blend factors. DEFAULT keeps the established
+ * SRC_ALPHA / ONE_MINUS_SRC_ALPHA behavior for zero-initialized descriptors. */
+typedef enum RHIBlendFactor {
+    RHI_BLEND_DEFAULT = 0,
+    RHI_BLEND_ZERO,
+    RHI_BLEND_ONE,
+    RHI_BLEND_SRC_ALPHA,
+    RHI_BLEND_ONE_MINUS_SRC_ALPHA,
+    RHI_BLEND_DST_ALPHA,
+    RHI_BLEND_ONE_MINUS_DST_ALPHA,
+    RHI_BLEND_SRC_COLOR,
+    RHI_BLEND_ONE_MINUS_SRC_COLOR,
+    RHI_BLEND_DST_COLOR,
+    RHI_BLEND_ONE_MINUS_DST_COLOR
+} RHIBlendFactor;
+
+static inline bool rhi_blend_factor_valid(u32 value) {
+    return value <= (u32)RHI_BLEND_ONE_MINUS_DST_COLOR;
+}
+
 /* ---- Descriptors ---- */
 /* R440: moved above RHIPipelineDesc so the desc can carry per-pipeline MRT
  * attachment formats (still bounds RHIMRTFBO below).
@@ -349,6 +369,9 @@ typedef struct {
     /* Legacy 28-byte or migrated 36-byte world vertex: position, normal,
      * material, then optional UV at location 3 for the 36-byte layout. */
     bool      mesh_stage_vertex;
+    /* Zero defaults preserve the legacy alpha-blend factors. */
+    u32       blend_src;
+    u32       blend_dst;
 } RHIPipelineDesc;
 
 typedef struct {

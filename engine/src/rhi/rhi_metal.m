@@ -2165,6 +2165,22 @@ typedef struct MetalPipeline {
     u8 bsc_buffer_index[RHI_METAL_BSC_MAX];
 } MetalPipeline;
 
+static MTLBlendFactor rhi_metal_blend_factor(u32 factor, bool destination) {
+    switch (factor) {
+    case RHI_BLEND_ZERO: return MTLBlendFactorZero;
+    case RHI_BLEND_ONE: return MTLBlendFactorOne;
+    case RHI_BLEND_SRC_ALPHA: return MTLBlendFactorSourceAlpha;
+    case RHI_BLEND_ONE_MINUS_SRC_ALPHA: return MTLBlendFactorOneMinusSourceAlpha;
+    case RHI_BLEND_DST_ALPHA: return MTLBlendFactorDestinationAlpha;
+    case RHI_BLEND_ONE_MINUS_DST_ALPHA: return MTLBlendFactorOneMinusDestinationAlpha;
+    case RHI_BLEND_SRC_COLOR: return MTLBlendFactorSourceColor;
+    case RHI_BLEND_ONE_MINUS_SRC_COLOR: return MTLBlendFactorOneMinusSourceColor;
+    case RHI_BLEND_DST_COLOR: return MTLBlendFactorDestinationColor;
+    case RHI_BLEND_ONE_MINUS_DST_COLOR: return MTLBlendFactorOneMinusDestinationColor;
+    default: return destination ? MTLBlendFactorOneMinusSourceAlpha : MTLBlendFactorSourceAlpha;
+    }
+}
+
 RHIPipeline rhi_pipeline_create(RHIDevice *dev, const RHIPipelineDesc *desc) {
     MetalBackend *mb;
     MetalShader *vs;
@@ -2174,7 +2190,8 @@ RHIPipeline rhi_pipeline_create(RHIDevice *dev, const RHIPipelineDesc *desc) {
     u32 samples;
     u32 color_count;
     bool ok = false;
-    if (dev == NULL || desc == NULL) return RHI_HANDLE_NULL;
+    if (dev == NULL || desc == NULL || !rhi_blend_factor_valid(desc->blend_src) ||
+        !rhi_blend_factor_valid(desc->blend_dst)) return RHI_HANDLE_NULL;
     mb = (MetalBackend *)dev->backend_data;
     if (mb == NULL || mb->device_lost_latch) return RHI_HANDLE_NULL;
     if (desc->is_compute) {
@@ -2281,11 +2298,11 @@ RHIPipeline rhi_pipeline_create(RHIDevice *dev, const RHIPipelineDesc *desc) {
             att.pixelFormat = rhi_metal_pixel_format(mf);
             att.blendingEnabled = desc->alpha_blend ? YES : NO;
             if (desc->alpha_blend) {
-                att.sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
-                att.destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+                att.sourceRGBBlendFactor = rhi_metal_blend_factor(desc->blend_src, false);
+                att.destinationRGBBlendFactor = rhi_metal_blend_factor(desc->blend_dst, true);
                 att.rgbBlendOperation = MTLBlendOperationAdd;
-                att.sourceAlphaBlendFactor = MTLBlendFactorSourceAlpha;
-                att.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+                att.sourceAlphaBlendFactor = rhi_metal_blend_factor(desc->blend_src, false);
+                att.destinationAlphaBlendFactor = rhi_metal_blend_factor(desc->blend_dst, true);
                 att.alphaBlendOperation = MTLBlendOperationAdd;
             }
             /* alpha_blend_color_only: motion-vector RT1 stays unblended while

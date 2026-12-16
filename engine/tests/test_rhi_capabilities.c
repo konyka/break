@@ -1199,6 +1199,11 @@ TEST(pipeline_desc_contract_fields_have_defined_defaults)
     ASSERT_FALSE(rhi_handle_valid(rhi_pipeline_create(NULL, &desc)));
     /* MRT 校验保持既有规则（与 rhi_mrt_formats_valid 一致）。 */
     ASSERT_FALSE(rhi_mrt_formats_valid(NULL, 0u));
+    ASSERT_TRUE(rhi_blend_factor_valid(RHI_BLEND_DEFAULT));
+    for (u32 factor = RHI_BLEND_ZERO; factor <= RHI_BLEND_ONE_MINUS_DST_COLOR; ++factor) {
+        ASSERT_TRUE(rhi_blend_factor_valid(factor));
+    }
+    ASSERT_FALSE(rhi_blend_factor_valid(RHI_BLEND_ONE_MINUS_DST_COLOR + 1u));
 }
 
 /* Render debugger (docs/design/editor_render_debugger.md §2): read-only slot

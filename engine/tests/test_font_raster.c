@@ -97,9 +97,10 @@ TEST(blend_modes) {
     q.blend_src = FONT_BLSRC_ZERO;
     font_raster_quads(&image, texture, 2u, 2u, &q, 1u);
     ASSERT_EQ(pixels[0], 150u);
+    q.blend_dst = FONT_BLDST_SRCCOL;
     q.blend_src = FONT_BLSRC_DSTCOL;
     font_raster_quads(&image, texture, 2u, 2u, &q, 1u);
-    ASSERT_EQ(pixels[0], 150u);
+    ASSERT_EQ(pixels[0], 118u);
     /* a full-coverage quad covers exactly the pixels whose centres are in
      * [x0, x1): x 1..2 for [0.6, 3.4) */
     memset(pixels, 0, sizeof(pixels));

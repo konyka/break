@@ -4748,6 +4748,8 @@ static VkRenderPass vk_mrt_pipeline_render_pass(VKBackend *vk, const RHIFormat *
  * modules. Factored out of rhi_pipeline_create so the base pipeline and any
  * per-render-pass-format variants share identical state. Returns VK_NULL_HANDLE
  * on failure; writes the resolved vertex stride to *out_stride. */
+static VkBlendFactor rhi_vk_blend_factor(u32 factor, bool destination);
+
 static VkPipeline vk_build_graphics_pipeline(VKBackend *vk, const RHIPipelineDesc *desc,
                                              VkPipelineLayout layout, VkShaderModule vs_mod,
                                              VkShaderModule fs_mod, VkRenderPass rp,
@@ -4884,11 +4886,11 @@ static VkPipeline vk_build_graphics_pipeline(VKBackend *vk, const RHIPipelineDes
                                VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
     if (desc->alpha_blend) {
         blend_att.blendEnable = VK_TRUE;
-        blend_att.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
-        blend_att.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        blend_att.srcColorBlendFactor = rhi_vk_blend_factor(desc->blend_src, false);
+        blend_att.dstColorBlendFactor = rhi_vk_blend_factor(desc->blend_dst, true);
         blend_att.colorBlendOp = VK_BLEND_OP_ADD;
-        blend_att.srcAlphaBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
-        blend_att.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        blend_att.srcAlphaBlendFactor = rhi_vk_blend_factor(desc->blend_src, false);
+        blend_att.dstAlphaBlendFactor = rhi_vk_blend_factor(desc->blend_dst, true);
         blend_att.alphaBlendOp = VK_BLEND_OP_ADD;
     } else {
         blend_att.blendEnable = VK_FALSE;
@@ -5041,8 +5043,25 @@ static void vk_pipeline_merge_push(VKPipelineData *pd, const VKShaderData *sd) {
     }
 }
 
+static VkBlendFactor rhi_vk_blend_factor(u32 factor, bool destination) {
+    switch (factor) {
+    case RHI_BLEND_ZERO: return VK_BLEND_FACTOR_ZERO;
+    case RHI_BLEND_ONE: return VK_BLEND_FACTOR_ONE;
+    case RHI_BLEND_SRC_ALPHA: return VK_BLEND_FACTOR_SRC_ALPHA;
+    case RHI_BLEND_ONE_MINUS_SRC_ALPHA: return VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    case RHI_BLEND_DST_ALPHA: return VK_BLEND_FACTOR_DST_ALPHA;
+    case RHI_BLEND_ONE_MINUS_DST_ALPHA: return VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA;
+    case RHI_BLEND_SRC_COLOR: return VK_BLEND_FACTOR_SRC_COLOR;
+    case RHI_BLEND_ONE_MINUS_SRC_COLOR: return VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR;
+    case RHI_BLEND_DST_COLOR: return VK_BLEND_FACTOR_DST_COLOR;
+    case RHI_BLEND_ONE_MINUS_DST_COLOR: return VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR;
+    default: return destination ? VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA : VK_BLEND_FACTOR_SRC_ALPHA;
+    }
+}
+
 RHIPipeline rhi_pipeline_create(RHIDevice *dev, const RHIPipelineDesc *desc) {
-    if (!dev || !desc) return RHI_HANDLE_NULL;
+    if (!dev || !desc || !rhi_blend_factor_valid(desc->blend_src) ||
+        !rhi_blend_factor_valid(desc->blend_dst)) return RHI_HANDLE_NULL;
     if (desc->mesh_stage_vertex && desc->vertex_stride != 0u &&
         desc->vertex_stride != 28u && desc->vertex_stride != 36u)
         return RHI_HANDLE_NULL;

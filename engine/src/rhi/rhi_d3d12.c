@@ -3551,11 +3551,11 @@ static ID3D12PipelineState *rhi_d3d12_create_graphics_pso(
             (!desc->alpha_blend_color_only || i == 0u) && i < rt_count) {
             /* color_only keeps motion-vector MRT writes (RT1+) unblended. */
             pso.BlendState.RenderTarget[i].BlendEnable = TRUE;
-            pso.BlendState.RenderTarget[i].SrcBlend = D3D12_BLEND_SRC_ALPHA;
-            pso.BlendState.RenderTarget[i].DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+            pso.BlendState.RenderTarget[i].SrcBlend = rhi_d3d12_blend_factor(desc->blend_src, false);
+            pso.BlendState.RenderTarget[i].DestBlend = rhi_d3d12_blend_factor(desc->blend_dst, true);
             pso.BlendState.RenderTarget[i].BlendOp = D3D12_BLEND_OP_ADD;
-            pso.BlendState.RenderTarget[i].SrcBlendAlpha = D3D12_BLEND_SRC_ALPHA;
-            pso.BlendState.RenderTarget[i].DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
+            pso.BlendState.RenderTarget[i].SrcBlendAlpha = rhi_d3d12_blend_factor(desc->blend_src, false);
+            pso.BlendState.RenderTarget[i].DestBlendAlpha = rhi_d3d12_blend_factor(desc->blend_dst, true);
             pso.BlendState.RenderTarget[i].BlendOpAlpha = D3D12_BLEND_OP_ADD;
         }
     }
@@ -3603,6 +3603,22 @@ static ID3D12PipelineState *rhi_d3d12_create_compute_pso(
     return SUCCEEDED(hr) ? result : NULL;
 }
 
+static D3D12_BLEND rhi_d3d12_blend_factor(u32 factor, bool destination) {
+    switch (factor) {
+    case RHI_BLEND_ZERO: return D3D12_BLEND_ZERO;
+    case RHI_BLEND_ONE: return D3D12_BLEND_ONE;
+    case RHI_BLEND_SRC_ALPHA: return D3D12_BLEND_SRC_ALPHA;
+    case RHI_BLEND_ONE_MINUS_SRC_ALPHA: return D3D12_BLEND_INV_SRC_ALPHA;
+    case RHI_BLEND_DST_ALPHA: return D3D12_BLEND_DEST_ALPHA;
+    case RHI_BLEND_ONE_MINUS_DST_ALPHA: return D3D12_BLEND_INV_DEST_ALPHA;
+    case RHI_BLEND_SRC_COLOR: return D3D12_BLEND_SRC_COLOR;
+    case RHI_BLEND_ONE_MINUS_SRC_COLOR: return D3D12_BLEND_INV_SRC_COLOR;
+    case RHI_BLEND_DST_COLOR: return D3D12_BLEND_DEST_COLOR;
+    case RHI_BLEND_ONE_MINUS_DST_COLOR: return D3D12_BLEND_INV_DEST_COLOR;
+    default: return destination ? D3D12_BLEND_INV_SRC_ALPHA : D3D12_BLEND_SRC_ALPHA;
+    }
+}
+
 RHIPipeline rhi_pipeline_create(RHIDevice *dev, const RHIPipelineDesc *desc) {
     RHI_D3D12Context *ctx;
     RHI_D3D12Pipeline *pd;
@@ -3612,7 +3628,8 @@ RHIPipeline rhi_pipeline_create(RHIDevice *dev, const RHIPipelineDesc *desc) {
     D3D12_SHADER_BYTECODE vs_code;
     D3D12_SHADER_BYTECODE ps_code;
     u32 idx;
-    if (dev == NULL || desc == NULL) return RHI_HANDLE_NULL;
+    if (dev == NULL || desc == NULL || !rhi_blend_factor_valid(desc->blend_src) ||
+        !rhi_blend_factor_valid(desc->blend_dst)) return RHI_HANDLE_NULL;
     ctx = (RHI_D3D12Context *)dev->backend_data;
     if (ctx == NULL || ctx->device_lost) return RHI_HANDLE_NULL;
     if (desc->mrt_attachment_count > 1u &&

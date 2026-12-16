@@ -2,21 +2,30 @@
 
 #include <math.h>
 
-static f32 factor(i32 mode, f32 src_alpha, bool dst) {
+static f32 factor(i32 mode, f32 source_color, f32 destination_color,
+                  f32 src_alpha, f32 dst_alpha, bool dst) {
     if (!dst) {
         switch (mode) {
         case FONT_BLSRC_ZERO: return 0.0f;
         case FONT_BLSRC_ONE: return 1.0f;
+        case FONT_BLSRC_DSTCOL: return destination_color;
+        case FONT_BLSRC_ONEMINUSDSTCOL: return 1.0f - destination_color;
         case FONT_BLSRC_SRCALPHA: return src_alpha;
         case FONT_BLSRC_ONEMINUSSRCALPHA: return 1.0f - src_alpha;
+        case FONT_BLSRC_DSTALPHA: return dst_alpha;
+        case FONT_BLSRC_ONEMINUSDSTALPHA: return 1.0f - dst_alpha;
         default: return -1.0f;
         }
     }
     switch (mode) {
     case FONT_BLDST_ZERO: return 0.0f;
     case FONT_BLDST_ONE: return 1.0f;
+    case FONT_BLDST_SRCCOL: return source_color;
+    case FONT_BLDST_ONEMINUSSRCCOL: return 1.0f - source_color;
     case FONT_BLDST_SRCALPHA: return src_alpha;
     case FONT_BLDST_ONEMINUSSRCALPHA: return 1.0f - src_alpha;
+    case FONT_BLDST_DSTALPHA: return dst_alpha;
+    case FONT_BLDST_ONEMINUSDSTALPHA: return 1.0f - dst_alpha;
     default: return -1.0f;
     }
 }
@@ -63,12 +72,29 @@ void font_raster_quads(FontImage *image, const u8 *texture, u32 texture_width,
                 if (ty >= (i32)texture_height) ty = (i32)texture_height - 1;
                 coverage = (f32)texture[(usize)ty * texture_width + (usize)tx] / 255.0f;
                 src_a = coverage * (f32)q->a / 255.0f;
-                fs = factor(q->blend_src, src_a, false);
-                fd = factor(q->blend_dst, src_a, true);
+                fs = factor(q->blend_src, (f32)q->r / 255.0f, (f32)d[0] / 255.0f,
+                            src_a, (f32)d[3] / 255.0f, false);
+                fd = factor(q->blend_dst, (f32)q->r / 255.0f, (f32)d[0] / 255.0f,
+                            src_a, (f32)d[3] / 255.0f, true);
                 if (fs < 0.0f || fd < 0.0f) continue;
                 d[0] = to_u8((f32)q->r * fs + (f32)d[0] * fd);
+                fs = factor(q->blend_src, (f32)q->g / 255.0f, (f32)d[1] / 255.0f,
+                            src_a, (f32)d[3] / 255.0f, false);
+                fd = factor(q->blend_dst, (f32)q->g / 255.0f, (f32)d[1] / 255.0f,
+                            src_a, (f32)d[3] / 255.0f, true);
+                if (fs < 0.0f || fd < 0.0f) continue;
                 d[1] = to_u8((f32)q->g * fs + (f32)d[1] * fd);
+                fs = factor(q->blend_src, (f32)q->b / 255.0f, (f32)d[2] / 255.0f,
+                            src_a, (f32)d[3] / 255.0f, false);
+                fd = factor(q->blend_dst, (f32)q->b / 255.0f, (f32)d[2] / 255.0f,
+                            src_a, (f32)d[3] / 255.0f, true);
+                if (fs < 0.0f || fd < 0.0f) continue;
                 d[2] = to_u8((f32)q->b * fs + (f32)d[2] * fd);
+                fs = factor(q->blend_src, src_a, (f32)d[3] / 255.0f,
+                            src_a, (f32)d[3] / 255.0f, false);
+                fd = factor(q->blend_dst, src_a, (f32)d[3] / 255.0f,
+                            src_a, (f32)d[3] / 255.0f, true);
+                if (fs < 0.0f || fd < 0.0f) continue;
                 d[3] = to_u8(src_a * 255.0f * fs + (f32)d[3] * fd);
             }
         }
