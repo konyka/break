@@ -844,8 +844,15 @@ BreakRuntimeError core_app_movie_camera(CoreAppMovie *movie, f32 dt, Vec3 follow
         MovieView *active = movie_view_system_view(&movie->views, movie->views.active_view_id);
         if (active) {
             const MovieCameraMat3 matrix = movie_camera_orientation_ypr(movie->system_camera.ypr);
-            active->params.position = movie->system_camera.position;
-            active->params.rotation = movie_camera_quat_from_matrix(&matrix);
+            active->params.position.x = movie->system_camera.position.x +
+                                        active->params.current_shake_shift.x;
+            active->params.position.y = movie->system_camera.position.y +
+                                        active->params.current_shake_shift.y;
+            active->params.position.z = movie->system_camera.position.z +
+                                        active->params.current_shake_shift.z;
+            active->params.rotation = movie_camera_quat_normalize_safe(
+                movie_camera_quat_mul(movie_camera_quat_from_matrix(&matrix),
+                                      active->params.current_shake_quat));
         }
     }
     view = movie_view_system_view(&movie->views, movie->views.active_view_id);

@@ -20,3 +20,6 @@ MovieVec3 movie_camera_viewdir(MovieVec3 ypr);
 /* Cry GetQuatFromMat33 and Quat GetColumn0/1/2. */
 MovieQuat movie_camera_quat_from_matrix(const MovieCameraMat3 *matrix);
 MovieCameraMat3 movie_camera_matrix_from_quat(MovieQuat rotation);
+
+MovieQuat movie_camera_quat_mul(MovieQuat q, MovieQuat p);
+MovieQuat movie_camera_quat_normalize_safe(MovieQuat q);

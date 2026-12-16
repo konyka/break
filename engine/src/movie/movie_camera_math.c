@@ -84,3 +84,25 @@ MovieCameraMat3 movie_camera_matrix_from_quat(MovieQuat q) {
     m.m[2][2] = 2.0f * (q.z * q.z + q.w * q.w) - 1.0f;
     return m;
 }
+
+MovieQuat movie_camera_quat_mul(MovieQuat q, MovieQuat p) {
+    MovieQuat out = {q.w * p.w - (q.x * p.x + q.y * p.y + q.z * p.z),
+                     q.y * p.z - q.z * p.y + q.w * p.x + q.x * p.w,
+                     q.z * p.x - q.x * p.z + q.w * p.y + q.y * p.w,
+                     q.x * p.y - q.y * p.x + q.w * p.z + q.z * p.w};
+    return out;
+}
+
+MovieQuat movie_camera_quat_normalize_safe(MovieQuat q) {
+    const f32 d = q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z;
+    if (d > 1e-8f) {
+        const f32 k = 1.0f / sqrtf(d);
+        q.w *= k;
+        q.x *= k;
+        q.y *= k;
+        q.z *= k;
+        return q;
+    }
+    MovieQuat identity = {1.0f, 0.0f, 0.0f, 0.0f};
+    return identity;
+}

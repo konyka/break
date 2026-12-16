@@ -1260,6 +1260,41 @@ TEST(the_system_camera_adapter_uses_the_sequence_view_not_the_follow_view) {
     core_app_movie_destroy(movie);
 }
 
+TEST(the_system_camera_override_preserves_view_shake) {
+    CoreAppMovie *movie = load("<Sequence EndTime=\"1\"><Nodes/></Sequence>");
+    ASSERT_NOT_NULL(movie);
+    MovieCameraFlowCamera camera;
+    ASSERT_EQ(core_app_movie_get_system_camera(movie, &camera), BREAK_RUNTIME_OK);
+    camera.position = (MovieVec3){1.0f, 2.0f, 3.0f};
+    camera.ypr = (MovieVec3){0.4f, -0.3f, 0.7f};
+    ASSERT_EQ(core_app_movie_set_system_camera(movie, &camera), BREAK_RUNTIME_OK);
+    MovieViewSystem *views = core_app_movie_view_system(movie);
+    const u32 follow = core_app_movie_user_view_id(movie);
+    movie_view_set_view_shake(views, follow, (MovieVec3){0.01f, 0.0f, 0.0f},
+        (MovieVec3){0.1f, 0.2f, 0.3f}, 1.0f, 0.1f, 0.0f, 7, false, false, false);
+    CoreAppMovieCamera output;
+    ASSERT_EQ(core_app_movie_camera(movie, 1.0f / 60.0f, vec3(0, 0, 0), vec3(0, 0, 1), &output),
+              BREAK_RUNTIME_OK);
+    MovieView *view = movie_view_system_view(views, follow);
+    ASSERT_FLOAT_EQ(output.eye.e[0], 1.0f + view->params.current_shake_shift.x, 2e-5f);
+    ASSERT_FLOAT_EQ(output.eye.e[1], 2.0f + view->params.current_shake_shift.y, 2e-5f);
+    ASSERT_FLOAT_EQ(output.eye.e[2], 3.0f + view->params.current_shake_shift.z, 2e-5f);
+    const MovieCameraMat3 matrix = movie_camera_orientation_ypr(camera.ypr);
+    const MovieQuat expected_q = movie_camera_quat_normalize_safe(
+        movie_camera_quat_mul(movie_camera_quat_from_matrix(&matrix),
+                              view->params.current_shake_quat));
+    const Quat engine_q = BREAK_AGG(Quat){{expected_q.x, expected_q.y, expected_q.z, expected_q.w}};
+    const Vec3 expected_forward = vec3_normalize(quat_rotate_vec3(engine_q, vec3(0.0f, 1.0f, 0.0f)));
+    ASSERT_FLOAT_EQ(output.forward.e[0], expected_forward.e[0], 2e-5f);
+    ASSERT_FLOAT_EQ(output.forward.e[1], expected_forward.e[1], 2e-5f);
+    ASSERT_FLOAT_EQ(output.forward.e[2], expected_forward.e[2], 2e-5f);
+    const f32 dx = output.forward.e[0] - matrix.m[0][1];
+    const f32 dy = output.forward.e[1] - matrix.m[1][1];
+    const f32 dz = output.forward.e[2] - matrix.m[2][1];
+    ASSERT_TRUE(dx * dx + dy * dy + dz * dz > 1e-8);
+    core_app_movie_destroy(movie);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(an_empty_sequence_library_is_refused);
     RUN_TEST(a_parent_cycle_keeps_the_cut_scene_flags_finite);
@@ -1300,4 +1335,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(zero_dt_at_the_same_frame_start_does_not_animate_twice);
     RUN_TEST(the_system_camera_adapter_roundtrips_the_active_view);
     RUN_TEST(the_system_camera_adapter_uses_the_sequence_view_not_the_follow_view);
+    RUN_TEST(the_system_camera_override_preserves_view_shake);
 TEST_MAIN_END()
