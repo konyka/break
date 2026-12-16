@@ -3181,3 +3181,10 @@ Chaser 位置同时是 object 1 皮肤资源的内容，冻结后不再触发 re
 直接 `test_core_app_remote_input` 为 **26/26**：基线后输入 `(1,1)` 产生 yaw/pitch=-0.14985，验证公式及 2000 范围。生产客户端 tick 55 输入 72°，tick 60 开火；jump 与 vehicle 分别使用 -19°/-7° pitch。view server 前 30 tick 前进，之后显式释放旧方向再交替移动，保持速度和墙后视线。crouch 从 tick 1，jump 从 tick 60，载具 tick 40 上车不变。
 
 普通和 Snowflake+ASan+UBSan 的全部 remote-input/peer 测试均 **13/13**。服务端 launch count 变化时追加 `network_projectile_launch tick/count` 诊断，spread 校验据其计算速度并核对眼位，不猜测重复位置的 tick。恢复自动目标方向的变异使直接测试和真实 spread 都 RED，恢复后 GREEN。canonical peer 同步接受参考 2000 距离。无客户端伤害授权、自动瞄准回退、动态 Cry 或跨机/原生 Windows/macOS 验收。
+
+
+### 复审修正：换代诊断与生产场景时序（2026-12-17）
+
+`core_app_net_transport` 在战斗 bind/unbind 时保存当前代际和累计弹丸发射数；`net_tick` 仅在同代际计数增加时追加诊断。回归按生产换级销毁并重建 World/Kernel，验证解绑、第二代空帧不重放第一代发射，第二代真实首发恰好新增一次。第二条 BRCF 的测试网络序号按 session 合同递增，新增的序号注入函数仅供 `BREAK_NET_TESTING` 使用，不改生产协议或 Snowflake。普通与 ASan+UBSan 的 `test_core_app_net_transport` 均 **175/175**。
+
+生产载具回路现从服务端 `network_projectile_launch` 读取实际发射 tick，再核对同 tick 的 `event=vehicle ... occupied=1`；客户端 tick-60 输入与服务端发射不再混为同一时点。一次实测发射 tick 为 88。2 ms 轮询使认证和首快照先于 tick-55 输入；首快照前跳过输入、72° yaw、-7° pitch、health 93 与 impact 1 等断言均保留。普通与 Snowflake+ASan+UBSan 的 remote-input/peer 各 **13/13**。

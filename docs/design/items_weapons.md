@@ -475,3 +475,10 @@ TDD：缺少三个字段时先编译 RED；仅声明字段并补齐旧初始化�
 `test_core_app_remote_input` 新增视角用例，合计 **26/26**：初始空 snapshot 后输入 `(1,1)`，得到 yaw/pitch 均为 `-0.14985`，方向逐分量匹配公式，范围 2000。默认范围旧断言也由 5 改为 2000。真实生产共享场景在 tick 55 输入 72°、tick 60 开火；jump 加 -19°，载具加 -7°。服务端前 30 tick 前进，之后释放旧方向再交替移动，保持速度和墙后瞄准线；crouch 从 tick 1、jump 从 tick 60。
 
 普通和 Snowflake+ASan+UBSan 的全部 remote-input/peer CTest 均 **13/13**。真实 spread 检查读取 `network_projectile_launch tick` 计算速度和空中状态，同时检查眼位，避免往返位置重复。临时恢复 `normalize(chaser-user_eye)` 时组件和真实方向校验均 RED，恢复后 GREEN。`test_core_app_remote_peer` 的旧 5 m 夹具断言同步为 2000。没有自动瞄准回退、通用目标系统、动态 Cry 或跨机/原生 Windows/macOS 验收。
+
+
+### 独立复审修正（2026-12-17）
+
+换代诊断在 bind/unbind 时静默记录当前代际与累计 launch count，只有同代际内计数实际增加才追加 `network_projectile_launch`；不再把换代本身误报成新发射。`combat_projectile_launch_trace_is_incremental_across_levels` 使用与生产一致的新 World/Kernel 和真实网络消息序号，验证旧发射不在解绑或第二代重放，第二代首发恰好新增一次；普通与 ASan+UBSan 的 `test_core_app_net_transport` 均为 **175/175**。测试专用序号注入位于 `BREAK_NET_TESTING`，不改变 Snowflake 或生产协议。
+
+载具的 `occupied=1` 断言改为读取服务端实际 launch tick，而非把客户端 tick-60 输入误当服务端发射 tick；本轮一次实测为 tick 88。生产服务端轮询调整为 2 ms，使认证与首个可应用快照先于 tick-55 视角输入，首个快照前跳过输入的规则及全部命中、姿态断言保持不变。普通与 Snowflake+ASan+UBSan 的 remote-input/peer 仍各为 **13/13**。设计/计划中 `(1,1)` 的 pitch 符号同步更正为 `-0.14985`。

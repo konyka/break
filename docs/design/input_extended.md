@@ -170,3 +170,10 @@ Completion evidence distinguishes real implementation and fake/device tests from
 新增 `view_rotation_drives_fire_direction`：初始空 snapshot 后，`mouse-move 1 1` 产生 yaw/pitch=-0.14985，BRCF 方向逐分量符合公式，范围 2000；直接测试总数为 **26/26**。身份/呈现门控不变，位置重合不再因目标差为零而拒绝独立视角，相关等待计数由 10 降为 9。真实生产场景用 72° yaw，jump 为 -19° pitch，载具为 -7° pitch。普通与 Snowflake+ASan+UBSan 的 remote-input/peer 均为 **13/13**，恢复自动瞄准的变异在组件和真实回路中均 RED。
 
 这改变了客户端声称的命中点，不是客户端伤害授权；服务端仍以自己的眼位、BRCF 声称方向和真实几何结算。无通用 aim assist、角色物理角速度、动态 Cry 或原生 Windows/macOS 验证。
+
+
+### 时序复审补充（2026-12-17）
+
+首快照前跳过输入的规则没有改变。测试服务端采用 2 ms 网络轮询，避免高负载下认证晚于 tick 55 而丢失视角输入；曾实测认证在 tick 56、随后以默认方向开火且未命中，因此该场景时序问题不能通过自动瞄准掩盖。修正后普通和 Snowflake+ASan+UBSan 的 remote-input/peer 各 **13/13**，方向仍来自实际 yaw/pitch。
+
+`(1,1)` 经默认绑定产生 yaw=`-0.14985`、pitch=`-0.14985`；设计和计划中一处 pitch 正号示例已更正。载具座位检查跟随服务端权威发射 tick，而不是客户端输入 tick。

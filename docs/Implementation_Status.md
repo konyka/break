@@ -17345,3 +17345,12 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **真实回路**：共享客户端 tick 55 输入 72°、tick 60 开火；jump 为 -19° pitch，载具为 -7° pitch。服务端前 30 tick 前进，再显式释放旧方向交替移动，保持速度与墙后视线，crouch 从 tick 1、jump 从 tick 60。校准了首 snapshot 跳过输入、事件 tick 排序、鼠标符号、墙遮挡和座位/跳跃眼高，没有移除场景遮挡或放宽命中断言。
 - **验证**：普通与 Snowflake+ASan+UBSan 的全部 remote-input/peer CTest 均 **13/13**，直接测试 **26/26**。`network_projectile_launch tick/count` 在 launch count 变化时记录真实 combat tick，spread 据此计算速度并核对眼位，避免往返位置重复。普通 spread、jump、crouch、vehicle、canonical peer 全部通过，无 sanitizer/leak 报告。
 - **范围**：固定两 Actor Linux loopback，不是通用目标系统、角色物理角速度、动态 Cry、跨机或原生 Windows/macOS 验收。全量、最终合同和独立复审按实际结果追加。
+
+
+## 远端视角开火的复审修正（2026-12-17）
+
+- **换代诊断**：发射 trace 在 bind/unbind 时记录代际与累计 launch count 基线，只在同代际计数实际增加时输出，消除换代误报。新增真实换代用例重建 World/Kernel，覆盖旧发射不得在解绑或第二代重放、第二代首发恰好新增一次。第二条测试消息通过 `BREAK_NET_TESTING` 专用递增序号注入穿过 session 幂等去重，不修改生产协议或 Snowflake。
+- **真实回路**：载具测试从权威 `network_projectile_launch` 取得实际发射 tick，再验证同 tick 的 `occupied=1`，不再固定检查客户端输入 tick 60；一次实测为 tick 88。服务端轮询改为 2 ms，避免认证晚于 tick 55 导致视角输入按既有规则被丢弃。曾复现 tick 56 才认证、默认方向开火未命中的问题；未恢复自动瞄准或降低命中断言。
+- **focused 验证**：普通与 Snowflake+ASan+UBSan 的 `test_core_app_net_transport` 均 **175/175**，`test_core_app_remote_input` 均 **26/26**，remote-input/peer CTest 均 **13/13**，无 sanitizer/leak 报告。
+- **文档与边界**：修正设计/计划中 `(1,1)` 的 pitch 符号为负。此切片仍是固定两 Actor Linux loopback，长期 CryENGINE 一致性目标继续 active。
+- **全量与复审**：完整构建成功，CTest **682 项、0 失败、4 个配置跳过（203.50 秒）**，最终合同 **3/3**。agent-851 确认换代基线、真实载具发射 tick 和 pitch 文档三项均 ADDRESSED，未遗留 Critical/Important/Minor，Ready to merge: Yes。远程身份在提交后另行核验，不把本文预先写成已推送证据。

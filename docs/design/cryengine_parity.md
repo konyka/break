@@ -892,3 +892,10 @@ TDD 先缺字段编译 RED，再于仅声明字段时得到重置值 2.18（期�
 证据为 **source-derived + unit/component + real production-server/production-client Linux loopback**：`test_core_app_remote_input` **26/26**，基线后 `(1,1)` 产生 yaw/pitch=-0.14985，逐分量匹配公式和 2000 范围。生产场景 tick 55 输入 72° yaw、tick 60 开火，jump/vehicle 分别 -19°/-7° pitch。前 30 tick 前进后显式释放旧方向交替移动，保持速度与墙后视线；crouch 从 tick 1，jump 从 tick 60。普通与 Snowflake+ASan+UBSan 的全部 remote-input/peer CTest 均 **13/13**。`network_projectile_launch tick/count` 提供权威发射 tick，spread 校验据其计算速度并核对眼位，不被往返位置重复干扰。恢复自动目标方向的变异在直接测试和真实 spread 均 RED，恢复后 GREEN。
 
 这些仍是固定两 Actor 拓扑和本地回路证据，不是通用瞄准系统、角色物理角速度、动态 Cry、跨机或原生 Windows/macOS 验收。全量、最终合同和独立复审按实际结果记录。
+
+
+### 本切片的独立复审修正（2026-12-17）
+
+发射诊断现在在 bind/unbind 重置代际基线，只在同代际 launch count 增加时输出，换代本身不再制造发射事件。新增真实换代回归以新 World/Kernel 复现生产关卡重建；第二条测试网络消息使用递增序号穿过 session 幂等去重，第二代才实际发射。普通与 Snowflake+ASan+UBSan 的传输测试均 **175/175**，测试序号 helper 只在 `BREAK_NET_TESTING` 下编译。
+
+载具测试从权威 launch 记录取得实际发射 tick（本轮一次为 88）并验证该 tick 仍在座位内，不再假定客户端 tick-60 输入即服务端发射。服务端 2 ms 轮询保证固定视角输入发生在初始快照之后，未改变输入跳过规则、命中条件或俯仰角。普通和 sanitizer 的 remote-input/peer 均 **13/13**，remote input 均 **26/26**。这些修正没有扩展为通用目标选择、动态 Cry 或跨平台实机证据。

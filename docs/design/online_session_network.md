@@ -843,3 +843,10 @@ Cry 服务端 `SvRequestShoot`/`NetShoot` 不校验声称命中点距离，`WEAP
 直接测试 `view_rotation_drives_fire_direction` 验证 yaw/pitch=-0.14985 的逐分量方向和 2000 m 范围，remote input 总数 **26/26**。生产客户端在 tick 55 输入 72° yaw，tick 60 开火；jump 场景加 -19° pitch，载具加 -7° pitch，位置/眼高均来自真实 trace。服务端前 30 tick 前进，再显式释放旧方向交替移动，保持速度和墙后瞄准线，crouch 从 tick 1、jump 从 tick 60。
 
 `network_projectile_launch tick=N count=M` 在 launch count 变化时记录真实 combat tick，供 spread 校验选择服务端速度和空中状态；起点仍必须匹配该 tick 的眼位，解决往返位置重复问题。普通与 Snowflake+ASan+UBSan 的全部 remote-input/peer CTest 均 **13/13**，包括 fire/spread/jump/crouch/vehicle 与 canonical peer。恢复自动目标方向的变异在直接测试和真实 spread 回路均 RED，恢复后 GREEN。无自动瞄准兼容回退、通用目标选择、动态 Cry、跨机或原生 Windows/macOS 验收。
+
+
+### 复审：换代基线与载具发射时点（2026-12-17）
+
+`net_combat_trace_rebaseline` 在战斗绑定、解绑时同步当前代际和累计 launch count；`net_tick` 仅在相同代际且计数增加时记录发射，避免换代重放旧计数。新增换代用例按生产换级方式重建 World/Kernel，以真实 session 去重规则发送第二条 BRCF，验证解绑 tick、第二代空 tick 均无旧发射记录，第二代首发累计计数从 1 增至 2。两构建的 `test_core_app_net_transport` 均为 **175/175**；序号注入仅在 `BREAK_NET_TESTING` 编译，未改 Snowflake 源码或线上 wire。
+
+载具测试从 `network_projectile_launch tick=N count=1` 取 N 后检查同 tick `occupied=1`，不再固定检查 tick 60。一次普通回路实际 N=88；该值不是固定测试常量。服务端 `--net-poll-ms 2` 用于让认证先于 tick-55 鼠标输入，避免场景负载差异使输入在首快照前被既有游标规则跳过。普通和 Snowflake+ASan+UBSan 的 remote-input/peer 均再次为 **13/13**，原方向、命中和座位要求未降低。

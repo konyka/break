@@ -62,7 +62,7 @@ TEST(view_rotation_drives_fire_direction) {
               BREAK_RUNTIME_OK);
     ASSERT_TRUE(ready);
     const double yaw = -0.00333 * 45.0;
-    const double pitch = 0.00333 * 45.0;
+    const double pitch = -0.00333 * 45.0;
     ASSERT_FLOAT_EQ(request.direction.e[0], sin(yaw) * cos(pitch), 1e-6);
     ASSERT_FLOAT_EQ(request.direction.e[1], sin(pitch), 1e-6);
     ASSERT_FLOAT_EQ(request.direction.e[2], cos(yaw) * cos(pitch), 1e-6);
@@ -100,7 +100,7 @@ In `build_request`, retain the unique snapshot identity/position checks and orig
 
 Keep encoding validation and all other request fields. Do not use the target to compute direction. `target` remains solely as finite snapshot validation; coincident actors do not invalidate a nonzero view.
 
-Move jump space to tick 60 and crouch to tick 1. Keep the vehicle seat-at-fire assertion at tick 60 after the tick-40 entry. Separate jump and vehicle client files prevent their downward pitch from affecting ground scenarios.
+Move jump space to tick 60 and crouch to tick 1. After the tick-40 entry, read the server `network_projectile_launch tick=N count=1` record and require the vehicle to remain occupied at that authoritative launch tick, not at the client's tick-60 fire input. Separate jump and vehicle client files prevent their downward pitch from affecting ground scenarios.
 
 - [ ] **Step 4: Run GREEN and mutation checks**
 
@@ -151,3 +151,12 @@ Run a complete build and unfiltered CTest, expecting **682 tests, 0 failures, 4 
 - [ ] **Step 4: Push and verify remote identity**
 
 Fetch `origin`, rebase only if necessary and rerun affected checks. Push `master`; require clean status, `0 0` left/right count and identical local/remote SHA. Do not mark the overall CryENGINE parity goal complete.
+
+
+## Review fixes and verification (2026-12-17)
+
+- Rebaseline launch diagnostics on combat bind/unbind and emit only for an actual launch-count increase within one generation. The regression recreates the World/Kernel as production does, preserves gen2, and injects the second network message with a distinct sequence under `BREAK_NET_TESTING`; ordinary and Snowflake+ASan+UBSan transport suites both pass 175/175.
+- Read the vehicle seat-check tick from the authoritative launch record, not the tick-60 client input. One observed launch tick was 88. A 2 ms server poll keeps authentication before the tick-55 view input; the initial-snapshot input rule and all combat assertions remain unchanged.
+- Correct the `(1,1)` pitch sign in the design and in the direct-test example above.
+- Ordinary and Snowflake+ASan+UBSan remote-input/peer tests both pass 13/13; direct remote-input suites both pass 26/26. Full ordinary CTest passed 682 entries with four configuration skips (203.50 s), and the final three contracts passed.
+- agent-851's scoped re-review marked all three findings ADDRESSED, with no remaining Critical, Important or Minor findings and Ready to merge: Yes. Push and remote-identity checks are recorded separately after they execute.
