@@ -35,7 +35,7 @@
 - Consumes: existing `scene_save_binary`, `break_kernel_register_class`, `break_kernel_level_open`, and the seven-material scene manifest.
 - Produces: entity id 8 mapped to class `Shake`, an invisible node at `(0,1,-32)`, and a bundled script exposing `Shake.Properties` plus legacy `get_radius`/`get_shake` wrappers.
 
-- [ ] **Step 1: Strengthen the real asset/class test and observe RED**
+- [x] **Step 1: Strengthen the real asset/class test and observe RED**
 
 Update the existing asset test to register all eight class names and require eight native class ticks, nine world entity slots, eight scene nodes, seven materials, and eight manifest resources. Assert that node 7 has no mesh, reuses mesh 0/material 6, and has translation `(0,1,-32)`. Use independent literals, not the baker's arrays:
 
@@ -70,7 +70,7 @@ make -C build-predict -j16 core_app_asset_bake test_core_app_assets
 
 Expected: the current seven-node/eight-class fixture fails these assertions. Keep all 24 tests; this is an updated real-asset contract, not a new binary target.
 
-- [ ] **Step 2: Implement the eighth entity and reference script**
+- [x] **Step 2: Implement the eighth entity and reference script**
 
 Set `CORE_APP_LEVEL_ENTITIES` to 8, retain `CORE_APP_LEVEL_MATERIALS=7`, add `Shake` to both class-name arrays, and change `CORE_APP_WORLD_OBJECTS` to 9. Append `{0,1,-32}` and a zero-scale-irrelevant invisible node scale such as `{0.5f,0.5f,0.5f}`. During node generation, initialize materials only for `i < CORE_APP_LEVEL_MATERIALS`; use `material_idx = i < 7 ? i : 6`, `mesh_index=0`, and `has_mesh = i < 6`. Do not read `colors[7]` or add a `Shake` material target.
 
@@ -110,7 +110,7 @@ make -C build-predict -j16 core_app_asset_bake
 
 The 14-file formal asset list stays unchanged; only `level.bscn`, `actors.sidecar`, and `shake.lua` change among those files.
 
-- [ ] **Step 3: Verify assets and commit**
+- [x] **Step 3: Verify assets and commit**
 
 Run `test_core_app_assets`, `test_core_app_formal_assets`, `test_core_app_checkout_attributes`, `test_core_app_baker_diagnostics`, `test_core_app_naming_contract`, and `test_repo_naming_contract` through CTest. All must pass. Confirm `git diff --check` and inspect the generated sidecar (eight rows) and script. Commit with `core_app: register shake scene entity`.
 
@@ -131,7 +131,7 @@ Run `test_core_app_assets`, `test_core_app_formal_assets`, `test_core_app_checko
   ```
   The existing update keeps its signature and uses the same strict `dist2 < radius * radius` predicate. `CoreLevel` also tracks `environment_shake_from_level` locally (not in checkpoint).
 
-- [ ] **Step 1: Add range and formal-runtime failing tests**
+- [x] **Step 1: Add range and formal-runtime failing tests**
 
 Add `environment_shake_range_query_matches_the_strict_update_boundary` to `test_movie_view`: zero distance is inside, exactly `radius` is outside, a larger distance is outside, and the existing update returns the same result. Expect 35/35 after implementation; the new declaration must initially cause a compile failure.
 
@@ -156,7 +156,7 @@ Add these six real core_app tests. The first is a characterization guard for exi
 5. `formal_shake_checkpoint_restores_entity_properties`: save a formal source with `Radius=35`, `Shake=0.2`, no `--movie`, and no explicit config at tick 45. Load the same checkpoint at tick 1 into an asset root whose script has the reference defaults 30/0.05, also without `--movie` or explicit config. Compare the uninterrupted saved run's 89 view frames to the restored run. Loading must restore Radius 35 and create the view on demand; loader defaults must not win.
 6. `formal_shake_rejects_a_misclassified_source_entity`: replace `8 Shake` in the sidecar with `8 Ground` and use `Radius=35`. Require a nonzero exit and `stage=simulation`, proving that a valid node index without the corresponding `Shake` actor class cannot activate the source.
 
-- [ ] **Step 2: Implement the shared range predicate and source selection**
+- [x] **Step 2: Implement the shared range predicate and source selection**
 
 Factor the range predicate from `movie_environment_shake_update` into the new function, retaining the strength formula and strict comparison in the update.
 
@@ -193,7 +193,7 @@ for (u32 i = 0u; i < 2u; ++i) {
 
 The `movie_environment_shake_init` defaults remain in effect for NIL/OTHER fields. Do not copy config Radius/Shake into the formal source.
 
-- [ ] **Step 3: Create a formal view only on entry and run focused tests**
+- [x] **Step 3: Create a formal view only on entry and run focused tests**
 
 At the start of `app_tick_level`, retain the old create-on-demand behavior only for enabled sources not marked `environment_shake_from_level`. After the final User position is known and before `movie_environment_shake_update`, add the formal branch:
 
@@ -221,7 +221,7 @@ Run `test_movie_view` and `test_core_app_runtime` normally and with ASan+UBSan. 
 - Consumes: Task 2's formal source and the existing v6 runtime state.
 - Produces: `checkpoint_rewrite_runtime` gains a final `u32 enabled_override` parameter, where `UINT32_MAX` means preserve the saved value and 0/1 explicitly replace it for a fixture.
 
-- [ ] **Step 1: Preserve disabled-source coverage with a real v6 fixture**
+- [x] **Step 1: Preserve disabled-source coverage with a real v6 fixture**
 
 The stock scene now always has an enabled formal source, so the old test that saved a disabled source by passing `environment_shake=false` no longer has that fixture. Keep the behavioral assertion by generating a valid v6 checkpoint whose enabled field is explicitly changed to 0 while Radius=30 and Shake=0.05 remain nonzero. Use the existing second-generation manifest writer rather than mutating bytes without updating hashes:
 
@@ -231,7 +231,7 @@ ASSERT_TRUE(checkpoint_rewrite_runtime(checkpoint, 6u, 528u, 544u, 0u));
 
 Update the v5 and truncated calls to pass `UINT32_MAX`. In the disabled test, inspect `runtime_2.bin` and require enabled=0 with the nonzero properties, then require the disabled checkpoint to match the no-shake control even when the loader enables an explicit source. This tests disabled restore behavior, not the obsolete assumption that `environment_shake=false` disables the formal entity.
 
-- [ ] **Step 2: Verify all runtime and compatibility cases**
+- [x] **Step 2: Verify all runtime and compatibility cases**
 
 Run normal and sanitizer runtime tests; expect 144/144. Run the existing explicit-source checkpoint tests unchanged to prove precedence and v5 behavior, then commit with `core_app: update shake disabled checkpoint fixture`. Do not change the runtime version or body layout.
 
@@ -241,11 +241,11 @@ Run normal and sanitizer runtime tests; expect 144/144. Run the existing explici
 - Modify: `docs/superpowers/specs/2026-12-16-core-app-shake-entity-design.md` (mark the formal phase delivered only after tests pass).
 - Modify: `docs/design/movie_sequence.md`, `docs/design/core_app_integration.md`, `docs/cross_engine/missing_capabilities.md`, and `docs/Implementation_Status.md`.
 
-- [ ] **Step 1: Record exact behavior and evidence**
+- [x] **Step 1: Record exact behavior and evidence**
 
 Document the single invisible id-8 source, seven unchanged materials/draws, nine object slots including the stream, `(0,1,-32)`, nested property reads and defaults, explicit-source precedence, lazy view creation, and unchanged runtime v6. Record the actual `test_core_app_assets`, `test_movie_view`, `test_core_app_runtime`, focused sanitizer, naming, and mutation results. Distinguish a real formal scene source from multi-source support and from a generic Cry extension hierarchy.
 
-- [ ] **Step 2: Run the full suite on the committed implementation**
+- [x] **Step 2: Run the full suite on the committed implementation**
 
 Commit all implementation changes before this step so archive-based contracts include them. Run:
 
@@ -256,10 +256,10 @@ ctest --test-dir build-predict --output-on-failure -j16
 
 Require all registered tests to pass except existing configuration-dependent skips. Investigate each failure by its actual output; do not relabel distinct failures as one known issue or modify unrelated network code.
 
-- [ ] **Step 3: Request independent read-only review and fix findings**
+- [x] **Step 3: Request independent read-only review and fix findings**
 
 Review the asset/class registration, material bounds, hidden object capacity, reference defaults, explicit precedence, source origin across checkpoint load, strict range/lazy view timing, and whether disabled/v5 fixtures still test their stated behavior. Require tests for each Critical or Important finding, followed by targeted and full re-verification as appropriate. Do not infer real GPU, Windows, macOS, multi-source, or full movie continuation acceptance.
 
-- [ ] **Step 4: Record final results and push**
+- [x] **Step 4: Record final results and push**
 
 Append actual full-suite and review results to the status documents. Run the archive/naming/source-encoding contracts on the final HEAD, fetch/rebase if needed, rerun any verification required by changed code, then push with `git push origin master`. Confirm a clean tree and equal local/remote SHAs. Do not mark the entire CryENGINE parity goal complete.

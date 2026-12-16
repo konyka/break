@@ -17281,4 +17281,5 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **运行行为**：显式配置源优先。正式源直接经 Lua 沙箱嵌套查询读取属性；缺失/非表 Properties 拒绝，字段缺失/非数值保留 30/0.05，非法浮点拒绝。正式源在客户端进入半径前不创建 MovieView，进入后同 tick 创建并更新，普通无 `--movie` 基线不额外产生 movie/view 记录。
 - **checkpoint**：继续使用 v6，保存选中的源位置、Radius、Shake 和 enabled，不新增来源字段。正式属性存档恢复覆盖加载脚本默认值。禁用源用例改为有效 v6 disabled payload，v5 脚本同时支持正式表与旧包装函数。
 - **验证**：资产 24/24、movie_view 35/35；runtime 普通及 ASan+UBSan 均 144/144；真实 CLI、lifecycle roundtrip、资产和命名合同通过。TDD 覆盖范围边界、无包装函数、首 tick 创建视图、默认值、缺表拒绝、错误类登记拒绝、checkpoint 与显式源优先级。id-8 通过 kernel actor slot 核对 `Shake` 类 id，拒绝错误 sidecar 类映射。
+- **全量与复审**：较早提交的一次全量中 `test_core_app_network_remote_projectile_production_reload` 出现 SIGPIPE，单独重跑通过，未修改网络模块。最终完整 CTest 为 679 项 0 失败、4 项按配置跳过。独立复审无遗留 Critical/Important 项；对默认值测试 movie/checkpoint 参数位置的初审误报已核对源码并撤回。
 - **边界**：只交付一个正式场景源，不包含多源、代理扩展体系或 MovieView 瞬态续播；未新增真实 GPU、Windows/macOS 实机验收，完整 CryENGINE 一致性目标仍未完成。

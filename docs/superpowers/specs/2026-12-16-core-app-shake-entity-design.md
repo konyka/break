@@ -1,7 +1,7 @@
 # Core App Formal Shake Entity Design
 
 **Date:** 2026-12-16
-**Status:** Phase 1 and formal scene wiring delivered (focused `test_break_lua_module` 28/28, `test_movie_view` 35/35, `test_core_app_runtime` 144/144, normal and ASan+UBSan); full-suite and independent review are pending
+**Status:** Phase 1 and formal scene wiring delivered. Focused `test_break_lua_module` 28/28, `test_movie_view` 35/35, and `test_core_app_runtime` 144/144 passed normally and with ASan+UBSan. Full CTest: 679 tests, 0 failures, 4 configuration-dependent skips. Independent review is ready to merge; the reviewer's parameter-position finding was checked against the source and withdrawn.
 
 ## References
 
