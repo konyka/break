@@ -139,4 +139,11 @@ GPU 蒙皮早已实现，此前文档的“未实现”说法有误：`shaders/s
 
 通用 Vulkan 蒙皮测试 `tv_test_gpu_skinning_matches_cpu` 通过：112 列与 CPU 参考一致，斜率 10 / -10。该结果只证明引擎的通用蒙皮函数和 GPU 路径，不证明 core_app 的 walk/run 已上屏。
 
-core_app 正式 BSCN 仍是普通 cube，没有 SkinnedMesh；WorldObject 使用静态几何，`app_skin_pose` 只是面部/位置资源，不提供 Character clip 的关节调色板。修改 run.banm 后 CPU loco 轨迹正确变化，但 WorldObject 截图不变化，因此分名动画的 core_app GPU 姿势验收仍未交付，不能用通用蒙皮通过代替。
+core_app 正式 BSCN 仍是普通 cube，没有 SkinnedMesh；WorldObject 使用静态几何，`app_skin_pose` 只是面部/位置资源，不提供 Character clip 的关节调色板。修改 run.banm 后 CPU loco 轨迹正确变化，但 WorldObject 截图不变化，分名动画的 core_app GPU 姿势现已由 `app_skin_vertices` 和 `CoreAppSkinUpload` 交付：BSCN 顶点经 32→36 字节转换后，以局部 TRS 生成 CPU 蒙皮顶点并用 `rhi_buffer_update_region` 更新实际顶点缓冲；不再只依赖 `app_skin_pose` 资源。该路径不需要新增 SkinnedMesh 资产，也不应被误称为通用 SkinnedMesh 资产管线。
+
+
+## 补充（2026-12-16）：CPU 蒙皮上传与 GPU 验收
+
+`app_skin_vertices` 将正式 BSCN 的 32 字节顶点经 `core_app_mesh_convert_vertices` 转为 36 字节 `MeshVertex`，以单关节绑定记录调用 `lod_skin_positions`。User（对象 2）和 Chaser（对象 3）分别使用 simulation 位置与 `chaser_position` 作为基座，movie 激活时叠加 clip TRS，停止时恢复绑定姿态。隐藏实体的 draw 不存在时跳过上传，隐藏过场不再失败。
+
+法线由 `core_app_mesh_transform_normal` 按旋转的逆转置及非均匀缩放计算，X/Y/Z 基向量和零缩放回退均有单测。Vulkan/OpenGL 的真实 walk/run 截图已产生差异，相机 hand-back 用例也保持通过。该实现是现有 cube 的 CPU 蒙皮上传路径，不是新增 SkinnedMesh 资产格式或多关节资产绑定。

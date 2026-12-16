@@ -17243,3 +17243,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - 已运行通用 Vulkan 蒙皮测试：112 列与 CPU 参考一致，斜率 10 / -10，证明引擎通用蒙皮路径。
 - 已确认 core_app 缺口：正式资产没有 SkinnedMesh，WorldObject 使用静态几何，`app_skin_pose` 不提供 Character clip 的关节调色板。run.banm 的 CPU 轨迹变化不会自动成为 GPU 姿势变化。
 - **未交付**：core_app 的分名动画 GPU 姿势和截图验收。此前的 CPU 分名 clip 结果不应被解读为该缺口已关闭。
+
+
+## core_app 分名动画 GPU 姿势交付（2026-12-16）
+
+- **功能**：新增 `app_skin_vertices` 与 `CoreAppSkinUpload`，把 CPU 蒙皮结果通过 `rhi_buffer_update_region` 写入真实顶点缓冲。User/Chaser 使用正确对象 id 和基座，隐藏 draw 跳过，movie 停止恢复绑定姿态。
+- **验证**：runtime 131/131、core_app mesh 4/4（X/Y/Z 法线及非均匀缩放）、movie GPU 两种后端 hand-back 通过、真实 Vulkan ASan 隐藏过场无溢出；完整 CTest 679 项 0 失败、4 项按配置跳过。独立复审最终 ready。
+- **GPU 对照**：identity-rotation 的 walk/run 对照差异明确；最新复核约 36930 个 Vulkan 通道字节。此前因 stride、cmd update、对象映射、法线和索引造成的失败均已修正，不以中间结果作为证据。
+- **范围**：现有 cube 的 CPU 蒙皮上传，不是新增 SkinnedMesh 资产格式或多关节资产绑定。
