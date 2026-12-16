@@ -3145,4 +3145,4 @@ Chaser 位置同时是 object 1 皮肤资源的内容，冻结后不再触发 re
 
 ## 补充（2026-12-16）：Track View 命名材质目标
 
-材质节点经 `core_app_movie_set_material_hooks` 写入七个 baker 命名材质；opacity、diffuse、specular、emission、shininess 和 9 个自定义参数均有明确运行时目标。diffuse 同步 WorldObject，其他字段不虚构 PBR 映射或 BSCN 格式变化，emissive/alpha 的独立 WorldObject 语义仍未交付。真实 Ground 红/蓝 GPU 对照见 `docs/design/movie_sequence.md` 第 61 节。
+材质节点经 `core_app_movie_set_material_hooks` 写入七个 baker 命名材质；opacity、diffuse、specular、emission、shininess 和 9 个自定义参数均有明确运行时目标。diffuse 同步 WorldObject，其他字段不虚构 PBR 映射或 BSCN 格式变化，emissive 已进入 WorldObject 着色器，alpha 的独立 WorldObject 语义仍未交付。真实 Ground 红/蓝 GPU 对照见 `docs/design/movie_sequence.md` 第 61 节。

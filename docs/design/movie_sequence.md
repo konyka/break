@@ -656,7 +656,13 @@ core_app 真实场景：AreaEnter→Trigger→delay 5→Frequency(18)→delay 5�
 `core_app_movie_set_material_hooks` 把已加载序列的材质节点接到 CoreApp：Ground、User、Chaser、DynamicWall、Vehicle、VisibleColor、HiddenColor 按 baker 顺序映射，子材质没有目标并拒绝。普通 `--movie` 和 Camera 惰性创建都注册。
 
 - 直接状态：opacity 写 `base_color[3]`，diffuse 写 base color RGB 并同步对应 `WorldObject`，specular 写运行时 `specular_factor`，emission 写 `emissive_factor`，shininess 与 9 个自定义参数写独立运行时字段。
-- 不虚构渲染语义：specular、shininess 和自定义参数只保留状态，不序列化进 BSCN，也不映射成不同的 PBR 模型。emissive/alpha 的独立 WorldObject 语义尚未添加。
+- 不虚构渲染语义：specular、shininess 和自定义参数只保留状态，不序列化进 BSCN，也不映射成不同的 PBR 模型。alpha 的独立 WorldObject 语义尚未添加；emissive 见第 62 节。
 - `event=movie_material` 记录名称、子索引、参数、自定义 index 和值。自定义参数按参考接口统一为 param=200，index 0–8。
 
 `test_core_app_runtime` 130/130，覆盖 101–106 和 200–208 的全部九槽；不注册 hook 的变异判红。真实 Ground 红/蓝序列在 Vulkan 与 OpenGL 下各有 12480 个通道字节不同。User 的蒙皮路径与不在视野的 VisibleColor 不作为 WorldObject 证据。测试初版 XML 漏闭合 Track 和对 float 文本形式的错误预期已修正。
+
+## 62. 材质 emissive 进入 WorldObject 渲染（2026-12-16）
+
+`MeshMaterial` 新增 emissive：WorldObject 初始化时读取 `emissive_factor`，材质节点的 Emission 同时更新场景材质和 WorldObject。GL/Vulkan 着色器在雾计算前加入 emissive，Vulkan push offset 208，GL uniform location 12；没有对应 specular/shininess 的推断映射。普通材质 emissive 为零，既有画面不变。
+
+`world_presentation_snapshot` 与 `world_presenter_submit` 都拒绝非有限 emissive，world fake 记录并核对实际上传的三个分量。测试：world presentation 5/5、presenter fake 5/5、mesh fake 4/4、core_app runtime 130/130。独立 emission-only Ground 红/蓝 XML 在 Vulkan 和 OpenGL 下各有 12480 个通道字节不同；删除着色器 emissive 项后同输入差异为 0。初版只加 resolve 而漏写着色器声明由 gpu_start 不可用定位并修正，临时生成的空材质 XML 不作为 RED 证据。

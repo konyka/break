@@ -17216,3 +17216,9 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **功能**：七种命名材质及子材质拒绝；opacity、diffuse、specular、emission、shininess 和 9 个自定义参数写入明确状态，diffuse 同步 WorldObject，普通与惰性 movie 创建均注册。
 - **验证**：core_app runtime 130/130（含 200–208 全槽）；取消 hook 注册变异判红；ASan+UBSan focused 3/3；真实 Ground 红/蓝在 Vulkan/OpenGL 各 12480 个通道字节不同；assets 24/24 保持正式资产一致。
 - **边界**：specular/shininess/自定义参数只保留运行时状态，未虚构 PBR 映射；emissive/alpha 的独立 WorldObject 语义未交付。完整 CTest 679 项 0 失败、4 项按配置跳过。
+
+
+## 材质 emissive 的 WorldObject 渲染（2026-12-16）
+
+- **功能**：Emission 从材质节点写入场景和 WorldObject，GL/Vulkan 着色器在雾前加入 emissive；默认零不改变原画面，alpha 独立语义仍未交付。
+- **验证**：world presentation 5/5、presenter fake 5/5、mesh fake 4/4、core_app runtime 130/130。真实 emission-only 红/蓝在 Vulkan/OpenGL 各 12480 个通道字节不同，删除着色器项后差异为 0。独立复审无遗留问题，完整 CTest 679 项 0 失败、4 项按配置跳过。
