@@ -823,10 +823,13 @@ bool core_app_combat_tick(CoreAppCombatRuntime *runtime, u64 tick) {
     if (runtime->tick_ok) {
         (void)break_combat_session_pump_at(runtime->session, 8u, tick, frame_start_ns);
     }
-    if (runtime->tick_ok && runtime->transport.weapon_spread &&
-        break_kernel_weapon_spread_update(runtime->kernel, runtime->user, CORE_APP_FIXED_DT) !=
+    if (runtime->tick_ok && runtime->transport.weapon_spread) {
+        bool spread_updated = false;
+        if (break_kernel_weapon_spread_update_if_required(
+                runtime->kernel, runtime->user, CORE_APP_FIXED_DT, &spread_updated) !=
             BREAK_KERNEL_OK) {
-        runtime->tick_ok = false;
+            runtime->tick_ok = false;
+        }
     }
     if (runtime->tick_ok && runtime->transport.auto_revive && runtime->chaser_dead &&
         tick > runtime->chaser_death_tick &&

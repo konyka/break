@@ -1019,11 +1019,8 @@ TEST(runtime_projectile_inherits_authoritative_shooter_velocity) {
     runtime_fixture_destroy(&fixture);
 }
 
-/* With weapon spread enabled the User's rifle takes the reference SCAR
- * spread (min 1.5, max 3, attack 0.8, speed_m 1.5, recoil decay 1.25): the
- * first shot already uses min spread and the runtime advances the spread
- * every combat tick, so the shot after it carries the attack. */
-TEST(runtime_weapon_spread_uses_scar_parameters_and_advances_per_tick) {
+/* The zero-cooldown SCAR receives one post-shot update, then stops until another shot. */
+TEST(runtime_weapon_spread_updates_once_after_zero_cooldown_shot) {
     RuntimeFixture fixture;
     if (!runtime_fixture_init(&fixture)) {
         runtime_fixture_destroy(&fixture);
@@ -1053,7 +1050,11 @@ TEST(runtime_weapon_spread_uses_scar_parameters_and_advances_per_tick) {
     ASSERT_EQ(break_kernel_weapon_spread(fixture.kernel, fixture.user, vec3(0, 0, 0), &spread),
               BREAK_KERNEL_OK);
     f32 frame = 1.0f / 60.0f;
-    ASSERT_FLOAT_EQ(spread, 1.5f + 0.8f - 2.0f * frame * 1.5f / 1.25f, 1e-5f);
+    ASSERT_FLOAT_EQ(spread, 1.5f + 0.8f - frame * 1.5f / 1.25f, 1e-5f);
+    ASSERT_TRUE(core_app_combat_tick(fixture.runtime, 3u));
+    ASSERT_EQ(break_kernel_weapon_spread(fixture.kernel, fixture.user, vec3(0, 0, 0), &spread),
+              BREAK_KERNEL_OK);
+    ASSERT_FLOAT_EQ(spread, 1.5f + 0.8f - frame * 1.5f / 1.25f, 1e-5f);
     CoreAppCombatStats stats;
     ASSERT_TRUE(core_app_combat_stats(fixture.runtime, &stats));
     ASSERT_EQ(stats.session.accepted, 1u);
@@ -1377,7 +1378,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(runtime_weapon_failure_restores_actor_state_and_allows_retry);
     RUN_TEST(runtime_reports_aspect_failure_without_rolling_back_damage);
     RUN_TEST(runtime_projectile_damage_drop_configuration);
-    RUN_TEST(runtime_weapon_spread_uses_scar_parameters_and_advances_per_tick);
+    RUN_TEST(runtime_weapon_spread_updates_once_after_zero_cooldown_shot);
     RUN_TEST(runtime_weapon_spread_is_off_by_default);
     RUN_TEST(runtime_hitscan_spread_uses_measured_user_velocity);
     RUN_TEST(runtime_spread_uses_bound_user_in_air_time);

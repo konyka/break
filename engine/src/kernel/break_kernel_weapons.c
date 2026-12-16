@@ -38,6 +38,8 @@ static void clear_weapon(BreakKernelActor *actor) {
     actor->reloading = false;
     actor->spread = 0.0f;
     actor->fired = false;
+    actor->spread_update_required = false;
+    actor->last_spread_update_tick = UINT32_MAX;
 }
 
 static void clear_equipment(BreakKernelActor *actor) {
@@ -47,6 +49,8 @@ static void clear_equipment(BreakKernelActor *actor) {
     actor->reloading = false;
     actor->spread = 0.0f;
     actor->fired = false;
+    actor->spread_update_required = false;
+    actor->last_spread_update_tick = UINT32_MAX;
 }
 
 void break_kernel_weapons_on_despawn(BreakKernel *kernel, u32 slot) {
@@ -267,6 +271,7 @@ BreakKernelError break_kernel_weapon_fire(BreakKernel *kernel, Entity entity, Br
     actor->magazine--;
     actor->next_fire_tick = next_fire_tick;
     actor->fired = true;
+    actor->spread_update_required = true;
     kernel->fire_sequence = sequence;
     out_intent->shooter = entity;
     out_intent->weapon_id = actor->weapon_id;
@@ -329,6 +334,31 @@ BreakKernelError break_kernel_weapon_spread_update(BreakKernel *kernel, Entity e
     }
     actor->spread = next;
     actor->fired = false;
+    return BREAK_KERNEL_OK;
+}
+
+BreakKernelError break_kernel_weapon_spread_update_if_required(
+    BreakKernel *kernel, Entity entity, f32 frame_seconds, bool *out_updated) {
+    if (out_updated) *out_updated = false;
+    if (!kernel || !out_updated || !isfinite(frame_seconds) || frame_seconds < 0.0f) {
+        return BREAK_KERNEL_INVALID;
+    }
+    if (!break_kernel_is_owner(kernel)) return BREAK_KERNEL_REJECTED;
+    u32 slot = 0u;
+    BreakKernelError result = equipped_slot(kernel, entity, &slot);
+    if (result != BREAK_KERNEL_OK) return result;
+    BreakKernelActor *actor = &kernel->actors[slot];
+    bool cooldown_active = actor->last_spread_update_tick != UINT32_MAX &&
+                           actor->now_tick < actor->next_fire_tick;
+    if ((!actor->spread_update_required && !cooldown_active) ||
+        actor->last_spread_update_tick == actor->now_tick) {
+        return BREAK_KERNEL_OK;
+    }
+    result = break_kernel_weapon_spread_update(kernel, entity, frame_seconds);
+    if (result != BREAK_KERNEL_OK) return result;
+    actor->spread_update_required = false;
+    actor->last_spread_update_tick = actor->now_tick;
+    *out_updated = true;
     return BREAK_KERNEL_OK;
 }
 

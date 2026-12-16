@@ -235,6 +235,10 @@ BreakKernelError break_kernel_weapon_ammo(const BreakKernel *kernel, Entity enti
  * to min. A successful update clears the fired flag. */
 BreakKernelError break_kernel_weapon_spread_update(BreakKernel *kernel, Entity entity,
                                                    f32 frame_seconds);
+/* Runs the above step once per tick only after an accepted shot or while its
+ * cooldown is active. A valid idle call returns OK and clears out_updated. */
+BreakKernelError break_kernel_weapon_spread_update_if_required(
+    BreakKernel *kernel, Entity entity, f32 frame_seconds, bool *out_updated);
 /* CSingle::GetSpread without stance/rotation: spread + |velocity|*speed_m;
  * speed_m 0 ignores the velocity. */
 BreakKernelError break_kernel_weapon_spread(const BreakKernel *kernel, Entity entity,

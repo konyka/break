@@ -159,6 +159,95 @@ TEST(weapon_spread_follows_attack_decay_and_clamp) {
 }
 
 /* attack 0 keeps m_spread at min; CLAMP(X, mn, mx) with min > max yields max. */
+TEST(weapon_spread_updates_only_when_fire_mode_requires_it) {
+    World *world = make_world();
+    BreakKernel *kernel = make_kernel(world, 4u);
+    ASSERT_NOT_NULL(kernel);
+    ASSERT_TRUE(define_spread_weapon(kernel, 1.5f, 3.0f, 0.8f, 0.0f, 1.25f));
+    Entity actor = spawn_pawn(kernel);
+    ASSERT_EQ(break_kernel_weapon_equip(kernel, actor, WEAPON_ID), BREAK_KERNEL_OK);
+    ASSERT_TRUE(load_standard_weapon(kernel, actor, 10u));
+    bool updated = true;
+    ASSERT_EQ(break_kernel_weapon_spread_update_if_required(kernel, actor, 0.1f, &updated),
+              BREAK_KERNEL_OK);
+    ASSERT_FALSE(updated);
+    BreakKernelFireIntent intent;
+    ASSERT_EQ(break_kernel_weapon_fire(kernel, actor, &intent), BREAK_KERNEL_OK);
+    ASSERT_EQ(break_kernel_weapon_spread_update_if_required(kernel, actor, 0.1f, &updated),
+              BREAK_KERNEL_OK);
+    ASSERT_TRUE(updated);
+    ASSERT_FLOAT_EQ(spread_now(kernel, actor, vec3(0, 0, 0)), 2.18f, 1e-6f);
+    updated = true;
+    ASSERT_EQ(break_kernel_weapon_spread_update_if_required(kernel, actor, 0.1f, &updated),
+              BREAK_KERNEL_OK);
+    ASSERT_FALSE(updated);
+    ASSERT_FLOAT_EQ(spread_now(kernel, actor, vec3(0, 0, 0)), 2.18f, 1e-6f);
+    ASSERT_EQ(break_kernel_weapon_tick(kernel, actor, 1u), BREAK_KERNEL_OK);
+    updated = true;
+    ASSERT_EQ(break_kernel_weapon_spread_update_if_required(kernel, actor, 0.1f, &updated),
+              BREAK_KERNEL_OK);
+    ASSERT_FALSE(updated);
+    ASSERT_FLOAT_EQ(spread_now(kernel, actor, vec3(0, 0, 0)), 2.18f, 1e-6f);
+    ASSERT_EQ(break_kernel_weapon_spread_update(kernel, actor, 0.1f), BREAK_KERNEL_OK);
+    ASSERT_FLOAT_EQ(spread_now(kernel, actor, vec3(0, 0, 0)), 2.06f, 1e-6f);
+    updated = true;
+    ASSERT_EQ(break_kernel_weapon_spread_update_if_required(kernel, actor, 0.1f, &updated),
+              BREAK_KERNEL_OK);
+    ASSERT_FALSE(updated);
+    ASSERT_FLOAT_EQ(spread_now(kernel, actor, vec3(0, 0, 0)), 2.06f, 1e-6f);
+    destroy_kernel(kernel, world);
+
+    world = make_world();
+    kernel = make_kernel(world, 4u);
+    ASSERT_NOT_NULL(kernel);
+    ASSERT_TRUE(define_spread_weapon(kernel, 1.5f, 3.0f, 0.8f, 0.0f, 1.25f));
+    kernel->weapons[WEAPON_ID].fire_interval_ticks = 3u;
+    actor = spawn_pawn(kernel);
+    ASSERT_EQ(break_kernel_weapon_equip(kernel, actor, WEAPON_ID), BREAK_KERNEL_OK);
+    ASSERT_TRUE(load_standard_weapon(kernel, actor, 10u));
+    ASSERT_EQ(break_kernel_weapon_fire(kernel, actor, &intent), BREAK_KERNEL_OK);
+    ASSERT_EQ(break_kernel_weapon_spread_update_if_required(kernel, actor, 0.1f, &updated),
+              BREAK_KERNEL_OK);
+    ASSERT_TRUE(updated);
+    ASSERT_FLOAT_EQ(spread_now(kernel, actor, vec3(0, 0, 0)), 2.18f, 1e-6f);
+    updated = true;
+    ASSERT_EQ(break_kernel_weapon_spread_update_if_required(kernel, actor, 0.1f, &updated),
+              BREAK_KERNEL_OK);
+    ASSERT_FALSE(updated);
+    ASSERT_EQ(break_kernel_weapon_tick(kernel, actor, 1u), BREAK_KERNEL_OK);
+    ASSERT_EQ(break_kernel_weapon_spread_update_if_required(kernel, actor, 0.1f, &updated),
+              BREAK_KERNEL_OK);
+    ASSERT_TRUE(updated);
+    ASSERT_FLOAT_EQ(spread_now(kernel, actor, vec3(0, 0, 0)), 2.06f, 1e-6f);
+    ASSERT_EQ(break_kernel_weapon_tick(kernel, actor, 1u), BREAK_KERNEL_OK);
+    ASSERT_EQ(break_kernel_weapon_spread_update_if_required(kernel, actor, 0.1f, &updated),
+              BREAK_KERNEL_OK);
+    ASSERT_TRUE(updated);
+    ASSERT_FLOAT_EQ(spread_now(kernel, actor, vec3(0, 0, 0)), 1.94f, 1e-6f);
+    ASSERT_EQ(break_kernel_weapon_tick(kernel, actor, 1u), BREAK_KERNEL_OK);
+    updated = true;
+    ASSERT_EQ(break_kernel_weapon_spread_update_if_required(kernel, actor, 0.1f, &updated),
+              BREAK_KERNEL_OK);
+    ASSERT_FALSE(updated);
+    ASSERT_FLOAT_EQ(spread_now(kernel, actor, vec3(0, 0, 0)), 1.94f, 1e-6f);
+    ASSERT_EQ(break_kernel_weapon_fire(kernel, actor, &intent), BREAK_KERNEL_OK);
+    ASSERT_EQ(break_kernel_weapon_unequip(kernel, actor), BREAK_KERNEL_OK);
+    ASSERT_EQ(break_kernel_weapon_equip(kernel, actor, WEAPON_ID), BREAK_KERNEL_OK);
+    updated = true;
+    ASSERT_EQ(break_kernel_weapon_spread_update_if_required(kernel, actor, 0.1f, &updated),
+              BREAK_KERNEL_OK);
+    ASSERT_FALSE(updated);
+    ASSERT_FLOAT_EQ(spread_now(kernel, actor, vec3(0, 0, 0)), 1.5f, 0.0f);
+    updated = true;
+    ASSERT_EQ(break_kernel_weapon_spread_update_if_required(kernel, actor, NAN, &updated),
+              BREAK_KERNEL_INVALID);
+    ASSERT_FALSE(updated);
+    ASSERT_EQ(break_kernel_weapon_spread_update_if_required(kernel, actor, 0.1f, NULL),
+              BREAK_KERNEL_INVALID);
+    ASSERT_FLOAT_EQ(spread_now(kernel, actor, vec3(0, 0, 0)), 1.5f, 0.0f);
+    destroy_kernel(kernel, world);
+}
+
 TEST(weapon_spread_attack_zero_and_inverted_clamp) {
     World *world = make_world();
     BreakKernel *kernel = make_kernel(world, 4u);
@@ -989,6 +1078,8 @@ typedef struct {
     BreakKernelError errors[7];
     BreakKernelFireIntent fire;
     u32 magazine;
+    BreakKernelError spread_error;
+    bool spread_updated;
 } ThreadProbe;
 
 static PLATFORM_THREAD_RET weapon_calls_off_thread(PLATFORM_THREAD_ARG arg) {
@@ -1000,6 +1091,9 @@ static PLATFORM_THREAD_RET weapon_calls_off_thread(PLATFORM_THREAD_ARG arg) {
     probe->errors[4] = break_kernel_weapon_tick(probe->kernel, probe->actor, 1u);
     probe->errors[5] = break_kernel_weapon_fire(probe->kernel, probe->actor, &probe->fire);
     probe->errors[6] = break_kernel_weapon_ammo(probe->kernel, probe->actor, &probe->magazine);
+    probe->spread_updated = true;
+    probe->spread_error = break_kernel_weapon_spread_update_if_required(
+        probe->kernel, probe->actor, 0.1f, &probe->spread_updated);
     return PLATFORM_THREAD_RETURN;
 }
 
@@ -1049,6 +1143,8 @@ TEST(all_public_calls_reject_non_owner_without_mutating_state) {
     for (u32 i = 0; i < 7; i++) {
         ASSERT_EQ(probe.errors[i], BREAK_KERNEL_REJECTED);
     }
+    ASSERT_EQ(probe.spread_error, BREAK_KERNEL_REJECTED);
+    ASSERT_FALSE(probe.spread_updated);
     ASSERT_TRUE(memcmp(&probe.fire, &before, sizeof(probe.fire)) == 0);
     ASSERT_EQ(probe.magazine, 99u);
     u32 magazine = 77u;
@@ -1439,6 +1535,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(reequip_cancels_reload_without_granting_magazine);
     RUN_TEST(despawn_clears_weapon_state_and_generation_reuse_starts_clean);
     RUN_TEST(weapon_spread_follows_attack_decay_and_clamp);
+    RUN_TEST(weapon_spread_updates_only_when_fire_mode_requires_it);
     RUN_TEST(weapon_spread_attack_zero_and_inverted_clamp);
     RUN_TEST(weapon_spread_in_air_scales_by_jump_multiplier);
     RUN_TEST(weapon_spread_full_matches_reference_get_spread);

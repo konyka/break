@@ -29,6 +29,8 @@ typedef struct BreakKernelActor {
     bool reloading;
     f32 spread;
     bool fired;
+    bool spread_update_required;
+    u32 last_spread_update_tick;
 } BreakKernelActor;
 
 typedef struct BreakKernelAction {
