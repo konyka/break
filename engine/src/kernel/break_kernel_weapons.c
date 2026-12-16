@@ -94,6 +94,10 @@ BreakKernelError break_kernel_weapon_define(BreakKernel *kernel, const BreakKern
     if (desc->spread_attack > 0.0f && !(desc->recoil_decay > 0.0f)) {
         return BREAK_KERNEL_INVALID;
     }
+    if (desc->has_recoil_max &&
+        (!isfinite(desc->recoil_max_x) || !isfinite(desc->recoil_max_y))) {
+        return BREAK_KERNEL_INVALID;
+    }
     kernel->weapons[desc->weapon_id] = *desc;
     return BREAK_KERNEL_OK;
 }
@@ -318,6 +322,10 @@ BreakKernelError break_kernel_weapon_spread_update(BreakKernel *kernel, Entity e
         if (!isfinite(next)) {
             return BREAK_KERNEL_INVALID;
         }
+    }
+    if (weapon->has_recoil_max &&
+        weapon->recoil_max_x <= 0.0f && weapon->recoil_max_y <= 0.0f) {
+        next = weapon->spread_min;
     }
     actor->spread = next;
     actor->fired = false;

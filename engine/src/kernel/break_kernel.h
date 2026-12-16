@@ -74,6 +74,11 @@ typedef struct BreakKernelWeaponDesc {
     f32 spread_crouch_m;
     f32 spread_prone_m;
     f32 spread_zero_g_m;
+    /* When has_recoil_max is set, both finite and non-positive maxima apply
+     * the reference ResetRecoil spread reset after each spread update. */
+    f32 recoil_max_x;
+    f32 recoil_max_y;
+    bool has_recoil_max;
 } BreakKernelWeaponDesc;
 
 typedef struct BreakKernelFireIntent {
@@ -226,7 +231,8 @@ BreakKernelError break_kernel_weapon_ammo(const BreakKernel *kernel, Entity enti
 /* One CSingle::UpdateRecoil spread step: adds attack if the weapon fired
  * since the last step, subtracts frame_seconds*(max-min)/recoil_decay and
  * applies the reference CLAMP(x, min, max) order (min > max yields max);
- * attack 0 keeps min. Then clears the fired flag. */
+ * attack 0 keeps min. Explicit non-positive recoil maxima then reset spread
+ * to min. A successful update clears the fired flag. */
 BreakKernelError break_kernel_weapon_spread_update(BreakKernel *kernel, Entity entity,
                                                    f32 frame_seconds);
 /* CSingle::GetSpread without stance/rotation: spread + |velocity|*speed_m;
