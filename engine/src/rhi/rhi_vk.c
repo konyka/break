@@ -622,6 +622,17 @@ static RHIResult vk_lifecycle_result(VkResult result) {
  * 10 s bound plus a single retry tolerates extreme load, and a second
  * timeout means the GPU is gone (TDR detection itself takes 2-8 s), so the
  * device is latched lost rather than risk an unbounded hang. */
+#ifdef BREAK_RHI_VK_TESTING
+static bool g_vk_test_queue_wait_failure = false;
+static bool g_vk_test_fence_wait_failure = false;
+void rhi_vk_set_queue_wait_failure_for_test(bool enable) {
+    g_vk_test_queue_wait_failure = enable;
+}
+void rhi_vk_set_fence_wait_failure_for_test(bool enable) {
+    g_vk_test_fence_wait_failure = enable;
+}
+#endif
+
 static VkResult vk_wait_fence(VKBackend *vk, VkFence fence) {
     if (vk->device_lost) return VK_ERROR_DEVICE_LOST;
     const u64 bound_ns = 10ull * 1000ull * 1000ull * 1000ull;
@@ -634,6 +645,10 @@ static VkResult vk_wait_fence(VKBackend *vk, VkFence fence) {
         return VK_ERROR_DEVICE_LOST;
     }
     vk_note_result(vk, r);
+#ifdef BREAK_RHI_VK_TESTING
+    if (r == VK_SUCCESS && g_vk_test_fence_wait_failure)
+        return VK_ERROR_INITIALIZATION_FAILED;
+#endif
     return r;
 }
 
@@ -785,6 +800,10 @@ static VkResult vk_queue_wait_idle(VKBackend *vk, VkQueue queue) {
     VkResult r = vkQueueWaitIdle(queue);
     vk_note_result(vk, r);
     if (r == VK_SUCCESS && queue == vk->graphics_queue) vk_mark_all_complete(vk);
+#ifdef BREAK_RHI_VK_TESTING
+    if (r == VK_SUCCESS && g_vk_test_queue_wait_failure)
+        return VK_ERROR_INITIALIZATION_FAILED;
+#endif
     return r;
 }
 
@@ -1059,15 +1078,39 @@ static u32 vk_find_memory(VKBackend *vk, u32 type_filter, VkMemoryPropertyFlags 
 
 #ifdef BREAK_RHI_VK_TESTING
 static bool g_vk_test_alloc_failure = false;
+static u32 g_vk_test_alloc_failure_after = UINT32_MAX;
+static bool g_vk_test_map_failure = false;
 void rhi_vk_set_alloc_failure_for_test(bool enable) {
     g_vk_test_alloc_failure = enable;
 }
+void rhi_vk_set_alloc_failure_after_for_test(u32 successful) {
+    g_vk_test_alloc_failure_after = successful;
+}
+void rhi_vk_set_map_failure_for_test(bool enable) {
+    g_vk_test_map_failure = enable;
+}
 #endif
+
+static VkResult vk_map_memory(VkDevice device, VkDeviceMemory memory,
+                              VkDeviceSize offset, VkDeviceSize size,
+                              VkMemoryMapFlags flags, void **data) {
+#ifdef BREAK_RHI_VK_TESTING
+    if (g_vk_test_map_failure) return VK_ERROR_OUT_OF_HOST_MEMORY;
+#endif
+    return vkMapMemory(device, memory, offset, size, flags, data);
+}
 
 static VkResult vk_allocate_memory(VKBackend *vk, VkMemoryAllocateInfo *info,
                                    VkDeviceMemory *out_memory) {
 #ifdef BREAK_RHI_VK_TESTING
     if (g_vk_test_alloc_failure) return VK_ERROR_OUT_OF_HOST_MEMORY;
+    if (g_vk_test_alloc_failure_after != UINT32_MAX) {
+        if (g_vk_test_alloc_failure_after == 0u) {
+            g_vk_test_alloc_failure_after = UINT32_MAX;
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
+        }
+        --g_vk_test_alloc_failure_after;
+    }
 #endif
     if (!vk || !info || !out_memory || info->memoryTypeIndex == UINT32_MAX)
         return VK_ERROR_INITIALIZATION_FAILED;
@@ -2004,7 +2047,7 @@ static VkResult vk_screen_readback_prepare(VKBackend *vk, VkDeviceSize bytes) {
     r = vkBindBufferMemory(vk->device, vk->screen_readback.buffer,
                            vk->screen_readback.memory, 0);
     if (r != VK_SUCCESS) goto fail;
-    r = vkMapMemory(vk->device, vk->screen_readback.memory, 0, bytes, 0,
+    r = vk_map_memory(vk->device, vk->screen_readback.memory, 0, bytes, 0,
                     &vk->screen_readback.mapped);
     if (r != VK_SUCCESS) goto fail;
     cai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
@@ -2890,7 +2933,7 @@ static bool vk_init(RHIDevice *dev, void *window_native, void *display_native, u
             LOG_FATAL("VK: failed to bind uniform buffer %u", i);
             vk_init_cleanup(dev, vk); return false;
         }
-        if (vkMapMemory(vk->device, vk->uniform_ring[i].memory, 0, vk->uniform_ring_size, 0, (void **)&vk->uniform_mapped[i]) != VK_SUCCESS) {
+        if (vk_map_memory(vk->device, vk->uniform_ring[i].memory, 0, vk->uniform_ring_size, 0, (void **)&vk->uniform_mapped[i]) != VK_SUCCESS) {
             LOG_FATAL("VK: failed to map uniform memory %u", i);
             vk_init_cleanup(dev, vk); return false;
         }
@@ -3901,7 +3944,7 @@ bool rhi_screenshot(RHIDevice *dev, u32 x, u32 y, u32 w, u32 h,
 
     /* Map buffer and copy RGBA to pixels (VK swapchain is BGRA, convert to RGBA). */
     void *mapped;
-    if (vkMapMemory(vk->device, staging_mem, 0, buf_size, 0, &mapped) != VK_SUCCESS) {
+    if (vk_map_memory(vk->device, staging_mem, 0, buf_size, 0, &mapped) != VK_SUCCESS) {
         LOG_FATAL("VK: vkMapMemory failed in screenshot");
         vkDestroyBuffer(vk->device, staging_buf, NULL);
         vkFreeMemory(vk->device, staging_mem, NULL);
@@ -5357,7 +5400,7 @@ static bool vk_buffer_staging_upload(VKBackend *vk, VkBuffer dst, usize dst_offs
         return false;
     }
     void *mapped = NULL;
-    if (vkMapMemory(vk->device, staging_mem, 0, size, 0, &mapped) != VK_SUCCESS) {
+    if (vk_map_memory(vk->device, staging_mem, 0, size, 0, &mapped) != VK_SUCCESS) {
         vkFreeMemory(vk->device, staging_mem, NULL);
         vkDestroyBuffer(vk->device, staging, NULL);
         return false;
@@ -5407,12 +5450,12 @@ static bool vk_buffer_staging_upload(VKBackend *vk, VkBuffer dst, usize dst_offs
         vkDestroyBuffer(vk->device, staging, NULL);
         return false;
     }
-    if (vk_queue_wait_idle(vk, vk->graphics_queue) != VK_SUCCESS)
-        LOG_WARN("VK: queue wait failed after buffer staging upload");
+    const bool uploaded = vk_queue_wait_idle(vk, vk->graphics_queue) == VK_SUCCESS;
+    if (!uploaded) LOG_WARN("VK: queue wait failed after buffer staging upload");
     vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &tmp_cb);
     vkDestroyBuffer(vk->device, staging, NULL);
     vkFreeMemory(vk->device, staging_mem, NULL);
-    return true;
+    return uploaded;
 }
 
 /* R186: One-shot DEVICE_LOCAL→host download (mega mesh bake / rare readback). */
@@ -5498,7 +5541,7 @@ static bool vk_buffer_staging_download(VKBackend *vk, VkBuffer src, usize src_of
     vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &tmp_cb);
 
     void *mapped = NULL;
-    if (vkMapMemory(vk->device, staging_mem, 0, size, 0, &mapped) != VK_SUCCESS) {
+    if (vk_map_memory(vk->device, staging_mem, 0, size, 0, &mapped) != VK_SUCCESS) {
         vkFreeMemory(vk->device, staging_mem, NULL);
         vkDestroyBuffer(vk->device, staging, NULL);
         return false;
@@ -5624,7 +5667,6 @@ RHIBuffer rhi_buffer_create(RHIDevice *dev, const RHIBufferDesc *desc) {
 
     VKBufferData *bd = calloc(1, sizeof(VKBufferData));
     if (!bd) { if (texel_view) vkDestroyBufferView(vk->device, texel_view, NULL); vkDestroyBuffer(vk->device, buf, NULL); vkFreeMemory(vk->device, mem, NULL); return RHI_HANDLE_NULL; }
-    u32 idx = rhi_alloc_slot(dev);
     bd->buffer = buf;
     bd->memory = mem;
     bd->size = desc->size;
@@ -5635,18 +5677,28 @@ RHIBuffer rhi_buffer_create(RHIDevice *dev, const RHIBufferDesc *desc) {
         /* Persistent mapping: HOST_VISIBLE | HOST_COHERENT memory stays mapped
          * for the buffer's lifetime. Eliminates vkMapMemory/vkUnmapMemory overhead
          * in rhi_buffer_update (called multiple times per frame). */
-        if (vkMapMemory(vk->device, mem, 0, desc->size, 0, (void **)&bd->mapped) != VK_SUCCESS) {
+        if (vk_map_memory(vk->device, mem, 0, desc->size, 0, (void **)&bd->mapped) != VK_SUCCESS) {
             LOG_WARN("VK: vkMapMemory failed for persistent mapping in buffer_create");
-            bd->mapped = NULL;
+            if (texel_view) vkDestroyBufferView(vk->device, texel_view, NULL);
+            vkDestroyBuffer(vk->device, buf, NULL);
+            vkFreeMemory(vk->device, mem, NULL);
+            free(bd);
+            return RHI_HANDLE_NULL;
         }
-        if (desc->initial_data && bd->mapped) {
+        if (desc->initial_data) {
             memcpy(bd->mapped, desc->initial_data, desc->size);
         }
     } else if (desc->initial_data) {
         if (!vk_buffer_staging_upload(vk, buf, 0, desc->initial_data, desc->size)) {
             LOG_WARN("VK: DEVICE_LOCAL buffer staging upload failed");
+            if (texel_view) vkDestroyBufferView(vk->device, texel_view, NULL);
+            vkDestroyBuffer(vk->device, buf, NULL);
+            vkFreeMemory(vk->device, mem, NULL);
+            free(bd);
+            return RHI_HANDLE_NULL;
         }
     }
+    u32 idx = rhi_alloc_slot(dev);
     dev->slots[idx].ptr = bd;
     dev->slots[idx].type = RHI_RES_BUFFER;
     return rhi_make_handle(idx, dev->slots[idx].generation);
@@ -6252,7 +6304,7 @@ RHITexture rhi_texture_create(RHIDevice *dev, const RHITextureDesc *desc) {
         }
 
         void *mapped;
-        if (vkMapMemory(vk->device, staging_mem, 0, data_size, 0, &mapped) != VK_SUCCESS) {
+        if (vk_map_memory(vk->device, staging_mem, 0, data_size, 0, &mapped) != VK_SUCCESS) {
             LOG_FATAL("VK: failed to map staging memory");
             vkFreeMemory(vk->device, staging_mem, NULL);
             vkDestroyBuffer(vk->device, staging, NULL);
@@ -6376,8 +6428,17 @@ RHITexture rhi_texture_create(RHIDevice *dev, const RHITextureDesc *desc) {
             vkFreeMemory(vk->device, mem, NULL);
             return RHI_HANDLE_NULL;
         }
-        if (vk_wait_fence(vk, upload_fence) != VK_SUCCESS)
+        if (vk_wait_fence(vk, upload_fence) != VK_SUCCESS) {
             LOG_WARN("VK: vkWaitForFences failed for texture staging");
+            vkDestroyFence(vk->device, upload_fence, NULL);
+            vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &tmp_cb);
+            vkDestroyBuffer(vk->device, staging, NULL);
+            vkFreeMemory(vk->device, staging_mem, NULL);
+            vkDestroyImageView(vk->device, view, NULL);
+            vkDestroyImage(vk->device, image, NULL);
+            vkFreeMemory(vk->device, mem, NULL);
+            return RHI_HANDLE_NULL;
+        }
 
         vkDestroyFence(vk->device, upload_fence, NULL);
         vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &tmp_cb);
@@ -6549,7 +6610,7 @@ void rhi_texture_upload_mip(RHIDevice *dev, RHITexture tex, u32 mip_level,
     }
 
     void *mapped;
-    if (vkMapMemory(vk->device, staging_mem, 0, data_size, 0, &mapped) != VK_SUCCESS) {
+    if (vk_map_memory(vk->device, staging_mem, 0, data_size, 0, &mapped) != VK_SUCCESS) {
         LOG_FATAL("VK: failed to map mip staging memory");
         vkFreeMemory(vk->device, staging_mem, NULL);
         vkDestroyBuffer(vk->device, staging, NULL);
@@ -6806,7 +6867,7 @@ static bool vk_texture_staging_alloc(VKBackend *vk, VkDeviceSize size, const voi
     }
     if (src) {
         void *mapped;
-        if (vkMapMemory(vk->device, *out_mem, 0, size, 0, &mapped) != VK_SUCCESS) {
+        if (vk_map_memory(vk->device, *out_mem, 0, size, 0, &mapped) != VK_SUCCESS) {
             vkFreeMemory(vk->device, *out_mem, NULL);
             vkDestroyBuffer(vk->device, *out_buf, NULL);
             return false;
@@ -7021,7 +7082,7 @@ bool rhi_texture_read_pixels(RHIDevice *dev, RHITexture tex, void *dst_rgba8, us
             return false;
         }
         void *mapped;
-        if (vkMapMemory(vk->device, staging_mem, 0, data_size, 0, &mapped) != VK_SUCCESS)
+        if (vk_map_memory(vk->device, staging_mem, 0, data_size, 0, &mapped) != VK_SUCCESS)
             return false;
         memcpy(dst_rgba8, mapped, (size_t)data_size);
         vkUnmapMemory(vk->device, staging_mem);
@@ -7097,7 +7158,7 @@ bool rhi_texture_read_pixels(RHIDevice *dev, RHITexture tex, void *dst_rgba8, us
     }
 
     void *mapped;
-    if (vkMapMemory(vk->device, staging_mem, 0, data_size, 0, &mapped) != VK_SUCCESS)
+    if (vk_map_memory(vk->device, staging_mem, 0, data_size, 0, &mapped) != VK_SUCCESS)
         return false;
     memcpy(dst_rgba8, mapped, (size_t)data_size);
     vkUnmapMemory(vk->device, staging_mem);
@@ -9749,7 +9810,7 @@ void rhi_buffer_update(RHIDevice *dev, RHIBuffer buf, const void *data, usize si
         void *mapped;
         /* R113-2: Guard against vkMapMemory failure — without this check
          * 'mapped' is undefined and memcpy would crash. */
-        if (vkMapMemory(vk->device, bd->memory, 0, size, 0, &mapped) != VK_SUCCESS)
+        if (vk_map_memory(vk->device, bd->memory, 0, size, 0, &mapped) != VK_SUCCESS)
             return;
         memcpy(mapped, data, size);
         vkUnmapMemory(vk->device, bd->memory);
@@ -9771,7 +9832,7 @@ void rhi_buffer_update_region(RHIDevice *dev, RHIBuffer buf, usize offset, const
     } else {
         void *mapped;
         /* R113-2: Guard against vkMapMemory failure — same fix as rhi_buffer_update. */
-        if (vkMapMemory(vk->device, bd->memory, offset, size, 0, &mapped) != VK_SUCCESS)
+        if (vk_map_memory(vk->device, bd->memory, offset, size, 0, &mapped) != VK_SUCCESS)
             return;
         memcpy(mapped, data, size);
         vkUnmapMemory(vk->device, bd->memory);
@@ -9802,7 +9863,7 @@ void* rhi_buffer_map(RHIDevice *dev, RHIBuffer buf) {
         return bd->map_shadow;
     }
     void *mapped = NULL;
-    if (vkMapMemory(vk->device, bd->memory, 0, VK_WHOLE_SIZE, 0, &mapped) != VK_SUCCESS) {
+    if (vk_map_memory(vk->device, bd->memory, 0, VK_WHOLE_SIZE, 0, &mapped) != VK_SUCCESS) {
         LOG_WARN("VK: vkMapMemory failed in buffer_map");
         return NULL;
     }
@@ -9843,7 +9904,7 @@ bool rhi_buffer_read(RHIDevice *dev, RHIBuffer buf, void *dst, usize offset, usi
         return vk_buffer_staging_download(vk, bd->buffer, offset, dst, size);
     if (vk->device_lost) return false; /* R578: vkMapMemory can block on a dead device */
     void *mapped = NULL;
-    if (vkMapMemory(vk->device, bd->memory, offset, size, 0, &mapped) != VK_SUCCESS)
+    if (vk_map_memory(vk->device, bd->memory, offset, size, 0, &mapped) != VK_SUCCESS)
         return false;
     memcpy(dst, mapped, size);
     vkUnmapMemory(vk->device, bd->memory);

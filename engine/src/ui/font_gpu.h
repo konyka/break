@@ -32,4 +32,6 @@ bool font_gpu_draw(FontGpu *gpu, RHICmdBuffer *cmd,
                    const u8 *coverage, u32 texture_width, u32 texture_height,
                    const FontQuad *quads, u32 quad_count,
                    u32 viewport_width, u32 viewport_height);
+/* While a frame is active or the device cannot become idle, retains all
+ * resources; retry after present/owner release and the device has quiesced. */
 void font_gpu_destroy(FontGpu *gpu);

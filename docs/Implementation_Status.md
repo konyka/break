@@ -17288,6 +17288,9 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 ## CryFont 直接 GPU 字形四边形与混合生命周期（2026-12-16）
 
 - **功能**：新增独立 `FontGpu` 路径，直接采样字体缓存并消费现有 `FontQuad` 顺序；保留 CPU 合成参考。RHI 支持源/目标混合因子，CPU/GPU 覆盖 8×8 共 64 种组合，连续混合对切分绘制但不重排。
-- **TDD 与真实 GPU**：直接字形、混合矩阵、同命令缓冲多调用、跨帧输入和非有限 NDC 均先建立回归。旧共享资源实现的多调用用例为 `max_diff=200`。修复后 Vulkan（NVIDIA RTX A5000 Laptop GPU）和 OpenGL 4.6（Mesa Intel UHD Graphics TGL GT1）普通运行均 6/6：直接字形点亮 20、差值 0；64 组合差值不超过 2；多调用差值 0；两帧差值均为 0。两后端 ASan+UBSan 也为 6/6，仅 GPU 运行因系统驱动使用 `detect_leaks=0`。CPU `test_font_raster` 3/3、`test_rhi_capabilities` 59/59，ASan leak 检测保持开启。
-- **复审修复**：D3D12 alpha 槽改用 `rhi_d3d12_alpha_blend_factor`，禁止把 `*_COLOR` 写入 alpha；纯映射测试 1/1。纹理/VBO 改为逐调用 `initial_data` 创建的不可变资源，8 个槽按帧槽变化保守回收，销毁先等待设备空闲。补齐尺寸、计数、分配和计算后 NDC 检查，失败时不提交绘制。跨帧测试曾因夹具颜色写反而得到 150/150，核对 CPU 公式后只修正测试输入。
+- **TDD 与真实 GPU**：直接字形、混合矩阵、同命令缓冲多调用、跨帧输入、录制中销毁和非有限 NDC 均先建立回归。旧共享资源实现的多调用用例为 `max_diff=200`，旧录制中销毁会清空 renderer。修复后 Vulkan（NVIDIA RTX A5000 Laptop GPU）和 OpenGL 4.6（Mesa Intel UHD Graphics TGL GT1）普通运行均 7/7：直接字形点亮 20、差值 0；64 组合差值不超过 2；多调用差值 0；两帧差值均为 0；录制中销毁保留、present/owner release 后重试成功。两后端 ASan+UBSan 也为 7/7，仅 GPU 运行因系统驱动使用 `detect_leaks=0`。CPU `test_font_raster` 3/3、`test_rhi_capabilities` 59/59，ASan leak 检测保持开启。
+- **复审修复**：D3D12 alpha 槽改用 `rhi_d3d12_alpha_blend_factor`，禁止把 `*_COLOR` 写入 alpha；纯映射测试 1/1。纹理/VBO 改为逐调用 `initial_data` 创建的不可变资源，8 个槽按帧槽变化保守回收。补齐尺寸、计数、分配和计算后 NDC 检查，失败时不提交绘制。跨帧测试曾因夹具颜色写反而得到 150/150，核对 CPU 公式后只修正测试输入。
+- **第二轮复审修复**：Vulkan 初始上传的 staging 分配、持久映射、queue wait、texture fence wait 失败原先仍返回有效句柄；真实分阶段故障注入四项先 RED，现均清理并返回空句柄，关闭注入后恢复。`test_rhi_vk_alloc_fault` 普通及 ASan+UBSan 均通过。新增 `rhi_device_frame_active`，录制或独占操作期间 `font_gpu_destroy` 保留所有权，其余时候等待 idle；新回归先 RED 后在两后端通过。
+- **完整验证**：第二轮修复后的完整构建成功，CTest 为 680 项 0 失败、4 项按配置跳过（201.66 秒），其中 `test_font_gpu`、`test_rhi_vk_alloc_fault` 和 `test_rhi_d3d12_blend` 均通过。
+- **最终复审**：独立复审结论为 Ready to merge: Yes，Critical/Important 均为 0。identity 组合无法用像素区分空转、slot/真正 idle 故障的直接覆盖被列为非阻塞测试边界；销毁重试文档已明确为 present/owner release 后。
 - **边界**：8 个同时保留调用的上限是正确性/有界内存取舍，不是生产批处理或性能方案；统一 canvas 集成未交付。D3D12 纯映射测试不等于设备验收，D3D12/Metal 真实绘制、Windows/macOS 实体机均未运行。本切片不表示完整 CryENGINE 一致性目标完成。

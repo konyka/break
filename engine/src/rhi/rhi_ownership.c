@@ -114,6 +114,11 @@ bool rhi_frame_owner_is_current(const RHIDevice *dev) {
                rhi_thread_owner_token();
 }
 
+bool rhi_device_frame_active(const RHIDevice *dev) {
+    return dev != NULL &&
+           atomic_load_explicit(&dev->frame_owner, memory_order_acquire) != 0u;
+}
+
 void rhi_frame_owner_release(RHIDevice *dev) {
     uintptr_t expected;
     if (dev == NULL) return;

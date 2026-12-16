@@ -88,11 +88,13 @@ Break 已有自己的 UI 字体（`engine/src/myui/myr/my_font*.h`，FreeType �
 
 `engine/src/ui/font_gpu.{h,c}` 消费现有 `FontQuad` 顺序和单通道缓存覆盖率，不再先把文字合成成整张 CPU 图像。覆盖率扩展为白 RGB 加 alpha，纹理使用最近邻采样；每个四边形展开为六个 `(x,y,u,v,r,g,b,a)` 浮点顶点，坐标转换为 RHI NDC。只在连续混合对变化时切换 pipeline，64 种组合按需创建并共享顶点/片元 shader，不按 pass 或混合方式重排。
 
-每次调用使用独立且不可变的纹理和 VBO，完整数据经 `initial_data` 创建，避免后续调用或在途帧覆盖先前命令的输入。8 个有界资源槽只在观察到帧槽变化时增加年龄，第三个变化后回收；D3D12/Metal 的奇偶帧槽不会被误当作绝对帧号。槽耗尽返回失败，不覆盖仍在使用的资源。销毁先等待设备空闲，失败时保留所有权供重试。尺寸、计数、字节数、输入浮点和计算后的 NDC 都在资源创建前检查。
+每次调用使用独立且不可变的纹理和 VBO，完整数据经 `initial_data` 创建，避免后续调用或在途帧覆盖先前命令的输入。8 个有界资源槽只在观察到帧槽变化时增加年龄，第三个变化后回收；D3D12/Metal 的奇偶帧槽不会被误当作绝对帧号。槽耗尽返回失败，不覆盖仍在使用的资源。销毁在帧录制或独占设备操作期间保留所有权，其余时候先等待设备空闲；忙或等待失败都可在 present/owner release 完成、设备静止后重试。尺寸、计数、字节数、输入浮点和计算后的 NDC 都在资源创建前检查。
+
+Vulkan 初始上传不再吞掉 staging 分配、持久映射、queue wait 或 texture fence wait 失败：这些路径会清理已分配对象并返回空句柄。测试专用故障钩子只编进 `engine_rhi_vulkan_alloc_fault`，等待钩子先完成真实等待再返回合成错误，避免故障测试自己留下在途提交。
 
 RHI 增加可配置源/目标混合因子，旧描述符的零默认值仍是 `SRC_ALPHA / ONE_MINUS_SRC_ALPHA`。D3D12 的 RGB 槽保留颜色因子，alpha 槽通过 `rhi_d3d12_alpha_blend_factor` 把颜色因子换成相应 alpha 因子，避免 SDK 禁止的 `D3D12_BLEND_*_COLOR` 用法。
 
-验证 `test_font_gpu` 6/6：保留原 CPU 图像上传；真实 "Hi" 字形直接采样为 20 个点亮像素、RGB 最大差值 0；64 种混合组合与 CPU 参考的逐通道差值均不超过 2；同一命令缓冲两次调用差值 0；跨帧两次调用差值均为 0；有限输入产生无穷 NDC 时拒绝。Vulkan（NVIDIA RTX A5000 Laptop GPU）和 OpenGL 4.6（Mesa Intel UHD Graphics TGL GT1）的普通及 ASan+UBSan 运行均为 6/6，GPU sanitizer 运行仅因系统驱动使用 `detect_leaks=0`。`test_rhi_d3d12_blend` 为 1/1，但只是纯映射合同；D3D12 与 Metal 的真实设备绘制均未运行。
+验证 `test_font_gpu` 7/7：保留原 CPU 图像上传；真实 "Hi" 字形直接采样为 20 个点亮像素、RGB 最大差值 0；64 种混合组合与 CPU 参考的逐通道差值均不超过 2；同一命令缓冲两次调用差值 0；跨帧两次调用差值均为 0；录制中销毁保留所有权、present/owner release 后可重试；有限输入产生无穷 NDC 时拒绝。Vulkan（NVIDIA RTX A5000 Laptop GPU）和 OpenGL 4.6（Mesa Intel UHD Graphics TGL GT1）的普通及 ASan+UBSan 运行均为 7/7，GPU sanitizer 运行仅因系统驱动使用 `detect_leaks=0`。`test_rhi_vk_alloc_fault` 在普通及 ASan+UBSan 下覆盖四类初始上传失败与恢复。`test_rhi_d3d12_blend` 为 1/1，但只是纯映射合同；D3D12 与 Metal 的真实设备绘制均未运行。
 
 ## 10. 边界与后续
 

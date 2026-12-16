@@ -412,6 +412,20 @@ TEST(font_gpu_frames_preserve_immutable_inputs) {
     ASSERT_TRUE(second_diff <= 2u);
 }
 
+TEST(font_gpu_destroy_defers_until_frame_end) {
+    FontGpu renderer;
+    ASSERT_TRUE(font_gpu_init(&renderer, g_dev));
+    RHICmdBuffer *cmd = rhi_frame_begin(g_dev);
+    ASSERT_NOT_NULL(cmd);
+    font_gpu_destroy(&renderer);
+    const bool deferred = renderer.device == g_dev && rhi_handle_valid(renderer.sampler);
+    rhi_frame_end(g_dev);
+    rhi_present(g_dev);
+    font_gpu_destroy(&renderer);
+    ASSERT_TRUE(deferred);
+    ASSERT_TRUE(renderer.device == NULL);
+}
+
 TEST(font_gpu_rejects_nonfinite_ndc) {
     FontGpu renderer;
     ASSERT_TRUE(font_gpu_init(&renderer, g_dev));
@@ -467,6 +481,7 @@ int main(void) {
     RUN_TEST(font_gpu_supports_all_pass_blend_factors);
     RUN_TEST(font_gpu_two_calls_preserve_immutable_inputs);
     RUN_TEST(font_gpu_frames_preserve_immutable_inputs);
+    RUN_TEST(font_gpu_destroy_defers_until_frame_end);
     RUN_TEST(font_gpu_rejects_nonfinite_ndc);
     rhi_device_destroy(g_dev);
     platform_destroy(g_platform);

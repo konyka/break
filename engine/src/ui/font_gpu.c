@@ -39,7 +39,10 @@ static void font_gpu_resource_release(FontGpu *gpu, FontGpuResource *resource) {
 
 void font_gpu_destroy(FontGpu *gpu) {
     if (!gpu) return;
-    if (gpu->device && !rhi_device_idle(gpu->device)) return;
+    if (gpu->device &&
+        (rhi_device_frame_active(gpu->device) || !rhi_device_idle(gpu->device))) {
+        return;
+    }
     for (u32 i = 0u; i < 64u; ++i) {
         if (rhi_handle_valid(gpu->pipelines[i])) rhi_pipeline_destroy(gpu->device, gpu->pipelines[i]);
     }

@@ -533,6 +533,10 @@ void       rhi_device_resize(RHIDevice *dev, u32 w, u32 h);
 RHIResult  rhi_device_resize_ex(RHIDevice *dev, u32 w, u32 h);
 
 /* ---- Frame lifecycle ---- */
+/* Conservative ownership query for resource teardown. True while any thread
+ * owns frame recording or an exclusive device operation. A false result does
+ * not make otherwise unsynchronized concurrent device use safe. */
+bool          rhi_device_frame_active(const RHIDevice *dev);
 RHICmdBuffer *rhi_frame_begin(RHIDevice *dev);
 RHICmdBuffer *rhi_frame_begin_ex(RHIDevice *dev, RHIResult *out_result);
 RHICmdBuffer *rhi_frame_acquire_ex(RHIDevice *dev, RHIResult *out_result);
@@ -1036,10 +1040,18 @@ void         rhi_gpu_timer_begin(RHIGPUTimer *t);
 void         rhi_gpu_timer_end(RHIGPUTimer *t);
 f64          rhi_gpu_timer_elapsed_ms(RHIGPUTimer *t);
 
-/* 测试专用分配故障注入（默认关闭）。只编进测试变体 engine_rhi_vulkan_alloc_fault
- * （BREAK_RHI_VK_TESTING=1），发布用的 engine_rhi_vulkan 不含此符号；调用点
- * 必须 #ifdef ENGINE_VULKAN。开启后 vk_allocate_memory 不调用
- * vkAllocateMemory，直接返回 VK_ERROR_OUT_OF_HOST_MEMORY。 */
+/* 测试专用资源故障注入（默认关闭）。只编进测试变体 engine_rhi_vulkan_alloc_fault
+ * （BREAK_RHI_VK_TESTING=1），发布用的 engine_rhi_vulkan 不含这些符号；调用点
+ * 必须 #ifdef ENGINE_VULKAN。全量分配开关让 vk_allocate_memory 直接返回
+ * VK_ERROR_OUT_OF_HOST_MEMORY；其余钩子见下方说明。 */
 #ifdef BREAK_RHI_VK_TESTING
 void rhi_vk_set_alloc_failure_for_test(bool enable);
+/* Fail the first allocation after `successful` further allocations;
+ * UINT32_MAX disables the countdown. Map/wait hooks fail only their named
+ * operation. Wait hooks perform the real wait first, then report a synthetic
+ * error so failure-path tests never leave submitted work in flight. */
+void rhi_vk_set_alloc_failure_after_for_test(u32 successful);
+void rhi_vk_set_map_failure_for_test(bool enable);
+void rhi_vk_set_queue_wait_failure_for_test(bool enable);
+void rhi_vk_set_fence_wait_failure_for_test(bool enable);
 #endif
