@@ -12,6 +12,7 @@ __declspec(dllexport) const char *D3D12SDKPath = ".\\";
 #endif
 
 #include <rhi/rhi_d3d12.h>
+#include <rhi/rhi_blend.h>
 
 #if defined(_WIN32)
 
@@ -3554,8 +3555,10 @@ static ID3D12PipelineState *rhi_d3d12_create_graphics_pso(
             pso.BlendState.RenderTarget[i].SrcBlend = rhi_d3d12_blend_factor(desc->blend_src, false);
             pso.BlendState.RenderTarget[i].DestBlend = rhi_d3d12_blend_factor(desc->blend_dst, true);
             pso.BlendState.RenderTarget[i].BlendOp = D3D12_BLEND_OP_ADD;
-            pso.BlendState.RenderTarget[i].SrcBlendAlpha = rhi_d3d12_blend_factor(desc->blend_src, false);
-            pso.BlendState.RenderTarget[i].DestBlendAlpha = rhi_d3d12_blend_factor(desc->blend_dst, true);
+            pso.BlendState.RenderTarget[i].SrcBlendAlpha = rhi_d3d12_blend_factor(
+                rhi_d3d12_alpha_blend_factor(desc->blend_src, false), false);
+            pso.BlendState.RenderTarget[i].DestBlendAlpha = rhi_d3d12_blend_factor(
+                rhi_d3d12_alpha_blend_factor(desc->blend_dst, true), true);
             pso.BlendState.RenderTarget[i].BlendOpAlpha = D3D12_BLEND_OP_ADD;
         }
     }

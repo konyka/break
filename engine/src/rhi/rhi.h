@@ -548,7 +548,9 @@ bool          rhi_frame_get_damage(const RHIDevice *dev,
                                    RHIPresentRect *rects, u32 capacity,
                                    u32 *out_count);
 void          rhi_set_vsync(RHIDevice *dev, bool enabled);
-/* R172: In-flight frame slot index (Vulkan 0..1 after fence wait; GL always 0). */
+/* R172: In-flight frame slot index. Vulkan/D3D12/Metal expose a bounded slot;
+ * GL exposes its monotonically increasing frame counter. Callers must not
+ * interpret the value as a cross-backend absolute frame number. */
 u32           rhi_frame_index(RHIDevice *dev);
 
 /* ---- Resource creation ---- */

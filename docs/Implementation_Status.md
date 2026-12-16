@@ -17283,3 +17283,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **验证**：资产 24/24、movie_view 35/35；runtime 普通及 ASan+UBSan 均 144/144；真实 CLI、lifecycle roundtrip、资产和命名合同通过。TDD 覆盖范围边界、无包装函数、首 tick 创建视图、默认值、缺表拒绝、错误类登记拒绝、checkpoint 与显式源优先级。id-8 通过 kernel actor slot 核对 `Shake` 类 id，拒绝错误 sidecar 类映射。
 - **全量与复审**：较早提交的一次全量中 `test_core_app_network_remote_projectile_production_reload` 出现 SIGPIPE，单独重跑通过，未修改网络模块。最终完整 CTest 为 679 项 0 失败、4 项按配置跳过。独立复审无遗留 Critical/Important 项；对默认值测试 movie/checkpoint 参数位置的初审误报已核对源码并撤回。
 - **边界**：只交付一个正式场景源，不包含多源、代理扩展体系或 MovieView 瞬态续播；未新增真实 GPU、Windows/macOS 实机验收，完整 CryENGINE 一致性目标仍未完成。
+
+
+## CryFont 直接 GPU 字形四边形与混合生命周期（2026-12-16）
+
+- **功能**：新增独立 `FontGpu` 路径，直接采样字体缓存并消费现有 `FontQuad` 顺序；保留 CPU 合成参考。RHI 支持源/目标混合因子，CPU/GPU 覆盖 8×8 共 64 种组合，连续混合对切分绘制但不重排。
+- **TDD 与真实 GPU**：直接字形、混合矩阵、同命令缓冲多调用、跨帧输入和非有限 NDC 均先建立回归。旧共享资源实现的多调用用例为 `max_diff=200`。修复后 Vulkan（NVIDIA RTX A5000 Laptop GPU）和 OpenGL 4.6（Mesa Intel UHD Graphics TGL GT1）普通运行均 6/6：直接字形点亮 20、差值 0；64 组合差值不超过 2；多调用差值 0；两帧差值均为 0。两后端 ASan+UBSan 也为 6/6，仅 GPU 运行因系统驱动使用 `detect_leaks=0`。CPU `test_font_raster` 3/3、`test_rhi_capabilities` 59/59，ASan leak 检测保持开启。
+- **复审修复**：D3D12 alpha 槽改用 `rhi_d3d12_alpha_blend_factor`，禁止把 `*_COLOR` 写入 alpha；纯映射测试 1/1。纹理/VBO 改为逐调用 `initial_data` 创建的不可变资源，8 个槽按帧槽变化保守回收，销毁先等待设备空闲。补齐尺寸、计数、分配和计算后 NDC 检查，失败时不提交绘制。跨帧测试曾因夹具颜色写反而得到 150/150，核对 CPU 公式后只修正测试输入。
+- **边界**：8 个同时保留调用的上限是正确性/有界内存取舍，不是生产批处理或性能方案；统一 canvas 集成未交付。D3D12 纯映射测试不等于设备验收，D3D12/Metal 真实绘制、Windows/macOS 实体机均未运行。本切片不表示完整 CryENGINE 一致性目标完成。

@@ -6,9 +6,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct FontGpuVertex {
+struct FontGpuVertex {
     f32 x, y, u, v, r, g, b, a;
-} FontGpuVertex;
+};
 
 bool font_gpu_init(FontGpu *gpu, RHIDevice *device) {
     if (!gpu || !device) return false;
@@ -25,8 +25,21 @@ bool font_gpu_init(FontGpu *gpu, RHIDevice *device) {
     return rhi_handle_valid(gpu->sampler);
 }
 
+static void font_gpu_resource_release(FontGpu *gpu, FontGpuResource *resource) {
+    if (rhi_handle_valid(resource->texture)) {
+        rhi_texture_destroy(gpu->device, resource->texture);
+    }
+    if (rhi_handle_valid(resource->vertex_buffer)) {
+        rhi_buffer_destroy(gpu->device, resource->vertex_buffer);
+    }
+    free(resource->rgba);
+    free(resource->vertices);
+    memset(resource, 0, sizeof(*resource));
+}
+
 void font_gpu_destroy(FontGpu *gpu) {
     if (!gpu) return;
+    if (gpu->device && !rhi_device_idle(gpu->device)) return;
     for (u32 i = 0u; i < 64u; ++i) {
         if (rhi_handle_valid(gpu->pipelines[i])) rhi_pipeline_destroy(gpu->device, gpu->pipelines[i]);
     }
@@ -34,11 +47,29 @@ void font_gpu_destroy(FontGpu *gpu) {
     if (rhi_handle_valid(gpu->fragment_shader)) {
         rhi_shader_destroy(gpu->device, gpu->fragment_shader);
     }
-    if (rhi_handle_valid(gpu->texture)) rhi_texture_destroy(gpu->device, gpu->texture);
+    for (u32 i = 0u; i < FONT_GPU_RESOURCE_SLOTS; ++i) {
+        font_gpu_resource_release(gpu, &gpu->resources[i]);
+    }
     if (rhi_handle_valid(gpu->sampler)) rhi_sampler_destroy(gpu->device, gpu->sampler);
-    if (rhi_handle_valid(gpu->vertex_buffer)) rhi_buffer_destroy(gpu->device, gpu->vertex_buffer);
-    free(gpu->rgba);
     memset(gpu, 0, sizeof(*gpu));
+}
+
+static FontGpuResource *font_gpu_resource_acquire(FontGpu *gpu) {
+    const u32 frame = rhi_frame_index(gpu->device);
+    if (gpu->frame_valid && frame != gpu->last_frame) {
+        for (u32 i = 0u; i < FONT_GPU_RESOURCE_SLOTS; ++i) {
+            FontGpuResource *resource = &gpu->resources[i];
+            if (!resource->used) continue;
+            if (resource->age < 3u) ++resource->age;
+            if (resource->age > 2u) font_gpu_resource_release(gpu, resource);
+        }
+    }
+    gpu->last_frame = frame;
+    gpu->frame_valid = true;
+    for (u32 i = 0u; i < FONT_GPU_RESOURCE_SLOTS; ++i) {
+        if (!gpu->resources[i].used) return &gpu->resources[i];
+    }
+    return NULL;
 }
 
 static i32 font_gpu_blend_index(i32 src, i32 dst) {
@@ -120,27 +151,20 @@ static bool font_gpu_pipeline(FontGpu *gpu, u32 index) {
     return rhi_handle_valid(gpu->pipelines[index]);
 }
 
-static bool font_gpu_texture(FontGpu *gpu, const u8 *coverage, u32 width, u32 height) {
-    if (height != 0u && width > SIZE_MAX / (height * 4u)) return false;
-    const usize size = (usize)width * height * 4u;
-    if (gpu->texture_width == width && gpu->texture_height == height &&
-        rhi_handle_valid(gpu->texture) && gpu->rgba && gpu->rgba_size >= size) {
-        for (usize i = 0u; i < (usize)width * height; ++i) {
-            gpu->rgba[i * 4u + 0u] = 255u;
-            gpu->rgba[i * 4u + 1u] = 255u;
-            gpu->rgba[i * 4u + 2u] = 255u;
-            gpu->rgba[i * 4u + 3u] = coverage[i];
-        }
-        rhi_texture_upload_mip(gpu->device, gpu->texture, 0u, width, height, gpu->rgba, size);
-        return true;
-    }
-    u8 *pixels = (u8 *)malloc(size);
-    if (!pixels) return false;
-    for (usize i = 0u; i < (usize)width * height; ++i) {
-        pixels[i * 4u + 0u] = 255u;
-        pixels[i * 4u + 1u] = 255u;
-        pixels[i * 4u + 2u] = 255u;
-        pixels[i * 4u + 3u] = coverage[i];
+static bool font_gpu_quad_vertices(const FontQuad *quad, f32 width, f32 height,
+                                   FontGpuVertex out[6]);
+
+static bool font_gpu_texture(FontGpu *gpu, FontGpuResource *resource,
+                             const u8 *coverage, u32 width, u32 height) {
+    const usize texel_count = (usize)width * (usize)height;
+    const usize size = texel_count * 4u;
+    resource->rgba = (u8 *)malloc(size);
+    if (!resource->rgba) return false;
+    for (usize i = 0u; i < texel_count; ++i) {
+        resource->rgba[i * 4u + 0u] = 255u;
+        resource->rgba[i * 4u + 1u] = 255u;
+        resource->rgba[i * 4u + 2u] = 255u;
+        resource->rgba[i * 4u + 3u] = coverage[i];
     }
     RHITextureDesc desc;
     memset(&desc, 0, sizeof(desc));
@@ -148,42 +172,39 @@ static bool font_gpu_texture(FontGpu *gpu, const u8 *coverage, u32 width, u32 he
     desc.height = height;
     desc.format = RHI_FORMAT_R8G8B8A8_UNORM;
     desc.mip_levels = 1u;
-    desc.data = pixels;
-    RHITexture texture = rhi_texture_create(gpu->device, &desc);
-    if (!rhi_handle_valid(texture)) {
-        free(pixels);
-        return false;
-    }
-    if (rhi_handle_valid(gpu->texture)) rhi_texture_destroy(gpu->device, gpu->texture);
-    free(gpu->rgba);
-    gpu->texture = texture;
-    gpu->rgba = pixels;
-    gpu->rgba_size = size;
-    gpu->texture_width = width;
-    gpu->texture_height = height;
-    return true;
+    desc.data = resource->rgba;
+    resource->texture = rhi_texture_create(gpu->device, &desc);
+    return rhi_handle_valid(resource->texture);
 }
 
-static bool font_gpu_vertices(FontGpu *gpu, usize required) {
-    if (required <= gpu->vertex_capacity) return true;
+static bool font_gpu_vertices(FontGpu *gpu, FontGpuResource *resource,
+                              const FontQuad *quads, u32 quad_count,
+                              f32 width, f32 height) {
+    const usize size = (usize)quad_count * 6u * sizeof(FontGpuVertex);
+    resource->vertices = (FontGpuVertex *)malloc(size);
+    if (!resource->vertices) return false;
+    for (u32 i = 0u; i < quad_count; ++i) {
+        if (!font_gpu_quad_vertices(&quads[i], width, height,
+                                    &resource->vertices[(usize)i * 6u])) {
+            return false;
+        }
+    }
     RHIBufferDesc desc;
     memset(&desc, 0, sizeof(desc));
     desc.usage = RHI_BUFFER_USAGE_VERTEX;
-    desc.size = required;
-    RHIBuffer buffer = rhi_buffer_create(gpu->device, &desc);
-    if (!rhi_handle_valid(buffer)) return false;
-    if (rhi_handle_valid(gpu->vertex_buffer)) rhi_buffer_destroy(gpu->device, gpu->vertex_buffer);
-    gpu->vertex_buffer = buffer;
-    gpu->vertex_capacity = required;
-    return true;
+    desc.size = size;
+    desc.initial_data = resource->vertices;
+    resource->vertex_buffer = rhi_buffer_create(gpu->device, &desc);
+    return rhi_handle_valid(resource->vertex_buffer);
 }
 
-static void font_gpu_quad_vertices(const FontQuad *quad, f32 width, f32 height,
+static bool font_gpu_quad_vertices(const FontQuad *quad, f32 width, f32 height,
                                    FontGpuVertex out[6]) {
     const f32 x0 = quad->x0 / width * 2.0f - 1.0f;
     const f32 x1 = quad->x1 / width * 2.0f - 1.0f;
     const f32 y0 = 1.0f - quad->y0 / height * 2.0f;
     const f32 y1 = 1.0f - quad->y1 / height * 2.0f;
+    if (!isfinite(x0) || !isfinite(x1) || !isfinite(y0) || !isfinite(y1)) return false;
     const f32 r = (f32)quad->r / 255.0f;
     const f32 g = (f32)quad->g / 255.0f;
     const f32 b = (f32)quad->b / 255.0f;
@@ -194,6 +215,7 @@ static void font_gpu_quad_vertices(const FontQuad *quad, f32 width, f32 height,
     out[3] = (FontGpuVertex){x1, y0, quad->u1, quad->v0, r, g, b, a};
     out[4] = (FontGpuVertex){x1, y1, quad->u1, quad->v1, r, g, b, a};
     out[5] = (FontGpuVertex){x0, y1, quad->u0, quad->v1, r, g, b, a};
+    return true;
 }
 
 bool font_gpu_draw(FontGpu *gpu, RHICmdBuffer *cmd,
@@ -202,39 +224,42 @@ bool font_gpu_draw(FontGpu *gpu, RHICmdBuffer *cmd,
                    u32 viewport_width, u32 viewport_height) {
     if (!gpu || !cmd) return false;
     if (quad_count == 0u) return true;
-    if (!coverage || !quads || texture_width == 0u || texture_height == 0u ||
-        viewport_width == 0u || viewport_height == 0u) {
+    if (!gpu->device || !coverage || !quads || texture_width == 0u || texture_height == 0u ||
+        viewport_width == 0u || viewport_height == 0u ||
+        texture_width > RHI_MAX_DRAWABLE_DIMENSION ||
+        texture_height > RHI_MAX_DRAWABLE_DIMENSION ||
+        viewport_width > RHI_MAX_DRAWABLE_DIMENSION ||
+        viewport_height > RHI_MAX_DRAWABLE_DIMENSION ||
+        quad_count > UINT32_MAX / 6u) {
         return false;
     }
+#if SIZE_MAX <= UINT32_MAX
+    if ((usize)quad_count > SIZE_MAX / (6u * sizeof(FontGpuVertex))) return false;
+#endif
     for (u32 i = 0u; i < quad_count; ++i) {
         const FontQuad *q = &quads[i];
+        FontGpuVertex validated[6];
         if (!isfinite(q->x0) || !isfinite(q->y0) || !isfinite(q->x1) || !isfinite(q->y1) ||
             !isfinite(q->u0) || !isfinite(q->v0) || !isfinite(q->u1) || !isfinite(q->v1) ||
             font_gpu_blend_index(q->blend_src, q->blend_dst) < 0 ||
-            !font_gpu_pipeline(gpu, (u32)font_gpu_blend_index(q->blend_src, q->blend_dst))) {
+            !font_gpu_quad_vertices(q, (f32)viewport_width, (f32)viewport_height, validated)) {
             return false;
         }
     }
-    if (!font_gpu_texture(gpu, coverage, texture_width, texture_height) ||
-        !font_gpu_vertices(gpu, (usize)quad_count * 6u * sizeof(FontGpuVertex))) {
+    for (u32 i = 0u; i < quad_count; ++i) {
+        const u32 index = (u32)font_gpu_blend_index(quads[i].blend_src, quads[i].blend_dst);
+        if (!font_gpu_pipeline(gpu, index)) return false;
+    }
+    FontGpuResource *resource = font_gpu_resource_acquire(gpu);
+    if (!resource) return false;
+    if (!font_gpu_texture(gpu, resource, coverage, texture_width, texture_height) ||
+        !font_gpu_vertices(gpu, resource, quads, quad_count,
+                           (f32)viewport_width, (f32)viewport_height)) {
+        font_gpu_resource_release(gpu, resource);
         return false;
     }
-    for (u32 first = 0u; first < quad_count;) {
-        u32 last = first + 1u;
-        while (last < quad_count && quads[last].blend_src == quads[first].blend_src &&
-               quads[last].blend_dst == quads[first].blend_dst) {
-            ++last;
-        }
-        for (u32 i = first; i < last; ++i) {
-            FontGpuVertex vertices[6];
-            font_gpu_quad_vertices(&quads[i], (f32)viewport_width, (f32)viewport_height,
-                                   vertices);
-            rhi_buffer_update_region(gpu->device, gpu->vertex_buffer,
-                                     (usize)i * 6u * sizeof(FontGpuVertex), vertices,
-                                     sizeof(vertices));
-        }
-        first = last;
-    }
+    resource->age = 0u;
+    resource->used = true;
     rhi_cmd_set_viewport(cmd, 0.0f, 0.0f, (f32)viewport_width, (f32)viewport_height, 0.0f, 1.0f);
     rhi_cmd_set_scissor(cmd, 0, 0, viewport_width, viewport_height);
     for (u32 first = 0u; first < quad_count;) {
@@ -243,13 +268,15 @@ bool font_gpu_draw(FontGpu *gpu, RHICmdBuffer *cmd,
                quads[last].blend_dst == quads[first].blend_dst) {
             ++last;
         }
+        const u32 draw_count = last - first;
+        if (draw_count > UINT32_MAX / 6u) return false;
         const u32 index = (u32)font_gpu_blend_index(quads[first].blend_src,
                                                     quads[first].blend_dst);
         rhi_cmd_bind_pipeline(cmd, gpu->pipelines[index]);
-        rhi_cmd_bind_texture(cmd, gpu->texture, gpu->sampler, 0u);
-        rhi_cmd_bind_vertex_buffer(cmd, gpu->vertex_buffer,
+        rhi_cmd_bind_texture(cmd, resource->texture, gpu->sampler, 0u);
+        rhi_cmd_bind_vertex_buffer(cmd, resource->vertex_buffer,
                                    (usize)first * 6u * sizeof(FontGpuVertex));
-        rhi_cmd_draw_base(cmd, (last - first) * 6u, 1u, 0u);
+        rhi_cmd_draw_base(cmd, draw_count * 6u, 1u, 0u);
         first = last;
     }
     return true;

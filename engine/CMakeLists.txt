@@ -4037,8 +4037,14 @@ if(ENGINE_BUILD_TESTS)
     set_tests_properties(test_myui_break_rhi_clip PROPERTIES
         LABELS "graphics;platform_runtime" SKIP_RETURN_CODE 77 TIMEOUT 60)
 
-    # The font chain (layout, slot cache, reference quads, CPU composite)
-    # drawn on the real device through the myui RHI canvas.
+    # D3D12 alpha blend mapping is testable without Windows SDK headers;
+    # this is a platform contract, not a real-device rendering test.
+    add_executable(test_rhi_d3d12_blend tests/test_rhi_d3d12_blend.c)
+    target_include_directories(test_rhi_d3d12_blend PRIVATE ${TEST_INCLUDE_DIRS})
+    add_test(NAME test_rhi_d3d12_blend COMMAND test_rhi_d3d12_blend)
+    set_tests_properties(test_rhi_d3d12_blend PROPERTIES LABELS "headless;platform_contract")
+
+    # The CPU-composited font image and direct glyph quads on a real device.
     add_executable(test_font_gpu tests/test_font_gpu.c src/myui/myr/my_vgcanvas_break_rhi.c
         src/ui/font_gpu.c src/ui/font_raster.c src/ui/font_cache_myui.c src/ui/font_cache.c src/ui/font_draw.c
         src/ui/font_layout.c)

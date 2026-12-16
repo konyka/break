@@ -4,7 +4,7 @@
 
 **Goal:** Draw existing `FontQuad` records directly from their coverage texture on the GPU, including every blend mode represented by the current font description constants, while preserving the existing CPU-composite path.
 
-**Architecture:** Add a small `ui/font_gpu` renderer with its own texture, nearest sampler, growing vertex buffer and 64 on-demand blend pipelines. Extend `RHIPipelineDesc` with source/destination factors whose zero defaults preserve the old alpha blend. Extend the CPU raster only where the existing font constants already require source/destination-color or destination-alpha factors. Reuse `font.vert` / `font.frag`; do not touch the canvas atlas or its run batching.
+**Architecture:** Add a small `ui/font_gpu` renderer with a nearest sampler, 64 on-demand blend pipelines and eight bounded slots of per-call immutable texture/vertex-buffer resources. Extend `RHIPipelineDesc` with source/destination factors whose zero defaults preserve the old alpha blend. Extend the CPU raster only where the existing font constants already require source/destination-color or destination-alpha factors. Reuse `font.vert` / `font.frag`; do not touch the canvas atlas or its run batching.
 
 **Tech Stack:** C11, existing `FontCache` / `FontDraw` / `FontRaster`, RHI OpenGL/Vulkan/Metal/D3D12, CMake/CTest, the existing bitmap font and offscreen readback tests.
 
@@ -15,7 +15,7 @@
 - `RHI_BLEND_DEFAULT=0` must preserve `SRC_ALPHA` / `ONE_MINUS_SRC_ALPHA` for old descriptors. `alpha_blend=false` still disables blending and `alpha_blend_color_only` still disables only the secondary MRT target.
 - Reuse the reference quad order. Split only at consecutive blend-pair changes and upload all vertices for a call before issuing any draw. Never reorder by pass or blend pair.
 - The `FontGpu` caller owns the command buffer and target. `font_gpu_draw` executes immediately, sets the full-target viewport/scissor and uses `x_ndc=x/w*2-1`, `y_ndc=1-y/h*2`. Coverage expands to white RGB plus alpha, sampled with nearest filtering.
-- Invalid input or resource failure returns false before any draw. Texture storage is replaced when dimensions change; the vertex buffer only grows. Every pipeline, shader, texture, sampler, buffer and CPU expansion allocation has a matching destroy.
+- Invalid input or resource failure returns false before any draw. Every call creates its texture and VBO with complete `initial_data`; no update overwrites an earlier call's input. Eight slots are retired conservatively after three observed frame-slot changes, and slot exhaustion returns false. Destruction waits for device idle before releasing every pipeline, shader, texture, sampler, buffer and CPU allocation; idle failure retains ownership for a retry.
 - `font_raster_quads` keeps its established coordinate, coverage, alpha and rounding rules. Only add the missing factor semantics required by the existing constants; update the old unsupported-mode assertion with an independently computed expected value instead of deleting coverage.
 - Run from `/home/timeshift/opensource/break` on the user-authorized `master` checkout. Use `build-predict` for normal tests and `build-cry-asan` with `ASAN_OPTIONS=detect_leaks=1:halt_on_error=1` and `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`.
 - GPU tests run from `engine` so `shaders/` resolves. Use `BREAK_RHI_BACKEND=opengl` for the explicit OpenGL run. Device absence returns 77 and is a skip, not a pass. D3D12/Metal are not claimed as real-device results unless actually run.
@@ -58,7 +58,7 @@
 
 - [ ] **Step 1: Make the unsupported CPU blend case fail and pin the enum boundary**
 
-In `test_font_raster.c` `blend_modes`, retain the preceding additive and zero checks. After the full-coverage source-colored quad over a 150-valued destination, change the `FONT_BLSRC_DSTCOL` expectation from 150 to the independently derived 147:
+In `test_font_raster.c` `blend_modes`, retain the preceding additive and zero checks. After the full-coverage source-colored quad over a 150-valued destination, change the `FONT_BLSRC_DSTCOL` expectation from 150 to the independently derived 118:
 
 ```c
 /* 100 * (150 / 255) + 150 * (100 / 255) = 117.647..., rounded to 118. */
@@ -71,7 +71,7 @@ Add to the descriptor-default test: `RHI_BLEND_DEFAULT` is valid, every factor t
 
 Add the enum, descriptor fields and inline validation. At the start of each backend's pipeline creation, reject invalid source or destination factors with `RHI_HANDLE_NULL`. Map `RHI_BLEND_DEFAULT` separately per argument to the old `SRC_ALPHA` or `ONE_MINUS_SRC_ALPHA` default; map all other values to the native ZERO/ONE/SRC_ALPHA/ONE_MINUS_SRC_ALPHA/DST_ALPHA/ONE_MINUS_DST_ALPHA/SRC_COLOR/ONE_MINUS_SRC_COLOR/DST_COLOR/ONE_MINUS_DST_COLOR constants for both color and alpha.
 
-In `rhi_gl.c`, store both factors in `GLPipelineData` and use them in the `glBlendFunc` / `glBlendFunci(0, ...)` paths. In `rhi_vk.c`, fill all four factor fields of the attachment. In `rhi_metal.m`, fill the RGB and alpha factors. In `rhi_d3d12.c`, fill `SrcBlend`, `DestBlend`, `SrcBlendAlpha` and `DestBlendAlpha`. Preserve `alpha_blend_color_only` behavior exactly.
+In `rhi_gl.c`, store both factors in `GLPipelineData` and use them in the `glBlendFunc` / `glBlendFunci(0, ...)` paths. In `rhi_vk.c`, fill all four factor fields of the attachment. In `rhi_metal.m`, fill the RGB and alpha factors. In `rhi_d3d12.c`, fill `SrcBlend`, `DestBlend`, `SrcBlendAlpha` and `DestBlendAlpha`; the alpha fields use `rhi_d3d12_alpha_blend_factor` so no forbidden `D3D12_BLEND_*_COLOR` value reaches an alpha slot. Preserve `alpha_blend_color_only` behavior exactly.
 
 Change the raster factor helper to receive source color, destination color, source alpha and destination alpha. Return these factors for the existing modes:
 
@@ -104,17 +104,23 @@ Run `test_font_raster` and `test_rhi_capabilities` normally and with ASan+UBSan.
 - Consumes: `FontQuad`, `RHIBlendFactor`, `font.vert` / `font.frag`, and the caller's live target/command buffer.
 - Produces:
   ```c
+  typedef struct FontGpuVertex FontGpuVertex;
+  typedef struct FontGpuResource {
+      RHITexture texture;
+      RHIBuffer vertex_buffer;
+      u8 *rgba;
+      FontGpuVertex *vertices;
+      u32 age;
+      bool used;
+  } FontGpuResource;
   typedef struct FontGpu {
       RHIDevice *device;
       RHIShader vertex_shader, fragment_shader;
       RHIPipeline pipelines[64];
-      RHITexture texture;
       RHISampler sampler;
-      RHIBuffer vertex_buffer;
-      usize vertex_capacity;
-      u8 *rgba;
-      usize rgba_size;
-      u32 texture_width, texture_height;
+      FontGpuResource resources[8];
+      u32 last_frame;
+      bool frame_valid;
   } FontGpu;
 
   bool font_gpu_init(FontGpu *gpu, RHIDevice *device);
@@ -133,7 +139,7 @@ Add `src/ui/font_gpu.c` to the `test_font_gpu` source list. Run `make -C build-p
 
 - [ ] **Step 2: Implement resource ownership and validation**
 
-Implement `font_gpu_init` with zeroed ownership and a nearest sampler. `font_gpu_destroy` releases all 64 pipelines, both shaders, texture, sampler, VBO and expanded RGBA allocation; it does not destroy the borrowed device or command buffer.
+Implement `font_gpu_init` with zeroed ownership and a nearest sampler. `font_gpu_destroy` waits for device idle, then releases all 64 pipelines, both shaders, sampler and every per-call texture/VBO/CPU allocation; it does not destroy the borrowed device or command buffer. If idle fails it returns without releasing ownership so the caller can retry.
 
 `font_gpu_draw` rejects null GPU/cmd, zero dimensions, missing coverage/quads and any non-finite quad position/UV. A zero quad count succeeds without touching the texture or shader files. Source flags are 1..8 and destination flags are 0x10..0x80 in steps of 0x10. The pipeline index is:
 
@@ -143,7 +149,7 @@ index = (quad->blend_src - 1) * 8 + ((quad->blend_dst >> 4) - 1);
 
 Map `FONT_BLSRC_DSTCOL`/`ONEMINUSDSTCOL` to `RHI_BLEND_DST_COLOR`/`RHI_BLEND_ONE_MINUS_DST_COLOR`, `FONT_BLDST_SRCCOL`/`ONEMINUSSRCCOL` to `RHI_BLEND_SRC_COLOR`/`RHI_BLEND_ONE_MINUS_SRC_COLOR`, and the remaining source/destination values to their matching `RHIBlendFactor`. Unknown values return false.
 
-Create the coverage expansion and texture on first use or when dimensions change. On later same-size draws, upload the changed coverage with `rhi_texture_upload_mip`. `R=G=B=255` and `A=coverage` is mandatory because the existing `font.frag` reads `.a`.
+For every call, allocate the coverage expansion and create a new texture with that complete RGBA array as `initial_data`; do not call `rhi_texture_upload_mip`. `R=G=B=255` and `A=coverage` is mandatory because the existing `font.frag` reads `.a`. Reject dimensions above `RHI_MAX_DRAWABLE_DIMENSION` and perform size arithmetic in `usize`.
 
 Load vertex/fragment shaders once with `shader_variant_path` for the current capabilities. On first use of a blend index, create a pipeline with `vertex_stride=sizeof(FontGpuVertex)`, `uses_textures=true`, `depth_write_disable=true`, `disable_culling=true`, `alpha_blend=true`, `font_vertex=true`, and the pair's `blend_src`/`blend_dst`. Keep the shaders alive for every pipeline. All required pipelines must exist before drawing anything.
 
@@ -151,7 +157,7 @@ Load vertex/fragment shaders once with `shader_variant_path` for the current cap
 
 Encode two triangles as `(x0,y0,u0,v0)`, `(x1,y0,u1,v0)`, `(x0,y1,u0,v1)`, `(x1,y0,u1,v0)`, `(x1,y1,u1,v1)`, `(x0,y1,u0,v1)`. `FontGpuVertex` contains eight floats `(x,y,u,v,r,g,b,a)`; colors are divided by 255 and positions converted by the global constraint formula. Group only consecutive matching blend pairs.
 
-Grow the VBO to at least `quad_count * 6 * sizeof(FontGpuVertex)`. For each consecutive run, upload its six-vertex records at `first_quad * 6 * sizeof(FontGpuVertex)` using `rhi_buffer_update_region`. After every upload is complete, for each run bind its pipeline, atlas texture and VBO byte offset, then issue `rhi_cmd_draw_base(cmd, run_quad_count * 6, 1, 0)`. Do not overwrite one VBO between draw calls.
+Allocate `quad_count * 6 * sizeof(FontGpuVertex)` with checked arithmetic and create a fresh VBO with the complete array as `initial_data`; do not call `rhi_buffer_update_region`. Reject non-finite computed NDC before creating any resource. For each run bind its pipeline, this call's texture and VBO byte offset, then issue `rhi_cmd_draw_base(cmd, run_quad_count * 6, 1, 0)` with checked multiplication. Keep each call's resource in one of eight slots and retire only after three observed frame-index changes; the D3D12/Metal parity index is not an absolute frame number.
 
 Run the test from the shader root:
 
@@ -166,7 +172,9 @@ Expected: the old image test and the new direct test pass on the real available 
 ### Task 3: Full blend matrix, mutation checks, and delivery
 
 **Files:**
-- Test: `engine/tests/test_font_gpu.c` (adds one blend-matrix test).
+- Test: `engine/tests/test_font_gpu.c` (blend matrix, same-command-buffer, cross-frame and non-finite-NDC regressions).
+- Test: `engine/tests/test_rhi_d3d12_blend.c` with `engine/src/rhi/rhi_blend.h` (platform-independent alpha mapping).
+- Modify: `engine/src/ui/font_gpu.{h,c}`, `engine/src/rhi/rhi_d3d12.c`, and `engine/CMakeLists.txt` for the review fixes.
 - Modify: `docs/design/font_layout.md`, `docs/cross_engine/missing_capabilities.md`, and `docs/Implementation_Status.md`.
 
 **Interfaces:**
@@ -183,9 +191,11 @@ Add `font_gpu_supports_all_pass_blend_factors`. Use a 1×1 coverage texel of 128
 
 This covers 64 real pipeline combinations and ensures color and alpha blend mappings, source/destination-color modes and destination-alpha behavior are exercised. The original direct-font test must remain to cover actual glyph UVs and the cache layout.
 
+Add `font_gpu_two_calls_preserve_immutable_inputs` and `font_gpu_frames_preserve_immutable_inputs`, each comparing against independently rasterized images. Add `font_gpu_rejects_nonfinite_ndc` with `FLT_MAX` coordinates and a one-pixel viewport. The shared-resource implementation fails the two-call case with `max_diff=200`. Add `test_rhi_d3d12_blend` to cover every RGB-to-alpha conversion and both default factors without requiring Windows SDK headers.
+
 - [ ] **Step 2: Verify matrix behavior and a targeted mutation**
 
-Run the complete `test_font_gpu` normally on Vulkan and OpenGL, and under ASan+UBSan with `detect_leaks=0` only for the system-driver GPU run (do not disable leak detection for the ordinary CPU tests). Expect 3/3 on each real backend.
+Run the complete `test_font_gpu` normally on Vulkan and OpenGL, and under ASan+UBSan with `detect_leaks=0` only for the system-driver GPU run (do not disable leak detection for the ordinary CPU tests). Expect 6/6 on each real backend, with two-call and both frame differences of zero. The D3D12 mapping test is 1/1 and is not device evidence.
 
 Temporarily change one destination-color mapping to source-alpha. The corresponding matrix case must fail. Restore the exact mapping and rerun green. Also check that a rejected out-of-range factor returns `RHI_HANDLE_NULL` through the new validation helper rather than silently selecting a blend mode. Commit with `font: cover all glyph blend modes`.
 
@@ -198,3 +208,14 @@ Commit implementation first, then run `cmake --build build-predict -j16` and `ct
 - [ ] **Step 4: Independent review, final contracts, and push**
 
 Request a read-only reviewer for the blend maps, validation/resource cleanup, texture orientation, vertex layout/order and CPU/GPU evidence. Add failing regressions for every Critical or Important finding and rerun the appropriate tests. Record actual full-suite and review outcomes, run the archive/naming/source-encoding contracts on the final HEAD, fetch/rebase if needed, then `git push origin master`. Confirm clean status and equal local/remote SHAs. Do not claim the overall CryENGINE goal or unrun platform/device acceptance is complete.
+
+
+## Independent-review correction record (2026-12-16)
+
+The first review rejected the shared-resource implementation. The follow-up work is part of this plan, not an optional cleanup:
+
+1. D3D12 alpha slots must never receive `D3D12_BLEND_*_COLOR`; RGB retains the direct color mapping, while alpha uses the new pure mapping helper. The Linux test validates only this mapping, not a D3D12 device.
+2. A single reused texture/VBO allowed later calls to overwrite earlier command-stream input. Per-call immutable resources and bounded, conservative retirement replace it. `font_gpu_destroy` drains the device before releasing anything.
+3. Texture dimensions are bounded before `usize` arithmetic, quad/vertex counts are checked before allocation and draw, and computed NDC must be finite. No invalid input may create a texture/VBO or issue a draw.
+4. Coverage and vertices use create-time `initial_data`, removing the font renderer's dependence on void update APIs. Any resource-creation failure aborts the call before draw submission.
+5. The two-frame test initially used the second color for the first draw and the first color for the second, producing an expected `150/150` mismatch under `ONE/ZERO`. The fixture was corrected after comparing it with the CPU raster formula; production code was not changed to hide that test error.
