@@ -87,6 +87,8 @@ typedef struct BreakCombatSessionStats {
     u64 projectile_errors;
     u64 projectile_events_sent;
     u64 projectile_send_failed;
+    /* Last successful launch; its transaction is the same fire sequence. */
+    u64 last_projectile_id;
 } BreakCombatSessionStats;
 
 BreakCombatSession *break_combat_session_create(const BreakCombatSessionConfig *config);

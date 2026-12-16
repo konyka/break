@@ -71,6 +71,31 @@ def spread_random(state):
     return state, (z >> 40) / 16777215.0 - 0.5
 
 
+def apply_spread(direction, spread_degrees, rx, rz):
+    magnitude = length(direction)
+    vx, vy, vz = direction[0] / magnitude, -direction[2] / magnitude, direction[1] / magnitude
+    m00, m01, m10, m11, m21, m22 = 1.0, 0.0, 0.0, 0.0, vz, 0.0
+    planar = math.sqrt(vx * vx + vy * vy)
+    if planar > 0.0001:
+        m00, m01 = vy / planar, vx
+        m10, m11 = -vx / planar, vy
+        m22 = planar
+    ay = math.asin(0.0)
+    if abs(abs(ay) - math.pi * 0.5) < 0.01:
+        ax, az = 0.0, math.atan2(-m01, m11)
+    else:
+        ax, az = math.atan2(m21, m22), math.atan2(m10, m00)
+    radians = math.radians(spread_degrees)
+    ax += rx * radians
+    az += rz * radians
+    sx, cx, sy, cy, sz, cz = (math.sin(ax), math.cos(ax), math.sin(ay),
+                              math.cos(ay), math.sin(az), math.cos(az))
+    c0 = sy * cz * sx - cx * sz
+    c1 = sy * sz * sx + cx * cz
+    c2 = cy * sx
+    return normalize([c0, c2, -c1])
+
+
 def check_sequence(server, production):
     actual = trace_fields(production, "network_client_stats")
     required = {
@@ -102,6 +127,22 @@ def check_sequence(server, production):
         " projectile_events_sent=4 projectile_send_failed=0")
     if server_stats not in server:
         fail("incorrect two-shot authoritative server stats")
+    expected_events = [
+        "event=network_client_projectile kind=spawn event_id=1 projectile=1 level=1 active=1",
+        "event=network_client_combat kind=shot event_id=2 level=1 transaction=1 source=4294967297 target=0 weapon=1 health=0 dead=0 valid=0",
+        "event=network_client_combat kind=damage event_id=3 level=1 transaction=1 source=4294967297 target=4294967298 weapon=1 health=93 dead=0 valid=1",
+        "event=network_client_projectile kind=retire event_id=4 projectile=1 level=1 active=0",
+        "event=network_client_projectile kind=spawn event_id=5 projectile=2 level=1 active=1",
+        "event=network_client_combat kind=shot event_id=6 level=1 transaction=2 source=4294967297 target=0 weapon=1 health=93 dead=0 valid=1",
+        "event=network_client_combat kind=damage event_id=7 level=1 transaction=2 source=4294967297 target=4294967298 weapon=1 health=86 dead=0 valid=1",
+        "event=network_client_projectile kind=retire event_id=8 projectile=2 level=1 active=0",
+    ]
+    previous = -1
+    for expected_event in expected_events:
+        event_at = production.find(expected_event)
+        if event_at < 0 or event_at <= previous:
+            fail("missing or out-of-order event: " + expected_event)
+        previous = event_at
 
     sends = re.findall(
         r"event=network_client_fire phase=send sequence=([0-9]+) level=1 view_tick=[0-9]+"
@@ -113,8 +154,15 @@ def check_sequence(server, production):
         r"event=network_projectile_launch tick=([0-9]+) count=([0-9]+)\n", server)]
     if [count for _, count in launches] != [1, 2]:
         fail("expected cumulative launch counts 1 and 2, got %r" % launches)
-    if launches[0][0] == launches[1][0]:
-        fail("the two shots must have different authoritative launch ticks")
+    if launches[1][0] <= launches[0][0] + 1:
+        fail("the two shots need an intervening idle tick: %r" % launches)
+    launch_shots = [(int(match.group(1)), int(match.group(2)), int(match.group(3)))
+                    for match in re.finditer(
+        r"event=network_projectile_launch_shot tick=([0-9]+) projectile=([0-9]+)"
+        r" transaction=([0-9]+)\n", server)]
+    expected_shots = [(launches[0][0], 1, 1), (launches[1][0], 2, 2)]
+    if launch_shots != expected_shots:
+        fail("launch shot identities %r do not match %r" % (launch_shots, expected_shots))
     users = {}
     for match in re.finditer(
             r"event=user tick=([0-9]+) generation=1 x=" + NUMBER + " y=" + NUMBER +
@@ -138,8 +186,8 @@ def check_sequence(server, production):
         if tick not in users or tick - 1 not in users:
             fail("shot %d launch tick %d lacks User history" % (index + 1, tick))
         spawn = re.search(
-            r"event=network_client_projectile_geometry event_id=[0-9]+ projectile=" +
-            str(index + 1) + r" level=1 position=" + VEC + " direction=" + VEC +
+            r"event=network_client_projectile_geometry event_id=" + str(1 + index * 4) +
+            r" projectile=" + str(index + 1) + r" level=1 position=" + VEC + " direction=" + VEC +
             r" inherited=" + VEC + "\n", production)
         if not spawn:
             fail("missing SPAWN geometry for projectile %d" % (index + 1))
@@ -158,6 +206,10 @@ def check_sequence(server, production):
         ax = math.radians(rx * spread)
         az = math.radians(rz * spread)
         expected = math.degrees(math.acos(math.cos(ax) * math.cos(az)))
+        expected_direction = apply_spread(normalize(sub(claim, position)), spread, rx, rz)
+        if any(abs(spawn_direction[i] - expected_direction[i]) > 1e-5 for i in range(3)):
+            fail("shot %d direction %r does not match signed rotation %r" %
+                 (index + 1, spawn_direction, expected_direction))
         deviation = angle_deg(spawn_direction, sub(claim, position))
         scale = max(0.0, dot(normalize(velocity), normalize(spawn_direction)))
         expected_inherited = [v * scale for v in velocity]

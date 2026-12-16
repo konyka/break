@@ -4323,12 +4323,23 @@ static void net_tick(void *user, u32 tick, u64 level_generation,
         CoreAppCombatStats combat;
         if (core_app_combat_stats(t->combat_runtime, &combat) &&
             combat.session.projectiles_launched != t->combat_projectile_trace_count) {
+            u64 previous_count = t->combat_projectile_trace_count;
             t->combat_projectile_trace_count = combat.session.projectiles_launched;
             if (combat.session.projectiles_launched != 0u) {
                 snprintf(line, sizeof(line),
                          "COREAPPTRACE version=1 event=network_projectile_launch tick=%llu count=%llu\n",
                          (unsigned long long)tick,
                          (unsigned long long)combat.session.projectiles_launched);
+                net_trace(t, line);
+            }
+            if (combat.session.projectiles_launched == previous_count + 1u &&
+                combat.session.last_projectile_id != 0u) {
+                snprintf(line, sizeof(line),
+                         "COREAPPTRACE version=1 event=network_projectile_launch_shot tick=%llu"
+                         " projectile=%llu transaction=%llu\n",
+                         (unsigned long long)tick,
+                         (unsigned long long)combat.session.last_projectile_id,
+                         (unsigned long long)combat.session.last_projectile_id);
                 net_trace(t, line);
             }
         }

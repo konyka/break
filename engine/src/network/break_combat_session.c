@@ -573,6 +573,7 @@ u32 break_combat_session_pump_at(BreakCombatSession *session, u32 budget,
                 pending->source_id = slot->shooter_id;
                 pending->request = request;
                 session->stats.projectiles_launched++;
+                session->stats.last_projectile_id = pending->projectile_id;
             } else {
                 Vec3 origin = request.origin;
                 Vec3 direction = request.direction;
