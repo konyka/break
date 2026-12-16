@@ -930,3 +930,12 @@ TDD 先缺字段编译 RED，再于仅声明字段时得到重置值 2.18（期�
 参考 `Single.cpp:248-254,307-325` 在冷却到期的那次更新仍令 `keepUpdating=true`，下一次也执行 recoil。Break 用 active→expiry-processed→none 阶段保留到期和随后一次更新，不再把 readiness 截断描述为 Cry 原行为。三 tick 冷却的序列扩展为 2.18、2.06、1.94、1.82、1.70。新 pending 请求不被同 tick 历史吞掉，错误调用原子性、非 owner、显式单步与换枪清理也有直接回归。
 
 普通及 Snowflake+ASan+UBSan 的 kernel **29/29**、combat **33/33**、Session **57/57**、remote-input/revive **14/14**。公共注释已同步为 accepted-shot/cooldown 调度。这里仍未实现自动开火、其他 CSingle 计时器或动态 Cry 差分；修复后的完整 CTest 与最终合同另行记录。
+
+
+## 2026-12-17：真实第二发使用更新后的散布
+
+新增 `CRY-NETWORK-REMOTE-SPREAD-SEQUENCE-001`，证据为 **source-derived + real core_app production-server/production-client Linux loopback**。tick 60/80 两个独立开火输入形成不同权威发射 tick，第一发基底 1.5 加攻速项，第二发基底 2.28 加攻速项。seed 394 的两组随机偏移按生产 splitmix64 顺序计算，逐发独立验证眼位、方向偏差和继承速度。
+
+最终 DAMAGE transaction 1/2 对应 health 93/86，Aspect flags 0 且收敛，两个弹丸退休。BRCE 为 4 项，BRPJ 为 4 项，最终 combat mirror high-water 7，不能误写成 BRCE 条数或最后 RETIRE 的 event 8。普通与 sanitizer 的 remote-input/revive **15/15**，kernel **29/29**、combat **33/33**、Session **57/57**。
+
+完全跳过发后更新时，第二发偏差 0.636899° 对独立期望 0.691193°，检查器 RED；恢复调度后 GREEN。旧连续衰减在相邻 combat tick 只差一步，本场景的 0.02° 容差不能稳定区分，未把该变异写成 RED，也不声称此测试替代组件 idle 断言。自动武器、后座视角和动态 Cry 不在本切片范围，CI 选择 62 仅为配置。

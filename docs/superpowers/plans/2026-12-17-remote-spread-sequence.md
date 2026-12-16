@@ -111,7 +111,7 @@ Record the actual result. Do not reduce the two-hit, spread, event or timing ass
 
 - [ ] **Step 5: Prove the checker catches loss of spread progression**
 
-Temporarily replace only the scheduled wrapper in `core_app_combat_tick` with the old ungated `break_kernel_weapon_spread_update`, rebuild `core_app`, and rerun the new test. The second spawn must fail because continuous idle decay loses the 2.28 base. Restore the wrapper exactly and rerun GREEN. Then require the existing remote-input/revive group **15/15**.
+First restore the old ungated per-tick update and record that adjacent combat ticks differ by only one step, which remains within the 0.02-degree tolerance; do not call that mutation RED. Then temporarily remove the post-shot update entirely, rebuild `core_app`, and rerun. The second spawn must fail: observed deviation 0.636899 versus expected 0.691193. Restore the scheduled wrapper exactly and rerun GREEN. Then require the existing remote-input/revive group **15/15**. The direct component tests continue to prove the exact idle boundary.
 
 - [ ] **Step 6: Commit the acceptance slice**
 

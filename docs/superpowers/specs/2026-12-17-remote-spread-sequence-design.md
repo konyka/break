@@ -36,7 +36,7 @@ Those are separate behavioral tasks with input and cooldown implications. They a
 ## TDD and verification
 
 1. Add the scenario, sequence checker and CTest registration. Run the real two-process acceptance and diagnose any failure without reducing the two-hit or geometry requirements.
-2. Temporarily restore the old per-tick ungated spread update in `core_app_combat_tick`. By the second shot this decays back toward minimum, so the sequence checker must reject the second spawn. Restore the scheduled wrapper and require GREEN.
+2. First record that restoring per-tick decay gives only one adjacent-tick difference, which remains within the 0.02-degree tolerance; do not misreport that mutation as RED. Then temporarily omit the post-shot spread update entirely. The sequence checker must reject the second spawn (observed deviation 0.636899 versus expected 0.691193). Restore the scheduled wrapper and require GREEN. The direct component tests remain responsible for the exact idle-decay boundary.
 3. Run ordinary and Snowflake+ASan+UBSan sequence and existing spread/revive regressions, then full CTest and final contracts. The new test raises the full total from 683 to 684 and the Snowflake CI selection from 61 to 62.
 4. Request independent review of launch-to-shot association, spread arithmetic, seed order, timing, event counts, production topology and unchanged single-shot behavior. Fix Critical/Important findings through failing tests before pushing `master`.
 5. Update `items_weapons.md`, `cryengine_parity.md`, `core_app_integration.md`, `online_session_network.md` and `Implementation_Status.md`.

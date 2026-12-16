@@ -511,3 +511,12 @@ TDD 先缺 API 编译 RED，再验证零冷却 2.18 后不再空闲衰减到 2.0
 独立 agent-853 发现生产从未推进 `now_tick`，导致第二次及后续射击的调度被旧 `last_spread_update_tick` 吞掉。新增 `runtime_weapon_clock_advances_for_each_accepted_shot`，在 hitscan 和 projectile 两种真实 runtime 配置中连续执行三次请求，修复前第二发后与 3.0 相差 0.72；现每个 combat tick 在 pump 前调用一次 `break_kernel_weapon_tick`，第二发后钳制到 3.0，第三发从该状态继续裁决。
 
 冷却另按 `Single.cpp` 的 entry-positive `m_next_shot` 和 `keepUpdating` 语义补齐：活动中、到期、最后一更三个阶段，冷却到期和随后一次更新都执行，而不是在 `now_tick == next_fire_tick` 提前停止。kernel 新用例还覆盖同 tick 多发只更新一次、下一发推迟到下一 tick、非法/失效/非 owner 调用保持 pending，以及显式单步不污染调度历史。普通及 Snowflake+ASan+UBSan 的结果更新为 kernel **29/29**、combat **33/33**、Session **57/57**、remote-input/revive **14/14**。此前单次和首次调度通过不能覆盖上述缺陷，不能用旧全量结果替代修复后的全量门禁。
+
+
+## 补充（2026-12-17）：连续两发的生产散布验收
+
+新增 `test_core_app_network_remote_input_fire_sequence`，在正式生产服务端/客户端和 seed 394 下产生 tick 60/80 两次独立点击，要求两个不同的权威发射 tick。第一发使用 `1.5 + 1.5 * speed`，第二发使用首次发后更新的 `2.28 + 1.5 * speed`，idle 不再继续衰减。两发 health 93→86，无死亡，两个请求均 ACK、两个弹丸均退休；服务端 accepted/events_sent=2/4，projectile_events_sent=4，最终 combat mirror high-water 为 7（最后 RETIRE 为共享 event 8）。
+
+`test_core_app_remote_fire_spread.py --sequence` 分别解析两发 BRCF、launch tick、眼位、速度和 SPAWN。随机流严格按 splitmix64 高 24 位，第一组偏移约 0.118484/0.040987，第二组约 0.068312/-0.013362，逐发验证种子旋转和 `v * max(0,dot(v̂,dir))` 继承速度，没有自动瞄准或协议修改。
+
+普通和 Snowflake+ASan+UBSan 均为 kernel **29/29**、combat **33/33**、Session **57/57**、remote-input/revive **15/15**，CI 选择由 61 增至 62。连续恢复每 tick 衰减的变异只产生相邻 tick 的一步差异，未超过 0.02° 容差；该局限已明确记录，idle 边界由直接组件用例保证。完全跳过一次发后更新则实际得到第二发偏差 0.636899°、期望 0.691193°，按预期 RED，恢复后 GREEN。这里没有新增自动开火，只关闭真实连续两发验收缺口。

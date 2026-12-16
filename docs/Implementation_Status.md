@@ -17381,3 +17381,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **冷却边界**：按参考 entry-positive `m_next_shot` 和 `keepUpdating`，增加活动中→到期已处理→完成三个阶段，冷却到期和随后一次更新都执行。三 tick 序列为 2.18、2.06、1.94、1.82、1.70；不再把 readiness 截断当成参考语义。
 - **覆盖补强**：新增同 tick 多发与推迟、pending 的错误原子性、非 owner、显式单步不改历史用例，并修正测试注释位置及公共 API 注释。普通及 Snowflake+ASan+UBSan 的 kernel **29/29**、combat **33/33**、Session **57/57**、remote-input/revive **14/14**，无 sanitizer/leak 报告。
 - **最终门禁**：agent-853 scoped re-review 确认 Critical、Important 与冷却/注释项均 ADDRESSED，无新增 Critical/Important，Ready to merge: Yes。修复后的完整 CTest 为 **683 项、0 失败、4 个配置跳过（202.18 秒）**，最终合同 **3/3**。计划文档已补充 cooldown stage 和 accepted-shot 初始化规则；长期 CryENGINE 一致性目标继续 active，远程身份以最终推送核验为准。
+
+
+## 连续两发的真实散布验收（2026-12-17）
+
+- **实现**：提交 `3f37d0f3`，新增 `test_core_app_network_remote_input_fire_sequence` 和 Python `--sequence` 检查，不修改生产逻辑、Snowflake 或 wire。正式客户端 tick 60/80 各发一次，要求不同权威 launch tick，第二发实际使用更新后的 2.28 基底和下一组随机偏移。
+- **精确合同**：health 93→86、DAMAGE transaction 1/2、两个 ACK、两个 spawn/retire、server events_sent=4、projectile_events_sent=4、mirror high-water 7。逐发核对眼位、速度、seeded deviation 和继承速度，不能仅凭 accepted 计数宣称行为一致。
+- **验证**：普通及 Snowflake+ASan+UBSan 的 kernel **29/29**、combat **33/33**、Session **57/57**、remote-input/revive **15/15**，CI 选择由 61 增至 62，执行语义通过。完全跳过发后更新得到偏差 0.636899° 对期望 0.691193°，按预期 RED，恢复后 GREEN。
+- **证据边界**：恢复连续衰减的变异在相邻 combat tick 只差一步，未超过 0.02° 容差，不写成 RED；直接组件用例继续负责 idle 停止衰减。该切片不新增自动开火或动态 Cry/跨机验收。全量、最终合同和独立复审按实际结果追加。

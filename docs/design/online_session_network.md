@@ -875,3 +875,10 @@ Cry 服务端 `SvRequestShoot`/`NetShoot` 不校验声称命中点距离，`WEAP
 生产服务端每个 combat tick 现在推进一次 User 武器时钟，再处理网络开火请求，修复独立复审发现的第二次及后续射击无法调度的问题。冷却到期和随后一次 spread 更新都执行，保持 Cry `m_next_shot`/`keepUpdating` 的边界语义；请求去重、伤害裁决和客户端权限未变。
 
 普通与 Snowflake+ASan+UBSan 的 remote-input/revive 均 **14/14**。直接 kernel/combat/Session 为 **29/29、33/33、57/57**，其中 hitscan/projectile 三发用例先复现第二发后与 3.0 相差 0.72，再取得 GREEN。全量结果只在修复后的完整运行后记录。
+
+
+## 2026-12-17：连续真实请求的散布递进
+
+新增 `test_core_app_network_remote_input_fire_sequence`，把此前 runtime 的多射击调度验证延伸到正式网络客户端。两个不同权威发射 tick 分别产生首发 1.5 加攻速项和第二发 2.28 加攻速项，下一组 seed 随机偏移随第二发使用。health 93→86，两个请求 ACK、两个弹丸退休，Aspect 恢复到最后伤害值并收敛。
+
+普通及 Snowflake+ASan+UBSan 的 remote-input/revive 均 **15/15**，kernel/combat/Session 为 **29/29、33/33、57/57**。完全跳过发后更新时第二发偏差 0.636899°，独立期望 0.691193°，按预期 RED；恢复后 GREEN。旧连续衰减只差一个 combat tick 时未超容差，该边界明确保留。未新增自动开火、消息或 Snowflake 改动。

@@ -3213,3 +3213,12 @@ TDD 包括 API 编译 RED、生产实际 2.26 对期望 2.28 的 RED、零/正�
 `core_app_combat_tick` 现在在 projectile advance 和 fire pump 之前，对绑定 User 调用一次 `break_kernel_weapon_tick(1)`，使 accepted shot、冷却和 spread scheduler 使用真实推进的 `now_tick`。独立复审发现此前只完成初始装填时钟，导致第二次射击无法调度；新增 hitscan/projectile 三发用例先复现第二发后与 3.0 相差 0.72，再证明修复后第二发钳制到 3.0、第三发被接受。
 
 冷却状态在活动中、到期已处理、完成之间转换，冷却到期和随后一次更新都执行，与参考 `keepUpdating` 一致。新的 kernel 测试还覆盖同 tick 批次与推迟、pending 的错误原子性、非 owner 及显式单步不修改调度历史。普通及 sanitizer 的 kernel **29/29**、combat **33/33**、Session **57/57**、remote-input/revive **14/14**。`core_app_combat.h` 与 kernel 公共注释已改为实际调度规则。
+
+
+## 补充（2026-12-17）：连续远端散布序列
+
+`test_core_app_remote_input_fire.cmake` 新增 `EXPECT_SPREAD_SEQUENCE` 早退分支，复用现有生产双进程 launcher 与 `--combat-weapon-spread-seed=394`，不进入原单发 stats 路径。`core_app_remote_fire_sequence.scenario` 在 tick 60、80 各产生一次点击，Python 检查器要求两个不同的服务端 launch tick，避免第二发落在首次调度之前。
+
+`test_core_app_remote_fire_spread.py --sequence` 新增独立计算：首发基底 1.5，次发基底 2.28，均加 1.5 倍实际速度；逐发核对服务端眼位、seeded rotation 和继承速度。最终 health 86、Aspect flags 0、两个 ACK、两个退休、server events 4+4、combat mirror high-water 7。普通及 sanitizer 的相关测试 **15/15**，既有单发 spread、跳跃、蹲伏、载具和 REVIVE 未改。
+
+恢复旧连续衰减的变异未超过容差，已如实记录；完全跳过发后更新得到 0.636899° 对期望 0.691193°，验证检查器能捕获缺失的发后更新。CI Snowflake 选择由 61 改为 62，不表示 macOS 已执行。
