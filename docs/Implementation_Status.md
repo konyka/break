@@ -17362,4 +17362,5 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **真实合同**：客户端以 tick 55 的 72° 视角，在 tick 60、80 分别输入 8、7 个独立点击，适配 Session 的 8 项队列。得到 15 SHOT、15 DAMAGE、唯一 DEATH（transaction 15、health -5）及同代 REVIVE（transaction 16、health 100）。BRCE 为 32 项，BRPJ spawn/retire 为 30 项，最终共享 mirror high-water 为 62；15 个请求全部 ACK，弹丸全部退休，Aspect health 100/flags 0 且收敛。
 - **TDD 与修正**：同批 15 发最初被有界队列拒绝 6 发，改为 8+7，未放宽拒绝规则。随后修正高水位的共享事件口径，并用死亡前最后快照与复活后首个快照验证至少 150 tick。禁用自动复活的变异得到 `combat_revive_events=0` 的预期 RED，恢复后普通相关测试 **15/15**，CI 执行语义通过，Snowflake 选择由 60 增至 61。
 - **Sanitizer 与复审修正**：新增正式 REVIVE 回路在 Snowflake+ASan+UBSan 下通过。独立 agent-852 发现旧 `test_core_app_net_client` 未随本切片重建，此前把其公共物理校正预检失败分类为“既有 sanitizer 缺陷”不成立。补齐全部选中目标并重跑后，普通及 Snowflake+ASan+UBSan 的相关测试均 **15/15**，该错误分类已撤回。检查器新增完整事件种类顺序断言，交换最后 DAMAGE 与 DEATH 的真实 trace 变异在修复前被接受、修复后按预期 RED。
-- **边界与后续**：只关闭正式客户端 REVIVE 验收缺口，不交付载具退出、朝向、重生点选择、自动武器、跨机或原生 Windows/macOS。全量 CTest、最终合同和独立复审按实际结果追加，长期 CryENGINE 一致性目标继续 active。
+- **全量与独立复审**：agent-852 的两项 scoped re-review 均为 ADDRESSED，无新增 Critical/Important，Ready to merge: Yes。第一次全量 CTest 有 spread_jump 和 remote_turn_move 两个时序失败，单独复跑 **2/2** 通过；随后以相同 `-j16` 完整复跑为 **683 项、0 失败、4 个配置跳过（201.60 秒）**，最终合同 **3/3**。局部复跑不冒充第一次全量通过，也不据此宣称网络场景没有时序敏感性。
+- **边界**：只关闭正式客户端 REVIVE 验收缺口，不交付载具退出、朝向、重生点选择、自动武器、跨机或原生 Windows/macOS。长期 CryENGINE 一致性目标继续 active，远程身份以最终推送核验为准。
