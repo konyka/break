@@ -17397,3 +17397,6 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **直接诊断**：`BreakCombatSessionStats` 尾部新增 `last_projectile_id`，成功发射时更新。单发 tick 追加 `network_projectile_launch_shot tick/projectile/transaction`，原累计日志和 wire 不变；检查器直接绑定两发时点，并要求至少一个 idle tick。
 - **signed 几何**：独立实现参考 Z-up 基变换、SetRotationVDir、rx/rz 顺序与 SetRotationXYZ 第一列，逐分量要求 1e-5，不再只比较角度大小。退休 id、SHOT 事务交换、rx/rz 交换和相邻 tick 的真实 trace 变异均被拒绝。
 - **验证**：缺少身份诊断时先 RED，补齐后普通及 Snowflake+ASan+UBSan 的 Session **57/57**、net transport **175/175**、remote-input/revive **15/15** 均通过。kernel/combat 继续 **29/29、33/33**。完整 CTest、最终合同和 scoped 复审按实际结果追加。
+
+
+- **最终门禁**：agent-854 scoped re-review 确认三项 Important 与文档项均 ADDRESSED，无新增 Critical/Important，Ready to merge: Yes。修订后的第一次全量有旧 INFLIGHT 一次失败，单独复跑通过；随后以相同 `-j16` 完整复跑为 **684 项、0 失败、4 个配置跳过（200.86 秒）**，最终合同 **3/3**。局部通过不冒充第一次全量结果，也不据此宣称网络时序敏感性已消失。远程身份以最终推送核验为准，长期 CryENGINE 一致性目标继续 active。

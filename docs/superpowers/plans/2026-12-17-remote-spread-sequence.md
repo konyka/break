@@ -188,3 +188,8 @@ Fetch `origin`, rebase only if necessary and rerun affected checks. Push `master
 - Launch records now require a strictly later tick with at least one intervening idle tick. `BreakCombatSessionStats.last_projectile_id` is appended on successful launches; single-launch ticks additionally emit `network_projectile_launch_shot tick=N projectile=M transaction=M`. The checker directly binds those ids to launch ticks instead of relying only on ordinal position. Existing cumulative diagnostics and wire formats are unchanged.
 - Real-trace mutations for a wrong final RETIRE id, reversed SHOT transactions, swapped rx/rz and adjacent launch ticks are all rejected. The required missing-identity RED occurred before the diagnostic was added.
 - Ordinary and Snowflake+ASan+UBSan results are Session 57/57, net transport 175/175 and remote-input/revive 15/15. Kernel 29/29 and combat 33/33 remain green. Full CTest and final contracts must run on the revised production diagnostic and checker.
+
+
+## Final verification (2026-12-17)
+
+agent-854 confirmed all review findings ADDRESSED with no new Critical/Important and Ready to merge: Yes. The first revised full run had one old INFLIGHT failure, which passed alone; the subsequent identical `-j16` full run passed 684 tests with four configuration skips in 200.86 seconds. The final three contracts passed. This records both runs rather than substituting a focused rerun for the first full result.
