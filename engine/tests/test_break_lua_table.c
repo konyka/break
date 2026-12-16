@@ -272,6 +272,8 @@ TEST(table_call_round_trips_light_userdata) {
     BreakLuaTable *input = break_lua_table_create(4u, 1u, 8u);
     BreakLuaTable *output = break_lua_table_create(4u, 1u, 32u);
     int token = 0;
+    char expected_address[64];
+    int expected_address_len;
     BreakLuaTableValue value;
     BreakLuaTableNodeInfo info;
     u32 node = 0u;
@@ -298,9 +300,12 @@ TEST(table_call_round_trips_light_userdata) {
     ASSERT_TRUE(node != UINT32_MAX);
     ASSERT_EQ(break_lua_table_node(output, node, &info), BREAK_LUA_OK);
     ASSERT_EQ(info.value.type, BREAK_LUA_TABLE_STRING);
-    ASSERT_TRUE(info.value.as.s.len != 0u);
-    ASSERT_TRUE(strstr(info.value.as.s.data, "0x") != NULL ||
-                strstr(info.value.as.s.data, "0X") != NULL);
+    expected_address_len = snprintf(expected_address, sizeof(expected_address),
+                                    "userdata: %p", (void *)&token);
+    ASSERT_TRUE(expected_address_len > 0);
+    ASSERT_TRUE((usize)expected_address_len < sizeof(expected_address));
+    ASSERT_EQ(info.value.as.s.len, (u32)expected_address_len);
+    ASSERT_STR_EQ(info.value.as.s.data, expected_address);
     node = named_child(output, break_lua_table_root(output), "kind");
     ASSERT_TRUE(node != UINT32_MAX);
     ASSERT_EQ(break_lua_table_node(output, node, &info), BREAK_LUA_OK);
