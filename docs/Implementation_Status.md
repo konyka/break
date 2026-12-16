@@ -17166,3 +17166,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - OpenGL 对照：OpenGL 4.6、Mesa Intel UHD Graphics（TGL GT1），Amount 1 与对照有 5207 个通道字节不同，中央物体位置可见偏移；不要求 Vulkan 与 OpenGL 跨后端逐像素一致。
 - 范围：只验收 Environment Shake 的 GPU 路径，不扩展为全部过场、Windows/macOS 或其他 GPU 的证据。
 - 已知警告：三次运行（含普通对照）均出现同一条 swapchain acquire-signal 未等待的 Vulkan validation 警告；它不是 Shake 引入的差异，本切片未修复该无关渲染问题。
+
+## Camera 流图数据激活设计与远端 CI（2026-12-16）
+
+- 新计划：`docs/superpowers/plans/2026-12-16-camera-flow-activation.md`。 Camera 节点不能用现有 exec-only 模型直接注册，计划依次交付 VECTOR 端口、标量/向量输入激活、定期 Update 与完整回滚、core_app 活动视图适配；仅含 Camera 的图启用新路径，避免改变旧图预算和事件数。
+- 远端 CI：`5beb6dc8` 的 run 49676742247 与 `481b1d9d` 的 run 49679398386 均为 success（含 macOS 作业，按配置跳过项不计入通过）。之后提交的远端工作流仍以 Actions 当前状态为准，不提前写成功。
