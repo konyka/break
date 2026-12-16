@@ -17274,3 +17274,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **TDD 与验证**：先编译 RED，再实现 GREEN；正常及 ASan+UBSan 的 `test_break_lua_module` 均为 28/28，ASan 启用 leak 检测。覆盖嵌套值、类型、raw 查询、非法路径、owner、OOM 和栈平衡。真实表链验证 16 段成功、17 段拒绝，127/128 字节组件分别接受和拒绝。raw 查询、中间表检查、owner 检查、nil 映射四项变异均判红并恢复；删除路径上限及 `>=16` off-by-one 变异也均判红。非 owner 且 NULL 输出的检查顺序先 RED 后修复。
 - **复审修正**：初次 17 段用例只含 NULL 组件，不能证明路径上限；已改为真实嵌套表链，并确认旧用例在删除上限后仍通过、新用例在两种上限变异下判红。首轮全量唯一失败为设计文档的命名合同路径，已修正引用，不放宽合同。后续两次全量各有一个不同的网络用例失败，单独重跑均通过，未修改网络模块。最终完整 CTest 为 679 项 0 失败、4 项按配置跳过；独立复审无遗留 Critical/Important/Minor 项。
 - **范围**：这是正式 Shake 实体所需的前置能力，不代表正式实体类、真实 GPU、Windows/macOS 或完整 CryENGINE 一致性已交付。
+
+## 正式 Shake 场景实体（2026-12-16）
+
+- **资产与注册**：新增 id-8 `Shake` 实体及 sidecar 类映射，node 7 无绘制，位置 `(0,1,-32)`，复用 mesh 0/隐藏材质 6；材质仍为 7、可见 draw 不变，含流式对象的对象槽为 9。`shake.lua` 使用参考 `Shake.Properties` 并保留旧显式配置包装函数，baker 与正式 BSCN/sidecar 已同步。
+- **运行行为**：显式配置源优先。正式源直接经 Lua 沙箱嵌套查询读取属性；缺失/非表 Properties 拒绝，字段缺失/非数值保留 30/0.05，非法浮点拒绝。正式源在客户端进入半径前不创建 MovieView，进入后同 tick 创建并更新，普通无 `--movie` 基线不额外产生 movie/view 记录。
+- **checkpoint**：继续使用 v6，保存选中的源位置、Radius、Shake 和 enabled，不新增来源字段。正式属性存档恢复覆盖加载脚本默认值。禁用源用例改为有效 v6 disabled payload，v5 脚本同时支持正式表与旧包装函数。
+- **验证**：资产 24/24、movie_view 35/35；runtime 普通及 ASan+UBSan 均 144/144；真实 CLI、lifecycle roundtrip、资产和命名合同通过。TDD 覆盖范围边界、无包装函数、首 tick 创建视图、默认值、缺表拒绝、错误类登记拒绝、checkpoint 与显式源优先级。id-8 通过 kernel actor slot 核对 `Shake` 类 id，拒绝错误 sidecar 类映射。
+- **边界**：只交付一个正式场景源，不包含多源、代理扩展体系或 MovieView 瞬态续播；未新增真实 GPU、Windows/macOS 实机验收，完整 CryENGINE 一致性目标仍未完成。

@@ -6562,6 +6562,39 @@ TEST(formal_shake_checkpoint_restores_entity_properties) {
     ASSERT_EQ(different, 0u);
 }
 
+TEST(formal_shake_rejects_a_misclassified_source_entity) {
+    static const char scenario_text[] =
+        "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n1 level\n12 quit\n";
+    static const char wrong_sidecar[] =
+        "1 Ground\n2 User\n3 Chaser\n4 DynamicWall\n5 Vehicle\n"
+        "6 VisibleColor\n7 HiddenColor\n8 Ground\n";
+    char assets[512], scenario_path[512], trace_path[512], sidecar_path[PLATFORM_FS_PATH_CAPACITY];
+    test_tmp(assets, sizeof(assets), "core_app_formal_shake_wrong_class_assets");
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_formal_shake_wrong_class_scenario");
+    test_tmp(trace_path, sizeof(trace_path), "core_app_formal_shake_wrong_class_trace");
+    ASSERT_TRUE(prepare_view_shake_assets(assets, 0u));
+    (void)snprintf(sidecar_path, sizeof(sidecar_path), "%s/actors.sidecar", assets);
+    write_formal_text(sidecar_path, wrong_sidecar);
+    write_formal_shake_script(assets, "Radius = 35.0, Shake = 0.2");
+    write_formal_text(scenario_path, scenario_text);
+    CoreAppConfig config;
+    memset(&config, 0, sizeof(config));
+    config.render_mode = CORE_APP_RENDER_RECORD;
+    config.audio_mode = CORE_APP_AUDIO_RECORD;
+    config.fixed_step = true;
+    config.asset_root = assets;
+    config.scenario_path = scenario_path;
+    config.trace_path = trace_path;
+    int exit_code = -1;
+    ASSERT_NEQ(core_app_run(&config, &exit_code), BREAK_RUNTIME_OK);
+    ASSERT_NEQ(exit_code, 0);
+    const bool rejected = trace_contains(trace_path, "stage=simulation");
+    (void)remove(scenario_path);
+    (void)remove(trace_path);
+    ASSERT_TRUE(remove_core_app_test_dir(assets));
+    ASSERT_TRUE(rejected);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(scenario_rejects_tick_regression_without_partial_events);
     RUN_TEST(scenario_parses_audio_device_switches);
@@ -6689,6 +6722,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(formal_shake_missing_property_fields_keep_reference_defaults);
     RUN_TEST(formal_shake_missing_properties_table_is_rejected);
     RUN_TEST(formal_shake_checkpoint_restores_entity_properties);
+    RUN_TEST(formal_shake_rejects_a_misclassified_source_entity);
     RUN_TEST(camera_flow_nodes_drive_the_core_app_system_camera_with_or_without_a_sequence);
     RUN_TEST(camera_flow_position_and_roll_activate_and_non_local_nodes_do_nothing);
     RUN_TEST(movie_material_node_reaches_named_core_app_material_state);

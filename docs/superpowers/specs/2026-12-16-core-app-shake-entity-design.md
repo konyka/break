@@ -1,7 +1,7 @@
 # Core App Formal Shake Entity Design
 
 **Date:** 2026-12-16
-**Status:** Phase 1 delivered (normal and ASan+UBSan `test_break_lua_module` 28/28); formal scene wiring is a later phase
+**Status:** Phase 1 and formal scene wiring delivered (focused `test_break_lua_module` 28/28, `test_movie_view` 35/35, `test_core_app_runtime` 144/144, normal and ASan+UBSan); full-suite and independent review are pending
 
 ## References
 

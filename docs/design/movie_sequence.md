@@ -700,3 +700,15 @@ core_app 真实场景：AreaEnter→Trigger→delay 5→Frequency(18)→delay 5�
 v5 夹具按 writer 约束生成第二代 payload 和 manifest，固定只接受 v6 文件总长的实现判红，按声明长度读取后通过。非零参数但 disabled 的 v6 源在启用 Shake 的加载进程中仍与无 Shake 对照一致；忽略启用标志时该项判红。保存时启用源、没有 `--movie`，加载时也没有 `--movie` 且关闭启动源的用例先因没有 view 帧判红，补视图创建后与启用对照一致。8 字节 runtime 的有效 manifest 夹具在修复前触发 ASan `heap-buffer-overflow`（9 字节分配、读取版本越界），加头部检查后只写 `load_rejected stage=checkpoint`，不提交 load。
 
 验证：普通及 ASan+UBSan 下 `test_core_app_runtime` 均为 138/138，ASan 启用 leak 检测。首轮全量 679 项只有 lifecycle roundtrip 失败：五个损坏夹具仍要求 v5；更新到 v6 后，普通及 ASan+UBSan 的该 lifecycle 测试均通过。修正后的完整 CTest 为 679 项 0 失败、4 项按配置跳过；最终独立复审无遗留 Critical/Important/Minor 项。未新增真实 GPU 截图，Windows/macOS 实体机不在本次运行范围；既有第 58 节的 GPU 证据不扩展为这些 checkpoint 分支的验收。正式 Shake 关卡实体类仍未交付。
+
+## 66. 正式 Shake 场景实体（2026-12-16）
+
+正式资产新增一个 `Shake` 类实例：BSCN node index 7、Entity id 8、sidecar `8 Shake`。节点 `has_mesh=false`，复用 mesh 0 与隐藏材质 6，位置 `(0,1,-32)`；没有第八个命名材质，也不增加可见 draw。`CORE_APP_WORLD_OBJECTS` 为 9，容纳八个场景对象和一个流式对象。baker 是 BSCN/sidecar/脚本的生成来源，正式资产仍为 14 项。
+
+`shake.lua` 采用参考 `Shake` 表及默认 `Properties.Radius=30`、`Shake=0.05`，保留旧显式配置需要的 `get_radius/get_shake` 包装。正式实体路径通过 `break_lua_runtime_get_module_path_value` 直接读取 `Shake.Properties`，所以不含包装函数的参考脚本也能工作。属性表缺失或不是表时按 `CShake::Init` 失败处理；表存在但字段缺失或不是数值时保留 30/0.05，非有限或超出 f32 的数值拒绝。
+
+显式 `CoreAppConfig.environment_shake` 继续优先于场景源，维持已有配置和测试行为。没有显式源时，id-8 节点位置与脚本属性成为源。正式源启用但没有 MovieView 时，只在客户端严格进入半径后才复用空序列创建视图并在同一 tick 更新，避免无 `--movie` 的默认运行额外套用视图生命周期。`movie_environment_shake_in_range` 与更新函数共享严格距离判定，原更新公式不变。
+
+checkpoint 仍使用 v6，不保存额外的来源标记；选中的位置、Radius、Shake 和 enabled 已足够恢复，来源在场景/配置 staging 时重新确定。正式源保存后用默认脚本加载，Radius 35/Shake 0.2 的存档仍覆盖加载端 30/0.05 并按需创建视图。禁用源测试改为真实 v6 disabled payload（第二代 manifest），v5 脚本同时包含正式表和旧包装函数，避免把测试夹具差异误当成生产兼容问题。
+
+验证：资产与类注册 24/24；movie_view 35/35，新增严格范围查询。runtime 普通及 ASan+UBSan 均 144/144，覆盖无 MovieView 基线、无包装函数的属性驱动、首 tick 按需视图、缺失字段默认值、缺失属性表拒绝、错误类登记拒绝、正式 checkpoint 和既有显式源优先级。id-8 必须通过现有 kernel actor slot 核对为 `Shake` 类，不能只凭节点索引接受。真实 CLI、lifecycle roundtrip、资产及命名合同通过。未新增真实 GPU 截图或 Windows/macOS 实机验收；多源、代理扩展体系和 MovieView 瞬态续播不在本切片。

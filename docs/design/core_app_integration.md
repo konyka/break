@@ -3150,3 +3150,9 @@ Chaser 位置同时是 object 1 皮肤资源的内容，冻结后不再触发 re
 ## 补充（2026-12-16）：Track View 命名材质目标
 
 材质节点经 `core_app_movie_set_material_hooks` 写入七个 baker 命名材质；opacity、diffuse、specular、emission、shininess 和 9 个自定义参数均有明确运行时目标。diffuse 同步 WorldObject，其他字段不虚构 PBR 映射或 BSCN 格式变化，emissive 已进入 WorldObject 着色器；opacity 已支持普通物体→植被→透明的提交顺序、由远及近排序和透明禁用深度写入。真实 Ground 红/蓝 GPU 对照见 `docs/design/movie_sequence.md` 第 61 节。
+
+## 补充（2026-12-16）：正式 Shake 场景实体
+
+正式场景在 node 7/entity id 8 注册单个 `Shake`，sidecar 为 `8 Shake`，无绘制并复用隐藏材质 6；位置为 `(0,1,-32)`，默认出生点超出 Radius 30。初始化通过 kernel actor slot 核对类 id，错误类映射不会被当作 Shake 源。含流式对象的对象容量为 9，七种命名材质与可见 draw 不变。`shake.lua` 提供参考 `Shake.Properties`；正式路径通过 Lua 嵌套值查询直接读取，显式配置源仍优先并保留旧包装函数。
+
+属性表缺失/非表按初始化失败拒绝；表内字段缺失/非数值保留参考默认 30/0.05。正式源在客户端进入半径时才按需创建 MovieView，因此默认无 `--movie` 运行不额外套用视图生命周期。`environment_shake_from_level` 只用于当前关卡的来源/视图创建，不进入 checkpoint；v6 的源位置、Radius、Shake 和 enabled 继续负责恢复。多源、代理扩展体系和 MovieView 瞬态续播不在本切片。详见 `docs/design/movie_sequence.md` 第 66 节。

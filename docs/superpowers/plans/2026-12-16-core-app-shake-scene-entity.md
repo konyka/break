@@ -135,7 +135,7 @@ Run `test_core_app_assets`, `test_core_app_formal_assets`, `test_core_app_checko
 
 Add `environment_shake_range_query_matches_the_strict_update_boundary` to `test_movie_view`: zero distance is inside, exactly `radius` is outside, a larger distance is outside, and the existing update returns the same result. Expect 35/35 after implementation; the new declaration must initially cause a compile failure.
 
-Add these five real core_app tests. The first is a characterization guard for existing no-movie behavior and must remain green; the other four must fail after Task 1 because the scene source is not yet selected:
+Add these six real core_app tests. The first is a characterization guard for existing no-movie behavior and must remain green; the other five must fail after Task 1 because the scene source is not yet selected:
 
 1. `formal_shake_out_of_range_preserves_no_movie_baseline`: run the stock assets without `--movie` or an explicit source for 12 ticks. Require normal shutdown and no `event=view ` or `event=movie ` records. This prevents an unconditional view/FOV change.
 2. `formal_shake_entity_properties_create_view_on_demand`: copy the formal assets and replace `shake.lua` with the unmodified reference `Shake` table, using `Radius=35` and `Shake=0.2`, with no wrapper functions. Run without `--movie`/explicit source. Require all 89 view frames and differences from a movie-enabled control whose `Radius=30` keeps the `(0,1,-32)` source out of range. Assert changes begin at tick 1, proving the nested property lookup and same-tick view creation.
@@ -154,6 +154,7 @@ Add these five real core_app tests. The first is a characterization guard for ex
    Use the existing `movie_view_trace_run` helper, which produces 89 frames through tick 89. Require no differences through tick 15 and differences after tick 30. The backward movement enters the default Radius 30 only after tick 23; missing Radius must not become zero.
 4. `formal_shake_missing_properties_table_is_rejected`: replace the script with `Shake = {}` and no explicit config. Require a nonzero exit and `stage=simulation`, proving that the formal path does not silently invent defaults when `CShake::Init` would fail.
 5. `formal_shake_checkpoint_restores_entity_properties`: save a formal source with `Radius=35`, `Shake=0.2`, no `--movie`, and no explicit config at tick 45. Load the same checkpoint at tick 1 into an asset root whose script has the reference defaults 30/0.05, also without `--movie` or explicit config. Compare the uninterrupted saved run's 89 view frames to the restored run. Loading must restore Radius 35 and create the view on demand; loader defaults must not win.
+6. `formal_shake_rejects_a_misclassified_source_entity`: replace `8 Shake` in the sidecar with `8 Ground` and use `Radius=35`. Require a nonzero exit and `stage=simulation`, proving that a valid node index without the corresponding `Shake` actor class cannot activate the source.
 
 - [ ] **Step 2: Implement the shared range predicate and source selection**
 
@@ -209,7 +210,7 @@ if (app->movie == NULL && level->environment_shake_enabled != 0u &&
 
 The subsequent update uses the already restored `level->environment_shake_enabled` and `level->environment_shake`. A view already supplied by `--movie`, Camera flow, or an explicit source is not recreated. An out-of-range formal source with no view therefore emits no movie/view records and retains the old camera.
 
-Run `test_movie_view` and `test_core_app_runtime` normally and with ASan+UBSan. Expected: 35/35 and 143/143. Run asset and naming contracts as well, then commit with `core_app: activate shake scene entity`.
+Run `test_movie_view` and `test_core_app_runtime` normally and with ASan+UBSan. Expected: 35/35 and 144/144. Run asset and naming contracts as well, then commit with `core_app: activate shake scene entity`.
 
 ### Task 3: Disabled checkpoint fixture maintenance
 
@@ -232,7 +233,7 @@ Update the v5 and truncated calls to pass `UINT32_MAX`. In the disabled test, in
 
 - [ ] **Step 2: Verify all runtime and compatibility cases**
 
-Run normal and sanitizer runtime tests; expect 143/143. Run the existing explicit-source checkpoint tests unchanged to prove precedence and v5 behavior, then commit with `core_app: update shake disabled checkpoint fixture`. Do not change the runtime version or body layout.
+Run normal and sanitizer runtime tests; expect 144/144. Run the existing explicit-source checkpoint tests unchanged to prove precedence and v5 behavior, then commit with `core_app: update shake disabled checkpoint fixture`. Do not change the runtime version or body layout.
 
 ### Task 4: Documentation, full verification, review, and delivery
 

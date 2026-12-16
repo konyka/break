@@ -54,6 +54,7 @@
 #define CORE_APP_CHASER_ENTITY_INDEX 3u
 #define CORE_APP_SHAKE_NODE_INDEX 7u
 #define CORE_APP_SHAKE_ENTITY_INDEX 8u
+#define CORE_APP_SHAKE_CLASS_ID 8u
 #define CORE_APP_VEHICLE_NODE_INDEX 4u
 #define CORE_APP_VEHICLE_REACH 3.0f
 #define CORE_APP_VEHICLE_SETTLE_STEPS 120u
@@ -1194,6 +1195,11 @@ static BreakRuntimeError app_shake_properties(CoreLevel *candidate,
     if (candidate->world->entity_count <= CORE_APP_SHAKE_ENTITY_INDEX) return BREAK_RUNTIME_STALE;
     Entity source = candidate->world->entities[CORE_APP_SHAKE_ENTITY_INDEX];
     if (!world_entity_exists(candidate->world, source)) return BREAK_RUNTIME_STALE;
+    const u32 actor_slot = break_kernel_actor_slot(candidate->actor_runtime, source);
+    if (actor_slot == UINT32_MAX ||
+        candidate->actor_runtime->actors[actor_slot].class_id != CORE_APP_SHAKE_CLASS_ID) {
+        return BREAK_RUNTIME_FAILED;
+    }
     const Vec3 position = app_node_position(&candidate->scene.nodes[CORE_APP_SHAKE_NODE_INDEX]);
     candidate->environment_shake.position =
         (MovieVec3){position.e[0], position.e[1], position.e[2]};
