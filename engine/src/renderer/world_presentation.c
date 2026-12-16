@@ -24,6 +24,7 @@ static bool finite_mat4(Mat4 value) {
 static bool valid_material(const MeshMaterial *material) {
     if (!material || !finite_vec3(material->base_color) || !finite_vec3(material->emissive) ||
         !nonnegative_vec3(material->base_color) ||
+        (material->has_opacity && !finite_float(material->opacity)) ||
         !finite_float(material->roughness) || material->roughness < 0.0f ||
         material->roughness > 1.0f) return false;
     bool texture = rhi_handle_valid(material->albedo);
@@ -189,6 +190,7 @@ WorldPresentationStatus world_presentation_snapshot(const WorldPresentationInput
         draw->gpu = object->gpu;
         draw->draw = object->draw;
         draw->material = object->material;
+        draw->center = object->center;
         draw->stream = object->stream;
     }
     for (u32 p = 0; p < input->prototype_count; p++) {

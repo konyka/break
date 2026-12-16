@@ -10,6 +10,8 @@ typedef struct MeshGpu {
 typedef struct MeshMaterial {
     Vec3 base_color;
     Vec3 emissive;
+    f32 opacity;
+    bool has_opacity;
     f32 roughness;
     RHITexture albedo;
     RHISampler sampler;
@@ -29,17 +31,20 @@ typedef struct MeshPipeline {
     i32 loc_camera;
     i32 loc_base_color;
     i32 loc_emissive;
+    i32 loc_opacity;
     i32 loc_roughness;
     i32 loc_albedo;
     i32 loc_instance_offset;
     bool lit;
     bool instanced;
+    bool depth_write_disable;
 } MeshPipeline;
 
 bool mesh_gpu_upload(RHIDevice *dev, const MeshBuffer *mesh, MeshGpu *out);
 void mesh_gpu_destroy(RHIDevice *dev, MeshGpu *gpu);
 bool mesh_pipeline_create(RHIDevice *dev, MeshPipeline *out);
 bool mesh_pipeline_create_lit(RHIDevice *dev, MeshPipeline *out, bool instanced);
+bool mesh_pipeline_create_transparent(RHIDevice *dev, MeshPipeline *out);
 void mesh_pipeline_destroy(RHIDevice *dev, MeshPipeline *pipe);
 void mesh_pipeline_bind_frame(RHICmdBuffer *cmd, const MeshPipeline *pipe,
                               const Mat4 *view, const Mat4 *projection,

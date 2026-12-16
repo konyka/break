@@ -22,6 +22,7 @@ typedef struct WorldObject {
     MeshGpu gpu;
     MeshDrawDesc draw;
     MeshMaterial material;
+    Vec3 center;
     bool stream;
 } WorldObject;
 
@@ -57,6 +58,7 @@ typedef struct WorldDrawSnapshot {
     MeshGpu gpu;
     MeshDrawDesc draw;
     MeshMaterial material;
+    Vec3 center;
     bool stream;
 } WorldDrawSnapshot;
 
@@ -89,6 +91,7 @@ typedef struct WorldFrameSnapshot {
 
 typedef struct WorldPresenter {
     MeshPipeline object_pipeline;
+    MeshPipeline transparent_pipeline;
     MeshPipeline vegetation_pipeline;
     RHITexture white;
     RHISampler sampler;

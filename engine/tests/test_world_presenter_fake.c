@@ -177,10 +177,48 @@ TEST(presenter_rejects_1025_instances_before_any_command) {
     world_presenter_destroy(dev, &presenter);
 }
 
+TEST(presenter_draws_opaque_then_transparent_back_to_front) {
+    world_fake_reset(false);
+    RHICmdBuffer *cmd = (RHICmdBuffer *)1;
+    RHIDevice *dev = (RHIDevice *)1;
+    WorldPresenter presenter;
+    ASSERT_TRUE(world_presenter_create(dev, &presenter));
+    WorldFrameSnapshot snapshot;
+    snapshot_init(&snapshot);
+    snapshot.draw_count = 3u;
+    snapshot.draws[2].gpu = gpu(102u);
+    snapshot.draws[2].draw = snapshot.draws[0].draw;
+    snapshot.draws[0].center = vec3(0.0f, 0.0f, 0.0f);
+    snapshot.draws[0].material.base_color = vec3(1.0f, 0.0f, 0.0f);
+    snapshot.draws[0].material.opacity = 0.5f;
+    snapshot.draws[0].material.has_opacity = true;
+    snapshot.draws[1].center = vec3(0.0f, 0.0f, -10.0f);
+    snapshot.draws[1].material.base_color = vec3(0.0f, 1.0f, 0.0f);
+    snapshot.draws[2].center = vec3(0.0f, 0.0f, -5.0f);
+    snapshot.draws[2].material.base_color = vec3(0.0f, 0.0f, 1.0f);
+    snapshot.draws[2].material.opacity = 0.5f;
+    snapshot.draws[2].material.has_opacity = true;
+    WorldSubmitStats stats;
+    ASSERT_EQ(world_presenter_submit(cmd, &presenter, &snapshot, &stats), WORLD_PRESENTATION_OK);
+    ASSERT_EQ(stats.object_draws, 3u);
+    ASSERT_EQ(g_world_fake.draw_count, 4u);
+    ASSERT_FLOAT_EQ(g_world_fake.draws[0].uniforms.base_color.e[1], 1.0f, 1e-6);
+    ASSERT_EQ(g_world_fake.draws[1].pipeline.index, presenter.vegetation_pipeline.pipeline.index);
+    ASSERT_FLOAT_EQ(g_world_fake.draws[2].uniforms.base_color.e[2], 1.0f, 1e-6);
+    ASSERT_FLOAT_EQ(g_world_fake.draws[3].uniforms.base_color.e[0], 1.0f, 1e-6);
+    ASSERT_EQ(g_world_fake.draws[0].pipeline.index, presenter.object_pipeline.pipeline.index);
+    ASSERT_EQ(g_world_fake.draws[2].pipeline.index, presenter.transparent_pipeline.pipeline.index);
+    ASSERT_EQ(g_world_fake.draws[3].pipeline.index, presenter.transparent_pipeline.pipeline.index);
+    ASSERT_FALSE(presenter.object_pipeline.depth_write_disable);
+    ASSERT_TRUE(presenter.transparent_pipeline.depth_write_disable);
+    world_presenter_destroy(dev, &presenter);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(presenter_submits_stream_like_objects_and_instances_vegetation);
     RUN_TEST(presenter_batch_offsets_and_invalid_snapshot_are_checked);
     RUN_TEST(presenter_creation_failure_cleans_partial_resources);
     RUN_TEST(presenter_accepts_exact_65536_byte_instance_upload);
     RUN_TEST(presenter_rejects_1025_instances_before_any_command);
+    RUN_TEST(presenter_draws_opaque_then_transparent_back_to_front);
 TEST_MAIN_END()

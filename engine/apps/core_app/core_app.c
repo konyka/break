@@ -1637,6 +1637,11 @@ static void app_movie_material_float(void *user, const char *material, i32 sub,
     Material *material_state = &app->level->scene.materials[slot];
     if (param == MOVIE_MATERIAL_OPACITY) {
         material_state->base_color[3] = value;
+        if (slot < app->level->world_object_count &&
+            app->level->world_objects[slot].id == slot + 1u) {
+            app->level->world_objects[slot].material.opacity = value;
+            app->level->world_objects[slot].material.has_opacity = true;
+        }
     } else if (param == MOVIE_MATERIAL_SHININESS) {
         material_state->shininess = value;
     } else if (param >= MOVIE_MATERIAL_SHADER_PARAM_1 &&
@@ -1863,6 +1868,9 @@ static BreakRuntimeError stage_presentation(CoreLevel *candidate) {
         object->material.emissive = vec3(material->emissive_factor[0],
                                          material->emissive_factor[1],
                                          material->emissive_factor[2]);
+        object->material.opacity = material->base_color[3];
+        object->material.has_opacity = true;
+        object->center = app_node_position(node);
         f32 roughness = material->roughness_factor;
         object->material.roughness = roughness < 0.0f ? 0.0f : (roughness > 1.0f ? 1.0f : roughness);
         if (node->has_mesh) candidate->visible_ids[candidate->visible_count++] = object->id;

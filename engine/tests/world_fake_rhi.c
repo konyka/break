@@ -94,6 +94,7 @@ static i32 binding_slot(const char *name, bool vulkan) {
         if (strcmp(name, "u_camera_pos") == 0) return 176;
         if (strcmp(name, "u_base_color") == 0) return 192;
         if (strcmp(name, "u_emissive") == 0) return 208;
+        if (strcmp(name, "u_opacity") == 0) return 224;
         return -1;
     }
     if (strcmp(name, "u_view") == 0) return 1;
@@ -107,6 +108,7 @@ static i32 binding_slot(const char *name, bool vulkan) {
     if (strcmp(name, "u_camera_pos") == 0) return 9;
     if (strcmp(name, "u_base_color") == 0) return 10;
     if (strcmp(name, "u_emissive") == 0) return 12;
+    if (strcmp(name, "u_opacity") == 0) return 13;
     if (strcmp(name, "u_albedo") == 0) return 11;
     return -1;
 }
@@ -200,7 +202,8 @@ void rhi_cmd_set_uniform_vec3(RHICmdBuffer *cmd, i32 location, f32 x, f32 y, f32
 
 void rhi_cmd_set_uniform_f32(RHICmdBuffer *cmd, i32 location, f32 value) {
     (void)cmd;
-    if (location == 4 || is_vk_offset(location, 140)) g_world_fake.uniforms.fog = value;
+    if (location == 13 || is_vk_offset(location, 224)) g_world_fake.uniforms.opacity = value;
+    else if (location == 4 || is_vk_offset(location, 140)) g_world_fake.uniforms.fog = value;
     else if (location == 6 || is_vk_offset(location, 156)) g_world_fake.uniforms.roughness = value;
 }
 
