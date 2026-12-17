@@ -834,6 +834,7 @@ bool break_editor_lua_eval(BreakEditorLuaConsole *console, const char *input) {
                 console_log(console, "%s", single.as.s.data);
                 break;
             case BREAK_LUA_VALUE_HOST_HANDLE:
+            case BREAK_LUA_VALUE_LIGHTUSERDATA:
                 console_log(console, "error: console: result not representable");
                 break;
             }

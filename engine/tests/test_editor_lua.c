@@ -1276,8 +1276,36 @@ TEST(eval_host_handle_result_is_explicitly_rejected) {
     fixture_close(&f);
 }
 
+TEST(eval_light_userdata_result_is_explicitly_rejected) {
+    static const char installer[] =
+        "function install_handle(value) state.pending_handle = value end";
+    Fixture f;
+    BreakLuaRuntime *runtime;
+    BreakLuaValue argument;
+    int token = 0;
+    ASSERT_TRUE(fixture_open(&f));
+    runtime = break_editor_test_lua_runtime(f.console);
+    ASSERT_NOT_NULL(runtime);
+    ASSERT_EQ(break_lua_runtime_reload_module(runtime, "console", installer,
+                                              sizeof(installer) - 1u, NULL),
+              BREAK_LUA_OK);
+    memset(&argument, 0, sizeof(argument));
+    argument.type = BREAK_LUA_VALUE_LIGHTUSERDATA;
+    argument.as.light_userdata = &token;
+    ASSERT_EQ(break_lua_runtime_call(runtime, "console", "install_handle",
+                                     &argument, 1u, NULL, 0u), BREAK_LUA_OK);
+    sink_reset(&f.sink);
+    ASSERT_TRUE(break_editor_lua_eval(f.console, "return state.pending_handle"));
+    ASSERT_EQ(f.sink.count, 1u);
+    ASSERT_STR_EQ(f.sink.lines[0], "error: console: result not representable");
+    ASSERT_TRUE(sink_find(&f.sink, "0x") < 0);
+    ASSERT_FALSE(f.sink.overlong);
+    fixture_close(&f);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(eval_host_handle_result_is_explicitly_rejected);
+    RUN_TEST(eval_light_userdata_result_is_explicitly_rejected);
     RUN_TEST(eval_arithmetic_result_logged);
     RUN_TEST(eval_result_string_truncated_and_unrepresentable);
     RUN_TEST(eval_print_multiline_bounded);
