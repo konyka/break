@@ -107,6 +107,59 @@ BreakPredictionResult break_prediction_apply_input(BreakPrediction *p, u64 tick,
     return BREAK_PREDICTION_OK;
 }
 
+BreakPredictionResult break_prediction_insert_steps(BreakPrediction *p, u32 index,
+                                                    u32 count, const void *input) {
+    u32 old_count;
+    u32 i;
+    u32 new_count;
+    if (!p || !input || count == 0u) return BREAK_PREDICTION_INVALID;
+    old_count = p->count;
+    if (index > old_count) return BREAK_PREDICTION_INVALID;
+    if (count > p->capacity - old_count) return BREAK_PREDICTION_FULL;
+
+    for (i = 0u; i < count; ++i) {
+        const u32 logical = index + i;
+        const void *from = logical == 0u
+                               ? (const void *)p->confirmed
+                               : i == 0u
+                                     ? (const void *)state_at(p, index - 1u)
+                                     : (const void *)(p->scratch +
+                                           (usize)slot_of(p, logical - 1u) * p->state_size);
+        u8 *out = p->scratch + (usize)slot_of(p, logical) * p->state_size;
+        if (!step_at(p, p->confirmed_tick + logical + 1u, from, input, out)) {
+            return BREAK_PREDICTION_FAILED;
+        }
+    }
+    for (i = index; i < old_count; ++i) {
+        const u32 logical = i + count;
+        const void *from = logical == 0u
+                               ? (const void *)p->confirmed
+                               : (const void *)(p->scratch +
+                                     (usize)slot_of(p, logical - 1u) * p->state_size);
+        u8 *out = p->scratch + (usize)slot_of(p, logical) * p->state_size;
+        if (!step_at(p, p->confirmed_tick + logical + 1u, from, input_at(p, i), out)) {
+            return BREAK_PREDICTION_FAILED;
+        }
+    }
+    for (i = old_count; i > index; --i) {
+        const u32 from = i - 1u;
+        const u32 to = from + count;
+        memcpy(p->inputs + (usize)slot_of(p, to) * p->input_size,
+               p->inputs + (usize)slot_of(p, from) * p->input_size, p->input_size);
+    }
+    for (i = 0u; i < count; ++i) {
+        memcpy(p->inputs + (usize)slot_of(p, index + i) * p->input_size, input,
+               p->input_size);
+    }
+    new_count = old_count + count;
+    for (i = index; i < new_count; ++i) {
+        memcpy(state_at(p, i), p->scratch + (usize)slot_of(p, i) * p->state_size,
+               p->state_size);
+    }
+    p->count = new_count;
+    return BREAK_PREDICTION_OK;
+}
+
 BreakPredictionResult break_prediction_reconcile(BreakPrediction *p, u64 tick,
                                                  const void *state,
                                                  BreakPredictionReconcile *report) {

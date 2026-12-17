@@ -95,6 +95,14 @@ void break_prediction_destroy(BreakPrediction *p);
 BreakPredictionResult break_prediction_apply_input(BreakPrediction *p, u64 tick,
                                                    const void *input);
 
+/* Inserts `count` copies of `input` before pending entry `index` and shifts
+ * existing entries upward. INVALID on NULL, zero count, or an index past the
+ * pending count; FULL on insufficient capacity; FAILED on a step failure.
+ * Every failure is atomic. Inserted repeats are included in pending-input
+ * enumeration, while stats.inputs remains the real apply_input count. */
+BreakPredictionResult break_prediction_insert_steps(BreakPrediction *p, u32 index,
+                                                    u32 count, const void *input);
+
 /* Applies the server's state after `tick` (state_size bytes). `report` may be
  * NULL; on a non-OK result it is zeroed. */
 BreakPredictionResult break_prediction_reconcile(BreakPrediction *p, u64 tick,

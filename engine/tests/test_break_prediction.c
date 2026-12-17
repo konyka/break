@@ -576,6 +576,167 @@ TEST(create_and_reconcile_validate_their_arguments) {
     break_prediction_destroy(NULL);
 }
 
+TEST(inserted_steps_resequence_pending_history_and_reconcile_exactly) {
+    TickStepLog log;
+    u32 initial = 0u, one = 1u, two = 2u, idle = 3u, future = 4u;
+    u32 expected = 9u, state;
+    BreakPredictionConfig cfg;
+    BreakPrediction *p = NULL;
+    BreakPredictionReconcile report;
+    memset(&log, 0, sizeof(log));
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.state_size = (u32)sizeof(u32);
+    cfg.input_size = (u32)sizeof(u32);
+    cfg.capacity = 4u;
+    cfg.step_tick = tick_log_step;
+    cfg.user = &log;
+    cfg.initial_tick = 6u;
+    cfg.initial_state = &initial;
+    ASSERT_EQ(break_prediction_create(&cfg, &p), BREAK_PREDICTION_OK);
+    ASSERT_EQ(break_prediction_apply_input(p, 7u, &one), BREAK_PREDICTION_OK);
+    ASSERT_EQ(break_prediction_apply_input(p, 8u, &two), BREAK_PREDICTION_OK);
+    ASSERT_EQ(break_prediction_reconcile(p, 7u, &one, NULL), BREAK_PREDICTION_OK);
+    log.count = 0u; /* head is now nonzero; insertion must wrap the ring */
+    ASSERT_EQ(break_prediction_insert_steps(p, 0u, 2u, &idle), BREAK_PREDICTION_OK);
+    {
+        u64 tick = 0u;
+        const void *pending = NULL;
+        ASSERT_EQ(break_prediction_pending_input(p, 0u, &tick, &pending),
+                  BREAK_PREDICTION_OK);
+        ASSERT_EQ(tick, 8u);
+        ASSERT_EQ(memcmp(pending, &idle, sizeof(idle)), 0);
+        ASSERT_EQ(break_prediction_pending_input(p, 1u, &tick, &pending),
+                  BREAK_PREDICTION_OK);
+        ASSERT_EQ(tick, 9u);
+        ASSERT_EQ(memcmp(pending, &idle, sizeof(idle)), 0);
+        ASSERT_EQ(break_prediction_pending_input(p, 2u, &tick, &pending),
+                  BREAK_PREDICTION_OK);
+        ASSERT_EQ(tick, 10u);
+        ASSERT_EQ(memcmp(pending, &two, sizeof(two)), 0);
+    }
+    ASSERT_EQ(break_prediction_apply_input(p, 11u, &future), BREAK_PREDICTION_OK);
+    ASSERT_EQ(log.count, 4u);
+    ASSERT_EQ(log.ticks[0], 8u);
+    ASSERT_EQ(log.ticks[1], 9u);
+    ASSERT_EQ(log.ticks[2], 10u);
+    ASSERT_EQ(log.ticks[3], 11u);
+    memcpy(&state, break_prediction_predicted_state(p), sizeof(state));
+    ASSERT_EQ(state, 13u);
+    ASSERT_EQ(break_prediction_reconcile(p, 10u, &expected, &report),
+              BREAK_PREDICTION_OK);
+    ASSERT_FALSE(report.mispredicted);
+    ASSERT_EQ(report.acknowledged, 3u);
+    ASSERT_EQ(report.replayed, 0u);
+    ASSERT_EQ(break_prediction_pending_count(p), 1u);
+    memcpy(&state, break_prediction_predicted_state(p), sizeof(state));
+    ASSERT_EQ(state, 13u);
+    {
+        u64 tick = 0u;
+        const void *pending = NULL;
+        ASSERT_EQ(break_prediction_pending_input(p, 0u, &tick, &pending),
+                  BREAK_PREDICTION_OK);
+        ASSERT_EQ(tick, 11u);
+        ASSERT_EQ(memcmp(pending, &future, sizeof(future)), 0);
+    }
+    break_prediction_destroy(p);
+}
+
+TEST(insert_steps_validate_arguments_and_capacity_atomically) {
+    StepCtx ctx;
+    BreakPrediction *p = make(&ctx, 2u);
+    Push first = {3}, second = {1}, idle = {9};
+    Body predicted;
+    BreakPredictionStats before;
+    BreakPredictionStats after;
+    ASSERT_NOT_NULL(p);
+    ASSERT_EQ(break_prediction_apply_input(p, 11u, &first), BREAK_PREDICTION_OK);
+    ASSERT_EQ(break_prediction_apply_input(p, 12u, &second), BREAK_PREDICTION_OK);
+    predicted = body_of(break_prediction_predicted_state(p));
+    break_prediction_stats(p, &before);
+    ASSERT_EQ(break_prediction_insert_steps(NULL, 0u, 1u, &idle),
+              BREAK_PREDICTION_INVALID);
+    ASSERT_EQ(break_prediction_insert_steps(p, 0u, 1u, NULL),
+              BREAK_PREDICTION_INVALID);
+    ASSERT_EQ(break_prediction_insert_steps(p, 0u, 0u, &idle),
+              BREAK_PREDICTION_INVALID);
+    ASSERT_EQ(break_prediction_insert_steps(p, 3u, 1u, &idle),
+              BREAK_PREDICTION_INVALID);
+    ASSERT_EQ(break_prediction_insert_steps(p, 0u, 1u, &idle),
+              BREAK_PREDICTION_FULL);
+    ASSERT_EQ(break_prediction_insert_steps(p, 2u, 0u, &idle),
+              BREAK_PREDICTION_INVALID);
+    ASSERT_EQ(memcmp(break_prediction_predicted_state(p), &predicted,
+                     sizeof(predicted)), 0);
+    ASSERT_EQ(break_prediction_predicted_tick(p), 12u);
+    ASSERT_EQ(break_prediction_confirmed_tick(p), 10u);
+    ASSERT_EQ(break_prediction_pending_count(p), 2u);
+    break_prediction_stats(p, &after);
+    ASSERT_EQ(memcmp(&before, &after, sizeof(before)), 0);
+    break_prediction_destroy(p);
+}
+
+static BreakPrediction *make_tick_log_prediction(TickStepLog *log) {
+    u32 initial = 0u;
+    BreakPredictionConfig cfg;
+    BreakPrediction *p = NULL;
+    memset(log, 0, sizeof(*log));
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.state_size = (u32)sizeof(u32);
+    cfg.input_size = (u32)sizeof(u32);
+    cfg.capacity = 8u;
+    cfg.step_tick = tick_log_step;
+    cfg.user = log;
+    cfg.initial_tick = 5u;
+    cfg.initial_state = &initial;
+    return break_prediction_create(&cfg, &p) == BREAK_PREDICTION_OK ? p : NULL;
+}
+
+static void assert_insert_failure_atomicity(u64 fail_tick) {
+    TickStepLog log;
+    BreakPrediction *p = make_tick_log_prediction(&log);
+    u32 one = 1u, two = 2u, idle = 9u, expected = 19u, state;
+    BreakPredictionStats before;
+    BreakPredictionStats after;
+    BreakPredictionReconcile report;
+    ASSERT_NOT_NULL(p);
+    ASSERT_EQ(break_prediction_apply_input(p, 6u, &one), BREAK_PREDICTION_OK);
+    ASSERT_EQ(break_prediction_apply_input(p, 7u, &two), BREAK_PREDICTION_OK);
+    break_prediction_stats(p, &before);
+    log.fail_tick = fail_tick;
+    ASSERT_EQ(break_prediction_insert_steps(p, 0u, 2u, &idle),
+              BREAK_PREDICTION_FAILED);
+    memcpy(&state, break_prediction_predicted_state(p), sizeof(state));
+    ASSERT_EQ(state, 3u);
+    ASSERT_EQ(break_prediction_predicted_tick(p), 7u);
+    ASSERT_EQ(break_prediction_confirmed_tick(p), 5u);
+    ASSERT_EQ(break_prediction_pending_count(p), 2u);
+    break_prediction_stats(p, &after);
+    ASSERT_EQ(memcmp(&before, &after, sizeof(before)), 0);
+    log.fail_tick = 0u;
+    log.count = 0u;
+    ASSERT_EQ(break_prediction_insert_steps(p, 0u, 2u, &idle),
+              BREAK_PREDICTION_OK);
+    ASSERT_EQ(log.count, 4u);
+    ASSERT_EQ(log.ticks[0], 6u);
+    ASSERT_EQ(log.ticks[1], 7u);
+    ASSERT_EQ(log.ticks[2], 8u);
+    ASSERT_EQ(log.ticks[3], 9u);
+    memcpy(&state, break_prediction_predicted_state(p), sizeof(state));
+    ASSERT_EQ(state, 21u);
+    ASSERT_EQ(break_prediction_reconcile(p, 8u, &expected, &report),
+              BREAK_PREDICTION_OK);
+    ASSERT_FALSE(report.mispredicted);
+    ASSERT_EQ(report.acknowledged, 3u);
+    ASSERT_EQ(report.replayed, 0u);
+    ASSERT_EQ(break_prediction_pending_count(p), 1u);
+    break_prediction_destroy(p);
+}
+
+TEST(insert_step_failure_rolls_back_inserted_and_shifted_steps) {
+    assert_insert_failure_atomicity(6u); /* inserted step */
+    assert_insert_failure_atomicity(8u); /* shifted existing step */
+}
+
 /* Random inputs, random drag on the "server", snapshots arriving late, out of
  * order and repeated. After every step the predicted state must equal the
  * last accepted snapshot with the remaining inputs replayed by the client's
@@ -663,5 +824,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(pending_inputs_are_listed_oldest_first_across_the_ring);
     RUN_TEST(a_failing_step_leaves_the_predictor_unchanged);
     RUN_TEST(create_and_reconcile_validate_their_arguments);
+    RUN_TEST(inserted_steps_resequence_pending_history_and_reconcile_exactly);
+    RUN_TEST(insert_steps_validate_arguments_and_capacity_atomically);
+    RUN_TEST(insert_step_failure_rolls_back_inserted_and_shifted_steps);
     RUN_TEST(random_lossy_snapshots_keep_prediction_consistent_with_the_server);
 TEST_MAIN_END()
