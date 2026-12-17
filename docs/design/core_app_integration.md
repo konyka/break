@@ -3256,3 +3256,14 @@ TDD 包括 API 编译 RED、生产实际 2.26 对期望 2.28 的 RED、零/正�
 旧实现先得到 **9 passed / 2 failed**，实现后普通树 table **11/11**、value **34/34**、module **28/28**。本步 Snowflake+ASan+UBSan 目标重建及带 leak detection、UBSan halt 的复跑同为 **11/11、34/34、28/28**，无 sanitizer/leak 诊断。
 
 边界仍是只交付表 NUMBER 表示：任意 full userdata 仍拒绝，遍历转换失败仍整体失败并保留旧输出，未对齐参考把 full userdata 当表或保留遍历前缀的行为。动态 Cry、原生 Windows/macOS、完整 CTest、最终合同和远端交付不在本步证据内。
+
+
+## 补充（2026-12-17）：remote-input 的 SHOT ACK 背压
+
+生产 REVIVE 场景在高负载下证明 8+7 输入分批不足以保护 8 项服务端 FIFO。tick-80 七发到达时，tick-60 八发仅两发已 dequeue，剩余六发占用队列，两个空位只够接受第二批中的两发，其余五发被拒绝。最终 `accepted=10 rejected=5`，客户端 15 个请求仅 10 个 SHOT ACK、五个 pending，目标 health 30 且无死亡/复活。
+
+提交 `58b01ad2462d02f5222e3d3c256bc7ccaef3c770` 让 remote input 与服务端共享 `BREAK_COMBAT_FIRE_QUEUE_CAPACITY=8`。`core_app_remote_input_prepare` 在原有输出清零和 disabled 检查之后、unsent 槽选择之前，计算现有槽中 `sent && !acknowledged` 的数量；达到 8 时返回 `BREAK_RUNTIME_OK`，request 保持全零且 `ready=false`。`remote_pump_input` 因此结束本轮发送，后续精确 SHOT ACK 释放预算并继续下一 unsent sequence。重复 prepare-before-send、序号分配、精确 ACK、前缀 compaction、view gating 和退出统计保持既有语义。
+
+服务端 pump 先推进 queue head 并递减 count，再产生 SHOT，故 SHOT ACK 是“服务端队列槽已释放”的证据；客户端至多八个 sent-unacknowledged 请求即可避免上述溢出。`fire_pending` 仍是全部未 ACK 本地边沿（含 unsent），不是背压计数：15 边沿用例在发送 1..8 后暂停，ACK sequence 1 后发送 sequence 9，最终 `edges=15 sent=9 acks=1 pending=14`。没有丢弃 unsent 输入，也没有新增通用 rejected-shot retry。BRCF/BRCE 字段、长度、版本、消息 id 和 Snowflake wire 未改变。
+
+直接 RED 为 **26 passed / 1 failed**，在 `ASSERT_FALSE(ready)`；GREEN 为 remote-input **27/27**、Session **57/57**、生产 revive **1/1**。本步相关 CTest **16/16**、生产 revive 连续 **20/20**；Snowflake+ASan+UBSan/LSan 的 remote-input **27/27**、Session **57/57**、生产 revive **1/1**，无 sanitizer/leak 诊断。本步未执行完整 CTest、最终合同或远端交付，不作动态 Cry 验证声明。

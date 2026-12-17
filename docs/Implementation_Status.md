@@ -17431,3 +17431,14 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **本步 sanitizer**：重建 `build-aoi-asan` 的 table/value/module 三目标，分别以 `ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` 运行，结果为 table **11/11**、value **34/34**、module **28/28**（合计 **73/73**），无 sanitizer/leak 诊断。
 - **最终门禁**：完整构建成功。第一次全量仅有 `test_core_app_network_remote_input_revive` 失败（server=0、client=1，退出时 5 个请求 pending、目标 health=30）；该用例单独复跑通过，生产源码没有 `break_lua_runtime_call_table` 调用方。随后以相同 `-j16` 完整复跑为 **684 项、0 失败、4 个配置跳过（202.90 秒）**，最终合同 **3/3（48.35 秒）**。局部通过不冒充第一次全量结果，也不据此宣称网络时序敏感性已消失。整切片独立复审 agent-860 为 Ready to merge: Yes，无 Critical/Important/Minor，确认两个转换方向、精确舍入、ABI/scalar 边界与失败原子性。
 - **剩余边界**：只关闭表 NUMBER 表示差异。任意 full userdata 仍按 host-handle 校验失败，不当作脚本表；参考遍历取值失败会保留前缀并提前结束，Break 仍整体失败且旧输出不变。scalar/path 调用未改；没有动态 Cry、原生 Windows/macOS 或完整 CryENGINE parity 的新证据，长期目标继续 active。远程身份以最终推送核验为准。
+
+
+## Remote fire 的 SHOT ACK 背压（2026-12-17）
+
+- **原始失败算术**：高负载 REVIVE 在 tick 60 输入八发、tick 80 输入七发；第二批到达时首批仅两发已 dequeue，队列仍有六发，只有两个空位，故第二批两发接受、五发拒绝。服务端 `accepted=10 rejected=5`，客户端 15 个请求只有 10 个 SHOT ACK 并遗留五个 pending，目标 health 30 且无死亡/REVIVE。这说明 8+7 分批本身不能防止调度相关的队列溢出。
+- **实现与不变量**：Task 1 提交 `58b01ad2462d02f5222e3d3c256bc7ccaef3c770` 让客户端和服务端共享 `BREAK_COMBAT_FIRE_QUEUE_CAPACITY=8`。prepare 只统计 `sent && !acknowledged`，达到 8 时返回 `BREAK_RUNTIME_OK`、全零 request、`ready=false`，并在 unsent 槽选择前停止；`remote_pump_input` 等精确 SHOT ACK 后继续下一 unsent sequence。服务端先 dequeue、后 emit SHOT，所以 ACK 证明队列槽已释放，客户端最多八个 sent-unacknowledged 请求即可避免该溢出。
+- **统计与协议**：`fire_pending` 仍是所有未 ACK 本地边沿（包括 unsent），不用于门控；直接用例在 15 边沿中发送 1..8、ACK sequence 1、再发送 sequence 9，得到 `edges=15 sent=9 acks=1 pending=14`。不丢弃 unsent 输入，不新增通用 rejected-shot retry。BRCF/BRCE 字段、长度、版本、消息 id、认证 phase 和 Snowflake wire 均未改变。
+- **直接 RED/GREEN**：新增回归先在旧实现的 `ASSERT_FALSE(ready)` 得到 **26 passed / 1 failed**；实现后 remote-input **27/27**、Session **57/57**、生产 revive **1/1**。Task 1 独立评审清洁。
+- **本步 related/repeated**：精确相关 CTest 选择为 **16/16 PASS、0 FAIL（2.47 秒）**；生产 revive 以相同单测命令连续运行 **20/20 PASS**，每次均为 1/1，无失败。
+- **本步 sanitizer**：Snowflake+ASan+UBSan 目标重建成功；remote-input **27/27**、Session **57/57**、生产 revive **1/1（2.74 秒）**，均启用 leak detection 和 UBSan halt，无 sanitizer/leak 诊断。
+- **边界**：以上只覆盖直接组件及固定 Linux loopback。本步未运行完整 CTest、最终合同或远端交付，不宣称通用 rejected-shot retry、动态 Cry 差分、跨机或原生 Windows/macOS 验证；长期 CryENGINE parity 继续 active。

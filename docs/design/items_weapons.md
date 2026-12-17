@@ -538,3 +538,14 @@ TDD 先缺 API 编译 RED，再验证零冷却 2.18 后不再空闲衰减到 2.0
 这对应参考 `pe_status_dynamics.w` 的物理来源，但只覆盖乘座刚体，不宣称独立角色身体朝向模型。离座后即使底盘继续旋转，回调也恢复零值；既有载具自遮挡与命中行为不变。
 
 新 `runtime_spread_state_uses_linked_vehicle_angular_velocity` 先因零向量得到 0.25 分量差而 RED，再验证 `(0.25,-0.5,1.0)` 全分量、0.35 旋转系数、NaN 拒绝及离座归零。普通及 Snowflake+ASan+UBSan 均为 combat **34/34**、Session **57/57**、remote-input/revive **15/15**，无 sanitizer/leak 报告。全角色物理角速度、动态 Cry 和跨机/原生平台仍未交付或未运行。
+
+
+## 补充（2026-12-17）：远端开火使用 SHOT ACK 背压
+
+REVIVE 的 tick-60 八发加 tick-80 七发曾暴露有界 Session 队列的真实溢出：高负载下第二批到达时，首批八发只有两发已 dequeue，队列还剩六发，仅有两个空位，于是七发中两发入队、五发拒绝。最终服务端 `accepted=10 rejected=5`，客户端 15 个请求只有 10 个 SHOT ACK 并留下五个 pending；目标 health 30，没有后续死亡/复活。把输入简单写成 8+7 并不能替代发送侧背压。
+
+提交 `58b01ad2462d02f5222e3d3c256bc7ccaef3c770` 将服务端私有容量宏替换为 wire 头中的共享 `BREAK_COMBAT_FIRE_QUEUE_CAPACITY=8`，队列容量、入队和其他拒绝原因不变。正式客户端在每次 prepare 前只统计 `sent && !acknowledged`，到 8 就返回 OK、全零 request 和 `ready=false`，暂不选择 unsent 槽；`remote_pump_input` 停止新发送，精确 SHOT ACK 到达后再继续。服务端 pump 在 SHOT emit 前已经推进 head、减少 count，因此 SHOT ACK 证明对应队列槽已释放，客户端以 8 个 sent-unacknowledged 为上限可避免这种容量溢出。
+
+`fire_pending` 仍是所有未 ACK 本地边沿（含 unsent）的总数，不参与背压计数。直接回归的 15 边沿在八个已发送后暂停，ACK sequence 1 后允许 sequence 9，统计为 `edges=15 sent=9 acks=1 pending=14`；没有输入丢弃、伪造拒绝或通用 rejected-shot retry。BRCF/BRCE payload、协议版本、消息 id 与 Snowflake wire 均未改变，服务端武器、弹药、命中和伤害规则也未改变。
+
+Task 1 直接证据为 RED **26/1**（`ASSERT_FALSE(ready)`）及 GREEN remote-input **27/27**、Session **57/57**、生产 revive **1/1**。本步相关 CTest **16/16**、生产 revive 连续 **20/20**；Snowflake+ASan+UBSan/LSan 的 remote-input **27/27**、Session **57/57**、revive **1/1**，无 sanitizer/leak 诊断。本步证据不包括完整 CTest、最终合同、远端交付或动态 Cry 验证。

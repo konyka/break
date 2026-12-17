@@ -977,3 +977,14 @@ Python 独立复现参考 Z-up 变换和 signed Euler rotation，逐分量比较
 严格 TDD 先取得 **9 passed / 2 failed**，再取得普通树 table **11/11**、value **34/34**、module **28/28**。Snowflake+ASan+UBSan 重建后，在 leak detection 和 UBSan halt 下复跑同为 **11/11、34/34、28/28**，无 sanitizer/leak 诊断。
 
 剩余差异不变：任意 full userdata 仍被 Break 拒绝而非当作表；遍历转换失败仍整体失败并保持旧输出，而非参考的保留前缀并提前结束。本项没有修改 scalar/path 调用、生产资产或 Snowflake，也没有动态 Cry、原生 Windows/macOS、完整 CTest、最终合同或远端交付的新证据；长期完整 parity 继续 active。
+
+
+## 2026-12-17：remote fire SHOT ACK 背压的直接证据
+
+这是 Break 既有 `CRY-NETWORK-REMOTE-INPUT-FIRE-001` 与 `CRY-NETWORK-PRODUCTION-REMOTE-REVIVE-001` 的可靠性修正记录，不新增动态 parity 结论。原始高负载失败中，REVIVE 的 tick-60 八发只有两发在 tick-80 七发到达前 dequeue；队列还剩六发、只有两个空位，第二批因此两发接受、五发拒绝。服务端 `accepted=10 rejected=5`，客户端 15 个请求只有 10 个 SHOT ACK 并遗留五个 pending，目标 health 30 且没有死亡/REVIVE。该 8+7、two-free、five-rejected 算术直接对应所有计数。
+
+实现 `58b01ad2462d02f5222e3d3c256bc7ccaef3c770` 以共享 `BREAK_COMBAT_FIRE_QUEUE_CAPACITY=8` 约束客户端：prepare 每次只统计现有槽中的 `sent && !acknowledged`，达到 8 时返回 OK、全零 request 和 `ready=false`，并在 unsent 槽选择前停止；`remote_pump_input` 等精确 SHOT ACK 后再发送下一 unsent sequence。服务端先 dequeue、后 emit SHOT，因此 ACK 证明队列槽已释放，最多八个 sent-unacknowledged 请求的不变量不依赖调度时序。`fire_pending` 保持全部未 ACK 本地边沿（含 unsent）的原义，15 边沿、发送九个、ACK 一个时仍为 14，不能拿它作门控。
+
+BRCF/BRCE payload、版本、消息 id、认证 phase 和 Snowflake wire 不变；没有通用 rejected-shot retry，也没有丢弃输入或伪造服务端拒绝。证据等级仍为 **unit/component + real core_app production-server/production-client Linux loopback**：Task 1 RED **26/1**（`ASSERT_FALSE(ready)`），GREEN remote-input **27/27**、Session **57/57**、生产 revive **1/1**。本步相关 CTest **16/16**，生产 revive 连续 **20/20**；Snowflake+ASan+UBSan/LSan 的 remote-input **27/27**、Session **57/57**、revive **1/1**，无 sanitizer/leak 诊断。
+
+本步未执行完整 CTest、最终合同或远端交付，不声称一般 rejected-shot retry、动态 Cry 差分、跨机或原生 Windows/macOS 验证；长期 CryENGINE parity 继续 active。

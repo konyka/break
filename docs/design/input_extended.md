@@ -177,3 +177,14 @@ Completion evidence distinguishes real implementation and fake/device tests from
 首快照前跳过输入的规则没有改变。测试服务端采用 2 ms 网络轮询，避免高负载下认证晚于 tick 55 而丢失视角输入；曾实测认证在 tick 56、随后以默认方向开火且未命中，因此该场景时序问题不能通过自动瞄准掩盖。修正后普通和 Snowflake+ASan+UBSan 的 remote-input/peer 各 **13/13**，方向仍来自实际 yaw/pitch。
 
 `(1,1)` 经默认绑定产生 yaw=`-0.14985`、pitch=`-0.14985`；设计和计划中一处 pitch 正号示例已更正。载具座位检查跟随服务端权威发射 tick，而不是客户端输入 tick。
+
+
+### Remote fire 的 SHOT ACK 背压（2026-12-17）
+
+高负载下，REVIVE 场景在 tick 60 产生 8 个开火边沿、tick 80 再产生 7 个，并不天然保证服务端 8 项 FIFO 已有足够空间。原始失败中第二批到达时首批只 pump 了 2 个，队列仍有 6 个，只有 2 个空位；因此第二批只接受 2 个、拒绝 5 个，合计 `accepted=10 rejected=5`，客户端 15 个请求只有 10 个 SHOT ACK 并遗留 5 个 pending。这解释了目标停在 health 30 且没有死亡/复活的完整计数。
+
+实现提交 `58b01ad2462d02f5222e3d3c256bc7ccaef3c770` 让客户端与服务端共用 `BREAK_COMBAT_FIRE_QUEUE_CAPACITY=8`。`core_app_remote_input_prepare` 每次从现有槽数组计算 `sent && !acknowledged`；达到 8 时，在选择下一 unsent 槽之前返回 `BREAK_RUNTIME_OK`，保留入口已清零的 request 和 `ready=false`，`remote_pump_input` 因而暂停新发送。只有匹配既有精确 SHOT ACK 规则的确认才释放这一发送预算，随后继续下一 unsent sequence；unsent 输入不丢弃，也不伪造拒绝或通用 rejected-shot retry。
+
+不变量是“最多 8 个已发送且尚未收到精确 SHOT ACK 的请求”。服务端 `break_combat_session_pump_at` 先推进 queue head 并减少 count，之后才 emit SHOT，所以客户端收到 SHOT ACK 时对应服务端队列槽已经释放，再发一个请求不会突破该容量。`fire_pending` 的含义保持为所有本地尚未 ACK 的开火边沿（包括 unsent），不能用作发送门控；回归中 15 个边沿在发送 1..8 后暂停，ACK sequence 1 再发送 sequence 9，最终 `edges=15 sent=9 acks=1 pending=14`。BRCF/BRCE 字段、长度、版本、消息 id 和 Snowflake 格式均未改变。
+
+直接 RED 为 **26 passed / 1 failed**，失败于新用例的 `ASSERT_FALSE(ready)`；GREEN 为 remote-input **27/27**、Session **57/57**、生产 revive **1/1**。本步相关 CTest 为 **16/16**，生产 revive 连续 **20/20**；Snowflake+ASan+UBSan/LSan 下 remote-input **27/27**、Session **57/57**、生产 revive **1/1**，无 sanitizer/leak 诊断。这些是直接组件和固定 Linux loopback 证据；本步未运行完整 CTest、最终合同或远端交付，也不宣称动态 Cry 验证。

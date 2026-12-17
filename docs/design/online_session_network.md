@@ -896,3 +896,14 @@ Cry 服务端 `SvRequestShoot`/`NetShoot` 不校验声称命中点距离，`WEAP
 服务端 spread state 现在直接使用有效 linked chassis 的 `RigidBody.angular_velocity`，而不是恒零或客户端视角差分。无效句柄为零，非有限分量失败，离座后不再使用该向量。权威命中、弹药和事件顺序未变，没有新增 wire 或 Snowflake 依赖。
 
 普通及 Snowflake+ASan+UBSan 的 combat **34/34**、Session **57/57**、remote-input/revive **15/15** 均通过，既有载具开火回路保持通过。该证据只覆盖乘座刚体，不表示独立角色身体角速度、跨机或动态 Cry 已交付。
+
+
+## 2026-12-17：remote fire 的 SHOT ACK 背压
+
+原始高负载 REVIVE 失败给出了完整的队列算术：tick 60 的八发之后，tick 80 的七发到达时首批仅两发已 dequeue；六项仍占队列，只留下两个空位，所以第二批两项接受、五项拒绝。服务端合计 `accepted=10 rejected=5`，客户端只有 10/15 SHOT ACK 并永久等待五项 pending，目标停在 health 30，未发生死亡/REVIVE。8+7 的输入分批本身不能保证任意调度下都有容量。
+
+`58b01ad2462d02f5222e3d3c256bc7ccaef3c770` 在 `break_combat_wire.h` 暴露共享 `BREAK_COMBAT_FIRE_QUEUE_CAPACITY=8`，服务端原有 FIFO 仍使用该容量。客户端每次 prepare 都从压缩后的现有 `RemoteFireSlot` 数组重新计数 `sent && !acknowledged`，不增加会与前缀 compaction 偏离的状态计数；达到 8 时返回 `BREAK_RUNTIME_OK`、全零 request、`ready=false`，并在 unsent 槽选择之前停止。`remote_pump_input` 据此暂停，既有精确 SHOT ACK 处理后再准备下一 unsent sequence，输入不丢弃。
+
+ACK 与容量的因果顺序是：`break_combat_session_pump_at` 先从每连接 FIFO 取出请求并递减 count，成功处理后才 emit SHOT；客户端收到匹配 SHOT ACK 时，该请求占用的服务端槽已经释放。因此 sent-unacknowledged 上限 8 是队列容量不变式，而不是基于 `fire_pending` 的限流。`fire_pending` 继续统计所有未 ACK 本地边沿（包括 unsent）；用例在 15 边沿中发送 1..8、ACK 1、再发送 9 后仍为 `pending=14`（`sent=9 acks=1`）。该机制不提供通用 rejected-shot retry。
+
+线上格式保持不变：BRCF 64 字节、BRCE 80 字节及各自字段、版本、消息 id、认证 phase 和 Snowflake 传输均未修改。直接 RED/GREEN 为 **26/1 → remote-input 27/27、Session 57/57、生产 revive 1/1**，RED 位于 `ASSERT_FALSE(ready)`。本步相关 CTest **16/16**、生产 revive 连续 **20/20**；Snowflake+ASan+UBSan/LSan 为 remote-input **27/27**、Session **57/57**、revive **1/1**，无 sanitizer/leak 诊断。完整 CTest、最终合同和远端交付不在本步结果内，亦无动态 Cry 验证声明。
