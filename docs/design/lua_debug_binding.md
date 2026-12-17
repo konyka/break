@@ -121,7 +121,7 @@ TDD：先因类型和函数不存在而编译 RED，随后正常与 ASan+UBSan �
 
 `BreakLuaTableValueType` 在既有 FUNCTION 后追加 `BREAK_LUA_TABLE_LIGHTUSERDATA`，`BreakLuaTableValue.as` 增加非 owning 的 `void *light_userdata`。`break_lua_table_push_node` 使用 `lua_pushlightuserdata`，`break_lua_table_take_children` 使用 `lua_touserdata`，builder 与 `break_lua_table_node` 原样复制该指针，与参考 `CScriptSystem::ToAny` 将 lightuserdata 转成 `ANY_THANDLE` 并保存 `lua_topointer` 一致。
 
-该值不是 `BreakLuaHostHandle`：后者继续负责 generation-checked Actor 身份。lightuserdata 只做不透明身份传递，不解引用、不持有、不释放 pointee，也没有新增脚本侧指针构造或解引用 API。受信宿主经有界表显式注入是“宿主地址不进入 Lua”的明确例外：脚本可以比较该值，也可通过 `tostring` 看到 `%p` 地址。因此宿主不得传入地址敏感值，并须负责 pointee 在 Lua 保留期间及后续宿主使用期间的生命周期。预算 sentinel 仍不可被脚本观察。scalar `BreakLuaValue` 不变且仍拒绝 thread 与 arbitrary full userdata；有界表对后者的现行 registry 引用合同见文末补充。返回表中的 thread 按专用遍历合同处理，不与 scalar 转换拒绝混述。
+该值不是 `BreakLuaHostHandle`：后者继续负责 generation-checked Actor 身份。lightuserdata 只做不透明身份传递，不解引用、不持有、不释放 pointee，也没有新增脚本侧指针构造或解引用 API。受信宿主经有界表显式注入是“宿主地址不进入 Lua”的明确例外：脚本可以比较该值，也可通过 `tostring` 看到 `%p` 地址。因此宿主不得传入地址敏感值，并须负责 pointee 在 Lua 保留期间及后续宿主使用期间的生命周期。预算 sentinel 仍不可被脚本观察。scalar `BreakLuaValue` 仍拒绝 thread 与 arbitrary full userdata；标量 lightuserdata 的后续对齐见文末补充，有界表对 arbitrary full userdata 的现行 registry 引用合同另见文末补充。返回表中的 thread 按专用遍历合同处理，不与 scalar 转换拒绝混述。
 
 新增 `table_call_round_trips_light_userdata` 先因 enum/字段不存在而编译 RED，再经真实模块 `echo` 验证返回节点类型和精确指针一致；`inspect` 直接验证 Lua `type == "userdata"` 与 `tostring` 的地址可见性。当时的直接表调用通过测试专用环境注入覆盖任意 full userdata 的 `FAILED`、旧输出保留与空 Lua 栈。普通与 ASan+UBSan 的 table **9/9**、value **34/34**、module **28/28**，无 sanitizer/leak 报告。没有动态 Cry 对照或生产资产改动；现行 thread 用例和成功前缀证据见文末补充。
 
@@ -174,3 +174,16 @@ Task 1 先在旧实现取得 **11 passed / 1 failed**，随后普通树 table **
 `break_lua_test_userdata_ref_count` 只在 `BREAK_LUA_TESTING` 下编译，used-slot 计数用于直接证明容量和逐预算 OOM 回滚；production `libbreak_lua.a` 的 nm 检查无此符号，`libbreak_lua_test.a` 保留该测试符号。scalar `BreakLuaValue` 仍不可表示 arbitrary full userdata 并返回 `FAILED`，只有有界表 API 提供上述引用语义；测试对象由 test-only 环境注入，没有新增脚本构造器、metatable 创建或公开 `lua_State`。
 
 直接证据为 `table_call_preserves_full_userdata_and_stops_at_threads` 与 `table_full_userdata_ref_capacity_and_oom_roll_back`。普通及 Snowflake+ASan+UBSan 的 table **13/13**、value **34/34**、module **28/28** 均通过，启用 leak detection 和 UBSan halt，无 sanitizer/leak 诊断。这里交付的是有界表所需的身份、生命周期、round-trip 与回滚，不表示全部 `IScriptTable` 方法或脚本构造器已交付；本步未执行完整 CTest、最终合同或远端交付，长期 CryENGINE parity 继续 active。
+
+
+## 补充（2026-12-17）：标量绑定保留 lightuserdata
+
+参考 `CScriptSystem::ToAny` 把 lightuserdata 转成 `ANY_THANDLE` 并原样保存 `lua_topointer`，`PushAny` 用 `lua_pushlightuserdata` 发回该指针（`ScriptSystem.cpp:1508-1510,1557-1560,1610-1615`）。标量 `BreakLuaValueType` 在 `BREAK_LUA_VALUE_HOST_HANDLE` 后追加 `BREAK_LUA_VALUE_LIGHTUSERDATA`，旧 enum 数值不变；`BreakLuaValue.as` 增加非 owning 的 `void *light_userdata`，与既有表类型是分别追加的表示。
+
+宿主直接以新 type 和 `as.light_userdata` 构造标量值。`break_lua_push_value` 调用 `lua_pushlightuserdata`，`break_lua_take_value` 在 `LUA_TUSERDATA` 分支前调用 `lua_touserdata` 并标记新 type，保证 host-built scalar → push → Lua → extraction 的精确指针身份。有界表 builder 的字段复制、`break_lua_table_push_node` 和 `break_lua_table_take_children` 继续构成独立的表对称路径；两条路径均不分配、不经过 registry，也不转换为 generation-checked `BreakLuaHostHandle`。
+
+该值只做不透明身份传递，绑定不解引用、不校验、不持有、不释放 pointee。受信宿主经标量调用或有界表显式注入非敏感值，是“宿主地址不进入 Lua”的明确例外：脚本可以比较身份，也可通过 `tostring` 看到地址。宿主不得注入地址敏感值或特权 World/RHI/physics/network/OS 句柄，并须负责 pointee 在 Lua 保留期间及后续宿主使用期间的生命周期。没有新增脚本侧指针构造、解引用、metatable 或公开 `lua_State`，预算 sentinel 仍不可观察。
+
+scalar arbitrary full userdata 与 thread 的拒绝保持不变，均不能由 `BreakLuaValue` 表示并仍按原路径失败；host-handle full userdata 的 registry 校验不变。scalar lightuserdata 支持不改变有界表对 arbitrary full userdata 的独立 registry 引用，也不改变返回表 thread 只结束当前表、nested parent 继续的专用遍历规则。表支持不能据此推断标量接受这些类型，标量支持也不扩大表遍历边界。
+
+`call_round_trips_light_userdata` 先编译 RED，再通过真实标量 `echo` 验证非 NULL token 的返回类型、精确指针一致和空栈。普通树 value/table/module 为 **35/35、13/13、28/28**。本步按 brief 重建 Snowflake+ASan+UBSan 三目标，在 `ASAN_OPTIONS=detect_leaks=1` 与 `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` 下分别运行，结果同为 **35/35、13/13、28/28**，无 sanitizer/leak 诊断。本步只完成 focused sanitizer 与文档同步；完整 CTest、最终合同、后续独立验收和远端交付尚未执行，长期 CryENGINE parity 继续 active。

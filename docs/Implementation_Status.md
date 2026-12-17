@@ -17489,3 +17489,14 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **Sanitizer 与符号验证**：按 brief 重建 `build-aoi-asan` 三目标，在 `ASAN_OPTIONS=detect_leaks=1`、`UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` 下结果同为 **13/13、34/34、28/28**，无 sanitizer/leak 诊断；production/test archive 的上述 nm 隔离检查均通过。
 - **最终门禁与复审**：完整构建成功；全量 CTest **684 项、0 失败、4 个配置跳过（231.72 秒）**，最终合同 **3/3（49.17 秒）**。整切片独立复审 agent-880 为 Ready to merge: Yes，无 Critical/Important；唯一 Minor 为外部证据合计误写 74/74，已更正为 **75/75** 并复核 ADDRESSED，无实现或已提交文档修正需求。
 - **范围**：交付有界表的 full-userdata 身份、生命周期、round-trip、独立槽和回滚合同，不包括全部 `IScriptTable` 方法、脚本构造器、remote-proxy、动态 Cry 或原生 Windows/macOS。长期 CryENGINE parity 继续 active，远程身份以最终推送核验为准。详细记录见 `.superpowers/sdd/2026-12-17-lua-full-userdata-table/task-{1,2}-report.md`。
+
+
+## Lua 标量 lightuserdata 绑定（2026-12-17）
+
+- **参考与实现**：Task 1 提交 `e608a80827767c25d6c2560190a025d0ae1d6087` 对齐参考 `CScriptSystem::ToAny` 的 `ANY_THANDLE` 映射和精确 `lua_topointer` 身份，以及 `PushAny` 的 `lua_pushlightuserdata` 路径（`ScriptSystem.cpp:1508-1510,1557-1560,1610-1615`）。`BreakLuaValueType` 在 `BREAK_LUA_VALUE_HOST_HANDLE` 后追加 `BREAK_LUA_VALUE_LIGHTUSERDATA`，既有 enum 数值不变；`BreakLuaValue.as` 增加 `void *light_userdata`。
+- **构造与往返对称**：宿主以新 type 和 `as.light_userdata` 构造标量值；`break_lua_push_value` 使用 `lua_pushlightuserdata`，`break_lua_take_value` 在 full-userdata 分支前以 `lua_touserdata` 提取并标记新 type，host-built value → push → Lua → extraction 保留精确指针。有界表 builder 的字段复制和表 push/take 路径保持独立且对称，未把指针转换成 host handle、full userdata 或 registry 引用。
+- **生命周期与地址边界**：pointee 非 owning，绑定不解引用、不校验、不保留、不释放。受信宿主只能显式注入非地址敏感值；Lua 可比较并通过 `tostring` 观察地址，宿主负责 pointee 在 Lua 保留及后续宿主使用期间的生命周期。特权 World/RHI/physics/network/OS 句柄仍禁止注入；没有脚本构造器、解引用、metatable 或公开 `lua_State`，预算 sentinel 仍不可观察。
+- **scalar/table 边界**：scalar arbitrary full userdata 和 thread 仍不可表示并按原路径失败，host-handle 校验不变。有界表的 full-userdata registry 引用与返回表 thread 的当前表成功前缀合同不变；标量新增 lightuserdata 不改变两种 API 各自的支持范围、所有权或失败语义。
+- **TDD 与普通验证**：`call_round_trips_light_userdata` 先因 enum/字段缺失编译 RED，再经真实标量 `echo` 模块验证返回类型、非 NULL token 的精确指针一致和空 Lua 栈。普通树 value/table/module 为 **35/35、13/13、28/28**；Task 1 复审清洁，详见 `.superpowers/sdd/2026-12-17-lua-scalar-light-userdata/task-1-report.md`。
+- **本步 sanitizer**：按 brief 重建 `build-aoi-asan` 的 Snowflake+ASan+UBSan value/table/module 三目标，分别以 `ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` 运行，结果为 value **35/35**、table **13/13**、module **28/28**（合计 **76/76**），无 sanitizer/leak 诊断。
+- **范围**：本步只完成 focused sanitizer 与五份文档同步；完整 CTest、最终合同、后续独立验收和远端交付尚未执行。没有动态 Cry、生产资产、core_app 场景/协议、原生 Windows/macOS 或完整 CryENGINE parity 的新证据，长期目标继续 active。详细记录见 `.superpowers/sdd/2026-12-17-lua-scalar-light-userdata/task-2-report.md`。

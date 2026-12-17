@@ -961,7 +961,7 @@ Python 独立复现参考 Z-up 变换和 signed Euler rotation，逐分量比较
 
 参考 `ScriptSystem.cpp:1557-1560,1610-1615` 直接把 lightuserdata 指针保存为 `ANY_THANDLE`。Break 表绑定现追加 `BREAK_LUA_TABLE_LIGHTUSERDATA` 与 `void *light_userdata`，builder 和内部节点使用同一不透明值，Lua 构造/提取分别为 `lua_pushlightuserdata` 和 `lua_touserdata`，保持精确身份。
 
-这不是将指针换成稳定 Actor handle，也不是 full userdata 包装。pointee 不归绑定所有，不解引用、不注册、不释放，未新增脚本指针构造或解引用入口。受信宿主显式注入的值可被 Lua 比较和经 `tostring` 字符串化地址；宿主不得注入地址敏感值，并负责 pointee 在 Lua 保留及后续宿主使用期间的生命周期。预算 sentinel 仍不可被脚本观察。scalar `BreakLuaValue` 保持原约束并仍拒绝 thread 与 arbitrary full userdata；host handle、函数引用和有界表的 full-userdata 引用是各自独立的类型与槽位，返回表中的 thread 按专用提前终止合同处理。
+这不是将指针换成稳定 Actor handle，也不是 full userdata 包装。pointee 不归绑定所有，不解引用、不注册、不释放，未新增脚本指针构造或解引用入口。受信宿主显式注入的值可被 Lua 比较和经 `tostring` 字符串化地址；宿主不得注入地址敏感值，并负责 pointee 在 Lua 保留及后续宿主使用期间的生命周期。预算 sentinel 仍不可被脚本观察。scalar `BreakLuaValue` 仍拒绝 thread 与 arbitrary full userdata；标量 lightuserdata 的后续对齐见文末补充。host handle、函数引用和有界表的 full-userdata 引用是各自独立的类型与槽位，返回表中的 thread 按专用提前终止合同处理。
 
 直接 `echo` 用例先因类型不存在编译 RED，再验证非 NULL token 逐位一致；`inspect` 覆盖 Lua 类型和地址字符串化。当时的另一直接表调用用例覆盖任意 full userdata 拒绝、旧输出保留与空栈。普通与 ASan+UBSan 的 table **9/9**、value **34/34**、module **28/28**，无 sanitizer/leak 报告。没有动态 Cry 对照或生产资产变更，长期完整 parity 继续 active；现行 thread 成功前缀证据见后文补充。
 
@@ -1036,3 +1036,16 @@ Task 1 先取得预期 RED **11 passed / 1 failed**，再取得普通树 table *
 `break_lua_test_userdata_ref_count` 仅由 `BREAK_LUA_TESTING` 提供；production `libbreak_lua.a` nm 无该 test-hook 符号，`libbreak_lua_test.a` 导出它。scalar `BreakLuaValue` 继续拒绝 arbitrary full userdata，表引用与 scalar/path 转换边界不同。对象仅由测试环境注入，未新增脚本构造器或 metatable 创建。
 
 普通与 Snowflake+ASan+UBSan 的 table **13/13**、value **34/34**、module **28/28** 均通过，启用 leak detection 和 UBSan halt，且无 sanitizer/leak 诊断。本项对齐有界表所需的 attached-object 身份与生命周期，不覆盖全部 `IScriptTable` 方法、脚本构造器、remote-proxy 或动态 Cry 差分；本步未执行完整 CTest、最终合同或远端交付，长期 CryENGINE parity 继续 active。
+
+
+## 2026-12-17：Lua 标量 lightuserdata 表示
+
+参考 `ScriptSystem.cpp:1557-1560,1610-1615` 将 lightuserdata 映射为 `ANY_THANDLE` 并原样保存 `lua_topointer`，`ScriptSystem.cpp:1508-1510` 的 `PushAny` 以 `lua_pushlightuserdata` 发回同一指针。Break 标量 `BreakLuaValueType` 在 `BREAK_LUA_VALUE_HOST_HANDLE` 后追加 `BREAK_LUA_VALUE_LIGHTUSERDATA`，既有 enum 数值不变，`BreakLuaValue.as` 增加 `void *light_userdata`。证据等级为 **source-derived + unit**。
+
+宿主以新 type 和 `as.light_userdata` 构造标量参数；`break_lua_push_value` 使用 `lua_pushlightuserdata`，`break_lua_take_value` 在 full-userdata 分支前使用 `lua_touserdata` 并标记新 type，host-built value → push → Lua → extraction 因而保留精确 `void *` 身份。有界表 builder 仍复制对应字段，表 push/take 是独立的对称路径；两种表示都不把该指针换成 host handle、full userdata 或 registry 引用。
+
+pointee 非 owning，绑定不解引用、不校验、不保留、不释放。受信宿主只能显式注入非地址敏感值；Lua 可比较该值并通过 `tostring` 观察地址，宿主负责 pointee 在 Lua 保留及后续宿主使用期间的生命周期。该例外不允许注入特权 World/RHI/physics/network/OS 句柄，不新增脚本构造器、解引用或公开 `lua_State`，预算 sentinel 仍不可观察。
+
+scalar arbitrary full userdata 和 thread 仍不可表示并按原路径失败，host-handle 校验不变。有界表的 full-userdata registry 引用及返回表 thread 的当前表成功前缀合同保持独立，未因标量 lightuserdata 支持而改变；标量与表的表示、生命周期和失败边界不能互相推导。
+
+`call_round_trips_light_userdata` 先因 enum/字段缺失编译 RED，再经真实标量 `echo` 验证返回类型、非 NULL token 的精确身份和空 Lua 栈。普通树 value/table/module 为 **35/35、13/13、28/28**。本步重建 Snowflake+ASan+UBSan 三目标，并分别以 `ASAN_OPTIONS=detect_leaks=1`、`UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` 运行，结果同为 **35/35、13/13、28/28**，无 sanitizer/leak 诊断。本步只完成 focused sanitizer 与文档同步；没有动态 Cry 对照，完整 CTest、最终合同、后续独立验收和远端交付尚未执行，长期完整 parity 继续 active。
