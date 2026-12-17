@@ -75,9 +75,9 @@ struct BreakLuaRuntime {
                               * break_lua_runtime_budget_trip_count) */
     /* Budget-trip sentinel identity: the error VALUE raised by the count
      * hook is a lightuserdata naming THIS FIELD'S ADDRESS (host-owned,
-     * per-runtime). Scripts cannot construct, obtain, or compare it — no
-     * lightuserdata-producing API exists in the sandbox, and the sandboxed
-     * pcall/xpcall re-raise it uninspected (break_lua_binding.c), so a trip
+     * per-runtime). Scripts cannot obtain the budget sentinel: the sandbox
+     * provides no API that produces it, and the sandboxed pcall/xpcall
+     * re-raise it uninspected (break_lua_binding.c), so a trip
      * always propagates to the host-side catcher (fix round 4, NEW-C4:
      * script pcall used to catch the plain-string trip, and
      * resethookcount re-armed the countdown — self-catching evasion). */
@@ -142,6 +142,11 @@ typedef struct BreakLuaOpHeader {
     char error[128];       /* out: truncated propagated Lua error text */
 } BreakLuaOpHeader;
 
+typedef struct BreakLuaUserdataTxn {
+    u32 pinned[BREAK_LUA_MAX_USERDATA_REFS];
+    u32 count;
+} BreakLuaUserdataTxn;
+
 typedef struct BreakLuaModuleOpCtx {
     BreakLuaOpHeader hdr;
     const char *module_name; /* borrowed, validated caller name */
@@ -179,6 +184,7 @@ typedef struct BreakLuaCallOpCtx {
     usize arg_count;
     BreakLuaValue *returns;    /* borrowed caller buffer, NIL-prefilled */
     usize return_capacity;
+    BreakLuaUserdataTxn userdata_txn;
 } BreakLuaCallOpCtx;
 
 typedef struct BreakLuaFrameOpCtx {
@@ -206,6 +212,7 @@ typedef struct BreakLuaCallRefOpCtx {
     usize arg_count;
     BreakLuaValue *returns;    /* borrowed caller buffer, NIL-prefilled */
     usize return_capacity;
+    BreakLuaUserdataTxn userdata_txn;
 } BreakLuaCallRefOpCtx;
 
 typedef struct BreakLuaTable BreakLuaTable;
@@ -219,12 +226,16 @@ typedef struct BreakLuaTableOpCtx {
     u32 old_count;         /* out: result count before the swap */
     u32 pinned[BREAK_LUA_MAX_FN_REFS]; /* out: handle slots pinned so far */
     u32 pinned_count;
-    u32 userdata_pinned[BREAK_LUA_MAX_USERDATA_REFS];
-    u32 userdata_pinned_count;
+    BreakLuaUserdataTxn userdata_txn;
 } BreakLuaTableOpCtx;
 
 BreakLuaError break_lua_push_value(lua_State *L, const BreakLuaValue *value);
-BreakLuaError break_lua_take_value(lua_State *L, int idx, BreakLuaValue *out);
+BreakLuaError break_lua_pin_userdata(
+    lua_State *L, int idx, BreakLuaUserdataTxn *txn, u32 *out_ref);
+void break_lua_userdata_txn_release(
+    BreakLuaRuntime *runtime, BreakLuaUserdataTxn *txn);
+BreakLuaError break_lua_take_value(
+    lua_State *L, int idx, BreakLuaValue *out, BreakLuaUserdataTxn *txn);
 void break_lua_table_call_impl(lua_State *L, BreakLuaTableOpCtx *ctx);
 
 #if defined(BREAK_LUA_TESTING)

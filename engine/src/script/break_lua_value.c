@@ -31,6 +31,45 @@ static int break_lua_handle_tostring(lua_State *L)
     return 1;
 }
 
+BreakLuaError break_lua_pin_userdata(lua_State *L, int idx,
+                                     BreakLuaUserdataTxn *txn, u32 *out_ref)
+{
+    BreakLuaRuntime *runtime = *(BreakLuaRuntime **)lua_getextraspace(L);
+    u32 slot;
+    idx = lua_absindex(L, idx);
+    for (slot = 0u; slot < BREAK_LUA_MAX_USERDATA_REFS; ++slot) {
+        if (!runtime->user_ref_used[slot]) {
+            break;
+        }
+    }
+    if (slot == BREAK_LUA_MAX_USERDATA_REFS) {
+        return BREAK_LUA_OVERLOAD;
+    }
+    lua_pushvalue(L, idx);
+    runtime->user_refs[slot] = luaL_ref(L, LUA_REGISTRYINDEX);
+    runtime->user_ref_used[slot] = true;
+    txn->pinned[txn->count++] = slot;
+    *out_ref = slot;
+    return BREAK_LUA_OK;
+}
+
+void break_lua_userdata_txn_release(BreakLuaRuntime *runtime,
+                                    BreakLuaUserdataTxn *txn)
+{
+    u32 i;
+    for (i = 0u; i < txn->count; ++i) {
+        BreakLuaFnRefOpCtx unref;
+        u32 slot = txn->pinned[i];
+        memset(&unref, 0, sizeof(unref));
+        unref.hdr.op = BREAK_LUA_OP_UNREF_FN;
+        unref.lua_ref = runtime->user_refs[slot];
+        (void)break_lua_op_run(runtime, &unref.hdr);
+        runtime->user_ref_used[slot] = false;
+        runtime->user_refs[slot] = LUA_NOREF;
+    }
+    txn->count = 0u;
+}
+
 /* Pushes one argument value. Allocation (string interning/userdata) is safe
  * here: the impl runs under the dispatch pcall. */
 BreakLuaError break_lua_push_value(lua_State *L,
@@ -78,6 +117,15 @@ BreakLuaError break_lua_push_value(lua_State *L,
     case BREAK_LUA_VALUE_LIGHTUSERDATA:
         lua_pushlightuserdata(L, value->as.light_userdata);
         return BREAK_LUA_OK;
+    case BREAK_LUA_VALUE_USERDATA: {
+        BreakLuaRuntime *runtime = *(BreakLuaRuntime **)lua_getextraspace(L);
+        u32 ref = value->as.userdata_ref;
+        if (ref >= BREAK_LUA_MAX_USERDATA_REFS || !runtime->user_ref_used[ref]) {
+            return BREAK_LUA_INVALID;
+        }
+        lua_rawgeti(L, LUA_REGISTRYINDEX, runtime->user_refs[ref]);
+        return BREAK_LUA_OK;
+    }
     default:
         return BREAK_LUA_INVALID;
     }
@@ -85,8 +133,8 @@ BreakLuaError break_lua_push_value(lua_State *L,
 
 /* Marshals the Lua value at stack index `idx` into `out`. `out` is zeroed
  * first, so any failure leaves it NIL. */
-BreakLuaError break_lua_take_value(lua_State *L, int idx,
-                                          BreakLuaValue *out)
+BreakLuaError break_lua_take_value(lua_State *L, int idx, BreakLuaValue *out,
+                                   BreakLuaUserdataTxn *txn)
 {
     memset(out, 0, sizeof(*out));
     switch (lua_type(L, idx)) {
@@ -121,17 +169,26 @@ BreakLuaError break_lua_take_value(lua_State *L, int idx,
         BreakLuaRuntime *runtime = *(BreakLuaRuntime **)lua_getextraspace(L);
         BreakLuaHostHandle handle;
         u64 token;
-        bool matches;
+        bool matches = false;
         idx = lua_absindex(L, idx);
         luaL_getmetatable(L, BREAK_LUA_HANDLE_METATABLE);
-        if (!lua_getmetatable(L, idx)) {
+        if (lua_getmetatable(L, idx)) {
+            matches = lua_rawequal(L, -1, -2) != 0;
+            lua_pop(L, 2);
+        } else {
             lua_pop(L, 1);
-            return BREAK_LUA_FAILED;
         }
-        matches = lua_rawequal(L, -1, -2) != 0;
-        lua_pop(L, 2);
         if (!matches) {
-            return BREAK_LUA_FAILED;
+            BreakLuaError err;
+            if (!txn) {
+                return BREAK_LUA_FAILED;
+            }
+            err = break_lua_pin_userdata(L, idx, txn, &out->as.userdata_ref);
+            if (err != BREAK_LUA_OK) {
+                return err;
+            }
+            out->type = BREAK_LUA_VALUE_USERDATA;
+            return BREAK_LUA_OK;
         }
         memcpy(&handle, lua_touserdata(L, idx), sizeof(handle));
         {
@@ -209,8 +266,8 @@ void break_lua_call_impl(lua_State *L, BreakLuaCallOpCtx *ctx)
     }
     /* [env r1..rk] — result i sits at base + 2 + i. */
     for (i = 0u; i < ctx->return_capacity; i++) {
-        BreakLuaError take_err =
-            break_lua_take_value(L, base + 2 + (int)i, &ctx->returns[i]);
+        BreakLuaError take_err = break_lua_take_value(
+            L, base + 2 + (int)i, &ctx->returns[i], &ctx->userdata_txn);
         if (take_err != BREAK_LUA_OK) {
             ctx->hdr.status = take_err;
             lua_settop(L, base);
@@ -219,6 +276,24 @@ void break_lua_call_impl(lua_State *L, BreakLuaCallOpCtx *ctx)
     }
     ctx->hdr.status = BREAK_LUA_OK;
     lua_settop(L, base);
+}
+
+static BreakLuaError break_lua_scalar_call_finish(
+    BreakLuaRuntime *runtime, BreakLuaOpHeader *hdr,
+    BreakLuaUserdataTxn *txn, BreakLuaValue *returns, usize return_capacity)
+{
+    BreakLuaError err = break_lua_op_run(runtime, hdr);
+    usize i;
+    if (err == BREAK_LUA_OK) {
+        return err;
+    }
+    for (i = 0u; i < return_capacity; ++i) {
+        if (returns[i].type == BREAK_LUA_VALUE_USERDATA) {
+            memset(&returns[i], 0, sizeof(returns[i]));
+        }
+    }
+    break_lua_userdata_txn_release(runtime, txn);
+    return err;
 }
 
 BreakLuaError break_lua_runtime_call(BreakLuaRuntime *runtime,
@@ -286,7 +361,8 @@ BreakLuaError break_lua_runtime_call(BreakLuaRuntime *runtime,
     ctx.arg_count = arg_count;
     ctx.returns = returns;
     ctx.return_capacity = return_capacity;
-    return break_lua_op_run(runtime, &ctx.hdr);
+    return break_lua_scalar_call_finish(runtime, &ctx.hdr, &ctx.userdata_txn,
+                                        returns, return_capacity);
 }
 
 /* Pinned-function call (Stage 4 Phase 3): identical marshalling to
@@ -338,8 +414,8 @@ void break_lua_call_ref_impl(lua_State *L, BreakLuaCallRefOpCtx *ctx)
     }
     /* [fn r1..rk] — result i sits at base + 1 + i. */
     for (i = 0u; i < ctx->return_capacity; i++) {
-        BreakLuaError take_err =
-            break_lua_take_value(L, base + 1 + (int)i, &ctx->returns[i]);
+        BreakLuaError take_err = break_lua_take_value(
+            L, base + 1 + (int)i, &ctx->returns[i], &ctx->userdata_txn);
         if (take_err != BREAK_LUA_OK) {
             ctx->hdr.status = take_err;
             lua_settop(L, base);
@@ -391,7 +467,8 @@ BreakLuaError break_lua_runtime_call_ref(BreakLuaRuntime *runtime, u32 ref,
     ctx.arg_count = arg_count;
     ctx.returns = returns;
     ctx.return_capacity = return_capacity;
-    return break_lua_op_run(runtime, &ctx.hdr);
+    return break_lua_scalar_call_finish(runtime, &ctx.hdr, &ctx.userdata_txn,
+                                        returns, return_capacity);
 }
 
 static BreakLuaHostSlot *break_lua_host_slot(BreakLuaRuntime *runtime,

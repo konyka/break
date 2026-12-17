@@ -1,10 +1,12 @@
 #include "test_framework.h"
 #include <script/break_lua.h>
+#include <script/break_lua_internal.h>
 #include <script/break_lua_test_hooks.h>
 #include <core/platform_thread.h>
 
 #include <lua/lua.h>
 
+#include <stdio.h>
 #include <string.h>
 
 #if !defined(_WIN32)
@@ -198,6 +200,40 @@ static void assert_stack_balanced(BreakLuaRuntime *rt)
     ASSERT_EQ(lua_gettop(test_state(rt)), 0);
 }
 
+static const char kChunkFullUserdata[] =
+    "function source() return full_userdata or u0 end\n"
+    "function pair() return u0, u1 end\n"
+    "function same(a, b)\n"
+    "    state.same_calls = (state.same_calls or 0) + 1\n"
+    "    return a == b\n"
+    "end\n"
+    "function many()\n"
+    "    return u0,u1,u2,u3,u4,u5,u6,u7,u8,u9,u10,u11,u12,u13,u14,u15,u16\n"
+    "end\n"
+    "function thread_source() return thread_value end\n";
+
+static void install_full_userdata_fixture(BreakLuaRuntime *rt)
+{
+    lua_State *L = test_state(rt);
+    u32 i;
+    lua_rawgeti(L, LUA_REGISTRYINDEX, rt->modules[0].env_ref);
+    lua_newuserdatauv(L, 0u, 0u);
+    lua_newtable(L);
+    lua_setmetatable(L, -2); /* arbitrary, not the host-handle metatable */
+    lua_setfield(L, -2, "full_userdata");
+    for (i = 0u; i <= BREAK_LUA_MAX_USERDATA_REFS; ++i) {
+        char name[4];
+        ASSERT_TRUE(snprintf(name, sizeof(name), "u%u", i) > 0);
+        lua_pushstring(L, name);
+        lua_newuserdatauv(L, 0u, 0u);
+        lua_settable(L, -3);
+    }
+    lua_newthread(L);
+    lua_setfield(L, -2, "thread_value");
+    lua_pop(L, 1);
+    assert_stack_balanced(rt);
+}
+
 TEST(call_round_trips_mixed_args_and_returns)
 {
     BreakLuaRuntime *rt = break_lua_runtime_create(NULL);
@@ -254,6 +290,157 @@ TEST(call_round_trips_light_userdata)
     ASSERT_TRUE(ret.as.light_userdata == &token);
     assert_stack_balanced(rt);
     break_lua_runtime_destroy(rt);
+}
+
+TEST(call_round_trips_full_userdata_and_manages_references)
+{
+    BreakLuaRuntime *rt = break_lua_runtime_create(NULL);
+    BreakLuaValue first;
+    BreakLuaValue second;
+    BreakLuaValue args[2];
+    BreakLuaValue same;
+    u32 fn_ref = UINT32_MAX;
+    u32 first_ref;
+    u32 second_ref;
+    double same_calls = 0.0;
+    ASSERT_NOT_NULL(rt);
+    ASSERT_EQ(break_lua_runtime_load_module(
+                  rt, "u", kChunkFullUserdata, chunk_len(kChunkFullUserdata)),
+              BREAK_LUA_OK);
+    install_full_userdata_fixture(rt);
+    ASSERT_EQ(break_lua_runtime_ref_function(rt, "u", "source", &fn_ref),
+              BREAK_LUA_OK);
+
+    ASSERT_EQ(break_lua_runtime_call(rt, "u", "source", NULL, 0u, &first, 1u),
+              BREAK_LUA_OK);
+    ASSERT_EQ(first.type, BREAK_LUA_VALUE_USERDATA);
+    ASSERT_TRUE(first.as.userdata_ref < BREAK_LUA_MAX_USERDATA_REFS);
+    first_ref = first.as.userdata_ref;
+    ASSERT_EQ(break_lua_test_userdata_ref_count(rt), 1u);
+    ASSERT_EQ(break_lua_runtime_call_ref(rt, fn_ref, NULL, 0u, &second, 1u),
+              BREAK_LUA_OK);
+    ASSERT_EQ(second.type, BREAK_LUA_VALUE_USERDATA);
+    second_ref = second.as.userdata_ref;
+    ASSERT_NEQ(first_ref, second_ref);
+    ASSERT_EQ(break_lua_test_userdata_ref_count(rt), 2u);
+
+    args[0] = first;
+    args[1] = second;
+    ASSERT_EQ(break_lua_runtime_call(rt, "u", "same", args, 2u, &same, 1u),
+              BREAK_LUA_OK);
+    ASSERT_EQ(same.type, BREAK_LUA_VALUE_BOOL);
+    ASSERT_TRUE(same.as.b);
+    ASSERT_EQ(break_lua_test_userdata_ref_count(rt), 2u);
+
+    ASSERT_EQ(break_lua_runtime_unref_userdata(rt, first_ref), BREAK_LUA_OK);
+    ASSERT_EQ(break_lua_runtime_unref_userdata(rt, first_ref), BREAK_LUA_INVALID);
+    ASSERT_EQ(break_lua_runtime_unref_userdata(
+                  rt, BREAK_LUA_MAX_USERDATA_REFS), BREAK_LUA_INVALID);
+    memset(&same, 0xFF, sizeof(same));
+    ASSERT_EQ(break_lua_runtime_call(rt, "u", "same", args, 2u, &same, 1u),
+              BREAK_LUA_INVALID);
+    ASSERT_EQ(same.type, BREAK_LUA_VALUE_NIL);
+    ASSERT_EQ(break_lua_runtime_call_ref(rt, fn_ref, args, 2u, &same, 1u),
+              BREAK_LUA_INVALID);
+    ASSERT_EQ(same.type, BREAK_LUA_VALUE_NIL);
+    ASSERT_TRUE(break_lua_test_module_state_number(rt, "u", "same_calls",
+                                                   &same_calls));
+    ASSERT_EQ(same_calls, 1.0); /* stale args fail before either Lua entry */
+    ASSERT_EQ(break_lua_test_userdata_ref_count(rt), 1u);
+
+    ASSERT_EQ(break_lua_runtime_unref_userdata(rt, second_ref), BREAK_LUA_OK);
+    ASSERT_EQ(break_lua_runtime_call(rt, "u", "thread_source", NULL, 0u,
+                                     &same, 1u), BREAK_LUA_FAILED);
+    ASSERT_EQ(same.type, BREAK_LUA_VALUE_NIL);
+    ASSERT_EQ(break_lua_test_userdata_ref_count(rt), 0u);
+    ASSERT_EQ(break_lua_runtime_unref_function(rt, fn_ref), BREAK_LUA_OK);
+    assert_stack_balanced(rt);
+    break_lua_runtime_destroy(rt);
+}
+
+static void check_scalar_userdata_oom_sweep(BreakLuaRuntime *rt, u32 fn_ref,
+                                             bool by_ref)
+{
+    u64 budget;
+    bool saw_oom = false;
+    bool saw_ok = false;
+    for (budget = 0u; budget < 128u && !saw_ok; ++budget) {
+        BreakLuaValue results[2];
+        BreakLuaError err;
+        u32 i;
+        break_lua_test_set_alloc_budget(budget);
+        err = by_ref
+                  ? break_lua_runtime_call_ref(rt, fn_ref, NULL, 0u, results, 2u)
+                  : break_lua_runtime_call(rt, "u", "pair", NULL, 0u,
+                                           results, 2u);
+        break_lua_test_set_alloc_budget(BREAK_LUA_TEST_ALLOC_DISABLED);
+        if (err == BREAK_LUA_OK) {
+            saw_ok = true;
+            ASSERT_EQ(results[0].type, BREAK_LUA_VALUE_USERDATA);
+            ASSERT_EQ(results[1].type, BREAK_LUA_VALUE_USERDATA);
+            ASSERT_EQ(break_lua_test_userdata_ref_count(rt), 2u);
+            for (i = 0u; i < 2u; ++i) {
+                ASSERT_EQ(break_lua_runtime_unref_userdata(
+                              rt, results[i].as.userdata_ref), BREAK_LUA_OK);
+            }
+        } else {
+            ASSERT_EQ(err, BREAK_LUA_OOM);
+            saw_oom = true;
+            for (i = 0u; i < 2u; ++i) {
+                ASSERT_EQ(results[i].type, BREAK_LUA_VALUE_NIL);
+            }
+        }
+        ASSERT_EQ(break_lua_test_userdata_ref_count(rt), 0u);
+        assert_stack_balanced(rt);
+    }
+    ASSERT_TRUE(saw_oom);
+    ASSERT_TRUE(saw_ok);
+}
+
+static void run_scalar_userdata_oom_sweep(bool by_ref)
+{
+    BreakLuaRuntime *rt = break_lua_runtime_create(NULL);
+    u32 fn_ref = UINT32_MAX;
+    ASSERT_NOT_NULL(rt);
+    ASSERT_EQ(break_lua_runtime_load_module(
+                  rt, "u", kChunkFullUserdata, chunk_len(kChunkFullUserdata)),
+              BREAK_LUA_OK);
+    install_full_userdata_fixture(rt);
+    ASSERT_EQ(break_lua_runtime_ref_function(rt, "u", "pair", &fn_ref),
+              BREAK_LUA_OK);
+    check_scalar_userdata_oom_sweep(rt, fn_ref, by_ref);
+    ASSERT_EQ(break_lua_runtime_unref_function(rt, fn_ref), BREAK_LUA_OK);
+    assert_stack_balanced(rt);
+    break_lua_runtime_destroy(rt);
+}
+
+TEST(scalar_full_userdata_capacity_and_oom_roll_back)
+{
+    BreakLuaRuntime *rt = break_lua_runtime_create(NULL);
+    BreakLuaValue results[BREAK_LUA_MAX_USERDATA_REFS + 1u];
+    u32 fn_ref = UINT32_MAX;
+    u32 i;
+    ASSERT_NOT_NULL(rt);
+    ASSERT_EQ(break_lua_runtime_load_module(
+                  rt, "u", kChunkFullUserdata, chunk_len(kChunkFullUserdata)),
+              BREAK_LUA_OK);
+    install_full_userdata_fixture(rt);
+    ASSERT_EQ(break_lua_runtime_ref_function(rt, "u", "pair", &fn_ref),
+              BREAK_LUA_OK);
+    memset(results, 0xFF, sizeof(results));
+    ASSERT_EQ(break_lua_runtime_call(rt, "u", "many", NULL, 0u,
+                                     results, BREAK_LUA_MAX_USERDATA_REFS + 1u),
+              BREAK_LUA_OVERLOAD);
+    for (i = 0u; i < BREAK_LUA_MAX_USERDATA_REFS + 1u; ++i) {
+        ASSERT_EQ(results[i].type, BREAK_LUA_VALUE_NIL);
+    }
+    ASSERT_EQ(break_lua_test_userdata_ref_count(rt), 0u);
+    assert_stack_balanced(rt);
+    ASSERT_EQ(break_lua_runtime_unref_function(rt, fn_ref), BREAK_LUA_OK);
+    assert_stack_balanced(rt);
+    break_lua_runtime_destroy(rt);
+    run_scalar_userdata_oom_sweep(false);
+    run_scalar_userdata_oom_sweep(true);
 }
 
 TEST(call_return_nil_padding_and_extra_discard)
@@ -1491,6 +1678,8 @@ TEST(fnref_ref_function_oom_is_bounded)
 TEST_MAIN_BEGIN()
     RUN_TEST(call_round_trips_mixed_args_and_returns);
     RUN_TEST(call_round_trips_light_userdata);
+    RUN_TEST(call_round_trips_full_userdata_and_manages_references);
+    RUN_TEST(scalar_full_userdata_capacity_and_oom_roll_back);
     RUN_TEST(call_return_nil_padding_and_extra_discard);
     RUN_TEST(call_zero_return_capacity_needs_no_buffer);
     RUN_TEST(call_string_round_trip_and_nul_termination);

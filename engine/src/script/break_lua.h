@@ -293,17 +293,21 @@ BreakLuaError break_lua_runtime_get_module_path_value(
  *
  *  VALUE MODEL: BreakLuaValue is a bounded tagged union: nil, bool, f64
  *  number, a string of at most BREAK_LUA_VALUE_STRING_CAPACITY - 1 bytes,
- *  a generation-checked BreakLuaHostHandle, or an opaque, non-owning
- *  lightuserdata identity. Produced strings are always NUL-terminated at
- *  data[len]. Handles contain no C address and are checked against the runtime
- *  registry on both marshal directions. Lightuserdata is restricted to
- *  trusted-host, non-sensitive values; the binding never dereferences,
- *  validates, retains or frees the pointee. Lua may compare the value or
- *  stringify its address, and the host owns the pointee's lifetime. Tables use
- *  the separate bounded break_lua_table.h API. Functions, arbitrary full
- *  userdata and threads remain unrepresentable here and fail rather than being
- *  coerced; bounded tables additionally preserve registry-pinned arbitrary
- *  full userdata references.
+ *  a generation-checked BreakLuaHostHandle, an opaque, non-owning
+ *  lightuserdata identity, or a registry-pinned arbitrary full userdata
+ *  reference. Produced strings are always NUL-terminated at data[len]. Handles
+ *  contain no C address and are checked against the runtime registry on both
+ *  marshal directions. Lightuserdata is restricted to trusted-host,
+ *  non-sensitive values; the binding never dereferences, validates, retains or
+ *  frees the pointee. Lua may compare the value or stringify its address, and
+ *  the host owns the pointee's lifetime. Successful userdata returns own one
+ *  registry reference per occurrence and must be explicitly released with
+ *  break_lua_runtime_unref_userdata. Stale/free userdata arguments are
+ *  INVALID, a full reference registry is OVERLOAD, and allocation failure is
+ *  OOM. Failed calls expose no userdata reference that was rolled back.
+ *  Scalar tables, functions and threads remain unrepresentable here and fail
+ *  rather than being coerced; the separate bounded break_lua_table.h API
+ *  additionally preserves registry-pinned arbitrary full userdata references.
  *
  *  CALL CONTRACT (break_lua_runtime_call): the target function must be a
  *  RAW field of the module's live environment (i.e. defined by the chunk
@@ -331,13 +335,14 @@ BreakLuaError break_lua_runtime_get_module_path_value(
  *      BREAK_LUA_OVERLOAD (bounded; no overflow ever occurs).
  *    - An unrepresentable return type -> BREAK_LUA_FAILED.
  *  RETURN BUFFER: once admission has passed (module found, caps OK), all
- *  return_capacity slots are NIL-initialised before marshalling, so any
- *  post-admission failure leaves them NIL. The function is invoked with
- *  exactly return_capacity wanted results: Lua nil-pads when it returns
- *  fewer and discards extras when it returns more, so the buffer is always
- *  fully written and the Lua stack stays balanced on every exit. Pre-
- *  admission failures (INVALID/REJECTED/OVERLOAD-caps/STALE) do not write
- *  the returns buffer.
+ *  return_capacity slots are NIL-initialised before marshalling. A later
+ *  conversion failure may retain an already converted non-userdata prefix,
+ *  while every userdata slot whose new reference is rolled back is reset to
+ *  NIL. The function is invoked with exactly return_capacity wanted results:
+ *  Lua nil-pads when it returns fewer and discards extras when it returns
+ *  more, so the buffer is always fully written and the Lua stack stays
+ *  balanced on every exit. Pre-admission failures
+ *  (INVALID/REJECTED/OVERLOAD-caps/STALE) do not write the returns buffer.
  *
  *  FRAME LIFECYCLE (begin_frame/end_frame): each call dispatches to the
  *  modules' frame hooks. Hook names (pinned by tests): on_frame_begin(dt)
@@ -392,9 +397,9 @@ BreakLuaError break_lua_runtime_get_module_path_value(
  *      fails that call without setting the frame-hook runaway mark.
  *  TRIP VALUE AND CATCHABILITY (fix round 4, NEW-C4): the trip raises a
  *  host-owned SENTINEL value (a lightuserdata naming a runtime field),
- *  never a string. Scripts cannot construct, obtain, or compare it — no
- *  lightuserdata-producing API exists in the sandbox — and the sandboxed
- *  pcall/xpcall (see HOST BINDINGS AND SANDBOX) RE-RAISE it uninspected
+ *  never a string. Scripts cannot obtain the budget sentinel: the sandbox
+ *  provides no API that produces it, and the sandboxed pcall/xpcall
+ *  (see HOST BINDINGS AND SANDBOX) RE-RAISE it uninspected
  *  instead of returning it: SCRIPTS CANNOT CATCH THE BUDGET-TRIP ERROR;
  *  ALL OTHER ERRORS REMAIN CATCHABLE (ordinary pcall/xpcall semantics,
  *  (false, err) results, xpcall handler invoked post-unwind). One trip
@@ -462,7 +467,8 @@ typedef enum BreakLuaValueType {
     BREAK_LUA_VALUE_NUMBER,   /* f64 */
     BREAK_LUA_VALUE_STRING,   /* bounded copy, NUL-terminated */
     BREAK_LUA_VALUE_HOST_HANDLE,
-    BREAK_LUA_VALUE_LIGHTUSERDATA
+    BREAK_LUA_VALUE_LIGHTUSERDATA,
+    BREAK_LUA_VALUE_USERDATA
 } BreakLuaValueType;
 
 typedef struct BreakLuaValue {
@@ -473,6 +479,7 @@ typedef struct BreakLuaValue {
         struct { char data[128]; u32 len; } s;
         BreakLuaHostHandle handle;
         void *light_userdata;
+        u32 userdata_ref;
     } as;
 } BreakLuaValue;
 
@@ -535,7 +542,12 @@ void break_lua_runtime_end_frame(BreakLuaRuntime *runtime);
  *      caps and marshalling exactly as break_lua_runtime_call (OVERLOAD for
  *      over-cap counts and over-long strings, FAILED for Lua errors and
  *      unrepresentable returns, OOM for Lua-side allocation failure; the
- *      returns buffer is NIL-prefilled once admission passes).
+ *      returns buffer is NIL-prefilled once admission passes). Successful
+ *      userdata returns own one registry reference per occurrence and must be
+ *      explicitly released with break_lua_runtime_unref_userdata. Stale/free
+ *      userdata arguments are INVALID, a full reference registry is OVERLOAD,
+ *      pin allocation failure is OOM, and failed calls reset every userdata
+ *      slot whose new reference was rolled back to NIL.
  *      call_ref is — like break_lua_runtime_call — armed with the
  *      per-invocation instruction budget; a trip fails the call without
  *      setting the frame-hook runaway mark.
