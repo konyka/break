@@ -2461,8 +2461,11 @@ static BreakRuntimeError remote_drain_world(CoreAppRemoteClient *client) {
             goto committed;
         }
         staging = NULL;
-        result = remote_prediction_refresh(client);
-        if (result != BREAK_RUNTIME_OK) goto committed;
+        BreakRuntimeError refresh_result = remote_prediction_refresh(client);
+        if (refresh_result != BREAK_RUNTIME_OK) {
+            result = refresh_result;
+            goto committed;
+        }
         client->stats.level_generation = client->accepted_level;
         client->stats.snapshot_id = snapshot_id;
         client->stats.snapshot_tick = snapshot_tick;
