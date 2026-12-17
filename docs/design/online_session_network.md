@@ -907,3 +907,14 @@ Cry 服务端 `SvRequestShoot`/`NetShoot` 不校验声称命中点距离，`WEAP
 ACK 与容量的因果顺序是：`break_combat_session_pump_at` 先从每连接 FIFO 取出请求并递减 count，成功处理后才 emit SHOT；客户端收到匹配 SHOT ACK 时，该请求占用的服务端槽已经释放。因此 sent-unacknowledged 上限 8 是队列容量不变式，而不是基于 `fire_pending` 的限流。`fire_pending` 继续统计所有未 ACK 本地边沿（包括 unsent）；用例在 15 边沿中发送 1..8、ACK 1、再发送 9 后仍为 `pending=14`（`sent=9 acks=1`）。该机制不提供通用 rejected-shot retry。
 
 线上格式保持不变：BRCF 64 字节、BRCE 80 字节及各自字段、版本、消息 id、认证 phase 和 Snowflake 传输均未修改。直接 RED/GREEN 为 **26/1 → remote-input 27/27、Session 57/57、生产 revive 1/1**，RED 位于 `ASSERT_FALSE(ready)`。本步相关 CTest **16/16**、生产 revive 连续 **20/20**；Snowflake+ASan+UBSan/LSan 为 remote-input **27/27**、Session **57/57**、revive **1/1**，无 sanitizer/leak 诊断。完整 CTest、最终合同和远端交付不在本步结果内，亦无动态 Cry 验证声明。
+
+
+## 2026-12-17：remote fire sequence 的服务端 fixture 包络
+
+前节背压修复后的完整 `-j16` 仍曾让 sequence 两发 accepted/launch 后全部 EXPIRED、无 DAMAGE；客户端有 **2/2 SHOT ACK、pending=0**，孤立运行通过。两发不触及八项队列上限，失败证据指向 fixture 调度几何。成功轨迹在服务端 tick **76/123** 发射且 User z≈2.5；失败轨迹的 `fire_view_waits` 从 62 增至 309。旧共享服务端 scenario 在 tick 120 后不再交替 W/S，而是持续前进：tick 121 已从 tick 31–120 的 z=2.465/2.55 跳到 **z=2.63500094（y=-8.38190317e-09）**，tick 300 为 y=-1.17199063/z=17.8500252，tick 396 为 y=-37.7053299/z=26.0099373。延迟 launch 时 User 已离开近距区域，服务端眼位到客户端声称点的连线可以合法 miss。
+
+sequence 检查器新增 tick **31–1500** 的真实 User 包络：每 tick 必须有记录，`abs(y)<=0.001` 且 `2.4<=z<=2.6`。旧 fixture 即使两发恰好命中也确定性 RED 于 `tick 121 ... z=2.63500094`，与间歇性无伤害区分。独立复审的 NaN Minor 已由 `cc80cd0d` 修正：Y 条件采用 `not abs(y)<=0.001`，NaN/Inf 均不能通过；探针由 `old_envelope_rejects_nan=False`（exit 1）到 `new_envelope_rejects_nan=True`（exit 0），修复后 sequence **1/1 PASS**。
+
+最终 scenario 精确保留原 214 行前缀和 tick-120 的 `s 0`→`w 1` 顺序，tick **121–1500** 奇数发出 `w 0`/`s 1`、偶数发出 `w 1`/`s 0`，以 **`1501 quit`** 结束，共 **2975 行**及末尾换行。2973 行中间版本四场景为 3/4，sequence 缺 User tick 1500；只移动 quit 到 1501 则在 tick 1500 得到 z=2.38000083 越界。由于 quit 在 `app_tick_level` 前处理，tick-1500 输入与 1501 quit 都是最终边界的必要部分。Task 1 最终 sequence **1/1**、共享 fixture 四场景 **4/4**、相关网络选择 **16/16**。
+
+本步原样循环得到 sequence **20/20 PASS（50.04 秒）**；Snowflake+ASan+UBSan 的 fire/spread/revive/sequence 在 leak detection 和 UBSan halt 下 **4/4 PASS（CTest 2.85 秒）**，无 sanitizer/leak 诊断。生产 C/C++、BRCF/BRCE/BRPJ、认证 phase、Snowflake、客户端 scenario、武器与瞄准行为均未改变。证据只覆盖固定 Linux loopback 的 fixture 稳定性，不宣称所有网络时序问题已解决；本步未执行完整 CTest、最终合同或远端交付。

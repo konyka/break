@@ -988,3 +988,14 @@ Python 独立复现参考 Z-up 变换和 signed Euler rotation，逐分量比较
 BRCF/BRCE payload、版本、消息 id、认证 phase 和 Snowflake wire 不变；没有通用 rejected-shot retry，也没有丢弃输入或伪造服务端拒绝。证据等级仍为 **unit/component + real core_app production-server/production-client Linux loopback**：Task 1 RED **26/1**（`ASSERT_FALSE(ready)`），GREEN remote-input **27/27**、Session **57/57**、生产 revive **1/1**。本步相关 CTest **16/16**，生产 revive 连续 **20/20**；Snowflake+ASan+UBSan/LSan 的 remote-input **27/27**、Session **57/57**、revive **1/1**，无 sanitizer/leak 诊断。
 
 本步未执行完整 CTest、最终合同或远端交付，不声称一般 rejected-shot retry、动态 Cry 差分、跨机或原生 Windows/macOS 验证；长期 CryENGINE parity 继续 active。
+
+
+## 2026-12-17：remote spread sequence 的 fixture-envelope 稳定性
+
+这是 `CRY-NETWORK-REMOTE-SPREAD-SEQUENCE-001` 的测试夹具修正，不提升证据等级。一次完整 `-j16` 运行中两发均 accepted/launch 后 EXPIRED、无 DAMAGE，客户端 2/2 SHOT ACK、pending=0，孤立运行通过。成功轨迹 launch tick 为 **76/123** 且 User z≈2.5；失败轨迹 `fire_view_waits` 从 62 增至 309。旧服务端 scenario 在 tick 120 后持续 W，使 User 在延迟发射前离开近距区域：tick 31–120 为 y≈0、z=2.465/2.55，**tick 121 为 y=-8.38190317e-09、z=2.63500094**，tick 300 为 y=-1.17199063、z=17.8500252，tick 396 为 y=-37.7053299、z=26.0099373。服务端眼位到客户端声称点因此合法 miss；该证据不支持改变生产瞄准或散布公式。
+
+sequence validator 新增 fixture 不变量：tick **31–1500** 每项真实 User 记录必须满足 `abs(y)<=0.001` 且 `2.4<=z<=2.6`，缺记录独立失败。旧 fixture 的确定性 RED 精确指向 tick 121/z=2.63500094，即使两发碰巧通过也不会掩盖包络破坏。独立复审的 NaN Minor 已由 `cc80cd0d` 修复：Y 拒绝使用 `not abs(y)<=0.001`，从而拒绝 NaN/Inf；一次性探针由 `old_envelope_rejects_nan=False`（exit 1）变为 `new_envelope_rejects_nan=True`（exit 0），随后 sequence **1/1 PASS**。既有 launch、signed rotation、继承速度、伤害和精确事件顺序检查未削弱。
+
+最终共享 scenario 保留原 214 行前缀及 `120 key s 0`→`120 key w 1` 顺序，tick **121–1500** 继续奇数 `w=0,s=1`、偶数 `w=1,s=0`，以 **`1501 quit`** 结束，精确 **2975 行**。非零移动继续覆盖 `speed_m`。中间 2973 行版本四场景为 3/4，sequence 缺 User tick 1500；仅移动 quit 到 1501 又在 tick 1500 得到 z=2.38000083 越界。quit 先于 `app_tick_level`，因此 tick-1500 输入和 1501 quit 共同构成最终边界。Task 1 最终 sequence **1/1**、fire/spread/revive/sequence **4/4**、相关选择 **16/16**。
+
+本步实测 sequence **20/20 PASS（50.04 秒）**，Snowflake+ASan+UBSan 四场景 **4/4 PASS（CTest 2.85 秒）**，启用 leak detection/UBSan halt 且无诊断。生产 C/C++、协议、Snowflake、客户端 scenario、武器/瞄准/散布和资产未改，只改 validator、服务端 fixture 与文档。证据仍限于固定 Linux loopback，不表示所有网络时序问题已解决或动态 Cry parity 已完成；本步未执行完整 CTest、最终合同或远端交付，长期目标继续 active。

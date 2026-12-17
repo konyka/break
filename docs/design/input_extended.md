@@ -188,3 +188,14 @@ Completion evidence distinguishes real implementation and fake/device tests from
 不变量是“最多 8 个已发送且尚未收到精确 SHOT ACK 的请求”。服务端 `break_combat_session_pump_at` 先推进 queue head 并减少 count，之后才 emit SHOT，所以客户端收到 SHOT ACK 时对应服务端队列槽已经释放，再发一个请求不会突破该容量。`fire_pending` 的含义保持为所有本地尚未 ACK 的开火边沿（包括 unsent），不能用作发送门控；回归中 15 个边沿在发送 1..8 后暂停，ACK sequence 1 再发送 sequence 9，最终 `edges=15 sent=9 acks=1 pending=14`。BRCF/BRCE 字段、长度、版本、消息 id 和 Snowflake 格式均未改变。
 
 直接 RED 为 **26 passed / 1 failed**，失败于新用例的 `ASSERT_FALSE(ready)`；GREEN 为 remote-input **27/27**、Session **57/57**、生产 revive **1/1**。本步相关 CTest 为 **16/16**，生产 revive 连续 **20/20**；Snowflake+ASan+UBSan/LSan 下 remote-input **27/27**、Session **57/57**、生产 revive **1/1**，无 sanitizer/leak 诊断。这些是直接组件和固定 Linux loopback 证据；本步未运行完整 CTest、最终合同或远端交付，也不宣称动态 Cry 验证。
+
+
+### Remote fire 服务端 fixture 包络（2026-12-17）
+
+一次完整 `-j16` 运行中的 sequence 失败不是前节八项队列背压问题：两发均 accepted、launch 后 EXPIRED、无 DAMAGE，客户端有 2/2 SHOT ACK 且 pending=0，同一两进程测试单独运行可通过。成功轨迹的权威 launch tick 为 **76/123**，User 保持在 z≈2.5；失败轨迹的 `fire_view_waits` 从 62 增至 309。旧服务端 scenario 只在 tick 120 前交替 W/S，之后持续 W：tick 31–120 的 y≈0、z 在 2.465/2.55 间交替，**tick 121 已为 y=-8.38190317e-09、z=2.63500094**，tick 300 为 y=-1.17199063、z=17.8500252，tick 396 为 y=-37.7053299、z=26.0099373。延迟发射时服务端眼位到客户端声称点的几何因此合法 miss，根因是 fixture 离开近距区域。
+
+`test_core_app_remote_fire_spread.py --sequence` 现对 tick **31–1500** 的每个真实 User 记录要求 `abs(y)<=0.001` 且 `2.4<=z<=2.6`，缺记录和越界分别报错。旧 fixture 的确定性 RED 精确为 `fixture User left envelope at tick 121: y=-8.38190317e-09 z=2.63500094`，不是间歇性的 `combat_damage_events=0`。独立复审又发现 `abs(NaN)>0.001` 为假；`cc80cd0d` 将 Y 拒绝条件改为 `not abs(y)<=0.001`，使 NaN/Inf 不能通过。一次性谓词探针由 `old_envelope_rejects_nan=False`（exit 1）变为 `new_envelope_rejects_nan=True`（exit 0），随后 sequence **1/1 PASS**。
+
+最终 `core_app_remote_fire_view_server.scenario` 保留原 214 行前缀及其 tick-120 实际顺序 `120 key s 0`、`120 key w 1`，从 121 到 **1500** 每个 tick 继续 W/S 交替：奇数 tick 为 `key w 0`/`key s 1`，偶数 tick 为 `key w 1`/`key s 0`，最后是 **`1501 quit`**；文件精确 **2975 行**并保留末尾换行。中间 2973 行版本在四场景运行中为 3/4，sequence 缺 User tick 1500；只把 quit 移到 1501 又因 tick 1500 没有输入而得到 z=2.38000083 越界。scenario quit 在 `app_tick_level` 前处理，所以最终版本必须同时具有 tick-1500 W/S 输入和 1501 quit。Task 1 最终 sequence **1/1**、共享 fixture 四场景 **4/4**、相关选择 **16/16**。
+
+本步精确循环取得 sequence **20/20 PASS（50.04 秒）**；Snowflake+ASan+UBSan 在 `detect_leaks=1`、UBSan halt 下运行 fire/spread/revive/sequence **4/4 PASS（CTest 2.85 秒）**，无 sanitizer/leak 诊断。改动仅为 validator、共享服务端 fixture 和文档，生产 C/C++、客户端 scenario、武器/瞄准/散布公式、协议与 Snowflake 均未改变。这里只消除该 fixture 的调度相关几何漂移，不宣称生产瞄准变化或所有网络时序问题已解决；完整 CTest、最终合同和远端交付尚未在本步执行。

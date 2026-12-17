@@ -17443,3 +17443,14 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **本步 sanitizer**：Snowflake+ASan+UBSan 目标重建成功；remote-input **27/27**、Session **57/57**、生产 revive **1/1（2.74 秒）**，均启用 leak detection 和 UBSan halt，无 sanitizer/leak 诊断。
 - **最终门禁**：完整构建成功。第一次全量有 `test_core_app_network_remote_input_fire_sequence`（2 发均过期、无伤害）和旧 `test_core_app_network_remote_projectile_production`（fire=1）两项失败，二者单独复跑均通过；前者只有 2 个请求、不触及 8 项背压，后者不经过新的 remote-input 路径。随后相同 `-j16` 完整复跑为 **684 项、0 失败、4 个配置跳过（229.11 秒）**，最终合同 **3/3（48.01 秒）**。局部通过不冒充第一次全量结果，也不据此宣称其它网络时序问题已消失。整切片独立复审 agent-864 为 Ready to merge: Yes，无 Critical/Important/Minor。
 - **边界**：以上只交付 sent-unacknowledged 背压及其直接组件和固定 Linux loopback 证据，不宣称通用 rejected-shot retry、其它网络时序问题、动态 Cry 差分、跨机或原生 Windows/macOS 验证已覆盖；长期 CryENGINE parity 继续 active。远程身份以最终推送核验为准。
+
+
+## Remote fire 服务端 fixture 包络（2026-12-17）
+
+- **原始失败与根因**：一次完整 `-j16` 中，`test_core_app_network_remote_input_fire_sequence` 两发都 accepted/launch 后 EXPIRED、无 DAMAGE；客户端 2/2 SHOT ACK、pending=0，孤立运行通过，故不是前节八项队列溢出。成功轨迹 launch tick 为 **76/123**、User z≈2.5；失败轨迹 `fire_view_waits` 从 62 增至 309。旧 scenario 在 tick 120 后持续 W：tick 31–120 为 y≈0、z=2.465/2.55；**tick 121 为 y=-8.38190317e-09、z=2.63500094**；tick 300 为 y=-1.17199063、z=17.8500252；tick 396 为 y=-37.7053299、z=26.0099373。延迟发射时 User 已离开近距区域，服务端眼位到客户端声称点的连线合法 miss。
+- **确定性 RED 与 NaN 复审修复**：sequence validator 对 tick **31–1500** 的每个真实 User 记录要求 `abs(y)<=0.001` 且 `2.4<=z<=2.6`，缺记录单独失败。旧 fixture 确定性报 `fixture User left envelope at tick 121: y=-8.38190317e-09 z=2.63500094`，不是间歇性 `combat_damage_events=0`。独立复审发现 `abs(NaN)>0.001` 为假；`cc80cd0d` 改用 `not abs(y)<=0.001`，NaN/Inf 均不能通过。一次性探针为 `old_envelope_rejects_nan=False`（exit 1）→`new_envelope_rejects_nan=True`（exit 0），随后 sequence **1/1 PASS**。
+- **中间边界失败**：2973 行中间 fixture 的首次四场景运行为 3/4，sequence 报 `fixture missing User tick 1500`，真实 trace 止于 tick 1499；孤立复跑同样失败。只把 quit 移到 1501 后，下一失败为 `tick 1500 ... z=2.38000083`。scenario quit 在 `app_tick_level` 前处理，故 quit tick 不模拟，且 tick 1500 必须有自己的 W/S 输入。
+- **最终精确生成**：保留原 214 行前缀及实际 `120 key s 0`、`120 key w 1` 顺序；tick **121–1500** 奇数为 `key w 0`/`key s 1`，偶数为 `key w 1`/`key s 0`，最后 **`1501 quit`**。最终文件精确 **2975 行**并有末尾换行，既维持速度项，也覆盖 tick-1500 包络。Task 1 最终 sequence **1/1**、共享 fixture 的 fire/spread/revive/sequence **4/4**、相关选择 **16/16**。
+- **本步 repeated**：按 brief 原样运行 20 次单测循环，sequence **20/20 PASS、0 FAIL**，墙钟 **50.04 秒**；每次均为 1/1，无失败或诊断。
+- **本步 sanitizer**：`build-aoi-asan` 的 Snowflake+ASan+UBSan fire/spread/revive/sequence **4/4 PASS、0 FAIL（CTest 2.85 秒）**，`ASAN_OPTIONS=detect_leaks=1`、`UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`，无 sanitizer/leak 诊断。
+- **改动与范围**：生产 C/C++、协议、Snowflake、客户端 scenario、武器/瞄准/散布公式和资产未改变；仅有测试 validator、共享服务端 fixture 及文档变更。该切片修复 fixture 几何漂移，不宣称生产瞄准变化或所有网络时序问题已解决。本步未运行完整 CTest、最终合同或远端交付，长期 CryENGINE parity 继续 active。

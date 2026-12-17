@@ -549,3 +549,14 @@ REVIVE 的 tick-60 八发加 tick-80 七发曾暴露有界 Session 队列的真�
 `fire_pending` 仍是所有未 ACK 本地边沿（含 unsent）的总数，不参与背压计数。直接回归的 15 边沿在八个已发送后暂停，ACK sequence 1 后允许 sequence 9，统计为 `edges=15 sent=9 acks=1 pending=14`；没有输入丢弃、伪造拒绝或通用 rejected-shot retry。BRCF/BRCE payload、协议版本、消息 id 与 Snowflake wire 均未改变，服务端武器、弹药、命中和伤害规则也未改变。
 
 Task 1 直接证据为 RED **26/1**（`ASSERT_FALSE(ready)`）及 GREEN remote-input **27/27**、Session **57/57**、生产 revive **1/1**。本步相关 CTest **16/16**、生产 revive 连续 **20/20**；Snowflake+ASan+UBSan/LSan 的 remote-input **27/27**、Session **57/57**、revive **1/1**，无 sanitizer/leak 诊断。本步证据不包括完整 CTest、最终合同、远端交付或动态 Cry 验证。
+
+
+## 补充（2026-12-17）：连续开火 fixture 保持近距运动几何
+
+完整 `-j16` 曾出现两发都 accepted 并成功 launch、随后都 EXPIRED 且没有 DAMAGE 的 sequence 失败；客户端 2/2 SHOT ACK、pending=0，孤立运行可通过，因此不是八项请求队列溢出，也不是武器拒绝。成功轨迹 launch tick 为 **76/123**，User z≈2.5；失败轨迹 `fire_view_waits` 从 62 增至 309。旧 fixture 在 tick 120 后持续 W，导致 User 在延迟发射前离开近距区域，服务端眼位到客户端声称点的连线合法 miss；没有据此修改生产瞄准或散布。
+
+真实 trace 的边界为：tick 31–120 y≈0、z=2.465/2.55；**tick 121 y=-8.38190317e-09、z=2.63500094**；tick 300 y=-1.17199063、z=17.8500252；tick 396 y=-37.7053299、z=26.0099373。sequence validator 对 tick **31–1500** 逐项要求真实 User 记录、`abs(y)<=0.001` 和 `2.4<=z<=2.6`。旧 fixture 在两发既有检查可通过的情况下仍确定性 RED 于 tick 121/z=2.63500094。复审 Minor 修复 `cc80cd0d` 使用 `not abs(y)<=0.001` 拒绝 NaN/Inf；一次性旧谓词探针 `old_envelope_rejects_nan=False`（exit 1），新谓词为 `new_envelope_rejects_nan=True`（exit 0），sequence 随后 **1/1 PASS**。命中、signed spread、继承速度、launch 和事件顺序断言均保留。
+
+最终共享服务端 scenario 保留原 214 行前缀（末尾为 `120 key s 0`、`120 key w 1`），tick **121–1500** 按奇数 `w=0,s=1`、偶数 `w=1,s=0` 交替，末尾为 **`1501 quit`**，精确 **2975 行**。持续非零速度继续覆盖 `speed_m`，同时保持近距几何。中间 2973 行版本四场景仅 3/4，sequence 报 `fixture missing User tick 1500`；仅改 quit=1501 后又报 tick 1500 z=2.38000083 越界。quit 先于 `app_tick_level`，所以最终必须加入 tick-1500 的偶数输入并在 1501 退出。Task 1 最终 sequence **1/1**、fire/spread/revive/sequence **4/4**、相关选择 **16/16**。
+
+本步 sequence 精确重复 **20/20 PASS（50.04 秒）**；Snowflake+ASan+UBSan 四场景 **4/4 PASS（CTest 2.85 秒）**，启用 leak detection 与 UBSan halt，无诊断。生产 C/C++、武器/瞄准/散布公式、协议、Snowflake、客户端 scenario 和资产均未改变，只有 validator、服务端 fixture 与文档变更。该结果不表示所有发射时序问题已解决；本步未执行完整 CTest、最终合同或远端交付。
