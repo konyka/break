@@ -180,7 +180,7 @@ Task 1 先在旧实现取得 **11 passed / 1 failed**，随后普通树 table **
 
 参考 `CScriptSystem::ToAny` 把 lightuserdata 转成 `ANY_THANDLE` 并原样保存 `lua_topointer`，`PushAny` 用 `lua_pushlightuserdata` 发回该指针（`ScriptSystem.cpp:1508-1510,1557-1560,1610-1615`）。标量 `BreakLuaValueType` 在 `BREAK_LUA_VALUE_HOST_HANDLE` 后追加 `BREAK_LUA_VALUE_LIGHTUSERDATA`，旧 enum 数值不变；`BreakLuaValue.as` 增加非 owning 的 `void *light_userdata`，与既有表类型是分别追加的表示。
 
-宿主直接以新 type 和 `as.light_userdata` 构造标量值。`break_lua_push_value` 调用 `lua_pushlightuserdata`，`break_lua_take_value` 在 `LUA_TUSERDATA` 分支前调用 `lua_touserdata` 并标记新 type，保证 host-built scalar → push → Lua → extraction 的精确指针身份。有界表 builder 的字段复制、`break_lua_table_push_node` 和 `break_lua_table_take_children` 继续构成独立的表对称路径；两条路径均不分配、不经过 registry，也不转换为 generation-checked `BreakLuaHostHandle`。
+宿主直接以新 type 和 `as.light_userdata` 构造标量值。`break_lua_push_value` 调用 `lua_pushlightuserdata`，`break_lua_take_value` 在 `LUA_TUSERDATA` 分支前调用 `lua_touserdata` 并标记新 type，保证 host-built scalar → push → Lua → extraction 的精确指针身份。有界表 builder 的字段复制、`break_lua_table_push_node` 和 `break_lua_table_take_children` 继续构成独立的表对称路径；两条路径的 lightuserdata 字段转换本身均不分配、不经过 registry，也不转换为 generation-checked `BreakLuaHostHandle`。表中的 function 与 arbitrary full userdata 仍按各自独立引用管理。
 
 该值只做不透明身份传递，绑定不解引用、不校验、不持有、不释放 pointee。受信宿主经标量调用或有界表显式注入非敏感值，是“宿主地址不进入 Lua”的明确例外：脚本可以比较身份，也可通过 `tostring` 看到地址。宿主不得注入地址敏感值或特权 World/RHI/physics/network/OS 句柄，并须负责 pointee 在 Lua 保留期间及后续宿主使用期间的生命周期。没有新增脚本侧指针构造、解引用、metatable 或公开 `lua_State`，预算 sentinel 仍不可观察。
 
