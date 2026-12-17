@@ -46,10 +46,17 @@ Rename `table_call_rejects_full_userdata_and_threads_atomically` to `table_call_
 ```c
     ASSERT_EQ(break_lua_runtime_call_table(rt, "tables", "thread_prefix",
                                            input, output), BREAK_LUA_OK);
-    ASSERT_EQ(break_lua_table_count(output), 2u);
+    ASSERT_EQ(break_lua_table_count(output), 3u);
     ASSERT_EQ(break_lua_table_node(output, break_lua_table_root(output), &info),
               BREAK_LUA_OK);
     node = info.first_child;
+    ASSERT_TRUE(node != UINT32_MAX);
+    ASSERT_EQ(break_lua_table_node(output, node, &info), BREAK_LUA_OK);
+    ASSERT_TRUE(info.key_is_integer);
+    ASSERT_EQ(info.integer_key, 3);
+    ASSERT_EQ(info.value.type, BREAK_LUA_TABLE_NUMBER);
+    ASSERT_FLOAT_EQ(info.value.as.n, 3.0, 0.0);
+    node = info.next_sibling;
     ASSERT_TRUE(node != UINT32_MAX);
     ASSERT_EQ(break_lua_table_node(output, node, &info), BREAK_LUA_OK);
     ASSERT_TRUE(info.key_is_integer);
@@ -61,7 +68,7 @@ Rename `table_call_rejects_full_userdata_and_threads_atomically` to `table_call_
 
     ASSERT_EQ(break_lua_runtime_call_table(rt, "tables", "thread_nested",
                                            input, output), BREAK_LUA_OK);
-    ASSERT_EQ(break_lua_table_count(output), 5u);
+    ASSERT_EQ(break_lua_table_count(output), 6u);
     node = named_child(output, break_lua_table_root(output), "first");
     ASSERT_TRUE(node != UINT32_MAX);
     ASSERT_EQ(break_lua_table_node(output, node, &info), BREAK_LUA_OK);
@@ -71,6 +78,13 @@ Rename `table_call_rejects_full_userdata_and_threads_atomically` to `table_call_
     ASSERT_TRUE(child != UINT32_MAX);
     ASSERT_EQ(break_lua_table_node(output, child, &info), BREAK_LUA_OK);
     node = info.first_child;
+    ASSERT_TRUE(node != UINT32_MAX);
+    ASSERT_EQ(break_lua_table_node(output, node, &info), BREAK_LUA_OK);
+    ASSERT_TRUE(info.key_is_integer);
+    ASSERT_EQ(info.integer_key, 3);
+    ASSERT_EQ(info.value.type, BREAK_LUA_TABLE_NUMBER);
+    ASSERT_FLOAT_EQ(info.value.as.n, 3.0, 0.0);
+    node = info.next_sibling;
     ASSERT_TRUE(node != UINT32_MAX);
     ASSERT_EQ(break_lua_table_node(output, node, &info), BREAK_LUA_OK);
     ASSERT_TRUE(info.key_is_integer);
@@ -101,7 +115,7 @@ In `break_lua_table_take_children`, immediately before the `default` branch add:
 
 ```c
         case LUA_TTHREAD:
-            lua_pop(L, 1);
+            lua_pop(L, 2);
             return BREAK_LUA_OK;
 ```
 
