@@ -17453,4 +17453,5 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **最终精确生成**：保留原 214 行前缀及实际 `120 key s 0`、`120 key w 1` 顺序；tick **121–1500** 奇数为 `key w 0`/`key s 1`，偶数为 `key w 1`/`key s 0`，最后 **`1501 quit`**。最终文件精确 **2975 行**并有末尾换行，既维持速度项，也覆盖 tick-1500 包络。Task 1 最终 sequence **1/1**、共享 fixture 的 fire/spread/revive/sequence **4/4**、相关选择 **16/16**。
 - **本步 repeated**：按 brief 原样运行 20 次单测循环，sequence **20/20 PASS、0 FAIL**，墙钟 **50.04 秒**；每次均为 1/1，无失败或诊断。
 - **本步 sanitizer**：`build-aoi-asan` 的 Snowflake+ASan+UBSan fire/spread/revive/sequence **4/4 PASS、0 FAIL（CTest 2.85 秒）**，`ASAN_OPTIONS=detect_leaks=1`、`UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`，无 sanitizer/leak 诊断。
-- **改动与范围**：生产 C/C++、协议、Snowflake、客户端 scenario、武器/瞄准/散布公式和资产未改变；仅有测试 validator、共享服务端 fixture 及文档变更。该切片修复 fixture 几何漂移，不宣称生产瞄准变化或所有网络时序问题已解决。本步未运行完整 CTest、最终合同或远端交付，长期 CryENGINE parity 继续 active。
+- **最终门禁**：完整构建成功；全量 CTest **684 项、0 失败、4 个配置跳过（236.03 秒）**，最终合同 **3/3（48.40 秒）**。整切片独立复审 agent-868 确认根因、精确生成、非有限值拒绝和证据链，无 Critical/Important；唯一 Minor 为计划中的旧 NaN 谓词，`2b748b38` 同步后 scoped 复核 ADDRESSED，无新问题，最终 Ready to merge: Yes。
+- **改动与范围**：生产 C/C++、协议、Snowflake、客户端 scenario、武器/瞄准/散布公式和资产未改变；仅有测试 validator、共享服务端 fixture 及文档变更。该切片修复 fixture 几何漂移，不宣称生产瞄准变化、其它网络时序问题、动态 Cry、跨机或原生 Windows/macOS 已覆盖；长期 CryENGINE parity 继续 active。远程身份以最终推送核验为准。
