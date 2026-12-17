@@ -78,6 +78,13 @@ static const char kChunkEcho[] =
     "    return s\n"
     "end\n";
 
+static const char kChunkNumberLiteral[] =
+    "function literal(which)\n"
+    "    if which == 1 then return 16777217 end\n"
+    "    if which == 2 then return 0.1 end\n"
+    "    return -16777219\n"
+    "end\n";
+
 static const char kChunkThree[] =
     "function three()\n"
     "    return 1, 'two', 3.5\n"
@@ -270,6 +277,48 @@ TEST(call_round_trips_mixed_args_and_returns)
     /* Produced strings are always NUL-terminated at data[len]. */
     ASSERT_EQ(rets[3].as.s.data[3], '\0');
 
+    assert_stack_balanced(rt);
+    break_lua_runtime_destroy(rt);
+}
+
+TEST(call_numbers_use_reference_float_representation)
+{
+    static const double inputs[] = {16777217.0, 0.1, -16777219.0};
+    static const double expected[] = {
+        16777216.0, 0.100000001490116119384765625, -16777220.0};
+    BreakLuaRuntime *rt = break_lua_runtime_create(NULL);
+    BreakLuaValue arg;
+    BreakLuaValue ret;
+    u32 echo_ref = UINT32_MAX;
+    ASSERT_NOT_NULL(rt);
+    ASSERT_EQ(break_lua_runtime_load_module(rt, "e", kChunkEcho,
+                                            chunk_len(kChunkEcho)),
+              BREAK_LUA_OK);
+    ASSERT_EQ(break_lua_runtime_load_module(rt, "n", kChunkNumberLiteral,
+                                            chunk_len(kChunkNumberLiteral)),
+              BREAK_LUA_OK);
+    ASSERT_EQ(break_lua_runtime_ref_function(rt, "e", "echo", &echo_ref),
+              BREAK_LUA_OK);
+    for (u32 i = 0u; i < 3u; ++i) {
+        arg = value_number(inputs[i]);
+        memset(&ret, 0, sizeof(ret));
+        ASSERT_EQ(break_lua_runtime_call(rt, "e", "echo", &arg, 1u, &ret, 1u),
+                  BREAK_LUA_OK);
+        ASSERT_EQ(ret.type, BREAK_LUA_VALUE_NUMBER);
+        ASSERT_EQ(ret.as.n, expected[i]);
+        memset(&ret, 0, sizeof(ret));
+        ASSERT_EQ(break_lua_runtime_call_ref(rt, echo_ref, &arg, 1u, &ret, 1u),
+                  BREAK_LUA_OK);
+        ASSERT_EQ(ret.type, BREAK_LUA_VALUE_NUMBER);
+        ASSERT_EQ(ret.as.n, expected[i]);
+        arg = value_number((double)(i + 1u));
+        memset(&ret, 0, sizeof(ret));
+        ASSERT_EQ(break_lua_runtime_call(rt, "n", "literal", &arg, 1u, &ret, 1u),
+                  BREAK_LUA_OK);
+        ASSERT_EQ(ret.type, BREAK_LUA_VALUE_NUMBER);
+        ASSERT_EQ(ret.as.n, expected[i]);
+    }
+    ASSERT_EQ(break_lua_runtime_unref_function(rt, echo_ref), BREAK_LUA_OK);
     assert_stack_balanced(rt);
     break_lua_runtime_destroy(rt);
 }
@@ -1725,6 +1774,7 @@ TEST(fnref_ref_function_oom_is_bounded)
 
 TEST_MAIN_BEGIN()
     RUN_TEST(call_round_trips_mixed_args_and_returns);
+    RUN_TEST(call_numbers_use_reference_float_representation);
     RUN_TEST(call_round_trips_light_userdata);
     RUN_TEST(call_round_trips_full_userdata_and_manages_references);
     RUN_TEST(call_stale_host_handle_return_is_stale_not_arbitrary_userdata);

@@ -83,7 +83,7 @@ BreakLuaError break_lua_push_value(lua_State *L,
         lua_pushboolean(L, value->as.b ? 1 : 0);
         return BREAK_LUA_OK;
     case BREAK_LUA_VALUE_NUMBER:
-        lua_pushnumber(L, (lua_Number)value->as.n);
+        lua_pushnumber(L, (lua_Number)(f32)value->as.n);
         return BREAK_LUA_OK;
     case BREAK_LUA_VALUE_STRING:
         if (value->as.s.len >= BREAK_LUA_VALUE_STRING_CAPACITY) {
@@ -147,7 +147,7 @@ BreakLuaError break_lua_take_value(lua_State *L, int idx, BreakLuaValue *out,
         return BREAK_LUA_OK;
     case LUA_TNUMBER:
         out->type = BREAK_LUA_VALUE_NUMBER;
-        out->as.n = (f64)lua_tonumber(L, idx);
+        out->as.n = (f64)(f32)lua_tonumber(L, idx);
         return BREAK_LUA_OK;
     case LUA_TSTRING: {
         size_t len = 0u;
