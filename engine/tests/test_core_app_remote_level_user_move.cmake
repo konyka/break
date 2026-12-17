@@ -190,19 +190,23 @@ list(LENGTH prediction_presents prediction_present_count)
 if(prediction_present_count LESS 1)
     message(FATAL_ERROR "level user move: no prediction presentation records\n${production_trace}")
 endif()
-list(GET prediction_presents -1 prediction_present)
-string(REGEX MATCH
-    "predicted=([-0-9.e+]+),([-0-9.e+]+),([-0-9.e+]+) authoritative=([-0-9.e+]+),([-0-9.e+]+),([-0-9.e+]+)"
-    prediction_present_values "${prediction_present}")
-set(prediction_present_x "${CMAKE_MATCH_1}")
-set(prediction_present_predicted "${CMAKE_MATCH_1},${CMAKE_MATCH_2},${CMAKE_MATCH_3}")
-set(prediction_present_authoritative "${CMAKE_MATCH_4},${CMAKE_MATCH_5},${CMAKE_MATCH_6}")
-if(prediction_present_predicted STREQUAL prediction_present_authoritative)
-    message(FATAL_ERROR "level user move: prediction presentation did not differ: ${prediction_present}")
-endif()
-if(NOT prediction_present_x STREQUAL predict_x)
-    message(FATAL_ERROR "level user move: presented x ${prediction_present_x} != final predict_x ${predict_x}")
-endif()
+foreach(prediction_present IN LISTS prediction_presents)
+    string(REGEX MATCH
+        "predicted=([-0-9.e+]+),([-0-9.e+]+),([-0-9.e+]+) authoritative=([-0-9.e+]+),([-0-9.e+]+),([-0-9.e+]+)"
+        prediction_present_values "${prediction_present}")
+    if(prediction_present_values STREQUAL "")
+        message(FATAL_ERROR "level user move: malformed prediction presentation record: ${prediction_present}")
+    endif()
+    set(prediction_present_x "${CMAKE_MATCH_1}")
+    set(prediction_present_predicted "${CMAKE_MATCH_1},${CMAKE_MATCH_2},${CMAKE_MATCH_3}")
+    set(prediction_present_authoritative "${CMAKE_MATCH_4},${CMAKE_MATCH_5},${CMAKE_MATCH_6}")
+    if(prediction_present_predicted STREQUAL prediction_present_authoritative)
+        message(FATAL_ERROR "level user move: prediction presentation did not differ: ${prediction_present}")
+    endif()
+endforeach()
+# Equality is intentionally not traced. When final convergence makes predicted
+# == authoritative, the last emitted x can therefore differ from final predict_x;
+# the final stats and exact-convergence assertions remain authoritative.
 # When the server took exactly one simulation step per acknowledged input
 # (BRPS sim_step), the client ran the same steps on the same collision
 # context, so the prediction must match the server byte for byte.
@@ -221,4 +225,4 @@ endif()
 if(NOT predict_x GREATER 5)
     message(FATAL_ERROR "level user move: the predicted x ${predict_x} did not follow the strafe")
 endif()
-message(STATUS "production level-user movement: strafes=${strafe_count} applied=${server_applied} acked=${acked_tick} x ${first_x} -> ${last_x} client_x=${client_x} contexts_matched=${context_matched} predicted=${predict_inputs} reconciles=${predict_reconciles} replayed=${predict_replayed} converged=${predict_converged} deferred=0 aligned=${predict_aligned} idle_steps=${predict_idle_steps} timing_resyncs=0 predict_x=${predict_x} present_records=${prediction_present_count} present_x=${prediction_present_x}")
+message(STATUS "production level-user movement: strafes=${strafe_count} applied=${server_applied} acked=${acked_tick} x ${first_x} -> ${last_x} client_x=${client_x} contexts_matched=${context_matched} predicted=${predict_inputs} reconciles=${predict_reconciles} replayed=${predict_replayed} converged=${predict_converged} deferred=0 aligned=${predict_aligned} idle_steps=${predict_idle_steps} timing_resyncs=0 predict_x=${predict_x} present_records=${prediction_present_count} last_present_x=${prediction_present_x}")

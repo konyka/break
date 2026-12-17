@@ -36,6 +36,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+typedef struct CoreAppRemotePredictionObservation {
+    Entity entity;
+    Vec3 predicted;
+    Vec3 authoritative;
+    bool valid;
+} CoreAppRemotePredictionObservation;
+
 struct CoreAppRemoteClient {
     CoreAppRemoteConfig config;
     CoreAppRemoteStats stats;
@@ -64,6 +71,7 @@ struct CoreAppRemoteClient {
     BreakPrediction *predictor;
     CoreAppCharacterPredictionState prediction_state;
     bool prediction_state_valid;
+    CoreAppRemotePredictionObservation prediction_observation;
     u64 view_delta_id;
     u64 predict_confirmed_input_tick;
     u64 predict_confirmed_step;
@@ -587,6 +595,7 @@ static BreakRuntimeError remote_move_contexts_for_level(CoreAppRemoteClient *cli
         break_prediction_destroy(client->predictor);
         client->predictor = NULL;
         client->prediction_state_valid = false;
+        memset(&client->prediction_observation, 0, sizeof(client->prediction_observation));
         remote_prediction_clear_metadata(client);
         client->stats.predict_valid = 0u;
         client->stats.move_contexts = 0u;
@@ -789,6 +798,7 @@ static BreakRuntimeError remote_prediction_reset(CoreAppRemoteClient *client,
     break_prediction_destroy(client->predictor);
     client->predictor = NULL;
     client->prediction_state_valid = false;
+    memset(&client->prediction_observation, 0, sizeof(client->prediction_observation));
     remote_prediction_clear_metadata(client);
     client->stats.predict_valid = 0u;
     memset(&config, 0, sizeof(config));
@@ -1187,6 +1197,8 @@ bool core_app_remote_prediction_view_self_test(void) {
             "restore_prediction_after_trace")) {
         goto cleanup;
     }
+    (void)fclose(trace);
+    trace = NULL;
     staging = world_clone_deep(client->presentation_world);
     if (!remote_prediction_view_self_check(
             staging && remote_prediction_view_self_set_position(staging, own,
@@ -1201,6 +1213,11 @@ bool core_app_remote_prediction_view_self_test(void) {
         goto cleanup;
     }
     staging = NULL;
+    trace = tmpfile();
+    if (!remote_prediction_view_self_check(trace != NULL, "refresh_trace_open")) {
+        goto cleanup;
+    }
+    client->trace = trace;
     if (!remote_prediction_view_self_check(
             remote_prediction_refresh(client) == BREAK_RUNTIME_OK, "refresh_prediction_view")) {
         goto cleanup;
@@ -1223,6 +1240,68 @@ bool core_app_remote_prediction_view_self_test(void) {
                 remote_prediction_view_self_position(client->presentation_world, other,
                                                      200.0f, 5.0f, 6.0f),
             "refresh_preserves_authoritative_and_other_slots")) {
+        goto cleanup;
+    }
+    if (!remote_prediction_view_self_check(
+            remote_prediction_refresh(client) == BREAK_RUNTIME_OK &&
+                remote_prediction_view_self_position(client->prediction_world, own,
+                                                     7.0f, 8.0f, 9.0f) &&
+                remote_prediction_view_self_position(client->presentation_world, own,
+                                                     100.0f, 101.0f, 102.0f),
+            "identical_authoritative_refresh")) {
+        goto cleanup;
+    }
+    staging = world_clone_deep(client->presentation_world);
+    if (!remote_prediction_view_self_check(
+            staging && remote_prediction_view_self_set_position(staging, own,
+                                                                110.0f, 111.0f, 112.0f),
+            "stage_authoritative_only_change")) {
+        goto cleanup;
+    }
+    if (!remote_prediction_view_self_check(
+            world_replace_contents(client->presentation_world, staging),
+            "authoritative_only_commit")) {
+        goto cleanup;
+    }
+    staging = NULL;
+    if (!remote_prediction_view_self_check(
+            remote_prediction_refresh(client) == BREAK_RUNTIME_OK &&
+                remote_prediction_view_self_position(client->prediction_world, own,
+                                                     7.0f, 8.0f, 9.0f) &&
+                remote_prediction_view_self_position(client->presentation_world, own,
+                                                     110.0f, 111.0f, 112.0f) &&
+                remote_prediction_view_self_position(client->prediction_world, other,
+                                                     200.0f, 5.0f, 6.0f),
+            "authoritative_only_refresh")) {
+        goto cleanup;
+    }
+    client->prediction_state.character.position = (Vec3){{110.0f, 111.0f, 112.0f}};
+    if (!remote_prediction_view_self_check(
+            remote_prediction_project(client) == BREAK_RUNTIME_OK &&
+                remote_prediction_view_self_position(client->prediction_world, own,
+                                                     110.0f, 111.0f, 112.0f),
+            "equal_prediction_projection")) {
+        goto cleanup;
+    }
+    client->prediction_state.character.position = (Vec3){{7.0f, 8.0f, 9.0f}};
+    if (!remote_prediction_view_self_check(
+            remote_prediction_project(client) == BREAK_RUNTIME_OK &&
+                remote_prediction_view_self_position(client->prediction_world, own,
+                                                     7.0f, 8.0f, 9.0f),
+            "redivergent_prediction_projection")) {
+        goto cleanup;
+    }
+    client->trace = NULL;
+    if (!remote_prediction_view_self_check(
+            remote_prediction_view_self_trace(
+                trace,
+                "COREAPPTRACE version=1 event=network_client_prediction_present entity=3"
+                " predicted=7,8,9 authoritative=100,101,102\n"
+                "COREAPPTRACE version=1 event=network_client_prediction_present entity=3"
+                " predicted=7,8,9 authoritative=110,111,112\n"
+                "COREAPPTRACE version=1 event=network_client_prediction_present entity=3"
+                " predicted=7,8,9 authoritative=110,111,112\n"),
+            "refresh_tuple_trace")) {
         goto cleanup;
     }
     world_remove_component(client->presentation_world, own, 10u);
@@ -2133,6 +2212,7 @@ static BreakRuntimeError remote_world_initialize(CoreAppRemoteClient *client,
     client->presentation_world = presentation;
     client->prediction_world = prediction;
     client->prediction_state_valid = false;
+    memset(&client->prediction_observation, 0, sizeof(client->prediction_observation));
     client->world_session = session;
     client->accepted_level = level_generation;
     return BREAK_RUNTIME_OK;
@@ -2195,7 +2275,8 @@ static BreakRuntimeError remote_prediction_project(CoreAppRemoteClient *client) 
     const f32 *authoritative_y;
     const f32 *authoritative_z;
     Vec3 previous;
-    Vec3 authoritative;
+    CoreAppRemotePredictionObservation observed;
+    bool tuple_changed;
     if (!client->prediction_state_valid || !client->prediction_world) return BREAK_RUNTIME_OK;
     if (!remote_own_slot(client, &own)) return BREAK_RUNTIME_OK;
     x = (f32 *)world_get_component(client->prediction_world, own, 13u);
@@ -2208,21 +2289,34 @@ static BreakRuntimeError remote_prediction_project(CoreAppRemoteClient *client) 
         return BREAK_RUNTIME_FAILED;
     }
     previous = (Vec3){{*x, *y, *z}};
-    authoritative = (Vec3){{*authoritative_x, *authoritative_y, *authoritative_z}};
-    if (memcmp(&previous, &client->prediction_state.character.position,
-               sizeof(previous)) == 0) {
-        return BREAK_RUNTIME_OK;
+    observed.entity = own;
+    observed.predicted = client->prediction_state.character.position;
+    observed.authoritative =
+        (Vec3){{*authoritative_x, *authoritative_y, *authoritative_z}};
+    observed.valid = true;
+    tuple_changed = !client->prediction_observation.valid ||
+                    client->prediction_observation.entity.index != observed.entity.index ||
+                    client->prediction_observation.entity.generation != observed.entity.generation ||
+                    memcmp(&client->prediction_observation.predicted, &observed.predicted,
+                           sizeof(observed.predicted)) != 0 ||
+                    memcmp(&client->prediction_observation.authoritative, &observed.authoritative,
+                           sizeof(observed.authoritative)) != 0;
+    if (tuple_changed) client->prediction_observation = observed;
+    if (memcmp(&previous, &observed.predicted, sizeof(previous)) != 0) {
+        *x = observed.predicted.e[0];
+        *y = observed.predicted.e[1];
+        *z = observed.predicted.e[2];
     }
-    *x = client->prediction_state.character.position.e[0];
-    *y = client->prediction_state.character.position.e[1];
-    *z = client->prediction_state.character.position.e[2];
-    if (client->trace && break_trace_core_app_fprintf(
+    if (tuple_changed &&
+        memcmp(&observed.predicted, &observed.authoritative, sizeof(observed.predicted)) != 0 &&
+        client->trace && break_trace_core_app_fprintf(
             client->trace,
             "COREAPPTRACE version=1 event=network_client_prediction_present"
             " entity=%u predicted=%.9g,%.9g,%.9g authoritative=%.9g,%.9g,%.9g\n",
-            own.index, (double)*x, (double)*y, (double)*z,
-            (double)authoritative.e[0], (double)authoritative.e[1],
-            (double)authoritative.e[2]) < 0) {
+            observed.entity.index, (double)observed.predicted.e[0],
+            (double)observed.predicted.e[1], (double)observed.predicted.e[2],
+            (double)observed.authoritative.e[0], (double)observed.authoritative.e[1],
+            (double)observed.authoritative.e[2]) < 0) {
         return BREAK_RUNTIME_FAILED;
     }
     return BREAK_RUNTIME_OK;
@@ -2421,6 +2515,7 @@ static BreakRuntimeError remote_core_snapshot(CoreAppRemoteClient *client,
             return BREAK_RUNTIME_FAILED;
         }
         client->prediction_state_valid = false;
+        memset(&client->prediction_observation, 0, sizeof(client->prediction_observation));
         if (client->projectile_receiver) {
             if (!break_projectile_session_rebaseline(
                     client->projectile_receiver, snapshot->level_generation)) {
@@ -3045,6 +3140,7 @@ void core_app_remote_destroy(CoreAppRemoteClient *client) {
     break_prediction_destroy(client->predictor);
     client->predictor = NULL;
     client->prediction_state_valid = false;
+    memset(&client->prediction_observation, 0, sizeof(client->prediction_observation));
     physics_replay_context_history_destroy(client->move_contexts);
     client->move_contexts = NULL;
     physics_replay_context_world_destroy(client->move_context_world);
