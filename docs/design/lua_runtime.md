@@ -161,6 +161,6 @@ TDD 先在旧实现得到 **9 passed / 2 failed**，随后普通树 table **11/1
 
 NaN、正负 Inf 和 C `int` 范围外的 number 在任何浮点转整数 cast 前拒绝，返回 `BREAK_LUA_FAILED`，旧输出经 scratch rollback 原子保留，公开调用恢复空栈。范围检查只覆盖参考 cast 有定义行为的输入，不推断参考对非有限或越界值的结果。其它 key 类型仍走原有拒绝路径；字符串 key、任意 full userdata、函数/lightuserdata 值和 thread 专用成功提前终止合同均未扩展。
 
-直接用例 `table_call_converts_fractional_number_keys` 从真实模块取得 `{[1.5]=1, [-1.5]=2}`，断言三个节点（含 root），由 `integer_child` 遍历 siblings 按整数 key 查找并分别核对值 `1.0`/`2.0`，不依赖 Lua sibling 迭代顺序，且最终 `lua_gettop == 0`。恢复旧输出 marker 后，正 Inf（`[1/0]`）和正向越界（`[1e20]`）都验证失败原子性与空栈；NaN、负 Inf 和负向越界由同一个转换前 guard 拒绝。
+直接用例 `table_call_converts_fractional_number_keys` 从真实模块取得 `{[1.5]=1, [-1.5]=2}`，断言三个节点（含 root），由 `integer_child` 遍历 siblings 按整数 key 查找并分别核对值 `1.0`/`2.0`，不依赖 Lua sibling 迭代顺序，且最终 `lua_gettop == 0`。恢复旧输出 marker 后，正 Inf（`[1/0]`）和正向越界（`[1e20]`）都验证失败原子性与空栈；后续补充的 `[-1/0]` 与 `[-1e20]` 同样直接验证失败原子性和空栈；NaN 由同一个转换前 guard 拒绝。
 
 Task 1 的预期 RED 为 **11 passed / 1 failed**，GREEN 为普通树 table **12/12**、value **34/34**、module **28/28**，独立复审清洁。本步 Snowflake+ASan+UBSan 目标重建成功，在 `ASAN_OPTIONS=detect_leaks=1` 与 `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` 下三组分别为 **12/12、34/34、28/28**，无 sanitizer/leak 诊断。本步没有执行完整 CTest、最终合同或远端交付；长期 CryENGINE parity 继续 active。

@@ -1020,6 +1020,6 @@ sequence validator 新增 fixture 不变量：tick **31–1500** 每项真实 Us
 
 NaN、正负 Inf 和越界 number 在 cast 前返回 `BREAK_LUA_FAILED`，使用既有 scratch rollback 保持旧输出并恢复空栈。有限 C `int` 范围是避免未定义浮点转整数行为的安全边界，不为参考在 NaN/Inf/越界输入上的行为主张 parity。非 number key 类型没有新增接受路径；任意 full userdata 仍按原 host-handle 校验失败，字符串 key、函数/lightuserdata 值及 thread 专用遍历行为不由本项扩大。
 
-`table_call_converts_fractional_number_keys` 使用真实模块 `{[1.5]=1, [-1.5]=2}`，要求 root 加两个 children，并以 `integer_child` 按 key 搜索所有 siblings 后核对 key `1`/`-1` 与值 `1.0`/`2.0`，不依赖 sibling 顺序，最后断言空栈。旧输出 marker 恢复后，`[1/0]` 和 `[1e20]` 分别直接验证非有限与越界输入的 `BREAK_LUA_FAILED`、旧输出原子保留和空栈；NaN、负 Inf 与负向越界由同一前置 guard 覆盖。
+`table_call_converts_fractional_number_keys` 使用真实模块 `{[1.5]=1, [-1.5]=2}`，要求 root 加两个 children，并以 `integer_child` 按 key 搜索所有 siblings 后核对 key `1`/`-1` 与值 `1.0`/`2.0`，不依赖 sibling 顺序，最后断言空栈。旧输出 marker 恢复后，`[1/0]` 和 `[1e20]` 分别直接验证非有限与越界输入的 `BREAK_LUA_FAILED`、旧输出原子保留和空栈；后续补充的 `[-1/0]` 与 `[-1e20]` 也直接验证失败、旧输出原子保留和空栈；NaN 由同一前置 guard 覆盖。
 
 Task 1 先取得预期 RED **11 passed / 1 failed**，再取得普通树 table **12/12**、value **34/34**、module **28/28**，独立复审无遗留发现。本步重建 Snowflake+ASan+UBSan 三目标，在 leak detection 与 UBSan halt 下分别执行为 **12/12、34/34、28/28**，无 sanitizer/leak 诊断。本步仅完成 focused sanitizer 与文档同步，未执行完整 CTest、最终合同或远端交付；动态 Cry、原生 Windows/macOS 和完整 CryENGINE parity 仍不在本项证据内，长期目标继续 active。
