@@ -143,6 +143,8 @@ ctest --test-dir build-predict \
 
 Require **684 tests, 0 failures, 4 configuration skips**, then **3/3** contracts. Request independent review of pointer identity/lifetime, enum compatibility, scalar-vs-table boundaries and unchanged failure paths. Fix Critical/Important findings through failing tests before pushing.
 
+Actual result: ordinary and Snowflake+ASan+UBSan runs reached value **35/35**, table **13/13**, module **28/28** (**76/76**) and editor **39/39**, with no sanitizer/leak diagnostics. The editor result switch groups the new enum with HOST_HANDLE and emits the existing bounded not-representable line without formatting an address. The full build succeeded; CTest completed **684 tests with 0 failures and 4 configuration skips in 216.46 seconds**, followed by **3/3** final contracts in 48.85 seconds. Whole-slice reviewer `agent-884` returned **Ready to merge: Yes** with no Critical/Important findings; its only Minor stale test comment was corrected without changing the assertion.
+
 - [ ] **Step 4: Push and verify remote identity**
 
 Fetch `origin`, rebase only if necessary and rerun affected checks. Push `master`; require clean status, `0 0` left/right count and identical local/remote SHA. Do not create a PR, new worktree or force-push. Do not mark the overall CryENGINE parity goal complete.

@@ -412,7 +412,7 @@ TEST(call_unrepresentable_return_is_failed)
                                             chunk_len(kChunkTable)),
               BREAK_LUA_OK);
 
-    /* BreakLuaValue covers nil/bool/number/string only: a table return is a
+    /* A table return has no scalar BreakLuaValue representation: it is a
      * bounded FAILED, not a silent NIL. */
     memset(&ret, 0xFF, sizeof(ret));
     ASSERT_EQ(break_lua_runtime_call(rt, "tab", "tab", NULL, 0u, &ret, 1u),
