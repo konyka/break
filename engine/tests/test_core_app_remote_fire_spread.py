@@ -173,7 +173,7 @@ def check_sequence(server, production):
         if tick not in users:
             fail("fixture missing User tick %d" % tick)
         y, z = users[tick][1], users[tick][2]
-        if abs(y) > 0.001 or not 2.4 <= z <= 2.6:
+        if not abs(y) <= 0.001 or not 2.4 <= z <= 2.6:
             fail("fixture User left envelope at tick %d: y=%s z=%s" % (tick, y, z))
 
     state = 394
