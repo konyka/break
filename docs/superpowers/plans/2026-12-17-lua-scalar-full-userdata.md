@@ -488,11 +488,13 @@ In `lua_runtime.md` §2.4 replace the current scalar arbitrary-full-userdata rej
 
 State both scalar call coverage and bounded limits; do not claim all `ScriptAnyValue`/`IScriptTable` behavior, dynamic Cry execution, native Windows/macOS or real-GPU acceptance. Record actual test timings and review identifiers only after they occur. Update plan checkboxes and SDD progress with commands and results. Run `git diff --check` and search all changed comments/docstrings for the obsolete blanket scalar rejection.
 
-- [ ] **Step 2: Obtain whole-slice independent review**
+- [x] **Step 2: Obtain whole-slice independent review**
 
 Dispatch a fresh reviewer with the spec, this plan and `git diff b85abb98..HEAD` plus any uncommitted docs. Require review of identity/metatable retention, valid/stale host ordering, shared capacity, OOM longjmp rollback, released-ref output cleanup, stack balance, both scalar entry points, editor buffer ownership and test-hook isolation. Fix Critical/Important findings via failing tests and rerun affected focused/sanitizer gates; record a clean scoped re-review before the final full gate.
 
-- [ ] **Step 3: Run the complete deliverable verification**
+**Actual completion notes (2026-12-17):** `agent-892` returned **Ready to merge: Yes** with no Critical/Important and four Minor hardening/audit items. `255159bee29b1f118aebf6cb9831803ec1c642f2` adds direct mixed scalar/table capacity, exact-metatable and stale-host-return mutations, plus the core_app successful-result ownership fix and test-only isolation. `agent-894` judged all four items **ADDRESSED**, with no new breakage or out-of-scope observations. The exact rejection-search paths, regex and triage in `progress.md` and `final-review-fix-report.md` also close `agent-891`'s documentation audit-trail Minor.
+
+- [x] **Step 3: Run the complete deliverable verification**
 
 ```bash
 cmake --build build-predict -j16
@@ -505,6 +507,10 @@ git status --short
 ```
 
 Require the existing **684 registered tests, 0 failures, 4 configuration skips**, followed by **3/3** contracts. These are expected counts to verify, not prewritten evidence. New cases live in existing executables and must not change CTest registration count. If a gate fails, diagnose the actual cause, fix only this slice's defects, and rerun the complete gate after any change; never substitute a focused retry for a green full run.
+
+**Actual completion notes (2026-12-17):** ordinary and Snowflake+ASan+UBSan direct runs each passed **273/273**: value **38/38**, table **14/14**, module **28/28**, handle **4/4**, editor **40/40**, core_app_runtime **149/149**. Focused CTest passed **6/6 (0.69 seconds)**, with no sanitizer/leak diagnostic. The core_app real-run regression changed from **148/1** with a leaked ref to **149/149** with zero refs and an empty stack; production core_app/Lua archives remain hook-free and CTest registration is unchanged.
+
+Controller then ran the Step 3 build and full CTest on clean committed HEAD `255159bee29b1f118aebf6cb9831803ec1c642f2`. The build succeeded; CTest reported **684 registered = 680 PASS + 4 configuration SKIP + 0 FAIL (233.88 seconds)**. The skips were `test_d3d12_dependency_gate`, `test_core_app_nm_missing`, `test_core_app_nm_unsupported`, and `test_core_app_nm_symbol_missing_unsupported`. The three repository contracts passed **3/3 (48.61 seconds)**, and `git diff --check` plus `git status --short` were clean. This completes the first full verification on code HEAD `255159be`; Step 4's documentation-HEAD gate and Step 5's remote identity verification remain open. The earlier **37/13/122** counts remain task-stage history, and the pre-existing vendored-Lua `tmpnam` warning remains non-blocking.
 
 - [ ] **Step 4: Commit final documentation and verify that exact HEAD**
 

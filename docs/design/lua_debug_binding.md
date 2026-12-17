@@ -201,4 +201,19 @@ host metatable 检查保持优先：有效 host handle 仍为 `BREAK_LUA_VALUE_H
 
 直接证据为 Task 1 编译 RED、行为 **35/2**，最终 value **37/37**、table **13/13**、module **28/28**、handle **4/4** 和 focused CTest **4/4**；有效持久-state fixture 的 editor diagnostic mutation 为 **39/40** 并有 scalar conversion backtrace，success-only 修复后普通及 sanitizer editor 均 **40/40**。Snowflake+ASan+UBSan 顺序合计 **122/122**，无 sanitizer/leak 诊断；production archive 无 used-ref test hook，test archive 导出它。`agent-886` 批准 Task 1，`agent-889` 批准 Task 2 fix round。详细命令、fresh-VM OOM fixture 修正和持久-state fixture 修正见实施计划及 `.superpowers/sdd/2026-12-17-lua-scalar-full-userdata/task-{1,2}-report.md`。
 
-证据仅限 **source-derived + unit/focused/sanitizer**。完整 `ScriptAnyValue`/`IScriptTable`、动态 Cry、原生 Windows/macOS、真实 GPU 与 CI 不在本项验收内；完整 CTest、最终合同、whole-slice 独立评审及远端交付尚未执行。
+本节直接证据为 Task 1/2 阶段的 **source-derived + unit/focused/sanitizer**；当时尚未执行完整 CTest 或 whole-slice 独立评审。当前复审、补充测试和首次完整验证见下节。完整 `ScriptAnyValue`/`IScriptTable`、动态 Cry、原生 Windows/macOS、真实 GPU 与 CI 仍不在本项验收内。
+
+
+## 补充（2026-12-17）：当前复审证据与完整本机门禁
+
+`agent-892` 的 whole-slice 评审为 **Ready to merge: Yes**、无 Critical/Important，四项 Minor 由 `255159bee29b1f118aebf6cb9831803ec1c642f2` 修复；`agent-894` scoped 复审将四项全部判为 **ADDRESSED**，无新破坏或范围外观测。`agent-891` 的审计 trail Minor 已由 ledger 和 `final-review-fix-report.md` 中精确的搜索路径、regex 与 triage 关闭。
+
+`table_and_scalar_full_userdata_share_capacity_and_rollback` 直接覆盖一个 table ref + 14 个 scalar ref 后，pair 第二 pin 成为合并第 17 个引用：`OVERLOAD`、两个 NIL 输出、原 15 个引用保留、空栈，显式释放后归零；容量 mutation **12/2**，恢复后 table **14/14**。metatable 以 `lua_rawequal` 做身份比较，替换 metatable mutation 为 value **37/1**，恢复后 **38/38**。`call_stale_host_handle_return_is_stale_not_arbitrary_userdata` 要求 stale host 返回 `STALE`、NIL、零 arbitrary ref 和空栈，错误 fallback mutation **37/1**，恢复后 **38/38**。
+
+core_app 非 number shake 拒绝现在只释放成功转换的 USERDATA 结果，failed scalar call 仍走事务 rollback。真实 `core_app_run` 回归从修复前 **148/1** 的 ref 泄漏变为修复后 **149/149**、零 used refs 和空栈。窄 core_app Lua hooks 仅存在于 `core_app_runtime_test`；production `core_app_runtime`/`break_lua` 无测试符号，test libraries 保留符号，未增加 CTest 注册。
+
+当前普通和 Snowflake+ASan+UBSan 各 **273/273**：value **38/38**、table **14/14**、module **28/28**、handle **4/4**、editor **40/40**、core_app_runtime **149/149**；focused CTest **6/6（0.69 秒）**，无 sanitizer/leak 诊断。上节 **37/13/122** 是 Task 1/2 历史。
+
+Controller 在 clean committed HEAD `255159bee29b1f118aebf6cb9831803ec1c642f2` 完整构建并运行完整 CTest，实测 **684 = 680 PASS + 4 configuration SKIP + 0 FAIL（233.88 秒）**；skip 为 D3D12 dependency gate 和三个 core_app NM 能力合同。仓库合同 **3/3（48.61 秒）**，`git diff --check` 与 `git status --short` 干净。这完成首次完整验证，但不构成 documentation HEAD 的最终复验或远端交付，二者仍待执行。既有 vendored-Lua `tmpnam` 警告保持非阻断。
+
+证据仍为 **source-derived + unit/focused/sanitizer + HEAD 255159be 本机完整门禁**，不声称完整 CryENGINE parity、全部 `ScriptAnyValue`/`IScriptTable`、动态 Cry、原生 Windows/macOS、真实 GPU 或 CI。

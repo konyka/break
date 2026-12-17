@@ -402,3 +402,48 @@ nm -g --defined-only build-predict/libbreak_lua_test.a > /tmp/lua-scalar-final-l
 ```
 
 Dedicated Grep for `core_app_test_lua_hooks_set|g_core_app_test_lua_hooks` found no production core_app symbol and `0000000000000a41 T core_app_test_lua_hooks_set` only in the test archive. Grep for `break_lua_test_userdata_ref_count|break_lua_test_lua_state` found no production Lua symbol and found `T break_lua_test_lua_state` / `T break_lua_test_userdata_ref_count` in the test archive. `git diff --check` exited 0 with no output before the ledger append. The pre-commit source/test scope was `engine/CMakeLists.txt`, `engine/apps/core_app/core_app.c`, `engine/apps/core_app/core_app_test_hooks.h`, `engine/tests/test_break_lua_value.c`, `engine/tests/test_break_lua_table.c`, and `engine/tests/test_core_app_runtime.c`; only this ledger was also modified.
+
+
+## Task 3 — current evidence and first complete verification (2026-12-17)
+
+Documentation ownership resumed at clean committed HEAD `255159bee29b1f118aebf6cb9831803ec1c642f2`. This dispatch changes only the seven requested design/status/plan/ledger files; no production/test/Snowflake file is edited and no test or remote command is run. Earlier Task 1/2 counts and pending statements remain dated history; the current supplement is authoritative for the review/fix wave and first complete verification.
+
+### Whole-slice review and hardening
+
+`agent-892` returned **Ready to merge: Yes**, no Critical/Important, with four Minor hardening/audit items. Commit `255159bee29b1f118aebf6cb9831803ec1c642f2` (`lua: harden scalar userdata ownership`) contains the fix wave. Scoped reviewer `agent-894` verdicted all four **ADDRESSED**, with no new breakage and no out-of-scope observations. The exact rejection-search paths/globs/regex and match triage recorded above and in `final-review-fix-report.md` close `agent-891`'s documentation audit-trail Minor. The vendored-Lua `tmpnam` warning remains pre-existing and non-blocking.
+
+The direct mixed-capacity case `table_and_scalar_full_userdata_share_capacity_and_rollback` retains one table ref plus 14 scalar refs, then calls a pair whose first result takes the combined 16th slot and whose second pin attempts the combined 17th. It requires `OVERLOAD`, two NIL failed outputs, all 15 previous refs preserved, an empty stack, and zero refs after explicit release. Removing the full-slot rejection produced table **12/2**; exact restoration returned **14/14**.
+
+The scalar identity case now compares original and pinned metatables using `lua_rawequal`; replacing the metatable produced value **37/1**, with **38/38** after exact restoration. `call_stale_host_handle_return_is_stale_not_arbitrary_userdata` requires `STALE`, NIL, zero arbitrary refs and an empty stack; changing the resolver error into arbitrary pinning produced **37/1**, with **38/38** after restoration.
+
+### core_app ownership and test-only isolation
+
+`app_shake_properties` now releases a non-number result only when `error == BREAK_LUA_OK && result.type == BREAK_LUA_VALUE_USERDATA`; failed scalar calls continue to rely on transaction rollback, and numeric NaN/Inf/out-of-range results do not enter this unref branch. The real `core_app_run` configuration/asset/module/rejection path produced **148/1** with a leaked ref before the fix and **149/149** with zero refs and an empty stack afterward.
+
+Two narrow Lua callbacks are compiled only into `core_app_runtime_test` using `CORE_APP_TESTING=1`. Production `libcore_app_runtime.a` has no `core_app_test_lua_hooks_set` or `g_core_app_test_lua_hooks`; its test archive exports the setter. Production `libbreak_lua.a` has no `break_lua_test_lua_state` or `break_lua_test_userdata_ref_count`; its test archive exports both. No test executable or CTest registration was added.
+
+### Current focused and sanitizer evidence
+
+Ordinary and Snowflake+ASan+UBSan direct runs each total **273/273**: value **38/38**, table **14/14**, module **28/28**, handle **4/4**, editor **40/40**, core_app_runtime **149/149**. Focused CTest passed **6/6 in 0.69 seconds**, with no sanitizer/leak diagnostic. The earlier value **37/37**, table **13/13**, and combined **122/122** records are retained only as task-stage evidence.
+
+### Controller's first complete verification on code HEAD 255159be
+
+Controller actually ran the following on a clean committed HEAD `255159bee29b1f118aebf6cb9831803ec1c642f2`:
+
+```sh
+cmake --build build-predict -j16 && \
+  ctest --test-dir build-predict --output-on-failure -j16
+ctest --test-dir build-predict \
+  -R '^(test_core_app_contract_compat|test_core_app_naming_contract|test_source_encoding)' \
+  --output-on-failure
+```
+
+The full build succeeded. Complete CTest reported **684 registered = 680 PASS + 4 configuration SKIP + 0 FAIL**, total **233.88 seconds**. The four skips were `test_d3d12_dependency_gate`, `test_core_app_nm_missing`, `test_core_app_nm_unsupported`, and `test_core_app_nm_symbol_missing_unsupported`. The three repository contracts passed **3/3 in 48.61 seconds**. `git diff --check` and `git status --short` were clean.
+
+This completes plan Steps 2 and 3. Step 4's final documentation-HEAD complete gate and Step 5's push/remote identity verification remain unchecked and unperformed. No documentation commit SHA is prewritten here. Evidence remains **source-derived + unit/focused/sanitizer + HEAD 255159be local complete CTest/contracts**; complete CryENGINE parity, all `ScriptAnyValue`/`IScriptTable` behavior, dynamic Cry, native Windows/macOS, real GPU and CI remain unclaimed.
+
+### Documentation-only verification in this dispatch
+
+`git diff --check` exited 0 with no output. `git status --short` listed exactly the seven requested design/status/plan/ledger files. The exact case-insensitive rejection regex recorded above was rerun against every changed design/status document, the plan, this ledger, and `engine/src` with glob `*.{c,h}`. Production comments had no matches. Remaining matches were dated historical entries, plan instructions/test names, the current non-number ownership rejection, unref API classifications, or the recorded search-audit expressions/triage; none asserts current blanket scalar full-userdata rejection.
+
+The complete added-line diff was reviewed for final-delivery wording. It attributes the full build, 684-test run and 3/3 contracts only to Controller's clean code HEAD `255159be`; final documentation-HEAD verification and remote delivery appear only as pending work. Plan Steps 2 and 3 are checked, while Steps 4 and 5 remain unchecked. No build, test, push or other remote command was run by this documentation dispatch.

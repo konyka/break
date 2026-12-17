@@ -1063,4 +1063,19 @@ Task 1 `840ad5c56ac68e99dbf4bbfb451e9a46c6592531` 先得到缺 enum/member 的�
 
 Task 2 `32e096fa225bf54b6f5b735968d4ad382ed49fa4` 加 `c36392217eb41dfdf2358d4e97d3f5a30800a25e` 的持久-state fixture 与 success-only 清理证据为：有效 fixture diagnostic mutation **39/40**，GDB backtrace 确认 `break_lua_pin_userdata` 经 scalar `call_ref` 转换到达；最终普通与 Snowflake+ASan+UBSan editor 均 **40/40**。Snowflake+ASan+UBSan 顺序运行为 value **37/37**、table **13/13**、module **28/28**、handle **4/4**、editor **40/40**，合计 **122/122**，无 sanitizer/leak 诊断。production `libbreak_lua.a` 无 `break_lua_test_userdata_ref_count`，test `libbreak_lua_test.a` 导出它。`agent-889` 对 Task 2 fix round 两项发现均判 ADDRESSED。
 
-本项只收窄 scalar full-userdata 身份、生命周期、容量和编辑器所有权差距，不覆盖全部 `ScriptAnyValue`/`IScriptTable` 行为、脚本构造器或 remote-proxy，也没有动态 Cry 执行、原生 Windows/macOS、真实 GPU 或 CI 新证据。本切片完整 CTest、最终合同、whole-slice 独立评审和远端交付尚未执行，长期 CryENGINE parity 继续 active。
+本节 Task 1/2 阶段只收窄 scalar full-userdata 身份、生命周期、容量和编辑器所有权差距；当时尚未执行完整 CTest、whole-slice 独立评审或远端交付。后续 core_app 所有权修复、复审与首次完整验证见下节。全部 `ScriptAnyValue`/`IScriptTable` 行为、脚本构造器、remote-proxy、动态 Cry、原生 Windows/macOS、真实 GPU 和 CI 仍不在证据范围内，长期 CryENGINE parity 继续 active。
+
+
+## 2026-12-17：Lua scalar userdata 的复审加固与首次完整验证
+
+whole-slice reviewer `agent-892` 返回 **Ready to merge: Yes**，无 Critical/Important，四项 Minor 加固/审计事项由 `255159bee29b1f118aebf6cb9831803ec1c642f2` 处理；scoped reviewer `agent-894` 将四项全部判为 **ADDRESSED**，无新破坏或范围外观测。`agent-891` 的文档审计 Minor 由 `progress.md` 和 `final-review-fix-report.md` 中精确的搜索路径、regex 和 match triage 关闭。证据仍为 **source-derived + unit/focused/sanitizer**，下段另附本机完整门禁，不提升为动态 Cry parity。
+
+混合容量回归 `table_and_scalar_full_userdata_share_capacity_and_rollback` 使用一个 table ref + 14 个 scalar ref，pair 的第一项占合并第 16 槽、第二项尝试第 17 槽，要求 `OVERLOAD`、两个 NIL 失败输出、原 15 个引用保持、空栈和显式清理后零引用；capacity mutation **12/2**，精确恢复后 table **14/14**。原对象与 pin 后对象的 metatable 由 `lua_rawequal` 直接比较，替换 metatable 的 mutation 为 value **37/1**，恢复后 **38/38**。`call_stale_host_handle_return_is_stale_not_arbitrary_userdata` 直接验证 stale host 返回 `STALE`、NIL、零 arbitrary ref 和空栈，错误 arbitrary fallback mutation **37/1**，恢复后 **38/38**。
+
+core_app 非 number shake 拒绝只释放 `BREAK_LUA_OK` 且 USERDATA 的成功结果，失败标量调用继续由事务 rollback 清理。真实 `core_app_run` 用例修复前为 **148/1** 并观测到 ref 泄漏，修复后 **149/149**、used refs 0 且栈为空。两个窄 core_app Lua hook 只编进 `core_app_runtime_test`；production `core_app_runtime` 和 `break_lua` 没有测试符号，对应 test libraries 保留它们，CTest 注册未增加。此修复属于成功结果所有权，不改变参考 attached-object 的 source-derived 对照等级。
+
+当前普通及 Snowflake+ASan+UBSan 各 **273/273**：value **38/38**、table **14/14**、module **28/28**、handle **4/4**、editor **40/40**、core_app_runtime **149/149**；focused CTest **6/6（0.69 秒）**，无 sanitizer/leak 诊断。前文 **37/13/122** 数字保留为 Task 1/2 阶段历史。
+
+Controller 在 clean committed HEAD `255159bee29b1f118aebf6cb9831803ec1c642f2` 实际运行完整构建与 `ctest --test-dir build-predict --output-on-failure -j16`，得到 **684 registered = 680 PASS + 4 configuration SKIP + 0 FAIL（233.88 秒）**。四个 skip 精确为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`。随后 `test_core_app_contract_compat`、`test_core_app_naming_contract`、`test_source_encoding` **3/3 PASS（48.61 秒）**，`git diff --check` 和 `git status --short` 干净。该结果完成代码 HEAD 的首次完整验证，不冒充 documentation HEAD 的最终复验；后者及远端交付仍未执行。
+
+本机完整门禁不表示完整 CryENGINE parity、全部 `ScriptAnyValue`/`IScriptTable`、动态 Cry、原生 Windows/macOS、真实 GPU 或 CI 验收。既有 vendored-Lua `tmpnam` 警告仍为预存非阻断项，长期 parity 继续 active。
