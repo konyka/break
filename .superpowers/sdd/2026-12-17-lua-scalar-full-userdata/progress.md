@@ -202,3 +202,37 @@ Both direct executables reported **40 passed, 0 failed, 40 total**. The ASan/UBS
 - The final production diff contains only those two scope placements. The corrected persistent-state test and all assertions are byte-identical to commit `32e096fa`.
 - The mutation established the previously missing valid diagnostic RED with conversion evidence, and exact hash restoration plus both focused GREEN runs establish the final behavior.
 - No unrelated suites were run and no unrelated files were changed.
+
+### Task 2 independent review, fix round and completion
+
+`agent-888` found two Important issues: success/failure-unconditional cleanup could inspect uninitialized buffers after pre-admission errors, and the initial diagnostic RED used a non-persistent fixture. Auto mode resolved the plan-placement conflict in favor of memory safety without changing the external contract. `agent-887` committed `c36392217eb41dfdf2358d4e97d3f5a30800a25e`, limiting both cleanup calls to their corresponding successful calls. A corrected-fixture, empty-classification-arm mutation produced 39/40 with the exact diagnostic failure; a GDB breakpoint/backtrace confirmed scalar full-userdata conversion was reached. Exact SHA-256 restoration preceded ordinary and Snowflake+ASan+UBSan editor 40/40 GREEN with no sanitizer/leak diagnostics.
+
+`agent-889` scoped re-review verdicted both findings ADDRESSED, found no new breakage and no out-of-scope observations. Task 2: fix round 1/5 (2 addressed, 0 open; commits 32e096f..c363922).
+Task 2: minor (deferred): pre-existing vendored-Lua tmpnam linker warning; no vendored/build change in this slice, not a regression.
+Task 2: complete (commits 840ad5c..c363922, scoped re-review clean)
+Task 3 base: c36392217eb41dfdf2358d4e97d3f5a30800a25e
+
+## Task 3 Step 1 — current contract and dated evidence (2026-12-17)
+
+Work remained on the authorized direct `master` checkout at base `c36392217eb41dfdf2358d4e97d3f5a30800a25e`. This dispatch is documentation-only: no production/test, Snowflake or network file was edited, no dependency was added, and no worktree, full CTest gate or remote delivery was performed. The pre-existing Task 2 independent-review completion append above is retained.
+
+### Contract synchronization
+
+- `docs/design/lua_runtime.md` §2.4 now names `BREAK_LUA_VALUE_USERDATA` / `u32 userdata_ref`, the shared 16-slot scalar/table registry, explicit unref and both scalar entry points. A new dated current-contract section records the source-derived `ToAny` attached-object / `CScriptTable::Attach` comparison, host-before-arbitrary ordering, stale numeric-handle caveat, failure output/ref rollback, table successful-prefix ownership, editor success-only cleanup and scoped evidence.
+- `docs/design/lua_debug_binding.md`’s comparison summary now distinguishes the limitation at its original dated slice from the current scalar registry-reference contract; a new current section records the same ownership and failure rules. Truthful dated rejection entries in all documents remain historical.
+- Dated evidence was appended to `cryengine_parity.md`, `core_app_integration.md` and `Implementation_Status.md`. It records Task 1 compile RED then behavioral **35/2**, focused CTest **4/4**, value **37/37**, table **13/13**, module **28/28**, handle **4/4**; valid-state editor diagnostic mutation **39/40** with conversion backtrace; final ordinary and sanitizer editor **40/40**; Snowflake+ASan+UBSan **122/122** with no sanitizer/leak diagnostic; and production-hook absence/test-hook presence. Review attribution is limited to `agent-886` Task 1 approval and `agent-889` Task 2 fix-round ADDRESSED verdicts.
+- The implementation plan marks completed Task 1/2 steps and this documentation step only. Its actual-completion notes record the fresh-VM OOM correction, persistent-`state` editor fixture correction and `c363922` success-only buffer cleanup. Task 3 whole-slice review, complete verification/final HEAD verification and delivery remain unchecked.
+
+### Documentation verification
+
+Command run after the contract, evidence and plan edits:
+
+```sh
+git diff --check
+```
+
+Result: exit 0, no output. `git status --short` showed only the seven requested documentation/ledger files modified.
+
+Dedicated content searches used the case-insensitive scalar/full-userdata rejection regex over every changed design/status document and `engine/src` current comments. Production comments had no matches. Remaining document matches are the earlier dated table/lightuserdata/NUMBER/thread/fractional-key entries, the explicitly date-qualified comparison sentence, and the current unref API's non-owner `REJECTED` classification; none says arbitrary full userdata is scalar-unrepresentable. The corrected `lua_runtime.md` §2.4 and both new current scalar sections contain no such blanket rejection. No dated historical entry was rewritten to claim this capability existed at that earlier time.
+
+No new test execution is claimed by this documentation dispatch. Complete CTest/final contracts, whole-slice independent review and remote delivery remain controlled Task 3 Steps 2–5. The post-commit SHA and final documentation-check results are recorded in `task-3-report.md` after the documentation/ledger commit.

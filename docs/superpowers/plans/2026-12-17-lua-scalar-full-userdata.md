@@ -61,7 +61,7 @@
   ```
   `break_lua_take_value(..., NULL)` retains host-handle-only scalar classification; non-NULL permits arbitrary full userdata and records each new slot.
 
-- [ ] **Step 1: Add direct failing scalar tests**
+- [x] **Step 1: Add direct failing scalar tests**
 
 Add `<script/break_lua_internal.h>` to `test_break_lua_value.c`. Add this fixture; it supplies arbitrary full userdata only through the test VM, never a production constructor:
 
@@ -245,7 +245,7 @@ TEST(scalar_full_userdata_capacity_and_oom_roll_back)
 
 Use the existing `ASSERT_NEQ` macro from `test_framework.h`; no new framework dependency is needed.
 
-- [ ] **Step 2: Run the tests before implementation and capture RED**
+- [x] **Step 2: Run the tests before implementation and capture RED**
 
 ```bash
 cmake --build build-predict -j16 --target test_break_lua_value
@@ -253,7 +253,7 @@ cmake --build build-predict -j16 --target test_break_lua_value
 
 Expected: compilation fails because `BREAK_LUA_VALUE_USERDATA` and `as.userdata_ref` do not exist. After adding only the public enum/union needed to compile the tests, run `./build-predict/test_break_lua_value`; require the new identity case to return `FAILED` rather than `OK`, demonstrating behavioral RED before conversion/rollback is implemented. Record both outputs in `progress.md`.
 
-- [ ] **Step 3: Add the shared transaction and exact conversion**
+- [x] **Step 3: Add the shared transaction and exact conversion**
 
 Append the public enum/member and replace stale value-model documentation with this contract: successful userdata returns own one registry ref per occurrence and must be explicitly released; stale/free arguments are `INVALID`; capacity is `OVERLOAD`; allocation failure is `OOM`; failed calls expose no rolled-back userdata ref. Remove arbitrary full userdata from the scalar-unrepresentable list while keeping tables/functions/threads there. Update `call_ref` documentation to the same ownership contract and correct the old blanket “no lightuserdata-producing API” wording to say scripts cannot obtain the budget sentinel.
 
@@ -304,7 +304,7 @@ Implement `BREAK_LUA_VALUE_USERDATA` push by checking slot bounds/used state and
 
 Pass `&ctx->userdata_txn` from both scalar extraction loops and NULL from table conversion. Replace the old table pin function with the shared helper and its failure loop with `break_lua_userdata_txn_release`; keep its `FAILED`-only fallback and all other table semantics.
 
-- [ ] **Step 4: Roll back every failed scalar call**
+- [x] **Step 4: Roll back every failed scalar call**
 
 In each public scalar wrapper, capture `err = break_lua_op_run(...)` instead of returning immediately. On error, clear every `BREAK_LUA_VALUE_USERDATA` return slot with `memset(..., 0, sizeof(...))`, then release the transaction. On success, leave refs caller-owned. Use this common static helper to avoid entry-point drift:
 
@@ -330,7 +330,7 @@ static BreakLuaError break_lua_scalar_call_finish(
 
 Do not clear unrelated partially converted scalar values; that would change the existing return-buffer behavior. Do not auto-unref successful results.
 
-- [ ] **Step 5: Run GREEN and focused regressions**
+- [x] **Step 5: Run GREEN and focused regressions**
 
 ```bash
 cmake --build build-predict -j16 --target \
@@ -341,11 +341,11 @@ ctest --test-dir build-predict --output-on-failure \
 
 Expected: value **37/37**, table **13/13**, module **28/28**, handle **4/4**. The existing handle case directly checks valid round-trip and stale-argument `STALE`; the existing value cases check lightuserdata, thread/table failure and instruction-budget behavior.
 
-- [ ] **Step 6: Prove the new tests can detect conversion and rollback regressions**
+- [x] **Step 6: Prove the new tests can detect conversion and rollback regressions**
 
 Save evidence with `git diff > /tmp/lua-scalar-full-userdata-task1.patch`. Narrowly replace the arbitrary-userdata `break_lua_pin_userdata` result propagation with `return BREAK_LUA_FAILED`; rebuild and require the identity and capacity/OOM tests to fail. Use an exact edit to restore `err = break_lua_pin_userdata(L, idx, txn, &out->userdata_ref); if (err != BREAK_LUA_OK) { return err; } out->type = BREAK_LUA_VALUE_USERDATA; return BREAK_LUA_OK;` without discarding any test edit. Then change only the failure cleanup condition to `if (false && returns[i].type == BREAK_LUA_VALUE_USERDATA)`, rebuild, and require the 17-result capacity case to expose non-NIL stale refs and fail. Restore the original `if (returns[i].type == BREAK_LUA_VALUE_USERDATA)` condition and rerun Step 5 GREEN. Record actual mutation results and clean restoration in `progress.md`; never use a destructive checkout to perform these mutations.
 
-- [ ] **Step 7: Commit the reviewed Task 1 vertical slice**
+- [x] **Step 7: Commit the reviewed Task 1 vertical slice**
 
 Run `git diff --check`, request the SDD spec/quality reviews for this task, and fix findings through tests before continuing. Commit only the scalar implementation, tests and progress evidence:
 
@@ -356,6 +356,8 @@ git add engine/src/script/break_lua.h engine/src/script/break_lua_internal.h \
   .superpowers/sdd/2026-12-17-lua-scalar-full-userdata
  git commit -m "lua: preserve scalar full userdata identity"
 ```
+
+**Actual completion notes (2026-12-17):** Task 1 completed as `840ad5c56ac68e99dbf4bbfb451e9a46c6592531` and `agent-886` approved the independent task review. The original single-VM OOM sequence did not reliably reach OOM: `luaL_unref` creates a registry freelist and later `luaL_ref` can reuse it through raw accesses without allocation, including at allocation budget zero. The supplied `check_scalar_userdata_oom_sweep` and every assertion remain unchanged; the actual runner uses independent freshly loaded VMs for the name-based and ref-based sweeps, with a separate VM for capacity. This supersedes the single-VM procedure above and preserves genuine pin-path OOM plus eventual success. Final focused CTest was **4/4**, with value **37/37**, table **13/13**, module **28/28**, and handle **4/4**.
 
 ### Task 2: Editor ownership and bounded result handling
 
@@ -368,7 +370,7 @@ git add engine/src/script/break_lua.h engine/src/script/break_lua_internal.h \
 - Consumes: Task 1 `BREAK_LUA_VALUE_USERDATA`, `break_lua_runtime_unref_userdata`, test-only console runtime VM and used-ref counter.
 - Produces: bounded not-representable console output and zero editor-owned userdata refs after every successful print/result buffer is discarded.
 
-- [ ] **Step 1: Add the real editor RED case**
+- [x] **Step 1: Add the real editor RED case**
 
 Include `<script/break_lua_internal.h>` and `<lua/lua.h>` in `test_editor_lua.c`; the existing target already links `break_lua_test` publicly with Lua. Add and register:
 
@@ -403,7 +405,7 @@ TEST(eval_full_userdata_result_is_rejected_and_released) {
 
 Run `cmake --build build-predict -j16 --target test_editor_lua && ./build-predict/test_editor_lua`. Expected: the new case fails because the result is not explicitly logged and its ref remains owned; this is behavioral RED, not a test-only compile workaround.
 
-- [ ] **Step 2: Release editor-owned values and classify the new enum**
+- [x] **Step 2: Release editor-owned values and classify the new enum**
 
 Add a small editor-local helper and call it after processing each successful `v` print buffer and after processing `single`:
 
@@ -424,7 +426,7 @@ static void console_release_userdata_values(BreakEditorLuaConsole *console,
 
 Call it with `console, v, BREAK_EDITOR_LUA_MAX_PRINT_LINES` immediately after the print-capture `if/else`, and `console, &single, 1u` after the single-result `if/else` but before function-ref cleanup. Group `BREAK_LUA_VALUE_USERDATA` with HOST_HANDLE/LIGHTUSERDATA in the result switch and emit only the existing not-representable line. Do not format the pointer or silently suppress the diagnostic. Failed calls have already rolled back their own refs and require no editor cleanup.
 
-- [ ] **Step 3: Run editor GREEN and ordinary/sanitizer regressions**
+- [x] **Step 3: Run editor GREEN and ordinary/sanitizer regressions**
 
 ```bash
 cmake --build build-predict -j16 --target test_editor_lua
@@ -451,7 +453,7 @@ nm build-predict/libbreak_lua_test.a | grep ' T break_lua_test_userdata_ref_coun
 
 Expected: no production match, one test-library text symbol. The first pipeline is only a symbol check; do not treat its `true` fallback as permission to ignore a match.
 
-- [ ] **Step 4: Review and commit Task 2**
+- [x] **Step 4: Review and commit Task 2**
 
 Run `git diff --check`, obtain independent task review of editor buffer ownership and console behavior, then commit:
 
@@ -460,6 +462,10 @@ git add engine/src/editor/editor_lua.c engine/tests/test_editor_lua.c \
   .superpowers/sdd/2026-12-17-lua-scalar-full-userdata
  git commit -m "editor: release full userdata results"
 ```
+
+**Actual completion notes (2026-12-17):** Task 2 completed as `32e096fa225bf54b6f5b735968d4ad382ed49fa4` plus review-fix commit `c36392217eb41dfdf2358d4e97d3f5a30800a25e`. The verbatim direct-environment fixture above was not valid across console reload: staging preserves the old environment's `state` table, not arbitrary direct fields. The actual test stores the same zero-size userdata in `state.pending_full_userdata` and evaluates `return state.pending_full_userdata`; every behavioral assertion remains unchanged. A valid-fixture diagnostic mutation then produced **39/40**, and GDB confirmed conversion through `break_lua_pin_userdata` and scalar `call_ref`.
+
+`agent-888` identified the fixture issue and the pre-admission uninitialized-buffer risk. The final success-only cleanup supersedes the unconditional placement above: print release is inside `if (err == BREAK_LUA_OK)` after print processing, and single-result release is inside the result call's `BREAK_LUA_OK` branch after its switch. Failed calls bypass editor cleanup and use Task 1 rollback; successful releases still precede function-ref cleanup. Ordinary and Snowflake+ASan+UBSan editor suites both finished **40/40** after this fix, and `agent-889` judged both findings ADDRESSED. The five-executable sanitizer sequence totaled **122/122** with no sanitizer/leak diagnostic, and the production/test archive `nm` check kept the used-ref hook test-only.
 
 ### Task 3: Documentation, independent acceptance and remote delivery
 
@@ -476,7 +482,7 @@ git add engine/src/editor/editor_lua.c engine/tests/test_editor_lua.c \
 - Consumes: Tasks 1–2 exact RED/GREEN, sanitizer and review records.
 - Produces: accurate current contract, independently accepted implementation and verified remote commit.
 
-- [ ] **Step 1: Synchronize current contract and evidence**
+- [x] **Step 1: Synchronize current contract and evidence**
 
 In `lua_runtime.md` §2.4 replace the current scalar arbitrary-full-userdata rejection with `BREAK_LUA_VALUE_USERDATA`/`u32 userdata_ref`, shared 16-slot ownership, explicit release and rollback. Append a dated scalar-full-userdata section describing the source-derived attached-object comparison, arbitrary metatable vs valid/stale host behavior, two scalar entry points, failure output rules, editor cleanup and exact observed counts. Apply the same current-contract correction to `lua_debug_binding.md` lines describing scalar support. Add dated evidence sections to `cryengine_parity.md`, `core_app_integration.md` and `Implementation_Status.md`; do not rewrite dated historical entries as if the capability already existed then.
 

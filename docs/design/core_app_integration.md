@@ -3328,3 +3328,16 @@ Task 1 先 RED **11 passed / 1 failed**，后 GREEN table **12/12**、value **34
 scalar arbitrary full userdata 和 thread 的既有拒绝保持不变，有效 host-handle full userdata 仍走原 registry 校验。有界表的 arbitrary-full-userdata 引用与返回表 thread 的当前表成功提前终止规则不变，scalar 与 table 的支持范围和生命周期边界继续分离。core_app 资产、场景、协议和 Snowflake 未改，本项只扩展 Lua 标量值编组。
 
 直接标量 `echo` 用例先编译 RED，再验证非 NULL token 的返回类型、精确指针一致性和空栈。普通树 value/table/module 为 **35/35、13/13、28/28**。本步按 brief 重建 Snowflake+ASan+UBSan 三目标，在 leak detection 与 UBSan halt 下分别运行，结果同为 **35/35、13/13、28/28**，无 sanitizer/leak 诊断。本步只完成 focused sanitizer 与文档同步；完整 CTest、最终合同、后续独立验收和远端交付尚未执行，长期 CryENGINE parity 继续 active。
+
+
+## 补充（2026-12-17）：Lua 标量 full userdata 与编辑器引用清理
+
+当前标量 `BreakLuaValue` 追加 `BREAK_LUA_VALUE_USERDATA` 和 `u32 userdata_ref`，以 registry 引用保留 arbitrary full userdata 的原对象、metatable 与 Lua 生命周期。参考依据是 `CScriptSystem::ToAny` 的 attached-object 与 `CScriptTable::Attach` 的 `lua_ref`（`ScriptSystem.cpp:1569-1578`、`ScriptTable.cpp:73-80`），证据等级为 **source-derived + unit/focused/sanitizer**。每个成功 occurrence 独立持有引用，参数恢复原对象；有效 host handle 仍优先成为 HOST_HANDLE，匹配 host metatable 的 stale/invalid 身份传播原错误而不走 arbitrary fallback。
+
+scalar 与有界表共享 **16** 个 userdata-ref 槽，第 17 个并存引用 `OVERLOAD`，pin OOM 为 `OOM`。调用方必须显式 `break_lua_runtime_unref_userdata`；越界、空闲和 double-unref 为 `INVALID`，非 owner 为 `REJECTED`，释放后的数值句柄因槽复用必须废弃。`break_lua_runtime_call` 与 `break_lua_runtime_call_ref` 的成功引用归调用方；失败清零 userdata-tagged 输出并回滚本次新引用，保留既有非 userdata 部分转换结果。table 真正失败恢复旧输出树，thread 成功前缀则提交其有效前缀并把新引用交给调用方，不做 failure-only 回滚。
+
+编辑器 console 将 USERDATA 与 HOST_HANDLE/LIGHTUSERDATA 同样映射为恰好一行有界 `error: console: result not representable`，不输出对象地址。`console_release_userdata_values` 只在对应 print/result `break_lua_runtime_call_ref` 成功后运行：print 在完整缓冲处理后释放全部槽，single 在结果 switch 后释放，均清零值并随后清理函数引用。预准入或 admitted failure 都绕过编辑器清理，由 scalar rollback 负责，避免未初始化缓冲读取和 double-unref。测试 fixture 将对象放入跨 reload 保留的 `state.pending_full_userdata`，而不是会在 reload 退役的直接 env 字段。
+
+Task 1 `840ad5c56ac68e99dbf4bbfb451e9a46c6592531` 的编译 RED、行为 **35/2** 后，focused CTest **4/4**，value **37/37**、table **13/13**、module **28/28**、handle **4/4**。OOM sweep 以 name/ref 各自 fresh VM 避免 registry freelist 复用掩盖分配失败。Task 2 `32e096fa225bf54b6f5b735968d4ad382ed49fa4` 加修复 `c36392217eb41dfdf2358d4e97d3f5a30800a25e`：有效持久-state fixture 的 diagnostic mutation **39/40** 并有 `break_lua_pin_userdata` conversion backtrace，success-only 修复后普通及 sanitizer editor 均 **40/40**。Snowflake+ASan+UBSan 顺序合计 **122/122**，无 sanitizer/leak 诊断；production archive 无 used-ref test hook，test archive 导出它。`agent-886` 和 `agent-889` 分别批准 Task 1 与 Task 2 fix round。
+
+本项只改变 Lua scalar/table 编组和编辑器核心所有权；core_app 资产、场景、协议、Snowflake 与网络未改。它不表示全部 `ScriptAnyValue`/`IScriptTable`、动态 Cry、原生 Windows/macOS、真实 GPU 或 CI 已验收；本切片完整 CTest、最终合同、whole-slice 独立评审和远端交付尚未执行，长期 CryENGINE parity 继续 active。

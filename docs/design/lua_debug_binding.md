@@ -93,10 +93,10 @@
 
 因此标量转换“遇到不支持的类型就失败”本身与参考一致（coroutine/thread 在参考里同样转换失败），但标量拒绝不能直接描述表遍历。支持范围与遍历边界如下：
 - 参考接受 function 值（成为可调用引用）。Break 已对齐（见下节）：表中的 function 值成为函数引用句柄。
-- 参考把非 host 的 userdata 当表；Break 的有界表通过独立 registry 引用保留 arbitrary full userdata 的对象身份与生命周期，scalar `BreakLuaValue` 仍拒绝它，见文末 full-userdata 补充。
+- 参考把非 host 的 userdata 当表；Break 的有界表先通过独立 registry 引用保留 arbitrary full userdata 的对象身份与生命周期，scalar `BreakLuaValue` 在本节日期仍拒绝它。当前 scalar 与 table 已共享同一 registry 引用所有权模型，见文末“标量 full userdata 的当前合同”。
 - 参考 number 存为 float；Break 表 NUMBER 现也在两个存储入口转换为 canonical f32，再精确加宽到既有 f64 字段，大于 2^24 的整数和分数不再保留额外 double 精度（见文末 2026-12-17 补充）。
 - 参考遍历中途取值失败只是提前结束遍历（已取得的项保留）。Break 当前只对返回表值中的 `LUA_TTHREAD` 以成功前缀提前结束当前表，nested parent 继续；其它转换失败仍使整个调用失败并保持旧输出，见文末 thread 补充。
-有界表的 full-userdata 对象表示已经对齐；全部 `IScriptTable` 方法、脚本构造器和 scalar arbitrary-userdata 表示仍是不同的范围边界。
+有界表和标量的 full-userdata 对象表示现均按各自有界 API 对齐；全部 `IScriptTable`/`ScriptAnyValue` 方法与脚本构造器仍是不同的范围边界。
 
 ### 后续：表中的 function 值
 
@@ -187,3 +187,18 @@ Task 1 先在旧实现取得 **11 passed / 1 failed**，随后普通树 table **
 scalar arbitrary full userdata 与 thread 的拒绝保持不变，均不能由 `BreakLuaValue` 表示并仍按原路径失败；host-handle full userdata 的 registry 校验不变。scalar lightuserdata 支持不改变有界表对 arbitrary full userdata 的独立 registry 引用，也不改变返回表 thread 只结束当前表、nested parent 继续的专用遍历规则。表支持不能据此推断标量接受这些类型，标量支持也不扩大表遍历边界。
 
 `call_round_trips_light_userdata` 先编译 RED，再通过真实标量 `echo` 验证非 NULL token 的返回类型、精确指针一致和空栈。普通树 value/table/module 为 **35/35、13/13、28/28**。本步按 brief 重建 Snowflake+ASan+UBSan 三目标，在 `ASAN_OPTIONS=detect_leaks=1` 与 `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` 下分别运行，结果同为 **35/35、13/13、28/28**，无 sanitizer/leak 诊断。本步只完成 focused sanitizer 与文档同步；完整 CTest、最终合同、后续独立验收和远端交付尚未执行，长期 CryENGINE parity 继续 active。
+
+
+## 补充（2026-12-17）：标量 full userdata 的当前合同
+
+前文 dated sections 的 scalar 拒绝描述是其切片时点的历史；当前 `BreakLuaValueType` 已在 LIGHTUSERDATA 后追加 `BREAK_LUA_VALUE_USERDATA`，`BreakLuaValue.as` 已增加 `u32 userdata_ref`。参考 `CScriptSystem::ToAny` 的 attached-object 与 `CScriptTable::Attach` 的 `lua_ref` 只提供 source-derived 行为对照；Break 以 `luaL_ref` 固定原对象、保留 metatable 和 Lua 生命周期，不导出 payload 地址。每个成功 occurrence 独立占用一个调用方所有引用，参数经 `lua_rawgeti` 恢复原对象，可用 Lua 身份比较验证。
+
+host metatable 检查保持优先：有效 host handle 仍为 `BREAK_LUA_VALUE_HOST_HANDLE`，不占 userdata-ref；匹配 host metatable 但 stale/invalid 时返回原错误（stale 为 `STALE`），不走 arbitrary fallback。只有缺失或非 host metatable 的 full userdata 才固定为 `BREAK_LUA_VALUE_USERDATA`。scalar/table 共享 **16** 个 userdata-ref 槽，与 function-ref/host-handle 容量独立；第 17 个并存引用 `OVERLOAD`，pin 分配失败 `OOM`。`break_lua_runtime_unref_userdata` 对 NULL runtime、非 owner、越界/空闲/double-unref 分别维持 `INVALID`/`REJECTED`/`INVALID`；槽可复用，已释放数值句柄必须废弃，失效参数在 Lua 入口前 `INVALID`。
+
+`break_lua_runtime_call` 和 `break_lua_runtime_call_ref` 共享事务与完成 helper。成功引用由调用方显式释放；失败时清零 userdata-tagged 输出并回滚本次全部新引用，包含 OOM longjmp，且不改变既有非 userdata 部分转换结果。准入前输出仍保持 untouched，准入后 NIL-prefill 与栈恢复不变。table 失败恢复旧输出树并回滚新引用；thread 成功前缀提交后，其 function/userdata 引用归调用方，不做 failure-only 回滚。
+
+编辑器只处理成功 call_ref 的 print/single 缓冲：结果分类仍只输出有界 `error: console: result not representable`，随后释放并清零其中的 USERDATA 值，再清函数引用。失败调用不进入编辑器清理，由 scalar rollback 负责；这一 success-only 位置同时避免预准入失败时读取未初始化缓冲。
+
+直接证据为 Task 1 编译 RED、行为 **35/2**，最终 value **37/37**、table **13/13**、module **28/28**、handle **4/4** 和 focused CTest **4/4**；有效持久-state fixture 的 editor diagnostic mutation 为 **39/40** 并有 scalar conversion backtrace，success-only 修复后普通及 sanitizer editor 均 **40/40**。Snowflake+ASan+UBSan 顺序合计 **122/122**，无 sanitizer/leak 诊断；production archive 无 used-ref test hook，test archive 导出它。`agent-886` 批准 Task 1，`agent-889` 批准 Task 2 fix round。详细命令、fresh-VM OOM fixture 修正和持久-state fixture 修正见实施计划及 `.superpowers/sdd/2026-12-17-lua-scalar-full-userdata/task-{1,2}-report.md`。
+
+证据仅限 **source-derived + unit/focused/sanitizer**。完整 `ScriptAnyValue`/`IScriptTable`、动态 Cry、原生 Windows/macOS、真实 GPU 与 CI 不在本项验收内；完整 CTest、最终合同、whole-slice 独立评审及远端交付尚未执行。
