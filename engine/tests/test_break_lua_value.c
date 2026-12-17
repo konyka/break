@@ -235,6 +235,27 @@ TEST(call_round_trips_mixed_args_and_returns)
     break_lua_runtime_destroy(rt);
 }
 
+TEST(call_round_trips_light_userdata)
+{
+    BreakLuaRuntime *rt = break_lua_runtime_create(NULL);
+    BreakLuaValue arg;
+    BreakLuaValue ret;
+    int token = 0;
+    ASSERT_NOT_NULL(rt);
+    ASSERT_EQ(break_lua_runtime_load_module(rt, "e", kChunkEcho,
+                                            chunk_len(kChunkEcho)), BREAK_LUA_OK);
+    memset(&arg, 0, sizeof(arg));
+    memset(&ret, 0, sizeof(ret));
+    arg.type = BREAK_LUA_VALUE_LIGHTUSERDATA;
+    arg.as.light_userdata = &token;
+    ASSERT_EQ(break_lua_runtime_call(rt, "e", "echo", &arg, 1u, &ret, 1u),
+              BREAK_LUA_OK);
+    ASSERT_EQ(ret.type, BREAK_LUA_VALUE_LIGHTUSERDATA);
+    ASSERT_TRUE(ret.as.light_userdata == &token);
+    assert_stack_balanced(rt);
+    break_lua_runtime_destroy(rt);
+}
+
 TEST(call_return_nil_padding_and_extra_discard)
 {
     BreakLuaRuntime *rt = break_lua_runtime_create(NULL);
@@ -1469,6 +1490,7 @@ TEST(fnref_ref_function_oom_is_bounded)
 
 TEST_MAIN_BEGIN()
     RUN_TEST(call_round_trips_mixed_args_and_returns);
+    RUN_TEST(call_round_trips_light_userdata);
     RUN_TEST(call_return_nil_padding_and_extra_discard);
     RUN_TEST(call_zero_return_capacity_needs_no_buffer);
     RUN_TEST(call_string_round_trip_and_nul_termination);

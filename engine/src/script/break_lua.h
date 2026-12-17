@@ -14,8 +14,8 @@ extern "C" {
  *  opaque handle. This header is the stable ABI surface; no lua_State or OS
  *  primitive crosses the public API. Raw World/RHI/network/OS handles remain
  *  forbidden; the sole pointer exception is a non-sensitive lightuserdata
- *  value explicitly injected by the trusted host through the bounded table
- *  API (see HOST BINDINGS AND SANDBOX below).
+ *  value explicitly injected by the trusted host through scalar calls or the
+ *  bounded table API (see HOST BINDINGS AND SANDBOX below).
  *
  *  OWNER THREAD (binding constraint): the thread that calls
  *  break_lua_runtime_create() becomes the owner. Every other function in this
@@ -34,7 +34,7 @@ extern "C" {
  *  table chain is read-only. Scripts reach the host exclusively through the
  *  bounded `break.ecs.*` / `break.config.*` surface. Raw privileged host
  *  handles (World, RHI, physics, network, OS thread) are never reachable;
- *  the bounded-table lightuserdata exception is documented below.
+ *  the trusted-host lightuserdata exception is documented below.
  *
  *  Error taxonomy (mirrors the Stage 2 runtime_core shape):
  *    BREAK_LUA_OK        — success.
@@ -292,14 +292,18 @@ BreakLuaError break_lua_runtime_get_module_path_value(
  *  environment's chunk-defined functions.
  *
  *  VALUE MODEL: BreakLuaValue is a bounded tagged union: nil, bool, f64
- *  number, a string of at most BREAK_LUA_VALUE_STRING_CAPACITY - 1 bytes, or
- *  a generation-checked BreakLuaHostHandle. Produced strings are always
- *  NUL-terminated at data[len]. Handles contain no C address and are checked
- *  against the runtime registry on both marshal directions. Tables use the
- *  separate bounded break_lua_table.h API. Functions, arbitrary full userdata
- *  and threads remain unrepresentable here and fail rather than being coerced;
- *  bounded tables additionally preserve opaque, non-owning lightuserdata and
- *  registry-pinned arbitrary full userdata references.
+ *  number, a string of at most BREAK_LUA_VALUE_STRING_CAPACITY - 1 bytes,
+ *  a generation-checked BreakLuaHostHandle, or an opaque, non-owning
+ *  lightuserdata identity. Produced strings are always NUL-terminated at
+ *  data[len]. Handles contain no C address and are checked against the runtime
+ *  registry on both marshal directions. Lightuserdata is restricted to
+ *  trusted-host, non-sensitive values; the binding never dereferences,
+ *  validates, retains or frees the pointee. Lua may compare the value or
+ *  stringify its address, and the host owns the pointee's lifetime. Tables use
+ *  the separate bounded break_lua_table.h API. Functions, arbitrary full
+ *  userdata and threads remain unrepresentable here and fail rather than being
+ *  coerced; bounded tables additionally preserve registry-pinned arbitrary
+ *  full userdata references.
  *
  *  CALL CONTRACT (break_lua_runtime_call): the target function must be a
  *  RAW field of the module's live environment (i.e. defined by the chunk
@@ -457,7 +461,8 @@ typedef enum BreakLuaValueType {
     BREAK_LUA_VALUE_BOOL,
     BREAK_LUA_VALUE_NUMBER,   /* f64 */
     BREAK_LUA_VALUE_STRING,   /* bounded copy, NUL-terminated */
-    BREAK_LUA_VALUE_HOST_HANDLE
+    BREAK_LUA_VALUE_HOST_HANDLE,
+    BREAK_LUA_VALUE_LIGHTUSERDATA
 } BreakLuaValueType;
 
 typedef struct BreakLuaValue {
@@ -467,6 +472,7 @@ typedef struct BreakLuaValue {
         f64 n;
         struct { char data[128]; u32 len; } s;
         BreakLuaHostHandle handle;
+        void *light_userdata;
     } as;
 } BreakLuaValue;
 
@@ -571,11 +577,12 @@ BreakLuaError break_lua_runtime_unref_userdata(BreakLuaRuntime *runtime,
  *  nothing and contains only proxy tables and C closures).
  *
  *  The sole host-pointer exception is explicit trusted-host injection of a
- *  non-address-sensitive lightuserdata through the bounded table API. Lua
- *  can compare that value and stringify its address. The host must keep the
- *  pointee alive throughout Lua retention and later host use; the binding
- *  neither owns nor dereferences it, and provides no script constructor or
- *  dereference operation. The budget sentinel remains unobservable.
+ *  non-address-sensitive lightuserdata through scalar calls or the bounded
+ *  table API. Lua can compare that value and stringify its address. The host
+ *  must keep the pointee alive throughout Lua retention and later host use;
+ *  the binding neither owns nor dereferences it, and provides no script
+ *  constructor or dereference operation. The budget sentinel remains
+ *  unobservable.
  *
  *  MODULE SANDBOX: every module chunk executes in a fresh per-module
  *  environment whose metatable __index resolves to a fixed per-runtime

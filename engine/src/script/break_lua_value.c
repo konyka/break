@@ -75,6 +75,9 @@ BreakLuaError break_lua_push_value(lua_State *L,
         lua_setmetatable(L, -2);
         return BREAK_LUA_OK;
     }
+    case BREAK_LUA_VALUE_LIGHTUSERDATA:
+        lua_pushlightuserdata(L, value->as.light_userdata);
+        return BREAK_LUA_OK;
     default:
         return BREAK_LUA_INVALID;
     }
@@ -110,6 +113,10 @@ BreakLuaError break_lua_take_value(lua_State *L, int idx,
         out->type = BREAK_LUA_VALUE_STRING;
         return BREAK_LUA_OK;
     }
+    case LUA_TLIGHTUSERDATA:
+        out->type = BREAK_LUA_VALUE_LIGHTUSERDATA;
+        out->as.light_userdata = lua_touserdata(L, idx);
+        return BREAK_LUA_OK;
     case LUA_TUSERDATA: {
         BreakLuaRuntime *runtime = *(BreakLuaRuntime **)lua_getextraspace(L);
         BreakLuaHostHandle handle;
