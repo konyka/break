@@ -141,3 +141,64 @@ The production-archive pipeline produced no match and exited 0 through its expec
 - `git diff --check` passed. No reviewer/Agent tool is exposed to this subagent; this is the requested direct diff self-review, with independent task review left to the coordinator.
 
 Task 2 implementation and verification complete; full commit SHA and command excerpts are in `task-2-report.md`.
+
+## Task 2 fix round 1 — review findings
+
+Base for this round: `32e096fa225bf54b6f5b735968d4ad382ed49fa4`. Work remained on the authorized direct `master` checkout; no worktree or push.
+
+### Finding 1 — success-only buffer cleanup
+
+The review was verified against `break_lua_runtime_call_ref`: owner, ref, shape, and capacity errors return before NIL-prefill, while the editor's `v` and `single` declarations are uninitialized. The original unconditional cleanup could therefore inspect an indeterminate type after a pre-admission error.
+
+The print release call now sits inside `if (err == BREAK_LUA_OK)`, after the print-processing loop. The single release call now sits inside the result call's final `else` (`BREAK_LUA_OK`), after the result switch. Failed calls rely on the scalar layer's existing rollback, and successful calls retain their post-processing release order before function-ref cleanup. No redundant buffer initialization or test change was added.
+
+### Finding 2 — valid corrected-fixture diagnostic mutation
+
+With the safety fix present and the committed persistent-state fixture unchanged, the pre-mutation production hash was:
+
+```text
+57ede57abebacd3be910e1b0c5ab3449dd455c85d950f5614a97113679ea4907  engine/src/editor/editor_lua.c
+```
+
+`git diff --exit-code -- engine/tests/test_editor_lua.c` exited 0 before and after the mutation. The only mutation replaced the grouped userdata diagnostic with a compile-satisfying empty `BREAK_LUA_VALUE_USERDATA` arm; the safety fix and all test assertions remained in place.
+
+```sh
+cmake --build build-predict -j16 --target test_editor_lua && ./build-predict/test_editor_lua
+```
+
+Actual result: exit 1, **39 passed, 1 failed, 40 total**. The corrected fixture failed `f.sink.count != 1u` at `test_editor_lua.c:1329`; every other case passed.
+
+Conversion was independently confirmed without changing the test:
+
+```sh
+gdb -q -batch -ex 'break break_lua_pin_userdata' -ex 'run' \
+  -ex 'printf "\nMUTATION_CONVERSION_REACHED: break_lua_pin_userdata\n"' \
+  -ex 'bt 12' -ex 'continue' --args ./build-predict/test_editor_lua
+```
+
+During `eval_full_userdata_result_is_rejected_and_released`, GDB stopped at `break_lua_pin_userdata` (`break_lua_value.c:37`). The backtrace showed `break_lua_take_value` at line 186 and `break_lua_call_ref_impl` at line 417, proving scalar full-userdata conversion was reached. Continuing produced the same line-1329 diagnostic assertion failure and **39/40** summary.
+
+The grouped diagnostic arm was restored with an exact edit. `sha256sum engine/src/editor/editor_lua.c` again reported `57ede57abebacd3be910e1b0c5ab3449dd455c85d950f5614a97113679ea4907`, proving byte-for-byte restoration to the pre-mutation safety-fix state.
+
+### Focused final GREEN
+
+Only the requested editor targets were run after restoration:
+
+```sh
+cmake --build build-predict -j16 --target test_editor_lua && \
+  ./build-predict/test_editor_lua
+cmake --build build-aoi-asan -j16 --target test_editor_lua && \
+  ASAN_OPTIONS=detect_leaks=1 \
+  UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+  ./build-aoi-asan/test_editor_lua
+```
+
+Both direct executables reported **40 passed, 0 failed, 40 total**. The ASan/UBSan executable exited 0 with no sanitizer or leak diagnostic. `git diff --check` passed.
+
+### Fix-round self-review
+
+- Neither helper can inspect `v` or `single` unless its corresponding call returned `BREAK_LUA_OK`; all pre-admission and admitted failure paths bypass editor cleanup and preserve Task 1 rollback ownership.
+- Successful print values are released after logging; a successful single result is released after its switch and before function-ref cleanup. Existing diagnostics and value formatting are unchanged.
+- The final production diff contains only those two scope placements. The corrected persistent-state test and all assertions are byte-identical to commit `32e096fa`.
+- The mutation established the previously missing valid diagnostic RED with conversion evidence, and exact hash restoration plus both focused GREEN runs establish the final behavior.
+- No unrelated suites were run and no unrelated files were changed.

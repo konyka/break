@@ -815,12 +815,12 @@ bool break_editor_lua_eval(BreakEditorLuaConsole *console, const char *input) {
                 console_log(console, "%s", v[i].as.s.data);
             }
         }
+        console_release_userdata_values(console, v,
+                                        BREAK_EDITOR_LUA_MAX_PRINT_LINES);
     } else {
         console_log(console, "error: console: print capture unavailable (%s)",
                     break_lua_error_name(err));
     }
-    console_release_userdata_values(console, v,
-                                    BREAK_EDITOR_LUA_MAX_PRINT_LINES);
 
     if (eval_err[0] != '\0') {
         harness_offset = console_count_lines(HARNESS_PREFIX);
@@ -854,8 +854,8 @@ bool break_editor_lua_eval(BreakEditorLuaConsole *console, const char *input) {
                 console_log(console, "error: console: result not representable");
                 break;
             }
+            console_release_userdata_values(console, &single, 1u);
         }
-        console_release_userdata_values(console, &single, 1u);
     }
     console_release_refs(console, refs, 3u);
 
