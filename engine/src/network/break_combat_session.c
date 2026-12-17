@@ -5,7 +5,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define BREAK_COMBAT_QUEUE_CAPACITY 8u
 #define BREAK_COMBAT_MAX_CONNECTIONS 4096u
 
 typedef struct {
@@ -14,7 +13,7 @@ typedef struct {
     Entity shooter;
     BreakNetEntityId shooter_id;
     BreakReplayWindow replay;
-    BreakCombatFireRequest queue[BREAK_COMBAT_QUEUE_CAPACITY];
+    BreakCombatFireRequest queue[BREAK_COMBAT_FIRE_QUEUE_CAPACITY];
     u32 head;
     u32 count;
 } BreakCombatSlot;
@@ -247,17 +246,17 @@ static bool receive_fire(BreakConnectionKey connection, const BreakNetOwnedMessa
         return false;
     }
     for (u32 i = 0u; i < slot->count; ++i) {
-        u32 index = (slot->head + i) % BREAK_COMBAT_QUEUE_CAPACITY;
+        u32 index = (slot->head + i) % BREAK_COMBAT_FIRE_QUEUE_CAPACITY;
         if (slot->queue[index].sequence == request.sequence) {
             session->stats.duplicates++;
             return true;
         }
     }
-    if (slot->count == BREAK_COMBAT_QUEUE_CAPACITY) {
+    if (slot->count == BREAK_COMBAT_FIRE_QUEUE_CAPACITY) {
         session->stats.rejected++;
         return false;
     }
-    u32 tail = (slot->head + slot->count) % BREAK_COMBAT_QUEUE_CAPACITY;
+    u32 tail = (slot->head + slot->count) % BREAK_COMBAT_FIRE_QUEUE_CAPACITY;
     slot->queue[tail] = request;
     slot->count++;
     return true;
@@ -504,7 +503,7 @@ u32 break_combat_session_pump_at(BreakCombatSession *session, u32 budget,
         BreakCombatSlot *slot = &session->slots[i];
         while (slot->used && slot->count != 0u && processed < budget) {
             BreakCombatFireRequest request = slot->queue[slot->head];
-            slot->head = (slot->head + 1u) % BREAK_COMBAT_QUEUE_CAPACITY;
+            slot->head = (slot->head + 1u) % BREAK_COMBAT_FIRE_QUEUE_CAPACITY;
             slot->count--;
             BreakReplayResult replay = break_replay_window_check(&slot->replay, request.sequence);
             if (replay != BREAK_REPLAY_OK) {

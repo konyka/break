@@ -166,6 +166,46 @@ TEST(edges_sequences_and_ack_prefix_compaction) {
     core_app_remote_input_destroy(input);
 }
 
+TEST(fire_burst_waits_for_shot_ack_at_server_queue_capacity) {
+    CoreAppRemoteInput *input = core_app_remote_input_create(
+        CORE_APP_TEST_DATA_DIR "/core_app_remote_revive.scenario", NULL);
+    BreakCombatFireRequest request;
+    CoreAppRemoteInputStats stats;
+    bool ready = true;
+    ASSERT_NOT_NULL(input);
+    CoreAppSnapshot snapshot = snapshot_two_actors(1u, 60u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    snapshot = snapshot_two_actors(1u, 80u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    for (u32 sequence = 1u; sequence <= 8u; ++sequence) {
+        ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 80u, &request, &ready),
+                  BREAK_RUNTIME_OK);
+        ASSERT_TRUE(ready);
+        ASSERT_EQ(request.sequence, sequence);
+        ASSERT_EQ(core_app_remote_input_mark_sent(input, &request), BREAK_RUNTIME_OK);
+    }
+    memset(&request, 0xa5, sizeof(request));
+    ready = true;
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 80u, &request, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_FALSE(ready);
+    ASSERT_TRUE(request_is_zero(&request));
+
+    BreakCombatEvent ack = shot_event(100u, 1u, 1u);
+    core_app_remote_input_acknowledge(input, &ack);
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 80u, &request, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(ready);
+    ASSERT_EQ(request.sequence, 9u);
+    ASSERT_EQ(core_app_remote_input_mark_sent(input, &request), BREAK_RUNTIME_OK);
+    core_app_remote_input_stats(input, &stats);
+    ASSERT_EQ(stats.fire_edges, 15u);
+    ASSERT_EQ(stats.fire_requests_sent, 9u);
+    ASSERT_EQ(stats.fire_shot_acks, 1u);
+    ASSERT_EQ(stats.fire_pending, 14u);
+    core_app_remote_input_destroy(input);
+}
+
 TEST(reload_keeps_sequence_and_matches_level) {
     CoreAppRemoteInput *input = core_app_remote_input_create(
         CORE_APP_TEST_DATA_DIR "/core_app_remote_fire_reload.scenario", NULL);
@@ -1145,6 +1185,7 @@ TEST(move_input_rounds_a_pad_axis_to_eighths) {
 TEST_MAIN_BEGIN()
     RUN_TEST(mouse_edge_prepare_send_and_exact_shot_ack);
     RUN_TEST(edges_sequences_and_ack_prefix_compaction);
+    RUN_TEST(fire_burst_waits_for_shot_ack_at_server_queue_capacity);
     RUN_TEST(reload_keeps_sequence_and_matches_level);
     RUN_TEST(first_snapshot_skips_old_fire_but_retains_quit);
     RUN_TEST(later_snapshots_replay_input_ticks_skipped_by_server_frames);

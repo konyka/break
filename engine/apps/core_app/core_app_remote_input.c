@@ -320,6 +320,14 @@ static bool build_request(const CoreAppRemoteInput *input, u64 sequence,
     return break_combat_fire_encode(out, encoded, sizeof(encoded)) == BREAK_COMBAT_WIRE_OK;
 }
 
+static u32 sent_unacknowledged_fire(const CoreAppRemoteInput *input) {
+    u32 count = 0u;
+    for (u32 i = 0u; i < input->fire_count; ++i) {
+        if (input->fire[i].sent && !input->fire[i].acknowledged) ++count;
+    }
+    return count;
+}
+
 BreakRuntimeError core_app_remote_input_prepare(
     CoreAppRemoteInput *input, u64 accepted_level,
     u64 presented_level, u64 presented_tick,
@@ -331,6 +339,9 @@ BreakRuntimeError core_app_remote_input_prepare(
     if (out_ready) *out_ready = false;
     if (!input || !out_request || !out_ready) return BREAK_RUNTIME_INVALID;
     if (!input->enabled) return BREAK_RUNTIME_OK;
+    if (sent_unacknowledged_fire(input) >= BREAK_COMBAT_FIRE_QUEUE_CAPACITY) {
+        return BREAK_RUNTIME_OK;
+    }
     for (i = 0u; i < input->fire_count; ++i) {
         if (!input->fire[i].sent) {
             slot = &input->fire[i];
