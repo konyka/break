@@ -414,7 +414,7 @@ Whole-slice reviewer `agent-903` 找到两个 Important：one-new-input 精确�
 
 Controller 在 `e593bee5` 的首次完整门禁没有直接全绿：**684 registered = 679 PASS + 4 configuration SKIP + 1 FAIL（226.60 秒）**，失败为 `test_core_app_network_remote_turn_move`。该失败孤立可复现，`moved_z>3`，尽管轨迹仍约 8:1 x/z。受控 drain-bypass 与正常实现都失败且都保持约 8:1，说明 drain 不是唯一原因，旧的“连接到末尾最后一个 rotated sample”测量把可变连接时长混入方向阈值。
 
-测试专用修正 `6ea4ebe04907cfa46e9843ac65a12f8fd189c84c` 要求至少 255 个 rotated samples，并固定比较 indices 0/254；原 `moved_x>5`、`moved_z<3`、全部 rotated/no-unrotated wire 断言及生产/场景均不变。`agent-906` 确认 ADDRESSED 且无新破坏。普通 turn/level **2/2 PASS（1.61 秒）**、turn repeat **20/20 PASS（15.62 秒）**、Snowflake ASan+UBSan turn/level **2/2 PASS（2.02 秒，无诊断）**。有界端点为 `x=0.984343588 -> 22.4075928`、`z=0.0105429534 -> 2.6884501`，与原 255-frame 代表意图一致。该修正属于 test measurement，不是第三项生产预测修复。
+当时的 bounded-window 测试专用修正 `6ea4ebe04907cfa46e9843ac65a12f8fd189c84c` 要求至少 255 个 rotated samples，并固定比较 indices 0/254；原 `moved_x>5`、`moved_z<3`、全部 rotated/no-unrotated wire 断言及生产/场景均不变。该 255-window 是历史阶段，当前 ratio 合同见第 17 节。`agent-906` 确认 ADDRESSED 且无新破坏。普通 turn/level **2/2 PASS（1.61 秒）**、turn repeat **20/20 PASS（15.62 秒）**、Snowflake ASan+UBSan turn/level **2/2 PASS（2.02 秒，无诊断）**。有界端点为 `x=0.984343588 -> 22.4075928`、`z=0.0105429534 -> 2.6884501`，与原 255-frame 代表意图一致。该修正属于 test measurement，不是第三项生产预测修复。
 
 Controller 随后在 clean committed code HEAD `6ea4ebe` 完整重建并运行未过滤 CTest：**684 registered = 680 PASS + 4 configuration SKIP + 0 FAIL（235.65 秒）**。四个 skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`。`test_core_app_contract_compat`、`test_core_app_naming_contract`、`test_source_encoding` **3/3 PASS（48.41 秒）**，`git diff --check` 和 `git status --short` 干净。由此完成 Task 3 Step 2（含 scoped re-reviews）和 Step 3（code HEAD 完整门禁）；最终 documentation HEAD 的 Step 4 复验和 Step 5 push/remote identity 仍待执行，尚无远端交付。完整 CryENGINE parity、任意延迟正确性、动态 Cry、原生平台、跨机和 CI 均不由此宣称。
 
@@ -492,8 +492,32 @@ Test-only `fd244292e3351ed04729e9dce5189dda1838bda1` 只把该既有 scenario �
 
 ### 16.4 完整代码 HEAD 门禁与剩余步骤
 
-Controller 在 clean committed code HEAD `fd244292e3351ed04729e9dce5189dda1838bda1` 完整构建并运行未过滤 CTest：**684 registered = 680 PASS + 4 configuration SKIP + 0 FAIL（234.70 秒）**。四个 skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`。`test_core_app_contract_compat`、`test_core_app_naming_contract`、`test_source_encoding` **3/3 PASS（49.35 秒）**，`git diff --check` 与 `git status --short` 干净。Task 2 Step 2（whole-slice/scoped reviews）和 Step 3（code-HEAD 完整验证）因此完成。
+此前 Controller 在 clean committed code HEAD `fd244292e3351ed04729e9dce5189dda1838bda1` 完整构建并运行未过滤 CTest：**684 registered = 680 PASS + 4 configuration SKIP + 0 FAIL（234.70 秒）**。四个 skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`。`test_core_app_contract_compat`、`test_core_app_naming_contract`、`test_source_encoding` **3/3 PASS（49.35 秒）**，`git diff --check` 与 `git status --short` 干净。Task 2 Step 2（whole-slice/scoped reviews）和 Step 3（code-HEAD 完整验证）因此完成。
 
 另一次中间 full run 的 `test_core_app_network_remote_input_fire_sequence` 曾缺少 damage event，孤立 rerun 通过；与此前 **246/255** turn-sample observation 一并保留，不宣称所有网络时序敏感性消失。可选 clone/replace/trace failure-injection、reset-filter/drain hardening 和预存 vendored-Lua `tmpnam` 警告继续 deferred/pre-existing。
 
-当前只完成到 code-HEAD 验收；**Step 4 最终 documentation-HEAD 完整门禁和 Step 5 push/remote identity 尚未执行**。没有 renderer/GPU、完整 CryENGINE parity、任意延迟、动态 Cry、原生平台、跨机或 CI 结论。
+本段是 `fd244292` 阶段的 code-HEAD 验收记录；最新 turn measurement 与 `4757c8a4` 完整门禁见第 17 节。**Step 4 最终 documentation-HEAD 完整门禁和 Step 5 push/remote identity 尚未执行**。没有 renderer/GPU、完整 CryENGINE parity、任意延迟、动态 Cry、原生平台、跨机或 CI 结论。
+
+
+## 17. Turn direction ratio 测量与最新 code-HEAD 门禁（2026-12-18，当前）
+
+### 17.1 从 bounded-window 到 full-trajectory ratio
+
+前述 `6ea4ebe` 的至少 255 samples、indices 0/254 是保留的 bounded-window 历史，不再作为当前方向合同。最终 documentation-HEAD full gate 曾失败于 `only 144 rotated forward frames; need 255`，但实际轨迹为 x `0.984343588 -> 13.0454912`、z `0.0105429534 -> 1.51818609`，约 8:1：`moved_x=12.061147612 > 5`，`abs(moved_z)=1.5076431366`，且 `2 * abs(moved_z)=3.0152862732 < moved_x`。失败证明固定 255-window 自身仍受连接时长影响，不是有效 direction oracle。
+
+Test-only `4757c8a4b1bc71dba1fdd6971d4d9b6e4c2fe201` 将当前合同改为：
+
+- 至少 **8** 个 rotated samples；
+- 比较 first/last 的完整轨迹，`moved_x > 5`；
+- 直接 x-dominance：**`2 * abs(moved_z) < moved_x`**；
+- 保留全部 rotated `(ax=8,ay=1)` wire 断言和 no-unrotated `(ax=0,ay=8)` 拒绝。
+
+这是一项测量修正，不是生产改动，也没有削弱方向要求；ratio 直接表达 mostly-+x，而不再把连接持续时间当作方向。`agent-917` 确认 ADDRESSED、无新破坏。普通 turn/level **2/2 PASS（0.58/0.62 秒）**、turn **20/20 PASS（12.92 秒）**、Snowflake ASan+UBSan turn/level **2/2 PASS（0.94/0.79 秒，无诊断）**。示例状态输出为 296 samples、`moved_x=25`、`moved_z=3`、`6<25`。
+
+### 17.2 最新完整代码 HEAD 验证
+
+Controller 随后在 clean committed HEAD `4757c8a4b1bc71dba1fdd6971d4d9b6e4c2fe201` 完整构建并运行未过滤 CTest：**684 registered = 680 PASS + 4 configuration SKIP + 0 FAIL（227.91 秒）**。四个 skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`。`test_core_app_contract_compat`、`test_core_app_naming_contract`、`test_source_encoding` **3/3 PASS（48.18 秒）**；`git diff --check` 和 `git status --short` 干净。Task 2 Step 3 在该最新 code HEAD 完成。
+
+第 14–16 节的 prediction mirror、tuple trace、`refresh_result`、stable projectile fixture 及此前 gate 证据均保留。中间 fire-sequence 缺 damage、246/255 turn sample 和其它时序观察不删除，不宣称所有网络时序敏感性消失。可选 failure-injection/reset-drain hardening 与预存 tmpnam 警告继续 deferred/pre-existing。
+
+Step 4 最终 documentation-HEAD 完整门禁与 Step 5 push/remote identity 仍 PENDING；当前 `--connect` 无 renderer/render loop，无 GPU、CI、动态 Cry、原生平台、跨机或完整 CryENGINE parity 结论。

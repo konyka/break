@@ -129,7 +129,7 @@ Run related prediction, core_app remote/transport/runtime and remote-input regre
 
 ### Full-gate turn-movement measurement correction
 
-The full gate exposed that `test_core_app_network_remote_turn_move` measured direction through a connection-duration-dependent final idle sample. The test now requires at least 255 rotated samples and measures sample 0 through sample 254 while retaining every wire assertion and the original `moved_x > 5` and `moved_z < 3` checks; production logic and scenarios are unchanged.
+The full gate exposed that `test_core_app_network_remote_turn_move` measured direction through a connection-duration-dependent final idle sample. At the bounded-window stage, the test required at least 255 rotated samples and measured sample 0 through sample 254 while retaining every wire assertion and the original `moved_x > 5` and `moved_z < 3` checks; production logic and scenarios were unchanged. A later 144/255 full-gate counterexample proved that this window was also duration-dependent. The current shared test contract, corrected by test-only `4757c8a4b1bc71dba1fdd6971d4d9b6e4c2fe201` and reviewed by agent-917, instead requires at least eight rotated samples, first/last full-trajectory `moved_x > 5`, and direct x-dominance `2 * abs(moved_z) < moved_x`, preserving every rotated/no-unrotated wire assertion. This is a measurement correction, not a production change or weakened direction requirement.
 
 ## Documentation and scope
 

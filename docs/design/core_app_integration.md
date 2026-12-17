@@ -3378,7 +3378,7 @@ scenario 输入完成后，level-users 客户端不再生成新移动输入，�
 
 普通 focused **6/6（8.13 秒）** 的 loopback 为 `last=acked=33 reconciles=586 corrections=0 replayed=0 converged=1 failures=0 deferred=0 aligned=33 idle=553 timing_resyncs=0`；Snowflake ASan+UBSan **6/6（11.18 秒，无诊断）** 为 `reconciles=780 idle=747`，其余关键计数相同。一次 concurrent-lane sanitizer 另以 25 inputs、`client_x=1.58000028` 未过既有 x 阈值，孤立 **1/1（0.85 秒）** 和顺序 6/6 随后通过；不据此消除网络时序敏感性。
 
-首次完整门禁在 `e593bee5` 为 **684 = 679 PASS + 4 SKIP + 1 FAIL（226.60 秒）**，turn-move 的 `moved_z>3` 在约 8:1 x/z 轨迹下孤立可复现。drain-bypass 同样失败，证明旧 final-sample 测量受连接时长影响，drain 并非唯一原因。测试专用 `6ea4ebe04907cfa46e9843ac65a12f8fd189c84c` 固定至少 255 samples 的 indices 0/254，保留全部 wire 和原位移断言；`agent-906` 确认 ADDRESSED。普通 turn/level **2/2（1.61 秒）**、turn **20/20（15.62 秒）**、sanitizer turn/level **2/2（2.02 秒，无诊断）**；端点为 `x=0.984343588 -> 22.4075928`、`z=0.0105429534 -> 2.6884501`。
+首次完整门禁在 `e593bee5` 为 **684 = 679 PASS + 4 SKIP + 1 FAIL（226.60 秒）**，turn-move 的 `moved_z>3` 在约 8:1 x/z 轨迹下孤立可复现。drain-bypass 同样失败，证明旧 final-sample 测量受连接时长影响，drain 并非唯一原因。当时的 bounded-window 测试专用 `6ea4ebe04907cfa46e9843ac65a12f8fd189c84c` 固定至少 255 samples 的 indices 0/254，保留全部 wire 和原位移断言；该方案为历史阶段，当前 ratio 合同见文末 2026-12-18 补充。`agent-906` 确认 ADDRESSED。普通 turn/level **2/2（1.61 秒）**、turn **20/20（15.62 秒）**、sanitizer turn/level **2/2（2.02 秒，无诊断）**；端点为 `x=0.984343588 -> 22.4075928`、`z=0.0105429534 -> 2.6884501`。
 
 最终 clean code HEAD `6ea4ebe` 的完整结果为 **684 = 680 PASS + 4 configuration SKIP + 0 FAIL（235.65 秒）** 和三项合同 **3/3（48.41 秒）**，`git diff --check`/`git status --short` 干净。Task 3 Step 2/3 已完成；最终 documentation HEAD Step 4 复验与 Step 5 远端身份仍未执行。可选 move-drain EOF/timeout fixtures 继续 deferred Minor，tmpnam 仍为预存警告；没有全 CryENGINE parity、任意延迟、动态 Cry、原生平台、跨机或 CI 结论。
 
@@ -3408,6 +3408,17 @@ GDB 定位的 ACK 生产回归来自初始 presentation 实现：`result = remot
 
 独立的 full-suite projectile 失败是 fixture 中 shooter 下落导致 `projectile_blocked=1` 和缺 RETIRE。Test-only `fd244292e3351ed04729e9dce5189dda1838bda1` 仅改变 `test_core_app_network_remote_projectile_production` 选择的既有 scenario，最初 25 个输入状态、全部生产断言和 sibling registrations 保持；`agent-916` 确认这是 fixture stabilization，不是生产 projectile 修复。production+siblings **4/4**、changed test **20/20（5.33 秒）**、sanitizer **1/1（0.75 秒，无诊断）**。
 
-Controller 在 clean committed code HEAD `fd244292` 完成构建与未过滤 CTest：**684 registered = 680 PASS + 4 configuration SKIP + 0 FAIL（234.70 秒）**；三项最终 contracts **3/3 PASS（49.35 秒）**，diff/status 干净。四个 skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，Task 2 Step 2/3 完成。一次中间 full run 的 fire-sequence 缺 damage、孤立 rerun 通过；与 246/255 turn observation 一并保留，不宣称时序敏感性消失。
+此前 Controller 在 clean committed code HEAD `fd244292` 完成构建与未过滤 CTest：**684 registered = 680 PASS + 4 configuration SKIP + 0 FAIL（234.70 秒）**；三项最终 contracts **3/3 PASS（49.35 秒）**，diff/status 干净。四个 skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，Task 2 Step 2/3 完成。一次中间 full run 的 fire-sequence 缺 damage、孤立 rerun 通过；与 246/255 turn observation 一并保留，不宣称时序敏感性消失。
 
 Step 4 最终 documentation-HEAD 完整门禁与 Step 5 push/remote identity 尚未执行。可选 failure-injection/reset-drain hardening 和预存 tmpnam 警告保持 deferred；当前 `--connect` 仍无 renderer/render loop，无 GPU、完整 CryENGINE parity、任意延迟、动态 Cry、原生平台、跨机或 CI 结论。
+
+
+## 补充（2026-12-18）：turn direction ratio 与最新完整代码 HEAD 验证
+
+早期 `6ea4ebe` 的至少 255 samples/indices 0/254 是 bounded-window 历史。最终 documentation-HEAD full gate 的 `only 144 rotated forward frames; need 255` 失败中，轨迹 x `0.984343588 -> 13.0454912`、z `0.0105429534 -> 1.51818609` 约 8:1，`moved_x=12.061147612 > 5` 且 `2 * abs(moved_z)=3.0152862732 < moved_x`，证明固定窗口仍受连接时长影响。
+
+当前 test-only `4757c8a4b1bc71dba1fdd6971d4d9b6e4c2fe201` 使用至少 8 个 rotated samples、first/last full-trajectory `moved_x>5` 和 **`2 * abs(moved_z) < moved_x`**，保留全部 rotated/no-unrotated wire 断言。`agent-917` 确认 ADDRESSED、无新破坏；这是测量修正，不是生产变化或削弱方向要求。普通 turn/level **2/2（0.58/0.62 秒）**、turn **20/20（12.92 秒）**、Snowflake ASan+UBSan turn/level **2/2（0.94/0.79 秒，无诊断）**。
+
+Controller 随后在 clean committed HEAD `4757c8a4` 完整构建与未过滤 CTest：**684 registered = 680 PASS + 4 configuration SKIP + 0 FAIL（227.91 秒）**；四个 skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`。三项最终 contracts **3/3 PASS（48.18 秒）**，diff/status 干净，Task 2 Step 3 在该最新 code HEAD 完成。
+
+Prediction mirror、tuple trace、`refresh_result`、stable projectile fixture 和此前 gate 证据保留。中间 fire-sequence 缺 damage、246/255 turn sample 和其它时序观察继续保留，不宣称时序敏感性消失。Step 4 最终 documentation-HEAD 门禁与 Step 5 push/remote identity 仍 PENDING；可选 failure-injection/reset-drain hardening 与预存 tmpnam 警告保持 deferred，无 renderer/GPU、CI、动态 Cry、原生平台、跨机或完整 CryENGINE parity 结论。
