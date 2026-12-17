@@ -3358,3 +3358,16 @@ whole-slice reviewer `agent-892` 返回 **Ready to merge: Yes**、无 Critical/I
 Controller 在 clean committed HEAD `255159bee29b1f118aebf6cb9831803ec1c642f2` 完整构建成功并实测 **684 = 680 PASS + 4 configuration SKIP + 0 FAIL（233.88 秒）**，skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`；三项仓库合同 **3/3（48.61 秒）**，`git diff --check` 与 `git status --short` 干净。这是首次完整验证，不是 documentation HEAD 最终复验；最终 documentation HEAD 门禁和远端交付仍未执行。既有 vendored-Lua `tmpnam` 警告保持非阻断。
 
 证据范围为 **source-derived + unit/focused/sanitizer + HEAD 255159be 本机完整 CTest/合同**，不声称完整 CryENGINE parity、全部 `ScriptAnyValue`/`IScriptTable`、动态 Cry、原生 Windows/macOS、真实 GPU 或 CI。
+
+
+## 补充（2026-12-17）：生产 remote movement 的服务端步预测与完成排空
+
+`core_app --connect --level-users` 的真实移动输入、服务端模拟步和碰撞上下文 tick 是三个不同坐标。`P` 是最后确认的 BRPI 输入 tick，`Q` 是最后确认的服务端 `sim_step`；预测器自己的 tick 表示模拟步。每产生一个真实输入 `T`，客户端仍在本地立即预测，但应用位置是 `break_prediction_predicted_tick()+1`，对应元数据为 `{sim_step,T+1}`。服务端在无新输入的模拟步沿用最后消费输入 `P`，客户端只根据后续 BRPS 报告补这些历史，重复步使用 `P+1`，不是新输入的 `T+1`，也不是客户端本地 frame/tick。容量 64 的元数据同时核对绝对模拟步，应用/插入失败恢复槽或完整双数组。
+
+对指纹匹配的新 BRPS `(T,S,state)`：`T==P` 时插入 `S-Q` 个重复步；`T==P+1` 且 pre-ack 首项/预测 pending 匹配时，在真实输入 `T` 前插入 `S-Q-1` 个重复步。两种情况都以 `S` 而非 `T` reconcile，且 idle 重复步的上下文均为 `P+1`。通用 `break_prediction_insert_steps` 连同重复输入字节、移位历史、状态和 count 原子提交并覆盖环回绕；新确认输入的字节只在 reconcile 成功后采用。`S<Q` 增加 `predict_failures` 并保留较新历史。其它缺映射、超容量或步进/reconcile 失败走权威 reset，只回放原 wire 输入 tick 严格大于 `T` 的项，避免 post-snapshot drop 前重复执行已确认输入。完整状态机和失败语义见 `client_prediction.md` §14。
+
+scenario 输入完成后，level-users 客户端不再生成新移动输入，只重发既有 8 项窗口的剩余部分。成功退出和 EOF-to-OK 均要求 `move_last_tick==move_acked_tick`、wire pending 为 0、predictor pending 为 0；既有 quit `io_timeout_ms` 限制等待，提前 EOF/超时不会变成成功。这样最终普通精确 reconcile 可以诚实增加 `predict_converged`，而无需放宽“无 pending 且状态逐字节一致”的定义。`predict_idle_steps` 只计成功插入的服务端重复步，`predict_timing_resyncs` 只计权威时序 reset，`predict_deferred` 不再由 same-input 分支增加，`predict_inputs` 仍只计真实输入。
+
+实现提交为 `4b0a0cd0`、`f7b4ee1b`、`5e7b6bd6` 和 `973efe69`。Task 1/2 分别经 agent-896/897、agent-899/900 接受；controller 独立复验 prediction **19/19** 和最终 focused **6/6（8.18 秒）**。生产服务端/生产客户端 Linux loopback 保留 transport、碰撞指纹、连续 `ax=8`、最终位置等旧断言，并要求 `last==acked`、非零 idle/converged、零 corrections/failures/deferred/timing resyncs。最终恢复实现的一次 focused 为 **6/6（8.09 秒）**，`last=acked=33 reconciles=599 idle=566`；额外重复和 sanitizer 具有各自不同的调度计数，完整记录见 `Implementation_Status.md` 与 Task 1/2 reports。BRPI/BRPS、Snowflake/pin、活动输入产生和 wire drop 顺序未变。
+
+本项只校正已报告历史，不交付 target-step scheduling、任意网络条件下的零校正、预测渲染或通用多人；whole-slice 评审、完整 CTest/最终合同及远端交付仍由 Task 3 后续步骤执行。可选 reset-filter/drain 故障 fixture 和预存 Lua `tmpnam` 警告仍为 deferred minor。

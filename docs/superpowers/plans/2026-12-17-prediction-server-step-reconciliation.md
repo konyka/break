@@ -47,7 +47,7 @@
   ```
   Insert `count` copies of `input` before pending entry `index`, shifting existing entries upward. `INVALID` for NULL/zero/out-of-range shapes, `FULL` for insufficient free slots, `FAILED` for any callback failure; every failure is atomic.
 
-- [ ] **Step 1: Add three failing predictor tests**
+- [x] **Step 1: Add three failing predictor tests**
 
 Add and register these cases before `random_lossy_snapshots_keep_prediction_consistent_with_the_server`. Reuse `TickStepLog`, `tick_log_step`, `StepCtx`, `Push`, `Body`, `make`, `body_of`, and `server_state` already in this file.
 
@@ -217,7 +217,7 @@ TEST(insert_step_failure_rolls_back_inserted_and_shifted_steps) {
 }
 ```
 
-- [ ] **Step 2: Verify compile RED**
+- [x] **Step 2: Verify compile RED**
 
 ```bash
 cmake --build build-predict -j16 --target test_break_prediction
@@ -225,7 +225,7 @@ cmake --build build-predict -j16 --target test_break_prediction
 
 Expected: `break_prediction_insert_steps` is undeclared. Record the exact compiler output in `progress.md`.
 
-- [ ] **Step 3: Implement the atomic insertion**
+- [x] **Step 3: Implement the atomic insertion**
 
 Add the public declaration and document the contract from the design, including that pending enumeration includes inserted repeats but `stats.inputs` remains real `apply_input` count. Implement in `break_prediction.c` immediately after `break_prediction_apply_input`:
 
@@ -285,7 +285,7 @@ BreakPredictionResult break_prediction_insert_steps(BreakPrediction *p, u32 inde
 
 Do not update `stats.inputs`, head, confirmed state/tick or any other statistics. Existing callers that never insert remain unchanged.
 
-- [ ] **Step 4: Run GREEN and mutation checks**
+- [x] **Step 4: Run GREEN and mutation checks**
 
 ```bash
 cmake --build build-predict -j16 --target test_break_prediction
@@ -294,7 +294,7 @@ cmake --build build-predict -j16 --target test_break_prediction
 
 Expected: **19/19**. Then narrowly change `p->count = new_count` to `p->count = old_count`; rebuild and require the insertion test to fail on pending history/tick. Restore exactly, require **19/19**, and compare the restored production diff with its pre-mutation copy. Also test a mutation that copies scratch into `state_at` before all callbacks finish; the two failure fixtures must catch partial history. Restore and rerun **19/19** before commit.
 
-- [ ] **Step 5: Review and commit**
+- [x] **Step 5: Review and commit**
 
 Run `git diff --check`, obtain independent spec/quality task review, and commit:
 
@@ -304,6 +304,8 @@ git add engine/src/network/break_prediction.h engine/src/network/break_predictio
   .superpowers/sdd/2026-12-17-prediction-server-step-reconciliation
  git commit -m "prediction: insert repeated steps atomically"
 ```
+
+**Task 1 completion record:** The controller-approved fixture correction first changed the final ring reconciliation to tick 10/expected state 9 and added direct repeated-input byte assertions. Implementation `4b0a0cd0be72d9356d51d48f3c381158237b8d9a` passed 19/19 and both transaction mutations were RED/restored. Reviewer `agent-896` then required insertion itself to wrap; `f7b4ee1bd17c7246137bb142cbe797ea742c0f92` changed the fixture to head 2 with physical insertion slots 2, 3, and 0, ticks 9/10/11 containing idle/idle/real-3, and final reconcile at tick 11/state 12. The focused input-slot mutation was RED and exact restoration returned 19/19. `agent-897` scoped re-review accepted the correction; the controller independently ran 19/19. Full RED/GREEN, hashes, and mutation output are in `task-1-report.md` and `progress.md`.
 
 ### Task 2: Production server-step reconciliation and loopback acceptance
 
@@ -322,7 +324,7 @@ git add engine/src/network/break_prediction.h engine/src/network/break_predictio
   - Appended `CoreAppRemoteStats.predict_idle_steps` and `predict_timing_resyncs` (`u64`), printed after `predict_x` and before `view_sent`.
   - Authoritative fallback that replays only input ticks greater than the accepted snapshot tick.
 
-- [ ] **Step 1: Strengthen the real loopback before implementation**
+- [x] **Step 1: Strengthen the real loopback before implementation**
 
 Replace the old prediction regex and counter extraction in `test_core_app_remote_level_user_move.cmake` with:
 
@@ -345,7 +347,7 @@ Keep the existing `predict_aligned_mispredicted=0`, input-count, reconcile-count
 
 Run `ctest --test-dir build-predict --output-on-failure -R '^test_core_app_network_remote_level_user_move$'`. Expected RED: the new counters and exact convergence are absent. Then append the two `u64` fields to `CoreAppRemoteStats` and the two trace fields after `predict_x` without changing behavior; rebuild `core_app` and rerun. Required behavioral RED: `predict_corrections` is nonzero, `predict_converged=0`, `predict_idle_steps=0`, or the exact regex otherwise fails on the old algorithm. Record both stages.
 
-- [ ] **Step 2: Add bounded simulation/context metadata and input mapping**
+- [x] **Step 2: Add bounded simulation/context metadata and input mapping**
 
 In `CoreAppRemoteClient`, add:
 
@@ -385,7 +387,7 @@ Add `remote_prediction_insert(client, index, count, context_tick, input)` around
 
 The modulo index is safe only with matching absolute-step validation in the adapter; do not remove that validation. On level teardown or authoritative reset, clear the metadata and all confirmed-input fields.
 
-- [ ] **Step 3: Implement exact BRPS branches and authoritative reset**
+- [x] **Step 3: Implement exact BRPS branches and authoritative reset**
 
 Create a reset helper with this contract:
 
@@ -434,7 +436,7 @@ Retain convergence only when no pending real input remains and predicted state i
 
 Add a bounded scenario-completion drain because the active pump otherwise refills every acknowledged slot and exits with eight pending inputs. Add `bool move_draining` and a `remote_move_drained(client)` predicate. Once `core_app_remote_input_done` is true, set the flag and stop creating new movement inputs; continue encoding/resending only the existing window. Successful exit and the existing EOF-to-OK conversion both require `move_last_tick == move_acked_tick`, zero wire pending inputs, and zero predictor pending real inputs (a zero-input scenario needs no predictor). Reuse the existing quit `io_timeout_ms`; timeout/early EOF remains an error rather than success. Active-scenario production and the eight-entry window are unchanged. Add a loopback assertion that final `acked_tick == last_tick`, alongside the existing nonzero convergence assertion.
 
-- [ ] **Step 4: Run focused GREEN and related regressions**
+- [x] **Step 4: Run focused GREEN and related regressions**
 
 ```bash
 cmake --build build-predict -j16 --target \
@@ -446,7 +448,7 @@ ctest --test-dir build-predict --output-on-failure \
 
 Require prediction **19/19**, real loopback exact regex GREEN, and all existing selected tests pass. Run the real loopback five more times with `ctest --repeat until-fail:5 --test-dir build-predict -R '^test_core_app_network_remote_level_user_move$' --output-on-failure`; require 5/5 with zero timing resyncs. Record direct runtime/transport counts and actual correction/convergence/idle values.
 
-- [ ] **Step 5: Run Snowflake sanitizer and mutation checks**
+- [x] **Step 5: Run Snowflake sanitizer and mutation checks**
 
 ```bash
 cmake --build build-aoi-asan -j16 --target \
@@ -466,7 +468,7 @@ Require no sanitizer/leak diagnostics. For mutation evidence, skip only `remote_
 
 Because the production scenario retains one BRCC revision and cannot distinguish different context ticks, add a deterministic self-test to the existing `core_app_remote_test` variant rather than accepting a false-positive mutation. Expose `bool core_app_remote_prediction_context_self_test(void)` only under `CORE_APP_REMOTE_TESTING`, implement it in `core_app_remote.c` against the real static `remote_predict_snapshot`, and invoke it with `test_core_app_remote_driver --prediction-context-self-test` as a preflight in the existing loopback CMake script. Use a test-only step callback to record `(sim_step,context_tick)` pairs with arithmetic states; do not call physics or add a production hook. Initialize `P=1,Q=7`, a valid repeated input, and a real pending input for `T=2`. Reconcile at `S=9`: the inserted step at simulation step 8 must record context 2 (`P+1`), the shifted real input at step 9 must record context 3 (`T+1`), the accepted state must match, and there must be no failure or timing resync. Then mutate only the insertion argument from `P+1` to `T+1`: this self-test must fail even though the single-BRCC loopback passes. Restore exactly and rerun both the self-test and loopback GREEN. Do not change the scenario, add a CTest registration, or weaken counters to make timing pass.
 
-- [ ] **Step 6: Review and commit**
+- [x] **Step 6: Review and commit**
 
 Run `git diff --check`, obtain independent task review of timing arithmetic, context metadata, reset ordering and wire invariance, and commit:
 
@@ -476,6 +478,8 @@ git add engine/apps/core_app/core_app_remote.c engine/apps/core_app/core_app_rem
   .superpowers/sdd/2026-12-17-prediction-server-step-reconciliation
  git commit -m "core_app: reconcile prediction on server steps"
 ```
+
+**Task 2 completion record:** The bounded completion-drain correction was approved and recorded in `98cebe0f96a267587f8b899ff9f0f3d89516f84d`; it stops new movement after input completion and requires last==acked plus empty wire/predictor pending under the existing timeout. The deterministic context-self-test correction was recorded in `2fabba5c4a11626d1a95e402e3bf3aec24a5c95f`; its real P=1/Q=7/T=2/S=9 path requires (8,2)/(9,3), catches the P+1→T+1 mutation that the single-BRCC loopback cannot distinguish, and is absent from production. Implementation `5e7b6bd607e7130493e6a9ff75da823bee713517` passed focused 6/6, five additional loopbacks, sanitizer direct suites/loopback, skip-idle and context mutations with exact restoration. Reviewer `agent-899` accepted it and identified the pre-accessor NULL guard; `973efe690fec4d03a421753314ca260be21e4a0b` added that guard plus full metadata rollback/retry coverage, and `agent-900` scoped re-review accepted both corrections. The controller independently ran the final focused selection 6/6 in 8.18 seconds. Exact loopback/sanitizer counters and deferred reset/drain-fault and tmpnam items are in `task-2-report.md` and `progress.md`.
 
 ### Task 3: Documentation, independent acceptance and delivery
 
@@ -493,9 +497,11 @@ git add engine/apps/core_app/core_app_remote.c engine/apps/core_app/core_app_rem
 - Consumes: actual Task 1/2 RED/GREEN, mutation, repeated loopback, sanitizer and review records.
 - Produces: current contract, whole-slice acceptance and verified remote commit.
 
-- [ ] **Step 1: Synchronize documentation**
+- [x] **Step 1: Synchronize documentation**
 
 Document the two coordinates `(P,Q)`, exact same/new input-tick formulas, insertion atomicity, context `P+1`, backward-step rejection, bounded authoritative fallback, new counters and unchanged BRPI/BRPS/Snowflake. Add `CRY-NETWORK-REMOTE-PREDICTION-IDLE-RECONCILE-001` with only source-derived + unit/focused + real production-server/production-client Linux loopback evidence. Preserve the discarded local-idle attempt as history and do not imply target-step scheduling, arbitrary-latency zero corrections, predicted rendering or general multiplayer parity. Record actual counts/timings and independent review IDs only after they occur.
+
+Step 1 documentation is synchronized from the accepted Task 1/2 reports and review/controller evidence. Steps 2–4 remain pending; this checkbox does not record whole-slice review, complete verification, final contracts, or remote delivery.
 
 - [ ] **Step 2: Obtain whole-slice independent review**
 

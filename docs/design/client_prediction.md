@@ -1,8 +1,8 @@
 # 客户端预测与服务端校正（`break_prediction`）
 
-状态：2026-11-27 交付第一块；2026-12-10 增加 tick-aware 回调、真实角色碰撞上下文步进与独立 Snowflake 客户端校正回放。`missing_capabilities.md` 对账列表把「预测与回滚」列为未实现。本文件交付其中与传输无关的核心：一个纯 C、确定性的预测器，负责在客户端立即应用本地输入，并在服务端快照到达时回滚和重放。服务端角色提交 tick 与独立客户端真实校正已交付；完整生产客户端接线仍未完成。
+状态：2026-11-27 交付第一块；2026-12-10 增加 tick-aware 回调、真实角色碰撞上下文步进与独立 Snowflake 客户端校正回放；2026-12-17 增加原子重复步插入，并在生产 level-users 客户端按 BRPS v2 的服务端模拟步校正及执行有界完成排空。`missing_capabilities.md` 对账列表把「预测与回滚」列为未实现。本文件交付其中与传输无关的核心：一个纯 C、确定性的预测器，负责在客户端立即应用本地输入，并在服务端快照到达时回滚和重放。生产角色的本地预测与校正已经接入，预测位置仍未进入渲染表现。
 
-源码：`engine/src/network/break_prediction.{h,c}`。测试：`engine/tests/test_break_prediction.c`（16 例）。
+源码：`engine/src/network/break_prediction.{h,c}`。测试：`engine/tests/test_break_prediction.c`（19 例）。
 
 ## 1. 模型
 
@@ -21,13 +21,14 @@
 - 内存为 `2 * capacity * state_size + capacity * input_size + state_size`，在 `create` 时一次分配。上限：状态 16 KiB、输入 4 KiB、容量 1024，最大约 36 MiB。
 - 环满（`capacity` 个输入都在等确认）时 `apply_input` 返回 FULL，不改变任何东西。调用方应该降低输入频率，或者等确认。
 - `pending_input(i)` 按从旧到新的顺序列出待确认输入及其 tick，供调用方重发服务端可能没收到的输入。
+- `insert_steps(index, count, input)` 在 pending entry `index` 前插入 `count` 份输入字节相同的重复步，后续已有项的 tick 和状态一起后移。插入项也出现在 `pending_input` 枚举中；环形物理槽回绕不改变逻辑顺序。所有受影响状态先在 scratch 中计算，全部回调成功后才倒序移动旧输入、写入重复输入、提交状态并发布新 count；任何失败都保持预测器和统计不变。`stats.inputs` 仍只统计真实 `apply_input`，不统计插入的重复步。
 - 统计：接受的输入、接受的快照、回滚次数、resync 次数、重放输入总数、STALE 次数。
 
 单线程拥有者，不加锁，与仓库其他网络构件一致。
 
 ## 3. 测试与变异
 
-首批 14 例以未定义函数链接失败为 RED；2026-12-10 新增 2 例，覆盖 apply/replay 的实际 tick 序列与 tick-aware 回放失败原子性。当前共 16 例：
+首批 14 例以未定义函数链接失败为 RED；2026-12-10 新增 2 例，覆盖 apply/replay 的实际 tick 序列与 tick-aware 回放失败原子性；2026-12-17 新增 3 例，覆盖重复步插入、参数/容量原子性以及插入步和移位步失败回滚。当前共 19 例：
 - 输入立即生效；快照与预测一致时只丢弃已覆盖输入、不调用 `step`。
 - 预测错误时回滚并重放，重放使用客户端自己的规则；快照正好是最新 tick 时不重放、直接采用服务端状态。
 - 快照超过预测（含恰好多一个 tick）时 resync；旧快照 STALE 且不改变任何东西；重复的已确认 tick 作为纠正接受。
@@ -305,12 +306,12 @@
 - **建立**：第一个指纹匹配的 BRPS 状态在它的 tick 上建立预测器，随后把仍未确认的输入逐个预测上去。关卡变化时销毁预测器，下一个匹配状态重新建立。
 - **预测**：每产生一条移动输入就立即预测一步（`predict_inputs`）。tick 不连续或步进失败计入 `predict_failures`，输入照常发给服务端。
 - **校正**：之后每个指纹匹配的 BRPS 调用 `break_prediction_reconcile`。预测错误计 `predict_corrections`，重放的输入数计 `predict_replayed`；校正后没有未确认输入、且预测状态与服务端逐字节相同时计 `predict_converged`。
-- **同 tick 重发不重放**：服务端每个 owner tick 都会重发当前已提交 tick 的状态。服务端在没有输入的 tick 也推进角色，所以同一个 tick 的状态会一直变。如果每次都校正并重放最多 8 个未确认输入，客户端会因此每秒做上千次物理步进。第一版正是这样，实测约 475 次校正里 458 次判为预测错误，客户端跟不上 headless 服务端，确认 tick 停在 25 左右，回路稳定失败（10/10）。现在只要还有未确认输入，就跳过与已确认 tick 相同的状态，计入 `predict_deferred`：下一个被确认的 tick 会取代它。没有未确认输入时照常应用，空闲漂移仍会收敛。
+- **同 tick 重发不重放（这一阶段的历史策略）**：服务端每个 owner tick 都会重发当前已提交 tick 的状态。服务端在没有输入的 tick 也推进角色，所以同一个 tick 的状态会一直变。如果每次都校正并重放最多 8 个未确认输入，客户端会因此每秒做上千次物理步进。第一版正是这样，实测约 475 次校正里 458 次判为预测错误，客户端跟不上 headless 服务端，确认 tick 停在 25 左右，回路稳定失败（10/10）。这一阶段只要还有未确认输入，就跳过与已确认 tick 相同的状态，计入 `predict_deferred`：下一个被确认的 tick 会取代它。没有未确认输入时照常应用，空闲漂移仍会收敛。最终服务端步算法已移除该 defer 路径，见第 14 节。
 - 统计行新增 `predict_valid/inputs/reconciles/corrections/replayed/converged/failures/deferred/x`。
 
 真实回路新增断言：`predict_inputs` 等于产生的输入数，`predict_reconciles` 不少于确认 tick，`predict_failures=0`，预测的 x 大于 5。连续 10 次通过，实测输入 207–209、校正 199–201、预测错误 22–26、跳过 247–299，预测 x 与服务端最终 x 相同（9.91–11.78）。ASan 构建 3/3。三项变异 RED：不跳过同 tick 重发、不做本地预测、不校正。
 
-限制：服务端在没有输入的 tick 也推进角色，而客户端只在自己有输入时预测一步，两边的步数不同，所以只要有未确认输入，就会出现预测错误。`predict_converged` 在本回路里仍是 0。让客户端按服务端的 tick 预测，需要服务端告诉客户端每个 tick 吃掉了哪个输入，这是后续工作。表现层仍显示权威位置，没有把预测位置画到屏幕上。
+这一阶段的限制：服务端在没有输入的 tick 也推进角色，而客户端只在自己有输入时预测一步，两边的步数不同，所以只要有未确认输入，就会出现预测错误。当时 `predict_converged` 在本回路里仍是 0。让客户端按服务端的 tick 预测，需要服务端告诉客户端每个 tick 吃掉了哪个输入，这是后续工作。表现层仍显示权威位置，没有把预测位置画到屏幕上。
 
 ### 后续：空闲帧沿用最近一次输入（2026-12-14，第 1 步）
 
@@ -345,3 +346,55 @@
 回路另断言按住 D 期间服务端 slot 0 的 `ax=8` 帧是连续的一段：空闲帧沿用最近输入，所以横移不会被零输入帧打断。把服务端改回空闲帧用零输入后，横移断成 16 段，回路 RED（第 1 步的单元测试之外，回路也能抓到这一回退）。
 
 剩下的 25–27 次预测错误全部发生在客户端窗口满（8 个未确认输入）而停止产生输入、服务端继续用最近输入推进的空闲帧之后。要让这部分也收敛，客户端需要在预测里插入同样数量的“重复最近输入”步，这需要 `BreakPrediction` 支持预测步与输入 tick 不一一对应，是第 4 步的后半。`predict_converged` 仍为 0。
+
+## 14. 生产客户端按服务端模拟步校正（2026-12-17，当前行为）
+
+本节是第 13 节各阶段的最终接线记录，前文保留当时的失败和证据边界。2026-12-14 设计 §9.1 还记录过一次被丢弃的尝试：客户端在本地窗口满时按自己的帧数补空闲步，预测错误由 25–27 降至 16–20，却出现 3–34 次 `predict_failures`，`predict_converged` 仍为 0。客户端与服务端帧数不是共享时钟，本地猜测还会选择尚未收到的碰撞上下文，因此最终实现只插入 BRPS 实际报告的服务端步，不再使用本地 idle 计数。
+
+### 14.1 原子重复步与三个 tick 坐标
+
+`break_prediction_insert_steps` 在指定 pending 位置插入任意数量的重复步，重复输入的完整字节也写入 pending 环，而不是只重算状态。旧输入倒序后移，受影响后缀全部在 scratch 成功后一次性提交；插入和移位覆盖物理环回绕。回调失败、参数错误或容量不足不会留下部分输入、状态、count 或统计变化。插入项可由 `pending_input` 枚举，`stats.inputs` 仍只计算真实 `apply_input`。
+
+生产 `core_app_remote` 的预测器 tick 现在表示服务端 `sim_step`，不再表示输入 tick。它同时保存两个确认坐标：
+
+- `P`：最后确认的 BRPI 输入 tick；
+- `Q`：最后确认的服务端模拟步，也是预测器的 confirmed tick。
+
+另需区分碰撞上下文 tick：真实输入 `T` 在预测的下一模拟步 `predicted_tick + 1` 应用，其元数据为 `{sim_step, T+1}`；在最后消费输入 `P` 之后插入的重复步使用 `P+1`。容量 64 的 modulo 元数据同时保存绝对模拟步，回调先核对绝对步再选择上下文，避免环槽复用误配。真实输入应用失败恢复对应槽；远程插入备份并在失败时恢复完整元数据双数组。确定性自测中的 `P=1,Q=7,T=2,S=9` 因而已知必须依次记录 idle `(8,2)` 和移位真实输入 `(9,3)`，不能用 `T+1` 代替 idle 的 `P+1`。
+
+### 14.2 BRPS `(T,S,state)` 的精确分支
+
+只有通过既有关卡/session/指纹检查的 BRPS 才进入此状态机：
+
+1. **同输入 `T == P`**：在 `S >= Q` 时插入 `S-Q` 份最后确认输入，位置为首个 pending entry 之前，上下文为 `P+1`；`S-Q=0` 时不插入。随后以 `S` 调用 `break_prediction_reconcile`。旧的“有 pending 就跳过同输入快照并增加 `predict_deferred`”路径已移除。
+2. **确认一个新输入 `T == P+1`**：要求 `S >= Q+1`、BRPI pre-ack 窗口首项就是 `T` 且预测器仍有 pending。先保存将被消费的真实输入字节，在该真实输入前插入 `S-Q-1` 份输入 `P` 的重复步，上下文仍为 `P+1`，再以 `S` 校正。只有校正成功才把保存的字节采用为新的最后确认输入；更晚的真实输入保留，并随移位后的模拟步和各自 `input_tick+1` 上下文重放/等待。
+3. **模拟步倒退 `S < Q`**：增加 `predict_failures` 并保留当前 `(P,Q)`、完整预测历史和较新的状态，不从旧模拟步重建，也不重复插入。
+4. **其它无法证明的映射**：输入 tick 跳变、预期的真实输入缺失、最后确认输入字节不可用、`idle > UINT32_MAX`、容量/上下文/步进失败或 reconcile 非 OK，都进入权威 reset，而不是猜测时序或重复插入。
+
+权威 reset 以最新 `(T,S,state)` 建立容量 64 的预测器，恢复 pre-ack 窗口中输入 `T` 的字节（tick 0 使用有效零输入），并且只按原 BRPI 顺序回放**输入 tick 严格大于 `T`** 的项。回放从 `S+1` 连续分配模拟步，各自使用 `input_tick+1` 上下文；`<=T` 的已确认输入绝不因外层尚未执行 post-snapshot drop 而被重放。回放失败计 `predict_failures`，保留有效权威基线/已成功前缀且不丢 wire 输入；创建分配失败返回 OOM。由时序/历史不可证明触发的 reset 才增加 `predict_timing_resyncs`，初始建立不增加。
+
+### 14.3 完成排空与计数口径
+
+活动 scenario 的 pump 仍在每个新 CSNP 至多产生一个真实移动输入，BRPI 窗口仍为 8，确认后继续重发整个未确认窗口。仅当 `core_app_remote_input_done`（包括既有 fire ACK 完成条件）为真时，level-users 客户端进入完成排空：
+
+- 停止产生新移动输入，不因排空增加 `move_window_full`；继续按原 CSNP 节奏重发剩余窗口，窗口为空后不发送空批次。
+- 正常退出与既有 EOF-to-OK 转换都要求 `move_last_tick == move_acked_tick`、wire pending 为 0、predictor pending 为 0。非零输入场景不能以 NULL predictor 通过；真正零输入场景可以。
+- 等待复用既有 quit `io_timeout_ms`。超时保持 `BREAK_RUNTIME_TIMEOUT`，未完成排空的提前 EOF 仍是错误。其它 scenario 的完成/EOF 分支不变。
+
+`predict_idle_steps` 只在精确 reconcile 成功后累计本次实际插入的服务端重复步；`predict_timing_resyncs` 只计上述权威时序回退。`predict_inputs` 仍只对应真实输入，`predict_deferred` 为 trace 兼容保留但新路径不再增加。`predict_corrections/replayed` 直接来自实际 reconcile 报告；`predict_aligned` 系列仍使用无 idle 的步差公式。`predict_converged` 只在普通成功 reconcile 后、predictor pending 为 0 且预测状态与接受的 76 字节状态完全一致时增加，不在 reset 建立权威状态时伪造一次收敛。
+
+BRPI/BRPS 字节、消息 id、registry、八输入窗口、resend 和 post-snapshot wire acknowledgement/drop 顺序未改；Snowflake 源码及 pin `c72c6285fac34bd0e0f5c5086a1eb0468156d53d` 未改。
+
+### 14.4 实现、评审与实测
+
+实现为 Task 1 `4b0a0cd0be72d9356d51d48f3c381158237b8d9a`、真实插入回绕修正 `f7b4ee1bd17c7246137bb142cbe797ea742c0f92`，Task 2 `5e7b6bd607e7130493e6a9ff75da823bee713517`、NULL guard/元数据回滚修正 `973efe690fec4d03a421753314ca260be21e4a0b`。Task 1 的 controller-approved 初版环 fixture 先在 tick 10/state 9 验证正确确认边界，随后按 `agent-896` 意见改成插入本身就跨物理槽 2、3、0 的 fixture；`agent-897` scoped 复审通过。`agent-899` 接受 Task 2 并指出插入 helper 的 NULL 解引用顺序，`agent-900` 确认 guard 和失败回滚/重试补钉均已 ADDRESSED。Controller 独立复验 Task 1 **19/19**，最终 focused selection **6/6 PASS（8.18 秒）**。
+
+Task 1 的 count 不发布、scratch 提前发布和重复输入写错槽变异均实际 RED，精确恢复后 **19/19**。Task 2 在旧算法取得 strengthened regex RED 和 counters-only 行为 RED；跳过 idle 插入的变异得到 `corrections=14 replayed=27 converged=152 aligned_mispredicted=7 idle=270 timing_resyncs=21` 并 RED。把 idle 上下文从 `P+1` 改成 `T+1` 在单 BRCC 网络场景会假绿，因此现有 loopback 在启动生产双进程前先运行 `CORE_APP_REMOTE_TESTING` 自测；该自测对此变异必然失败，并另覆盖 NULL 参数、完整元数据回滚与成功重试。`nm` 只在 test driver 找到 `core_app_remote_prediction_context_self_test`，生产 `core_app` 无此符号。
+
+实测值按运行分别记录，不把 idle 数当成固定常量：
+
+- drain 后首个完整 focused **6/6 PASS（8.22 秒）**：`last=acked=33 reconciles=540 corrections=0 replayed=0 converged=1 failures=0 deferred=0 aligned=33 idle=507 timing_resyncs=0`；额外 **5/5 PASS（4.01 秒）** 的第五次为 `reconciles=542 idle=509`，其余关键零/一计数相同。
+- 最终恢复后的 focused **6/6 PASS（8.09 秒）**：`last=acked=33 reconciles=599 corrections=0 replayed=0 converged=1 failures=0 deferred=0 aligned=33 aligned_mispredicted=0 idle=566 timing_resyncs=0`。
+- Snowflake ASan+UBSan direct suites为 prediction **19/19**、transport **175/175**、runtime **149/149**、remote input **27/27**、session **10/10**，无 sanitizer/leak 诊断。最终自测/loopback 也为 PASS；一次最终 sanitizer trace 为 `last=acked=27 corrections=0 replayed=0 converged=1 failures=0 deferred=0 aligned=27 aligned_mispredicted=0 idle=781 timing_resyncs=0`。NULL/rollback follow-up 的普通 loopback **1/1（0.79 秒）**、sanitizer loopback **1/1（0.86 秒）**，均无 sanitizer/leak 诊断。
+
+这些证据关闭的是现有生产 Linux loopback 中已确认历史的 idle-step 缺口，不表示 target-step scheduling、任意延迟/丢拍下零校正、预测渲染、通用多人、动态 Cry、跨机、原生平台或全进程 Lua/core_app TSan 已交付。Task 3 的 whole-slice 独立评审、完整 CTest、最终合同和远端交付仍分别待执行；可选 reset-filter/drain 故障 fixture 与预存 vendored-Lua `tmpnam` 警告保留在台账。

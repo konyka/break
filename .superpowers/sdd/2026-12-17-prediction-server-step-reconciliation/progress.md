@@ -181,3 +181,35 @@ Task 2 implementation commit: `5e7b6bd607e7130493e6a9ff75da823bee713517`. Review
 The existing deterministic self-test additionally requires NULL-client/NULL-predictor INVALID results, callback-failure insertion FAILED with byte-identical metadata arrays and unchanged generic pending/state, then a successful retry recording `(10,2)`. Original `(8,2)/(9,3)` checks and mutation sensitivity remain unchanged.
 
 Ordinary direct self-test and real loopback pass 1/1; Snowflake ASan/UBSan self-test and loopback pass 1/1 with no diagnostics. The only ordinary linker warning is the pre-existing vendored Lua `tmpnam` warning. No new target, production hook, drain EOF fixture, or Lua change was made. `git diff --check` is clean; exact commands/output and self-review are appended to `task-2-report.md`.
+
+### Task 2 independent acceptance
+
+`agent-899` returned Spec compliant / Task quality Approved with no Critical/Important. Its null-guard Minor was fixed in `973efe690fec4d03a421753314ca260be21e4a0b`, adding direct NULL and failed-insertion metadata rollback/retry coverage. `agent-900` scoped re-review confirmed both ADDRESSED with no new breakage. Controller independently rebuilt selected targets and ran the focused selection after that fix: **6/6 PASS in 8.18 seconds**, closing the runtime-evidence ⚠️.
+
+Task 2: minor (deferred): additional reset-filter and drain early-EOF/timeout regression cases could broaden coverage; these paths have code review but no new dedicated network fault fixture in this slice. Final whole-slice review should triage.
+Task 2: minor (deferred): pre-existing vendored-Lua `tmpnam` linker warning; no vendored/build change in this slice.
+Task 2: complete (commits f7b4ee1..973efe6, independent review and scoped re-review clean)
+Task 3 base: 973efe690fec4d03a421753314ca260be21e4a0b
+
+# Task 3 progress
+
+## Step 1: documentation synchronization
+
+Base/HEAD was `973efe690fec4d03a421753314ca260be21e4a0b` on authorized `master`. The pre-existing uncommitted Task 2 independent-acceptance ledger above was preserved. No worktree, production/test edit, push, full CTest, final contract run, or whole-slice review was performed in this Step 1 dispatch.
+
+Updated the seven design/status/plan files plus this ledger:
+
+- `docs/design/client_prediction.md`: current 19-case generic insertion contract, real input vs simulation/context ticks, exact BRPS branches, backward-step rejection, authoritative reset, bounded drain, counters, implementation/review evidence. Earlier local-idle and staged zero-convergence records remain dated history; the old same-tick paragraph is explicitly labeled as a historical strategy.
+- `docs/design/online_session_network.md`: the 2026-12-14 prediction-gap summary now records its dated boundary and the 2026-12-17 current behavior without rewriting older entries.
+- `docs/design/cryengine_parity.md`: added `CRY-NETWORK-REMOTE-PREDICTION-IDLE-RECONCILE-001` with only source-derived + unit/focused + real production-server/production-client Linux loopback evidence.
+- `docs/design/core_app_integration.md` and `docs/design/input_extended.md`: added the real-input/sim_step/context-tick distinction and completion behavior where remote movement is described.
+- `docs/Implementation_Status.md`: appended implementation, TDD, task-scoped review, focused/repeat/mutation/sanitizer evidence and remaining gates.
+- `docs/superpowers/plans/2026-12-17-prediction-server-step-reconciliation.md`: marked Task 1/2 steps and Task 3 Step 1 complete; recorded the controller-approved tick-10 fixture correction, true insertion wrap, bounded drain, deterministic self-test, and NULL-guard/rollback follow-up. Task 3 Steps 2–4 remain unchecked.
+
+Current contract decisions copied from the accepted implementation and reports: insertion includes repeated input bytes and is atomic across ring wrap; `(P,Q)` tracks confirmed input/simulation coordinates; same input inserts `S-Q`, one new input inserts `S-Q-1`; real `T` uses context `T+1` while idle `P` uses `P+1`; `S<Q` preserves newer history; reset replays only original input ticks strictly greater than the snapshot tick; completion requires last==acked and empty wire/predictor pending; counters measure actual successful work/fallbacks; the self-test is test-only; BRPI/BRPS/Snowflake/pin are unchanged.
+
+Evidence was transcribed by run rather than normalized to a single idle count. The ordinary observations include 8.22-second focused 6/6 with idle 507/reconciles 540, the fifth additional repeat with idle 509/reconciles 542, and final 8.09-second focused 6/6 with idle 566/reconciles 599. Controller acceptance remains Task 1 19/19 and final focused 6/6 in 8.18 seconds. The final sanitizer observation has last=acked=27 and idle 781; the later ordinary/sanitizer guard-follow-up loopbacks passed in 0.79/0.86 seconds. Exact mutation counters, sanitizer direct counts, review IDs agent-896/897 and agent-899/900, and restoration hashes are now in `Implementation_Status.md` and the design records.
+
+Pre-ledger `git diff --check` exited 0. Searches found only explicitly dated/staged zero-convergence history in the named documents. They also found `engine/apps/core_app/core_app_remote.h:129` still saying `same-tick snapshots skipped while inputs pend`; this is a stale current source comment, left unchanged because production edits are prohibited in this dispatch. It is recorded in `Implementation_Status.md` for an authorized follow-up and final-review triage.
+
+Task 3 remaining gates: fresh whole-slice review, complete build/CTest (684 registered target), 3/3 final contracts, and remote delivery. Deferred Minor items remain the optional reset-filter/drain fault fixtures and pre-existing vendored-Lua `tmpnam` warning. No target-step scheduling, arbitrary-latency zero corrections, predicted rendering, general multiplayer, dynamic Cry, native-platform, cross-machine, or full-process Lua/core_app TSan claim was added. Documentation commit SHA and final command results are recorded in `task-3-report.md`.
