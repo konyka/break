@@ -525,6 +525,8 @@ Reviewer `agent-903` returned Ready to merge: With fixes with two Important find
 
 - [ ] **Step 3: Run complete verification**
 
+Full-gate follow-up corrected the turn-move test's connection-duration-dependent final sample to the original bounded 255-sample direction window, preserving all wire and displacement assertions without changing production or scenarios. Step 3 remains pending a complete run.
+
 ```bash
 cmake --build build-predict -j16
 ctest --test-dir build-predict --output-on-failure -j16

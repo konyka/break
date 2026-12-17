@@ -281,3 +281,117 @@ The identical sanitizer loopback immediately passed 1/1 in 0.85 seconds when rer
 - The optional move-drain early-EOF/timeout fixture was not added because the brief classifies it as optional Minor.
 - The concurrent-lane loopback position-threshold failure described above remains an observed timing-sensitive test concern; the required isolated loopback and sequential focused selections pass.
 - The vendored Lua `tmpnam` linker warning remains pre-existing and unrelated to these changes.
+
+
+## Turn-move full-gate investigation after `e593bee5`
+
+### Controlled drain comparison
+
+The checkout began clean at `e593bee5fccd251645bfe4e0d7481a82bae91c72`. Saved `core_app_remote.c`, the remote driver, turn-move CMake test, and scenario under `build-predict/final-review-turn-drain-investigation/`. The pre-mutation `core_app_remote.c` SHA-256 was `297fabbe41b3bff63e9464b3499e93997a7769194663ddfe441135dce4f7f792`; the driver/test/scenario also had matching saved-copy hashes and no Git diff.
+
+Current source was rebuilt and run with:
+
+```bash
+ctest --test-dir build-predict --output-on-failure -R '^test_core_app_network_remote_turn_move$'
+```
+
+The only temporary mutation replaced the body of `remote_move_drained` with `(void)client; return true;`. `core_app` and the turn-move test/assertions/scenario were otherwise unchanged. After rebuilding and running the same test, the saved original source was copied back immediately and the normal `core_app` target was rebuilt.
+
+Both runs reached the endpoint assertion at `test_core_app_remote_turn_move.cmake:72`, which proves `server_rc=0` and `client_rc=0`; a nonzero result would have failed the earlier line-35 return-code gate. Both server traces also had `applied=33`, `accepted=33`, `apply_failed=0`, and `rejected=0`.
+
+Current, unmodified behavior:
+
+```text
+CTest result: FAIL, z moved 5 m (0.0105429534 -> 5.88293982)
+rotated samples: 558, first tick 367, last tick 924
+first: x=0.984343588 z=0.0105429534
+last:  x=47.9635086 z=5.88293982
+actual moved_x=46.979165012 moved_z=5.872396867; x/z=7.999998311
+integer assertion values: moved_x=47 moved_z=5
+client: move_last_tick=33 move_acked_tick=33 move_character_x=20.8050766
+prediction: reconciles=562 corrections=0 replayed=0 converged=1 failures=0
+            deferred=0 aligned=33 aligned_mispredicted=0 idle_steps=529 timing_resyncs=0
+```
+
+Drain-bypass behavior:
+
+```text
+CTest result: FAIL, z moved 4 m (0.0105429534 -> 4.7443099)
+rotated samples: 450, first tick 369, last tick 818
+first: x=0.984343588 z=0.0105429534
+last:  x=38.8544693 z=4.7443099
+actual moved_x=37.870125712 moved_z=4.733766947; x/z=7.999997917
+integer assertion values: moved_x=38 moved_z=4
+client: move_last_tick=33 move_acked_tick=25 move_character_x=12.0333643
+prediction: reconciles=451 corrections=0 replayed=0 converged=0 failures=0
+            deferred=0 aligned=25 aligned_mispredicted=0 idle_steps=426 timing_resyncs=0
+```
+
+The bypass therefore shortened this sampled trajectory by 108 rotated samples and moved the last sample from tick 924 to 818, but did not change the test result: both runs failed `moved_z < 3`. The additional current-versus-bypass displacement was `x=9.109039300`, `z=1.138629920`, again with ratio `7.999999947`. Bypassing also intentionally lost drained convergence (`25/33`, `converged=0`) while retaining zero corrections, failures, and timing resyncs.
+
+### Finding and fix location
+
+The test's original commit `3bbddc0a9c4aae0660f2c8c47c92cb3572535ade` describes the contract as rotated input producing motion mostly along `+x`, with a representative 255-frame run ending at `x=22.41,z=2.69`. The test file has no later edits. Its regex selects every server `slot=0 ax=8 ay=1` frame and measures to the last one, so it includes repeated idle-input frames as well as the 33 real wire inputs; the fixed `moved_z < 3` value consequently measures connection/trajectory duration as well as direction.
+
+The drain hypothesis is only partially supported: bypassing the gate shortened the sampled path, but the same assertion still failed. Movement remained x-dominant with the expected approximately 8:1 x/z ratio in both runs and across the drain-added suffix. Prediction remained exact, and there is no controlled evidence of a production direction or reconciliation defect.
+
+The immediate failure mechanism is confirmed to be the test's variable last-idle endpoint combined with a fixed whole-metre z limit. The correct follow-up belongs in test measurement: use a semantically bounded active-input/fixed-sample window and directly check the intended x-dominant direction while retaining the rotated-wire and sufficient-x-displacement checks. Raising the z cap or changing production drain/reconciliation behavior would not address that measurement mismatch. This comparison does not establish which historical/scheduling difference makes even the bypass run longer than the original representative 255-frame run; no broader production mutation or bisection was performed.
+
+### Restoration
+
+`core_app_remote.c` matches its saved original byte-for-byte (`cmp` exit 0) with the original SHA-256 above, and the normal target rebuilt successfully. Driver/test/scenario files remained unchanged. Saved current/bypass traces are in the investigation directory under `build-predict`; no generated file or mutation is staged. No assertion or production behavior was permanently changed, and no commit or push was created for this investigation.
+
+
+## Turn-move bounded-window correction and verification
+
+Implemented the test-only correction established by the preceding controlled comparison. `test_core_app_remote_turn_move.cmake` now requires at least 255 rotated samples and selects sample indices 0 and 254 instead of the final sample in the connection. Its status line explicitly says `255-sample window=0..254` and still reports the total rotated-sample count. The comment records that later repeated idle frames must not make direction depend on connection/drain duration.
+
+All rotated-wire and no-unrotated-input checks remain present. The original integer `moved_x > 5` and `moved_z < 3` assertions are unchanged, as are production logic, BRPI/BRPS, Snowflake, scenarios, and the exact level-user prediction/convergence/drain assertions. The existing full/isolated failures documented above are the RED evidence.
+
+### Ordinary GREEN
+
+Rebuilt `core_app` and `test_core_app_remote_driver`, then ran:
+
+```bash
+ctest --test-dir build-predict --output-on-failure -V \
+  -R '^(test_core_app_network_remote_turn_move|test_core_app_network_remote_level_user_move)$'
+```
+
+Result: **2/2 PASS**, 0 failures, 1.61 seconds. Actual status output:
+
+```text
+production turned movement: 255-sample window=0..254 rotated_frames=552 x 0.984343588 -> 22.4075928 z 0.0105429534 -> 2.6884501
+production level-user movement: strafes=621 applied=33 acked=33 x 0.899999976 -> 53.6849365 client_x=21.980278 contexts_matched=571 predicted=33 reconciles=570 replayed=0 converged=1 deferred=0 aligned=33 idle_steps=537 timing_resyncs=0 predict_x=21.980278
+```
+
+The turn window restores the original representative displacement while 552 total samples remain visible in the status. Level-user still drains all 33 inputs and converges exactly with zero timing resyncs.
+
+Twenty-repetition command:
+
+```bash
+ctest --test-dir build-predict --repeat until-fail:20 --output-on-failure \
+  -R '^test_core_app_network_remote_turn_move$'
+```
+
+Result: **20/20 PASS**, no failures, 15.62 seconds. CTest printed 19 repeated `Test #310 ... Passed` lines followed by the final `1/1 Test #310 ... Passed` line.
+
+### Snowflake ASan/UBSan GREEN
+
+Rebuilt `core_app` and `test_core_app_remote_driver` in `build-aoi-asan`, then ran:
+
+```bash
+ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+  ctest --test-dir build-aoi-asan --output-on-failure -V \
+    -R '^(test_core_app_network_remote_turn_move|test_core_app_network_remote_level_user_move)$'
+```
+
+Result: **2/2 PASS**, 0 failures, 2.02 seconds, with no AddressSanitizer, UndefinedBehaviorSanitizer, or leak diagnostics. Actual status output:
+
+```text
+production turned movement: 255-sample window=0..254 rotated_frames=360 x 0.984343588 -> 22.4075928 z 0.0105429534 -> 2.6884501
+production level-user movement: strafes=303 applied=33 acked=33 x 0.899999976 -> 26.6552277 client_x=26.6552277 contexts_matched=732 predicted=33 reconciles=731 replayed=0 converged=1 deferred=0 aligned=33 idle_steps=698 timing_resyncs=0 predict_x=26.6552277
+```
+
+The sanitizer turn run produced the same bounded endpoints from 360 total samples, directly demonstrating independence from later connection-duration variation. Level-user again retained exact convergence and drain behavior.
+
+The design/plan notes record only the full-gate measurement issue and bounded-window correction. This was a focused test/docs correction; no complete CTest or remote-delivery claim is added.

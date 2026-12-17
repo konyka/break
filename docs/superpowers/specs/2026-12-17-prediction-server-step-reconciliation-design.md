@@ -127,6 +127,10 @@ Run the strengthened loopback before implementation and record the actual RED ca
 
 Run related prediction, core_app remote/transport/runtime and remote-input regressions, then independent review and full build/CTest. The current full registration is 684 tests; this slice adds cases inside existing executables and should preserve that count, which must be verified rather than assumed.
 
+### Full-gate turn-movement measurement correction
+
+The full gate exposed that `test_core_app_network_remote_turn_move` measured direction through a connection-duration-dependent final idle sample. The test now requires at least 255 rotated samples and measures sample 0 through sample 254 while retaining every wire assertion and the original `moved_x > 5` and `moved_z < 3` checks; production logic and scenarios are unchanged.
+
 ## Documentation and scope
 
 Update `break_prediction.h`, affected source comments, `client_prediction.md`, `online_session_network.md`, `cryengine_parity.md`, `core_app_integration.md`, `input_extended.md` where it describes remote movement, and `Implementation_Status.md`. Preserve earlier failed-attempt history, but mark the current behavior and evidence separately.

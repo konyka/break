@@ -306,3 +306,16 @@ A post-documentation run that launched ordinary and sanitizer CTest lanes concur
 - Optional Minor move-drain early-EOF/timeout coverage was not added. The concurrent-lane loopback position-threshold failure remains an observed timing-sensitive test concern despite isolated/sequential GREEN. The vendored Lua `tmpnam` warning remains unrelated. Complete build/CTest, final contracts and remote delivery are not claimed in this dispatch.
 
 Final review fix wave: implementation and requested focused verification complete; scoped re-review and Task 3 final gates remain pending.
+
+
+## Turn-move full-gate measurement correction
+
+The controlled drain comparison recorded in `final-review-fix-report.md` showed that normal and drain-bypass runs both retained approximately 8:1 x/z movement, while their final-sample duration differed and both failed the old z cap. The correction is test-only: `test_core_app_remote_turn_move.cmake` requires at least 255 rotated samples, compares indices 0 and 254 instead of the connection's final sample, reports `255-sample window=0..254`, and documents why later idle frames are excluded from this direction measurement. Every rotated/no-unrotated-wire assertion and the original `moved_x > 5`, `moved_z < 3` checks remain unchanged. No production, BRPI/BRPS, Snowflake, scenario, or level-user convergence/drain assertion changed.
+
+Ordinary `ctest --test-dir build-predict --output-on-failure -V -R '^(test_core_app_network_remote_turn_move|test_core_app_network_remote_level_user_move)$'` passed **2/2** in 1.61 seconds. Turn status: 552 total samples, window `x=0.984343588 -> 22.4075928`, `z=0.0105429534 -> 2.6884501`. Level-user status: applied=acked=33, reconciles=570, replayed=0, converged=1, deferred=0, aligned=33, idle=537, timing_resyncs=0.
+
+`ctest --test-dir build-predict --repeat until-fail:20 --output-on-failure -R '^test_core_app_network_remote_turn_move$'` passed **20/20** in 15.62 seconds.
+
+Snowflake ASan/UBSan with `ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` passed the same two tests **2/2** in 2.02 seconds with no sanitizer/leak diagnostics. Turn status: 360 total samples and the same bounded endpoints `x=22.4075928`, `z=2.6884501`. Level-user status: applied=acked=33, reconciles=731, replayed=0, converged=1, deferred=0, aligned=33, idle=698, timing_resyncs=0.
+
+Design/plan contain a short full-gate measurement correction note and retain complete verification as a separate pending gate. Full commands and actual outputs are appended to `final-review-fix-report.md`.
