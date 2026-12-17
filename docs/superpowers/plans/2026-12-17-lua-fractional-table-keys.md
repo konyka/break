@@ -218,6 +218,8 @@ ctest --test-dir build-predict \
 
 Require **684 tests, 0 failures, 4 configuration skips**, then **3/3** contracts. Request independent review of truncation, range boundaries, sibling-order independence and unchanged rollback. Fix Critical/Important findings through failing tests before pushing.
 
+Actual result: the new fractional-key test first produced **11 passed/1 failed**, then reached table **12/12**, value **34/34**, module **28/28** in ordinary and Snowflake+ASan+UBSan runs without sanitizer/leak diagnostics. Direct follow-up coverage verifies negative infinity and negative out-of-range rejection with the same totals. The full build succeeded; CTest completed **684 tests with 0 failures and 4 configuration skips in 234.32 seconds**, followed by **3/3** final contracts in 49.72 seconds. Whole-slice reviewer `agent-876` returned **Ready to merge: Yes** with no Critical/Important/Minor findings.
+
 - [ ] **Step 4: Push and verify remote identity**
 
 Fetch `origin`, rebase only if necessary and rerun affected checks. Push `master`; require clean status, `0 0` left/right count and identical local/remote SHA. Do not create a PR, new worktree or force-push. Do not mark the overall CryENGINE parity goal complete.
