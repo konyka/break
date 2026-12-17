@@ -227,6 +227,15 @@ Completion evidence distinguishes real implementation and fake/device tests from
 
 本地只读 API `core_app_remote_prediction_world()` 仅在 predictor、有效保存状态、mirror 和唯一 `remote_own_slot` 同时有效时返回 prediction mirror，否则返回权威 `presentation_world`。只有该唯一 AUTH 身份实体的组件 13/14/15 被预测位置覆盖，组件 16、身份、视角组件及其它实体保持权威值。缺失/重复身份不写其它实体并回退；恢复唯一身份且 projection 成功后才恢复 prediction view。权威提交先 clone/replace mirror，再重应用预测，OOM/FAILED/trace 错误沿现有 remote step 传播。
 
-`network_client_prediction_present` 的 `authoritative=` 来自权威 presentation World，previous mirror 值只用于 duplicate suppression。普通 focused turn/level **2/2**、相关回归 **5/5**、额外 repeat **5/5**，ASan+UBSan direct **380/380** 加真实 turn/level **2/2** 已通过；Controller 独立运行两个 self-tests 与 turn/level **2/2**。普通和 sanitizer loopback 分别观测 620/726 present records，`present_x==predict_x`；这些是运行计数，不是 canonical 值，中间 **246/255** turn observation 仍保留。
+`network_client_prediction_present` 的 `authoritative=` 来自权威 presentation World。持久 observation 保存完整 `(entity,predicted,authoritative)` tuple，每个实际变化都更新，包括 predicted==authoritative；只有 pair-change 且二者不同才发射，equality update 使后续 re-divergence 可观察。Previous mirror position 只控制是否写组件。真实 loopback 验证每条 triple 不同，**不要求 last emitted x == final `predict_x`**；最终 stats/convergence 断言保持。普通 focused turn/level **2/2**、相关回归 **5/5**、额外 repeat **5/5**，ASan+UBSan direct **380/380** 加真实 turn/level **2/2** 已通过；Controller 独立运行两个 self-tests 与 turn/level **2/2**。早期普通和 sanitizer loopback 分别观测 620/726 present records 及各自 `present_x==predict_x`，这些只是历史运行观测，不是当前相等要求，也不是 canonical 值；中间 **246/255** turn observation 仍保留。
 
 当前 `--connect` **没有 renderer/render loop**，所以这里的“presentation”是本地 World/API 状态，不是 GPU 或屏幕输出。whole-slice 终审、完整 CTest/最终合同和远端交付尚未在本 Step 1 执行；完整 mirror 合同和计数见 `client_prediction.md` §15。
+
+
+### Presentation 评审修复与 code-HEAD 证据（2026-12-18）
+
+`agent-912`/`agent-913` 的 whole-slice/scoped review 由 `a43bd93b915e063b10653f93b75d54c8684e1f07` 关闭 trace pair-change/equality finding；三条确定性 refresh 记录覆盖相同 refresh、authoritative-only change、equality suppression 和 re-divergence。输入产生仍不读取 prediction mirror，最终相等时不发射，不改变 scenario/BRPI/BRPS 语义。
+
+`320e6c212e9af7fc1f07e552137f030fc2ba4117` 另以独立 `refresh_result` 修复初始实现的 ACK 生产回归，`agent-915` 确认 ADDRESSED；world trace 失败现在保持 FAILED 且在 controls 前返回，`remote_auth` 为 first/second FAILED、`acks=0`。Test-only `fd244292e3351ed04729e9dce5189dda1838bda1` 是独立 projectile fixture stabilization，仅改变单个测试的既有 scenario 选择并保留最初 25 个输入状态及 sibling registrations，`agent-916` 确认合理；它不是生产 projectile 修复。
+
+Controller 在 clean code HEAD `fd244292` 取得 **684 registered = 680 PASS + 4 configuration SKIP + 0 FAIL（234.70 秒）** 和三项 contracts **3/3（49.35 秒）**，Task 2 Step 2/3 完成。一次中间 fire-sequence 缺 damage、孤立 rerun 通过，连同 246/255 turn observation 保留。Step 4 最终 documentation-HEAD 门禁和 Step 5 远端身份仍 PENDING；可选 failure-injection/reset-drain hardening 与预存 tmpnam 警告继续 deferred，无渲染/GPU、完整 parity、任意延迟、动态 Cry、原生平台、跨机或 CI 结论。

@@ -179,7 +179,7 @@ nm -g --defined-only build-predict/core_app | grep core_app_remote_prediction_vi
 nm -g --defined-only build-predict/test_core_app_remote_driver | grep ' T core_app_remote_prediction_view_self_test'
 ```
 
-Require direct self-test exit 0, real turn/level **2/2**, no production self-test symbol and one test-driver symbol. Verify final present x equals `predict_x`, `last==acked`, exact convergence, zero timing resyncs, and all original checks.
+Require direct self-test exit 0, real turn/level **2/2**, no production self-test symbol and one test-driver symbol. Validate every emitted prediction/authoritative triple for inequality; do not require the last emitted x to equal final `predict_x`, because final equality is suppressed. Verify final stats' predicted/authoritative positions, `last==acked`, exact convergence, zero timing resyncs, and all original checks.
 
 - [x] **Step 5: Run regressions, sanitizer and mutation checks**
 
@@ -231,11 +231,17 @@ git add engine/apps/core_app/core_app_remote.c engine/apps/core_app/core_app_rem
 
 Document the independent prediction mirror, getter fallback, components 13/14/15 only, authoritative commit/reapply ordering, identity/OOM behavior, snapshot invariance and test-only coverage. Add `CRY-NETWORK-REMOTE-PREDICTION-PRESENTATION-001` with only source-derived + unit/focused + real production-server/production-client Linux loopback evidence. State prominently that the current `--connect` path has no renderer and this is not a GPU/rendered claim. Preserve all prior correction/drain history and deferred Minor items.
 
-- [ ] **Step 2: Obtain whole-slice independent review**
+- [x] **Step 2: Obtain whole-slice independent review**
 
 Review the design, plan, ledger and `git diff 2566d1e2..HEAD` plus uncommitted docs. Focus on ownership/lifecycle, authoritative snapshot invariance, prediction/authoritative ordering, local identity, fallback/error semantics, test-hook isolation, evidence that prediction is actually ahead, and the fact no renderer is claimed. Fix Critical/Important findings through failing tests and scoped re-review.
 
-- [ ] **Step 3: Run complete verification and final HEAD gate**
+**Completed review and scoped fix rounds:**
+
+- `agent-912` found the pair-change/equality trace defect. `a43bd93b915e063b10653f93b75d54c8684e1f07` adds the persistent observation tuple and differing-only pair-change emission; `agent-913` confirmed ADDRESSED with no new breakage. The deterministic three-record fixture covers identical-refresh suppression, authoritative-only change, equality suppression and re-divergence.
+- GDB evidence then proved that the initial presentation implementation could overwrite the commit block's FAILED sentinel with refresh success and send an ACK after a read-only world-trace failure. `320e6c212e9af7fc1f07e552137f030fc2ba4117` introduces separate `refresh_result` handling; `agent-915` confirmed ADDRESSED. `remote_auth` now reports first/second FAILED with `acks=0`.
+- `agent-916` confirmed that `fd244292e3351ed04729e9dce5189dda1838bda1` is justified test-only fixture stabilization for the separate full-suite projectile trajectory issue, not a production projectile fix. Only the existing scenario selected by `test_core_app_network_remote_projectile_production` changed; sibling registrations and all production assertions remain intact.
+
+- [x] **Step 3: Run complete code-HEAD verification**
 
 ```bash
 cmake --build build-predict -j16
@@ -247,10 +253,14 @@ git diff --check
 git status --short
 ```
 
-Require **684 registered tests, 0 failures, 4 configuration skips** and **3/3** contracts, recording actual timings. Commit final docs and rerun the full build/CTest/contracts on that exact documentation HEAD.
+Controller completed the full build and unfiltered CTest on clean committed code HEAD `fd244292e3351ed04729e9dce5189dda1838bda1`: **684 registered = 680 PASS + 4 configuration SKIP + 0 FAIL in 234.70 seconds**. The skips are `test_d3d12_dependency_gate`, `test_core_app_nm_missing`, `test_core_app_nm_unsupported`, and `test_core_app_nm_symbol_missing_unsupported`. `test_core_app_contract_compat`, `test_core_app_naming_contract`, and `test_source_encoding` passed **3/3 in 49.35 seconds**. `git diff --check` and `git status --short` were clean. An intervening full run also had one `test_core_app_network_remote_input_fire_sequence` missing-damage failure whose isolated rerun passed; retain that observation and the earlier 246/255 turn sample without claiming all network timing sensitivity is gone.
 
 **Test-only projectile fixture stabilization (follow-up):** repeated full-suite `fire_only_single_retire` failures used `core_app_network_loopback.scenario`, whose forward-only shooter is still falling at tick 208 (`z=17.680027`, `y=-0.955323935`) and can leave the combat area before a delayed launch. Controlled A/B ran the unmodified production CMake script with the existing `core_app_remote_fire_view_server.scenario`, which preserves the header/seed/level/fixed timestep and W-held state through fixture frame 25, then alternates W/S. It passed the actual spawn/shot/damage/retire and normal-close assertions with `projectile_blocked=0`; at tick 208 its shooter remains at `z=2.55000091`. Change only the single `test_core_app_network_remote_projectile_production` scenario registration to that existing fixture. Do not change production code, protocol, shared scenarios, lethal/reload/inflight registrations, or event/health/blocked assertions. Verification: production plus three siblings **4/4**, changed test **20/20**, and Snowflake ASan/UBSan changed test **1/1** with no diagnostics.
 
-- [ ] **Step 4: Push and verify remote identity**
+- [ ] **Step 4: Run the final documentation-HEAD complete gate**
+
+After committing the final documentation, rerun the complete build, unfiltered CTest and the same three contracts on that exact documentation HEAD. Require **684 registered tests, 0 failures, 4 configuration skips** and **3/3** contracts, recording actual timings plus clean `git diff --check` and `git status --short`. Do not reuse the code-HEAD `fd244292` result as this final documentation-HEAD gate.
+
+- [ ] **Step 5: Push and verify remote identity**
 
 Fetch `origin`; rebase and rerun affected gates only if behind. Otherwise `git push origin master`. Require clean status, left/right **0 0**, and matching local/`ls-remote` SHA. Do not force-push, create a PR, modify Snowflake or mark the overall CryENGINE parity goal complete.

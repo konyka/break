@@ -440,14 +440,14 @@ projection 也只通过 `remote_own_slot` 选择本地实体。缺失或重复 A
 ### 15.2 本地投影、权威提交和失败顺序
 
 - 只把保存的 `predicted.character.position` 写入本地实体的组件 **13/14/15**。组件 16、AUTH 身份、session、schemas、所有其它组件及其它实体保持权威值。
-- `network_client_prediction_present` 的 `authoritative=` 三元组始终只读自 `presentation_world`。旧的 prediction-mirror 三元组仅用于重复 trace 抑制，不能冒充权威值。因此连续两次无权威提交的 projection 仍报告同一真实权威位置，重复相同预测不新增记录。
+- `network_client_prediction_present` 的 `authoritative=` 三元组始终只读自 `presentation_world`。持久 `CoreAppRemotePredictionObservation` 保存 `(entity,predicted,authoritative,valid)`，跨 mirror replacement 保留，并在 level 初始化/rebaseline 和 predictor teardown/reset 时清零。每次实际 tuple 变化都更新 observation，包括 predicted == authoritative；只有 tuple 变化且 predicted != authoritative 才发 trace。相等状态因此不发射，但会更新观察值，使之后重新分叉仍能发射。旧 mirror 位置只决定是否要写组件，不再决定 trace；它也不能冒充权威值。
 - 每次权威 `world_replace_contents(presentation_world, staging)` 成功后，先从已提交的权威 World 深拷贝临时 mirror，再原子替换 `prediction_world`，最后才重应用保存的预测。其它实体和组件先刷新到权威值，本地 13/14/15 再保持预测。
-- 临时 clone 失败返回 `BREAK_RUNTIME_OOM`，mirror replace 失败返回 `BREAK_RUNTIME_FAILED`，临时对象均销毁；本地位置存储或 trace 失败也返回 FAILED 并由预测输入、快照、提交和 drain 调用链传播。已经成功的权威提交保持有效，但 remote step 失败，不把未刷新的 mirror 当作成功结果。
+- 临时 clone 失败返回 `BREAK_RUNTIME_OOM`，mirror replace 失败返回 `BREAK_RUNTIME_FAILED`，临时对象均销毁；本地位置存储或 trace 失败也返回 FAILED 并由预测输入、快照、提交和 drain 调用链传播。refresh 结果使用独立 `refresh_result`：失败时复制到 commit block 的 `result` 并跳到 `committed`，成功时保留原有 FAILED sentinel 直到 `network_client_world` trace 成功。后续只读 trace 失败必须在 controls 前返回，不能因 refresh success 覆盖 sentinel 而发送 ACK。已经成功的权威提交保持有效，但 remote step 失败，不把未刷新的 mirror 当作成功结果。
 - `remote_send_view` 仍 clone `presentation_world`，权威 snapshot id/tick/schema hash/entity count、BRPI/BRPS/BRWD/BRCC、registry、Snowflake/pin 和 outbound 行为不因 prediction mirror 改变。
 
 ### 15.3 test-only、focused、真实 loopback 与 sanitizer 证据
 
-确定性 `core_app_remote_prediction_view_self_test` 只在 `CORE_APP_REMOTE_TESTING` 编译，使用真实 World/schema/snapshot/predictor/projection/refresh helper。它覆盖预测前权威回退、精确本地 `7/8/9`、组件 16 和其它实体不变、完整保存状态、权威 snapshot id/tick/hash/entity count 不变、提交后预测重应用、缺失/重复身份的 distinct-state 回退与恢复、无效状态及 predictor teardown 回退。评审补强的 trace fixture 连续投影 `17/18/19`、`27/28/29`，要求恰好两条记录且二者均为 `authoritative=1,2,3`，再次投影第二个状态不产生第三条。生产 `core_app` 无该 self-test 符号，test driver 恰有一个对应 `T` 符号；未新增 CTest registration。
+确定性 `core_app_remote_prediction_view_self_test` 只在 `CORE_APP_REMOTE_TESTING` 编译，使用真实 World/schema/snapshot/predictor/projection/refresh helper。它覆盖预测前权威回退、精确本地 `7/8/9`、组件 16 和其它实体不变、完整保存状态、权威 snapshot id/tick/hash/entity count 不变、提交后预测重应用、缺失/重复身份的 distinct-state 回退与恢复、无效状态及 predictor teardown 回退。评审补强的 trace fixture 连续投影 `17/18/19`、`27/28/29`，要求恰好两条记录且二者均为 `authoritative=1,2,3`，再次投影第二个状态不产生第三条。后续 refresh fixture 先要求两个相同权威 refresh 只发第一条，再让 authoritative-only 变为 `110/111/112` 发第二条，predicted==authoritative 时不发，最后回到 `7/8/9` 与 `110/111/112` 发第三条；总计三条，第二/三条文本相同是因为中间发生了未发射的 equality transition。生产 `core_app` 无该 self-test 符号，test driver 恰有一个对应 `T` 符号；未新增 CTest registration。
 
 `agent-908` 找到的两项 Important 是旧实现从 prediction mirror 读取 `authoritative=`，以及缺失/重复身份仍让 getter 暴露旧预测；分别先以 `successive_projection_trace` 和 `missing_identity_fallback` RED 复现，再由 `2c7bf93a` 修复。`agent-909` scoped 复审确认两项 ADDRESSED、无新 Critical/Important。Controller 也独立运行两个 self-tests 和生产 turn/level **2/2**。
 
@@ -467,4 +467,33 @@ Snowflake ASan+UBSan 以 leak detection 和 UBSan halt-on-error 运行：两个 
 
 ### 15.4 与未来渲染的边界及待办
 
-当前 `--connect` 仍只 create/run/destroy remote client 并写 trace，**没有 renderer 或 render loop**。本项交付的是可供后续表现消费者读取的 World/API 和真实投影证据，不是 GPU、窗口、截图或 rendered-remote 验收。Task 2 Step 1 只同步文档；whole-slice 独立终审、完整 684-test/三合同门禁、最终 documentation HEAD 复验和远端交付仍待 Step 2–4。既有可选 reset-filter/drain 故障 fixture 和 vendored-Lua `tmpnam` 警告继续保留为 deferred/pre-existing 项；不增加通用多人、动态 Cry、原生平台、跨机或全进程 Lua/core_app TSan 结论。
+当前 `--connect` 仍只 create/run/destroy remote client 并写 trace，**没有 renderer 或 render loop**。本项交付的是可供后续表现消费者读取的 World/API 和真实投影证据，不是 GPU、窗口、截图或 rendered-remote 验收。本段保留 Task 2 Step 1 时点的边界；whole-slice 评审与 code-HEAD 门禁见第 16 节，最终 documentation-HEAD 完整复验和远端交付仍待后续 Step 4–5。既有可选 failure-injection、reset-filter/drain 故障 fixture 和 vendored-Lua `tmpnam` 警告继续保留为 deferred/pre-existing 项；不增加通用多人、动态 Cry、原生平台、跨机或全进程 Lua/core_app TSan 结论。
+
+
+## 16. Whole-slice 评审修复与 code-HEAD 验收（2026-12-18，当前）
+
+### 16.1 Pair-change/equality trace 修复
+
+Whole-slice reviewer `agent-912` 发现仅以 mirror delta 判 trace 会在相同 refresh 后重复发射，也会发射 predicted==authoritative 的相等对。`a43bd93b915e063b10653f93b75d54c8684e1f07` 引入持久 observation tuple；`agent-913` scoped 复审确认 ADDRESSED、无新破坏。上述三条 refresh fixture 先以 `refresh_tuple_trace failed` RED，修复后通过，覆盖 identical-refresh suppression、authoritative-only change、equality suppression 和 re-divergence。
+
+真实 level-user loopback 现在要求至少一个真实差异记录，并验证每条完整 predicted/authoritative triple 均不同；**不再要求 last emitted x == final `predict_x`**。最终收敛为相等时不发射，因此最后一条 emitted x 可以属于较早状态；final stats 的 predicted/authoritative 位置、exact convergence、transport、ack、snapshot、collision、correction/failure/resync 和 position 断言仍全部保留。五次额外运行分别观测 650、685、614、529、621 条 records，所有 triples 均不同；最终 sanitizer level 观测 811 条全差异 records，`applied=acked=33`，一次 exact convergence，无 sanitizer/leak 诊断。早期运行中的 `present_x=predict_x` 仅保留为观测，不是当前合同。
+
+### 16.2 ACK 生产回归与独立修复
+
+GDB 随后证明初始 presentation 实现引入真实 ACK 回归：`result = remote_prediction_refresh(client)` 把 commit block 的 FAILED sentinel 覆盖成 OK，使只读 `network_client_world` trace 失败后仍进入 controls 并发送 WORLD_CONTROL ACK。这不是 peer timing，也不是 prediction refresh 自己发 ACK。
+
+`320e6c212e9af7fc1f07e552137f030fc2ba4117` 使用独立 `refresh_result`，成功时保留 FAILED sentinel，失败时复制错误并在 controls 前返回；`agent-915` scoped 复审确认 ADDRESSED。修复前孤立 `remote_auth` 为 `first=8 second=8 applied=1 acks=1 errors=0` 并失败；修复后 **1/1 PASS（5.28 秒）**，实际为 `first=FAILED second=FAILED applied=1 acks=0 errors=0`（数值报告 `first=8 second=8`）。mirror 所有权、正常提交顺序、网络格式和 ACK=0 负例合同不变。
+
+### 16.3 独立的 test-only projectile fixture 稳定化
+
+两次 full-suite `test_core_app_network_remote_projectile_production` 失败均为 `projectile_blocked=1`、缺少 RETIRE，原 forward-only scenario 在 tick 208 让 shooter 位于 `z=17.680027, y=-0.955323935` 且仍下落，延迟 launch 因而离开战斗区域。受控 A/B 使用现有 `core_app_remote_fire_view_server.scenario` 和未修改的生产 CMake script，得到 ordered spawn 1、SHOT 2、DAMAGE 3/health=93、RETIRE 4，`projectile_blocked=0`，并通过 single-retire 与 normal-close 断言。
+
+Test-only `fd244292e3351ed04729e9dce5189dda1838bda1` 只把该既有 scenario 传给 `test_core_app_network_remote_projectile_production`，保留 header/seed/level/fixed-dt、最初 25 个 W-held input states 以及全部生产断言。reload/inflight/lethal registrations、共享 scenario、生产 C/C++ 和协议未改；`agent-916` 确认这是合理的 fixture stabilization，不是生产 projectile 修复。production+siblings **4/4 PASS**，changed test **20/20 PASS（5.33 秒）**，Snowflake ASan+UBSan changed test **1/1 PASS（0.75 秒，无诊断）**。
+
+### 16.4 完整代码 HEAD 门禁与剩余步骤
+
+Controller 在 clean committed code HEAD `fd244292e3351ed04729e9dce5189dda1838bda1` 完整构建并运行未过滤 CTest：**684 registered = 680 PASS + 4 configuration SKIP + 0 FAIL（234.70 秒）**。四个 skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`。`test_core_app_contract_compat`、`test_core_app_naming_contract`、`test_source_encoding` **3/3 PASS（49.35 秒）**，`git diff --check` 与 `git status --short` 干净。Task 2 Step 2（whole-slice/scoped reviews）和 Step 3（code-HEAD 完整验证）因此完成。
+
+另一次中间 full run 的 `test_core_app_network_remote_input_fire_sequence` 曾缺少 damage event，孤立 rerun 通过；与此前 **246/255** turn-sample observation 一并保留，不宣称所有网络时序敏感性消失。可选 clone/replace/trace failure-injection、reset-filter/drain hardening 和预存 vendored-Lua `tmpnam` 警告继续 deferred/pre-existing。
+
+当前只完成到 code-HEAD 验收；**Step 4 最终 documentation-HEAD 完整门禁和 Step 5 push/remote identity 尚未执行**。没有 renderer/GPU、完整 CryENGINE parity、任意延迟、动态 Cry、原生平台、跨机或 CI 结论。

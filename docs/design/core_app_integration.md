@@ -3389,10 +3389,25 @@ scenario 输入完成后，level-users 客户端不再生成新移动输入，�
 
 本地表现消费者可调用只读借用 API `core_app_remote_prediction_world()`。只有 predictor、有效保存状态、prediction mirror 和唯一 `remote_own_slot` 同时有效时才返回 prediction mirror，否则返回权威 `core_app_remote_world()` 所指的 presentation World。唯一身份也是 projection 的唯一实体来源；缺失或重复 AUTH 身份不会改写其它实体或继续暴露旧 prediction mirror，恢复唯一身份并成功 projection 后才恢复 prediction view。
 
-每次预测输入或 BRPS 校正产生有效状态后，仅本地实体的组件 **13/14/15** 被写为预测位置。组件 16 flags、身份、session、schema、其它组件和其它实体不变。权威 World 提交成功后，先 clone/replace prediction mirror，再重应用保存预测；clone 返回 OOM、replace/schema-storage/trace 返回 FAILED，临时对象被销毁且 remote step 失败，已提交权威状态保持。trace 中 `authoritative=` 始终读 presentation World，旧 prediction 值只用于 duplicate suppression。
+每次预测输入或 BRPS 校正产生有效状态后，仅本地实体的组件 **13/14/15** 被写为预测位置。组件 16 flags、身份、session、schema、其它组件和其它实体不变。权威 World 提交成功后，先 clone/replace prediction mirror，再重应用保存预测；clone 返回 OOM、replace/schema-storage/trace 返回 FAILED，临时对象被销毁且 remote step 失败，已提交权威状态保持。独立 `refresh_result` 成功时保留 commit block 的 FAILED sentinel，使后续 world trace 失败在 controls 前返回，不会错误发送 ACK。
+
+trace 中 `authoritative=` 始终读 presentation World。持久 observation 保存 `(entity,predicted,authoritative,valid)`，跨 mirror replacement 保留，每个实际 tuple 变化都更新，包括 predicted==authoritative；只有 pair-change 且二者不同才发射，equality update 使后续 re-divergence 可观察。旧 mirror 位置只控制是否写组件。真实 loopback 验证每条完整 triple 不同，不再要求 last emitted x == final `predict_x`，最终统计和收敛断言保持。
 
 权威 snapshot、协议和 outbound 边界不变：`remote_send_view` 仍 clone presentation World，snapshot id/tick/schema hash/entity count 不由预测写入改变，BRPI/BRPS/BRWD/BRCC、registry、Snowflake/pin 不变。任务评审修复 `2c7bf93a6f0c103bcd53d1d8ff2fe88a029582e8` 将 authoritative trace 来源改为 presentation，并给 getter 增加唯一身份资格；`agent-908` 发现两项 Important，`agent-909` scoped 复审均 ADDRESSED。
 
 普通 direct self-tests、生产 turn/level **2/2**、相关回归 **5/5** 和额外 level repeat **5/5** 已通过，Controller 独立复验两个 self-tests 与 turn/level **2/2**。ASan+UBSan direct **380/380**、真实 turn/level **2/2**，无 sanitizer/leak 诊断。普通修正回路观测 620 present records、`present_x=predict_x=23.935257`、616 reconciles/617 matched/583 idle，sanitizer 为 726 present records、`present_x=predict_x=26.8252258`；这些是调度观测而非 canonical 计数。中间 **246/255** turn sample observation 保留，未据此宣称时序问题消失。
 
-**本地 projection 不等于实际渲染：当前 `--connect` 没有 renderer/render loop。** 本步只提供 prediction-facing World/API 和 trace/unit/真实生产 loopback 证据，没有 GPU 或屏幕呈现声明。whole-slice 终审、完整门禁、最终 contracts 和远端交付仍待后续 Step 2–4；预存 vendored-Lua `tmpnam` 警告及可选 reset-filter/drain fixtures 保持 deferred/pre-existing。
+**本地 projection 不等于实际渲染：当前 `--connect` 没有 renderer/render loop。** 本步只提供 prediction-facing World/API 和 trace/unit/真实生产 loopback 证据，没有 GPU 或屏幕呈现声明。本段保留 Step 1 时点记录；whole-slice 与 code-HEAD 结果见下节，最终 documentation-HEAD 门禁和远端交付仍待 Step 4–5。预存 vendored-Lua `tmpnam` 警告及可选 failure-injection/reset-filter/drain fixtures 保持 deferred/pre-existing。
+
+
+## 补充（2026-12-18）：presentation 评审收尾与完整代码 HEAD 验证
+
+`agent-912` 的 whole-slice 评审发现 trace pair-change/equality defect，`a43bd93b915e063b10653f93b75d54c8684e1f07` 引入持久 last-observed tuple 并由 `agent-913` 确认 ADDRESSED。确定性三记录 fixture 覆盖 identical-refresh suppression、authoritative-only change、equality suppression 和 re-divergence。真实 loopback 每条 triple 均不同；最终相等状态不发射，所以 last emitted x 可以早于 final `predict_x`，原 final stats/convergence/transport/ack 检查不变。
+
+GDB 定位的 ACK 生产回归来自初始 presentation 实现：`result = remote_prediction_refresh(client)` 覆盖 FAILED sentinel，使 world trace 失败后仍发 ACK。`320e6c212e9af7fc1f07e552137f030fc2ba4117` 改用独立 `refresh_result`，`agent-915` 确认 ADDRESSED；`remote_auth` **1/1 PASS（5.28 秒）**，`first=FAILED second=FAILED applied=1 acks=0 errors=0`。
+
+独立的 full-suite projectile 失败是 fixture 中 shooter 下落导致 `projectile_blocked=1` 和缺 RETIRE。Test-only `fd244292e3351ed04729e9dce5189dda1838bda1` 仅改变 `test_core_app_network_remote_projectile_production` 选择的既有 scenario，最初 25 个输入状态、全部生产断言和 sibling registrations 保持；`agent-916` 确认这是 fixture stabilization，不是生产 projectile 修复。production+siblings **4/4**、changed test **20/20（5.33 秒）**、sanitizer **1/1（0.75 秒，无诊断）**。
+
+Controller 在 clean committed code HEAD `fd244292` 完成构建与未过滤 CTest：**684 registered = 680 PASS + 4 configuration SKIP + 0 FAIL（234.70 秒）**；三项最终 contracts **3/3 PASS（49.35 秒）**，diff/status 干净。四个 skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，Task 2 Step 2/3 完成。一次中间 full run 的 fire-sequence 缺 damage、孤立 rerun 通过；与 246/255 turn observation 一并保留，不宣称时序敏感性消失。
+
+Step 4 最终 documentation-HEAD 完整门禁与 Step 5 push/remote identity 尚未执行。可选 failure-injection/reset-drain hardening 和预存 tmpnam 警告保持 deferred；当前 `--connect` 仍无 renderer/render loop，无 GPU、完整 CryENGINE parity、任意延迟、动态 Cry、原生平台、跨机或 CI 结论。
