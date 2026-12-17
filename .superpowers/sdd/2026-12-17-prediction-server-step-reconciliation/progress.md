@@ -219,3 +219,90 @@ Task 3 remaining gates: fresh whole-slice review, complete build/CTest (684 regi
 Authorized follow-up changed comments only in `engine/apps/core_app/core_app_remote.h`. The current comment now states that predictor ticks are server simulation steps, repeated same-input snapshots insert server-reported idle steps instead of being deferred, and `predict_deferred` remains only for existing ABI/trace compatibility. Added field comments also state that `predict_idle_steps` counts successfully inserted/reconciled server-reported idle repetitions and `predict_timing_resyncs` counts authoritative resets for unprovable timing/history, excluding initial creation. No declaration, struct layout, counter behavior, or executable logic changed.
 
 Pre-ledger `git diff --check` exited 0. Searching engine C/header comments for `same-tick snapshots skipped while inputs pend`, `snapshots skipped while inputs pend`, and `same-input-tick snapshots skipped` returned no matches. The header diff contains only the old comment removal and new comment lines. Commit SHA and post-commit verification are appended to `task-3-report.md`.
+
+Task 3 documentation review: `agent-902` returned Spec compliant / Task quality Approved with no Critical/Important/Minor findings. The stale source comment was closed in `b1f4763a`. Runtime evidence remains supported by the linked task reports and controller focused runs; whole-slice review, complete CTest/final contracts and remote identity remain pending.
+Task 3 documentation: complete (commits 973efe6..b1f4763, task review clean)
+
+
+# Final whole-slice review fix wave
+
+Base/HEAD: `b1f4763a1a3b6cdc561f0c6c5c03151a59291dbe` on authorized `master`. The pre-existing uncommitted Task 3 documentation acceptance above was preserved. Reviewer `agent-903` returned Ready to merge: With fixes with two Important findings. Both were verified against source and reproduced with test-first regressions before production edits. Full evidence is in `final-review-fix-report.md`.
+
+Baseline commands `cmake --build build-predict -j16 --target test_break_prediction test_core_app_remote_driver core_app`, `./build-predict/test_break_prediction`, `./build-predict/test_core_app_remote_driver --prediction-context-self-test`, and `ctest --test-dir build-predict --output-on-failure -R '^test_core_app_network_remote_level_user_move$'` passed: 19/19, self-test exit 0, and real loopback 1/1 in 0.78 seconds.
+
+## Important 1: actual first pending entry
+
+Root cause: the one-new-input branch checked only wire `move_first_tick == T` and nonzero predictor pending count. After transient failure of `T` and successful prediction of `T+1`, it could acknowledge the `T+1` predictor entry as `T` and award exact/correction/convergence credit incorrectly.
+
+Added the arithmetic fixture to the existing `core_app_remote_prediction_context_self_test`, retaining `(8,2)/(9,3)`, NULL guard, rollback and retry assertions. With `P=1,Q=7`, wire inputs 2/3, transient input-2 failure, and input 3 at step 8/context 4, input-2 BRPS at `S=8` must reset to authoritative `(2,8)`, count one timing resync and no exact credit, and replay only input 3 at step 9/context 4 with one pending input. A `CORE_APP_REMOTE_TESTING`-only callback override lets the real reset recreate the arithmetic predictor; production retains the physics callback.
+
+RED build used the baseline target command and exited 0. Generic prediction stayed 19/19. Direct self-test exited 1 with the observed old behavior:
+
+```text
+first-pending self-test: result=0 calls=0 step=0 context=0 input=0 pending=0 pending_result=1 pending_tick=0 predicted_tick=8 confirmed=(2,8) reconciles=1 corrections=1 converged=1 timing_resyncs=0
+```
+
+The real-loopback CTest command exited 8, 0/1 at the existing self-test preflight before network launch, with those same counters. This is the required wrong exact behavior: one exact reconcile/correction/convergence, no timing resync/replay, and zero pending.
+
+Fix: `remote_prediction_first_pending_matches` requires entry zero at `Q+1`, matching absolute-step metadata context `T+1`, and bytes equal to pre-ack `move_inputs[0]`; failure uses `remote_prediction_reset(...,true)`. Rebuilding with the baseline target command returned GREEN: generic 19/19, direct self-test exit 0, real loopback 1/1 in 0.85 seconds.
+
+## Important 2: aliased insertion input
+
+Root cause: backward input movement could overwrite a source pointer returned by `break_prediction_pending_input` before repeated-input commitment, storing bytes inconsistent with states computed earlier.
+
+Strengthened the existing ring test without changing the 19-case registration: initial state 0/tick 6, real 1/2/4/8 at ticks 7–10, capacity 4, reconcile tick 8/state 3, then insert a borrowed pending-8 pointer once at index 0. Require bytes 8/4/8 at ticks 9/10/11, callback ticks 9–12 after future 16, state 39, and tick-11/state-23 reconcile with acknowledgement 3, no misprediction/replay, and only future 16 pending.
+
+RED:
+
+```bash
+cmake --build build-predict -j16 --target test_break_prediction
+./build-predict/test_break_prediction
+```
+
+Build exited 0; test exited 1:
+
+```text
+[16] inserted_steps_resequence_pending_history_and_reconcile_exactly ... FAIL: test_break_prediction.c:610: memcmp(pending, &eight, sizeof(eight)) != 0
+=== Results: 18 passed, 1 failed, 19 total ===
+```
+
+The deterministic self-test simultaneously passed and real loopback passed 1/1 in 0.80 seconds.
+
+Fix: after shape/index/capacity validation, copy `input_size` bytes into `u8 preserved_input[BREAK_PREDICTION_MAX_INPUT_BYTES]`; use preserved bytes for inserted callbacks and committed copies. No allocation or non-alias behavior change. Rebuilding `test_break_prediction test_core_app_remote_driver core_app` returned GREEN: generic 19/19, self-test exit 0, real loopback 1/1 in 0.82 seconds.
+
+## Final focused and sanitizer evidence
+
+Ordinary build:
+
+```bash
+cmake --build build-predict -j16 --target \
+  test_break_prediction test_core_app_remote_driver core_app \
+  test_core_app_net_transport test_core_app_runtime \
+  test_core_app_remote_input test_break_prediction_session
+```
+
+Exit 0; only the pre-existing vendored Lua `tmpnam` link warning appeared. Direct outputs were prediction 19/19, self-test exit 0, transport 175/175, remote input 27/27, and prediction session 10/10.
+
+Focused command:
+
+```bash
+ctest --test-dir build-predict --output-on-failure \
+  -R '^(test_break_prediction|test_core_app_network_remote_level_user_move|test_core_app_net_transport|test_core_app_runtime|test_core_app_remote_input|test_break_prediction_session)$'
+```
+
+Result: **6/6 PASS**, 0 failures, 8.13 seconds. Final real-loopback counters: last=acked=33, reconciles=586, corrections=0, replayed=0, converged=1, failures=0, deferred=0, aligned=33, aligned_mispredicted=0, idle=553, timing_resyncs=0.
+
+`build-aoi-asan` has Snowflake enabled and `-fsanitize=address,undefined -fno-omit-frame-pointer`. Built the same targets successfully. With `ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`, direct prediction was 19/19 and the deterministic self-test exited 0 without diagnostics. The same focused CTest selection under that environment was **6/6 PASS**, 0 failures, 11.18 seconds, including the real loopback and with no sanitizer/leak diagnostics. Sanitizer loopback counters: last=acked=33, reconciles=780, corrections=0, replayed=0, converged=1, failures=0, deferred=0, aligned=33, aligned_mispredicted=0, idle=747, timing_resyncs=0.
+
+A post-documentation run that launched ordinary and sanitizer CTest lanes concurrently produced ordinary 6/6 GREEN but sanitizer 5/6: the loopback's pre-existing `client_x > 5` assertion saw 1.58 after only 25 produced/acknowledged inputs, with corrections=0, converged=1, failures=0 and timing_resyncs=0. Immediate isolated loopback rerun passed 1/1 in 0.85 seconds; the sequential sanitizer selection then passed 6/6 in 11.18 seconds with the final counters above. This concurrent-lane timing sensitivity remains an observed test concern; no scenario, assertion or unrelated scheduling code was changed.
+
+## Self-review and remaining gates
+
+- The first-entry helper checks existence, absolute step, absolute metadata slot/context and bytes before any idle insertion/reconcile; the original valid exact path and all rollback/retry assertions remain GREEN.
+- The alias buffer uses the existing 4096-byte creation bound, is copied only after validation, and serves both callbacks and commits. INVALID/FULL do not read the source and FAILED still returns before ring/state commit.
+- Existing hooks/counters/window/wire behavior remain intact. No production self-test hook was added. No BRPI/BRPS, Snowflake, scenario or geometry file changed.
+- Removing the predicate restores the wrong exact RED; removing preserved-input commits restores the aliased-byte RED. No assertions were weakened.
+- `git diff --check` is clean. Design and plan now specify both predicates/fixtures and retain Task 3 Step 2 unchecked pending scoped re-review.
+- Optional Minor move-drain early-EOF/timeout coverage was not added. The concurrent-lane loopback position-threshold failure remains an observed timing-sensitive test concern despite isolated/sequential GREEN. The vendored Lua `tmpnam` warning remains unrelated. Complete build/CTest, final contracts and remote delivery are not claimed in this dispatch.
+
+Final review fix wave: implementation and requested focused verification complete; scoped re-review and Task 3 final gates remain pending.

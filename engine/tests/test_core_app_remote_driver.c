@@ -1382,8 +1382,8 @@ int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "--prediction-context-self-test") == 0) {
         if (core_app_remote_prediction_context_self_test()) return 0;
         fprintf(stderr,
-                "prediction context self-test failed: expected (8,2) and (9,3), "
-                "exact accepted state, and no failure/timing resync\n");
+                "prediction context self-test failed: exact-context, rollback/retry, "
+                "or first-pending reset fixture mismatch\n");
         return 1;
     }
     if (argc == 3 && strcmp(argv[1], "--self-test") == 0) return self_test(argv[2]);

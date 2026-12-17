@@ -16,6 +16,8 @@
 - Keep input tick, simulation step and collision-context tick distinct. A real input `T` uses context `T+1`; an idle step after consumed input `P` uses context `P+1`.
 - `S < Q` never adopts an older simulation step. Missing mappings, capacity limits or step failures use the newest authoritative state and replay only inputs with input tick greater than the snapshot tick.
 - All insertion/history/context updates are atomic on failure. New counters must measure actual accepted idle steps and timing resyncs, not hide mispredictions.
+- The one-new-input exact branch requires predictor entry zero at `Q+1`, matching absolute-step metadata context `T+1`, and bytes equal to pre-ack `move_inputs[0]`; every mismatch uses authoritative timing resync.
+- Insertion accepts pointers into pending-input storage. Preserve the validated source in bounded `BREAK_PREDICTION_MAX_INPUT_BYTES` storage before ring movement and use it for inserted callbacks and committed copies.
 - Work on authorized `master` with TDD, documentation and independent review before push. No new worktree, PR or force-push. The overall CryENGINE parity goal remains active.
 
 ## File Map
@@ -54,8 +56,10 @@ Add and register these cases before `random_lossy_snapshots_keep_prediction_cons
 ```c
 TEST(inserted_steps_resequence_pending_history_and_reconcile_exactly) {
     TickStepLog log;
-    u32 initial = 0u, one = 1u, two = 2u, three = 3u, idle = 3u, future = 4u;
-    u32 expected = 12u, server = 3u, state;
+    u32 initial = 0u, one = 1u, two = 2u, four = 4u, eight = 8u, future = 16u;
+    u32 expected = 23u, server = 3u, state;
+    u64 tick = 0u;
+    const void *pending = NULL;
     BreakPredictionConfig cfg;
     BreakPrediction *p = NULL;
     BreakPredictionReconcile report;
@@ -71,34 +75,34 @@ TEST(inserted_steps_resequence_pending_history_and_reconcile_exactly) {
     ASSERT_EQ(break_prediction_create(&cfg, &p), BREAK_PREDICTION_OK);
     ASSERT_EQ(break_prediction_apply_input(p, 7u, &one), BREAK_PREDICTION_OK);
     ASSERT_EQ(break_prediction_apply_input(p, 8u, &two), BREAK_PREDICTION_OK);
-    ASSERT_EQ(break_prediction_apply_input(p, 9u, &three), BREAK_PREDICTION_OK);
+    ASSERT_EQ(break_prediction_apply_input(p, 9u, &four), BREAK_PREDICTION_OK);
+    ASSERT_EQ(break_prediction_apply_input(p, 10u, &eight), BREAK_PREDICTION_OK);
     ASSERT_EQ(break_prediction_reconcile(p, 8u, &server, NULL), BREAK_PREDICTION_OK);
-    log.count = 0u; /* head is now 2; insertion itself wraps to slot 0 */
-    ASSERT_EQ(break_prediction_insert_steps(p, 0u, 2u, &idle), BREAK_PREDICTION_OK);
-    {
-        u64 tick = 0u;
-        const void *pending = NULL;
-        ASSERT_EQ(break_prediction_pending_input(p, 0u, &tick, &pending),
-                  BREAK_PREDICTION_OK);
-        ASSERT_EQ(tick, 9u);
-        ASSERT_EQ(memcmp(pending, &idle, sizeof(idle)), 0);
-        ASSERT_EQ(break_prediction_pending_input(p, 1u, &tick, &pending),
-                  BREAK_PREDICTION_OK);
-        ASSERT_EQ(tick, 10u);
-        ASSERT_EQ(memcmp(pending, &idle, sizeof(idle)), 0);
-        ASSERT_EQ(break_prediction_pending_input(p, 2u, &tick, &pending),
-                  BREAK_PREDICTION_OK);
-        ASSERT_EQ(tick, 11u);
-        ASSERT_EQ(memcmp(pending, &three, sizeof(three)), 0);
-    }
-    ASSERT_EQ(break_prediction_apply_input(p, 12u, &future), BREAK_PREDICTION_OK);
-    ASSERT_EQ(log.count, 4u);
+    log.count = 0u;
+    ASSERT_EQ(break_prediction_pending_input(p, 1u, &tick, &pending), BREAK_PREDICTION_OK);
+    ASSERT_EQ(tick, 10u);
+    ASSERT_EQ(memcmp(pending, &eight, sizeof(eight)), 0);
+    ASSERT_EQ(break_prediction_insert_steps(p, 0u, 1u, pending), BREAK_PREDICTION_OK);
+    ASSERT_EQ(break_prediction_pending_input(p, 0u, &tick, &pending), BREAK_PREDICTION_OK);
+    ASSERT_EQ(tick, 9u);
+    ASSERT_EQ(memcmp(pending, &eight, sizeof(eight)), 0);
+    ASSERT_EQ(break_prediction_pending_input(p, 1u, &tick, &pending), BREAK_PREDICTION_OK);
+    ASSERT_EQ(tick, 10u);
+    ASSERT_EQ(memcmp(pending, &four, sizeof(four)), 0);
+    ASSERT_EQ(break_prediction_pending_input(p, 2u, &tick, &pending), BREAK_PREDICTION_OK);
+    ASSERT_EQ(tick, 11u);
+    ASSERT_EQ(memcmp(pending, &eight, sizeof(eight)), 0);
+    ASSERT_EQ(log.count, 3u);
     ASSERT_EQ(log.ticks[0], 9u);
     ASSERT_EQ(log.ticks[1], 10u);
     ASSERT_EQ(log.ticks[2], 11u);
+    memcpy(&state, break_prediction_predicted_state(p), sizeof(state));
+    ASSERT_EQ(state, 23u);
+    ASSERT_EQ(break_prediction_apply_input(p, 12u, &future), BREAK_PREDICTION_OK);
+    ASSERT_EQ(log.count, 4u);
     ASSERT_EQ(log.ticks[3], 12u);
     memcpy(&state, break_prediction_predicted_state(p), sizeof(state));
-    ASSERT_EQ(state, 16u);
+    ASSERT_EQ(state, 39u);
     ASSERT_EQ(break_prediction_reconcile(p, 11u, &expected, &report),
               BREAK_PREDICTION_OK);
     ASSERT_FALSE(report.mispredicted);
@@ -106,15 +110,12 @@ TEST(inserted_steps_resequence_pending_history_and_reconcile_exactly) {
     ASSERT_EQ(report.replayed, 0u);
     ASSERT_EQ(break_prediction_pending_count(p), 1u);
     memcpy(&state, break_prediction_predicted_state(p), sizeof(state));
-    ASSERT_EQ(state, 16u);
-    {
-        u64 tick = 0u;
-        const void *pending = NULL;
-        ASSERT_EQ(break_prediction_pending_input(p, 0u, &tick, &pending),
-                  BREAK_PREDICTION_OK);
-        ASSERT_EQ(tick, 12u);
-        ASSERT_EQ(memcmp(pending, &future, sizeof(future)), 0);
-    }
+    ASSERT_EQ(state, 39u);
+    memcpy(&state, break_prediction_confirmed_state(p), sizeof(state));
+    ASSERT_EQ(state, 23u);
+    ASSERT_EQ(break_prediction_pending_input(p, 0u, &tick, &pending), BREAK_PREDICTION_OK);
+    ASSERT_EQ(tick, 12u);
+    ASSERT_EQ(memcmp(pending, &future, sizeof(future)), 0);
     break_prediction_destroy(p);
 }
 ```
@@ -235,10 +236,12 @@ BreakPredictionResult break_prediction_insert_steps(BreakPrediction *p, u32 inde
     u32 old_count;
     u32 i;
     u32 new_count;
+    u8 preserved_input[BREAK_PREDICTION_MAX_INPUT_BYTES];
     if (!p || !input || count == 0u) return BREAK_PREDICTION_INVALID;
     old_count = p->count;
     if (index > old_count) return BREAK_PREDICTION_INVALID;
     if (count > p->capacity - old_count) return BREAK_PREDICTION_FULL;
+    memcpy(preserved_input, input, p->input_size);
 
     for (i = 0u; i < count; ++i) {
         const u32 logical = index + i;
@@ -249,7 +252,7 @@ BreakPredictionResult break_prediction_insert_steps(BreakPrediction *p, u32 inde
                                      : (const void *)(p->scratch +
                                            (usize)slot_of(p, logical - 1u) * p->state_size);
         u8 *out = p->scratch + (usize)slot_of(p, logical) * p->state_size;
-        if (!step_at(p, p->confirmed_tick + logical + 1u, from, input, out)) {
+        if (!step_at(p, p->confirmed_tick + logical + 1u, from, preserved_input, out)) {
             return BREAK_PREDICTION_FAILED;
         }
     }
@@ -270,8 +273,9 @@ BreakPredictionResult break_prediction_insert_steps(BreakPrediction *p, u32 inde
         memcpy(p->inputs + (usize)slot_of(p, to) * p->input_size,
                p->inputs + (usize)slot_of(p, from) * p->input_size, p->input_size);
     }
-    for (i = index; i < index + count; ++i) {
-        memcpy(p->inputs + (usize)slot_of(p, i) * p->input_size, input, p->input_size);
+    for (i = 0u; i < count; ++i) {
+        memcpy(p->inputs + (usize)slot_of(p, index + i) * p->input_size, preserved_input,
+               p->input_size);
     }
     new_count = old_count + count;
     for (i = index; i < new_count; ++i) {
@@ -283,7 +287,7 @@ BreakPredictionResult break_prediction_insert_steps(BreakPrediction *p, u32 inde
 }
 ```
 
-Do not update `stats.inputs`, head, confirmed state/tick or any other statistics. Existing callers that never insert remain unchanged.
+Do not update `stats.inputs`, head, confirmed state/tick or any other statistics. Preserve the validated input before any backward movement so an alias returned by `break_prediction_pending_input` remains stable for inserted callbacks and committed copies. Existing callers that never insert remain unchanged.
 
 - [x] **Step 4: Run GREEN and mutation checks**
 
@@ -306,6 +310,8 @@ git add engine/src/network/break_prediction.h engine/src/network/break_predictio
 ```
 
 **Task 1 completion record:** The controller-approved fixture correction first changed the final ring reconciliation to tick 10/expected state 9 and added direct repeated-input byte assertions. Implementation `4b0a0cd0be72d9356d51d48f3c381158237b8d9a` passed 19/19 and both transaction mutations were RED/restored. Reviewer `agent-896` then required insertion itself to wrap; `f7b4ee1bd17c7246137bb142cbe797ea742c0f92` changed the fixture to head 2 with physical insertion slots 2, 3, and 0, ticks 9/10/11 containing idle/idle/real-3, and final reconcile at tick 11/state 12. The focused input-slot mutation was RED and exact restoration returned 19/19. `agent-897` scoped re-review accepted the correction; the controller independently ran 19/19. Full RED/GREEN, hashes, and mutation output are in `task-1-report.md` and `progress.md`.
+
+**Final-review alias correction:** Whole-slice reviewer `agent-903` identified that a borrowed pending-input pointer can be overwritten by backward ring movement. The strengthened 19-case fixture now uses real inputs 1/2/4/8, takes pending 8 as the insertion source, and requires 8/4/8 at ticks 9/10/11, state 39 after future 16, and exact tick-11 reconciliation. The old code produced genuine RED (`memcmp(pending, &eight, ...) != 0`, 18/19). Copying the validated source into bounded 4096-byte storage before movement and using it for inserted callbacks/copies returned 19/19. Full commands and sanitizer evidence are in `final-review-fix-report.md`.
 
 ### Task 2: Production server-step reconciliation and loopback acceptance
 
@@ -410,7 +416,8 @@ if (tick == P) {
     idle = sim_step - Q;
 } else if (tick == P + 1u && sim_step >= Q + 1u && client->move_pending > 0u &&
            client->move_first_tick == tick &&
-           break_prediction_pending_count(client->predictor) > 0u) {
+           break_prediction_pending_count(client->predictor) > 0u &&
+           remote_prediction_first_pending_matches(client, tick, Q)) {
     idle = sim_step - Q - 1u;
 } else {
     return remote_prediction_reset(client, tick, sim_step, state, true);
@@ -429,6 +436,8 @@ if (idle > 0u) {
     }
 }
 ```
+
+`remote_prediction_first_pending_matches` must read pending entry zero and require simulation step `Q+1`, matching absolute-step metadata with context `T+1`, and input bytes equal to pre-ack `move_inputs[0]`. A missing entry or any mismatch falls through to `remote_prediction_reset(..., true)`; the wire first-tick check alone is insufficient when an earlier real input failed prediction transiently.
 
 Check `idle <= UINT32_MAX` **before** casting or calling insertion. Preserve `consumed_input` from `move_inputs[0]` before reconciliation when `tick == P+1`; on success copy it to `predict_confirmed_input` and set valid. Reconcile at `sim_step`, not input `tick`. A stale/error/failed reconcile uses `remote_prediction_reset(client, tick, sim_step, state, true)` rather than retrying duplicate insertion. On success set `P=tick`, `Q=sim_step`, add `idle` to `predict_idle_steps`, update `predict_reconciles/corrections/replayed`, and retain `predict_aligned` only when `tick>P && sim_step>Q && sim_step-Q == tick-P`. Remove the old same-input-tick defer branch; `predict_deferred` is not incremented by the new path.
 
@@ -468,6 +477,8 @@ Require no sanitizer/leak diagnostics. For mutation evidence, skip only `remote_
 
 Because the production scenario retains one BRCC revision and cannot distinguish different context ticks, add a deterministic self-test to the existing `core_app_remote_test` variant rather than accepting a false-positive mutation. Expose `bool core_app_remote_prediction_context_self_test(void)` only under `CORE_APP_REMOTE_TESTING`, implement it in `core_app_remote.c` against the real static `remote_predict_snapshot`, and invoke it with `test_core_app_remote_driver --prediction-context-self-test` as a preflight in the existing loopback CMake script. Use a test-only step callback to record `(sim_step,context_tick)` pairs with arithmetic states; do not call physics or add a production hook. Initialize `P=1,Q=7`, a valid repeated input, and a real pending input for `T=2`. Reconcile at `S=9`: the inserted step at simulation step 8 must record context 2 (`P+1`), the shifted real input at step 9 must record context 3 (`T+1`), the accepted state must match, and there must be no failure or timing resync. Then mutate only the insertion argument from `P+1` to `T+1`: this self-test must fail even though the single-BRCC loopback passes. Restore exactly and rerun both the self-test and loopback GREEN. Do not change the scenario, add a CTest registration, or weaken counters to make timing pass.
 
+For the final-review first-entry regression, keep all assertions above and add a second arithmetic fixture with two wire inputs. Input 2 fails prediction transiently; input 3 then succeeds at step 8/context 4. Deliver input-2 BRPS at `S=8` and require one timing resync, no exact reconcile/correction/convergence, authoritative `(2,8)`, and only input 3 replayed at step 9/context 4 with one pending entry. A callback override under `CORE_APP_REMOTE_TESTING` lets `remote_prediction_reset` recreate the predictor with the arithmetic callback; production `core_app` retains the physics callback and has no new hook. The old branch must first produce RED with wrong exact credit before the predicate is added.
+
 - [x] **Step 6: Review and commit**
 
 Run `git diff --check`, obtain independent task review of timing arithmetic, context metadata, reset ordering and wire invariance, and commit:
@@ -481,6 +492,8 @@ git add engine/apps/core_app/core_app_remote.c engine/apps/core_app/core_app_rem
 
 **Task 2 completion record:** The bounded completion-drain correction was approved and recorded in `98cebe0f96a267587f8b899ff9f0f3d89516f84d`; it stops new movement after input completion and requires last==acked plus empty wire/predictor pending under the existing timeout. The deterministic context-self-test correction was recorded in `2fabba5c4a11626d1a95e402e3bf3aec24a5c95f`; its real P=1/Q=7/T=2/S=9 path requires (8,2)/(9,3), catches the P+1→T+1 mutation that the single-BRCC loopback cannot distinguish, and is absent from production. Implementation `5e7b6bd607e7130493e6a9ff75da823bee713517` passed focused 6/6, five additional loopbacks, sanitizer direct suites/loopback, skip-idle and context mutations with exact restoration. Reviewer `agent-899` accepted it and identified the pre-accessor NULL guard; `973efe690fec4d03a421753314ca260be21e4a0b` added that guard plus full metadata rollback/retry coverage, and `agent-900` scoped re-review accepted both corrections. The controller independently ran the final focused selection 6/6 in 8.18 seconds. Exact loopback/sanitizer counters and deferred reset/drain-fault and tmpnam items are in `task-2-report.md` and `progress.md`.
 
+**Final-review first-entry correction:** Whole-slice reviewer `agent-903` identified that the wire first tick and nonzero predictor count do not prove entry zero represents `T`. The new deterministic fixture first produced wrong exact RED (`reconciles=1 corrections=1 converged=1 timing_resyncs=0`, no replay/pending). Requiring entry zero at `Q+1`, context `T+1`, and pre-ack input bytes now forces authoritative reset for the mismatched entry and replays only input 3. Existing exact-context, NULL-guard, rollback and retry checks remain present. The fixed self-test, real loopback, focused 6/6 and Snowflake ASan/UBSan 6/6 are GREEN; see `final-review-fix-report.md`.
+
 ### Task 3: Documentation, independent acceptance and delivery
 
 **Files:**
@@ -492,6 +505,7 @@ git add engine/apps/core_app/core_app_remote.c engine/apps/core_app/core_app_rem
 - Modify: `docs/Implementation_Status.md`
 - Modify: `docs/superpowers/plans/2026-12-17-prediction-server-step-reconciliation.md`
 - Modify: `.superpowers/sdd/2026-12-17-prediction-server-step-reconciliation/progress.md`
+- Create: `.superpowers/sdd/2026-12-17-prediction-server-step-reconciliation/final-review-fix-report.md`
 
 **Interfaces:**
 - Consumes: actual Task 1/2 RED/GREEN, mutation, repeated loopback, sanitizer and review records.
@@ -506,6 +520,8 @@ Step 1 documentation is synchronized from the accepted Task 1/2 reports and revi
 - [ ] **Step 2: Obtain whole-slice independent review**
 
 Dispatch a fresh reviewer with the design, plan, ledger and `git diff ef6670e9..HEAD` plus uncommitted docs. Review capacity/ring wraparound, insertion rollback, simulation/input/context mapping, `S<Q`, acked-input replay ordering, reset allocation/failure behavior, counter honesty, Snowflake/wire invariance and whether the real test proves actual convergence. Fix Critical/Important findings through failing tests and obtain scoped re-review before final gates.
+
+Reviewer `agent-903` returned Ready to merge: With fixes with two Important findings: wrong first-pending-input mapping and aliased insertion-input corruption. The single authorized fix wave added both deterministic regressions, captured genuine RED, implemented the entry-zero predicate and bounded alias preservation, and passed the focused ordinary/sanitizer checks recorded in `final-review-fix-report.md`. Step 2 remains unchecked pending scoped re-review; no complete CTest, final-contract, or remote-delivery completion is claimed by this fix wave.
 
 - [ ] **Step 3: Run complete verification**
 

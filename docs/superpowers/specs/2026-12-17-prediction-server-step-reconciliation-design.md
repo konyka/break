@@ -48,9 +48,10 @@ Its contract is:
 1. `index` is in `[0, pending_count]`; `count > 0`; `input` is non-NULL. Invalid shapes return `INVALID` without changing state.
 2. `count > capacity - pending_count` returns `FULL` without changing state.
 3. Insert `count` copies of `input` immediately before pending entry `index`. The first inserted tick is `confirmed_tick + index + 1`; all subsequent existing entries shift upward by `count` ticks.
-4. Recompute the affected suffix using the existing tick-aware callback. The callback receives the inserted/shifted simulation ticks. No allocation occurs after predictor creation.
-5. Build the new suffix in the existing scratch storage and commit inputs, states, count and statistics only after every step succeeds. A callback failure returns `FAILED` and leaves the complete prior history and statistics untouched.
-6. Existing APIs keep their behavior for callers that never insert steps. `stats.inputs` continues to count `break_prediction_apply_input` calls, not synthetic repeated steps. Pending-input enumeration now documents that inserted repeated steps are included; the remote client's separate BRPI resend list remains the only source of wire inputs.
+4. The public API accepts an `input` pointer returned by `break_prediction_pending_input`. After shape/capacity validation, preserve `input_size` bytes in bounded `BREAK_PREDICTION_MAX_INPUT_BYTES` storage before any ring movement. Use those preserved bytes for inserted-step callbacks and committed repeated-input copies so backward movement cannot overwrite an aliased source. This adds no allocation.
+5. Recompute the affected suffix using the existing tick-aware callback. The callback receives the inserted/shifted simulation ticks. No allocation occurs after predictor creation.
+6. Build the new suffix in the existing scratch storage and commit inputs, states, count and statistics only after every step succeeds. A callback failure returns `FAILED` and leaves the complete prior history and statistics untouched.
+7. Existing APIs keep their behavior for callers that never insert steps. `stats.inputs` continues to count `break_prediction_apply_input` calls, not synthetic repeated steps. Pending-input enumeration now documents that inserted repeated steps are included; the remote client's separate BRPI resend list remains the only source of wire inputs.
 
 ## Remote state model
 
@@ -73,7 +74,9 @@ Require `S >= Q`. Insert `S - Q` repeated copies of the last confirmed input bef
 
 ### One newly acknowledged input: `T == P + 1`
 
-Require `S >= Q + 1` and a matching real pending input `T` at the start of the predictor's pending real-input sequence. Insert `S - Q - 1` copies of the input for `P` **before that real input**, with context `P + 1`, then reconcile at `S`. The inserted steps plus the real input for `T` are acknowledged; later unacknowledged inputs remain pending with shifted simulation ticks and their proper contexts.
+Require `S >= Q + 1` and a matching real pending input `T` at the start of the predictor's pending real-input sequence. Before choosing this exact branch, predictor pending entry zero must exist at simulation step `Q + 1`, its absolute-step metadata must have context tick `T + 1`, and its input bytes must equal the first pre-acknowledgement `move_inputs[0]` for `T`. If any part of this predicate fails, use `remote_prediction_reset(..., true)` instead of inserting or reconciling exactly. This prevents a later input from being consumed as `T` after `T` failed prediction transiently.
+
+For a valid first entry, insert `S - Q - 1` copies of the input for `P` **before that real input**, with context `P + 1`, then reconcile at `S`. The inserted steps plus the real input for `T` are acknowledged; later unacknowledged inputs remain pending with shifted simulation ticks and their proper contexts.
 
 ### Missing or unprovable mapping
 
@@ -99,11 +102,13 @@ After the existing input script (including fire acknowledgements) is done, the l
 
 Extend the existing `test_break_prediction` executable from 16 to 19 cases:
 
-1. Insert repeated steps before pending real inputs; verify tick-aware callback ticks, exact states, acknowledgement/replay and pending order after reconciliation.
+1. Insert repeated steps before pending real inputs; verify tick-aware callback ticks, exact states, acknowledgement/replay and pending order after reconciliation. Obtain the inserted value directly from `break_prediction_pending_input` so the backward shift overwrites the aliased source across a ring boundary; require preserved repeated and shifted bytes as well as states.
 2. Reject NULL, zero count, out-of-range index and capacity overflow with byte-identical history/statistics.
 3. Force failure in both an inserted step and a shifted existing step; require complete rollback, no context/counter change, then a successful insertion and reconcile.
 
-Remove only the insertion operation or its scratch-transaction commit discipline for narrow mutation RED, restore exactly, and rerun GREEN.
+The aliased ring fixture starts at state 0/tick 6 with real inputs 1/2/4/8 at ticks 7/8/9/10 and capacity 4. Reconciling tick 8/state 3 leaves head 2 and pending 4/8. Insert pending 8 once at index 0 through its borrowed pointer: ticks 9/10/11 must contain 8/4/8, future 16 at tick 12 produces callback ticks 9–12 and state 39, and reconcile tick 11/state 23 acknowledges 3 with no misprediction/replay and only 16 pending. The unguarded implementation instead commits 4 for the inserted tick-9 input.
+
+Remove only the insertion operation, its alias preservation, or its scratch-transaction commit discipline for narrow mutation RED, restore exactly, and rerun GREEN.
 
 ### Production loopback RED/GREEN
 
@@ -115,6 +120,8 @@ Strengthen `test_core_app_network_remote_level_user_move` without changing its s
 - Preserve `apply_failed=0`, `send_failed=0`, `move_context_mismatched=0`, continuous server `ax=8` idle-run behavior, input acknowledgement and final authoritative/predicted position checks.
 
 Add a deterministic context-mapping self-test to the existing `core_app_remote_test` variant, invoked by the same loopback CMake script without adding a CTest registration. It drives the real `remote_predict_snapshot` with `P=1, Q=7, T=2, S=9`: the inserted idle step at simulation step 8 must use context 2 (`P+1`), and the shifted real input at step 9 must use context 3 (`T+1`). A test-only callback records the actual `(sim_step,context_tick)` pairs instead of comparing identical BRCC bytes. This directly detects the `P+1`→`T+1` mutation and does not add a production hook or require a second network scenario.
+
+Extend the same self-test with `P=1, Q=7`, confirmed input 1, and distinct wire inputs 2/3 at ticks 2/3. Fail input 2 transiently, then apply input 3 at simulation step 8/context 4. A BRPS for input 2 at `S=8` must take one timing resync, award no exact reconcile/correction/convergence credit, establish authoritative `(2,8)`, and replay only input 3 at step 9/context 4 with one real input pending. The reset path uses the arithmetic callback through an override compiled only into `core_app_remote_test`; the original `(8,2)/(9,3)`, NULL-guard, rollback and retry assertions remain intact.
 
 Run the strengthened loopback before implementation and record the actual RED caused by missing idle reconciliation/counters. After implementation require ordinary and Snowflake+ASan+UBSan loopback GREEN with no sanitizer/leak diagnostics. Run repeated ordinary loopback iterations to detect timing-sensitive regressions; a single successful run is not proof of scheduling independence.
 

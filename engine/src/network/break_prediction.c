@@ -112,10 +112,12 @@ BreakPredictionResult break_prediction_insert_steps(BreakPrediction *p, u32 inde
     u32 old_count;
     u32 i;
     u32 new_count;
+    u8 preserved_input[BREAK_PREDICTION_MAX_INPUT_BYTES];
     if (!p || !input || count == 0u) return BREAK_PREDICTION_INVALID;
     old_count = p->count;
     if (index > old_count) return BREAK_PREDICTION_INVALID;
     if (count > p->capacity - old_count) return BREAK_PREDICTION_FULL;
+    memcpy(preserved_input, input, p->input_size);
 
     for (i = 0u; i < count; ++i) {
         const u32 logical = index + i;
@@ -126,7 +128,7 @@ BreakPredictionResult break_prediction_insert_steps(BreakPrediction *p, u32 inde
                                      : (const void *)(p->scratch +
                                            (usize)slot_of(p, logical - 1u) * p->state_size);
         u8 *out = p->scratch + (usize)slot_of(p, logical) * p->state_size;
-        if (!step_at(p, p->confirmed_tick + logical + 1u, from, input, out)) {
+        if (!step_at(p, p->confirmed_tick + logical + 1u, from, preserved_input, out)) {
             return BREAK_PREDICTION_FAILED;
         }
     }
@@ -148,7 +150,7 @@ BreakPredictionResult break_prediction_insert_steps(BreakPrediction *p, u32 inde
                p->inputs + (usize)slot_of(p, from) * p->input_size, p->input_size);
     }
     for (i = 0u; i < count; ++i) {
-        memcpy(p->inputs + (usize)slot_of(p, index + i) * p->input_size, input,
+        memcpy(p->inputs + (usize)slot_of(p, index + i) * p->input_size, preserved_input,
                p->input_size);
     }
     new_count = old_count + count;
