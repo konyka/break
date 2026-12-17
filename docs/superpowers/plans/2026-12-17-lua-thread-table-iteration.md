@@ -4,7 +4,7 @@
 
 **Goal:** Match CryENGINE's current-table early iteration termination for thread values while preserving valid prefixes and all unrelated failure behavior.
 
-**Architecture:** Add one `LUA_TTHREAD` branch that pops the value and returns OK from the current traversal. The existing scratch commit publishes the prefix; nested parent traversal resumes with the existing pop discipline.
+**Architecture:** Add one `LUA_TTHREAD` branch that pops the value and its current iteration key, then returns OK from the current traversal. The existing scratch commit publishes the prefix; nested parent traversal resumes with the existing pop discipline.
 
 **Tech Stack:** C11, Lua 5.4, BreakLuaTable, CMake/CTest, Snowflake+ASan+UBSan.
 
@@ -34,7 +34,7 @@ In `kEcho`, replace `make_thread_userdata` with:
 
 ```c
     "function thread_prefix()\n"
-    "    return {[1] = 1, [2] = thread_userdata, [3] = 3}\n"
+    "    return {[1] = 1, [2] = thread_userdata, [3] = 3, [4] = 4}\n"
     "end\n"
     "function thread_nested()\n"
     "    return {first = 7, child = {[1] = 1, [2] = thread_userdata, [3] = 3}, last = 8}\n"
