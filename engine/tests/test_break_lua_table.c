@@ -18,7 +18,7 @@ static const char kEcho[] =
     "    return {v = full_userdata}\n"
     "end\n"
     "function thread_prefix()\n"
-    "    return {[1] = 1, [2] = thread_userdata, [3] = 3}\n"
+    "    return {[1] = 1, [2] = thread_userdata, [3] = 3, [4] = 4}\n"
     "end\n"
     "function thread_nested()\n"
     "    return {first = 7, child = {[1] = 1, [2] = thread_userdata, [3] = 3}, last = 8}\n"
@@ -149,6 +149,33 @@ static u32 named_child(const BreakLuaTable *table, u32 parent, const char *name)
         id = info.next_sibling;
     }
     return UINT32_MAX;
+}
+
+static bool module_table_has_post_thread_integer_key(lua_State *L, int env_ref)
+{
+    int base = lua_gettop(L);
+    bool saw_thread = false;
+    bool found = false;
+    lua_rawgeti(L, LUA_REGISTRYINDEX, env_ref);
+    lua_pushliteral(L, "thread_prefix");
+    lua_rawget(L, -2);
+    lua_remove(L, -2);
+    if (lua_pcall(L, 0, 1, 0) != LUA_OK || !lua_istable(L, -1)) {
+        lua_settop(L, base);
+        return false;
+    }
+    lua_pushnil(L);
+    while (lua_next(L, -2) != 0) {
+        if (lua_type(L, -1) == LUA_TTHREAD) {
+            saw_thread = true;
+        } else if (saw_thread && lua_isinteger(L, -2) &&
+                   lua_tointeger(L, -2) == 4) {
+            found = true;
+        }
+        lua_pop(L, 1);
+    }
+    lua_settop(L, base);
+    return found;
 }
 
 TEST(table_create_validates_hard_limits)
@@ -412,6 +439,8 @@ TEST(table_call_rejects_full_userdata_and_stops_at_threads)
     ASSERT_EQ(break_lua_table_count(output), 2u);
     ASSERT_EQ(break_lua_table_node(output, marker_id, &info), BREAK_LUA_OK);
     ASSERT_FLOAT_EQ(info.value.as.n, 99.0, 1e-12);
+    ASSERT_EQ(lua_gettop(L), 0);
+    ASSERT_TRUE(module_table_has_post_thread_integer_key(L, rt->modules[0].env_ref));
     ASSERT_EQ(lua_gettop(L), 0);
     ASSERT_EQ(break_lua_runtime_call_table(rt, "tables", "thread_prefix",
                                            input, output), BREAK_LUA_OK);
