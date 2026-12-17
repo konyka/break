@@ -3291,3 +3291,14 @@ TDD 包括 API 编译 RED、生产实际 2.26 对期望 2.28 的 RED、零/正�
 `table_call_rejects_full_userdata_and_stops_at_threads` 保留任意 full userdata 的 `BREAK_LUA_FAILED`、旧输出 count/marker 不变和空栈断言。无效 key 类型、失效 host handle、其它不支持的值、字符串/节点/深度超限、分配失败、指令预算跳闸和 Lua 调用错误继续使用各自既有错误码及旧输出/函数引用回滚。成功前缀中已固定的 function 引用仍归调用方所有，不执行 failure-only 回滚；真正的失败路径仍恢复旧输出并释放本次固定的引用。
 
 本步重建 Snowflake+ASan+UBSan 的 table/value/module 三目标，并以 `ASAN_OPTIONS=detect_leaks=1`、`UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` 分别执行，结果为 table **11/11**、value **34/34**、module **28/28**，无 sanitizer/leak 诊断。本步只完成 focused sanitizer 与文档同步；core_app 资产、场景、协议和 Snowflake 未改，本切片的完整 CTest、最终合同、后续独立验收和远端交付尚未执行，长期 CryENGINE parity 继续 active。
+
+
+## 补充（2026-12-17）：Lua 分数 number 表键转换
+
+参考 `CScriptTable::MoveNext`（`ScriptTable.cpp:451-455`）对 number key 使用 `iter.nKey = (int)lua_tonumber(L, -1)`。Break 的 `lua_isinteger` 分支仍是 `(i64)lua_tointeger(L, -2)`，不改变 integer subtype 的 i64 转换，也不将 C `int` 范围限制套到这些值。其它 number key 必须经 `lua_tonumber` 得到 finite 且位于 `[-2147483648.0, 2147483647.0]` 闭区间的值，再以 `(i64)(i32)number` 向零截断到 i32 并加宽，所以 **`1.5 -> 1`**、**`-1.5 -> -1`**。转换后设置既有 `key_is_integer`，host builder 的 i64 key 不变。
+
+NaN、正负 Inf 和超出 C `int` 范围的值在 cast 前失败，返回 `BREAK_LUA_FAILED` 并经原 scratch rollback 保留旧输出、恢复空 Lua 栈。该检查避免未定义转换，不推断参考对这些输入的结果。非 number key 类型维持原行为；任意 full userdata 仍按 host-handle 校验拒绝，字符串 key、函数/lightuserdata 值和 thread 专用提前终止没有扩展。core_app 资产、场景、协议和 Snowflake 未改。
+
+真实模块用例返回 `{[1.5]=1, [-1.5]=2}`，要求三个节点（含 root）。`integer_child` 在全部 siblings 中按整数 key 查找，分别核对 key `1`/`-1` 和值 `1.0`/`2.0`，使命中与值断言不依赖 sibling 顺序，并检查调用后的 Lua 栈为空。`[1/0]` 与 `[1e20]` 在重置旧输出 marker 后均验证 `BREAK_LUA_FAILED`、marker 不变和空栈；NaN、负 Inf 和负向越界共用相同的前置拒绝与回滚路径。
+
+Task 1 先 RED **11 passed / 1 failed**，后 GREEN table **12/12**、value **34/34**、module **28/28**，独立复审清洁。本步重建 Snowflake+ASan+UBSan 三目标，并以 `ASAN_OPTIONS=detect_leaks=1`、`UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` 分别运行，结果同为 **12/12、34/34、28/28**，无 sanitizer/leak 诊断。本步未执行完整 CTest、最终合同或远端交付，长期 CryENGINE parity 继续 active。

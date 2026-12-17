@@ -1012,3 +1012,14 @@ sequence validator 新增 fixture 不变量：tick **31–1500** 每项真实 Us
 `table_call_rejects_full_userdata_and_stops_at_threads` 保留任意 full userdata 的 `BREAK_LUA_FAILED`、旧输出 count/marker 不变和空栈断言。无效 key 类型、失效 host handle、其它不支持的值、字符串/节点/深度超限、分配失败、指令预算跳闸和 Lua 调用错误继续使用各自既有错误码及旧输出/函数引用回滚。成功前缀中已固定的 function 引用仍归调用方所有，不执行 failure-only 回滚；真正的失败路径仍恢复旧输出并释放本次固定的引用。
 
 本步重建 Snowflake+ASan+UBSan 的 table/value/module 三目标，并以 `ASAN_OPTIONS=detect_leaks=1`、`UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` 分别执行，结果为 table **11/11**、value **34/34**、module **28/28**，无 sanitizer/leak 诊断。本步只完成 focused sanitizer 与文档同步；本切片的完整 CTest、最终合同、后续独立验收和远端交付尚未执行，长期 CryENGINE parity 继续 active。
+
+
+## 2026-12-17：Lua 分数 number 表键的有界截断
+
+参考 `CScriptTable::MoveNext`（`ScriptTable.cpp:451-455`）接受 `LUA_TNUMBER` key 并执行 `iter.nKey = (int)lua_tonumber(L, -1)`。Break 对既有 Lua integer subtype 仍原样执行 `(i64)lua_tointeger(L, -2)`，包括保留 C `int` 范围外的 i64 值；其它 number key 要求 `lua_tonumber` 的结果 finite 且在闭区间 `[-2147483648.0, 2147483647.0]`，再以 `(i64)(i32)number` 截断到 i32 并加宽到既有 i64 整数 key。C cast 向零截断，直接结果为 **`1.5 -> 1`**、**`-1.5 -> -1`**。证据等级为 **source-derived + unit**；host builder 的 i64 输入和公共节点布局不变，`key_is_integer` 现在表示转换后的整数 key。
+
+NaN、正负 Inf 和越界 number 在 cast 前返回 `BREAK_LUA_FAILED`，使用既有 scratch rollback 保持旧输出并恢复空栈。有限 C `int` 范围是避免未定义浮点转整数行为的安全边界，不为参考在 NaN/Inf/越界输入上的行为主张 parity。非 number key 类型没有新增接受路径；任意 full userdata 仍按原 host-handle 校验失败，字符串 key、函数/lightuserdata 值及 thread 专用遍历行为不由本项扩大。
+
+`table_call_converts_fractional_number_keys` 使用真实模块 `{[1.5]=1, [-1.5]=2}`，要求 root 加两个 children，并以 `integer_child` 按 key 搜索所有 siblings 后核对 key `1`/`-1` 与值 `1.0`/`2.0`，不依赖 sibling 顺序，最后断言空栈。旧输出 marker 恢复后，`[1/0]` 和 `[1e20]` 分别直接验证非有限与越界输入的 `BREAK_LUA_FAILED`、旧输出原子保留和空栈；NaN、负 Inf 与负向越界由同一前置 guard 覆盖。
+
+Task 1 先取得预期 RED **11 passed / 1 failed**，再取得普通树 table **12/12**、value **34/34**、module **28/28**，独立复审无遗留发现。本步重建 Snowflake+ASan+UBSan 三目标，在 leak detection 与 UBSan halt 下分别执行为 **12/12、34/34、28/28**，无 sanitizer/leak 诊断。本步仅完成 focused sanitizer 与文档同步，未执行完整 CTest、最终合同或远端交付；动态 Cry、原生 Windows/macOS 和完整 CryENGINE parity 仍不在本项证据内，长期目标继续 active。

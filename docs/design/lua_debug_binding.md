@@ -148,3 +148,14 @@ TDD 先在旧实现实际得到 **9 passed / 2 failed**，再于普通树取得 
 `table_call_rejects_full_userdata_and_stops_at_threads` 保留任意 full userdata 的 `BREAK_LUA_FAILED`、旧输出 count/marker 不变和空栈断言。无效 key 类型、失效 host handle、其它不支持的值、字符串/节点/深度超限、分配失败、指令预算跳闸和 Lua 调用错误继续使用各自既有错误码及旧输出/函数引用回滚。成功前缀中已固定的 function 引用仍归调用方所有，不执行 failure-only 回滚；真正的失败路径仍恢复旧输出并释放本次固定的引用。
 
 本步重建 Snowflake+ASan+UBSan 的 table/value/module 三目标，并以 `ASAN_OPTIONS=detect_leaks=1`、`UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` 分别执行，结果为 table **11/11**、value **34/34**、module **28/28**，无 sanitizer/leak 诊断。本步只完成 focused sanitizer 与文档同步；本切片的完整 CTest、最终合同、后续独立验收和远端交付尚未执行，长期 CryENGINE parity 继续 active。
+
+
+## 补充（2026-12-17）：Lua 分数 number 表键的有界转换
+
+参考 `CScriptTable::MoveNext`（`ScriptTable.cpp:451-455`）对每个 `LUA_TNUMBER` key 执行 `iter.nKey = (int)lua_tonumber(L, -1)`。Break 保留既有 integer-subtype 分支：`lua_isinteger(L, -2)` 为真时仍使用 `(i64)lua_tointeger(L, -2)`，包括保留超出 C `int` 范围的 i64 值。其它 number key 读取 `lua_tonumber`，要求值 finite 且位于闭区间 `[-2147483648.0, 2147483647.0]`，再以 `(i64)(i32)number` 截断为 i32 并加宽到既有 i64 key；C 转换向零截断，所以 **`1.5 -> 1`**、**`-1.5 -> -1`**。`key_is_integer` 表示转换后的整数 key，host builder 的 i64 输入不变。
+
+NaN、正负 Inf 和超出上述 C `int` 范围的值在浮点转整数之前返回 `BREAK_LUA_FAILED`，经既有 scratch 路径保持旧输出不变并恢复空 Lua 栈。该范围是避免未定义转换的安全边界，不声称参考对这些输入有定义行为。非 number key 类型、字符串 key、函数/lightuserdata 值、thread 专用遍历和任意 full userdata 的既有处理均未扩大；任意 full userdata 仍按 host-handle 校验失败。
+
+`table_call_converts_fractional_number_keys` 通过真实模块返回 `{[1.5]=1, [-1.5]=2}`，要求 root 加两个 children，并用 `integer_child` 按 key 搜索全部 siblings，分别核对 key `1`/`-1` 和值 `1.0`/`2.0`，因此断言不依赖 sibling 顺序，调用后栈为空。重新安装旧输出 marker 后，`[1/0]` 与 `[1e20]` 均验证 `BREAK_LUA_FAILED`、marker 原子保留和空栈；同一前置 guard 覆盖 NaN、负 Inf 和负向越界。
+
+Task 1 先在旧实现取得 **11 passed / 1 failed**，随后普通树 table **12/12**、value **34/34**、module **28/28**，独立复审无遗留发现。本步按 brief 重建 Snowflake+ASan+UBSan 三目标，并以 `ASAN_OPTIONS=detect_leaks=1`、`UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` 分别执行，结果同为 **12/12、34/34、28/28**，无 sanitizer/leak 诊断。本步只完成 focused sanitizer 与文档同步；完整 CTest、最终合同、后续独立验收和远端交付尚未执行，长期 CryENGINE parity 继续 active。
