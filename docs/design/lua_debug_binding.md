@@ -56,8 +56,8 @@
 表键支持有界字符串和整数；值支持 nil、bool、number、string、子表和 host 句柄。`break_lua_runtime_call_table` 以一个表为参数并以一个表接收返回值：
 
 - Lua → host 遍历设有总节点与深度预算；共享表按新节点展开，环由深度上限有界拒绝。
-- 不支持的 key/value 类型返回 `FAILED`；超长字符串、节点或深度超限返回 `OVERLOAD`。
-- 输出先写入创建时预分配的 scratch 节点区，完整成功后一次提交；失败保持原输出表不变。
+- 不支持的 key/value 类型返回 `FAILED`；唯一的值类型例外是返回表中的 `LUA_TTHREAD`，它按后文合同成功结束当前表遍历。超长字符串、节点或深度超限返回 `OVERLOAD`。
+- 输出先写入创建时预分配的 scratch 节点区，完整成功或 thread 提前终止路径提交；其它失败保持原输出表不变。
 - 调用仍使用既有模块 raw-field 查找、owner 检查、pcall 和指令预算。Lua 栈在所有出口恢复。
 
 ### 4.2 host 句柄
@@ -91,12 +91,12 @@
 
 参考 `CScriptSystem::ToAny`（`CryScriptSystem/ScriptSystem.cpp:1539-1595`）把 Lua 值转成 `ScriptAnyValue`：nil/boolean/number/string 直接转换（number 截成 float），lightuserdata 转成 `ANY_THANDLE`，table 与 userdata 都转成 `ANY_TTABLE` 并附着为表对象，function 经 `lua_ref` 转成 `ANY_TFUNCTION` 引用；`LUA_TTHREAD` 和其它类型返回 false。表遍历 `CScriptTable::MoveNext`（`ScriptTable.cpp:427-470`）用 `PopAny` 取值，取值失败时把结果当作遍历结束并 `EndIteration`。
 
-因此“遇到不支持的类型就失败”本身与参考一致（coroutine/thread 在参考里同样转换失败）。差异在支持的范围：
+因此标量转换“遇到不支持的类型就失败”本身与参考一致（coroutine/thread 在参考里同样转换失败），但标量拒绝不能直接描述表遍历。支持范围与遍历边界如下：
 - 参考接受 function 值（成为可调用引用）。Break 已对齐（见下节）：表中的 function 值成为函数引用句柄。
 - 参考把非 host 的 userdata 当表；Break 只接受自己的 host 句柄 userdata，其它 userdata 返回 `FAILED`。
 - 参考 number 存为 float；Break 表 NUMBER 现也在两个存储入口转换为 canonical f32，再精确加宽到既有 f64 字段，大于 2^24 的整数和分数不再保留额外 double 精度（见文末 2026-12-17 补充）。
-- 参考遍历中途取值失败只是提前结束遍历（已取得的项保留）；Break 整个调用失败且输出表保持调用前内容。
-其余几项是已核实的行为差异，尚未对齐。
+- 参考遍历中途取值失败只是提前结束遍历（已取得的项保留）。Break 当前只对返回表值中的 `LUA_TTHREAD` 以成功前缀提前结束当前表，nested parent 继续；任意 full userdata 和其它失败仍使整个调用失败并保持旧输出，见文末 thread 补充。
+任意 full userdata 表示和其它非 thread 失败路径仍是已核实的行为差异，尚未对齐。
 
 ### 后续：表中的 function 值
 
@@ -121,9 +121,9 @@ TDD：先因类型和函数不存在而编译 RED，随后正常与 ASan+UBSan �
 
 `BreakLuaTableValueType` 在既有 FUNCTION 后追加 `BREAK_LUA_TABLE_LIGHTUSERDATA`，`BreakLuaTableValue.as` 增加非 owning 的 `void *light_userdata`。`break_lua_table_push_node` 使用 `lua_pushlightuserdata`，`break_lua_table_take_children` 使用 `lua_touserdata`，builder 与 `break_lua_table_node` 原样复制该指针，与参考 `CScriptSystem::ToAny` 将 lightuserdata 转成 `ANY_THANDLE` 并保存 `lua_topointer` 一致。
 
-该值不是 `BreakLuaHostHandle`：后者继续负责 generation-checked Actor 身份。lightuserdata 只做不透明身份传递，不解引用、不持有、不释放 pointee，也没有新增脚本侧指针构造或解引用 API。受信宿主经有界表显式注入是“宿主地址不进入 Lua”的明确例外：脚本可以比较该值，也可通过 `tostring` 看到 `%p` 地址。因此宿主不得传入地址敏感值，并须负责 pointee 在 Lua 保留期间及后续宿主使用期间的生命周期。预算 sentinel 仍不可被脚本观察。scalar `BreakLuaValue` 不变；任意 full userdata 仍按原 host-handle 校验失败，coroutine/thread 仍拒绝，与参考一致。
+该值不是 `BreakLuaHostHandle`：后者继续负责 generation-checked Actor 身份。lightuserdata 只做不透明身份传递，不解引用、不持有、不释放 pointee，也没有新增脚本侧指针构造或解引用 API。受信宿主经有界表显式注入是“宿主地址不进入 Lua”的明确例外：脚本可以比较该值，也可通过 `tostring` 看到 `%p` 地址。因此宿主不得传入地址敏感值，并须负责 pointee 在 Lua 保留期间及后续宿主使用期间的生命周期。预算 sentinel 仍不可被脚本观察。scalar `BreakLuaValue` 不变且仍拒绝 thread；任意 full userdata 仍按原 host-handle 校验失败。返回表中的 thread 按文末专用遍历合同处理，不与 scalar 转换拒绝混述。
 
-新增 `table_call_round_trips_light_userdata` 先因 enum/字段不存在而编译 RED，再经真实模块 `echo` 验证返回节点类型和精确指针一致；`inspect` 直接验证 Lua `type == "userdata"` 与 `tostring` 的地址可见性。`table_call_rejects_full_userdata_and_threads_atomically` 通过测试专用环境注入直接覆盖任意 full userdata 和 thread 的 `FAILED`、旧输出保留与空 Lua 栈。普通与 ASan+UBSan 的 table **9/9**、value **34/34**、module **28/28**，无 sanitizer/leak 报告。没有动态 Cry 对照或生产资产改动。
+新增 `table_call_round_trips_light_userdata` 先因 enum/字段不存在而编译 RED，再经真实模块 `echo` 验证返回节点类型和精确指针一致；`inspect` 直接验证 Lua `type == "userdata"` 与 `tostring` 的地址可见性。当时的直接表调用通过测试专用环境注入覆盖任意 full userdata 的 `FAILED`、旧输出保留与空 Lua 栈。普通与 ASan+UBSan 的 table **9/9**、value **34/34**、module **28/28**，无 sanitizer/leak 报告。没有动态 Cry 对照或生产资产改动；现行 thread 用例和成功前缀证据见文末补充。
 
 
 ## 补充（2026-12-17）：表 NUMBER 与参考 float 表示对齐
@@ -134,4 +134,17 @@ TDD：先因类型和函数不存在而编译 RED，随后正常与 ASan+UBSan �
 
 TDD 先在旧实现实际得到 **9 passed / 2 failed**，再于普通树取得 table **11/11**、value **34/34**、module **28/28**。本步重建 Snowflake+ASan+UBSan 三个目标，并以 `ASAN_OPTIONS=detect_leaks=1`、`UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` 分别执行，结果同为 **11/11、34/34、28/28**，无 sanitizer/leak 诊断。
 
-本项只替换“表 number 保留额外 double 精度”的旧合同。任意 full userdata 仍按 host-handle 校验失败，不参照参考行为当作脚本表；参考遍历取值失败会保留已取得项并提前结束，Break 仍整体失败且保留旧输出。scalar/path 调用、生产资产和 Snowflake 未改；动态 Cry 对照、原生 Windows/macOS、完整 CTest、最终合同和远端交付留待后续验收。
+本项只替换“表 number 保留额外 double 精度”的旧合同。任意 full userdata 仍按 host-handle 校验失败，不参照参考行为当作脚本表；除文末 thread 专用的成功提前终止外，其它遍历转换失败仍使 Break 整体失败并保留旧输出。scalar/path 调用、生产资产和 Snowflake 未改；动态 Cry 对照、原生 Windows/macOS、完整 CTest、最终合同和远端交付留待后续验收。
+
+
+## 补充（2026-12-17）：Lua thread 只结束当前表遍历
+
+参考 `CScriptSystem::ToAny` 对 `LUA_TTHREAD` 返回 false，所以 scalar 转换仍拒绝 thread；但 `CScriptTable::MoveNext`（`ScriptTable.cpp:427-470`）在 `PopAny` 失败时调用 `EndIteration`，保留已经取得的项并结束当前表。Break 现在只对返回表值中的 thread 对齐这个遍历边界，不把任意转换失败都改成成功。`break_lua_table_take_children` 的专用分支执行 `lua_pop(L, 2)` 后返回 `BREAK_LUA_OK`，删除 thread value 和它的当前迭代 key，不为 thread 建立节点。scratch 中已有的有效前缀随成功调用提交并替换旧输出，同表后续 siblings 不访问；nested table 只结束 child，父表恢复自己的迭代并继续，公开调用结束时 Lua 栈为空。scalar `BreakLuaValue` 的 thread 转换仍为 `FAILED`，没有新增 coroutine 构造或公开 API，thread 仅由测试环境注入。
+
+直接证据使用 `thread_prefix = {[1]=1, [2]=thread_userdata, [3]=3, [4]=4}`。当前 vendored Lua 的 raw `lua_next` 顺序为 key **3、1、2（thread）、4**；raw witness 直接确认 key **4** 在 thread 之后被访问。转换结果为三个节点（root 加两个 children），实际顺序是 **3=3，然后 1=1**；thread 和 post-thread **4=4** 都不在输出中。`thread_nested` 保留 `first=7`、child 内同样的 **3=3，然后 1=1** 前缀以及 parent 后续的 `last=8`，总计六个节点（含 root），证明 nested-parent continuation。
+
+两处栈相关修正均有明确记录：生产分支由 `lua_pop(L, 1)` 改为 `lua_pop(L, 2)`，同时移除 value 与当前 key，避免 nested parent 因残留 key 在下一次 `lua_next` 报 `invalid key to 'next'`；raw `lua_next` witness 在 `lua_pcall` 失败和正常结束两个出口都执行 `lua_settop(L, base)`，恢复到进入时高度。`thread_prefix`、raw witness 和 `thread_nested` 之后都断言 `lua_gettop(L) == 0`，full-userdata 失败路径也保持空栈。
+
+`table_call_rejects_full_userdata_and_stops_at_threads` 保留任意 full userdata 的 `BREAK_LUA_FAILED`、旧输出 count/marker 不变和空栈断言。无效 key 类型、失效 host handle、其它不支持的值、字符串/节点/深度超限、分配失败、指令预算跳闸和 Lua 调用错误继续使用各自既有错误码及旧输出/函数引用回滚。成功前缀中已固定的 function 引用仍归调用方所有，不执行 failure-only 回滚；真正的失败路径仍恢复旧输出并释放本次固定的引用。
+
+本步重建 Snowflake+ASan+UBSan 的 table/value/module 三目标，并以 `ASAN_OPTIONS=detect_leaks=1`、`UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` 分别执行，结果为 table **11/11**、value **34/34**、module **28/28**，无 sanitizer/leak 诊断。本步只完成 focused sanitizer 与文档同步；本切片的完整 CTest、最终合同、后续独立验收和远端交付尚未执行，长期 CryENGINE parity 继续 active。

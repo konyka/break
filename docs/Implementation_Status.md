@@ -17416,9 +17416,9 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 ## Lua lightuserdata 表绑定（2026-12-17）
 
 - **实现**：`BreakLuaTableValueType` 尾部追加 `BREAK_LUA_TABLE_LIGHTUSERDATA`，`BreakLuaTableValue.as` 和内部节点 union 同步增加 `void *light_userdata`。builder 原样复制，`lua_pushlightuserdata`/`lua_touserdata` 完成表调用与提取，符合参考 `ANY_THANDLE` 的指针身份。
-- **边界**：pointee 非 owning、不解引用、不注册、不释放，没有脚本侧构造或解引用 API。受信宿主显式注入的非敏感值可被 Lua 比较和经 `tostring` 字符串化地址；宿主负责 pointee 在 Lua 保留及后续宿主使用期间的生命周期，预算 sentinel 仍不可观察。`BreakLuaHostHandle` 继续用于 Actor；scalar `BreakLuaValue`、任意 full userdata 与 coroutine/thread 拒绝保持不变。
+- **边界**：pointee 非 owning、不解引用、不注册、不释放，没有脚本侧构造或解引用 API。受信宿主显式注入的非敏感值可被 Lua 比较和经 `tostring` 字符串化地址；宿主负责 pointee 在 Lua 保留及后续宿主使用期间的生命周期，预算 sentinel 仍不可观察。`BreakLuaHostHandle` 继续用于 Actor；scalar `BreakLuaValue` 的 thread 转换拒绝和任意 full userdata 的表调用拒绝保持不变。返回表中的 thread 后续按专用提前终止合同处理，见下文。
 - **TDD**：`table_call_round_trips_light_userdata` 先因 enum/字段缺失编译 RED，再通过真实模块 `echo` 验证返回类型和精确指针一致，栈恢复为空。复审补充的 `inspect` 验证地址字符串化；最初输出表的 8 字节字符串预算因装不下 `userdata: %p` 而有界失败，调整为 32 后通过，产品实现未因此改变。
-- **验证**：普通及 ASan+UBSan 的 table **9/9**、value **34/34**、module **28/28**，无 sanitizer/leak 报告。`table_call_rejects_full_userdata_and_threads_atomically` 直接覆盖任意 full userdata/thread 拒绝、marker 保留和空栈；函数引用、错误回滚与 host-handle 用例均保持通过。
+- **验证**：普通及 ASan+UBSan 的 table **9/9**、value **34/34**、module **28/28**，无 sanitizer/leak 报告。当时的直接表调用覆盖任意 full userdata 拒绝、marker 保留和空栈；函数引用、错误回滚与 host-handle 用例均保持通过。现行 `table_call_rejects_full_userdata_and_stops_at_threads` 及 thread 成功前缀证据见下文。
 - **全量与复审**：完整构建成功；全量 CTest 为 **684 项、0 失败、4 个配置跳过（200.18 秒）**，最终合同 **3/3**。独立复审 agent-856 初审发现地址可见性合同冲突和直接拒绝覆盖缺失；修正后原两项均判 ADDRESSED。窄复核发现的两项 Minor（sentinel 旧绝对表述、`%p` 必须含 `0x` 的非便携假设）也已修正并复核 ADDRESSED，最终无新问题或范围外观测。指针文本断言改为与宿主 `snprintf("userdata: %p")` 的精确长度和字节比较。
 - **范围**：没有动态 Cry、生产资产、原生 Windows/macOS 或完整 CryENGINE parity 的新证据；本切片只交付 lightuserdata 类型表示及其安全/拒绝合同，长期目标继续 active。远程身份以最终推送核验为准。
 
@@ -17430,7 +17430,7 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **TDD**：新测试先在旧实现取得 **9 passed / 2 failed**，两处失败分别对应 builder 和 Lua-result 的未舍入 double；实现后普通树 table **11/11**、value **34/34**、module **28/28**。Task 1 证据见 `.superpowers/sdd/2026-12-17-lua-table-number-float/task-1-report.md`。
 - **本步 sanitizer**：重建 `build-aoi-asan` 的 table/value/module 三目标，分别以 `ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` 运行，结果为 table **11/11**、value **34/34**、module **28/28**（合计 **73/73**），无 sanitizer/leak 诊断。
 - **最终门禁**：完整构建成功。第一次全量仅有 `test_core_app_network_remote_input_revive` 失败（server=0、client=1，退出时 5 个请求 pending、目标 health=30）；该用例单独复跑通过，生产源码没有 `break_lua_runtime_call_table` 调用方。随后以相同 `-j16` 完整复跑为 **684 项、0 失败、4 个配置跳过（202.90 秒）**，最终合同 **3/3（48.35 秒）**。局部通过不冒充第一次全量结果，也不据此宣称网络时序敏感性已消失。整切片独立复审 agent-860 为 Ready to merge: Yes，无 Critical/Important/Minor，确认两个转换方向、精确舍入、ABI/scalar 边界与失败原子性。
-- **剩余边界**：只关闭表 NUMBER 表示差异。任意 full userdata 仍按 host-handle 校验失败，不当作脚本表；参考遍历取值失败会保留前缀并提前结束，Break 仍整体失败且旧输出不变。scalar/path 调用未改；没有动态 Cry、原生 Windows/macOS 或完整 CryENGINE parity 的新证据，长期目标继续 active。远程身份以最终推送核验为准。
+- **剩余边界**：只关闭表 NUMBER 表示差异。任意 full userdata 仍按 host-handle 校验失败，不当作脚本表；除下文 thread 专用的成功提前终止外，其它遍历转换失败仍使 Break 整体失败且旧输出不变。scalar/path 调用未改；没有动态 Cry、原生 Windows/macOS 或完整 CryENGINE parity 的新证据，长期目标继续 active。远程身份以最终推送核验为准。
 
 
 ## Remote fire 的 SHOT ACK 背压（2026-12-17）
@@ -17455,3 +17455,13 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **本步 sanitizer**：`build-aoi-asan` 的 Snowflake+ASan+UBSan fire/spread/revive/sequence **4/4 PASS、0 FAIL（CTest 2.85 秒）**，`ASAN_OPTIONS=detect_leaks=1`、`UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`，无 sanitizer/leak 诊断。
 - **最终门禁**：完整构建成功；全量 CTest **684 项、0 失败、4 个配置跳过（236.03 秒）**，最终合同 **3/3（48.40 秒）**。整切片独立复审 agent-868 确认根因、精确生成、非有限值拒绝和证据链，无 Critical/Important；唯一 Minor 为计划中的旧 NaN 谓词，`2b748b38` 同步后 scoped 复核 ADDRESSED，无新问题，最终 Ready to merge: Yes。
 - **改动与范围**：生产 C/C++、协议、Snowflake、客户端 scenario、武器/瞄准/散布公式和资产未改变；仅有测试 validator、共享服务端 fixture 及文档变更。该切片修复 fixture 几何漂移，不宣称生产瞄准变化、其它网络时序问题、动态 Cry、跨机或原生 Windows/macOS 已覆盖；长期 CryENGINE parity 继续 active。远程身份以最终推送核验为准。
+
+
+## Lua thread 当前表提前终止（2026-12-17）
+
+- **参考与实现**：参考 `CScriptSystem::ToAny` 对 `LUA_TTHREAD` 返回 false，scalar 转换仍拒绝 thread；`CScriptTable::MoveNext`（`ScriptTable.cpp:427-470`）则在 `PopAny` 失败时调用 `EndIteration`，保留已经取得的项并结束当前表。Break 只对返回表值中的 thread 对齐这个边界，不泛化到任意转换失败。`break_lua_table_take_children` 执行 `lua_pop(L, 2)` 后返回 `BREAK_LUA_OK`，删除 thread value 和当前迭代 key，不为 thread 建立节点。scratch 中已有的有效前缀随成功调用提交并替换旧输出，同表后续 siblings 不访问；nested table 只结束 child，父表恢复自己的迭代并继续，公开调用结束时 Lua 栈为空。scalar `BreakLuaValue` 的 thread 转换仍为 `FAILED`，没有新增 coroutine 构造或公开 API，thread 仅由测试环境注入。
+- **实际顺序与 nested 证据**：`thread_prefix = {[1]=1, [2]=thread_userdata, [3]=3, [4]=4}` 在当前 vendored Lua 的 raw `lua_next` 顺序为 key **3、1、2（thread）、4**；raw witness 直接确认 key **4** 在 thread 之后被访问。转换结果为三个节点（root 加两个 children），实际顺序是 **3=3，然后 1=1**；thread 和 post-thread **4=4** 都不在输出中。`thread_nested` 保留 `first=7`、child 内同样的 **3=3，然后 1=1** 前缀以及 parent 后续的 `last=8`，总计六个节点（含 root），证明 nested-parent continuation。
+- **两处栈修正**：生产分支由 `lua_pop(L, 1)` 改为 `lua_pop(L, 2)`，同时移除 value 与当前 key，避免 nested parent 因残留 key 在下一次 `lua_next` 报 `invalid key to 'next'`；raw `lua_next` witness 在 `lua_pcall` 失败和正常结束两个出口都执行 `lua_settop(L, base)`，恢复到进入时高度。`thread_prefix`、raw witness 和 `thread_nested` 之后都断言 `lua_gettop(L) == 0`，full-userdata 失败路径也保持空栈。
+- **失败与回滚边界**：`table_call_rejects_full_userdata_and_stops_at_threads` 保留任意 full userdata 的 `BREAK_LUA_FAILED`、旧输出 count/marker 不变和空栈断言。无效 key 类型、失效 host handle、其它不支持的值、字符串/节点/深度超限、分配失败、指令预算跳闸和 Lua 调用错误继续使用各自既有错误码及旧输出/函数引用回滚。成功前缀中已固定的 function 引用仍归调用方所有，不执行 failure-only 回滚；真正的失败路径仍恢复旧输出并释放本次固定的引用。
+- **本步 sanitizer**：重建 Snowflake+ASan+UBSan 的 table/value/module 三目标，并以 `ASAN_OPTIONS=detect_leaks=1`、`UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` 分别执行，结果为 table **11/11**、value **34/34**、module **28/28**（合计 **73/73**），无 sanitizer/leak 诊断。Task 1 实现、两轮修正和 raw witness 的完整证据见 `.superpowers/sdd/2026-12-17-lua-thread-table-iteration/task-1-report.md`。
+- **范围**：本步只完成 focused sanitizer 与文档同步；本切片的完整 CTest、最终合同、后续独立验收和远端交付尚未执行，长期 CryENGINE parity 继续 active。

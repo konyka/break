@@ -3244,7 +3244,7 @@ TDD 包括 API 编译 RED、生产实际 2.26 对期望 2.28 的 RED、零/正�
 
 该值仅作不透明身份传递，pointee 由宿主管理，不解引用、不释放，也不新增脚本构造或解引用能力。受信宿主显式注入的非敏感值可被 Lua 比较及经 `tostring` 观察地址；宿主须保证 pointee 在 Lua 保留及后续宿主使用期间有效，预算 sentinel 仍不可观察。`BreakLuaHostHandle` 与函数引用仍是独立类型。scalar `BreakLuaValue`、core_app 资产、场景、协议和 Snowflake 均未改。
 
-新增真实 `echo` 往返用例，先编译 RED 后验证类型与指针完全一致；`inspect` 覆盖 Lua 地址字符串化。直接表调用另覆盖任意 full userdata/thread 拒绝、旧输出保留与空栈。普通及 sanitizer 的 table **9/9**、value **34/34**、module **28/28** 均通过，无 sanitizer/leak 报告。
+新增真实 `echo` 往返用例，先编译 RED 后验证类型与指针完全一致；`inspect` 覆盖 Lua 地址字符串化。当时的直接表调用另覆盖任意 full userdata 拒绝、旧输出保留与空栈。普通及 sanitizer 的 table **9/9**、value **34/34**、module **28/28** 均通过，无 sanitizer/leak 报告。返回表中的 thread 后续按专用提前终止合同处理，现行成功前缀与 nested-parent 证据见文末补充。
 
 
 ## 补充（2026-12-17）：Lua 表 NUMBER 使用 canonical f32
@@ -3255,7 +3255,7 @@ TDD 包括 API 编译 RED、生产实际 2.26 对期望 2.28 的 RED、零/正�
 
 旧实现先得到 **9 passed / 2 failed**，实现后普通树 table **11/11**、value **34/34**、module **28/28**。本步 Snowflake+ASan+UBSan 目标重建及带 leak detection、UBSan halt 的复跑同为 **11/11、34/34、28/28**，无 sanitizer/leak 诊断。
 
-边界仍是只交付表 NUMBER 表示：任意 full userdata 仍拒绝，遍历转换失败仍整体失败并保留旧输出，未对齐参考把 full userdata 当表或保留遍历前缀的行为。动态 Cry、原生 Windows/macOS、完整 CTest、最终合同和远端交付不在本步证据内。
+边界仍是只交付表 NUMBER 表示：任意 full userdata 仍拒绝，未对齐参考把 full userdata 当表的行为。除文末 thread 专用的成功提前终止外，其它遍历转换失败仍整体失败并保留旧输出，未把参考的保留前缀行为泛化。动态 Cry、原生 Windows/macOS、完整 CTest、最终合同和远端交付不在本步证据内。
 
 
 ## 补充（2026-12-17）：remote-input 的 SHOT ACK 背压
@@ -3278,3 +3278,16 @@ TDD 包括 API 编译 RED、生产实际 2.26 对期望 2.28 的 RED、零/正�
 最终 scenario 保留原 214 行前缀，包含实际顺序 `120 key s 0`、`120 key w 1`；tick **121–1500** 奇数为 `w=0,s=1`、偶数为 `w=1,s=0`，最后是 **`1501 quit`**，物理行数精确 **2975**。中间 2973 行版本在四场景中 3/4，sequence 报 `fixture missing User tick 1500`，真实 trace 止于 tick 1499；只把 quit 改到 1501 又报 tick 1500 z=2.38000083 越界。根因是 scenario quit 在 `app_tick_level` 前处理并终止该 tick，所以最终必须同时添加 tick-1500 偶数 W/S 输入和 1501 quit，不能削弱 tick-1500 断言。Task 1 最终 sequence **1/1**、共享 fixture 四场景 **4/4**、相关选择 **16/16**。
 
 本步按 brief 原样执行 sequence 循环 **20/20 PASS（50.04 秒）**；Snowflake+ASan+UBSan 四场景在 `detect_leaks=1` 和 UBSan halt 下 **4/4 PASS（CTest 2.85 秒）**，无 sanitizer/leak 诊断。变更仅为测试 validator、共享服务端 scenario 和文档，生产 C/C++、客户端 scenario、协议、Snowflake、武器/瞄准/散布与资产未改。本步不宣称生产瞄准变化或所有时序问题已解决，完整 CTest、最终合同和远端交付尚未执行。
+
+
+## 补充（2026-12-17）：Lua thread 只结束当前表遍历
+
+参考 `CScriptSystem::ToAny` 对 `LUA_TTHREAD` 返回 false，所以 scalar 转换仍拒绝 thread；但 `CScriptTable::MoveNext`（`ScriptTable.cpp:427-470`）在 `PopAny` 失败时调用 `EndIteration`，保留已经取得的项并结束当前表。Break 现在只对返回表值中的 thread 对齐这个遍历边界，不把任意转换失败都改成成功。`break_lua_table_take_children` 的专用分支执行 `lua_pop(L, 2)` 后返回 `BREAK_LUA_OK`，删除 thread value 和它的当前迭代 key，不为 thread 建立节点。scratch 中已有的有效前缀随成功调用提交并替换旧输出，同表后续 siblings 不访问；nested table 只结束 child，父表恢复自己的迭代并继续，公开调用结束时 Lua 栈为空。scalar `BreakLuaValue` 的 thread 转换仍为 `FAILED`，没有新增 coroutine 构造或公开 API，thread 仅由测试环境注入。
+
+直接证据使用 `thread_prefix = {[1]=1, [2]=thread_userdata, [3]=3, [4]=4}`。当前 vendored Lua 的 raw `lua_next` 顺序为 key **3、1、2（thread）、4**；raw witness 直接确认 key **4** 在 thread 之后被访问。转换结果为三个节点（root 加两个 children），实际顺序是 **3=3，然后 1=1**；thread 和 post-thread **4=4** 都不在输出中。`thread_nested` 保留 `first=7`、child 内同样的 **3=3，然后 1=1** 前缀以及 parent 后续的 `last=8`，总计六个节点（含 root），证明 nested-parent continuation。
+
+两处栈相关修正均有明确记录：生产分支由 `lua_pop(L, 1)` 改为 `lua_pop(L, 2)`，同时移除 value 与当前 key，避免 nested parent 因残留 key 在下一次 `lua_next` 报 `invalid key to 'next'`；raw `lua_next` witness 在 `lua_pcall` 失败和正常结束两个出口都执行 `lua_settop(L, base)`，恢复到进入时高度。`thread_prefix`、raw witness 和 `thread_nested` 之后都断言 `lua_gettop(L) == 0`，full-userdata 失败路径也保持空栈。
+
+`table_call_rejects_full_userdata_and_stops_at_threads` 保留任意 full userdata 的 `BREAK_LUA_FAILED`、旧输出 count/marker 不变和空栈断言。无效 key 类型、失效 host handle、其它不支持的值、字符串/节点/深度超限、分配失败、指令预算跳闸和 Lua 调用错误继续使用各自既有错误码及旧输出/函数引用回滚。成功前缀中已固定的 function 引用仍归调用方所有，不执行 failure-only 回滚；真正的失败路径仍恢复旧输出并释放本次固定的引用。
+
+本步重建 Snowflake+ASan+UBSan 的 table/value/module 三目标，并以 `ASAN_OPTIONS=detect_leaks=1`、`UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` 分别执行，结果为 table **11/11**、value **34/34**、module **28/28**，无 sanitizer/leak 诊断。本步只完成 focused sanitizer 与文档同步；core_app 资产、场景、协议和 Snowflake 未改，本切片的完整 CTest、最终合同、后续独立验收和远端交付尚未执行，长期 CryENGINE parity 继续 active。
