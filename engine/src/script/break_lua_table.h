@@ -80,7 +80,11 @@ BreakLuaError break_lua_table_node(const BreakLuaTable *table, u32 node,
  * into a new handle that the caller owns and must release; handles held by
  * the previous `result` are not released by the call. On any failure the
  * previous `result` is kept and every handle the call pinned is released
- * (OVERLOAD when the handle slots run out). */
+ * (OVERLOAD when the handle slots run out).
+ * A thread ends only the current table's iteration and commits its valid
+ * prefix; later siblings in that table are skipped, while a parent table
+ * continues normally. This is successful early termination, not an error.
+ */
 BreakLuaError break_lua_runtime_call_table(BreakLuaRuntime *runtime,
                                             const char *module_name,
                                             const char *function_name,

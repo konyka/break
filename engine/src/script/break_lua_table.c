@@ -439,6 +439,9 @@ static BreakLuaError break_lua_table_take_children(lua_State *L, int index,
             value.type = BREAK_LUA_TABLE_LIGHTUSERDATA;
             value.as.light_userdata = lua_touserdata(L, -1);
             break;
+        case LUA_TTHREAD:
+            lua_pop(L, 2);
+            return BREAK_LUA_OK;
         default:
             lua_pop(L, 1);
             return BREAK_LUA_FAILED;

@@ -17,8 +17,11 @@ static const char kEcho[] =
     "function make_full_userdata()\n"
     "    return {v = full_userdata}\n"
     "end\n"
-    "function make_thread_userdata()\n"
-    "    return {v = thread_userdata}\n"
+    "function thread_prefix()\n"
+    "    return {[1] = 1, [2] = thread_userdata, [3] = 3}\n"
+    "end\n"
+    "function thread_nested()\n"
+    "    return {first = 7, child = {[1] = 1, [2] = thread_userdata, [3] = 3}, last = 8}\n"
     "end\n";
 
 static const char kNumbers[] =
@@ -377,14 +380,16 @@ TEST(table_call_round_trips_light_userdata) {
     break_lua_runtime_destroy(rt);
 }
 
-TEST(table_call_rejects_full_userdata_and_threads_atomically)
+TEST(table_call_rejects_full_userdata_and_stops_at_threads)
 {
     BreakLuaRuntime *rt = break_lua_runtime_create(NULL);
     BreakLuaTable *input = break_lua_table_create(1u, 1u, 1u);
-    BreakLuaTable *output = break_lua_table_create(4u, 1u, 8u);
+    BreakLuaTable *output = break_lua_table_create(8u, 1u, 8u);
     BreakLuaTableValue marker = number_value(99.0);
     BreakLuaTableNodeInfo info;
     u32 marker_id = 0u;
+    u32 node = 0u;
+    u32 child = 0u;
     lua_State *L;
     ASSERT_NOT_NULL(rt);
     ASSERT_NOT_NULL(input);
@@ -408,11 +413,59 @@ TEST(table_call_rejects_full_userdata_and_threads_atomically)
     ASSERT_EQ(break_lua_table_node(output, marker_id, &info), BREAK_LUA_OK);
     ASSERT_FLOAT_EQ(info.value.as.n, 99.0, 1e-12);
     ASSERT_EQ(lua_gettop(L), 0);
-    ASSERT_EQ(break_lua_runtime_call_table(rt, "tables", "make_thread_userdata",
-                                           input, output), BREAK_LUA_FAILED);
-    ASSERT_EQ(break_lua_table_count(output), 2u);
-    ASSERT_EQ(break_lua_table_node(output, marker_id, &info), BREAK_LUA_OK);
-    ASSERT_FLOAT_EQ(info.value.as.n, 99.0, 1e-12);
+    ASSERT_EQ(break_lua_runtime_call_table(rt, "tables", "thread_prefix",
+                                           input, output), BREAK_LUA_OK);
+    ASSERT_EQ(break_lua_table_count(output), 3u);
+    ASSERT_EQ(break_lua_table_node(output, break_lua_table_root(output), &info),
+              BREAK_LUA_OK);
+    node = info.first_child;
+    ASSERT_TRUE(node != UINT32_MAX);
+    ASSERT_EQ(break_lua_table_node(output, node, &info), BREAK_LUA_OK);
+    ASSERT_TRUE(info.key_is_integer);
+    ASSERT_EQ(info.integer_key, 3);
+    ASSERT_EQ(info.value.type, BREAK_LUA_TABLE_NUMBER);
+    ASSERT_FLOAT_EQ(info.value.as.n, 3.0, 0.0);
+    node = info.next_sibling;
+    ASSERT_TRUE(node != UINT32_MAX);
+    ASSERT_EQ(break_lua_table_node(output, node, &info), BREAK_LUA_OK);
+    ASSERT_TRUE(info.key_is_integer);
+    ASSERT_EQ(info.integer_key, 1);
+    ASSERT_EQ(info.value.type, BREAK_LUA_TABLE_NUMBER);
+    ASSERT_FLOAT_EQ(info.value.as.n, 1.0, 0.0);
+    ASSERT_EQ(info.next_sibling, BREAK_LUA_TABLE_NONE);
+    ASSERT_EQ(lua_gettop(L), 0);
+
+    ASSERT_EQ(break_lua_runtime_call_table(rt, "tables", "thread_nested",
+                                           input, output), BREAK_LUA_OK);
+    ASSERT_EQ(break_lua_table_count(output), 6u);
+    node = named_child(output, break_lua_table_root(output), "first");
+    ASSERT_TRUE(node != UINT32_MAX);
+    ASSERT_EQ(break_lua_table_node(output, node, &info), BREAK_LUA_OK);
+    ASSERT_EQ(info.value.type, BREAK_LUA_TABLE_NUMBER);
+    ASSERT_FLOAT_EQ(info.value.as.n, 7.0, 0.0);
+    child = named_child(output, break_lua_table_root(output), "child");
+    ASSERT_TRUE(child != UINT32_MAX);
+    ASSERT_EQ(break_lua_table_node(output, child, &info), BREAK_LUA_OK);
+    node = info.first_child;
+    ASSERT_TRUE(node != UINT32_MAX);
+    ASSERT_EQ(break_lua_table_node(output, node, &info), BREAK_LUA_OK);
+    ASSERT_TRUE(info.key_is_integer);
+    ASSERT_EQ(info.integer_key, 3);
+    ASSERT_EQ(info.value.type, BREAK_LUA_TABLE_NUMBER);
+    ASSERT_FLOAT_EQ(info.value.as.n, 3.0, 0.0);
+    node = info.next_sibling;
+    ASSERT_TRUE(node != UINT32_MAX);
+    ASSERT_EQ(break_lua_table_node(output, node, &info), BREAK_LUA_OK);
+    ASSERT_TRUE(info.key_is_integer);
+    ASSERT_EQ(info.integer_key, 1);
+    ASSERT_EQ(info.value.type, BREAK_LUA_TABLE_NUMBER);
+    ASSERT_FLOAT_EQ(info.value.as.n, 1.0, 0.0);
+    ASSERT_EQ(info.next_sibling, BREAK_LUA_TABLE_NONE);
+    node = named_child(output, break_lua_table_root(output), "last");
+    ASSERT_TRUE(node != UINT32_MAX);
+    ASSERT_EQ(break_lua_table_node(output, node, &info), BREAK_LUA_OK);
+    ASSERT_EQ(info.value.type, BREAK_LUA_TABLE_NUMBER);
+    ASSERT_FLOAT_EQ(info.value.as.n, 8.0, 0.0);
     ASSERT_EQ(lua_gettop(L), 0);
     break_lua_table_destroy(output);
     break_lua_table_destroy(input);
@@ -687,7 +740,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(table_call_round_trips_nested_values_keys_and_host_handle);
     RUN_TEST(table_call_returns_reference_float_numbers);
     RUN_TEST(table_call_round_trips_light_userdata);
-    RUN_TEST(table_call_rejects_full_userdata_and_threads_atomically);
+    RUN_TEST(table_call_rejects_full_userdata_and_stops_at_threads);
     RUN_TEST(table_output_limits_and_cycles_preserve_previous_output);
     RUN_TEST(table_shared_references_expand_independently_and_followup_failure_is_atomic);
     RUN_TEST(table_call_pins_function_values_as_callable_refs);
