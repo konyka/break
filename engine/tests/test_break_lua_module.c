@@ -1135,6 +1135,63 @@ TEST(module_path_value_reads_nested_values_raw)
     break_lua_runtime_destroy(rt);
 }
 
+TEST(module_number_writes_and_paths_use_reference_float_representation)
+{
+    static const char chunk[] =
+        "number = 0.0\n"
+        "settings = { nested = 0.0 }\n"
+        "not_table = 3\n"
+        "function read() return number, settings.nested end\n";
+    static const char *global_path[] = {"number"};
+    static const char *nested_path[] = {"settings", "nested"};
+    static const double inputs[] = {16777217.0, 0.1, -16777219.0};
+    static const double expected[] = {
+        16777216.0, 0.100000001490116119384765625, -16777220.0};
+    BreakLuaRuntime *rt = break_lua_runtime_create(NULL);
+    BreakLuaPathValue path_value;
+    BreakLuaValue rets[2];
+    double raw = 0.0;
+    lua_State *L;
+    ASSERT_NOT_NULL(rt);
+    L = (lua_State *)break_lua_test_lua_state(rt);
+    ASSERT_EQ(break_lua_runtime_load_module(rt, "mod", chunk, chunk_len(chunk)),
+              BREAK_LUA_OK);
+    for (u32 i = 0u; i < 3u; ++i) {
+        ASSERT_EQ(break_lua_runtime_set_module_number(
+                      rt, "mod", "number", inputs[i]), BREAK_LUA_OK);
+        ASSERT_EQ(break_lua_runtime_set_module_table_number(
+                      rt, "mod", "settings", "nested", inputs[i]), BREAK_LUA_OK);
+        ASSERT_TRUE(break_lua_test_module_env_number(rt, "mod", "number", &raw));
+        ASSERT_EQ(raw, expected[i]);
+        ASSERT_EQ(break_lua_runtime_call(rt, "mod", "read", NULL, 0u, rets, 2u),
+                  BREAK_LUA_OK);
+        ASSERT_EQ(rets[0].type, BREAK_LUA_VALUE_NUMBER);
+        ASSERT_EQ(rets[1].type, BREAK_LUA_VALUE_NUMBER);
+        ASSERT_EQ(rets[0].as.n, expected[i]);
+        ASSERT_EQ(rets[1].as.n, expected[i]);
+        ASSERT_EQ(break_lua_runtime_get_module_path_value(
+                      rt, "mod", global_path, 1u, &path_value), BREAK_LUA_OK);
+        ASSERT_EQ(path_value.type, BREAK_LUA_PATH_NUMBER);
+        ASSERT_EQ(path_value.number, expected[i]);
+        ASSERT_EQ(break_lua_runtime_get_module_path_value(
+                      rt, "mod", nested_path, 2u, &path_value), BREAK_LUA_OK);
+        ASSERT_EQ(path_value.type, BREAK_LUA_PATH_NUMBER);
+        ASSERT_EQ(path_value.number, expected[i]);
+    }
+    ASSERT_EQ(break_lua_runtime_set_module_table_number(
+                  rt, "mod", "not_table", "nested", 1.0), BREAK_LUA_INVALID);
+    ASSERT_EQ(break_lua_runtime_get_module_path_value(
+                  rt, "mod", nested_path, 2u, &path_value), BREAK_LUA_OK);
+    ASSERT_EQ(path_value.number, -16777220.0);
+    ASSERT_EQ(break_lua_runtime_set_module_number(
+                  rt, "ghost", "number", 1.0), BREAK_LUA_STALE);
+    ASSERT_EQ(break_lua_runtime_get_module_path_value(
+                  rt, "mod", global_path, 1u, &path_value), BREAK_LUA_OK);
+    ASSERT_EQ(path_value.number, -16777220.0);
+    ASSERT_EQ(lua_gettop(L), 0);
+    break_lua_runtime_destroy(rt);
+}
+
 static void assert_path_error(BreakLuaRuntime *rt, const char *module,
                               const char *const path[], usize path_count,
                               BreakLuaError expected)
@@ -1253,5 +1310,6 @@ TEST_MAIN_BEGIN()
     RUN_TEST(staging_budget_trip_is_uncatchable_by_script_pcall);
     RUN_TEST(host_writes_module_globals_and_existing_table_fields);
     RUN_TEST(module_path_value_reads_nested_values_raw);
+    RUN_TEST(module_number_writes_and_paths_use_reference_float_representation);
     RUN_TEST(module_path_value_enforces_admission_and_oom);
 TEST_MAIN_END()

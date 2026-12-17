@@ -315,7 +315,7 @@ static void break_lua_set_number_impl(lua_State *L, BreakLuaSetNumberOpCtx *ctx)
     } else {
         lua_pushstring(L, ctx->name);                /* [env name] */
     }
-    lua_pushnumber(L, (lua_Number)ctx->value);
+    lua_pushnumber(L, (lua_Number)(f32)ctx->value);
     lua_rawset(L, -3);                               /* raw env/table write */
     ctx->hdr.status = BREAK_LUA_OK;
     lua_settop(L, base);
@@ -338,7 +338,7 @@ static void break_lua_get_path_value_impl(lua_State *L, BreakLuaGetPathValueOpCt
     const int type = lua_type(L, -1);
     if (type == LUA_TNUMBER) {
         ctx->out_value->type = BREAK_LUA_PATH_NUMBER;
-        ctx->out_value->number = (double)lua_tonumber(L, -1);
+        ctx->out_value->number = (double)(f32)lua_tonumber(L, -1);
     } else if (type == LUA_TTABLE) {
         ctx->out_value->type = BREAK_LUA_PATH_TABLE;
     } else if (type != LUA_TNIL) {
