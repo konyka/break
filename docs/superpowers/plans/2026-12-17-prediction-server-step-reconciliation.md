@@ -311,6 +311,7 @@ git add engine/src/network/break_prediction.h engine/src/network/break_predictio
 - Modify: `engine/apps/core_app/core_app_remote.c`
 - Modify: `engine/apps/core_app/core_app_remote.h`
 - Test: `engine/tests/test_core_app_remote_level_user_move.cmake`
+- Test: `engine/tests/test_core_app_remote_driver.c`
 - Modify: `.superpowers/sdd/2026-12-17-prediction-server-step-reconciliation/progress.md`
 
 **Interfaces:**
@@ -461,7 +462,9 @@ ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
     -R '^test_core_app_network_remote_level_user_move$'
 ```
 
-Require no sanitizer/leak diagnostics. For mutation evidence, skip only `remote_prediction_insert` before reconciliation and require the strengthened real loopback RED; restore exactly. Separately map an inserted idle step to the new real input's context (`T+1` instead of `P+1`) and require a focused failure, then restore and rerun GREEN. Do not change the scenario or weaken counters to make timing pass.
+Require no sanitizer/leak diagnostics. For mutation evidence, skip only `remote_prediction_insert` before reconciliation and require the strengthened real loopback RED; restore exactly.
+
+Because the production scenario retains one BRCC revision and cannot distinguish different context ticks, add a deterministic self-test to the existing `core_app_remote_test` variant rather than accepting a false-positive mutation. Expose `bool core_app_remote_prediction_context_self_test(void)` only under `CORE_APP_REMOTE_TESTING`, implement it in `core_app_remote.c` against the real static `remote_predict_snapshot`, and invoke it with `test_core_app_remote_driver --prediction-context-self-test` as a preflight in the existing loopback CMake script. Use a test-only step callback to record `(sim_step,context_tick)` pairs with arithmetic states; do not call physics or add a production hook. Initialize `P=1,Q=7`, a valid repeated input, and a real pending input for `T=2`. Reconcile at `S=9`: the inserted step at simulation step 8 must record context 2 (`P+1`), the shifted real input at step 9 must record context 3 (`T+1`), the accepted state must match, and there must be no failure or timing resync. Then mutate only the insertion argument from `P+1` to `T+1`: this self-test must fail even though the single-BRCC loopback passes. Restore exactly and rerun both the self-test and loopback GREEN. Do not change the scenario, add a CTest registration, or weaken counters to make timing pass.
 
 - [ ] **Step 6: Review and commit**
 
