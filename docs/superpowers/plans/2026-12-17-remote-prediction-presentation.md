@@ -1,0 +1,213 @@
+# Remote Prediction Presentation World Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Expose a prediction presentation World for the production level-users client while preserving the authoritative snapshot and every network contract.
+
+**Architecture:** Maintain a second World cloned from the authoritative mirror. Reapply only the local slot's predicted x/y/z after prediction updates and authoritative commits, with authoritative fallback when prediction is unavailable. Add test-only deterministic World/API checks and bounded prediction-present trace evidence; the actual remote renderer remains a separate slice.
+
+**Tech Stack:** C11, existing ECS World/schema/snapshot APIs, core_app remote prediction, CMake/CTest, pinned Snowflake, ASan+UBSan.
+
+## Global Constraints
+
+- Follow `docs/superpowers/specs/2026-12-17-remote-prediction-presentation-design.md`.
+- `core_app_remote_world` and `presentation_world` remain authoritative. Never send `prediction_world` or predicted components to the server. No BRPI/BRPS/BRWD/BRCC, registry, snapshot id/hash, Snowflake source or pin changes.
+- Modify only local-slot components 13/14/15. Preserve component 16, identity/session, schemas, all other components and all other entities. Resolve the slot only through unique AUTH identity via `remote_own_slot`.
+- Reapply saved prediction after each authoritative commit. Missing/ambiguous identity or invalid prediction falls back to authoritative presentation; no stale view is presented as a successful refresh after allocation failure.
+- The trace is projection evidence, not a GPU/rendering claim. The existing `--connect` path has no render loop; actual remote rendering and real-GPU acceptance remain outside this slice.
+- Work on authorized `master` with TDD, docs and independent review before push. No new worktree, PR, force-push or unrelated fixes.
+
+## File Map
+
+- `engine/apps/core_app/core_app_remote.c`: prediction mirror lifecycle, projection, authoritative refresh, test-only self-test and trace.
+- `engine/apps/core_app/core_app_remote.h`: read-only prediction-world getter, saved-state comments and test-only declaration.
+- `engine/tests/test_core_app_remote_driver.c`: `--prediction-view-self-test` mode.
+- `engine/tests/test_core_app_remote_level_user_move.cmake`: deterministic preflight and real prediction-present assertions.
+- `docs/design/{client_prediction,online_session_network,cryengine_parity,core_app_integration,input_extended}.md`, `docs/Implementation_Status.md`: current contract/evidence.
+- `.superpowers/sdd/2026-12-17-remote-prediction-presentation/progress.md`: recovery ledger and task reports.
+
+---
+
+### Task 1: Prediction mirror, API and real projection evidence
+
+**Files:**
+- Modify: `engine/apps/core_app/core_app_remote.c`
+- Modify: `engine/apps/core_app/core_app_remote.h`
+- Test: `engine/tests/test_core_app_remote_driver.c`
+- Test: `engine/tests/test_core_app_remote_level_user_move.cmake`
+- Create: `.superpowers/sdd/2026-12-17-remote-prediction-presentation/progress.md`
+
+**Interfaces:**
+- Consumes: existing `world_clone_deep`, `world_replace_contents`, `world_get_component`, `remote_own_slot`, decoded `CoreAppCharacterPredictionState`, authoritative World commit and test-only driver.
+- Produces:
+  ```c
+  const World *core_app_remote_prediction_world(const CoreAppRemoteClient *client);
+  bool core_app_remote_prediction_view_self_test(void); /* CORE_APP_REMOTE_TESTING only */
+  ```
+  The getter returns prediction presentation only with a valid predictor/saved state; otherwise it returns the authoritative mirror. Ownership remains with the client.
+
+- [ ] **Step 1: Add deterministic self-test and loopback RED**
+
+Declare `core_app_remote_prediction_view_self_test` only under `CORE_APP_REMOTE_TESTING`, add the driver mode, and invoke both this mode and the existing context self-test before the production server starts. Before defining the function, require link RED for the missing symbol.
+
+The self-test must use real World/schema/snapshot functions and only test-only arithmetic predictor state:
+
+1. Zero a `CoreAppRemoteClient`, set `config.level_users=true` and `config.key_id` to `"coreapp1"`, then call the real `remote_world_initialize(client,1u)`.
+2. Create entities until local slot `{3,1}` and another `{4,1}`. Add local component 9 flags=1 and component 10 identity matching the AUTH key, then local 13/14/15=`1/2/3`, component 16=`7`. Give the other entity a different identity and positions `4/5/6`. Require `core_app_remote_prediction_world` to fall back to `core_app_remote_world` before prediction.
+3. Build the authoritative snapshot at tick 99 and save its id/tick/schema hash/entity count. Install a test-only predictor whose 76-byte initial state is zero except position `7/8/9`. Use a no-op test step callback and capacity 64. After `remote_predict_present`, require local prediction positions `7/8/9`, local flags 16 still `7`, the other entity unchanged and authoritative local positions still `1/2/3`. Rebuild the authoritative snapshot and require identical id/tick/hash/entity count.
+4. Clone the authoritative World into staging, change authoritative local positions to `100/101/102` and the other position x to 200, call the real prediction-view refresh, and require the view to retain `7/8/9` locally while the other x becomes 200. Verify the authoritative local values are `100/101/102`. Destroy predictor/saved validity and require fallback to authoritative.
+5. Exercise missing/ambiguous identity by removing local component 10 and requiring no projection into another entity. Restore it before cleanup. Destroy the client and every staging/snapshot object on every exit path.
+
+Add real loopback trace matching for the future format:
+
+```text
+COREAPPTRACE version=1 event=network_client_prediction_present entity=3 predicted=<x>,<y>,<z> authoritative=<x>,<y>,<z>
+```
+
+Require at least one record, capture its predicted x and require it to equal the final `predict_x` string from `network_client_stats`. Keep all current transport, authoritative snapshot, collision, exact correction/failure/resync, ack and position assertions. Run before implementation and record RED for missing self-test symbol and missing `network_client_prediction_present` records. Do not add a CTest registration.
+
+- [ ] **Step 2: Add prediction mirror ownership and getter**
+
+Add to `CoreAppRemoteClient`:
+
+```c
+World *prediction_world;
+CoreAppCharacterPredictionState prediction_state;
+bool prediction_state_valid;
+```
+
+After registering all level schemas, create `prediction_world = world_clone_deep(presentation_world)` and clean it up on every failed/successful teardown path. Clear `prediction_state_valid` on level changes and predictor teardown. Destroy `prediction_world` in `core_app_remote_destroy` independently of `presentation_world`.
+
+Implement the getter next to `core_app_remote_world`:
+
+```c
+const World *core_app_remote_prediction_world(const CoreAppRemoteClient *client) {
+    if (!client) return NULL;
+    if (client->predictor && client->prediction_state_valid && client->prediction_world) {
+        return client->prediction_world;
+    }
+    return client->presentation_world;
+}
+```
+
+Do not change `core_app_remote_world`, outbound `remote_send_view` or any protocol call.
+
+- [ ] **Step 3: Project only the local position and refresh after commits**
+
+Implement a local helper that returns `BREAK_RUNTIME_OK` when the view is valid/fallback or the local identity is absent, and a bounded failure only for an actual schema/storage inconsistency or trace failure:
+
+```c
+static BreakRuntimeError remote_prediction_project(CoreAppRemoteClient *client) {
+    Entity own;
+    f32 *x;
+    f32 *y;
+    f32 *z;
+    Vec3 authoritative;
+    if (!client->prediction_state_valid || !client->prediction_world) return BREAK_RUNTIME_OK;
+    if (!remote_own_slot(client, &own)) return BREAK_RUNTIME_OK;
+    x = (f32 *)world_get_component(client->prediction_world, own, 13u);
+    y = (f32 *)world_get_component(client->prediction_world, own, 14u);
+    z = (f32 *)world_get_component(client->prediction_world, own, 15u);
+    if (!x || !y || !z) return BREAK_RUNTIME_FAILED;
+    authoritative = (Vec3){{*x, *y, *z}};
+    if (memcmp(&authoritative, &client->prediction_state.character.position,
+               sizeof(authoritative)) == 0) {
+        return BREAK_RUNTIME_OK;
+    }
+    *x = client->prediction_state.character.position.e[0];
+    *y = client->prediction_state.character.position.e[1];
+    *z = client->prediction_state.character.position.e[2];
+    if (client->trace && break_trace_core_app_fprintf(
+            client->trace,
+            "COREAPPTRACE version=1 event=network_client_prediction_present"
+            " entity=%u predicted=%.9g,%.9g,%.9g authoritative=%.9g,%.9g,%.9g\n",
+            own.index, (double)*x, (double)*y, (double)*z,
+            (double)authoritative.e[0], (double)authoritative.e[1],
+            (double)authoritative.e[2]) < 0) {
+        return BREAK_RUNTIME_FAILED;
+    }
+    return BREAK_RUNTIME_OK;
+}
+```
+
+In `remote_predict_present`, save the full decoded state and set `prediction_state_valid=true` before preserving existing `predict_valid/predict_x` behavior and calling the projection helper. Convert it to return `BreakRuntimeError` and propagate actual failures without changing successful-call behavior.
+
+After each successful `world_replace_contents(presentation_world, staging)`, clone `staging` into a temporary `prediction_next`. Apply the saved prediction only after `world_replace_contents(prediction_world, prediction_next)` succeeds; on clone/replace failure destroy the temporary and return OOM/failed. The authoritative commit remains intact, but the remote step must fail rather than silently accept a stale view. Use the same projection helper for post-commit prediction and trace.
+
+- [ ] **Step 4: Implement the deterministic self-test body and run GREEN**
+
+Use the real initialization/projection/refresh helpers from Steps 2–3. Keep the no-op predictor callback under `CORE_APP_REMOTE_TESTING`; production must not contain a self-test symbol. Run:
+
+```bash
+cmake --build build-predict -j16 --target test_core_app_remote_driver core_app
+./build-predict/test_core_app_remote_driver --prediction-view-self-test
+./build-predict/test_core_app_remote_driver --prediction-context-self-test
+ctest --test-dir build-predict --output-on-failure \
+  -R '^(test_core_app_network_remote_level_user_move|test_core_app_network_remote_turn_move)$'
+nm -g --defined-only build-predict/core_app | grep core_app_remote_prediction_view_self_test && exit 1 || true
+nm -g --defined-only build-predict/test_core_app_remote_driver | grep ' T core_app_remote_prediction_view_self_test'
+```
+
+Require direct self-test exit 0, real turn/level **2/2**, no production self-test symbol and one test-driver symbol. Verify final present x equals `predict_x`, `last==acked`, exact convergence, zero timing resyncs, and all original checks.
+
+- [ ] **Step 5: Run regressions, sanitizer and mutation checks**
+
+Run `test_break_prediction`, `test_core_app_remote_input`, `test_core_app_net_transport`, `test_core_app_runtime`, and `test_break_prediction_session` normally. Run the level-user loopback five additional times with `ctest --repeat until-fail:5` and require all exact checks.
+
+Rebuild the same targets in `build-aoi-asan`; run direct suites/self-tests and turn/level loopback with `ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`. Require no sanitizer/leak diagnostics.
+
+For mutation evidence, temporarily project into `presentation_world` instead of `prediction_world`: the deterministic snapshot-invariance assertion must fail. Restore exactly. Separately skip reapplication after authoritative refresh and require the self-test to expose authoritative rather than predicted local positions. Restore exactly and rerun GREEN. Do not alter the scenario or weaken the differing-present assertion.
+
+- [ ] **Step 6: Review and commit**
+
+Run `git diff --check`, obtain independent task review of mirror ownership, snapshot invariance, identity selection, commit ordering, failure handling and evidence scope. Commit:
+
+```bash
+git add engine/apps/core_app/core_app_remote.c engine/apps/core_app/core_app_remote.h \
+  engine/tests/test_core_app_remote_driver.c \
+  engine/tests/test_core_app_remote_level_user_move.cmake \
+  .superpowers/sdd/2026-12-17-remote-prediction-presentation
+ git commit -m "core_app: expose prediction presentation world"
+```
+
+### Task 2: Documentation, independent acceptance and delivery
+
+**Files:**
+- Modify: `docs/design/client_prediction.md`
+- Modify: `docs/design/online_session_network.md`
+- Modify: `docs/design/cryengine_parity.md`
+- Modify: `docs/design/core_app_integration.md`
+- Modify: `docs/design/input_extended.md`
+- Modify: `docs/Implementation_Status.md`
+- Modify: `docs/superpowers/plans/2026-12-17-remote-prediction-presentation.md`
+- Modify: `.superpowers/sdd/2026-12-17-remote-prediction-presentation/progress.md`
+
+**Interfaces:**
+- Consumes: actual Task 1 RED/GREEN, mutations, repeats, sanitizer and task review.
+- Produces: accurate presentation-mirror contract, whole-slice acceptance and verified remote commit.
+
+- [ ] **Step 1: Synchronize documentation**
+
+Document the independent prediction mirror, getter fallback, components 13/14/15 only, authoritative commit/reapply ordering, identity/OOM behavior, snapshot invariance and test-only coverage. Add `CRY-NETWORK-REMOTE-PREDICTION-PRESENTATION-001` with only source-derived + unit/focused + real production-server/production-client Linux loopback evidence. State prominently that the current `--connect` path has no renderer and this is not a GPU/rendered claim. Preserve all prior correction/drain history and deferred Minor items.
+
+- [ ] **Step 2: Obtain whole-slice independent review**
+
+Review the design, plan, ledger and `git diff 2566d1e2..HEAD` plus uncommitted docs. Focus on ownership/lifecycle, authoritative snapshot invariance, prediction/authoritative ordering, local identity, fallback/error semantics, test-hook isolation, evidence that prediction is actually ahead, and the fact no renderer is claimed. Fix Critical/Important findings through failing tests and scoped re-review.
+
+- [ ] **Step 3: Run complete verification and final HEAD gate**
+
+```bash
+cmake --build build-predict -j16
+ctest --test-dir build-predict --output-on-failure -j16
+ctest --test-dir build-predict \
+  -R '^(test_core_app_contract_compat|test_core_app_naming_contract|test_source_encoding)' \
+  --output-on-failure
+git diff --check
+git status --short
+```
+
+Require **684 registered tests, 0 failures, 4 configuration skips** and **3/3** contracts, recording actual timings. Commit final docs and rerun the full build/CTest/contracts on that exact documentation HEAD.
+
+- [ ] **Step 4: Push and verify remote identity**
+
+Fetch `origin`; rebase and rerun affected gates only if behind. Otherwise `git push origin master`. Require clean status, left/right **0 0**, and matching local/`ls-remote` SHA. Do not force-push, create a PR, modify Snowflake or mark the overall CryENGINE parity goal complete.
