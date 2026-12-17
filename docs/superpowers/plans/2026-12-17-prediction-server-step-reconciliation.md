@@ -515,17 +515,17 @@ git add engine/apps/core_app/core_app_remote.c engine/apps/core_app/core_app_rem
 
 Document the two coordinates `(P,Q)`, exact same/new input-tick formulas, insertion atomicity, context `P+1`, backward-step rejection, bounded authoritative fallback, new counters and unchanged BRPI/BRPS/Snowflake. Add `CRY-NETWORK-REMOTE-PREDICTION-IDLE-RECONCILE-001` with only source-derived + unit/focused + real production-server/production-client Linux loopback evidence. Preserve the discarded local-idle attempt as history and do not imply target-step scheduling, arbitrary-latency zero corrections, predicted rendering or general multiplayer parity. Record actual counts/timings and independent review IDs only after they occur.
 
-Step 1 documentation is synchronized from the accepted Task 1/2 reports and review/controller evidence. Steps 2–4 remain pending; this checkbox does not record whole-slice review, complete verification, final contracts, or remote delivery.
+Step 1 documentation is synchronized from the accepted Task 1/2 reports and review/controller evidence. Later completion states and the remaining final-documentation/remote gates are recorded below.
 
-- [ ] **Step 2: Obtain whole-slice independent review**
+- [x] **Step 2: Obtain whole-slice independent review**
 
 Dispatch a fresh reviewer with the design, plan, ledger and `git diff ef6670e9..HEAD` plus uncommitted docs. Review capacity/ring wraparound, insertion rollback, simulation/input/context mapping, `S<Q`, acked-input replay ordering, reset allocation/failure behavior, counter honesty, Snowflake/wire invariance and whether the real test proves actual convergence. Fix Critical/Important findings through failing tests and obtain scoped re-review before final gates.
 
-Reviewer `agent-903` returned Ready to merge: With fixes with two Important findings: wrong first-pending-input mapping and aliased insertion-input corruption. The single authorized fix wave added both deterministic regressions, captured genuine RED, implemented the entry-zero predicate and bounded alias preservation, and passed the focused ordinary/sanitizer checks recorded in `final-review-fix-report.md`. Step 2 remains unchecked pending scoped re-review; no complete CTest, final-contract, or remote-delivery completion is claimed by this fix wave.
+Reviewer `agent-903` returned Ready to merge: With fixes with two Important findings: wrong first-pending-input mapping and aliased insertion-input corruption. The single production fix wave `e593bee5fccd251645bfe4e0d7481a82bae91c72` added both deterministic regressions, captured genuine RED, implemented the entry-zero predicate and bounded alias preservation, and passed the focused ordinary/sanitizer checks recorded in `final-review-fix-report.md`. Scoped reviewer `agent-905` confirmed both findings ADDRESSED with no new breakage. The subsequent test-only turn-window correction `6ea4ebe04907cfa46e9843ac65a12f8fd189c84c` was separately reviewed by `agent-906` and confirmed ADDRESSED with no new breakage. Whole-slice review and all scoped re-reviews are complete.
 
-- [ ] **Step 3: Run complete verification**
+- [x] **Step 3: Run complete verification**
 
-Full-gate follow-up corrected the turn-move test's connection-duration-dependent final sample to the original bounded 255-sample direction window, preserving all wire and displacement assertions without changing production or scenarios. Step 3 remains pending a complete run.
+The first controller gate at `e593bee5` was **684 registered = 679 PASS + 4 configuration SKIP + 1 FAIL in 226.60 seconds**, with `test_core_app_network_remote_turn_move` reproducibly failing `moved_z < 3` despite an approximately 8:1 x/z trajectory. A controlled drain bypass failed too with the same approximate ratio, proving drain was not the sole cause and exposing the final sample's connection-duration dependence. Test-only correction `6ea4ebe04907cfa46e9843ac65a12f8fd189c84c` requires at least 255 rotated samples and measures indices 0/254, preserving every original wire/no-unrotated and displacement assertion. Ordinary turn/level passed 2/2 in 1.61 seconds, turn repetition passed 20/20 in 15.62 seconds, and Snowflake ASan+UBSan turn/level passed 2/2 in 2.02 seconds with no diagnostics. The bounded endpoint was x 0.984343588→22.4075928 and z 0.0105429534→2.6884501. This measurement correction is distinct from the two production Important fixes.
 
 ```bash
 cmake --build build-predict -j16
@@ -537,9 +537,25 @@ git diff --check
 git status --short
 ```
 
-Require **684 registered tests, 0 failures, 4 configuration skips** and **3/3** contracts; new cases live in the existing prediction executable, so any count change must be investigated rather than accepted silently. Update evidence with actual timings. Commit final docs, then rerun the complete build/CTest/contracts on that exact documentation HEAD before push.
+Controller then reran the complete build and unfiltered CTest on clean committed code HEAD `6ea4ebe`: **684 registered = 680 PASS + 4 configuration SKIP + 0 FAIL in 235.65 seconds**. The skips were `test_d3d12_dependency_gate`, `test_core_app_nm_missing`, `test_core_app_nm_unsupported`, and `test_core_app_nm_symbol_missing_unsupported`. Final contracts `test_core_app_contract_compat`, `test_core_app_naming_contract`, and `test_source_encoding` passed **3/3 in 48.41 seconds**. `git diff --check` and `git status --short` were clean. Step 3 is complete on code HEAD `6ea4ebe`; the separate documentation-HEAD gate remains below.
 
-- [ ] **Step 4: Push and verify remote identity**
+- [ ] **Step 4: Run complete verification on final documentation HEAD**
+
+After committing the final documentation, rerun the complete build, unfiltered CTest, and contracts on that exact HEAD:
+
+```bash
+cmake --build build-predict -j16
+ctest --test-dir build-predict --output-on-failure -j16
+ctest --test-dir build-predict \
+  -R '^(test_core_app_contract_compat|test_core_app_naming_contract|test_source_encoding)' \
+  --output-on-failure
+git diff --check
+git status --short
+```
+
+Require **684 registered = 680 PASS + 4 configuration SKIP + 0 FAIL** and **3/3** contracts on the documentation HEAD itself. The earlier code-HEAD result does not satisfy this step.
+
+- [ ] **Step 5: Push and verify remote identity**
 
 ```bash
 git fetch origin

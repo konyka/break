@@ -395,3 +395,16 @@ production level-user movement: strafes=303 applied=33 acked=33 x 0.899999976 ->
 The sanitizer turn run produced the same bounded endpoints from 360 total samples, directly demonstrating independence from later connection-duration variation. Level-user again retained exact convergence and drain behavior.
 
 The design/plan notes record only the full-gate measurement issue and bounded-window correction. This was a focused test/docs correction; no complete CTest or remote-delivery claim is added.
+
+
+## Scoped acceptance and controller full-gate closure
+
+Whole-slice reviewer `agent-903` identified the two Important production defects. The single production fix wave is `e593bee5fccd251645bfe4e0d7481a82bae91c72`; scoped reviewer `agent-905` confirmed both wrong-pending-input reconciliation and aliased-input corruption **ADDRESSED**, with no new breakage. These are distinct from the later test-only turn-window correction.
+
+Controller's first complete gate at `e593bee5` did not pass: **684 registered = 679 PASS + 4 configuration SKIP + 1 FAIL in 226.60 seconds**. The failure was `test_core_app_network_remote_turn_move`, reproducible in isolation with `moved_z > 3` despite an approximately 8:1 x/z trajectory. The controlled normal/drain-bypass comparison above showed the same failure and ratio in both modes, so drain was not the sole cause and the final-sample measurement depended on variable connection duration.
+
+Test-only correction `6ea4ebe04907cfa46e9843ac65a12f8fd189c84c` requires at least 255 rotated samples and measures indices 0/254 while preserving the original `moved_x > 5`, `moved_z < 3`, and every rotated/no-unrotated-wire assertion. Scoped reviewer `agent-906` confirmed it **ADDRESSED** with no new breakage. Ordinary turn/level passed **2/2 in 1.61 seconds**, turn repetition passed **20/20 in 15.62 seconds**, and Snowflake ASan+UBSan turn/level passed **2/2 in 2.02 seconds** with no sanitizer/leak diagnostics. The bounded endpoint was `x=0.984343588 -> 22.4075928`, `z=0.0105429534 -> 2.6884501`.
+
+Controller then reran the complete build and unfiltered CTest on clean committed code HEAD `6ea4ebe`: **684 registered = 680 PASS + 4 configuration SKIP + 0 FAIL in 235.65 seconds**. Skips were `test_d3d12_dependency_gate`, `test_core_app_nm_missing`, `test_core_app_nm_unsupported`, and `test_core_app_nm_symbol_missing_unsupported`. Final contracts `test_core_app_contract_compat`, `test_core_app_naming_contract`, and `test_source_encoding` passed **3/3 in 48.41 seconds**. `git diff --check` and `git status --short` were clean.
+
+Task 3 Step 2 (whole-slice review and scoped re-reviews) and Step 3 (complete verification on code HEAD) are complete. Step 4 (the same complete gates on the final documentation HEAD) and Step 5 (push/remote identity) remain pending. No remote push or CI result is claimed. The separate concurrent-lane 25-input `client_x=1.58000028` observation remains documented above; all network timing sensitivity is not declared gone. Optional move-drain EOF/timeout fixtures remain deferred Minor, and the vendored-Lua `tmpnam` warning remains pre-existing.

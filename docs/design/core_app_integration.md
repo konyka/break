@@ -3364,10 +3364,20 @@ Controller 在 clean committed HEAD `255159bee29b1f118aebf6cb9831803ec1c642f2` �
 
 `core_app --connect --level-users` 的真实移动输入、服务端模拟步和碰撞上下文 tick 是三个不同坐标。`P` 是最后确认的 BRPI 输入 tick，`Q` 是最后确认的服务端 `sim_step`；预测器自己的 tick 表示模拟步。每产生一个真实输入 `T`，客户端仍在本地立即预测，但应用位置是 `break_prediction_predicted_tick()+1`，对应元数据为 `{sim_step,T+1}`。服务端在无新输入的模拟步沿用最后消费输入 `P`，客户端只根据后续 BRPS 报告补这些历史，重复步使用 `P+1`，不是新输入的 `T+1`，也不是客户端本地 frame/tick。容量 64 的元数据同时核对绝对模拟步，应用/插入失败恢复槽或完整双数组。
 
-对指纹匹配的新 BRPS `(T,S,state)`：`T==P` 时插入 `S-Q` 个重复步；`T==P+1` 且 pre-ack 首项/预测 pending 匹配时，在真实输入 `T` 前插入 `S-Q-1` 个重复步。两种情况都以 `S` 而非 `T` reconcile，且 idle 重复步的上下文均为 `P+1`。通用 `break_prediction_insert_steps` 连同重复输入字节、移位历史、状态和 count 原子提交并覆盖环回绕；新确认输入的字节只在 reconcile 成功后采用。`S<Q` 增加 `predict_failures` 并保留较新历史。其它缺映射、超容量或步进/reconcile 失败走权威 reset，只回放原 wire 输入 tick 严格大于 `T` 的项，避免 post-snapshot drop 前重复执行已确认输入。完整状态机和失败语义见 `client_prediction.md` §14。
+对指纹匹配的新 BRPS `(T,S,state)`：`T==P` 时插入 `S-Q` 个重复步；`T==P+1` 时，除 pre-ack 首项为 `T` 和 predictor pending 非空，还要求 entry 0 的模拟步为 `Q+1`、绝对元数据/context 为 `T+1` 且输入字节与 `move_inputs[0]` 完全一致，才在真实输入 `T` 前插入 `S-Q-1` 个重复步。任一身份条件不符都 reset 到 `(T,S)`，只回放 `>T` 的输入且不给 exact/convergence credit。两种合法精确分支都以 `S` 而非 `T` reconcile，idle 重复步的上下文均为 `P+1`。通用 `break_prediction_insert_steps` 连同重复输入字节、移位历史、状态和 count 原子提交并覆盖环回绕；它在验证后先将 source 保存到有界 4096-byte 本地存储，使 `pending_input` borrowed alias 在 callback 和环移动后仍返回同一字节。新确认输入的字节只在 reconcile 成功后采用。`S<Q` 增加 `predict_failures` 并保留较新历史。其它缺映射、超容量或步进/reconcile 失败走权威 reset，只回放原 wire 输入 tick 严格大于 `T` 的项，避免 post-snapshot drop 前重复执行已确认输入。完整状态机和失败语义见 `client_prediction.md` §14。
 
 scenario 输入完成后，level-users 客户端不再生成新移动输入，只重发既有 8 项窗口的剩余部分。成功退出和 EOF-to-OK 均要求 `move_last_tick==move_acked_tick`、wire pending 为 0、predictor pending 为 0；既有 quit `io_timeout_ms` 限制等待，提前 EOF/超时不会变成成功。这样最终普通精确 reconcile 可以诚实增加 `predict_converged`，而无需放宽“无 pending 且状态逐字节一致”的定义。`predict_idle_steps` 只计成功插入的服务端重复步，`predict_timing_resyncs` 只计权威时序 reset，`predict_deferred` 不再由 same-input 分支增加，`predict_inputs` 仍只计真实输入。
 
 实现提交为 `4b0a0cd0`、`f7b4ee1b`、`5e7b6bd6` 和 `973efe69`。Task 1/2 分别经 agent-896/897、agent-899/900 接受；controller 独立复验 prediction **19/19** 和最终 focused **6/6（8.18 秒）**。生产服务端/生产客户端 Linux loopback 保留 transport、碰撞指纹、连续 `ax=8`、最终位置等旧断言，并要求 `last==acked`、非零 idle/converged、零 corrections/failures/deferred/timing resyncs。最终恢复实现的一次 focused 为 **6/6（8.09 秒）**，`last=acked=33 reconciles=599 idle=566`；额外重复和 sanitizer 具有各自不同的调度计数，完整记录见 `Implementation_Status.md` 与 Task 1/2 reports。BRPI/BRPS、Snowflake/pin、活动输入产生和 wire drop 顺序未变。
 
-本项只校正已报告历史，不交付 target-step scheduling、任意网络条件下的零校正、预测渲染或通用多人；whole-slice 评审、完整 CTest/最终合同及远端交付仍由 Task 3 后续步骤执行。可选 reset-filter/drain 故障 fixture 和预存 Lua `tmpnam` 警告仍为 deferred minor。
+本项只校正已报告历史，不交付 target-step scheduling、任意网络条件下的零校正、预测渲染或通用多人。此处仍是 whole-slice 前的阶段记录；最新评审/门禁如下。可选 reset-filter/drain 故障 fixture 和预存 Lua `tmpnam` 警告仍为 deferred minor。
+
+### Whole-slice 修复与完整代码 HEAD 证据
+
+`agent-903` 的 wrong-pending-input 和 aliased-input 两项 Important 均在 `e593bee5fccd251645bfe4e0d7481a82bae91c72` 修复，`agent-905` scoped 复审两项 ADDRESSED、无新破坏。错误 entry 的确定性回归先看到旧实现 `reconciles=1 corrections=1 converged=1 timing_resyncs=0` 且没有 replay/pending；当前不匹配路径 reset 到 `(T,S)` 并只回放下一真实输入。alias ring fixture 先以 tick-9 byte 4/expected 8 取得 **18/19 RED**，当前保存 source 后 bytes 8/4/8、state/reconcile 均精确。这些是生产修复。
+
+普通 focused **6/6（8.13 秒）** 的 loopback 为 `last=acked=33 reconciles=586 corrections=0 replayed=0 converged=1 failures=0 deferred=0 aligned=33 idle=553 timing_resyncs=0`；Snowflake ASan+UBSan **6/6（11.18 秒，无诊断）** 为 `reconciles=780 idle=747`，其余关键计数相同。一次 concurrent-lane sanitizer 另以 25 inputs、`client_x=1.58000028` 未过既有 x 阈值，孤立 **1/1（0.85 秒）** 和顺序 6/6 随后通过；不据此消除网络时序敏感性。
+
+首次完整门禁在 `e593bee5` 为 **684 = 679 PASS + 4 SKIP + 1 FAIL（226.60 秒）**，turn-move 的 `moved_z>3` 在约 8:1 x/z 轨迹下孤立可复现。drain-bypass 同样失败，证明旧 final-sample 测量受连接时长影响，drain 并非唯一原因。测试专用 `6ea4ebe04907cfa46e9843ac65a12f8fd189c84c` 固定至少 255 samples 的 indices 0/254，保留全部 wire 和原位移断言；`agent-906` 确认 ADDRESSED。普通 turn/level **2/2（1.61 秒）**、turn **20/20（15.62 秒）**、sanitizer turn/level **2/2（2.02 秒，无诊断）**；端点为 `x=0.984343588 -> 22.4075928`、`z=0.0105429534 -> 2.6884501`。
+
+最终 clean code HEAD `6ea4ebe` 的完整结果为 **684 = 680 PASS + 4 configuration SKIP + 0 FAIL（235.65 秒）** 和三项合同 **3/3（48.41 秒）**，`git diff --check`/`git status --short` 干净。Task 3 Step 2/3 已完成；最终 documentation HEAD Step 4 复验与 Step 5 远端身份仍未执行。可选 move-drain EOF/timeout fixtures 继续 deferred Minor，tmpnam 仍为预存警告；没有全 CryENGINE parity、任意延迟、动态 Cry、原生平台、跨机或 CI 结论。

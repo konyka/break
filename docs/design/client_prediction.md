@@ -353,7 +353,7 @@
 
 ### 14.1 原子重复步与三个 tick 坐标
 
-`break_prediction_insert_steps` 在指定 pending 位置插入任意数量的重复步，重复输入的完整字节也写入 pending 环，而不是只重算状态。旧输入倒序后移，受影响后缀全部在 scratch 成功后一次性提交；插入和移位覆盖物理环回绕。回调失败、参数错误或容量不足不会留下部分输入、状态、count 或统计变化。插入项可由 `pending_input` 枚举，`stats.inputs` 仍只计算真实 `apply_input`。
+`break_prediction_insert_steps` 在指定 pending 位置插入任意数量的重复步，重复输入的完整字节也写入 pending 环，而不是只重算状态。旧输入倒序后移，受影响后缀全部在 scratch 成功后一次性提交；插入和移位覆盖物理环回绕。调用方可以直接把 `pending_input` 返回的 borrowed 指针作为插入源：参数/shape/index/capacity 全部验证后，实现先把 `input_size` 字节保存到有界 `BREAK_PREDICTION_MAX_INPUT_BYTES`（4096）本地存储，再让插入回调和最终重复字节提交都读取这份保存值，避免环移动覆盖 alias 源。INVALID/FULL 不读取源，FAILED 仍在任何环/state 提交前返回，且不分配新内存。回调失败、参数错误或容量不足不会留下部分输入、状态、count 或统计变化。插入项可由 `pending_input` 枚举，`stats.inputs` 仍只计算真实 `apply_input`。
 
 生产 `core_app_remote` 的预测器 tick 现在表示服务端 `sim_step`，不再表示输入 tick。它同时保存两个确认坐标：
 
@@ -367,7 +367,7 @@
 只有通过既有关卡/session/指纹检查的 BRPS 才进入此状态机：
 
 1. **同输入 `T == P`**：在 `S >= Q` 时插入 `S-Q` 份最后确认输入，位置为首个 pending entry 之前，上下文为 `P+1`；`S-Q=0` 时不插入。随后以 `S` 调用 `break_prediction_reconcile`。旧的“有 pending 就跳过同输入快照并增加 `predict_deferred`”路径已移除。
-2. **确认一个新输入 `T == P+1`**：要求 `S >= Q+1`、BRPI pre-ack 窗口首项就是 `T` 且预测器仍有 pending。先保存将被消费的真实输入字节，在该真实输入前插入 `S-Q-1` 份输入 `P` 的重复步，上下文仍为 `P+1`，再以 `S` 校正。只有校正成功才把保存的字节采用为新的最后确认输入；更晚的真实输入保留，并随移位后的模拟步和各自 `input_tick+1` 上下文重放/等待。
+2. **确认一个新输入 `T == P+1`**：除 `S >= Q+1`、BRPI pre-ack 窗口首项为 `T` 和 predictor pending 非空外，还必须证明 **predictor entry 0 就是输入 `T`**：其模拟步为 `Q+1`，该绝对步的元数据槽仍匹配且上下文为 `T+1`，entry 字节与 pre-ack `move_inputs[0]` 完全相同。缺少 entry、绝对步/上下文不符或字节不符都不得进入精确分支，而是 reset 到 `(T,S,state)`，只回放输入 tick `>T` 的项，不给 exact reconcile/correction/convergence credit。通过全部检查后，先保存将被消费的真实输入字节，在该真实输入前插入 `S-Q-1` 份输入 `P` 的重复步，上下文仍为 `P+1`，再以 `S` 校正。只有校正成功才把保存的字节采用为新的最后确认输入；更晚的真实输入保留，并随移位后的模拟步和各自 `input_tick+1` 上下文重放/等待。
 3. **模拟步倒退 `S < Q`**：增加 `predict_failures` 并保留当前 `(P,Q)`、完整预测历史和较新的状态，不从旧模拟步重建，也不重复插入。
 4. **其它无法证明的映射**：输入 tick 跳变、预期的真实输入缺失、最后确认输入字节不可用、`idle > UINT32_MAX`、容量/上下文/步进失败或 reconcile 非 OK，都进入权威 reset，而不是猜测时序或重复插入。
 
@@ -385,7 +385,7 @@
 
 BRPI/BRPS 字节、消息 id、registry、八输入窗口、resend 和 post-snapshot wire acknowledgement/drop 顺序未改；Snowflake 源码及 pin `c72c6285fac34bd0e0f5c5086a1eb0468156d53d` 未改。
 
-### 14.4 实现、评审与实测
+### 14.4 初步实现、任务评审与阶段实测
 
 实现为 Task 1 `4b0a0cd0be72d9356d51d48f3c381158237b8d9a`、真实插入回绕修正 `f7b4ee1bd17c7246137bb142cbe797ea742c0f92`，Task 2 `5e7b6bd607e7130493e6a9ff75da823bee713517`、NULL guard/元数据回滚修正 `973efe690fec4d03a421753314ca260be21e4a0b`。Task 1 的 controller-approved 初版环 fixture 先在 tick 10/state 9 验证正确确认边界，随后按 `agent-896` 意见改成插入本身就跨物理槽 2、3、0 的 fixture；`agent-897` scoped 复审通过。`agent-899` 接受 Task 2 并指出插入 helper 的 NULL 解引用顺序，`agent-900` 确认 guard 和失败回滚/重试补钉均已 ADDRESSED。Controller 独立复验 Task 1 **19/19**，最终 focused selection **6/6 PASS（8.18 秒）**。
 
@@ -397,4 +397,23 @@ Task 1 的 count 不发布、scratch 提前发布和重复输入写错槽变异�
 - 最终恢复后的 focused **6/6 PASS（8.09 秒）**：`last=acked=33 reconciles=599 corrections=0 replayed=0 converged=1 failures=0 deferred=0 aligned=33 aligned_mispredicted=0 idle=566 timing_resyncs=0`。
 - Snowflake ASan+UBSan direct suites为 prediction **19/19**、transport **175/175**、runtime **149/149**、remote input **27/27**、session **10/10**，无 sanitizer/leak 诊断。最终自测/loopback 也为 PASS；一次最终 sanitizer trace 为 `last=acked=27 corrections=0 replayed=0 converged=1 failures=0 deferred=0 aligned=27 aligned_mispredicted=0 idle=781 timing_resyncs=0`。NULL/rollback follow-up 的普通 loopback **1/1（0.79 秒）**、sanitizer loopback **1/1（0.86 秒）**，均无 sanitizer/leak 诊断。
 
-这些证据关闭的是现有生产 Linux loopback 中已确认历史的 idle-step 缺口，不表示 target-step scheduling、任意延迟/丢拍下零校正、预测渲染、通用多人、动态 Cry、跨机、原生平台或全进程 Lua/core_app TSan 已交付。Task 3 的 whole-slice 独立评审、完整 CTest、最终合同和远端交付仍分别待执行；可选 reset-filter/drain 故障 fixture 与预存 vendored-Lua `tmpnam` 警告保留在台账。
+这些证据关闭的是现有生产 Linux loopback 中已确认历史的 idle-step 缺口，不表示 target-step scheduling、任意延迟/丢拍下零校正、预测渲染、通用多人、动态 Cry、跨机、原生平台或全进程 Lua/core_app TSan 已交付。此处记录的时点仍是 Task 3 whole-slice 评审和完整门禁之前；最新结果见下两节。可选 reset-filter/drain 故障 fixture 与预存 vendored-Lua `tmpnam` 警告保留在台账。
+
+### 14.5 Whole-slice 的两项 Important 生产修复（当前实现）
+
+Whole-slice reviewer `agent-903` 找到两个 Important：one-new-input 精确分支可能确认错误的 pending 输入，以及通用插入可能覆盖 aliased source。两项生产修复同属 `e593bee5fccd251645bfe4e0d7481a82bae91c72`，scoped reviewer `agent-905` 确认两项均 ADDRESSED 且无新破坏。
+
+- **entry-zero 身份**：确定性回归让真实输入 `T` 的预测暂时失败、让 `T+1` 随后在 `Q+1`/对应新上下文成功。旧代码对 `T` 的 BRPS 错给 `reconciles=1 corrections=1 converged=1 timing_resyncs=0`，没有 reset replay/pending；新回归首先复现该 RED。当前 predicate 要求 entry 0 的 `Q+1`、绝对元数据/context `T+1` 和 pre-ack 字节全部匹配，否则权威 reset 到 `(T,S)`，仅回放 `T+1`，只计一次 timing resync，不给 exact/correction/convergence credit。原有合法 `(8,2)/(9,3)`、NULL/rollback/retry 用例全部保留。
+- **alias source**：19-case ring fixture 现从 `break_prediction_pending_input` 取得 pending 8 的 borrowed 指针并插入。旧实现先让 callback 以 8 计算状态，却在环移动后把重复项写成 4，tick-9 `memcmp` 得 **18/19 RED**。当前有界保存使 bytes 8/4/8、移位状态、future-16 后 state 39 以及 tick-11/state-23 reconcile 全部一致；移除保存或恢复使用原指针会重新触发该 RED。预测可执行体仍为 19 cases，未增加 CTest registration。
+
+修复后的普通 focused **6/6 PASS（8.13 秒）**，真实 loopback 为 `last=acked=33 reconciles=586 corrections=0 replayed=0 converged=1 failures=0 deferred=0 aligned=33 aligned_mispredicted=0 idle=553 timing_resyncs=0`。Snowflake ASan+UBSan focused **6/6 PASS（11.18 秒）**，含真实 loopback 和确定性自测、无 sanitizer/leak 诊断；其计数为 `last=acked=33 reconciles=780 corrections=0 replayed=0 converged=1 failures=0 deferred=0 aligned=33 aligned_mispredicted=0 idle=747 timing_resyncs=0`。这些是最新独立观测，不能覆盖前文不同的调度计数。
+
+另一次把 ordinary/sanitizer selections 并发启动的非标准运行中，ordinary 为 6/6，sanitizer 为 5/6：真实 loopback 仅产生/确认 25 个输入，`client_x=1.58000028` 未满足既有 `client_x>5`，但 corrections=0、converged=1、failures=0、timing_resyncs=0。相同 loopback 随即孤立通过 **1/1（0.85 秒）**，顺序 sanitizer selection 随后取得上述 6/6。该 timing-sensitive test observation 保留，不宣称所有网络时序敏感性已消失。
+
+### 14.6 完整代码 HEAD 门禁与独立的测试测量修正
+
+Controller 在 `e593bee5` 的首次完整门禁没有直接全绿：**684 registered = 679 PASS + 4 configuration SKIP + 1 FAIL（226.60 秒）**，失败为 `test_core_app_network_remote_turn_move`。该失败孤立可复现，`moved_z>3`，尽管轨迹仍约 8:1 x/z。受控 drain-bypass 与正常实现都失败且都保持约 8:1，说明 drain 不是唯一原因，旧的“连接到末尾最后一个 rotated sample”测量把可变连接时长混入方向阈值。
+
+测试专用修正 `6ea4ebe04907cfa46e9843ac65a12f8fd189c84c` 要求至少 255 个 rotated samples，并固定比较 indices 0/254；原 `moved_x>5`、`moved_z<3`、全部 rotated/no-unrotated wire 断言及生产/场景均不变。`agent-906` 确认 ADDRESSED 且无新破坏。普通 turn/level **2/2 PASS（1.61 秒）**、turn repeat **20/20 PASS（15.62 秒）**、Snowflake ASan+UBSan turn/level **2/2 PASS（2.02 秒，无诊断）**。有界端点为 `x=0.984343588 -> 22.4075928`、`z=0.0105429534 -> 2.6884501`，与原 255-frame 代表意图一致。该修正属于 test measurement，不是第三项生产预测修复。
+
+Controller 随后在 clean committed code HEAD `6ea4ebe` 完整重建并运行未过滤 CTest：**684 registered = 680 PASS + 4 configuration SKIP + 0 FAIL（235.65 秒）**。四个 skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`。`test_core_app_contract_compat`、`test_core_app_naming_contract`、`test_source_encoding` **3/3 PASS（48.41 秒）**，`git diff --check` 和 `git status --short` 干净。由此完成 Task 3 Step 2（含 scoped re-reviews）和 Step 3（code HEAD 完整门禁）；最终 documentation HEAD 的 Step 4 复验和 Step 5 push/remote identity 仍待执行，尚无远端交付。完整 CryENGINE parity、任意延迟正确性、动态 Cry、原生平台、跨机和 CI 均不由此宣称。
