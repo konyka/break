@@ -49,8 +49,14 @@ static const char kBadReturns[] =
     "    value.self = value\n"
     "    return value\n"
     "end\n"
-    "function unsupported()\n"
-    "    return {[1.5] = 1}\n"
+    "function fractional()\n"
+    "    return {[1.5] = 1, [-1.5] = 2}\n"
+    "end\n"
+    "function infinite()\n"
+    "    return {[1/0] = 1}\n"
+    "end\n"
+    "function too_large()\n"
+    "    return {[1e20] = 1}\n"
     "end\n"
     "function shared()\n"
     "    local child = {value = 7}\n"
@@ -144,6 +150,26 @@ static u32 named_child(const BreakLuaTable *table, u32 parent, const char *name)
         }
         if (!info.key_is_integer && info.key_len == strlen(name) &&
             memcmp(info.key, name, info.key_len) == 0) {
+            return id;
+        }
+        id = info.next_sibling;
+    }
+    return UINT32_MAX;
+}
+
+static u32 integer_child(const BreakLuaTable *table, u32 parent, i64 wanted)
+{
+    BreakLuaTableNodeInfo info;
+    u32 id;
+    if (break_lua_table_node(table, parent, &info) != BREAK_LUA_OK) {
+        return UINT32_MAX;
+    }
+    id = info.first_child;
+    while (id != UINT32_MAX) {
+        if (break_lua_table_node(table, id, &info) != BREAK_LUA_OK) {
+            return UINT32_MAX;
+        }
+        if (info.key_is_integer && info.integer_key == wanted) {
             return id;
         }
         id = info.next_sibling;
@@ -533,11 +559,55 @@ TEST(table_output_limits_and_cycles_preserve_previous_output)
         ASSERT_FLOAT_EQ(info.value.as.n, 99.0, 1e-12);
         ASSERT_EQ(lua_gettop((lua_State *)break_lua_test_lua_state(rt)), 0);
     }
-    ASSERT_EQ(break_lua_runtime_call_table(rt, "bad", "unsupported",
-                                           input, output),
-              BREAK_LUA_FAILED);
-    ASSERT_EQ(break_lua_table_count(output), 2u);
+    break_lua_table_destroy(output);
+    break_lua_table_destroy(input);
+    break_lua_runtime_destroy(rt);
+}
+
+TEST(table_call_converts_fractional_number_keys)
+{
+    static const char *const rejected[] = {"infinite", "too_large"};
+    BreakLuaRuntime *rt = break_lua_runtime_create(NULL);
+    BreakLuaTable *input = break_lua_table_create(1u, 1u, 1u);
+    BreakLuaTable *output = break_lua_table_create(8u, 1u, 8u);
+    BreakLuaTableValue marker = number_value(99.0);
+    BreakLuaTableNodeInfo info;
+    u32 marker_id = 0u;
+    u32 node;
+    usize i;
+    ASSERT_NOT_NULL(rt);
+    ASSERT_NOT_NULL(input);
+    ASSERT_NOT_NULL(output);
+    ASSERT_EQ(break_lua_runtime_load_module(rt, "bad", kBadReturns,
+                                            strlen(kBadReturns)), BREAK_LUA_OK);
+    ASSERT_EQ(break_lua_table_add(output, break_lua_table_root(output),
+                                  "marker", 6u, &marker, &marker_id), BREAK_LUA_OK);
+    ASSERT_EQ(break_lua_runtime_call_table(rt, "bad", "fractional", input, output),
+              BREAK_LUA_OK);
+    ASSERT_EQ(break_lua_table_count(output), 3u);
+    node = integer_child(output, break_lua_table_root(output), 1);
+    ASSERT_TRUE(node != UINT32_MAX);
+    ASSERT_EQ(break_lua_table_node(output, node, &info), BREAK_LUA_OK);
+    ASSERT_EQ(info.value.type, BREAK_LUA_TABLE_NUMBER);
+    ASSERT_FLOAT_EQ(info.value.as.n, 1.0, 0.0);
+    node = integer_child(output, break_lua_table_root(output), -1);
+    ASSERT_TRUE(node != UINT32_MAX);
+    ASSERT_EQ(break_lua_table_node(output, node, &info), BREAK_LUA_OK);
+    ASSERT_EQ(info.value.type, BREAK_LUA_TABLE_NUMBER);
+    ASSERT_FLOAT_EQ(info.value.as.n, 2.0, 0.0);
     ASSERT_EQ(lua_gettop((lua_State *)break_lua_test_lua_state(rt)), 0);
+
+    break_lua_table_clear(output);
+    ASSERT_EQ(break_lua_table_add(output, break_lua_table_root(output),
+                                  "marker", 6u, &marker, &marker_id), BREAK_LUA_OK);
+    for (i = 0u; i < sizeof(rejected) / sizeof(rejected[0]); ++i) {
+        ASSERT_EQ(break_lua_runtime_call_table(rt, "bad", rejected[i], input, output),
+                  BREAK_LUA_FAILED);
+        ASSERT_EQ(break_lua_table_count(output), 2u);
+        ASSERT_EQ(break_lua_table_node(output, marker_id, &info), BREAK_LUA_OK);
+        ASSERT_FLOAT_EQ(info.value.as.n, 99.0, 1e-12);
+        ASSERT_EQ(lua_gettop((lua_State *)break_lua_test_lua_state(rt)), 0);
+    }
     break_lua_table_destroy(output);
     break_lua_table_destroy(input);
     break_lua_runtime_destroy(rt);
@@ -771,6 +841,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(table_call_round_trips_light_userdata);
     RUN_TEST(table_call_rejects_full_userdata_and_stops_at_threads);
     RUN_TEST(table_output_limits_and_cycles_preserve_previous_output);
+    RUN_TEST(table_call_converts_fractional_number_keys);
     RUN_TEST(table_shared_references_expand_independently_and_followup_failure_is_atomic);
     RUN_TEST(table_call_pins_function_values_as_callable_refs);
     RUN_TEST(table_call_function_pins_roll_back_on_failure);

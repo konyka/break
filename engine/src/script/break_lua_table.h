@@ -84,6 +84,9 @@ BreakLuaError break_lua_table_node(const BreakLuaTable *table, u32 node,
  * A thread ends only the current table's iteration and commits its valid
  * prefix; later siblings in that table are skipped, while a parent table
  * continues normally. This is successful early termination, not an error.
+ * Finite non-integer numeric keys in C int range are truncated toward zero
+ * and widened to i64. NaN, infinity and out-of-range numeric keys fail
+ * atomically; existing Lua integer-subtype keys retain their i64 values.
  */
 BreakLuaError break_lua_runtime_call_table(BreakLuaRuntime *runtime,
                                             const char *module_name,

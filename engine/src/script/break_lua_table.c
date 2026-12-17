@@ -5,6 +5,7 @@
 #include <lua/lauxlib.h>
 
 #include <limits.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -381,6 +382,15 @@ static BreakLuaError break_lua_table_take_children(lua_State *L, int index,
         } else if (lua_type(L, -2) == LUA_TNUMBER && lua_isinteger(L, -2)) {
             key_is_integer = true;
             integer_key = (i64)lua_tointeger(L, -2);
+        } else if (lua_type(L, -2) == LUA_TNUMBER) {
+            f64 number = (f64)lua_tonumber(L, -2);
+            if (!isfinite(number) || number < -2147483648.0 ||
+                number > 2147483647.0) {
+                lua_pop(L, 1);
+                return BREAK_LUA_FAILED;
+            }
+            key_is_integer = true;
+            integer_key = (i64)(i32)number;
         } else {
             lua_pop(L, 1);
             return BREAK_LUA_FAILED;
