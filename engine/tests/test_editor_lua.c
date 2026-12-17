@@ -9,7 +9,8 @@
  * unknown component/field and missing target → error line, record skipped,
  * no partial application; failed eval discards enqueued records;
  * pending_records == 0 after eval; input length bound (4096/4097);
- * unrepresentable result type (including explicit host-handle rejection);
+ * unrepresentable result types (host handle, lightuserdata, full userdata),
+ * including full-userdata reference release;
  * OOM create sweeps (editor hook + lua hook);
  * owner-thread rejection probe (eval/pending/destroy from a worker). */
 
@@ -21,7 +22,10 @@
 #include <editor/editor_components.h>
 #include <editor/editor_test_hooks.h>
 
+#include <script/break_lua_internal.h>
 #include <script/break_lua_test_hooks.h>
+
+#include <lua/lua.h>
 
 #include <core/platform_thread.h>
 
@@ -1303,9 +1307,38 @@ TEST(eval_light_userdata_result_is_explicitly_rejected) {
     fixture_close(&f);
 }
 
+TEST(eval_full_userdata_result_is_rejected_and_released) {
+    Fixture f;
+    BreakLuaRuntime *runtime;
+    lua_State *L;
+    BreakLuaModule *module;
+    ASSERT_TRUE(fixture_open(&f));
+    runtime = break_editor_test_lua_runtime(f.console);
+    ASSERT_NOT_NULL(runtime);
+    L = (lua_State *)break_lua_test_lua_state(runtime);
+    module = break_lua_module_find(runtime, "console");
+    ASSERT_NOT_NULL(module);
+    lua_rawgeti(L, LUA_REGISTRYINDEX, module->env_ref);
+    lua_getfield(L, -1, "state");
+    lua_newuserdatauv(L, 0u, 0u);
+    lua_setfield(L, -2, "pending_full_userdata");
+    lua_pop(L, 2);
+    sink_reset(&f.sink);
+    ASSERT_TRUE(break_editor_lua_eval(f.console,
+                                      "return state.pending_full_userdata"));
+    ASSERT_EQ(f.sink.count, 1u);
+    ASSERT_STR_EQ(f.sink.lines[0], "error: console: result not representable");
+    ASSERT_TRUE(sink_find(&f.sink, "0x") < 0);
+    ASSERT_FALSE(f.sink.overlong);
+    ASSERT_EQ(break_lua_test_userdata_ref_count(runtime), 0u);
+    ASSERT_EQ(lua_gettop(L), 0);
+    fixture_close(&f);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(eval_host_handle_result_is_explicitly_rejected);
     RUN_TEST(eval_light_userdata_result_is_explicitly_rejected);
+    RUN_TEST(eval_full_userdata_result_is_rejected_and_released);
     RUN_TEST(eval_arithmetic_result_logged);
     RUN_TEST(eval_result_string_truncated_and_unrepresentable);
     RUN_TEST(eval_print_multiline_bounded);

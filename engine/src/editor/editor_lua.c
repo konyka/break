@@ -394,6 +394,19 @@ static void console_release_refs(BreakEditorLuaConsole *c, u32 *refs,
     }
 }
 
+static void console_release_userdata_values(BreakEditorLuaConsole *console,
+                                             BreakLuaValue *values, usize count)
+{
+    usize i;
+    for (i = 0u; i < count; ++i) {
+        if (values[i].type == BREAK_LUA_VALUE_USERDATA) {
+            (void)break_lua_runtime_unref_userdata(console->runtime,
+                                                   values[i].as.userdata_ref);
+            memset(&values[i], 0, sizeof(values[i]));
+        }
+    }
+}
+
 /* ---------------------------------------------------------------------- */
 /* Record application (successful evals only).                             */
 
@@ -806,6 +819,8 @@ bool break_editor_lua_eval(BreakEditorLuaConsole *console, const char *input) {
         console_log(console, "error: console: print capture unavailable (%s)",
                     break_lua_error_name(err));
     }
+    console_release_userdata_values(console, v,
+                                    BREAK_EDITOR_LUA_MAX_PRINT_LINES);
 
     if (eval_err[0] != '\0') {
         harness_offset = console_count_lines(HARNESS_PREFIX);
@@ -833,12 +848,14 @@ bool break_editor_lua_eval(BreakEditorLuaConsole *console, const char *input) {
             case BREAK_LUA_VALUE_STRING:
                 console_log(console, "%s", single.as.s.data);
                 break;
+            case BREAK_LUA_VALUE_USERDATA:
             case BREAK_LUA_VALUE_HOST_HANDLE:
             case BREAK_LUA_VALUE_LIGHTUSERDATA:
                 console_log(console, "error: console: result not representable");
                 break;
             }
         }
+        console_release_userdata_values(console, &single, 1u);
     }
     console_release_refs(console, refs, 3u);
 

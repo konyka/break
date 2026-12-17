@@ -70,3 +70,74 @@ After both restorations, `git diff > /tmp/lua-scalar-task1-restored.patch && cmp
 - Scope/diff: no script constructor, raw userdata address, public `lua_State`, Snowflake/network change, editor change, or unrelated source edit appears in the diff. Every successful test ref and function ref is released. `git diff --check` reports no errors.
 
 No reviewer/Agent tool is exposed to this subagent, so independent SDD spec/quality review remains a coordinator follow-up; the checklist above is the requested direct self-review of the actual diff.
+
+### Independent task review and completion
+
+Reviewer `agent-886` returned Spec compliant and Task quality Approved, with no Critical/Important/Minor findings. It independently checked Lua `lauxlib.c:681` and confirmed the registry freelist rationale for the per-sweep fresh VMs. Its ⚠️ items were resolved by the controller against the actual behavioral-RED log (35 passed/2 failed), final focused CTest log (4/4), direct authorized-master git history/status, and deferred remote identity verification; no implementation gap resulted.
+
+Task 1: complete (commits 6aa500d..840ad5c, review clean)
+Task 2 base: 840ad5c56ac68e99dbf4bbfb451e9a46c6592531
+
+## Task 2 — editor ownership and bounded result handling
+
+### TDD RED
+
+Base: `840ad5c56ac68e99dbf4bbfb451e9a46c6592531` on the authorized direct `master` checkout. The editor regression was added before the release helper. Its assertions require one bounded `error: console: result not representable` line, no address text, zero owned userdata refs, and a balanced Lua stack.
+
+The initial command was:
+
+```sh
+cmake --build build-predict -j16 --target test_editor_lua && ./build-predict/test_editor_lua
+```
+
+It exited 2 before running tests because this build promotes the expected unhandled-enum switch warning to an error. A temporary empty `BREAK_LUA_VALUE_USERDATA` switch arm was used only to expose the runtime behavior. The same command then built and exited 1 with **39 passed, 1 failed, 40 total**; the new case failed `f.sink.count != 1u` at line 1328 because no result diagnostic was emitted.
+
+The brief's direct-environment fixture could not reach scalar conversion: `break_lua_stage_impl` creates a fresh environment on every console reload and preserves only its `state` table. This was confirmed in `engine/src/script/break_lua_module.c:182-202` and by the existing host-handle/lightuserdata editor fixtures. The new fixture therefore stores the same zero-size full userdata in `state.pending_full_userdata` and returns that persistent field; every behavioral assertion from the brief remains unchanged. With result classification added but no editor release, the command again exited 1 with **39/40**, now failing `break_lua_test_userdata_ref_count(runtime) != 0u` at line 1333. This independently observed the ownership RED after the diagnostic RED.
+
+### GREEN and regressions
+
+After adding the editor-local release helper and both buffer cleanup calls:
+
+```sh
+cmake --build build-predict -j16 --target test_editor_lua
+./build-predict/test_editor_lua
+./build-predict/test_break_lua_handle
+```
+
+Actual direct output: editor **40 passed, 0 failed, 40 total**; ordinary handle **4 passed, 0 failed, 4 total**.
+
+Snowflake sanitizer commands:
+
+```sh
+cmake --build build-aoi-asan -j16 --target \
+  test_break_lua_value test_break_lua_table test_break_lua_module \
+  test_break_lua_handle test_editor_lua
+for test in test_break_lua_value test_break_lua_table test_break_lua_module \
+            test_break_lua_handle test_editor_lua; do
+  ASAN_OPTIONS=detect_leaks=1 \
+  UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+    "./build-aoi-asan/$test" || exit 1
+done
+```
+
+`build-aoi-asan` has `BREAK_ENABLE_SNOWFLAKE=ON`, `CMAKE_C_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer`, and matching linker sanitizer flags. Actual direct output: value **37/37**, table **13/13**, module **28/28** (combined **78/78**), handle **4/4**, editor **40/40**. All executables exited 0 with no ASan, UBSan, or leak diagnostic.
+
+Test-hook isolation commands:
+
+```sh
+nm build-predict/libbreak_lua.a | grep break_lua_test_userdata_ref_count && exit 1 || true
+nm build-predict/libbreak_lua_test.a | grep ' T break_lua_test_userdata_ref_count'
+```
+
+The production-archive pipeline produced no match and exited 0 through its expected no-match path. The test archive produced exactly `0000000000001906 T break_lua_test_userdata_ref_count`.
+
+### Self-review
+
+- The helper releases only `BREAK_LUA_VALUE_USERDATA` slots and zeroes each released value. It runs after the complete print buffer has been processed and after the single result has been processed, before function-ref cleanup.
+- Failed scalar calls retain Task 1 rollback ownership; the result helper runs only on the `eval_ok` result-fetch path. The print helper sees NIL-prefilled output after admitted call failures, so rolled-back refs are not double-released.
+- `BREAK_LUA_VALUE_USERDATA` shares the existing HOST_HANDLE/LIGHTUSERDATA bounded not-representable diagnostic. No pointer formatting or suppression path was added. Existing enum values, host-handle behavior, f64 formatting, lightuserdata behavior, console output bounds, Snowflake, and networking are untouched.
+- Test-only VM access remains in the test executable and existing test library. The production archive has no used-ref test hook. No script constructor, public production `lua_State`, raw userdata address, worktree, PR, push, or unrelated source change was introduced.
+- Mutation reasoning: removing the explicit userdata result arm recreates the observed diagnostic failure; omitting the single-value release recreates the observed used-ref failure. Existing host/light and scalar suites cover unchanged neighboring behavior.
+- `git diff --check` passed. No reviewer/Agent tool is exposed to this subagent; this is the requested direct diff self-review, with independent task review left to the coordinator.
+
+Task 2 implementation and verification complete; full commit SHA and command excerpts are in `task-2-report.md`.
