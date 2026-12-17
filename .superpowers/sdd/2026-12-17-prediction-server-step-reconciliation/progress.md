@@ -173,3 +173,11 @@ Commit `2fabba5c4a11626d1a95e402e3bf3aec24a5c95f` resolved the mutation fixture 
 Changing only `confirmed + 1u` to `tick + 1u` failed the direct self-test and CTest preflight, while the unchanged single-BRCC network script still passed with the mutant production binary and preserved correct preflight driver. Exact source restoration returned both to GREEN. Final focused selection is 6/6 GREEN, sanitizer self-test/loopback pass with no diagnostics, and nm finds the self-test symbol only in the test driver, not production `core_app`.
 
 Self-review covered metadata rollback, ring/range arithmetic, reset acknowledgement filtering, allocation cleanup, drain exit/EOF/deadline behavior, test-only visibility, and wire invariance. `git diff --check` is clean. Task 2 is ready to commit; full commands, output, counters, and mutation evidence are appended to `task-2-report.md`.
+
+## Task 2 reviewer null-guard follow-up
+
+Task 2 implementation commit: `5e7b6bd607e7130493e6a9ff75da823bee713517`. Reviewer `agent-899` approved the implementation and identified that `remote_prediction_insert` accessed `client->predictor` before its NULL guard. The correction now validates client, predictor, input, and count before all predictor accessors.
+
+The existing deterministic self-test additionally requires NULL-client/NULL-predictor INVALID results, callback-failure insertion FAILED with byte-identical metadata arrays and unchanged generic pending/state, then a successful retry recording `(10,2)`. Original `(8,2)/(9,3)` checks and mutation sensitivity remain unchanged.
+
+Ordinary direct self-test and real loopback pass 1/1; Snowflake ASan/UBSan self-test and loopback pass 1/1 with no diagnostics. The only ordinary linker warning is the pre-existing vendored Lua `tmpnam` warning. No new target, production hook, drain EOF fixture, or Lua change was made. `git diff --check` is clean; exact commands/output and self-review are appended to `task-2-report.md`.

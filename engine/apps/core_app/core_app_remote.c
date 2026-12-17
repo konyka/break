@@ -702,11 +702,13 @@ static BreakPredictionResult remote_prediction_insert(CoreAppRemoteClient *clien
                                                        u64 context_tick, const void *input) {
     u64 backup_steps[CORE_APP_REMOTE_PREDICTION_CAPACITY];
     u64 backup_ticks[CORE_APP_REMOTE_PREDICTION_CAPACITY];
-    const u64 confirmed_tick = break_prediction_confirmed_tick(client->predictor);
-    const u32 pending_count = break_prediction_pending_count(client->predictor);
+    u64 confirmed_tick;
+    u32 pending_count;
     BreakPredictionResult result = BREAK_PREDICTION_FAILED;
     u32 i;
-    if (!client->predictor || !input || count == 0u) return BREAK_PREDICTION_INVALID;
+    if (!client || !client->predictor || !input || count == 0u) return BREAK_PREDICTION_INVALID;
+    confirmed_tick = break_prediction_confirmed_tick(client->predictor);
+    pending_count = break_prediction_pending_count(client->predictor);
     if (index > pending_count) return BREAK_PREDICTION_INVALID;
     if (count > CORE_APP_REMOTE_PREDICTION_CAPACITY - pending_count) {
         return BREAK_PREDICTION_FULL;
@@ -892,6 +894,7 @@ typedef struct RemotePredictionContextSelfTest {
     u64 steps[4];
     u64 contexts[4];
     u32 calls;
+    bool fail;
 } RemotePredictionContextSelfTest;
 
 static bool remote_prediction_context_self_step(void *user, u64 sim_step,
@@ -899,6 +902,7 @@ static bool remote_prediction_context_self_step(void *user, u64 sim_step,
                                                 void *out_state) {
     RemotePredictionContextSelfTest *test = (RemotePredictionContextSelfTest *)user;
     const usize slot = (usize)(sim_step % CORE_APP_REMOTE_PREDICTION_CAPACITY);
+    if (test->fail) return false;
     if (test->calls == 4u) return false;
     test->steps[test->calls] = sim_step;
     test->contexts[test->calls] = test->client->predict_context_ticks[slot];
@@ -917,7 +921,11 @@ bool core_app_remote_prediction_context_self_test(void) {
     u8 accepted[CORE_APP_CHARACTER_PREDICTION_STATE_BYTES] = {0};
     u8 repeated[CORE_APP_PREDICTION_INPUT_BYTES] = {0};
     u8 real[CORE_APP_PREDICTION_INPUT_BYTES] = {0};
+    u64 backup_steps[CORE_APP_REMOTE_PREDICTION_CAPACITY];
+    u64 backup_ticks[CORE_APP_REMOTE_PREDICTION_CAPACITY];
+    BreakPredictionResult insertion_result;
     BreakRuntimeError result;
+    bool rollback_ok;
     bool ok;
     memset(&client, 0, sizeof(client));
     memset(&test, 0, sizeof(test));
@@ -933,6 +941,10 @@ bool core_app_remote_prediction_context_self_test(void) {
     client.move_first_tick = 2u;
     client.move_pending = 1u;
     memcpy(client.move_inputs[0], real, sizeof(real));
+    if (remote_prediction_insert(NULL, 0u, 1u, 2u, repeated) != BREAK_PREDICTION_INVALID ||
+        remote_prediction_insert(&client, 0u, 1u, 2u, repeated) != BREAK_PREDICTION_INVALID) {
+        return false;
+    }
     memset(&config, 0, sizeof(config));
     config.state_size = CORE_APP_CHARACTER_PREDICTION_STATE_BYTES;
     config.input_size = CORE_APP_PREDICTION_INPUT_BYTES;
@@ -960,6 +972,25 @@ bool core_app_remote_prediction_context_self_test(void) {
          client.stats.predict_replayed == 0u && client.stats.predict_converged == 1u &&
          client.stats.predict_idle_steps == 1u && client.stats.predict_failures == 0u &&
          client.stats.predict_timing_resyncs == 0u;
+    memcpy(backup_steps, client.predict_context_steps, sizeof(backup_steps));
+    memcpy(backup_ticks, client.predict_context_ticks, sizeof(backup_ticks));
+    test.fail = true;
+    test.calls = 0u;
+    insertion_result = remote_prediction_insert(&client, 0u, 1u, 2u, repeated);
+    rollback_ok = insertion_result == BREAK_PREDICTION_FAILED &&
+                  memcmp(client.predict_context_steps, backup_steps, sizeof(backup_steps)) == 0 &&
+                  memcmp(client.predict_context_ticks, backup_ticks, sizeof(backup_ticks)) == 0 &&
+                  break_prediction_pending_count(client.predictor) == 0u &&
+                  memcmp(break_prediction_predicted_state(client.predictor), accepted,
+                         sizeof(accepted)) == 0;
+    test.fail = false;
+    test.calls = 0u;
+    insertion_result = remote_prediction_insert(&client, 0u, 1u, 2u, repeated);
+    rollback_ok = rollback_ok && insertion_result == BREAK_PREDICTION_OK && test.calls == 1u &&
+                  test.steps[0] == 10u && test.contexts[0] == 2u &&
+                  break_prediction_pending_count(client.predictor) == 1u &&
+                  ((const u8 *)break_prediction_predicted_state(client.predictor))[0] == 14u;
+    ok = rollback_ok && ok;
     break_prediction_destroy(client.predictor);
     return ok;
 }
