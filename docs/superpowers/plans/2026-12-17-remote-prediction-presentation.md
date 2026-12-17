@@ -44,7 +44,7 @@
   const World *core_app_remote_prediction_world(const CoreAppRemoteClient *client);
   bool core_app_remote_prediction_view_self_test(void); /* CORE_APP_REMOTE_TESTING only */
   ```
-  The getter returns prediction presentation only with a valid predictor/saved state; otherwise it returns the authoritative mirror. Ownership remains with the client.
+  The getter returns prediction presentation only with a valid predictor/saved state, a prediction mirror, and successful unique local-slot resolution through `remote_own_slot`; otherwise it returns the authoritative mirror. Ownership remains with the client.
 
 - [ ] **Step 1: Add deterministic self-test and loopback RED**
 
@@ -54,9 +54,9 @@ The self-test must use real World/schema/snapshot functions and only test-only a
 
 1. Zero a `CoreAppRemoteClient`, set `config.level_users=true` and `config.key_id` to `"coreapp1"`, then call the real `remote_world_initialize(client,1u)`.
 2. Create entities until local slot `{3,1}` and another `{4,1}`. Add local component 9 flags=1 and component 10 identity matching the AUTH key, then local 13/14/15=`1/2/3`, component 16=`7`. Give the other entity a different identity and positions `4/5/6`. Require `core_app_remote_prediction_world` to fall back to `core_app_remote_world` before prediction.
-3. Build the authoritative snapshot at tick 99 and save its id/tick/schema hash/entity count. Install a test-only predictor whose 76-byte initial state is zero except position `7/8/9`. Use a no-op test step callback and capacity 64. After `remote_predict_present`, require local prediction positions `7/8/9`, local flags 16 still `7`, the other entity unchanged and authoritative local positions still `1/2/3`. Rebuild the authoritative snapshot and require identical id/tick/hash/entity count.
+3. Build the authoritative snapshot at tick 99 and save its id/tick/schema hash/entity count. Install a test-only predictor whose 76-byte initial state is zero except position `7/8/9`. Use a no-op test step callback and capacity 64. After `remote_predict_present`, require local prediction positions `7/8/9`, local flags 16 still `7`, the other entity unchanged and authoritative local positions still `1/2/3`. Rebuild the authoritative snapshot and require identical id/tick/hash/entity count. Attach a real trace and project two successive distinct predicted states without an intervening authoritative commit; require exactly two complete records whose authoritative triples both remain the actual `1/2/3` while the predicted positions change. Repeating an unchanged projection must add no duplicate record.
 4. Clone the authoritative World into staging, change authoritative local positions to `100/101/102` and the other position x to 200, call the real prediction-view refresh, and require the view to retain `7/8/9` locally while the other x becomes 200. Verify the authoritative local values are `100/101/102`. Destroy predictor/saved validity and require fallback to authoritative.
-5. Exercise missing/ambiguous identity by removing local component 10 and requiring no projection into another entity. Restore it before cleanup. Destroy the client and every staging/snapshot object on every exit path.
+5. Replace weak stale-view checks with distinct predicted states for missing and duplicate identity cases. For each, require exact getter fallback to `presentation_world`, no write to another entity, then restore unique identity and prove that projection and prediction-world getter eligibility recover with the new position. Destroy the client and every trace/staging/snapshot object on every exit path.
 
 Add real loopback trace matching for the future format:
 
@@ -82,8 +82,10 @@ Implement the getter next to `core_app_remote_world`:
 
 ```c
 const World *core_app_remote_prediction_world(const CoreAppRemoteClient *client) {
+    Entity own;
     if (!client) return NULL;
-    if (client->predictor && client->prediction_state_valid && client->prediction_world) {
+    if (client->predictor && client->prediction_state_valid && client->prediction_world &&
+        remote_own_slot(client, &own)) {
         return client->prediction_world;
     }
     return client->presentation_world;
@@ -102,16 +104,26 @@ static BreakRuntimeError remote_prediction_project(CoreAppRemoteClient *client) 
     f32 *x;
     f32 *y;
     f32 *z;
+    const f32 *authoritative_x;
+    const f32 *authoritative_y;
+    const f32 *authoritative_z;
+    Vec3 previous;
     Vec3 authoritative;
     if (!client->prediction_state_valid || !client->prediction_world) return BREAK_RUNTIME_OK;
     if (!remote_own_slot(client, &own)) return BREAK_RUNTIME_OK;
     x = (f32 *)world_get_component(client->prediction_world, own, 13u);
     y = (f32 *)world_get_component(client->prediction_world, own, 14u);
     z = (f32 *)world_get_component(client->prediction_world, own, 15u);
-    if (!x || !y || !z) return BREAK_RUNTIME_FAILED;
-    authoritative = (Vec3){{*x, *y, *z}};
-    if (memcmp(&authoritative, &client->prediction_state.character.position,
-               sizeof(authoritative)) == 0) {
+    authoritative_x = (const f32 *)world_get_component(client->presentation_world, own, 13u);
+    authoritative_y = (const f32 *)world_get_component(client->presentation_world, own, 14u);
+    authoritative_z = (const f32 *)world_get_component(client->presentation_world, own, 15u);
+    if (!x || !y || !z || !authoritative_x || !authoritative_y || !authoritative_z) {
+        return BREAK_RUNTIME_FAILED;
+    }
+    previous = (Vec3){{*x, *y, *z}};
+    authoritative = (Vec3){{*authoritative_x, *authoritative_y, *authoritative_z}};
+    if (memcmp(&previous, &client->prediction_state.character.position,
+               sizeof(previous)) == 0) {
         return BREAK_RUNTIME_OK;
     }
     *x = client->prediction_state.character.position.e[0];
@@ -129,6 +141,8 @@ static BreakRuntimeError remote_prediction_project(CoreAppRemoteClient *client) 
     return BREAK_RUNTIME_OK;
 }
 ```
+
+`previous` is only the old prediction-mirror value used to suppress duplicate traces. The traced `authoritative` triple must always come from `presentation_world`, never from a previously projected position.
 
 In `remote_predict_present`, save the full decoded state and set `prediction_state_valid=true` before preserving existing `predict_valid/predict_x` behavior and calling the projection helper. Convert it to return `BreakRuntimeError` and propagate actual failures without changing successful-call behavior.
 
