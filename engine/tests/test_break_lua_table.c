@@ -15,7 +15,7 @@ static const char kEcho[] =
     "    return {text = tostring(value.opaque), kind = type(value.opaque)}\n"
     "end\n"
     "function make_full_userdata()\n"
-    "    return {v = full_userdata}\n"
+    "    return {v = full_userdata or u0}\n"
     "end\n"
     "function same(value)\n"
     "    return {same = value.a == value.b}\n"
@@ -25,6 +25,11 @@ static const char kEcho[] =
     "end\n"
     "function thread_nested()\n"
     "    return {first = 7, child = {[1] = 1, [2] = thread_userdata, [3] = 3}, last = 8}\n"
+    "end\n"
+    "function many_userdata()\n"
+    "    return {u0=u0,u1=u1,u2=u2,u3=u3,u4=u4,u5=u5,u6=u6,u7=u7,\n"
+    "            u8=u8,u9=u9,u10=u10,u11=u11,u12=u12,u13=u13,u14=u14,u15=u15,\n"
+    "            u16=u16}\n"
     "end\n";
 
 static const char kNumbers[] =
@@ -565,6 +570,77 @@ TEST(table_call_preserves_full_userdata_and_stops_at_threads)
     break_lua_runtime_destroy(rt);
 }
 
+TEST(table_full_userdata_ref_capacity_and_oom_roll_back)
+{
+    BreakLuaRuntime *rt = break_lua_runtime_create(NULL);
+    BreakLuaTable *input = break_lua_table_create(1u, 1u, 1u);
+    BreakLuaTable *output = break_lua_table_create(32u, 1u, 8u);
+    BreakLuaTableValue marker = number_value(99.0);
+    BreakLuaTableNodeInfo info;
+    u32 marker_id = 0u;
+    u32 node;
+    u32 full_ref;
+    lua_State *L;
+    u64 budget;
+    bool saw_oom = false;
+    bool saw_ok = false;
+    ASSERT_NOT_NULL(rt);
+    ASSERT_NOT_NULL(input);
+    ASSERT_NOT_NULL(output);
+    ASSERT_EQ(break_lua_runtime_load_module(rt, "tables", kEcho, strlen(kEcho)),
+              BREAK_LUA_OK);
+    ASSERT_EQ(break_lua_table_add(output, break_lua_table_root(output),
+                                  "marker", 6u, &marker, &marker_id), BREAK_LUA_OK);
+    L = (lua_State *)break_lua_test_lua_state(rt);
+    lua_rawgeti(L, LUA_REGISTRYINDEX, rt->modules[0].env_ref);
+    for (u32 i = 0u; i <= 16u; ++i) {
+        char name[4];
+        ASSERT_TRUE(snprintf(name, sizeof(name), "u%u", i) > 0);
+        lua_pushstring(L, name);
+        lua_newuserdatauv(L, 0u, 0u);
+        lua_settable(L, -3);
+    }
+    lua_pop(L, 1);
+    ASSERT_EQ(break_lua_runtime_call_table(rt, "tables", "many_userdata",
+                                           input, output), BREAK_LUA_OVERLOAD);
+    ASSERT_EQ(break_lua_table_count(output), 2u);
+    ASSERT_EQ(break_lua_table_node(output, marker_id, &info), BREAK_LUA_OK);
+    ASSERT_FLOAT_EQ(info.value.as.n, 99.0, 1e-12);
+    ASSERT_EQ(break_lua_test_userdata_ref_count(rt), 0u);
+    ASSERT_EQ(lua_gettop(L), 0);
+
+    for (budget = 0u; budget < 64u && !saw_ok; ++budget) {
+        BreakLuaError err;
+        break_lua_test_set_alloc_budget(budget);
+        err = break_lua_runtime_call_table(rt, "tables", "make_full_userdata",
+                                           input, output);
+        break_lua_test_set_alloc_budget(BREAK_LUA_TEST_ALLOC_DISABLED);
+        if (err == BREAK_LUA_OK) {
+            saw_ok = true;
+            node = named_child(output, break_lua_table_root(output), "v");
+            ASSERT_TRUE(node != UINT32_MAX);
+            ASSERT_EQ(break_lua_table_node(output, node, &info), BREAK_LUA_OK);
+            ASSERT_EQ(info.value.type, BREAK_LUA_TABLE_USERDATA);
+            full_ref = info.value.as.userdata_ref;
+            ASSERT_EQ(break_lua_runtime_unref_userdata(rt, full_ref), BREAK_LUA_OK);
+            ASSERT_EQ(break_lua_test_userdata_ref_count(rt), 0u);
+            break;
+        }
+        ASSERT_EQ(err, BREAK_LUA_OOM);
+        saw_oom = true;
+        ASSERT_EQ(break_lua_table_count(output), 2u);
+        ASSERT_EQ(break_lua_table_node(output, marker_id, &info), BREAK_LUA_OK);
+        ASSERT_FLOAT_EQ(info.value.as.n, 99.0, 1e-12);
+        ASSERT_EQ(break_lua_test_userdata_ref_count(rt), 0u);
+        ASSERT_EQ(lua_gettop(L), 0);
+    }
+    ASSERT_TRUE(saw_oom);
+    ASSERT_TRUE(saw_ok);
+    break_lua_table_destroy(output);
+    break_lua_table_destroy(input);
+    break_lua_runtime_destroy(rt);
+}
+
 TEST(table_output_limits_and_cycles_preserve_previous_output)
 {
     static const char *const functions[] = {
@@ -880,6 +956,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(table_call_returns_reference_float_numbers);
     RUN_TEST(table_call_round_trips_light_userdata);
     RUN_TEST(table_call_preserves_full_userdata_and_stops_at_threads);
+    RUN_TEST(table_full_userdata_ref_capacity_and_oom_roll_back);
     RUN_TEST(table_output_limits_and_cycles_preserve_previous_output);
     RUN_TEST(table_call_converts_fractional_number_keys);
     RUN_TEST(table_shared_references_expand_independently_and_followup_failure_is_atomic);
