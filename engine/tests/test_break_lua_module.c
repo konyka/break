@@ -1139,10 +1139,12 @@ TEST(module_number_writes_and_paths_use_reference_float_representation)
 {
     static const char chunk[] =
         "number = 0.0\n"
+        "literal_fraction = 0.1\n"
         "settings = { nested = 0.0 }\n"
         "not_table = 3\n"
         "function read() return number, settings.nested end\n";
     static const char *global_path[] = {"number"};
+    static const char *literal_fraction_path[] = {"literal_fraction"};
     static const char *nested_path[] = {"settings", "nested"};
     static const double inputs[] = {16777217.0, 0.1, -16777219.0};
     static const double expected[] = {
@@ -1156,6 +1158,10 @@ TEST(module_number_writes_and_paths_use_reference_float_representation)
     L = (lua_State *)break_lua_test_lua_state(rt);
     ASSERT_EQ(break_lua_runtime_load_module(rt, "mod", chunk, chunk_len(chunk)),
               BREAK_LUA_OK);
+    ASSERT_EQ(break_lua_runtime_get_module_path_value(
+                  rt, "mod", literal_fraction_path, 1u, &path_value), BREAK_LUA_OK);
+    ASSERT_EQ(path_value.type, BREAK_LUA_PATH_NUMBER);
+    ASSERT_EQ(path_value.number, 0.100000001490116119384765625);
     for (u32 i = 0u; i < 3u; ++i) {
         ASSERT_EQ(break_lua_runtime_set_module_number(
                       rt, "mod", "number", inputs[i]), BREAK_LUA_OK);
