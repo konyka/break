@@ -183,6 +183,8 @@ ctest --test-dir build-predict \
 
 Require **684 tests, 0 failures, 4 configuration skips**, then **3/3** contracts. Request independent review of early termination, nested stack behavior, successful-prefix ownership and unchanged failure paths. Fix Critical/Important findings through failing tests before pushing.
 
+Actual result: the original implementation produced **10 passed/1 failed**; the one-pop branch also failed nested traversal with `invalid key to 'next'`, and the corrected two-pop implementation reached table **11/11**, value **34/34**, module **28/28**. The raw post-thread witness and continuation mutation distinguish early termination from skip-and-continue. The full build succeeded; CTest completed **684 tests with 0 failures and 4 configuration skips in 226.70 seconds**, followed by **3/3** final contracts in 47.78 seconds. Whole-slice reviewer `agent-872` returned **Ready to merge: Yes** with no Critical/Important/Minor findings.
+
 - [ ] **Step 4: Push and verify remote identity**
 
 Fetch `origin`, rebase only if necessary and rerun affected checks. Push `master`; require clean status, `0 0` left/right count and identical local/remote SHA. Do not create a PR, new worktree or force-push. Do not mark the overall CryENGINE parity goal complete.
