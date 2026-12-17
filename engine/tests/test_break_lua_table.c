@@ -55,8 +55,14 @@ static const char kBadReturns[] =
     "function infinite()\n"
     "    return {[1/0] = 1}\n"
     "end\n"
+    "function negative_infinite()\n"
+    "    return {[-1/0] = 1}\n"
+    "end\n"
     "function too_large()\n"
     "    return {[1e20] = 1}\n"
+    "end\n"
+    "function negative_too_large()\n"
+    "    return {[-1e20] = 1}\n"
     "end\n"
     "function shared()\n"
     "    local child = {value = 7}\n"
@@ -566,7 +572,9 @@ TEST(table_output_limits_and_cycles_preserve_previous_output)
 
 TEST(table_call_converts_fractional_number_keys)
 {
-    static const char *const rejected[] = {"infinite", "too_large"};
+    static const char *const rejected[] = {
+        "infinite", "negative_infinite", "too_large", "negative_too_large"
+    };
     BreakLuaRuntime *rt = break_lua_runtime_create(NULL);
     BreakLuaTable *input = break_lua_table_create(1u, 1u, 1u);
     BreakLuaTable *output = break_lua_table_create(8u, 1u, 8u);
