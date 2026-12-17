@@ -3,13 +3,22 @@
 # (strafe right) from frame 150 to 400; the server must apply those
 # movement inputs to the client's level user (ax=8) and move it along +x,
 # and the client must see its inputs acknowledged without protocol errors.
-foreach(var CORE_APP ASSET_DIR SERVER_SCENARIO SCENARIO WORK_DIR TLS_CERT TLS_KEY)
+foreach(var CORE_APP REMOTE_CLIENT ASSET_DIR SERVER_SCENARIO SCENARIO WORK_DIR TLS_CERT TLS_KEY)
     if(NOT DEFINED ${var} OR "${${var}}" STREQUAL "")
         message(FATAL_ERROR "${var} is required")
     endif()
 endforeach()
 file(REMOVE_RECURSE "${WORK_DIR}")
 file(MAKE_DIRECTORY "${WORK_DIR}")
+execute_process(
+    COMMAND "${REMOTE_CLIENT}" --prediction-context-self-test
+    RESULT_VARIABLE prediction_context_self_test_rc
+    OUTPUT_VARIABLE prediction_context_self_test_out
+    ERROR_VARIABLE prediction_context_self_test_err)
+if(NOT prediction_context_self_test_rc EQUAL 0)
+    message(FATAL_ERROR "level user move: prediction context self-test failed\n"
+        "${prediction_context_self_test_out}${prediction_context_self_test_err}")
+endif()
 set(ENV{CORE_APP_TEST_PSK} "0f1e2d3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeeff0")
 execute_process(
     COMMAND "${CORE_APP}" --render=record --audio=record --fixed-step
@@ -149,21 +158,22 @@ string(REGEX MATCH "event=network_prediction_context_stats published=[0-9]+ sent
 if(server_context STREQUAL "")
     message(FATAL_ERROR "level user move: the server sent no collision context")
 endif()
-# The client predicts its own character locally on the same collision
-# contexts: every movement input it produced is predicted, every matched
-# BRPS reconciles it, and a state republished for an already confirmed tick
-# is deferred while inputs pend instead of replaying them again.
-string(REGEX MATCH "predict_valid=1 predict_inputs=([1-9][0-9]*) predict_reconciles=([1-9][0-9]*) predict_corrections=([0-9]+) predict_replayed=([0-9]+) predict_converged=[0-9]+ predict_failures=0 predict_deferred=([0-9]+) predict_aligned=([1-9][0-9]*) predict_aligned_mispredicted=([0-9]+) predict_x=([-0-9.e+]+)"
+# The client predicts its own character locally on server simulation steps,
+# including repeated inputs for idle steps, and converges exactly whenever no
+# real input remains pending after reconciliation.
+string(REGEX MATCH "predict_valid=1 predict_inputs=([1-9][0-9]*) predict_reconciles=([1-9][0-9]*) predict_corrections=0 predict_replayed=([0-9]+) predict_converged=([1-9][0-9]*) predict_failures=0 predict_deferred=0 predict_aligned=([1-9][0-9]*) predict_aligned_mispredicted=0 predict_x=([-0-9.e+]+) predict_idle_steps=([1-9][0-9]*) predict_timing_resyncs=0"
     client_predict "${production_trace}")
 if(client_predict STREQUAL "")
-    message(FATAL_ERROR "level user move: no local character prediction\n${production_trace}")
+    message(FATAL_ERROR "level user move: no exact server-step reconciliation\n${production_trace}")
 endif()
 set(predict_inputs "${CMAKE_MATCH_1}")
 set(predict_reconciles "${CMAKE_MATCH_2}")
-set(predict_deferred "${CMAKE_MATCH_5}")
-set(predict_aligned "${CMAKE_MATCH_6}")
-set(predict_aligned_mispredicted "${CMAKE_MATCH_7}")
-set(predict_x "${CMAKE_MATCH_8}")
+set(predict_replayed "${CMAKE_MATCH_3}")
+set(predict_converged "${CMAKE_MATCH_4}")
+set(predict_aligned "${CMAKE_MATCH_5}")
+set(predict_aligned_mispredicted "0")
+set(predict_x "${CMAKE_MATCH_6}")
+set(predict_idle_steps "${CMAKE_MATCH_7}")
 # When the server took exactly one simulation step per acknowledged input
 # (BRPS sim_step), the client ran the same steps on the same collision
 # context, so the prediction must match the server byte for byte.
@@ -176,7 +186,10 @@ endif()
 if(predict_reconciles LESS acked_tick)
     message(FATAL_ERROR "level user move: ${predict_reconciles} reconciles for ${acked_tick} acknowledged inputs")
 endif()
+if(NOT acked_tick EQUAL last_tick)
+    message(FATAL_ERROR "level user move: completion drained to ${acked_tick} of ${last_tick} inputs")
+endif()
 if(NOT predict_x GREATER 5)
     message(FATAL_ERROR "level user move: the predicted x ${predict_x} did not follow the strafe")
 endif()
-message(STATUS "production level-user movement: strafes=${strafe_count} applied=${server_applied} acked=${acked_tick} x ${first_x} -> ${last_x} client_x=${client_x} contexts_matched=${context_matched} predicted=${predict_inputs} reconciles=${predict_reconciles} deferred=${predict_deferred} aligned=${predict_aligned} predict_x=${predict_x}")
+message(STATUS "production level-user movement: strafes=${strafe_count} applied=${server_applied} acked=${acked_tick} x ${first_x} -> ${last_x} client_x=${client_x} contexts_matched=${context_matched} predicted=${predict_inputs} reconciles=${predict_reconciles} replayed=${predict_replayed} converged=${predict_converged} deferred=0 aligned=${predict_aligned} idle_steps=${predict_idle_steps} timing_resyncs=0 predict_x=${predict_x}")

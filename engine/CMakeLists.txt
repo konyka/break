@@ -6925,6 +6925,7 @@ endif()
         add_test(NAME test_core_app_network_remote_level_user_move
             COMMAND ${CMAKE_COMMAND}
                 -DCORE_APP=$<TARGET_FILE:core_app>
+                -DREMOTE_CLIENT=$<TARGET_FILE:test_core_app_remote_driver>
                 -DASSET_DIR=${CMAKE_CURRENT_SOURCE_DIR}/assets/core_app
                 -DSERVER_SCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_network_loopback.scenario
                 -DSCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_remote_level_user_move.scenario

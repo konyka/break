@@ -32,6 +32,7 @@
 /* At most this many unacknowledged movement inputs: the server queues
  * CORE_APP_LEVEL_USERS_MAX inputs per connection and refuses the rest. */
 #define CORE_APP_REMOTE_MOVE_WINDOW CORE_APP_LEVEL_USERS_MAX
+#define CORE_APP_REMOTE_PREDICTION_CAPACITY 64u
 #include <stdlib.h>
 #include <string.h>
 
@@ -61,7 +62,12 @@ struct CoreAppRemoteClient {
     CoreAppCharacterPredictionStepContext move_step;
     BreakPrediction *predictor;
     u64 view_delta_id;
+    u64 predict_confirmed_input_tick;
     u64 predict_confirmed_step;
+    u64 predict_context_steps[CORE_APP_REMOTE_PREDICTION_CAPACITY];
+    u64 predict_context_ticks[CORE_APP_REMOTE_PREDICTION_CAPACITY];
+    u8 predict_confirmed_input[CORE_APP_PREDICTION_INPUT_BYTES];
+    bool predict_confirmed_input_valid;
     u64 move_context_level;
     u32 move_pending;
     u8 move_inputs[CORE_APP_LEVEL_USERS_MAX][CORE_APP_PREDICTION_INPUT_BYTES];
@@ -80,6 +86,7 @@ struct CoreAppRemoteClient {
     u8 server_nonce[16];
     u8 frame[BREAK_NET_ENVELOPE_MAX_SIZE];
     FILE *trace;
+    bool move_draining;
     bool send_terminal;
     bool connected;
     bool failed;
@@ -471,23 +478,60 @@ static BreakRuntimeError remote_pump_input(CoreAppRemoteClient *client) {
 
 static void remote_predict_input(CoreAppRemoteClient *client, u64 tick, const u8 *input);
 
+static void remote_prediction_clear_metadata(CoreAppRemoteClient *client) {
+    client->predict_confirmed_input_tick = 0u;
+    client->predict_confirmed_step = 0u;
+    memset(client->predict_context_steps, 0, sizeof(client->predict_context_steps));
+    memset(client->predict_context_ticks, 0, sizeof(client->predict_context_ticks));
+    memset(client->predict_confirmed_input, 0, sizeof(client->predict_confirmed_input));
+    client->predict_confirmed_input_valid = false;
+}
+
+static bool remote_prediction_step_tick(void *user, u64 sim_step,
+                                        const void *state, const void *input,
+                                        void *out_state) {
+    CoreAppRemoteClient *client = (CoreAppRemoteClient *)user;
+    const usize slot = (usize)(sim_step % CORE_APP_REMOTE_PREDICTION_CAPACITY);
+    if (client->predict_context_steps[slot] != sim_step) return false;
+    return core_app_character_prediction_step_tick(
+        &client->move_step, client->predict_context_ticks[slot], state, input, out_state);
+}
+
+static bool remote_move_drained(const CoreAppRemoteClient *client) {
+    if (client->stats.move_last_tick != client->stats.move_acked_tick ||
+        client->move_pending != 0u) {
+        return false;
+    }
+    if (client->predictor) {
+        return break_prediction_pending_count(client->predictor) == 0u;
+    }
+    return client->stats.move_last_tick == 0u;
+}
+
 /* One movement input per new snapshot tick, numbered from 1 in the order
  * produced (the server applies BRPI ticks in order from 1). Inputs stay
  * pending until a BRPS snapshot acknowledges their tick, and every batch
  * resends all of them, so an input the server could not queue yet is
  * delivered again. At CORE_APP_REMOTE_MOVE_WINDOW pending inputs the client
- * produces nothing for that snapshot and counts move_window_full. */
+ * produces nothing for that snapshot and counts move_window_full. Scenario
+ * completion stops production but continues resending the remaining window. */
 static BreakRuntimeError remote_pump_move(CoreAppRemoteClient *client) {
     u8 payload[BREAK_PREDICTION_WIRE_INPUT_SIZE(CORE_APP_REMOTE_MOVE_WINDOW,
                                                 CORE_APP_PREDICTION_INPUT_BYTES)];
     usize size = 0u;
     BreakRuntimeError result;
-    if (!client->config.level_users || !client->input || client->accepted_level == 0u ||
-        client->stats.core_snapshots == client->move_tick) {
+    if (!client->config.level_users || !client->input || client->accepted_level == 0u) {
+        return BREAK_RUNTIME_OK;
+    }
+    if (client->config.scenario_path && core_app_remote_input_done(client->input)) {
+        client->move_draining = true;
+    }
+    if (client->stats.core_snapshots == client->move_tick ||
+        (client->move_draining && client->move_pending == 0u)) {
         return BREAK_RUNTIME_OK;
     }
     client->move_tick = client->stats.core_snapshots;
-    if (client->move_pending < CORE_APP_REMOTE_MOVE_WINDOW) {
+    if (!client->move_draining && client->move_pending < CORE_APP_REMOTE_MOVE_WINDOW) {
         if (client->stats.move_last_tick == UINT64_MAX) return BREAK_RUNTIME_OVERLOAD;
         result = core_app_remote_input_move(client->input,
                                             client->move_inputs[client->move_pending]);
@@ -499,7 +543,7 @@ static BreakRuntimeError remote_pump_move(CoreAppRemoteClient *client) {
         client->stats.move_last_tick++;
         remote_predict_input(client, client->stats.move_last_tick,
                              client->move_inputs[client->move_pending - 1u]);
-    } else {
+    } else if (!client->move_draining) {
         client->stats.move_window_full++;
     }
     if (break_prediction_wire_encode_batch(client->move_first_tick, client->move_inputs,
@@ -529,6 +573,7 @@ static BreakRuntimeError remote_move_contexts_for_level(CoreAppRemoteClient *cli
         client->move_context_level = client->accepted_level;
         break_prediction_destroy(client->predictor);
         client->predictor = NULL;
+        remote_prediction_clear_metadata(client);
         client->stats.predict_valid = 0u;
         client->stats.move_contexts = 0u;
         client->stats.move_context_revision = 0u;
@@ -617,14 +662,34 @@ static void remote_predict_present(CoreAppRemoteClient *client) {
     }
 }
 
-/* Predicts one movement input locally. A step that cannot run (no context
- * for the tick yet) or a full predictor counts a failure; the input still
- * goes to the server, and the next reconcile resynchronises. */
-static void remote_predict_input(CoreAppRemoteClient *client, u64 tick, const u8 *input) {
-    if (!client->predictor || tick != break_prediction_predicted_tick(client->predictor) + 1u) {
-        return;
+static BreakPredictionResult remote_prediction_apply(CoreAppRemoteClient *client,
+                                                      u64 input_tick, const u8 *input) {
+    u64 sim_step;
+    u64 previous_step;
+    u64 previous_context;
+    usize slot;
+    BreakPredictionResult result;
+    if (!client->predictor) return BREAK_PREDICTION_INVALID;
+    sim_step = break_prediction_predicted_tick(client->predictor);
+    if (sim_step == UINT64_MAX || input_tick == UINT64_MAX) return BREAK_PREDICTION_INVALID;
+    sim_step++;
+    slot = (usize)(sim_step % CORE_APP_REMOTE_PREDICTION_CAPACITY);
+    previous_step = client->predict_context_steps[slot];
+    previous_context = client->predict_context_ticks[slot];
+    client->predict_context_steps[slot] = sim_step;
+    client->predict_context_ticks[slot] = input_tick + 1u;
+    result = break_prediction_apply_input(client->predictor, sim_step, input);
+    if (result != BREAK_PREDICTION_OK) {
+        client->predict_context_steps[slot] = previous_step;
+        client->predict_context_ticks[slot] = previous_context;
     }
-    if (break_prediction_apply_input(client->predictor, tick, input) != BREAK_PREDICTION_OK) {
+    return result;
+}
+
+/* Predicts one real movement input on the next server simulation step. */
+static void remote_predict_input(CoreAppRemoteClient *client, u64 tick, const u8 *input) {
+    if (!client->predictor) return;
+    if (remote_prediction_apply(client, tick, input) != BREAK_PREDICTION_OK) {
         client->stats.predict_failures++;
         return;
     }
@@ -632,73 +697,273 @@ static void remote_predict_input(CoreAppRemoteClient *client, u64 tick, const u8
     remote_predict_present(client);
 }
 
-/* The first matched BRPS state starts the predictor at its tick, with the
- * still pending inputs predicted on top; later ones reconcile it. */
-static BreakRuntimeError remote_predict_snapshot(CoreAppRemoteClient *client, u64 tick,
-                                                 u64 sim_step, const u8 *state) {
-    if (!client->predictor) {
-        BreakPredictionConfig config;
-        memset(&config, 0, sizeof(config));
-        client->move_step.history = client->move_contexts;
-        client->move_step.world = client->move_context_world;
-        client->move_step.level_generation = client->accepted_level;
-        config.state_size = CORE_APP_CHARACTER_PREDICTION_STATE_BYTES;
-        config.input_size = CORE_APP_PREDICTION_INPUT_BYTES;
-        config.capacity = 64u;
-        config.step_tick = core_app_character_prediction_step_tick;
-        config.user = &client->move_step;
-        config.initial_tick = tick;
-        config.initial_state = state;
-        if (break_prediction_create(&config, &client->predictor) != BREAK_PREDICTION_OK) {
-            return BREAK_RUNTIME_OOM;
-        }
-        client->predict_confirmed_step = sim_step;
-        remote_predict_present(client);
-        for (u32 i = 0u; i < client->move_pending; ++i) {
-            remote_predict_input(client, client->move_first_tick + i, client->move_inputs[i]);
-        }
-        return BREAK_RUNTIME_OK;
+static BreakPredictionResult remote_prediction_insert(CoreAppRemoteClient *client,
+                                                       u32 index, u32 count,
+                                                       u64 context_tick, const void *input) {
+    u64 backup_steps[CORE_APP_REMOTE_PREDICTION_CAPACITY];
+    u64 backup_ticks[CORE_APP_REMOTE_PREDICTION_CAPACITY];
+    const u64 confirmed_tick = break_prediction_confirmed_tick(client->predictor);
+    const u32 pending_count = break_prediction_pending_count(client->predictor);
+    BreakPredictionResult result = BREAK_PREDICTION_FAILED;
+    u32 i;
+    if (!client->predictor || !input || count == 0u) return BREAK_PREDICTION_INVALID;
+    if (index > pending_count) return BREAK_PREDICTION_INVALID;
+    if (count > CORE_APP_REMOTE_PREDICTION_CAPACITY - pending_count) {
+        return BREAK_PREDICTION_FULL;
     }
-    /* The server republishes the state of an unchanged committed tick every
-     * owner tick. While inputs are pending, the next acknowledged tick
-     * supersedes it, so replaying the pending inputs on each one only costs
-     * time; with nothing pending it is applied, so idle drift converges. */
-    if (tick == break_prediction_confirmed_tick(client->predictor) &&
-        break_prediction_pending_count(client->predictor) != 0u) {
-        client->stats.predict_deferred++;
-        return BREAK_RUNTIME_OK;
+    if ((u64)pending_count + count > UINT64_MAX - confirmed_tick) {
+        return BREAK_PREDICTION_FAILED;
     }
-    {
-        BreakPredictionReconcile report;
-        const u64 confirmed = break_prediction_confirmed_tick(client->predictor);
-        /* The server stepped once per acknowledged input and no more: the
-         * prediction ran the same steps, so it must match exactly. */
-        const bool aligned = tick > confirmed && sim_step > client->predict_confirmed_step &&
-                             sim_step - client->predict_confirmed_step == tick - confirmed;
-        BreakPredictionResult reconciled =
-            break_prediction_reconcile(client->predictor, tick, state, &report);
-        if (reconciled == BREAK_PREDICTION_STALE) return BREAK_RUNTIME_OK;
-        if (reconciled != BREAK_PREDICTION_OK) {
+    memcpy(backup_steps, client->predict_context_steps, sizeof(backup_steps));
+    memcpy(backup_ticks, client->predict_context_ticks, sizeof(backup_ticks));
+    for (i = index; i < pending_count; ++i) {
+        const void *pending_input;
+        u64 old_tick;
+        usize old_slot;
+        if (break_prediction_pending_input(client->predictor, i, &old_tick,
+                                           &pending_input) != BREAK_PREDICTION_OK) {
+            goto restore;
+        }
+        old_slot = (usize)(old_tick % CORE_APP_REMOTE_PREDICTION_CAPACITY);
+        if (backup_steps[old_slot] != old_tick || old_tick > UINT64_MAX - count) {
+            goto restore;
+        }
+    }
+    for (i = index; i < pending_count; ++i) {
+        const void *pending_input;
+        u64 old_tick;
+        u64 new_tick;
+        usize old_slot;
+        usize new_slot;
+        if (break_prediction_pending_input(client->predictor, i, &old_tick,
+                                           &pending_input) != BREAK_PREDICTION_OK) {
+            goto restore;
+        }
+        new_tick = old_tick + count;
+        old_slot = (usize)(old_tick % CORE_APP_REMOTE_PREDICTION_CAPACITY);
+        new_slot = (usize)(new_tick % CORE_APP_REMOTE_PREDICTION_CAPACITY);
+        client->predict_context_steps[new_slot] = new_tick;
+        client->predict_context_ticks[new_slot] = backup_ticks[old_slot];
+    }
+    for (i = 0u; i < count; ++i) {
+        const u64 sim_step = confirmed_tick + index + i + 1u;
+        const usize slot = (usize)(sim_step % CORE_APP_REMOTE_PREDICTION_CAPACITY);
+        client->predict_context_steps[slot] = sim_step;
+        client->predict_context_ticks[slot] = context_tick;
+    }
+    result = break_prediction_insert_steps(client->predictor, index, count, input);
+    if (result == BREAK_PREDICTION_OK) return result;
+restore:
+    memcpy(client->predict_context_steps, backup_steps, sizeof(backup_steps));
+    memcpy(client->predict_context_ticks, backup_ticks, sizeof(backup_ticks));
+    return result;
+}
+
+static BreakRuntimeError remote_prediction_reset(CoreAppRemoteClient *client,
+                                                 u64 input_tick, u64 sim_step,
+                                                 const u8 *state, bool count_resync) {
+    BreakPredictionConfig config;
+    break_prediction_destroy(client->predictor);
+    client->predictor = NULL;
+    remote_prediction_clear_metadata(client);
+    client->stats.predict_valid = 0u;
+    memset(&config, 0, sizeof(config));
+    client->move_step.history = client->move_contexts;
+    client->move_step.world = client->move_context_world;
+    client->move_step.level_generation = client->accepted_level;
+    config.state_size = CORE_APP_CHARACTER_PREDICTION_STATE_BYTES;
+    config.input_size = CORE_APP_PREDICTION_INPUT_BYTES;
+    config.capacity = CORE_APP_REMOTE_PREDICTION_CAPACITY;
+    config.step_tick = remote_prediction_step_tick;
+    config.user = client;
+    config.initial_tick = sim_step;
+    config.initial_state = state;
+    if (break_prediction_create(&config, &client->predictor) != BREAK_PREDICTION_OK) {
+        return BREAK_RUNTIME_OOM;
+    }
+    client->predict_confirmed_input_tick = input_tick;
+    client->predict_confirmed_step = sim_step;
+    if (count_resync) client->stats.predict_timing_resyncs++;
+    if (input_tick == 0u) {
+        client->predict_confirmed_input_valid = true;
+    }
+    if (client->move_pending > 0u && input_tick >= client->move_first_tick &&
+        input_tick - client->move_first_tick < client->move_pending) {
+        const u32 consumed = (u32)(input_tick - client->move_first_tick);
+        memcpy(client->predict_confirmed_input, client->move_inputs[consumed],
+               sizeof(client->predict_confirmed_input));
+        client->predict_confirmed_input_valid = true;
+    }
+    for (u32 i = 0u; i < client->move_pending; ++i) {
+        u64 pending_tick;
+        if (client->move_first_tick > UINT64_MAX - i) {
             client->stats.predict_failures++;
-            return BREAK_RUNTIME_OK;
+            break;
         }
-        client->stats.predict_reconciles++;
-        client->stats.predict_corrections += report.mispredicted ? 1u : 0u;
-        client->predict_confirmed_step = sim_step;
-        if (aligned) {
-            client->stats.predict_aligned++;
-            client->stats.predict_aligned_mispredicted += report.mispredicted ? 1u : 0u;
+        pending_tick = client->move_first_tick + i;
+        if (pending_tick <= input_tick) continue;
+        if (remote_prediction_apply(client, pending_tick, client->move_inputs[i]) !=
+            BREAK_PREDICTION_OK) {
+            client->stats.predict_failures++;
+            break;
         }
-        client->stats.predict_replayed += report.replayed;
-        if (break_prediction_pending_count(client->predictor) == 0u &&
-            memcmp(break_prediction_predicted_state(client->predictor), state,
-                   CORE_APP_CHARACTER_PREDICTION_STATE_BYTES) == 0) {
-            client->stats.predict_converged++;
-        }
-        remote_predict_present(client);
+        if (!count_resync) client->stats.predict_inputs++;
     }
+    remote_predict_present(client);
     return BREAK_RUNTIME_OK;
 }
+
+/* Reconcile at the server's simulation step after inserting exactly the idle
+ * repetitions implied by the previous acknowledged input and step. */
+static BreakRuntimeError remote_predict_snapshot(CoreAppRemoteClient *client, u64 tick,
+                                                 u64 sim_step, const u8 *state) {
+    BreakPredictionReconcile report;
+    const u64 confirmed = client->predict_confirmed_input_tick;
+    const u64 confirmed_step = client->predict_confirmed_step;
+    const bool aligned = tick > confirmed && sim_step > confirmed_step &&
+                         sim_step - confirmed_step == tick - confirmed;
+    BreakPredictionResult reconciled;
+    BreakPredictionResult insertion_error = BREAK_PREDICTION_OK;
+    u64 idle = 0u;
+    u8 consumed_input[CORE_APP_PREDICTION_INPUT_BYTES] = {0};
+    if (!client->predictor) {
+        return remote_prediction_reset(client, tick, sim_step, state, false);
+    }
+    if (tick == confirmed + 1u && client->move_pending > 0u) {
+        memcpy(consumed_input, client->move_inputs[0], sizeof(consumed_input));
+    }
+    if (sim_step < confirmed_step) {
+        client->stats.predict_failures++;
+        return BREAK_RUNTIME_OK;
+    }
+    if (tick == confirmed) {
+        idle = sim_step - confirmed_step;
+    } else if (tick == confirmed + 1u && sim_step >= confirmed_step + 1u &&
+               client->move_pending > 0u && client->move_first_tick == tick &&
+               break_prediction_pending_count(client->predictor) > 0u) {
+        idle = sim_step - confirmed_step - 1u;
+    } else {
+        return remote_prediction_reset(client, tick, sim_step, state, true);
+    }
+    if (idle > 0u) {
+        if (!client->predict_confirmed_input_valid) {
+            return remote_prediction_reset(client, tick, sim_step, state, true);
+        }
+        if (idle > UINT32_MAX) {
+            return remote_prediction_reset(client, tick, sim_step, state, true);
+        }
+        insertion_error = remote_prediction_insert(
+            client, 0u, (u32)idle, confirmed + 1u, client->predict_confirmed_input);
+        if (insertion_error != BREAK_PREDICTION_OK) {
+            return remote_prediction_reset(client, tick, sim_step, state, true);
+        }
+    }
+    reconciled = break_prediction_reconcile(client->predictor, sim_step, state, &report);
+    if (reconciled != BREAK_PREDICTION_OK) {
+        return remote_prediction_reset(client, tick, sim_step, state, true);
+    }
+    if (tick == confirmed + 1u) {
+        memcpy(client->predict_confirmed_input, consumed_input,
+               sizeof(client->predict_confirmed_input));
+        client->predict_confirmed_input_valid = true;
+    }
+    client->predict_confirmed_input_tick = tick;
+    client->predict_confirmed_step = sim_step;
+    client->stats.predict_idle_steps += idle;
+    client->stats.predict_reconciles++;
+    client->stats.predict_corrections += report.mispredicted ? 1u : 0u;
+    client->stats.predict_replayed += report.replayed;
+    if (aligned) {
+        client->stats.predict_aligned++;
+        client->stats.predict_aligned_mispredicted += report.mispredicted ? 1u : 0u;
+    }
+    if (break_prediction_pending_count(client->predictor) == 0u &&
+        memcmp(break_prediction_predicted_state(client->predictor), state,
+               CORE_APP_CHARACTER_PREDICTION_STATE_BYTES) == 0) {
+        client->stats.predict_converged++;
+    }
+    remote_predict_present(client);
+    return BREAK_RUNTIME_OK;
+}
+
+#ifdef CORE_APP_REMOTE_TESTING
+typedef struct RemotePredictionContextSelfTest {
+    CoreAppRemoteClient *client;
+    u64 steps[4];
+    u64 contexts[4];
+    u32 calls;
+} RemotePredictionContextSelfTest;
+
+static bool remote_prediction_context_self_step(void *user, u64 sim_step,
+                                                const void *state, const void *input,
+                                                void *out_state) {
+    RemotePredictionContextSelfTest *test = (RemotePredictionContextSelfTest *)user;
+    const usize slot = (usize)(sim_step % CORE_APP_REMOTE_PREDICTION_CAPACITY);
+    if (test->calls == 4u) return false;
+    test->steps[test->calls] = sim_step;
+    test->contexts[test->calls] = test->client->predict_context_ticks[slot];
+    test->calls++;
+    if (test->client->predict_context_steps[slot] != sim_step) return false;
+    memcpy(out_state, state, CORE_APP_CHARACTER_PREDICTION_STATE_BYTES);
+    ((u8 *)out_state)[0] = (u8)(((const u8 *)state)[0] + ((const u8 *)input)[0]);
+    return true;
+}
+
+bool core_app_remote_prediction_context_self_test(void) {
+    CoreAppRemoteClient client;
+    RemotePredictionContextSelfTest test;
+    BreakPredictionConfig config;
+    u8 initial[CORE_APP_CHARACTER_PREDICTION_STATE_BYTES] = {0};
+    u8 accepted[CORE_APP_CHARACTER_PREDICTION_STATE_BYTES] = {0};
+    u8 repeated[CORE_APP_PREDICTION_INPUT_BYTES] = {0};
+    u8 real[CORE_APP_PREDICTION_INPUT_BYTES] = {0};
+    BreakRuntimeError result;
+    bool ok;
+    memset(&client, 0, sizeof(client));
+    memset(&test, 0, sizeof(test));
+    test.client = &client;
+    initial[0] = 10u;
+    accepted[0] = 13u;
+    repeated[0] = 1u;
+    real[0] = 2u;
+    client.predict_confirmed_input_tick = 1u;
+    client.predict_confirmed_step = 7u;
+    memcpy(client.predict_confirmed_input, repeated, sizeof(repeated));
+    client.predict_confirmed_input_valid = true;
+    client.move_first_tick = 2u;
+    client.move_pending = 1u;
+    memcpy(client.move_inputs[0], real, sizeof(real));
+    memset(&config, 0, sizeof(config));
+    config.state_size = CORE_APP_CHARACTER_PREDICTION_STATE_BYTES;
+    config.input_size = CORE_APP_PREDICTION_INPUT_BYTES;
+    config.capacity = CORE_APP_REMOTE_PREDICTION_CAPACITY;
+    config.step_tick = remote_prediction_context_self_step;
+    config.user = &test;
+    config.initial_tick = 7u;
+    config.initial_state = initial;
+    if (break_prediction_create(&config, &client.predictor) != BREAK_PREDICTION_OK) {
+        return false;
+    }
+    if (remote_prediction_apply(&client, 2u, real) != BREAK_PREDICTION_OK) {
+        break_prediction_destroy(client.predictor);
+        return false;
+    }
+    test.calls = 0u;
+    result = remote_predict_snapshot(&client, 2u, 9u, accepted);
+    ok = result == BREAK_RUNTIME_OK && test.calls == 2u && test.steps[0] == 8u &&
+         test.contexts[0] == 2u && test.steps[1] == 9u && test.contexts[1] == 3u &&
+         memcmp(break_prediction_predicted_state(client.predictor), accepted,
+                sizeof(accepted)) == 0 &&
+         break_prediction_pending_count(client.predictor) == 0u &&
+         client.predict_confirmed_input_tick == 2u && client.predict_confirmed_step == 9u &&
+         client.stats.predict_reconciles == 1u && client.stats.predict_corrections == 0u &&
+         client.stats.predict_replayed == 0u && client.stats.predict_converged == 1u &&
+         client.stats.predict_idle_steps == 1u && client.stats.predict_failures == 0u &&
+         client.stats.predict_timing_resyncs == 0u;
+    break_prediction_destroy(client.predictor);
+    return ok;
+}
+#endif
 
 /* A BRPS snapshot names the last input tick the server applied and carries
  * the character state after it: drop the pending inputs up to that tick and
@@ -1961,8 +2226,12 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
     while (result == BREAK_RUNTIME_OK &&
            (target_packets == 0u || client->stats.applied_packets < target_packets)) {
         if (target_packets == 0u && client->config.scenario_path) {
-            if (core_app_remote_input_done(client->input)) break;
-            if (client->stats.fire_quit_requested != 0u) {
+            if (core_app_remote_input_done(client->input)) {
+                if (!client->config.level_users) break;
+                client->move_draining = true;
+                if (remote_move_drained(client)) break;
+            }
+            if (client->stats.fire_quit_requested != 0u || client->move_draining) {
                 if (quit_deadline == 0u) {
                     quit_deadline = remote_deadline(client->config.io_timeout_ms);
                 } else if (SnowNowMonotonicMs() >= quit_deadline) {
@@ -1977,7 +2246,8 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
     }
     if (result == BREAK_RUNTIME_CLOSED && target_packets == 0u &&
         client->stats.applied_packets != 0u &&
-        (!client->config.scenario_path || core_app_remote_input_done(client->input))) {
+        (!client->config.scenario_path || core_app_remote_input_done(client->input)) &&
+        (!client->config.level_users || remote_move_drained(client))) {
         result = BREAK_RUNTIME_OK;
     }
     {
@@ -2019,7 +2289,8 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             " predict_reconciles=%llu predict_corrections=%llu predict_replayed=%llu"
             " predict_converged=%llu predict_failures=%llu predict_deferred=%llu"
             " predict_aligned=%llu predict_aligned_mispredicted=%llu"
-            " predict_x=%.9g view_sent=%llu view_yaw=%u view_pitch=%d\n",
+            " predict_x=%.9g predict_idle_steps=%llu predict_timing_resyncs=%llu"
+            " view_sent=%llu view_yaw=%u view_pitch=%d\n",
             (unsigned long long)client->stats.session_id,
             (unsigned long long)client->stats.level_generation,
             (unsigned long long)client->stats.snapshot_id,
@@ -2095,6 +2366,8 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             (unsigned long long)client->stats.predict_aligned,
             (unsigned long long)client->stats.predict_aligned_mispredicted,
             (double)client->stats.predict_x,
+            (unsigned long long)client->stats.predict_idle_steps,
+            (unsigned long long)client->stats.predict_timing_resyncs,
             (unsigned long long)client->stats.view_sent,
             (unsigned int)client->stats.view_yaw, (int)client->stats.view_pitch) < 0 &&
         result == BREAK_RUNTIME_OK) {

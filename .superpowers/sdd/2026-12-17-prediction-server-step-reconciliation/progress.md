@@ -142,3 +142,34 @@ git diff --exit-code -- engine/src/network/break_prediction.c engine/src/network
 ```
 
 The source comparison and production diff checks exited 0; the rebuilt suite returned 19/19. `git diff --check` is clean. Self-review confirmed only the named test fixture and matching plan block changed, and insertion now covers scratch/state/input physical slots 2, 3, and 0 before the future apply.
+
+### Task 1 independent acceptance
+
+`agent-896` returned Spec compliant / Task quality Approved with no Critical/Important; its ring-wrap coverage Minor was fixed in `f7b4ee1bd17c7246137bb142cbe797ea742c0f92`. `agent-897` scoped re-review confirmed insertion-specific wrap ADDRESSED with no new breakage. The controller independently rebuilt and ran `test_break_prediction` after the correction: **19/19 PASS**, closing the runtime-evidence ⚠️. The earlier fixture corrections are committed in `39066a56` and implementation in `4b0a0cd0`.
+
+Task 1: complete (commits 458db4f..f7b4ee1, independent review and scoped re-review clean)
+Task 2 base: f7b4ee1bd17c7246137bb142cbe797ea742c0f92
+
+# Task 2 progress
+
+Both required RED stages were captured before implementation. The server-step/metadata/reset implementation builds and produces exact production reconciliation (`predict_corrections=0`, `predict_replayed=0`, `predict_failures=0`, `predict_deferred=0`, `predict_timing_resyncs=0`, nonzero idle steps), and all five related binaries pass (19/19, 175/175, 149/149, 27/27, 10/10).
+
+Task 2 is blocked pending requirement clarification: the strengthened real loopback additionally requires nonzero `predict_converged`, but the specified reset replays real input 1 into the initial predictor and the preserved pump/window behavior never reaches zero pending real inputs before the scenario exits. Trace-only diagnostics confirmed pending counts 1, 2, 3, then a persistent full window of 8; they were removed. The final focused run has 33 produced and 25 acknowledged inputs, leaving 8 pending, with `predict_converged=0` as the only failed assertion.
+
+No scenario, assertion, pump, send-window, or convergence semantics were changed to force GREEN. Sanitizer/mutation acceptance and commit are not claimed while the unmutated loopback remains RED. Full commands, counters, reachability analysis, and self-review are in `task-2-report.md`. HEAD remains `f7b4ee1bd17c7246137bb142cbe797ea742c0f92`.
+
+## Task 2 drain resolution and remaining mutation blocker
+
+Commit `98cebe0f96a267587f8b899ff9f0f3d89516f84d` resolved the convergence blocker with a bounded level-users completion drain. The existing implementation now stops movement production after input completion, resends the remaining window, and requires final ack equality plus empty wire/predictor queues for normal exit and EOF-to-OK conversion. The strengthened test also requires `acked_tick == last_tick`.
+
+Focused CTest is 6/6 GREEN, five additional loopbacks are 5/5 GREEN, and the Snowflake ASan/UBSan direct suites plus real loopback pass with no sanitizer/leak diagnostics. Restored production counters consistently include `predict_corrections=0`, `predict_converged=1`, `predict_aligned_mispredicted=0`, and `predict_timing_resyncs=0`.
+
+Skipping idle insertion produced the required mutation RED (14 corrections, seven aligned mispredictions, 21 timing resyncs); exact restoration returned GREEN. The separate `tick + 1` idle-context mutation unexpectedly passed because this scenario retains only one BRCC at revision 2, so P+1 and T+1 select identical context bytes. Source was restored exactly and returned GREEN. Commit remains blocked pending a mutation-2 fixture/requirement resolution that makes the wrong context observable without weakening the scenario or assertions. Full evidence is appended to `task-2-report.md`.
+
+## Task 2 deterministic self-test completion
+
+Commit `2fabba5c4a11626d1a95e402e3bf3aec24a5c95f` resolved the mutation fixture issue. Added the test-only `core_app_remote_prediction_context_self_test` and existing-driver mode, plus the existing-loopback preflight and its `REMOTE_CLIENT` registration argument. The real P=1/Q=7/T=2/S=9 reconciliation records idle `(8,2)` and shifted real `(9,3)` with exact arithmetic state and no failure/timing resync. Missing-function link RED preceded implementation.
+
+Changing only `confirmed + 1u` to `tick + 1u` failed the direct self-test and CTest preflight, while the unchanged single-BRCC network script still passed with the mutant production binary and preserved correct preflight driver. Exact source restoration returned both to GREEN. Final focused selection is 6/6 GREEN, sanitizer self-test/loopback pass with no diagnostics, and nm finds the self-test symbol only in the test driver, not production `core_app`.
+
+Self-review covered metadata rollback, ring/range arithmetic, reset acknowledgement filtering, allocation cleanup, drain exit/EOF/deadline behavior, test-only visibility, and wire invariance. `git diff --check` is clean. Task 2 is ready to commit; full commands, output, counters, and mutation evidence are appended to `task-2-report.md`.

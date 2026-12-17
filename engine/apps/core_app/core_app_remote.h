@@ -139,6 +139,8 @@ typedef struct CoreAppRemoteStats {
     u64 predict_aligned;
     u64 predict_aligned_mispredicted;
     f32 predict_x;
+    u64 predict_idle_steps;
+    u64 predict_timing_resyncs;
 } CoreAppRemoteStats;
 
 typedef struct CoreAppRemoteCombatState {
@@ -192,6 +194,7 @@ void core_app_remote_set_poller_mod_for_test(CoreAppRemotePollerModForTest callb
                                              void *user);
 /* One-shot local OOM/FAILED result at Aspect open; this is not allocator injection. */
 void core_app_remote_aspect_open_local_result_for_test(BreakRuntimeError result);
+bool core_app_remote_prediction_context_self_test(void);
 #endif
 
 #ifdef __cplusplus

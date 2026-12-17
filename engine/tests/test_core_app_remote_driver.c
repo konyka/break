@@ -1379,6 +1379,13 @@ static int run_stats_failure(const char *port_path, const char *report_path,
 }
 
 int main(int argc, char **argv) {
+    if (argc == 2 && strcmp(argv[1], "--prediction-context-self-test") == 0) {
+        if (core_app_remote_prediction_context_self_test()) return 0;
+        fprintf(stderr,
+                "prediction context self-test failed: expected (8,2) and (9,3), "
+                "exact accepted state, and no failure/timing resync\n");
+        return 1;
+    }
     if (argc == 3 && strcmp(argv[1], "--self-test") == 0) return self_test(argv[2]);
     if (argc == 6 && strcmp(argv[3], "auth") == 0 && strcmp(argv[4], "--ca") == 0) {
         return run_auth(argv[1], argv[2], argv[5]);
@@ -1451,6 +1458,7 @@ int main(int argc, char **argv) {
     }
     fprintf(stderr,
             "usage: test_core_app_remote_driver --self-test REPORT\n"
+            "       test_core_app_remote_driver --prediction-context-self-test\n"
             "       test_core_app_remote_driver PORT_FILE REPORT auth --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT world|reload --ca PATH --target N\n"
             "       test_core_app_remote_driver PORT_FILE REPORT"
