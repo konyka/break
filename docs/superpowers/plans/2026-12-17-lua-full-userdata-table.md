@@ -315,6 +315,8 @@ ctest --test-dir build-predict \
 
 Require **684 tests, 0 failures, 4 configuration skips**, then **3/3** contracts. Request independent review of identity/lifetime, stale-host handling, slot reuse, rollback, GC safety and test-hook isolation. Fix Critical/Important findings through failing tests before pushing.
 
+Actual result: ordinary and Snowflake+ASan+UBSan runs reached table **13/13**, value **34/34**, module **28/28** (**75/75**), with no sanitizer/leak diagnostics and correct production/test symbol isolation. The full build succeeded; CTest completed **684 tests with 0 failures and 4 configuration skips in 231.72 seconds**, followed by **3/3** final contracts in 49.17 seconds. Whole-slice reviewer `agent-880` found no implementation issues; the only Minor arithmetic error in the external evidence ledger was corrected from 74/74 to **75/75** and confirmed ADDRESSED, with a final **Ready to merge: Yes** verdict.
+
 - [ ] **Step 5: Push and verify remote identity**
 
 Fetch `origin`, rebase only if necessary and rerun affected checks. Push `master`; require clean status, `0 0` left/right count and identical local/remote SHA. Do not create a PR, new worktree or force-push. Do not mark the overall CryENGINE parity goal complete.
