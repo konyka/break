@@ -184,6 +184,8 @@ ctest --test-dir build-predict \
 
 Require **684 tests, 0 failures, 4 configuration skips**, then **3/3** contracts. Request independent review of the queue invariant, unsent-vs-sent distinction, ACK/compaction behavior, shared constant and unchanged wire format. Fix Critical/Important findings through failing tests before pushing.
 
+Actual result: the full build succeeded. The first full CTest had two failures: `test_core_app_network_remote_input_fire_sequence` (two launches expired without damage, below the backpressure threshold) and the legacy `test_core_app_network_remote_projectile_production` (fire=1, not using the new remote-input path). Both passed in isolation. A fresh full `-j16` run then completed **684 tests with 0 failures and 4 configuration skips in 229.11 seconds**, followed by **3/3** final contracts in 48.01 seconds. Other network timing sensitivities are not declared fixed. Whole-slice reviewer `agent-864` returned **Ready to merge: Yes** with no Critical/Important/Minor findings.
+
 - [ ] **Step 4: Push and verify remote identity**
 
 Fetch `origin`, rebase only if necessary and rerun affected checks. Push `master`; require clean status, `0 0` left/right count and identical local/remote SHA. Do not create a PR, new worktree or force-push. Do not mark the overall CryENGINE parity goal complete.

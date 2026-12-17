@@ -17441,4 +17441,5 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **直接 RED/GREEN**：新增回归先在旧实现的 `ASSERT_FALSE(ready)` 得到 **26 passed / 1 failed**；实现后 remote-input **27/27**、Session **57/57**、生产 revive **1/1**。Task 1 独立评审清洁。
 - **本步 related/repeated**：精确相关 CTest 选择为 **16/16 PASS、0 FAIL（2.47 秒）**；生产 revive 以相同单测命令连续运行 **20/20 PASS**，每次均为 1/1，无失败。
 - **本步 sanitizer**：Snowflake+ASan+UBSan 目标重建成功；remote-input **27/27**、Session **57/57**、生产 revive **1/1（2.74 秒）**，均启用 leak detection 和 UBSan halt，无 sanitizer/leak 诊断。
-- **边界**：以上只覆盖直接组件及固定 Linux loopback。本步未运行完整 CTest、最终合同或远端交付，不宣称通用 rejected-shot retry、动态 Cry 差分、跨机或原生 Windows/macOS 验证；长期 CryENGINE parity 继续 active。
+- **最终门禁**：完整构建成功。第一次全量有 `test_core_app_network_remote_input_fire_sequence`（2 发均过期、无伤害）和旧 `test_core_app_network_remote_projectile_production`（fire=1）两项失败，二者单独复跑均通过；前者只有 2 个请求、不触及 8 项背压，后者不经过新的 remote-input 路径。随后相同 `-j16` 完整复跑为 **684 项、0 失败、4 个配置跳过（229.11 秒）**，最终合同 **3/3（48.01 秒）**。局部通过不冒充第一次全量结果，也不据此宣称其它网络时序问题已消失。整切片独立复审 agent-864 为 Ready to merge: Yes，无 Critical/Important/Minor。
+- **边界**：以上只交付 sent-unacknowledged 背压及其直接组件和固定 Linux loopback 证据，不宣称通用 rejected-shot retry、其它网络时序问题、动态 Cry 差分、跨机或原生 Windows/macOS 验证已覆盖；长期 CryENGINE parity 继续 active。远程身份以最终推送核验为准。
