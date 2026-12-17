@@ -3255,7 +3255,7 @@ TDD 包括 API 编译 RED、生产实际 2.26 对期望 2.28 的 RED、零/正�
 
 旧实现先得到 **9 passed / 2 failed**，实现后普通树 table **11/11**、value **34/34**、module **28/28**。本步 Snowflake+ASan+UBSan 目标重建及带 leak detection、UBSan halt 的复跑同为 **11/11、34/34、28/28**，无 sanitizer/leak 诊断。
 
-边界仍是只交付表 NUMBER 表示：任意 full userdata 仍拒绝，未对齐参考把 full userdata 当表的行为。除文末 thread 专用的成功提前终止外，其它遍历转换失败仍整体失败并保留旧输出，未把参考的保留前缀行为泛化。动态 Cry、原生 Windows/macOS、完整 CTest、最终合同和远端交付不在本步证据内。
+边界仍是只交付表 NUMBER 表示：任意 full userdata 的后续有界表引用对齐见文末补充，scalar `BreakLuaValue` 仍拒绝它。除 thread 专用的成功提前终止外，其它遍历转换失败仍整体失败并保留旧输出，未把参考的保留前缀行为泛化。动态 Cry、原生 Windows/macOS、完整 CTest、最终合同和远端交付不在本步证据内。
 
 
 ## 补充（2026-12-17）：remote-input 的 SHOT ACK 背压
@@ -3286,9 +3286,9 @@ TDD 包括 API 编译 RED、生产实际 2.26 对期望 2.28 的 RED、零/正�
 
 直接证据使用 `thread_prefix = {[1]=1, [2]=thread_userdata, [3]=3, [4]=4}`。当前 vendored Lua 的 raw `lua_next` 顺序为 key **3、1、2（thread）、4**；raw witness 直接确认 key **4** 在 thread 之后被访问。转换结果为三个节点（root 加两个 children），实际顺序是 **3=3，然后 1=1**；thread 和 post-thread **4=4** 都不在输出中。`thread_nested` 保留 `first=7`、child 内同样的 **3=3，然后 1=1** 前缀以及 parent 后续的 `last=8`，总计六个节点（含 root），证明 nested-parent continuation。
 
-两处栈相关修正均有明确记录：生产分支由 `lua_pop(L, 1)` 改为 `lua_pop(L, 2)`，同时移除 value 与当前 key，避免 nested parent 因残留 key 在下一次 `lua_next` 报 `invalid key to 'next'`；raw `lua_next` witness 在 `lua_pcall` 失败和正常结束两个出口都执行 `lua_settop(L, base)`，恢复到进入时高度。`thread_prefix`、raw witness 和 `thread_nested` 之后都断言 `lua_gettop(L) == 0`，full-userdata 失败路径也保持空栈。
+两处栈相关修正均有明确记录：生产分支由 `lua_pop(L, 1)` 改为 `lua_pop(L, 2)`，同时移除 value 与当前 key，避免 nested parent 因残留 key 在下一次 `lua_next` 报 `invalid key to 'next'`；raw `lua_next` witness 在 `lua_pcall` 失败和正常结束两个出口都执行 `lua_settop(L, base)`，恢复到进入时高度。`thread_prefix`、raw witness 和 `thread_nested` 之后都断言 `lua_gettop(L) == 0`，stale host-handle 与已释放 userdata-ref 参数的失败路径也保持空栈。
 
-`table_call_rejects_full_userdata_and_stops_at_threads` 保留任意 full userdata 的 `BREAK_LUA_FAILED`、旧输出 count/marker 不变和空栈断言。无效 key 类型、失效 host handle、其它不支持的值、字符串/节点/深度超限、分配失败、指令预算跳闸和 Lua 调用错误继续使用各自既有错误码及旧输出/函数引用回滚。成功前缀中已固定的 function 引用仍归调用方所有，不执行 failure-only 回滚；真正的失败路径仍恢复旧输出并释放本次固定的引用。
+`table_call_preserves_full_userdata_and_stops_at_threads` 覆盖 arbitrary full userdata 的引用身份往返、显式 unref、double-unref `INVALID`、已释放参数在 Lua 前拒绝，以及旧输出和空栈保持。无效 key 类型、失效 host handle、其它不支持的值、字符串/节点/深度超限、分配失败、指令预算跳闸和 Lua 调用错误继续使用各自既有错误码及旧输出/引用回滚。成功前缀中已固定的 function/userdata 引用仍归调用方所有，不执行 failure-only 回滚；真正的失败路径仍恢复旧输出并释放本次固定的引用。
 
 本步重建 Snowflake+ASan+UBSan 的 table/value/module 三目标，并以 `ASAN_OPTIONS=detect_leaks=1`、`UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` 分别执行，结果为 table **11/11**、value **34/34**、module **28/28**，无 sanitizer/leak 诊断。本步只完成 focused sanitizer 与文档同步；core_app 资产、场景、协议和 Snowflake 未改，本切片的完整 CTest、最终合同、后续独立验收和远端交付尚未执行，长期 CryENGINE parity 继续 active。
 
@@ -3297,8 +3297,21 @@ TDD 包括 API 编译 RED、生产实际 2.26 对期望 2.28 的 RED、零/正�
 
 参考 `CScriptTable::MoveNext`（`ScriptTable.cpp:451-455`）对 number key 使用 `iter.nKey = (int)lua_tonumber(L, -1)`。Break 的 `lua_isinteger` 分支仍是 `(i64)lua_tointeger(L, -2)`，不改变 integer subtype 的 i64 转换，也不将 C `int` 范围限制套到这些值。其它 number key 必须经 `lua_tonumber` 得到 finite 且位于 `[-2147483648.0, 2147483647.0]` 闭区间的值，再以 `(i64)(i32)number` 向零截断到 i32 并加宽，所以 **`1.5 -> 1`**、**`-1.5 -> -1`**。转换后设置既有 `key_is_integer`，host builder 的 i64 key 不变。
 
-NaN、正负 Inf 和超出 C `int` 范围的值在 cast 前失败，返回 `BREAK_LUA_FAILED` 并经原 scratch rollback 保留旧输出、恢复空 Lua 栈。该检查避免未定义转换，不推断参考对这些输入的结果。非 number key 类型维持原行为；任意 full userdata 仍按 host-handle 校验拒绝，字符串 key、函数/lightuserdata 值和 thread 专用提前终止没有扩展。core_app 资产、场景、协议和 Snowflake 未改。
+NaN、正负 Inf 和超出 C `int` 范围的值在 cast 前失败，返回 `BREAK_LUA_FAILED` 并经原 scratch rollback 保留旧输出、恢复空 Lua 栈。该检查避免未定义转换，不推断参考对这些输入的结果。非 number key 类型维持原行为；任意 full userdata 的有界表引用见文末后续补充，scalar 仍拒绝它，字符串 key、函数/lightuserdata 值和 thread 专用提前终止不因本项改变。core_app 资产、场景、协议和 Snowflake 未改。
 
 真实模块用例返回 `{[1.5]=1, [-1.5]=2}`，要求三个节点（含 root）。`integer_child` 在全部 siblings 中按整数 key 查找，分别核对 key `1`/`-1` 和值 `1.0`/`2.0`，使命中与值断言不依赖 sibling 顺序，并检查调用后的 Lua 栈为空。`[1/0]` 与 `[1e20]` 在重置旧输出 marker 后均验证 `BREAK_LUA_FAILED`、marker 不变和空栈；后续补充的 `[-1/0]` 与 `[-1e20]` 同样直接验证 `BREAK_LUA_FAILED`、marker 不变和空栈；NaN 共用相同的前置拒绝与回滚路径。
 
 Task 1 先 RED **11 passed / 1 failed**，后 GREEN table **12/12**、value **34/34**、module **28/28**，独立复审清洁。本步重建 Snowflake+ASan+UBSan 三目标，并以 `ASAN_OPTIONS=detect_leaks=1`、`UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` 分别运行，结果同为 **12/12、34/34、28/28**，无 sanitizer/leak 诊断。本步未执行完整 CTest、最终合同或远端交付，长期 CryENGINE parity 继续 active。
+
+
+## 补充（2026-12-17）：Lua full userdata 表引用、释放与回滚
+
+`break_lua_table` 在 lightuserdata 后追加 `BREAK_LUA_TABLE_USERDATA` 和 `u32 userdata_ref`。任意非 host full userdata 通过 `luaL_ref` 固定原 Lua 对象，保留身份和既有 metatable，并在调用方释放前避免 GC 回收；每个返回 occurrence 独立占用槽位，同一对象重复出现也得到独立引用。参数 USERDATA 节点恢复原对象，可由脚本直接比较身份。引用不暴露裸对象地址，runtime 销毁时由 `lua_close` 清理剩余 registry 引用。
+
+每 runtime 的 **16** 个 userdata-ref 槽与 function-ref 的 16 槽、host-handle 的 64 槽独立。有效 `BreakLuaHostHandle` 仍使用 `BREAK_LUA_TABLE_HOST_HANDLE`，不占新槽；host metatable 的 registry 校验失败传播原错误（stale 为 `STALE`），不会作为 arbitrary userdata 绕过检查。`break_lua_runtime_unref_userdata` 对 NULL runtime 返回 `INVALID`、非 owner 返回 `REJECTED`，越界、空闲和 double-unref 返回 `INVALID`。槽释放后可复用，调用方须废弃旧数值句柄；已释放/越界参数在 Lua 运行前 `INVALID`，旧输出不变且栈为空。
+
+容量耗尽返回 `OVERLOAD`，`luaL_ref` 分配失败返回 `OOM`。失败调用恢复旧输出、释放本次固定的全部 function/userdata 引用并恢复空栈，旧输出已有引用不由调用自动释放。成功调用（包括 thread 当前表成功前缀）将本次所有新引用交给调用方逐个释放，成功前缀不做 failure-only 回滚，输出替换也不隐式释放旧引用。新增回归注入 17 个不同对象并扫描分配预算，直接核对容量/OOM 后 marker、零 used slots 和空栈，以及最终成功引用的释放。
+
+`break_lua_test_userdata_ref_count` 仅在 `BREAK_LUA_TESTING` 编译；production `libbreak_lua.a` 无此 nm 符号，`libbreak_lua_test.a` 导出它。scalar `BreakLuaValue` 继续拒绝 arbitrary full userdata，只有有界表提供引用表示。测试对象来自 test-only 环境注入，没有新增脚本构造器、metatable 创建或公开 `lua_State`。
+
+普通与 Snowflake+ASan+UBSan 的 table **13/13**、value **34/34**、module **28/28** 均通过，无 sanitizer/leak 诊断。该切片只改变 Lua 库和有界表测试，不表示全部 `IScriptTable` 方法或脚本构造器已交付；core_app 资产、场景、协议和 Snowflake 未改，本步未执行完整 CTest、最终合同或远端交付，长期 CryENGINE parity 继续 active。
