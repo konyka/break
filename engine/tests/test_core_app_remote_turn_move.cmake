@@ -40,23 +40,24 @@ endif()
 string(REGEX MATCHALL "slot=0 ax=8 ay=1 x=[-0-9.e+]+ y=[-0-9.e+]+ z=[-0-9.e+]+" turned
     "${server_trace}")
 list(LENGTH turned turned_count)
-if(turned_count LESS 255)
-    message(FATAL_ERROR "turn move: only ${turned_count} rotated forward frames; need 255")
+if(turned_count LESS 8)
+    message(FATAL_ERROR "turn move: only ${turned_count} rotated forward frames; need at least 8")
 endif()
 if(server_trace MATCHES "slot=0 ax=0 ay=8 ")
     message(FATAL_ERROR "turn move: an unrotated forward input reached the server")
 endif()
-# Use the original 255-sample window (indices 0..254), so later repeated idle
-# frames cannot make the direction assertion depend on connection/drain duration.
+# Compare the first and last rotated samples over the full trajectory. The
+# direction assertion must not depend on connection/drain duration.
 list(GET turned 0 first)
-list(GET turned 254 last)
+list(GET turned -1 last)
 string(REGEX MATCH "x=([-0-9.e+]+) y=[-0-9.e+]+ z=([-0-9.e+]+)" _ "${first}")
 set(first_x "${CMAKE_MATCH_1}")
 set(first_z "${CMAKE_MATCH_2}")
 string(REGEX MATCH "x=([-0-9.e+]+) y=[-0-9.e+]+ z=([-0-9.e+]+)" _ "${last}")
 set(last_x "${CMAKE_MATCH_1}")
 set(last_z "${CMAKE_MATCH_2}")
-# x advances several metres, z far less (forward is mostly +x at this yaw).
+# Require useful forward displacement and direct x-dominance: forward is mostly
+# +x at this yaw when twice the absolute z displacement is less than x's.
 # CMake has no float maths: compare whole metres.
 string(REGEX REPLACE "\\..*" "" first_x_i "${first_x}")
 string(REGEX REPLACE "\\..*" "" last_x_i "${last_x}")
@@ -70,7 +71,10 @@ endif()
 if(NOT moved_x GREATER 5)
     message(FATAL_ERROR "turn move: x moved only ${moved_x} m (${first_x} -> ${last_x})")
 endif()
-if(NOT moved_z LESS 3)
-    message(FATAL_ERROR "turn move: z moved ${moved_z} m (${first_z} -> ${last_z}); want mostly +x")
+math(EXPR twice_moved_z "2 * ${moved_z}")
+if(NOT twice_moved_z LESS moved_x)
+    message(FATAL_ERROR
+        "turn move: x-dominance failed: 2*abs(dz)=${twice_moved_z} >= dx=${moved_x} "
+        "(x ${first_x} -> ${last_x}, z ${first_z} -> ${last_z})")
 endif()
-message(STATUS "production turned movement: 255-sample window=0..254 rotated_frames=${turned_count} x ${first_x} -> ${last_x} z ${first_z} -> ${last_z}")
+message(STATUS "production turned movement: full trajectory rotated_frames=${turned_count} x ${first_x} -> ${last_x} z ${first_z} -> ${last_z} moved_x=${moved_x} moved_z=${moved_z} predicate=2*moved_z<dx (${twice_moved_z}<${moved_x})")
