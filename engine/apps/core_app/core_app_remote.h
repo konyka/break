@@ -126,7 +126,10 @@ typedef struct CoreAppRemoteStats {
     u64 predict_replayed;
     u64 predict_converged;
     u64 predict_failures;
-    u64 predict_deferred; /* same-tick snapshots skipped while inputs pend */
+    /* Predictor ticks are server simulation steps. Repeated same-input
+     * snapshots insert server-reported idle steps instead of being deferred.
+     * predict_deferred remains only for existing ABI/trace compatibility. */
+    u64 predict_deferred;
     /* --world-client-view: view full packets sent for the own slot, and
      * the last yaw sent (1/65536 turns) */
     u64 view_sent;
@@ -139,7 +142,9 @@ typedef struct CoreAppRemoteStats {
     u64 predict_aligned;
     u64 predict_aligned_mispredicted;
     f32 predict_x;
+    /* Server-reported idle repetitions inserted and reconciled successfully. */
     u64 predict_idle_steps;
+    /* Authoritative resets for unprovable timing/history; initial creation is excluded. */
     u64 predict_timing_resyncs;
 } CoreAppRemoteStats;
 
