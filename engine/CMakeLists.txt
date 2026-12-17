@@ -6608,14 +6608,32 @@ endif()
             LABELS "headless;core_app;network;snowflake;identity-directory;tls" TIMEOUT 90)
     endif()
 
+    add_library(core_app_runtime_test STATIC
+        apps/core_app/core_app.c
+        apps/core_app/core_app_audio.c
+        apps/core_app/core_app_voice.c
+        apps/core_app/core_app_render.c
+        apps/core_app/core_app_checkpoint.c
+        apps/core_app/core_app_simulation.c)
+    set_property(TARGET core_app_runtime_test PROPERTY C_STANDARD 11)
+    target_include_directories(core_app_runtime_test PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_compile_definitions(core_app_runtime_test PRIVATE
+        CORE_APP_TESTING=1
+        CORE_APP_NET_TRANSPORT=$<BOOL:${_core_app_net_transport}>)
+    target_link_libraries(core_app_runtime_test PUBLIC
+        engine break_kernel core_app_input break_ai break_flow break_lua_test
+        break_kernel_lua runtime_core break_console core_app_movie)
+
     add_executable(test_core_app_runtime tests/test_core_app_runtime.c
         apps/core_app/core_app_gpu.c
         apps/core_app/core_app_mesh.c)
     target_include_directories(test_core_app_runtime PRIVATE ${TEST_INCLUDE_DIRS})
-    target_link_libraries(test_core_app_runtime PRIVATE core_app_runtime m)
+    target_link_libraries(test_core_app_runtime PRIVATE core_app_runtime_test m)
     target_link_libraries(test_core_app_runtime PRIVATE engine)
     engine_link_rhi_backend(test_core_app_runtime)
     target_compile_definitions(test_core_app_runtime PRIVATE
+        CORE_APP_TESTING=1
+        BREAK_LUA_TESTING=1
         CORE_APP_SOURCE_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets/core_app"
         CORE_APP_NET_TRANSPORT=$<BOOL:${_core_app_net_transport}>)
     add_test(NAME test_core_app_runtime COMMAND test_core_app_runtime)

@@ -236,3 +236,169 @@ Result: exit 0, no output. `git status --short` showed only the seven requested 
 Dedicated content searches used the case-insensitive scalar/full-userdata rejection regex over every changed design/status document and `engine/src` current comments. Production comments had no matches. Remaining document matches are the earlier dated table/lightuserdata/NUMBER/thread/fractional-key entries, the explicitly date-qualified comparison sentence, and the current unref API's non-owner `REJECTED` classification; none says arbitrary full userdata is scalar-unrepresentable. The corrected `lua_runtime.md` §2.4 and both new current scalar sections contain no such blanket rejection. No dated historical entry was rewritten to claim this capability existed at that earlier time.
 
 No new test execution is claimed by this documentation dispatch. Complete CTest/final contracts, whole-slice independent review and remote delivery remain controlled Task 3 Steps 2–5. The post-commit SHA and final documentation-check results are recorded in `task-3-report.md` after the documentation/ledger commit.
+
+Task 3 documentation review: `agent-891` Spec compliant / Task quality Approved. No Critical/Important findings. ⚠️ test transcription is supported by the linked Task 1/2 reports; full gates and remote identity remain pending as documented.
+Task 3: minor (deferred): progress.md should record the exact rejection-search invocation, paths and match triage; include in final evidence update for final-reviewer triage.
+Task 3 documentation: complete (commits c363922..9f80f3e, task review clean apart from the recorded Minor audit-trail item).
+
+
+## Final review fix wave — scalar full userdata
+
+Base: `9f80f3e3f0d1677b56827e601045ec87ffa483c8` on the authorized direct `master` checkout. The pre-existing three-line Task 3 review append above was retained. No worktree, PR, push, complete CTest run, design/status-document edit, Snowflake/network edit or new dependency was introduced. `superpowers:systematic-debugging`, `superpowers:test-driven-development`, and `superpowers:verification-before-completion` were invoked.
+
+### Finding verdicts and implementation
+
+1. **Mixed scalar/table capacity: ADDRESSED.** `engine/tests/test_break_lua_table.c` reuses one extracted 17-object fixture and the real table API. The new `table_and_scalar_full_userdata_share_capacity_and_rollback` case holds one table-owned ref and 14 scalar refs, then a two-result scalar call attempts the 16th and combined 17th refs. It requires `OVERLOAD`, two NIL outputs, the original 15 refs preserved, a balanced stack, successful explicit table/scalar cleanup, and zero final refs. CTest registration is unchanged.
+2. **Identity and stale return: ADDRESSED.** `engine/tests/test_break_lua_value.c` saves the original arbitrary userdata's metatable with test-only Lua access and compares it by `lua_rawequal` with the pinned object's metatable. The new `call_stale_host_handle_return_is_stale_not_arbitrary_userdata` case stashes a host userdata in persistent `state`, releases its host handle, and requires `STALE`, NIL, zero arbitrary refs, and an empty stack. No production `lua_State` or test hook was added for these cases.
+3. **core_app ownership: FIXED.** Root cause was the successful scalar call transferring a userdata ref to `result`, followed by the non-number rejection returning without an unref. `engine/apps/core_app/core_app.c` now unreferences only when `error == BREAK_LUA_OK && result.type == BREAK_LUA_VALUE_USERDATA` before the same `BREAK_RUNTIME_FAILED` return. Failed scalar calls and numeric NaN/Inf/out-of-range results do not take this unref branch. The existing `test_core_app_runtime` executable uses the real `core_app_run` configuration/asset/module path. A `core_app_runtime_test` variant compiles the same core_app sources with two narrow test-only Lua callbacks: one injects a zero-size arbitrary full userdata after the real shake module loads; the other samples used refs and stack depth at rejection. Production `core_app_runtime` remains hook-free, its pinned source/link lists are unchanged, and no test executable or CTest name was added.
+4. **Audit trail: ADDRESSED HERE.** Exact searches, commands, outputs, restorations, and log paths follow. Final design/status synchronization remains with the documentation owner; no full-suite, final-contract, or remote-delivery claim is made.
+
+### Focused code-search audit
+
+Searches used the dedicated Grep tool (ripgrep regex syntax), not shell `grep`/`rg`. Exact significant invocations and results:
+
+- `Grep(path="/home/timeshift/opensource/break", glob="*test*.c", pattern="scalar.*userdata|userdata.*scalar|BREAK_LUA_VALUE_USERDATA")` located `engine/tests/test_break_lua_value.c`.
+- `Grep(path="/home/timeshift/opensource/break/engine", glob="*.{c,h}", pattern="break_lua_test_userdata_ref_count|break_lua_test_state|lua_getmetatable|lua_rawequal")` located the existing test accessors and `break_lua_value.c` metatable comparison. `break_lua_test_state` had no match; the actual accessor is `break_lua_test_lua_state`.
+- `Grep(path="/home/timeshift/opensource/break/engine", glob="*test*.c", pattern="shake|get_radius|get_shake")` was intentionally broad and returned 855 lines including unrelated handshake/movie matches. It was narrowed to `Grep(path="/home/timeshift/opensource/break/engine/tests", glob="test_core_app*.c", pattern="environment_shake|get_radius|get_shake")`, which located the real shake cases in `test_core_app_runtime.c`, including the out-of-range test and registration.
+- `Grep(path="/home/timeshift/opensource/break/engine/apps/core_app", pattern="get_radius|get_shake|environment_shake")` confirmed `app_shake_properties` and the scalar `get_radius`/`get_shake` calls. `Grep(path="/home/timeshift/opensource/break/engine/apps/core_app/core_app.c", pattern="app_shake_properties\\(|core_app.*create\\(|break_lua_runtime_create|break_lua_runtime_destroy")` traced creation, stage-lua loading, rejection, and level destruction.
+- `Grep(path="/home/timeshift/opensource/break/engine/src/script", glob="break_lua*.{c,h}", pattern="host.*handle|HANDLE|handle.*metatable|resolve")` traced host metatable classification and resolver errors in `break_lua_value.c`.
+- `Grep(path="/home/timeshift/opensource/break/engine/CMakeLists.txt", pattern="test_core_app_runtime")` located the existing executable/CTest registration. `Grep(path="/home/timeshift/opensource/break/engine/CMakeLists.txt", pattern="add_library\\(core_app_runtime|core_app_runtime.*break_lua|break_lua_test|core_app_runtime")` and the exact source/link contract reads at lines 2011-2068 and 11692-11714 established the production target constraints.
+- `Grep(path="/home/timeshift/opensource/break/engine", glob="*.{c,h,txt}", pattern="CORE_APP_TESTING|CORE_APP_RUNTIME_TESTING|TESTING.*core_app|core_app.*test.*hook|test.*core_app.*hook")` returned no existing core_app test-hook route. `Grep(path="/home/timeshift/opensource/break/engine", glob="CMakeLists.txt", pattern="add_library\\([^)]*runtime_test|target_link_libraries\\([^)]*runtime_test|BREAK_RUNTIME_TESTING")` located the established test-variant pattern.
+- `Grep(path="/home/timeshift/opensource/break/engine/src/script/break_lua_binding.c", pattern="kBaseNames|kProxiedLibs")` found the whitelist at lines 688-694: base functions plus `string`, `table`, `math`, and `utf8`; there is no userdata constructor. `Grep(path="/home/timeshift/opensource/break/engine/src/script/break_lua_binding.c", pattern="\"(io|debug|setmetatable|getmetatable|rawequal|newproxy|collectgarbage|coroutine|userdata)\"|luaL_newmetatable|lua_newuserdatauv")` returned no match.
+- `Grep(path="/home/timeshift/opensource/break/engine/src/script", glob="*.c", pattern="destroy.*userdata|user_ref_used|userdata_ref_count")` traced shared used slots and the existing test-only used-ref counter. `Grep(path="/home/timeshift/opensource/break/engine/tests", glob="*.c", pattern="lua_newuserdatauv|_test_.*userdata|install.*userdata")` located the existing VM-fixture idiom.
+
+For the earlier documentation-search Minor, the final case-insensitive regex was run separately against `docs/design/lua_runtime.md`, `docs/design/lua_debug_binding.md`, `docs/design/cryengine_parity.md`, `docs/design/core_app_integration.md`, `docs/Implementation_Status.md`, `docs/superpowers/plans/2026-12-17-lua-scalar-full-userdata.md`, and `engine/src` with glob `*.{c,h}`:
+
+```text
+scalar.{0,120}(reject|拒绝|不可表示|not represent|unsupported)|full.userdata.{0,120}(reject|拒绝|不可表示|not represent|unsupported)|(reject|拒绝|不可表示|not represent|unsupported).{0,120}full.userdata
+```
+
+`engine/src` had no matches. Plan matches at lines 28, 378, 487, and 489 are implementation instructions/test names. The other matches are historical table/NUMBER/thread/lightuserdata entries, the current unref API's non-owner `REJECTED` classification, or the explicitly date-qualified current-contract explanations (`lua_runtime.md:200`, `lua_debug_binding.md:96,194`). No match in the corrected §2.4 or the new current scalar sections asserts current blanket scalar rejection. The documents were read only and were not edited in this wave.
+
+### Baseline and scalar characterization
+
+Baseline command:
+
+```sh
+cmake --build build-predict -j16 --target test_break_lua_value test_break_lua_table test_core_app_runtime
+./build-predict/test_break_lua_value
+./build-predict/test_break_lua_table
+./build-predict/test_core_app_runtime
+```
+
+Build succeeded. Direct baseline outputs were value **37/37**, table **13/13**, and core_app **148/148**. Full logs: `/tmp/lua-scalar-final-baseline-build.log`, `/tmp/lua-scalar-final-baseline-value.log`, `/tmp/lua-scalar-final-baseline-table.log`, `/tmp/lua-scalar-final-baseline-core-app.log`.
+
+After adding the characterization tests and before any production mutation:
+
+```sh
+cmake --build build-predict -j16 --target test_break_lua_value test_break_lua_table
+./build-predict/test_break_lua_value
+./build-predict/test_break_lua_table
+```
+
+Build succeeded; direct outputs were value **38/38** and table **14/14**. Logs: `/tmp/lua-scalar-final-characterization-build.log`, `/tmp/lua-scalar-final-characterization-value.log`, `/tmp/lua-scalar-final-characterization-table.log`.
+
+Before mutations:
+
+```sh
+sha256sum engine/src/script/break_lua_value.c
+```
+
+Output: `c258bf429147a64567eeef625be0a97a0c4eafc169d39da6670b5c8c1fb31bc6`. `git diff --exit-code -- engine/src/script/break_lua_value.c` also exited 0. The hash was saved as `/tmp/lua-scalar-final-value-production.sha256`.
+
+### Mutation 1 — mixed capacity rejection
+
+Only the full-slot branch in `break_lua_pin_userdata` was changed from `return BREAK_LUA_OVERLOAD;` to `return BREAK_LUA_OK;`. This avoided an out-of-bounds mutation while removing the 17th-ref rejection.
+
+```sh
+cmake --build build-predict -j16 --target test_break_lua_table
+./build-predict/test_break_lua_table
+```
+
+Build succeeded; test exited 1 with **12 passed, 2 failed, 14 total**. The new mixed case failed at `test_break_lua_table.c:624` because `scalar_pair` did not return `OVERLOAD`; the existing table-only capacity case also failed at line 669. Output: `/tmp/lua-scalar-final-mutation-capacity.log`; build: `/tmp/lua-scalar-final-mutation-capacity-build.log`.
+
+The exact `BREAK_LUA_OVERLOAD` line was restored with Edit. `sha256sum -c /tmp/lua-scalar-final-value-production.sha256` reported `engine/src/script/break_lua_value.c: 成功`, and `git diff --exit-code -- engine/src/script/break_lua_value.c` exited 0. Rebuild/run returned to **14/14**. Restoration log: `/tmp/lua-scalar-final-mutation-capacity-restore.log`; GREEN logs: `/tmp/lua-scalar-final-mutation-capacity-green-build.log`, `/tmp/lua-scalar-final-mutation-capacity-green.log`.
+
+### Mutation 2 — original metatable preservation
+
+Only `lua_newtable(L); lua_setmetatable(L, -2);` was inserted between `lua_pushvalue(L, idx);` and `luaL_ref` in `break_lua_pin_userdata`. Object identity remains intact while the saved original metatable differs.
+
+```sh
+cmake --build build-predict -j16 --target test_break_lua_value
+./build-predict/test_break_lua_value
+```
+
+Build succeeded; test exited 1 with **37 passed, 1 failed, 38 total**. The strengthened identity case failed at `test_break_lua_value.c:335`: `lua_rawequal(L, -1, -2) is false`. Every other case passed. Output: `/tmp/lua-scalar-final-mutation-metatable.log`; build: `/tmp/lua-scalar-final-mutation-metatable-build.log`.
+
+The two inserted lines were removed with an exact Edit. SHA-256 check and `git diff --exit-code` again proved byte-for-byte restoration; rebuild/run returned to **38/38**. Logs: `/tmp/lua-scalar-final-mutation-metatable-restore.log`, `/tmp/lua-scalar-final-mutation-metatable-green-build.log`, `/tmp/lua-scalar-final-mutation-metatable-green.log`.
+
+### Mutation 3 — stale host return fallback
+
+Only the host-resolver error branch in `break_lua_take_value` was temporarily changed to call `break_lua_pin_userdata`, tag `BREAK_LUA_VALUE_USERDATA`, and return `BREAK_LUA_OK` instead of returning the resolver error.
+
+```sh
+cmake --build build-predict -j16 --target test_break_lua_value
+./build-predict/test_break_lua_value
+```
+
+Build succeeded; test exited 1 with **37 passed, 1 failed, 38 total**. The new return-path case failed at `test_break_lua_value.c:400` because `return_stashed_host` did not return `BREAK_LUA_STALE`; every other case passed. Output: `/tmp/lua-scalar-final-mutation-stale-return.log`; build: `/tmp/lua-scalar-final-mutation-stale-return-build.log`.
+
+The original `return err;` block was restored with an exact Edit. SHA-256 check and `git diff --exit-code` proved restoration; rebuild/run returned to **38/38**. Logs: `/tmp/lua-scalar-final-mutation-stale-return-restore.log`, `/tmp/lua-scalar-final-mutation-stale-return-green-build.log`, `/tmp/lua-scalar-final-mutation-stale-return-green.log`. After all three restorations the production file retained the original hash `c258bf429147a64567eeef625be0a97a0c4eafc169d39da6670b5c8c1fb31bc6`.
+
+### core_app ownership RED and GREEN
+
+Before the ownership fix, with the real fixture/rejection observer active:
+
+```sh
+cmake --build build-predict -j16 --target test_core_app_runtime
+./build-predict/test_core_app_runtime
+```
+
+Build succeeded; test exited 1 with **148 passed, 1 failed, 149 total**. All 148 baseline cases passed. The new case confirmed one module-load callback, an installed fixture, one rejection callback, `BREAK_RUNTIME_FAILED`, nonzero process exit, `stage=simulation`, and stack top 0 before failing at `test_core_app_runtime.c:6298`: `probe.used_refs != 0u`. This is the old successful-conversion ownership leak observed at the real rejection. Logs: `/tmp/lua-scalar-final-core-red-build.log`, `/tmp/lua-scalar-final-core-red.log`.
+
+After adding only the success/userdata unref before the test-only rejection sample and existing return, the same command built successfully and reported **149 passed, 0 failed, 149 total**. Logs: `/tmp/lua-scalar-final-core-green-build.log`, `/tmp/lua-scalar-final-core-green.log`.
+
+### Final ordinary focused verification
+
+```sh
+cmake --build build-predict -j16 --target \
+  core_app_runtime test_break_lua_value test_break_lua_table test_break_lua_module \
+  test_break_lua_handle test_editor_lua test_core_app_runtime
+ctest --test-dir build-predict --output-on-failure \
+  -R '^(test_break_lua_value|test_break_lua_table|test_break_lua_module|test_break_lua_handle|test_editor_lua|test_core_app_runtime)$'
+for test in test_break_lua_value test_break_lua_table test_break_lua_module \
+            test_break_lua_handle test_editor_lua test_core_app_runtime; do
+  "./build-predict/$test" > "/tmp/lua-scalar-final-ordinary-$test.log" 2>&1 || exit 1
+done
+```
+
+Build succeeded, including production `core_app_runtime`. Focused CTest passed **6/6**, 0 failed, in 0.69 seconds. Direct deterministic counts: value **38/38**, table **14/14**, module **28/28**, handle **4/4**, editor **40/40**, core_app **149/149**; combined **273/273**. Build/CTest logs: `/tmp/lua-scalar-final-ordinary-build.log`, `/tmp/lua-scalar-final-ordinary-ctest.log`; each direct log uses the path in the loop above. This was a filtered six-test CTest run, not complete CTest.
+
+### Snowflake + ASan + UBSan verification
+
+Configuration was read with `cmake -LA -N build-aoi-asan | sed -n '/^BREAK_ENABLE_SNOWFLAKE\|^CMAKE_C_FLAGS\|^CMAKE_EXE_LINKER_FLAGS/p'`: `BREAK_ENABLE_SNOWFLAKE=ON`, C flags `-fsanitize=address,undefined -fno-omit-frame-pointer`, executable linker flags `-fsanitize=address,undefined`.
+
+```sh
+cmake --build build-aoi-asan -j16 --target \
+  core_app_runtime test_break_lua_value test_break_lua_table test_break_lua_module \
+  test_break_lua_handle test_editor_lua test_core_app_runtime
+for test in test_break_lua_value test_break_lua_table test_break_lua_module \
+            test_break_lua_handle test_editor_lua test_core_app_runtime; do
+  ASAN_OPTIONS=detect_leaks=1 \
+  UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+    "./build-aoi-asan/$test" > "/tmp/lua-scalar-final-asan/$test.log" 2>&1 || exit 1
+done
+```
+
+Build succeeded and every executable exited 0. Direct counts were again value **38/38**, table **14/14**, module **28/28**, handle **4/4**, editor **40/40**, core_app **149/149** (**273/273**). Build log: `/tmp/lua-scalar-final-asan/build.log`. A dedicated Grep over `/tmp/lua-scalar-final-asan` with pattern `AddressSanitizer|LeakSanitizer|UndefinedBehaviorSanitizer|runtime error:` returned no matches; no sanitizer or leak diagnostic was emitted.
+
+### Hook isolation and whitespace
+
+```sh
+nm -g --defined-only build-predict/libcore_app_runtime.a > /tmp/lua-scalar-final-core-production.symbols
+nm -g --defined-only build-predict/libcore_app_runtime_test.a > /tmp/lua-scalar-final-core-test.symbols
+nm -g --defined-only build-predict/libbreak_lua.a > /tmp/lua-scalar-final-lua-production.symbols
+nm -g --defined-only build-predict/libbreak_lua_test.a > /tmp/lua-scalar-final-lua-test.symbols
+```
+
+Dedicated Grep for `core_app_test_lua_hooks_set|g_core_app_test_lua_hooks` found no production core_app symbol and `0000000000000a41 T core_app_test_lua_hooks_set` only in the test archive. Grep for `break_lua_test_userdata_ref_count|break_lua_test_lua_state` found no production Lua symbol and found `T break_lua_test_lua_state` / `T break_lua_test_userdata_ref_count` in the test archive. `git diff --check` exited 0 with no output before the ledger append. The pre-commit source/test scope was `engine/CMakeLists.txt`, `engine/apps/core_app/core_app.c`, `engine/apps/core_app/core_app_test_hooks.h`, `engine/tests/test_break_lua_value.c`, `engine/tests/test_break_lua_table.c`, and `engine/tests/test_core_app_runtime.c`; only this ledger was also modified.

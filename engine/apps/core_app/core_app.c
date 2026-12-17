@@ -46,6 +46,17 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(CORE_APP_TESTING)
+#include "core_app_test_hooks.h"
+
+static CoreAppTestLuaHooks g_core_app_test_lua_hooks;
+
+void core_app_test_lua_hooks_set(const CoreAppTestLuaHooks *hooks) {
+    if (hooks) g_core_app_test_lua_hooks = *hooks;
+    else memset(&g_core_app_test_lua_hooks, 0, sizeof(g_core_app_test_lua_hooks));
+}
+#endif
+
 #define CORE_APP_TEXT_FILE_MAX_BYTES (1u << 20)
 #define CORE_APP_IO_TIMEOUT_MS 5000u
 #define CORE_APP_USER_ENTITY_INDEX 2u
@@ -1005,6 +1016,12 @@ static BreakRuntimeError stage_lua(CoreLevel *candidate,
         free(source);
         if (result != BREAK_LUA_OK) return BREAK_RUNTIME_FAILED;
     }
+#if defined(CORE_APP_TESTING)
+    if (g_core_app_test_lua_hooks.modules_loaded) {
+        g_core_app_test_lua_hooks.modules_loaded(g_core_app_test_lua_hooks.user,
+                                                candidate->lua);
+    }
+#endif
     candidate->adapter = break_kernel_lua_create(candidate->actor_runtime, candidate->lua);
     return candidate->adapter ? BREAK_RUNTIME_OK : BREAK_RUNTIME_OOM;
 }
@@ -1183,6 +1200,16 @@ static BreakRuntimeError app_shake_properties(CoreLevel *candidate,
                                                         NULL, 0u, &result, 1u);
             if (error != BREAK_LUA_OK || result.type != BREAK_LUA_VALUE_NUMBER ||
                 !isfinite(result.as.n) || result.as.n > FLT_MAX || result.as.n < -FLT_MAX) {
+                if (error == BREAK_LUA_OK && result.type == BREAK_LUA_VALUE_USERDATA) {
+                    (void)break_lua_runtime_unref_userdata(candidate->lua,
+                                                           result.as.userdata_ref);
+                }
+#if defined(CORE_APP_TESTING)
+                if (g_core_app_test_lua_hooks.shake_rejected) {
+                    g_core_app_test_lua_hooks.shake_rejected(g_core_app_test_lua_hooks.user,
+                                                            candidate->lua);
+                }
+#endif
                 return BREAK_RUNTIME_FAILED;
             }
             if (i == 0u) candidate->environment_shake.radius = (f32)result.as.n;

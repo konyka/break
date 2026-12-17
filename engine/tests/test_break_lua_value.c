@@ -5,6 +5,7 @@
 #include <core/platform_thread.h>
 
 #include <lua/lua.h>
+#include <lua/lauxlib.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -210,6 +211,8 @@ static const char kChunkFullUserdata[] =
     "function many()\n"
     "    return u0,u1,u2,u3,u4,u5,u6,u7,u8,u9,u10,u11,u12,u13,u14,u15,u16\n"
     "end\n"
+    "function stash_host(value) state.stashed_host = value end\n"
+    "function return_stashed_host() return state.stashed_host end\n"
     "function thread_source() return thread_value end\n";
 
 static void install_full_userdata_fixture(BreakLuaRuntime *rt)
@@ -299,6 +302,8 @@ TEST(call_round_trips_full_userdata_and_manages_references)
     BreakLuaValue second;
     BreakLuaValue args[2];
     BreakLuaValue same;
+    lua_State *L;
+    int original_metatable_ref;
     u32 fn_ref = UINT32_MAX;
     u32 first_ref;
     u32 second_ref;
@@ -308,6 +313,13 @@ TEST(call_round_trips_full_userdata_and_manages_references)
                   rt, "u", kChunkFullUserdata, chunk_len(kChunkFullUserdata)),
               BREAK_LUA_OK);
     install_full_userdata_fixture(rt);
+    L = test_state(rt);
+    lua_rawgeti(L, LUA_REGISTRYINDEX, rt->modules[0].env_ref);
+    lua_getfield(L, -1, "full_userdata");
+    ASSERT_TRUE(lua_getmetatable(L, -1));
+    original_metatable_ref = luaL_ref(L, LUA_REGISTRYINDEX);
+    lua_pop(L, 2);
+    assert_stack_balanced(rt);
     ASSERT_EQ(break_lua_runtime_ref_function(rt, "u", "source", &fn_ref),
               BREAK_LUA_OK);
 
@@ -317,6 +329,12 @@ TEST(call_round_trips_full_userdata_and_manages_references)
     ASSERT_TRUE(first.as.userdata_ref < BREAK_LUA_MAX_USERDATA_REFS);
     first_ref = first.as.userdata_ref;
     ASSERT_EQ(break_lua_test_userdata_ref_count(rt), 1u);
+    lua_rawgeti(L, LUA_REGISTRYINDEX, rt->user_refs[first_ref]);
+    ASSERT_TRUE(lua_getmetatable(L, -1));
+    lua_rawgeti(L, LUA_REGISTRYINDEX, original_metatable_ref);
+    ASSERT_TRUE(lua_rawequal(L, -1, -2));
+    lua_pop(L, 3);
+    assert_stack_balanced(rt);
     ASSERT_EQ(break_lua_runtime_call_ref(rt, fn_ref, NULL, 0u, &second, 1u),
               BREAK_LUA_OK);
     ASSERT_EQ(second.type, BREAK_LUA_VALUE_USERDATA);
@@ -354,6 +372,36 @@ TEST(call_round_trips_full_userdata_and_manages_references)
     ASSERT_EQ(same.type, BREAK_LUA_VALUE_NIL);
     ASSERT_EQ(break_lua_test_userdata_ref_count(rt), 0u);
     ASSERT_EQ(break_lua_runtime_unref_function(rt, fn_ref), BREAK_LUA_OK);
+    luaL_unref(L, LUA_REGISTRYINDEX, original_metatable_ref);
+    assert_stack_balanced(rt);
+    break_lua_runtime_destroy(rt);
+}
+
+TEST(call_stale_host_handle_return_is_stale_not_arbitrary_userdata)
+{
+    BreakLuaRuntime *rt = break_lua_runtime_create(NULL);
+    BreakLuaHostHandle handle;
+    BreakLuaValue arg;
+    BreakLuaValue ret;
+    ASSERT_NOT_NULL(rt);
+    ASSERT_EQ(break_lua_runtime_load_module(
+                  rt, "u", kChunkFullUserdata, chunk_len(kChunkFullUserdata)),
+              BREAK_LUA_OK);
+    ASSERT_EQ(break_lua_host_handle_acquire(rt, 1234u, &handle), BREAK_LUA_OK);
+    memset(&arg, 0, sizeof(arg));
+    arg.type = BREAK_LUA_VALUE_HOST_HANDLE;
+    arg.as.handle = handle;
+    ASSERT_EQ(break_lua_runtime_call(rt, "u", "stash_host", &arg, 1u, NULL, 0u),
+              BREAK_LUA_OK);
+    assert_stack_balanced(rt);
+    ASSERT_EQ(break_lua_host_handle_release(rt, handle), BREAK_LUA_OK);
+
+    memset(&ret, 0xFF, sizeof(ret));
+    ASSERT_EQ(break_lua_runtime_call(rt, "u", "return_stashed_host", NULL, 0u,
+                                     &ret, 1u),
+              BREAK_LUA_STALE);
+    ASSERT_EQ(ret.type, BREAK_LUA_VALUE_NIL);
+    ASSERT_EQ(break_lua_test_userdata_ref_count(rt), 0u);
     assert_stack_balanced(rt);
     break_lua_runtime_destroy(rt);
 }
@@ -1679,6 +1727,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(call_round_trips_mixed_args_and_returns);
     RUN_TEST(call_round_trips_light_userdata);
     RUN_TEST(call_round_trips_full_userdata_and_manages_references);
+    RUN_TEST(call_stale_host_handle_return_is_stale_not_arbitrary_userdata);
     RUN_TEST(scalar_full_userdata_capacity_and_oom_roll_back);
     RUN_TEST(call_return_nil_padding_and_extra_discard);
     RUN_TEST(call_zero_return_capacity_needs_no_buffer);

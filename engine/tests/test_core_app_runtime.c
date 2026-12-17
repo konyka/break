@@ -11,7 +11,10 @@
 #include "../apps/core_app/core_app_input.h"
 #include "../apps/core_app/core_app_render.h"
 #include "../apps/core_app/core_app_simulation.h"
+#include "../apps/core_app/core_app_test_hooks.h"
 #include <core/platform_thread.h>
+#include <script/break_lua_internal.h>
+#include <script/break_lua_test_hooks.h>
 #include <kernel/break_flow.h>
 #include <platform/platform_fs.h>
 #include <physics/vehicle.h>
@@ -6200,6 +6203,101 @@ TEST(environment_shake_rejects_out_of_range_lua_values) {
     (void)TEST_RMDIR(assets);
 }
 
+typedef struct CoreAppShakeUserdataProbe {
+    u32 modules_loaded_count;
+    u32 rejection_count;
+    bool fixture_installed;
+    u32 used_refs;
+    int stack_top;
+} CoreAppShakeUserdataProbe;
+
+static void shake_userdata_modules_loaded(void *user, BreakLuaRuntime *runtime) {
+    CoreAppShakeUserdataProbe *probe = (CoreAppShakeUserdataProbe *)user;
+    lua_State *L = (lua_State *)break_lua_test_lua_state(runtime);
+    probe->modules_loaded_count++;
+    for (u32 i = 0u; i < runtime->max_modules; ++i) {
+        BreakLuaModule *module = &runtime->modules[i];
+        if (module->occupied && strcmp(module->name, "shake") == 0) {
+            lua_rawgeti(L, LUA_REGISTRYINDEX, module->env_ref);
+            lua_newuserdatauv(L, 0u, 0u);
+            lua_setfield(L, -2, "_test_full_userdata");
+            lua_pop(L, 1);
+            probe->fixture_installed = lua_gettop(L) == 0;
+            return;
+        }
+    }
+}
+
+static void shake_userdata_rejected(void *user, BreakLuaRuntime *runtime) {
+    CoreAppShakeUserdataProbe *probe = (CoreAppShakeUserdataProbe *)user;
+    lua_State *L = (lua_State *)break_lua_test_lua_state(runtime);
+    probe->rejection_count++;
+    probe->used_refs = break_lua_test_userdata_ref_count(runtime);
+    probe->stack_top = lua_gettop(L);
+}
+
+TEST(environment_shake_releases_userdata_on_non_number_result) {
+    static const char scenario_text[] =
+        "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n1 level\n10 quit\n";
+    char assets[512], scenario_path[512], trace_path[512];
+    char script_path[PLATFORM_FS_PATH_CAPACITY];
+    CoreAppShakeUserdataProbe probe;
+    CoreAppTestLuaHooks hooks;
+    CoreAppConfig config;
+    BreakRuntimeError run_result;
+    FILE *file;
+    bool trace_rejected;
+    int exit_code = -1;
+    memset(&probe, 0, sizeof(probe));
+    probe.used_refs = UINT32_MAX;
+    probe.stack_top = -1;
+    test_tmp(assets, sizeof(assets), "core_app_shake_userdata_assets");
+    ASSERT_TRUE(prepare_view_shake_assets(assets, 0u));
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_shake_userdata_scenario");
+    test_tmp(trace_path, sizeof(trace_path), "core_app_shake_userdata_trace");
+    (void)snprintf(script_path, sizeof(script_path), "%s/shake.lua", assets);
+    file = fopen(script_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs("function get_radius() return _test_full_userdata end\n"
+                "function get_shake() return 0.05 end\n", file);
+    (void)fclose(file);
+    file = fopen(scenario_path, "wb");
+    ASSERT_NOT_NULL(file);
+    (void)fputs(scenario_text, file);
+    (void)fclose(file);
+
+    memset(&hooks, 0, sizeof(hooks));
+    hooks.user = &probe;
+    hooks.modules_loaded = shake_userdata_modules_loaded;
+    hooks.shake_rejected = shake_userdata_rejected;
+    memset(&config, 0, sizeof(config));
+    config.render_mode = CORE_APP_RENDER_RECORD;
+    config.audio_mode = CORE_APP_AUDIO_RECORD;
+    config.fixed_step = true;
+    config.asset_root = assets;
+    config.scenario_path = scenario_path;
+    config.trace_path = trace_path;
+    config.environment_shake = true;
+    config.environment_shake_radius = 30.0f;
+    config.environment_shake_amount = 0.05f;
+    core_app_test_lua_hooks_set(&hooks);
+    run_result = core_app_run(&config, &exit_code);
+    core_app_test_lua_hooks_set(NULL);
+    trace_rejected = trace_contains(trace_path, "stage=simulation");
+    (void)remove(trace_path);
+    (void)remove(scenario_path);
+    (void)TEST_RMDIR(assets);
+
+    ASSERT_EQ(probe.modules_loaded_count, 1u);
+    ASSERT_TRUE(probe.fixture_installed);
+    ASSERT_EQ(probe.rejection_count, 1u);
+    ASSERT_EQ(run_result, BREAK_RUNTIME_FAILED);
+    ASSERT_NEQ(exit_code, 0);
+    ASSERT_TRUE(trace_rejected);
+    ASSERT_EQ(probe.stack_top, 0);
+    ASSERT_EQ(probe.used_refs, 0u);
+}
+
 static void write_formal_text(const char *path, const char *text) {
     FILE *file = fopen(path, "wb");
     ASSERT_NOT_NULL(file);
@@ -6869,6 +6967,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(environment_shake_placeholder_keeps_no_movie_scenario_rejections);
     RUN_TEST(environment_shake_properties_come_from_the_lua_script);
     RUN_TEST(environment_shake_rejects_out_of_range_lua_values);
+    RUN_TEST(environment_shake_releases_userdata_on_non_number_result);
     RUN_TEST(environment_shake_checkpoint_restores_script_properties);
     RUN_TEST(environment_shake_v5_checkpoint_loads_without_a_saved_source);
     RUN_TEST(environment_shake_checkpoint_preserves_disabled_source);
