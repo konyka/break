@@ -55,10 +55,11 @@ Add and register these cases before `random_lossy_snapshots_keep_prediction_cons
 TEST(inserted_steps_resequence_pending_history_and_reconcile_exactly) {
     TickStepLog log;
     u32 initial = 0u, one = 1u, two = 2u, idle = 3u, future = 4u;
-    u32 expected = 7u, state;
+    u32 expected = 9u, state;
     BreakPredictionConfig cfg;
     BreakPrediction *p = NULL;
     BreakPredictionReconcile report;
+    u32 i;
     memset(&log, 0, sizeof(log));
     memset(&cfg, 0, sizeof(cfg));
     cfg.state_size = (u32)sizeof(u32);
@@ -74,6 +75,15 @@ TEST(inserted_steps_resequence_pending_history_and_reconcile_exactly) {
     ASSERT_EQ(break_prediction_reconcile(p, 7u, &one, NULL), BREAK_PREDICTION_OK);
     log.count = 0u; /* head is now nonzero; insertion must wrap the ring */
     ASSERT_EQ(break_prediction_insert_steps(p, 0u, 2u, &idle), BREAK_PREDICTION_OK);
+    for (i = 0u; i < 3u; ++i) {
+        u64 tick = 0u;
+        const void *pending = NULL;
+        const void *expected_input = i < 2u ? (const void *)&idle : (const void *)&two;
+        ASSERT_EQ(break_prediction_pending_input(p, i, &tick, &pending),
+                  BREAK_PREDICTION_OK);
+        ASSERT_EQ(tick, 8u + i);
+        ASSERT_EQ(memcmp(pending, expected_input, sizeof(u32)), 0);
+    }
     ASSERT_EQ(break_prediction_apply_input(p, 11u, &future), BREAK_PREDICTION_OK);
     ASSERT_EQ(log.count, 4u);
     ASSERT_EQ(log.ticks[0], 8u);
@@ -82,7 +92,7 @@ TEST(inserted_steps_resequence_pending_history_and_reconcile_exactly) {
     ASSERT_EQ(log.ticks[3], 11u);
     memcpy(&state, break_prediction_predicted_state(p), sizeof(state));
     ASSERT_EQ(state, 13u);
-    ASSERT_EQ(break_prediction_reconcile(p, 9u, &expected, &report),
+    ASSERT_EQ(break_prediction_reconcile(p, 10u, &expected, &report),
               BREAK_PREDICTION_OK);
     ASSERT_FALSE(report.mispredicted);
     ASSERT_EQ(report.acknowledged, 3u);
@@ -252,6 +262,9 @@ BreakPredictionResult break_prediction_insert_steps(BreakPrediction *p, u32 inde
         const u32 to = from + count;
         memcpy(p->inputs + (usize)slot_of(p, to) * p->input_size,
                p->inputs + (usize)slot_of(p, from) * p->input_size, p->input_size);
+    }
+    for (i = index; i < index + count; ++i) {
+        memcpy(p->inputs + (usize)slot_of(p, i) * p->input_size, input, p->input_size);
     }
     new_count = old_count + count;
     for (i = index; i < new_count; ++i) {
