@@ -49,7 +49,7 @@ typedef struct BreakLuaDebugValue {
     char type_name[16];
     union {
         bool b;
-        f64 n;
+        f64 n; /* canonical f32, exactly widened to f64 */
         struct {
             char data[BREAK_LUA_DEBUG_STRING_CAPACITY];
             u32 len;

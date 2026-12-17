@@ -247,8 +247,10 @@ BreakLuaError break_lua_runtime_reload_module(
     const void *source, usize source_size,
     BreakLuaReloadReport *report);
 
-/* Host-side numeric writes into a live module. The global form raw-writes
- * `name` in that module's environment; the table form raw-writes `key` only
+/* Host-side numeric writes into a live module. Both setters canonicalize
+ * `value` to f32 before the Lua write; the public parameter remains double.
+ * The global form raw-writes `name` in that module's environment; the table
+ * form raw-writes `key` only
  * when `table_name` is already a table in the environment. No whitelist
  * fallback is followed and a missing/non-table value is not created.
  * Module and value names are non-empty and bounded by
@@ -266,8 +268,9 @@ BreakLuaError break_lua_runtime_set_module_table_number(
 /* Read-only raw lookup in a live module environment. Paths have 1..16
  * non-empty components, each below BREAK_LUA_MAX_MODULE_NAME_BYTES including
  * its terminator. Missing/nil final fields return NIL; numeric fields return
- * NUMBER and their value; tables return TABLE; other types return OTHER.
- * Intermediate non-tables and malformed arguments return INVALID, unknown
+ * NUMBER and a canonical f32 exactly widened into the existing double `number`
+ * field; tables return TABLE; other types return OTHER. Intermediate
+ * non-tables and malformed arguments return INVALID, unknown
  * modules STALE, and non-owner calls REJECTED. The result is NIL/zero on every
  * error. All Lua access uses the protected op dispatcher; no metatable or Lua
  * callback runs, no Lua pointer escapes, and the stack is restored. */
@@ -291,11 +294,14 @@ BreakLuaError break_lua_runtime_get_module_path_value(
  *  Values and calls (Task 3): bounded marshalling between C and a module
  *  environment's chunk-defined functions.
  *
- *  VALUE MODEL: BreakLuaValue is a bounded tagged union: nil, bool, f64
- *  number, a string of at most BREAK_LUA_VALUE_STRING_CAPACITY - 1 bytes,
- *  a generation-checked BreakLuaHostHandle, an opaque, non-owning
- *  lightuserdata identity, or a registry-pinned arbitrary full userdata
- *  reference. Produced strings are always NUL-terminated at data[len]. Handles
+ *  VALUE MODEL: BreakLuaValue is a bounded tagged union: nil, bool,
+ *  canonical-f32 number stored exactly in f64, a string of at most
+ *  BREAK_LUA_VALUE_STRING_CAPACITY - 1 bytes, a generation-checked
+ *  BreakLuaHostHandle, an opaque, non-owning lightuserdata identity, or a
+ *  registry-pinned arbitrary full userdata reference. Scalar NUMBER arguments
+ *  are canonicalized to f32 on push; NUMBER results are canonical f32 values
+ *  exactly widened into the existing f64 `as.n` field. Produced strings are
+ *  always NUL-terminated at data[len]. Handles
  *  contain no C address and are checked against the runtime registry on both
  *  marshal directions. Lightuserdata is restricted to trusted-host,
  *  non-sensitive values; the binding never dereferences, validates, retains or
@@ -464,7 +470,7 @@ BreakLuaError break_lua_host_handle_release(BreakLuaRuntime *runtime,
 typedef enum BreakLuaValueType {
     BREAK_LUA_VALUE_NIL = 0,
     BREAK_LUA_VALUE_BOOL,
-    BREAK_LUA_VALUE_NUMBER,   /* f64 */
+    BREAK_LUA_VALUE_NUMBER,   /* canonical f32, exactly widened to f64 */
     BREAK_LUA_VALUE_STRING,   /* bounded copy, NUL-terminated */
     BREAK_LUA_VALUE_HOST_HANDLE,
     BREAK_LUA_VALUE_LIGHTUSERDATA,

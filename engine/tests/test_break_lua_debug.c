@@ -1,5 +1,7 @@
 #include "test_framework.h"
 #include <script/break_lua_debug.h>
+#include <script/break_lua_test_hooks.h>
+#include <lua/lua.h>
 
 #include <string.h>
 
@@ -18,6 +20,10 @@ static const char kChunk[] =
     "end\n"
     "function spin()\n"
     "    for i = 1, 1000000 do end\n"
+    "end\n"
+    "function raw_number()\n"
+    "    local value = 0.1\n"
+    "    return value\n"
     "end\n";
 
 typedef struct DebugProbe {
@@ -162,6 +168,36 @@ TEST(debug_is_default_off_then_breakpoint_exposes_stack_and_locals)
     ASSERT_EQ(break_lua_debug_breakpoint_clear(debug, id), BREAK_LUA_STALE);
     ASSERT_EQ(call_outer(runtime, &result), BREAK_LUA_OK);
     ASSERT_EQ(probe.hits, 1u);
+    break_lua_debug_destroy(debug);
+    break_lua_runtime_destroy(runtime);
+}
+
+TEST(debug_number_locals_use_reference_float_representation)
+{
+    BreakLuaRuntime *runtime = make_runtime(0u);
+    BreakLuaDebug *debug;
+    DebugProbe probe;
+    BreakLuaValue result;
+    u32 id = 0u;
+    ASSERT_NOT_NULL(runtime);
+    memset(&probe, 0, sizeof(probe));
+    probe.inspect = true;
+    debug = break_lua_debug_create(runtime, pause_callback, &probe);
+    ASSERT_NOT_NULL(debug);
+    ASSERT_EQ(break_lua_debug_breakpoint_set(debug, "debuggee", 18u, &id),
+              BREAK_LUA_OK);
+    ASSERT_EQ(break_lua_debug_set_enabled(debug, true), BREAK_LUA_OK);
+    ASSERT_EQ(break_lua_runtime_call(runtime, "debuggee", "raw_number",
+                                     NULL, 0u, &result, 1u),
+              BREAK_LUA_OK);
+    ASSERT_EQ(result.type, BREAK_LUA_VALUE_NUMBER);
+    ASSERT_EQ(result.as.n, 0.100000001490116119384765625);
+    ASSERT_EQ(probe.hits, 1u);
+    ASSERT_EQ(probe.locals_error, BREAK_LUA_OK);
+    ASSERT_TRUE(probe.found_local);
+    ASSERT_EQ(probe.local_value, 0.100000001490116119384765625);
+    ASSERT_TRUE(probe.stack_count >= 1u);
+    ASSERT_EQ(lua_gettop((lua_State *)break_lua_test_lua_state(runtime)), 0);
     break_lua_debug_destroy(debug);
     break_lua_runtime_destroy(runtime);
 }
@@ -328,6 +364,7 @@ TEST(debug_host_can_request_step_into_without_a_breakpoint)
 
 TEST_MAIN_BEGIN()
     RUN_TEST(debug_is_default_off_then_breakpoint_exposes_stack_and_locals);
+    RUN_TEST(debug_number_locals_use_reference_float_representation);
     RUN_TEST(debug_step_into_pauses_on_next_line);
     RUN_TEST(debug_step_over_does_not_enter_a_deeper_frame);
     RUN_TEST(debug_step_out_pauses_in_the_caller);

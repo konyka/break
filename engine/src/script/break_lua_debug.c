@@ -342,7 +342,7 @@ static void break_lua_debug_local_value(lua_State *L, int index,
         break;
     case LUA_TNUMBER:
         out->type = BREAK_LUA_DEBUG_VALUE_NUMBER;
-        out->as.n = (f64)lua_tonumber(L, index);
+        out->as.n = (f64)(f32)lua_tonumber(L, index);
         break;
     case LUA_TSTRING:
         out->type = BREAK_LUA_DEBUG_VALUE_STRING;
