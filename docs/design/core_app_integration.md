@@ -3249,7 +3249,7 @@ TDD 包括 API 编译 RED、生产实际 2.26 对期望 2.28 的 RED、零/正�
 
 ## 补充（2026-12-17）：Lua 表 NUMBER 使用 canonical f32
 
-`break_lua_table_add_node` 现在以 `node->as.n = (f64)(f32)value->as.n` 规范化宿主 builder NUMBER；`break_lua_table_take_children` 以 `value.as.n = (f64)(f32)lua_tonumber(L, -1)` 规范化每个 Lua 返回 NUMBER，嵌套遍历复用同一入口。公开 `BreakLuaTableValue.as.n` 和内部节点 union 仍是 f64，只把 canonical f32 精确加宽后存入，公共布局、签名、enum 和 push 路径未改。scalar `BreakLuaValue`、`BreakLuaPathValue`、模块 path 查询和模块 number API 保持原有 f64 语义；core_app 资产、场景、协议和 Snowflake 均未改。
+`break_lua_table_add_node` 现在以 `node->as.n = (f64)(f32)value->as.n` 规范化宿主 builder NUMBER；`break_lua_table_take_children` 以 `value.as.n = (f64)(f32)lua_tonumber(L, -1)` 规范化每个 Lua 返回 NUMBER，嵌套遍历复用同一入口。公开 `BreakLuaTableValue.as.n` 和内部节点 union 仍是 f64，只把 canonical f32 精确加宽后存入，公共布局、签名、enum 和 push 路径未改。在本节日期，scalar `BreakLuaValue`、`BreakLuaPathValue`、模块 path 查询和模块 number API 保持原有 f64 语义；这是该表切片的时点边界，当前合同见文末 2026-12-18 补充。core_app 资产、场景、协议和 Snowflake 均未改。
 
 测试使用手算的直接字面量，而非生产转换生成期望：builder 输入 `16777217.0`、`0.1` 得到 `16777216.0`、`0.100000001490116119384765625`；真实 Lua 模块返回 `16777217`、`0.1`、`-16777219` 得到 `16777216.0`、`0.100000001490116119384765625`、`-16777220.0`，并验证空栈。`0.1f = 13421773 × 2^-27`，整数按 f32 ties-to-even 舍入，f64 加宽保持该值精确。
 
@@ -3422,3 +3422,18 @@ Step 4 最终 documentation-HEAD 完整门禁与 Step 5 push/remote identity 尚
 Controller 随后在 clean committed HEAD `4757c8a4` 完整构建与未过滤 CTest：**684 registered = 680 PASS + 4 configuration SKIP + 0 FAIL（227.91 秒）**；四个 skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`。三项最终 contracts **3/3 PASS（48.18 秒）**，diff/status 干净，Task 2 Step 3 在该最新 code HEAD 完成。
 
 Prediction mirror、tuple trace、`refresh_result`、stable projectile fixture 和此前 gate 证据保留。中间 fire-sequence 缺 damage、246/255 turn sample 和其它时序观察继续保留，不宣称时序敏感性消失。Step 4 最终 documentation-HEAD 门禁与 Step 5 push/remote identity 仍 PENDING；可选 failure-injection/reset-drain hardening 与预存 tmpnam 警告保持 deferred，无 renderer/GPU、CI、动态 Cry、原生平台、跨机或完整 CryENGINE parity 结论。
+
+
+## 补充（2026-12-18）：Lua scalar/path/debug NUMBER 的 canonical f32 与 core_app 边界
+
+前文 2026-12-17 表 NUMBER 节的 scalar/path 原 f64 描述是当时历史。当前五个既有生产转换点为：scalar push `break_lua_push_value`: `(lua_Number)(f32)value->as.n`；scalar take `break_lua_take_value`: `(f64)(f32)lua_tonumber(L, idx)`；模块全局/既有表字段 setter 共用 `break_lua_set_number_impl`: `(lua_Number)(f32)ctx->value`；最终 path NUMBER `break_lua_get_path_value_impl`: `(double)(f32)lua_tonumber(L, -1)`；debug numeric local `break_lua_debug_local_value`: `(f64)(f32)lua_tonumber(L, index)`。core_app 的 Track View ScriptVar setter 与 Shake scalar/path 读取因此看到同一 canonical host representation，资产、场景、checkpoint、网络协议和 Snowflake 没有配套格式变化。
+
+`BreakLuaValue.as.n` 和 `BreakLuaDebugValue.as.n` 仍为 `f64`，`BreakLuaPathValue.number` 与 setter 参数仍为 `double`，公开布局、enum 和签名不变；字段中是 canonical f32 的精确加宽值，而非 32 位 ABI。raw lookup、失败写入保留、path NIL/zero-on-error、owner/budget/pcall、userdata/function 所有权和栈平衡保持。既有表 NUMBER 存储、frame `delta_seconds`/`dt`、raw VM probes、ECS/config records、legacy `script_lua`、table keys/vector/raw diagnostics、core_app scene/physics 数值及其它 numeric protocols 均不因本切片转换。
+
+测试使用独立精确字面量 `16777217.0 -> 16777216.0`、`0.1 -> 0.100000001490116119384765625`、`-16777219.0 -> -16777220.0`；`0.1f = 13421773 × 2^-27`，整数按 f32 ties-to-even，f64 widening 不二次舍入。Task 1 `0da34ef10b045a517785af662fd640285fc4bda4` 为 **38/1 RED → value 39/39、table 14/14**。Task 2 `cee81909759cbca9a440766c2c8281c785cbb47f` 为 **28/1 RED → module 29/29、value 39/39**，首个 RED 由未经 scalar readback 的 raw setter witness 检出。fix round `c77de1ea45bebeb919b709183e1ade12b8e22a7e` 增加未经过 setter 的 raw chunk `literal_fraction = 0.1` path；path-only mutation **28/1**，恢复后 **29/29、39/39**，raw probe 实现未改。
+
+Task 3 `6bace1e1596cb4be04309041f8cbfce2a3f2ad9f` 最初以 host `0.1` 调用 paused `inner(value)`，但 Task 1 scalar push 已先规范化参数，旧 debug 代码意外 **10/10**，所以初始 fixture 不能证明 debug conversion。当前 fixture 无 host 参数，chunk-defined `raw_number` 执行 `local value = 0.1` 后在 `return value` 断点检查真实 local；修正后 **9/1 RED**，local 与 returned NUMBER 精确等于 `0.100000001490116119384765625`。普通 GREEN 为 value **39/39**、table **14/14**、module **29/29**、debug **10/10**、handle **4/4**、editor **40/40**、core_app_runtime **149/149**，focused CTest **7/7**。
+
+Task 4 Stage A 在 `build-aoi-asan`（Snowflake `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`，实际 C flags `-fsanitize=address,undefined -fno-omit-frame-pointer`）重建七目标，并以 `ASAN_OPTIONS=detect_leaks=1`、`UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` 顺序运行。实际七组同为 **39/39、14/14、29/29、10/10、4/4、40/40、149/149**，合计 **285/285**，无 sanitizer/leak 诊断。production `libbreak_lua.a` 的 nm 检查不含 `break_lua_test_lua_state` 或 `break_lua_test_userdata_ref_count`，test archive 正对照导出二者；预存 vendored-Lua `tmpnam` warning 未改。
+
+本步只完成 focused sanitizer 与当前文档。Task 4 Step 3 whole-slice independent review、Step 4 full ordinary build/unfiltered CTest/三项最终合同及 Step 5 push/remote identity 均 PENDING。证据不扩展为动态 Cry、原生 Windows/macOS、真实 GPU、完整 core_app 行为或完整 CryENGINE parity。

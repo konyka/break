@@ -972,7 +972,7 @@ Python 独立复现参考 Z-up 变换和 signed Euler rotation，逐分量比较
 
 参考 `ScriptAnyValue` 的 `ANY_TNUMBER` 是 float（`IScriptSystem.h:101-124`），自动和 typed `CScriptSystem::ToAny` 都把 `lua_tonumber` 转成 float（`ScriptSystem.cpp:1561-1563,1617-1621`）。Break 现对表 NUMBER 的两个存储入口采用同一表示：`break_lua_table_add_node` 保存 `(f64)(f32)value->as.n`，`break_lua_table_take_children` 保存 `(f64)(f32)lua_tonumber(L, -1)`；嵌套返回值复用该提取路径，push 继续使用已规范化值。证据等级为 **source-derived + unit**。
 
-公开 `BreakLuaTableValue.as.n` 和内部节点字段仍为 f64，保存的是 canonical f32 的精确加宽值；没有改变公共布局、签名或 enum。scalar `BreakLuaValue`、`BreakLuaPathValue`、模块 path 查询与模块 number API 仍是原有 f64 行为，本项保留 scalar/path 与表存储的区别。
+公开 `BreakLuaTableValue.as.n` 和内部节点字段仍为 f64，保存的是 canonical f32 的精确加宽值；没有改变公共布局、签名或 enum。在本节日期，scalar `BreakLuaValue`、`BreakLuaPathValue`、模块 path 查询与模块 number API 仍是原有 f64 行为，本项保留当时的 scalar/path 与表存储区别；当前五边界合同见文末 2026-12-18 补充。
 
 手算期望以直接字面量写入测试：builder 的 `16777217.0`/`0.1` 分别存为 `16777216.0`/`0.100000001490116119384765625`；Lua 直接返回 `16777217`/`0.1`/`-16777219` 分别存为 `16777216.0`/`0.100000001490116119384765625`/`-16777220.0`，栈恢复为空。`0.1f = 13421773 × 2^-27`，整数按 f32 ties-to-even 舍入；加宽不再次舍入，期望未由生产转换计算。
 
@@ -1203,3 +1203,18 @@ Controller 随后在 clean committed HEAD `4757c8a4b1bc71dba1fdd6971d4d9b6e4c2fe
 Prediction mirror、tuple trace、`refresh_result`、stable projectile fixture 和此前 gate 证据不回写。中间 fire-sequence 缺 damage、246/255 turn sample 和其它时序观察继续保留，不宣称所有网络时序敏感性消失；可选 failure-injection/reset-drain hardening 与预存 tmpnam 警告保持 deferred/pre-existing。
 
 Step 4 最终 documentation-HEAD 完整门禁和 Step 5 push/remote identity 仍 PENDING。当前 `--connect` 无 renderer/render loop，无 GPU、CI、动态 Cry、原生平台、跨机或完整 CryENGINE parity 结论，长期 parity 继续 active。
+
+
+## 2026-12-18：Lua scalar/path/debug NUMBER 的 canonical f32
+
+参考 `CryScriptSystem/IScriptSystem.h:101-124` 的 `ScriptAnyValue::number` 为 float，`ScriptSystem.cpp:1561-1563,1617-1621` 在 `ToAny` 两个分支把 `lua_tonumber` 转为 float，`ScriptSystem.cpp:1511-1513` 的 `PushAny` 再压入存储 float。Break 当前在五个既有边界对齐该 host representation：`break_lua_push_value` 的 `(lua_Number)(f32)value->as.n`、`break_lua_take_value` 的 `(f64)(f32)lua_tonumber(L, idx)`、`break_lua_set_number_impl` 的 `(lua_Number)(f32)ctx->value`、`break_lua_get_path_value_impl` 的 `(double)(f32)lua_tonumber(L, -1)`、`break_lua_debug_local_value` 的 `(f64)(f32)lua_tonumber(L, index)`。setter 同时覆盖模块全局与既有模块表字段，scalar 同时覆盖 named/pinned 参数与结果；path 中间遍历仍 raw/table-only。
+
+这是 source-derived host representation 对齐，不是动态 Cry 或全部 typed overload/debugger 行为声明。公开 `BreakLuaValue.as.n`、`BreakLuaDebugValue.as.n` 仍为 `f64`，`BreakLuaPathValue.number` 和 setter 参数仍为 `double`，只保存 canonical f32 的精确加宽值；布局、enum、签名与错误合同不变。前文 2026-12-17 表 NUMBER 节的 scalar/path f64 文字是当时历史，当前合同以本节为准。既有表 NUMBER 两个转换点未重写，scalar fallback 复用上述 scalar 路径。
+
+独立手算期望 `16777217.0 -> 16777216.0`、`0.1 -> 0.100000001490116119384765625`、`-16777219.0 -> -16777220.0` 直接写入测试；`0.1f = 13421773 × 2^-27`，两个整数遵循 f32 ties-to-even，f64 widening 不二次舍入。Task 1 `0da34ef10b045a517785af662fd640285fc4bda4` 实测 **38/1 RED → value 39/39、table 14/14**；Task 2 `cee81909759cbca9a440766c2c8281c785cbb47f` 实测 **28/1 RED → module 29/29、value 39/39**。Task 2 fix `c77de1ea45bebeb919b709183e1ade12b8e22a7e` 以 chunk raw `literal_fraction = 0.1` 在 setter 前直接读取 path，path-only mutation **28/1**、恢复 **29/29、39/39**，使 raw path 转换不能被 setter 预先规范化掩盖；raw VM probes 本身未改。
+
+Task 3 `6bace1e1596cb4be04309041f8cbfce2a3f2ad9f` 的最初 `inner(value)` host-input fixture 在旧代码意外 **10/10**，因为 Task 1 已在 debug pause 前规范化 host 参数，该测试对 debug cast 无效。当前无 host 参数的 `raw_number` fixture 在 chunk 内执行 raw `local value = 0.1`，于赋值后的 `return value` 断点检查真实 local，得到 **9/1 RED**；local 和 returned NUMBER 都要求 `0.100000001490116119384765625`，随后普通 direct **39/39、14/14、29/29、10/10、4/4、40/40、149/149**（value/table/module/debug/handle/editor/core_app_runtime）及 focused CTest **7/7**。
+
+Task 4 Stage A 在 Snowflake `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`、实际 `-fsanitize=address,undefined` 的 `build-aoi-asan` 重建七目标，以 leak detection 和 UBSan halt-on-error 顺序运行，以上七组同为 **285/285**，无 sanitizer/leak 诊断。production `libbreak_lua.a` 经 `nm -A -g --defined-only` 不含 `break_lua_test_lua_state`/`break_lua_test_userdata_ref_count`，test archive 正对照包含二者；既有 `tmpnam` linker warning 仅为 pre-existing。
+
+frame `dt`/`delta_seconds`、raw VM probes、ECS/config binding records、legacy `script_lua`、table keys、vector/raw diagnostics、core_app scene/physics 数值、其它 numeric protocols、网络和 Snowflake 均未改变。证据等级为 **source-derived + unit/focused/sanitizer**；Task 4 Step 3 fresh whole-slice review、Step 4 完整 build/unfiltered CTest/三项合同和 Step 5 push/remote identity 仍 PENDING。没有动态 Cry、原生 Windows/macOS、真实 GPU 或完整 CryENGINE parity 的新声明，长期目标继续 active。

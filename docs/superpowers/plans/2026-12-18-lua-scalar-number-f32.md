@@ -41,7 +41,7 @@
 - Consumes: `BreakLuaValue`, `break_lua_runtime_call`, `break_lua_runtime_ref_function`, `break_lua_runtime_call_ref`, `break_lua_test_lua_state`.
 - Produces: scalar `BREAK_LUA_VALUE_NUMBER` arguments and results whose `f64 as.n` is exactly `(f64)(f32)n`; no new API.
 
-- [ ] **Step 1: Add the failing real-call test**
+- [x] **Step 1: Add the failing real-call test**
 
 Add a literal-returning module beside `kChunkEcho`:
 
@@ -100,7 +100,7 @@ TEST(call_numbers_use_reference_float_representation)
 }
 ```
 
-- [ ] **Step 2: Verify scalar behavioral RED**
+- [x] **Step 2: Verify scalar behavioral RED**
 
 ```bash
 cmake --build build-predict -j16 --target test_break_lua_value && \
@@ -109,7 +109,7 @@ cmake --build build-predict -j16 --target test_break_lua_value && \
 
 Expected: compile/link succeeds, the one new test fails on the first unrounded result, and the existing 38 cases pass: **38 passed / 1 failed**. No public shape stub is needed.
 
-- [ ] **Step 3: Implement the two scalar conversions**
+- [x] **Step 3: Implement the two scalar conversions**
 
 In `break_lua_push_value`, use the canonical float before the Lua push:
 
@@ -130,7 +130,7 @@ case LUA_TNUMBER:
 
 Do not change frame `dt`, table code or raw VM probes.
 
-- [ ] **Step 4: Run scalar GREEN and table regression**
+- [x] **Step 4: Run scalar GREEN and table regression**
 
 ```bash
 cmake --build build-predict -j16 --target test_break_lua_value test_break_lua_table
@@ -140,7 +140,7 @@ cmake --build build-predict -j16 --target test_break_lua_value test_break_lua_ta
 
 Expected: value **39/39**, table **14/14**.
 
-- [ ] **Step 5: Commit the tested scalar slice**
+- [x] **Step 5: Commit the tested scalar slice**
 
 ```bash
 git add engine/tests/test_break_lua_value.c engine/src/script/break_lua_value.c
@@ -157,7 +157,7 @@ git commit -m "lua: match scalar numbers to Cry float"
 - Consumes: Task 1 scalar readback, `break_lua_runtime_set_module_number`, `break_lua_runtime_set_module_table_number`, `break_lua_runtime_get_module_path_value`, raw `break_lua_test_module_env_number`.
 - Produces: `double BreakLuaPathValue.number` and both setter inputs carrying canonical f32; existing INVALID/STALE/REJECTED/OOM behavior.
 
-- [ ] **Step 1: Add the failing setter/path test**
+- [x] **Step 1: Add the failing setter/path test**
 
 Add this test after `module_path_value_reads_nested_values_raw` and register it after that test:
 
@@ -222,7 +222,7 @@ TEST(module_number_writes_and_paths_use_reference_float_representation)
 
 The raw environment probe remains a raw-VM witness. Do not canonicalize its implementation.
 
-- [ ] **Step 2: Verify module behavioral RED**
+- [x] **Step 2: Verify module behavioral RED**
 
 ```bash
 cmake --build build-predict -j16 --target test_break_lua_module && \
@@ -231,7 +231,7 @@ cmake --build build-predict -j16 --target test_break_lua_module && \
 
 Expected: existing 28 cases pass, new case fails at the first raw stored value: **28 passed / 1 failed**. Scalar readback alone cannot expose the setter defect after Task 1, so do not remove the raw witness.
 
-- [ ] **Step 3: Implement setter and path conversion**
+- [x] **Step 3: Implement setter and path conversion**
 
 In `break_lua_set_number_impl`, replace the value push:
 
@@ -247,7 +247,7 @@ ctx->out_value->number = (double)(f32)lua_tonumber(L, -1);
 
 Retain the existing table checks, raw access, result initialization and protected dispatcher.
 
-- [ ] **Step 4: Run module/path GREEN**
+- [x] **Step 4: Run module/path GREEN**
 
 ```bash
 cmake --build build-predict -j16 --target test_break_lua_module test_break_lua_value
@@ -257,7 +257,7 @@ cmake --build build-predict -j16 --target test_break_lua_module test_break_lua_v
 
 Expected: module **29/29**, value **39/39**.
 
-- [ ] **Step 5: Commit the tested module slice**
+- [x] **Step 5: Commit the tested module slice**
 
 ```bash
 git add engine/tests/test_break_lua_module.c engine/src/script/break_lua_module.c
@@ -276,7 +276,7 @@ git commit -m "lua: match module numbers to Cry float"
 - Consumes: `break_lua_debug_create`, `break_lua_debug_breakpoint_set`, `break_lua_debug_locals`, existing `pause_callback` and `DebugProbe`.
 - Produces: canonical-f32 debug numeric locals; unchanged public struct layouts and scalar/module signatures.
 
-- [ ] **Step 1: Add the failing paused-local test**
+- [x] **Step 1: Add the failing paused-local test**
 
 Include the existing test-only state accessor and Lua stack API:
 
@@ -320,7 +320,7 @@ TEST(debug_number_locals_use_reference_float_representation)
 }
 ```
 
-- [ ] **Step 2: Verify debug behavioral RED**
+- [x] **Step 2: Verify debug behavioral RED**
 
 ```bash
 cmake --build build-predict -j16 --target test_break_lua_debug && \
@@ -329,7 +329,7 @@ cmake --build build-predict -j16 --target test_break_lua_debug && \
 
 Expected: existing 9 cases pass, the new case fails because the local remains `0.1`: **9 passed / 1 failed**.
 
-- [ ] **Step 3: Implement debug extraction and document the ABI-preserving contract**
+- [x] **Step 3: Implement debug extraction and document the ABI-preserving contract**
 
 Use the same canonical conversion in `break_lua_debug_local_value`:
 
@@ -342,7 +342,7 @@ case LUA_TNUMBER:
 
 In `break_lua.h`, keep `f64 n` and `double` APIs, but document that scalar NUMBER push/take and path NUMBER values are canonical f32 widened into those existing fields. Change the model phrase `nil, bool, f64 number` to `nil, bool, canonical-f32 number stored exactly in f64`; replace the enum's `/* f64 */` with `/* canonical f32, exactly widened to f64 */`. In `break_lua_debug.h`, add the corresponding `as.n` comment without changing the union. Do not claim the field is a 32-bit layout or that frame `dt` changed.
 
-- [ ] **Step 4: Run GREEN and focused ordinary regressions**
+- [x] **Step 4: Run GREEN and focused ordinary regressions**
 
 ```bash
 cmake --build build-predict -j16 --target \
@@ -361,7 +361,7 @@ ctest --test-dir build-predict --output-on-failure \
 
 Expected: value **39/39**, table **14/14**, module **29/29**, debug **10/10**, handle **4/4**, editor **40/40**, core_app runtime **149/149**, focused CTest **7/7**. These are targets to verify, not results to prefill.
 
-- [ ] **Step 5: Commit the tested debug and public-contract slice**
+- [x] **Step 5: Commit the tested debug and public-contract slice**
 
 ```bash
 git add engine/tests/test_break_lua_debug.c engine/src/script/break_lua_debug.c \
@@ -383,7 +383,7 @@ git commit -m "lua: match debug numbers to Cry float"
 - Consumes: the three committed RED/GREEN tasks and five production conversion points.
 - Produces: sanitizer evidence, independent acceptance, current documentation, final full gate and remote `master` identity.
 
-- [ ] **Step 1: Run Snowflake+ASan+UBSan focused verification**
+- [x] **Step 1: Run Snowflake+ASan+UBSan focused verification**
 
 ```bash
 cmake --build build-aoi-asan -j16 --target \
@@ -400,7 +400,7 @@ done
 
 Require the same case counts as Task 3 Step 4 and no sanitizer/leak diagnostics. Verify production `libbreak_lua.a` has no `break_lua_test_lua_state` or `break_lua_test_userdata_ref_count` symbol, and do not change Snowflake or network code.
 
-- [ ] **Step 2: Synchronize documentation and record only executed evidence**
+- [x] **Step 2: Synchronize documentation and record only executed evidence**
 
 Append a dated scalar/path/debug canonical-f32 section to the runtime, debug-binding, parity, integration and implementation-status documents. Include the five conversions, unchanged ABI/raw-probe/protocol/frame-dt boundaries, exact expectations and actual RED/GREEN counts. Correct earlier current-state statements that scalar/path values retain arbitrary double precision while preserving their dated historical context. Mark only completed steps in this plan and record actual commands, counts and failures. Leave the independent-review, full-gate and delivery steps explicitly pending until they have actually run; never prefill an unrun result.
 
@@ -453,3 +453,49 @@ git rev-list --left-right --count HEAD...origin/master
 ```
 
 Require a clean tree, identical local/remote SHA and left/right **0 0**. Record the actual delivery commit in the plan/status documentation only if that documentation update is followed by the required final full gate and another push. Do not mark the overall CryENGINE parity goal complete: full engine behavior, dynamic Cry, native Windows/macOS, real GPU and remote-machine acceptance remain outside this slice.
+
+
+---
+
+## Actual execution record through Task 4 Stage A (2026-12-18)
+
+### Tasks 1–3
+
+- **Task 1:** `0da34ef10b045a517785af662fd640285fc4bda4` (`lua: match scalar numbers to Cry float`). The real named/pinned echo and direct-literal test produced **38 passed / 1 failed** before the two scalar conversions, then value **39/39** and table **14/14**. Exact independent expectations were `16777216.0`, `0.100000001490116119384765625`, and `-16777220.0`; `0.1f = 13421773 * 2^-27`, with ties-to-even for the integer cases and no second rounding on f64 widening.
+- **Task 2:** `cee81909759cbca9a440766c2c8281c785cbb47f` (`lua: match module numbers to Cry float`). Raw setter observation produced **28/1 RED**, followed by module **29/29** and value **39/39**. Review found that setter-written paths could mask a missing path-read conversion. Fix round `c77de1ea45bebeb919b709183e1ade12b8e22a7e` (`test: isolate Lua path number conversion`) added raw chunk `literal_fraction = 0.1`, read through the public path API before setters; removing only the path cast produced **28/1**, and exact restoration returned to **29/29** and **39/39**. Raw VM probe implementations were not canonicalized or otherwise changed.
+- **Task 3:** `6bace1e1596cb4be04309041f8cbfce2a3f2ad9f` (`lua: match debug numbers to Cry float`). The initially specified paused `inner(value)` host-input `0.1` fixture unexpectedly passed **10/10** on the old debug implementation because Task 1 had already canonicalized the argument at scalar push; it was therefore invalid as behavioral RED. The controller-authorized correction calls chunk-defined `raw_number` with no host arguments, breaks on `return value` after raw `local value = 0.1` has executed, and inspects that real local. This produced **9/1 RED**, then ordinary direct GREEN: value **39/39**, table **14/14**, module **29/29**, debug **10/10**, handle **4/4**, editor **40/40**, core_app_runtime **149/149**, and focused CTest **7/7**. Public f64/double layouts and signatures remained unchanged.
+- Task-scoped reviews accepted Tasks 1–3. They do not substitute for the pending Task 4 whole-slice review.
+
+### Task 4 Step 1: focused Snowflake ASan+UBSan verification
+
+The actual build used `BREAK_ENABLE_SNOWFLAKE=ON`, Snowflake HEAD `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`, and `CMAKE_C_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer`:
+
+```bash
+cmake --build build-aoi-asan -j16 --target \
+  test_break_lua_value test_break_lua_table test_break_lua_module \
+  test_break_lua_debug test_break_lua_handle test_editor_lua test_core_app_runtime
+for test in test_break_lua_value test_break_lua_table test_break_lua_module \
+            test_break_lua_debug test_break_lua_handle test_editor_lua \
+            test_core_app_runtime; do
+  ASAN_OPTIONS=detect_leaks=1 \
+  UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+    "./build-aoi-asan/$test" || exit 1
+done
+```
+
+The build and every executable exited 0. Actual results were value **39/39**, table **14/14**, module **29/29**, debug **10/10**, handle **4/4**, editor **40/40**, and core_app_runtime **149/149**: **285/285 total**, with no AddressSanitizer, LeakSanitizer, UBSan, or leak diagnostics. Expected test diagnostics in passing negative cases were not sanitizer failures.
+
+Production/test symbol isolation was checked with `nm -A -g --defined-only`. Production `build-aoi-asan/libbreak_lua.a` defined neither `break_lua_test_lua_state` nor `break_lua_test_userdata_ref_count`. The positive control `build-aoi-asan/libbreak_lua_test.a` exported:
+
+```text
+break_lua_runtime.c.o: T break_lua_test_lua_state
+break_lua_table.c.o: T break_lua_test_userdata_ref_count
+```
+
+The existing vendored-Lua `tmpnam` linker warning observed in the earlier focused links remains pre-existing and out of scope; no Lua or linker change was made. Snowflake, network code, production assets, and production numeric protocols were not edited.
+
+### Task 4 Step 2 and remaining gates
+
+The runtime, debug-binding, parity, core-app integration, implementation-status, design-spec, and this plan's current-state documentation were synchronized in this documentation commit. Earlier table-number statements about arbitrary scalar/path f64 precision are explicitly time-bounded history. The five conversion points, canonical representation, exact literals, fixture corrections, actual counts, raw-probe isolation, unchanged ABI/raw-probe/protocol/frame-`dt` boundaries, and the sanitizer/nm evidence are recorded without a full-gate or delivery claim.
+
+**PENDING:** Task 4 Step 3 fresh independent whole-slice review and any required fix/rereview waves; Step 4 full ordinary build, unfiltered CTest and three final contracts on the required final HEAD; Step 5 push and remote identity verification. No full CTest, whole-slice acceptance, push, or final delivery result is prefilled here.

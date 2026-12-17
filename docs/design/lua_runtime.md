@@ -35,7 +35,7 @@
 
 ### 2.4 值编组与模块调用（Task 3）
 
-- `BreakLuaValue`：nil / bool / f64 number / 有界 string / generation-checked host handle / 非 owning 的 opaque lightuserdata 指针 / caller-owned 的 arbitrary-full-userdata registry 引用。标量 lightuserdata 由受信宿主显式提供并以 `lua_pushlightuserdata`/`lua_touserdata` 保留精确身份，详见文末补充。`BREAK_LUA_VALUE_USERDATA` 追加在 `BREAK_LUA_VALUE_LIGHTUSERDATA` 后，对应 `as.userdata_ref`（`u32`）；每个成功返回 occurrence 以 `luaL_ref` 固定原对象并保留其 metatable，经 `break_lua_runtime_unref_userdata` 显式释放。scalar 与 §2.10 的有界表共享每 runtime **16** 个 userdata-ref 槽，function-ref 与 host-handle 容量独立；Lua table/function/thread 仍不可由该标量模型表示，绝不静默映射。
+- `BreakLuaValue`：nil / bool / canonical-f32 number（精确加宽存储于既有 f64） / 有界 string / generation-checked host handle / 非 owning 的 opaque lightuserdata 指针 / caller-owned 的 arbitrary-full-userdata registry 引用。标量 lightuserdata 由受信宿主显式提供并以 `lua_pushlightuserdata`/`lua_touserdata` 保留精确身份，详见文末补充。`BREAK_LUA_VALUE_USERDATA` 追加在 `BREAK_LUA_VALUE_LIGHTUSERDATA` 后，对应 `as.userdata_ref`（`u32`）；每个成功返回 occurrence 以 `luaL_ref` 固定原对象并保留其 metatable，经 `break_lua_runtime_unref_userdata` 显式释放。scalar 与 §2.10 的有界表共享每 runtime **16** 个 userdata-ref 槽，function-ref 与 host-handle 容量独立；Lua table/function/thread 仍不可由该标量模型表示，绝不静默映射。
 - `break_lua_runtime_call(runtime, module, function, args, arg_count, returns, return_capacity)`：
   - 目标函数必须是 module 活动环境的**原始字段**（chunk 自定义）；仅经 metatable 白名单回落可解析的名字（如 `tostring`）**不可**调用 → `INVALID`。
   - 检查顺序（全部有界）：owner（非 owner → `REJECTED`，最先检查）→ 形状（NULL/空/超长名字、NULL 指针配对 → `INVALID`，畸形调用不触碰 Lua 状态）→ 计数上限（arg_count 或 return_capacity 超 `max_values` → `OVERLOAD`，恰在上限准入）→ 未知 module → `STALE`（与 reload 合同一致）→ 字段缺失或非函数 → `INVALID`。
@@ -134,7 +134,7 @@ arm64 lane 新增全部十个 `break_lua` 标签测试：九个可执行目标�
 
 ## 补充（2026-12-17）：有界表 NUMBER 的 canonical f32 存储
 
-`BreakLuaTableValue.as.n` 的公开类型和内部节点 union 的对应类型仍是 `f64`，但表 NUMBER 的存储值恒为 `(f64)(f32)n`。builder 入口 `break_lua_table_add_node` 执行 `node->as.n = (f64)(f32)value->as.n`；Lua 返回表入口 `break_lua_table_take_children` 执行 `value.as.n = (f64)(f32)lua_tonumber(L, -1)`，嵌套值复用同一提取路径。`break_lua_table_push_node` 继续压入已规范化存储值；公共字段、布局、签名和 enum 均未改变。scalar `BreakLuaValue`、`BreakLuaPathValue`、模块 path 查询和模块 number setter/getter 仍使用各自原有 f64 路径，不经过这两个表存储转换。
+`BreakLuaTableValue.as.n` 的公开类型和内部节点 union 的对应类型仍是 `f64`，但表 NUMBER 的存储值恒为 `(f64)(f32)n`。builder 入口 `break_lua_table_add_node` 执行 `node->as.n = (f64)(f32)value->as.n`；Lua 返回表入口 `break_lua_table_take_children` 执行 `value.as.n = (f64)(f32)lua_tonumber(L, -1)`，嵌套值复用同一提取路径。`break_lua_table_push_node` 继续压入已规范化存储值；公共字段、布局、签名和 enum 均未改变。在本节日期，scalar `BreakLuaValue`、`BreakLuaPathValue`、模块 path 查询和模块 number setter/getter 仍使用各自原有 f64 路径，不经过这两个表存储转换；这是该表切片的时点边界，当前 scalar/path/debug 合同见文末 2026-12-18 补充。
 
 手算并直接写入测试字面量的期望为：builder 输入 `16777217.0` 和 `0.1` 分别读出 `16777216.0` 与 `0.100000001490116119384765625`；真实 Lua 模块直接返回 `16777217`、`0.1`、`-16777219` 分别得到 `16777216.0`、`0.100000001490116119384765625`、`-16777220.0`，并保持 Lua 栈为空。其中 `0.1` 的 f32 值是 `13421773 × 2^-27`，加宽到 f64 不引入第二次舍入；两个整数按 f32 的 ties-to-even 规则舍入。期望值不是调用生产转换生成的。
 
@@ -231,3 +231,26 @@ core_app 的 `app_shake_properties` 在非 number 拒绝分支中只释放 `erro
 Controller 随后在 clean committed HEAD `255159bee29b1f118aebf6cb9831803ec1c642f2` 实际执行 `cmake --build build-predict -j16 && ctest --test-dir build-predict --output-on-failure -j16`：完整构建成功，**684 registered = 680 PASS + 4 configuration SKIP + 0 FAIL（233.88 秒）**。四个 skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`。随后三项仓库合同 **3/3 PASS（48.61 秒）**，`git diff --check` 与 `git status --short` 干净。这是代码 HEAD `255159be` 的首次完整验证，不是后续 documentation HEAD 的最终门禁；最终 documentation HEAD 完整复验和远端交付仍未执行。
 
 证据范围为 **source-derived + unit/focused/sanitizer + HEAD 255159be 的本机完整 CTest/合同**。不据此声称完整 CryENGINE parity、全部 `ScriptAnyValue`/`IScriptTable` 行为、动态 Cry、原生 Windows/macOS、真实 GPU 或 CI 验收，长期 parity 继续 active。
+
+
+## 补充（2026-12-18）：scalar/path/debug NUMBER 的 canonical f32 当前合同
+
+前文 2026-12-17 表 NUMBER 节关于 scalar/path 保留额外 f64 精度的文字只描述当时边界。当前五个既有生产转换点为：
+
+1. `break_lua_push_value` 以 `(lua_Number)(f32)value->as.n` 压入标量 NUMBER，覆盖 named/pinned call 的 host-built 参数，且不修改 caller-owned 输入。
+2. `break_lua_take_value` 以 `(f64)(f32)lua_tonumber(L, idx)` 提取标量 NUMBER 结果。
+3. `break_lua_set_number_impl` 以 `(lua_Number)(f32)ctx->value` 压入模块全局或既有模块表字段的 setter 值，raw lookup、受保护 dispatch 和失败语义不变。
+4. `break_lua_get_path_value_impl` 以 `(double)(f32)lua_tonumber(L, -1)` 提取最终 path NUMBER；中间遍历仍是 table-only raw 查询。
+5. `break_lua_debug_local_value` 以 `(f64)(f32)lua_tonumber(L, index)` 提取数值 debug local。
+
+canonical representation 是先把数值经一次 C f32 转换，再精确加宽到既有公开字段；`BreakLuaValue.as.n`、`BreakLuaDebugValue.as.n` 仍为 `f64`，`BreakLuaPathValue.number` 和 number-setter 参数仍为 `double`，不是把公开布局改成 32 位。公共 enum、字段顺序、函数签名、错误分类、NIL 预填、引用所有权、owner/budget/pcall、失败写入保留、path NIL/zero-on-error 和 Lua 栈恢复均不变。既有有界表 NUMBER 两个转换入口保持原实现，scalar fallback 继续复用上述 scalar 转换。
+
+手算并直接写入测试的精确期望为 `16777217.0 -> 16777216.0`、`0.1 -> 0.100000001490116119384765625`、`-16777219.0 -> -16777220.0`；`0.1f = 13421773 × 2^-27`，两个整数使用 f32 ties-to-even，f64 加宽不引入第二次舍入，期望未由生产 cast 生成。
+
+实际 TDD 记录为：Task 1 提交 `0da34ef10b045a517785af662fd640285fc4bda4`，行为 RED **38 passed / 1 failed**，GREEN value **39/39**、table **14/14**。Task 2 提交 `cee81909759cbca9a440766c2c8281c785cbb47f`，RED **28/1** 首先由 raw setter witness 检出，GREEN module **29/29**、value **39/39**。Task 2 fix round 提交 `c77de1ea45bebeb919b709183e1ade12b8e22a7e`，增加未经 setter 的 chunk raw `literal_fraction = 0.1` path；单独移除 path-read cast 的 mutation 再现 **28/1**，精确恢复后回到 **29/29、39/39**，因此 setter 转换不能掩盖 path 转换缺失。`break_lua_test_module_env_number` / `break_lua_test_module_state_number` 等 raw VM probes 未规范化、未改实现。
+
+Task 3 提交 `6bace1e1596cb4be04309041f8cbfce2a3f2ad9f`。最初 host input `0.1` 进入 paused `inner(value)` 的 fixture 无效：Task 1 scalar push 已在暂停前规范化参数，旧 debug extraction 因而已得到目标值，pre-change 运行意外 **10/10**，不能证明 debug cast。当前 fixture 改为无 host 参数的 chunk-defined `raw_number`，执行 `local value = 0.1` 后在下一行 `return value` 断点检查真实 local；raw Lua local 直到 debug extraction 才规范化。修正后 RED **9/1**，随后普通 direct GREEN 为 value **39/39**、table **14/14**、module **29/29**、debug **10/10**、handle **4/4**、editor **40/40**、core_app_runtime **149/149**，focused CTest **7/7**。
+
+Task 4 Stage A 在 `build-aoi-asan`（`BREAK_ENABLE_SNOWFLAKE=ON`，C flags 含 `-fsanitize=address,undefined`，Snowflake `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`）重建七目标，并以 `ASAN_OPTIONS=detect_leaks=1`、`UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` 顺序执行。实际七组计数同为 **39/39、14/14、29/29、10/10、4/4、40/40、149/149**，合计 **285/285**，无 AddressSanitizer/LeakSanitizer/UBSan 或 leak 诊断。`nm -A -g --defined-only` 确认 production `libbreak_lua.a` 不导出 `break_lua_test_lua_state` 或 `break_lua_test_userdata_ref_count`；test archive 的正对照仍导出二者。既有 vendored-Lua `tmpnam` linker warning 仅记为 pre-existing。
+
+frame `delta_seconds`/`dt` 仍原样传递；raw VM probes、ECS/config 记录、legacy `script_lua`、table keys/vector conversions、raw diagnostics、core_app scene/physics 数值、其它 numeric protocols、网络与 Snowflake 均未因本切片改变。证据为 source-derived + unit/focused/sanitizer；Task 4 Step 3 whole-slice independent review、Step 4 完整 build/unfiltered CTest/三项最终合同及 Step 5 push/remote identity 仍 PENDING，长期完整 CryENGINE parity 继续 active。
