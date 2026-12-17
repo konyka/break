@@ -19,6 +19,15 @@ if(NOT prediction_context_self_test_rc EQUAL 0)
     message(FATAL_ERROR "level user move: prediction context self-test failed\n"
         "${prediction_context_self_test_out}${prediction_context_self_test_err}")
 endif()
+execute_process(
+    COMMAND "${REMOTE_CLIENT}" --prediction-view-self-test
+    RESULT_VARIABLE prediction_view_self_test_rc
+    OUTPUT_VARIABLE prediction_view_self_test_out
+    ERROR_VARIABLE prediction_view_self_test_err)
+if(NOT prediction_view_self_test_rc EQUAL 0)
+    message(FATAL_ERROR "level user move: prediction view self-test failed\n"
+        "${prediction_view_self_test_out}${prediction_view_self_test_err}")
+endif()
 set(ENV{CORE_APP_TEST_PSK} "0f1e2d3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeeff0")
 execute_process(
     COMMAND "${CORE_APP}" --render=record --audio=record --fixed-step
@@ -174,6 +183,26 @@ set(predict_aligned "${CMAKE_MATCH_5}")
 set(predict_aligned_mispredicted "0")
 set(predict_x "${CMAKE_MATCH_6}")
 set(predict_idle_steps "${CMAKE_MATCH_7}")
+string(REGEX MATCHALL
+    "COREAPPTRACE version=1 event=network_client_prediction_present entity=3 predicted=([-0-9.e+]+),([-0-9.e+]+),([-0-9.e+]+) authoritative=([-0-9.e+]+),([-0-9.e+]+),([-0-9.e+]+)"
+    prediction_presents "${production_trace}")
+list(LENGTH prediction_presents prediction_present_count)
+if(prediction_present_count LESS 1)
+    message(FATAL_ERROR "level user move: no prediction presentation records\n${production_trace}")
+endif()
+list(GET prediction_presents -1 prediction_present)
+string(REGEX MATCH
+    "predicted=([-0-9.e+]+),([-0-9.e+]+),([-0-9.e+]+) authoritative=([-0-9.e+]+),([-0-9.e+]+),([-0-9.e+]+)"
+    prediction_present_values "${prediction_present}")
+set(prediction_present_x "${CMAKE_MATCH_1}")
+set(prediction_present_predicted "${CMAKE_MATCH_1},${CMAKE_MATCH_2},${CMAKE_MATCH_3}")
+set(prediction_present_authoritative "${CMAKE_MATCH_4},${CMAKE_MATCH_5},${CMAKE_MATCH_6}")
+if(prediction_present_predicted STREQUAL prediction_present_authoritative)
+    message(FATAL_ERROR "level user move: prediction presentation did not differ: ${prediction_present}")
+endif()
+if(NOT prediction_present_x STREQUAL predict_x)
+    message(FATAL_ERROR "level user move: presented x ${prediction_present_x} != final predict_x ${predict_x}")
+endif()
 # When the server took exactly one simulation step per acknowledged input
 # (BRPS sim_step), the client ran the same steps on the same collision
 # context, so the prediction must match the server byte for byte.
@@ -192,4 +221,4 @@ endif()
 if(NOT predict_x GREATER 5)
     message(FATAL_ERROR "level user move: the predicted x ${predict_x} did not follow the strafe")
 endif()
-message(STATUS "production level-user movement: strafes=${strafe_count} applied=${server_applied} acked=${acked_tick} x ${first_x} -> ${last_x} client_x=${client_x} contexts_matched=${context_matched} predicted=${predict_inputs} reconciles=${predict_reconciles} replayed=${predict_replayed} converged=${predict_converged} deferred=0 aligned=${predict_aligned} idle_steps=${predict_idle_steps} timing_resyncs=0 predict_x=${predict_x}")
+message(STATUS "production level-user movement: strafes=${strafe_count} applied=${server_applied} acked=${acked_tick} x ${first_x} -> ${last_x} client_x=${client_x} contexts_matched=${context_matched} predicted=${predict_inputs} reconciles=${predict_reconciles} replayed=${predict_replayed} converged=${predict_converged} deferred=0 aligned=${predict_aligned} idle_steps=${predict_idle_steps} timing_resyncs=0 predict_x=${predict_x} present_records=${prediction_present_count} present_x=${prediction_present_x}")

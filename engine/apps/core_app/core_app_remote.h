@@ -176,6 +176,7 @@ BreakRuntimeError core_app_remote_step(CoreAppRemoteClient *client);
 BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
                                       u64 target_packets, FILE *trace);
 const World *core_app_remote_world(const CoreAppRemoteClient *client);
+const World *core_app_remote_prediction_world(const CoreAppRemoteClient *client);
 bool core_app_remote_combat_state(const CoreAppRemoteClient *client,
                                   BreakNetEntityId target,
                                   CoreAppRemoteCombatState *out);
@@ -200,6 +201,7 @@ void core_app_remote_set_poller_mod_for_test(CoreAppRemotePollerModForTest callb
 /* One-shot local OOM/FAILED result at Aspect open; this is not allocator injection. */
 void core_app_remote_aspect_open_local_result_for_test(BreakRuntimeError result);
 bool core_app_remote_prediction_context_self_test(void);
+bool core_app_remote_prediction_view_self_test(void);
 #endif
 
 #ifdef __cplusplus
