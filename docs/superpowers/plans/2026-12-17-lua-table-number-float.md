@@ -199,6 +199,8 @@ ctest --test-dir build-predict \
 
 Require **684 tests, 0 failures, 4 configuration skips**, then **3/3** contracts. Request independent review of both conversion directions, exact expected values, unchanged scalar behavior, failure atomicity and scope. Fix Critical/Important findings through failing tests before pushing.
 
+Actual result: the full build succeeded. The first full CTest run had one failure in `test_core_app_network_remote_input_revive` (server=0, client=1, five requests pending at exit); its isolated rerun passed, and production source has no `break_lua_runtime_call_table` caller. A fresh full `-j16` run then completed **684 tests with 0 failures and 4 configuration skips in 202.90 seconds**, followed by **3/3** final contracts in 48.35 seconds. The timing-sensitive loopback is not declared fixed by this unrelated slice. Whole-slice reviewer `agent-860` returned **Ready to merge: Yes** with no Critical/Important/Minor findings.
+
 - [ ] **Step 4: Push and verify remote identity**
 
 Fetch `origin`, rebase only if necessary and rerun affected checks. Push `master`; require clean status, `0 0` left/right count and identical local/remote SHA. Do not create a PR, new worktree or force-push. Do not mark the overall CryENGINE parity goal complete.
