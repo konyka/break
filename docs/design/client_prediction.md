@@ -1,6 +1,6 @@
 # 客户端预测与服务端校正（`break_prediction`）
 
-状态：2026-11-27 交付第一块；2026-12-10 增加 tick-aware 回调、真实角色碰撞上下文步进与独立 Snowflake 客户端校正回放；2026-12-17 增加原子重复步插入，并在生产 level-users 客户端按 BRPS v2 的服务端模拟步校正及执行有界完成排空。`missing_capabilities.md` 对账列表把「预测与回滚」列为未实现。本文件交付其中与传输无关的核心：一个纯 C、确定性的预测器，负责在客户端立即应用本地输入，并在服务端快照到达时回滚和重放。生产角色的本地预测与校正已经接入，预测位置仍未进入渲染表现。
+状态：2026-11-27 交付第一块；2026-12-10 增加 tick-aware 回调、真实角色碰撞上下文步进与独立 Snowflake 客户端校正回放；2026-12-17 增加原子重复步插入，并在生产 level-users 客户端按 BRPS v2 的服务端模拟步校正及执行有界完成排空。`missing_capabilities.md` 对账列表把「预测与回滚」列为未实现。本文件交付其中与传输无关的核心：一个纯 C、确定性的预测器，负责在客户端立即应用本地输入，并在服务端快照到达时回滚和重放。生产角色的本地预测与校正已经接入，预测位置也已进入独立的 prediction presentation mirror 和只读 API。当前 `--connect` 没有 render loop；进入该镜像不等于屏幕或 GPU 渲染，实际远端渲染仍是后续工作。
 
 源码：`engine/src/network/break_prediction.{h,c}`。测试：`engine/tests/test_break_prediction.c`（19 例）。
 
@@ -417,3 +417,54 @@ Controller 在 `e593bee5` 的首次完整门禁没有直接全绿：**684 regist
 测试专用修正 `6ea4ebe04907cfa46e9843ac65a12f8fd189c84c` 要求至少 255 个 rotated samples，并固定比较 indices 0/254；原 `moved_x>5`、`moved_z<3`、全部 rotated/no-unrotated wire 断言及生产/场景均不变。`agent-906` 确认 ADDRESSED 且无新破坏。普通 turn/level **2/2 PASS（1.61 秒）**、turn repeat **20/20 PASS（15.62 秒）**、Snowflake ASan+UBSan turn/level **2/2 PASS（2.02 秒，无诊断）**。有界端点为 `x=0.984343588 -> 22.4075928`、`z=0.0105429534 -> 2.6884501`，与原 255-frame 代表意图一致。该修正属于 test measurement，不是第三项生产预测修复。
 
 Controller 随后在 clean committed code HEAD `6ea4ebe` 完整重建并运行未过滤 CTest：**684 registered = 680 PASS + 4 configuration SKIP + 0 FAIL（235.65 秒）**。四个 skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`。`test_core_app_contract_compat`、`test_core_app_naming_contract`、`test_source_encoding` **3/3 PASS（48.41 秒）**，`git diff --check` 和 `git status --short` 干净。由此完成 Task 3 Step 2（含 scoped re-reviews）和 Step 3（code HEAD 完整门禁）；最终 documentation HEAD 的 Step 4 复验和 Step 5 push/remote identity 仍待执行，尚无远端交付。完整 CryENGINE parity、任意延迟正确性、动态 Cry、原生平台、跨机和 CI 均不由此宣称。
+
+
+## 15. 生产 prediction presentation mirror 与只读 API（2026-12-17，当前行为）
+
+本节追加当前表现合同，不改写第 13–14 节的校正、失败、重复插入和完成排空历史。实现为 `6875776f6ae39f54785479fac05936660dd4e6e0`；独立任务评审后的两项 Important 修复为 `2c7bf93a6f0c103bcd53d1d8ff2fe88a029582e8`，评审记录提交为 `10f7a7cd3d9d9f8861dc738cd9c2b04e7c633f68`。
+
+### 15.1 独立所有权、getter 与身份回退
+
+`CoreAppRemoteClient` 在权威 `presentation_world` 之外独立拥有 `prediction_world`、完整解码的 `CoreAppCharacterPredictionState` 和其有效标志。所有 level schemas 注册后才深拷贝权威 World 建立镜像；初始化失败和客户端销毁分别释放两个 World。predictor teardown 和 level 变化使保存的预测失效。
+
+公共 API 为：
+
+```c
+const World *core_app_remote_prediction_world(const CoreAppRemoteClient *client);
+```
+
+它返回 client 所有的只读借用指针。只有 predictor 存在、保存状态有效、prediction mirror 存在，并且 `remote_own_slot` 能通过 AUTH key 身份解析到**唯一**本地槽时，才返回 `prediction_world`；任一条件不满足都返回权威 `presentation_world`，NULL client 返回 NULL。`core_app_remote_world` 始终返回权威 mirror，现有调用方不被改道。
+
+projection 也只通过 `remote_own_slot` 选择本地实体。缺失或重复 AUTH 身份是有界 no-op：getter 回退到权威 World，不选择或写入另一个实体，也不会继续暴露旧 prediction mirror。恢复唯一身份后，下一次成功 projection 重新启用 prediction getter；单独残留旧预测字节不构成恢复资格。无效保存状态或 predictor 缺失同样回退。
+
+### 15.2 本地投影、权威提交和失败顺序
+
+- 只把保存的 `predicted.character.position` 写入本地实体的组件 **13/14/15**。组件 16、AUTH 身份、session、schemas、所有其它组件及其它实体保持权威值。
+- `network_client_prediction_present` 的 `authoritative=` 三元组始终只读自 `presentation_world`。旧的 prediction-mirror 三元组仅用于重复 trace 抑制，不能冒充权威值。因此连续两次无权威提交的 projection 仍报告同一真实权威位置，重复相同预测不新增记录。
+- 每次权威 `world_replace_contents(presentation_world, staging)` 成功后，先从已提交的权威 World 深拷贝临时 mirror，再原子替换 `prediction_world`，最后才重应用保存的预测。其它实体和组件先刷新到权威值，本地 13/14/15 再保持预测。
+- 临时 clone 失败返回 `BREAK_RUNTIME_OOM`，mirror replace 失败返回 `BREAK_RUNTIME_FAILED`，临时对象均销毁；本地位置存储或 trace 失败也返回 FAILED 并由预测输入、快照、提交和 drain 调用链传播。已经成功的权威提交保持有效，但 remote step 失败，不把未刷新的 mirror 当作成功结果。
+- `remote_send_view` 仍 clone `presentation_world`，权威 snapshot id/tick/schema hash/entity count、BRPI/BRPS/BRWD/BRCC、registry、Snowflake/pin 和 outbound 行为不因 prediction mirror 改变。
+
+### 15.3 test-only、focused、真实 loopback 与 sanitizer 证据
+
+确定性 `core_app_remote_prediction_view_self_test` 只在 `CORE_APP_REMOTE_TESTING` 编译，使用真实 World/schema/snapshot/predictor/projection/refresh helper。它覆盖预测前权威回退、精确本地 `7/8/9`、组件 16 和其它实体不变、完整保存状态、权威 snapshot id/tick/hash/entity count 不变、提交后预测重应用、缺失/重复身份的 distinct-state 回退与恢复、无效状态及 predictor teardown 回退。评审补强的 trace fixture 连续投影 `17/18/19`、`27/28/29`，要求恰好两条记录且二者均为 `authoritative=1,2,3`，再次投影第二个状态不产生第三条。生产 `core_app` 无该 self-test 符号，test driver 恰有一个对应 `T` 符号；未新增 CTest registration。
+
+`agent-908` 找到的两项 Important 是旧实现从 prediction mirror 读取 `authoritative=`，以及缺失/重复身份仍让 getter 暴露旧预测；分别先以 `successive_projection_trace` 和 `missing_identity_fallback` RED 复现，再由 `2c7bf93a` 修复。`agent-909` scoped 复审确认两项 ADDRESSED、无新 Critical/Important。Controller 也独立运行两个 self-tests 和生产 turn/level **2/2**。
+
+修复后的普通证据为：两个 direct self-tests exit 0；生产 turn/level **2/2 PASS**；相关 prediction/remote-input/transport/runtime/session **5/5 PASS**；额外 `--repeat until-fail:5` level-user **5/5 PASS**。一次中间 turn run 仅有 **246/255** rotated forward samples，未过既有时序敏感阈值；turn-only、紧接着的 pair 和最终 pair 均通过，未修改 turn 代码或阈值，这不表示网络时序敏感性已经消失。
+
+修正后的普通生产服务端/生产客户端 Linux loopback 最后一条六坐标记录为：
+
+```text
+COREAPPTRACE version=1 event=network_client_prediction_present entity=3 predicted=23.935257,-23.7678242,0 authoritative=23.000267,-18.4511547,0
+```
+
+该次运行有 620 条 present records，`present_x=predict_x=23.935257`，`last=acked=33`，`applied=acks=5`，616 reconciles、617 matched contexts、583 idle steps，`converged=1`，corrections/failures/aligned mispredictions/timing resyncs 均为 0。idle/present/reconcile 数是该调度的观测，不是 canonical 常量。
+
+Snowflake ASan+UBSan 以 leak detection 和 UBSan halt-on-error 运行：两个 self-tests exit 0，直接套件为 prediction **19/19**、remote input **27/27**、transport **175/175**、runtime **149/149**、session **10/10**，合计 **380/380**；真实 turn/level **2/2 PASS**，无 sanitizer/leak 诊断。最终 sanitizer level 观测为 `strafes=305`、`applied=acked=33`、723 matched contexts、722 reconciles、726 present records、`present_x=predict_x=26.8252258`、一次 exact convergence，corrections/failures/timing resyncs 为 0。
+
+两项原始变异在修复轮再次判红：把 projection 写入 `presentation_world` 触发 `authoritative_snapshot_invariance failed`；跳过提交后的预测重应用触发 `refresh_local_prediction failed`。两者都精确恢复并重跑普通/sanitizer GREEN。
+
+### 15.4 与未来渲染的边界及待办
+
+当前 `--connect` 仍只 create/run/destroy remote client 并写 trace，**没有 renderer 或 render loop**。本项交付的是可供后续表现消费者读取的 World/API 和真实投影证据，不是 GPU、窗口、截图或 rendered-remote 验收。Task 2 Step 1 只同步文档；whole-slice 独立终审、完整 684-test/三合同门禁、最终 documentation HEAD 复验和远端交付仍待 Step 2–4。既有可选 reset-filter/drain 故障 fixture 和 vendored-Lua `tmpnam` 警告继续保留为 deferred/pre-existing 项；不增加通用多人、动态 Cry、原生平台、跨机或全进程 Lua/core_app TSan 结论。

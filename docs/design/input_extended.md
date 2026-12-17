@@ -219,3 +219,14 @@ Completion evidence distinguishes real implementation and fake/device tests from
 最终 `core_app_remote_fire_view_server.scenario` 保留原 214 行前缀及其 tick-120 实际顺序 `120 key s 0`、`120 key w 1`，从 121 到 **1500** 每个 tick 继续 W/S 交替：奇数 tick 为 `key w 0`/`key s 1`，偶数 tick 为 `key w 1`/`key s 0`，最后是 **`1501 quit`**；文件精确 **2975 行**并保留末尾换行。中间 2973 行版本在四场景运行中为 3/4，sequence 缺 User tick 1500；只把 quit 移到 1501 又因 tick 1500 没有输入而得到 z=2.38000083 越界。scenario quit 在 `app_tick_level` 前处理，所以最终版本必须同时具有 tick-1500 W/S 输入和 1501 quit。Task 1 最终 sequence **1/1**、共享 fixture 四场景 **4/4**、相关选择 **16/16**。
 
 本步精确循环取得 sequence **20/20 PASS（50.04 秒）**；Snowflake+ASan+UBSan 在 `detect_leaks=1`、UBSan halt 下运行 fire/spread/revive/sequence **4/4 PASS（CTest 2.85 秒）**，无 sanitizer/leak 诊断。改动仅为 validator、共享服务端 fixture 和文档，生产 C/C++、客户端 scenario、武器/瞄准/散布公式、协议与 Snowflake 均未改变。这里只消除该 fixture 的调度相关几何漂移，不宣称生产瞄准变化或所有网络时序问题已解决；完整 CTest、最终合同和远端交付尚未在本步执行。
+
+
+### Remote movement 的本地 prediction presentation（2026-12-17）
+
+前述 scenario 量化、视角旋转、BRPI 输入 tick、BRPS `(T,S)` 校正和完成排空规则不变。`6875776f` 在每次成功解码预测状态后保存完整 76 字节状态，并把其位置投影到独立 `prediction_world`；`2c7bf93a` 修正 trace 的权威来源和身份失效回退。输入产生仍只使用本地 scenario/ActionMap 状态，预测 mirror 不反向修改输入，也不作为 BRPI、BRPS 或 outbound World 的来源。
+
+本地只读 API `core_app_remote_prediction_world()` 仅在 predictor、有效保存状态、mirror 和唯一 `remote_own_slot` 同时有效时返回 prediction mirror，否则返回权威 `presentation_world`。只有该唯一 AUTH 身份实体的组件 13/14/15 被预测位置覆盖，组件 16、身份、视角组件及其它实体保持权威值。缺失/重复身份不写其它实体并回退；恢复唯一身份且 projection 成功后才恢复 prediction view。权威提交先 clone/replace mirror，再重应用预测，OOM/FAILED/trace 错误沿现有 remote step 传播。
+
+`network_client_prediction_present` 的 `authoritative=` 来自权威 presentation World，previous mirror 值只用于 duplicate suppression。普通 focused turn/level **2/2**、相关回归 **5/5**、额外 repeat **5/5**，ASan+UBSan direct **380/380** 加真实 turn/level **2/2** 已通过；Controller 独立运行两个 self-tests 与 turn/level **2/2**。普通和 sanitizer loopback 分别观测 620/726 present records，`present_x==predict_x`；这些是运行计数，不是 canonical 值，中间 **246/255** turn observation 仍保留。
+
+当前 `--connect` **没有 renderer/render loop**，所以这里的“presentation”是本地 World/API 状态，不是 GPU 或屏幕输出。whole-slice 终审、完整 CTest/最终合同和远端交付尚未在本 Step 1 执行；完整 mirror 合同和计数见 `client_prediction.md` §15。

@@ -46,7 +46,7 @@
   ```
   The getter returns prediction presentation only with a valid predictor/saved state, a prediction mirror, and successful unique local-slot resolution through `remote_own_slot`; otherwise it returns the authoritative mirror. Ownership remains with the client.
 
-- [ ] **Step 1: Add deterministic self-test and loopback RED**
+- [x] **Step 1: Add deterministic self-test and loopback RED**
 
 Declare `core_app_remote_prediction_view_self_test` only under `CORE_APP_REMOTE_TESTING`, add the driver mode, and invoke both this mode and the existing context self-test before the production server starts. Before defining the function, require link RED for the missing symbol.
 
@@ -66,7 +66,7 @@ COREAPPTRACE version=1 event=network_client_prediction_present entity=3 predicte
 
 Require at least one record, capture its predicted x and require it to equal the final `predict_x` string from `network_client_stats`. Keep all current transport, authoritative snapshot, collision, exact correction/failure/resync, ack and position assertions. Run before implementation and record RED for missing self-test symbol and missing `network_client_prediction_present` records. Do not add a CTest registration.
 
-- [ ] **Step 2: Add prediction mirror ownership and getter**
+- [x] **Step 2: Add prediction mirror ownership and getter**
 
 Add to `CoreAppRemoteClient`:
 
@@ -94,7 +94,7 @@ const World *core_app_remote_prediction_world(const CoreAppRemoteClient *client)
 
 Do not change `core_app_remote_world`, outbound `remote_send_view` or any protocol call.
 
-- [ ] **Step 3: Project only the local position and refresh after commits**
+- [x] **Step 3: Project only the local position and refresh after commits**
 
 Implement a local helper that returns `BREAK_RUNTIME_OK` when the view is valid/fallback or the local identity is absent, and a bounded failure only for an actual schema/storage inconsistency or trace failure:
 
@@ -146,9 +146,9 @@ static BreakRuntimeError remote_prediction_project(CoreAppRemoteClient *client) 
 
 In `remote_predict_present`, save the full decoded state and set `prediction_state_valid=true` before preserving existing `predict_valid/predict_x` behavior and calling the projection helper. Convert it to return `BreakRuntimeError` and propagate actual failures without changing successful-call behavior.
 
-After each successful `world_replace_contents(presentation_world, staging)`, clone `staging` into a temporary `prediction_next`. Apply the saved prediction only after `world_replace_contents(prediction_world, prediction_next)` succeeds; on clone/replace failure destroy the temporary and return OOM/failed. The authoritative commit remains intact, but the remote step must fail rather than silently accept a stale view. Use the same projection helper for post-commit prediction and trace.
+After each successful `world_replace_contents(presentation_world, staging)`, clone the committed `presentation_world` into a temporary `prediction_next`. Apply the saved prediction only after `world_replace_contents(prediction_world, prediction_next)` succeeds; on clone/replace failure destroy the temporary and return OOM/failed. The authoritative commit remains intact, but the remote step must fail rather than silently accept a stale view. Use the same projection helper for post-commit prediction and trace.
 
-- [ ] **Step 4: Implement the deterministic self-test body and run GREEN**
+- [x] **Step 4: Implement the deterministic self-test body and run GREEN**
 
 Use the real initialization/projection/refresh helpers from Steps 2–3. Keep the no-op predictor callback under `CORE_APP_REMOTE_TESTING`; production must not contain a self-test symbol. Run:
 
@@ -164,7 +164,7 @@ nm -g --defined-only build-predict/test_core_app_remote_driver | grep ' T core_a
 
 Require direct self-test exit 0, real turn/level **2/2**, no production self-test symbol and one test-driver symbol. Verify final present x equals `predict_x`, `last==acked`, exact convergence, zero timing resyncs, and all original checks.
 
-- [ ] **Step 5: Run regressions, sanitizer and mutation checks**
+- [x] **Step 5: Run regressions, sanitizer and mutation checks**
 
 Run `test_break_prediction`, `test_core_app_remote_input`, `test_core_app_net_transport`, `test_core_app_runtime`, and `test_break_prediction_session` normally. Run the level-user loopback five additional times with `ctest --repeat until-fail:5` and require all exact checks.
 
@@ -172,7 +172,7 @@ Rebuild the same targets in `build-aoi-asan`; run direct suites/self-tests and t
 
 For mutation evidence, temporarily project into `presentation_world` instead of `prediction_world`: the deterministic snapshot-invariance assertion must fail. Restore exactly. Separately skip reapplication after authoritative refresh and require the self-test to expose authoritative rather than predicted local positions. Restore exactly and rerun GREEN. Do not alter the scenario or weaken the differing-present assertion.
 
-- [ ] **Step 6: Review and commit**
+- [x] **Step 6: Review and commit**
 
 Run `git diff --check`, obtain independent task review of mirror ownership, snapshot invariance, identity selection, commit ordering, failure handling and evidence scope. Commit:
 
@@ -183,6 +183,16 @@ git add engine/apps/core_app/core_app_remote.c engine/apps/core_app/core_app_rem
   .superpowers/sdd/2026-12-17-remote-prediction-presentation
  git commit -m "core_app: expose prediction presentation world"
 ```
+
+**Task 1 implementation and review record (completed):**
+
+- Implementation: `6875776f6ae39f54785479fac05936660dd4e6e0` (`core_app: expose prediction presentation world`). The initial missing-symbol link RED and old-production `no prediction presentation records` RED were followed by direct self-test, focused, repeat, sanitizer and mutation GREEN.
+- Independent reviewer `agent-908` found two Important defects in that implementation: the authoritative trace could read the previous predicted triple from `prediction_world`, and missing/duplicate AUTH identity left the getter eligible to expose stale prediction.
+- Review fix: `2c7bf93a6f0c103bcd53d1d8ff2fe88a029582e8` (`core_app: correct prediction presentation fallback`). The helper now reads authoritative 13/14/15 only from `presentation_world`; `previous` contains only old mirror values for duplicate suppression. Getter eligibility additionally requires unique `remote_own_slot` resolution.
+- Corrected self-test contracts are the ones in Steps 1 and 3 above: two successive projections `17/18/19` then `27/28/29` without an authoritative commit produce exactly two records, both `authoritative=1,2,3`, and repeating the second produces no third record. Missing and duplicate identity use distinct saved states `30/40/50` and `60/70/80`, require exact authoritative fallback without writing the other entity, then require unique-identity restoration plus projection to recover prediction-world eligibility. Weak stale-position assertions are not accepted as fallback proof.
+- The trace and identity fixtures failed RED respectively as `successive_projection_trace failed` and `missing_identity_fallback failed` before the fix. `agent-909` scoped re-review marked both ADDRESSED with no new Critical/Important; the review record is `10f7a7cd3d9d9f8861dc738cd9c2b04e7c633f68`. Controller independently ran both self-tests and production turn/level **2/2**.
+- Final ordinary evidence: both direct self-tests exit 0, turn/level **2/2**, related regressions **5/5**, and five additional level-user runs **5/5**. The corrected run emitted 620 present records with `present_x=predict_x=23.935257`, 616 reconciles, 617 matched contexts and 583 idle steps; these are observations, not canonical counts. One intermediate turn run had only **246/255** samples, then turn-only, immediate-pair and final-pair reruns passed without turn-code changes.
+- Sanitizer evidence: both self-tests and **19+27+175+149+10=380** direct checks passed with ASan leak detection and UBSan halt-on-error; real turn/level passed **2/2** with no sanitizer/leak diagnostics. Final sanitizer level observed 726 present records, 722 reconciles, 723 matched contexts and `present_x=predict_x=26.8252258`. Both original mutations again failed their intended assertions, were restored exactly, and were followed by ordinary/sanitizer GREEN.
 
 ### Task 2: Documentation, independent acceptance and delivery
 
@@ -200,7 +210,7 @@ git add engine/apps/core_app/core_app_remote.c engine/apps/core_app/core_app_rem
 - Consumes: actual Task 1 RED/GREEN, mutations, repeats, sanitizer and task review.
 - Produces: accurate presentation-mirror contract, whole-slice acceptance and verified remote commit.
 
-- [ ] **Step 1: Synchronize documentation**
+- [x] **Step 1: Synchronize documentation**
 
 Document the independent prediction mirror, getter fallback, components 13/14/15 only, authoritative commit/reapply ordering, identity/OOM behavior, snapshot invariance and test-only coverage. Add `CRY-NETWORK-REMOTE-PREDICTION-PRESENTATION-001` with only source-derived + unit/focused + real production-server/production-client Linux loopback evidence. State prominently that the current `--connect` path has no renderer and this is not a GPU/rendered claim. Preserve all prior correction/drain history and deferred Minor items.
 

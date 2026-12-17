@@ -919,3 +919,16 @@ sequence 检查器新增 tick **31–1500** 的真实 User 包络：每 tick 必
 最终 scenario 精确保留原 214 行前缀和 tick-120 的 `s 0`→`w 1` 顺序，tick **121–1500** 奇数发出 `w 0`/`s 1`、偶数发出 `w 1`/`s 0`，以 **`1501 quit`** 结束，共 **2975 行**及末尾换行。2973 行中间版本四场景为 3/4，sequence 缺 User tick 1500；只移动 quit 到 1501 则在 tick 1500 得到 z=2.38000083 越界。由于 quit 在 `app_tick_level` 前处理，tick-1500 输入与 1501 quit 都是最终边界的必要部分。Task 1 最终 sequence **1/1**、共享 fixture 四场景 **4/4**、相关网络选择 **16/16**。
 
 本步原样循环得到 sequence **20/20 PASS（50.04 秒）**；Snowflake+ASan+UBSan 的 fire/spread/revive/sequence 在 leak detection 和 UBSan halt 下 **4/4 PASS（CTest 2.85 秒）**，无 sanitizer/leak 诊断。生产 C/C++、BRCF/BRCE/BRPJ、认证 phase、Snowflake、客户端 scenario、武器与瞄准行为均未改变。证据只覆盖固定 Linux loopback 的 fixture 稳定性，不宣称所有网络时序问题已解决；本步未执行完整 CTest、最终合同或远端交付。
+
+
+## 2026-12-17：生产 prediction presentation mirror 的当前网络边界
+
+本节只追加当前边界，前文各日期关于预测输入、碰撞上下文、服务端模拟步校正、完成排空和当时尚无表现接线的记录保持原样。实现 `6875776f6ae39f54785479fac05936660dd4e6e0` 增加独立 `prediction_world` 与 `core_app_remote_prediction_world()`；评审修复 `2c7bf93a6f0c103bcd53d1d8ff2fe88a029582e8` 修正权威 trace 来源和身份回退。
+
+`presentation_world` 仍是唯一权威接收镜像。prediction mirror 在所有 level schemas 注册后由其深拷贝建立，并保存完整解码预测状态及有效标志。getter 只有在 predictor、有效保存状态、mirror 和唯一 `remote_own_slot` 全部成立时返回 prediction mirror，否则返回权威 presentation。projection 只写该唯一 AUTH 身份实体的组件 13/14/15；缺失或重复身份不写其它实体且 getter 回退，恢复唯一身份并成功 projection 后才重新启用 prediction view。
+
+权威 World 成功提交后，客户端先 clone/replace prediction mirror，再重应用保存预测。clone OOM、replace/trace/schema-storage failure 均使 remote step 失败并清理临时对象；已提交权威状态不被回滚。trace 的 `authoritative=` 只读 presentation World，旧 prediction 值只用于 duplicate suppression。`core_app_remote_world`、`remote_send_view`、snapshot id/tick/schema hash、BRPI/BRPS/BRWD/BRCC、registry、Snowflake/pin 和 outbound clone/encoding 保持权威路径，预测不会经网络写回服务端。
+
+任务级 `agent-908`/`agent-909` 评审与 scoped 复审已关闭两项 Important；Controller 独立运行两个 self-tests 和真实生产 turn/level **2/2**。修复后普通 focused turn/level **2/2**、相关回归 **5/5**、额外 level-user repeat **5/5**，ASan+UBSan direct **380/380** 加真实 turn/level **2/2** 且无 sanitizer/leak 诊断。修正后的普通 loopback 观测 620 条 present records、616 reconciles、617 matched contexts、583 idle steps，`present_x=predict_x=23.935257`、`last=acked=33`、`applied=acks=5`、exact convergence 1，corrections/failures/aligned mispredictions/timing resyncs 为 0；最终 sanitizer level 为 726 present records、722 reconciles、723 matched contexts、`present_x=predict_x=26.8252258`。这些计数是各自运行观测，不规定 canonical idle/present 数。中间一次 turn 只有 **246/255** samples，随后 turn-only、pair 和最终 pair 通过；该记录及预存警告不用于宣称所有网络时序敏感性消失。
+
+**当前 `--connect` 没有 renderer/render loop。** `network_client_prediction_present` 证明 prediction mirror 中的真实本地投影，不是 GPU 或屏幕呈现证据。whole-slice 终审、完整 CTest/最终合同和远端交付尚未在本切片 Step 1 执行；不扩展为通用多人、动态 Cry、原生平台、跨机或全进程 Lua/core_app TSan。完整合同与变异细节见 `client_prediction.md` §15、`Implementation_Status.md` 和 `CRY-NETWORK-REMOTE-PREDICTION-PRESENTATION-001`。

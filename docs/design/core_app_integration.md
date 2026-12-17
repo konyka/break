@@ -3381,3 +3381,18 @@ scenario 输入完成后，level-users 客户端不再生成新移动输入，�
 首次完整门禁在 `e593bee5` 为 **684 = 679 PASS + 4 SKIP + 1 FAIL（226.60 秒）**，turn-move 的 `moved_z>3` 在约 8:1 x/z 轨迹下孤立可复现。drain-bypass 同样失败，证明旧 final-sample 测量受连接时长影响，drain 并非唯一原因。测试专用 `6ea4ebe04907cfa46e9843ac65a12f8fd189c84c` 固定至少 255 samples 的 indices 0/254，保留全部 wire 和原位移断言；`agent-906` 确认 ADDRESSED。普通 turn/level **2/2（1.61 秒）**、turn **20/20（15.62 秒）**、sanitizer turn/level **2/2（2.02 秒，无诊断）**；端点为 `x=0.984343588 -> 22.4075928`、`z=0.0105429534 -> 2.6884501`。
 
 最终 clean code HEAD `6ea4ebe` 的完整结果为 **684 = 680 PASS + 4 configuration SKIP + 0 FAIL（235.65 秒）** 和三项合同 **3/3（48.41 秒）**，`git diff --check`/`git status --short` 干净。Task 3 Step 2/3 已完成；最终 documentation HEAD Step 4 复验与 Step 5 远端身份仍未执行。可选 move-drain EOF/timeout fixtures 继续 deferred Minor，tmpnam 仍为预存警告；没有全 CryENGINE parity、任意延迟、动态 Cry、原生平台、跨机或 CI 结论。
+
+
+## 补充（2026-12-17）：生产 remote client 的 prediction presentation mirror
+
+前述服务端步预测与完成排空仍负责生成并校正本地角色状态。`6875776f6ae39f54785479fac05936660dd4e6e0` 现在把成功解码的完整预测状态保存到 `CoreAppRemoteClient`，并在所有 level schemas 注册后从权威 `presentation_world` 深拷贝独立的 `prediction_world`。两个 World 分别拥有和销毁；level 变化及 predictor teardown 使保存状态失效。
+
+本地表现消费者可调用只读借用 API `core_app_remote_prediction_world()`。只有 predictor、有效保存状态、prediction mirror 和唯一 `remote_own_slot` 同时有效时才返回 prediction mirror，否则返回权威 `core_app_remote_world()` 所指的 presentation World。唯一身份也是 projection 的唯一实体来源；缺失或重复 AUTH 身份不会改写其它实体或继续暴露旧 prediction mirror，恢复唯一身份并成功 projection 后才恢复 prediction view。
+
+每次预测输入或 BRPS 校正产生有效状态后，仅本地实体的组件 **13/14/15** 被写为预测位置。组件 16 flags、身份、session、schema、其它组件和其它实体不变。权威 World 提交成功后，先 clone/replace prediction mirror，再重应用保存预测；clone 返回 OOM、replace/schema-storage/trace 返回 FAILED，临时对象被销毁且 remote step 失败，已提交权威状态保持。trace 中 `authoritative=` 始终读 presentation World，旧 prediction 值只用于 duplicate suppression。
+
+权威 snapshot、协议和 outbound 边界不变：`remote_send_view` 仍 clone presentation World，snapshot id/tick/schema hash/entity count 不由预测写入改变，BRPI/BRPS/BRWD/BRCC、registry、Snowflake/pin 不变。任务评审修复 `2c7bf93a6f0c103bcd53d1d8ff2fe88a029582e8` 将 authoritative trace 来源改为 presentation，并给 getter 增加唯一身份资格；`agent-908` 发现两项 Important，`agent-909` scoped 复审均 ADDRESSED。
+
+普通 direct self-tests、生产 turn/level **2/2**、相关回归 **5/5** 和额外 level repeat **5/5** 已通过，Controller 独立复验两个 self-tests 与 turn/level **2/2**。ASan+UBSan direct **380/380**、真实 turn/level **2/2**，无 sanitizer/leak 诊断。普通修正回路观测 620 present records、`present_x=predict_x=23.935257`、616 reconciles/617 matched/583 idle，sanitizer 为 726 present records、`present_x=predict_x=26.8252258`；这些是调度观测而非 canonical 计数。中间 **246/255** turn sample observation 保留，未据此宣称时序问题消失。
+
+**本地 projection 不等于实际渲染：当前 `--connect` 没有 renderer/render loop。** 本步只提供 prediction-facing World/API 和 trace/unit/真实生产 loopback 证据，没有 GPU 或屏幕呈现声明。whole-slice 终审、完整门禁、最终 contracts 和远端交付仍待后续 Step 2–4；预存 vendored-Lua `tmpnam` 警告及可选 reset-filter/drain fixtures 保持 deferred/pre-existing。

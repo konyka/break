@@ -36,6 +36,7 @@
 | `CRY-ACTION-WEAPON-SPREAD-001` | `Single.cpp:300-310,1567,2115-2126,2461-2506,2606-2646,2758-2765,2773-2780,2842`、`Single.h:296-323`、`CryEngine/CryCommon/Cry_Matrix.h:405-415,487-506`、`CryEngine/CryCommon/Cry_Vector3.h:1502-1516`、`CryEngine/CryCommon/TArray.h:8` | 武器可选散布参数（min/max/attack/speed_m 与用于散布衰减的 recoil decay）；装备时散布重置为 min；开火用当前值，下一次更新加 attack、减 `frame*(max-min)/recoil_decay`，按参考 `CLAMP` 宏夹取（`min > max` 时得 max），attack 为 0 时恒为 min；总散布为 `当前值 + |v|*speed_m`；`ApplySpread` 的 VDir→Ang3→XYZ 旋转（Y-up 与 Z-up 以行列式 1 的轴映射互换）；Session 在服务端方向确定后、继承速度之前施加散布，散布为 0 时方向逐位不变 | **source-derived + kernel/Session unit**：`test_break_kernel_weapons` **22/22**（旋转与参考公式双精度结果 ≤2e-6，状态机与 `CLAMP` 反序用例、参数校验）；`test_break_combat_session` **53/53**（hitscan 两发用 min 与 min+attack，projectile 速度项与“先散布后继承速度”，零散布逐位不变且不抽随机数）；kernel 五项、Session 四项定向变异实际 RED 后恢复 GREEN。随机数为 Session 种子 splitmix64，不是参考 `Random()` 的引擎随机流；无 stance/角速度/双持/zoom/`m_recoilMultiplier`/AI 例外；未注册速度回调时速度项按 0（hitscan 经可选 `shooter_velocity`、projectile 经继承速度回调）；recoil maxx/maxy≤0 时的 ResetRecoil 与按需更新未建模；core_app 默认关闭；2026-12-12 后续新增 `--combat-weapon-spread`（SCAR 参数、每 tick 推进）与真实两进程 `test_core_app_network_combat_spread`（seed 394，User 速度 5.1 m/s，两发 hitscan，首发偏离 1.1472° 与含速度项的小角度近似值 1.1471° 相差 ≤0.02°，不含速度项时为 0.188°；第二发在参考上界内）；真实两进程 `test_core_app_network_combat_projectile_spread`（`--combat-projectile --combat-weapon-spread`，seed 394）SPAWN 方向偏离 1.14705° 与期望一致、继承速度沿散布后方向核对、弹丸命中；`_spread_tamper` 把 BRCF 起点侧移 2 m、方向重新指向同一声称点（与服务端方向差 20.1°），SPAWN 偏离服务端线 1.14722° 与期望一致、偏离客户端方向 19.75°，证明散布作用于服务端方向；生产 remote fire 回路无散布证据；无动态 Cry 差分 |
 | `CRY-NETWORK-PROJECTILE-INHERITED-VELOCITY-001` | `Single.cpp:2020-2055,2109-2111,2773-2780`、`Projectile.cpp:625-653` | 注册继承速度回调的 projectile Session 只继承射手速度在开火方向上的分量：`v * max(0, dot(normalize(v), dir))`，`|v|² <= 0.01` 时为零；注册 `shooter_origin` 时 `dir` 是服务端结算的发射方向，否则是客户端方向；回调输出非 finite 时在发射前拒绝；BRPJ SPAWN 的 `inherited_velocity` 与实际发射一致 | **source-derived + Session unit + 测试客户端/真实 core_app 服务端两进程 Linux loopback**：`test_break_combat_session` **49/49**（新增缩放规则、服务端方向、kernel 发射失败无副作用三个用例）；独立客户端用匹配帧与最近的更早一帧 User 快照独立测速，对每个 SPAWN（含零值）核对继承速度，`combat_projectile`/`_drop`/`_lifecycle` 分别核对非零 3/3/5、零值 13/18/13，驱动要求两类都 ≥1；“不缩放”“按客户端方向缩放”“始终为零”三项变异实际 RED，恢复后 GREEN。core_app 射手速度仍是相邻 tick 位置差（不是物理体速度）；无 `IWeaponFiringLocator`；|v| 超过约 1.8e19 时点积溢出得零（Cry 不会）；无动态 Cry 差分；旧条目不升级 |
 | `CRY-NETWORK-REMOTE-PREDICTION-IDLE-RECONCILE-001` | `NetPlayerInput.cpp:40,181-191`、`Player.cpp:419-422` | 服务端 pre-physics 在无新输入时沿用最近消费输入；生产客户端以 BRPS v2 的 `(input_tick,sim_step)` 插入已经报告的重复步，保持真实输入 `T`/上下文 `T+1` 与 idle 输入 `P`/上下文 `P+1` 分离，以服务端步校正，并在 scenario 完成后有界排空到 wire/predictor 均无 pending | **source-derived + unit/focused + real core_app production-server/production-client Linux loopback**：实现 `4b0a0cd0`、`f7b4ee1b`、`5e7b6bd6`、`973efe69`；prediction **19/19**，最终 focused **6/6（8.09 秒）**，controller **6/6（8.18 秒）**，额外 loopback **5/5（4.01 秒）**。对应普通生产回路分别观测 `last=acked=33`、`corrections/replayed/failures/deferred/timing_resyncs=0`、`converged=1`、`aligned_mispredicted=0`，idle 为 507（8.22 秒 focused）、509（额外重复第五次）、566（8.09 秒最终恢复），属于不同调度观测而非固定值。跳过 idle 和错误 idle 上下文变异均 RED；自测符号仅在 test driver。whole-slice `agent-903` 的两项 Important 由 `e593bee5` 修复，`agent-905` 均确认 ADDRESSED；entry-zero `Q+1`/context/bytes 校验和 bounded alias preservation 均有真实 RED/GREEN。普通 focused **6/6（8.13 秒）** 为 `reconciles=586 idle=553`，Snowflake ASan+UBSan **6/6（11.18 秒，无诊断）** 为 `reconciles=780 idle=747`，均 `last=acked=33 corrections=0 converged=1 timing_resyncs=0`。首次全量 **679 PASS + 4 SKIP + 1 FAIL（226.60 秒）** 暴露 turn-move 的 final-sample 时长测量问题；test-only `6ea4ebe` 固定 255-sample window，`agent-906` 复审 ADDRESSED。最终 code HEAD **684 = 680 PASS + 4 SKIP + 0 FAIL（235.65 秒）**、合同 **3/3（48.41 秒）**。最终 documentation HEAD 复验和远端交付待后续；不扩展为 target-step scheduling、任意延迟零校正、预测渲染、通用多人、动态 Cry 或 CI |
+| `CRY-NETWORK-REMOTE-PREDICTION-PRESENTATION-001` | `NetPlayerInput.cpp:40,181-191`、`Player.cpp:419-422`；仅支持服务端 pre-physics 输入推进与权威模拟边界，本地 mirror/getter/fallback 是 Break 设计 | 生产 level-users 客户端以独立 `prediction_world` 暴露只读预测表现；仅在 predictor、有效保存状态、mirror 和唯一 `remote_own_slot` 齐备时选择它，否则回退权威 `presentation_world`。只写本地 13/14/15；权威提交后 clone/replace 再重应用预测；权威 trace 来自 presentation，旧 mirror 值仅抑制重复；snapshot/outbound/wire 不变 | **source-derived + unit/focused + real core_app production-server/production-client Linux loopback**：实现 `6875776f`，评审修复 `2c7bf93a`；`agent-908` 两项 Important 经 RED/GREEN 修复，`agent-909` 均 ADDRESSED，Controller 独立两个 self-tests + turn/level **2/2**。普通 turn/level **2/2**、相关 **5/5**、额外 repeat **5/5**；ASan+UBSan direct **380/380** + turn/level **2/2**，无诊断。修正后普通回路 620 present records、`present_x=predict_x=23.935257`、616 reconciles/617 matched/583 idle、`last=acked=33`、`applied=acks=5`、converged=1、关键错误计数为 0；sanitizer 回路 726 present records、`present_x=predict_x=26.8252258`。计数非 canonical；中间 246/255 turn observation 保留。当前 `--connect` 无 render loop，**无 renderer/GPU/rendered 声明**；whole-slice 终审、完整门禁和远端交付 PENDING，不扩展为通用多人、动态 Cry、原生平台、跨机或全进程 Lua/core_app TSan |
 
 ## 参考安全发现
 
@@ -1121,3 +1122,44 @@ Controller 在 `e593bee5` 的首次完整门禁为 **684 registered = 679 PASS +
 测试专用修正 `6ea4ebe04907cfa46e9843ac65a12f8fd189c84c` 要求至少 255 rotated samples，使用 indices 0/254，保留原 `moved_x>5`、`moved_z<3` 与全部 wire/no-unrotated 断言，生产、scenario、Snowflake 不变。`agent-906` 确认 ADDRESSED、无新破坏。普通 turn/level **2/2（1.61 秒）**、turn **20/20（15.62 秒）**、Snowflake ASan+UBSan turn/level **2/2（2.02 秒，无诊断）**；有界端点 `x=0.984343588 -> 22.4075928`、`z=0.0105429534 -> 2.6884501` 符合原代表意图。此项是 test measurement correction，与上述两个生产 Important 分开。
 
 Controller 最终在 clean committed code HEAD `6ea4ebe` 完整重建并运行未过滤 CTest：**684 registered = 680 PASS + 4 configuration SKIP + 0 FAIL（235.65 秒）**，skip 精确为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`。三项最终合同 **3/3 PASS（48.41 秒）**，diff/status 干净。Task 3 Step 2/3 已完成；Step 4 最终 documentation HEAD 完整复验与 Step 5 push/remote identity 未执行。没有全 CryENGINE parity、任意延迟、动态 Cry、原生平台、跨机或 CI 结论；可选 move-drain EOF/timeout fixtures 继续 deferred Minor，tmpnam 保持预存。
+
+
+## 2026-12-17：生产 remote prediction presentation mirror
+
+`CRY-NETWORK-REMOTE-PREDICTION-PRESENTATION-001` 是追加条目，不回溯升级 `CRY-NETWORK-REMOTE-PREDICTION-IDLE-RECONCILE-001` 或任何 projectile/combat 条目。参考 `CNetPlayerInput` 的 pre-physics 推进与最近输入规则（`NetPlayerInput.cpp:40,181-191`、`Player.cpp:419-422`）只用于对照服务端权威输入推进；本地 prediction presentation mirror、双 World、唯一 AUTH 身份、getter fallback、提交顺序、trace 格式和测试拓扑是 Break 设计，没有动态 Cry 执行证据。
+
+### 当前 mirror/API 合同
+
+`CoreAppRemoteClient` 独立拥有权威 `presentation_world`、预测 `prediction_world`、完整 76 字节保存状态及有效标志。prediction mirror 在全部 level schemas 注册后从权威 World 深拷贝，初始化和销毁路径分别管理两个 World；level 变化和 predictor teardown 使保存预测失效。
+
+`core_app_remote_prediction_world(client)` 只在 predictor、有效保存状态、prediction mirror 和唯一 `remote_own_slot` 同时成立时返回 prediction mirror，否则返回权威 presentation；NULL client 返回 NULL。返回的是 client 所有的 const borrowed World，调用方不取得所有权。`core_app_remote_world` 继续只返回权威 World。
+
+projection 仅写唯一 AUTH 身份实体的位置组件 **13/14/15**，保留组件 16、身份、session、schema、其它组件和其它实体。缺失/重复身份返回有界 no-op、不得写另一个实体且 getter 回退；恢复唯一身份并成功 projection 后才恢复 prediction view。保存状态无效或 predictor 不存在也回退，旧预测字节不能使失效身份继续暴露 stale mirror。
+
+每次成功权威提交后，客户端深拷贝已提交的 presentation World，原子替换 prediction mirror，然后重应用保存预测。clone 失败返回 OOM，replace/schema-storage/trace 失败返回 FAILED，临时 clone 被销毁且错误沿预测输入、快照、提交/drain 路径传播；权威提交保持，但 remote step 失败。`remote_send_view` 和出站编码仍 clone presentation World，权威 snapshot id/tick/schema hash/entity count、BRPI/BRPS/BRWD/BRCC、registry 和 Snowflake/pin 不变。
+
+`network_client_prediction_present` 的 `authoritative=` 只读 presentation World；previous prediction-mirror triple 只用于 duplicate suppression。这个分工防止连续 projection 把上一次预测误报成权威，也防止相同预测每帧重复打印。
+
+### unit/focused、评审修复与变异
+
+实现提交为 `6875776f6ae39f54785479fac05936660dd4e6e0`。test-only deterministic self-test 使用真实 World/schema/snapshot/predictor/helper，覆盖预测前回退、本地精确 `7/8/9`、其它组件/实体和权威 snapshot 不变、提交后预测重应用、缺失/重复身份的 distinct-state fallback/recovery、无效保存状态和 predictor teardown。生产 `core_app` 无 self-test symbol，test driver 有一个对应 `T` symbol；没有新增 CTest registration。
+
+`agent-908` 独立任务评审发现两项 Important：旧代码从 prediction mirror 读取 authoritative trace，以及身份失效仍保留 prediction getter 资格。第一项以连续 `17/18/19`→`27/28/29` projection fixture 先 RED，修复后恰好两条 `authoritative=1,2,3` 且重复第二状态无第三条；第二项以 `30/40/50` 和 `60/70/80` 的 missing/duplicate distinct-state 回退/恢复先 RED。`2c7bf93a6f0c103bcd53d1d8ff2fe88a029582e8` 修复后，`agent-909` scoped 复审两项均 ADDRESSED、无新 Critical/Important；Controller 独立运行两个 self-tests 和生产 turn/level **2/2**。
+
+普通 direct view/context self-tests 均 exit 0，真实 turn/level **2/2 PASS**，相关 prediction/remote-input/transport/runtime/session **5/5 PASS**，额外 level-user `--repeat until-fail:5` **5/5 PASS**。一次中间 turn run 为 **246/255 rotated forward samples**，未过既有阈值；turn-only、紧接着的 pair 和最终 pair 均通过，未改 turn 代码或阈值，不据此宣称网络时序敏感性消失。
+
+两项变异在修复轮重新验证：projection 改写到权威 World 得 `authoritative_snapshot_invariance failed`；跳过提交后的重应用得 `refresh_local_prediction failed`。二者均 exit 1、精确恢复，再完成普通和 sanitizer GREEN。
+
+### real core_app production-server/production-client Linux loopback
+
+修正后的普通 loopback 保留真实 TLS/AUTH、生产服务端、正式生产客户端、scenario、碰撞指纹、ack/drain/convergence 和原位置断言，并验证 prediction 确实与权威位置不同。该次最后一条完整记录为：
+
+```text
+COREAPPTRACE version=1 event=network_client_prediction_present entity=3 predicted=23.935257,-23.7678242,0 authoritative=23.000267,-18.4511547,0
+```
+
+对应观测为 620 present records，`present_x=predict_x=23.935257`，`last=acked=33`，`applied=acks=5`，616 reconciles、617 matched contexts、583 idle steps，`converged=1`，corrections/failures/aligned mispredictions/timing resyncs 均为 0。最终 sanitizer level 为 `strafes=305`、`applied=acked=33`、723 matched contexts、722 reconciles、726 present records、`present_x=predict_x=26.8252258`、一次 exact convergence，corrections/failures/timing resyncs 为 0。这些数字属于不同调度运行，不设 canonical idle/present count。
+
+Snowflake ASan+UBSan 以 `detect_leaks=1` 和 UBSan halt-on-error 运行两个 self-tests、直接 prediction **19/19**、remote input **27/27**、transport **175/175**、runtime **149/149**、session **10/10**（合计 **380/380**）以及真实 turn/level **2/2 PASS**，未发现 AddressSanitizer/LeakSanitizer/UBSan 或 leak 诊断。
+
+**当前 `--connect` 没有 renderer 或 render loop，本条目不包含 GPU、窗口、截图或 rendered-remote 证据。** 它只交付 presentation-facing mirror/API 及以上 source-derived + unit/focused + 真实生产双进程 Linux loopback 证据。Task 2 Step 2 whole-slice 终审、Step 3 完整 CTest/最终合同与 documentation HEAD 复验、Step 4 远端身份仍 PENDING。既有可选 reset-filter/drain fixtures 和 vendored-Lua `tmpnam` 警告保持 deferred/pre-existing；通用多人、动态 Cry、原生平台、跨机及全进程 Lua/core_app TSan 不在本条目证据范围，长期完整 CryENGINE parity 继续 active。
