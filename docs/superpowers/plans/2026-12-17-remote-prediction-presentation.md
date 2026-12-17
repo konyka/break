@@ -249,6 +249,8 @@ git status --short
 
 Require **684 registered tests, 0 failures, 4 configuration skips** and **3/3** contracts, recording actual timings. Commit final docs and rerun the full build/CTest/contracts on that exact documentation HEAD.
 
+**Test-only projectile fixture stabilization (follow-up):** repeated full-suite `fire_only_single_retire` failures used `core_app_network_loopback.scenario`, whose forward-only shooter is still falling at tick 208 (`z=17.680027`, `y=-0.955323935`) and can leave the combat area before a delayed launch. Controlled A/B ran the unmodified production CMake script with the existing `core_app_remote_fire_view_server.scenario`, which preserves the header/seed/level/fixed timestep and W-held state through fixture frame 25, then alternates W/S. It passed the actual spawn/shot/damage/retire and normal-close assertions with `projectile_blocked=0`; at tick 208 its shooter remains at `z=2.55000091`. Change only the single `test_core_app_network_remote_projectile_production` scenario registration to that existing fixture. Do not change production code, protocol, shared scenarios, lethal/reload/inflight registrations, or event/health/blocked assertions. Verification: production plus three siblings **4/4**, changed test **20/20**, and Snowflake ASan/UBSan changed test **1/1** with no diagnostics.
+
 - [ ] **Step 4: Push and verify remote identity**
 
 Fetch `origin`; rebase and rerun affected gates only if behind. Otherwise `git push origin master`. Require clean status, left/right **0 0**, and matching local/`ls-remote` SHA. Do not force-push, create a PR, modify Snowflake or mark the overall CryENGINE parity goal complete.
