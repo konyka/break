@@ -26,6 +26,7 @@ typedef struct BreakLuaTableNode {
         BreakLuaHostHandle handle;
         u32 function_ref;
         void *light_userdata;
+        u32 userdata_ref;
     } as;
 } BreakLuaTableNode;
 
@@ -134,7 +135,7 @@ static BreakLuaError break_lua_table_add_node(BreakLuaTable *table, u32 parent,
         return BREAK_LUA_INVALID;
     }
     if (value->type < BREAK_LUA_TABLE_NIL ||
-        value->type > BREAK_LUA_TABLE_LIGHTUSERDATA) {
+        value->type > BREAK_LUA_TABLE_USERDATA) {
         return BREAK_LUA_INVALID;
     }
     if (table->count >= table->node_capacity) {
@@ -184,6 +185,9 @@ static BreakLuaError break_lua_table_add_node(BreakLuaTable *table, u32 parent,
         break;
     case BREAK_LUA_TABLE_LIGHTUSERDATA:
         node->as.light_userdata = value->as.light_userdata;
+        break;
+    case BREAK_LUA_TABLE_USERDATA:
+        node->as.userdata_ref = value->as.userdata_ref;
         break;
     default:
         break;
@@ -262,6 +266,9 @@ BreakLuaError break_lua_table_node(const BreakLuaTable *table, u32 node,
     case BREAK_LUA_TABLE_LIGHTUSERDATA:
         out->value.as.light_userdata = source->as.light_userdata;
         break;
+    case BREAK_LUA_TABLE_USERDATA:
+        out->value.as.userdata_ref = source->as.userdata_ref;
+        break;
     default:
         break;
     }
@@ -321,6 +328,17 @@ static BreakLuaError break_lua_table_push_node(lua_State *L,
         case BREAK_LUA_TABLE_LIGHTUSERDATA:
             lua_pushlightuserdata(L, source->as.light_userdata);
             break;
+        case BREAK_LUA_TABLE_USERDATA: {
+            BreakLuaRuntime *runtime = *(BreakLuaRuntime **)lua_getextraspace(L);
+            u32 ref = source->as.userdata_ref;
+            if (ref >= BREAK_LUA_MAX_USERDATA_REFS ||
+                !runtime->user_ref_used[ref]) {
+                err = BREAK_LUA_INVALID;
+                break;
+            }
+            lua_rawgeti(L, LUA_REGISTRYINDEX, runtime->user_refs[ref]);
+            break;
+        }
         default:
             err = BREAK_LUA_INVALID;
             break;
@@ -355,6 +373,28 @@ static BreakLuaError break_lua_table_pin_function(lua_State *L,
     runtime->fn_refs[slot] = luaL_ref(L, LUA_REGISTRYINDEX);
     runtime->fn_ref_used[slot] = true;
     ctx->pinned[ctx->pinned_count++] = slot;
+    *out_ref = slot;
+    return BREAK_LUA_OK;
+}
+
+static BreakLuaError break_lua_table_pin_userdata(lua_State *L,
+                                                   BreakLuaTableOpCtx *ctx,
+                                                   u32 *out_ref)
+{
+    BreakLuaRuntime *runtime = *(BreakLuaRuntime **)lua_getextraspace(L);
+    u32 slot;
+    for (slot = 0u; slot < BREAK_LUA_MAX_USERDATA_REFS; ++slot) {
+        if (!runtime->user_ref_used[slot]) {
+            break;
+        }
+    }
+    if (slot == BREAK_LUA_MAX_USERDATA_REFS) {
+        return BREAK_LUA_OVERLOAD;
+    }
+    lua_pushvalue(L, -1);
+    runtime->user_refs[slot] = luaL_ref(L, LUA_REGISTRYINDEX);
+    runtime->user_ref_used[slot] = true;
+    ctx->userdata_pinned[ctx->userdata_pinned_count++] = slot;
     *out_ref = slot;
     return BREAK_LUA_OK;
 }
@@ -425,16 +465,25 @@ static BreakLuaError break_lua_table_take_children(lua_State *L, int index,
         case LUA_TUSERDATA: {
             BreakLuaValue scalar;
             err = break_lua_take_value(L, -1, &scalar);
+            if (err == BREAK_LUA_OK) {
+                if (scalar.type != BREAK_LUA_VALUE_HOST_HANDLE) {
+                    lua_pop(L, 1);
+                    return BREAK_LUA_FAILED;
+                }
+                value.type = BREAK_LUA_TABLE_HOST_HANDLE;
+                value.as.handle = scalar.as.handle;
+                break;
+            }
+            if (err != BREAK_LUA_FAILED) {
+                lua_pop(L, 1);
+                return err;
+            }
+            value.type = BREAK_LUA_TABLE_USERDATA;
+            err = break_lua_table_pin_userdata(L, ctx, &value.as.userdata_ref);
             if (err != BREAK_LUA_OK) {
                 lua_pop(L, 1);
                 return err;
             }
-            if (scalar.type != BREAK_LUA_VALUE_HOST_HANDLE) {
-                lua_pop(L, 1);
-                return BREAK_LUA_FAILED;
-            }
-            value.type = BREAK_LUA_TABLE_HOST_HANDLE;
-            value.as.handle = scalar.as.handle;
             break;
         }
         case LUA_TFUNCTION:
@@ -597,6 +646,32 @@ BreakLuaError break_lua_runtime_call_table(BreakLuaRuntime *runtime,
             runtime->fn_ref_used[slot] = false;
             runtime->fn_refs[slot] = LUA_NOREF;
         }
+        for (i = 0u; i < ctx.userdata_pinned_count; i++) {
+            BreakLuaFnRefOpCtx unref;
+            u32 slot = ctx.userdata_pinned[i];
+            memset(&unref, 0, sizeof(unref));
+            unref.hdr.op = BREAK_LUA_OP_UNREF_FN;
+            unref.lua_ref = runtime->user_refs[slot];
+            (void)break_lua_op_run(runtime, &unref.hdr);
+            runtime->user_ref_used[slot] = false;
+            runtime->user_refs[slot] = LUA_NOREF;
+        }
     }
     return err;
 }
+
+#if defined(BREAK_LUA_TESTING)
+u32 break_lua_test_userdata_ref_count(BreakLuaRuntime *runtime)
+{
+    u32 count = 0u;
+    if (!runtime) {
+        return 0u;
+    }
+    for (u32 i = 0u; i < BREAK_LUA_MAX_USERDATA_REFS; ++i) {
+        if (runtime->user_ref_used[i]) {
+            ++count;
+        }
+    }
+    return count;
+}
+#endif

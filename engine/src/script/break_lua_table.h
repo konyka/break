@@ -24,7 +24,10 @@ typedef enum BreakLuaTableValueType {
     /* Opaque, non-owning lightuserdata identity; never dereferenced here.
      * Lua can compare it and stringify its address. The host must not supply
      * address-sensitive values and owns the pointee's entire lifetime. */
-    BREAK_LUA_TABLE_LIGHTUSERDATA
+    BREAK_LUA_TABLE_LIGHTUSERDATA,
+    /* Arbitrary full userdata pinned in the Lua registry. The caller owns the
+     * reference and releases it with break_lua_runtime_unref_userdata. */
+    BREAK_LUA_TABLE_USERDATA
 } BreakLuaTableValueType;
 
 typedef struct BreakLuaTableValue {
@@ -41,6 +44,7 @@ typedef struct BreakLuaTableValue {
         BreakLuaHostHandle handle;
         u32 function_ref;
         void *light_userdata;
+        u32 userdata_ref;
     } as;
 } BreakLuaTableValue;
 
@@ -78,9 +82,12 @@ BreakLuaError break_lua_table_node(const BreakLuaTable *table, u32 node,
  * name a pinned handle (INVALID otherwise, before Lua runs) and reaches Lua
  * as that function. Every function value in the returned table is pinned
  * into a new handle that the caller owns and must release; handles held by
- * the previous `result` are not released by the call. On any failure the
- * previous `result` is kept and every handle the call pinned is released
- * (OVERLOAD when the handle slots run out).
+ * the previous `result` are not released by the call. Arbitrary full userdata
+ * is likewise pinned into an independent userdata-reference slot and released
+ * with break_lua_runtime_unref_userdata. A USERDATA argument must name a used
+ * slot (INVALID otherwise, before Lua runs) and reaches Lua as the original
+ * object. On any failure the previous `result` is kept and every reference
+ * the call pinned is released (OVERLOAD when the relevant slots run out).
  * A thread ends only the current table's iteration and commits its valid
  * prefix; later siblings in that table are skipped, while a parent table
  * continues normally. This is successful early termination, not an error.

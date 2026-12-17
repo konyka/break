@@ -67,6 +67,9 @@ static inline void *break_lua_test_calloc(usize bytes)
  * result back to lua_State* locally. NULL runtime -> NULL. */
 void *break_lua_test_lua_state(BreakLuaRuntime *runtime);
 
+/* Number of used arbitrary full-userdata reference slots; 0 for NULL. */
+u32 break_lua_test_userdata_ref_count(BreakLuaRuntime *runtime);
+
 /* Task 2 module probes (test variant only, defined in break_lua_module.c).
  * They are plain owner-thread probes using the Lua C API directly (no
  * metamethods are triggered: all lookups are raw); call them only with the

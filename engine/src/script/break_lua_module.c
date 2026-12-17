@@ -919,6 +919,29 @@ BreakLuaError break_lua_runtime_unref_function(BreakLuaRuntime *runtime,
     return err;
 }
 
+BreakLuaError break_lua_runtime_unref_userdata(BreakLuaRuntime *runtime,
+                                               u32 ref)
+{
+    BreakLuaFnRefOpCtx ctx;
+    BreakLuaError owner = break_lua_runtime_check_owner(runtime);
+    BreakLuaError err;
+    if (owner != BREAK_LUA_OK) {
+        return owner;
+    }
+    if (ref >= BREAK_LUA_MAX_USERDATA_REFS || !runtime->user_ref_used[ref]) {
+        return BREAK_LUA_INVALID;
+    }
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.hdr.op = BREAK_LUA_OP_UNREF_FN;
+    ctx.lua_ref = runtime->user_refs[ref];
+    err = break_lua_op_run(runtime, &ctx.hdr);
+    if (err == BREAK_LUA_OK) {
+        runtime->user_ref_used[ref] = false;
+        runtime->user_refs[ref] = LUA_NOREF;
+    }
+    return err;
+}
+
 #if defined(BREAK_LUA_TESTING)
 
 BreakLuaTestModuleStat break_lua_test_module_stat(BreakLuaRuntime *runtime,

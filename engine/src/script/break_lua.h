@@ -298,7 +298,8 @@ BreakLuaError break_lua_runtime_get_module_path_value(
  *  against the runtime registry on both marshal directions. Tables use the
  *  separate bounded break_lua_table.h API. Functions, arbitrary full userdata
  *  and threads remain unrepresentable here and fail rather than being coerced;
- *  bounded tables additionally preserve opaque, non-owning lightuserdata.
+ *  bounded tables additionally preserve opaque, non-owning lightuserdata and
+ *  registry-pinned arbitrary full userdata references.
  *
  *  CALL CONTRACT (break_lua_runtime_call): the target function must be a
  *  RAW field of the module's live environment (i.e. defined by the chunk
@@ -537,8 +538,10 @@ void break_lua_runtime_end_frame(BreakLuaRuntime *runtime);
  *      INVALID, bounded, no fail-stop.
  * ========================================================================== */
 
-/* Hard ceiling for simultaneously pinned function references per runtime. */
+/* Hard ceilings for independently pinned function and full-userdata references
+ * per runtime. */
 #define BREAK_LUA_MAX_FN_REFS 16u
+#define BREAK_LUA_MAX_USERDATA_REFS 16u
 
 BreakLuaError break_lua_runtime_ref_function(
     BreakLuaRuntime *runtime, const char *module_name,
@@ -550,6 +553,9 @@ BreakLuaError break_lua_runtime_call_ref(
     BreakLuaValue *returns, usize return_capacity);
 
 BreakLuaError break_lua_runtime_unref_function(BreakLuaRuntime *runtime,
+                                               u32 ref);
+
+BreakLuaError break_lua_runtime_unref_userdata(BreakLuaRuntime *runtime,
                                                u32 ref);
 
 /* ==========================================================================

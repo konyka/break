@@ -97,6 +97,8 @@ struct BreakLuaRuntime {
      * wholesale. */
     int fn_refs[BREAK_LUA_MAX_FN_REFS];
     bool fn_ref_used[BREAK_LUA_MAX_FN_REFS];
+    int user_refs[BREAK_LUA_MAX_USERDATA_REFS];
+    bool user_ref_used[BREAK_LUA_MAX_USERDATA_REFS];
     BreakLuaHostSlot host_slots[BREAK_LUA_MAX_HOST_HANDLES];
     void (*execution_observer)(lua_State *, lua_Debug *, void *);
     void *execution_observer_user;
@@ -217,6 +219,8 @@ typedef struct BreakLuaTableOpCtx {
     u32 old_count;         /* out: result count before the swap */
     u32 pinned[BREAK_LUA_MAX_FN_REFS]; /* out: handle slots pinned so far */
     u32 pinned_count;
+    u32 userdata_pinned[BREAK_LUA_MAX_USERDATA_REFS];
+    u32 userdata_pinned_count;
 } BreakLuaTableOpCtx;
 
 BreakLuaError break_lua_push_value(lua_State *L, const BreakLuaValue *value);
