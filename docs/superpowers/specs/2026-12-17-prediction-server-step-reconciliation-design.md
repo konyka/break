@@ -87,6 +87,12 @@ After every successful reconcile, update `P=T` and `Q=S`, retain the actual cons
 
 Append two diagnostic counters without changing existing counter meanings: `predict_idle_steps` counts actual server-reported repeated steps inserted, and `predict_timing_resyncs` counts fallbacks caused by unprovable timing/history. Existing `predict_inputs` counts real local inputs only; `predict_deferred` remains for compatibility but the same-input-tick defer path is removed. `predict_aligned` and `predict_aligned_mispredicted` retain the existing no-idle formula.
 
+## Scenario-completion drain
+
+A matched reconciliation can only report convergence when no real input is pending. The existing scenario run fills that window again whenever an acknowledgement frees a slot, then exits as soon as the input script is done; without a completion phase, the required zero-pending state is unreachable even when every reconciliation is exact.
+
+After the existing input script (including fire acknowledgements) is done, the level-users client enters a bounded drain state. It stops creating new movement inputs, keeps resending only the existing unacknowledged window, and exits successfully only after `move_last_tick == move_acked_tick`, the wire pending list is empty, and the predictor has no pending real input. Active-scenario production and the eight-entry window are unchanged. The existing quit `io_timeout_ms` bounds this wait; timeout and early EOF cannot be converted into successful completion. This is acknowledgement draining, not a general rejected-input retry or a change to convergence semantics.
+
 ## TDD and acceptance
 
 ### Generic predictor tests

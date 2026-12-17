@@ -431,6 +431,8 @@ Check `idle <= UINT32_MAX` **before** casting or calling insertion. Preserve `co
 
 Retain convergence only when no pending real input remains and predicted state is byte-identical to the accepted state. Do not alter the outer BRPI pending list until its existing post-snapshot acknowledgement drop; reset/replay must skip input ticks `<= tick` explicitly because of that ordering.
 
+Add a bounded scenario-completion drain because the active pump otherwise refills every acknowledged slot and exits with eight pending inputs. Add `bool move_draining` and a `remote_move_drained(client)` predicate. Once `core_app_remote_input_done` is true, set the flag and stop creating new movement inputs; continue encoding/resending only the existing window. Successful exit and the existing EOF-to-OK conversion both require `move_last_tick == move_acked_tick`, zero wire pending inputs, and zero predictor pending real inputs (a zero-input scenario needs no predictor). Reuse the existing quit `io_timeout_ms`; timeout/early EOF remains an error rather than success. Active-scenario production and the eight-entry window are unchanged. Add a loopback assertion that final `acked_tick == last_tick`, alongside the existing nonzero convergence assertion.
+
 - [ ] **Step 4: Run focused GREEN and related regressions**
 
 ```bash
