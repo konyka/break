@@ -20,7 +20,7 @@ Thus the fixture lets the server User leave the close-range region before a dela
 
 ### A. Continue the existing W/S alternation for the whole scenario (selected)
 
-Preserve every event through tick 120, then continue the same one-tick W/S alternation through tick 1499. Add a deterministic envelope assertion to the sequence validator for every tick 31–1500. This retains nonzero speed for the spread term while keeping delayed launches in the proven close-range geometry.
+Preserve every event through tick 120, then continue the same one-tick W/S alternation through tick 1500 and quit at 1501. Add a deterministic envelope assertion to the sequence validator for every tick 31–1500. This retains nonzero speed for the spread term while keeping delayed launches in the proven close-range geometry.
 
 ### B. Stop movement after tick 120
 
@@ -34,7 +34,7 @@ Changing server aim to force hits would alter production behavior rather than fi
 
 - `test_core_app_remote_fire_spread.py` gains a fixture-envelope check in `check_sequence`, after collecting the real per-tick User trace and before shot-specific checks. For every tick 31 through 1500, require a record with `abs(y) <= 0.001` and `2.4 <= z <= 2.6`. Missing records and the first out-of-envelope position fail with the tick and coordinates.
 - The old fixture must fail this check deterministically at tick 121, even when its two shots happen to pass. This gives a behavioral RED independent of intermittent launch timing.
-- `core_app_remote_fire_view_server.scenario` preserves all events through `120 key w 1` and `120 key s 0`, then alternates odd ticks `key w 0`/`key s 1` and even ticks `key w 1`/`key s 0` through 1499, followed by `1500 quit`. The resulting file has 2973 lines.
+- `core_app_remote_fire_view_server.scenario` preserves all events through the base-ordered `120 key s 0` and `120 key w 1`, then alternates odd ticks `key w 0`/`key s 1` and even ticks `key w 1`/`key s 0` through 1500, followed by `1501 quit`. The resulting file has 2975 lines. Scenario quit is handled before `app_tick_level`, so `1500 quit` cannot produce the required tick-1500 User record; the extra even-tick input is also required to keep tick 1500 inside the envelope.
 - No production C/C++, protocol, weapon/spread formula, Snowflake, client scenario or asset changes are allowed. The shared fixture is used by production fire, spread, revive and sequence tests; all four must be rerun.
 - The envelope is a fixture invariant, not a claim that every possible spread shot must hit or that all network timing issues are solved. Existing launch tick, signed spread, inherited velocity and event-order assertions remain intact.
 

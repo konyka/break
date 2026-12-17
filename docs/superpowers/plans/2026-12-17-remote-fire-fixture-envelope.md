@@ -4,7 +4,7 @@
 
 **Goal:** Make the shared remote-fire server fixture retain its moving, close-range User geometry for the entire 1500-tick run, eliminating scheduler-dependent expired spread shots without changing production behavior.
 
-**Architecture:** Add a deterministic User-envelope assertion to the existing sequence validator, then extend the current one-tick W/S alternation through tick 1499. Preserve all existing scenario events through tick 120 and every production source file.
+**Architecture:** Add a deterministic User-envelope assertion to the existing sequence validator, then extend the current one-tick W/S alternation through tick 1500 and quit at 1501. Preserve all existing scenario events through tick 120 and every production source file.
 
 **Tech Stack:** Python 3 validator, core_app scenario fixtures, Snowflake production loopback, CMake/CTest, ASan+UBSan.
 
@@ -12,7 +12,7 @@
 
 - Follow `docs/superpowers/specs/2026-12-17-remote-fire-fixture-envelope-design.md`.
 - For every tick 31–1500 require a real User record with `abs(y) <= 0.001` and `2.4 <= z <= 2.6`. Old-fixture RED must identify tick 121 and z=2.63500094.
-- Preserve scenario events through `120 key w 1` / `120 key s 0`; alternate odd ticks `w=0,s=1` and even ticks `w=1,s=0` through 1499, then `1500 quit`. Final fixture has 2973 lines.
+- Preserve scenario events through the base-ordered `120 key s 0` / `120 key w 1`; alternate odd ticks `w=0,s=1` and even ticks `w=1,s=0` through 1500, then `1501 quit`. Final fixture has 2975 lines.
 - Do not change production C/C++, protocol, weapon/spread formula, Snowflake, client scenario or assets. Work on authorized `master` with TDD, documentation and independent review before pushing; no PR, new worktree or force-push.
 
 ---
@@ -67,23 +67,23 @@ from pathlib import Path
 path = Path("engine/tests/data/core_app_remote_fire_view_server.scenario")
 lines = path.read_text(encoding="utf-8").splitlines()
 prefix = lines[:-1]
-assert prefix[-2:] == ["120 key w 1", "120 key s 0"]
+assert prefix[-2:] == ["120 key s 0", "120 key w 1"]
 assert lines[-1] == "1500 quit"
 out = list(prefix)
-for tick in range(121, 1500):
+for tick in range(121, 1501):
     if tick % 2:
         out.extend((f"{tick} key w 0", f"{tick} key s 1"))
     else:
         out.extend((f"{tick} key w 1", f"{tick} key s 0"))
-out.append("1500 quit")
-assert len(out) == 2973
+out.append("1501 quit")
+assert len(out) == 2975
 path.write_text("\n".join(out) + "\n", encoding="utf-8")
 PY
 wc -l engine/tests/data/core_app_remote_fire_view_server.scenario
 git diff --check
 ```
 
-Require 2973 lines. The odd-tick events are `w=0,s=1`; even-tick events are `w=1,s=0`. Do not edit the client scenario or any C/C++ file.
+Require 2975 lines. The odd-tick events are `w=0,s=1`; even-tick events are `w=1,s=0`. The final quit is `1501 quit` because scenario quit is handled before `app_tick_level`, so `1500 quit` would leave no User record at tick 1500. Do not edit the client scenario or any C/C++ file.
 
 - [ ] **Step 4: Run GREEN and all scenarios using the fixture**
 
