@@ -1,0 +1,223 @@
+# Remote View Pitch Stance Limits Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Clamp the remote client's local view pitch to the CryENGINE stand/crouch (−80°..80°) or prone (−35°..45°) limits instead of a fixed ±80°.
+
+**Architecture:** Evaluate the held `crouch`/`prone` actions at the existing integration point in `core_app_remote_input.c` and clamp the stored pitch to the stance's reference range. Public input API, pitch units, BRCF layout, the server merge gate and network code stay unchanged.
+
+**Tech Stack:** C11, core_app remote input, BreakKernel action map, CMake/CTest, Snowflake+ASan+UBSan.
+
+## Global Constraints
+
+- Implement `docs/superpowers/specs/2026-12-20-remote-view-pitch-stance-design.md`; evidence is source-derived plus executed tests, not dynamic Cry parity.
+- Work from `/home/timeshift/opensource/break` on authorized `master`; no new worktree, PR, force-push or dependency.
+- Reference constants: stand/crouch −80°..80°, prone −35°..45° (`Game/GameDll/PlayerRotation.cpp:146-173`). Stance precedence is prone, then crouch, else stand, as in `core_app_simulation_intent`.
+- Positive pitch looks up; `rotate_pitch = -mouse_dy`; the 0.00333 × 45 radian scale and `cl_invertMouse` are unchanged.
+- Do not change the server merge limit (`CORE_APP_NET_VIEW_PITCH_LIMIT`), component 19/20 encoding, BRCF wire, public `core_app_remote_input_view_pitch` signature, Snowflake or network code.
+- Do not implement ladder, heavy-entity or prone-cylinder limits; Break has no such remote state. Keep that boundary in the documentation.
+- Obtain behavioral RED before the production change; do not weaken existing tests or change CTest registration count.
+
+## File structure
+
+- `engine/tests/data/core_app_remote_view_pitch_stance.scenario`: new real scenario fixture for the stance limits.
+- `engine/tests/test_core_app_remote_input.c`: one new real test beside the existing pitch tests.
+- `engine/apps/core_app/core_app_remote_input.c`: stance-derived clamp in `remote_input_integrate_yaw`.
+- Existing design/status documents and this plan: current behavior, executed evidence and remaining boundaries.
+
+---
+
+### Task 1: Stance-derived pitch limits
+
+**Files:**
+- Create: `engine/tests/data/core_app_remote_view_pitch_stance.scenario`
+- Modify: `engine/tests/test_core_app_remote_input.c`
+- Modify: `engine/apps/core_app/core_app_remote_input.c:38-64`
+
+**Interfaces:**
+- Consumes: `BreakKernelActionValue values[CORE_APP_ACTION_COUNT]`, `CORE_APP_ACTION_CROUCH`, `CORE_APP_ACTION_PRONE`, `core_app_remote_input_accept_snapshot`, `core_app_remote_input_view_pitch`, `snapshot_two_actors`.
+- Produces: a stored pitch always inside the stance's reference range; no new public function, field or wire change.
+
+- [ ] **Step 1: Add the scenario fixture**
+
+Create `engine/tests/data/core_app_remote_view_pitch_stance.scenario` with exactly this content:
+
+```text
+core-app-scenario 1
+seed 1
+fixed-dt-ns 16666667
+1 key c 1
+2 mouse-move 0 -100
+3 key z 1
+4 mouse-move 0 300
+5 key z 0
+6 key c 0
+20 quit
+```
+
+- [ ] **Step 2: Add the failing test**
+
+Add this test after `view_pitch_integrates_and_clamps_to_the_standing_limits` and register it immediately after that test:
+
+```c
+/* The reference clamps the pitch by stance (GetStanceAngleLimits): crouch
+ * keeps the standing -80..80, prone narrows it to -35..45 and takes
+ * precedence. Each integration re-clamps the stored pitch, so a pitch that
+ * was legal while crouching is pulled back once prone is held. */
+TEST(view_pitch_clamps_to_the_prone_limits_and_reclamps_on_stance_change) {
+    const char *path = CORE_APP_TEST_DATA_DIR "/core_app_remote_view_pitch_stance.scenario";
+    CoreAppRemoteInput *input = core_app_remote_input_create(path, NULL);
+    CoreAppSnapshot snapshot;
+    const double stand = 80.0 * 3.14159265358979323846 / 180.0;
+    const double prone_up = 45.0 * 3.14159265358979323846 / 180.0;
+    const double prone_down = -35.0 * 3.14159265358979323846 / 180.0;
+    f64 pitch = 0.0;
+    ASSERT_NOT_NULL(input);
+    snapshot = snapshot_two_actors(1u, 1u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    snapshot = snapshot_two_actors(1u, 2u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_view_pitch(input, &pitch), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(fabs(pitch - stand) < 1e-9);
+    snapshot = snapshot_two_actors(1u, 3u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_view_pitch(input, &pitch), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(fabs(pitch - prone_up) < 1e-9);
+    snapshot = snapshot_two_actors(1u, 4u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_view_pitch(input, &pitch), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(fabs(pitch - prone_down) < 1e-9);
+    snapshot = snapshot_two_actors(1u, 5u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_view_pitch(input, &pitch), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(fabs(pitch + stand) < 1e-9);
+    snapshot = snapshot_two_actors(1u, 6u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_view_pitch(input, &pitch), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(fabs(pitch + stand) < 1e-9);
+    core_app_remote_input_destroy(input);
+}
+```
+
+- [ ] **Step 3: Verify behavioral RED**
+
+```bash
+cmake --build build-predict -j16 --target test_core_app_remote_input && \
+  ./build-predict/test_core_app_remote_input
+```
+
+Expected: compile and link succeed; the new case fails at the first prone expectation (the old code leaves the pitch at +80°) while the existing 27 cases pass: **27 passed / 1 failed**. If a tick boundary or fixture line makes a different assertion fail first, report the actual output rather than adjusting the expected values.
+
+- [ ] **Step 4: Implement the stance-derived clamp**
+
+In `core_app_remote_input.c`, replace the fixed-limit macro and clamp block inside `remote_input_integrate_yaw`:
+
+```c
+/* The reference stance angle limits in radians (PlayerRotation.cpp:146-173):
+ * stand and crouch -80..80 degrees, prone -35..45 degrees. */
+#define CORE_APP_REMOTE_VIEW_PITCH_STAND_LIMIT (80.0 * 3.14159265358979323846 / 180.0)
+#define CORE_APP_REMOTE_VIEW_PITCH_PRONE_UP_LIMIT (45.0 * 3.14159265358979323846 / 180.0)
+#define CORE_APP_REMOTE_VIEW_PITCH_PRONE_DOWN_LIMIT (-35.0 * 3.14159265358979323846 / 180.0)
+```
+
+```c
+    {
+        const bool prone = values[CORE_APP_ACTION_PRONE].down;
+        const f64 upper = prone ? CORE_APP_REMOTE_VIEW_PITCH_PRONE_UP_LIMIT
+                                : CORE_APP_REMOTE_VIEW_PITCH_STAND_LIMIT;
+        const f64 lower = prone ? CORE_APP_REMOTE_VIEW_PITCH_PRONE_DOWN_LIMIT
+                                : -CORE_APP_REMOTE_VIEW_PITCH_STAND_LIMIT;
+        if (input->view_pitch > upper) {
+            input->view_pitch = upper;
+        } else if (input->view_pitch < lower) {
+            input->view_pitch = lower;
+        }
+    }
+    return BREAK_RUNTIME_OK;
+```
+
+Remove the old `CORE_APP_REMOTE_VIEW_PITCH_LIMIT` macro and its two-branch clamp. Do not touch the yaw integration, the scale constants or any other function.
+
+- [ ] **Step 5: Run GREEN and related regressions**
+
+```bash
+cmake --build build-predict -j16 --target test_core_app_remote_input test_core_app_actions
+./build-predict/test_core_app_remote_input
+./build-predict/test_core_app_actions
+ctest --test-dir build-predict --output-on-failure \
+  -R '^(test_core_app_remote_input|test_core_app_actions|test_core_app_network_remote_client_view|test_core_app_network_remote_input.*)$'
+```
+
+Expected: `test_core_app_remote_input` **28/28**, `test_core_app_actions` **4/4**, and the CTest selection green with no registration change. Verify the actual counts rather than assuming them.
+
+- [ ] **Step 6: Commit the tested change**
+
+```bash
+git add engine/apps/core_app/core_app_remote_input.c engine/tests/test_core_app_remote_input.c \
+  engine/tests/data/core_app_remote_view_pitch_stance.scenario
+git commit -m "core_app: clamp remote view pitch by stance"
+```
+
+### Task 2: Sanitizer, review, documentation and delivery
+
+**Files:**
+- Modify: `docs/design/input_extended.md`
+- Modify: `docs/design/ecs_snapshot_replication_aoi.md`
+- Modify: `docs/design/cryengine_parity.md`
+- Modify: `docs/design/core_app_integration.md`
+- Modify: `docs/Implementation_Status.md`
+- Modify: `docs/superpowers/plans/2026-12-20-remote-view-pitch-stance.md`
+
+**Interfaces:**
+- Consumes: the Task 1 commit and its executed RED/GREEN output.
+- Produces: sanitizer evidence, independent review, current documentation, final full gate and verified remote `master`.
+
+- [ ] **Step 1: Run Snowflake+ASan+UBSan focused verification**
+
+```bash
+cmake --build build-aoi-asan -j16 --target test_core_app_remote_input test_core_app_actions
+ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+  ./build-aoi-asan/test_core_app_remote_input
+ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+  ./build-aoi-asan/test_core_app_actions
+```
+
+Require **28/28** and **4/4** with no sanitizer or leak diagnostics.
+
+- [ ] **Step 2: Synchronize documentation with executed evidence**
+
+Append a dated section to each listed document: the stance limits now applied, the unchanged server gate, the exact constants, actual RED/GREEN and sanitizer counts, and the remaining ladder/heavy-entity/prone-cylinder boundary. Correct the statements that prone and ladder pitch limits are not done so they name only ladder, heavy-entity and prone-cylinder as remaining. Commit with `docs: record remote view pitch stance limits`.
+
+- [ ] **Step 3: Request independent review and resolve findings**
+
+Dispatch a fresh `coder` reviewer with the spec, this plan and the diff from `780aaa155bc9774a02fa5559d97a69272fd06c9b` to HEAD. Ask for review of the reference constants, sign convention, stance precedence, re-clamp behavior, unchanged server gate and wire, and test honesty. Resolve each Critical/Important with a failing regression and focused GREEN, then obtain a scoped rereview.
+
+- [ ] **Step 4: Run the final full gate on the exact final HEAD**
+
+```bash
+git status --short
+git diff --check
+cmake --build build-predict -j16
+ctest --test-dir build-predict --output-on-failure -j3
+ctest --test-dir build-predict \
+  -R '^(test_core_app_contract_compat|test_core_app_naming_contract|test_source_encoding)' \
+  --output-on-failure
+```
+
+Capture complete output and exit codes. The current expectation is **684 registered, 0 failures, 4 configuration skips**, then **3/3** contracts; report the actual result, including any timing-sensitive failure, rather than forcing the expected count. After committing the gate record, repeat the gate on that final documentation HEAD.
+
+- [ ] **Step 5: Push and verify remote identity**
+
+```bash
+git fetch origin
+git status --short
+git rev-list --left-right --count HEAD...origin/master
+git push origin master
+git fetch origin
+git status --short
+git rev-parse HEAD
+git rev-parse origin/master
+git rev-list --left-right --count HEAD...origin/master
+```
+
+Require a clean tree, identical local/remote SHA and left/right **0 0**. Do not mark the overall CryENGINE parity goal complete.
