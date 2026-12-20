@@ -4,9 +4,9 @@ fixed-dt-ns 16666667
 1 key c 1
 2 mouse-move 0 -100
 3 key z 1
-4 mouse-move 0 300
-5 key z 0
-6 key c 0
+4 key c 0
+5 mouse-move 0 300
+6 key z 0
 7 mouse-move 0 300
 8 key z 1
 9 key z 0

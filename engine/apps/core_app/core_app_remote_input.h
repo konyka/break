@@ -46,9 +46,9 @@ BreakRuntimeError core_app_remote_input_move(
 BreakRuntimeError core_app_remote_input_view_yaw(const CoreAppRemoteInput *input,
                                                  u32 *out_yaw);
 /* The local view pitch in radians: rotate_pitch integrated like the yaw and
- * clamped to the reference standing limits, +-80 degrees
- * (the reference stance angle limits). Positive looks up. INVALID on
- * NULL. */
+ * clamped to the reference stance limits (stand and crouch +-80 degrees,
+ * prone -35..45 degrees; the reference stance angle limits). Positive looks
+ * up. INVALID on NULL. */
 BreakRuntimeError core_app_remote_input_view_pitch(const CoreAppRemoteInput *input,
                                                    f64 *out_pitch);
 /* The reference cl_invertMouse: negates the rotate_pitch delta before it

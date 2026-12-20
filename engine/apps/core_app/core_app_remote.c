@@ -2358,7 +2358,7 @@ static BreakRuntimeError remote_send_view(CoreAppRemoteClient *client) {
         core_app_remote_input_view_pitch(client->input, &pitch_radians) != BREAK_RUNTIME_OK) {
         return BREAK_RUNTIME_OK;
     }
-    /* Radians to 1/65536 turns; the +-80 degree clamp keeps it in range. */
+    /* Radians to 1/65536 turns; the stance clamp (at most +-80 degrees) keeps it in range. */
     pitch = (i32)lround(pitch_radians / (2.0 * 3.14159265358979323846) * 65536.0);
     slot_yaw = (u32 *)world_get_component(client->presentation_world, own, 19u);
     slot_pitch = (i32 *)world_get_component(client->presentation_world, own, 20u);

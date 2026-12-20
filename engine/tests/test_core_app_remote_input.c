@@ -874,11 +874,12 @@ TEST(view_pitch_integrates_and_clamps_to_the_standing_limits) {
     core_app_remote_input_destroy(input);
 }
 
-/* The reference clamps the pitch by stance (GetStanceAngleLimits): crouch
- * keeps the standing -80..80, prone narrows it to -35..45 and takes
- * precedence. The clamp applies to the stored pitch plus this tick's delta,
- * so narrowing a stance pulls the pitch back, while releasing a stance
- * leaves an in-range pitch where it is. */
+/* The reference clamps the pitch by stance (GetStanceAngleLimits): stand and
+ * crouch keep -80..80, prone narrows it to -35..45. FigureOutStance tests
+ * crouch before prone, so crouch and prone held together keep the crouch
+ * range. The clamp applies to the stored pitch plus this tick's delta, so
+ * narrowing a stance pulls the pitch back, while releasing a stance leaves
+ * an in-range pitch where it is. */
 TEST(view_pitch_clamps_to_the_prone_limits_and_reclamps_on_stance_change) {
     const char *path = CORE_APP_TEST_DATA_DIR "/core_app_remote_view_pitch_stance.scenario";
     CoreAppRemoteInput *input = core_app_remote_input_create(path, NULL);
@@ -894,19 +895,21 @@ TEST(view_pitch_clamps_to_the_prone_limits_and_reclamps_on_stance_change) {
     ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
     ASSERT_EQ(core_app_remote_input_view_pitch(input, &pitch), BREAK_RUNTIME_OK);
     ASSERT_TRUE(fabs(pitch - stand) < 1e-9);
+    /* Crouch and prone both held: the reference stance is crouch. */
     snapshot = snapshot_two_actors(1u, 3u);
     ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
     ASSERT_EQ(core_app_remote_input_view_pitch(input, &pitch), BREAK_RUNTIME_OK);
-    ASSERT_TRUE(fabs(pitch - prone_up) < 1e-9);
+    ASSERT_TRUE(fabs(pitch - stand) < 1e-9);
+    /* Prone alone narrows the stored +80 without any mouse input. */
     snapshot = snapshot_two_actors(1u, 4u);
     ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
     ASSERT_EQ(core_app_remote_input_view_pitch(input, &pitch), BREAK_RUNTIME_OK);
-    ASSERT_TRUE(fabs(pitch - prone_down) < 1e-9);
-    /* Releasing prone and crouch moves nothing: -35 is inside the wider range. */
+    ASSERT_TRUE(fabs(pitch - prone_up) < 1e-9);
     snapshot = snapshot_two_actors(1u, 5u);
     ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
     ASSERT_EQ(core_app_remote_input_view_pitch(input, &pitch), BREAK_RUNTIME_OK);
     ASSERT_TRUE(fabs(pitch - prone_down) < 1e-9);
+    /* Releasing prone moves nothing: -35 is inside the wider range. */
     snapshot = snapshot_two_actors(1u, 6u);
     ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
     ASSERT_EQ(core_app_remote_input_view_pitch(input, &pitch), BREAK_RUNTIME_OK);

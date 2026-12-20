@@ -60,7 +60,11 @@ static BreakRuntimeError remote_input_integrate_yaw(CoreAppRemoteInput *input) {
                          (input->invert_mouse ? -CORE_APP_REMOTE_VIEW_YAW_SCALE
                                               : CORE_APP_REMOTE_VIEW_YAW_SCALE);
     {
-        const bool prone = values[CORE_APP_ACTION_PRONE].down;
+        /* The reference resolves the stance crouch first (FigureOutStance,
+         * PlayerInput.cpp:779-792), so crouch and prone held together keep
+         * the crouch range. */
+        const bool prone = !values[CORE_APP_ACTION_CROUCH].down &&
+                           values[CORE_APP_ACTION_PRONE].down;
         const f64 upper = prone ? CORE_APP_REMOTE_VIEW_PITCH_PRONE_UP_LIMIT
                                 : CORE_APP_REMOTE_VIEW_PITCH_STAND_LIMIT;
         const f64 lower = prone ? CORE_APP_REMOTE_VIEW_PITCH_PRONE_DOWN_LIMIT
