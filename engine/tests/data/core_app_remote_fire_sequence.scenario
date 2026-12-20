@@ -4,6 +4,6 @@ fixed-dt-ns 16666667
 55 mouse-move -8.3859663759487297 0
 60 key mouse-left 1
 60 key mouse-left 0
-80 key mouse-left 1
-80 key mouse-left 0
+90 key mouse-left 1
+90 key mouse-left 0
 400 quit
