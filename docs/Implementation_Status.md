@@ -17627,5 +17627,5 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **断言与生产代码**：没有放宽任何断言，也没有改动生产代码；检查器 `engine/tests/test_core_app_remote_fire_spread.py`、它的 driver、共享服务端 scenario、bindings 和 CMake 注册都相同。测试仍要求两个不同的权威发射 tick 且二者之间至少有一个 idle tick、八事件顺序、seeded 散布值和继承速度。
 - **Task 1 执行证据**：注册测试顺序运行 **60/60** 通过；三个并行 worker 的 **36/36** 通过，并且这 36 次里两个请求的 `view_tick` 都不相同（最小间隔 9 tick）；共享同一服务端 scenario 的四个测试 **4/4** 通过；注册测试数保持 684。
 - **旧间隔失败的原因**：客户端只把 scenario 事件应用到已呈现的快照帧为止，连接早期的帧很稀疏，20 tick 的间隔下两个边沿有时被应用在同一帧里。这些运行中服务端在同一 tick 或相邻 tick 发射了两个弹丸，共享的 event id 交错，检查器拒绝该次运行。这些运行里的生产行为是正确的。
-- **残余风险**：如果 tick 60 之后的第一帧在 tick 90 或更晚才到达，两个边沿仍可能合并；候选测量中没有出现（三个 worker 36 次、四个 worker 加并发 identity-directory 循环 60 次）。这样的运行会在检查器里显式失败，不会被静默接受。
+- **残余风险**：如果 tick 60 之后的第一帧在 tick 90 或更晚才到达，两个边沿仍可能合并；Task 1 的 36 次与任务前的 60 次候选测量中都没有出现。这样的运行会在检查器里显式失败，不会被静默接受。
 - **范围**：本切片只改一个测试夹具；切片级独立复审、完整门禁和远端交付尚未执行。

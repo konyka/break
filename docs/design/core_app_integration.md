@@ -3452,3 +3452,15 @@ Whole-slice review（2026-12-20）返回 **With fixes**，无 Critical。Importa
 剩余边界：梯子（−40°..80°）、抓重物把下限抬到 −35°、趴下圆柱限制未实现，因为远端客户端没有梯子、持物或 `raise_distance` 状态；参考的姿态状态机与有效性守卫（`Player.cpp:1298-1310`）也未实现，远端客户端只读本 tick 的 held 动作、没有既往姿态状态。
 
 **完整门禁（2026-12-20）**：在 `a44bcd8d` 上首跑失败——未过滤 CTest 为 684 项中 4 项失败（452.05 秒），三项合同中 2 项失败；失败项为 `test_core_app_checkout_attributes_dangling`、`test_core_app_naming_contract`、`test_core_app_contract_compat`、`test_core_app_ctest_config_contract`。门禁日志显示单一原因：本切片在 `core_app_remote_input.c` 的两处注释里写了参考源文件名，而 `core_app` 中性角色命名合同禁止 `core_app` 源码出现旧角色词；不是时序失败，也不是既有缺陷。`8e552312` 把两处注释改为引用参考函数名 `GetStanceAngleLimits` 与 `FigureOutStance`（仅注释，合同与测试未改）；`d660def8` 改写了计划 Task 5 段落里一处引用合同 CJK 违禁词的句子。全新独立评审 `agent-936` 核验该修复波：生产改动仅注释、去注释后的对象代码与基线逐字节相同、扫描范围内无违禁词、合同通过、无新破坏。在 `d660def8` 上复跑：构建退出码 0，未过滤 CTest **684 项全部通过、0 失败（570.04 秒）**，4 项按配置跳过，三项合同 **3/3（54.30 秒）**。本段改变了文档 HEAD，推送前在该 HEAD 上再跑一次完整门禁，其结果不在仓库内回写。
+
+## 补充（2026-12-20）：连续两发夹具的第二发边沿移至 tick 90
+
+`test_core_app_network_remote_input_fire_sequence` 的客户端夹具 `engine/tests/data/core_app_remote_fire_sequence.scenario` 只移动了第二发边沿：tick 80 的按下与松开改为 tick 90。tick 55 的视角输入、tick 60 的第一发边沿和 tick 400 的 quit 不变。上节 2026-12-17 的“tick 60、80 各产生一次点击”是该日的历史。
+
+检查器、其驱动、共享服务端场景、绑定文件和 CMake 注册均未改动，没有放宽任何断言：仍要求两个不同的权威发射 tick、其间至少一个 idle tick、精确八事件顺序、seeded 散布值和继承速度；生产代码未改动。Task 1 实测：顺序 60/60 通过，三个并行 worker 36/36 通过且 36 次里两个请求的 `view_tick` 都不相同，共用服务端场景的四个兄弟测试 4/4，注册数仍为 684。
+
+旧间距失败的原因：客户端只把场景事件应用到已呈现的快照帧，早期帧稀疏，20 tick 间距下两个边沿有时落进同一帧，服务端在同一或相邻 tick 发射两发，共享 event id 交错，检查器判红；这些运行里生产行为本身正确。
+
+残余风险：如果 tick 60 之后的第一帧在 tick 90 或更晚才到达，两个边沿仍可能合并；Task 1 的 36 次与任务前的 60 次候选测量中都没有出现。这样的运行会在检查器里显式失败，不会被静默接受。
+
+本切片只改一个测试夹具；切片级独立评审、完整门禁和远端交付尚未执行。

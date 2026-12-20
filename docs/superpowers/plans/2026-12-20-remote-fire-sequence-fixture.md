@@ -20,7 +20,7 @@
 
 ## File structure
 
-- `engine/tests/data/core_app_remote_fire_sequence.scenario`: the only production-side file changed, a test fixture.
+- `engine/tests/data/core_app_remote_fire_sequence.scenario`: the only file changed under `engine/`, a test fixture; no production code changed.
 - `docs/superpowers/plans/2026-12-20-remote-fire-sequence-fixture.md`: this plan's execution record.
 - Dated documentation that names the tick-60/tick-80 edges: updated in Task 2.
 
@@ -145,7 +145,7 @@ The commit must contain exactly one file and the working tree must be clean.
 
 **Files:**
 - Modify: `docs/superpowers/plans/2026-12-20-remote-fire-sequence-fixture.md`
-- Modify: `docs/design/items_weapons.md` (the 2026-12-17 section that describes the sequence test as two clicks at ticks 60/80, near line 518), `docs/design/cryengine_parity.md` (the `CRY-NETWORK-REMOTE-SPREAD-SEQUENCE-001` entry near line 939) and `docs/Implementation_Status.md` (the 2026-12-17 sequence entry near line 17388). Leave the REVIVE entries alone: their tick-60/tick-80 batches belong to a different test and stay as history.
+- Modify: `docs/design/items_weapons.md` (the 2026-12-17 section that describes the sequence test as two clicks at ticks 60/80, near line 518), `docs/design/cryengine_parity.md` (the `CRY-NETWORK-REMOTE-SPREAD-SEQUENCE-001` entry near line 939) and `docs/Implementation_Status.md` (the 2026-12-17 sequence entry near line 17388). Leave the REVIVE entries alone: their tick-60/tick-80 batches belong to a different test and stay as history. `docs/design/core_app_integration.md` (the 2026-12-17 section `连续远端散布序列`, near line 3220) was added after the whole-slice review found it still stated the old spacing.
 
 **Interfaces:**
 - Consumes: the Task 1 commit and its executed evidence.
@@ -157,7 +157,9 @@ The commit must contain exactly one file and the working tree must be clean.
 
 In each listed document, append a dated note that the sequence fixture's second edge moved from tick 80 to tick 90, state the measured pass counts from Task 1, and state that no assertion was relaxed and no production code changed. Preserve the dated history of the earlier statements instead of rewriting them. Do not claim a complete gate, review or delivery. Commit with `docs: record remote fire sequence fixture timing`.
 
-- [ ] **Step 2: Obtain an independent review**
+- [x] **Step 2: Obtain an independent review**
+
+  Actual result: a fresh independent reviewer returned Ready to merge: Yes with no Critical/Important and six Minors; Minors 1–3 (the fourth document, the phase attribution, the plan wording) are fixed by this commit; Minor 4 (the post-change residual rate is bounded only from above at 0 of 96 runs) is reported in the handoff; Minors 5–6 (second-shot inherited velocity is zero in most passing runs, a pre-existing condition; the design's offset sign convention differs from the reviewer's recomputation while the magnitudes agree) stay deferred.
 
 Dispatch a fresh `coder` reviewer with the design, this plan and the diff from `54a2b0c82107aa6faa6ace4b991fcd58fade8ab7` to HEAD. Ask it to verify that only the fixture changed, that no assertion or driver was relaxed, that the executed evidence supports the change, and that the documentation matches the code. Resolve any Critical/Important with a failing test before continuing.
 
