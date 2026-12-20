@@ -417,7 +417,7 @@ git commit -m "docs: record Lua scalar float numbers"
 
 Dispatch a fresh `coder` reviewer with the spec, plan and exact changed-file list. Request source-fidelity review of both marshalling directions, the raw setter witness, actual paused-local coverage, exact expected values, unchanged public layout, raw-probe/test-only isolation and excluded numeric protocols. Run `git diff --stat 2676320c185e728601347b6d166ffb11bd4ac7a1..HEAD` and review all code changes, not only the last commit. Resolve each Critical/Important with a new failing regression and focused GREEN before continuing; obtain a scoped rereview for each fix wave. Minor observations may be explicitly deferred with rationale, but cannot be silently dropped.
 
-- [ ] **Step 4: Run the final full gate on the exact final HEAD**
+- [x] **Step 4: Run the final full gate on the exact final HEAD**
 
 ```bash
 git status --short
@@ -498,10 +498,24 @@ The existing vendored-Lua `tmpnam` linker warning observed in the earlier focuse
 
 The runtime, debug-binding, parity, core-app integration, implementation-status, design-spec, and this plan's current-state documentation were synchronized in this documentation commit. Earlier table-number statements about arbitrary scalar/path f64 precision are explicitly time-bounded history. The five conversion points, canonical representation, exact literals, fixture corrections, actual counts, raw-probe isolation, unchanged ABI/raw-probe/protocol/frame-`dt` boundaries, and the sanitizer/nm evidence are recorded without a full-gate or delivery claim.
 
-**PENDING:** Step 4 full ordinary build, unfiltered CTest and three final contracts on the required final HEAD; Step 5 push and remote identity verification. No full CTest, push, or final delivery result is prefilled here.
+**PENDING:** Step 5 push and remote identity verification. No push or final delivery result is prefilled here.
 
 ### Task 4 Step 3: whole-slice review and fix wave (2026-12-20)
 
 A fresh whole-slice reviewer (`agent-925`) reviewed the complete `2676320c..f2646e4a` change set and returned **With fixes**: no Critical, one Important, one Minor. The Important finding was that the named/pinned `echo` assertions are canonicalized by result extraction, so removing only the scalar push conversion left the test green. The Minor finding was that two new references named `CryScriptSystem/IScriptSystem.h` instead of the verified `CryCommon/IScriptSystem.h`.
 
 The fix wave is test-and-documentation only. The existing scalar test gained a chunk `capture(value)` function; named and pinned calls pass each non-exact input to it, and the unchanged raw VM probe `break_lua_test_module_env_number` reads the module-environment value Lua actually received. Removing only the push cast (`(lua_Number)value->as.n`) produced **38 passed / 1 failed** at the raw captured value; restoring `(lua_Number)(f32)value->as.n` left `engine/src/script/break_lua_value.c` byte-identical (SHA-256 `85df5ae0e7e16106c73bce0bf58cdf50bcdcc438891938c536262930a245f32c`) and returned value **39/39** and table **14/14**. The Snowflake+ASan+UBSan `test_break_lua_value` target was rebuilt and passed **39/39** with `detect_leaks=1` and UBSan halt-on-error; the earlier seven-binary **285/285** run was not repeated for this test-only change. Both citation paths were corrected. Because the fix was implemented by the controller after two implementer subagent infrastructure failures, a scoped rereview was mandatory. The reviewer session that produced the findings could not be resumed, so a fresh independent reviewer (`agent-926`) examined the fix diff and judged both findings **ADDRESSED**, with no new Critical/Important breakage, no production or raw-probe change, no weakened assertion and unchanged test count. The reviewer verified the mechanism structurally and did not itself execute the push-only mutation; the **38/1** RED remains the controller's own executed evidence. One out-of-scope observation, the pre-existing bare `IScriptSystem.h:101-124` citation at `docs/design/cryengine_parity.md:973`, is deferred as a Minor outside this slice.
+
+### Task 4 Step 4: complete gate on reviewed code HEAD `1a04f1af` (2026-12-20)
+
+Commands actually executed, with full output captured to files and exit codes checked:
+
+```bash
+cmake --build build-predict -j16
+ctest --test-dir build-predict --output-on-failure -j3
+ctest --test-dir build-predict \
+  -R '^(test_core_app_contract_compat|test_core_app_naming_contract|test_source_encoding)' \
+  --output-on-failure
+```
+
+Result on clean committed HEAD `1a04f1afc5ea8a38f05bc9736e8c58b147260b3a`: build exit 0; unfiltered CTest **684 registered = 680 PASS + 4 configuration SKIP + 0 FAIL (485.59 seconds, `-j3`)**, with the four skips `test_d3d12_dependency_gate`, `test_core_app_nm_missing`, `test_core_app_nm_unsupported`, `test_core_app_nm_symbol_missing_unsupported`; the three contracts **3/3 PASS (47.21 seconds)**; `git diff --check` and `git status --short` clean. An earlier run of the same commands (502.72 seconds, same four skips) was **not** accepted as gate evidence because its background pipeline printed only `tail -25` and dropped the outer summary and exit code; `LastTest.log` then held only the nested one-test record. This run is the complete gate on the reviewed code HEAD, not the final documentation-HEAD repetition, which follows after this evidence is committed.
