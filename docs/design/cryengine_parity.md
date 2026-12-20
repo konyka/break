@@ -1235,3 +1235,18 @@ Break 现在在客户端集成点对齐站立/蹲伏/趴下三项（`engine/apps
 未实现：梯子下限、抓重物下限、趴下圆柱限制，因为 Break 的远端客户端没有梯子、持物或 `raise_distance` 状态；参考的姿态状态机与有效性守卫（`Player.cpp:1298-1310`）也未实现，Break 在集成点只读本 tick 的 held 动作、没有既往姿态状态。证据等级为 source-derived + unit/focused/sanitizer；不含姿态状态机、胶囊、动画、移动速度、服务端姿态、渲染相机、动态 Cry 对照、跨机或原生 Windows/macOS 验证，长期 CryENGINE parity 目标继续 active。
 
 **完整门禁（2026-12-20）**：在 `a44bcd8d` 上首跑失败——未过滤 CTest 为 684 项中 4 项失败（452.05 秒），三项合同中 2 项失败；失败项为 `test_core_app_checkout_attributes_dangling`、`test_core_app_naming_contract`、`test_core_app_contract_compat`、`test_core_app_ctest_config_contract`。门禁日志显示单一原因：本切片在 `core_app_remote_input.c` 的两处注释里写了参考源文件名，而 `core_app` 中性角色命名合同禁止 `core_app` 源码出现旧角色词；不是时序失败，也不是既有缺陷。`8e552312` 把两处注释改为引用参考函数名 `GetStanceAngleLimits` 与 `FigureOutStance`（仅注释，合同与测试未改）；`d660def8` 改写了计划 Task 5 段落里一处引用合同 CJK 违禁词的句子。全新独立评审 `agent-936` 核验该修复波：生产改动仅注释、去注释后的对象代码与基线逐字节相同、扫描范围内无违禁词、合同通过、无新破坏。在 `d660def8` 上复跑：构建退出码 0，未过滤 CTest **684 项全部通过、0 失败（570.04 秒）**，4 项按配置跳过，三项合同 **3/3（54.30 秒）**。本段改变了文档 HEAD，推送前在该 HEAD 上再跑一次完整门禁，其结果不在仓库内回写。
+
+
+## 2026-12-20：连续两发夹具的第二发边沿移至 tick 90
+
+`CRY-NETWORK-REMOTE-SPREAD-SEQUENCE-001` 对应的客户端夹具 `engine/tests/data/core_app_remote_fire_sequence.scenario` 只移动了第二发边沿：tick 80 的按下与松开改为 tick 90。tick 55 的视角输入、tick 60 的第一发边沿和 tick 400 的 quit 不变。
+
+没有放宽任何断言，也没有改动生产代码：检查器 `engine/tests/test_core_app_remote_fire_spread.py`、它的 driver、共享服务端 scenario、bindings 和 CMake 注册都相同。测试仍要求两个不同的权威发射 tick 且二者之间至少有一个 idle tick、八事件顺序、seeded 散布值和继承速度。
+
+Task 1 的执行证据：注册测试顺序运行 **60/60** 通过；三个并行 worker 的 **36/36** 通过，并且这 36 次里两个请求的 `view_tick` 都不相同（最小间隔 9 tick）；共享同一服务端 scenario 的四个测试 **4/4** 通过；注册测试数保持 684。
+
+旧间隔失败的原因：客户端只把 scenario 事件应用到已呈现的快照帧为止，连接早期的帧很稀疏，20 tick 的间隔下两个边沿有时被应用在同一帧里。这些运行中服务端在同一 tick 或相邻 tick 发射了两个弹丸，共享的 event id 交错，检查器拒绝该次运行。这些运行里的生产行为是正确的。
+
+残余风险：如果 tick 60 之后的第一帧在 tick 90 或更晚才到达，两个边沿仍可能合并；候选测量中没有出现（三个 worker 36 次、四个 worker 加并发 identity-directory 循环 60 次）。这样的运行会在检查器里显式失败，不会被静默接受。
+
+本切片只改一个测试夹具。

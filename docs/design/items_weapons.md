@@ -560,3 +560,18 @@ Task 1 直接证据为 RED **26/1**（`ASSERT_FALSE(ready)`）及 GREEN remote-i
 最终共享服务端 scenario 保留原 214 行前缀（末尾为 `120 key s 0`、`120 key w 1`），tick **121–1500** 按奇数 `w=0,s=1`、偶数 `w=1,s=0` 交替，末尾为 **`1501 quit`**，精确 **2975 行**。持续非零速度继续覆盖 `speed_m`，同时保持近距几何。中间 2973 行版本四场景仅 3/4，sequence 报 `fixture missing User tick 1500`；仅改 quit=1501 后又报 tick 1500 z=2.38000083 越界。quit 先于 `app_tick_level`，所以最终必须加入 tick-1500 的偶数输入并在 1501 退出。Task 1 最终 sequence **1/1**、fire/spread/revive/sequence **4/4**、相关选择 **16/16**。
 
 本步 sequence 精确重复 **20/20 PASS（50.04 秒）**；Snowflake+ASan+UBSan 四场景 **4/4 PASS（CTest 2.85 秒）**，启用 leak detection 与 UBSan halt，无诊断。生产 C/C++、武器/瞄准/散布公式、协议、Snowflake、客户端 scenario 和资产均未改变，只有 validator、服务端 fixture 与文档变更。该结果不表示所有发射时序问题已解决；本步未执行完整 CTest、最终合同或远端交付。
+
+
+## 补充（2026-12-20）：连续两发夹具的第二发边沿移至 tick 90
+
+`test_core_app_network_remote_input_fire_sequence` 的客户端夹具 `engine/tests/data/core_app_remote_fire_sequence.scenario` 只移动了第二发边沿：tick 80 的按下与松开改为 tick 90。tick 55 的视角输入、tick 60 的第一发边沿和 tick 400 的 quit 不变。
+
+没有放宽任何断言，也没有改动生产代码：检查器 `engine/tests/test_core_app_remote_fire_spread.py`、它的 driver、共享服务端 scenario、bindings 和 CMake 注册都相同。测试仍要求两个不同的权威发射 tick 且二者之间至少有一个 idle tick、八事件顺序、seeded 散布值和继承速度。
+
+Task 1 的执行证据：注册测试顺序运行 **60/60** 通过；三个并行 worker 的 **36/36** 通过，并且这 36 次里两个请求的 `view_tick` 都不相同（最小间隔 9 tick）；共享同一服务端 scenario 的四个测试 **4/4** 通过；注册测试数保持 684。
+
+旧间隔失败的原因：客户端只把 scenario 事件应用到已呈现的快照帧为止，连接早期的帧很稀疏，20 tick 的间隔下两个边沿有时被应用在同一帧里。这些运行中服务端在同一 tick 或相邻 tick 发射了两个弹丸，共享的 event id 交错，检查器拒绝该次运行。这些运行里的生产行为是正确的。
+
+残余风险：如果 tick 60 之后的第一帧在 tick 90 或更晚才到达，两个边沿仍可能合并；候选测量中没有出现（三个 worker 36 次、四个 worker 加并发 identity-directory 循环 60 次）。这样的运行会在检查器里显式失败，不会被静默接受。
+
+本切片只改一个测试夹具。

@@ -35,7 +35,9 @@
 - Consumes: the registered CTest `test_core_app_network_remote_input_fire_sequence`, the checker `engine/tests/test_core_app_remote_fire_spread.py`, the driver `engine/tests/test_core_app_remote_input_fire.cmake`.
 - Produces: a fixture whose two fire edges are applied in different presented frames; no change to any assertion, driver, registration or production source.
 
-- [ ] **Step 1: Record the RED evidence**
+- [x] **Step 1: Record the RED evidence**
+
+  Actual result: the saved traces were present, so no reproduction was needed. The checker exits 1 on all eight captured failing traces (`fail-w1-1`, `fail-w1-3`, `fail-w1-4`, `fail-w2-11`, `fail-w2-12`, `fail-w3-1`, `fail-w3-8`, `fail-w3-12`) with first line `remote fire spread: missing or out-of-order event: event=network_client_combat kind=damage event_id=3 ...`, and exits 0 on the captured passing trace `/tmp/pitch-seq-fail/pass-run-30`. The failing run `fail-w1-1` sent both requests with `view_tick=82` (`1@82 2@82`); the passing run sent `1@77 2@87`.
 
 RED exists before any change: with the committed fixture the registered test fails intermittently, and eight captured failing traces make the checker exit 1 while one captured passing trace exits 0. Record in the report the commands and the first line of checker output for at least one captured failing trace, for example:
 
@@ -47,7 +49,9 @@ RED exists before any change: with the committed fixture the registered test fai
 
 Expected: exit 1 with `remote fire spread: missing or out-of-order event: event=network_client_combat kind=damage event_id=3`. If those saved traces are absent, reproduce RED by running the registered test repeatedly until it fails and copy that run's `server.trace` and `production.trace` from `build-predict/core_app_network_remote_input_fire_sequence/` before changing the fixture.
 
-- [ ] **Step 2: Apply the fixture edit**
+- [x] **Step 2: Apply the fixture edit**
+
+  Actual result: `git diff` showed exactly two changed lines, `80 key mouse-left 1` and `80 key mouse-left 0` becoming `90 key mouse-left 1` and `90 key mouse-left 0` (`2 insertions(+), 2 deletions(-)`). The tick-55 mouse move, the tick-60 first edge and the tick-400 quit are unchanged.
 
 Replace the full content of `engine/tests/data/core_app_remote_fire_sequence.scenario` with exactly:
 
@@ -65,7 +69,9 @@ fixed-dt-ns 16666667
 
 `git diff` must show exactly two changed lines: `80 key mouse-left 1` and `80 key mouse-left 0` become tick 90.
 
-- [ ] **Step 3: Run the registered test repeatedly**
+- [x] **Step 3: Run the registered test repeatedly**
+
+  Actual result: 60 of 60 sequential runs passed (about 2.75 s each, about 166 s in total). 36 of 36 runs with three parallel workers passed with no `FAIL` line (about 32 s in total); a hand re-check of all 36 saved trace pairs gave `checker_failures=0 same_or_wrong_count=0 distinct_ok=36`. Every one of the 36 parallel runs sent its two requests with different `view_tick` values (first send 60–88, second send 90–101); the smallest gap was 9 ticks (`1@81 2@90`). All `build-predict/_pitch_seq_fix_*` directories were removed afterwards.
 
 ```bash
 cd /home/timeshift/opensource/break
@@ -111,7 +117,9 @@ Expected: every line shows two sends with different view ticks, for example `1@7
 rm -rf build-predict/_pitch_seq_fix_*
 ```
 
-- [ ] **Step 4: Run the sibling tests that share the server scenario**
+- [x] **Step 4: Run the sibling tests that share the server scenario**
+
+  Actual result: 4 of 4 passed (`test_core_app_network_remote_input_fire` 2.75 s, `test_core_app_network_remote_input_fire_spread` 2.75 s, `test_core_app_network_remote_input_revive` 2.76 s, `test_core_app_network_remote_projectile_production` 0.28 s), `100% tests passed, 0 tests failed out of 4`. Registration count: `Total Tests: 684`.
 
 ```bash
 ctest --test-dir build-predict --output-on-failure \
@@ -121,7 +129,9 @@ ctest --test-dir build-predict -N | tail -1
 
 Expected: 4 of 4 pass and `Total Tests: 684`.
 
-- [ ] **Step 5: Commit the fixture change**
+- [x] **Step 5: Commit the fixture change**
+
+  Actual result: commit `19723c6c72b3ebe9db1c5f638f33721aed13697f` (`test: separate the remote fire sequence edges`) contains exactly one file, `engine/tests/data/core_app_remote_fire_sequence.scenario`, and the working tree was clean afterwards. `git diff HEAD^ HEAD -- engine/tests/test_core_app_remote_fire_spread.py engine/tests/test_core_app_remote_input_fire.cmake engine/tests/data/core_app_remote_fire_view_server.scenario engine/CMakeLists.txt` is empty.
 
 ```bash
 git add engine/tests/data/core_app_remote_fire_sequence.scenario
@@ -141,7 +151,9 @@ The commit must contain exactly one file and the working tree must be clean.
 - Consumes: the Task 1 commit and its executed evidence.
 - Produces: current documentation, independent review, the complete gate and verified remote `master`.
 
-- [ ] **Step 1: Update the documentation with executed evidence**
+- [x] **Step 1: Update the documentation with executed evidence**
+
+  Actual result: a new final section was appended to `docs/design/items_weapons.md`, `docs/design/cryengine_parity.md` and `docs/Implementation_Status.md` stating the tick-80 to tick-90 move, the Task 1 measured counts (60/60 sequential, 36/36 with three workers with distinct `view_tick` in all 36, 4/4 siblings, 684 registered), that no assertion was relaxed and no production code changed, the reason the old spacing failed, the residual coalescing risk and the one-fixture scope. The dated 2026-12-17 statements and the REVIVE entries were left as history. The slice-level independent review, the complete gate and the remote delivery are not executed and are not claimed.
 
 In each listed document, append a dated note that the sequence fixture's second edge moved from tick 80 to tick 90, state the measured pass counts from Task 1, and state that no assertion was relaxed and no production code changed. Preserve the dated history of the earlier statements instead of rewriting them. Do not claim a complete gate, review or delivery. Commit with `docs: record remote fire sequence fixture timing`.
 
