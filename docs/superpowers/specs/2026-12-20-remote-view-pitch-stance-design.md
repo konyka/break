@@ -5,6 +5,8 @@
 
 ## Current gap
 
+> **Superseded history (2026-12-20).** The gap described in this section was closed by commit `9a785098` (`core_app: clamp remote view pitch by stance`): the client pitch is now clamped by stance (stand/crouch −80°..80°, prone −35°..45°, prone first) and the fixed `CORE_APP_REMOTE_VIEW_PITCH_LIMIT` macro no longer exists. This paragraph and the reference-source notes below are kept as the design-time record; the current contract is the **Contract** section below, which is unchanged.
+
 The remote client's local view pitch is integrated from `rotate_pitch` and clamped to a fixed ±80° (`CORE_APP_REMOTE_VIEW_PITCH_LIMIT` in `engine/apps/core_app/core_app_remote_input.c`). The documentation records prone and ladder limits as not done (`docs/design/input_extended.md` 2026-12-14 section, `docs/design/ecs_snapshot_replication_aoi.md:750`).
 
 The CryENGINE source at `~/opensource/game_engine/CryENGINE_FullCode_PC_v3_1_2_1742` was checked directly:

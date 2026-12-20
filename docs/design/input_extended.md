@@ -168,7 +168,7 @@ Completion evidence distinguishes real implementation and fake/device tests from
 
 测试：默认表两项用例与 `rotate_yaw_reads_the_mouse_x_delta` 中新增的俯仰断言（`mouse_dy = 5` 得 `delta = -5`，偏航为 0）先 RED 后 GREEN；input/action/kernel/runtime/remote/合同/命名相关 71/71。把绑定轴改成 0 的变异 RED。
 
-**俯仰积分**：客户端每个快照帧把 `rotate_pitch` 的 `delta` 乘以与偏航相同的 `0.00333 × 45` 弧度加到本地俯仰，然后夹到 ±80°。参考 `CPlayerRotation::ClampAngles`（`PlayerRotation.cpp:465`）按 `GetStanceAngleLimits`（第 146 行）夹取，站立与蹲伏都是 −80°..80°；趴下（−35°..45°）、梯子、抓重物的限制依赖 Break 尚未有的姿态，未做。接口 `core_app_remote_input_view_pitch`（弧度，正值向上看）。测试 `view_pitch_integrates_and_clamps_to_the_standing_limits`（`core_app_remote_view_pitch.scenario`：`mouse-move 0 -2` 得 `2 × 0.14985`，再 `-100` 夹到 +80°，`+300` 夹到 −80°）先 RED 后 GREEN；`ctest -L core_app` 全绿。
+**俯仰积分**：客户端每个快照帧把 `rotate_pitch` 的 `delta` 乘以与偏航相同的 `0.00333 × 45` 弧度加到本地俯仰。2026-12-14 当时记录为“然后夹到 ±80°……趴下（−35°..45°）、梯子、抓重物的限制依赖 Break 尚未有的姿态，未做”，这是该日的历史；2026-12-20 起改为按姿态夹取（站立/蹲伏 −80°..80°、趴下 −35°..45°，趴下优先），当前合同见文末“补充（2026-12-20）：远端视角俯仰的姿态限制”。参考 `CPlayerRotation::ClampAngles`（`PlayerRotation.cpp:465`）按 `GetStanceAngleLimits`（第 146 行）夹取，站立与蹲伏都是 −80°..80°，趴下是 −35°..45°；仍未做的是梯子、抓重物下限和趴下圆柱限制，它们依赖 Break 尚未有的姿态。接口 `core_app_remote_input_view_pitch`（弧度，正值向上看）。测试 `view_pitch_integrates_and_clamps_to_the_standing_limits`（`core_app_remote_view_pitch.scenario`：`mouse-move 0 -2` 得 `2 × 0.14985`，再 `-100` 夹到 +80°，`+300` 夹到 −80°）先 RED 后 GREEN；`ctest -L core_app` 全绿。
 
 **反转鼠标**：参考 `cl_invertMouse`（CVar 表第 101 行，默认 0）在 `OnActionRotatePitch` 里把俯仰增量取反，偏航不受影响。Break 在网络构建中注册布尔 CVar `cl.invert_mouse`（默认假），启动锁定后读入 `CoreAppRemoteConfig.invert_mouse`，远端客户端创建输入时调用 `core_app_remote_input_set_invert_mouse`。测试 `invert_mouse_negates_the_pitch_only`（同一 scenario 下 `mouse-move 0 -2` 得 `-2 × 0.14985`）先编译失败 RED 后 GREEN；去掉取反的变异 RED；`test_core_app_target_contract` 的网络构建 CVar 数从 5 改为 6，并新增 `+cl.invert_mouse=1` 的运行用例。载具里的同一 CVar（参考 `VehicleClient.cpp:234`）跟随 Break 载具输入另行处理，未做。
 
@@ -180,7 +180,7 @@ Completion evidence distinguishes real implementation and fake/device tests from
 
 `CORE_APP_ACTION_CROUCH` 和 `CORE_APP_ACTION_PRONE` 追加在既有 action 枚举之后，旧枚举值不变。默认文本增加 `crouch key c 0 1` 与 `prone key z 0 1`，因此动作总数为 13；平台常量测试同步覆盖这两个键。部分 override 文件不替换这两个动作时保留默认绑定，按名字替换时遵循既有合并规则。
 
-`core_app_simulation_intent` 读取 held actions，prone 优先于 crouch，二者都未按下为站立。该 stance 当前只用于武器散布，不改变移动、触摸、视角、跳跃、载具或角色姿态。`test_core_app_actions` 为 4/4，`test_input_bindings` 为 13/13，普通和 ASan+UBSan 均通过。
+`core_app_simulation_intent` 读取 held actions，prone 优先于 crouch，二者都未按下为站立。2026-12-16 当时该 stance 只用于武器散布，不改变移动、触摸、视角、跳跃、载具或角色姿态；2026-12-20 起 stance 也决定远端客户端视角俯仰的夹取范围（见文末“补充（2026-12-20）：远端视角俯仰的姿态限制”），移动、触摸、跳跃、载具和角色姿态仍不受影响。`test_core_app_actions` 为 4/4，`test_input_bindings` 为 13/13，普通和 ASan+UBSan 均通过。
 
 
 ## 补充（2026-12-17）：视角驱动远端开火方向
@@ -248,3 +248,16 @@ Completion evidence distinguishes real implementation and fake/device tests from
 当前 test-only `4757c8a4b1bc71dba1fdd6971d4d9b6e4c2fe201` 要求至少 8 个 rotated samples、first/last full-trajectory `moved_x>5` 和 **`2 * abs(moved_z) < moved_x`**，保留全部 rotated/no-unrotated wire 断言。`agent-917` 确认 ADDRESSED、无新破坏；这是测量修正，不是生产变化或削弱方向要求。普通 turn/level **2/2（0.58/0.62 秒）**、turn **20/20（12.92 秒）**、Snowflake ASan+UBSan turn/level **2/2（0.94/0.79 秒，无诊断）**。
 
 Controller 随后在 clean committed HEAD `4757c8a4` 取得 **684 registered = 680 PASS + 4 configuration SKIP + 0 FAIL（227.91 秒）** 和三项 contracts **3/3（48.18 秒）**，diff/status 干净，Task 2 Step 3 在该最新 code HEAD 完成。既有 prediction mirror、tuple trace、`refresh_result`、stable projectile fixture 与此前 gate 证据保留；中间 fire-sequence、246/255 和其它时序观察不删除。Step 4 最终 documentation-HEAD 门禁和 Step 5 远端身份仍 PENDING，无渲染/GPU、CI、动态 Cry、原生平台、跨机或完整 CryENGINE parity 结论。
+
+
+## 补充（2026-12-20）：远端视角俯仰的姿态限制
+
+**当前合同**：`remote_input_integrate_yaw`（`engine/apps/core_app/core_app_remote_input.c:48-75`）在把本 tick 的 `rotate_pitch` 增量加到本地俯仰之后，按本 tick 求值出的 held 动作夹取：站立与蹲伏 −80°..80°，趴下 −35°..45°，趴下优先于蹲伏，否则站立（与 `core_app_simulation_intent` 的 prone > crouch > stand 相同）。常量是同文件 38-42 行的 `CORE_APP_REMOTE_VIEW_PITCH_STAND_LIMIT`、`CORE_APP_REMOTE_VIEW_PITCH_PRONE_UP_LIMIT`、`CORE_APP_REMOTE_VIEW_PITCH_PRONE_DOWN_LIMIT`（弧度），原固定 `CORE_APP_REMOTE_VIEW_PITCH_LIMIT` 已删除。参考是 `CPlayerRotation::GetStanceAngleLimits`（`PlayerRotation.cpp:146-173`）与 `ClampAngles`（`PlayerRotation.cpp:465-480`）。
+
+**夹取对象与重夹**：夹取作用于“已存俯仰 + 本 tick 增量”，与参考每帧夹取 `currentViewPitch + m_deltaAngles.x` 相同，鼠标增量每帧清零（`PlayerInput.cpp:773`）。因此收窄姿态会把已存俯仰拉回最近的合法值（站立时合法的 +80° 在按下趴下后的下一帧变成 +45°，不需要鼠标输入），而松开姿态不会移动已在更宽范围内的俯仰（−35° 松开趴下后保持 −35°，只有继续向下移动才到 −80°）。上段 2026-12-14 的“然后夹到 ±80°”与 2026-12-16 的“stance 不改变视角”是各自日期的历史。
+
+**未改变**：偏航积分、`0.00333 × 45` 弧度比例、`cl.invert_mouse` 分支、`core_app_remote_input_view_pitch` 的签名与单位（弧度，正值向上看）、组件 19/20 编码、BRCF 布局、Snowflake 与网络代码都没有变化。服务端组件 20 合并门仍是固定 ±80°（`|值| ≤ 14564`，`core_app_net_transport.c:114,1399`），没有随客户端姿态变化；趴下范围落在该门之内。
+
+**实测证据**：新测试 `view_pitch_clamps_to_the_prone_limits_and_reclamps_on_stance_change`（`engine/tests/test_core_app_remote_input.c:882-929`，fixture `engine/tests/data/core_app_remote_view_pitch_stance.scenario`）。RED（恢复固定 ±80° 夹取后）：**27 passed / 1 failed / 28 total**，失败在第一个趴下期望 `test_core_app_remote_input.c:900: fabs(pitch - prone_up) < 1e-9 is false`。GREEN：`test_core_app_remote_input` **28/28**、`test_core_app_actions` **4/4**。Snowflake+ASan+UBSan（`build-aoi-asan`，Snowflake `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`，C flags `-fsanitize=address,undefined -fno-omit-frame-pointer`，`ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`）：**28/28** 与 **4/4**，退出码 0，无 AddressSanitizer/LeakSanitizer/UBSan 或 leak 诊断。
+
+**剩余边界**：梯子（−40°..80°）、抓重物把下限抬到 −35°、以及 `g_proneAimAngleRestrict_Enable` 后的趴下圆柱限制仍未实现，因为 Break 的远端客户端没有梯子、持物或 `raise_distance` 状态。本切片只交付站立/蹲伏/趴下的俯仰限制，不含姿态状态机、胶囊、动画、移动速度变化、服务端姿态、渲染相机、动态 Cry 对照、跨机或原生 Windows/macOS 验证；CryENGINE parity 长期目标继续 active。

@@ -38,7 +38,7 @@
 - Consumes: `BreakKernelActionValue values[CORE_APP_ACTION_COUNT]`, `CORE_APP_ACTION_CROUCH`, `CORE_APP_ACTION_PRONE`, `core_app_remote_input_accept_snapshot`, `core_app_remote_input_view_pitch`, `snapshot_two_actors`.
 - Produces: a stored pitch always inside the stance's reference range; no new public function, field or wire change.
 
-- [ ] **Step 1: Add the scenario fixture**
+- [x] **Step 1: Add the scenario fixture**
 
 Create `engine/tests/data/core_app_remote_view_pitch_stance.scenario` with exactly this content:
 
@@ -58,7 +58,7 @@ fixed-dt-ns 16666667
 20 quit
 ```
 
-- [ ] **Step 2: Add the failing test**
+- [x] **Step 2: Add the failing test**
 
 Add this test after `view_pitch_integrates_and_clamps_to_the_standing_limits` and register it immediately after that test:
 
@@ -118,7 +118,7 @@ TEST(view_pitch_clamps_to_the_prone_limits_and_reclamps_on_stance_change) {
 }
 ```
 
-- [ ] **Step 3: Verify behavioral RED**
+- [x] **Step 3: Verify behavioral RED**
 
 ```bash
 cmake --build build-predict -j16 --target test_core_app_remote_input && \
@@ -127,7 +127,7 @@ cmake --build build-predict -j16 --target test_core_app_remote_input && \
 
 Expected: compile and link succeed; the new case fails at the first prone expectation (the old code leaves the pitch at +80°) while the existing 27 cases pass: **27 passed / 1 failed**. If a tick boundary or fixture line makes a different assertion fail first, report the actual output rather than adjusting the expected values. When the production change is already present in the working tree, re-establish RED by temporarily restoring the fixed ±80° clamp with an exact Edit, running the test, and then restoring the stance clamp; never use a destructive checkout.
 
-- [ ] **Step 4: Implement the stance-derived clamp**
+- [x] **Step 4: Implement the stance-derived clamp**
 
 In `core_app_remote_input.c`, replace the fixed-limit macro and clamp block inside `remote_input_integrate_yaw`:
 
@@ -157,7 +157,7 @@ In `core_app_remote_input.c`, replace the fixed-limit macro and clamp block insi
 
 Remove the old `CORE_APP_REMOTE_VIEW_PITCH_LIMIT` macro and its two-branch clamp. Do not touch the yaw integration, the scale constants or any other function.
 
-- [ ] **Step 5: Run GREEN and related regressions**
+- [x] **Step 5: Run GREEN and related regressions**
 
 ```bash
 cmake --build build-predict -j16 --target test_core_app_remote_input test_core_app_actions
@@ -169,7 +169,7 @@ ctest --test-dir build-predict --output-on-failure \
 
 Expected: `test_core_app_remote_input` **28/28**, `test_core_app_actions` **4/4**, and the CTest selection green with no registration change. Verify the actual counts rather than assuming them.
 
-- [ ] **Step 6: Commit the tested change**
+- [x] **Step 6: Commit the tested change**
 
 ```bash
 git add engine/apps/core_app/core_app_remote_input.c engine/tests/test_core_app_remote_input.c \
@@ -191,7 +191,7 @@ git commit -m "core_app: clamp remote view pitch by stance"
 - Consumes: the Task 1 commit and its executed RED/GREEN output.
 - Produces: sanitizer evidence, independent review, current documentation, final full gate and verified remote `master`.
 
-- [ ] **Step 1: Run Snowflake+ASan+UBSan focused verification**
+- [x] **Step 1: Run Snowflake+ASan+UBSan focused verification**
 
 ```bash
 cmake --build build-aoi-asan -j16 --target test_core_app_remote_input test_core_app_actions
@@ -203,15 +203,15 @@ ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
 
 Require **28/28** and **4/4** with no sanitizer or leak diagnostics.
 
-- [ ] **Step 2: Synchronize documentation with executed evidence**
+- [x] **Step 2: Synchronize documentation with executed evidence**
 
 Append a dated section to each listed document: the stance limits now applied, the unchanged server gate, the exact constants, actual RED/GREEN and sanitizer counts, and the remaining ladder/heavy-entity/prone-cylinder boundary. Correct the statements that prone and ladder pitch limits are not done so they name only ladder, heavy-entity and prone-cylinder as remaining. Commit with `docs: record remote view pitch stance limits`.
 
-- [ ] **Step 3: Request independent review and resolve findings**
+- [ ] **Step 3: Request independent review and resolve findings** — PENDING (whole-slice review not yet dispatched; controller-owned)
 
 Dispatch a fresh `coder` reviewer with the spec, this plan and the diff from `780aaa155bc9774a02fa5559d97a69272fd06c9b` to HEAD. Ask for review of the reference constants, sign convention, stance precedence, re-clamp behavior, unchanged server gate and wire, and test honesty. Resolve each Critical/Important with a failing regression and focused GREEN, then obtain a scoped rereview.
 
-- [ ] **Step 4: Run the final full gate on the exact final HEAD**
+- [ ] **Step 4: Run the final full gate on the exact final HEAD** — PENDING (full CTest gate not run)
 
 ```bash
 git status --short
@@ -225,7 +225,7 @@ ctest --test-dir build-predict \
 
 Capture complete output and exit codes. The current expectation is **684 registered, 0 failures, 4 configuration skips**, then **3/3** contracts; report the actual result, including any timing-sensitive failure, rather than forcing the expected count. After committing the gate record, repeat the gate on that final documentation HEAD.
 
-- [ ] **Step 5: Push and verify remote identity**
+- [ ] **Step 5: Push and verify remote identity** — PENDING (not pushed; delivery not claimed)
 
 ```bash
 git fetch origin
