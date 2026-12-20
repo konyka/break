@@ -211,7 +211,7 @@ Append a dated section to each listed document: the stance limits now applied, t
 
 A fresh whole-slice reviewer (`agent-930`) reviewed `4f34e36c..24f0f58f` and returned **Ready to merge: Yes** with no Critical/Important and three Minors: crouch is not distinguished from stand by the test, two comments outside the changed file still describe the fixed clamp, and the reference stance precedence is a state machine. The controller then verified the third Minor against the CryENGINE source and found it is a real behavioral divergence, not wording: `FigureOutStance` checks `ACTION_CROUCH` before `ACTION_PRONE` and `OnActionProne` leaves `ACTION_CROUCH` set, so crouch and prone held together keep the crouch range in the reference, while the delivered clamp applied the prone range and the committed test asserted that. Task 3 below corrects it with a failing test before delivery; the stale comments are corrected in the same wave.
 
-- [ ] **Step 4: Run the final full gate on the exact final HEAD** — PENDING (full CTest gate not run)
+- [x] **Step 4: Run the final full gate on the exact final HEAD**
 
 ```bash
 git status --short
@@ -225,7 +225,9 @@ ctest --test-dir build-predict \
 
 Capture complete output and exit codes. The current expectation is **684 registered, 0 failures, 4 configuration skips**, then **3/3** contracts; report the actual result, including any timing-sensitive failure, rather than forcing the expected count. After committing the gate record, repeat the gate on that final documentation HEAD.
 
-- [ ] **Step 5: Push and verify remote identity** — PENDING (not pushed; delivery not claimed)
+Actual result: the first run on `a44bcd8d` failed (4 of 684; contracts 2 of 3) for the naming-contract reason recorded in Task 5; the rerun on `d660def8` passed 684/684 with 4 configuration skips and 3/3 contracts. See the gate record at the end of this plan.
+
+- [ ] **Step 5: Push and verify remote identity** — runs after the repeated gate on the documentation HEAD that records Step 4; this commit does not claim its own push
 
 ```bash
 git fetch origin
@@ -425,11 +427,13 @@ Require **28/28** and **4/4** with no sanitizer or leak diagnostics.
 
 In each listed document, replace the statement that prone takes precedence over crouch with the reference crouch-first order (`FigureOutStance`, `PlayerInput.cpp:779-792`; `OnActionProne` does not clear `ACTION_CROUCH`), state that crouch and prone held together keep the crouch range, and record `core_app_simulation_intent`'s prone-first order for weapon spread as an open item outside this slice. Update the executed RED/GREEN and sanitizer counts to the Task 3 and Task 4 Step 1 runs. Keep the ladder, heavy-entity, prone-cylinder and stance-state-machine boundaries. Mark only completed steps in this plan. Commit with `docs: correct remote view pitch stance order`.
 
-- [ ] **Step 3: Obtain a scoped rereview of the correction** — PENDING (scoped rereview not requested)
+- [x] **Step 3: Obtain a scoped rereview of the correction**
 
 Dispatch a fresh `coder` reviewer with the Task 3 diff from `24f0f58f` to HEAD, the design and this plan. Ask it to verify the crouch-first order against the CryENGINE source, the RED/GREEN evidence, the comment-only changes in the header and `core_app_remote.c`, the unchanged server gate and wire, and the documentation wording. Resolve any Critical/Important with a failing test before continuing.
 
-- [ ] **Step 4: Run the final full gate on the exact final HEAD** — PENDING (full CTest gate not run)
+Actual result: a fresh independent reviewer (`agent-934`) confirmed the crouch-first order against the CryENGINE source, verified all five items (reference fidelity, RED/GREEN evidence, comment-only changes, unchanged surfaces, documentation wording) and found no new breakage; it judged the correction ready for the complete gate.
+
+- [x] **Step 4: Run the final full gate on the exact final HEAD**
 
 ```bash
 git status --short
@@ -443,7 +447,9 @@ ctest --test-dir build-predict \
 
 Capture complete output and exit codes. The current expectation is **684 registered, 0 failures, 4 configuration skips**, then **3/3** contracts; report the actual result, including any timing-sensitive failure, rather than forcing the expected count. After committing the gate record, repeat the gate on that final documentation HEAD.
 
-- [ ] **Step 5: Push and verify remote identity** — PENDING (not pushed; delivery not claimed)
+Actual result: the first run on `a44bcd8d` failed (4 of 684; contracts 2 of 3) for the naming-contract reason recorded in Task 5; the rerun on `d660def8` passed 684/684 with 4 configuration skips and 3/3 contracts. See the gate record at the end of this plan.
+
+- [ ] **Step 5: Push and verify remote identity** — runs after the repeated gate on the documentation HEAD that records Step 4; this commit does not claim its own push
 
 ```bash
 git fetch origin
@@ -481,4 +487,24 @@ Both comments were reworded to cite the reference function names (`GetStanceAngl
 
 `test_core_app_remote_input` passed 28/28, and `test_core_app_naming_contract`, `test_core_app_contract_compat`, `test_core_app_ctest_config_contract` and `test_core_app_checkout_attributes_dangling` passed 4/4. The grep for the forbidden tokens over `engine/apps/core_app/*.c|*.h` and `engine/tests/test_core_app_*.c` printed nothing.
 
-- [ ] **Step 4: Rerun the complete gate on the resulting HEAD** — PENDING (full gate not rerun)
+- [x] **Step 4: Rerun the complete gate on the resulting HEAD** — rerun on `d660def8`: 684/684, 4 configuration skips, contracts 3/3; see the gate record at the end of this plan.
+
+### Gate record: failure on `a44bcd8d`, fix and passing rerun on `d660def8` (2026-12-20)
+
+Commands, with complete output captured to files and exit codes checked:
+
+```bash
+cmake --build build-predict -j16
+ctest --test-dir build-predict --output-on-failure -j3
+ctest --test-dir build-predict \
+  -R '^(test_core_app_contract_compat|test_core_app_naming_contract|test_source_encoding)' \
+  --output-on-failure
+```
+
+First run on clean committed `a44bcd8d`: build exit 0; unfiltered CTest **99% tests passed, 4 tests failed out of 684 (452.05 seconds)**; contracts **2 failed out of 3 (55.27 seconds)**. The four failed entries were `test_core_app_checkout_attributes_dangling`, `test_core_app_naming_contract`, `test_core_app_contract_compat` and `test_core_app_ctest_config_contract`; `test_source_encoding` passed. The gate log shows one cause: the comments this slice added in `engine/apps/core_app/core_app_remote_input.c` named the reference source files, which the neutral-role naming contract forbids in `core_app` sources. This was not a timing failure and not a pre-existing defect.
+
+Fix: `8e552312` reworded the two comments to cite the reference function names `GetStanceAngleLimits` and `FigureOutStance`; the contract and its tests were not edited. `d660def8` reworded one line of the Task 5 section above, which had quoted the forbidden CJK role spellings and made `test_repo_naming_contract` fail. A fresh independent reviewer (`agent-936`) verified the fix wave: comment-only production change with identical comment-stripped object code, no forbidden token in the scanned sources, contracts passing, no new breakage.
+
+Rerun on clean committed `d660def8`: build exit 0; unfiltered CTest **100% tests passed, 0 tests failed out of 684 (570.04 seconds)**, with the four configuration skips `test_d3d12_dependency_gate`, `test_core_app_nm_missing`, `test_core_app_nm_unsupported` and `test_core_app_nm_symbol_missing_unsupported`; contracts **3/3 PASS (54.30 seconds)** — `test_core_app_naming_contract` 0.85 s, `test_core_app_contract_compat` 52.90 s, `test_source_encoding` 0.54 s; all exit codes 0; HEAD unchanged after the gate.
+
+This record changes the documentation HEAD. The complete gate is repeated on the resulting commit before the push; that repeated result is recorded outside this file.
