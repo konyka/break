@@ -83,6 +83,9 @@ static const char kChunkNumberLiteral[] =
     "    if which == 1 then return 16777217 end\n"
     "    if which == 2 then return 0.1 end\n"
     "    return -16777219\n"
+    "end\n"
+    "function capture(value)\n"
+    "    captured = value\n"
     "end\n";
 
 static const char kChunkThree[] =
@@ -290,6 +293,8 @@ TEST(call_numbers_use_reference_float_representation)
     BreakLuaValue arg;
     BreakLuaValue ret;
     u32 echo_ref = UINT32_MAX;
+    u32 capture_ref = UINT32_MAX;
+    double captured = 0.0;
     ASSERT_NOT_NULL(rt);
     ASSERT_EQ(break_lua_runtime_load_module(rt, "e", kChunkEcho,
                                             chunk_len(kChunkEcho)),
@@ -298,6 +303,8 @@ TEST(call_numbers_use_reference_float_representation)
                                             chunk_len(kChunkNumberLiteral)),
               BREAK_LUA_OK);
     ASSERT_EQ(break_lua_runtime_ref_function(rt, "e", "echo", &echo_ref),
+              BREAK_LUA_OK);
+    ASSERT_EQ(break_lua_runtime_ref_function(rt, "n", "capture", &capture_ref),
               BREAK_LUA_OK);
     for (u32 i = 0u; i < 3u; ++i) {
         arg = value_number(inputs[i]);
@@ -311,6 +318,20 @@ TEST(call_numbers_use_reference_float_representation)
                   BREAK_LUA_OK);
         ASSERT_EQ(ret.type, BREAK_LUA_VALUE_NUMBER);
         ASSERT_EQ(ret.as.n, expected[i]);
+        /* Raw observation of the argument Lua actually received: result
+         * extraction would otherwise canonicalize a missing push conversion. */
+        ASSERT_EQ(break_lua_runtime_call(rt, "n", "capture", &arg, 1u, NULL, 0u),
+                  BREAK_LUA_OK);
+        captured = 0.0;
+        ASSERT_TRUE(break_lua_test_module_env_number(rt, "n", "captured",
+                                                     &captured));
+        ASSERT_EQ(captured, expected[i]);
+        ASSERT_EQ(break_lua_runtime_call_ref(rt, capture_ref, &arg, 1u, NULL, 0u),
+                  BREAK_LUA_OK);
+        captured = 0.0;
+        ASSERT_TRUE(break_lua_test_module_env_number(rt, "n", "captured",
+                                                     &captured));
+        ASSERT_EQ(captured, expected[i]);
         arg = value_number((double)(i + 1u));
         memset(&ret, 0, sizeof(ret));
         ASSERT_EQ(break_lua_runtime_call(rt, "n", "literal", &arg, 1u, &ret, 1u),
@@ -318,6 +339,7 @@ TEST(call_numbers_use_reference_float_representation)
         ASSERT_EQ(ret.type, BREAK_LUA_VALUE_NUMBER);
         ASSERT_EQ(ret.as.n, expected[i]);
     }
+    ASSERT_EQ(break_lua_runtime_unref_function(rt, capture_ref), BREAK_LUA_OK);
     ASSERT_EQ(break_lua_runtime_unref_function(rt, echo_ref), BREAK_LUA_OK);
     assert_stack_balanced(rt);
     break_lua_runtime_destroy(rt);

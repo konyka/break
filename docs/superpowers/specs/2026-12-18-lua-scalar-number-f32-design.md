@@ -1,7 +1,7 @@
 # Lua scalar/path number canonical f32 design
 
 **Date:** 2026-12-18
-**Status:** Tasks 1–3 and Task 4 Stage A sanitizer/current-documentation evidence complete; independent whole-slice review, final full gate and delivery remain pending under the continuing CryENGINE parity goal
+**Status:** Tasks 1–3, Task 4 Stage A sanitizer/current-documentation evidence, and the whole-slice review with its test/documentation fix wave complete; scoped rereview of the fix, final full gate and delivery remain pending under the continuing CryENGINE parity goal
 
 ## Context and purpose
 
@@ -9,7 +9,7 @@ The preceding table-number slice established canonical float storage for bounded
 
 The CryENGINE source snapshot at `~/opensource/game_engine/CryENGINE_FullCode_PC_v3_1_2_1742` was checked directly:
 
-- `CryScriptSystem/IScriptSystem.h:101-124` stores `ScriptAnyValue::number` as `float`.
+- `CryCommon/IScriptSystem.h:101-124` stores `ScriptAnyValue::number` as `float`.
 - `CryScriptSystem/ScriptSystem.cpp:1561-1563,1617-1621` converts `lua_tonumber` to `float` in both automatic and typed `ToAny` branches.
 - `CryScriptSystem/ScriptSystem.cpp:1511-1513` pushes the stored float in `PushAny`.
 - `CryScriptSystem/ScriptSystem.cpp:1771-1776` and `ScriptTable.cpp:137-179` route host global/table-any writes through `PushAny`.
@@ -62,7 +62,7 @@ The bounded table builder and table-return conversions are already canonical and
 
 ## TDD and acceptance criteria
 
-1. Add a real scalar test that exercises named `echo`, pinned `echo`, and direct Lua number literals. Use exact hand-derived expectations: `16777217.0 -> 16777216.0`, `0.1 -> 0.100000001490116119384765625`, and `-16777219.0 -> -16777220.0`. Verify host-built argument -> push -> Lua -> extraction as well as direct literals, and an empty Lua stack. `0.1f` is `13421773 * 2^-27`; the two integers use ties-to-even at the f32 boundary. Expected values must be written as independent literals, not computed by the production conversion.
+1. Add a real scalar test that exercises named `echo`, pinned `echo`, and direct Lua number literals. Use exact hand-derived expectations: `16777217.0 -> 16777216.0`, `0.1 -> 0.100000001490116119384765625`, and `-16777219.0 -> -16777220.0`. Verify host-built argument -> push -> Lua -> extraction as well as direct literals, and an empty Lua stack. `0.1f` is `13421773 * 2^-27`; the two integers use ties-to-even at the f32 boundary. Expected values must be written as independent literals, not computed by the production conversion. Named and pinned argument pushes must also be observed raw: a chunk `capture(value)` function stores the argument in its module environment and the unchanged raw VM probe reads it, because result extraction alone would canonicalize a missing push conversion.
 2. Add a real module test covering both global/table number setters, scalar call readback, raw-VM environment observation, path reads, the same three non-exact doubles, setter-failure preservation, and stack balance. Existing path type and NIL/zero-on-error coverage remains unchanged.
 3. Add a debug-local test using the real chunk-defined `raw_number` function. Its raw Lua statement `local value = 0.1` must execute before a breakpoint on the following `return value`; call it with no host arguments and inspect the actual paused `value` local. Require `0.100000001490116119384765625` for both the local's host representation and the returned NUMBER, a valid call stack, and an empty Lua stack after completion. The initial proposed paused `inner(value)` fixture with host input `0.1` was invalid for behavioral RED: Task 1's scalar push had already canonicalized that argument before the pause, so the old debug extraction passed 10/10 and could not expose a missing debug conversion. The raw chunk local remains noncanonical until debug extraction; the corrected fixture produced the required 9 passed / 1 failed RED.
 4. Build and run the tests before production changes. Require exactly the new cases to fail behaviorally while the pre-slice baseline value **38**, module **28**, table **14**, and debug **9** cases remain green. Expected GREEN counts are value **39/39**, module **29/29**, table **14/14**, debug **10/10**. Counts are acceptance targets, not prewritten results; actual results are recorded below.
@@ -85,4 +85,6 @@ For Task 3, the initial masked host-input fixture unexpectedly passed **10/10** 
 
 Task 4 Step 1 rebuilt all seven targets in `build-aoi-asan` with Snowflake `c72c6285fac34bd0e0f5c5086a1eb0468156d53d` and actual C flags containing `-fsanitize=address,undefined`. Sequential execution with `ASAN_OPTIONS=detect_leaks=1` and `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` produced the same seven counts, **285/285 total**, with no sanitizer or leak diagnostics. `nm -A -g --defined-only` showed neither `break_lua_test_lua_state` nor `break_lua_test_userdata_ref_count` in production `libbreak_lua.a`; the test archive positive control exports both. The existing vendored-Lua `tmpnam` linker warning is pre-existing.
 
-The five conversion points and all ABI/raw-probe/protocol/frame-`dt` boundaries remain exactly those stated above. This record covers only Tasks 1–3 and Task 4 Steps 1–2. Task 4 Step 3 independent whole-slice review, Step 4 final full build/unfiltered CTest/three contracts, and Step 5 push/remote identity remain pending; no final delivery or broader CryENGINE parity is claimed.
+The five conversion points and all ABI/raw-probe/protocol/frame-`dt` boundaries remain exactly those stated above.
+
+Whole-slice review (2026-12-20): a fresh reviewer returned **With fixes**, with no Critical finding, one Important and one Minor. The Important finding was that named/pinned `echo` results are canonicalized by result extraction, so removing only the scalar push conversion left the test green. The fix adds a chunk `capture(value)` function to the existing scalar test and observes the argument Lua actually received, for named and pinned calls, through the unchanged raw VM probe. Removing only the push cast then produced **38 passed / 1 failed** at the raw captured value; the production file was restored byte-identically (SHA-256 `85df5ae0e7e16106c73bce0bf58cdf50bcdcc438891938c536262930a245f32c`) and the suite returned to value **39/39** and table **14/14**. The targeted Snowflake+ASan+UBSan value binary was rebuilt and passed **39/39** with no sanitizer or leak diagnostics; the earlier seven-binary **285/285** run was not repeated for this test-only change. The Minor finding corrected two new citations from `CryScriptSystem/IScriptSystem.h` to the verified `CryCommon/IScriptSystem.h`. The fix wave contains no production change. Scoped rereview of the fix, the final full gate and remote delivery remain pending.

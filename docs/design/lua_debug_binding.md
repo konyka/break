@@ -233,4 +233,6 @@ Task 3 `6bace1e1596cb4be04309041f8cbfce2a3f2ad9f` 的最初 paused `inner(value)
 
 Task 4 Stage A 使用 Snowflake `c72c6285fac34bd0e0f5c5086a1eb0468156d53d` 的 `build-aoi-asan`（实际 C flags 含 `-fsanitize=address,undefined`）重建七目标，以 `ASAN_OPTIONS=detect_leaks=1` 和 `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` 顺序运行，七组分别为 **39/39、14/14、29/29、10/10、4/4、40/40、149/149**，合计 **285/285**，无 sanitizer/leak 诊断。production `libbreak_lua.a` 的 `nm -A -g --defined-only` 检查无 `break_lua_test_lua_state` 与 `break_lua_test_userdata_ref_count`，test archive 正对照导出二者。预存 vendored-Lua `tmpnam` linker warning 未修改。
 
-frame `dt`/`delta_seconds` 仍逐字传递，raw VM probes、ECS/config、其它 numeric protocols、table keys/vector/raw diagnostics、core_app 资产/场景/物理值、网络和 Snowflake 均保持原合同。本步没有执行 Task 4 Step 3 whole-slice review、Step 4 full gate 或 Step 5 push/remote identity，三项均 PENDING；动态 Cry、原生 Windows/macOS 与完整 CryENGINE parity 也不由本证据宣称。
+frame `dt`/`delta_seconds` 仍逐字传递，raw VM probes、ECS/config、其它 numeric protocols、table keys/vector/raw diagnostics、core_app 资产/场景/物理值、网络和 Snowflake 均保持原合同。
+
+Whole-slice review（2026-12-20）返回 **With fixes**，无 Critical。Important：named/pinned `echo` 的结果由返回端 take 规范化，单独移除 scalar push cast 时原测试仍绿。修复在既有 scalar 测试中加入 chunk `capture(value)`，用未改动的 raw VM probe 直接观察 Lua 实际收到的 named 与 pinned 参数；仅移除 push cast 为 **38/1**，逐字节恢复后 value **39/39**、table **14/14**，Snowflake+ASan+UBSan value **39/39** 且无诊断。Minor：两处新引用目录更正为 `CryCommon/IScriptSystem.h`。fix wave 不含生产改动；scoped rereview、Step 4 full gate 与 Step 5 push/remote identity 仍 PENDING，动态 Cry、原生 Windows/macOS 与完整 CryENGINE parity 也不由本证据宣称。
