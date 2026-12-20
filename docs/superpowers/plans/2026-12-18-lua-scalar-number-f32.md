@@ -433,7 +433,7 @@ Require a clean committed tree and **684 registered, 0 failures, 4 configuration
 
 After this first complete gate, append its actual result, exact reviewed base SHA, independent-review outcome and any timing observation to the plan and current status/parity documents, check off only completed steps, and commit that evidence. Then rerun this entire step's build, unfiltered CTest and three contracts on that final documentation HEAD. Do not edit the committed documentation afterward merely to describe the last repeated gate; the next slice may record its final identity.
 
-- [ ] **Step 5: Push and verify remote identity**
+- [x] **Step 5: Push and verify remote identity**
 
 ```bash
 git fetch origin
@@ -498,7 +498,7 @@ The existing vendored-Lua `tmpnam` linker warning observed in the earlier focuse
 
 The runtime, debug-binding, parity, core-app integration, implementation-status, design-spec, and this plan's current-state documentation were synchronized in this documentation commit. Earlier table-number statements about arbitrary scalar/path f64 precision are explicitly time-bounded history. The five conversion points, canonical representation, exact literals, fixture corrections, actual counts, raw-probe isolation, unchanged ABI/raw-probe/protocol/frame-`dt` boundaries, and the sanitizer/nm evidence are recorded without a full-gate or delivery claim.
 
-**PENDING:** Step 5 push and remote identity verification. No push or final delivery result is prefilled here.
+Step 5 has since executed; see the delivery record below.
 
 ### Task 4 Step 3: whole-slice review and fix wave (2026-12-20)
 
@@ -519,3 +519,16 @@ ctest --test-dir build-predict \
 ```
 
 Result on clean committed HEAD `1a04f1afc5ea8a38f05bc9736e8c58b147260b3a`: build exit 0; unfiltered CTest **684 registered = 680 PASS + 4 configuration SKIP + 0 FAIL (485.59 seconds, `-j3`)**, with the four skips `test_d3d12_dependency_gate`, `test_core_app_nm_missing`, `test_core_app_nm_unsupported`, `test_core_app_nm_symbol_missing_unsupported`; the three contracts **3/3 PASS (47.21 seconds)**; `git diff --check` and `git status --short` clean. An earlier run of the same commands (502.72 seconds, same four skips) was **not** accepted as gate evidence because its background pipeline printed only `tail -25` and dropped the outer summary and exit code; `LastTest.log` then held only the nested one-test record. This run is the complete gate on the reviewed code HEAD, not the final documentation-HEAD repetition, which follows after this evidence is committed.
+
+### Task 4 Step 5: final documentation-HEAD gate and remote delivery (2026-12-20)
+
+The complete gate was repeated on clean committed HEAD `2b47fb9a34b154fcc4e65c68f399f4f328ca9534` with the same three commands and captured exit codes:
+
+- Build: exit 0.
+- Unfiltered CTest `-j3`: **684 registered = 680 PASS + 4 configuration SKIP + 0 FAIL (459.35 seconds)**, same four skips.
+- Contracts: **3/3 PASS (46.57 seconds)**, exit 0.
+- HEAD was unchanged after the gate.
+
+Remote identity: `git fetch origin` showed 10 commits ahead and 0 behind; `git push origin master` exited 0 (`2676320c..2b47fb9a`); after a re-fetch the tree was clean, local and `origin/master` were both `2b47fb9a34b154fcc4e65c68f399f4f328ca9534`, and the left/right count was **0 0**.
+
+This record, the corrected status lines and the corrected bare citation at `docs/design/cryengine_parity.md:973` change the documentation HEAD again. The complete gate is therefore run once more on the resulting commit before the next push; the overall CryENGINE parity goal remains active.
