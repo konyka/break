@@ -466,7 +466,7 @@ Require a clean tree, identical local/remote SHA and left/right **0 0**. Do not 
 - Modify: `docs/superpowers/plans/2026-12-20-remote-view-pitch-stance.md`
 
 **Interfaces:**
-- Consumes: the `core_app` neutral-role naming contract (`engine/tests/test_core_app_naming_contract.cmake:140-141,215-219`), which scans every `engine/apps/core_app/*.c|*.h` and `engine/tests/test_core_app_*.c` file and forbids `player`, `Player`, `PLAYER`, `enemy`, `Enemy`, `ENEMY`, `玩家`, `敌人`, `游戏`.
+- Consumes: the `core_app` neutral-role naming contract (`engine/tests/test_core_app_naming_contract.cmake:140-141,215-219`), which scans every `engine/apps/core_app/*.c|*.h` and `engine/tests/test_core_app_*.c` file and forbids the legacy role words for the controlled unit and the pursuing unit in lower, capitalized and upper case, plus their CJK spellings. Those CJK spellings are not quoted here, because `test_repo_naming_contract` scans this plan as well.
 - Produces: two source comments that keep the reference function names `GetStanceAngleLimits` and `FigureOutStance` without the forbidden reference file names; no code, declaration, test, fixture or wire change.
 
 - [x] **Step 1: Record the gate failure**
