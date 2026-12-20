@@ -874,6 +874,60 @@ TEST(view_pitch_integrates_and_clamps_to_the_standing_limits) {
     core_app_remote_input_destroy(input);
 }
 
+/* The reference clamps the pitch by stance (GetStanceAngleLimits): crouch
+ * keeps the standing -80..80, prone narrows it to -35..45 and takes
+ * precedence. The clamp applies to the stored pitch plus this tick's delta,
+ * so narrowing a stance pulls the pitch back, while releasing a stance
+ * leaves an in-range pitch where it is. */
+TEST(view_pitch_clamps_to_the_prone_limits_and_reclamps_on_stance_change) {
+    const char *path = CORE_APP_TEST_DATA_DIR "/core_app_remote_view_pitch_stance.scenario";
+    CoreAppRemoteInput *input = core_app_remote_input_create(path, NULL);
+    CoreAppSnapshot snapshot;
+    const double stand = 80.0 * 3.14159265358979323846 / 180.0;
+    const double prone_up = 45.0 * 3.14159265358979323846 / 180.0;
+    const double prone_down = -35.0 * 3.14159265358979323846 / 180.0;
+    f64 pitch = 0.0;
+    ASSERT_NOT_NULL(input);
+    snapshot = snapshot_two_actors(1u, 1u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    snapshot = snapshot_two_actors(1u, 2u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_view_pitch(input, &pitch), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(fabs(pitch - stand) < 1e-9);
+    snapshot = snapshot_two_actors(1u, 3u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_view_pitch(input, &pitch), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(fabs(pitch - prone_up) < 1e-9);
+    snapshot = snapshot_two_actors(1u, 4u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_view_pitch(input, &pitch), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(fabs(pitch - prone_down) < 1e-9);
+    /* Releasing prone and crouch moves nothing: -35 is inside the wider range. */
+    snapshot = snapshot_two_actors(1u, 5u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_view_pitch(input, &pitch), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(fabs(pitch - prone_down) < 1e-9);
+    snapshot = snapshot_two_actors(1u, 6u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_view_pitch(input, &pitch), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(fabs(pitch - prone_down) < 1e-9);
+    /* Standing, the wider limit applies again to further downward movement. */
+    snapshot = snapshot_two_actors(1u, 7u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_view_pitch(input, &pitch), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(fabs(pitch + stand) < 1e-9);
+    /* Prone narrows it back without any mouse input, and releasing leaves it. */
+    snapshot = snapshot_two_actors(1u, 8u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_view_pitch(input, &pitch), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(fabs(pitch - prone_down) < 1e-9);
+    snapshot = snapshot_two_actors(1u, 9u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_view_pitch(input, &pitch), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(fabs(pitch - prone_down) < 1e-9);
+    core_app_remote_input_destroy(input);
+}
+
 /* The reference cl_invertMouse negates the pitch delta only (the reference
  * rotatepitch); the yaw is unchanged. */
 TEST(invert_mouse_negates_the_pitch_only) {
@@ -1202,6 +1256,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(rotate_yaw_reads_the_mouse_x_delta);
     RUN_TEST(view_yaw_accumulates_the_rotate_yaw_delta);
     RUN_TEST(view_pitch_integrates_and_clamps_to_the_standing_limits);
+    RUN_TEST(view_pitch_clamps_to_the_prone_limits_and_reclamps_on_stance_change);
     RUN_TEST(invert_mouse_negates_the_pitch_only);
     RUN_TEST(binding_override_changes_movement_and_cancels_mouse_fire);
     RUN_TEST(fire_pressed_maps_exact_key_mouse_pad_and_ignores_other_kinds);

@@ -35,8 +35,11 @@ struct CoreAppRemoteInput {
     f64 view_pitch;
 };
 
-/* The reference standing pitch limit, 80 degrees. */
-#define CORE_APP_REMOTE_VIEW_PITCH_LIMIT (80.0 * 3.14159265358979323846 / 180.0)
+/* The reference stance angle limits in radians (PlayerRotation.cpp:146-173):
+ * stand and crouch -80..80 degrees, prone -35..45 degrees. */
+#define CORE_APP_REMOTE_VIEW_PITCH_STAND_LIMIT (80.0 * 3.14159265358979323846 / 180.0)
+#define CORE_APP_REMOTE_VIEW_PITCH_PRONE_UP_LIMIT (45.0 * 3.14159265358979323846 / 180.0)
+#define CORE_APP_REMOTE_VIEW_PITCH_PRONE_DOWN_LIMIT (-35.0 * 3.14159265358979323846 / 180.0)
 
 /* The reference mouseSensitivity with the default cl_sensitivity (45). */
 #define CORE_APP_REMOTE_VIEW_YAW_SCALE (0.00333 * 45.0)
@@ -56,10 +59,17 @@ static BreakRuntimeError remote_input_integrate_yaw(CoreAppRemoteInput *input) {
     input->view_pitch += (f64)values[CORE_APP_ACTION_ROTATE_PITCH].delta *
                          (input->invert_mouse ? -CORE_APP_REMOTE_VIEW_YAW_SCALE
                                               : CORE_APP_REMOTE_VIEW_YAW_SCALE);
-    if (input->view_pitch > CORE_APP_REMOTE_VIEW_PITCH_LIMIT) {
-        input->view_pitch = CORE_APP_REMOTE_VIEW_PITCH_LIMIT;
-    } else if (input->view_pitch < -CORE_APP_REMOTE_VIEW_PITCH_LIMIT) {
-        input->view_pitch = -CORE_APP_REMOTE_VIEW_PITCH_LIMIT;
+    {
+        const bool prone = values[CORE_APP_ACTION_PRONE].down;
+        const f64 upper = prone ? CORE_APP_REMOTE_VIEW_PITCH_PRONE_UP_LIMIT
+                                : CORE_APP_REMOTE_VIEW_PITCH_STAND_LIMIT;
+        const f64 lower = prone ? CORE_APP_REMOTE_VIEW_PITCH_PRONE_DOWN_LIMIT
+                                : -CORE_APP_REMOTE_VIEW_PITCH_STAND_LIMIT;
+        if (input->view_pitch > upper) {
+            input->view_pitch = upper;
+        } else if (input->view_pitch < lower) {
+            input->view_pitch = lower;
+        }
     }
     return BREAK_RUNTIME_OK;
 }
