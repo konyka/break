@@ -458,3 +458,27 @@ git rev-list --left-right --count HEAD...origin/master
 ```
 
 Require a clean tree, identical local/remote SHA and left/right **0 0**. Do not mark the overall CryENGINE parity goal complete.
+
+### Task 5: Naming-contract fix found by the full gate
+
+**Files:**
+- Modify: `engine/apps/core_app/core_app_remote_input.c`
+- Modify: `docs/superpowers/plans/2026-12-20-remote-view-pitch-stance.md`
+
+**Interfaces:**
+- Consumes: the `core_app` neutral-role naming contract (`engine/tests/test_core_app_naming_contract.cmake:140-141,215-219`), which scans every `engine/apps/core_app/*.c|*.h` and `engine/tests/test_core_app_*.c` file and forbids `player`, `Player`, `PLAYER`, `enemy`, `Enemy`, `ENEMY`, `玩家`, `敌人`, `游戏`.
+- Produces: two source comments that keep the reference function names `GetStanceAngleLimits` and `FigureOutStance` without the forbidden reference file names; no code, declaration, test, fixture or wire change.
+
+- [x] **Step 1: Record the gate failure**
+
+The complete gate on `a44bcd8d` failed: unfiltered CTest reported 99% tests passed, 4 tests failed out of 684 (452.05 seconds); the three contracts reported 2 failed out of 3 (55.27 seconds). The failed entries were `test_core_app_checkout_attributes_dangling`, `test_core_app_naming_contract`, `test_core_app_contract_compat` and `test_core_app_ctest_config_contract`; `test_source_encoding` passed. The gate log shows the single cause: comments added by this slice in `engine/apps/core_app/core_app_remote_input.c` named the reference files `PlayerRotation.cpp` and `PlayerInput.cpp`, which the neutral-role naming contract forbids in `core_app` sources. The two added lines were the only forbidden tokens in the scanned files. This was not a timing failure and not a pre-existing defect.
+
+- [x] **Step 2: Remove the forbidden file names from the two comments**
+
+Both comments were reworded to cite the reference function names (`GetStanceAngleLimits`, `FigureOutStance`) instead of the reference file names. The contract, its tests and every other file under `engine/` were left untouched.
+
+- [x] **Step 3: Verify the previously failing contracts**
+
+`test_core_app_remote_input` passed 28/28, and `test_core_app_naming_contract`, `test_core_app_contract_compat`, `test_core_app_ctest_config_contract` and `test_core_app_checkout_attributes_dangling` passed 4/4. The grep for the forbidden tokens over `engine/apps/core_app/*.c|*.h` and `engine/tests/test_core_app_*.c` printed nothing.
+
+- [ ] **Step 4: Rerun the complete gate on the resulting HEAD** — PENDING (full gate not rerun)

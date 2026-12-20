@@ -35,8 +35,8 @@ struct CoreAppRemoteInput {
     f64 view_pitch;
 };
 
-/* The reference stance angle limits in radians (PlayerRotation.cpp:146-173):
- * stand and crouch -80..80 degrees, prone -35..45 degrees. */
+/* The reference stance angle limits in radians (GetStanceAngleLimits): stand
+ * and crouch -80..80 degrees, prone -35..45 degrees. */
 #define CORE_APP_REMOTE_VIEW_PITCH_STAND_LIMIT (80.0 * 3.14159265358979323846 / 180.0)
 #define CORE_APP_REMOTE_VIEW_PITCH_PRONE_UP_LIMIT (45.0 * 3.14159265358979323846 / 180.0)
 #define CORE_APP_REMOTE_VIEW_PITCH_PRONE_DOWN_LIMIT (-35.0 * 3.14159265358979323846 / 180.0)
@@ -60,9 +60,8 @@ static BreakRuntimeError remote_input_integrate_yaw(CoreAppRemoteInput *input) {
                          (input->invert_mouse ? -CORE_APP_REMOTE_VIEW_YAW_SCALE
                                               : CORE_APP_REMOTE_VIEW_YAW_SCALE);
     {
-        /* The reference resolves the stance crouch first (FigureOutStance,
-         * PlayerInput.cpp:779-792), so crouch and prone held together keep
-         * the crouch range. */
+        /* The reference resolves the stance crouch first (FigureOutStance),
+         * so crouch and prone held together keep the crouch range. */
         const bool prone = !values[CORE_APP_ACTION_CROUCH].down &&
                            values[CORE_APP_ACTION_PRONE].down;
         const f64 upper = prone ? CORE_APP_REMOTE_VIEW_PITCH_PRONE_UP_LIMIT
