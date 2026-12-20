@@ -254,7 +254,7 @@ Require a clean tree, identical local/remote SHA and left/right **0 0**. Do not 
 - Consumes: `values[CORE_APP_ACTION_CROUCH].down`, `values[CORE_APP_ACTION_PRONE].down`, the existing clamp macros and the existing test registration.
 - Produces: a pitch clamp that follows the reference crouch-first stance order; comments that describe the stance limits; no new public function, field, wire or registration change.
 
-- [ ] **Step 1: Correct the fixture and the test expectations**
+- [x] **Step 1: Correct the fixture and the test expectations**
 
 Replace `engine/tests/data/core_app_remote_view_pitch_stance.scenario` with exactly:
 
@@ -337,7 +337,7 @@ TEST(view_pitch_clamps_to_the_prone_limits_and_reclamps_on_stance_change) {
 
 Keep the test name and its `RUN_TEST` line. Do not change any other test.
 
-- [ ] **Step 2: Verify behavioral RED against the prone-first clamp**
+- [x] **Step 2: Verify behavioral RED against the prone-first clamp**
 
 ```bash
 cmake --build build-predict -j16 --target test_core_app_remote_input && \
@@ -346,7 +346,7 @@ cmake --build build-predict -j16 --target test_core_app_remote_input && \
 
 Expected: compile and link succeed; the corrected case fails at the both-held expectation (the prone-first clamp yields +45° where the reference keeps +80°) while the other 27 cases pass: **27 passed / 1 failed**. If a different assertion fails first, report the actual output rather than changing expected values.
 
-- [ ] **Step 3: Implement the crouch-first order and fix the stale comments**
+- [x] **Step 3: Implement the crouch-first order and fix the stale comments**
 
 In `remote_input_integrate_yaw`, replace the `prone` computation with:
 
@@ -373,7 +373,7 @@ Leave the limit macros and the clamp itself unchanged. Update the two comments t
 
 Do not change any declaration, signature, type or statement in those two files.
 
-- [ ] **Step 4: Run GREEN and related regressions**
+- [x] **Step 4: Run GREEN and related regressions**
 
 ```bash
 cmake --build build-predict -j16 --target test_core_app_remote_input test_core_app_actions
@@ -386,7 +386,7 @@ ctest --test-dir build-predict -N | tail -1
 
 Expected: `test_core_app_remote_input` **28/28**, `test_core_app_actions` **4/4**, the CTest selection green, and `Total Tests: 684`.
 
-- [ ] **Step 5: Commit the tested correction**
+- [x] **Step 5: Commit the tested correction**
 
 ```bash
 git add engine/apps/core_app/core_app_remote_input.c engine/apps/core_app/core_app_remote_input.h \
@@ -409,7 +409,7 @@ git commit -m "core_app: resolve remote pitch stance crouch first"
 - Consumes: the Task 3 commit and its executed RED/GREEN output.
 - Produces: sanitizer evidence for the corrected code, documentation that states the crouch-first order, a scoped rereview, the final full gate and verified remote `master`.
 
-- [ ] **Step 1: Run Snowflake+ASan+UBSan focused verification on the corrected code**
+- [x] **Step 1: Run Snowflake+ASan+UBSan focused verification on the corrected code**
 
 ```bash
 cmake --build build-aoi-asan -j16 --target test_core_app_remote_input test_core_app_actions
@@ -421,15 +421,15 @@ ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
 
 Require **28/28** and **4/4** with no sanitizer or leak diagnostics.
 
-- [ ] **Step 2: Correct the documentation**
+- [x] **Step 2: Correct the documentation**
 
 In each listed document, replace the statement that prone takes precedence over crouch with the reference crouch-first order (`FigureOutStance`, `PlayerInput.cpp:779-792`; `OnActionProne` does not clear `ACTION_CROUCH`), state that crouch and prone held together keep the crouch range, and record `core_app_simulation_intent`'s prone-first order for weapon spread as an open item outside this slice. Update the executed RED/GREEN and sanitizer counts to the Task 3 and Task 4 Step 1 runs. Keep the ladder, heavy-entity, prone-cylinder and stance-state-machine boundaries. Mark only completed steps in this plan. Commit with `docs: correct remote view pitch stance order`.
 
-- [ ] **Step 3: Obtain a scoped rereview of the correction**
+- [ ] **Step 3: Obtain a scoped rereview of the correction** — PENDING (scoped rereview not requested)
 
 Dispatch a fresh `coder` reviewer with the Task 3 diff from `24f0f58f` to HEAD, the design and this plan. Ask it to verify the crouch-first order against the CryENGINE source, the RED/GREEN evidence, the comment-only changes in the header and `core_app_remote.c`, the unchanged server gate and wire, and the documentation wording. Resolve any Critical/Important with a failing test before continuing.
 
-- [ ] **Step 4: Run the final full gate on the exact final HEAD**
+- [ ] **Step 4: Run the final full gate on the exact final HEAD** — PENDING (full CTest gate not run)
 
 ```bash
 git status --short
@@ -443,7 +443,7 @@ ctest --test-dir build-predict \
 
 Capture complete output and exit codes. The current expectation is **684 registered, 0 failures, 4 configuration skips**, then **3/3** contracts; report the actual result, including any timing-sensitive failure, rather than forcing the expected count. After committing the gate record, repeat the gate on that final documentation HEAD.
 
-- [ ] **Step 5: Push and verify remote identity**
+- [ ] **Step 5: Push and verify remote identity** — PENDING (not pushed; delivery not claimed)
 
 ```bash
 git fetch origin
