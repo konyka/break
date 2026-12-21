@@ -104,9 +104,10 @@ citation shifts.
 | `docs/design/session_protocol.md` | lines 21-25, 当前仍没有 | heading 当前仍没有 | the listed items are still open (account backend, Lua callback, editor RPC, online update, anti-tamper); no change |
 
 Every other matched sentence lies in a dated delivery record and stays as written. That includes
-`missing_capabilities.md:538`, which repeats "core_app 没有客户端模式" inside the dated audio entry of
-2026-11-19: the document's own reading rule keeps dated entries as written, so only line 208 in the
-current-status section is corrected. Each of the nine documents gets one section appended at its end,
+`missing_capabilities.md:538`, which says "core_app 没有客户端模式" (without backticks) inside the
+dated audio entry of 2026-11-19: the document's own reading rule keeps dated entries as written, so
+only line 208 in the current-status section is corrected. The contract's retired clause for that
+sentence is the backticked form `` `core_app` 没有客户端模式 ``, which occurs only on line 208. Each of the nine documents gets one section appended at its end,
 in its own style, that says the current status of the line is in the ledger and that dated sections
 keep their original text. Appending at the end shifts no line.
 
