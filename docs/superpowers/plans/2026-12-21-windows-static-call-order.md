@@ -749,7 +749,7 @@ The commit contains exactly that one file. Record the 15/15 output and the five 
 
 `18d6127c`（2026-12-16）在 `rhi_d3d12_create_graphics_pso` 中调用新的 `static` 辅助函数 `rhi_d3d12_blend_factor`，却把定义放在调用方之后且没有前向声明。该文件由 `#if defined(_WIN32)` 保护，Linux 门禁不会编译它；远端 `windows-d3d12` 连续 24 次在 Build 步骤失败（`rhi_d3d12.c:3555` 与 `:3609` 的三条 clang 错误），直到本切片才修复。修复是在调用方之前加一行前向声明（与 `rhi_vk.c:4794`、`rhi_d3d12.c:1846` 的既有写法一致），定义、映射与行为均未改变。
 
-新增 `test_static_call_order`（`engine/tests/test_static_call_order.py`，标签 `headless;platform_contract`）以文本方式扫描 `engine/src` 与 `engine/apps` 的 `.c`/`.h`/`.m`，报告在文件内首次声明或定义之前被调用的 `static` 函数，并先运行 16 个内嵌自检。已知边界：只识别第 0 列开始的声明，不展开宏，不把取函数地址视为使用，不记录返回函数指针的函数；参数遮蔽后定义的 `static` 函数会产生误报，当前树中不存在。WARP GPU-runtime 与真机 GPU 步骤在本机仍未运行，构建转绿不等于 GPU 证据。
+新增 `test_static_call_order`（`engine/tests/test_static_call_order.py`，标签 `headless;platform_contract`）以文本方式扫描 `engine/src` 与 `engine/apps` 的 `.c`/`.h`/`.m`/`.cpp`/`.hpp`（当前 1123 个文件），报告在文件内首次声明或定义之前被调用的 `static` 函数，并先运行 16 个内嵌自检。已知边界：只识别第 0 列开始的声明，不展开宏，不把取函数地址视为使用，不记录返回函数指针的函数；参数遮蔽后定义的 `static` 函数会产生误报，当前树中不存在。WARP GPU-runtime 与真机 GPU 步骤在本机仍未运行，构建转绿不等于 GPU 证据。
 ```
 
 `docs/design/lua_runtime.md` — append:
@@ -800,6 +800,13 @@ design's regex count for recognised declarations was replaced with a reproducibl
 `.c`/`.h`/`.m` scope limit is now stated. The reviewer reproduced the RED finding on the pre-fix file,
 the GREEN result on the current file, exit 2 on a wrong self-test expectation, and 15/15 for the Lua
 suite, and verified the naming contract and formatting.
+
+Scoped rereview of the fix wave (`016905e3`): **Ready to merge: No** with no Critical/Important and two
+Minors: the design still quoted a regex count that was not a regex result (corrected to 7312 (file,
+name) declarations over 7069 names and 7602 regex-matched lines, every one recognised), and the plan's
+copy of the rhi note still said `.c`/`.h`/`.m` (corrected to match the live note). Both were fixed in a
+second documentation-only wave; the rereview verified the tick state, the preprocessor guard, the
+extended scan scope and that the plan's code blocks reproduce the committed files byte for byte.
 
 - [ ] **Step 5: Run the complete gate on the exact final HEAD**
 

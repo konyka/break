@@ -119,9 +119,10 @@ Prototype evidence on the current tree and synthetic inputs:
 
 - `engine/src` and `engine/apps`: exactly one finding (`rhi_d3d12_blend_factor`, call 3555, definition
   3609), 1120 files at the time of the prototype, about 2.2 s. `engine/tests` and `engine/tools`: no
-  findings, 566 files. A regex over column-0 `static` function-like lines finds 7605 names and the
-  scan records every one of them; the scan itself records 7312 distinct (file, name) declarations,
-  because the same helper name can occur in several files.
+  findings, 566 files. The scan records 7312 distinct (file, name) declarations over 7069 distinct
+  names, because the same helper name can occur in several files. A regex over column-0 `static`
+  function-like lines whose name is on the same line matches 7602 lines, and the scan recognises the
+  name on every one of them.
 - Synthetic findings, with the host compiler's verdict: plain call before definition (rejected),
   multi-line definition below its caller (rejected), call in comparison and dereference context
   (rejected), `static inline` ordering inside a header (rejected), call inside `#if` (not exercised by
