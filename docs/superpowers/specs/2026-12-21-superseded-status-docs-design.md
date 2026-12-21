@@ -69,7 +69,7 @@ the tree, for example the public API name `break_world_session_publish_from_log`
 per-document notes point to; it does not replace the existing per-document current-status sections,
 it is the place that is checked.
 
-The ledger is a new file next to the existing `docs/cross_engine/missing_capabilities.md`; `docs/design/cryengine_parity.md` is a behaviour-contract ledger with its own per-contract ids and is not changed. The ledger has two tables:
+The ledger is a new file next to the existing `docs/cross_engine/missing_capabilities.md`; `docs/design/cryengine_parity.md` is a behaviour-contract ledger with its own per-contract ids and is not changed. The ledger has three tables:
 
 - **Delivered**, one row per capability: `capability | commit | anchor (file + text) | test`.
 - **Still open**, one row per known open boundary that the line's documents still describe as
@@ -81,14 +81,12 @@ The ledger is a new file next to the existing `docs/cross_engine/missing_capabil
 
 ### 2. Correct the statements the documents present as current
 
-Only the sections a document presents as the current state are corrected in place, and only where
-the sentence is false. The text on the line changes; the number of lines stays the same, so no
-citation shifts.
+Only sentences in sections that a document presents as its current state are corrected, only where
+the sentence is false, and only where no other document cites that line by number. The text on the
+line changes; the number of lines stays the same, so no citation shifts.
 
 | Document | Location | Presented as current by | Correction |
 |---|---|---|---|
-| `docs/design/ecs_snapshot_replication_aoi.md` | line 3, Status | the Status paragraph at the top | "formal runtime/session integration is a separate boundary" is no longer true; name the ledger |
-| same | lines 151-160, Implemented vs Future Work table | heading "Implemented vs Future Work" | the Not-implemented cells for Snapshot, Delta, Transport and the closing paragraph list capabilities that were later delivered; move those cells' delivered parts to the Implemented column and keep the genuinely open parts |
 | `docs/cross_engine/missing_capabilities.md` | line 30, cross-module boundary | heading "跨模块的共同边界（2026-12-06）" | the network CI lane statement is accurate (no credential, no test ran; verified on run 50787756880); leave it |
 | same | line 81 | section "2. ECS / 实体", 仍缺 | "跨 World 持久身份" is delivered as a library (`a6b3523f`); keep the other three items |
 | same | line 83 | section "2. ECS / 实体", 仍缺 | a per-connection level user, its physics character and the slot identity are delivered (`8223d3ab`, `0f50fb87`) |
@@ -98,21 +96,41 @@ citation shifts.
 | same | line 314 | section "17. 大世界 / 流式", 仍缺 | prediction rollback is delivered to the production client (`3c907e3a`); the other two items stay |
 | same | line 316 | section "17. 大世界 / 流式", 仍缺 | the default still does not cull the fixed objects, but the reason is the dedicated flag `--interest-cull-fixed-objects` (`de96f8af`), not `--level-user-interest-radius` |
 | `docs/design/online_session_network.md` | line 189 | dated 2026-11-24 section | add a same-line pointer to the reconciliation list at line 819; the sentence itself stays as the dated record |
-| `docs/design/runtime_world_aoi_integration.md` | line 3, 状态 | the status line at the top | it already records the 2026-11-30 deliveries; add the fixed-object cull, identity group and directory deliveries and the ledger pointer |
 | `docs/design/core_app_integration.md` | lines 33, 41 | sections "生产远端客户端 Task 4" and "Task 3" (2026-12-10) | "CLI 仍未接入" and "尚未实现更高 CSNP 的换代和 CLI" are contradicted by the Task 4 and Task 5 sections above them in the same document; replace both clauses |
-| `docs/design/runtime_network.md` | line 19 | section 1.1 status words | "生产客户端预测回滚集成" is delivered (`3c907e3a`, `e593bee5`); the other listed items stay |
 | `docs/design/session_protocol.md` | lines 21-25, 当前仍没有 | heading 当前仍没有 | the listed items are still open (account backend, Lua callback, editor RPC, online update, anti-tamper); no change |
+
+That is ten same-line corrections: nine remove a clause that is false, one adds a pointer.
+
+**Statements that stay although they are stale.** A dated delivery record keeps its original text by
+the documents' own rule, and a line that another document cites by number is not rewritten, because
+the citing sentence depends on what the cited line said. The ledger lists every such statement in a
+third table, "保持原文的过时语句", with its position, the clause that is stale and the citing lines.
+The contract checks that the clause is still on that line, so that a later edit of the line cannot
+leave the ledger behind. The rows are:
+
+| Position | Stale clause | Cited by |
+|---|---|---|
+| `ecs_snapshot_replication_aoi.md:3` | "formal runtime/session integration is a separate boundary" | `runtime_message_model.md:322` (`1-20`) |
+| same `:153` | "formal runtime/session publication integration" | `runtime_overview.md:32` (`134-159`) |
+| same `:154` | "Wire schema/tick fields" | `runtime_overview.md:32` |
+| same `:156` | "client prediction/rollback" | `runtime_overview.md:32` |
+| same `:157` | "Real Snowflake registration/socket send integration" | `runtime_overview.md:32` |
+| same `:158` | "security/authentication" | `runtime_overview.md:32` |
+| same `:160` | "cross-World persistent NetEntityId" | none; the table itself |
+| same `:369` | "所以生产路径仍向每个连接发送完整 World" | `missing_capabilities.md:82` |
+| same `:750` | "服务端还没有用视角方向结算开火或视线" | `2026-12-20-remote-view-pitch-stance-design.md:10` |
+| `runtime_network.md:19` | "生产客户端预测回滚集成" | `missing_capabilities.md:141`, `:313` |
+| `runtime_world_aoi_integration.md:228` | "仍未交付：多维位置与空间索引" | `missing_capabilities.md:97` |
+| `session_protocol.md:332` | "没有 BRWD message ID" | `missing_capabilities.md:138` |
 
 Every other matched sentence lies in a dated delivery record and stays as written. That includes
 `missing_capabilities.md:538`, which says "core_app 没有客户端模式" (without backticks) inside the
 dated audio entry of 2026-11-19: the document's own reading rule keeps dated entries as written, so
 only line 208 in the current-status section is corrected. The contract's retired clause for that
-sentence is the backticked form `` `core_app` 没有客户端模式 ``, which occurs only on line 208. Each of the nine documents gets one section appended at its end,
-in its own style, that says the current status of the line is in the ledger and that dated sections
-keep their original text. Appending at the end shifts no line.
-
-`docs/Implementation_Status.md` is an append-only delivery log; the slice appends its own entry at
-the end like every other slice, and nothing in its history is edited.
+sentence is the backticked form `` `core_app` 没有客户端模式 ``, which occurs only on line 208.
+Each of the nine documents gets one section appended at its end, in its own style, that says the
+current status of the line is in the ledger and that dated sections keep their original text.
+Appending at the end shifts no line.
 
 ### 3. A contract test: `engine/tests/test_status_ledger.py`
 
@@ -146,7 +164,8 @@ It also checks the coherency of the documentation:
   Open rows;
 - each of the nine documents ends with a section that names `cryengine_parity_status.md`;
 - the statements corrected in place no longer contain the false clause (for example
-  `missing_capabilities.md` line 208 no longer contains "没有客户端模式").
+  `missing_capabilities.md` line 208 no longer contains "没有客户端模式");
+- every Kept row names a line that exists and still carries its stale clause.
 
 Exit codes: 0 clean, 1 findings, 2 self-test failure or unreadable input.
 
@@ -265,9 +284,10 @@ name the delivery commit or the ledger, and keep the line count of the paragraph
   `cmake -S engine -B build-predict`.
 - GREEN: after the ledger, the corrections and the appended sections, the same command exits 0.
 - Mutation: remove one ledger row's anchor text from its file, rename one test, drop one ledger
-  row, drop one closing section, restore one retired clause; each must fail the contract with that
-  row or document named; restore. The commit half is checked by the delivery script, not by a
-  mutation: `git merge-base --is-ancestor` on a commit that is not an ancestor returns 1.
+  row, drop one closing section, restore one retired clause, change one Kept row's line number;
+  each must fail the contract with that row or document named; restore. The commit half is checked
+  by the delivery script, not by a mutation: `git merge-base --is-ancestor` on a commit that is not
+  an ancestor returns 1.
 - Repository contracts: `test_repo_naming_contract` (STAGE 4 scans every edited document),
   `test_core_app_contract_compat` and `test_source_encoding` (mojibake scan).
 - Line-number citations: after the edits, a script compares every `file.md:NNN` citation found in
