@@ -112,4 +112,4 @@ arm64 lane 新增 `test_rhi_dispatch`（44 项检查）、`test_rhi_capabilities
 
 `18d6127c`（2026-12-16）在 `rhi_d3d12_create_graphics_pso` 中调用新的 `static` 辅助函数 `rhi_d3d12_blend_factor`，却把定义放在调用方之后且没有前向声明。该文件由 `#if defined(_WIN32)` 保护，Linux 门禁不会编译它；远端 `windows-d3d12` 连续 24 次在 Build 步骤失败（`rhi_d3d12.c:3555` 与 `:3609` 的三条 clang 错误），直到本切片才修复。修复是在调用方之前加一行前向声明（与 `rhi_vk.c:4794`、`rhi_d3d12.c:1846` 的既有写法一致），定义、映射与行为均未改变。
 
-新增 `test_static_call_order`（`engine/tests/test_static_call_order.py`，标签 `headless;platform_contract`）以文本方式扫描 `engine/src` 与 `engine/apps` 的 `.c`/`.h`/`.m`，报告在文件内首次声明或定义之前被调用的 `static` 函数，并先运行 16 个内嵌自检。已知边界：只识别第 0 列开始的声明，不展开宏，不把取函数地址视为使用，不记录返回函数指针的函数；参数遮蔽后定义的 `static` 函数会产生误报，当前树中不存在。WARP GPU-runtime 与真机 GPU 步骤在本机仍未运行，构建转绿不等于 GPU 证据。
+新增 `test_static_call_order`（`engine/tests/test_static_call_order.py`，标签 `headless;platform_contract`）以文本方式扫描 `engine/src` 与 `engine/apps` 的 `.c`/`.h`/`.m`/`.cpp`/`.hpp`（当前 1123 个文件），报告在文件内首次声明或定义之前被调用的 `static` 函数，并先运行 16 个内嵌自检。已知边界：只识别第 0 列开始的声明，不展开宏，不把取函数地址视为使用，不记录返回函数指针的函数；参数遮蔽后定义的 `static` 函数会产生误报，当前树中不存在。WARP GPU-runtime 与真机 GPU 步骤在本机仍未运行，构建转绿不等于 GPU 证据。

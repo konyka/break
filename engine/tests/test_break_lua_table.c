@@ -517,12 +517,16 @@ TEST(pointer_text_parser_accepts_only_hexadecimal_addresses)
         }
     }
     /* On a target whose pointer is narrower than unsigned long long, a value
-     * above UINTPTR_MAX must be rejected instead of truncated. */
-    if ((unsigned long long)UINTPTR_MAX < 0xffffffffffffffffULL) {
+     * above UINTPTR_MAX must be rejected instead of truncated. This is a
+     * preprocessor condition so that no compiler sees a constant `if`
+     * condition, which some toolchains reject under warnings-as-errors. */
+#if UINTPTR_MAX < UINTMAX_MAX
+    {
         uintptr_t parsed = (uintptr_t)1u;
         ASSERT_FALSE(parse_pointer_text("ffffffffffffffff", &parsed));
         ASSERT_EQ(parsed, (uintptr_t)1u);
     }
+#endif
 }
 
 TEST(table_call_preserves_full_userdata_and_stops_at_threads)

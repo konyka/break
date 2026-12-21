@@ -80,7 +80,7 @@ TOKEN = re.compile(r'[A-Za-z_]\w*|[{};=()]|\S')
 IDENTIFIER = re.compile(r'[A-Za-z_]\w*\Z')
 NAME_THEN_PAREN = re.compile(r'^\s*[A-Za-z_]\w*\s*\(')
 ROOTS = ('engine/src', 'engine/apps')
-EXTENSIONS = ('.c', '.h', '.m')
+EXTENSIONS = ('.c', '.h', '.m', '.cpp', '.hpp')
 EXCLUDED_DIR_PREFIXES = ('build',)
 EXCLUDED_DIRS = frozenset({'CMakeFiles', 'Testing', 'external', '.git'})
 
@@ -454,7 +454,7 @@ python3 engine/tests/test_static_call_order.py .; echo "exit: $?"
 ctest --test-dir build-predict -R '^test_static_call_order$' --output-on-failure; echo "ctest exit: $?"
 ```
 
-Expected: `static call order: 1120 files scanned, 0 findings`, `exit: 0`, and ctest reports `100% tests passed`.
+Expected: `static call order: 1123 files scanned, 0 findings`, `exit: 0`, and ctest reports `100% tests passed`.
 
 - [x] **Step 4: Mutation check — remove the declaration, expect RED, restore it**
 
@@ -657,12 +657,16 @@ TEST(pointer_text_parser_accepts_only_hexadecimal_addresses)
         }
     }
     /* On a target whose pointer is narrower than unsigned long long, a value
-     * above UINTPTR_MAX must be rejected instead of truncated. */
-    if ((unsigned long long)UINTPTR_MAX < 0xffffffffffffffffULL) {
+     * above UINTPTR_MAX must be rejected instead of truncated. This is a
+     * preprocessor condition so that no compiler sees a constant `if`
+     * condition, which some toolchains reject under warnings-as-errors. */
+#if UINTPTR_MAX < UINTMAX_MAX
+    {
         uintptr_t parsed = (uintptr_t)1u;
         ASSERT_FALSE(parse_pointer_text("ffffffffffffffff", &parsed));
         ASSERT_EQ(parsed, (uintptr_t)1u);
     }
+#endif
 }
 
 ```
@@ -736,7 +740,7 @@ The commit contains exactly that one file. Record the 15/15 output and the five 
 - Consumes: the Task 1-3 commits and their verbatim outputs.
 - Produces: current documentation, an independent review result, a complete gate result on the final HEAD, and a pushed `master` whose remote Windows lanes are observed.
 
-- [ ] **Step 1: Append the documentation**
+- [x] **Step 1: Append the documentation**
 
 `docs/design/rhi_runtime_backend.md` — append:
 
@@ -758,7 +762,7 @@ The commit contains exactly that one file. Record the 15/15 output and the five 
 
 `docs/Implementation_Status.md` — append a section titled `## 静态调用顺序合同与可移植指针文本（2026-12-21）` containing: the remote history (24 `windows-d3d12` failures, 14 `CI` failures, run ids `50732529053` and `50732529063`), the local RED/GREEN outputs from Tasks 1-3 with their actual counts, the mutation results, and the statement that the remote result is recorded only after the push (Step 6). Do not write a remote SHA, run id or "fixed remotely" before Step 6 has run.
 
-- [ ] **Step 2: Run the three repository contracts on the documentation HEAD**
+- [x] **Step 2: Run the three repository contracts on the documentation HEAD**
 
 ```bash
 cmake -DREPOSITORY_ROOT=$PWD -DSTAGE=4 -P engine/tests/test_repo_naming_contract.cmake 2>&1 | tail -1
@@ -772,7 +776,7 @@ cmake -DENGINE_SOURCE_DIR=$PWD/engine -DREPOSITORY_ROOT=$PWD \
 
 Expected: all three exit 0. A naming-contract failure on the appended text must be fixed by rewording the documentation, never by editing the contract.
 
-- [ ] **Step 3: Commit the documentation**
+- [x] **Step 3: Commit the documentation**
 
 ```bash
 git add docs/Implementation_Status.md docs/design/rhi_runtime_backend.md docs/design/lua_runtime.md docs/superpowers/plans/2026-12-21-windows-static-call-order.md
@@ -786,7 +790,18 @@ This commit does not claim its own push.
 
 Dispatch a fresh `coder` reviewer with the design, this plan and the diff `b3e79140..HEAD`. Ask it to verify, reading only: that only the four allowed `engine/` files changed; that the contract is RED on the pre-fix file and GREEN on the fixed one; that no assertion other than the pointer-text comparison changed; that the documentation matches the executed evidence and claims no remote result; and that the contract's known limits are stated. Resolve any Critical or Important finding with a failing test before continuing.
 
-- [x] **Step 5: Run the complete gate on the exact final HEAD**
+Actual result: a fresh reviewer (`agent-944`) returned **Ready to merge: No** with no Critical and one
+Important finding: this plan ticked Steps 5-8, which had not been executed, and left Steps 1-3 unticked
+although `a12c8a4d` executed and committed them. The tick state was corrected in the fix wave. Three
+Minors were also reported and handled in the same wave: the narrow-pointer guard in
+`pointer_text_parser_accepts_only_hexadecimal_addresses` is now a preprocessor condition
+(`#if UINTPTR_MAX < UINTMAX_MAX`) so that MSVC `/W4 /WX` does not see a constant `if` condition; the
+design's regex count for recognised declarations was replaced with a reproducible figure; and the
+`.c`/`.h`/`.m` scope limit is now stated. The reviewer reproduced the RED finding on the pre-fix file,
+the GREEN result on the current file, exit 2 on a wrong self-test expectation, and 15/15 for the Lua
+suite, and verified the naming contract and formatting.
+
+- [ ] **Step 5: Run the complete gate on the exact final HEAD**
 
 ```bash
 git status --short
@@ -800,7 +815,7 @@ ctest --test-dir build-predict \
 
 Capture the complete output and exit codes. The expected result is **685 registered, 0 failures, 4 configuration skips** (`test_d3d12_dependency_gate`, `test_core_app_nm_missing`, `test_core_app_nm_unsupported`, `test_core_app_nm_symbol_missing_unsupported`), then **3/3** contracts. Report the actual result, including any timing-sensitive failure, rather than forcing the expected count. Do not substitute an isolated retry for a green full run. Do not run anything else in parallel with the gate.
 
-- [x] **Step 6: Push and verify remote identity**
+- [ ] **Step 6: Push and verify remote identity**
 
 ```bash
 git fetch origin
@@ -816,7 +831,7 @@ git rev-list --left-right --count HEAD...origin/master
 
 Require a clean tree, identical local/remote SHA and left/right **0 0**.
 
-- [x] **Step 7: Observe the remote Windows lanes**
+- [ ] **Step 7: Observe the remote Windows lanes**
 
 ```bash
 gh run list --repo konyka/break --commit "$(git rev-parse HEAD)" --limit 10
@@ -827,6 +842,6 @@ gh run view <CI run id> --repo konyka/break --json jobs
 
 The two lanes are confirmed only when `windows-d3d12` reaches `completed/success` and the `CI` job `lane-headless-windows-mingw` (`Windows + MinGW GCC (headless)`) is `success`. If either fails, read `--log-failed`, record the actual message, and do not describe the defect as fixed remotely. Any further fix is a new RED/GREEN cycle, not an edit to this record.
 
-- [x] **Step 8: Record the remote result**
+- [ ] **Step 8: Record the remote result**
 
 After Step 7, append to `docs/Implementation_Status.md` the observed run ids, conclusions and the exact failing or passing lines. If the result is green, the documentation may then say the two lanes are green for this commit; if not, it says what failed. Commit that record, rerun the complete gate on the resulting documentation HEAD (Step 5), and push again (Step 6). Do not mark the overall CryENGINE parity goal complete.

@@ -32,7 +32,7 @@ TOKEN = re.compile(r'[A-Za-z_]\w*|[{};=()]|\S')
 IDENTIFIER = re.compile(r'[A-Za-z_]\w*\Z')
 NAME_THEN_PAREN = re.compile(r'^\s*[A-Za-z_]\w*\s*\(')
 ROOTS = ('engine/src', 'engine/apps')
-EXTENSIONS = ('.c', '.h', '.m')
+EXTENSIONS = ('.c', '.h', '.m', '.cpp', '.hpp')
 EXCLUDED_DIR_PREFIXES = ('build',)
 EXCLUDED_DIRS = frozenset({'CMakeFiles', 'Testing', 'external', '.git'})
 

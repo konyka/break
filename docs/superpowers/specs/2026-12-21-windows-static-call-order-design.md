@@ -86,9 +86,10 @@ New test `test_static_call_order` (`engine/tests/test_static_call_order.py`), re
 Python contract tests in `engine/CMakeLists.txt` inside `if(ENGINE_BUILD_TESTS)`, with labels
 `headless;platform_contract`.
 
-- **Scope:** every `.c`, `.h` and `.m` file under `engine/src` and `engine/apps`, excluding directories
-  named `build*`, `CMakeFiles`, `Testing`, `external` or `.git`. The current tracked set is 1120 files.
-  Tests and tools are outside the scope.
+- **Scope:** every `.c`, `.h`, `.m`, `.cpp` and `.hpp` file under `engine/src` and `engine/apps`, excluding
+  directories named `build*`, `CMakeFiles`, `Testing`, `external` or `.git`. The tracked set is 1123
+  files (1120 C and Objective-C files plus three C++ files, one of them Windows-only). Tests and tools
+  are outside the scope.
 - **Rule, per file:** a file-scope function whose declaration begins with `static` must have its first
   in-file declaration or definition at or above the line of its first call. Calls inside the same file's
   function bodies are compared against that line. Prototypes from other headers are deliberately not
@@ -98,6 +99,9 @@ Python contract tests in `engine/CMakeLists.txt` inside `if(ENGINE_BUILD_TESTS)`
   Member access (`object.member(` and `object->member(`) is not a free-function call.
 - **Output:** one line per finding with file, call line, name and declaration line; a final count line.
   Exit code 1 with findings, 0 without, and 2 when the embedded self-tests fail.
+- **C++ files:** the three `.cpp`/`.hpp` files under the scanned roots contain no file-scope `static`
+  function today; adding those extensions changed the file count from 1120 to 1123 and the findings
+  from 1 to 0 on the fixed tree.
 - **Sensitivity self-test:** before scanning the tree, run the scanner over a fixed set of embedded
   synthetic snippets and fail if any expected finding or clean result differs. Include a plain call
   before definition, a call after a prototype, a definition before its caller, a multi-line definition,
@@ -114,8 +118,10 @@ Python contract tests in `engine/CMakeLists.txt` inside `if(ENGINE_BUILD_TESTS)`
 Prototype evidence on the current tree and synthetic inputs:
 
 - `engine/src` and `engine/apps`: exactly one finding (`rhi_d3d12_blend_factor`, call 3555, definition
-  3609), 1120 files, about 2.2 s. `engine/tests` and `engine/tools`: no findings, 566 files. Every
-  column-0 `static` function-like name in the tree is recognised by the scan (7604 by a regex count).
+  3609), 1120 files at the time of the prototype, about 2.2 s. `engine/tests` and `engine/tools`: no
+  findings, 566 files. A regex over column-0 `static` function-like lines finds 7605 names and the
+  scan records every one of them; the scan itself records 7312 distinct (file, name) declarations,
+  because the same helper name can occur in several files.
 - Synthetic findings, with the host compiler's verdict: plain call before definition (rejected),
   multi-line definition below its caller (rejected), call in comparison and dereference context
   (rejected), `static inline` ordering inside a header (rejected), call inside `#if` (not exercised by
