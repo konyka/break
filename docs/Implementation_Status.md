@@ -17630,3 +17630,12 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **残余风险**：如果 tick 60 之后的第一帧在 tick 90 或更晚才到达，两个边沿仍可能合并；Task 1 的 36 次与任务前的 60 次候选测量中都没有出现。这样的运行会在检查器里显式失败，不会被静默接受。
 - **范围**：本切片只改一个测试夹具。
 - **切片级评审与完整门禁**：whole-slice 独立评审返回 Ready to merge: Yes，无 Critical/Important，六项 Minor，其中三项文档问题已修复，修复波经 scoped 复审逐项核验；终审 Minor 4 记录为修复后的残余失败率只有上界（96 次 0 失败），不能证明为零。完整门禁在包含本切片的 `6864fd19` 上通过：未过滤 CTest 为 **684 registered = 680 PASS + 4 configuration SKIP + 0 FAIL（503.94 秒，`-j3`）**，四项 skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，随后三项仓库合同 **3/3 PASS（56.04 秒）**。本条目改变了文档 HEAD；推送前在该 HEAD 上再运行一次完整门禁，其结果不在仓库内回写。远端交付尚未执行。
+
+## 静态调用顺序合同与可移植指针文本（2026-12-21）
+
+- **远端历史**：`windows-d3d12`（run `50732529053`）自 `18d6127c`（2026-12-16）起连续 24 次在 Build 步骤失败，错误为 `rhi_d3d12.c:3555` 与 `:3609` 的三条 clang 错误（`rhi_d3d12_blend_factor` 先被调用后定义）。主 `CI`（run `50732529063`）自 `0d3952ca`（2026-12-17）起连续 14 次失败，唯一失败作业为 `lane-headless-windows-mingw` 的 `test_break_lua_table`（宿主 `%p` 渲染 `000000884A1FFCC0`，Lua 渲染 `000000884a1ffcc0`）。两者都不在 `4f34e36c..d63afa88` 推送范围内。
+- **Task 1（RED）**：新增 `engine/tests/test_static_call_order.py`，注册为 `test_static_call_order`（标签 `headless;platform_contract`）。在未改动的树上直接运行输出恰一处发现（`engine/src/rhi/rhi_d3d12.c:3555: rhi_d3d12_blend_factor is called at line 3555 before its first declaration or definition at line 3609`）与 `static call order: 1120 files scanned, 1 findings`，退出码 1；注册测试为 test #208，CTest 退出码 8。16 个内嵌自检全部通过。提交 `ef359516`，注册数由 684 增至 685。
+- **Task 2（GREEN）**：`rhi_d3d12.c` 在 `rhi_d3d12_create_graphics_pso` 之前加一行前向声明，定义、映射与行为未变。合同变为 `static call order: 1120 files scanned, 0 findings`，退出码 0。变异：移除声明后恢复同一处发现（退出码 1），恢复后退出码 0。提交 `294be385`。
+- **Task 3**：`test_break_lua_table.c` 的指针文本改为按值比较（`userdata: ` 前缀 + 可选 `0x`/`0X` + 十六进制数字，等于宿主 `%p` 的数值），新增 `pointer_text_parser_accepts_only_hexadecimal_addresses` 直接覆盖解析器。改动前 14/14、改动后 **15/15**，精确指针身份断言与 vendored Lua 未变。五项变异（宿主地址不同、10 进制、去掉前缀处理、去掉溢出检查、放宽数字判定）各自判红，恢复后 15/15。提交 `12e155c1`。
+- **远端结果**：本节写入时推送尚未执行，远端 Windows 两条 lane 的结果不在此预写；推送后按实际 `gh run view` 输出另行记录。
+- **边界**：合同只识别第 0 列开始的声明，不展开宏，不把取函数地址视为使用，不记录返回函数指针的函数；参数遮蔽后定义的 `static` 函数会误报，当前树中不存在。WARP GPU-runtime 与真机 GPU 步骤在本机仍未运行，构建转绿不等于 GPU 证据。`test_core_app_network_identity_directory_concurrent`（#326）仍为未复现、未归因的开放项。长期 CryENGINE parity 目标保持 active。

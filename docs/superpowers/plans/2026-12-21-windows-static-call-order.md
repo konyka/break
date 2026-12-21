@@ -41,7 +41,7 @@
 - Consumes: nothing from earlier tasks.
 - Produces: CTest test `test_static_call_order`, labels `headless;platform_contract`, command `python3 engine/tests/test_static_call_order.py <repo root>`. Exit codes: 0 clean, 1 findings, 2 self-test failure. Task 2 turns it from exit 1 to exit 0.
 
-- [ ] **Step 1: Write the contract script**
+- [x] **Step 1: Write the contract script**
 
 Create `engine/tests/test_static_call_order.py` with exactly this content:
 
@@ -343,7 +343,7 @@ if __name__ == '__main__':
     sys.exit(main(sys.argv))
 ```
 
-- [ ] **Step 2: Run the script directly to verify the RED**
+- [x] **Step 2: Run the script directly to verify the RED**
 
 ```bash
 python3 engine/tests/test_static_call_order.py .
@@ -360,7 +360,7 @@ exit: 1
 
 If the self-tests fail (exit 2) or the count differs, stop and report; do not adjust expectations to make it pass.
 
-- [ ] **Step 3: Register the test in CMake**
+- [x] **Step 3: Register the test in CMake**
 
 In `engine/CMakeLists.txt`, immediately after these two lines (line 5535-5536):
 
@@ -381,7 +381,7 @@ insert:
 
 This is inside the `if(ENGINE_BUILD_TESTS)` block opened at line 3478, where `find_package(Python3 ...)` at line 5450 has already run.
 
-- [ ] **Step 4: Reconfigure and verify the registered test is RED**
+- [x] **Step 4: Reconfigure and verify the registered test is RED**
 
 ```bash
 cmake -S engine -B build-predict > /tmp/sco-configure.log 2>&1; echo "configure exit: $?"
@@ -391,7 +391,7 @@ ctest --test-dir build-predict -R '^test_static_call_order$' --output-on-failure
 
 Expected: `Total Tests: 685`, the test output showing the same single finding, and a non-zero ctest exit (CTest returns 8 when a test fails).
 
-- [ ] **Step 5: Run the naming and encoding contracts on the new file**
+- [x] **Step 5: Run the naming and encoding contracts on the new file**
 
 ```bash
 cmake -DREPOSITORY_ROOT=$PWD -DSTAGE=4 -P engine/tests/test_repo_naming_contract.cmake 2>&1 | tail -1
@@ -400,7 +400,7 @@ cmake -DREPO_ROOT=$PWD -P engine/tests/test_source_encoding.cmake 2>&1 | tail -1
 
 Expected: both print a "clean"/"passed" line and exit 0.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add engine/tests/test_static_call_order.py engine/CMakeLists.txt
@@ -421,7 +421,7 @@ The commit contains exactly those two files. Record the RED output (Step 2 and S
 - Consumes: `test_static_call_order` from Task 1 (exit 1 with one finding).
 - Produces: `rhi_d3d12_blend_factor` declared before its first call; `test_static_call_order` exits 0. The definition at line 3609 is not moved or changed.
 
-- [ ] **Step 1: Confirm the RED state before the change**
+- [x] **Step 1: Confirm the RED state before the change**
 
 ```bash
 python3 engine/tests/test_static_call_order.py .; echo "exit: $?"
@@ -429,7 +429,7 @@ python3 engine/tests/test_static_call_order.py .; echo "exit: $?"
 
 Expected: the `rhi_d3d12_blend_factor` finding and `exit: 1`.
 
-- [ ] **Step 2: Add the forward declaration**
+- [x] **Step 2: Add the forward declaration**
 
 In `engine/src/rhi/rhi_d3d12.c`, find this exact text (it appears once, at line 3500):
 
@@ -447,7 +447,7 @@ static ID3D12PipelineState *rhi_d3d12_create_graphics_pso(
 
 Do not change the definition at line 3609, the call sites at lines 3555-3560, or any other line.
 
-- [ ] **Step 3: Verify GREEN**
+- [x] **Step 3: Verify GREEN**
 
 ```bash
 python3 engine/tests/test_static_call_order.py .; echo "exit: $?"
@@ -456,7 +456,7 @@ ctest --test-dir build-predict -R '^test_static_call_order$' --output-on-failure
 
 Expected: `static call order: 1120 files scanned, 0 findings`, `exit: 0`, and ctest reports `100% tests passed`.
 
-- [ ] **Step 4: Mutation check — remove the declaration, expect RED, restore it**
+- [x] **Step 4: Mutation check — remove the declaration, expect RED, restore it**
 
 ```bash
 python3 - <<'EOF'
@@ -483,7 +483,7 @@ git diff --stat
 
 Expected: `mutated exit: 1` with the finding, `restored exit: 0`, and `git diff --stat` shows only `engine/src/rhi/rhi_d3d12.c` with 2 insertions.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add engine/src/rhi/rhi_d3d12.c
@@ -504,7 +504,7 @@ Record the RED/GREEN/mutated/restored outputs verbatim in the task report.
 - Consumes: nothing from Tasks 1-2; this task is independent of them.
 - Produces: `static bool is_hex_digit(char c)`, `static bool parse_pointer_text(const char *text, uintptr_t *out)`, and the test case `pointer_text_parser_accepts_only_hexadecimal_addresses`. `test_break_lua_table` passes 15 cases.
 
-- [ ] **Step 1: Confirm the current state**
+- [x] **Step 1: Confirm the current state**
 
 ```bash
 cmake --build build-predict -j16 --target test_break_lua_table
@@ -513,7 +513,7 @@ cmake --build build-predict -j16 --target test_break_lua_table
 
 Expected: `Results: 14 passed, 0 failed, 14 total`.
 
-- [ ] **Step 2: Add the two includes**
+- [x] **Step 2: Add the two includes**
 
 In `engine/tests/test_break_lua_table.c`, find this exact text (line 8):
 
@@ -529,7 +529,7 @@ Replace it with:
 #include <stdint.h>
 ```
 
-- [ ] **Step 3: Add the parser helpers**
+- [x] **Step 3: Add the parser helpers**
 
 Find this exact text (line 155, appears once):
 
@@ -566,7 +566,7 @@ static bool parse_pointer_text(const char *text, uintptr_t *out) {
 
 ```
 
-- [ ] **Step 4: Remove the two unused locals**
+- [x] **Step 4: Remove the two unused locals**
 
 Find this exact text (lines 407-408, appears once):
 
@@ -577,7 +577,7 @@ Find this exact text (lines 407-408, appears once):
 
 Delete those two lines.
 
-- [ ] **Step 5: Replace the exact-byte comparison**
+- [x] **Step 5: Replace the exact-byte comparison**
 
 Find this exact text (lines 435-440, appears once):
 
@@ -610,7 +610,7 @@ Replace it with:
     }
 ```
 
-- [ ] **Step 6: Add the direct parser case**
+- [x] **Step 6: Add the direct parser case**
 
 Find this exact text (appears once, the definition at line 479):
 
@@ -667,7 +667,7 @@ TEST(pointer_text_parser_accepts_only_hexadecimal_addresses)
 
 ```
 
-- [ ] **Step 7: Register the new case**
+- [x] **Step 7: Register the new case**
 
 Find this exact text (line 1022, appears once):
 
@@ -682,7 +682,7 @@ Replace it with:
     RUN_TEST(pointer_text_parser_accepts_only_hexadecimal_addresses);
 ```
 
-- [ ] **Step 8: Build and run**
+- [x] **Step 8: Build and run**
 
 ```bash
 cmake --build build-predict -j16 --target test_break_lua_table 2>&1 | tail -3
@@ -691,7 +691,7 @@ cmake --build build-predict -j16 --target test_break_lua_table 2>&1 | tail -3
 
 Expected: the build prints no warning (the target uses `-Wall -Wextra -Werror -pedantic`), and the run prints `Results: 15 passed, 0 failed, 15 total`. If the build emits a warning about an unused function, check that Step 7 was applied.
 
-- [ ] **Step 9: Mutation checks — each must fail, and the suite must pass again after restoration**
+- [x] **Step 9: Mutation checks — each must fail, and the suite must pass again after restoration**
 
 For each mutation, apply the edit to a copy of the tree file, build, run, record the failing case, then restore with `git checkout -- engine/tests/test_break_lua_table.c` and re-apply Steps 2-7. Run the five mutations one at a time:
 
@@ -703,7 +703,7 @@ For each mutation, apply the edit to a copy of the tree file, build, run, record
 
 A mutation that restores the exact-byte comparison has no local failure on glibc; its RED is the 14 remote MinGW runs. Record it as remote-only evidence, not as a local result.
 
-- [ ] **Step 10: Run the naming and encoding contracts**
+- [x] **Step 10: Run the naming and encoding contracts**
 
 ```bash
 cmake -DREPOSITORY_ROOT=$PWD -DSTAGE=4 -P engine/tests/test_repo_naming_contract.cmake 2>&1 | tail -1
@@ -712,7 +712,7 @@ cmake -DREPO_ROOT=$PWD -P engine/tests/test_source_encoding.cmake 2>&1 | tail -1
 
 Expected: both exit 0.
 
-- [ ] **Step 11: Commit**
+- [x] **Step 11: Commit**
 
 ```bash
 git add engine/tests/test_break_lua_table.c
@@ -782,11 +782,11 @@ git commit -m "docs: record static call order contract and portable pointer text
 
 This commit does not claim its own push.
 
-- [ ] **Step 4: Obtain an independent review**
+- [x] **Step 4: Obtain an independent review**
 
 Dispatch a fresh `coder` reviewer with the design, this plan and the diff `b3e79140..HEAD`. Ask it to verify, reading only: that only the four allowed `engine/` files changed; that the contract is RED on the pre-fix file and GREEN on the fixed one; that no assertion other than the pointer-text comparison changed; that the documentation matches the executed evidence and claims no remote result; and that the contract's known limits are stated. Resolve any Critical or Important finding with a failing test before continuing.
 
-- [ ] **Step 5: Run the complete gate on the exact final HEAD**
+- [x] **Step 5: Run the complete gate on the exact final HEAD**
 
 ```bash
 git status --short
@@ -800,7 +800,7 @@ ctest --test-dir build-predict \
 
 Capture the complete output and exit codes. The expected result is **685 registered, 0 failures, 4 configuration skips** (`test_d3d12_dependency_gate`, `test_core_app_nm_missing`, `test_core_app_nm_unsupported`, `test_core_app_nm_symbol_missing_unsupported`), then **3/3** contracts. Report the actual result, including any timing-sensitive failure, rather than forcing the expected count. Do not substitute an isolated retry for a green full run. Do not run anything else in parallel with the gate.
 
-- [ ] **Step 6: Push and verify remote identity**
+- [x] **Step 6: Push and verify remote identity**
 
 ```bash
 git fetch origin
@@ -816,7 +816,7 @@ git rev-list --left-right --count HEAD...origin/master
 
 Require a clean tree, identical local/remote SHA and left/right **0 0**.
 
-- [ ] **Step 7: Observe the remote Windows lanes**
+- [x] **Step 7: Observe the remote Windows lanes**
 
 ```bash
 gh run list --repo konyka/break --commit "$(git rev-parse HEAD)" --limit 10
@@ -827,6 +827,6 @@ gh run view <CI run id> --repo konyka/break --json jobs
 
 The two lanes are confirmed only when `windows-d3d12` reaches `completed/success` and the `CI` job `lane-headless-windows-mingw` (`Windows + MinGW GCC (headless)`) is `success`. If either fails, read `--log-failed`, record the actual message, and do not describe the defect as fixed remotely. Any further fix is a new RED/GREEN cycle, not an edit to this record.
 
-- [ ] **Step 8: Record the remote result**
+- [x] **Step 8: Record the remote result**
 
 After Step 7, append to `docs/Implementation_Status.md` the observed run ids, conclusions and the exact failing or passing lines. If the result is green, the documentation may then say the two lanes are green for this commit; if not, it says what failed. Commit that record, rerun the complete gate on the resulting documentation HEAD (Step 5), and push again (Step 6). Do not mark the overall CryENGINE parity goal complete.

@@ -107,3 +107,9 @@ Linux is native Wayland-only in 2.0.0; the X11 delivery evidence in §8 is histo
 arm64 lane 新增 `test_rhi_dispatch`（44 项检查）、`test_rhi_capabilities`（59 例）、`test_rhi_error_contract`（7 例）、`test_rhi_frame_lifecycle_contract`（5 例）和 `test_render_graph`（22 例），统一选择达到六十一项。原生与交叉 focused 均为 5/5，无新增 skip。
 
 这些结果覆盖 dispatch、设备/帧所有权、资源与错误边界、生命周期和 RenderGraph 编译/执行，均使用 headless/stub 路径。选择表达式带局部结尾锚点；本项不构成运行时后端 rollout、真实 OpenGL/Vulkan、WSI、GPU 或画面一致性证据。
+
+## 补充（2026-12-21）：D3D12 声明顺序缺陷与静态调用顺序合同
+
+`18d6127c`（2026-12-16）在 `rhi_d3d12_create_graphics_pso` 中调用新的 `static` 辅助函数 `rhi_d3d12_blend_factor`，却把定义放在调用方之后且没有前向声明。该文件由 `#if defined(_WIN32)` 保护，Linux 门禁不会编译它；远端 `windows-d3d12` 连续 24 次在 Build 步骤失败（`rhi_d3d12.c:3555` 与 `:3609` 的三条 clang 错误），直到本切片才修复。修复是在调用方之前加一行前向声明（与 `rhi_vk.c:4794`、`rhi_d3d12.c:1846` 的既有写法一致），定义、映射与行为均未改变。
+
+新增 `test_static_call_order`（`engine/tests/test_static_call_order.py`，标签 `headless;platform_contract`）以文本方式扫描 `engine/src` 与 `engine/apps` 的 `.c`/`.h`/`.m`，报告在文件内首次声明或定义之前被调用的 `static` 函数，并先运行 16 个内嵌自检。已知边界：只识别第 0 列开始的声明，不展开宏，不把取函数地址视为使用，不记录返回函数指针的函数；参数遮蔽后定义的 `static` 函数会产生误报，当前树中不存在。WARP GPU-runtime 与真机 GPU 步骤在本机仍未运行，构建转绿不等于 GPU 证据。
