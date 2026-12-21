@@ -90,15 +90,25 @@ citation shifts.
 | `docs/design/ecs_snapshot_replication_aoi.md` | line 3, Status | the Status paragraph at the top | "formal runtime/session integration is a separate boundary" is no longer true; name the ledger |
 | same | lines 151-160, Implemented vs Future Work table | heading "Implemented vs Future Work" | the Not-implemented cells for Snapshot, Delta, Transport and the closing paragraph list capabilities that were later delivered; move those cells' delivered parts to the Implemented column and keep the genuinely open parts |
 | `docs/cross_engine/missing_capabilities.md` | line 30, cross-module boundary | heading "跨模块的共同边界（2026-12-06）" | the network CI lane statement is accurate (no credential, no test ran; verified on run 50787756880); leave it |
-| same | lines 208, 538 | sections "10. 音频" and its dated entry | "`core_app` 没有客户端模式" is false since `11393b37`; replace that clause on the line |
+| same | line 81 | section "2. ECS / 实体", 仍缺 | "跨 World 持久身份" is delivered as a library (`a6b3523f`); keep the other three items |
+| same | line 83 | section "2. ECS / 实体", 仍缺 | a per-connection level user, its physics character and the slot identity are delivered (`8223d3ab`, `0f50fb87`) |
+| same | line 138 | section "6. 网络", 仍缺 | BRWD message id, registry, fragment mapping, authenticated phase and completion drain are delivered (`a900c257`) |
+| same | line 140 | section "6. 网络", 仍缺 | "仍缺完整生产客户端" is false since `11393b37`; the production client exists and is read-only for World |
+| same | line 208 | section "10. 音频", 仍缺 | "`core_app` 没有客户端模式" is false since `11393b37`; the client does not receive voice |
+| same | line 314 | section "17. 大世界 / 流式", 仍缺 | prediction rollback is delivered to the production client (`3c907e3a`); the other two items stay |
+| same | line 316 | section "17. 大世界 / 流式", 仍缺 | the default still does not cull the fixed objects, but the reason is the dedicated flag `--interest-cull-fixed-objects` (`de96f8af`), not `--level-user-interest-radius` |
 | `docs/design/online_session_network.md` | line 189 | dated 2026-11-24 section | add a same-line pointer to the reconciliation list at line 819; the sentence itself stays as the dated record |
 | `docs/design/runtime_world_aoi_integration.md` | line 3, 状态 | the status line at the top | it already records the 2026-11-30 deliveries; add the fixed-object cull, identity group and directory deliveries and the ledger pointer |
+| `docs/design/core_app_integration.md` | lines 33, 41 | sections "生产远端客户端 Task 4" and "Task 3" (2026-12-10) | "CLI 仍未接入" and "尚未实现更高 CSNP 的换代和 CLI" are contradicted by the Task 4 and Task 5 sections above them in the same document; replace both clauses |
+| `docs/design/runtime_network.md` | line 19 | section 1.1 status words | "生产客户端预测回滚集成" is delivered (`3c907e3a`, `e593bee5`); the other listed items stay |
 | `docs/design/session_protocol.md` | lines 21-25, 当前仍没有 | heading 当前仍没有 | the listed items are still open (account backend, Lua callback, editor RPC, online update, anti-tamper); no change |
 
-Every other matched sentence lies in a dated delivery record and stays as written. Each of the nine
-documents gets one section appended at its end, in its own style, that says the current status of
-the line is in the ledger and that dated sections keep their original text. Appending at the end
-shifts no line.
+Every other matched sentence lies in a dated delivery record and stays as written. That includes
+`missing_capabilities.md:538`, which repeats "core_app 没有客户端模式" inside the dated audio entry of
+2026-11-19: the document's own reading rule keeps dated entries as written, so only line 208 in the
+current-status section is corrected. Each of the nine documents gets one section appended at its end,
+in its own style, that says the current status of the line is in the ledger and that dated sections
+keep their original text. Appending at the end shifts no line.
 
 `docs/Implementation_Status.md` is an append-only delivery log; the slice appends its own entry at
 the end like every other slice, and nothing in its history is edited.
@@ -110,11 +120,24 @@ reads `docs/cross_engine/cryengine_parity_status.md` and checks every Delivered 
 tree:
 
 - the capability name is non-empty and unique;
-- the commit is a full or unambiguous short object name and is an ancestor of `HEAD`
-  (`git merge-base --is-ancestor`, exit 0);
+- the commit is eight lower-case hexadecimal digits;
 - the anchor **file** exists and its text contains the anchor literal;
-- the test name is registered in `engine/CMakeLists.txt` (`add_test(NAME <name>`) or defined in
-  `engine/tests/*.c` (`TEST(<name>)`).
+- the test name is registered in `engine/CMakeLists.txt` (`add_test(NAME <name>` or
+  `add_test(NAME <name>_${...}`) or defined in `engine/tests/*.c` (`TEST(<name>)`).
+
+The contract does not run Git. A CI checkout is shallow by default (no `fetch-depth` in
+`.github/workflows/ci.yml`), and in a depth-1 clone `git merge-base --is-ancestor <old commit> HEAD`
+fails with exit 128 and `git log -S` answers with the only commit present. The clean-room lane
+exports with `git archive`, which has no Git metadata at all. The two Git-dependent properties are
+therefore verified once, at delivery time, by a script the plan runs in the full clone and the
+independent reviewer re-checks:
+
+- the commit is an ancestor of `HEAD` (`git merge-base --is-ancestor`, exit 0);
+- the anchor literal was introduced in the anchor file by that commit (`git log --reverse -S
+  <literal> -- <file>` lists it first).
+
+Both properties held for all 42 rows at `5d4e3512`. The contract keeps the tree-checkable half
+true on every lane.
 
 It also checks the coherency of the documentation:
 
@@ -190,6 +213,9 @@ The Delivered table is generated from the verified capability list. Each row was
 | Metrics snapshot history | `97271caa` | `engine/src/runtime/runtime_metrics.h` + `BreakRuntimeMetricsHistory` |
 | Metrics alert edges delivery | `ee5a62df` | `engine/src/runtime/runtime_metrics_push_http.h` + `break_runtime_metrics_encode_alert_edges` |
 | Production remote client (`core_app --connect`) | `11393b37` | `engine/apps/core_app/main.c` + `"--connect"` |
+| Read-only World snapshot publication | `97406a1a` | `engine/src/ecs/world_snapshot_publication.h` + `BreakWorldSnapshotPublication` |
+| BRWD/v1 World delta codec | `34b882c3` | `engine/src/ecs/world_delta_wire.h` + `BREAK_WORLD_DELTA_WIRE_VERSION` |
+| Aspect drain with BRA1 schema-hash check | `0a13971a` | `engine/src/network/break_online_aspect_session.c` + `break_aspect_session_drain` |
 | TLS transport mode | `576430fd` | `engine/src/network/break_net_adapter.h` + `break_net_reactor_set_tls` |
 | AUTH-v2 session handshake | `aa57893c` | `engine/src/network/break_session.h` + `break_session_set_auth` |
 | Production remote revive test | `e4e73591` | `engine/tests/test_core_app_remote_input_fire.cmake` + `EXPECT_REVIVE` |
@@ -213,8 +239,17 @@ editor aspect wiring; authoritative simulation merge; full asset chain; the `bre
 `core_app` (deliberately not used, 8 slots compared pairwise); slot numbers not fixed by `key_id`;
 remote user presentation, interaction, collision and saving; cross-machine and physical-device
 acceptance; the multi-replica directory service; per-connection selection of `key_id` visibility;
-completion drain schema-hash check in `docs/design/online_session_network.md:156` (the 2026-11-24
-sentence predates the delivery; the plan checks the sentence against the code before listing it).
+the aspect voice mixer in the production client (the library `BreakVoiceMixer` exists; `core_app
+--connect` receives no voice); `missing_capabilities.md:538` keeps its dated wording.
+
+Two sentences that the scan flagged were checked against the code and are not open:
+`online_session_network.md:156` says the completion drain must verify `BRA1.schema_hash ==
+expected_base` before apply; `break_aspect_apply` verifies the hash against the store's schema
+(`engine/src/network/break_online_aspect.c`, `schema_hash != break_aspect_schema_hash(store)`).
+`missing_capabilities.md:82` says the AOI scope predicate is not called by the Publication, the
+Runtime adapter or `core_app --world-replication`; `break_net_entity_scope_keep` is still called
+only from `engine/tests/test_net_entity_map.c`, and production uses core_app's own
+`net_world_prediction_keep`. Both stay as written.
 
 ## Exact corrections
 
@@ -228,8 +263,10 @@ name the delivery commit or the ledger, and keep the line count of the paragraph
   absent ledger and the absent closing sections and exits 1; CTest `test_status_ledger` fails after
   `cmake -S engine -B build-predict`.
 - GREEN: after the ledger, the corrections and the appended sections, the same command exits 0.
-- Mutation: remove one ledger row's anchor text, change one commit to a non-ancestor, rename one
-  test, drop one closing section; each must fail the contract with that row named; restore.
+- Mutation: remove one ledger row's anchor text from its file, rename one test, drop one ledger
+  row, drop one closing section, restore one retired clause; each must fail the contract with that
+  row or document named; restore. The commit half is checked by the delivery script, not by a
+  mutation: `git merge-base --is-ancestor` on a commit that is not an ancestor returns 1.
 - Repository contracts: `test_repo_naming_contract` (STAGE 4 scans every edited document),
   `test_core_app_contract_compat` and `test_source_encoding` (mojibake scan).
 - Line-number citations: after the edits, a script compares every `file.md:NNN` citation found in
@@ -238,6 +275,9 @@ name the delivery commit or the ledger, and keep the line count of the paragraph
 - Complete unfiltered gate: `cmake --build build-predict`, then
   `ctest --test-dir build-predict -j3 --output-on-failure`: 686 tests expected, 0 failures, the four
   configuration skips unchanged.
+- Delivery script (full clone, run once): for every row `git merge-base --is-ancestor <commit>
+  HEAD` exits 0 and `git log --reverse -S <literal> -- <file>` lists `<commit>` first; the output
+  is kept with the gate logs.
 - An independent `coder` reviewer checks every ledger row against the commit, the anchor and the
   test, and every correction against the code.
 
