@@ -3497,6 +3497,8 @@ static UINT rhi_d3d12_input_layout(const RHIPipelineDesc *desc,
     return 3u;
 }
 
+static D3D12_BLEND rhi_d3d12_blend_factor(u32 factor, bool destination);
+
 static ID3D12PipelineState *rhi_d3d12_create_graphics_pso(
         RHI_D3D12Context *ctx, ID3D12RootSignature *root_sig,
         const D3D12_SHADER_BYTECODE *vs, const D3D12_SHADER_BYTECODE *ps,
