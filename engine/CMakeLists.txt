@@ -5534,6 +5534,11 @@ endif()
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_receipt_device_contract.cmake)
     set_tests_properties(test_receipt_device_contract PROPERTIES
         LABELS "headless;platform_contract")
+    add_test(NAME test_static_call_order
+        COMMAND "${Python3_EXECUTABLE}" ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_static_call_order.py
+            ${CMAKE_CURRENT_SOURCE_DIR}/..)
+    set_tests_properties(test_static_call_order PROPERTIES
+        LABELS "headless;platform_contract")
     # Plan C Task 10: offline Metal shader pipeline contract (text-level,
     # platform-free; the real pipeline run is macOS-only).
     add_test(NAME test_metal_shader_pipeline
