@@ -17628,4 +17628,5 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **Task 1 执行证据**：注册测试顺序运行 **60/60** 通过；三个并行 worker 的 **36/36** 通过，并且这 36 次里两个请求的 `view_tick` 都不相同（最小间隔 9 tick）；共享同一服务端 scenario 的四个测试 **4/4** 通过；注册测试数保持 684。
 - **旧间隔失败的原因**：客户端只把 scenario 事件应用到已呈现的快照帧为止，连接早期的帧很稀疏，20 tick 的间隔下两个边沿有时被应用在同一帧里。这些运行中服务端在同一 tick 或相邻 tick 发射了两个弹丸，共享的 event id 交错，检查器拒绝该次运行。这些运行里的生产行为是正确的。
 - **残余风险**：如果 tick 60 之后的第一帧在 tick 90 或更晚才到达，两个边沿仍可能合并；Task 1 的 36 次与任务前的 60 次候选测量中都没有出现。这样的运行会在检查器里显式失败，不会被静默接受。
-- **范围**：本切片只改一个测试夹具；切片级独立复审、完整门禁和远端交付尚未执行。
+- **范围**：本切片只改一个测试夹具。
+- **切片级评审与完整门禁**：whole-slice 独立评审返回 Ready to merge: Yes，无 Critical/Important，六项 Minor，其中三项文档问题已修复，修复波经 scoped 复审逐项核验；终审 Minor 4 记录为修复后的残余失败率只有上界（96 次 0 失败），不能证明为零。完整门禁在包含本切片的 `6864fd19` 上通过：未过滤 CTest 为 **684 registered = 680 PASS + 4 configuration SKIP + 0 FAIL（503.94 秒，`-j3`）**，四项 skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，随后三项仓库合同 **3/3 PASS（56.04 秒）**。本条目改变了文档 HEAD；推送前在该 HEAD 上再运行一次完整门禁，其结果不在仓库内回写。远端交付尚未执行。

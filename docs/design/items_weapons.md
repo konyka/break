@@ -574,4 +574,4 @@ Task 1 的执行证据：注册测试顺序运行 **60/60** 通过；三个并�
 
 残余风险：如果 tick 60 之后的第一帧在 tick 90 或更晚才到达，两个边沿仍可能合并；Task 1 的 36 次与任务前的 60 次候选测量中都没有出现。这样的运行会在检查器里显式失败，不会被静默接受。
 
-本切片只改一个测试夹具。
+本切片只改一个测试夹具。切片级独立评审已完成：whole-slice 评审返回 Ready to merge: Yes，无 Critical/Important，六项 Minor，其中三项文档问题已修复，修复波经 scoped 复审逐项核验。完整门禁在包含本切片的 `6864fd19` 上通过：未过滤 CTest 为 **684 registered = 680 PASS + 4 configuration SKIP + 0 FAIL（503.94 秒，`-j3`）**，四项 skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，随后三项仓库合同 **3/3 PASS（56.04 秒）**。本段改变了文档 HEAD；推送前在该 HEAD 上再运行一次完整门禁，其结果不在仓库内回写。远端交付尚未执行。

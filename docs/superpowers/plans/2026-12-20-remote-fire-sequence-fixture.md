@@ -163,7 +163,7 @@ In each listed document, append a dated note that the sequence fixture's second 
 
 Dispatch a fresh `coder` reviewer with the design, this plan and the diff from `54a2b0c82107aa6faa6ace4b991fcd58fade8ab7` to HEAD. Ask it to verify that only the fixture changed, that no assertion or driver was relaxed, that the executed evidence supports the change, and that the documentation matches the code. Resolve any Critical/Important with a failing test before continuing.
 
-- [ ] **Step 3: Run the complete gate on the exact final HEAD**
+- [x] **Step 3: Run the complete gate on the exact final HEAD**
 
 ```bash
 git status --short
@@ -176,6 +176,8 @@ ctest --test-dir build-predict \
 ```
 
 Capture complete output and exit codes. The current expectation is **684 registered, 0 failures, 4 configuration skips**, then **3/3** contracts. Report the actual result, including any timing-sensitive failure, rather than forcing the expected count. Do not substitute an isolated retry for a green full run.
+
+Actual result on the reviewed HEAD `6864fd19fdbb21a98f887288d2e51e459347ac76`, before this record: build exit 0; unfiltered CTest **100% tests passed, 0 tests failed out of 684 (503.94 seconds, `-j3`)**, with the four configuration skips `test_d3d12_dependency_gate`, `test_core_app_nm_missing`, `test_core_app_nm_unsupported` and `test_core_app_nm_symbol_missing_unsupported`; `test_core_app_network_remote_input_fire_sequence` passed in 2.47 seconds and `test_core_app_network_identity_directory_concurrent` passed in 32.78 seconds; contracts **3/3 PASS (56.04 seconds)**; HEAD unchanged and tree clean. This record changes the documentation HEAD; the complete gate is repeated on the resulting commit before the push, and that repeated result is recorded outside this file.
 
 - [ ] **Step 4: Push and verify remote identity**
 

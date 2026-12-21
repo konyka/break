@@ -227,7 +227,7 @@ Capture complete output and exit codes. The current expectation is **684 registe
 
 Actual result: the first run on `a44bcd8d` failed (4 of 684; contracts 2 of 3) for the naming-contract reason recorded in Task 5; the rerun on `d660def8` passed 684/684 with 4 configuration skips and 3/3 contracts. See the gate record at the end of this plan.
 
-- [ ] **Step 5: Push and verify remote identity** — runs after the repeated gate on the documentation HEAD that records Step 4; this commit does not claim its own push
+- [ ] **Step 5: Push and verify remote identity** — executes only after a green complete gate on the final documentation HEAD; this commit does not claim its own push
 
 ```bash
 git fetch origin
@@ -449,7 +449,7 @@ Capture complete output and exit codes. The current expectation is **684 registe
 
 Actual result: the first run on `a44bcd8d` failed (4 of 684; contracts 2 of 3) for the naming-contract reason recorded in Task 5; the rerun on `d660def8` passed 684/684 with 4 configuration skips and 3/3 contracts. See the gate record at the end of this plan.
 
-- [ ] **Step 5: Push and verify remote identity** — runs after the repeated gate on the documentation HEAD that records Step 4; this commit does not claim its own push
+- [ ] **Step 5: Push and verify remote identity** — executes only after a green complete gate on the final documentation HEAD; this commit does not claim its own push
 
 ```bash
 git fetch origin
@@ -508,3 +508,17 @@ Fix: `8e552312` reworded the two comments to cite the reference function names `
 Rerun on clean committed `d660def8`: build exit 0; unfiltered CTest **100% tests passed, 0 tests failed out of 684 (570.04 seconds)**, with the four configuration skips `test_d3d12_dependency_gate`, `test_core_app_nm_missing`, `test_core_app_nm_unsupported` and `test_core_app_nm_symbol_missing_unsupported`; contracts **3/3 PASS (54.30 seconds)** — `test_core_app_naming_contract` 0.85 s, `test_core_app_contract_compat` 52.90 s, `test_source_encoding` 0.54 s; all exit codes 0; HEAD unchanged after the gate.
 
 This record changes the documentation HEAD. The complete gate is repeated on the resulting commit before the push; that repeated result is recorded outside this file.
+
+### Gate record: two failing runs on `f601fbe5` (2026-12-20)
+
+The repeated gate on the documentation HEAD `f601fbe5` did not pass, so the slice was not pushed at that point. Both runs are reported as observed; neither an isolated retry of the failed entry nor a single green rerun was treated as a passing complete gate.
+
+Run 1 on clean committed `f601fbe5`: build exit 0; unfiltered CTest **99% tests passed, 1 test failed out of 684 (556.27 seconds)**; the failed entry was `test_core_app_network_remote_input_fire_sequence`; the four configuration skips were unchanged; contracts **3/3 PASS (55.46 seconds)** — `test_core_app_naming_contract` 0.84 s, `test_core_app_contract_compat` 54.07 s, `test_source_encoding` 0.54 s; exit 0.
+
+Run 2 on the same HEAD: build exit 0; unfiltered CTest **99% tests passed, 1 test failed out of 684 (537.22 seconds)**; the failed entry was `test_core_app_network_identity_directory_concurrent`, with `RuntimeError: concurrent_a_identity exited 1, expected 0`; `test_core_app_network_remote_input_fire_sequence` passed in this run; the four configuration skips were unchanged; contracts **3/3 PASS (54.22 seconds)** — `test_core_app_naming_contract` 0.81 s, `test_core_app_contract_compat` 52.87 s, `test_source_encoding` 0.53 s; HEAD unchanged. The two runs each failed exactly one different network entry.
+
+`test_core_app_network_remote_input_fire_sequence`: an A/B run reproduced the failure with the three pre-slice production files from `4f34e36c` swapped into the working tree and rebuilt (`--repeat until-fail:30` failed on the 6th run with the identical event order), after which the files were restored and verified by checksum. It was therefore a pre-existing timing-sensitive failure, not introduced by this slice. The cause was in that test's own client fixture, not in production behaviour and not in checker strictness; the plan `docs/superpowers/plans/2026-12-20-remote-fire-sequence-fixture.md` records the root cause and the two-line fixture change that followed.
+
+`test_core_app_network_identity_directory_concurrent`: this slice changed no identity-directory file, the failure did not reproduce in 20 isolated runs, and the single full-run failure captured no child stderr. Its cause is **not established**; no A/B was run for it, and it is not attributed. It remains an open item.
+
+The complete gate later passed on `6864fd19`, which contains this slice and the fixture slice; the fixture plan records that run. This section changes the documentation HEAD as well; the complete gate is repeated on the resulting commit before the push, and that repeated result is recorded outside the repository.
