@@ -210,16 +210,17 @@ def check_row(row, root, registry):
 
 
 def check_kept(row, root):
-    """Findings for one Kept row: (document, line, clause)."""
+    """Findings for one Kept row: (document, line, clause). The caller
+    prefixes the document and the line, so a finding repeats neither."""
     document, number, clause = row
     try:
         lines = (root / document).read_text(encoding='utf-8').split('\n')
     except OSError:
-        return [f'{document}: cannot be read']
+        return [f'{document} cannot be read']
     if number < 1 or number > len(lines):
-        return [f'{document}:{number}: line does not exist']
+        return ['line does not exist']
     if clause not in lines[number - 1]:
-        return [f'{document}:{number}: kept clause is no longer on the line: {clause!r}']
+        return [f'kept clause is no longer on the line: {clause!r}']
     return []
 
 
