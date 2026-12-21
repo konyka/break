@@ -507,7 +507,7 @@ Fix: `8e552312` reworded the two comments to cite the reference function names `
 
 Rerun on clean committed `d660def8`: build exit 0; unfiltered CTest **100% tests passed, 0 tests failed out of 684 (570.04 seconds)**, with the four configuration skips `test_d3d12_dependency_gate`, `test_core_app_nm_missing`, `test_core_app_nm_unsupported` and `test_core_app_nm_symbol_missing_unsupported`; contracts **3/3 PASS (54.30 seconds)** — `test_core_app_naming_contract` 0.85 s, `test_core_app_contract_compat` 52.90 s, `test_source_encoding` 0.54 s; all exit codes 0; HEAD unchanged after the gate.
 
-This record changes the documentation HEAD. The complete gate was repeated on the resulting commit `f601fbe5`; the next section records that repeated result, which was not green, so no push followed it.
+This record changes the documentation HEAD. The complete gate was repeated on the resulting commit `f601fbe5`; the next section records that repeated gate, whose two runs were not green, so no push followed it.
 
 ### Gate record: two failing runs on `f601fbe5` (2026-12-20)
 
