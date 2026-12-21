@@ -507,7 +507,7 @@ Fix: `8e552312` reworded the two comments to cite the reference function names `
 
 Rerun on clean committed `d660def8`: build exit 0; unfiltered CTest **100% tests passed, 0 tests failed out of 684 (570.04 seconds)**, with the four configuration skips `test_d3d12_dependency_gate`, `test_core_app_nm_missing`, `test_core_app_nm_unsupported` and `test_core_app_nm_symbol_missing_unsupported`; contracts **3/3 PASS (54.30 seconds)** — `test_core_app_naming_contract` 0.85 s, `test_core_app_contract_compat` 52.90 s, `test_source_encoding` 0.54 s; all exit codes 0; HEAD unchanged after the gate.
 
-This record changes the documentation HEAD. The complete gate is repeated on the resulting commit before the push; that repeated result is recorded outside this file.
+This record changes the documentation HEAD. The complete gate was repeated on the resulting commit `f601fbe5`; the next section records that repeated result, which was not green, so no push followed it.
 
 ### Gate record: two failing runs on `f601fbe5` (2026-12-20)
 
@@ -517,7 +517,7 @@ Run 1 on clean committed `f601fbe5`: build exit 0; unfiltered CTest **99% tests 
 
 Run 2 on the same HEAD: build exit 0; unfiltered CTest **99% tests passed, 1 test failed out of 684 (537.22 seconds)**; the failed entry was `test_core_app_network_identity_directory_concurrent`, with `RuntimeError: concurrent_a_identity exited 1, expected 0`; `test_core_app_network_remote_input_fire_sequence` passed in this run; the four configuration skips were unchanged; contracts **3/3 PASS (54.22 seconds)** — `test_core_app_naming_contract` 0.81 s, `test_core_app_contract_compat` 52.87 s, `test_source_encoding` 0.53 s; HEAD unchanged. The two runs each failed exactly one different network entry.
 
-`test_core_app_network_remote_input_fire_sequence`: an A/B run reproduced the failure with the three pre-slice production files from `4f34e36c` swapped into the working tree and rebuilt (`--repeat until-fail:30` failed on the 6th run with the identical event order), after which the files were restored and verified by checksum. It was therefore a pre-existing timing-sensitive failure, not introduced by this slice. The cause was in that test's own client fixture, not in production behaviour and not in checker strictness; the plan `docs/superpowers/plans/2026-12-20-remote-fire-sequence-fixture.md` records the root cause and the two-line fixture change that followed.
+`test_core_app_network_remote_input_fire_sequence`: an A/B run reproduced the failure with the three pre-slice production files from `4f34e36c` swapped into the working tree and rebuilt (`--repeat until-fail:30` failed on the 6th run with the identical event order), after which the files were restored and verified by checksum. It was therefore a pre-existing timing-sensitive failure, not introduced by this slice. The cause was in that test's own client fixture, not in production behaviour and not in checker strictness; the design `docs/superpowers/specs/2026-12-20-remote-fire-sequence-fixture-design.md` records the root cause and the plan `docs/superpowers/plans/2026-12-20-remote-fire-sequence-fixture.md` records the two-line fixture change that followed.
 
 `test_core_app_network_identity_directory_concurrent`: this slice changed no identity-directory file, the failure did not reproduce in 20 isolated runs, and the single full-run failure captured no child stderr. Its cause is **not established**; no A/B was run for it, and it is not attributed. It remains an open item.
 
