@@ -97,21 +97,25 @@ Python contract tests in `engine/CMakeLists.txt` inside `if(ENGINE_BUILD_TESTS)`
   directive lines and their continuations are skipped; calls inside `#if` blocks are still scanned.
   Member access (`object.member(` and `object->member(`) is not a free-function call.
 - **Output:** one line per finding with file, call line, name and declaration line; a final count line.
-  Exit code 1 with findings, 0 without.
+  Exit code 1 with findings, 0 without, and 2 when the embedded self-tests fail.
 - **Sensitivity self-test:** before scanning the tree, run the scanner over a fixed set of embedded
   synthetic snippets and fail if any expected finding or clean result differs. Include a plain call
   before definition, a call after a prototype, a definition before its caller, a multi-line definition,
-  a call in `#if`, comparison/dereference contexts, member access, comments/strings, and macro and
-  address-of limits. This prevents a parser regression from silently turning the contract into a no-op.
+  a call in `#if`, comparison/dereference contexts, member access, comments/strings, an attribute before
+  the name, a function returning a function pointer, and macro and address-of limits. This prevents a
+  parser regression from silently turning the contract into a no-op.
 - **Known limits:** the scan is textual. It does not expand macros, does not treat taking a function's
-  address as a use, and has no full C scope analysis. A parameter or local function-pointer variable that
-  shadows a later-defined `static` function can produce a false positive; no such case exists in the
-  current tree. These limits are documented rather than hidden by broad exemptions.
+  address as a use, and has no full C scope analysis. It records only declarations that start at column 0
+  and does not record a function whose return type is a function pointer. A parameter or local
+  function-pointer variable that shadows a later-defined `static` function can produce a false positive;
+  no such case exists in the current tree. These limits are documented rather than hidden by broad
+  exemptions.
 
 Prototype evidence on the current tree and synthetic inputs:
 
 - `engine/src` and `engine/apps`: exactly one finding (`rhi_d3d12_blend_factor`, call 3555, definition
-  3609), 1120 files, about 2.2 s. `engine/tests` and `engine/tools`: no findings, 566 files.
+  3609), 1120 files, about 2.2 s. `engine/tests` and `engine/tools`: no findings, 566 files. Every
+  column-0 `static` function-like name in the tree is recognised by the scan (7604 by a regex count).
 - Synthetic findings, with the host compiler's verdict: plain call before definition (rejected),
   multi-line definition below its caller (rejected), call in comparison and dereference context
   (rejected), `static inline` ordering inside a header (rejected), call inside `#if` (not exercised by
@@ -139,12 +143,15 @@ In `table_call_round_trips_light_userdata`, remove the host-built exact expectat
 3. the numeric remainder equals the numeric value of the host's `%p` rendering of `&token`, ignoring
    case and the optional prefix.
 
-Parse both sides with `strtoull` in base 16 (`<stdlib.h>`, already included by `test_framework.h`) and
-compare as `uintptr_t` (`<stdint.h>`, already included by `core/types.h`); reject trailing characters,
-overflow and an empty remainder. If a platform's `%p` is not hexadecimal, the test fails with a clear
-message instead of passing silently. Keep the existing exact pointer-identity assertion at line 428.
-The test therefore proves that Lua printed the same address, not merely a pointer-shaped string, without
-depending on case or prefix.
+Validate the remainder digit by digit before conversion, because `strtoull` alone also accepts a sign
+and leading whitespace; then convert with `strtoull` in base 16 (`<stdlib.h>`, already included by
+`test_framework.h`) and compare as `uintptr_t` (`<stdint.h>`, already included by `core/types.h`).
+Reject an empty remainder, any non-hexadecimal character, overflow and any value above `UINTPTR_MAX`.
+A new case, `pointer_text_parser_accepts_only_hexadecimal_addresses`, tests the parser directly with
+both cases, both prefixes, `(nil)`, trailing characters, sign, whitespace and overflow. If a platform's
+`%p` is not hexadecimal, the test fails instead of passing silently. Keep the existing exact
+pointer-identity assertion at line 428. The test therefore proves that Lua printed the same address,
+not merely a pointer-shaped string, without depending on case or prefix.
 
 This is test-only. Vendored Lua is untouched. `docs/design/lua_runtime.md:62` already describes the text
 as an observable address, so its documented contract remains true.
@@ -155,15 +162,16 @@ as an observable address, so its documented contract remains true.
    `test_static_call_order` fails with exactly the `rhi_d3d12_blend_factor` finding; its embedded
    self-tests pass.
 2. **Lua local evidence:** the old assertion already passes on Linux. The executed RED evidence for this
-   defect is the 14 remote MinGW failures. `test_break_lua_table` must remain 14/14 before and after the
-   test-only change; no local RED is fabricated.
+   defect is the 14 remote MinGW failures. `test_break_lua_table` stays green before the change (14/14)
+   and after it (15/15, one direct parser case added); no local RED is fabricated.
 3. **GREEN:** after the forward declaration, `test_static_call_order` passes; `test_break_lua_table` passes
-   14/14; the registered count becomes 685. Existing exact-count contracts (Snowflake 62,
+   15/15; the registered count becomes 685. Existing exact-count contracts (Snowflake 62,
    identity-directory 3) are unaffected because their regexes do not select the new test.
 4. **Mutations:** removing the forward declaration must make the contract fail again; restoring it must
-   pass. The numeric pointer comparison must reject a different address and accept either case/prefix.
-   A mutation that restores exact byte comparison has no local failure on glibc, so its MinGW RED is
-   remote-only evidence, not a fabricated local result.
+   pass. In the Lua test, a different host address, base-10 conversion, a missing prefix strip, a missing
+   overflow check and a permissive digit test must each make the suite fail, and the suite must pass again
+   after restoration. A mutation that restores exact byte comparison has no local failure on glibc, so
+   its MinGW RED is remote-only evidence, not a fabricated local result.
 5. **Complete gate on the final HEAD:** build exit 0, unfiltered CTest 0 failures with the four existing
    configuration skips, repository contracts 3/3.
 6. **Remote confirmation:** only after `windows-d3d12` and `CI` job `lane-headless-windows-mingw` succeed on
